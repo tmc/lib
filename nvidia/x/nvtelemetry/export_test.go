@@ -14,6 +14,8 @@ func ExampleWriteExposition() {
 	fmt.Print(b.String())
 	fmt.Println(e)
 	// Output:
+	// # TYPE nvtelemetry_power_milliwatts gauge
+	// # TYPE nvtelemetry_power_milliwatts_available gauge
 	// nvtelemetry_power_milliwatts{device_uuid="GPU-a"} 12500
 	// nvtelemetry_power_milliwatts_available{device_uuid="GPU-a"} 1
 	// <nil>
@@ -43,11 +45,18 @@ func TestExport(t *testing.T) {
 	if !strings.Contains(b.String(), `"asInt":"9007199254740993"`) || !strings.Contains(b.String(), `"aggregationTemporality":2`) {
 		t.Fatal(b.String())
 	}
-	for _, tc := range []string{"epoch", "overflow", "unavailable", "unit", "duplicate", "limit"} {
+	for _, tc := range []string{"epoch", "overflow", "unavailable", "unit", "duplicate", "limit", "negative", "control", "status"} {
 		t.Run(tc, func(t *testing.T) {
 			r := append([]Reading(nil), readings...)
 			o := opts
 			switch tc {
+			case "negative":
+				r[0].IsInt = false
+				r[0].Value = -1
+			case "control":
+				r[0].DeviceUUID = "GPU\ta"
+			case "status":
+				r[0].UnavailableReason = "stale"
 			case "epoch":
 				o.HasCounterStart = false
 			case "overflow":

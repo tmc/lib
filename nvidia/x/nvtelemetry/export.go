@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"strconv"
+	"unicode"
 )
 
 // ExportOptions selects a bounded snapshot encoding. Metrics use private names
@@ -47,6 +48,22 @@ func exportWrite(w io.Writer, data []byte, limit int) error {
 	return e
 }
 
+func exportReading(r Reading) error {
+	for _, c := range r.DeviceUUID {
+		if unicode.IsControl(c) {
+			return fmt.Errorf("export: control character in device identity")
+		}
+	}
+	if (r.Evidence == EvidenceUnavailable) != (r.UnavailableReason != "") {
+		return fmt.Errorf("export: contradictory availability")
+	}
+	kind, _ := LookupMetricKind(r.Name)
+	if kind == KindCounter && !r.IsInt && r.Value < 0 {
+		return fmt.Errorf("export: negative cumulative counter")
+	}
+	return nil
+}
+
 // WriteExposition emits canonical-unit private metrics and explicit availability
 // gauges. Raw source labels are never copied to exported metric labels.
 func WriteExposition(w io.Writer, readings []Reading, o ExportOptions) error {
@@ -59,7 +76,11 @@ func WriteExposition(w io.Writer, readings []Reading, o ExportOptions) error {
 	}
 	var out bytes.Buffer
 	seen := map[string]bool{}
+	declared := map[string]bool{}
 	for _, r := range readings {
+		if e := exportReading(r); e != nil {
+			return e
+		}
 		if r.Evidence != EvidenceMeasured && r.Evidence != EvidenceDerived && r.Evidence != EvidenceUnavailable {
 			return fmt.Errorf("export: invalid evidence")
 		}
@@ -77,6 +98,21 @@ func WriteExposition(w io.Writer, readings []Reading, o ExportOptions) error {
 		seen[key] = true
 		label := "{device_uuid=" + strconv.Quote(r.DeviceUUID) + "}"
 		name := "nvtelemetry_" + r.Name
+		kind, ok := LookupMetricKind(r.Name)
+		if !ok || kind == KindBitmask || kind == KindEvent {
+			return fmt.Errorf("export: unsupported metric kind")
+		}
+		family := name
+		if kind == KindCounter {
+			name += "_total"
+			if !o.OpenMetrics {
+				family = name
+			}
+		}
+		if !declared[family] {
+			fmt.Fprintf(&out, "# TYPE %s %s\n# TYPE %s_available gauge\n", family, kind, name)
+			declared[family] = true
+		}
 		available := 0
 		if r.IsAvailable() {
 			available = 1
@@ -114,6 +150,9 @@ func WriteOTLPMetrics(w io.Writer, readings []Reading, o ExportOptions) error {
 	metrics := make([]any, 0, len(readings))
 	seen := map[string]bool{}
 	for _, r := range readings {
+		if e := exportReading(r); e != nil {
+			return e
+		}
 		if r.Evidence != EvidenceMeasured && r.Evidence != EvidenceDerived {
 			return fmt.Errorf("export: invalid or unavailable evidence")
 		}
