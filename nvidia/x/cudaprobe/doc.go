@@ -2,7 +2,7 @@
 // lifetimes within one observed process. It does not attach probes, read target
 // memory, parse ELF files, or infer tensor shapes from device pointers.
 //
-// Supported linux-amd64 SysV captures include launch geometry, opaque graph
+// Supported linux-amd64 SysV and linux-arm64 AAPCS64 captures include launch geometry, opaque graph
 // executable submissions, linear copy arguments, synchronization scopes, and
 // synchronous and stream-ordered allocation/free calls, and explicit context
 // and stream controls. Stream-ordered observations never change Tracker's

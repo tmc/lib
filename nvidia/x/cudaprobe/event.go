@@ -121,7 +121,10 @@ type Event struct {
 // captured (2), and output captured after a successful return (4).
 //
 // For ABI "linux-amd64-sysv-v1", argument slots are rdi, rsi, rdx, rcx, r8,
-// r9, then five stack arguments starting at entry rsp+8. The collector must
+// r9, then five stack arguments starting at entry rsp+8. For ABI
+// "linux-arm64-aapcs64-v1", slots are x0..x7 followed by three stack
+// arguments starting at entry sp. Both ABIs normalize complete slots before
+// encoding; decoding does not select an ABI from the replay host. The collector must
 // never dereference kernelParams to infer kernel arguments. For cudaMalloc
 // and cuMemAlloc_v2, stream-ordered allocation, context/stream creation and
 // current-context queries, the output value is read from the saved first argument
@@ -152,7 +155,7 @@ func Decode(c Capture) (Event, error) {
 	if e.Identity.BuildID == "" || e.Identity.Library == "" || e.Identity.Version == "" {
 		return unknown("missing library identity")
 	}
-	if e.Identity.ABI != "linux-amd64-sysv-v1" {
+	if e.Identity.ABI != "linux-amd64-sysv-v1" && e.Identity.ABI != "linux-arm64-aapcs64-v1" {
 		return unknown("unsupported capture ABI")
 	}
 	if flags&1 == 0 {
