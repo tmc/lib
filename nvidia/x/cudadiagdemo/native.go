@@ -104,7 +104,7 @@ func RunNative(ctx context.Context, cfg NativeConfig) (result *NativeResult, ret
 	if cfg.Device < 0 || cfg.Elements <= 0 || cfg.Elements > 1<<20 || cfg.Rounds <= 0 || cfg.Rounds > 64 || cfg.HostDelay < 0 || cfg.HostDelay > 30*time.Second {
 		return nil, errors.New("cudadiagdemo: invalid native trial bounds")
 	}
-	result = &NativeResult{HostClockDomain: "process_monotonic", NumericalGate: "unavailable", Qualification: "partial", Device: cfg.Device, SourceSHA256: digestBytes([]byte(nativeSource)), RemainingGates: []string{"scheduler observations", "host/CUPTI clock mapping", "collector-off/on overhead", "MIG scope metadata"}}
+	result = &NativeResult{HostClockDomain: "process_monotonic", NumericalGate: "unavailable", Qualification: "partial", Device: cfg.Device, SourceSHA256: digestBytes([]byte(nativeSource)), RemainingGates: []string{"scheduler observations", "host/CUPTI clock mapping", "collector-off/on overhead", "MIG scope metadata", "concurrent workload attribution", "device-bottleneck negative control"}}
 	var clockID [16]byte
 	if _, err := rand.Read(clockID[:]); err != nil {
 		return result, err
@@ -148,6 +148,15 @@ func RunNative(ctx context.Context, cfg NativeConfig) (result *NativeResult, ret
 	}
 	result.LeaseDir, result.LeaseOwner = lease.Dir(), lease.Owner()
 	defer func() { retErr = errors.Join(retErr, lease.Release()) }()
+	ownerBytes, err := os.ReadFile(filepath.Join(lease.Dir(), "owner"))
+	if err != nil {
+		return result, fmt.Errorf("native lease owner: %w", err)
+	}
+	result.LeaseOwner, err = cudalock.ParseOwner(ownerBytes)
+	if err != nil {
+		return result, err
+	}
+
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	dev, err := cuda.NewDevice(cfg.Device)
