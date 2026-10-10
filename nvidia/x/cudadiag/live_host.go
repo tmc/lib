@@ -136,6 +136,9 @@ func CollectHostEvidence(ctx context.Context, cfg cudatracehost.Config, tid uint
 		err = errors.Join(err, e)
 	}
 	out.Receipt = hostReceipt(out, warnings)
+	if named, ok := raw.(interface{ Name() string }); ok && named.Name() != "" {
+		out.Receipt.InputPath = named.Name()
+	}
 	value := float64(out.Records)
 	out.Findings = []tracecontract.Finding{tracecontract.Admit("received-host-records", "received_host_records", tracecontract.FindingObserved, "raw transport records retained; not a complete API or GPU count", &value, "received_records", []tracecontract.Requirement{{Name: "raw_artifact", ArtifactDigest: out.RawSHA256}}, tracecontract.EvidenceContext{Receipt: out.Receipt, Artifacts: []string{out.RawSHA256}})}
 	return out, err
