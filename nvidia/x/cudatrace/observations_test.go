@@ -99,7 +99,7 @@ func TestHostObservationClock(t *testing.T) {
 }
 func observationTelemetry() (nvtelemetry.Manifest, []nvtelemetry.Sample) {
 	m := nvtelemetry.Manifest{ClockMonotonicDomain: "process_local", ClockMonotonicEpochID: "proc-A", Devices: []nvtelemetry.DeviceMetadata{{UUID: "GPU"}}}
-	rs := []nvtelemetry.Reading{{Name: nvtelemetry.MetricMemoryUsedBytes, Unit: nvtelemetry.UnitBytes, DeviceUUID: "GPU", IsInt: true, IntValue: 1<<53 + 1}, {Name: nvtelemetry.MetricTotalEnergyMJ, Unit: nvtelemetry.UnitMillijoules, DeviceUUID: "GPU", IsInt: true, IntValue: math.MaxUint64}, {Name: nvtelemetry.MetricPowerUsageMW, Unit: nvtelemetry.UnitMilliwatts, DeviceUUID: "GPU", Evidence: nvtelemetry.EvidenceUnavailable, UnavailableReason: "not_supported"}}
+	rs := []nvtelemetry.Reading{{Name: nvtelemetry.MetricMemoryUsedBytes, Unit: nvtelemetry.UnitBytes, DeviceUUID: "GPU", Evidence: nvtelemetry.EvidenceMeasured, IsInt: true, IntValue: 1<<53 + 1}, {Name: nvtelemetry.MetricTotalEnergyMJ, Unit: nvtelemetry.UnitMillijoules, DeviceUUID: "GPU", Evidence: nvtelemetry.EvidenceMeasured, IsInt: true, IntValue: math.MaxUint64}, {Name: nvtelemetry.MetricPowerUsageMW, Unit: nvtelemetry.UnitMilliwatts, DeviceUUID: "GPU", Evidence: nvtelemetry.EvidenceUnavailable, UnavailableReason: "not_supported"}}
 	return m, []nvtelemetry.Sample{{QueryStartNanos: 0, QueryEndNanos: 10, Readings: rs}}
 }
 func TestTelemetryExactIntegers(t *testing.T) {
@@ -207,7 +207,7 @@ func ExampleWriteHostObservations() {
 }
 
 func TestTelemetryCounterSegments(t *testing.T) {
-	for _, boundary := range []string{"unavailable", "omitted", "clock_discontinuity", "unsigned_overflow"} {
+	for _, boundary := range []string{"unavailable", "missing_evidence", "omitted", "clock_discontinuity", "unsigned_overflow"} {
 		t.Run(boundary, func(t *testing.T) {
 			m, s := observationTelemetry()
 			reading := s[0].Readings[0]
@@ -216,6 +216,8 @@ func TestTelemetryCounterSegments(t *testing.T) {
 			case "unavailable":
 				samples[1].Readings[0].Evidence = nvtelemetry.EvidenceUnavailable
 				samples[1].Readings[0].UnavailableReason = "unsupported"
+			case "missing_evidence":
+				samples[1].Readings[0].Evidence = ""
 			case "omitted":
 				samples[1].Readings = nil
 			case "clock_discontinuity":
@@ -250,6 +252,52 @@ func TestTelemetryCounterSegments(t *testing.T) {
 			}
 			if len(counterTracks) < 2 || counterTracks[0] == counterTracks[len(counterTracks)-1] {
 				t.Fatalf("counter crossed %s: %v", boundary, counterTracks)
+			}
+		})
+	}
+}
+
+func TestTelemetryEvidenceStatuses(t *testing.T) {
+	for _, tt := range []struct {
+		name, evidence, event string
+		numeric               bool
+	}{
+		{"measured", nvtelemetry.EvidenceMeasured, "reading_metadata", true},
+		{"derived", nvtelemetry.EvidenceDerived, "reading_metadata", true},
+		{"unavailable", nvtelemetry.EvidenceUnavailable, "unavailable", false},
+		{"missing evidence", "", "unknown", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, s := observationTelemetry()
+			s[0].Readings = s[0].Readings[:1]
+			r := &s[0].Readings[0]
+			r.Evidence = tt.evidence
+			r.IntValue = 9
+			if tt.evidence == nvtelemetry.EvidenceUnavailable {
+				r.UnavailableReason = "not_supported"
+			}
+			var out bytes.Buffer
+			if _, err := cudatrace.WriteTelemetryCounters(&out, m, s, 1); err != nil {
+				t.Fatal(err)
+			}
+			numeric, status := false, false
+			for _, packet := range observationFields(t, out.Bytes()) {
+				for _, f := range observationFields(t, packet.data) {
+					if f.number != perfetto.FieldPacketTrackEvent {
+						continue
+					}
+					for _, event := range observationFields(t, f.data) {
+						if event.number == perfetto.FieldTrackEventCounterValue || event.number == perfetto.FieldTrackEventDoubleCounterVal {
+							numeric = true
+						}
+						if event.number == perfetto.FieldTrackEventName && string(event.data) == tt.event {
+							status = true
+						}
+					}
+				}
+			}
+			if numeric != tt.numeric || !status {
+				t.Fatalf("numeric=%v status=%v expected=%v,%q", numeric, status, tt.numeric, tt.event)
 			}
 		})
 	}

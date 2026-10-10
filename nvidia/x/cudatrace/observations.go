@@ -94,8 +94,8 @@ func WriteHostObservations(w io.Writer, clock ObservationClock, events []cudapro
 
 // WriteTelemetryCounters exports numerical readings in their query clock.
 // Query start is an observation placement, never a sensor timestamp. Unavailable
-// readings and uint64 values above MaxInt64 are annotated instants instead of
-// interpolatable numerical counters; the exact integer is retained. limit
+// and missing-status readings produce annotated instants rather than numerical
+// counters. Values above MaxInt64 retain their exact integers in annotations. limit
 // bounds the total readings and tracks, including unavailable readings.
 // Preserve the returned report and original JSONL in the snapshot bundle.
 // Each counter track is a diagnostic view. Viewers may extend its final value;
@@ -198,9 +198,12 @@ func WriteTelemetryCounters(w io.Writer, manifest nvtelemetry.Manifest, samples 
 			if r.HasQueryBounds {
 				ts = uint64(r.QueryStartNanos)
 			}
-			annotations := []perfetto.DebugAnnotation{perfetto.NewStringAnnotation("timestamp_semantics", "query_start_not_sensor"), perfetto.NewStringAnnotation("clock_domain", clock.Domain), perfetto.NewStringAnnotation("clock_epoch", clock.Epoch)}
+			annotations := []perfetto.DebugAnnotation{perfetto.NewStringAnnotation("timestamp_semantics", "query_start_not_sensor"), perfetto.NewStringAnnotation("clock_domain", clock.Domain), perfetto.NewStringAnnotation("clock_epoch", clock.Epoch), perfetto.NewStringAnnotation("evidence", r.Evidence)}
 			name := "reading_metadata"
-			if !r.IsAvailable() {
+			if r.Evidence == "" {
+				name = "unknown"
+				annotations = append(annotations, perfetto.NewStringAnnotation("reason", r.UnavailableReason))
+			} else if !r.IsAvailable() {
 				name = "unavailable"
 				annotations = append(annotations, perfetto.NewStringAnnotation("reason", r.UnavailableReason))
 			} else if r.IsInt && r.IntValue > math.MaxInt64 {
