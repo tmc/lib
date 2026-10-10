@@ -11,13 +11,14 @@ import (
 
 // Sentinel errors for collective stall identity validation.
 var (
-	ErrTruncatedHash      = errors.New("ncclinspector: truncated communicator hash")
-	ErrInvalidHash        = errors.New("ncclinspector: invalid communicator hash")
-	ErrRankMismatch       = errors.New("ncclinspector: rank ordinal out of bounds")
-	ErrDuplicateSequence  = errors.New("ncclinspector: duplicate collective sequence on rank")
-	ErrRankRestarted      = errors.New("ncclinspector: rank restart or sequence rewind detected")
-	ErrIncompatibleClocks = errors.New("ncclinspector: incompatible clock domains")
-	ErrMissingRanks       = errors.New("ncclinspector: missing collective rank observation")
+	ErrTruncatedHash       = errors.New("ncclinspector: truncated communicator hash")
+	ErrInvalidHash         = errors.New("ncclinspector: invalid communicator hash")
+	ErrRankMismatch        = errors.New("ncclinspector: rank ordinal out of bounds")
+	ErrDuplicateSequence   = errors.New("ncclinspector: duplicate collective sequence on rank")
+	ErrRankRestarted       = errors.New("ncclinspector: rank restart or sequence rewind detected")
+	ErrIncompatibleClocks  = errors.New("ncclinspector: incompatible clock domains")
+	ErrMissingRanks        = errors.New("ncclinspector: missing collective rank observation")
+	ErrObservationCapacity = errors.New("ncclinspector: observation capacity exhausted")
 )
 
 // Stage represents one distinct phase in a collective operation's lifecycle.
@@ -43,6 +44,11 @@ type ClockMapping struct {
 	Domain        ClockDomain
 	OffsetNS      int64
 	UncertaintyNS int64 // measured uncertainty (+/- nanoseconds, must be non-negative)
+	// ReferenceDomain and ReferenceEpoch identify the destination clock.
+	// EvidenceRef must name the measurement used for an inter-host mapping.
+	ReferenceDomain ClockDomain
+	ReferenceEpoch  string
+	EvidenceRef     string
 }
 
 // BoundedTimestamp represents a timestamp in nanoseconds with measured uncertainty.
@@ -64,10 +70,14 @@ func (bt BoundedTimestamp) Aligned(m ClockMapping) (BoundedTimestamp, error) {
 		return BoundedTimestamp{}, fmt.Errorf("%w: timestamp overflow", ErrIncompatibleClocks)
 	}
 	unc := bt.UncertaintyNS + m.UncertaintyNS
+	domain := m.Domain
+	if m.ReferenceDomain != "" {
+		domain = m.ReferenceDomain
+	}
 	return BoundedTimestamp{
 		Nanoseconds:   bt.Nanoseconds + m.OffsetNS,
 		UncertaintyNS: unc,
-		Domain:        m.Domain,
+		Domain:        domain,
 	}, nil
 }
 
@@ -85,7 +95,8 @@ type CollectiveObservation struct {
 	ProducerRevision string
 	// ClockEpoch identifies an explicitly mapped common clock epoch. A clock
 	// domain name alone does not establish synchronization across hosts.
-	ClockEpoch string
+	ClockEpoch       string
+	ClockEvidenceRef string
 
 	// Explicit separate stages
 	HostEnqueueStart BoundedTimestamp
@@ -249,16 +260,13 @@ func ObservationFromRecord(r Record, clock ClockMapping) (CollectiveObservation,
 		}
 
 		if len(ts.KernelEvents) > 0 {
-			var minStart, maxStop, maxRecord uint64
+			var minStart, maxStop uint64
 			for i, ke := range ts.KernelEvents {
 				if i == 0 || ke.KernelStartTS < minStart {
 					minStart = ke.KernelStartTS
 				}
 				if i == 0 || ke.KernelStopTS > maxStop {
 					maxStop = ke.KernelStopTS
-				}
-				if i == 0 || ke.KernelRecordTS > maxRecord {
-					maxRecord = ke.KernelRecordTS
 				}
 			}
 			if minStart > 0 && maxStop >= minStart {
@@ -274,18 +282,51 @@ func ObservationFromRecord(r Record, clock ClockMapping) (CollectiveObservation,
 				}
 				obs.HasDeviceActivity = true
 			}
-			if maxRecord >= maxStop {
-				obs.Completion = BoundedTimestamp{
-					Nanoseconds:   int64(maxRecord) * 1000,
-					UncertaintyNS: clock.UncertaintyNS,
-					Domain:        clock.Domain,
-				}
-				obs.HasCompletion = true
-			}
+			// kernel_record_ts is record publication, not independently observed
+			// collective completion. Callers must supply completion evidence.
 		}
 	}
 	// Aggregate duration and record publication time do not establish a
 	// device start/end interval. Preserve missing stage evidence.
+	if clock.ReferenceEpoch != "" || clock.ReferenceDomain != "" || clock.EvidenceRef != "" || clock.OffsetNS != 0 {
+		if clock.ReferenceEpoch == "" || clock.ReferenceDomain == "" || clock.EvidenceRef == "" {
+			return CollectiveObservation{}, fmt.Errorf("%w: incomplete mapping evidence", ErrIncompatibleClocks)
+		}
+		align := func(ts *BoundedTimestamp) error {
+			// The record has no independent timestamp uncertainty; the mapping
+			// uncertainty is added exactly once by Aligned.
+			ts.UncertaintyNS = 0
+			mapped, err := ts.Aligned(clock)
+			if err != nil {
+				return err
+			}
+			*ts = mapped
+			return nil
+		}
+		if obs.HasHostEnqueue {
+			if err := align(&obs.HostEnqueueStart); err != nil {
+				return CollectiveObservation{}, err
+			}
+			if err := align(&obs.HostEnqueueEnd); err != nil {
+				return CollectiveObservation{}, err
+			}
+		}
+		if obs.HasDeviceActivity {
+			if err := align(&obs.DeviceStart); err != nil {
+				return CollectiveObservation{}, err
+			}
+			if err := align(&obs.DeviceEnd); err != nil {
+				return CollectiveObservation{}, err
+			}
+		}
+		if obs.HasCompletion {
+			if err := align(&obs.Completion); err != nil {
+				return CollectiveObservation{}, err
+			}
+		}
+		obs.ClockEpoch = clock.ReferenceEpoch
+		obs.ClockEvidenceRef = clock.EvidenceRef
+	}
 
 	return obs, nil
 }
@@ -296,7 +337,12 @@ type TwoRankAttributor struct {
 	activePID    map[string]map[int]int    // [commHash][rank] -> pid
 	lastSeq      map[string]map[int]uint64 // [commHash][rank] -> last observed sequence
 	observations map[string]map[uint64]map[int]CollectiveObservation
+	count        int
+	limit        int
+	rankSources  map[string]map[int]rankSource
 }
+
+type rankSource struct{ hostname, revision string }
 
 // NewTwoRankAttributor creates an initialized TwoRankAttributor.
 func NewTwoRankAttributor() *TwoRankAttributor {
@@ -304,6 +350,8 @@ func NewTwoRankAttributor() *TwoRankAttributor {
 		activePID:    make(map[string]map[int]int),
 		lastSeq:      make(map[string]map[int]uint64),
 		observations: make(map[string]map[uint64]map[int]CollectiveObservation),
+		limit:        4096,
+		rankSources:  make(map[string]map[int]rankSource),
 	}
 }
 
@@ -325,6 +373,14 @@ func (a *TwoRankAttributor) AddObservation(obs CollectiveObservation) error {
 	}
 	if obs.HostPID <= 0 {
 		return errors.New("ncclinspector: invalid process ID")
+	}
+	if a.count >= a.limit {
+		return ErrObservationCapacity
+	}
+	if sources := a.rankSources[obs.CommunicatorHash]; sources != nil {
+		if prior, exists := sources[obs.Rank]; exists && prior != (rankSource{obs.Hostname, obs.ProducerRevision}) {
+			return fmt.Errorf("%w: rank host or producer changed", ErrRankRestarted)
+		}
 	}
 
 	check := func(ts BoundedTimestamp) error {
@@ -366,6 +422,9 @@ func (a *TwoRankAttributor) AddObservation(obs CollectiveObservation) error {
 	// Verify active process identity and sequence monotonicity for communicator & rank
 	pids, ok := a.activePID[obs.CommunicatorHash]
 	if !ok {
+		if len(a.activePID) >= a.limit {
+			return ErrObservationCapacity
+		}
 		pids = make(map[int]int)
 		a.activePID[obs.CommunicatorHash] = pids
 	}
@@ -383,6 +442,9 @@ func (a *TwoRankAttributor) AddObservation(obs CollectiveObservation) error {
 		a.lastSeq[obs.CommunicatorHash] = seqs
 	}
 	if last, exists := seqs[obs.Rank]; exists {
+		if obs.Sequence == last {
+			return ErrDuplicateSequence
+		}
 		if obs.Sequence < last {
 			return fmt.Errorf("%w: sequence rewind from %d to %d on comm %s rank %d", ErrRankRestarted, last, obs.Sequence, obs.CommunicatorHash, obs.Rank)
 		}
@@ -404,6 +466,11 @@ func (a *TwoRankAttributor) AddObservation(obs CollectiveObservation) error {
 	}
 
 	seqMap[obs.Rank] = obs
+	if a.rankSources[obs.CommunicatorHash] == nil {
+		a.rankSources[obs.CommunicatorHash] = make(map[int]rankSource)
+	}
+	a.rankSources[obs.CommunicatorHash][obs.Rank] = rankSource{obs.Hostname, obs.ProducerRevision}
+	a.count++
 	seqs[obs.Rank] = obs.Sequence
 	return nil
 }
@@ -512,7 +579,7 @@ func (a *TwoRankAttributor) Attribute(commHash string, seq uint64) (TwoRankDelay
 		report.Reason = "no shared observed stage"
 		return report, nil
 	}
-	if r0.Hostname != r1.Hostname && (r0.ClockEpoch == "" || r0.ClockEpoch != r1.ClockEpoch) {
+	if r0.Hostname != r1.Hostname && (r0.Hostname == "" || r1.Hostname == "" || r0.ClockEpoch == "" || r0.ClockEpoch != r1.ClockEpoch || r0.ClockEvidenceRef == "" || r1.ClockEvidenceRef == "") {
 		report.Diagnosis = DiagnosisIncompatibleClocks
 		report.Reason = "cross-host clock mapping evidence missing"
 		return report, nil
@@ -630,6 +697,18 @@ func (a *TwoRankAttributor) Attribute(commHash string, seq uint64) (TwoRankDelay
 	report.Admitted = true
 	report.DelayedRank = -1
 	return report, nil
+}
+
+// Forget releases the retained observations for a reported collective.
+// Rank identity and the last accepted sequence remain retained to detect
+// restarts and rewinds. A new capture run should use a new attributor.
+func (a *TwoRankAttributor) Forget(commHash string, seq uint64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if sequences := a.observations[commHash]; sequences != nil {
+		a.count -= len(sequences[seq])
+		delete(sequences, seq)
+	}
 }
 
 func abs(n int64) int64 {

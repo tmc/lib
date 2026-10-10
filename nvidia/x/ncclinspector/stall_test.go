@@ -75,7 +75,7 @@ func TestObservationFromRecord_Verbose(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if !obs.HasHostEnqueue || !obs.HasDeviceActivity || !obs.HasCompletion {
+	if !obs.HasHostEnqueue || !obs.HasDeviceActivity || obs.HasCompletion {
 		t.Fatalf("stages missing: host=%v dev=%v comp=%v", obs.HasHostEnqueue, obs.HasDeviceActivity, obs.HasCompletion)
 	}
 	if obs.HostEnqueueStart.Nanoseconds <= 0 || obs.HostEnqueueEnd.Nanoseconds < obs.HostEnqueueStart.Nanoseconds {
@@ -84,8 +84,8 @@ func TestObservationFromRecord_Verbose(t *testing.T) {
 	if obs.DeviceStart.Nanoseconds < obs.HostEnqueueStart.Nanoseconds {
 		t.Fatalf("device start %d before host enqueue %d", obs.DeviceStart.Nanoseconds, obs.HostEnqueueStart.Nanoseconds)
 	}
-	if obs.Completion.Nanoseconds < obs.DeviceEnd.Nanoseconds {
-		t.Fatalf("completion %d before device end %d", obs.Completion.Nanoseconds, obs.DeviceEnd.Nanoseconds)
+	if obs.HasCompletion {
+		t.Fatal("record publication was promoted to completion")
 	}
 	if obs.TransportObserved {
 		t.Fatal("transport observation should remain unobserved (false)")
@@ -106,6 +106,7 @@ func TestAttributeTwoRankDelay_HostEnqueueSkew(t *testing.T) {
 		HostPID:           1001,
 		Hostname:          "node-0",
 		ClockEpoch:        "synthetic-known-clock",
+		ClockEvidenceRef:  "synthetic-mapping",
 		HostEnqueueStart:  ncclinspector.BoundedTimestamp{Nanoseconds: 1_000_000, UncertaintyNS: 500, Domain: ncclinspector.ClockDomainHostMonotonic},
 		HostEnqueueEnd:    ncclinspector.BoundedTimestamp{Nanoseconds: 1_010_000, UncertaintyNS: 500, Domain: ncclinspector.ClockDomainHostMonotonic},
 		DeviceStart:       ncclinspector.BoundedTimestamp{Nanoseconds: 1_020_000, UncertaintyNS: 500, Domain: ncclinspector.ClockDomainHostMonotonic},
@@ -125,6 +126,7 @@ func TestAttributeTwoRankDelay_HostEnqueueSkew(t *testing.T) {
 		HostPID:           1002,
 		Hostname:          "node-1",
 		ClockEpoch:        "synthetic-known-clock",
+		ClockEvidenceRef:  "synthetic-mapping",
 		HostEnqueueStart:  ncclinspector.BoundedTimestamp{Nanoseconds: 10_000_000, UncertaintyNS: 500, Domain: ncclinspector.ClockDomainHostMonotonic},
 		HostEnqueueEnd:    ncclinspector.BoundedTimestamp{Nanoseconds: 10_010_000, UncertaintyNS: 500, Domain: ncclinspector.ClockDomainHostMonotonic},
 		DeviceStart:       ncclinspector.BoundedTimestamp{Nanoseconds: 10_020_000, UncertaintyNS: 500, Domain: ncclinspector.ClockDomainHostMonotonic},
