@@ -42,7 +42,7 @@ func (p InterventionPlan) Validate() error {
 	if p.InterventionType == "" {
 		return errors.New("intervention plan: missing intervention type")
 	}
-	if p.StoppingRules.OracleTolerance < 0 {
+	if !finiteNonnegative(p.StoppingRules.OracleTolerance) || !finiteNonnegative(p.StoppingRules.MinEffectSize) || p.StoppingRules.MinEffectSize > 1 {
 		return errors.New("intervention plan: negative oracle tolerance")
 	}
 	return nil
@@ -51,6 +51,9 @@ func (p InterventionPlan) Validate() error {
 // CheckNumericalCorrectness compares test outputs against control reference outputs.
 // It verifies that numerical correctness was preserved under the intervention.
 func CheckNumericalCorrectness(controlOut, interventionOut []float64, tolerance float64) error {
+	if !finiteNonnegative(tolerance) {
+		return errors.New("invalid oracle tolerance")
+	}
 	if len(controlOut) == 0 || len(interventionOut) == 0 {
 		return errors.New("empty output slice for correctness oracle evaluation")
 	}
@@ -149,3 +152,5 @@ func EvaluateIntervention(
 
 	return receipt, nil
 }
+
+func finiteNonnegative(v float64) bool { return v >= 0 && !math.IsNaN(v) && !math.IsInf(v, 0) }

@@ -117,6 +117,7 @@ func Diagnose(target cudaworkload.WorkloadIdentity, opID cudaworkload.OpID, in D
 		},
 		{
 			Name:             "clock_uncertainty_bound",
+			ClockDomain:      in.WallInterval.Clock,
 			Description:      "cross-domain clock uncertainty must be within tolerance",
 			MaxUncertaintyNS: thresh.MaxUncertaintyNS,
 		},
@@ -143,7 +144,7 @@ func Diagnose(target cudaworkload.WorkloadIdentity, opID cudaworkload.OpID, in D
 
 	evCtx := tracecontract.EvidenceContext{
 		Receipt:      in.Receipt,
-		Intervals:    []tracecontract.Interval{in.WallInterval},
+		Intervals:    diagnosticIntervals(in),
 		HasReturn:    allReturnsPresent,
 		ClockDomain:  in.Receipt.ClockDomain,
 		Intervention: in.Intervention,
@@ -158,7 +159,16 @@ func Diagnose(target cudaworkload.WorkloadIdentity, opID cudaworkload.OpID, in D
 		targetTID = in.Sched.TID
 	}
 
-	if !in.Sched.Matches(target.Process, targetTID) {
+	if err := in.Sched.Validate(target.Process, targetTID); err != nil {
+		reason := tracecontract.ReasonIdentityMismatch
+		if !in.Sched.ProbePresent {
+			reason = tracecontract.ReasonProbeMissing
+		} else if in.Sched.UnknownLoss {
+			reason = tracecontract.ReasonUnknownLoss
+		} else if in.Sched.Loss > 0 {
+			reason = tracecontract.ReasonLossExceeded
+		}
+
 		finding := tracecontract.Admit(
 			fmt.Sprintf("diag-%s-%d", opID.String(), targetTID),
 			"scheduler_identity_match",
@@ -171,12 +181,12 @@ func Diagnose(target cudaworkload.WorkloadIdentity, opID cudaworkload.OpID, in D
 		)
 		finding.Admission.Admitted = false
 		finding.Admission.Status = "withheld"
-		finding.Admission.ReasonCode = tracecontract.ReasonIdentityMismatch
-		finding.Admission.Reason = "scheduler evidence does not match target PID/TID"
+		finding.Admission.ReasonCode = reason
+		finding.Admission.Reason = err.Error()
 
 		res.Mechanism = MechanismWithheld
 		res.Admitted = false
-		res.WithheldReason = tracecontract.ReasonIdentityMismatch
+		res.WithheldReason = reason
 		res.PrimaryFinding = finding
 		res.Findings = []tracecontract.Finding{finding}
 		return res
@@ -319,4 +329,19 @@ func Diagnose(target cudaworkload.WorkloadIdentity, opID cudaworkload.OpID, in D
 
 	res.Findings = append(res.Findings, res.PrimaryFinding)
 	return res
+}
+
+// diagnosticIntervals keeps every interval subject to clock and capture bounds.
+func diagnosticIntervals(in DiagnosticInput) []tracecontract.Interval {
+	out := []tracecontract.Interval{in.WallInterval}
+	for _, h := range in.HostCalls {
+		out = append(out, h.Span)
+	}
+	for _, k := range in.Kernels {
+		out = append(out, k.Span)
+	}
+	for _, s := range in.Sched.Intervals {
+		out = append(out, s.Span)
+	}
+	return out
 }
