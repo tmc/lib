@@ -61,7 +61,7 @@ func (t *Tracker) Observe(e Event) error {
 		t.incomplete = true
 		return nil
 	}
-	if e.AsyncMemory != nil {
+	if e.AsyncMemory != nil || (e.Control != nil && e.Control.Scope == "context" && e.Control.Operation != "get_current") {
 		t.incomplete = true
 		return nil
 	}
