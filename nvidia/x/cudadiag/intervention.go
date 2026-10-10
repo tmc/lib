@@ -22,14 +22,16 @@ type StoppingRules struct {
 
 // InterventionPlan defines a paired intervention to verify a hypothesized bottleneck mechanism.
 type InterventionPlan struct {
-	HypothesisID      string                        `json:"hypothesis_id"`
-	TargetWorkload    cudaworkload.WorkloadIdentity `json:"target_workload"`
-	CorrectnessOracle string                        `json:"correctness_oracle"`
-	InterventionType  string                        `json:"intervention_type"`
-	Ordering          string                        `json:"ordering"`
-	DeviceSettings    map[string]string             `json:"device_settings,omitempty"`
-	CollectorSettings map[string]string             `json:"collector_settings,omitempty"`
-	StoppingRules     StoppingRules                 `json:"stopping_rules"`
+	HypothesisID   string                        `json:"hypothesis_id"`
+	TargetWorkload cudaworkload.WorkloadIdentity `json:"target_workload"`
+	// ReferenceOutput contains independently computed expected values for both arms.
+	ReferenceOutput   []float64         `json:"reference_output"`
+	CorrectnessOracle string            `json:"correctness_oracle"`
+	InterventionType  string            `json:"intervention_type"`
+	Ordering          string            `json:"ordering"`
+	DeviceSettings    map[string]string `json:"device_settings,omitempty"`
+	CollectorSettings map[string]string `json:"collector_settings,omitempty"`
+	StoppingRules     StoppingRules     `json:"stopping_rules"`
 }
 
 // Validate checks the structural completeness of the intervention plan.
@@ -37,8 +39,16 @@ func (p InterventionPlan) Validate() error {
 	if p.HypothesisID != string(MechanismHostSubmissionDelay) && p.HypothesisID != string(MechanismDeviceBottleneck) {
 		return errors.New("intervention plan: missing hypothesis ID")
 	}
-	if p.TargetWorkload.Process.PID == 0 || p.TargetWorkload.Process.Generation == 0 || p.TargetWorkload.RunID == "" || p.Ordering == "" || p.StoppingRules.MaxTrials <= 0 || p.StoppingRules.MaxTrials > 65536 {
+	if p.TargetWorkload.Process.PID == 0 || p.TargetWorkload.Process.Generation == 0 || p.TargetWorkload.RunID == "" || p.Ordering == "" || p.StoppingRules.MaxTrials < 2 || p.StoppingRules.MaxTrials > 65536 {
 		return errors.New("intervention plan: incomplete workload or stopping protocol")
+	}
+	if len(p.ReferenceOutput) == 0 || len(p.ReferenceOutput) > 1<<20 {
+		return errors.New("intervention plan: missing or oversized independent reference output")
+	}
+	for _, value := range p.ReferenceOutput {
+		if math.IsNaN(value) || math.IsInf(value, 0) {
+			return errors.New("intervention plan: nonfinite reference output")
+		}
 	}
 	if p.CorrectnessOracle == "" {
 		return errors.New("intervention plan: missing correctness oracle specification")
@@ -107,12 +117,13 @@ func EvaluateIntervention(
 		return receipt, err
 	}
 
-	if !control.Admitted || !intervention.Admitted || !control.PrimaryFinding.Admission.Admitted || !intervention.PrimaryFinding.Admission.Admitted || workloadDigest(control.Workload) != workloadDigest(plan.TargetWorkload) || workloadDigest(intervention.Workload) != workloadDigest(plan.TargetWorkload) || control.OpID == 0 || control.OpID != intervention.OpID {
+	if !control.Admitted || !intervention.Admitted || !control.PrimaryFinding.Admission.Admitted || !intervention.PrimaryFinding.Admission.Admitted || workloadDigest(control.Workload) != workloadDigest(plan.TargetWorkload) || workloadDigest(intervention.Workload) != workloadDigest(plan.TargetWorkload) || control.OpID == 0 || intervention.OpID == 0 {
 		return receipt, errors.New("intervention: unadmitted or mismatched paired evidence")
 	}
 	receipt.TestedRule = plan.HypothesisID
 	receipt.WorkloadSHA256 = workloadDigest(plan.TargetWorkload)
 	receipt.OperationID = control.OpID.String()
+	receipt.InterventionOperationID = intervention.OpID.String()
 
 	if err := validInterventionAccounting(control.TimeAccounting); err != nil {
 		return receipt, fmt.Errorf("control accounting: %w", err)
@@ -123,7 +134,11 @@ func EvaluateIntervention(
 
 	// 1. Enforce numerical correctness oracle
 	tol := plan.StoppingRules.OracleTolerance
-	if err := CheckNumericalCorrectness(controlOut, interventionOut, tol); err != nil {
+	if err := CheckNumericalCorrectness(plan.ReferenceOutput, controlOut, tol); err != nil {
+		receipt.Outcome = fmt.Sprintf("control_oracle_failed: %v", err)
+		return receipt, fmt.Errorf("control failed: %w", err)
+	}
+	if err := CheckNumericalCorrectness(plan.ReferenceOutput, interventionOut, tol); err != nil {
 		receipt.Outcome = fmt.Sprintf("correctness_oracle_failed: %v", err)
 		return receipt, fmt.Errorf("intervention failed: %w", err)
 	}

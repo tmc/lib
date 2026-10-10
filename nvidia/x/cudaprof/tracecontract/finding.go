@@ -85,15 +85,16 @@ func (i Interval) Duration() int64 {
 type InterventionReceipt struct {
 	// TestedRule and workload/operation identities scope confirmation. Legacy
 	// receipts lacking these fields cannot confirm a workload-specific mechanism.
-	TestedRule         string `json:"tested_rule,omitempty"`
-	WorkloadSHA256     string `json:"workload_sha256,omitempty"`
-	OperationID        string `json:"operation_id,omitempty"`
-	InterventionSHA256 string `json:"intervention_sha256"`
-	ControlSHA256      string `json:"control_sha256"`
-	InterventionName   string `json:"intervention_name"`
-	ControlName        string `json:"control_name"`
-	Outcome            string `json:"outcome"`
-	Verified           bool   `json:"verified"`
+	TestedRule              string `json:"tested_rule,omitempty"`
+	WorkloadSHA256          string `json:"workload_sha256,omitempty"`
+	OperationID             string `json:"operation_id,omitempty"`
+	InterventionOperationID string `json:"intervention_operation_id,omitempty"`
+	InterventionSHA256      string `json:"intervention_sha256"`
+	ControlSHA256           string `json:"control_sha256"`
+	InterventionName        string `json:"intervention_name"`
+	ControlName             string `json:"control_name"`
+	Outcome                 string `json:"outcome"`
+	Verified                bool   `json:"verified"`
 }
 
 // Requirement defines one rule-specific evidence prerequisite.

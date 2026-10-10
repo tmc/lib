@@ -36,6 +36,7 @@ func TestIntervention_VerificationAndOracle(t *testing.T) {
 	ctrlOut := []float64{1.000000, 2.000000, 3.000000}
 	invOut := []float64{1.000001, 2.000000, 3.000002} // within tolerance 1e-5
 
+	plan.ReferenceOutput = []float64{1, 2, 3}
 	receipt, err := EvaluateIntervention(plan, ctrlRes, ctrlOut, invRes, invOut)
 	if err != nil {
 		t.Fatalf("expected successful intervention evaluation, got err: %v; control=%+v intervention=%+v", err, ctrlRes.PrimaryFinding.Admission, invRes.PrimaryFinding.Admission)
@@ -77,6 +78,7 @@ func TestIntervention_NumericalCorrectness(t *testing.T) {
 	invFix := BuildSyntheticFixture(InjectionNone)
 	invRes := Diagnose(invFix.Workload, invFix.OpID, invFix.Input)
 
+	plan.ReferenceOutput = []float64{1, 2, 3}
 	// Case 1: Exceeding tolerance
 	badOut := []float64{1.0, 2.5, 3.0} // diff of 0.5 exceeds 1e-4
 	ctrlOut := []float64{1.0, 2.0, 3.0}
@@ -121,6 +123,7 @@ func TestIntervention_InsufficientEffect(t *testing.T) {
 	invRes := Diagnose(invFix.Workload, invFix.OpID, invFix.Input)
 
 	ctrlOut := []float64{1.0, 2.0}
+	plan.ReferenceOutput = []float64{1, 2}
 	invOut := []float64{1.0, 2.0}
 
 	_, err := EvaluateIntervention(plan, ctrlRes, ctrlOut, invRes, invOut)

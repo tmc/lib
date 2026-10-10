@@ -23,7 +23,7 @@ func TestInterventionScope(t *testing.T) {
 func TestInterventionRejectsUnadmittedPair(t *testing.T) {
 	f := BuildSyntheticFixture(InjectionHostDelay)
 	ctrl := Diagnose(f.Workload, f.OpID, f.Input)
-	plan := InterventionPlan{HypothesisID: string(MechanismHostSubmissionDelay), TargetWorkload: f.Workload, CorrectnessOracle: "exact", InterventionType: "remove_delay", Ordering: "ABBA", StoppingRules: StoppingRules{MaxTrials: 4}}
+	plan := InterventionPlan{HypothesisID: string(MechanismHostSubmissionDelay), TargetWorkload: f.Workload, ReferenceOutput: []float64{1}, CorrectnessOracle: "exact", InterventionType: "remove_delay", Ordering: "ABBA", StoppingRules: StoppingRules{MaxTrials: 4}}
 	inv := ctrl
 	inv.Admitted = false
 	if _, err := EvaluateIntervention(plan, ctrl, []float64{1}, inv, []float64{1}); err == nil {
@@ -41,7 +41,7 @@ func TestInterventionRejectsUnadmittedPair(t *testing.T) {
 func TestInterventionNegativeAccounting(t *testing.T) {
 	f := BuildSyntheticFixture(InjectionHostDelay)
 	ctrl := Diagnose(f.Workload, f.OpID, f.Input)
-	plan := InterventionPlan{HypothesisID: string(MechanismHostSubmissionDelay), TargetWorkload: f.Workload, CorrectnessOracle: "exact", InterventionType: "remove_delay", Ordering: "declared AB", StoppingRules: StoppingRules{MaxTrials: 4}}
+	plan := InterventionPlan{HypothesisID: string(MechanismHostSubmissionDelay), TargetWorkload: f.Workload, ReferenceOutput: []float64{1}, CorrectnessOracle: "exact", InterventionType: "remove_delay", Ordering: "declared AB", StoppingRules: StoppingRules{MaxTrials: 4}}
 	for _, edit := range []func(*TimeAccounting){
 		func(a *TimeAccounting) { a.HostAPIDuration = -1 },
 		func(a *TimeAccounting) { a.BusyDuration = -1 },
@@ -53,5 +53,33 @@ func TestInterventionNegativeAccounting(t *testing.T) {
 		if receipt, err := EvaluateIntervention(plan, ctrl, []float64{1}, inv, []float64{1}); err == nil || receipt.Verified {
 			t.Fatal("contradictory caller-admitted accounting confirmed")
 		}
+	}
+}
+
+func TestInterventionDistinctExecutionOperations(t *testing.T) {
+	f := BuildSyntheticFixture(InjectionHostDelay)
+	ctrl := Diagnose(f.Workload, f.OpID, f.Input)
+	inv := ctrl
+	inv.OpID++
+	inv.TimeAccounting.HostAPIDuration /= 2
+	plan := InterventionPlan{HypothesisID: string(MechanismHostSubmissionDelay), TargetWorkload: f.Workload, ReferenceOutput: []float64{1}, CorrectnessOracle: "exact", InterventionType: "remove_delay", Ordering: "declared AB", StoppingRules: StoppingRules{MaxTrials: 4}}
+	r, err := EvaluateIntervention(plan, ctrl, []float64{1}, inv, []float64{1})
+	if err != nil || !r.Verified || r.OperationID != ctrl.OpID.String() || r.InterventionOperationID != inv.OpID.String() {
+		t.Fatalf("paired executions rejected: %v %+v", err, r)
+	}
+	if !confirms(&r, MechanismHostSubmissionDelay, f.Workload, ctrl.OpID) || confirms(&r, MechanismHostSubmissionDelay, f.Workload, inv.OpID) {
+		t.Fatal("control operation scope lost")
+	}
+}
+
+func TestInterventionRejectsEqualWrongOutputs(t *testing.T) {
+	f := BuildSyntheticFixture(InjectionHostDelay)
+	ctrl := Diagnose(f.Workload, f.OpID, f.Input)
+	inv := ctrl
+	inv.OpID++
+	inv.TimeAccounting.HostAPIDuration /= 2
+	plan := InterventionPlan{HypothesisID: string(MechanismHostSubmissionDelay), TargetWorkload: f.Workload, ReferenceOutput: []float64{1}, CorrectnessOracle: "independent oracle", InterventionType: "remove_delay", Ordering: "declared AB", StoppingRules: StoppingRules{MaxTrials: 4}}
+	if receipt, err := EvaluateIntervention(plan, ctrl, []float64{2}, inv, []float64{2}); err == nil || receipt.Verified {
+		t.Fatal("equal but independently incorrect outputs confirmed")
 	}
 }
