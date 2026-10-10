@@ -10,76 +10,14 @@ var (
 	ErrRelatedBaseline = errors.New("cudasotaeval: related engine cannot be classified as independent baseline")
 )
 
-// DefaultBaselines returns the relevant alternatives defined in sota-evaluation.md.
+// DefaultBaselines returns candidate alternatives, without asserting versions or
+// supported modes. Qualification must supply observed frozen ToolSpec receipts.
 func DefaultBaselines() []Baseline {
 	return []Baseline{
-		{
-			Name:            "NVIDIA Nsight Systems",
-			Category:        "timeline",
-			Version:         "2024.5.1",
-			ComparisonScope: "Host/device timelines and workload correlation",
-			Independent:     true,
-			SupportedModes: []string{
-				"CUDA driver and runtime API tracing",
-				"GPU activity timeline (CUPTI)",
-				"OS runtime scheduler events",
-				"Unified timeline export (nsys-rep)",
-			},
-			UnavailableModes: []string{
-				"Continuous low-overhead background flight recording",
-				"In-process Go goroutine workload identity attribution",
-				"Admitted causal mechanism diagnosis",
-				"Automated regression trial plan generation",
-			},
-		},
-		{
-			Name:            "NVIDIA Nsight Compute",
-			Category:        "kernel_analysis",
-			Version:         "2024.3.0",
-			ComparisonScope: "Kernel-level hardware diagnosis and execution replay",
-			Independent:     true,
-			SupportedModes: []string{
-				"Kernel instruction replay and SASS disassembly",
-				"Detailed SM throughput and memory roofline",
-				"Warp stall and branch divergence analysis",
-			},
-			UnavailableModes: []string{
-				"Continuous monitoring of concurrent production workloads",
-				"Host-side submission delay isolation before API entry",
-				"Multi-stream request-level attribution under concurrency",
-			},
-		},
-		{
-			Name:            "Parca GPU",
-			Category:        "continuous_sampling",
-			Version:         "v0.12.0",
-			ComparisonScope: "Continuous device sampling and profiling",
-			Independent:     true,
-			SupportedModes: []string{
-				"Continuous GPU call stack sampling",
-				"eBPF device profiling",
-			},
-			UnavailableModes: []string{
-				"Discrete request-level exact joins",
-				"Evidence-admitted causal bottleneck diagnosis",
-			},
-		},
-		{
-			Name:            "Beyla / OpenTelemetry eBPF Instrumentation (OBI)",
-			Category:        "host_telemetry",
-			Version:         "v1.8.0",
-			ComparisonScope: "Automatic CUDA host telemetry and exports (related project)",
-			Independent:     false, // Related project; do not count as independent baseline per sota-evaluation.md
-			SupportedModes: []string{
-				"Host uprobe tracing",
-				"OpenTelemetry trace export",
-			},
-			UnavailableModes: []string{
-				"Independent comparison engine (shares underlying tracing paradigms)",
-				"In-process Go workload context injection",
-				"Evidence admission contract gating",
-			},
-		},
+		{Name: "NVIDIA Nsight Systems", Category: "timeline", Version: "unverified", ComparisonScope: "candidate timeline comparator; capabilities require pinned receipts", Independent: true},
+		{Name: "NVIDIA Nsight Compute", Category: "kernel_analysis", Version: "unverified", ComparisonScope: "candidate kernel comparator; capabilities require pinned receipts", Independent: true},
+		{Name: "Parca GPU", Category: "continuous_sampling", Version: "unverified", ComparisonScope: "candidate continuous comparator; capabilities require pinned receipts", Independent: true},
+		{Name: "Beyla / OpenTelemetry eBPF Instrumentation (OBI)", Category: "host_telemetry", Version: "unverified", ComparisonScope: "related comparator; capabilities require pinned receipts", Independent: false},
 	}
 }
 
