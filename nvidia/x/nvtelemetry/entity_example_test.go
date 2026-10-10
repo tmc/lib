@@ -60,3 +60,31 @@ func ExampleNewEntityCache() {
 	fmt.Println(len(c.Get(a, 19)), len(c.Get(a, 20)))
 	// Output: 1 0
 }
+
+func ExampleComposeEntityAssignment() {
+	allocation := nvtelemetry.EntityAssignment{Device: nvtelemetry.DeviceMetadata{UUID: "GPU-a"}, Owner: nvtelemetry.EntityOwner{PodUID: "verified-uid"}, Source: "allocation_export", SourceRevision: "fixture-a", Authoritative: true, State: "assigned", ClockDomain: "monotonic", ClockEpoch: "boot-a", StartNanos: 10, EndNanos: 50, Sharing: "unknown"}
+	execution := allocation
+	execution.Source = "process_binding"
+	execution.SourceRevision = "fixture-b"
+	execution.StartNanos = 20
+	execution.Process = nvtelemetry.EntityProcess{Process: cudaworkload.ProcessGenID{PID: 12, Generation: 400}, BootID: "boot-a", NodeID: "node-a", PIDNamespace: "pid:[100]", HasExecGeneration: true}
+	joined, err := nvtelemetry.ComposeEntityAssignment(allocation, execution)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(joined.StartNanos, joined.EndNanos, len(joined.Provenance), joined.Sharing)
+	// Output: 20 50 2 unknown
+}
+
+func ExampleTransitionEntityAssignment() {
+	previous := nvtelemetry.EntityAssignment{Device: nvtelemetry.DeviceMetadata{UUID: "GPU-a"}, Owner: nvtelemetry.EntityOwner{PodUID: "uid-a"}, Source: "allocation_export", SourceRevision: "fixture-v1", Authoritative: true, State: "assigned", ClockDomain: "monotonic", ClockEpoch: "boot-a", EndNanos: 100, Sharing: "unknown"}
+	next := previous
+	next.Owner.PodUID = "uid-b"
+	next.EndNanos = 200
+	old, current, err := nvtelemetry.TransitionEntityAssignment(previous, next, 50)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(old.EndNanos, current.StartNanos, current.Owner.PodUID)
+	// Output: 50 50 uid-b
+}

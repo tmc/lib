@@ -103,6 +103,171 @@ func TestEntityValidation(t *testing.T) {
 	}
 }
 
+func TestEntityCompositionConsumer(t *testing.T) {
+	allocation := entityAssignment()
+	allocation.Process = EntityProcess{NodeID: "node", BootID: "boot"}
+	allocation.Source = "authenticated_allocation_export"
+	allocation.SourceRevision = "fixture-a"
+	allocation.StartNanos = 10
+	allocation.EndNanos = 90
+	execution := entityAssignment()
+	execution.Source = "independent_process_gpu_binding"
+	execution.SourceRevision = "fixture-b"
+	execution.StartNanos = 20
+	execution.EndNanos = 100
+	composed, err := ComposeEntityAssignment(allocation, execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if composed.StartNanos != 20 || composed.EndNanos != 90 || composed.Process.Process.PID != 12 || composed.Owner.PodUID != "uid-a" || len(composed.Provenance) != 2 || composed.Provenance[0].Source != allocation.Source || composed.Provenance[1].Revision != execution.SourceRevision {
+		t.Fatalf("composition=%+v", composed)
+	}
+	var wire bytes.Buffer
+	if err := WriteEntityExport(&wire, EntityExport{1, []EntityAssignment{composed}}); err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := ReadEntityExport(&wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relations, err := EntityRelationships(decoded.Assignments, "GPU-a", "monotonic", "boot", 30)
+	if err != nil || len(relations) != 1 || len(relations[0].Provenance) != 2 {
+		t.Fatalf("consumer=%+v %v", relations, err)
+	}
+	for _, tt := range []struct {
+		name   string
+		mutate func(*EntityAssignment)
+	}{
+		{"self report", func(a *EntityAssignment) { a.Authoritative = false }},
+		{"display name is not bridge", func(a *EntityAssignment) { a.Owner = EntityOwner{JobID: "worker"} }},
+		{"pod restart", func(a *EntityAssignment) { a.Owner.PodUID = "uid-new" }},
+		{"clock epoch", func(a *EntityAssignment) { a.ClockEpoch = "new" }},
+		{"expired interval", func(a *EntityAssignment) { a.StartNanos = 100; a.EndNanos = 150 }},
+		{"wrong device", func(a *EntityAssignment) { a.Device.UUID = "GPU-b" }},
+		{"node mismatch", func(a *EntityAssignment) { a.Process.NodeID = "new-node" }},
+		{"boot mismatch", func(a *EntityAssignment) { a.Process.BootID = "new-boot" }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			bad := cloneAssignment(allocation)
+			tt.mutate(&bad)
+			if _, err := ComposeEntityAssignment(bad, execution); err == nil {
+				t.Fatal("incorrect exact identity composition")
+			}
+		})
+	}
+	// A conflict is meaningful only when both authorities supply a container ID.
+	allocation.Owner.ContainerID = "container-a"
+	execution.Owner.ContainerID = "container-a"
+	bad := cloneAssignment(execution)
+	bad.Owner.ContainerID = "container-b"
+	if _, err := ComposeEntityAssignment(allocation, bad); err == nil {
+		t.Fatal("container contradiction accepted")
+	}
+	bad = cloneAssignment(execution)
+	bad.Process.HasExecGeneration = false
+	if _, err := ComposeEntityAssignment(allocation, bad); err == nil {
+		t.Fatal("unknown exec composed")
+	}
+	allocation.Owner = EntityOwner{JobID: "42"}
+	execution.Owner = EntityOwner{JobID: "42"}
+	if _, err := ComposeEntityAssignment(allocation, execution); err == nil {
+		t.Fatal("bare reusable job id composed")
+	}
+}
+
+func TestEntityMPSCompositionAndTransition(t *testing.T) {
+	server := entityAssignment().Process
+	server.Process = cudaworkload.ProcessGenID{PID: 99, Generation: 100}
+	server.NamespacePIDs = []uint32{99}
+	var assignments []EntityAssignment
+	for i := range 2 {
+		allocation := entityAssignment()
+		allocation.Source = "mps_allocation"
+		allocation.Sharing = "mps"
+		allocation.MPSRole = "client"
+		allocation.MPSServer = &server
+		allocation.Owner.ContainerID = fmt.Sprintf("client-%d", i)
+		allocation.Process = EntityProcess{NodeID: "node", BootID: "boot"}
+		execution := cloneAssignment(allocation)
+		execution.Source = "process_binding"
+		execution.Process = entityAssignment().Process
+		execution.Process.Process.PID += uint32(i)
+		execution.Process.NamespacePIDs[0] += uint32(i)
+		composed, err := ComposeEntityAssignment(allocation, execution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assignments = append(assignments, composed)
+	}
+	relationships, err := EntityRelationships(assignments, "GPU-a", "monotonic", "boot", 20)
+	if err != nil || len(relationships) != 2 || relationships[0].MPSServer.Process.PID != 99 {
+		t.Fatalf("mps=%+v %v", relationships, err)
+	}
+	bad := cloneAssignment(assignments[0])
+	bad.MPSServer.HasExecGeneration = false
+	if _, err := ComposeEntityAssignment(assignments[0], bad); err == nil {
+		t.Fatal("unverified mps execution accepted")
+	}
+	previous := entityAssignment()
+	next := cloneAssignment(previous)
+	next.Process.ExecGeneration++
+	next.Owner.PodUID = "uid-new"
+	next.StartNanos = 20
+	next.EndNanos = 200
+	old, current, err := TransitionEntityAssignment(previous, next, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old.EndNanos != 50 || current.StartNanos != 50 || current.Process.ExecGeneration != 1 {
+		t.Fatal("transition did not split intervals")
+	}
+	for _, at := range []int64{49, 50} {
+		relations, err := EntityRelationships([]EntityAssignment{old, current}, "GPU-a", "monotonic", "boot", at)
+		if err != nil || len(relations) != 1 {
+			t.Fatal("transition overlap")
+		}
+		if at == 49 && relations[0].Owner.PodUID != "uid-a" || at == 50 && relations[0].Owner.PodUID != "uid-new" {
+			t.Fatal("identity boundary wrong")
+		}
+	}
+	if _, _, err := TransitionEntityAssignment(previous, next, 0); err == nil {
+		t.Fatal("empty historical interval accepted")
+	}
+	next.ClockEpoch = "new"
+	if _, _, err := TransitionEntityAssignment(previous, next, 50); err == nil {
+		t.Fatal("cross-epoch transition accepted")
+	}
+}
+
+func TestEntityMIGComposition(t *testing.T) {
+	allocation := entityAssignment()
+	allocation.Sharing = "mig"
+	allocation.MIGConfigurationEpoch = "config-1"
+	allocation.Device.MIGScope = MIGScopeMIGInstance
+	allocation.Device.MIGParentUUID = "GPU-parent"
+	allocation.Device.HasMIGInstanceID = true
+	allocation.Device.HasMIGComputeInstanceID = true
+	execution := cloneAssignment(allocation)
+	execution.Source = "process_binding"
+	composed, err := ComposeEntityAssignment(allocation, execution)
+	if err != nil || !composed.Device.HasMIGInstanceID || composed.Device.MIGInstanceID != 0 {
+		t.Fatalf("zero MIG ID lost: %+v %v", composed, err)
+	}
+	for _, mutate := range []func(*EntityAssignment){func(a *EntityAssignment) { a.MIGConfigurationEpoch = "config-2" }, func(a *EntityAssignment) { a.Device.MIGParentUUID = "GPU-other" }, func(a *EntityAssignment) { a.Device.MIGInstanceID = 1 }, func(a *EntityAssignment) { a.Device.MIGComputeInstanceID = 1 }} {
+		bad := cloneAssignment(execution)
+		mutate(&bad)
+		if _, err := ComposeEntityAssignment(allocation, bad); err == nil {
+			t.Fatal("MIG identity mutation accepted")
+		}
+	}
+	next := cloneAssignment(execution)
+	next.MIGConfigurationEpoch = "config-2"
+	old, current, err := TransitionEntityAssignment(allocation, next, 50)
+	if err != nil || old.EndNanos != 50 || current.StartNanos != 50 || current.MIGConfigurationEpoch != "config-2" {
+		t.Fatal("explicit MIG transition failed")
+	}
+}
+
 func TestEntityGenerationCache(t *testing.T) {
 	c, err := NewEntityCache(1, 10)
 	if err != nil {
@@ -206,6 +371,15 @@ func TestVendorExportReaders(t *testing.T) {
 	for _, bad := range []string{`{"SLURM_JOB_ID":"42"}`, `{"jobs":[{"job_id":0}]}`, `{"jobs":[{"job_id":1.5}]}`, `{"jobs":[{"job_id":4294967296}]}`} {
 		if _, err := ReadSlurmSqueueJSON(strings.NewReader(bad), s); err == nil {
 			t.Fatal("spoofed or invalid scheduler accepted")
+		}
+	}
+	for _, bad := range []string{
+		`{"jobs":[{"job_id":42,"job_state":["RUNNING","COMPLETED"],"nodes":"node1","tres_alloc_str":"gres/gpu=1"}]}`,
+		`{"jobs":[{"job_id":42,"job_state":["RUNNING"],"nodes":"node1","tres_alloc_str":"gres/gpu=1"},{"job_id":42,"job_state":["COMPLETED"]}]}`,
+		`{"jobs":[{"job_id":42,"job_state":["RUNNING","RUNNING"],"nodes":"node1","tres_alloc_str":"gres/gpu=1"}]}`,
+	} {
+		if _, err := ReadSlurmSqueueJSON(strings.NewReader(bad), s); err == nil {
+			t.Fatal("contradictory scheduler allocation admitted")
 		}
 	}
 }

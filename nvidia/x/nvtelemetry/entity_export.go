@@ -257,16 +257,34 @@ func ReadSlurmSqueueJSON(r io.Reader, snapshot EntitySnapshot) ([]SlurmAllocatio
 		return nil, fmt.Errorf("squeue: too many jobs")
 	}
 	var out []SlurmAllocation
+	seenJobs := make(map[uint64]bool)
 	for _, j := range response.Jobs {
 		id, err := strconv.ParseUint(string(j.JobID), 10, 32)
 		if err != nil || id == 0 {
 			return nil, fmt.Errorf("squeue: invalid job id")
 		}
+		if seenJobs[id] {
+			return nil, fmt.Errorf("squeue: duplicate job id")
+		}
+		seenJobs[id] = true
 		running := false
+		baseStates := 0
+		seenStates := make(map[string]bool)
 		for _, state := range j.State {
+			if seenStates[state] {
+				return nil, fmt.Errorf("squeue: duplicate job state")
+			}
+			seenStates[state] = true
+			switch state {
+			case "PENDING", "RUNNING", "SUSPENDED", "COMPLETED", "CANCELLED", "FAILED", "TIMEOUT", "NODE_FAIL", "PREEMPTED", "BOOT_FAIL", "DEADLINE", "OUT_OF_MEMORY":
+				baseStates++
+			}
 			if state == "RUNNING" {
 				running = true
 			}
+		}
+		if baseStates > 1 {
+			return nil, fmt.Errorf("squeue: contradictory job states")
 		}
 		if !running {
 			continue
