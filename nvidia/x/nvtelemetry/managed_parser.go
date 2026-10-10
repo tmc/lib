@@ -188,6 +188,10 @@ func metricName(s string) bool {
 	return true
 }
 
+func labelName(s string) bool {
+	return metricName(s) && !strings.Contains(s, ":")
+}
+
 func parseExpositionLine(line string, o ExpositionOptions) (ExpositionSample, error) {
 	s := ExpositionSample{Labels: map[string]string{}}
 	i := strings.IndexAny(line, "{ \t")
@@ -212,7 +216,7 @@ func parseExpositionLine(line string, o ExpositionOptions) (ExpositionSample, er
 				return s, fmt.Errorf("exposition: invalid label")
 			}
 			k := strings.TrimSpace(rest[:eq])
-			if !metricName(k) || strings.Contains(k, ":") {
+			if !labelName(k) {
 				return s, fmt.Errorf("exposition: invalid label name")
 			}
 			rest = strings.TrimLeft(rest[eq+1:], " \t")

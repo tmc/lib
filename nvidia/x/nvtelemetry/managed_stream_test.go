@@ -34,7 +34,7 @@ func TestManagedStream(t *testing.T) {
 		t.Fatal(s)
 	}
 	for _, version := range []int{1, 2} {
-		for _, mut := range []string{"valid", "absent", "identity", "unknown timestamp", "label", "sensor", "raw timestamp", "schema", "evidence", "backend", "status", "mapping", "integer", "raw", "digest", "mapped type", "float counter"} {
+		for _, mut := range []string{"valid", "absent", "identity", "unknown timestamp", "label", "colon label", "sensor", "raw timestamp", "schema", "evidence", "backend", "status", "mapping", "integer", "raw", "digest", "mapped type", "float counter"} {
 			t.Run(fmt.Sprintf("%d/%s", version, mut), func(t *testing.T) {
 				sample := s
 				sample.Readings = append([]Reading(nil), s.Readings...)
@@ -78,6 +78,8 @@ func TestManagedStream(t *testing.T) {
 					source.HasExpositionTimestamp = false
 				case "label":
 					source.Labels = map[string]string{"bad-label": "x"}
+				case "colon label":
+					source.Labels = map[string]string{"bad:label": "x"}
 				}
 				var b bytes.Buffer
 				w := NewWriter(&b, CollectorConfig{})
@@ -110,5 +112,10 @@ func TestManagedStream(t *testing.T) {
 	c.QueryStartNanos = -1
 	if _, e := ReadManaged(context.Background(), strings.NewReader("energy{UUID=\"GPU-a\"} 1\n"), c); e == nil {
 		t.Fatal("negative import query accepted")
+	}
+	c.QueryStartNanos = 10
+	c.AllowedLabels = []string{"bad:label"}
+	if _, err := ReadManaged(context.Background(), strings.NewReader("energy{UUID=\"GPU-a\"} 1\n"), c); err == nil {
+		t.Fatal("colon label allowlist accepted")
 	}
 }

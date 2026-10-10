@@ -62,7 +62,7 @@ func ValidateReadingSource(s *ReadingSource) error {
 		return fmt.Errorf("source label limit")
 	}
 	for k, v := range s.Labels {
-		if !metricName(k) || len(k)+len(v) > 256 {
+		if !labelName(k) || len(k)+len(v) > 256 {
 			return fmt.Errorf("invalid source label")
 		}
 	}
@@ -157,7 +157,7 @@ func ReadManaged(ctx context.Context, r io.Reader, c ManagedImport) (Sample, err
 		return out, fmt.Errorf("managed import: label allowlist limit")
 	}
 	for _, k := range c.AllowedLabels {
-		if !metricName(k) {
+		if !labelName(k) {
 			return out, fmt.Errorf("managed import: invalid label allowlist")
 		}
 		allowed[k] = true

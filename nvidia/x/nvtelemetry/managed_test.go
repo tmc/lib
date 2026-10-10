@@ -24,6 +24,8 @@ func TestReadExposition(t *testing.T) {
 	}{
 		{"integer", "energy 9007199254740993 12\n", "", false},
 		{"distinct series", "foo{bar=\"x\"} 1\nfoob{ar=\"x\"} 2\n", "", false},
+		{"colon metric", "foo:bar{x=\"y\"} 1\n", "", false},
+		{"colon label", "foo{bad:label=\"y\"} 1\n", "", true},
 		{"late summary", "metric{quantile=\".9\"} 1\n# TYPE metric summary\n", "", true},
 		{"histogram", "# TYPE latency histogram\nlatency_bucket{le=\"1\"} 3\nlatency_sum 2\nlatency_count 3\n", "", false},
 		{"openmetrics", "# UNIT power watts\npower 1 1.000000001\n# EOF\n", OpenMetrics100, false},
