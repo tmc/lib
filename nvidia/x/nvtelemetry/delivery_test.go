@@ -1,7 +1,9 @@
 package nvtelemetry
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -66,6 +68,86 @@ func TestDeliveryRetryAndRoundTrip(t *testing.T) {
 	}
 	if err := d.Enqueue(context.Background(), []byte(deliveryFixture)); !errors.Is(err, ErrDeliveryClosed) {
 		t.Fatal(err)
+	}
+}
+
+func TestDeliveryCanonicalEncoderReceiver(t *testing.T) {
+	type point struct {
+		Value      string `json:"asInt"`
+		Timestamp  string `json:"timeUnixNano"`
+		Start      string `json:"startTimeUnixNano"`
+		Attributes []struct {
+			Key   string `json:"key"`
+			Value struct {
+				String string `json:"stringValue"`
+			} `json:"value"`
+		} `json:"attributes"`
+	}
+	type instrument struct {
+		Points      []point `json:"dataPoints"`
+		Temporality int     `json:"aggregationTemporality"`
+		Monotonic   bool    `json:"isMonotonic"`
+	}
+	var received struct {
+		Resources []struct {
+			Scopes []struct {
+				Scope struct {
+					Name string `json:"name"`
+				} `json:"scope"`
+				Metrics []struct {
+					Name  string      `json:"name"`
+					Unit  string      `json:"unit"`
+					Gauge *instrument `json:"gauge"`
+					Sum   *instrument `json:"sum"`
+				} `json:"metrics"`
+			} `json:"scopeMetrics"`
+		} `json:"resourceMetrics"`
+	}
+	accepted := make(chan struct{})
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
+			t.Error(err)
+			w.WriteHeader(400)
+			return
+		}
+		close(accepted)
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	defer s.Close()
+	readings := []Reading{{Name: MetricPowerUsageMW, Unit: UnitMilliwatts, DeviceUUID: "GPU-a", Evidence: EvidenceMeasured, IsInt: true, IntValue: 12500, TimestampUnix: 100}, {Name: MetricTotalEnergyMJ, Unit: UnitMillijoules, DeviceUUID: "GPU-a", Evidence: EvidenceMeasured, IsInt: true, IntValue: 9007199254740993, TimestampUnix: 100}}
+	var encoded bytes.Buffer
+	if err := WriteOTLPMetrics(&encoded, readings, ExportOptions{MaxReadings: 4, MaxBytes: 4096, HasCounterStart: true, CounterStartUnixNanos: 50}); err != nil {
+		t.Fatal(err)
+	}
+	d, err := NewDelivery(deliveryTestConfig(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Enqueue(context.Background(), encoded.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	<-accepted
+	if len(received.Resources) != 1 || len(received.Resources[0].Scopes) != 1 {
+		t.Fatal("resource scope lost")
+	}
+	scope := received.Resources[0].Scopes[0]
+	if scope.Scope.Name != "github.com/tmc/lib/nvidia/x/nvtelemetry" || len(scope.Metrics) != 2 {
+		t.Fatal("scope lost")
+	}
+	gauge, counter := scope.Metrics[0], scope.Metrics[1]
+	if gauge.Name != "nvtelemetry.power_milliwatts" || gauge.Unit != "mW" || gauge.Gauge == nil || len(gauge.Gauge.Points) != 1 || gauge.Gauge.Points[0].Value != "12500" {
+		t.Fatal("gauge semantics lost")
+	}
+	if counter.Name != "nvtelemetry.total_energy_millijoules" || counter.Unit != "mJ" || counter.Sum == nil || counter.Sum.Temporality != 2 || !counter.Sum.Monotonic || len(counter.Sum.Points) != 1 || counter.Sum.Points[0].Value != "9007199254740993" || counter.Sum.Points[0].Start != "50" {
+		t.Fatal("counter semantics lost")
+	}
+	for _, p := range []point{gauge.Gauge.Points[0], counter.Sum.Points[0]} {
+		if p.Timestamp != "100" || len(p.Attributes) != 1 || p.Attributes[0].Key != "nvtelemetry.device.uuid" || p.Attributes[0].Value.String != "GPU-a" {
+			t.Fatal("identity or time lost")
+		}
 	}
 }
 
