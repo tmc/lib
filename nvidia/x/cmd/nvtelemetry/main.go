@@ -1,0 +1,353 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"github.com/tmc/lib/nvidia/nvml"
+	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+)
+
+func main() {
+	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string, stdout, stderr io.Writer) error {
+	if len(args) == 0 {
+		printUsage(stderr)
+		return errors.New("command required")
+	}
+
+	switch args[0] {
+	case "record":
+		return runRecord(args[1:], stdout, stderr)
+	case "replay":
+		return runReplay(args[1:], stdout, stderr)
+	case "summary":
+		return runSummary(args[1:], stdout, stderr)
+	case "help", "-h", "--help":
+		printUsage(stdout)
+		return nil
+	default:
+		printUsage(stderr)
+		return fmt.Errorf("unknown command: %s", args[0])
+	}
+}
+
+func printUsage(w io.Writer) {
+	fmt.Fprintf(w, `nvtelemetry - continuous GPU telemetry recording and replay tool
+
+Usage:
+  nvtelemetry <command> [options]
+
+Commands:
+  record   Record continuous GPU telemetry to a JSONL stream
+  replay   Replay or validate a recorded JSONL telemetry stream
+  summary  Compute time-weighted and energy summaries for a phase window
+  help     Show this help message
+`)
+}
+
+func runRecord(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("record", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	outputPath := fs.String("output", "telemetry.jsonl", "output file path (use - for stdout)")
+	interval := fs.Duration("interval", 100*time.Millisecond, "polling interval")
+	duration := fs.Duration("duration", 5*time.Second, "recording duration (0 for indefinite until SIGINT)")
+	phase := fs.String("phase", nvtelemetry.PhaseMeasurement, "initial execution phase")
+	budget := fs.Int("budget", 100000, "maximum records budget")
+	dropOnFull := fs.Bool("drop-on-full", false, "drop samples on buffer exhaustion instead of failing")
+	mock := fs.Bool("mock", false, "use mock sampler instead of live NVML")
+
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	var sampler nvtelemetry.Sampler
+	if *mock {
+		sampler = newMockSampler()
+	} else {
+		if err := nvml.Init(); err != nil {
+			return fmt.Errorf("nvml init failed (use -mock for offline runs): %w", err)
+		}
+		defer nvml.Shutdown()
+
+		nvmlS, err := nvtelemetry.NewNVMLSampler(nvtelemetry.RealClock{})
+		if err != nil {
+			return fmt.Errorf("create nvml sampler: %w", err)
+		}
+		sampler = nvmlS
+	}
+
+	var out io.Writer
+	var closeFn func() error
+	if *outputPath == "-" {
+		out = stdout
+		closeFn = func() error { return nil }
+	} else {
+		f, err := os.Create(*outputPath)
+		if err != nil {
+			return fmt.Errorf("create output file: %w", err)
+		}
+		out = f
+		closeFn = f.Close
+	}
+	defer closeFn()
+
+	cfg := nvtelemetry.CollectorConfig{
+		IntervalNanos:      interval.Nanoseconds(),
+		MaxDurationNanos:   duration.Nanoseconds(),
+		MaxRecordBudget:    *budget,
+		MaxBufferedRecords: 5000,
+		DropOnFull:         *dropOnFull,
+	}
+
+	w := nvtelemetry.NewWriter(out, cfg)
+	collector := nvtelemetry.NewCollector("run-"+time.Now().Format("20060102-150405"), sampler, nvtelemetry.RealClock{}, cfg, w)
+	collector.SetPhase(*phase)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
+
+	go func() {
+		select {
+		case <-sigCh:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := collector.Run(ctx)
+		errCh <- err
+	}()
+
+	if *duration > 0 {
+		select {
+		case <-time.After(*duration):
+		case <-ctx.Done():
+		case err := <-errCh:
+			return err
+		}
+	} else {
+		select {
+		case <-ctx.Done():
+		case err := <-errCh:
+			if err != nil {
+				return err
+			}
+		}
+	}
+
+	manifest, stopErr := collector.Stop()
+	runErr := <-errCh
+
+	if stopErr != nil {
+		return fmt.Errorf("collector stop: %w", stopErr)
+	}
+	if runErr != nil && !errors.Is(runErr, context.Canceled) {
+		return fmt.Errorf("collector run: %w", runErr)
+	}
+
+	fmt.Fprintf(stderr, "Recording finished: %d samples collected (missed: %d, lost: %d)\n",
+		manifest.TotalSamples, manifest.MissedTicks, manifest.LostRecords)
+	return nil
+}
+
+func runReplay(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("replay", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	inputPath := fs.String("input", "", "input JSONL telemetry file (required)")
+	strict := fs.Bool("strict", false, "fail if stream is missing completion manifest")
+
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *inputPath == "" {
+		return errors.New("-input is required")
+	}
+
+	file, err := os.Open(*inputPath)
+	if err != nil {
+		return fmt.Errorf("open input: %w", err)
+	}
+	defer file.Close()
+
+	if *strict {
+		manifest, phases, samples, err := nvtelemetry.ReadStreamStrict(file, 0)
+		if err != nil {
+			return fmt.Errorf("strict stream read failed: %w", err)
+		}
+		fmt.Fprintf(stdout, "Stream verified (strict): run_id=%s devices=%d phases=%d samples=%d\n",
+			manifest.RunID, len(manifest.Devices), len(phases), len(samples))
+		return nil
+	}
+
+	opts := nvtelemetry.WindowOptions{
+		MaxAllowedGapNanos: time.Second.Nanoseconds(),
+	}
+	manifest, windowSummaries, energySummaries, err := nvtelemetry.Replay(file, 0, opts)
+	if err != nil {
+		return fmt.Errorf("replay stream: %w", err)
+	}
+
+	fmt.Fprintf(stdout, "Replayed run %s (collector: %s, devices: %d, complete: %v)\n",
+		manifest.RunID, manifest.CollectorVersion, len(manifest.Devices), manifest.IsComplete)
+	for phaseName, wSummaries := range windowSummaries {
+		fmt.Fprintf(stdout, "  Phase: %s (%d metrics, %d energy summaries)\n",
+			phaseName, len(wSummaries), len(energySummaries[phaseName]))
+	}
+
+	return nil
+}
+
+func runSummary(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("summary", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	inputPath := fs.String("input", "", "input JSONL telemetry file (required)")
+	window := fs.String("window", nvtelemetry.PhaseMeasurement, "window/phase name to summarize")
+	format := fs.String("format", "text", "output format: text or json")
+	maxGap := fs.Duration("max-gap", time.Second, "maximum allowed gap before marking coverage broken")
+
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *inputPath == "" {
+		return errors.New("-input is required")
+	}
+
+	file, err := os.Open(*inputPath)
+	if err != nil {
+		return fmt.Errorf("open input: %w", err)
+	}
+	defer file.Close()
+
+	manifest, phases, samples, err := nvtelemetry.ReadStream(file, 0)
+	if err != nil {
+		return fmt.Errorf("read stream: %w", err)
+	}
+
+	var startMono, endMono int64
+	found := false
+	for _, p := range phases {
+		if p.Name == *window {
+			startMono = p.StartMonotonicNanos
+			endMono = p.EndMonotonicNanos
+			found = true
+			break
+		}
+	}
+	if !found {
+		startMono = manifest.StartTimeMonotonic
+		endMono = manifest.EndTimeMonotonic
+		if endMono <= startMono && len(samples) > 0 {
+			startMono = samples[0].QueryStartNanos
+			endMono = samples[len(samples)-1].QueryEndNanos
+		}
+	}
+
+	opts := nvtelemetry.WindowOptions{
+		MaxAllowedGapNanos: maxGap.Nanoseconds(),
+	}
+	summaries, energySummaries := nvtelemetry.AggregateWindow(*window, startMono, endMono, samples, opts)
+
+	if *format == "json" {
+		out := struct {
+			RunID    string                      `json:"run_id"`
+			Window   string                      `json:"window"`
+			Complete bool                        `json:"complete"`
+			Metrics  []nvtelemetry.WindowSummary `json:"metrics"`
+			Energy   []nvtelemetry.EnergySummary `json:"energy"`
+		}{
+			RunID:    manifest.RunID,
+			Window:   *window,
+			Complete: manifest.IsComplete,
+			Metrics:  summaries,
+			Energy:   energySummaries,
+		}
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(out)
+	}
+
+	// Text format
+	fmt.Fprintf(stdout, "Run ID:     %s\n", manifest.RunID)
+	fmt.Fprintf(stdout, "Window:     %s\n", *window)
+	fmt.Fprintf(stdout, "Completed:  %v\n\n", manifest.IsComplete)
+
+	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "DEVICE\tMETRIC\tMEAN (TIME-WT)\tARITH-MEAN\tMIN\tMAX\tCOVERAGE\tUNIT")
+	for _, s := range summaries {
+		fmt.Fprintf(w, "%s\t%s\t%.2f\t%.2f\t%.2f\t%.2f\t%.1f%%\t%s\n",
+			shortUUID(s.DeviceUUID), s.MetricName, s.TimeWeightedMean, s.ArithmeticMean,
+			s.Min, s.Max, s.CoverageRatio*100, s.Unit)
+	}
+	w.Flush()
+
+	if len(energySummaries) > 0 {
+		fmt.Fprintf(stdout, "\nEnergy Summary:\n")
+		wEnergy := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(wEnergy, "DEVICE\tMETHOD\tJOULES\tCOVERAGE\tVALID\tREASON")
+		for _, e := range energySummaries {
+			fmt.Fprintf(wEnergy, "%s\t%s\t%.3f\t%.1f%%\t%v\t%s\n",
+				shortUUID(e.DeviceUUID), e.Method, e.EnergyConsumedJoules, e.CoverageRatio*100, e.Valid, e.Reason)
+		}
+		wEnergy.Flush()
+	}
+
+	return nil
+}
+
+func shortUUID(uuid string) string {
+	if len(uuid) > 12 {
+		return uuid[:12]
+	}
+	return uuid
+}
+
+func newMockSampler() *nvtelemetry.FakeSampler {
+	meta := nvtelemetry.DeviceMetadata{
+		UUID:          "GPU-mock-0001",
+		Index:         0,
+		Model:         "NVIDIA L4",
+		Architecture:  "0x89",
+		DriverVersion: "550.54.14",
+	}
+	readings := [][]nvtelemetry.Reading{
+		{
+			{Name: nvtelemetry.MetricGPUUtilization, Unit: nvtelemetry.UnitPercent, Value: 75.0, Evidence: nvtelemetry.EvidenceMeasured, DeviceUUID: "GPU-mock-0001"},
+			{Name: nvtelemetry.MetricPowerUsageMW, Unit: nvtelemetry.UnitMilliwatts, Value: 68000.0, Evidence: nvtelemetry.EvidenceMeasured, DeviceUUID: "GPU-mock-0001"},
+			{Name: nvtelemetry.MetricTotalEnergyMJ, Unit: nvtelemetry.UnitMillijoules, IntValue: 1200000, IsInt: true, Evidence: nvtelemetry.EvidenceMeasured, DeviceUUID: "GPU-mock-0001"},
+			{Name: nvtelemetry.MetricTemperatureC, Unit: nvtelemetry.UnitCelsius, Value: 52.0, Evidence: nvtelemetry.EvidenceMeasured, DeviceUUID: "GPU-mock-0001"},
+		},
+		{
+			{Name: nvtelemetry.MetricGPUUtilization, Unit: nvtelemetry.UnitPercent, Value: 82.0, Evidence: nvtelemetry.EvidenceMeasured, DeviceUUID: "GPU-mock-0001"},
+			{Name: nvtelemetry.MetricPowerUsageMW, Unit: nvtelemetry.UnitMilliwatts, Value: 71000.0, Evidence: nvtelemetry.EvidenceMeasured, DeviceUUID: "GPU-mock-0001"},
+			{Name: nvtelemetry.MetricTotalEnergyMJ, Unit: nvtelemetry.UnitMillijoules, IntValue: 1207000, IsInt: true, Evidence: nvtelemetry.EvidenceMeasured, DeviceUUID: "GPU-mock-0001"},
+			{Name: nvtelemetry.MetricTemperatureC, Unit: nvtelemetry.UnitCelsius, Value: 53.0, Evidence: nvtelemetry.EvidenceMeasured, DeviceUUID: "GPU-mock-0001"},
+		},
+	}
+	s := nvtelemetry.NewFakeSampler(meta)
+	s.Enqueue(readings...)
+	return s
+}
