@@ -8,6 +8,7 @@ import (
 	"math"
 	"strconv"
 	"unicode"
+	"unicode/utf8"
 )
 
 // ExportOptions selects a bounded snapshot encoding. Metrics use private names
@@ -49,8 +50,11 @@ func exportWrite(w io.Writer, data []byte, limit int) error {
 }
 
 func exportReading(r Reading) error {
+	if !utf8.ValidString(r.DeviceUUID) {
+		return fmt.Errorf("export: invalid utf-8 device identity")
+	}
 	for _, c := range r.DeviceUUID {
-		if unicode.IsControl(c) {
+		if !unicode.IsPrint(c) {
 			return fmt.Errorf("export: control character in device identity")
 		}
 	}

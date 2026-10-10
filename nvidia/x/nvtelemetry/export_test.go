@@ -75,4 +75,11 @@ func TestExport(t *testing.T) {
 			}
 		})
 	}
+	for _, id := range []string{"GPU\ta", "GPU\u2028a", "GPU\xffa"} {
+		r := readings
+		r[0].DeviceUUID = id
+		if e := WriteExposition(&bytes.Buffer{}, r, ExportOptions{}); e == nil {
+			t.Fatal("invalid label identity accepted")
+		}
+	}
 }
