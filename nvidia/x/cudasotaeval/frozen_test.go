@@ -1,6 +1,7 @@
 package cudasotaeval
 
 import (
+	"context"
 	"math"
 	"testing"
 )
@@ -23,5 +24,19 @@ func TestProtocolRejectsNonFiniteBudget(t *testing.T) {
 		if err := p.Validate(); err == nil {
 			t.Fatalf("accepted budget %v", value)
 		}
+	}
+}
+
+func TestPortableFixtureReceiptJSON(t *testing.T) {
+	result, err := NewGroundTruthFixture().Execute(context.Background(), []GroundTruthRequest{{ID: "fixture-receipt", WorkloadName: "fixture", Data: []float64{1}, Fault: FaultNone, Resilience: ResilienceNormal}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt := result.DiagnosticInputs["fixture-receipt"].Receipt
+	if _, err := receipt.JSON(); err != nil {
+		t.Fatal(err)
+	}
+	if receipt.Kind != "capture" || receipt.Backends[0].Name != "portable_synthetic_fixture" {
+		t.Fatalf("misclassified fixture %+v", receipt)
 	}
 }

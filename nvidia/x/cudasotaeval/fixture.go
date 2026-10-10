@@ -266,14 +266,14 @@ func (f *GroundTruthFixture) Execute(ctx context.Context, requests []GroundTruth
 			Command:            "cudasotaeval",
 			InputPath:          "fixture://ground_truth",
 			InputSHA256:        outChecksum,
-			Kind:               "evaluation",
+			Kind:               "capture",
 			ClockDomain:        "monotonic",
-			ClockProvenance:    "cupti_timestamp",
+			ClockProvenance:    "portable synthetic fixture timestamps and stipulated uncertainty",
 			ClockUncertaintyNS: &unc,
 			Uncertainty:        &uncF,
 			Gates:              gates,
 			Backends: []tracecontract.Backend{
-				{Name: "native", Version: "12.8"},
+				{Name: "portable_synthetic_fixture", Version: "1"},
 			},
 			ProbeCoverage: map[string]tracecontract.ProbeCoverage{
 				"cupti_activity": {Present: true, Ratio: 1.0},
