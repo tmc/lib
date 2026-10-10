@@ -59,6 +59,7 @@ func RunDemonstration(ctx context.Context, cfg DemonstrationConfig) (*Demonstrat
 	budgets := cudaflightrecorder.QualificationBudgets()
 	coord, err := cudaflightrecorder.NewEscalationCoordinator(rec, budgets,
 		cudaflightrecorder.WithCaptureWriterFactory(bufFact),
+		cudaflightrecorder.WithResourceSampler(&cudaflightrecorder.FakeResourceSampler{}),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("cudadiagdemo: init coordinator: %w", err)
@@ -122,17 +123,17 @@ func RunDemonstration(ctx context.Context, cfg DemonstrationConfig) (*Demonstrat
 	baseTID := baseResps[0].GroundTruth.TID
 	wallBase := tracecontract.Interval{Start: 1000, End: 150000, Clock: "monotonic"}
 	hostCallsBase := []cudadiag.HostCallEvent{
-		{Span: tracecontract.Interval{Start: 2000, End: 15000}, Name: "cudaLaunchKernel", HasReturn: true},
+		{Span: tracecontract.Interval{Start: 2000, End: 15000, Clock: "monotonic"}, Name: "cudaLaunchKernel", HasReturn: true},
 	}
 	kernelsBase := []cudadiag.KernelEvent{
-		{Span: tracecontract.Interval{Start: 20000, End: 80000}, Name: "gemm_kernel", StreamID: 1},
+		{Span: tracecontract.Interval{Start: 20000, End: 80000, Clock: "monotonic"}, Name: "gemm_kernel", StreamID: 1},
 	}
 	schedBase := cudadiag.SchedEvidence{
 		Process:      proc,
 		TID:          baseTID,
 		ProbePresent: true,
 		Intervals: []cudadiag.SchedInterval{
-			{State: cudadiag.SchedRunning, Span: tracecontract.Interval{Start: 1000, End: 15000}, CPU: 1},
+			{State: cudadiag.SchedRunning, Span: tracecontract.Interval{Start: 1000, End: 15000, Clock: "monotonic"}, CPU: 1},
 		},
 	}
 	threshBase := thresh
@@ -207,18 +208,18 @@ func RunDemonstration(ctx context.Context, cfg DemonstrationConfig) (*Demonstrat
 
 	wallDelay := tracecontract.Interval{Start: 1000, End: 1000 + hostDelayNs + 200000, Clock: "monotonic"}
 	hostCallsDelay := []cudadiag.HostCallEvent{
-		{Span: tracecontract.Interval{Start: 1000, End: 1000 + hostDelayNs + 15000}, Name: "cudaLaunchKernel", HasReturn: true},
+		{Span: tracecontract.Interval{Start: 1000, End: 1000 + hostDelayNs + 15000, Clock: "monotonic"}, Name: "cudaLaunchKernel", HasReturn: true},
 	}
 	kernelsDelay := []cudadiag.KernelEvent{
-		{Span: tracecontract.Interval{Start: 1000 + hostDelayNs + 20000, End: 1000 + hostDelayNs + 80000}, Name: "gemm_kernel", StreamID: 1},
+		{Span: tracecontract.Interval{Start: 1000 + hostDelayNs + 20000, End: 1000 + hostDelayNs + 80000, Clock: "monotonic"}, Name: "gemm_kernel", StreamID: 1},
 	}
 	schedDelay := cudadiag.SchedEvidence{
 		Process:      proc,
 		TID:          targetTID,
 		ProbePresent: true,
 		Intervals: []cudadiag.SchedInterval{
-			{State: cudadiag.SchedRunnable, Span: tracecontract.Interval{Start: 1000, End: 1000 + hostDelayNs}, CPU: 1},
-			{State: cudadiag.SchedRunning, Span: tracecontract.Interval{Start: 1000 + hostDelayNs, End: 1000 + hostDelayNs + 15000}, CPU: 1},
+			{State: cudadiag.SchedRunnable, Span: tracecontract.Interval{Start: 1000, End: 1000 + hostDelayNs, Clock: "monotonic"}, CPU: 1},
+			{State: cudadiag.SchedRunning, Span: tracecontract.Interval{Start: 1000 + hostDelayNs, End: 1000 + hostDelayNs + 15000, Clock: "monotonic"}, CPU: 1},
 		},
 	}
 	threshDelay := thresh
@@ -249,7 +250,7 @@ func RunDemonstration(ctx context.Context, cfg DemonstrationConfig) (*Demonstrat
 			Diagnosis:           resHostDelay,
 			PrimaryFinding:      resHostDelay.PrimaryFinding,
 			Workload:            delayWorkload,
-			ObservedEnvironment: cudaregress.Environment{DeviceIndex: 0, Model: "NVIDIA H100", ComputeCapability: "9.0", Driver: "550.54.14", CUDA: "12.4"},
+			ObservedEnvironment: cudaregress.Environment{DeviceIndex: 0, Model: "synthetic host fixture"},
 			CreatedAt:           time.Now(),
 		}
 
@@ -315,7 +316,8 @@ func RunDemonstration(ctx context.Context, cfg DemonstrationConfig) (*Demonstrat
 		})
 
 		replayOpts := cudaregress.ReplayOptions{
-			ReferenceValues: expectedRef,
+			CurrentEnvironment: incident.ObservedEnvironment,
+			ReferenceValues:    expectedRef,
 		}
 
 		execRec, compRec, rErr := ExecuteReplay(ctx, trialPlan, runner, replayOpts)
@@ -343,17 +345,17 @@ func RunDemonstration(ctx context.Context, cfg DemonstrationConfig) (*Demonstrat
 
 	wallDev := tracecontract.Interval{Start: 1000, End: 400000, Clock: "monotonic"}
 	hostCallsDev := []cudadiag.HostCallEvent{
-		{Span: tracecontract.Interval{Start: 1000, End: 15000}, Name: "cudaLaunchKernel", HasReturn: true},
+		{Span: tracecontract.Interval{Start: 1000, End: 15000, Clock: "monotonic"}, Name: "cudaLaunchKernel", HasReturn: true},
 	}
 	kernelsDev := []cudadiag.KernelEvent{
-		{Span: tracecontract.Interval{Start: 20000, End: 20000 + cfg.DeviceDelay.Nanoseconds()}, Name: "gemm_kernel", StreamID: 1},
+		{Span: tracecontract.Interval{Start: 20000, End: 20000 + cfg.DeviceDelay.Nanoseconds(), Clock: "monotonic"}, Name: "gemm_kernel", StreamID: 1},
 	}
 	schedDev := cudadiag.SchedEvidence{
 		Process:      proc,
 		TID:          devResp.GroundTruth.TID,
 		ProbePresent: true,
 		Intervals: []cudadiag.SchedInterval{
-			{State: cudadiag.SchedRunning, Span: tracecontract.Interval{Start: 1000, End: 15000}, CPU: 1},
+			{State: cudadiag.SchedRunning, Span: tracecontract.Interval{Start: 1000, End: 15000, Clock: "monotonic"}, CPU: 1},
 		},
 	}
 	threshDev := thresh
@@ -375,7 +377,7 @@ func RunDemonstration(ctx context.Context, cfg DemonstrationConfig) (*Demonstrat
 	if cfg.ExerciseCorruptEv {
 		// Simulate missing return event on host call
 		hostCallsCorrupt := []cudadiag.HostCallEvent{
-			{Span: tracecontract.Interval{Start: 1000, End: 15000}, Name: "cudaLaunchKernel", HasReturn: false},
+			{Span: tracecontract.Interval{Start: 1000, End: 15000, Clock: "monotonic"}, Name: "cudaLaunchKernel", HasReturn: false},
 		}
 		inCorrupt := CreateDiagnosticInput(wallDelay, hostCallsCorrupt, kernelsDelay, schedDelay, threshDelay)
 		resWithheld = cudadiag.Diagnose(delayWorkload, targetOpID, inCorrupt)
@@ -410,6 +412,8 @@ func RunDemonstration(ctx context.Context, cfg DemonstrationConfig) (*Demonstrat
 	}
 
 	result := &DemonstrationResult{
+		Synthetic:            true,
+		Qualification:        "partial: generated host/device/scheduler events; native capture and physical GPU intervention not measured",
 		AttributionMetrics:   joinMetrics,
 		AttributionAccuracy:  joinMetrics.Precision(),
 		ConfusionMatrix:      *cm,

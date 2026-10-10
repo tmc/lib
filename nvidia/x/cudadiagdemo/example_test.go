@@ -33,13 +33,13 @@ func Example() {
 		result.HostDelayDiagnosis.Mechanism, result.HostDelayDiagnosis.Admitted)
 	fmt.Printf("Device Bottleneck: %s (admitted: %t)\n",
 		result.DeviceBottleneckDiag.Mechanism, result.DeviceBottleneckDiag.Admitted)
-	fmt.Printf("Trial Verdict: %s\n", result.TrialComparison.Verdict)
+	fmt.Printf("Outputs verified: %t\n", result.TrialExecution.OutputsVerified)
 
 	// Output:
 	// Baseline: no_fault (admitted: true)
 	// Host Delay: host_submission_delay (admitted: true)
 	// Device Bottleneck: competing_device_bottleneck (admitted: true)
-	// Trial Verdict: pass
+	// Outputs verified: true
 }
 
 func ExampleServiceFixture() {

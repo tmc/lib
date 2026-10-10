@@ -84,6 +84,9 @@ func DefaultDemonstrationConfig() DemonstrationConfig {
 
 // DemonstrationResult holds the complete evaluation, diagnostics, trials, and receipts.
 type DemonstrationResult struct {
+	// Qualification records the evidence scope; this fixture is not native qualification.
+	Qualification        string                              `json:"qualification"`
+	Synthetic            bool                                `json:"synthetic"`
 	AttributionMetrics   cudaworkload.JoinMetrics            `json:"attribution_metrics"`
 	AttributionAccuracy  float64                             `json:"attribution_accuracy"`
 	ConfusionMatrix      cudadiag.ConfusionMatrix            `json:"confusion_matrix"`
