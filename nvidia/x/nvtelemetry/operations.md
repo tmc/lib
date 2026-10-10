@@ -35,8 +35,8 @@ by the composition contract. A composable field is not a native reader receipt.
 | PCIe width/generation | Existing NVML methods | Canonical generation/lanes and identity controls | Physical supported-device read |
 | Selected NVLink states | Existing `Device.NvLinkState` | Selected indices, scoped boolean values | Physical link read; no implied traffic/peer identity |
 | XID critical events | `NVMLXIDReader`, existing event-set API | Timeout, partial bounded drain, UUID/type refusal, sticky cleanup | Compiled ABI, safe native registration/poll/close; no artificial XID fault |
-| Fabric/IMEX/vendor health judgment | Bundle schema only | Class separation and explicit availability | Native adapter and exact-version reader receipt pending |
-| Device-to-device topology | Bundle schema only | Epoch, peer identity and expired-edge controls | Native topology adapter pending |
+| Fabric/vendor health judgment | NVMLFabricReader uses existing version 3 query; raw mask/state/status/clique and separately labeled vendor summary | Host query fixtures, class separation, exact structure version and UUID controls | Compiled ABI and physical exact-version receipt pending; IMEX/DCGM field reader remains a separate implementation gap |
+| Device-to-device topology | NVMLFabricReader queries common ancestor for explicitly selected peers | Directed nominal edges, explicit validity policy, epoch, peer identity and expiry controls | Native topology receipt pending; remote NVLink PCI identity/link discovery is not implemented |
 | CPU pressure/host memory/RDMA/network/storage/BMC | Explicit GPU-joined bundle fields only | Failed RDMA and unsupported BMC fixtures; bounds and units | Documented source adapters, source-specific fixtures and real endpoints pending |
 
 `NVMLHealthReader` queries UUID before and after each batch and refuses handle
@@ -119,16 +119,34 @@ bundles are not automatically governed external publications.
 | Mode | Implemented composition | Qualification |
 | --- | --- | --- |
 | Bare-metal NVML-only | Caller initializes NVML, selects UUID-bound handles and uses governed collector; no BPF/CUPTI privileges or injection | Host fixtures; physical NVML permissions/ABI remain pending |
-| Slurm | Explicit `job_id` labels and caller-owned selected handles | Scheduler allocation reader, runnable deployment profile and real Slurm receipt pending |
-| Kubernetes | Explicit namespace labels and caller-owned selected handles | Namespace/RBAC/mount/device selection manifest, admission and real cluster receipt pending |
+| Slurm | Runnable bounded NVML-only script with actual CLI UUID allowlist; explicit opt-in `job_id` labels in library | Scheduler allocation must be independently verified; real Slurm receipt pending |
+| Kubernetes | Non-root, no API-token/RBAC/capability NVML Pod template with UUID selection and resource/volume caps | Operator supplies immutable image and assigned UUID; device plugin/runtime and real cluster receipt pending |
 | BPF source | Existing caller-managed source/lease; governance adds no capabilities | Use BPF backend's exact-head privilege/native receipts; not NVML qualification |
 
 There is no installer, privilege escalation, background discovery, telemetry
-publication or shared deployment here. No disk files are deleted by these
-APIs. The bounded collector test executes 10,000 fake-clock steps and checks
+publication or shared deployment here. Profiles in `testdata/profiles` use
+the actual CLI UUID, byte and buffer flags. Native handle UUIDs are checked
+before constructing a selected sampler; these profiles do not rely on
+CUDA_VISIBLE_DEVICES to filter NVML.
+
+`Retention` provides bounded complete-stream storage in a private task-owned
+directory. It strictly validates existing and new streams, refuses foreign
+files, symbolic links, corrupt state and duplicate writer leases, and deletes
+only validated owned stream filenames. It checks changed configuration before
+deletion. Publication needs at most one additional stream's disk headroom;
+write/prune/rename errors are returned. Input must remain available until Store
+succeeds, because pruning may precede a failed rename. Caller-established
+stopped-writer recovery releases a stale lease; reopening removes an unpublished
+pending file. It does not infer process death, stop a writer, automatically
+restart collection, promise power-loss durability or manage shared retention.
+
+The bounded collector test executes 10,000 fake-clock steps and checks
 writer byte/record limits, buffer capacity and reported loss. It is a host
 bounded-state regression, not a production soak or measured CPU/RSS/disk/
-network/overhead result. Cross-process duplicate detection, persistent crash
-recovery, retained-state validation/deletion, disk-exhaustion handling, real
-rolling upgrades, multi-tenant authorization and production/comparative
-qualification remain separate implementation or evidence gates.
+network/overhead result. Retention tests also exercise repeated bounded writes,
+exclusive leases, interrupted pending recovery, corrupt/foreign/symlink state,
+configuration rollback and destination write failure. Real disk-quota ENOSPC,
+power-loss recovery, rolling upgrades, scheduler/namespace denial, multi-tenant
+authorization and production/comparative receipts remain separate evidence
+gates. Automatic process recovery and scheduler allocation discovery remain
+outside these APIs.
