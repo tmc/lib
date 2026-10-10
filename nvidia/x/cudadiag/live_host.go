@@ -25,6 +25,7 @@ import (
 // exact totals and causal GPU attribution. HostCalls are API intervals, never
 // GPU execution intervals. RawSHA256 hashes the JSON lines written to the sink.
 type HostEvidence struct {
+	Manifest  cudatracehost.Manifest
 	Process   cudaworkload.ProcessGenID
 	TID       uint64
 	RawSHA256 string
@@ -65,6 +66,10 @@ func CollectHostEvidence(ctx context.Context, cfg cudatracehost.Config, tid uint
 	}
 	out.Process = cudaworkload.ProcessGenID{PID: uint32(cfg.PID), Generation: generation}
 	out.TID = tid
+	out.Manifest = collector.Manifest()
+	if out.Manifest.Process.PID != out.Process.PID || out.Manifest.Process.Generation != out.Process.Generation {
+		return out, fmt.Errorf("host evidence: attachment process generation mismatch")
+	}
 	hash := sha256.New()
 	encoder := json.NewEncoder(io.MultiWriter(&hostRawWriter{writer: raw}, hash))
 	var sched []SchedulerEvent
@@ -104,24 +109,24 @@ func CollectHostEvidence(ctx context.Context, cfg cudatracehost.Config, tid uint
 			warnings = append(warnings, e.Error())
 			continue
 		}
-		returned, e := cudatracehost.Parse(result.Raw)
-		if e != nil {
-			warnings = append(warnings, e.Error())
-			continue
-		}
 		if event.Identity.Process.PID != out.Process.PID || event.Identity.Process.Generation != out.Process.Generation {
 			return out, fmt.Errorf("host evidence: process generation mismatch")
 		}
-		if uint64(returned.TID) == tid && event.Timestamp <= math.MaxInt64 && returned.Timestamp <= math.MaxInt64 {
-			// Tracefs cannot establish the thread lifetime of both endpoints.
-			out.HostCalls = append(out.HostCalls, HostCallEvent{Name: event.Identity.Symbol, HasReturn: false, Span: tracecontract.Interval{Start: int64(event.Timestamp), End: int64(returned.Timestamp), Clock: "linux_monotonic"}})
+		if result.Call != nil && uint64(result.Call.TID) == tid {
+			call, e := observedHostCall(event.Identity.Symbol, result.Call, out.Manifest)
+			if e != nil {
+				return out, e
+			}
+			out.HostCalls = append(out.HostCalls, call)
 		}
 		if recorder != nil {
 			record, e := event.Record(time.Now())
 			if e != nil {
 				return out, e
 			}
-			record.Labels["probe.clock"] = "linux_monotonic"
+			record.Labels["probe.clock"] = out.Manifest.Clock
+			record.Labels["probe.clock_epoch"] = out.Manifest.Epoch
+			record.Labels["probe.backend"] = out.Manifest.Backend
 			record.Labels["probe.exact_gpu_join"] = "unavailable"
 			recorder.Push(record)
 		}
@@ -152,7 +157,7 @@ func hostReceipt(out HostEvidence, warnings []string) tracecontract.Receipt {
 	}
 	gates["collector"] = tracecontract.Gate{Disposition: "unavailable", Reason: "late attach and transport loss unquantified", Provenance: "linux tracefs"}
 	gates["import"] = tracecontract.Gate{Disposition: "passed", Reason: "raw bytes retained and hashed", Provenance: "actual host collector"}
-	return tracecontract.Receipt{Version: 1, Command: "CollectHostEvidence", InputPath: "caller raw JSONL sink", InputSHA256: out.RawSHA256, Kind: "capture", Backends: []tracecontract.Backend{{Name: "linux_tracefs_uprobe", Version: "host-abi-v1"}}, Gates: gates, Warnings: warnings, Partial: true, ClockDomain: "linux_monotonic", ClockProvenance: "tracefs mono", LostRecords: map[string]tracecontract.Loss{"call": {Unknown: true}, "sched": {Unknown: true}}, ProbeCoverage: map[string]tracecontract.ProbeCoverage{"sched": {Present: true}, "cuda_api": {Present: true}}}
+	return tracecontract.Receipt{Version: 1, Command: "CollectHostEvidence", InputPath: "caller raw JSONL sink", InputSHA256: out.RawSHA256, Kind: "capture", Backends: []tracecontract.Backend{{Name: "linux_" + out.Manifest.Backend + "_uprobe", Version: "host-abi-v1"}}, Gates: gates, Warnings: warnings, Partial: true, ClockDomain: "linux_monotonic", ClockProvenance: out.Manifest.Clock + " epoch=" + out.Manifest.Epoch, LostRecords: map[string]tracecontract.Loss{"call": {Unknown: true}, "sched": {Unknown: true}}, ProbeCoverage: map[string]tracecontract.ProbeCoverage{"sched": {Present: true}, "cuda_api": {Present: true}}}
 }
 
 // hostRawWriter also bounds raw bytes, independently of event count.
@@ -172,4 +177,18 @@ func (w *hostRawWriter) Write(p []byte) (int, error) {
 		err = io.ErrShortWrite
 	}
 	return n, err
+}
+
+// observedHostCall accepts structured transport timing without interpreting raw
+// BPF JSON as tracefs text. Unverified thread lifetimes retain candidate spans
+// but cannot satisfy diagnosis return-timing admission.
+func observedHostCall(name string, call *cudatracehost.CallInterval, manifest cudatracehost.Manifest) (HostCallEvent, error) {
+	if call == nil || call.Process != manifest.Process || call.Clock != manifest.Clock || call.Epoch != manifest.Epoch || call.Clock != "linux_monotonic" || call.Epoch == "" || call.ReturnTimestamp < call.EntryTimestamp || call.ReturnTimestamp > math.MaxInt64 {
+		return HostCallEvent{}, fmt.Errorf("host evidence: invalid structured call identity or clock")
+	}
+	verified := call.PairingStatus == "verified_thread_lifetime" && call.ThreadGenerationKnown
+	if call.PairingStatus != "unverified_thread_lifetime" && !verified {
+		return HostCallEvent{}, fmt.Errorf("host evidence: contradictory thread pairing status")
+	}
+	return HostCallEvent{Name: name, HasReturn: verified, Span: tracecontract.Interval{Start: int64(call.EntryTimestamp), End: int64(call.ReturnTimestamp), Clock: call.Clock}}, nil
 }
