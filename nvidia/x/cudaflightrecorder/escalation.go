@@ -924,8 +924,8 @@ func (ec *EscalationCoordinator) Trigger(ctx context.Context, req TriggerRequest
 		return
 	}
 	defer func() {
-		if closeErr := closeFn(); closeErr != nil && captureErr == nil {
-			captureErr = fmt.Errorf("close snapshot writer: %w", closeErr)
+		if closeErr := closeFn(); closeErr != nil {
+			captureErr = errors.Join(captureErr, fmt.Errorf("close snapshot writer: %w", closeErr))
 		}
 	}()
 
