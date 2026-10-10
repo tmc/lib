@@ -354,6 +354,30 @@ func ReadStream(r io.Reader, maxBytes int64) (*Manifest, []PhaseMarker, []Sample
 
 			// Device identity and unit validation
 			for _, r := range s.Readings {
+				if r.Evidence != EvidenceMeasured && r.Evidence != EvidenceDerived && r.Evidence != EvidenceUnavailable && !(manifest.SchemaVersion == SchemaVersionLegacy && r.Evidence == "") {
+					return nil, nil, nil, fmt.Errorf("%w: invalid reading evidence", ErrMalformedStream)
+				}
+				if err := ValidateReadingSource(r.Source); err != nil {
+					return nil, nil, nil, fmt.Errorf("%w: source: %v", ErrMalformedStream, err)
+				}
+				if r.Source != nil {
+					if r.HasSourceTimestamp || r.SourceTimestamp != 0 || r.SourceTimestampDomain != "" {
+						return nil, nil, nil, fmt.Errorf("%w: managed exposition cannot establish sensor time", ErrMalformedStream)
+					}
+					if r.Source.Producer != r.Backend || (r.Source.Labels["UUID"] != "" && r.Source.Labels["UUID"] != r.DeviceUUID) {
+						return nil, nil, nil, fmt.Errorf("%w: managed source identity contradiction", ErrIdentityMismatch)
+					}
+					if r.Evidence != EvidenceMeasured && r.Evidence != EvidenceDerived && r.Evidence != EvidenceUnavailable {
+						return nil, nil, nil, fmt.Errorf("%w: invalid managed evidence", ErrMalformedStream)
+					}
+					if (r.Evidence == EvidenceUnavailable) != (r.UnavailableReason != "") {
+						return nil, nil, nil, fmt.Errorf("%w: managed status contradiction", ErrMalformedStream)
+					}
+					kind, _ := LookupMetricKind(r.Name)
+					if r.Source.CounterReset && kind != KindCounter {
+						return nil, nil, nil, fmt.Errorf("%w: reset on non-counter", ErrMalformedStream)
+					}
+				}
 				if !allowedDevices[r.DeviceUUID] {
 					return nil, nil, nil, fmt.Errorf("%w: reading contains undeclared device UUID %q at sample seq %d", ErrIdentityMismatch, r.DeviceUUID, s.Seq)
 				}

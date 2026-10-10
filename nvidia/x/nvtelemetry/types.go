@@ -113,33 +113,34 @@ const (
 // Reading represents a single hardware telemetry measurement or recorded
 // unavailable status.
 type Reading struct {
-	Name                      string  `json:"name"`
-	Unit                      string  `json:"unit"`
-	Backend                   string  `json:"backend"`
-	DeviceUUID                string  `json:"device_uuid"`
-	Evidence                  string  `json:"evidence"`
-	Value                     float64 `json:"value,omitempty"`
-	IntValue                  uint64  `json:"int_value,omitempty"`
-	IsInt                     bool    `json:"is_int,omitempty"`
-	UnavailableReason         string  `json:"unavailable_reason,omitempty"`
-	TimestampMonotonic        int64   `json:"timestamp_monotonic"`
-	TimestampUnix             int64   `json:"timestamp_unix"`
-	SourceTimestamp           int64   `json:"source_timestamp,omitempty"`
-	HasSourceTimestamp        bool    `json:"has_source_timestamp,omitempty"`
-	SourceTimestampDomain     string  `json:"source_timestamp_domain,omitempty"`
-	WallClockUncertaintyNanos int64   `json:"wall_clock_uncertainty_nanos,omitempty"`
-	HasWallClockUncertainty   bool    `json:"has_wall_clock_uncertainty,omitempty"`
-	QueryStartNanos           int64   `json:"query_start_nanos,omitempty"`
-	QueryEndNanos             int64   `json:"query_end_nanos,omitempty"`
-	HasQueryBounds            bool    `json:"has_query_bounds,omitempty"`
-	RefreshCadenceNanos       int64   `json:"refresh_cadence_nanos,omitempty"`
-	IntegrationIntervalNanos  int64   `json:"integration_interval_nanos,omitempty"`
-	IsWarmup                  bool    `json:"is_warmup,omitempty"`
+	Source                    *ReadingSource `json:"source,omitempty"`
+	Name                      string         `json:"name"`
+	Unit                      string         `json:"unit"`
+	Backend                   string         `json:"backend"`
+	DeviceUUID                string         `json:"device_uuid"`
+	Evidence                  string         `json:"evidence"`
+	Value                     float64        `json:"value,omitempty"`
+	IntValue                  uint64         `json:"int_value,omitempty"`
+	IsInt                     bool           `json:"is_int,omitempty"`
+	UnavailableReason         string         `json:"unavailable_reason,omitempty"`
+	TimestampMonotonic        int64          `json:"timestamp_monotonic"`
+	TimestampUnix             int64          `json:"timestamp_unix"`
+	SourceTimestamp           int64          `json:"source_timestamp,omitempty"`
+	HasSourceTimestamp        bool           `json:"has_source_timestamp,omitempty"`
+	SourceTimestampDomain     string         `json:"source_timestamp_domain,omitempty"`
+	WallClockUncertaintyNanos int64          `json:"wall_clock_uncertainty_nanos,omitempty"`
+	HasWallClockUncertainty   bool           `json:"has_wall_clock_uncertainty,omitempty"`
+	QueryStartNanos           int64          `json:"query_start_nanos,omitempty"`
+	QueryEndNanos             int64          `json:"query_end_nanos,omitempty"`
+	HasQueryBounds            bool           `json:"has_query_bounds,omitempty"`
+	RefreshCadenceNanos       int64          `json:"refresh_cadence_nanos,omitempty"`
+	IntegrationIntervalNanos  int64          `json:"integration_interval_nanos,omitempty"`
+	IsWarmup                  bool           `json:"is_warmup,omitempty"`
 }
 
 // IsAvailable reports whether the reading represents an active valid measurement.
 func (r Reading) IsAvailable() bool {
-	return r.Evidence != EvidenceUnavailable && r.UnavailableReason == ""
+	return (r.Evidence == EvidenceMeasured || r.Evidence == EvidenceDerived) && r.UnavailableReason == ""
 }
 
 // DeviceMetadata records static or discovered device identity.
