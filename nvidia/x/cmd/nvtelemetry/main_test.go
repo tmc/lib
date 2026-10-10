@@ -194,6 +194,19 @@ func TestCLI_RecordEscalation(t *testing.T) {
 		t.Fatalf("telemetry stream %s was not created", outputPath)
 	}
 
+	// Escalation's resource window must not block periodic sampling.
+	raw, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, samples, err := nvtelemetry.ReadStreamStrict(bytes.NewReader(raw), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(samples) < 3 {
+		t.Fatalf("escalation blocked continuous sampling: %d samples", len(samples))
+	}
+
 	// Verify incident capture bundle was written to incidentDir
 	files, err := os.ReadDir(incidentDir)
 	if os.IsNotExist(err) || (err == nil && len(files) == 0) {

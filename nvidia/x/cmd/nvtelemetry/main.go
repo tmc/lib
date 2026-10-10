@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -127,6 +128,8 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	stopEscalation := func() {}
+	defer func() { stopEscalation() }()
 
 	if *escalate {
 		dir := *incidentDir
@@ -165,7 +168,8 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 			Reason:     "metric_threshold_exceeded",
 		}
 
-		collector.SetSampleHook(func(s nvtelemetry.Sample) {
+		escalationCtx, stopWorker := context.WithCancel(ctx)
+		handleSample := func(s nvtelemetry.Sample) {
 			for _, r := range s.Readings {
 				flightRec.Push(cudaflightrecorder.Record{
 					TimestampNs: r.TimestampUnix,
@@ -185,7 +189,7 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 				if r.IsInt {
 					val = float64(r.IntValue)
 				}
-				receipt, triggerErr := coord.Trigger(ctx, cudaflightrecorder.TriggerRequest{
+				receipt, triggerErr := coord.Trigger(escalationCtx, cudaflightrecorder.TriggerRequest{
 					TenantID:    *tenantID,
 					Reason:      matched.Reason,
 					MetricName:  matched.MetricName,
@@ -200,7 +204,39 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 						receipt.IncidentID, receipt.Perturbation.BundleBytes, receipt.Trigger.PreTrigger.RecordCount)
 				}
 			}
+		}
+		// Never block periodic telemetry on resource sampling or native capture.
+		// One worker and one pending trigger bound escalation work independently.
+		pending := make(chan nvtelemetry.Sample, 1)
+		workerDone := make(chan struct{})
+		var skipped atomic.Uint64
+		go func() {
+			defer close(workerDone)
+			defer func() {
+				if n := skipped.Load() + uint64(len(pending)); n > 0 {
+					fmt.Fprintf(stderr, "incident escalation samples not evaluated: %d\n", n)
+				}
+			}()
+			for {
+				if escalationCtx.Err() != nil {
+					return
+				}
+				select {
+				case <-escalationCtx.Done():
+					return
+				case sample := <-pending:
+					handleSample(sample)
+				}
+			}
+		}()
+		collector.SetSampleHook(func(sample nvtelemetry.Sample) {
+			select {
+			case pending <- sample:
+			default:
+				skipped.Add(1)
+			}
 		})
+		stopEscalation = func() { stopWorker(); cancel(); <-workerDone }
 	}
 
 	sigCh := make(chan os.Signal, 1)
@@ -239,6 +275,7 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 	}
 
 	manifest, stopErr := collector.Stop()
+	stopEscalation()
 	if !runDone {
 		runErr = <-errCh
 	}
