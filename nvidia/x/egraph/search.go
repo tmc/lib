@@ -232,7 +232,7 @@ func (s *SearchState) ApplyAction(candidate ActionCandidate) (*TransitionResult,
 	g := nextState.Graph
 
 	// Instantiate RHS
-	rhsID := candidate.Rule.RHS.Instantiate(g, candidate.Match.Subst)
+	rhsID := candidate.Rule.RHS.instantiateFrom(g, candidate.Match.Subst, candidate.Rule.Name)
 	canonTarget := g.Find(candidate.Match.ClassID)
 	canonRHS := g.Find(rhsID)
 

@@ -84,7 +84,7 @@ func (r *Rewrite) Apply(g *EGraph) int {
 	merges := 0
 
 	for _, m := range matches {
-		rhsID := r.RHS.Instantiate(g, m.Subst)
+		rhsID := r.RHS.instantiateFrom(g, m.Subst, r.Name)
 		if _, merged := g.Union(m.ClassID, rhsID); merged {
 			merges++
 		}

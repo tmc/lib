@@ -8,6 +8,9 @@ import (
 
 // Expr represents a concrete extracted AST tree from an E-Graph.
 type Expr struct {
+	// Class is the canonical extracted e-class; Origin is "input" or its introducing rule.
+	Class    Id
+	Origin   string
 	Op       string
 	Data     any
 	Children []*Expr
@@ -238,6 +241,8 @@ func (ext *Extractor) buildExprBounded(id Id, visited map[Id]bool, budget *extra
 	}
 
 	return &Expr{
+		Class:    canonicalID,
+		Origin:   ext.g.nodeOrigin(bestNode),
 		Op:       bestNode.Op,
 		Data:     bestNode.Data,
 		Children: children,
@@ -450,7 +455,7 @@ func (ext *Extractor) ExtractTopK(root Id, k int) ([]CandidateAST, error) {
 			if !valid {
 				continue
 			}
-			expr := &Expr{Op: n.Op, Data: n.Data, Children: childExprs}
+			expr := &Expr{Class: cCanon, Origin: ext.g.nodeOrigin(n), Op: n.Op, Data: n.Data, Children: childExprs}
 			fp := expr.Fingerprint()
 			if cSeen[fp] {
 				continue
@@ -477,7 +482,7 @@ func (ext *Extractor) ExtractTopK(root Id, k int) ([]CandidateAST, error) {
 	for _, node := range eclass.Nodes {
 		if len(node.Children) == 0 {
 			cost := ext.costModel.NodeCost(node, nil)
-			expr := &Expr{Op: node.Op, Data: node.Data}
+			expr := &Expr{Class: ext.g.Find(root), Origin: ext.g.nodeOrigin(node), Op: node.Op, Data: node.Data}
 			fp := expr.Fingerprint()
 			if !seen[fp] {
 				seen[fp] = true
@@ -506,6 +511,8 @@ func (ext *Extractor) ExtractTopK(root Id, k int) ([]CandidateAST, error) {
 		generateCombos = func(idx int, currentExprs []*Expr, currentCosts []float64) {
 			if idx == len(childOptions) {
 				expr := &Expr{
+					Class:    ext.g.Find(root),
+					Origin:   ext.g.nodeOrigin(node),
 					Op:       node.Op,
 					Data:     node.Data,
 					Children: append([]*Expr(nil), currentExprs...),

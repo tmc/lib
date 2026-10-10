@@ -149,6 +149,7 @@ type EGraph struct {
 	classes   map[Id]*EClass
 	memo      map[string]Id
 	worklist  []Id
+	origins   map[string]string
 }
 
 // New creates an empty E-Graph.
@@ -189,7 +190,9 @@ func (g *EGraph) Canonicalize(n ENode) ENode {
 }
 
 // Add inserts an ENode into the E-Graph, returning its canonical e-class Id.
-func (g *EGraph) Add(node ENode) Id {
+func (g *EGraph) Add(node ENode) Id { return g.addFrom(node, "input") }
+
+func (g *EGraph) addFrom(node ENode, origin string) Id {
 	canon := g.Canonicalize(node)
 	key := canon.Key()
 	if id, ok := g.memo[key]; ok {
@@ -205,6 +208,10 @@ func (g *EGraph) Add(node ENode) Id {
 	}
 	g.classes[newID] = eclass
 	g.memo[key] = newID
+	if g.origins == nil {
+		g.origins = make(map[string]string)
+	}
+	g.origins[key] = origin
 
 	// Register as parent on children e-classes
 	for _, childID := range canon.Children {
@@ -275,6 +282,7 @@ func (g *EGraph) Rebuild() int {
 			seenNodes := make(map[string]bool)
 			for _, n := range eclass.Nodes {
 				canon := g.Canonicalize(n)
+				g.preserveOrigin(n, canon)
 				key := canon.Key()
 				if !seenNodes[key] {
 					seenNodes[key] = true
@@ -289,6 +297,7 @@ func (g *EGraph) Rebuild() int {
 
 			for _, p := range eclass.parents {
 				canonP := g.Canonicalize(p.node)
+				g.preserveOrigin(p.node, canonP)
 				key := canonP.Key()
 				pClassID := g.Find(p.classID)
 
@@ -344,6 +353,11 @@ func (g *EGraph) Clone() *EGraph {
 		classes:   make(map[Id]*EClass, len(g.classes)),
 		memo:      make(map[string]Id, len(g.memo)),
 		worklist:  make([]Id, len(g.worklist)),
+	}
+
+	clone.origins = make(map[string]string, len(g.origins))
+	for key, origin := range g.origins {
+		clone.origins[key] = origin
 	}
 
 	copy(clone.unionFind, g.unionFind)
