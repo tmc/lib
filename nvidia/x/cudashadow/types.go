@@ -102,6 +102,9 @@ func (p Provenance) Validate() error {
 	if strings.TrimSpace(string(p.Hook)) == "" {
 		return errors.New("cudashadow: provenance missing hook")
 	}
+	if p.DeviceID < 0 || p.TTL < 0 {
+		return errors.New("cudashadow: negative device ID or ttl")
+	}
 	if p.TimestampNano <= 0 {
 		return errors.New("cudashadow: provenance timestamp must be positive")
 	}
@@ -181,6 +184,35 @@ type Input struct {
 func (in Input) Validate() error {
 	if err := in.Provenance.Validate(); err != nil {
 		return err
+	}
+	count := 0
+	for _, present := range []bool{in.Eviction != nil, in.Prefetch != nil, in.Scheduling != nil, in.PTX != nil} {
+		if present {
+			count++
+		}
+	}
+	if count != 1 {
+		return errors.New("cudashadow: expected exactly one domain payload")
+	}
+	switch in.Provenance.Hook {
+	case HookBlockActivate, HookBlockAccess, HookEvictPrepare:
+		if in.Domain != DomainEviction {
+			return errors.New("cudashadow: hook/domain mismatch")
+		}
+	case HookPagePrefetch, HookPagePrefetchIter:
+		if in.Domain != DomainPrefetch {
+			return errors.New("cudashadow: hook/domain mismatch")
+		}
+	case HookSchedTimeslice:
+		if in.Domain != DomainScheduling {
+			return errors.New("cudashadow: hook/domain mismatch")
+		}
+	case HookPTXInstrument:
+		if in.Domain != DomainPTXInstrument {
+			return errors.New("cudashadow: hook/domain mismatch")
+		}
+	default:
+		return fmt.Errorf("cudashadow: %w: unknown hook %q", cudaerrors.ErrUnsupported, in.Provenance.Hook)
 	}
 	switch in.Domain {
 	case DomainEviction:

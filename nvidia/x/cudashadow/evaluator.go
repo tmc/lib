@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"sync"
 	"sync/atomic"
@@ -24,6 +25,7 @@ type Policy interface {
 // and bounded snapshot recording.
 type Evaluator struct {
 	mu           sync.Mutex
+	evalMu       sync.Mutex
 	capacity     int
 	snapshots    []Snapshot
 	head         int
@@ -47,28 +49,39 @@ func NewEvaluator(capacity int) (*Evaluator, error) {
 	}, nil
 }
 
-// SetClock sets a custom monotonic nanosecond clock function for deterministic testing.
+// SetClock sets a custom clock in the same domain as input timestamps.
+// The default clock and TimestampNano use Unix nanoseconds.
 func (e *Evaluator) SetClock(fn func() int64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.clockFunc = fn
+	if fn != nil {
+		e.clockFunc = fn
+	}
 }
 
-// Evaluate evaluates an input through the provided policy without executing any state mutations.
+// Evaluate records proposed decisions. The evaluator never executes them.
+// Policy implementations are caller code and must themselves be observational.
 func (e *Evaluator) Evaluate(ctx context.Context, pol Policy, in Input) (Snapshot, error) {
-	if pol == nil {
+	if pol == nil || reflect.ValueOf(pol).Kind() == reflect.Pointer && reflect.ValueOf(pol).IsNil() {
 		return Snapshot{}, errors.New("cudashadow: policy cannot be nil")
 	}
 	if err := ctx.Err(); err != nil {
 		return Snapshot{}, fmt.Errorf("cudashadow: %w", err)
 	}
 
+	e.evalMu.Lock()
+	defer e.evalMu.Unlock()
 	e.mu.Lock()
-	defer e.mu.Unlock()
+	clock := e.clockFunc
+	e.mu.Unlock()
+	in = cloneInput(in)
 
 	id := fmt.Sprintf("snap-%08d", atomic.AddUint64(&e.nextID, 1))
-	evalTime := e.clockFunc()
+	evalTime := clock()
 	polInfo := pol.Info()
+	if err := polInfo.Validate(); err != nil {
+		return Snapshot{}, err
+	}
 
 	// 1. Validate mandatory fields
 	if err := in.Validate(); err != nil {
@@ -107,6 +120,10 @@ func (e *Evaluator) Evaluate(ctx context.Context, pol Policy, in Input) (Snapsho
 	// 3. Stale checks: TTL expiration or sequence disorder
 	isStale := false
 	var staleReason string
+	if evalTime < in.Provenance.TimestampNano {
+		isStale = true
+		staleReason = "input timestamp is in the future"
+	}
 	if in.Provenance.TTL > 0 && evalTime > in.Provenance.TimestampNano {
 		age := time.Duration(evalTime - in.Provenance.TimestampNano)
 		if age > in.Provenance.TTL {
@@ -136,7 +153,7 @@ func (e *Evaluator) Evaluate(ctx context.Context, pol Policy, in Input) (Snapsho
 	}
 
 	// 4. Fresh and valid: evaluate policy
-	dec, err := pol.Evaluate(ctx, in)
+	dec, err := pol.Evaluate(ctx, cloneInput(in))
 	if err != nil {
 		snap := Snapshot{
 			ID:         id,
@@ -171,8 +188,11 @@ func (e *Evaluator) Evaluate(ctx context.Context, pol Policy, in Input) (Snapsho
 	return snap, nil
 }
 
-// storeSnapshotLocked adds a snapshot to the bounded ring buffer.
+// storeSnapshotLocked adds an independent snapshot to the bounded ring buffer.
 func (e *Evaluator) storeSnapshotLocked(snap Snapshot) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	snap = cloneSnapshot(snap)
 	e.totalCount++
 	if len(e.snapshots) < e.capacity {
 		e.snapshots = append(e.snapshots, snap)
@@ -190,12 +210,17 @@ func (e *Evaluator) Snapshots() []Snapshot {
 	n := len(e.snapshots)
 	out := make([]Snapshot, n)
 	if n < e.capacity {
-		copy(out, e.snapshots)
+		for i := range e.snapshots {
+			out[i] = cloneSnapshot(e.snapshots[i])
+		}
 		return out
 	}
 	// Ring buffer is wrapped: head points to the oldest entry
 	copy(out, e.snapshots[e.head:])
 	copy(out[n-e.head:], e.snapshots[:e.head])
+	for i := range out {
+		out[i] = cloneSnapshot(out[i])
+	}
 	return out
 }
 
@@ -213,6 +238,7 @@ func (e *Evaluator) RecordOutcome(snapshotID string, outcome ObservedOutcome) er
 
 	for i := range e.snapshots {
 		if e.snapshots[i].ID == snapshotID {
+			outcome.Details = maps.Clone(outcome.Details)
 			e.snapshots[i].ObservedOutcome = &outcome
 			return nil
 		}
@@ -223,7 +249,7 @@ func (e *Evaluator) RecordOutcome(snapshotID string, outcome ObservedOutcome) er
 // Replay re-evaluates a sequence of recorded snapshots against the policy,
 // asserting deterministic reproduction of decisions.
 func (e *Evaluator) Replay(ctx context.Context, pol Policy, history []Snapshot) ([]Snapshot, error) {
-	if pol == nil {
+	if pol == nil || reflect.ValueOf(pol).Kind() == reflect.Pointer && reflect.ValueOf(pol).IsNil() {
 		return nil, errors.New("cudashadow replay: policy cannot be nil")
 	}
 	replayed := make([]Snapshot, 0, len(history))
@@ -233,9 +259,12 @@ func (e *Evaluator) Replay(ctx context.Context, pol Policy, history []Snapshot) 
 			return nil, fmt.Errorf("cudashadow replay canceled at step %d: %w", i, err)
 		}
 
+		if !reflect.DeepEqual(pol.Info(), snap.Policy) {
+			return nil, fmt.Errorf("cudashadow replay step %d: policy identity mismatch", i)
+		}
 		// Re-evaluate input if original status was valid
 		if snap.Status == StatusValid {
-			dec, err := pol.Evaluate(ctx, snap.Input)
+			dec, err := pol.Evaluate(ctx, cloneInput(snap.Input))
 			if err != nil {
 				return nil, fmt.Errorf("cudashadow replay step %d (id %s): evaluation failed: %w", i, snap.ID, err)
 			}
@@ -257,4 +286,35 @@ func (e *Evaluator) Replay(ctx context.Context, pol Policy, history []Snapshot) 
 	}
 
 	return replayed, nil
+}
+
+func cloneInput(in Input) Input {
+	if in.Eviction != nil {
+		v := *in.Eviction
+		in.Eviction = &v
+	}
+	if in.Prefetch != nil {
+		v := *in.Prefetch
+		in.Prefetch = &v
+	}
+	if in.Scheduling != nil {
+		v := *in.Scheduling
+		in.Scheduling = &v
+	}
+	if in.PTX != nil {
+		v := *in.PTX
+		in.PTX = &v
+	}
+	return in
+}
+func cloneSnapshot(s Snapshot) Snapshot {
+	s.Input = cloneInput(s.Input)
+	s.Policy.Parameters = maps.Clone(s.Policy.Parameters)
+	s.Decision.Parameters = maps.Clone(s.Decision.Parameters)
+	if s.ObservedOutcome != nil {
+		v := *s.ObservedOutcome
+		v.Details = maps.Clone(v.Details)
+		s.ObservedOutcome = &v
+	}
+	return s
 }
