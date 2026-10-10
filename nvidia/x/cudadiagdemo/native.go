@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -71,6 +72,8 @@ type NativeTrial struct {
 // Scheduler capture and a bounded host/CUPTI clock mapping are required before
 // these observations can support a host submission-delay diagnosis.
 type NativeResult struct {
+	CleanupPending   bool `json:"cleanup_pending"`
+	cleanup          *nativeCleanup
 	HostClockDomain  string               `json:"host_clock_domain"`
 	HostClockEpochID string               `json:"host_clock_epoch_id"`
 	NumericalGate    string               `json:"numerical_gate"`
@@ -147,7 +150,16 @@ func RunNative(ctx context.Context, cfg NativeConfig) (result *NativeResult, ret
 		return result, fmt.Errorf("native lease: %w", err)
 	}
 	result.LeaseDir, result.LeaseOwner = lease.Dir(), lease.Owner()
-	defer func() { retErr = errors.Join(retErr, lease.Release()) }()
+	result.cleanup = &nativeCleanup{}
+	result.cleanup.add("lease", lease.Release)
+	skipCleanup := false
+	defer func() {
+		if skipCleanup {
+			result.CleanupPending = true
+			return
+		}
+		retErr = errors.Join(retErr, result.Close())
+	}()
 	ownerBytes, err := os.ReadFile(filepath.Join(lease.Dir(), "owner"))
 	if err != nil {
 		return result, fmt.Errorf("native lease owner: %w", err)
@@ -163,7 +175,7 @@ func RunNative(ctx context.Context, cfg NativeConfig) (result *NativeResult, ret
 	if err != nil {
 		return result, fmt.Errorf("native device: %w", err)
 	}
-	defer func() { retErr = errors.Join(retErr, dev.Close()) }()
+	result.cleanup.add("device", dev.Close)
 	result.Model, err = dev.Name()
 	if err != nil {
 		return result, err
@@ -186,7 +198,7 @@ func RunNative(ctx context.Context, cfg NativeConfig) (result *NativeResult, ret
 	if err != nil {
 		return result, err
 	}
-	defer func() { retErr = errors.Join(retErr, program.Destroy()) }()
+	result.cleanup.add("program", program.Destroy)
 	if err := program.Compile("--gpu-architecture="+result.Architecture, "--fmad=false"); err != nil {
 		log, _ := program.Log()
 		return result, fmt.Errorf("native compile: %w: %s", err, log)
@@ -200,11 +212,12 @@ func RunNative(ctx context.Context, cfg NativeConfig) (result *NativeResult, ret
 	if err := dev.WithContext(func() error { var err error; raw, err = driver.ModuleLoadData(cubin); return err }); err != nil {
 		return result, err
 	}
+	result.cleanup.add("module", func() error { return dev.WithContext(raw.Close) })
 	module, err := cuda.OwnModule(dev, raw)
 	if err != nil {
-		return result, errors.Join(err, dev.WithContext(raw.Close))
+		return result, err
 	}
-	defer func() { retErr = errors.Join(retErr, module.Close()) }()
+	result.cleanup.actions[len(result.cleanup.actions)-1].close = module.Close
 	kernel, err := module.Function("transform")
 	if err != nil {
 		return result, err
@@ -213,12 +226,12 @@ func RunNative(ctx context.Context, cfg NativeConfig) (result *NativeResult, ret
 	if err != nil {
 		return result, err
 	}
-	defer func() { retErr = errors.Join(retErr, input.Free()) }()
+	result.cleanup.add("input allocation", input.Free)
 	output, err := cudamem.Alloc[float32](dev, cfg.Elements)
 	if err != nil {
 		return result, err
 	}
-	defer func() { retErr = errors.Join(retErr, output.Free()) }()
+	result.cleanup.add("output allocation", output.Free)
 	host := make([]float32, cfg.Elements)
 	got := make([]float32, cfg.Elements)
 	for i := range host {
@@ -226,18 +239,21 @@ func RunNative(ctx context.Context, cfg NativeConfig) (result *NativeResult, ret
 	}
 	result.InputSHA256 = digestFloats(host)
 	session, captureErr := cuptiactivity.Start(cuptiactivity.Config{Kinds: []cupti.ActivityKind{cupti.ActivityKindDriver, cupti.ActivityKindConcurrentKernel, cupti.ActivityKindMemcpy}, BufferBytes: 1 << 20, MaxBuffers: 16, MaxRecords: 100000})
+	if session != nil {
+		result.cleanup.session = session
+		result.cleanup.add("activity session", session.Close)
+	}
+	result.cleanup.add("synchronize", func() error { return dev.WithContext(driver.CtxSynchronize) })
 	if captureErr != nil {
 		result.CaptureError = captureErr.Error()
 		result.RemainingGates = append(result.RemainingGates, "native activity capture")
 		if session != nil {
-			if err := session.Close(); err != nil {
-				return result, errors.Join(captureErr, err)
-			}
-			session = nil
+			// Start already attempted rollback and retained ownership on failure.
+			// Returning that ownership never automatically retries its failed gate.
+			skipCleanup = true
+			result.Activity = session.Result()
+			return result, captureErr
 		}
-	}
-	if session != nil {
-		defer func() { retErr = errors.Join(retErr, session.Close()); result.Activity = session.Result() }()
 	}
 
 	epoch := time.Now()
@@ -312,15 +328,6 @@ func RunNative(ctx context.Context, cfg NativeConfig) (result *NativeResult, ret
 			result.Trials = append(result.Trials, trial)
 		}
 	}
-	if session != nil {
-		if err := session.Close(); err != nil {
-			return result, err
-		}
-		result.Activity = session.Result()
-		if !nativeCaptureComplete(result.Activity) {
-			result.RemainingGates = append(result.RemainingGates, "complete loss-free activity capture")
-		}
-	}
 	result.NumericalGate = "passed"
 	return result, nil
 }
@@ -384,4 +391,61 @@ func exportNative(dir string, result *NativeResult, cubin []byte) error {
 		}
 	}
 	return nil
+}
+
+type nativeCleanupAction struct {
+	name  string
+	close func() error
+}
+type nativeCleanup struct {
+	mu      sync.Mutex
+	actions []nativeCleanupAction
+	session *cuptiactivity.Session
+}
+
+func (c *nativeCleanup) add(name string, close func() error) {
+	c.actions = append(c.actions, nativeCleanupAction{name, close})
+}
+
+// Close explicitly retries pending native cleanup. RunNative attempts cleanup
+// once; a failed action retains every remaining resource and the GPU lease.
+// A startup session whose rollback failed is returned without an automatic
+// retry. Call Close after investigating the failure. Successful actions are
+// removed and never retried. The zero result has no cleanup ownership.
+func (r *NativeResult) Close() error {
+	if r == nil || r.cleanup == nil {
+		return nil
+	}
+	c := r.cleanup
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var err error
+	for len(c.actions) > 0 {
+		last := len(c.actions) - 1
+		action := c.actions[last]
+		if actionErr := action.close(); actionErr != nil {
+			err = fmt.Errorf("native cleanup %s: %w", action.name, actionErr)
+			break
+		}
+		c.actions = c.actions[:last]
+	}
+	r.CleanupPending = len(c.actions) > 0
+	if c.session != nil {
+		r.Activity = c.session.Result()
+		if r.Activity.FirstError != nil {
+			r.CaptureError = r.Activity.FirstError.Error()
+		}
+		if !nativeCaptureComplete(r.Activity) {
+			addNativeGate(r, "complete loss-free activity capture")
+		}
+	}
+	return err
+}
+func addNativeGate(r *NativeResult, gate string) {
+	for _, existing := range r.RemainingGates {
+		if existing == gate {
+			return
+		}
+	}
+	r.RemainingGates = append(r.RemainingGates, gate)
 }

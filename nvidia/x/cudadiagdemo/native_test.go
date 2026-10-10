@@ -2,6 +2,8 @@ package cudadiagdemo
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"math"
 	"os"
 	"testing"
@@ -49,4 +51,53 @@ func TestNativePhysical(t *testing.T) {
 			t.Fatalf("invalid physical trial: %+v", trial)
 		}
 	}
+}
+
+func TestNativeCleanupRetainsResourcesAndLease(t *testing.T) {
+	calls := make(map[string]int)
+	failedSession, failedBuffer := true, true
+	cleanup := &nativeCleanup{}
+	for _, name := range []string{"lease", "device", "module", "buffer", "session"} {
+		name := name
+		cleanup.add(name, func() error {
+			calls[name]++
+			if name == "session" && failedSession {
+				return errors.New("session close")
+			}
+			if name == "buffer" && failedBuffer {
+				return errors.New("buffer free")
+			}
+			return nil
+		})
+	}
+	result := &NativeResult{cleanup: cleanup}
+	if err := result.Close(); err == nil || !result.CleanupPending {
+		t.Fatal("failed session lost ownership")
+	}
+	if calls["session"] != 1 || calls["buffer"] != 0 || calls["device"] != 0 || calls["lease"] != 0 {
+		t.Fatalf("cleanup advanced past failed gate: %v", calls)
+	}
+	failedSession = false
+	if err := result.Close(); err == nil {
+		t.Fatal("buffer failure ignored")
+	}
+	if calls["session"] != 2 || calls["buffer"] != 1 || calls["module"] != 0 || calls["lease"] != 0 {
+		t.Fatalf("resources released after failed buffer: %v", calls)
+	}
+	failedBuffer = false
+	if err := result.Close(); err != nil || result.CleanupPending {
+		t.Fatalf("explicit cleanup failed: %v", err)
+	}
+	if calls["session"] != 2 || calls["buffer"] != 2 || calls["module"] != 1 || calls["device"] != 1 || calls["lease"] != 1 {
+		t.Fatalf("cleanup order/count: %v", calls)
+	}
+	if err := result.Close(); err != nil || calls["lease"] != 1 {
+		t.Fatal("successful cleanup retried")
+	}
+}
+
+func ExampleNativeResult_Close() {
+	var result NativeResult
+	fmt.Println(result.Close())
+	// Output: <nil>
 }
