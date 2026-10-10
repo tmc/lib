@@ -57,7 +57,8 @@ func TestPhysicalSimulateRanks(t *testing.T) {
 				return info, err
 			}
 		}
-		return info, nccl.GroupSimulateEnd(&info)
+		err := nccl.GroupSimulateEnd(&info)
+		return info, err
 	}
 
 	const elems = 4096
