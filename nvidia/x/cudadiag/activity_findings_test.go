@@ -94,3 +94,15 @@ func TestPublicActivityFixture(t *testing.T) {
 		t.Fatalf("public fixture %+v %v", got, err)
 	}
 }
+
+func TestActivityExportDuplicateIdentityRefusal(t *testing.T) {
+	raw, batch, annotations, receipt := activityExport(t)
+	for _, replacement := range []string{`"CorrelationID":7,"CorrelationID":7`, `"correlationid":7`} {
+		changed := bytes.Replace(raw, []byte(`"CorrelationID":7`), []byte(replacement), 1)
+		h := sha256.Sum256(changed)
+		receipt.InputSHA256 = hex.EncodeToString(h[:])
+		if _, err := cudadiag.AnalyzeActivityJSONL(bytes.NewReader(changed), batch, annotations, receipt); err == nil {
+			t.Fatal("ambiguous raw identity accepted")
+		}
+	}
+}

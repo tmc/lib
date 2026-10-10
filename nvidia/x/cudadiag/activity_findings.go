@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"reflect"
 	"sort"
+	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
 	"github.com/tmc/lib/nvidia/x/cudaworkload"
@@ -108,6 +110,9 @@ func AnalyzeActivityJSONL(reader io.Reader, metadata cudaworkload.ActivityBatch,
 		if len(metadata.Records) >= limit {
 			return ActivityAnalysis{}, fmt.Errorf("activity findings: record limit reached")
 		}
+		if err := validateActivityObject(scanner.Bytes()); err != nil {
+			return ActivityAnalysis{}, err
+		}
 		var record cuptiactivity.Record
 		decoder := json.NewDecoder(bytes.NewReader(scanner.Bytes()))
 		decoder.DisallowUnknownFields()
@@ -124,4 +129,58 @@ func AnalyzeActivityJSONL(reader io.Reader, metadata cudaworkload.ActivityBatch,
 		return ActivityAnalysis{}, err
 	}
 	return AnalyzeActivities(metadata, annotations, receipt)
+}
+
+var activityFields = func() map[string]bool {
+	fields := make(map[string]bool)
+	typeOf := reflect.TypeOf(cuptiactivity.Record{})
+	for i := 0; i < typeOf.NumField(); i++ {
+		field := typeOf.Field(i)
+		if !field.IsExported() {
+			continue
+		}
+		name := strings.Split(field.Tag.Get("json"), ",")[0]
+		if name == "-" {
+			continue
+		}
+		if name == "" {
+			name = field.Name
+		}
+		fields[name] = true
+	}
+	return fields
+}()
+
+// Native exports use one canonical field spelling. Encoding/json otherwise
+// accepts duplicate keys and case aliases, which can hide conflicting raw IDs.
+func validateActivityObject(data []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	token, err := decoder.Token()
+	if err != nil || token != json.Delim('{') {
+		return fmt.Errorf("activity findings: record object required")
+	}
+	seen := make(map[string]bool)
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		key, ok := token.(string)
+		if !ok || !activityFields[key] || seen[key] {
+			return fmt.Errorf("activity findings: unknown, aliased or duplicate field %q", key)
+		}
+		seen[key] = true
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return err
+		}
+	}
+	if _, err := decoder.Token(); err != nil {
+		return err
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return fmt.Errorf("activity findings: trailing record payload")
+	}
+	return nil
 }
