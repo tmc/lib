@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -226,7 +227,7 @@ func TestReplay_EnvironmentDrift(t *testing.T) {
 	driftedEnv.ComputeCapability = "sm_90" // plan expected sm_121a
 
 	runner := cudaregress.ReplayFunc(func(ctx context.Context, armName string, round int) (cudatrial.Receipt, []float64, error) {
-		return cudatrial.Receipt{Complete: true, Name: armName}, nil, nil
+		return cudatrial.Receipt{Complete: true, Name: armName, TimingKind: cudatrial.TimingWallElapsed, WallNs: 1000, WallElapsed: time.Microsecond}, nil, nil
 	})
 
 	// 1. Without allow-drift: must refuse
@@ -667,5 +668,78 @@ func TestMinimalReproducer_Export(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(exportDir, fname)); err != nil {
 			t.Errorf("missing exported file %s: %v", fname, err)
 		}
+	}
+}
+
+func TestNumericalToleranceRejectsInvalid(t *testing.T) {
+	for _, tol := range []float64{math.NaN(), math.Inf(1), -1} {
+		if err := cudaregress.CheckNumericalCorrectness([]float64{1}, []float64{100}, tol); err == nil {
+			t.Fatalf("accepted tolerance %v", tol)
+		}
+	}
+}
+func TestReplayRequiresNumericalReference(t *testing.T) {
+	inc := validAdmittedIncident()
+	plan, _, err := cudaregress.NewPlanFromIncident(inc, cudaregress.PlanOptions{Oracle: cudaregress.CorrectnessOracle{Method: "numerical-tolerance", Tolerance: 1e-6}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	runner := cudaregress.ReplayFunc(func(context.Context, string, int) (cudatrial.Receipt, []float64, error) {
+		called = true
+		return cudatrial.Receipt{}, nil, nil
+	})
+	if _, _, err := cudaregress.Replay(context.Background(), plan, runner, cudaregress.ReplayOptions{}); err == nil || called {
+		t.Fatal("missing reference did not refuse before execution")
+	}
+}
+
+func TestComparisonDoesNotSubstituteTiming(t *testing.T) {
+	inc := validAdmittedIncident()
+	plan, _, err := cudaregress.NewPlanFromIncident(inc, cudaregress.PlanOptions{ExecutionScope: cudaregress.TimingScope{Channel: cudatrial.TimingGPUBusy}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	execution := &cudaregress.ExecutionReceipt{ArmReceipts: []cudatrial.Receipt{{Name: "baseline", Complete: true, WallElapsed: time.Second}}}
+	if _, err := cudaregress.CompareExecution(plan, execution, cudaregress.ReplayOptions{}); err == nil {
+		t.Fatal("wall duration substituted for GPU busy time")
+	}
+}
+
+func TestPlanValidationClosureAndLimits(t *testing.T) {
+	for _, change := range []string{"digest", "missing artifact digest", "library", "trials"} {
+		t.Run(change, func(t *testing.T) {
+			plan, _, err := cudaregress.NewPlanFromIncident(validAdmittedIncident(), cudaregress.PlanOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch change {
+			case "digest":
+				plan.PlanDigest = "invalid"
+			case "missing artifact digest":
+				plan.BinaryArtifacts = []cudaregress.ArtifactRef{{Path: "unused"}}
+			case "library":
+				plan.LibraryClosure = []cudaregress.LibraryRef{{Name: "unknown"}}
+			case "trials":
+				plan.StoppingRules.MaxTrials = 1
+				plan.PlanDigest, _ = cudaregress.ComputePlanDigest(plan)
+			}
+			if err := cudaregress.ValidatePlan(plan); err == nil {
+				t.Fatal("invalid closure admitted")
+			}
+		})
+	}
+}
+func TestEnvironmentMissingAndUUID(t *testing.T) {
+	plan, _, err := cudaregress.NewPlanFromIncident(validAdmittedIncident(), cudaregress.PlanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cudaregress.ValidateEnvironment(plan, cudaregress.Environment{}); err == nil {
+		t.Fatal("unknown environment admitted")
+	}
+	plan.DeviceConfig.DeviceUUID = "GPU-required"
+	if err := cudaregress.ValidateEnvironment(plan, validAdmittedIncident().ObservedEnvironment); err == nil {
+		t.Fatal("unknown UUID admitted")
 	}
 }

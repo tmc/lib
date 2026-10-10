@@ -2,6 +2,7 @@ package cudaregress
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"math"
@@ -42,6 +43,9 @@ type ReplayOptions struct {
 
 // CheckNumericalCorrectness compares candidate outputs against reference outputs under a tolerance bound.
 func CheckNumericalCorrectness(reference, candidate []float64, tolerance float64) error {
+	if math.IsNaN(tolerance) || math.IsInf(tolerance, 0) || tolerance < 0 {
+		return errors.New("cudaregress: invalid numerical tolerance")
+	}
 	if len(reference) == 0 || len(candidate) == 0 {
 		return errors.New("cudaregress: empty output vector for oracle evaluation")
 	}
@@ -73,6 +77,10 @@ func SafeCommandArm(plan *ExperimentPlan, name, binaryPath string, args ...strin
 	if plan == nil {
 		return cudatrial.Arm{}, errors.New("cudaregress: nil plan")
 	}
+	if err := ValidatePlan(plan); err != nil {
+		return cudatrial.Arm{}, err
+	}
+
 	cleanBinary := filepath.Clean(binaryPath)
 	found := false
 	for _, b := range plan.BinaryArtifacts {
@@ -96,6 +104,10 @@ func SafeCommandArm(plan *ExperimentPlan, name, binaryPath string, args ...strin
 	return cudatrial.Arm{
 		Name: name,
 		Run: func(ctx context.Context) (cudatrial.Receipt, error) {
+			if err := ValidatePlan(plan); err != nil {
+				return cudatrial.Receipt{}, err
+			}
+
 			cmd := exec.CommandContext(ctx, cleanBinary, args...)
 			start := time.Now()
 			out, err := cmd.CombinedOutput()
@@ -107,7 +119,7 @@ func SafeCommandArm(plan *ExperimentPlan, name, binaryPath string, args ...strin
 			r := cudatrial.Receipt{
 				Name:        name,
 				Complete:    true,
-				Digest:      fmt.Sprintf("%x", out),
+				Digest:      fmt.Sprintf("%x", sha256.Sum256(out)),
 				Started:     start,
 				Finished:    finish,
 				WallElapsed: wall,
@@ -133,6 +145,14 @@ func Replay(ctx context.Context, plan *ExperimentPlan, runner ReplayRunner, opts
 	// 1. Validate plan structure and artifact closure.
 	if err := ValidatePlan(plan); err != nil {
 		return nil, nil, err
+	}
+
+	if plan.CorrectnessOracle.Method == "numerical-tolerance" && len(opts.ReferenceValues) == 0 {
+		return nil, nil, errors.New("cudaregress: numerical oracle requires reference values")
+	}
+
+	if plan.CorrectnessOracle.Method == "digest-exact" && plan.CorrectnessOracle.ExpectedDigest == "" {
+		return nil, nil, errors.New("cudaregress: digest oracle requires expected digest")
 	}
 
 	// 2. Validate execution environment against plan requirements.
@@ -210,9 +230,9 @@ func Replay(ctx context.Context, plan *ExperimentPlan, runner ReplayRunner, opts
 			}
 			nr.Round = n
 			execReceipt.NullControlReceipts = append(execReceipt.NullControlReceipts, nr)
-			dur, _ := nr.DurationFor(timingKind)
-			if dur == 0 {
-				dur = nr.Duration()
+			dur, timingErr := nr.DurationFor(timingKind)
+			if timingErr != nil {
+				return execReceipt, nil, timingErr
 			}
 			nullDurs = append(nullDurs, dur)
 		}
@@ -336,7 +356,7 @@ func Replay(ctx context.Context, plan *ExperimentPlan, runner ReplayRunner, opts
 	}
 
 	execReceipt.FinishedAt = time.Now()
-	execReceipt.OutputsVerified = true
+	execReceipt.OutputsVerified = effectivePlan.CorrectnessOracle.Method == "numerical-tolerance" || effectivePlan.CorrectnessOracle.Method == "digest-exact"
 
 	// 7. Produce ComparisonReceipt.
 	compReceipt, err := CompareExecution(effectivePlan, execReceipt, opts)
@@ -363,7 +383,7 @@ func CompareExecution(plan *ExperimentPlan, exec *ExecutionReceipt, opts ReplayO
 		}
 		dur, err := r.DurationFor(timingKind)
 		if err != nil {
-			dur = r.Duration()
+			return nil, fmt.Errorf("cudaregress: missing requested timing channel: %w", err)
 		}
 		switch r.Name {
 		case "baseline":

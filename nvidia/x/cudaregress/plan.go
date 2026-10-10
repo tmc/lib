@@ -228,8 +228,8 @@ func ValidatePlan(plan *ExperimentPlan) error {
 
 	// Verify immutable artifacts on disk.
 	verifyArtifact := func(a ArtifactRef) error {
-		if a.Path == "" {
-			return nil
+		if a.Path == "" || len(a.Digest) != 64 {
+			return fmt.Errorf("cudaregress: artifact %q requires path and SHA256 digest", a.Name)
 		}
 		cleanPath := filepath.Clean(a.Path)
 		info, err := os.Stat(cleanPath)
@@ -239,8 +239,8 @@ func ValidatePlan(plan *ExperimentPlan) error {
 			}
 			return fmt.Errorf("cudaregress: cannot access artifact %s: %w", cleanPath, err)
 		}
-		if info.IsDir() {
-			return fmt.Errorf("cudaregress: artifact %s is a directory, expected regular file", cleanPath)
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("cudaregress: artifact %s is not a regular file", cleanPath)
 		}
 		if a.Digest != "" {
 			actualDigest, _, err := ComputeFileDigest(cleanPath)
@@ -274,6 +274,15 @@ func ValidatePlan(plan *ExperimentPlan) error {
 		}
 	}
 
+	for _, lib := range plan.LibraryClosure {
+		if err := verifyArtifact(ArtifactRef{Name: lib.Name, Path: lib.Path, Digest: lib.Digest}); err != nil {
+			return err
+		}
+	}
+	if plan.DeviceConfig.RequireHardwareLock && (len(plan.SourceArtifacts) == 0 || len(plan.BinaryArtifacts) == 0 || len(plan.Inputs) == 0 || len(plan.LibraryClosure) == 0) {
+		return errors.New("cudaregress: hardware execution requires complete artifact closure")
+	}
+
 	if plan.CorrectnessOracle.ReferencePath != "" {
 		a := ArtifactRef{
 			Name:   "oracle_reference",
@@ -283,6 +292,17 @@ func ValidatePlan(plan *ExperimentPlan) error {
 		if err := verifyArtifact(a); err != nil {
 			return err
 		}
+	}
+
+	actualDigest, err := ComputePlanDigest(plan)
+	if err != nil {
+		return err
+	}
+	if plan.PlanDigest != actualDigest {
+		return fmt.Errorf("%w: plan digest mismatch", ErrArtifactCorrupted)
+	}
+	if plan.StoppingRules.MaxTrials <= 0 || plan.Rounds > plan.StoppingRules.MaxTrials/2 {
+		return errors.New("cudaregress: comparative arm invocations exceed max trials")
 	}
 
 	return nil
@@ -296,22 +316,29 @@ func ValidateEnvironment(plan *ExperimentPlan, env Environment) error {
 	}
 
 	req := plan.DeviceConfig
-	if req.Model != "" && env.Model != "" && req.Model != env.Model {
+	if req.Model != "" && req.Model != env.Model {
 		return fmt.Errorf("%w: device model drift (required %q, current %q)",
 			ErrEnvironmentDrift, req.Model, env.Model)
 	}
-	if req.ComputeCapability != "" && env.ComputeCapability != "" && req.ComputeCapability != env.ComputeCapability {
+	if req.ComputeCapability != "" && req.ComputeCapability != env.ComputeCapability {
 		return fmt.Errorf("%w: compute capability drift (required %q, current %q)",
 			ErrEnvironmentDrift, req.ComputeCapability, env.ComputeCapability)
 	}
-	if req.DriverVersion != "" && env.Driver != "" && req.DriverVersion != env.Driver {
+	if req.DriverVersion != "" && req.DriverVersion != env.Driver {
 		return fmt.Errorf("%w: driver version drift (required %q, current %q)",
 			ErrEnvironmentDrift, req.DriverVersion, env.Driver)
 	}
-	if req.CUDAVersion != "" && env.CUDA != "" && req.CUDAVersion != env.CUDA {
+	if req.CUDAVersion != "" && req.CUDAVersion != env.CUDA {
 		return fmt.Errorf("%w: CUDA toolkit drift (required %q, current %q)",
 			ErrEnvironmentDrift, req.CUDAVersion, env.CUDA)
 	}
+	if req.DeviceUUID != "" && req.DeviceUUID != env.DeviceUUID {
+		return fmt.Errorf("%w: device UUID missing or changed", ErrEnvironmentDrift)
+	}
+	if req.DeviceIndex != env.DeviceIndex {
+		return fmt.Errorf("%w: device index changed", ErrEnvironmentDrift)
+	}
+
 	return nil
 }
 
