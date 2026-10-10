@@ -54,3 +54,13 @@ func TestRefuseThreadInheritance(t *testing.T) {
 		t.Fatalf("validateConfig: got %v, want inheritance refusal", err)
 	}
 }
+
+func TestAttachRefusesInheritance(t *testing.T) {
+	cfg := Config{InheritThreads: true, PID: 1, TGID: 1, Path: "/does/not/exist"}
+	if _, err := Attach(cfg); err == nil || !strings.Contains(err.Error(), "inheritance unsupported") {
+		t.Fatalf("Attach: %v", err)
+	}
+	if _, err := AttachGroup([]Config{cfg}); err == nil || !strings.Contains(err.Error(), "inheritance unsupported") {
+		t.Fatalf("AttachGroup: %v", err)
+	}
+}
