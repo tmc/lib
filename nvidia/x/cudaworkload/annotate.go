@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -174,7 +175,13 @@ func (s *Scope) NativeCall(fn func() error) (err error) {
 	}
 	hook := s.annotator.corrHook
 	kind := s.annotator.corrKind
-	enableCUPTI := hook != nil && kind != cupti.ExternalCorrelationKindInvalid
+	if kind < cupti.ExternalCorrelationKindInvalid || kind >= cupti.ExternalCorrelationKindSize {
+		return errors.New("cudaworkload: invalid external correlation kind")
+	}
+	if hook != nil && nilCorrelationHook(hook) {
+		return errors.New("cudaworkload: nil correlation hook")
+	}
+	enableCUPTI := !nilCorrelationHook(hook) && kind != cupti.ExternalCorrelationKindInvalid
 
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -199,8 +206,8 @@ func (s *Scope) NativeCall(fn func() error) (err error) {
 // NewSubmission constructs a [HostSubmission] record associated with this scope.
 func (s *Scope) NewSubmission(nativeCorr uint32, cs ContextStreamID, graph GraphReplayGeneration, symbol string, evidenceRef string) HostSubmission {
 	prov := ProvenanceCUPTI
-	if s.annotator.corrKind == cupti.ExternalCorrelationKindInvalid {
-		prov = ProvenanceRuntimeAPI
+	if nilCorrelationHook(s.annotator.corrHook) || s.annotator.corrKind <= cupti.ExternalCorrelationKindInvalid || s.annotator.corrKind >= cupti.ExternalCorrelationKindSize {
+		prov = ProvenanceUninstrumented
 	}
 	return HostSubmission{
 		Process:             s.workload.Process,
@@ -213,9 +220,23 @@ func (s *Scope) NewSubmission(nativeCorr uint32, cs ContextStreamID, graph Graph
 		GraphReplay:         graph,
 		TID:                 currentTID(),
 		TimestampNs:         uint64(time.Now().UnixNano()),
+		TimestampClock:      "unix_wall",
+		TimestampEpoch:      "unix_epoch",
 		Symbol:              symbol,
 		EvidenceRef:         evidenceRef,
 	}
+}
+
+func nilCorrelationHook(hook CorrelationHook) bool {
+	if hook == nil {
+		return true
+	}
+	v := reflect.ValueOf(hook)
+	switch v.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return v.IsNil()
+	}
+	return false
 }
 
 // NativeCallWithSubmission executes a native submission function on a pinned OS thread,

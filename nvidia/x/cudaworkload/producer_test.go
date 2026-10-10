@@ -104,3 +104,39 @@ func TestActivityIdentityContradictions(t *testing.T) {
 		t.Fatalf("thread contradiction: %+v %v", out, err)
 	}
 }
+
+func TestNativeProducerAdmission(t *testing.T) {
+	var typedNil *balancedHook
+	for _, tt := range []struct {
+		name string
+		hook CorrelationHook
+		kind cupti.ExternalCorrelationKind
+	}{
+		{"typed_nil", typedNil, cupti.ExternalCorrelationKindCustom0},
+		{"invalid_kind", new(balancedHook), cupti.ExternalCorrelationKindSize},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			a := NewAnnotator(ProcessGenID{1, 2}, "work", WithCorrelationHook(tt.hook), WithCorrelationKind(tt.kind))
+			_, s := a.Begin(context.Background(), "op")
+			if err := s.NativeCall(func() error { t.Fatal("invalid producer called"); return nil }); err == nil {
+				t.Fatal("invalid producer accepted")
+			}
+			if _, err := s.NativeOperation(context.Background(), ContextStreamID{}, "native", "ref", func() error { t.Fatal("invalid operation called"); return nil }); err == nil {
+				t.Fatal("invalid operation accepted")
+			}
+		})
+	}
+	a := NewAnnotator(ProcessGenID{1, 2}, "work", WithCorrelationHook(nil))
+	_, s := a.Begin(context.Background(), "op")
+	sub := s.NewSubmission(1, ContextStreamID{}, GraphReplayGeneration{}, "native", "ref")
+	if sub.Provenance == ProvenanceCUPTI || sub.TimestampClock != "unix_wall" || sub.TimestampEpoch != "unix_epoch" {
+		t.Fatalf("false provenance: %+v", sub)
+	}
+	a = NewAnnotator(ProcessGenID{1, 2}, "work", WithCorrelationHook(new(balancedHook)))
+	_, s = a.Begin(context.Background(), "op")
+	for _, v := range [][2]string{{"", "ref"}, {"native", ""}} {
+		if _, err := s.NativeOperation(context.Background(), ContextStreamID{}, v[0], v[1], func() error { t.Fatal("missing identity called"); return nil }); err == nil {
+			t.Fatal("missing identity accepted")
+		}
+	}
+}

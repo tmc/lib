@@ -62,8 +62,12 @@ type HostSubmission struct {
 	GraphReplay         GraphReplayGeneration `json:"graph_replay,omitempty"`
 	TID                 uint64                `json:"tid,omitempty"`
 	TimestampNs         uint64                `json:"timestamp_ns"`
-	Symbol              string                `json:"symbol"`
-	EvidenceRef         string                `json:"evidence_ref,omitempty"`
+	// TimestampClock and TimestampEpoch qualify TimestampNs. Omitted fields in
+	// legacy records mean unknown; they must not be inferred from magnitude.
+	TimestampClock string `json:"timestamp_clock,omitempty"`
+	TimestampEpoch string `json:"timestamp_epoch,omitempty"`
+	Symbol         string `json:"symbol"`
+	EvidenceRef    string `json:"evidence_ref,omitempty"`
 }
 
 // DeviceActivity represents an executed GPU activity observed via CUPTI or driver.

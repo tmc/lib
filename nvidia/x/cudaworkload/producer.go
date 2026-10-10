@@ -21,7 +21,7 @@ func (s *Scope) NativeOperation(ctx context.Context, cs ContextStreamID, symbol,
 	if symbol == "" || evidence == "" {
 		return sub, errors.New("cudaworkload: native operation lacks evidence identity")
 	}
-	if s == nil || s.annotator == nil || s.annotator.corrHook == nil || s.annotator.corrKind <= cupti.ExternalCorrelationKindInvalid || s.annotator.corrKind >= cupti.ExternalCorrelationKindSize {
+	if s == nil || s.annotator == nil || nilCorrelationHook(s.annotator.corrHook) || s.annotator.corrKind <= cupti.ExternalCorrelationKindInvalid || s.annotator.corrKind >= cupti.ExternalCorrelationKindSize {
 		return sub, errors.New("cudaworkload: external correlation is not enabled")
 	}
 	err := s.NativeCall(func() error {

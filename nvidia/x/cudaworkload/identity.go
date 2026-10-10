@@ -64,6 +64,9 @@ func (w WorkloadIdentity) Clone() WorkloadIdentity {
 type CorrelationProvenance string
 
 const (
+	// ProvenanceUninstrumented indicates no external-correlation instrumentation
+	// was enabled. It does not establish a runtime intercept or native ID link.
+	ProvenanceUninstrumented CorrelationProvenance = "uninstrumented_native_call"
 	// ProvenanceCUPTI indicates correlation was established via CUPTI external
 	// correlation push/pop APIs.
 	ProvenanceCUPTI CorrelationProvenance = "cupti_external_correlation"
