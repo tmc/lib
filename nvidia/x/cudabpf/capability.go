@@ -377,7 +377,7 @@ func missingKfuncs(want []string, have map[string]bool) []string {
 }
 
 func sameSignature(want, got KfuncSignature) bool {
-	if want.Returns != got.Returns || len(want.Params) != len(got.Params) {
+	if want.Name != got.Name || want.Returns != got.Returns || len(want.Params) != len(got.Params) {
 		return false
 	}
 	for i := range want.Params {

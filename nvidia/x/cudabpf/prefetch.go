@@ -104,7 +104,8 @@ func (w *PrefetchWorker) Submit(req PrefetchRequest) bool {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.closed || w.pending[req.ID] {
+	_, exists := w.pending[req.ID]
+	if w.closed || exists {
 		return false
 	}
 	if w.clock != nil {
@@ -139,7 +140,7 @@ func (w *PrefetchWorker) issue(req PrefetchRequest) {
 	w.mu.Lock()
 	cancelled := w.cancelled[req.ID]
 	delete(w.cancelled, req.ID)
-	delete(w.pending, req.ID)
+	w.pending[req.ID] = false // claimed; cancellation no longer possible
 	start, timed := w.submitted[req.ID]
 	delete(w.submitted, req.ID)
 	w.mu.Unlock()
@@ -162,6 +163,7 @@ func (w *PrefetchWorker) issue(req PrefetchRequest) {
 	}
 
 	w.mu.Lock()
+	delete(w.pending, req.ID)
 	if len(w.results) == w.depth {
 		copy(w.results, w.results[1:])
 		w.results = w.results[:w.depth-1]
@@ -189,6 +191,7 @@ func (w *PrefetchWorker) Close() {
 	if !w.started {
 		for len(w.queue) > 0 {
 			req := <-w.queue
+			w.results = append(w.results, PrefetchResult{ID: req.ID, Cancelled: true, Latency: Unmeasured})
 			delete(w.pending, req.ID)
 			delete(w.cancelled, req.ID)
 			delete(w.submitted, req.ID)

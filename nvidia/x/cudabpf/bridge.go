@@ -97,7 +97,7 @@ func (br *Bridge) Discover(ctx context.Context) (*Report, error) {
 		return nil, err
 	}
 	br.mu.Lock()
-	br.report = r
+	br.report = cloneReport(r)
 	br.mu.Unlock()
 	return r, nil
 }
@@ -106,7 +106,7 @@ func (br *Bridge) Discover(ctx context.Context) (*Report, error) {
 func (br *Bridge) Report() *Report {
 	br.mu.Lock()
 	defer br.mu.Unlock()
-	return br.report
+	return cloneReport(br.report)
 }
 
 // Attach loads an object and registers one struct_ops map.
@@ -133,6 +133,10 @@ func (br *Bridge) Attach(ctx context.Context, obj ObjectSpec, spec StructOpsSpec
 	if l, ok := br.links[spec.Table]; ok {
 		br.mu.Unlock()
 		return l, nil
+	}
+	if br.objects[spec.Table] != nil {
+		br.mu.Unlock()
+		return nil, fmt.Errorf("cudabpf: cleanup pending for %s", spec.Table)
 	}
 	report := (*Report)(nil)
 	br.mu.Unlock()
@@ -169,23 +173,30 @@ func (br *Bridge) Attach(ctx context.Context, obj ObjectSpec, spec StructOpsSpec
 	link, err := o.AttachStructOps(ctx, spec)
 	if err != nil {
 		cerr := o.Close()
+		if cerr != nil {
+			br.mu.Lock()
+			br.objects[spec.Table] = o
+			br.mu.Unlock()
+		}
 		return nil, errors.Join(fmt.Errorf("cudabpf: attaching %s: %w", spec.Table, err), cerr)
 	}
 
 	if link == nil {
-		return nil, errors.Join(fmt.Errorf("cudabpf: loader returned nil link"), o.Close())
+		cerr := o.Close()
+		if cerr != nil {
+			br.mu.Lock()
+			br.objects[spec.Table] = o
+			br.mu.Unlock()
+		}
+		return nil, errors.Join(fmt.Errorf("cudabpf: loader returned nil link"), cerr)
 	}
 	br.mu.Lock()
-	defer br.mu.Unlock()
-	if existing, ok := br.links[spec.Table]; ok {
-		// Lost a race with another Attach in this process. Keep the
-		// first and undo this one rather than leaking a registration.
-		link.Detach()
-		o.Close()
-		return existing, nil
-	}
 	br.links[spec.Table] = link
 	br.objects[spec.Table] = o
+	br.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, errors.Join(err, br.detach(spec.Table))
+	}
 	return link, nil
 }
 
@@ -245,6 +256,12 @@ func (br *Bridge) Close() error {
 // re-registered its tables. A generation change invalidates the link but not
 // the policy, so the old link is detached and a new one taken.
 func (br *Bridge) Reattach(ctx context.Context, obj ObjectSpec, spec StructOpsSpec, generation uint64) (Link, error) {
+	if err := spec.Validate(obj); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	br.mu.Lock()
 	link, ok := br.links[spec.Table]
 	br.mu.Unlock()
@@ -257,7 +274,14 @@ func (br *Bridge) Reattach(ctx context.Context, obj ObjectSpec, spec StructOpsSp
 	br.mu.Lock()
 	br.report = nil // the tables were re-registered; rediscover
 	br.mu.Unlock()
-	return br.Attach(ctx, obj, spec)
+	fresh, err := br.Attach(ctx, obj, spec)
+	if err != nil {
+		return nil, err
+	}
+	if fresh.Generation() != generation {
+		return nil, errors.Join(fmt.Errorf("cudabpf: driver generation is %d, want %d", fresh.Generation(), generation), br.Detach(spec.Table))
+	}
+	return fresh, nil
 }
 
 // DisableHook switches one hook off with a recorded reason. The driver's
@@ -266,6 +290,9 @@ func (br *Bridge) Reattach(ctx context.Context, obj ObjectSpec, spec StructOpsSp
 func (br *Bridge) DisableHook(member, reason string) {
 	br.mu.Lock()
 	defer br.mu.Unlock()
+	if reason == "" {
+		reason = "operator disabled hook"
+	}
 	br.disabled[member] = reason
 }
 
@@ -455,4 +482,23 @@ func sortedLinkNames(m map[string]Link) []string {
 func errorsIsBudget(reason string) bool {
 	return len(reason) >= len(ErrBudgetExceeded.Error()) &&
 		reason[:len(ErrBudgetExceeded.Error())] == ErrBudgetExceeded.Error()
+}
+
+func cloneReport(r *Report) *Report {
+	if r == nil {
+		return nil
+	}
+	c := *r
+	c.Hooks = append([]HookStatus(nil), r.Hooks...)
+	c.Types = append([]TypeStatus(nil), r.Types...)
+	c.Kfuncs = append([]KfuncStatus(nil), r.Kfuncs...)
+	for i := range c.Kfuncs {
+		c.Kfuncs[i].Signature.Params = append([]string(nil), r.Kfuncs[i].Signature.Params...)
+	}
+	c.Capabilities.StructOpsTables = append([]string(nil), r.Capabilities.StructOpsTables...)
+	c.Capabilities.KernelConfig = make(map[string]string, len(r.Capabilities.KernelConfig))
+	for k, v := range r.Capabilities.KernelConfig {
+		c.Capabilities.KernelConfig[k] = v
+	}
+	return &c
 }
