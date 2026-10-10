@@ -41,9 +41,9 @@ by the composition contract. A composable field is not a native reader receipt.
 
 Direct DCGM typed numeric fields now use an explicit configured device/group and
 per-field status/timing; unknown or unsupported fields are unavailable. Raw
-opaque vendor fields and IMEX domain/node metadata remain separately labeled
+opaque vendor fields and IMEX domain/daemon status remain separately labeled
 with explicit status and privacy boundaries. Governed collection refuses opaque
-fields without an admitted numeric mapping; these adapters do not establish
+vendor payloads rather than treating them as numeric mapped health; these adapters do not establish
 physical health, fabric connectivity, precise GPU ownership or sensor freshness.
 Native DCGM/IMEX receipts remain gates.
 
