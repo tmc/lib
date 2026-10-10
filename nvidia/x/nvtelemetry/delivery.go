@@ -120,6 +120,9 @@ func NewDelivery(c DeliveryConfig) (*Delivery, error) {
 // Enqueue copies one encoded OTLP metrics request. It fails immediately when
 // full; it never waits for the network. Caller cancellation refuses admission.
 func (d *Delivery) Enqueue(ctx context.Context, payload []byte) error {
+	if ctx == nil {
+		return fmt.Errorf("telemetry delivery: nil context")
+	}
 	if d == nil || d.done == nil {
 		return ErrDeliveryClosed
 	}
@@ -168,6 +171,9 @@ func (d *Delivery) Stats() DeliveryStats {
 // HTTP transports must honor request context cancellation; a custom transport
 // that ignores it cannot be forcibly terminated by this package.
 func (d *Delivery) Close(ctx context.Context) error {
+	if ctx == nil {
+		return fmt.Errorf("telemetry delivery: nil context")
+	}
 	if d == nil || d.done == nil {
 		return ErrDeliveryClosed
 	}
@@ -463,6 +469,12 @@ func validateDeliveryBatch(b []byte, limit int) error {
 						instruments++
 						if len(points.Points) > limit-n {
 							return fmt.Errorf("telemetry delivery: too many data points")
+						}
+						for _, point := range points.Points {
+							value := bytes.TrimSpace(point)
+							if len(value) == 0 || value[0] != '{' {
+								return fmt.Errorf("telemetry delivery: invalid data point object")
+							}
 						}
 						n += len(points.Points)
 					}

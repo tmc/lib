@@ -459,7 +459,7 @@ func TestDeliveryBatchControls(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close(context.Background())
-	for _, payload := range []string{`{}`, `{"resourceMetrics":[]}`, strings.Replace(deliveryFixture, `"asDouble":46`, `"asDouble":46,"asDouble":0`, 1), strings.Replace(deliveryFixture, `"gauge":`, `"sum":{"dataPoints":[{}]},"gauge":`, 1), strings.Repeat(" ", 4097), deliveryFixture + `{}`} {
+	for _, payload := range []string{`null`, `[]`, `{}`, `{"resourceMetrics":[]}`, strings.Replace(deliveryFixture, `{"timeUnixNano":"10","asDouble":46}`, `null`, 1), strings.Replace(deliveryFixture, `{"timeUnixNano":"10","asDouble":46}`, `42`, 1), strings.Replace(deliveryFixture, `"asDouble":46`, `"asDouble":46,"asDouble":0`, 1), strings.Replace(deliveryFixture, `"gauge":`, `"sum":{"dataPoints":[{}]},"gauge":`, 1), strings.Repeat(" ", 4097), deliveryFixture + `{}`} {
 		if err := d.Enqueue(context.Background(), []byte(payload)); err == nil {
 			t.Fatalf("accepted invalid batch %s", payload)
 		}
@@ -470,6 +470,33 @@ func TestDeliveryBatchControls(t *testing.T) {
 	}
 	if d.Stats().EnqueuedBatches != 0 {
 		t.Fatal("invalid batch admitted")
+	}
+}
+
+func TestDeliveryNilContextPreservesAdmission(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, `{}`) }))
+	defer s.Close()
+	d, err := NewDelivery(deliveryTestConfig(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Enqueue(nil, []byte(deliveryFixture)); err == nil {
+		t.Fatal("nil enqueue context accepted")
+	}
+	if err := d.Close(nil); err == nil {
+		t.Fatal("nil close context accepted")
+	}
+	if stats := d.Stats(); stats.EnqueuedBatches != 0 || stats.PendingBytes != 0 || stats.PendingBatches != 0 {
+		t.Fatalf("nil context mutated budgets: %+v", stats)
+	}
+	if err := d.Enqueue(context.Background(), []byte(deliveryFixture)); err != nil {
+		t.Fatalf("nil close stopped admission: %v", err)
+	}
+	if err := d.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if d.Stats().SucceededBatches != 1 {
+		t.Fatal("valid delivery did not survive nil context controls")
 	}
 }
 
