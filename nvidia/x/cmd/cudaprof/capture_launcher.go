@@ -90,6 +90,7 @@ const (
 // --max-records, which bounds how many journal frames the reader decodes and
 // cannot recover a record that was never written.
 type captureLoss struct {
+	byKind          *captureKindLosses
 	Native          uint64 `json:"native_dropped,omitempty"`
 	Queue           uint64 `json:"queue_dropped,omitempty"`
 	QueueOversize   uint64 `json:"queue_oversize_dropped,omitempty"`
