@@ -102,6 +102,9 @@ func ReadExposition(ctx context.Context, r io.Reader, o ExpositionOptions) ([]Ex
 				if len(f) != 4 || !metricName(f[2]) {
 					return nil, fmt.Errorf("exposition: invalid metadata")
 				}
+				if len(f[2])+len(f[3]) > o.MaxLabelBytes || len(types)+len(units) >= o.MaxSamples {
+					return nil, fmt.Errorf("exposition: metadata limit")
+				}
 				m := types
 				if sampled[f[2]] || sampled[f[2]+"_bucket"] || sampled[f[2]+"_sum"] || sampled[f[2]+"_count"] || sampled[f[2]+"_total"] || sampled[f[2]+"_created"] {
 					return nil, fmt.Errorf("exposition: metadata after samples")

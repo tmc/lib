@@ -15,6 +15,14 @@ func ExampleReadManaged() {
 	// Output: 12500 false <nil>
 }
 
+func ExampleDCGMExporterFields() {
+	fmt.Println(len(DCGMExporterFields())) // Output: 8
+}
+
+func ExampleValidateReadingSource() {
+	fmt.Println(ValidateReadingSource(nil)) // Output: <nil>
+}
+
 func TestManagedStream(t *testing.T) {
 	c := ManagedImport{SourceID: "snapshot", Producer: "dcgm-exporter", ProducerVersion: "fixture-v1", NativeOrigin: "dcgm/nvml/GPU-a", QueryStartNanos: 10, QueryEndNanos: 20, Fields: []ManagedField{{Metric: "energy", Name: "total_energy_millijoules", Numerator: 1, Denominator: 1, Integer: true}}}
 	s, e := ReadManaged(context.Background(), strings.NewReader("energy{UUID=\"GPU-a\",secret=\"drop\"} 9007199254740993 50\n"), c)

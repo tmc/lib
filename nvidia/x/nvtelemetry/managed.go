@@ -203,7 +203,7 @@ func ReadManaged(ctx context.Context, r io.Reader, c ManagedImport) (Sample, err
 			rd.UnavailableReason = "non_finite"
 		} else if c.Producer == "dcgm-exporter" && x >= 140737488355328 && x <= 140737488355343 && !f.Integer {
 			rd.Evidence = EvidenceUnavailable
-			rd.UnavailableReason = ReasonBlank
+			rd.UnavailableReason = dcgmBlankReason(uint64(x - 140737488355328))
 		} else {
 			rat, ok := new(big.Rat).SetString(v.RawValue)
 			if !ok {
@@ -211,7 +211,7 @@ func ReadManaged(ctx context.Context, r io.Reader, c ManagedImport) (Sample, err
 			}
 			if c.Producer == "dcgm-exporter" && f.Integer && rat.IsInt() && rat.Num().IsUint64() && rat.Num().Uint64() >= 0x7ffffffffffffff0 && rat.Num().Uint64() <= 0x7fffffffffffffff {
 				rd.Evidence = EvidenceUnavailable
-				rd.UnavailableReason = ReasonBlank
+				rd.UnavailableReason = dcgmBlankReason(rat.Num().Uint64() - 0x7ffffffffffffff0)
 				out.Readings = append(out.Readings, rd)
 				continue
 			}
@@ -233,4 +233,16 @@ func ReadManaged(ctx context.Context, r io.Reader, c ManagedImport) (Sample, err
 		out.Readings = append(out.Readings, rd)
 	}
 	return out, nil
+}
+
+func dcgmBlankReason(offset uint64) string {
+	switch offset {
+	case 1:
+		return ReasonQueryFailure
+	case 2:
+		return ReasonUnsupported
+	case 3:
+		return ReasonPermissionDenied
+	}
+	return ReasonBlank
 }
