@@ -7,6 +7,7 @@ import (
 	"go/parser"
 	"go/token"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -993,5 +994,320 @@ func TestSASSAndPCSamplingAgreeOnStallType(t *testing.T) {
 					canonical, got, r, wantType)
 			}
 		})
+	}
+}
+
+func TestStallCoverageReported(t *testing.T) {
+	inv := cuptipcsampling.ReasonInventory{
+		CUPTIVersion: 130001,
+		Reasons: []cuptipcsampling.StallReason{
+			{Index: 1, Name: "smsp__pcsamp_warps_issue_stalled_long_scoreboard"},
+			{Index: 2, Name: "smsp__pcsamp_warps_issue_stalled_long_scoreboard_not_issued"},
+			{Index: 3, Name: "smsp__pcsamp_warps_issue_stalled_misc"},
+			{Index: 4, Name: "smsp__pcsamp_warps_issue_stalled_misc_not_issued"},
+		},
+	}
+	var buf bytes.Buffer
+	session := cudaprof.NewSession(&buf)
+	bridge := &cuptipcsampling.ProfileBridge{
+		Session:   session,
+		Inventory: inv,
+	}
+
+	// 120 long_scoreboard (mapped to stall_mem)
+	// 100 long_scoreboard_not_issued (companion, excluded from total)
+	// 30 misc (unmapped reason -> stall_other)
+	// 25 misc_not_issued (unmapped companion, excluded from total)
+	batch := cuptipcsampling.Batch{
+		Valid:        true,
+		TotalSamples: 150,
+		PCs: []cuptipcsampling.PC{
+			{
+				Name:   "kernel_a",
+				Offset: 0x10,
+				Reasons: []cuptipcsampling.StallSamples{
+					{Index: 1, Samples: 120},
+					{Index: 2, Samples: 100},
+					{Index: 3, Samples: 30},
+					{Index: 4, Samples: 25},
+				},
+			},
+		},
+	}
+
+	if err := bridge.RecordBatch(context.Background(), batch); err != nil {
+		t.Fatalf("RecordBatch: %v", err)
+	}
+
+	// Companions must stay out of the total: 120 + 30 = 150, not 150 + 125 = 275.
+	if bridge.TotalSamples != 150 {
+		t.Fatalf("TotalSamples = %d, want 150 (companions must not be counted in total)", bridge.TotalSamples)
+	}
+	if bridge.StallOther != 30 {
+		t.Fatalf("StallOther = %d, want 30", bridge.StallOther)
+	}
+	if bridge.StallCoverage == nil {
+		t.Fatal("StallCoverage is nil, want reported value")
+	}
+	wantCoverage := 1.0 - 30.0/150.0 // 0.8
+	if math.Abs(*bridge.StallCoverage-wantCoverage) > 1e-9 {
+		t.Errorf("StallCoverage = %v, want %v", *bridge.StallCoverage, wantCoverage)
+	}
+	if bridge.StallOtherShare == nil {
+		t.Fatal("StallOtherShare is nil, want reported value")
+	}
+	wantShare := 30.0 / 150.0 // 0.2
+	if math.Abs(*bridge.StallOtherShare-wantShare) > 1e-9 {
+		t.Errorf("StallOtherShare = %v, want %v", *bridge.StallOtherShare, wantShare)
+	}
+
+	// Mutant control: unmapped reasons stay visible.
+	// If an additional unmapped reason (e.g. 50 unmapped samples) arrives,
+	// StallOther must increase and StallCoverage must drop.
+	invMutant := cuptipcsampling.ReasonInventory{
+		CUPTIVersion: 130001,
+		Reasons: []cuptipcsampling.StallReason{
+			{Index: 1, Name: "smsp__pcsamp_warps_issue_stalled_long_scoreboard"},
+			{Index: 2, Name: "smsp__pcsamp_warps_issue_stalled_sleeping"}, // unmapped
+		},
+	}
+	var bufMutant bytes.Buffer
+	bridgeMutant := &cuptipcsampling.ProfileBridge{
+		Session:   cudaprof.NewSession(&bufMutant),
+		Inventory: invMutant,
+	}
+	batchMutant := cuptipcsampling.Batch{
+		Valid: true,
+		PCs: []cuptipcsampling.PC{
+			{
+				Name:   "kernel_b",
+				Offset: 0x20,
+				Reasons: []cuptipcsampling.StallSamples{
+					{Index: 1, Samples: 100},
+					{Index: 2, Samples: 100},
+				},
+			},
+		},
+	}
+	if err := bridgeMutant.RecordBatch(context.Background(), batchMutant); err != nil {
+		t.Fatalf("RecordBatch mutant: %v", err)
+	}
+	// 100 mapped + 100 unmapped = 200 total, 100 other => coverage = 0.5
+	if bridgeMutant.StallCoverage == nil || math.Abs(*bridgeMutant.StallCoverage-0.5) > 1e-9 {
+		t.Errorf("Mutant StallCoverage = %v, want 0.5", bridgeMutant.StallCoverage)
+	}
+}
+
+func TestStallCoverageAccumulatesNamedPCsAcrossBatches(t *testing.T) {
+	var buf bytes.Buffer
+	bridge := &cuptipcsampling.ProfileBridge{
+		Session: cudaprof.NewSession(&buf),
+		Inventory: cuptipcsampling.ReasonInventory{Reasons: []cuptipcsampling.StallReason{
+			{Index: 1, Name: "smsp__pcsamp_warps_issue_stalled_long_scoreboard"},
+			{Index: 2, Name: "smsp__pcsamp_warps_issue_stalled_selected"},
+		}},
+	}
+	batches := []cuptipcsampling.Batch{
+		{
+			Valid: true, TotalSamples: 400, DroppedSamples: 70,
+			PCs: []cuptipcsampling.PC{
+				{Name: "kernel", Reasons: []cuptipcsampling.StallSamples{{Index: 1, Samples: 7}}},
+				{Name: "kernel", Reasons: []cuptipcsampling.StallSamples{{Index: 2, Samples: 11}}},
+				{Name: "", Reasons: []cuptipcsampling.StallSamples{{Index: 1, Samples: 100}}},
+			},
+		},
+		{
+			Valid: true, TotalSamples: 900, DroppedSamples: 130,
+			PCs: []cuptipcsampling.PC{
+				{Name: "kernel", Reasons: []cuptipcsampling.StallSamples{{Index: 1, Samples: 13}}},
+			},
+		},
+	}
+	for _, batch := range batches {
+		if err := bridge.RecordBatch(context.Background(), batch); err != nil {
+			t.Fatalf("RecordBatch: %v", err)
+		}
+	}
+	if bridge.TotalSamples != 31 {
+		t.Fatalf("TotalSamples = %d, want 31 named-PC samples across both batches", bridge.TotalSamples)
+	}
+	if bridge.StallOther != 0 {
+		t.Fatalf("StallOther = %d, want 0", bridge.StallOther)
+	}
+	wantCoverage := float64(31) / 331 // 31 named + 100 unattributed + 200 dropped.
+	if bridge.StallCoverage == nil || math.Abs(*bridge.StallCoverage-wantCoverage) > 1e-12 {
+		t.Fatalf("StallCoverage = %v, want %0.16f", bridge.StallCoverage, wantCoverage)
+	}
+	if bridge.StallOtherShare == nil || *bridge.StallOtherShare != 0 {
+		t.Fatalf("StallOtherShare = %v, want present 0", bridge.StallOtherShare)
+	}
+	if bridge.DroppedSamples != 200 || bridge.UnattributedSamples != 100 {
+		t.Fatalf("loss counters = dropped %d unattributed %d, want 200 and 100", bridge.DroppedSamples, bridge.UnattributedSamples)
+	}
+}
+
+func TestStallCoverageRetainsFullPrecision(t *testing.T) {
+	var buf bytes.Buffer
+	bridge := &cuptipcsampling.ProfileBridge{
+		Session: cudaprof.NewSession(&buf),
+		Inventory: cuptipcsampling.ReasonInventory{Reasons: []cuptipcsampling.StallReason{
+			{Index: 1, Name: "selected"}, {Index: 2, Name: "sleeping"},
+		}},
+	}
+	batch := cuptipcsampling.Batch{Valid: true, PCs: []cuptipcsampling.PC{{Name: "kernel", Reasons: []cuptipcsampling.StallSamples{
+		{Index: 1, Samples: 7}, {Index: 2, Samples: 2},
+	}}}}
+	if err := bridge.RecordBatch(context.Background(), batch); err != nil {
+		t.Fatal(err)
+	}
+	want := float64(7) / 9
+	if bridge.StallCoverage == nil || *bridge.StallCoverage != want {
+		t.Fatalf("coverage = %.17g, want %.17g", *bridge.StallCoverage, want)
+	}
+}
+
+func TestStallCoverageIncludesDroppedAndUnnamedSamples(t *testing.T) {
+	var buf bytes.Buffer
+	bridge := &cuptipcsampling.ProfileBridge{
+		Session:   cudaprof.NewSession(&buf),
+		Inventory: cuptipcsampling.ReasonInventory{Reasons: []cuptipcsampling.StallReason{{Index: 1, Name: "selected"}}},
+	}
+	batch := cuptipcsampling.Batch{
+		Valid: true, TotalSamples: 1000, DroppedSamples: 900,
+		PCs: []cuptipcsampling.PC{
+			{Name: "kernel", Reasons: []cuptipcsampling.StallSamples{{Index: 1, Samples: 10}}},
+			{Name: "", Reasons: []cuptipcsampling.StallSamples{{Index: 1, Samples: 90}}},
+		},
+	}
+	if err := bridge.RecordBatch(context.Background(), batch); err != nil {
+		t.Fatal(err)
+	}
+	if bridge.TotalSamples != 10 || bridge.DroppedSamples != 900 || bridge.UnattributedSamples != 90 {
+		t.Fatalf("sample accounting named=%d dropped=%d unattributed=%d", bridge.TotalSamples, bridge.DroppedSamples, bridge.UnattributedSamples)
+	}
+	if bridge.StallCoverage == nil || *bridge.StallCoverage != 0.01 {
+		t.Fatalf("coverage = %v, want 0.01", bridge.StallCoverage)
+	}
+}
+
+func TestUnattributedCompanionAndStallOtherShareWithLoss(t *testing.T) {
+	var buf bytes.Buffer
+	bridge := &cuptipcsampling.ProfileBridge{
+		Session: cudaprof.NewSession(&buf),
+		Inventory: cuptipcsampling.ReasonInventory{Reasons: []cuptipcsampling.StallReason{
+			{Index: 1, Name: "selected"},
+			{Index: 2, Name: "selected_not_issued"},
+		}},
+	}
+	batch := cuptipcsampling.Batch{
+		Valid: true, DroppedSamples: 50,
+		PCs: []cuptipcsampling.PC{
+			{Name: "kernel", Reasons: []cuptipcsampling.StallSamples{
+				{Index: 1, Samples: 70},
+				{Index: 3, Samples: 30}, // unknown named reason contributes to StallOther
+			}},
+			{Name: "", Reasons: []cuptipcsampling.StallSamples{
+				{Index: 1, Samples: 50},
+				{Index: 2, Samples: 50}, // companion must not inflate unattributed samples
+			}},
+		},
+	}
+	if err := bridge.RecordBatch(context.Background(), batch); err != nil {
+		t.Fatal(err)
+	}
+	if bridge.TotalSamples != 100 || bridge.StallOther != 30 {
+		t.Fatalf("named samples=%d other=%d, want 100 and 30", bridge.TotalSamples, bridge.StallOther)
+	}
+	if bridge.UnattributedSamples != 50 || bridge.DroppedSamples != 50 {
+		t.Fatalf("loss samples unattributed=%d dropped=%d, want 50 and 50", bridge.UnattributedSamples, bridge.DroppedSamples)
+	}
+	if bridge.StallOtherShare == nil || math.Abs(*bridge.StallOtherShare-0.15) > 1e-12 {
+		t.Fatalf("StallOtherShare = %v, want 0.15 with named, unnamed, and dropped samples", bridge.StallOtherShare)
+	}
+}
+
+func TestStallCoverageAbsentWithNoSamples(t *testing.T) {
+	var buf bytes.Buffer
+	session := cudaprof.NewSession(&buf)
+	bridge := &cuptipcsampling.ProfileBridge{
+		Session: session,
+	}
+
+	// 1. Fresh bridge before any batch
+	if bridge.TotalSamples != 0 {
+		t.Errorf("initial TotalSamples = %d, want 0", bridge.TotalSamples)
+	}
+	if bridge.StallCoverage != nil {
+		t.Errorf("initial StallCoverage = %v, want nil (absent, not false zero)", *bridge.StallCoverage)
+	}
+	if bridge.StallOtherShare != nil {
+		t.Errorf("initial StallOtherShare = %v, want nil (absent, not false zero)", *bridge.StallOtherShare)
+	}
+
+	// 2. Empty batch with no PCs
+	if err := bridge.RecordBatch(context.Background(), cuptipcsampling.Batch{Valid: true}); err != nil {
+		t.Fatalf("RecordBatch: %v", err)
+	}
+	if bridge.TotalSamples != 0 {
+		t.Errorf("TotalSamples after empty batch = %d, want 0", bridge.TotalSamples)
+	}
+	if bridge.StallCoverage != nil {
+		t.Errorf("StallCoverage after empty batch = %v, want nil (absent)", *bridge.StallCoverage)
+	}
+
+	// 3. Batch with zero-sample PC
+	zeroBatch := cuptipcsampling.Batch{
+		Valid: true,
+		PCs: []cuptipcsampling.PC{
+			{
+				Name:   "kernel_zero",
+				Offset: 0,
+				Reasons: []cuptipcsampling.StallSamples{
+					{Index: 1, Samples: 0},
+				},
+			},
+		},
+	}
+	if err := bridge.RecordBatch(context.Background(), zeroBatch); err != nil {
+		t.Fatalf("RecordBatch: %v", err)
+	}
+	if bridge.TotalSamples != 0 {
+		t.Errorf("TotalSamples after zero batch = %d, want 0", bridge.TotalSamples)
+	}
+	if bridge.StallCoverage != nil {
+		t.Errorf("StallCoverage after zero batch = %v, want nil (absent)", *bridge.StallCoverage)
+	}
+
+	// 4. Batch with only companion reasons (base total = 0)
+	inv := cuptipcsampling.ReasonInventory{
+		CUPTIVersion: 130001,
+		Reasons: []cuptipcsampling.StallReason{
+			{Index: 1, Name: "smsp__pcsamp_warps_issue_stalled_long_scoreboard_not_issued"},
+		},
+	}
+	bridgeCompanion := &cuptipcsampling.ProfileBridge{
+		Session:   session,
+		Inventory: inv,
+	}
+	companionBatch := cuptipcsampling.Batch{
+		Valid: true,
+		PCs: []cuptipcsampling.PC{
+			{
+				Name:   "kernel_comp",
+				Offset: 0,
+				Reasons: []cuptipcsampling.StallSamples{
+					{Index: 1, Samples: 50},
+				},
+			},
+		},
+	}
+	if err := bridgeCompanion.RecordBatch(context.Background(), companionBatch); err != nil {
+		t.Fatalf("RecordBatch companion: %v", err)
+	}
+	if bridgeCompanion.TotalSamples != 0 {
+		t.Errorf("TotalSamples with only companions = %d, want 0", bridgeCompanion.TotalSamples)
+	}
+	if bridgeCompanion.StallCoverage != nil {
+		t.Errorf("StallCoverage with only companions = %v, want nil (absent)", *bridgeCompanion.StallCoverage)
 	}
 }

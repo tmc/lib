@@ -3,6 +3,7 @@ package cuptipcsampling
 import (
 	"context"
 	"errors"
+	"math"
 	"runtime/pprof"
 	"slices"
 	"strconv"
@@ -79,6 +80,28 @@ type ProfileBridge struct {
 	// difference between waiting on load data and a full memory queue, which
 	// stall_mem alone cannot tell apart though they call for opposite fixes.
 	ReasonSamples map[string]int64
+
+	// TotalSamples is the sum of non-companion sample counts attached to named
+	// PCs that RecordBatch accepted across all recorded batches. It excludes
+	// empty-name PCs and dropped samples. Use DroppedSamples and
+	// UnattributedSamples with TotalSamples to understand samples that are not
+	// represented by the named-PC breakdown.
+	TotalSamples int64
+	// DroppedSamples sums samples CUPTI or its buffers reported as lost.
+	DroppedSamples uint64
+	// UnattributedSamples sums non-companion counts attached to PCs without a
+	// kernel name. These cannot be assigned to a named profile stack.
+	UnattributedSamples uint64
+	// StallOther is the sum of unmapped stall samples across all recorded batches.
+	StallOther int64
+	// StallCoverage reports modelled named-PC samples divided by named,
+	// unattributed, and dropped samples. A value below one includes incomplete
+	// coverage caused by either unmapped stalls or samples not assigned to a
+	// named kernel. It is nil when no named-PC samples were recorded.
+	StallCoverage *float64
+	// StallOtherShare reports StallOther divided by named, unattributed, and
+	// dropped samples. It is nil when no named-PC samples were recorded.
+	StallOtherShare *float64
 }
 
 // RecordBatch records all valid PC samples and stall reasons in batch into the profile session.
@@ -95,9 +118,30 @@ func (b *ProfileBridge) RecordBatch(ctx context.Context, batch Batch) error {
 	if !batch.Valid {
 		return errors.New("cuptipcsampling: invalid sampling batch")
 	}
+	if err := b.checkBatchCounts(batch); err != nil {
+		return err
+	}
+	if ^uint64(0)-b.DroppedSamples < batch.DroppedSamples {
+		return errors.New("cuptipcsampling: dropped sample count overflow")
+	}
+	b.DroppedSamples += batch.DroppedSamples
 
 	for _, pc := range batch.PCs {
 		if pc.Name == "" {
+			var n uint64
+			for _, r := range pc.Reasons {
+				if isCompanion(b.Inventory.Lookup(r.Index)) {
+					continue
+				}
+				if ^uint64(0)-n < uint64(r.Samples) {
+					return errors.New("cuptipcsampling: unattributed sample count overflow")
+				}
+				n += uint64(r.Samples)
+			}
+			if ^uint64(0)-b.UnattributedSamples < n {
+				return errors.New("cuptipcsampling: unattributed sample count overflow")
+			}
+			b.UnattributedSamples += n
 			continue
 		}
 
@@ -145,7 +189,9 @@ func (b *ProfileBridge) RecordBatch(ctx context.Context, batch Batch) error {
 				// on which API produced the capture -- the SASS path counted it
 				// and this one did not -- which is the asymmetry the routing
 				// was supposed to have removed.
-				vals.StallOther += count
+				if !isCompanion(name) {
+					vals.StallOther += count
+				}
 				if b.UnmappedStalls == nil {
 					b.UnmappedStalls = make(map[string]int64)
 				}
@@ -156,6 +202,8 @@ func (b *ProfileBridge) RecordBatch(ctx context.Context, batch Batch) error {
 		if totalSamples == 0 {
 			continue
 		}
+		b.TotalSamples += totalSamples
+		b.StallOther += vals.StallOther
 		// PC samples count occurrences at an address, which is a different
 		// thing from the launch counts the samples type carries; summing the
 		// two would make neither readable.
@@ -273,6 +321,21 @@ func (b *ProfileBridge) RecordBatch(ctx context.Context, batch Batch) error {
 
 		b.note(vals)
 		b.Session.RecordStackSample(sampleCtx, vals, frames)
+	}
+
+	coverageDenominator := uint64(b.TotalSamples)
+	if ^uint64(0)-coverageDenominator < b.DroppedSamples || ^uint64(0)-coverageDenominator-b.DroppedSamples < b.UnattributedSamples {
+		return errors.New("cuptipcsampling: coverage sample count overflow")
+	}
+	coverageDenominator += b.DroppedSamples + b.UnattributedSamples
+	if b.TotalSamples > 0 {
+		cov := float64(b.TotalSamples-b.StallOther) / float64(coverageDenominator)
+		b.StallCoverage = &cov
+		share := float64(b.StallOther) / float64(coverageDenominator)
+		b.StallOtherShare = &share
+	} else {
+		b.StallCoverage = nil
+		b.StallOtherShare = nil
 	}
 
 	return nil
@@ -584,4 +647,66 @@ func classifyStall(reasonName string, count int64, vals *cudaprof.SampleValues) 
 	default:
 		return false
 	}
+}
+
+// checkBatchCounts checks the complete batch before recording any profile samples.
+// Profile values are signed, even though native counters are unsigned.
+func (b *ProfileBridge) checkBatchCounts(batch Batch) error {
+	total, other := b.TotalSamples, b.StallOther
+	dropped, unattributed := b.DroppedSamples, b.UnattributedSamples
+	if total < 0 || other < 0 || other > total {
+		return errors.New("cuptipcsampling: invalid accumulated sample counts")
+	}
+	if math.MaxUint64-dropped < batch.DroppedSamples {
+		return errors.New("cuptipcsampling: dropped sample count overflow")
+	}
+	dropped += batch.DroppedSamples
+	reasons := make(map[string]int64)
+	unmapped := make(map[string]int64)
+	for _, pc := range batch.PCs {
+		for _, r := range pc.Reasons {
+			name := b.Inventory.Lookup(r.Index)
+			count := int64(r.Samples)
+			if pc.Name == "" {
+				if !isCompanion(name) {
+					if math.MaxUint64-unattributed < uint64(count) {
+						return errors.New("cuptipcsampling: unattributed sample count overflow")
+					}
+					unattributed += uint64(count)
+				}
+				continue
+			}
+			if count == 0 {
+				continue
+			}
+			if b.ReasonSamples[name] < 0 || math.MaxInt64-b.ReasonSamples[name] < reasons[name] || math.MaxInt64-b.ReasonSamples[name]-reasons[name] < count {
+				return errors.New("cuptipcsampling: reason sample count overflow")
+			}
+			reasons[name] += count
+			if !isCompanion(name) {
+				if math.MaxInt64-total < count {
+					return errors.New("cuptipcsampling: total sample count overflow")
+				}
+				total += count
+			}
+			var values cudaprof.SampleValues
+			if !isSelected(strings.TrimSuffix(strings.ToLower(name), "_not_issued")) && !classifyStall(name, count, &values) {
+				if b.UnmappedStalls[name] < 0 || math.MaxInt64-b.UnmappedStalls[name] < unmapped[name] || math.MaxInt64-b.UnmappedStalls[name]-unmapped[name] < count {
+					return errors.New("cuptipcsampling: unmapped sample count overflow")
+				}
+				unmapped[name] += count
+				if !isCompanion(name) {
+					if math.MaxInt64-other < count {
+						return errors.New("cuptipcsampling: other sample count overflow")
+					}
+					other += count
+				}
+			}
+		}
+	}
+	denominator := uint64(total)
+	if math.MaxUint64-denominator < dropped || math.MaxUint64-denominator-dropped < unattributed {
+		return errors.New("cuptipcsampling: coverage sample count overflow")
+	}
+	return nil
 }
