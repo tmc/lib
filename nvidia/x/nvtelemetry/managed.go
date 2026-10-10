@@ -47,6 +47,9 @@ func ValidateReadingSource(s *ReadingSource) error {
 	if s.Mapping.Numerator <= 0 || s.Mapping.Denominator <= 0 || s.Mapping.Metric != s.FieldID || s.MappingDigest != managedMappingDigest(s.Mapping) {
 		return fmt.Errorf("invalid mapping provenance")
 	}
+	if err := validateManagedMapping(s.Mapping); err != nil {
+		return err
+	}
 	for _, v := range []string{s.SourceID, s.Producer, s.ProducerVersion, s.NativeOrigin, s.FieldID, s.RawValue} {
 		if len(v) == 0 || len(v) > 256 {
 			return fmt.Errorf("invalid source identity or value")
@@ -130,7 +133,7 @@ type ManagedImport struct {
 // Native collector ownership and network acquisition remain with the caller.
 func ReadManaged(ctx context.Context, r io.Reader, c ManagedImport) (Sample, error) {
 	var out Sample
-	if c.QueryEndNanos < c.QueryStartNanos || len(c.Fields) == 0 || len(c.Fields) > 128 {
+	if c.QueryStartNanos < 0 || c.QueryEndNanos < c.QueryStartNanos || len(c.Fields) == 0 || len(c.Fields) > 128 {
 		return out, fmt.Errorf("managed import: invalid bounds or fields")
 	}
 	if c.MaxAgeNanos < 0 || c.MaxFutureNanos < 0 || ((c.MaxAgeNanos > 0 || c.MaxFutureNanos > 0) && c.TimestampUnix <= 0) {
@@ -144,9 +147,8 @@ func ReadManaged(ctx context.Context, r io.Reader, c ManagedImport) (Sample, err
 		if _, ok := LookupMetricUnit(f.Name); !ok || !metricName(f.Metric) || f.Numerator <= 0 || f.Denominator <= 0 {
 			return out, fmt.Errorf("managed import: invalid mapping")
 		}
-		kind, ok := LookupMetricKind(f.Name)
-		if !ok || kind == KindBitmask || kind == KindEvent || (kind == KindCounter && !f.Integer) {
-			return out, fmt.Errorf("managed import: unsupported metric kind or inexact counter mapping")
+		if err := validateManagedMapping(f); err != nil {
+			return out, fmt.Errorf("managed import: %w", err)
 		}
 		fields[f.Metric] = f
 	}
@@ -266,6 +268,14 @@ func dcgmBlankReason(offset uint64) string {
 func managedMappingDigest(f ManagedField) string {
 	b, _ := json.Marshal(f)
 	return fmt.Sprintf("sha256:%x", sha256.Sum256(b))
+}
+
+func validateManagedMapping(f ManagedField) error {
+	kind, ok := LookupMetricKind(f.Name)
+	if !ok || kind == KindBitmask || kind == KindEvent || (kind == KindCounter && !f.Integer) || (f.Type != "" && f.Type != kind) {
+		return fmt.Errorf("unsupported metric kind, source type or inexact counter mapping")
+	}
+	return nil
 }
 
 func validateManagedValue(r Reading) error {
