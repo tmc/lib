@@ -105,9 +105,12 @@ type SamplingConfig struct {
 
 // Protocol defines the preregistered evaluation plan.
 type Protocol struct {
+	Tools             []ToolSpec           `json:"tools,omitempty"`
+	PropertyLimits    map[string]float64   `json:"property_limits,omitempty"`
 	Name              string               `json:"name"`
 	Phase             Phase                `json:"phase"`
 	Frozen            bool                 `json:"frozen"`
+	FrozenDigest      string               `json:"frozen_digest,omitempty"`
 	FrozenTimestamp   time.Time            `json:"frozen_timestamp,omitempty"`
 	Workloads         []WorkloadSpec       `json:"workloads"`
 	Hardware          HardwareClosure      `json:"hardware"`

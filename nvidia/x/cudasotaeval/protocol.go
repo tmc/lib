@@ -1,8 +1,11 @@
 package cudasotaeval
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"runtime"
 	"time"
 )
@@ -123,7 +126,14 @@ func (p *Protocol) Freeze() error {
 	}
 	p.Frozen = true
 	p.FrozenTimestamp = time.Now().UTC()
+	p.FrozenDigest = protocolDigest(*p)
 	return nil
+}
+
+func protocolDigest(p Protocol) string {
+	p.FrozenDigest = ""
+	data, _ := json.Marshal(p)
+	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
 // Validate verifies protocol structural correctness and completeness.
@@ -133,6 +143,24 @@ func (p *Protocol) Validate() error {
 	}
 	if p.Phase != PhasePilot && p.Phase != PhaseQualification {
 		return fmt.Errorf("%w: invalid phase %q", ErrInvalidProtocol, p.Phase)
+	}
+	names := make(map[string]bool)
+	for _, tool := range p.Tools {
+		if tool.Name == "" || tool.Version == "" || tool.Configuration == "" || tool.Lineage == "" || names[tool.Name] {
+			return fmt.Errorf("%w: incomplete or duplicate tool", ErrInvalidProtocol)
+		}
+		if tool.Support != "measured" && tool.Support != "unknown" && tool.Support != "unavailable" {
+			return fmt.Errorf("%w: invalid support", ErrInvalidProtocol)
+		}
+		names[tool.Name] = true
+	}
+	for name, value := range p.PropertyLimits {
+		if name != "attribution" && name != "diagnosis" && name != "cost" && name != "reproducibility" {
+			return fmt.Errorf("%w: unknown property", ErrInvalidProtocol)
+		}
+		if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
+			return fmt.Errorf("%w: invalid property limit", ErrInvalidProtocol)
+		}
 	}
 	if len(p.Workloads) == 0 {
 		return fmt.Errorf("%w: no workloads defined", ErrInvalidProtocol)
@@ -145,7 +173,18 @@ func (p *Protocol) Validate() error {
 	if p.Hardware.GPUModel == "" || p.Hardware.DriverVersion == "" || p.Hardware.CUDAVersion == "" {
 		return fmt.Errorf("%w: incomplete hardware closure", ErrInvalidProtocol)
 	}
-	if p.Budgets.MaxIncorrectJoins < 0 {
+	for _, value := range []float64{p.Budgets.MaxThroughputDegradationPct, p.Budgets.MaxRSSGrowthMB, p.Budgets.MaxTailLatencyP99Pct, p.Budgets.MinNoFaultRejectionPct, p.Budgets.MinHeldOutDiagnosisPct} {
+		if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
+			return fmt.Errorf("%w: non-finite or negative budget", ErrInvalidProtocol)
+		}
+	}
+	if p.Budgets.MinHeldOutDiagnosisPct > 100 {
+		return fmt.Errorf("%w: held-out percentage exceeds 100", ErrInvalidProtocol)
+	}
+	if p.Frozen && (p.FrozenTimestamp.IsZero() || p.FrozenDigest == "" || p.FrozenDigest != protocolDigest(*p)) {
+		return fmt.Errorf("%w: frozen parameters changed", ErrInvalidProtocol)
+	}
+	if p.Budgets.MaxIncorrectJoins != 0 {
 		return fmt.Errorf("%w: invalid negative max incorrect joins", ErrInvalidProtocol)
 	}
 	if p.Budgets.MinNoFaultRejectionPct <= 0 || p.Budgets.MinNoFaultRejectionPct > 100 {
