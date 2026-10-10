@@ -4,7 +4,10 @@
 //
 // Supported linux-amd64 SysV captures include launch geometry, opaque graph
 // executable submissions, linear copy arguments, synchronization scopes, and
-// synchronous allocation/free calls. Runtime copies preserve cudaMemcpyKind;
+// synchronous and stream-ordered allocation/free calls, and explicit context
+// and stream controls. Stream-ordered observations never change Tracker's
+// synchronous allocation lifetimes. Context handles never become inferred
+// allocation address-space identities. Runtime copies preserve cudaMemcpyKind;
 // Driver copies preserve the direction named by the API. API observations do
 // not measure device duration, expand graph nodes, or establish actual transfer
 // direction for cudaMemcpyDefault. Peer, pitched, multidimensional, legacy
@@ -13,6 +16,8 @@
 // Signature references are the NVIDIA CUDA Runtime and Driver API manuals:
 // https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__MEMORY.html and
 // https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__MEM.html.
+// Stream-ordered memory semantics are documented at
+// https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__MALLOC__ASYNC.html.
 //
 // Captures use the format documented by Decode. The collector must pair entry
 // arguments with the corresponding return value and record the library build

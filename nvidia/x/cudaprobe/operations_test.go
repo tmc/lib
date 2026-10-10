@@ -97,3 +97,102 @@ func ExampleGraph() {
 	fmt.Println(e.Graph.Exec, e.Graph.Stream)
 	// Output: 9 7
 }
+
+func TestAsyncMemoryDoesNotChangeTrackedLifetime(t *testing.T) {
+	for _, symbol := range []string{"cudaMallocAsync", "cuMemAllocAsync", "cudaFreeAsync", "cuMemFreeAsync"} {
+		t.Run(symbol, func(t *testing.T) {
+			tr, _ := NewTracker(Process{PID: 7, Generation: 99}, 2)
+			alloc := capture("cudaMalloc", 1, 1, 128)
+			alloc.Identity.AddressSpace = 1
+			binary.LittleEndian.PutUint64(alloc.Data[120:], 0x8000)
+			e, _ := Decode(alloc)
+			if err := tr.Observe(e); err != nil {
+				t.Fatal(err)
+			}
+			c := capture(symbol, 2, 0x8000, 256, 9)
+			c.Identity.AddressSpace = 1
+			binary.LittleEndian.PutUint64(c.Data[120:], 0x9000)
+			e, err := Decode(c)
+			if err != nil || !e.Decoded || e.AsyncMemory == nil {
+				t.Fatalf("%+v %v", e, err)
+			}
+			free := symbol == "cudaFreeAsync" || symbol == "cuMemFreeAsync"
+			want := AsyncMemory{Address: 0x9000, Bytes: 256, Stream: 9}
+			if free {
+				want = AsyncMemory{Address: 0x8000, Stream: 256, Free: true}
+			}
+			if *e.AsyncMemory != want {
+				t.Fatalf("got %+v want %+v", e.AsyncMemory, want)
+			}
+			if err := tr.Observe(e); err != nil {
+				t.Fatal(err)
+			}
+			active, incomplete := tr.Report()
+			if len(active) != 1 || active[0].Address != 0x8000 || !incomplete {
+				t.Fatalf("async changed lifetime: %+v incomplete=%v", active, incomplete)
+			}
+			if !free {
+				binary.LittleEndian.PutUint16(c.Data[2:], 3)
+				e, _ = Decode(c)
+				if e.Decoded || e.Reason != "allocation output unavailable" {
+					t.Fatalf("accepted missing output %+v", e)
+				}
+				binary.LittleEndian.PutUint32(c.Data[24:], 1)
+				e, _ = Decode(c)
+				if !e.Decoded || e.AsyncMemory.Address != 0 {
+					t.Fatalf("failed output admitted %+v", e)
+				}
+			}
+		})
+	}
+}
+
+func TestControlHandles(t *testing.T) {
+	for _, tt := range []struct {
+		symbol string
+		want   Control
+		output bool
+	}{
+		{"cuCtxCreate_v2", Control{Scope: "context", Operation: "create", Handle: 0x999, Flags: 3, Device: 2}, true},
+		{"cuCtxGetCurrent", Control{Scope: "context", Operation: "get_current", Handle: 0x999}, true},
+		{"cuStreamCreate", Control{Scope: "stream", Operation: "create", Handle: 0x999, Flags: 3}, true},
+		{"cudaStreamCreate", Control{Scope: "stream", Operation: "create", Handle: 0x999}, true},
+		{"cuCtxSetCurrent", Control{Scope: "context", Operation: "set_current", Handle: 123}, false},
+		{"cuCtxDestroy_v2", Control{Scope: "context", Operation: "destroy", Handle: 123}, false},
+		{"cuStreamDestroy_v2", Control{Scope: "stream", Operation: "destroy", Handle: 123}, false},
+		{"cudaStreamDestroy", Control{Scope: "stream", Operation: "destroy", Handle: 123}, false},
+	} {
+		t.Run(tt.symbol, func(t *testing.T) {
+			c := capture(tt.symbol, 1, 123, 3, 2)
+			binary.LittleEndian.PutUint64(c.Data[120:], 0x999)
+			e, err := Decode(c)
+			if err != nil || !e.Decoded || e.Control == nil || *e.Control != tt.want || e.Identity.AddressSpace != 0 {
+				t.Fatalf("event=%+v control=%+v err=%v", e, e.Control, err)
+			}
+			if tt.output {
+				binary.LittleEndian.PutUint16(c.Data[2:], 3)
+				e, _ = Decode(c)
+				if e.Decoded || e.Reason != "control output unavailable" {
+					t.Fatalf("output bypass %+v", e)
+				}
+				binary.LittleEndian.PutUint32(c.Data[24:], 1)
+				e, _ = Decode(c)
+				if !e.Decoded || e.Control.Handle != 0 {
+					t.Fatalf("failed output admitted %+v", e)
+				}
+			}
+		})
+	}
+}
+
+func ExampleAsyncMemory() {
+	m := AsyncMemory{Address: 4096, Stream: 7, Free: true}
+	fmt.Println(m.Address, m.Stream, m.Free)
+	// Output: 4096 7 true
+}
+
+func ExampleControl() {
+	c := Control{Scope: "context", Operation: "set_current", Handle: 7}
+	fmt.Println(c.Scope, c.Operation, c.Handle)
+	// Output: context set_current 7
+}

@@ -36,6 +36,18 @@ func Targets() []Target {
 		{Library: "libcudart.so", Symbol: "cudaDeviceSynchronize"},
 		{Library: "libcudart.so", Symbol: "cudaStreamSynchronize"},
 		{Library: "libcudart.so", Symbol: "cudaGraphLaunch"},
+		{Library: "libcuda.so.1", Symbol: "cuMemAllocAsync"},
+		{Library: "libcuda.so.1", Symbol: "cuMemFreeAsync"},
+		{Library: "libcuda.so.1", Symbol: "cuCtxCreate_v2"},
+		{Library: "libcuda.so.1", Symbol: "cuCtxGetCurrent"},
+		{Library: "libcuda.so.1", Symbol: "cuCtxSetCurrent"},
+		{Library: "libcuda.so.1", Symbol: "cuCtxDestroy_v2"},
+		{Library: "libcuda.so.1", Symbol: "cuStreamCreate"},
+		{Library: "libcuda.so.1", Symbol: "cuStreamDestroy_v2"},
+		{Library: "libcudart.so", Symbol: "cudaMallocAsync"},
+		{Library: "libcudart.so", Symbol: "cudaFreeAsync"},
+		{Library: "libcudart.so", Symbol: "cudaStreamCreate"},
+		{Library: "libcudart.so", Symbol: "cudaStreamDestroy"},
 	}
 }
 

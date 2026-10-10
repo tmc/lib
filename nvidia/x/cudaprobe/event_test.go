@@ -52,7 +52,7 @@ func TestDecodeRefusesUnknownOrIncomplete(t *testing.T) {
 	}{
 		{"version", func(c *Capture) { c.Data[0] = 2 }, "version", false},
 		{"abi", func(c *Capture) { c.Identity.ABI = "aarch64" }, "ABI", false},
-		{"symbol", func(c *Capture) { c.Identity.Symbol = "cuMemAllocAsync" }, "symbol", false},
+		{"symbol", func(c *Capture) { c.Identity.Symbol = "cuMemAllocFromPoolAsync" }, "symbol", false},
 		{"build", func(c *Capture) { c.Identity.BuildID = "" }, "identity", false},
 		{"arguments", func(c *Capture) { c.Data[2] = 0 }, "arguments", false},
 		{"return", func(c *Capture) { c.Data[2] = 1 }, "return", false},

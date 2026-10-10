@@ -78,6 +78,22 @@ type Graph struct {
 	Exec, Stream uint64
 }
 
+// AsyncMemory records stream-ordered allocation/free API arguments. A returned
+// address does not establish device lifetime completion or allocation ordering.
+type AsyncMemory struct {
+	Address, Bytes, Stream uint64
+	Free                   bool
+}
+
+// Control records explicit context or stream API handles. Handles are opaque;
+// these observations do not establish an allocation address-space lifetime.
+type Control struct {
+	Scope, Operation string
+	Handle           uint64
+	Flags            uint32
+	Device           int32
+}
+
 // Event is a decoded observation. Reason is nonempty when Decoded is false.
 // Timestamp is in the collector's host monotonic clock, not GPU time or Unix
 // time. ReturnKnown distinguishes success from an unobserved return value.
@@ -92,20 +108,23 @@ type Event struct {
 	Copy                *Copy
 	Sync                *Sync
 	Graph               *Graph
+	AsyncMemory         *AsyncMemory
+	Control             *Control
 	Address, Bytes      uint64
 }
 
 // Decode decodes capture format version 1, a 128-byte little-endian record:
 // version u16 at 0, flags u16 at 2, reserved zero u32 at 4, process sequence
 // u64 at 8, host monotonic timestamp u64 at 16, return status i32 at 24,
-// reserved zero u32 at 28, eleven u64 argument slots at 32, and the allocation
-// output pointer value u64 at 120. Flags are arguments captured (1), return
-// captured (2), and allocation output captured after a successful return (4).
+// reserved zero u32 at 28, eleven u64 argument slots at 32, and the API output
+// pointer value u64 at 120. Flags are arguments captured (1), return
+// captured (2), and output captured after a successful return (4).
 //
 // For ABI "linux-amd64-sysv-v1", argument slots are rdi, rsi, rdx, rcx, r8,
 // r9, then five stack arguments starting at entry rsp+8. The collector must
 // never dereference kernelParams to infer kernel arguments. For cudaMalloc
-// and cuMemAlloc_v2, the output value is read from the saved first argument
+// and cuMemAlloc_v2, stream-ordered allocation, context/stream creation and
+// current-context queries, the output value is read from the saved first argument
 // only on successful return. This format is a cudaprobe contract, not the
 // unversioned Strobelight gpukern_sample structure.
 //
@@ -180,6 +199,50 @@ func Decode(c Capture) (Event, error) {
 		e.Sync = &Sync{Scope: "stream", Stream: a[0]}
 	case "cudaGraphLaunch", "cuGraphLaunch":
 		e.Graph = &Graph{Exec: a[0], Stream: a[1]}
+	case "cudaMallocAsync", "cuMemAllocAsync":
+		e.AsyncMemory = &AsyncMemory{Bytes: a[1], Stream: a[2]}
+		if !e.ReturnKnown {
+			return unknown("allocation return unavailable")
+		}
+		if e.Status == 0 {
+			if flags&4 == 0 {
+				return unknown("allocation output unavailable")
+			}
+			e.AsyncMemory.Address = u.Uint64(b[120:])
+		}
+	case "cudaFreeAsync", "cuMemFreeAsync":
+		e.AsyncMemory = &AsyncMemory{Address: a[0], Stream: a[1], Free: true}
+	case "cuCtxCreate_v2", "cuCtxGetCurrent", "cuStreamCreate", "cudaStreamCreate":
+		e.Control = &Control{Scope: "stream", Operation: "create"}
+		switch e.Identity.Symbol {
+		case "cuCtxCreate_v2":
+			e.Control.Scope = "context"
+			e.Control.Flags = uint32(a[1])
+			e.Control.Device = int32(a[2])
+		case "cuCtxGetCurrent":
+			e.Control.Scope = "context"
+			e.Control.Operation = "get_current"
+		case "cuStreamCreate":
+			e.Control.Flags = uint32(a[1])
+		}
+		if !e.ReturnKnown {
+			return unknown("control return unavailable")
+		}
+		if e.Status == 0 {
+			if flags&4 == 0 {
+				return unknown("control output unavailable")
+			}
+			e.Control.Handle = u.Uint64(b[120:])
+		}
+	case "cuCtxSetCurrent", "cuCtxDestroy_v2", "cuStreamDestroy_v2", "cudaStreamDestroy":
+		e.Control = &Control{Scope: "stream", Operation: "destroy", Handle: a[0]}
+		switch e.Identity.Symbol {
+		case "cuCtxSetCurrent":
+			e.Control.Scope = "context"
+			e.Control.Operation = "set_current"
+		case "cuCtxDestroy_v2":
+			e.Control.Scope = "context"
+		}
 	case "cudaMalloc", "cuMemAlloc_v2":
 		if !e.ReturnKnown {
 			return unknown("allocation return unavailable")
