@@ -498,7 +498,11 @@ type EscalationCoordinator struct {
 	// Sequence counter for incidents
 	incidentSeq uint64
 
-	closed bool
+	closed         bool
+	shutdown       context.Context
+	cancelShutdown context.CancelFunc
+	jobs           chan escalationJob
+	jobsDone       chan struct{}
 }
 
 // NewEscalationCoordinator creates a new coordinator wrapping recorder.
@@ -570,6 +574,8 @@ func NewEscalationCoordinator(rec *Recorder, budgets Budgets, opts ...Escalation
 	if nilEscalationDependency(ec.clock) || nilEscalationDependency(ec.sampler) || nilEscalationDependency(ec.negotiator) || nilEscalationDependency(ec.writerFact) || (ec.captureProvider != nil && nilEscalationDependency(ec.captureProvider)) {
 		return nil, errors.New("cudaflightrecorder: nil escalation dependency")
 	}
+	ec.shutdown, ec.cancelShutdown = context.WithCancel(context.Background())
+	ec.jobsDone = make(chan struct{})
 	return ec, nil
 }
 
@@ -629,6 +635,18 @@ func (ec *EscalationCoordinator) CooldownRemaining() time.Duration {
 // and records the receipt. It does not start a new acquisition session.
 // If refused, it records the refusal reason and trigger evidence, returning ErrEscalationRefused.
 func (ec *EscalationCoordinator) Trigger(ctx context.Context, req TriggerRequest) (receipt *IncidentReceipt, err error) {
+	if ctx == nil {
+		return nil, errors.New("cudaflightrecorder: nil trigger context")
+	}
+	req, err = copyTriggerRequest(req)
+	if err != nil {
+		return nil, err
+	}
+	requestCtx, cancelRequest := context.WithCancel(ctx)
+	stopShutdown := context.AfterFunc(ec.shutdown, cancelRequest)
+	defer stopShutdown()
+	defer cancelRequest()
+	ctx = requestCtx
 	if req.TenantID == "" {
 		req.TenantID = "default"
 	}
@@ -982,9 +1000,9 @@ func (ec *EscalationCoordinator) appendHistoryLocked(r IncidentReceipt) {
 	}
 	if len(ec.history) >= ec.budgets.MaxRetainedReceipts {
 		copy(ec.history, ec.history[1:])
-		ec.history[len(ec.history)-1] = r
+		ec.history[len(ec.history)-1] = copyIncidentReceipt(r)
 	} else {
-		ec.history = append(ec.history, r)
+		ec.history = append(ec.history, copyIncidentReceipt(r))
 	}
 }
 
@@ -993,17 +1011,31 @@ func (ec *EscalationCoordinator) History() []IncidentReceipt {
 	ec.mu.Lock()
 	defer ec.mu.Unlock()
 	res := make([]IncidentReceipt, len(ec.history))
-	copy(res, ec.history)
+	for i, receipt := range ec.history {
+		res[i] = copyIncidentReceipt(receipt)
+	}
 	return res
 }
 
-// Stop shuts down the coordinator permanently. It is idempotent.
+// Stop permanently disarms the coordinator, cancels active capture contexts,
+// and closes asynchronous admission. It is idempotent and does not wait for
+// provider cleanup. Wait drains asynchronous completion; retained native cleanup
+// remains the IncidentCapture provider owner's responsibility.
 func (ec *EscalationCoordinator) Stop() error {
 	ec.mu.Lock()
 	defer ec.mu.Unlock()
 
+	if ec.closed {
+		return nil
+	}
 	ec.closed = true
 	ec.state = StateStopped
+	ec.cancelShutdown()
+	if ec.jobs != nil {
+		close(ec.jobs)
+	} else {
+		close(ec.jobsDone)
+	}
 	return nil
 }
 
