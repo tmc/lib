@@ -25,13 +25,14 @@ type Policy interface {
 // and bounded snapshot recording.
 type Evaluator struct {
 	mu           sync.Mutex
-	evalMu       sync.Mutex
+	evalGate     chan struct{}
 	capacity     int
 	snapshots    []Snapshot
 	head         int
 	totalCount   uint64
 	lastSequence uint64
 	lastNano     int64
+	source       *Provenance
 	nextID       uint64
 	clockFunc    func() int64
 }
@@ -39,11 +40,12 @@ type Evaluator struct {
 // NewEvaluator creates a new Evaluator with a bounded snapshot capacity.
 // Capacity must be greater than zero.
 func NewEvaluator(capacity int) (*Evaluator, error) {
-	if capacity <= 0 {
-		return nil, errors.New("cudashadow: capacity must be greater than zero")
+	if capacity <= 0 || capacity > 1<<20 {
+		return nil, errors.New("cudashadow: capacity must be between 1 and 1048576")
 	}
 	return &Evaluator{
 		capacity:  capacity,
+		evalGate:  make(chan struct{}, 1),
 		snapshots: make([]Snapshot, 0, capacity),
 		clockFunc: func() int64 { return time.Now().UnixNano() },
 	}, nil
@@ -62,6 +64,9 @@ func (e *Evaluator) SetClock(fn func() int64) {
 // Evaluate records proposed decisions. The evaluator never executes them.
 // Policy implementations are caller code and must themselves be observational.
 func (e *Evaluator) Evaluate(ctx context.Context, pol Policy, in Input) (Snapshot, error) {
+	if err := in.validateBounds(); err != nil {
+		return Snapshot{}, err
+	}
 	if pol == nil || reflect.ValueOf(pol).Kind() == reflect.Pointer && reflect.ValueOf(pol).IsNil() {
 		return Snapshot{}, errors.New("cudashadow: policy cannot be nil")
 	}
@@ -69,8 +74,15 @@ func (e *Evaluator) Evaluate(ctx context.Context, pol Policy, in Input) (Snapsho
 		return Snapshot{}, fmt.Errorf("cudashadow: %w", err)
 	}
 
-	e.evalMu.Lock()
-	defer e.evalMu.Unlock()
+	select {
+	case e.evalGate <- struct{}{}:
+		defer func() { <-e.evalGate }()
+	case <-ctx.Done():
+		return Snapshot{}, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return Snapshot{}, err
+	}
 	e.mu.Lock()
 	clock := e.clockFunc
 	e.mu.Unlock()
@@ -78,7 +90,7 @@ func (e *Evaluator) Evaluate(ctx context.Context, pol Policy, in Input) (Snapsho
 
 	id := fmt.Sprintf("snap-%08d", atomic.AddUint64(&e.nextID, 1))
 	evalTime := clock()
-	polInfo := pol.Info()
+	polInfo := clonePolicyInfo(pol.Info())
 	if err := polInfo.Validate(); err != nil {
 		return Snapshot{}, err
 	}
@@ -135,6 +147,13 @@ func (e *Evaluator) Evaluate(ctx context.Context, pol Policy, in Input) (Snapsho
 		isStale = true
 		staleReason = fmt.Sprintf("out-of-order sequence %d (last seen %d)", in.Provenance.Sequence, e.lastSequence)
 	}
+	if e.lastNano > 0 && in.Provenance.TimestampNano < e.lastNano {
+		isStale = true
+		staleReason = "input timestamp moved backwards"
+	}
+	if e.source != nil && (e.source.DeviceID != in.Provenance.DeviceID || e.source.DriverVersion != in.Provenance.DriverVersion || e.source.KernelModule != in.Provenance.KernelModule) {
+		return Snapshot{}, errors.New("cudashadow: input source changed; use a new evaluator")
+	}
 
 	if isStale {
 		snap := Snapshot{
@@ -154,6 +173,12 @@ func (e *Evaluator) Evaluate(ctx context.Context, pol Policy, in Input) (Snapsho
 
 	// 4. Fresh and valid: evaluate policy
 	dec, err := pol.Evaluate(ctx, cloneInput(in))
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err == nil {
+		err = dec.validate(in.Domain)
+	}
 	if err != nil {
 		snap := Snapshot{
 			ID:         id,
@@ -175,6 +200,10 @@ func (e *Evaluator) Evaluate(ctx context.Context, pol Policy, in Input) (Snapsho
 		e.lastSequence = in.Provenance.Sequence
 	}
 	e.lastNano = in.Provenance.TimestampNano
+	if e.source == nil {
+		source := in.Provenance
+		e.source = &source
+	}
 
 	snap := Snapshot{
 		ID:         id,
@@ -233,11 +262,20 @@ func (e *Evaluator) TotalEvaluated() uint64 {
 
 // RecordOutcome updates a previously recorded snapshot with the observed outcome from baseline execution.
 func (e *Evaluator) RecordOutcome(snapshotID string, outcome ObservedOutcome) error {
+	if err := outcome.validate(); err != nil {
+		return err
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
 	for i := range e.snapshots {
 		if e.snapshots[i].ID == snapshotID {
+			if e.snapshots[i].ObservedOutcome != nil {
+				return errors.New("cudashadow: outcome already recorded")
+			}
+			if outcome.TimestampNano < e.snapshots[i].Provenance.TimestampNano {
+				return errors.New("cudashadow: outcome precedes input")
+			}
 			outcome.Details = maps.Clone(outcome.Details)
 			e.snapshots[i].ObservedOutcome = &outcome
 			return nil
@@ -253,6 +291,8 @@ func (e *Evaluator) Replay(ctx context.Context, pol Policy, history []Snapshot) 
 		return nil, errors.New("cudashadow replay: policy cannot be nil")
 	}
 	replayed := make([]Snapshot, 0, len(history))
+	var lastSequence uint64
+	var previous *Provenance
 
 	for i, snap := range history {
 		if err := ctx.Err(); err != nil {
@@ -262,13 +302,27 @@ func (e *Evaluator) Replay(ctx context.Context, pol Policy, history []Snapshot) 
 		if !reflect.DeepEqual(pol.Info(), snap.Policy) {
 			return nil, fmt.Errorf("cudashadow replay step %d: policy identity mismatch", i)
 		}
+		if err := snap.Validate(); err != nil {
+			return nil, fmt.Errorf("cudashadow replay step %d: %w", i, err)
+		}
+		if snap.Status == StatusValid && snap.Provenance.Sequence > 0 && lastSequence > 0 && snap.Provenance.Sequence <= lastSequence {
+			return nil, errors.New("cudashadow replay: sequence disorder")
+		}
 		// Re-evaluate input if original status was valid
 		if snap.Status == StatusValid {
+			if previous != nil && (previous.DeviceID != snap.Provenance.DeviceID || previous.DriverVersion != snap.Provenance.DriverVersion || previous.KernelModule != snap.Provenance.KernelModule || previous.TimestampNano > snap.Provenance.TimestampNano) {
+				return nil, errors.New("cudashadow replay: source change or timestamp disorder")
+			}
+			current := snap.Provenance
+			previous = &current
+			if snap.Provenance.Sequence > 0 {
+				lastSequence = snap.Provenance.Sequence
+			}
 			dec, err := pol.Evaluate(ctx, cloneInput(snap.Input))
 			if err != nil {
 				return nil, fmt.Errorf("cudashadow replay step %d (id %s): evaluation failed: %w", i, snap.ID, err)
 			}
-			if dec.Type != snap.Decision.Type {
+			if !reflect.DeepEqual(dec, snap.Decision) {
 				return nil, fmt.Errorf("cudashadow replay step %d (id %s): decision mismatch: recorded %s, got %s",
 					i, snap.ID, snap.Decision.Type, dec.Type)
 			}

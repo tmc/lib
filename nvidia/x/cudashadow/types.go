@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 	"time"
 
@@ -93,6 +94,9 @@ type Provenance struct {
 
 // Validate verifies that mandatory provenance fields are present and well-formed.
 func (p Provenance) Validate() error {
+	if len(p.DriverVersion) > 256 || len(p.KernelModule) > 256 || len(p.Hook) > 256 {
+		return errors.New("cudashadow: provenance field too large")
+	}
 	if strings.TrimSpace(p.DriverVersion) == "" {
 		return errors.New("cudashadow: provenance missing driver version")
 	}
@@ -122,6 +126,9 @@ type PolicyInfo struct {
 
 // Validate ensures policy metadata is complete.
 func (pi PolicyInfo) Validate() error {
+	if len(pi.Name) > 256 || len(pi.Version) > 256 || len(pi.Domain) > 256 {
+		return errors.New("cudashadow: policy field too large")
+	}
 	if strings.TrimSpace(pi.Name) == "" {
 		return errors.New("cudashadow: policy missing name")
 	}
@@ -130,6 +137,14 @@ func (pi PolicyInfo) Validate() error {
 	}
 	if strings.TrimSpace(string(pi.Domain)) == "" {
 		return errors.New("cudashadow: policy missing domain")
+	}
+	if len(pi.Parameters) > 64 {
+		return errors.New("cudashadow: too many policy parameters")
+	}
+	for k, v := range pi.Parameters {
+		if len(k) > 256 || len(v) > 4096 {
+			return errors.New("cudashadow: policy parameter too large")
+		}
 	}
 	return nil
 }
@@ -182,6 +197,9 @@ type Input struct {
 
 // Validate verifies consistency between domain and payload.
 func (in Input) Validate() error {
+	if err := in.validateBounds(); err != nil {
+		return err
+	}
 	if err := in.Provenance.Validate(); err != nil {
 		return err
 	}
@@ -219,9 +237,15 @@ func (in Input) Validate() error {
 		if in.Eviction == nil {
 			return errors.New("cudashadow: eviction domain missing eviction payload")
 		}
+		if in.Eviction.ChunkAddr > math.MaxInt64 {
+			return errors.New("cudashadow: chunk address cannot be represented in decision")
+		}
 	case DomainPrefetch:
 		if in.Prefetch == nil {
 			return errors.New("cudashadow: prefetch domain missing prefetch payload")
+		}
+		if in.Prefetch.PID <= 0 || in.Prefetch.FaultAddr > math.MaxInt64 || in.Prefetch.FirstPage > in.Prefetch.OuterPage || in.Prefetch.OuterPage > 512 {
+			return errors.New("cudashadow: invalid prefetch range or identity")
 		}
 	case DomainScheduling:
 		if in.Scheduling == nil {
@@ -231,8 +255,24 @@ func (in Input) Validate() error {
 		if in.PTX == nil {
 			return errors.New("cudashadow: ptx_instrument domain missing ptx payload")
 		}
+		if in.PTX.CodeSize > math.MaxInt64 || in.PTX.FunctionOffset > in.PTX.CodeSize {
+			return errors.New("cudashadow: invalid ptx bounds")
+		}
+		if len(in.PTX.KernelName) > 4096 || len(in.PTX.TargetArch) > 256 {
+			return errors.New("cudashadow: ptx metadata too large")
+		}
 	default:
 		return fmt.Errorf("cudashadow: %w: unknown domain %q", cudaerrors.ErrUnsupported, in.Domain)
+	}
+	return nil
+}
+
+func (in Input) validateBounds() error {
+	if len(in.Domain) > 256 || len(in.Provenance.DriverVersion) > 256 || len(in.Provenance.KernelModule) > 256 || len(in.Provenance.Hook) > 256 {
+		return errors.New("cudashadow: input field too large")
+	}
+	if in.PTX != nil && (len(in.PTX.KernelName) > 4096 || len(in.PTX.TargetArch) > 256) {
+		return errors.New("cudashadow: ptx field too large")
 	}
 	return nil
 }
@@ -244,12 +284,52 @@ type Decision struct {
 	Reason     string           `json:"reason"`
 }
 
+func (d Decision) validate(domain Domain) error {
+	if d.Reason == "" || len(d.Reason) > 4096 || len(d.Parameters) > 64 {
+		return errors.New("cudashadow: invalid decision fields")
+	}
+	for k := range d.Parameters {
+		if len(k) > 256 {
+			return errors.New("cudashadow: decision parameter too large")
+		}
+	}
+	switch d.Type {
+	case DecisionBypass, DecisionSkip, DecisionReject:
+		return nil
+	case DecisionEvict, DecisionProtect:
+		if domain == DomainEviction {
+			return nil
+		}
+	case DecisionPrefetch, DecisionThrottle:
+		if domain == DomainPrefetch {
+			return nil
+		}
+	case DecisionTimeslice:
+		if domain == DomainScheduling {
+			return nil
+		}
+	}
+	return fmt.Errorf("cudashadow: %w: decision %q for domain %q", cudaerrors.ErrUnsupported, d.Type, domain)
+}
+
 // ObservedOutcome records the baseline outcome observed without policy mutation.
 type ObservedOutcome struct {
 	TimestampNano int64             `json:"timestamp_nano"`
 	Action        string            `json:"action"`
 	LatencyNano   int64             `json:"latency_nano"`
 	Details       map[string]string `json:"details,omitempty"`
+}
+
+func (outcome ObservedOutcome) validate() error {
+	if outcome.TimestampNano <= 0 || outcome.LatencyNano < 0 || outcome.Action == "" || len(outcome.Action) > 4096 || len(outcome.Details) > 64 {
+		return errors.New("cudashadow: invalid observed outcome")
+	}
+	for k, v := range outcome.Details {
+		if len(k) > 256 || len(v) > 4096 {
+			return errors.New("cudashadow: outcome detail too large")
+		}
+	}
+	return nil
 }
 
 // Snapshot is a bounded, serializable record of a shadow policy decision.
@@ -265,26 +345,49 @@ type Snapshot struct {
 
 // Validate verifies that a snapshot contains required fields.
 func (s Snapshot) Validate() error {
-	if strings.TrimSpace(s.ID) == "" {
+	if err := s.Input.validateBounds(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(s.ID) == "" || len(s.ID) > 256 {
 		return errors.New("cudashadow: snapshot missing id")
 	}
-	if err := s.Provenance.Validate(); err != nil {
+	if s.Status != StatusValid && s.Status != StatusStale && s.Status != StatusUnsupported {
+		return errors.New("cudashadow: invalid snapshot status")
+	}
+	if err := s.Provenance.Validate(); err != nil && s.Status != StatusUnsupported {
 		return fmt.Errorf("cudashadow snapshot provenance: %w", err)
 	}
 	if err := s.Policy.Validate(); err != nil {
 		return fmt.Errorf("cudashadow snapshot policy: %w", err)
 	}
-	if err := s.Input.Validate(); err != nil {
+	if err := s.Input.Validate(); err != nil && s.Status != StatusUnsupported {
 		return fmt.Errorf("cudashadow snapshot input: %w", err)
 	}
-	if strings.TrimSpace(string(s.Decision.Type)) == "" {
-		return errors.New("cudashadow: snapshot missing decision type")
+	if err := s.Decision.validate(s.Input.Domain); err != nil {
+		return err
 	}
 	if strings.TrimSpace(s.Decision.Reason) == "" {
 		return errors.New("cudashadow: snapshot missing decision reason")
 	}
-	if strings.TrimSpace(string(s.Status)) == "" {
-		return errors.New("cudashadow: snapshot missing status")
+	if s.Status != StatusValid && s.Status != StatusStale && s.Status != StatusUnsupported {
+		return errors.New("cudashadow: invalid snapshot status")
+	}
+	if s.Provenance != s.Input.Provenance {
+		return errors.New("cudashadow: contradictory snapshot provenance")
+	}
+	if s.Status == StatusValid && s.Policy.Domain != s.Input.Domain {
+		return errors.New("cudashadow: contradictory policy domain")
+	}
+	if s.Status == StatusStale && s.Decision.Type != DecisionSkip || s.Status == StatusUnsupported && s.Decision.Type != DecisionReject {
+		return errors.New("cudashadow: status contradicts decision")
+	}
+	if s.ObservedOutcome != nil {
+		if err := s.ObservedOutcome.validate(); err != nil {
+			return err
+		}
+		if s.Status != StatusValid || s.ObservedOutcome.TimestampNano < s.Provenance.TimestampNano || s.ObservedOutcome.LatencyNano < 0 || s.ObservedOutcome.Action == "" {
+			return errors.New("cudashadow: invalid observed outcome")
+		}
 	}
 	return nil
 }
@@ -298,6 +401,12 @@ func (s Snapshot) MarshalJSON() ([]byte, error) {
 // DecodeSnapshot parses a single JSON Snapshot, ensuring all required fields are present
 // and rejecting unknown fields or trailing input.
 func DecodeSnapshot(data []byte) (Snapshot, error) {
+	if len(data) > 64<<10 {
+		return Snapshot{}, errors.New("cudashadow: snapshot exceeds 64 KiB")
+	}
+	if err := uniqueJSON(data); err != nil {
+		return Snapshot{}, err
+	}
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
 	var s Snapshot

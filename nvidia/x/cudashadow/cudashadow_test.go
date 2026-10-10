@@ -208,7 +208,7 @@ func TestBackendSpy_ErrorPathsZeroMutations(t *testing.T) {
 	inUnsupported := cudashadow.Input{
 		Provenance: validProvenance(2, 2000, cudashadow.HookPagePrefetch),
 		Domain:     cudashadow.DomainPrefetch,
-		Prefetch:   &cudashadow.PrefetchData{FaultAddr: 0x2000},
+		Prefetch:   &cudashadow.PrefetchData{PID: 1, FaultAddr: 0x2000},
 	}
 	_, err = eval.Evaluate(context.Background(), pol, inUnsupported)
 	if err == nil || !errors.Is(err, cudaerrors.ErrUnsupported) {

@@ -2,7 +2,10 @@ package cudashadow
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
+	"math"
 	"strconv"
 	"sync"
 
@@ -12,27 +15,36 @@ import (
 // --- FIFO Eviction Policy ---
 
 type fifoPolicy struct {
-	info PolicyInfo
-	mu   sync.Mutex
+	info  PolicyInfo
+	limit int
+	mu    sync.Mutex
 	// Track chunk activation order: earliest activated is first in list
 	chunks []uint64
 }
 
 // NewFIFOPolicy constructs a FIFO UVM eviction policy modeled after gpu_ext eviction_fifo.bpf.c.
 func NewFIFOPolicy(info PolicyInfo) (Policy, error) {
+	limit, err := policyLimit(info)
+	if err != nil {
+		return nil, err
+	}
 	if info.Domain != DomainEviction {
 		return nil, fmt.Errorf("cudashadow: fifo policy requires domain %s, got %s: %w",
 			DomainEviction, info.Domain, cudaerrors.ErrUnsupported)
 	}
 	return &fifoPolicy{
-		info:   info,
+		info:   clonePolicyInfo(info),
+		limit:  limit,
 		chunks: make([]uint64, 0),
 	}, nil
 }
 
-func (p *fifoPolicy) Info() PolicyInfo { return p.info }
+func (p *fifoPolicy) Info() PolicyInfo { return clonePolicyInfo(p.info) }
 
-func (p *fifoPolicy) Evaluate(_ context.Context, in Input) (Decision, error) {
+func (p *fifoPolicy) Evaluate(ctx context.Context, in Input) (Decision, error) {
+	if err := policyInput(ctx, in, p.info.Domain); err != nil {
+		return Decision{}, err
+	}
 	if in.Eviction == nil {
 		return Decision{}, fmt.Errorf("cudashadow fifo: missing eviction payload")
 	}
@@ -42,6 +54,14 @@ func (p *fifoPolicy) Evaluate(_ context.Context, in Input) (Decision, error) {
 
 	switch in.Provenance.Hook {
 	case HookBlockActivate:
+		for _, chunk := range p.chunks {
+			if chunk == in.Eviction.ChunkAddr {
+				return Decision{}, errors.New("cudashadow fifo: duplicate activation")
+			}
+		}
+		if len(p.chunks) >= p.limit {
+			return Decision{}, ErrCapacity
+		}
 		// When activated, record chunk at tail
 		p.chunks = append(p.chunks, in.Eviction.ChunkAddr)
 		return Decision{
@@ -50,6 +70,16 @@ func (p *fifoPolicy) Evaluate(_ context.Context, in Input) (Decision, error) {
 		}, nil
 
 	case HookBlockAccess:
+		found := false
+		for _, chunk := range p.chunks {
+			if chunk == in.Eviction.ChunkAddr {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return Decision{}, errors.New("cudashadow fifo: access before activation")
+		}
 		// FIFO does not promote accessed chunks to tail
 		return Decision{
 			Type:   DecisionBypass,
@@ -81,6 +111,7 @@ func (p *fifoPolicy) Evaluate(_ context.Context, in Input) (Decision, error) {
 
 type lfuPolicy struct {
 	info        PolicyInfo
+	limit       int
 	threshold   uint64
 	priorityPID int
 	mu          sync.Mutex
@@ -89,33 +120,45 @@ type lfuPolicy struct {
 
 // NewLFUPolicy constructs a Least-Frequently-Used eviction policy with PID priority quota.
 func NewLFUPolicy(info PolicyInfo) (Policy, error) {
+	limit, err := policyLimit(info)
+	if err != nil {
+		return nil, err
+	}
 	if info.Domain != DomainEviction {
 		return nil, fmt.Errorf("cudashadow: lfu policy requires domain %s, got %s: %w",
 			DomainEviction, info.Domain, cudaerrors.ErrUnsupported)
 	}
 	threshold := uint64(5)
 	if valStr, ok := info.Parameters["threshold"]; ok {
-		if v, err := strconv.ParseUint(valStr, 10, 64); err == nil && v > 0 {
-			threshold = v
+		v, err := strconv.ParseUint(valStr, 10, 63)
+		if err != nil || v == 0 {
+			return nil, errors.New("cudashadow: invalid threshold")
 		}
+		threshold = v
 	}
 	priorityPID := 0
 	if pidStr, ok := info.Parameters["priority_pid"]; ok {
-		if pid, err := strconv.Atoi(pidStr); err == nil {
-			priorityPID = pid
+		pid, err := strconv.Atoi(pidStr)
+		if err != nil || pid <= 0 {
+			return nil, errors.New("cudashadow: invalid priority pid")
 		}
+		priorityPID = pid
 	}
 	return &lfuPolicy{
-		info:        info,
+		info:        clonePolicyInfo(info),
+		limit:       limit,
 		threshold:   threshold,
 		priorityPID: priorityPID,
 		accesses:    make(map[uint64]uint64),
 	}, nil
 }
 
-func (p *lfuPolicy) Info() PolicyInfo { return p.info }
+func (p *lfuPolicy) Info() PolicyInfo { return clonePolicyInfo(p.info) }
 
-func (p *lfuPolicy) Evaluate(_ context.Context, in Input) (Decision, error) {
+func (p *lfuPolicy) Evaluate(ctx context.Context, in Input) (Decision, error) {
+	if err := policyInput(ctx, in, p.info.Domain); err != nil {
+		return Decision{}, err
+	}
 	if in.Eviction == nil {
 		return Decision{}, fmt.Errorf("cudashadow lfu: missing eviction payload")
 	}
@@ -127,6 +170,12 @@ func (p *lfuPolicy) Evaluate(_ context.Context, in Input) (Decision, error) {
 
 	switch in.Provenance.Hook {
 	case HookBlockActivate:
+		if _, ok := p.accesses[chunk]; ok {
+			return Decision{}, errors.New("cudashadow lfu: duplicate activation")
+		}
+		if len(p.accesses) >= p.limit {
+			return Decision{}, ErrCapacity
+		}
 		p.accesses[chunk] = 1
 		return Decision{
 			Type:   DecisionBypass,
@@ -134,9 +183,15 @@ func (p *lfuPolicy) Evaluate(_ context.Context, in Input) (Decision, error) {
 		}, nil
 
 	case HookBlockAccess:
+		if _, ok := p.accesses[chunk]; !ok {
+			return Decision{}, errors.New("cudashadow lfu: access before activation")
+		}
+		if p.accesses[chunk] == math.MaxInt64 {
+			return Decision{}, errors.New("cudashadow lfu: access count overflow")
+		}
 		p.accesses[chunk]++
 		cnt := p.accesses[chunk]
-		if in.Eviction.PID == p.priorityPID || cnt >= p.threshold {
+		if p.priorityPID > 0 && in.Eviction.PID == p.priorityPID || cnt >= p.threshold {
 			return Decision{
 				Type:       DecisionProtect,
 				Parameters: map[string]int64{"access_count": int64(cnt)},
@@ -159,7 +214,7 @@ func (p *lfuPolicy) Evaluate(_ context.Context, in Input) (Decision, error) {
 		var minChunk uint64
 		var minCount uint64 = ^uint64(0)
 		for c, cnt := range p.accesses {
-			if cnt < minCount {
+			if cnt < minCount || cnt == minCount && c < minChunk {
 				minCount = cnt
 				minChunk = c
 			}
@@ -179,27 +234,36 @@ func (p *lfuPolicy) Evaluate(_ context.Context, in Input) (Decision, error) {
 // --- MRU Eviction Policy ---
 
 type mruPolicy struct {
-	info PolicyInfo
-	mu   sync.Mutex
+	info  PolicyInfo
+	limit int
+	mu    sync.Mutex
 	// Track chunk access order: latest accessed is last in slice
 	stack []uint64
 }
 
 // NewMRUPolicy constructs a Most-Recently-Used eviction policy.
 func NewMRUPolicy(info PolicyInfo) (Policy, error) {
+	limit, err := policyLimit(info)
+	if err != nil {
+		return nil, err
+	}
 	if info.Domain != DomainEviction {
 		return nil, fmt.Errorf("cudashadow: mru policy requires domain %s, got %s: %w",
 			DomainEviction, info.Domain, cudaerrors.ErrUnsupported)
 	}
 	return &mruPolicy{
-		info:  info,
+		info:  clonePolicyInfo(info),
+		limit: limit,
 		stack: make([]uint64, 0),
 	}, nil
 }
 
-func (p *mruPolicy) Info() PolicyInfo { return p.info }
+func (p *mruPolicy) Info() PolicyInfo { return clonePolicyInfo(p.info) }
 
-func (p *mruPolicy) Evaluate(_ context.Context, in Input) (Decision, error) {
+func (p *mruPolicy) Evaluate(ctx context.Context, in Input) (Decision, error) {
+	if err := policyInput(ctx, in, p.info.Domain); err != nil {
+		return Decision{}, err
+	}
 	if in.Eviction == nil {
 		return Decision{}, fmt.Errorf("cudashadow mru: missing eviction payload")
 	}
@@ -211,6 +275,22 @@ func (p *mruPolicy) Evaluate(_ context.Context, in Input) (Decision, error) {
 
 	switch in.Provenance.Hook {
 	case HookBlockActivate, HookBlockAccess:
+		found := false
+		for _, c := range p.stack {
+			if c == chunk {
+				found = true
+				break
+			}
+		}
+		if in.Provenance.Hook == HookBlockAccess && !found {
+			return Decision{}, errors.New("cudashadow mru: access before activation")
+		}
+		if in.Provenance.Hook == HookBlockActivate && found {
+			return Decision{}, errors.New("cudashadow mru: duplicate activation")
+		}
+		if !found && len(p.stack) >= p.limit {
+			return Decision{}, ErrCapacity
+		}
 		// Remove existing occurrence if present
 		newStack := make([]uint64, 0, len(p.stack)+1)
 		for _, c := range p.stack {
@@ -250,6 +330,7 @@ func (p *mruPolicy) Evaluate(_ context.Context, in Input) (Decision, error) {
 
 type adaptivePrefetchPolicy struct {
 	info       PolicyInfo
+	limit      int
 	mu         sync.Mutex
 	lastFault  map[int]uint64
 	lastStride map[int]int64
@@ -257,20 +338,28 @@ type adaptivePrefetchPolicy struct {
 
 // NewAdaptivePrefetchPolicy constructs a sequential/stride prefetch policy modeled after gpu_ext prefetch.
 func NewAdaptivePrefetchPolicy(info PolicyInfo) (Policy, error) {
+	limit, err := policyLimit(info)
+	if err != nil {
+		return nil, err
+	}
 	if info.Domain != DomainPrefetch {
 		return nil, fmt.Errorf("cudashadow: adaptive prefetch requires domain %s, got %s: %w",
 			DomainPrefetch, info.Domain, cudaerrors.ErrUnsupported)
 	}
 	return &adaptivePrefetchPolicy{
-		info:       info,
+		info:       clonePolicyInfo(info),
+		limit:      limit,
 		lastFault:  make(map[int]uint64),
 		lastStride: make(map[int]int64),
 	}, nil
 }
 
-func (p *adaptivePrefetchPolicy) Info() PolicyInfo { return p.info }
+func (p *adaptivePrefetchPolicy) Info() PolicyInfo { return clonePolicyInfo(p.info) }
 
-func (p *adaptivePrefetchPolicy) Evaluate(_ context.Context, in Input) (Decision, error) {
+func (p *adaptivePrefetchPolicy) Evaluate(ctx context.Context, in Input) (Decision, error) {
+	if err := policyInput(ctx, in, p.info.Domain); err != nil {
+		return Decision{}, err
+	}
 	if in.Prefetch == nil {
 		return Decision{}, fmt.Errorf("cudashadow prefetch: missing prefetch payload")
 	}
@@ -281,6 +370,9 @@ func (p *adaptivePrefetchPolicy) Evaluate(_ context.Context, in Input) (Decision
 	pid := in.Prefetch.PID
 	addr := in.Prefetch.FaultAddr
 	prevFault, hasPrev := p.lastFault[pid]
+	if !hasPrev && len(p.lastFault) >= p.limit {
+		return Decision{}, ErrCapacity
+	}
 	p.lastFault[pid] = addr
 
 	if !hasPrev {
@@ -328,16 +420,22 @@ type priorityTimeslicePolicy struct {
 
 // NewPriorityTimeslicePolicy constructs a timeslice scheduling policy based on process priority.
 func NewPriorityTimeslicePolicy(info PolicyInfo) (Policy, error) {
+	if _, err := policyLimit(info); err != nil {
+		return nil, err
+	}
 	if info.Domain != DomainScheduling {
 		return nil, fmt.Errorf("cudashadow: scheduling policy requires domain %s, got %s: %w",
 			DomainScheduling, info.Domain, cudaerrors.ErrUnsupported)
 	}
-	return &priorityTimeslicePolicy{info: info}, nil
+	return &priorityTimeslicePolicy{info: clonePolicyInfo(info)}, nil
 }
 
-func (p *priorityTimeslicePolicy) Info() PolicyInfo { return p.info }
+func (p *priorityTimeslicePolicy) Info() PolicyInfo { return clonePolicyInfo(p.info) }
 
-func (p *priorityTimeslicePolicy) Evaluate(_ context.Context, in Input) (Decision, error) {
+func (p *priorityTimeslicePolicy) Evaluate(ctx context.Context, in Input) (Decision, error) {
+	if err := policyInput(ctx, in, p.info.Domain); err != nil {
+		return Decision{}, err
+	}
 	if in.Scheduling == nil {
 		return Decision{}, fmt.Errorf("cudashadow scheduling: missing scheduling payload")
 	}
@@ -378,16 +476,22 @@ type ptxShadowPolicy struct {
 // NewPTXShadowPolicy constructs an observation-only policy for inspecting PTX kernels.
 // It verifies that zero PTX mutations, code injections, or rewrites are emitted.
 func NewPTXShadowPolicy(info PolicyInfo) (Policy, error) {
+	if _, err := policyLimit(info); err != nil {
+		return nil, err
+	}
 	if info.Domain != DomainPTXInstrument {
 		return nil, fmt.Errorf("cudashadow: ptx policy requires domain %s, got %s: %w",
 			DomainPTXInstrument, info.Domain, cudaerrors.ErrUnsupported)
 	}
-	return &ptxShadowPolicy{info: info}, nil
+	return &ptxShadowPolicy{info: clonePolicyInfo(info)}, nil
 }
 
-func (p *ptxShadowPolicy) Info() PolicyInfo { return p.info }
+func (p *ptxShadowPolicy) Info() PolicyInfo { return clonePolicyInfo(p.info) }
 
-func (p *ptxShadowPolicy) Evaluate(_ context.Context, in Input) (Decision, error) {
+func (p *ptxShadowPolicy) Evaluate(ctx context.Context, in Input) (Decision, error) {
+	if err := policyInput(ctx, in, p.info.Domain); err != nil {
+		return Decision{}, err
+	}
 	if in.PTX == nil {
 		return Decision{}, fmt.Errorf("cudashadow ptx: missing ptx payload")
 	}
@@ -402,6 +506,42 @@ func (p *ptxShadowPolicy) Evaluate(_ context.Context, in Input) (Decision, error
 		Reason: fmt.Sprintf("ptx shadow observation: kernel %q (arch %s) recorded; mutation skipped in shadow mode",
 			in.PTX.KernelName, in.PTX.TargetArch),
 	}, nil
+}
+
+// ErrCapacity indicates that policy state reached its configured bound.
+var ErrCapacity = errors.New("cudashadow: policy capacity exhausted")
+
+func policyLimit(info PolicyInfo) (int, error) {
+	if err := info.Validate(); err != nil {
+		return 0, err
+	}
+	limit := 4096
+	if text, ok := info.Parameters["max_entries"]; ok {
+		n, err := strconv.Atoi(text)
+		if err != nil || n <= 0 || n > 1<<20 {
+			return 0, errors.New("cudashadow: invalid max_entries")
+		}
+		limit = n
+	}
+	return limit, nil
+}
+
+func clonePolicyInfo(info PolicyInfo) PolicyInfo {
+	info.Parameters = maps.Clone(info.Parameters)
+	return info
+}
+
+func policyInput(ctx context.Context, in Input, domain Domain) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := in.Validate(); err != nil {
+		return err
+	}
+	if in.Domain != domain {
+		return fmt.Errorf("cudashadow: %w: domain mismatch", cudaerrors.ErrUnsupported)
+	}
+	return nil
 }
 
 // RegisteredCorpusPolicies returns a deterministic catalog of standard policy configurations.
