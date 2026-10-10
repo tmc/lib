@@ -44,3 +44,13 @@ queue loss, register/unregister failures, late callback retirement and library
 reload. Adapter controls decode its public JSON output independently. Real
 DCGM notifications, driver/device permissions, selected-group policy state,
 physical trigger evidence and native shutdown/quiescence remain admission gates.
+
+`dcgm.ReadPolicies` optionally reads bounded v1 policy slots without setting or
+triggering policy. Its typed host-buffer pointer is initialized with the 144-byte
+v1 layout and checked on return; requested slot count is not measured group size.
+PolicyBool/PolicyNumber setter-parameter constructors are not needed here.
+The diagnostic ErrorCode catalog separately retains the official DCGM 4.6.1
+137 names/134 values and unknown uint32 fallback. It was reproduced byte-for-byte
+from clean libgen 038f8646e14b86fb8eff9b697f89108c77a12ce7 against its pinned
+headers, with independent compiler-value and deterministic-output controls.
+These labels do not turn diagnostic errors into remediation or health judgment.
