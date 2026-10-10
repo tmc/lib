@@ -11,7 +11,7 @@ import (
 
 func TestActivityProducerFrozenLinks(t *testing.T) {
 	p := ProcessGenID{1, 2}
-	sub := HostSubmission{Process: p, OpID: 9, Workload: WorkloadIdentity{Process: p, RunID: "run"}, Provenance: ProvenanceCUPTI, Context: ContextStreamID{3, 4}, EvidenceRef: "annotation"}
+	sub := HostSubmission{Process: p, OpID: 9, Symbol: "native", Workload: WorkloadIdentity{Process: p, RunID: "run"}, Provenance: ProvenanceCUPTI, Context: ContextStreamID{3, 4}, EvidenceRef: "annotation"}
 	raw := cuptiactivity.Record{Kind: cupti.ActivityKindConcurrentKernel, CorrelationID: 7, ContextID: 3, StreamID: 4, Start: 10, End: 20, Complete: true}
 	link := cuptiactivity.Record{Kind: cupti.ActivityKindExternalCorrelation, CorrelationID: 7, ExternalID: 9, ExternalKind: cupti.ExternalCorrelationKindCustom0}
 	b := ActivityBatch{Session: "s", Run: "run", ClockEpoch: "epoch", EvidenceRef: "raw", Process: p, ExternalKind: cupti.ExternalCorrelationKindCustom0, Records: []cuptiactivity.Record{raw, link}}
@@ -70,5 +70,37 @@ func TestNativeOperationCancellation(t *testing.T) {
 	_, err := s.NativeOperation(ctx, ContextStreamID{}, "native", "ref", func() error { t.Fatal("called after cancellation"); return nil })
 	if !errors.Is(err, context.Canceled) || h.push != 1 || h.pop != 1 {
 		t.Fatalf("unbalanced cancellation: %v %+v", err, h)
+	}
+}
+
+func TestActivityIdentityContradictions(t *testing.T) {
+	p := ProcessGenID{1, 2}
+	sub := HostSubmission{Process: p, OpID: 9, Symbol: "native", Workload: WorkloadIdentity{Process: p, RunID: "run"}, Provenance: ProvenanceCUPTI, EvidenceRef: "annotation", Context: ContextStreamID{3, 4}, TID: 5}
+	raw := cuptiactivity.Record{Kind: cupti.ActivityKindConcurrentKernel, CorrelationID: 7, ContextID: 3, StreamID: 4}
+	link := cuptiactivity.Record{Kind: cupti.ActivityKindExternalCorrelation, CorrelationID: 7, ExternalID: 9, ExternalKind: cupti.ExternalCorrelationKindCustom0}
+	b := ActivityBatch{Session: "s", Run: "run", ClockEpoch: "epoch", EvidenceRef: "raw", Process: p, ExternalKind: cupti.ExternalCorrelationKindCustom0, Records: []cuptiactivity.Record{raw, link}}
+	for _, tt := range []struct {
+		name   string
+		mutate func(*ActivityBatch, *HostSubmission)
+	}{
+		{"process", func(b *ActivityBatch, _ *HostSubmission) { b.Records[0].ProcessID = 99 }},
+		{"complete_zero", func(b *ActivityBatch, _ *HostSubmission) { b.Records[0].Complete = true }},
+		{"symbol", func(_ *ActivityBatch, s *HostSubmission) { s.Symbol = "" }},
+		{"evidence", func(_ *ActivityBatch, s *HostSubmission) { s.EvidenceRef = "" }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			copyBatch := b
+			copyBatch.Records = append([]cuptiactivity.Record(nil), b.Records...)
+			s := sub
+			tt.mutate(&copyBatch, &s)
+			if _, err := JoinActivities(copyBatch, []HostSubmission{s}); err == nil {
+				t.Fatal("contradiction accepted")
+			}
+		})
+	}
+	b.Records[0].ThreadID = 6
+	out, err := JoinActivities(b, []HostSubmission{sub})
+	if err != nil || out[0].Join.Outcome == OutcomeExact {
+		t.Fatalf("thread contradiction: %+v %v", out, err)
 	}
 }

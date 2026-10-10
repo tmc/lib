@@ -18,6 +18,9 @@ func (s *Scope) NativeOperation(ctx context.Context, cs ContextStreamID, symbol,
 	if ctx == nil || fn == nil {
 		return sub, errors.New("cudaworkload: invalid native operation")
 	}
+	if symbol == "" || evidence == "" {
+		return sub, errors.New("cudaworkload: native operation lacks evidence identity")
+	}
 	if s == nil || s.annotator == nil || s.annotator.corrHook == nil || s.annotator.corrKind <= cupti.ExternalCorrelationKindInvalid || s.annotator.corrKind >= cupti.ExternalCorrelationKindSize {
 		return sub, errors.New("cudaworkload: external correlation is not enabled")
 	}
@@ -75,6 +78,12 @@ func JoinActivities(batch ActivityBatch, annotations []HostSubmission) ([]Activi
 	}
 	scoped := make([]cuptiactivity.ScopedRecord, len(batch.Records))
 	for i, r := range batch.Records {
+		if r.ProcessID != 0 && r.ProcessID != batch.Process.PID {
+			return nil, fmt.Errorf("cudaworkload: record %d contradicts collection process", i)
+		}
+		if r.Complete && (r.Start == 0 || r.End == 0 || r.End < r.Start) {
+			return nil, fmt.Errorf("cudaworkload: record %d has contradictory complete timestamps", i)
+		}
 		scoped[i] = cuptiactivity.ScopedRecord{Session: batch.Session, Run: batch.Run, Process: batch.Process.String(), Record: r}
 	}
 	matches, err := cuptiactivity.MatchExternal(scoped, batch.ExternalKind)
@@ -83,7 +92,7 @@ func JoinActivities(batch ActivityBatch, annotations []HostSubmission) ([]Activi
 	}
 	byOp := make(map[OpID][]HostSubmission)
 	for i, sub := range annotations {
-		if sub.Process != batch.Process || sub.Workload.Process != batch.Process || sub.Workload.RunID != batch.Run || sub.OpID == 0 || sub.Provenance != ProvenanceCUPTI || sub.EvidenceRef == "" {
+		if sub.Process != batch.Process || sub.Workload.Process != batch.Process || sub.Workload.RunID != batch.Run || sub.OpID == 0 || sub.Provenance != ProvenanceCUPTI || sub.EvidenceRef == "" || sub.Symbol == "" {
 			return nil, fmt.Errorf("cudaworkload: annotation %d lacks matching producer identity", i)
 		}
 		sub.Workload = sub.Workload.Clone()
@@ -108,7 +117,7 @@ func JoinActivities(batch ActivityBatch, annotations []HostSubmission) ([]Activi
 			}
 			if len(subs) == 1 {
 				sub := subs[0]
-				if r.GraphID != 0 || r.GraphNodeID != 0 || !sub.GraphReplay.IsZero() {
+				if r.GraphID != 0 || r.GraphNodeID != 0 || !sub.GraphReplay.IsZero() || r.ThreadID != 0 && sub.TID != 0 && uint64(r.ThreadID) != sub.TID {
 					res.Outcome = OutcomeAmbiguous
 					res.Reason = ReasonConflictingOperations
 				} else {
