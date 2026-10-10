@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/nvml"
+	"github.com/tmc/lib/nvidia/x/cudaflightrecorder"
 	"github.com/tmc/lib/nvidia/x/nvtelemetry"
 )
 
@@ -71,6 +72,11 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 	budget := fs.Int("budget", 100000, "maximum records budget")
 	dropOnFull := fs.Bool("drop-on-full", false, "drop samples on buffer exhaustion instead of failing")
 	mock := fs.Bool("mock", false, "use mock sampler instead of live NVML")
+	escalate := fs.Bool("escalate", false, "enable budgeted incident escalation")
+	triggerMetric := fs.String("trigger-metric", nvtelemetry.MetricGPUUtilization, "metric name for escalation trigger")
+	triggerThreshold := fs.Float64("trigger-threshold", 90.0, "threshold value to trigger escalation")
+	tenantID := fs.String("tenant", "default", "tenant identifier for incident tracking")
+	incidentDir := fs.String("incident-dir", "", "directory to store incident capture bundles")
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -121,6 +127,75 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+
+	if *escalate {
+		dir := *incidentDir
+		if dir == "" {
+			dir = "."
+		}
+		flightRec, err := cudaflightrecorder.New(cudaflightrecorder.Config{
+			Window:   10 * time.Second,
+			Capacity: 65536,
+		})
+		if err != nil {
+			return fmt.Errorf("create flight recorder: %w", err)
+		}
+		if err := flightRec.Start(); err != nil {
+			return fmt.Errorf("start flight recorder: %w", err)
+		}
+		defer flightRec.Stop()
+
+		budgets := cudaflightrecorder.DefaultBudgets()
+		coord, err := cudaflightrecorder.NewEscalationCoordinator(flightRec, budgets,
+			cudaflightrecorder.WithCaptureWriterFactory(cudaflightrecorder.NewDirectoryWriterFactory(dir)),
+		)
+		if err != nil {
+			return fmt.Errorf("create escalation coordinator: %w", err)
+		}
+		if err := coord.Arm(); err != nil {
+			return fmt.Errorf("arm escalation coordinator: %w", err)
+		}
+		defer coord.Stop()
+
+		policy := nvtelemetry.TriggerPolicy{
+			MetricName: *triggerMetric,
+			Threshold:  *triggerThreshold,
+			Comparison: ">",
+			TenantID:   *tenantID,
+			Reason:     "metric_threshold_exceeded",
+		}
+
+		collector.SetSampleHook(func(s nvtelemetry.Sample) {
+			for _, r := range s.Readings {
+				flightRec.Push(cudaflightrecorder.Record{
+					TimestampNs: r.TimestampUnix,
+					KernelName:  r.Name,
+					DurationNs:  0,
+					Labels: map[string]string{
+						"device": r.DeviceUUID,
+						"unit":   r.Unit,
+					},
+				})
+			}
+			if r, matched, ok := nvtelemetry.EvaluateSample(s, []nvtelemetry.TriggerPolicy{policy}); ok {
+				val := r.Value
+				if r.IsInt {
+					val = float64(r.IntValue)
+				}
+				receipt, triggerErr := coord.Trigger(ctx, cudaflightrecorder.TriggerRequest{
+					TenantID:    *tenantID,
+					Reason:      matched.Reason,
+					MetricName:  matched.MetricName,
+					MetricValue: val,
+					Threshold:   matched.Threshold,
+				})
+				if triggerErr == nil && receipt != nil {
+					fmt.Fprintf(stderr, "Escalated incident %s: bundle captured (%d bytes, pre-trigger records=%d)\n",
+						receipt.IncidentID, receipt.Perturbation.BundleBytes, receipt.Trigger.PreTrigger.RecordCount)
+				}
+			}
+		})
+	}
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)

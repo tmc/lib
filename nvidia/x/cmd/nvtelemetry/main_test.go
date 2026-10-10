@@ -165,3 +165,51 @@ func TestCLI_RecordDurationZeroFailsOnError(t *testing.T) {
 		t.Fatal("expected record to fail on invalid output path, got nil")
 	}
 }
+
+func TestCLI_RecordEscalation(t *testing.T) {
+	tmpDir := t.TempDir()
+	outputPath := filepath.Join(tmpDir, "telemetry.jsonl")
+	incidentDir := filepath.Join(tmpDir, "incidents")
+
+	var stdout, stderr bytes.Buffer
+	recordArgs := []string{
+		"record",
+		"-mock",
+		"-output=" + outputPath,
+		"-interval=20ms",
+		"-duration=200ms",
+		"-escalate",
+		"-trigger-metric=gpu_utilization_pct",
+		"-trigger-threshold=50.0",
+		"-tenant=test-tenant",
+		"-incident-dir=" + incidentDir,
+	}
+
+	if err := run(recordArgs, &stdout, &stderr); err != nil {
+		t.Fatalf("record with escalation failed: %v\nstderr: %s", err, stderr.String())
+	}
+
+	// Verify continuous telemetry stream exists
+	if _, err := os.Stat(outputPath); os.IsNotExist(err) {
+		t.Fatalf("telemetry stream %s was not created", outputPath)
+	}
+
+	// Verify incident capture bundle was written to incidentDir
+	files, err := os.ReadDir(incidentDir)
+	if err != nil {
+		t.Fatalf("read incident dir: %v", err)
+	}
+	if len(files) == 0 {
+		t.Fatalf("expected at least one incident bundle in %s, got none", incidentDir)
+	}
+	var tarFound bool
+	for _, f := range files {
+		if strings.HasSuffix(f.Name(), ".tar") {
+			tarFound = true
+			break
+		}
+	}
+	if !tarFound {
+		t.Fatalf("expected .tar incident bundle in %s, got files: %+v", incidentDir, files)
+	}
+}

@@ -35,6 +35,7 @@ type Collector struct {
 	finishErr       error
 	stopCh          chan struct{}
 	doneCh          chan struct{}
+	sampleHook      func(Sample)
 }
 
 // NewCollector creates an unstarted Collector.
@@ -82,6 +83,13 @@ func (c *Collector) SetPhase(name string) error {
 	c.currentPhase = name
 	c.phaseStart = now
 	return nil
+}
+
+// SetSampleHook configures an optional callback invoked for each collected sample.
+func (c *Collector) SetSampleHook(hook func(Sample)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.sampleHook = hook
 }
 
 // Run executes the scheduled collection loop until ctx is canceled or Stop is called.
@@ -416,6 +424,14 @@ func (c *Collector) collectOnce(ctx context.Context) error {
 			return err
 		}
 	}
+
+	c.mu.Lock()
+	hook := c.sampleHook
+	c.mu.Unlock()
+	if hook != nil {
+		hook(sample)
+	}
+
 	return nil
 }
 
