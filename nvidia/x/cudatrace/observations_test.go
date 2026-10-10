@@ -148,7 +148,7 @@ type observationShortWriter struct{}
 
 func (observationShortWriter) Write(p []byte) (int, error) { return len(p) - 1, nil }
 func TestObservationRefusal(t *testing.T) {
-	for _, name := range []string{"budget", "clock", "bounds", "identity", "nan", "kind"} {
+	for _, name := range []string{"budget", "clock", "bounds", "identity", "nan", "kind", "unit", "status", "evidence", "sequence"} {
 		t.Run(name, func(t *testing.T) {
 			m, s := observationTelemetry()
 			limit := 3
@@ -167,6 +167,16 @@ func TestObservationRefusal(t *testing.T) {
 				s[0].Readings[0].Value = math.NaN()
 			case "kind":
 				s[0].Readings[0].Name = "unknown"
+			case "unit":
+				s[0].Readings[0].Unit = nvtelemetry.UnitMilliwatts
+			case "status":
+				s[0].Readings[0].Evidence = nvtelemetry.EvidenceMeasured
+				s[0].Readings[0].UnavailableReason = "unsupported"
+			case "evidence":
+				s[0].Readings[0].Evidence = "invented"
+			case "sequence":
+				s[0].Seq = 2
+				s = append(s, nvtelemetry.Sample{Seq: 1, QueryStartNanos: 10, QueryEndNanos: 11})
 			}
 			var out bytes.Buffer
 			if _, err := cudatrace.WriteTelemetryCounters(&out, m, s, limit); err == nil {
@@ -183,14 +193,64 @@ func TestObservationRefusal(t *testing.T) {
 	}
 }
 func ExampleWriteTelemetryCounters() {
-	m, s := observationTelemetry()
+	m := nvtelemetry.Manifest{ClockMonotonicDomain: "process_local", ClockMonotonicEpochID: "example", Devices: []nvtelemetry.DeviceMetadata{{UUID: "GPU"}}}
+	s := []nvtelemetry.Sample{{QueryStartNanos: 1, QueryEndNanos: 2, Readings: []nvtelemetry.Reading{{Name: nvtelemetry.MetricPowerUsageMW, Unit: nvtelemetry.UnitMilliwatts, DeviceUUID: "GPU", Evidence: nvtelemetry.EvidenceMeasured, Value: 1000}}}}
 	report, err := cudatrace.WriteTelemetryCounters(io.Discard, m, s, 10)
 	fmt.Println(report.Records, report.JoinStatus, err)
-	// Output: 3 unmapped_separate_artifact <nil>
+	// Output: 1 unmapped_separate_artifact <nil>
 }
 func ExampleWriteHostObservations() {
 	e := cudaprobe.Event{Identity: cudaprobe.Identity{Process: cudaprobe.Process{PID: 1, Generation: 1}, Symbol: "cuCtxSynchronize"}, Sequence: 1, Timestamp: 1}
 	report, err := cudatrace.WriteHostObservations(io.Discard, cudatrace.ObservationClock{Domain: "host_monotonic", Epoch: "example"}, []cudaprobe.Event{e}, 0, 10)
 	fmt.Println(report.Records, err)
 	// Output: 1 <nil>
+}
+
+func TestTelemetryCounterSegments(t *testing.T) {
+	for _, boundary := range []string{"unavailable", "omitted", "clock_discontinuity", "unsigned_overflow"} {
+		t.Run(boundary, func(t *testing.T) {
+			m, s := observationTelemetry()
+			reading := s[0].Readings[0]
+			samples := []nvtelemetry.Sample{{Seq: 1, QueryStartNanos: 0, QueryEndNanos: 1, Readings: []nvtelemetry.Reading{reading}}, {Seq: 2, QueryStartNanos: 2, QueryEndNanos: 3, Readings: []nvtelemetry.Reading{reading}}, {Seq: 3, QueryStartNanos: 4, QueryEndNanos: 5, Readings: []nvtelemetry.Reading{reading}}}
+			switch boundary {
+			case "unavailable":
+				samples[1].Readings[0].Evidence = nvtelemetry.EvidenceUnavailable
+				samples[1].Readings[0].UnavailableReason = "unsupported"
+			case "omitted":
+				samples[1].Readings = nil
+			case "clock_discontinuity":
+				samples[1].ClockDiscontinuity = true
+			case "unsigned_overflow":
+				samples[1].Readings[0].IntValue = math.MaxUint64
+			}
+			var out bytes.Buffer
+			if _, err := cudatrace.WriteTelemetryCounters(&out, m, samples, 3); err != nil {
+				t.Fatal(err)
+			}
+			var counterTracks []uint64
+			for _, packet := range observationFields(t, out.Bytes()) {
+				for _, f := range observationFields(t, packet.data) {
+					if f.number != perfetto.FieldPacketTrackEvent {
+						continue
+					}
+					var track uint64
+					counter := false
+					for _, e := range observationFields(t, f.data) {
+						if e.number == perfetto.FieldTrackEventCounterValue {
+							counter = true
+						}
+						if e.number == perfetto.FieldTrackEventTrackUUID {
+							track = e.integer
+						}
+					}
+					if counter {
+						counterTracks = append(counterTracks, track)
+					}
+				}
+			}
+			if len(counterTracks) < 2 || counterTracks[0] == counterTracks[len(counterTracks)-1] {
+				t.Fatalf("counter crossed %s: %v", boundary, counterTracks)
+			}
+		})
+	}
 }

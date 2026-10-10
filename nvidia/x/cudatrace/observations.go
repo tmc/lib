@@ -98,6 +98,10 @@ func WriteHostObservations(w io.Writer, clock ObservationClock, events []cudapro
 // interpolatable numerical counters; the exact integer is retained. limit
 // bounds the total readings and tracks, including unavailable readings.
 // Preserve the returned report and original JSONL in the snapshot bundle.
+// Each counter track is a diagnostic view. Viewers may extend its final value;
+// that extension is not measured coverage. Tracks restart after unavailable,
+// unrepresentable, omitted, or clock-discontinuous observations, preventing
+// interpolation between values across those boundaries.
 func WriteTelemetryCounters(w io.Writer, manifest nvtelemetry.Manifest, samples []nvtelemetry.Sample, limit int) (ObservationReport, error) {
 	clock := ObservationClock{manifest.ClockMonotonicDomain, manifest.ClockMonotonicEpochID}
 	report := ObservationReport{Clock: clock, JoinStatus: "unmapped_separate_artifact", LostRecords: manifest.LostRecords, IncompleteReason: manifest.IncompleteReason}
@@ -106,6 +110,7 @@ func WriteTelemetryCounters(w io.Writer, manifest nvtelemetry.Manifest, samples 
 	}
 	count := 0
 	var previousStart int64
+	var previousSeq uint64
 	devices := make(map[string]bool)
 	for _, d := range manifest.Devices {
 		if d.UUID == "" || len(d.UUID) > 256 || devices[d.UUID] {
@@ -118,6 +123,12 @@ func WriteTelemetryCounters(w io.Writer, manifest nvtelemetry.Manifest, samples 
 			return report, fmt.Errorf("cudatrace: decreasing sample timestamp")
 		}
 		previousStart = s.QueryStartNanos
+		if s.Seq != 0 {
+			if s.Seq <= previousSeq {
+				return report, fmt.Errorf("cudatrace: nonincreasing sample sequence")
+			}
+			previousSeq = s.Seq
+		}
 		if len(s.Readings) > limit-count {
 			return report, fmt.Errorf("cudatrace: telemetry record budget exceeded")
 		}
@@ -131,6 +142,18 @@ func WriteTelemetryCounters(w io.Writer, manifest nvtelemetry.Manifest, samples 
 			}
 			if !devices[r.DeviceUUID] || r.Name == "" || r.Unit == "" || len(r.Name) > 256 || len(r.Unit) > 256 || len(r.UnavailableReason) > 256 {
 				return report, fmt.Errorf("cudatrace: invalid telemetry identity or label")
+			}
+			if unit, ok := nvtelemetry.LookupMetricUnit(r.Name); ok && r.Unit != unit {
+				return report, fmt.Errorf("cudatrace: incorrect canonical unit for %q", r.Name)
+			}
+			switch r.Evidence {
+			case "", nvtelemetry.EvidenceUnavailable:
+			case nvtelemetry.EvidenceMeasured, nvtelemetry.EvidenceDerived:
+				if r.UnavailableReason != "" {
+					return report, fmt.Errorf("cudatrace: active evidence with unavailable reason")
+				}
+			default:
+				return report, fmt.Errorf("cudatrace: unknown reading evidence")
 			}
 			if r.HasQueryBounds && (r.QueryStartNanos < s.QueryStartNanos || r.QueryEndNanos < r.QueryStartNanos || r.QueryEndNanos > s.QueryEndNanos) {
 				return report, fmt.Errorf("cudatrace: reading outside sample query bounds")
@@ -149,12 +172,23 @@ func WriteTelemetryCounters(w io.Writer, manifest nvtelemetry.Manifest, samples 
 	}
 	type key struct{ device, metric, unit string }
 	tracks := make(map[key]uint64)
-	for _, s := range samples {
+	lastSample := make(map[key]int)
+	var nextTrack uint64
+	for i, s := range samples {
+		if s.ClockDiscontinuity {
+			clear(tracks)
+			clear(lastSample)
+		}
 		for _, r := range s.Readings {
 			k := key{r.DeviceUUID, r.Name, r.Unit}
 			track := tracks[k]
+			if track != 0 && lastSample[k] != i-1 && lastSample[k] != i {
+				track = 0
+			}
+			lastSample[k] = i
 			if track == 0 {
-				track = uint64(len(tracks) + 1)
+				nextTrack++
+				track = nextTrack
 				tracks[k] = track
 				if err = p.WriteCounterDescriptor(track, k.device+" "+k.metric, k.unit, 0); err != nil {
 					return report, err
@@ -185,6 +219,10 @@ func WriteTelemetryCounters(w io.Writer, manifest nvtelemetry.Manifest, samples 
 			}
 			if err = p.WriteInstantWithCallstack(track, ts, name, "telemetry.status", annotations, 0); err != nil {
 				return report, err
+			}
+			if name != "reading_metadata" {
+				delete(tracks, k)
+				delete(lastSample, k)
 			}
 			report.Records++
 		}
