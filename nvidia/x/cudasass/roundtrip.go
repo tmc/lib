@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cudalock"
 )
 
 // This file implements step 4 of lane 34: the feasibility gate for re-encoding.
@@ -909,18 +911,15 @@ func (p PatchedImage) Loadable() error {
 // AuthorizeLoad is the host-side gate every device load of a patched image
 // passes. It loads nothing itself.
 //
-// env is the environment lookup, normally os.Getenv. The GPU lock is required
-// because a candidate binary of unknown validity can hang or fault the device,
-// and the device is shared.
+// env is the environment lookup, normally os.Getenv. [cudalock.Inherited]
+// must corroborate the lock's live owner before a candidate image reaches
+// the shared device.
 func AuthorizeLoad(p PatchedImage, env func(string) string) error {
 	if err := p.Loadable(); err != nil {
 		return err
 	}
-	if env == nil {
-		return fmt.Errorf("%w: no environment to check", ErrLockNotHeld)
-	}
-	if env("GPU_LOCK_HELD") != "1" {
-		return fmt.Errorf("%w: GPU_LOCK_HELD is %q, want \"1\"; run under gpu-lock", ErrLockNotHeld, env("GPU_LOCK_HELD"))
+	if _, err := cudalock.Inherited(env); err != nil {
+		return fmt.Errorf("%w: %w", ErrLockNotHeld, err)
 	}
 	return nil
 }

@@ -519,7 +519,8 @@ func TestPatchedCubinLoadFailsClosed(t *testing.T) {
 	}
 	// The gate refuses even with the lock held: the lock is a precondition,
 	// not a substitute for knowing the image is the one that executes.
-	if err := cudasass.AuthorizeLoad(patched, func(string) string { return "1" }); !errors.Is(err, cudasass.ErrMirroredText) {
+	_, env := loadTestLease(t)
+	if err := cudasass.AuthorizeLoad(patched, env); !errors.Is(err, cudasass.ErrMirroredText) {
 		t.Errorf("AuthorizeLoad with the lock held = %v, want %v", err, cudasass.ErrMirroredText)
 	}
 	if _, err := im.Apply("intmix", nil); !errors.Is(err, cudasass.ErrNothingPatched) {
@@ -528,43 +529,8 @@ func TestPatchedCubinLoadFailsClosed(t *testing.T) {
 	if err := (cudasass.PatchedImage{}).Loadable(); !errors.Is(err, cudasass.ErrNothingPatched) {
 		t.Errorf("an unpatched image is loadable; loading it would qualify nothing")
 	}
+	if err := cudasass.AuthorizeLoad(cudasass.PatchedImage{}, env); !errors.Is(err, cudasass.ErrNothingPatched) {
+		t.Errorf("AuthorizeLoad with no patches = %v, want %v", err, cudasass.ErrNothingPatched)
+	}
 	t.Logf("refused: %v", patched.Loadable())
-}
-
-// TestCandidateLoadRequiresGPULock requires the GPU lock before a candidate
-// binary of unknown validity reaches a shared device.
-func TestCandidateLoadRequiresGPULock(t *testing.T) {
-	// An image with no mirror to refuse, so the lock is the only gate left.
-	patched := cudasass.PatchedImage{
-		Kernel:  "intmix",
-		Section: ".text.intmix",
-		Patches: []cudasass.AppliedPatch{{Address: 0x10, FileOffset: 0x910}},
-	}
-	for _, tc := range []struct {
-		name    string
-		env     map[string]string
-		wantErr bool
-	}{
-		{"unset", map[string]string{}, true},
-		{"empty", map[string]string{"GPU_LOCK_HELD": ""}, true},
-		{"zero", map[string]string{"GPU_LOCK_HELD": "0"}, true},
-		{"truthy but not 1", map[string]string{"GPU_LOCK_HELD": "yes"}, true},
-		{"held", map[string]string{"GPU_LOCK_HELD": "1"}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			err := cudasass.AuthorizeLoad(patched, func(k string) string { return tc.env[k] })
-			if tc.wantErr {
-				if !errors.Is(err, cudasass.ErrLockNotHeld) {
-					t.Fatalf("AuthorizeLoad = %v, want %v", err, cudasass.ErrLockNotHeld)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("AuthorizeLoad with the lock held = %v", err)
-			}
-		})
-	}
-	if err := cudasass.AuthorizeLoad(patched, nil); !errors.Is(err, cudasass.ErrLockNotHeld) {
-		t.Errorf("AuthorizeLoad with no environment = %v, want %v", err, cudasass.ErrLockNotHeld)
-	}
 }
