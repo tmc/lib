@@ -101,3 +101,20 @@ GOWORK=off go test -race ./x/nvtelemetry
 No reader performs HTTP requests, starts a framework, requests credentials or
 acquires a GPU. Explicit endpoint adapters and the pending pinned native export
 cells must pass their own public-reader consumer round trips before qualification.
+
+### Caller-owned HTTP responses
+
+`FetchWorkload` consumes one caller-owned HTTP request with the pinned reader
+selected by `WorkloadSource`. It preserves the exact response body and hash,
+refuses redirects, caps timeout at 30 seconds, and applies the existing byte and
+metric limits. Credentials, endpoint construction and pagination stay with the
+caller; errors omit transport details and response bodies. Custom transports
+must honor cancellation. Caller request bodies must be bounded separately.
+
+Triton/vLLM/Ray use their pinned Prometheus response formats; MLflow uses its
+metric-history response and ClearML its scalar-event response. W&B history and
+PyTorch Chrome traces are artifact downloads, not newly invented metrics APIs.
+The adapter does not establish producer timestamps, synchronize clocks, infer
+exclusive allocations or turn aggregate snapshots into exact request joins.
+Its seven-provider controls use an in-memory transport: real endpoints,
+credentials, framework exports and runtime qualification remain separate gates.
