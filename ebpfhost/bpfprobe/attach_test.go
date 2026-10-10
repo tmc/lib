@@ -7,7 +7,7 @@ import (
 )
 
 func TestDecodeEvent(t *testing.T) {
-	raw := make([]byte, 160)
+	raw := make([]byte, 168)
 	for i := 0; i < 17; i++ {
 		binary.LittleEndian.PutUint64(raw[i*8:], uint64(i+1))
 	}
@@ -30,7 +30,7 @@ func TestDecodeEvent(t *testing.T) {
 	if e, err := DecodeEvent(raw); err != nil || !e.ReturnKnown || e.ArgumentsMask != 0 {
 		t.Fatalf("return: %+v %v", e, err)
 	}
-	if _, err := DecodeEvent(raw[:159]); err == nil {
+	if _, err := DecodeEvent(raw[:167]); err == nil {
 		t.Fatal("accepted truncated record")
 	}
 }

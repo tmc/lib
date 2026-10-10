@@ -47,6 +47,19 @@ func outputMaps(p *Probe) (int, int, []*os.File, error) {
 	return int(files[0].Fd()), int(files[1].Fd()), files, nil
 }
 
+func stackMap(p *Probe) (int, *os.File, error) {
+	o, err := bpfload.CreateStackMap(1024, 8)
+	if err != nil {
+		return -1, nil, err
+	}
+	p.stacks = o
+	file, err := o.File()
+	if err != nil {
+		return -1, nil, err
+	}
+	return int(file.Fd()), file, nil
+}
+
 // AttachGroup creates one kernel ring for all configured attachments.
 func AttachGroup(configs []Config) (_ *Group, err error) {
 	if len(configs) == 0 || len(configs) > 256 {
@@ -74,14 +87,14 @@ func AttachGroup(configs []Config) (_ *Group, err error) {
 	g := &Group{Probe: &Probe{KernelBTFHash: layout.hash, TaskStartOffset: layout.start, TaskExecOffset: layout.exec, TaskExecSize: layout.execSize}}
 	defer func() {
 		if err != nil {
-			g.Close()
+			err = errors.Join(err, g.Close())
 		}
 	}()
 	g.events, err = bpfload.CreateRingMap(validated[0].Capacity)
 	if err != nil {
 		return nil, err
 	}
-	g.counts, err = bpfload.CreateMap(bpfload.MapSpec{Type: 2, KeySize: 4, ValueSize: 8, MaxEntries: 8, Name: "lib_probe_count"})
+	g.counts, err = bpfload.CreateMap(bpfload.MapSpec{Type: 2, KeySize: 4, ValueSize: 8, MaxEntries: 9, Name: "lib_probe_count"})
 	if err != nil {
 		return nil, err
 	}
@@ -89,16 +102,17 @@ func AttachGroup(configs []Config) (_ *Group, err error) {
 	if err != nil {
 		return nil, err
 	}
-	defer events.Close()
+	defer func() { err = errors.Join(err, events.Close()) }()
 	counts, err := g.counts.File()
 	if err != nil {
 		return nil, err
 	}
-	defer counts.Close()
+	defer func() { err = errors.Join(err, counts.Close()) }()
 	g.ring, err = OpenRing(int(events.Fd()), uint32(validated[0].Capacity))
 	if err != nil {
 		return nil, err
 	}
+	stackFD := -1
 	outputFD, depthFD := -1, -1
 	for _, c := range validated {
 		if c.OutputPointer {
@@ -108,15 +122,26 @@ func AttachGroup(configs []Config) (_ *Group, err error) {
 				return nil, err
 			}
 			for _, f := range files {
-				defer f.Close()
+				defer func() { err = errors.Join(err, f.Close()) }()
 			}
+			break
+		}
+	}
+	for _, c := range validated {
+		if c.UserStack {
+			var file *os.File
+			stackFD, file, err = stackMap(g.Probe)
+			if err != nil {
+				return nil, err
+			}
+			defer func() { err = errors.Join(err, file.Close()) }()
 			break
 		}
 	}
 	for _, c := range validated {
 		p := &Probe{}
 		g.probes = append(g.probes, p)
-		if err = attachTo(c, p, int(events.Fd()), int(counts.Fd()), outputFD, depthFD); err != nil {
+		if err = attachTo(c, p, int(events.Fd()), int(counts.Fd()), outputFD, depthFD, stackFD); err != nil {
 			return nil, err
 		}
 	}
@@ -140,14 +165,14 @@ func Attach(config Config) (_ *Probe, err error) {
 	p := &Probe{KernelBTFHash: layout.hash, TaskStartOffset: layout.start, TaskExecOffset: layout.exec, TaskExecSize: layout.execSize}
 	defer func() {
 		if err != nil {
-			p.Close()
+			err = errors.Join(err, p.Close())
 		}
 	}()
 	p.events, err = bpfload.CreateRingMap(c.Capacity)
 	if err != nil {
 		return nil, err
 	}
-	p.counts, err = bpfload.CreateMap(bpfload.MapSpec{Type: 2, KeySize: 4, ValueSize: 8, MaxEntries: 8, Name: "lib_probe_count"})
+	p.counts, err = bpfload.CreateMap(bpfload.MapSpec{Type: 2, KeySize: 4, ValueSize: 8, MaxEntries: 9, Name: "lib_probe_count"})
 	if err != nil {
 		return nil, err
 	}
@@ -155,12 +180,12 @@ func Attach(config Config) (_ *Probe, err error) {
 	if err != nil {
 		return nil, err
 	}
-	defer events.Close()
+	defer func() { err = errors.Join(err, events.Close()) }()
 	counts, err := p.counts.File()
 	if err != nil {
 		return nil, err
 	}
-	defer counts.Close()
+	defer func() { err = errors.Join(err, counts.Close()) }()
 	p.ring, err = OpenRing(int(events.Fd()), uint32(c.Capacity))
 	if err != nil {
 		return nil, err
@@ -173,17 +198,26 @@ func Attach(config Config) (_ *Probe, err error) {
 			return nil, err
 		}
 		for _, f := range files {
-			defer f.Close()
+			defer func() { err = errors.Join(err, f.Close()) }()
 		}
 	}
-	if err = attachTo(c, p, int(events.Fd()), int(counts.Fd()), outputFD, depthFD); err != nil {
+	stackFD := -1
+	if c.UserStack {
+		var file *os.File
+		stackFD, file, err = stackMap(p)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { err = errors.Join(err, file.Close()) }()
+	}
+	if err = attachTo(c, p, int(events.Fd()), int(counts.Fd()), outputFD, depthFD, stackFD); err != nil {
 		return nil, err
 	}
 	return p, nil
 }
 
-func attachTo(c Config, p *Probe, ringFD, countFD, outputFD, depthFD int) (err error) {
-	p.program, _, err = bpfload.Load(bpfload.ProgramSpec{Type: 2, Instructions: program(ringFD, countFD, c.Tag, c.Return, c.OutputPointer, outputFD, depthFD, c.CorrelationTag, c.TGID, c.generationOffset, c.execOffset, c.execSize)})
+func attachTo(c Config, p *Probe, ringFD, countFD, outputFD, depthFD, stackFD int) (err error) {
+	p.program, _, err = bpfload.Load(bpfload.ProgramSpec{Type: 2, Instructions: program(ringFD, countFD, c.Tag, c.Return, c.OutputPointer, outputFD, depthFD, c.CorrelationTag, c.TGID, c.generationOffset, c.execOffset, c.execSize, c.UserStack, stackFD)})
 	if err != nil {
 		return err
 	}
@@ -191,7 +225,7 @@ func attachTo(c Config, p *Probe, ringFD, countFD, outputFD, depthFD int) (err e
 	if err != nil {
 		return err
 	}
-	defer programFile.Close()
+	defer func() { err = errors.Join(err, programFile.Close()) }()
 	raw, err := os.ReadFile("/sys/bus/event_source/devices/uprobe/type")
 	if err != nil {
 		return fmt.Errorf("bpf probe: uprobe pmu: %w", err)
@@ -246,7 +280,7 @@ func attachTo(c Config, p *Probe, ringFD, countFD, outputFD, depthFD int) (err e
 	return nil
 }
 
-func program(ringFD, countFD int, tag uint64, returning, outputPointer bool, outputFD, depthFD int, pair uint64, tgid uint32, generationOffset, execOffset, execSize uint32) []byte {
+func program(ringFD, countFD int, tag uint64, returning, outputPointer bool, outputFD, depthFD int, pair uint64, tgid uint32, generationOffset, execOffset, execSize uint32, userStack bool, stackFD int) []byte {
 	var out []byte
 	labels := make(map[string]int)
 	type fixup struct {
@@ -274,29 +308,29 @@ func program(ringFD, countFD int, tag uint64, returning, outputPointer bool, out
 	emit(0xb7, 9, 0, 0, 0) // output acquisition flags survive helper calls
 	emit(0xbf, 6, 1, 0, 0) // preserve pt_regs
 	emit(0x85, 0, 0, 0, 5)
-	emit(0x7b, 10, 0, -160, 0) // ktime
-	emit(0x62, 10, 0, -16, 0)
-	emit(0x62, 10, 0, -12, 0)
+	emit(0x7b, 10, 0, -168, 0) // ktime
+	emit(0x62, 10, 0, -24, 0)
+	emit(0x62, 10, 0, -20, 0)
 	emit(0x85, 0, 0, 0, 35)
 	emit(0xbf, 3, 0, 0, 0)
 	emit(0x07, 3, 0, 0, int32(generationOffset))
 	emit(0xbf, 1, 10, 0, 0)
-	emit(0x07, 1, 0, 0, -16)
+	emit(0x07, 1, 0, 0, -24)
 	emit(0xb7, 2, 0, 0, 8)
 	emit(0x85, 0, 0, 0, 113)
 	jump(0x55, 0, 0, 0, "generationmissing")
-	emit(0x79, 0, 10, -16, 0)
+	emit(0x79, 0, 10, -24, 0)
 	jump(0x55, 0, 0, 0, "generationdone")
 	label("generationmissing")
 	emit(0xb7, 9, 0, 0, 1<<22)
 	label("generationdone")
-	emit(0x62, 10, 0, -8, 0)
-	emit(0x62, 10, 0, -4, 0)
+	emit(0x62, 10, 0, -16, 0)
+	emit(0x62, 10, 0, -12, 0)
 	emit(0x85, 0, 0, 0, 35)
 	emit(0xbf, 3, 0, 0, 0)
 	emit(0x07, 3, 0, 0, int32(execOffset))
 	emit(0xbf, 1, 10, 0, 0)
-	emit(0x07, 1, 0, 0, -8)
+	emit(0x07, 1, 0, 0, -16)
 	emit(0xb7, 2, 0, 0, int32(execSize))
 	emit(0x85, 0, 0, 0, 113)
 	jump(0x15, 0, 0, 0, "execdone")
@@ -309,13 +343,13 @@ func program(ringFD, countFD int, tag uint64, returning, outputPointer bool, out
 		emit(0x77, 1, 0, 0, 32)
 		jump(0x55, 1, 0, int32(tgid), "exit")
 	}
-	emit(0x7b, 10, 0, -152, 0) // pid/tgid
+	emit(0x7b, 10, 0, -160, 0) // pid/tgid
 	imm64(1, 0, tag)
-	emit(0x7b, 10, 1, -144, 0)
+	emit(0x7b, 10, 1, -152, 0)
 	// Initialize the complete argument area before optional user-memory reads.
 	emit(0xb7, 1, 0, 0, 0)
 	for i := 0; i < 11; i++ {
-		emit(0x7b, 10, 1, int16(-136+8*i), 0)
+		emit(0x7b, 10, 1, int16(-144+8*i), 0)
 	}
 
 	if outputPointer {
@@ -342,11 +376,11 @@ func program(ringFD, countFD int, tag uint64, returning, outputPointer bool, out
 			emit(0x85, 0, 0, 0, 3)
 		}
 		// PID/TGID and explicit entry/return pair key, followed by nesting depth.
-		emit(0x79, 1, 10, -152, 0)
+		emit(0x79, 1, 10, -160, 0)
 		emit(0x7b, 10, 1, -208, 0)
-		emit(0x79, 1, 10, -16, 0)
+		emit(0x79, 1, 10, -24, 0)
 		emit(0x7b, 10, 1, -200, 0)
-		emit(0x79, 1, 10, -8, 0)
+		emit(0x79, 1, 10, -16, 0)
 		emit(0x7b, 10, 1, -192, 0)
 		imm64(1, 0, pair)
 		emit(0x7b, 10, 1, -184, 0)
@@ -393,7 +427,7 @@ func program(ringFD, countFD int, tag uint64, returning, outputPointer bool, out
 			emit(0xbc, 0, 0, 0, 0)
 			jump(0x55, 0, 0, 0, "outputdone") // CUresult/int low32
 			emit(0xbf, 1, 10, 0, 0)
-			emit(0x07, 1, 0, 0, -136)
+			emit(0x07, 1, 0, 0, -144)
 			emit(0xb7, 2, 0, 0, 8)
 			emit(0xbf, 3, 7, 0, 0)
 			emit(0x85, 0, 0, 0, 112)
@@ -422,10 +456,10 @@ func program(ringFD, countFD int, tag uint64, returning, outputPointer bool, out
 		offsets := []int16{112, 104, 96, 88, 72, 64}
 		for i, offset := range offsets {
 			emit(0x79, 1, 6, offset, 0)
-			emit(0x7b, 10, 1, int16(-136+8*i), 0)
+			emit(0x7b, 10, 1, int16(-144+8*i), 0)
 		}
 		emit(0xbf, 1, 10, 0, 0)
-		emit(0x07, 1, 0, 0, -88)
+		emit(0x07, 1, 0, 0, -96)
 		emit(0xb7, 2, 0, 0, 40)
 		emit(0x79, 3, 6, 152, 0)
 		emit(0x07, 3, 0, 0, 8)
@@ -437,15 +471,33 @@ func program(ringFD, countFD int, tag uint64, returning, outputPointer bool, out
 		emit(0xb7, 1, 0, 0, 1<<16)
 	}
 	emit(0x4f, 1, 9, 0, 0)
-	emit(0x7b, 10, 1, -24, 0) // argument and output presence flags
+	emit(0x7b, 10, 1, -32, 0) // argument and output presence flags
 	for i, offset := range []int16{80, 152, 128} {
 		emit(0x79, 1, 6, offset, 0)
-		emit(0x7b, 10, 1, int16(-48+8*i), 0)
+		emit(0x7b, 10, 1, int16(-56+8*i), 0)
+	}
+
+	// An explicit requested bit distinguishes omitted collection from failure.
+	emit(0xb7, 0, 0, 0, -1)
+	emit(0x7b, 10, 0, -8, 0)
+	if userStack {
+		emit(0xbf, 1, 6, 0, 0)
+		imm64(2, 1, uint64(stackFD))
+		emit(0xb7, 3, 0, 0, 256)
+		emit(0x85, 0, 0, 0, 27)
+		emit(0x7b, 10, 0, -8, 0)
+		jump(0x75, 0, 0, 0, "stackok")
+		emit(0x47, 9, 0, 0, 1<<25)
+		label("stackok")
+		emit(0x79, 1, 10, -32, 0)
+		emit(0x47, 1, 0, 0, 1<<24)
+		emit(0x4f, 1, 9, 0, 0)
+		emit(0x7b, 10, 1, -32, 0)
 	}
 	imm64(1, 1, uint64(ringFD))
 	emit(0xbf, 2, 10, 0, 0)
-	emit(0x07, 2, 0, 0, -160)
-	emit(0xb7, 3, 0, 0, 160)
+	emit(0x07, 2, 0, 0, -168)
+	emit(0xb7, 3, 0, 0, 168)
 	emit(0xb7, 4, 0, 0, 0)
 	emit(0x85, 0, 0, 0, 130)
 	// Store index 0 for successful submission, 1 for a refused/full ring.
@@ -453,10 +505,10 @@ func program(ringFD, countFD int, tag uint64, returning, outputPointer bool, out
 	emit(0x55, 0, 0, 1, 0)
 	emit(0x05, 0, 0, 1, 0)
 	emit(0xb7, 1, 0, 0, 1)
-	emit(0x63, 10, 1, -160, 0)
+	emit(0x63, 10, 1, -168, 0)
 	imm64(1, 1, uint64(countFD))
 	emit(0xbf, 2, 10, 0, 0)
-	emit(0x07, 2, 0, 0, -160)
+	emit(0x07, 2, 0, 0, -168)
 	emit(0x85, 0, 0, 0, 1)
 	emit(0x15, 0, 0, 2, 0)
 	emit(0xb7, 1, 0, 0, 1)
@@ -469,10 +521,10 @@ func program(ringFD, countFD int, tag uint64, returning, outputPointer bool, out
 			emit(0xbf, 1, 9, 0, 0)
 			emit(0x57, 1, 0, 0, 1<<bit)
 			jump(0x15, 1, 0, 0, fmt.Sprintf("state%d", bit))
-			emit(0x62, 10, 0, -160, int32(bit-16))
+			emit(0x62, 10, 0, -168, int32(bit-16))
 			imm64(1, 1, uint64(countFD))
 			emit(0xbf, 2, 10, 0, 0)
-			emit(0x07, 2, 0, 0, -160)
+			emit(0x07, 2, 0, 0, -168)
 			emit(0x85, 0, 0, 0, 1)
 			jump(0x15, 0, 0, 0, fmt.Sprintf("state%d", bit))
 			emit(0xb7, 1, 0, 0, 1)
@@ -483,10 +535,10 @@ func program(ringFD, countFD int, tag uint64, returning, outputPointer bool, out
 	emit(0xbf, 1, 9, 0, 0)
 	emit(0x57, 1, 0, 0, 1<<22)
 	jump(0x15, 1, 0, 0, "generationcounterdone")
-	emit(0x62, 10, 0, -160, 6)
+	emit(0x62, 10, 0, -168, 6)
 	imm64(1, 1, uint64(countFD))
 	emit(0xbf, 2, 10, 0, 0)
-	emit(0x07, 2, 0, 0, -160)
+	emit(0x07, 2, 0, 0, -168)
 	emit(0x85, 0, 0, 0, 1)
 	jump(0x15, 0, 0, 0, "generationcounterdone")
 	emit(0xb7, 1, 0, 0, 1)
@@ -495,16 +547,28 @@ func program(ringFD, countFD int, tag uint64, returning, outputPointer bool, out
 	emit(0xbf, 1, 9, 0, 0)
 	emit(0x57, 1, 0, 0, 1<<23)
 	jump(0x15, 1, 0, 0, "execcounterdone")
-	emit(0x62, 10, 0, -160, 7)
+	emit(0x62, 10, 0, -168, 7)
 	imm64(1, 1, uint64(countFD))
 	emit(0xbf, 2, 10, 0, 0)
-	emit(0x07, 2, 0, 0, -160)
+	emit(0x07, 2, 0, 0, -168)
 	emit(0x85, 0, 0, 0, 1)
 	jump(0x15, 0, 0, 0, "execcounterdone")
 	emit(0xb7, 1, 0, 0, 1)
 	emit(0xdb, 0, 1, 0, 0)
 	label("execcounterdone")
 
+	emit(0xbf, 1, 9, 0, 0)
+	emit(0x57, 1, 0, 0, 1<<25)
+	jump(0x15, 1, 0, 0, "stackcounterdone")
+	emit(0x62, 10, 0, -168, 8)
+	imm64(1, 1, uint64(countFD))
+	emit(0xbf, 2, 10, 0, 0)
+	emit(0x07, 2, 0, 0, -168)
+	emit(0x85, 0, 0, 0, 1)
+	jump(0x15, 0, 0, 0, "stackcounterdone")
+	emit(0xb7, 1, 0, 0, 1)
+	emit(0xdb, 0, 1, 0, 0)
+	label("stackcounterdone")
 	label("exit")
 	emit(0xb7, 0, 0, 0, 0)
 	emit(0x95, 0, 0, 0, 0)

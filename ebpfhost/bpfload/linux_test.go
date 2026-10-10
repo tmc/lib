@@ -23,6 +23,17 @@ func TestClosedMap(t *testing.T) {
 	}
 }
 
+func TestCloseRetainsError(t *testing.T) {
+	o := newObject(-1)
+	first := o.Close()
+	if first == nil {
+		t.Fatal("invalid descriptor close succeeded")
+	}
+	if again := o.Close(); again != first {
+		t.Fatalf("close error lost: %v versus %v", first, again)
+	}
+}
+
 func TestRejectNonMap(t *testing.T) {
 	f, err := os.Open("/dev/null")
 	if err != nil {

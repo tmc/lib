@@ -4,6 +4,8 @@ package bpfload
 
 import "os"
 
+func CreateStackMap(int, int) (*Object, error) { return nil, ErrUnsupported }
+
 func InspectMap(int) (MapInfo, error) { return MapInfo{}, ErrUnsupported }
 
 func CreateRingMap(int) (*Object, error)  { return nil, ErrUnsupported }

@@ -121,6 +121,21 @@ func CreateRingMap(capacity int) (*Object, error) {
 	return newObject(fd), nil
 }
 
+// CreateStackMap creates a bounded user-stack trace map. Capturing stack IDs
+// must avoid BPF_F_REUSE_STACKID and BPF_F_FAST_STACK_CMP when stable frame
+// ownership is required. Lookup returns depth uint64 addresses, padded by zero.
+func CreateStackMap(capacity, depth int) (*Object, error) {
+	if capacity <= 0 || capacity > 1024 || depth <= 0 || depth > 8 {
+		return nil, errors.New("bpf: invalid stack map limits")
+	}
+	attr := struct{ Type, KeySize, ValueSize, MaxEntries, Flags uint32 }{Type: 7, KeySize: 4, ValueSize: uint32(depth * 8), MaxEntries: uint32(capacity)}
+	fd, err := call(0, unsafe.Pointer(&attr), unsafe.Sizeof(attr))
+	if err != nil {
+		return nil, fmt.Errorf("bpf create stack map: %w", err)
+	}
+	return newObject(fd), nil
+}
+
 // File duplicates the object's descriptor with close-on-exec set. The caller
 // owns the returned file; closing either handle does not invalidate the other.
 func (o *Object) File() (*os.File, error) {
@@ -271,6 +286,10 @@ func (o *Object) mapOp(cmd uintptr, key, value []byte, flags uint64) error {
 	}
 	switch info.Type {
 	case 1, 2, 9, 11:
+	case 7:
+		if cmd != 1 {
+			return errors.New("bpf: stack map update refused")
+		}
 	default:
 		return errors.New("bpf: unsupported map value layout")
 	}

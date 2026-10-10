@@ -34,9 +34,10 @@ func (e *LoadError) Unwrap() error { return e.Err }
 // Object owns a kernel descriptor. Its zero value is closed. Close may be
 // called repeatedly and is serialized with map operations and inspection.
 type Object struct {
-	mu   sync.Mutex
-	fd   int
-	open bool
+	closeErr error
+	mu       sync.Mutex
+	fd       int
+	open     bool
 }
 
 func newObject(fd int) *Object { return &Object{fd: fd, open: true} }
@@ -47,10 +48,11 @@ func (o *Object) Close() error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if !o.open {
-		return nil
+		return o.closeErr
 	}
 	o.open = false
-	return closeFD(o.fd)
+	o.closeErr = closeFD(o.fd)
+	return o.closeErr
 }
 
 // MapInfo is the stable leading portion of Linux bpf_map_info.

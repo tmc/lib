@@ -16,12 +16,15 @@ import (
 // and system-wide capture are refused. Offset is an ELF file offset, not a
 // runtime virtual address. Return requests a uretprobe.
 type Config struct {
-	Path     string
-	Offset   uint64
-	PID      int
-	Tag      uint64
-	Return   bool
-	Capacity int
+	// UserStack captures up to eight user instruction addresses in a bounded
+	// 1024-entry stack map. Symbols and Go goroutine identities are not inferred.
+	UserStack bool
+	Path      string
+	Offset    uint64
+	PID       int
+	Tag       uint64
+	Return    bool
+	Capacity  int
 	// OutputPointer captures an eight-byte value through argument zero on
 	// successful (low 32-bit status zero) return. Entry and return probes must
 	// share a nonzero CorrelationTag. Per-task nesting is bounded to eight;
@@ -40,7 +43,7 @@ type Config struct {
 // OutputFailures reports missing entry state, nesting overflow, user-memory
 // read refusal, and map operation failures. Counts include failed observations
 // even when the event ring was full; they are not deduplicated request counts.
-type OutputFailures struct{ Missing, Overflow, Unreadable, MapFailure, GenerationUnknown, ExecUnknown uint64 }
+type OutputFailures struct{ Missing, Overflow, Unreadable, MapFailure, GenerationUnknown, ExecUnknown, StackFailure uint64 }
 
 func (p *Probe) OutputFailures() (OutputFailures, error) {
 	if p == nil {
@@ -51,7 +54,7 @@ func (p *Probe) OutputFailures() (OutputFailures, error) {
 	if p.closed {
 		return OutputFailures{}, errors.New("bpf probe: closed")
 	}
-	var values [6]uint64
+	var values [7]uint64
 	key := make([]byte, 4)
 	value := make([]byte, 8)
 	for i := range values {
@@ -61,7 +64,7 @@ func (p *Probe) OutputFailures() (OutputFailures, error) {
 		}
 		values[i] = binary.LittleEndian.Uint64(value)
 	}
-	return OutputFailures{Missing: values[0], Overflow: values[1], Unreadable: values[2], MapFailure: values[3], GenerationUnknown: values[4], ExecUnknown: values[5]}, nil
+	return OutputFailures{Missing: values[0], Overflow: values[1], Unreadable: values[2], MapFailure: values[3], GenerationUnknown: values[4], ExecUnknown: values[5], StackFailure: values[6]}, nil
 }
 
 // Event records host uprobe register observations, not device execution.
@@ -71,6 +74,10 @@ func (p *Probe) OutputFailures() (OutputFailures, error) {
 // ArgumentsMask marks successfully acquired slots. Return probes have no
 // arguments; ReturnValue alone is the return register observation.
 type Event struct {
+	UserStackRequested    bool
+	StackID               int64
+	Stack                 []uint64
+	StackUnavailable      string
 	ExecID                uint64
 	ExecIDKnown           bool
 	ThreadGeneration      uint64
@@ -89,19 +96,24 @@ type Event struct {
 
 // DecodeEvent decodes the fixed little-endian amd64 uprobe wire record.
 func DecodeEvent(data []byte) (Event, error) {
-	if len(data) != 160 {
+	if len(data) != 168 {
 		return Event{}, errors.New("bpf probe: invalid event size")
 	}
-	var words [20]uint64
+	var words [21]uint64
 	for i := range words {
 		words[i] = binary.LittleEndian.Uint64(data[i*8:])
 	}
-	if words[17]&^uint64(0xff07ff) != 0 {
+	if words[17]&^uint64(0x3ff07ff) != 0 {
 		return Event{}, errors.New("bpf probe: invalid argument flags")
 	}
 	e := Event{Timestamp: words[0], PIDTGID: words[1], Tag: words[2], ReturnValue: words[14], StackPointer: words[15], InstructionPointer: words[16], ArgumentsMask: uint16(words[17]), ReturnKnown: words[17]&(1<<16) != 0}
 	if e.ReturnKnown && e.ArgumentsMask != 0 {
 		return Event{}, errors.New("bpf probe: return record claims arguments")
+	}
+	e.UserStackRequested = words[17]&(1<<24) != 0
+	e.StackID = int64(words[20])
+	if words[17]&(1<<25) != 0 && (!e.UserStackRequested || e.StackID >= 0) {
+		return Event{}, errors.New("bpf probe: contradictory stack flags")
 	}
 	e.ExecID = words[19]
 	e.ExecIDKnown = words[17]&(1<<23) == 0
@@ -124,6 +136,8 @@ func DecodeEvent(data []byte) (Event, error) {
 // Probe owns a perf-event attachment, loaded BPF program, and ring buffer.
 // Closing disables capture and unmaps buffers; Close is idempotent.
 type Probe struct {
+	closeErr                     error
+	stacks                       *bpfload.Object
 	TaskExecOffset, TaskExecSize uint32
 	KernelBTFHash                string
 	TaskStartOffset              uint32
@@ -148,7 +162,40 @@ func (p *Probe) Read(ctx context.Context) (Event, error) {
 	if err != nil {
 		return Event{}, err
 	}
-	return DecodeEvent(raw)
+	e, err := DecodeEvent(raw)
+	if err != nil {
+		return Event{}, err
+	}
+	if e.UserStackRequested {
+		if e.StackID < 0 {
+			e.StackUnavailable = fmt.Sprintf("kernel_stack_error:%d", e.StackID)
+		} else {
+			p.mu.Lock()
+			if p.closed || p.stacks == nil {
+				e.StackUnavailable = "stack_map_closed"
+			} else {
+				key := make([]byte, 4)
+				binary.LittleEndian.PutUint32(key, uint32(e.StackID))
+				value := make([]byte, 64)
+				if err := p.stacks.Lookup(key, value); err != nil {
+					e.StackUnavailable = fmt.Sprintf("stack_lookup:%v", err)
+				} else {
+					for i := 0; i < 8; i++ {
+						address := binary.LittleEndian.Uint64(value[i*8:])
+						if address == 0 {
+							break
+						}
+						e.Stack = append(e.Stack, address)
+					}
+					if len(e.Stack) == 0 {
+						e.StackUnavailable = "empty_stack"
+					}
+				}
+			}
+			p.mu.Unlock()
+		}
+	}
+	return e, nil
 }
 
 // Counts reports successful ring submissions and failed submissions. Counts
@@ -184,7 +231,7 @@ func (p *Probe) Close() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
-		return nil
+		return p.closeErr
 	}
 	p.closed = true
 	var errs []error
@@ -194,11 +241,12 @@ func (p *Probe) Close() error {
 	if p.ring != nil {
 		errs = append(errs, p.ring.Close())
 	}
-	errs = append(errs, p.program.Close(), p.events.Close(), p.counts.Close())
+	errs = append(errs, p.program.Close(), p.events.Close(), p.counts.Close(), p.stacks.Close())
 	for _, o := range p.extras {
 		errs = append(errs, o.Close())
 	}
-	return errors.Join(errs...)
+	p.closeErr = errors.Join(errs...)
+	return p.closeErr
 }
 
 func validateConfig(c Config) (Config, error) {
