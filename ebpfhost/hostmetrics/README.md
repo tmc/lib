@@ -1,0 +1,40 @@
+# Node observations
+
+Readers consume explicitly supplied io.Reader values. They never open paths,
+perform network requests, discover hardware, or run privileged probes. Version 1
+snapshots retain caller-supplied node/source/version/clock identities and query
+bounds. Query bounds do not identify sensor sample times. Missing statistics are
+absent; malformed, oversized, duplicate and overflowing statistics are refused.
+
+Supported source formats, pinned to Linux v6.8:
+
+- [PSI](https://github.com/torvalds/linux/blob/v6.8/Documentation/accounting/psi.rst):
+  system cpu/memory/io some/full averages and cumulative microseconds. System CPU
+  full is undefined and omitted. No cgroup PSI interpretation.
+- [meminfo](https://github.com/torvalds/linux/blob/v6.8/Documentation/filesystems/proc.rst):
+  MemTotal, MemAvailable, MemFree, SwapTotal and SwapFree, kB converted to bytes.
+- [network statistics](https://github.com/torvalds/linux/blob/v6.8/Documentation/ABI/testing/sysfs-class-net-statistics):
+  selected rx/tx bytes, packets and errors.
+- [RDMA counters](https://github.com/torvalds/linux/blob/v6.8/Documentation/ABI/stable/sysfs-class-infiniband):
+  selected port receive/transmit data in four-byte words and packet counts.
+- [block statistics](https://github.com/torvalds/linux/blob/v6.8/Documentation/admin-guide/iostats.rst):
+  completed reads/writes and 512-byte sectors from a selected device's stat file.
+
+The [DMTF Sensor.v1_9_0 schema](https://redfish.dmtf.org/schemas/v1/Sensor.v1_9_0.json)
+reader accepts caller-selected URI/ID power (W) and temperature (Cel) projections.
+It requires implementation and status metadata. Null readings remain unavailable,
+synthesized readings remain derived, and vendor health remains a reported
+judgment. ReadingTime is retained verbatim without inventing clock calibration.
+Other fields are ignored after bounded duplicate/depth checks; this is a typed
+projection, not a complete Redfish schema validator. No BMC requests occur.
+
+Counter deltas require caller-established source/resource continuity and reset
+handling. Readers do not derive rates or attribute node activity to GPUs.
+JoinNodeHealth and JoinRedfishHealth in nvtelemetry require explicit node/device
+and clock joins. Chassis power is never renamed to GPU power or energy. Health
+composition leaves sensor time unknown; caller retains the Redfish artifact for
+vendor health and source timestamp interpretation.
+
+Source-derived unit, overflow and public health composition controls are host
+verification. Physical PSI/sysfs/RDMA/block/BMC endpoint qualification,
+authentication and deployment integration remain separate gates.
