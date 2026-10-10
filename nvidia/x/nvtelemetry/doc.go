@@ -1,5 +1,7 @@
-// Package nvtelemetry acquires hardware telemetry readings from NVIDIA GPUs
-// using NVML and records bounded JSONL streams for replay and window summaries.
+// Package nvtelemetry collects NVIDIA telemetry through NVML, DCGM, and bounded
+// documented exports, and records JSONL streams for replay and window summaries.
+// It also provides explicit identity joins, health bundles, workload adapters,
+// accounting models, and bounded publication and retention helpers.
 //
 // Readings are mapped to canonical units (percent, bytes, milliwatts,
 // millijoules, Celsius, MHz, and clock event reasons) with explicit evidence
