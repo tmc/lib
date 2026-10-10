@@ -33,8 +33,11 @@ type InterventionPlan struct {
 
 // Validate checks the structural completeness of the intervention plan.
 func (p InterventionPlan) Validate() error {
-	if p.HypothesisID == "" {
+	if p.HypothesisID != string(MechanismHostSubmissionDelay) && p.HypothesisID != string(MechanismDeviceBottleneck) {
 		return errors.New("intervention plan: missing hypothesis ID")
+	}
+	if p.TargetWorkload.Process.PID == 0 || p.TargetWorkload.Process.Generation == 0 || p.TargetWorkload.RunID == "" || p.Ordering == "" || p.StoppingRules.MaxTrials <= 0 || p.StoppingRules.MaxTrials > 65536 {
+		return errors.New("intervention plan: incomplete workload or stopping protocol")
 	}
 	if p.CorrectnessOracle == "" {
 		return errors.New("intervention plan: missing correctness oracle specification")
@@ -102,11 +105,15 @@ func EvaluateIntervention(
 		return receipt, err
 	}
 
+	if !control.Admitted || !intervention.Admitted || !control.PrimaryFinding.Admission.Admitted || !intervention.PrimaryFinding.Admission.Admitted || workloadDigest(control.Workload) != workloadDigest(plan.TargetWorkload) || workloadDigest(intervention.Workload) != workloadDigest(plan.TargetWorkload) || control.OpID == 0 || control.OpID != intervention.OpID {
+		return receipt, errors.New("intervention: unadmitted or mismatched paired evidence")
+	}
+	receipt.TestedRule = plan.HypothesisID
+	receipt.WorkloadSHA256 = workloadDigest(plan.TargetWorkload)
+	receipt.OperationID = control.OpID.String()
+
 	// 1. Enforce numerical correctness oracle
 	tol := plan.StoppingRules.OracleTolerance
-	if tol == 0 {
-		tol = 1e-6
-	}
 	if err := CheckNumericalCorrectness(controlOut, interventionOut, tol); err != nil {
 		receipt.Outcome = fmt.Sprintf("correctness_oracle_failed: %v", err)
 		return receipt, fmt.Errorf("intervention failed: %w", err)
@@ -133,15 +140,21 @@ func EvaluateIntervention(
 
 	relativeImprovement := (ctrlMetric - invMetric) / ctrlMetric
 	minEffect := plan.StoppingRules.MinEffectSize
-	if minEffect > 0 && relativeImprovement < minEffect {
+	if relativeImprovement <= 0 || relativeImprovement < minEffect {
 		receipt.Outcome = fmt.Sprintf("insufficient_effect: relative improvement %.2f%% below minimum %.2f%%",
 			relativeImprovement*100, minEffect*100)
 		return receipt, fmt.Errorf("intervention failed: %s", receipt.Outcome)
 	}
 
 	// 3. Compute deterministic hashes for provenance
-	ctrlBytes, _ := json.Marshal(control)
-	invBytes, _ := json.Marshal(intervention)
+	ctrlBytes, err := json.Marshal(control)
+	if err != nil {
+		return receipt, fmt.Errorf("marshal control: %w", err)
+	}
+	invBytes, err := json.Marshal(intervention)
+	if err != nil {
+		return receipt, fmt.Errorf("marshal intervention: %w", err)
+	}
 	ctrlHash := sha256.Sum256(ctrlBytes)
 	invHash := sha256.Sum256(invBytes)
 
@@ -154,3 +167,13 @@ func EvaluateIntervention(
 }
 
 func finiteNonnegative(v float64) bool { return v >= 0 && !math.IsNaN(v) && !math.IsInf(v, 0) }
+
+func workloadDigest(w cudaworkload.WorkloadIdentity) string {
+	data, _ := json.Marshal(w)
+	h := sha256.Sum256(data)
+	return hex.EncodeToString(h[:])
+}
+
+func confirms(in *tracecontract.InterventionReceipt, rule MechanismType, target cudaworkload.WorkloadIdentity, opID cudaworkload.OpID) bool {
+	return in != nil && in.Verified && in.TestedRule == string(rule) && in.WorkloadSHA256 == workloadDigest(target) && in.OperationID == opID.String()
+}

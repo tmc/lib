@@ -17,7 +17,7 @@ func TestIntervention_VerificationAndOracle(t *testing.T) {
 	invFix := BuildSyntheticFixture(InjectionHostDelay)
 	// Mutate intervention input to simulate resolved delay
 	invFix.Input.HostCalls[0].Span = tracecontract.Interval{Start: 2000, End: 17000, Clock: "monotonic"}
-	invFix.Input.Sched.Intervals[1].Span = tracecontract.Interval{Start: 12000, End: 17000, Clock: "monotonic"}
+	invFix.Input.Sched = BuildSyntheticFixture(InjectionNone).Input.Sched
 	invRes := Diagnose(invFix.Workload, invFix.OpID, invFix.Input)
 
 	plan := InterventionPlan{
@@ -38,7 +38,7 @@ func TestIntervention_VerificationAndOracle(t *testing.T) {
 
 	receipt, err := EvaluateIntervention(plan, ctrlRes, ctrlOut, invRes, invOut)
 	if err != nil {
-		t.Fatalf("expected successful intervention evaluation, got err: %v", err)
+		t.Fatalf("expected successful intervention evaluation, got err: %v; control=%+v intervention=%+v", err, ctrlRes.PrimaryFinding.Admission, invRes.PrimaryFinding.Admission)
 	}
 
 	if !receipt.Verified {

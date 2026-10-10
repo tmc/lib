@@ -276,7 +276,7 @@ func Diagnose(target cudaworkload.WorkloadIdentity, opID cudaworkload.OpID, in D
 		schedDetail := fmt.Sprintf("runnable (CPU starvation): %v, wait: %v", ta.RunnableDuration, ta.WaitDuration)
 		msg := fmt.Sprintf("host submission delay observed: API duration %v, %s", ta.HostAPIDuration, schedDetail)
 		targetClass := tracecontract.FindingObserved
-		if in.Intervention != nil && in.Intervention.Verified {
+		if confirms(in.Intervention, res.Mechanism, target, opID) {
 			targetClass = tracecontract.FindingExperimentallyConfirmed
 		}
 		res.PrimaryFinding = tracecontract.Admit(
@@ -296,7 +296,7 @@ func Diagnose(target cudaworkload.WorkloadIdentity, opID cudaworkload.OpID, in D
 		msg := fmt.Sprintf("competing device bottleneck observed: device busy duration %v exceeds baseline %v",
 			ta.BusyDuration, thresh.BaselineKernelDuration)
 		targetClass := tracecontract.FindingObserved
-		if in.Intervention != nil && in.Intervention.Verified {
+		if confirms(in.Intervention, res.Mechanism, target, opID) {
 			targetClass = tracecontract.FindingExperimentallyConfirmed
 		}
 		res.PrimaryFinding = tracecontract.Admit(
