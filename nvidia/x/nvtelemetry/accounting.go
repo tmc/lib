@@ -97,6 +97,8 @@ type AccountingWork struct {
 // Baseline subtraction and whole-node energy are not inferred from device data.
 type AccountingInput struct {
 	Version          int                    `json:"version"`
+	Nodes            []AccountingNode       `json:"nodes,omitempty"`
+	Idle             []AccountingIdle       `json:"idle,omitempty"`
 	Clock            AccountingClock        `json:"clock"`
 	Energy           []AccountingEnergy     `json:"energy"`
 	Baselines        []AccountingEnergy     `json:"baselines,omitempty"`
@@ -129,17 +131,20 @@ type AccountingShare struct {
 // shares. Residual energy is unallocated, not an independently measured idle
 // quantity. Cost excludes power infrastructure, taxes and other invoice scope.
 type AccountingReport struct {
-	EnergyAvailable                   bool              `json:"energy_available"`
-	EnergyUnavailableReason           string            `json:"energy_unavailable_reason,omitempty"`
-	EnergyClass                       string            `json:"energy_class"`
-	CostClass                         string            `json:"cost_class"`
-	Version                           int               `json:"version"`
-	Input                             AccountingInput   `json:"input"`
-	Method                            string            `json:"method"`
-	PhysicalEnergyMillijoules         string            `json:"physical_energy_millijoules"`
-	BaselineAdjustedEnergyMillijoules string            `json:"baseline_adjusted_energy_millijoules,omitempty"`
-	ResidualEnergyMillijoules         string            `json:"residual_energy_millijoules"`
-	Shares                            []AccountingShare `json:"shares"`
+	Nodes                             []AccountingNodeTotal `json:"nodes,omitempty"`
+	IdleEnergyMillijoules             string                `json:"idle_energy_millijoules,omitempty"`
+	UnclassifiedResidualMillijoules   string                `json:"unclassified_residual_millijoules,omitempty"`
+	EnergyAvailable                   bool                  `json:"energy_available"`
+	EnergyUnavailableReason           string                `json:"energy_unavailable_reason,omitempty"`
+	EnergyClass                       string                `json:"energy_class"`
+	CostClass                         string                `json:"cost_class"`
+	Version                           int                   `json:"version"`
+	Input                             AccountingInput       `json:"input"`
+	Method                            string                `json:"method"`
+	PhysicalEnergyMillijoules         string                `json:"physical_energy_millijoules"`
+	BaselineAdjustedEnergyMillijoules string                `json:"baseline_adjusted_energy_millijoules,omitempty"`
+	ResidualEnergyMillijoules         string                `json:"residual_energy_millijoules"`
+	Shares                            []AccountingShare     `json:"shares"`
 }
 
 func accountingNumber(s string) (*big.Rat, error) {
@@ -205,6 +210,9 @@ func accountingRound(r *big.Rat, digits uint32) string {
 func AccountEnergy(in AccountingInput) (AccountingReport, error) {
 	out := AccountingReport{EnergyClass: "capacity_time_allocation_estimate", CostClass: "caller_rate_model_only_not_invoice", Version: 1, Input: in, Method: "capacity_time_v1; uniform_energy_within_each_counter_interval; per_allocation_rate_segment_ceil; half_even_minor_rounding"}
 	refuse := func(s string) (AccountingReport, error) { return out, fmt.Errorf("accounting: %s", s) }
+	if len(in.Nodes) > 128 || len(in.Idle) > 128 {
+		return refuse("scope evidence budget exceeded")
+	}
 	if in.Version != 1 || (len(in.Energy) == 0 && len(in.Allocations) == 0) || len(in.Energy) > 128 || len(in.Baselines) > 128 || len(in.Allocations) > 128 || len(in.Rates) > 128 || len(in.Work) > 128 {
 		return refuse("unsupported version or input budget")
 	}
@@ -544,6 +552,9 @@ func AccountEnergy(in AccountingInput) (AccountingReport, error) {
 		out.Shares = append(out.Shares, share)
 	}
 	if !hasEnergy {
+		if err := accountingScopes(in, &out); err != nil {
+			return out, err
+		}
 		return out, nil
 	}
 	out.EnergyAvailable = true
@@ -553,6 +564,9 @@ func AccountEnergy(in AccountingInput) (AccountingReport, error) {
 		return refuse("negative energy residual")
 	}
 	out.ResidualEnergyMillijoules = residual.RatString()
+	if err := accountingScopes(in, &out); err != nil {
+		return out, err
+	}
 	return out, nil
 }
 

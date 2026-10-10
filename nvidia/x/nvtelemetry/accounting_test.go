@@ -373,3 +373,61 @@ func TestAccountingMeasuredZeroDiffersFromMissing(t *testing.T) {
 		t.Fatalf("measured zero misclassified: %+v", report)
 	}
 }
+
+func TestAccountingNodeAndIdleScopes(t *testing.T) {
+	in := accountingFixture(t)
+	in.Allocations = nil
+	in.Rates = nil
+	in.Work = nil
+	gpu := in.Energy[0]
+	node := gpu
+	node.Scope = "whole_node"
+	node.Lineage = "node-counter"
+	node.Summary.DeviceUUID = "node-1"
+	node.Summary.EnergyConsumedMJ = 300000
+	node.Summary.EndEnergyMJ = node.Summary.StartEnergyMJ + 300000
+	node.Summary.EnergyConsumedJoules = 300
+	in.Nodes = []nvtelemetry.AccountingNode{{NodeID: "node-1", Energy: node, DeviceUUIDs: []string{gpu.Summary.DeviceUUID}, MembershipEvidence: "synthetic inventory proof"}}
+	in.Idle = []nvtelemetry.AccountingIdle{{DeviceUUID: gpu.Summary.DeviceUUID, ClockDomain: in.Clock.Domain, ClockEpoch: in.Clock.Epoch, StartNanos: gpu.Summary.StartMonoNanos, EndNanos: gpu.Summary.EndMonoNanos, CapacityPermille: 250, Authoritative: true, Evidence: "synthetic explicit idle capacity", Policy: "capacity_time_v1"}}
+	r, err := accountingConsume(t, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.PhysicalEnergyMillijoules != "200000" || r.Nodes[0].NodeEnergyMillijoules != "300000" || r.Nodes[0].GPUComponentMillijoules != "200000" || r.Nodes[0].OtherEnergyMillijoules != "100000" || r.IdleEnergyMillijoules != "50000" || r.UnclassifiedResidualMillijoules != "150000" {
+		t.Fatalf("scope conservation %+v", r)
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*nvtelemetry.AccountingInput)
+	}{
+		{"missing proof", func(v *nvtelemetry.AccountingInput) { v.Nodes[0].MembershipEvidence = "" }},
+		{"duplicate membership", func(v *nvtelemetry.AccountingInput) {
+			v.Nodes[0].DeviceUUIDs = append(v.Nodes[0].DeviceUUIDs, v.Nodes[0].DeviceUUIDs[0])
+		}},
+		{"missing component", func(v *nvtelemetry.AccountingInput) { v.Nodes[0].DeviceUUIDs = []string{"unknown"} }},
+		{"double lineage", func(v *nvtelemetry.AccountingInput) { v.Nodes[0].Energy.Lineage = v.Energy[0].Lineage }},
+		{"negative component residual", func(v *nvtelemetry.AccountingInput) {
+			s := &v.Nodes[0].Energy.Summary
+			s.EnergyConsumedMJ = 1
+			s.EndEnergyMJ = s.StartEnergyMJ + 1
+			s.EnergyConsumedJoules = .001
+		}},
+		{"idle allocation conflict", func(v *nvtelemetry.AccountingInput) {
+			v.Allocations = accountingFixture(t).Allocations
+			v.Rates = accountingFixture(t).Rates
+		}},
+		{"unknown idle", func(v *nvtelemetry.AccountingInput) { v.Idle[0].Authoritative = false }},
+		{"idle clock", func(v *nvtelemetry.AccountingInput) { v.Idle[0].ClockEpoch = "different" }},
+		{"idle overlap", func(v *nvtelemetry.AccountingInput) { v.Idle = append(v.Idle, v.Idle[0]) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, _ := json.Marshal(in)
+			var v nvtelemetry.AccountingInput
+			json.Unmarshal(raw, &v)
+			tc.mutate(&v)
+			if _, err := accountingConsume(t, v); err == nil {
+				t.Fatal("accepted contradictory scope")
+			}
+		})
+	}
+}
