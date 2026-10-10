@@ -53,10 +53,63 @@ Protocol references:
 
 ## Qualification matrix
 
+`DCGMIMEXFields` selects raw domain and daemon status without discovery or
+administrative actions. The field definitions are pinned to NVIDIA/DCGM commit
+[`64df9f894541e426e416131a9820cae97aa4dd81`](https://github.com/NVIDIA/DCGM/blob/64df9f894541e426e416131a9820cae97aa4dd81/dcgmlib/dcgm_fields.h).
+The daemon codes are 0 initializing, 1 starting authentication server,
+2 waiting for peers, 3 waiting for recovery, 4 initializing GPU, 5 ready,
+6 shutting down, and 7 unavailable. These remain raw codes, not health judgments.
+The domain statuses UP/DOWN/DEGRADED have no numeric mapping in that header;
+string results retain `Native.RawText` and explicitly remain unavailable in the
+numeric reading model. Discrete status fields cannot be averaged. Real IMEX
+deployment, permissions, and native status/time comparisons remain separate gates.
+
+`OpenDCGMClient` explicitly attaches to an existing engine after caller-owned
+library initialization. `NewDCGMSampler` takes a fresh exclusive client, selects
+physical devices and fields, creates private groups and a bounded watch, and
+implements the existing `Sampler`. It records native field layout version,
+numeric field ID/name, status, scalar bits and microsecond field timestamp.
+The timestamp is DCGM's cache sampling time, not independent sensor-time proof.
+The ID-to-UUID association and actual producer version are caller-verified
+inventory inputs; model, architecture and dynamic MIG discovery remain unknown.
+
+Configuration validation retains caller ownership. After ownership transfer,
+setup failure closes the client and returns cleanup errors. Successful callers
+must stop the collector and close the sampler. Close waits for a native query;
+context cancellation is checked between calls and cannot interrupt an arbitrary
+DCGM FFI call. The adapter creates no cancellation goroutine. It never calls
+global Init/Shutdown or stops an engine owned by another process. Native calls
+and own-watch cleanup remain unqualified until an admitted native receipt.
+
+### Pinned convention migration reference
+
+The reference is OpenTelemetry semantic conventions **v1.44.0**, commit
+[`e10a930844c6951757a43b849d364f7d056ac32b`](https://github.com/open-telemetry/semantic-conventions/blob/e10a930844c6951757a43b849d364f7d056ac32b/docs/hardware/gpu.md).
+Its GPU conventions have **Development** status. Private wire names remain
+unchanged. This is a migration ledger, not an implemented standard-name adapter.
+All standard rows require verified `hw.id`; changing instruments or units also
+requires an explicit consumer migration and independent receiver controls.
+
+| Private canonical input | Pinned standard candidate | Migration state |
+| --- | --- | --- |
+| gpu_utilization_pct | hw.gpu.utilization, Gauge, 1 | Adapter absent; divide percent by 100, preserve task/window semantics |
+| memory_used_bytes | hw.gpu.memory.usage, UpDownCounter, By | Adapter absent; do not rename a gauge into a different instrument |
+| memory_total_bytes | hw.gpu.memory.limit, UpDownCounter, By | Adapter absent; explicit instrument migration required |
+| memory_utilization_pct | hw.gpu.memory.utilization, Gauge, 1 | Not equivalent: native memory activity is not allocated-memory fraction |
+| pcie_rx_bytes / pcie_tx_bytes | hw.gpu.io, Counter, By | Adapter absent; explicit receive/transmit direction and counter epoch |
+| xid_event / health statuses | hw.errors / hw.status | No automatic equivalence; event/count/state mappings remain absent |
+| power, energy, temperature, clocks | Not listed in the pinned GPU document | Retain private names; broader hardware conventions need separate review |
+
+OTLP log/event/status encoding, histogram/exponential-histogram export, delta
+temporality and the standard-name adapter are **portable source gaps**, not
+backend-qualification gates. The current numeric writer explicitly refuses
+discrete events/bitmasks and unavailable observations. Canonical diagnostic
+streams retain those observations; this does not constitute OTLP log support.
+
 | Target | Implemented path | Remaining acceptance |
 | --- | --- | --- |
 | Direct NVML | Existing native sampler, unchanged | Independent exact-head physical comparison, dynamic MIG, overhead |
-| Direct DCGM | Existing native helpers, unchanged | Admitted session ownership, field/status fixture comparison |
+| Direct DCGM | Existing helpers plus owned canonical sampler/watch adapter | Admitted native ownership/cleanup, version/UUID inventory, MIG and field/status fixture comparison |
 | DCGM exporter | Explicit pinned mappings and bounded offline import | Authentic deployed-version capture and direct/import comparison |
 | Prometheus/OpenMetrics | Offline reader and exposition writer | Independent real local server scrape/query receipt |
 | OTLP HTTP JSON | Metric request encoding and bounded delivery | Independent real collector receiver/backend query receipt |

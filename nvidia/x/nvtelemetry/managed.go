@@ -14,21 +14,22 @@ import (
 // ReadingSource records import lineage. Exposition timestamps are producer
 // publication timestamps, never proof of sensor acquisition time.
 type ReadingSource struct {
-	Mapping                 ManagedField      `json:"mapping"`
-	MappingDigest           string            `json:"mapping_digest"`
-	Schema                  string            `json:"schema"`
-	SourceID                string            `json:"source_id"`
-	Producer                string            `json:"producer"`
-	ProducerVersion         string            `json:"producer_version"`
-	NativeOrigin            string            `json:"native_origin"`
-	FieldID                 string            `json:"field_id"`
-	RawValue                string            `json:"raw_value"`
-	Labels                  map[string]string `json:"labels,omitempty"`
-	ExpositionTimestampUnix int64             `json:"exposition_timestamp_unix,omitempty"`
-	HasExpositionTimestamp  bool              `json:"has_exposition_timestamp,omitempty"`
-	RawTimestamp            string            `json:"raw_timestamp,omitempty"`
-	TimestampUnit           string            `json:"timestamp_unit,omitempty"`
-	CounterReset            bool              `json:"counter_reset,omitempty"`
+	Native                  *DCGMReadingSource `json:"native,omitempty"`
+	Mapping                 ManagedField       `json:"mapping"`
+	MappingDigest           string             `json:"mapping_digest"`
+	Schema                  string             `json:"schema"`
+	SourceID                string             `json:"source_id"`
+	Producer                string             `json:"producer"`
+	ProducerVersion         string             `json:"producer_version"`
+	NativeOrigin            string             `json:"native_origin"`
+	FieldID                 string             `json:"field_id"`
+	RawValue                string             `json:"raw_value"`
+	Labels                  map[string]string  `json:"labels,omitempty"`
+	ExpositionTimestampUnix int64              `json:"exposition_timestamp_unix,omitempty"`
+	HasExpositionTimestamp  bool               `json:"has_exposition_timestamp,omitempty"`
+	RawTimestamp            string             `json:"raw_timestamp,omitempty"`
+	TimestampUnit           string             `json:"timestamp_unit,omitempty"`
+	CounterReset            bool               `json:"counter_reset,omitempty"`
 }
 
 // ValidateReadingSource checks the bounded additive source contract.
@@ -47,7 +48,11 @@ func ValidateReadingSource(s *ReadingSource) error {
 	if s.Mapping.Numerator <= 0 || s.Mapping.Denominator <= 0 || s.Mapping.Metric != s.FieldID || s.MappingDigest != managedMappingDigest(s.Mapping) {
 		return fmt.Errorf("invalid mapping provenance")
 	}
-	if err := validateManagedMapping(s.Mapping); err != nil {
+	validateMapping := validateManagedMapping
+	if s.Native != nil {
+		validateMapping = validateDCGMMapping
+	}
+	if err := validateMapping(s.Mapping); err != nil {
 		return err
 	}
 	for _, v := range []string{s.SourceID, s.Producer, s.ProducerVersion, s.NativeOrigin, s.FieldID, s.RawValue} {
@@ -282,6 +287,9 @@ func validateManagedValue(r Reading) error {
 	s := r.Source
 	if s == nil {
 		return nil
+	}
+	if err := validateDCGMNative(r); err != nil {
+		return err
 	}
 	f := s.Mapping
 	unit, ok := LookupMetricUnit(f.Name)

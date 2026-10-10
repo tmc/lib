@@ -38,6 +38,8 @@ var metricKinds = map[string]MetricKind{
 	MetricPCIERxBytes:         KindCounter,
 	MetricPCIETxBytes:         KindCounter,
 	MetricXIDEvent:            KindEvent,
+	"imex_domain_status":      KindEvent,
+	"imex_daemon_status":      KindEvent,
 }
 
 // LookupMetricKind returns the kind classification for a metric name, and whether it was found.

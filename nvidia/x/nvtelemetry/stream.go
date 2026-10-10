@@ -24,6 +24,8 @@ var (
 
 // Canonical metric unit expectations.
 var expectedMetricUnits = map[string]string{
+	"imex_domain_status":      "code",
+	"imex_daemon_status":      "code",
 	MetricGPUUtilization:      UnitPercent,
 	MetricMemoryUtilization:   UnitPercent,
 	MetricMemoryUsedBytes:     UnitBytes,
