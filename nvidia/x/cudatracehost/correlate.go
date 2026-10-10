@@ -131,7 +131,7 @@ func (c *Correlator) Observe(o Observation) (*cudaprobe.Capture, error) {
 	for i, a := range f.entry.Args {
 		u.PutUint64(cap.Data[32+8*i:], a)
 	}
-	// Tracefs returns cannot recover saved allocation output arguments. Flag 4
-	// remains absent; decoder reports allocation output unavailable on success.
+	// This layer does not acquire output pointers. The BPF adapter sets flag 4
+	// only when the kernel reports a successful output read; tracefs cannot.
 	return cap, nil
 }

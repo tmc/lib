@@ -32,6 +32,7 @@ func run() (err error) {
 	flag.StringVar(&symbols, "symbols", "cuLaunchKernel,cuMemcpyHtoD_v2,cuMemcpyDtoH_v2,cuCtxSynchronize,cuMemAlloc_v2,cuMemFree_v2", "comma-separated exact symbols")
 	flag.StringVar(&cfg.TraceRoot, "tracefs", "/sys/kernel/tracing", "tracefs mount")
 	flag.BoolVar(&cfg.Scheduler, "scheduler", true, "capture scheduler evidence for current target threads")
+	flag.BoolVar(&cfg.UserStack, "user-stack", false, "capture bounded frame-pointer user stacks (bpf only)")
 	flag.Parse()
 	cfg.Symbols = strings.Split(symbols, ",")
 	c, err := cudatracehost.Open(cfg)

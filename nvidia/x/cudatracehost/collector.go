@@ -29,6 +29,7 @@ type Config struct {
 	Library, Version, Layer, TraceRoot string
 	Symbols                            []string
 	Scheduler                          bool
+	UserStack                          bool
 	MaxPending                         int
 }
 
@@ -173,6 +174,9 @@ func Open(cfg Config) (*Collector, error) {
 	if backend == "" {
 		backend = "tracefs"
 	}
+	if cfg.UserStack && backend != "bpf" {
+		return nil, fmt.Errorf("cudatracehost: user stacks require bpf backend")
+	}
 	if backend != "tracefs" && backend != "bpf" {
 		return nil, fmt.Errorf("cudatracehost: unsupported backend %s", backend)
 	}
@@ -195,7 +199,7 @@ func Open(cfg Config) (*Collector, error) {
 				return nil, e
 			}
 			for i, p := range probes {
-				configs = append(configs, bpfprobe.Config{Path: p.Path, Offset: p.Offset, PID: id, Tag: uint64(i), Return: p.Return, Capacity: 65536, OutputPointer: targets[i/2].Identity.Symbol == "cudaMalloc" || targets[i/2].Identity.Symbol == "cuMemAlloc_v2", CorrelationTag: uint64(i/2 + 1), InheritThreads: true, TGID: uint32(cfg.PID)})
+				configs = append(configs, bpfprobe.Config{Path: p.Path, Offset: p.Offset, PID: id, Tag: uint64(i), Return: p.Return, Capacity: 65536, OutputPointer: outputPointer(targets[i/2].Identity.Symbol), UserStack: cfg.UserStack, CorrelationTag: uint64(i/2 + 1), InheritThreads: true, TGID: uint32(cfg.PID)})
 			}
 		}
 		group, err = bpfprobe.AttachGroup(configs)
@@ -258,13 +262,21 @@ func Open(cfg Config) (*Collector, error) {
 }
 
 func signature(s string) (int, string, bool) {
-	driver := map[string]int{"cuLaunchKernel": 11, "cuMemAlloc_v2": 2, "cuMemFree_v2": 1, "cuMemcpyHtoD_v2": 3, "cuMemcpyDtoH_v2": 3, "cuMemcpyDtoD_v2": 3, "cuMemcpyHtoDAsync_v2": 4, "cuMemcpyDtoHAsync_v2": 4, "cuMemcpyDtoDAsync_v2": 4, "cuCtxSynchronize": 0, "cuStreamSynchronize": 1, "cuGraphLaunch": 2}
+	driver := map[string]int{"cuMemAllocAsync": 3, "cuMemFreeAsync": 2, "cuCtxCreate_v2": 3, "cuCtxGetCurrent": 1, "cuCtxSetCurrent": 1, "cuCtxDestroy_v2": 1, "cuStreamCreate": 2, "cuStreamDestroy_v2": 1, "cuLaunchKernel": 11, "cuMemAlloc_v2": 2, "cuMemFree_v2": 1, "cuMemcpyHtoD_v2": 3, "cuMemcpyDtoH_v2": 3, "cuMemcpyDtoD_v2": 3, "cuMemcpyHtoDAsync_v2": 4, "cuMemcpyDtoHAsync_v2": 4, "cuMemcpyDtoDAsync_v2": 4, "cuCtxSynchronize": 0, "cuStreamSynchronize": 1, "cuGraphLaunch": 2}
 	if n, ok := driver[s]; ok {
 		return n, "driver", true
 	}
-	rt := map[string]int{"cudaLaunchKernel": 8, "cudaMalloc": 2, "cudaFree": 1, "cudaMemcpy": 4, "cudaMemcpyAsync": 5, "cudaDeviceSynchronize": 0, "cudaStreamSynchronize": 1, "cudaGraphLaunch": 2}
+	rt := map[string]int{"cudaMallocAsync": 3, "cudaFreeAsync": 2, "cudaStreamCreate": 1, "cudaStreamDestroy": 1, "cudaLaunchKernel": 8, "cudaMalloc": 2, "cudaFree": 1, "cudaMemcpy": 4, "cudaMemcpyAsync": 5, "cudaDeviceSynchronize": 0, "cudaStreamSynchronize": 1, "cudaGraphLaunch": 2}
 	n, ok := rt[s]
 	return n, "runtime", ok
+}
+
+func outputPointer(symbol string) bool {
+	switch symbol {
+	case "cudaMalloc", "cuMemAlloc_v2", "cudaMallocAsync", "cuMemAllocAsync", "cuCtxCreate_v2", "cuCtxGetCurrent", "cuStreamCreate", "cudaStreamCreate":
+		return true
+	}
+	return false
 }
 
 // Next returns the next raw event and optional completed call. Unknown transport
