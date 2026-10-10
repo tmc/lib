@@ -59,6 +59,9 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  -device-delay duration      Injected device kernel duration (default 300us)")
 	fmt.Fprintln(w, "  -out-dir string             Directory to export complete artifact chain")
 	fmt.Fprintln(w, "  -json                       Output full result as JSON")
+	fmt.Fprintln(w, "  -native                     Physical CUDA/NVRTC trials, JSON partial-qualification receipt")
+	fmt.Fprintln(w, "  -device/-elements/-rounds    Native trial configuration")
+	fmt.Fprintln(w, "  -lock-dir                   Canonical GPU lease directory")
 	fmt.Fprintln(w, "  -skip-trial                 Skip regression intervention trial replay")
 }
 
@@ -67,13 +70,16 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 
 	var (
-		requests    int
-		concurrency int
-		hostDelay   time.Duration
-		deviceDelay time.Duration
-		outDir      string
-		asJSON      bool
-		skipTrial   bool
+		requests                 int
+		concurrency              int
+		hostDelay                time.Duration
+		deviceDelay              time.Duration
+		outDir                   string
+		asJSON                   bool
+		skipTrial                bool
+		native                   bool
+		device, elements, rounds int
+		lockDir                  string
 	)
 
 	fs.IntVar(&requests, "requests", 16, "Total requests to simulate")
@@ -86,12 +92,32 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	fs.BoolVar(&asJSON, "json", false, "Output full result as JSON")
 	fs.BoolVar(&skipTrial, "skip-trial", false, "Skip regression intervention trial replay")
 
+	fs.BoolVar(&native, "native", false, "Execute physical CUDA/NVRTC trials under the canonical GPU lease")
+	fs.IntVar(&device, "device", 0, "Native device ordinal")
+	fs.IntVar(&elements, "elements", 4096, "Native vector elements (maximum 1048576)")
+	fs.IntVar(&rounds, "rounds", 3, "Native paired trial rounds (maximum 64)")
+	fs.StringVar(&lockDir, "lock-dir", "", "Native canonical lease directory (default cudalock)")
+
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+
+	if native {
+		res, runErr := cudadiagdemo.RunNative(ctx, cudadiagdemo.NativeConfig{Device: device, Elements: elements, Rounds: rounds, HostDelay: hostDelay, LockDir: lockDir, OutputDir: outDir})
+		if res != nil {
+			data, err := json.MarshalIndent(res, "", "  ")
+			if err != nil {
+				return errors.Join(runErr, err)
+			}
+			if _, err := fmt.Fprintln(stdout, string(data)); err != nil {
+				return errors.Join(runErr, err)
+			}
+		}
+		return runErr
+	}
 
 	cfg := cudadiagdemo.DemonstrationConfig{
 		NumRequests:       requests,

@@ -1,0 +1,378 @@
+package cudadiagdemo
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"time"
+	"unsafe"
+
+	"github.com/tmc/lib/nvidia/cupti"
+	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cudalock"
+	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuptiactivity"
+)
+
+const nativeSource = `extern "C" __global__ void transform(const float *input, float *output, int n) {
+ int i = blockIdx.x * blockDim.x + threadIdx.x;
+ if (i < n) output[i] = 2.0f * input[i] + 1.0f;
+}
+`
+
+// NativeConfig selects bounded physical CUDA trials. LockDir defaults to the
+// canonical cudalock location. The caller must own CUPTI registration in this
+// process. Native capture failures are retained as partial qualification.
+type NativeConfig struct {
+	Device    int
+	Elements  int
+	Rounds    int
+	HostDelay time.Duration
+	LockDir   string
+	OutputDir string
+}
+
+// NativeCall is a directly measured host wrapper interval in the process-local
+// monotonic epoch. These intervals are not kernel durations or scheduler evidence.
+type NativeCall struct {
+	Name    string `json:"name"`
+	StartNS int64  `json:"start_ns"`
+	EndNS   int64  `json:"end_ns"`
+	Error   string `json:"error,omitempty"`
+}
+
+// NativeTrial retains a numerical result and host observations for one arm.
+// CUPTI brackets belong to CUPTI's domain; no mapping to host spans is inferred.
+type NativeTrial struct {
+	Arm          string       `json:"arm"`
+	Round        int          `json:"round"`
+	DelayNS      int64        `json:"delay_ns"`
+	WallNS       int64        `json:"wall_ns"`
+	OutputSHA256 string       `json:"output_sha256"`
+	Correct      bool         `json:"correct"`
+	CUPTIBefore  uint64       `json:"cupti_before,omitempty"`
+	CUPTIAfter   uint64       `json:"cupti_after,omitempty"`
+	Calls        []NativeCall `json:"calls"`
+}
+
+// NativeResult separates physical numerical execution from diagnosis admission.
+// Scheduler capture and a bounded host/CUPTI clock mapping are required before
+// these observations can support a host submission-delay diagnosis.
+type NativeResult struct {
+	HostClockDomain  string               `json:"host_clock_domain"`
+	HostClockEpochID string               `json:"host_clock_epoch_id"`
+	NumericalGate    string               `json:"numerical_gate"`
+	ExecutionError   string               `json:"execution_error,omitempty"`
+	Synthetic        bool                 `json:"synthetic"`
+	Qualification    string               `json:"qualification"`
+	RemainingGates   []string             `json:"remaining_gates"`
+	Device           int                  `json:"device"`
+	Model            string               `json:"model"`
+	UUID             string               `json:"uuid"`
+	Architecture     string               `json:"architecture"`
+	DriverVersion    int                  `json:"driver_version"`
+	Build            string               `json:"build"`
+	ExecutableSHA256 string               `json:"executable_sha256"`
+	SourceSHA256     string               `json:"source_sha256"`
+	CUBINSHA256      string               `json:"cubin_sha256"`
+	InputSHA256      string               `json:"input_sha256"`
+	LeaseDir         string               `json:"lease_dir"`
+	LeaseOwner       cudalock.Owner       `json:"lease_owner"`
+	ClockEpochUTC    time.Time            `json:"clock_epoch_utc"`
+	Trials           []NativeTrial        `json:"trials"`
+	Activity         cuptiactivity.Result `json:"activity"`
+	CaptureError     string               `json:"capture_error,omitempty"`
+}
+
+// RunNative executes an NVRTC-compiled vector operation on a physical GPU under
+// cudalock, compares every output to an independent CPU oracle, and retains
+// genuine CUPTI activity when supported. It never substitutes synthetic records.
+// Successful numerical execution is explicitly partial diagnosis qualification.
+func RunNative(ctx context.Context, cfg NativeConfig) (result *NativeResult, retErr error) {
+	if cfg.Device < 0 || cfg.Elements <= 0 || cfg.Elements > 1<<20 || cfg.Rounds <= 0 || cfg.Rounds > 64 || cfg.HostDelay < 0 || cfg.HostDelay > 30*time.Second {
+		return nil, errors.New("cudadiagdemo: invalid native trial bounds")
+	}
+	result = &NativeResult{HostClockDomain: "process_monotonic", NumericalGate: "unavailable", Qualification: "partial", Device: cfg.Device, SourceSHA256: digestBytes([]byte(nativeSource)), RemainingGates: []string{"scheduler observations", "host/CUPTI clock mapping", "collector-off/on overhead", "MIG scope metadata"}}
+	var clockID [16]byte
+	if _, err := rand.Read(clockID[:]); err != nil {
+		return result, err
+	}
+	result.HostClockEpochID = hex.EncodeToString(clockID[:])
+
+	var cubin []byte
+	// Export after all native resources and the lease have been released so the
+	// final receipt includes cleanup failures rather than predicting success.
+	defer func() {
+		if retErr != nil {
+			result.ExecutionError = retErr.Error()
+			result.RemainingGates = append(result.RemainingGates, "native execution or cleanup failed")
+		}
+		if cfg.OutputDir != "" {
+			retErr = errors.Join(retErr, exportNative(cfg.OutputDir, result, cubin))
+		}
+	}()
+
+	if info, ok := debug.ReadBuildInfo(); ok {
+		result.Build = info.String()
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return result, err
+	}
+	data, err := os.ReadFile(executable)
+	if err != nil {
+		return result, err
+	}
+	result.ExecutableSHA256 = digestBytes(data)
+	options := []cudalock.Option{cudalock.WithLabel("gpudiagdemo-native")}
+	if cfg.LockDir != "" {
+		options = append(options, cudalock.WithDir(cfg.LockDir))
+	}
+	leaseCtx, cancelLease := context.WithTimeout(ctx, 30*time.Second)
+	defer cancelLease()
+	lease, err := cudalock.Acquire(leaseCtx, options...)
+	if err != nil {
+		return result, fmt.Errorf("native lease: %w", err)
+	}
+	result.LeaseDir, result.LeaseOwner = lease.Dir(), lease.Owner()
+	defer func() { retErr = errors.Join(retErr, lease.Release()) }()
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	dev, err := cuda.NewDevice(cfg.Device)
+	if err != nil {
+		return result, fmt.Errorf("native device: %w", err)
+	}
+	defer func() { retErr = errors.Join(retErr, dev.Close()) }()
+	result.Model, err = dev.Name()
+	if err != nil {
+		return result, err
+	}
+	uuid, err := dev.Raw().Uuid()
+	if err != nil {
+		return result, err
+	}
+	result.UUID = hex.EncodeToString(uuid.Bytes[:])
+	major, minor, err := dev.ComputeCapability()
+	if err != nil {
+		return result, err
+	}
+	result.Architecture = nvrtc.SmArch(major, minor)
+	result.DriverVersion, err = driver.DriverGetVersion()
+	if err != nil {
+		return result, err
+	}
+	program, err := nvrtc.CreateProgram(nativeSource, "transform.cu")
+	if err != nil {
+		return result, err
+	}
+	defer func() { retErr = errors.Join(retErr, program.Destroy()) }()
+	if err := program.Compile("--gpu-architecture="+result.Architecture, "--fmad=false"); err != nil {
+		log, _ := program.Log()
+		return result, fmt.Errorf("native compile: %w: %s", err, log)
+	}
+	cubin, err = program.CUBIN()
+	if err != nil {
+		return result, err
+	}
+	result.CUBINSHA256 = digestBytes(cubin)
+	var raw driver.Module
+	if err := dev.WithContext(func() error { var err error; raw, err = driver.ModuleLoadData(cubin); return err }); err != nil {
+		return result, err
+	}
+	module, err := cuda.OwnModule(dev, raw)
+	if err != nil {
+		return result, errors.Join(err, dev.WithContext(raw.Close))
+	}
+	defer func() { retErr = errors.Join(retErr, module.Close()) }()
+	kernel, err := module.Function("transform")
+	if err != nil {
+		return result, err
+	}
+	input, err := cudamem.Alloc[float32](dev, cfg.Elements)
+	if err != nil {
+		return result, err
+	}
+	defer func() { retErr = errors.Join(retErr, input.Free()) }()
+	output, err := cudamem.Alloc[float32](dev, cfg.Elements)
+	if err != nil {
+		return result, err
+	}
+	defer func() { retErr = errors.Join(retErr, output.Free()) }()
+	host := make([]float32, cfg.Elements)
+	got := make([]float32, cfg.Elements)
+	for i := range host {
+		host[i] = float32(i % 1024)
+	}
+	result.InputSHA256 = digestFloats(host)
+	session, captureErr := cuptiactivity.Start(cuptiactivity.Config{Kinds: []cupti.ActivityKind{cupti.ActivityKindDriver, cupti.ActivityKindConcurrentKernel, cupti.ActivityKindMemcpy}, BufferBytes: 1 << 20, MaxBuffers: 16, MaxRecords: 100000})
+	if captureErr != nil {
+		result.CaptureError = captureErr.Error()
+		result.RemainingGates = append(result.RemainingGates, "native activity capture")
+		if session != nil {
+			if err := session.Close(); err != nil {
+				return result, errors.Join(captureErr, err)
+			}
+			session = nil
+		}
+	}
+	if session != nil {
+		defer func() { retErr = errors.Join(retErr, session.Close()); result.Activity = session.Result() }()
+	}
+
+	epoch := time.Now()
+	result.ClockEpochUTC = epoch.UTC()
+	for round := 0; round < cfg.Rounds; round++ {
+		arms := []string{"baseline", "candidate"}
+		if round%2 != 0 {
+			arms[0], arms[1] = arms[1], arms[0]
+		}
+		for _, arm := range arms {
+			if err := ctx.Err(); err != nil {
+				return result, err
+			}
+			trial := NativeTrial{Arm: arm, Round: round + 1}
+			start := time.Now()
+			if arm == "baseline" {
+				delayStart := time.Now()
+				timer := time.NewTimer(cfg.HostDelay)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return result, ctx.Err()
+				case <-timer.C:
+				}
+				trial.DelayNS = time.Since(delayStart).Nanoseconds()
+			}
+			call := func(name string, fn func() error) error {
+				observation := NativeCall{Name: name, StartNS: time.Since(epoch).Nanoseconds()}
+				err := fn()
+				observation.EndNS = time.Since(epoch).Nanoseconds()
+				if err != nil {
+					observation.Error = err.Error()
+				}
+				trial.Calls = append(trial.Calls, observation)
+				return err
+			}
+			if captureErr == nil {
+				trial.CUPTIBefore, err = cupti.GetTimestamp()
+				if err != nil {
+					return result, err
+				}
+			}
+			if err := call("cuMemcpyHtoD_v2", func() error { return input.CopyFromHost(host) }); err != nil {
+				return result, err
+			}
+			inPtr, outPtr, n := input.Ptr(), output.Ptr(), int32(cfg.Elements)
+			if err := call("cuLaunchKernel", func() error {
+				return kernel.Launch([3]uint32{uint32((cfg.Elements + 127) / 128), 1, 1}, [3]uint32{128, 1, 1}, 0, 0, []unsafe.Pointer{unsafe.Pointer(&inPtr), unsafe.Pointer(&outPtr), unsafe.Pointer(&n)})
+			}); err != nil {
+				return result, err
+			}
+			if err := call("cuCtxSynchronize", func() error { return dev.WithContext(driver.CtxSynchronize) }); err != nil {
+				return result, err
+			}
+			if err := call("cuMemcpyDtoH_v2", func() error { return output.CopyToHost(got) }); err != nil {
+				return result, err
+			}
+			if captureErr == nil {
+				trial.CUPTIAfter, err = cupti.GetTimestamp()
+				if err != nil {
+					return result, err
+				}
+			}
+			trial.WallNS = time.Since(start).Nanoseconds()
+			trial.OutputSHA256 = digestFloats(got)
+			if err := checkNativeOutput(host, got); err != nil {
+				result.NumericalGate = "failed"
+				result.Trials = append(result.Trials, trial)
+				return result, err
+			}
+			trial.Correct = true
+			result.Trials = append(result.Trials, trial)
+		}
+	}
+	if session != nil {
+		if err := session.Close(); err != nil {
+			return result, err
+		}
+		result.Activity = session.Result()
+		if !nativeCaptureComplete(result.Activity) {
+			result.RemainingGates = append(result.RemainingGates, "complete loss-free activity capture")
+		}
+	}
+	result.NumericalGate = "passed"
+	return result, nil
+}
+
+func nativeCaptureComplete(r cuptiactivity.Result) bool {
+	return r.Closed && len(r.Records) > 0 && r.PendingBuffers == 0 && r.RefusedBuffers == 0 && r.IncompleteRecords == 0 && r.DiscardedRecords == 0 && r.DroppedRecords == 0 && r.CallbackErrors == 0 && r.FirstError == nil
+}
+func digestBytes(data []byte) string { sum := sha256.Sum256(data); return hex.EncodeToString(sum[:]) }
+func digestFloats(values []float32) string {
+	h := sha256.New()
+	var b [4]byte
+	for _, value := range values {
+		binary.LittleEndian.PutUint32(b[:], math.Float32bits(value))
+		h.Write(b[:])
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+func checkNativeOutput(input, output []float32) error {
+	if len(input) == 0 || len(input) != len(output) {
+		return errors.New("cudadiagdemo: native output length mismatch")
+	}
+	for i, value := range input {
+		want := 2*value + 1
+		if math.IsNaN(float64(output[i])) || math.IsInf(float64(output[i]), 0) || output[i] != want {
+			return fmt.Errorf("cudadiagdemo: native output %d: got %g, want %g", i, output[i], want)
+		}
+	}
+	return nil
+}
+
+func exportNative(dir string, result *NativeResult, cubin []byte) error {
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	receipt, err := json.MarshalIndent(result, "", "  ")
+	if err != nil {
+		return err
+	}
+	artifacts := []struct {
+		name string
+		data []byte
+	}{{"transform.cu", []byte(nativeSource)}}
+	if len(cubin) > 0 {
+		artifacts = append(artifacts, struct {
+			name string
+			data []byte
+		}{"transform.cubin", cubin})
+	}
+	artifacts = append(artifacts, struct {
+		name string
+		data []byte
+	}{"native-receipt.json", receipt})
+	for _, artifact := range artifacts {
+		f, err := os.OpenFile(filepath.Join(dir, artifact.name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+		if err != nil {
+			return err
+		}
+		_, writeErr := f.Write(artifact.data)
+		if err := errors.Join(writeErr, f.Close()); err != nil {
+			return err
+		}
+	}
+	return nil
+}

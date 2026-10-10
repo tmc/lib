@@ -102,3 +102,13 @@ func TestCMD_VerifyMissingDir(t *testing.T) {
 		t.Fatal("expected error when verifying non-existent directory")
 	}
 }
+
+func TestNativeInvalidBounds(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if err := run([]string{"run", "-native", "-elements", "0"}, &stdout, &stderr); err == nil {
+		t.Fatal("native invalid bounds accepted")
+	}
+	if stdout.Len() != 0 {
+		t.Fatal("invalid trial produced qualification receipt")
+	}
+}
