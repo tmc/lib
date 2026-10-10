@@ -171,7 +171,8 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 		escalationCtx, stopWorker := context.WithCancel(ctx)
 		handleSample := func(s nvtelemetry.Sample) {
 			for _, r := range s.Readings {
-				flightRec.Push(cudaflightrecorder.Record{
+				rawReading, encodeErr := json.Marshal(r)
+				record := cudaflightrecorder.Record{
 					TimestampNs: r.TimestampUnix,
 					KernelName:  "",
 					DurationNs:  0,
@@ -182,7 +183,13 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 						"device":               r.DeviceUUID,
 						"unit":                 r.Unit,
 					},
-				})
+				}
+				if encodeErr != nil {
+					record.Labels["metric.encoding_error"] = encodeErr.Error()
+				} else {
+					record.Labels["metric.raw_json"] = string(rawReading)
+				}
+				flightRec.Push(record)
 			}
 			if r, matched, ok := nvtelemetry.EvaluateSample(s, []nvtelemetry.TriggerPolicy{policy}); ok {
 				val := r.Value
