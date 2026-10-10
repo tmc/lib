@@ -8,9 +8,10 @@ and experimental GPU execution. They do not share a timing domain implicitly.
 | `github.com/tmc/lib/ebpfhost` | Linux tracefs collection and ELF/process resolution |
 | `github.com/tmc/lib/ebpfhost/bpfload` | Linux BPF program, map and BTF ownership |
 | `github.com/tmc/lib/ebpfhost/bpfprobe` | Bounded host uprobes, returns and optional user stacks |
+| `github.com/tmc/lib/ebpfhost/hostmetrics` | Bounded configured Linux node and Redfish source readers |
 | `cudaprobe` | Decode supported CUDA Runtime and Driver API captures |
 | `cudatracehost` | Own host probe collection and bounded entry/return correlation |
-| `nvtelemetry` | NVML sampling, versioned streams, replay and window admission |
+| `nvtelemetry` | NVML/DCGM sampling, versioned streams, identity, health, workload exports and accounting |
 | `nvtelemetrybridge` | Publish coherent versioned snapshots for independent pinned-map consumers |
 | `cudatrace` | Export host observations and telemetry in separate uncalibrated Perfetto artifacts |
 | `cudaflightrecorder` | Bounded records and incident capture with explicit resource budgets |
@@ -66,3 +67,26 @@ Synthetic diagnosis/evaluation examples exercise contracts. They cannot admit
 physical timing, comparative performance or production-readiness claims. The
 native demonstration executes a numerical CUDA workload and reports missing
 activity, scheduler, mapping and overhead gates separately.
+
+Telemetry adapters consume pinned native interfaces or bounded documented
+exports. Kubernetes and Slurm assignments require supplied authoritative
+identity and process-generation evidence. Node observations require an explicit
+node/device join. Workload readers cover Triton, vLLM, Ray, PyTorch, W&B, MLflow
+and ClearML; source-derived fixtures do not establish authenticated deployment
+compatibility with every provider. See [workload contracts](nvtelemetry/WORKLOADS.md),
+[managed sources](nvtelemetry/MANAGED.md) and
+[governed collection](nvtelemetry/operations.md).
+
+The native DGX NVML receipt compares a frozen sampler and health reader with
+independent compiled C reads. Unsupported memory, ECC and remap fields remain
+unavailable. The two-L4 NCCL receipt independently checks normal and delayed
+AllReduce values and records actual RAS identities. Neither receipt establishes
+calibrated device timelines, sensor freshness, H100 compatibility or observer
+overhead. Exact source, executable and provider hashes remain in the receipts;
+later source or history changes do not transfer their qualification.
+
+Prometheus and OTLP exports preserve bounded evidence metadata. OTLP retains
+exact integer strings; Prometheus floating-point storage can round values above
+2^53. Workload delta sums and histograms require a receiver that supports their
+temporality. Diagnostic logs are a separate signal. An accepted local receiver
+pipeline does not establish SaaS backend parity or production delivery.
