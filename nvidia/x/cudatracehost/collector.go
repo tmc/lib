@@ -476,15 +476,11 @@ func (c *Collector) nextBPF(ctx context.Context) (Result, error) {
 			c.calls.Gap()
 			return r, fmt.Errorf("cudatracehost: BPF ring dropped %d observations", dropped)
 		}
-		if uint32(e.native.PIDTGID>>32) != c.process.PID {
+		if err := c.validateTaskEvent(*e.native); err != nil {
 			c.calls.Gap()
-			return r, fmt.Errorf("cudatracehost: BPF process identity mismatch")
+			return r, err
 		}
 		tid := uint32(e.native.PIDTGID)
-		if _, err := os.Stat(fmt.Sprintf("/proc/%d/task/%d", c.pid, tid)); err != nil {
-			c.calls.Gap()
-			return r, fmt.Errorf("cudatracehost: thread membership unavailable: %w", err)
-		}
 		name, ok := c.tagNames[e.native.Tag]
 		if !ok {
 			c.calls.Gap()
@@ -493,21 +489,6 @@ func (c *Collector) nextBPF(ctx context.Context) (Result, error) {
 		if strings.HasSuffix(name, "_out") != e.native.ReturnKnown || (e.native.ReturnKnown && e.native.ArgumentsMask != 0) {
 			c.calls.Gap()
 			return r, fmt.Errorf("cudatracehost: BPF tag/return flags contradict")
-		}
-		if !e.native.ExecIDKnown {
-			c.calls.Gap()
-			return r, fmt.Errorf("cudatracehost: BPF exec identity unavailable")
-		}
-		if !c.execKnown {
-			c.execKnown = true
-			c.execID = e.native.ExecID
-		} else if c.execID != e.native.ExecID {
-			c.calls.Gap()
-			return r, fmt.Errorf("cudatracehost: target exec epoch changed")
-		}
-		if !e.native.ThreadGenerationKnown {
-			c.calls.Gap()
-			return r, fmt.Errorf("cudatracehost: BPF thread generation unavailable")
 		}
 		o := Observation{ExecID: e.native.ExecID, ThreadGenerationKnown: e.native.ThreadGenerationKnown, ThreadGeneration: e.native.ThreadGeneration, Raw: r.Raw, TID: tid, Timestamp: e.native.Timestamp, Name: name, Args: e.native.Arguments, Return: int32(e.native.ReturnValue), ReturnKnown: e.native.ReturnKnown}
 		for i := range o.ArgsKnown {
@@ -616,4 +597,26 @@ func (c *Collector) StopAndStats() (StopStats, error) {
 	s.Undelivered = submitted - s.Delivered
 	s.Output, err = c.group.OutputFailures()
 	return s, err
+}
+
+// validateTaskEvent uses identity measured by the kernel at the event, so an
+// already-exited task can still be decoded from the ordered ring. Current /proc
+// membership cannot prove historical identity. Process start-time checks remain
+// separate; this does not establish complete coverage of newly created tasks.
+func (c *Collector) validateTaskEvent(e bpfprobe.Event) error {
+	if uint32(e.PIDTGID>>32) != c.process.PID {
+		return fmt.Errorf("cudatracehost: BPF process identity mismatch")
+	}
+	if !e.ThreadGenerationKnown {
+		return fmt.Errorf("cudatracehost: BPF thread generation unavailable")
+	}
+	if !e.ExecIDKnown {
+		return fmt.Errorf("cudatracehost: BPF exec identity unavailable")
+	}
+	if c.execKnown && c.execID != e.ExecID {
+		return fmt.Errorf("cudatracehost: target exec epoch changed")
+	}
+	c.execKnown = true
+	c.execID = e.ExecID
+	return nil
 }
