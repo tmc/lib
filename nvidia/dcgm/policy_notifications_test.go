@@ -25,6 +25,12 @@ typedef struct { uint32_t version; int32_t condition,mode,isolation,action,valid
 _Static_assert(sizeof(response)==32 && offsetof(response,gpu)==24,"response ABI");
 _Static_assert(sizeof(policy)==144,"policy ABI");
 typedef int (*callback)(response*,uint64_t);
+int dcgmPolicyGet(uintptr_t h,uintptr_t g,int32_t count,policy *p,uintptr_t status) {
+ if(count<1||count>32)return -1;
+ for(int i=0;i<count;i++){if(p[i].version!=0x1000090)return -12;p[i].condition=i+1;}
+ if(h==55)p[0].version=0;
+ return 0;
+}
 static callback cb; static uint64_t token; static int busy;
 int dcgmPolicyRegister_v2(uintptr_t h,uintptr_t g,int32_t c,callback f,uint64_t u) {
  cb=f; token=u; busy=(h==2); if(h==99) return -1; return 0;
@@ -89,6 +95,16 @@ func TestPolicyStubChild(t *testing.T) {
 	}
 	if err := Load(os.Getenv("DCGM_LIB_PATH")); err != nil {
 		t.Fatal(err)
+	}
+	policies, err := ReadPolicies(1, 1, 32, 0)
+	if err != nil || len(policies) != 32 || policies[31].Condition != 32 {
+		t.Fatal(policies, err)
+	}
+	if _, err := ReadPolicies(1, 1, 33, 0); err == nil {
+		t.Fatal("unbounded query")
+	}
+	if _, err := ReadPolicies(55, 1, 1, 0); err == nil {
+		t.Fatal("response layout contradiction")
 	}
 	var emit func(Handle) Result
 	purego.RegisterLibFunc(&emit, lib, "fixture_emit")
@@ -181,5 +197,11 @@ func ExamplePolicyNotifications_Notifications() {
 func ExamplePolicyNotifications_Close() {
 	var subscription *PolicyNotifications
 	fmt.Println(subscription.Close() != nil)
+	// Output: true
+}
+
+func ExampleReadPolicies() {
+	_, err := ReadPolicies(0, 0, 0, 0)
+	fmt.Println(err != nil)
 	// Output: true
 }
