@@ -140,25 +140,27 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 		errCh <- err
 	}()
 
+	var runErr error
+	runDone := false
 	if *duration > 0 {
 		select {
 		case <-time.After(*duration):
 		case <-ctx.Done():
-		case err := <-errCh:
-			return err
+		case runErr = <-errCh:
+			runDone = true
 		}
 	} else {
 		select {
 		case <-ctx.Done():
-		case err := <-errCh:
-			if err != nil {
-				return err
-			}
+		case runErr = <-errCh:
+			runDone = true
 		}
 	}
 
 	manifest, stopErr := collector.Stop()
-	runErr := <-errCh
+	if !runDone {
+		runErr = <-errCh
+	}
 
 	if stopErr != nil {
 		return fmt.Errorf("collector stop: %w", stopErr)

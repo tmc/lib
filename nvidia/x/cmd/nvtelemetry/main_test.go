@@ -48,6 +48,9 @@ func TestCLI_RecordReplaySummaryWorkflow(t *testing.T) {
 	if err := run(recordArgs, &stdout, &stderr); err != nil {
 		t.Fatalf("record failed: %v\nstderr: %s", err, stderr.String())
 	}
+	if !strings.Contains(stderr.String(), "Recording finished:") {
+		t.Fatalf("missing completion report: %s", stderr.String())
+	}
 
 	if _, err := os.Stat(outputPath); os.IsNotExist(err) {
 		t.Fatalf("output file %s was not created", outputPath)
