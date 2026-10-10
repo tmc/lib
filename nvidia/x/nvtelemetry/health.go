@@ -268,6 +268,7 @@ func healthUnit(name string) (string, bool) {
 		"ecc_corrected_errors": "count", "ecc_uncorrected_errors": "count", "remapped_rows": "count", "repair_pending": "boolean",
 		"corrected_remapped_rows": "count", "uncorrected_remapped_rows": "count", "remap_failure": "boolean",
 		"pcie_link_width": "lanes", "pcie_link_generation": "generation", "nvlink_state": "boolean", "fabric_health": "code",
+		"fabric_state": "code", "fabric_status": "code", "fabric_clique_id": "code", "fabric_health_mask": UnitBitmask, "fabric_health_summary": "code",
 		"cpu_pressure_pct": UnitPercent, "host_memory_available_bytes": UnitBytes, "rdma_errors": "count", "network_rx_bytes_per_sec": UnitBytesPerSec,
 		"storage_available_bytes": UnitBytes, "chassis_temperature_celsius": UnitCelsius,
 	}[name]
