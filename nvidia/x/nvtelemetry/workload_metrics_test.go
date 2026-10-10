@@ -244,6 +244,17 @@ func TestTrainingWorkloadReplay(t *testing.T) {
 	if _, err := InspectTrainingSteps([]WorkloadExport{contradictory}, "loss", nil); err == nil {
 		t.Fatal("contradictory point identity admitted")
 	}
+	page := e
+	page.NextPageToken = "page2"
+	if _, err := InspectTrainingSteps([]WorkloadExport{page}, "loss", []int{0}); err == nil {
+		t.Fatal("partial history became complete step gaps")
+	}
+	ambiguous := e
+	ambiguous.Metrics = append([]WorkloadMetric(nil), e.Metrics...)
+	ambiguous.Metrics[1].Labels = map[string]string{"variant": "validation"}
+	if _, err := InspectTrainingSteps([]WorkloadExport{ambiguous}, "loss", nil); err == nil {
+		t.Fatal("different training metric series conflated")
+	}
 	other := e
 	other.Source.RunID = "train2"
 	if _, err := InspectTrainingSteps([]WorkloadExport{e, other}, "loss", nil); err == nil {
@@ -323,6 +334,9 @@ func TestTrainingReadersAndControls(t *testing.T) {
 	}
 	if m.Metrics[0].HasTime || m.Metrics[0].HasStep {
 		t.Fatal("missing clock or step became zero")
+	}
+	if _, err := InspectTrainingSteps([]WorkloadExport{m}, "loss", nil); err == nil {
+		t.Fatal("omitted step became observed step report")
 	}
 	if _, err := ReadClearMLScalars(bytes.NewReader(workloadFixture(t, "clearml.json")), WorkloadSource{Provider: "clearml", Version: "1.18.0/api-2.9", RunID: "other"}, WorkloadLimits{}); err == nil {
 		t.Fatal("wrong native task identity admitted")

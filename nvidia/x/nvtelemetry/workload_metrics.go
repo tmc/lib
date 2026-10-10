@@ -332,7 +332,11 @@ func InspectTrainingSteps(exports []WorkloadExport, metric string, expectedRanks
 	ranks := map[int]bool{}
 	rankSteps := map[int]map[int64]bool{}
 	run := exports[0].Source.RunID
+	series := ""
 	for _, e := range exports {
+		if e.NextPageToken != "" {
+			return out, errors.New("paginated training history is incomplete")
+		}
 		if e.Source.RunID != run || e.Source.Provider != exports[0].Source.Provider || e.Source.Version != exports[0].Source.Version || e.Source.Phase != exports[0].Source.Phase {
 			return out, errors.New("concurrent training runs require separate reports")
 		}
@@ -342,6 +346,11 @@ func InspectTrainingSteps(exports []WorkloadExport, metric string, expectedRanks
 				if !sameWorkloadContext(e.Source, p.Source) {
 					return out, errors.New("training point source contradicts export")
 				}
+				key := workloadSeriesKey(p)
+				if series != "" && series != key {
+					return out, errors.New("ambiguous training metric label series")
+				}
+				series = key
 				if p.Step < 0 {
 					return out, errors.New("negative training step")
 				}
@@ -371,6 +380,9 @@ func InspectTrainingSteps(exports []WorkloadExport, metric string, expectedRanks
 				ranks[*e.Source.Rank] = true
 			}
 		}
+	}
+	if len(steps) == 0 {
+		return out, errors.New("no explicit training steps observed")
 	}
 	out.GapAfterByRank = map[int][]int64{}
 	for rank, seen := range rankSteps {

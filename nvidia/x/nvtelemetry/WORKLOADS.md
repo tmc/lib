@@ -67,6 +67,9 @@ explicit step is preserved even when a vendor protobuf would default it to zero.
 `StepKind` distinguishes MLflow's logged metric step, W&B's history index and
 ClearML's reported iteration. These are not automatically optimizer steps or
 training-progress evidence; mixed step semantics are refused by the report.
+Paginated histories, missing explicit steps and ambiguous same-metric label
+series are refused. Filter one ClearML variant before requesting its report;
+train and validation series must not hide each other's gaps.
 
 ## Bounds and examples
 
