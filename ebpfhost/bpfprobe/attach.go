@@ -31,9 +31,9 @@ type Config struct {
 	// maps are bounded to 4096 bindings and state failures remain explicit.
 	OutputPointer  bool
 	CorrelationTag uint64
-	// InheritThreads requests perf inheritance restricted to CLONE_THREAD.
-	// TGID is the required process filter when inheritance is enabled. Existing
-	// tasks still need explicit attachments; callers must prevent snapshot races.
+	// InheritThreads is unsupported and rejected before attachment. Linux perf
+	// reinitializes inherited uprobes in the child, which can prevent thread
+	// creation. Attach existing tasks explicitly; future tasks remain unknown.
 	InheritThreads       bool
 	TGID                 uint32
 	generationOffset     uint32
@@ -250,8 +250,8 @@ func (p *Probe) Close() error {
 }
 
 func validateConfig(c Config) (Config, error) {
-	if c.InheritThreads && c.TGID == 0 {
-		return c, errors.New("bpf probe: thread inheritance requires tgid filter")
+	if c.InheritThreads {
+		return c, errors.New("bpf probe: perf uprobe inheritance unsupported: child initialization can fail")
 	}
 	if c.OutputPointer && c.CorrelationTag == 0 {
 		return c, errors.New("bpf probe: output correlation tag required")

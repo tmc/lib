@@ -199,7 +199,7 @@ func Open(cfg Config) (*Collector, error) {
 				return nil, e
 			}
 			for i, p := range probes {
-				configs = append(configs, bpfprobe.Config{Path: p.Path, Offset: p.Offset, PID: id, Tag: uint64(i), Return: p.Return, Capacity: 65536, OutputPointer: outputPointer(targets[i/2].Identity.Symbol), UserStack: cfg.UserStack, CorrelationTag: uint64(i/2 + 1), InheritThreads: true, TGID: uint32(cfg.PID)})
+				configs = append(configs, bpfprobe.Config{Path: p.Path, Offset: p.Offset, PID: id, Tag: uint64(i), Return: p.Return, Capacity: 65536, OutputPointer: outputPointer(targets[i/2].Identity.Symbol), UserStack: cfg.UserStack, CorrelationTag: uint64(i/2 + 1), TGID: uint32(cfg.PID)})
 			}
 		}
 		group, err = bpfprobe.AttachGroup(configs)
@@ -247,7 +247,7 @@ func Open(cfg Config) (*Collector, error) {
 	}
 	m := Manifest{Backend: backend, Clock: "linux_monotonic", Epoch: strings.TrimSpace(string(boot)), Process: cudaprobe.Process{PID: uint32(cfg.PID), Generation: generation}, Images: images, Complete: false, LossStatus: "unknown", ThreadScope: "attachment_snapshot", LibraryVersionStatus: "caller_reported"}
 	if backend == "bpf" {
-		m.ThreadScope = "snapshot_and_inherited_threads_tgid_filtered"
+		m.ThreadScope = "attachment_snapshot_new_threads_unknown"
 		m.KernelBTFHash = group.KernelBTFHash
 		m.TaskStartOffset = group.TaskStartOffset
 		m.TaskExecOffset = group.TaskExecOffset

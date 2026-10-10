@@ -262,9 +262,6 @@ func attachTo(c Config, p *Probe, ringFD, countFD, outputFD, depthFD, stackFD in
 		Wakeup, BPType                                     uint32
 		Config1, Config2                                   uint64
 	}{Type: uint32(pmu), Size: 72, Config: configBits, Bits: 1, Config1: uint64(uintptr(unsafe.Pointer(&path[0]))), Config2: c.Offset}
-	if c.InheritThreads {
-		attr.Bits |= 1<<1 | 1<<35
-	}
 	fd, _, errno := syscall.Syscall6(298, uintptr(unsafe.Pointer(&attr)), uintptr(c.PID), ^uintptr(0), ^uintptr(0), 8, 0)
 	runtime.KeepAlive(path)
 	if errno != 0 {

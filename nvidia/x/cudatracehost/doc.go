@@ -11,7 +11,8 @@
 //
 // CUDA context lifetimes, device duration and pre-attachment history remain
 // unavailable. Scheduler capture covers the attachment thread snapshot; BPF
-// probes also follow inherited threads with a target-process filter. Ring loss
+// probes cover only that snapshot; new threads remain unobserved. Perf uprobe
+// inheritance is refused because it can prevent unprivileged thread creation. Ring loss
 // counters and unknown tracefs loss are separate from API success.
 // Optional user stacks are bounded frame-pointer observations, not complete
 // language stacks. Async allocation observations describe queued host calls and

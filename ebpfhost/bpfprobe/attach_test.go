@@ -3,6 +3,7 @@ package bpfprobe
 import (
 	"context"
 	"encoding/binary"
+	"strings"
 	"testing"
 )
 
@@ -44,5 +45,12 @@ func TestProbeZero(t *testing.T) {
 	}
 	if err := p.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRefuseThreadInheritance(t *testing.T) {
+	_, err := validateConfig(Config{InheritThreads: true, TGID: 1})
+	if err == nil || !strings.Contains(err.Error(), "inheritance unsupported") {
+		t.Fatalf("validateConfig: got %v, want inheritance refusal", err)
 	}
 }
