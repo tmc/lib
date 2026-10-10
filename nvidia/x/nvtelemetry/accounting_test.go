@@ -330,3 +330,46 @@ func TestAccountingAdjacentRatesKeepCurrenciesSeparate(t *testing.T) {
 		t.Fatalf("boundary rates: %+v", report.Shares)
 	}
 }
+
+func TestAccountingCostDoesNotRequireEnergy(t *testing.T) {
+	in := accountingFixture(t)
+	in.Energy = nil
+	report, err := accountingConsume(t, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.EnergyAvailable || report.PhysicalEnergyMillijoules != "" || report.ResidualEnergyMillijoules != "" || report.EnergyUnavailableReason == "" {
+		t.Fatalf("missing energy became measured zero: %+v", report)
+	}
+	if report.Shares[0].AllocatedGPUHours != "1" || report.Shares[0].CostMajor != "3/2" || report.Shares[0].EnergyMillijoules != "" || report.Shares[0].WorkPerAllocatedJoule != "" || report.Shares[0].EfficiencyUnavailable != "physical_energy_unavailable" {
+		t.Fatalf("cost/efficiency separation: %+v", report.Shares[0])
+	}
+	if err := nvtelemetry.WriteAccountingReport(&bytes.Buffer{}, report); err != nil {
+		t.Fatal(err)
+	}
+	originalUntil := in.Clock.ValidUntil
+	in.Clock.ValidUntil = in.Allocations[0].Assignment.StartNanos + 1
+	if _, err := accountingConsume(t, in); err == nil {
+		t.Fatal("cost-only input outside mapping validity admitted")
+	}
+	in.Clock.ValidUntil = originalUntil
+	in.Allocations[1].CapacityPermille = 1000
+	if _, err := accountingConsume(t, in); err == nil {
+		t.Fatal("cost-only input bypassed capacity admission")
+	}
+}
+
+func TestAccountingMeasuredZeroDiffersFromMissing(t *testing.T) {
+	in := accountingFixture(t)
+	s := &in.Energy[0].Summary
+	s.EndEnergyMJ = s.StartEnergyMJ
+	s.EnergyConsumedMJ = 0
+	s.EnergyConsumedJoules = 0
+	report, err := accountingConsume(t, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.EnergyAvailable || report.PhysicalEnergyMillijoules != "0" || report.Shares[0].EnergyMillijoules != "0" || report.Shares[0].EfficiencyUnavailable != "zero_work_or_allocated_energy" {
+		t.Fatalf("measured zero misclassified: %+v", report)
+	}
+}

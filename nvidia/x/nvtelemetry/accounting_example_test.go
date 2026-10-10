@@ -71,3 +71,16 @@ func ExampleAccountTelemetry() {
 	fmt.Println(report.PhysicalEnergyMillijoules, report.Shares[0].CostMajor, err)
 	// Output: 200000 3/2 <nil>
 }
+
+func ExampleAccountEnergy_costOnly() {
+	raw, err := os.ReadFile("testdata/accounting_v1.json")
+	if err != nil {
+		panic(err)
+	}
+	var input nvtelemetry.AccountingInput
+	json.Unmarshal(raw, &input)
+	input.Energy = nil
+	report, err := nvtelemetry.AccountEnergy(input)
+	fmt.Println(report.EnergyAvailable, report.Shares[0].CostMajor, report.Shares[0].EfficiencyUnavailable, err)
+	// Output: false 3/2 physical_energy_unavailable <nil>
+}

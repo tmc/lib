@@ -129,6 +129,8 @@ type AccountingShare struct {
 // shares. Residual energy is unallocated, not an independently measured idle
 // quantity. Cost excludes power infrastructure, taxes and other invoice scope.
 type AccountingReport struct {
+	EnergyAvailable                   bool              `json:"energy_available"`
+	EnergyUnavailableReason           string            `json:"energy_unavailable_reason,omitempty"`
 	EnergyClass                       string            `json:"energy_class"`
 	CostClass                         string            `json:"cost_class"`
 	Version                           int               `json:"version"`
@@ -197,11 +199,19 @@ func accountingRound(r *big.Rat, digits uint32) string {
 // It refuses unknown sharing, ambiguous clocks, missing coverage, resets,
 // overlapping physical totals or capacity above one device. Idle and omitted
 // capacity remain explicit residuals. Costs are model-only caller-rate estimates.
+// With no supplied energy, allocated hours and costs remain available while
+// physical energy, residuals and energy efficiency are explicitly unavailable.
+// Malformed supplied counters are errors, never a cost-only fallback.
 func AccountEnergy(in AccountingInput) (AccountingReport, error) {
 	out := AccountingReport{EnergyClass: "capacity_time_allocation_estimate", CostClass: "caller_rate_model_only_not_invoice", Version: 1, Input: in, Method: "capacity_time_v1; uniform_energy_within_each_counter_interval; per_allocation_rate_segment_ceil; half_even_minor_rounding"}
 	refuse := func(s string) (AccountingReport, error) { return out, fmt.Errorf("accounting: %s", s) }
-	if in.Version != 1 || len(in.Energy) == 0 || len(in.Energy) > 128 || len(in.Baselines) > 128 || len(in.Allocations) > 128 || len(in.Rates) > 128 || len(in.Work) > 128 {
+	if in.Version != 1 || (len(in.Energy) == 0 && len(in.Allocations) == 0) || len(in.Energy) > 128 || len(in.Baselines) > 128 || len(in.Allocations) > 128 || len(in.Rates) > 128 || len(in.Work) > 128 {
 		return refuse("unsupported version or input budget")
+	}
+	hasEnergy := len(in.Energy) > 0
+	if !hasEnergy {
+		out.EnergyClass = "physical_energy_unavailable"
+		out.EnergyUnavailableReason = "physical_energy_unavailable"
 	}
 	clock := in.Clock
 	if clock.Domain == "" || clock.Epoch == "" || clock.Evidence == "" || !clock.MappingKnown || !clock.UncertaintyKnown || clock.UncertaintyNanos != 0 || clock.ValidFrom < 0 || clock.ValidUntil <= clock.ValidFrom {
@@ -326,6 +336,9 @@ func AccountEnergy(in AccountingInput) (AccountingReport, error) {
 			return out, err
 		}
 		v := a.Assignment
+		if v.StartNanos < clock.ValidFrom || v.EndNanos > clock.ValidUntil {
+			return refuse("allocation outside clock mapping validity")
+		}
 		if v.Owner.AllocationID != a.ID {
 			return refuse("allocation does not match authoritative owner identity")
 		}
@@ -345,7 +358,7 @@ func AccountEnergy(in AccountingInput) (AccountingReport, error) {
 				}
 			}
 		}
-		if !matched {
+		if hasEnergy && !matched {
 			return refuse("allocation lacks physical energy scope")
 		}
 	}
@@ -354,10 +367,20 @@ func AccountEnergy(in AccountingInput) (AccountingReport, error) {
 			return refuse("unknown work allocation")
 		}
 	}
+	// Capacity admission also applies when only financial estimates are requested.
+	capacityWindows := make([]EnergySummary, 0, len(in.Energy)+len(in.Allocations))
+	for _, e := range in.Energy {
+		capacityWindows = append(capacityWindows, e.Summary)
+	}
+	if !hasEnergy {
+		for _, a := range in.Allocations {
+			v := a.Assignment
+			capacityWindows = append(capacityWindows, EnergySummary{DeviceUUID: accountingPhysicalDevice(v), StartMonoNanos: v.StartNanos, EndMonoNanos: v.EndNanos})
+		}
+	}
 	// Capacity constraints are evaluated at every interval boundary, not merely
 	// as the average of overlapping allocations.
-	for _, e := range in.Energy {
-		s := e.Summary
+	for _, s := range capacityWindows {
 		points := []int64{s.StartMonoNanos, s.EndMonoNanos}
 		for _, a := range in.Allocations {
 			v := a.Assignment
@@ -442,7 +465,7 @@ func AccountEnergy(in AccountingInput) (AccountingReport, error) {
 		if err != nil {
 			return out, err
 		}
-		if matchedDuration != duration {
+		if hasEnergy && matchedDuration != duration {
 			return refuse("allocation interval has missing energy coverage")
 		}
 		hours = accountingHours(big.NewInt(duration), a.CapacityPermille)
@@ -482,6 +505,10 @@ func AccountEnergy(in AccountingInput) (AccountingReport, error) {
 			return refuse("missing effective-dated rate coverage")
 		}
 		share := AccountingShare{AllocationID: a.ID, EnergyMillijoules: energy.RatString(), AllocatedGPUHours: hours.RatString(), BilledGPUHours: billed.RatString(), CostMajor: cost.RatString(), RoundedMinor: accountingRound(cost, digits), Currency: currency, MinorDigits: digits, EfficiencyUnavailable: "successful_correct_work_unavailable"}
+		if !hasEnergy {
+			share.EnergyMillijoules = ""
+			share.EfficiencyUnavailable = "physical_energy_unavailable"
+		}
 		work := new(big.Int)
 		unit := ""
 		for _, w := range in.Work {
@@ -503,7 +530,9 @@ func AccountEnergy(in AccountingInput) (AccountingReport, error) {
 		if unit != "" {
 			share.WorkUnit = unit
 			share.WorkUnits = work.String()
-			if work.Sign() > 0 && energy.Sign() > 0 {
+			if !hasEnergy {
+				share.EfficiencyUnavailable = "physical_energy_unavailable"
+			} else if work.Sign() > 0 && energy.Sign() > 0 {
 				ratio := new(big.Rat).Quo(new(big.Rat).SetInt(work), new(big.Rat).Quo(energy, accountingRat(1000)))
 				share.WorkPerAllocatedJoule = ratio.RatString()
 				share.EfficiencyUnavailable = ""
@@ -514,6 +543,10 @@ func AccountEnergy(in AccountingInput) (AccountingReport, error) {
 		allocated.Add(allocated, energy)
 		out.Shares = append(out.Shares, share)
 	}
+	if !hasEnergy {
+		return out, nil
+	}
+	out.EnergyAvailable = true
 	out.PhysicalEnergyMillijoules = physical.String()
 	residual := new(big.Rat).Sub(new(big.Rat).SetInt(physical), allocated)
 	if residual.Sign() < 0 {
