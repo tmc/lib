@@ -231,6 +231,9 @@ func ReadStream(r io.Reader, maxBytes int64) (*Manifest, []PhaseMarker, []Sample
 			if rec.Manifest.HasClockCalibration && rec.Manifest.ClockCalibrationBoundsNanos < 0 {
 				return nil, nil, nil, fmt.Errorf("%w: negative clock calibration bounds %d", ErrMalformedStream, rec.Manifest.ClockCalibrationBoundsNanos)
 			}
+			if rec.Manifest.HasClockCalibration && rec.Manifest.ClockMappingValidUntil < rec.Manifest.ClockMappingValidFrom {
+				return nil, nil, nil, fmt.Errorf("%w: reversed clock mapping validity", ErrMalformedStream)
+			}
 			if manifest == nil {
 				manifest = rec.Manifest
 				manifest.IsComplete = false
@@ -267,6 +270,9 @@ func ReadStream(r io.Reader, maxBytes int64) (*Manifest, []PhaseMarker, []Sample
 				}
 				if rec.Manifest.ClockProvenance != manifest.ClockProvenance {
 					return nil, nil, nil, fmt.Errorf("%w: trailing manifest clock provenance %q does not match initial %q", ErrIdentityMismatch, rec.Manifest.ClockProvenance, manifest.ClockProvenance)
+				}
+				if rec.Manifest.HasClockCalibration != manifest.HasClockCalibration || rec.Manifest.ClockCalibrationBoundsNanos != manifest.ClockCalibrationBoundsNanos || rec.Manifest.ClockMappingValidFrom != manifest.ClockMappingValidFrom || rec.Manifest.ClockMappingValidUntil != manifest.ClockMappingValidUntil {
+					return nil, nil, nil, fmt.Errorf("%w: trailing manifest clock calibration differs", ErrIdentityMismatch)
 				}
 				if rec.Manifest.MetricRegistryVersion != manifest.MetricRegistryVersion {
 					return nil, nil, nil, fmt.Errorf("%w: trailing manifest metric registry version %q does not match initial %q", ErrIdentityMismatch, rec.Manifest.MetricRegistryVersion, manifest.MetricRegistryVersion)

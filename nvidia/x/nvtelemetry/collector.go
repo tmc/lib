@@ -365,9 +365,13 @@ func (c *Collector) collectOnce(ctx context.Context) error {
 	c.seq++
 	var discontinuity bool
 	var discontinuityReason string
-	if c.prevSampleStart > 0 && start < c.prevSampleStart {
+	if c.seq > 1 && start < c.prevSampleStart {
 		discontinuity = true
 		discontinuityReason = "negative_monotonic_step"
+	}
+	if end < start {
+		discontinuity = true
+		discontinuityReason = "negative_query_duration"
 	}
 	c.prevSampleStart = start
 
