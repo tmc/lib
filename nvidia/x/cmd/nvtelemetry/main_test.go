@@ -12,6 +12,23 @@ import (
 	"github.com/tmc/lib/nvidia/x/nvtelemetry"
 )
 
+func TestCLIDeviceSelectionBeforeNativeAdmission(t *testing.T) {
+	uuid := "GPU-12345678-1234-1234-1234-123456789abc"
+	for _, input := range []string{",", uuid + "," + uuid, " GPU-0", "GPU-0", "GPU-../../other", uuid + ","} {
+		var stdout, stderr bytes.Buffer
+		if err := run([]string{"record", "-device-uuids", input}, &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "UUID") {
+			t.Fatalf("input %q admitted or reached NVML: %v", input, err)
+		}
+	}
+	if got, err := parseDeviceUUIDs(uuid); err != nil || len(got) != 1 || got[0] != uuid {
+		t.Fatalf("valid UUID %v %v", got, err)
+	}
+	var stdout, stderr bytes.Buffer
+	if err := run([]string{"record", "-mock", "-device-uuids", uuid}, &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "mock") {
+		t.Fatalf("mock falsely selected devices: %v", err)
+	}
+}
+
 func TestCLI_Help(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	err := run([]string{"help"}, &stdout, &stderr)

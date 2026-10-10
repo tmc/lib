@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"regexp"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"text/tabwriter"
@@ -71,8 +73,11 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 	duration := fs.Duration("duration", 5*time.Second, "recording duration (0 for indefinite until SIGINT)")
 	phase := fs.String("phase", nvtelemetry.PhaseMeasurement, "initial execution phase")
 	budget := fs.Int("budget", 100000, "maximum records budget")
+	byteBudget := fs.Int("byte-budget", 64<<20, "maximum serialized stream bytes")
+	bufferRecords := fs.Int("buffer-records", 5000, "maximum buffered records")
 	dropOnFull := fs.Bool("drop-on-full", false, "drop samples on buffer exhaustion instead of failing")
 	mock := fs.Bool("mock", false, "use mock sampler instead of live NVML")
+	deviceUUIDs := fs.String("device-uuids", "", "comma-separated exact UUID allowlist (empty selects all devices)")
 	escalate := fs.Bool("escalate", false, "enable budgeted incident escalation")
 	triggerMetric := fs.String("trigger-metric", nvtelemetry.MetricGPUUtilization, "metric name for escalation trigger")
 	triggerThreshold := fs.Float64("trigger-threshold", 90.0, "threshold value to trigger escalation")
@@ -82,17 +87,51 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	selected, err := parseDeviceUUIDs(*deviceUUIDs)
+	if err != nil {
+		return err
+	}
+	bufferExplicit := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "buffer-records" {
+			bufferExplicit = true
+		}
+	})
+	if !bufferExplicit && *bufferRecords > *budget {
+		*bufferRecords = *budget
+	}
+	if *interval <= 0 || *duration < 0 || *budget < 1 || *budget > 1<<20 || *byteBudget < 1 || *byteBudget > 256<<20 || *bufferRecords < 1 || *bufferRecords > *budget {
+		return fmt.Errorf("invalid collector resource budget")
+	}
 
 	var sampler nvtelemetry.Sampler
 	if *mock {
 		sampler = newMockSampler()
+		if len(selected) > 0 {
+			return fmt.Errorf("device UUID selection is unavailable with mock sampler")
+		}
 	} else {
 		if err := nvml.Init(); err != nil {
 			return fmt.Errorf("nvml init failed (use -mock for offline runs): %w", err)
 		}
 		defer nvml.Shutdown()
 
-		nvmlS, err := nvtelemetry.NewNVMLSampler(nvtelemetry.RealClock{})
+		devices := make([]nvml.Device, 0, len(selected))
+		for _, uuid := range selected {
+			device, err := nvml.NewDeviceByUUID(uuid)
+			if err != nil {
+				return fmt.Errorf("selected device %s: %w", uuid, err)
+			}
+			actual, err := device.UUID()
+			if err != nil {
+				return fmt.Errorf("selected device identity: %w", err)
+			}
+			if actual != uuid {
+				return fmt.Errorf("selected device identity mismatch")
+			}
+			devices = append(devices, device)
+		}
+		nvmlS, err := nvtelemetry.NewNVMLSampler(nvtelemetry.RealClock{}, devices...)
 		if err != nil {
 			return fmt.Errorf("create nvml sampler: %w", err)
 		}
@@ -118,7 +157,8 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 		IntervalNanos:      interval.Nanoseconds(),
 		MaxDurationNanos:   duration.Nanoseconds(),
 		MaxRecordBudget:    *budget,
-		MaxBufferedRecords: 5000,
+		MaxByteBudget:      *byteBudget,
+		MaxBufferedRecords: *bufferRecords,
 		DropOnFull:         *dropOnFull,
 	}
 
@@ -297,6 +337,29 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 	fmt.Fprintf(stderr, "Recording finished: %d samples collected (missed: %d, lost: %d)\n",
 		manifest.TotalSamples, manifest.MissedTicks, manifest.LostRecords)
 	return nil
+}
+
+var deviceUUIDPattern = regexp.MustCompile(`^(GPU-|MIG-)[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$|^MIG-GPU-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/[0-9]+/[0-9]+$`)
+
+func parseDeviceUUIDs(input string) ([]string, error) {
+	if input == "" {
+		return nil, nil
+	}
+	if len(input) > 16384 {
+		return nil, fmt.Errorf("device UUID allowlist exceeds byte limit")
+	}
+	parts := strings.Split(input, ",")
+	if len(parts) > 128 {
+		return nil, fmt.Errorf("device UUID allowlist exceeds device limit")
+	}
+	seen := make(map[string]bool, len(parts))
+	for _, uuid := range parts {
+		if len(uuid) > 128 || !deviceUUIDPattern.MatchString(uuid) || seen[uuid] {
+			return nil, fmt.Errorf("invalid or duplicate device UUID")
+		}
+		seen[uuid] = true
+	}
+	return parts, nil
 }
 
 func runReplay(args []string, stdout, stderr io.Writer) error {
