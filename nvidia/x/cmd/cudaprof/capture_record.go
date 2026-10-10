@@ -57,16 +57,33 @@ func runCaptureCommand(args []string) error {
 	if opts.Inject == "" && !opts.NoInject {
 		fmt.Fprintln(os.Stderr, "cudaprof: error: no injection library specified (--inject /path/to/agent.so, CUDAPROF_INJECT, or CUDAPROF_AGENT); target will not run")
 	}
-	result, runErr := runCapture(context.Background(), opts)
+	result, runErr := runCaptureWithPlan(context.Background(), opts, runCapture)
 	attachCaptureIsolation(&result, opts.IsolationReceipt)
 	if opts.LaunchManifest {
 		result.LaunchManifest = buildLaunchManifest(result)
 	}
 	budget := captureArtifactBudget{FileBytes: opts.CaptureFileBytes, TotalBytes: opts.CaptureTotalBytes}
-	result.recordLimits(opts.MaxJournalRecords, budget)
+	maxJournalRecords := opts.MaxJournalRecords
+	if result.planBudget != nil {
+		budget = budget.effective()
+		budget.FileBytes = min(budget.FileBytes, int64(result.planBudget.MaxBytes))
+		budget.TotalBytes = min(budget.TotalBytes, int64(result.planBudget.MaxBytes))
+		if maxJournalRecords <= 0 || uint64(maxJournalRecords) > result.planBudget.MaxRecords {
+			maxJournalRecords = int64(result.planBudget.MaxRecords)
+		}
+	}
+	result.recordLimits(maxJournalRecords, budget)
 	if opts.Output != "" {
 		omitted, err := writeCapture(opts.Output, result, budget)
 		if err != nil {
+			if result.planBudget != nil {
+				result.CapturePlanError = err.Error()
+				result.CaptureSuccess = false
+				result.CaptureError = "capture plan output failed: " + err.Error()
+				if statusErr := json.NewEncoder(os.Stdout).Encode(compactCaptureStatus(result)); statusErr != nil {
+					return fmt.Errorf("write capture diagnostic: %w", statusErr)
+				}
+			}
 			return fmt.Errorf("write capture: %w", err)
 		}
 		result.OmittedFiles = omitted
@@ -970,7 +987,12 @@ func writeCapture(path string, result captureResult, budget captureArtifactBudge
 		return nil, err
 	}
 	tmpName := tmp.Name()
-	if err := cudacapture.WriteLimits(tmp, c, limits); err != nil {
+	var output io.Writer = tmp
+	if result.planBudget != nil {
+		defer os.Remove(tmpName)
+		output = &capturePlanOutputWriter{writer: tmp, remaining: int64(result.planBudget.MaxBytes)}
+	}
+	if err := cudacapture.WriteLimits(output, c, limits); err != nil {
 		_ = tmp.Close()
 		return nil, err
 	}
@@ -1028,6 +1050,9 @@ func captureHelp() string {
 	return fmt.Sprintf(`Usage: cudaprof capture [options] -- command [args...]
 
 Options:
+  --capture-plan <path>         run a validated bounded provider plan in separate passes
+  --capture-plan-cooperative    accept target-owned provider publications and code receipts;
+                                requires --capture-plan, preserves replay isolation
   --inject <path>               path to CUPTI agent shared library (or set CUDAPROF_INJECT);
                                 the default is cupti_agent.so beside this command or in
                                 GOBIN, built by go generate ./x/cmd/cudaprof
@@ -1168,9 +1193,10 @@ Options:
   --drain-timeout <duration>    drain timeout after target completion
   --require-complete            require complete capture without dropped records
 
-Hardware counters are out of scope here: capture records a CUPTI activity timeline, and
-counter collection needs the CUPTI Profiling API with replay. That exists in-process --
-github.com/tmc/lib/nvidia/x/cuptirange profiles ranges with user replay (Plan.Capture), and
+Without a capture plan, capture records the existing CUPTI activity timeline.
+The opt-in cooperative plan composes target-owned range, PM and SASS collection
+with separate replay identities. Missing or incomplete providers remain so.
+github.com/tmc/lib/nvidia/x/cuptirange owns range profiling with user replay;
 cuptimetrics lists the metrics a given chip offers.
 `, captureMaxRecords, captureFileBytes, captureTotalBytes,
 		captureRangeNone, captureRangeProfilerAPI, finalizeExit, finalizeProfilerStop, captureOutcomePartialRecovered,
