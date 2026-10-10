@@ -1,6 +1,7 @@
 package cudadiagdemo
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -22,8 +23,11 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cudadiag"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
+	"github.com/tmc/lib/nvidia/x/cudaworkload"
 	"github.com/tmc/lib/nvidia/x/cuptiactivity"
 )
 
@@ -72,31 +76,36 @@ type NativeTrial struct {
 // Scheduler capture and a bounded host/CUPTI clock mapping are required before
 // these observations can support a host submission-delay diagnosis.
 type NativeResult struct {
-	CleanupPending   bool `json:"cleanup_pending"`
-	cleanup          *nativeCleanup
-	HostClockDomain  string               `json:"host_clock_domain"`
-	HostClockEpochID string               `json:"host_clock_epoch_id"`
-	NumericalGate    string               `json:"numerical_gate"`
-	ExecutionError   string               `json:"execution_error,omitempty"`
-	Synthetic        bool                 `json:"synthetic"`
-	Qualification    string               `json:"qualification"`
-	RemainingGates   []string             `json:"remaining_gates"`
-	Device           int                  `json:"device"`
-	Model            string               `json:"model"`
-	UUID             string               `json:"uuid"`
-	Architecture     string               `json:"architecture"`
-	DriverVersion    int                  `json:"driver_version"`
-	Build            string               `json:"build"`
-	ExecutableSHA256 string               `json:"executable_sha256"`
-	SourceSHA256     string               `json:"source_sha256"`
-	CUBINSHA256      string               `json:"cubin_sha256"`
-	InputSHA256      string               `json:"input_sha256"`
-	LeaseDir         string               `json:"lease_dir"`
-	LeaseOwner       cudalock.Owner       `json:"lease_owner"`
-	ClockEpochUTC    time.Time            `json:"clock_epoch_utc"`
-	Trials           []NativeTrial        `json:"trials"`
-	Activity         cuptiactivity.Result `json:"activity"`
-	CaptureError     string               `json:"capture_error,omitempty"`
+	CleanupPending        bool `json:"cleanup_pending"`
+	cleanup               *nativeCleanup
+	HostClockDomain       string                        `json:"host_clock_domain"`
+	HostClockEpochID      string                        `json:"host_clock_epoch_id"`
+	NumericalGate         string                        `json:"numerical_gate"`
+	ExecutionError        string                        `json:"execution_error,omitempty"`
+	Synthetic             bool                          `json:"synthetic"`
+	Qualification         string                        `json:"qualification"`
+	RemainingGates        []string                      `json:"remaining_gates"`
+	Device                int                           `json:"device"`
+	Model                 string                        `json:"model"`
+	UUID                  string                        `json:"uuid"`
+	Architecture          string                        `json:"architecture"`
+	DriverVersion         int                           `json:"driver_version"`
+	Build                 string                        `json:"build"`
+	ExecutableSHA256      string                        `json:"executable_sha256"`
+	SourceSHA256          string                        `json:"source_sha256"`
+	CUBINSHA256           string                        `json:"cubin_sha256"`
+	InputSHA256           string                        `json:"input_sha256"`
+	LeaseDir              string                        `json:"lease_dir"`
+	LeaseOwner            cudalock.Owner                `json:"lease_owner"`
+	ClockEpochUTC         time.Time                     `json:"clock_epoch_utc"`
+	Trials                []NativeTrial                 `json:"trials"`
+	Activity              cuptiactivity.Result          `json:"activity"`
+	Annotations           []cudaworkload.HostSubmission `json:"annotations,omitempty"`
+	ActivityAnalysis      *cudadiag.ActivityAnalysis    `json:"activity_analysis,omitempty"`
+	ActivityAnalysisError string                        `json:"activity_analysis_error,omitempty"`
+	ActivitySHA256        string                        `json:"activity_sha256,omitempty"`
+	ActivityRun           string                        `json:"activity_run,omitempty"`
+	CaptureError          string                        `json:"capture_error,omitempty"`
 }
 
 // RunNative executes an NVRTC-compiled vector operation on a physical GPU under
@@ -238,7 +247,7 @@ func RunNative(ctx context.Context, cfg NativeConfig) (result *NativeResult, ret
 		host[i] = float32(i % 1024)
 	}
 	result.InputSHA256 = digestFloats(host)
-	session, captureErr := cuptiactivity.Start(cuptiactivity.Config{Kinds: []cupti.ActivityKind{cupti.ActivityKindDriver, cupti.ActivityKindConcurrentKernel, cupti.ActivityKindMemcpy}, BufferBytes: 1 << 20, MaxBuffers: 16, MaxRecords: 100000})
+	session, captureErr := cuptiactivity.Start(cuptiactivity.Config{Kinds: []cupti.ActivityKind{cupti.ActivityKindDriver, cupti.ActivityKindConcurrentKernel, cupti.ActivityKindMemcpy, cupti.ActivityKindExternalCorrelation}, BufferBytes: 1 << 20, MaxBuffers: 16, MaxRecords: 100000})
 	if session != nil {
 		result.cleanup.session = session
 		result.cleanup.add("activity session", session.Close)
@@ -256,6 +265,11 @@ func RunNative(ctx context.Context, cfg NativeConfig) (result *NativeResult, ret
 		}
 	}
 
+	var annotator *cudaworkload.Annotator
+	if captureErr == nil && session != nil {
+		result.ActivityRun = "native-" + result.HostClockEpochID
+		annotator = cudaworkload.NewAnnotator(cudaworkload.ProcessGenID{PID: uint32(os.Getpid()), Generation: uint64(time.Now().UnixNano())}, "gpudiagdemo-native", cudaworkload.WithRunID(result.ActivityRun))
+	}
 	epoch := time.Now()
 	result.ClockEpochUTC = epoch.UTC()
 	for round := 0; round < cfg.Rounds; round++ {
@@ -300,11 +314,25 @@ func RunNative(ctx context.Context, cfg NativeConfig) (result *NativeResult, ret
 				return result, err
 			}
 			inPtr, outPtr, n := input.Ptr(), output.Ptr(), int32(cfg.Elements)
-			if err := call("cuLaunchKernel", func() error {
-				return kernel.Launch([3]uint32{uint32((cfg.Elements + 127) / 128), 1, 1}, [3]uint32{128, 1, 1}, 0, 0, []unsafe.Pointer{unsafe.Pointer(&inPtr), unsafe.Pointer(&outPtr), unsafe.Pointer(&n)})
-			}); err != nil {
-				return result, err
+			launch := func() error {
+				return call("cuLaunchKernel", func() error {
+					return kernel.Launch([3]uint32{uint32((cfg.Elements + 127) / 128), 1, 1}, [3]uint32{128, 1, 1}, 0, 0, []unsafe.Pointer{unsafe.Pointer(&inPtr), unsafe.Pointer(&outPtr), unsafe.Pointer(&n)})
+				})
 			}
+			if annotator == nil {
+				if err := launch(); err != nil {
+					return result, err
+				}
+			} else {
+				_, scope := annotator.Begin(ctx, fmt.Sprintf("%s-%d", arm, round))
+				sub, err := scope.NativeOperation(ctx, cudaworkload.ContextStreamID{}, "cuLaunchKernel", result.SourceSHA256, launch)
+				scope.End()
+				if err != nil {
+					return result, err
+				}
+				result.Annotations = append(result.Annotations, sub)
+			}
+
 			if err := call("cuCtxSynchronize", func() error { return dev.WithContext(driver.CtxSynchronize) }); err != nil {
 				return result, err
 			}
@@ -362,6 +390,27 @@ func exportNative(dir string, result *NativeResult, cubin []byte) error {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
+	var activityRaw bytes.Buffer
+	if len(result.Annotations) > 0 && len(result.Activity.Records) > 0 && !result.CleanupPending {
+		for _, record := range result.Activity.Records {
+			if err := json.NewEncoder(&activityRaw).Encode(record); err != nil {
+				return err
+			}
+		}
+		result.ActivitySHA256 = digestBytes(activityRaw.Bytes())
+		gates := make(map[string]tracecontract.Gate)
+		for _, name := range []string{"collector", "import", "workload", "stationarity", "shape", "correctness"} {
+			gates[name] = tracecontract.Gate{Disposition: "unchecked", Reason: "not independently qualified by activity capture", Provenance: "native demo"}
+		}
+		receipt := tracecontract.Receipt{Version: 1, Command: "gpudiagdemo run -native", InputPath: "activity.jsonl", InputSHA256: result.ActivitySHA256, Kind: "capture", Partial: true, ClockDomain: "cupti", ClockProvenance: "CUPTI timestamps in this retained collector session; no host mapping", Backends: []tracecontract.Backend{{Name: "cuptiactivity"}}, Gates: gates}
+		batch := cudaworkload.ActivityBatch{Session: result.ActivityRun, Run: result.ActivityRun, ClockEpoch: result.ActivityRun, Process: result.Annotations[0].Process, EvidenceRef: result.ActivitySHA256, ExternalKind: cupti.ExternalCorrelationKindCustom0, MaxRecords: 65536}
+		analysis, err := cudadiag.AnalyzeActivityJSONL(bytes.NewReader(activityRaw.Bytes()), batch, result.Annotations, receipt)
+		if err != nil {
+			result.ActivityAnalysisError = err.Error()
+		} else {
+			result.ActivityAnalysis = &analysis
+		}
+	}
 	receipt, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
 		return err
@@ -380,6 +429,12 @@ func exportNative(dir string, result *NativeResult, cubin []byte) error {
 		name string
 		data []byte
 	}{"native-receipt.json", receipt})
+	if activityRaw.Len() > 0 {
+		artifacts = append(artifacts, struct {
+			name string
+			data []byte
+		}{"activity.jsonl", activityRaw.Bytes()})
+	}
 	for _, artifact := range artifacts {
 		f, err := os.OpenFile(filepath.Join(dir, artifact.name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
 		if err != nil {
