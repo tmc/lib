@@ -31,6 +31,8 @@ type ExpositionSample struct {
 	RawValue, Type, Unit string
 	TimestampUnix        int64
 	HasTimestamp         bool
+	RawTimestamp         string
+	TimestampUnit        string
 }
 
 // ReadExposition reads Prometheus text or OpenMetrics. It preserves histogram
@@ -65,11 +67,15 @@ func ReadExposition(ctx context.Context, r io.Reader, o ExpositionOptions) ([]Ex
 	if o.MaxBytes < 1 || o.MaxSamples < 1 || o.MaxLabels < 1 || o.MaxLabelBytes < 1 || o.MaxLineBytes < 1 {
 		return nil, fmt.Errorf("exposition: invalid limit")
 	}
+	if o.MaxBytes > 64<<20 || o.MaxSamples > 65536 || o.MaxLabels > 64 || o.MaxLabelBytes > 4096 || o.MaxLineBytes > 1<<20 {
+		return nil, fmt.Errorf("exposition: limit exceeds hard cap")
+	}
 	lr := &io.LimitedReader{R: r, N: o.MaxBytes + 1}
 	sc := bufio.NewScanner(lr)
 	sc.Buffer(make([]byte, min(o.MaxLineBytes, 4096)), o.MaxLineBytes)
 	types, units := map[string]string{}, map[string]string{}
 	seen := map[string]bool{}
+	sampled := map[string]bool{}
 	var out []ExpositionSample
 	eof := false
 	for sc.Scan() {
@@ -97,6 +103,12 @@ func ReadExposition(ctx context.Context, r io.Reader, o ExpositionOptions) ([]Ex
 					return nil, fmt.Errorf("exposition: invalid metadata")
 				}
 				m := types
+				if sampled[f[2]] || sampled[f[2]+"_bucket"] || sampled[f[2]+"_sum"] || sampled[f[2]+"_count"] || sampled[f[2]+"_total"] || sampled[f[2]+"_created"] {
+					return nil, fmt.Errorf("exposition: metadata after samples")
+				}
+				if f[1] == "TYPE" && f[3] != "gauge" && f[3] != "counter" && f[3] != "histogram" && f[3] != "summary" && f[3] != "untyped" {
+					return nil, fmt.Errorf("exposition: unsupported metric type")
+				}
 				if f[1] == "UNIT" {
 					if o.Format != OpenMetrics100 {
 						return nil, fmt.Errorf("exposition: unit metadata requires openmetrics")
@@ -118,6 +130,9 @@ func ReadExposition(ctx context.Context, r io.Reader, o ExpositionOptions) ([]Ex
 			return nil, err
 		}
 		base := s.Name
+		if o.Format == OpenMetrics100 && strings.HasSuffix(base, "_total") && types[strings.TrimSuffix(base, "_total")] == "counter" {
+			base = strings.TrimSuffix(base, "_total")
+		}
 		for _, suffix := range []string{"_bucket", "_count", "_sum"} {
 			if strings.HasSuffix(base, suffix) && types[strings.TrimSuffix(base, suffix)] == "histogram" {
 				base = strings.TrimSuffix(base, suffix)
@@ -129,7 +144,8 @@ func ReadExposition(ctx context.Context, r io.Reader, o ExpositionOptions) ([]Ex
 		if s.Type == "summary" {
 			return nil, fmt.Errorf("exposition: summaries unsupported")
 		}
-		key := s.Name
+		sampled[s.Name] = true
+		key := s.Name + "/"
 		labels := make([]string, 0, len(s.Labels))
 		for k, v := range s.Labels {
 			labels = append(labels, k+"="+strconv.Quote(v))
@@ -253,8 +269,11 @@ func parseExpositionLine(line string, o ExpositionOptions) (ExpositionSample, er
 	}
 	s.RawValue = f[0]
 	if len(f) == 2 {
+		s.RawTimestamp = f[1]
+		s.TimestampUnit = "milliseconds"
 		scale := int64(1000000)
 		if o.Format == OpenMetrics100 {
+			s.TimestampUnit = "seconds"
 			scale = 1000000000
 		} else {
 			if _, err := strconv.ParseInt(f[1], 10, 64); err != nil {
