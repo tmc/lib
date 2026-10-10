@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/tmc/lib/ebpfhost/hostmetrics"
 	"io"
 	"math"
 	"reflect"
@@ -179,6 +180,19 @@ func (s HealthSnapshot) Validate(l HealthLimits) error {
 		if !ok {
 			return fmt.Errorf("health observation device mismatch")
 		}
+		if _, node := hostmetrics.Unit(r.Name); node {
+			prefix := "node/" + s.NodeID + "/"
+			if !strings.HasPrefix(o.Scope, prefix) || len(o.Scope) == len(prefix) || r.HasSourceTimestamp {
+				return fmt.Errorf("invalid node observation scope or sensor timestamp")
+			}
+			if !r.HasQueryBounds || r.TimestampMonotonic != r.QueryEndNanos {
+				return fmt.Errorf("node observation requires query bounds")
+			}
+			check := hostmetrics.Snapshot{Version: 1, Context: hostmetrics.Context{NodeID: s.NodeID, SourceID: o.SourceID, Version: source.Version, ClockDomain: s.ClockDomain, ClockEpoch: s.ClockEpoch, QueryStartNanos: r.QueryStartNanos, QueryEndNanos: r.QueryEndNanos}, Metrics: []hostmetrics.Metric{{Name: r.Name, Unit: r.Unit, Resource: strings.TrimPrefix(o.Scope, prefix), Value: r.Value, Integer: r.IsInt, UintValue: r.IntValue}}}
+			if err := check.Validate(); err != nil {
+				return fmt.Errorf("node observation: %w", err)
+			}
+		}
 		unit, known := healthUnit(r.Name)
 		if !known || unit != r.Unit {
 			return fmt.Errorf("invalid health field unit for %q", r.Name)
@@ -260,6 +274,9 @@ func healthSourceState(s string) bool {
 }
 
 func healthUnit(name string) (string, bool) {
+	if unit, ok := hostmetrics.Unit(name); ok {
+		return unit, true
+	}
 	if unit, ok := LookupMetricUnit(name); ok {
 		return unit, true
 	}
