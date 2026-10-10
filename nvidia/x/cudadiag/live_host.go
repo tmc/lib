@@ -113,7 +113,8 @@ func CollectHostEvidence(ctx context.Context, cfg cudatracehost.Config, tid uint
 			return out, fmt.Errorf("host evidence: process generation mismatch")
 		}
 		if uint64(returned.TID) == tid && event.Timestamp <= math.MaxInt64 && returned.Timestamp <= math.MaxInt64 {
-			out.HostCalls = append(out.HostCalls, HostCallEvent{Name: event.Identity.Symbol, HasReturn: event.ReturnKnown, Span: tracecontract.Interval{Start: int64(event.Timestamp), End: int64(returned.Timestamp), Clock: "linux_monotonic"}})
+			// Tracefs cannot establish the thread lifetime of both endpoints.
+			out.HostCalls = append(out.HostCalls, HostCallEvent{Name: event.Identity.Symbol, HasReturn: false, Span: tracecontract.Interval{Start: int64(event.Timestamp), End: int64(returned.Timestamp), Clock: "linux_monotonic"}})
 		}
 		if recorder != nil {
 			record, e := event.Record(time.Now())
