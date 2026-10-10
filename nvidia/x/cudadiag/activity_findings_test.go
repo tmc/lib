@@ -18,7 +18,7 @@ import (
 func activityExport(t *testing.T) ([]byte, cudaworkload.ActivityBatch, []cudaworkload.HostSubmission, tracecontract.Receipt) {
 	t.Helper()
 	p := cudaworkload.ProcessGenID{PID: 1, Generation: 2}
-	sub := cudaworkload.HostSubmission{Process: p, OpID: 9, Workload: cudaworkload.WorkloadIdentity{Process: p, RunID: "run"}, Provenance: cudaworkload.ProvenanceCUPTI, Context: cudaworkload.ContextStreamID{Context: 3, Stream: 4}, EvidenceRef: "application-annotation"}
+	sub := cudaworkload.HostSubmission{Process: p, OpID: 9, Symbol: "cuLaunchKernel", Workload: cudaworkload.WorkloadIdentity{Process: p, RunID: "run"}, Provenance: cudaworkload.ProvenanceCUPTI, Context: cudaworkload.ContextStreamID{Context: 3, Stream: 4}, EvidenceRef: "application-annotation"}
 	records := []cuptiactivity.Record{{Kind: cupti.ActivityKindConcurrentKernel, Name: "kernel", CorrelationID: 7, ContextID: 3, StreamID: 4, Start: 10, End: 20, Complete: true}, {Kind: cupti.ActivityKindExternalCorrelation, CorrelationID: 7, ExternalID: 9, ExternalKind: cupti.ExternalCorrelationKindCustom0}}
 	var raw bytes.Buffer
 	for _, r := range records {

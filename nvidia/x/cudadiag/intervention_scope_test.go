@@ -37,3 +37,21 @@ func TestInterventionRejectsUnadmittedPair(t *testing.T) {
 		t.Fatal("no effect confirmed")
 	}
 }
+
+func TestInterventionNegativeAccounting(t *testing.T) {
+	f := BuildSyntheticFixture(InjectionHostDelay)
+	ctrl := Diagnose(f.Workload, f.OpID, f.Input)
+	plan := InterventionPlan{HypothesisID: string(MechanismHostSubmissionDelay), TargetWorkload: f.Workload, CorrectnessOracle: "exact", InterventionType: "remove_delay", Ordering: "declared AB", StoppingRules: StoppingRules{MaxTrials: 4}}
+	for _, edit := range []func(*TimeAccounting){
+		func(a *TimeAccounting) { a.HostAPIDuration = -1 },
+		func(a *TimeAccounting) { a.BusyDuration = -1 },
+		func(a *TimeAccounting) { a.BusyDuration = 1 << 62 },
+		func(a *TimeAccounting) { a.WallInterval.End = a.WallInterval.Start - 1 },
+	} {
+		inv := ctrl
+		edit(&inv.TimeAccounting)
+		if receipt, err := EvaluateIntervention(plan, ctrl, []float64{1}, inv, []float64{1}); err == nil || receipt.Verified {
+			t.Fatal("contradictory caller-admitted accounting confirmed")
+		}
+	}
+}

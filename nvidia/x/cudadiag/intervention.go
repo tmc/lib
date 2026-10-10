@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
 	"github.com/tmc/lib/nvidia/x/cudaworkload"
@@ -86,7 +87,8 @@ func CheckNumericalCorrectness(controlOut, interventionOut []float64, tolerance 
 }
 
 // EvaluateIntervention executes verification against the paired intervention plan.
-// It enforces the numerical correctness oracle and measures the effect size against stopping rules.
+// It checks one supplied pair and its numerical oracle. It does not execute
+// trials or verify that the declared ordering and stopping protocol ran.
 func EvaluateIntervention(
 	plan InterventionPlan,
 	control DiagnosisResult,
@@ -111,6 +113,13 @@ func EvaluateIntervention(
 	receipt.TestedRule = plan.HypothesisID
 	receipt.WorkloadSHA256 = workloadDigest(plan.TargetWorkload)
 	receipt.OperationID = control.OpID.String()
+
+	if err := validInterventionAccounting(control.TimeAccounting); err != nil {
+		return receipt, fmt.Errorf("control accounting: %w", err)
+	}
+	if err := validInterventionAccounting(intervention.TimeAccounting); err != nil {
+		return receipt, fmt.Errorf("intervention accounting: %w", err)
+	}
 
 	// 1. Enforce numerical correctness oracle
 	tol := plan.StoppingRules.OracleTolerance
@@ -176,4 +185,19 @@ func workloadDigest(w cudaworkload.WorkloadIdentity) string {
 
 func confirms(in *tracecontract.InterventionReceipt, rule MechanismType, target cudaworkload.WorkloadIdentity, opID cudaworkload.OpID) bool {
 	return in != nil && in.Verified && in.TestedRule == string(rule) && in.WorkloadSHA256 == workloadDigest(target) && in.OperationID == opID.String()
+}
+
+func validInterventionAccounting(t TimeAccounting) error {
+	wall := t.WallInterval
+	if wall.Clock == "" || wall.Start < 0 || wall.End < wall.Start {
+		return errors.New("invalid wall interval")
+	}
+	if t.HostAPIDuration < 0 || t.BusyDuration < 0 || t.SummedKernelDuration < 0 || t.RunnableDuration < 0 || t.ScheduledDuration < 0 || t.WaitDuration < 0 {
+		return errors.New("negative duration")
+	}
+	span := time.Duration(wall.Duration())
+	if t.BusyDuration > span || t.SummedKernelDuration < t.BusyDuration || t.RunnableDuration > span || t.ScheduledDuration > span || t.WaitDuration > span {
+		return errors.New("duration exceeds interval or accounting bounds")
+	}
+	return nil
 }
