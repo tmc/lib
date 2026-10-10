@@ -128,6 +128,14 @@ func trainingMetric(e WorkloadExport, name, value, timestamp string, timeScale i
 		}
 		p.Step = *step
 		p.HasStep = true
+		switch e.Source.Provider {
+		case "mlflow":
+			p.StepKind = "logged_metric_step"
+		case "wandb":
+			p.StepKind = "history_step"
+		case "clearml":
+			p.StepKind = "reported_iteration"
+		}
 	}
 	return p, nil
 }

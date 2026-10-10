@@ -64,6 +64,9 @@ tokens-per-joule policy is inferred by these readers.
 ranks per observed step. Unknown rank remains unknown. Concurrent runs and
 different provider versions/phases require separate reports. Absence of an
 explicit step is preserved even when a vendor protobuf would default it to zero.
+`StepKind` distinguishes MLflow's logged metric step, W&B's history index and
+ClearML's reported iteration. These are not automatically optimizer steps or
+training-progress evidence; mixed step semantics are refused by the report.
 
 ## Bounds and examples
 

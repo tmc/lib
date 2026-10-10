@@ -73,6 +73,7 @@ func TestServingWorkloadReplay(t *testing.T) {
 		{"wrong_clock", func(e *WorkloadExport) { e.Metrics[0].Source.ClockEpochID = "other" }},
 		{"token_semantics", func(e *WorkloadExport) { e.Metrics[0].Semantic = "processed_generation_tokens" }},
 		{"batch_denominator", func(e *WorkloadExport) { e.Metrics[3].Unit = "requests" }},
+		{"point_identity", func(e *WorkloadExport) { e.Metrics[0].Source.RunID = "other" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			changed := b
@@ -228,6 +229,21 @@ func TestTrainingWorkloadReplay(t *testing.T) {
 	if !reflect.DeepEqual(report.GapAfter, []int64{0}) || !reflect.DeepEqual(report.MissingRanks, []int{1}) || !reflect.DeepEqual(report.GapAfterByRank[0], []int64{0}) || !reflect.DeepEqual(report.MissingRanksByStep[0], []int{1}) {
 		t.Fatal(report)
 	}
+	if report.StepKind != "logged_metric_step" {
+		t.Fatal("metric step semantics lost")
+	}
+	mutated := e
+	mutated.Metrics = append([]WorkloadMetric(nil), e.Metrics...)
+	mutated.Metrics[1].StepKind = "history_step"
+	if _, err := InspectTrainingSteps([]WorkloadExport{mutated}, "loss", []int{0}); err == nil {
+		t.Fatal("mixed step semantics admitted")
+	}
+	contradictory := e
+	contradictory.Metrics = append([]WorkloadMetric(nil), e.Metrics...)
+	contradictory.Metrics[0].Source.RunID = "other"
+	if _, err := InspectTrainingSteps([]WorkloadExport{contradictory}, "loss", nil); err == nil {
+		t.Fatal("contradictory point identity admitted")
+	}
 	other := e
 	other.Source.RunID = "train2"
 	if _, err := InspectTrainingSteps([]WorkloadExport{e, other}, "loss", nil); err == nil {
@@ -276,12 +292,18 @@ func TestTrainingReadersAndControls(t *testing.T) {
 	if len(w.Metrics) != 2 || w.Metrics[0].TimeNanos != 1700000000125000000 || w.Metrics[0].Unit != "unknown" {
 		t.Fatal(w.Metrics)
 	}
+	if w.Metrics[0].StepKind != "history_step" {
+		t.Fatal("SDK history index became optimizer step")
+	}
 	c, err := ReadClearMLScalars(bytes.NewReader(workloadFixture(t, "clearml.json")), WorkloadSource{Provider: "clearml", Version: "1.18.0/api-2.9", RunID: "train1"}, WorkloadLimits{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(c.Metrics) != 2 || c.Metrics[0].Labels["variant"] != "train" {
 		t.Fatal(c.Metrics)
+	}
+	if c.Metrics[0].StepKind != "reported_iteration" {
+		t.Fatal("reported iteration semantics lost")
 	}
 	for _, raw := range []string{
 		`{"metrics":[{"key":"loss","value":1,"value":2}]}`,

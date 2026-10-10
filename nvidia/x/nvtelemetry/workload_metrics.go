@@ -47,6 +47,7 @@ type WorkloadMetric struct {
 	TimeSource  string // producer or collector_observation; never sensor
 	Step        int64
 	HasStep     bool
+	StepKind    string // logged_metric_step, history_step or reported_iteration
 }
 
 // WorkloadExport contains bounded original bytes and normalized observations.
@@ -216,6 +217,9 @@ func aggregateWorkloadWindow(before, after WorkloadExport, start, end int64, dom
 			if histograms && !strings.HasPrefix(p.Kind, "histogram_") || !histograms && p.Kind != "counter" {
 				continue
 			}
+			if !sameWorkloadContext(e.Source, p.Source) {
+				return nil, errors.New("workload point source contradicts export")
+			}
 			if p.Temporality != "cumulative" || !p.HasTime || p.TimeNanos != t || p.Source.ClockDomain != domain || p.Source.ClockEpochID != epoch {
 				return nil, errors.New("workload counter clock or temporality mismatch")
 			}
@@ -281,6 +285,10 @@ func aggregateWorkloadWindow(before, after WorkloadExport, start, end int64, dom
 func sameWorkloadRank(a, b *int) bool {
 	return a == nil && b == nil || a != nil && b != nil && *a == *b
 }
+
+func sameWorkloadContext(a, b WorkloadSource) bool {
+	return a.Provider == b.Provider && a.Version == b.Version && a.RunID == b.RunID && a.Phase == b.Phase && sameWorkloadRank(a.Rank, b.Rank) && a.ClockDomain == b.ClockDomain && a.ClockEpochID == b.ClockEpochID
+}
 func workloadSeriesKey(p WorkloadMetric) string {
 	var keys []string
 	for k := range p.Labels {
@@ -304,6 +312,7 @@ func ExactWorkloadJoin(WorkloadExport) error {
 // TrainingStepReport exposes observed steps and missing expected ranks. It does
 // not infer convergence, phase transitions, or checkpoint correctness.
 type TrainingStepReport struct {
+	StepKind           string
 	Steps              []int64
 	GapAfter           []int64
 	MissingRanks       []int
@@ -330,9 +339,20 @@ func InspectTrainingSteps(exports []WorkloadExport, metric string, expectedRanks
 		found := false
 		for _, p := range e.Metrics {
 			if p.Name == metric && p.HasStep {
+				if !sameWorkloadContext(e.Source, p.Source) {
+					return out, errors.New("training point source contradicts export")
+				}
 				if p.Step < 0 {
 					return out, errors.New("negative training step")
 				}
+				kind := p.StepKind
+				if kind == "" {
+					kind = "unknown"
+				}
+				if out.StepKind != "" && out.StepKind != kind {
+					return out, errors.New("incompatible training step semantics")
+				}
+				out.StepKind = kind
 				steps[p.Step] = true
 				if e.Source.Rank != nil {
 					rank := *e.Source.Rank
