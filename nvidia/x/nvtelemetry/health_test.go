@@ -148,3 +148,31 @@ func FuzzReadHealthSnapshot(f *testing.F) {
 		}
 	})
 }
+
+func TestHealthManagedSourceConsumer(t *testing.T) {
+	s := operationHealthFixture(t)
+	reading := operationManagedReading(t)
+	s.Observations = []HealthObservation{{SourceID: "fixture-nvml", Class: "raw", Reading: reading}}
+	s.Sources = []HealthSource{{ID: "fixture-nvml", Kind: "dcgm", Version: "fixture-v1", State: "available", HasLastSuccess: true, LastSuccessNanos: 1}}
+	s.Edges = nil
+	var raw bytes.Buffer
+	if err := WriteHealthSnapshot(&raw, s, operationHealthLimits()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadHealthSnapshot(&raw, operationHealthLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Observations[0].Reading.Source.Mapping.Name != MetricTemperatureC {
+		t.Fatal("default-tag mapping contract not preserved")
+	}
+	reading.Value = 32
+	s.Observations[0].Reading = reading
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadHealthSnapshot(bytes.NewReader(b), operationHealthLimits()); err == nil {
+		t.Fatal("health consumer accepted contradictory source conversion")
+	}
+}

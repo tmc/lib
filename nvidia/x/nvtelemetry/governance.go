@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 // CapturePolicy is an opt-in, bounded NVIDIA capture profile. It authorizes
@@ -15,17 +16,18 @@ import (
 // exact set; filtering after a broad hardware query is not target isolation.
 // No environment, command line, model input or credential data is collected.
 type CapturePolicy struct {
-	Version        int             `json:"version"`
-	SourceID       string          `json:"source_id"`
-	AllowedDevices []string        `json:"allowed_devices"`
-	MaxReadings    int             `json:"max_readings"`
-	MaxSampleBytes int             `json:"max_sample_bytes"`
-	Collector      CollectorConfig `json:"collector"`
+	Version             int             `json:"version"`
+	SourceID            string          `json:"source_id"`
+	AllowedDevices      []string        `json:"allowed_devices"`
+	MaxReadings         int             `json:"max_readings"`
+	MaxSampleBytes      int             `json:"max_sample_bytes"`
+	AllowedSourceLabels []string        `json:"allowed_source_labels,omitempty"`
+	Collector           CollectorConfig `json:"collector"`
 }
 
 // Validate checks a capture policy before the sampler or collector starts.
 func (p CapturePolicy) Validate() error {
-	if p.Version != 1 || p.SourceID == "" || len(p.SourceID) > 128 || len(p.AllowedDevices) == 0 || len(p.AllowedDevices) > 1024 || p.MaxReadings <= 0 || p.MaxReadings > 1<<20 || p.MaxSampleBytes <= 0 || p.MaxSampleBytes > 64<<20 {
+	if p.Version != 1 || p.SourceID == "" || len(p.SourceID) > 128 || len(p.AllowedDevices) == 0 || len(p.AllowedDevices) > 1024 || p.MaxReadings <= 0 || p.MaxReadings > 1<<20 || p.MaxSampleBytes < 2 || p.MaxSampleBytes > 64<<20 {
 		return fmt.Errorf("invalid capture policy identity or limits")
 	}
 	seen := make(map[string]bool)
@@ -34,6 +36,9 @@ func (p CapturePolicy) Validate() error {
 			return fmt.Errorf("invalid or duplicate allowed device")
 		}
 		seen[id] = true
+	}
+	if _, err := SafeCaptureLabels(nil, p.AllowedSourceLabels); err != nil {
+		return err
 	}
 	c := p.Collector
 	if c.IntervalNanos <= 0 || c.MaxDurationNanos < 0 || c.MaxRecordBudget <= 0 || c.MaxRecordBudget > 1<<20 || c.MaxByteBudget <= 0 || c.MaxByteBudget > 256<<20 || c.MaxBufferedRecords <= 0 || c.MaxBufferedRecords > c.MaxRecordBudget || (c.BudgetPolicy != BudgetPolicyFail && c.BudgetPolicy != BudgetPolicyDrop) {
@@ -107,6 +112,7 @@ type CaptureStatus struct {
 	LastQueryDurationNanos int64
 	SuppressedDiagnostics  uint64
 	LastQueryFailed        bool
+	SuppressedSourceLabels uint64
 }
 
 // NewSampler acquires process-local ownership of the policy's devices.
@@ -120,6 +126,7 @@ func (r *CaptureRegistry) NewSampler(source Sampler, clock Clock, p CapturePolic
 		return nil, err
 	}
 	p.AllowedDevices = append([]string(nil), p.AllowedDevices...)
+	p.AllowedSourceLabels = append([]string(nil), p.AllowedSourceLabels...)
 	devices := source.Devices()
 	if err := checkCaptureDevices(devices, p.AllowedDevices); err != nil {
 		return nil, err
@@ -275,29 +282,136 @@ func (s *GovernedSampler) Sample(ctx context.Context) (readings []Reading, err e
 			return nil, fmt.Errorf("sample has an unsupported unavailable reason")
 		}
 	}
-	// Check string extents before JSON allocates another copy of the batch.
-	stringBytes := 0
+	// Check variable extents before copying maps or allocating JSON. Encode
+	// one bounded record at a time rather than materializing an oversized batch.
+	owned := make([]Reading, 0)
+	encodedBytes := 2
+	var suppressed uint64
 	for _, reading := range readings {
-		for _, value := range []string{reading.Name, reading.Unit, reading.Backend, reading.DeviceUUID, reading.Evidence, reading.UnavailableReason, reading.SourceTimestampDomain} {
-			if len(value) > s.policy.MaxSampleBytes-stringBytes {
-				return nil, fmt.Errorf("sample exceeds byte limit")
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := checkGovernedStrings(reading, s.policy.MaxSampleBytes); err != nil {
+			return nil, err
+		}
+		if err := ValidateReadingSource(reading.Source); err != nil {
+			return nil, fmt.Errorf("validate governed source: %w", err)
+		}
+		if err := validateManagedValue(reading); err != nil {
+			return nil, fmt.Errorf("validate governed mapped value: %w", err)
+		}
+		if reading.Source != nil && (reading.Source.SourceID != s.policy.SourceID || reading.Source.Mapping.Name != reading.Name || reading.Source.Producer != reading.Backend) {
+			return nil, fmt.Errorf("sample source identity or mapping mismatch")
+		}
+		copy := cloneReadings([]Reading{reading})[0]
+		if copy.Source != nil {
+			labels, err := SafeCaptureLabels(copy.Source.Labels, s.policy.AllowedSourceLabels)
+			if err != nil {
+				return nil, err
 			}
-			stringBytes += len(value)
+			for key, value := range copy.Source.Labels {
+				switch key {
+				case "UUID":
+					if value != reading.DeviceUUID {
+						return nil, fmt.Errorf("sample source device label mismatch")
+					}
+					labels[key] = value
+				case "gpu", "device", "GPU_I_ID", "GPU_CI_ID", "modelName":
+					labels[key] = value
+				default:
+					if _, allowed := labels[key]; !allowed {
+						suppressed++
+					}
+				}
+			}
+			copy.Source.Labels = labels
+		}
+		b, err := json.Marshal(copy)
+		if err != nil {
+			return nil, fmt.Errorf("encode governed sample: %w", err)
+		}
+		separator := 0
+		if len(owned) > 0 {
+			separator = 1
+		}
+		if len(b) > s.policy.MaxSampleBytes-encodedBytes-separator {
+			return nil, fmt.Errorf("sample exceeds byte limit")
+		}
+		encodedBytes += len(b) + separator
+		owned = append(owned, copy)
+	}
+	s.mu.Lock()
+	s.stats.SuppressedSourceLabels += suppressed
+	s.mu.Unlock()
+	return owned, nil
+}
+
+func checkGovernedStrings(r Reading, limit int) error {
+	values := []string{r.Name, r.Unit, r.Backend, r.DeviceUUID, r.Evidence, r.UnavailableReason, r.SourceTimestampDomain}
+	if source := r.Source; source != nil {
+		if len(source.Labels) > 16 {
+			return fmt.Errorf("sample source label limit")
+		}
+		values = append(values, source.Schema, source.SourceID, source.Producer, source.ProducerVersion, source.NativeOrigin, source.FieldID, source.RawValue, source.RawTimestamp, source.TimestampUnit, source.MappingDigest, source.Mapping.Metric, source.Mapping.Name, source.Mapping.Type, source.Mapping.SourceUnit)
+		for key, value := range source.Labels {
+			values = append(values, key, value)
 		}
 	}
-	b, err := json.Marshal(readings)
-	if err != nil {
-		return nil, fmt.Errorf("encode governed sample: %w", err)
+	remaining := limit
+	for _, value := range values {
+		size, ok := governedStringSize(value, remaining)
+		if !ok {
+			return fmt.Errorf("sample string extents exceed byte limit")
+		}
+		remaining -= size
 	}
-	if len(b) > s.policy.MaxSampleBytes {
-		return nil, fmt.Errorf("sample exceeds byte limit")
+	return nil
+}
+
+// governedStringSize counts encoding/json's default string escaping without
+// allocating an escaped copy. The per-record encoder checks fixed overhead.
+func governedStringSize(value string, limit int) (int, bool) {
+	size := 2
+	if size > limit {
+		return 0, false
 	}
-	return append([]Reading(nil), readings...), nil
+	for i := 0; i < len(value); {
+		cost, width := 1, 1
+		c := value[i]
+		if c < utf8.RuneSelf {
+			switch c {
+			case '\\', '"', '\b', '\f', '\n', '\r', '\t':
+				cost = 2
+			case '<', '>', '&':
+				cost = 6
+			default:
+				if c < 0x20 {
+					cost = 6
+				}
+			}
+		} else {
+			r, w := utf8.DecodeRuneInString(value[i:])
+			width = w
+			cost = w
+			if r == utf8.RuneError && w == 1 {
+				cost = 3
+			}
+			if r == '\u2028' || r == '\u2029' {
+				cost = 6
+			}
+		}
+		if cost > limit-size {
+			return 0, false
+		}
+		size += cost
+		i += width
+	}
+	return size, true
 }
 
 func safeUnavailableReason(reason string) bool {
 	switch reason {
-	case ReasonUnsupported, ReasonPermissionDenied, ReasonGPULost, ReasonBlank, ReasonStale, ReasonQueryFailure, ReasonGapExceeded, ReasonCounterReset, ReasonZeroTokens, ReasonMisalignedClock:
+	case ReasonUnsupported, ReasonPermissionDenied, ReasonGPULost, ReasonBlank, ReasonStale, ReasonQueryFailure, ReasonGapExceeded, ReasonCounterReset, ReasonZeroTokens, ReasonMisalignedClock, "unknown_freshness", "non_finite":
 		return true
 	}
 	return false
@@ -361,7 +475,12 @@ func SafeCaptureLabels(input map[string]string, allowed []string) (map[string]st
 		return nil, fmt.Errorf("capture labels exceed limits")
 	}
 	out := make(map[string]string)
+	seen := make(map[string]bool)
 	for _, key := range allowed {
+		if seen[key] {
+			return nil, fmt.Errorf("duplicate capture label %q", key)
+		}
+		seen[key] = true
 		if key != "job_id" && key != "namespace" && key != "executable" && key != "stack_symbol" {
 			return nil, fmt.Errorf("unsupported capture label %q", key)
 		}

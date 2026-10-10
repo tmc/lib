@@ -3,6 +3,7 @@ package nvtelemetry
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"os"
@@ -286,3 +287,99 @@ func (c *operationExtremeClock) NowMonotonic() int64 {
 	return math.MaxInt64
 }
 func (*operationExtremeClock) NowUnix() int64 { return 0 }
+
+func operationManagedReading(t *testing.T) Reading {
+	t.Helper()
+	sample, err := ReadManaged(context.Background(), strings.NewReader("# TYPE temp gauge\n"+`temp{UUID="GPU-0",job_id="123",api_key="PRIVATE_CONTROL"} 31`+"\n"), ManagedImport{SourceID: "fixture-nvml", Producer: "dcgm", ProducerVersion: "fixture-v1", NativeOrigin: "nvml", QueryStartNanos: 1, QueryEndNanos: 1, Fields: []ManagedField{{Metric: "temp", Name: MetricTemperatureC, Type: "gauge", Numerator: 1, Denominator: 1, SourceUnit: "celsius"}}, AllowedLabels: []string{"job_id", "api_key"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sample.Readings) != 1 {
+		t.Fatal("missing managed fixture")
+	}
+	return sample.Readings[0]
+}
+
+func TestGovernedSourcePrivacyAndOwnership(t *testing.T) {
+	p := operationPolicy(t)
+	p.AllowedSourceLabels = []string{"job_id"}
+	reading := operationManagedReading(t)
+	source := NewFakeSampler(DeviceMetadata{UUID: "GPU-0"})
+	source.Enqueue([]Reading{reading})
+	var registry CaptureRegistry
+	s, err := registry.NewSampler(source, NewFakeClock(1, 1), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(context.Background())
+	got, err := s.Sample(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].Source.Labels["job_id"] != "123" || got[0].Source.Labels["api_key"] != "" || s.Status().SuppressedSourceLabels != 1 {
+		t.Fatal("source policy did not suppress sensitive metadata")
+	}
+	reading.Source.RawValue = "999"
+	reading.Source.Mapping.Name = "mutated"
+	reading.Source.Labels["job_id"] = "changed"
+	if got[0].Source.RawValue != "31" || got[0].Source.Mapping.Name != MetricTemperatureC || got[0].Source.Labels["job_id"] != "123" {
+		t.Fatal("borrowed source metadata escaped sampler")
+	}
+	got[0].Source.Labels["UUID"] = "mutated"
+	if reading.Source.Labels["UUID"] != "GPU-0" {
+		t.Fatal("consumer mutated producer labels")
+	}
+}
+
+func TestGovernedSourcePreallocationAndMappingControls(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(*Reading)
+	}{
+		{"oversized_labels", func(r *Reading) {
+			r.Source.Labels = make(map[string]string)
+			for i := 0; i < 17; i++ {
+				r.Source.Labels[strings.Repeat("x", i+1)] = "y"
+			}
+		}},
+		{"oversized_raw", func(r *Reading) { r.Source.RawValue = strings.Repeat("1", 4096) }},
+		{"oversized_mapping", func(r *Reading) { r.Source.Mapping.Metric = strings.Repeat("x", 4096) }},
+		{"bad_source", func(r *Reading) { r.Source.SourceID = "other" }},
+		{"bad_producer", func(r *Reading) { r.Source.Producer = "other" }},
+		{"bad_uuid", func(r *Reading) { r.Source.Labels["UUID"] = "GPU-other" }},
+		{"bad_scale", func(r *Reading) {
+			r.Source.Mapping.Numerator = 2
+			r.Source.MappingDigest = managedMappingDigest(r.Source.Mapping)
+		}},
+		{"bad_value", func(r *Reading) { r.Value = 32 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reading := operationManagedReading(t)
+			tc.mutate(&reading)
+			source := NewFakeSampler(DeviceMetadata{UUID: "GPU-0"})
+			source.Enqueue([]Reading{reading})
+			var registry CaptureRegistry
+			s, err := registry.NewSampler(source, NewFakeClock(1, 1), operationPolicy(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close(context.Background())
+			if got, err := s.Sample(context.Background()); err == nil || got != nil {
+				t.Fatal("source contradiction admitted")
+			}
+		})
+	}
+	for _, text := range []string{"", "ASCII", "<>&", "\n\t\x00", "é", "\u2028\u2029", string([]byte{0xff})} {
+		b, err := json.Marshal(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		size, ok := governedStringSize(text, len(b))
+		if !ok || size != len(b) {
+			t.Fatalf("escaped size %q got%d want%d", text, size, len(b))
+		}
+		if _, ok := governedStringSize(text, len(b)-1); ok {
+			t.Fatal("escaped size budget ignored")
+		}
+	}
+}

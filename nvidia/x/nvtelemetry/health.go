@@ -172,7 +172,7 @@ func (s HealthSnapshot) Validate(l HealthLimits) error {
 	for _, o := range s.Observations {
 		r := o.Reading
 		source, ok := sources[o.SourceID]
-		if !ok || r.Backend != o.SourceID {
+		if !ok || (r.Source == nil && r.Backend != o.SourceID) || (r.Source != nil && (r.Source.SourceID != o.SourceID || r.Source.Producer != r.Backend || r.Source.ProducerVersion != source.Version)) {
 			return fmt.Errorf("health observation source mismatch")
 		}
 		state, ok := s.DeviceStates[r.DeviceUUID]
@@ -182,6 +182,12 @@ func (s HealthSnapshot) Validate(l HealthLimits) error {
 		unit, known := healthUnit(r.Name)
 		if !known || unit != r.Unit {
 			return fmt.Errorf("invalid health field unit for %q", r.Name)
+		}
+		if err := ValidateReadingSource(r.Source); err != nil {
+			return fmt.Errorf("health reading source: %w", err)
+		}
+		if err := validateManagedValue(r); err != nil {
+			return fmt.Errorf("health mapped reading: %w", err)
 		}
 		if o.Class != "raw" && o.Class != "vendor_judgment" && o.Class != "inference" {
 			return fmt.Errorf("invalid health evidence class")
@@ -322,6 +328,9 @@ func checkOperationsJSON(d *json.Decoder, depth int, typ reflect.Type) error {
 			for i := 0; i < typ.NumField(); i++ {
 				field := typ.Field(i)
 				name := strings.Split(field.Tag.Get("json"), ",")[0]
+				if name == "" && field.PkgPath == "" {
+					name = field.Name
+				}
 				if name != "" && name != "-" {
 					fields[name] = field.Type
 				}

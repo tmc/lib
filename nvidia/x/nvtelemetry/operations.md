@@ -103,6 +103,16 @@ and command strings, credentials and model inputs are unsupported. Rejected
 labels never enter the returned storage/export map. This conservative selector
 is not a general detector for secrets hidden inside a permitted identifier.
 Untrusted unavailable reasons are rejected; use the typed reason constants.
+Additive managed `Reading.Source` values are validated against the retained
+mapping and raw numeric value, source ID and producer before capture. The
+wrapper copies nested source/label storage, bounds strings before allocation,
+and checks each encoded record against the batch budget without constructing
+an oversized batch. GPU identity labels survive; other source labels are
+suppressed unless `CapturePolicy.AllowedSourceLabels` explicitly selects a
+supported safe identity label. Suppression is counted in `Status`. Sensitive
+API-key/environment labels cannot be selected through this policy. Health
+bundles also validate managed source mappings and producer versions; raw health
+bundles are not automatically governed external publications.
 
 ## Deployment and operational gates
 
