@@ -2,6 +2,7 @@ package cudatracehost
 
 import (
 	"context"
+	"debug/elf"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -71,8 +72,8 @@ type Result struct {
 // Open resolves and attaches entry/return probes. Permission, missing symbols,
 // unsupported signatures and tracefs failures return errors without fallback.
 func Open(cfg Config) (*Collector, error) {
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
-		return nil, fmt.Errorf("cudatracehost: linux/amd64 required")
+	if runtime.GOOS != "linux" || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") {
+		return nil, fmt.Errorf("cudatracehost: linux/amd64 or linux/arm64 required")
 	}
 	if !filepath.IsAbs(cfg.Library) {
 		return nil, fmt.Errorf("cudatracehost: library path must be absolute")
@@ -126,6 +127,13 @@ func Open(cfg Config) (*Collector, error) {
 	if !ok || stat.Ino != mappedInode || !sameDevice(uint64(stat.Dev), mappedDev) {
 		return nil, fmt.Errorf("cudatracehost: mapped library inode changed")
 	}
+	imageELF, err := elf.NewFile(held)
+	if err != nil {
+		return nil, fmt.Errorf("cudatracehost: ELF image: %w", err)
+	}
+	if err := validateImageABI(imageELF.Class, imageELF.Data, imageELF.Machine, runtime.GOARCH); err != nil {
+		return nil, err
+	}
 	path = fmt.Sprintf("/proc/self/fd/%d", held.Fd())
 	if cfg.MaxPending == 0 {
 		cfg.MaxPending = 4096
@@ -153,13 +161,13 @@ func Open(cfg Config) (*Collector, error) {
 		tagNames[uint64(2*i)] = fmt.Sprintf("cuda%d_in", i)
 		tagNames[uint64(2*i+1)] = fmt.Sprintf("cuda%d_out", i)
 		name := fmt.Sprintf("cuda%d", i)
-		id := cudaprobe.Identity{Process: cudaprobe.Process{PID: uint32(cfg.PID), Generation: generation}, Provenance: "linux_tracefs_uprobe", Library: cfg.Library, BuildID: image.BuildID, Version: cfg.Version, Symbol: symbol, ABI: "linux-amd64-sysv-v1"}
+		id := cudaprobe.Identity{Process: cudaprobe.Process{PID: uint32(cfg.PID), Generation: generation}, Provenance: "linux_tracefs_uprobe", Library: cfg.Library, BuildID: image.BuildID, Version: cfg.Version, Symbol: symbol, ABI: captureABI()}
 		targets = append(targets, Target{Name: name, Identity: id, Arguments: n})
 		var fetch []string
-		regs := []string{"%di", "%si", "%dx", "%cx", "%r8", "%r9"}
+		regs, stackOffset := captureRegisters()
 		for j := 0; j < n; j++ {
-			arg := fmt.Sprintf("+%d(%%sp)", 8+(j-6)*8)
-			if j < 6 {
+			arg := fmt.Sprintf("+%d(%%sp)", stackOffset+(j-len(regs))*8)
+			if j < len(regs) {
 				arg = regs[j]
 			}
 			fetch = append(fetch, fmt.Sprintf("a%d=%s:u64", j, arg))
@@ -618,5 +626,29 @@ func (c *Collector) validateTaskEvent(e bpfprobe.Event) error {
 	}
 	c.execKnown = true
 	c.execID = e.ExecID
+	return nil
+}
+
+func captureABI() string {
+	if runtime.GOARCH == "arm64" {
+		return "linux-arm64-aapcs64-v1"
+	}
+	return "linux-amd64-sysv-v1"
+}
+func captureRegisters() ([]string, int) {
+	if runtime.GOARCH == "arm64" {
+		return []string{"%x0", "%x1", "%x2", "%x3", "%x4", "%x5", "%x6", "%x7"}, 0
+	}
+	return []string{"%di", "%si", "%dx", "%cx", "%r8", "%r9"}, 8
+}
+
+func validateImageABI(class elf.Class, data elf.Data, machine elf.Machine, arch string) error {
+	want := elf.EM_X86_64
+	if arch == "arm64" {
+		want = elf.EM_AARCH64
+	}
+	if class != elf.ELFCLASS64 || data != elf.ELFDATA2LSB || machine != want {
+		return fmt.Errorf("cudatracehost: ELF architecture does not match %s capture ABI", arch)
+	}
 	return nil
 }

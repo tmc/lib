@@ -2,7 +2,7 @@
 // user probes or tracefs. It does not measure GPU completion or execute device
 // BPF programs.
 //
-// Collection supports Linux amd64 SysV functions in resolved library files.
+// Collection supports Linux amd64 SysV and arm64 AAPCS64 functions in resolved library files.
 // Select exactly one API layer to avoid counting runtime-to-driver nesting as
 // independent operations. The BPF backend records allocation output values on
 // successful returns, kernel task births and exec identities, with explicit
@@ -18,8 +18,11 @@
 // language stacks. Async allocation observations describe queued host calls and
 // do not establish allocation lifetime or GPU completion.
 //
-// Live CUDA safety is unqualified. On driver 580.178.04, pre-initialization
+// Native arm64 privileged attachment remains unqualified.
+//
+// Historical pre-inheritance-fix CUDA safety failed. On driver 580.178.04, pre-initialization
 // attachment returned CUDA_ERROR_OPERATING_SYSTEM from cuInit while the matched
-// collector-off workload passed. Synthetic ABI and kernel tests do not resolve
-// this observer interaction. Production CUDA collection remains on hold.
+// collector-off workload passed. The corrected snapshot-only amd64 collector
+// passed a bounded L4 control. That receipt does not establish native arm64
+// attachment, complete thread coverage or production overhead bounds.
 package cudatracehost
