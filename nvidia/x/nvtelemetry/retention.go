@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // RetentionConfig bounds complete streams in an exclusively task-owned directory.
@@ -42,9 +43,14 @@ type retentionMarker struct {
 // access; a directory lease refuses duplicate writers across processes. There
 // is no automatic takeover of a crashed writer. Close releases only the lease.
 type Retention struct {
-	mu   sync.Mutex
-	root *os.Root
-	cfg  RetentionConfig
+	mu            sync.Mutex
+	root          *os.Root
+	cfg           RetentionConfig
+	stores        uint64
+	storeFailures uint64
+	prunedFiles   uint64
+	prunedBytes   uint64
+	lastError     string
 }
 
 // OpenRetention opens or initializes a private task directory. It rejects foreign
@@ -264,9 +270,18 @@ func retentionWrite(root *os.Root, name string, b []byte) error {
 // MaxStreamBytes extra disk headroom. A failed publication can follow pruning;
 // callers must retain the input until Store succeeds. IDs are increasing
 // thirteen-digit integers; replaying an existing or older ID is refused.
-func (r *Retention) Store(id uint64, input io.Reader) error {
+func (r *Retention) Store(id uint64, input io.Reader) (err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer func() {
+		if err != nil {
+			r.storeFailures++
+			r.lastError = "store_failed"
+		} else {
+			r.stores++
+			r.lastError = ""
+		}
+	}()
 	if r.root == nil {
 		return fmt.Errorf("retention is closed")
 	}
@@ -300,6 +315,8 @@ func (r *Retention) Store(id uint64, input io.Reader) error {
 			r.root.Remove("pending.jsonl")
 			return fmt.Errorf("retention prune: %w", err)
 		}
+		r.prunedFiles++
+		r.prunedBytes += uint64(files[0].size)
 		total -= files[0].size
 		files = files[1:]
 	}
@@ -321,7 +338,61 @@ func (r *Retention) Close() error {
 	closeErr := r.root.Close()
 	r.root = nil
 	if err != nil {
+		r.lastError = "close_failed"
 		return err
 	}
+	if closeErr != nil {
+		r.lastError = "close_failed"
+	}
 	return closeErr
+}
+
+// RetentionStatus describes the managed streams and observations since open.
+// Limits exclude the marker, lease, and a pending file; Store may require an
+// additional MaxStreamBytes of disk space. AtCapacity indicates pruning pressure,
+// not disk exhaustion. Readiness is a bounded validation, not a write probe.
+// Error fields contain fixed categories, never paths or stream contents.
+type RetentionStatus struct {
+	CountsAvailable    bool          `json:"counts_available"`
+	Files              int           `json:"files"`
+	Bytes              int64         `json:"bytes"`
+	MaxFiles           int           `json:"max_files"`
+	MaxBytes           int64         `json:"max_bytes"`
+	MaxStreamBytes     int64         `json:"max_stream_bytes"`
+	Closed             bool          `json:"closed"`
+	Ready              bool          `json:"ready"`
+	AtCapacity         bool          `json:"at_capacity"`
+	StateError         string        `json:"state_error,omitempty"`
+	LastOperationError string        `json:"last_operation_error,omitempty"`
+	Stores             uint64        `json:"stores"`
+	StoreFailures      uint64        `json:"store_failures"`
+	PrunedFiles        uint64        `json:"pruned_files"`
+	PrunedBytes        uint64        `json:"pruned_bytes"`
+	QueryDuration      time.Duration `json:"query_duration_nanos"`
+}
+
+// Status validates the bounded managed state under the writer lock. Corruption
+// returns Ready=false and StateError=state_unavailable, with zero counts whose
+// availability must not be inferred. A closed or zero Retention reports closed.
+// It neither prunes nor probes writes and makes no free-disk-space claim.
+func (r *Retention) Status() RetentionStatus {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	start := time.Now()
+	s := RetentionStatus{MaxFiles: r.cfg.MaxFiles, MaxBytes: r.cfg.MaxBytes, MaxStreamBytes: r.cfg.MaxStreamBytes, Closed: r.root == nil, Stores: r.stores, StoreFailures: r.storeFailures, PrunedFiles: r.prunedFiles, PrunedBytes: r.prunedBytes, LastOperationError: r.lastError}
+	if s.Closed {
+		return s
+	}
+	files, total, err := r.scan()
+	s.QueryDuration = time.Since(start)
+	if err != nil {
+		s.StateError = "state_unavailable"
+		return s
+	}
+	s.Ready = true
+	s.CountsAvailable = true
+	s.Files = len(files)
+	s.Bytes = total
+	s.AtCapacity = s.Files >= s.MaxFiles || s.Bytes >= s.MaxBytes
+	return s
 }

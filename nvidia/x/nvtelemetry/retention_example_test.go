@@ -29,3 +29,10 @@ func ExampleRetention_Close() {
 	fmt.Println(retained.Close())
 	// Output: <nil>
 }
+
+func ExampleRetention_Status() {
+	var retained nvtelemetry.Retention
+	status := retained.Status()
+	fmt.Println(status.Closed, status.Ready, status.CountsAvailable)
+	// Output: true false false
+}

@@ -105,3 +105,79 @@ func TestRetentionPublicRefusals(t *testing.T) {
 		})
 	}
 }
+
+func TestRetentionStatus(t *testing.T) {
+	b, err := os.ReadFile("testdata/canonical_v2.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := RetentionConfig{Owner: "status", MaxFiles: 1, MaxBytes: int64(len(b)), MaxStreamBytes: int64(len(b))}
+	path := filepath.Join(t.TempDir(), "owned")
+	r, err := OpenRetention(path, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	s := r.Status()
+	if !s.Ready || !s.CountsAvailable || s.Bytes != 0 || s.AtCapacity || s.Closed || s.MaxFiles != 1 {
+		t.Fatalf("initial %+v", s)
+	}
+	for i := uint64(1); i <= 3; i++ {
+		if err := r.Store(i, bytes.NewReader(b)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s = r.Status()
+	if s.Files != 1 || s.Bytes != int64(len(b)) || s.Stores != 3 || s.PrunedFiles != 2 || s.PrunedBytes != uint64(2*len(b)) || !s.AtCapacity || !s.Ready {
+		t.Fatalf("pressure %+v", s)
+	}
+	if err := r.Store(3, bytes.NewReader(b)); err == nil {
+		t.Fatal("duplicate accepted")
+	}
+	s = r.Status()
+	if s.StoreFailures != 1 || s.LastOperationError != "store_failed" || !s.Ready {
+		t.Fatalf("failure %+v", s)
+	}
+	if err := os.WriteFile(filepath.Join(path, "stream-0000000000003.jsonl"), []byte("corrupt"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s = r.Status()
+	if s.Ready || s.CountsAvailable || s.StateError != "state_unavailable" {
+		t.Fatalf("corrupt state %+v", s)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = r.Status()
+	if !s.Closed || s.Ready || s.CountsAvailable || s.Stores != 3 {
+		t.Fatalf("closed %+v", s)
+	}
+}
+
+func TestRetentionConcurrentStatus(t *testing.T) {
+	b, err := os.ReadFile("testdata/canonical_v2.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := OpenRetention(filepath.Join(t.TempDir(), "owned"), RetentionConfig{Owner: "concurrent", MaxFiles: 1, MaxBytes: int64(len(b)), MaxStreamBytes: int64(len(b))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 10; i++ {
+			r.Status()
+		}
+	}()
+	for i := uint64(1); i <= 10; i++ {
+		if err := r.Store(i, bytes.NewReader(b)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	<-done
+	if s := r.Status(); s.Stores != 10 || s.PrunedFiles != 9 {
+		t.Fatalf("counters %+v", s)
+	}
+}
