@@ -303,8 +303,8 @@ func TestCollectorCost_Budgets(t *testing.T) {
 		t.Errorf("Memory growth %.2f MB exceeded budget %.2f MB",
 			report.Cost.MemoryGrowthMB, proto.Budgets.MaxRSSGrowthMB)
 	}
-	if report.Cost.GateDisposition != "passed" {
-		t.Errorf("Cost GateDisposition: got %s, want passed", report.Cost.GateDisposition)
+	if report.Cost.GateDisposition != "unavailable" {
+		t.Errorf("Cost GateDisposition: got %s, want unavailable", report.Cost.GateDisposition)
 	}
 }
 
@@ -328,97 +328,16 @@ func TestReproducibility_DigestAndReplay(t *testing.T) {
 	}
 }
 
-func TestClaim_FormulationAndLimits(t *testing.T) {
-	proto := DefaultProtocol(PhasePilot)
-	cfg := DefaultEvalConfig()
-
-	report, err := RunEvaluation(context.Background(), proto, cfg)
+func TestClaimRefusesSyntheticEvaluation(t *testing.T) {
+	report, err := RunEvaluation(context.Background(), DefaultProtocol(PhasePilot), DefaultEvalConfig())
 	if err != nil {
-		t.Fatalf("RunEvaluation: %v", err)
+		t.Fatal(err)
 	}
-
-	claim := report.Claim
-	if claim == nil {
-		t.Fatalf("report.Claim is nil")
+	if report.Passed || report.Claim != nil {
+		t.Fatal("synthetic evaluation qualified")
 	}
-
-	if err := claim.Validate(); err != nil {
-		t.Fatalf("claim.Validate: %v", err)
-	}
-
-	formatted := claim.Format()
-	// Must contain the 5 required sections per sota-evaluation.md
-	requiredPrefixes := []string{
-		"Claim:",
-		"Compared with:",
-		"Qualified on:",
-		"Evidence:",
-		"Limits:",
-	}
-	for _, p := range requiredPrefixes {
-		if !strings.Contains(formatted, p) {
-			t.Errorf("Claim formatted text missing section: %q\nText:\n%s", p, formatted)
-		}
-	}
-
-	// Check that limits contain explicit boundaries
-	hasNsightSystemsDefer := false
-	hasNsightComputeDefer := false
-	for _, lim := range claim.Limits {
-		if strings.Contains(lim, "Nsight Systems") {
-			hasNsightSystemsDefer = true
-		}
-		if strings.Contains(lim, "Nsight Compute") {
-			hasNsightComputeDefer = true
-		}
-	}
-	if !hasNsightSystemsDefer || !hasNsightComputeDefer {
-		t.Errorf("Claim limits must explicitly defer to Nsight Systems and Nsight Compute: %+v", claim.Limits)
-	}
-}
-
-func TestEvaluation_RetainFailedAndUnavailable(t *testing.T) {
-	proto := DefaultProtocol(PhasePilot)
-	// Inject an impossible budget to force failure and test retention
-	proto.Budgets.MaxThroughputDegradationPct = -1.0 // impossible budget
-	cfg := DefaultEvalConfig()
-
-	report, err := RunEvaluation(context.Background(), proto, cfg)
-	if err != nil {
-		t.Fatalf("RunEvaluation: %v", err)
-	}
-
-	if report.Passed {
-		t.Errorf("Expected report.Passed to be false with impossible budget")
-	}
-
-	foundFailedGate := false
-	for _, g := range report.AllGates() {
-		if g.Disposition == "failed" {
-			foundFailedGate = true
-			if g.Reason == "" {
-				t.Errorf("Failed gate missing reason: %+v", g)
-			}
-		}
-	}
-	if !foundFailedGate {
-		t.Errorf("Failed gate not retained in AllGates()")
-	}
-
-	// Verify failed gate is cited in claim limits
-	claim, err := FormulateClaim(report)
-	if err != nil {
-		t.Fatalf("FormulateClaim on failed report: %v", err)
-	}
-	foundInLimits := false
-	for _, lim := range claim.Limits {
-		if strings.Contains(lim, "[failed]") {
-			foundInLimits = true
-			break
-		}
-	}
-	if !foundInLimits {
-		t.Errorf("Claim limits must explicitly retain failed gate dispositions: %+v", claim.Limits)
+	if _, err := FormulateClaim(report); err == nil {
+		t.Fatal("claim accepted incomplete evaluation")
 	}
 }
 

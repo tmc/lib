@@ -20,6 +20,18 @@ func FormulateClaim(report *EvaluationReport) (*Claim, error) {
 		return nil, errors.New("cudasotaeval: nil evaluation report")
 	}
 
+	if report.Synthetic || !report.Passed || report.Protocol.Phase != PhaseQualification || !report.Protocol.Frozen {
+		return nil, errors.New("cudasotaeval: qualification evidence incomplete")
+	}
+	for _, gate := range report.Gates {
+		if gate.Disposition != "passed" {
+			return nil, errors.New("cudasotaeval: qualification gate not passed")
+		}
+	}
+	if len(report.Reproducibility.ArtifactManifestSHA256) != 64 {
+		return nil, errors.New("cudasotaeval: missing artifact manifest digest")
+	}
+
 	task := fmt.Sprintf("Continuous Go GPU workload submission delay diagnosis under concurrency (%s)",
 		report.Protocol.Name)
 

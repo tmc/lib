@@ -208,13 +208,14 @@ func (f *GroundTruthFixture) Execute(ctx context.Context, requests []GroundTruth
 
 		// 5. Construct DiagnosticInput for held-out evaluation
 		wallInterval := tracecontract.Interval{
+			Clock: "monotonic",
 			Start: reqStartNS,
 			End:   kernelEndNS,
 		}
 
 		hostCalls := []cudadiag.HostCallEvent{
 			{
-				Span:      tracecontract.Interval{Start: prepEndNS, End: apiEndNS},
+				Span:      tracecontract.Interval{Start: prepEndNS, End: apiEndNS, Clock: "monotonic"},
 				Name:      "cuLaunchKernel",
 				HasReturn: true,
 			},
@@ -222,7 +223,7 @@ func (f *GroundTruthFixture) Execute(ctx context.Context, requests []GroundTruth
 
 		kernels := []cudadiag.KernelEvent{
 			{
-				Span:      tracecontract.Interval{Start: apiEndNS, End: kernelEndNS},
+				Span:      tracecontract.Interval{Start: apiEndNS, End: kernelEndNS, Clock: "monotonic"},
 				Name:      "kernel_eval_transform",
 				StreamID:  uint64(req.StreamID),
 				ContextID: 1,
@@ -237,17 +238,13 @@ func (f *GroundTruthFixture) Execute(ctx context.Context, requests []GroundTruth
 			Intervals: []cudadiag.SchedInterval{
 				{
 					State: cudadiag.SchedRunning,
-					Span:  tracecontract.Interval{Start: reqStartNS, End: prepEndNS},
+					Span:  tracecontract.Interval{Start: reqStartNS, End: prepEndNS, Clock: "monotonic"},
 					CPU:   0,
 				},
 			},
 		}
 		if req.Fault == FaultHostSubmissionDelay {
-			sched.Intervals = append(sched.Intervals, cudadiag.SchedInterval{
-				State: cudadiag.SchedRunnable,
-				Span:  tracecontract.Interval{Start: reqStartNS, End: prepEndNS},
-				CPU:   0,
-			})
+			sched.Intervals[0].State = cudadiag.SchedRunnable
 		}
 
 		thresh := cudadiag.DefaultThresholds()

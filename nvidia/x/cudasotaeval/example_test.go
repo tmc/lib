@@ -22,7 +22,7 @@ func Example() {
 	fmt.Printf("Exact joins: %d\n", report.Attribution.ExactJoins)
 	fmt.Printf("Incorrect joins: %d\n", report.Attribution.IncorrectJoins)
 	// Output:
-	// Passed: true
+	// Passed: false
 	// Exact joins: 20
 	// Incorrect joins: 0
 }
@@ -59,7 +59,5 @@ func ExampleFormulateClaim() {
 	fmt.Printf("Has Alternatives: %t\n", len(claim.ComparedWith) > 0)
 	fmt.Printf("Has Limits: %t\n", len(claim.Limits) > 0)
 	// Output:
-	// Has Task: true
-	// Has Alternatives: true
-	// Has Limits: true
+	// err: cudasotaeval: qualification evidence incomplete
 }

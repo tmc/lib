@@ -215,6 +215,8 @@ type ReproducibilityReceipt struct {
 
 // EvaluationReport contains full receipts across all four evaluation properties.
 type EvaluationReport struct {
+	// Synthetic indicates fixture-generated evidence rather than native capture.
+	Synthetic       bool                   `json:"synthetic"`
 	Protocol        Protocol               `json:"protocol"`
 	Timestamp       time.Time              `json:"timestamp"`
 	Duration        time.Duration          `json:"duration"`

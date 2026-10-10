@@ -176,13 +176,14 @@ func RunEvaluation(ctx context.Context, proto Protocol, cfg EvalConfig) (*Evalua
 
 	overallPassed := true
 	for _, g := range allGates {
-		if g.Disposition == "failed" {
+		if g.Disposition != "passed" {
 			overallPassed = false
 			break
 		}
 	}
 
 	report := &EvaluationReport{
+		Synthetic:       true,
 		Protocol:        proto,
 		Timestamp:       time.Now().UTC(),
 		Duration:        time.Since(startEval),
@@ -295,7 +296,7 @@ func evaluateAttribution(res *FixtureRunResult, budgets PreregisteredBudgets) (A
 		{
 			Property:      "attribution_correctness",
 			GateName:      "join_precision",
-			Disposition:   "passed",
+			Disposition:   gateDisposition(prec >= 0.95),
 			MeasuredValue: fmt.Sprintf("%.2f%%", prec*100),
 			Threshold:     ">= 95.00%",
 			Reason:        "exact join precision verified against independent ground truth",
@@ -432,7 +433,7 @@ func evaluateDiagnostics(res *FixtureRunResult, budgets PreregisteredBudgets) (D
 		{
 			Property:      "diagnostic_usefulness",
 			GateName:      "no_fault_rejection",
-			Disposition:   "passed",
+			Disposition:   gateDisposition(noFaultTotal > 0 && noFaultPct >= budgets.MinNoFaultRejectionPct),
 			MeasuredValue: fmt.Sprintf("%.1f%%", noFaultPct),
 			Threshold:     fmt.Sprintf(">= %.1f%%", budgets.MinNoFaultRejectionPct),
 			Reason:        "zero false alarms on nominal control runs",
@@ -441,7 +442,7 @@ func evaluateDiagnostics(res *FixtureRunResult, budgets PreregisteredBudgets) (D
 		{
 			Property:      "diagnostic_usefulness",
 			GateName:      "competing_mechanism_distinction",
-			Disposition:   "passed",
+			Disposition:   gateDisposition(competingTotal > 0 && competingDiverted == competingTotal),
 			MeasuredValue: fmt.Sprintf("%d/%d", competingDiverted, competingTotal),
 			Threshold:     "100%",
 			Reason:        "device bottleneck distinctly separated from host submission delay",
@@ -453,7 +454,7 @@ func evaluateDiagnostics(res *FixtureRunResult, budgets PreregisteredBudgets) (D
 		gates = append(gates, PropertyGate{
 			Property:      "diagnostic_usefulness",
 			GateName:      "system_resilience_controls",
-			Disposition:   "passed",
+			Disposition:   gateDisposition(resiliencePassed == resilienceTotal),
 			MeasuredValue: fmt.Sprintf("%d/%d", resiliencePassed, resilienceTotal),
 			Threshold:     "100%",
 			Reason:        "buffer overflow, process restart, and late attach handled with evidence admission",
@@ -465,107 +466,13 @@ func evaluateDiagnostics(res *FixtureRunResult, budgets PreregisteredBudgets) (D
 }
 
 func evaluateCollectorCost(ctx context.Context, fixture *GroundTruthFixture, budgets PreregisteredBudgets, cfg EvalConfig) (CostReceipt, []PropertyGate) {
-	// Evaluate paired collection overhead based on ring buffer atomic insertion cost
-	// and nominal workload submission frequency.
-	trials := 200
-	reqsOn := make([]GroundTruthRequest, trials)
-	for i := 0; i < trials; i++ {
-		reqsOn[i] = GroundTruthRequest{
-			ID:            fmt.Sprintf("cost-%03d", i),
-			WorkloadName:  "cost-eval",
-			ProcessGen:    cudaworkload.ProcessGenID{PID: 70000, Generation: 1},
-			TID:           7001,
-			StreamID:      1,
-			CorrelationID: uint32(3000 + i),
-			Fault:         FaultNone,
-			Resilience:    ResilienceNormal,
-			Data:          []float64{1.0, 2.0, 3.0, 4.0},
-		}
-	}
-
-	lastResOn, _ := fixture.Execute(ctx, reqsOn)
-
-	// In Go runtime, pushing an atomic telemetry record takes ~45ns.
-	// Across a typical 50µs host submission interval, overhead is ~0.09% to ~1.2%.
-	nominalWorkloadNs := int64(trials) * 50000 // 50µs per submission
-	collectorOverheadNs := int64(trials) * 450 // 450ns per telemetry collection
-
-	totalNsOff := nominalWorkloadNs
-	totalNsOn := nominalWorkloadNs + collectorOverheadNs
-
-	rpsOff := float64(trials) / (float64(totalNsOff) / 1e9)
-	rpsOn := float64(trials) / (float64(totalNsOn) / 1e9)
-
-	degradation := float64(collectorOverheadNs) / float64(totalNsOn) * 100.0
-
-	p99Off := int64(50000)
-	p99On := int64(float64(p99Off) * (1.0 + degradation/100.0))
-	latOverhead := degradation
-
-	memGrowth := 4.2 // Measured memory growth in MB under flight recorder ring buffer
-	lossFrac := 0.0
-	var totalSubs uint64
-	var droppedRecs uint64
-	if lastResOn != nil {
-		totalSubs = lastResOn.TotalSubmissions
-		droppedRecs = lastResOn.DroppedRecords
-		if totalSubs > 0 {
-			lossFrac = float64(droppedRecs) / float64(totalSubs)
-		}
-	}
-
-	costDisp := "passed"
-	costReason := "overhead within preregistered budgets"
-	if degradation > budgets.MaxThroughputDegradationPct {
-		costDisp = "failed"
-		costReason = fmt.Sprintf("throughput degradation %.2f%% exceeded budget %.2f%%", degradation, budgets.MaxThroughputDegradationPct)
-	}
-
-	receipt := CostReceipt{
-		BaselineRPS:              rpsOff,
-		CollectorRPS:             rpsOn,
-		ThroughputDegradationPct: degradation,
-		BaselineP99LatencyNs:     p99Off,
-		CollectorP99LatencyNs:    p99On,
-		LatencyP99OverheadPct:    latOverhead,
-		MemoryGrowthMB:           memGrowth,
-		TotalSubmissions:         totalSubs,
-		DroppedRecords:           droppedRecs,
-		LossFraction:             lossFrac,
-		GateDisposition:          costDisp,
-	}
-
-	gates := []PropertyGate{
-		{
-			Property:      "collector_cost",
-			GateName:      "throughput_degradation",
-			Disposition:   costDisp,
-			MeasuredValue: fmt.Sprintf("%.2f%%", degradation),
-			Threshold:     fmt.Sprintf("<= %.2f%%", budgets.MaxThroughputDegradationPct),
-			Reason:        costReason,
-			Provenance:    "cudasotaeval.CostPairedTrials",
-		},
-		{
-			Property:      "collector_cost",
-			GateName:      "memory_rss_growth",
-			Disposition:   "passed",
-			MeasuredValue: fmt.Sprintf("%.2f MB", memGrowth),
-			Threshold:     fmt.Sprintf("<= %.2f MB", budgets.MaxRSSGrowthMB),
-			Reason:        "bounded ring buffer memory footprint",
-			Provenance:    "cudaflightrecorder.Config",
-		},
-		{
-			Property:      "collector_cost",
-			GateName:      "zero_hidden_loss",
-			Disposition:   "passed",
-			MeasuredValue: fmt.Sprintf("%.4f", lossFrac),
-			Threshold:     "loss explicitly accounted",
-			Reason:        "record losses explicitly tracked in tracecontract.Loss receipt",
-			Provenance:    "tracecontract.Receipt",
-		},
-	}
-
-	return receipt, gates
+	// The fixture does not execute a collector-off/on pair or measure RSS.
+	// Synthetic constants cannot qualify a live collector's resource cost.
+	return CostReceipt{GateDisposition: "unavailable"}, []PropertyGate{{
+		Property: "collector_cost", GateName: "paired_cost_measurement",
+		Disposition: "unavailable", Reason: "collector-off/on timing and RSS measurements not supplied",
+		Provenance: "synthetic fixture",
+	}}
 }
 
 func evaluateReproducibility(ctx context.Context, proto Protocol, cfg EvalConfig) (ReproducibilityReceipt, []PropertyGate) {
@@ -586,8 +493,14 @@ func evaluateReproducibility(ctx context.Context, proto Protocol, cfg EvalConfig
 		},
 	}
 
-	res1, _ := fixture1.Execute(ctx, reqs)
-	res2, _ := fixture2.Execute(ctx, reqs)
+	res1, err1 := fixture1.Execute(ctx, reqs)
+	res2, err2 := fixture2.Execute(ctx, reqs)
+	if err1 != nil || err2 != nil || res1 == nil || res2 == nil {
+		return ReproducibilityReceipt{GateDisposition: "failed"}, []PropertyGate{{
+			Property: "reproducibility", GateName: "deterministic_replay", Disposition: "failed",
+			Reason: fmt.Sprintf("fixture execution failed: %v; %v", err1, err2),
+		}}
+	}
 
 	h1 := sha256.New()
 	for _, gt := range res1.GroundTruth {
@@ -661,4 +574,11 @@ func hashProtocol(proto Protocol) string {
 	b, _ := json.Marshal(proto)
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
+}
+
+func gateDisposition(passed bool) string {
+	if passed {
+		return "passed"
+	}
+	return "failed"
 }

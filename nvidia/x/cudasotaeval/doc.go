@@ -1,11 +1,5 @@
-// Package cudasotaeval implements independent evaluation and bounded comparative
-// claim qualification for CUDA workload diagnosis under sota-evaluation.md.
-//
-// It evaluates four independent properties: attribution correctness, diagnostic
-// utility on held-out induced faults, collector cost, and reproducibility against
-// relevant alternatives (NVIDIA Nsight Systems, NVIDIA Nsight Compute).
-//
-// Evaluation runs follow a preregistered protocol with frozen workloads, hardware
-// closure, and budgets. Claims are strictly bounded to the evaluated task,
-// evidence receipts, and explicit limits.
+// Package cudasotaeval exercises workload attribution, diagnosis, and replay
+// using synthetic host fixtures. Collector cost is unavailable until measured
+// collector-off/on trials and RSS observations are supplied. Fixture results
+// cannot establish physical GPU qualification or comparative tool superiority.
 package cudasotaeval
