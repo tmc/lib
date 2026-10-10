@@ -240,3 +240,57 @@ func TestNVLinkMIGAssignmentRefused(t *testing.T) {
 		t.Fatal("accepted MIG source as physical link endpoint")
 	}
 }
+
+func TestNVLinkNativeStatusMatchesCode(t *testing.T) {
+	for _, tc := range []struct {
+		name, state, code string
+		wantError         bool
+	}{
+		{"unsupported", "unsupported", "3", false}, {"missing_function", "unsupported", "13", false}, {"denied", "denied", "4", false}, {"failed", "failed", "2", false}, {"future_failure", "failed", "12345", false}, {"opaque_failure", "failed", "", false}, {"unspecified_unsupported", "unsupported", "", false}, {"negative_future_failure", "failed", "-1", false},
+		{"denied_unsupported", "denied", "3", true}, {"unsupported_denied", "unsupported", "4", true}, {"failed_unsupported", "failed", "3", true}, {"success_as_denied", "denied", "0", true}, {"success_as_failed", "failed", "0", true}, {"future_as_denied", "denied", "12345", true}, {"available_failure", "available", "2", true}, {"noncanonical_code", "unsupported", "03", true}, {"lost_device", "failed", "15", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report := reportFixture(t)
+			o := &report.Links[0]
+			o.VersionQuery.State = tc.state
+			o.VersionQuery.NativeCode = tc.code
+			o.LinkVersion = 0
+			raw, _ := json.Marshal(report)
+			parsed, e := nvtelemetry.ReadNVLinkSnapshot(bytes.NewReader(raw), 8192)
+			if (e != nil) != tc.wantError {
+				t.Fatalf("state=%s code=%s error=%v", tc.state, tc.code, e)
+			}
+			if e != nil && parsed != nil {
+				t.Fatal("returned invalid trusted report")
+			}
+			if e == nil && parsed.Links[0].VersionQuery.NativeCode != tc.code {
+				t.Fatal("lost raw code")
+			}
+		})
+	}
+}
+
+func TestNVLinkNativeTransitions(t *testing.T) {
+	d, c, cfg := linkFixture()
+	r, e := nvtelemetry.NewNVLinkReader(d, c, cfg)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, tc := range []struct {
+		err               error
+		state, code, peer string
+	}{{nil, "available", "", "mapped"}, {nvml.ErrNoPermission, "denied", "4", "unknown"}, {nvml.ErrNotSupported, "unsupported", "3", "unknown"}, {nvml.Result(12345), "failed", "12345", "unknown"}, {nil, "available", "", "mapped"}} {
+		d.err = tc.err
+		report, e := r.Read(context.Background())
+		if e != nil {
+			t.Fatal(e)
+		}
+		q := report.Links[0].StateQuery
+		if q.State != tc.state || q.NativeCode != tc.code || report.Links[0].PeerState != tc.peer {
+			t.Fatalf("%+v", report)
+		}
+		if tc.err != nil && report.Links[0].LinkVersion != 0 {
+			t.Fatal("retained stale version")
+		}
+	}
+}

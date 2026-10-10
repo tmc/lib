@@ -45,7 +45,10 @@ type NVLinkConfig struct {
 
 // NVLinkQuery identifies availability and the query interval of one native call.
 // State is available, unsupported, denied, or failed. It is not link activity.
-// NativeCode is a bounded numeric NVML result, never arbitrary error text.
+// NativeCode is a bounded canonical decimal NVML failure result, never error
+// text or success code zero. Unsupported (3/13) and denied (4) classifications
+// must match; other known or future failure codes have state failed. Device loss
+// refuses a trusted snapshot, matching the live reader.
 type NVLinkQuery struct {
 	State      string `json:"state"`
 	NativeCode string `json:"native_code,omitempty"`
@@ -359,8 +362,21 @@ func (s NVLinkSnapshot) Validate() error {
 				if q.State == "available" {
 					return fmt.Errorf("available NVLink query reports native error")
 				}
-				if _, e := strconv.ParseInt(q.NativeCode, 10, 32); e != nil {
+				code, e := strconv.ParseInt(q.NativeCode, 10, 32)
+				if e != nil || q.NativeCode != strconv.FormatInt(code, 10) || code == 0 {
 					return fmt.Errorf("invalid NVLink native error code")
+				}
+				expected := "failed"
+				switch nvml.Result(code) {
+				case nvml.ErrNotSupported, nvml.ErrFunctionNotFound:
+					expected = "unsupported"
+				case nvml.ErrNoPermission:
+					expected = "denied"
+				case nvml.ErrGpuIsLost:
+					return fmt.Errorf("NVLink report contains device loss")
+				}
+				if q.State != expected {
+					return fmt.Errorf("NVLink native error contradicts query state")
 				}
 			}
 		}

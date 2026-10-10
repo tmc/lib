@@ -11,7 +11,11 @@ The reader checks the queried source UUID before and after each bounded batch.
 Query intervals must be ordered, within declared validity and contain no clock
 epoch change. Cancellation is checked between calls; it cannot interrupt a
 native call. Native field failures have typed availability and bounded numeric
-NVML codes. Arbitrary diagnostic strings are not retained. GPU loss refuses a
+NVML codes. Nonavailable queries cannot carry success code zero. Codes 3/13
+require unsupported status, code 4 requires denied status, and other known or
+future failure codes require failed status. Unknown numeric failure codes are
+retained verbatim in canonical decimal form. Arbitrary diagnostic strings are
+not retained. GPU loss refuses a
 trusted topology result. Future raw link states and remote type enum values
 remain raw; they do not authorize active GPU edges.
 
