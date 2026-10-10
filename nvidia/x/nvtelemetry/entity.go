@@ -261,3 +261,265 @@ func TransitionEntityAssignment(previous, next EntityAssignment, at int64) (Enti
 	next.StartNanos = at
 	return previous, next, nil
 }
+
+// PluginDeviceBinding maps an opaque device-plugin ID to an explicitly supplied
+// device proof. Proof must identify the node and supplying plugin revision.
+// Authentication is the caller's responsibility; parsing never creates trust.
+type PluginDeviceBinding struct {
+	ResourceName, DeviceID string
+	Proof                  EntityAssignment
+}
+
+// EntityResolution retains an unresolved observation instead of guessing a
+// relationship. Reason is empty only for an assigned relationship.
+type EntityResolution struct {
+	Assignment EntityAssignment
+	Reason     string
+}
+
+func intersectEntityProof(a, b EntityAssignment) (EntityAssignment, bool) {
+	if !a.Authoritative || !b.Authoritative || a.ClockDomain != b.ClockDomain || a.ClockEpoch != b.ClockEpoch || a.Process.NodeID == "" || a.Process.NodeID != b.Process.NodeID {
+		return a, false
+	}
+	a = cloneAssignment(a)
+	if len(a.Provenance) == 0 {
+		a.Provenance = []EntityProvenance{{a.Source, a.SourceRevision, a.StartNanos, a.EndNanos}}
+	}
+	a.StartNanos = max(a.StartNanos, b.StartNanos)
+	a.EndNanos = min(a.EndNanos, b.EndNanos)
+	if a.StartNanos >= a.EndNanos {
+		return a, false
+	}
+	for _, p := range []EntityAssignment{b} {
+		if len(p.Provenance) != 0 {
+			a.Provenance = append(a.Provenance, p.Provenance...)
+		} else {
+			a.Provenance = append(a.Provenance, EntityProvenance{p.Source, p.SourceRevision, p.StartNanos, p.EndNanos})
+		}
+	}
+	return a, a.Validate() == nil
+}
+
+func resolveEntityExecution(a EntityAssignment, proofs []EntityAssignment) EntityResolution {
+	var matches []EntityAssignment
+	for _, p := range proofs {
+		if c, err := ComposeEntityAssignment(a, p); err == nil {
+			matches = append(matches, c)
+		}
+	}
+	if len(matches) == 1 {
+		return EntityResolution{Assignment: matches[0]}
+	}
+	a.State = "unknown"
+	reason := "missing_execution_proof"
+	if len(matches) > 1 {
+		a.State = "contradictory"
+		reason = "ambiguous_execution_proof"
+	}
+	return EntityResolution{a, reason}
+}
+
+// ResolvePodResourceAssignments joins actual PodResources names with core/v1
+// stable UID/container identities, authenticated plugin mappings and execution
+// proofs. It returns one result per opaque device ID. Overlapping metadata or
+// mappings are ambiguous even when they happen to name the same GPU.
+func ResolvePodResourceAssignments(resources []PodResourceAllocation, pods []PodEntityMetadata, bindings []PluginDeviceBinding, execution []EntityAssignment) ([]EntityResolution, error) {
+	if len(resources) > entityMaxRecords || len(pods) > entityMaxRecords || len(bindings) > entityMaxRecords || len(execution) > entityMaxRecords {
+		return nil, fmt.Errorf("entity resolver: too many inputs")
+	}
+	for _, b := range bindings {
+		if b.ResourceName == "" || b.DeviceID == "" || b.Proof.Device.UUID == "" {
+			return nil, fmt.Errorf("entity resolver: incomplete plugin binding")
+		}
+		if err := b.Proof.Validate(); err != nil {
+			return nil, err
+		}
+	}
+	for _, p := range execution {
+		if err := p.Validate(); err != nil {
+			return nil, err
+		}
+	}
+	for _, p := range pods {
+		if err := p.Snapshot.assignment("kubernetes_core_v1").Validate(); err != nil {
+			return nil, err
+		}
+	}
+	var out []EntityResolution
+	comparisons := 0
+	for _, r := range resources {
+		if r.Namespace == "" || r.PodName == "" || r.ContainerName == "" || r.ResourceName == "" || len(r.DeviceIDs) == 0 {
+			return nil, fmt.Errorf("entity resolver: incomplete podresources observation")
+		}
+		base := r.Snapshot.assignment("kubelet_podresources_v1")
+		if err := base.Validate(); err != nil {
+			return nil, err
+		}
+		for _, id := range r.DeviceIDs {
+			if len(out) >= entityMaxRecords || id == "" {
+				return nil, fmt.Errorf("entity resolver: invalid or too many device ids")
+			}
+			var candidates []EntityAssignment
+			for _, p := range pods {
+				comparisons++
+				if comparisons > 1<<20 {
+					return nil, fmt.Errorf("entity resolver: comparison budget exceeded")
+				}
+				if p.Namespace != r.Namespace || p.PodName != r.PodName || p.ContainerName != r.ContainerName || !p.Running || p.Owner.PodUID == "" || p.Owner.ContainerID == "" || p.NodeName != base.Process.NodeID {
+					continue
+				}
+				joined, ok := intersectEntityProof(base, p.Snapshot.assignment("kubernetes_core_v1"))
+				if !ok {
+					continue
+				}
+				joined.Owner = p.Owner
+				for _, b := range bindings {
+					comparisons++
+					if comparisons > 1<<20 {
+						return nil, fmt.Errorf("entity resolver: comparison budget exceeded")
+					}
+					if b.ResourceName != r.ResourceName || b.DeviceID != id || b.Proof.State == "contradictory" {
+						continue
+					}
+					a, ok := intersectEntityProof(joined, b.Proof)
+					if !ok {
+						continue
+					}
+					a.Device = cloneAssignment(b.Proof).Device
+					a.Sharing = b.Proof.Sharing
+					a.MIGConfigurationEpoch = b.Proof.MIGConfigurationEpoch
+					a.MPSRole = b.Proof.MPSRole
+					a.MPSServer = cloneAssignment(b.Proof).MPSServer
+					a.State = "assigned"
+					if err := a.Validate(); err != nil {
+						return nil, err
+					}
+					candidates = append(candidates, a)
+				}
+			}
+			switch len(candidates) {
+			case 0:
+				out = append(out, EntityResolution{base, "missing_authoritative_mapping"})
+			case 1:
+				out = append(out, resolveEntityExecution(candidates[0], execution))
+			default:
+				base.State = "contradictory"
+				out = append(out, EntityResolution{base, "ambiguous_authoritative_mapping"})
+			}
+		}
+	}
+	return out, nil
+}
+
+// ResolveSlurmAssignments requires a separate authoritative allocation attempt
+// and device mapping. Job ID, TRES counts, environment variables and node-list
+// spelling do not establish GPU or process identity. Multiple matching mappings
+// remain ambiguous; callers should split observations by device when necessary.
+func ResolveSlurmAssignments(jobs []SlurmAllocation, mappings, execution []EntityAssignment) ([]EntityResolution, error) {
+	if len(jobs) > entityMaxRecords || len(mappings) > entityMaxRecords || len(execution) > entityMaxRecords {
+		return nil, fmt.Errorf("entity resolver: too many inputs")
+	}
+	for _, list := range [][]EntityAssignment{mappings, execution} {
+		for _, a := range list {
+			if err := a.Validate(); err != nil {
+				return nil, err
+			}
+		}
+	}
+	var out []EntityResolution
+	for _, j := range jobs {
+		base := j.Snapshot.assignment("slurm_squeue_v0.0.43")
+		if err := base.Validate(); err != nil {
+			return nil, err
+		}
+		base.Owner.JobID = j.JobID
+		validState := false
+		for _, state := range j.State {
+			if state == "RUNNING" {
+				validState = true
+			}
+			switch state {
+			case "PENDING", "SUSPENDED", "COMPLETED", "CANCELLED", "FAILED", "TIMEOUT", "NODE_FAIL", "PREEMPTED", "BOOT_FAIL", "DEADLINE", "OUT_OF_MEMORY":
+				return nil, fmt.Errorf("entity resolver: inactive or contradictory scheduler state")
+			}
+		}
+		if j.JobID == "" || !validState {
+			out = append(out, EntityResolution{base, "missing_running_allocation"})
+			continue
+		}
+		var candidates []EntityAssignment
+		for _, m := range mappings {
+			if m.State != "assigned" || m.Owner.JobID != j.JobID || m.Owner.AllocationID == "" || m.Owner.Attempt == "" {
+				continue
+			}
+			a, ok := intersectEntityProof(m, base)
+			if ok {
+				candidates = append(candidates, a)
+			}
+		}
+		switch len(candidates) {
+		case 0:
+			out = append(out, EntityResolution{base, "missing_allocation_attempt"})
+		case 1:
+			out = append(out, resolveEntityExecution(candidates[0], execution))
+		default:
+			base.State = "contradictory"
+			out = append(out, EntityResolution{base, "ambiguous_allocation_attempt"})
+		}
+	}
+	return out, nil
+}
+
+// EntityEvaluation reports results against caller-provided positive ground
+// truth in corresponding slice order. No score establishes native accuracy.
+type EntityEvaluation struct {
+	Matched, Wrong, Missing, Ambiguous int
+	Precision, Recall                  float64
+	HasPrecision, HasRecall            bool
+}
+
+// EvaluateEntityResolutions evaluates bounded, independently supplied ground
+// truth. Wrong exact identities return ErrIdentityMismatch with the counts.
+func EvaluateEntityResolutions(truth []EntityAssignment, observed []EntityResolution) (EntityEvaluation, error) {
+	var e EntityEvaluation
+	if len(truth) != len(observed) || len(truth) > entityMaxRecords {
+		return e, fmt.Errorf("entity evaluation: invalid dataset size")
+	}
+	for i, want := range truth {
+		if err := want.Validate(); err != nil {
+			return e, err
+		}
+		if !want.Authoritative || want.State != "assigned" || !completeEntityProcess(want.Process) {
+			return e, fmt.Errorf("entity evaluation: incomplete ground truth")
+		}
+		got := observed[i].Assignment
+		if err := got.Validate(); err != nil {
+			return e, err
+		}
+		switch got.State {
+		case "contradictory":
+			e.Ambiguous++
+		case "unknown":
+			e.Missing++
+		case "assigned":
+			serverMatch := got.MPSServer == nil && want.MPSServer == nil || got.MPSServer != nil && want.MPSServer != nil && sameEntityProcess(*got.MPSServer, *want.MPSServer)
+			if got.Authoritative && sameEntityProcess(got.Process, want.Process) && got.Owner == want.Owner && got.Device.UUID == want.Device.UUID && got.Device.MIGScope == want.Device.MIGScope && got.Device.MIGParentUUID == want.Device.MIGParentUUID && got.Device.HasMIGInstanceID == want.Device.HasMIGInstanceID && got.Device.MIGInstanceID == want.Device.MIGInstanceID && got.Device.HasMIGComputeInstanceID == want.Device.HasMIGComputeInstanceID && got.Device.MIGComputeInstanceID == want.Device.MIGComputeInstanceID && got.MIGConfigurationEpoch == want.MIGConfigurationEpoch && got.Sharing == want.Sharing && got.MPSRole == want.MPSRole && serverMatch && got.ClockDomain == want.ClockDomain && got.ClockEpoch == want.ClockEpoch && got.StartNanos >= want.StartNanos && got.EndNanos <= want.EndNanos {
+				e.Matched++
+			} else {
+				e.Wrong++
+			}
+		}
+	}
+	if n := e.Matched + e.Wrong; n > 0 {
+		e.HasPrecision = true
+		e.Precision = float64(e.Matched) / float64(n)
+	}
+	if len(truth) > 0 {
+		e.HasRecall = true
+		e.Recall = float64(e.Matched) / float64(len(truth))
+	}
+	if e.Wrong > 0 {
+		return e, ErrIdentityMismatch
+	}
+	return e, nil
+}

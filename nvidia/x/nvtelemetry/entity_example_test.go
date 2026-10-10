@@ -88,3 +88,31 @@ func ExampleTransitionEntityAssignment() {
 	fmt.Println(old.EndNanos, current.StartNanos, current.Owner.PodUID)
 	// Output: 50 50 uid-b
 }
+
+func ExampleReadKubernetesPodsJSON() {
+	s := nvtelemetry.EntitySnapshot{SourceRevision: "v1.32.0", ClockDomain: "mono", ClockEpoch: "boot", StartNanos: 0, EndNanos: 10}
+	pods, err := nvtelemetry.ReadKubernetesPodsJSON(strings.NewReader(`{"apiVersion":"v1","kind":"Pod","metadata":{"name":"worker","namespace":"default","uid":"pod-uid"},"spec":{"nodeName":"node"},"status":{"containerStatuses":[{"name":"worker","containerID":"containerd://abc","state":{"running":{}}}]}}`), s)
+	fmt.Println(len(pods), pods[0].Owner.PodUID, err)
+	// Output: 1 pod-uid <nil>
+}
+
+func ExampleResolvePodResourceAssignments() {
+	s := nvtelemetry.EntitySnapshot{SourceRevision: "v1.32.0", ClockDomain: "mono", ClockEpoch: "boot", StartNanos: 0, EndNanos: 10}
+	r := nvtelemetry.PodResourceAllocation{Namespace: "default", PodName: "worker", ContainerName: "worker", ResourceName: "nvidia.com/gpu", DeviceIDs: []string{"opaque"}, Snapshot: s}
+	result, err := nvtelemetry.ResolvePodResourceAssignments([]nvtelemetry.PodResourceAllocation{r}, nil, nil, nil)
+	fmt.Println(result[0].Assignment.State, result[0].Reason, err)
+	// Output: unknown missing_authoritative_mapping <nil>
+}
+
+func ExampleResolveSlurmAssignments() {
+	s := nvtelemetry.EntitySnapshot{SourceRevision: "25.05", ClockDomain: "mono", ClockEpoch: "boot", StartNanos: 0, EndNanos: 10}
+	result, err := nvtelemetry.ResolveSlurmAssignments([]nvtelemetry.SlurmAllocation{{JobID: "42", State: []string{"RUNNING"}, Snapshot: s}}, nil, nil)
+	fmt.Println(result[0].Assignment.State, result[0].Reason, err)
+	// Output: unknown missing_allocation_attempt <nil>
+}
+
+func ExampleEvaluateEntityResolutions() {
+	result, err := nvtelemetry.EvaluateEntityResolutions(nil, nil)
+	fmt.Println(result.HasPrecision, result.HasRecall, err)
+	// Output: false false <nil>
+}

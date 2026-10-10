@@ -1,5 +1,8 @@
 package nvtelemetry
 
+// The resolver fixtures use public core/v1 and PodResources field spellings,
+// but synthetic identities. They do not measure orchestrator accuracy.
+
 import (
 	"bytes"
 	"fmt"
@@ -458,4 +461,85 @@ func ExampleAdaptNVMLProcesses() {
 	}
 	fmt.Println(f[0].PID, f[0].HasUsedMemory)
 	// Output: 12 false
+}
+
+func TestAuthoritativeEntityResolvers(t *testing.T) {
+	s := EntitySnapshot{SourceRevision: "fixture-v1", Authoritative: true, NodeID: "node", ClockDomain: "monotonic", ClockEpoch: "boot", StartNanos: 0, EndNanos: 100}
+	pods, err := ReadKubernetesPodsJSON(strings.NewReader(`{"apiVersion":"v1","kind":"PodList","items":[{"metadata":{"name":"p","namespace":"ns","uid":"uid-a"},"spec":{"nodeName":"node"},"status":{"containerStatuses":[{"name":"c","containerID":"containerd://abc","state":{"running":{}}}]}}]}`), s)
+	if err != nil || len(pods) != 1 {
+		t.Fatalf("pods: %v %v", pods, err)
+	}
+	resources := []PodResourceAllocation{{Namespace: "ns", PodName: "p", ContainerName: "c", ResourceName: "nvidia.com/gpu", DeviceIDs: []string{"opaque"}, Snapshot: s}}
+	exec := entityAssignment()
+	exec.Owner.ContainerID = "containerd://abc"
+	device := s.assignment("authenticated_plugin")
+	device.Device = exec.Device
+	bindings := []PluginDeviceBinding{{"nvidia.com/gpu", "opaque", device}}
+	got, err := ResolvePodResourceAssignments(resources, pods, bindings, []EntityAssignment{exec})
+	if err != nil || len(got) != 1 || got[0].Assignment.State != "assigned" || len(got[0].Assignment.Provenance) != 4 {
+		t.Fatalf("resolve: %+v %v", got, err)
+	}
+	score, err := EvaluateEntityResolutions([]EntityAssignment{exec}, got)
+	if err != nil || score.Matched != 1 || score.Precision != 1 || score.Recall != 1 {
+		t.Fatalf("score: %+v %v", score, err)
+	}
+	for _, name := range []string{"untrusted", "uid_missing", "ambiguous_map", "unknown_exec", "expired", "wrong_epoch"} {
+		t.Run(name, func(t *testing.T) {
+			pp := append([]PodEntityMetadata(nil), pods...)
+			bb := append([]PluginDeviceBinding(nil), bindings...)
+			ee := cloneAssignment(exec)
+			switch name {
+			case "untrusted":
+				bb[0].Proof.Authoritative = false
+			case "uid_missing":
+				pp[0].Owner.PodUID = ""
+			case "ambiguous_map":
+				bb = append(bb, bb[0])
+			case "unknown_exec":
+				ee.Process.HasExecGeneration = false
+			case "expired":
+				bb[0].Proof.StartNanos = 100
+				bb[0].Proof.EndNanos = 200
+			case "wrong_epoch":
+				bb[0].Proof.ClockEpoch = "other"
+			}
+			r, err := ResolvePodResourceAssignments(resources, pp, bb, []EntityAssignment{ee})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r[0].Assignment.State == "assigned" {
+				t.Fatalf("promoted: %+v", r)
+			}
+		})
+	}
+	wrong := got[0]
+	wrong.Assignment.Process.ExecGeneration++
+	score, err = EvaluateEntityResolutions([]EntityAssignment{exec}, []EntityResolution{wrong})
+	if err != ErrIdentityMismatch || score.Wrong != 1 {
+		t.Fatalf("wrong join: %+v %v", score, err)
+	}
+	job := SlurmAllocation{JobID: "42", Nodes: "node[1-2]", TRESAlloc: "gres/gpu=1", State: []string{"RUNNING"}, Snapshot: s}
+	mapping := cloneAssignment(exec)
+	mapping.Process = EntityProcess{NodeID: "node"}
+	mapping.Owner = EntityOwner{JobID: "42", AllocationID: "allocation42", Attempt: "attempt1"}
+	ee := cloneAssignment(exec)
+	ee.Owner = mapping.Owner
+	r, err := ResolveSlurmAssignments([]SlurmAllocation{job}, []EntityAssignment{mapping}, []EntityAssignment{ee})
+	if err != nil || r[0].Assignment.State != "assigned" {
+		t.Fatalf("slurm: %+v %v", r, err)
+	}
+	mapping.Owner.Attempt = ""
+	r, err = ResolveSlurmAssignments([]SlurmAllocation{job}, []EntityAssignment{mapping}, []EntityAssignment{ee})
+	if err != nil || r[0].Assignment.State != "unknown" {
+		t.Fatalf("bare job: %+v %v", r, err)
+	}
+}
+
+func TestKubernetesPodReaderRefusal(t *testing.T) {
+	s := EntitySnapshot{SourceRevision: "v1", ClockDomain: "mono", ClockEpoch: "boot", StartNanos: 0, EndNanos: 1}
+	for _, raw := range []string{`{"apiVersion":"v1","kind":"PodList"}`, `{"apiVersion":"v2","kind":"PodList","items":[]}`, `{"apiVersion":"v1","kind":"Pod","metadata":{"namespace":"ns","name":"p"},"status":{"containerStatuses":[{"name":"c"},{"name":"c"}]}}`} {
+		if _, err := ReadKubernetesPodsJSON(strings.NewReader(raw), s); err == nil {
+			t.Fatalf("accepted %s", raw)
+		}
+	}
 }

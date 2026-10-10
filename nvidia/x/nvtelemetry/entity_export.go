@@ -296,3 +296,85 @@ func ReadSlurmSqueueJSON(r io.Reader, snapshot EntitySnapshot) ([]SlurmAllocatio
 	}
 	return out, nil
 }
+
+// PodEntityMetadata preserves core/v1 Pod identity and container status. A
+// container name alone does not establish an execution identity.
+type PodEntityMetadata struct {
+	Namespace, PodName, ContainerName, NodeName string
+	Owner                                       EntityOwner
+	Running                                     bool
+	Snapshot                                    EntitySnapshot
+}
+
+// ReadKubernetesPodsJSON reads a caller-supplied core/v1 Pod or PodList.
+// Credentials, freshness and authority are supplied by the caller. Unknown
+// fields are ignored; omitted UID, container ID and running status stay unknown.
+func ReadKubernetesPodsJSON(r io.Reader, snapshot EntitySnapshot) ([]PodEntityMetadata, error) {
+	if err := snapshot.assignment("kubernetes_core_v1").Validate(); err != nil {
+		return nil, err
+	}
+	type pod struct {
+		Metadata struct{ UID, Name, Namespace string } `json:"metadata"`
+		Spec     struct {
+			NodeName string `json:"nodeName"`
+		} `json:"spec"`
+		Status struct {
+			Containers []struct {
+				Name        string `json:"name"`
+				ContainerID string `json:"containerID"`
+				State       struct {
+					Running json.RawMessage `json:"running"`
+				} `json:"state"`
+			} `json:"containerStatuses"`
+		} `json:"status"`
+	}
+	var raw struct {
+		APIVersion string `json:"apiVersion"`
+		Kind       string `json:"kind"`
+		Items      []pod  `json:"items"`
+		pod
+	}
+	if err := readEntityJSON(r, &raw, false); err != nil {
+		return nil, err
+	}
+	if raw.APIVersion != "v1" {
+		return nil, fmt.Errorf("kubernetes pods: unsupported api version")
+	}
+	var pods []pod
+	switch raw.Kind {
+	case "Pod":
+		pods = []pod{raw.pod}
+	case "PodList":
+		if raw.Items == nil {
+			return nil, fmt.Errorf("kubernetes pods: missing items")
+		}
+		pods = raw.Items
+	default:
+		return nil, fmt.Errorf("kubernetes pods: unsupported kind")
+	}
+	if len(pods) > entityMaxRecords {
+		return nil, fmt.Errorf("kubernetes pods: too many pods")
+	}
+	var out []PodEntityMetadata
+	for _, p := range pods {
+		if p.Metadata.Name == "" || p.Metadata.Namespace == "" {
+			return nil, fmt.Errorf("kubernetes pods: missing name or namespace")
+		}
+		seen := make(map[string]bool)
+		for _, c := range p.Status.Containers {
+			if c.Name == "" || seen[c.Name] {
+				return nil, fmt.Errorf("kubernetes pods: missing or duplicate container")
+			}
+			seen[c.Name] = true
+			if len(out) >= entityMaxRecords {
+				return nil, fmt.Errorf("kubernetes pods: too many containers")
+			}
+			running := len(c.State.Running) != 0 && string(c.State.Running) != "null"
+			if running && c.State.Running[0] != '{' {
+				return nil, fmt.Errorf("kubernetes pods: invalid running state")
+			}
+			out = append(out, PodEntityMetadata{p.Metadata.Namespace, p.Metadata.Name, c.Name, p.Spec.NodeName, EntityOwner{PodUID: p.Metadata.UID, ContainerID: c.ContainerID}, running, snapshot})
+		}
+	}
+	return out, nil
+}
