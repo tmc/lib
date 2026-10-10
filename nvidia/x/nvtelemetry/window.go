@@ -222,6 +222,12 @@ func computeCumulativeEnergy(windowName, deviceUUID string, points []SamplePoint
 		}
 	}
 
+	for _, p := range points {
+		if p.Available && !p.IsInt {
+			return EnergySummary{WindowName: windowName, DeviceUUID: deviceUUID, Method: "cumulative_counter", Reason: "invalid_counter_type"}
+		}
+	}
+
 	start := points[0]
 	end := points[len(points)-1]
 
@@ -334,6 +340,12 @@ func IntegratePowerToEnergy(windowName, deviceUUID string, powerReadings []Sampl
 		}
 	}
 
+	for _, p := range powerReadings {
+		if p.Available && (p.Value < 0 || math.IsNaN(p.Value) || math.IsInf(p.Value, 0)) {
+			return EnergySummary{WindowName: windowName, DeviceUUID: deviceUUID, Method: "integrated_power", Reason: "invalid_power_value"}
+		}
+	}
+
 	var totalMJ float64
 	var covered int64
 	for i := 0; i < len(powerReadings)-1; i++ {
@@ -351,7 +363,7 @@ func IntegratePowerToEnergy(windowName, deviceUUID string, powerReadings []Sampl
 			// Do not bridge excessive gap
 			continue
 		}
-		avgMW := (p1.Value + p2.Value) / 2.0
+		avgMW := p1.Value/2 + p2.Value/2
 		dtSec := float64(dtNanos) / float64(time.Second)
 		totalMJ += avgMW * dtSec
 		covered += dtNanos
@@ -360,6 +372,12 @@ func IntegratePowerToEnergy(windowName, deviceUUID string, powerReadings []Sampl
 	coverage := float64(covered) / float64(windowDuration)
 	if coverage > 1.0 {
 		coverage = 1.0
+	}
+
+	// 2^64 is the first float outside the uint64 range. MaxUint64 rounds
+	// to that same float, so comparison with MaxUint64 is insufficient.
+	if math.IsNaN(totalMJ) || math.IsInf(totalMJ, 0) || totalMJ < 0 || totalMJ >= math.Ldexp(1, 64) {
+		return EnergySummary{WindowName: windowName, DeviceUUID: deviceUUID, Method: "integrated_power", Reason: "energy_out_of_range"}
 	}
 
 	deltaJoules := totalMJ / 1000.0
