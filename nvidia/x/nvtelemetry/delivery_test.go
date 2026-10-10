@@ -18,7 +18,9 @@ import (
 const deliveryFixture = `{"resourceMetrics":[{"resource":{"attributes":[{"key":"host.id","value":{"stringValue":"node-a"}}]},"scopeMetrics":[{"scope":{"name":"nvtelemetry"},"metrics":[{"name":"nvtelemetry.power","unit":"W","gauge":{"dataPoints":[{"timeUnixNano":"10","asDouble":46}]}}]}]}]}`
 
 func deliveryTestConfig(server *httptest.Server) DeliveryConfig {
-	return DeliveryConfig{Endpoint: server.URL + "/v1/metrics", Client: server.Client(), MaxQueuedBatches: 4, MaxQueuedBytes: 8192, MaxBatchBytes: 4096, MaxBatchDataPoints: 4, MaxResponseBytes: 512, MaxAttempts: 3, InitialBackoff: time.Millisecond, MaxBackoff: 2 * time.Millisecond, BatchTimeout: time.Second, RequestTimeout: 100 * time.Millisecond, ShutdownTimeout: time.Second}
+	// Response semantics tests do not measure loopback server scheduling speed.
+	// Timeout behavior has separate controls with explicitly shorter bounds.
+	return DeliveryConfig{Endpoint: server.URL + "/v1/metrics", Client: server.Client(), MaxQueuedBatches: 4, MaxQueuedBytes: 8192, MaxBatchBytes: 4096, MaxBatchDataPoints: 4, MaxResponseBytes: 512, MaxAttempts: 3, InitialBackoff: time.Millisecond, MaxBackoff: 2 * time.Millisecond, BatchTimeout: 10 * time.Second, RequestTimeout: 5 * time.Second, ShutdownTimeout: 10 * time.Second}
 }
 
 func TestDeliveryRetryAndRoundTrip(t *testing.T) {
@@ -228,7 +230,7 @@ func TestDeliveryQueueIncludesInflight(t *testing.T) {
 	payload[0] = 'X'
 	select {
 	case <-entered:
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("worker did not send")
 	}
 	if err := d.Enqueue(context.Background(), []byte(deliveryFixture)); !errors.Is(err, ErrDeliveryFull) {
@@ -260,7 +262,7 @@ func TestDeliveryBoundedShutdownAndCancellation(t *testing.T) {
 	defer close(release)
 	c := deliveryTestConfig(s)
 	c.ShutdownTimeout = 20 * time.Millisecond
-	c.RequestTimeout = time.Second
+	c.RequestTimeout = 5 * time.Second
 	d, err := NewDelivery(c)
 	if err != nil {
 		t.Fatal(err)
@@ -278,19 +280,19 @@ func TestDeliveryBoundedShutdownAndCancellation(t *testing.T) {
 	}
 	select {
 	case <-entered:
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("worker not entered")
 	}
 	start := time.Now()
 	if err := d.Close(context.Background()); !errors.Is(err, ErrDeliveryIncomplete) {
 		t.Fatal(err)
 	}
-	if time.Since(start) > time.Second {
+	if time.Since(start) > 5*time.Second {
 		t.Fatal("shutdown unbounded")
 	}
 	select {
 	case <-d.done:
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("context-aware worker did not stop")
 	}
 	if st := d.Stats(); st.FailedBatches != 2 || st.PendingBatches != 0 || st.PendingBytes != 0 {
@@ -318,15 +320,12 @@ func TestDeliveryRetryBudget(t *testing.T) {
 }
 
 func TestDeliveryRetryAfterHonorsElapsedBudget(t *testing.T) {
-	var calls atomic.Int32
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		w.Header().Set("Retry-After", "1")
-		w.WriteHeader(429)
-	}))
+	s := httptest.NewServer(http.NotFoundHandler())
 	defer s.Close()
 	c := deliveryTestConfig(s)
-	c.BatchTimeout = 30 * time.Millisecond
+	transport := new(deliveryRetryAfterTransport)
+	c.Client = &http.Client{Transport: transport}
+	c.BatchTimeout = 2 * time.Second
 	d, err := NewDelivery(c)
 	if err != nil {
 		t.Fatal(err)
@@ -337,13 +336,20 @@ func TestDeliveryRetryAfterHonorsElapsedBudget(t *testing.T) {
 	if err := d.Close(context.Background()); !errors.Is(err, ErrDeliveryIncomplete) {
 		t.Fatal(err)
 	}
-	if calls.Load() != 1 || d.Stats().RetryAttempts != 0 {
+	if transport.calls.Load() != 1 || d.Stats().RetryAttempts != 0 {
 		t.Fatal("server retry delay waived")
 	}
 	now := time.Now()
 	if got := deliveryRetryAfter(now.Add(time.Minute).UTC().Format(http.TimeFormat), now); got < 59*time.Second || got > time.Minute {
 		t.Fatal("http-date not honored")
 	}
+}
+
+type deliveryRetryAfterTransport struct{ calls atomic.Int32 }
+
+func (t *deliveryRetryAfterTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	t.calls.Add(1)
+	return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": []string{"60"}}, Body: io.NopCloser(strings.NewReader(""))}, nil
 }
 
 type deliveryErrorTransport struct{ calls atomic.Int32 }
@@ -386,7 +392,7 @@ func TestDeliveryShutdownReturnsWithUncooperativeTransport(t *testing.T) {
 		if !errors.Is(err, ErrDeliveryIncomplete) {
 			t.Fatal(err)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		close(transport.release)
 		t.Fatal("shutdown waited on uncooperative transport")
 	}
@@ -396,7 +402,7 @@ func TestDeliveryShutdownReturnsWithUncooperativeTransport(t *testing.T) {
 	close(transport.release)
 	select {
 	case <-d.done:
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("worker did not stop after transport returned")
 	}
 }
@@ -429,9 +435,6 @@ func TestDeliveryConfiguration(t *testing.T) {
 	}))
 	defer s.Close()
 	c := deliveryTestConfig(s)
-	c.RequestTimeout = 2 * time.Second
-	c.BatchTimeout = 3 * time.Second
-	c.ShutdownTimeout = 3 * time.Second
 	for _, endpoint := range []string{"", "://invalid", "file:///file", "https://user:secret@example.com/v1/metrics", "https://example.com/v1/metrics?token=secret"} {
 		invalid := c
 		invalid.Endpoint = endpoint

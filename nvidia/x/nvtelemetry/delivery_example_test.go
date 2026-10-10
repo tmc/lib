@@ -14,7 +14,7 @@ import (
 func ExampleNewDelivery() {
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, `{}`) }))
 	defer s.Close()
-	d, err := nvtelemetry.NewDelivery(nvtelemetry.DeliveryConfig{Endpoint: s.URL + "/v1/metrics", Client: s.Client(), MaxQueuedBatches: 2, MaxQueuedBytes: 4096, MaxBatchBytes: 2048, MaxBatchDataPoints: 10, MaxResponseBytes: 1024, MaxAttempts: 1, BatchTimeout: time.Second, RequestTimeout: time.Second, ShutdownTimeout: time.Second})
+	d, err := nvtelemetry.NewDelivery(nvtelemetry.DeliveryConfig{Endpoint: s.URL + "/v1/metrics", Client: s.Client(), MaxQueuedBatches: 2, MaxQueuedBytes: 4096, MaxBatchBytes: 2048, MaxBatchDataPoints: 10, MaxResponseBytes: 1024, MaxAttempts: 1, BatchTimeout: 10 * time.Second, RequestTimeout: 5 * time.Second, ShutdownTimeout: 10 * time.Second})
 	if err != nil {
 		panic(err)
 	}
