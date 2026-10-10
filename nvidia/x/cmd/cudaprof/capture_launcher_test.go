@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/x/cudacapture"
 )
 
 func TestParseCaptureArgsPreservesTargetArgv(t *testing.T) {
@@ -256,10 +258,22 @@ func TestCaptureEnvironmentExportsCollectionPolicy(t *testing.T) {
 		{"CUDAPROF_CAPTURE_RANGE", "cudaProfilerApi"},
 		{"CUDAPROF_FINALIZE", "profiler-stop"},
 		{"CUDAPROF_FLUSH_INTERVAL_MS", "250"},
+		{"CUDAPROF_CORRELATE", "1"},
+		{"CUDAPROF_EXTERNAL_STACKS", filepath.Join("dir", cudacapture.ExternalStacksName)},
 	} {
 		if got := lookupEnv(env, tc.key); got != tc.want {
 			t.Errorf("%s = %q, want %q", tc.key, got, tc.want)
 		}
+	}
+}
+
+func TestCaptureEnvironmentPreservesCorrelateOff(t *testing.T) {
+	env := captureEnvironment(captureOptions{Env: []string{"CUDAPROF_CORRELATE=0"}}, "session", "dir")
+	if got := lookupEnv(env, "CUDAPROF_CORRELATE"); got != "0" {
+		t.Fatalf("CUDAPROF_CORRELATE = %q, want caller value 0", got)
+	}
+	if !strings.Contains(captureHelp(), "CUDAPROF_CORRELATE defaults to 1") {
+		t.Fatal("capture help does not document the default correlation policy")
 	}
 }
 
