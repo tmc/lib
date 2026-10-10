@@ -39,6 +39,11 @@ func ValidateReadingSource(s *ReadingSource) error {
 	if s.Schema != "nvtelemetry.managed.v1" {
 		return fmt.Errorf("unsupported source schema")
 	}
+	for _, v := range []string{s.Mapping.Metric, s.Mapping.Name, s.Mapping.Type, s.Mapping.SourceUnit, s.RawTimestamp, s.TimestampUnit} {
+		if len(v) > 256 {
+			return fmt.Errorf("source mapping or timestamp limit")
+		}
+	}
 	if s.Mapping.Numerator <= 0 || s.Mapping.Denominator <= 0 || s.Mapping.Metric != s.FieldID || s.MappingDigest != managedMappingDigest(s.Mapping) {
 		return fmt.Errorf("invalid mapping provenance")
 	}

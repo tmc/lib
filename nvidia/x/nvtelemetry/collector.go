@@ -338,6 +338,7 @@ func (c *Collector) collectOnce(ctx context.Context) error {
 	c.mu.Unlock()
 
 	readings, err := c.sampler.Sample(ctx)
+	readings = cloneReadings(readings)
 	end := c.clock.NowMonotonic()
 
 	queryDur := end - start
@@ -433,7 +434,9 @@ func (c *Collector) collectOnce(ctx context.Context) error {
 	hook := c.sampleHook
 	c.mu.Unlock()
 	if hook != nil {
-		hook(sample)
+		copySample := sample
+		copySample.Readings = cloneReadings(sample.Readings)
+		hook(copySample)
 	}
 
 	return nil
@@ -529,6 +532,9 @@ func (c *Collector) Samples() []Sample {
 	defer c.mu.Unlock()
 	out := make([]Sample, len(c.samples))
 	copy(out, c.samples)
+	for i := range out {
+		out[i].Readings = cloneReadings(out[i].Readings)
+	}
 	return out
 }
 
