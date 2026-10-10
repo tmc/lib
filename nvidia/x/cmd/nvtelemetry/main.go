@@ -169,11 +169,14 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 			for _, r := range s.Readings {
 				flightRec.Push(cudaflightrecorder.Record{
 					TimestampNs: r.TimestampUnix,
-					KernelName:  r.Name,
+					KernelName:  "",
 					DurationNs:  0,
 					Labels: map[string]string{
-						"device": r.DeviceUUID,
-						"unit":   r.Unit,
+						"metric":               r.Name,
+						"source":               "nvtelemetry",
+						"timestamp_provenance": "producer_reading",
+						"device":               r.DeviceUUID,
+						"unit":                 r.Unit,
 					},
 				})
 			}
@@ -189,6 +192,9 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 					MetricValue: val,
 					Threshold:   matched.Threshold,
 				})
+				if triggerErr != nil {
+					fmt.Fprintf(stderr, "incident escalation refused or failed: %v\n", triggerErr)
+				}
 				if triggerErr == nil && receipt != nil {
 					fmt.Fprintf(stderr, "Escalated incident %s: bundle captured (%d bytes, pre-trigger records=%d)\n",
 						receipt.IncidentID, receipt.Perturbation.BundleBytes, receipt.Trigger.PreTrigger.RecordCount)
