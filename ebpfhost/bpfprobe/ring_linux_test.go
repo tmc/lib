@@ -123,7 +123,11 @@ func TestOpenRingInvalid(t *testing.T) {
 }
 
 func TestOpenRingRejectsNonMap(t *testing.T) {
-	for _, path := range []string{"/dev/null", "ring_linux_test.go"} {
+	path := t.TempDir() + "/not-a-map"
+	if err := os.WriteFile(path, []byte("not a map"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/dev/null", path} {
 		t.Run(path, func(t *testing.T) {
 			f, err := os.Open(path)
 			if err != nil {

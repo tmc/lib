@@ -60,8 +60,8 @@ var eventName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // Open installs probes and enables an isolated tracefs instance.
 func Open(cfg Config) (_ *Collector, err error) {
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
-		return nil, errors.New("tracefs collector requires linux/amd64")
+	if runtime.GOOS != "linux" || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") {
+		return nil, errors.New("tracefs collector requires linux/amd64 or linux/arm64")
 	}
 	if cfg.PID <= 0 {
 		return nil, errors.New("invalid process ID")

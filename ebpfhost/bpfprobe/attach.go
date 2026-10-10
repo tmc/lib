@@ -70,7 +70,8 @@ func (p *Probe) OutputFailures() (OutputFailures, error) {
 // Event records host uprobe register observations, not device execution.
 // Timestamp is kernel monotonic nanoseconds; PIDTGID contains tgid in the
 // upper 32 bits and tid in the lower 32 bits. On amd64 Arguments are the first
-// six SysV integer argument registers followed by five stack slots.
+// six SysV integer argument registers followed by five stack slots. On arm64
+// they are x0..x7 followed by three stack slots under AAPCS64.
 // ArgumentsMask marks successfully acquired slots. Return probes have no
 // arguments; ReturnValue alone is the return register observation.
 type Event struct {
@@ -94,7 +95,7 @@ type Event struct {
 	ReturnValue, StackPointer, InstructionPointer uint64
 }
 
-// DecodeEvent decodes the fixed little-endian amd64 uprobe wire record.
+// DecodeEvent decodes the fixed little-endian normalized uprobe wire record.
 func DecodeEvent(data []byte) (Event, error) {
 	if len(data) != 168 {
 		return Event{}, errors.New("bpf probe: invalid event size")

@@ -1,4 +1,4 @@
-//go:build linux && amd64
+//go:build linux && (amd64 || arm64)
 
 package bpfprobe
 
@@ -148,7 +148,7 @@ func AttachGroup(configs []Config) (_ *Group, err error) {
 	return g, nil
 }
 
-// Attach loads and attaches an upstream Linux BPF uprobe on amd64. It does
+// Attach loads and attaches an upstream Linux BPF uprobe on amd64 or arm64. It does
 // not modify tracefs, attach GPU driver policies, or retry kernel refusals.
 func Attach(config Config) (_ *Probe, err error) {
 	c, err := validateConfig(config)
@@ -262,7 +262,7 @@ func attachTo(c Config, p *Probe, ringFD, countFD, outputFD, depthFD, stackFD in
 		Wakeup, BPType                                     uint32
 		Config1, Config2                                   uint64
 	}{Type: uint32(pmu), Size: 72, Config: configBits, Bits: 1, Config1: uint64(uintptr(unsafe.Pointer(&path[0]))), Config2: c.Offset}
-	fd, _, errno := syscall.Syscall6(298, uintptr(unsafe.Pointer(&attr)), uintptr(c.PID), ^uintptr(0), ^uintptr(0), 8, 0)
+	fd, _, errno := syscall.Syscall6(sysPerfEventOpen, uintptr(unsafe.Pointer(&attr)), uintptr(c.PID), ^uintptr(0), ^uintptr(0), 8, 0)
 	runtime.KeepAlive(path)
 	if errno != 0 {
 		return fmt.Errorf("bpf probe: perf open: %w", errno)
@@ -393,7 +393,7 @@ func program(ringFD, countFD int, tag uint64, returning, outputPointer bool, out
 			jump(0x55, 0, 0, 0, "maperror")
 			jump(0x25, 8, 0, 8, "overflow")
 			emit(0x7b, 10, 8, -176, 0)
-			emit(0x79, 1, 6, 112, 0)
+			emit(0x79, 1, 6, argumentRegisterOffsets[0], 0)
 			emit(0x7b, 10, 1, -224, 0)
 			update(outputFD, -208, -224)
 			jump(0x55, 0, 0, 0, "maperror")
@@ -420,7 +420,7 @@ func program(ringFD, countFD int, tag uint64, returning, outputPointer bool, out
 			emit(0x79, 7, 0, 0, 0)
 			remove(outputFD, -208)
 			jump(0x55, 0, 0, 0, "maperror")
-			emit(0x79, 0, 6, 80, 0)
+			emit(0x79, 0, 6, returnRegisterOffset, 0)
 			emit(0xbc, 0, 0, 0, 0)
 			jump(0x55, 0, 0, 0, "outputdone") // CUresult/int low32
 			emit(0xbf, 1, 10, 0, 0)
@@ -450,18 +450,18 @@ func program(ringFD, countFD int, tag uint64, returning, outputPointer bool, out
 		label("outputdone")
 	}
 	if !returning {
-		offsets := []int16{112, 104, 96, 88, 72, 64}
+		offsets := argumentRegisterOffsets
 		for i, offset := range offsets {
 			emit(0x79, 1, 6, offset, 0)
 			emit(0x7b, 10, 1, int16(-144+8*i), 0)
 		}
 		emit(0xbf, 1, 10, 0, 0)
-		emit(0x07, 1, 0, 0, -96)
-		emit(0xb7, 2, 0, 0, 40)
-		emit(0x79, 3, 6, 152, 0)
-		emit(0x07, 3, 0, 0, 8)
+		emit(0x07, 1, 0, 0, int32(-144+8*len(offsets)))
+		emit(0xb7, 2, 0, 0, int32(8*(11-len(offsets))))
+		emit(0x79, 3, 6, stackPointerOffset, 0)
+		emit(0x07, 3, 0, 0, stackArgumentOffset)
 		emit(0x85, 0, 0, 0, 112)
-		emit(0xb7, 1, 0, 0, 0x3f)
+		emit(0xb7, 1, 0, 0, int32((1<<len(offsets))-1))
 		emit(0x55, 0, 0, 1, 0)
 		emit(0xb7, 1, 0, 0, 0x7ff)
 	} else {
@@ -469,7 +469,7 @@ func program(ringFD, countFD int, tag uint64, returning, outputPointer bool, out
 	}
 	emit(0x4f, 1, 9, 0, 0)
 	emit(0x7b, 10, 1, -32, 0) // argument and output presence flags
-	for i, offset := range []int16{80, 152, 128} {
+	for i, offset := range []int16{returnRegisterOffset, stackPointerOffset, instructionPointerOffset} {
 		emit(0x79, 1, 6, offset, 0)
 		emit(0x7b, 10, 1, int16(-56+8*i), 0)
 	}
