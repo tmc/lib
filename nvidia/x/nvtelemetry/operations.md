@@ -29,15 +29,33 @@ by the composition contract. A composable field is not a native reader receipt.
 
 | Source/field | Library path | Portable receipt | Remaining proof or implementation |
 | --- | --- | --- | --- |
-| Volatile corrected/uncorrected ECC | `NVMLHealthReader`, existing `Device.TotalEccErrors` | Exact uint64 and unsupported/denied/lost fixtures | Compiled independent ABI and physical NVML read |
-| Corrected/uncorrected remapped rows, pending/failure | Existing scalar `Device.RemappedRowsV1` | Separate fields, boolean units, per-query bounds | Compiled independent ABI and physical NVML read |
+| Volatile corrected/uncorrected ECC | `NVMLHealthReader`, existing `Device.TotalEccErrors` | Exact uint64 and unsupported/denied/lost fixtures | Retained frozen `62da` compiled C/Go native health receipt; exact-current-head device qualification remains a gate |
+| Corrected/uncorrected remapped rows, pending/failure | Existing scalar `Device.RemappedRowsV1` | Separate fields, boolean units, per-query bounds | Retained frozen `62da` compiled C/Go native health receipt; exact-current-head device qualification remains a gate |
 | Temperature, power, throttle bits | Existing NVML methods | Measured/unavailable fixtures | Exact-head physical NVML read; no thermal fault injection |
 | PCIe width/generation | Existing NVML methods | Canonical generation/lanes and identity controls | Physical supported-device read |
 | Selected NVLink states | Existing `Device.NvLinkState` | Selected indices, scoped boolean values | Physical link read; no implied traffic/peer identity |
 | XID critical events | `NVMLXIDReader`, existing event-set API | Timeout, partial bounded drain, UUID/type refusal, sticky cleanup | Compiled ABI, safe native registration/poll/close; no artificial XID fault |
-| Fabric/vendor health judgment | NVMLFabricReader uses existing version 3 query; raw mask/state/status/clique and separately labeled vendor summary | Host query fixtures, class separation, exact structure version and UUID controls | Compiled ABI and physical exact-version receipt pending; IMEX/DCGM field reader remains a separate implementation gap |
-| Device-to-device topology | NVMLFabricReader queries common ancestor for explicitly selected peers | Directed nominal edges, explicit validity policy, epoch, peer identity and expiry controls | Native topology receipt pending; remote NVLink PCI identity/link discovery is not implemented |
-| CPU pressure/host memory/RDMA/network/storage/BMC | Explicit GPU-joined bundle fields only | Failed RDMA and unsupported BMC fixtures; bounds and units | Documented source adapters, source-specific fixtures and real endpoints pending |
+| Fabric/vendor health judgment | NVMLFabricReader uses existing version 3 query; raw mask/state/status/clique and separately labeled vendor summary | Host query fixtures, class separation, exact structure version and UUID controls | Exact-version physical receipt pending; direct DCGM and IMEX adapters described below |
+| Device-to-device topology | NVMLFabricReader queries common ancestor for explicitly selected peers | Directed nominal edges, explicit validity policy, epoch, peer identity and expiry controls | Native topology receipt pending; selected remote NVLink PCI/type/version reader implemented, see [NVLINK.md](NVLINK.md) |
+| CPU pressure/host memory/RDMA/network/storage/BMC | `ebpfhost/hostmetrics`, `JoinNodeHealth`, `JoinRedfishHealth` | Linux v6.8 and DMTF Sensor v1.9.0 source-derived reader/strict health roundtrip controls; exact integers, bounded input, explicit joins, inactive/unknown sensor states | Actual authenticated BMC and physical proc/sysfs/NIC/RDMA/block endpoint comparison pending |
+
+Direct DCGM typed numeric fields now use an explicit configured device/group and
+per-field status/timing; unknown or unsupported fields are unavailable. Raw
+opaque vendor fields and IMEX domain/node metadata remain separately labeled
+with explicit status and privacy boundaries. Governed collection refuses opaque
+fields without an admitted numeric mapping; these adapters do not establish
+physical health, fabric connectivity, precise GPU ownership or sensor freshness.
+Native DCGM/IMEX receipts remain gates.
+
+Adjacent Linux and Redfish readers consume supplied artifacts without opening
+paths or issuing requests. Composition requires explicit node/device and clock
+identity; chassis power never becomes GPU power. Unknown sensor timestamps remain
+unknown. See [hostmetrics](../../../ebpfhost/hostmetrics/README.md) for supported
+source formats and [NVLINK.md](NVLINK.md) for selected-link remote PCI evidence.
+
+The frozen `62da` compiled C/Go health comparison is a bounded historical native
+receipt, including unsupported fields. It does not qualify every later candidate
+or every health source.
 
 `NVMLHealthReader` queries UUID before and after each batch and refuses handle
 identity changes. The constructor queries the NVML version and stores it in
@@ -145,7 +163,10 @@ writer byte/record limits, buffer capacity and reported loss. It is a host
 bounded-state regression, not a production soak or measured CPU/RSS/disk/
 network/overhead result. Retention tests also exercise repeated bounded writes,
 exclusive leases, interrupted pending recovery, corrupt/foreign/symlink state,
-configuration rollback and destination write failure. Real disk-quota ENOSPC,
+configuration rollback and destination write failure. `Retention.Status` now
+reports validated retained stream counts/bytes, pressure, errors and prune
+counters without requiring a retention mutation. This is bounded library state,
+not operating-system disk telemetry or a durability receipt. Real disk-quota ENOSPC,
 power-loss recovery, rolling upgrades, scheduler/namespace denial, multi-tenant
 authorization and production/comparative receipts remain separate evidence
 gates. Automatic process recovery and scheduler allocation discovery remain
