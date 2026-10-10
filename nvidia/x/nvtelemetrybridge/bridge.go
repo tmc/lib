@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -73,7 +74,7 @@ type Bridge struct {
 // New checks the map layout and adopts store on success. The caller closes
 // store if New fails. A newly created hash map has no snapshot until Publish.
 func New(store Store, info Info, opts Options) (*Bridge, error) {
-	if store == nil || info.Type != 1 || info.KeySize != KeySize || info.ValueSize != ValueSize || info.MaxEntries != 1 || info.BTFID != 0 || info.BTFKeyTypeID != 0 || info.BTFValueTypeID != 0 || info.BTFVmlinuxValueTypeID != 0 {
+	if nilStore(store) || info.Type != 1 || info.KeySize != KeySize || info.ValueSize != ValueSize || info.MaxEntries != 1 || info.BTFID != 0 || info.BTFKeyTypeID != 0 || info.BTFValueTypeID != 0 || info.BTFVmlinuxValueTypeID != 0 {
 		return nil, ErrLayout
 	}
 	if opts.OwnPin && !opts.RetainPin && (opts.RemovePin == nil || opts.PinPath == "" || info.ID == 0) {
@@ -104,9 +105,12 @@ type Snapshot struct {
 // Publish replaces the whole map value. Oversized or contradictory snapshots
 // are refused before the map is updated. now is the publication wall time.
 func (b *Bridge) Publish(manifest *nvtelemetry.Manifest, sample nvtelemetry.Sample, now time.Time) error {
+	if b == nil {
+		return ErrClosed
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.closed {
+	if b.closed || b.store == nil {
 		return ErrClosed
 	}
 	if b.opts.ReadOnly {
@@ -135,9 +139,12 @@ func (b *Bridge) Publish(manifest *nvtelemetry.Manifest, sample nvtelemetry.Samp
 // Wall time is sampled after Lookup so concurrent publication cannot create a
 // false future timestamp from a caller clock sampled before the lookup.
 func (b *Bridge) Read(maxAge time.Duration) (Snapshot, error) {
+	if b == nil {
+		return Snapshot{}, ErrClosed
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.closed {
+	if b.closed || b.store == nil {
 		return Snapshot{}, ErrClosed
 	}
 	if maxAge <= 0 {
@@ -161,8 +168,14 @@ func (b *Bridge) Read(maxAge time.Duration) (Snapshot, error) {
 // Close releases the descriptor once. Reused and retained pins survive. An
 // owned removal failure is returned alongside a descriptor-close failure.
 func (b *Bridge) Close() error {
+	if b == nil {
+		return ErrClosed
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.store == nil {
+		return ErrClosed
+	}
 	if b.closed {
 		return nil
 	}
@@ -198,3 +211,15 @@ func getString(src []byte) (string, error) {
 }
 func put64(dst []byte, n int64) { binary.LittleEndian.PutUint64(dst, uint64(n)) }
 func get64(src []byte) int64    { return int64(binary.LittleEndian.Uint64(src)) }
+
+func nilStore(store Store) bool {
+	if store == nil {
+		return true
+	}
+	v := reflect.ValueOf(store)
+	switch v.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return v.IsNil()
+	}
+	return false
+}

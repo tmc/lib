@@ -257,3 +257,22 @@ func TestFreshnessClockAfterLookup(t *testing.T) {
 		t.Fatalf("concurrent publication was mistaken for future data: %v", err)
 	}
 }
+
+func TestNilAndZeroBridge(t *testing.T) {
+	var store *memoryMap
+	if _, err := New(store, validInfo(), Options{}); !errors.Is(err, ErrLayout) {
+		t.Fatalf("typed nil store: %v", err)
+	}
+	var zero Bridge
+	for _, b := range []*Bridge{nil, &zero} {
+		if err := b.Publish(nil, nvtelemetry.Sample{}, time.Now()); !errors.Is(err, ErrClosed) {
+			t.Fatalf("uninitialized publish: %v", err)
+		}
+		if _, err := b.Read(time.Second); !errors.Is(err, ErrClosed) {
+			t.Fatalf("uninitialized read: %v", err)
+		}
+		if err := b.Close(); !errors.Is(err, ErrClosed) {
+			t.Fatalf("uninitialized close: %v", err)
+		}
+	}
+}
