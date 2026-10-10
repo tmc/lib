@@ -3,6 +3,10 @@ package tracecontract
 import (
 	"encoding/json"
 	"fmt"
+	"math"
+	"strings"
+
+	"golang.org/x/mod/semver"
 	"sort"
 
 	"github.com/tmc/lib/nvidia/x/perfetto"
@@ -154,6 +158,10 @@ func EvaluateRequirements(reqs []Requirement, ev EvidenceContext) Admission {
 
 	for _, req := range sortedReqs {
 		gate, code, failReason := evaluateOneRequirement(req, ev)
+		if _, duplicate := gates[req.Name]; duplicate {
+			gate = Gate{Disposition: "failed", Reason: "duplicate requirement name", Provenance: "requirement definition"}
+			code, failReason = ReasonEvidenceUnavailable, gate.Reason
+		}
 		gates[req.Name] = gate
 		if gate.Disposition != "passed" && firstFailCode == "" {
 			firstFailCode = code
@@ -181,6 +189,33 @@ func EvaluateRequirements(reqs []Requirement, ev EvidenceContext) Admission {
 }
 
 func evaluateOneRequirement(req Requirement, ev EvidenceContext) (Gate, string, string) {
+	refuse := func(code, reason string) (Gate, string, string) {
+		return Gate{Disposition: "failed", Reason: reason, Provenance: "evaluated evidence"}, code, reason
+	}
+	if req.Name == "" || req.MaxUncertaintyNS < 0 || math.IsNaN(req.MinProbeCoverage) || math.IsInf(req.MinProbeCoverage, 0) || req.MinProbeCoverage < 0 || req.MinProbeCoverage > 1 {
+		return refuse(ReasonEvidenceUnavailable, "invalid requirement")
+	}
+	if ev.Receipt.ClockUncertaintyNS != nil && *ev.Receipt.ClockUncertaintyNS < 0 {
+		return refuse(ReasonEvidenceUnavailable, "negative clock uncertainty")
+	}
+	for _, iv := range ev.Intervals {
+		if iv.End < iv.Start {
+			return refuse(ReasonCaptureBoundsExceeded, "inverted evidence interval")
+		}
+		if ev.Receipt.CaptureBounds != nil {
+			bounds := ev.Receipt.CaptureBounds
+			if bounds.End < bounds.Start {
+				return refuse(ReasonCaptureBoundsExceeded, "inverted capture bounds")
+			}
+			if (req.ClockDomain != "" || req.MaxUncertaintyNS > 0) && bounds.Clock != "" && iv.Clock != bounds.Clock {
+				return refuse(ReasonClockDomainMismatch, "interval and capture clocks differ")
+			}
+		}
+		if req.ClockDomain != "" && iv.Clock != req.ClockDomain {
+			return refuse(ReasonClockDomainMismatch, "interval clock does not match requirement")
+		}
+	}
+
 	if req.RequireReturn && !ev.HasReturn {
 		return Gate{
 			Disposition: "failed",
@@ -231,7 +266,7 @@ func evaluateOneRequirement(req Requirement, ev EvidenceContext) (Gate, string, 
 				Provenance:  "trace receipt",
 			}, ReasonBackendUnsupported, fmt.Sprintf("backend %q unsupported", req.Backend)
 		}
-		if req.MinVersion != "" && backendVer != "" && backendVer < req.MinVersion {
+		if req.MinVersion != "" && (!semver.IsValid("v"+strings.TrimPrefix(backendVer, "v")) || !semver.IsValid("v"+strings.TrimPrefix(req.MinVersion, "v")) || semver.Compare("v"+strings.TrimPrefix(backendVer, "v"), "v"+strings.TrimPrefix(req.MinVersion, "v")) < 0) {
 			return Gate{
 				Disposition: "unsupported",
 				Reason:      fmt.Sprintf("backend %q version %q below required %q", req.Backend, backendVer, req.MinVersion),
@@ -249,7 +284,7 @@ func evaluateOneRequirement(req Requirement, ev EvidenceContext) (Gate, string, 
 				Provenance:  "trace receipt",
 			}, ReasonProbeMissing, fmt.Sprintf("probe %q missing", req.Probe)
 		}
-		if req.MinProbeCoverage > 0 && cov.Ratio < req.MinProbeCoverage {
+		if math.IsNaN(cov.Ratio) || math.IsInf(cov.Ratio, 0) || cov.Ratio < 0 || cov.Ratio > 1 || cov.Ratio < req.MinProbeCoverage {
 			return Gate{
 				Disposition: "failed",
 				Reason:      fmt.Sprintf("probe %q coverage ratio %.2f below required %.2f", req.Probe, cov.Ratio, req.MinProbeCoverage),
@@ -328,7 +363,7 @@ func evaluateOneRequirement(req Requirement, ev EvidenceContext) (Gate, string, 
 				Provenance:  "trace receipt",
 			}, ReasonEvidenceUnavailable, "correlation unassessed"
 		}
-		if corr.Unmatched > 0 || corr.Ambiguous > 0 || corr.Missing > 0 || corr.Status == "unmatched" || corr.Status == "ambiguous" {
+		if corr.Unmatched > 0 || corr.Ambiguous > 0 || corr.Missing > 0 || corr.Matched == 0 || corr.Status != "exact" {
 			return Gate{
 				Disposition: "failed",
 				Reason:      fmt.Sprintf("correlation incomplete: %d unmatched, %d ambiguous, %d missing", corr.Unmatched, corr.Ambiguous, corr.Missing),
@@ -345,7 +380,7 @@ func evaluateOneRequirement(req Requirement, ev EvidenceContext) (Gate, string, 
 				Provenance:  "intervention context",
 			}, ReasonInterventionMissing, "intervention receipt missing"
 		}
-		if ev.Intervention.ControlSHA256 == "" || ev.Intervention.InterventionSHA256 == "" {
+		if !validHash(ev.Intervention.ControlSHA256) || !validHash(ev.Intervention.InterventionSHA256) {
 			return Gate{
 				Disposition: "failed",
 				Reason:      "control receipt missing or unbound",
@@ -385,6 +420,9 @@ func evaluateOneRequirement(req Requirement, ev EvidenceContext) (Gate, string, 
 // fully attributed Finding. If admission fails, the returned Finding has Class
 // FindingUnavailable, Admission.Admitted false, and the stable ReasonCode.
 func Admit(id, rule string, targetClass FindingClass, msg string, value *float64, unit string, reqs []Requirement, ev EvidenceContext) Finding {
+	if targetClass == FindingExperimentallyConfirmed {
+		reqs = append(append([]Requirement(nil), reqs...), Requirement{Name: "experimental_control", RequireControl: true})
+	}
 	admission := EvaluateRequirements(reqs, ev)
 	class := targetClass
 	if !admission.Admitted {
