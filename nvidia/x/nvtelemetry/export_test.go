@@ -16,8 +16,8 @@ func ExampleWriteExposition() {
 	// Output:
 	// # TYPE nvtelemetry_power_milliwatts gauge
 	// # TYPE nvtelemetry_power_milliwatts_available gauge
-	// nvtelemetry_power_milliwatts{device_uuid="GPU-a"} 12500
-	// nvtelemetry_power_milliwatts_available{device_uuid="GPU-a"} 1
+	// nvtelemetry_power_milliwatts{device_uuid="GPU-a",evidence="measured",export_schema="metrics.v1",backend_status="unknown",source_status="unknown",native_origin_status="unknown",clock_domain_known="false",sensor_timestamp_known="false",wall_uncertainty_known="false",calibration_known="false"} 12500
+	// nvtelemetry_power_milliwatts_available{device_uuid="GPU-a",evidence="measured",export_schema="metrics.v1",backend_status="unknown",source_status="unknown",native_origin_status="unknown",clock_domain_known="false",sensor_timestamp_known="false",wall_uncertainty_known="false",calibration_known="false"} 1
 	// <nil>
 }
 

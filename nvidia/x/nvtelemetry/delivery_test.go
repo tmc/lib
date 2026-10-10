@@ -147,8 +147,15 @@ func TestDeliveryCanonicalEncoderReceiver(t *testing.T) {
 		t.Fatal("counter semantics lost")
 	}
 	for _, p := range []point{gauge.Gauge.Points[0], counter.Sum.Points[0]} {
-		if p.Timestamp != "100" || len(p.Attributes) != 1 || p.Attributes[0].Key != "nvtelemetry.device.uuid" || p.Attributes[0].Value.String != "GPU-a" {
+		if p.Timestamp != "100" || len(p.Attributes) < 1 || p.Attributes[0].Key != "nvtelemetry.device.uuid" || p.Attributes[0].Value.String != "GPU-a" {
 			t.Fatal("identity or time lost")
+		}
+		attrs := map[string]string{}
+		for _, a := range p.Attributes {
+			attrs[a.Key] = a.Value.String
+		}
+		if attrs["nvtelemetry.evidence"] != "measured" || attrs["nvtelemetry.source_status"] != "unknown" || attrs["nvtelemetry.sensor_timestamp_known"] != "false" || attrs["nvtelemetry.wall_uncertainty_known"] != "false" || attrs["nvtelemetry.calibration_known"] != "false" {
+			t.Fatal("evidence or unknown clock status lost", attrs)
 		}
 	}
 }

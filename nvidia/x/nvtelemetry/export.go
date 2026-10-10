@@ -19,9 +19,17 @@ type ExportOptions struct {
 	OpenMetrics           bool
 	CounterStartUnixNanos int64
 	HasCounterStart       bool
+	// ClockDomain identifies the caller-declared fixed clock cohort. Empty is unknown.
+	ClockDomain string
+	// HasClockCalibration distinguishes a known zero bound from an unknown bound.
+	HasClockCalibration         bool
+	ClockCalibrationBoundsNanos int64
 }
 
 func exportLimits(o ExportOptions) (int, int, error) {
+	if !exportText(o.ClockDomain) || o.ClockCalibrationBoundsNanos < 0 || !o.HasClockCalibration && o.ClockCalibrationBoundsNanos != 0 {
+		return 0, 0, fmt.Errorf("export: invalid clock metadata")
+	}
 	n, b := o.MaxReadings, o.MaxBytes
 	if n == 0 {
 		n = 4096
@@ -49,7 +57,108 @@ func exportWrite(w io.Writer, data []byte, limit int) error {
 	return e
 }
 
+func exportText(s string) bool {
+	if len(s) > 256 || !utf8.ValidString(s) {
+		return false
+	}
+	for _, c := range s {
+		if !unicode.IsPrint(c) {
+			return false
+		}
+	}
+	return true
+}
+
+type exportLabel struct{ key, value string }
+
+func exportLabels(r Reading, o ExportOptions) []exportLabel {
+	labels := []exportLabel{
+		{"device_uuid", r.DeviceUUID}, {"evidence", string(r.Evidence)},
+		{"export_schema", "metrics.v1"}, {"backend_status", "unknown"},
+		{"source_status", "unknown"}, {"native_origin_status", "unknown"},
+		{"clock_domain_known", strconv.FormatBool(o.ClockDomain != "")},
+		{"sensor_timestamp_known", strconv.FormatBool(r.HasSourceTimestamp)},
+		{"wall_uncertainty_known", strconv.FormatBool(r.HasWallClockUncertainty)},
+		{"calibration_known", strconv.FormatBool(o.HasClockCalibration)},
+	}
+	if r.Backend != "" {
+		labels[3].value = "reported"
+		labels = append(labels, exportLabel{"backend", r.Backend})
+	}
+	if r.Source != nil {
+		labels[4].value = "reported"
+		labels[5].value = "reported"
+		labels = append(labels, exportLabel{"source_producer", r.Source.Producer}, exportLabel{"source_version", r.Source.ProducerVersion}, exportLabel{"source_native_origin", r.Source.NativeOrigin})
+	}
+	if o.ClockDomain != "" {
+		labels = append(labels, exportLabel{"clock_domain", o.ClockDomain})
+	}
+	if r.HasSourceTimestamp {
+		labels = append(labels, exportLabel{"sensor_clock_domain", r.SourceTimestampDomain})
+	}
+	return labels
+}
+
+func expositionLabels(labels []exportLabel) string {
+	var b bytes.Buffer
+	b.WriteByte('{')
+	for i, l := range labels {
+		if i != 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(l.key)
+		b.WriteByte('=')
+		b.WriteString(strconv.Quote(l.value))
+	}
+	b.WriteByte('}')
+	return b.String()
+}
+
+func otlpAttributes(r Reading, o ExportOptions) []any {
+	var attrs []any
+	for _, l := range exportLabels(r, o) {
+		key := "nvtelemetry." + l.key
+		if l.key == "device_uuid" {
+			key = "nvtelemetry.device.uuid"
+		}
+		attrs = append(attrs, map[string]any{"key": key, "value": map[string]string{"stringValue": l.value}})
+	}
+	add := func(key string, value int64) {
+		attrs = append(attrs, map[string]any{"key": "nvtelemetry." + key, "value": map[string]string{"intValue": strconv.FormatInt(value, 10)}})
+	}
+	if r.HasSourceTimestamp {
+		add("sensor_timestamp_nanos", r.SourceTimestamp)
+	}
+	if r.HasWallClockUncertainty {
+		add("wall_uncertainty_nanos", r.WallClockUncertaintyNanos)
+	}
+	if o.HasClockCalibration {
+		add("calibration_bounds_nanos", o.ClockCalibrationBoundsNanos)
+	}
+	return attrs
+}
+
 func exportReading(r Reading) error {
+	if !exportText(r.Backend) || !exportText(r.SourceTimestampDomain) {
+		return fmt.Errorf("export: invalid provenance")
+	}
+	if err := ValidateReadingSource(r.Source); err != nil {
+		return fmt.Errorf("export: source: %w", err)
+	}
+	if err := validateManagedValue(r); err != nil {
+		return fmt.Errorf("export: source value: %w", err)
+	}
+	if r.Source != nil {
+		for _, s := range []string{r.Source.Producer, r.Source.ProducerVersion, r.Source.NativeOrigin} {
+			if !exportText(s) {
+				return fmt.Errorf("export: invalid source label")
+			}
+		}
+	}
+	if r.HasSourceTimestamp && r.SourceTimestampDomain == "" || !r.HasSourceTimestamp && (r.SourceTimestamp != 0 || r.SourceTimestampDomain != "") || r.WallClockUncertaintyNanos < 0 || !r.HasWallClockUncertainty && r.WallClockUncertaintyNanos != 0 {
+		return fmt.Errorf("export: contradictory clock metadata")
+	}
+
 	if !utf8.ValidString(r.DeviceUUID) {
 		return fmt.Errorf("export: invalid utf-8 device identity")
 	}
@@ -69,7 +178,10 @@ func exportReading(r Reading) error {
 }
 
 // WriteExposition emits canonical-unit private metrics and explicit availability
-// gauges. Raw source labels are never copied to exported metric labels.
+// gauges. Evidence and reported producer/backend metadata use at most 16 fixed
+// labels; raw source IDs and labels are omitted. Clock presence flags distinguish
+// known zero from unknown; numeric clock bounds remain in diagnostic JSON or OTLP.
+// Reported native origin does not establish independent acquisition.
 func WriteExposition(w io.Writer, readings []Reading, o ExportOptions) error {
 	n, b, e := exportLimits(o)
 	if e != nil {
@@ -100,7 +212,7 @@ func WriteExposition(w io.Writer, readings []Reading, o ExportOptions) error {
 			return fmt.Errorf("export: duplicate series")
 		}
 		seen[key] = true
-		label := "{device_uuid=" + strconv.Quote(r.DeviceUUID) + "}"
+		label := expositionLabels(exportLabels(r, o))
 		name := "nvtelemetry_" + r.Name
 		kind, ok := LookupMetricKind(r.Name)
 		if !ok || kind == KindBitmask || kind == KindEvent {
@@ -143,6 +255,11 @@ func WriteExposition(w io.Writer, readings []Reading, o ExportOptions) error {
 // WriteOTLPMetrics writes an OTLP/HTTP JSON ExportMetricsServiceRequest. Gauges
 // have no invented start time. Cumulative counters require an explicit epoch.
 // Bitmasks/events and unavailable readings are refused, not miscast as gauges.
+// Point attributes preserve evidence, bounded reported provenance, and clock
+// presence. Known clock bounds use exact decimal intValue strings. timeUnixNano
+// remains the collector wall timestamp, not a sensor timestamp. Attribute names
+// have the nvtelemetry. prefix followed by the exposition label name, except
+// device_uuid, which uses nvtelemetry.device.uuid.
 func WriteOTLPMetrics(w io.Writer, readings []Reading, o ExportOptions) error {
 	n, b, e := exportLimits(o)
 	if e != nil {
@@ -176,7 +293,7 @@ func WriteOTLPMetrics(w io.Writer, readings []Reading, o ExportOptions) error {
 		if !ok || kind == KindBitmask || kind == KindEvent {
 			return fmt.Errorf("export: unsupported metric kind")
 		}
-		point := map[string]any{"timeUnixNano": strconv.FormatInt(r.TimestampUnix, 10), "attributes": []any{map[string]any{"key": "nvtelemetry.device.uuid", "value": map[string]string{"stringValue": r.DeviceUUID}}}}
+		point := map[string]any{"timeUnixNano": strconv.FormatInt(r.TimestampUnix, 10), "attributes": otlpAttributes(r, o)}
 		if r.IsInt {
 			if r.IntValue > math.MaxInt64 {
 				return fmt.Errorf("export: otlp signed integer overflow")
