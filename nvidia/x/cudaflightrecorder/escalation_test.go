@@ -51,6 +51,7 @@ func TestStateMachineLifecycle(t *testing.T) {
 	budgets.CooldownDuration = 2 * time.Second
 
 	coord, err := cudaflightrecorder.NewEscalationCoordinator(rec, budgets,
+		cudaflightrecorder.WithResourceSampler(&cudaflightrecorder.FakeResourceSampler{}),
 		cudaflightrecorder.WithClock(fakeClock),
 	)
 	if err != nil {
@@ -147,6 +148,7 @@ func TestTriggerHysteresisAndStorm(t *testing.T) {
 	budgets.CooldownDuration = 2 * time.Second
 
 	coord, err := cudaflightrecorder.NewEscalationCoordinator(rec, budgets,
+		cudaflightrecorder.WithResourceSampler(&cudaflightrecorder.FakeResourceSampler{}),
 		cudaflightrecorder.WithClock(fakeClock),
 	)
 	if err != nil {
@@ -220,6 +222,7 @@ func TestTenantBudgetIsolation(t *testing.T) {
 	budgets.CooldownDuration = 100 * time.Millisecond
 
 	coord, err := cudaflightrecorder.NewEscalationCoordinator(rec, budgets,
+		cudaflightrecorder.WithResourceSampler(&cudaflightrecorder.FakeResourceSampler{}),
 		cudaflightrecorder.WithClock(fakeClock),
 	)
 	if err != nil {
@@ -304,6 +307,7 @@ func TestPreTriggerEvidencePreserved(t *testing.T) {
 
 	bufFactory := cudaflightrecorder.NewBufferWriterFactory()
 	coord, err := cudaflightrecorder.NewEscalationCoordinator(rec, budgets,
+		cudaflightrecorder.WithResourceSampler(&cudaflightrecorder.FakeResourceSampler{}),
 		cudaflightrecorder.WithClock(fakeClock),
 		cudaflightrecorder.WithCaptureWriterFactory(bufFactory),
 	)
@@ -391,6 +395,7 @@ func TestCUPTIOwnershipRefusalNoTheft(t *testing.T) {
 	budgets.HysteresisCount = 1
 
 	coord, err := cudaflightrecorder.NewEscalationCoordinator(rec, budgets,
+		cudaflightrecorder.WithResourceSampler(&cudaflightrecorder.FakeResourceSampler{}),
 		cudaflightrecorder.WithCUPTINegotiator(fakeNegotiator),
 	)
 	if err != nil {
@@ -456,6 +461,7 @@ func TestWriterFailurePropagated(t *testing.T) {
 	budgets.HysteresisCount = 1
 
 	coord, err := cudaflightrecorder.NewEscalationCoordinator(rec, budgets,
+		cudaflightrecorder.WithResourceSampler(&cudaflightrecorder.FakeResourceSampler{}),
 		cudaflightrecorder.WithCaptureWriterFactory(&failingWriterFactory{failAfter: 10}),
 	)
 	if err != nil {
@@ -500,7 +506,7 @@ func TestCancellationSafety(t *testing.T) {
 	budgets := cudaflightrecorder.QualificationBudgets()
 	budgets.HysteresisCount = 1
 
-	coord, err := cudaflightrecorder.NewEscalationCoordinator(rec, budgets)
+	coord, err := cudaflightrecorder.NewEscalationCoordinator(rec, budgets, cudaflightrecorder.WithResourceSampler(&cudaflightrecorder.FakeResourceSampler{}))
 	if err != nil {
 		t.Fatalf("New coordinator: %v", err)
 	}
@@ -536,7 +542,7 @@ func TestIdempotentShutdown(t *testing.T) {
 	}
 	defer rec.Stop()
 
-	coord, err := cudaflightrecorder.NewEscalationCoordinator(rec, cudaflightrecorder.QualificationBudgets())
+	coord, err := cudaflightrecorder.NewEscalationCoordinator(rec, cudaflightrecorder.QualificationBudgets(), cudaflightrecorder.WithResourceSampler(&cudaflightrecorder.FakeResourceSampler{}))
 	if err != nil {
 		t.Fatalf("New coordinator: %v", err)
 	}
@@ -584,10 +590,10 @@ func TestEscalationStressAndRace(t *testing.T) {
 	budgets := cudaflightrecorder.DefaultBudgets()
 	budgets.HysteresisCount = 1
 	budgets.CooldownDuration = 10 * time.Millisecond
-	budgets.MaxConcurrentCaptures = 2
+	budgets.MaxConcurrentCaptures = 1
 	budgets.MaxTenantConcurrency = 1
 
-	coord, err := cudaflightrecorder.NewEscalationCoordinator(rec, budgets)
+	coord, err := cudaflightrecorder.NewEscalationCoordinator(rec, budgets, cudaflightrecorder.WithResourceSampler(&cudaflightrecorder.FakeResourceSampler{}))
 	if err != nil {
 		t.Fatalf("New coordinator: %v", err)
 	}

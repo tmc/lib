@@ -194,7 +194,7 @@ func ExampleEscalationCoordinator() {
 	budgets := cudaflightrecorder.QualificationBudgets()
 	budgets.HysteresisCount = 1
 
-	coord, err := cudaflightrecorder.NewEscalationCoordinator(rec, budgets)
+	coord, err := cudaflightrecorder.NewEscalationCoordinator(rec, budgets, cudaflightrecorder.WithResourceSampler(&cudaflightrecorder.FakeResourceSampler{}))
 	if err != nil {
 		log.Fatal(err)
 	}

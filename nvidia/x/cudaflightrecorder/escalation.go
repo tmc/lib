@@ -3,13 +3,14 @@ package cudaflightrecorder
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"time"
 
@@ -40,8 +41,8 @@ const (
 // Budgets defines both enforceable hard limits and measured targets for continuous
 // flight recording and incident escalation.
 //
-// Hard limits (such as ring records, retained bytes, capture duration, and concurrency)
-// are strictly enforced.
+// Ring capacity, per-bundle byte count, and capture concurrency are enforced.
+// Capture duration uses context cancellation; providers and writers must cooperate.
 //
 // Measured targets (such as CPU percent and RSS bytes) are evaluated periodically via
 // sampled checks over an explicit measurement window. They represent measured target
@@ -54,8 +55,8 @@ type Budgets struct {
 
 	// Enforceable hard limits:
 	MaxRingRecords           int           `json:"max_ring_records"`             // Upper bound on in-memory ring records
-	MaxRetainedBytes         int64         `json:"max_retained_bytes"`           // Upper bound on retained capture bundle bytes
-	MaxCaptureDuration       time.Duration `json:"max_capture_duration"`         // Hard timeout per incident capture
+	MaxRetainedBytes         int64         `json:"max_retained_bytes"`           // Per-bundle byte limit; not aggregate storage retention
+	MaxCaptureDuration       time.Duration `json:"max_capture_duration"`         // Context timeout; providers and writers must honor cancellation
 	MaxConcurrentCaptures    int           `json:"max_concurrent_captures"`      // Max active captures across all tenants
 	MaxTenantConcurrency     int           `json:"max_tenant_concurrency"`       // Max active captures for a single tenant
 	MaxTenantCapturesPerHour int           `json:"max_tenant_captures_per_hour"` // Rate limit per tenant per hour
@@ -67,7 +68,7 @@ type Budgets struct {
 	MaxRetainedReceipts int           `json:"max_retained_receipts"` // Bounded ring capacity for incident receipts
 }
 
-// DefaultBudgets returns conservative production defaults.
+// DefaultBudgets returns conservative initial limits for snapshot capture.
 func DefaultBudgets() Budgets {
 	return Budgets{
 		CPUWindow:                1 * time.Second,
@@ -195,7 +196,9 @@ type RealClock struct{}
 func (RealClock) Now() time.Time { return time.Now() }
 
 // NowMonotonic returns a nanosecond monotonic timestamp.
-func (RealClock) NowMonotonic() int64 { return time.Now().UnixNano() }
+var escalationEpoch = time.Now()
+
+func (RealClock) NowMonotonic() int64 { return time.Since(escalationEpoch).Nanoseconds() }
 
 // NowUnix returns current Unix time in nanoseconds.
 func (RealClock) NowUnix() int64 { return time.Now().UnixNano() }
@@ -252,15 +255,18 @@ type ResourceSampler interface {
 	SampleUsage(ctx context.Context) (cpuPercent float64, rssBytes uint64, err error)
 }
 
-// HostResourceSampler samples process resource utilization.
-type HostResourceSampler struct{}
+// HostResourceSampler measures process CPU and resident memory over Window.
+// A zero Window selects one second. CPU is expressed as percent of one CPU.
+type HostResourceSampler struct{ Window time.Duration }
 
-// SampleUsage returns current process RSS and estimated CPU usage.
-func (HostResourceSampler) SampleUsage(ctx context.Context) (float64, uint64, error) {
-	var m runtime.MemStats
-	runtime.ReadMemStats(&m)
-	// Return Sys as upper bound of host memory footprint allocated from OS
-	return 0.0, m.Sys, nil
+// SampleUsage measures usage over a cancellable window. Unsupported platforms
+// return an error rather than reporting invented zero-valued measurements.
+func (s HostResourceSampler) SampleUsage(ctx context.Context) (float64, uint64, error) {
+	window := s.Window
+	if window <= 0 {
+		window = time.Second
+	}
+	return sampleHostUsage(ctx, window)
 }
 
 // FakeResourceSampler provides scripted resource measurements for testing.
@@ -376,7 +382,7 @@ func (d *DirectoryWriterFactory) CreateWriter(incidentID string, tenantID string
 	if err := os.MkdirAll(d.dir, 0755); err != nil {
 		return nil, nil, fmt.Errorf("create incident dir: %w", err)
 	}
-	name := fmt.Sprintf("incident-%s-%s.tar", tenantID, incidentID)
+	name := fmt.Sprintf("incident-%x-%x.tar", sha256.Sum256([]byte(tenantID)), sha256.Sum256([]byte(incidentID)))
 	path := filepath.Join(d.dir, name)
 	f, err := os.Create(path)
 	if err != nil {
@@ -385,16 +391,21 @@ func (d *DirectoryWriterFactory) CreateWriter(incidentID string, tenantID string
 	return f, f.Close, nil
 }
 
-// BufferWriterFactory writes incident bundles to an in-memory buffer.
+// BufferWriterFactory retains up to 100 incident bundles in memory.
+// Each bundle is independently byte-limited by the coordinator; this factory
+// does not enforce an aggregate byte limit. Access Buffers only after Trigger returns.
 type BufferWriterFactory struct {
-	mu      sync.Mutex
-	Buffers map[string]*bytes.Buffer
+	mu       sync.Mutex
+	Buffers  map[string]*bytes.Buffer
+	order    []string
+	capacity int
 }
 
 // NewBufferWriterFactory creates an in-memory writer factory.
 func NewBufferWriterFactory() *BufferWriterFactory {
 	return &BufferWriterFactory{
-		Buffers: make(map[string]*bytes.Buffer),
+		Buffers:  make(map[string]*bytes.Buffer),
+		capacity: 100,
 	}
 }
 
@@ -402,6 +413,18 @@ func NewBufferWriterFactory() *BufferWriterFactory {
 func (b *BufferWriterFactory) CreateWriter(incidentID string, tenantID string) (io.Writer, func() error, error) {
 	buf := new(bytes.Buffer)
 	b.mu.Lock()
+	if b.Buffers == nil {
+		b.Buffers = make(map[string]*bytes.Buffer)
+	}
+	capacity := b.capacity
+	if capacity <= 0 {
+		capacity = 100
+	}
+	if len(b.order) >= capacity {
+		delete(b.Buffers, b.order[0])
+		b.order = b.order[1:]
+	}
+	b.order = append(b.order, incidentID)
 	b.Buffers[incidentID] = buf
 	b.mu.Unlock()
 	return buf, func() error { return nil }, nil
@@ -438,7 +461,9 @@ func WithCaptureWriterFactory(f CaptureWriterFactory) EscalationOption {
 	}
 }
 
-// EscalationCoordinator coordinates continuous observation and budgeted escalation.
+// EscalationCoordinator creates bounded snapshots of an existing Recorder.
+// It does not start native acquisition or change its fidelity. Snapshot storage
+// retention and deletion are the writer factory owner's responsibility.
 type EscalationCoordinator struct {
 	recorder *Recorder
 	budgets  Budgets
@@ -490,6 +515,9 @@ func NewEscalationCoordinator(rec *Recorder, budgets Budgets, opts ...Escalation
 	if budgets.MaxConcurrentCaptures <= 0 {
 		budgets.MaxConcurrentCaptures = 1
 	}
+	if budgets.MaxConcurrentCaptures > 1 {
+		return nil, fmt.Errorf("cudaflightrecorder: concurrent snapshots: %w", cudaerrors.ErrUnsupported)
+	}
 	if budgets.MaxTenantConcurrency <= 0 {
 		budgets.MaxTenantConcurrency = 1
 	}
@@ -509,11 +537,18 @@ func NewEscalationCoordinator(rec *Recorder, budgets Budgets, opts ...Escalation
 		budgets.MaxRetainedReceipts = 100
 	}
 
+	rec.mu.Lock()
+	capacity := len(rec.records)
+	rec.mu.Unlock()
+	if capacity > budgets.MaxRingRecords {
+		return nil, fmt.Errorf("cudaflightrecorder: recorder capacity %d exceeds ring budget %d", capacity, budgets.MaxRingRecords)
+	}
+
 	ec := &EscalationCoordinator{
 		recorder:             rec,
 		budgets:              budgets,
 		clock:                RealClock{},
-		sampler:              HostResourceSampler{},
+		sampler:              HostResourceSampler{Window: budgets.CPUWindow},
 		negotiator:           DefaultCUPTINegotiator{},
 		writerFact:           NewBufferWriterFactory(),
 		state:                StateIdle,
@@ -582,7 +617,8 @@ func (ec *EscalationCoordinator) CooldownRemaining() time.Duration {
 }
 
 // Trigger evaluates an incident escalation request against declared budgets and state.
-// If admitted, it captures an incident bundle, enforces hard limits, and records the receipt.
+// If admitted, it snapshots the recorder, enforces byte and concurrency limits,
+// and records the receipt. It does not start a new acquisition session.
 // If refused, it records the refusal reason and trigger evidence, returning ErrEscalationRefused.
 func (ec *EscalationCoordinator) Trigger(ctx context.Context, req TriggerRequest) (receipt *IncidentReceipt, err error) {
 	if req.TenantID == "" {
@@ -618,15 +654,14 @@ func (ec *EscalationCoordinator) Trigger(ctx context.Context, req TriggerRequest
 		return receipt, fmt.Errorf("%w: coordinator is not armed", ErrEscalationRefused)
 	}
 
-	// 4. Check cooldown
+	// Cooldown remains binding even after Disarm and Arm.
+	if now.Before(ec.cooldownUntil) {
+		receipt := ec.recordRefusalLocked(incidentID, now, req, RefusalCooldownActive,
+			fmt.Sprintf("cooldown active (%v remaining)", ec.cooldownUntil.Sub(now)))
+		ec.mu.Unlock()
+		return receipt, fmt.Errorf("%w: cooldown active", ErrEscalationRefused)
+	}
 	if ec.state == StateCooldown {
-		if now.Before(ec.cooldownUntil) {
-			receipt := ec.recordRefusalLocked(incidentID, now, req, RefusalCooldownActive,
-				fmt.Sprintf("cooldown active (%v remaining)", ec.cooldownUntil.Sub(now)))
-			ec.mu.Unlock()
-			return receipt, fmt.Errorf("%w: cooldown active", ErrEscalationRefused)
-		}
-		// Cooldown elapsed, auto-rearm
 		ec.state = StateArmed
 	}
 
@@ -644,6 +679,23 @@ func (ec *EscalationCoordinator) Trigger(ctx context.Context, req TriggerRequest
 			fmt.Sprintf("tenant %s active captures %d reached limit %d", req.TenantID, ec.activeTenants[req.TenantID], ec.budgets.MaxTenantConcurrency))
 		ec.mu.Unlock()
 		return receipt, fmt.Errorf("%w: tenant concurrency limit reached", ErrEscalationRefused)
+	}
+
+	// Expire inactive keys and refuse new keys beyond the bounded tracking table.
+	for tenant, timestamps := range ec.tenantHourlyCaptures {
+		if len(timestamps) == 0 || !timestamps[len(timestamps)-1].After(now.Add(-time.Hour)) {
+			delete(ec.tenantHourlyCaptures, tenant)
+		}
+	}
+	for key, timestamps := range ec.triggerHistory {
+		if len(timestamps) == 0 || !timestamps[len(timestamps)-1].After(now.Add(-ec.budgets.HysteresisWindow)) {
+			delete(ec.triggerHistory, key)
+		}
+	}
+	if _, exists := ec.tenantHourlyCaptures[req.TenantID]; !exists && len(ec.tenantHourlyCaptures) >= 1024 {
+		receipt := ec.recordRefusalLocked(incidentID, now, req, "tracking_capacity", "tenant tracking capacity reached")
+		ec.mu.Unlock()
+		return receipt, fmt.Errorf("%w: tenant tracking capacity reached", ErrEscalationRefused)
 	}
 
 	// 7. Tenant hourly rate limit check
@@ -667,6 +719,12 @@ func (ec *EscalationCoordinator) Trigger(ctx context.Context, req TriggerRequest
 	if metricKey == "" {
 		metricKey = req.Reason
 	}
+	metricKey = fmt.Sprintf("%d:%s%s", len(req.TenantID), req.TenantID, metricKey)
+	if _, exists := ec.triggerHistory[metricKey]; !exists && len(ec.triggerHistory) >= 1024 {
+		receipt := ec.recordRefusalLocked(incidentID, now, req, "tracking_capacity", "trigger tracking capacity reached")
+		ec.mu.Unlock()
+		return receipt, fmt.Errorf("%w: trigger tracking capacity reached", ErrEscalationRefused)
+	}
 	windowCutoff := now.Add(-ec.budgets.HysteresisWindow)
 	var filteredHistory []time.Time
 	for _, t := range ec.triggerHistory[metricKey] {
@@ -684,12 +742,33 @@ func (ec *EscalationCoordinator) Trigger(ctx context.Context, req TriggerRequest
 		return receipt, fmt.Errorf("%w: trigger hysteresis not met", ErrEscalationRefused)
 	}
 
-	// Clear hysteresis after satisfying threshold
+	// Reserve admission before resource sampling or lease acquisition can block.
 	delete(ec.triggerHistory, metricKey)
+	ec.activeCaptures++
+	ec.activeTenants[req.TenantID]++
+	ec.state = StateCapturing
 	ec.mu.Unlock()
+	defer func() {
+		ec.mu.Lock()
+		defer ec.mu.Unlock()
+		ec.activeCaptures--
+		ec.activeTenants[req.TenantID]--
+		if ec.activeTenants[req.TenantID] == 0 {
+			delete(ec.activeTenants, req.TenantID)
+		}
+		if ec.closed {
+			ec.state = StateStopped
+		} else if ec.activeCaptures == 0 {
+			ec.state = StateCooldown
+			ec.cooldownUntil = ec.clock.Now().Add(ec.budgets.CooldownDuration)
+		}
+	}()
 
 	// 9. Sampled target checks (CPU / RSS)
 	cpuActual, rssActual, sampleErr := ec.sampler.SampleUsage(ctx)
+	if sampleErr == nil && (math.IsNaN(cpuActual) || math.IsInf(cpuActual, 0) || cpuActual < 0) {
+		sampleErr = errors.New("invalid CPU measurement")
+	}
 	if sampleErr != nil {
 		ec.mu.Lock()
 		receipt := ec.recordRefusalLocked(incidentID, now, req, "sampler_error", sampleErr.Error())
@@ -737,10 +816,12 @@ func (ec *EscalationCoordinator) Trigger(ctx context.Context, req TriggerRequest
 
 	// 12. Enter StateCapturing
 	ec.mu.Lock()
-	ec.activeCaptures++
-	ec.activeTenants[req.TenantID]++
 	ec.tenantHourlyCaptures[req.TenantID] = append(ec.tenantHourlyCaptures[req.TenantID], now)
-	ec.state = StateCapturing
+	if ec.closed {
+		receipt := ec.recordRefusalLocked(incidentID, now, req, RefusalStopped, "stopped during admission")
+		ec.mu.Unlock()
+		return receipt, fmt.Errorf("%w: stopped during admission", ErrEscalationRefused)
+	}
 	ec.mu.Unlock()
 
 	// Ensure cleanup transitions on return
@@ -753,10 +834,10 @@ func (ec *EscalationCoordinator) Trigger(ctx context.Context, req TriggerRequest
 	defer func() {
 		dur := ec.clock.Now().Sub(startCapture)
 		ec.mu.Lock()
-		ec.activeCaptures--
-		ec.activeTenants[req.TenantID]--
-		ec.cooldownUntil = ec.clock.Now().Add(ec.budgets.CooldownDuration)
-		ec.state = StateCooldown
+		finalState := StateCooldown
+		if ec.closed {
+			finalState = StateStopped
+		}
 
 		outcome := "captured"
 		errStr := ""
@@ -769,7 +850,7 @@ func (ec *EscalationCoordinator) Trigger(ctx context.Context, req TriggerRequest
 			IncidentID: incidentID,
 			Timestamp:  now,
 			TenantID:   req.TenantID,
-			State:      StateCooldown,
+			State:      finalState,
 			Outcome:    outcome,
 			Budgets:    ec.budgets,
 			Trigger: TriggerEvidence{
@@ -810,7 +891,11 @@ func (ec *EscalationCoordinator) Trigger(ctx context.Context, req TriggerRequest
 		captureErr = fmt.Errorf("create incident writer: %w", wErr)
 		return
 	}
-	defer closeFn()
+	defer func() {
+		if closeErr := closeFn(); closeErr != nil && captureErr == nil {
+			captureErr = fmt.Errorf("close snapshot writer: %w", closeErr)
+		}
+	}()
 
 	// Count bytes written to enforce hard MaxRetainedBytes limit
 	bcw := &byteCountingWriter{w: w, limit: ec.budgets.MaxRetainedBytes}
@@ -840,11 +925,6 @@ func (ec *EscalationCoordinator) Trigger(ctx context.Context, req TriggerRequest
 	}
 	if snapErr != nil {
 		captureErr = fmt.Errorf("capture snapshot bundle: %w", snapErr)
-		return
-	}
-
-	if closeErr := closeFn(); closeErr != nil {
-		captureErr = fmt.Errorf("close snapshot writer: %w", closeErr)
 		return
 	}
 
@@ -920,10 +1000,16 @@ type byteCountingWriter struct {
 }
 
 func (b *byteCountingWriter) Write(p []byte) (int, error) {
-	if b.limit > 0 && b.written+int64(len(p)) > b.limit {
+	if b.limit > 0 && int64(len(p)) > b.limit-b.written {
 		return 0, fmt.Errorf("%w: capture bundle exceeded byte budget %d bytes", ErrSnapshotBudgetExceeded, b.limit)
 	}
 	n, err := b.w.Write(p)
+	if n < 0 || n > len(p) {
+		return 0, errors.New("cudaflightrecorder: invalid writer count")
+	}
 	b.written += int64(n)
+	if n != len(p) && err == nil {
+		err = io.ErrShortWrite
+	}
 	return n, err
 }
