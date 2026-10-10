@@ -16,10 +16,11 @@ var ErrNotInherited = errors.New("cudalock: lock not inherited")
 //
 // env is the environment lookup, normally os.Getenv. GPU_LOCK_HELD must be
 // the holder's pid, the lock directory (GPU_LOCKDIR, or the default under
-// HOME) must hold an owner record naming that pid, and that process must be
-// alive. Anything else is ErrNotInherited. In particular GPU_LOCK_HELD=1
-// names no holder and is refused: the variable carries identity, not
-// presence, and "1" set by hand says nothing about whether a lock is held.
+// HOME) must hold an owner record naming that pid on this host, and that
+// process must be alive. Anything else is ErrNotInherited. The variable carries
+// identity, not presence: a value such as "1" needs the same corroboration as
+// any other PID. The environment and owner record must come from a trusted
+// lock holder.
 func Inherited(env func(string) string) (Owner, error) {
 	if env == nil {
 		return Owner{}, fmt.Errorf("%w: no environment", ErrNotInherited)
@@ -32,7 +33,7 @@ func Inherited(env func(string) string) (Owner, error) {
 	dir := defaultDir(env)
 	owner, ok := ownerHeldBy(dir, pid)
 	if !ok {
-		return Owner{}, fmt.Errorf("%w: GPU_LOCK_HELD is %d but the owner record in %s does not name it", ErrNotInherited, pid, dir)
+		return Owner{}, fmt.Errorf("%w: owner record in %s does not corroborate holder %d", ErrNotInherited, dir, pid)
 	}
 	if !isAlive(pid) {
 		return Owner{}, fmt.Errorf("%w: holder %d is not alive", ErrNotInherited, pid)

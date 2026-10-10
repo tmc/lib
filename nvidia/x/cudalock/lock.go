@@ -337,7 +337,7 @@ func WithLock(ctx context.Context, fn func() error, opts ...Option) error {
 }
 
 // ownerHeldBy reports whether dir is a lock directory whose owner file names
-// pid. It is the corroboration for an inherited GPU_LOCK_HELD: the environment
+// pid on this host. It is the corroboration for an inherited GPU_LOCK_HELD: the environment
 // says who holds the lock, and this says whether the lock agrees.
 func ownerHeldBy(dir string, pid int) (Owner, bool) {
 	data, err := os.ReadFile(filepath.Join(dir, "owner"))
@@ -346,6 +346,9 @@ func ownerHeldBy(dir string, pid int) (Owner, bool) {
 	}
 	owner, err := ParseOwner(data)
 	if err != nil || owner.PID != pid {
+		return Owner{}, false
+	}
+	if owner.Host != "" && owner.Host != shortHostname() {
 		return Owner{}, false
 	}
 	return owner, true

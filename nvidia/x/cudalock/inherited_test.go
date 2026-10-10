@@ -63,6 +63,15 @@ func TestInheritedRefuses(t *testing.T) {
 	}
 	writeOwner(t, homeDir, self)
 
+	foreignDir := filepath.Join(t.TempDir(), "lock")
+	if err := os.Mkdir(foreignDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	foreign := Owner{PID: self, Host: shortHostname() + "-foreign", Label: "test"}
+	if err := os.WriteFile(filepath.Join(foreignDir, "owner"), []byte(foreign.String()), 0644); err != nil {
+		t.Fatal(err)
+	}
+
 	for _, tc := range []struct {
 		name string
 		env  map[string]string
@@ -76,6 +85,7 @@ func TestInheritedRefuses(t *testing.T) {
 		{"other pid", map[string]string{"GPU_LOCK_HELD": strconv.Itoa(self + 1), "GPU_LOCKDIR": dir}, false},
 		{"no lock dir", map[string]string{"GPU_LOCK_HELD": strconv.Itoa(self), "GPU_LOCKDIR": filepath.Join(dir, "missing")}, false},
 		{"dead holder", map[string]string{"GPU_LOCK_HELD": strconv.Itoa(dead.Process.Pid), "GPU_LOCKDIR": deadDir}, false},
+		{"foreign host with live local pid", map[string]string{"GPU_LOCK_HELD": strconv.Itoa(self), "GPU_LOCKDIR": foreignDir}, false},
 		{"held", map[string]string{"GPU_LOCK_HELD": strconv.Itoa(self), "GPU_LOCKDIR": dir}, true},
 		{"held, default dir under HOME", map[string]string{"GPU_LOCK_HELD": strconv.Itoa(self), "HOME": home}, true},
 	} {
@@ -94,6 +104,31 @@ func TestInheritedRefuses(t *testing.T) {
 	}
 	if _, err := Inherited(nil); !errors.Is(err, ErrNotInherited) {
 		t.Errorf("Inherited(nil) = %v, want %v", err, ErrNotInherited)
+	}
+}
+
+func TestAcquireRefusesForeignInheritance(t *testing.T) {
+	dir := t.TempDir()
+	owner := Owner{PID: os.Getpid(), Host: shortHostname() + "-foreign", Label: "test"}
+	record := owner.String()
+	if err := os.WriteFile(filepath.Join(dir, "owner"), []byte(record), 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GPU_LOCKDIR", dir)
+	t.Setenv("GPU_LOCK_HELD", strconv.Itoa(owner.PID))
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	h, err := Acquire(ctx, WithPollInterval(10*time.Millisecond))
+	if err == nil {
+		_ = h.Release()
+		t.Fatal("Acquire accepted a foreign owner with a live local PID")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Acquire = %v, want deadline exceeded", err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "owner"))
+	if err != nil || string(data) != record {
+		t.Fatalf("foreign owner changed: %q, %v", data, err)
 	}
 }
 
