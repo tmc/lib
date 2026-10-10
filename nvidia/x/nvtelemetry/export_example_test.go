@@ -224,3 +224,49 @@ func TestOTLPLogsReceiver(t *testing.T) {
 		}
 	}
 }
+
+func TestOTLPLogReasonClasses(t *testing.T) {
+	var previous []byte
+	for _, reason := range []string{telemetry.ReasonUnsupported, telemetry.ReasonPermissionDenied, telemetry.ReasonStale, telemetry.ReasonGPULost, "unsupported_field_type", "redfish_disabled", "SECRET_API_KEY=private"} {
+		r := telemetry.Reading{Name: "power_milliwatts", Unit: "milliwatts", DeviceUUID: "GPU-a", Evidence: telemetry.EvidenceUnavailable, UnavailableReason: reason}
+		var b bytes.Buffer
+		if err := telemetry.WriteOTLPLogs(&b, []telemetry.Reading{r}, telemetry.ExportOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		want := reason
+		if strings.HasPrefix(reason, "SECRET_") {
+			want = "unknown"
+		}
+		var request struct {
+			ResourceLogs []struct {
+				ScopeLogs []struct {
+					LogRecords []struct {
+						Body struct {
+							KV struct {
+								Values []struct {
+									Key   string
+									Value struct {
+										String string `json:"stringValue"`
+									}
+								}
+							} `json:"kvlistValue"`
+						}
+					}
+				}
+			}
+		}
+		if err := json.Unmarshal(b.Bytes(), &request); err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		for _, field := range request.ResourceLogs[0].ScopeLogs[0].LogRecords[0].Body.KV.Values {
+			if field.Key == "unavailable_reason" {
+				got = field.Value.String
+			}
+		}
+		if got != want || bytes.Equal(previous, b.Bytes()) || strings.Contains(b.String(), "SECRET_") {
+			t.Fatal("reason collapsed or leaked", got, want)
+		}
+		previous = append(previous[:0], b.Bytes()...)
+	}
+}

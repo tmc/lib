@@ -331,11 +331,25 @@ func WriteOTLPMetrics(w io.Writer, readings []Reading, o ExportOptions) error {
 	return exportWrite(w, data, b)
 }
 
+// exportLogReason admits fixed status classes, never arbitrary driver text.
+func exportLogReason(reason string) string {
+	if safeUnavailableReason(reason) {
+		return reason
+	}
+	switch reason {
+	case "unsupported_field_type", "redfish_state_unknown", "redfish_reading_unavailable", "redfish_disabled", "redfish_absent", "redfish_unavailableoffline", "redfish_standbyoffline", "redfish_standbyspare", "redfish_starting", "redfish_updating":
+		return reason
+	}
+	return "unknown"
+}
+
 // WriteOTLPLogs writes bounded diagnostic readings as an OTLP/HTTP JSON
 // ExportLogsServiceRequest. The private nvtelemetry.logs.v1 body preserves events,
 // bitmasks, unavailable status, and exact unsigned values as decimal strings.
 // No severity or sensor time is inferred. An unknown collector wall timestamp
-// omits timeUnixNano. Raw labels, source IDs, and native error text are omitted.
+// omits timeUnixNano. Unavailable reasons retain fixed canonical status classes;
+// unrecognized reasons become "unknown". Raw labels, source IDs, and native
+// error text are omitted.
 func WriteOTLPLogs(w io.Writer, readings []Reading, o ExportOptions) error {
 	n, b, err := exportLimits(o)
 	if err != nil {
@@ -372,6 +386,9 @@ func WriteOTLPLogs(w io.Writer, readings []Reading, o ExportOptions) error {
 		add("unit", r.Unit)
 		add("kind", string(kind))
 		add("status", "unavailable")
+		if r.Evidence == EvidenceUnavailable {
+			add("unavailable_reason", exportLogReason(r.UnavailableReason))
+		}
 		if r.IsAvailable() {
 			fields[4] = map[string]any{"key": "status", "value": map[string]string{"stringValue": "available"}}
 			if r.IsInt {
