@@ -13,11 +13,13 @@ import (
 
 // Stream errors.
 var (
-	ErrBudgetExceeded    = errors.New("telemetry budget exceeded")
-	ErrUnsupportedSchema = errors.New("unsupported schema version")
-	ErrTruncatedRecord   = errors.New("truncated telemetry record")
-	ErrMalformedStream   = errors.New("malformed telemetry stream")
-	ErrIdentityMismatch  = errors.New("device identity mismatch in stream")
+	ErrBudgetExceeded          = errors.New("telemetry budget exceeded")
+	ErrUnsupportedSchema       = errors.New("unsupported schema version")
+	ErrTruncatedRecord         = errors.New("truncated telemetry record")
+	ErrMalformedStream         = errors.New("malformed telemetry stream")
+	ErrIdentityMismatch        = errors.New("device identity mismatch in stream")
+	ErrUnidentifiableDevice    = errors.New("unidentifiable device: missing or unassigned device UUID")
+	ErrBitmaskAveragingRefused = errors.New("refusing to average bitmask or event metric")
 )
 
 // Canonical metric unit expectations.
@@ -39,6 +41,8 @@ var expectedMetricUnits = map[string]string{
 	MetricPCIeTxBytesPerSec:   UnitBytesPerSec,
 	MetricNVLinkRxBytesPerSec: UnitBytesPerSec,
 	MetricNVLinkTxBytesPerSec: UnitBytesPerSec,
+	MetricPCIERxBytes:         UnitBytes,
+	MetricPCIETxBytes:         UnitBytes,
 }
 
 // StreamRecord is the envelope for lines in a telemetry JSONL stream.
@@ -70,6 +74,14 @@ func NewWriter(w io.Writer, cfg CollectorConfig) *Writer {
 func (w *Writer) WriteManifest(m *Manifest) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if m.SchemaVersion <= 0 || m.SchemaVersion > SchemaVersionV2 {
+		return fmt.Errorf("%w: got %d (supported: 1..%d)", ErrUnsupportedSchema, m.SchemaVersion, SchemaVersionV2)
+	}
+	for _, d := range m.Devices {
+		if strings.TrimSpace(d.UUID) == "" || d.Status == DeviceStatusUnidentifiable {
+			return fmt.Errorf("%w: %w", ErrIdentityMismatch, ErrUnidentifiableDevice)
+		}
+	}
 	rec := StreamRecord{Manifest: m}
 	return w.writeRecordLocked(rec)
 }
@@ -213,15 +225,21 @@ func ReadStream(r io.Reader, maxBytes int64) (*Manifest, []PhaseMarker, []Sample
 
 		// Manifest processing
 		if rec.Manifest != nil {
-			if rec.Manifest.SchemaVersion != SchemaVersion {
-				return nil, nil, nil, fmt.Errorf("%w: got %d want %d", ErrUnsupportedSchema, rec.Manifest.SchemaVersion, SchemaVersion)
+			if rec.Manifest.SchemaVersion <= 0 || rec.Manifest.SchemaVersion > SchemaVersionV2 {
+				return nil, nil, nil, fmt.Errorf("%w: got %d (supported: 1..%d)", ErrUnsupportedSchema, rec.Manifest.SchemaVersion, SchemaVersionV2)
+			}
+			if rec.Manifest.HasClockCalibration && rec.Manifest.ClockCalibrationBoundsNanos < 0 {
+				return nil, nil, nil, fmt.Errorf("%w: negative clock calibration bounds %d", ErrMalformedStream, rec.Manifest.ClockCalibrationBoundsNanos)
 			}
 			if manifest == nil {
 				manifest = rec.Manifest
 				manifest.IsComplete = false
 				manifest.IncompleteReason = "missing_completion_manifest"
 				for _, d := range manifest.Devices {
-					if strings.TrimSpace(d.UUID) == "" || allowedDevices[d.UUID] {
+					if strings.TrimSpace(d.UUID) == "" || d.Status == DeviceStatusUnidentifiable {
+						return nil, nil, nil, fmt.Errorf("%w: %w", ErrIdentityMismatch, ErrUnidentifiableDevice)
+					}
+					if allowedDevices[d.UUID] {
 						return nil, nil, nil, ErrIdentityMismatch
 					}
 					allowedDevices[d.UUID] = true
@@ -234,6 +252,36 @@ func ReadStream(r io.Reader, maxBytes int64) (*Manifest, []PhaseMarker, []Sample
 				// Trailing manifest with completeness counters: validate identity consistency
 				if rec.Manifest.RunID != manifest.RunID {
 					return nil, nil, nil, fmt.Errorf("%w: trailing manifest run ID %q does not match %q", ErrIdentityMismatch, rec.Manifest.RunID, manifest.RunID)
+				}
+				if rec.Manifest.SchemaVersion != manifest.SchemaVersion {
+					return nil, nil, nil, fmt.Errorf("%w: trailing manifest schema version %d does not match initial %d", ErrIdentityMismatch, rec.Manifest.SchemaVersion, manifest.SchemaVersion)
+				}
+				if rec.Manifest.ClockMonotonicDomain != manifest.ClockMonotonicDomain {
+					return nil, nil, nil, fmt.Errorf("%w: trailing manifest clock monotonic domain %q does not match initial %q", ErrIdentityMismatch, rec.Manifest.ClockMonotonicDomain, manifest.ClockMonotonicDomain)
+				}
+				if rec.Manifest.ClockMonotonicEpochID != manifest.ClockMonotonicEpochID {
+					return nil, nil, nil, fmt.Errorf("%w: trailing manifest clock epoch %q does not match initial %q", ErrIdentityMismatch, rec.Manifest.ClockMonotonicEpochID, manifest.ClockMonotonicEpochID)
+				}
+				if rec.Manifest.ClockWallDomain != manifest.ClockWallDomain {
+					return nil, nil, nil, fmt.Errorf("%w: trailing manifest clock wall domain %q does not match initial %q", ErrIdentityMismatch, rec.Manifest.ClockWallDomain, manifest.ClockWallDomain)
+				}
+				if rec.Manifest.ClockProvenance != manifest.ClockProvenance {
+					return nil, nil, nil, fmt.Errorf("%w: trailing manifest clock provenance %q does not match initial %q", ErrIdentityMismatch, rec.Manifest.ClockProvenance, manifest.ClockProvenance)
+				}
+				if rec.Manifest.MetricRegistryVersion != manifest.MetricRegistryVersion {
+					return nil, nil, nil, fmt.Errorf("%w: trailing manifest metric registry version %q does not match initial %q", ErrIdentityMismatch, rec.Manifest.MetricRegistryVersion, manifest.MetricRegistryVersion)
+				}
+				if rec.Manifest.CollectorVersion != manifest.CollectorVersion {
+					return nil, nil, nil, fmt.Errorf("%w: trailing manifest collector version %q does not match initial %q", ErrIdentityMismatch, rec.Manifest.CollectorVersion, manifest.CollectorVersion)
+				}
+				if rec.Manifest.BuildRevision != manifest.BuildRevision {
+					return nil, nil, nil, fmt.Errorf("%w: trailing manifest build revision %q does not match initial %q", ErrIdentityMismatch, rec.Manifest.BuildRevision, manifest.BuildRevision)
+				}
+				if rec.Manifest.BuildModified != manifest.BuildModified {
+					return nil, nil, nil, fmt.Errorf("%w: trailing manifest build modified %v does not match initial %v", ErrIdentityMismatch, rec.Manifest.BuildModified, manifest.BuildModified)
+				}
+				if rec.Manifest.BinaryDigest != manifest.BinaryDigest {
+					return nil, nil, nil, fmt.Errorf("%w: trailing manifest binary digest %q does not match initial %q", ErrIdentityMismatch, rec.Manifest.BinaryDigest, manifest.BinaryDigest)
 				}
 				if len(rec.Manifest.Devices) != len(manifest.Devices) {
 					return nil, nil, nil, fmt.Errorf("%w: trailing manifest device count %d does not match %d", ErrIdentityMismatch, len(rec.Manifest.Devices), len(manifest.Devices))
@@ -283,8 +331,14 @@ func ReadStream(r io.Reader, maxBytes int64) (*Manifest, []PhaseMarker, []Sample
 			}
 			haveSample = true
 			lastSeq = s.Seq
-			if s.QueryEndNanos != 0 && s.QueryEndNanos < s.QueryStartNanos {
-				return nil, nil, nil, fmt.Errorf("%w: negative sample duration", ErrMalformedStream)
+			if manifest.SchemaVersion >= SchemaVersionV2 {
+				if s.QueryEndNanos < s.QueryStartNanos {
+					return nil, nil, nil, fmt.Errorf("%w: sample seq %d inverted query bounds [%d, %d]", ErrMalformedStream, s.Seq, s.QueryStartNanos, s.QueryEndNanos)
+				}
+			} else {
+				if s.QueryEndNanos != 0 && s.QueryEndNanos < s.QueryStartNanos {
+					return nil, nil, nil, fmt.Errorf("%w: sample seq %d negative duration", ErrMalformedStream, s.Seq)
+				}
 			}
 
 			if lastSampleStart >= 0 && s.QueryStartNanos < lastSampleStart {
@@ -296,6 +350,23 @@ func ReadStream(r io.Reader, maxBytes int64) (*Manifest, []PhaseMarker, []Sample
 			for _, r := range s.Readings {
 				if !allowedDevices[r.DeviceUUID] {
 					return nil, nil, nil, fmt.Errorf("%w: reading contains undeclared device UUID %q at sample seq %d", ErrIdentityMismatch, r.DeviceUUID, s.Seq)
+				}
+				if r.HasWallClockUncertainty && r.WallClockUncertaintyNanos < 0 {
+					return nil, nil, nil, fmt.Errorf("%w: negative wall clock uncertainty %d on metric %q at sample seq %d", ErrMalformedStream, r.WallClockUncertaintyNanos, r.Name, s.Seq)
+				}
+				if r.HasQueryBounds {
+					if r.QueryEndNanos < r.QueryStartNanos {
+						return nil, nil, nil, fmt.Errorf("%w: query end %d before query start %d on metric %q at sample seq %d", ErrMalformedStream, r.QueryEndNanos, r.QueryStartNanos, r.Name, s.Seq)
+					}
+					if manifest.SchemaVersion >= SchemaVersionV2 {
+						if r.QueryStartNanos < s.QueryStartNanos || r.QueryEndNanos > s.QueryEndNanos {
+							return nil, nil, nil, fmt.Errorf("%w: reading query bounds [%d, %d] outside sample pass bounds [%d, %d] on metric %q at sample seq %d", ErrMalformedStream, r.QueryStartNanos, r.QueryEndNanos, s.QueryStartNanos, s.QueryEndNanos, r.Name, s.Seq)
+						}
+					} else if s.QueryStartNanos != 0 || s.QueryEndNanos != 0 {
+						if r.QueryStartNanos < s.QueryStartNanos || (s.QueryEndNanos != 0 && r.QueryEndNanos > s.QueryEndNanos) {
+							return nil, nil, nil, fmt.Errorf("%w: reading query bounds [%d, %d] outside sample pass bounds [%d, %d] on metric %q at sample seq %d", ErrMalformedStream, r.QueryStartNanos, r.QueryEndNanos, s.QueryStartNanos, s.QueryEndNanos, r.Name, s.Seq)
+						}
+					}
 				}
 				if expectedUnit, ok := expectedMetricUnits[r.Name]; ok {
 					if r.Unit != expectedUnit {

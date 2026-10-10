@@ -35,6 +35,7 @@ func TestReplayEquivalence(t *testing.T) {
 		{
 			Seq:             1,
 			QueryStartNanos: 2_000_000_000,
+			QueryEndNanos:   2_002_000_000,
 			Readings: []nvtelemetry.Reading{
 				{
 					Name:       nvtelemetry.MetricGPUUtilization,
@@ -56,6 +57,7 @@ func TestReplayEquivalence(t *testing.T) {
 		{
 			Seq:             2,
 			QueryStartNanos: 3_000_000_000,
+			QueryEndNanos:   3_002_000_000,
 			Readings: []nvtelemetry.Reading{
 				{
 					Name:       nvtelemetry.MetricGPUUtilization,
@@ -77,6 +79,7 @@ func TestReplayEquivalence(t *testing.T) {
 		{
 			Seq:             3,
 			QueryStartNanos: 5_000_000_000,
+			QueryEndNanos:   5_002_000_000,
 			Readings: []nvtelemetry.Reading{
 				{
 					Name:       nvtelemetry.MetricGPUUtilization,
@@ -98,6 +101,7 @@ func TestReplayEquivalence(t *testing.T) {
 		{
 			Seq:             4,
 			QueryStartNanos: 8_000_000_000,
+			QueryEndNanos:   8_002_000_000,
 			Readings: []nvtelemetry.Reading{
 				{
 					Name:       nvtelemetry.MetricGPUUtilization,

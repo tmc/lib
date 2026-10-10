@@ -7,8 +7,10 @@ import (
 
 // Schema and version constants.
 const (
-	SchemaVersion    = 1
-	CollectorVersion = "nvtelemetry-1.0.0"
+	SchemaVersionLegacy = 1
+	SchemaVersionV2     = 2
+	SchemaVersion       = SchemaVersionV2
+	CollectorVersion    = "nvtelemetry-2.0.0"
 )
 
 // Metric names.
@@ -31,6 +33,9 @@ const (
 	MetricNVLinkRxBytesPerSec = "nvlink_rx_bytes_per_sec"
 	MetricNVLinkTxBytesPerSec = "nvlink_tx_bytes_per_sec"
 	MetricThrottleReasons     = "throttle_reasons"
+	MetricPCIERxBytes         = "pcie_rx_bytes"
+	MetricPCIETxBytes         = "pcie_tx_bytes"
+	MetricXIDEvent            = "xid_event"
 )
 
 // Canonical units.
@@ -67,6 +72,37 @@ const (
 	ReasonMisalignedClock  = "misaligned_clock"
 )
 
+// MIG scope constants.
+const (
+	MIGScopeDisabled         = "disabled"
+	MIGScopePhysicalParent   = "physical_parent"
+	MIGScopeMIGInstance      = "mig_instance"
+	MIGScopeUnsupported      = "unsupported"
+	MIGScopePermissionDenied = "permission_denied"
+	MIGScopeUnknown          = "unknown"
+)
+
+// Device status constants.
+const (
+	DeviceStatusOk             = "ok"
+	DeviceStatusUnidentifiable = "unidentifiable"
+)
+
+// Field capability constants.
+const (
+	CapabilityQueryable        = "queryable"
+	CapabilityUnsupported      = "unsupported"
+	CapabilityPermissionDenied = "permission_denied"
+	CapabilityUnknown          = "unknown"
+)
+
+// MetadataFailure records a typed failure during device metadata discovery.
+type MetadataFailure struct {
+	Property string `json:"property"`
+	Reason   string `json:"reason"`
+	Error    string `json:"error"`
+}
+
 // Standard phase names.
 const (
 	PhaseWarmup      = "warmup"
@@ -89,7 +125,13 @@ type Reading struct {
 	TimestampMonotonic        int64   `json:"timestamp_monotonic"`
 	TimestampUnix             int64   `json:"timestamp_unix"`
 	SourceTimestamp           int64   `json:"source_timestamp,omitempty"`
+	HasSourceTimestamp        bool    `json:"has_source_timestamp,omitempty"`
+	SourceTimestampDomain     string  `json:"source_timestamp_domain,omitempty"`
 	WallClockUncertaintyNanos int64   `json:"wall_clock_uncertainty_nanos,omitempty"`
+	HasWallClockUncertainty   bool    `json:"has_wall_clock_uncertainty,omitempty"`
+	QueryStartNanos           int64   `json:"query_start_nanos,omitempty"`
+	QueryEndNanos             int64   `json:"query_end_nanos,omitempty"`
+	HasQueryBounds            bool    `json:"has_query_bounds,omitempty"`
 	RefreshCadenceNanos       int64   `json:"refresh_cadence_nanos,omitempty"`
 	IntegrationIntervalNanos  int64   `json:"integration_interval_nanos,omitempty"`
 	IsWarmup                  bool    `json:"is_warmup,omitempty"`
@@ -102,20 +144,28 @@ func (r Reading) IsAvailable() bool {
 
 // DeviceMetadata records static or discovered device identity.
 type DeviceMetadata struct {
-	UUID              string   `json:"uuid"`
-	Index             int      `json:"index"`
-	Model             string   `json:"model"`
-	Architecture      string   `json:"architecture,omitempty"`
-	DriverVersion     string   `json:"driver_version,omitempty"`
-	LibraryVersion    string   `json:"library_version,omitempty"`
-	PowerLimitMW      uint32   `json:"power_limit_mw,omitempty"`
-	MaxSMClockMHz     uint32   `json:"max_sm_clock_mhz,omitempty"`
-	MaxMemoryClockMHz uint32   `json:"max_memory_clock_mhz,omitempty"`
-	MIGEnabled        bool     `json:"mig_enabled,omitempty"`
-	MIGParentUUID     string   `json:"mig_parent_uuid,omitempty"`
-	MIGInstanceID     int      `json:"mig_instance_id,omitempty"`
-	FieldCapabilities []string `json:"field_capabilities,omitempty"`
-	ClockSettings     string   `json:"clock_settings,omitempty"`
+	UUID                    string            `json:"uuid"`
+	Index                   int               `json:"index"`
+	Model                   string            `json:"model"`
+	Architecture            string            `json:"architecture,omitempty"`
+	DriverVersion           string            `json:"driver_version,omitempty"`
+	LibraryVersion          string            `json:"library_version,omitempty"`
+	PowerLimitMW            uint32            `json:"power_limit_mw,omitempty"`
+	MaxSMClockMHz           uint32            `json:"max_sm_clock_mhz,omitempty"`
+	MaxMemoryClockMHz       uint32            `json:"max_memory_clock_mhz,omitempty"`
+	MIGEnabled              bool              `json:"mig_enabled,omitempty"`
+	MIGParentUUID           string            `json:"mig_parent_uuid,omitempty"`
+	MIGInstanceID           int               `json:"mig_instance_id,omitempty"`
+	FieldCapabilities       []string          `json:"field_capabilities,omitempty"`
+	ClockSettings           string            `json:"clock_settings,omitempty"`
+	MIGScope                string            `json:"mig_scope,omitempty"`
+	HasMIGInstanceID        bool              `json:"has_mig_instance_id,omitempty"`
+	MIGComputeInstanceID    int               `json:"mig_compute_instance_id,omitempty"`
+	HasMIGComputeInstanceID bool              `json:"has_mig_compute_instance_id,omitempty"`
+	Status                  string            `json:"status,omitempty"`
+	Warnings                []string          `json:"warnings,omitempty"`
+	MetadataFailures        []MetadataFailure `json:"metadata_failures,omitempty"`
+	FieldStatuses           map[string]string `json:"field_statuses,omitempty"`
 }
 
 // Sampler samples hardware or mock telemetry on request.
@@ -126,11 +176,13 @@ type Sampler interface {
 
 // Sample packages a single scheduled polling pass across all devices.
 type Sample struct {
-	Seq             uint64    `json:"seq"`
-	QueryStartNanos int64     `json:"query_start_nanos"`
-	QueryEndNanos   int64     `json:"query_end_nanos"`
-	LagNanos        int64     `json:"lag_nanos"`
-	Readings        []Reading `json:"readings"`
+	Seq                      uint64    `json:"seq"`
+	QueryStartNanos          int64     `json:"query_start_nanos"`
+	QueryEndNanos            int64     `json:"query_end_nanos"`
+	LagNanos                 int64     `json:"lag_nanos"`
+	ClockDiscontinuity       bool      `json:"clock_discontinuity,omitempty"`
+	ClockDiscontinuityReason string    `json:"clock_discontinuity_reason,omitempty"`
+	Readings                 []Reading `json:"readings"`
 }
 
 // PhaseMarker marks the boundary of an execution phase.
@@ -174,21 +226,33 @@ type CollectorConfig struct {
 
 // Manifest describes a telemetry run and its summary properties.
 type Manifest struct {
-	RunID              string           `json:"run_id"`
-	SchemaVersion      int              `json:"schema_version"`
-	CollectorVersion   string           `json:"collector_version"`
-	Devices            []DeviceMetadata `json:"devices"`
-	Config             CollectorConfig  `json:"config"`
-	StartTimeMonotonic int64            `json:"start_time_monotonic"`
-	StartTimeUnix      int64            `json:"start_time_unix"`
-	EndTimeMonotonic   int64            `json:"end_time_monotonic"`
-	EndTimeUnix        int64            `json:"end_time_unix"`
-	Phases             []PhaseMarker    `json:"phases,omitempty"`
-	TotalSamples       uint64           `json:"total_samples"`
-	MissedTicks        uint64           `json:"missed_ticks"`
-	LostRecords        uint64           `json:"lost_records"`
-	IsComplete         bool             `json:"is_complete"`
-	IncompleteReason   string           `json:"incomplete_reason,omitempty"`
+	RunID                       string           `json:"run_id"`
+	SchemaVersion               int              `json:"schema_version"`
+	CollectorVersion            string           `json:"collector_version"`
+	BuildRevision               string           `json:"build_revision,omitempty"`
+	BuildModified               bool             `json:"build_modified,omitempty"`
+	BinaryDigest                string           `json:"binary_digest,omitempty"`
+	MetricRegistryVersion       string           `json:"metric_registry_version,omitempty"`
+	ClockMonotonicDomain        string           `json:"clock_monotonic_domain,omitempty"`
+	ClockMonotonicEpochID       string           `json:"clock_monotonic_epoch_id,omitempty"`
+	ClockWallDomain             string           `json:"clock_wall_domain,omitempty"`
+	ClockProvenance             string           `json:"clock_provenance,omitempty"`
+	ClockMappingValidFrom       int64            `json:"clock_mapping_valid_from,omitempty"`
+	ClockMappingValidUntil      int64            `json:"clock_mapping_valid_until,omitempty"`
+	ClockCalibrationBoundsNanos int64            `json:"clock_calibration_bounds_nanos,omitempty"`
+	HasClockCalibration         bool             `json:"has_clock_calibration,omitempty"`
+	Devices                     []DeviceMetadata `json:"devices"`
+	Config                      CollectorConfig  `json:"config"`
+	StartTimeMonotonic          int64            `json:"start_time_monotonic"`
+	StartTimeUnix               int64            `json:"start_time_unix"`
+	EndTimeMonotonic            int64            `json:"end_time_monotonic"`
+	EndTimeUnix                 int64            `json:"end_time_unix"`
+	Phases                      []PhaseMarker    `json:"phases,omitempty"`
+	TotalSamples                uint64           `json:"total_samples"`
+	MissedTicks                 uint64           `json:"missed_ticks"`
+	LostRecords                 uint64           `json:"lost_records"`
+	IsComplete                  bool             `json:"is_complete"`
+	IncompleteReason            string           `json:"incomplete_reason,omitempty"`
 }
 
 // WindowSummary aggregates one metric over a named window.

@@ -78,6 +78,13 @@ func AggregateWindow(windowName string, startMono, endMono int64, samples []Samp
 			continue
 		}
 
+		// Reject numeric averaging of bitmask and event metrics.
+		// Bitmasks and discrete error events must remain discrete evidence
+		// and must not flow through generic arithmetic or time-weighted averages.
+		if kind, found := LookupMetricKind(k.metricName); found && (kind == KindBitmask || kind == KindEvent) {
+			continue
+		}
+
 		// Sort points chronologically
 		sort.Slice(points, func(i, j int) bool {
 			return points[i].Timestamp < points[j].Timestamp
@@ -369,4 +376,22 @@ func IntegratePowerToEnergy(windowName, deviceUUID string, powerReadings []Sampl
 		CoverageRatio:        coverage,
 		Valid:                covered > 0,
 	}
+}
+
+// AggregateWindowStrict aggregates metrics within the window, returning ErrBitmaskAveragingRefused
+// if any metric within the window has bitmask or event kind.
+func AggregateWindowStrict(windowName string, startMono, endMono int64, samples []Sample, opts WindowOptions) ([]WindowSummary, []EnergySummary, error) {
+	for _, s := range samples {
+		t := s.QueryStartNanos
+		if t < startMono || t > endMono {
+			continue
+		}
+		for _, r := range s.Readings {
+			if err := ValidateMetricAveraging(r.Name); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
+	summaries, energySummaries := AggregateWindow(windowName, startMono, endMono, samples, opts)
+	return summaries, energySummaries, nil
 }

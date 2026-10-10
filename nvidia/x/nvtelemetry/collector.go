@@ -4,35 +4,37 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"sync"
 	"time"
 )
 
 // Collector coordinates scheduled sampling from a hardware or fake Sampler.
 type Collector struct {
-	mu           sync.Mutex
-	sampler      Sampler
-	clock        Clock
-	config       CollectorConfig
-	writer       *Writer
-	runID        string
-	seq          uint64
-	missedTicks  uint64
-	lostSamples  uint64
-	samples      []Sample
-	phases       []PhaseMarker
-	currentPhase string
-	phaseStart   int64
-	startTime    int64
-	startTimeU   int64
-	endTime      int64
-	endTimeU     int64
-	running      bool
-	finished     bool
-	terminalErr  error
-	finishErr    error
-	stopCh       chan struct{}
-	doneCh       chan struct{}
+	mu              sync.Mutex
+	sampler         Sampler
+	clock           Clock
+	config          CollectorConfig
+	writer          *Writer
+	runID           string
+	seq             uint64
+	missedTicks     uint64
+	lostSamples     uint64
+	samples         []Sample
+	phases          []PhaseMarker
+	currentPhase    string
+	phaseStart      int64
+	prevSampleStart int64
+	startTime       int64
+	startTimeU      int64
+	endTime         int64
+	endTimeU        int64
+	running         bool
+	finished        bool
+	terminalErr     error
+	finishErr       error
+	stopCh          chan struct{}
+	doneCh          chan struct{}
 }
 
 // NewCollector creates an unstarted Collector.
@@ -273,14 +275,36 @@ func (c *Collector) InitStream() error {
 		c.startTime = c.clock.NowMonotonic()
 		c.startTimeU = c.clock.NowUnix()
 	}
+	monoDomain, monoEpoch, wallDomain, provenance := c.clockMeta()
+	buildRev, buildMod := currentBuildInfo()
+	var (
+		validFrom  int64
+		validUntil int64
+		calBounds  int64
+		hasCal     bool
+	)
+	if cal, ok := c.clock.(CalibratedClock); ok {
+		validFrom, validUntil, calBounds, hasCal = cal.Calibration()
+	}
 	manifest := &Manifest{
-		RunID:              c.runID,
-		SchemaVersion:      SchemaVersion,
-		CollectorVersion:   CollectorVersion,
-		Devices:            c.sampler.Devices(),
-		Config:             c.config,
-		StartTimeMonotonic: c.startTime,
-		StartTimeUnix:      c.startTimeU,
+		RunID:                       c.runID,
+		SchemaVersion:               SchemaVersion,
+		CollectorVersion:            CollectorVersion,
+		MetricRegistryVersion:       DefaultMetricRegistryVersion,
+		ClockMonotonicDomain:        monoDomain,
+		ClockMonotonicEpochID:       monoEpoch,
+		ClockWallDomain:             wallDomain,
+		ClockProvenance:             provenance,
+		ClockMappingValidFrom:       validFrom,
+		ClockMappingValidUntil:      validUntil,
+		ClockCalibrationBoundsNanos: calBounds,
+		HasClockCalibration:         hasCal,
+		BuildRevision:               buildRev,
+		BuildModified:               buildMod,
+		Devices:                     c.sampler.Devices(),
+		Config:                      c.config,
+		StartTimeMonotonic:          c.startTime,
+		StartTimeUnix:               c.startTimeU,
 	}
 	return c.writer.WriteManifest(manifest)
 }
@@ -331,12 +355,30 @@ func (c *Collector) collectOnce(ctx context.Context) error {
 		return errors.New("collector already finished")
 	}
 	c.seq++
+	var discontinuity bool
+	var discontinuityReason string
+	if c.prevSampleStart > 0 && start < c.prevSampleStart {
+		discontinuity = true
+		discontinuityReason = "negative_monotonic_step"
+	}
+	c.prevSampleStart = start
+
+	for i := range readings {
+		if !readings[i].HasQueryBounds && readings[i].QueryStartNanos == 0 && readings[i].QueryEndNanos == 0 {
+			readings[i].QueryStartNanos = start
+			readings[i].QueryEndNanos = end
+			readings[i].HasQueryBounds = true
+		}
+	}
+
 	sample := Sample{
-		Seq:             c.seq,
-		QueryStartNanos: start,
-		QueryEndNanos:   end,
-		LagNanos:        queryDur,
-		Readings:        readings,
+		Seq:                      c.seq,
+		QueryStartNanos:          start,
+		QueryEndNanos:            end,
+		LagNanos:                 queryDur,
+		ClockDiscontinuity:       discontinuity,
+		ClockDiscontinuityReason: discontinuityReason,
+		Readings:                 readings,
 	}
 
 	// In-memory buffer budget enforcement: do not append unbounded samples
@@ -406,23 +448,52 @@ func (c *Collector) buildManifestLocked() *Manifest {
 		}
 	}
 
-	return &Manifest{
-		RunID:              c.runID,
-		SchemaVersion:      SchemaVersion,
-		CollectorVersion:   CollectorVersion,
-		Devices:            c.sampler.Devices(),
-		Config:             c.config,
-		StartTimeMonotonic: c.startTime,
-		StartTimeUnix:      c.startTimeU,
-		EndTimeMonotonic:   c.endTime,
-		EndTimeUnix:        c.endTimeU,
-		Phases:             phasesCopy,
-		TotalSamples:       uint64(len(c.samples)),
-		MissedTicks:        c.missedTicks,
-		LostRecords:        lost,
-		IsComplete:         isComplete,
-		IncompleteReason:   reason,
+	monoDomain, monoEpoch, wallDomain, provenance := c.clockMeta()
+	buildRev, buildMod := currentBuildInfo()
+	var (
+		validFrom  int64
+		validUntil int64
+		calBounds  int64
+		hasCal     bool
+	)
+	if cal, ok := c.clock.(CalibratedClock); ok {
+		validFrom, validUntil, calBounds, hasCal = cal.Calibration()
 	}
+	return &Manifest{
+		RunID:                       c.runID,
+		SchemaVersion:               SchemaVersion,
+		CollectorVersion:            CollectorVersion,
+		MetricRegistryVersion:       DefaultMetricRegistryVersion,
+		ClockMonotonicDomain:        monoDomain,
+		ClockMonotonicEpochID:       monoEpoch,
+		ClockWallDomain:             wallDomain,
+		ClockProvenance:             provenance,
+		ClockMappingValidFrom:       validFrom,
+		ClockMappingValidUntil:      validUntil,
+		ClockCalibrationBoundsNanos: calBounds,
+		HasClockCalibration:         hasCal,
+		BuildRevision:               buildRev,
+		BuildModified:               buildMod,
+		Devices:                     c.sampler.Devices(),
+		Config:                      c.config,
+		StartTimeMonotonic:          c.startTime,
+		StartTimeUnix:               c.startTimeU,
+		EndTimeMonotonic:            c.endTime,
+		EndTimeUnix:                 c.endTimeU,
+		Phases:                      phasesCopy,
+		TotalSamples:                uint64(len(c.samples)),
+		MissedTicks:                 c.missedTicks,
+		LostRecords:                 lost,
+		IsComplete:                  isComplete,
+		IncompleteReason:            reason,
+	}
+}
+
+func (c *Collector) clockMeta() (string, string, string, string) {
+	if meta, ok := c.clock.(ClockMetadata); ok {
+		return meta.MonotonicDomain(), meta.MonotonicEpochID(), meta.WallDomain(), meta.Provenance()
+	}
+	return "unknown", "", "unknown", "unknown"
 }
 
 // Manifest returns the current manifest summary.
@@ -439,4 +510,21 @@ func (c *Collector) Samples() []Sample {
 	out := make([]Sample, len(c.samples))
 	copy(out, c.samples)
 	return out
+}
+
+func currentBuildInfo() (string, bool) {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		var rev string
+		var modified bool
+		for _, setting := range info.Settings {
+			if setting.Key == "vcs.revision" {
+				rev = setting.Value
+			}
+			if setting.Key == "vcs.modified" && setting.Value == "true" {
+				modified = true
+			}
+		}
+		return rev, modified
+	}
+	return "", false
 }

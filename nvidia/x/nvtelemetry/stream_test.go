@@ -222,3 +222,129 @@ func TestReadStreamCountsWhitespaceTowardBudget(t *testing.T) {
 		t.Fatalf("got %v, want budget exceeded", err)
 	}
 }
+
+func TestReadStreamStrict_RejectsV2AdmissionViolations(t *testing.T) {
+	headerV2 := `{"manifest":{"run_id":"run-v2","schema_version":2,"clock_monotonic_epoch_id":"epoch-1","devices":[{"uuid":"GPU-001"}]}}` + "\n"
+	trailingV2 := `{"manifest":{"run_id":"run-v2","schema_version":2,"clock_monotonic_epoch_id":"epoch-1","total_samples":1,"is_complete":true,"devices":[{"uuid":"GPU-001"}]}}` + "\n"
+
+	tests := []struct {
+		name    string
+		stream  string
+		wantErr error
+	}{
+		{
+			name: "negative_wall_clock_uncertainty",
+			stream: headerV2 +
+				`{"sample":{"seq":1,"query_start_nanos":1000,"query_end_nanos":2000,"readings":[{"name":"power_milliwatts","unit":"milliwatts","device_uuid":"GPU-001","value":100,"has_wall_clock_uncertainty":true,"wall_clock_uncertainty_nanos":-1}]}}` + "\n" +
+				trailingV2,
+			wantErr: nvtelemetry.ErrMalformedStream,
+		},
+		{
+			name: "negative_clock_calibration_bounds",
+			stream: `{"manifest":{"run_id":"run-v2","schema_version":2,"clock_monotonic_epoch_id":"epoch-1","has_clock_calibration":true,"clock_calibration_bounds_nanos":-1,"devices":[{"uuid":"GPU-001"}]}}` + "\n" +
+				`{"sample":{"seq":1,"query_start_nanos":1000,"query_end_nanos":2000,"readings":[{"name":"power_milliwatts","unit":"milliwatts","device_uuid":"GPU-001","value":100}]}}` + "\n" +
+				trailingV2,
+			wantErr: nvtelemetry.ErrMalformedStream,
+		},
+		{
+			name: "inverted_reading_query_bounds",
+			stream: headerV2 +
+				`{"sample":{"seq":1,"query_start_nanos":1000,"query_end_nanos":2000,"readings":[{"name":"power_milliwatts","unit":"milliwatts","device_uuid":"GPU-001","value":100,"has_query_bounds":true,"query_start_nanos":20,"query_end_nanos":10}]}}` + "\n" +
+				trailingV2,
+			wantErr: nvtelemetry.ErrMalformedStream,
+		},
+		{
+			name: "trailing_manifest_epoch_mismatch",
+			stream: headerV2 +
+				`{"sample":{"seq":1,"query_start_nanos":1000,"query_end_nanos":2000,"readings":[{"name":"power_milliwatts","unit":"milliwatts","device_uuid":"GPU-001","value":100}]}}` + "\n" +
+				`{"manifest":{"run_id":"run-v2","schema_version":2,"clock_monotonic_epoch_id":"different-epoch","total_samples":1,"is_complete":true,"devices":[{"uuid":"GPU-001"}]}}` + "\n",
+			wantErr: nvtelemetry.ErrIdentityMismatch,
+		},
+		{
+			name: "trailing_manifest_schema_downgrade",
+			stream: headerV2 +
+				`{"sample":{"seq":1,"query_start_nanos":1000,"query_end_nanos":2000,"readings":[{"name":"power_milliwatts","unit":"milliwatts","device_uuid":"GPU-001","value":100}]}}` + "\n" +
+				`{"manifest":{"run_id":"run-v2","schema_version":1,"clock_monotonic_epoch_id":"epoch-1","total_samples":1,"is_complete":true,"devices":[{"uuid":"GPU-001"}]}}` + "\n",
+			wantErr: nvtelemetry.ErrIdentityMismatch,
+		},
+		{
+			name: "out_of_pass_query_bounds",
+			stream: headerV2 +
+				`{"sample":{"seq":1,"query_start_nanos":1000,"query_end_nanos":2000,"readings":[{"name":"power_milliwatts","unit":"milliwatts","device_uuid":"GPU-001","value":100,"has_query_bounds":true,"query_start_nanos":1500,"query_end_nanos":2500}]}}` + "\n" +
+				trailingV2,
+			wantErr: nvtelemetry.ErrMalformedStream,
+		},
+		{
+			name: "trailing_manifest_provenance_mismatch",
+			stream: `{"manifest":{"run_id":"run-v2","schema_version":2,"clock_monotonic_epoch_id":"epoch-1","clock_provenance":"system_kernel","devices":[{"uuid":"GPU-001"}]}}` + "\n" +
+				`{"sample":{"seq":1,"query_start_nanos":1000,"query_end_nanos":2000,"readings":[{"name":"power_milliwatts","unit":"milliwatts","device_uuid":"GPU-001","value":100}]}}` + "\n" +
+				`{"manifest":{"run_id":"run-v2","schema_version":2,"clock_monotonic_epoch_id":"epoch-1","clock_provenance":"custom_ntp","total_samples":1,"is_complete":true,"devices":[{"uuid":"GPU-001"}]}}` + "\n",
+			wantErr: nvtelemetry.ErrIdentityMismatch,
+		},
+		{
+			name: "trailing_manifest_binary_digest_mismatch",
+			stream: `{"manifest":{"run_id":"run-v2","schema_version":2,"clock_monotonic_epoch_id":"epoch-1","binary_digest":"sha256-original","devices":[{"uuid":"GPU-001"}]}}` + "\n" +
+				`{"sample":{"seq":1,"query_start_nanos":1000,"query_end_nanos":2000,"readings":[{"name":"power_milliwatts","unit":"milliwatts","device_uuid":"GPU-001","value":100}]}}` + "\n" +
+				`{"manifest":{"run_id":"run-v2","schema_version":2,"clock_monotonic_epoch_id":"epoch-1","binary_digest":"sha256-changed","total_samples":1,"is_complete":true,"devices":[{"uuid":"GPU-001"}]}}` + "\n",
+			wantErr: nvtelemetry.ErrIdentityMismatch,
+		},
+		{
+			name: "sample_zero_start_reading_negative_start",
+			stream: headerV2 +
+				`{"sample":{"seq":1,"query_start_nanos":0,"query_end_nanos":10,"readings":[{"name":"power_milliwatts","unit":"milliwatts","device_uuid":"GPU-001","value":100,"has_query_bounds":true,"query_start_nanos":-1,"query_end_nanos":5}]}}` + "\n" +
+				trailingV2,
+			wantErr: nvtelemetry.ErrMalformedStream,
+		},
+		{
+			name: "sample_zero_start_reading_exceeds_end",
+			stream: headerV2 +
+				`{"sample":{"seq":1,"query_start_nanos":0,"query_end_nanos":10,"readings":[{"name":"power_milliwatts","unit":"milliwatts","device_uuid":"GPU-001","value":100,"has_query_bounds":true,"query_start_nanos":1,"query_end_nanos":11}]}}` + "\n" +
+				trailingV2,
+			wantErr: nvtelemetry.ErrMalformedStream,
+		},
+		{
+			name: "sample_end_zero_inverted",
+			stream: headerV2 +
+				`{"sample":{"seq":1,"query_start_nanos":10,"query_end_nanos":0,"readings":[{"name":"power_milliwatts","unit":"milliwatts","device_uuid":"GPU-001","value":100}]}}` + "\n" +
+				trailingV2,
+			wantErr: nvtelemetry.ErrMalformedStream,
+		},
+		{
+			name: "sample_inverted_duration",
+			stream: headerV2 +
+				`{"sample":{"seq":1,"query_start_nanos":10,"query_end_nanos":5,"readings":[{"name":"power_milliwatts","unit":"milliwatts","device_uuid":"GPU-001","value":100}]}}` + "\n" +
+				trailingV2,
+			wantErr: nvtelemetry.ErrMalformedStream,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, _, err := nvtelemetry.ReadStreamStrict(bytes.NewBufferString(tt.stream), 0)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("got %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestReadStreamStrict_ValidZeroPassContainment(t *testing.T) {
+	headerV2 := `{"manifest":{"run_id":"run-v2","schema_version":2,"clock_monotonic_epoch_id":"epoch-1","devices":[{"uuid":"GPU-001"}]}}` + "\n"
+	trailingV2 := `{"manifest":{"run_id":"run-v2","schema_version":2,"clock_monotonic_epoch_id":"epoch-1","total_samples":1,"is_complete":true,"devices":[{"uuid":"GPU-001"}]}}` + "\n"
+
+	// Valid exact boundaries [0, 10]
+	streamExact := headerV2 +
+		`{"sample":{"seq":1,"query_start_nanos":0,"query_end_nanos":10,"readings":[{"name":"power_milliwatts","unit":"milliwatts","device_uuid":"GPU-001","value":100,"has_query_bounds":true,"query_start_nanos":0,"query_end_nanos":10}]}}` + "\n" +
+		trailingV2
+	if _, _, _, err := nvtelemetry.ReadStreamStrict(bytes.NewBufferString(streamExact), 0); err != nil {
+		t.Fatalf("expected valid stream on exact [0, 10], got: %v", err)
+	}
+
+	// Valid inner boundaries [2, 8] within [0, 10]
+	streamInner := headerV2 +
+		`{"sample":{"seq":1,"query_start_nanos":0,"query_end_nanos":10,"readings":[{"name":"power_milliwatts","unit":"milliwatts","device_uuid":"GPU-001","value":100,"has_query_bounds":true,"query_start_nanos":2,"query_end_nanos":8}]}}` + "\n" +
+		trailingV2
+	if _, _, _, err := nvtelemetry.ReadStreamStrict(bytes.NewBufferString(streamInner), 0); err != nil {
+		t.Fatalf("expected valid stream on inner [2, 8], got: %v", err)
+	}
+}
