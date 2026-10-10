@@ -12,10 +12,11 @@ import (
 )
 
 type memoryMap struct {
-	mu     sync.Mutex
-	data   []byte
-	closes int
-	fail   error
+	mu       sync.Mutex
+	data     []byte
+	closes   int
+	fail     error
+	closeErr error
 }
 
 func (m *memoryMap) Lookup(key, value []byte) error {
@@ -36,7 +37,7 @@ func (m *memoryMap) Update(key, value []byte, flags uint64) error {
 	m.data = append([]byte(nil), value...)
 	return nil
 }
-func (m *memoryMap) Close() error { m.mu.Lock(); defer m.mu.Unlock(); m.closes++; return nil }
+func (m *memoryMap) Close() error { m.mu.Lock(); defer m.mu.Unlock(); m.closes++; return m.closeErr }
 func validInfo() Info {
 	return Info{ID: 17, Type: 1, KeySize: KeySize, ValueSize: ValueSize, MaxEntries: 1}
 }
@@ -274,5 +275,37 @@ func TestNilAndZeroBridge(t *testing.T) {
 		if err := b.Close(); !errors.Is(err, ErrClosed) {
 			t.Fatalf("uninitialized close: %v", err)
 		}
+	}
+}
+
+func TestCloseFailureAndExplicitPinRetry(t *testing.T) {
+	pinErr := errors.New("pin permission denied")
+	closeErr := errors.New("ambiguous descriptor close")
+	m := &memoryMap{closeErr: closeErr}
+	attempts := 0
+	b, err := New(m, validInfo(), Options{OwnPin: true, PinPath: "owned/snapshot", RemovePin: func(path string, id uint32) error {
+		attempts++
+		if attempts == 1 {
+			return pinErr
+		}
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Close(); !errors.Is(err, pinErr) || !errors.Is(err, closeErr) {
+		t.Fatalf("lost first failures: %v", err)
+	}
+	if _, err := b.Read(time.Second); !errors.Is(err, ErrClosed) {
+		t.Fatal("access after failed close")
+	}
+	if err := b.Close(); errors.Is(err, pinErr) || !errors.Is(err, closeErr) {
+		t.Fatalf("retry cleared descriptor error or retained cleared pin error: %v", err)
+	}
+	if err := b.Close(); !errors.Is(err, closeErr) {
+		t.Fatalf("hidden descriptor failure: %v", err)
+	}
+	if attempts != 2 || m.closes != 1 {
+		t.Fatalf("pin attempts=%d descriptor attempts=%d", attempts, m.closes)
 	}
 }

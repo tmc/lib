@@ -61,14 +61,17 @@ type Options struct {
 
 // Bridge owns its supplied descriptor. Its zero value is not usable.
 type Bridge struct {
-	mu         sync.Mutex
-	store      Store
-	info       Info
-	opts       Options
-	owner      [16]byte
-	generation uint64
-	closed     bool
-	now        func() time.Time
+	mu                       sync.Mutex
+	store                    Store
+	info                     Info
+	opts                     Options
+	owner                    [16]byte
+	generation               uint64
+	closed                   bool
+	descriptorCloseAttempted bool
+	descriptorCloseErr       error
+	pinRemovalPending        bool
+	now                      func() time.Time
 }
 
 // New checks the map layout and adopts store on success. The caller closes
@@ -80,7 +83,7 @@ func New(store Store, info Info, opts Options) (*Bridge, error) {
 	if opts.OwnPin && !opts.RetainPin && (opts.RemovePin == nil || opts.PinPath == "" || info.ID == 0) {
 		return nil, errors.New("owned pin removal requires path, map identity and callback")
 	}
-	b := &Bridge{store: store, info: info, opts: opts, now: time.Now}
+	b := &Bridge{store: store, info: info, opts: opts, now: time.Now, pinRemovalPending: opts.OwnPin && !opts.RetainPin}
 	if !opts.ReadOnly {
 		if _, err := rand.Read(b.owner[:]); err != nil {
 			return nil, fmt.Errorf("create publisher identity: %w", err)
@@ -166,7 +169,9 @@ func (b *Bridge) Read(maxAge time.Duration) (Snapshot, error) {
 }
 
 // Close releases the descriptor once. Reused and retained pins survive. An
-// owned removal failure is returned alongside a descriptor-close failure.
+// owned removal failure is returned alongside a descriptor-close failure. A
+// later explicit Close retries a failed pin removal only; descriptor close is
+// never retried, and its first error remains visible on subsequent calls.
 func (b *Bridge) Close() error {
 	if b == nil {
 		return ErrClosed
@@ -176,15 +181,19 @@ func (b *Bridge) Close() error {
 	if b.store == nil {
 		return ErrClosed
 	}
-	if b.closed {
-		return nil
-	}
 	b.closed = true
-	var err error
-	if b.opts.OwnPin && !b.opts.RetainPin {
-		err = b.opts.RemovePin(b.opts.PinPath, b.info.ID)
+	var pinErr error
+	if b.pinRemovalPending {
+		pinErr = b.opts.RemovePin(b.opts.PinPath, b.info.ID)
+		if pinErr == nil {
+			b.pinRemovalPending = false
+		}
 	}
-	return errors.Join(err, b.store.Close())
+	if !b.descriptorCloseAttempted {
+		b.descriptorCloseAttempted = true
+		b.descriptorCloseErr = b.store.Close()
+	}
+	return errors.Join(pinErr, b.descriptorCloseErr)
 }
 
 func putString(dst []byte, s string) error {
