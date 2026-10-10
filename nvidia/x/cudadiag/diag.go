@@ -2,6 +2,7 @@ package cudadiag
 
 import (
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
@@ -88,7 +89,13 @@ func Diagnose(target cudaworkload.WorkloadIdentity, opID cudaworkload.OpID, in D
 		OpID:     opID,
 	}
 
+	if target.Process.PID == 0 || target.Process.Generation == 0 || opID == 0 || in.WallInterval.Clock == "" || in.WallInterval.Start < 0 || in.WallInterval.End < in.WallInterval.Start || len(in.HostCalls) == 0 || len(in.Kernels) == 0 {
+		return withheldDiagnosis(res, in, "missing target identity or timed host/device evidence")
+	}
 	thresh := in.Thresholds
+	if thresh.BaselineHostAPIDuration < 0 || thresh.BaselineKernelDuration < 0 || thresh.HostDelayRatio < 0 || thresh.DeviceBottleneckRatio < 0 || math.IsNaN(thresh.HostDelayRatio) || math.IsNaN(thresh.DeviceBottleneckRatio) || math.IsInf(thresh.HostDelayRatio, 0) || math.IsInf(thresh.DeviceBottleneckRatio, 0) || thresh.MaxUncertaintyNS < 0 {
+		return withheldDiagnosis(res, in, "invalid diagnostic thresholds")
+	}
 	if thresh.HostDelayRatio <= 0 {
 		thresh.HostDelayRatio = 2.0
 	}
@@ -344,4 +351,12 @@ func diagnosticIntervals(in DiagnosticInput) []tracecontract.Interval {
 		out = append(out, s.Span)
 	}
 	return out
+}
+
+func withheldDiagnosis(res DiagnosisResult, in DiagnosticInput, reason string) DiagnosisResult {
+	res.Mechanism = MechanismWithheld
+	res.WithheldReason = tracecontract.ReasonEvidenceUnavailable
+	res.PrimaryFinding = tracecontract.Finding{ID: "mechanism-diagnosis", Rule: "mechanism_diagnosis", Class: tracecontract.FindingUnavailable, Admission: tracecontract.Admission{Status: "withheld", ReasonCode: tracecontract.ReasonEvidenceUnavailable, Reason: reason}}
+	res.Findings = append(Observe(in), res.PrimaryFinding)
+	return res
 }
