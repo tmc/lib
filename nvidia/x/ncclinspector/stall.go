@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 )
@@ -56,10 +57,13 @@ func (bt BoundedTimestamp) Aligned(m ClockMapping) (BoundedTimestamp, error) {
 	if bt.Domain != "" && m.Domain != "" && bt.Domain != m.Domain {
 		return BoundedTimestamp{}, fmt.Errorf("%w: timestamp domain %q != mapping domain %q", ErrIncompatibleClocks, bt.Domain, m.Domain)
 	}
-	unc := bt.UncertaintyNS + m.UncertaintyNS
-	if unc < 0 {
-		unc = 0
+	if bt.Domain == "" || m.Domain == "" || bt.UncertaintyNS < 0 || m.UncertaintyNS < 0 || bt.UncertaintyNS > math.MaxInt64-m.UncertaintyNS {
+		return BoundedTimestamp{}, fmt.Errorf("%w: invalid clock uncertainty or domain", ErrIncompatibleClocks)
 	}
+	if m.OffsetNS > 0 && bt.Nanoseconds > math.MaxInt64-m.OffsetNS || m.OffsetNS < 0 && bt.Nanoseconds < math.MinInt64-m.OffsetNS {
+		return BoundedTimestamp{}, fmt.Errorf("%w: timestamp overflow", ErrIncompatibleClocks)
+	}
+	unc := bt.UncertaintyNS + m.UncertaintyNS
 	return BoundedTimestamp{
 		Nanoseconds:   bt.Nanoseconds + m.OffsetNS,
 		UncertaintyNS: unc,
@@ -79,6 +83,9 @@ type CollectiveObservation struct {
 	HostPID          int
 	Hostname         string
 	ProducerRevision string
+	// ClockEpoch identifies an explicitly mapped common clock epoch. A clock
+	// domain name alone does not establish synchronization across hosts.
+	ClockEpoch string
 
 	// Explicit separate stages
 	HostEnqueueStart BoundedTimestamp
@@ -198,6 +205,21 @@ func ObservationFromRecord(r Record, clock ClockMapping) (CollectiveObservation,
 		return CollectiveObservation{}, errors.New("ncclinspector: invalid process ID")
 	}
 
+	if clock.Domain == "" || clock.UncertaintyNS < 0 {
+		return CollectiveObservation{}, fmt.Errorf("%w: missing domain or negative uncertainty", ErrIncompatibleClocks)
+	}
+	if ts := r.Collective.EventTraceTS; ts != nil {
+		limit := uint64(math.MaxInt64 / 1000)
+		if ts.CollectiveStartTS > limit || ts.CollectiveStopTS > limit {
+			return CollectiveObservation{}, errors.New("ncclinspector: timestamp overflow")
+		}
+		for _, ke := range ts.KernelEvents {
+			if ke.KernelStartTS > limit || ke.KernelStopTS > limit || ke.KernelRecordTS > limit || ke.KernelStopTS < ke.KernelStartTS {
+				return CollectiveObservation{}, errors.New("ncclinspector: invalid kernel interval")
+			}
+		}
+	}
+
 	obs := CollectiveObservation{
 		CommunicatorHash: r.Header.ID,
 		Rank:             r.Header.Rank,
@@ -261,20 +283,9 @@ func ObservationFromRecord(r Record, clock ClockMapping) (CollectiveObservation,
 				obs.HasCompletion = true
 			}
 		}
-	} else if r.Collective.Micros > 0 {
-		// Non-verbose observation: device execution duration is known
-		obs.HasDeviceActivity = true
-		obs.DeviceStart = BoundedTimestamp{
-			Nanoseconds:   int64(r.Metadata.TimestampMicros) * 1000,
-			UncertaintyNS: clock.UncertaintyNS,
-			Domain:        clock.Domain,
-		}
-		obs.DeviceEnd = BoundedTimestamp{
-			Nanoseconds:   (int64(r.Metadata.TimestampMicros) + int64(r.Collective.Micros)) * 1000,
-			UncertaintyNS: clock.UncertaintyNS,
-			Domain:        clock.Domain,
-		}
 	}
+	// Aggregate duration and record publication time do not establish a
+	// device start/end interval. Preserve missing stage evidence.
 
 	return obs, nil
 }
@@ -316,6 +327,42 @@ func (a *TwoRankAttributor) AddObservation(obs CollectiveObservation) error {
 		return errors.New("ncclinspector: invalid process ID")
 	}
 
+	check := func(ts BoundedTimestamp) error {
+		if ts.Domain == "" || ts.Nanoseconds < 0 || ts.Nanoseconds > math.MaxInt64/4 || ts.UncertaintyNS < 0 || ts.UncertaintyNS > math.MaxInt64/4 {
+			return fmt.Errorf("%w: invalid timestamp or uncertainty", ErrIncompatibleClocks)
+		}
+		return nil
+	}
+	interval := func(start, end BoundedTimestamp) error {
+		if err := check(start); err != nil {
+			return err
+		}
+		if err := check(end); err != nil {
+			return err
+		}
+		if start.Domain != end.Domain || end.Nanoseconds < start.Nanoseconds {
+			return fmt.Errorf("%w: reversed interval or incompatible endpoints", ErrIncompatibleClocks)
+		}
+		return nil
+	}
+	if obs.HasHostEnqueue {
+		if err := interval(obs.HostEnqueueStart, obs.HostEnqueueEnd); err != nil {
+			return err
+		}
+	}
+	if obs.HasDeviceActivity {
+		if err := interval(obs.DeviceStart, obs.DeviceEnd); err != nil {
+			return err
+		}
+	}
+	if obs.HasCompletion {
+		if err := check(obs.Completion); err != nil {
+			return err
+		}
+		if obs.HasDeviceActivity && (obs.Completion.Domain != obs.DeviceEnd.Domain || obs.Completion.Nanoseconds < obs.DeviceEnd.Nanoseconds) {
+			return fmt.Errorf("%w: completion precedes device end", ErrIncompatibleClocks)
+		}
+	}
 	// Verify active process identity and sequence monotonicity for communicator & rank
 	pids, ok := a.activePID[obs.CommunicatorHash]
 	if !ok {
@@ -455,6 +502,21 @@ func (a *TwoRankAttributor) Attribute(commHash string, seq uint64) (TwoRankDelay
 		TransportObserved: r0.TransportObserved && r1.TransportObserved,
 	}
 
+	if r0.Operation == "" || r0.Operation != r1.Operation || r0.Bytes != r1.Bytes {
+		report.Diagnosis = DiagnosisIdentityRejected
+		report.Reason = "collective operation or byte count differs between ranks"
+		return report, nil
+	}
+	if !(r0.HasHostEnqueue && r1.HasHostEnqueue) && !(r0.HasDeviceActivity && r1.HasDeviceActivity) {
+		report.Diagnosis = DiagnosisPartialRank
+		report.Reason = "no shared observed stage"
+		return report, nil
+	}
+	if r0.Hostname != r1.Hostname && (r0.ClockEpoch == "" || r0.ClockEpoch != r1.ClockEpoch) {
+		report.Diagnosis = DiagnosisIncompatibleClocks
+		report.Reason = "cross-host clock mapping evidence missing"
+		return report, nil
+	}
 	// Incompatible clock domains check
 	if (r0.HasHostEnqueue && r1.HasHostEnqueue && r0.HostEnqueueStart.Domain != r1.HostEnqueueStart.Domain) ||
 		(r0.HasDeviceActivity && r1.HasDeviceActivity && r0.DeviceStart.Domain != r1.DeviceStart.Domain) {
@@ -530,7 +592,7 @@ func (a *TwoRankAttributor) Attribute(commHash string, seq uint64) (TwoRankDelay
 		dur1 := r1.DeviceEnd.Nanoseconds - r1.DeviceStart.Nanoseconds
 		durDelta := dur1 - dur0
 		absDurDelta := abs(durDelta)
-		durUncertainty := r0.DeviceEnd.UncertaintyNS + r1.DeviceEnd.UncertaintyNS
+		durUncertainty := r0.DeviceStart.UncertaintyNS + r0.DeviceEnd.UncertaintyNS + r1.DeviceStart.UncertaintyNS + r1.DeviceEnd.UncertaintyNS
 
 		if absDurDelta > durUncertainty {
 			report.DelayNS = absDurDelta
@@ -557,6 +619,11 @@ func (a *TwoRankAttributor) Attribute(commHash string, seq uint64) (TwoRankDelay
 		return report, nil
 	}
 
+	if !r0.HasCompletion || !r1.HasCompletion {
+		report.Diagnosis = DiagnosisPartialRank
+		report.Reason = "completion evidence missing"
+		return report, nil
+	}
 	// Both ranks balanced and normal
 	report.Diagnosis = DiagnosisNormal
 	report.Reason = "two-rank collective completed normally within bounded uncertainty"

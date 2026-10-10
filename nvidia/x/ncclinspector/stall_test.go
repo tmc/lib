@@ -105,6 +105,7 @@ func TestAttributeTwoRankDelay_HostEnqueueSkew(t *testing.T) {
 		Bytes:             65536,
 		HostPID:           1001,
 		Hostname:          "node-0",
+		ClockEpoch:        "synthetic-known-clock",
 		HostEnqueueStart:  ncclinspector.BoundedTimestamp{Nanoseconds: 1_000_000, UncertaintyNS: 500, Domain: ncclinspector.ClockDomainHostMonotonic},
 		HostEnqueueEnd:    ncclinspector.BoundedTimestamp{Nanoseconds: 1_010_000, UncertaintyNS: 500, Domain: ncclinspector.ClockDomainHostMonotonic},
 		DeviceStart:       ncclinspector.BoundedTimestamp{Nanoseconds: 1_020_000, UncertaintyNS: 500, Domain: ncclinspector.ClockDomainHostMonotonic},
@@ -123,6 +124,7 @@ func TestAttributeTwoRankDelay_HostEnqueueSkew(t *testing.T) {
 		Bytes:             65536,
 		HostPID:           1002,
 		Hostname:          "node-1",
+		ClockEpoch:        "synthetic-known-clock",
 		HostEnqueueStart:  ncclinspector.BoundedTimestamp{Nanoseconds: 10_000_000, UncertaintyNS: 500, Domain: ncclinspector.ClockDomainHostMonotonic},
 		HostEnqueueEnd:    ncclinspector.BoundedTimestamp{Nanoseconds: 10_010_000, UncertaintyNS: 500, Domain: ncclinspector.ClockDomainHostMonotonic},
 		DeviceStart:       ncclinspector.BoundedTimestamp{Nanoseconds: 10_020_000, UncertaintyNS: 500, Domain: ncclinspector.ClockDomainHostMonotonic},
@@ -339,7 +341,7 @@ func TestPartialRankReporting(t *testing.T) {
 		Operation:        "AllReduce",
 		Bytes:            65536,
 		HostPID:          1001,
-		HasHostEnqueue:   true,
+		HasHostEnqueue:   false,
 	}
 
 	if err := attr.AddObservation(obs0); err != nil {
@@ -375,6 +377,7 @@ func TestIncompatibleClockDomains(t *testing.T) {
 		Operation:        "AllReduce",
 		HostPID:          1001,
 		HostEnqueueStart: ncclinspector.BoundedTimestamp{Nanoseconds: 1_000_000, Domain: ncclinspector.ClockDomainHostMonotonic},
+		HostEnqueueEnd:   ncclinspector.BoundedTimestamp{Nanoseconds: 1_000_000, Domain: ncclinspector.ClockDomainHostMonotonic},
 		HasHostEnqueue:   true,
 	}
 	obs1 := ncclinspector.CollectiveObservation{
@@ -385,6 +388,7 @@ func TestIncompatibleClockDomains(t *testing.T) {
 		Operation:        "AllReduce",
 		HostPID:          1002,
 		HostEnqueueStart: ncclinspector.BoundedTimestamp{Nanoseconds: 1_000_000, Domain: ncclinspector.ClockDomainHostRealtime},
+		HostEnqueueEnd:   ncclinspector.BoundedTimestamp{Nanoseconds: 1_000_000, Domain: ncclinspector.ClockDomainHostRealtime},
 		HasHostEnqueue:   true,
 	}
 
@@ -514,14 +518,14 @@ func TestMultiCommunicatorAndReuse(t *testing.T) {
 				Operation:         "AllReduce",
 				HostPID:           1000 + rank,
 				HasDeviceActivity: true,
-				DeviceStart:       ncclinspector.BoundedTimestamp{Nanoseconds: int64(seq * 1000)},
-				DeviceEnd:         ncclinspector.BoundedTimestamp{Nanoseconds: int64(seq*1000 + 50)},
+				DeviceStart:       ncclinspector.BoundedTimestamp{Nanoseconds: int64(seq * 1000), Domain: ncclinspector.ClockDomainHostMonotonic},
+				DeviceEnd:         ncclinspector.BoundedTimestamp{Nanoseconds: int64(seq*1000 + 50), Domain: ncclinspector.ClockDomainHostMonotonic},
 			}); err != nil {
 				t.Fatalf("commA seq %d rank %d: %v", seq, rank, err)
 			}
 		}
 		rep, err := attr.Attribute(validCommHashA, seq)
-		if err != nil || rep.Diagnosis != ncclinspector.DiagnosisNormal {
+		if err != nil || rep.Diagnosis != ncclinspector.DiagnosisPartialRank {
 			t.Fatalf("commA seq %d: err=%v rep=%+v", seq, err, rep)
 		}
 	}
@@ -536,8 +540,8 @@ func TestMultiCommunicatorAndReuse(t *testing.T) {
 			Operation:         "Broadcast",
 			HostPID:           3000 + rank,
 			HasDeviceActivity: true,
-			DeviceStart:       ncclinspector.BoundedTimestamp{Nanoseconds: 5000},
-			DeviceEnd:         ncclinspector.BoundedTimestamp{Nanoseconds: 5080},
+			DeviceStart:       ncclinspector.BoundedTimestamp{Nanoseconds: 5000, Domain: ncclinspector.ClockDomainHostMonotonic},
+			DeviceEnd:         ncclinspector.BoundedTimestamp{Nanoseconds: 5080, Domain: ncclinspector.ClockDomainHostMonotonic},
 		}); err != nil {
 			t.Fatalf("commB rank %d: %v", rank, err)
 		}
