@@ -32,6 +32,7 @@ func TestReadExposition(t *testing.T) {
 		{"exemplar", "a 1 # {trace_id=\"x\"} 1\n", OpenMetrics100, true},
 		{"truncated", "a 1\n", OpenMetrics100, true},
 		{"overflow", "a 1 9223372036854775807\n", "", true},
+		{"exponent bound", "a 1 1e-1000000000\n# EOF\n", OpenMetrics100, true},
 		{"escape", "a{x=\"\\t\"} 1\n", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

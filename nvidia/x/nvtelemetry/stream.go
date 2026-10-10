@@ -360,6 +360,9 @@ func ReadStream(r io.Reader, maxBytes int64) (*Manifest, []PhaseMarker, []Sample
 				if err := ValidateReadingSource(r.Source); err != nil {
 					return nil, nil, nil, fmt.Errorf("%w: source: %v", ErrMalformedStream, err)
 				}
+				if err := validateManagedValue(r); err != nil {
+					return nil, nil, nil, fmt.Errorf("%w: source: %v", ErrMalformedStream, err)
+				}
 				if r.Source != nil {
 					if r.HasSourceTimestamp || r.SourceTimestamp != 0 || r.SourceTimestampDomain != "" {
 						return nil, nil, nil, fmt.Errorf("%w: managed exposition cannot establish sensor time", ErrMalformedStream)

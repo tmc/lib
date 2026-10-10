@@ -34,13 +34,21 @@ func TestManagedStream(t *testing.T) {
 		t.Fatal(s)
 	}
 	for _, version := range []int{1, 2} {
-		for _, mut := range []string{"valid", "absent", "identity", "unknown timestamp", "label", "sensor", "raw timestamp", "schema", "evidence", "backend", "status"} {
+		for _, mut := range []string{"valid", "absent", "identity", "unknown timestamp", "label", "sensor", "raw timestamp", "schema", "evidence", "backend", "status", "mapping", "integer", "raw", "digest"} {
 			t.Run(fmt.Sprintf("%d/%s", version, mut), func(t *testing.T) {
 				sample := s
 				sample.Readings = append([]Reading(nil), s.Readings...)
 				source := *s.Readings[0].Source
 				sample.Readings[0].Source = &source
 				switch mut {
+				case "mapping":
+					source.Mapping.Numerator = 2
+				case "integer":
+					sample.Readings[0].IntValue++
+				case "raw":
+					source.RawValue = "9007199254740995"
+				case "digest":
+					source.MappingDigest = "sha256:unknown"
 				case "schema":
 					source.Schema = "unknown"
 				case "evidence":

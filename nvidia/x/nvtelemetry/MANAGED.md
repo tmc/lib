@@ -12,6 +12,11 @@ numeric text, producer version, field name, selected labels, native lineage and
 the original publication timestamp spelling/unit. `SourceID` identifies the
 source incarnation; `NativeOrigin` identifies the shared upstream observation
 path. Calling two importers does not establish independent sensor evidence.
+
+Each source also stores the full `ManagedField` conversion and its SHA-256
+digest (Go JSON encoding of that field). Strict replay checks the digest,
+canonical name/unit and exact scaled integer or float value against raw text.
+Integer copies retain the canonical rounded float alongside exact `IntValue`.
 Readers must explicitly select one source before joining duplicate lineage.
 
 An exposition timestamp is not a sensor timestamp. The importer never sets

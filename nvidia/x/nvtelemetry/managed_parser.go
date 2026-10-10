@@ -283,7 +283,7 @@ func parseExpositionLine(line string, o ExpositionOptions) (ExpositionSample, er
 				return s, fmt.Errorf("exposition: invalid millisecond timestamp")
 			}
 		}
-		rat, ok := new(big.Rat).SetString(f[1])
+		rat, ok := boundedDecimal(f[1])
 		if !ok {
 			return s, fmt.Errorf("exposition: invalid timestamp")
 		}
@@ -295,4 +295,23 @@ func parseExpositionLine(line string, o ExpositionOptions) (ExpositionSample, er
 		s.HasTimestamp = true
 	}
 	return s, nil
+}
+
+func boundedDecimal(s string) (*big.Rat, bool) {
+	if len(s) > 256 {
+		return nil, false
+	}
+	if _, err := strconv.ParseFloat(s, 64); err != nil {
+		return nil, false
+	}
+	if strings.ContainsAny(s, "xXpP/") {
+		return nil, false
+	}
+	if i := strings.IndexAny(s, "eE"); i >= 0 {
+		n, err := strconv.ParseInt(s[i+1:], 10, 16)
+		if err != nil || n < -400 || n > 400 {
+			return nil, false
+		}
+	}
+	return new(big.Rat).SetString(s)
 }

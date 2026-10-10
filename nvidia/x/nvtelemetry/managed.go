@@ -2,6 +2,8 @@ package nvtelemetry
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"math"
@@ -12,6 +14,8 @@ import (
 // ReadingSource records import lineage. Exposition timestamps are producer
 // publication timestamps, never proof of sensor acquisition time.
 type ReadingSource struct {
+	Mapping                 ManagedField      `json:"mapping"`
+	MappingDigest           string            `json:"mapping_digest"`
 	Schema                  string            `json:"schema"`
 	SourceID                string            `json:"source_id"`
 	Producer                string            `json:"producer"`
@@ -34,6 +38,9 @@ func ValidateReadingSource(s *ReadingSource) error {
 	}
 	if s.Schema != "nvtelemetry.managed.v1" {
 		return fmt.Errorf("unsupported source schema")
+	}
+	if s.Mapping.Numerator <= 0 || s.Mapping.Denominator <= 0 || s.Mapping.Metric != s.FieldID || s.MappingDigest != managedMappingDigest(s.Mapping) {
+		return fmt.Errorf("invalid mapping provenance")
 	}
 	for _, v := range []string{s.SourceID, s.Producer, s.ProducerVersion, s.NativeOrigin, s.FieldID, s.RawValue} {
 		if len(v) == 0 || len(v) > 256 {
@@ -61,7 +68,7 @@ func ValidateReadingSource(s *ReadingSource) error {
 		return fmt.Errorf("unknown exposition timestamp carries metadata")
 	}
 	if s.HasExpositionTimestamp {
-		rat, ok := new(big.Rat).SetString(s.RawTimestamp)
+		rat, ok := boundedDecimal(s.RawTimestamp)
 		scale := int64(1000000)
 		if s.TimestampUnit == "seconds" {
 			scale = 1000000000
@@ -132,6 +139,10 @@ func ReadManaged(ctx context.Context, r io.Reader, c ManagedImport) (Sample, err
 		if _, ok := LookupMetricUnit(f.Name); !ok || !metricName(f.Metric) || f.Numerator <= 0 || f.Denominator <= 0 {
 			return out, fmt.Errorf("managed import: invalid mapping")
 		}
+		kind, ok := LookupMetricKind(f.Name)
+		if !ok || kind == KindBitmask || kind == KindEvent || (kind == KindCounter && !f.Integer) {
+			return out, fmt.Errorf("managed import: unsupported metric kind or inexact counter mapping")
+		}
 		fields[f.Metric] = f
 	}
 	allowed := map[string]bool{"UUID": true, "gpu": true, "device": true, "GPU_I_ID": true, "GPU_CI_ID": true, "modelName": true}
@@ -171,7 +182,7 @@ func ReadManaged(ctx context.Context, r io.Reader, c ManagedImport) (Sample, err
 			return Sample{}, fmt.Errorf("managed import: duplicate canonical source")
 		}
 		seen[key] = true
-		source := &ReadingSource{Schema: "nvtelemetry.managed.v1", SourceID: c.SourceID, Producer: c.Producer, ProducerVersion: c.ProducerVersion, NativeOrigin: c.NativeOrigin, FieldID: v.Name, RawValue: v.RawValue, Labels: map[string]string{}, ExpositionTimestampUnix: v.TimestampUnix, HasExpositionTimestamp: v.HasTimestamp, RawTimestamp: v.RawTimestamp, TimestampUnit: v.TimestampUnit}
+		source := &ReadingSource{Mapping: f, MappingDigest: managedMappingDigest(f), Schema: "nvtelemetry.managed.v1", SourceID: c.SourceID, Producer: c.Producer, ProducerVersion: c.ProducerVersion, NativeOrigin: c.NativeOrigin, FieldID: v.Name, RawValue: v.RawValue, Labels: map[string]string{}, ExpositionTimestampUnix: v.TimestampUnix, HasExpositionTimestamp: v.HasTimestamp, RawTimestamp: v.RawTimestamp, TimestampUnit: v.TimestampUnit}
 		for k, x := range v.Labels {
 			if allowed[k] {
 				source.Labels[k] = x
@@ -205,7 +216,7 @@ func ReadManaged(ctx context.Context, r io.Reader, c ManagedImport) (Sample, err
 			rd.Evidence = EvidenceUnavailable
 			rd.UnavailableReason = dcgmBlankReason(uint64(x - 140737488355328))
 		} else {
-			rat, ok := new(big.Rat).SetString(v.RawValue)
+			rat, ok := boundedDecimal(v.RawValue)
 			if !ok {
 				return Sample{}, fmt.Errorf("managed import: unsupported numeric syntax")
 			}
@@ -245,4 +256,40 @@ func dcgmBlankReason(offset uint64) string {
 		return ReasonPermissionDenied
 	}
 	return ReasonBlank
+}
+
+func managedMappingDigest(f ManagedField) string {
+	b, _ := json.Marshal(f)
+	return fmt.Sprintf("sha256:%x", sha256.Sum256(b))
+}
+
+func validateManagedValue(r Reading) error {
+	s := r.Source
+	if s == nil {
+		return nil
+	}
+	f := s.Mapping
+	unit, ok := LookupMetricUnit(f.Name)
+	if !ok || f.Name != r.Name || unit != r.Unit {
+		return fmt.Errorf("mapping metric contradiction")
+	}
+	if !r.IsAvailable() {
+		return nil
+	}
+	x, ok := boundedDecimal(s.RawValue)
+	if !ok {
+		return fmt.Errorf("available raw value is not finite")
+	}
+	x.Mul(x, big.NewRat(f.Numerator, f.Denominator))
+	if f.Integer {
+		if !r.IsInt || !x.IsInt() || !x.Num().IsUint64() || r.IntValue != x.Num().Uint64() || r.Value != float64(r.IntValue) {
+			return fmt.Errorf("integer mapping contradiction")
+		}
+	} else {
+		v, _ := x.Float64()
+		if r.IsInt || math.IsNaN(v) || math.IsInf(v, 0) || r.Value != v {
+			return fmt.Errorf("float mapping contradiction")
+		}
+	}
+	return nil
 }
