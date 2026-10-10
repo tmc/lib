@@ -32,6 +32,7 @@ type Config struct {
 	TraceRoot string
 	Probes    []Probe
 	Scheduler bool
+	Lifecycle bool
 	BufferKB  int
 }
 
@@ -49,6 +50,10 @@ type Collector struct {
 	hasFD                 bool
 	pending               []byte
 	closed                bool
+	cleanupDone           bool
+	firstCleanupErr       error
+	tracingDisabled       bool
+	eventsDisabled        bool
 }
 
 var eventName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -70,7 +75,7 @@ func Open(cfg Config) (_ *Collector, err error) {
 	if cfg.BufferKB < 1 || cfg.BufferKB > 65536 {
 		return nil, errors.New("invalid buffer size")
 	}
-	if len(cfg.Probes) == 0 && !cfg.Scheduler {
+	if len(cfg.Probes) == 0 && !cfg.Scheduler && !cfg.Lifecycle {
 		return nil, errors.New("no events requested")
 	}
 	for _, p := range cfg.Probes {
@@ -116,7 +121,7 @@ func Open(cfg Config) (_ *Collector, err error) {
 	if err = write("set_event_pid", strings.Join(ids, " ")); err != nil {
 		return nil, err
 	}
-	if err = write("options/event-fork", "1"); err != nil {
+	if err = write("options/event-fork", "0"); err != nil {
 		return nil, err
 	}
 	seen := map[string]bool{}
@@ -138,7 +143,7 @@ func Open(cfg Config) (_ *Collector, err error) {
 			return nil, err
 		}
 	}
-	if cfg.Scheduler {
+	if cfg.Scheduler || cfg.Lifecycle {
 		// Per-event payload filters include switches away from and wakeups of target threads.
 		if err = write("set_event_pid", ""); err != nil {
 			return nil, err
@@ -150,7 +155,14 @@ func Open(cfg Config) (_ *Collector, err error) {
 			}
 			return "(" + strings.Join(parts, " || ") + ")"
 		}
-		for _, ev := range []string{"sched_switch", "sched_wakeup", "sched_wakeup_new"} {
+		var events []string
+		if cfg.Scheduler {
+			events = append(events, "sched_switch", "sched_wakeup", "sched_wakeup_new")
+		}
+		if cfg.Lifecycle {
+			events = append(events, "sched_process_exec", "sched_process_exit")
+		}
+		for _, ev := range events {
 			filter := pidExpr("pid")
 			if ev == "sched_switch" {
 				filter = pidExpr("prev_pid") + " || " + pidExpr("next_pid")
@@ -236,23 +248,56 @@ func (c *Collector) Read(ctx context.Context) (Record, error) {
 func (c *Collector) TraceClock() string { return "mono" }
 
 // Close disables capture, closes the reader, removes owned probes and instance.
+// Failed cleanup is retried on subsequent calls. The first cleanup error remains
+// visible even after retry removes the remaining resources.
 func (c *Collector) Close() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed {
-		return nil
-	}
 	c.closed = true
+	if c.cleanupDone {
+		return c.firstCleanupErr
+	}
 	var errs []error
-	errs = append(errs, os.WriteFile(filepath.Join(c.instance, "tracing_on"), []byte("0"), 0600))
+	if !c.tracingDisabled {
+		err := os.WriteFile(filepath.Join(c.instance, "tracing_on"), []byte("0"), 0600)
+		if err == nil {
+			c.tracingDisabled = true
+		}
+		errs = append(errs, err)
+	}
 	if c.hasFD {
+		c.hasFD = false
 		errs = append(errs, syscall.Close(c.fd))
+	} // Never retry close: fd may be reused, including EINTR.
+	if !c.eventsDisabled {
+		err := os.WriteFile(filepath.Join(c.instance, "events/enable"), []byte("0"), 0600)
+		if err == nil {
+			c.eventsDisabled = true
+		}
+		errs = append(errs, err)
 	}
-	// Disable instance references before deleting global definitions.
-	errs = append(errs, os.WriteFile(filepath.Join(c.instance, "events/enable"), []byte("0"), 0600))
-	for _, name := range c.probes {
-		errs = append(errs, appendControl(filepath.Join(c.root, "uprobe_events"), "-:"+c.group+"/"+name+"\n"))
+	if c.eventsDisabled {
+		var remaining []string
+		for _, name := range c.probes {
+			err := appendControl(filepath.Join(c.root, "uprobe_events"), "-:"+c.group+"/"+name+"\n")
+			if err != nil {
+				remaining = append(remaining, name)
+			}
+			errs = append(errs, err)
+		}
+		c.probes = remaining
 	}
-	errs = append(errs, os.Remove(c.instance))
-	return errors.Join(errs...)
+	if c.eventsDisabled && c.tracingDisabled && len(c.probes) == 0 {
+		err := os.Remove(c.instance)
+		if err == nil || errors.Is(err, os.ErrNotExist) {
+			c.cleanupDone = true
+		} else {
+			errs = append(errs, err)
+		}
+	}
+	current := errors.Join(errs...)
+	if c.firstCleanupErr == nil {
+		c.firstCleanupErr = current
+	}
+	return errors.Join(c.firstCleanupErr, current)
 }

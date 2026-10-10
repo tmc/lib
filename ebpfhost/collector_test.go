@@ -72,3 +72,56 @@ func ExampleCollector_TraceClock() {
 	fmt.Println(c.TraceClock())
 	// Output: mono
 }
+
+func TestCloseRetainsFailedCleanup(t *testing.T) {
+	root := t.TempDir()
+	instance := filepath.Join(root, "instance")
+	if e := os.Mkdir(instance, 0700); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(filepath.Join(instance, "tracing_on"), []byte("1"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	c := &Collector{root: root, instance: instance, group: "owned", probes: []string{"entry"}}
+	if e := c.Close(); e == nil {
+		t.Fatal("missing cleanup failure")
+	}
+	if c.cleanupDone || len(c.probes) != 1 {
+		t.Fatal("failed cleanup forgotten")
+	}
+	if e := os.Mkdir(filepath.Join(instance, "events"), 0700); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(filepath.Join(root, "uprobe_events"), nil, 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e := c.Close(); e == nil {
+		t.Fatal("first error not retained")
+	}
+	if len(c.probes) != 0 || !c.eventsDisabled {
+		t.Fatal("retry did not remove probes")
+	}
+	data, e := os.ReadFile(filepath.Join(root, "uprobe_events"))
+	if e != nil || string(data) != "-:owned/entry\n" {
+		t.Fatal(string(data), e)
+	}
+	if e = os.Remove(filepath.Join(instance, "tracing_on")); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Remove(filepath.Join(instance, "events/enable")); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Remove(filepath.Join(instance, "events")); e != nil {
+		t.Fatal(e)
+	}
+	if e = c.Close(); e == nil {
+		t.Fatal("historical cleanup error vanished")
+	}
+	if !c.cleanupDone {
+		t.Fatal("cleanup incomplete")
+	}
+	data, _ = os.ReadFile(filepath.Join(root, "uprobe_events"))
+	if string(data) != "-:owned/entry\n" {
+		t.Fatal("successful probe removal repeated")
+	}
+}
