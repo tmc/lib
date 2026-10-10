@@ -56,3 +56,65 @@ func TestBoundAndMissingArgument(t *testing.T) {
 		t.Fatal("overflow retained outstanding calls")
 	}
 }
+
+func TestCompletedThreadsReleaseStacks(t *testing.T) {
+	c, err := NewCorrelator([]Target{target()}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for tid := uint32(1); tid <= 10000; tid++ {
+		entry := Observation{Name: "cuda0_in", TID: tid, Timestamp: 1, ArgsKnown: [11]bool{true}}
+		if _, err := c.Observe(entry); err != nil {
+			t.Fatal(err)
+		}
+		if len(c.stacks) != 1 || c.count != 1 {
+			t.Fatalf("pending stacks=%d calls=%d", len(c.stacks), c.count)
+		}
+		if _, err := c.Observe(Observation{Name: "cuda0_out", TID: tid, Timestamp: 2, ReturnKnown: true}); err != nil {
+			t.Fatal(err)
+		}
+		if len(c.stacks) != 0 || c.count != 0 {
+			t.Fatalf("completed stacks=%d calls=%d", len(c.stacks), c.count)
+		}
+	}
+}
+
+func TestPendingThreadsAndNestedFramesBounded(t *testing.T) {
+	c, err := NewCorrelator([]Target{target()}, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tid := range []uint32{1, 2, 1} {
+		if _, err := c.Observe(Observation{Name: "cuda0_in", TID: tid, Timestamp: 1, ArgsKnown: [11]bool{true}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Returning an inner frame must preserve the outer one, and clear its data.
+	frames := c.stacks[1]
+	if _, err := c.Observe(Observation{Name: "cuda0_out", TID: 1, Timestamp: 2, ReturnKnown: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.stacks) != 2 || len(c.stacks[1]) != 1 || frames[1].target.Name != "" {
+		t.Fatalf("nested stack retained popped frame: %+v", c.stacks)
+	}
+	for _, tid := range []uint32{3, 4} {
+		_, err = c.Observe(Observation{Name: "cuda0_in", TID: tid, Timestamp: 3, ArgsKnown: [11]bool{true}})
+		if (err != nil) != (tid == 4) {
+			t.Fatalf("tid=%d err=%v", tid, err)
+		}
+	}
+	if c.count != 0 || len(c.stacks) != 0 {
+		t.Fatal("overflow retained pending stacks")
+	}
+	if _, err := c.Observe(Observation{Name: "cuda0_out", TID: 2, Timestamp: 4, ReturnKnown: true}); err == nil {
+		t.Fatal("paired return across overflow")
+	}
+}
+
+func TestDuplicateReturnRejected(t *testing.T) {
+	for _, fields := range []string{"ret=0 ret=1", "ret=0 ret=0"} {
+		if _, err := Parse("app-1 [001] .... 12.0: cuda0_out: " + fields); err == nil {
+			t.Fatalf("accepted %s", fields)
+		}
+	}
+}

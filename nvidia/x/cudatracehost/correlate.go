@@ -62,6 +62,12 @@ func (c *Correlator) Gap() {
 func (c *Correlator) Observe(o Observation) (*cudaprobe.Capture, error) {
 	name, isReturn := strings.CutSuffix(o.Name, "_out")
 	if !isReturn {
+		if stack := c.stacks[o.TID]; len(stack) > 0 && (stack[len(stack)-1].entry.ThreadGeneration != o.ThreadGeneration || stack[len(stack)-1].entry.ExecID != o.ExecID || stack[len(stack)-1].entry.ThreadGenerationKnown != o.ThreadGenerationKnown) {
+			c.count -= len(stack)
+			delete(c.stacks, o.TID)
+			c.sequence++
+			c.Incomplete = true
+		}
 		var ok bool
 		name, ok = strings.CutSuffix(o.Name, "_in")
 		if !ok {
@@ -73,6 +79,12 @@ func (c *Correlator) Observe(o Observation) (*cudaprobe.Capture, error) {
 		return nil, fmt.Errorf("cudatracehost: unknown target %s", name)
 	}
 	if !isReturn {
+		if stack := c.stacks[o.TID]; len(stack) > 0 && (stack[len(stack)-1].entry.ThreadGeneration != o.ThreadGeneration || stack[len(stack)-1].entry.ExecID != o.ExecID || stack[len(stack)-1].entry.ThreadGenerationKnown != o.ThreadGenerationKnown) {
+			c.count -= len(stack)
+			delete(c.stacks, o.TID)
+			c.sequence++
+			c.Incomplete = true
+		}
 		for i := 0; i < t.Arguments; i++ {
 			if !o.ArgsKnown[i] {
 				c.Gap()
@@ -88,7 +100,7 @@ func (c *Correlator) Observe(o Observation) (*cudaprobe.Capture, error) {
 		return nil, nil
 	}
 	stack := c.stacks[o.TID]
-	if len(stack) == 0 || stack[len(stack)-1].target.Name != name || !o.ReturnKnown {
+	if len(stack) == 0 || stack[len(stack)-1].target.Name != name || (stack[len(stack)-1].entry.ThreadGeneration != o.ThreadGeneration || stack[len(stack)-1].entry.ExecID != o.ExecID || stack[len(stack)-1].entry.ThreadGenerationKnown != o.ThreadGenerationKnown) || !o.ReturnKnown {
 		c.Gap()
 		return nil, fmt.Errorf("cudatracehost: unmatched return")
 	}
@@ -97,10 +109,19 @@ func (c *Correlator) Observe(o Observation) (*cudaprobe.Capture, error) {
 		c.Gap()
 		return nil, fmt.Errorf("cudatracehost: reversed host clock")
 	}
-	c.stacks[o.TID] = stack[:len(stack)-1]
+	if len(stack) == 1 {
+		delete(c.stacks, o.TID)
+	} else {
+		// Clear the popped frame so the backing array cannot retain raw lines.
+		stack[len(stack)-1] = frame{}
+		c.stacks[o.TID] = stack[:len(stack)-1]
+	}
 	c.count--
 	c.sequence++
 	cap := &cudaprobe.Capture{Identity: f.target.Identity}
+	cap.Identity.ThreadID = o.TID
+	cap.Identity.ThreadGeneration = o.ThreadGeneration
+	cap.Identity.ThreadGenerationKnown = o.ThreadGenerationKnown
 	u := binary.LittleEndian
 	u.PutUint16(cap.Data[:], 1)
 	u.PutUint16(cap.Data[2:], 3)

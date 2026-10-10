@@ -12,14 +12,17 @@ var traceLine = regexp.MustCompile(`^\s*.*-(\d+)\s+\[\d+\]\s+\S+\s+(\d+)\.(\d+):
 // Observation preserves the original kernel line and parsed clock/TID. Args
 // use entry ABI slots; Return is only known on an observed return event.
 type Observation struct {
-	Raw         string
-	TID         uint32
-	Timestamp   uint64
-	Name        string
-	Args        [11]uint64
-	ArgsKnown   [11]bool
-	Return      int32
-	ReturnKnown bool
+	ThreadGenerationKnown bool
+	ExecID                uint64
+	ThreadGeneration      uint64
+	Raw                   string
+	TID                   uint32
+	Timestamp             uint64
+	Name                  string
+	Args                  [11]uint64
+	ArgsKnown             [11]bool
+	Return                int32
+	ReturnKnown           bool
 }
 
 // Parse parses the bounded text tracefs transport. It rejects truncated clocks,
@@ -59,6 +62,9 @@ func Parse(line string) (Observation, error) {
 			continue
 		} // tracefs address annotation
 		if k == "ret" {
+			if o.ReturnKnown {
+				return o, fmt.Errorf("cudatracehost: duplicate return")
+			}
 			n, err := strconv.ParseUint(v, 0, 64)
 			if err != nil {
 				return o, fmt.Errorf("cudatracehost: invalid return: %w", err)
