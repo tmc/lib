@@ -4,11 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/tmc/lib/ebpfhost/hostmetrics"
 	"io"
 	"math"
 	"reflect"
 	"strings"
+
+	"github.com/tmc/lib/ebpfhost/hostmetrics"
 )
 
 // HealthSource describes the availability of an explicitly configured reader.

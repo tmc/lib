@@ -12,6 +12,8 @@ import (
 // RedfishSensor is the bounded Sensor.v1_9_0 power/temperature projection.
 // Vendor health is a reported judgment, not an independently measured result.
 // ReadingTime is retained verbatim; no host-clock calibration is inferred.
+// Empty State means absent or null vendor state. A numeric Reading can be
+// retained while the sensor is inactive; it is not then an available reading.
 type RedfishSensor struct {
 	Context                                                                    Context
 	ID, URI, ReadingType, Unit, ImplementationType, State, Health, ReadingTime string
@@ -65,11 +67,15 @@ func ReadRedfishSensor(r io.Reader, c Context, uri, id string, maxBytes int64) (
 		}
 	}
 	var status map[string]json.RawMessage
-	if e = json.Unmarshal(raw["Status"], &status); e != nil {
-		return RedfishSensor{}, fmt.Errorf("missing Redfish status")
+	if v, ok := raw["Status"]; ok {
+		if e = json.Unmarshal(v, &status); e != nil {
+			return RedfishSensor{}, fmt.Errorf("invalid Redfish status")
+		}
 	}
-	if e = json.Unmarshal(status["State"], &s.State); e != nil {
-		return RedfishSensor{}, fmt.Errorf("missing Redfish state")
+	if v, ok := status["State"]; ok {
+		if e = json.Unmarshal(v, &s.State); e != nil {
+			return RedfishSensor{}, fmt.Errorf("invalid Redfish state")
+		}
 	}
 	if v, ok := status["Health"]; ok && string(v) != "null" {
 		if e = json.Unmarshal(v, &s.Health); e != nil {
@@ -106,7 +112,7 @@ func (s RedfishSensor) Validate() error {
 		return fmt.Errorf("unknown Redfish implementation")
 	}
 	switch s.State {
-	case "Enabled", "Disabled", "Absent", "UnavailableOffline", "StandbyOffline", "StandbySpare", "Starting", "Updating":
+	case "", "Enabled", "Disabled", "Absent", "UnavailableOffline", "StandbyOffline", "StandbySpare", "Starting", "Updating":
 	default:
 		return fmt.Errorf("unsupported Redfish state")
 	}
@@ -120,8 +126,8 @@ func (s RedfishSensor) Validate() error {
 	}
 	if s.Reading != nil {
 		v := *s.Reading
-		if s.State != "Enabled" || math.IsNaN(v) || math.IsInf(v, 0) || (s.ReadingType == "Power" && v < 0) {
-			return fmt.Errorf("Redfish reading contradicts state or units")
+		if math.IsNaN(v) || math.IsInf(v, 0) || (s.ReadingType == "Power" && v < 0) {
+			return fmt.Errorf("Redfish reading contradicts units")
 		}
 	}
 	return nil

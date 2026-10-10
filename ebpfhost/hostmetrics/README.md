@@ -22,7 +22,9 @@ Supported source formats, pinned to Linux v6.8:
 
 The [DMTF Sensor.v1_9_0 schema](https://redfish.dmtf.org/schemas/v1/Sensor.v1_9_0.json)
 reader accepts caller-selected URI/ID power (W) and temperature (Cel) projections.
-It requires implementation and status metadata. Null readings remain unavailable,
+It requires implementation metadata and preserves reported status. Missing/null
+status remains unknown. Numeric readings from inactive sensors are retained in
+the artifact projection but become unavailable in health composition. Null readings remain unavailable,
 synthesized readings remain derived, and vendor health remains a reported
 judgment. ReadingTime is retained verbatim without inventing clock calibration.
 Other fields are ignored after bounded duplicate/depth checks; this is a typed

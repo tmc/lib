@@ -2,6 +2,8 @@ package nvtelemetry
 
 import (
 	"fmt"
+	"strings"
+
 	"github.com/tmc/lib/ebpfhost/hostmetrics"
 )
 
@@ -47,7 +49,9 @@ func JoinNodeHealth(s HealthSnapshot, n hostmetrics.Snapshot, uuid string, l Hea
 // JoinRedfishHealth associates a selected node sensor with a device explicitly.
 // It does not convert chassis power to GPU power. Vendor health and source
 // ReadingTime remain in the supplied sensor artifact; no clock mapping is
-// inferred. Synthesized readings remain separately labeled inferences.
+// inferred. Inactive or unknown sensor states remain unavailable even when
+// the artifact retains a numeric reading. Synthesized enabled readings remain
+// separately labeled inferences.
 func JoinRedfishHealth(s HealthSnapshot, sensor hostmetrics.RedfishSensor, uuid string, l HealthLimits) (*HealthSnapshot, error) {
 	if e := sensor.Validate(); e != nil {
 		return nil, e
@@ -57,7 +61,7 @@ func JoinRedfishHealth(s HealthSnapshot, sensor hostmetrics.RedfishSensor, uuid 
 		name = "node.bmc.temperature"
 	}
 	value := 0.0
-	if sensor.Reading != nil {
+	if sensor.Reading != nil && sensor.State == "Enabled" {
 		value = *sensor.Reading
 	}
 	n := hostmetrics.Snapshot{Version: 1, Context: sensor.Context, Metrics: []hostmetrics.Metric{{Name: name, Unit: sensor.Unit, Resource: sensor.ID, Value: value}}}
@@ -67,7 +71,14 @@ func JoinRedfishHealth(s HealthSnapshot, sensor hostmetrics.RedfishSensor, uuid 
 	}
 	out.Sources[len(out.Sources)-1].Kind = "redfish_sensor_v1_9_0"
 	o := &out.Observations[len(out.Observations)-1]
-	if sensor.Reading == nil {
+	if sensor.State != "Enabled" {
+		o.Reading.Evidence = EvidenceUnavailable
+		if sensor.State == "" {
+			o.Reading.UnavailableReason = "redfish_state_unknown"
+		} else {
+			o.Reading.UnavailableReason = "redfish_" + strings.ToLower(sensor.State)
+		}
+	} else if sensor.Reading == nil {
 		o.Reading.Evidence = EvidenceUnavailable
 		o.Reading.UnavailableReason = "redfish_reading_unavailable"
 	} else if sensor.ImplementationType == "Synthesized" {

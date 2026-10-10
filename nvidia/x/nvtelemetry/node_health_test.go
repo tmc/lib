@@ -3,10 +3,11 @@ package nvtelemetry_test
 import (
 	"bytes"
 	"fmt"
-	"github.com/tmc/lib/ebpfhost/hostmetrics"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/ebpfhost/hostmetrics"
+	"github.com/tmc/lib/nvidia/x/nvtelemetry"
 )
 
 func nodeFixture() (nvtelemetry.HealthSnapshot, hostmetrics.Snapshot, nvtelemetry.HealthLimits) {
@@ -79,5 +80,40 @@ func TestRedfishComposition(t *testing.T) {
 	out.Observations[0].Scope = "GPU"
 	if e = out.Validate(l); e == nil {
 		t.Fatal("accepted lost node scope")
+	}
+}
+
+func TestRedfishInactiveComposition(t *testing.T) {
+	for _, state := range []string{"Disabled", "Absent", "UnavailableOffline", "StandbyOffline", "StandbySpare", "Starting", "Updating", ""} {
+		t.Run(state, func(t *testing.T) {
+			s, _, l := nodeFixture()
+			raw := `{"@odata.type":"#Sensor.v1_9_0.Sensor","@odata.id":"/redfish/v1/Chassis/1/Sensors/p","Id":"p","ReadingType":"Power","ReadingUnits":"W","Implementation":"Synthesized","Status":{"State":"` + state + `","Health":"OK"},"Reading":125.5}`
+			if state == "" {
+				raw = strings.Replace(raw, `"State":""`, `"State":null`, 1)
+			}
+			sensor, e := hostmetrics.ReadRedfishSensor(strings.NewReader(raw), hostmetrics.Context{NodeID: "n", SourceID: "bmc", Version: "Sensor.v1_9_0", ClockDomain: "mono", ClockEpoch: "b", QueryEndNanos: 20}, "/redfish/v1/Chassis/1/Sensors/p", "p", 1024)
+			if e != nil {
+				t.Fatal(e)
+			}
+			out, e := nvtelemetry.JoinRedfishHealth(s, sensor, "GPU", l)
+			if e != nil {
+				t.Fatal(e)
+			}
+			var b bytes.Buffer
+			if e = nvtelemetry.WriteHealthSnapshot(&b, *out, l); e != nil {
+				t.Fatal(e)
+			}
+			got, e := nvtelemetry.ReadHealthSnapshot(&b, l)
+			if e != nil {
+				t.Fatal(e)
+			}
+			o := got.Observations[0]
+			if o.Reading.Evidence != nvtelemetry.EvidenceUnavailable || o.Reading.Value != 0 || o.Reading.UnavailableReason == "" || o.Reading.HasSourceTimestamp || o.Judgment != "" || o.Class != "raw" {
+				t.Fatal(o)
+			}
+			if sensor.Reading == nil || *sensor.Reading != 125.5 || sensor.Health != "OK" {
+				t.Fatal("lost original source evidence", sensor)
+			}
+		})
 	}
 }
