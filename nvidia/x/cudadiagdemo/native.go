@@ -19,6 +19,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/tmc/lib/ebpfhost"
 	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/nvrtc"
@@ -267,8 +268,13 @@ func RunNative(ctx context.Context, cfg NativeConfig) (result *NativeResult, ret
 
 	var annotator *cudaworkload.Annotator
 	if captureErr == nil && session != nil {
+		generation, err := ebpfhost.ProcessStartTime(os.Getpid())
+		if err != nil {
+			result.CaptureError = fmt.Sprintf("process generation: %v", err)
+			return result, err
+		}
 		result.ActivityRun = "native-" + result.HostClockEpochID
-		annotator = cudaworkload.NewAnnotator(cudaworkload.ProcessGenID{PID: uint32(os.Getpid()), Generation: uint64(time.Now().UnixNano())}, "gpudiagdemo-native", cudaworkload.WithRunID(result.ActivityRun))
+		annotator = cudaworkload.NewAnnotator(cudaworkload.ProcessGenID{PID: uint32(os.Getpid()), Generation: generation}, "gpudiagdemo-native", cudaworkload.WithRunID(result.ActivityRun))
 	}
 	epoch := time.Now()
 	result.ClockEpochUTC = epoch.UTC()
@@ -392,8 +398,9 @@ func exportNative(dir string, result *NativeResult, cubin []byte) error {
 	}
 	var activityRaw bytes.Buffer
 	if len(result.Annotations) > 0 && len(result.Activity.Records) > 0 && !result.CleanupPending {
+		writer := &nativeActivityWriter{buffer: &activityRaw, remaining: 32 << 20}
 		for _, record := range result.Activity.Records {
-			if err := json.NewEncoder(&activityRaw).Encode(record); err != nil {
+			if err := json.NewEncoder(writer).Encode(record); err != nil {
 				return err
 			}
 		}
@@ -503,4 +510,19 @@ func addNativeGate(r *NativeResult, gate string) {
 		}
 	}
 	r.RemainingGates = append(r.RemainingGates, gate)
+}
+
+// nativeActivityWriter refuses an oversized raw export without truncating a record.
+type nativeActivityWriter struct {
+	buffer    *bytes.Buffer
+	remaining int
+}
+
+func (w *nativeActivityWriter) Write(p []byte) (int, error) {
+	if len(p) > w.remaining {
+		return 0, errors.New("cudadiagdemo: activity export exceeds 32 MiB")
+	}
+	n, err := w.buffer.Write(p)
+	w.remaining -= n
+	return n, err
 }

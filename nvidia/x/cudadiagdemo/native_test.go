@@ -1,6 +1,7 @@
 package cudadiagdemo
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -100,4 +101,15 @@ func ExampleNativeResult_Close() {
 	var result NativeResult
 	fmt.Println(result.Close())
 	// Output: <nil>
+}
+
+func TestNativeActivityWriterBound(t *testing.T) {
+	var b bytes.Buffer
+	writer := nativeActivityWriter{buffer: &b, remaining: 3}
+	if n, err := writer.Write([]byte("ok")); err != nil || n != 2 {
+		t.Fatalf("write %d %v", n, err)
+	}
+	if n, err := writer.Write([]byte("too large")); err == nil || n != 0 || b.String() != "ok" {
+		t.Fatalf("overflow %d %v %q", n, err, b.String())
+	}
 }
