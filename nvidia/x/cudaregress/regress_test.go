@@ -294,6 +294,7 @@ func TestReplay_KnownRegression(t *testing.T) {
 	ctx := context.Background()
 	inc := validAdmittedIncident()
 	plan, _, err := cudaregress.NewPlanFromIncident(inc, cudaregress.PlanOptions{
+		Oracle:     cudaregress.CorrectnessOracle{Method: "numerical-tolerance"},
 		WarmupRuns: 1,
 		Rounds:     4,
 		ExecutionScope: cudaregress.TimingScope{
@@ -328,6 +329,7 @@ func TestReplay_KnownRegression(t *testing.T) {
 
 	execRec, compRec, err := cudaregress.Replay(ctx, plan, runner, cudaregress.ReplayOptions{
 		CurrentEnvironment: inc.ObservedEnvironment,
+		ReferenceValues:    []float64{1},
 	})
 	if err != nil {
 		t.Fatalf("replay failed: %v", err)
@@ -351,6 +353,7 @@ func TestReplay_NoRegression_NullControl(t *testing.T) {
 	ctx := context.Background()
 	inc := validAdmittedIncident()
 	plan, _, err := cudaregress.NewPlanFromIncident(inc, cudaregress.PlanOptions{
+		Oracle:     cudaregress.CorrectnessOracle{Method: "numerical-tolerance"},
 		WarmupRuns: 1,
 		Rounds:     3,
 		ExecutionScope: cudaregress.TimingScope{
@@ -383,6 +386,7 @@ func TestReplay_NoRegression_NullControl(t *testing.T) {
 
 	_, compRec, err := cudaregress.Replay(ctx, plan, runner, cudaregress.ReplayOptions{
 		CurrentEnvironment: inc.ObservedEnvironment,
+		ReferenceValues:    []float64{1},
 	})
 	if err != nil {
 		t.Fatalf("replay failed: %v", err)

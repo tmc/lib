@@ -186,6 +186,26 @@ func Replay(ctx context.Context, plan *ExperimentPlan, runner ReplayRunner, opts
 		OutputDigests:       make(map[string]string),
 	}
 
+	checkReceipt := func(r cudatrial.Receipt, values []float64, err error) error {
+		if err != nil {
+			return err
+		}
+		if r.Err != nil {
+			return r.Err
+		}
+		if !r.Complete {
+			return errors.New("cudaregress: incomplete receipt")
+		}
+		switch effectivePlan.CorrectnessOracle.Method {
+		case "numerical-tolerance":
+			return CheckNumericalCorrectness(opts.ReferenceValues, values, effectivePlan.CorrectnessOracle.Tolerance)
+		case "digest-exact":
+			if r.Digest != effectivePlan.CorrectnessOracle.ExpectedDigest {
+				return ErrCorrectnessOracleFailed
+			}
+		}
+		return nil
+	}
 	// 4. Warmup passes.
 	for w := 0; w < effectivePlan.WarmupRuns; w++ {
 		if err := ctx.Err(); err != nil {
@@ -194,14 +214,16 @@ func Replay(ctx context.Context, plan *ExperimentPlan, runner ReplayRunner, opts
 			execReceipt.HaltReason = err.Error()
 			return execReceipt, nil, fmt.Errorf("%w: warmup interrupted: %v", ErrExecutionHalted, err)
 		}
-		_, _, err := runner.RunArm(ctx, "baseline", -(w + 1))
+		r, values, err := runner.RunArm(ctx, "baseline", -(w + 1))
+		err = checkReceipt(r, values, err)
 		if err != nil {
 			execReceipt.FinishedAt = time.Now()
 			execReceipt.Partial = true
 			execReceipt.HaltReason = fmt.Sprintf("warmup failed: %v", err)
 			return execReceipt, nil, fmt.Errorf("%w: warmup baseline failed: %v", ErrExecutionHalted, err)
 		}
-		_, _, err = runner.RunArm(ctx, "candidate", -(w + 1))
+		r, values, err = runner.RunArm(ctx, "candidate", -(w + 1))
+		err = checkReceipt(r, values, err)
 		if err != nil {
 			execReceipt.FinishedAt = time.Now()
 			execReceipt.Partial = true
@@ -221,7 +243,8 @@ func Replay(ctx context.Context, plan *ExperimentPlan, runner ReplayRunner, opts
 				execReceipt.HaltReason = err.Error()
 				return execReceipt, nil, fmt.Errorf("%w: null control interrupted: %v", ErrExecutionHalted, err)
 			}
-			nr, _, err := runner.RunArm(ctx, "baseline", n)
+			nr, values, err := runner.RunArm(ctx, "baseline", n)
+			err = checkReceipt(nr, values, err)
 			if err != nil {
 				execReceipt.FinishedAt = time.Now()
 				execReceipt.Partial = true
@@ -243,35 +266,7 @@ func Replay(ctx context.Context, plan *ExperimentPlan, runner ReplayRunner, opts
 	}
 
 	// 6. Interleaved Arm Execution.
-	arms := []cudatrial.Arm{
-		{
-			Name: "baseline",
-			Run: func(c context.Context) (cudatrial.Receipt, error) {
-				r, _, err := runner.RunArm(c, "baseline", 0)
-				return r, err
-			},
-		},
-		{
-			Name: "candidate",
-			Run: func(c context.Context) (cudatrial.Receipt, error) {
-				r, candVals, err := runner.RunArm(c, "candidate", 0)
-				if err != nil {
-					return r, err
-				}
-				// Verify oracle if numerical tolerance specified
-				if effectivePlan.CorrectnessOracle.Method == "numerical-tolerance" && len(opts.ReferenceValues) > 0 {
-					tol := effectivePlan.CorrectnessOracle.Tolerance
-					if tol <= 0 {
-						tol = 1e-6
-					}
-					if oErr := CheckNumericalCorrectness(opts.ReferenceValues, candVals, tol); oErr != nil {
-						return r, oErr
-					}
-				}
-				return r, nil
-			},
-		},
-	}
+	arms := []cudatrial.Arm{{Name: "baseline"}, {Name: "candidate"}}
 
 	consecutiveFailures := 0
 	maxFailures := effectivePlan.StoppingRules.MaxConsecutiveFailures
@@ -294,6 +289,12 @@ func Replay(ctx context.Context, plan *ExperimentPlan, runner ReplayRunner, opts
 			}
 
 			r, candVals, err := runner.RunArm(ctx, arm.Name, round)
+			if err == nil {
+				err = r.Err
+			}
+			if err == nil && !r.Complete {
+				err = errors.New("incomplete arm receipt")
+			}
 			r.Round = round
 			r.Name = arm.Name
 			if err != nil {
@@ -301,6 +302,7 @@ func Replay(ctx context.Context, plan *ExperimentPlan, runner ReplayRunner, opts
 				r.Err = err
 				execReceipt.ArmReceipts = append(execReceipt.ArmReceipts, r)
 				consecutiveFailures++
+				execReceipt.Partial = true
 				if consecutiveFailures >= maxFailures {
 					execReceipt.FinishedAt = time.Now()
 					execReceipt.Partial = true
@@ -311,13 +313,13 @@ func Replay(ctx context.Context, plan *ExperimentPlan, runner ReplayRunner, opts
 			}
 
 			consecutiveFailures = 0
-			r.Complete = true
+
 			if r.Digest != "" {
 				execReceipt.OutputDigests[arm.Name] = r.Digest
 			}
 
 			// Validate correctness oracle
-			if arm.Name == "candidate" {
+			{
 				oracle := effectivePlan.CorrectnessOracle
 				switch oracle.Method {
 				case "digest-exact":
@@ -334,9 +336,6 @@ func Replay(ctx context.Context, plan *ExperimentPlan, runner ReplayRunner, opts
 				case "numerical-tolerance":
 					if len(opts.ReferenceValues) > 0 {
 						tol := oracle.Tolerance
-						if tol <= 0 {
-							tol = 1e-6
-						}
 						if oErr := CheckNumericalCorrectness(opts.ReferenceValues, candVals, tol); oErr != nil {
 							r.Complete = false
 							r.Err = oErr
@@ -356,7 +355,7 @@ func Replay(ctx context.Context, plan *ExperimentPlan, runner ReplayRunner, opts
 	}
 
 	execReceipt.FinishedAt = time.Now()
-	execReceipt.OutputsVerified = effectivePlan.CorrectnessOracle.Method == "numerical-tolerance" || effectivePlan.CorrectnessOracle.Method == "digest-exact"
+	execReceipt.OutputsVerified = !execReceipt.Partial && (effectivePlan.CorrectnessOracle.Method == "numerical-tolerance" || effectivePlan.CorrectnessOracle.Method == "digest-exact")
 
 	// 7. Produce ComparisonReceipt.
 	compReceipt, err := CompareExecution(effectivePlan, execReceipt, opts)
@@ -495,11 +494,12 @@ func CompareExecution(plan *ExperimentPlan, exec *ExecutionReceipt, opts ReplayO
 	comp.ExceedsNoiseFloor = absDelta > exec.NullDrift
 
 	relThresh := plan.StoppingRules.RelativeThreshold
-	if relThresh <= 0 {
-		relThresh = 0.10
-	}
 
 	// Verdict evaluation
+	if exec.Partial || !exec.OutputsVerified || len(comp.MissingFamilies) != 0 || len(comp.ResourceChanges) != 0 || baseMed <= 0 || candMed <= 0 {
+		comp.Reason = "comparison withheld: incomplete, unverified, or changed evidence"
+		return comp, nil
+	}
 	if !comp.ExceedsNoiseFloor && exec.NullDrift > 0 {
 		comp.Verdict = cudaprofilehistory.Unknown
 		comp.Reason = fmt.Sprintf("duration delta (%v) within null control noise floor (%v)", comp.Delta, exec.NullDrift)

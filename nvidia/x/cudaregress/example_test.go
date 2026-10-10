@@ -47,6 +47,7 @@ func Example() {
 
 	// 2. Generate a bounded, replayable ExperimentPlan.
 	plan, planRec, err := cudaregress.NewPlanFromIncident(incident, cudaregress.PlanOptions{
+		Oracle:     cudaregress.CorrectnessOracle{Method: "numerical-tolerance"},
 		WarmupRuns: 1,
 		Rounds:     3,
 		ExecutionScope: cudaregress.TimingScope{
@@ -85,6 +86,7 @@ func Example() {
 
 	execRec, compRec, err := cudaregress.Replay(ctx, plan, runner, cudaregress.ReplayOptions{
 		CurrentEnvironment: incident.ObservedEnvironment,
+		ReferenceValues:    []float64{1, 2},
 	})
 	if err != nil {
 		fmt.Printf("replay failed: %v\n", err)
