@@ -23,7 +23,7 @@ func (e Event) Record(received time.Time) (cudaflightrecorder.Record, error) {
 		"probe.interposed": strconv.FormatBool(e.Identity.Interposed),
 		"duration_status":  "unavailable", "timestamp_source": "collector_receipt",
 		"probe.timestamp_ns": u(e.Timestamp), "probe.clock": "host_monotonic",
-		"probe.sequence": u(e.Sequence), "probe.pid": u(uint64(e.Identity.Process.PID)),
+		"probe.sequence": u(e.Sequence), "probe.tid": u(uint64(e.Identity.ThreadID)), "probe.thread_generation": u(e.Identity.ThreadGeneration), "probe.thread_generation_known": strconv.FormatBool(e.Identity.ThreadGenerationKnown), "probe.pid": u(uint64(e.Identity.Process.PID)),
 		"probe.process_generation": u(e.Identity.Process.Generation),
 		"probe.address_space":      u(e.Identity.AddressSpace),
 		"probe.library":            e.Identity.Library, "probe.build_id": e.Identity.BuildID,

@@ -17,7 +17,11 @@ type Process struct {
 // not an inferred property of a symbol name. Version identifies the observed
 // CUDA library; BuildID identifies its exact image.
 type Identity struct {
-	Process Process
+	ThreadGenerationKnown bool
+	// ThreadGeneration is a verified Linux task birth identity; zero is unknown.
+	ThreadID         uint32
+	ThreadGeneration uint64
+	Process          Process
 	// Provenance identifies the capture source, for example "uprobe" or
 	// "synthetic". Interposed reports that an in-process shim was also active.
 	Provenance string
