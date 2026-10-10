@@ -62,4 +62,8 @@
 //
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia. Its API may change or be removed in patch releases.
+//
+// Extracted expressions retain their canonical e-class and introducing rewrite.
+// EmitCUDA produces CUDA source and line attribution; ReferenceGraph supplies
+// a CPU reference for the emitted expression.
 package egraph
