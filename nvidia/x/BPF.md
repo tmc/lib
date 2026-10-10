@@ -12,6 +12,8 @@ and experimental GPU execution. They do not share a timing domain implicitly.
 | `cudaprobe` | Decode supported CUDA Runtime and Driver API captures |
 | `cudatracehost` | Own host probe collection and bounded entry/return correlation |
 | `nvtelemetry` | NVML/DCGM sampling, versioned streams, identity, health, workload exports and accounting |
+| `xidcatalog` | Pinned product-specific XID facts and advisory action names |
+| `xidlog` | Bounded supplied kernel records with explicit identity and loss limits |
 | `nvtelemetrybridge` | Publish coherent versioned snapshots for independent pinned-map consumers |
 | `cudatrace` | Export host observations and telemetry in separate uncalibrated Perfetto artifacts |
 | `cudaflightrecorder` | Bounded records and incident capture with explicit resource budgets |

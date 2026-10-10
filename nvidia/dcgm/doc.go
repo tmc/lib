@@ -60,10 +60,13 @@
 //
 // Buffers follow the same rule everywhere: a slice or string passed into a
 // call is read during the call and not retained, and a value returned is a Go
-// copy, not a view into library memory. No callback in the bound surface is
-// registered with the library, so no Go function pointer outlives a call. The
-// only handles are [Handle], [GpuGrp], [FieldGrp] and [StatusHandle]; each is
-// an opaque integer the host engine owns, and none of them is finalized.
+// copy, not a view into library memory. [NewPolicyNotifications] explicitly
+// owns a callback registration and copies its known response layout. Close the
+// subscription successfully before releasing its group or connection. Its
+// permanent trampoline safely ignores retired tokens; successful unregister
+// does not prove native worker quiescence or permit unloading a live library.
+// [Handle], [GpuGrp], [FieldGrp] and [StatusHandle] are opaque integers the host
+// engine owns, and none of them is finalized.
 //
 // # Versioned structures
 //

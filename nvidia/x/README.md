@@ -109,3 +109,5 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [tileiras](tileiras/) | Package tileiras provides programmatic invocation and diagnostics parsing for NVIDIA's tileiras optimizing Tile IR assembler. |
 | [tileirdisasm](tileirdisasm/) | Package tileirdisasm disassembles binary CUDA Tile IR bytecode (.tilebc) and parses textual Tile IR into an SSA abstract syntax tree (AST). |
 | [trainstat](trainstat/) | Package trainstat writes training runs in the Go benchmark format, for comparison with the trainstat command or benchstat. |
+| [xidcatalog](xidcatalog/) | Package xidcatalog looks up NVIDIA XID descriptions and resolution buckets from the pinned NVIDIA XID Catalog. |
+| [xidlog](xidlog/) | Package xidlog reads supplied NVRM XID and GPU-to-PCI observations. |
