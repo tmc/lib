@@ -17,15 +17,18 @@ type AccountingNode struct {
 }
 
 // AccountingNodeTotal separates measured node and GPU-component totals.
+// Missing GPU counters leave component and other totals empty, not zero.
 // OtherEnergyMillijoules is their difference, not measured CPU or idle energy.
 // Node energy is never added to PhysicalEnergyMillijoules or allocation shares.
 type AccountingNodeTotal struct {
-	NodeID                  string `json:"node_id"`
-	StartNanos              int64  `json:"start_nanos"`
-	EndNanos                int64  `json:"end_nanos"`
-	NodeEnergyMillijoules   string `json:"node_energy_millijoules"`
-	GPUComponentMillijoules string `json:"gpu_component_millijoules"`
-	OtherEnergyMillijoules  string `json:"other_energy_millijoules"`
+	GPUComponentsAvailable         bool   `json:"gpu_components_available"`
+	GPUComponentsUnavailableReason string `json:"gpu_components_unavailable_reason,omitempty"`
+	NodeID                         string `json:"node_id"`
+	StartNanos                     int64  `json:"start_nanos"`
+	EndNanos                       int64  `json:"end_nanos"`
+	NodeEnergyMillijoules          string `json:"node_energy_millijoules"`
+	GPUComponentMillijoules        string `json:"gpu_component_millijoules"`
+	OtherEnergyMillijoules         string `json:"other_energy_millijoules"`
 }
 
 // AccountingIdle is an authoritative idle-capacity interval. Capacity is a
@@ -71,6 +74,7 @@ func accountingScopes(in AccountingInput, out *AccountingReport) error {
 			return err
 		}
 		gpu := new(big.Int)
+		componentsAvailable := true
 		seen := make(map[string]bool)
 		for _, d := range n.DeviceUUIDs {
 			if d == "" || seen[d] {
@@ -78,6 +82,7 @@ func accountingScopes(in AccountingInput, out *AccountingReport) error {
 			}
 			seen[d] = true
 			covered := int64(0)
+			provided := false
 			for _, g := range in.Energy {
 				if g.Summary.DeviceUUID == n.NodeID {
 					return fail("node identity collides with physical GPU")
@@ -88,6 +93,7 @@ func accountingScopes(in AccountingInput, out *AccountingReport) error {
 				if g.Summary.DeviceUUID != d {
 					continue
 				}
+				provided = true
 				v := g.Summary
 				x, y := accountingOverlap(s.StartMonoNanos, s.EndMonoNanos, v.StartMonoNanos, v.EndMonoNanos)
 				if x >= y {
@@ -99,7 +105,9 @@ func accountingScopes(in AccountingInput, out *AccountingReport) error {
 				covered += y - x
 				gpu.Add(gpu, new(big.Int).SetUint64(v.EnergyConsumedMJ))
 			}
-			if covered != s.EndMonoNanos-s.StartMonoNanos {
+			if covered == 0 && !provided {
+				componentsAvailable = false
+			} else if covered != s.EndMonoNanos-s.StartMonoNanos {
 				return fail("node membership lacks complete GPU counter coverage")
 			}
 		}
@@ -108,7 +116,14 @@ func accountingScopes(in AccountingInput, out *AccountingReport) error {
 		if other.Sign() < 0 {
 			return fail("node total below measured GPU components")
 		}
-		out.Nodes = append(out.Nodes, AccountingNodeTotal{n.NodeID, s.StartMonoNanos, s.EndMonoNanos, total.String(), gpu.String(), other.String()})
+		entry := AccountingNodeTotal{NodeID: n.NodeID, StartNanos: s.StartMonoNanos, EndNanos: s.EndMonoNanos, NodeEnergyMillijoules: total.String(), GPUComponentsAvailable: componentsAvailable}
+		if componentsAvailable {
+			entry.GPUComponentMillijoules = gpu.String()
+			entry.OtherEnergyMillijoules = other.String()
+		} else {
+			entry.GPUComponentsUnavailableReason = "gpu_counter_unavailable"
+		}
+		out.Nodes = append(out.Nodes, entry)
 	}
 	idle := new(big.Rat)
 	for i, v := range in.Idle {

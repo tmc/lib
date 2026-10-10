@@ -404,7 +404,11 @@ func TestAccountingNodeAndIdleScopes(t *testing.T) {
 		{"duplicate membership", func(v *nvtelemetry.AccountingInput) {
 			v.Nodes[0].DeviceUUIDs = append(v.Nodes[0].DeviceUUIDs, v.Nodes[0].DeviceUUIDs[0])
 		}},
-		{"missing component", func(v *nvtelemetry.AccountingInput) { v.Nodes[0].DeviceUUIDs = []string{"unknown"} }},
+		{"partial component", func(v *nvtelemetry.AccountingInput) {
+			v.Energy[0].Summary.EndMonoNanos--
+			v.Energy[0].Summary.TotalDurationNanos--
+			v.Energy[0].Summary.CoveredDurationNanos--
+		}},
 		{"double lineage", func(v *nvtelemetry.AccountingInput) { v.Nodes[0].Energy.Lineage = v.Energy[0].Lineage }},
 		{"negative component residual", func(v *nvtelemetry.AccountingInput) {
 			s := &v.Nodes[0].Energy.Summary
@@ -429,5 +433,46 @@ func TestAccountingNodeAndIdleScopes(t *testing.T) {
 				t.Fatal("accepted contradictory scope")
 			}
 		})
+	}
+}
+
+func TestAccountingNodeWithoutGPUCounters(t *testing.T) {
+	in := accountingFixture(t)
+	node := in.Energy[0]
+	node.Scope = "whole_node"
+	node.Lineage = "node-source"
+	node.Summary.DeviceUUID = "node-1"
+	in.Nodes = []nvtelemetry.AccountingNode{{NodeID: "node-1", Energy: node, DeviceUUIDs: []string{"gpu-unsupported"}, MembershipEvidence: "synthetic complete inventory"}}
+	in.Energy = nil
+	in.Allocations = nil
+	in.Rates = nil
+	in.Work = nil
+	r, err := accountingConsume(t, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := r.Nodes[0]
+	if n.NodeEnergyMillijoules != "200000" || n.GPUComponentsAvailable || n.GPUComponentsUnavailableReason != "gpu_counter_unavailable" || n.GPUComponentMillijoules != "" || n.OtherEnergyMillijoules != "" || r.EnergyAvailable || r.PhysicalEnergyMillijoules != "" {
+		t.Fatalf("invented decomposition %+v", r)
+	}
+	var report bytes.Buffer
+	if err := nvtelemetry.WriteAccountingReport(&report, r); err != nil {
+		t.Fatal(err)
+	}
+	partial := node
+	partial.Scope = "physical_device"
+	partial.Lineage = "gpu-source"
+	partial.Summary.DeviceUUID = "gpu-unsupported"
+	partial.Summary.EndMonoNanos--
+	partial.Summary.TotalDurationNanos--
+	partial.Summary.CoveredDurationNanos--
+	in.Energy = []nvtelemetry.AccountingEnergy{partial}
+	if _, err := accountingConsume(t, in); err == nil {
+		t.Fatal("supplied partial component accepted")
+	}
+	in.Energy = nil
+	in.Nodes[0].Energy.Summary.Valid = false
+	if _, err := accountingConsume(t, in); err == nil {
+		t.Fatal("bad supplied node counter accepted")
 	}
 }

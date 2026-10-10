@@ -213,7 +213,7 @@ func AccountEnergy(in AccountingInput) (AccountingReport, error) {
 	if len(in.Nodes) > 128 || len(in.Idle) > 128 {
 		return refuse("scope evidence budget exceeded")
 	}
-	if in.Version != 1 || (len(in.Energy) == 0 && len(in.Allocations) == 0) || len(in.Energy) > 128 || len(in.Baselines) > 128 || len(in.Allocations) > 128 || len(in.Rates) > 128 || len(in.Work) > 128 {
+	if in.Version != 1 || (len(in.Energy) == 0 && len(in.Allocations) == 0 && len(in.Nodes) == 0) || len(in.Energy) > 128 || len(in.Baselines) > 128 || len(in.Allocations) > 128 || len(in.Rates) > 128 || len(in.Work) > 128 {
 		return refuse("unsupported version or input budget")
 	}
 	hasEnergy := len(in.Energy) > 0
