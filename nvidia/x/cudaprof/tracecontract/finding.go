@@ -430,6 +430,10 @@ func Admit(id, rule string, targetClass FindingClass, msg string, value *float64
 	}
 	admission := EvaluateRequirements(reqs, ev)
 	class := targetClass
+	validClass := class == FindingObserved || class == FindingAssociated || class == FindingExperimentallyConfirmed || class == FindingUnavailable
+	if !validClass || id == "" || rule == "" || (value != nil && (math.IsNaN(*value) || math.IsInf(*value, 0))) {
+		admission = Admission{Status: "withheld", ReasonCode: ReasonEvidenceUnavailable, Reason: "invalid finding identity, class or measurement"}
+	}
 	if !admission.Admitted {
 		class = FindingUnavailable
 	}
@@ -449,7 +453,7 @@ func Admit(id, rule string, targetClass FindingClass, msg string, value *float64
 	})
 
 	var valCopy *float64
-	if value != nil {
+	if value != nil && !math.IsNaN(*value) && !math.IsInf(*value, 0) {
 		v := *value
 		valCopy = &v
 	}
@@ -476,9 +480,13 @@ func Admit(id, rule string, targetClass FindingClass, msg string, value *float64
 }
 
 // CheckClaim verifies that the finding was admitted with the expected class.
-// It strictly prevents unadmitted or downstream prose/LLM summaries from
-// promoting an unavailable or associated finding to an observed or confirmed finding.
+// It checks the finding representation, not the authenticity of imported data.
+// Imported or modified findings must be recomputed from their source evidence;
+// prose summaries are not evidence.
 func (f Finding) CheckClaim(expectedClass FindingClass) error {
+	if _, err := f.JSON(); err != nil {
+		return err
+	}
 	if !f.Admission.Admitted {
 		return fmt.Errorf("finding claim: finding %q is withheld with reason %q", f.ID, f.Admission.ReasonCode)
 	}
