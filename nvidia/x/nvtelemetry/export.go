@@ -22,12 +22,13 @@ type ExportOptions struct {
 	// ClockDomain identifies the caller-declared fixed clock cohort. Empty is unknown.
 	ClockDomain string
 	// HasClockCalibration distinguishes a known zero bound from an unknown bound.
+	// It requires ClockDomain; the caller supplies the calibration evidence.
 	HasClockCalibration         bool
 	ClockCalibrationBoundsNanos int64
 }
 
 func exportLimits(o ExportOptions) (int, int, error) {
-	if !exportText(o.ClockDomain) || o.ClockCalibrationBoundsNanos < 0 || !o.HasClockCalibration && o.ClockCalibrationBoundsNanos != 0 {
+	if !exportText(o.ClockDomain) || o.HasClockCalibration && o.ClockDomain == "" || o.ClockCalibrationBoundsNanos < 0 || !o.HasClockCalibration && o.ClockCalibrationBoundsNanos != 0 {
 		return 0, 0, fmt.Errorf("export: invalid clock metadata")
 	}
 	n, b := o.MaxReadings, o.MaxBytes
@@ -127,7 +128,7 @@ func otlpAttributes(r Reading, o ExportOptions) []any {
 		attrs = append(attrs, map[string]any{"key": "nvtelemetry." + key, "value": map[string]string{"intValue": strconv.FormatInt(value, 10)}})
 	}
 	if r.HasSourceTimestamp {
-		add("sensor_timestamp_nanos", r.SourceTimestamp)
+		add("sensor_timestamp", r.SourceTimestamp)
 	}
 	if r.HasWallClockUncertainty {
 		add("wall_uncertainty_nanos", r.WallClockUncertaintyNanos)
@@ -256,7 +257,8 @@ func WriteExposition(w io.Writer, readings []Reading, o ExportOptions) error {
 // have no invented start time. Cumulative counters require an explicit epoch.
 // Bitmasks/events and unavailable readings are refused, not miscast as gauges.
 // Point attributes preserve evidence, bounded reported provenance, and clock
-// presence. Known clock bounds use exact decimal intValue strings. timeUnixNano
+// presence. Known clock bounds use exact decimal intValue strings. Sensor
+// timestamps retain their declared domain without an inferred unit. timeUnixNano
 // remains the collector wall timestamp, not a sensor timestamp. Attribute names
 // have the nvtelemetry. prefix followed by the exposition label name, except
 // device_uuid, which uses nvtelemetry.device.uuid.

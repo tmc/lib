@@ -13,7 +13,7 @@ func TestExportEvidenceReceiver(t *testing.T) {
 	for _, evidence := range []string{telemetry.EvidenceMeasured, telemetry.EvidenceDerived} {
 		for _, known := range []bool{false, true} {
 			r := telemetry.Reading{Name: "power_milliwatts", Unit: "milliwatts", DeviceUUID: "GPU-a", Evidence: evidence, Value: 12500, TimestampUnix: 100, HasWallClockUncertainty: known}
-			opts := telemetry.ExportOptions{HasClockCalibration: known}
+			opts := telemetry.ExportOptions{ClockDomain: "collector", HasClockCalibration: known}
 			var b bytes.Buffer
 			if err := telemetry.WriteOTLPMetrics(&b, []telemetry.Reading{r}, opts); err != nil {
 				t.Fatal(err)
@@ -129,5 +129,32 @@ func TestExportManagedSourceReceiver(t *testing.T) {
 	b.Reset()
 	if telemetry.WriteExposition(&b, sample.Readings, telemetry.ExportOptions{}) == nil || b.Len() != 0 {
 		t.Fatal("invalid source accepted")
+	}
+}
+
+func TestExportCalibrationRequiresDomain(t *testing.T) {
+	r := telemetry.Reading{Name: "power_milliwatts", Unit: "milliwatts", DeviceUUID: "GPU-a", Evidence: telemetry.EvidenceMeasured, TimestampUnix: 100}
+	for _, write := range []func(*bytes.Buffer) error{
+		func(b *bytes.Buffer) error {
+			return telemetry.WriteExposition(b, []telemetry.Reading{r}, telemetry.ExportOptions{HasClockCalibration: true})
+		},
+		func(b *bytes.Buffer) error {
+			return telemetry.WriteOTLPMetrics(b, []telemetry.Reading{r}, telemetry.ExportOptions{HasClockCalibration: true})
+		},
+	} {
+		var b bytes.Buffer
+		if write(&b) == nil || b.Len() != 0 {
+			t.Fatal("domainless calibration admitted")
+		}
+	}
+	r.HasSourceTimestamp = true
+	r.SourceTimestampDomain = "opaque-sensor"
+	r.SourceTimestamp = 7
+	var b bytes.Buffer
+	if err := telemetry.WriteOTLPMetrics(&b, []telemetry.Reading{r}, telemetry.ExportOptions{ClockDomain: "collector", HasClockCalibration: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), `"key":"nvtelemetry.sensor_timestamp"`) || strings.Contains(b.String(), "sensor_timestamp_nanos") {
+		t.Fatal("invented sensor unit", b.String())
 	}
 }
