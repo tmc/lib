@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"time"
 
@@ -561,9 +562,14 @@ func NewEscalationCoordinator(rec *Recorder, budgets Budgets, opts ...Escalation
 	}
 
 	for _, opt := range opts {
+		if opt == nil {
+			return nil, errors.New("cudaflightrecorder: nil escalation option")
+		}
 		opt(ec)
 	}
-
+	if nilEscalationDependency(ec.clock) || nilEscalationDependency(ec.sampler) || nilEscalationDependency(ec.negotiator) || nilEscalationDependency(ec.writerFact) || (ec.captureProvider != nil && nilEscalationDependency(ec.captureProvider)) {
+		return nil, errors.New("cudaflightrecorder: nil escalation dependency")
+	}
 	return ec, nil
 }
 
@@ -1025,4 +1031,16 @@ func (b *byteCountingWriter) Write(p []byte) (int, error) {
 		err = io.ErrShortWrite
 	}
 	return n, err
+}
+
+func nilEscalationDependency(v any) bool {
+	if v == nil {
+		return true
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Chan, reflect.Func, reflect.Interface:
+		return rv.IsNil()
+	}
+	return false
 }

@@ -209,3 +209,17 @@ func TestEscalationMetadataTrackingBounded(t *testing.T) {
 		t.Fatalf("unbounded maps: triggers=%d tenants=%d", len(coord.triggerHistory), len(coord.tenantHourlyCaptures))
 	}
 }
+
+func TestNilEscalationDependencies(t *testing.T) {
+	rec, err := New(Config{Capacity: 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sampler *FakeResourceSampler
+	var provider *CUPTIActivityCapture
+	for _, option := range []EscalationOption{nil, WithResourceSampler(nil), WithResourceSampler(sampler), WithIncidentCapture(provider)} {
+		if _, err := NewEscalationCoordinator(rec, Budgets{}, option); err == nil {
+			t.Fatal("nil dependency accepted")
+		}
+	}
+}
