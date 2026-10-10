@@ -22,6 +22,20 @@ func ExampleTargets() {
 	// libcudart.so cudaLaunchKernel
 	// libcudart.so cudaMalloc
 	// libcudart.so cudaFree
+	// libcuda.so.1 cuMemcpyHtoD_v2
+	// libcuda.so.1 cuMemcpyDtoH_v2
+	// libcuda.so.1 cuMemcpyDtoD_v2
+	// libcuda.so.1 cuMemcpyHtoDAsync_v2
+	// libcuda.so.1 cuMemcpyDtoHAsync_v2
+	// libcuda.so.1 cuMemcpyDtoDAsync_v2
+	// libcuda.so.1 cuCtxSynchronize
+	// libcuda.so.1 cuStreamSynchronize
+	// libcuda.so.1 cuGraphLaunch
+	// libcudart.so cudaMemcpy
+	// libcudart.so cudaMemcpyAsync
+	// libcudart.so cudaDeviceSynchronize
+	// libcudart.so cudaStreamSynchronize
+	// libcudart.so cudaGraphLaunch
 }
 
 type exampleResolver struct{}

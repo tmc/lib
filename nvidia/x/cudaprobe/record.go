@@ -48,6 +48,20 @@ func (e Event) Record(received time.Time) (cudaflightrecorder.Record, error) {
 			labels["probe.block"] = fmt.Sprint(e.Launch.Block)
 			labels["probe.shared_bytes"] = u(e.Launch.SharedBytes)
 			labels["probe.stream"] = u(e.Launch.Stream)
+		} else if e.Copy != nil {
+			labels["probe.copy.destination"] = u(e.Copy.Destination)
+			labels["probe.copy.source"] = u(e.Copy.Source)
+			labels["probe.bytes"] = u(e.Copy.Bytes)
+			labels["probe.stream"] = u(e.Copy.Stream)
+			labels["probe.copy.kind"] = strconv.FormatInt(int64(e.Copy.Kind), 10)
+			labels["probe.copy.direction"] = e.Copy.Direction
+			labels["probe.copy.async"] = strconv.FormatBool(e.Copy.Async)
+		} else if e.Sync != nil {
+			labels["probe.sync.scope"] = e.Sync.Scope
+			labels["probe.stream"] = u(e.Sync.Stream)
+		} else if e.Graph != nil {
+			labels["probe.graph_exec"] = u(e.Graph.Exec)
+			labels["probe.stream"] = u(e.Graph.Stream)
 		} else {
 			labels["probe.address"] = u(e.Address)
 			labels["probe.bytes"] = u(e.Bytes)

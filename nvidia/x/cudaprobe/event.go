@@ -50,6 +50,30 @@ type Launch struct {
 	SharedBytes, Stream uint64
 }
 
+// Copy describes API copy arguments. Addresses are opaque observations, not
+// dereferenceable Go pointers. Direction is explicit for Driver API calls;
+// Runtime API calls retain Kind without resolving cudaMemcpyDefault addresses.
+// Async identifies the API variant, not device completion or host blocking.
+type Copy struct {
+	Destination, Source, Bytes, Stream uint64
+	Kind                               int32
+	Direction                          string
+	Async                              bool
+}
+
+// Sync describes the synchronization scope requested by an API call. A decoded
+// request does not establish device completion; retain ReturnKnown and Status.
+type Sync struct {
+	Scope  string
+	Stream uint64
+}
+
+// Graph describes a graph executable submission. Exec is an opaque handle;
+// it does not identify individual graph nodes or their launch geometry.
+type Graph struct {
+	Exec, Stream uint64
+}
+
 // Event is a decoded observation. Reason is nonempty when Decoded is false.
 // Timestamp is in the collector's host monotonic clock, not GPU time or Unix
 // time. ReturnKnown distinguishes success from an unobserved return value.
@@ -61,6 +85,9 @@ type Event struct {
 	ReturnKnown         bool
 	Status              int32
 	Launch              *Launch
+	Copy                *Copy
+	Sync                *Sync
+	Graph               *Graph
 	Address, Bytes      uint64
 }
 
@@ -121,6 +148,34 @@ func Decode(c Capture) (Event, error) {
 		e.Launch = &Launch{Function: a[0], Grid: [3]uint32{uint32(a[1]), uint32(a[1] >> 32), uint32(a[2])}, Block: [3]uint32{uint32(a[3]), uint32(a[3] >> 32), uint32(a[4])}, SharedBytes: a[6], Stream: a[7]}
 	case "cuLaunchKernel":
 		e.Launch = &Launch{Function: a[0], Grid: [3]uint32{uint32(a[1]), uint32(a[2]), uint32(a[3])}, Block: [3]uint32{uint32(a[4]), uint32(a[5]), uint32(a[6])}, SharedBytes: uint64(uint32(a[7])), Stream: a[8]}
+	case "cudaMemcpy", "cudaMemcpyAsync":
+		e.Copy = &Copy{Destination: a[0], Source: a[1], Bytes: a[2], Kind: int32(a[3]), Direction: "runtime_kind", Async: e.Identity.Symbol == "cudaMemcpyAsync"}
+		if e.Copy.Async {
+			e.Copy.Stream = a[4]
+		}
+	case "cuMemcpyHtoD_v2", "cuMemcpyDtoH_v2", "cuMemcpyDtoD_v2", "cuMemcpyHtoDAsync_v2", "cuMemcpyDtoHAsync_v2", "cuMemcpyDtoDAsync_v2":
+		e.Copy = &Copy{Destination: a[0], Source: a[1], Bytes: a[2]}
+		switch e.Identity.Symbol {
+		case "cuMemcpyHtoD_v2", "cuMemcpyHtoDAsync_v2":
+			e.Copy.Direction = "host_to_device"
+		case "cuMemcpyDtoH_v2", "cuMemcpyDtoHAsync_v2":
+			e.Copy.Direction = "device_to_host"
+		case "cuMemcpyDtoD_v2", "cuMemcpyDtoDAsync_v2":
+			e.Copy.Direction = "device_to_device"
+		}
+		switch e.Identity.Symbol {
+		case "cuMemcpyHtoDAsync_v2", "cuMemcpyDtoHAsync_v2", "cuMemcpyDtoDAsync_v2":
+			e.Copy.Async = true
+			e.Copy.Stream = a[3]
+		}
+	case "cudaDeviceSynchronize":
+		e.Sync = &Sync{Scope: "device"}
+	case "cuCtxSynchronize":
+		e.Sync = &Sync{Scope: "context"}
+	case "cudaStreamSynchronize", "cuStreamSynchronize":
+		e.Sync = &Sync{Scope: "stream", Stream: a[0]}
+	case "cudaGraphLaunch", "cuGraphLaunch":
+		e.Graph = &Graph{Exec: a[0], Stream: a[1]}
 	case "cudaMalloc", "cuMemAlloc_v2":
 		if !e.ReturnKnown {
 			return unknown("allocation return unavailable")
