@@ -109,3 +109,11 @@ func FuzzReaders(f *testing.F) {
 		}
 	})
 }
+
+func TestMalformedIdentity(t *testing.T) {
+	c := fixture()
+	c.SourceID = "bad\xff"
+	if _, e := ReadCounter(strings.NewReader("1"), c, "node.net.rx_bytes", "eth0", 32); e == nil {
+		t.Fatal("accepted invalid UTF-8 source")
+	}
+}
