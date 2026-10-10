@@ -334,6 +334,8 @@ func newMockSampler() *nvtelemetry.FakeSampler {
 		Model:         "NVIDIA L4",
 		Architecture:  "0x89",
 		DriverVersion: "550.54.14",
+		MIGScope:      nvtelemetry.MIGScopeDisabled,
+		Status:        nvtelemetry.DeviceStatusOk,
 	}
 	readings := [][]nvtelemetry.Reading{
 		{
