@@ -73,6 +73,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [cudatmem](cudatmem/) | Package cudatmem models the checked device Tensor Memory allocation protocol for the sm_100a target family. |
 | [cudatrace](cudatrace/) | Package cudatrace records host-side CUDA submission regions and explicit timestamped GPU spans in Perfetto traces. |
 | [cudatrial](cudatrial/) | Package cudatrial runs interleaved, provenance-bearing multi-arm evaluation trials across rounds. |
+| [cudaworkload](cudaworkload/) | Package cudaworkload tracks and correlates Go application operations with host submissions and device activities. |
 | [cuptiactivity](cuptiactivity/) | Package cuptiactivity collects bounded CUPTI activity records and exports complete records to Perfetto. |
 | [cuptibench](cuptibench/) | Package cuptibench collects CUPTI hardware metrics for replayable CUDA workloads. |
 | [cupticallback](cupticallback/) | Package cupticallback provides managed lifecycle ownership, thread safety, reentrancy control, and typed event dispatch for NVIDIA CUPTI callbacks. |
