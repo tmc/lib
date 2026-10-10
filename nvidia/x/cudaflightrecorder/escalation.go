@@ -179,6 +179,7 @@ type IncidentReceipt struct {
 	Trigger       TriggerEvidence    `json:"trigger"`
 	Budgets       Budgets            `json:"budgets"`
 	Perturbation  PerturbationReport `json:"perturbation"`
+	Capture       CaptureReport      `json:"capture"`
 	Error         string             `json:"error,omitempty"`
 }
 
@@ -468,10 +469,11 @@ type EscalationCoordinator struct {
 	recorder *Recorder
 	budgets  Budgets
 
-	clock      Clock
-	sampler    ResourceSampler
-	negotiator CUPTINegotiator
-	writerFact CaptureWriterFactory
+	clock           Clock
+	sampler         ResourceSampler
+	negotiator      CUPTINegotiator
+	writerFact      CaptureWriterFactory
+	captureProvider IncidentCapture
 
 	mu sync.Mutex
 
@@ -809,7 +811,12 @@ func (ec *EscalationCoordinator) Trigger(ctx context.Context, req TriggerRequest
 		ec.mu.Unlock()
 		return receipt, fmt.Errorf("%w: acquire cupti lease: %v", ErrEscalationRefused, err)
 	}
-	defer releaseLease()
+	var captureReport CaptureReport
+	defer func() {
+		if !captureReport.RetainedOwnership {
+			releaseLease()
+		}
+	}()
 
 	// 11. Pre-trigger report
 	preTrigger := ec.recorder.PreTriggerDiagnostics(nowUnix, ec.budgets.CPUWindow)
@@ -871,7 +878,8 @@ func (ec *EscalationCoordinator) Trigger(ctx context.Context, req TriggerRequest
 				CPUPercentActual: cpuActual,
 				RSSBytesActual:   rssActual,
 			},
-			Error: errStr,
+			Error:   errStr,
+			Capture: captureReport,
 		}
 		ec.appendHistoryLocked(lastReceipt)
 		receipt = &lastReceipt
@@ -900,6 +908,11 @@ func (ec *EscalationCoordinator) Trigger(ctx context.Context, req TriggerRequest
 	// Count bytes written to enforce hard MaxRetainedBytes limit
 	bcw := &byteCountingWriter{w: w, limit: ec.budgets.MaxRetainedBytes}
 
+	if ec.captureProvider != nil {
+		captureReport, captureErr = ec.captureProvider.Capture(captureCtx, ec.recorder, req, releaseLease)
+		defer ec.recorder.DetachFile("incident-activity.json")
+	}
+
 	// Prepare trigger evidence metadata for the snapshot bundle
 	triggerEvidence := TriggerEvidence{
 		TimestampMono: nowMono,
@@ -924,7 +937,7 @@ func (ec *EscalationCoordinator) Trigger(ctx context.Context, req TriggerRequest
 		recordsCount = manifest.GPURecords
 	}
 	if snapErr != nil {
-		captureErr = fmt.Errorf("capture snapshot bundle: %w", snapErr)
+		captureErr = errors.Join(captureErr, fmt.Errorf("capture snapshot bundle: %w", snapErr))
 		return
 	}
 
