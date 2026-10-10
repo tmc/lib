@@ -222,6 +222,11 @@ func (j *Joiner) SubmitHost(sub HostSubmission) []JoinResult {
 	if sub.NativeCorrelationID != 0 {
 		k := corrKey{Process: sub.Process, Correlation: sub.NativeCorrelationID, GraphReplay: sub.GraphReplay}
 		if actIndices, ok := j.actByCorr[k]; ok && len(actIndices) > 0 {
+			if len(actIndices) > 1 {
+				res := JoinResult{Outcome: OutcomeAmbiguous, Reason: ReasonConflictingOperations, HostSubmission: &sub}
+				j.metrics.AmbiguousJoins++
+				return []JoinResult{res}
+			}
 			// Found matching activity
 			actIdx := actIndices[0]
 			j.actByCorr[k] = actIndices[1:]
@@ -229,8 +234,10 @@ func (j *Joiner) SubmitHost(sub HostSubmission) []JoinResult {
 				delete(j.actByCorr, k)
 			}
 			act := j.pendingActs[actIdx]
-			// Mark activity slot empty
-			j.pendingActs[actIdx].NativeCorrelationID = 0
+			// Remove the consumed activity; keeping its timestamps would let Flush
+			// report it a second time as missing.
+			j.pendingActs = append(j.pendingActs[:actIdx], j.pendingActs[actIdx+1:]...)
+			j.rebuildActIndices()
 
 			res := j.buildExactOrAmbiguousMatch(sub, act)
 			j.updateMetrics(res.Outcome)
@@ -300,6 +307,7 @@ func (j *Joiner) SubmitDevice(act DeviceActivity) []JoinResult {
 		corrs = append(corrs, act.RuntimeCorrelationID)
 	}
 
+	var candidateIdx = -1
 	for _, c := range corrs {
 		if c == 0 {
 			continue
@@ -318,10 +326,14 @@ func (j *Joiner) SubmitDevice(act DeviceActivity) []JoinResult {
 				j.metrics.AmbiguousJoins++
 				return []JoinResult{res}
 			}
-			matchedIdx = subIndices[0]
+			if candidateIdx != -1 && candidateIdx != subIndices[0] {
+				j.metrics.AmbiguousJoins++
+				return []JoinResult{{Outcome: OutcomeAmbiguous, Reason: ReasonConflictingOperations, DeviceActivity: &act, RawIDs: rawFromActivity(act)}}
+			}
+			candidateIdx = subIndices[0]
+			matchedIdx = candidateIdx
 			s := j.pendingSubs[matchedIdx]
 			matchedSub = &s
-			break
 		}
 	}
 
@@ -498,6 +510,13 @@ func (j *Joiner) buildExactOrAmbiguousMatch(sub HostSubmission, act DeviceActivi
 			RawIDs:         raw,
 			EvidenceRef:    act.EvidenceRef,
 		}
+	}
+
+	// Context, graph replay, and a complete process generation must agree even
+	// when native IDs match. Native IDs are local and may be reused.
+	if sub.Process.PID == 0 || sub.Process.Generation == 0 || sub.OpID == 0 || sub.Context != act.Context || sub.GraphReplay != act.GraphReplay {
+		return JoinResult{Outcome: OutcomeAmbiguous, Reason: ReasonConflictingOperations,
+			HostSubmission: &sub, DeviceActivity: &act, RawIDs: raw, EvidenceRef: act.EvidenceRef}
 	}
 
 	// Verify external correlation ID if present on activity

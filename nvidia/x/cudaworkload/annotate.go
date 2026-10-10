@@ -170,6 +170,9 @@ func (s *Scope) NativeCall(fn func() error) (err error) {
 	if s == nil {
 		return errors.New("cudaworkload: nil scope")
 	}
+	if s.annotator == nil || fn == nil {
+		return errors.New("cudaworkload: invalid native call")
+	}
 	hook := s.annotator.corrHook
 	kind := s.annotator.corrKind
 	enableCUPTI := hook != nil && kind != cupti.ExternalCorrelationKindInvalid
@@ -183,10 +186,10 @@ func (s *Scope) NativeCall(fn func() error) (err error) {
 		}
 		defer func() {
 			popped, popErr := hook.Pop(kind)
-			if popErr != nil && err == nil {
-				err = fmt.Errorf("cudaworkload: pop external correlation: %w", popErr)
-			} else if popErr == nil && popped != uint64(s.id) && err == nil {
-				err = fmt.Errorf("%w: pushed %d, popped %d", ErrPopMismatch, s.id, popped)
+			if popErr != nil {
+				err = errors.Join(err, fmt.Errorf("cudaworkload: pop external correlation: %w", popErr))
+			} else if popped != uint64(s.id) {
+				err = errors.Join(err, fmt.Errorf("%w: pushed %d, popped %d", ErrPopMismatch, s.id, popped))
 			}
 		}()
 	}
@@ -221,24 +224,23 @@ func (s *Scope) NewSubmission(nativeCorr uint32, cs ContextStreamID, graph Graph
 // and returning a populated [HostSubmission].
 func (s *Scope) NativeCallWithSubmission(cs ContextStreamID, graph GraphReplayGeneration, symbol string, evidenceRef string, fn func() (uint32, error)) (HostSubmission, error) {
 	var sub HostSubmission
-	var nativeCorr uint32
-	var callErr error
+	if fn == nil {
+		return sub, errors.New("cudaworkload: nil submission callback")
+	}
 
 	err := s.NativeCall(func() error {
 		var err error
-		nativeCorr, err = fn()
-		callErr = err
+		nativeCorr, err := fn()
+		if err == nil {
+			sub = s.NewSubmission(nativeCorr, cs, graph, symbol, evidenceRef)
+		}
 		return err
 	})
 
-	if callErr != nil {
-		return HostSubmission{}, callErr
-	}
 	if err != nil {
 		return HostSubmission{}, err
 	}
 
-	sub = s.NewSubmission(nativeCorr, cs, graph, symbol, evidenceRef)
 	return sub, nil
 }
 
