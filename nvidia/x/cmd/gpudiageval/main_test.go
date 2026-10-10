@@ -47,12 +47,11 @@ func TestCMD_GPUDiagEval_RunVerifyClaim(t *testing.T) {
 	outBuf.Reset()
 	errBuf.Reset()
 	claimArgs := []string{"claim", "-report", filepath.Join(tempDir, "evaluation_report.json")}
-	if err := run(claimArgs, &outBuf, &errBuf); err != nil {
-		t.Fatalf("claim failed: %v, stderr: %s", err, errBuf.String())
+	if err := run(claimArgs, &outBuf, &errBuf); err == nil {
+		t.Fatal("synthetic pilot unexpectedly produced qualified claim")
 	}
-	claimStr := outBuf.String()
-	if !strings.Contains(claimStr, "Claim:") || !strings.Contains(claimStr, "Limits:") {
-		t.Errorf("expected formatted claim, got:\n%s", claimStr)
+	if strings.Contains(outBuf.String(), "Claim:") {
+		t.Fatal("refused claim was printed")
 	}
 
 	// 4. Test "run" with JSON output
