@@ -39,12 +39,14 @@ func AdaptNVMLProcesses(device DeviceMetadata, processes []nvml.ProcessInfo, sou
 		return nil, err
 	}
 	var out []NVMLProcessFact
-	seen := make(map[uint32]bool)
+	type processInstance struct{ pid, gpu, compute uint32 }
+	seen := make(map[processInstance]bool)
 	for _, p := range processes {
-		if p.Pid == 0 || seen[p.Pid] {
+		key := processInstance{p.Pid, p.GpuInstanceId, p.ComputeInstanceId}
+		if p.Pid == 0 || seen[key] {
 			return nil, fmt.Errorf("nvml entity: missing or duplicate pid")
 		}
-		seen[p.Pid] = true
+		seen[key] = true
 		f := NVMLProcessFact{PID: p.Pid, Device: cloneAssignment(EntityAssignment{Device: device}).Device, ObservationSource: source, Snapshot: snapshot}
 		if p.UsedGpuMemory != ^uint64(0) {
 			f.UsedMemoryBytes = p.UsedGpuMemory

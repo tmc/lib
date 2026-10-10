@@ -51,7 +51,7 @@ func TestEntityPublicConsumer(t *testing.T) {
 }
 
 func TestEntityReaderNegativeControls(t *testing.T) {
-	for _, s := range []string{`{"version":1,"version":1,"assignments":[]}`, `{"version":2,"assignments":[]}`, `{"version":1,"assignments":[],"extra":true}`, `{"version":1,"assignments":[]} {}`, strings.Repeat("[", 33) + strings.Repeat("]", 33)} {
+	for _, s := range []string{`{"version":1,"version":1,"assignments":[]}`, `{"version":1,"Version":1,"assignments":[]}`, `{"version":2,"assignments":[]}`, `{"version":1,"assignments":[],"extra":true}`, `{"version":1,"assignments":[]} {}`, strings.Repeat("[", 33) + strings.Repeat("]", 33)} {
 		if _, err := ReadEntityExport(strings.NewReader(s)); err == nil {
 			t.Fatalf("accepted %s", s)
 		}
@@ -247,6 +247,12 @@ func TestNVMLProcessFacts(t *testing.T) {
 	f, err = AdaptNVMLProcesses(DeviceMetadata{UUID: "GPU-a"}, processes, "nvml_compute_v3", s)
 	if err != nil || !f[0].HasUsedMemory || !f[0].HasGPUInstanceID {
 		t.Fatal("measured zero lost")
+	}
+	p := processes[0]
+	p.GpuInstanceId = 1
+	f, err = AdaptNVMLProcesses(DeviceMetadata{UUID: "GPU-a"}, append(processes, p), "nvml_compute_v3", s)
+	if err != nil || len(f) != 2 {
+		t.Fatalf("process across MIG instances: %v %v", f, err)
 	}
 }
 
