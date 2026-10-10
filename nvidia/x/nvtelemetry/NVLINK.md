@@ -25,7 +25,8 @@ Peer PCI-to-UUID assignments must be supplied by the caller from independently
 established physical GPU inventory. An unmapped, ambiguous, switch/NPU, unknown
 or unsupported peer remains raw report evidence. Multiple UUIDs assigned to one
 PCI address cannot yield a precise UUID. One UUID assigned contradictory PCI
-addresses is refused. No namespace/MIG/PCI alias guess becomes exact identity.
+addresses is refused. Known MIG UUIDs are refused as source or peer assignments: physical PCI identity
+cannot identify a MIG instance. No namespace/MIG/PCI alias guess becomes exact identity.
 
 `NVLinkSnapshot` is a bounded version 1 JSON report; `ReadNVLinkSnapshot` rejects
 unknown/duplicate/aliased fields, excess bytes, invalid query intervals, hidden

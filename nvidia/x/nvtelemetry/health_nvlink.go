@@ -171,7 +171,7 @@ func checkPeers(peers []NVLinkPeer) error {
 	seen := map[string]bool{}
 	byUUID := map[string]string{}
 	for _, p := range peers {
-		if !pciID(p.BusID) || !nvlinkID(p.UUID) {
+		if !pciID(p.BusID) || !nvlinkID(p.UUID) || strings.HasPrefix(p.UUID, "MIG-") {
 			return fmt.Errorf("invalid NVLink peer assignment")
 		}
 		if previous, ok := byUUID[p.UUID]; ok && previous != p.BusID {
@@ -187,7 +187,8 @@ func checkPeers(peers []NVLinkPeer) error {
 	return nil
 }
 
-// NewNVLinkReader binds caller-selected link indices to the queried device UUID.
+// NewNVLinkReader binds caller-selected link indices to a physical device UUID.
+// Known MIG UUIDs are refused: physical PCI identity cannot identify a MIG instance.
 // It copies configuration and refuses invalid or duplicate indices before calls.
 func NewNVLinkReader(d NVLinkDevice, c Clock, config NVLinkConfig) (*NVLinkReader, error) {
 	if nvlinkNil(d) || nvlinkNil(c) || len(config.Links) == 0 || len(config.Links) > 32 || !nvlinkID(config.NodeID) || !nvlinkID(config.SourceID) || !nvlinkID(config.NVMLVersion) || !nvlinkID(config.TopologyEpoch) || config.ValidFromNanos < 0 || config.ValidUntilNanos <= config.ValidFromNanos {
@@ -214,7 +215,7 @@ func NewNVLinkReader(d NVLinkDevice, c Clock, config NVLinkConfig) (*NVLinkReade
 	if e != nil {
 		return nil, fmt.Errorf("query NVLink device identity: %w", e)
 	}
-	if !nvlinkID(uuid) {
+	if !nvlinkID(uuid) || strings.HasPrefix(uuid, "MIG-") {
 		return nil, fmt.Errorf("invalid NVLink device UUID")
 	}
 	config.Links = append([]uint32(nil), config.Links...)
@@ -336,7 +337,7 @@ func (r *NVLinkReader) Read(ctx context.Context) (*NVLinkSnapshot, error) {
 // Validate checks bounded source, peer assignments, query ordering and presence
 // flags. An active link with unresolved peer identity never becomes a UUID edge.
 func (s NVLinkSnapshot) Validate() error {
-	if s.Version != 1 || !nvlinkID(s.NodeID) || !nvlinkID(s.SourceID) || !nvlinkID(s.NVMLVersion) || !nvlinkID(s.DeviceUUID) || !nvlinkID(s.TopologyEpoch) || !nvlinkID(s.ClockDomain) || !nvlinkID(s.ClockEpoch) || s.ValidFromNanos < 0 || s.ValidUntilNanos <= s.ValidFromNanos || s.AtNanos < s.ValidFromNanos || s.AtNanos >= s.ValidUntilNanos || len(s.Links) == 0 || len(s.Links) > 32 {
+	if s.Version != 1 || !nvlinkID(s.NodeID) || !nvlinkID(s.SourceID) || !nvlinkID(s.NVMLVersion) || !nvlinkID(s.DeviceUUID) || strings.HasPrefix(s.DeviceUUID, "MIG-") || !nvlinkID(s.TopologyEpoch) || !nvlinkID(s.ClockDomain) || !nvlinkID(s.ClockEpoch) || s.ValidFromNanos < 0 || s.ValidUntilNanos <= s.ValidFromNanos || s.AtNanos < s.ValidFromNanos || s.AtNanos >= s.ValidUntilNanos || len(s.Links) == 0 || len(s.Links) > 32 {
 		return fmt.Errorf("invalid NVLink snapshot identity, bounds or validity")
 	}
 	if e := checkPeers(s.PeerAssignments); e != nil {

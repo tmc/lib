@@ -227,3 +227,16 @@ func TestNVLinkUnknownClockAndSelfPeer(t *testing.T) {
 		t.Fatal("accepted topology mismatch")
 	}
 }
+
+func TestNVLinkMIGAssignmentRefused(t *testing.T) {
+	d, c, cfg := linkFixture()
+	cfg.Peers[0].UUID = "MIG-instance"
+	if _, e := nvtelemetry.NewNVLinkReader(d, c, cfg); e == nil || d.reads != 0 {
+		t.Fatal("accepted physical PCI mapping to MIG")
+	}
+	d, c, cfg = linkFixture()
+	d.uuid = "MIG-instance"
+	if _, e := nvtelemetry.NewNVLinkReader(d, c, cfg); e == nil {
+		t.Fatal("accepted MIG source as physical link endpoint")
+	}
+}
