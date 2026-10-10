@@ -1,0 +1,124 @@
+# Read-only health and governed collection
+
+`HealthSnapshot` version 1 is a separate bounded incident bundle. It does not
+change telemetry stream version 2. `ReadHealthSnapshot` and `WriteHealthSnapshot`
+validate source/device identities, canonical field units, topology validity,
+query bounds, exact integer copies, duplicated evidence, lost records and byte
+and record budgets. JSON struct field names must match their tags exactly;
+duplicate keys, aliases, null scalars, unknown fields and trailing documents
+are rejected. Dynamic map keys remain case-sensitive.
+
+Reader availability and device state are separate. A failed RDMA source does
+not imply GPU loss. A successful zero utilization reading is not an outage.
+`QueryStale` measures age of the last successful query in the bundle's clock
+domain/epoch; it never establishes sensor freshness. `Complete` describes
+recorded bundle completeness, including explicitly unavailable fields, not a
+health judgment or proof that every hardware field is implemented.
+
+`TopologyEdge` has directed endpoints, scope, source, topology epoch and a
+validity interval. An available edge must join two present devices in this
+bundle. A reported nominal capability is not a measured link rate. Reconfigure
+by producing a new bundle and topology epoch; this API does not cache edges or
+carry missing values forward. Raw fields, vendor judgments and diagnostic
+inferences have separate evidence classes. No API executes remediation.
+
+## Source support
+
+The following table distinguishes implemented readers from fields accepted
+by the composition contract. A composable field is not a native reader receipt.
+
+| Source/field | Library path | Portable receipt | Remaining proof or implementation |
+| --- | --- | --- | --- |
+| Volatile corrected/uncorrected ECC | `NVMLHealthReader`, existing `Device.TotalEccErrors` | Exact uint64 and unsupported/denied/lost fixtures | Compiled independent ABI and physical NVML read |
+| Corrected/uncorrected remapped rows, pending/failure | Existing scalar `Device.RemappedRowsV1` | Separate fields, boolean units, per-query bounds | Compiled independent ABI and physical NVML read |
+| Temperature, power, throttle bits | Existing NVML methods | Measured/unavailable fixtures | Exact-head physical NVML read; no thermal fault injection |
+| PCIe width/generation | Existing NVML methods | Canonical generation/lanes and identity controls | Physical supported-device read |
+| Selected NVLink states | Existing `Device.NvLinkState` | Selected indices, scoped boolean values | Physical link read; no implied traffic/peer identity |
+| XID critical events | `NVMLXIDReader`, existing event-set API | Timeout, partial bounded drain, UUID/type refusal, sticky cleanup | Compiled ABI, safe native registration/poll/close; no artificial XID fault |
+| Fabric/IMEX/vendor health judgment | Bundle schema only | Class separation and explicit availability | Native adapter and exact-version reader receipt pending |
+| Device-to-device topology | Bundle schema only | Epoch, peer identity and expired-edge controls | Native topology adapter pending |
+| CPU pressure/host memory/RDMA/network/storage/BMC | Explicit GPU-joined bundle fields only | Failed RDMA and unsupported BMC fixtures; bounds and units | Documented source adapters, source-specific fixtures and real endpoints pending |
+
+`NVMLHealthReader` queries UUID before and after each batch and refuses handle
+identity changes. The constructor queries the NVML version and stores it in
+every bundle. It never enumerates global devices. Supply an initialized handle
+and an independently established MIG scope, or use `MIGScopeUnknown`.
+Volatile ECC values are driver-lifetime counters. No integration interval or
+sensor timestamp is manufactured from query time. An actual `GPU_IS_LOST`
+response downgrades the batch to unavailable rather than retaining stale
+measurements. The implementation never resets errors, changes NVLink settings,
+sets power, repairs rows or invokes diagnostics.
+
+The XID reader creates and registers its own set for one UUID. It never accepts
+a caller's multi-device set. `Poll` performs a bounded number of zero-timeout
+waits. Empty results mean no event was observed, not that a GPU is healthy.
+Raw native GPU/compute instance IDs remain uninterpreted scope strings;
+per-instance event coverage is not claimed. A drain that reaches its budget
+returns partial observations and an error. Append these to a bundle only with
+the appropriate completeness/loss decision. Do not discard partial errors.
+Failed event-set teardown retains ownership for an explicit caller retry.
+
+Native error text is retained in raw health observations for diagnostics.
+It is not a general redaction mechanism; external publication must omit
+`NativeError` unless diagnostic text has been explicitly approved. The
+governed sampler below suppresses metadata warnings and native error text in
+metadata failures before collector storage; typed property/reason remain.
+
+## Collector composition
+
+Read an explicit version 1 `CapturePolicy`, create a target-scoped source,
+and acquire `CaptureRegistry.NewSampler`. Pass that sampler and
+`policy.Collector` to the existing `NewCollector`/`NewWriter`. The runnable
+`ExampleGovernedSampler` covers policy, sample, completion and strict replay.
+For physical NVML, initialize NVML and select handles before constructing
+`NewNVMLSampler`; its empty-device constructor enumerates globally and is not
+a target-selection profile. The governed wrapper rejects a source whose
+`Devices` set differs from the exact allowlist before querying it, then checks
+identity before and after each batch. A source must truthfully implement
+`Devices`; this wrapper is not a privilege boundary against hostile samplers.
+
+Policy version, target UUIDs, positive interval, explicit fail/drop behavior,
+sample record/byte limits and finite collector buffer/record/byte budgets are
+validated before acquisition. Invalid replacement configuration has no effect
+on an existing sampler. Reconfiguration is explicit: stop/drain the old
+collector and governed sampler, then acquire a new sampler. There is no silent
+hot reload or automatic recovery. Each batch is serialized without a queue.
+Duplicate governed capture of one GPU is refused **in that registry/process**.
+This does not replace cross-process discovery, namespace/RBAC enforcement or
+the native GPU lease used by hardware qualification.
+
+`Status` reports successes, failures, in-flight state, last query duration,
+last successful query and suppressed diagnostics. `Ready` fails for closed,
+last-query-failed and stale/unqueried sources. A successfully returned batch
+containing unavailable optional counters does not fail source readiness.
+`Close(ctx)` prevents new queries and cancels the in-flight query. If drain
+times out, ownership is retained until `Sample` actually returns. Sources must
+honor context; Go cannot interrupt a blocked native call. Cancellation is not
+device completion. Export/delivery outages and queue drops use the separate
+delivery API's counters; they do not fabricate device health.
+
+`SafeCaptureLabels` defaults to no labels. Explicitly select bounded `job_id`,
+`namespace`, `executable` or `stack_symbol` identifiers. Other values, environment
+and command strings, credentials and model inputs are unsupported. Rejected
+labels never enter the returned storage/export map. This conservative selector
+is not a general detector for secrets hidden inside a permitted identifier.
+Untrusted unavailable reasons are rejected; use the typed reason constants.
+
+## Deployment and operational gates
+
+| Mode | Implemented composition | Qualification |
+| --- | --- | --- |
+| Bare-metal NVML-only | Caller initializes NVML, selects UUID-bound handles and uses governed collector; no BPF/CUPTI privileges or injection | Host fixtures; physical NVML permissions/ABI remain pending |
+| Slurm | Explicit `job_id` labels and caller-owned selected handles | Scheduler allocation reader, runnable deployment profile and real Slurm receipt pending |
+| Kubernetes | Explicit namespace labels and caller-owned selected handles | Namespace/RBAC/mount/device selection manifest, admission and real cluster receipt pending |
+| BPF source | Existing caller-managed source/lease; governance adds no capabilities | Use BPF backend's exact-head privilege/native receipts; not NVML qualification |
+
+There is no installer, privilege escalation, background discovery, telemetry
+publication or shared deployment here. No disk files are deleted by these
+APIs. The bounded collector test executes 10,000 fake-clock steps and checks
+writer byte/record limits, buffer capacity and reported loss. It is a host
+bounded-state regression, not a production soak or measured CPU/RSS/disk/
+network/overhead result. Cross-process duplicate detection, persistent crash
+recovery, retained-state validation/deletion, disk-exhaustion handling, real
+rolling upgrades, multi-tenant authorization and production/comparative
+qualification remain separate implementation or evidence gates.
