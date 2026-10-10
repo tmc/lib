@@ -330,3 +330,77 @@ func WriteOTLPMetrics(w io.Writer, readings []Reading, o ExportOptions) error {
 	}
 	return exportWrite(w, data, b)
 }
+
+// WriteOTLPLogs writes bounded diagnostic readings as an OTLP/HTTP JSON
+// ExportLogsServiceRequest. The private nvtelemetry.logs.v1 body preserves events,
+// bitmasks, unavailable status, and exact unsigned values as decimal strings.
+// No severity or sensor time is inferred. An unknown collector wall timestamp
+// omits timeUnixNano. Raw labels, source IDs, and native error text are omitted.
+func WriteOTLPLogs(w io.Writer, readings []Reading, o ExportOptions) error {
+	n, b, err := exportLimits(o)
+	if err != nil {
+		return err
+	}
+	if len(readings) > n {
+		return fmt.Errorf("export logs: reading limit")
+	}
+	records := make([]any, 0, len(readings))
+	for _, r := range readings {
+		if err := exportReading(r); err != nil {
+			return err
+		}
+		if r.Evidence != EvidenceMeasured && r.Evidence != EvidenceDerived && r.Evidence != EvidenceUnavailable {
+			return fmt.Errorf("export logs: invalid evidence")
+		}
+		unit, ok := healthUnit(r.Name)
+		if !ok || unit != r.Unit || r.DeviceUUID == "" || len(r.DeviceUUID) > 256 || r.TimestampUnix < 0 {
+			return fmt.Errorf("export logs: invalid identity, unit or timestamp")
+		}
+		kind, ok := LookupMetricKind(r.Name)
+		if !ok {
+			return fmt.Errorf("export logs: unsupported metric kind")
+		}
+		if r.IsAvailable() && (kind == KindBitmask || kind == KindEvent) && !r.IsInt {
+			return fmt.Errorf("export logs: event or bitmask requires integer")
+		}
+		fields := []any{}
+		add := func(key, value string) {
+			fields = append(fields, map[string]any{"key": key, "value": map[string]string{"stringValue": value}})
+		}
+		add("schema", "nvtelemetry.logs.v1")
+		add("name", r.Name)
+		add("unit", r.Unit)
+		add("kind", string(kind))
+		add("status", "unavailable")
+		if r.IsAvailable() {
+			fields[4] = map[string]any{"key": "status", "value": map[string]string{"stringValue": "available"}}
+			if r.IsInt {
+				add("value_uint64", strconv.FormatUint(r.IntValue, 10))
+			} else {
+				if math.IsNaN(r.Value) || math.IsInf(r.Value, 0) {
+					return fmt.Errorf("export logs: non-finite value")
+				}
+				add("value_float64", strconv.FormatFloat(r.Value, 'g', -1, 64))
+			}
+		}
+		attrs := otlpAttributes(r, o)
+		// The log envelope has a distinct private schema from numeric metrics.
+		for _, a := range attrs {
+			attr := a.(map[string]any)
+			if attr["key"] == "nvtelemetry.export_schema" {
+				attr["value"] = map[string]string{"stringValue": "logs.v1"}
+			}
+		}
+		attrs = append(attrs, map[string]any{"key": "nvtelemetry.collector_timestamp_known", "value": map[string]string{"stringValue": strconv.FormatBool(r.TimestampUnix > 0)}})
+		record := map[string]any{"body": map[string]any{"kvlistValue": map[string]any{"values": fields}}, "attributes": attrs}
+		if r.TimestampUnix > 0 {
+			record["timeUnixNano"] = strconv.FormatInt(r.TimestampUnix, 10)
+		}
+		records = append(records, record)
+	}
+	data, err := json.Marshal(map[string]any{"resourceLogs": []any{map[string]any{"scopeLogs": []any{map[string]any{"scope": map[string]string{"name": "github.com/tmc/lib/nvidia/x/nvtelemetry"}, "logRecords": records}}}}})
+	if err != nil {
+		return err
+	}
+	return exportWrite(w, data, b)
+}

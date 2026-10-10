@@ -3,6 +3,7 @@ package nvtelemetry_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -156,5 +157,70 @@ func TestExportCalibrationRequiresDomain(t *testing.T) {
 	}
 	if !strings.Contains(b.String(), `"key":"nvtelemetry.sensor_timestamp"`) || strings.Contains(b.String(), "sensor_timestamp_nanos") {
 		t.Fatal("invented sensor unit", b.String())
+	}
+}
+
+func ExampleWriteOTLPLogs() {
+	var b bytes.Buffer
+	err := telemetry.WriteOTLPLogs(&b, []telemetry.Reading{{Name: telemetry.MetricXIDEvent, Unit: "code", DeviceUUID: "GPU-a", Evidence: telemetry.EvidenceMeasured, IsInt: true, IntValue: 79}}, telemetry.ExportOptions{})
+	fmt.Println(json.Valid(b.Bytes()), err)
+	// Output: true <nil>
+}
+
+func TestOTLPLogsReceiver(t *testing.T) {
+	readings := []telemetry.Reading{
+		{Name: telemetry.MetricThrottleReasons, Unit: "bitmask", DeviceUUID: "GPU-a", Evidence: telemetry.EvidenceMeasured, IsInt: true, IntValue: ^uint64(0)},
+		{Name: telemetry.MetricXIDEvent, Unit: "code", DeviceUUID: "GPU-a", Evidence: telemetry.EvidenceMeasured, IsInt: true, IntValue: 79, TimestampUnix: 100},
+		{Name: "power_milliwatts", Unit: "milliwatts", DeviceUUID: "GPU-a", Evidence: telemetry.EvidenceUnavailable, UnavailableReason: "sensitive-driver-message"},
+	}
+	var b bytes.Buffer
+	if err := telemetry.WriteOTLPLogs(&b, readings, telemetry.ExportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var request struct {
+		ResourceLogs []struct {
+			ScopeLogs []struct {
+				LogRecords []struct {
+					Time     string `json:"timeUnixNano"`
+					Severity string `json:"severityText"`
+					Body     struct {
+						KV struct {
+							Values []struct {
+								Key   string
+								Value struct {
+									String string `json:"stringValue"`
+								}
+							}
+						} `json:"kvlistValue"`
+					}
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(b.Bytes(), &request); err != nil {
+		t.Fatal(err)
+	}
+	records := request.ResourceLogs[0].ScopeLogs[0].LogRecords
+	if len(records) != 3 || records[0].Time != "" || records[1].Time != "100" || records[2].Severity != "" {
+		t.Fatal(records)
+	}
+	fields := func(i int) map[string]string {
+		m := map[string]string{}
+		for _, v := range records[i].Body.KV.Values {
+			m[v.Key] = v.Value.String
+		}
+		return m
+	}
+	if fields(0)["value_uint64"] != "18446744073709551615" || fields(0)["kind"] != "bitmask" || fields(1)["value_uint64"] != "79" || fields(2)["status"] != "unavailable" || fields(2)["value_uint64"] != "" {
+		t.Fatal(records)
+	}
+	if strings.Contains(b.String(), "sensitive-driver-message") || strings.Contains(b.String(), "private-error") {
+		t.Fatal("diagnostic payload leaked")
+	}
+	for _, bad := range []telemetry.Reading{{Name: telemetry.MetricXIDEvent, Unit: "code", DeviceUUID: "GPU-a", Evidence: telemetry.EvidenceMeasured, Value: 79}, {Name: telemetry.MetricXIDEvent, Unit: "code", DeviceUUID: "GPU-a", Evidence: telemetry.EvidenceMeasured, IsInt: true, TimestampUnix: -1}} {
+		b.Reset()
+		if telemetry.WriteOTLPLogs(&b, []telemetry.Reading{bad}, telemetry.ExportOptions{}) == nil || b.Len() != 0 {
+			t.Fatal("invalid diagnostic admitted")
+		}
 	}
 }
