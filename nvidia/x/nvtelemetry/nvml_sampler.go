@@ -50,7 +50,7 @@ func NewNVMLSampler(clock Clock, devices ...nvml.Device) (*NVMLSampler, error) {
 		idx, _ := d.Index()
 		var archStr string
 		if arch, err := d.Architecture(); err == nil {
-			archStr = fmt.Sprintf("0x%x", arch)
+			archStr = fmt.Sprintf("0x%x", uint32(arch))
 		}
 		var powerLimit uint32
 		if pl, err := d.EnforcedPowerLimit(); err == nil {
