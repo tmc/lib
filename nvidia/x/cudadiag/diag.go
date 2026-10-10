@@ -19,7 +19,8 @@ const (
 	MechanismNoFault MechanismType = "no_fault"
 	// MechanismHostSubmissionDelay indicates host launch submission latency or CPU starvation.
 	MechanismHostSubmissionDelay MechanismType = "host_submission_delay"
-	// MechanismDeviceBottleneck indicates device kernel execution contention or SM saturation.
+	// MechanismDeviceBottleneck indicates device timing exceeding the baseline.
+	// The historical name alone does not establish competition or saturation.
 	MechanismDeviceBottleneck MechanismType = "competing_device_bottleneck"
 	// MechanismAmbiguousSimultaneous indicates multiple concurrent bottleneck mechanisms.
 	MechanismAmbiguousSimultaneous MechanismType = "ambiguous_simultaneous"
@@ -92,6 +93,9 @@ func Diagnose(target cudaworkload.WorkloadIdentity, opID cudaworkload.OpID, in D
 	if target.Process.PID == 0 || target.Process.Generation == 0 || opID == 0 || in.WallInterval.Clock == "" || in.WallInterval.Start < 0 || in.WallInterval.End < in.WallInterval.Start || len(in.HostCalls) == 0 || len(in.Kernels) == 0 {
 		return withheldDiagnosis(res, in, "missing target identity or timed host/device evidence")
 	}
+	if _, err := in.Receipt.JSON(); err != nil {
+		return withheldDiagnosis(res, in, "invalid source receipt: "+err.Error())
+	}
 	thresh := in.Thresholds
 	if thresh.BaselineHostAPIDuration < 0 || thresh.BaselineKernelDuration < 0 || thresh.HostDelayRatio < 0 || thresh.DeviceBottleneckRatio < 0 || math.IsNaN(thresh.HostDelayRatio) || math.IsNaN(thresh.DeviceBottleneckRatio) || math.IsInf(thresh.HostDelayRatio, 0) || math.IsInf(thresh.DeviceBottleneckRatio, 0) || thresh.MaxUncertaintyNS < 0 {
 		return withheldDiagnosis(res, in, "invalid diagnostic thresholds")
@@ -105,6 +109,9 @@ func Diagnose(target cudaworkload.WorkloadIdentity, opID cudaworkload.OpID, in D
 	if thresh.MaxUncertaintyNS <= 0 {
 		thresh.MaxUncertaintyNS = 50
 	}
+	if float64(thresh.BaselineHostAPIDuration)*thresh.HostDelayRatio >= float64(math.MaxInt64) || float64(thresh.BaselineKernelDuration)*thresh.DeviceBottleneckRatio >= float64(math.MaxInt64) {
+		return withheldDiagnosis(res, in, "diagnostic threshold overflow")
+	}
 
 	// 1. Check host return completeness: an unmatched uprobe return cannot establish duration.
 	allReturnsPresent := true
@@ -117,6 +124,10 @@ func Diagnose(target cudaworkload.WorkloadIdentity, opID cudaworkload.OpID, in D
 
 	// Build core admission requirements.
 	reqs := []tracecontract.Requirement{
+		{Name: "comparable_workload", ReceiptGate: "workload"},
+		{Name: "comparable_shape", ReceiptGate: "shape"},
+		{Name: "stable_baseline", ReceiptGate: "stationarity"},
+		{Name: "correctness_oracle", ReceiptGate: "correctness"},
 		{
 			Name:          "host_return_complete",
 			Description:   "host launch calls must have matched return events",
@@ -159,6 +170,9 @@ func Diagnose(target cudaworkload.WorkloadIdentity, opID cudaworkload.OpID, in D
 
 	ta := ComputeTimeAccounting(in.WallInterval, in.HostCalls, in.Kernels, in.Sched)
 	res.TimeAccounting = ta
+	if err := validInterventionAccounting(ta); err != nil {
+		return withheldDiagnosis(res, in, "invalid time accounting: "+err.Error())
+	}
 
 	// Verify target scheduler evidence identity
 	targetTID := thresh.TargetTID
@@ -264,7 +278,7 @@ func Diagnose(target cudaworkload.WorkloadIdentity, opID cudaworkload.OpID, in D
 	case hasHostDelay && hasDeviceBottleneck:
 		res.Mechanism = MechanismAmbiguousSimultaneous
 		val := float64(ta.BusyDuration.Nanoseconds())
-		msg := fmt.Sprintf("ambiguous simultaneous bottleneck: host delay (%v) and device saturation (%v) observed concurrently",
+		msg := fmt.Sprintf("simultaneous timing excess: host delay (%v) and device duration (%v); cause not established",
 			ta.HostAPIDuration, ta.BusyDuration)
 		res.PrimaryFinding = tracecontract.Admit(
 			fmt.Sprintf("diag-%s", opID.String()),
@@ -300,7 +314,7 @@ func Diagnose(target cudaworkload.WorkloadIdentity, opID cudaworkload.OpID, in D
 	case hasDeviceBottleneck:
 		res.Mechanism = MechanismDeviceBottleneck
 		val := float64(ta.BusyDuration.Nanoseconds())
-		msg := fmt.Sprintf("competing device bottleneck observed: device busy duration %v exceeds baseline %v",
+		msg := fmt.Sprintf("device busy duration %v exceeds baseline %v; duration alone does not establish competing work",
 			ta.BusyDuration, thresh.BaselineKernelDuration)
 		targetClass := tracecontract.FindingObserved
 		if confirms(in.Intervention, res.Mechanism, target, opID) {

@@ -20,3 +20,13 @@ func TestFindingRejectsInvalidMeasurementAndClass(t *testing.T) {
 		t.Fatal("invalid evidence class admitted")
 	}
 }
+
+func TestRuleSpecificReceiptGate(t *testing.T) {
+	ev := EvidenceContext{Receipt: Receipt{Gates: map[string]Gate{"shape": {Disposition: "unchecked"}, "import": {Disposition: "passed"}}}}
+	if EvaluateRequirements([]Requirement{{Name: "shape", ReceiptGate: "shape"}}, ev).Admitted {
+		t.Fatal("unchecked shape passed")
+	}
+	if !EvaluateRequirements([]Requirement{{Name: "import", ReceiptGate: "import"}}, ev).Admitted {
+		t.Fatal("unrelated shape blocked import")
+	}
+}

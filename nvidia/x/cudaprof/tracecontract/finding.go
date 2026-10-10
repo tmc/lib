@@ -98,6 +98,8 @@ type InterventionReceipt struct {
 
 // Requirement defines one rule-specific evidence prerequisite.
 type Requirement struct {
+	// ReceiptGate names an independent qualification gate required by this rule.
+	ReceiptGate        string  `json:"receipt_gate,omitempty"`
 	Name               string  `json:"name"`
 	Description        string  `json:"description,omitempty"`
 	Family             string  `json:"family,omitempty"`
@@ -218,6 +220,13 @@ func evaluateOneRequirement(req Requirement, ev EvidenceContext) (Gate, string, 
 		}
 		if req.ClockDomain != "" && iv.Clock != req.ClockDomain {
 			return refuse(ReasonClockDomainMismatch, "interval clock does not match requirement")
+		}
+	}
+
+	if req.ReceiptGate != "" {
+		gate, ok := ev.Receipt.Gates[req.ReceiptGate]
+		if !ok || gate.Disposition != "passed" {
+			return refuse(ReasonEvidenceUnavailable, "required receipt gate not passed: "+req.ReceiptGate)
 		}
 	}
 
