@@ -118,3 +118,36 @@ The adapter does not establish producer timestamps, synchronize clocks, infer
 exclusive allocations or turn aggregate snapshots into exact request joins.
 Its seven-provider controls use an in-memory transport: real endpoints,
 credentials, framework exports and runtime qualification remain separate gates.
+
+### OTLP aggregate windows
+
+`WriteWorkloadOTLP` recomputes `CounterWorkloadWindow` and
+`HistogramWorkloadWindow` from pinned Triton/vLLM snapshots. It emits private
+`nvtelemetry.workload.<provider>.<vendor-name>` metrics with delta temporality;
+monotonic sums refuse visible resets. Ray's supported metrics are gauges and
+training history is logged scalar data, so neither is invented as a counter or
+histogram. NVML measurements do not become workload latency histograms.
+
+The caller must supply a known Unix mapping, native domain/epoch, matching
+interval durations and explicit calibration provenance. Zero native start time
+is valid. Unknown clocks, endpoint inconsistencies and rolling schemas refuse
+export. The mapping is a caller declaration, not measured clock proof. Aggregate
+windows do not authorize exact request joins or successful-token efficiency.
+
+Histogram counts and per-bucket counts are exact unsigned decimal JSON strings.
+The writer differences cumulative bucket windows into disjoint bucket counts,
+including the +Inf bucket, which is omitted from finite `explicitBounds`.
+Counter integers use signed OTLP decimal strings; larger values refuse export.
+Finite bounds and sums use OTLP doubles, refusing overflow, underflow and bound
+collisions after conversion. Double conversion can round other finite values.
+Units follow the pinned producer schema, with count annotations such as
+`{token}` and `{request}`. No automatic unit scaling is performed.
+
+Attributes identify provider/version, caller run cohort, optional phase/rank,
+clock mapping, derived aggregate evidence and a SHA-256 series identity. Raw
+vendor labels, requests, stacks and environment fields are omitted. Run/cohort
+and provenance strings must be non-sensitive caller-selected identifiers.
+Encoding validates and buffers the bounded payload before touching the writer;
+short writes are reported. Receiver acceptance, storage semantics and query
+results require their own immutable-candidate receipts. A float time-series
+backend cannot establish exact uint64 storage merely by accepting the JSON.
