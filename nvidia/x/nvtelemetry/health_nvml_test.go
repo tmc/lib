@@ -197,3 +197,21 @@ func TestNVMLXIDIdentityAndSaturation(t *testing.T) {
 		}
 	}
 }
+
+func TestNVMLXIDIdentityQueryFailureRetainsPriorEvent(t *testing.T) {
+	calls := 0
+	r := &NVMLXIDReader{clock: NewFakeClock(1, 1), uuid: "GPU-0", registered: true, wait: func(event *nvml.EventData, _ uint32) error {
+		*event = nvml.EventData{Device: 1, EventType: nvml.EventTypeXidCriticalError, EventData: 31}
+		return nil
+	}, identity: func(nvml.Device) (string, error) {
+		calls++
+		if calls == 1 {
+			return "GPU-0", nil
+		}
+		return "", nvml.ErrGpuIsLost
+	}}
+	got, err := r.Poll(context.Background(), 4)
+	if err == nil || len(got) != 1 || got[0].Reading.IntValue != 31 {
+		t.Fatal("consumed valid event lost on subsequent identity query error")
+	}
+}

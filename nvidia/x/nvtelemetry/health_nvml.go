@@ -321,7 +321,7 @@ func (r *NVMLXIDReader) Poll(ctx context.Context, maxEvents int) ([]HealthObserv
 		}
 		uuid, err := r.identity(event.Device)
 		if err != nil {
-			return nil, fmt.Errorf("query XID event identity: %w", err)
+			return out, fmt.Errorf("query XID event identity: %w", err)
 		}
 		if uuid != r.uuid || event.EventType != nvml.EventTypeXidCriticalError {
 			return nil, fmt.Errorf("XID event identity or type mismatch")
