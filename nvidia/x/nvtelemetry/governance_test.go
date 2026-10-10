@@ -10,7 +10,168 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/dcgm"
 )
+
+func TestGovernedDirectDCGMHealthAndStream(t *testing.T) {
+	config := dcgmTestConfig()
+	config.Fields = DCGMIMEXFields()
+	values := make([]dcgm.FieldValueV1, len(config.Fields))
+	for i, f := range config.Fields {
+		values[i] = dcgm.FieldValueV1{Version: dcgm.FieldValueVersion1, FieldId: uint16(f.ID), FieldType: dcgm.FieldTypeInt64, Ts: 123456}
+		values[i].Value[0] = uint64(i + 1)
+	}
+	client := &fakeDCGMClient{values: values}
+	clock := NewFakeClock(10, 100)
+	direct, err := NewDCGMSampler(t.Context(), client, clock, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer direct.Close()
+	p := operationPolicy(t)
+	p.SourceID = config.SourceID
+	p.AllowedDevices = []string{"GPU-a"}
+	var registry CaptureRegistry
+	governed, err := registry.NewSampler(direct, clock, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer governed.Close(t.Context())
+	readings, err := governed.Sample(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	health := HealthSnapshot{Version: 1, NodeID: "node", TopologyEpoch: "topology", ClockDomain: clock.MonotonicDomain(), ClockEpoch: clock.MonotonicEpochID(), AtNanos: 10, DeviceStates: map[string]string{"GPU-a": "present"}, Sources: []HealthSource{{ID: config.SourceID, Kind: "native", Version: config.ProducerVersion, State: "available", HasLastSuccess: true, LastSuccessNanos: 10}}, Complete: true}
+	for _, r := range readings {
+		health.Observations = append(health.Observations, HealthObservation{SourceID: config.SourceID, Class: "raw", Scope: "physical/selected", Reading: r})
+	}
+	limits := HealthLimits{MaxBytes: 65536, MaxDevices: 1, MaxSources: 1, MaxObservations: 2, MaxEdges: 1}
+	var healthBytes bytes.Buffer
+	if err := WriteHealthSnapshot(&healthBytes, health, limits); err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := ReadHealthSnapshot(&healthBytes, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range decoded.Observations {
+		if o.Reading.HasSourceTimestamp || o.Reading.Source.Native.TimestampMicroseconds != 123456 || o.Reading.Source.Native.Status != 0 {
+			t.Fatal("native cache timestamp became sensor time or was lost")
+		}
+	}
+	var raw bytes.Buffer
+	collector := NewCollector("governed-imex", governed, clock, p.Collector, NewWriter(&raw, p.Collector))
+	if err := collector.InitStream(); err != nil {
+		t.Fatal(err)
+	}
+	if err := collector.Step(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := collector.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	_, _, samples, err := ReadStreamStrict(&raw, 65536)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(samples) != 1 || samples[0].Readings[0].Source.Native.TimestampMicroseconds != 123456 || samples[0].Readings[0].HasSourceTimestamp {
+		t.Fatal("strict replay changed source time")
+	}
+	// An arbitrary sampler can borrow this valid native object; governance must
+	// retain its own pointer and enforce native extents before allocating copies.
+	for _, mutation := range []string{"clone", "field extent", "text extent", "budget"} {
+		t.Run(mutation, func(t *testing.T) {
+			input := cloneReadings(readings)
+			policy := p
+			switch mutation {
+			case "field extent":
+				input[0].Source.Native.FieldName = strings.Repeat("f", 257)
+			case "text extent":
+				input[0].Source.Native.RawText = strings.Repeat("x", 257)
+			case "budget":
+				policy.MaxSampleBytes = 100
+			}
+			fake := NewFakeSampler(DeviceMetadata{UUID: "GPU-a"})
+			fake.Enqueue(input)
+			var captures CaptureRegistry
+			wrapped, err := captures.NewSampler(fake, clock, policy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer wrapped.Close(t.Context())
+			owned, err := wrapped.Sample(t.Context())
+			if mutation != "clone" {
+				if err == nil {
+					t.Fatal("native extent/budget admitted")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			input[0].Source.Native.TimestampMicroseconds = 99
+			input[0].Source.Native.FieldName = "mutated"
+			if owned[0].Source.Native.TimestampMicroseconds != 123456 || owned[0].Source.Native.FieldName == "mutated" {
+				t.Fatal("borrowed native pointer")
+			}
+			owned[0].Source.Native.RawBits = 77
+			if input[0].Source.Native.RawBits == 77 {
+				t.Fatal("native pointer leaked back")
+			}
+		})
+	}
+}
+
+func TestGovernedDirectDCGMOpaquePrivacy(t *testing.T) {
+	for _, kind := range []uint16{dcgm.FieldTypeString, uint16('b')} {
+		t.Run(string(rune(kind)), func(t *testing.T) {
+			config := dcgmTestConfig()
+			config.Fields = DCGMIMEXFields()[:1]
+			value := dcgm.FieldValueV1{Version: dcgm.FieldValueVersion1, FieldId: uint16(config.Fields[0].ID), FieldType: kind, Ts: 123456}
+			// Even clearing a string's RawText would leave these first eight bytes
+			// in RawBits/RawValue. Reject the complete opaque reading instead.
+			value.Value[0] = 0x59454b5f495041 // API_KEY in the native union's low bytes
+			client := &fakeDCGMClient{values: []dcgm.FieldValueV1{value}}
+			clock := NewFakeClock(10, 100)
+			direct, err := NewDCGMSampler(t.Context(), client, clock, config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer direct.Close()
+			rawReadings, err := direct.Sample(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rawReadings[0].Source.Native.RawBits != value.Value[0] || rawReadings[0].Source.Native.TimestampMicroseconds != 123456 {
+				t.Fatal("raw path fabricated bytes or time")
+			}
+			policy := operationPolicy(t)
+			policy.SourceID = config.SourceID
+			policy.AllowedDevices = []string{"GPU-a"}
+			var registry CaptureRegistry
+			governed, err := registry.NewSampler(direct, clock, policy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer governed.Close(t.Context())
+			var output bytes.Buffer
+			collector := NewCollector("privacy", governed, clock, policy.Collector, NewWriter(&output, policy.Collector))
+			if err := collector.InitStream(); err != nil {
+				t.Fatal(err)
+			}
+			if err := collector.Step(t.Context()); err == nil || err.Error() != "opaque native diagnostics require explicit raw capture" {
+				t.Fatalf("opaque native data admitted: %v", err)
+			}
+			if strings.Contains(output.String(), rawReadings[0].Source.RawValue) || strings.Contains(output.String(), "API_KEY") {
+				t.Fatal("opaque raw bytes reached writer")
+			}
+			if len(collector.Samples()) != 0 {
+				t.Fatal("opaque reading reached collector")
+			}
+		})
+	}
+}
 
 func operationPolicy(t *testing.T) CapturePolicy {
 	t.Helper()

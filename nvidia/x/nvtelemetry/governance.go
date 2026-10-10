@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf8"
+
+	"github.com/tmc/lib/nvidia/dcgm"
 )
 
 // CapturePolicy is an opt-in, bounded NVIDIA capture profile. It authorizes
@@ -206,6 +208,9 @@ func cloneCaptureDevices(devices []DeviceMetadata) []DeviceMetadata {
 
 // Sample implements Sampler with no queue or background capture. Rejected
 // batches are never returned to Collector's writer or sample hook.
+// Opaque native string/binary diagnostics are refused because their raw bytes
+// may contain secrets. A caller choosing the raw sampler path must separately
+// authorize private raw capture; this wrapper never fabricates redacted bits.
 func (s *GovernedSampler) Sample(ctx context.Context) (readings []Reading, err error) {
 	if s == nil || s.source == nil {
 		return nil, fmt.Errorf("governed sampler is uninitialized")
@@ -353,6 +358,15 @@ func checkGovernedStrings(r Reading, limit int) error {
 			return fmt.Errorf("sample source label limit")
 		}
 		values = append(values, source.Schema, source.SourceID, source.Producer, source.ProducerVersion, source.NativeOrigin, source.FieldID, source.RawValue, source.RawTimestamp, source.TimestampUnit, source.MappingDigest, source.Mapping.Metric, source.Mapping.Name, source.Mapping.Type, source.Mapping.SourceUnit)
+		if source.Native != nil {
+			if len(source.Native.FieldName) > 256 || len(source.Native.RawText) > 256 {
+				return fmt.Errorf("sample native source string extent")
+			}
+			values = append(values, source.Native.FieldName, source.Native.RawText)
+			if source.Native.FieldType != dcgm.FieldTypeInt64 && source.Native.FieldType != dcgm.FieldTypeDouble && source.Native.FieldType != dcgm.FieldTypeTimestamp {
+				return fmt.Errorf("opaque native diagnostics require explicit raw capture")
+			}
+		}
 		for key, value := range source.Labels {
 			values = append(values, key, value)
 		}
@@ -411,7 +425,7 @@ func governedStringSize(value string, limit int) (int, bool) {
 
 func safeUnavailableReason(reason string) bool {
 	switch reason {
-	case ReasonUnsupported, ReasonPermissionDenied, ReasonGPULost, ReasonBlank, ReasonStale, ReasonQueryFailure, ReasonGapExceeded, ReasonCounterReset, ReasonZeroTokens, ReasonMisalignedClock, "unknown_freshness", "non_finite":
+	case ReasonUnsupported, ReasonPermissionDenied, ReasonGPULost, ReasonBlank, ReasonStale, ReasonQueryFailure, ReasonGapExceeded, ReasonCounterReset, ReasonZeroTokens, ReasonMisalignedClock, "unknown_freshness", "non_finite", "unsupported_field_type":
 		return true
 	}
 	return false
