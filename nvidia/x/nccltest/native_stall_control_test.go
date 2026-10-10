@@ -76,6 +76,23 @@ func (w *stallLog) Err() error {
 	return w.err
 }
 
+type stallChild struct {
+	done chan struct{}
+	err  error
+}
+
+func stallWatch(command *exec.Cmd, cancel context.CancelFunc) *stallChild {
+	child := &stallChild{done: make(chan struct{})}
+	go func() {
+		child.err = command.Wait()
+		close(child.done)
+		if child.err != nil {
+			cancel()
+		}
+	}()
+	return child
+}
+
 type stallBootstrap struct {
 	Version       int
 	RunID, Source string
@@ -192,12 +209,13 @@ func stallControl(dir, address string, boot stallBootstrap) (err error) {
 	var commands []*exec.Cmd
 	var files []*os.File
 	var logs []*stallLog
-	var waited [2]bool
+	var children []*stallChild
 	defer func() {
 		cancel()
-		for rank, command := range commands {
-			if !waited[rank] {
-				err = errors.Join(err, command.Wait())
+		for rank, child := range children {
+			<-child.done
+			if child.err != nil {
+				err = errors.Join(err, fmt.Errorf("rank %d exited: %w (see rank-%d.stdout and rank-%d.stderr)", rank, child.err, rank, rank))
 			}
 		}
 		for _, log := range logs {
@@ -219,7 +237,14 @@ func stallControl(dir, address string, boot stallBootstrap) (err error) {
 		}
 		files = append(files, stderr)
 		command := exec.CommandContext(ctx, os.Args[0], "-test.v", "-test.run=^TestNativeStallRank$")
-		command.Env = append(os.Environ(), "NCCLSTALL_CHILD="+strconv.Itoa(rank), "NCCLSTALL_CASE="+dir)
+		for _, entry := range os.Environ() {
+			key, _, _ := strings.Cut(entry, "=")
+			// Keep diagnostics in the bounded streams, not an inherited file.
+			if key != "NCCL_DEBUG_FILE" && key != "NCCL_DEBUG" && key != "NCCL_DEBUG_SUBSYS" {
+				command.Env = append(command.Env, entry)
+			}
+		}
+		command.Env = append(command.Env, "NCCLSTALL_CHILD="+strconv.Itoa(rank), "NCCLSTALL_CASE="+dir, "NCCL_DEBUG=INFO", "NCCL_DEBUG_SUBSYS=INIT,ENV")
 		out := &stallLog{w: stdout, remaining: 1 << 20, cancel: cancel}
 		errout := &stallLog{w: stderr, remaining: 1 << 20, cancel: cancel}
 		logs = append(logs, out, errout)
@@ -229,10 +254,11 @@ func stallControl(dir, address string, boot stallBootstrap) (err error) {
 			return e
 		}
 		commands = append(commands, command)
+		children = append(children, stallWatch(command, cancel))
 	}
 	var ready [2]stallRankReceipt
 	for rank := 0; rank < 2; rank++ {
-		if e := stallWait(ctx, filepath.Join(dir, fmt.Sprintf("ready-%d.json", rank)), &ready[rank]); e != nil {
+		if e := stallWaitChildren(ctx, filepath.Join(dir, fmt.Sprintf("ready-%d.json", rank)), &ready[rank], children); e != nil {
 			return e
 		}
 		actual := ready[rank]
@@ -267,7 +293,7 @@ func stallControl(dir, address string, boot stallBootstrap) (err error) {
 	}
 	var receipts [2]stallRankReceipt
 	for rank := 0; rank < 2; rank++ {
-		if e := stallWait(ctx, filepath.Join(dir, fmt.Sprintf("result-%d.json", rank)), &receipts[rank]); e != nil {
+		if e := stallWaitChildren(ctx, filepath.Join(dir, fmt.Sprintf("result-%d.json", rank)), &receipts[rank], children); e != nil {
 			return e
 		}
 		actual := receipts[rank]
@@ -312,11 +338,10 @@ func stallControl(dir, address string, boot stallBootstrap) (err error) {
 	if e := stallWrite(filepath.Join(dir, "release.json"), true); e != nil {
 		return e
 	}
-	for rank, command := range commands {
-		e := command.Wait()
-		waited[rank] = true
-		if e != nil {
-			return e
+	for _, child := range children {
+		<-child.done
+		if child.err != nil {
+			return child.err
 		}
 	}
 	return nil
@@ -698,6 +723,10 @@ func stallRead(path string, value any) error {
 }
 
 func stallWait(ctx context.Context, path string, value any) error {
+	return stallWaitChildren(ctx, path, value, nil)
+}
+
+func stallWaitChildren(ctx context.Context, path string, value any, children []*stallChild) error {
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -707,6 +736,13 @@ func stallWait(ctx context.Context, path string, value any) error {
 		}
 		if !os.IsNotExist(err) {
 			return err
+		}
+		for rank, child := range children {
+			select {
+			case <-child.done:
+				return fmt.Errorf("rank %d exited before %s: %v", rank, filepath.Base(path), child.err)
+			default:
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -762,5 +798,36 @@ func TestNativeStallLogBounds(t *testing.T) {
 	}
 	if n, err := w.Write([]byte("more")); n != 0 || !errors.Is(err, errStallLogOverflow) {
 		t.Fatalf("after overflow: %d, %v", n, err)
+	}
+}
+
+func TestNativeStallChildExit(t *testing.T) {
+	if os.Getenv("NCCLSTALL_EXIT_CONTROL") == "1" {
+		fmt.Fprintln(os.Stderr, "cpu-only rank initialization failure")
+		os.Exit(3)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var raw bytes.Buffer
+	log := &stallLog{w: &raw, remaining: 1 << 20, cancel: cancel}
+	command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestNativeStallChildExit$")
+	command.Env = append(os.Environ(), "NCCLSTALL_EXIT_CONTROL=1")
+	command.Stdout, command.Stderr = log, log
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	child := stallWatch(command, cancel)
+	var ready bool
+	err := stallWaitChildren(ctx, filepath.Join(t.TempDir(), "missing-ready.json"), &ready, []*stallChild{child})
+	<-child.done
+	if err == nil || errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded {
+		t.Fatalf("early exit became readiness timeout: %v", err)
+	}
+	var exit *exec.ExitError
+	if !errors.As(child.err, &exit) || exit.ExitCode() != 3 {
+		t.Fatalf("lost rank failure: %v", child.err)
+	}
+	if !strings.Contains(raw.String(), "cpu-only rank initialization failure") || log.Err() != nil {
+		t.Fatalf("lost drained diagnostic: %q, %v", raw.String(), log.Err())
 	}
 }
