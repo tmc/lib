@@ -1,6 +1,9 @@
 package cudaworkload
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 func TestJoinRejectsIncompleteIdentity(t *testing.T) {
 	for _, tc := range []struct {
@@ -39,5 +42,22 @@ func TestConflictingNativeAndRuntimeIDs(t *testing.T) {
 	got := j.SubmitDevice(DeviceActivity{Process: p, NativeCorrelationID: 7, RuntimeCorrelationID: 8})
 	if len(got) != 1 || got[0].Outcome != OutcomeAmbiguous {
 		t.Fatalf("conflicting IDs admitted: %+v", got)
+	}
+}
+
+func TestOperationIDsAcrossAnnotators(t *testing.T) {
+	proc := ProcessGenID{PID: 7, Generation: 8}
+	a := NewAnnotator(proc, "a")
+	b := NewAnnotator(proc, "b")
+	_, first := a.Begin(context.Background(), "same")
+	_, second := b.Begin(context.Background(), "same")
+	if first.ID() == second.ID() || first.ID() == 0 || second.ID() == 0 {
+		t.Fatal("process-wide operation identity collision")
+	}
+	ctx, _ := a.Begin(context.Background(), "parent")
+	other := NewAnnotator(ProcessGenID{PID: 8, Generation: 9}, "other")
+	_, child := other.Begin(ctx, "child")
+	if child.ParentID() != 0 {
+		t.Fatal("parent linked across process lifetimes")
 	}
 }

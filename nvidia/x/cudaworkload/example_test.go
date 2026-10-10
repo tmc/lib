@@ -8,21 +8,22 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudaworkload"
 )
 
-type exampleHook struct{}
+type exampleHook struct{ id uint64 }
 
-func (exampleHook) Push(kind cupti.ExternalCorrelationKind, id uint64) error {
+func (h *exampleHook) Push(kind cupti.ExternalCorrelationKind, id uint64) error {
+	h.id = id
 	return nil
 }
 
-func (exampleHook) Pop(kind cupti.ExternalCorrelationKind) (uint64, error) {
-	return 1, nil
+func (h *exampleHook) Pop(kind cupti.ExternalCorrelationKind) (uint64, error) {
+	return h.id, nil
 }
 
 func Example() {
 	// Initialize workload annotator for process PID 1234, generation 1
 	proc := cudaworkload.ProcessGenID{PID: 1234, Generation: 1}
 	annotator := cudaworkload.NewAnnotator(proc, "inference-pipeline",
-		cudaworkload.WithCorrelationHook(exampleHook{}),
+		cudaworkload.WithCorrelationHook(&exampleHook{}),
 	)
 
 	ctx := context.Background()
@@ -59,10 +60,10 @@ func Example() {
 
 	results := joiner.SubmitDevice(act)
 	for _, res := range results {
-		fmt.Printf("Outcome: %s, Reason: %s, Workload: %s, OpID: %v\n",
-			res.Outcome, res.Reason, res.Workload.WorkloadName, res.OpID)
+		fmt.Printf("Outcome: %s, Reason: %s, Workload: %s, operation matches: %t\n",
+			res.Outcome, res.Reason, res.Workload.WorkloadName, res.OpID == op.ID())
 	}
 
 	// Output:
-	// Outcome: exact, Reason: explicit_external_correlation_match, Workload: inference-pipeline, OpID: op:1
+	// Outcome: exact, Reason: explicit_external_correlation_match, Workload: inference-pipeline, operation matches: true
 }

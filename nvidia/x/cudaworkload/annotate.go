@@ -77,7 +77,6 @@ type Annotator struct {
 	runID    string
 	labels   map[string]string
 
-	nextOpID atomic.Uint64
 	corrKind cupti.ExternalCorrelationKind
 	corrHook CorrelationHook
 }
@@ -170,7 +169,7 @@ func (s *Scope) NativeCall(fn func() error) (err error) {
 	if s == nil {
 		return errors.New("cudaworkload: nil scope")
 	}
-	if s.annotator == nil || fn == nil {
+	if s.annotator == nil || fn == nil || s.id == 0 {
 		return errors.New("cudaworkload: invalid native call")
 	}
 	hook := s.annotator.corrHook
@@ -260,7 +259,7 @@ func OperationFromContext(ctx context.Context) (*Scope, bool) {
 // Begin initiates a new operation scope. If ctx already contains an active
 // operation, the new operation is linked as a nested child.
 func (a *Annotator) Begin(ctx context.Context, name string, opts ...ScopeOption) (context.Context, *Scope) {
-	newID := OpID(a.nextOpID.Add(1))
+	newID := nextOperationID()
 	var parentID OpID
 
 	labels := make(map[string]string)
@@ -268,7 +267,7 @@ func (a *Annotator) Begin(ctx context.Context, name string, opts ...ScopeOption)
 		maps.Copy(labels, a.labels)
 	}
 
-	if parent, ok := OperationFromContext(ctx); ok {
+	if parent, ok := OperationFromContext(ctx); ok && parent.workload.Process == a.process {
 		parentID = parent.id
 		if parent.labels != nil {
 			maps.Copy(labels, parent.labels)
@@ -296,4 +295,20 @@ func (a *Annotator) Begin(ctx context.Context, name string, opts ...ScopeOption)
 	s.workload.Labels = s.labels
 
 	return WithOperation(ctx, s), s
+}
+
+// CUPTI external correlation is process-wide. Separate annotators must never
+// allocate the same external operation ID in that process.
+var processOperationID atomic.Uint64
+
+func nextOperationID() OpID {
+	for {
+		old := processOperationID.Load()
+		if old == ^uint64(0) {
+			return 0
+		}
+		if processOperationID.CompareAndSwap(old, old+1) {
+			return OpID(old + 1)
+		}
+	}
 }
