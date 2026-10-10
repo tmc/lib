@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -32,6 +33,48 @@ import (
 )
 
 const stallBytes = 65536
+
+var errStallLogOverflow = errors.New("nccl stall: child log exceeds limit")
+
+// stallLog preserves the raw prefix and cancels the control on any write failure.
+type stallLog struct {
+	mu        sync.Mutex
+	w         io.Writer
+	remaining int
+	cancel    context.CancelFunc
+	err       error
+}
+
+func (w *stallLog) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.err != nil {
+		return 0, w.err
+	}
+	data := p
+	if len(data) > w.remaining {
+		data = data[:w.remaining]
+	}
+	n, err := w.w.Write(data)
+	w.remaining -= n
+	if err == nil && n != len(data) {
+		err = io.ErrShortWrite
+	}
+	if err == nil && len(p) > len(data) {
+		err = errStallLogOverflow
+	}
+	if err != nil {
+		w.err = err
+		w.cancel()
+	}
+	return n, err
+}
+
+func (w *stallLog) Err() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.err
+}
 
 type stallBootstrap struct {
 	Version       int
@@ -147,6 +190,8 @@ func stallControl(dir, address string, boot stallBootstrap) (err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	var commands []*exec.Cmd
+	var files []*os.File
+	var logs []*stallLog
 	var waited [2]bool
 	defer func() {
 		cancel()
@@ -155,22 +200,31 @@ func stallControl(dir, address string, boot stallBootstrap) (err error) {
 				err = errors.Join(err, command.Wait())
 			}
 		}
+		for _, log := range logs {
+			err = errors.Join(err, log.Err())
+		}
+		for _, file := range files {
+			err = errors.Join(err, file.Close())
+		}
 	}()
 	for rank := 0; rank < 2; rank++ {
 		stdout, e := os.OpenFile(filepath.Join(dir, fmt.Sprintf("rank-%d.stdout", rank)), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if e != nil {
 			return e
 		}
-		defer stdout.Close()
+		files = append(files, stdout)
 		stderr, e := os.OpenFile(filepath.Join(dir, fmt.Sprintf("rank-%d.stderr", rank)), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if e != nil {
 			return e
 		}
-		defer stderr.Close()
+		files = append(files, stderr)
 		command := exec.CommandContext(ctx, os.Args[0], "-test.v", "-test.run=^TestNativeStallRank$")
 		command.Env = append(os.Environ(), "NCCLSTALL_CHILD="+strconv.Itoa(rank), "NCCLSTALL_CASE="+dir)
-		command.Stdout = stdout
-		command.Stderr = stderr
+		out := &stallLog{w: stdout, remaining: 1 << 20, cancel: cancel}
+		errout := &stallLog{w: stderr, remaining: 1 << 20, cancel: cancel}
+		logs = append(logs, out, errout)
+		command.Stdout = out
+		command.Stderr = errout
 		if e := command.Start(); e != nil {
 			return e
 		}
@@ -689,5 +743,24 @@ func TestNativeStallOracleControls(t *testing.T) {
 	status.Communicators[0].Ranks[1].Counts = nil
 	if _, err := stallMembership(status, ready, 0); err == nil {
 		t.Fatal("missing count treated as zero")
+	}
+}
+
+func TestNativeStallLogBounds(t *testing.T) {
+	var raw bytes.Buffer
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	w := &stallLog{w: &raw, remaining: 4, cancel: cancel}
+	if n, err := w.Write([]byte("abc")); n != 3 || err != nil {
+		t.Fatalf("first write: %d, %v", n, err)
+	}
+	if n, err := w.Write([]byte("def")); n != 1 || !errors.Is(err, errStallLogOverflow) {
+		t.Fatalf("overflow: %d, %v", n, err)
+	}
+	if raw.String() != "abcd" || ctx.Err() == nil || !errors.Is(w.Err(), errStallLogOverflow) {
+		t.Fatal("overflow did not retain prefix and cancel")
+	}
+	if n, err := w.Write([]byte("more")); n != 0 || !errors.Is(err, errStallLogOverflow) {
+		t.Fatalf("after overflow: %d, %v", n, err)
 	}
 }
