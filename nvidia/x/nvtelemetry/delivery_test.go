@@ -554,16 +554,264 @@ func TestDeliveryDoesNotFollowRedirect(t *testing.T) {
 }
 
 func FuzzDeliveryResponse(f *testing.F) {
-	f.Add(`{}`)
-	f.Add(`{"partialSuccess":{"rejectedDataPoints":"1"}}`)
-	f.Add(`{"partialSuccess":{"rejectedDataPoints":-1}}`)
-	f.Fuzz(func(t *testing.T, body string) {
+	f.Add(`{}`, false)
+	f.Add(`{"partialSuccess":{"rejectedDataPoints":"1"}}`, false)
+	f.Add(`{"partialSuccess":{"rejectedDataPoints":-1}}`, false)
+	f.Add(`{"partialSuccess":{"rejectedLogRecords":"1"}}`, true)
+	f.Add(`{"partialSuccess":{"rejectedLogRecords":-1}}`, true)
+	f.Fuzz(func(t *testing.T, body string, isLogs bool) {
 		if len(body) > 4096 {
 			t.Skip()
 		}
-		partial, rejected, valid := deliveryResponse([]byte(body))
+		partial, rejected, valid := deliveryResponse([]byte(body), isLogs)
 		if valid && (!partial && rejected != 0 || rejected > uint64(1<<63-1)) {
 			t.Fatal("invalid response classified accepted")
 		}
 	})
+}
+
+const deliveryLogsFixture = `{"resourceLogs":[{"resource":{"attributes":[{"key":"host.id","value":{"stringValue":"node-a"}}]},"scopeLogs":[{"scope":{"name":"nvtelemetry"},"logRecords":[{"timeUnixNano":"100","body":{"stringValue":"device healthy"}}]}]}]}`
+
+func deliveryLogsTestConfig(server *httptest.Server) DeliveryConfig {
+	return DeliveryConfig{
+		Endpoint:           server.URL + "/v1/logs",
+		Client:             server.Client(),
+		MaxQueuedBatches:   4,
+		MaxQueuedBytes:     8192,
+		MaxBatchBytes:      4096,
+		MaxBatchDataPoints: 4,
+		MaxResponseBytes:   512,
+		MaxAttempts:        3,
+		InitialBackoff:     time.Millisecond,
+		MaxBackoff:         2 * time.Millisecond,
+		BatchTimeout:       10 * time.Second,
+		RequestTimeout:     5 * time.Second,
+		ShutdownTimeout:    10 * time.Second,
+	}
+}
+
+func TestLogsDeliverySuccessAndPartialSuccess(t *testing.T) {
+	var calls atomic.Int32
+	var gotMu sync.Mutex
+	var got [][]byte
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/logs" || r.Header.Get("Content-Type") != "application/json" {
+			t.Error("request configuration lost")
+		}
+		b, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		gotMu.Lock()
+		got = append(got, b)
+		gotMu.Unlock()
+		call := calls.Add(1)
+		if call == 1 {
+			_, _ = io.WriteString(w, `{}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"partialSuccess":{"rejectedLogRecords":"2","errorMessage":"sample rejected"}}`)
+	}))
+	defer s.Close()
+
+	d, err := NewLogsDelivery(deliveryLogsTestConfig(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// First batch: full success.
+	if err := d.Enqueue(context.Background(), []byte(deliveryLogsFixture)); err != nil {
+		t.Fatal(err)
+	}
+	// Second batch: partial success (server rejects 2 log records).
+	if err := d.Enqueue(context.Background(), []byte(deliveryLogsFixture)); err != nil {
+		t.Fatal(err)
+	}
+	// Close will report incomplete delivery because the second batch had a partial rejection.
+	if err := d.Close(context.Background()); !errors.Is(err, ErrDeliveryIncomplete) {
+		t.Fatalf("expected ErrDeliveryIncomplete, got %v", err)
+	}
+	stats := d.Stats()
+	if stats.SucceededBatches != 1 || stats.PartialBatches != 1 || stats.RejectedLogRecords != 2 || stats.RejectedDataPoints != 0 {
+		t.Fatalf("unexpected stats: %+v", stats)
+	}
+	gotMu.Lock()
+	defer gotMu.Unlock()
+	if len(got) != 2 || string(got[0]) != deliveryLogsFixture || string(got[1]) != deliveryLogsFixture {
+		t.Fatal("protocol bytes changed")
+	}
+}
+
+func TestLogsDeliverySignalSeparation(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	defer s.Close()
+
+	dLogs, err := NewLogsDelivery(deliveryLogsTestConfig(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dLogs.Close(context.Background())
+
+	dMetrics, err := NewDelivery(deliveryTestConfig(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dMetrics.Close(context.Background())
+
+	// Enqueuing metrics payload into logs delivery must fail.
+	if err := dLogs.Enqueue(context.Background(), []byte(deliveryFixture)); err == nil {
+		t.Fatal("expected error enqueuing metrics into logs delivery")
+	} else if !strings.Contains(err.Error(), "resourceMetrics") && !strings.Contains(err.Error(), "logs request") {
+		t.Fatalf("unexpected error message: %v", err)
+	}
+
+	// Enqueuing logs payload into metrics delivery must fail.
+	if err := dMetrics.Enqueue(context.Background(), []byte(deliveryLogsFixture)); err == nil {
+		t.Fatal("expected error enqueuing logs into metrics delivery")
+	} else if !strings.Contains(err.Error(), "resourceLogs") && !strings.Contains(err.Error(), "metrics request") {
+		t.Fatalf("unexpected error message: %v", err)
+	}
+
+	// Payload containing both resourceLogs and resourceMetrics must fail for both.
+	mixedPayload := []byte(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"timeUnixNano":"100","body":{"stringValue":"log"}}]}]}],"resourceMetrics":[{"scopeMetrics":[{"metrics":[{"name":"m","gauge":{"dataPoints":[{"asDouble":1}]}}]}]}]}`)
+	if err := dLogs.Enqueue(context.Background(), mixedPayload); err == nil {
+		t.Fatal("expected error enqueuing mixed payload into logs delivery")
+	}
+	if err := dMetrics.Enqueue(context.Background(), mixedPayload); err == nil {
+		t.Fatal("expected error enqueuing mixed payload into metrics delivery")
+	}
+}
+
+func TestLogsDeliverySignalResponseSeparation(t *testing.T) {
+	// If server sends rejectedDataPoints to logs delivery, it's invalid response.
+	sLogs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"partialSuccess":{"rejectedDataPoints":1}}`)
+	}))
+	defer sLogs.Close()
+
+	dLogs, err := NewLogsDelivery(deliveryLogsTestConfig(sLogs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dLogs.Enqueue(context.Background(), []byte(deliveryLogsFixture)); err != nil {
+		t.Fatal(err)
+	}
+	if err := dLogs.Close(context.Background()); !errors.Is(err, ErrDeliveryIncomplete) {
+		t.Fatalf("expected ErrDeliveryIncomplete, got %v", err)
+	}
+	if dLogs.Stats().InvalidResponses != 1 || dLogs.Stats().RejectedLogRecords != 0 {
+		t.Fatalf("expected 1 invalid response for metrics partialSuccess to logs delivery: %+v", dLogs.Stats())
+	}
+
+	// If server sends rejectedLogRecords to metrics delivery, it's invalid response.
+	sMetrics := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"partialSuccess":{"rejectedLogRecords":1}}`)
+	}))
+	defer sMetrics.Close()
+
+	dMetrics, err := NewDelivery(deliveryTestConfig(sMetrics))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dMetrics.Enqueue(context.Background(), []byte(deliveryFixture)); err != nil {
+		t.Fatal(err)
+	}
+	if err := dMetrics.Close(context.Background()); !errors.Is(err, ErrDeliveryIncomplete) {
+		t.Fatalf("expected ErrDeliveryIncomplete, got %v", err)
+	}
+	if dMetrics.Stats().InvalidResponses != 1 || dMetrics.Stats().RejectedDataPoints != 0 {
+		t.Fatalf("expected 1 invalid response for logs partialSuccess to metrics delivery: %+v", dMetrics.Stats())
+	}
+}
+
+func TestLogsDeliveryOversizeAndBounds(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	defer s.Close()
+
+	c := deliveryLogsTestConfig(s)
+	c.MaxBatchDataPoints = 2
+	d, err := NewLogsDelivery(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close(context.Background())
+
+	// 3 records exceeds MaxBatchDataPoints = 2.
+	oversize := []byte(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"body":{"stringValue":"a"}},{"body":{"stringValue":"b"}},{"body":{"stringValue":"c"}}]}]}]}`)
+	if err := d.Enqueue(context.Background(), oversize); err == nil {
+		t.Fatal("expected error for exceeding record limit")
+	}
+
+	// Empty logs request.
+	empty := []byte(`{"resourceLogs":[]}`)
+	if err := d.Enqueue(context.Background(), empty); err == nil {
+		t.Fatal("expected error for empty logs request")
+	}
+
+	// Invalid record object (not a json object).
+	invalidRecord := []byte(`{"resourceLogs":[{"scopeLogs":[{"logRecords":["not-an-object"]}]}]}`)
+	if err := d.Enqueue(context.Background(), invalidRecord); err == nil {
+		t.Fatal("expected error for invalid record object")
+	}
+}
+
+func TestLogsDeliveryRetryAndOutage(t *testing.T) {
+	var calls atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(503)
+			_, _ = io.WriteString(w, "temporarily unavailable")
+			return
+		}
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	defer s.Close()
+
+	d, err := NewLogsDelivery(deliveryLogsTestConfig(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Enqueue(context.Background(), []byte(deliveryLogsFixture)); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	stats := d.Stats()
+	if stats.SucceededBatches != 1 || stats.RetryAttempts != 1 || stats.OutageResponses != 1 {
+		t.Fatalf("unexpected stats: %+v", stats)
+	}
+}
+
+func TestLogsDeliveryAuthFailureAndRedaction(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(401)
+		_, _ = io.WriteString(w, "unauthorized secret-sensitive-token")
+	}))
+	defer s.Close()
+
+	c := deliveryLogsTestConfig(s)
+	c.Headers = http.Header{"Authorization": []string{"Bearer super-secret-key"}}
+	d, err := NewLogsDelivery(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Enqueue(context.Background(), []byte(deliveryLogsFixture)); err != nil {
+		t.Fatal(err)
+	}
+	closeErr := d.Close(context.Background())
+	if !errors.Is(closeErr, ErrDeliveryIncomplete) {
+		t.Fatalf("expected ErrDeliveryIncomplete, got %v", closeErr)
+	}
+	// Verify that error string does not contain token or body.
+	if strings.Contains(closeErr.Error(), "secret") || strings.Contains(closeErr.Error(), "sensitive") {
+		t.Fatal("error message leaks sensitive information")
+	}
+	stats := d.Stats()
+	if stats.AuthFailures != 1 || stats.FailedBatches != 1 {
+		t.Fatalf("unexpected stats: %+v", stats)
+	}
 }

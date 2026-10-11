@@ -30,10 +30,12 @@ var ErrDeliveryIncomplete = errors.New("telemetry delivery incomplete")
 // or background exporter is installed by default.
 // Redirects are refused so success cannot be attributed to a different endpoint.
 //
-// An item is one already encoded ExportMetricsServiceRequest, not a reading.
+// An item is one already encoded ExportMetricsServiceRequest or
+// ExportLogsServiceRequest, not a reading.
 // Outstanding budgets include the batch being sent. MaxBatchDataPoints bounds
-// gauge/sum/histogram/summary points independently of the byte limit. Delivery
-// preserves item order but retry can duplicate a previously accepted request.
+// gauge/sum/histogram/summary points or log records independently of the byte
+// limit. Delivery preserves item order but retry can duplicate a previously
+// accepted request.
 type DeliveryConfig struct {
 	Endpoint           string
 	Client             *http.Client
@@ -64,6 +66,7 @@ type DeliveryStats struct {
 	RetryAttempts      uint64
 	PartialBatches     uint64
 	RejectedDataPoints uint64
+	RejectedLogRecords uint64
 	AuthFailures       uint64
 	RejectedBatches    uint64
 	TransportFailures  uint64
@@ -80,6 +83,7 @@ type DeliveryStats struct {
 type Delivery struct {
 	mu              sync.Mutex
 	config          DeliveryConfig
+	isLogs          bool
 	queue           [][]byte
 	stats           DeliveryStats
 	closing         bool
@@ -91,18 +95,25 @@ type Delivery struct {
 	closeOnce       sync.Once
 }
 
+func validateDeliveryConfig(c DeliveryConfig) error {
+	u, err := url.Parse(c.Endpoint)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("telemetry delivery: invalid endpoint")
+	}
+	if c.Client == nil || c.MaxQueuedBatches <= 0 || c.MaxQueuedBytes <= 0 || c.MaxBatchBytes <= 0 || c.MaxBatchBytes > c.MaxQueuedBytes || c.MaxBatchDataPoints <= 0 || c.MaxResponseBytes <= 0 || c.MaxAttempts <= 0 || c.MaxAttempts > 8 || c.BatchTimeout <= 0 || c.RequestTimeout <= 0 || c.ShutdownTimeout <= 0 || c.InitialBackoff < 0 || c.MaxBackoff < c.InitialBackoff || (c.MaxAttempts > 1 && c.InitialBackoff == 0) {
+		return fmt.Errorf("telemetry delivery: invalid client or bounds")
+	}
+	if c.MaxQueuedBatches > 4096 || c.MaxQueuedBytes > 64<<20 || c.MaxBatchBytes > 4<<20 || c.MaxBatchDataPoints > 4096 || c.MaxResponseBytes > 1<<20 {
+		return fmt.Errorf("telemetry delivery: limits exceed bounded exporter capacity")
+	}
+	return nil
+}
+
 // NewDelivery starts a worker for the caller-supplied endpoint. It performs no
 // network operation until Enqueue admits a batch. All limits must be explicit.
 func NewDelivery(c DeliveryConfig) (*Delivery, error) {
-	u, err := url.Parse(c.Endpoint)
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return nil, fmt.Errorf("telemetry delivery: invalid endpoint")
-	}
-	if c.Client == nil || c.MaxQueuedBatches <= 0 || c.MaxQueuedBytes <= 0 || c.MaxBatchBytes <= 0 || c.MaxBatchBytes > c.MaxQueuedBytes || c.MaxBatchDataPoints <= 0 || c.MaxResponseBytes <= 0 || c.MaxAttempts <= 0 || c.MaxAttempts > 8 || c.BatchTimeout <= 0 || c.RequestTimeout <= 0 || c.ShutdownTimeout <= 0 || c.InitialBackoff < 0 || c.MaxBackoff < c.InitialBackoff || (c.MaxAttempts > 1 && c.InitialBackoff == 0) {
-		return nil, fmt.Errorf("telemetry delivery: invalid client or bounds")
-	}
-	if c.MaxQueuedBatches > 4096 || c.MaxQueuedBytes > 64<<20 || c.MaxBatchBytes > 4<<20 || c.MaxBatchDataPoints > 4096 || c.MaxResponseBytes > 1<<20 {
-		return nil, fmt.Errorf("telemetry delivery: limits exceed bounded exporter capacity")
+	if err := validateDeliveryConfig(c); err != nil {
+		return nil, err
 	}
 	c.Headers = c.Headers.Clone()
 	if c.Headers == nil {
@@ -112,12 +123,33 @@ func NewDelivery(c DeliveryConfig) (*Delivery, error) {
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	c.Client = &client
 	ctx, cancel := context.WithCancel(context.Background())
-	d := &Delivery{config: c, wake: make(chan struct{}, 1), done: make(chan struct{}), shutdownExpired: make(chan struct{}), cancel: cancel}
+	d := &Delivery{config: c, isLogs: false, wake: make(chan struct{}, 1), done: make(chan struct{}), shutdownExpired: make(chan struct{}), cancel: cancel}
 	go d.run(ctx)
 	return d, nil
 }
 
-// Enqueue copies one encoded OTLP metrics request. It fails immediately when
+// NewLogsDelivery starts an OTLP HTTP JSON logs export worker for the caller-supplied endpoint.
+// It shares bounded queueing, worker lifecycle, retry hysteresis, and shutdown semantics
+// with NewDelivery while validating ExportLogsServiceRequest batches and reporting rejected
+// log records separately.
+func NewLogsDelivery(c DeliveryConfig) (*Delivery, error) {
+	if err := validateDeliveryConfig(c); err != nil {
+		return nil, err
+	}
+	c.Headers = c.Headers.Clone()
+	if c.Headers == nil {
+		c.Headers = make(http.Header)
+	}
+	client := *c.Client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	c.Client = &client
+	ctx, cancel := context.WithCancel(context.Background())
+	d := &Delivery{config: c, isLogs: true, wake: make(chan struct{}, 1), done: make(chan struct{}), shutdownExpired: make(chan struct{}), cancel: cancel}
+	go d.run(ctx)
+	return d, nil
+}
+
+// Enqueue copies one encoded OTLP request. It fails immediately when
 // full; it never waits for the network. Caller cancellation refuses admission.
 func (d *Delivery) Enqueue(ctx context.Context, payload []byte) error {
 	if ctx == nil {
@@ -132,7 +164,13 @@ func (d *Delivery) Enqueue(ctx context.Context, payload []byte) error {
 	if len(payload) == 0 || len(payload) > d.config.MaxBatchBytes {
 		return fmt.Errorf("telemetry delivery: invalid batch size")
 	}
-	if err := validateDeliveryBatch(payload, d.config.MaxBatchDataPoints); err != nil {
+	var err error
+	if d.isLogs {
+		err = validateLogsDeliveryBatch(payload, d.config.MaxBatchDataPoints)
+	} else {
+		err = validateDeliveryBatch(payload, d.config.MaxBatchDataPoints)
+	}
+	if err != nil {
 		return err
 	}
 	d.mu.Lock()
@@ -310,7 +348,7 @@ func (d *Delivery) send(parent context.Context, payload []byte) bool {
 					d.mu.Unlock()
 					return false
 				}
-				partial, rejected, valid := deliveryResponse(body)
+				partial, rejected, valid := deliveryResponse(body, d.isLogs)
 				if !valid {
 					d.mu.Lock()
 					d.stats.InvalidResponses++
@@ -320,7 +358,11 @@ func (d *Delivery) send(parent context.Context, payload []byte) bool {
 				if partial {
 					d.mu.Lock()
 					d.stats.PartialBatches++
-					d.stats.RejectedDataPoints += rejected
+					if d.isLogs {
+						d.stats.RejectedLogRecords += rejected
+					} else {
+						d.stats.RejectedDataPoints += rejected
+					}
 					d.mu.Unlock()
 					return false
 				}
@@ -365,11 +407,12 @@ func (d *Delivery) send(parent context.Context, payload []byte) bool {
 	return false
 }
 
-func deliveryResponse(body []byte) (bool, uint64, bool) {
+func deliveryResponse(body []byte, isLogs bool) (bool, uint64, bool) {
 	var response struct {
 		Partial *struct {
-			Rejected json.RawMessage `json:"rejectedDataPoints"`
-			Message  string          `json:"errorMessage"`
+			RejectedDataPoints json.RawMessage `json:"rejectedDataPoints"`
+			RejectedLogRecords json.RawMessage `json:"rejectedLogRecords"`
+			Message            string          `json:"errorMessage"`
 		} `json:"partialSuccess"`
 	}
 	if len(body) == 0 {
@@ -381,11 +424,24 @@ func deliveryResponse(body []byte) (bool, uint64, bool) {
 	if response.Partial == nil {
 		return false, 0, true
 	}
+	if isLogs {
+		if len(response.Partial.RejectedDataPoints) > 0 && string(bytes.TrimSpace(response.Partial.RejectedDataPoints)) != "null" {
+			return false, 0, false
+		}
+	} else {
+		if len(response.Partial.RejectedLogRecords) > 0 && string(bytes.TrimSpace(response.Partial.RejectedLogRecords)) != "null" {
+			return false, 0, false
+		}
+	}
+	raw := response.Partial.RejectedDataPoints
+	if isLogs {
+		raw = response.Partial.RejectedLogRecords
+	}
 	n := uint64(0)
-	if len(response.Partial.Rejected) > 0 && string(response.Partial.Rejected) != "null" {
-		text := string(response.Partial.Rejected)
+	if len(raw) > 0 && string(raw) != "null" {
+		text := string(raw)
 		if len(text) > 0 && text[0] == '"' {
-			if err := json.Unmarshal(response.Partial.Rejected, &text); err != nil {
+			if err := json.Unmarshal(raw, &text); err != nil {
 				return false, 0, false
 			}
 		}
@@ -455,9 +511,13 @@ func validateDeliveryBatch(b []byte, limit int) error {
 				} `json:"metrics"`
 			} `json:"scopeMetrics"`
 		} `json:"resourceMetrics"`
+		ResourceLogs json.RawMessage `json:"resourceLogs"`
 	}
 	if err := readDeliveryJSON(b, &request); err != nil {
 		return fmt.Errorf("telemetry delivery: invalid metrics request")
+	}
+	if len(request.ResourceLogs) > 0 && string(bytes.TrimSpace(request.ResourceLogs)) != "null" {
+		return fmt.Errorf("telemetry delivery: unexpected resourceLogs in metrics request")
 	}
 	n := 0
 	for _, resource := range request.Resources {
@@ -487,6 +547,46 @@ func validateDeliveryBatch(b []byte, limit int) error {
 	}
 	if n == 0 {
 		return fmt.Errorf("telemetry delivery: empty metrics request")
+	}
+	return nil
+}
+
+func validateLogsDeliveryBatch(b []byte, limit int) error {
+	var request struct {
+		ResourceLogs []struct {
+			Resource json.RawMessage `json:"resource"`
+			Schema   string          `json:"schemaUrl"`
+			Scopes   []struct {
+				Scope      json.RawMessage   `json:"scope"`
+				Schema     string            `json:"schemaUrl"`
+				LogRecords []json.RawMessage `json:"logRecords"`
+			} `json:"scopeLogs"`
+		} `json:"resourceLogs"`
+		ResourceMetrics json.RawMessage `json:"resourceMetrics"`
+	}
+	if err := readDeliveryJSON(b, &request); err != nil {
+		return fmt.Errorf("telemetry delivery: invalid logs request")
+	}
+	if len(request.ResourceMetrics) > 0 && string(bytes.TrimSpace(request.ResourceMetrics)) != "null" {
+		return fmt.Errorf("telemetry delivery: unexpected resourceMetrics in logs request")
+	}
+	n := 0
+	for _, resource := range request.ResourceLogs {
+		for _, scope := range resource.Scopes {
+			if len(scope.LogRecords) > limit-n {
+				return fmt.Errorf("telemetry delivery: too many log records")
+			}
+			for _, record := range scope.LogRecords {
+				value := bytes.TrimSpace(record)
+				if len(value) == 0 || value[0] != '{' {
+					return fmt.Errorf("telemetry delivery: invalid log record object")
+				}
+			}
+			n += len(scope.LogRecords)
+		}
+	}
+	if n == 0 {
+		return fmt.Errorf("telemetry delivery: empty logs request")
 	}
 	return nil
 }
