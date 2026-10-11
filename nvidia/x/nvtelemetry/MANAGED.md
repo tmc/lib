@@ -100,19 +100,22 @@ requires an explicit consumer migration and independent receiver controls.
 | xid_event / health statuses | hw.errors / hw.status | No automatic equivalence; event/count/state mappings remain absent |
 | power, energy, temperature, clocks | Not listed in the pinned GPU document | Retain private names; broader hardware conventions need separate review |
 
-OTLP log/event/status encoding, histogram/exponential-histogram export, delta
-temporality and the standard-name adapter are **portable source gaps**, not
-backend-qualification gates. The current numeric writer explicitly refuses
-discrete events/bitmasks and unavailable observations. Canonical diagnostic
-streams retain those observations; this does not constitute OTLP log support.
+`WriteOTLPLogs` and `NewLogsDelivery` encode and deliver bounded diagnostic
+readings, including events, bitmasks and unavailable status. The numeric writer
+continues to refuse those fields. Generic GPU histogram/exponential-histogram
+export and the standard-name adapter remain portable source gaps. Aggregate
+Triton/vLLM delta windows use `WriteWorkloadOTLP`; that does not establish precise
+request joins or generic GPU histogram support. Endpoint serving/configuration
+and reproducible backend acceptance are documented in
+[ENDPOINTS.md](../cmd/nvtelemetry/ENDPOINTS.md).
 
 | Target | Implemented path | Remaining acceptance |
 | --- | --- | --- |
 | Direct NVML | Existing native sampler, unchanged | Independent exact-head physical comparison, dynamic MIG, overhead |
 | Direct DCGM | Existing helpers plus owned canonical sampler/watch adapter | Admitted native ownership/cleanup, version/UUID inventory, MIG and field/status fixture comparison |
 | DCGM exporter | Explicit pinned mappings and bounded offline import | Authentic deployed-version capture and direct/import comparison |
-| Prometheus/OpenMetrics | Offline reader and exposition writer | Independent real local server scrape/query receipt |
-| OTLP HTTP JSON | Metric request encoding and bounded delivery | Independent real collector receiver/backend query receipt |
+| Prometheus/OpenMetrics | Bounded reader/writer and cached HTTP handler/CLI | Controlled real collector/Prometheus harness; native/deployment qualification remains separate |
+| OTLP HTTP JSON | Metrics/diagnostic logs encoding and bounded independent delivery | Controlled actual collector/Prometheus harness; authenticated cloud/backend storage and production rollout remain separate |
 | Datadog | Explicit configured OTLP endpoint, subject to provider support | Authenticated versioned receiver and query receipt |
 | Grafana Cloud | Explicit configured OTLP endpoint | Authenticated receiver and query receipt |
 | SigNoz | Explicit configured OTLP endpoint | Versioned receiver and query receipt |
@@ -120,5 +123,6 @@ streams retain those observations; this does not constitute OTLP log support.
 | New Relic | Explicit configured OTLP endpoint, subject to provider support | Authenticated receiver and query receipt |
 
 Local byte fixtures and HTTP wire tests qualify their protocol behavior only.
-Provider SDKs, network acquisition, native watch ownership and deployment stay
-with existing consumers; no new dependencies or duplicate collector are added.
+Provider SDKs, credentials, native watch ownership and production deployment
+stay with callers. `FetchManaged` performs bounded caller-configured HTTP
+acquisition; no dependencies or duplicate collector are added.

@@ -151,3 +151,14 @@ Encoding validates and buffers the bounded payload before touching the writer;
 short writes are reported. Receiver acceptance, storage semantics and query
 results require their own immutable-candidate receipts. A float time-series
 backend cannot establish exact uint64 storage merely by accepting the JSON.
+
+### Bounded provider endpoint commands
+
+The `nvtelemetry fetch-endpoint` CLI uses explicit bounded transport/source
+configuration and preserves original page bytes and hashes. GET artifact
+requests and caller-supplied bounded POST JSON bodies are supported. There is no
+endpoint, credential or framework discovery. `FetchMLflowHistoryPages` follows
+the pinned 2.22.0 `page_token` contract for one selected run/metric with aggregate
+budgets, metric identity checks and cycle refusal. An entire run or a stable
+server snapshot is not inferred from a terminal history token. See
+[ENDPOINTS.md](../cmd/nvtelemetry/ENDPOINTS.md) for configuration and delivery.

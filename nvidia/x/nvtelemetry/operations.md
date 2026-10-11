@@ -47,8 +47,10 @@ vendor payloads rather than treating them as numeric mapped health; these adapte
 physical health, fabric connectivity, precise GPU ownership or sensor freshness.
 Native DCGM/IMEX receipts remain gates.
 
-Adjacent Linux and Redfish readers consume supplied artifacts without opening
-paths or issuing requests. Composition requires explicit node/device and clock
+Adjacent Linux and Redfish artifact readers consume supplied input without
+opening paths or issuing requests. The optional `hostmetrics.RedfishHTTPClient`
+performs caller-configured bounded requests and same-origin collection paging;
+physical authenticated BMC qualification remains a separate gate. Composition requires explicit node/device and clock
 identity; chassis power never becomes GPU power. Unknown sensor timestamps remain
 unknown. See [hostmetrics](../../../ebpfhost/hostmetrics/README.md) for supported
 source formats and [NVLINK.md](NVLINK.md) for selected-link remote PCI evidence.
