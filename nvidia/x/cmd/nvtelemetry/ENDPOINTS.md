@@ -202,3 +202,14 @@ resources. A failed budget or incomplete delivery remains an error. Do not
 restart a native qualification admission automatically or treat a failed row
 as waived. Extend the controlled harness with `--seconds` only within its
 explicit 10..3600 bound; a longer production soak requires an independent plan.
+
+ClearML 1.18.0 API 2.9 scalar paging uses `max_pages` with `method: "POST"`
+and a `body_file` containing a fresh task request, for example
+`{"task":"task-1","event_type":"training_stats_scalar"}`. Set the workload
+provider to `clearml`, version to `1.18.0/api-2.9`, and RunID to the same task.
+Only `scroll_id` changes between requests; a repeated scroll identifier is
+allowed, but repeated raw pages are refused. Aggregate raw event and byte
+budgets include events that do not produce scalar metrics. Advertised totals
+must remain consistent and match terminal counts. Original integers and page
+bytes are preserved. A completed traversal does not establish a stable task
+snapshot.

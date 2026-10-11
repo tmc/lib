@@ -195,7 +195,14 @@ func runFetchEndpoint(args []string, stdout, stderr io.Writer) error {
 	var result any
 	if c.Workload != nil {
 		if c.MaxPages > 0 {
-			result, err = nvtelemetry.FetchMLflowHistoryPages(ctx, client, request, *c.Workload, nvtelemetry.WorkloadLimits{MaxBytes: c.MaxBytes}, c.MaxPages)
+			switch c.Workload.Provider {
+			case "mlflow":
+				result, err = nvtelemetry.FetchMLflowHistoryPages(ctx, client, request, *c.Workload, nvtelemetry.WorkloadLimits{MaxBytes: c.MaxBytes}, c.MaxPages)
+			case "clearml":
+				result, err = nvtelemetry.FetchClearMLScalarPages(ctx, client, request, *c.Workload, nvtelemetry.WorkloadLimits{MaxBytes: c.MaxBytes}, c.MaxPages)
+			default:
+				return errors.New("workload provider does not support pagination")
+			}
 		} else {
 			result, err = nvtelemetry.FetchWorkload(ctx, client, request, *c.Workload, nvtelemetry.WorkloadLimits{MaxBytes: c.MaxBytes})
 		}

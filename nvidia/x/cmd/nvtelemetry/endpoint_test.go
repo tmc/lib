@@ -133,3 +133,36 @@ func TestEndpointProviderHeaderFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestConfiguredClearMLPaging(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var body map[string]any
+		if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&body) != nil || body["task"] != "task" {
+			t.Error("invalid task request")
+		}
+		if body["scroll_id"] == nil {
+			fmt.Fprint(w, `{"meta":{"result_code":200},"data":{"events":[{"type":"training_stats_scalar","task":"task","metric":"loss","variant":"train","value":0.5,"iter":1,"timestamp":1000}],"returned":1,"total":2,"scroll_id":"next"}}`)
+		} else {
+			fmt.Fprint(w, `{"meta":{"result_code":200},"data":{"events":[{"type":"training_stats_scalar","task":"task","metric":"loss","variant":"train","value":0.25,"iter":2,"timestamp":1010}],"returned":1,"total":2,"scroll_id":"next"}}`)
+		}
+	}))
+	defer server.Close()
+	body := filepath.Join(t.TempDir(), "body.json")
+	if err := os.WriteFile(body, []byte(`{"task":"task","event_type":"training_stats_scalar"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c := endpointConfig{URL: server.URL + "/events.get_task_events", Method: http.MethodPost, BodyFile: body, Timeout: time.Second, MaxBytes: 4096, MaxPages: 4, Workload: &nvtelemetry.WorkloadSource{Provider: "clearml", Version: "1.18.0/api-2.9", RunID: "task"}}
+	var out bytes.Buffer
+	if err := runFetchEndpoint([]string{"-config", endpointConfigFile(t, c)}, &out, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	var pages []nvtelemetry.WorkloadHTTPResult
+	if err := json.Unmarshal(out.Bytes(), &pages); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 || len(pages) != 2 || pages[0].Export.RawSHA256 == pages[1].Export.RawSHA256 {
+		t.Fatal("pages lost")
+	}
+}

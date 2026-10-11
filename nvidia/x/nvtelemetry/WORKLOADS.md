@@ -162,3 +162,9 @@ the pinned 2.22.0 `page_token` contract for one selected run/metric with aggrega
 budgets, metric identity checks and cycle refusal. An entire run or a stable
 server snapshot is not inferred from a terminal history token. See
 [ENDPOINTS.md](../cmd/nvtelemetry/ENDPOINTS.md) for configuration and delivery.
+
+`FetchClearMLScalarPages` follows the ClearML 1.18.0 API 2.9 task-event
+scroll contract. It requires a fresh task-specific POST body and bounds raw
+bytes, raw events and pages independently of scalar filtering. Original page
+bytes, hashes and integer request values are retained; contradictory totals
+and repeated pages are refused.
