@@ -48,6 +48,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [cudamemtrack](cudamemtrack/) | Package cudamemtrack tracks GPU memory allocations, calculates heap fragmentation ratios, and detects memory leaks at teardown. |
 | [cudamoe](cudamoe/) | Package cudamoe provides Mixture of Experts routing and expert cache offloading for CUDA. |
 | [cudancuimport](cudancuimport/) | Package cudancuimport reads a bounded project envelope around an offline NVIDIA Nsight Compute details CSV export. |
+| [cudansysimport](cudansysimport/) | Package cudansysimport imports a bounded subset of documented Nsight Systems SQLite exports through a small read-only database boundary. |
 | [cudaobjdump](cudaobjdump/) | Package cudaobjdump inspects CUDA code embedded in host binaries and cubins using the installed cuobjdump executable. |
 | [cudaoccupancy](cudaoccupancy/) | Package cudaoccupancy models GPU hardware resource limits and calculates theoretical warp occupancy directly from compiled CUDA binary (CUBIN) images. |
 | [cudaoptim](cudaoptim/) | Package cudaoptim implements optimizer steps for training with hand-written CUDA kernels: AdamW with decoupled weight decay, global gradient-norm clipping, and non-finite gradient detection. |
