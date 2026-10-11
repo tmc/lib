@@ -409,6 +409,7 @@ func (c *Collector) collectOnce(ctx context.Context) error {
 					return err
 				}
 			}
+			c.notifySample(sample)
 			return nil
 		}
 		c.terminalErr = ErrBudgetExceeded
@@ -430,6 +431,11 @@ func (c *Collector) collectOnce(ctx context.Context) error {
 		}
 	}
 
+	c.notifySample(sample)
+	return nil
+}
+
+func (c *Collector) notifySample(sample Sample) {
 	c.mu.Lock()
 	hook := c.sampleHook
 	c.mu.Unlock()
@@ -438,8 +444,6 @@ func (c *Collector) collectOnce(ctx context.Context) error {
 		copySample.Readings = cloneReadings(sample.Readings)
 		hook(copySample)
 	}
-
-	return nil
 }
 
 func (c *Collector) buildManifestLocked() *Manifest {
