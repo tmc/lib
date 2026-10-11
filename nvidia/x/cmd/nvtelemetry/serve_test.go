@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/x509"
+	"encoding/pem"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -136,5 +139,57 @@ func TestServeFiniteDuration(t *testing.T) {
 func TestServeRecordBudgetStops(t *testing.T) {
 	if err := runServeContext(t.Context(), []string{"-mock", "-listen", "127.0.0.1:0", "-interval", "5ms", "-budget", "2"}, io.Discard, io.Discard); err == nil {
 		t.Fatal("exhausted budget reported complete")
+	}
+}
+
+func TestServeTLSRoundTrip(t *testing.T) {
+	fixture := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer fixture.Close()
+	pair := fixture.TLS.Certificates[0]
+	key, err := x509.MarshalPKCS8PrivateKey(pair.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPath := filepath.Join(t.TempDir(), "cert.pem")
+	keyPath := filepath.Join(t.TempDir(), "key.pem")
+	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	output := &endpointLine{addr: make(chan string, 1)}
+	done := make(chan error, 1)
+	go func() {
+		done <- runServeContext(ctx, []string{"-mock", "-listen", "127.0.0.1:0", "-tls-cert", certPath, "-tls-key", keyPath, "-interval", "5ms"}, output, io.Discard)
+	}()
+	var address string
+	select {
+	case address = <-output.addr:
+	case err := <-done:
+		t.Fatal(err)
+	case <-time.After(time.Second):
+		t.Fatal("TLS startup timeout")
+	}
+	client := fixture.Client()
+	client.Timeout = time.Second
+	response, err := client.Get(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.TLS == nil || len(response.TLS.VerifiedChains) == 0 {
+		t.Fatal("unverified TLS")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("TLS shutdown timeout")
 	}
 }
