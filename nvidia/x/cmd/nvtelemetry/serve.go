@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -89,7 +90,7 @@ func runServeContext(parent context.Context, args []string, stdout, stderr io.Wr
 			return err
 		}
 		defer client.CloseIdleConnections()
-		if c.Managed == nil || len(c.Devices) == 0 || len(c.Devices) > 256 {
+		if c.Managed == nil || c.MaxPages != 0 || c.Method != "" && c.Method != "GET" || c.BodyFile != "" || len(c.Devices) == 0 || len(c.Devices) > 256 {
 			return errors.New("managed serving requires explicit mappings and device identities")
 		}
 		seen := map[string]bool{}
@@ -199,6 +200,11 @@ func runServeContext(parent context.Context, args []string, stdout, stderr io.Wr
 	collector := nvtelemetry.NewCollector("http", sampler, nvtelemetry.RealClock{}, cfg, nvtelemetry.NewWriter(io.Discard, writerConfig))
 	publishErr := make(chan error, 1)
 	collector.SetSampleHook(func(s nvtelemetry.Sample) {
+		// Admission is nonblocking; once admitted, both signal queues drain independently
+		// of collector cancellation. Refuse a whole callback that begins after shutdown.
+		if ctx.Err() != nil {
+			return
+		}
 		numeric := make([]nvtelemetry.Reading, 0, len(s.Readings))
 		for _, reading := range s.Readings {
 			kind, ok := nvtelemetry.LookupMetricKind(reading.Name)
@@ -219,7 +225,7 @@ func runServeContext(parent context.Context, args []string, stdout, stderr io.Wr
 				var encoded bytes.Buffer
 				exportErr = nvtelemetry.WriteOTLPMetrics(&encoded, available, opts)
 				if exportErr == nil {
-					exportErr = metricsDelivery.Enqueue(ctx, encoded.Bytes())
+					exportErr = metricsDelivery.Enqueue(context.Background(), encoded.Bytes())
 				}
 			}
 		}
@@ -227,7 +233,7 @@ func runServeContext(parent context.Context, args []string, stdout, stderr io.Wr
 			var encoded bytes.Buffer
 			exportErr = nvtelemetry.WriteOTLPLogs(&encoded, s.Readings, opts)
 			if exportErr == nil {
-				exportErr = logsDelivery.Enqueue(ctx, encoded.Bytes())
+				exportErr = logsDelivery.Enqueue(context.Background(), encoded.Bytes())
 			}
 		}
 		if err := exportErr; err != nil {
@@ -298,9 +304,17 @@ func runServeContext(parent context.Context, args []string, stdout, stderr io.Wr
 	}
 	if metricsDelivery != nil {
 		terminal = errors.Join(terminal, metricsDelivery.Close(context.Background()))
+		terminal = errors.Join(terminal, json.NewEncoder(stdout).Encode(struct {
+			Signal string                    `json:"signal"`
+			Stats  nvtelemetry.DeliveryStats `json:"stats"`
+		}{"metrics", metricsDelivery.Stats()}))
 	}
 	if logsDelivery != nil {
 		terminal = errors.Join(terminal, logsDelivery.Close(context.Background()))
+		terminal = errors.Join(terminal, json.NewEncoder(stdout).Encode(struct {
+			Signal string                    `json:"signal"`
+			Stats  nvtelemetry.DeliveryStats `json:"stats"`
+		}{"logs", logsDelivery.Stats()}))
 	}
 	return terminal
 }
