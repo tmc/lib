@@ -4,10 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
-	"time"
 )
 
 // WorkloadHTTPResult contains an unchanged response export and, for PyTorch,
@@ -48,39 +46,8 @@ func FetchWorkload(ctx context.Context, client *http.Client, request *http.Reque
 	if err != nil {
 		return result, err
 	}
-	copyClient := *client
-	if copyClient.Timeout <= 0 || copyClient.Timeout > 30*time.Second {
-		copyClient.Timeout = 30 * time.Second
-	}
-	copyClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	response, err := copyClient.Do(request.Clone(ctx))
+	raw, err := fetchHTTPBytes(ctx, client, request, limits.MaxBytes)
 	if err != nil {
-		if ctx.Err() != nil {
-			return result, ctx.Err()
-		}
-		return result, errors.New("workload HTTP request failed")
-	}
-	if response.Body == nil {
-		return result, errors.New("missing workload HTTP response body")
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return result, fmt.Errorf("workload HTTP status %d", response.StatusCode)
-	}
-	if response.ContentLength > limits.MaxBytes {
-		return result, errors.New("workload HTTP response exceeds byte limit")
-	}
-	raw, err := io.ReadAll(io.LimitReader(workloadContextReader{ctx, response.Body}, limits.MaxBytes+1))
-	if err != nil {
-		if ctx.Err() != nil {
-			return result, ctx.Err()
-		}
-		return result, errors.New("read workload HTTP response failed")
-	}
-	if int64(len(raw)) > limits.MaxBytes {
-		return result, errors.New("workload HTTP response exceeds byte limit")
-	}
-	if err := ctx.Err(); err != nil {
 		return result, err
 	}
 	result, err = parseWorkloadResponse(ctx, bytes.NewReader(raw), source, limits)
