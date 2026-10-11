@@ -35,6 +35,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 
 	switch args[0] {
+	case "serve":
+		return runServe(args[1:], stdout, stderr)
 	case "record":
 		return runRecord(args[1:], stdout, stderr)
 	case "replay":
@@ -57,6 +59,7 @@ Usage:
   nvtelemetry <command> [options]
 
 Commands:
+  serve    Serve bounded cached Prometheus/OpenMetrics snapshots
   record   Record continuous GPU telemetry to a JSONL stream
   replay   Replay or validate a recorded JSONL telemetry stream
   summary  Compute time-weighted and energy summaries for a phase window
