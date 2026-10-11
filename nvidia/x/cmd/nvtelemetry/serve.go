@@ -76,6 +76,28 @@ func runServeContext(parent context.Context, args []string, stdout, stderr io.Wr
 		}
 		tlsConfig = &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}
 	}
+	var metricsDelivery, logsDelivery *nvtelemetry.Delivery
+	if *counterStart < 0 {
+		return errors.New("invalid counter epoch start")
+	}
+	if *metricsConfig != "" {
+		var cleanup func()
+		metricsDelivery, cleanup, err = newEndpointDelivery(*metricsConfig, false)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		defer metricsDelivery.Close(context.Background())
+	}
+	if *logsConfig != "" {
+		var cleanup func()
+		logsDelivery, cleanup, err = newEndpointDelivery(*logsConfig, true)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		defer logsDelivery.Close(context.Background())
+	}
 	selected, err := parseDeviceUUIDs(*uuids)
 	if err != nil {
 		return err
@@ -137,28 +159,6 @@ func runServeContext(parent context.Context, args []string, stdout, stderr io.Wr
 		if err != nil {
 			return err
 		}
-	}
-	var metricsDelivery, logsDelivery *nvtelemetry.Delivery
-	if *counterStart < 0 {
-		return errors.New("invalid counter epoch start")
-	}
-	if *metricsConfig != "" {
-		var cleanup func()
-		metricsDelivery, cleanup, err = newEndpointDelivery(*metricsConfig, false)
-		if err != nil {
-			return err
-		}
-		defer cleanup()
-		defer metricsDelivery.Close(context.Background())
-	}
-	if *logsConfig != "" {
-		var cleanup func()
-		logsDelivery, cleanup, err = newEndpointDelivery(*logsConfig, true)
-		if err != nil {
-			return err
-		}
-		defer cleanup()
-		defer logsDelivery.Close(context.Background())
 	}
 	handler, err := nvtelemetry.NewMetricsHandler(nvtelemetry.ExportOptions{}, *maxAge)
 	if err != nil {

@@ -193,3 +193,16 @@ func TestServeTLSRoundTrip(t *testing.T) {
 		t.Fatal("TLS shutdown timeout")
 	}
 }
+
+func TestServeValidatesDeliveryBeforeNativeAdmission(t *testing.T) {
+	for _, flag := range []string{"-otlp-metrics-config", "-otlp-logs-config"} {
+		err := runServeContext(t.Context(), []string{"-device-uuids", "GPU-selected", flag, filepath.Join(t.TempDir(), "missing.json")}, io.Discard, io.Discard)
+		if err == nil || err.Error() != "open endpoint configuration file failed" {
+			t.Fatal("delivery configuration did not precede native initialization", err)
+		}
+	}
+	err := runServeContext(t.Context(), []string{"-device-uuids", "GPU-selected", "-counter-start-unix-nanos", "-1"}, io.Discard, io.Discard)
+	if err == nil || err.Error() != "invalid counter epoch start" {
+		t.Fatal("counter configuration did not precede native initialization", err)
+	}
+}
