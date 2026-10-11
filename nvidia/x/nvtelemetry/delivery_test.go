@@ -815,3 +815,22 @@ func TestLogsDeliveryAuthFailureAndRedaction(t *testing.T) {
 		t.Fatalf("unexpected stats: %+v", stats)
 	}
 }
+
+func TestDeliveryEmptyPartialSuccessIsFullAcceptance(t *testing.T) {
+	for _, logs := range []bool{false, true} {
+		signal := "rejectedDataPoints"
+		if logs {
+			signal = "rejectedLogRecords"
+		}
+		for _, body := range []string{`{}`, `{"partialSuccess":{}}`, `{"partialSuccess":{"` + signal + `":"0","errorMessage":""}}`} {
+			partial, rejected, valid := deliveryResponse([]byte(body), logs)
+			if !valid || partial || rejected != 0 {
+				t.Fatal(logs, body, partial, rejected, valid)
+			}
+		}
+		partial, rejected, valid := deliveryResponse([]byte(`{"partialSuccess":{"`+signal+`":"0","errorMessage":"producer warning"}}`), logs)
+		if !valid || !partial || rejected != 0 {
+			t.Fatal("warning should remain explicit incomplete", logs)
+		}
+	}
+}

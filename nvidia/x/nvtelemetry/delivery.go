@@ -451,7 +451,7 @@ func deliveryResponse(body []byte, isLogs bool) (bool, uint64, bool) {
 		}
 		n = uint64(v)
 	}
-	return true, n, true
+	return n != 0 || response.Partial.Message != "", n, true
 }
 
 func readDeliveryJSON(b []byte, v any) error {
