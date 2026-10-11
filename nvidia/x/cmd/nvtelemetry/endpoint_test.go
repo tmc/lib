@@ -1,0 +1,87 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+)
+
+func endpointConfigFile(t *testing.T, c endpointConfig) string {
+	t.Helper()
+	b, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(t.TempDir(), "endpoint.json")
+	if err := os.WriteFile(p, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+func TestFetchConfiguredManagedEndpoint(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.Header.Get("Authorization") != "Bearer private-token" {
+			t.Error("missing auth")
+		}
+		fmt.Fprint(w, "# TYPE DCGM_FI_DEV_POWER_USAGE gauge\nDCGM_FI_DEV_POWER_USAGE{UUID=\"GPU-a\"} 12.5\n")
+	}))
+	defer server.Close()
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte("private-token\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c := endpointConfig{URL: server.URL, BearerTokenFile: token, Timeout: time.Second, MaxBytes: 4096, Managed: &nvtelemetry.ManagedImport{SourceID: "configured", Producer: "dcgm-exporter", ProducerVersion: "4.6.1", NativeOrigin: "dcgm", Fields: nvtelemetry.DCGMExporterFields()}}
+	var out, stderr bytes.Buffer
+	if err := runFetchEndpoint([]string{"-config", endpointConfigFile(t, c)}, &out, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	var sample nvtelemetry.Sample
+	if err := json.Unmarshal(out.Bytes(), &sample); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 || len(sample.Readings) != 1 || sample.Readings[0].Value != 12500 || sample.Readings[0].HasSourceTimestamp {
+		t.Fatal(sample)
+	}
+	c.Timeout = 0
+	if err := runFetchEndpoint([]string{"-config", endpointConfigFile(t, c)}, &out, &stderr); err == nil || calls != 1 {
+		t.Fatal("invalid bounds made a request")
+	}
+}
+func TestEndpointConfigRefusals(t *testing.T) {
+	for _, raw := range []string{`{"url":"http://private.invalid","url":"http://other.invalid"}`, `{"url":null}`, `{"unknown":1}`, `{} {}`} {
+		p := filepath.Join(t.TempDir(), "bad.json")
+		if err := os.WriteFile(p, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, _, _, err := readEndpointConfig(p)
+		if err == nil || strings.Contains(err.Error(), "private") || strings.Contains(err.Error(), "other") {
+			t.Fatal(err)
+		}
+	}
+	c := endpointConfig{URL: "http://private.invalid", Timeout: time.Second, MaxBytes: 4096, Workload: &nvtelemetry.WorkloadSource{Provider: "triton", Version: "25.06"}}
+	if _, _, _, err := readEndpointConfig(endpointConfigFile(t, c)); err == nil {
+		t.Fatal("remote plaintext silently allowed")
+	}
+}
+func TestManagedSamplerIdentityRefusal(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "# TYPE DCGM_FI_DEV_POWER_USAGE gauge\nDCGM_FI_DEV_POWER_USAGE{UUID=\"GPU-other\"} 12.5\n")
+	}))
+	defer server.Close()
+	req, _ := http.NewRequest("GET", server.URL, nil)
+	s := managedEndpointSampler{client: server.Client(), request: req, clock: nvtelemetry.RealClock{}, config: endpointConfig{MaxBytes: 4096, Devices: []nvtelemetry.DeviceMetadata{{UUID: "GPU-a"}}, Managed: &nvtelemetry.ManagedImport{SourceID: "configured", Producer: "dcgm-exporter", ProducerVersion: "4.6.1", NativeOrigin: "dcgm", Fields: nvtelemetry.DCGMExporterFields()}}}
+	if _, err := s.Sample(t.Context()); err == nil {
+		t.Fatal("unselected device admitted")
+	}
+}

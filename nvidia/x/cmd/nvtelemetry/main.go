@@ -35,6 +35,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 
 	switch args[0] {
+	case "fetch-endpoint":
+		return runFetchEndpoint(args[1:], stdout, stderr)
 	case "serve":
 		return runServe(args[1:], stdout, stderr)
 	case "record":
@@ -59,6 +61,7 @@ Usage:
   nvtelemetry <command> [options]
 
 Commands:
+  fetch-endpoint Fetch one explicitly configured provider or managed endpoint
   serve    Serve bounded cached Prometheus/OpenMetrics snapshots
   record   Record continuous GPU telemetry to a JSONL stream
   replay   Replay or validate a recorded JSONL telemetry stream

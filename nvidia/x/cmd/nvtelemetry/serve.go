@@ -34,6 +34,7 @@ func runServeContext(parent context.Context, args []string, stdout, stderr io.Wr
 	duration := fs.Duration("duration", 0, "maximum serving duration (0 until signal or budget)")
 	maxAge := fs.Duration("max-age", 5*time.Second, "maximum snapshot publication age")
 	budget := fs.Int("budget", 100000, "maximum stream records before stopping")
+	managedConfig := fs.String("managed-config", "", "explicit managed endpoint configuration JSON file")
 	mock := fs.Bool("mock", false, "serve explicitly synthetic mock readings")
 	uuids := fs.String("device-uuids", "", "exact UUID allowlist (required for live NVML)")
 	tokenFile := fs.String("auth-token-file", "", "file containing an HTTP bearer token")
@@ -75,7 +76,27 @@ func runServeContext(parent context.Context, args []string, stdout, stderr io.Wr
 		return err
 	}
 	var sampler nvtelemetry.Sampler
-	if *mock {
+	if *managedConfig != "" {
+		if *mock || len(selected) > 0 {
+			return errors.New("managed endpoint cannot select mock or NVML devices")
+		}
+		c, client, request, err := readEndpointConfig(*managedConfig)
+		if err != nil {
+			return err
+		}
+		defer client.CloseIdleConnections()
+		if c.Managed == nil || len(c.Devices) == 0 || len(c.Devices) > 256 {
+			return errors.New("managed serving requires explicit mappings and device identities")
+		}
+		seen := map[string]bool{}
+		for _, d := range c.Devices {
+			if d.UUID == "" || len(d.UUID) > 256 || seen[d.UUID] {
+				return errors.New("invalid managed device identities")
+			}
+			seen[d.UUID] = true
+		}
+		sampler = &managedEndpointSampler{config: c, client: client, request: request, clock: nvtelemetry.RealClock{}}
+	} else if *mock {
 		if len(selected) > 0 {
 			return errors.New("mock mode does not select physical UUIDs")
 		}
