@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"crypto/tls"
@@ -29,6 +30,9 @@ func runServe(args []string, stdout, stderr io.Writer) error {
 func runServeContext(parent context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	metricsConfig := fs.String("otlp-metrics-config", "", "optional transport-only OTLP metrics endpoint JSON")
+	logsConfig := fs.String("otlp-logs-config", "", "optional transport-only OTLP diagnostic logs endpoint JSON")
+	counterStart := fs.Int64("counter-start-unix-nanos", 0, "explicit counter epoch start for OTLP metrics (0 refuses counters)")
 	address := fs.String("listen", "127.0.0.1:9464", "HTTP listening address")
 	interval := fs.Duration("interval", time.Second, "sampling interval")
 	duration := fs.Duration("duration", 0, "maximum serving duration (0 until signal or budget)")
@@ -133,6 +137,28 @@ func runServeContext(parent context.Context, args []string, stdout, stderr io.Wr
 			return err
 		}
 	}
+	var metricsDelivery, logsDelivery *nvtelemetry.Delivery
+	if *counterStart < 0 {
+		return errors.New("invalid counter epoch start")
+	}
+	if *metricsConfig != "" {
+		var cleanup func()
+		metricsDelivery, cleanup, err = newEndpointDelivery(*metricsConfig, false)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		defer metricsDelivery.Close(context.Background())
+	}
+	if *logsConfig != "" {
+		var cleanup func()
+		logsDelivery, cleanup, err = newEndpointDelivery(*logsConfig, true)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		defer logsDelivery.Close(context.Background())
+	}
 	handler, err := nvtelemetry.NewMetricsHandler(nvtelemetry.ExportOptions{}, *maxAge)
 	if err != nil {
 		return err
@@ -180,7 +206,31 @@ func runServeContext(parent context.Context, args []string, stdout, stderr io.Wr
 				numeric = append(numeric, reading)
 			}
 		}
-		if err := handler.Update(numeric); err != nil {
+		exportErr := handler.Update(numeric)
+		opts := nvtelemetry.ExportOptions{MaxBytes: 4 << 20, MaxReadings: 4096, HasCounterStart: *counterStart > 0, CounterStartUnixNanos: *counterStart}
+		if exportErr == nil && metricsDelivery != nil {
+			available := make([]nvtelemetry.Reading, 0, len(numeric))
+			for _, r := range numeric {
+				if r.IsAvailable() {
+					available = append(available, r)
+				}
+			}
+			if len(available) > 0 {
+				var encoded bytes.Buffer
+				exportErr = nvtelemetry.WriteOTLPMetrics(&encoded, available, opts)
+				if exportErr == nil {
+					exportErr = metricsDelivery.Enqueue(ctx, encoded.Bytes())
+				}
+			}
+		}
+		if exportErr == nil && logsDelivery != nil && len(s.Readings) > 0 {
+			var encoded bytes.Buffer
+			exportErr = nvtelemetry.WriteOTLPLogs(&encoded, s.Readings, opts)
+			if exportErr == nil {
+				exportErr = logsDelivery.Enqueue(ctx, encoded.Bytes())
+			}
+		}
+		if err := exportErr; err != nil {
 			select {
 			case publishErr <- err:
 			default:
@@ -245,6 +295,12 @@ func runServeContext(parent context.Context, args []string, stdout, stderr io.Wr
 	case err := <-publishErr:
 		terminal = errors.Join(terminal, err)
 	default:
+	}
+	if metricsDelivery != nil {
+		terminal = errors.Join(terminal, metricsDelivery.Close(context.Background()))
+	}
+	if logsDelivery != nil {
+		terminal = errors.Join(terminal, logsDelivery.Close(context.Background()))
 	}
 	return terminal
 }

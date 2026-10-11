@@ -49,7 +49,7 @@ func readEndpointConfig(path string) (endpointConfig, *http.Client, *http.Reques
 	if d.Decode(&extra) != io.EOF {
 		return c, nil, nil, errors.New("trailing endpoint configuration JSON")
 	}
-	if c.Timeout <= 0 || c.Timeout > 30*time.Second || c.MaxBytes <= 0 || c.MaxBytes > 64<<20 || (c.Workload == nil) == (c.Managed == nil) {
+	if c.Timeout <= 0 || c.Timeout > 30*time.Second || c.MaxBytes <= 0 || c.MaxBytes > 64<<20 || c.Workload != nil && c.Managed != nil {
 		return c, nil, nil, errors.New("invalid endpoint configuration bounds or source")
 	}
 	request, err := http.NewRequest(http.MethodGet, c.URL, nil)
@@ -156,6 +156,9 @@ func runFetchEndpoint(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	defer client.CloseIdleConnections()
+	if c.Workload == nil && c.Managed == nil {
+		return errors.New("fetch-endpoint requires a workload or managed source")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), c.Timeout)
 	defer cancel()
 	var result any

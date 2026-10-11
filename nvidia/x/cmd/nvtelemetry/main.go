@@ -35,6 +35,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 
 	switch args[0] {
+	case "deliver":
+		return runDeliver(args[1:], stdout, stderr)
 	case "fetch-endpoint":
 		return runFetchEndpoint(args[1:], stdout, stderr)
 	case "serve":
@@ -61,6 +63,7 @@ Usage:
   nvtelemetry <command> [options]
 
 Commands:
+  deliver  Deliver an encoded OTLP metrics or logs request with bounded retries
   fetch-endpoint Fetch one explicitly configured provider or managed endpoint
   serve    Serve bounded cached Prometheus/OpenMetrics snapshots
   record   Record continuous GPU telemetry to a JSONL stream
