@@ -122,7 +122,7 @@ func TestEndpointProviderHeaderFiles(t *testing.T) {
 			t.Fatal(err, headers)
 		}
 	}
-	for _, raw := range []string{`{"X-Auth":"one","x-auth":"two"}`, `{"Authorization":"private\nheader"}`, `{"Host":"private"}`, `{"bad name":"private"}`, `{} {}`} {
+	for _, raw := range []string{`{"X-Auth":"one","x-auth":"two"}`, `{"Authorization":"private\nheader"}`, `{"Host":"private"}`, `{"Authorization":null}`, `{"Authorization":123}`, `{"bad name":"private"}`, `{} {}`} {
 		path := filepath.Join(t.TempDir(), "bad-headers.json")
 		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 			t.Fatal(err)

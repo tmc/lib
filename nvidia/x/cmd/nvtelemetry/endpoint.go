@@ -255,7 +255,7 @@ func readEndpointHeaders(path string) (http.Header, error) {
 	if err := checkEndpointJSON(json.NewDecoder(bytes.NewReader(raw)), 0); err != nil {
 		return nil, errors.New("invalid endpoint headers JSON")
 	}
-	var values map[string]string
+	var values map[string]json.RawMessage
 	d := json.NewDecoder(bytes.NewReader(raw))
 	if err := d.Decode(&values); err != nil || values == nil || len(values) > 32 {
 		return nil, errors.New("invalid endpoint headers")
@@ -264,7 +264,12 @@ func readEndpointHeaders(path string) (http.Header, error) {
 	if d.Decode(&extra) != io.EOF {
 		return nil, errors.New("trailing endpoint headers JSON")
 	}
-	for key, value := range values {
+	for key, encoded := range values {
+		var value string
+		encoded = bytes.TrimSpace(encoded)
+		if len(encoded) == 0 || encoded[0] != '"' || json.Unmarshal(encoded, &value) != nil {
+			return nil, errors.New("endpoint header requires a string value")
+		}
 		if len(key) == 0 || len(key) > 128 || len(value) > 4096 {
 			return nil, errors.New("endpoint header bounds exceeded")
 		}
