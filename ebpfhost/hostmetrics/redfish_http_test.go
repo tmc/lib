@@ -1,7 +1,9 @@
 package hostmetrics
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -589,5 +591,17 @@ func TestRedfishHTTPClient_CollectionCrossOriginRefused(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "cross-origin") && !strings.Contains(err.Error(), "invalid nextLink") {
 		t.Fatalf("unexpected error message: %v", err)
+	}
+}
+
+func TestRedfishArtifactMembersRefuseNamespaceEscapes(t *testing.T) {
+	for _, member := range []string{"/redfish/v1/../outside", "/redfish/v1/%252e%252e/outside", "/redfish/v1/path%2fescape", "/redfish/v1/Chassis#fragment", "/redfish/v1/Chassis?token=private", "/redfish/v1/Chassis//duplicate"} {
+		raw, err := json.Marshal(map[string]any{"@odata.id": "/redfish/v1/Chassis", "Members": []any{map[string]string{"@odata.id": member}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadRedfishCollection(bytes.NewReader(raw), "/redfish/v1/Chassis", 4096); err == nil {
+			t.Fatal("unsafe artifact member accepted", member)
+		}
 	}
 }

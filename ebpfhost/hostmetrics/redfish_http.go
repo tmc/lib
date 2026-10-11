@@ -279,7 +279,7 @@ func ReadRedfishCollection(r io.Reader, uri string, maxBytes int64) (RedfishColl
 	if r == nil || maxBytes <= 0 || maxBytes > 1<<20 {
 		return RedfishCollectionPage{}, fmt.Errorf("invalid collection reader or byte limit")
 	}
-	if !identity(uri) || !strings.HasPrefix(uri, "/redfish/v1/") {
+	if !validRedfishArtifactURI(uri) {
 		return RedfishCollectionPage{}, fmt.Errorf("invalid Redfish collection uri")
 	}
 	b, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
@@ -331,7 +331,7 @@ func ReadRedfishCollection(r io.Reader, uri string, maxBytes int64) (RedfishColl
 	seen := make(map[string]bool, len(raw.Members))
 	for _, m := range raw.Members {
 		mURI := m.ODataID
-		if !identity(mURI) || !strings.HasPrefix(mURI, "/redfish/v1/") {
+		if !validRedfishArtifactURI(mURI) {
 			return RedfishCollectionPage{}, fmt.Errorf("invalid Redfish member identity")
 		}
 		if seen[mURI] {
@@ -512,4 +512,25 @@ func (c *RedfishHTTPClient) GetCollection(ctx context.Context, collectionURI str
 		AdvertisedCount:    advertisedTotal,
 		HasAdvertisedCount: hasAdvertised,
 	}, nil
+}
+
+// Artifact identities identify entities, not pagination request URLs.
+func validRedfishArtifactURI(uri string) bool {
+	if !identity(uri) {
+		return false
+	}
+	u, err := url.Parse(uri)
+	if err != nil || u.IsAbs() || u.Host != "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || path.Clean(u.Path) != u.Path || !strings.HasPrefix(u.Path, "/redfish/v1/") {
+		return false
+	}
+	lower := strings.ToLower(uri)
+	if strings.Contains(lower, "%2e") || strings.Contains(lower, "%2f") || strings.Contains(lower, "%5c") || strings.ContainsAny(u.Path, "%\\") {
+		return false
+	}
+	for _, r := range u.Path {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			return false
+		}
+	}
+	return true
 }
