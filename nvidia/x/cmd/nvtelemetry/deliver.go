@@ -16,7 +16,7 @@ func newEndpointDelivery(path string, logs bool) (*nvtelemetry.Delivery, func(),
 	if err != nil {
 		return nil, nil, err
 	}
-	if c.Workload != nil || c.Managed != nil || len(c.Devices) != 0 || c.MaxBytes > 4<<20 {
+	if c.Workload != nil || c.Managed != nil || len(c.Devices) != 0 || c.Method != "" && c.Method != "GET" || c.BodyFile != "" || c.MaxPages != 0 || c.MaxBytes > 4<<20 {
 		client.CloseIdleConnections()
 		return nil, nil, errors.New("OTLP endpoint requires transport-only configuration and at most 4 MiB batches")
 	}

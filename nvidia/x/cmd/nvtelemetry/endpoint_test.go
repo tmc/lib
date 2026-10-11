@@ -59,7 +59,7 @@ func TestFetchConfiguredManagedEndpoint(t *testing.T) {
 	}
 }
 func TestEndpointConfigRefusals(t *testing.T) {
-	for _, raw := range []string{`{"url":"http://private.invalid","url":"http://other.invalid"}`, `{"url":null}`, `{"unknown":1}`, `{} {}`} {
+	for _, raw := range []string{`{"url":"http://private.invalid","url":"http://other.invalid"}`, `{"url":null}`, `{"url":"one","URL":"two"}`, `{"unknown":1}`, `{} {}`} {
 		p := filepath.Join(t.TempDir(), "bad.json")
 		if err := os.WriteFile(p, []byte(raw), 0600); err != nil {
 			t.Fatal(err)
@@ -83,5 +83,30 @@ func TestManagedSamplerIdentityRefusal(t *testing.T) {
 	s := managedEndpointSampler{client: server.Client(), request: req, clock: nvtelemetry.RealClock{}, config: endpointConfig{MaxBytes: 4096, Devices: []nvtelemetry.DeviceMetadata{{UUID: "GPU-a"}}, Managed: &nvtelemetry.ManagedImport{SourceID: "configured", Producer: "dcgm-exporter", ProducerVersion: "4.6.1", NativeOrigin: "dcgm", Fields: nvtelemetry.DCGMExporterFields()}}}
 	if _, err := s.Sample(t.Context()); err == nil {
 		t.Fatal("unselected device admitted")
+	}
+}
+
+func TestConfiguredMLflowPaging(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.URL.Query().Get("page_token") == "" {
+			fmt.Fprint(w, `{"metrics":[{"key":"loss","value":0.5}],"next_page_token":"next"}`)
+		} else {
+			fmt.Fprint(w, `{"metrics":[{"key":"loss","value":0.25}]}`)
+		}
+	}))
+	defer server.Close()
+	c := endpointConfig{URL: server.URL + "/api/2.0/mlflow/metrics/get-history?run_id=run&metric_key=loss", Timeout: time.Second, MaxBytes: 4096, MaxPages: 4, Workload: &nvtelemetry.WorkloadSource{Provider: "mlflow", Version: "2.22.0", RunID: "run"}}
+	var out bytes.Buffer
+	if err := runFetchEndpoint([]string{"-config", endpointConfigFile(t, c)}, &out, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	var pages []nvtelemetry.WorkloadHTTPResult
+	if err := json.Unmarshal(out.Bytes(), &pages); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 || len(pages) != 2 || pages[0].Export.RawSHA256 == pages[1].Export.RawSHA256 {
+		t.Fatal("pages lost")
 	}
 }

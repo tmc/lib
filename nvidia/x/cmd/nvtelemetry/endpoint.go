@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/nvtelemetry"
@@ -20,6 +21,9 @@ import (
 // endpointConfig carries file references, never inline authentication secrets.
 // Workload responses are preserved as raw bytes and source hashes in the output.
 type endpointConfig struct {
+	Method          string                       `json:"method,omitempty"`
+	BodyFile        string                       `json:"body_file,omitempty"`
+	MaxPages        int                          `json:"max_pages,omitempty"`
 	URL             string                       `json:"url"`
 	BearerTokenFile string                       `json:"bearer_token_file,omitempty"`
 	CAFile          string                       `json:"ca_file,omitempty"`
@@ -52,7 +56,22 @@ func readEndpointConfig(path string) (endpointConfig, *http.Client, *http.Reques
 	if c.Timeout <= 0 || c.Timeout > 30*time.Second || c.MaxBytes <= 0 || c.MaxBytes > 64<<20 || c.Workload != nil && c.Managed != nil {
 		return c, nil, nil, errors.New("invalid endpoint configuration bounds or source")
 	}
-	request, err := http.NewRequest(http.MethodGet, c.URL, nil)
+	method := c.Method
+	if method == "" {
+		method = http.MethodGet
+	}
+	if method != http.MethodGet && method != http.MethodPost || c.MaxPages < 0 || c.MaxPages > 32 || method == http.MethodGet && c.BodyFile != "" {
+		return c, nil, nil, errors.New("invalid endpoint request method or paging bounds")
+	}
+	var body io.Reader
+	if c.BodyFile != "" {
+		raw, err := readEndpointFile(c.BodyFile, 1<<20)
+		if err != nil {
+			return c, nil, nil, err
+		}
+		body = bytes.NewReader(raw)
+	}
+	request, err := http.NewRequest(method, c.URL, body)
 	if err != nil || request.URL.Host == "" || request.URL.User != nil || request.URL.Fragment != "" || (request.URL.Scheme != "https" && request.URL.Scheme != "http") {
 		return c, nil, nil, errors.New("invalid endpoint URL")
 	}
@@ -63,6 +82,9 @@ func readEndpointConfig(path string) (endpointConfig, *http.Client, *http.Reques
 	token, err := readBearerToken(c.BearerTokenFile)
 	if err != nil {
 		return c, nil, nil, err
+	}
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
 	}
 	if token != "" {
 		request.Header.Set("Authorization", "Bearer "+token)
@@ -120,10 +142,10 @@ func checkEndpointJSON(d *json.Decoder, depth int) error {
 				return err
 			}
 			name, ok := key.(string)
-			if !ok || seen[name] {
+			if !ok || seen[strings.ToLower(name)] {
 				return errors.New("duplicate endpoint configuration key")
 			}
-			seen[name] = true
+			seen[strings.ToLower(name)] = true
 			if err := checkEndpointJSON(d, depth+1); err != nil {
 				return err
 			}
@@ -163,8 +185,15 @@ func runFetchEndpoint(args []string, stdout, stderr io.Writer) error {
 	defer cancel()
 	var result any
 	if c.Workload != nil {
-		result, err = nvtelemetry.FetchWorkload(ctx, client, request, *c.Workload, nvtelemetry.WorkloadLimits{MaxBytes: c.MaxBytes})
+		if c.MaxPages > 0 {
+			result, err = nvtelemetry.FetchMLflowHistoryPages(ctx, client, request, *c.Workload, nvtelemetry.WorkloadLimits{MaxBytes: c.MaxBytes}, c.MaxPages)
+		} else {
+			result, err = nvtelemetry.FetchWorkload(ctx, client, request, *c.Workload, nvtelemetry.WorkloadLimits{MaxBytes: c.MaxBytes})
+		}
 	} else {
+		if c.MaxPages != 0 {
+			return errors.New("managed endpoint does not support pagination")
+		}
 		result, err = nvtelemetry.FetchManaged(ctx, client, request, *c.Managed, nvtelemetry.RealClock{}, c.MaxBytes)
 	}
 	if err != nil {
