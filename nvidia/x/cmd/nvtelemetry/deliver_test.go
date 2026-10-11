@@ -114,3 +114,44 @@ func TestDeliverPartialLogsReturnsIncomplete(t *testing.T) {
 		t.Fatal(stats)
 	}
 }
+
+func TestDeliverConfiguredProviderAuthentication(t *testing.T) {
+	var accepted atomic.Int32
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("DD-API-KEY") != "private-test-key" {
+			w.WriteHeader(401)
+			return
+		}
+		accepted.Add(1)
+		fmt.Fprint(w, `{}`)
+	}))
+	defer receiver.Close()
+	headers := filepath.Join(t.TempDir(), "headers.json")
+	if err := os.WriteFile(headers, []byte(`{"DD-API-KEY":"private-test-key"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	input := filepath.Join(t.TempDir(), "request.json")
+	if err := os.WriteFile(input, []byte(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[{}]}]}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c := endpointConfig{URL: receiver.URL, HeadersFile: headers, Timeout: time.Second, MaxBytes: 4096}
+	var out bytes.Buffer
+	if err := runDeliver([]string{"-config", endpointConfigFile(t, c), "-input", input, "-signal", "logs"}, &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if accepted.Load() != 1 || bytes.Contains(out.Bytes(), []byte("private-test-key")) {
+		t.Fatal("authentication or privacy failed")
+	}
+	c.HeadersFile = ""
+	out.Reset()
+	if err := runDeliver([]string{"-config", endpointConfigFile(t, c), "-input", input, "-signal", "logs"}, &out, io.Discard); !errors.Is(err, nvtelemetry.ErrDeliveryIncomplete) {
+		t.Fatal(err)
+	}
+	var stats nvtelemetry.DeliveryStats
+	if err := json.Unmarshal(out.Bytes(), &stats); err != nil {
+		t.Fatal(err)
+	}
+	if stats.AuthFailures != 1 || stats.SucceededBatches != 0 || accepted.Load() != 1 {
+		t.Fatal(stats)
+	}
+}

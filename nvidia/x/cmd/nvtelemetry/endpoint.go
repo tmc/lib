@@ -25,6 +25,7 @@ type endpointConfig struct {
 	BodyFile        string                       `json:"body_file,omitempty"`
 	MaxPages        int                          `json:"max_pages,omitempty"`
 	URL             string                       `json:"url"`
+	HeadersFile     string                       `json:"headers_file,omitempty"`
 	BearerTokenFile string                       `json:"bearer_token_file,omitempty"`
 	CAFile          string                       `json:"ca_file,omitempty"`
 	AllowHTTP       bool                         `json:"allow_http,omitempty"`
@@ -79,6 +80,14 @@ func readEndpointConfig(path string) (endpointConfig, *http.Client, *http.Reques
 	if request.URL.Scheme == "http" && !c.AllowHTTP && (ip == nil || !ip.IsLoopback()) {
 		return c, nil, nil, errors.New("remote HTTP endpoint requires explicit allow_http")
 	}
+	if c.HeadersFile != "" && c.BearerTokenFile != "" {
+		return c, nil, nil, errors.New("endpoint authentication files must be selected explicitly")
+	}
+	headers, err := readEndpointHeaders(c.HeadersFile)
+	if err != nil {
+		return c, nil, nil, err
+	}
+	request.Header = headers
 	token, err := readBearerToken(c.BearerTokenFile)
 	if err != nil {
 		return c, nil, nil, err
@@ -230,4 +239,50 @@ func (s *managedEndpointSampler) Sample(ctx context.Context) ([]nvtelemetry.Read
 		}
 	}
 	return sample.Readings, nil
+}
+
+// readEndpointHeaders supports explicit provider API-key and Basic/Bearer
+// authentication without putting secrets in command arguments or config JSON.
+func readEndpointHeaders(path string) (http.Header, error) {
+	headers := make(http.Header)
+	if path == "" {
+		return headers, nil
+	}
+	raw, err := readEndpointFile(path, 16<<10)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkEndpointJSON(json.NewDecoder(bytes.NewReader(raw)), 0); err != nil {
+		return nil, errors.New("invalid endpoint headers JSON")
+	}
+	var values map[string]string
+	d := json.NewDecoder(bytes.NewReader(raw))
+	if err := d.Decode(&values); err != nil || values == nil || len(values) > 32 {
+		return nil, errors.New("invalid endpoint headers")
+	}
+	var extra any
+	if d.Decode(&extra) != io.EOF {
+		return nil, errors.New("trailing endpoint headers JSON")
+	}
+	for key, value := range values {
+		if len(key) == 0 || len(key) > 128 || len(value) > 4096 {
+			return nil, errors.New("endpoint header bounds exceeded")
+		}
+		for _, r := range key {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("!#$%&'*+-.^_`|~", r)) {
+				return nil, errors.New("invalid endpoint header name")
+			}
+		}
+		for _, r := range value {
+			if r < 32 || r > 126 {
+				return nil, errors.New("invalid endpoint header value")
+			}
+		}
+		switch strings.ToLower(key) {
+		case "host", "connection", "proxy-authorization", "proxy-connection", "transfer-encoding", "content-length", "trailer", "upgrade":
+			return nil, errors.New("endpoint transport header override refused")
+		}
+		headers.Set(key, value)
+	}
+	return headers, nil
 }

@@ -110,3 +110,26 @@ func TestConfiguredMLflowPaging(t *testing.T) {
 		t.Fatal("pages lost")
 	}
 }
+
+func TestEndpointProviderHeaderFiles(t *testing.T) {
+	for _, raw := range []string{`{"DD-API-KEY":"private"}`, `{"Authorization":"Basic caller-encoded"}`, `{"signoz-access-token":"private"}`} {
+		path := filepath.Join(t.TempDir(), "headers.json")
+		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		headers, err := readEndpointHeaders(path)
+		if err != nil || len(headers) != 1 {
+			t.Fatal(err, headers)
+		}
+	}
+	for _, raw := range []string{`{"X-Auth":"one","x-auth":"two"}`, `{"Authorization":"private\nheader"}`, `{"Host":"private"}`, `{"bad name":"private"}`, `{} {}`} {
+		path := filepath.Join(t.TempDir(), "bad-headers.json")
+		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := readEndpointHeaders(path)
+		if err == nil || strings.Contains(err.Error(), "private") {
+			t.Fatal(err)
+		}
+	}
+}
