@@ -155,6 +155,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [nccljoin](nccljoin/) | Package nccljoin aligns decoded NCCL Inspector collectives within an explicit caller-selected job and communicator epoch. |
 | [ncclras](ncclras/) | Package ncclras reads bounded NCCL RAS status and queries an explicit TCP address. |
 | [nccltest](nccltest/) | Package nccltest provides Go testing support for NCCL collective correctness and performance comparisons with NVIDIA/nccl-tests. |
+| [nscq](nscq/) | Package nscq binds libnvidia-nscq, the NVIDIA NVSwitch Configuration and Query (NSCQ) library. |
 | [nsightcompute](nsightcompute/) | Package nsightcompute reads a bounded project envelope around an offline NVIDIA Nsight Compute details CSV export. |
 | [nsightsystems](nsightsystems/) | Package nsightsystems imports a bounded subset of documented Nsight Systems SQLite exports through a small read-only database boundary. |
 | [nvfatbinx](nvfatbinx/) | Package nvfatbinx packages alternative CUDA device images into a fatbinary. |
