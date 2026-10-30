@@ -598,12 +598,7 @@ func CompileContext(ctx context.Context, src string, opts ...Option) (*CompiledM
 	return Compile(src, allOpts...)
 }
 
-// Compile compiles the given CUDA C++ source code into a CompiledModule.
-// Source, filenames, header contents, and flags must not contain NUL bytes.
-// If program destruction fails, the returned error retains the native program
-// and implements io.Closer (reachable with errors.As). Call Close on that error
-// to retry cleanup. Such a result is not added to the compilation cache.
-func Compile(src string, opts ...Option) (*CompiledModule, error) {
+func prepare(src string, compiler func() (CompilerIdentity, error), opts ...Option) (*Prepared, error) {
 	if src == "" {
 		return nil, fmt.Errorf("nvrtcx: empty source")
 	}
@@ -631,6 +626,8 @@ func Compile(src string, opts ...Option) (*CompiledModule, error) {
 		return nil, fmt.Errorf("nvrtcx: physical architecture cannot combine with WithOutput(%s)", outputKindName(cfg.output))
 	}
 
+	cfg = copyOptions(cfg)
+	raw := copyOptions(cfg)
 	// Disable cache if --no-cache was requested in custom flags
 	if slices.ContainsFunc(cfg.flags, isNoCacheFlag) {
 		cfg.useCache = false
@@ -723,38 +720,24 @@ func Compile(src string, opts ...Option) (*CompiledModule, error) {
 			return nil, fmt.Errorf("nvrtcx: incomplete cache preflight")
 		}
 		preflight = &p
-	}
-	compilerPath := nvrtc.Path
-	verifyIdentity := verifyLoadedCompilerIdentity
-	var major, minor int32
-	if preflight == nil {
-		major, minor, err = nvrtc.Version()
-		if err != nil {
-			return nil, fmt.Errorf("nvrtcx: compiler version: %w", err)
+		compiler = func() (CompilerIdentity, error) {
+			return CompilerIdentity{Major: p.major, Minor: p.minor, Path: p.path, Image: p.identity, Qualified: true}, nil
 		}
-	} else {
-		major, minor = preflight.major, preflight.minor
-		compilerPath = func() string { return preflight.path }
-		verifyIdentity = preflight.verify
 	}
+	tool, err := compiler()
+	if err != nil {
+		return nil, err
+	}
+	major, minor := tool.Major, tool.Minor
 	if !hasNVRTCCache(major, minor) {
 		cfg.flags = slices.DeleteFunc(cfg.flags, isNoCacheFlag)
 		sourceFlags = slices.DeleteFunc(sourceFlags, isNoCacheFlag)
 	}
-	var toolIdentity string
-	if preflight == nil {
-		var toolQualified bool
-		toolIdentity, toolQualified, err = loadedCompilerIdentity(compilerPath())
-		if err != nil {
-			return nil, err
-		}
-		if !toolQualified {
-			cfg.useCache = false
-		}
-	} else {
-		toolIdentity = preflight.identity
+	toolIdentity, toolQualified := tool.Image, tool.Qualified
+	if !toolQualified {
+		cfg.useCache = false
 	}
-	identity := fmt.Sprintf("nvrtc %d.%d %s %s output=%d cache=%q", major, minor, compilerPath(), toolIdentity, cfg.output, cacheMagic)
+	identity := fmt.Sprintf("nvrtc %d.%d %s %s output=%d cache=%q", major, minor, tool.Path, toolIdentity, cfg.output, cacheMagic)
 	inputKey := computeCacheKey(src, cfg.name, cfg.flags, cfg.headers)
 	inputKey = jitCacheKey(inputKey, cfg.jitOptions)
 	inputKey = computeCacheKey(inputKey, "name-expressions-v1", cfg.expressions, nil)
@@ -763,28 +746,55 @@ func Compile(src string, opts ...Option) (*CompiledModule, error) {
 		inputKey = computeCacheKey(inputKey, "external-deps-v1", []string{depKey}, nil)
 	}
 	key := compilerCacheKey(inputKey, identity)
+	reason := ""
+	if !allTracked {
+		reason = "dependency scan incomplete"
+	} else if !toolQualified {
+		reason = "loaded compiler identity unavailable"
+	}
+	id := Identity{Version: 1, Key: key, Reusable: allTracked && toolQualified, Reason: reason, Output: cfg.output, Options: append([]string(nil), sourceFlags...), JIT: cfg.jitOptions, Compiler: tool, Dependencies: append([]cudakernel.Dependency(nil), deps...)}
+	return &Prepared{src: src, raw: raw, cfg: copyOptions(cfg), sourceFlags: sourceFlags, identity: id, compiler: compiler, preflight: preflight}, nil
+}
+
+// Compile compiles the given CUDA C++ source code into a CompiledModule.
+// Source, filenames, header contents, and flags must not contain NUL bytes.
+// If program destruction fails, the returned error retains the native program
+// and implements io.Closer (reachable with errors.As). Call Close on that error
+// to retry cleanup. Such a result is not added to the compilation cache.
+func Compile(src string, opts ...Option) (*CompiledModule, error) {
+	p, err := Prepare(src, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return p.compile()
+}
+
+func (p *Prepared) compile() (*CompiledModule, error) {
+	src, cfg, sourceFlags := p.src, copyOptions(p.cfg), p.sourceFlags
+	key, deps := p.identity.Key, p.identity.Dependencies
+
 	if cfg.useCache {
 		if cached, ok := lookupCache(key); ok {
-			if err := verifyIdentity(compilerPath(), toolIdentity); err != nil {
+			if err := p.Revalidate(); err != nil {
 				return nil, err
 			}
 			return cached, nil
 		}
 	}
 
-	return singleFlightCompile(key, func() (result *CompiledModule, resultErr error) {
+	result, err := singleFlightCompile(key, func() (result *CompiledModule, resultErr error) {
 		// Recheck cache inside singleflight
 		if cfg.useCache {
 			if cached, ok := lookupCache(key); ok {
-				if err := verifyIdentity(compilerPath(), toolIdentity); err != nil {
+				if err := p.Revalidate(); err != nil {
 					return nil, err
 				}
 				return cached, nil
 			}
 		}
 
-		if preflight != nil {
-			return nil, preflight.miss
+		if p.preflight != nil {
+			return nil, p.preflight.miss
 		}
 
 		headers := make([]nvrtc.Header, 0, len(cfg.headers))
@@ -868,7 +878,7 @@ func Compile(src string, opts ...Option) (*CompiledModule, error) {
 			}
 			result, resultErr = finishCompilation(result, resultErr,
 				func() error { return prog.Destroy() },
-				func() error { return verifyLoadedCompilerIdentity(nvrtc.Path(), toolIdentity) }, cache)
+				p.Revalidate, cache)
 		}()
 
 		if err := compilerDiagnostic(compileErr, logErr, log); err != nil {
@@ -918,6 +928,15 @@ func Compile(src string, opts ...Option) (*CompiledModule, error) {
 
 		return res, nil
 	})
+	if err != nil {
+		return result, err
+	}
+	// Followers must validate their own inputs and context after waiting for
+	// the owner; the owner validated only its own preparation.
+	if err := p.Revalidate(); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 func resolveJITOptions(explicit, extracted cudakernel.JITOptions) cudakernel.JITOptions {
