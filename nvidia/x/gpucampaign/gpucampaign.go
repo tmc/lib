@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -55,8 +56,9 @@ type Runner struct {
 	// Health, if set, is called after a GPU phase fails. A non-nil error
 	// marks the GPU lost for the rest of the campaign.
 	Health func(context.Context) error
-	// Grace is how long a killed process group is given to exit before the
-	// runner stops waiting for its output; default one second.
+	// Grace is the cleanup window after cancellation or process exit; default
+	// one second. Linux shares it between exit observation and output drainage.
+	// Other platforms retain exec.Cmd's WaitDelay behavior.
 	Grace time.Duration
 
 	deadline time.Time
@@ -72,7 +74,8 @@ func NewRunner(budget time.Duration) *Runner {
 // Remaining returns the time left before the deadline.
 func (r *Runner) Remaining() time.Duration { return r.deadline.Sub(r.now()) }
 
-// Lost returns the health or terminal CUDA failure that stopped GPU phases, or "".
+// Lost returns the health, terminal CUDA, or unresolved-child failure that
+// stopped GPU phases, or "".
 func (r *Runner) Lost() string { return r.lost }
 
 // Run runs p and returns its receipt. It never returns an error: every
@@ -138,11 +141,14 @@ func (r *Runner) Run(ctx context.Context, p Phase) Result {
 const maxCapturedOutput = 1 << 20
 
 type boundedBuffer struct {
+	mu  sync.Mutex
 	buf bytes.Buffer
 	max int
 }
 
 func (b *boundedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	orig := len(p)
 	if rem := b.max - b.buf.Len(); rem > 0 {
 		if len(p) > rem {
@@ -151,6 +157,27 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 		b.buf.Write(p)
 	}
 	return orig, nil
+}
+
+// snapshot permits bounded raw-prefix custody when cleanup cannot be confirmed.
+func (b *boundedBuffer) snapshot() []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]byte(nil), b.buf.Bytes()...)
+}
+
+var errGroupUnconfirmed = errors.New("process group cleanup unconfirmed")
+var errGroupSignaled = errors.New("owned process group signal sent")
+
+// latchProcessError keeps an unresolved old child from being followed by GPU work.
+func (r *Runner) latchProcessError(err error) bool {
+	if !errors.Is(err, errGroupUnconfirmed) {
+		return false
+	}
+	if r.lost == "" {
+		r.lost = err.Error()
+	}
+	return true
 }
 
 func (r *Runner) exec(ctx context.Context, p Phase) (code int, timedOut bool, reason string, output []byte) {
@@ -173,15 +200,25 @@ func (r *Runner) exec(ctx context.Context, p Phase) (code int, timedOut bool, re
 	}
 	cmd.Stdout, cmd.Stderr = outWriter, outWriter
 	setProcessGroup(cmd)
-	cmd.Cancel = func() error { return killProcessGroup(cmd.Process) }
 	cmd.WaitDelay = r.Grace
 	if cmd.WaitDelay <= 0 {
 		cmd.WaitDelay = time.Second
 	}
-	err := cmd.Run()
-	output = capBuf.buf.Bytes()
+	err := runProcessGroup(ctx, cmd)
+	output = capBuf.snapshot()
+	if r.latchProcessError(err) {
+		if ctx.Err() == context.DeadlineExceeded {
+			return -1, true, fmt.Sprintf("cap %v expired; %v", p.Cap, err), output
+		}
+		code := -1
+		var exited *exec.ExitError
+		if errors.As(err, &exited) && exited.Exited() {
+			code = exited.ExitCode()
+		}
+		return code, false, err.Error(), output
+	}
 	if ctx.Err() == context.DeadlineExceeded {
-		return -1, true, fmt.Sprintf("cap %v expired; process group killed", p.Cap), output
+		return -1, true, processGroupDeadlineReason(err, p.Cap), output
 	}
 	if err == nil {
 		return 0, false, "", output

@@ -3,8 +3,12 @@
 // loses its GPU, overruns its time or crashes still says what ran.
 //
 // A [Runner] owns one monotonic deadline. A phase starts only if its whole cap
-// fits in the time left, runs in its own process group, and is killed with the
-// group when its cap expires, so compilers and other descendants die with it.
+// fits in the time left. On Unix it runs in its own process group; cancellation
+// attempts to stop that group. Group signalling does not contain children that
+// escape the group or guarantee termination when the kernel denies a signal.
+// On Linux the runner retains the unreaped leader until group cancellation is
+// quiescent. Unknown cleanup latches later GPU phases NOT_RUN. It requires sole
+// ownership of waiting for the child, without another or automatic reaper.
 // Before trusting a zero exit code or parsing JSON output, the runner inspects
 // the phase's output with [DetectTerminalCUDAError]; if a GPU phase logs a
 // terminal CUDA fault (illegal memory access, device-side assert, Xid, or lost
