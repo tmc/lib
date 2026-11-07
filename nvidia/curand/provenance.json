@@ -11,15 +11,15 @@
     "-headers-dir",
     "cuda-headers",
     "-output",
-    "curand"
+    "${OUTPUT_DIR}"
   ],
   "inputs": [
     {
       "path": "curand.h",
-      "sha256": "e1e56f0c668526253670f110b5c12171d099bdfff634ff1d0d9537e7c21c6c6e"
+      "sha256": "86cb0a012918ea37daa8bddaac5d63827343b76f8929e6f916d894b37d02bf45"
     }
   ],
-  "source_hash": "a18145c4a00c0a1c283c54aa47aa1ab8936ad55e3aee80b882bc2cbfd931420b",
+  "source_hash": "d203eac0f26089075b09e7a1e359de8c84760cb3ae1edc6837d1d67ac1ef3d8d",
   "limitations": [
     "Hash covers listed explicit header roots only, not transitive includes, docs, generator sources, toolchain or runtime compatibility.",
     "argv records portable argument names; host-specific paths are intentionally redacted.",

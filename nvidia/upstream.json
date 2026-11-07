@@ -5173,7 +5173,7 @@
           "-output",
           "${OUTPUT_DIR}"
         ],
-        "comparison": "All 12 retained generated Go outputs, including generated tests when emitted, equal selected package files. Handwritten files excluded.",
+        "comparison": "Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 08e2a50eb) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests.",
         "cwd": "${CODEGEN_REPO}",
         "dependency_inventory": {
           "argv": [
@@ -5288,7 +5288,7 @@
         "outputs": [
           {
             "path": "nvidia/curand/constants.gen.go",
-            "sha256": "fff67f08d9434bbcc46d20b87374b88f2e80a7ddce5dbf9e58003f0b77f94cfb"
+            "sha256": "eb77ec5328fd0faf203287e3377ece4c30aada82db16176b0ab8c2fc74ff3c4a"
           },
           {
             "path": "nvidia/curand/discrete_distribution.gen.go",
@@ -5333,7 +5333,11 @@
           },
           {
             "path": "nvidia/curand/provenance.gen.go",
-            "sha256": "67ff5af9a2cd3f9781619cb47276aecf3f2624a1ab441e1c102f4c45d5d89560"
+            "sha256": "afdd1eaa8cc608abfcadf9fa9dc41fed4ea8daf89aa5c4e9ab0c18a3e5ba88ad"
+          },
+          {
+            "path": "nvidia/curand/provenance.json",
+            "sha256": "fc66b0dc17de04787a885ecf1acbb9c8616273600c316d892b3b892c9dc7a1ee"
           },
           {
             "path": "nvidia/curand/result.gen.go",
@@ -5926,18 +5930,18 @@
       "header": {
         "path": "curand/curand.h",
         "repository": "headers",
-        "sha256": "e1e56f0c668526253670f110b5c12171d099bdfff634ff1d0d9537e7c21c6c6e"
+        "sha256": "86cb0a012918ea37daa8bddaac5d63827343b76f8929e6f916d894b37d02bf45"
       },
       "header_dependencies": [
         {
           "path": "cuda_crt/crt/host_config.h",
           "repository": "headers",
-          "sha256": "65f961e3ab30696260ea638335d0b67ea04f8c5fb9cb1267b9fa5e550f6beafd"
+          "sha256": "1a604ce8662bfbd92a548f080a0183adbf3e216e1fac9afdab8211858e533bae"
         },
         {
           "path": "cuda_crt/crt/host_defines.h",
           "repository": "headers",
-          "sha256": "dbabf0f8e8461362addf1bd4a04b6878923aa9be997352baf0bab7af7b9e47e1"
+          "sha256": "11b67879d28c09ee4b1aba1ebeeae7c62a0af7be8bcb6ffd499c34f10981e288"
         },
         {
           "path": "cuda_cudart/builtin_types.h",
@@ -5962,7 +5966,7 @@
         {
           "path": "cuda_cudart/cuda_runtime_api.h",
           "repository": "headers",
-          "sha256": "a848e416776a49904e8bace4bd377c0c5b379461e6bb2fb8accb7e6162c3a96d"
+          "sha256": "2c6732345e9662d91733f5e45fa9c76c955640ef02c4bf17ceb7f1bcc209d3de"
         },
         {
           "path": "cuda_cudart/device_types.h",
@@ -5977,12 +5981,12 @@
         {
           "path": "cuda_cudart/driver_types.h",
           "repository": "headers",
-          "sha256": "b37eb334124c5e43cfa2baa087aa128b44ddd8913da476ca0e92358d5d1be9c4"
+          "sha256": "601cc73210a046d029e25f189ade5d02004aaa6c045a5100be80b5d5e52b5e57"
         },
         {
           "path": "cuda_cudart/library_types.h",
           "repository": "headers",
-          "sha256": "7ccccd9cf42214386170704865517bbbf83702d6bbb5e0c0cba3fc3a48cbd29d"
+          "sha256": "f75e715c673c5058112b60a0f3ed9dc529150f641bd21d868a20612d1da77f5f"
         },
         {
           "path": "cuda_cudart/surface_types.h",
@@ -6012,15 +6016,15 @@
         {
           "path": "curand/curand.h",
           "repository": "headers",
-          "sha256": "e1e56f0c668526253670f110b5c12171d099bdfff634ff1d0d9537e7c21c6c6e"
+          "sha256": "86cb0a012918ea37daa8bddaac5d63827343b76f8929e6f916d894b37d02bf45"
         },
         {
           "path": "types/library_types.h",
           "repository": "headers",
-          "sha256": "7ccccd9cf42214386170704865517bbbf83702d6bbb5e0c0cba3fc3a48cbd29d"
+          "sha256": "f75e715c673c5058112b60a0f3ed9dc529150f641bd21d868a20612d1da77f5f"
         }
       ],
-      "note": "Regenerated 2026-09-08 from the recorded recipe. The only change is the Linux candidate list, which no longer ends with the unversioned libcurand.so; see the soname-pinning note in the cufft entry. Exported API is unchanged. Regenerated to add the post-load version gate: the loader calls this library's own version entry point once after binding symbols and refuses the load if the major does not match the declared soname major.",
+      "note": "Regenerated 2026-09-08 from the recorded recipe. The only change is the Linux candidate list, which no longer ends with the unversioned libcurand.so; see the soname-pinning note in the cufft entry. Exported API is unchanged. Regenerated to add the post-load version gate: the loader calls this library's own version entry point once after binding symbols and refuses the load if the major does not match the declared soname major. Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 08e2a50eb) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests.",
       "package": "github.com/tmc/lib/nvidia/curand",
       "repositories": {
         "codegen": {
@@ -6030,8 +6034,8 @@
           "note": "Regenerated at this commit for Go-style names (Get dropped, receiver prefixes trimmed, lowercase parameters), typed flags enums and []byte image parameters. Restamped for provenance argv recorded by base name, nvdec Destroy methods and LibraryPropertyType constants. Restamped at libgen 72ec663, which changed an internal/ffigen source; output unchanged. Restamped at libgen 8da282f, which changed an internal/ffigen source; output unchanged. Restamped at libgen 3a98258, which changed a generator source; output unchanged. Restamped at libgen 8d0f6db, which changed a generator source; output unchanged. Restamped at libgen 4d9ccca, which changed a generator source; output unchanged. Restamped at libgen de368ea, which changed a generator source; output unchanged. Regenerated at libgen 80aa768: methods drop the receiver words they repeat (SetOffset, SetOrdering). Restamped at libgen 8cdab9e, which changed a generator source; output unchanged. Restamped at libgen d99589a, which changed a generator source; output unchanged. Restamped at libgen bc4b7c9, which changed a generator source; output unchanged. Regenerated at libgen f14ae40 to drop scraped page chrome. Regenerated at libgen 266be11: out-params become results, driver.Dims, MemAlloc[T], nvrtc.Header. Regenerated at libgen 93cb27c: device pointers as driver.DevicePtr, streams as driver.Stream. regenerate at libgen 4222a55 regenerate at libgen 65f4987 regenerate at libgen b64b685 regenerate at libgen 50579d6 regenerate at libgen 0b6b362 regenerate at libgen 143fa41 regenerate at libgen e987d3a regenerate at libgen cb1116d regenerate at libgen fd74952f regenerate at libgen 8f63c92d regenerate at libgen ebad1633 regenerate at libgen dcfe7f39 regenerate at libgen 294fc372 regenerate at libgen b3dc359c Regenerated at libgen 936c8b2a: foreign word types call through ffi."
         },
         "headers": {
-          "commit": "a524c5ddc49f271aa2e0033d07de0c2b1920e835",
-          "tree": "91eadfc9e1d548a1c0688375bbb431f8e8847cc0",
+          "commit": "08e2a50ebb975d5e58e49cda3f8007963c70912d",
+          "tree": "c324a95f9a36945749120ea44571a41c702e81d2",
           "url": "https://github.com/tmc/cuda-headers.git"
         }
       },
