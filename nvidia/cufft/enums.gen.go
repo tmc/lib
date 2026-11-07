@@ -57,6 +57,8 @@ type Property int32
 const (
 	NvfftPlanPropertyInt64PatientJit        Property = 0x1
 	NvfftPlanPropertyInt64MaxNumHostThreads Property = 0x2
+	NvfftPlanPropertyInt64BluesteinOnly     Property = 0x3
+	NvfftPlanPropertyInt64DisableFma        Property = 0x4
 )
 
 // String returns the constant name, or a numeric representation for unknown values.
@@ -66,6 +68,10 @@ func (e Property) String() string {
 		return "NvfftPlanPropertyInt64PatientJit"
 	case NvfftPlanPropertyInt64MaxNumHostThreads:
 		return "NvfftPlanPropertyInt64MaxNumHostThreads"
+	case NvfftPlanPropertyInt64BluesteinOnly:
+		return "NvfftPlanPropertyInt64BluesteinOnly"
+	case NvfftPlanPropertyInt64DisableFma:
+		return "NvfftPlanPropertyInt64DisableFma"
 	}
 	return fmt.Sprintf("Property(%d)", e)
 }

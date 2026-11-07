@@ -1984,11 +1984,11 @@
           "-header",
           "${HEADERS_REPO}/cufft/cufft.h",
           "-upstream-version",
-          "12.2.0",
+          "12.4.0",
           "-output",
           "${OUTPUT_DIR}"
         ],
-        "comparison": "All 14 generated outputs reproduced byte for byte at libgen 08aac43. apidiff reports zero incompatible changes on linux/amd64, linux/arm64 and darwin/arm64. Device pointers and streams retain their driver types; Direction and version declarations are preserved. Generated layout tests cover Complex and DoubleComplex.",
+        "comparison": "Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 08e2a50eb) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests.",
         "cwd": "${CODEGEN_REPO}",
         "environment": {
           "GOWORK": "off",
@@ -2003,7 +2003,7 @@
           },
           {
             "path": "nvidia/cufft/enums.gen.go",
-            "sha256": "926d57f78ef09bd5a074cdc95248be95e50307237550f7c49359f1355a8611cb"
+            "sha256": "d3428ab25bcbceb0067c2ca16a4d50967cd961044337e470aa9995da77973c4c"
           },
           {
             "path": "nvidia/cufft/funcs.gen.go",
@@ -2039,7 +2039,11 @@
           },
           {
             "path": "nvidia/cufft/provenance.gen.go",
-            "sha256": "2f330c9f8b9ad4e1d44ad172ee83aa4584b8058400074ea460ddb4a808fc23d8"
+            "sha256": "b826112a8ef4885959cbb12070dae4207c23250df03220d15d34338128833ecb"
+          },
+          {
+            "path": "nvidia/cufft/provenance.json",
+            "sha256": "cabf44bc0f4a756d80b98d50a73a57d7fac047f8d124bcac13ca4525b0eb6006"
           },
           {
             "path": "nvidia/cufft/result.gen.go",
@@ -2048,10 +2052,6 @@
           {
             "path": "nvidia/cufft/types.gen.go",
             "sha256": "115c8f038e87b149b9c950b635117050f908e523eb370656347a6a39ae1d8b28"
-          },
-          {
-            "path": "nvidia/cufft/provenance.json",
-            "sha256": "c7f30c934423f145a126ab3f1a39b11c841fe7093076e49932c137d5e1badcd8"
           }
         ],
         "toolchain": {
@@ -2079,9 +2079,9 @@
       "header": {
         "path": "cufft/cufft.h",
         "repository": "headers",
-        "sha256": "7172df0d7581ff27d44f3d546c285f8804cd111537ee916b768d2e5f566ea272"
+        "sha256": "334d49c77101eec223d73266e145bd1432a784a233ddbac657166b43f223bbdd"
       },
-      "note": "Regenerated with cufft-survey at libgen 08aac43. Zero incompatible apidiff changes on linux/amd64, linux/arm64 and darwin/arm64; package tests and vet passed on the recorded targets. No native CUDA runtime qualification is implied.",
+      "note": "Regenerated with cufft-survey at libgen 08aac43. Zero incompatible apidiff changes on linux/amd64, linux/arm64 and darwin/arm64; package tests and vet passed on the recorded targets. No native CUDA runtime qualification is implied. Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 08e2a50eb) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests.",
       "package": "github.com/tmc/lib/nvidia/cufft",
       "repositories": {
         "codegen": {
@@ -2091,8 +2091,8 @@
           "url": "https://github.com/tmc/libgen.git"
         },
         "headers": {
-          "commit": "3d5d12b9ef20eb38a4570a872b77cd85b171545b",
-          "note": "The checkout carried unrelated uncommitted changes, so this commit does not identify the whole input tree; cufft/cufft.h was clean and its sha256 below is the exact input.",
+          "commit": "08e2a50ebb975d5e58e49cda3f8007963c70912d",
+          "tree": "c324a95f9a36945749120ea44571a41c702e81d2",
           "url": "https://github.com/tmc/cuda-headers.git"
         }
       },
@@ -2110,7 +2110,7 @@
         {
           "path": "cuda_crt/crt/host_defines.h",
           "repository": "headers",
-          "sha256": "dbabf0f8e8461362addf1bd4a04b6878923aa9be997352baf0bab7af7b9e47e1"
+          "sha256": "11b67879d28c09ee4b1aba1ebeeae7c62a0af7be8bcb6ffd499c34f10981e288"
         },
         {
           "path": "cuda_cudart/cuComplex.h",
@@ -2120,12 +2120,12 @@
         {
           "path": "cuda_cudart/driver_types.h",
           "repository": "headers",
-          "sha256": "b37eb334124c5e43cfa2baa087aa128b44ddd8913da476ca0e92358d5d1be9c4"
+          "sha256": "601cc73210a046d029e25f189ade5d02004aaa6c045a5100be80b5d5e52b5e57"
         },
         {
           "path": "cuda_cudart/library_types.h",
           "repository": "headers",
-          "sha256": "7ccccd9cf42214386170704865517bbbf83702d6bbb5e0c0cba3fc3a48cbd29d"
+          "sha256": "f75e715c673c5058112b60a0f3ed9dc529150f641bd21d868a20612d1da77f5f"
         },
         {
           "path": "cuda_cudart/vector_types.h",
@@ -2135,7 +2135,7 @@
         {
           "path": "cufft/cufft.h",
           "repository": "headers",
-          "sha256": "7172df0d7581ff27d44f3d546c285f8804cd111537ee916b768d2e5f566ea272"
+          "sha256": "334d49c77101eec223d73266e145bd1432a784a233ddbac657166b43f223bbdd"
         },
         {
           "path": "math/cuComplex.h",
@@ -2145,12 +2145,12 @@
         {
           "path": "runtime/driver_types.h",
           "repository": "headers",
-          "sha256": "915f0a66b668944cf34f6e2c1f88b4507789ffdc7905c98ec792e7c184cd12f2"
+          "sha256": "601cc73210a046d029e25f189ade5d02004aaa6c045a5100be80b5d5e52b5e57"
         },
         {
           "path": "types/library_types.h",
           "repository": "headers",
-          "sha256": "7ccccd9cf42214386170704865517bbbf83702d6bbb5e0c0cba3fc3a48cbd29d"
+          "sha256": "f75e715c673c5058112b60a0f3ed9dc529150f641bd21d868a20612d1da77f5f"
         }
       ]
     },
