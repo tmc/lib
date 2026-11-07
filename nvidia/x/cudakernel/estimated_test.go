@@ -29,6 +29,25 @@ func TestUnknownTargetGeometryIsMarked(t *testing.T) {
 	}
 }
 
+func TestRubinTargetGeometryIsUnread(t *testing.T) {
+	info, err := TargetSM("sm_107a")
+	if err != nil {
+		t.Fatalf("TargetSM(sm_107a): %v", err)
+	}
+	if info.Major != 10 || info.Minor != 7 || info.Suffix != "a" {
+		t.Fatalf("sm_107a identity = %d.%d%q, want 10.7a", info.Major, info.Minor, info.Suffix)
+	}
+	if !info.Estimated {
+		t.Fatal("sm_107a geometry is not marked Estimated")
+	}
+	if info.FeatureSource != "" {
+		t.Fatalf("sm_107a has an unsupported feature source %q", info.FeatureSource)
+	}
+	if _, err := ProbedTargetSM("sm_107a"); err == nil {
+		t.Fatal("ProbedTargetSM accepted unmeasured Rubin geometry")
+	}
+}
+
 // TestRecordedTargetsAreNotEstimated is the other half. If Estimated were set
 // everywhere, ProbedTargetSM would refuse everything and the marker would
 // carry no information -- a gate that rejects all input is not a gate.

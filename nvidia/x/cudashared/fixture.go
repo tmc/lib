@@ -16,7 +16,7 @@ func StagedCopyFixtureSource(target string, elements int) (string, error) {
 }
 
 func stagedCopyFixtureSource(target string, elements int, offset, sharedBytes int64) (string, error) {
-	if target != "sm_100a" && target != "sm_121a" {
+	if target != "sm_100a" && target != "sm_107" && target != "sm_107a" && target != "sm_121a" {
 		return "", fmt.Errorf("unsupported target %q", target)
 	}
 	if elements <= 0 {

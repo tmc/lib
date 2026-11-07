@@ -88,3 +88,24 @@ func TestFixtureSource(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestReductionFixtureRubinTargets(t *testing.T) {
+	g, err := New(Warp, driver.Dim3{X: 32, Y: 1, Z: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"sm_107", "sm_107a"} {
+		t.Run(target, func(t *testing.T) {
+			f, err := GenerateReductionFixtureForTarget(g, target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f.Target != target {
+				t.Fatalf("target = %q, want %q", f.Target, target)
+			}
+			if err := f.ValidateLaunch(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

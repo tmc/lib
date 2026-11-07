@@ -7,6 +7,20 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudadevicetable"
 )
 
+func TestRubinArchitectureSpellings(t *testing.T) {
+	for _, tt := range []struct {
+		input, want string
+	}{
+		{"sm_107", "sm_107"},
+		{"sm107", "sm_107"},
+		{"SM107A", "sm_107a"},
+	} {
+		if got := CanonicalArch(tt.input); got != tt.want {
+			t.Errorf("CanonicalArch(%q) = %q, want %q", tt.input, got, tt.want)
+		}
+	}
+}
+
 // TestEveryProbedTargetIsReachable is a regression test for a hand-written
 // map shadowing the evidence. knownProfiles listed five targets while the
 // feature table recorded eleven, so sm_103a and sm_110a were measured,
@@ -36,22 +50,21 @@ func TestEveryProbedTargetIsReachable(t *testing.T) {
 // Saying "does not support" for a target nobody probed is how a table's gap
 // becomes a hardware claim, and it is the same error the wgmma literals made.
 func TestUnmeasuredIsNotUnsupported(t *testing.T) {
-	unmeasured, err := ArchProfileFor("sm_130a")
-	if err != nil {
-		t.Fatalf("ArchProfileFor(sm_130a): %v", err)
-	}
-	if !unmeasured.Estimated {
-		t.Fatal("a target outside both tables is not marked Estimated")
-	}
-	err = unmeasured.ValidateFeature(FeatureWGMMA)
-	if err == nil {
-		t.Fatal("ValidateFeature succeeded for an unmeasured target")
-	}
-	if !strings.Contains(err.Error(), "cannot say") {
-		t.Errorf("unmeasured target reported as a rejection: %v", err)
-	}
-	if !strings.Contains(err.Error(), "cmd/cudadevicetable") {
-		t.Errorf("error does not name the way out: %v", err)
+	for _, target := range []string{ArchSM107, ArchSM107a, "sm_130a"} {
+		unmeasured, err := ArchProfileFor(target)
+		if err != nil {
+			t.Fatalf("ArchProfileFor(%s): %v", target, err)
+		}
+		if !unmeasured.Estimated {
+			t.Fatalf("%s is not marked Estimated", target)
+		}
+		if err := unmeasured.ValidateFeature(FeatureWGMMA); err == nil {
+			t.Fatalf("ValidateFeature succeeded for unmeasured target %s", target)
+		} else if !strings.Contains(err.Error(), "cannot say") {
+			t.Errorf("%s reported as a rejection: %v", target, err)
+		} else if !strings.Contains(err.Error(), "cmd/cudadevicetable") {
+			t.Errorf("%s error does not name the way out: %v", target, err)
+		}
 	}
 
 	// The contrast that gives the assertion meaning: a measured rejection

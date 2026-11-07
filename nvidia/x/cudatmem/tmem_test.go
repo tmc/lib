@@ -92,6 +92,18 @@ func TestTMEMRejectSM121(t *testing.T) {
 		t.Fatalf("sm121: %v", err)
 	}
 }
+
+func TestTMEMRejectsUnmeasuredRubin(t *testing.T) {
+	for _, target := range []Target{"sm_107", "sm_107a"} {
+		if _, err := ParseTarget(string(target)); !errors.Is(err, ErrUnsupportedTarget) {
+			t.Errorf("ParseTarget(%q) = %v, want ErrUnsupportedTarget", target, err)
+		}
+		if _, err := New(target); !errors.Is(err, ErrUnsupportedTarget) {
+			t.Errorf("New(%q) = %v, want ErrUnsupportedTarget", target, err)
+		}
+	}
+}
+
 func TestTMEMCollectiveParticipation(t *testing.T) {
 	a, _ := New(SM100A)
 	p, _ := a.AcquirePermit(32)

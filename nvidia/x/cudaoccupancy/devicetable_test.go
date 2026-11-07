@@ -114,6 +114,17 @@ func TestProbedArchitectureIsNotAliasedToAnother(t *testing.T) {
 	}
 }
 
+func TestUnmeasuredRubinIsNotGivenOccupancyGeometry(t *testing.T) {
+	for _, arch := range []string{"sm_107", "sm_107a"} {
+		if _, err := cudaoccupancy.LookupDevice(arch); err == nil {
+			t.Errorf("LookupDevice(%q) returned unmeasured occupancy geometry", arch)
+		}
+		if _, err := cudaoccupancy.LookupProbedDevice(arch); err == nil {
+			t.Errorf("LookupProbedDevice(%q) accepted unmeasured occupancy geometry", arch)
+		}
+	}
+}
+
 // TestProbedLookupRefusesDatasheetRows is the gate the Source field exists to
 // support. sm_90 and sm_121 render identically through LookupDevice -- same
 // fields, same types, no marker -- and exactly one of them has been confirmed

@@ -490,6 +490,11 @@ func TestSupportedArchitectures(t *testing.T) {
 	if !slices.Contains(archs134, "sm_90") {
 		t.Errorf("SupportedArchitectures(13.4) missing sm_90")
 	}
+	for _, arch := range []string{"sm_107", "sm_107a", "sm_107f"} {
+		if !slices.Contains(archs134, arch) {
+			t.Errorf("SupportedArchitectures(13.4) missing Rubin target %s", arch)
+		}
+	}
 	archs126 := SupportedArchitectures(V(12, 6))
 	if len(archs126) == 0 {
 		t.Fatal("SupportedArchitectures(12.6) returned empty")

@@ -25,14 +25,14 @@ func GenerateReductionFixture(group Group) (Fixture, error) {
 }
 
 // GenerateReductionFixtureForTarget emits the fixture for an explicitly
-// admitted SIMT target. Target names are kept as an allowlist until a
-// capability provider supplies newer target records.
+// admitted SIMT target. The fixture uses only ordinary warp operations; its
+// admission does not assert target-specific geometry or instruction support.
 func GenerateReductionFixtureForTarget(group Group, target string) (Fixture, error) {
 	if group.kind != Warp {
 		return Fixture{}, errors.New("reduction fixture requires a warp group")
 	}
 	switch target {
-	case "sm_90", "sm_90a", "sm_100", "sm_100a", "sm_121", "sm_121a":
+	case "sm_90", "sm_90a", "sm_100", "sm_100a", "sm_107", "sm_107a", "sm_121", "sm_121a":
 	default:
 		return Fixture{}, fmt.Errorf("unsupported reduction target %q", target)
 	}
@@ -60,7 +60,7 @@ func (f Fixture) ValidateLaunch() error {
 		return errors.New("invalid reduction fixture")
 	}
 	switch f.Target {
-	case "sm_90", "sm_90a", "sm_100", "sm_100a", "sm_121", "sm_121a":
+	case "sm_90", "sm_90a", "sm_100", "sm_100a", "sm_107", "sm_107a", "sm_121", "sm_121a":
 	default:
 		return errors.New("unsupported reduction fixture target")
 	}

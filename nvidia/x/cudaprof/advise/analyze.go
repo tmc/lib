@@ -117,10 +117,10 @@ func Analyze(cap *cudacapture.Capture) (*Report, error) {
 	auditPreciseFloatMath(cap, report, mathKernels, math, frames)
 
 	if disasm != nil {
+		// Do not substitute a measured architecture when capture metadata is
+		// absent. SASS pressure findings remain useful without it; occupancy
+		// must stay unread rather than borrow another GPU's limits.
 		arch := parseArchFromCapture(cap)
-		if arch == "" {
-			arch = "sm_121a"
-		}
 		for _, fn := range disasm.Functions {
 			var peakGPR, peakUGPR int
 			var peakGPRAddr, peakUGPRAddr uint64

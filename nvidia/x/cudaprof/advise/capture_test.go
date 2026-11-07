@@ -34,6 +34,14 @@ func TestAdvice_DetermineSMCountPrecedence(t *testing.T) {
 	}
 }
 
+func TestSMCountForRubinIsUnmeasured(t *testing.T) {
+	for _, arch := range []string{"sm_107", "sm_107a"} {
+		if got := smCountForArch(arch); got != 0 {
+			t.Errorf("smCountForArch(%q) = %d, want unread (0)", arch, got)
+		}
+	}
+}
+
 // TestCapturedGraphReplays measures the correlation-multiplicity signature that
 // stands in for CUPTI's dropped graphId. The two cases are the two arms of the
 // GB10 measurement the detector is derived from: the same kernel executed 20

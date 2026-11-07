@@ -129,3 +129,17 @@ func TestStageFixtureUsesPlanOffsetAndBytes(t *testing.T) {
 		t.Fatalf("fixture does not carry plan allocation: bytes=%d src=%q", bytes, src)
 	}
 }
+
+func TestStagedCopyFixtureRubinTargets(t *testing.T) {
+	for _, target := range []string{"sm_107", "sm_107a"} {
+		t.Run(target, func(t *testing.T) {
+			src, err := StagedCopyFixtureSource(target, 8)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(src, "cudashared fixture target="+target) {
+				t.Fatalf("fixture does not identify target %q", target)
+			}
+		})
+	}
+}

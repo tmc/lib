@@ -15,6 +15,8 @@ const (
 	ArchSM90a  = "sm_90a"
 	ArchSM100  = "sm_100"
 	ArchSM100a = "sm_100a"
+	ArchSM107  = "sm_107"
+	ArchSM107a = "sm_107a"
 	ArchSM121a = "sm_121a"
 )
 

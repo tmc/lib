@@ -18,6 +18,8 @@ func TestNormalize(t *testing.T) {
 		{"padded", "  sm_121  ", "sm_121"},
 		{"feature suffix", "sm_121a", "sm_121"},
 		{"feature suffix bare", "sm121a", "sm_121"},
+		{"rubin", "sm_107", "sm_107"},
+		{"rubin suffix", "SM107A", "sm_107"},
 		{"two digits", "sm_90", "sm_90"},
 		{"two digits suffixed", "sm_90a", "sm_90"},
 		{"empty", "", ""},
