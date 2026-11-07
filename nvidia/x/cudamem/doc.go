@@ -1,11 +1,13 @@
-// Package cudamem provides typed, memory-safe abstractions for GPU device allocations,
+// Package cudamem provides typed abstractions for GPU device allocations,
 // host-pinned memory, streaming I/O, and stream-ordered memory pools.
 //
 // # Generic Device Slices
 //
 // [Slice] represents a typed contiguous array allocated in GPU device memory.
-// It wraps a [driver.DevicePtr] with element-size and bounds information, preventing
-// out-of-bounds access and pointer arithmetic bugs.
+// It wraps a [driver.DevicePtr] with element-size and bounds information for
+// checked slicing and transfers. Raw pointers and kernel accesses remain the
+// caller's responsibility. A pinned host slice view is valid only until its
+// allocation is freed; callers must serialize access to that view with Free.
 //
 // # Grouped Allocations
 //
