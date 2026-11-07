@@ -8773,6 +8773,16 @@
             "sha256": "123e510af31e0fa0a09364dfc7ac7416a05841805fe0363364a7a2fc88123417"
           },
           {
+            "path": "nvidia/dcgm/error_codes.gen.go",
+            "sha256": "a1457662d16072ef90006fb858b41206f87c98aa93422d0f476144a530233a27",
+            "generation_recipe": "diagnostic-codes"
+          },
+          {
+            "path": "nvidia/dcgm/error_codes.provenance.json",
+            "sha256": "86262efc6ad2baa7a7b2233a47147cb164ca87971a146845e6ec9c4314124f5d",
+            "generation_recipe": "diagnostic-codes"
+          },
+          {
             "path": "nvidia/dcgm/fields.gen.go",
             "sha256": "f4d48932d01365d60095fdc1ba034be2ede8d711008cf71b8b4fcb7d7b66e68c"
           },
@@ -8856,6 +8866,59 @@
         "source_state": "Generator identity restamped to clean tracked libgen sources at 57ba48fc2c49acaf1dc24aa350ea4367499621ea; recorded outputs re-verified unchanged after test/config repairs.",
         "toolchain": {
           "go": "go version go1.27.0 darwin/arm64"
+        },
+        "auxiliary_generation": {
+          "diagnostic-codes": {
+            "argv": [
+              "go",
+              "run",
+              "./cmd/gen-dcgm",
+              "-headers",
+              "cmd/gen-dcgm/headers",
+              "-target",
+              "x86_64-unknown-linux-gnu",
+              "-output",
+              "${OUTPUT_DIR}"
+            ],
+            "cwd": "${LIBGEN_REPO}",
+            "generator_repository": {
+              "url": "https://github.com/tmc/libgen.git",
+              "base_commit": "3a6edfba56a9717093f7dbd176608413789f123e",
+              "source_state": "Tracked base commit archive plus the two uncommitted generator source changes listed below; unrelated worktree changes excluded.",
+              "patch_sha256": "57788bb295b284c476b0e159d0428de37b4501855a4a661e71becb4767992c4a"
+            },
+            "generator_sources": [
+              {
+                "path": "cmd/gen-dcgm/diagnostic_codes.go",
+                "sha256": "fd56efcfb0c8fca98b32cb07d4d9779eee49f1c79cbecbbdd95943aaf3f3a67e"
+              },
+              {
+                "path": "cmd/gen-dcgm/diagnostic_codes_test.go",
+                "sha256": "a6c178aa8522a8513023b336097369718c3b3528e7b362f89bca03b85be7bca5"
+              }
+            ],
+            "comparison": "Full owning generator executed in isolated source snapshot; only these auxiliary outputs incorporated. error_codes.gen.go byte-identical to existing integrated file. Historical API generation and loader records above are unchanged. Both auxiliary files reproduce byte-identically in a second owning-generator execution.",
+            "outputs": [
+              {
+                "path": "nvidia/dcgm/error_codes.gen.go",
+                "sha256": "a1457662d16072ef90006fb858b41206f87c98aa93422d0f476144a530233a27",
+                "generation_recipe": "diagnostic-codes"
+              },
+              {
+                "path": "nvidia/dcgm/error_codes.provenance.json",
+                "sha256": "86262efc6ad2baa7a7b2233a47147cb164ca87971a146845e6ec9c4314124f5d",
+                "generation_recipe": "diagnostic-codes"
+              }
+            ],
+            "toolchain": {
+              "go": "go version go1.27.0 darwin/arm64",
+              "clang": "Apple clang version 21.0.0 (clang-2100.1.1.101)"
+            },
+            "limitations": [
+              "Generator patch is uncommitted; no clean published generator revision claimed.",
+              "Input hashes and host generation do not establish DCGM runtime, native ABI or cross-host qualification."
+            ]
+          }
         }
       },
       "header": {
