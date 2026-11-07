@@ -6062,7 +6062,7 @@
           "-output",
           "${OUTPUT_DIR}"
         ],
-        "comparison": "All recorded outputs regenerated with the recorded recipe; package compile and API review recorded in the release receipt. GPU qualification is separate.",
+        "comparison": "Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 08e2a50eb) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests.",
         "cwd": "${CODEGEN_REPO}",
         "environment": {
           "GOWORK": "off",
@@ -6071,19 +6071,19 @@
         "outputs": [
           {
             "path": "nvidia/cusolver/constants.gen.go",
-            "sha256": "866040256bd054ff86f346d68fbc0f4799ed6f54e7e405db936b18386711ca6a"
+            "sha256": "e4adbf4fa900281cb669881f4362c6f5913baddbcfb3108190932527a39d1def"
           },
           {
             "path": "nvidia/cusolver/doc.gen.go",
-            "sha256": "78dab74862a0cdb75538c4586abca878cac9cbba6bd01ac7d5e25b8cac7e79b8"
+            "sha256": "b040dd149538880df4059b1bbb0fbccba963ae7ecda40bda03723d5dc23354a3"
           },
           {
             "path": "nvidia/cusolver/enums.gen.go",
-            "sha256": "5439b7f8ca0acc5a265019e4075408a3b46acb6cb3a6aeb1fefc6761f69c3e0f"
+            "sha256": "6c7a24ed73187de6a37db47d7c6f3c53c5e731a104fa7da0fbdc77bde8a68a28"
           },
           {
             "path": "nvidia/cusolver/funcs.gen.go",
-            "sha256": "615614f033165b818b670de7feeb6a58a5e5ffdbeeaf7ce30d9c3bc4d9836e79"
+            "sha256": "f07c785fe0803a9aa2c472d6f1fc1ac015718b0113da15004294c04aede1dc99"
           },
           {
             "path": "nvidia/cusolver/gesvdj_info.gen.go",
@@ -6091,7 +6091,7 @@
           },
           {
             "path": "nvidia/cusolver/handle.gen.go",
-            "sha256": "dc5d4916812b76b2f5af93be4f5d2bb428d1886b7539189e1b6993484bd59def"
+            "sha256": "ef70301b1fb9b0b4d43d7a3105e5a485de1a4e86b5c77b3e5b16d6e6e563daea"
           },
           {
             "path": "nvidia/cusolver/handles.gen.go",
@@ -6099,7 +6099,7 @@
           },
           {
             "path": "nvidia/cusolver/init.gen.go",
-            "sha256": "f8d21da511cf222bca4062c1a97ee0a1d873cdec28aeb2e5915d2a0cbc7bd541"
+            "sha256": "2a10bd3625a0c9f6aaad4853dec3cbcf46079d5d27470b5e7dd794351b52a22f"
           },
           {
             "path": "nvidia/cusolver/irs_infos.gen.go",
@@ -6131,11 +6131,11 @@
           },
           {
             "path": "nvidia/cusolver/provenance.gen.go",
-            "sha256": "179986ba97b9609b846415bf1417652d3801a839729909eaecc7bef04da96373"
+            "sha256": "abed9269f8d693ba78fcff1fcb044a04c2d09672b468475770f6cf1228213555"
           },
           {
             "path": "nvidia/cusolver/provenance.json",
-            "sha256": "1457859fd89299612a135bc3e0785da056df7c5d72ed1b8468396890e87451c9"
+            "sha256": "452883d9697fab3f18841575679b640e7657ecd4f6aa78f2cf0bac2a2220d46c"
           },
           {
             "path": "nvidia/cusolver/result.gen.go",
@@ -6158,9 +6158,9 @@
       "header": {
         "path": "cusolver/cusolverDn.h",
         "repository": "headers",
-        "sha256": "8d620eab0a3433baa9ee6309bec968633647a743c970bdc00a469eefab07f0e9"
+        "sha256": "30b3014bb728fef19dd740278cf56331f5abe9b75130f76c58d060a13089b344"
       },
-      "note": "The generator is cmd/cusolver-survey, not cmd/gen-nvidia, which has no cusolver API. The recipe was recovered by diffing a scratch regeneration against the committed package, then the package was regenerated to record this entry. That regeneration also pinned the Linux soname major: the loader no longer falls back to the unversioned libcusolver.so, which on a CUDA-12-only host silently bound a CUDA 12 library. Regenerated to add the post-load version gate: the loader calls this library's own version entry point once after binding symbols and refuses the load if the major does not match the declared soname major.",
+      "note": "The generator is cmd/cusolver-survey, not cmd/gen-nvidia, which has no cusolver API. The recipe was recovered by diffing a scratch regeneration against the committed package, then the package was regenerated to record this entry. That regeneration also pinned the Linux soname major: the loader no longer falls back to the unversioned libcusolver.so, which on a CUDA-12-only host silently bound a CUDA 12 library. Regenerated to add the post-load version gate: the loader calls this library's own version entry point once after binding symbols and refuses the load if the major does not match the declared soname major. Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 08e2a50eb) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests.",
       "package": "github.com/tmc/lib/nvidia/cusolver",
       "repositories": {
         "codegen": {
@@ -6170,8 +6170,8 @@
           "url": "https://github.com/tmc/libgen.git"
         },
         "headers": {
-          "commit": "61bf77642fad3b237dd956cc0d5040f0637e5241",
-          "note": "The checkout carried unrelated uncommitted changes, so this commit does not identify the whole input tree; the header below was clean and its sha256 is the exact input.",
+          "commit": "08e2a50ebb975d5e58e49cda3f8007963c70912d",
+          "tree": "c324a95f9a36945749120ea44571a41c702e81d2",
           "url": "https://github.com/tmc/cuda-headers.git"
         }
       },
@@ -6180,7 +6180,7 @@
         {
           "path": "cublas/cublas_api.h",
           "repository": "headers",
-          "sha256": "7a9fec18f54db0ef918af506b709385b3ca5290832b4c71a4716edbd6f47ce82"
+          "sha256": "c1b432ebf9d61aedfac3230c456c7501f7925a2e5a8951172f47bb58d2e093a4"
         },
         {
           "path": "cublas/cublas_v2.h",
@@ -6195,17 +6195,17 @@
         {
           "path": "cuda_cccl/nv/detail/__target_macros",
           "repository": "headers",
-          "sha256": "199a109be511df3611263605946d2d8af3e8561c639be25fdb19d0f71ca6e736"
+          "sha256": "122ed2d795b9c264fd54ec934468099a5f077301b5115e986fb332c71e5ee96b"
         },
         {
           "path": "cuda_cccl/nv/target",
           "repository": "headers",
-          "sha256": "913c0ee62523291cace9c9d25854eb3c009dd1f3fc108c92a0bc6e4a6aae0bb6"
+          "sha256": "3d2a36a0a837d6012962036e33e75701786f99e7956c93554b7c78d56f9d6abd"
         },
         {
           "path": "cuda_crt/crt/host_defines.h",
           "repository": "headers",
-          "sha256": "dbabf0f8e8461362addf1bd4a04b6878923aa9be997352baf0bab7af7b9e47e1"
+          "sha256": "11b67879d28c09ee4b1aba1ebeeae7c62a0af7be8bcb6ffd499c34f10981e288"
         },
         {
           "path": "cuda_cudart/builtin_types.h",
@@ -6220,12 +6220,12 @@
         {
           "path": "cuda_cudart/cuda_bf16.h",
           "repository": "headers",
-          "sha256": "5d5a824f1d4401189b501cd934067d3e5a20e58c6d5176ad99665a4843fa8e03"
+          "sha256": "f708c6dd9c3737a51def69029db5b1959a718efd7e1a757b444a7b571286eb8e"
         },
         {
           "path": "cuda_cudart/cuda_bf16.hpp",
           "repository": "headers",
-          "sha256": "c71f7902fc526861db301028ad8966dfd93a97dd9be802e5962821a73f373e27"
+          "sha256": "b51e9983ddef78e46e518abf541785dcbd6889e6fb86c5303a82fd31cf143e9b"
         },
         {
           "path": "cuda_cudart/cuda_device_runtime_api.h",
@@ -6235,7 +6235,7 @@
         {
           "path": "cuda_cudart/cuda_fp16.h",
           "repository": "headers",
-          "sha256": "2e34ed9c273f569a4600cfe30694a9c5a980b183fbcb33262fd6f1150c7f4927"
+          "sha256": "31eca36c73566489c6f745d448c4ed93538b6099894effba2f687898f866e64a"
         },
         {
           "path": "cuda_cudart/cuda_fp16.hpp",
@@ -6245,7 +6245,7 @@
         {
           "path": "cuda_cudart/cuda_runtime_api.h",
           "repository": "headers",
-          "sha256": "a848e416776a49904e8bace4bd377c0c5b379461e6bb2fb8accb7e6162c3a96d"
+          "sha256": "2c6732345e9662d91733f5e45fa9c76c955640ef02c4bf17ceb7f1bcc209d3de"
         },
         {
           "path": "cuda_cudart/device_types.h",
@@ -6255,12 +6255,12 @@
         {
           "path": "cuda_cudart/driver_types.h",
           "repository": "headers",
-          "sha256": "b37eb334124c5e43cfa2baa087aa128b44ddd8913da476ca0e92358d5d1be9c4"
+          "sha256": "601cc73210a046d029e25f189ade5d02004aaa6c045a5100be80b5d5e52b5e57"
         },
         {
           "path": "cuda_cudart/library_types.h",
           "repository": "headers",
-          "sha256": "7ccccd9cf42214386170704865517bbbf83702d6bbb5e0c0cba3fc3a48cbd29d"
+          "sha256": "f75e715c673c5058112b60a0f3ed9dc529150f641bd21d868a20612d1da77f5f"
         },
         {
           "path": "cuda_cudart/surface_types.h",
@@ -6290,17 +6290,17 @@
         {
           "path": "cusolver/cusolverDn.h",
           "repository": "headers",
-          "sha256": "8d620eab0a3433baa9ee6309bec968633647a743c970bdc00a469eefab07f0e9"
+          "sha256": "30b3014bb728fef19dd740278cf56331f5abe9b75130f76c58d060a13089b344"
         },
         {
           "path": "cusolver/cusolver_common.h",
           "repository": "headers",
-          "sha256": "42228fa7282c24c21f1844a9bcc43212f171b083afe10e8f232a24110b1c61b0"
+          "sha256": "f0b93b1847c5f9ee894ca3aeed03e3370cacd26687cb5a57e709232b840d78c6"
         },
         {
           "path": "types/library_types.h",
           "repository": "headers",
-          "sha256": "7ccccd9cf42214386170704865517bbbf83702d6bbb5e0c0cba3fc3a48cbd29d"
+          "sha256": "f75e715c673c5058112b60a0f3ed9dc529150f641bd21d868a20612d1da77f5f"
         }
       ]
     },

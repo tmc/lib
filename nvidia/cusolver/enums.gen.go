@@ -13,6 +13,7 @@ const (
 	CusolverdnGetrf       Function = 0
 	CusolverdnPotrf       Function = 1
 	CusolverdnSyevbatched Function = 2
+	CusolverdnGeqrf       Function = 3
 )
 
 // String returns the constant name, or a numeric representation for unknown values.
@@ -24,6 +25,8 @@ func (e Function) String() string {
 		return "CusolverdnPotrf"
 	case CusolverdnSyevbatched:
 		return "CusolverdnSyevbatched"
+	case CusolverdnGeqrf:
+		return "CusolverdnGeqrf"
 	}
 	return fmt.Sprintf("Function(%d)", e)
 }
@@ -93,6 +96,28 @@ func (e EigRange) String() string {
 		return "EigRangeV"
 	}
 	return fmt.Sprintf("EigRange(%d)", e)
+}
+
+// EigComp indicates the computational mode for eigen routines that compute eigenvalues and optionally eigenvectors, analogous to the compz argument in LAPACK. The values of [EigComp] correspond directly to the LAPACK compz argument. In LAPACK, compz is specified as a single character: 'N' means no eigenvectors are computed (eigenvalues only); 'I' means the eigenvector matrix is initialized to the identity and then updated by the routine; 'V' means the routine uses the matrix provided on entry and overwrites it with the product of that matrix and the orthogonal (or unitary) transformations accumulated during the computation. The cuSolver enumerants [EigCompN], [EigCompI], and [EigCompV] map to LAPACK 'N', 'I', and 'V' respectively.
+type EigComp int32
+
+const (
+	EigCompN EigComp = 10
+	EigCompI EigComp = 11
+	EigCompV EigComp = 12
+)
+
+// String returns the constant name, or a numeric representation for unknown values.
+func (e EigComp) String() string {
+	switch e {
+	case EigCompN:
+		return "EigCompN"
+	case EigCompI:
+		return "EigCompI"
+	case EigCompV:
+		return "EigCompV"
+	}
+	return fmt.Sprintf("EigComp(%d)", e)
 }
 
 // Norm represents cusolverNorm_t.

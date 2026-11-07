@@ -7733,6 +7733,148 @@ func (h Handle) Xgetrs(params Params, trans Operation, n int64, nrhs int64, data
 	return xgetrs(h, params, trans, n, nrhs, dataTypeA, a, lda, ipiv, dataTypeB, b, ldb, info)
 }
 
+// Xhetrf computes the factorization of a Hermitian indefinite matrix using the Bunch-Kaufman diagonal pivoting and the generic API interface.
+//
+// A is an n×n Hermitian matrix, only lower or upper part is meaningful. The input parameter uplo indicates which part of the matrix is used. If ipiv is NULL, no pivoting is performed, which is not numerically stable.
+// If input parameter uplo is CUBLAS_FILL_MODE_LOWER, only lower triangular part of A is processed, and replaced by lower triangular factor L and block diagonal matrix D. Each block of D is either a 1x1 or 2x2 block, depending on pivoting.
+// P*A*Pᴴ=L*D*Lᴴ
+// If input parameter uplo is CUBLAS_FILL_MODE_UPPER, only upper triangular part of A is processed, and replaced by upper triangular factor U and block diagonal matrix D.
+// P*A*Pᴴ=U*D*Uᴴ
+// where P is a permutation matrix determined by the pivoting sequence (returned in ipiv).
+// The user has to provide device and host work spaces which are pointed by input parameters bufferOnDevice and bufferOnHost. The input parameters workspaceInBytesOnDevice and workspaceInBytesOnHost are sizes in bytes of the device and host work spaces, and they are returned by [Handle.XhetrfBufferSize]. The other triangular part of the input matrix A may also be used as workspace.
+// If the Bunch-Kaufman factorization failed, i.e. A is singular, the output parameter info = i indicates that D(i,i) = 0, where i uses 1-based (Fortran) indexing, consistent with the value returned in info.
+// If output parameter info = -i (less than zero), the i-th parameter is wrong (not counting handle).
+// The output parameter ipiv contains the pivoting sequence. If ipiv(i) = k > 0, D(i,i) is a 1x1 block, and the i-th row/column of A is interchanged with the k-th row/column of A. If uplo is CUBLAS_FILL_MODE_UPPER and ipiv(i-1) = ipiv(i) = -m < 0, D(i-1:i,i-1:i) is a 2x2 block, and the (i-1)-th row/column is interchanged with the m-th row/column. If uplo is CUBLAS_FILL_MODE_LOWER and ipiv(i+1) = ipiv(i) = -m < 0, D(i:i+1,i:i+1) is a 2x2 block, and the (i+1)-th row/column is interchanged with the m-th row/column.
+// The user can combine [Handle.Xhetrf] and [Handle.Xhetrs] to complete a linear solver for a Hermitian indefinite system.
+// The generic API has two different types, dataTypeA is data type of the matrix A, computeType is compute type of the operation. As a Hermitian factorization, [Handle.Xhetrf] only supports the following two combinations.
+// Valid combination of data type and compute type
+//
+//	DataTypeA   ComputeType  Meaning
+//	CUDA_C_32F  CUDA_C_32F   CHETRF
+//	CUDA_C_64F  CUDA_C_64F   ZHETRF
+//
+// Parameters:
+//   - params: Structure with information collected by [Params.SetAdvOptions]
+//   - uplo: Indicates if matrix A lower or upper part is stored, the other part is not referenced
+//   - n: Number of rows and columns of matrix A
+//   - dataTypeA: Data type of array A
+//   - a: Array of dimension lda * n with lda not less than max(1,n). On exit, overwritten by the factors D and L or U. The other triangular part may be used as workspace
+//   - lda: Leading dimension of two-dimensional array used to store matrix A
+//   - ipiv: Array of size at least n, containing pivot indices. To perform no pivoting, set the argument NULL
+//   - computeType: Data type of computation
+//   - bufferOnDevice: Device workspace. Array of type void of size workspaceInBytesOnDevice bytes
+//   - workspaceInBytesOnDevice: Size in bytes of bufferOnDevice, returned by [Handle.XhetrfBufferSize]
+//   - bufferOnHost: Host workspace. Array of type void of size workspaceInBytesOnHost bytes
+//   - workspaceInBytesOnHost: Size in bytes of bufferOnHost, returned by [Handle.XhetrfBufferSize]
+//   - info: If info = 0, the factorization is successful. If info = -i, the i-th parameter is wrong (not counting handle). If info = i, D(i,i) = 0
+//
+// Errors:
+//   - [ErrInternalError]: An internal operation failed.
+//   - [ErrInvalidValue]: Invalid parameters were passed ( n<0 or lda<max(1,n)).
+//   - [ErrMatrixTypeNotSupported]: Data type is not supported.
+//   - [ErrNotInitialized]: The library was not initialized.
+//
+// Wraps cusolverDnXhetrf.
+func (h Handle) Xhetrf(params Params, uplo FillMode, n int64, dataTypeA DataType, a driver.DevicePtr, lda int64, ipiv driver.DevicePtr, computeType DataType, bufferOnDevice driver.DevicePtr, workspaceInBytesOnDevice uint, bufferOnHost uintptr, workspaceInBytesOnHost uint, info driver.DevicePtr) error {
+	return xhetrf(h, params, uplo, n, dataTypeA, a, lda, ipiv, computeType, bufferOnDevice, workspaceInBytesOnDevice, bufferOnHost, workspaceInBytesOnHost, info)
+}
+
+// XhetrfBufferSize returns the workspace sizes, in bytes, for [Handle.Xhetrf].
+//
+//   - params: Structure with information collected by [Params.SetAdvOptions]
+//   - uplo: Indicates if matrix A lower or upper part is stored, the other part is not referenced
+//   - n: Number of rows and columns of matrix A
+//   - dataTypeA: Data type of array A
+//   - a: Array of dimension lda * n with lda not less than max(1,n). On exit, overwritten by the factors D and L or U. The other triangular part may be used as workspace
+//   - lda: Leading dimension of two-dimensional array used to store matrix A
+//   - ipiv: Array of size at least n, containing pivot indices. To perform no pivoting, set the argument NULL
+//   - computeType: Data type of computation
+//   - workspaceInBytesOnDevice: Size of bufferOnDevice, in bytes
+//   - workspaceInBytesOnHost: Size of bufferOnHost, in bytes
+//
+// Errors:
+//   - [ErrInternalError]: An internal operation failed.
+//   - [ErrInvalidValue]: Invalid parameters were passed ( n<0 or lda<max(1,n)).
+//   - [ErrMatrixTypeNotSupported]: Data type is not supported.
+//   - [ErrNotInitialized]: The library was not initialized.
+//
+// Wraps cusolverDnXhetrfBufferSize, bound as cusolverDnXhetrf_bufferSize.
+func (h Handle) XhetrfBufferSize(params Params, uplo FillMode, n int64, dataTypeA DataType, a driver.DevicePtr, lda int64, ipiv driver.DevicePtr, computeType DataType, workspaceInBytesOnDevice *uint, workspaceInBytesOnHost *uint) error {
+	return xhetrfBufferSize(h, params, uplo, n, dataTypeA, a, lda, ipiv, computeType, workspaceInBytesOnDevice, workspaceInBytesOnHost)
+}
+
+// Xhetrs solves a system of linear equations with a Hermitian indefinite coefficient matrix using the generic API interface.
+//
+// A contains the factorization from [Handle.Xhetrf], only lower or upper part is meaningful, the other part is not touched.
+// If input parameter uplo is CUBLAS_FILL_MODE_LOWER, the details of the factorization are stored as:
+// A=L*D*Lᴴ
+// If input parameter uplo is CUBLAS_FILL_MODE_UPPER, the details of the factorization are stored as:
+// A=U*D*Uᴴ
+// The user has to provide the pivot indices that can be obtained by [Handle.Xhetrf] as well as device and host work spaces which are pointed by input parameters bufferOnDevice and bufferOnHost. The input parameters workspaceInBytesOnDevice and workspaceInBytesOnHost are sizes in bytes of the device and host work spaces, and they are returned by [Handle.XhetrsBufferSize]. To factorize and solve the Hermitian system without pivoting, the user should set ipiv = NULL when calling [Handle.Xhetrf] and [Handle.Xhetrs].
+// If output parameter info = -i (less than zero), the i-th parameter is wrong (not counting handle).
+// The generic API has two different types, dataTypeA is data type of the matrix A, dataTypeB is data type of the matrix B. As a Hermitian solver, [Handle.Xhetrs] only supports the following two combinations.
+// Valid combination of data type and compute type
+//
+//	DataTypeA   DataTypeB   Meaning
+//	CUDA_C_32F  CUDA_C_32F  CHETRS
+//	CUDA_C_64F  CUDA_C_64F  ZHETRS
+//
+// Parameters:
+//   - params: Structure with information collected by [Params.SetAdvOptions]
+//   - uplo: Indicates if matrix A lower or upper part is stored, the other part is not referenced
+//   - n: Number of rows and columns of matrix A
+//   - nrhs: Number of right-hand sides
+//   - dataTypeA: Data type of array A
+//   - a: Array of dimension lda * n with lda not less than max(1,n). Factorization returned by [Handle.Xhetrf]; not modified
+//   - lda: Leading dimension of two-dimensional array used to store matrix A
+//   - ipiv: Array of size at least n, containing pivot indices produced by [Handle.Xhetrf]. To solve the system without pivoting, set the argument NULL
+//   - dataTypeB: Data type of array B
+//   - b: Array of dimension ldb * nrhs with ldb not less than max(1,n). On exit, overwritten by the solution X
+//   - ldb: Leading dimension of two-dimensional array used to store matrix B
+//   - bufferOnDevice: Device workspace. Array of type void of size workspaceInBytesOnDevice bytes
+//   - workspaceInBytesOnDevice: Size in bytes of bufferOnDevice, returned by [Handle.XhetrsBufferSize]
+//   - bufferOnHost: Host workspace. Array of type void of size workspaceInBytesOnHost bytes
+//   - workspaceInBytesOnHost: Size in bytes of bufferOnHost, returned by [Handle.XhetrsBufferSize]
+//   - info: If info = -i (less than zero), the i-th parameter is wrong (not counting handle). Otherwise, info = 0 indicates all parameters are valid
+//
+// Errors:
+//   - [ErrInternalError]: An internal operation failed.
+//   - [ErrInvalidValue]: Invalid parameters were passed ( n<0 or lda<max(1,n)).
+//   - [ErrMatrixTypeNotSupported]: Data type is not supported.
+//   - [ErrNotInitialized]: The library was not initialized.
+//
+// Wraps cusolverDnXhetrs.
+func (h Handle) Xhetrs(params Params, uplo FillMode, n int64, nrhs int64, dataTypeA DataType, a driver.DevicePtr, lda int64, ipiv driver.DevicePtr, dataTypeB DataType, b driver.DevicePtr, ldb int64, bufferOnDevice driver.DevicePtr, workspaceInBytesOnDevice uint, bufferOnHost uintptr, workspaceInBytesOnHost uint, info driver.DevicePtr) error {
+	return xhetrs(h, params, uplo, n, nrhs, dataTypeA, a, lda, ipiv, dataTypeB, b, ldb, bufferOnDevice, workspaceInBytesOnDevice, bufferOnHost, workspaceInBytesOnHost, info)
+}
+
+// XhetrsBufferSize returns the workspace sizes, in bytes, for [Handle.Xhetrs].
+//
+//   - params: Structure with information collected by [Params.SetAdvOptions]
+//   - uplo: Indicates if matrix A lower or upper part is stored, the other part is not referenced
+//   - n: Number of rows and columns of matrix A
+//   - nrhs: Number of right-hand sides
+//   - dataTypeA: Data type of array A
+//   - a: Array of dimension lda * n with lda not less than max(1,n). Factorization returned by [Handle.Xhetrf]; not modified
+//   - lda: Leading dimension of two-dimensional array used to store matrix A
+//   - ipiv: Array of size at least n, containing pivot indices produced by [Handle.Xhetrf]. To solve the system without pivoting, set the argument NULL
+//   - dataTypeB: Data type of array B
+//   - b: Array of dimension ldb * nrhs with ldb not less than max(1,n). On exit, overwritten by the solution X
+//   - ldb: Leading dimension of two-dimensional array used to store matrix B
+//   - workspaceInBytesOnDevice: Size of bufferOnDevice, in bytes
+//   - workspaceInBytesOnHost: Size of bufferOnHost, in bytes
+//
+// Errors:
+//   - [ErrInternalError]: An internal operation failed.
+//   - [ErrInvalidValue]: Invalid parameters were passed ( n<0 or lda<max(1,n)).
+//   - [ErrMatrixTypeNotSupported]: Data type is not supported.
+//   - [ErrNotInitialized]: The library was not initialized.
+//
+// Wraps cusolverDnXhetrsBufferSize, bound as cusolverDnXhetrs_bufferSize.
+func (h Handle) XhetrsBufferSize(params Params, uplo FillMode, n int64, nrhs int64, dataTypeA DataType, a driver.DevicePtr, lda int64, ipiv driver.DevicePtr, dataTypeB DataType, b driver.DevicePtr, ldb int64, workspaceInBytesOnDevice *uint, workspaceInBytesOnHost *uint) error {
+	return xhetrsBufferSize(h, params, uplo, n, nrhs, dataTypeA, a, lda, ipiv, dataTypeB, b, ldb, workspaceInBytesOnDevice, workspaceInBytesOnHost)
+}
+
 // Xlarft forms the triangular factor T of a real block reflector H of order n, which is defined as a product of k elementary reflectors.
 //
 // If:
@@ -7806,6 +7948,85 @@ func (h Handle) Xlarft(params Params, direct DirectMode, storev StorevMode, n in
 // Wraps cusolverDnXlarftBufferSize, bound as cusolverDnXlarft_bufferSize.
 func (h Handle) XlarftBufferSize(params Params, direct DirectMode, storev StorevMode, n int64, k int64, dataTypeV DataType, v driver.DevicePtr, ldv int64, dataTypeTau DataType, tau driver.DevicePtr, dataTypeT DataType, t driver.DevicePtr, ldt int64, computeType DataType) (workspaceInBytesOnDevice uint, workspaceInBytesOnHost uint, err error) {
 	return xlarftBufferSize(h, params, direct, storev, n, k, dataTypeV, v, ldv, dataTypeTau, tau, dataTypeT, t, ldt, computeType)
+}
+
+// Xpolar computes the polar decomposition of an m×n matrix A (where m≥n).
+//
+// The polar decomposition is written A=Uₚ⋅H, where Uₚ is an m×n matrix with orthonormal columns and H is an n×n Hermitian positive semidefinite matrix.
+// [Handle.Xpolar] uses the QDWH (QR-based Dynamically Weighted Halley) iteration [14][16] to compute Uₚ. The QDWH iteration converges cubically and requires at most ~6 iterations. For ill-conditioned or rank-deficient matrices A, the routine adds a small perturbation ξ to ensure the polar decomposition converges correctly. The output parameter dResNrm reports the magnitude of the residual ‖A−Uₚ⋅H‖₂.
+// The user has to provide device and host working spaces which are pointed by input parameters bufferOnDevice and bufferOnHost. The input parameters workspaceInBytesOnDevice (and workspaceInBytesOnHost) is size in bytes of the device (and host) working space, and it is returned by [Handle.XpolarBufferSize].
+// If output parameter info = -i (less than zero), the i-th parameter is wrong (not counting handle).
+// Currently, [Handle.Xpolar] supports only the default algorithm.
+// Algorithms supported by [Handle.Xpolar]
+//   - [Alg0], the zero value: Default algorithm.
+//
+// Remark 1: If H is NULL, computation of H is skipped.
+// Remark 2: uplo = CUBLAS_FILL_MODE_UPPER treats A as upper triangular, saving one QR decomposition. CUBLAS_FILL_MODE_LOWER is not supported.
+// Remark 3: dResNrm serves dual purpose. On input, if *dResNrm >= 0, it overrides the perturbation ξ (skipping automatic search). On output, it reports the residual norm ‖A−Uₚ⋅H‖₂.
+// The generic API has three different types, dataTypeA is data type of the matrix A, dataTypeH is data type of the matrix H, and computeType is compute type of the operation. [Handle.Xpolar] only supports the following four combinations:
+// Valid combination of data type and compute type
+//
+//	DataTypeA   DataTypeH   ComputeType  Meaning
+//	CUDA_R_32F  CUDA_R_32F  CUDA_R_32F   SPOLAR
+//	CUDA_R_64F  CUDA_R_64F  CUDA_R_64F   DPOLAR
+//	CUDA_C_32F  CUDA_C_32F  CUDA_C_32F   CPOLAR
+//	CUDA_C_64F  CUDA_C_64F  CUDA_C_64F   ZPOLAR
+//
+// Parameters:
+//   - params: Structure with information collected by [Params.SetAdvOptions]
+//   - uplo: Specifies the structure of matrix A. uplo = CUBLAS_FILL_MODE_UPPER : A is upper triangular, saving one QR decomposition. uplo = CUBLAS_FILL_MODE_FULL : A is a general matrix. CUBLAS_FILL_MODE_LOWER is not supported
+//   - m: Number of rows of matrix A, m >= n >= 0
+//   - n: Number of columns of matrix A
+//   - dataTypeA: Data type of array A
+//   - a: Array of dimension lda * n with lda is not less than max(1,m). On exit, A is overwritten with the unitary polar factor Uₚ with orthonormal columns
+//   - lda: Leading dimension of two-dimensional array used to store matrix A. lda >= max(1,m)
+//   - dataTypeH: Data type of array H. Must equal dataTypeA
+//   - h: Array of dimension ldh * n with ldh is not less than max(1,n). n×n Hermitian positive semidefinite factor. If H is NULL, computation of H is skipped
+//   - ldh: Leading dimension of two-dimensional array used to store matrix H. ldh >= max(1,n) when H is not NULL
+//   - computeType: Data type of computation. Must equal dataTypeA
+//   - bufferOnDevice: Device workspace. Array of type void of size workspaceInBytesOnDevice bytes
+//   - workspaceInBytesOnDevice: Size in bytes of bufferOnDevice, returned by [Handle.XpolarBufferSize]
+//   - bufferOnHost: Host workspace. Array of type void of size workspaceInBytesOnHost bytes
+//   - workspaceInBytesOnHost: Size in bytes of bufferOnHost, returned by [Handle.XpolarBufferSize]
+//   - dResNrm: On input, if *dResNrm >= 0, it overrides the perturbation ξ (skipping automatic search). On output, reports ‖A−Uₚ⋅H‖₂
+//   - dANrmF: ‖A‖_(F) (Frobenius norm of A). If NULL, the computation is skipped
+//   - dRcond: Reciprocal condition number 1/cond(A,fro). If NULL, the computation is skipped. Undefined if a user-supplied ξ>0 was provided via dResNrm
+//   - dInfo: If info = 0, the operation is successful. If info = -i, the i-th parameter is wrong (not counting handle). If info = 1, the algorithm failed to find rcond > 1.e-15 by adding perturbation. If info = 10, the algorithm failed to converge within 10 iterations
+//
+// Errors:
+//   - [ErrInternalError]: An internal operation failed.
+//   - [ErrInvalidValue]: Invalid parameters were passed ( m<0, or n<0, or m<n, or lda < max(1,m), or ldh < max(1,n) when H is not NULL, or uplo is CUBLAS_FILL_MODE_LOWER, or dataTypeH != dataTypeA, or computeType != dataTypeA).
+//   - [ErrNotInitialized]: The library was not initialized.
+//
+// Wraps cusolverDnXpolar.
+func (ha Handle) Xpolar(params Params, uplo FillMode, m int64, n int64, dataTypeA DataType, a driver.DevicePtr, lda int64, dataTypeH DataType, h driver.DevicePtr, ldh int64, computeType DataType, bufferOnDevice driver.DevicePtr, workspaceInBytesOnDevice uint, bufferOnHost uintptr, workspaceInBytesOnHost uint, dResNrm driver.DevicePtr, dANrmF driver.DevicePtr, dRcond driver.DevicePtr, dInfo driver.DevicePtr) error {
+	return xpolar(ha, params, uplo, m, n, dataTypeA, a, lda, dataTypeH, h, ldh, computeType, bufferOnDevice, workspaceInBytesOnDevice, bufferOnHost, workspaceInBytesOnHost, dResNrm, dANrmF, dRcond, dInfo)
+}
+
+// XpolarBufferSize returns the workspace sizes, in bytes, for [Handle.Xpolar].
+//
+//   - params: Structure with information collected by [Params.SetAdvOptions]
+//   - uplo: Specifies the structure of matrix A. uplo = CUBLAS_FILL_MODE_UPPER : A is upper triangular, saving one QR decomposition. uplo = CUBLAS_FILL_MODE_FULL : A is a general matrix. CUBLAS_FILL_MODE_LOWER is not supported
+//   - m: Number of rows of matrix A, m >= n >= 0
+//   - n: Number of columns of matrix A
+//   - dataTypeA: Data type of array A
+//   - a: Array of dimension lda * n with lda is not less than max(1,m). On exit, A is overwritten with the unitary polar factor Uₚ with orthonormal columns
+//   - lda: Leading dimension of two-dimensional array used to store matrix A. lda >= max(1,m)
+//   - dataTypeH: Data type of array H. Must equal dataTypeA
+//   - h: Array of dimension ldh * n with ldh is not less than max(1,n). n×n Hermitian positive semidefinite factor. If H is NULL, computation of H is skipped
+//   - ldh: Leading dimension of two-dimensional array used to store matrix H. ldh >= max(1,n) when H is not NULL
+//   - computeType: Data type of computation. Must equal dataTypeA
+//   - workspaceInBytesOnDevice: Size of bufferOnDevice, in bytes
+//   - workspaceInBytesOnHost: Size of bufferOnHost, in bytes
+//
+// Errors:
+//   - [ErrInternalError]: An internal operation failed.
+//   - [ErrInvalidValue]: Invalid parameters were passed ( m<0, or n<0, or m<n, or lda < max(1,m), or ldh < max(1,n) when H is not NULL, or uplo is CUBLAS_FILL_MODE_LOWER, or dataTypeH != dataTypeA, or computeType != dataTypeA).
+//   - [ErrNotInitialized]: The library was not initialized.
+//
+// Wraps cusolverDnXpolarBufferSize, bound as cusolverDnXpolar_bufferSize.
+func (ha Handle) XpolarBufferSize(params Params, uplo FillMode, m int64, n int64, dataTypeA DataType, a driver.DevicePtr, lda int64, dataTypeH DataType, h driver.DevicePtr, ldh int64, computeType DataType, workspaceInBytesOnDevice *uint, workspaceInBytesOnHost *uint) error {
+	return xpolarBufferSize(ha, params, uplo, m, n, dataTypeA, a, lda, dataTypeH, h, ldh, computeType, workspaceInBytesOnDevice, workspaceInBytesOnHost)
 }
 
 // Xpotrf computes the Cholesky factorization of a Hermitian positive-definite matrix using the generic API interface.
@@ -7918,6 +8139,78 @@ func (h Handle) XpotrfBufferSize(params Params, uplo FillMode, n int64, dataType
 // Wraps cusolverDnXpotrs.
 func (h Handle) Xpotrs(params Params, uplo FillMode, n int64, nrhs int64, dataTypeA DataType, a driver.DevicePtr, lda int64, dataTypeB DataType, b driver.DevicePtr, ldb int64, info driver.DevicePtr) error {
 	return xpotrs(h, params, uplo, n, nrhs, dataTypeA, a, lda, dataTypeB, b, ldb, info)
+}
+
+// Xstedc computes all eigenvalues and (optionally) eigenvectors of a real symmetric tridiagonal matrix using the divide and conquer algorithm.
+//
+// This function corresponds to the LAPACK routine STEDC.
+// The symmetric tridiagonal matrix is defined by the diagonal elements in vector D (length n) and the subdiagonal elements in vector E (length n-1). On successful completion, D contains the eigenvalues in ascending order.
+// The user has to provide device and host working spaces which are pointed to by input parameters bufferOnDevice and bufferOnHost. The input parameter workspaceInBytesOnDevice (and workspaceInBytesOnHost) is the size in bytes of the device (and host) working space, and it is returned by [Handle.XstedcBufferSize].
+// If output parameter info = -i (less than zero), the i-th parameter is wrong (not counting handle). If info = i (greater than zero), the algorithm did not converge and failed to compute all eigenvalues.
+// The parameter compz specifies the computational mode: [EigCompN] compute only the eigenvalues; [EigCompI] compute eigenvalues and eigenvectors of the tridiagonal matrix; [EigCompV] compute eigenvalues and eigenvectors as the product of the input matrix Z and the unitary transformations applied during STEDC; typically Z is on entry the unitary matrix produced by SYTRD, and then on exit Z holds the eigenvectors of the original matrix.
+// Currently, [Handle.Xstedc] supports only the default algorithm.
+// Algorithms supported by [Handle.Xstedc]
+//   - [Alg0], the zero value: Default algorithm.
+//
+// The generic API uses dataTypeDE for the data type of the vectors D and E, dataTypeZ for the matrix Z, and computeType for the compute type of the operation. [Handle.Xstedc] only supports the following four combinations:.
+// Valid combination of data type and compute type
+//
+//	DataTypeDE  DataTypeZ   ComputeType  Meaning
+//	CUDA_R_32F  CUDA_R_32F  CUDA_R_32F   SSTEDC
+//	CUDA_R_64F  CUDA_R_64F  CUDA_R_64F   DSTEDC
+//	CUDA_R_32F  CUDA_C_32F  CUDA_C_32F   CSTEDC
+//	CUDA_R_64F  CUDA_C_64F  CUDA_C_64F   ZSTEDC
+//
+// Parameters:
+//   - params: Structure with information collected by [Params.SetAdvOptions]
+//   - compz: Computational mode: [EigCompN] compute only eigenvalues; [EigCompI] compute eigenvalues and eigenvectors of the tridiagonal matrix; [EigCompV] compute eigenvalues and eigenvectors as Z*Q; Z is typically from SYTRD
+//   - n: Problem size. Vector D has length n, vector E has length n-1, and matrix Z is n by n
+//   - dataTypeDE: Data type of vectors D and E
+//   - d: Vector of length n. On input, the diagonal elements of the tridiagonal matrix. On output, if successful, the eigenvalues in ascending order
+//   - e: Vector of length n-1. On input, the subdiagonal elements of the tridiagonal matrix. On output, the contents are destroyed
+//   - dataTypeZ: Data type of array Z
+//   - z: Array of dimension ldz * n. If compz = [EigCompN], Z is not referenced. If compz = [EigCompI], Z holds the eigenvectors of the tridiagonal matrix. If compz = [EigCompV], Z is overwritten with Z*Q ( Q = unitary from STEDC; Z typically from SYTRD)
+//   - ldz: Leading dimension of two-dimensional array used to store matrix Z. If compz = [EigCompI] or [EigCompV] ldz >= max(1,n). Otherwise, ldz >= 1
+//   - computeType: Data type of computation
+//   - bufferOnDevice: Device workspace. Array of type void of size workspaceInBytesOnDevice bytes
+//   - workspaceInBytesOnDevice: Size in bytes of bufferOnDevice, returned by [Handle.XstedcBufferSize]
+//   - bufferOnHost: Host workspace. Array of type void of size workspaceInBytesOnHost bytes
+//   - workspaceInBytesOnHost: Size in bytes of bufferOnHost, returned by [Handle.XstedcBufferSize]
+//   - info: If info = 0, the operation is successful. If info = -i, the i-th parameter is wrong (not counting handle). If info = i ( i > 0), the algorithm failed to converge and did not compute all eigenvalues
+//
+// Errors:
+//   - [ErrInternalError]: An internal operation failed.
+//   - [ErrInvalidValue]: Invalid parameters were passed (e.g. n<0, or ldz<max(1,n) when compz is [EigCompI] or [EigCompV], or compz is not [EigCompN], [EigCompI], or [EigCompV]).
+//   - [ErrNotInitialized]: The library was not initialized.
+//
+// Wraps cusolverDnXstedc.
+func (h Handle) Xstedc(params Params, compz EigComp, n int64, dataTypeDE DataType, d driver.DevicePtr, e driver.DevicePtr, dataTypeZ DataType, z driver.DevicePtr, ldz int64, computeType DataType, bufferOnDevice driver.DevicePtr, workspaceInBytesOnDevice uint, bufferOnHost uintptr, workspaceInBytesOnHost uint, info driver.DevicePtr) error {
+	return xstedc(h, params, compz, n, dataTypeDE, d, e, dataTypeZ, z, ldz, computeType, bufferOnDevice, workspaceInBytesOnDevice, bufferOnHost, workspaceInBytesOnHost, info)
+}
+
+// XstedcBufferSize returns the workspace sizes, in bytes, for [Handle.Xstedc].
+//
+//   - params: Structure with information collected by [Params.SetAdvOptions]
+//   - compz: Computational mode: [EigCompN] compute only eigenvalues; [EigCompI] compute eigenvalues and eigenvectors of the tridiagonal matrix; [EigCompV] compute eigenvalues and eigenvectors as Z*Q; Z is typically from SYTRD
+//   - n: Problem size. Vector D has length n, vector E has length n-1, and matrix Z is n by n
+//   - dataTypeDE: Data type of vectors D and E
+//   - d: Vector of length n. On input, the diagonal elements of the tridiagonal matrix. On output, if successful, the eigenvalues in ascending order
+//   - e: Vector of length n-1. On input, the subdiagonal elements of the tridiagonal matrix. On output, the contents are destroyed
+//   - dataTypeZ: Data type of array Z
+//   - z: Array of dimension ldz * n. If compz = [EigCompN], Z is not referenced. If compz = [EigCompI], Z holds the eigenvectors of the tridiagonal matrix. If compz = [EigCompV], Z is overwritten with Z*Q ( Q = unitary from STEDC; Z typically from SYTRD)
+//   - ldz: Leading dimension of two-dimensional array used to store matrix Z. If compz = [EigCompI] or [EigCompV] ldz >= max(1,n). Otherwise, ldz >= 1
+//   - computeType: Data type of computation
+//   - workspaceInBytesOnDevice: Size of bufferOnDevice, in bytes
+//   - workspaceInBytesOnHost: Size of bufferOnHost, in bytes
+//
+// Errors:
+//   - [ErrInternalError]: An internal operation failed.
+//   - [ErrInvalidValue]: Invalid parameters were passed (e.g. n<0, or ldz<max(1,n) when compz is [EigCompI] or [EigCompV], or compz is not [EigCompN], [EigCompI], or [EigCompV]).
+//   - [ErrNotInitialized]: The library was not initialized.
+//
+// Wraps cusolverDnXstedcBufferSize, bound as cusolverDnXstedc_bufferSize.
+func (h Handle) XstedcBufferSize(params Params, compz EigComp, n int64, dataTypeDE DataType, d driver.DevicePtr, e driver.DevicePtr, dataTypeZ DataType, z driver.DevicePtr, ldz int64, computeType DataType, workspaceInBytesOnDevice *uint, workspaceInBytesOnHost *uint) error {
+	return xstedcBufferSize(h, params, compz, n, dataTypeDE, d, e, dataTypeZ, z, ldz, computeType, workspaceInBytesOnDevice, workspaceInBytesOnHost)
 }
 
 // XsyevBatched computes eigenvalues and eigenvectors of a sequence of symmetric (Hermitian) n×n matrices.
@@ -8338,6 +8631,78 @@ func (h Handle) Xsygvdx(params Params, itype EigType, jobz EigMode, range_ EigRa
 // Wraps cusolverDnXsygvdxBufferSize, bound as cusolverDnXsygvdx_bufferSize.
 func (h Handle) XsygvdxBufferSize(params Params, itype EigType, jobz EigMode, uplo FillMode, n int64, dataTypeA DataType, dA driver.DevicePtr, lda int64, dataTypeB DataType, dB driver.DevicePtr, ldb int64, vl unsafe.Pointer, vu unsafe.Pointer, il int64, iu int64, dataTypeW DataType, dW driver.DevicePtr, computeType DataType) (meig int64, workspaceInBytesOnDevice uint, workspaceInBytesOnHost uint, err error) {
 	return xsygvdxBufferSize(h, params, itype, jobz, uplo, n, dataTypeA, dA, lda, dataTypeB, dB, ldb, vl, vu, il, iu, dataTypeW, dW, computeType)
+}
+
+// Xsytrf computes the factorization of a symmetric indefinite matrix using the Bunch-Kaufman diagonal pivoting and the generic API interface.
+//
+// A is an n×n symmetric matrix, only lower or upper part is meaningful. The input parameter uplo indicates which part of the matrix is used. If ipiv is NULL, no pivoting is performed, which is not numerically stable.
+// If input parameter uplo is CUBLAS_FILL_MODE_LOWER, only lower triangular part of A is processed, and replaced by lower triangular factor L and block diagonal matrix D. Each block of D is either a 1x1 or 2x2 block, depending on pivoting.
+// P*A*Pᵀ=L*D*Lᵀ
+// If input parameter uplo is CUBLAS_FILL_MODE_UPPER, only upper triangular part of A is processed, and replaced by upper triangular factor U and block diagonal matrix D.
+// P*A*Pᵀ=U*D*Uᵀ
+// where P is a permutation matrix determined by the pivoting sequence (returned in ipiv).
+// The user has to provide device and host work spaces which are pointed by input parameters bufferOnDevice and bufferOnHost. The input parameters workspaceInBytesOnDevice and workspaceInBytesOnHost are sizes in bytes of the device and host work spaces, and they are returned by [Handle.XsytrfBufferSize]. The other triangular part of the input matrix A may also be used as workspace.
+// If the Bunch-Kaufman factorization failed, i.e. A is singular, the output parameter info = i indicates that D(i,i) = 0, where i uses 1-based (Fortran) indexing, consistent with the value returned in info.
+// If output parameter info = -i (less than zero), the i-th parameter is wrong (not counting handle).
+// The output parameter ipiv contains the pivoting sequence. If ipiv(i) = k > 0, D(i,i) is a 1x1 block, and the i-th row/column of A is interchanged with the k-th row/column of A. If uplo is CUBLAS_FILL_MODE_UPPER and ipiv(i-1) = ipiv(i) = -m < 0, D(i-1:i,i-1:i) is a 2x2 block, and the (i-1)-th row/column is interchanged with the m-th row/column. If uplo is CUBLAS_FILL_MODE_LOWER and ipiv(i+1) = ipiv(i) = -m < 0, D(i:i+1,i:i+1) is a 2x2 block, and the (i+1)-th row/column is interchanged with the m-th row/column.
+// The user can combine [Handle.Xsytrf] and [Handle.Xsytrs] to complete a linear solver for a symmetric indefinite system.
+// The generic API has two different types, dataTypeA is data type of the matrix A, computeType is compute type of the operation. [Handle.Xsytrf] only supports the following four combinations.
+// Valid combination of data type and compute type
+//
+//	DataTypeA   ComputeType  Meaning
+//	CUDA_R_32F  CUDA_R_32F   SSYTRF
+//	CUDA_R_64F  CUDA_R_64F   DSYTRF
+//	CUDA_C_32F  CUDA_C_32F   CSYTRF
+//	CUDA_C_64F  CUDA_C_64F   ZSYTRF
+//
+// Parameters:
+//   - params: Structure with information collected by [Params.SetAdvOptions]
+//   - uplo: Indicates if matrix A lower or upper part is stored, the other part is not referenced
+//   - n: Number of rows and columns of matrix A
+//   - dataTypeA: Data type of array A
+//   - a: Array of dimension lda * n with lda not less than max(1,n). On exit, overwritten by the factors D and L or U. The other triangular part may be used as workspace
+//   - lda: Leading dimension of two-dimensional array used to store matrix A
+//   - ipiv: Array of size at least n, containing pivot indices. To perform no pivoting, set the argument NULL
+//   - computeType: Data type of computation
+//   - bufferOnDevice: Device workspace. Array of type void of size workspaceInBytesOnDevice bytes
+//   - workspaceInBytesOnDevice: Size in bytes of bufferOnDevice, returned by [Handle.XsytrfBufferSize]
+//   - bufferOnHost: Host workspace. Array of type void of size workspaceInBytesOnHost bytes
+//   - workspaceInBytesOnHost: Size in bytes of bufferOnHost, returned by [Handle.XsytrfBufferSize]
+//   - info: If info = 0, the factorization is successful. If info = -i, the i-th parameter is wrong (not counting handle). If info = i, D(i,i) = 0
+//
+// Errors:
+//   - [ErrInternalError]: An internal operation failed.
+//   - [ErrInvalidValue]: Invalid parameters were passed ( n<0 or lda<max(1,n)).
+//   - [ErrMatrixTypeNotSupported]: Data type is not supported.
+//   - [ErrNotInitialized]: The library was not initialized.
+//
+// Wraps cusolverDnXsytrf.
+func (h Handle) Xsytrf(params Params, uplo FillMode, n int64, dataTypeA DataType, a driver.DevicePtr, lda int64, ipiv driver.DevicePtr, computeType DataType, bufferOnDevice driver.DevicePtr, workspaceInBytesOnDevice uint, bufferOnHost uintptr, workspaceInBytesOnHost uint, info driver.DevicePtr) error {
+	return xsytrf(h, params, uplo, n, dataTypeA, a, lda, ipiv, computeType, bufferOnDevice, workspaceInBytesOnDevice, bufferOnHost, workspaceInBytesOnHost, info)
+}
+
+// XsytrfBufferSize returns the workspace sizes, in bytes, for [Handle.Xsytrf].
+//
+//   - params: Structure with information collected by [Params.SetAdvOptions]
+//   - uplo: Indicates if matrix A lower or upper part is stored, the other part is not referenced
+//   - n: Number of rows and columns of matrix A
+//   - dataTypeA: Data type of array A
+//   - a: Array of dimension lda * n with lda not less than max(1,n). On exit, overwritten by the factors D and L or U. The other triangular part may be used as workspace
+//   - lda: Leading dimension of two-dimensional array used to store matrix A
+//   - ipiv: Array of size at least n, containing pivot indices. To perform no pivoting, set the argument NULL
+//   - computeType: Data type of computation
+//   - workspaceInBytesOnDevice: Size of bufferOnDevice, in bytes
+//   - workspaceInBytesOnHost: Size of bufferOnHost, in bytes
+//
+// Errors:
+//   - [ErrInternalError]: An internal operation failed.
+//   - [ErrInvalidValue]: Invalid parameters were passed ( n<0 or lda<max(1,n)).
+//   - [ErrMatrixTypeNotSupported]: Data type is not supported.
+//   - [ErrNotInitialized]: The library was not initialized.
+//
+// Wraps cusolverDnXsytrfBufferSize, bound as cusolverDnXsytrf_bufferSize.
+func (h Handle) XsytrfBufferSize(params Params, uplo FillMode, n int64, dataTypeA DataType, a driver.DevicePtr, lda int64, ipiv driver.DevicePtr, computeType DataType, workspaceInBytesOnDevice *uint, workspaceInBytesOnHost *uint) error {
+	return xsytrfBufferSize(h, params, uplo, n, dataTypeA, a, lda, ipiv, computeType, workspaceInBytesOnDevice, workspaceInBytesOnHost)
 }
 
 // Xsytrs solves a system of linear equations using the generic API interface.

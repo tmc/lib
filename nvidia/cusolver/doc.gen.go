@@ -336,11 +336,19 @@
 //   - [Handle.Xgetrf]: computes the LU factorization of a m×n matrix.
 //   - [Handle.XgetrfBufferSize]: returns the workspace sizes, in bytes, for [Handle.Xgetrf].
 //   - [Handle.Xgetrs]: solves a linear system of multiple right-hand sides.
+//   - [Handle.Xhetrf]: computes the factorization of a Hermitian indefinite matrix using the Bunch-Kaufman diagonal pivoting and the generic API interface.
+//   - [Handle.XhetrfBufferSize]: returns the workspace sizes, in bytes, for [Handle.Xhetrf].
+//   - [Handle.Xhetrs]: solves a system of linear equations with a Hermitian indefinite coefficient matrix using the generic API interface.
+//   - [Handle.XhetrsBufferSize]: returns the workspace sizes, in bytes, for [Handle.Xhetrs].
 //   - [Handle.Xlarft]: forms the triangular factor T of a real block reflector H of order n, which is defined as a product of k elementary reflectors.
 //   - [Handle.XlarftBufferSize]: returns the workspace sizes, in bytes, for [Handle.Xlarft].
+//   - [Handle.Xpolar]: computes the polar decomposition of an m×n matrix A (where m≥n).
+//   - [Handle.XpolarBufferSize]: returns the workspace sizes, in bytes, for [Handle.Xpolar].
 //   - [Handle.Xpotrf]: computes the Cholesky factorization of a Hermitian positive-definite matrix using the generic API interface.
 //   - [Handle.XpotrfBufferSize]: returns the workspace sizes, in bytes, for [Handle.Xpotrf].
 //   - [Handle.Xpotrs]: solves a system of linear equations.
+//   - [Handle.Xstedc]: computes all eigenvalues and (optionally) eigenvectors of a real symmetric tridiagonal matrix using the divide and conquer algorithm.
+//   - [Handle.XstedcBufferSize]: returns the workspace sizes, in bytes, for [Handle.Xstedc].
 //   - [Handle.XsyevBatched]: computes eigenvalues and eigenvectors of a sequence of symmetric (Hermitian) n×n matrices.
 //   - [Handle.XsyevBatchedBufferSize]: returns the workspace sizes, in bytes, for [Handle.XsyevBatched].
 //   - [Handle.Xsyevd]: computes eigenvalues and eigenvectors of a symmetric (Hermitian) n×n matrix A using the generic API interface.
@@ -356,6 +364,8 @@
 //   - [Handle.XsygvdBufferSize]: returns the workspace sizes, in bytes, for [Handle.Xsygvd].
 //   - [Handle.Xsygvdx]: The following routine computes all or selection of the eigenvalues, and optionally, the eigenvectors of a generalized symmetric (Hermitian) definite eigenproblem.
 //   - [Handle.XsygvdxBufferSize]: returns the workspace sizes, in bytes, for [Handle.Xsygvdx].
+//   - [Handle.Xsytrf]: computes the factorization of a symmetric indefinite matrix using the Bunch-Kaufman diagonal pivoting and the generic API interface.
+//   - [Handle.XsytrfBufferSize]: returns the workspace sizes, in bytes, for [Handle.Xsytrf].
 //   - [Handle.Xsytrs]: solves a system of linear equations using the generic API interface.
 //   - [Handle.XsytrsBufferSize]: returns the workspace sizes, in bytes, for [Handle.Xsytrs].
 //   - [Handle.Xtrtri]: computes the inverse of a triangular matrix using the generic API interface.

@@ -829,11 +829,19 @@ func registerFuncs() {
 	symxgetrf = registerSym("cusolverDnXgetrf")
 	symxgetrfBufferSize = registerSym("cusolverDnXgetrf_bufferSize")
 	symxgetrs = registerSym("cusolverDnXgetrs")
+	symxhetrf = registerSym("cusolverDnXhetrf")
+	symxhetrfBufferSize = registerSym("cusolverDnXhetrf_bufferSize")
+	symxhetrs = registerSym("cusolverDnXhetrs")
+	symxhetrsBufferSize = registerSym("cusolverDnXhetrs_bufferSize")
 	symxlarft = registerSym("cusolverDnXlarft")
 	symxlarftBufferSize = registerSym("cusolverDnXlarft_bufferSize")
+	symxpolar = registerSym("cusolverDnXpolar")
+	symxpolarBufferSize = registerSym("cusolverDnXpolar_bufferSize")
 	symxpotrf = registerSym("cusolverDnXpotrf")
 	symxpotrfBufferSize = registerSym("cusolverDnXpotrf_bufferSize")
 	symxpotrs = registerSym("cusolverDnXpotrs")
+	symxstedc = registerSym("cusolverDnXstedc")
+	symxstedcBufferSize = registerSym("cusolverDnXstedc_bufferSize")
 	symxsyevBatched = registerSym("cusolverDnXsyevBatched")
 	symxsyevBatchedBufferSize = registerSym("cusolverDnXsyevBatched_bufferSize")
 	symxsyevd = registerSym("cusolverDnXsyevd")
@@ -849,6 +857,8 @@ func registerFuncs() {
 	symxsygvdBufferSize = registerSym("cusolverDnXsygvd_bufferSize")
 	symxsygvdx = registerSym("cusolverDnXsygvdx")
 	symxsygvdxBufferSize = registerSym("cusolverDnXsygvdx_bufferSize")
+	symxsytrf = registerSym("cusolverDnXsytrf")
+	symxsytrfBufferSize = registerSym("cusolverDnXsytrf_bufferSize")
 	symxsytrs = registerSym("cusolverDnXsytrs")
 	symxsytrsBufferSize = registerSym("cusolverDnXsytrs_bufferSize")
 	symxtrtri = registerSym("cusolverDnXtrtri")
@@ -1224,11 +1234,19 @@ func clearFuncs() {
 	symxgetrf = 0
 	symxgetrfBufferSize = 0
 	symxgetrs = 0
+	symxhetrf = 0
+	symxhetrfBufferSize = 0
+	symxhetrs = 0
+	symxhetrsBufferSize = 0
 	symxlarft = 0
 	symxlarftBufferSize = 0
+	symxpolar = 0
+	symxpolarBufferSize = 0
 	symxpotrf = 0
 	symxpotrfBufferSize = 0
 	symxpotrs = 0
+	symxstedc = 0
+	symxstedcBufferSize = 0
 	symxsyevBatched = 0
 	symxsyevBatchedBufferSize = 0
 	symxsyevd = 0
@@ -1244,6 +1262,8 @@ func clearFuncs() {
 	symxsygvdBufferSize = 0
 	symxsygvdx = 0
 	symxsygvdxBufferSize = 0
+	symxsytrf = 0
+	symxsytrfBufferSize = 0
 	symxsytrs = 0
 	symxsytrsBufferSize = 0
 	symxtrtri = 0
@@ -2785,6 +2805,26 @@ func HasXgetrs() bool {
 	return Has("cusolverDnXgetrs")
 }
 
+// HasXhetrf reports whether cusolverDnXhetrf resolved in the loaded library.
+func HasXhetrf() bool {
+	return Has("cusolverDnXhetrf")
+}
+
+// HasXhetrfBufferSize reports whether cusolverDnXhetrf_bufferSize resolved in the loaded library.
+func HasXhetrfBufferSize() bool {
+	return Has("cusolverDnXhetrf_bufferSize")
+}
+
+// HasXhetrs reports whether cusolverDnXhetrs resolved in the loaded library.
+func HasXhetrs() bool {
+	return Has("cusolverDnXhetrs")
+}
+
+// HasXhetrsBufferSize reports whether cusolverDnXhetrs_bufferSize resolved in the loaded library.
+func HasXhetrsBufferSize() bool {
+	return Has("cusolverDnXhetrs_bufferSize")
+}
+
 // HasXlarft reports whether cusolverDnXlarft resolved in the loaded library.
 func HasXlarft() bool {
 	return Has("cusolverDnXlarft")
@@ -2793,6 +2833,16 @@ func HasXlarft() bool {
 // HasXlarftBufferSize reports whether cusolverDnXlarft_bufferSize resolved in the loaded library.
 func HasXlarftBufferSize() bool {
 	return Has("cusolverDnXlarft_bufferSize")
+}
+
+// HasXpolar reports whether cusolverDnXpolar resolved in the loaded library.
+func HasXpolar() bool {
+	return Has("cusolverDnXpolar")
+}
+
+// HasXpolarBufferSize reports whether cusolverDnXpolar_bufferSize resolved in the loaded library.
+func HasXpolarBufferSize() bool {
+	return Has("cusolverDnXpolar_bufferSize")
 }
 
 // HasXpotrf reports whether cusolverDnXpotrf resolved in the loaded library.
@@ -2808,6 +2858,16 @@ func HasXpotrfBufferSize() bool {
 // HasXpotrs reports whether cusolverDnXpotrs resolved in the loaded library.
 func HasXpotrs() bool {
 	return Has("cusolverDnXpotrs")
+}
+
+// HasXstedc reports whether cusolverDnXstedc resolved in the loaded library.
+func HasXstedc() bool {
+	return Has("cusolverDnXstedc")
+}
+
+// HasXstedcBufferSize reports whether cusolverDnXstedc_bufferSize resolved in the loaded library.
+func HasXstedcBufferSize() bool {
+	return Has("cusolverDnXstedc_bufferSize")
 }
 
 // HasXsyevBatched reports whether cusolverDnXsyevBatched resolved in the loaded library.
@@ -2883,6 +2943,16 @@ func HasXsygvdx() bool {
 // HasXsygvdxBufferSize reports whether cusolverDnXsygvdx_bufferSize resolved in the loaded library.
 func HasXsygvdxBufferSize() bool {
 	return Has("cusolverDnXsygvdx_bufferSize")
+}
+
+// HasXsytrf reports whether cusolverDnXsytrf resolved in the loaded library.
+func HasXsytrf() bool {
+	return Has("cusolverDnXsytrf")
+}
+
+// HasXsytrfBufferSize reports whether cusolverDnXsytrf_bufferSize resolved in the loaded library.
+func HasXsytrfBufferSize() bool {
+	return Has("cusolverDnXsytrf_bufferSize")
 }
 
 // HasXsytrs reports whether cusolverDnXsytrs resolved in the loaded library.
