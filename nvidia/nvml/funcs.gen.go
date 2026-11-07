@@ -25,10 +25,11 @@ var (
 	symdeviceGetAccountingBufferSize                    uintptr
 	symdeviceGetAccountingMode                          uintptr
 	symdeviceGetAccountingPids                          uintptr
-	symdeviceGetAccountingStatsV1                       uintptr
 	symdeviceGetAccountingStats                         uintptr
+	symdeviceGetAccountingStatsV2                       uintptr
 	symdeviceGetActiveVgpus                             uintptr
 	symdeviceGetAdaptiveClockInfoStatus                 uintptr
+	symdeviceGetAdaptiveTgpModeInfo                     uintptr
 	symdeviceGetAddressingMode                          uintptr
 	symdeviceGetApplicationsClock                       uintptr
 	symdeviceGetArchitecture                            uintptr
@@ -36,6 +37,7 @@ var (
 	symdeviceGetAutoBoostedClocksEnabled                uintptr
 	symdeviceGetBAR1MemoryInfo                          uintptr
 	symdeviceGetBBXTimeData                             uintptr
+	symdeviceGetBankRemapperStatus                      uintptr
 	symdeviceGetBoardId                                 uintptr
 	symdeviceGetBoardPartNumber                         uintptr
 	symdeviceGetBrand                                   uintptr
@@ -74,6 +76,8 @@ var (
 	symdeviceGetDisplayMode                             uintptr
 	symdeviceGetDramEncryptionMode                      uintptr
 	symdeviceGetDriverModel                             uintptr
+	symdeviceGetDriverModelV1                           uintptr
+	symdeviceGetDriverModelV2                           uintptr
 	symdeviceGetDynamicPstatesInfo                      uintptr
 	symdeviceGetEccMode                                 uintptr
 	symdeviceGetEncoderCapacity                         uintptr
@@ -92,6 +96,7 @@ var (
 	symdeviceGetGpcClkVfOffset                          uintptr
 	symdeviceGetGpuFabricInfo                           uintptr
 	symdeviceGetGpuFabricInfoV                          uintptr
+	symdeviceGetGpuFabricInfoV4                         uintptr
 	symdeviceGetGpuInstanceById                         uintptr
 	symdeviceGetGpuInstanceId                           uintptr
 	symdeviceGetGpuInstancePossiblePlacements           uintptr
@@ -134,6 +139,7 @@ var (
 	symdeviceGetMemoryErrorCounter                      uintptr
 	symdeviceGetMemoryInfoV1                            uintptr
 	symdeviceGetMemoryInfo                              uintptr
+	symdeviceGetMemoryLimits                            uintptr
 	symdeviceGetMigDeviceHandleByIndex                  uintptr
 	symdeviceGetMigMode                                 uintptr
 	symdeviceGetMinMaxClockOfPState                     uintptr
@@ -151,6 +157,7 @@ var (
 	symdeviceGetNvLinkRemoteDeviceType                  uintptr
 	symdeviceGetNvLinkRemotePciInfo                     uintptr
 	symdeviceGetNvLinkState                             uintptr
+	symdeviceGetNvLinkTelemetrySamples                  uintptr
 	symdeviceGetNvLinkUtilizationControl                uintptr
 	symdeviceGetNvLinkUtilizationCounter                uintptr
 	symdeviceGetNvLinkVersion                           uintptr
@@ -180,8 +187,8 @@ var (
 	symdeviceGetPowerUsage                              uintptr
 	symdeviceGetProcessUtilization                      uintptr
 	symdeviceGetProcessesUtilizationInfo                uintptr
-	symdeviceGetRemappedRowsV1                          uintptr
 	symdeviceGetRemappedRows                            uintptr
+	symdeviceGetRemappedRowsV2                          uintptr
 	symdeviceGetRepairStatus                            uintptr
 	symdeviceGetRetiredPagesV1                          uintptr
 	symdeviceGetRetiredPagesPendingStatus               uintptr
@@ -219,10 +226,10 @@ var (
 	symdeviceGetVgpuProcessUtilization                  uintptr
 	symdeviceGetVgpuProcessesUtilizationInfo            uintptr
 	symdeviceGetVgpuSchedulerCapabilities               uintptr
-	symdeviceGetVgpuSchedulerLogV1                      uintptr
 	symdeviceGetVgpuSchedulerLog                        uintptr
-	symdeviceGetVgpuSchedulerStateV1                    uintptr
+	symdeviceGetVgpuSchedulerLogV2                      uintptr
 	symdeviceGetVgpuSchedulerState                      uintptr
+	symdeviceGetVgpuSchedulerStateV2                    uintptr
 	symdeviceGetVgpuTypeCreatablePlacements             uintptr
 	symdeviceGetVgpuTypeSupportedPlacements             uintptr
 	symdeviceGetVgpuUtilization                         uintptr
@@ -231,6 +238,7 @@ var (
 	symdeviceIsMigDeviceHandle                          uintptr
 	symDeviceModifyDrainState                           uintptr
 	symdeviceOnSameBoard                                uintptr
+	symdevicePerfMetricsGetSamples                      uintptr
 	symdevicePowerSmoothingActivatePresetProfile        uintptr
 	symdevicePowerSmoothingSetState                     uintptr
 	symdevicePowerSmoothingUpdatePresetProfileParam     uintptr
@@ -246,6 +254,7 @@ var (
 	symdeviceResetNvLinkUtilizationCounter              uintptr
 	symdeviceSetAPIRestriction                          uintptr
 	symdeviceSetAccountingMode                          uintptr
+	symdeviceSetAdaptiveTgpMode                         uintptr
 	symdeviceSetApplicationsClocks                      uintptr
 	symdeviceSetAutoBoostedClocksEnabled                uintptr
 	symdeviceSetClockOffsets                            uintptr
@@ -264,11 +273,13 @@ var (
 	symdeviceSetGpuOperationMode                        uintptr
 	symdeviceSetHostname                                uintptr
 	symdeviceSetMemClkVfOffset                          uintptr
+	symdeviceSetMemoryLimits                            uintptr
 	symdeviceSetMemoryLockedClocks                      uintptr
 	symdeviceSetMigMode                                 uintptr
 	symdeviceSetNvLinkDeviceLowPowerThreshold           uintptr
 	symdeviceSetNvLinkUtilizationControl                uintptr
 	symdeviceSetNvlinkBwMode                            uintptr
+	symdeviceSetNvlinkBwModeAsync                       uintptr
 	symdeviceSetPersistenceMode                         uintptr
 	symdeviceSetPowerManagementLimitV1                  uintptr
 	symdeviceSetPowerManagementLimit                    uintptr
@@ -277,8 +288,8 @@ var (
 	symdeviceSetTemperatureThreshold                    uintptr
 	symdeviceSetVgpuCapabilities                        uintptr
 	symdeviceSetVgpuHeterogeneousMode                   uintptr
-	symdeviceSetVgpuSchedulerStateV1                    uintptr
 	symdeviceSetVgpuSchedulerState                      uintptr
+	symdeviceSetVgpuSchedulerStateV2                    uintptr
 	symdeviceSetVirtualizationMode                      uintptr
 	symdeviceValidateInforom                            uintptr
 	symdeviceVgpuForceGspUnload                         uintptr
@@ -289,7 +300,13 @@ var (
 	symdeviceWorkloadPowerProfileUpdateProfiles         uintptr
 	symeventSetCreate                                   uintptr
 	symeventSetFree                                     uintptr
+	symeventSetGetContextCount                          uintptr
+	symeventSetGetContextData                           uintptr
+	symeventSetGetContextInfo                           uintptr
+	symeventSetGetGpuOperationalEventContextLegacyXid   uintptr
+	symeventSetRegisterGpuOperationalEvents             uintptr
 	symeventSetWait                                     uintptr
+	symeventSetWaitV3                                   uintptr
 	symGetExcludedDeviceCount                           uintptr
 	symGetExcludedDeviceInfoByIndex                     uintptr
 	symGetVgpuCompatibility                             uintptr
@@ -316,14 +333,14 @@ var (
 	symgpuInstanceGetCreatableVgpus                     uintptr
 	symgpuInstanceGetInfo                               uintptr
 	symgpuInstanceGetVgpuHeterogeneousMode              uintptr
-	symgpuInstanceGetVgpuSchedulerLogV1                 uintptr
 	symgpuInstanceGetVgpuSchedulerLog                   uintptr
-	symgpuInstanceGetVgpuSchedulerStateV1               uintptr
+	symgpuInstanceGetVgpuSchedulerLogV2                 uintptr
 	symgpuInstanceGetVgpuSchedulerState                 uintptr
+	symgpuInstanceGetVgpuSchedulerStateV2               uintptr
 	symgpuInstanceGetVgpuTypeCreatablePlacements        uintptr
 	symgpuInstanceSetVgpuHeterogeneousMode              uintptr
-	symgpuInstanceSetVgpuSchedulerStateV1               uintptr
 	symgpuInstanceSetVgpuSchedulerState                 uintptr
+	symgpuInstanceSetVgpuSchedulerStateV2               uintptr
 	symInit                                             uintptr
 	symInitWithFlags                                    uintptr
 	symSetVgpuVersion                                   uintptr
@@ -632,15 +649,15 @@ func fndeviceGetAccountingPids(a0 Device, a1 *uint32, a2 *uint32) Result {
 	return Result(r1)
 }
 
-// fndeviceGetAccountingStatsV1 calls nvmlDeviceGetAccountingStats.
-func fndeviceGetAccountingStatsV1(a0 Device, a1 uint32, a2 *AccountingStats) Result {
-	r1, _ := ffiCallWidths3(symdeviceGetAccountingStatsV1, 0, 0xc, uintptr(a0), uintptr(a1), uintptr(unsafe.Pointer(a2)))
+// fndeviceGetAccountingStats calls nvmlDeviceGetAccountingStats.
+func fndeviceGetAccountingStats(a0 Device, a1 uint32, a2 *AccountingStats) Result {
+	r1, _ := ffiCallWidths3(symdeviceGetAccountingStats, 0, 0xc, uintptr(a0), uintptr(a1), uintptr(unsafe.Pointer(a2)))
 	return Result(r1)
 }
 
-// fndeviceGetAccountingStats calls nvmlDeviceGetAccountingStats_v2.
-func fndeviceGetAccountingStats(a0 Device, a1 *AccountingStatsV2) Result {
-	r1, _ := ffiCall2(symdeviceGetAccountingStats, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+// fndeviceGetAccountingStatsV2 calls nvmlDeviceGetAccountingStats_v2.
+func fndeviceGetAccountingStatsV2(a0 Device, a1 *AccountingStatsV2) Result {
+	r1, _ := ffiCall2(symdeviceGetAccountingStatsV2, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
@@ -653,6 +670,12 @@ func fndeviceGetActiveVgpus(a0 Device, a1 *uint32, a2 *VgpuInstance) Result {
 // fndeviceGetAdaptiveClockInfoStatus calls nvmlDeviceGetAdaptiveClockInfoStatus.
 func fndeviceGetAdaptiveClockInfoStatus(a0 Device, a1 *uint32) Result {
 	r1, _ := ffiCall2(symdeviceGetAdaptiveClockInfoStatus, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+	return Result(r1)
+}
+
+// fndeviceGetAdaptiveTgpModeInfo calls nvmlDeviceGetAdaptiveTgpModeInfo_v1.
+func fndeviceGetAdaptiveTgpModeInfo(a0 Device, a1 *AdaptiveTgpModeInfoV1) Result {
+	r1, _ := ffiCall2(symdeviceGetAdaptiveTgpModeInfo, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
@@ -695,6 +718,12 @@ func fndeviceGetBAR1MemoryInfo(a0 Device, a1 *BAR1Memory) Result {
 // fndeviceGetBBXTimeData calls nvmlDeviceGetBBXTimeData_v1.
 func fndeviceGetBBXTimeData(a0 Device, a1 *BBXTimeDataV1) Result {
 	r1, _ := ffiCall2(symdeviceGetBBXTimeData, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+	return Result(r1)
+}
+
+// fndeviceGetBankRemapperStatus calls nvmlDeviceGetBankRemapperStatus_v1.
+func fndeviceGetBankRemapperStatus(a0 Device, a1 *EccBankRemapperStatusV1) Result {
+	r1, _ := ffiCall2(symdeviceGetBankRemapperStatus, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
@@ -920,9 +949,21 @@ func fndeviceGetDramEncryptionMode(a0 Device, a1 *DramEncryptionInfo, a2 *DramEn
 	return Result(r1)
 }
 
-// fndeviceGetDriverModel calls nvmlDeviceGetDriverModel_v2.
+// fndeviceGetDriverModel calls the first of nvmlDeviceGetDriverModel_v2, nvmlDeviceGetDriverModel that the library exports.
 func fndeviceGetDriverModel(a0 Device, a1 *DriverModel, a2 *DriverModel) Result {
 	r1, _ := ffiCall3(symdeviceGetDriverModel, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)))
+	return Result(r1)
+}
+
+// fndeviceGetDriverModelV1 calls nvmlDeviceGetDriverModel.
+func fndeviceGetDriverModelV1(a0 Device, a1 *DriverModel, a2 *DriverModel) Result {
+	r1, _ := ffiCall3(symdeviceGetDriverModelV1, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)))
+	return Result(r1)
+}
+
+// fndeviceGetDriverModelV2 calls nvmlDeviceGetDriverModel_v2.
+func fndeviceGetDriverModelV2(a0 Device, a1 *DriverModel, a2 *DriverModel) Result {
+	r1, _ := ffiCall3(symdeviceGetDriverModelV2, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)))
 	return Result(r1)
 }
 
@@ -1031,6 +1072,12 @@ func fndeviceGetGpuFabricInfo(a0 Device, a1 *GpuFabricInfo) Result {
 // fndeviceGetGpuFabricInfoV calls nvmlDeviceGetGpuFabricInfoV.
 func fndeviceGetGpuFabricInfoV(a0 Device, a1 *GpuFabricInfoV) Result {
 	r1, _ := ffiCall2(symdeviceGetGpuFabricInfoV, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+	return Result(r1)
+}
+
+// fndeviceGetGpuFabricInfoV4 calls nvmlDeviceGetGpuFabricInfo_v4.
+func fndeviceGetGpuFabricInfoV4(a0 Device, a1 *GpuFabricInfoV4) Result {
+	r1, _ := ffiCall2(symdeviceGetGpuFabricInfoV4, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
@@ -1286,6 +1333,12 @@ func fndeviceGetMemoryInfo(a0 Device, a1 *MemoryV2) Result {
 	return Result(r1)
 }
 
+// fndeviceGetMemoryLimits calls nvmlDeviceGetMemoryLimits_v1.
+func fndeviceGetMemoryLimits(a0 Device, a1 *GetMemoryLimitsV1) Result {
+	r1, _ := ffiCall2(symdeviceGetMemoryLimits, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+	return Result(r1)
+}
+
 // fndeviceGetMigDeviceHandleByIndex calls nvmlDeviceGetMigDeviceHandleByIndex.
 func fndeviceGetMigDeviceHandleByIndex(a0 Device, a1 uint32, a2 *Device) Result {
 	r1, _ := ffiCallWidths3(symdeviceGetMigDeviceHandleByIndex, 0, 0xc, uintptr(a0), uintptr(a1), uintptr(unsafe.Pointer(a2)))
@@ -1385,6 +1438,12 @@ func fndeviceGetNvLinkRemotePciInfo(a0 Device, a1 uint32, a2 *PciInfo) Result {
 // fndeviceGetNvLinkState calls nvmlDeviceGetNvLinkState.
 func fndeviceGetNvLinkState(a0 Device, a1 uint32, a2 *EnableState) Result {
 	r1, _ := ffiCallWidths3(symdeviceGetNvLinkState, 0, 0xc, uintptr(a0), uintptr(a1), uintptr(unsafe.Pointer(a2)))
+	return Result(r1)
+}
+
+// fndeviceGetNvLinkTelemetrySamples calls nvmlDeviceGetNvLinkTelemetrySamples_v1.
+func fndeviceGetNvLinkTelemetrySamples(a0 Device, a1 *NvlinkTelemetrySamplesV1) Result {
+	r1, _ := ffiCall2(symdeviceGetNvLinkTelemetrySamples, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
@@ -1562,15 +1621,15 @@ func fndeviceGetProcessesUtilizationInfo(a0 Device, a1 *ProcessesUtilizationInfo
 	return Result(r1)
 }
 
-// fndeviceGetRemappedRowsV1 calls nvmlDeviceGetRemappedRows.
-func fndeviceGetRemappedRowsV1(a0 Device, a1 *uint32, a2 *uint32, a3 *uint32, a4 *uint32) Result {
-	r1, _ := ffiCall5(symdeviceGetRemappedRowsV1, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)), uintptr(unsafe.Pointer(a3)), uintptr(unsafe.Pointer(a4)))
+// fndeviceGetRemappedRows calls nvmlDeviceGetRemappedRows.
+func fndeviceGetRemappedRows(a0 Device, a1 *uint32, a2 *uint32, a3 *uint32, a4 *uint32) Result {
+	r1, _ := ffiCall5(symdeviceGetRemappedRows, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)), uintptr(unsafe.Pointer(a3)), uintptr(unsafe.Pointer(a4)))
 	return Result(r1)
 }
 
-// fndeviceGetRemappedRows calls nvmlDeviceGetRemappedRows_v2.
-func fndeviceGetRemappedRows(a0 Device, a1 *RemappedRowsInfoV2) Result {
-	r1, _ := ffiCall2(symdeviceGetRemappedRows, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+// fndeviceGetRemappedRowsV2 calls nvmlDeviceGetRemappedRows_v2.
+func fndeviceGetRemappedRowsV2(a0 Device, a1 *RemappedRowsInfoV2) Result {
+	r1, _ := ffiCall2(symdeviceGetRemappedRowsV2, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
@@ -1796,27 +1855,27 @@ func fndeviceGetVgpuSchedulerCapabilities(a0 Device, a1 *VgpuSchedulerCapabiliti
 	return Result(r1)
 }
 
-// fndeviceGetVgpuSchedulerLogV1 calls nvmlDeviceGetVgpuSchedulerLog.
-func fndeviceGetVgpuSchedulerLogV1(a0 Device, a1 *VgpuSchedulerLog) Result {
-	r1, _ := ffiCall2(symdeviceGetVgpuSchedulerLogV1, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
-	return Result(r1)
-}
-
-// fndeviceGetVgpuSchedulerLog calls nvmlDeviceGetVgpuSchedulerLog_v2.
-func fndeviceGetVgpuSchedulerLog(a0 Device, a1 *VgpuSchedulerLogInfoV2) Result {
+// fndeviceGetVgpuSchedulerLog calls nvmlDeviceGetVgpuSchedulerLog.
+func fndeviceGetVgpuSchedulerLog(a0 Device, a1 *VgpuSchedulerLog) Result {
 	r1, _ := ffiCall2(symdeviceGetVgpuSchedulerLog, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
-// fndeviceGetVgpuSchedulerStateV1 calls nvmlDeviceGetVgpuSchedulerState.
-func fndeviceGetVgpuSchedulerStateV1(a0 Device, a1 *VgpuSchedulerGetState) Result {
-	r1, _ := ffiCall2(symdeviceGetVgpuSchedulerStateV1, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+// fndeviceGetVgpuSchedulerLogV2 calls nvmlDeviceGetVgpuSchedulerLog_v2.
+func fndeviceGetVgpuSchedulerLogV2(a0 Device, a1 *VgpuSchedulerLogInfoV2) Result {
+	r1, _ := ffiCall2(symdeviceGetVgpuSchedulerLogV2, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
-// fndeviceGetVgpuSchedulerState calls nvmlDeviceGetVgpuSchedulerState_v2.
-func fndeviceGetVgpuSchedulerState(a0 Device, a1 *VgpuSchedulerStateInfoV2) Result {
+// fndeviceGetVgpuSchedulerState calls nvmlDeviceGetVgpuSchedulerState.
+func fndeviceGetVgpuSchedulerState(a0 Device, a1 *VgpuSchedulerGetState) Result {
 	r1, _ := ffiCall2(symdeviceGetVgpuSchedulerState, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+	return Result(r1)
+}
+
+// fndeviceGetVgpuSchedulerStateV2 calls nvmlDeviceGetVgpuSchedulerState_v2.
+func fndeviceGetVgpuSchedulerStateV2(a0 Device, a1 *VgpuSchedulerStateInfoV2) Result {
+	r1, _ := ffiCall2(symdeviceGetVgpuSchedulerStateV2, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
@@ -1865,6 +1924,12 @@ func fnDeviceModifyDrainState(a0 *PciInfo, a1 EnableState) Result {
 // fndeviceOnSameBoard calls nvmlDeviceOnSameBoard.
 func fndeviceOnSameBoard(a0 Device, a1 Device, a2 *int32) Result {
 	r1, _ := ffiCall3(symdeviceOnSameBoard, 0, uintptr(a0), uintptr(a1), uintptr(unsafe.Pointer(a2)))
+	return Result(r1)
+}
+
+// fndevicePerfMetricsGetSamples calls nvmlDevicePerfMetricsGetSamples_v1.
+func fndevicePerfMetricsGetSamples(a0 Device, a1 *PerfMetricsSamplesV1) Result {
+	r1, _ := ffiCall2(symdevicePerfMetricsGetSamples, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
@@ -1955,6 +2020,12 @@ func fndeviceSetAPIRestriction(a0 Device, a1 RestrictedAPI, a2 EnableState) Resu
 // fndeviceSetAccountingMode calls nvmlDeviceSetAccountingMode.
 func fndeviceSetAccountingMode(a0 Device, a1 EnableState) Result {
 	r1, _ := ffiCallWidths2(symdeviceSetAccountingMode, 0, 0xc, uintptr(a0), uintptr(a1))
+	return Result(r1)
+}
+
+// fndeviceSetAdaptiveTgpMode calls nvmlDeviceSetAdaptiveTgpMode_v1.
+func fndeviceSetAdaptiveTgpMode(a0 Device, a1 EnableState) Result {
+	r1, _ := ffiCallWidths2(symdeviceSetAdaptiveTgpMode, 0, 0xc, uintptr(a0), uintptr(a1))
 	return Result(r1)
 }
 
@@ -2066,6 +2137,12 @@ func fndeviceSetMemClkVfOffset(a0 Device, a1 int32) Result {
 	return Result(r1)
 }
 
+// fndeviceSetMemoryLimits calls nvmlDeviceSetMemoryLimits_v1.
+func fndeviceSetMemoryLimits(a0 Device, a1 *SetMemoryLimitsV1) Result {
+	r1, _ := ffiCall2(symdeviceSetMemoryLimits, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+	return Result(r1)
+}
+
 // fndeviceSetMemoryLockedClocks calls nvmlDeviceSetMemoryLockedClocks.
 func fndeviceSetMemoryLockedClocks(a0 Device, a1 uint32, a2 uint32) Result {
 	r1, _ := ffiCallWidths3(symdeviceSetMemoryLockedClocks, 0, 0x3c, uintptr(a0), uintptr(a1), uintptr(a2))
@@ -2093,6 +2170,12 @@ func fndeviceSetNvLinkUtilizationControl(a0 Device, a1 uint32, a2 uint32, a3 *Nv
 // fndeviceSetNvlinkBwMode calls nvmlDeviceSetNvlinkBwMode.
 func fndeviceSetNvlinkBwMode(a0 Device, a1 *NvlinkSetBwMode) Result {
 	r1, _ := ffiCall2(symdeviceSetNvlinkBwMode, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+	return Result(r1)
+}
+
+// fndeviceSetNvlinkBwModeAsync calls nvmlDeviceSetNvlinkBwModeAsync_v1.
+func fndeviceSetNvlinkBwModeAsync(a0 Device, a1 *NvlinkSetBwModeAsyncV1) Result {
+	r1, _ := ffiCall2(symdeviceSetNvlinkBwModeAsync, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
@@ -2144,15 +2227,15 @@ func fndeviceSetVgpuHeterogeneousMode(a0 Device, a1 *VgpuHeterogeneousMode) Resu
 	return Result(r1)
 }
 
-// fndeviceSetVgpuSchedulerStateV1 calls nvmlDeviceSetVgpuSchedulerState.
-func fndeviceSetVgpuSchedulerStateV1(a0 Device, a1 *VgpuSchedulerSetState) Result {
-	r1, _ := ffiCall2(symdeviceSetVgpuSchedulerStateV1, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+// fndeviceSetVgpuSchedulerState calls nvmlDeviceSetVgpuSchedulerState.
+func fndeviceSetVgpuSchedulerState(a0 Device, a1 *VgpuSchedulerSetState) Result {
+	r1, _ := ffiCall2(symdeviceSetVgpuSchedulerState, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
-// fndeviceSetVgpuSchedulerState calls nvmlDeviceSetVgpuSchedulerState_v2.
-func fndeviceSetVgpuSchedulerState(a0 Device, a1 *VgpuSchedulerStateV2) Result {
-	r1, _ := ffiCall2(symdeviceSetVgpuSchedulerState, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+// fndeviceSetVgpuSchedulerStateV2 calls nvmlDeviceSetVgpuSchedulerState_v2.
+func fndeviceSetVgpuSchedulerStateV2(a0 Device, a1 *VgpuSchedulerStateV2) Result {
+	r1, _ := ffiCall2(symdeviceSetVgpuSchedulerStateV2, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
@@ -2216,9 +2299,45 @@ func fneventSetFree(a0 EventSet) Result {
 	return Result(r1)
 }
 
+// fneventSetGetContextCount calls nvmlEventSetGetContextCount_v1.
+func fneventSetGetContextCount(a0 EventSet, a1 *EventSetGetContextCountV1) Result {
+	r1, _ := ffiCall2(symeventSetGetContextCount, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+	return Result(r1)
+}
+
+// fneventSetGetContextData calls nvmlEventSetGetContextData_v1.
+func fneventSetGetContextData(a0 EventSet, a1 *EventSetGetContextDataV1) Result {
+	r1, _ := ffiCall2(symeventSetGetContextData, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+	return Result(r1)
+}
+
+// fneventSetGetContextInfo calls nvmlEventSetGetContextInfo_v1.
+func fneventSetGetContextInfo(a0 EventSet, a1 *EventSetGetContextInfoV1) Result {
+	r1, _ := ffiCall2(symeventSetGetContextInfo, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+	return Result(r1)
+}
+
+// fneventSetGetGpuOperationalEventContextLegacyXid calls nvmlEventSetGetGpuOperationalEventContextLegacyXid_v1.
+func fneventSetGetGpuOperationalEventContextLegacyXid(a0 EventSet, a1 *EventSetGetGpuOperationalEventContextLegacyXidV1) Result {
+	r1, _ := ffiCall2(symeventSetGetGpuOperationalEventContextLegacyXid, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+	return Result(r1)
+}
+
+// fneventSetRegisterGpuOperationalEvents calls nvmlEventSetRegisterGpuOperationalEvents_v1.
+func fneventSetRegisterGpuOperationalEvents(a0 EventSet, a1 *GpuOperationalEventConfigV1) Result {
+	r1, _ := ffiCall2(symeventSetRegisterGpuOperationalEvents, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+	return Result(r1)
+}
+
 // fneventSetWait calls nvmlEventSetWait_v2.
 func fneventSetWait(a0 EventSet, a1 *EventData, a2 uint32) Result {
 	r1, _ := ffiCallWidths3(symeventSetWait, 0, 0x30, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(a2))
+	return Result(r1)
+}
+
+// fneventSetWaitV3 calls nvmlEventSetWait_v3.
+func fneventSetWaitV3(a0 EventSet, a1 *EventSetWaitV3) Result {
+	r1, _ := ffiCall2(symeventSetWaitV3, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
@@ -2378,27 +2497,27 @@ func fngpuInstanceGetVgpuHeterogeneousMode(a0 GpuInstance, a1 *VgpuHeterogeneous
 	return Result(r1)
 }
 
-// fngpuInstanceGetVgpuSchedulerLogV1 calls nvmlGpuInstanceGetVgpuSchedulerLog.
-func fngpuInstanceGetVgpuSchedulerLogV1(a0 GpuInstance, a1 *VgpuSchedulerLogInfo) Result {
-	r1, _ := ffiCall2(symgpuInstanceGetVgpuSchedulerLogV1, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
-	return Result(r1)
-}
-
-// fngpuInstanceGetVgpuSchedulerLog calls nvmlGpuInstanceGetVgpuSchedulerLog_v2.
-func fngpuInstanceGetVgpuSchedulerLog(a0 GpuInstance, a1 *VgpuSchedulerLogInfoV2) Result {
+// fngpuInstanceGetVgpuSchedulerLog calls nvmlGpuInstanceGetVgpuSchedulerLog.
+func fngpuInstanceGetVgpuSchedulerLog(a0 GpuInstance, a1 *VgpuSchedulerLogInfo) Result {
 	r1, _ := ffiCall2(symgpuInstanceGetVgpuSchedulerLog, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
-// fngpuInstanceGetVgpuSchedulerStateV1 calls nvmlGpuInstanceGetVgpuSchedulerState.
-func fngpuInstanceGetVgpuSchedulerStateV1(a0 GpuInstance, a1 *VgpuSchedulerStateInfo) Result {
-	r1, _ := ffiCall2(symgpuInstanceGetVgpuSchedulerStateV1, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+// fngpuInstanceGetVgpuSchedulerLogV2 calls nvmlGpuInstanceGetVgpuSchedulerLog_v2.
+func fngpuInstanceGetVgpuSchedulerLogV2(a0 GpuInstance, a1 *VgpuSchedulerLogInfoV2) Result {
+	r1, _ := ffiCall2(symgpuInstanceGetVgpuSchedulerLogV2, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
-// fngpuInstanceGetVgpuSchedulerState calls nvmlGpuInstanceGetVgpuSchedulerState_v2.
-func fngpuInstanceGetVgpuSchedulerState(a0 GpuInstance, a1 *VgpuSchedulerStateInfoV2) Result {
+// fngpuInstanceGetVgpuSchedulerState calls nvmlGpuInstanceGetVgpuSchedulerState.
+func fngpuInstanceGetVgpuSchedulerState(a0 GpuInstance, a1 *VgpuSchedulerStateInfo) Result {
 	r1, _ := ffiCall2(symgpuInstanceGetVgpuSchedulerState, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+	return Result(r1)
+}
+
+// fngpuInstanceGetVgpuSchedulerStateV2 calls nvmlGpuInstanceGetVgpuSchedulerState_v2.
+func fngpuInstanceGetVgpuSchedulerStateV2(a0 GpuInstance, a1 *VgpuSchedulerStateInfoV2) Result {
+	r1, _ := ffiCall2(symgpuInstanceGetVgpuSchedulerStateV2, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
@@ -2414,15 +2533,15 @@ func fngpuInstanceSetVgpuHeterogeneousMode(a0 GpuInstance, a1 *VgpuHeterogeneous
 	return Result(r1)
 }
 
-// fngpuInstanceSetVgpuSchedulerStateV1 calls nvmlGpuInstanceSetVgpuSchedulerState.
-func fngpuInstanceSetVgpuSchedulerStateV1(a0 GpuInstance, a1 *VgpuSchedulerState) Result {
-	r1, _ := ffiCall2(symgpuInstanceSetVgpuSchedulerStateV1, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+// fngpuInstanceSetVgpuSchedulerState calls nvmlGpuInstanceSetVgpuSchedulerState.
+func fngpuInstanceSetVgpuSchedulerState(a0 GpuInstance, a1 *VgpuSchedulerState) Result {
+	r1, _ := ffiCall2(symgpuInstanceSetVgpuSchedulerState, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
-// fngpuInstanceSetVgpuSchedulerState calls nvmlGpuInstanceSetVgpuSchedulerState_v2.
-func fngpuInstanceSetVgpuSchedulerState(a0 GpuInstance, a1 *VgpuSchedulerStateV2) Result {
-	r1, _ := ffiCall2(symgpuInstanceSetVgpuSchedulerState, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+// fngpuInstanceSetVgpuSchedulerStateV2 calls nvmlGpuInstanceSetVgpuSchedulerState_v2.
+func fngpuInstanceSetVgpuSchedulerStateV2(a0 GpuInstance, a1 *VgpuSchedulerStateV2) Result {
+	r1, _ := ffiCall2(symgpuInstanceSetVgpuSchedulerStateV2, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
@@ -3303,7 +3422,7 @@ func deviceGetAccountingPids(device Device, count *uint32, pids *uint32) error {
 	return toError(fndeviceGetAccountingPids(device, count, pids), "nvmlDeviceGetAccountingPids")
 }
 
-// deviceGetAccountingStatsV1 queries process’s accounting stats.
+// deviceGetAccountingStats queries process’s accounting stats.
 //
 // For Kepler or newer fully supported devices.
 // Accounting stats capture GPU utilization and other statistics across the lifetime of a process. Accounting stats can be queried during life time of the process and after its termination. The time field in [AccountingStats] is reported as 0 during the lifetime of the process and updated to actual running time after its termination. Accounting stats are kept in a circular buffer, newly created processes overwrite information about old processes.
@@ -3335,14 +3454,14 @@ func deviceGetAccountingPids(device Device, count *uint32, pids *uint32) error {
 // Wraps [nvmlDeviceGetAccountingStats].
 //
 // [nvmlDeviceGetAccountingStats]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlAccountingStats.html#_CPPv428nvmlDeviceGetAccountingStats12nvmlDevice_tjP21nvmlAccountingStats_t
-func deviceGetAccountingStatsV1(device Device, pid uint32, stats *AccountingStats) error {
+func deviceGetAccountingStats(device Device, pid uint32, stats *AccountingStats) error {
 	if err := checkLibSym("nvmlDeviceGetAccountingStats"); err != nil {
 		return err
 	}
-	return toError(fndeviceGetAccountingStatsV1(device, pid, stats), "nvmlDeviceGetAccountingStats")
+	return toError(fndeviceGetAccountingStats(device, pid, stats), "nvmlDeviceGetAccountingStats")
 }
 
-// deviceGetAccountingStats queries process’s accounting stats (v2).
+// deviceGetAccountingStatsV2 queries process’s accounting stats (v2).
 //
 // For Kepler or newer fully supported devices.
 // Accounting stats (v2) capture GPU utilization and other statistics across the lifetime of a process. Accounting stats (v2) can be queried during life time of the process and after its termination. The time field in [AccountingStatsV2] is reported as 0 during the lifetime of the process and updated to actual running time after its termination. Accounting stats (v2) are kept in a circular buffer, newly created processes overwrite information about old processes.
@@ -3373,11 +3492,11 @@ func deviceGetAccountingStatsV1(device Device, pid uint32, stats *AccountingStat
 // Wraps [nvmlDeviceGetAccountingStats_v2].
 //
 // [nvmlDeviceGetAccountingStats_v2]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlAccountingStats.html#_CPPv431nvmlDeviceGetAccountingStats_v212nvmlDevice_tP24nvmlAccountingStats_v2_t
-func deviceGetAccountingStats(device Device, stats *AccountingStatsV2) error {
+func deviceGetAccountingStatsV2(device Device, stats *AccountingStatsV2) error {
 	if err := checkLibSym("nvmlDeviceGetAccountingStats_v2"); err != nil {
 		return err
 	}
-	return toError(fndeviceGetAccountingStats(device, stats), "nvmlDeviceGetAccountingStats_v2")
+	return toError(fndeviceGetAccountingStatsV2(device, stats), "nvmlDeviceGetAccountingStats_v2")
 }
 
 // deviceGetActiveVgpus retrieves the active vGPU instances on a device.
@@ -3438,6 +3557,44 @@ func deviceGetAdaptiveClockInfoStatus(device Device) (uint32, error) {
 }
 
 var slotDeviceGetAdaptiveClockInfoStatus outSlot[uint32]
+
+// deviceGetAdaptiveTgpModeInfo retrieves Adaptive TGP Mode state and telemetry for a GPU.
+//
+// RUBIN_OR_NEWER%
+// Populates info with the in-band request, out-of-band enablement status, out-of-band override status, arbitrated enablement state, and adjusted base power limit. The adjusted base power is valid only when feature is enabled. See [AdaptiveTgpModeInfoV1] for field details.
+//
+// See also: [Device.SetAdaptiveTgpMode]
+//
+//   - device: The identifier of the target device
+//   - info: Reference in which to return the Adaptive TGP Mode information
+//
+// A nil error means info has been populated.
+//
+// Errors:
+//   - [ErrGpuIsLost]: if the target GPU has fallen off the bus or is otherwise inaccessible
+//   - [ErrInvalidArgument]: if device is invalid or info is NULL
+//   - [ErrNotSupported]: if the device does not support Adaptive TGP Mode
+//   - [ErrUninitialized]: if the library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps [nvmlDeviceGetAdaptiveTgpModeInfo_v1].
+//
+// [nvmlDeviceGetAdaptiveTgpModeInfo_v1]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv435nvmlDeviceGetAdaptiveTgpModeInfo_v112nvmlDevice_tP28nvmlAdaptiveTgpModeInfo_v1_t
+func deviceGetAdaptiveTgpModeInfo(device Device) (AdaptiveTgpModeInfoV1, error) {
+	if err := checkLibSym("nvmlDeviceGetAdaptiveTgpModeInfo_v1"); err != nil {
+		var zero AdaptiveTgpModeInfoV1
+		return zero, err
+	}
+	out := slotDeviceGetAdaptiveTgpModeInfo.get()
+	defer slotDeviceGetAdaptiveTgpModeInfo.put(out)
+	if err := toError(fndeviceGetAdaptiveTgpModeInfo(device, out), "nvmlDeviceGetAdaptiveTgpModeInfo_v1"); err != nil {
+		var zero AdaptiveTgpModeInfoV1
+		return zero, err
+	}
+	return *out, nil
+}
+
+var slotDeviceGetAdaptiveTgpModeInfo outSlot[AdaptiveTgpModeInfoV1]
 
 // deviceGetAddressingMode gets the addressing mode for a given GPU.
 //
@@ -3646,6 +3803,32 @@ func deviceGetBBXTimeData(device Device, timeData *BBXTimeDataV1) error {
 		return err
 	}
 	return toError(fndeviceGetBBXTimeData(device, timeData), "nvmlDeviceGetBBXTimeData_v1")
+}
+
+// deviceGetBankRemapperStatus gets bank remapper status.
+//
+// RUBIN_OR_NEWER%
+//
+//   - device: The identifier of the target device
+//   - pBankRemapperStatus: Reference to nvmlEccBankRemapperStatus_t
+//
+// A nil error means pBankRemapperStatus was populated.
+//
+// Errors:
+//   - [ErrGpuIsLost]: if the target GPU has fallen off the bus or is otherwise inaccessible
+//   - [ErrInvalidArgument]: if device is invalid or pBankRemapperStatus is NULL
+//   - [ErrNotSupported]: if the device doesn’t support this feature
+//   - [ErrUninitialized]: if the library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps [nvmlDeviceGetBankRemapperStatus_v1].
+//
+// [nvmlDeviceGetBankRemapperStatus_v1]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv434nvmlDeviceGetBankRemapperStatus_v112nvmlDevice_tP30nvmlEccBankRemapperStatus_v1_t
+func deviceGetBankRemapperStatus(device Device, pBankRemapperStatus *EccBankRemapperStatusV1) error {
+	if err := checkLibSym("nvmlDeviceGetBankRemapperStatus_v1"); err != nil {
+		return err
+	}
+	return toError(fndeviceGetBankRemapperStatus(device, pBankRemapperStatus), "nvmlDeviceGetBankRemapperStatus_v1")
 }
 
 // deviceGetBoardId retrieves the device boardId from 0-N.
@@ -4844,14 +5027,59 @@ func deviceGetDramEncryptionMode(device Device, current *DramEncryptionInfo, pen
 //   - [ErrUninitialized]: if the library has not been successfully initialized
 //   - [ErrUnknown]: on any unexpected error
 //
-// Wraps [nvmlDeviceGetDriverModel], bound as nvmlDeviceGetDriverModel_v2.
+// Wraps [nvmlDeviceGetDriverModel], bound to the first of nvmlDeviceGetDriverModel_v2, nvmlDeviceGetDriverModel that the library exports.
 //
 // [nvmlDeviceGetDriverModel]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv427nvmlDeviceGetDriverModel_v212nvmlDevice_tP17nvmlDriverModel_tP17nvmlDriverModel_t
 func deviceGetDriverModel(device Device, current *DriverModel, pending *DriverModel) error {
+	if err := checkLibChain(&chainNvmlDeviceGetDriverModel); err != nil {
+		return err
+	}
+	return toError(fndeviceGetDriverModel(device, current, pending), chainNvmlDeviceGetDriverModel.bound)
+}
+
+// deviceGetDriverModelV1 wraps [nvmlDeviceGetDriverModel].
+//
+//   - device: The identifier of the target device
+//   - current: Reference in which to return the current driver model
+//   - pending: Reference in which to return the pending driver model
+//
+// [nvmlDeviceGetDriverModel]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv427nvmlDeviceGetDriverModel_v212nvmlDevice_tP17nvmlDriverModel_tP17nvmlDriverModel_t
+func deviceGetDriverModelV1(device Device, current *DriverModel, pending *DriverModel) error {
+	if err := checkLibSym("nvmlDeviceGetDriverModel"); err != nil {
+		return err
+	}
+	return toError(fndeviceGetDriverModelV1(device, current, pending), "nvmlDeviceGetDriverModel")
+}
+
+// deviceGetDriverModelV2 retrieves the current and pending driver model for the device.
+//
+// For Kepler or newer fully supported devices. For windows only.
+// On Windows platforms the device driver can run in either WDDM, MCDM or WDM (TCC) modes. If a display is attached to the device it must run in WDDM mode. MCDM mode is preferred if a display is not attached. TCC mode is deprecated. Driver-model availability is architecture-specific; attempting to set an unsupported driver model returns [ErrNotSupported].
+// See [DriverModel] for details on available driver models.
+//
+// See also: nvmlDeviceSetDriverModel_v2()
+//
+//   - device: The identifier of the target device
+//   - current: Reference in which to return the current driver model
+//   - pending: Reference in which to return the pending driver model
+//
+// A nil error means either current and/or pending have been set.
+//
+// Errors:
+//   - [ErrGpuIsLost]: if the target GPU has fallen off the bus or is otherwise inaccessible
+//   - [ErrInvalidArgument]: if device is invalid or both current and pending are NULL
+//   - [ErrNotSupported]: if the platform is not windows
+//   - [ErrUninitialized]: if the library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps [nvmlDeviceGetDriverModel], bound as nvmlDeviceGetDriverModel_v2.
+//
+// [nvmlDeviceGetDriverModel]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv427nvmlDeviceGetDriverModel_v212nvmlDevice_tP17nvmlDriverModel_tP17nvmlDriverModel_t
+func deviceGetDriverModelV2(device Device, current *DriverModel, pending *DriverModel) error {
 	if err := checkLibSym("nvmlDeviceGetDriverModel_v2"); err != nil {
 		return err
 	}
-	return toError(fndeviceGetDriverModel(device, current, pending), "nvmlDeviceGetDriverModel_v2")
+	return toError(fndeviceGetDriverModelV2(device, current, pending), "nvmlDeviceGetDriverModel_v2")
 }
 
 // deviceGetDynamicPstatesInfo retrieves performance monitor samples from the associated subdevice.
@@ -5401,6 +5629,30 @@ func deviceGetGpuFabricInfoV(device Device, gpuFabricInfo *GpuFabricInfoV) error
 		return err
 	}
 	return toError(fndeviceGetGpuFabricInfoV(device, gpuFabricInfo), "nvmlDeviceGetGpuFabricInfoV")
+}
+
+// deviceGetGpuFabricInfoV4 retrieves GPU fabric information including per-type clique assignments.
+//
+// Returns fabric clique data via [GpuFabricInfoV4]. Each entry in the cliques array is a (type, id) pair representing a single clique assignment. The number of valid entries is given by numCliques. Entries are sorted by ascending type (NVML_GPU_FABRIC_CLIQUE_TYPE_*), then by ascending clique id within each type.
+// On Hopper systems, the driver reports Unicast Pointer and Multicast Pointer cliques. On Blackwell and Rubin, Unicast Logical Endpoint and Multicast Logical Endpoint are additionally reported.
+//
+// For Hopper or newer fully supported devices.
+//
+//   - device: The identifier of the target device
+//   - gpuFabricInfo: Information about GPU fabric state including per-type cliques
+//
+// Errors:
+//   - [ErrInvalidArgument]: If device or gpuFabricInfo is invalid
+//   - [ErrNotSupported]: If device doesn’t support gpu fabric
+//
+// Wraps [nvmlDeviceGetGpuFabricInfo_v4].
+//
+// [nvmlDeviceGetGpuFabricInfo_v4]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv429nvmlDeviceGetGpuFabricInfo_v412nvmlDevice_tP22nvmlGpuFabricInfo_v4_t
+func deviceGetGpuFabricInfoV4(device Device, gpuFabricInfo *GpuFabricInfoV4) error {
+	if err := checkLibSym("nvmlDeviceGetGpuFabricInfo_v4"); err != nil {
+		return err
+	}
+	return toError(fndeviceGetGpuFabricInfoV4(device, gpuFabricInfo), "nvmlDeviceGetGpuFabricInfo_v4")
 }
 
 // deviceGetGpuInstanceById gets GPU instances for given instance ID.
@@ -6861,6 +7113,46 @@ func deviceGetMemoryInfo(device Device) (MemoryV2, error) {
 
 var slotDeviceGetMemoryInfo outSlot[MemoryV2]
 
+// deviceGetMemoryLimits gets the memory limits of the device for the cgroup partition.
+//
+// This method will get the current memory limits of the device for the specified cgroup partition, as well as the current memory used against the limits.
+// For all products. For Linux only.
+//
+// Note: MIG handles are not supported
+//
+//   - device: The identifier of the target device
+//   - limits: A pointer to [GetMemoryLimitsV1]
+//
+// A nil error means the operation was successful.
+//
+// Errors:
+//   - [ErrInvalidArgument]: if device is invalid or limits is NULL
+//   - [ErrNotFound]: if the limits were not found for this device and cgroup
+//   - [ErrNotSupported]: if the device does not support this feature
+//   - [ErrOperatingSystem]: if the cgroup path cannot be opened
+//   - [ErrUninitialized]: if the library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps [nvmlDeviceGetMemoryLimits_v1].
+//
+// [nvmlDeviceGetMemoryLimits_v1]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv428nvmlDeviceGetMemoryLimits_v112nvmlDevice_tP24nvmlGetMemoryLimits_v1_t
+func deviceGetMemoryLimits(device Device, nameSpace uintptr) (GetMemoryLimitsV1, error) {
+	if err := checkLibSym("nvmlDeviceGetMemoryLimits_v1"); err != nil {
+		var zero GetMemoryLimitsV1
+		return zero, err
+	}
+	out := slotDeviceGetMemoryLimits.get()
+	defer slotDeviceGetMemoryLimits.put(out)
+	out.NameSpace = nameSpace
+	if err := toError(fndeviceGetMemoryLimits(device, out), "nvmlDeviceGetMemoryLimits_v1"); err != nil {
+		var zero GetMemoryLimitsV1
+		return zero, err
+	}
+	return *out, nil
+}
+
+var slotDeviceGetMemoryLimits outSlot[GetMemoryLimitsV1]
+
 // deviceGetMigDeviceHandleByIndex gets MIG device handle for the given index under its parent NVML device.
 //
 // If the compute instance is destroyed either explicitly or by destroying, resetting or unbinding the parent GPU instance or the GPU device itself the MIG device handle would remain invalid and must be requested again using this API. Handles may be reused and their properties can change in the process.
@@ -7436,6 +7728,47 @@ func deviceGetNvLinkState(device Device, link uint32) (EnableState, error) {
 }
 
 var slotDeviceGetNvLinkState outSlot[EnableState]
+
+// deviceGetNvLinkTelemetrySamples retrieves a batch of historical NVLink per-link telemetry samples.
+//
+// Samples are taken at approximately 100 ms intervals.
+// Intended for use with periodic polling every ~2 seconds.
+// Longer polling intervals are possible, but can result in dropped samples
+// if the supported `sampleCount` is too low for the given polling interval.
+//
+// %RUBIN_OR_NEWER%
+//
+//   - device: The device handle of the GPU to retrieve samples for
+//   - samples: Request/response batch (see [NvlinkTelemetrySamplesV1])
+//
+// A nil error means the call succeeded.
+//
+// Errors:
+//   - [ErrGpuIsLost]: If the target GPU has fallen off the bus or is otherwise inaccessible.
+//   - [ErrInvalidArgument]: If any required pointer is NULL, a given enum value is out of range, a slot’s linkId is out of range, a slot’s sampleCount is non-zero with a NULL samples pointer, or a slot’s sampleCount is greater than the supported sampleCount for the given link.
+//   - [ErrNotSupported]: If the given device does not support this API.
+//   - [ErrUnknown]: On any unexpected error.
+//
+// Wraps [nvmlDeviceGetNvLinkTelemetrySamples_v1].
+//
+// [nvmlDeviceGetNvLinkTelemetrySamples_v1]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__NvLink.html#_CPPv438nvmlDeviceGetNvLinkTelemetrySamples_v112nvmlDevice_tP31nvmlNvlinkTelemetrySamples_v1_t
+func deviceGetNvLinkTelemetrySamples(device Device, telemetryCount uint32, telemetrySamples uintptr) (NvlinkTelemetrySamplesV1, error) {
+	if err := checkLibSym("nvmlDeviceGetNvLinkTelemetrySamples_v1"); err != nil {
+		var zero NvlinkTelemetrySamplesV1
+		return zero, err
+	}
+	out := slotDeviceGetNvLinkTelemetrySamples.get()
+	defer slotDeviceGetNvLinkTelemetrySamples.put(out)
+	out.TelemetryCount = telemetryCount
+	out.TelemetrySamples = telemetrySamples
+	if err := toError(fndeviceGetNvLinkTelemetrySamples(device, out), "nvmlDeviceGetNvLinkTelemetrySamples_v1"); err != nil {
+		var zero NvlinkTelemetrySamplesV1
+		return zero, err
+	}
+	return *out, nil
+}
+
+var slotDeviceGetNvLinkTelemetrySamples outSlot[NvlinkTelemetrySamplesV1]
 
 // deviceGetNvLinkUtilizationControl gets the NVLINK utilization counter control information for the specified counter, 0 or 1.
 //
@@ -8401,7 +8734,7 @@ func deviceGetProcessesUtilizationInfo(device Device, procesesUtilInfo *Processe
 	return toError(fndeviceGetProcessesUtilizationInfo(device, procesesUtilInfo), "nvmlDeviceGetProcessesUtilizationInfo")
 }
 
-// deviceGetRemappedRowsV1 gets number of remapped rows.
+// deviceGetRemappedRows gets number of remapped rows.
 //
 // The number of rows reported will be based on the cause of the remapping. isPending indicates whether or not there are pending remappings. A reset will be required to actually remap the row. failureOccurred will be set if a row remapping ever failed in the past. A pending remapping won’t affect future work on the GPU since error-containment and dynamic page blacklisting will take care of that.
 // For Ampere or newer fully supported devices.
@@ -8422,26 +8755,26 @@ func deviceGetProcessesUtilizationInfo(device Device, procesesUtilInfo *Processe
 // Wraps [nvmlDeviceGetRemappedRows].
 //
 // [nvmlDeviceGetRemappedRows]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv425nvmlDeviceGetRemappedRows12nvmlDevice_tPjPjPjPj
-func deviceGetRemappedRowsV1(device Device) (uint32, uint32, uint32, uint32, error) {
+func deviceGetRemappedRows(device Device) (uint32, uint32, uint32, uint32, error) {
 	if err := checkLibSym("nvmlDeviceGetRemappedRows"); err != nil {
 		return 0, 0, 0, 0, err
 	}
-	outs := slotDeviceGetRemappedRowsV1.get()
-	defer slotDeviceGetRemappedRowsV1.put(outs)
-	if err := toError(fndeviceGetRemappedRowsV1(device, &outs.out0, &outs.out1, &outs.out2, &outs.out3), "nvmlDeviceGetRemappedRows"); err != nil {
+	outs := slotDeviceGetRemappedRows.get()
+	defer slotDeviceGetRemappedRows.put(outs)
+	if err := toError(fndeviceGetRemappedRows(device, &outs.out0, &outs.out1, &outs.out2, &outs.out3), "nvmlDeviceGetRemappedRows"); err != nil {
 		return 0, 0, 0, 0, err
 	}
 	return outs.out0, outs.out1, outs.out2, outs.out3, nil
 }
 
-var slotDeviceGetRemappedRowsV1 outSlot[struct {
+var slotDeviceGetRemappedRows outSlot[struct {
 	out0 uint32
 	out1 uint32
 	out2 uint32
 	out3 uint32
 }]
 
-// deviceGetRemappedRows gets the status of row remapper.
+// deviceGetRemappedRowsV2 gets the status of row remapper.
 //
 // For Ampere or newer fully supported devices.
 //
@@ -8458,21 +8791,21 @@ var slotDeviceGetRemappedRowsV1 outSlot[struct {
 // Wraps [nvmlDeviceGetRemappedRows_v2].
 //
 // [nvmlDeviceGetRemappedRows_v2]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv428nvmlDeviceGetRemappedRows_v212nvmlDevice_tP25nvmlRemappedRowsInfo_v2_t
-func deviceGetRemappedRows(device Device) (RemappedRowsInfoV2, error) {
+func deviceGetRemappedRowsV2(device Device) (RemappedRowsInfoV2, error) {
 	if err := checkLibSym("nvmlDeviceGetRemappedRows_v2"); err != nil {
 		var zero RemappedRowsInfoV2
 		return zero, err
 	}
-	out := slotDeviceGetRemappedRows.get()
-	defer slotDeviceGetRemappedRows.put(out)
-	if err := toError(fndeviceGetRemappedRows(device, out), "nvmlDeviceGetRemappedRows_v2"); err != nil {
+	out := slotDeviceGetRemappedRowsV2.get()
+	defer slotDeviceGetRemappedRowsV2.put(out)
+	if err := toError(fndeviceGetRemappedRowsV2(device, out), "nvmlDeviceGetRemappedRows_v2"); err != nil {
 		var zero RemappedRowsInfoV2
 		return zero, err
 	}
 	return *out, nil
 }
 
-var slotDeviceGetRemappedRows outSlot[RemappedRowsInfoV2]
+var slotDeviceGetRemappedRowsV2 outSlot[RemappedRowsInfoV2]
 
 // deviceGetRepairStatus gets the repair status for TPC/Channel repair.
 //
@@ -9633,7 +9966,7 @@ func deviceGetVgpuSchedulerCapabilities(device Device, pCapabilities *VgpuSchedu
 	return toError(fndeviceGetVgpuSchedulerCapabilities(device, pCapabilities), "nvmlDeviceGetVgpuSchedulerCapabilities")
 }
 
-// deviceGetVgpuSchedulerLogV1 returns the vGPU Software scheduler logs.
+// deviceGetVgpuSchedulerLog returns the vGPU Software scheduler logs.
 //
 // pSchedulerLog points to a caller-allocated structure to contain the logs. The number of elements returned will never exceed [SchedulerSwMaxLogEntries].
 // To get the entire logs, call the function atleast 5 times a second.
@@ -9649,19 +9982,19 @@ func deviceGetVgpuSchedulerCapabilities(device Device, pCapabilities *VgpuSchedu
 //   - [ErrNotSupported]: If MIG is enabled or device not in vGPU host mode
 //   - [ErrUnknown]: On any unexpected error
 //
-// Deprecated: Will be deprecated in a future release. Use [Device.VgpuSchedulerLog] instead.
+// Deprecated: Will be deprecated in a future release. Use [Device.VgpuSchedulerLogV2] instead.
 //
 // Wraps [nvmlDeviceGetVgpuSchedulerLog].
 //
 // [nvmlDeviceGetVgpuSchedulerLog]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlVgpuMigration.html#_CPPv429nvmlDeviceGetVgpuSchedulerLog12nvmlDevice_tP22nvmlVgpuSchedulerLog_t
-func deviceGetVgpuSchedulerLogV1(device Device, pSchedulerLog *VgpuSchedulerLog) error {
+func deviceGetVgpuSchedulerLog(device Device, pSchedulerLog *VgpuSchedulerLog) error {
 	if err := checkLibSym("nvmlDeviceGetVgpuSchedulerLog"); err != nil {
 		return err
 	}
-	return toError(fndeviceGetVgpuSchedulerLogV1(device, pSchedulerLog), "nvmlDeviceGetVgpuSchedulerLog")
+	return toError(fndeviceGetVgpuSchedulerLog(device, pSchedulerLog), "nvmlDeviceGetVgpuSchedulerLog")
 }
 
-// deviceGetVgpuSchedulerLog returns the vGPU Software scheduler logs for the device.
+// deviceGetVgpuSchedulerLogV2 returns the vGPU Software scheduler logs for the device.
 //
 // pSchedulerLogInfo points to a caller-allocated structure to contain the logs. The number of elements returned will never exceed [SchedulerSwMaxLogEntries].
 // To get the entire logs, call the function atleast 5 times a second.
@@ -9680,14 +10013,14 @@ func deviceGetVgpuSchedulerLogV1(device Device, pSchedulerLog *VgpuSchedulerLog)
 // Wraps [nvmlDeviceGetVgpuSchedulerLog_v2].
 //
 // [nvmlDeviceGetVgpuSchedulerLog_v2]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlVgpu.html#_CPPv432nvmlDeviceGetVgpuSchedulerLog_v212nvmlDevice_tP29nvmlVgpuSchedulerLogInfo_v2_t
-func deviceGetVgpuSchedulerLog(device Device, pSchedulerLogInfo *VgpuSchedulerLogInfoV2) error {
+func deviceGetVgpuSchedulerLogV2(device Device, pSchedulerLogInfo *VgpuSchedulerLogInfoV2) error {
 	if err := checkLibSym("nvmlDeviceGetVgpuSchedulerLog_v2"); err != nil {
 		return err
 	}
-	return toError(fndeviceGetVgpuSchedulerLog(device, pSchedulerLogInfo), "nvmlDeviceGetVgpuSchedulerLog_v2")
+	return toError(fndeviceGetVgpuSchedulerLogV2(device, pSchedulerLogInfo), "nvmlDeviceGetVgpuSchedulerLog_v2")
 }
 
-// deviceGetVgpuSchedulerStateV1 returns the vGPU scheduler state.
+// deviceGetVgpuSchedulerState returns the vGPU scheduler state.
 //
 // The information returned in [VgpuSchedulerGetState] is not relevant if the BEST EFFORT policy is set.
 // For Pascal or newer fully supported devices.
@@ -9702,19 +10035,19 @@ func deviceGetVgpuSchedulerLog(device Device, pSchedulerLogInfo *VgpuSchedulerLo
 //   - [ErrNotSupported]: If MIG is enabled or device not in vGPU host mode
 //   - [ErrUnknown]: On any unexpected error
 //
-// Deprecated: Will be deprecated in a future release. Use [Device.VgpuSchedulerState] instead.
+// Deprecated: Will be deprecated in a future release. Use [Device.VgpuSchedulerStateV2] instead.
 //
 // Wraps [nvmlDeviceGetVgpuSchedulerState].
 //
 // [nvmlDeviceGetVgpuSchedulerState]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlVgpuMigration.html#_CPPv431nvmlDeviceGetVgpuSchedulerState12nvmlDevice_tP27nvmlVgpuSchedulerGetState_t
-func deviceGetVgpuSchedulerStateV1(device Device, pSchedulerState *VgpuSchedulerGetState) error {
+func deviceGetVgpuSchedulerState(device Device, pSchedulerState *VgpuSchedulerGetState) error {
 	if err := checkLibSym("nvmlDeviceGetVgpuSchedulerState"); err != nil {
 		return err
 	}
-	return toError(fndeviceGetVgpuSchedulerStateV1(device, pSchedulerState), "nvmlDeviceGetVgpuSchedulerState")
+	return toError(fndeviceGetVgpuSchedulerState(device, pSchedulerState), "nvmlDeviceGetVgpuSchedulerState")
 }
 
-// deviceGetVgpuSchedulerState returns the vGPU scheduler state.
+// deviceGetVgpuSchedulerStateV2 returns the vGPU scheduler state.
 //
 // The information returned in [VgpuSchedulerStateInfoV2] is not relevant if the BEST EFFORT policy is set.
 // For Pascal or newer fully supported devices.
@@ -9732,11 +10065,11 @@ func deviceGetVgpuSchedulerStateV1(device Device, pSchedulerState *VgpuScheduler
 // Wraps [nvmlDeviceGetVgpuSchedulerState_v2].
 //
 // [nvmlDeviceGetVgpuSchedulerState_v2]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlVgpu.html#_CPPv434nvmlDeviceGetVgpuSchedulerState_v212nvmlDevice_tP31nvmlVgpuSchedulerStateInfo_v2_t
-func deviceGetVgpuSchedulerState(device Device, pSchedulerStateInfo *VgpuSchedulerStateInfoV2) error {
+func deviceGetVgpuSchedulerStateV2(device Device, pSchedulerStateInfo *VgpuSchedulerStateInfoV2) error {
 	if err := checkLibSym("nvmlDeviceGetVgpuSchedulerState_v2"); err != nil {
 		return err
 	}
-	return toError(fndeviceGetVgpuSchedulerState(device, pSchedulerStateInfo), "nvmlDeviceGetVgpuSchedulerState_v2")
+	return toError(fndeviceGetVgpuSchedulerStateV2(device, pSchedulerStateInfo), "nvmlDeviceGetVgpuSchedulerState_v2")
 }
 
 // deviceGetVgpuTypeCreatablePlacements queries the creatable vGPU placement ID of the vGPU type.
@@ -9970,6 +10303,35 @@ func deviceOnSameBoard(device1 Device, device2 Device) (int32, error) {
 }
 
 var slotDeviceOnSameBoard outSlot[int32]
+
+// devicePerfMetricsGetSamples gets Performance Metric samples.
+//
+// See [PerfMetricsSamplesV1] for more information on the struct.
+//
+//   - device: The identifier of the target device
+//   - samples: Reference to [PerfMetricsSamplesV1]
+//
+// Errors:
+//   - [ErrNotSupported]: if this query is not supported by the device
+//
+// Wraps [nvmlDevicePerfMetricsGetSamples_v1].
+//
+// [nvmlDevicePerfMetricsGetSamples_v1]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv434nvmlDevicePerfMetricsGetSamples_v112nvmlDevice_tP27nvmlPerfMetricsSamples_v1_t
+func devicePerfMetricsGetSamples(device Device) (PerfMetricsSamplesV1, error) {
+	if err := checkLibSym("nvmlDevicePerfMetricsGetSamples_v1"); err != nil {
+		var zero PerfMetricsSamplesV1
+		return zero, err
+	}
+	out := slotDevicePerfMetricsGetSamples.get()
+	defer slotDevicePerfMetricsGetSamples.put(out)
+	if err := toError(fndevicePerfMetricsGetSamples(device, out), "nvmlDevicePerfMetricsGetSamples_v1"); err != nil {
+		var zero PerfMetricsSamplesV1
+		return zero, err
+	}
+	return *out, nil
+}
+
+var slotDevicePerfMetricsGetSamples outSlot[PerfMetricsSamplesV1]
 
 // devicePowerSmoothingActivatePresetProfile activates a preset profile for datacenter power smoothing.
 //
@@ -10373,6 +10735,36 @@ func deviceSetAccountingMode(device Device, mode EnableState) error {
 		return err
 	}
 	return toError(fndeviceSetAccountingMode(device, mode), "nvmlDeviceSetAccountingMode")
+}
+
+// deviceSetAdaptiveTgpMode requests to enable or disables Adaptive TGP Mode for a GPU.
+//
+// RUBIN_OR_NEWER% Requires root/admin privileges.
+// Adaptive TGP Mode assigns tailored power budgets to two binned GPU parts within the same module, reducing node-to-node and rack-to-rack performance variation. An out-of-band administrator policy may override the in-band request; use [Device.AdaptiveTgpModeInfo] to query the arbitrated state.
+//
+// See also: [Device.AdaptiveTgpModeInfo]
+//
+//   - device: The identifier of the target device
+//   - mode: [FeatureEnabled] or [FeatureDisabled]
+//
+// A nil error means the request was accepted.
+//
+// Errors:
+//   - [ErrGpuIsLost]: if the target GPU has fallen off the bus or is otherwise inaccessible
+//   - [ErrInvalidArgument]: if device is invalid or mode is not a valid [EnableState]
+//   - [ErrNotSupported]: if the device does not support Adaptive TGP Mode
+//   - [ErrNoPermission]: if the caller lacks root/admin privileges
+//   - [ErrUninitialized]: if the library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps [nvmlDeviceSetAdaptiveTgpMode_v1].
+//
+// [nvmlDeviceSetAdaptiveTgpMode_v1]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv431nvmlDeviceSetAdaptiveTgpMode_v112nvmlDevice_t17nvmlEnableState_t
+func deviceSetAdaptiveTgpMode(device Device, mode EnableState) error {
+	if err := checkLibSym("nvmlDeviceSetAdaptiveTgpMode_v1"); err != nil {
+		return err
+	}
+	return toError(fndeviceSetAdaptiveTgpMode(device, mode), "nvmlDeviceSetAdaptiveTgpMode_v1")
 }
 
 // deviceSetApplicationsClocks sets the device's memory and graphics applications clocks, in MHz.
@@ -10900,6 +11292,36 @@ func deviceSetMemClkVfOffset(device Device, offset int32) error {
 	return toError(fndeviceSetMemClkVfOffset(device, offset), "nvmlDeviceSetMemClkVfOffset")
 }
 
+// deviceSetMemoryLimits sets the memory limits of the device for the cgroup partition.
+//
+// This method will set the memory limits of the device for the specified cgroup partition. The limits will indicate the amount of memory that can be allocated for the device for use of an application in that cgroup.
+// For all products. For Linux only. Requires root/admin permissions.
+//
+// Note: MIG handles are not supported
+//
+//   - device: The identifier of the target device
+//   - limits: A pointer to [SetMemoryLimitsV1] where the limits can be set
+//
+// A nil error means the operation was successful.
+//
+// Errors:
+//   - [ErrInvalidArgument]: if device is invalid, limits is NULL, the softLimit exceeds the hardLimit, or a limit exceeds total device memory
+//   - [ErrNotSupported]: if the device does not support this feature
+//   - [ErrNoPermission]: if the user doesn’t have permission to perform this operation
+//   - [ErrOperatingSystem]: if the cgroup path cannot be opened
+//   - [ErrUninitialized]: if the library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps [nvmlDeviceSetMemoryLimits_v1].
+//
+// [nvmlDeviceSetMemoryLimits_v1]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv428nvmlDeviceSetMemoryLimits_v112nvmlDevice_tP24nvmlSetMemoryLimits_v1_t
+func deviceSetMemoryLimits(device Device, limits *SetMemoryLimitsV1) error {
+	if err := checkLibSym("nvmlDeviceSetMemoryLimits_v1"); err != nil {
+		return err
+	}
+	return toError(fndeviceSetMemoryLimits(device, limits), "nvmlDeviceSetMemoryLimits_v1")
+}
+
 // deviceSetMemoryLockedClocks sets memory clocks that device will lock to.
 //
 // Sets the device’s memory clocks to the value in the range of minMemClockMHz to maxMemClockMHz.
@@ -11042,6 +11464,44 @@ func deviceSetNvlinkBwMode(device Device, setBwMode *NvlinkSetBwMode) error {
 	}
 	return toError(fndeviceSetNvlinkBwMode(device, setBwMode), "nvmlDeviceSetNvlinkBwMode")
 }
+
+// deviceSetNvlinkBwModeAsync sets the NvLink Reduced Bandwidth Mode asynchronously for the device.
+//
+// Polling should be done by checking for [GpuFabricStateCompleted] from [Device.GpuFabricInfoV].
+// RUBIN_OR_NEWER%
+//
+// See also: [Device.GpuFabricInfoV]
+//
+//   - device: The identifier of the target device
+//   - setBwModeAsync: Reference to [NvlinkSetBwModeAsyncV1]
+//
+// A nil error means the Bandwidth mode was successfully set.
+//
+// Errors:
+//   - [ErrInvalidArgument]: if device or setBwModeAsync is invalid
+//   - [ErrNotSupported]: if this feature is not supported by the device
+//   - [ErrNoPermission]: if user does not have permission to change Bandwidth mode
+//
+// Wraps [nvmlDeviceSetNvlinkBwModeAsync_v1].
+//
+// [nvmlDeviceSetNvlinkBwModeAsync_v1]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__NvLink.html#_CPPv433nvmlDeviceSetNvlinkBwModeAsync_v112nvmlDevice_tP29nvmlNvlinkSetBwModeAsync_v1_t
+func deviceSetNvlinkBwModeAsync(device Device, bSetBest uint32, bwMode uint32) (NvlinkSetBwModeAsyncV1, error) {
+	if err := checkLibSym("nvmlDeviceSetNvlinkBwModeAsync_v1"); err != nil {
+		var zero NvlinkSetBwModeAsyncV1
+		return zero, err
+	}
+	out := slotDeviceSetNvlinkBwModeAsync.get()
+	defer slotDeviceSetNvlinkBwModeAsync.put(out)
+	out.BSetBest = bSetBest
+	out.BwMode = bwMode
+	if err := toError(fndeviceSetNvlinkBwModeAsync(device, out), "nvmlDeviceSetNvlinkBwModeAsync_v1"); err != nil {
+		var zero NvlinkSetBwModeAsyncV1
+		return zero, err
+	}
+	return *out, nil
+}
+
+var slotDeviceSetNvlinkBwModeAsync outSlot[NvlinkSetBwModeAsyncV1]
 
 // deviceSetPersistenceMode sets the persistence mode for the device.
 //
@@ -11270,7 +11730,7 @@ func deviceSetVgpuHeterogeneousMode(device Device, pHeterogeneousMode *VgpuHeter
 	return toError(fndeviceSetVgpuHeterogeneousMode(device, pHeterogeneousMode), "nvmlDeviceSetVgpuHeterogeneousMode")
 }
 
-// deviceSetVgpuSchedulerStateV1 sets the vGPU scheduler state.
+// deviceSetVgpuSchedulerState sets the vGPU scheduler state.
 //
 // For Pascal or newer fully supported devices.
 // The scheduler state change won’t persist across module load/unload. Scheduler state and params will be allowed to set only when no VM is running. In [VgpuSchedulerSetState], IFF enableARRMode is enabled then provide avgFactorForARR and frequency as input. If enableARRMode is disabled then provide timeslice as input.
@@ -11286,19 +11746,19 @@ func deviceSetVgpuHeterogeneousMode(device Device, pHeterogeneousMode *VgpuHeter
 //   - [ErrResetRequired]: If setting pSchedulerState failed with fatal error, reboot is required to overcome from this error.
 //   - [ErrUnknown]: On any unexpected error
 //
-// Deprecated: Will be deprecated in a future release. Use [Device.SetVgpuSchedulerState] instead.
+// Deprecated: Will be deprecated in a future release. Use [Device.SetVgpuSchedulerStateV2] instead.
 //
 // Wraps [nvmlDeviceSetVgpuSchedulerState].
 //
 // [nvmlDeviceSetVgpuSchedulerState]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlVgpuMigration.html#_CPPv431nvmlDeviceSetVgpuSchedulerState12nvmlDevice_tP27nvmlVgpuSchedulerSetState_t
-func deviceSetVgpuSchedulerStateV1(device Device, pSchedulerState *VgpuSchedulerSetState) error {
+func deviceSetVgpuSchedulerState(device Device, pSchedulerState *VgpuSchedulerSetState) error {
 	if err := checkLibSym("nvmlDeviceSetVgpuSchedulerState"); err != nil {
 		return err
 	}
-	return toError(fndeviceSetVgpuSchedulerStateV1(device, pSchedulerState), "nvmlDeviceSetVgpuSchedulerState")
+	return toError(fndeviceSetVgpuSchedulerState(device, pSchedulerState), "nvmlDeviceSetVgpuSchedulerState")
 }
 
-// deviceSetVgpuSchedulerState sets the vGPU scheduler state.
+// deviceSetVgpuSchedulerStateV2 sets the vGPU scheduler state.
 //
 // For Pascal or newer fully supported devices.
 // The scheduler state change won’t persist across module load/unload. Scheduler state and params will be allowed to set only when no VM is running.
@@ -11317,11 +11777,11 @@ func deviceSetVgpuSchedulerStateV1(device Device, pSchedulerState *VgpuScheduler
 // Wraps [nvmlDeviceSetVgpuSchedulerState_v2].
 //
 // [nvmlDeviceSetVgpuSchedulerState_v2]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlVgpu.html#_CPPv434nvmlDeviceSetVgpuSchedulerState_v212nvmlDevice_tP27nvmlVgpuSchedulerState_v2_t
-func deviceSetVgpuSchedulerState(device Device, pSchedulerState *VgpuSchedulerStateV2) error {
+func deviceSetVgpuSchedulerStateV2(device Device, pSchedulerState *VgpuSchedulerStateV2) error {
 	if err := checkLibSym("nvmlDeviceSetVgpuSchedulerState_v2"); err != nil {
 		return err
 	}
-	return toError(fndeviceSetVgpuSchedulerState(device, pSchedulerState), "nvmlDeviceSetVgpuSchedulerState_v2")
+	return toError(fndeviceSetVgpuSchedulerStateV2(device, pSchedulerState), "nvmlDeviceSetVgpuSchedulerState_v2")
 }
 
 // deviceSetVirtualizationMode is used to set the virtualization mode corresponding to the GPU.
@@ -11592,6 +12052,199 @@ func eventSetFree(set EventSet) error {
 	return toError(fneventSetFree(set), "nvmlEventSetFree")
 }
 
+// eventSetGetContextCount gets the number of context records for the most recent event returned by [EventSet.WaitV3] on this event set.
+//
+// This count is tied to the event set, not to a caller-owned copy of [EventSetWaitV3]. It is replaced by the next successful call to [EventSet.WaitV3] on the same event set.
+// For Turing or newer fully supported devices.
+// For Linux only.
+//
+// See also: [EventSet.WaitV3], [EventSet.ContextInfo], [EventSet.ContextData]
+//
+//   - set: Event set previously used with [EventSet.WaitV3]
+//   - params: Parameters in which to return the number of context records
+//
+// A nil error means params has been set.
+//
+// Errors:
+//   - [ErrInvalidArgument]: if set or params is NULL
+//   - [ErrNotFound]: if no event has been returned by [EventSet.WaitV3]
+//   - [ErrNotSupported]: if this API is not available on the platform or driver
+//   - [ErrUninitialized]: if the library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps [nvmlEventSetGetContextCount_v1].
+//
+// [nvmlEventSetGetContextCount_v1]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlEvents.html#_CPPv430nvmlEventSetGetContextCount_v114nvmlEventSet_tP32nvmlEventSetGetContextCount_v1_t
+func eventSetGetContextCount(set EventSet) (EventSetGetContextCountV1, error) {
+	if err := checkLibSym("nvmlEventSetGetContextCount_v1"); err != nil {
+		var zero EventSetGetContextCountV1
+		return zero, err
+	}
+	out := slotEventSetGetContextCount.get()
+	defer slotEventSetGetContextCount.put(out)
+	if err := toError(fneventSetGetContextCount(set, out), "nvmlEventSetGetContextCount_v1"); err != nil {
+		var zero EventSetGetContextCountV1
+		return zero, err
+	}
+	return *out, nil
+}
+
+var slotEventSetGetContextCount outSlot[EventSetGetContextCountV1]
+
+// eventSetGetContextData copies the raw payload for a context record from the most recent event returned by [EventSet.WaitV3].
+//
+// Passing params->data as NULL performs a size query. In that case params->dataSize is set to the required payload size and the function returns [ErrInsufficientSize] when the payload is non-empty. If the context payload is empty, params->dataSize is set to 0 and the function returns [Success].
+// For Turing or newer fully supported devices.
+// For Linux only.
+//
+// See also: [EventSet.WaitV3], [EventSet.ContextCount], [EventSet.ContextInfo]
+//
+//   - set: Event set previously used with [EventSet.WaitV3]
+//   - params: Context index, optional data buffer, and buffer size
+//
+// A nil error means the raw context payload has been copied.
+//
+// Errors:
+//   - [ErrInsufficientSize]: if params->data is NULL or too small for a non-empty payload
+//   - [ErrInvalidArgument]: if arguments are invalid or params->index is out of range
+//   - [ErrNotFound]: if no event has been returned by [EventSet.WaitV3]
+//   - [ErrNotSupported]: if this API is not available on the platform or driver
+//   - [ErrUninitialized]: if the library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps [nvmlEventSetGetContextData_v1].
+//
+// [nvmlEventSetGetContextData_v1]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlEvents.html#_CPPv429nvmlEventSetGetContextData_v114nvmlEventSet_tP31nvmlEventSetGetContextData_v1_t
+func eventSetGetContextData(set EventSet, params *EventSetGetContextDataV1) error {
+	if err := checkLibSym("nvmlEventSetGetContextData_v1"); err != nil {
+		return err
+	}
+	return toError(fneventSetGetContextData(set, params), "nvmlEventSetGetContextData_v1")
+}
+
+// eventSetGetContextInfo gets metadata for a context record from the most recent event returned by [EventSet.WaitV3].
+//
+// The returned metadata identifies the NVML public interpretation, the source-defined context payload
+// type, payload size, and payload format version. The raw payload for any context record can be
+// copied with [EventSet.ContextData] and decoded using the public operational event
+// schema or documentation for
+// [EventSetGetContextInfoV1]sourceEventContextType. When
+// nvmlGpuOperationalEventContextType names a type-specific accessor, callers may use that
+// accessor instead. Metadata is replaced by the next successful call to [EventSet.WaitV3]
+// on the same event set.
+//
+// For Turing &tm; or newer fully supported devices.
+//
+// For Linux only.
+//
+//   - set: Event set previously used with [EventSet.WaitV3]
+//   - params: Context index and returned context metadata
+//
+// A nil error means the context metadata has been returned.
+//
+// Errors:
+//   - [ErrInvalidArgument]: if arguments are invalid or params->index is out of range
+//   - [ErrNotFound]: if no event has been returned by [EventSet.WaitV3]
+//   - [ErrNotSupported]: if this API is not available on the platform or driver
+//   - [ErrUninitialized]: if the library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps [nvmlEventSetGetContextInfo_v1].
+//
+// [nvmlEventSetGetContextInfo_v1]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlEvents.html#_CPPv429nvmlEventSetGetContextInfo_v114nvmlEventSet_tP31nvmlEventSetGetContextInfo_v1_t
+func eventSetGetContextInfo(set EventSet, index uint32) (EventSetGetContextInfoV1, error) {
+	if err := checkLibSym("nvmlEventSetGetContextInfo_v1"); err != nil {
+		var zero EventSetGetContextInfoV1
+		return zero, err
+	}
+	out := slotEventSetGetContextInfo.get()
+	defer slotEventSetGetContextInfo.put(out)
+	out.Index = index
+	if err := toError(fneventSetGetContextInfo(set, out), "nvmlEventSetGetContextInfo_v1"); err != nil {
+		var zero EventSetGetContextInfoV1
+		return zero, err
+	}
+	return *out, nil
+}
+
+var slotEventSetGetContextInfo outSlot[EventSetGetContextInfoV1]
+
+// eventSetGetGpuOperationalEventContextLegacyXid gets decoded GPU legacy-Xid context data for a context record from the most recent event returned by [EventSet.WaitV3].
+//
+// This helper succeeds only for context records whose nvmlGpuOperationalEventContextType is [GpuOperationalEventContextTypeLegacyXid]. Other context records remain available through [EventSet.ContextData].
+// For Turing or newer fully supported devices.
+// For Linux only.
+//
+// See also: [EventSetGetGpuOperationalEventContextLegacyXidV1], [EventSet.ContextInfo], [EventSet.ContextData]
+//
+//   - set: Event set previously used with [EventSet.WaitV3]
+//   - params: Context index and returned legacy-Xid data
+//
+// A nil error means the GPU legacy-Xid context has been returned.
+//
+// Errors:
+//   - [ErrInvalidArgument]: if arguments are invalid or params->index is out of range
+//   - [ErrNotFound]: if no event has been returned or the context is not a GPU legacy-Xid context
+//   - [ErrNotSupported]: if this API is not available on the platform or driver
+//   - [ErrUninitialized]: if the library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps [nvmlEventSetGetGpuOperationalEventContextLegacyXid_v1].
+//
+// [nvmlEventSetGetGpuOperationalEventContextLegacyXid_v1]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlEvents.html#_CPPv453nvmlEventSetGetGpuOperationalEventContextLegacyXid_v114nvmlEventSet_tP55nvmlEventSetGetGpuOperationalEventContextLegacyXid_v1_t
+func eventSetGetGpuOperationalEventContextLegacyXid(set EventSet, index uint32) (EventSetGetGpuOperationalEventContextLegacyXidV1, error) {
+	if err := checkLibSym("nvmlEventSetGetGpuOperationalEventContextLegacyXid_v1"); err != nil {
+		var zero EventSetGetGpuOperationalEventContextLegacyXidV1
+		return zero, err
+	}
+	out := slotEventSetGetGpuOperationalEventContextLegacyXid.get()
+	defer slotEventSetGetGpuOperationalEventContextLegacyXid.put(out)
+	out.Index = index
+	if err := toError(fneventSetGetGpuOperationalEventContextLegacyXid(set, out), "nvmlEventSetGetGpuOperationalEventContextLegacyXid_v1"); err != nil {
+		var zero EventSetGetGpuOperationalEventContextLegacyXidV1
+		return zero, err
+	}
+	return *out, nil
+}
+
+var slotEventSetGetGpuOperationalEventContextLegacyXid outSlot[EventSetGetGpuOperationalEventContextLegacyXidV1]
+
+// eventSetRegisterGpuOperationalEvents adds a GPU Operational Event subscription to an event set.
+//
+// This API is separate from [Device.RegisterEvents]. Calling this API opts the event set into the structured GPU Operational Event format for the target GPU UUID. Subscriptions are identified by config; registering the same subscription more than once is treated as success.
+// [Device.RegisterEvents] and [EventSet.RegisterGpuOperationalEvents] may both be used on the same event set. In that mixed-subscription model, NVML event-bit subscriptions continue to deliver event bits such as [nvmlEventTypeXidCriticalError], while GPU Operational Event subscriptions deliver [EventDataTypeGpuOperationalEvent] records through [EventSet.WaitV3] with eventType set to [nvmlEventTypeNone]. The same underlying incident may generate both an NVML event-bit notification and a structured notification.
+// This API supports GPU UUID subscriptions.
+// For Turing or newer fully supported devices.
+// For Linux only.
+//
+// See also: [GpuOperationalEventConfigV1], [EventSet.WaitV3], [EventSet.Close]
+//
+//   - eventSet: Event set created by [NewEventSet]
+//   - config: GPU Operational Event subscription configuration
+//
+// A nil error means the GPU Operational Event subscription was registered.
+//
+// Errors:
+//   - [ErrGpuIsLost]: if the target GPU has fallen off the bus or is otherwise inaccessible
+//   - [ErrInsufficientResources]: if the event set cannot accept another subscription
+//   - [ErrInvalidArgument]: if eventSet or config is invalid
+//   - [ErrNotSupported]: if structured GPU Operational Events are not supported on this platform, or if the requested subscription is not supported
+//   - [ErrNoPermission]: if the caller lacks permission for the requested scope
+//   - [ErrUninitialized]: if the library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps [nvmlEventSetRegisterGpuOperationalEvents_v1].
+//
+// [nvmlEventTypeXidCriticalError]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlEventType.html#c.nvmlEventTypeXidCriticalError
+// [nvmlEventTypeNone]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlEventType.html#c.nvmlEventTypeNone
+// [nvmlEventSetRegisterGpuOperationalEvents_v1]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlEvents.html#_CPPv443nvmlEventSetRegisterGpuOperationalEvents_v114nvmlEventSet_tPK34nvmlGpuOperationalEventConfig_v1_t
+func eventSetRegisterGpuOperationalEvents(eventSet EventSet, config *GpuOperationalEventConfigV1) error {
+	if err := checkLibSym("nvmlEventSetRegisterGpuOperationalEvents_v1"); err != nil {
+		return err
+	}
+	return toError(fneventSetRegisterGpuOperationalEvents(eventSet, config), "nvmlEventSetRegisterGpuOperationalEvents_v1")
+}
+
 // eventSetWait waits on events and delivers events.
 //
 // For Fermi or newer fully supported devices.
@@ -11625,6 +12278,53 @@ func eventSetWait(set EventSet, data *EventData, timeoutms uint32) error {
 	}
 	return toError(fneventSetWait(set, data, timeoutms), "nvmlEventSetWait_v2")
 }
+
+// eventSetWaitV3 waits on an event set and returns the next event in the extended event format.
+//
+// This API is the unified wait surface for NVML event-bit subscriptions registered with [Device.RegisterEvents] and structured GPU Operational Event subscriptions registered with [EventSet.RegisterGpuOperationalEvents].
+// The returned format is distinguished by dataType in params. If dataType is [EventDataTypeNvmlEvent], the event came from the [Device.RegisterEvents] path, eventType is an NVML event bit such as [nvmlEventTypeXidCriticalError], and the existing fields preserve their historical semantics. If dataType is [EventDataTypeGpuOperationalEvent], the event came from the structured format, eventType is [nvmlEventTypeNone], and the structured metadata fields are populated.
+// When an event set contains only NVML event-bit subscriptions, this API normalizes those events into [EventSetWaitV3]. When an event set contains both NVML event-bit and structured subscriptions, each successful call returns the next available event from either path. Clients should branch on dataType to determine which format was returned. An event set is not required to have structured GPU Operational Event subscriptions to be used with this API.
+// Context records for the returned event, if any, are made available through [EventSet.ContextCount], [EventSet.ContextInfo], and [EventSet.ContextData]. Context records remain associated with the event set until the next successful call to [EventSet.WaitV3] on the same event set or until the event set is freed.
+// For Turing or newer fully supported devices.
+// For Linux only.
+//
+// See also: [EventSetWaitV3], [Device.RegisterEvents], [EventSet.RegisterGpuOperationalEvents], [EventSet.ContextCount]
+//
+//   - set: Reference to set of events to wait on
+//   - params: Wait parameters and returned event data
+//
+// A nil error means the event data has been set.
+//
+// Errors:
+//   - [ErrGpuIsLost]: if a GPU has fallen off the bus or is otherwise inaccessible
+//   - [ErrInvalidArgument]: if set or params is NULL
+//   - [ErrMemory]: if system memory is insufficient
+//   - [ErrNotSupported]: if this API is not available on the platform or driver
+//   - [ErrTimeout]: if no event arrived in specified timeout or interrupt arrived
+//   - [ErrUninitialized]: if the library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps [nvmlEventSetWait_v3].
+//
+// [nvmlEventTypeXidCriticalError]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlEventType.html#c.nvmlEventTypeXidCriticalError
+// [nvmlEventTypeNone]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlEventType.html#c.nvmlEventTypeNone
+// [nvmlEventSetWait_v3]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlEvents.html#_CPPv419nvmlEventSetWait_v314nvmlEventSet_tP21nvmlEventSetWait_v3_t
+func eventSetWaitV3(set EventSet, timeoutMs uint32) (EventSetWaitV3, error) {
+	if err := checkLibSym("nvmlEventSetWait_v3"); err != nil {
+		var zero EventSetWaitV3
+		return zero, err
+	}
+	out := slotEventSetWaitV3.get()
+	defer slotEventSetWaitV3.put(out)
+	out.TimeoutMs = timeoutMs
+	if err := toError(fneventSetWaitV3(set, out), "nvmlEventSetWait_v3"); err != nil {
+		var zero EventSetWaitV3
+		return zero, err
+	}
+	return *out, nil
+}
+
+var slotEventSetWaitV3 outSlot[EventSetWaitV3]
 
 // GetExcludedDeviceCount retrieves the number of excluded GPU devices in the system.
 //
@@ -12353,7 +13053,7 @@ func gpuInstanceGetVgpuHeterogeneousMode(gpuInstance GpuInstance, pHeterogeneous
 	return toError(fngpuInstanceGetVgpuHeterogeneousMode(gpuInstance, pHeterogeneousMode), "nvmlGpuInstanceGetVgpuHeterogeneousMode")
 }
 
-// gpuInstanceGetVgpuSchedulerLogV1 returns the vGPU scheduler logs for the given GPU instance.
+// gpuInstanceGetVgpuSchedulerLog returns the vGPU scheduler logs for the given GPU instance.
 //
 // pSchedulerLogInfo points to a caller-allocated structure to contain the logs. The number of elements returned will never exceed [SchedulerSwMaxLogEntries].
 // To get the entire logs, call the function atleast 5 times a second.
@@ -12371,19 +13071,19 @@ func gpuInstanceGetVgpuHeterogeneousMode(gpuInstance GpuInstance, pHeterogeneous
 //   - [ErrUninitialized]: If library has not been successfully initialized
 //   - [ErrUnknown]: on any unexpected error
 //
-// Deprecated: Will be deprecated in a future release. Use [GpuInstance.VgpuSchedulerLog] instead.
+// Deprecated: Will be deprecated in a future release. Use [GpuInstance.VgpuSchedulerLogV2] instead.
 //
 // Wraps [nvmlGpuInstanceGetVgpuSchedulerLog].
 //
 // [nvmlGpuInstanceGetVgpuSchedulerLog]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlVgpu.html#_CPPv434nvmlGpuInstanceGetVgpuSchedulerLog17nvmlGpuInstance_tP26nvmlVgpuSchedulerLogInfo_t
-func gpuInstanceGetVgpuSchedulerLogV1(gpuInstance GpuInstance, pSchedulerLogInfo *VgpuSchedulerLogInfo) error {
+func gpuInstanceGetVgpuSchedulerLog(gpuInstance GpuInstance, pSchedulerLogInfo *VgpuSchedulerLogInfo) error {
 	if err := checkLibSym("nvmlGpuInstanceGetVgpuSchedulerLog"); err != nil {
 		return err
 	}
-	return toError(fngpuInstanceGetVgpuSchedulerLogV1(gpuInstance, pSchedulerLogInfo), "nvmlGpuInstanceGetVgpuSchedulerLog")
+	return toError(fngpuInstanceGetVgpuSchedulerLog(gpuInstance, pSchedulerLogInfo), "nvmlGpuInstanceGetVgpuSchedulerLog")
 }
 
-// gpuInstanceGetVgpuSchedulerLog returns the vGPU scheduler logs for the given GPU instance.
+// gpuInstanceGetVgpuSchedulerLogV2 returns the vGPU scheduler logs for the given GPU instance.
 //
 // pSchedulerLogInfo points to a caller-allocated structure to contain the logs. The number of elements returned will never exceed [SchedulerSwMaxLogEntries].
 // To get the entire logs, call the function atleast 5 times a second.
@@ -12403,14 +13103,14 @@ func gpuInstanceGetVgpuSchedulerLogV1(gpuInstance GpuInstance, pSchedulerLogInfo
 // Wraps [nvmlGpuInstanceGetVgpuSchedulerLog_v2].
 //
 // [nvmlGpuInstanceGetVgpuSchedulerLog_v2]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlVgpu.html#_CPPv437nvmlGpuInstanceGetVgpuSchedulerLog_v217nvmlGpuInstance_tP29nvmlVgpuSchedulerLogInfo_v2_t
-func gpuInstanceGetVgpuSchedulerLog(gpuInstance GpuInstance, pSchedulerLogInfo *VgpuSchedulerLogInfoV2) error {
+func gpuInstanceGetVgpuSchedulerLogV2(gpuInstance GpuInstance, pSchedulerLogInfo *VgpuSchedulerLogInfoV2) error {
 	if err := checkLibSym("nvmlGpuInstanceGetVgpuSchedulerLog_v2"); err != nil {
 		return err
 	}
-	return toError(fngpuInstanceGetVgpuSchedulerLog(gpuInstance, pSchedulerLogInfo), "nvmlGpuInstanceGetVgpuSchedulerLog_v2")
+	return toError(fngpuInstanceGetVgpuSchedulerLogV2(gpuInstance, pSchedulerLogInfo), "nvmlGpuInstanceGetVgpuSchedulerLog_v2")
 }
 
-// gpuInstanceGetVgpuSchedulerStateV1 returns the vGPU scheduler state for the given GPU instance.
+// gpuInstanceGetVgpuSchedulerState returns the vGPU scheduler state for the given GPU instance.
 //
 // The information returned in [VgpuSchedulerStateInfo] is not relevant if the BEST EFFORT policy is set.
 // For Blackwell &tm GB20x; or newer fully supported devices.
@@ -12427,19 +13127,19 @@ func gpuInstanceGetVgpuSchedulerLog(gpuInstance GpuInstance, pSchedulerLogInfo *
 //   - [ErrUninitialized]: If library has not been successfully initialized
 //   - [ErrUnknown]: on any unexpected error
 //
-// Deprecated: Will be deprecated in a future release. Use [GpuInstance.VgpuSchedulerState] instead.
+// Deprecated: Will be deprecated in a future release. Use [GpuInstance.VgpuSchedulerStateV2] instead.
 //
 // Wraps [nvmlGpuInstanceGetVgpuSchedulerState].
 //
 // [nvmlGpuInstanceGetVgpuSchedulerState]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlVgpu.html#_CPPv436nvmlGpuInstanceGetVgpuSchedulerState17nvmlGpuInstance_tP28nvmlVgpuSchedulerStateInfo_t
-func gpuInstanceGetVgpuSchedulerStateV1(gpuInstance GpuInstance, pSchedulerStateInfo *VgpuSchedulerStateInfo) error {
+func gpuInstanceGetVgpuSchedulerState(gpuInstance GpuInstance, pSchedulerStateInfo *VgpuSchedulerStateInfo) error {
 	if err := checkLibSym("nvmlGpuInstanceGetVgpuSchedulerState"); err != nil {
 		return err
 	}
-	return toError(fngpuInstanceGetVgpuSchedulerStateV1(gpuInstance, pSchedulerStateInfo), "nvmlGpuInstanceGetVgpuSchedulerState")
+	return toError(fngpuInstanceGetVgpuSchedulerState(gpuInstance, pSchedulerStateInfo), "nvmlGpuInstanceGetVgpuSchedulerState")
 }
 
-// gpuInstanceGetVgpuSchedulerState returns the vGPU scheduler state for the given GPU instance.
+// gpuInstanceGetVgpuSchedulerStateV2 returns the vGPU scheduler state for the given GPU instance.
 //
 // The information returned in [VgpuSchedulerStateInfoV2] is not relevant if the BEST EFFORT policy is set.
 // For Blackwell &tm GB20x; or newer fully supported devices.
@@ -12458,11 +13158,11 @@ func gpuInstanceGetVgpuSchedulerStateV1(gpuInstance GpuInstance, pSchedulerState
 // Wraps [nvmlGpuInstanceGetVgpuSchedulerState_v2].
 //
 // [nvmlGpuInstanceGetVgpuSchedulerState_v2]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlVgpu.html#_CPPv439nvmlGpuInstanceGetVgpuSchedulerState_v217nvmlGpuInstance_tP31nvmlVgpuSchedulerStateInfo_v2_t
-func gpuInstanceGetVgpuSchedulerState(gpuInstance GpuInstance, pSchedulerStateInfo *VgpuSchedulerStateInfoV2) error {
+func gpuInstanceGetVgpuSchedulerStateV2(gpuInstance GpuInstance, pSchedulerStateInfo *VgpuSchedulerStateInfoV2) error {
 	if err := checkLibSym("nvmlGpuInstanceGetVgpuSchedulerState_v2"); err != nil {
 		return err
 	}
-	return toError(fngpuInstanceGetVgpuSchedulerState(gpuInstance, pSchedulerStateInfo), "nvmlGpuInstanceGetVgpuSchedulerState_v2")
+	return toError(fngpuInstanceGetVgpuSchedulerStateV2(gpuInstance, pSchedulerStateInfo), "nvmlGpuInstanceGetVgpuSchedulerState_v2")
 }
 
 // gpuInstanceGetVgpuTypeCreatablePlacements queries the creatable vGPU placement ID of the vGPU type within a GPU instance.
@@ -12517,7 +13217,7 @@ func gpuInstanceSetVgpuHeterogeneousMode(gpuInstance GpuInstance, pHeterogeneous
 	return toError(fngpuInstanceSetVgpuHeterogeneousMode(gpuInstance, pHeterogeneousMode), "nvmlGpuInstanceSetVgpuHeterogeneousMode")
 }
 
-// gpuInstanceSetVgpuSchedulerStateV1 sets vGPU scheduler state for the given GPU instance
+// gpuInstanceSetVgpuSchedulerState sets vGPU scheduler state for the given GPU instance
 //
 // For Blackwell &tm GB20x; or newer fully supported devices.
 // Scheduler state and params will be allowed to set only when no VM is running within the GPU instance. In [VgpuSchedulerState], IFF enableARRMode is enabled then provide the avgFactor and frequency as input. If enableARRMode is disabled then provide timeslice as input.
@@ -12533,19 +13233,19 @@ func gpuInstanceSetVgpuHeterogeneousMode(gpuInstance GpuInstance, pHeterogeneous
 //   - [ErrResetRequired]: If setting the state failed with fatal error, reboot is required
 //   - [ErrUnknown]: On any unexpected error
 //
-// Deprecated: Will be deprecated in a future release. Use [GpuInstance.SetVgpuSchedulerState] instead.
+// Deprecated: Will be deprecated in a future release. Use [GpuInstance.SetVgpuSchedulerStateV2] instead.
 //
 // Wraps [nvmlGpuInstanceSetVgpuSchedulerState].
 //
 // [nvmlGpuInstanceSetVgpuSchedulerState]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlVgpu.html#_CPPv436nvmlGpuInstanceSetVgpuSchedulerState17nvmlGpuInstance_tP24nvmlVgpuSchedulerState_t
-func gpuInstanceSetVgpuSchedulerStateV1(gpuInstance GpuInstance, pScheduler *VgpuSchedulerState) error {
+func gpuInstanceSetVgpuSchedulerState(gpuInstance GpuInstance, pScheduler *VgpuSchedulerState) error {
 	if err := checkLibSym("nvmlGpuInstanceSetVgpuSchedulerState"); err != nil {
 		return err
 	}
-	return toError(fngpuInstanceSetVgpuSchedulerStateV1(gpuInstance, pScheduler), "nvmlGpuInstanceSetVgpuSchedulerState")
+	return toError(fngpuInstanceSetVgpuSchedulerState(gpuInstance, pScheduler), "nvmlGpuInstanceSetVgpuSchedulerState")
 }
 
-// gpuInstanceSetVgpuSchedulerState sets vGPU scheduler state for the given GPU instance.
+// gpuInstanceSetVgpuSchedulerStateV2 sets vGPU scheduler state for the given GPU instance.
 //
 // For Blackwell &tm GB20x; or newer fully supported devices.
 // Scheduler state and params will be allowed to set only when no VM is running within the GPU instance.
@@ -12563,11 +13263,11 @@ func gpuInstanceSetVgpuSchedulerStateV1(gpuInstance GpuInstance, pScheduler *Vgp
 // Wraps [nvmlGpuInstanceSetVgpuSchedulerState_v2].
 //
 // [nvmlGpuInstanceSetVgpuSchedulerState_v2]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlVgpu.html#_CPPv439nvmlGpuInstanceSetVgpuSchedulerState_v217nvmlGpuInstance_tP27nvmlVgpuSchedulerState_v2_t
-func gpuInstanceSetVgpuSchedulerState(gpuInstance GpuInstance, pSchedulerState *VgpuSchedulerStateV2) error {
+func gpuInstanceSetVgpuSchedulerStateV2(gpuInstance GpuInstance, pSchedulerState *VgpuSchedulerStateV2) error {
 	if err := checkLibSym("nvmlGpuInstanceSetVgpuSchedulerState_v2"); err != nil {
 		return err
 	}
-	return toError(fngpuInstanceSetVgpuSchedulerState(gpuInstance, pSchedulerState), "nvmlGpuInstanceSetVgpuSchedulerState_v2")
+	return toError(fngpuInstanceSetVgpuSchedulerStateV2(gpuInstance, pSchedulerState), "nvmlGpuInstanceSetVgpuSchedulerState_v2")
 }
 
 // Init initializes the NVML Library lazily, without allocating any device state.
@@ -12659,8 +13359,15 @@ func SetVgpuVersion(vgpuVersion *VgpuVersion) error {
 
 // Shutdown shuts down and cleanup NVML Library state.
 //
-// This will shut down and cleanup NVML Library state by releasing all device and library resources previously allocated with [Init] or [InitWithFlags]. This should be called after all NVML work is done, and once for each call to [Init] or [InitWithFlags].
-// Complete shutdown will only occur when the reference count of all prior NVML initializations reaches zero. No error will be reported if this is called more times than [Init] or [InitWithFlags].
+// This will shut down and cleanup NVML Library state by releasing all device and
+// library resources previously allocated with [Init] or [InitWithFlags].
+// This should be called after all NVML work is done, and once for each call to
+// [Init] or [InitWithFlags].
+//
+// Complete shutdown will only occur when the reference count of all prior NVML
+// initializations reaches zero. No error will be reported if this is called
+// more times than [Init] or [InitWithFlags].
+//
 // For all products.
 //
 // A nil error means the NVML Library was properly shut down.

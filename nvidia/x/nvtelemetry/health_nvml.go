@@ -13,7 +13,7 @@ type healthNVMLDevice interface {
 	UUID() (string, error)
 	TotalEccErrors(nvml.MemoryErrorType, nvml.EccCounterType) (uint64, error)
 	RetiredPagesV1(nvml.PageRetirementCause, *uint32, *uint64) error
-	RemappedRowsV1() (uint32, uint32, uint32, uint32, error)
+	RemappedRows() (uint32, uint32, uint32, uint32, error)
 	Temperature(nvml.TemperatureSensors) (uint32, error)
 	PowerUsage() (uint32, error)
 	CurrentClocksEventReasons() (uint64, error)
@@ -158,13 +158,13 @@ func (r *NVMLHealthReader) Read(ctx context.Context) (*HealthSnapshot, error) {
 			return nil, err
 		}
 	}
-	// RemappedRowsV1 is the existing scalar-output API. Avoid introducing a
+	// RemappedRows is the scalar-output API. Avoid introducing a
 	// versioned struct layout merely to read the same available facts.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	start := r.clock.NowMonotonic()
-	corrected, uncorrected, pending, failure, remapErr := r.device.RemappedRowsV1()
+	corrected, uncorrected, pending, failure, remapErr := r.device.RemappedRows()
 	end := r.clock.NowMonotonic()
 	if start < 0 || end < start {
 		return nil, fmt.Errorf("health clock moved backwards")

@@ -472,21 +472,22 @@ func registerSymChain(c *symbolChain) uintptr {
 }
 
 var (
+	chainNvmlDeviceGetDriverModel       = symbolChain{symbols: []string{"nvmlDeviceGetDriverModel_v2", "nvmlDeviceGetDriverModel"}}
 	chainNvmlSystemGetCudaDriverVersion = symbolChain{symbols: []string{"nvmlSystemGetCudaDriverVersion_v2", "nvmlSystemGetCudaDriverVersion"}}
 )
 
 // chains maps a C function name to its symbolChain.
 var chains = map[string]*symbolChain{
+	"nvmlDeviceGetDriverModel":       &chainNvmlDeviceGetDriverModel,
 	"nvmlSystemGetCudaDriverVersion": &chainNvmlSystemGetCudaDriverVersion,
 }
 
 // BoundSymbol returns the symbol the loaded library bound for the C
 // function name, loading the library first if necessary, or "" if none
 // bound. It answers for the functions that bind the first of several
-// symbols the library exports:
-// BoundSymbol("nvmlSystemGetCudaDriverVersion") returns
-// "nvmlSystemGetCudaDriverVersion_v2" when the library exports it, and an
-// older spelling otherwise. It returns "" for any other name.
+// symbols the library exports: BoundSymbol("nvmlDeviceGetDriverModel")
+// returns "nvmlDeviceGetDriverModel_v2" when the library exports it, and
+// an older spelling otherwise. It returns "" for any other name.
 func BoundSymbol(name string) string {
 	if err := checkLib(); err != nil {
 		return ""
@@ -514,10 +515,11 @@ func registerFuncs() {
 	symdeviceGetAccountingBufferSize = registerSym("nvmlDeviceGetAccountingBufferSize")
 	symdeviceGetAccountingMode = registerSym("nvmlDeviceGetAccountingMode")
 	symdeviceGetAccountingPids = registerSym("nvmlDeviceGetAccountingPids")
-	symdeviceGetAccountingStatsV1 = registerSym("nvmlDeviceGetAccountingStats")
-	symdeviceGetAccountingStats = registerSym("nvmlDeviceGetAccountingStats_v2")
+	symdeviceGetAccountingStats = registerSym("nvmlDeviceGetAccountingStats")
+	symdeviceGetAccountingStatsV2 = registerSym("nvmlDeviceGetAccountingStats_v2")
 	symdeviceGetActiveVgpus = registerSym("nvmlDeviceGetActiveVgpus")
 	symdeviceGetAdaptiveClockInfoStatus = registerSym("nvmlDeviceGetAdaptiveClockInfoStatus")
+	symdeviceGetAdaptiveTgpModeInfo = registerSym("nvmlDeviceGetAdaptiveTgpModeInfo_v1")
 	symdeviceGetAddressingMode = registerSym("nvmlDeviceGetAddressingMode")
 	symdeviceGetApplicationsClock = registerSym("nvmlDeviceGetApplicationsClock")
 	symdeviceGetArchitecture = registerSym("nvmlDeviceGetArchitecture")
@@ -525,6 +527,7 @@ func registerFuncs() {
 	symdeviceGetAutoBoostedClocksEnabled = registerSym("nvmlDeviceGetAutoBoostedClocksEnabled")
 	symdeviceGetBAR1MemoryInfo = registerSym("nvmlDeviceGetBAR1MemoryInfo")
 	symdeviceGetBBXTimeData = registerSym("nvmlDeviceGetBBXTimeData_v1")
+	symdeviceGetBankRemapperStatus = registerSym("nvmlDeviceGetBankRemapperStatus_v1")
 	symdeviceGetBoardId = registerSym("nvmlDeviceGetBoardId")
 	symdeviceGetBoardPartNumber = registerSym("nvmlDeviceGetBoardPartNumber")
 	symdeviceGetBrand = registerSym("nvmlDeviceGetBrand")
@@ -562,7 +565,9 @@ func registerFuncs() {
 	symdeviceGetDisplayActive = registerSym("nvmlDeviceGetDisplayActive")
 	symdeviceGetDisplayMode = registerSym("nvmlDeviceGetDisplayMode")
 	symdeviceGetDramEncryptionMode = registerSym("nvmlDeviceGetDramEncryptionMode")
-	symdeviceGetDriverModel = registerSym("nvmlDeviceGetDriverModel_v2")
+	symdeviceGetDriverModel = registerSymChain(&chainNvmlDeviceGetDriverModel)
+	symdeviceGetDriverModelV1 = registerSym("nvmlDeviceGetDriverModel")
+	symdeviceGetDriverModelV2 = registerSym("nvmlDeviceGetDriverModel_v2")
 	symdeviceGetDynamicPstatesInfo = registerSym("nvmlDeviceGetDynamicPstatesInfo")
 	symdeviceGetEccMode = registerSym("nvmlDeviceGetEccMode")
 	symdeviceGetEncoderCapacity = registerSym("nvmlDeviceGetEncoderCapacity")
@@ -581,6 +586,7 @@ func registerFuncs() {
 	symdeviceGetGpcClkVfOffset = registerSym("nvmlDeviceGetGpcClkVfOffset")
 	symdeviceGetGpuFabricInfo = registerSym("nvmlDeviceGetGpuFabricInfo")
 	symdeviceGetGpuFabricInfoV = registerSym("nvmlDeviceGetGpuFabricInfoV")
+	symdeviceGetGpuFabricInfoV4 = registerSym("nvmlDeviceGetGpuFabricInfo_v4")
 	symdeviceGetGpuInstanceById = registerSym("nvmlDeviceGetGpuInstanceById")
 	symdeviceGetGpuInstanceId = registerSym("nvmlDeviceGetGpuInstanceId")
 	symdeviceGetGpuInstancePossiblePlacements = registerSym("nvmlDeviceGetGpuInstancePossiblePlacements_v2")
@@ -623,6 +629,7 @@ func registerFuncs() {
 	symdeviceGetMemoryErrorCounter = registerSym("nvmlDeviceGetMemoryErrorCounter")
 	symdeviceGetMemoryInfoV1 = registerSym("nvmlDeviceGetMemoryInfo")
 	symdeviceGetMemoryInfo = registerSym("nvmlDeviceGetMemoryInfo_v2")
+	symdeviceGetMemoryLimits = registerSym("nvmlDeviceGetMemoryLimits_v1")
 	symdeviceGetMigDeviceHandleByIndex = registerSym("nvmlDeviceGetMigDeviceHandleByIndex")
 	symdeviceGetMigMode = registerSym("nvmlDeviceGetMigMode")
 	symdeviceGetMinMaxClockOfPState = registerSym("nvmlDeviceGetMinMaxClockOfPState")
@@ -640,6 +647,7 @@ func registerFuncs() {
 	symdeviceGetNvLinkRemoteDeviceType = registerSym("nvmlDeviceGetNvLinkRemoteDeviceType")
 	symdeviceGetNvLinkRemotePciInfo = registerSym("nvmlDeviceGetNvLinkRemotePciInfo_v2")
 	symdeviceGetNvLinkState = registerSym("nvmlDeviceGetNvLinkState")
+	symdeviceGetNvLinkTelemetrySamples = registerSym("nvmlDeviceGetNvLinkTelemetrySamples_v1")
 	symdeviceGetNvLinkUtilizationControl = registerSym("nvmlDeviceGetNvLinkUtilizationControl")
 	symdeviceGetNvLinkUtilizationCounter = registerSym("nvmlDeviceGetNvLinkUtilizationCounter")
 	symdeviceGetNvLinkVersion = registerSym("nvmlDeviceGetNvLinkVersion")
@@ -669,8 +677,8 @@ func registerFuncs() {
 	symdeviceGetPowerUsage = registerSym("nvmlDeviceGetPowerUsage")
 	symdeviceGetProcessUtilization = registerSym("nvmlDeviceGetProcessUtilization")
 	symdeviceGetProcessesUtilizationInfo = registerSym("nvmlDeviceGetProcessesUtilizationInfo")
-	symdeviceGetRemappedRowsV1 = registerSym("nvmlDeviceGetRemappedRows")
-	symdeviceGetRemappedRows = registerSym("nvmlDeviceGetRemappedRows_v2")
+	symdeviceGetRemappedRows = registerSym("nvmlDeviceGetRemappedRows")
+	symdeviceGetRemappedRowsV2 = registerSym("nvmlDeviceGetRemappedRows_v2")
 	symdeviceGetRepairStatus = registerSym("nvmlDeviceGetRepairStatus")
 	symdeviceGetRetiredPagesV1 = registerSym("nvmlDeviceGetRetiredPages")
 	symdeviceGetRetiredPagesPendingStatus = registerSym("nvmlDeviceGetRetiredPagesPendingStatus")
@@ -708,10 +716,10 @@ func registerFuncs() {
 	symdeviceGetVgpuProcessUtilization = registerSym("nvmlDeviceGetVgpuProcessUtilization")
 	symdeviceGetVgpuProcessesUtilizationInfo = registerSym("nvmlDeviceGetVgpuProcessesUtilizationInfo")
 	symdeviceGetVgpuSchedulerCapabilities = registerSym("nvmlDeviceGetVgpuSchedulerCapabilities")
-	symdeviceGetVgpuSchedulerLogV1 = registerSym("nvmlDeviceGetVgpuSchedulerLog")
-	symdeviceGetVgpuSchedulerLog = registerSym("nvmlDeviceGetVgpuSchedulerLog_v2")
-	symdeviceGetVgpuSchedulerStateV1 = registerSym("nvmlDeviceGetVgpuSchedulerState")
-	symdeviceGetVgpuSchedulerState = registerSym("nvmlDeviceGetVgpuSchedulerState_v2")
+	symdeviceGetVgpuSchedulerLog = registerSym("nvmlDeviceGetVgpuSchedulerLog")
+	symdeviceGetVgpuSchedulerLogV2 = registerSym("nvmlDeviceGetVgpuSchedulerLog_v2")
+	symdeviceGetVgpuSchedulerState = registerSym("nvmlDeviceGetVgpuSchedulerState")
+	symdeviceGetVgpuSchedulerStateV2 = registerSym("nvmlDeviceGetVgpuSchedulerState_v2")
 	symdeviceGetVgpuTypeCreatablePlacements = registerSym("nvmlDeviceGetVgpuTypeCreatablePlacements")
 	symdeviceGetVgpuTypeSupportedPlacements = registerSym("nvmlDeviceGetVgpuTypeSupportedPlacements")
 	symdeviceGetVgpuUtilization = registerSym("nvmlDeviceGetVgpuUtilization")
@@ -720,6 +728,7 @@ func registerFuncs() {
 	symdeviceIsMigDeviceHandle = registerSym("nvmlDeviceIsMigDeviceHandle")
 	symDeviceModifyDrainState = registerSym("nvmlDeviceModifyDrainState")
 	symdeviceOnSameBoard = registerSym("nvmlDeviceOnSameBoard")
+	symdevicePerfMetricsGetSamples = registerSym("nvmlDevicePerfMetricsGetSamples_v1")
 	symdevicePowerSmoothingActivatePresetProfile = registerSym("nvmlDevicePowerSmoothingActivatePresetProfile")
 	symdevicePowerSmoothingSetState = registerSym("nvmlDevicePowerSmoothingSetState")
 	symdevicePowerSmoothingUpdatePresetProfileParam = registerSym("nvmlDevicePowerSmoothingUpdatePresetProfileParam")
@@ -735,6 +744,7 @@ func registerFuncs() {
 	symdeviceResetNvLinkUtilizationCounter = registerSym("nvmlDeviceResetNvLinkUtilizationCounter")
 	symdeviceSetAPIRestriction = registerSym("nvmlDeviceSetAPIRestriction")
 	symdeviceSetAccountingMode = registerSym("nvmlDeviceSetAccountingMode")
+	symdeviceSetAdaptiveTgpMode = registerSym("nvmlDeviceSetAdaptiveTgpMode_v1")
 	symdeviceSetApplicationsClocks = registerSym("nvmlDeviceSetApplicationsClocks")
 	symdeviceSetAutoBoostedClocksEnabled = registerSym("nvmlDeviceSetAutoBoostedClocksEnabled")
 	symdeviceSetClockOffsets = registerSym("nvmlDeviceSetClockOffsets")
@@ -753,11 +763,13 @@ func registerFuncs() {
 	symdeviceSetGpuOperationMode = registerSym("nvmlDeviceSetGpuOperationMode")
 	symdeviceSetHostname = registerSym("nvmlDeviceSetHostname_v1")
 	symdeviceSetMemClkVfOffset = registerSym("nvmlDeviceSetMemClkVfOffset")
+	symdeviceSetMemoryLimits = registerSym("nvmlDeviceSetMemoryLimits_v1")
 	symdeviceSetMemoryLockedClocks = registerSym("nvmlDeviceSetMemoryLockedClocks")
 	symdeviceSetMigMode = registerSym("nvmlDeviceSetMigMode")
 	symdeviceSetNvLinkDeviceLowPowerThreshold = registerSym("nvmlDeviceSetNvLinkDeviceLowPowerThreshold")
 	symdeviceSetNvLinkUtilizationControl = registerSym("nvmlDeviceSetNvLinkUtilizationControl")
 	symdeviceSetNvlinkBwMode = registerSym("nvmlDeviceSetNvlinkBwMode")
+	symdeviceSetNvlinkBwModeAsync = registerSym("nvmlDeviceSetNvlinkBwModeAsync_v1")
 	symdeviceSetPersistenceMode = registerSym("nvmlDeviceSetPersistenceMode")
 	symdeviceSetPowerManagementLimitV1 = registerSym("nvmlDeviceSetPowerManagementLimit")
 	symdeviceSetPowerManagementLimit = registerSym("nvmlDeviceSetPowerManagementLimit_v2")
@@ -766,8 +778,8 @@ func registerFuncs() {
 	symdeviceSetTemperatureThreshold = registerSym("nvmlDeviceSetTemperatureThreshold")
 	symdeviceSetVgpuCapabilities = registerSym("nvmlDeviceSetVgpuCapabilities")
 	symdeviceSetVgpuHeterogeneousMode = registerSym("nvmlDeviceSetVgpuHeterogeneousMode")
-	symdeviceSetVgpuSchedulerStateV1 = registerSym("nvmlDeviceSetVgpuSchedulerState")
-	symdeviceSetVgpuSchedulerState = registerSym("nvmlDeviceSetVgpuSchedulerState_v2")
+	symdeviceSetVgpuSchedulerState = registerSym("nvmlDeviceSetVgpuSchedulerState")
+	symdeviceSetVgpuSchedulerStateV2 = registerSym("nvmlDeviceSetVgpuSchedulerState_v2")
 	symdeviceSetVirtualizationMode = registerSym("nvmlDeviceSetVirtualizationMode")
 	symdeviceValidateInforom = registerSym("nvmlDeviceValidateInforom")
 	symdeviceVgpuForceGspUnload = registerSym("nvmlDeviceVgpuForceGspUnload")
@@ -778,7 +790,13 @@ func registerFuncs() {
 	symdeviceWorkloadPowerProfileUpdateProfiles = registerSym("nvmlDeviceWorkloadPowerProfileUpdateProfiles_v1")
 	symeventSetCreate = registerSym("nvmlEventSetCreate")
 	symeventSetFree = registerSym("nvmlEventSetFree")
+	symeventSetGetContextCount = registerSym("nvmlEventSetGetContextCount_v1")
+	symeventSetGetContextData = registerSym("nvmlEventSetGetContextData_v1")
+	symeventSetGetContextInfo = registerSym("nvmlEventSetGetContextInfo_v1")
+	symeventSetGetGpuOperationalEventContextLegacyXid = registerSym("nvmlEventSetGetGpuOperationalEventContextLegacyXid_v1")
+	symeventSetRegisterGpuOperationalEvents = registerSym("nvmlEventSetRegisterGpuOperationalEvents_v1")
 	symeventSetWait = registerSym("nvmlEventSetWait_v2")
+	symeventSetWaitV3 = registerSym("nvmlEventSetWait_v3")
 	symGetExcludedDeviceCount = registerSym("nvmlGetExcludedDeviceCount")
 	symGetExcludedDeviceInfoByIndex = registerSym("nvmlGetExcludedDeviceInfoByIndex")
 	symGetVgpuCompatibility = registerSym("nvmlGetVgpuCompatibility")
@@ -805,14 +823,14 @@ func registerFuncs() {
 	symgpuInstanceGetCreatableVgpus = registerSym("nvmlGpuInstanceGetCreatableVgpus")
 	symgpuInstanceGetInfo = registerSym("nvmlGpuInstanceGetInfo")
 	symgpuInstanceGetVgpuHeterogeneousMode = registerSym("nvmlGpuInstanceGetVgpuHeterogeneousMode")
-	symgpuInstanceGetVgpuSchedulerLogV1 = registerSym("nvmlGpuInstanceGetVgpuSchedulerLog")
-	symgpuInstanceGetVgpuSchedulerLog = registerSym("nvmlGpuInstanceGetVgpuSchedulerLog_v2")
-	symgpuInstanceGetVgpuSchedulerStateV1 = registerSym("nvmlGpuInstanceGetVgpuSchedulerState")
-	symgpuInstanceGetVgpuSchedulerState = registerSym("nvmlGpuInstanceGetVgpuSchedulerState_v2")
+	symgpuInstanceGetVgpuSchedulerLog = registerSym("nvmlGpuInstanceGetVgpuSchedulerLog")
+	symgpuInstanceGetVgpuSchedulerLogV2 = registerSym("nvmlGpuInstanceGetVgpuSchedulerLog_v2")
+	symgpuInstanceGetVgpuSchedulerState = registerSym("nvmlGpuInstanceGetVgpuSchedulerState")
+	symgpuInstanceGetVgpuSchedulerStateV2 = registerSym("nvmlGpuInstanceGetVgpuSchedulerState_v2")
 	symgpuInstanceGetVgpuTypeCreatablePlacements = registerSym("nvmlGpuInstanceGetVgpuTypeCreatablePlacements")
 	symgpuInstanceSetVgpuHeterogeneousMode = registerSym("nvmlGpuInstanceSetVgpuHeterogeneousMode")
-	symgpuInstanceSetVgpuSchedulerStateV1 = registerSym("nvmlGpuInstanceSetVgpuSchedulerState")
-	symgpuInstanceSetVgpuSchedulerState = registerSym("nvmlGpuInstanceSetVgpuSchedulerState_v2")
+	symgpuInstanceSetVgpuSchedulerState = registerSym("nvmlGpuInstanceSetVgpuSchedulerState")
+	symgpuInstanceSetVgpuSchedulerStateV2 = registerSym("nvmlGpuInstanceSetVgpuSchedulerState_v2")
 	symInit = registerSym("nvmlInit_v2")
 	symInitWithFlags = registerSym("nvmlInitWithFlags")
 	symSetVgpuVersion = registerSym("nvmlSetVgpuVersion")
@@ -909,10 +927,11 @@ func clearFuncs() {
 	symdeviceGetAccountingBufferSize = 0
 	symdeviceGetAccountingMode = 0
 	symdeviceGetAccountingPids = 0
-	symdeviceGetAccountingStatsV1 = 0
 	symdeviceGetAccountingStats = 0
+	symdeviceGetAccountingStatsV2 = 0
 	symdeviceGetActiveVgpus = 0
 	symdeviceGetAdaptiveClockInfoStatus = 0
+	symdeviceGetAdaptiveTgpModeInfo = 0
 	symdeviceGetAddressingMode = 0
 	symdeviceGetApplicationsClock = 0
 	symdeviceGetArchitecture = 0
@@ -920,6 +939,7 @@ func clearFuncs() {
 	symdeviceGetAutoBoostedClocksEnabled = 0
 	symdeviceGetBAR1MemoryInfo = 0
 	symdeviceGetBBXTimeData = 0
+	symdeviceGetBankRemapperStatus = 0
 	symdeviceGetBoardId = 0
 	symdeviceGetBoardPartNumber = 0
 	symdeviceGetBrand = 0
@@ -957,7 +977,10 @@ func clearFuncs() {
 	symdeviceGetDisplayActive = 0
 	symdeviceGetDisplayMode = 0
 	symdeviceGetDramEncryptionMode = 0
+	chainNvmlDeviceGetDriverModel.bound = ""
 	symdeviceGetDriverModel = 0
+	symdeviceGetDriverModelV1 = 0
+	symdeviceGetDriverModelV2 = 0
 	symdeviceGetDynamicPstatesInfo = 0
 	symdeviceGetEccMode = 0
 	symdeviceGetEncoderCapacity = 0
@@ -976,6 +999,7 @@ func clearFuncs() {
 	symdeviceGetGpcClkVfOffset = 0
 	symdeviceGetGpuFabricInfo = 0
 	symdeviceGetGpuFabricInfoV = 0
+	symdeviceGetGpuFabricInfoV4 = 0
 	symdeviceGetGpuInstanceById = 0
 	symdeviceGetGpuInstanceId = 0
 	symdeviceGetGpuInstancePossiblePlacements = 0
@@ -1018,6 +1042,7 @@ func clearFuncs() {
 	symdeviceGetMemoryErrorCounter = 0
 	symdeviceGetMemoryInfoV1 = 0
 	symdeviceGetMemoryInfo = 0
+	symdeviceGetMemoryLimits = 0
 	symdeviceGetMigDeviceHandleByIndex = 0
 	symdeviceGetMigMode = 0
 	symdeviceGetMinMaxClockOfPState = 0
@@ -1035,6 +1060,7 @@ func clearFuncs() {
 	symdeviceGetNvLinkRemoteDeviceType = 0
 	symdeviceGetNvLinkRemotePciInfo = 0
 	symdeviceGetNvLinkState = 0
+	symdeviceGetNvLinkTelemetrySamples = 0
 	symdeviceGetNvLinkUtilizationControl = 0
 	symdeviceGetNvLinkUtilizationCounter = 0
 	symdeviceGetNvLinkVersion = 0
@@ -1064,8 +1090,8 @@ func clearFuncs() {
 	symdeviceGetPowerUsage = 0
 	symdeviceGetProcessUtilization = 0
 	symdeviceGetProcessesUtilizationInfo = 0
-	symdeviceGetRemappedRowsV1 = 0
 	symdeviceGetRemappedRows = 0
+	symdeviceGetRemappedRowsV2 = 0
 	symdeviceGetRepairStatus = 0
 	symdeviceGetRetiredPagesV1 = 0
 	symdeviceGetRetiredPagesPendingStatus = 0
@@ -1103,10 +1129,10 @@ func clearFuncs() {
 	symdeviceGetVgpuProcessUtilization = 0
 	symdeviceGetVgpuProcessesUtilizationInfo = 0
 	symdeviceGetVgpuSchedulerCapabilities = 0
-	symdeviceGetVgpuSchedulerLogV1 = 0
 	symdeviceGetVgpuSchedulerLog = 0
-	symdeviceGetVgpuSchedulerStateV1 = 0
+	symdeviceGetVgpuSchedulerLogV2 = 0
 	symdeviceGetVgpuSchedulerState = 0
+	symdeviceGetVgpuSchedulerStateV2 = 0
 	symdeviceGetVgpuTypeCreatablePlacements = 0
 	symdeviceGetVgpuTypeSupportedPlacements = 0
 	symdeviceGetVgpuUtilization = 0
@@ -1115,6 +1141,7 @@ func clearFuncs() {
 	symdeviceIsMigDeviceHandle = 0
 	symDeviceModifyDrainState = 0
 	symdeviceOnSameBoard = 0
+	symdevicePerfMetricsGetSamples = 0
 	symdevicePowerSmoothingActivatePresetProfile = 0
 	symdevicePowerSmoothingSetState = 0
 	symdevicePowerSmoothingUpdatePresetProfileParam = 0
@@ -1130,6 +1157,7 @@ func clearFuncs() {
 	symdeviceResetNvLinkUtilizationCounter = 0
 	symdeviceSetAPIRestriction = 0
 	symdeviceSetAccountingMode = 0
+	symdeviceSetAdaptiveTgpMode = 0
 	symdeviceSetApplicationsClocks = 0
 	symdeviceSetAutoBoostedClocksEnabled = 0
 	symdeviceSetClockOffsets = 0
@@ -1148,11 +1176,13 @@ func clearFuncs() {
 	symdeviceSetGpuOperationMode = 0
 	symdeviceSetHostname = 0
 	symdeviceSetMemClkVfOffset = 0
+	symdeviceSetMemoryLimits = 0
 	symdeviceSetMemoryLockedClocks = 0
 	symdeviceSetMigMode = 0
 	symdeviceSetNvLinkDeviceLowPowerThreshold = 0
 	symdeviceSetNvLinkUtilizationControl = 0
 	symdeviceSetNvlinkBwMode = 0
+	symdeviceSetNvlinkBwModeAsync = 0
 	symdeviceSetPersistenceMode = 0
 	symdeviceSetPowerManagementLimitV1 = 0
 	symdeviceSetPowerManagementLimit = 0
@@ -1161,8 +1191,8 @@ func clearFuncs() {
 	symdeviceSetTemperatureThreshold = 0
 	symdeviceSetVgpuCapabilities = 0
 	symdeviceSetVgpuHeterogeneousMode = 0
-	symdeviceSetVgpuSchedulerStateV1 = 0
 	symdeviceSetVgpuSchedulerState = 0
+	symdeviceSetVgpuSchedulerStateV2 = 0
 	symdeviceSetVirtualizationMode = 0
 	symdeviceValidateInforom = 0
 	symdeviceVgpuForceGspUnload = 0
@@ -1173,7 +1203,13 @@ func clearFuncs() {
 	symdeviceWorkloadPowerProfileUpdateProfiles = 0
 	symeventSetCreate = 0
 	symeventSetFree = 0
+	symeventSetGetContextCount = 0
+	symeventSetGetContextData = 0
+	symeventSetGetContextInfo = 0
+	symeventSetGetGpuOperationalEventContextLegacyXid = 0
+	symeventSetRegisterGpuOperationalEvents = 0
 	symeventSetWait = 0
+	symeventSetWaitV3 = 0
 	symGetExcludedDeviceCount = 0
 	symGetExcludedDeviceInfoByIndex = 0
 	symGetVgpuCompatibility = 0
@@ -1200,14 +1236,14 @@ func clearFuncs() {
 	symgpuInstanceGetCreatableVgpus = 0
 	symgpuInstanceGetInfo = 0
 	symgpuInstanceGetVgpuHeterogeneousMode = 0
-	symgpuInstanceGetVgpuSchedulerLogV1 = 0
 	symgpuInstanceGetVgpuSchedulerLog = 0
-	symgpuInstanceGetVgpuSchedulerStateV1 = 0
+	symgpuInstanceGetVgpuSchedulerLogV2 = 0
 	symgpuInstanceGetVgpuSchedulerState = 0
+	symgpuInstanceGetVgpuSchedulerStateV2 = 0
 	symgpuInstanceGetVgpuTypeCreatablePlacements = 0
 	symgpuInstanceSetVgpuHeterogeneousMode = 0
-	symgpuInstanceSetVgpuSchedulerStateV1 = 0
 	symgpuInstanceSetVgpuSchedulerState = 0
+	symgpuInstanceSetVgpuSchedulerStateV2 = 0
 	symInit = 0
 	symInitWithFlags = 0
 	symSetVgpuVersion = 0
@@ -1363,13 +1399,13 @@ func HasDeviceGetAccountingPids() bool {
 	return Has("nvmlDeviceGetAccountingPids")
 }
 
-// HasDeviceGetAccountingStatsV1 reports whether nvmlDeviceGetAccountingStats resolved in the loaded library.
-func HasDeviceGetAccountingStatsV1() bool {
+// HasDeviceGetAccountingStats reports whether nvmlDeviceGetAccountingStats resolved in the loaded library.
+func HasDeviceGetAccountingStats() bool {
 	return Has("nvmlDeviceGetAccountingStats")
 }
 
-// HasDeviceGetAccountingStats reports whether nvmlDeviceGetAccountingStats_v2 resolved in the loaded library.
-func HasDeviceGetAccountingStats() bool {
+// HasDeviceGetAccountingStatsV2 reports whether nvmlDeviceGetAccountingStats_v2 resolved in the loaded library.
+func HasDeviceGetAccountingStatsV2() bool {
 	return Has("nvmlDeviceGetAccountingStats_v2")
 }
 
@@ -1381,6 +1417,11 @@ func HasDeviceGetActiveVgpus() bool {
 // HasDeviceGetAdaptiveClockInfoStatus reports whether nvmlDeviceGetAdaptiveClockInfoStatus resolved in the loaded library.
 func HasDeviceGetAdaptiveClockInfoStatus() bool {
 	return Has("nvmlDeviceGetAdaptiveClockInfoStatus")
+}
+
+// HasDeviceGetAdaptiveTgpModeInfo reports whether nvmlDeviceGetAdaptiveTgpModeInfo_v1 resolved in the loaded library.
+func HasDeviceGetAdaptiveTgpModeInfo() bool {
+	return Has("nvmlDeviceGetAdaptiveTgpModeInfo_v1")
 }
 
 // HasDeviceGetAddressingMode reports whether nvmlDeviceGetAddressingMode resolved in the loaded library.
@@ -1416,6 +1457,11 @@ func HasDeviceGetBAR1MemoryInfo() bool {
 // HasDeviceGetBBXTimeData reports whether nvmlDeviceGetBBXTimeData_v1 resolved in the loaded library.
 func HasDeviceGetBBXTimeData() bool {
 	return Has("nvmlDeviceGetBBXTimeData_v1")
+}
+
+// HasDeviceGetBankRemapperStatus reports whether nvmlDeviceGetBankRemapperStatus_v1 resolved in the loaded library.
+func HasDeviceGetBankRemapperStatus() bool {
+	return Has("nvmlDeviceGetBankRemapperStatus_v1")
 }
 
 // HasDeviceGetBoardId reports whether nvmlDeviceGetBoardId resolved in the loaded library.
@@ -1603,8 +1649,22 @@ func HasDeviceGetDramEncryptionMode() bool {
 	return Has("nvmlDeviceGetDramEncryptionMode")
 }
 
-// HasDeviceGetDriverModel reports whether nvmlDeviceGetDriverModel_v2 resolved in the loaded library.
+// HasDeviceGetDriverModel reports whether nvmlDeviceGetDriverModel resolved in the loaded library.
+//
+// It resolves as the first of nvmlDeviceGetDriverModel_v2,
+// nvmlDeviceGetDriverModel that the library exports. [BoundSymbol] reports
+// which.
 func HasDeviceGetDriverModel() bool {
+	return BoundSymbol("nvmlDeviceGetDriverModel") != ""
+}
+
+// HasDeviceGetDriverModelV1 reports whether nvmlDeviceGetDriverModel resolved in the loaded library.
+func HasDeviceGetDriverModelV1() bool {
+	return Has("nvmlDeviceGetDriverModel")
+}
+
+// HasDeviceGetDriverModelV2 reports whether nvmlDeviceGetDriverModel_v2 resolved in the loaded library.
+func HasDeviceGetDriverModelV2() bool {
 	return Has("nvmlDeviceGetDriverModel_v2")
 }
 
@@ -1696,6 +1756,11 @@ func HasDeviceGetGpuFabricInfo() bool {
 // HasDeviceGetGpuFabricInfoV reports whether nvmlDeviceGetGpuFabricInfoV resolved in the loaded library.
 func HasDeviceGetGpuFabricInfoV() bool {
 	return Has("nvmlDeviceGetGpuFabricInfoV")
+}
+
+// HasDeviceGetGpuFabricInfoV4 reports whether nvmlDeviceGetGpuFabricInfo_v4 resolved in the loaded library.
+func HasDeviceGetGpuFabricInfoV4() bool {
+	return Has("nvmlDeviceGetGpuFabricInfo_v4")
 }
 
 // HasDeviceGetGpuInstanceById reports whether nvmlDeviceGetGpuInstanceById resolved in the loaded library.
@@ -1908,6 +1973,11 @@ func HasDeviceGetMemoryInfo() bool {
 	return Has("nvmlDeviceGetMemoryInfo_v2")
 }
 
+// HasDeviceGetMemoryLimits reports whether nvmlDeviceGetMemoryLimits_v1 resolved in the loaded library.
+func HasDeviceGetMemoryLimits() bool {
+	return Has("nvmlDeviceGetMemoryLimits_v1")
+}
+
 // HasDeviceGetMigDeviceHandleByIndex reports whether nvmlDeviceGetMigDeviceHandleByIndex resolved in the loaded library.
 func HasDeviceGetMigDeviceHandleByIndex() bool {
 	return Has("nvmlDeviceGetMigDeviceHandleByIndex")
@@ -1991,6 +2061,11 @@ func HasDeviceGetNvLinkRemotePciInfo() bool {
 // HasDeviceGetNvLinkState reports whether nvmlDeviceGetNvLinkState resolved in the loaded library.
 func HasDeviceGetNvLinkState() bool {
 	return Has("nvmlDeviceGetNvLinkState")
+}
+
+// HasDeviceGetNvLinkTelemetrySamples reports whether nvmlDeviceGetNvLinkTelemetrySamples_v1 resolved in the loaded library.
+func HasDeviceGetNvLinkTelemetrySamples() bool {
+	return Has("nvmlDeviceGetNvLinkTelemetrySamples_v1")
 }
 
 // HasDeviceGetNvLinkUtilizationControl reports whether nvmlDeviceGetNvLinkUtilizationControl resolved in the loaded library.
@@ -2138,13 +2213,13 @@ func HasDeviceGetProcessesUtilizationInfo() bool {
 	return Has("nvmlDeviceGetProcessesUtilizationInfo")
 }
 
-// HasDeviceGetRemappedRowsV1 reports whether nvmlDeviceGetRemappedRows resolved in the loaded library.
-func HasDeviceGetRemappedRowsV1() bool {
+// HasDeviceGetRemappedRows reports whether nvmlDeviceGetRemappedRows resolved in the loaded library.
+func HasDeviceGetRemappedRows() bool {
 	return Has("nvmlDeviceGetRemappedRows")
 }
 
-// HasDeviceGetRemappedRows reports whether nvmlDeviceGetRemappedRows_v2 resolved in the loaded library.
-func HasDeviceGetRemappedRows() bool {
+// HasDeviceGetRemappedRowsV2 reports whether nvmlDeviceGetRemappedRows_v2 resolved in the loaded library.
+func HasDeviceGetRemappedRowsV2() bool {
 	return Has("nvmlDeviceGetRemappedRows_v2")
 }
 
@@ -2333,23 +2408,23 @@ func HasDeviceGetVgpuSchedulerCapabilities() bool {
 	return Has("nvmlDeviceGetVgpuSchedulerCapabilities")
 }
 
-// HasDeviceGetVgpuSchedulerLogV1 reports whether nvmlDeviceGetVgpuSchedulerLog resolved in the loaded library.
-func HasDeviceGetVgpuSchedulerLogV1() bool {
+// HasDeviceGetVgpuSchedulerLog reports whether nvmlDeviceGetVgpuSchedulerLog resolved in the loaded library.
+func HasDeviceGetVgpuSchedulerLog() bool {
 	return Has("nvmlDeviceGetVgpuSchedulerLog")
 }
 
-// HasDeviceGetVgpuSchedulerLog reports whether nvmlDeviceGetVgpuSchedulerLog_v2 resolved in the loaded library.
-func HasDeviceGetVgpuSchedulerLog() bool {
+// HasDeviceGetVgpuSchedulerLogV2 reports whether nvmlDeviceGetVgpuSchedulerLog_v2 resolved in the loaded library.
+func HasDeviceGetVgpuSchedulerLogV2() bool {
 	return Has("nvmlDeviceGetVgpuSchedulerLog_v2")
 }
 
-// HasDeviceGetVgpuSchedulerStateV1 reports whether nvmlDeviceGetVgpuSchedulerState resolved in the loaded library.
-func HasDeviceGetVgpuSchedulerStateV1() bool {
+// HasDeviceGetVgpuSchedulerState reports whether nvmlDeviceGetVgpuSchedulerState resolved in the loaded library.
+func HasDeviceGetVgpuSchedulerState() bool {
 	return Has("nvmlDeviceGetVgpuSchedulerState")
 }
 
-// HasDeviceGetVgpuSchedulerState reports whether nvmlDeviceGetVgpuSchedulerState_v2 resolved in the loaded library.
-func HasDeviceGetVgpuSchedulerState() bool {
+// HasDeviceGetVgpuSchedulerStateV2 reports whether nvmlDeviceGetVgpuSchedulerState_v2 resolved in the loaded library.
+func HasDeviceGetVgpuSchedulerStateV2() bool {
 	return Has("nvmlDeviceGetVgpuSchedulerState_v2")
 }
 
@@ -2391,6 +2466,11 @@ func HasDeviceModifyDrainState() bool {
 // HasDeviceOnSameBoard reports whether nvmlDeviceOnSameBoard resolved in the loaded library.
 func HasDeviceOnSameBoard() bool {
 	return Has("nvmlDeviceOnSameBoard")
+}
+
+// HasDevicePerfMetricsGetSamples reports whether nvmlDevicePerfMetricsGetSamples_v1 resolved in the loaded library.
+func HasDevicePerfMetricsGetSamples() bool {
+	return Has("nvmlDevicePerfMetricsGetSamples_v1")
 }
 
 // HasDevicePowerSmoothingActivatePresetProfile reports whether nvmlDevicePowerSmoothingActivatePresetProfile resolved in the loaded library.
@@ -2466,6 +2546,11 @@ func HasDeviceSetAPIRestriction() bool {
 // HasDeviceSetAccountingMode reports whether nvmlDeviceSetAccountingMode resolved in the loaded library.
 func HasDeviceSetAccountingMode() bool {
 	return Has("nvmlDeviceSetAccountingMode")
+}
+
+// HasDeviceSetAdaptiveTgpMode reports whether nvmlDeviceSetAdaptiveTgpMode_v1 resolved in the loaded library.
+func HasDeviceSetAdaptiveTgpMode() bool {
+	return Has("nvmlDeviceSetAdaptiveTgpMode_v1")
 }
 
 // HasDeviceSetApplicationsClocks reports whether nvmlDeviceSetApplicationsClocks resolved in the loaded library.
@@ -2558,6 +2643,11 @@ func HasDeviceSetMemClkVfOffset() bool {
 	return Has("nvmlDeviceSetMemClkVfOffset")
 }
 
+// HasDeviceSetMemoryLimits reports whether nvmlDeviceSetMemoryLimits_v1 resolved in the loaded library.
+func HasDeviceSetMemoryLimits() bool {
+	return Has("nvmlDeviceSetMemoryLimits_v1")
+}
+
 // HasDeviceSetMemoryLockedClocks reports whether nvmlDeviceSetMemoryLockedClocks resolved in the loaded library.
 func HasDeviceSetMemoryLockedClocks() bool {
 	return Has("nvmlDeviceSetMemoryLockedClocks")
@@ -2581,6 +2671,11 @@ func HasDeviceSetNvLinkUtilizationControl() bool {
 // HasDeviceSetNvlinkBwMode reports whether nvmlDeviceSetNvlinkBwMode resolved in the loaded library.
 func HasDeviceSetNvlinkBwMode() bool {
 	return Has("nvmlDeviceSetNvlinkBwMode")
+}
+
+// HasDeviceSetNvlinkBwModeAsync reports whether nvmlDeviceSetNvlinkBwModeAsync_v1 resolved in the loaded library.
+func HasDeviceSetNvlinkBwModeAsync() bool {
+	return Has("nvmlDeviceSetNvlinkBwModeAsync_v1")
 }
 
 // HasDeviceSetPersistenceMode reports whether nvmlDeviceSetPersistenceMode resolved in the loaded library.
@@ -2623,13 +2718,13 @@ func HasDeviceSetVgpuHeterogeneousMode() bool {
 	return Has("nvmlDeviceSetVgpuHeterogeneousMode")
 }
 
-// HasDeviceSetVgpuSchedulerStateV1 reports whether nvmlDeviceSetVgpuSchedulerState resolved in the loaded library.
-func HasDeviceSetVgpuSchedulerStateV1() bool {
+// HasDeviceSetVgpuSchedulerState reports whether nvmlDeviceSetVgpuSchedulerState resolved in the loaded library.
+func HasDeviceSetVgpuSchedulerState() bool {
 	return Has("nvmlDeviceSetVgpuSchedulerState")
 }
 
-// HasDeviceSetVgpuSchedulerState reports whether nvmlDeviceSetVgpuSchedulerState_v2 resolved in the loaded library.
-func HasDeviceSetVgpuSchedulerState() bool {
+// HasDeviceSetVgpuSchedulerStateV2 reports whether nvmlDeviceSetVgpuSchedulerState_v2 resolved in the loaded library.
+func HasDeviceSetVgpuSchedulerStateV2() bool {
 	return Has("nvmlDeviceSetVgpuSchedulerState_v2")
 }
 
@@ -2683,9 +2778,39 @@ func HasEventSetFree() bool {
 	return Has("nvmlEventSetFree")
 }
 
+// HasEventSetGetContextCount reports whether nvmlEventSetGetContextCount_v1 resolved in the loaded library.
+func HasEventSetGetContextCount() bool {
+	return Has("nvmlEventSetGetContextCount_v1")
+}
+
+// HasEventSetGetContextData reports whether nvmlEventSetGetContextData_v1 resolved in the loaded library.
+func HasEventSetGetContextData() bool {
+	return Has("nvmlEventSetGetContextData_v1")
+}
+
+// HasEventSetGetContextInfo reports whether nvmlEventSetGetContextInfo_v1 resolved in the loaded library.
+func HasEventSetGetContextInfo() bool {
+	return Has("nvmlEventSetGetContextInfo_v1")
+}
+
+// HasEventSetGetGpuOperationalEventContextLegacyXid reports whether nvmlEventSetGetGpuOperationalEventContextLegacyXid_v1 resolved in the loaded library.
+func HasEventSetGetGpuOperationalEventContextLegacyXid() bool {
+	return Has("nvmlEventSetGetGpuOperationalEventContextLegacyXid_v1")
+}
+
+// HasEventSetRegisterGpuOperationalEvents reports whether nvmlEventSetRegisterGpuOperationalEvents_v1 resolved in the loaded library.
+func HasEventSetRegisterGpuOperationalEvents() bool {
+	return Has("nvmlEventSetRegisterGpuOperationalEvents_v1")
+}
+
 // HasEventSetWait reports whether nvmlEventSetWait_v2 resolved in the loaded library.
 func HasEventSetWait() bool {
 	return Has("nvmlEventSetWait_v2")
+}
+
+// HasEventSetWaitV3 reports whether nvmlEventSetWait_v3 resolved in the loaded library.
+func HasEventSetWaitV3() bool {
+	return Has("nvmlEventSetWait_v3")
 }
 
 // HasGetExcludedDeviceCount reports whether nvmlGetExcludedDeviceCount resolved in the loaded library.
@@ -2818,23 +2943,23 @@ func HasGpuInstanceGetVgpuHeterogeneousMode() bool {
 	return Has("nvmlGpuInstanceGetVgpuHeterogeneousMode")
 }
 
-// HasGpuInstanceGetVgpuSchedulerLogV1 reports whether nvmlGpuInstanceGetVgpuSchedulerLog resolved in the loaded library.
-func HasGpuInstanceGetVgpuSchedulerLogV1() bool {
+// HasGpuInstanceGetVgpuSchedulerLog reports whether nvmlGpuInstanceGetVgpuSchedulerLog resolved in the loaded library.
+func HasGpuInstanceGetVgpuSchedulerLog() bool {
 	return Has("nvmlGpuInstanceGetVgpuSchedulerLog")
 }
 
-// HasGpuInstanceGetVgpuSchedulerLog reports whether nvmlGpuInstanceGetVgpuSchedulerLog_v2 resolved in the loaded library.
-func HasGpuInstanceGetVgpuSchedulerLog() bool {
+// HasGpuInstanceGetVgpuSchedulerLogV2 reports whether nvmlGpuInstanceGetVgpuSchedulerLog_v2 resolved in the loaded library.
+func HasGpuInstanceGetVgpuSchedulerLogV2() bool {
 	return Has("nvmlGpuInstanceGetVgpuSchedulerLog_v2")
 }
 
-// HasGpuInstanceGetVgpuSchedulerStateV1 reports whether nvmlGpuInstanceGetVgpuSchedulerState resolved in the loaded library.
-func HasGpuInstanceGetVgpuSchedulerStateV1() bool {
+// HasGpuInstanceGetVgpuSchedulerState reports whether nvmlGpuInstanceGetVgpuSchedulerState resolved in the loaded library.
+func HasGpuInstanceGetVgpuSchedulerState() bool {
 	return Has("nvmlGpuInstanceGetVgpuSchedulerState")
 }
 
-// HasGpuInstanceGetVgpuSchedulerState reports whether nvmlGpuInstanceGetVgpuSchedulerState_v2 resolved in the loaded library.
-func HasGpuInstanceGetVgpuSchedulerState() bool {
+// HasGpuInstanceGetVgpuSchedulerStateV2 reports whether nvmlGpuInstanceGetVgpuSchedulerState_v2 resolved in the loaded library.
+func HasGpuInstanceGetVgpuSchedulerStateV2() bool {
 	return Has("nvmlGpuInstanceGetVgpuSchedulerState_v2")
 }
 
@@ -2848,13 +2973,13 @@ func HasGpuInstanceSetVgpuHeterogeneousMode() bool {
 	return Has("nvmlGpuInstanceSetVgpuHeterogeneousMode")
 }
 
-// HasGpuInstanceSetVgpuSchedulerStateV1 reports whether nvmlGpuInstanceSetVgpuSchedulerState resolved in the loaded library.
-func HasGpuInstanceSetVgpuSchedulerStateV1() bool {
+// HasGpuInstanceSetVgpuSchedulerState reports whether nvmlGpuInstanceSetVgpuSchedulerState resolved in the loaded library.
+func HasGpuInstanceSetVgpuSchedulerState() bool {
 	return Has("nvmlGpuInstanceSetVgpuSchedulerState")
 }
 
-// HasGpuInstanceSetVgpuSchedulerState reports whether nvmlGpuInstanceSetVgpuSchedulerState_v2 resolved in the loaded library.
-func HasGpuInstanceSetVgpuSchedulerState() bool {
+// HasGpuInstanceSetVgpuSchedulerStateV2 reports whether nvmlGpuInstanceSetVgpuSchedulerState_v2 resolved in the loaded library.
+func HasGpuInstanceSetVgpuSchedulerStateV2() bool {
 	return Has("nvmlGpuInstanceSetVgpuSchedulerState_v2")
 }
 
@@ -2923,10 +3048,11 @@ func HasSystemGetConfComputeState() bool {
 	return Has("nvmlSystemGetConfComputeState")
 }
 
-// HasSystemGetCudaDriverVersion reports whether
-// nvmlSystemGetCudaDriverVersion bound, through any of
-// nvmlSystemGetCudaDriverVersion_v2, nvmlSystemGetCudaDriverVersion.
-// BoundSymbol reports which.
+// HasSystemGetCudaDriverVersion reports whether nvmlSystemGetCudaDriverVersion resolved in the loaded library.
+//
+// It resolves as the first of nvmlSystemGetCudaDriverVersion_v2,
+// nvmlSystemGetCudaDriverVersion that the library exports. [BoundSymbol]
+// reports which.
 func HasSystemGetCudaDriverVersion() bool {
 	return BoundSymbol("nvmlSystemGetCudaDriverVersion") != ""
 }

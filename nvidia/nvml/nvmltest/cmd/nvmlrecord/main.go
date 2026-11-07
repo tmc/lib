@@ -163,7 +163,7 @@ func collectWithProof(index uint32, source string, pid int, proof bool) (r recei
 	} else {
 		r.unmeasured("GpuInstanceList", nil, "profile query failed: "+err.Error())
 	}
-	rows, err := d.RemappedRows()
+	rows, err := d.RemappedRowsV2()
 	add("RemappedRows", nil, rows, err)
 	repair, err := d.RepairStatus()
 	add("RepairStatus", nil, repair, err)

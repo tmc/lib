@@ -23,7 +23,7 @@ func (d *operationNVMLDevice) TotalEccErrors(_ nvml.MemoryErrorType, c nvml.EccC
 	d.scopes = append(d.scopes, c)
 	return d.ecc, d.err
 }
-func (d *operationNVMLDevice) RemappedRowsV1() (uint32, uint32, uint32, uint32, error) {
+func (d *operationNVMLDevice) RemappedRows() (uint32, uint32, uint32, uint32, error) {
 	return 2, 3, 1, 0, d.err
 }
 func (d *operationNVMLDevice) RetiredPagesV1(_ nvml.PageRetirementCause, count *uint32, _ *uint64) error {

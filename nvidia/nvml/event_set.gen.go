@@ -55,6 +55,150 @@ func (e *EventSet) Close() error {
 	return nil
 }
 
+// ContextCount gets the number of context records for the most recent event returned by [EventSet.WaitV3] on this event set.
+//
+// This count is tied to the event set, not to a caller-owned copy of [EventSetWaitV3]. It is replaced by the next successful call to [EventSet.WaitV3] on the same event set.
+// For Turing or newer fully supported devices.
+// For Linux only.
+//
+// See also: [EventSet.WaitV3], [EventSet.ContextInfo], [EventSet.ContextData]
+//
+//   - params: Parameters in which to return the number of context records
+//
+// A nil error means params has been set.
+//
+// Errors:
+//   - [ErrInvalidArgument]: if set or params is NULL
+//   - [ErrNotFound]: if no event has been returned by [EventSet.WaitV3]
+//   - [ErrNotSupported]: if this API is not available on the platform or driver
+//   - [ErrUninitialized]: if the library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps [nvmlEventSetGetContextCount_v1].
+//
+// [nvmlEventSetGetContextCount_v1]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlEvents.html#_CPPv430nvmlEventSetGetContextCount_v114nvmlEventSet_tP32nvmlEventSetGetContextCount_v1_t
+func (e EventSet) ContextCount() (EventSetGetContextCountV1, error) {
+	return eventSetGetContextCount(e)
+}
+
+// ContextData copies the raw payload for a context record from the most recent event returned by [EventSet.WaitV3].
+//
+// Passing params->data as NULL performs a size query. In that case params->dataSize is set to the required payload size and the function returns [ErrInsufficientSize] when the payload is non-empty. If the context payload is empty, params->dataSize is set to 0 and the function returns [Success].
+// For Turing or newer fully supported devices.
+// For Linux only.
+//
+// See also: [EventSet.WaitV3], [EventSet.ContextCount], [EventSet.ContextInfo]
+//
+//   - params: Context index, optional data buffer, and buffer size
+//
+// A nil error means the raw context payload has been copied.
+//
+// Errors:
+//   - [ErrInsufficientSize]: if params->data is NULL or too small for a non-empty payload
+//   - [ErrInvalidArgument]: if arguments are invalid or params->index is out of range
+//   - [ErrNotFound]: if no event has been returned by [EventSet.WaitV3]
+//   - [ErrNotSupported]: if this API is not available on the platform or driver
+//   - [ErrUninitialized]: if the library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps [nvmlEventSetGetContextData_v1].
+//
+// [nvmlEventSetGetContextData_v1]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlEvents.html#_CPPv429nvmlEventSetGetContextData_v114nvmlEventSet_tP31nvmlEventSetGetContextData_v1_t
+func (e EventSet) ContextData(params *EventSetGetContextDataV1) error {
+	return eventSetGetContextData(e, params)
+}
+
+// ContextInfo gets metadata for a context record from the most recent event returned by [EventSet.WaitV3].
+//
+// The returned metadata identifies the NVML public interpretation, the source-defined context payload
+// type, payload size, and payload format version. The raw payload for any context record can be
+// copied with [EventSet.ContextData] and decoded using the public operational event
+// schema or documentation for
+// [EventSetGetContextInfoV1]sourceEventContextType. When
+// nvmlGpuOperationalEventContextType names a type-specific accessor, callers may use that
+// accessor instead. Metadata is replaced by the next successful call to [EventSet.WaitV3]
+// on the same event set.
+//
+// For Turing &tm; or newer fully supported devices.
+//
+// For Linux only.
+//
+//   - params: Context index and returned context metadata
+//
+// A nil error means the context metadata has been returned.
+//
+// Errors:
+//   - [ErrInvalidArgument]: if arguments are invalid or params->index is out of range
+//   - [ErrNotFound]: if no event has been returned by [EventSet.WaitV3]
+//   - [ErrNotSupported]: if this API is not available on the platform or driver
+//   - [ErrUninitialized]: if the library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps [nvmlEventSetGetContextInfo_v1].
+//
+// [nvmlEventSetGetContextInfo_v1]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlEvents.html#_CPPv429nvmlEventSetGetContextInfo_v114nvmlEventSet_tP31nvmlEventSetGetContextInfo_v1_t
+func (e EventSet) ContextInfo(index uint32) (EventSetGetContextInfoV1, error) {
+	return eventSetGetContextInfo(e, index)
+}
+
+// GpuOperationalEventContextLegacyXid gets decoded GPU legacy-Xid context data for a context record from the most recent event returned by [EventSet.WaitV3].
+//
+// This helper succeeds only for context records whose nvmlGpuOperationalEventContextType is [GpuOperationalEventContextTypeLegacyXid]. Other context records remain available through [EventSet.ContextData].
+// For Turing or newer fully supported devices.
+// For Linux only.
+//
+// See also: [EventSetGetGpuOperationalEventContextLegacyXidV1], [EventSet.ContextInfo], [EventSet.ContextData]
+//
+//   - params: Context index and returned legacy-Xid data
+//
+// A nil error means the GPU legacy-Xid context has been returned.
+//
+// Errors:
+//   - [ErrInvalidArgument]: if arguments are invalid or params->index is out of range
+//   - [ErrNotFound]: if no event has been returned or the context is not a GPU legacy-Xid context
+//   - [ErrNotSupported]: if this API is not available on the platform or driver
+//   - [ErrUninitialized]: if the library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps [nvmlEventSetGetGpuOperationalEventContextLegacyXid_v1].
+//
+// [nvmlEventSetGetGpuOperationalEventContextLegacyXid_v1]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlEvents.html#_CPPv453nvmlEventSetGetGpuOperationalEventContextLegacyXid_v114nvmlEventSet_tP55nvmlEventSetGetGpuOperationalEventContextLegacyXid_v1_t
+func (e EventSet) GpuOperationalEventContextLegacyXid(index uint32) (EventSetGetGpuOperationalEventContextLegacyXidV1, error) {
+	return eventSetGetGpuOperationalEventContextLegacyXid(e, index)
+}
+
+// RegisterGpuOperationalEvents adds a GPU Operational Event subscription to an event set.
+//
+// This API is separate from [Device.RegisterEvents]. Calling this API opts the event set into the structured GPU Operational Event format for the target GPU UUID. Subscriptions are identified by config; registering the same subscription more than once is treated as success.
+// [Device.RegisterEvents] and [EventSet.RegisterGpuOperationalEvents] may both be used on the same event set. In that mixed-subscription model, NVML event-bit subscriptions continue to deliver event bits such as [nvmlEventTypeXidCriticalError], while GPU Operational Event subscriptions deliver [EventDataTypeGpuOperationalEvent] records through [EventSet.WaitV3] with eventType set to [nvmlEventTypeNone]. The same underlying incident may generate both an NVML event-bit notification and a structured notification.
+// This API supports GPU UUID subscriptions.
+// For Turing or newer fully supported devices.
+// For Linux only.
+//
+// See also: [GpuOperationalEventConfigV1], [EventSet.WaitV3], [EventSet.Close]
+//
+//   - config: GPU Operational Event subscription configuration
+//
+// A nil error means the GPU Operational Event subscription was registered.
+//
+// Errors:
+//   - [ErrGpuIsLost]: if the target GPU has fallen off the bus or is otherwise inaccessible
+//   - [ErrInsufficientResources]: if the event set cannot accept another subscription
+//   - [ErrInvalidArgument]: if eventSet or config is invalid
+//   - [ErrNotSupported]: if structured GPU Operational Events are not supported on this platform, or if the requested subscription is not supported
+//   - [ErrNoPermission]: if the caller lacks permission for the requested scope
+//   - [ErrUninitialized]: if the library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps [nvmlEventSetRegisterGpuOperationalEvents_v1].
+//
+// [nvmlEventTypeXidCriticalError]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlEventType.html#c.nvmlEventTypeXidCriticalError
+// [nvmlEventTypeNone]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlEventType.html#c.nvmlEventTypeNone
+// [nvmlEventSetRegisterGpuOperationalEvents_v1]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlEvents.html#_CPPv443nvmlEventSetRegisterGpuOperationalEvents_v114nvmlEventSet_tPK34nvmlGpuOperationalEventConfig_v1_t
+func (e EventSet) RegisterGpuOperationalEvents(config *GpuOperationalEventConfigV1) error {
+	return eventSetRegisterGpuOperationalEvents(e, config)
+}
+
 // Wait waits on events and delivers events.
 //
 // For Fermi or newer fully supported devices.
@@ -83,4 +227,37 @@ func (e *EventSet) Close() error {
 // [nvmlEventSetWait]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlEvents.html#_CPPv419nvmlEventSetWait_v214nvmlEventSet_tP15nvmlEventData_tj
 func (e EventSet) Wait(data *EventData, timeoutms uint32) error {
 	return eventSetWait(e, data, timeoutms)
+}
+
+// WaitV3 waits on an event set and returns the next event in the extended event format.
+//
+// This API is the unified wait surface for NVML event-bit subscriptions registered with [Device.RegisterEvents] and structured GPU Operational Event subscriptions registered with [EventSet.RegisterGpuOperationalEvents].
+// The returned format is distinguished by dataType in params. If dataType is [EventDataTypeNvmlEvent], the event came from the [Device.RegisterEvents] path, eventType is an NVML event bit such as [nvmlEventTypeXidCriticalError], and the existing fields preserve their historical semantics. If dataType is [EventDataTypeGpuOperationalEvent], the event came from the structured format, eventType is [nvmlEventTypeNone], and the structured metadata fields are populated.
+// When an event set contains only NVML event-bit subscriptions, this API normalizes those events into [EventSetWaitV3]. When an event set contains both NVML event-bit and structured subscriptions, each successful call returns the next available event from either path. Clients should branch on dataType to determine which format was returned. An event set is not required to have structured GPU Operational Event subscriptions to be used with this API.
+// Context records for the returned event, if any, are made available through [EventSet.ContextCount], [EventSet.ContextInfo], and [EventSet.ContextData]. Context records remain associated with the event set until the next successful call to [EventSet.WaitV3] on the same event set or until the event set is freed.
+// For Turing or newer fully supported devices.
+// For Linux only.
+//
+// See also: [EventSetWaitV3], [Device.RegisterEvents], [EventSet.RegisterGpuOperationalEvents], [EventSet.ContextCount]
+//
+//   - params: Wait parameters and returned event data
+//
+// A nil error means the event data has been set.
+//
+// Errors:
+//   - [ErrGpuIsLost]: if a GPU has fallen off the bus or is otherwise inaccessible
+//   - [ErrInvalidArgument]: if set or params is NULL
+//   - [ErrMemory]: if system memory is insufficient
+//   - [ErrNotSupported]: if this API is not available on the platform or driver
+//   - [ErrTimeout]: if no event arrived in specified timeout or interrupt arrived
+//   - [ErrUninitialized]: if the library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps [nvmlEventSetWait_v3].
+//
+// [nvmlEventTypeXidCriticalError]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlEventType.html#c.nvmlEventTypeXidCriticalError
+// [nvmlEventTypeNone]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlEventType.html#c.nvmlEventTypeNone
+// [nvmlEventSetWait_v3]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlEvents.html#_CPPv419nvmlEventSetWait_v314nvmlEventSet_tP21nvmlEventSetWait_v3_t
+func (e EventSet) WaitV3(timeoutMs uint32) (EventSetWaitV3, error) {
+	return eventSetWaitV3(e, timeoutMs)
 }

@@ -137,6 +137,39 @@ func TestGeneratedLayouts(t *testing.T) {
 	if got := unsafe.Offsetof(MemoryV2{}.Used); got != 32 {
 		t.Errorf("offsetof(MemoryV2.Used) = %d, want 32", got)
 	}
+	if got := unsafe.Sizeof(SetMemoryLimitsV1{}); got != 24 {
+		t.Errorf("sizeof(SetMemoryLimitsV1) = %d, want 24", got)
+	}
+	if got := unsafe.Alignof(SetMemoryLimitsV1{}); got != 8 {
+		t.Errorf("alignof(SetMemoryLimitsV1) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(SetMemoryLimitsV1{}.NameSpace); got != 0 {
+		t.Errorf("offsetof(SetMemoryLimitsV1.NameSpace) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(SetMemoryLimitsV1{}.SoftLimit); got != 8 {
+		t.Errorf("offsetof(SetMemoryLimitsV1.SoftLimit) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(SetMemoryLimitsV1{}.HardLimit); got != 16 {
+		t.Errorf("offsetof(SetMemoryLimitsV1.HardLimit) = %d, want 16", got)
+	}
+	if got := unsafe.Sizeof(GetMemoryLimitsV1{}); got != 32 {
+		t.Errorf("sizeof(GetMemoryLimitsV1) = %d, want 32", got)
+	}
+	if got := unsafe.Alignof(GetMemoryLimitsV1{}); got != 8 {
+		t.Errorf("alignof(GetMemoryLimitsV1) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(GetMemoryLimitsV1{}.NameSpace); got != 0 {
+		t.Errorf("offsetof(GetMemoryLimitsV1.NameSpace) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(GetMemoryLimitsV1{}.SoftLimit); got != 8 {
+		t.Errorf("offsetof(GetMemoryLimitsV1.SoftLimit) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(GetMemoryLimitsV1{}.HardLimit); got != 16 {
+		t.Errorf("offsetof(GetMemoryLimitsV1.HardLimit) = %d, want 16", got)
+	}
+	if got := unsafe.Offsetof(GetMemoryLimitsV1{}.CurrentUsed); got != 24 {
+		t.Errorf("offsetof(GetMemoryLimitsV1.CurrentUsed) = %d, want 24", got)
+	}
 	if got := unsafe.Sizeof(BAR1Memory{}); got != 24 {
 		t.Errorf("sizeof(BAR1Memory) = %d, want 24", got)
 	}
@@ -529,6 +562,204 @@ func TestGeneratedLayouts(t *testing.T) {
 	}
 	if got := unsafe.Offsetof(Pdi{}.Value); got != 8 {
 		t.Errorf("offsetof(Pdi.Value) = %d, want 8", got)
+	}
+	if got := unsafe.Sizeof(PmgrPwrTuple{}); got != 4 {
+		t.Errorf("sizeof(PmgrPwrTuple) = %d, want 4", got)
+	}
+	if got := unsafe.Alignof(PmgrPwrTuple{}); got != 4 {
+		t.Errorf("alignof(PmgrPwrTuple) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(PmgrPwrTuple{}.PwrmW); got != 0 {
+		t.Errorf("offsetof(PmgrPwrTuple.PwrmW) = %d, want 0", got)
+	}
+	if got := unsafe.Sizeof(RailMetrics{}); got != 16 {
+		t.Errorf("sizeof(RailMetrics) = %d, want 16", got)
+	}
+	if got := unsafe.Alignof(RailMetrics{}); got != 8 {
+		t.Errorf("alignof(RailMetrics) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(RailMetrics{}.FreqkHz); got != 0 {
+		t.Errorf("offsetof(RailMetrics.FreqkHz) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(RailMetrics{}.UtilPct); got != 8 {
+		t.Errorf("offsetof(RailMetrics.UtilPct) = %d, want 8", got)
+	}
+	if got := unsafe.Sizeof(CoreRailMetrics{}); got != 32 {
+		t.Errorf("sizeof(CoreRailMetrics) = %d, want 32", got)
+	}
+	if got := unsafe.Alignof(CoreRailMetrics{}); got != 8 {
+		t.Errorf("alignof(CoreRailMetrics) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(CoreRailMetrics{}.Rails); got != 0 {
+		t.Errorf("offsetof(CoreRailMetrics.Rails) = %d, want 0", got)
+	}
+	if got := unsafe.Sizeof(PwrModelMetricsDlppm1xPerf{}); got != 4 {
+		t.Errorf("sizeof(PwrModelMetricsDlppm1xPerf) = %d, want 4", got)
+	}
+	if got := unsafe.Alignof(PwrModelMetricsDlppm1xPerf{}); got != 4 {
+		t.Errorf("alignof(PwrModelMetricsDlppm1xPerf) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(PwrModelMetricsDlppm1xPerf{}.Perfms); got != 0 {
+		t.Errorf("offsetof(PwrModelMetricsDlppm1xPerf.Perfms) = %d, want 0", got)
+	}
+	if got := unsafe.Sizeof(PwrModelMetricsDlppm1x{}); got != 64 {
+		t.Errorf("sizeof(PwrModelMetricsDlppm1x) = %d, want 64", got)
+	}
+	if got := unsafe.Alignof(PwrModelMetricsDlppm1x{}); got != 8 {
+		t.Errorf("alignof(PwrModelMetricsDlppm1x) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(PwrModelMetricsDlppm1x{}.BValid); got != 0 {
+		t.Errorf("offsetof(PwrModelMetricsDlppm1x.BValid) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(PwrModelMetricsDlppm1x{}.CoreRail); got != 8 {
+		t.Errorf("offsetof(PwrModelMetricsDlppm1x.CoreRail) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(PwrModelMetricsDlppm1x{}.FbRail); got != 40 {
+		t.Errorf("offsetof(PwrModelMetricsDlppm1x.FbRail) = %d, want 40", got)
+	}
+	if got := unsafe.Offsetof(PwrModelMetricsDlppm1x{}.TgpPwrTuple); got != 56 {
+		t.Errorf("offsetof(PwrModelMetricsDlppm1x.TgpPwrTuple) = %d, want 56", got)
+	}
+	if got := unsafe.Offsetof(PwrModelMetricsDlppm1x{}.PerfMetrics); got != 60 {
+		t.Errorf("offsetof(PwrModelMetricsDlppm1x.PerfMetrics) = %d, want 60", got)
+	}
+	if got := unsafe.Sizeof(PwrModelMetricsDlppm1xDramclkEstimates{}); got != 520 {
+		t.Errorf("sizeof(PwrModelMetricsDlppm1xDramclkEstimates) = %d, want 520", got)
+	}
+	if got := unsafe.Alignof(PwrModelMetricsDlppm1xDramclkEstimates{}); got != 8 {
+		t.Errorf("alignof(PwrModelMetricsDlppm1xDramclkEstimates) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(PwrModelMetricsDlppm1xDramclkEstimates{}.EstimatedMetrics); got != 0 {
+		t.Errorf("offsetof(PwrModelMetricsDlppm1xDramclkEstimates.EstimatedMetrics) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(PwrModelMetricsDlppm1xDramclkEstimates{}.NumEstimatedMetrics); got != 512 {
+		t.Errorf("offsetof(PwrModelMetricsDlppm1xDramclkEstimates.NumEstimatedMetrics) = %d, want 512", got)
+	}
+	if got := unsafe.Sizeof(ObservedMetrics{}); got != 1624 {
+		t.Errorf("sizeof(ObservedMetrics) = %d, want 1624", got)
+	}
+	if got := unsafe.Alignof(ObservedMetrics{}); got != 8 {
+		t.Errorf("alignof(ObservedMetrics) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(ObservedMetrics{}.InitialDramclkEst); got != 0 {
+		t.Errorf("offsetof(ObservedMetrics.InitialDramclkEst) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(ObservedMetrics{}.BValid); got != 1560 {
+		t.Errorf("offsetof(ObservedMetrics.BValid) = %d, want 1560", got)
+	}
+	if got := unsafe.Offsetof(ObservedMetrics{}.CoreRail); got != 1568 {
+		t.Errorf("offsetof(ObservedMetrics.CoreRail) = %d, want 1568", got)
+	}
+	if got := unsafe.Offsetof(ObservedMetrics{}.FbRail); got != 1600 {
+		t.Errorf("offsetof(ObservedMetrics.FbRail) = %d, want 1600", got)
+	}
+	if got := unsafe.Offsetof(ObservedMetrics{}.TgpPwrTuple); got != 1616 {
+		t.Errorf("offsetof(ObservedMetrics.TgpPwrTuple) = %d, want 1616", got)
+	}
+	if got := unsafe.Offsetof(ObservedMetrics{}.PerfMetrics); got != 1620 {
+		t.Errorf("offsetof(ObservedMetrics.PerfMetrics) = %d, want 1620", got)
+	}
+	if got := unsafe.Sizeof(PerfMetricsDlppc2xSample{}); got != 1624 {
+		t.Errorf("sizeof(PerfMetricsDlppc2xSample) = %d, want 1624", got)
+	}
+	if got := unsafe.Alignof(PerfMetricsDlppc2xSample{}); got != 8 {
+		t.Errorf("alignof(PerfMetricsDlppc2xSample) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(PerfMetricsDlppc2xSample{}.ObservedMetrics); got != 0 {
+		t.Errorf("offsetof(PerfMetricsDlppc2xSample.ObservedMetrics) = %d, want 0", got)
+	}
+	if got := unsafe.Sizeof(PwrModelMetricsSamplePfpp1x{}); got != 68 {
+		t.Errorf("sizeof(PwrModelMetricsSamplePfpp1x) = %d, want 68", got)
+	}
+	if got := unsafe.Alignof(PwrModelMetricsSamplePfpp1x{}); got != 4 {
+		t.Errorf("alignof(PwrModelMetricsSamplePfpp1x) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(PwrModelMetricsSamplePfpp1x{}.FreqkHz); got != 0 {
+		t.Errorf("offsetof(PwrModelMetricsSamplePfpp1x.FreqkHz) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(PwrModelMetricsSamplePfpp1x{}.EstTgpPwrmW); got != 64 {
+		t.Errorf("offsetof(PwrModelMetricsSamplePfpp1x.EstTgpPwrmW) = %d, want 64", got)
+	}
+	if got := unsafe.Sizeof(PwrModelOperatingPointPfpp1x{}); got != 8 {
+		t.Errorf("sizeof(PwrModelOperatingPointPfpp1x) = %d, want 8", got)
+	}
+	if got := unsafe.Alignof(PwrModelOperatingPointPfpp1x{}); got != 4 {
+		t.Errorf("alignof(PwrModelOperatingPointPfpp1x) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(PwrModelOperatingPointPfpp1x{}.FreqkHz); got != 0 {
+		t.Errorf("offsetof(PwrModelOperatingPointPfpp1x.FreqkHz) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(PwrModelOperatingPointPfpp1x{}.PwrmW); got != 4 {
+		t.Errorf("offsetof(PwrModelOperatingPointPfpp1x.PwrmW) = %d, want 4", got)
+	}
+	if got := unsafe.Sizeof(PwrModelMetricsPfpp1x{}); got != 2204 {
+		t.Errorf("sizeof(PwrModelMetricsPfpp1x) = %d, want 2204", got)
+	}
+	if got := unsafe.Alignof(PwrModelMetricsPfpp1x{}); got != 4 {
+		t.Errorf("alignof(PwrModelMetricsPfpp1x) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(PwrModelMetricsPfpp1x{}.NumVfPoints); got != 0 {
+		t.Errorf("offsetof(PwrModelMetricsPfpp1x.NumVfPoints) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(PwrModelMetricsPfpp1x{}.EstimatedMetrics); got != 4 {
+		t.Errorf("offsetof(PwrModelMetricsPfpp1x.EstimatedMetrics) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(PwrModelMetricsPfpp1x{}.BValid); got != 2180 {
+		t.Errorf("offsetof(PwrModelMetricsPfpp1x.BValid) = %d, want 2180", got)
+	}
+	if got := unsafe.Offsetof(PwrModelMetricsPfpp1x{}.MaxPerfPerWattPoint); got != 2184 {
+		t.Errorf("offsetof(PwrModelMetricsPfpp1x.MaxPerfPerWattPoint) = %d, want 2184", got)
+	}
+	if got := unsafe.Offsetof(PwrModelMetricsPfpp1x{}.FmaxAtVmaxPoint); got != 2192 {
+		t.Errorf("offsetof(PwrModelMetricsPfpp1x.FmaxAtVmaxPoint) = %d, want 2192", got)
+	}
+	if got := unsafe.Offsetof(PwrModelMetricsPfpp1x{}.TgpHeadroommW); got != 2200 {
+		t.Errorf("offsetof(PwrModelMetricsPfpp1x.TgpHeadroommW) = %d, want 2200", got)
+	}
+	if got := unsafe.Sizeof(PerfMetricsPfpp1xSample{}); got != 2204 {
+		t.Errorf("sizeof(PerfMetricsPfpp1xSample) = %d, want 2204", got)
+	}
+	if got := unsafe.Alignof(PerfMetricsPfpp1xSample{}); got != 4 {
+		t.Errorf("alignof(PerfMetricsPfpp1xSample) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(PerfMetricsPfpp1xSample{}.EstimatedMetrics); got != 0 {
+		t.Errorf("offsetof(PerfMetricsPfpp1xSample.EstimatedMetrics) = %d, want 0", got)
+	}
+	if got := unsafe.Sizeof(PerfMetricControllerSample{}); got != 2216 {
+		t.Errorf("sizeof(PerfMetricControllerSample) = %d, want 2216", got)
+	}
+	if got := unsafe.Alignof(PerfMetricControllerSample{}); got != 8 {
+		t.Errorf("alignof(PerfMetricControllerSample) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(PerfMetricControllerSample{}.ControllerType); got != 0 {
+		t.Errorf("offsetof(PerfMetricControllerSample.ControllerType) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(PerfMetricControllerSample{}.Data); got != 8 {
+		t.Errorf("offsetof(PerfMetricControllerSample.Data) = %d, want 8", got)
+	}
+	if got := unsafe.Sizeof(PerfMetricsSample{}); got != 8872 {
+		t.Errorf("sizeof(PerfMetricsSample) = %d, want 8872", got)
+	}
+	if got := unsafe.Alignof(PerfMetricsSample{}); got != 8 {
+		t.Errorf("alignof(PerfMetricsSample) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(PerfMetricsSample{}.NumControllerData); got != 0 {
+		t.Errorf("offsetof(PerfMetricsSample.NumControllerData) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(PerfMetricsSample{}.ControllerData); got != 8 {
+		t.Errorf("offsetof(PerfMetricsSample.ControllerData) = %d, want 8", got)
+	}
+	if got := unsafe.Sizeof(PerfMetricsSamplesV1{}); got != 115344 {
+		t.Errorf("sizeof(PerfMetricsSamplesV1) = %d, want 115344", got)
+	}
+	if got := unsafe.Alignof(PerfMetricsSamplesV1{}); got != 8 {
+		t.Errorf("alignof(PerfMetricsSamplesV1) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(PerfMetricsSamplesV1{}.NumSamples); got != 0 {
+		t.Errorf("offsetof(PerfMetricsSamplesV1.NumSamples) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(PerfMetricsSamplesV1{}.Samples); got != 8 {
+		t.Errorf("offsetof(PerfMetricsSamplesV1.Samples) = %d, want 8", got)
 	}
 	if got := unsafe.Sizeof(BBXTimeDataV1{}); got != 4 {
 		t.Errorf("sizeof(BBXTimeDataV1) = %d, want 4", got)
@@ -958,6 +1189,27 @@ func TestGeneratedLayouts(t *testing.T) {
 	}
 	if got := unsafe.Offsetof(PowerValueV2{}.PowerValueMw); got != 8 {
 		t.Errorf("offsetof(PowerValueV2.PowerValueMw) = %d, want 8", got)
+	}
+	if got := unsafe.Sizeof(AdaptiveTgpModeInfoV1{}); got != 20 {
+		t.Errorf("sizeof(AdaptiveTgpModeInfoV1) = %d, want 20", got)
+	}
+	if got := unsafe.Alignof(AdaptiveTgpModeInfoV1{}); got != 4 {
+		t.Errorf("alignof(AdaptiveTgpModeInfoV1) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(AdaptiveTgpModeInfoV1{}.InBandEnableRequest); got != 0 {
+		t.Errorf("offsetof(AdaptiveTgpModeInfoV1.InBandEnableRequest) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(AdaptiveTgpModeInfoV1{}.FeatureAllowedByAdmin); got != 4 {
+		t.Errorf("offsetof(AdaptiveTgpModeInfoV1.FeatureAllowedByAdmin) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(AdaptiveTgpModeInfoV1{}.AdminOverrideEnabled); got != 8 {
+		t.Errorf("offsetof(AdaptiveTgpModeInfoV1.AdminOverrideEnabled) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(AdaptiveTgpModeInfoV1{}.EnablementStatus); got != 12 {
+		t.Errorf("offsetof(AdaptiveTgpModeInfoV1.EnablementStatus) = %d, want 12", got)
+	}
+	if got := unsafe.Offsetof(AdaptiveTgpModeInfoV1{}.AdjustedLimitMw); got != 16 {
+		t.Errorf("offsetof(AdaptiveTgpModeInfoV1.AdjustedLimitMw) = %d, want 16", got)
 	}
 	if got := unsafe.Sizeof(VgpuHeterogeneousMode{}); got != 8 {
 		t.Errorf("sizeof(VgpuHeterogeneousMode) = %d, want 8", got)
@@ -1832,6 +2084,63 @@ func TestGeneratedLayouts(t *testing.T) {
 	if got := unsafe.Offsetof(EventData{}.ComputeInstanceId); got != 28 {
 		t.Errorf("offsetof(EventData.ComputeInstanceId) = %d, want 28", got)
 	}
+	if got := unsafe.Sizeof(EventSetGetContextCountV1{}); got != 4 {
+		t.Errorf("sizeof(EventSetGetContextCountV1) = %d, want 4", got)
+	}
+	if got := unsafe.Alignof(EventSetGetContextCountV1{}); got != 4 {
+		t.Errorf("alignof(EventSetGetContextCountV1) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(EventSetGetContextCountV1{}.Count); got != 0 {
+		t.Errorf("offsetof(EventSetGetContextCountV1.Count) = %d, want 0", got)
+	}
+	if got := unsafe.Sizeof(EventSetGetContextInfoV1{}); got != 20 {
+		t.Errorf("sizeof(EventSetGetContextInfoV1) = %d, want 20", got)
+	}
+	if got := unsafe.Alignof(EventSetGetContextInfoV1{}); got != 4 {
+		t.Errorf("alignof(EventSetGetContextInfoV1) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(EventSetGetContextInfoV1{}.Index); got != 0 {
+		t.Errorf("offsetof(EventSetGetContextInfoV1.Index) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(EventSetGetContextInfoV1{}.NvmlGpuOperationalEventContextType); got != 4 {
+		t.Errorf("offsetof(EventSetGetContextInfoV1.NvmlGpuOperationalEventContextType) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(EventSetGetContextInfoV1{}.SourceEventContextType); got != 8 {
+		t.Errorf("offsetof(EventSetGetContextInfoV1.SourceEventContextType) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(EventSetGetContextInfoV1{}.DataSize); got != 12 {
+		t.Errorf("offsetof(EventSetGetContextInfoV1.DataSize) = %d, want 12", got)
+	}
+	if got := unsafe.Offsetof(EventSetGetContextInfoV1{}.DataFormatVersion); got != 16 {
+		t.Errorf("offsetof(EventSetGetContextInfoV1.DataFormatVersion) = %d, want 16", got)
+	}
+	if got := unsafe.Sizeof(EventSetGetContextDataV1{}); got != 16 {
+		t.Errorf("sizeof(EventSetGetContextDataV1) = %d, want 16", got)
+	}
+	if got := unsafe.Alignof(EventSetGetContextDataV1{}); got != 8 {
+		t.Errorf("alignof(EventSetGetContextDataV1) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(EventSetGetContextDataV1{}.Data); got != 0 {
+		t.Errorf("offsetof(EventSetGetContextDataV1.Data) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(EventSetGetContextDataV1{}.Index); got != 8 {
+		t.Errorf("offsetof(EventSetGetContextDataV1.Index) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(EventSetGetContextDataV1{}.DataSize); got != 12 {
+		t.Errorf("offsetof(EventSetGetContextDataV1.DataSize) = %d, want 12", got)
+	}
+	if got := unsafe.Sizeof(EventSetGetGpuOperationalEventContextLegacyXidV1{}); got != 8 {
+		t.Errorf("sizeof(EventSetGetGpuOperationalEventContextLegacyXidV1) = %d, want 8", got)
+	}
+	if got := unsafe.Alignof(EventSetGetGpuOperationalEventContextLegacyXidV1{}); got != 4 {
+		t.Errorf("alignof(EventSetGetGpuOperationalEventContextLegacyXidV1) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(EventSetGetGpuOperationalEventContextLegacyXidV1{}.Index); got != 0 {
+		t.Errorf("offsetof(EventSetGetGpuOperationalEventContextLegacyXidV1.Index) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(EventSetGetGpuOperationalEventContextLegacyXidV1{}.XidCode); got != 4 {
+		t.Errorf("offsetof(EventSetGetGpuOperationalEventContextLegacyXidV1.XidCode) = %d, want 4", got)
+	}
 	if got := unsafe.Sizeof(SystemEventSetCreateRequest{}); got != 16 {
 		t.Errorf("sizeof(SystemEventSetCreateRequest) = %d, want 16", got)
 	}
@@ -2252,6 +2561,141 @@ func TestGeneratedLayouts(t *testing.T) {
 	if got := unsafe.Offsetof(GpuFabricInfoV{}.HealthSummary); got != 36 {
 		t.Errorf("offsetof(GpuFabricInfoV.HealthSummary) = %d, want 36", got)
 	}
+	if got := unsafe.Sizeof(GpuFabricCliqueV1{}); got != 8 {
+		t.Errorf("sizeof(GpuFabricCliqueV1) = %d, want 8", got)
+	}
+	if got := unsafe.Alignof(GpuFabricCliqueV1{}); got != 4 {
+		t.Errorf("alignof(GpuFabricCliqueV1) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(GpuFabricCliqueV1{}.Type); got != 0 {
+		t.Errorf("offsetof(GpuFabricCliqueV1.Type) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(GpuFabricCliqueV1{}.Id); got != 4 {
+		t.Errorf("offsetof(GpuFabricCliqueV1.Id) = %d, want 4", got)
+	}
+	if got := unsafe.Sizeof(GpuFabricInfoV4{}); got != 548 {
+		t.Errorf("sizeof(GpuFabricInfoV4) = %d, want 548", got)
+	}
+	if got := unsafe.Alignof(GpuFabricInfoV4{}); got != 4 {
+		t.Errorf("alignof(GpuFabricInfoV4) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(GpuFabricInfoV4{}.ClusterUuid); got != 0 {
+		t.Errorf("offsetof(GpuFabricInfoV4.ClusterUuid) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(GpuFabricInfoV4{}.Status); got != 16 {
+		t.Errorf("offsetof(GpuFabricInfoV4.Status) = %d, want 16", got)
+	}
+	if got := unsafe.Offsetof(GpuFabricInfoV4{}.Cliques); got != 20 {
+		t.Errorf("offsetof(GpuFabricInfoV4.Cliques) = %d, want 20", got)
+	}
+	if got := unsafe.Offsetof(GpuFabricInfoV4{}.NumCliques); got != 532 {
+		t.Errorf("offsetof(GpuFabricInfoV4.NumCliques) = %d, want 532", got)
+	}
+	if got := unsafe.Offsetof(GpuFabricInfoV4{}.State); got != 536 {
+		t.Errorf("offsetof(GpuFabricInfoV4.State) = %d, want 536", got)
+	}
+	if got := unsafe.Offsetof(GpuFabricInfoV4{}.HealthMask); got != 540 {
+		t.Errorf("offsetof(GpuFabricInfoV4.HealthMask) = %d, want 540", got)
+	}
+	if got := unsafe.Offsetof(GpuFabricInfoV4{}.HealthSummary); got != 544 {
+		t.Errorf("offsetof(GpuFabricInfoV4.HealthSummary) = %d, want 544", got)
+	}
+	if got := unsafe.Sizeof(GpuOperationalEventConfigV1{}); got != 104 {
+		t.Errorf("sizeof(GpuOperationalEventConfigV1) = %d, want 104", got)
+	}
+	if got := unsafe.Alignof(GpuOperationalEventConfigV1{}); got != 4 {
+		t.Errorf("alignof(GpuOperationalEventConfigV1) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(GpuOperationalEventConfigV1{}.Uuid); got != 0 {
+		t.Errorf("offsetof(GpuOperationalEventConfigV1.Uuid) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(GpuOperationalEventConfigV1{}.MinLogLevel); got != 96 {
+		t.Errorf("offsetof(GpuOperationalEventConfigV1.MinLogLevel) = %d, want 96", got)
+	}
+	if got := unsafe.Offsetof(GpuOperationalEventConfigV1{}.MinSeverity); got != 100 {
+		t.Errorf("offsetof(GpuOperationalEventConfigV1.MinSeverity) = %d, want 100", got)
+	}
+	if got := unsafe.Sizeof(EventSetWaitV3{}); got != 224 {
+		t.Errorf("sizeof(EventSetWaitV3) = %d, want 224", got)
+	}
+	if got := unsafe.Alignof(EventSetWaitV3{}); got != 8 {
+		t.Errorf("alignof(EventSetWaitV3) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(EventSetWaitV3{}.TimeoutMs); got != 0 {
+		t.Errorf("offsetof(EventSetWaitV3.TimeoutMs) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(EventSetWaitV3{}.DataType); got != 4 {
+		t.Errorf("offsetof(EventSetWaitV3.DataType) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(EventSetWaitV3{}.Uuid); got != 8 {
+		t.Errorf("offsetof(EventSetWaitV3.Uuid) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(EventSetWaitV3{}.SourceModule); got != 104 {
+		t.Errorf("offsetof(EventSetWaitV3.SourceModule) = %d, want 104", got)
+	}
+	if got := unsafe.Offsetof(EventSetWaitV3{}.EventType); got != 120 {
+		t.Errorf("offsetof(EventSetWaitV3.EventType) = %d, want 120", got)
+	}
+	if got := unsafe.Offsetof(EventSetWaitV3{}.EventData); got != 128 {
+		t.Errorf("offsetof(EventSetWaitV3.EventData) = %d, want 128", got)
+	}
+	if got := unsafe.Offsetof(EventSetWaitV3{}.GroupCursor); got != 136 {
+		t.Errorf("offsetof(EventSetWaitV3.GroupCursor) = %d, want 136", got)
+	}
+	if got := unsafe.Offsetof(EventSetWaitV3{}.InstanceId); got != 144 {
+		t.Errorf("offsetof(EventSetWaitV3.InstanceId) = %d, want 144", got)
+	}
+	if got := unsafe.Offsetof(EventSetWaitV3{}.TimestampUsec); got != 152 {
+		t.Errorf("offsetof(EventSetWaitV3.TimestampUsec) = %d, want 152", got)
+	}
+	if got := unsafe.Offsetof(EventSetWaitV3{}.TraceId); got != 160 {
+		t.Errorf("offsetof(EventSetWaitV3.TraceId) = %d, want 160", got)
+	}
+	if got := unsafe.Offsetof(EventSetWaitV3{}.GpuInstanceId); got != 168 {
+		t.Errorf("offsetof(EventSetWaitV3.GpuInstanceId) = %d, want 168", got)
+	}
+	if got := unsafe.Offsetof(EventSetWaitV3{}.ComputeInstanceId); got != 172 {
+		t.Errorf("offsetof(EventSetWaitV3.ComputeInstanceId) = %d, want 172", got)
+	}
+	if got := unsafe.Offsetof(EventSetWaitV3{}.Severity); got != 176 {
+		t.Errorf("offsetof(EventSetWaitV3.Severity) = %d, want 176", got)
+	}
+	if got := unsafe.Offsetof(EventSetWaitV3{}.CategoryId); got != 180 {
+		t.Errorf("offsetof(EventSetWaitV3.CategoryId) = %d, want 180", got)
+	}
+	if got := unsafe.Offsetof(EventSetWaitV3{}.ModuleEventCode); got != 184 {
+		t.Errorf("offsetof(EventSetWaitV3.ModuleEventCode) = %d, want 184", got)
+	}
+	if got := unsafe.Offsetof(EventSetWaitV3{}.Scope); got != 188 {
+		t.Errorf("offsetof(EventSetWaitV3.Scope) = %d, want 188", got)
+	}
+	if got := unsafe.Offsetof(EventSetWaitV3{}.Originator); got != 192 {
+		t.Errorf("offsetof(EventSetWaitV3.Originator) = %d, want 192", got)
+	}
+	if got := unsafe.Offsetof(EventSetWaitV3{}.ModuleInstance); got != 196 {
+		t.Errorf("offsetof(EventSetWaitV3.ModuleInstance) = %d, want 196", got)
+	}
+	if got := unsafe.Offsetof(EventSetWaitV3{}.ChipletId); got != 200 {
+		t.Errorf("offsetof(EventSetWaitV3.ChipletId) = %d, want 200", got)
+	}
+	if got := unsafe.Offsetof(EventSetWaitV3{}.LogLevel); got != 204 {
+		t.Errorf("offsetof(EventSetWaitV3.LogLevel) = %d, want 204", got)
+	}
+	if got := unsafe.Offsetof(EventSetWaitV3{}.Attributes); got != 208 {
+		t.Errorf("offsetof(EventSetWaitV3.Attributes) = %d, want 208", got)
+	}
+	if got := unsafe.Offsetof(EventSetWaitV3{}.GroupCperSize); got != 212 {
+		t.Errorf("offsetof(EventSetWaitV3.GroupCperSize) = %d, want 212", got)
+	}
+	if got := unsafe.Offsetof(EventSetWaitV3{}.GroupAttributes); got != 216 {
+		t.Errorf("offsetof(EventSetWaitV3.GroupAttributes) = %d, want 216", got)
+	}
+	if got := unsafe.Offsetof(EventSetWaitV3{}.GroupSize); got != 220 {
+		t.Errorf("offsetof(EventSetWaitV3.GroupSize) = %d, want 220", got)
+	}
+	if got := unsafe.Offsetof(EventSetWaitV3{}.GroupIndex); got != 221 {
+		t.Errorf("offsetof(EventSetWaitV3.GroupIndex) = %d, want 221", got)
+	}
 	if got := unsafe.Sizeof(CPERCursorV1{}); got != 96 {
 		t.Errorf("sizeof(CPERCursorV1) = %d, want 96", got)
 	}
@@ -2354,6 +2798,21 @@ func TestGeneratedLayouts(t *testing.T) {
 	if got := unsafe.Offsetof(NvlinkSetBwMode{}.BwMode); got != 8 {
 		t.Errorf("offsetof(NvlinkSetBwMode.BwMode) = %d, want 8", got)
 	}
+	if got := unsafe.Sizeof(NvlinkSetBwModeAsyncV1{}); got != 12 {
+		t.Errorf("sizeof(NvlinkSetBwModeAsyncV1) = %d, want 12", got)
+	}
+	if got := unsafe.Alignof(NvlinkSetBwModeAsyncV1{}); got != 4 {
+		t.Errorf("alignof(NvlinkSetBwModeAsyncV1) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(NvlinkSetBwModeAsyncV1{}.BSetBest); got != 0 {
+		t.Errorf("offsetof(NvlinkSetBwModeAsyncV1.BSetBest) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(NvlinkSetBwModeAsyncV1{}.BwMode); got != 4 {
+		t.Errorf("offsetof(NvlinkSetBwModeAsyncV1.BwMode) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(NvlinkSetBwModeAsyncV1{}.AsyncPollTimeoutMs); got != 8 {
+		t.Errorf("offsetof(NvlinkSetBwModeAsyncV1.AsyncPollTimeoutMs) = %d, want 8", got)
+	}
 	if got := unsafe.Sizeof(NvLinkInfoV1{}); got != 8 {
 		t.Errorf("sizeof(NvLinkInfoV1) = %d, want 8", got)
 	}
@@ -2410,6 +2869,39 @@ func TestGeneratedLayouts(t *testing.T) {
 	}
 	if got := unsafe.Offsetof(NvLinkInfo{}.FirmwareInfo); got != 8 {
 		t.Errorf("offsetof(NvLinkInfo.FirmwareInfo) = %d, want 8", got)
+	}
+	if got := unsafe.Sizeof(NvlinkTelemetrySampleV1{}); got != 32 {
+		t.Errorf("sizeof(NvlinkTelemetrySampleV1) = %d, want 32", got)
+	}
+	if got := unsafe.Alignof(NvlinkTelemetrySampleV1{}); got != 8 {
+		t.Errorf("alignof(NvlinkTelemetrySampleV1) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(NvlinkTelemetrySampleV1{}.LinkId); got != 0 {
+		t.Errorf("offsetof(NvlinkTelemetrySampleV1.LinkId) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(NvlinkTelemetrySampleV1{}.SampleType); got != 4 {
+		t.Errorf("offsetof(NvlinkTelemetrySampleV1.SampleType) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(NvlinkTelemetrySampleV1{}.SampleCount); got != 8 {
+		t.Errorf("offsetof(NvlinkTelemetrySampleV1.SampleCount) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(NvlinkTelemetrySampleV1{}.Samples); got != 16 {
+		t.Errorf("offsetof(NvlinkTelemetrySampleV1.Samples) = %d, want 16", got)
+	}
+	if got := unsafe.Offsetof(NvlinkTelemetrySampleV1{}.NvmlReturn); got != 24 {
+		t.Errorf("offsetof(NvlinkTelemetrySampleV1.NvmlReturn) = %d, want 24", got)
+	}
+	if got := unsafe.Sizeof(NvlinkTelemetrySamplesV1{}); got != 16 {
+		t.Errorf("sizeof(NvlinkTelemetrySamplesV1) = %d, want 16", got)
+	}
+	if got := unsafe.Alignof(NvlinkTelemetrySamplesV1{}); got != 8 {
+		t.Errorf("alignof(NvlinkTelemetrySamplesV1) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(NvlinkTelemetrySamplesV1{}.TelemetryCount); got != 0 {
+		t.Errorf("offsetof(NvlinkTelemetrySamplesV1.TelemetryCount) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(NvlinkTelemetrySamplesV1{}.TelemetrySamples); got != 8 {
+		t.Errorf("offsetof(NvlinkTelemetrySamplesV1.TelemetrySamples) = %d, want 8", got)
 	}
 	if got := unsafe.Sizeof(VgpuVersion{}); got != 8 {
 		t.Errorf("sizeof(VgpuVersion) = %d, want 8", got)
@@ -2918,8 +3410,8 @@ func TestGeneratedLayouts(t *testing.T) {
 	if got := unsafe.Offsetof(GpmMetric{}.MetricInfo); got != 16 {
 		t.Errorf("offsetof(GpmMetric.MetricInfo) = %d, want 16", got)
 	}
-	if got := unsafe.Sizeof(GpmMetricsGetParams{}); got != 13344 {
-		t.Errorf("sizeof(GpmMetricsGetParams) = %d, want 13344", got)
+	if got := unsafe.Sizeof(GpmMetricsGetParams{}); got != 19104 {
+		t.Errorf("sizeof(GpmMetricsGetParams) = %d, want 19104", got)
 	}
 	if got := unsafe.Alignof(GpmMetricsGetParams{}); got != 8 {
 		t.Errorf("alignof(GpmMetricsGetParams) = %d, want 8", got)
@@ -3076,6 +3568,36 @@ func TestGeneratedLayouts(t *testing.T) {
 	}
 	if got := unsafe.Offsetof(PowerSmoothingState{}.State); got != 4 {
 		t.Errorf("offsetof(PowerSmoothingState.State) = %d, want 4", got)
+	}
+	if got := unsafe.Sizeof(EccBankRemapperHistogramV1{}); got != 8 {
+		t.Errorf("sizeof(EccBankRemapperHistogramV1) = %d, want 8", got)
+	}
+	if got := unsafe.Alignof(EccBankRemapperHistogramV1{}); got != 4 {
+		t.Errorf("alignof(EccBankRemapperHistogramV1) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(EccBankRemapperHistogramV1{}.MaxSpareGroupCount); got != 0 {
+		t.Errorf("offsetof(EccBankRemapperHistogramV1.MaxSpareGroupCount) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(EccBankRemapperHistogramV1{}.NoSpareGroupCount); got != 4 {
+		t.Errorf("offsetof(EccBankRemapperHistogramV1.NoSpareGroupCount) = %d, want 4", got)
+	}
+	if got := unsafe.Sizeof(EccBankRemapperStatusV1{}); got != 20 {
+		t.Errorf("sizeof(EccBankRemapperStatusV1) = %d, want 20", got)
+	}
+	if got := unsafe.Alignof(EccBankRemapperStatusV1{}); got != 4 {
+		t.Errorf("alignof(EccBankRemapperStatusV1) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(EccBankRemapperStatusV1{}.ActiveRemappings); got != 0 {
+		t.Errorf("offsetof(EccBankRemapperStatusV1.ActiveRemappings) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(EccBankRemapperStatusV1{}.InactiveRemappings); got != 4 {
+		t.Errorf("offsetof(EccBankRemapperStatusV1.InactiveRemappings) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(EccBankRemapperStatusV1{}.BPending); got != 8 {
+		t.Errorf("offsetof(EccBankRemapperStatusV1.BPending) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(EccBankRemapperStatusV1{}.Histogram); got != 12 {
+		t.Errorf("offsetof(EccBankRemapperStatusV1.Histogram) = %d, want 12", got)
 	}
 }
 

@@ -24,11 +24,11 @@
 //   - [GpuInstance.CreatableVgpus]: Query the currently creatable vGPU types on a specific GPU Instance.
 //   - [GpuInstance.Info]: Get GPU instance information.
 //   - [GpuInstance.VgpuHeterogeneousMode]: Get the vGPU heterogeneous mode for the GPU instance.
-//   - [GpuInstance.VgpuSchedulerLog]: Returns the vGPU scheduler logs for the given GPU instance.
-//   - [GpuInstance.VgpuSchedulerState]: Returns the vGPU scheduler state for the given GPU instance.
+//   - [GpuInstance.VgpuSchedulerLogV2]: Returns the vGPU scheduler logs for the given GPU instance.
+//   - [GpuInstance.VgpuSchedulerStateV2]: Returns the vGPU scheduler state for the given GPU instance.
 //   - [GpuInstance.VgpuTypeCreatablePlacements]: Query the creatable vGPU placement ID of the vGPU type within a GPU instance.
 //   - [GpuInstance.SetVgpuHeterogeneousMode]: Enable or disable vGPU heterogeneous mode for the GPU instance.
-//   - [GpuInstance.SetVgpuSchedulerState]: Set vGPU scheduler state for the given GPU instance.
+//   - [GpuInstance.SetVgpuSchedulerStateV2]: Set vGPU scheduler state for the given GPU instance.
 //
 // # Device Management
 //
@@ -56,16 +56,18 @@
 //   - [Device.AccountingBufferSize]: Returns the number of processes that the circular buffer with accounting pids can hold.
 //   - [Device.AccountingMode]: Queries the state of per process accounting mode.
 //   - [Device.AccountingPids]: Queries list of processes that can be queried for accounting stats.
-//   - [Device.AccountingStatsV1]: Queries process’s accounting stats.
-//   - [Device.AccountingStats]: Queries process’s accounting stats (v2).
+//   - [Device.AccountingStats]: Queries process’s accounting stats.
+//   - [Device.AccountingStatsV2]: Queries process’s accounting stats (v2).
 //   - [Device.ActiveVgpus]: Retrieve the active vGPU instances on a device.
 //   - [Device.AdaptiveClockInfoStatus]: Gets the device’s Adaptive Clock status.
+//   - [Device.AdaptiveTgpModeInfo]: Retrieves Adaptive TGP Mode state and telemetry for a GPU.
 //   - [Device.AddressingMode]: Get the addressing mode for a given GPU.
 //   - [Device.Architecture]: Get architecture for device.
 //   - [Device.Attributes]: Get attributes (engine counts etc.) for the given NVML device handle.
 //   - [Device.AutoBoostedClocksEnabled]: Retrieve the current state of Auto Boosted clocks on a device and store it in isEnabled.
 //   - [Device.BAR1MemoryInfo]: Gets Total, Available and Used size of BAR1 memory.
 //   - [Device.BBXTimeData]: Retrieves the cumulative number of seconds the GPU has had the driver loaded.
+//   - [Device.BankRemapperStatus]: Get bank remapper status.
 //   - [Device.BoardId]: Retrieves the device boardId from 0-N.
 //   - [Device.BoardPartNumber]: Retrieves the the device board part number which is programmed into the board’s InfoROM.
 //   - [Device.Brand]: Retrieves the brand of this device.
@@ -100,6 +102,7 @@
 //   - [Device.DisplayMode]: Retrieves the display mode for the device.
 //   - [Device.DramEncryptionMode]: Retrieves the current and pending DRAM Encryption modes for the device.
 //   - [Device.DriverModel]: Retrieves the current and pending driver model for the device.
+//   - [Device.DriverModelV2]: Retrieves the current and pending driver model for the device.
 //   - [Device.DynamicPstatesInfo]: Retrieve performance monitor samples from the associated subdevice.
 //   - [Device.EccMode]: Retrieves the current and pending ECC modes for the device.
 //   - [Device.EncoderCapacity]: Retrieves the current capacity of the device’s encoder, as a percentage of maximum encoder capacity with valid values in the range 0-100.
@@ -117,6 +120,7 @@
 //   - [Device.GpcClkMinMaxVfOffset]: Retrieve the GPCCLK min max VF offset value.
 //   - [Device.GpcClkVfOffset]: Retrieve the GPCCLK VF offset value.
 //   - [Device.GpuFabricInfoV]: Versioned wrapper around [Device.GpuFabricInfo] that accepts a versioned [GpuFabricInfoV2] or later output structure.
+//   - [Device.GpuFabricInfoV4]: Retrieves GPU fabric information including per-type clique assignments.
 //   - [Device.GpuInstanceById]: Get GPU instances for given instance ID.
 //   - [Device.GpuInstanceId]: Get GPU instance ID for the given MIG device handle.
 //   - [Device.GpuInstancePossiblePlacements]: Get GPU instance placements.
@@ -158,6 +162,7 @@
 //   - [Device.MemoryErrorCounter]: Retrieves the requested memory error counter for the device.
 //   - [Device.MemoryInfoV1]: Retrieves the amount of used, free, reserved and total memory available on the device, in bytes.
 //   - [Device.MemoryInfo]: Retrieves the amount of used, free, reserved and total memory available on the device, in bytes.
+//   - [Device.MemoryLimits]: Get the memory limits of the device for the cgroup partition.
 //   - [Device.MigDeviceHandleByIndex]: Get MIG device handle for the given index under its parent NVML device.
 //   - [Device.MigMode]: Get MIG mode for the device.
 //   - [Device.MinMaxClockOfPState]: Retrieve min and max clocks of some clock domain for a given PState.
@@ -175,6 +180,7 @@
 //   - [Device.NvLinkRemoteDeviceType]: Get the NVLink device type of the remote device connected over the given link.
 //   - [Device.NvLinkRemotePciInfo]: Retrieves the PCI information for the remote node on a NvLink link Note: pciSubSystemId is not filled in this function and is indeterminate.
 //   - [Device.NvLinkState]: Retrieves the state of the device’s NvLink for the link specified.
+//   - [Device.NvLinkTelemetrySamples]: Retrieve a batch of historical NVLink per-link telemetry samples.
 //   - [Device.NvLinkVersion]: Retrieves the version of the device’s NvLink for the link specified.
 //   - [Device.NvlinkBwMode]: Get the NvLink Reduced Bandwidth Mode for the device.
 //   - [Device.NvlinkSupportedBwModes]: Get the supported NvLink Reduced Bandwidth Modes of the device.
@@ -200,8 +206,8 @@
 //   - [Device.PowerUsage]: Retrieves power usage for this GPU in milliwatts and its associated circuitry (e.g.
 //   - [Device.ProcessUtilization]: Retrieves the current utilization and process ID.
 //   - [Device.ProcessesUtilizationInfo]: Retrieves the recent utilization and process ID for all running processes.
-//   - [Device.RemappedRowsV1]: Get number of remapped rows.
-//   - [Device.RemappedRows]: Get the status of row remapper.
+//   - [Device.RemappedRows]: Get number of remapped rows.
+//   - [Device.RemappedRowsV2]: Get the status of row remapper.
 //   - [Device.RepairStatus]: Get the repair status for TPC/Channel repair.
 //   - [Device.RetiredPagesV1]: Returns the list of retired pages by source, including pages that are pending retirement The address information provided from this API is the hardware address of the page that was retired.
 //   - [Device.RetiredPagesPendingStatus]: Check if any pages are pending retirement and need a reboot to fully retire.
@@ -237,12 +243,13 @@
 //   - [Device.VgpuProcessUtilization]: Retrieves current utilization for processes running on vGPUs on a physical GPU (device).
 //   - [Device.VgpuProcessesUtilizationInfo]: Retrieves recent utilization for processes running on vGPU instances on a physical GPU (device).
 //   - [Device.VgpuSchedulerCapabilities]: Returns the vGPU scheduler capabilities.
-//   - [Device.VgpuSchedulerLog]: Returns the vGPU Software scheduler logs for the device.
-//   - [Device.VgpuSchedulerState]: Returns the vGPU scheduler state.
+//   - [Device.VgpuSchedulerLogV2]: Returns the vGPU Software scheduler logs for the device.
+//   - [Device.VgpuSchedulerStateV2]: Returns the vGPU scheduler state.
 //   - [Device.VgpuTypeCreatablePlacements]: Query the creatable vGPU placement ID of the vGPU type.
 //   - [Device.VgpuTypeSupportedPlacements]: Query the supported vGPU placement ID of the vGPU type.
 //   - [Device.VgpuUtilization]: Retrieves current utilization for vGPUs on a physical GPU (device).
 //   - [Device.VirtualizationMode]: This method is used to get the virtualization mode corresponding to the GPU.
+//   - [Device.PerfMetricsGetSamples]: Get Performance Metric samples.
 //   - [DeviceQueryDrainState]: Query the drain state of a GPU.
 //
 // # Multi Instance GPU Management
@@ -264,6 +271,7 @@
 //
 //   - [Device.SetAPIRestriction]: Changes the root/admin restructions on certain APIs.
 //   - [Device.SetAccountingMode]: Enables or disables per process accounting.
+//   - [Device.SetAdaptiveTgpMode]: Request to enable or disable Adaptive TGP Mode for a GPU.
 //   - [Device.SetAutoBoostedClocksEnabled]: Try to set the current state of Auto Boosted clocks on a device.
 //   - [Device.SetClockOffsets]: Control current clock offset of some clock domain for a given PState.
 //   - [Device.SetComputeMode]: Set the compute mode for the device or MIG device.
@@ -279,10 +287,12 @@
 //   - [Device.SetGpuLockedClocks]: Set clocks that device will lock to.
 //   - [Device.SetGpuOperationMode]: Sets new GOM.
 //   - [Device.SetHostname]: Set the hostname for the device.
+//   - [Device.SetMemoryLimits]: Set the memory limits of the device for the cgroup partition.
 //   - [Device.SetMemoryLockedClocks]: Set memory clocks that device will lock to.
 //   - [Device.SetMigMode]: Set MIG mode for the device.
 //   - [Device.SetNvLinkDeviceLowPowerThreshold]: Set NvLink Low Power Threshold for device.
 //   - [Device.SetNvlinkBwMode]: Set the NvLink Reduced Bandwidth Mode for the device.
+//   - [Device.SetNvlinkBwModeAsync]: Set the NvLink Reduced Bandwidth Mode asynchronously for the device.
 //   - [Device.SetPersistenceMode]: Set the persistence mode for the device.
 //   - [Device.SetPowerManagementLimitV1]: Set new power limit of this device.
 //   - [Device.SetPowerManagementLimit]: Set new power limit of this device.
@@ -291,7 +301,7 @@
 //   - [Device.SetTemperatureThreshold]: Sets the temperature threshold for the GPU with the specified threshold type in degrees C.
 //   - [Device.SetVgpuCapabilities]: Set the desirable vGPU capability of a device.
 //   - [Device.SetVgpuHeterogeneousMode]: Enable or disable vGPU heterogeneous mode for the device.
-//   - [Device.SetVgpuSchedulerState]: Sets the vGPU scheduler state.
+//   - [Device.SetVgpuSchedulerStateV2]: Sets the vGPU scheduler state.
 //   - [Device.SetVirtualizationMode]: This method is used to set the virtualization mode corresponding to the GPU.
 //
 // # CPU and Memory Affinity
@@ -314,7 +324,13 @@
 //
 //   - [NewEventSet]: Create an empty set of events.
 //   - [EventSet.Close]: Releases events in the set.
+//   - [EventSet.ContextCount]: Gets the number of context records for the most recent event returned by [EventSet.WaitV3] on this event set.
+//   - [EventSet.ContextData]: Copies the raw payload for a context record from the most recent event returned by [EventSet.WaitV3].
+//   - [EventSet.ContextInfo]: Gets metadata for a context record from the most recent event returned by [EventSet.WaitV3].
+//   - [EventSet.GpuOperationalEventContextLegacyXid]: Gets decoded GPU legacy-Xid context data for a context record from the most recent event returned by [EventSet.WaitV3].
+//   - [EventSet.RegisterGpuOperationalEvents]: Adds a GPU Operational Event subscription to an event set.
 //   - [EventSet.Wait]: Waits on events and delivers events.
+//   - [EventSet.WaitV3]: Waits on an event set and returns the next event in the extended event format.
 //
 // # Excluded GPU Queries
 //
@@ -438,6 +454,7 @@
 // prototype and reaches its last symbol, an older version with fewer
 // parameters, as its documentation describes.
 //
+//   - [Device.DriverModel]: nvmlDeviceGetDriverModel_v2, nvmlDeviceGetDriverModel.
 //   - [SystemGetCudaDriverVersion]: nvmlSystemGetCudaDriverVersion_v2, nvmlSystemGetCudaDriverVersion.
 //
 // [NVML API Reference]: https://docs.nvidia.com/deploy/nvml-api/

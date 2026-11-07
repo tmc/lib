@@ -66,6 +66,25 @@ type MemoryV2 struct {
 	Used     uint64
 }
 
+// SetMemoryLimitsV1 describes the memory limits that can be set for the device.
+//
+// This structure holds the necessary information that can be used to set the soft and hard memory limits of a device. The softLimit is the amount of memory that is guaranteed before allocations may fail due to memory pressure. The hardLimit is the maximum amount of memory that can be allocated. This should be cross-referenced with [Device.MemoryInfo] while in that cgroup to see how much memory is actually available to allocate for the device. To clear the limits, set softLimit to 0, and hardLimit to [DeviceMemoryLimitMax]. Removing the cgroup will also clear any limits.
+type SetMemoryLimitsV1 struct {
+	NameSpace uintptr
+	SoftLimit uint64
+	HardLimit uint64
+}
+
+// GetMemoryLimitsV1 describes the current memory limits that are set for the device.
+//
+// This structure holds the necessary information that can be used to get the current soft and hard memory limits of a device. The softLimit is the amount of memory that is guaranteed before allocations may fail due to memory pressure. The hardLimit is the maximum amount of memory that can be allocated. This should be cross-referenced with [Device.MemoryInfo] while in that cgroup to see how much memory is actually available to allocate for the device. No limit is set when softLimit is 0 and hardLimit is [DeviceMemoryLimitMax].
+type GetMemoryLimitsV1 struct {
+	NameSpace   uintptr
+	SoftLimit   uint64
+	HardLimit   uint64
+	CurrentUsed uint64
+}
+
 // BAR1Memory represents BAR1 Memory allocation Information for a device.
 type BAR1Memory struct {
 	Bar1Total uint64
@@ -280,6 +299,104 @@ type Pdi struct {
 	Value   uint64
 }
 
+// PmgrPwrTuple represents power tuple containing power consumption in milliwatts.
+type PmgrPwrTuple struct {
+	PwrmW uint32
+}
+
+// RailMetrics represents metrics for a single power rail, including frequency and utilization.
+type RailMetrics struct {
+	FreqkHz uint32
+	UtilPct uint64
+}
+
+// CoreRailMetrics represents metrics for all core rails in the system.
+type CoreRailMetrics struct {
+	Rails [2]RailMetrics
+}
+
+// PwrModelMetricsDlppm1xPerf represents performance metrics for DLPPM 1x power model.
+type PwrModelMetricsDlppm1xPerf struct {
+	Perfms uint32
+}
+
+// PwrModelMetricsDlppm1x represents complete power model metrics for DLPPM 1x, including rail metrics and TGP power.
+type PwrModelMetricsDlppm1x struct {
+	BValid      uint8
+	CoreRail    CoreRailMetrics
+	FbRail      RailMetrics
+	TgpPwrTuple PmgrPwrTuple
+	PerfMetrics PwrModelMetricsDlppm1xPerf
+}
+
+// PwrModelMetricsDlppm1xDramclkEstimates represents DRAMCLK estimates containing multiple estimated metrics for different DRAMCLK frequencies.
+type PwrModelMetricsDlppm1xDramclkEstimates struct {
+	EstimatedMetrics    [8]PwrModelMetricsDlppm1x
+	NumEstimatedMetrics uint8
+}
+
+// ObservedMetrics represents observed metrics from the power model, including initial DRAMCLK estimates and current measurements.
+type ObservedMetrics struct {
+	InitialDramclkEst [3]PwrModelMetricsDlppm1xDramclkEstimates
+	BValid            uint8
+	CoreRail          CoreRailMetrics
+	FbRail            RailMetrics
+	TgpPwrTuple       PmgrPwrTuple
+	PerfMetrics       PwrModelMetricsDlppm1xPerf
+}
+
+// PerfMetricsDlppc2xSample represents performance metrics sample for DLPPC 2x controller.
+type PerfMetricsDlppc2xSample struct {
+	ObservedMetrics ObservedMetrics
+}
+
+// PwrModelMetricsSamplePfpp1x represents power model metrics sample for PFPP 1x, containing frequency inputs and estimated TGP.
+type PwrModelMetricsSamplePfpp1x struct {
+	FreqkHz     [16]uint32
+	EstTgpPwrmW uint32
+}
+
+// PwrModelOperatingPointPfpp1x represents operating point for PFPP 1x power model, defining a frequency-power pair.
+type PwrModelOperatingPointPfpp1x struct {
+	FreqkHz uint32
+	PwrmW   uint32
+}
+
+// PwrModelMetricsPfpp1x represents complete power model metrics for PFPP 1x, including estimated metrics and key operating points.
+type PwrModelMetricsPfpp1x struct {
+	NumVfPoints         uint8
+	EstimatedMetrics    [32]PwrModelMetricsSamplePfpp1x
+	BValid              uint8
+	MaxPerfPerWattPoint PwrModelOperatingPointPfpp1x
+	FmaxAtVmaxPoint     PwrModelOperatingPointPfpp1x
+	TgpHeadroommW       uint32
+}
+
+// PerfMetricsPfpp1xSample represents performance metrics sample for PFPP 1x controller.
+type PerfMetricsPfpp1xSample struct {
+	EstimatedMetrics PwrModelMetricsPfpp1x
+}
+
+// PerfMetricControllerSample represents performance metrics sample from a controller, which can be either DLPPC 2x or PFPP 1x.
+type PerfMetricControllerSample struct {
+	ControllerType uint32
+	Data           [276]uint64
+}
+
+// PerfMetricsSample represents single performance metrics sample containing data from one or more controllers.
+type PerfMetricsSample struct {
+	NumControllerData uint8
+	ControllerData    [4]PerfMetricControllerSample
+}
+
+// PerfMetricsSamplesV1 represents collection of performance metrics samples (version 1).
+//
+// This structure contains multiple samples for performance monitoring and profiling.
+type PerfMetricsSamplesV1 struct {
+	NumSamples uint32
+	Samples    [13]PerfMetricsSample
+}
+
 // BBXTimeDataV1 represents BBX Time Data.
 type BBXTimeDataV1 struct {
 	TimeRun uint32
@@ -483,6 +600,17 @@ type PowerValueV2 struct {
 	Version      uint32
 	PowerScope   PowerScopeType
 	PowerValueMw uint32
+}
+
+// AdaptiveTgpModeInfoV1 represents [nvmlAdaptiveTgpModeInfo_v1_t].
+//
+// [nvmlAdaptiveTgpModeInfo_v1_t]: https://docs.nvidia.com/deploy/nvml-api/latest/api/structnvmlAdaptiveTgpModeInfo__v1__t.html#_CPPv428nvmlAdaptiveTgpModeInfo_v1_t
+type AdaptiveTgpModeInfoV1 struct {
+	InBandEnableRequest   EnableState
+	FeatureAllowedByAdmin EnableState
+	AdminOverrideEnabled  EnableState
+	EnablementStatus      EnableState
+	AdjustedLimitMw       uint32
 }
 
 // VgpuHeterogeneousMode stores the vGPU heterogeneous mode of device -- version 1.
@@ -906,6 +1034,33 @@ type EventData struct {
 	ComputeInstanceId uint32
 }
 
+// EventSetGetContextCountV1 represents parameters for retrieving the number of context records associated with the most recent event.
+type EventSetGetContextCountV1 struct {
+	Count uint32
+}
+
+// EventSetGetContextInfoV1 represents parameters for retrieving context metadata associated with the most recent event.
+type EventSetGetContextInfoV1 struct {
+	Index                              uint32
+	NvmlGpuOperationalEventContextType uint32
+	SourceEventContextType             uint32
+	DataSize                           uint32
+	DataFormatVersion                  uint16
+}
+
+// EventSetGetContextDataV1 represents parameters for retrieving raw context data associated with the most recent event.
+type EventSetGetContextDataV1 struct {
+	Data     uintptr
+	Index    uint32
+	DataSize uint32
+}
+
+// EventSetGetGpuOperationalEventContextLegacyXidV1 represents parameters for retrieving decoded GPU legacy-Xid context data.
+type EventSetGetGpuOperationalEventContextLegacyXidV1 struct {
+	Index   uint32
+	XidCode uint32
+}
+
 // SystemEventSetCreateRequest represents nvmlSystemEventSetCreateRequest.
 type SystemEventSetCreateRequest struct {
 	Version uint32
@@ -1094,6 +1249,8 @@ type GpuFabricInfoV2 struct {
 }
 
 // GpuFabricInfoV represents GPU Fabric information (v3).
+//
+// Deprecated: [GpuFabricInfoV] is deprecated and will be removed in a future release. Use [GpuFabricInfoV4] instead.
 type GpuFabricInfoV struct {
 	Version       uint32
 	ClusterUuid   [16]uint8
@@ -1102,6 +1259,67 @@ type GpuFabricInfoV struct {
 	State         GpuFabricState
 	HealthMask    uint32
 	HealthSummary uint8
+}
+
+// GpuFabricCliqueV1 represents fabric clique entry.
+//
+// Each entry represents a single (type, id) pair describing a clique assignment for a given fabric operation type.
+type GpuFabricCliqueV1 struct {
+	Type uint8
+	Id   uint32
+}
+
+// GpuFabricInfoV4 represents GPU Fabric information (v4).
+//
+// Extends v3 by replacing the single cliqueId field with a flat array of (type, id) clique entries. The legacy v3 cliqueId maps to the id of the first [GpuFabricCliqueTypeUnicastPointer] entry.
+type GpuFabricInfoV4 struct {
+	ClusterUuid   [16]uint8
+	Status        Result
+	Cliques       [64]GpuFabricCliqueV1
+	NumCliques    uint32
+	State         GpuFabricState
+	HealthMask    uint32
+	HealthSummary uint8
+}
+
+// GpuOperationalEventConfigV1 represents configuration for registering structured GPU Operational Events with [EventSet.RegisterGpuOperationalEvents].
+//
+// Initialize the structure to zero and then set uuid to select the target GPU. Default values register new device-wide events with log-level and severity filters disabled.
+type GpuOperationalEventConfigV1 struct {
+	Uuid        [96]byte
+	MinLogLevel uint32
+	MinSeverity uint32
+}
+
+// EventSetWaitV3 represents parameters for waiting on an event set with [EventSet.WaitV3].
+//
+// This structure supplies the wait timeout and returns either NVML event-bit or structured event data. For NVML event-bit data, dataType is [EventDataTypeNvmlEvent], eventType contains the NVML event bit, fields such as eventData, gpuInstanceId, and computeInstanceId preserve existing semantics, and structured-only fields are set to 0 or empty values. For structured GPU Operational Events, dataType is [EventDataTypeGpuOperationalEvent], eventType is set to [EventTypeNone], and the structured metadata fields are populated. Clients that subscribe to both NVML event-bit and structured formats on the same event set should branch on dataType to determine which format was returned. During the transition period, the same underlying incident may generate both an NVML event-bit notification and a structured notification.
+type EventSetWaitV3 struct {
+	TimeoutMs         uint32
+	DataType          uint32
+	Uuid              [96]byte
+	SourceModule      [16]byte
+	EventType         uint64
+	EventData         uint64
+	GroupCursor       uint64
+	InstanceId        uint64
+	TimestampUsec     uint64
+	TraceId           uint64
+	GpuInstanceId     uint32
+	ComputeInstanceId uint32
+	Severity          uint32
+	CategoryId        uint32
+	ModuleEventCode   uint32
+	Scope             uint32
+	Originator        uint32
+	ModuleInstance    uint32
+	ChipletId         uint32
+	LogLevel          uint32
+	Attributes        uint32
+	GroupCperSize     uint32
+	GroupAttributes   uint32
+	GroupSize         uint8
+	GroupIndex        uint8
 }
 
 // CPERCursorV1 represents CPER query and cursor parameters.
@@ -1160,6 +1378,15 @@ type NvlinkSetBwMode struct {
 	BwMode   uint8
 }
 
+// NvlinkSetBwModeAsyncV1 describes the parameters involved to setting Nvlink RBM mode asynchronously.
+//
+// This structure holds the parameters needed to correctly set a Device's Nvlink Reduced Bandwidth Mode asynchronously. Polling for [GpuFabricStateCompleted] from [Device.GpuFabricInfoV] is needed to check if the setting was applied.
+type NvlinkSetBwModeAsyncV1 struct {
+	BSetBest           uint32
+	BwMode             uint32
+	AsyncPollTimeoutMs uint32
+}
+
 // NvLinkInfoV1 represents per device NVLINK information v1.
 type NvLinkInfoV1 struct {
 	Version       uint32
@@ -1185,6 +1412,21 @@ type NvLinkInfo struct {
 	Version       uint32
 	IsNvleEnabled uint32
 	FirmwareInfo  NvlinkFirmwareInfo
+}
+
+// NvlinkTelemetrySampleV1 represents one (link, metric) telemetry request / response slot.
+type NvlinkTelemetrySampleV1 struct {
+	LinkId      uint32
+	SampleType  uint32
+	SampleCount uint32
+	Samples     uintptr
+	NvmlReturn  Result
+}
+
+// NvlinkTelemetrySamplesV1 represents batched NVLink telemetry request.
+type NvlinkTelemetrySamplesV1 struct {
+	TelemetryCount   uint32
+	TelemetrySamples uintptr
 }
 
 // VgpuVersion represents range of vGPU versions.
@@ -1427,7 +1669,7 @@ type GpmMetricsGetParams struct {
 	NumMetrics uint32
 	Sample1    GpmSample
 	Sample2    GpmSample
-	Metrics    [333]GpmMetric
+	Metrics    [477]GpmMetric
 }
 
 // GpmSupport represents GPM device information.
@@ -1496,6 +1738,20 @@ type PowerSmoothingProfile struct {
 type PowerSmoothingState struct {
 	Version uint32
 	State   EnableState
+}
+
+// EccBankRemapperHistogramV1 stores bank remapper histogram.
+type EccBankRemapperHistogramV1 struct {
+	MaxSpareGroupCount uint32
+	NoSpareGroupCount  uint32
+}
+
+// EccBankRemapperStatusV1 stores bank remapper status.
+type EccBankRemapperStatusV1 struct {
+	ActiveRemappings   uint32
+	InactiveRemappings uint32
+	BPending           uint32
+	Histogram          EccBankRemapperHistogramV1
 }
 
 // ActiveVgpuInstanceInfoV1 is an alias for ActiveVgpuInstanceInfo.

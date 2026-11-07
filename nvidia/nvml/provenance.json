@@ -1,14 +1,38 @@
 {
   "schema_version": 1,
   "generator": "github.com/tmc/libgen/cmd/nvml-survey",
-  "upstream_version": "unrecorded",
-  "version_source": "unrecorded",
+  "upstream_version": "13.4",
+  "version_source": "explicit generator flag; not independently verified",
   "cwd": ".",
   "argv": [
     "nvml-survey",
     "-headers-dir",
     "cuda-headers",
     "-header",
+    "nvml.h",
+    "-upstream-version",
+    "13.4",
+    "-floor-header",
+    "nvml.h",
+    "-history-header",
+    "nvml.h",
+    "-history-header",
+    "nvml.h",
+    "-history-header",
+    "nvml.h",
+    "-history-header",
+    "nvml.h",
+    "-history-header",
+    "nvml.h",
+    "-history-header",
+    "nvml.h",
+    "-history-header",
+    "nvml.h",
+    "-history-header",
+    "nvml.h",
+    "-history-header",
+    "nvml.h",
+    "-history-header",
     "nvml.h",
     "-docs-dir",
     "docs",
@@ -17,11 +41,55 @@
   ],
   "inputs": [
     {
-      "path": "nvml.h",
+      "path": "cuda-12.2/nvml.h",
+      "sha256": "6e912f0a3c01a72b339b4f572f61b1af43c32d4feb58f4667892c91857e81710"
+    },
+    {
+      "path": "cuda-12.3/nvml.h",
+      "sha256": "929a6b8c3bce0897f447e0a4c075105504ac9127a651887b8f823912e11c2021"
+    },
+    {
+      "path": "cuda-12.4/nvml.h",
+      "sha256": "899f3c7d6d5ead655d32d0bca566ecf1a32039067ccf45400f4341db9a18b04f"
+    },
+    {
+      "path": "cuda-12.5/nvml.h",
+      "sha256": "b392329391d2d129942832af5ecae029b8cbd5775b356d35cfe697a699a912b6"
+    },
+    {
+      "path": "cuda-12.6/nvml.h",
+      "sha256": "2ec2431ac69cf205ecf6cd2bf24d0402997975505d574cee5aec6a85a4c520c9"
+    },
+    {
+      "path": "cuda-12.8/nvml.h",
+      "sha256": "2469cfaa1c2497412848b66bafc57782540536df4dd39d1ab59c519722fe8b60"
+    },
+    {
+      "path": "cuda-12.9/nvml.h",
+      "sha256": "5a9ed049520b02354b74280f3a1e83b27292cf9f7958beb227461c0bc8676b99"
+    },
+    {
+      "path": "cuda-13.0/nvml.h",
+      "sha256": "28b51fbd44df16adf1e58229778414a4d1e7e05fdd4a74526ef0affb75f18416"
+    },
+    {
+      "path": "cuda-13.1/nvml.h",
+      "sha256": "479555455599b07c7344225a4ff3d8bda4cb4572c431b9cd1c226b281eb07811"
+    },
+    {
+      "path": "cuda-13.2/nvml.h",
+      "sha256": "c3fa30735a7148b9c1019b6b10032001a8833e18a5a891c3ff793db98255829a"
+    },
+    {
+      "path": "cuda-13.3/nvml.h",
       "sha256": "31a26e3ce6f0b98a76cea38a3cf28aa112a20cfb37e9057786c768712d6a487f"
+    },
+    {
+      "path": "cuda-13.4/nvml.h",
+      "sha256": "ae2454abb55e01556b684cccc0df88190af176357ddc5568a045c2ad5f5e263d"
     }
   ],
-  "source_hash": "80f737d85a9ed30cadc6eb9fbca5ef701baef67ca276ab130b6c0b9decbf5e38",
+  "source_hash": "619c64a0ccb79c79b5f4767f310d19314fda3cc01dbd4f169ebc9ab76debf1c0",
   "limitations": [
     "Hash covers listed explicit header roots only, not transitive includes, docs, generator sources, toolchain or runtime compatibility.",
     "argv records portable argument names; host-specific paths are intentionally redacted.",

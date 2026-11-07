@@ -702,7 +702,10 @@ const (
 	BrandNvidia            BrandType = 14
 	BrandGeforceRtx        BrandType = 15 // Unused
 	BrandTitanRtx          BrandType = 16 // Unused
-	BrandCount             BrandType = 18
+	BrandNvidiaDla         BrandType = 17 // Deprecated NVIDIA Deep Learning Accelerator
+	BrandNvidiaVgamedev    BrandType = 18 // NVIDIA RTX Virtual Game Dev
+	BrandNvidiaNpu         BrandType = 19 // NVIDIA NPU
+	BrandCount             BrandType = 20
 )
 
 // String returns the constant name, or a numeric representation for unknown values.
@@ -742,6 +745,12 @@ func (e BrandType) String() string {
 		return "BrandGeforceRtx"
 	case BrandTitanRtx:
 		return "BrandTitanRtx"
+	case BrandNvidiaDla:
+		return "BrandNvidiaDla"
+	case BrandNvidiaVgamedev:
+		return "BrandNvidiaVgamedev"
+	case BrandNvidiaNpu:
+		return "BrandNvidiaNpu"
 	case BrandCount:
 		return "BrandCount"
 	}
@@ -793,7 +802,7 @@ type TemperatureSensors int32
 
 const (
 	TemperatureGpu   TemperatureSensors = 0 // Temperature sensor for the GPU die
-	TemperatureCount TemperatureSensors = 1
+	TemperatureCount TemperatureSensors = 2
 )
 
 // String returns the constant name, or a numeric representation for unknown values.
@@ -1305,6 +1314,7 @@ const (
 	GridLicenseFeatureCodeVworkstation GridLicenseFeatureCode = GridLicenseFeatureCodeNvidiaRtx
 	GridLicenseFeatureCodeGaming       GridLicenseFeatureCode = 3 // Gaming
 	GridLicenseFeatureCodeCompute      GridLicenseFeatureCode = 4 // Compute
+	GridLicenseFeatureCodeVgamedev     GridLicenseFeatureCode = 5 // vGameDev
 )
 
 // String returns the constant name, or a numeric representation for unknown values.
@@ -1320,6 +1330,8 @@ func (e GridLicenseFeatureCode) String() string {
 		return "GridLicenseFeatureCodeGaming"
 	case GridLicenseFeatureCodeCompute:
 		return "GridLicenseFeatureCodeCompute"
+	case GridLicenseFeatureCodeVgamedev:
+		return "GridLicenseFeatureCodeVgamedev"
 	}
 	return fmt.Sprintf("GridLicenseFeatureCode(%d)", e)
 }
@@ -1439,6 +1451,8 @@ const (
 	GpuRecoveryActionDrainP2P          DeviceGpuRecoveryAction = 3 // Drain P2P
 	GpuRecoveryActionDrainAndReset     DeviceGpuRecoveryAction = 4 // Drain P2P and Reset Gpu
 	GpuRecoveryActionRecoverImexDomain DeviceGpuRecoveryAction = 5 // Recover IMEX Domain.
+	GpuRecoveryActionBusReset          DeviceGpuRecoveryAction = 6 // Reset the GPU's PCIe bus
+	GpuRecoveryActionSystemReboot      DeviceGpuRecoveryAction = 7 // Reboot the system
 )
 
 // String returns the constant name, or a numeric representation for unknown values.
@@ -1456,6 +1470,10 @@ func (e DeviceGpuRecoveryAction) String() string {
 		return "GpuRecoveryActionDrainAndReset"
 	case GpuRecoveryActionRecoverImexDomain:
 		return "GpuRecoveryActionRecoverImexDomain"
+	case GpuRecoveryActionBusReset:
+		return "GpuRecoveryActionBusReset"
+	case GpuRecoveryActionSystemReboot:
+		return "GpuRecoveryActionSystemReboot"
 	}
 	return fmt.Sprintf("DeviceGpuRecoveryAction(%d)", e)
 }
@@ -1496,6 +1514,109 @@ func (e LedColor) String() string {
 		return "LedColorAmber"
 	}
 	return fmt.Sprintf("LedColor(%d)", e)
+}
+
+// GpuOperationalEventLogLevel represents log-level values used by GPU Operational Events.
+//
+// These values are used both for event reporting in [EventSetWaitV3] and for subscription filtering in [GpuOperationalEventConfigV1]. Higher numeric values represent more selective log levels. [GpuOperationalEventLogLevelAll] disables log-level filtering when used as a subscription threshold. Event data may contain newer log-level values that are not named in this header; clients should handle unrecognized numeric values.
+type GpuOperationalEventLogLevel int32
+
+const (
+	GpuOperationalEventLogLevelAll       GpuOperationalEventLogLevel = 0  // Matches all GPU Operational Event log levels.
+	GpuOperationalEventLogLevelTelemetry GpuOperationalEventLogLevel = 10 // High-volume telemetry events.
+	GpuOperationalEventLogLevelDiag      GpuOperationalEventLogLevel = 20 // Diagnostic events.
+	GpuOperationalEventLogLevelNotice    GpuOperationalEventLogLevel = 30 // Notable operational events.
+	GpuOperationalEventLogLevelWarning   GpuOperationalEventLogLevel = 40 // Warning events.
+	GpuOperationalEventLogLevelError     GpuOperationalEventLogLevel = 50 // Error events.
+)
+
+// String returns the constant name, or a numeric representation for unknown values.
+func (e GpuOperationalEventLogLevel) String() string {
+	switch e {
+	case GpuOperationalEventLogLevelAll:
+		return "GpuOperationalEventLogLevelAll"
+	case GpuOperationalEventLogLevelTelemetry:
+		return "GpuOperationalEventLogLevelTelemetry"
+	case GpuOperationalEventLogLevelDiag:
+		return "GpuOperationalEventLogLevelDiag"
+	case GpuOperationalEventLogLevelNotice:
+		return "GpuOperationalEventLogLevelNotice"
+	case GpuOperationalEventLogLevelWarning:
+		return "GpuOperationalEventLogLevelWarning"
+	case GpuOperationalEventLogLevelError:
+		return "GpuOperationalEventLogLevelError"
+	}
+	return fmt.Sprintf("GpuOperationalEventLogLevel(%d)", e)
+}
+
+// OperationalEventSeverity represents severity values used by Operational Events.
+//
+// These values are used both for event reporting in [EventSetWaitV3] and for subscription filtering in [GpuOperationalEventConfigV1]. Higher numeric values represent more selective severities. [OperationalEventSeverityAll] disables severity filtering when used as a subscription threshold. Event data may contain newer severity values that are not named in this header; clients should handle unrecognized numeric values.
+type OperationalEventSeverity int32
+
+const (
+	OperationalEventSeverityAll           OperationalEventSeverity = 0  // Matches all Operational Event severities.
+	OperationalEventSeverityInformational OperationalEventSeverity = 10 // Informational event.
+	OperationalEventSeverityCorrected     OperationalEventSeverity = 20 // Corrected error event.
+	OperationalEventSeverityRecoverable   OperationalEventSeverity = 30 // Recoverable error event.
+	OperationalEventSeverityFatal         OperationalEventSeverity = 40 // Fatal error event.
+)
+
+// String returns the constant name, or a numeric representation for unknown values.
+func (e OperationalEventSeverity) String() string {
+	switch e {
+	case OperationalEventSeverityAll:
+		return "OperationalEventSeverityAll"
+	case OperationalEventSeverityInformational:
+		return "OperationalEventSeverityInformational"
+	case OperationalEventSeverityCorrected:
+		return "OperationalEventSeverityCorrected"
+	case OperationalEventSeverityRecoverable:
+		return "OperationalEventSeverityRecoverable"
+	case OperationalEventSeverityFatal:
+		return "OperationalEventSeverityFatal"
+	}
+	return fmt.Sprintf("OperationalEventSeverity(%d)", e)
+}
+
+// EventDataType represents event data formats returned by [EventSet.WaitV3].
+type EventDataType int32
+
+const (
+	EventDataTypeNvmlEvent           EventDataType = 0 // NVML event-bit data. eventType contains an NVML event bit.
+	EventDataTypeGpuOperationalEvent EventDataType = 1 // Structured GPU Operational Event data.
+)
+
+// String returns the constant name, or a numeric representation for unknown values.
+func (e EventDataType) String() string {
+	switch e {
+	case EventDataTypeNvmlEvent:
+		return "EventDataTypeNvmlEvent"
+	case EventDataTypeGpuOperationalEvent:
+		return "EventDataTypeGpuOperationalEvent"
+	}
+	return fmt.Sprintf("EventDataType(%d)", e)
+}
+
+// GpuOperationalEventContextType represents NVML-defined GPU Operational Event context classifications.
+//
+// These values describe the NVML public interpretation of a context payload. The original source-defined context type is returned separately in [EventSetGetContextInfoV1]sourceEventContextType.
+type GpuOperationalEventContextType int32
+
+const (
+	GpuOperationalEventContextTypeUnknown   GpuOperationalEventContextType = 0 // No NVML public interpretation is defined for this context payload.
+	GpuOperationalEventContextTypeLegacyXid GpuOperationalEventContextType = 1 // Context payload can be decoded with [EventSet.GpuOperationalEventContextLegacyXid].
+)
+
+// String returns the constant name, or a numeric representation for unknown values.
+func (e GpuOperationalEventContextType) String() string {
+	switch e {
+	case GpuOperationalEventContextTypeUnknown:
+		return "GpuOperationalEventContextTypeUnknown"
+	case GpuOperationalEventContextTypeLegacyXid:
+		return "GpuOperationalEventContextTypeLegacyXid"
+	}
+	return fmt.Sprintf("GpuOperationalEventContextType(%d)", e)
 }
 
 // EncoderType represents type of encoder for capacity can be queried.
@@ -1671,6 +1792,28 @@ func (e NvlinkVersion) String() string {
 	return fmt.Sprintf("NvlinkVersion(%d)", e)
 }
 
+// NvlinkTelemetrySampleType represents per-link NVLink telemetry sample types.
+type NvlinkTelemetrySampleType int32
+
+const (
+	NvlinkTelemetrySampleTypeThroughputRawTx NvlinkTelemetrySampleType = 0 // Raw TX flit counter for a single link
+	NvlinkTelemetrySampleTypeThroughputRawRx NvlinkTelemetrySampleType = 1 // Raw RX flit counter for a single link
+	NvlinkTelemetrySampleTypeCount           NvlinkTelemetrySampleType = 2 // Number of valid sample types
+)
+
+// String returns the constant name, or a numeric representation for unknown values.
+func (e NvlinkTelemetrySampleType) String() string {
+	switch e {
+	case NvlinkTelemetrySampleTypeThroughputRawTx:
+		return "NvlinkTelemetrySampleTypeThroughputRawTx"
+	case NvlinkTelemetrySampleTypeThroughputRawRx:
+		return "NvlinkTelemetrySampleTypeThroughputRawRx"
+	case NvlinkTelemetrySampleTypeCount:
+		return "NvlinkTelemetrySampleTypeCount"
+	}
+	return fmt.Sprintf("NvlinkTelemetrySampleType(%d)", e)
+}
+
 // VgpuVmCompatibility represents vGPU VM compatibility codes.
 type VgpuVmCompatibility int32
 
@@ -1731,21 +1874,29 @@ func (e VgpuPgpuCompatibilityLimitCode) String() string {
 type PRMCounterId int32
 
 const (
-	PrmCounterIdNone                                           PRMCounterId = 0
-	PrmCounterIdPpcntPhysicalLayerCtrsLinkDownEvents           PRMCounterId = 1
-	PrmCounterIdPpcntPhysicalLayerCtrsSuccessfulRecoveryEvents PRMCounterId = 2
-	PrmCounterIdPpcntRecoveryCtrsTotalSuccessfulRecoveryEvents PRMCounterId = 101
-	PrmCounterIdPpcntRecoveryCtrsTimeSinceLastRecovery         PRMCounterId = 102
-	PrmCounterIdPpcntRecoveryCtrsTimeBetweenLastTwoRecoveries  PRMCounterId = 103
-	PrmCounterIdPpcntPortcountersPortXmitWait                  PRMCounterId = 201
-	PrmCounterIdPpcntPlrRcvCodes                               PRMCounterId = 301
-	PrmCounterIdPpcntPlrRcvCodeErr                             PRMCounterId = 302
-	PrmCounterIdPpcntPlrRcvUncorrectableCode                   PRMCounterId = 303
-	PrmCounterIdPpcntPlrXmitCodes                              PRMCounterId = 304
-	PrmCounterIdPpcntPlrXmitRetryCodes                         PRMCounterId = 305
-	PrmCounterIdPpcntPlrXmitRetryEvents                        PRMCounterId = 306
-	PrmCounterIdPpcntPlrSyncEvents                             PRMCounterId = 307
-	PrmCounterIdPprmOperRecovery                               PRMCounterId = 1001
+	PrmCounterIdNone                                                       PRMCounterId = 0    // Sentinel
+	PrmCounterIdPpcntPhysicalLayerCtrsLinkDownEvents                       PRMCounterId = 1    // PPCNT group 0x12, link_down_events
+	PrmCounterIdPpcntPhysicalLayerCtrsSuccessfulRecoveryEvents             PRMCounterId = 2    // PPCNT group 0x12, successful_recovery_events
+	PrmCounterIdPpcntRecoveryCtrsTotalSuccessfulRecoveryEvents             PRMCounterId = 101  // PPCNT group 0x1A, total_successful_recovery_events
+	PrmCounterIdPpcntRecoveryCtrsTimeSinceLastRecovery                     PRMCounterId = 102  // PPCNT group 0x1A, time_since_last_recovery
+	PrmCounterIdPpcntRecoveryCtrsTimeBetweenLastTwoRecoveries              PRMCounterId = 103  // PPCNT group 0x1A, time_between_last_two_recoveries
+	PrmCounterIdPpcntRecoveryCtrsTimeInLastHostSerdesFeqRecovery           PRMCounterId = 104  // PPCNT group 0x1A, time_in_last_host_serdes_feq_recovery
+	PrmCounterIdPpcntRecoveryCtrsTotalTimeInHostSerdesFeqRecovery          PRMCounterId = 105  // PPCNT group 0x1A, total_time_in_host_serdes_feq_recovery
+	PrmCounterIdPpcntRecoveryCtrsTotalHostSerdesFeqRecoveryCount           PRMCounterId = 106  // PPCNT group 0x1A, total_host_serdes_feq_recovery_count
+	PrmCounterIdPpcntRecoveryCtrsTotalHostSerdesFeqSuccessfulRecoveryCount PRMCounterId = 107  // PPCNT group 0x1A, total_host_serdes_feq_successful_recovery_count
+	PrmCounterIdPpcntRecoveryCtrsLastHostSerdesFeqAttemptsCount            PRMCounterId = 108  // PPCNT group 0x1A, last_host_serdes_feq_attempts_count
+	PrmCounterIdPpcntRecoveryCtrsLastSuccessfulRecoveryStepAttempts        PRMCounterId = 109  // PPCNT group 0x1A, last_successful_recovery_step_attempts
+	PrmCounterIdPpcntRecoveryCtrsLastSuccessfulRecoveryTime                PRMCounterId = 110  // PPCNT group 0x1A, last_successful_recovery_time
+	PrmCounterIdPpcntRecoveryCtrsTotalSuccessfulRecoveryTime               PRMCounterId = 111  // PPCNT group 0x1A, total_successful_recovery_time
+	PrmCounterIdPpcntPortcountersPortXmitWait                              PRMCounterId = 201  // PPCNT group 0x20, port_xmit_wait
+	PrmCounterIdPpcntPlrRcvCodes                                           PRMCounterId = 301  // PPCNT group 0x22, plr_rcv_codes
+	PrmCounterIdPpcntPlrRcvCodeErr                                         PRMCounterId = 302  // PPCNT group 0x22, plr_rcv_code_err
+	PrmCounterIdPpcntPlrRcvUncorrectableCode                               PRMCounterId = 303  // PPCNT group 0x22, plr_rcv_uncorrectable_code
+	PrmCounterIdPpcntPlrXmitCodes                                          PRMCounterId = 304  // PPCNT group 0x22, plr_xmit_codes
+	PrmCounterIdPpcntPlrXmitRetryCodes                                     PRMCounterId = 305  // PPCNT group 0x22, plr_xmit_retry_codes
+	PrmCounterIdPpcntPlrXmitRetryEvents                                    PRMCounterId = 306  // PPCNT group 0x22, plr_xmit_retry_events
+	PrmCounterIdPpcntPlrSyncEvents                                         PRMCounterId = 307  // PPCNT group 0x22, plr_sync_events
+	PrmCounterIdPprmOperRecovery                                           PRMCounterId = 1001 // PPRM, oper_recovery
 )
 
 // String returns the constant name, or a numeric representation for unknown values.
@@ -1763,6 +1914,22 @@ func (e PRMCounterId) String() string {
 		return "PrmCounterIdPpcntRecoveryCtrsTimeSinceLastRecovery"
 	case PrmCounterIdPpcntRecoveryCtrsTimeBetweenLastTwoRecoveries:
 		return "PrmCounterIdPpcntRecoveryCtrsTimeBetweenLastTwoRecoveries"
+	case PrmCounterIdPpcntRecoveryCtrsTimeInLastHostSerdesFeqRecovery:
+		return "PrmCounterIdPpcntRecoveryCtrsTimeInLastHostSerdesFeqRecovery"
+	case PrmCounterIdPpcntRecoveryCtrsTotalTimeInHostSerdesFeqRecovery:
+		return "PrmCounterIdPpcntRecoveryCtrsTotalTimeInHostSerdesFeqRecovery"
+	case PrmCounterIdPpcntRecoveryCtrsTotalHostSerdesFeqRecoveryCount:
+		return "PrmCounterIdPpcntRecoveryCtrsTotalHostSerdesFeqRecoveryCount"
+	case PrmCounterIdPpcntRecoveryCtrsTotalHostSerdesFeqSuccessfulRecoveryCount:
+		return "PrmCounterIdPpcntRecoveryCtrsTotalHostSerdesFeqSuccessfulRecoveryCount"
+	case PrmCounterIdPpcntRecoveryCtrsLastHostSerdesFeqAttemptsCount:
+		return "PrmCounterIdPpcntRecoveryCtrsLastHostSerdesFeqAttemptsCount"
+	case PrmCounterIdPpcntRecoveryCtrsLastSuccessfulRecoveryStepAttempts:
+		return "PrmCounterIdPpcntRecoveryCtrsLastSuccessfulRecoveryStepAttempts"
+	case PrmCounterIdPpcntRecoveryCtrsLastSuccessfulRecoveryTime:
+		return "PrmCounterIdPpcntRecoveryCtrsLastSuccessfulRecoveryTime"
+	case PrmCounterIdPpcntRecoveryCtrsTotalSuccessfulRecoveryTime:
+		return "PrmCounterIdPpcntRecoveryCtrsTotalSuccessfulRecoveryTime"
 	case PrmCounterIdPpcntPortcountersPortXmitWait:
 		return "PrmCounterIdPpcntPortcountersPortXmitWait"
 	case PrmCounterIdPpcntPlrRcvCodes:
@@ -1789,223 +1956,223 @@ func (e PRMCounterId) String() string {
 type GpmMetricId int32
 
 const (
-	GpmMetricGraphicsUtil           GpmMetricId = 1  // Percentage of time any compute/graphics app was active on the GPU. 0.0 - 100.0
-	GpmMetricSmUtil                 GpmMetricId = 2  // Percentage of SMs that were busy. 0.0 - 100.0
-	GpmMetricSmOccupancy            GpmMetricId = 3  // Percentage of warps that were active vs theoretical maximum. 0.0 - 100.0
-	GpmMetricIntegerUtil            GpmMetricId = 4  // Percentage of time the GPU's SMs were doing integer operations. 0.0 - 100.0
-	GpmMetricAnyTensorUtil          GpmMetricId = 5  // Percentage of time the GPU's SMs were doing ANY tensor operations. 0.0 - 100.0
-	GpmMetricDfmaTensorUtil         GpmMetricId = 6  // Percentage of time the GPU's SMs were doing DFMA tensor operations. 0.0 - 100.0
-	GpmMetricHmmaTensorUtil         GpmMetricId = 7  // Percentage of time the GPU's SMs were doing HMMA tensor operations. 0.0 - 100.0
-	GpmMetricDmmaTensorUtil         GpmMetricId = 8  // Percentage of time the GPU's SMs were doing DMMA tensor operations. 0.0 - 100.0
-	GpmMetricImmaTensorUtil         GpmMetricId = 9  // Percentage of time the GPU's SMs were doing IMMA tensor operations. 0.0 - 100.0
-	GpmMetricDramBwUtil             GpmMetricId = 10 // Percentage of DRAM bw used vs theoretical maximum. 0.0 - 100.0 */
-	GpmMetricFP64Util               GpmMetricId = 11 // Percentage of time the GPU's SMs were doing non-tensor FP64 math. 0.0 - 100.0
-	GpmMetricFP32Util               GpmMetricId = 12 // Percentage of time the GPU's SMs were doing non-tensor FP32 math. 0.0 - 100.0
-	GpmMetricFP16Util               GpmMetricId = 13 // Percentage of time the GPU's SMs were doing non-tensor FP16 math. 0.0 - 100.0
-	GpmMetricPcieTxPerSec           GpmMetricId = 20 // PCIe traffic from this GPU in MiB/sec
-	GpmMetricPcieRxPerSec           GpmMetricId = 21 // PCIe traffic to this GPU in MiB/sec
-	GpmMetricNvdec0Util             GpmMetricId = 30 // Percent utilization of NVDEC 0. 0.0 - 100.0
-	GpmMetricNvdec1Util             GpmMetricId = 31 // Percent utilization of NVDEC 1. 0.0 - 100.0
-	GpmMetricNvdec2Util             GpmMetricId = 32 // Percent utilization of NVDEC 2. 0.0 - 100.0
-	GpmMetricNvdec3Util             GpmMetricId = 33 // Percent utilization of NVDEC 3. 0.0 - 100.0
-	GpmMetricNvdec4Util             GpmMetricId = 34 // Percent utilization of NVDEC 4. 0.0 - 100.0
-	GpmMetricNvdec5Util             GpmMetricId = 35 // Percent utilization of NVDEC 5. 0.0 - 100.0
-	GpmMetricNvdec6Util             GpmMetricId = 36 // Percent utilization of NVDEC 6. 0.0 - 100.0
-	GpmMetricNvdec7Util             GpmMetricId = 37 // Percent utilization of NVDEC 7. 0.0 - 100.0
-	GpmMetricNvjpg0Util             GpmMetricId = 40 // Percent utilization of NVJPG 0. 0.0 - 100.0
-	GpmMetricNvjpg1Util             GpmMetricId = 41 // Percent utilization of NVJPG 1. 0.0 - 100.0
-	GpmMetricNvjpg2Util             GpmMetricId = 42 // Percent utilization of NVJPG 2. 0.0 - 100.0
-	GpmMetricNvjpg3Util             GpmMetricId = 43 // Percent utilization of NVJPG 3. 0.0 - 100.0
-	GpmMetricNvjpg4Util             GpmMetricId = 44 // Percent utilization of NVJPG 4. 0.0 - 100.0
-	GpmMetricNvjpg5Util             GpmMetricId = 45 // Percent utilization of NVJPG 5. 0.0 - 100.0
-	GpmMetricNvjpg6Util             GpmMetricId = 46 // Percent utilization of NVJPG 6. 0.0 - 100.0
-	GpmMetricNvjpg7Util             GpmMetricId = 47 // Percent utilization of NVJPG 7. 0.0 - 100.0
-	GpmMetricNvofa0Util             GpmMetricId = 50 // Percent utilization of NVOFA 0. 0.0 - 100.0
-	GpmMetricNvofa1Util             GpmMetricId = 51 // Percent utilization of NVOFA 1. 0.0 - 100.0
-	GpmMetricNvlinkTotalRxPerSec    GpmMetricId = 60 // NvLink read bandwidth for all links in MiB/sec
-	GpmMetricNvlinkTotalTxPerSec    GpmMetricId = 61 // NvLink write bandwidth for all links in MiB/sec
-	GpmMetricNvlinkL0RxPerSec       GpmMetricId = 62 // NvLink read bandwidth for link 0 in MiB/sec
-	GpmMetricNvlinkL0TxPerSec       GpmMetricId = 63 // NvLink write bandwidth for link 0 in MiB/sec
-	GpmMetricNvlinkL1RxPerSec       GpmMetricId = 64 // NvLink read bandwidth for link 1 in MiB/sec
-	GpmMetricNvlinkL1TxPerSec       GpmMetricId = 65 // NvLink write bandwidth for link 1 in MiB/sec
-	GpmMetricNvlinkL2RxPerSec       GpmMetricId = 66 // NvLink read bandwidth for link 2 in MiB/sec
-	GpmMetricNvlinkL2TxPerSec       GpmMetricId = 67 // NvLink write bandwidth for link 2 in MiB/sec
-	GpmMetricNvlinkL3RxPerSec       GpmMetricId = 68 // NvLink read bandwidth for link 3 in MiB/sec
-	GpmMetricNvlinkL3TxPerSec       GpmMetricId = 69 // NvLink write bandwidth for link 3 in MiB/sec
-	GpmMetricNvlinkL4RxPerSec       GpmMetricId = 70 // NvLink read bandwidth for link 4 in MiB/sec
-	GpmMetricNvlinkL4TxPerSec       GpmMetricId = 71 // NvLink write bandwidth for link 4 in MiB/sec
-	GpmMetricNvlinkL5RxPerSec       GpmMetricId = 72 // NvLink read bandwidth for link 5 in MiB/sec
-	GpmMetricNvlinkL5TxPerSec       GpmMetricId = 73 // NvLink write bandwidth for link 5 in MiB/sec
-	GpmMetricNvlinkL6RxPerSec       GpmMetricId = 74 // NvLink read bandwidth for link 6 in MiB/sec
-	GpmMetricNvlinkL6TxPerSec       GpmMetricId = 75 // NvLink write bandwidth for link 6 in MiB/sec
-	GpmMetricNvlinkL7RxPerSec       GpmMetricId = 76 // NvLink read bandwidth for link 7 in MiB/sec
-	GpmMetricNvlinkL7TxPerSec       GpmMetricId = 77 // NvLink write bandwidth for link 7 in MiB/sec
-	GpmMetricNvlinkL8RxPerSec       GpmMetricId = 78 // NvLink read bandwidth for link 8 in MiB/sec
-	GpmMetricNvlinkL8TxPerSec       GpmMetricId = 79 // NvLink write bandwidth for link 8 in MiB/sec
-	GpmMetricNvlinkL9RxPerSec       GpmMetricId = 80 // NvLink read bandwidth for link 9 in MiB/sec
-	GpmMetricNvlinkL9TxPerSec       GpmMetricId = 81 // NvLink write bandwidth for link 9 in MiB/sec
-	GpmMetricNvlinkL10RxPerSec      GpmMetricId = 82 // NvLink read bandwidth for link 10 in MiB/sec
-	GpmMetricNvlinkL10TxPerSec      GpmMetricId = 83 // NvLink write bandwidth for link 10 in MiB/sec
-	GpmMetricNvlinkL11RxPerSec      GpmMetricId = 84 // NvLink read bandwidth for link 11 in MiB/sec
-	GpmMetricNvlinkL11TxPerSec      GpmMetricId = 85 // NvLink write bandwidth for link 11 in MiB/sec
-	GpmMetricNvlinkL12RxPerSec      GpmMetricId = 86 // NvLink read bandwidth for link 12 in MiB/sec
-	GpmMetricNvlinkL12TxPerSec      GpmMetricId = 87 // NvLink write bandwidth for link 12 in MiB/sec
-	GpmMetricNvlinkL13RxPerSec      GpmMetricId = 88 // NvLink read bandwidth for link 13 in MiB/sec
-	GpmMetricNvlinkL13TxPerSec      GpmMetricId = 89 // NvLink write bandwidth for link 13 in MiB/sec
-	GpmMetricNvlinkL14RxPerSec      GpmMetricId = 90 // NvLink read bandwidth for link 14 in MiB/sec
-	GpmMetricNvlinkL14TxPerSec      GpmMetricId = 91 // NvLink write bandwidth for link 14 in MiB/sec
-	GpmMetricNvlinkL15RxPerSec      GpmMetricId = 92 // NvLink read bandwidth for link 15 in MiB/sec
-	GpmMetricNvlinkL15TxPerSec      GpmMetricId = 93 // NvLink write bandwidth for link 15 in MiB/sec
-	GpmMetricNvlinkL16RxPerSec      GpmMetricId = 94 // NvLink read bandwidth for link 16 in MiB/sec
-	GpmMetricNvlinkL16TxPerSec      GpmMetricId = 95 // NvLink write bandwidth for link 16 in MiB/sec
-	GpmMetricNvlinkL17RxPerSec      GpmMetricId = 96 // NvLink read bandwidth for link 17 in MiB/sec
-	GpmMetricNvlinkL17TxPerSec      GpmMetricId = 97 // NvLink write bandwidth for link 17 in MiB/sec
-	GpmMetricC2CTotalTxPerSec       GpmMetricId = 100
-	GpmMetricC2CTotalRxPerSec       GpmMetricId = 101
-	GpmMetricC2CDataTxPerSec        GpmMetricId = 102
-	GpmMetricC2CDataRxPerSec        GpmMetricId = 103
-	GpmMetricC2CLink0TotalTxPerSec  GpmMetricId = 104
-	GpmMetricC2CLink0TotalRxPerSec  GpmMetricId = 105
-	GpmMetricC2CLink0DataTxPerSec   GpmMetricId = 106
-	GpmMetricC2CLink0DataRxPerSec   GpmMetricId = 107
-	GpmMetricC2CLink1TotalTxPerSec  GpmMetricId = 108
-	GpmMetricC2CLink1TotalRxPerSec  GpmMetricId = 109
-	GpmMetricC2CLink1DataTxPerSec   GpmMetricId = 110
-	GpmMetricC2CLink1DataRxPerSec   GpmMetricId = 111
-	GpmMetricC2CLink2TotalTxPerSec  GpmMetricId = 112
-	GpmMetricC2CLink2TotalRxPerSec  GpmMetricId = 113
-	GpmMetricC2CLink2DataTxPerSec   GpmMetricId = 114
-	GpmMetricC2CLink2DataRxPerSec   GpmMetricId = 115
-	GpmMetricC2CLink3TotalTxPerSec  GpmMetricId = 116
-	GpmMetricC2CLink3TotalRxPerSec  GpmMetricId = 117
-	GpmMetricC2CLink3DataTxPerSec   GpmMetricId = 118
-	GpmMetricC2CLink3DataRxPerSec   GpmMetricId = 119
-	GpmMetricC2CLink4TotalTxPerSec  GpmMetricId = 120
-	GpmMetricC2CLink4TotalRxPerSec  GpmMetricId = 121
-	GpmMetricC2CLink4DataTxPerSec   GpmMetricId = 122
-	GpmMetricC2CLink4DataRxPerSec   GpmMetricId = 123
-	GpmMetricC2CLink5TotalTxPerSec  GpmMetricId = 124
-	GpmMetricC2CLink5TotalRxPerSec  GpmMetricId = 125
-	GpmMetricC2CLink5DataTxPerSec   GpmMetricId = 126
-	GpmMetricC2CLink5DataRxPerSec   GpmMetricId = 127
-	GpmMetricC2CLink6TotalTxPerSec  GpmMetricId = 128
-	GpmMetricC2CLink6TotalRxPerSec  GpmMetricId = 129
-	GpmMetricC2CLink6DataTxPerSec   GpmMetricId = 130
-	GpmMetricC2CLink6DataRxPerSec   GpmMetricId = 131
-	GpmMetricC2CLink7TotalTxPerSec  GpmMetricId = 132
-	GpmMetricC2CLink7TotalRxPerSec  GpmMetricId = 133
-	GpmMetricC2CLink7DataTxPerSec   GpmMetricId = 134
-	GpmMetricC2CLink7DataRxPerSec   GpmMetricId = 135
-	GpmMetricC2CLink8TotalTxPerSec  GpmMetricId = 136
-	GpmMetricC2CLink8TotalRxPerSec  GpmMetricId = 137
-	GpmMetricC2CLink8DataTxPerSec   GpmMetricId = 138
-	GpmMetricC2CLink8DataRxPerSec   GpmMetricId = 139
-	GpmMetricC2CLink9TotalTxPerSec  GpmMetricId = 140
-	GpmMetricC2CLink9TotalRxPerSec  GpmMetricId = 141
-	GpmMetricC2CLink9DataTxPerSec   GpmMetricId = 142
-	GpmMetricC2CLink9DataRxPerSec   GpmMetricId = 143
-	GpmMetricC2CLink10TotalTxPerSec GpmMetricId = 144
-	GpmMetricC2CLink10TotalRxPerSec GpmMetricId = 145
-	GpmMetricC2CLink10DataTxPerSec  GpmMetricId = 146
-	GpmMetricC2CLink10DataRxPerSec  GpmMetricId = 147
-	GpmMetricC2CLink11TotalTxPerSec GpmMetricId = 148
-	GpmMetricC2CLink11TotalRxPerSec GpmMetricId = 149
-	GpmMetricC2CLink11DataTxPerSec  GpmMetricId = 150
-	GpmMetricC2CLink11DataRxPerSec  GpmMetricId = 151
-	GpmMetricC2CLink12TotalTxPerSec GpmMetricId = 152
-	GpmMetricC2CLink12TotalRxPerSec GpmMetricId = 153
-	GpmMetricC2CLink12DataTxPerSec  GpmMetricId = 154
-	GpmMetricC2CLink12DataRxPerSec  GpmMetricId = 155
-	GpmMetricC2CLink13TotalTxPerSec GpmMetricId = 156
-	GpmMetricC2CLink13TotalRxPerSec GpmMetricId = 157
-	GpmMetricC2CLink13DataTxPerSec  GpmMetricId = 158
-	GpmMetricC2CLink13DataRxPerSec  GpmMetricId = 159
-	GpmMetricHostmemCacheHit        GpmMetricId = 160
-	GpmMetricHostmemCacheMiss       GpmMetricId = 161
-	GpmMetricPeermemCacheHit        GpmMetricId = 162
-	GpmMetricPeermemCacheMiss       GpmMetricId = 163
-	GpmMetricDramCacheHit           GpmMetricId = 164
-	GpmMetricDramCacheMiss          GpmMetricId = 165
-	GpmMetricNvenc0Util             GpmMetricId = 166
-	GpmMetricNvenc1Util             GpmMetricId = 167
-	GpmMetricNvenc2Util             GpmMetricId = 168
-	GpmMetricNvenc3Util             GpmMetricId = 169
-	GpmMetricGR0CtxswCyclesElapsed  GpmMetricId = 170
-	GpmMetricGR0CtxswCyclesActive   GpmMetricId = 171
-	GpmMetricGR0CtxswRequests       GpmMetricId = 172
-	GpmMetricGR0CtxswCyclesPerReq   GpmMetricId = 173
-	GpmMetricGR0CtxswActivePct      GpmMetricId = 174
-	GpmMetricGR1CtxswCyclesElapsed  GpmMetricId = 175
-	GpmMetricGR1CtxswCyclesActive   GpmMetricId = 176
-	GpmMetricGR1CtxswRequests       GpmMetricId = 177
-	GpmMetricGR1CtxswCyclesPerReq   GpmMetricId = 178
-	GpmMetricGR1CtxswActivePct      GpmMetricId = 179
-	GpmMetricGR2CtxswCyclesElapsed  GpmMetricId = 180
-	GpmMetricGR2CtxswCyclesActive   GpmMetricId = 181
-	GpmMetricGR2CtxswRequests       GpmMetricId = 182
-	GpmMetricGR2CtxswCyclesPerReq   GpmMetricId = 183
-	GpmMetricGR2CtxswActivePct      GpmMetricId = 184
-	GpmMetricGR3CtxswCyclesElapsed  GpmMetricId = 185
-	GpmMetricGR3CtxswCyclesActive   GpmMetricId = 186
-	GpmMetricGR3CtxswRequests       GpmMetricId = 187
-	GpmMetricGR3CtxswCyclesPerReq   GpmMetricId = 188
-	GpmMetricGR3CtxswActivePct      GpmMetricId = 189
-	GpmMetricGR4CtxswCyclesElapsed  GpmMetricId = 190
-	GpmMetricGR4CtxswCyclesActive   GpmMetricId = 191
-	GpmMetricGR4CtxswRequests       GpmMetricId = 192
-	GpmMetricGR4CtxswCyclesPerReq   GpmMetricId = 193
-	GpmMetricGR4CtxswActivePct      GpmMetricId = 194
-	GpmMetricGR5CtxswCyclesElapsed  GpmMetricId = 195
-	GpmMetricGR5CtxswCyclesActive   GpmMetricId = 196
-	GpmMetricGR5CtxswRequests       GpmMetricId = 197
-	GpmMetricGR5CtxswCyclesPerReq   GpmMetricId = 198
-	GpmMetricGR5CtxswActivePct      GpmMetricId = 199
-	GpmMetricGR6CtxswCyclesElapsed  GpmMetricId = 200
-	GpmMetricGR6CtxswCyclesActive   GpmMetricId = 201
-	GpmMetricGR6CtxswRequests       GpmMetricId = 202
-	GpmMetricGR6CtxswCyclesPerReq   GpmMetricId = 203
-	GpmMetricGR6CtxswActivePct      GpmMetricId = 204
-	GpmMetricGR7CtxswCyclesElapsed  GpmMetricId = 205
-	GpmMetricGR7CtxswCyclesActive   GpmMetricId = 206
-	GpmMetricGR7CtxswRequests       GpmMetricId = 207
-	GpmMetricGR7CtxswCyclesPerReq   GpmMetricId = 208
-	GpmMetricGR7CtxswActivePct      GpmMetricId = 209
-	GpmMetricNvlinkL18RxPerSec      GpmMetricId = 212
-	GpmMetricNvlinkL18TxPerSec      GpmMetricId = 213
-	GpmMetricNvlinkL19RxPerSec      GpmMetricId = 214
-	GpmMetricNvlinkL19TxPerSec      GpmMetricId = 215
-	GpmMetricNvlinkL20RxPerSec      GpmMetricId = 216
-	GpmMetricNvlinkL20TxPerSec      GpmMetricId = 217
-	GpmMetricNvlinkL21RxPerSec      GpmMetricId = 218
-	GpmMetricNvlinkL21TxPerSec      GpmMetricId = 219
-	GpmMetricNvlinkL22RxPerSec      GpmMetricId = 220
-	GpmMetricNvlinkL22TxPerSec      GpmMetricId = 221
-	GpmMetricNvlinkL23RxPerSec      GpmMetricId = 222
-	GpmMetricNvlinkL23TxPerSec      GpmMetricId = 223
-	GpmMetricNvlinkL24RxPerSec      GpmMetricId = 224
-	GpmMetricNvlinkL24TxPerSec      GpmMetricId = 225
-	GpmMetricNvlinkL25RxPerSec      GpmMetricId = 226
-	GpmMetricNvlinkL25TxPerSec      GpmMetricId = 227
-	GpmMetricNvlinkL26RxPerSec      GpmMetricId = 228
-	GpmMetricNvlinkL26TxPerSec      GpmMetricId = 229
-	GpmMetricNvlinkL27RxPerSec      GpmMetricId = 230
-	GpmMetricNvlinkL27TxPerSec      GpmMetricId = 231
-	GpmMetricNvlinkL28RxPerSec      GpmMetricId = 232
-	GpmMetricNvlinkL28TxPerSec      GpmMetricId = 233
-	GpmMetricNvlinkL29RxPerSec      GpmMetricId = 234
-	GpmMetricNvlinkL29TxPerSec      GpmMetricId = 235
-	GpmMetricNvlinkL30RxPerSec      GpmMetricId = 236
-	GpmMetricNvlinkL30TxPerSec      GpmMetricId = 237
-	GpmMetricNvlinkL31RxPerSec      GpmMetricId = 238
-	GpmMetricNvlinkL31TxPerSec      GpmMetricId = 239
-	GpmMetricNvlinkL32RxPerSec      GpmMetricId = 240
-	GpmMetricNvlinkL32TxPerSec      GpmMetricId = 241
-	GpmMetricNvlinkL33RxPerSec      GpmMetricId = 242
-	GpmMetricNvlinkL33TxPerSec      GpmMetricId = 243
-	GpmMetricNvlinkL34RxPerSec      GpmMetricId = 244
-	GpmMetricNvlinkL34TxPerSec      GpmMetricId = 245
-	GpmMetricNvlinkL35RxPerSec      GpmMetricId = 246
-	GpmMetricNvlinkL35TxPerSec      GpmMetricId = 247
+	GpmMetricGraphicsUtil           GpmMetricId = 1   // Percentage of time any compute/graphics app was active on the GPU. 0.0 - 100.0
+	GpmMetricSmUtil                 GpmMetricId = 2   // Percentage of SMs that were busy. 0.0 - 100.0
+	GpmMetricSmOccupancy            GpmMetricId = 3   // Percentage of warps that were active vs theoretical maximum. 0.0 - 100.0
+	GpmMetricIntegerUtil            GpmMetricId = 4   // Percentage of time the GPU's SMs were doing integer operations. 0.0 - 100.0
+	GpmMetricAnyTensorUtil          GpmMetricId = 5   // Percentage of time the GPU's SMs were doing ANY tensor operations. 0.0 - 100.0
+	GpmMetricDfmaTensorUtil         GpmMetricId = 6   // Percentage of time the GPU's SMs were doing DFMA tensor operations. 0.0 - 100.0
+	GpmMetricHmmaTensorUtil         GpmMetricId = 7   // Percentage of time the GPU's SMs were doing HMMA tensor operations. 0.0 - 100.0
+	GpmMetricDmmaTensorUtil         GpmMetricId = 8   // Percentage of time the GPU's SMs were doing DMMA tensor operations. 0.0 - 100.0
+	GpmMetricImmaTensorUtil         GpmMetricId = 9   // Percentage of time the GPU's SMs were doing IMMA tensor operations. 0.0 - 100.0
+	GpmMetricDramBwUtil             GpmMetricId = 10  // Percentage of DRAM bw used vs theoretical maximum. 0.0 - 100.0 */
+	GpmMetricFP64Util               GpmMetricId = 11  // Percentage of time the GPU's SMs were doing non-tensor FP64 math. 0.0 - 100.0
+	GpmMetricFP32Util               GpmMetricId = 12  // Percentage of time the GPU's SMs were doing non-tensor FP32 math. 0.0 - 100.0
+	GpmMetricFP16Util               GpmMetricId = 13  // Percentage of time the GPU's SMs were doing non-tensor FP16 math. 0.0 - 100.0
+	GpmMetricPcieTxPerSec           GpmMetricId = 20  // PCIe traffic from this GPU in MiB/sec
+	GpmMetricPcieRxPerSec           GpmMetricId = 21  // PCIe traffic to this GPU in MiB/sec
+	GpmMetricNvdec0Util             GpmMetricId = 30  // Percent utilization of NVDEC 0. 0.0 - 100.0
+	GpmMetricNvdec1Util             GpmMetricId = 31  // Percent utilization of NVDEC 1. 0.0 - 100.0
+	GpmMetricNvdec2Util             GpmMetricId = 32  // Percent utilization of NVDEC 2. 0.0 - 100.0
+	GpmMetricNvdec3Util             GpmMetricId = 33  // Percent utilization of NVDEC 3. 0.0 - 100.0
+	GpmMetricNvdec4Util             GpmMetricId = 34  // Percent utilization of NVDEC 4. 0.0 - 100.0
+	GpmMetricNvdec5Util             GpmMetricId = 35  // Percent utilization of NVDEC 5. 0.0 - 100.0
+	GpmMetricNvdec6Util             GpmMetricId = 36  // Percent utilization of NVDEC 6. 0.0 - 100.0
+	GpmMetricNvdec7Util             GpmMetricId = 37  // Percent utilization of NVDEC 7. 0.0 - 100.0
+	GpmMetricNvjpg0Util             GpmMetricId = 40  // Percent utilization of NVJPG 0. 0.0 - 100.0
+	GpmMetricNvjpg1Util             GpmMetricId = 41  // Percent utilization of NVJPG 1. 0.0 - 100.0
+	GpmMetricNvjpg2Util             GpmMetricId = 42  // Percent utilization of NVJPG 2. 0.0 - 100.0
+	GpmMetricNvjpg3Util             GpmMetricId = 43  // Percent utilization of NVJPG 3. 0.0 - 100.0
+	GpmMetricNvjpg4Util             GpmMetricId = 44  // Percent utilization of NVJPG 4. 0.0 - 100.0
+	GpmMetricNvjpg5Util             GpmMetricId = 45  // Percent utilization of NVJPG 5. 0.0 - 100.0
+	GpmMetricNvjpg6Util             GpmMetricId = 46  // Percent utilization of NVJPG 6. 0.0 - 100.0
+	GpmMetricNvjpg7Util             GpmMetricId = 47  // Percent utilization of NVJPG 7. 0.0 - 100.0
+	GpmMetricNvofa0Util             GpmMetricId = 50  // Percent utilization of NVOFA 0. 0.0 - 100.0
+	GpmMetricNvofa1Util             GpmMetricId = 51  // Percent utilization of NVOFA 1. 0.0 - 100.0
+	GpmMetricNvlinkTotalRxPerSec    GpmMetricId = 60  // NvLink read bandwidth for all links in MiB/sec
+	GpmMetricNvlinkTotalTxPerSec    GpmMetricId = 61  // NvLink write bandwidth for all links in MiB/sec
+	GpmMetricNvlinkL0RxPerSec       GpmMetricId = 62  // NvLink read bandwidth for link 0 in MiB/sec
+	GpmMetricNvlinkL0TxPerSec       GpmMetricId = 63  // NvLink write bandwidth for link 0 in MiB/sec
+	GpmMetricNvlinkL1RxPerSec       GpmMetricId = 64  // NvLink read bandwidth for link 1 in MiB/sec
+	GpmMetricNvlinkL1TxPerSec       GpmMetricId = 65  // NvLink write bandwidth for link 1 in MiB/sec
+	GpmMetricNvlinkL2RxPerSec       GpmMetricId = 66  // NvLink read bandwidth for link 2 in MiB/sec
+	GpmMetricNvlinkL2TxPerSec       GpmMetricId = 67  // NvLink write bandwidth for link 2 in MiB/sec
+	GpmMetricNvlinkL3RxPerSec       GpmMetricId = 68  // NvLink read bandwidth for link 3 in MiB/sec
+	GpmMetricNvlinkL3TxPerSec       GpmMetricId = 69  // NvLink write bandwidth for link 3 in MiB/sec
+	GpmMetricNvlinkL4RxPerSec       GpmMetricId = 70  // NvLink read bandwidth for link 4 in MiB/sec
+	GpmMetricNvlinkL4TxPerSec       GpmMetricId = 71  // NvLink write bandwidth for link 4 in MiB/sec
+	GpmMetricNvlinkL5RxPerSec       GpmMetricId = 72  // NvLink read bandwidth for link 5 in MiB/sec
+	GpmMetricNvlinkL5TxPerSec       GpmMetricId = 73  // NvLink write bandwidth for link 5 in MiB/sec
+	GpmMetricNvlinkL6RxPerSec       GpmMetricId = 74  // NvLink read bandwidth for link 6 in MiB/sec
+	GpmMetricNvlinkL6TxPerSec       GpmMetricId = 75  // NvLink write bandwidth for link 6 in MiB/sec
+	GpmMetricNvlinkL7RxPerSec       GpmMetricId = 76  // NvLink read bandwidth for link 7 in MiB/sec
+	GpmMetricNvlinkL7TxPerSec       GpmMetricId = 77  // NvLink write bandwidth for link 7 in MiB/sec
+	GpmMetricNvlinkL8RxPerSec       GpmMetricId = 78  // NvLink read bandwidth for link 8 in MiB/sec
+	GpmMetricNvlinkL8TxPerSec       GpmMetricId = 79  // NvLink write bandwidth for link 8 in MiB/sec
+	GpmMetricNvlinkL9RxPerSec       GpmMetricId = 80  // NvLink read bandwidth for link 9 in MiB/sec
+	GpmMetricNvlinkL9TxPerSec       GpmMetricId = 81  // NvLink write bandwidth for link 9 in MiB/sec
+	GpmMetricNvlinkL10RxPerSec      GpmMetricId = 82  // NvLink read bandwidth for link 10 in MiB/sec
+	GpmMetricNvlinkL10TxPerSec      GpmMetricId = 83  // NvLink write bandwidth for link 10 in MiB/sec
+	GpmMetricNvlinkL11RxPerSec      GpmMetricId = 84  // NvLink read bandwidth for link 11 in MiB/sec
+	GpmMetricNvlinkL11TxPerSec      GpmMetricId = 85  // NvLink write bandwidth for link 11 in MiB/sec
+	GpmMetricNvlinkL12RxPerSec      GpmMetricId = 86  // NvLink read bandwidth for link 12 in MiB/sec
+	GpmMetricNvlinkL12TxPerSec      GpmMetricId = 87  // NvLink write bandwidth for link 12 in MiB/sec
+	GpmMetricNvlinkL13RxPerSec      GpmMetricId = 88  // NvLink read bandwidth for link 13 in MiB/sec
+	GpmMetricNvlinkL13TxPerSec      GpmMetricId = 89  // NvLink write bandwidth for link 13 in MiB/sec
+	GpmMetricNvlinkL14RxPerSec      GpmMetricId = 90  // NvLink read bandwidth for link 14 in MiB/sec
+	GpmMetricNvlinkL14TxPerSec      GpmMetricId = 91  // NvLink write bandwidth for link 14 in MiB/sec
+	GpmMetricNvlinkL15RxPerSec      GpmMetricId = 92  // NvLink read bandwidth for link 15 in MiB/sec
+	GpmMetricNvlinkL15TxPerSec      GpmMetricId = 93  // NvLink write bandwidth for link 15 in MiB/sec
+	GpmMetricNvlinkL16RxPerSec      GpmMetricId = 94  // NvLink read bandwidth for link 16 in MiB/sec
+	GpmMetricNvlinkL16TxPerSec      GpmMetricId = 95  // NvLink write bandwidth for link 16 in MiB/sec
+	GpmMetricNvlinkL17RxPerSec      GpmMetricId = 96  // NvLink read bandwidth for link 17 in MiB/sec
+	GpmMetricNvlinkL17TxPerSec      GpmMetricId = 97  // NvLink write bandwidth for link 17 in MiB/sec
+	GpmMetricC2CTotalTxPerSec       GpmMetricId = 100 // C2C total transmit bandwidth in MiB/sec
+	GpmMetricC2CTotalRxPerSec       GpmMetricId = 101 // C2C total receive bandwidth in MiB/sec
+	GpmMetricC2CDataTxPerSec        GpmMetricId = 102 // C2C data transmit bandwidth in MiB/sec
+	GpmMetricC2CDataRxPerSec        GpmMetricId = 103 // C2C data receive bandwidth in MiB/sec
+	GpmMetricC2CLink0TotalTxPerSec  GpmMetricId = 104 // C2C link 0 total transmit bandwidth in MiB/sec
+	GpmMetricC2CLink0TotalRxPerSec  GpmMetricId = 105 // C2C link 0 total receive bandwidth in MiB/sec
+	GpmMetricC2CLink0DataTxPerSec   GpmMetricId = 106 // C2C link 0 data transmit bandwidth in MiB/sec
+	GpmMetricC2CLink0DataRxPerSec   GpmMetricId = 107 // C2C link 0 data receive bandwidth in MiB/sec
+	GpmMetricC2CLink1TotalTxPerSec  GpmMetricId = 108 // C2C link 1 total transmit bandwidth in MiB/sec
+	GpmMetricC2CLink1TotalRxPerSec  GpmMetricId = 109 // C2C link 1 total receive bandwidth in MiB/sec
+	GpmMetricC2CLink1DataTxPerSec   GpmMetricId = 110 // C2C link 1 data transmit bandwidth in MiB/sec
+	GpmMetricC2CLink1DataRxPerSec   GpmMetricId = 111 // C2C link 1 data receive bandwidth in MiB/sec
+	GpmMetricC2CLink2TotalTxPerSec  GpmMetricId = 112 // C2C link 2 total transmit bandwidth in MiB/sec
+	GpmMetricC2CLink2TotalRxPerSec  GpmMetricId = 113 // C2C link 2 total receive bandwidth in MiB/sec
+	GpmMetricC2CLink2DataTxPerSec   GpmMetricId = 114 // C2C link 2 data transmit bandwidth in MiB/sec
+	GpmMetricC2CLink2DataRxPerSec   GpmMetricId = 115 // C2C link 2 data receive bandwidth in MiB/sec
+	GpmMetricC2CLink3TotalTxPerSec  GpmMetricId = 116 // C2C link 3 total transmit bandwidth in MiB/sec
+	GpmMetricC2CLink3TotalRxPerSec  GpmMetricId = 117 // C2C link 3 total receive bandwidth in MiB/sec
+	GpmMetricC2CLink3DataTxPerSec   GpmMetricId = 118 // C2C link 3 data transmit bandwidth in MiB/sec
+	GpmMetricC2CLink3DataRxPerSec   GpmMetricId = 119 // C2C link 3 data receive bandwidth in MiB/sec
+	GpmMetricC2CLink4TotalTxPerSec  GpmMetricId = 120 // C2C link 4 total transmit bandwidth in MiB/sec
+	GpmMetricC2CLink4TotalRxPerSec  GpmMetricId = 121 // C2C link 4 total receive bandwidth in MiB/sec
+	GpmMetricC2CLink4DataTxPerSec   GpmMetricId = 122 // C2C link 4 data transmit bandwidth in MiB/sec
+	GpmMetricC2CLink4DataRxPerSec   GpmMetricId = 123 // C2C link 4 data receive bandwidth in MiB/sec
+	GpmMetricC2CLink5TotalTxPerSec  GpmMetricId = 124 // C2C link 5 total transmit bandwidth in MiB/sec
+	GpmMetricC2CLink5TotalRxPerSec  GpmMetricId = 125 // C2C link 5 total receive bandwidth in MiB/sec
+	GpmMetricC2CLink5DataTxPerSec   GpmMetricId = 126 // C2C link 5 data transmit bandwidth in MiB/sec
+	GpmMetricC2CLink5DataRxPerSec   GpmMetricId = 127 // C2C link 5 data receive bandwidth in MiB/sec
+	GpmMetricC2CLink6TotalTxPerSec  GpmMetricId = 128 // C2C link 6 total transmit bandwidth in MiB/sec
+	GpmMetricC2CLink6TotalRxPerSec  GpmMetricId = 129 // C2C link 6 total receive bandwidth in MiB/sec
+	GpmMetricC2CLink6DataTxPerSec   GpmMetricId = 130 // C2C link 6 data transmit bandwidth in MiB/sec
+	GpmMetricC2CLink6DataRxPerSec   GpmMetricId = 131 // C2C link 6 data receive bandwidth in MiB/sec
+	GpmMetricC2CLink7TotalTxPerSec  GpmMetricId = 132 // C2C link 7 total transmit bandwidth in MiB/sec
+	GpmMetricC2CLink7TotalRxPerSec  GpmMetricId = 133 // C2C link 7 total receive bandwidth in MiB/sec
+	GpmMetricC2CLink7DataTxPerSec   GpmMetricId = 134 // C2C link 7 data transmit bandwidth in MiB/sec
+	GpmMetricC2CLink7DataRxPerSec   GpmMetricId = 135 // C2C link 7 data receive bandwidth in MiB/sec
+	GpmMetricC2CLink8TotalTxPerSec  GpmMetricId = 136 // C2C link 8 total transmit bandwidth in MiB/sec
+	GpmMetricC2CLink8TotalRxPerSec  GpmMetricId = 137 // C2C link 8 total receive bandwidth in MiB/sec
+	GpmMetricC2CLink8DataTxPerSec   GpmMetricId = 138 // C2C link 8 data transmit bandwidth in MiB/sec
+	GpmMetricC2CLink8DataRxPerSec   GpmMetricId = 139 // C2C link 8 data receive bandwidth in MiB/sec
+	GpmMetricC2CLink9TotalTxPerSec  GpmMetricId = 140 // C2C link 9 total transmit bandwidth in MiB/sec
+	GpmMetricC2CLink9TotalRxPerSec  GpmMetricId = 141 // C2C link 9 total receive bandwidth in MiB/sec
+	GpmMetricC2CLink9DataTxPerSec   GpmMetricId = 142 // C2C link 9 data transmit bandwidth in MiB/sec
+	GpmMetricC2CLink9DataRxPerSec   GpmMetricId = 143 // C2C link 9 data receive bandwidth in MiB/sec
+	GpmMetricC2CLink10TotalTxPerSec GpmMetricId = 144 // C2C link 10 total transmit bandwidth in MiB/sec
+	GpmMetricC2CLink10TotalRxPerSec GpmMetricId = 145 // C2C link 10 total receive bandwidth in MiB/sec
+	GpmMetricC2CLink10DataTxPerSec  GpmMetricId = 146 // C2C link 10 data transmit bandwidth in MiB/sec
+	GpmMetricC2CLink10DataRxPerSec  GpmMetricId = 147 // C2C link 10 data receive bandwidth in MiB/sec
+	GpmMetricC2CLink11TotalTxPerSec GpmMetricId = 148 // C2C link 11 total transmit bandwidth in MiB/sec
+	GpmMetricC2CLink11TotalRxPerSec GpmMetricId = 149 // C2C link 11 total receive bandwidth in MiB/sec
+	GpmMetricC2CLink11DataTxPerSec  GpmMetricId = 150 // C2C link 11 data transmit bandwidth in MiB/sec
+	GpmMetricC2CLink11DataRxPerSec  GpmMetricId = 151 // C2C link 11 data receive bandwidth in MiB/sec
+	GpmMetricC2CLink12TotalTxPerSec GpmMetricId = 152 // C2C link 12 total transmit bandwidth in MiB/sec
+	GpmMetricC2CLink12TotalRxPerSec GpmMetricId = 153 // C2C link 12 total receive bandwidth in MiB/sec
+	GpmMetricC2CLink12DataTxPerSec  GpmMetricId = 154 // C2C link 12 data transmit bandwidth in MiB/sec
+	GpmMetricC2CLink12DataRxPerSec  GpmMetricId = 155 // C2C link 12 data receive bandwidth in MiB/sec
+	GpmMetricC2CLink13TotalTxPerSec GpmMetricId = 156 // C2C link 13 total transmit bandwidth in MiB/sec
+	GpmMetricC2CLink13TotalRxPerSec GpmMetricId = 157 // C2C link 13 total receive bandwidth in MiB/sec
+	GpmMetricC2CLink13DataTxPerSec  GpmMetricId = 158 // C2C link 13 data transmit bandwidth in MiB/sec
+	GpmMetricC2CLink13DataRxPerSec  GpmMetricId = 159 // C2C link 13 data receive bandwidth in MiB/sec
+	GpmMetricHostmemCacheHit        GpmMetricId = 160 // Percentage of host memory cache hits. 0.0 - 100.0
+	GpmMetricHostmemCacheMiss       GpmMetricId = 161 // Percentage of host memory cache misses. 0.0 - 100.0
+	GpmMetricPeermemCacheHit        GpmMetricId = 162 // Percentage of peer memory cache hits. 0.0 - 100.0
+	GpmMetricPeermemCacheMiss       GpmMetricId = 163 // Percentage of peer memory cache misses. 0.0 - 100.0
+	GpmMetricDramCacheHit           GpmMetricId = 164 // Percentage of DRAM cache hits. 0.0 - 100.0
+	GpmMetricDramCacheMiss          GpmMetricId = 165 // Percentage of DRAM cache misses. 0.0 - 100.0
+	GpmMetricNvenc0Util             GpmMetricId = 166 // Percent utilization of NVENC 0. 0.0 - 100.0
+	GpmMetricNvenc1Util             GpmMetricId = 167 // Percent utilization of NVENC 1. 0.0 - 100.0
+	GpmMetricNvenc2Util             GpmMetricId = 168 // Percent utilization of NVENC 2. 0.0 - 100.0
+	GpmMetricNvenc3Util             GpmMetricId = 169 // Percent utilization of NVENC 3. 0.0 - 100.0
+	GpmMetricGR0CtxswCyclesElapsed  GpmMetricId = 170 // Total context switch cycles elapsed for GR engine 0
+	GpmMetricGR0CtxswCyclesActive   GpmMetricId = 171 // Active context switch cycles for GR engine 0
+	GpmMetricGR0CtxswRequests       GpmMetricId = 172 // Number of context switch requests for GR engine 0
+	GpmMetricGR0CtxswCyclesPerReq   GpmMetricId = 173 // Average context switch cycles per request for GR engine 0
+	GpmMetricGR0CtxswActivePct      GpmMetricId = 174 // Percentage of time GR engine 0 context switches were active. 0.0 - 100.0
+	GpmMetricGR1CtxswCyclesElapsed  GpmMetricId = 175 // Total context switch cycles elapsed for GR engine 1
+	GpmMetricGR1CtxswCyclesActive   GpmMetricId = 176 // Active context switch cycles for GR engine 1
+	GpmMetricGR1CtxswRequests       GpmMetricId = 177 // Number of context switch requests for GR engine 1
+	GpmMetricGR1CtxswCyclesPerReq   GpmMetricId = 178 // Average context switch cycles per request for GR engine 1
+	GpmMetricGR1CtxswActivePct      GpmMetricId = 179 // Percentage of time GR engine 1 context switches were active. 0.0 - 100.0
+	GpmMetricGR2CtxswCyclesElapsed  GpmMetricId = 180 // Total context switch cycles elapsed for GR engine 2
+	GpmMetricGR2CtxswCyclesActive   GpmMetricId = 181 // Active context switch cycles for GR engine 2
+	GpmMetricGR2CtxswRequests       GpmMetricId = 182 // Number of context switch requests for GR engine 2
+	GpmMetricGR2CtxswCyclesPerReq   GpmMetricId = 183 // Average context switch cycles per request for GR engine 2
+	GpmMetricGR2CtxswActivePct      GpmMetricId = 184 // Percentage of time GR engine 2 context switches were active. 0.0 - 100.0
+	GpmMetricGR3CtxswCyclesElapsed  GpmMetricId = 185 // Total context switch cycles elapsed for GR engine 3
+	GpmMetricGR3CtxswCyclesActive   GpmMetricId = 186 // Active context switch cycles for GR engine 3
+	GpmMetricGR3CtxswRequests       GpmMetricId = 187 // Number of context switch requests for GR engine 3
+	GpmMetricGR3CtxswCyclesPerReq   GpmMetricId = 188 // Average context switch cycles per request for GR engine 3
+	GpmMetricGR3CtxswActivePct      GpmMetricId = 189 // Percentage of time GR engine 3 context switches were active. 0.0 - 100.0
+	GpmMetricGR4CtxswCyclesElapsed  GpmMetricId = 190 // Total context switch cycles elapsed for GR engine 4
+	GpmMetricGR4CtxswCyclesActive   GpmMetricId = 191 // Active context switch cycles for GR engine 4
+	GpmMetricGR4CtxswRequests       GpmMetricId = 192 // Number of context switch requests for GR engine 4
+	GpmMetricGR4CtxswCyclesPerReq   GpmMetricId = 193 // Average context switch cycles per request for GR engine 4
+	GpmMetricGR4CtxswActivePct      GpmMetricId = 194 // Percentage of time GR engine 4 context switches were active. 0.0 - 100.0
+	GpmMetricGR5CtxswCyclesElapsed  GpmMetricId = 195 // Total context switch cycles elapsed for GR engine 5
+	GpmMetricGR5CtxswCyclesActive   GpmMetricId = 196 // Active context switch cycles for GR engine 5
+	GpmMetricGR5CtxswRequests       GpmMetricId = 197 // Number of context switch requests for GR engine 5
+	GpmMetricGR5CtxswCyclesPerReq   GpmMetricId = 198 // Average context switch cycles per request for GR engine 5
+	GpmMetricGR5CtxswActivePct      GpmMetricId = 199 // Percentage of time GR engine 5 context switches were active. 0.0 - 100.0
+	GpmMetricGR6CtxswCyclesElapsed  GpmMetricId = 200 // Total context switch cycles elapsed for GR engine 6
+	GpmMetricGR6CtxswCyclesActive   GpmMetricId = 201 // Active context switch cycles for GR engine 6
+	GpmMetricGR6CtxswRequests       GpmMetricId = 202 // Number of context switch requests for GR engine 6
+	GpmMetricGR6CtxswCyclesPerReq   GpmMetricId = 203 // Average context switch cycles per request for GR engine 6
+	GpmMetricGR6CtxswActivePct      GpmMetricId = 204 // Percentage of time GR engine 6 context switches were active. 0.0 - 100.0
+	GpmMetricGR7CtxswCyclesElapsed  GpmMetricId = 205 // Total context switch cycles elapsed for GR engine 7
+	GpmMetricGR7CtxswCyclesActive   GpmMetricId = 206 // Active context switch cycles for GR engine 7
+	GpmMetricGR7CtxswRequests       GpmMetricId = 207 // Number of context switch requests for GR engine 7
+	GpmMetricGR7CtxswCyclesPerReq   GpmMetricId = 208 // Average context switch cycles per request for GR engine 7
+	GpmMetricGR7CtxswActivePct      GpmMetricId = 209 // Percentage of time GR engine 7 context switches were active. 0.0 - 100.0
+	GpmMetricNvlinkL18RxPerSec      GpmMetricId = 212 // NvLink read bandwidth for link 18 in MiB/sec
+	GpmMetricNvlinkL18TxPerSec      GpmMetricId = 213 // NvLink write bandwidth for link 18 in MiB/sec
+	GpmMetricNvlinkL19RxPerSec      GpmMetricId = 214 // NvLink read bandwidth for link 19 in MiB/sec
+	GpmMetricNvlinkL19TxPerSec      GpmMetricId = 215 // NvLink write bandwidth for link 19 in MiB/sec
+	GpmMetricNvlinkL20RxPerSec      GpmMetricId = 216 // NvLink read bandwidth for link 20 in MiB/sec
+	GpmMetricNvlinkL20TxPerSec      GpmMetricId = 217 // NvLink write bandwidth for link 20 in MiB/sec
+	GpmMetricNvlinkL21RxPerSec      GpmMetricId = 218 // NvLink read bandwidth for link 21 in MiB/sec
+	GpmMetricNvlinkL21TxPerSec      GpmMetricId = 219 // NvLink write bandwidth for link 21 in MiB/sec
+	GpmMetricNvlinkL22RxPerSec      GpmMetricId = 220 // NvLink read bandwidth for link 22 in MiB/sec
+	GpmMetricNvlinkL22TxPerSec      GpmMetricId = 221 // NvLink write bandwidth for link 22 in MiB/sec
+	GpmMetricNvlinkL23RxPerSec      GpmMetricId = 222 // NvLink read bandwidth for link 23 in MiB/sec
+	GpmMetricNvlinkL23TxPerSec      GpmMetricId = 223 // NvLink write bandwidth for link 23 in MiB/sec
+	GpmMetricNvlinkL24RxPerSec      GpmMetricId = 224 // NvLink read bandwidth for link 24 in MiB/sec
+	GpmMetricNvlinkL24TxPerSec      GpmMetricId = 225 // NvLink write bandwidth for link 24 in MiB/sec
+	GpmMetricNvlinkL25RxPerSec      GpmMetricId = 226 // NvLink read bandwidth for link 25 in MiB/sec
+	GpmMetricNvlinkL25TxPerSec      GpmMetricId = 227 // NvLink write bandwidth for link 25 in MiB/sec
+	GpmMetricNvlinkL26RxPerSec      GpmMetricId = 228 // NvLink read bandwidth for link 26 in MiB/sec
+	GpmMetricNvlinkL26TxPerSec      GpmMetricId = 229 // NvLink write bandwidth for link 26 in MiB/sec
+	GpmMetricNvlinkL27RxPerSec      GpmMetricId = 230 // NvLink read bandwidth for link 27 in MiB/sec
+	GpmMetricNvlinkL27TxPerSec      GpmMetricId = 231 // NvLink write bandwidth for link 27 in MiB/sec
+	GpmMetricNvlinkL28RxPerSec      GpmMetricId = 232 // NvLink read bandwidth for link 28 in MiB/sec
+	GpmMetricNvlinkL28TxPerSec      GpmMetricId = 233 // NvLink write bandwidth for link 28 in MiB/sec
+	GpmMetricNvlinkL29RxPerSec      GpmMetricId = 234 // NvLink read bandwidth for link 29 in MiB/sec
+	GpmMetricNvlinkL29TxPerSec      GpmMetricId = 235 // NvLink write bandwidth for link 29 in MiB/sec
+	GpmMetricNvlinkL30RxPerSec      GpmMetricId = 236 // NvLink read bandwidth for link 30 in MiB/sec
+	GpmMetricNvlinkL30TxPerSec      GpmMetricId = 237 // NvLink write bandwidth for link 30 in MiB/sec
+	GpmMetricNvlinkL31RxPerSec      GpmMetricId = 238 // NvLink read bandwidth for link 31 in MiB/sec
+	GpmMetricNvlinkL31TxPerSec      GpmMetricId = 239 // NvLink write bandwidth for link 31 in MiB/sec
+	GpmMetricNvlinkL32RxPerSec      GpmMetricId = 240 // NvLink read bandwidth for link 32 in MiB/sec
+	GpmMetricNvlinkL32TxPerSec      GpmMetricId = 241 // NvLink write bandwidth for link 32 in MiB/sec
+	GpmMetricNvlinkL33RxPerSec      GpmMetricId = 242 // NvLink read bandwidth for link 33 in MiB/sec
+	GpmMetricNvlinkL33TxPerSec      GpmMetricId = 243 // NvLink write bandwidth for link 33 in MiB/sec
+	GpmMetricNvlinkL34RxPerSec      GpmMetricId = 244 // NvLink read bandwidth for link 34 in MiB/sec
+	GpmMetricNvlinkL34TxPerSec      GpmMetricId = 245 // NvLink write bandwidth for link 34 in MiB/sec
+	GpmMetricNvlinkL35RxPerSec      GpmMetricId = 246 // NvLink read bandwidth for link 35 in MiB/sec
+	GpmMetricNvlinkL35TxPerSec      GpmMetricId = 247 // NvLink write bandwidth for link 35 in MiB/sec
 	GpmMetricSmCyclesElapsed        GpmMetricId = 248 // The GPU's SM cycles elapsed since reboot
 	GpmMetricSmCyclesActive         GpmMetricId = 249 // The GPU's SM activity since reboot
 	GpmMetricMmaCyclesActive        GpmMetricId = 250 // The GPU's SM MMA tensor activity since reboot
@@ -2017,8 +2184,8 @@ const (
 	GpmMetricPcieRx                 GpmMetricId = 256 // The PCIe RX traffic since reboot
 	GpmMetricIntegerCyclesActive    GpmMetricId = 257 // The GPU's SM integer activity since reboot
 	GpmMetricFP64CyclesActive       GpmMetricId = 258 // The GPU's SM FP64 activity since reboot
-	GpmMetricFP32CyclesActive       GpmMetricId = 259 // The GPU's SM FP64 activity since reboot
-	GpmMetricFP16CyclesActive       GpmMetricId = 260 // The GPU's SM FP64 activity since reboot
+	GpmMetricFP32CyclesActive       GpmMetricId = 259 // The GPU's SM FP32 activity since reboot
+	GpmMetricFP16CyclesActive       GpmMetricId = 260 // The GPU's SM FP16 activity since reboot
 	GpmMetricNvlinkL0Rx             GpmMetricId = 261 // NvLink read for link 0 in bytes since reboot
 	GpmMetricNvlinkL0Tx             GpmMetricId = 262 // NvLink write for link 0 in bytes since reboot
 	GpmMetricNvlinkL1Rx             GpmMetricId = 263 // NvLink read for link 1 in bytes since reboot
@@ -2091,6 +2258,150 @@ const (
 	GpmMetricNvlinkL34Tx            GpmMetricId = 330 // NvLink write for link 34 in bytes since reboot
 	GpmMetricNvlinkL35Rx            GpmMetricId = 331 // NvLink read for link 35 in bytes since reboot
 	GpmMetricNvlinkL35Tx            GpmMetricId = 332 // NvLink write for link 35 in bytes since reboot
+	GpmMetricNvlinkL36Rx            GpmMetricId = 333 // NvLink read for link 36 in bytes since reboot
+	GpmMetricNvlinkL36Tx            GpmMetricId = 334 // NvLink write for link 36 in bytes since reboot
+	GpmMetricNvlinkL37Rx            GpmMetricId = 335 // NvLink read for link 37 in bytes since reboot
+	GpmMetricNvlinkL37Tx            GpmMetricId = 336 // NvLink write for link 37 in bytes since reboot
+	GpmMetricNvlinkL38Rx            GpmMetricId = 337 // NvLink read for link 38 in bytes since reboot
+	GpmMetricNvlinkL38Tx            GpmMetricId = 338 // NvLink write for link 38 in bytes since reboot
+	GpmMetricNvlinkL39Rx            GpmMetricId = 339 // NvLink read for link 39 in bytes since reboot
+	GpmMetricNvlinkL39Tx            GpmMetricId = 340 // NvLink write for link 39 in bytes since reboot
+	GpmMetricNvlinkL40Rx            GpmMetricId = 341 // NvLink read for link 40 in bytes since reboot
+	GpmMetricNvlinkL40Tx            GpmMetricId = 342 // NvLink write for link 40 in bytes since reboot
+	GpmMetricNvlinkL41Rx            GpmMetricId = 343 // NvLink read for link 41 in bytes since reboot
+	GpmMetricNvlinkL41Tx            GpmMetricId = 344 // NvLink write for link 41 in bytes since reboot
+	GpmMetricNvlinkL42Rx            GpmMetricId = 345 // NvLink read for link 42 in bytes since reboot
+	GpmMetricNvlinkL42Tx            GpmMetricId = 346 // NvLink write for link 42 in bytes since reboot
+	GpmMetricNvlinkL43Rx            GpmMetricId = 347 // NvLink read for link 43 in bytes since reboot
+	GpmMetricNvlinkL43Tx            GpmMetricId = 348 // NvLink write for link 43 in bytes since reboot
+	GpmMetricNvlinkL44Rx            GpmMetricId = 349 // NvLink read for link 44 in bytes since reboot
+	GpmMetricNvlinkL44Tx            GpmMetricId = 350 // NvLink write for link 44 in bytes since reboot
+	GpmMetricNvlinkL45Rx            GpmMetricId = 351 // NvLink read for link 45 in bytes since reboot
+	GpmMetricNvlinkL45Tx            GpmMetricId = 352 // NvLink write for link 45 in bytes since reboot
+	GpmMetricNvlinkL46Rx            GpmMetricId = 353 // NvLink read for link 46 in bytes since reboot
+	GpmMetricNvlinkL46Tx            GpmMetricId = 354 // NvLink write for link 46 in bytes since reboot
+	GpmMetricNvlinkL47Rx            GpmMetricId = 355 // NvLink read for link 47 in bytes since reboot
+	GpmMetricNvlinkL47Tx            GpmMetricId = 356 // NvLink write for link 47 in bytes since reboot
+	GpmMetricNvlinkL48Rx            GpmMetricId = 357 // NvLink read for link 48 in bytes since reboot
+	GpmMetricNvlinkL48Tx            GpmMetricId = 358 // NvLink write for link 48 in bytes since reboot
+	GpmMetricNvlinkL49Rx            GpmMetricId = 359 // NvLink read for link 49 in bytes since reboot
+	GpmMetricNvlinkL49Tx            GpmMetricId = 360 // NvLink write for link 49 in bytes since reboot
+	GpmMetricNvlinkL50Rx            GpmMetricId = 361 // NvLink read for link 50 in bytes since reboot
+	GpmMetricNvlinkL50Tx            GpmMetricId = 362 // NvLink write for link 50 in bytes since reboot
+	GpmMetricNvlinkL51Rx            GpmMetricId = 363 // NvLink read for link 51 in bytes since reboot
+	GpmMetricNvlinkL51Tx            GpmMetricId = 364 // NvLink write for link 51 in bytes since reboot
+	GpmMetricNvlinkL52Rx            GpmMetricId = 365 // NvLink read for link 52 in bytes since reboot
+	GpmMetricNvlinkL52Tx            GpmMetricId = 366 // NvLink write for link 52 in bytes since reboot
+	GpmMetricNvlinkL53Rx            GpmMetricId = 367 // NvLink read for link 53 in bytes since reboot
+	GpmMetricNvlinkL53Tx            GpmMetricId = 368 // NvLink write for link 53 in bytes since reboot
+	GpmMetricNvlinkL54Rx            GpmMetricId = 369 // NvLink read for link 54 in bytes since reboot
+	GpmMetricNvlinkL54Tx            GpmMetricId = 370 // NvLink write for link 54 in bytes since reboot
+	GpmMetricNvlinkL55Rx            GpmMetricId = 371 // NvLink read for link 55 in bytes since reboot
+	GpmMetricNvlinkL55Tx            GpmMetricId = 372 // NvLink write for link 55 in bytes since reboot
+	GpmMetricNvlinkL56Rx            GpmMetricId = 373 // NvLink read for link 56 in bytes since reboot
+	GpmMetricNvlinkL56Tx            GpmMetricId = 374 // NvLink write for link 56 in bytes since reboot
+	GpmMetricNvlinkL57Rx            GpmMetricId = 375 // NvLink read for link 57 in bytes since reboot
+	GpmMetricNvlinkL57Tx            GpmMetricId = 376 // NvLink write for link 57 in bytes since reboot
+	GpmMetricNvlinkL58Rx            GpmMetricId = 377 // NvLink read for link 58 in bytes since reboot
+	GpmMetricNvlinkL58Tx            GpmMetricId = 378 // NvLink write for link 58 in bytes since reboot
+	GpmMetricNvlinkL59Rx            GpmMetricId = 379 // NvLink read for link 59 in bytes since reboot
+	GpmMetricNvlinkL59Tx            GpmMetricId = 380 // NvLink write for link 59 in bytes since reboot
+	GpmMetricNvlinkL60Rx            GpmMetricId = 381 // NvLink read for link 60 in bytes since reboot
+	GpmMetricNvlinkL60Tx            GpmMetricId = 382 // NvLink write for link 60 in bytes since reboot
+	GpmMetricNvlinkL61Rx            GpmMetricId = 383 // NvLink read for link 61 in bytes since reboot
+	GpmMetricNvlinkL61Tx            GpmMetricId = 384 // NvLink write for link 61 in bytes since reboot
+	GpmMetricNvlinkL62Rx            GpmMetricId = 385 // NvLink read for link 62 in bytes since reboot
+	GpmMetricNvlinkL62Tx            GpmMetricId = 386 // NvLink write for link 62 in bytes since reboot
+	GpmMetricNvlinkL63Rx            GpmMetricId = 387 // NvLink read for link 63 in bytes since reboot
+	GpmMetricNvlinkL63Tx            GpmMetricId = 388 // NvLink write for link 63 in bytes since reboot
+	GpmMetricNvlinkL64Rx            GpmMetricId = 389 // NvLink read for link 64 in bytes since reboot
+	GpmMetricNvlinkL64Tx            GpmMetricId = 390 // NvLink write for link 64 in bytes since reboot
+	GpmMetricNvlinkL65Rx            GpmMetricId = 391 // NvLink read for link 65 in bytes since reboot
+	GpmMetricNvlinkL65Tx            GpmMetricId = 392 // NvLink write for link 65 in bytes since reboot
+	GpmMetricNvlinkL66Rx            GpmMetricId = 393 // NvLink read for link 66 in bytes since reboot
+	GpmMetricNvlinkL66Tx            GpmMetricId = 394 // NvLink write for link 66 in bytes since reboot
+	GpmMetricNvlinkL67Rx            GpmMetricId = 395 // NvLink read for link 67 in bytes since reboot
+	GpmMetricNvlinkL67Tx            GpmMetricId = 396 // NvLink write for link 67 in bytes since reboot
+	GpmMetricNvlinkL68Rx            GpmMetricId = 397 // NvLink read for link 68 in bytes since reboot
+	GpmMetricNvlinkL68Tx            GpmMetricId = 398 // NvLink write for link 68 in bytes since reboot
+	GpmMetricNvlinkL69Rx            GpmMetricId = 399 // NvLink read for link 69 in bytes since reboot
+	GpmMetricNvlinkL69Tx            GpmMetricId = 400 // NvLink write for link 69 in bytes since reboot
+	GpmMetricNvlinkL70Rx            GpmMetricId = 401 // NvLink read for link 70 in bytes since reboot
+	GpmMetricNvlinkL70Tx            GpmMetricId = 402 // NvLink write for link 70 in bytes since reboot
+	GpmMetricNvlinkL71Rx            GpmMetricId = 403 // NvLink read for link 71 in bytes since reboot
+	GpmMetricNvlinkL71Tx            GpmMetricId = 404 // NvLink write for link 71 in bytes since reboot
+	GpmMetricNvlinkL36RxPerSec      GpmMetricId = 405 // NvLink read bandwidth for link 36 in MiB/sec
+	GpmMetricNvlinkL36TxPerSec      GpmMetricId = 406 // NvLink write bandwidth for link 36 in MiB/sec
+	GpmMetricNvlinkL37RxPerSec      GpmMetricId = 407 // NvLink read bandwidth for link 37 in MiB/sec
+	GpmMetricNvlinkL37TxPerSec      GpmMetricId = 408 // NvLink write bandwidth for link 37 in MiB/sec
+	GpmMetricNvlinkL38RxPerSec      GpmMetricId = 409 // NvLink read bandwidth for link 38 in MiB/sec
+	GpmMetricNvlinkL38TxPerSec      GpmMetricId = 410 // NvLink write bandwidth for link 38 in MiB/sec
+	GpmMetricNvlinkL39RxPerSec      GpmMetricId = 411 // NvLink read bandwidth for link 39 in MiB/sec
+	GpmMetricNvlinkL39TxPerSec      GpmMetricId = 412 // NvLink write bandwidth for link 39 in MiB/sec
+	GpmMetricNvlinkL40RxPerSec      GpmMetricId = 413 // NvLink read bandwidth for link 40 in MiB/sec
+	GpmMetricNvlinkL40TxPerSec      GpmMetricId = 414 // NvLink write bandwidth for link 40 in MiB/sec
+	GpmMetricNvlinkL41RxPerSec      GpmMetricId = 415 // NvLink read bandwidth for link 41 in MiB/sec
+	GpmMetricNvlinkL41TxPerSec      GpmMetricId = 416 // NvLink write bandwidth for link 41 in MiB/sec
+	GpmMetricNvlinkL42RxPerSec      GpmMetricId = 417 // NvLink read bandwidth for link 42 in MiB/sec
+	GpmMetricNvlinkL42TxPerSec      GpmMetricId = 418 // NvLink write bandwidth for link 42 in MiB/sec
+	GpmMetricNvlinkL43RxPerSec      GpmMetricId = 419 // NvLink read bandwidth for link 43 in MiB/sec
+	GpmMetricNvlinkL43TxPerSec      GpmMetricId = 420 // NvLink write bandwidth for link 43 in MiB/sec
+	GpmMetricNvlinkL44RxPerSec      GpmMetricId = 421 // NvLink read bandwidth for link 44 in MiB/sec
+	GpmMetricNvlinkL44TxPerSec      GpmMetricId = 422 // NvLink write bandwidth for link 44 in MiB/sec
+	GpmMetricNvlinkL45RxPerSec      GpmMetricId = 423 // NvLink read bandwidth for link 45 in MiB/sec
+	GpmMetricNvlinkL45TxPerSec      GpmMetricId = 424 // NvLink write bandwidth for link 45 in MiB/sec
+	GpmMetricNvlinkL46RxPerSec      GpmMetricId = 425 // NvLink read bandwidth for link 46 in MiB/sec
+	GpmMetricNvlinkL46TxPerSec      GpmMetricId = 426 // NvLink write bandwidth for link 46 in MiB/sec
+	GpmMetricNvlinkL47RxPerSec      GpmMetricId = 427 // NvLink read bandwidth for link 47 in MiB/sec
+	GpmMetricNvlinkL47TxPerSec      GpmMetricId = 428 // NvLink write bandwidth for link 47 in MiB/sec
+	GpmMetricNvlinkL48RxPerSec      GpmMetricId = 429 // NvLink read bandwidth for link 48 in MiB/sec
+	GpmMetricNvlinkL48TxPerSec      GpmMetricId = 430 // NvLink write bandwidth for link 48 in MiB/sec
+	GpmMetricNvlinkL49RxPerSec      GpmMetricId = 431 // NvLink read bandwidth for link 49 in MiB/sec
+	GpmMetricNvlinkL49TxPerSec      GpmMetricId = 432 // NvLink write bandwidth for link 49 in MiB/sec
+	GpmMetricNvlinkL50RxPerSec      GpmMetricId = 433 // NvLink read bandwidth for link 50 in MiB/sec
+	GpmMetricNvlinkL50TxPerSec      GpmMetricId = 434 // NvLink write bandwidth for link 50 in MiB/sec
+	GpmMetricNvlinkL51RxPerSec      GpmMetricId = 435 // NvLink read bandwidth for link 51 in MiB/sec
+	GpmMetricNvlinkL51TxPerSec      GpmMetricId = 436 // NvLink write bandwidth for link 51 in MiB/sec
+	GpmMetricNvlinkL52RxPerSec      GpmMetricId = 437 // NvLink read bandwidth for link 52 in MiB/sec
+	GpmMetricNvlinkL52TxPerSec      GpmMetricId = 438 // NvLink write bandwidth for link 52 in MiB/sec
+	GpmMetricNvlinkL53RxPerSec      GpmMetricId = 439 // NvLink read bandwidth for link 53 in MiB/sec
+	GpmMetricNvlinkL53TxPerSec      GpmMetricId = 440 // NvLink write bandwidth for link 53 in MiB/sec
+	GpmMetricNvlinkL54RxPerSec      GpmMetricId = 441 // NvLink read bandwidth for link 54 in MiB/sec
+	GpmMetricNvlinkL54TxPerSec      GpmMetricId = 442 // NvLink write bandwidth for link 54 in MiB/sec
+	GpmMetricNvlinkL55RxPerSec      GpmMetricId = 443 // NvLink read bandwidth for link 55 in MiB/sec
+	GpmMetricNvlinkL55TxPerSec      GpmMetricId = 444 // NvLink write bandwidth for link 55 in MiB/sec
+	GpmMetricNvlinkL56RxPerSec      GpmMetricId = 445 // NvLink read bandwidth for link 56 in MiB/sec
+	GpmMetricNvlinkL56TxPerSec      GpmMetricId = 446 // NvLink write bandwidth for link 56 in MiB/sec
+	GpmMetricNvlinkL57RxPerSec      GpmMetricId = 447 // NvLink read bandwidth for link 57 in MiB/sec
+	GpmMetricNvlinkL57TxPerSec      GpmMetricId = 448 // NvLink write bandwidth for link 57 in MiB/sec
+	GpmMetricNvlinkL58RxPerSec      GpmMetricId = 449 // NvLink read bandwidth for link 58 in MiB/sec
+	GpmMetricNvlinkL58TxPerSec      GpmMetricId = 450 // NvLink write bandwidth for link 58 in MiB/sec
+	GpmMetricNvlinkL59RxPerSec      GpmMetricId = 451 // NvLink read bandwidth for link 59 in MiB/sec
+	GpmMetricNvlinkL59TxPerSec      GpmMetricId = 452 // NvLink write bandwidth for link 59 in MiB/sec
+	GpmMetricNvlinkL60RxPerSec      GpmMetricId = 453 // NvLink read bandwidth for link 60 in MiB/sec
+	GpmMetricNvlinkL60TxPerSec      GpmMetricId = 454 // NvLink write bandwidth for link 60 in MiB/sec
+	GpmMetricNvlinkL61RxPerSec      GpmMetricId = 455 // NvLink read bandwidth for link 61 in MiB/sec
+	GpmMetricNvlinkL61TxPerSec      GpmMetricId = 456 // NvLink write bandwidth for link 61 in MiB/sec
+	GpmMetricNvlinkL62RxPerSec      GpmMetricId = 457 // NvLink read bandwidth for link 62 in MiB/sec
+	GpmMetricNvlinkL62TxPerSec      GpmMetricId = 458 // NvLink write bandwidth for link 62 in MiB/sec
+	GpmMetricNvlinkL63RxPerSec      GpmMetricId = 459 // NvLink read bandwidth for link 63 in MiB/sec
+	GpmMetricNvlinkL63TxPerSec      GpmMetricId = 460 // NvLink write bandwidth for link 63 in MiB/sec
+	GpmMetricNvlinkL64RxPerSec      GpmMetricId = 461 // NvLink read bandwidth for link 64 in MiB/sec
+	GpmMetricNvlinkL64TxPerSec      GpmMetricId = 462 // NvLink write bandwidth for link 64 in MiB/sec
+	GpmMetricNvlinkL65RxPerSec      GpmMetricId = 463 // NvLink read bandwidth for link 65 in MiB/sec
+	GpmMetricNvlinkL65TxPerSec      GpmMetricId = 464 // NvLink write bandwidth for link 65 in MiB/sec
+	GpmMetricNvlinkL66RxPerSec      GpmMetricId = 465 // NvLink read bandwidth for link 66 in MiB/sec
+	GpmMetricNvlinkL66TxPerSec      GpmMetricId = 466 // NvLink write bandwidth for link 66 in MiB/sec
+	GpmMetricNvlinkL67RxPerSec      GpmMetricId = 467 // NvLink read bandwidth for link 67 in MiB/sec
+	GpmMetricNvlinkL67TxPerSec      GpmMetricId = 468 // NvLink write bandwidth for link 67 in MiB/sec
+	GpmMetricNvlinkL68RxPerSec      GpmMetricId = 469 // NvLink read bandwidth for link 68 in MiB/sec
+	GpmMetricNvlinkL68TxPerSec      GpmMetricId = 470 // NvLink write bandwidth for link 68 in MiB/sec
+	GpmMetricNvlinkL69RxPerSec      GpmMetricId = 471 // NvLink read bandwidth for link 69 in MiB/sec
+	GpmMetricNvlinkL69TxPerSec      GpmMetricId = 472 // NvLink write bandwidth for link 69 in MiB/sec
+	GpmMetricNvlinkL70RxPerSec      GpmMetricId = 473 // NvLink read bandwidth for link 70 in MiB/sec
+	GpmMetricNvlinkL70TxPerSec      GpmMetricId = 474 // NvLink write bandwidth for link 70 in MiB/sec
+	GpmMetricNvlinkL71RxPerSec      GpmMetricId = 475 // NvLink read bandwidth for link 71 in MiB/sec
+	GpmMetricNvlinkL71TxPerSec      GpmMetricId = 476 // NvLink write bandwidth for link 71 in MiB/sec
 )
 
 // String returns the constant name, or a numeric representation for unknown values.
@@ -2700,6 +3011,294 @@ func (e GpmMetricId) String() string {
 		return "GpmMetricNvlinkL35Rx"
 	case GpmMetricNvlinkL35Tx:
 		return "GpmMetricNvlinkL35Tx"
+	case GpmMetricNvlinkL36Rx:
+		return "GpmMetricNvlinkL36Rx"
+	case GpmMetricNvlinkL36Tx:
+		return "GpmMetricNvlinkL36Tx"
+	case GpmMetricNvlinkL37Rx:
+		return "GpmMetricNvlinkL37Rx"
+	case GpmMetricNvlinkL37Tx:
+		return "GpmMetricNvlinkL37Tx"
+	case GpmMetricNvlinkL38Rx:
+		return "GpmMetricNvlinkL38Rx"
+	case GpmMetricNvlinkL38Tx:
+		return "GpmMetricNvlinkL38Tx"
+	case GpmMetricNvlinkL39Rx:
+		return "GpmMetricNvlinkL39Rx"
+	case GpmMetricNvlinkL39Tx:
+		return "GpmMetricNvlinkL39Tx"
+	case GpmMetricNvlinkL40Rx:
+		return "GpmMetricNvlinkL40Rx"
+	case GpmMetricNvlinkL40Tx:
+		return "GpmMetricNvlinkL40Tx"
+	case GpmMetricNvlinkL41Rx:
+		return "GpmMetricNvlinkL41Rx"
+	case GpmMetricNvlinkL41Tx:
+		return "GpmMetricNvlinkL41Tx"
+	case GpmMetricNvlinkL42Rx:
+		return "GpmMetricNvlinkL42Rx"
+	case GpmMetricNvlinkL42Tx:
+		return "GpmMetricNvlinkL42Tx"
+	case GpmMetricNvlinkL43Rx:
+		return "GpmMetricNvlinkL43Rx"
+	case GpmMetricNvlinkL43Tx:
+		return "GpmMetricNvlinkL43Tx"
+	case GpmMetricNvlinkL44Rx:
+		return "GpmMetricNvlinkL44Rx"
+	case GpmMetricNvlinkL44Tx:
+		return "GpmMetricNvlinkL44Tx"
+	case GpmMetricNvlinkL45Rx:
+		return "GpmMetricNvlinkL45Rx"
+	case GpmMetricNvlinkL45Tx:
+		return "GpmMetricNvlinkL45Tx"
+	case GpmMetricNvlinkL46Rx:
+		return "GpmMetricNvlinkL46Rx"
+	case GpmMetricNvlinkL46Tx:
+		return "GpmMetricNvlinkL46Tx"
+	case GpmMetricNvlinkL47Rx:
+		return "GpmMetricNvlinkL47Rx"
+	case GpmMetricNvlinkL47Tx:
+		return "GpmMetricNvlinkL47Tx"
+	case GpmMetricNvlinkL48Rx:
+		return "GpmMetricNvlinkL48Rx"
+	case GpmMetricNvlinkL48Tx:
+		return "GpmMetricNvlinkL48Tx"
+	case GpmMetricNvlinkL49Rx:
+		return "GpmMetricNvlinkL49Rx"
+	case GpmMetricNvlinkL49Tx:
+		return "GpmMetricNvlinkL49Tx"
+	case GpmMetricNvlinkL50Rx:
+		return "GpmMetricNvlinkL50Rx"
+	case GpmMetricNvlinkL50Tx:
+		return "GpmMetricNvlinkL50Tx"
+	case GpmMetricNvlinkL51Rx:
+		return "GpmMetricNvlinkL51Rx"
+	case GpmMetricNvlinkL51Tx:
+		return "GpmMetricNvlinkL51Tx"
+	case GpmMetricNvlinkL52Rx:
+		return "GpmMetricNvlinkL52Rx"
+	case GpmMetricNvlinkL52Tx:
+		return "GpmMetricNvlinkL52Tx"
+	case GpmMetricNvlinkL53Rx:
+		return "GpmMetricNvlinkL53Rx"
+	case GpmMetricNvlinkL53Tx:
+		return "GpmMetricNvlinkL53Tx"
+	case GpmMetricNvlinkL54Rx:
+		return "GpmMetricNvlinkL54Rx"
+	case GpmMetricNvlinkL54Tx:
+		return "GpmMetricNvlinkL54Tx"
+	case GpmMetricNvlinkL55Rx:
+		return "GpmMetricNvlinkL55Rx"
+	case GpmMetricNvlinkL55Tx:
+		return "GpmMetricNvlinkL55Tx"
+	case GpmMetricNvlinkL56Rx:
+		return "GpmMetricNvlinkL56Rx"
+	case GpmMetricNvlinkL56Tx:
+		return "GpmMetricNvlinkL56Tx"
+	case GpmMetricNvlinkL57Rx:
+		return "GpmMetricNvlinkL57Rx"
+	case GpmMetricNvlinkL57Tx:
+		return "GpmMetricNvlinkL57Tx"
+	case GpmMetricNvlinkL58Rx:
+		return "GpmMetricNvlinkL58Rx"
+	case GpmMetricNvlinkL58Tx:
+		return "GpmMetricNvlinkL58Tx"
+	case GpmMetricNvlinkL59Rx:
+		return "GpmMetricNvlinkL59Rx"
+	case GpmMetricNvlinkL59Tx:
+		return "GpmMetricNvlinkL59Tx"
+	case GpmMetricNvlinkL60Rx:
+		return "GpmMetricNvlinkL60Rx"
+	case GpmMetricNvlinkL60Tx:
+		return "GpmMetricNvlinkL60Tx"
+	case GpmMetricNvlinkL61Rx:
+		return "GpmMetricNvlinkL61Rx"
+	case GpmMetricNvlinkL61Tx:
+		return "GpmMetricNvlinkL61Tx"
+	case GpmMetricNvlinkL62Rx:
+		return "GpmMetricNvlinkL62Rx"
+	case GpmMetricNvlinkL62Tx:
+		return "GpmMetricNvlinkL62Tx"
+	case GpmMetricNvlinkL63Rx:
+		return "GpmMetricNvlinkL63Rx"
+	case GpmMetricNvlinkL63Tx:
+		return "GpmMetricNvlinkL63Tx"
+	case GpmMetricNvlinkL64Rx:
+		return "GpmMetricNvlinkL64Rx"
+	case GpmMetricNvlinkL64Tx:
+		return "GpmMetricNvlinkL64Tx"
+	case GpmMetricNvlinkL65Rx:
+		return "GpmMetricNvlinkL65Rx"
+	case GpmMetricNvlinkL65Tx:
+		return "GpmMetricNvlinkL65Tx"
+	case GpmMetricNvlinkL66Rx:
+		return "GpmMetricNvlinkL66Rx"
+	case GpmMetricNvlinkL66Tx:
+		return "GpmMetricNvlinkL66Tx"
+	case GpmMetricNvlinkL67Rx:
+		return "GpmMetricNvlinkL67Rx"
+	case GpmMetricNvlinkL67Tx:
+		return "GpmMetricNvlinkL67Tx"
+	case GpmMetricNvlinkL68Rx:
+		return "GpmMetricNvlinkL68Rx"
+	case GpmMetricNvlinkL68Tx:
+		return "GpmMetricNvlinkL68Tx"
+	case GpmMetricNvlinkL69Rx:
+		return "GpmMetricNvlinkL69Rx"
+	case GpmMetricNvlinkL69Tx:
+		return "GpmMetricNvlinkL69Tx"
+	case GpmMetricNvlinkL70Rx:
+		return "GpmMetricNvlinkL70Rx"
+	case GpmMetricNvlinkL70Tx:
+		return "GpmMetricNvlinkL70Tx"
+	case GpmMetricNvlinkL71Rx:
+		return "GpmMetricNvlinkL71Rx"
+	case GpmMetricNvlinkL71Tx:
+		return "GpmMetricNvlinkL71Tx"
+	case GpmMetricNvlinkL36RxPerSec:
+		return "GpmMetricNvlinkL36RxPerSec"
+	case GpmMetricNvlinkL36TxPerSec:
+		return "GpmMetricNvlinkL36TxPerSec"
+	case GpmMetricNvlinkL37RxPerSec:
+		return "GpmMetricNvlinkL37RxPerSec"
+	case GpmMetricNvlinkL37TxPerSec:
+		return "GpmMetricNvlinkL37TxPerSec"
+	case GpmMetricNvlinkL38RxPerSec:
+		return "GpmMetricNvlinkL38RxPerSec"
+	case GpmMetricNvlinkL38TxPerSec:
+		return "GpmMetricNvlinkL38TxPerSec"
+	case GpmMetricNvlinkL39RxPerSec:
+		return "GpmMetricNvlinkL39RxPerSec"
+	case GpmMetricNvlinkL39TxPerSec:
+		return "GpmMetricNvlinkL39TxPerSec"
+	case GpmMetricNvlinkL40RxPerSec:
+		return "GpmMetricNvlinkL40RxPerSec"
+	case GpmMetricNvlinkL40TxPerSec:
+		return "GpmMetricNvlinkL40TxPerSec"
+	case GpmMetricNvlinkL41RxPerSec:
+		return "GpmMetricNvlinkL41RxPerSec"
+	case GpmMetricNvlinkL41TxPerSec:
+		return "GpmMetricNvlinkL41TxPerSec"
+	case GpmMetricNvlinkL42RxPerSec:
+		return "GpmMetricNvlinkL42RxPerSec"
+	case GpmMetricNvlinkL42TxPerSec:
+		return "GpmMetricNvlinkL42TxPerSec"
+	case GpmMetricNvlinkL43RxPerSec:
+		return "GpmMetricNvlinkL43RxPerSec"
+	case GpmMetricNvlinkL43TxPerSec:
+		return "GpmMetricNvlinkL43TxPerSec"
+	case GpmMetricNvlinkL44RxPerSec:
+		return "GpmMetricNvlinkL44RxPerSec"
+	case GpmMetricNvlinkL44TxPerSec:
+		return "GpmMetricNvlinkL44TxPerSec"
+	case GpmMetricNvlinkL45RxPerSec:
+		return "GpmMetricNvlinkL45RxPerSec"
+	case GpmMetricNvlinkL45TxPerSec:
+		return "GpmMetricNvlinkL45TxPerSec"
+	case GpmMetricNvlinkL46RxPerSec:
+		return "GpmMetricNvlinkL46RxPerSec"
+	case GpmMetricNvlinkL46TxPerSec:
+		return "GpmMetricNvlinkL46TxPerSec"
+	case GpmMetricNvlinkL47RxPerSec:
+		return "GpmMetricNvlinkL47RxPerSec"
+	case GpmMetricNvlinkL47TxPerSec:
+		return "GpmMetricNvlinkL47TxPerSec"
+	case GpmMetricNvlinkL48RxPerSec:
+		return "GpmMetricNvlinkL48RxPerSec"
+	case GpmMetricNvlinkL48TxPerSec:
+		return "GpmMetricNvlinkL48TxPerSec"
+	case GpmMetricNvlinkL49RxPerSec:
+		return "GpmMetricNvlinkL49RxPerSec"
+	case GpmMetricNvlinkL49TxPerSec:
+		return "GpmMetricNvlinkL49TxPerSec"
+	case GpmMetricNvlinkL50RxPerSec:
+		return "GpmMetricNvlinkL50RxPerSec"
+	case GpmMetricNvlinkL50TxPerSec:
+		return "GpmMetricNvlinkL50TxPerSec"
+	case GpmMetricNvlinkL51RxPerSec:
+		return "GpmMetricNvlinkL51RxPerSec"
+	case GpmMetricNvlinkL51TxPerSec:
+		return "GpmMetricNvlinkL51TxPerSec"
+	case GpmMetricNvlinkL52RxPerSec:
+		return "GpmMetricNvlinkL52RxPerSec"
+	case GpmMetricNvlinkL52TxPerSec:
+		return "GpmMetricNvlinkL52TxPerSec"
+	case GpmMetricNvlinkL53RxPerSec:
+		return "GpmMetricNvlinkL53RxPerSec"
+	case GpmMetricNvlinkL53TxPerSec:
+		return "GpmMetricNvlinkL53TxPerSec"
+	case GpmMetricNvlinkL54RxPerSec:
+		return "GpmMetricNvlinkL54RxPerSec"
+	case GpmMetricNvlinkL54TxPerSec:
+		return "GpmMetricNvlinkL54TxPerSec"
+	case GpmMetricNvlinkL55RxPerSec:
+		return "GpmMetricNvlinkL55RxPerSec"
+	case GpmMetricNvlinkL55TxPerSec:
+		return "GpmMetricNvlinkL55TxPerSec"
+	case GpmMetricNvlinkL56RxPerSec:
+		return "GpmMetricNvlinkL56RxPerSec"
+	case GpmMetricNvlinkL56TxPerSec:
+		return "GpmMetricNvlinkL56TxPerSec"
+	case GpmMetricNvlinkL57RxPerSec:
+		return "GpmMetricNvlinkL57RxPerSec"
+	case GpmMetricNvlinkL57TxPerSec:
+		return "GpmMetricNvlinkL57TxPerSec"
+	case GpmMetricNvlinkL58RxPerSec:
+		return "GpmMetricNvlinkL58RxPerSec"
+	case GpmMetricNvlinkL58TxPerSec:
+		return "GpmMetricNvlinkL58TxPerSec"
+	case GpmMetricNvlinkL59RxPerSec:
+		return "GpmMetricNvlinkL59RxPerSec"
+	case GpmMetricNvlinkL59TxPerSec:
+		return "GpmMetricNvlinkL59TxPerSec"
+	case GpmMetricNvlinkL60RxPerSec:
+		return "GpmMetricNvlinkL60RxPerSec"
+	case GpmMetricNvlinkL60TxPerSec:
+		return "GpmMetricNvlinkL60TxPerSec"
+	case GpmMetricNvlinkL61RxPerSec:
+		return "GpmMetricNvlinkL61RxPerSec"
+	case GpmMetricNvlinkL61TxPerSec:
+		return "GpmMetricNvlinkL61TxPerSec"
+	case GpmMetricNvlinkL62RxPerSec:
+		return "GpmMetricNvlinkL62RxPerSec"
+	case GpmMetricNvlinkL62TxPerSec:
+		return "GpmMetricNvlinkL62TxPerSec"
+	case GpmMetricNvlinkL63RxPerSec:
+		return "GpmMetricNvlinkL63RxPerSec"
+	case GpmMetricNvlinkL63TxPerSec:
+		return "GpmMetricNvlinkL63TxPerSec"
+	case GpmMetricNvlinkL64RxPerSec:
+		return "GpmMetricNvlinkL64RxPerSec"
+	case GpmMetricNvlinkL64TxPerSec:
+		return "GpmMetricNvlinkL64TxPerSec"
+	case GpmMetricNvlinkL65RxPerSec:
+		return "GpmMetricNvlinkL65RxPerSec"
+	case GpmMetricNvlinkL65TxPerSec:
+		return "GpmMetricNvlinkL65TxPerSec"
+	case GpmMetricNvlinkL66RxPerSec:
+		return "GpmMetricNvlinkL66RxPerSec"
+	case GpmMetricNvlinkL66TxPerSec:
+		return "GpmMetricNvlinkL66TxPerSec"
+	case GpmMetricNvlinkL67RxPerSec:
+		return "GpmMetricNvlinkL67RxPerSec"
+	case GpmMetricNvlinkL67TxPerSec:
+		return "GpmMetricNvlinkL67TxPerSec"
+	case GpmMetricNvlinkL68RxPerSec:
+		return "GpmMetricNvlinkL68RxPerSec"
+	case GpmMetricNvlinkL68TxPerSec:
+		return "GpmMetricNvlinkL68TxPerSec"
+	case GpmMetricNvlinkL69RxPerSec:
+		return "GpmMetricNvlinkL69RxPerSec"
+	case GpmMetricNvlinkL69TxPerSec:
+		return "GpmMetricNvlinkL69TxPerSec"
+	case GpmMetricNvlinkL70RxPerSec:
+		return "GpmMetricNvlinkL70RxPerSec"
+	case GpmMetricNvlinkL70TxPerSec:
+		return "GpmMetricNvlinkL70TxPerSec"
+	case GpmMetricNvlinkL71RxPerSec:
+		return "GpmMetricNvlinkL71RxPerSec"
+	case GpmMetricNvlinkL71TxPerSec:
+		return "GpmMetricNvlinkL71TxPerSec"
 	}
 	return fmt.Sprintf("GpmMetricId(%d)", e)
 }
@@ -2710,21 +3309,31 @@ func (e GpmMetricId) String() string {
 type PowerProfileType int32
 
 const (
-	PowerProfileMaxP         PowerProfileType = 0
-	PowerProfileMaxQ         PowerProfileType = 1
-	PowerProfileCompute      PowerProfileType = 2
-	PowerProfileMemoryBound  PowerProfileType = 3
-	PowerProfileNetwork      PowerProfileType = 4
-	PowerProfileBalanced     PowerProfileType = 5
-	PowerProfileLlmInference PowerProfileType = 6
-	PowerProfileLlmTraining  PowerProfileType = 7
-	PowerProfileRbm          PowerProfileType = 8
-	PowerProfileDcpcie       PowerProfileType = 9
-	PowerProfileHmmaSparse   PowerProfileType = 10
-	PowerProfileHmmaDense    PowerProfileType = 11
-	PowerProfileSyncBalanced PowerProfileType = 12
-	PowerProfileHpc          PowerProfileType = 13
-	PowerProfileMig          PowerProfileType = 14
+	PowerProfileMaxP                      PowerProfileType = 0
+	PowerProfileMaxQ                      PowerProfileType = 1
+	PowerProfileCompute                   PowerProfileType = 2
+	PowerProfileMemoryBound               PowerProfileType = 3
+	PowerProfileNetwork                   PowerProfileType = 4
+	PowerProfileBalanced                  PowerProfileType = 5
+	PowerProfileLlmInference              PowerProfileType = 6
+	PowerProfileLlmTraining               PowerProfileType = 7
+	PowerProfileRbm                       PowerProfileType = 8
+	PowerProfileDcpcie                    PowerProfileType = 9
+	PowerProfileHmmaSparse                PowerProfileType = 10
+	PowerProfileHmmaDense                 PowerProfileType = 11
+	PowerProfileSyncBalanced              PowerProfileType = 12
+	PowerProfileHpc                       PowerProfileType = 13
+	PowerProfileMig                       PowerProfileType = 14
+	PowerProfileMaxQ1                     PowerProfileType = 15
+	PowerProfileNetworkBound              PowerProfileType = 16
+	PowerProfileHighThroughputInference   PowerProfileType = 17
+	PowerProfileMediumThroughputInference PowerProfileType = 18
+	PowerProfileLowLatencyInference       PowerProfileType = 19
+	PowerProfileTraining                  PowerProfileType = 20
+	PowerProfileInference                 PowerProfileType = 21
+	PowerProfileMaxQ2                     PowerProfileType = 22
+	PowerProfileMaxQ3                     PowerProfileType = 23
+	PowerProfileLowPriorityBackground     PowerProfileType = 24
 )
 
 // String returns the constant name, or a numeric representation for unknown values.
@@ -2760,6 +3369,26 @@ func (e PowerProfileType) String() string {
 		return "PowerProfileHpc"
 	case PowerProfileMig:
 		return "PowerProfileMig"
+	case PowerProfileMaxQ1:
+		return "PowerProfileMaxQ1"
+	case PowerProfileNetworkBound:
+		return "PowerProfileNetworkBound"
+	case PowerProfileHighThroughputInference:
+		return "PowerProfileHighThroughputInference"
+	case PowerProfileMediumThroughputInference:
+		return "PowerProfileMediumThroughputInference"
+	case PowerProfileLowLatencyInference:
+		return "PowerProfileLowLatencyInference"
+	case PowerProfileTraining:
+		return "PowerProfileTraining"
+	case PowerProfileInference:
+		return "PowerProfileInference"
+	case PowerProfileMaxQ2:
+		return "PowerProfileMaxQ2"
+	case PowerProfileMaxQ3:
+		return "PowerProfileMaxQ3"
+	case PowerProfileLowPriorityBackground:
+		return "PowerProfileLowPriorityBackground"
 	}
 	return fmt.Sprintf("PowerProfileType(%d)", e)
 }
@@ -2799,7 +3428,10 @@ const (
 	DeviceArchAda       DeviceArchitecture = 8          // Devices based on the NVIDIA Ada architecture
 	DeviceArchHopper    DeviceArchitecture = 9          // Devices based on the NVIDIA Hopper architecture
 	DeviceArchBlackwell DeviceArchitecture = 10         // Devices based on the NVIDIA Blackwell architecture
+	DeviceArchDla       DeviceArchitecture = 11         // Devices based on the NVIDIA DLA architecture.
+	DeviceArchDLA2      DeviceArchitecture = 12         // Devices based on the NVIDIA DLA2 architecture.
 	DeviceArchRubin     DeviceArchitecture = 13         // Devices based on the NVIDIA Rubin architecture.
+	DeviceArchNPU3      DeviceArchitecture = 15         // Devices based on the NVIDIA NPU3 architecture.
 	DeviceArchUnknown   DeviceArchitecture = 0xffffffff // Anything else, presumably something newer
 )
 
@@ -2824,8 +3456,14 @@ func (e DeviceArchitecture) String() string {
 		return "DeviceArchHopper"
 	case DeviceArchBlackwell:
 		return "DeviceArchBlackwell"
+	case DeviceArchDla:
+		return "DeviceArchDla"
+	case DeviceArchDLA2:
+		return "DeviceArchDLA2"
 	case DeviceArchRubin:
 		return "DeviceArchRubin"
+	case DeviceArchNPU3:
+		return "DeviceArchNPU3"
 	case DeviceArchUnknown:
 		return "DeviceArchUnknown"
 	}
