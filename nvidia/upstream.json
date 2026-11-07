@@ -15126,9 +15126,9 @@
           "-output",
           "${OUTPUT_DIR}",
           "-upstream-version",
-          "13.3.33"
+          "13.4.59"
         ],
-        "comparison": "The exported API is unchanged on linux/amd64, linux/arm64, and darwin/arm64. The package test and vet pass across linux/amd64, linux/arm64, darwin/arm64, and windows/amd64. The loader searches nvvm/lib64 and nvvm/lib under CUDA_HOME, CUDA_PATH, and /usr/local/cuda after bare sonames fail, and reports those locations in LibraryError.Hint.",
+        "comparison": "Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 08e2a50eb) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests.",
         "cwd": "${CODEGEN_REPO}",
         "environment": {
           "GOWORK": "off",
@@ -15171,7 +15171,7 @@
           },
           {
             "path": "nvidia/nvvm/funcs.gen.go",
-            "sha256": "06b8c835e38bcbe015fa7b505685060defb8b288b37d914100d522adaa8e54ac"
+            "sha256": "09d1800d02ebf1c9ea9e7716f3af73647946142c006d56cbccfc2468b3dd1ca8"
           },
           {
             "path": "nvidia/nvvm/handles.gen.go",
@@ -15195,15 +15195,15 @@
           },
           {
             "path": "nvidia/nvvm/program.gen.go",
-            "sha256": "12dc29bfdc92466f9368d1bf966dc7356cb8fddfad281e4c095a84421e6f87bf"
+            "sha256": "c96b9135d31e6ed348ac4d97597daf793c290f5a565c1587780e02ffd37cf142"
           },
           {
             "path": "nvidia/nvvm/provenance.gen.go",
-            "sha256": "2ec6c402ec0a5bd8879bdb78adc139bdc92a0aa356cb0ac73daa4ae5571514cc"
+            "sha256": "4a41868096f381b131870131896b675ca91f2d4073c52bf8caba8e2539107eca"
           },
           {
             "path": "nvidia/nvvm/provenance.json",
-            "sha256": "0436621e446851f9e8298a487ff7372555887da6530a4fd2e1004e21a6d1cd0b"
+            "sha256": "36b095e267521161bdd4931183809fd60fca8a7831f94e241ea4c2c23047d76b"
           },
           {
             "path": "nvidia/nvvm/result.gen.go",
@@ -15248,9 +15248,9 @@
       "header": {
         "path": "nvvm/nvvm.h",
         "repository": "headers",
-        "sha256": "ae202212ab45f24a48c168b5fdb04246831048a7fa65e53b6238e3cf2e981605"
+        "sha256": "8245f53885e2d1c2cf12ecddcbf5f0abc3b6f177616497023241084f07fbd384"
       },
-      "note": "Regenerated 2026-09-08 from the recorded recipe. The Linux candidate list no longer ends with the unversioned libnvvm.so; see the soname-pinning note in the cufft entry. The loader also picks up the bindSymbol guard, so nvvm gains the BindFailure/BindFailures reporting API and SymbolError gains Err/Unwrap. No other exported identifier changed.",
+      "note": "Regenerated 2026-09-08 from the recorded recipe. The Linux candidate list no longer ends with the unversioned libnvvm.so; see the soname-pinning note in the cufft entry. The loader also picks up the bindSymbol guard, so nvvm gains the BindFailure/BindFailures reporting API and SymbolError gains Err/Unwrap. No other exported identifier changed. Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 08e2a50eb) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests.",
       "package": "github.com/tmc/lib/nvidia/nvvm",
       "repositories": {
         "codegen": {
@@ -15260,8 +15260,8 @@
           "note": "NVVM bindings generated from the recorded nvvm-survey recipe after toolkit library search support landed in ffigen."
         },
         "headers": {
-          "commit": "a524c5ddc49f271aa2e0033d07de0c2b1920e835",
-          "tree": "91eadfc9e1d548a1c0688375bbb431f8e8847cc0",
+          "commit": "08e2a50ebb975d5e58e49cda3f8007963c70912d",
+          "tree": "c324a95f9a36945749120ea44571a41c702e81d2",
           "url": "https://github.com/tmc/cuda-headers.git"
         },
         "lib": {
@@ -15294,7 +15294,7 @@
         {
           "path": "nvvm/nvvm.h",
           "repository": "headers",
-          "sha256": "ae202212ab45f24a48c168b5fdb04246831048a7fa65e53b6238e3cf2e981605"
+          "sha256": "8245f53885e2d1c2cf12ecddcbf5f0abc3b6f177616497023241084f07fbd384"
         }
       ]
     },

@@ -258,8 +258,14 @@ func addModuleToProgram(prog Program, buffer unsafe.Pointer, size uint, name str
 // instruction) will be used to implement a switch statement. Default
 // value is 101. The percentage ranges from 0 to 101 inclusively.
 //   - -gen-lto (Generate LTO IR instead of PTX).
+//   - -ptx-version-target=[86-94]
 //
-// Parameters:
+// Specify the target PTX version as (MAJOR VERSION * 10 + MINOR
+// VERSION). This is supported only for Blackwell and later architectures
+// (compute capability compute_100 or greater). Using this option implies
+// that the operations in incoming prog are compliant with targeted
+// PTX version. If not set, highest available PTX version is used.
+//
 //   - prog (in): NVVM program
 //   - numOptions (in): Number of compiler options passed
 //   - options (in): Compiler options in the form of C string array
