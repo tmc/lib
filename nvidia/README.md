@@ -51,26 +51,35 @@ cuFile, for example, is a Linux-only package.
 
 ## Depending on this module
 
-There is no tagged release yet, so `go get` records a pseudo-version:
+There is no tagged release yet, so `go get` records a pseudo-version.
 
-    github.com/tmc/lib/nvidia v0.0.0-20260914015501-97aa6ff78c23
+For this checkout, packages that use host telemetry or tracing also depend on
+`github.com/tmc/lib/ebpfhost`. That sibling module is currently required at
+`v0.0.0` and replaced with `../ebpfhost` in this module's `go.mod`. This is a
+local development dependency, not a published version. Go does not apply a
+dependency module's `replace` directives to a consumer.
 
-On a host that cannot reach GitHub, that is enough to fail the build even
-when the module is checked out locally and listed in a `go.work` file. A
-`use` directive does not stop the toolchain resolving the recorded version's
-`go.mod`:
+To build against this checkout from a separate module, add both replacements
+in the consumer's `go.mod`, adjusting the paths to your layout:
 
-    github.com/tmc/lib/nvidia@v0.0.0-...: invalid version: git ls-remote ...
-    fatal: could not read Username for 'https://github.com': terminal prompts disabled
+```go
+replace github.com/tmc/lib/nvidia => ../lib/nvidia
+replace github.com/tmc/lib/ebpfhost => ../lib/ebpfhost
+```
 
-An unversioned `replace` is rejected outright ("workspace module is replaced
-at all versions"). The form that works names the same version the build
-already recorded:
+Then import the package you need and run `go mod tidy`. A workspace can instead
+include the consumer and both local modules:
 
-    replace github.com/tmc/lib/nvidia v0.0.0-20260914015501-97aa6ff78c23 => ../lib/nvidia
+```sh
+go work init . ../lib/nvidia ../lib/ebpfhost
+```
 
-Substitute the pseudo-version your own `go.mod` records. This goes away when
-the module is tagged.
+These instructions require both checkouts. A program importing `driver` alone
+may not need the ebpfhost packages; telemetry and tracing imports can require
+them even on a host without CUDA. Replacing only nvidia does not make those
+packages available downstream. Tagging nvidia alone will not publish ebpfhost;
+its dependency version must also become resolvable before those consumers can
+install without a local checkout.
 
 ## Loading libraries
 

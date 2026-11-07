@@ -6,6 +6,13 @@ covers the one module that tracks a moving upstream: how we pin NVIDIA
 inputs, regenerate, decide a version, tag, and describe what changed,
 and which installed runtimes the result is allowed to bind.
 
+This is a working proposal, not the consumer compatibility contract. The
+package documentation in `doc.go` remains authoritative: before v1, a new
+CUDA toolkit minor starts a new Go minor release, and patch releases preserve
+the binding API. The ceiling moves on `v0.1.x` proposed below differ from that
+contract and require a policy change before use. Historical decisions and
+receipts below describe their recorded revisions, not current qualification.
+
 Rev 3 replaces the release trains of rev 2. Rev 2 cut one Go minor per
 CUDA toolkit minor and generated from one header. Since 2026-09-29 the
 generator reads a floor header, a ceiling header and the pinned
@@ -436,13 +443,18 @@ of releases older than the floor, so the API changelog and the
 `since=` labels say when each declaration appeared. For separately versioned
 libraries that history is backfilled from past releases (decided
 2026-10-04; scheduled for v0.1.1, so v0.1.0 labels them since the floor). It changes labels only: plain names keep their meaning at
-the floor, and the loader never admits a release below the floor, so a
-`since=` older than the floor is informational.
+the floor. A `since=` label older than the intended floor is informational;
+it does not establish that the current loader enforces that floor.
 
-The loader tries soname majors newest first, admits a library only when
-its reported version is at or above the floor, and gates on the
-installed driver. A symbol that an admitted older library lacks returns
-`*SymbolError` at call time; `HasFoo` reports it in advance.
+The proposed loader contract admits a library only when its reported version
+is at or above the floor. Current loader checks vary by package. For example,
+nvrtc and cublas accept reported majors 12 and 13, do not check a minor-version
+floor, and admit a library when its version query is absent or fails. Their
+default search uses soname candidates and the reported driver version to skip
+newer toolkit majors; explicit library paths take a separate admission path.
+Loading successfully therefore does not establish floor compliance or workload
+compatibility. Missing-symbol behavior also depends on the wrapper's signature;
+see the root README and the package documentation.
 
 Moving a ceiling is additive by construction, and the generator
 enforces it rather than a reviewer:
@@ -590,7 +602,7 @@ incompatible half of the second; the rest is still done by hand, so each
 verdict in this document should be read with the revision it was taken
 at.
 
-The three inputs:
+The proposed bump rules (subject to the public policy above):
 
 | Signal | Result |
 |---|---|
