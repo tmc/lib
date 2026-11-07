@@ -15317,7 +15317,7 @@
           "-header",
           "${HEADERS_REPO}/sanitizer/sanitizer.h",
           "-upstream-version",
-          "13.3.27",
+          "13.4.57",
           "-release-header",
           "12.2=${HEADERS_REPO}/pinned/sanitizer/cuda-12.2/sanitizer.h",
           "-release-header",
@@ -15343,7 +15343,7 @@
           "-output",
           "${OUTPUT_DIR}"
         ],
-        "comparison": "All recorded outputs regenerated with the recorded recipe; package compile and API review recorded in the release receipt. GPU qualification is separate.",
+        "comparison": "Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 206f45d80) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests.",
         "cwd": "${CODEGEN_REPO}",
         "environment": {
           "GOWORK": "off",
@@ -15414,11 +15414,11 @@
           },
           {
             "path": "nvidia/sanitizer/provenance.gen.go",
-            "sha256": "996b469e9b9a8fc310585ad4a4a44307e18bab4648fec7cb89275dd92d9f303d"
+            "sha256": "41ad5da0081243f09b346164ff8ff404add25af772a22e938e01e7f26d9b920a"
           },
           {
             "path": "nvidia/sanitizer/provenance.json",
-            "sha256": "e20ef32eb5f168aaeff8534bbe4789c95864e41b205934948100d0ff1c673cd3"
+            "sha256": "ed5d7c5c9602a72b2f11b1c1705cebce9afb491b29a7dd839156e6605eea22e0"
           },
           {
             "path": "nvidia/sanitizer/result.gen.go",
@@ -15588,9 +15588,10 @@
           "note": "Regenerated at this commit for Go-style names (Get dropped, receiver prefixes trimmed, lowercase parameters), typed flags enums and []byte image parameters. Regenerated at libgen 4d9ccca: launch extents grouped into Dim3. Regenerated at libgen 80aa768: methods drop the receiver words they repeat (LaunchHandle.SetCallbackData). regenerate at libgen 4222a55 regenerate at libgen 65f4987 regenerate at libgen 0b6b362 regenerate at libgen e987d3a; sanitizer-survey migration at libgen c1387a4 Regenerated at libgen 936c8b2a: foreign word types call through ffi."
         },
         "headers": {
-          "commit": "61bf77642fad3b237dd956cc0d5040f0637e5241",
-          "tree": "7a2390523705addb69cbbcde6db77b6d1ee03f3d",
-          "url": "https://github.com/tmc/cuda-headers.git"
+          "commit": "206f45d8098104b5ec78fc715280cfda26088c38",
+          "tree": "f902671bd207cb3bdcc02dbe5c0f348ef8ddec72",
+          "url": "https://github.com/tmc/cuda-headers.git",
+          "note": "Branch work/pinned-sanitizer: main plus pinned/sanitizer 12.2-13.4; unpublished at recording."
         },
         "lib": {
           "commit": "43b8455d25dfbb98d035add0574a6e0654bd5359",
@@ -16164,7 +16165,8 @@
           "repository": "headers",
           "sha256": "8562bc83ccf6eb1d993bf8a19c6fd54e883ce8a67ba7f25b23925d1f6306bee3"
         }
-      ]
+      ],
+      "note": "Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 206f45d80) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests."
     }
   },
   "recorded_at": "2026-09-07",
