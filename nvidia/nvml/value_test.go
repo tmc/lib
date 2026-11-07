@@ -42,3 +42,12 @@ func TestValueMembers(t *testing.T) {
 		}
 	}
 }
+
+func TestDeviceArchRubin(t *testing.T) {
+	if got := DeviceArchRubin.String(); got != "DeviceArchRubin" {
+		t.Fatalf("DeviceArchRubin.String() = %q", got)
+	}
+	if got := uint32(DeviceArchRubin); got != 13 {
+		t.Fatalf("DeviceArchRubin = %d, want 13", got)
+	}
+}
