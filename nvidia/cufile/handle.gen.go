@@ -124,6 +124,11 @@ func (h Handle) ReadAsync(bufPtrBase uintptr, sizeP *uint, fileOffsetP *int64, b
 	return readAsync(h, bufPtrBase, sizeP, fileOffsetP, bufPtrOffsetP, bytesReadP, stream)
 }
 
+// Readv wraps cuFileReadv.
+func (h Handle) Readv(iov *IOVec, iovcnt uint, fileOffset int64, flags uint32) (int64, error) {
+	return readv(h, iov, iovcnt, fileOffset, flags)
+}
+
 // Write writes specified bytes from the device memory into the file descriptor using GDS.
 //
 // This API writes the data from the GPU memory or the host memory to a file specified by the file handle at a specified offset and size bytes by using GDS functionality. The API works correctly for unaligned offset and data sizes, although the performance is not on-par with aligned writes.This is a synchronous call and will block until the IO is complete.
@@ -182,4 +187,9 @@ func (h Handle) Write(bufPtrBase uintptr, size uint, fileOffset int64, bufPtrOff
 // Wraps cuFileWriteAsync.
 func (h Handle) WriteAsync(bufPtrBase uintptr, sizeP *uint, fileOffsetP *int64, bufPtrOffsetP *int64, bytesWrittenP *int64, stream driver.Stream) error {
 	return writeAsync(h, bufPtrBase, sizeP, fileOffsetP, bufPtrOffsetP, bytesWrittenP, stream)
+}
+
+// Writev wraps cuFileWritev.
+func (h Handle) Writev(iov *IOVec, iovcnt uint, fileOffset int64, flags uint32) (int64, error) {
+	return writev(h, iov, iovcnt, fileOffset, flags)
 }

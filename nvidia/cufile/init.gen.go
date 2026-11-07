@@ -459,6 +459,7 @@ func registerFuncs() {
 	symhandleRegister = registerSym("cuFileHandleRegister")
 	symread = registerSym("cuFileRead")
 	symreadAsync = registerSym("cuFileReadAsync")
+	symreadv = registerSym("cuFileReadv")
 	symSetParameterBool = registerSym("cuFileSetParameterBool")
 	symSetParameterGpuBounceBufferSlabArray = registerSym("cuFileSetParameterGpuBounceBufferSlabArray")
 	symSetParameterPosixPoolSlabArray = registerSym("cuFileSetParameterPosixPoolSlabArray")
@@ -473,6 +474,7 @@ func registerFuncs() {
 	symUseCount = registerSym("cuFileUseCount")
 	symwrite = registerSym("cuFileWrite")
 	symwriteAsync = registerSym("cuFileWriteAsync")
+	symwritev = registerSym("cuFileWritev")
 }
 
 // clearFuncs unbinds all function pointers.
@@ -510,6 +512,7 @@ func clearFuncs() {
 	symhandleRegister = 0
 	symread = 0
 	symreadAsync = 0
+	symreadv = 0
 	symSetParameterBool = 0
 	symSetParameterGpuBounceBufferSlabArray = 0
 	symSetParameterPosixPoolSlabArray = 0
@@ -524,6 +527,7 @@ func clearFuncs() {
 	symUseCount = 0
 	symwrite = 0
 	symwriteAsync = 0
+	symwritev = 0
 }
 
 // HasBatchIOCancel reports whether cuFileBatchIOCancel resolved in the loaded library.
@@ -691,6 +695,11 @@ func HasReadAsync() bool {
 	return Has("cuFileReadAsync")
 }
 
+// HasReadv reports whether cuFileReadv resolved in the loaded library.
+func HasReadv() bool {
+	return Has("cuFileReadv")
+}
+
 // HasSetParameterBool reports whether cuFileSetParameterBool resolved in the loaded library.
 func HasSetParameterBool() bool {
 	return Has("cuFileSetParameterBool")
@@ -759,4 +768,9 @@ func HasWrite() bool {
 // HasWriteAsync reports whether cuFileWriteAsync resolved in the loaded library.
 func HasWriteAsync() bool {
 	return Has("cuFileWriteAsync")
+}
+
+// HasWritev reports whether cuFileWritev resolved in the loaded library.
+func HasWritev() bool {
+	return Has("cuFileWritev")
 }

@@ -133,6 +133,12 @@ type IOEvents struct {
 	Ret    uint
 }
 
+// IOVec represents CUfileIOVec_t.
+type IOVec struct {
+	Base uintptr
+	Len  uint
+}
+
 // OpCounter represents counter structure for tracking operation successes and failures.
 type OpCounter struct {
 	Ok  uint64
@@ -184,6 +190,18 @@ type StatsLevel1 struct {
 	BatchCompletionLatSumUs uint64
 	LastBatchReadBytes      uint64
 	LastBatchWriteBytes     uint64
+	ReadvOps                OpCounter
+	WritevOps               OpCounter
+	ReadvBytes              uint64
+	WritevBytes             uint64
+	ReadvBwBytesPerSec      uint64
+	WritevBwBytesPerSec     uint64
+	ReadvLatAvgUs           uint64
+	WritevLatAvgUs          uint64
+	ReadvOpsPerSec          uint64
+	WritevOpsPerSec         uint64
+	ReadvLatSumUs           uint64
+	WritevLatSumUs          uint64
 }
 
 // StatsLevel2 represents level 2 Statistics: Includes Level 1 plus size histograms and detailed metrics.

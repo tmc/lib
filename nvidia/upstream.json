@@ -2171,7 +2171,7 @@
           "-output",
           "${OUTPUT_DIR}"
         ],
-        "comparison": "All 11 retained generated Go outputs, including generated tests when emitted, equal selected package files. Handwritten files excluded.",
+        "comparison": "Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 08e2a50eb) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests.",
         "cwd": "${CODEGEN_REPO}",
         "dependency_inventory": {
           "argv": [
@@ -2715,19 +2715,24 @@
           },
           {
             "path": "nvidia/cufile/constants.gen.go",
-            "sha256": "4607447f95b192d96bc1373d7d5283afb07047dd32f33881441490a864bb8062"
+            "sha256": "4419f9bf424a0f78e38a72aed0fa6e5460752a94960fecab4275cebb0cde1359"
+          },
+          {
+            "documentation_refresh": "documentation-generation.json",
+            "path": "nvidia/cufile/doc.gen.go",
+            "sha256": "2f9d0fdbfa973dc5c9c732dfa987039bb4c18d1675c0471bb6b04104800554fd"
           },
           {
             "path": "nvidia/cufile/enums.gen.go",
-            "sha256": "00496dc94ec1b29efdfc20b74e2f8461154770f904e2f7d427eb8b7b26551626"
+            "sha256": "733be9cd685bf01521d83e4f7076d25d95b06ec9f586e26f4c11a20d7b75d261"
           },
           {
             "path": "nvidia/cufile/funcs.gen.go",
-            "sha256": "586d0e81482a6d429bbe3f18d011b72d8c3901663922169d566a70402d7f9da0"
+            "sha256": "1818afe434570d48933d0079bba19fdc7a5e642dd21641727b7ed6775b9193a9"
           },
           {
             "path": "nvidia/cufile/handle.gen.go",
-            "sha256": "e3e479a54812fe0d11c29796bae2213002f24770fda1dd5fd8255d1a80199ad3"
+            "sha256": "d28690b8a6a2a76873f514e15d910be9f86375e760481204b960c5085f665166"
           },
           {
             "path": "nvidia/cufile/handles.gen.go",
@@ -2735,11 +2740,11 @@
           },
           {
             "path": "nvidia/cufile/init.gen.go",
-            "sha256": "1dc10a386a6b259958ad799eac1115cf51d2e9aa0e7073e909f8d41b42800030"
+            "sha256": "cf14b7d1e375eb7df3205605f10d272d8f3cee8fbc04795469f934d12695a6ad"
           },
           {
             "path": "nvidia/cufile/layout.gen_test.go",
-            "sha256": "e160c1ef8eb4d96c03593b90c33a8b4b723e2a1179bd806db13ec0ae35463a34"
+            "sha256": "77c6784840541a4ecef9c592d7b502aca356afe9f8daee07ef2a4966be566165"
           },
           {
             "path": "nvidia/cufile/loader.gen_test.go",
@@ -2747,7 +2752,11 @@
           },
           {
             "path": "nvidia/cufile/provenance.gen.go",
-            "sha256": "9d12b3e6ec75319b1ec435235bce2255836519732ad10f5b012e6ee13338c56b"
+            "sha256": "230df4079724c3593d0870cd72fc2d58076f247397cb0564189ec96c13dfa170"
+          },
+          {
+            "path": "nvidia/cufile/provenance.json",
+            "sha256": "7fd7b877e8c5b6bb6b85e66663d35efc4e4b217463f9ccfa3817d1eb8c282a8f"
           },
           {
             "path": "nvidia/cufile/result.gen.go",
@@ -2755,16 +2764,11 @@
           },
           {
             "path": "nvidia/cufile/structs.gen.go",
-            "sha256": "eb8cd3389f71aa5e9c8c9047aa0a3a7eae8be699ffa7ffafd0c5e31d8d8784b2"
+            "sha256": "d7adb920703641a0bb67d97a9a80a772b5dac33cf67185ab9fc11084e7b18308"
           },
           {
             "path": "nvidia/cufile/types.gen.go",
             "sha256": "e7352388489c42f5bc2abc809c751b202839eff9e77d894c778fd3efe5d5ea97"
-          },
-          {
-            "documentation_refresh": "documentation-generation.json",
-            "path": "nvidia/cufile/doc.gen.go",
-            "sha256": "2f9d0fdbfa973dc5c9c732dfa987039bb4c18d1675c0471bb6b04104800554fd"
           }
         ],
         "toolchain": {
@@ -3349,21 +3353,21 @@
       "header": {
         "path": "libcufile/cufile.h",
         "repository": "headers",
-        "sha256": "1cffa2c536842568ddd361ca65c5f61a616f18844ce42071736a38e46e9cd791"
+        "sha256": "4a4751e238ccb28f9197248d9887eea108d735fa7bd7ec08fad3e5dcb36fca46"
       },
       "header_dependencies": [
         {
           "path": "driver/cuda.h",
           "repository": "headers",
-          "sha256": "673873a292718591d75ea3c2e65330b1f8f8278eac3c96b32245418fb0817851"
+          "sha256": "7a79d67ca888061b1dfbe4739b51ad64f85a2f3ad874947ce09b2c635b4c7072"
         },
         {
           "path": "libcufile/cufile.h",
           "repository": "headers",
-          "sha256": "1cffa2c536842568ddd361ca65c5f61a616f18844ce42071736a38e46e9cd791"
+          "sha256": "4a4751e238ccb28f9197248d9887eea108d735fa7bd7ec08fad3e5dcb36fca46"
         }
       ],
-      "note": "Regenerated 2026-09-08 from the recorded recipe. The only change is the Linux candidate list, which no longer ends with the unversioned libcufile.so; see the soname-pinning note in the cufft entry. Exported API is unchanged.",
+      "note": "Regenerated 2026-09-08 from the recorded recipe. The only change is the Linux candidate list, which no longer ends with the unversioned libcufile.so; see the soname-pinning note in the cufft entry. Exported API is unchanged. Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 08e2a50eb) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests.",
       "package": "github.com/tmc/lib/nvidia/cufile",
       "repositories": {
         "codegen": {
@@ -3373,8 +3377,8 @@
           "note": "Regenerated at this commit for Go-style names (Get dropped, receiver prefixes trimmed, lowercase parameters), typed flags enums and []byte image parameters. Restamped at libgen 72ec663, which changed an internal/ffigen source; output unchanged. Restamped at libgen 8da282f, which changed an internal/ffigen source; output unchanged. Restamped at libgen 3a98258, which changed a generator source; output unchanged. Restamped at libgen 8d0f6db, which changed a generator source; output unchanged. Restamped at libgen 4d9ccca, which changed a generator source; output unchanged. Restamped at libgen de368ea, which changed a generator source; output unchanged. Restamped at libgen 80aa768, which changed a generator source; output unchanged. Restamped at libgen 8cdab9e, which changed a generator source; output unchanged. Restamped at libgen d99589a, which changed a generator source; output unchanged. Regenerated at libgen bc4b7c9: constants.gen.go binds the cuFile flag, length and error-base macros. Regenerated at libgen f14ae40 to drop scraped page chrome. Regenerated at libgen 266be11: out-params become results, driver.Dims, MemAlloc[T], nvrtc.Header. Regenerated at libgen 93cb27c: device pointers as driver.DevicePtr, streams as driver.Stream. regenerate at libgen 4222a55 regenerate at libgen 65f4987 regenerate at libgen b64b685 regenerate at libgen 50579d6 regenerate at libgen 99b3dcb regenerate at libgen 0b6b362 regenerate at libgen 143fa41 regenerate at libgen e987d3a regenerate at libgen cb1116d regenerate at libgen fd74952f regenerate at libgen 8f63c92d regenerate at libgen ebad1633 regenerate at libgen dcfe7f39 regenerate at libgen 294fc372 regenerate at libgen b3dc359c Regenerated at libgen 446fae66: 8-byte integer structs call through ffi."
         },
         "headers": {
-          "commit": "a524c5ddc49f271aa2e0033d07de0c2b1920e835",
-          "tree": "91eadfc9e1d548a1c0688375bbb431f8e8847cc0",
+          "commit": "08e2a50ebb975d5e58e49cda3f8007963c70912d",
+          "tree": "c324a95f9a36945749120ea44571a41c702e81d2",
           "url": "https://github.com/tmc/cuda-headers.git"
         }
       },

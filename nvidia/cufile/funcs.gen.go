@@ -48,6 +48,7 @@ var (
 	symhandleRegister                       uintptr
 	symread                                 uintptr
 	symreadAsync                            uintptr
+	symreadv                                uintptr
 	symSetParameterBool                     uintptr
 	symSetParameterGpuBounceBufferSlabArray uintptr
 	symSetParameterPosixPoolSlabArray       uintptr
@@ -62,6 +63,7 @@ var (
 	symUseCount                             uintptr
 	symwrite                                uintptr
 	symwriteAsync                           uintptr
+	symwritev                               uintptr
 )
 
 // The ffiCall and ffiCallWidths funnels hand a call to github.com/tmc/lib/nvidia/internal/ffi.
@@ -399,6 +401,12 @@ func fnreadAsync(a0 Handle, a1 uintptr, a2 *uint, a3 *int64, a4 *int64, a5 *int6
 	return *(*Error)(unsafe.Pointer(&r1))
 }
 
+// fnreadv calls cuFileReadv.
+func fnreadv(a0 Handle, a1 *IOVec, a2 uint, a3 int64, a4 uint32) int64 {
+	r1, _ := ffiCallWidths5(symreadv, 0, 0x300, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(a2), uintptr(a3), uintptr(a4))
+	return int64(r1)
+}
+
 // fnSetParameterBool calls cuFileSetParameterBool.
 func fnSetParameterBool(a0 CUFileBoolConfigParameter, a1 bool) Error {
 	r1, _ := ffiCallWidths2(symSetParameterBool, 0, 0x7, uintptr(a0), ffiBool(a1))
@@ -481,6 +489,12 @@ func fnwrite(a0 Handle, a1 uintptr, a2 uint, a3 int64, a4 int64) (int64, int32) 
 func fnwriteAsync(a0 Handle, a1 uintptr, a2 *uint, a3 *int64, a4 *int64, a5 *int64, a6 driver.Stream) Error {
 	r1, _ := ffiCall7(symwriteAsync, 0, uintptr(a0), uintptr(a1), uintptr(unsafe.Pointer(a2)), uintptr(unsafe.Pointer(a3)), uintptr(unsafe.Pointer(a4)), uintptr(unsafe.Pointer(a5)), uintptr(a6))
 	return *(*Error)(unsafe.Pointer(&r1))
+}
+
+// fnwritev calls cuFileWritev.
+func fnwritev(a0 Handle, a1 *IOVec, a2 uint, a3 int64, a4 uint32) int64 {
+	r1, _ := ffiCallWidths5(symwritev, 0, 0x300, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(a2), uintptr(a3), uintptr(a4))
+	return int64(r1)
 }
 
 // These types travel as one 8-byte integer word. Each line fails to
@@ -1365,6 +1379,17 @@ func readAsync(fh Handle, bufPtrBase uintptr, sizeP *uint, fileOffsetP *int64, b
 	return toError(fnreadAsync(fh, bufPtrBase, sizeP, fileOffsetP, bufPtrOffsetP, bytesReadP, stream), "cuFileReadAsync")
 }
 
+// readv wraps cuFileReadv.
+// The error reports an unavailable library or symbol.
+func readv(fh Handle, iov *IOVec, iovcnt uint, fileOffset int64, flags uint32) (int64, error) {
+	if err := checkLibSym("cuFileReadv"); err != nil {
+		var zero int64
+		return zero, err
+	}
+	_result := fnreadv(fh, iov, iovcnt, fileOffset, flags)
+	return _result, nil
+}
+
 // SetParameterBool allows setting of cuFile configuration parameters in a program.
 //
 // Based on the parameter type, the corresponding API can be chosen.
@@ -1656,4 +1681,15 @@ func writeAsync(fh Handle, bufPtrBase uintptr, sizeP *uint, fileOffsetP *int64, 
 		return err
 	}
 	return toError(fnwriteAsync(fh, bufPtrBase, sizeP, fileOffsetP, bufPtrOffsetP, bytesWrittenP, stream), "cuFileWriteAsync")
+}
+
+// writev wraps cuFileWritev.
+// The error reports an unavailable library or symbol.
+func writev(fh Handle, iov *IOVec, iovcnt uint, fileOffset int64, flags uint32) (int64, error) {
+	if err := checkLibSym("cuFileWritev"); err != nil {
+		var zero int64
+		return zero, err
+	}
+	_result := fnwritev(fh, iov, iovcnt, fileOffset, flags)
+	return _result, nil
 }

@@ -18,10 +18,20 @@ const (
 	P2PFlagNvfs P2PFlags = 2
 	// P2PFlagPciP2pdma is CU_FILE_P2P_FLAG_PCI_P2PDMA.
 	P2PFlagPciP2pdma P2PFlags = 1
+	// RdmaErrBase is CU_FILE_RDMA_ERR_BASE. RDMA-specific error codes.
+	//
+	// These error codes are used between cuObject and cuFile layers to signal QP reset conditions. Base: 6000 (separate from CUFILEOP_BASE_ERR = 5000).
+	RdmaErrBase = 6000
 	// RdmaRegister is CU_FILE_RDMA_REGISTER.
 	RdmaRegister = 1
 	// RdmaRelaxedOrdering is CU_FILE_RDMA_RELAXED_ORDERING.
 	RdmaRelaxedOrdering = 2
+	// RdmaResetToken is CU_FILE_RDMA_RESET_TOKEN. QP reset requested (triggers reset action).
+	RdmaResetToken = 6001
+	// RdmaResetTokenFailed is CU_FILE_RDMA_RESET_TOKEN_FAILED. QP reset failed.
+	RdmaResetTokenFailed = 6002
+	// RdmaSuccess is CU_FILE_RDMA_SUCCESS. RDMA operation succeeded.
+	RdmaSuccess = 0
 	// StreamFixedBufOffset is CU_FILE_STREAM_FIXED_BUF_OFFSET. buffer pointer offset is set at submission time.
 	StreamFixedBufOffset = 1
 	// StreamFixedFileOffset is CU_FILE_STREAM_FIXED_FILE_OFFSET. file offset is set at submission time.

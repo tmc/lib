@@ -234,10 +234,11 @@ func (e DriverStatusFlags) String() string {
 type DriverControlFlags int32
 
 const (
-	UsePollMode     DriverControlFlags = 0 // !< use POLL mode. properties.use_poll_mode
-	AllowCompatMode DriverControlFlags = 1 // !< allow COMPATIBILITY mode. properties.allow_compat_mode
-	PosixIoMode     DriverControlFlags = 2 // !< Vanilla posix io mode. properties.posix_io_mode
-	FallbackIoMode  DriverControlFlags = 4 // !< Fallback io mode. properties.gds_fallback_io
+	UsePollMode        DriverControlFlags = 0                  // !< use POLL mode. properties.use_poll_mode
+	AllowCompatMode    DriverControlFlags = 1                  // !< allow COMPATIBILITY mode. properties.allow_compat_mode
+	VanillaPosixIoMode DriverControlFlags = 2                  // !< Vanilla posix io mode. properties.vanilla_posix_io_mode
+	PosixIoMode        DriverControlFlags = VanillaPosixIoMode // !< alias for backward compatibility
+	FallbackIoMode     DriverControlFlags = 4                  // !< Fallback io mode. properties.gds_fallback_io
 )
 
 // String returns the constant name, or a numeric representation for unknown values.
@@ -247,8 +248,8 @@ func (e DriverControlFlags) String() string {
 		return "UsePollMode"
 	case AllowCompatMode:
 		return "AllowCompatMode"
-	case PosixIoMode:
-		return "PosixIoMode"
+	case VanillaPosixIoMode:
+		return "VanillaPosixIoMode"
 	case FallbackIoMode:
 		return "FallbackIoMode"
 	}
@@ -467,6 +468,8 @@ const (
 	CufileParamForceOdirectMode            CUFileBoolConfigParameter = 9
 	CufileParamSkipTopologyDetection       CUFileBoolConfigParameter = 10
 	CufileParamStreamMemopsBypass          CUFileBoolConfigParameter = 11
+	CufileParamPropertiesPosixIoMode       CUFileBoolConfigParameter = 12
+	CufileParamGdsFallbackIo               CUFileBoolConfigParameter = 13
 )
 
 // String returns the constant name, or a numeric representation for unknown values.
@@ -496,6 +499,10 @@ func (e CUFileBoolConfigParameter) String() string {
 		return "CufileParamSkipTopologyDetection"
 	case CufileParamStreamMemopsBypass:
 		return "CufileParamStreamMemopsBypass"
+	case CufileParamPropertiesPosixIoMode:
+		return "CufileParamPropertiesPosixIoMode"
+	case CufileParamGdsFallbackIo:
+		return "CufileParamGdsFallbackIo"
 	}
 	return fmt.Sprintf("CUFileBoolConfigParameter(%d)", e)
 }
@@ -507,6 +514,7 @@ const (
 	CufileParamLoggingLevel   CUFileStringConfigParameter = 0
 	CufileParamEnvLogfilePath CUFileStringConfigParameter = 1
 	CufileParamLogDir         CUFileStringConfigParameter = 2
+	CufileParamRdmaTransport  CUFileStringConfigParameter = 3
 )
 
 // String returns the constant name, or a numeric representation for unknown values.
@@ -518,6 +526,8 @@ func (e CUFileStringConfigParameter) String() string {
 		return "CufileParamEnvLogfilePath"
 	case CufileParamLogDir:
 		return "CufileParamLogDir"
+	case CufileParamRdmaTransport:
+		return "CufileParamRdmaTransport"
 	}
 	return fmt.Sprintf("CUFileStringConfigParameter(%d)", e)
 }

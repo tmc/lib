@@ -228,6 +228,18 @@ func TestGeneratedLayouts(t *testing.T) {
 	if got := unsafe.Offsetof(IOEvents{}.Ret); got != 16 {
 		t.Errorf("offsetof(IOEvents.Ret) = %d, want 16", got)
 	}
+	if got := unsafe.Sizeof(IOVec{}); got != 16 {
+		t.Errorf("sizeof(IOVec) = %d, want 16", got)
+	}
+	if got := unsafe.Alignof(IOVec{}); got != 8 {
+		t.Errorf("alignof(IOVec) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(IOVec{}.Base); got != 0 {
+		t.Errorf("offsetof(IOVec.Base) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(IOVec{}.Len); got != 8 {
+		t.Errorf("offsetof(IOVec.Len) = %d, want 8", got)
+	}
 	if got := unsafe.Sizeof(OpCounter{}); got != 16 {
 		t.Errorf("sizeof(OpCounter) = %d, want 16", got)
 	}
@@ -240,8 +252,8 @@ func TestGeneratedLayouts(t *testing.T) {
 	if got := unsafe.Offsetof(OpCounter{}.Err); got != 8 {
 		t.Errorf("offsetof(OpCounter.Err) = %d, want 8", got)
 	}
-	if got := unsafe.Sizeof(StatsLevel1{}); got != 512 {
-		t.Errorf("sizeof(StatsLevel1) = %d, want 512", got)
+	if got := unsafe.Sizeof(StatsLevel1{}); got != 624 {
+		t.Errorf("sizeof(StatsLevel1) = %d, want 624", got)
 	}
 	if got := unsafe.Alignof(StatsLevel1{}); got != 8 {
 		t.Errorf("alignof(StatsLevel1) = %d, want 8", got)
@@ -375,8 +387,44 @@ func TestGeneratedLayouts(t *testing.T) {
 	if got := unsafe.Offsetof(StatsLevel1{}.LastBatchWriteBytes); got != 504 {
 		t.Errorf("offsetof(StatsLevel1.LastBatchWriteBytes) = %d, want 504", got)
 	}
-	if got := unsafe.Sizeof(StatsLevel2{}); got != 1024 {
-		t.Errorf("sizeof(StatsLevel2) = %d, want 1024", got)
+	if got := unsafe.Offsetof(StatsLevel1{}.ReadvOps); got != 512 {
+		t.Errorf("offsetof(StatsLevel1.ReadvOps) = %d, want 512", got)
+	}
+	if got := unsafe.Offsetof(StatsLevel1{}.WritevOps); got != 528 {
+		t.Errorf("offsetof(StatsLevel1.WritevOps) = %d, want 528", got)
+	}
+	if got := unsafe.Offsetof(StatsLevel1{}.ReadvBytes); got != 544 {
+		t.Errorf("offsetof(StatsLevel1.ReadvBytes) = %d, want 544", got)
+	}
+	if got := unsafe.Offsetof(StatsLevel1{}.WritevBytes); got != 552 {
+		t.Errorf("offsetof(StatsLevel1.WritevBytes) = %d, want 552", got)
+	}
+	if got := unsafe.Offsetof(StatsLevel1{}.ReadvBwBytesPerSec); got != 560 {
+		t.Errorf("offsetof(StatsLevel1.ReadvBwBytesPerSec) = %d, want 560", got)
+	}
+	if got := unsafe.Offsetof(StatsLevel1{}.WritevBwBytesPerSec); got != 568 {
+		t.Errorf("offsetof(StatsLevel1.WritevBwBytesPerSec) = %d, want 568", got)
+	}
+	if got := unsafe.Offsetof(StatsLevel1{}.ReadvLatAvgUs); got != 576 {
+		t.Errorf("offsetof(StatsLevel1.ReadvLatAvgUs) = %d, want 576", got)
+	}
+	if got := unsafe.Offsetof(StatsLevel1{}.WritevLatAvgUs); got != 584 {
+		t.Errorf("offsetof(StatsLevel1.WritevLatAvgUs) = %d, want 584", got)
+	}
+	if got := unsafe.Offsetof(StatsLevel1{}.ReadvOpsPerSec); got != 592 {
+		t.Errorf("offsetof(StatsLevel1.ReadvOpsPerSec) = %d, want 592", got)
+	}
+	if got := unsafe.Offsetof(StatsLevel1{}.WritevOpsPerSec); got != 600 {
+		t.Errorf("offsetof(StatsLevel1.WritevOpsPerSec) = %d, want 600", got)
+	}
+	if got := unsafe.Offsetof(StatsLevel1{}.ReadvLatSumUs); got != 608 {
+		t.Errorf("offsetof(StatsLevel1.ReadvLatSumUs) = %d, want 608", got)
+	}
+	if got := unsafe.Offsetof(StatsLevel1{}.WritevLatSumUs); got != 616 {
+		t.Errorf("offsetof(StatsLevel1.WritevLatSumUs) = %d, want 616", got)
+	}
+	if got := unsafe.Sizeof(StatsLevel2{}); got != 1136 {
+		t.Errorf("sizeof(StatsLevel2) = %d, want 1136", got)
 	}
 	if got := unsafe.Alignof(StatsLevel2{}); got != 8 {
 		t.Errorf("alignof(StatsLevel2) = %d, want 8", got)
@@ -384,11 +432,11 @@ func TestGeneratedLayouts(t *testing.T) {
 	if got := unsafe.Offsetof(StatsLevel2{}.Basic); got != 0 {
 		t.Errorf("offsetof(StatsLevel2.Basic) = %d, want 0", got)
 	}
-	if got := unsafe.Offsetof(StatsLevel2{}.ReadSizeKbHist); got != 512 {
-		t.Errorf("offsetof(StatsLevel2.ReadSizeKbHist) = %d, want 512", got)
+	if got := unsafe.Offsetof(StatsLevel2{}.ReadSizeKbHist); got != 624 {
+		t.Errorf("offsetof(StatsLevel2.ReadSizeKbHist) = %d, want 624", got)
 	}
-	if got := unsafe.Offsetof(StatsLevel2{}.WriteSizeKbHist); got != 768 {
-		t.Errorf("offsetof(StatsLevel2.WriteSizeKbHist) = %d, want 768", got)
+	if got := unsafe.Offsetof(StatsLevel2{}.WriteSizeKbHist); got != 880 {
+		t.Errorf("offsetof(StatsLevel2.WriteSizeKbHist) = %d, want 880", got)
 	}
 	if got := unsafe.Sizeof(PerGpuStats{}); got != 248 {
 		t.Errorf("sizeof(PerGpuStats) = %d, want 248", got)
@@ -486,8 +534,8 @@ func TestGeneratedLayouts(t *testing.T) {
 	if got := unsafe.Offsetof(PerGpuStats{}.RegBytes); got != 240 {
 		t.Errorf("offsetof(PerGpuStats.RegBytes) = %d, want 240", got)
 	}
-	if got := unsafe.Sizeof(StatsLevel3{}); got != 5000 {
-		t.Errorf("sizeof(StatsLevel3) = %d, want 5000", got)
+	if got := unsafe.Sizeof(StatsLevel3{}); got != 5112 {
+		t.Errorf("sizeof(StatsLevel3) = %d, want 5112", got)
 	}
 	if got := unsafe.Alignof(StatsLevel3{}); got != 8 {
 		t.Errorf("alignof(StatsLevel3) = %d, want 8", got)
@@ -495,11 +543,11 @@ func TestGeneratedLayouts(t *testing.T) {
 	if got := unsafe.Offsetof(StatsLevel3{}.Detailed); got != 0 {
 		t.Errorf("offsetof(StatsLevel3.Detailed) = %d, want 0", got)
 	}
-	if got := unsafe.Offsetof(StatsLevel3{}.NumGpus); got != 1024 {
-		t.Errorf("offsetof(StatsLevel3.NumGpus) = %d, want 1024", got)
+	if got := unsafe.Offsetof(StatsLevel3{}.NumGpus); got != 1136 {
+		t.Errorf("offsetof(StatsLevel3.NumGpus) = %d, want 1136", got)
 	}
-	if got := unsafe.Offsetof(StatsLevel3{}.PerGpuStats); got != 1032 {
-		t.Errorf("offsetof(StatsLevel3.PerGpuStats) = %d, want 1032", got)
+	if got := unsafe.Offsetof(StatsLevel3{}.PerGpuStats); got != 1144 {
+		t.Errorf("offsetof(StatsLevel3.PerGpuStats) = %d, want 1144", got)
 	}
 }
 
