@@ -175,10 +175,12 @@ func TestGoldenBuildsFor(t *testing.T) {
 		t.Fatalf("no golden kernels: %v", err)
 	}
 	wgmma := map[string]bool{
-		"moe8_e4m3_ws.cu":           true,
-		"moe8_moe_w13_ws.cu":        true,
-		"moe8_prefill_qkv_ws.cu":    true,
-		"moe8_prefill_qkv_wgmma.cu": true,
+		"moe8_e4m3_ws.cu":               true,
+		"moe8_moe_w13_ws.cu":            true,
+		"moe8_moe_w13_ws_2w.cu":         true,
+		"moe8_moe_w13_ws_2w_compact.cu": true,
+		"moe8_prefill_qkv_ws.cu":        true,
+		"moe8_prefill_qkv_wgmma.cu":     true,
 	}
 	for _, f := range files {
 		src, err := os.ReadFile(f)
