@@ -126,21 +126,45 @@ type IKETTrace struct {
 	TimerResolutionNs uint64                `json:"timer_resolution_ns,omitempty"`
 }
 
-// IKETLaunch holds the range and marker events recorded for a single kernel launch.
+// IKETLaunch holds the range, marker, and warp lifetime events recorded for a
+// single kernel launch.
 type IKETLaunch struct {
-	LaunchID   int          `json:"launch_id"`
-	KernelName string       `json:"kernel_name"`
-	Ranges     []IKETRange  `json:"ranges"`
-	Markers    []IKETMarker `json:"markers"`
+	LaunchID      int                `json:"launch_id"`
+	GridID        int                `json:"grid_id,omitempty"`
+	KernelName    string             `json:"kernel_name"`
+	Ranges        []IKETRange        `json:"ranges"`
+	Markers       []IKETMarker       `json:"markers"`
+	WarpLifetimes []IKETWarpLifetime `json:"warp_lifetimes,omitempty"`
 }
 
 // IKETRange represents a paired start/end stage interval in an IKET trace.
 type IKETRange struct {
+	LocationID     int                 `json:"location_id"`
+	StartTs        uint64              `json:"start_ts"`
+	EndTs          uint64              `json:"end_ts"`
+	DurNs          uint64              `json:"dur_ns"`
+	RegionID       int                 `json:"region_id"`
+	InternalEvents []IKETInternalEvent `json:"internal_events,omitempty"`
+	PayloadType    int                 `json:"payload_type,omitempty"`
+	PayloadVal     string              `json:"payload_val,omitempty"`
+}
+
+// IKETInternalEvent represents an internal tracer event within an [IKETRange]
+// (such as "smem_flush_start" or "smem_flush_end").
+type IKETInternalEvent struct {
+	Timestamp   uint64 `json:"timestamp"`
+	EventID     int    `json:"event_id"`
+	Name        string `json:"name,omitempty"`
+	PayloadType int    `json:"payload_type,omitempty"`
+	PayloadVal  string `json:"payload_val,omitempty"`
+}
+
+// IKETWarpLifetime records the earliest and latest timestamp observed on a
+// warp in an [IKETLaunch] (from iket_warp_begin and iket_warp_end).
+type IKETWarpLifetime struct {
 	LocationID int    `json:"location_id"`
 	StartTs    uint64 `json:"start_ts"`
 	EndTs      uint64 `json:"end_ts"`
-	DurNs      uint64 `json:"dur_ns"`
-	RegionID   int    `json:"region_id"`
 }
 
 // IKETLocation identifies the hardware execution coordinates of an IKET track.
@@ -154,9 +178,11 @@ type IKETLocation struct {
 
 // IKETMarker represents an instantaneous marker event in an IKET trace.
 type IKETMarker struct {
-	LocationID int    `json:"location_id"`
-	Timestamp  uint64 `json:"ts"`
-	RegionID   int    `json:"region_id"`
+	LocationID  int    `json:"location_id"`
+	Timestamp   uint64 `json:"ts"`
+	RegionID    int    `json:"region_id"`
+	PayloadType int    `json:"payload_type,omitempty"`
+	PayloadVal  string `json:"payload_val,omitempty"`
 }
 
 // IKETOptions configures OTLP child span synthesis for IKET stage spans.
@@ -286,6 +312,40 @@ func decodeIKETJSON(raw []byte) (*IKETTrace, error) {
 		StringTable []string `json:"stringTable"`
 	}
 	if err := json.Unmarshal(raw, &probe); err == nil && probe.StringTable != nil {
+		type cutlassInternalEvent struct {
+			Timestamp   uint64          `json:"timestamp"`
+			EventID     int             `json:"eventId"`
+			PayloadType int             `json:"payloadType"`
+			PayloadVal  json.RawMessage `json:"payloadVal"`
+		}
+		type cutlassRange struct {
+			RangeNameIdx   int                    `json:"rangeNameIdx"`
+			StartTs        uint64                 `json:"startTs"`
+			EndTs          uint64                 `json:"endTs"`
+			WarpLocIdxs    []int                  `json:"warpLocIdxs"`
+			InternalEvents []cutlassInternalEvent `json:"internalEvents"`
+			PayloadType    int                    `json:"payloadType"`
+			PayloadVal     json.RawMessage        `json:"payloadVal"`
+		}
+		type cutlassMarker struct {
+			MarkerNameIdx int             `json:"markerNameIdx"`
+			Timestamp     uint64          `json:"timestamp"`
+			LocIdx        int             `json:"locIdx"`
+			PayloadType   int             `json:"payloadType"`
+			PayloadVal    json.RawMessage `json:"payloadVal"`
+		}
+		type cutlassWarpLifetime struct {
+			StartTs uint64 `json:"startTs"`
+			EndTs   uint64 `json:"endTs"`
+			LocIdx  int    `json:"locIdx"`
+		}
+		type cutlassLaunch struct {
+			GridID        int                   `json:"gridId"`
+			KernelName    string                `json:"kernelName"`
+			Ranges        []cutlassRange        `json:"ranges"`
+			Markers       []cutlassMarker       `json:"markers"`
+			WarpLifetimes []cutlassWarpLifetime `json:"warpLifetimes"`
+		}
 		var ct struct {
 			StringTable   []string `json:"stringTable"`
 			LocationTable []struct {
@@ -293,21 +353,9 @@ func decodeIKETJSON(raw []byte) (*IKETTrace, error) {
 				CTAID  [3]int `json:"ctaId"`
 				WarpID int    `json:"warpId"`
 			} `json:"locationTable"`
-			Launches []struct {
-				KernelName string `json:"kernelName"`
-				Ranges     []struct {
-					RangeNameIdx int    `json:"rangeNameIdx"`
-					StartTs      uint64 `json:"startTs"`
-					EndTs        uint64 `json:"endTs"`
-					WarpLocIdxs  []int  `json:"warpLocIdxs"`
-				} `json:"ranges"`
-				Markers []struct {
-					MarkerNameIdx int    `json:"markerNameIdx"`
-					Timestamp     uint64 `json:"timestamp"`
-					LocIdx        int    `json:"locIdx"`
-				} `json:"markers"`
-			} `json:"launches"`
-			XLib *struct {
+			Launches      []cutlassLaunch            `json:"launches"`
+			GraphLaunches map[string][]cutlassLaunch `json:"graphLaunches"`
+			XLib          *struct {
 				TimerResolutionNs uint64 `json:"timerResolutionNs"`
 			} `json:"x-lib"`
 		}
@@ -333,7 +381,18 @@ func decodeIKETJSON(raw []byte) (*IKETTrace, error) {
 				Warp:  loc.WarpID,
 			}
 		}
-		for li, l := range ct.Launches {
+		rawPayloadStr := func(rm json.RawMessage) string {
+			s := strings.TrimSpace(string(rm))
+			if s == "" || s == "null" {
+				return ""
+			}
+			var unquoted string
+			if err := json.Unmarshal(rm, &unquoted); err == nil {
+				return unquoted
+			}
+			return s
+		}
+		convertCutlassLaunch := func(key string, launchID int, l cutlassLaunch) {
 			var ranges []IKETRange
 			for _, r := range l.Ranges {
 				locID := 0
@@ -344,28 +403,67 @@ func decodeIKETJSON(raw []byte) (*IKETTrace, error) {
 				if r.EndTs >= r.StartTs {
 					dur = r.EndTs - r.StartTs
 				}
+				var ies []IKETInternalEvent
+				for _, ie := range r.InternalEvents {
+					ies = append(ies, IKETInternalEvent{
+						Timestamp:   ie.Timestamp,
+						EventID:     ie.EventID,
+						PayloadType: ie.PayloadType,
+						PayloadVal:  rawPayloadStr(ie.PayloadVal),
+					})
+				}
 				ranges = append(ranges, IKETRange{
-					LocationID: locID,
-					StartTs:    r.StartTs,
-					EndTs:      r.EndTs,
-					DurNs:      dur,
-					RegionID:   r.RangeNameIdx,
+					LocationID:     locID,
+					StartTs:        r.StartTs,
+					EndTs:          r.EndTs,
+					DurNs:          dur,
+					RegionID:       r.RangeNameIdx,
+					InternalEvents: ies,
+					PayloadType:    r.PayloadType,
+					PayloadVal:     rawPayloadStr(r.PayloadVal),
 				})
 			}
 			var markers []IKETMarker
 			for _, m := range l.Markers {
 				markers = append(markers, IKETMarker{
-					LocationID: m.LocIdx,
-					Timestamp:  m.Timestamp,
-					RegionID:   m.MarkerNameIdx,
+					LocationID:  m.LocIdx,
+					Timestamp:   m.Timestamp,
+					RegionID:    m.MarkerNameIdx,
+					PayloadType: m.PayloadType,
+					PayloadVal:  rawPayloadStr(m.PayloadVal),
 				})
 			}
-			key := strconv.Itoa(li)
+			var lifetimes []IKETWarpLifetime
+			for _, wl := range l.WarpLifetimes {
+				lifetimes = append(lifetimes, IKETWarpLifetime{
+					LocationID: wl.LocIdx,
+					StartTs:    wl.StartTs,
+					EndTs:      wl.EndTs,
+				})
+			}
 			t.Launches[key] = IKETLaunch{
-				LaunchID:   li,
-				KernelName: l.KernelName,
-				Ranges:     ranges,
-				Markers:    markers,
+				LaunchID:      launchID,
+				GridID:        l.GridID,
+				KernelName:    l.KernelName,
+				Ranges:        ranges,
+				Markers:       markers,
+				WarpLifetimes: lifetimes,
+			}
+		}
+		for li, l := range ct.Launches {
+			convertCutlassLaunch(strconv.Itoa(li), li, l)
+		}
+		if len(ct.GraphLaunches) > 0 {
+			gKeys := make([]string, 0, len(ct.GraphLaunches))
+			for gk := range ct.GraphLaunches {
+				gKeys = append(gKeys, gk)
+			}
+			sort.Strings(gKeys)
+			for _, gk := range gKeys {
+				for i, l := range ct.GraphLaunches[gk] {
+					key := fmt.Sprintf("graph_%s_%d", gk, i)
+					convertCutlassLaunch(key, len(t.Launches), l)
+				}
 			}
 		}
 		if err := validateIKETTrace(t); err != nil {
@@ -437,10 +535,30 @@ func coerceCUTLASSTraceReflect(rv reflect.Value) (*IKETTrace, bool, error) {
 		t.LocationTable[i] = loc
 	}
 
+	extractPayload := func(v reflect.Value) (int, string) {
+		var pType int
+		var pVal string
+		if pt := v.FieldByName("PayloadType"); pt.IsValid() {
+			if pt.CanInt() {
+				pType = int(pt.Int())
+			} else if pt.CanUint() {
+				pType = int(pt.Uint())
+			}
+		}
+		if pv := v.FieldByName("PayloadVal"); pv.IsValid() && pv.Kind() == reflect.String {
+			pVal = pv.String()
+		}
+		return pType, pVal
+	}
+
 	convertLaunch := func(key string, launchID int, lv reflect.Value) {
 		var kName string
 		if f := lv.FieldByName("KernelName"); f.IsValid() && f.Kind() == reflect.String {
 			kName = f.String()
+		}
+		var gridID int
+		if f := lv.FieldByName("GridID"); f.IsValid() && f.CanInt() {
+			gridID = int(f.Int())
 		}
 		var ranges []IKETRange
 		if rf := lv.FieldByName("Ranges"); rf.IsValid() && rf.Kind() == reflect.Slice {
@@ -459,12 +577,29 @@ func coerceCUTLASSTraceReflect(rv reflect.Value) (*IKETTrace, bool, error) {
 				if endTs >= startTs {
 					dur = endTs - startTs
 				}
+				var ies []IKETInternalEvent
+				if ief := r.FieldByName("InternalEvents"); ief.IsValid() && ief.Kind() == reflect.Slice {
+					for k := 0; k < ief.Len(); k++ {
+						ie := ief.Index(k)
+						iePType, iePVal := extractPayload(ie)
+						ies = append(ies, IKETInternalEvent{
+							Timestamp:   ie.FieldByName("Timestamp").Uint(),
+							EventID:     int(ie.FieldByName("EventID").Int()),
+							PayloadType: iePType,
+							PayloadVal:  iePVal,
+						})
+					}
+				}
+				rPType, rPVal := extractPayload(r)
 				ranges = append(ranges, IKETRange{
-					LocationID: locID,
-					StartTs:    startTs,
-					EndTs:      endTs,
-					DurNs:      dur,
-					RegionID:   regID,
+					LocationID:     locID,
+					StartTs:        startTs,
+					EndTs:          endTs,
+					DurNs:          dur,
+					RegionID:       regID,
+					InternalEvents: ies,
+					PayloadType:    rPType,
+					PayloadVal:     rPVal,
 				})
 			}
 		}
@@ -472,18 +607,34 @@ func coerceCUTLASSTraceReflect(rv reflect.Value) (*IKETTrace, bool, error) {
 		if mf := lv.FieldByName("Markers"); mf.IsValid() && mf.Kind() == reflect.Slice {
 			for j := 0; j < mf.Len(); j++ {
 				m := mf.Index(j)
+				mPType, mPVal := extractPayload(m)
 				markers = append(markers, IKETMarker{
-					LocationID: int(m.FieldByName("LocIdx").Int()),
-					Timestamp:  m.FieldByName("Timestamp").Uint(),
-					RegionID:   int(m.FieldByName("MarkerNameIdx").Int()),
+					LocationID:  int(m.FieldByName("LocIdx").Int()),
+					Timestamp:   m.FieldByName("Timestamp").Uint(),
+					RegionID:    int(m.FieldByName("MarkerNameIdx").Int()),
+					PayloadType: mPType,
+					PayloadVal:  mPVal,
+				})
+			}
+		}
+		var lifetimes []IKETWarpLifetime
+		if wlf := lv.FieldByName("WarpLifetimes"); wlf.IsValid() && wlf.Kind() == reflect.Slice {
+			for j := 0; j < wlf.Len(); j++ {
+				wl := wlf.Index(j)
+				lifetimes = append(lifetimes, IKETWarpLifetime{
+					LocationID: int(wl.FieldByName("LocIdx").Int()),
+					StartTs:    wl.FieldByName("StartTs").Uint(),
+					EndTs:      wl.FieldByName("EndTs").Uint(),
 				})
 			}
 		}
 		t.Launches[key] = IKETLaunch{
-			LaunchID:   launchID,
-			KernelName: kName,
-			Ranges:     ranges,
-			Markers:    markers,
+			LaunchID:      launchID,
+			GridID:        gridID,
+			KernelName:    kName,
+			Ranges:        ranges,
+			Markers:       markers,
+			WarpLifetimes: lifetimes,
 		}
 	}
 
@@ -491,10 +642,14 @@ func coerceCUTLASSTraceReflect(rv reflect.Value) (*IKETTrace, bool, error) {
 		convertLaunch(strconv.Itoa(i), i, launchesField.Index(i))
 	}
 	if gf := rv.FieldByName("GraphLaunches"); gf.IsValid() && gf.Kind() == reflect.Map {
+		gKeys := make([]string, 0, gf.Len())
 		iter := gf.MapRange()
 		for iter.Next() {
-			gk := iter.Key().String()
-			sliceVal := iter.Value()
+			gKeys = append(gKeys, iter.Key().String())
+		}
+		sort.Strings(gKeys)
+		for _, gk := range gKeys {
+			sliceVal := gf.MapIndex(reflect.ValueOf(gk))
 			for i := 0; i < sliceVal.Len(); i++ {
 				key := fmt.Sprintf("graph_%s_%d", gk, i)
 				convertLaunch(key, len(t.Launches), sliceVal.Index(i))
@@ -581,8 +736,74 @@ func validateIKETTrace(t *IKETTrace) error {
 					ErrInvertedStageSpan, launchKey, i, stageName, r.EndTs, r.StartTs)
 			}
 		}
+		for i, wl := range launch.WarpLifetimes {
+			if wl.EndTs > 0 && wl.EndTs < wl.StartTs {
+				return fmt.Errorf("%w: launch %s warp_lifetime[%d] end_ts %d < start_ts %d",
+					ErrInvertedStageSpan, launchKey, i, wl.EndTs, wl.StartTs)
+			}
+		}
 	}
 	return nil
+}
+
+func sortedIKETLaunchKeys(t *IKETTrace) []string {
+	keys := make([]string, 0, len(t.Launches))
+	for k := range t.Launches {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		li, lj := t.Launches[keys[i]], t.Launches[keys[j]]
+		if li.LaunchID != lj.LaunchID {
+			return li.LaunchID < lj.LaunchID
+		}
+		return keys[i] < keys[j]
+	})
+	return keys
+}
+
+func launchPrologueBounds(launch IKETLaunch) (minWarpStartTs uint64, minWarpLocID int, launchMinStart uint64, launchMaxEnd uint64, hasRanges bool) {
+	for i, r := range launch.Ranges {
+		if i == 0 || r.StartTs < launchMinStart {
+			launchMinStart = r.StartTs
+		}
+		if i == 0 || r.EndTs > launchMaxEnd {
+			launchMaxEnd = r.EndTs
+		}
+		hasRanges = true
+	}
+	for _, wl := range launch.WarpLifetimes {
+		if wl.StartTs > 0 && (minWarpStartTs == 0 || wl.StartTs < minWarpStartTs) {
+			minWarpStartTs = wl.StartTs
+			minWarpLocID = wl.LocationID
+		}
+		if wl.EndTs > launchMaxEnd {
+			launchMaxEnd = wl.EndTs
+		}
+	}
+	return minWarpStartTs, minWarpLocID, launchMinStart, launchMaxEnd, hasRanges
+}
+
+func resolveInternalEventName(t *IKETTrace, ie IKETInternalEvent) string {
+	if ie.Name != "" {
+		return ie.Name
+	}
+	switch ie.EventID {
+	case 1:
+		if s := t.RegionTable[ie.EventID]; strings.HasPrefix(s, "smem_flush") {
+			return s
+		}
+		return "smem_flush_start"
+	case 2:
+		if s := t.RegionTable[ie.EventID]; strings.HasPrefix(s, "smem_flush") {
+			return s
+		}
+		return "smem_flush_end"
+	default:
+		if s := t.RegionTable[ie.EventID]; s != "" {
+			return s
+		}
+		return fmt.Sprintf("internal_event_%d", ie.EventID)
+	}
 }
 
 func coerceClockCalibration(cal any) (ClockCalibration, bool, error) {
@@ -781,11 +1002,7 @@ func summarizeCoercedIKET(t *IKETTrace, cal ClockCalibration, hasCal bool, opts 
 	}
 
 	var allIntervals []timeInterval
-	launchKeys := make([]string, 0, len(t.Launches))
-	for k := range t.Launches {
-		launchKeys = append(launchKeys, k)
-	}
-	sort.Strings(launchKeys)
+	launchKeys := sortedIKETLaunchKeys(t)
 
 	for _, lk := range launchKeys {
 		launch := t.Launches[lk]
@@ -947,130 +1164,379 @@ func IKETChildSpans(traceID, parentKernelSpanID string, trace any, cal any, opts
 		}
 	}
 
-	launchKeys := make([]string, 0, len(t.Launches))
-	for k := range t.Launches {
-		launchKeys = append(launchKeys, k)
-	}
-	sort.Strings(launchKeys)
+	launchKeys := sortedIKETLaunchKeys(t)
 
 	var out []Span
 	for _, lk := range launchKeys {
 		launch := t.Launches[lk]
-		parentIdx, depths := resolveLaunchHierarchy(t, launch)
-		spanIDs := make([]string, len(launch.Ranges))
-		stageNames := make([]string, len(launch.Ranges))
-		for idx, r := range launch.Ranges {
-			spanIDs[idx] = DeterministicSpanID(
-				parentKernelSpanID,
-				"iket",
-				lk,
-				strconv.Itoa(idx),
-				strconv.Itoa(r.LocationID),
-				strconv.Itoa(r.RegionID),
-			)
-			sn := t.RegionTable[r.RegionID]
-			if sn == "" {
-				sn = fmt.Sprintf("region_%d", r.RegionID)
-			}
-			stageNames[idx] = sn
+		launchSpans, _, err := buildLaunchIKETChildSpans(
+			t,
+			lk,
+			launch,
+			traceID,
+			parentKernelSpanID,
+			calibration,
+			hasCal,
+			summaryByRegion,
+			tickRes,
+			pass,
+			engine,
+			concurrency,
+			captureID,
+		)
+		if err != nil {
+			return nil, nil, err
 		}
-
-		for idx, r := range launch.Ranges {
-			if r.EndTs < r.StartTs {
-				return nil, nil, fmt.Errorf("%w: launch %s range[%d] end_ts %d < start_ts %d",
-					ErrInvertedStageSpan, lk, idx, r.EndTs, r.StartTs)
-			}
-			sNs, eNs := r.StartTs, r.EndTs
-			if hasCal {
-				sNs = calibration.MapTimestamp(r.StartTs)
-				eNs = calibration.MapTimestamp(r.EndTs)
-			}
-			if eNs < sNs {
-				return nil, nil, fmt.Errorf("%w: launch %s range[%d] calibrated end %d < start %d",
-					ErrInvertedStageSpan, lk, idx, eNs, sNs)
-			}
-			durNs := eNs - sNs
-			durUs := float64(durNs) / 1e3
-
-			stageName := stageNames[idx]
-			loc := t.LocationTable[r.LocationID]
-			sum := summaryByRegion[r.RegionID]
-			unresolved := sum.Unresolved || (tickRes > 0 && durNs < UnresolvedStageMultiplier*tickRes)
-			depth := depths[idx]
-			var skewFromMin int64
-			if durNs >= sum.MinDurNs {
-				skewFromMin = int64(durNs - sum.MinDurNs)
-			}
-			isStraggler := durNs == sum.MaxDurNs && sum.WarpSkewNs > 0
-
-			attrs := map[string]any{
-				"pass":                  pass,
-				"span_kind":             SpanKindIKETStage,
-				"engine":                engine,
-				"concurrency":           concurrency,
-				"capture_id":            captureID,
-				"stage":                 stageName,
-				"stage_name":            stageName,
-				"region_id":             r.RegionID,
-				"iket_depth":            depth,
-				"start_tick":            int64(r.StartTs),
-				"end_tick":              int64(r.EndTs),
-				"cluster_id":            loc.Cluster,
-				"sm_id":                 loc.SM,
-				"warp_id":               loc.Warp,
-				"block_id":              loc.Block,
-				"cta_id":                loc.Block,
-				"duration_ns":           int64(durNs),
-				"duration_us":           durUs,
-				"tick_resolution_ns":    int64(tickRes),
-				"unresolved":            unresolved,
-				"stage_min_ns":          int64(sum.MinDurNs),
-				"stage_p50_ns":          int64(sum.P50DurNs),
-				"stage_p99_ns":          int64(sum.P99DurNs),
-				"stage_max_ns":          int64(sum.MaxDurNs),
-				"stage_p50_us":          float64(sum.P50DurNs) / 1e3,
-				"stage_p99_us":          float64(sum.P99DurNs) / 1e3,
-				"critical_path_share":   sum.CriticalPathShare,
-				"warp_skew_ns":          int64(sum.WarpSkewNs),
-				"warp_skew_from_min_ns": skewFromMin,
-				"is_straggler_warp":     isStraggler,
-				"stage_ranges":          sum.Ranges,
-			}
-			if launch.KernelName != "" {
-				attrs["kernel_name"] = launch.KernelName
-			}
-			parentSpanID := strings.ToLower(parentKernelSpanID)
-			if pIdx := parentIdx[idx]; pIdx >= 0 {
-				parentSpanID = spanIDs[pIdx]
-				attrs["parent_stage"] = stageNames[pIdx]
-			}
-
-			out = append(out, Span{
-				TraceID:  strings.ToLower(traceID),
-				SpanID:   spanIDs[idx],
-				ParentID: parentSpanID,
-				Name:     stageName,
-				Start:    sNs,
-				End:      eNs,
-				Attrs:    attrs,
-			})
-		}
+		out = append(out, launchSpans...)
 	}
 	return out, summaries, nil
 }
 
+func buildLaunchIKETChildSpans(
+	t *IKETTrace,
+	lk string,
+	launch IKETLaunch,
+	traceID, parentKernelSpanID string,
+	calibration ClockCalibration,
+	hasCal bool,
+	summaryByRegion map[int]StageSummary,
+	tickRes uint64,
+	pass, engine string,
+	concurrency int,
+	captureID string,
+) ([]Span, []Event, error) {
+	launchCal := calibration
+	minWarpStartTs, minWarpLocID, launchMinStart, _, hasRanges := launchPrologueBounds(launch)
+
+	var prologueSpan *Span
+	if minWarpStartTs > 0 && hasRanges && minWarpStartTs < launchMinStart {
+		rawPrologueTicks := launchMinStart - minWarpStartTs
+		prologueDurNs := rawPrologueTicks
+		if hasCal && launchCal.Scale > 0 {
+			prologueDurNs = uint64(math.Round(float64(rawPrologueTicks) * launchCal.Scale))
+		}
+		if prologueDurNs > tickRes {
+			if hasCal && launchCal.HostBaseNs > 0 && (launchCal.DeviceBaseNs == 0 || launchCal.DeviceBaseNs == launchMinStart) {
+				launchCal.DeviceBaseNs = minWarpStartTs
+			}
+			proStartNs, proEndNs := minWarpStartTs, launchMinStart
+			if hasCal {
+				proStartNs = launchCal.MapTimestamp(minWarpStartTs)
+				proEndNs = launchCal.MapTimestamp(launchMinStart)
+			}
+			if proEndNs >= proStartNs {
+				proDur := proEndNs - proStartNs
+				proLoc := t.LocationTable[minWarpLocID]
+				proAttrs := map[string]any{
+					"pass":               pass,
+					"span_kind":          SpanKindIKETStage,
+					"engine":             engine,
+					"concurrency":        concurrency,
+					"capture_id":         captureID,
+					"stage":              "iket_prologue",
+					"stage_name":         "iket_prologue",
+					"iket_depth":         0,
+					"start_tick":         int64(minWarpStartTs),
+					"end_tick":           int64(launchMinStart),
+					"cluster_id":         proLoc.Cluster,
+					"sm_id":              proLoc.SM,
+					"warp_id":            proLoc.Warp,
+					"block_id":           proLoc.Block,
+					"cta_id":             proLoc.Block,
+					"duration_ns":        int64(proDur),
+					"duration_us":        float64(proDur) / 1e3,
+					"prologue_ns":        int64(proDur),
+					"tick_resolution_ns": int64(tickRes),
+					"unresolved":         tickRes > 0 && proDur < UnresolvedStageMultiplier*tickRes,
+				}
+				if launch.KernelName != "" {
+					proAttrs["kernel_name"] = launch.KernelName
+				}
+				if launch.GridID != 0 {
+					proAttrs["grid_id"] = launch.GridID
+				}
+				prologueSpan = &Span{
+					TraceID: strings.ToLower(traceID),
+					SpanID: DeterministicSpanID(
+						parentKernelSpanID,
+						"iket",
+						lk,
+						"prologue",
+						strconv.Itoa(minWarpLocID),
+					),
+					ParentID: strings.ToLower(parentKernelSpanID),
+					Name:     "iket_prologue",
+					Start:    proStartNs,
+					End:      proEndNs,
+					Attrs:    proAttrs,
+				}
+			}
+		}
+	}
+
+	parentIdx, depths := resolveLaunchHierarchy(t, launch)
+	spanIDs := make([]string, len(launch.Ranges))
+	stageNames := make([]string, len(launch.Ranges))
+	for idx, r := range launch.Ranges {
+		spanIDs[idx] = DeterministicSpanID(
+			parentKernelSpanID,
+			"iket",
+			lk,
+			strconv.Itoa(idx),
+			strconv.Itoa(r.LocationID),
+			strconv.Itoa(r.RegionID),
+		)
+		sn := t.RegionTable[r.RegionID]
+		if sn == "" {
+			sn = fmt.Sprintf("region_%d", r.RegionID)
+		}
+		stageNames[idx] = sn
+	}
+
+	stageSpans := make([]Span, 0, len(launch.Ranges))
+	for idx, r := range launch.Ranges {
+		if r.EndTs < r.StartTs {
+			return nil, nil, fmt.Errorf("%w: launch %s range[%d] end_ts %d < start_ts %d",
+				ErrInvertedStageSpan, lk, idx, r.EndTs, r.StartTs)
+		}
+		sNs, eNs := r.StartTs, r.EndTs
+		if hasCal {
+			sNs = launchCal.MapTimestamp(r.StartTs)
+			eNs = launchCal.MapTimestamp(r.EndTs)
+		}
+		if eNs < sNs {
+			return nil, nil, fmt.Errorf("%w: launch %s range[%d] calibrated end %d < start %d",
+				ErrInvertedStageSpan, lk, idx, eNs, sNs)
+		}
+		durNs := eNs - sNs
+		durUs := float64(durNs) / 1e3
+
+		stageName := stageNames[idx]
+		loc := t.LocationTable[r.LocationID]
+		sum := summaryByRegion[r.RegionID]
+		unresolved := sum.Unresolved || (tickRes > 0 && durNs < UnresolvedStageMultiplier*tickRes)
+		depth := depths[idx]
+		var skewFromMin int64
+		if durNs >= sum.MinDurNs {
+			skewFromMin = int64(durNs - sum.MinDurNs)
+		}
+		isStraggler := durNs == sum.MaxDurNs && sum.WarpSkewNs > 0
+
+		attrs := map[string]any{
+			"pass":                  pass,
+			"span_kind":             SpanKindIKETStage,
+			"engine":                engine,
+			"concurrency":           concurrency,
+			"capture_id":            captureID,
+			"stage":                 stageName,
+			"stage_name":            stageName,
+			"region_id":             r.RegionID,
+			"iket_depth":            depth,
+			"start_tick":            int64(r.StartTs),
+			"end_tick":              int64(r.EndTs),
+			"cluster_id":            loc.Cluster,
+			"sm_id":                 loc.SM,
+			"warp_id":               loc.Warp,
+			"block_id":              loc.Block,
+			"cta_id":                loc.Block,
+			"duration_ns":           int64(durNs),
+			"duration_us":           durUs,
+			"tick_resolution_ns":    int64(tickRes),
+			"unresolved":            unresolved,
+			"stage_min_ns":          int64(sum.MinDurNs),
+			"stage_p50_ns":          int64(sum.P50DurNs),
+			"stage_p99_ns":          int64(sum.P99DurNs),
+			"stage_max_ns":          int64(sum.MaxDurNs),
+			"stage_p50_us":          float64(sum.P50DurNs) / 1e3,
+			"stage_p99_us":          float64(sum.P99DurNs) / 1e3,
+			"critical_path_share":   sum.CriticalPathShare,
+			"warp_skew_ns":          int64(sum.WarpSkewNs),
+			"warp_skew_from_min_ns": skewFromMin,
+			"is_straggler_warp":     isStraggler,
+			"stage_ranges":          sum.Ranges,
+		}
+		if launch.KernelName != "" {
+			attrs["kernel_name"] = launch.KernelName
+		}
+		if launch.GridID != 0 {
+			attrs["grid_id"] = launch.GridID
+		}
+		if r.PayloadType != 0 {
+			attrs["payload_type"] = r.PayloadType
+		}
+		if r.PayloadVal != "" {
+			attrs["payload_val"] = r.PayloadVal
+		}
+		parentSpanID := strings.ToLower(parentKernelSpanID)
+		if pIdx := parentIdx[idx]; pIdx >= 0 {
+			parentSpanID = spanIDs[pIdx]
+			attrs["parent_stage"] = stageNames[pIdx]
+		}
+
+		var events []Event
+		for _, ie := range r.InternalEvents {
+			ieNs := ie.Timestamp
+			if hasCal {
+				ieNs = launchCal.MapTimestamp(ie.Timestamp)
+			}
+			evName := resolveInternalEventName(t, ie)
+			evAttrs := map[string]any{
+				"event_id":       ie.EventID,
+				"event_kind":     "iket_internal",
+				"timestamp_tick": int64(ie.Timestamp),
+			}
+			if ie.PayloadType != 0 {
+				evAttrs["payload_type"] = ie.PayloadType
+			}
+			if ie.PayloadVal != "" {
+				evAttrs["payload_val"] = ie.PayloadVal
+			}
+			events = append(events, Event{
+				Name:  evName,
+				Time:  ieNs,
+				Attrs: evAttrs,
+			})
+		}
+
+		stageSpans = append(stageSpans, Span{
+			TraceID:  strings.ToLower(traceID),
+			SpanID:   spanIDs[idx],
+			ParentID: parentSpanID,
+			Name:     stageName,
+			Start:    sNs,
+			End:      eNs,
+			Attrs:    attrs,
+			Events:   events,
+		})
+	}
+
+	var unattachedMarkers []Event
+	for _, m := range launch.Markers {
+		mNs := m.Timestamp
+		if hasCal {
+			mNs = launchCal.MapTimestamp(m.Timestamp)
+		}
+		mName := t.RegionTable[m.RegionID]
+		if mName == "" {
+			mName = "iket_mark"
+		}
+		mLoc := t.LocationTable[m.LocationID]
+		mAttrs := map[string]any{
+			"event_kind":     "iket_mark",
+			"marker_name":    mName,
+			"region_id":      m.RegionID,
+			"timestamp_tick": int64(m.Timestamp),
+			"sm_id":          mLoc.SM,
+			"warp_id":        mLoc.Warp,
+			"block_id":       mLoc.Block,
+		}
+		if m.PayloadType != 0 {
+			mAttrs["payload_type"] = m.PayloadType
+		}
+		if m.PayloadVal != "" {
+			mAttrs["payload_val"] = m.PayloadVal
+		}
+		ev := Event{
+			Name:  mName,
+			Time:  mNs,
+			Attrs: mAttrs,
+		}
+
+		bestIdx := -1
+		bestDepth := -1
+		for idx, r := range launch.Ranges {
+			if r.LocationID == m.LocationID && m.Timestamp >= r.StartTs && m.Timestamp <= r.EndTs {
+				if depths[idx] > bestDepth {
+					bestIdx = idx
+					bestDepth = depths[idx]
+				}
+			}
+		}
+		if bestIdx == -1 {
+			for idx, r := range launch.Ranges {
+				if m.Timestamp >= r.StartTs && m.Timestamp <= r.EndTs {
+					if depths[idx] > bestDepth {
+						bestIdx = idx
+						bestDepth = depths[idx]
+					}
+				}
+			}
+		}
+		if bestIdx >= 0 {
+			stageSpans[bestIdx].Events = append(stageSpans[bestIdx].Events, ev)
+		} else if prologueSpan != nil && mNs >= prologueSpan.Start && mNs <= prologueSpan.End {
+			prologueSpan.Events = append(prologueSpan.Events, ev)
+		} else if len(stageSpans) > 0 {
+			stageSpans[0].Events = append(stageSpans[0].Events, ev)
+		} else if prologueSpan != nil {
+			prologueSpan.Events = append(prologueSpan.Events, ev)
+		} else {
+			unattachedMarkers = append(unattachedMarkers, ev)
+		}
+	}
+
+	out := make([]Span, 0, len(stageSpans)+1)
+	if prologueSpan != nil {
+		out = append(out, *prologueSpan)
+	}
+	out = append(out, stageSpans...)
+	return out, unattachedMarkers, nil
+}
+
+func attrInt(attrs map[string]any, key string) (int, bool) {
+	if attrs == nil {
+		return 0, false
+	}
+	switch v := attrs[key].(type) {
+	case int:
+		return v, true
+	case int64:
+		return int(v), true
+	case uint64:
+		return int(v), true
+	case float64:
+		return int(v), true
+	default:
+		return 0, false
+	}
+}
+
+func kernelSpanMatchesName(s Span, name string) bool {
+	if name == "" {
+		return false
+	}
+	if s.Name == name || strings.Contains(s.Name, name) || strings.Contains(name, s.Name) {
+		return true
+	}
+	for _, k := range []string{"kernel_name", "demangled_name", "op"} {
+		if v, ok := s.Attrs[k].(string); ok && v != "" {
+			if v == name || strings.Contains(v, name) || strings.Contains(name, v) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // AppendIKETChildSpans converts trace into OTLP child spans nested under
-// parentKernelSpanID and appends them to spans. If parentKernelSpanID matches a
-// span in spans, its TraceID and capture/engine/concurrency metadata are
-// inherited automatically.
+// parentKernelSpanID (or each launch's corresponding SpanKindKernel span when
+// trace contains multiple launches) and appends them to spans. If a parent
+// kernel span is matched in spans, its TraceID and capture/engine/concurrency
+// metadata are inherited automatically.
 func AppendIKETChildSpans(spans []Span, parentKernelSpanID string, trace any, cal any, opts *IKETOptions) ([]Span, []StageSummary, error) {
 	var traceID string
 	effOpts := IKETOptions{}
 	if opts != nil {
 		effOpts = *opts
 	}
+	var kernelIdxs []int
+	matchedParentIdx := -1
 	for i := range spans {
-		if strings.EqualFold(spans[i].SpanID, parentKernelSpanID) {
+		if kind, _ := spans[i].Attrs["span_kind"].(string); kind == SpanKindKernel {
+			kernelIdxs = append(kernelIdxs, i)
+		}
+		if parentKernelSpanID != "" && strings.EqualFold(spans[i].SpanID, parentKernelSpanID) {
+			matchedParentIdx = i
 			traceID = spans[i].TraceID
 			if effOpts.Engine == "" {
 				if v, ok := spans[i].Attrs["engine"].(string); ok {
@@ -1087,18 +1553,213 @@ func AppendIKETChildSpans(spans []Span, parentKernelSpanID string, trace any, ca
 					effOpts.CaptureID = v
 				}
 			}
-			break
 		}
 	}
 	if traceID == "" && len(spans) > 0 {
 		traceID = spans[0].TraceID
+		for _, ki := range kernelIdxs {
+			if effOpts.Engine == "" {
+				if v, ok := spans[ki].Attrs["engine"].(string); ok {
+					effOpts.Engine = v
+				}
+			}
+			if effOpts.Concurrency == 0 {
+				if v, ok := spans[ki].Attrs["concurrency"].(int); ok {
+					effOpts.Concurrency = v
+				}
+			}
+			if effOpts.CaptureID == "" {
+				if v, ok := spans[ki].Attrs["capture_id"].(string); ok {
+					effOpts.CaptureID = v
+				}
+			}
+			break
+		}
 	}
 	if traceID == "" {
 		return nil, nil, errors.New("cudaotlp: cannot infer trace_id from empty spans slice")
 	}
-	children, summaries, err := IKETChildSpans(traceID, parentKernelSpanID, trace, cal, &effOpts)
+
+	t, err := CoerceIKETTrace(trace)
 	if err != nil {
 		return nil, nil, err
 	}
-	return append(spans, children...), summaries, nil
+	calibration, hasCal, err := coerceClockCalibration(cal)
+	if err != nil {
+		return nil, nil, err
+	}
+	summaries, err := summarizeCoercedIKET(t, calibration, hasCal, &effOpts)
+	if err != nil {
+		return nil, nil, err
+	}
+	summaryByRegion := make(map[int]StageSummary, len(summaries))
+	for _, s := range summaries {
+		summaryByRegion[s.RegionID] = s
+	}
+
+	tickRes := t.TimerResolutionNs
+	if effOpts.TickResolutionNs > 0 {
+		tickRes = effOpts.TickResolutionNs
+	}
+	if tickRes == 0 {
+		tickRes = DefaultGlobaltimerResolutionNs
+	}
+	pass := PassIKET
+	if effOpts.Pass != "" {
+		pass = effOpts.Pass
+	}
+	engine := "unknown"
+	if effOpts.Engine != "" {
+		engine = effOpts.Engine
+	}
+	concurrency := 1
+	if effOpts.Concurrency > 0 {
+		concurrency = effOpts.Concurrency
+	}
+
+	launchKeys := sortedIKETLaunchKeys(t)
+	if len(launchKeys) <= 1 && matchedParentIdx >= 0 {
+		children, summaries, err := IKETChildSpans(traceID, parentKernelSpanID, t, cal, &effOpts)
+		if err != nil {
+			return nil, nil, err
+		}
+		return append(spans, children...), summaries, nil
+	}
+
+	usedKernel := make(map[int]bool, len(kernelIdxs))
+	matchKernelSpan := func(ord int, launch IKETLaunch) int {
+		if len(launchKeys) == 1 && matchedParentIdx >= 0 {
+			return matchedParentIdx
+		}
+		if launch.GridID != 0 {
+			for _, ki := range kernelIdxs {
+				if usedKernel[ki] {
+					continue
+				}
+				if gid, ok := attrInt(spans[ki].Attrs, "grid_id"); ok && gid == launch.GridID {
+					usedKernel[ki] = true
+					return ki
+				}
+			}
+		}
+		for _, ki := range kernelIdxs {
+			if usedKernel[ki] {
+				continue
+			}
+			if lid, ok := attrInt(spans[ki].Attrs, "launch_id"); ok && lid == launch.LaunchID {
+				usedKernel[ki] = true
+				return ki
+			}
+		}
+		if launch.KernelName != "" {
+			for _, ki := range kernelIdxs {
+				if usedKernel[ki] {
+					continue
+				}
+				if kernelSpanMatchesName(spans[ki], launch.KernelName) {
+					usedKernel[ki] = true
+					return ki
+				}
+			}
+		}
+		if ord < len(kernelIdxs) && !usedKernel[kernelIdxs[ord]] {
+			ki := kernelIdxs[ord]
+			usedKernel[ki] = true
+			return ki
+		}
+		for _, ki := range kernelIdxs {
+			if !usedKernel[ki] {
+				usedKernel[ki] = true
+				return ki
+			}
+		}
+		return matchedParentIdx
+	}
+
+	outSpans := make([]Span, len(spans))
+	copy(outSpans, spans)
+	var children []Span
+
+	for ord, lk := range launchKeys {
+		launch := t.Launches[lk]
+		ki := matchKernelSpan(ord, launch)
+		launchParentID := parentKernelSpanID
+		if ki >= 0 {
+			launchParentID = outSpans[ki].SpanID
+		}
+		if _, err := decodeID(launchParentID, 8); err != nil {
+			return nil, nil, fmt.Errorf("cudaotlp: iket parent_kernel_span_id: %w", err)
+		}
+		captureID := launchParentID
+		if effOpts.CaptureID != "" {
+			captureID = effOpts.CaptureID
+		} else if ki >= 0 {
+			if v, ok := outSpans[ki].Attrs["capture_id"].(string); ok && v != "" {
+				captureID = v
+			}
+		}
+
+		launchCal := calibration
+		launchHasCal := hasCal
+		minWarpStartTs, _, launchMinStart, launchMaxEnd, hasRanges := launchPrologueBounds(launch)
+		devBase := launchMinStart
+		if minWarpStartTs > 0 && hasRanges && minWarpStartTs < launchMinStart && (launchMinStart-minWarpStartTs) > tickRes {
+			devBase = minWarpStartTs
+		}
+		if ki >= 0 && hasRanges && outSpans[ki].Start > 0 {
+			kSpan := outSpans[ki]
+			sMapped, eMapped := devBase, launchMaxEnd
+			if launchHasCal {
+				sMapped = launchCal.MapTimestamp(devBase)
+				eMapped = launchCal.MapTimestamp(launchMaxEnd)
+			}
+			outsideParent := sMapped < kSpan.Start || (kSpan.End > kSpan.Start && eMapped > kSpan.End)
+			if outsideParent && (len(launchKeys) > 1 || !launchHasCal) {
+				scale := 1.0
+				if launchHasCal && launchCal.Scale > 0 {
+					scale = launchCal.Scale
+				}
+				devSpan := launchMaxEnd - devBase
+				hostSpan := uint64(0)
+				if kSpan.End > kSpan.Start {
+					hostSpan = kSpan.End - kSpan.Start
+				}
+				if devSpan > 0 && hostSpan > 0 && uint64(math.Round(float64(devSpan)*scale)) > hostSpan {
+					scale = float64(hostSpan) / float64(devSpan)
+				}
+				launchCal = ClockCalibration{
+					Rank:         launchCal.Rank,
+					HostBaseNs:   kSpan.Start,
+					DeviceBaseNs: devBase,
+					Scale:        scale,
+				}
+				launchHasCal = true
+			}
+		}
+
+		launchSpans, unattachedMarkers, err := buildLaunchIKETChildSpans(
+			t,
+			lk,
+			launch,
+			traceID,
+			launchParentID,
+			launchCal,
+			launchHasCal,
+			summaryByRegion,
+			tickRes,
+			pass,
+			engine,
+			concurrency,
+			captureID,
+		)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(unattachedMarkers) > 0 && ki >= 0 {
+			outSpans[ki].Events = append(outSpans[ki].Events, unattachedMarkers...)
+		}
+		children = append(children, launchSpans...)
+	}
+
+	return append(outSpans, children...), summaries, nil
 }
