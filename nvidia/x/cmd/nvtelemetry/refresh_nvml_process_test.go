@@ -51,10 +51,10 @@ func liveFixtureFS() fstest.MapFS {
 	}
 }
 
-var liveReads = []string{"squeue.json", "mappings.json", "executions.json", "proc/1234/stat", "proc/1234/status", "proc/1234/cgroup"}
+var liveReads = []string{"squeue.json", "mappings.json", "executions.json", "proc/1234/stat", "proc/1234/status", "proc/1234/cgroup", "proc/1234/environ"}
 
 // liveFS records every open and refuses any name outside the shared files
-// and PID 1234's stat, status and cgroup: directories, environ, cmdline and
+// and PID 1234's stat, status, cgroup and environ: directories, cmdline and
 // unrelated PIDs fail the read.
 type liveFS struct {
 	fsys  fs.FS
