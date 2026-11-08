@@ -84,13 +84,13 @@ type MoEOpsKernelTable struct {
 	MoEBucketRoutes  driver.Function
 	MoECombineTokens driver.Function
 
-	EmbedNormAt          driver.Function
-	AddNorm              driver.Function
-	QKVGateAt            driver.Function
-	QKNormRoPEAt         driver.Function
-	QKNormRoPETokens     driver.Function
-	AttentionScoresAt    driver.Function
-	AttentionOutputAt    driver.Function
+	EmbedNormAt             driver.Function
+	AddNorm                 driver.Function
+	QKVGateAt               driver.Function
+	QKNormRoPEAt            driver.Function
+	QKNormRoPETokens        driver.Function
+	AttentionScoresAt       driver.Function
+	AttentionOutputAt       driver.Function
 	PagedKVAppend           driver.Function
 	PagedAttentionScores    driver.Function
 	PagedAttentionOutput    driver.Function
@@ -98,11 +98,11 @@ type MoEOpsKernelTable struct {
 	PagedFlashDecodeSplitKV driver.Function
 	PagedFlashDecodeReduce  driver.Function
 	BatchedEmbedNorm        driver.Function
-	BatchedAddNorm       driver.Function
-	BatchedQKNormRoPE    driver.Function
-	BatchedArgmax        driver.Function
-	ArgmaxStage1         driver.Function
-	ArgmaxStage2         driver.Function
+	BatchedAddNorm          driver.Function
+	BatchedQKNormRoPE       driver.Function
+	BatchedArgmax           driver.Function
+	ArgmaxStage1            driver.Function
+	ArgmaxStage2            driver.Function
 }
 
 // ResolveMoEOpsKernelTable resolves all kernel functions in moe_ops.cu from a loaded driver.Module.
@@ -2007,7 +2007,7 @@ func SimulatePagedFlashDecodeSplitKVBF16(
 		if activeEnd > startPos {
 			totalTokens = activeEnd - startPos
 		}
-		tokensPerSplit := ((totalTokens + numSplits - 1) / numSplits + 7) &^ 7
+		tokensPerSplit := ((totalTokens+numSplits-1)/numSplits + 7) &^ 7
 
 		for qh := 0; qh < numQHeads; qh++ {
 			kvh := qh / kvGroup

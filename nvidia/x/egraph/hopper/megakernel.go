@@ -34,13 +34,13 @@ type Megakernel struct {
 
 // A MegaStage describes one stage inside a [Megakernel].
 type MegaStage struct {
-	Kernel     PlanKernel
-	Name       string   // device helper base name
-	Grid       [3]int   // stage logical grid (gx, gy, gz)
-	Threads    int      // active threads per CTA (defaults to 256 when 0)
-	BlockBase  int      // starting blockIdx.x in the megakernel grid
-	Blocks     int      // number of CTAs assigned to this stage (gx * gy * gz)
-	Shared     int      // dynamic shared memory bytes needed by this stage
+	Kernel      PlanKernel
+	Name        string   // device helper base name
+	Grid        [3]int   // stage logical grid (gx, gy, gz)
+	Threads     int      // active threads per CTA (defaults to 256 when 0)
+	BlockBase   int      // starting blockIdx.x in the megakernel grid
+	Blocks      int      // number of CTAs assigned to this stage (gx * gy * gz)
+	Shared      int      // dynamic shared memory bytes needed by this stage
 	WaitSlots   []int    // ready counter slots this stage waits on before running
 	SignalSlot  int      // ready counter slot this stage signals (-1 if none)
 	Outputs     []Tensor // intermediate tensors published on SignalSlot
@@ -1396,5 +1396,3 @@ func (m Megakernel) IKETDAG() (*iket.DAG, error) {
 	}
 	return dag, nil
 }
-
-

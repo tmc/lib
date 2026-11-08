@@ -118,4 +118,3 @@ func TestControl_MismatchedMapSizePanics(t *testing.T) {
 	}()
 	g.MustEvaluate(make([]byte, 64))
 }
-

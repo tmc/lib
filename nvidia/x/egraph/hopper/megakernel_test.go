@@ -1696,5 +1696,3 @@ func TestMegakernelRegionTableAndDAG(t *testing.T) {
 		t.Fatal("CheckTraceScoped on dependency-dropped trace reported 0 violations, want violation")
 	}
 }
-
-

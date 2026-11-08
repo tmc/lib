@@ -526,7 +526,7 @@ func TestFindToolchainLTOIROverride(t *testing.T) {
 	}
 
 	t.Setenv("NCCLDEV_LTOIR", customPath)
-	tc, err := findToolchainIn( "linux", "amd64", dir)
+	tc, err := findToolchainIn("linux", "amd64", dir)
 	if err != nil {
 		t.Fatalf("findToolchainIn with valid NCCLDEV_LTOIR: %v", err)
 	}

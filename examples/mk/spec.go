@@ -244,17 +244,17 @@ type FootprintReport struct {
 // rawConfigUnion captures both native mk Topology JSON keys and generic model config.json keys.
 type rawConfigUnion struct {
 	// Shared or native mk fields
-	HiddenSize        int         `json:"hidden_size"`
-	IntermediateSize  int         `json:"intermediate_size"`
-	NumLayers         int         `json:"num_layers"`
-	NumHiddenLayers   int         `json:"num_hidden_layers"`
-	NLayer            int         `json:"n_layer"`
-	NumAttentionHeads int         `json:"num_attention_heads"`
-	NHead             int         `json:"n_head"`
-	NumKeyValueHeads  int         `json:"num_key_value_heads"`
-	HeadDim           int         `json:"head_dim"`
-	VocabSize         int         `json:"vocab_size"`
-	MaxSeqLen         int         `json:"max_seq_len"`
+	HiddenSize        int             `json:"hidden_size"`
+	IntermediateSize  int             `json:"intermediate_size"`
+	NumLayers         int             `json:"num_layers"`
+	NumHiddenLayers   int             `json:"num_hidden_layers"`
+	NLayer            int             `json:"n_layer"`
+	NumAttentionHeads int             `json:"num_attention_heads"`
+	NHead             int             `json:"n_head"`
+	NumKeyValueHeads  int             `json:"num_key_value_heads"`
+	HeadDim           int             `json:"head_dim"`
+	VocabSize         int             `json:"vocab_size"`
+	MaxSeqLen         int             `json:"max_seq_len"`
 	MaxPosEmbeddings  int             `json:"max_position_embeddings"`
 	RopeTheta         float64         `json:"rope_theta"`
 	RopeScaling       *RopeScaling    `json:"rope_scaling"`
@@ -269,13 +269,13 @@ type rawConfigUnion struct {
 	RawEOSTokenID     json.RawMessage `json:"eos_token_id"`
 	EOSTokenIDs       []int32         `json:"eos_token_ids"`
 	SlidingWindow     int             `json:"sliding_window"`
-	GlobalAttnEveryN  int         `json:"global_attn_every_n"`
-	GlobalAttnEveryNL int         `json:"global_attn_every_n_layers"`
-	LayerTypes        []string    `json:"layer_types"`
-	Layers            []LayerSpec `json:"layers"`
-	MoE               *MoESpec    `json:"moe"`
-	Quant             *QuantSpec  `json:"quant"`
-	Draft             *DraftSpec  `json:"draft"`
+	GlobalAttnEveryN  int             `json:"global_attn_every_n"`
+	GlobalAttnEveryNL int             `json:"global_attn_every_n_layers"`
+	LayerTypes        []string        `json:"layer_types"`
+	Layers            []LayerSpec     `json:"layers"`
+	MoE               *MoESpec        `json:"moe"`
+	Quant             *QuantSpec      `json:"quant"`
+	Draft             *DraftSpec      `json:"draft"`
 
 	// Generic flat MoE keys in config.json
 	NumExperts        int     `json:"num_experts"`

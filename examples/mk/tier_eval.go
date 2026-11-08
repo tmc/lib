@@ -299,7 +299,7 @@ func evaluateFastTierNative(
 	step := cfg.Step
 	prefillRows := make([]serveRow, cfg.PrefillTokens)
 	for i := 0; i < cfg.PrefillTokens; i++ {
-		prefillRows[i] = serveRow{token: int32((i%31)+1), slot: 0, pos: i}
+		prefillRows[i] = serveRow{token: int32((i % 31) + 1), slot: 0, pos: i}
 	}
 	prefillOut := []int{cfg.PrefillTokens - 1}
 

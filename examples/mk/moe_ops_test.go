@@ -354,9 +354,9 @@ func TestBatchedPagedModelDecoderParityAndMutation(t *testing.T) {
 
 	// Prompts of mixed lengths spanning 2 to 4 blocks (blockSize = 4).
 	prompts := [][]int32{
-		{3, 7, 11, 15, 19, 23},                 // len 6 (2 blocks)
-		{2, 5, 8, 12, 16, 20, 24, 28, 31},      // len 9 (3 blocks)
-		{1, 4, 9, 13, 17, 21, 25, 29, 33, 37},  // len 10 (3 blocks)
+		{3, 7, 11, 15, 19, 23},                              // len 6 (2 blocks)
+		{2, 5, 8, 12, 16, 20, 24, 28, 31},                   // len 9 (3 blocks)
+		{1, 4, 9, 13, 17, 21, 25, 29, 33, 37},               // len 10 (3 blocks)
 		{6, 10, 14, 18, 22, 26, 30, 34, 38, 42, 46, 50, 54}, // len 13 (4 blocks)
 	}
 	batchB := len(prompts)

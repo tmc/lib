@@ -1111,15 +1111,15 @@ type llamaDecodeOpStep struct {
 func buildLlama32DecodeSchedule() ([]llamaDecodeOpStep, int64) {
 	const (
 		numLayers   = 16
-		embedBytes  = 4_096              // 2048 * 2 B
-		normBytes   = 4_096              // 2048 * 2 B
-		qkvBytes    = 3072 * 2048 * 2    // 12,582,912 B
-		ropeBytes   = 4_096              // 2048 * 2 B
-		attnBytes   = 65_536             // KV cache slice
-		oBytes      = 2048 * 2048 * 2    // 8,388,608 B
+		embedBytes  = 4_096               // 2048 * 2 B
+		normBytes   = 4_096               // 2048 * 2 B
+		qkvBytes    = 3072 * 2048 * 2     // 12,582,912 B
+		ropeBytes   = 4_096               // 2048 * 2 B
+		attnBytes   = 65_536              // KV cache slice
+		oBytes      = 2048 * 2048 * 2     // 8,388,608 B
 		gateUpBytes = 2 * 8192 * 2048 * 2 // 67,108,864 B
-		swigluBytes = 32_768             // 8192 * 4 B
-		downBytes   = 8192 * 2048 * 2    // 33,554,432 B
+		swigluBytes = 32_768              // 8192 * 4 B
+		downBytes   = 8192 * 2048 * 2     // 33,554,432 B
 		sampleBytes = 4_096
 	)
 	sched := make([]llamaDecodeOpStep, 0, 1+numLayers*9+3)
@@ -1440,4 +1440,3 @@ func TestNativeStepProfilerLlamaDecodeFirewallABBA(t *testing.T) {
 		medCbA/1e3, medCbA, medCbB/1e3, medCbB, diffCbAB/1e3, pctCbAB,
 		medCbA1/1e3, medCbA2/1e3, diffCbAA/1e3, pctCbAA)
 }
-

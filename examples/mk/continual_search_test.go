@@ -174,4 +174,3 @@ func TestM1VerifiedNativeBenchmarkRecord(t *testing.T) {
 		gb10InitialBaselineUs, gb10PromotedChampionUs, gb10RelativeSpeedup*100.0,
 		gb10M0NoiseFloorUpper*100.0, gb10SignTestP, gb10CandidatesPerHour)
 }
-

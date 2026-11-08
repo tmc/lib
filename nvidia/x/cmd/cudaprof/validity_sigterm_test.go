@@ -174,17 +174,17 @@ func TestReportValidityBlock(t *testing.T) {
 	}
 
 	basePath, baseCap := buildValidityFixtureCapture(t, "baseline", map[string]any{
-		"bootstrap_seen":           true,
-		"collector_finalized":      true,
-		"activity_records":         float64(128),
-		"dropped_records":          float64(0),
-		"unqualified_generations":  float64(0),
-		"measured_abba_pct":        1.25,
-		"system_info":              cleanSysInfo,
-		"gpu_isolation":            map[string]any{"foreign_pids": []uint32{}, "contended_intervals": 0},
-		"unfinalized_child_pids":   []uint64{},
-		"run_completeness":         "complete",
-		"capture_success":          true,
+		"bootstrap_seen":          true,
+		"collector_finalized":     true,
+		"activity_records":        float64(128),
+		"dropped_records":         float64(0),
+		"unqualified_generations": float64(0),
+		"measured_abba_pct":       1.25,
+		"system_info":             cleanSysInfo,
+		"gpu_isolation":           map[string]any{"foreign_pids": []uint32{}, "contended_intervals": 0},
+		"unfinalized_child_pids":  []uint64{},
+		"run_completeness":        "complete",
+		"capture_success":         true,
 	})
 	_, candCap := buildValidityFixtureCapture(t, "candidate", map[string]any{
 		"bootstrap_seen":          true,
@@ -316,7 +316,7 @@ func TestReportValidityBlock(t *testing.T) {
 					KernelName: "flash_attn_fwd_kernel",
 					GridID:     1,
 					GridDimX:   128, GridDimY: 1, GridDimZ: 1,
-					BlockDimX:  256, BlockDimY: 1, BlockDimZ: 1,
+					BlockDimX: 256, BlockDimY: 1, BlockDimZ: 1,
 					WarpLifetimes: []iket.WarpLifetime{
 						{LocIdx: 0, StartTs: 0, EndTs: 2000},
 					},

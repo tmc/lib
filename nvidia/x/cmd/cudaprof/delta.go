@@ -293,17 +293,17 @@ type DeltaWaterfallRow struct {
 }
 
 type DeltaAsymmetryWarning struct {
-	IdleDeltaMS            float64 `json:"idle_delta_ms"`
-	TargetArm              string  `json:"target_arm"`
-	BaselineArm            string  `json:"baseline_arm"`
-	TargetLaunchesPerStep  float64 `json:"target_launches_per_step"`
+	IdleDeltaMS             float64 `json:"idle_delta_ms"`
+	TargetArm               string  `json:"target_arm"`
+	BaselineArm             string  `json:"baseline_arm"`
+	TargetLaunchesPerStep   float64 `json:"target_launches_per_step"`
 	BaselineLaunchesPerStep float64 `json:"baseline_launches_per_step"`
-	APIOverheadPerLaunchUS float64 `json:"api_overhead_per_launch_us"`
-	EstimatedOverheadMS    float64 `json:"estimated_overhead_ms"`
-	TargetIdleAdjustedMS   float64 `json:"target_idle_adjusted_ms"`
-	BaselineIdleAdjustedMS float64 `json:"baseline_idle_adjusted_ms"`
-	AdjustedIdleDeltaMS    float64 `json:"adjusted_idle_delta_ms"`
-	Message                string  `json:"message"`
+	APIOverheadPerLaunchUS  float64 `json:"api_overhead_per_launch_us"`
+	EstimatedOverheadMS     float64 `json:"estimated_overhead_ms"`
+	TargetIdleAdjustedMS    float64 `json:"target_idle_adjusted_ms"`
+	BaselineIdleAdjustedMS  float64 `json:"baseline_idle_adjusted_ms"`
+	AdjustedIdleDeltaMS     float64 `json:"adjusted_idle_delta_ms"`
+	Message                 string  `json:"message"`
 }
 
 type DeltaRepeatsSummary struct {
@@ -341,29 +341,29 @@ type DeltaGapPair struct {
 }
 
 type DeltaNCURow struct {
-	KernelName           string            `json:"kernel_name"`
-	Op                   string            `json:"op"`
-	Grid                 string            `json:"grid"`
-	Block                string            `json:"block"`
-	NCUID                int               `json:"ncu_id"`
-	NCUDurationUS        *float64          `json:"ncu_duration_us,omitempty"`
-	TimingJoined         bool              `json:"timing_joined"`
-	TimingLaunches       int               `json:"timing_launches,omitempty"`
-	TimingDurationUSP50  *float64          `json:"timing_duration_us_p50,omitempty"`
-	DRAMReadBytes        *int64            `json:"dram_read_bytes,omitempty"`
-	DRAMWriteBytes       *int64            `json:"dram_write_bytes,omitempty"`
-	L2HitRatePct         *float64          `json:"l2_hit_rate_pct,omitempty"`
-	SMThroughputPct      *float64          `json:"sm_throughput_pct,omitempty"`
-	DRAMThroughputPct    *float64          `json:"dram_throughput_pct,omitempty"`
-	AchievedOccupancyPct *float64          `json:"achieved_occupancy_pct,omitempty"`
-	WarpsActiveAvg       *float64          `json:"warps_active_avg,omitempty"`
-	TensorPipePct        *float64          `json:"tensor_pipe_pct,omitempty"`
-	RegistersPerThread   *int64            `json:"registers_per_thread,omitempty"`
-	StaticSharedBytes    *int64            `json:"static_shared_bytes,omitempty"`
-	DynamicSharedBytes   *int64            `json:"dynamic_shared_bytes,omitempty"`
-	Samples              int               `json:"samples,omitempty"`
+	KernelName           string             `json:"kernel_name"`
+	Op                   string             `json:"op"`
+	Grid                 string             `json:"grid"`
+	Block                string             `json:"block"`
+	NCUID                int                `json:"ncu_id"`
+	NCUDurationUS        *float64           `json:"ncu_duration_us,omitempty"`
+	TimingJoined         bool               `json:"timing_joined"`
+	TimingLaunches       int                `json:"timing_launches,omitempty"`
+	TimingDurationUSP50  *float64           `json:"timing_duration_us_p50,omitempty"`
+	DRAMReadBytes        *int64             `json:"dram_read_bytes,omitempty"`
+	DRAMWriteBytes       *int64             `json:"dram_write_bytes,omitempty"`
+	L2HitRatePct         *float64           `json:"l2_hit_rate_pct,omitempty"`
+	SMThroughputPct      *float64           `json:"sm_throughput_pct,omitempty"`
+	DRAMThroughputPct    *float64           `json:"dram_throughput_pct,omitempty"`
+	AchievedOccupancyPct *float64           `json:"achieved_occupancy_pct,omitempty"`
+	WarpsActiveAvg       *float64           `json:"warps_active_avg,omitempty"`
+	TensorPipePct        *float64           `json:"tensor_pipe_pct,omitempty"`
+	RegistersPerThread   *int64             `json:"registers_per_thread,omitempty"`
+	StaticSharedBytes    *int64             `json:"static_shared_bytes,omitempty"`
+	DynamicSharedBytes   *int64             `json:"dynamic_shared_bytes,omitempty"`
+	Samples              int                `json:"samples,omitempty"`
 	StallSharesPct       map[string]float64 `json:"stall_shares_pct,omitempty"`
-	SASSHot              []DeltaSASSHot    `json:"sass_hot,omitempty"`
+	SASSHot              []DeltaSASSHot     `json:"sass_hot,omitempty"`
 }
 
 type DeltaSASSHot struct {
@@ -557,10 +557,10 @@ func sumGemmOps(ops map[string]float64) float64 {
 
 // stepsKey reduces a demangled C++ symbol to its kernel key exactly as
 // why-slower's steps.py key(d) does:
-//   1. Replace "(anonymous namespace)" with "{anonymous}".
-//   2. Cut at the first top-level '(' (outside '<...>').
-//   3. Remove all '<...>' template argument groups.
-//   4. Strip leading "void ".
+//  1. Replace "(anonymous namespace)" with "{anonymous}".
+//  2. Cut at the first top-level '(' (outside '<...>').
+//  3. Remove all '<...>' template argument groups.
+//  4. Strip leading "void ".
 func stepsKey(d string) string {
 	s := strings.ReplaceAll(d, "(anonymous namespace)", "{anonymous}")
 	depth := 0
@@ -2044,21 +2044,21 @@ func loadUncapturedForRun(path, tag string, decode *DeltaDecodeStep) (*DeltaUnca
 
 	pc := extractPrefixCache(&rec, path, tag)
 	return &DeltaUncaptured{
-		TPOTMeanMS:        tpotMean,
-		TPOTP50MS:         tpotP50,
-		ITLP50MS:          itlP50,
-		ITLP99MS:          itlP99,
-		TTFTP50MS:         ttftP50,
-		OutputTokS:        outTokS,
-		CaptureCostWallMS: round4(decode.WallMS - itlP50),
+		TPOTMeanMS:         tpotMean,
+		TPOTP50MS:          tpotP50,
+		ITLP50MS:           itlP50,
+		ITLP99MS:           itlP99,
+		TTFTP50MS:          ttftP50,
+		OutputTokS:         outTokS,
+		CaptureCostWallMS:  round4(decode.WallMS - itlP50),
 		CaptureCostWallP50: round4(decode.Median.WallMS - itlP50),
 		CaptureCostTPOTP50: round3(capTPOTP50 - tpotP50),
 		CaptureCostITLP50:  round3(capITLP50 - itlP50),
 		UncapturedIdleMS:   round4(itlP50 - decode.BusyMS),
 		UncapturedIdleP50:  round4(itlP50 - decode.Median.BusyMS),
-		Valid:             pt.Valid,
-		Contended:         rec.Contended,
-		PrefixCache:       pc,
+		Valid:              pt.Valid,
+		Contended:          rec.Contended,
+		PrefixCache:        pc,
 	}, nil
 }
 
@@ -3166,19 +3166,19 @@ func emitDeltaOTLP(report *DeltaReport, opts deltaOptions) (int, string, error) 
 				StartNs:  t0 + off,
 				EndNs:    max(t1, t0) + off,
 				Attrs: map[string]any{
-					"pass":               "timing",
-					"span_kind":          "capture",
-					"engine":             run.Engine,
-					"concurrency":        concurrency,
-					"capture_id":         capID,
-					"valid":              run.Validity.Valid,
-					"steps_total":        run.StepCounts.Total,
-					"decode_steps":       run.DecodeStep.Steps,
-					"step_wall_ms_mean":  run.DecodeStep.WallMS,
-					"step_busy_ms_mean":  run.DecodeStep.BusyMS,
-					"step_idle_ms_mean":  run.DecodeStep.IdleMS,
-					"ops_sum_over_busy":  run.DecodeStep.OpsSumOverBusy,
-					"unmatched_pct":      run.Validity.UnmatchedPctOfKernelTime,
+					"pass":              "timing",
+					"span_kind":         "capture",
+					"engine":            run.Engine,
+					"concurrency":       concurrency,
+					"capture_id":        capID,
+					"valid":             run.Validity.Valid,
+					"steps_total":       run.StepCounts.Total,
+					"decode_steps":      run.DecodeStep.Steps,
+					"step_wall_ms_mean": run.DecodeStep.WallMS,
+					"step_busy_ms_mean": run.DecodeStep.BusyMS,
+					"step_idle_ms_mean": run.DecodeStep.IdleMS,
+					"ops_sum_over_busy": run.DecodeStep.OpsSumOverBusy,
+					"unmatched_pct":     run.Validity.UnmatchedPctOfKernelTime,
 				},
 				Events: []any{},
 			}

@@ -21,23 +21,23 @@ type Plan struct {
 // A PlanKernel is one launch of a Plan. Exactly one of GEMM, Tile, MMA,
 // UMMA, Quant, Row, RoPE, Attention, TopK, Align and ExpertSum is set.
 type PlanKernel struct {
-	GEMM      *SkinnyGEMM
-	Tile      *TileGEMM
-	MMA       *SkinnyMMA
-	UMMA      *UMMAGEMM
-	Quant     *NVFP4Quant
-	Row       *RowKernel
-	RoPE      *QKNormRoPEKVAppend
-	Attention *PagedAttention
-	TopK      *RowTopK
-	Align     *ExpertAlign
-	ExpertSum *ExpertSum
-	M         int      // GEMM, Tile, MMA, UMMA, Quant, RoPE: rows of x
-	MaxRows   int      // Grouped Tile: max rows per expert
-	Experts   int      // Grouped Tile: local expert count
-	Batch     int      // Attention: batch size
-	MaxKeys   int      // Attention: max keys per request
-	MaxPages  int      // Attention: max pages per request
+	GEMM          *SkinnyGEMM
+	Tile          *TileGEMM
+	MMA           *SkinnyMMA
+	UMMA          *UMMAGEMM
+	Quant         *NVFP4Quant
+	Row           *RowKernel
+	RoPE          *QKNormRoPEKVAppend
+	Attention     *PagedAttention
+	TopK          *RowTopK
+	Align         *ExpertAlign
+	ExpertSum     *ExpertSum
+	M             int         // GEMM, Tile, MMA, UMMA, Quant, RoPE: rows of x
+	MaxRows       int         // Grouped Tile: max rows per expert
+	Experts       int         // Grouped Tile: local expert count
+	Batch         int         // Attention: batch size
+	MaxKeys       int         // Attention: max keys per request
+	MaxPages      int         // Attention: max pages per request
 	Rows          int         // Row, RoPE, TopK, Align, ExpertSum: rows or tokens
 	Args          []string    // buffer names, in kernel parameter order (after leading size args)
 	EClass        egraph.Id   // root e-class lowered to this kernel

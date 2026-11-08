@@ -491,4 +491,3 @@ func ValidateLiveViewUsefulnessGate(rawJSON []byte) error {
 	}
 	return nil
 }
-

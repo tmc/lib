@@ -542,20 +542,20 @@ type InferenceRunReport struct {
 // caches, pre-norm hidden-state TapCollector taps, SpecDrafter, WholeStepSpecController,
 // and GraphCaptureController.
 type LayerExecutor struct {
-	Topo          *Topology
-	SpecK         int
-	MaxSeqLen     int
-	WindowSize    int
-	TapLayers     []int
-	SlidingKV     map[int]*SlidingRingKV
-	FullKV        map[int]*FullVerifyKV
-	Taps          *TapCollector
-	Drafter       *SpecDrafter
-	SpecCtrl      *WholeStepSpecController
-	StepState     *DeviceStepState
-	GraphCtrl     *GraphCaptureController
-	SelectedTap   int
-	CommittedPos  int
+	Topo           *Topology
+	SpecK          int
+	MaxSeqLen      int
+	WindowSize     int
+	TapLayers      []int
+	SlidingKV      map[int]*SlidingRingKV
+	FullKV         map[int]*FullVerifyKV
+	Taps           *TapCollector
+	Drafter        *SpecDrafter
+	SpecCtrl       *WholeStepSpecController
+	StepState      *DeviceStepState
+	GraphCtrl      *GraphCaptureController
+	SelectedTap    int
+	CommittedPos   int
 	EmbedWeight    []float32
 	Layers         []LayerWeights
 	FinalNorm      []float32

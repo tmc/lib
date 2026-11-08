@@ -288,7 +288,7 @@ type captureOptions struct {
 	// GEMMs records each cuBLASLt matmul the target makes -- shape, types,
 	// beta and algorithm -- and the kernels it launched. Off by default:
 	// the library formats a log line per call.
-	GEMMs            bool
+	GEMMs bool
 	// HWTrace enables CUPTI Hardware Event System (HES) kernel timestamps
 	// (--hw-trace, exported as CUDAPROF_HW_TRACE=1). Off by default.
 	HWTrace          bool
@@ -423,22 +423,22 @@ type captureResult struct {
 	CapturePlanManifest json.RawMessage `json:"capture_plan_manifest,omitempty"`
 	CapturePlanError    string          `json:"capture_plan_error,omitempty"`
 
-	Protocol           int    `json:"protocol"`
-	Session            string `json:"session"`
-	State              string `json:"state"`
-	Outcome            string `json:"outcome"`
-	CaptureSuccess     bool   `json:"capture_success"`
-	TargetPID          int    `json:"target_pid"`
-	TargetExitCode     int    `json:"target_exit_code"`
-	TargetSignal       string `json:"target_signal,omitempty"`
-	Cancelled          bool   `json:"cancelled,omitempty"`
+	Protocol             int      `json:"protocol"`
+	Session              string   `json:"session"`
+	State                string   `json:"state"`
+	Outcome              string   `json:"outcome"`
+	CaptureSuccess       bool     `json:"capture_success"`
+	TargetPID            int      `json:"target_pid"`
+	TargetExitCode       int      `json:"target_exit_code"`
+	TargetSignal         string   `json:"target_signal,omitempty"`
+	Cancelled            bool     `json:"cancelled,omitempty"`
 	TransportReady       bool     `json:"transport_ready"`
 	BootstrapSeen        bool     `json:"bootstrap_seen"`
 	CollectorFinalized   bool     `json:"collector_finalized"`
 	FinalizeTrigger      string   `json:"finalize_trigger,omitempty"`
 	UnfinalizedChildPIDs []uint64 `json:"unfinalized_child_pids,omitempty"`
 	ActivityRecords      uint64   `json:"activity_records"`
-	ExternalRecords    uint64 `json:"external_records,omitempty"`
+	ExternalRecords      uint64   `json:"external_records,omitempty"`
 	// HostSampleRecords counts the producer's per-thread host run-state
 	// records. It is not device work and is deliberately separate from
 	// ActivityRecords: it is what says whether the host was running, blocked

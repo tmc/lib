@@ -84,7 +84,7 @@ func TestUnifiedPerfettoExport(t *testing.T) {
 				KernelName: "megakernel_decode",
 				GridID:     101,
 				GridDimX:   128, GridDimY: 1, GridDimZ: 1,
-				BlockDimX:  256, BlockDimY: 1, BlockDimZ: 1,
+				BlockDimX: 256, BlockDimY: 1, BlockDimZ: 1,
 				WarpLifetimes: []iket.WarpLifetime{
 					{LocIdx: 0, StartTs: 0, EndTs: 2800},
 				},

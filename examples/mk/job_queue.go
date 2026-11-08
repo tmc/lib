@@ -44,14 +44,14 @@ const (
 // HeldOutTokenEval captures baseline and candidate logit evaluation on a single
 // held-out validation token position for Gate 3.
 type HeldOutTokenEval struct {
-	TokenPos            int
-	TargetTokenID       int
-	BaselineTop1ID      int
-	CandidateTop1ID     int
-	BaselineTop2Margin  float32 // top1_logit - top2_logit in float32
-	CandidateLogProb    float64 // log P_candidate(target_token)
-	BaselineLogProb     float64 // log P_baseline(target_token)
-	MaxAbsLogitDiffF32  float32
+	TokenPos           int
+	TargetTokenID      int
+	BaselineTop1ID     int
+	CandidateTop1ID    int
+	BaselineTop2Margin float32 // top1_logit - top2_logit in float32
+	CandidateLogProb   float64 // log P_candidate(target_token)
+	BaselineLogProb    float64 // log P_baseline(target_token)
+	MaxAbsLogitDiffF32 float32
 }
 
 // Gate3Config specifies tolerances for Gate 3 (held-out perplexity and top-1
@@ -80,13 +80,13 @@ func DefaultGate3Config() Gate3Config {
 
 // Gate3Result summarizes the held-out quality and perplexity verification.
 type Gate3Result struct {
-	Passed             bool    `json:"passed"`
-	BaselinePerplexity float64 `json:"baseline_perplexity"`
+	Passed              bool    `json:"passed"`
+	BaselinePerplexity  float64 `json:"baseline_perplexity"`
 	CandidatePerplexity float64 `json:"candidate_perplexity"`
-	PerplexityDelta    float64 `json:"perplexity_delta"`
-	ProtectedFlips     int     `json:"protected_flips"`
-	WorstAbsLogitDiff  float32 `json:"worst_abs_logit_diff"`
-	Reason             string  `json:"reason,omitempty"`
+	PerplexityDelta     float64 `json:"perplexity_delta"`
+	ProtectedFlips      int     `json:"protected_flips"`
+	WorstAbsLogitDiff   float32 `json:"worst_abs_logit_diff"`
+	Reason              string  `json:"reason,omitempty"`
 }
 
 // CheckHeldOutPerplexityGate evaluates Gate 3 on a sequence of held-out tokens.
@@ -341,14 +341,14 @@ type CandidateJobQueue struct {
 	gate3Cfg            Gate3Config
 	gate4Cfg            Gate4Config
 
-	championID      string
-	championFastUs  float64
-	championFullUs  float64
-	pending         []CandidateJob
-	history         []CandidateEvaluationRecord
-	gateRejections  map[GateID]int
-	promotedCount   int
-	rollbackCount   int
+	championID     string
+	championFastUs float64
+	championFullUs float64
+	pending        []CandidateJob
+	history        []CandidateEvaluationRecord
+	gateRejections map[GateID]int
+	promotedCount  int
+	rollbackCount  int
 }
 
 // NewCandidateJobQueue constructs a multi-agent candidate evaluation queue initialized

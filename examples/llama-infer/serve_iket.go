@@ -27,16 +27,16 @@ import (
 // Coarse in-kernel event IDs (1..10) and fine intra-kernel sub-stage IDs (11..27)
 // matching SERVE_IKET_* in serve.cu.
 const (
-	serveIKETEmbedLookup        uint16 = 1
-	serveIKETRMSNorm            uint16 = 2
-	serveIKETRoPEKVStore        uint16 = 3
-	serveIKETDecodeAttention    uint16 = 4
-	serveIKETPrefillAttention   uint16 = 5
-	serveIKETSwiGLU             uint16 = 6
-	serveIKETArgmaxReduce       uint16 = 7
-	serveIKETDecodeAttnCombine  uint16 = 8
-	serveIKETQuantBF16ToFP8     uint16 = 9
-	serveIKETScaleLogitsFP8     uint16 = 10
+	serveIKETEmbedLookup       uint16 = 1
+	serveIKETRMSNorm           uint16 = 2
+	serveIKETRoPEKVStore       uint16 = 3
+	serveIKETDecodeAttention   uint16 = 4
+	serveIKETPrefillAttention  uint16 = 5
+	serveIKETSwiGLU            uint16 = 6
+	serveIKETArgmaxReduce      uint16 = 7
+	serveIKETDecodeAttnCombine uint16 = 8
+	serveIKETQuantBF16ToFP8    uint16 = 9
+	serveIKETScaleLogitsFP8    uint16 = 10
 
 	serveIKETRMSNormLoadSumSq         uint16 = 11
 	serveIKETRMSNormBlockReduce       uint16 = 12
@@ -653,23 +653,23 @@ func (s *serveStep) buildSessionSpan(traceID, sessionSpanID string, startNs, end
 		}
 	}
 	attrs := map[string]any{
-		"span_kind":                  cudaotlp.SpanKindCapture,
-		"engine":                     "llama-infer",
-		"precision":                  s.precisionString(),
-		"model.family":               "llama3",
-		"model.layers":               s.cfg.NumHiddenLayers,
-		"model.hidden_size":          s.cfg.HiddenSize,
-		"model.intermediate_size":    s.cfg.IntermediateSize,
-		"model.num_attention_heads":  s.cfg.NumAttentionHeads,
-		"model.num_kv_heads":         s.cfg.NumKeyValueHeads,
-		"model.head_dim":             s.cfg.HeadDim(),
-		"model.vocab_size":           s.cfg.VocabSize,
-		"model.max_seq_len":          s.cfg.MaxSeqLen,
-		"gpu.name":                   gpuName,
-		"gpu.arch":                   gpuArch,
-		"host.name":                  host,
-		"iket.sub_stages_enabled":    s.iket != nil && s.iket.subStages,
-		"iket.max_events_per_warp":   0,
+		"span_kind":                 cudaotlp.SpanKindCapture,
+		"engine":                    "llama-infer",
+		"precision":                 s.precisionString(),
+		"model.family":              "llama3",
+		"model.layers":              s.cfg.NumHiddenLayers,
+		"model.hidden_size":         s.cfg.HiddenSize,
+		"model.intermediate_size":   s.cfg.IntermediateSize,
+		"model.num_attention_heads": s.cfg.NumAttentionHeads,
+		"model.num_kv_heads":        s.cfg.NumKeyValueHeads,
+		"model.head_dim":            s.cfg.HeadDim(),
+		"model.vocab_size":          s.cfg.VocabSize,
+		"model.max_seq_len":         s.cfg.MaxSeqLen,
+		"gpu.name":                  gpuName,
+		"gpu.arch":                  gpuArch,
+		"host.name":                 host,
+		"iket.sub_stages_enabled":   s.iket != nil && s.iket.subStages,
+		"iket.max_events_per_warp":  0,
 	}
 	if s.iket != nil {
 		attrs["iket.max_events_per_warp"] = s.iket.cfg.MaxEventsPerWarp
@@ -936,27 +936,27 @@ func (s *serveStep) stepHierarchyToOTLP(
 				Start:    opStartNs,
 				End:      opEndNs,
 				Attrs: map[string]any{
-					"span_kind":            cudaotlp.SpanKindKernel,
-					"engine":               "llama-infer",
-					"phase":                phase,
-					"precision":            precision,
-					"layer.index":          lg.layerIndex,
-					"layer.section":        lg.section,
-					"subsystem":            op.subsys,
-					"kernel.category":      "custom_cuda",
-					"kernel.name":          op.kernelName,
-					"kernel.op":            op.opName,
-					"kernel.coarse_stage":  op.coarseStage,
-					"grid_dim_x":           op.grid[0],
-					"grid_dim_y":           op.grid[1],
-					"grid_dim_z":           op.grid[2],
-					"block_dim_x":          op.block[0],
-					"block_dim_y":          op.block[1],
-					"block_dim_z":          op.block[2],
-					"iket.warp_ranges":     len(iketSpans),
+					"span_kind":             cudaotlp.SpanKindKernel,
+					"engine":                "llama-infer",
+					"phase":                 phase,
+					"precision":             precision,
+					"layer.index":           lg.layerIndex,
+					"layer.section":         lg.section,
+					"subsystem":             op.subsys,
+					"kernel.category":       "custom_cuda",
+					"kernel.name":           op.kernelName,
+					"kernel.op":             op.opName,
+					"kernel.coarse_stage":   op.coarseStage,
+					"grid_dim_x":            op.grid[0],
+					"grid_dim_y":            op.grid[1],
+					"grid_dim_z":            op.grid[2],
+					"block_dim_x":           op.block[0],
+					"block_dim_y":           op.block[1],
+					"block_dim_z":           op.block[2],
+					"iket.warp_ranges":      len(iketSpans),
 					"iket.max_warp_skew_ns": kernelMaxSkew,
-					"start_tick":           int64(op.minStartTick),
-					"end_tick":             int64(op.maxEndTick),
+					"start_tick":            int64(op.minStartTick),
+					"end_tick":              int64(op.maxEndTick),
 				},
 			})
 			layerChildSpans = append(layerChildSpans, iketSpans...)
@@ -972,22 +972,22 @@ func (s *serveStep) stepHierarchyToOTLP(
 			Start:    layerStartNs,
 			End:      max(layerEndNs, layerStartNs+1),
 			Attrs: map[string]any{
-				"span_kind":                cudaotlp.SpanKindLayer,
-				"engine":                   "llama-infer",
-				"phase":                    phase,
-				"precision":                precision,
-				"layer.index":              lg.layerIndex,
-				"layer.type":               lg.layerType,
-				"layer.duration_ns":        int64(layerDurNs),
-				"layer.custom_kernel_ns":   int64(layerCustomNs),
-				"layer.gemm_ns":            int64(layerGEMMNs),
-				"layer.attn_ns":            int64(layerAttnNs),
-				"layer.mlp_ns":             int64(layerMLPNs),
+				"span_kind":                 cudaotlp.SpanKindLayer,
+				"engine":                    "llama-infer",
+				"phase":                     phase,
+				"precision":                 precision,
+				"layer.index":               lg.layerIndex,
+				"layer.type":                lg.layerType,
+				"layer.duration_ns":         int64(layerDurNs),
+				"layer.custom_kernel_ns":    int64(layerCustomNs),
+				"layer.gemm_ns":             int64(layerGEMMNs),
+				"layer.attn_ns":             int64(layerAttnNs),
+				"layer.mlp_ns":              int64(layerMLPNs),
 				"layer.custom_kernel_share": float64(layerCustomNs) / float64(layerDurNs),
-				"layer.gemm_share":         float64(layerGEMMNs) / float64(layerDurNs),
-				"layer.max_warp_skew_ns":   layerMaxWarpSkewNs,
-				"layer.gemm_flops":         layerGEMMFlops,
-				"layer.achieved_tflops":    layerTFLOPS,
+				"layer.gemm_share":          float64(layerGEMMNs) / float64(layerDurNs),
+				"layer.max_warp_skew_ns":    layerMaxWarpSkewNs,
+				"layer.gemm_flops":          layerGEMMFlops,
+				"layer.achieved_tflops":     layerTFLOPS,
 			},
 		}
 		bodySpans = append(bodySpans, layerSpan)
@@ -1009,27 +1009,27 @@ func (s *serveStep) stepHierarchyToOTLP(
 		Start:    stepStartNs,
 		End:      max(stepEndNs, stepStartNs+1),
 		Attrs: map[string]any{
-			"span_kind":               stepSpanKind,
-			"engine":                  "llama-infer",
-			"phase":                   phase,
-			"precision":               precision,
-			"step.index":              stepIdx,
-			"batch_rows":              batchRows,
-			"padded_rows":             sh.rows,
-			"output_rows":             sh.outputs,
-			"single_rows":             sh.singles,
-			"tiled_prefill":           sh.tiles,
-			"step.duration_ns":        int64(stepDurNs),
-			"step.custom_kernel_ns":   int64(totalCustomNs),
-			"step.gemm_ns":            int64(totalGEMMNs),
+			"span_kind":                stepSpanKind,
+			"engine":                   "llama-infer",
+			"phase":                    phase,
+			"precision":                precision,
+			"step.index":               stepIdx,
+			"batch_rows":               batchRows,
+			"padded_rows":              sh.rows,
+			"output_rows":              sh.outputs,
+			"single_rows":              sh.singles,
+			"tiled_prefill":            sh.tiles,
+			"step.duration_ns":         int64(stepDurNs),
+			"step.custom_kernel_ns":    int64(totalCustomNs),
+			"step.gemm_ns":             int64(totalGEMMNs),
 			"step.custom_kernel_share": float64(totalCustomNs) / float64(stepDurNs),
-			"step.gemm_share":         float64(totalGEMMNs) / float64(stepDurNs),
-			"step.gemm_flops":         totalGEMMFlops,
-			"step.achieved_tflops":    float64(totalGEMMFlops) / float64(stepDurNs) / 1e3,
+			"step.gemm_share":          float64(totalGEMMNs) / float64(stepDurNs),
+			"step.gemm_flops":          totalGEMMFlops,
+			"step.achieved_tflops":     float64(totalGEMMFlops) / float64(stepDurNs) / 1e3,
 			"step.custom_kernel_count": customKernelCount,
-			"step.gemm_count":         gemmCount,
-			"step.max_warp_skew_ns":   stepMaxWarpSkewNs,
-			"iket.locations":          len(tr.LocationTable),
+			"step.gemm_count":          gemmCount,
+			"step.max_warp_skew_ns":    stepMaxWarpSkewNs,
+			"iket.locations":           len(tr.LocationTable),
 		},
 	}
 

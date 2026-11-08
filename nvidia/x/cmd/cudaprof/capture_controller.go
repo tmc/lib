@@ -111,12 +111,12 @@ type captureRecordPayload struct {
 	// The pcsampling summary record. The agent folds samples in fixed-size
 	// tables, so these say how much of the run the pcsample records above
 	// actually account for.
-	PCPeriod             uint32 `json:"pc_period"`
-	PCHardwareBytes      uint64 `json:"pc_hardware_bytes"`
-	PCDistinct           uint32 `json:"pc_distinct"`
-	PCWritten            uint32 `json:"pc_written"`
-	PCFolded             uint64 `json:"pc_folded"`
-	PCTotal              uint64 `json:"pc_total"`
+	PCPeriod             uint32          `json:"pc_period"`
+	PCHardwareBytes      uint64          `json:"pc_hardware_bytes"`
+	PCDistinct           uint32          `json:"pc_distinct"`
+	PCWritten            uint32          `json:"pc_written"`
+	PCFolded             uint64          `json:"pc_folded"`
+	PCTotal              uint64          `json:"pc_total"`
 	PCDropped            uint64          `json:"pc_dropped"`
 	PCHardwareLost       uint64          `json:"pc_hw_dropped"`
 	PCUnkeyed            uint64          `json:"pc_unkeyed"`

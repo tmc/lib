@@ -16,25 +16,25 @@ import (
 // KernelReportEntry summarizes a single kernel's profiling metrics in a
 // cudaprof report exposed over the MCP surface.
 type KernelReportEntry struct {
-	KernelName       string  `json:"kernel_name"`
-	OpCategory       string  `json:"op_category"`
-	Calls            int     `json:"calls"`
-	TotalDurationUS  float64 `json:"total_duration_us"`
-	StepSharePct     float64 `json:"step_share_pct"`
+	KernelName        string  `json:"kernel_name"`
+	OpCategory        string  `json:"op_category"`
+	Calls             int     `json:"calls"`
+	TotalDurationUS   float64 `json:"total_duration_us"`
+	StepSharePct      float64 `json:"step_share_pct"`
 	AchievedOccupancy float64 `json:"achieved_occupancy"`
-	Bottleneck       string  `json:"bottleneck"`
+	Bottleneck        string  `json:"bottleneck"`
 }
 
 // MKCaptureReportRecord bundles a cudaprof step/kernel report with its Phase 6d
 // canonical advise.Validity block.
 type MKCaptureReportRecord struct {
-	CaptureID     string                 `json:"capture_id"`
-	DeviceArch    string                 `json:"device_arch"`
-	CreatedAt     time.Time              `json:"created_at"`
-	StepSummary   *cudaprof.StepSummary  `json:"step_summary,omitempty"`
-	TopKernels    []KernelReportEntry    `json:"top_kernels,omitempty"`
-	AdviceSummary []string               `json:"advice_summary,omitempty"`
-	Validity      advise.Validity        `json:"validity"`
+	CaptureID     string                `json:"capture_id"`
+	DeviceArch    string                `json:"device_arch"`
+	CreatedAt     time.Time             `json:"created_at"`
+	StepSummary   *cudaprof.StepSummary `json:"step_summary,omitempty"`
+	TopKernels    []KernelReportEntry   `json:"top_kernels,omitempty"`
+	AdviceSummary []string              `json:"advice_summary,omitempty"`
+	Validity      advise.Validity       `json:"validity"`
 }
 
 // ValidateCaptureReportForAgent enforces the Phase 6d Validity contract before a

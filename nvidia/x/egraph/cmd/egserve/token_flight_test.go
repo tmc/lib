@@ -588,5 +588,3 @@ func TestLiveViewUsefulnessGate(t *testing.T) {
 		t.Fatal("expected ValidateLiveViewUsefulnessGate to fail when tracing_overhead is missing")
 	}
 }
-
-

@@ -148,10 +148,10 @@ func runNativeCUDACandidateHotReloadSubtest(t *testing.T) {
 
 		// Register initial baseline source with cudahotswap.Service.
 		_, err = ctrl.LoadAndRecapture(ctx, CandidateSpec{
-			Label:           "baseline-registered",
-			KernelSource:    ForwardKernelsCUDA,
-			KernelEntry:     "BatchArgmax",
-			RecaptureGraphs: true,
+			Label:             "baseline-registered",
+			KernelSource:      ForwardKernelsCUDA,
+			KernelEntry:       "BatchArgmax",
+			RecaptureGraphs:   true,
 			GraphWidthBuckets: []int{1, 2},
 		})
 		if err != nil {

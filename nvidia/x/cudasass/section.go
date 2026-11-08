@@ -99,7 +99,6 @@ func sectionBody(trimmed string) string {
 	return rest
 }
 
-
 // openedSection reports whether trimmed opens a section of the listing, the
 // section's name, and whether that section is code other than
 // .text.<kernel>. Only a ".section" directive or a banner comment opens a

@@ -90,8 +90,8 @@ func TestCUDADenseShapeEnvelope(t *testing.T) {
 	}()
 
 	type arm struct {
-		name  string
-		env   string
+		name string
+		env  string
 		// want is the expected value of denseQ8D2RLaunches, which counts HOST
 		// submissions after the launch API returns (cuda_dense_d2r_linux.go).
 		// It is evidence that this encoder was reached the expected number of

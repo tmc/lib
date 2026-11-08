@@ -101,11 +101,11 @@ func TestConformantBlock32RoundTripVsFloat32Block(t *testing.T) {
 
 func TestNewBlockScaleMMAPlan(t *testing.T) {
 	tests := []struct {
-		name           string
-		cfg            BlockScaleMMAConfig
-		wantErr        bool
+		name            string
+		cfg             BlockScaleMMAConfig
+		wantErr         bool
 		wantUnsupported bool
-		wantHWMMA      bool
+		wantHWMMA       bool
 	}{
 		{
 			name: "sm_121a_hw_mma",

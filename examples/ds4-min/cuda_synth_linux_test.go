@@ -253,7 +253,6 @@ func TestCUDASynthRMSPair(t *testing.T) {
 	cudaTestClose(t, "synthetic RMS pair tensor 1 (512)", cudaTestRead(t, dout1), cudaTestRMS(x1, weight1, 1))
 }
 
-
 func TestCUDASynthEmbeddingRow(t *testing.T) {
 	r := cudaSynthFoundation(t)
 	rnd := rand.New(rand.NewSource(4))
