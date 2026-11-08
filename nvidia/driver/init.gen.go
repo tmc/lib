@@ -826,6 +826,7 @@ func registerFuncs() {
 	symeventSynchronize = registerSym("cuEventSynchronize")
 	symexternalMemoryGetMappedBuffer = registerSym("cuExternalMemoryGetMappedBuffer")
 	symexternalMemoryGetMappedMipmappedArray = registerSym("cuExternalMemoryGetMappedMipmappedArray")
+	symfabricCpyBatchAsync = registerSym("cuFabricCpyBatchAsync")
 	symFlushGPUDirectRDMAWrites = registerSym("cuFlushGPUDirectRDMAWrites")
 	symfuncGetAttribute = registerSym("cuFuncGetAttribute")
 	symfuncGetModule = registerSym("cuFuncGetModule")
@@ -1190,6 +1191,7 @@ func registerFuncs() {
 	symTensorMapEncodeIm2colWide = registerSym("cuTensorMapEncodeIm2colWide")
 	symTensorMapEncodeTiled = registerSym("cuTensorMapEncodeTiled")
 	symTensorMapReplaceAddress = registerSym("cuTensorMapReplaceAddress")
+	symTensorMapSetAllocationClass = registerSym("cuTensorMapSetAllocationClass")
 	symTexObjectCreate = registerSym("cuTexObjectCreate")
 	symTexObjectDestroy = registerSym("cuTexObjectDestroy")
 	symTexObjectGetResourceDesc = registerSym("cuTexObjectGetResourceDesc")
@@ -1343,6 +1345,7 @@ func clearFuncs() {
 	symeventSynchronize = 0
 	symexternalMemoryGetMappedBuffer = 0
 	symexternalMemoryGetMappedMipmappedArray = 0
+	symfabricCpyBatchAsync = 0
 	symFlushGPUDirectRDMAWrites = 0
 	symfuncGetAttribute = 0
 	symfuncGetModule = 0
@@ -1716,6 +1719,7 @@ func clearFuncs() {
 	symTensorMapEncodeIm2colWide = 0
 	symTensorMapEncodeTiled = 0
 	symTensorMapReplaceAddress = 0
+	symTensorMapSetAllocationClass = 0
 	symTexObjectCreate = 0
 	symTexObjectDestroy = 0
 	symTexObjectGetResourceDesc = 0
@@ -2304,6 +2308,11 @@ func HasExternalMemoryGetMappedBuffer() bool {
 // HasExternalMemoryGetMappedMipmappedArray reports whether cuExternalMemoryGetMappedMipmappedArray resolved in the loaded library.
 func HasExternalMemoryGetMappedMipmappedArray() bool {
 	return Has("cuExternalMemoryGetMappedMipmappedArray")
+}
+
+// HasFabricCpyBatchAsync reports whether cuFabricCpyBatchAsync resolved in the loaded library.
+func HasFabricCpyBatchAsync() bool {
+	return Has("cuFabricCpyBatchAsync")
 }
 
 // HasFlushGPUDirectRDMAWrites reports whether cuFlushGPUDirectRDMAWrites resolved in the loaded library.
@@ -4118,6 +4127,11 @@ func HasTensorMapEncodeTiled() bool {
 // HasTensorMapReplaceAddress reports whether cuTensorMapReplaceAddress resolved in the loaded library.
 func HasTensorMapReplaceAddress() bool {
 	return Has("cuTensorMapReplaceAddress")
+}
+
+// HasTensorMapSetAllocationClass reports whether cuTensorMapSetAllocationClass resolved in the loaded library.
+func HasTensorMapSetAllocationClass() bool {
+	return Has("cuTensorMapSetAllocationClass")
 }
 
 // HasTexObjectCreate reports whether cuTexObjectCreate resolved in the loaded library.

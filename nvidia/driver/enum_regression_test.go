@@ -20,7 +20,7 @@ func TestRestoredEnumValues(t *testing.T) {
 		{"compute 107f", int64(TargetCompute107F), 0x20000 + 107},
 		{"compute 120f", int64(TargetCompute120F), 0x20000 + 120},
 		{"rubin dsmem locality", int64(ClusterSchedulingPolicyRubinDsmemLocality), 3},
-		{"lightweight coredump", int64(CoredumpLightweightFlags), int64(CoredumpSkipNonrelocatedElfImages | CoredumpSkipGlobalMemory | CoredumpSkipSharedMemory | CoredumpSkipLocalMemory | CoredumpSkipConstbankMemory)},
+		{"lightweight coredump", int64(CoredumpLightweightFlags), int64(CoredumpSkipNonrelocatedElfImages | CoredumpSkipGlobalMemory | CoredumpSkipSharedMemory | CoredumpSkipLocalMemory | CoredumpSkipConstbankMemory | CoredumpSkipTensorMemory)},
 	} {
 		if tt.got != tt.want {
 			t.Errorf("%s=%d want %d", tt.name, tt.got, tt.want)

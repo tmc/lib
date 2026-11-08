@@ -177,6 +177,7 @@ var (
 	symeventSynchronize                                   uintptr
 	symexternalMemoryGetMappedBuffer                      uintptr
 	symexternalMemoryGetMappedMipmappedArray              uintptr
+	symfabricCpyBatchAsync                                uintptr
 	symFlushGPUDirectRDMAWrites                           uintptr
 	symfuncGetAttribute                                   uintptr
 	symfuncGetModule                                      uintptr
@@ -541,6 +542,7 @@ var (
 	symTensorMapEncodeIm2colWide                          uintptr
 	symTensorMapEncodeTiled                               uintptr
 	symTensorMapReplaceAddress                            uintptr
+	symTensorMapSetAllocationClass                        uintptr
 	symTexObjectCreate                                    uintptr
 	symTexObjectDestroy                                   uintptr
 	symTexObjectGetResourceDesc                           uintptr
@@ -1531,6 +1533,12 @@ func fnexternalMemoryGetMappedBuffer(a0 *DevicePtr, a1 ExternalMemory, a2 *Exter
 // fnexternalMemoryGetMappedMipmappedArray calls cuExternalMemoryGetMappedMipmappedArray.
 func fnexternalMemoryGetMappedMipmappedArray(a0 *MipmappedArray, a1 ExternalMemory, a2 *ExternalMemoryMipmappedArrayDesc) Result {
 	r1, _ := ffiCall3(symexternalMemoryGetMappedMipmappedArray, 0, uintptr(unsafe.Pointer(a0)), uintptr(a1), uintptr(unsafe.Pointer(a2)))
+	return Result(r1)
+}
+
+// fnfabricCpyBatchAsync calls cuFabricCpyBatchAsync.
+func fnfabricCpyBatchAsync(a0 uint, a1 *FabricCopyBatchOp, a2 uint64, a3 Stream) Result {
+	r1, _ := ffiCall4(symfabricCpyBatchAsync, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(a2), uintptr(a3))
 	return Result(r1)
 }
 
@@ -3711,6 +3719,12 @@ func fnTensorMapEncodeTiled(a0 *TensorMap, a1 TensorMapDataType, a2 uint32, a3 u
 // fnTensorMapReplaceAddress calls cuTensorMapReplaceAddress.
 func fnTensorMapReplaceAddress(a0 *TensorMap, a1 uintptr) Result {
 	r1, _ := ffiCall2(symTensorMapReplaceAddress, 0, uintptr(unsafe.Pointer(a0)), uintptr(a1))
+	return Result(r1)
+}
+
+// fnTensorMapSetAllocationClass calls cuTensorMapSetAllocationClass.
+func fnTensorMapSetAllocationClass(a0 *TensorMap, a1 TensorMapAllocClass, a2 *TensorMapAllocClass) Result {
+	r1, _ := ffiCallWidths3(symTensorMapSetAllocationClass, 0, 0xc, uintptr(unsafe.Pointer(a0)), uintptr(a1), uintptr(unsafe.Pointer(a2)))
 	return Result(r1)
 }
 
@@ -7224,6 +7238,73 @@ func externalMemoryGetMappedMipmappedArray(extMem ExternalMemory, mipmapDesc *Ex
 }
 
 var slotExternalMemoryGetMappedMipmappedArray outSlot[MipmappedArray]
+
+// fabricCpyBatchAsync performs a batch of copies over a fabric asynchronously.
+//
+// The batch as a whole executes in stream order but copies within a batch are
+// not guaranteed to execute in any specific order. Specifying dependent copies
+// within a single batch results in undefined behavior.
+//
+// Performs copies as specified in the opList array. The length of this array
+// is specified in numOps. Each entry describes a copy operation including
+// source and destination operands ([FabricCopyBatchOp].src and
+// [FabricCopyBatchOp].dst) and the size in bytes
+// ([FabricCopyBatchOp].size). A size of zero makes that operation a
+// no-op while preserving its position in the batch. Its operands are still
+// validated.
+//
+// The following operand type combinations are supported:
+//   - [FabricCopyOperandTypePointer] to [FabricCopyOperandTypePointer]:
+//
+// Copy between two device-accessible pointers. At least one operand must be
+// local to the stream's device.
+//   - [FabricCopyOperandTypePointer] to [FabricCopyOperandTypeLogicalEndpoint]:
+//
+// -- copy from a local pointer to a remote UNICAST or MULTICAST logical
+// endpoint at the specified offset.
+//   - [FabricCopyOperandTypeLogicalEndpoint] to [FabricCopyOperandTypePointer]:
+//
+// -- copy from a remote UNICAST logical endpoint at the specified offset
+// to a local pointer.
+//
+// A single batch may contain a heterogeneous mix of operation types.
+//
+// For a POINTER operand, [FabricCpyOperand].op.ptr.ptr must contain the
+// pointer where the copy begins. For managed memory or pageable memory on
+// supported devices, [FabricCpyOperand].op.ptr.locHint may hint the
+// location of the operand.
+//
+// For a LOGICAL_ENDPOINT operand, [FabricCpyOperand].op.le.id specifies
+// the logical endpoint and [FabricCpyOperand].op.le.offset specifies the
+// byte offset into that endpoint.
+//
+// 1. Source and destination are always accessed in stream order. So care must
+// be taken to ensure that neither operand is deallocated before the copy has
+// completed. In particular, if the source is ephemeral, e.g., a stack
+// variable, then the stream must be synchronized before the variable goes
+// out of scope.
+// 2. For pointer-to-pointer copies, at least one operand must be local.
+// For copies involving a pointer and a logical endpoint, the pointer must
+// be local. Being "local" means it resides either on the stream's device,
+// or in the host memory.
+// 3. All operands must be accessible from the stream's device.
+// 4. This API is only available on platforms that support logical endpoints.
+// It returns [ErrNotSupported] on all other configurations.
+//
+//   - numOps: Total number of copy operations
+//   - opList: Array of size numOps containing the copy operations
+//   - flags: Flags for future use, must be zero
+//   - hStream: Stream to enqueue the operations in. Must not be the legacy NULL stream
+//
+// See also: [LogicalEndpointCreate], [Device.LogicalEndpointBindAddr], [Device.LogicalEndpointBindMem]
+//
+// Wraps cuFabricCpyBatchAsync.
+func fabricCpyBatchAsync(numOps uint, opList *FabricCopyBatchOp, flags uint64, hStream Stream) error {
+	if err := checkLibSym("cuFabricCpyBatchAsync"); err != nil {
+		return err
+	}
+	return toError(fnfabricCpyBatchAsync(numOps, opList, flags, hStream), "cuFabricCpyBatchAsync")
+}
 
 // FlushGPUDirectRDMAWrites blocks until remote writes are visible to the specified scope.
 //
@@ -18727,6 +18808,53 @@ func TensorMapReplaceAddress(tensorMap *TensorMap, globalAddress DevicePtr) erro
 		return err
 	}
 	return toError(fnTensorMapReplaceAddress(tensorMap, uintptr(globalAddress)), "cuTensorMapReplaceAddress")
+}
+
+// TensorMapSetAllocationClass sets the allocation class of an already-encoded tensor map
+//
+// Requests a Tensor Memory Accelerator (TMA) allocation class for an existing
+// tensorMap that was previously initialized by a tensor-map encoding API.
+// No re-encoding of the tensor is performed.
+//
+// allocClass selects the class:
+//   - [TensorMapAllocClassSmall] requests the safe 4 KiB window.
+//   - [TensorMapAllocClassLarge] requests the 128 KiB window. When LARGE is the effective class, the caller guarantees that, before the tensor map is used, its effective base allocation is backed by a contiguous, accessible region of at least
+//
+// [DevAttrTensorMapLargeTensorMinSize] bytes. Violating
+// this is undefined behavior at kernel execution time, not an error of this
+// API.
+//   - [TensorMapAllocClassAuto] re-evaluates the encoded tensor geometry using the driver's conservative contiguity policy. The global address is not inspected.
+//
+// On architectures where allocation-class selection affects TMA OOB address
+// generation, this function adjusts only the encoded selector through an
+// in-place read-modify-write of tensorMap.
+// The caller must externally synchronize this call with all other host and
+// device access to the same descriptor storage, including device-side
+// tensormap.replace operations.
+//
+// If outAllocClass is non-NULL it receives the class actually in effect after
+// the call, which is always [TensorMapAllocClassSmall] or
+// [TensorMapAllocClassLarge] (never [TensorMapAllocClassAuto]).
+// If outAllocClass is non-NULL, it is initialized to
+// [TensorMapAllocClassSmall] before validation. On failure,
+// tensorMap is not modified and outAllocClass remains SMALL.
+//
+// On architectures where allocation-class selection has no effect, all three
+// requests succeed without changing tensorMap and report
+// [TensorMapAllocClassSmall].
+//
+//   - tensorMap: Tensor map to modify in place
+//   - allocClass: Requested allocation class
+//   - outAllocClass: Optional; receives the resulting allocation class
+//
+// See also: [TensorMapEncodeTiled], [TensorMapEncodeIm2col], [TensorMapEncodeIm2colWide], [TensorMapReplaceAddress]
+//
+// Wraps cuTensorMapSetAllocationClass.
+func TensorMapSetAllocationClass(tensorMap *TensorMap, allocClass TensorMapAllocClass, outAllocClass *TensorMapAllocClass) error {
+	if err := checkLibSym("cuTensorMapSetAllocationClass"); err != nil {
+		return err
+	}
+	return toError(fnTensorMapSetAllocationClass(tensorMap, allocClass, outAllocClass), "cuTensorMapSetAllocationClass")
 }
 
 // TexObjectCreate creates a texture object.

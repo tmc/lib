@@ -1249,6 +1249,53 @@ type EventWaitNodeParams struct {
 	Event Event
 }
 
+// MemcpyBatchNodeParams represents CUDA Batch Memcpy Node Parameters.
+type MemcpyBatchNodeParams struct {
+	Count uint
+	Dsts  uintptr
+	// Array of source pointers. This field can be updated in an instantiated graph.
+	Srcs           uintptr
+	Sizes          uintptr
+	Attrs          uintptr
+	AttrsIdxs      uintptr
+	NumAttrs       uint
+	AnonymousUnion [1]uint64
+}
+
+// Ctx returns a pointer to the ctx member of CUDA_MEMCPY_BATCH_NODE_PARAMS_V1, which shares its
+// storage with every other member of the union.
+func (m *MemcpyBatchNodeParams) Ctx() *Context {
+	return (*Context)(unsafe.Pointer(&m.AnonymousUnion))
+}
+
+// GCtx returns a pointer to the gCtx member of CUDA_MEMCPY_BATCH_NODE_PARAMS_V1, which shares its
+// storage with every other member of the union.
+func (m *MemcpyBatchNodeParams) GCtx() *GreenCtx {
+	return (*GreenCtx)(unsafe.Pointer(&m.AnonymousUnion))
+}
+
+// FabricCpyBatchNodeParams represents CUDA fabric copy batch node parameters.
+//
+// The application must keep every logical endpoint ID referenced by opList valid and bound for as long as a graph or executable graph may use the node. Fabric copy batch nodes are not supported in device-launched graphs or conditional nodes.
+type FabricCpyBatchNodeParams struct {
+	NumOps         uint
+	OpList         uintptr
+	Flags          uint64
+	AnonymousUnion [1]uint64
+}
+
+// Ctx returns a pointer to the ctx member of CUDA_FABRIC_CPY_BATCH_NODE_PARAMS_V1, which shares its
+// storage with every other member of the union.
+func (f *FabricCpyBatchNodeParams) Ctx() *Context {
+	return (*Context)(unsafe.Pointer(&f.AnonymousUnion))
+}
+
+// GCtx returns a pointer to the gCtx member of CUDA_FABRIC_CPY_BATCH_NODE_PARAMS_V1, which shares its
+// storage with every other member of the union.
+func (f *FabricCpyBatchNodeParams) GCtx() *GreenCtx {
+	return (*GreenCtx)(unsafe.Pointer(&f.AnonymousUnion))
+}
+
 // GraphNodeParams represents graph node parameters.
 //
 // See [Graph.AddNode].
@@ -1344,6 +1391,18 @@ func (g *GraphNodeParams) MemOp() *BatchMemOpNodeParamsV2 {
 // storage with every other member of the union.
 func (g *GraphNodeParams) Conditional() *ConditionalNodeParams {
 	return (*ConditionalNodeParams)(unsafe.Pointer(&g.AnonymousUnion))
+}
+
+// MemcpyBatch returns a pointer to the memcpyBatch member of CUgraphNodeParams, which shares its
+// storage with every other member of the union.
+func (g *GraphNodeParams) MemcpyBatch() *MemcpyBatchNodeParams {
+	return (*MemcpyBatchNodeParams)(unsafe.Pointer(&g.AnonymousUnion))
+}
+
+// FabricCpyBatch returns a pointer to the fabricCpyBatch member of CUgraphNodeParams, which shares its
+// storage with every other member of the union.
+func (g *GraphNodeParams) FabricCpyBatch() *FabricCpyBatchNodeParams {
+	return (*FabricCpyBatchNodeParams)(unsafe.Pointer(&g.AnonymousUnion))
 }
 
 // AsBytes returns a pointer to the asBytes member of CUgraphNodeParams, which shares its
@@ -1475,6 +1534,24 @@ type LogicalEndpointPropMulticast struct {
 // storage with every other member of the union.
 func (l *LogicalEndpointProp) Multicast() *LogicalEndpointPropMulticast {
 	return (*LogicalEndpointPropMulticast)(unsafe.Pointer(&l.AnonymousUnion))
+}
+
+// FabricCpyOperand represents an operand for copy with [Stream.FabricCpyBatchAsync].
+type FabricCpyOperand struct {
+	Type FabricCpyOperandType
+	Op   [2]uint64
+}
+
+// FabricCopyBatchOp represents a single copy operation for use with [Stream.FabricCpyBatchAsync].
+type FabricCopyBatchOp struct {
+	// Source copy operand.
+	Src FabricCpyOperand
+	// Destination copy operand.
+	Dst FabricCpyOperand
+	// Size in bytes. Zero makes this operation a no-op.
+	Size uint
+	// Additional flags for fabric copy. Must be 0.
+	Flags uint32
 }
 
 // DevSmResource represents data for SM-related resources All parameters in this structure are OUTPUT only.
@@ -1632,6 +1709,12 @@ type ExtSemSignalNodeParamsV1 = ExtSemSignalNodeParams
 // ExtSemWaitNodeParamsV1 is an alias for ExtSemWaitNodeParams.
 type ExtSemWaitNodeParamsV1 = ExtSemWaitNodeParams
 
+// FabricCopyBatchOpV1 is an alias for FabricCopyBatchOp.
+type FabricCopyBatchOpV1 = FabricCopyBatchOp
+
+// FabricCpyBatchNodeParamsV1 is an alias for FabricCpyBatchNodeParams.
+type FabricCpyBatchNodeParamsV1 = FabricCpyBatchNodeParams
+
 // HostNodeParamsV1 is an alias for HostNodeParams.
 type HostNodeParamsV1 = HostNodeParams
 
@@ -1652,6 +1735,9 @@ type Memcpy3dPeerV1 = Memcpy3dPeer
 
 // Memcpy3dV2 is an alias for Memcpy3d.
 type Memcpy3dV2 = Memcpy3d
+
+// MemcpyBatchNodeParamsV1 is an alias for MemcpyBatchNodeParams.
+type MemcpyBatchNodeParamsV1 = MemcpyBatchNodeParams
 
 // MemsetNodeParamsV1 is an alias for MemsetNodeParams.
 type MemsetNodeParamsV1 = MemsetNodeParams

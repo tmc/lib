@@ -1879,6 +1879,84 @@ func TestGeneratedLayouts(t *testing.T) {
 	if got := unsafe.Offsetof(EventWaitNodeParams{}.Event); got != 0 {
 		t.Errorf("offsetof(EventWaitNodeParams.Event) = %d, want 0", got)
 	}
+	if got := unsafe.Sizeof(MemcpyBatchNodeParams{}); got != 64 {
+		t.Errorf("sizeof(MemcpyBatchNodeParams) = %d, want 64", got)
+	}
+	if got := unsafe.Alignof(MemcpyBatchNodeParams{}); got != 8 {
+		t.Errorf("alignof(MemcpyBatchNodeParams) = %d, want 8", got)
+	}
+	{ // MemcpyBatchNodeParams.Ctx
+		var v MemcpyBatchNodeParams
+		if got := uintptr(unsafe.Pointer(v.Ctx())) - uintptr(unsafe.Pointer(&v)); got != 56 {
+			t.Errorf("offset of MemcpyBatchNodeParams.Ctx() = %d, want 56", got)
+		}
+		if got := unsafe.Sizeof(*v.Ctx()); got != 8 {
+			t.Errorf("sizeof(*MemcpyBatchNodeParams.Ctx()) = %d, want 8", got)
+		}
+	}
+	{ // MemcpyBatchNodeParams.GCtx
+		var v MemcpyBatchNodeParams
+		if got := uintptr(unsafe.Pointer(v.GCtx())) - uintptr(unsafe.Pointer(&v)); got != 56 {
+			t.Errorf("offset of MemcpyBatchNodeParams.GCtx() = %d, want 56", got)
+		}
+		if got := unsafe.Sizeof(*v.GCtx()); got != 8 {
+			t.Errorf("sizeof(*MemcpyBatchNodeParams.GCtx()) = %d, want 8", got)
+		}
+	}
+	if got := unsafe.Offsetof(MemcpyBatchNodeParams{}.Count); got != 0 {
+		t.Errorf("offsetof(MemcpyBatchNodeParams.Count) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(MemcpyBatchNodeParams{}.Dsts); got != 8 {
+		t.Errorf("offsetof(MemcpyBatchNodeParams.Dsts) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(MemcpyBatchNodeParams{}.Srcs); got != 16 {
+		t.Errorf("offsetof(MemcpyBatchNodeParams.Srcs) = %d, want 16", got)
+	}
+	if got := unsafe.Offsetof(MemcpyBatchNodeParams{}.Sizes); got != 24 {
+		t.Errorf("offsetof(MemcpyBatchNodeParams.Sizes) = %d, want 24", got)
+	}
+	if got := unsafe.Offsetof(MemcpyBatchNodeParams{}.Attrs); got != 32 {
+		t.Errorf("offsetof(MemcpyBatchNodeParams.Attrs) = %d, want 32", got)
+	}
+	if got := unsafe.Offsetof(MemcpyBatchNodeParams{}.AttrsIdxs); got != 40 {
+		t.Errorf("offsetof(MemcpyBatchNodeParams.AttrsIdxs) = %d, want 40", got)
+	}
+	if got := unsafe.Offsetof(MemcpyBatchNodeParams{}.NumAttrs); got != 48 {
+		t.Errorf("offsetof(MemcpyBatchNodeParams.NumAttrs) = %d, want 48", got)
+	}
+	if got := unsafe.Sizeof(FabricCpyBatchNodeParams{}); got != 32 {
+		t.Errorf("sizeof(FabricCpyBatchNodeParams) = %d, want 32", got)
+	}
+	if got := unsafe.Alignof(FabricCpyBatchNodeParams{}); got != 8 {
+		t.Errorf("alignof(FabricCpyBatchNodeParams) = %d, want 8", got)
+	}
+	{ // FabricCpyBatchNodeParams.Ctx
+		var v FabricCpyBatchNodeParams
+		if got := uintptr(unsafe.Pointer(v.Ctx())) - uintptr(unsafe.Pointer(&v)); got != 24 {
+			t.Errorf("offset of FabricCpyBatchNodeParams.Ctx() = %d, want 24", got)
+		}
+		if got := unsafe.Sizeof(*v.Ctx()); got != 8 {
+			t.Errorf("sizeof(*FabricCpyBatchNodeParams.Ctx()) = %d, want 8", got)
+		}
+	}
+	{ // FabricCpyBatchNodeParams.GCtx
+		var v FabricCpyBatchNodeParams
+		if got := uintptr(unsafe.Pointer(v.GCtx())) - uintptr(unsafe.Pointer(&v)); got != 24 {
+			t.Errorf("offset of FabricCpyBatchNodeParams.GCtx() = %d, want 24", got)
+		}
+		if got := unsafe.Sizeof(*v.GCtx()); got != 8 {
+			t.Errorf("sizeof(*FabricCpyBatchNodeParams.GCtx()) = %d, want 8", got)
+		}
+	}
+	if got := unsafe.Offsetof(FabricCpyBatchNodeParams{}.NumOps); got != 0 {
+		t.Errorf("offsetof(FabricCpyBatchNodeParams.NumOps) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(FabricCpyBatchNodeParams{}.OpList); got != 8 {
+		t.Errorf("offsetof(FabricCpyBatchNodeParams.OpList) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(FabricCpyBatchNodeParams{}.Flags); got != 16 {
+		t.Errorf("offsetof(FabricCpyBatchNodeParams.Flags) = %d, want 16", got)
+	}
 	if got := unsafe.Sizeof(GraphNodeParams{}); got != 256 {
 		t.Errorf("sizeof(GraphNodeParams) = %d, want 256", got)
 	}
@@ -2009,6 +2087,24 @@ func TestGeneratedLayouts(t *testing.T) {
 		}
 		if got := unsafe.Sizeof(*v.Conditional()); got != 32 {
 			t.Errorf("sizeof(*GraphNodeParams.Conditional()) = %d, want 32", got)
+		}
+	}
+	{ // GraphNodeParams.MemcpyBatch
+		var v GraphNodeParams
+		if got := uintptr(unsafe.Pointer(v.MemcpyBatch())) - uintptr(unsafe.Pointer(&v)); got != 16 {
+			t.Errorf("offset of GraphNodeParams.MemcpyBatch() = %d, want 16", got)
+		}
+		if got := unsafe.Sizeof(*v.MemcpyBatch()); got != 64 {
+			t.Errorf("sizeof(*GraphNodeParams.MemcpyBatch()) = %d, want 64", got)
+		}
+	}
+	{ // GraphNodeParams.FabricCpyBatch
+		var v GraphNodeParams
+		if got := uintptr(unsafe.Pointer(v.FabricCpyBatch())) - uintptr(unsafe.Pointer(&v)); got != 16 {
+			t.Errorf("offset of GraphNodeParams.FabricCpyBatch() = %d, want 16", got)
+		}
+		if got := unsafe.Sizeof(*v.FabricCpyBatch()); got != 32 {
+			t.Errorf("sizeof(*GraphNodeParams.FabricCpyBatch()) = %d, want 32", got)
 		}
 	}
 	{ // GraphNodeParams.AsBytes
@@ -2211,6 +2307,36 @@ func TestGeneratedLayouts(t *testing.T) {
 	}
 	if got := unsafe.Offsetof(LogicalEndpointProp{}.Flags); got != 20 {
 		t.Errorf("offsetof(LogicalEndpointProp.Flags) = %d, want 20", got)
+	}
+	if got := unsafe.Sizeof(FabricCpyOperand{}); got != 24 {
+		t.Errorf("sizeof(FabricCpyOperand) = %d, want 24", got)
+	}
+	if got := unsafe.Alignof(FabricCpyOperand{}); got != 8 {
+		t.Errorf("alignof(FabricCpyOperand) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(FabricCpyOperand{}.Type); got != 0 {
+		t.Errorf("offsetof(FabricCpyOperand.Type) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(FabricCpyOperand{}.Op); got != 8 {
+		t.Errorf("offsetof(FabricCpyOperand.Op) = %d, want 8", got)
+	}
+	if got := unsafe.Sizeof(FabricCopyBatchOp{}); got != 64 {
+		t.Errorf("sizeof(FabricCopyBatchOp) = %d, want 64", got)
+	}
+	if got := unsafe.Alignof(FabricCopyBatchOp{}); got != 8 {
+		t.Errorf("alignof(FabricCopyBatchOp) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(FabricCopyBatchOp{}.Src); got != 0 {
+		t.Errorf("offsetof(FabricCopyBatchOp.Src) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(FabricCopyBatchOp{}.Dst); got != 24 {
+		t.Errorf("offsetof(FabricCopyBatchOp.Dst) = %d, want 24", got)
+	}
+	if got := unsafe.Offsetof(FabricCopyBatchOp{}.Size); got != 48 {
+		t.Errorf("offsetof(FabricCopyBatchOp.Size) = %d, want 48", got)
+	}
+	if got := unsafe.Offsetof(FabricCopyBatchOp{}.Flags); got != 56 {
+		t.Errorf("offsetof(FabricCopyBatchOp.Flags) = %d, want 56", got)
 	}
 	if got := unsafe.Sizeof(DevSmResource{}); got != 20 {
 		t.Errorf("sizeof(DevSmResource) = %d, want 20", got)

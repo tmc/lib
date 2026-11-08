@@ -754,6 +754,69 @@ func (s Stream) WriteValue64(addr DevicePtr, value uint64, flags Streamwritevalu
 	return streamWriteValue64(s, addr, value, flags)
 }
 
+// FabricCpyBatchAsync performs a batch of copies over a fabric asynchronously.
+//
+// The batch as a whole executes in stream order but copies within a batch are
+// not guaranteed to execute in any specific order. Specifying dependent copies
+// within a single batch results in undefined behavior.
+//
+// Performs copies as specified in the opList array. The length of this array
+// is specified in numOps. Each entry describes a copy operation including
+// source and destination operands ([FabricCopyBatchOp].src and
+// [FabricCopyBatchOp].dst) and the size in bytes
+// ([FabricCopyBatchOp].size). A size of zero makes that operation a
+// no-op while preserving its position in the batch. Its operands are still
+// validated.
+//
+// The following operand type combinations are supported:
+//   - [FabricCopyOperandTypePointer] to [FabricCopyOperandTypePointer]:
+//
+// Copy between two device-accessible pointers. At least one operand must be
+// local to the stream's device.
+//   - [FabricCopyOperandTypePointer] to [FabricCopyOperandTypeLogicalEndpoint]:
+//
+// -- copy from a local pointer to a remote UNICAST or MULTICAST logical
+// endpoint at the specified offset.
+//   - [FabricCopyOperandTypeLogicalEndpoint] to [FabricCopyOperandTypePointer]:
+//
+// -- copy from a remote UNICAST logical endpoint at the specified offset
+// to a local pointer.
+//
+// A single batch may contain a heterogeneous mix of operation types.
+//
+// For a POINTER operand, [FabricCpyOperand].op.ptr.ptr must contain the
+// pointer where the copy begins. For managed memory or pageable memory on
+// supported devices, [FabricCpyOperand].op.ptr.locHint may hint the
+// location of the operand.
+//
+// For a LOGICAL_ENDPOINT operand, [FabricCpyOperand].op.le.id specifies
+// the logical endpoint and [FabricCpyOperand].op.le.offset specifies the
+// byte offset into that endpoint.
+//
+// 1. Source and destination are always accessed in stream order. So care must
+// be taken to ensure that neither operand is deallocated before the copy has
+// completed. In particular, if the source is ephemeral, e.g., a stack
+// variable, then the stream must be synchronized before the variable goes
+// out of scope.
+// 2. For pointer-to-pointer copies, at least one operand must be local.
+// For copies involving a pointer and a logical endpoint, the pointer must
+// be local. Being "local" means it resides either on the stream's device,
+// or in the host memory.
+// 3. All operands must be accessible from the stream's device.
+// 4. This API is only available on platforms that support logical endpoints.
+// It returns [ErrNotSupported] on all other configurations.
+//
+//   - numOps: Total number of copy operations
+//   - opList: Array of size numOps containing the copy operations
+//   - flags: Flags for future use, must be zero
+//
+// See also: [LogicalEndpointCreate], [Device.LogicalEndpointBindAddr], [Device.LogicalEndpointBindMem]
+//
+// Wraps cuFabricCpyBatchAsync.
+func (s Stream) FabricCpyBatchAsync(numOps uint, opList *FabricCopyBatchOp, flags uint64) error {
+	return fabricCpyBatchAsync(numOps, opList, flags, s)
+}
+
 // GraphicsMapResources maps graphics resources for access by CUDA.
 //
 // Maps the count graphics resources in resources for access by CUDA.

@@ -1086,6 +1086,9 @@ const (
 	DevAttrLogicalEndpointUnicastAccessOnOwnerDeviceSupported DeviceAttribute = 156
 	DevAttrLocalityDomainMultiprocessorCount                  DeviceAttribute = 157 // Number of multiprocessors on each locality domain
 	DevAttrLogicalEndpointSupportedHandleTypes                DeviceAttribute = 158 // Handle types supported with logical endpoint IPC
+	DevAttrVulkanCigStreamsSupported                          DeviceAttribute = 159 // Device supports CIG streams with Vulkan
+	// DevAttrTensorMapLargeTensorMinSize: Minimum contiguous, accessible size in bytes required when the large tensor-map allocation class is effective. Devices with a 128 KiB backing precondition report 131072; devices where allocation-class selection is a no-op report INT_MAX.
+	DevAttrTensorMapLargeTensorMinSize DeviceAttribute = 160
 	// DevAttrGpuDirectRdmaWithLocalizedMemorySupported: Device supports GPUDirect RDMA with localized memory using the default RDMA mapping link
 	DevAttrGpuDirectRdmaWithLocalizedMemorySupported DeviceAttribute = 161
 )
@@ -1409,6 +1412,10 @@ func (e DeviceAttribute) String() string {
 		return "DevAttrLocalityDomainMultiprocessorCount"
 	case DevAttrLogicalEndpointSupportedHandleTypes:
 		return "DevAttrLogicalEndpointSupportedHandleTypes"
+	case DevAttrVulkanCigStreamsSupported:
+		return "DevAttrVulkanCigStreamsSupported"
+	case DevAttrTensorMapLargeTensorMinSize:
+		return "DevAttrTensorMapLargeTensorMinSize"
 	case DevAttrGpuDirectRdmaWithLocalizedMemorySupported:
 		return "DevAttrGpuDirectRdmaWithLocalizedMemorySupported"
 	}
@@ -1874,7 +1881,9 @@ const (
 	//
 	// Deprecated: This constant is deprecated.
 	JITOptimizeUnusedDeviceVariables JITOption = 29
-	// JITPositionIndependentCode: Generate position independent code (0: false). Option type: int. Applies to: compiler only
+	// JITPositionIndependentCode: Generate position independent code (0: false). This option is no longer functional and specifying this option doesn't take any effect and is ignored. Option type: int. Applies to: compiler only
+	//
+	// Deprecated: This constant is deprecated.
 	JITPositionIndependentCode JITOption = 30
 	// JITMinCtaPerSm: This option hints to the JIT compiler the minimum number of CTAs from the kernel’s grid to be mapped to a SM. This option is ignored when used together with [JITMaxRegisters] or [JITThreadsPerBlock]. Optimizations based on this option need [JITMaxThreadsPerBlock] to be specified as well. For kernels already using PTX directive .minnctapersm, this option will be ignored by default. Use [JITOverrideDirectiveValues] to let this option take precedence over the PTX directive. Option type: unsigned int. Applies to: compiler only
 	JITMinCtaPerSm JITOption = 31
@@ -2399,8 +2408,11 @@ const (
 	// GraphNodeTypeBatchMemOp: Batch MemOp Node See [Stream.BatchMemOp] and [StreamBatchMemOpType] for what these nodes can do.
 	GraphNodeTypeBatchMemOp GraphNodeType = 12
 	// GraphNodeTypeConditional: Conditional Node. May be used to implement a conditional execution path or loop inside of a graph. The graph(s) contained within the body of the conditional node can be selectively executed or iterated upon based on the value of a conditional variable. Handles must be created in advance of creating the node using [Graph.ConditionalHandleCreate]. The following restrictions apply to graphs which contain conditional nodes: The graph cannot be used in a child node. Only one instantiation of the graph may exist at any point in time. The graph cannot be cloned. To set the control value, supply a default value when creating the handle and/or call cudaGraphSetConditional from device code.
-	GraphNodeTypeConditional GraphNodeType = 13
-	GraphNodeTypeReserved16  GraphNodeType = 16 // Reserved
+	GraphNodeTypeConditional    GraphNodeType = 13
+	GraphNodeTypeMemcpyBatch    GraphNodeType = 14 // Batch Memcpy Node
+	GraphNodeTypeReserved16     GraphNodeType = 16 // Reserved
+	GraphNodeTypeExternalEngine GraphNodeType = 17 // Reserved for External Engine node
+	GraphNodeTypeFabricCpyBatch GraphNodeType = 18 // Fabric copy batch node
 )
 
 // String returns the constant name, or a numeric representation for unknown values.
@@ -2434,8 +2446,14 @@ func (e GraphNodeType) String() string {
 		return "GraphNodeTypeBatchMemOp"
 	case GraphNodeTypeConditional:
 		return "GraphNodeTypeConditional"
+	case GraphNodeTypeMemcpyBatch:
+		return "GraphNodeTypeMemcpyBatch"
 	case GraphNodeTypeReserved16:
 		return "GraphNodeTypeReserved16"
+	case GraphNodeTypeExternalEngine:
+		return "GraphNodeTypeExternalEngine"
+	case GraphNodeTypeFabricCpyBatch:
+		return "GraphNodeTypeFabricCpyBatch"
 	}
 	return fmt.Sprintf("GraphNodeType(%d)", e)
 }
@@ -2846,7 +2864,8 @@ func (e CigDataType) String() string {
 type StreamCigDataType int32
 
 const (
-	StreamCigDataTypeD3d12CommandList StreamCigDataType = 0x1 // D3D12 Command List Handle
+	StreamCigDataTypeD3d12CommandList            StreamCigDataType = 0x1 // D3D12 Command List Handle
+	StreamCigDataTypeVulkanCommandBufferHandleNv StreamCigDataType = 0x2 // Vulkan Command Buffer Internal NVIDIA Handle
 )
 
 // String returns the constant name, or a numeric representation for unknown values.
@@ -2854,6 +2873,8 @@ func (e StreamCigDataType) String() string {
 	switch e {
 	case StreamCigDataTypeD3d12CommandList:
 		return "StreamCigDataTypeD3d12CommandList"
+	case StreamCigDataTypeVulkanCommandBufferHandleNv:
+		return "StreamCigDataTypeVulkanCommandBufferHandleNv"
 	}
 	return fmt.Sprintf("StreamCigDataType(%d)", e)
 }
@@ -3209,6 +3230,32 @@ func (e TensorMapIm2ColWideMode) String() string {
 		return "TensorMapIm2colWideModeW128"
 	}
 	return fmt.Sprintf("TensorMapIm2ColWideMode(%d)", e)
+}
+
+// TensorMapAllocClass represents tensor-map allocation class.
+//
+// On devices where allocation-class selection affects Tensor Memory Accelerator (TMA) out-of-bounds address generation, this controls the mode encoded in a [TensorMap]. The "large" class enables a wider (128 KiB) OOB address-generation window that improves performance but is only safe when the tensor's base allocation is backed by a contiguous, accessible region of at least [DevAttrTensorMapLargeTensorMinSize] bytes. On devices where allocation-class selection has no effect, all requests have the same SMALL effective behavior.
+type TensorMapAllocClass int32
+
+const (
+	// TensorMapAllocClassAuto: Recompute the effective allocation class from the tensor-map layout.
+	TensorMapAllocClassAuto  TensorMapAllocClass = 0
+	TensorMapAllocClassSmall TensorMapAllocClass = 1 // Request the "small" class (safe 4 KiB OOB window).
+	// TensorMapAllocClassLarge: Request the "large" class (128 KiB OOB window); when LARGE is effective, the caller guarantees the effective base allocation is accessible for at least [DevAttrTensorMapLargeTensorMinSize] bytes before use.
+	TensorMapAllocClassLarge TensorMapAllocClass = 2
+)
+
+// String returns the constant name, or a numeric representation for unknown values.
+func (e TensorMapAllocClass) String() string {
+	switch e {
+	case TensorMapAllocClassAuto:
+		return "TensorMapAllocClassAuto"
+	case TensorMapAllocClassSmall:
+		return "TensorMapAllocClassSmall"
+	case TensorMapAllocClassLarge:
+		return "TensorMapAllocClassLarge"
+	}
+	return fmt.Sprintf("TensorMapAllocClass(%d)", e)
 }
 
 // PointerAttributeAccessFlags represents access flags that specify the level of access the current context’s device has on the memory referenced.
@@ -3910,6 +3957,8 @@ const (
 	GraphDebugDotFlagsBatchMemOpNodeParams     GraphdebugdotFlags = 1 << 13 // Adds batch mem op node parameters to output
 	GraphDebugDotFlagsExtraTopoInfo            GraphdebugdotFlags = 1 << 14 // Adds edge numbering information
 	GraphDebugDotFlagsConditionalNodeParams    GraphdebugdotFlags = 1 << 15 // Adds conditional node parameters to output
+	GraphDebugDotFlagsMemcpyBatchNodeParams    GraphdebugdotFlags = 1 << 16 // Adds batch memcpy node parameters to the output
+	GraphDebugDotFlagsFabricCpyBatchNodeParams GraphdebugdotFlags = 1 << 17 // Adds fabric copy batch node parameters
 )
 
 // String returns the constant name, or a numeric representation for unknown values.
@@ -3947,6 +3996,10 @@ func (e GraphdebugdotFlags) String() string {
 		return "GraphDebugDotFlagsExtraTopoInfo"
 	case GraphDebugDotFlagsConditionalNodeParams:
 		return "GraphDebugDotFlagsConditionalNodeParams"
+	case GraphDebugDotFlagsMemcpyBatchNodeParams:
+		return "GraphDebugDotFlagsMemcpyBatchNodeParams"
+	case GraphDebugDotFlagsFabricCpyBatchNodeParams:
+		return "GraphDebugDotFlagsFabricCpyBatchNodeParams"
 	}
 	return fmt.Sprintf("GraphdebugdotFlags(%d)", e)
 }
@@ -4140,7 +4193,8 @@ func (e CliqueType) String() string {
 type LogicalEndpointIpcHandleType int32
 
 const (
-	LogicalEndpointIpcHandleTypeNone   LogicalEndpointIpcHandleType = 0
+	LogicalEndpointIpcHandleTypeNone LogicalEndpointIpcHandleType = 0 // Does not allow any export mechanism
+	// LogicalEndpointIpcHandleTypeFabric: Allows export to a fabric handle ([LogicalEndpointFabricHandle])
 	LogicalEndpointIpcHandleTypeFabric LogicalEndpointIpcHandleType = 1
 )
 
@@ -4195,6 +4249,25 @@ func (e LogicalEndpointFlag) String() string {
 		return "LogicalEndpointFlagCountedOps"
 	}
 	return fmt.Sprintf("LogicalEndpointFlag(%d)", e)
+}
+
+// FabricCpyOperandType represents flags that allow applications to convey the operand type for individual copies specified in [Stream.FabricCpyBatchAsync].
+type FabricCpyOperandType int32
+
+const (
+	FabricCopyOperandTypePointer         FabricCpyOperandType = 0x1 // Copy operand is a valid pointer.
+	FabricCopyOperandTypeLogicalEndpoint FabricCpyOperandType = 0x2 // Copy operand is a logical endpoint.
+)
+
+// String returns the constant name, or a numeric representation for unknown values.
+func (e FabricCpyOperandType) String() string {
+	switch e {
+	case FabricCopyOperandTypePointer:
+		return "FabricCopyOperandTypePointer"
+	case FabricCopyOperandTypeLogicalEndpoint:
+		return "FabricCopyOperandTypeLogicalEndpoint"
+	}
+	return fmt.Sprintf("FabricCpyOperandType(%d)", e)
 }
 
 // GraphRecaptureStatus specifies the graph recapture status (CUgraphRecaptureStatus).
@@ -4287,9 +4360,10 @@ const (
 	CoredumpSkipConstbankMemory       CoredumpGenerationFlags = 1 << 5
 	CoredumpGzipCompress              CoredumpGenerationFlags = 1 << 6
 	CoredumpFaultedContextsOnly       CoredumpGenerationFlags = 1 << 7
+	CoredumpSkipTensorMemory          CoredumpGenerationFlags = 1 << 8
 	CoredumpNoErrbarAtExit            CoredumpGenerationFlags = 1 << 30
 	CoredumpLogOnly                   CoredumpGenerationFlags = 1 << 31
-	CoredumpLightweightFlags          CoredumpGenerationFlags = CoredumpSkipNonrelocatedElfImages | CoredumpSkipGlobalMemory | CoredumpSkipSharedMemory | CoredumpSkipLocalMemory | CoredumpSkipConstbankMemory
+	CoredumpLightweightFlags          CoredumpGenerationFlags = CoredumpSkipNonrelocatedElfImages | CoredumpSkipGlobalMemory | CoredumpSkipSharedMemory | CoredumpSkipLocalMemory | CoredumpSkipConstbankMemory | CoredumpSkipTensorMemory
 )
 
 // String returns the constant name, or a numeric representation for unknown values.
@@ -4313,6 +4387,8 @@ func (e CoredumpGenerationFlags) String() string {
 		return "CoredumpGzipCompress"
 	case CoredumpFaultedContextsOnly:
 		return "CoredumpFaultedContextsOnly"
+	case CoredumpSkipTensorMemory:
+		return "CoredumpSkipTensorMemory"
 	case CoredumpNoErrbarAtExit:
 		return "CoredumpNoErrbarAtExit"
 	case CoredumpLogOnly:
@@ -4350,6 +4426,8 @@ const (
 	DevSmResourceGroupBackfill DevsmresourcegroupFlags = 0x1
 	// DevSmResourceGroupLocalityDomainId: The SMs must be located on a specific locality domain, specified by localityDomainId
 	DevSmResourceGroupLocalityDomainId DevsmresourcegroupFlags = 0x1 << 1
+	// DevSmResourceGroupLocalityDomainSupplementalSms: Modifier to [DevSmResourceGroupLocalityDomainId] which allows selection of SMs in the locality domain exceeding the [DeviceAttribute].[DevAttrLocalityDomainMultiprocessorCount]
+	DevSmResourceGroupLocalityDomainSupplementalSms DevsmresourcegroupFlags = 0x1 << 2
 )
 
 // String returns the constant name, or a numeric representation for unknown values.
@@ -4361,6 +4439,8 @@ func (e DevsmresourcegroupFlags) String() string {
 		return "DevSmResourceGroupBackfill"
 	case DevSmResourceGroupLocalityDomainId:
 		return "DevSmResourceGroupLocalityDomainId"
+	case DevSmResourceGroupLocalityDomainSupplementalSms:
+		return "DevSmResourceGroupLocalityDomainSupplementalSms"
 	}
 	return fmt.Sprintf("DevsmresourcegroupFlags(%d)", e)
 }

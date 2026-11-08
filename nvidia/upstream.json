@@ -9561,7 +9561,7 @@
           "-output",
           "${OUTPUT_DIR}"
         ],
-        "comparison": "Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept.",
+        "comparison": "Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate.",
         "cwd": "${CODEGEN_REPO}",
         "environment": {
           "GOWORK": "off",
@@ -9591,7 +9591,7 @@
           },
           {
             "path": "nvidia/driver/constants.gen.go",
-            "sha256": "ab70d94b1e4d1350a594e91bb138709061e2adc4b780694a28ad04ef0b6f1ebc"
+            "sha256": "4bc767f2281d02b84e9744b434e4ea83f815abd05ab72865ba51c33748f3096e"
           },
           {
             "path": "nvidia/driver/context.gen.go",
@@ -9611,11 +9611,11 @@
           },
           {
             "path": "nvidia/driver/doc.gen.go",
-            "sha256": "ca27e2656e61cf789e833054390b67149b797f88456d3450e6776fefaf2a7046"
+            "sha256": "4bba34249f2679dade49e810bbedef50374a1ecd990cc7e65a2f9164681afc18"
           },
           {
             "path": "nvidia/driver/enums.gen.go",
-            "sha256": "f02c168941a36eea1f81ef2da413515d1ad0066a562230dff122d36909eb9c6a"
+            "sha256": "50f44c89b1f69f7c709896cc4ec911bc434cb7d821dcb7a8c45679a8a156ded9"
           },
           {
             "path": "nvidia/driver/event.gen.go",
@@ -9647,11 +9647,11 @@
           },
           {
             "path": "nvidia/driver/frozennames.txt",
-            "sha256": "76f2c8d8d1d38eb5c6cce7745eb91760902ba553e718fe67b9290db9ed5f1859"
+            "sha256": "45aab186cf40b3f4c4cbce2a05979c5098c949796fd93f2478a7e450748ff9be"
           },
           {
             "path": "nvidia/driver/funcs.gen.go",
-            "sha256": "3915d9f0075202e969e1ce867dee410e176e3e20a0063e9f49a83257d7dac231"
+            "sha256": "9745f319a5be6022f3c23e14cad9d967e0cf51be14976881d7235d0c12cc9c0d"
           },
           {
             "path": "nvidia/driver/function.gen.go",
@@ -9687,7 +9687,7 @@
           },
           {
             "path": "nvidia/driver/init.gen.go",
-            "sha256": "771a129c7c2dd2388ee44ee822de6d0e89266104d1d94a1b4f8f742288dc4640"
+            "sha256": "7291c3231fac86b4a8c78232f68b494793bc2adcbe92315f53c589d8ab3ed024"
           },
           {
             "path": "nvidia/driver/kernel.gen.go",
@@ -9699,7 +9699,7 @@
           },
           {
             "path": "nvidia/driver/layout.gen_test.go",
-            "sha256": "5d51752c05b905ee24aca53969a4d17114e123ea69cd0900c651028c88b40d61"
+            "sha256": "a6fe744446f5642e696dd8c927aed9f543f88a55ea5dfce86d421e73bb5e158a"
           },
           {
             "path": "nvidia/driver/library.gen.go",
@@ -9755,11 +9755,11 @@
           },
           {
             "path": "nvidia/driver/provenance.gen.go",
-            "sha256": "8a14990b35bc2947f2d4f84b379c4ca90796a7f2d53de310e59baaf9aeaeaab1"
+            "sha256": "07c2a9c01ad860e389ac7fa27075649cf340bb61a92b10b287145ba8a07e9968"
           },
           {
             "path": "nvidia/driver/provenance.json",
-            "sha256": "e2352cbb2effe33d059be27d5c024cef8e3a653f9e7f58e9d053a05c02941699"
+            "sha256": "47caed649fd283e703d14bdfa6318bc285d12da48863d0703d616c53e4db5ae5"
           },
           {
             "path": "nvidia/driver/result.gen.go",
@@ -9767,11 +9767,11 @@
           },
           {
             "path": "nvidia/driver/stream.gen.go",
-            "sha256": "ff22a87ca8117e56686dd5cb96ccc9e7d9f6a7c8c5c2667c943006755a96046f"
+            "sha256": "77ceece2acd22e1710529c98ca051ea3ebfafa4f40c5389a25bf3fe1c202290d"
           },
           {
             "path": "nvidia/driver/structs.gen.go",
-            "sha256": "526eed69d4c78d5560d3ba65a1dd29950ea4a993faca848ffb80007f130f525e"
+            "sha256": "e65ae8bbf3f9a60336c10a97a903d922481888a758a997d6e256d24354f26ffb"
           },
           {
             "path": "nvidia/driver/surf_ref.gen.go",
@@ -9793,7 +9793,7 @@
         "toolchain": {
           "go": "go version go1.27.0 darwin/arm64"
         },
-        "source_state": "Generator identity restamped to clean tracked libgen sources at f2c7c990afdf7bce62d3d0d65b5eb4d26c7798cb."
+        "source_state": "Generator identity restamped to clean tracked libgen sources at 467a54f6e57b82823551b9030aa1d65d38955f1c."
       },
       "generator_sources": [
         {
@@ -9854,7 +9854,7 @@
         },
         {
           "path": "contrib/cuda/cupti_config.go",
-          "sha256": "55fe778fcb5a28ec69816355fc54ba966d3f46d629e586052be289593eebfe43"
+          "sha256": "75cdace2cf5e9403f2b63c165e3a1d454ef0b128e2b7336861ad1fb37472471c"
         },
         {
           "path": "contrib/cuda/customizations.go",
@@ -9922,7 +9922,7 @@
         },
         {
           "path": "contrib/cuda/sanitizer_config.go",
-          "sha256": "6568c66ecdaf5879e4fc17f6b4d386cb66350ca2c2d4413641882f9f0b3d5982"
+          "sha256": "5ddb9b1da5b14d2b18ec41d68469a470b02057bf8cbe5c6e871b4f87a7de3621"
         },
         {
           "path": "contrib/cuda/testdata/cudnn_macros.h",
@@ -10638,7 +10638,7 @@
         },
         {
           "path": "internal/ffigen/generator.go",
-          "sha256": "c381ef523bc5cfee6ab6413d87a3197ff4bcce086aeb90067158f2e49cf8cbc0"
+          "sha256": "5f0573c58270807b4c16dedd7a7e1fddb514f315d4fdc0aef0b5e49ad1273190"
         },
         {
           "path": "internal/ffigen/generator_test.go",
@@ -10976,19 +10976,19 @@
       "header": {
         "path": "driver/cuda.h",
         "repository": "headers",
-        "sha256": "7a79d67ca888061b1dfbe4739b51ad64f85a2f3ad874947ce09b2c635b4c7072"
+        "sha256": "f4250132eae986e244c693f562f81bdaa919c378665228bece23182da33a39b0"
       },
-      "note": "Regenerated against CUDA 13.4 with a CUDA 12.2 floor from the CUDA 13.2 baseline (driver header sha256 673873a2). Approved layout and type changes follow upstream header evolution; Stream.Ctx and Stream.LaunchHostFunc retain the 12.2-floor names, with the newer forms exposed through V2 methods. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept.",
+      "note": "Regenerated against CUDA 13.4 with a CUDA 12.2 floor from the CUDA 13.2 baseline (driver header sha256 673873a2). Approved layout and type changes follow upstream header evolution; Stream.Ctx and Stream.LaunchHostFunc retain the 12.2-floor names, with the newer forms exposed through V2 methods. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate.",
       "package": "github.com/tmc/lib/nvidia/driver",
       "repositories": {
         "codegen": {
-          "commit": "f2c7c990afdf7bce62d3d0d65b5eb4d26c7798cb",
-          "tree": "3148825b203e00ee071055f933b8510ebc2b67a3",
+          "commit": "467a54f6e57b82823551b9030aa1d65d38955f1c",
+          "tree": "9d193745a80d8d1a1dfa4a1dc69cac1c8ce2fbb3",
           "url": "https://github.com/tmc/libgen.git"
         },
         "headers": {
-          "commit": "206f45d8098104b5ec78fc715280cfda26088c38",
-          "tree": "f902671bd207cb3bdcc02dbe5c0f348ef8ddec72",
+          "commit": "9b11e6f91f5405fe5a0e5edd6efb6706a0a06f31",
+          "tree": "026a69180b15dc882b55cff94e6f1d73cba4393b",
           "url": "https://github.com/tmc/cuda-headers.git"
         }
       },
@@ -10997,7 +10997,7 @@
         {
           "path": "driver/cuda.h",
           "repository": "headers",
-          "sha256": "7a79d67ca888061b1dfbe4739b51ad64f85a2f3ad874947ce09b2c635b4c7072"
+          "sha256": "f4250132eae986e244c693f562f81bdaa919c378665228bece23182da33a39b0"
         },
         {
           "path": "pinned/driver/cuda-12.2/cuda.h",

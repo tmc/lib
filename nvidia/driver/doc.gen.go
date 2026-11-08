@@ -577,6 +577,7 @@
 //   - [TensorMapEncodeIm2colWide]: Create a tensor map descriptor object representing im2col memory region, but where the elements are exclusively loaded along the W dimension.
 //   - [TensorMapEncodeTiled]: Create a tensor map descriptor object representing tiled memory region.
 //   - [TensorMapReplaceAddress]: Modify an existing tensor map descriptor with an updated global address.
+//   - [TensorMapSetAllocationClass]: Sets the allocation class of an already-encoded tensor map
 //
 // # User Objects
 //
@@ -586,6 +587,7 @@
 //
 // # Other
 //
+//   - [Stream.FabricCpyBatchAsync]: Performs a batch of copies over a fabric asynchronously.
 //   - [Device.LogicalEndpointAdd]: Associates a device to a multicast logical endpoint.
 //   - [Device.LogicalEndpointBindAddr]: Bind a memory allocation represented by a virtual address to a logical endpoint.
 //   - [Device.LogicalEndpointBindMem]: Binds memory object represented by a handle to the logical endpoint.
