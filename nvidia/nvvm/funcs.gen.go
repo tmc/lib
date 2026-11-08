@@ -265,6 +265,11 @@ func addModuleToProgram(prog Program, buffer unsafe.Pointer, size uint, name str
 // (compute capability compute_100 or greater). Using this option implies
 // that the operations in incoming prog are compliant with targeted
 // PTX version. If not set, highest available PTX version is used.
+//   - -nvvm-latest
+//
+// Use the most recent LLVM-based NVVM release. Previews this newer NVVM
+// on all GPU architectures. No-op for Blackwell and later where it is
+// already the default.
 //
 //   - prog (in): NVVM program
 //   - numOptions (in): Number of compiler options passed

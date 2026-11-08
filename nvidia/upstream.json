@@ -16388,11 +16388,11 @@
           "-docs-dir",
           "${CODEGEN_REPO}/docs",
           "-upstream-version",
-          "13.4.59",
+          "13.5.37",
           "-output",
           "${OUTPUT_DIR}"
         ],
-        "comparison": "Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept.",
+        "comparison": "Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate.",
         "cwd": "${CODEGEN_REPO}",
         "environment": {
           "GOWORK": "off",
@@ -16435,7 +16435,7 @@
           },
           {
             "path": "nvidia/nvvm/funcs.gen.go",
-            "sha256": "81ea7a7edb3c7de7f26eec818e56a676526ca208c55b8333b47a6c137e7313cd"
+            "sha256": "616fcad6ac2fb4b037518ef396104eba12d5785fbc04ccf43c0b33f712480094"
           },
           {
             "path": "nvidia/nvvm/handles.gen.go",
@@ -16459,22 +16459,22 @@
           },
           {
             "path": "nvidia/nvvm/program.gen.go",
-            "sha256": "476a65d45840ad25c4c878071e3e92749869fa80bca47582e9ee04b17b32bf70"
+            "sha256": "3fe4d978b3d919f728f85ea3d99f500b483bf0a94746f48adb5a47c22392cb74"
           },
           {
             "path": "nvidia/nvvm/provenance.gen.go",
-            "sha256": "4a41868096f381b131870131896b675ca91f2d4073c52bf8caba8e2539107eca"
+            "sha256": "f5aa16173697628afc50f27869eb0b6420230afe7f52d58569018eb8ef45ff73"
           },
           {
             "path": "nvidia/nvvm/provenance.json",
-            "sha256": "eba3944b65b4af3086d067c329873dfcf7f58334041ce6ac2329ef863761e798"
+            "sha256": "564334587b9d31c37af4e0db6f1cc2db8acd5221836323e2db0cf07deb0c6b2e"
           },
           {
             "path": "nvidia/nvvm/result.gen.go",
             "sha256": "cebaa763ebefd329a4d559684c4c63e1297a4a4b3ece1a6a0f4758cde317f39b"
           }
         ],
-        "source_state": "Generator identity restamped to clean tracked libgen sources at f2c7c990afdf7bce62d3d0d65b5eb4d26c7798cb.",
+        "source_state": "Generator identity restamped to clean tracked libgen sources at 467a54f6e57b82823551b9030aa1d65d38955f1c.",
         "supplemental_runs": [
           {
             "argv": [
@@ -16512,19 +16512,19 @@
       "header": {
         "path": "nvvm/nvvm.h",
         "repository": "headers",
-        "sha256": "8245f53885e2d1c2cf12ecddcbf5f0abc3b6f177616497023241084f07fbd384"
+        "sha256": "54832690ffcc64404a2c1f8e24a153b5d4372b31d83acced208e0bf1190d5d3f"
       },
-      "note": "Regenerated 2026-09-08 from the recorded recipe. The Linux candidate list no longer ends with the unversioned libnvvm.so; see the soname-pinning note in the cufft entry. The loader also picks up the bindSymbol guard, so nvvm gains the BindFailure/BindFailures reporting API and SymbolError gains Err/Unwrap. No other exported identifier changed. Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 08e2a50eb) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept.",
+      "note": "Regenerated 2026-09-08 from the recorded recipe. The Linux candidate list no longer ends with the unversioned libnvvm.so; see the soname-pinning note in the cufft entry. The loader also picks up the bindSymbol guard, so nvvm gains the BindFailure/BindFailures reporting API and SymbolError gains Err/Unwrap. No other exported identifier changed. Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 08e2a50eb) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate.",
       "package": "github.com/tmc/lib/nvidia/nvvm",
       "repositories": {
         "codegen": {
-          "commit": "f2c7c990afdf7bce62d3d0d65b5eb4d26c7798cb",
-          "tree": "3148825b203e00ee071055f933b8510ebc2b67a3",
+          "commit": "467a54f6e57b82823551b9030aa1d65d38955f1c",
+          "tree": "9d193745a80d8d1a1dfa4a1dc69cac1c8ce2fbb3",
           "url": "https://github.com/tmc/libgen.git"
         },
         "headers": {
-          "commit": "206f45d8098104b5ec78fc715280cfda26088c38",
-          "tree": "f902671bd207cb3bdcc02dbe5c0f348ef8ddec72",
+          "commit": "9b11e6f91f5405fe5a0e5edd6efb6706a0a06f31",
+          "tree": "026a69180b15dc882b55cff94e6f1d73cba4393b",
           "url": "https://github.com/tmc/cuda-headers.git"
         },
         "lib": {
@@ -16557,7 +16557,7 @@
         {
           "path": "nvvm/nvvm.h",
           "repository": "headers",
-          "sha256": "8245f53885e2d1c2cf12ecddcbf5f0abc3b6f177616497023241084f07fbd384"
+          "sha256": "54832690ffcc64404a2c1f8e24a153b5d4372b31d83acced208e0bf1190d5d3f"
         }
       ]
     },

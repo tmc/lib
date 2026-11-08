@@ -88,6 +88,11 @@ func (p Program) AddModuleTo(buffer unsafe.Pointer, size uint, name string) erro
 // (compute capability compute_100 or greater). Using this option implies
 // that the operations in incoming prog are compliant with targeted
 // PTX version. If not set, highest available PTX version is used.
+//   - -nvvm-latest
+//
+// Use the most recent LLVM-based NVVM release. Previews this newer NVVM
+// on all GPU architectures. No-op for Blackwell and later where it is
+// already the default.
 //
 //   - options (in): Compiler options in the form of C string array
 //
