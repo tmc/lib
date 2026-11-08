@@ -15,12 +15,14 @@ import (
 // 130400: cupti_sass_metrics.h is byte-identical in all eight, the same 19674
 // bytes with md5 036af92478945463a6c50d934902fcd8. Identical bytes mean
 // identical structures, which is a stronger witness than a field-by-field
-// comparison. 130200 retains its historical generated-header witness.
+// comparison. 130200 retains its historical generated-header witness. 130500's
+// witness is the CUDA 13.5.0 redistributable header (cuda_cupti 13.5.25, pinned
+// in cuda-headers), not a host install: the same 19674 bytes and md5.
 //
 // The witness is per version, not per family. Qualifying a new version means
 // measuring its header. Unlisted runtimes are refused, except historical
 // source admission of 130401 with layout 130400.
-var qualified = []uint32{24, 26, 28, 130001, 130101, 130200, 130202, 130301, 130400}
+var qualified = []uint32{24, 26, 28, 130001, 130101, 130200, 130202, 130301, 130400, 130500}
 
 // Admission is exact. Runtime 130401 retains historical source admission
 // with layout 130400; this is not fresh physical qualification.
