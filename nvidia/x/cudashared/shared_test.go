@@ -133,3 +133,17 @@ func TestStageFixtureUsesPlanOffsetAndBytes(t *testing.T) {
 		t.Fatalf("fixture does not carry plan allocation: bytes=%d src=%q", bytes, src)
 	}
 }
+
+// No Rubin device has been probed, so the staged-copy fixture, which checks
+// the target's probed shared-memory limits, must refuse Rubin targets rather
+// than assume their limits.
+func TestStagedCopyFixtureRefusesUnmeasuredRubin(t *testing.T) {
+	for _, target := range []string{"sm_107", "sm_107a"} {
+		if _, err := LimitsFromDevice(target); err == nil {
+			t.Errorf("LimitsFromDevice(%q) succeeded, want no device record", target)
+		}
+		if _, err := StagedCopyFixtureSource(target, 8); err == nil {
+			t.Errorf("StagedCopyFixtureSource(%q) succeeded, want refusal", target)
+		}
+	}
+}
