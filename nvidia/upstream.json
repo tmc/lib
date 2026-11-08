@@ -8770,7 +8770,7 @@
           {
             "documentation_refresh": "documentation-generation.json",
             "path": "nvidia/dcgm/enums.gen.go",
-            "sha256": "123e510af31e0fa0a09364dfc7ac7416a05841805fe0363364a7a2fc88123417"
+            "sha256": "2bc2e9baf2bdf9cd5dfb54b1356bffd4b5fd17a00b08903c99017b3ecd1a6d07"
           },
           {
             "path": "nvidia/dcgm/error_codes.gen.go",
@@ -8783,6 +8783,21 @@
             "generation_recipe": "diagnostic-codes"
           },
           {
+            "path": "nvidia/dcgm/field_policy_v3.gen.go",
+            "sha256": "3f393ac798d51e34193a0ea9ef82922089dbdbe78c7d1e6a8ce6f622abea673e",
+            "generation_recipe": "field-policy-v3"
+          },
+          {
+            "path": "nvidia/dcgm/field_policy_v3.layout.gen_test.go",
+            "sha256": "c6240ea88cdd13ec96c069778f1c28a823dde0c36c688d4dfeecd1d4166292ec",
+            "generation_recipe": "field-policy-v3"
+          },
+          {
+            "path": "nvidia/dcgm/field_policy_v3.provenance.json",
+            "sha256": "5bab9b297c3afd831568682ab2c1f25b80a86bcab401f3a468d6f24b1e8470b3",
+            "generation_recipe": "field-policy-v3"
+          },
+          {
             "path": "nvidia/dcgm/fields.gen.go",
             "sha256": "f4d48932d01365d60095fdc1ba034be2ede8d711008cf71b8b4fcb7d7b66e68c"
           },
@@ -8793,12 +8808,12 @@
           {
             "documentation_refresh": "documentation-generation.json",
             "path": "nvidia/dcgm/funcs.gen.go",
-            "sha256": "3ded8ab3669f68c16c6689037c490ed3af8a8554f1ea20715b0d6aa2d1c1de36"
+            "sha256": "9e72a2aeba211a36079a638004667dca4f6e4aac6cd18c187d7aa67892ef949f"
           },
           {
             "documentation_refresh": "documentation-generation.json",
             "path": "nvidia/dcgm/handle.gen.go",
-            "sha256": "b3f5ed0828dcc4019024aa8bbd1e68851d3fec0cc0833bec0ec4902ac9297de8"
+            "sha256": "04378b04fd112ee8fe285904bde771cdb491bbd886b0fc8973a695d66c2accb7"
           },
           {
             "path": "nvidia/dcgm/handles.gen.go",
@@ -8806,7 +8821,7 @@
           },
           {
             "path": "nvidia/dcgm/init.gen.go",
-            "sha256": "2a5bdda5e3729d6503228c79305c43641dc8e1bec9bb8ad822d1f81eb157c7dd"
+            "sha256": "2fd94b93ab1c7c4a5b40b8e0a6b4f71d76cfc86c5b71d86306ef20d96922cbab"
           },
           {
             "path": "nvidia/dcgm/layout.gen_test.go",
@@ -8831,6 +8846,14 @@
           {
             "path": "nvidia/dcgm/loader_windows.gen.go",
             "sha256": "3dc50ce2fd647f46d8db006a0de9d60d5011c3bea8e411a05178488ee9407105"
+          },
+          {
+            "path": "nvidia/dcgm/policy_legacy.gen.go",
+            "sha256": "0f8acdfc3646a42d66732b24cdd62ecb8556340bc02bc7e98d87e5941726e423"
+          },
+          {
+            "path": "nvidia/dcgm/policy_legacy.provenance.json",
+            "sha256": "3270c6f271be2b6056eac66a95ada682fff913427898f0338a27e820a0a99af9"
           },
           {
             "path": "nvidia/dcgm/provenance.gen.go",
@@ -8918,6 +8941,29 @@
               "Generator patch is uncommitted; no clean published generator revision claimed.",
               "Input hashes and host generation do not establish DCGM runtime, native ABI or cross-host qualification."
             ]
+          },
+          "field-policy-v3": {
+            "argv": [
+              "go",
+              "run",
+              "./cmd/gen-dcgm",
+              "-field-policy-v3",
+              "-upstream-version",
+              "1:4.7.0-2",
+              "-headers",
+              "cmd/gen-dcgm/headers-4.7.0-2",
+              "-target",
+              "x86_64-unknown-linux-gnu",
+              "-output",
+              "${OUTPUT_DIR}"
+            ],
+            "cwd": "${LIBGEN_REPO}",
+            "generator_repository": {
+              "url": "https://github.com/tmc/libgen.git",
+              "commit": "5104be3e169f2f79dc3dc8f393498cdec750f083",
+              "tree": "f866020e36ed409e4eb7dfe07bb9a69b890a5edf",
+              "note": "libgen 5104be3e (2026-10-11) is on no libgen main line; it is kept by the local ref parked/dcgm-field-policy-v3. It vendors cmd/gen-dcgm/headers-4.7.0-2, extracted from NVIDIA's datacenter-gpu-manager-4-dev 1:4.7.0-2 package under NVIDIA's proprietary license. Reproduced 2026-11-08: all three outputs byte for byte."
+            }
           }
         }
       },
@@ -8953,14 +8999,14 @@
           "sha256": "a16f962228f6f9e741ad8b420604dec0f07936e5aba165e2183f12b619f94b47"
         }
       ],
-      "note": "Regenerated 2026-09-08 after the generator config stopped listing the unversioned lib name; the Linux candidate list is now libdcgm.so.N alone. init.gen.go is the only file that changed and the exported API is unchanged.",
+      "note": "Regenerated 2026-09-08 after the generator config stopped listing the unversioned lib name; the Linux candidate list is now libdcgm.so.N alone. init.gen.go is the only file that changed and the exported API is unchanged. Regenerated 2026-11-08 at libgen cef9e790: adds the policy API (PolicyGet/Set/Trigger/Unregister, PolicyRegisterV1/V2, PolicyCallbackV1) and policy_legacy.gen.go from gen-dcgm 0cfcdcfa.",
       "package": "github.com/tmc/lib/nvidia/dcgm",
       "repositories": {
         "codegen": {
-          "commit": "57ba48fc2c49acaf1dc24aa350ea4367499621ea",
-          "tree": "5206b1a4cbfdbae22db7aa549b6d7f9b33e51934",
+          "commit": "cef9e790dca5fb570f420d4f1bc9420b5c8088f8",
+          "tree": "4643e47ed11e69d13d19c18835bde3a03f16558f",
           "url": "https://github.com/tmc/libgen.git",
-          "note": "Regenerated at this commit for Go-style names (Get dropped, receiver prefixes trimmed, lowercase parameters), typed flags enums and []byte image parameters. regenerate at libgen 4222a55 regenerate at libgen 65f4987 regenerate at libgen b64b685 regenerate at libgen 0b6b362 regenerate at libgen 143fa41 regenerate at libgen e987d3a regenerate at libgen fd74952f regenerate at libgen ebad1633 regenerate at libgen b3dc359c"
+          "note": "Regenerated 2026-11-08 at libgen main cef9e790, which includes gen-dcgm's versioned policy callbacks (0cfcdcfa). The .gen.go outputs and policy_legacy.provenance.json match lib bda917cc1 byte for byte; provenance.json differs only in recording the nvgen recipe's -headers argument."
         },
         "lib": {
           "commit": "c30b2935e8073f0b02cd5f10edf751d5c7ea7eca",
