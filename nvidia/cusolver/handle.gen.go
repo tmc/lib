@@ -8489,6 +8489,18 @@ func (h Handle) XsyevjGetSweeps(info SyevjInfo) (int32, error) {
 	return xsyevjGetSweeps(h, info)
 }
 
+// XsygvStridedBatched wraps cusolverDnXsygvStridedBatched.
+func (h Handle) XsygvStridedBatched(params Params, itype EigType, jobz EigMode, uplo FillMode, n int64, dataTypeA DataType, a driver.DevicePtr, lda int64, strideA int64, dataTypeB DataType, b driver.DevicePtr, ldb int64, strideB int64, dataTypeW DataType, w driver.DevicePtr, strideW int64, computeType DataType, batchSize int64, bufferOnDevice driver.DevicePtr, workspaceInBytesOnDevice uint, bufferOnHost uintptr, workspaceInBytesOnHost uint, info driver.DevicePtr) error {
+	return xsygvStridedBatched(h, params, itype, jobz, uplo, n, dataTypeA, a, lda, strideA, dataTypeB, b, ldb, strideB, dataTypeW, w, strideW, computeType, batchSize, bufferOnDevice, workspaceInBytesOnDevice, bufferOnHost, workspaceInBytesOnHost, info)
+}
+
+// XsygvStridedBatchedBufferSize wraps cusolverDnXsygvStridedBatchedBufferSize.
+//
+// Wraps cusolverDnXsygvStridedBatchedBufferSize, bound as cusolverDnXsygvStridedBatched_bufferSize.
+func (h Handle) XsygvStridedBatchedBufferSize(params Params, itype EigType, jobz EigMode, uplo FillMode, n int64, dataTypeA DataType, a driver.DevicePtr, lda int64, strideA int64, dataTypeB DataType, b driver.DevicePtr, ldb int64, strideB int64, dataTypeW DataType, w driver.DevicePtr, strideW int64, computeType DataType, batchSize int64, workspaceInBytesOnDevice *uint, workspaceInBytesOnHost *uint) error {
+	return xsygvStridedBatchedBufferSize(h, params, itype, jobz, uplo, n, dataTypeA, a, lda, strideA, dataTypeB, b, ldb, strideB, dataTypeW, w, strideW, computeType, batchSize, workspaceInBytesOnDevice, workspaceInBytesOnHost)
+}
+
 // Xsygvd computes all the eigenvalues, and optionally the eigenvectors, of a generalized symmetric (Hermitian) definite eigenproblem.
 //
 // The following routine computes all the eigenvalues, and optionally, the eigenvectors of a generalized symmetric (Hermitian) definite eigenproblem.

@@ -360,6 +360,8 @@
 //   - [SyevjInfo.XsyevjSetMaxSweeps]: configures maximum number of sweeps in syevj.
 //   - [SyevjInfo.XsyevjSetSortEig]: If sort_eig is zero, the eigenvalues are not sorted.
 //   - [SyevjInfo.XsyevjSetTolerance]: configures tolerance of syevj.
+//   - [Handle.XsygvStridedBatched].
+//   - [Handle.XsygvStridedBatchedBufferSize].
 //   - [Handle.Xsygvd]: The following routine computes all the eigenvalues, and optionally, the eigenvectors of a generalized symmetric (Hermitian) definite eigenproblem.
 //   - [Handle.XsygvdBufferSize]: returns the workspace sizes, in bytes, for [Handle.Xsygvd].
 //   - [Handle.Xsygvdx]: The following routine computes all or selection of the eigenvalues, and optionally, the eigenvectors of a generalized symmetric (Hermitian) definite eigenproblem.

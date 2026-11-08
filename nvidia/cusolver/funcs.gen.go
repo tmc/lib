@@ -329,6 +329,8 @@ var (
 	symxsyevjSetMaxSweeps                        uintptr
 	symxsyevjSetSortEig                          uintptr
 	symxsyevjSetTolerance                        uintptr
+	symxsygvStridedBatched                       uintptr
+	symxsygvStridedBatchedBufferSize             uintptr
 	symxsygvd                                    uintptr
 	symxsygvdBufferSize                          uintptr
 	symxsygvdx                                   uintptr
@@ -2846,6 +2848,18 @@ func fnxsyevjSetSortEig(a0 SyevjInfo, a1 int32) Result {
 // fnxsyevjSetTolerance calls cusolverDnXsyevjSetTolerance.
 func fnxsyevjSetTolerance(a0 SyevjInfo, a1 float64) Result {
 	r1, _ := ffiCall2(symxsyevjSetTolerance, 0b10, uintptr(a0), uintptr(math.Float64bits(a1)))
+	return Result(r1)
+}
+
+// fnxsygvStridedBatched calls cusolverDnXsygvStridedBatched.
+func fnxsygvStridedBatched(a0 Handle, a1 Params, a2 EigType, a3 EigMode, a4 FillMode, a5 int64, a6 DataType, a7 uintptr, a8 int64, a9 int64, a10 DataType, a11 uintptr, a12 int64, a13 int64, a14 DataType, a15 uintptr, a16 int64, a17 DataType, a18 int64, a19 uintptr, a20 uint, a21 uintptr, a22 uint, a23 uintptr) Result {
+	r1, _ := ffiCallWidths24(symxsygvStridedBatched, 0, 0xc303033f0, uintptr(a0), uintptr(a1), uintptr(a2), uintptr(a3), uintptr(a4), uintptr(a5), uintptr(a6), uintptr(a7), uintptr(a8), uintptr(a9), uintptr(a10), uintptr(a11), uintptr(a12), uintptr(a13), uintptr(a14), uintptr(a15), uintptr(a16), uintptr(a17), uintptr(a18), uintptr(a19), uintptr(a20), uintptr(a21), uintptr(a22), uintptr(a23))
+	return Result(r1)
+}
+
+// fnxsygvStridedBatchedBufferSize calls cusolverDnXsygvStridedBatched_bufferSize.
+func fnxsygvStridedBatchedBufferSize(a0 Handle, a1 Params, a2 EigType, a3 EigMode, a4 FillMode, a5 int64, a6 DataType, a7 uintptr, a8 int64, a9 int64, a10 DataType, a11 uintptr, a12 int64, a13 int64, a14 DataType, a15 uintptr, a16 int64, a17 DataType, a18 int64, a19 *uint, a20 *uint) Result {
+	r1, _ := ffiCallWidths21(symxsygvStridedBatchedBufferSize, 0, 0xc303033f0, uintptr(a0), uintptr(a1), uintptr(a2), uintptr(a3), uintptr(a4), uintptr(a5), uintptr(a6), uintptr(a7), uintptr(a8), uintptr(a9), uintptr(a10), uintptr(a11), uintptr(a12), uintptr(a13), uintptr(a14), uintptr(a15), uintptr(a16), uintptr(a17), uintptr(a18), uintptr(unsafe.Pointer(a19)), uintptr(unsafe.Pointer(a20)))
 	return Result(r1)
 }
 
@@ -14686,6 +14700,24 @@ func xsyevjSetTolerance(info SyevjInfo, tolerance float64) error {
 		return err
 	}
 	return toError(fnxsyevjSetTolerance(info, tolerance), "cusolverDnXsyevjSetTolerance")
+}
+
+// xsygvStridedBatched wraps cusolverDnXsygvStridedBatched.
+func xsygvStridedBatched(handle Handle, params Params, itype EigType, jobz EigMode, uplo FillMode, n int64, dataTypeA DataType, a driver.DevicePtr, lda int64, strideA int64, dataTypeB DataType, b driver.DevicePtr, ldb int64, strideB int64, dataTypeW DataType, w driver.DevicePtr, strideW int64, computeType DataType, batchSize int64, bufferOnDevice driver.DevicePtr, workspaceInBytesOnDevice uint, bufferOnHost uintptr, workspaceInBytesOnHost uint, info driver.DevicePtr) error {
+	if err := checkLibSym("cusolverDnXsygvStridedBatched"); err != nil {
+		return err
+	}
+	return toError(fnxsygvStridedBatched(handle, params, itype, jobz, uplo, n, dataTypeA, uintptr(a), lda, strideA, dataTypeB, uintptr(b), ldb, strideB, dataTypeW, uintptr(w), strideW, computeType, batchSize, uintptr(bufferOnDevice), workspaceInBytesOnDevice, bufferOnHost, workspaceInBytesOnHost, uintptr(info)), "cusolverDnXsygvStridedBatched")
+}
+
+// xsygvStridedBatchedBufferSize wraps cusolverDnXsygvStridedBatchedBufferSize.
+//
+// Wraps cusolverDnXsygvStridedBatchedBufferSize, bound as cusolverDnXsygvStridedBatched_bufferSize.
+func xsygvStridedBatchedBufferSize(handle Handle, params Params, itype EigType, jobz EigMode, uplo FillMode, n int64, dataTypeA DataType, a driver.DevicePtr, lda int64, strideA int64, dataTypeB DataType, b driver.DevicePtr, ldb int64, strideB int64, dataTypeW DataType, w driver.DevicePtr, strideW int64, computeType DataType, batchSize int64, workspaceInBytesOnDevice *uint, workspaceInBytesOnHost *uint) error {
+	if err := checkLibSym("cusolverDnXsygvStridedBatched_bufferSize"); err != nil {
+		return err
+	}
+	return toError(fnxsygvStridedBatchedBufferSize(handle, params, itype, jobz, uplo, n, dataTypeA, uintptr(a), lda, strideA, dataTypeB, uintptr(b), ldb, strideB, dataTypeW, uintptr(w), strideW, computeType, batchSize, workspaceInBytesOnDevice, workspaceInBytesOnHost), "cusolverDnXsygvStridedBatched_bufferSize")
 }
 
 // xsygvd computes all the eigenvalues, and optionally the eigenvectors, of a generalized symmetric (Hermitian) definite eigenproblem.

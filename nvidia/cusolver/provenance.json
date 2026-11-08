@@ -16,14 +16,14 @@
   "inputs": [
     {
       "path": "cusolverDn.h",
-      "sha256": "30b3014bb728fef19dd740278cf56331f5abe9b75130f76c58d060a13089b344"
+      "sha256": "36e07e3f13add9d18bb7e2adaea8d2a871e4c5c113afb994a170517cfde5f344"
     },
     {
       "path": "cusolver_common.h",
-      "sha256": "f0b93b1847c5f9ee894ca3aeed03e3370cacd26687cb5a57e709232b840d78c6"
+      "sha256": "ac8a34f028c0def666776b69b7416b01444a944170b885a88ebcb9c36e7c9e76"
     }
   ],
-  "source_hash": "1fd929c7eed188a21c12a24fdd2835f3a11345e0c2d084e3d9331e1e9dcd4eab",
+  "source_hash": "aba9b38c0a0fe07d2a1251811dce4b415ae71a0b460c9b3731a0777e5316b2e7",
   "limitations": [
     "Hash covers listed explicit header roots only, not transitive includes, docs, generator sources, toolchain or runtime compatibility.",
     "argv records portable argument names; host-specific paths are intentionally redacted.",

@@ -1048,6 +1048,8 @@ func registerFuncs() {
 	symxsyevjSetMaxSweeps = registerSym("cusolverDnXsyevjSetMaxSweeps")
 	symxsyevjSetSortEig = registerSym("cusolverDnXsyevjSetSortEig")
 	symxsyevjSetTolerance = registerSym("cusolverDnXsyevjSetTolerance")
+	symxsygvStridedBatched = registerSym("cusolverDnXsygvStridedBatched")
+	symxsygvStridedBatchedBufferSize = registerSym("cusolverDnXsygvStridedBatched_bufferSize")
 	symxsygvd = registerSym("cusolverDnXsygvd")
 	symxsygvdBufferSize = registerSym("cusolverDnXsygvd_bufferSize")
 	symxsygvdx = registerSym("cusolverDnXsygvdx")
@@ -1453,6 +1455,8 @@ func clearFuncs() {
 	symxsyevjSetMaxSweeps = 0
 	symxsyevjSetSortEig = 0
 	symxsyevjSetTolerance = 0
+	symxsygvStridedBatched = 0
+	symxsygvStridedBatchedBufferSize = 0
 	symxsygvd = 0
 	symxsygvdBufferSize = 0
 	symxsygvdx = 0
@@ -3118,6 +3122,16 @@ func HasXsyevjSetSortEig() bool {
 // HasXsyevjSetTolerance reports whether cusolverDnXsyevjSetTolerance resolved in the loaded library.
 func HasXsyevjSetTolerance() bool {
 	return Has("cusolverDnXsyevjSetTolerance")
+}
+
+// HasXsygvStridedBatched reports whether cusolverDnXsygvStridedBatched resolved in the loaded library.
+func HasXsygvStridedBatched() bool {
+	return Has("cusolverDnXsygvStridedBatched")
+}
+
+// HasXsygvStridedBatchedBufferSize reports whether cusolverDnXsygvStridedBatched_bufferSize resolved in the loaded library.
+func HasXsygvStridedBatchedBufferSize() bool {
+	return Has("cusolverDnXsygvStridedBatched_bufferSize")
 }
 
 // HasXsygvd reports whether cusolverDnXsygvd resolved in the loaded library.

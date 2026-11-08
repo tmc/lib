@@ -14,6 +14,9 @@ const (
 	CusolverdnPotrf       Function = 1
 	CusolverdnSyevbatched Function = 2
 	CusolverdnGeqrf       Function = 3
+	CusolverdnSyevd       Function = 4
+	CusolverdnGesvd       Function = 5
+	CusolverdnGeev        Function = 6
 )
 
 // String returns the constant name, or a numeric representation for unknown values.
@@ -27,6 +30,12 @@ func (e Function) String() string {
 		return "CusolverdnSyevbatched"
 	case CusolverdnGeqrf:
 		return "CusolverdnGeqrf"
+	case CusolverdnSyevd:
+		return "CusolverdnSyevd"
+	case CusolverdnGesvd:
+		return "CusolverdnGesvd"
+	case CusolverdnGeev:
+		return "CusolverdnGeev"
 	}
 	return fmt.Sprintf("Function(%d)", e)
 }
