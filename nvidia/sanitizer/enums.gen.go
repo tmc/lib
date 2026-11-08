@@ -876,7 +876,12 @@ const (
 	DriverCBIDCuDeviceGetFabricClusterUuid                         DriverAPICBID = 865
 	DriverCBIDCuDeviceGetCliqueCount                               DriverAPICBID = 866
 	DriverCBIDCuDeviceGetCliqueInfo                                DriverAPICBID = 867
-	DriverCBIDSize                                                 DriverAPICBID = 868
+	DriverCBIDCuLibraryGetExport                                   DriverAPICBID = 868
+	DriverCBIDCuTeamKeyCreate                                      DriverAPICBID = 869
+	DriverCBIDCuTeamCreateFromKey                                  DriverAPICBID = 870
+	DriverCBIDCuTeamDestroy                                        DriverAPICBID = 871
+	DriverCBIDCuNvtxGetInjectionInitializer                        DriverAPICBID = 872
+	DriverCBIDSize                                                 DriverAPICBID = 873
 	DriverCBIDForceInt                                             DriverAPICBID = 0x7fffffff
 	// Deprecated: NVIDIA withdrew the API behind SANITIZER_CBID_DRIVER_API_cuSubgridScheduleCreate in CUDA 13.4 and left slot 823 allocated, as DriverCBIDReserved823. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuSubgridScheduleCreate DriverAPICBID = 823
@@ -2635,6 +2640,16 @@ func (e DriverAPICBID) String() string {
 		return "DriverCBIDCuDeviceGetCliqueCount"
 	case DriverCBIDCuDeviceGetCliqueInfo:
 		return "DriverCBIDCuDeviceGetCliqueInfo"
+	case DriverCBIDCuLibraryGetExport:
+		return "DriverCBIDCuLibraryGetExport"
+	case DriverCBIDCuTeamKeyCreate:
+		return "DriverCBIDCuTeamKeyCreate"
+	case DriverCBIDCuTeamCreateFromKey:
+		return "DriverCBIDCuTeamCreateFromKey"
+	case DriverCBIDCuTeamDestroy:
+		return "DriverCBIDCuTeamDestroy"
+	case DriverCBIDCuNvtxGetInjectionInitializer:
+		return "DriverCBIDCuNvtxGetInjectionInitializer"
 	case DriverCBIDSize:
 		return "DriverCBIDSize"
 	case DriverCBIDForceInt:
@@ -3148,15 +3163,22 @@ const (
 	RuntimeCBIDCudaMemcpy3DWithAttributesAsync                        RuntimeAPICBID = 556
 	RuntimeCBIDCudaMemcpy3DWithAttributesAsyncPtsz                    RuntimeAPICBID = 557
 	RuntimeCBIDCudaGraphNodeGetParams                                 RuntimeAPICBID = 558
-	RuntimeCBIDReserved559                                            RuntimeAPICBID = 559
-	RuntimeCBIDReserved560                                            RuntimeAPICBID = 560
-	RuntimeCBIDReserved561                                            RuntimeAPICBID = 561
+	RuntimeCBIDCuda559                                                RuntimeAPICBID = 559
+	RuntimeCBIDCuda560                                                RuntimeAPICBID = 560
+	RuntimeCBIDCuda561                                                RuntimeAPICBID = 561
 	RuntimeCBIDCudaStreamBeginRecaptureToGraph                        RuntimeAPICBID = 562
 	RuntimeCBIDCudaStreamBeginRecaptureToGraphPtsz                    RuntimeAPICBID = 563
 	RuntimeCBIDCuda564                                                RuntimeAPICBID = 564
 	RuntimeCBIDCudaMemGetLocationInfo                                 RuntimeAPICBID = 565
-	RuntimeCBIDSize                                                   RuntimeAPICBID = 566
+	RuntimeCBIDCuda566                                                RuntimeAPICBID = 566
+	RuntimeCBIDSize                                                   RuntimeAPICBID = 567
 	RuntimeCBIDForceInt                                               RuntimeAPICBID = 0x7fffffff
+	// Deprecated: Use RuntimeCBIDCuda559. CUDA 13.5 renamed SANITIZER_CBID_RUNTIME_API_reserved559; the value is unchanged.
+	RuntimeCBIDReserved559 = RuntimeCBIDCuda559
+	// Deprecated: Use RuntimeCBIDCuda560. CUDA 13.5 renamed SANITIZER_CBID_RUNTIME_API_reserved560; the value is unchanged.
+	RuntimeCBIDReserved560 = RuntimeCBIDCuda560
+	// Deprecated: Use RuntimeCBIDCuda561. CUDA 13.5 renamed SANITIZER_CBID_RUNTIME_API_reserved561; the value is unchanged.
+	RuntimeCBIDReserved561 = RuntimeCBIDCuda561
 	// RuntimeCBIDCudaBindSurfaceToArray is SANITIZER_CBID_RUNTIME_API_cudaBindSurfaceToArray, which only CUDA 12 declares.
 	// CUDA 12 only: a CUDA 12 library uses 61 for it.
 	RuntimeCBIDCudaBindSurfaceToArray RuntimeAPICBID = 786493
@@ -4281,12 +4303,12 @@ func (e RuntimeAPICBID) String() string {
 		return "RuntimeCBIDCudaMemcpy3DWithAttributesAsyncPtsz"
 	case RuntimeCBIDCudaGraphNodeGetParams:
 		return "RuntimeCBIDCudaGraphNodeGetParams"
-	case RuntimeCBIDReserved559:
-		return "RuntimeCBIDReserved559"
-	case RuntimeCBIDReserved560:
-		return "RuntimeCBIDReserved560"
-	case RuntimeCBIDReserved561:
-		return "RuntimeCBIDReserved561"
+	case RuntimeCBIDCuda559:
+		return "RuntimeCBIDCuda559"
+	case RuntimeCBIDCuda560:
+		return "RuntimeCBIDCuda560"
+	case RuntimeCBIDCuda561:
+		return "RuntimeCBIDCuda561"
 	case RuntimeCBIDCudaStreamBeginRecaptureToGraph:
 		return "RuntimeCBIDCudaStreamBeginRecaptureToGraph"
 	case RuntimeCBIDCudaStreamBeginRecaptureToGraphPtsz:
@@ -4295,6 +4317,8 @@ func (e RuntimeAPICBID) String() string {
 		return "RuntimeCBIDCuda564"
 	case RuntimeCBIDCudaMemGetLocationInfo:
 		return "RuntimeCBIDCudaMemGetLocationInfo"
+	case RuntimeCBIDCuda566:
+		return "RuntimeCBIDCuda566"
 	case RuntimeCBIDSize:
 		return "RuntimeCBIDSize"
 	case RuntimeCBIDForceInt:
@@ -4873,7 +4897,7 @@ var runtimeAPICBIDFrom12 = [...]RuntimeAPICBID{
 	486: RuntimeCBIDCudaEventElapsedTimeV2,
 }
 
-// runtimeAPICBIDTo12 maps each RuntimeAPICBID below 567 to the value a CUDA 12
+// runtimeAPICBIDTo12 maps each RuntimeAPICBID below 568 to the value a CUDA 12
 // library uses for it, or -1 if it has none.
 var runtimeAPICBIDTo12 = [...]int32{
 	0:   0,
@@ -5443,6 +5467,7 @@ var runtimeAPICBIDTo12 = [...]int32{
 	564: -1,
 	565: -1,
 	566: -1,
+	567: -1,
 }
 
 // runtimeAPICBIDFromLib returns the RuntimeAPICBID for v, a value a library of the
@@ -5533,6 +5558,9 @@ func runtimeAPICBIDLibSize(valid func(uint32) bool) (int, bool) {
 	}
 	if valid(565) && !valid(566) {
 		return 566, true
+	}
+	if valid(566) && !valid(567) {
+		return 567, true
 	}
 	return 0, false
 }
@@ -5818,6 +5846,73 @@ func (e LoadMode) String() string {
 	return fmt.Sprintf("LoadMode(%d)", e)
 }
 
+// FenceProxyAsyncFlags represents flags describing a fence.proxy.async instruction.
+//
+// Flags from independent groups are to be or-combined in the value of \b flags for a SanitizerCallbackFenceProxyAsync callback. Space and access flags describe the ordering guaranteed by the instruction, rather than the qualifiers used to encode it.
+type FenceProxyAsyncFlags int32
+
+const (
+	FenceProxyAsyncFlagNone                FenceProxyAsyncFlags = 0       // Empty flag.
+	FenceProxyAsyncFlagGenericToAsync      FenceProxyAsyncFlags = 1 << 0  // Orders prior generic-proxy accesses before subsequent async-proxy accesses.
+	FenceProxyAsyncFlagCoversSharedCta     FenceProxyAsyncFlags = 1 << 3  // Orders accesses to CTA shared memory.
+	FenceProxyAsyncFlagCoversSharedCluster FenceProxyAsyncFlags = 1 << 4  // Orders accesses to cluster shared memory. This flag is set in addition to [FenceProxyAsyncFlagCoversSharedCta] when both local and remote shared memory accesses are ordered.
+	FenceProxyAsyncFlagAccessRead          FenceProxyAsyncFlags = 1 << 5  // Orders read accesses.
+	FenceProxyAsyncFlagAccessWrite         FenceProxyAsyncFlags = 1 << 6  // Orders write accesses.
+	FenceProxyAsyncFlagSemRelease          FenceProxyAsyncFlags = 1 << 8  // The instruction has release semantics.
+	FenceProxyAsyncFlagScopeCta            FenceProxyAsyncFlags = 1 << 9  // The instruction has CTA scope.
+	FenceProxyAsyncFlagScopeCluster        FenceProxyAsyncFlags = 1 << 10 // The instruction has cluster scope. This flag is set in addition to [FenceProxyAsyncFlagScopeCta] because cluster scope also covers relations within a CTA.
+	FenceProxyAsyncFlagForceInt            FenceProxyAsyncFlags = 0x7fffffff
+)
+
+// String returns the constant name, or a numeric representation for unknown values.
+func (e FenceProxyAsyncFlags) String() string {
+	switch e {
+	case FenceProxyAsyncFlagNone:
+		return "FenceProxyAsyncFlagNone"
+	case FenceProxyAsyncFlagGenericToAsync:
+		return "FenceProxyAsyncFlagGenericToAsync"
+	case FenceProxyAsyncFlagCoversSharedCta:
+		return "FenceProxyAsyncFlagCoversSharedCta"
+	case FenceProxyAsyncFlagCoversSharedCluster:
+		return "FenceProxyAsyncFlagCoversSharedCluster"
+	case FenceProxyAsyncFlagAccessRead:
+		return "FenceProxyAsyncFlagAccessRead"
+	case FenceProxyAsyncFlagAccessWrite:
+		return "FenceProxyAsyncFlagAccessWrite"
+	case FenceProxyAsyncFlagSemRelease:
+		return "FenceProxyAsyncFlagSemRelease"
+	case FenceProxyAsyncFlagScopeCta:
+		return "FenceProxyAsyncFlagScopeCta"
+	case FenceProxyAsyncFlagScopeCluster:
+		return "FenceProxyAsyncFlagScopeCluster"
+	case FenceProxyAsyncFlagForceInt:
+		return "FenceProxyAsyncFlagForceInt"
+	}
+	return fmt.Sprintf("FenceProxyAsyncFlags(%d)", e)
+}
+
+// ClusterLaunchControlFlags represents flags describing clusterlaunchcontrol.
+type ClusterLaunchControlFlags int32
+
+const (
+	ClusterLaunchControlFlagNone      ClusterLaunchControlFlags = 0      // Empty flag.
+	ClusterLaunchControlFlagMulticast ClusterLaunchControlFlags = 1 << 0 // The clusterlaunchcontrol operation multicasts the response to every CTA in the cluster.
+	ClusterLaunchControlFlagForceInt  ClusterLaunchControlFlags = 0x7fffffff
+)
+
+// String returns the constant name, or a numeric representation for unknown values.
+func (e ClusterLaunchControlFlags) String() string {
+	switch e {
+	case ClusterLaunchControlFlagNone:
+		return "ClusterLaunchControlFlagNone"
+	case ClusterLaunchControlFlagMulticast:
+		return "ClusterLaunchControlFlagMulticast"
+	case ClusterLaunchControlFlagForceInt:
+		return "ClusterLaunchControlFlagForceInt"
+	}
+	return fmt.Sprintf("ClusterLaunchControlFlags(%d)", e)
+}
+
 // InstructionId represents instrumentation.
 //
 // Instrumentation. Every entry represent an instruction type or a function call where a callback patch can be inserted.
@@ -5869,6 +5964,9 @@ const (
 	InstructionWarpgroupMmaAsyncRelease    InstructionId = 42 // Warpgroup aligned async MMA instruction release. The type of the callback must be SanitizerCallbackWarpgroupMMAAsync.
 	InstructionTmaLoad                     InstructionId = 43 // TMA load instruction. Copy data from Tensor in global memory to shared memory The type of the callback must be SanitizerCallbackTensorMemoryLoad.
 	InstructionTmaStore                    InstructionId = 44 // TMA store instruction. Copy data from shared memory to Tensor in global memory The type of the callback must be SanitizerCallbackTensorMemoryStore.
+	InstructionFenceProxyAsyncShared       InstructionId = 45 // Fence proxy async shared instruction. The type of the callback must be SanitizerCallbackFenceProxyAsync
+	InstructionDeviceResizeShmem           InstructionId = 46 // Device-size resize of shared memory. The type of the callback must be SanitizerCallbackDeviceResizeShmem
+	InstructionClusterLaunchControl        InstructionId = 47 // Clusterlaunchcontrol operation. The type of the callback must be SanitizerCallbackClusterLaunchControl.
 	InstructionForceInt                    InstructionId = 0x7fffffff
 )
 
@@ -5965,6 +6063,12 @@ func (e InstructionId) String() string {
 		return "InstructionTmaLoad"
 	case InstructionTmaStore:
 		return "InstructionTmaStore"
+	case InstructionFenceProxyAsyncShared:
+		return "InstructionFenceProxyAsyncShared"
+	case InstructionDeviceResizeShmem:
+		return "InstructionDeviceResizeShmem"
+	case InstructionClusterLaunchControl:
+		return "InstructionClusterLaunchControl"
 	case InstructionForceInt:
 		return "InstructionForceInt"
 	}
@@ -6312,6 +6416,55 @@ func (e MemoryVisibility) String() string {
 		return "MemoryVisibilityForceInt"
 	}
 	return fmt.Sprintf("MemoryVisibility(%d)", e)
+}
+
+// LogicalEndpointType is a type of a logical endpoint.
+type LogicalEndpointType int32
+
+const (
+	LogicalEndpointTypeUnknown   LogicalEndpointType = 0 // The logical endpoint type is unknown or could not be determined.
+	LogicalEndpointTypeUnicast   LogicalEndpointType = 1 // The logical endpoint targets a single device (unicast).
+	LogicalEndpointTypeMulticast LogicalEndpointType = 2 // The logical endpoint targets a group of devices (multicast).
+	LogicalEndpointTypeForceInt  LogicalEndpointType = 0x7fffffff
+)
+
+// String returns the constant name, or a numeric representation for unknown values.
+func (e LogicalEndpointType) String() string {
+	switch e {
+	case LogicalEndpointTypeUnknown:
+		return "LogicalEndpointTypeUnknown"
+	case LogicalEndpointTypeUnicast:
+		return "LogicalEndpointTypeUnicast"
+	case LogicalEndpointTypeMulticast:
+		return "LogicalEndpointTypeMulticast"
+	case LogicalEndpointTypeForceInt:
+		return "LogicalEndpointTypeForceInt"
+	}
+	return fmt.Sprintf("LogicalEndpointType(%d)", e)
+}
+
+// LogicalEndpointCapabilityFlags represents capabilities a logical endpoint was created with.
+//
+// Bitmask describing the capabilities requested when the logical endpoint was created.
+type LogicalEndpointCapabilityFlags int32
+
+const (
+	LogicalEndpointCapabilityNone       LogicalEndpointCapabilityFlags = 0
+	LogicalEndpointCapabilityCountedOps LogicalEndpointCapabilityFlags = 1 << 0 // The logical endpoint was created with support for counted operations.
+	LogicalEndpointCapabilityForceInt   LogicalEndpointCapabilityFlags = 0x7fffffff
+)
+
+// String returns the constant name, or a numeric representation for unknown values.
+func (e LogicalEndpointCapabilityFlags) String() string {
+	switch e {
+	case LogicalEndpointCapabilityNone:
+		return "LogicalEndpointCapabilityNone"
+	case LogicalEndpointCapabilityCountedOps:
+		return "LogicalEndpointCapabilityCountedOps"
+	case LogicalEndpointCapabilityForceInt:
+		return "LogicalEndpointCapabilityForceInt"
+	}
+	return fmt.Sprintf("LogicalEndpointCapabilityFlags(%d)", e)
 }
 
 // CallbackIdSync represents callback IDs for synchronization domain.
@@ -6772,7 +6925,10 @@ const (
 	GraphNodeTypeMemFree        GraphNodeType = 11
 	GraphNodeTypeBatchMemOp     GraphNodeType = 12
 	GraphNodeTypeConditional    GraphNodeType = 13
+	GraphNodeTypeMemcpyBatch    GraphNodeType = 14
 	GraphNodeTypeReserved16     GraphNodeType = 16
+	GraphNodeTypeExternalEngine GraphNodeType = 17
+	GraphNodeTypeFabricCpyBatch GraphNodeType = 18
 )
 
 // String returns the constant name, or a numeric representation for unknown values.
@@ -6806,8 +6962,14 @@ func (e GraphNodeType) String() string {
 		return "GraphNodeTypeBatchMemOp"
 	case GraphNodeTypeConditional:
 		return "GraphNodeTypeConditional"
+	case GraphNodeTypeMemcpyBatch:
+		return "GraphNodeTypeMemcpyBatch"
 	case GraphNodeTypeReserved16:
 		return "GraphNodeTypeReserved16"
+	case GraphNodeTypeExternalEngine:
+		return "GraphNodeTypeExternalEngine"
+	case GraphNodeTypeFabricCpyBatch:
+		return "GraphNodeTypeFabricCpyBatch"
 	}
 	return fmt.Sprintf("GraphNodeType(%d)", e)
 }

@@ -92,8 +92,24 @@ type ResourceArrayData struct {
 //
 // Data passed into a logical endpoint resource callback function as the cbdata argument to [CallbackFunc]. The cbdata will be this type for domain equal to [CbDomainResource] and cbid equal to [CbidResourceLogicalEndpointCreated] or [CbidResourceLogicalEndpointDestroyed]. The callback data is only valid within the invocation of the callback function that is passed the data. If you need to retain some data for use outside of the callback, you must make a copy of it.
 type ResourceLogicalEndpointData struct {
-	Address uint64
-	Size    uint64
+	Address        uint64
+	Size           uint64
+	LeId           uint32
+	Type           uint32
+	AnonymousUnion [1]uint32
+	Capabilities   uint32
+}
+
+// DeviceId returns a pointer to the deviceId member of Sanitizer_ResourceLogicalEndpointData, which shares its
+// storage with every other member of the union.
+func (r *ResourceLogicalEndpointData) DeviceId() *uint32 {
+	return (*uint32)(unsafe.Pointer(&r.AnonymousUnion))
+}
+
+// TeamSize returns a pointer to the teamSize member of Sanitizer_ResourceLogicalEndpointData, which shares its
+// storage with every other member of the union.
+func (r *ResourceLogicalEndpointData) TeamSize() *uint32 {
+	return (*uint32)(unsafe.Pointer(&r.AnonymousUnion))
 }
 
 // ResourceFunctionsLazyLoadedData represents data passed into a CUDA function callback function.

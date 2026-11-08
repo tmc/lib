@@ -16576,7 +16576,7 @@
           "-header",
           "${HEADERS_REPO}/sanitizer/sanitizer.h",
           "-upstream-version",
-          "13.4.57",
+          "13.5.25",
           "-release-header",
           "12.2=${HEADERS_REPO}/pinned/sanitizer/cuda-12.2/sanitizer.h",
           "-release-header",
@@ -16599,10 +16599,12 @@
           "13.2=${HEADERS_REPO}/pinned/sanitizer/cuda-13.2/sanitizer.h",
           "-release-header",
           "13.3=${HEADERS_REPO}/pinned/sanitizer/cuda-13.3/sanitizer.h",
+          "-release-header",
+          "13.4=${HEADERS_REPO}/pinned/sanitizer/cuda-13.4/sanitizer.h",
           "-output",
           "${OUTPUT_DIR}"
         ],
-        "comparison": "Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept.",
+        "comparison": "Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate.",
         "cwd": "${CODEGEN_REPO}",
         "environment": {
           "GOWORK": "off",
@@ -16629,7 +16631,7 @@
         "outputs": [
           {
             "path": "nvidia/sanitizer/callback_layout.gen.go",
-            "sha256": "67c9dc6535d09fafad553ba34f3ec800efc41d383a58b22262de20daf212db1e"
+            "sha256": "8bdc19942526c66f3a9b488c1fcd7ba7384f08be174acf09d45d0cdcc5248948"
           },
           {
             "path": "nvidia/sanitizer/doc.gen.go",
@@ -16637,7 +16639,7 @@
           },
           {
             "path": "nvidia/sanitizer/enums.gen.go",
-            "sha256": "4af30f160f4de9b6a13cb8a3a76d6e8dc51ea6944acc26b4580eee523a99b49f"
+            "sha256": "6bdb60b7150e70fa4cf65ae3bc50d40afd7ab2f236c4e48cbe1cd00cbbdd59e6"
           },
           {
             "path": "nvidia/sanitizer/funcs.gen.go",
@@ -16657,7 +16659,7 @@
           },
           {
             "path": "nvidia/sanitizer/layout.gen_test.go",
-            "sha256": "0099f71291f8ba13ae86f28153ff2ac22b8c026d68940076e66ee41b5a51005c"
+            "sha256": "55b0f9cafcf4c5e6c72043ea473951bd7be620231be0d032d47912676e99cb11"
           },
           {
             "path": "nvidia/sanitizer/loader.gen_test.go",
@@ -16673,11 +16675,11 @@
           },
           {
             "path": "nvidia/sanitizer/provenance.gen.go",
-            "sha256": "41ad5da0081243f09b346164ff8ff404add25af772a22e938e01e7f26d9b920a"
+            "sha256": "b8469abed5a460545b15e5bbe26b41a6ea988269228f94a833d447a1753704ad"
           },
           {
             "path": "nvidia/sanitizer/provenance.json",
-            "sha256": "ed5d7c5c9602a72b2f11b1c1705cebce9afb491b29a7dd839156e6605eea22e0"
+            "sha256": "ca2aff3c6d3d08cb63d194a759ae6012d1e6318c28dd036774f63773a6f70b82"
           },
           {
             "path": "nvidia/sanitizer/result.gen.go",
@@ -16689,7 +16691,7 @@
           },
           {
             "path": "nvidia/sanitizer/structs.gen.go",
-            "sha256": "1eefce417c921604bf9d89038aff9fefb849580f5392c92b5d80667574340101"
+            "sha256": "09012fa385da71f0272f94f4eb6a9099e30842d14bf73b8448cb041428b92195"
           },
           {
             "path": "nvidia/sanitizer/subscriber.gen.go",
@@ -16700,7 +16702,7 @@
             "sha256": "b8478e417bf04d7952fd7c8e6f136e2f9e3e715914d1ae475286e10a7ff7c273"
           }
         ],
-        "source_state": "Generator identity restamped to clean tracked libgen sources at f2c7c990afdf7bce62d3d0d65b5eb4d26c7798cb.",
+        "source_state": "Generator identity restamped to clean tracked libgen sources at 467a54f6e57b82823551b9030aa1d65d38955f1c.",
         "toolchain": {
           "go": "go version go1.27.0 darwin/arm64"
         }
@@ -16764,13 +16766,13 @@
           "archive_member": "cuda_sanitizer_api-linux-x86_64-13.3.27-archive/compute-sanitizer/include/sanitizer_callbacks.h",
           "path": "sanitizer/sanitizer_callbacks.h",
           "repository": "headers",
-          "sha256": "2ec7ffb2ab57d60eb598157ae328672b4194648096b792bb478b40b48d72f647"
+          "sha256": "3cd35b0eb828d0b923afc9cdf4e0cabfedb1304ea2f55d159f175394077f842e"
         },
         {
           "archive_member": "cuda_sanitizer_api-linux-x86_64-13.3.27-archive/compute-sanitizer/include/sanitizer_driver_cbid.h",
           "path": "sanitizer/sanitizer_driver_cbid.h",
           "repository": "headers",
-          "sha256": "5fc200a2694167108c2aa810aa28faf2a4eb4e2a6249546493ca0f6f046927e5"
+          "sha256": "c32adc78ee435124ac139abf4055b23bc4ef510e34e6506fa405f2345bd1d6c8"
         },
         {
           "archive_member": "cuda_sanitizer_api-linux-x86_64-13.3.27-archive/compute-sanitizer/include/sanitizer_memory.h",
@@ -16782,7 +16784,7 @@
           "archive_member": "cuda_sanitizer_api-linux-x86_64-13.3.27-archive/compute-sanitizer/include/sanitizer_patching.h",
           "path": "sanitizer/sanitizer_patching.h",
           "repository": "headers",
-          "sha256": "c8f624394e45f942e53ffe7c37e0f0dcc59fd4074d68341e74845a6a34ff4c9d"
+          "sha256": "b9e9311e99a0b6501fe92209fbaded4d72e11ceb7e431937686c86a40ad649f6"
         },
         {
           "archive_member": "cuda_sanitizer_api-linux-x86_64-13.3.27-archive/compute-sanitizer/include/sanitizer_result.h",
@@ -16794,7 +16796,7 @@
           "archive_member": "cuda_sanitizer_api-linux-x86_64-13.3.27-archive/compute-sanitizer/include/sanitizer_runtime_cbid.h",
           "path": "sanitizer/sanitizer_runtime_cbid.h",
           "repository": "headers",
-          "sha256": "ab5720589fc34ec77170d2c00c90790038ecdd5a42c1286971437661faf6e6d4"
+          "sha256": "ccc119fb6b5886babeb7a9609bcf8f96bef2629ad32735fd97f6c98d7f121fb8"
         },
         {
           "archive_member": "cuda_sanitizer_api-linux-x86_64-13.3.27-archive/compute-sanitizer/include/sanitizer_stream.h",
@@ -16841,13 +16843,13 @@
       "package": "github.com/tmc/lib/nvidia/sanitizer",
       "repositories": {
         "codegen": {
-          "commit": "f2c7c990afdf7bce62d3d0d65b5eb4d26c7798cb",
-          "tree": "3148825b203e00ee071055f933b8510ebc2b67a3",
+          "commit": "467a54f6e57b82823551b9030aa1d65d38955f1c",
+          "tree": "9d193745a80d8d1a1dfa4a1dc69cac1c8ce2fbb3",
           "url": "https://github.com/tmc/libgen.git"
         },
         "headers": {
-          "commit": "206f45d8098104b5ec78fc715280cfda26088c38",
-          "tree": "f902671bd207cb3bdcc02dbe5c0f348ef8ddec72",
+          "commit": "9b11e6f91f5405fe5a0e5edd6efb6706a0a06f31",
+          "tree": "026a69180b15dc882b55cff94e6f1d73cba4393b",
           "url": "https://github.com/tmc/cuda-headers.git"
         },
         "lib": {
@@ -16880,7 +16882,7 @@
         {
           "path": "driver/cuda.h",
           "repository": "headers",
-          "sha256": "7a79d67ca888061b1dfbe4739b51ad64f85a2f3ad874947ce09b2c635b4c7072"
+          "sha256": "f4250132eae986e244c693f562f81bdaa919c378665228bece23182da33a39b0"
         },
         {
           "path": "pinned/sanitizer/cuda-12.2/sanitizer.h",
@@ -17390,12 +17392,12 @@
         {
           "path": "sanitizer/sanitizer_callbacks.h",
           "repository": "headers",
-          "sha256": "2ec7ffb2ab57d60eb598157ae328672b4194648096b792bb478b40b48d72f647"
+          "sha256": "3cd35b0eb828d0b923afc9cdf4e0cabfedb1304ea2f55d159f175394077f842e"
         },
         {
           "path": "sanitizer/sanitizer_driver_cbid.h",
           "repository": "headers",
-          "sha256": "5fc200a2694167108c2aa810aa28faf2a4eb4e2a6249546493ca0f6f046927e5"
+          "sha256": "c32adc78ee435124ac139abf4055b23bc4ef510e34e6506fa405f2345bd1d6c8"
         },
         {
           "path": "sanitizer/sanitizer_memory.h",
@@ -17405,7 +17407,7 @@
         {
           "path": "sanitizer/sanitizer_patching.h",
           "repository": "headers",
-          "sha256": "c8f624394e45f942e53ffe7c37e0f0dcc59fd4074d68341e74845a6a34ff4c9d"
+          "sha256": "b9e9311e99a0b6501fe92209fbaded4d72e11ceb7e431937686c86a40ad649f6"
         },
         {
           "path": "sanitizer/sanitizer_result.h",
@@ -17415,7 +17417,7 @@
         {
           "path": "sanitizer/sanitizer_runtime_cbid.h",
           "repository": "headers",
-          "sha256": "ab5720589fc34ec77170d2c00c90790038ecdd5a42c1286971437661faf6e6d4"
+          "sha256": "ccc119fb6b5886babeb7a9609bcf8f96bef2629ad32735fd97f6c98d7f121fb8"
         },
         {
           "path": "sanitizer/sanitizer_stream.h",
@@ -17423,7 +17425,7 @@
           "sha256": "8562bc83ccf6eb1d993bf8a19c6fd54e883ce8a67ba7f25b23925d1f6306bee3"
         }
       ],
-      "note": "Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 206f45d80) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept."
+      "note": "Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 206f45d80) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate."
     }
   },
   "recorded_at": "2026-09-07",

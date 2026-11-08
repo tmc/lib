@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generator": "github.com/tmc/libgen/cmd/sanitizer-survey",
-  "upstream_version": "13.4.57",
+  "upstream_version": "13.5.25",
   "version_source": "explicit generator flag; not independently verified",
   "cwd": ".",
   "argv": [
@@ -11,7 +11,9 @@
     "-header",
     "sanitizer.h",
     "-upstream-version",
-    "13.4.57",
+    "13.5.25",
+    "-release-header",
+    "sanitizer.h",
     "-release-header",
     "sanitizer.h",
     "-release-header",
@@ -435,6 +437,42 @@
       "sha256": "8562bc83ccf6eb1d993bf8a19c6fd54e883ce8a67ba7f25b23925d1f6306bee3"
     },
     {
+      "path": "pinned/sanitizer/cuda-13.4/sanitizer.h",
+      "sha256": "34f9100d71cc5cceafd67c5f297c6d8ca3c975f64e87d16aa0c19bea6c6bd515"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.4/sanitizer_barrier.h",
+      "sha256": "19a7f8c87fb9d35b8bf57e8817492c70b1fbfd5b5e681befcdba127a641fcfbf"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.4/sanitizer_callbacks.h",
+      "sha256": "2ec7ffb2ab57d60eb598157ae328672b4194648096b792bb478b40b48d72f647"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.4/sanitizer_driver_cbid.h",
+      "sha256": "5fc200a2694167108c2aa810aa28faf2a4eb4e2a6249546493ca0f6f046927e5"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.4/sanitizer_memory.h",
+      "sha256": "d09b60e86dd77b1853f04d109dfd82d90f0bd06b772c2327966f080676ec8c36"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.4/sanitizer_patching.h",
+      "sha256": "c8f624394e45f942e53ffe7c37e0f0dcc59fd4074d68341e74845a6a34ff4c9d"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.4/sanitizer_result.h",
+      "sha256": "c4570f868f57ad19c9d17fcc3b2bcdfecb49f107bc25aa6c595a8ed95b463d95"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.4/sanitizer_runtime_cbid.h",
+      "sha256": "ab5720589fc34ec77170d2c00c90790038ecdd5a42c1286971437661faf6e6d4"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.4/sanitizer_stream.h",
+      "sha256": "8562bc83ccf6eb1d993bf8a19c6fd54e883ce8a67ba7f25b23925d1f6306bee3"
+    },
+    {
       "path": "sanitizer/sanitizer.h",
       "sha256": "34f9100d71cc5cceafd67c5f297c6d8ca3c975f64e87d16aa0c19bea6c6bd515"
     },
@@ -444,11 +482,11 @@
     },
     {
       "path": "sanitizer/sanitizer_callbacks.h",
-      "sha256": "2ec7ffb2ab57d60eb598157ae328672b4194648096b792bb478b40b48d72f647"
+      "sha256": "3cd35b0eb828d0b923afc9cdf4e0cabfedb1304ea2f55d159f175394077f842e"
     },
     {
       "path": "sanitizer/sanitizer_driver_cbid.h",
-      "sha256": "5fc200a2694167108c2aa810aa28faf2a4eb4e2a6249546493ca0f6f046927e5"
+      "sha256": "c32adc78ee435124ac139abf4055b23bc4ef510e34e6506fa405f2345bd1d6c8"
     },
     {
       "path": "sanitizer/sanitizer_memory.h",
@@ -456,7 +494,7 @@
     },
     {
       "path": "sanitizer/sanitizer_patching.h",
-      "sha256": "c8f624394e45f942e53ffe7c37e0f0dcc59fd4074d68341e74845a6a34ff4c9d"
+      "sha256": "b9e9311e99a0b6501fe92209fbaded4d72e11ceb7e431937686c86a40ad649f6"
     },
     {
       "path": "sanitizer/sanitizer_result.h",
@@ -464,14 +502,14 @@
     },
     {
       "path": "sanitizer/sanitizer_runtime_cbid.h",
-      "sha256": "ab5720589fc34ec77170d2c00c90790038ecdd5a42c1286971437661faf6e6d4"
+      "sha256": "ccc119fb6b5886babeb7a9609bcf8f96bef2629ad32735fd97f6c98d7f121fb8"
     },
     {
       "path": "sanitizer/sanitizer_stream.h",
       "sha256": "8562bc83ccf6eb1d993bf8a19c6fd54e883ce8a67ba7f25b23925d1f6306bee3"
     }
   ],
-  "source_hash": "59cd6f414d7f0ebe8cd7f9b18349ee3154a6b14e9db66069fdfd359ef5b075f5",
+  "source_hash": "6765a8d683f8c6a9e31ce9bb14723ca6f9c215d7040cba7a28eb122c18ab4407",
   "limitations": [
     "Hash covers listed explicit header roots only, not transitive includes, docs, generator sources, toolchain or runtime compatibility.",
     "argv records portable argument names; host-specific paths are intentionally redacted.",

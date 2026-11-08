@@ -164,17 +164,44 @@ func TestGeneratedLayouts(t *testing.T) {
 	if got := unsafe.Offsetof(ResourceArrayData{}.Depth); got != 32 {
 		t.Errorf("offsetof(ResourceArrayData.Depth) = %d, want 32", got)
 	}
-	if got := unsafe.Sizeof(ResourceLogicalEndpointData{}); got != 16 {
-		t.Errorf("sizeof(ResourceLogicalEndpointData) = %d, want 16", got)
+	if got := unsafe.Sizeof(ResourceLogicalEndpointData{}); got != 32 {
+		t.Errorf("sizeof(ResourceLogicalEndpointData) = %d, want 32", got)
 	}
 	if got := unsafe.Alignof(ResourceLogicalEndpointData{}); got != 8 {
 		t.Errorf("alignof(ResourceLogicalEndpointData) = %d, want 8", got)
+	}
+	{ // ResourceLogicalEndpointData.DeviceId
+		var v ResourceLogicalEndpointData
+		if got := uintptr(unsafe.Pointer(v.DeviceId())) - uintptr(unsafe.Pointer(&v)); got != 24 {
+			t.Errorf("offset of ResourceLogicalEndpointData.DeviceId() = %d, want 24", got)
+		}
+		if got := unsafe.Sizeof(*v.DeviceId()); got != 4 {
+			t.Errorf("sizeof(*ResourceLogicalEndpointData.DeviceId()) = %d, want 4", got)
+		}
+	}
+	{ // ResourceLogicalEndpointData.TeamSize
+		var v ResourceLogicalEndpointData
+		if got := uintptr(unsafe.Pointer(v.TeamSize())) - uintptr(unsafe.Pointer(&v)); got != 24 {
+			t.Errorf("offset of ResourceLogicalEndpointData.TeamSize() = %d, want 24", got)
+		}
+		if got := unsafe.Sizeof(*v.TeamSize()); got != 4 {
+			t.Errorf("sizeof(*ResourceLogicalEndpointData.TeamSize()) = %d, want 4", got)
+		}
 	}
 	if got := unsafe.Offsetof(ResourceLogicalEndpointData{}.Address); got != 0 {
 		t.Errorf("offsetof(ResourceLogicalEndpointData.Address) = %d, want 0", got)
 	}
 	if got := unsafe.Offsetof(ResourceLogicalEndpointData{}.Size); got != 8 {
 		t.Errorf("offsetof(ResourceLogicalEndpointData.Size) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(ResourceLogicalEndpointData{}.LeId); got != 16 {
+		t.Errorf("offsetof(ResourceLogicalEndpointData.LeId) = %d, want 16", got)
+	}
+	if got := unsafe.Offsetof(ResourceLogicalEndpointData{}.Type); got != 20 {
+		t.Errorf("offsetof(ResourceLogicalEndpointData.Type) = %d, want 20", got)
+	}
+	if got := unsafe.Offsetof(ResourceLogicalEndpointData{}.Capabilities); got != 28 {
+		t.Errorf("offsetof(ResourceLogicalEndpointData.Capabilities) = %d, want 28", got)
 	}
 	if got := unsafe.Sizeof(ResourceFunctionsLazyLoadedData{}); got != 32 {
 		t.Errorf("sizeof(ResourceFunctionsLazyLoadedData) = %d, want 32", got)
