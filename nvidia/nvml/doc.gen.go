@@ -177,6 +177,7 @@
 //   - [Device.NvLinkCapability]: Retrieves the requested capability from the device’s NvLink for the link specified Please refer to the [NvLinkCapability] structure for the specific caps that can be queried The return value should be treated as a boolean.
 //   - [Device.NvLinkErrorCounter]: Retrieves the specified error counter value Please refer to [NvLinkErrorCounter] for error counters that are available.
 //   - [Device.NvLinkInfo]: Query NVLINK information associated with this device.
+//   - [Device.NvLinkInfoV3]: Query NVLINK information associated with this device.
 //   - [Device.NvLinkRemoteDeviceType]: Get the NVLink device type of the remote device connected over the given link.
 //   - [Device.NvLinkRemotePciInfo]: Retrieves the PCI information for the remote node on a NvLink link Note: pciSubSystemId is not filled in this function and is indeterminate.
 //   - [Device.NvLinkState]: Retrieves the state of the device’s NvLink for the link specified.
@@ -418,6 +419,7 @@
 //   - [SystemGetConfComputeGpusReadyState]: Get Conf Computing GPUs ready state.
 //   - [SystemGetConfComputeKeyRotationThresholdInfo]: Get Conf Computing key rotation threshold detail.
 //   - [SystemGetConfComputeSettings]: Get Conf Computing System Settings.
+//   - [SystemGetConfComputeSettingsV2]: Get Conf Computing System Settings.
 //   - [SystemGetConfComputeState]: Get Conf Computing System State.
 //   - [SystemGetCudaDriverVersion]: Retrieves the version of the CUDA driver from the shared library.
 //   - [SystemGetCudaDriverVersionV1]: Retrieves the version of the CUDA driver.

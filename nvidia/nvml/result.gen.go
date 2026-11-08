@@ -34,7 +34,7 @@ const (
 	ErrCorruptedInforom        Result = 14  // infoROM is corrupted
 	ErrGpuIsLost               Result = 15  // The GPU has fallen off the bus or has otherwise become inaccessible
 	ErrResetRequired           Result = 16  // The GPU requires a reset before it can be used again
-	ErrOperatingSystem         Result = 17  // The GPU control device has been blocked by the operating system/cgroups
+	ErrOperatingSystem         Result = 17  // A generic operating system error occurred
 	ErrLibRmVersionMismatch    Result = 18  // RM detects a driver/library version mismatch
 	ErrInUse                   Result = 19  // An operation cannot be performed because the GPU is currently in use
 	ErrMemory                  Result = 20  // Insufficient memory

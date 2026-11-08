@@ -2420,6 +2420,13 @@ func (d Device) GpuOperationMode(current *GpuOperationMode, pending *GpuOperatio
 	return deviceGetGpuOperationMode(d, current, pending)
 }
 
+// GpuUptime wraps nvmlDeviceGetGpuUptime_v1.
+//
+//   - uptime: Reference in which to return the GPU uptime
+func (d Device) GpuUptime(uptime *GpuUptimeV1) error {
+	return deviceGetGpuUptime(d, uptime)
+}
+
 // GraphicsRunningProcesses gets information about processes with a graphics context on a device.
 //
 // For Kepler or newer fully supported devices.
@@ -2795,6 +2802,13 @@ func (d Device) JpgUtilization() (uint32, uint32, error) {
 // [nvmlDeviceGetLastBBXFlushTime]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv429nvmlDeviceGetLastBBXFlushTime12nvmlDevice_tPyPm
 func (d Device) LastBBXFlushTime(timestamp *uint64, durationUs *uint) error {
 	return deviceGetLastBBXFlushTime(d, timestamp, durationUs)
+}
+
+// LockNvlinkRemapTable wraps nvmlDeviceLockNvlinkRemapTable_v1.
+//
+//   - remapTableLockInfo: in,out Reference to [NvlinkLockRemapTableV1] struct
+func (d Device) LockNvlinkRemapTable() (NvlinkLockRemapTableV1, error) {
+	return deviceLockNvlinkRemapTable(d)
 }
 
 // MPSComputeRunningProcesses gets information about processes with a Multi-Process Service (MPS) compute context on a device.
@@ -3505,6 +3519,25 @@ func (d Device) NvLinkInfo() (NvLinkInfo, error) {
 	return deviceGetNvLinkInfo(d)
 }
 
+// NvLinkInfoV3 queries NVLINK information associated with this device.
+//
+//   - info: Reference to [NvLinkInfo]
+//
+// A nil error means query is success.
+//
+// Errors:
+//   - [ErrArgumentVersionMismatch]: if the version is invalid/unsupported
+//   - [ErrGpuIsLost]: if the target GPU has fallen off the bus or is otherwise inaccessible
+//   - [ErrInvalidArgument]: if device is invalid, or info is NULL
+//   - [ErrNotSupported]: if the device does not support this feature
+//   - [ErrUninitialized]: if the library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps nvmlDeviceGetNvLinkInfo_v3.
+func (d Device) NvLinkInfoV3() (NvLinkInfoV3, error) {
+	return deviceGetNvLinkInfoV3(d)
+}
+
 // NvLinkRemoteDeviceType gets the NVLink device type of the remote device connected over the given link.
 //
 //   - link: The NVLink link index on the target GPU
@@ -3687,6 +3720,20 @@ func (d Device) NvLinkVersion(link uint32) (uint32, error) {
 // [nvmlDeviceGetNvlinkBwMode]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__NvLink.html#_CPPv425nvmlDeviceGetNvlinkBwMode12nvmlDevice_tP21nvmlNvlinkGetBwMode_t
 func (d Device) NvlinkBwMode(getBwMode *NvlinkGetBwMode) error {
 	return deviceGetNvlinkBwMode(d, getBwMode)
+}
+
+// NvlinkNvlePrivateInfo wraps nvmlDeviceGetNvlinkNvlePrivateInfo_v1.
+//
+//   - privateInfo: out Reference to [NvlinkNvlePrivateInfoV1] struct
+func (d Device) NvlinkNvlePrivateInfo() (NvlinkNvlePrivateInfoV1, error) {
+	return deviceGetNvlinkNvlePrivateInfo(d)
+}
+
+// NvlinkRemapTableInfo wraps nvmlDeviceGetNvlinkRemapTableInfo_v1.
+//
+//   - remapTableInfo: out Reference to [NvlinkGetRemapTableInfoV1] struct
+func (d Device) NvlinkRemapTableInfo() (NvlinkGetRemapTableInfoV1, error) {
+	return deviceGetNvlinkRemapTableInfo(d)
 }
 
 // NvlinkSupportedBwModes gets the supported NvLink Reduced Bandwidth Modes of the device.
@@ -5582,6 +5629,13 @@ func (d Device) SetNvlinkBwModeAsync(bSetBest uint32, bwMode uint32) (NvlinkSetB
 	return deviceSetNvlinkBwModeAsync(d, bSetBest, bwMode)
 }
 
+// SetNvlinkNvleReady wraps nvmlDeviceSetNvlinkNvleReady_v1.
+//
+//   - setNvleReady: in Reference to [NvlinkSetNvleReadyV1] struct
+func (d Device) SetNvlinkNvleReady(setNvleReady *NvlinkSetNvleReadyV1) error {
+	return deviceSetNvlinkNvleReady(d, setNvleReady)
+}
+
 // SetPersistenceMode sets the persistence mode for the device.
 //
 // For all products. For Linux only. Requires root/admin permissions.
@@ -5843,6 +5897,13 @@ func (d Device) SetVgpuSchedulerStateV2(pSchedulerState *VgpuSchedulerStateV2) e
 // [nvmlDeviceSetVirtualizationMode]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlVirtualGpuQueries.html#_CPPv431nvmlDeviceSetVirtualizationMode12nvmlDevice_t27nvmlGpuVirtualizationMode_t
 func (d Device) SetVirtualizationMode(virtualMode GpuVirtualizationMode) error {
 	return deviceSetVirtualizationMode(d, virtualMode)
+}
+
+// SetupNvlinkNvleEncryptionKey wraps nvmlDeviceSetupNvlinkNvleEncryptionKey_v1.
+//
+//   - encryptionKey: in Reference to [NvlinkSetupNvleEncryptionKeyV1] struct
+func (d Device) SetupNvlinkNvleEncryptionKey(encryptionKey *NvlinkSetupNvleEncryptionKeyV1) error {
+	return deviceSetupNvlinkNvleEncryptionKey(d, encryptionKey)
 }
 
 // SramEccErrorStatus gets SRAM ECC error status of this device.

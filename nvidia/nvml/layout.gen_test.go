@@ -770,6 +770,15 @@ func TestGeneratedLayouts(t *testing.T) {
 	if got := unsafe.Offsetof(BBXTimeDataV1{}.TimeRun); got != 0 {
 		t.Errorf("offsetof(BBXTimeDataV1.TimeRun) = %d, want 0", got)
 	}
+	if got := unsafe.Sizeof(GpuUptimeV1{}); got != 4 {
+		t.Errorf("sizeof(GpuUptimeV1) = %d, want 4", got)
+	}
+	if got := unsafe.Alignof(GpuUptimeV1{}); got != 4 {
+		t.Errorf("alignof(GpuUptimeV1) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(GpuUptimeV1{}.Uptime); got != 0 {
+		t.Errorf("offsetof(GpuUptimeV1.Uptime) = %d, want 0", got)
+	}
 	if got := unsafe.Sizeof(DramEncryptionInfo{}); got != 8 {
 		t.Errorf("sizeof(DramEncryptionInfo) = %d, want 8", got)
 	}
@@ -2414,6 +2423,30 @@ func TestGeneratedLayouts(t *testing.T) {
 	if got := unsafe.Offsetof(SystemConfComputeSettings{}.MultiGpuMode); got != 16 {
 		t.Errorf("offsetof(SystemConfComputeSettings.MultiGpuMode) = %d, want 16", got)
 	}
+	if got := unsafe.Sizeof(SystemConfComputeSettingsV2{}); got != 24 {
+		t.Errorf("sizeof(SystemConfComputeSettingsV2) = %d, want 24", got)
+	}
+	if got := unsafe.Alignof(SystemConfComputeSettingsV2{}); got != 4 {
+		t.Errorf("alignof(SystemConfComputeSettingsV2) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(SystemConfComputeSettingsV2{}.Version); got != 0 {
+		t.Errorf("offsetof(SystemConfComputeSettingsV2.Version) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(SystemConfComputeSettingsV2{}.Environment); got != 4 {
+		t.Errorf("offsetof(SystemConfComputeSettingsV2.Environment) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(SystemConfComputeSettingsV2{}.CcFeature); got != 8 {
+		t.Errorf("offsetof(SystemConfComputeSettingsV2.CcFeature) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(SystemConfComputeSettingsV2{}.DevToolsMode); got != 12 {
+		t.Errorf("offsetof(SystemConfComputeSettingsV2.DevToolsMode) = %d, want 12", got)
+	}
+	if got := unsafe.Offsetof(SystemConfComputeSettingsV2{}.MultiGpuMode); got != 16 {
+		t.Errorf("offsetof(SystemConfComputeSettingsV2.MultiGpuMode) = %d, want 16", got)
+	}
+	if got := unsafe.Offsetof(SystemConfComputeSettingsV2{}.TdispState); got != 20 {
+		t.Errorf("offsetof(SystemConfComputeSettingsV2.TdispState) = %d, want 20", got)
+	}
 	if got := unsafe.Sizeof(ConfComputeMemSizeInfo{}); got != 16 {
 		t.Errorf("sizeof(ConfComputeMemSizeInfo) = %d, want 16", got)
 	}
@@ -2870,6 +2903,21 @@ func TestGeneratedLayouts(t *testing.T) {
 	if got := unsafe.Offsetof(NvLinkInfo{}.FirmwareInfo); got != 8 {
 		t.Errorf("offsetof(NvLinkInfo.FirmwareInfo) = %d, want 8", got)
 	}
+	if got := unsafe.Sizeof(NvLinkInfoV3{}); got != 1612 {
+		t.Errorf("sizeof(NvLinkInfoV3) = %d, want 1612", got)
+	}
+	if got := unsafe.Alignof(NvLinkInfoV3{}); got != 4 {
+		t.Errorf("alignof(NvLinkInfoV3) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(NvLinkInfoV3{}.IsNvleEnabled); got != 0 {
+		t.Errorf("offsetof(NvLinkInfoV3.IsNvleEnabled) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(NvLinkInfoV3{}.FirmwareInfo); got != 4 {
+		t.Errorf("offsetof(NvLinkInfoV3.FirmwareInfo) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(NvLinkInfoV3{}.IsNvleReady); got != 1608 {
+		t.Errorf("offsetof(NvLinkInfoV3.IsNvleReady) = %d, want 1608", got)
+	}
 	if got := unsafe.Sizeof(NvlinkTelemetrySampleV1{}); got != 32 {
 		t.Errorf("sizeof(NvlinkTelemetrySampleV1) = %d, want 32", got)
 	}
@@ -2902,6 +2950,78 @@ func TestGeneratedLayouts(t *testing.T) {
 	}
 	if got := unsafe.Offsetof(NvlinkTelemetrySamplesV1{}.TelemetrySamples); got != 8 {
 		t.Errorf("offsetof(NvlinkTelemetrySamplesV1.TelemetrySamples) = %d, want 8", got)
+	}
+	if got := unsafe.Sizeof(NvlinkGetRemapTableInfoV1{}); got != 32776 {
+		t.Errorf("sizeof(NvlinkGetRemapTableInfoV1) = %d, want 32776", got)
+	}
+	if got := unsafe.Alignof(NvlinkGetRemapTableInfoV1{}); got != 4 {
+		t.Errorf("alignof(NvlinkGetRemapTableInfoV1) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(NvlinkGetRemapTableInfoV1{}.Alid); got != 0 {
+		t.Errorf("offsetof(NvlinkGetRemapTableInfoV1.Alid) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(NvlinkGetRemapTableInfoV1{}.FlaRemapTabAddr); got != 4 {
+		t.Errorf("offsetof(NvlinkGetRemapTableInfoV1.FlaRemapTabAddr) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(NvlinkGetRemapTableInfoV1{}.GpaRemapTabAddr); got != 16388 {
+		t.Errorf("offsetof(NvlinkGetRemapTableInfoV1.GpaRemapTabAddr) = %d, want 16388", got)
+	}
+	if got := unsafe.Offsetof(NvlinkGetRemapTableInfoV1{}.RemapTabSize); got != 32772 {
+		t.Errorf("offsetof(NvlinkGetRemapTableInfoV1.RemapTabSize) = %d, want 32772", got)
+	}
+	if got := unsafe.Sizeof(NvlinkSetNvleReadyV1{}); got != 1 {
+		t.Errorf("sizeof(NvlinkSetNvleReadyV1) = %d, want 1", got)
+	}
+	if got := unsafe.Alignof(NvlinkSetNvleReadyV1{}); got != 1 {
+		t.Errorf("alignof(NvlinkSetNvleReadyV1) = %d, want 1", got)
+	}
+	if got := unsafe.Offsetof(NvlinkSetNvleReadyV1{}.BNvleReady); got != 0 {
+		t.Errorf("offsetof(NvlinkSetNvleReadyV1.BNvleReady) = %d, want 0", got)
+	}
+	if got := unsafe.Sizeof(NvlinkLockRemapTableV1{}); got != 2 {
+		t.Errorf("sizeof(NvlinkLockRemapTableV1) = %d, want 2", got)
+	}
+	if got := unsafe.Alignof(NvlinkLockRemapTableV1{}); got != 1 {
+		t.Errorf("alignof(NvlinkLockRemapTableV1) = %d, want 1", got)
+	}
+	if got := unsafe.Offsetof(NvlinkLockRemapTableV1{}.BRemapTableLocked); got != 0 {
+		t.Errorf("offsetof(NvlinkLockRemapTableV1.BRemapTableLocked) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(NvlinkLockRemapTableV1{}.BRemapTableLockDisabled); got != 1 {
+		t.Errorf("offsetof(NvlinkLockRemapTableV1.BRemapTableLockDisabled) = %d, want 1", got)
+	}
+	if got := unsafe.Sizeof(NvlinkNvlePrivateInfoV1{}); got != 260 {
+		t.Errorf("sizeof(NvlinkNvlePrivateInfoV1) = %d, want 260", got)
+	}
+	if got := unsafe.Alignof(NvlinkNvlePrivateInfoV1{}); got != 4 {
+		t.Errorf("alignof(NvlinkNvlePrivateInfoV1) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(NvlinkNvlePrivateInfoV1{}.Data); got != 0 {
+		t.Errorf("offsetof(NvlinkNvlePrivateInfoV1.Data) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(NvlinkNvlePrivateInfoV1{}.Size); got != 256 {
+		t.Errorf("offsetof(NvlinkNvlePrivateInfoV1.Size) = %d, want 256", got)
+	}
+	if got := unsafe.Sizeof(NvlinkSetupNvleEncryptionKeyV1{}); got != 560 {
+		t.Errorf("sizeof(NvlinkSetupNvleEncryptionKeyV1) = %d, want 560", got)
+	}
+	if got := unsafe.Alignof(NvlinkSetupNvleEncryptionKeyV1{}); got != 4 {
+		t.Errorf("alignof(NvlinkSetupNvleEncryptionKeyV1) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(NvlinkSetupNvleEncryptionKeyV1{}.NvleKey); got != 0 {
+		t.Errorf("offsetof(NvlinkSetupNvleEncryptionKeyV1.NvleKey) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(NvlinkSetupNvleEncryptionKeyV1{}.LocalGpuAlid); got != 32 {
+		t.Errorf("offsetof(NvlinkSetupNvleEncryptionKeyV1.LocalGpuAlid) = %d, want 32", got)
+	}
+	if got := unsafe.Offsetof(NvlinkSetupNvleEncryptionKeyV1{}.RemoteGpuAlid); got != 36 {
+		t.Errorf("offsetof(NvlinkSetupNvleEncryptionKeyV1.RemoteGpuAlid) = %d, want 36", got)
+	}
+	if got := unsafe.Offsetof(NvlinkSetupNvleEncryptionKeyV1{}.LocalGpuNvlePrivateInfo); got != 40 {
+		t.Errorf("offsetof(NvlinkSetupNvleEncryptionKeyV1.LocalGpuNvlePrivateInfo) = %d, want 40", got)
+	}
+	if got := unsafe.Offsetof(NvlinkSetupNvleEncryptionKeyV1{}.RemoteGpuNvlePrivateInfo); got != 300 {
+		t.Errorf("offsetof(NvlinkSetupNvleEncryptionKeyV1.RemoteGpuNvlePrivateInfo) = %d, want 300", got)
 	}
 	if got := unsafe.Sizeof(VgpuVersion{}); got != 8 {
 		t.Errorf("sizeof(VgpuVersion) = %d, want 8", got)

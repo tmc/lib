@@ -402,6 +402,11 @@ type BBXTimeDataV1 struct {
 	TimeRun uint32
 }
 
+// GpuUptimeV1 represents GPU Uptime.
+type GpuUptimeV1 struct {
+	Uptime uint32
+}
+
 // DramEncryptionInfo represents DRAM Encryption Info.
 type DramEncryptionInfo struct {
 	Version         uint32
@@ -538,9 +543,7 @@ type PlatformInfo struct {
 	ModuleId            uint8
 }
 
-// HostnameV1 represents [nvmlHostname_v1_t].
-//
-// [nvmlHostname_v1_t]: https://docs.nvidia.com/deploy/nvml-api/latest/api/structnvmlHostname__v1__t.html#_CPPv417nvmlHostname_v1_t
+// HostnameV1 stores the hostname string assigned to a GPU device.
 type HostnameV1 struct {
 	Value [64]byte
 }
@@ -579,9 +582,7 @@ type RemappedRowsInfoV2 struct {
 	BFailureOccurred   uint32
 }
 
-// RusdSettingsV1 represents [nvmlRusdSettings_v1_t].
-//
-// [nvmlRusdSettings_v1_t]: https://docs.nvidia.com/deploy/nvml-api/latest/api/structnvmlRusdSettings__v1__t.html#_CPPv421nvmlRusdSettings_v1_t
+// RusdSettingsV1 stores RUSD polling configuration for a GPU.
 type RusdSettingsV1 struct {
 	Version  uint32
 	PollMask uint64
@@ -602,9 +603,7 @@ type PowerValueV2 struct {
 	PowerValueMw uint32
 }
 
-// AdaptiveTgpModeInfoV1 represents [nvmlAdaptiveTgpModeInfo_v1_t].
-//
-// [nvmlAdaptiveTgpModeInfo_v1_t]: https://docs.nvidia.com/deploy/nvml-api/latest/api/structnvmlAdaptiveTgpModeInfo__v1__t.html#_CPPv428nvmlAdaptiveTgpModeInfo_v1_t
+// AdaptiveTgpModeInfoV1 stores adaptive TGP Mode state and telemetry for a GPU.
 type AdaptiveTgpModeInfoV1 struct {
 	InBandEnableRequest   EnableState
 	FeatureAllowedByAdmin EnableState
@@ -1182,6 +1181,18 @@ type SystemConfComputeSettings struct {
 	MultiGpuMode uint32
 }
 
+// SystemConfComputeSettingsV2 represents confidential Compute System settings, version 2.
+//
+// Adds tdispState, the TDISP state of the GPUs, reported as a single value so that callers do not have to combine flags.
+type SystemConfComputeSettingsV2 struct {
+	Version      uint32
+	Environment  uint32
+	CcFeature    uint32
+	DevToolsMode uint32
+	MultiGpuMode uint32
+	TdispState   uint32
+}
+
 // ConfComputeMemSizeInfo represents protected memory size.
 type ConfComputeMemSizeInfo struct {
 	ProtectedMemSizeKib   uint64
@@ -1414,6 +1425,13 @@ type NvLinkInfo struct {
 	FirmwareInfo  NvlinkFirmwareInfo
 }
 
+// NvLinkInfoV3 represents per device NVLINK information v3.
+type NvLinkInfoV3 struct {
+	IsNvleEnabled uint32
+	FirmwareInfo  NvlinkFirmwareInfo
+	IsNvleReady   uint32
+}
+
 // NvlinkTelemetrySampleV1 represents one (link, metric) telemetry request / response slot.
 type NvlinkTelemetrySampleV1 struct {
 	LinkId      uint32
@@ -1427,6 +1445,40 @@ type NvlinkTelemetrySampleV1 struct {
 type NvlinkTelemetrySamplesV1 struct {
 	TelemetryCount   uint32
 	TelemetrySamples uintptr
+}
+
+// NvlinkGetRemapTableInfoV1 is a structure for NVLink remap table information.
+type NvlinkGetRemapTableInfoV1 struct {
+	Alid            uint32
+	FlaRemapTabAddr [4096]uint32
+	GpaRemapTabAddr [4096]uint32
+	RemapTabSize    uint32
+}
+
+// NvlinkSetNvleReadyV1 is a structure for the NVLink NVLE ready state.
+type NvlinkSetNvleReadyV1 struct {
+	BNvleReady uint8
+}
+
+// NvlinkLockRemapTableV1 is a structure for the NVLink remap table and MSE lock operation.
+type NvlinkLockRemapTableV1 struct {
+	BRemapTableLocked       uint8
+	BRemapTableLockDisabled uint8
+}
+
+// NvlinkNvlePrivateInfoV1 is a structure for NVLink NVLE private (opaque) information.
+type NvlinkNvlePrivateInfoV1 struct {
+	Data [256]uint8
+	Size uint32
+}
+
+// NvlinkSetupNvleEncryptionKeyV1 is a structure for NVLink NVLE encryption key setup.
+type NvlinkSetupNvleEncryptionKeyV1 struct {
+	NvleKey                  [32]uint8
+	LocalGpuAlid             uint32
+	RemoteGpuAlid            uint32
+	LocalGpuNvlePrivateInfo  NvlinkNvlePrivateInfoV1
+	RemoteGpuNvlePrivateInfo NvlinkNvlePrivateInfoV1
 }
 
 // VgpuVersion represents range of vGPU versions.

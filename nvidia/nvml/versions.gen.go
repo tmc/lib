@@ -85,6 +85,8 @@ const (
 	RusdSettingsV1Version = 0x1000010
 	// SystemConfComputeSettingsV1Version is the version stamp for nvmlSystemConfComputeSettings_v1_t.
 	SystemConfComputeSettingsV1Version = 0x1000014
+	// SystemConfComputeSettingsV2Version is the version stamp for nvmlSystemConfComputeSettings_v2_t.
+	SystemConfComputeSettingsV2Version = 0x2000018
 	// SystemDriverBranchInfoV1Version is the version stamp for nvmlSystemDriverBranchInfo_v1_t.
 	SystemDriverBranchInfoV1Version = 0x1000054
 	// SystemEventSetCreateRequestV1Version is the version stamp for nvmlSystemEventSetCreateRequest_v1_t.

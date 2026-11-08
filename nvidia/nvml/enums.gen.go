@@ -402,14 +402,14 @@ func (e PcieUtilCounter) String() string {
 type ValueType int32
 
 const (
-	ValueTypeDouble           ValueType = 0
-	ValueTypeUnsignedInt      ValueType = 1
-	ValueTypeUnsignedLong     ValueType = 2
-	ValueTypeUnsignedLongLong ValueType = 3
-	ValueTypeSignedLongLong   ValueType = 4
-	ValueTypeSignedInt        ValueType = 5
-	ValueTypeUnsignedShort    ValueType = 6
-	ValueTypeCount            ValueType = 7
+	ValueTypeDouble           ValueType = 0 // Double-precision floating-point value
+	ValueTypeUnsignedInt      ValueType = 1 // Unsigned 32-bit integer value
+	ValueTypeUnsignedLong     ValueType = 2 // Unsigned long integer value
+	ValueTypeUnsignedLongLong ValueType = 3 // Unsigned 64-bit integer value
+	ValueTypeSignedLongLong   ValueType = 4 // Signed 64-bit integer value
+	ValueTypeSignedInt        ValueType = 5 // Signed 32-bit integer value
+	ValueTypeUnsignedShort    ValueType = 6 // Unsigned 16-bit integer value
+	ValueTypeCount            ValueType = 7 // Maximum value above +1
 )
 
 // String returns the constant name, or a numeric representation for unknown values.
@@ -703,8 +703,8 @@ const (
 	BrandGeforceRtx        BrandType = 15 // Unused
 	BrandTitanRtx          BrandType = 16 // Unused
 	BrandNvidiaDla         BrandType = 17 // Deprecated NVIDIA Deep Learning Accelerator
-	BrandNvidiaVgamedev    BrandType = 18 // NVIDIA RTX Virtual Game Dev
 	BrandNvidiaNpu         BrandType = 19 // NVIDIA NPU
+	BrandNvidiaVgamedev    BrandType = 18 // NVIDIA RTX Virtual Game Dev
 	BrandCount             BrandType = 20
 )
 
@@ -747,10 +747,10 @@ func (e BrandType) String() string {
 		return "BrandTitanRtx"
 	case BrandNvidiaDla:
 		return "BrandNvidiaDla"
-	case BrandNvidiaVgamedev:
-		return "BrandNvidiaVgamedev"
 	case BrandNvidiaNpu:
 		return "BrandNvidiaNpu"
+	case BrandNvidiaVgamedev:
+		return "BrandNvidiaVgamedev"
 	case BrandCount:
 		return "BrandCount"
 	}
@@ -1405,7 +1405,8 @@ const (
 	DeviceVgpuCapHomogeneousPlacements          DeviceVgpuCapability = 9  // Query whether the GPU supports reporting of placements of timesliced vGPU profiles with identical framebuffer sizes
 	DeviceVgpuCapMigTimeslicingSupported        DeviceVgpuCapability = 10 // Query whether the GPU supports timesliced vGPU on MIG
 	DeviceVgpuCapMigTimeslicingEnabled          DeviceVgpuCapability = 11 // Set/Get MIG timesliced mode reporting, without impacting the underlying functionality
-	DeviceVgpuCapCount                          DeviceVgpuCapability = 12
+	DeviceVgpuCapUvmStun                        DeviceVgpuCapability = 12 // Query whether the GPU supports UVM stun
+	DeviceVgpuCapCount                          DeviceVgpuCapability = 13
 )
 
 // String returns the constant name, or a numeric representation for unknown values.
@@ -1435,6 +1436,8 @@ func (e DeviceVgpuCapability) String() string {
 		return "DeviceVgpuCapMigTimeslicingSupported"
 	case DeviceVgpuCapMigTimeslicingEnabled:
 		return "DeviceVgpuCapMigTimeslicingEnabled"
+	case DeviceVgpuCapUvmStun:
+		return "DeviceVgpuCapUvmStun"
 	case DeviceVgpuCapCount:
 		return "DeviceVgpuCapCount"
 	}
@@ -3303,9 +3306,7 @@ func (e GpmMetricId) String() string {
 	return fmt.Sprintf("GpmMetricId(%d)", e)
 }
 
-// PowerProfileType represents [nvmlPowerProfileType_t].
-//
-// [nvmlPowerProfileType_t]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlPowerProfiles.html#_CPPv422nvmlPowerProfileType_t
+// PowerProfileType represents workload power profile identifiers.
 type PowerProfileType int32
 
 const (

@@ -795,6 +795,7 @@ func registerFuncs() {
 	symdeviceGetGpuInstances = registerSym("nvmlDeviceGetGpuInstances")
 	symdeviceGetGpuMaxPcieLinkGeneration = registerSym("nvmlDeviceGetGpuMaxPcieLinkGeneration")
 	symdeviceGetGpuOperationMode = registerSym("nvmlDeviceGetGpuOperationMode")
+	symdeviceGetGpuUptime = registerSym("nvmlDeviceGetGpuUptime_v1")
 	symdeviceGetGraphicsRunningProcesses = registerSym("nvmlDeviceGetGraphicsRunningProcesses_v3")
 	symdeviceGetGridLicensableFeatures = registerSym("nvmlDeviceGetGridLicensableFeatures_v4")
 	symdeviceGetGspFirmwareMode = registerSym("nvmlDeviceGetGspFirmwareMode")
@@ -842,6 +843,7 @@ func registerFuncs() {
 	symdeviceGetNvLinkCapability = registerSym("nvmlDeviceGetNvLinkCapability")
 	symdeviceGetNvLinkErrorCounter = registerSym("nvmlDeviceGetNvLinkErrorCounter")
 	symdeviceGetNvLinkInfo = registerSym("nvmlDeviceGetNvLinkInfo")
+	symdeviceGetNvLinkInfoV3 = registerSym("nvmlDeviceGetNvLinkInfo_v3")
 	symdeviceGetNvLinkRemoteDeviceType = registerSym("nvmlDeviceGetNvLinkRemoteDeviceType")
 	symdeviceGetNvLinkRemotePciInfo = registerSym("nvmlDeviceGetNvLinkRemotePciInfo_v2")
 	symdeviceGetNvLinkState = registerSym("nvmlDeviceGetNvLinkState")
@@ -850,6 +852,8 @@ func registerFuncs() {
 	symdeviceGetNvLinkUtilizationCounter = registerSym("nvmlDeviceGetNvLinkUtilizationCounter")
 	symdeviceGetNvLinkVersion = registerSym("nvmlDeviceGetNvLinkVersion")
 	symdeviceGetNvlinkBwMode = registerSym("nvmlDeviceGetNvlinkBwMode")
+	symdeviceGetNvlinkNvlePrivateInfo = registerSym("nvmlDeviceGetNvlinkNvlePrivateInfo_v1")
+	symdeviceGetNvlinkRemapTableInfo = registerSym("nvmlDeviceGetNvlinkRemapTableInfo_v1")
 	symdeviceGetNvlinkSupportedBwModes = registerSym("nvmlDeviceGetNvlinkSupportedBwModes")
 	symdeviceGetOfaUtilization = registerSym("nvmlDeviceGetOfaUtilization")
 	symdeviceGetP2PStatus = registerSym("nvmlDeviceGetP2PStatus")
@@ -924,6 +928,7 @@ func registerFuncs() {
 	symdeviceGetViolationStatus = registerSym("nvmlDeviceGetViolationStatus")
 	symdeviceGetVirtualizationMode = registerSym("nvmlDeviceGetVirtualizationMode")
 	symdeviceIsMigDeviceHandle = registerSym("nvmlDeviceIsMigDeviceHandle")
+	symdeviceLockNvlinkRemapTable = registerSym("nvmlDeviceLockNvlinkRemapTable_v1")
 	symDeviceModifyDrainState = registerSym("nvmlDeviceModifyDrainState")
 	symdeviceOnSameBoard = registerSym("nvmlDeviceOnSameBoard")
 	symdevicePerfMetricsGetSamples = registerSym("nvmlDevicePerfMetricsGetSamples_v1")
@@ -968,6 +973,7 @@ func registerFuncs() {
 	symdeviceSetNvLinkUtilizationControl = registerSym("nvmlDeviceSetNvLinkUtilizationControl")
 	symdeviceSetNvlinkBwMode = registerSym("nvmlDeviceSetNvlinkBwMode")
 	symdeviceSetNvlinkBwModeAsync = registerSym("nvmlDeviceSetNvlinkBwModeAsync_v1")
+	symdeviceSetNvlinkNvleReady = registerSym("nvmlDeviceSetNvlinkNvleReady_v1")
 	symdeviceSetPersistenceMode = registerSym("nvmlDeviceSetPersistenceMode")
 	symdeviceSetPowerManagementLimitV1 = registerSym("nvmlDeviceSetPowerManagementLimit")
 	symdeviceSetPowerManagementLimit = registerSym("nvmlDeviceSetPowerManagementLimit_v2")
@@ -979,6 +985,7 @@ func registerFuncs() {
 	symdeviceSetVgpuSchedulerState = registerSym("nvmlDeviceSetVgpuSchedulerState")
 	symdeviceSetVgpuSchedulerStateV2 = registerSym("nvmlDeviceSetVgpuSchedulerState_v2")
 	symdeviceSetVirtualizationMode = registerSym("nvmlDeviceSetVirtualizationMode")
+	symdeviceSetupNvlinkNvleEncryptionKey = registerSym("nvmlDeviceSetupNvlinkNvleEncryptionKey_v1")
 	symdeviceValidateInforom = registerSym("nvmlDeviceValidateInforom")
 	symdeviceVgpuForceGspUnload = registerSym("nvmlDeviceVgpuForceGspUnload")
 	symdeviceWorkloadPowerProfileClearRequestedProfiles = registerSym("nvmlDeviceWorkloadPowerProfileClearRequestedProfiles")
@@ -1041,6 +1048,7 @@ func registerFuncs() {
 	symSystemGetConfComputeGpusReadyState = registerSym("nvmlSystemGetConfComputeGpusReadyState")
 	symSystemGetConfComputeKeyRotationThresholdInfo = registerSym("nvmlSystemGetConfComputeKeyRotationThresholdInfo")
 	symSystemGetConfComputeSettings = registerSym("nvmlSystemGetConfComputeSettings")
+	symSystemGetConfComputeSettingsV2 = registerSym("nvmlSystemGetConfComputeSettings_v2")
 	symSystemGetConfComputeState = registerSym("nvmlSystemGetConfComputeState")
 	symSystemGetCudaDriverVersion = registerSymChain(&chainNvmlSystemGetCudaDriverVersion)
 	symSystemGetCudaDriverVersionV1 = registerSym("nvmlSystemGetCudaDriverVersion")
@@ -1208,6 +1216,7 @@ func clearFuncs() {
 	symdeviceGetGpuInstances = 0
 	symdeviceGetGpuMaxPcieLinkGeneration = 0
 	symdeviceGetGpuOperationMode = 0
+	symdeviceGetGpuUptime = 0
 	symdeviceGetGraphicsRunningProcesses = 0
 	symdeviceGetGridLicensableFeatures = 0
 	symdeviceGetGspFirmwareMode = 0
@@ -1255,6 +1264,7 @@ func clearFuncs() {
 	symdeviceGetNvLinkCapability = 0
 	symdeviceGetNvLinkErrorCounter = 0
 	symdeviceGetNvLinkInfo = 0
+	symdeviceGetNvLinkInfoV3 = 0
 	symdeviceGetNvLinkRemoteDeviceType = 0
 	symdeviceGetNvLinkRemotePciInfo = 0
 	symdeviceGetNvLinkState = 0
@@ -1263,6 +1273,8 @@ func clearFuncs() {
 	symdeviceGetNvLinkUtilizationCounter = 0
 	symdeviceGetNvLinkVersion = 0
 	symdeviceGetNvlinkBwMode = 0
+	symdeviceGetNvlinkNvlePrivateInfo = 0
+	symdeviceGetNvlinkRemapTableInfo = 0
 	symdeviceGetNvlinkSupportedBwModes = 0
 	symdeviceGetOfaUtilization = 0
 	symdeviceGetP2PStatus = 0
@@ -1337,6 +1349,7 @@ func clearFuncs() {
 	symdeviceGetViolationStatus = 0
 	symdeviceGetVirtualizationMode = 0
 	symdeviceIsMigDeviceHandle = 0
+	symdeviceLockNvlinkRemapTable = 0
 	symDeviceModifyDrainState = 0
 	symdeviceOnSameBoard = 0
 	symdevicePerfMetricsGetSamples = 0
@@ -1381,6 +1394,7 @@ func clearFuncs() {
 	symdeviceSetNvLinkUtilizationControl = 0
 	symdeviceSetNvlinkBwMode = 0
 	symdeviceSetNvlinkBwModeAsync = 0
+	symdeviceSetNvlinkNvleReady = 0
 	symdeviceSetPersistenceMode = 0
 	symdeviceSetPowerManagementLimitV1 = 0
 	symdeviceSetPowerManagementLimit = 0
@@ -1392,6 +1406,7 @@ func clearFuncs() {
 	symdeviceSetVgpuSchedulerState = 0
 	symdeviceSetVgpuSchedulerStateV2 = 0
 	symdeviceSetVirtualizationMode = 0
+	symdeviceSetupNvlinkNvleEncryptionKey = 0
 	symdeviceValidateInforom = 0
 	symdeviceVgpuForceGspUnload = 0
 	symdeviceWorkloadPowerProfileClearRequestedProfiles = 0
@@ -1454,6 +1469,7 @@ func clearFuncs() {
 	symSystemGetConfComputeGpusReadyState = 0
 	symSystemGetConfComputeKeyRotationThresholdInfo = 0
 	symSystemGetConfComputeSettings = 0
+	symSystemGetConfComputeSettingsV2 = 0
 	symSystemGetConfComputeState = 0
 	chainNvmlSystemGetCudaDriverVersion.bound = ""
 	symSystemGetCudaDriverVersion = 0
@@ -2011,6 +2027,11 @@ func HasDeviceGetGpuOperationMode() bool {
 	return Has("nvmlDeviceGetGpuOperationMode")
 }
 
+// HasDeviceGetGpuUptime reports whether nvmlDeviceGetGpuUptime_v1 resolved in the loaded library.
+func HasDeviceGetGpuUptime() bool {
+	return Has("nvmlDeviceGetGpuUptime_v1")
+}
+
 // HasDeviceGetGraphicsRunningProcesses reports whether nvmlDeviceGetGraphicsRunningProcesses_v3 resolved in the loaded library.
 func HasDeviceGetGraphicsRunningProcesses() bool {
 	return Has("nvmlDeviceGetGraphicsRunningProcesses_v3")
@@ -2246,6 +2267,11 @@ func HasDeviceGetNvLinkInfo() bool {
 	return Has("nvmlDeviceGetNvLinkInfo")
 }
 
+// HasDeviceGetNvLinkInfoV3 reports whether nvmlDeviceGetNvLinkInfo_v3 resolved in the loaded library.
+func HasDeviceGetNvLinkInfoV3() bool {
+	return Has("nvmlDeviceGetNvLinkInfo_v3")
+}
+
 // HasDeviceGetNvLinkRemoteDeviceType reports whether nvmlDeviceGetNvLinkRemoteDeviceType resolved in the loaded library.
 func HasDeviceGetNvLinkRemoteDeviceType() bool {
 	return Has("nvmlDeviceGetNvLinkRemoteDeviceType")
@@ -2284,6 +2310,16 @@ func HasDeviceGetNvLinkVersion() bool {
 // HasDeviceGetNvlinkBwMode reports whether nvmlDeviceGetNvlinkBwMode resolved in the loaded library.
 func HasDeviceGetNvlinkBwMode() bool {
 	return Has("nvmlDeviceGetNvlinkBwMode")
+}
+
+// HasDeviceGetNvlinkNvlePrivateInfo reports whether nvmlDeviceGetNvlinkNvlePrivateInfo_v1 resolved in the loaded library.
+func HasDeviceGetNvlinkNvlePrivateInfo() bool {
+	return Has("nvmlDeviceGetNvlinkNvlePrivateInfo_v1")
+}
+
+// HasDeviceGetNvlinkRemapTableInfo reports whether nvmlDeviceGetNvlinkRemapTableInfo_v1 resolved in the loaded library.
+func HasDeviceGetNvlinkRemapTableInfo() bool {
+	return Has("nvmlDeviceGetNvlinkRemapTableInfo_v1")
 }
 
 // HasDeviceGetNvlinkSupportedBwModes reports whether nvmlDeviceGetNvlinkSupportedBwModes resolved in the loaded library.
@@ -2656,6 +2692,11 @@ func HasDeviceIsMigDeviceHandle() bool {
 	return Has("nvmlDeviceIsMigDeviceHandle")
 }
 
+// HasDeviceLockNvlinkRemapTable reports whether nvmlDeviceLockNvlinkRemapTable_v1 resolved in the loaded library.
+func HasDeviceLockNvlinkRemapTable() bool {
+	return Has("nvmlDeviceLockNvlinkRemapTable_v1")
+}
+
 // HasDeviceModifyDrainState reports whether nvmlDeviceModifyDrainState resolved in the loaded library.
 func HasDeviceModifyDrainState() bool {
 	return Has("nvmlDeviceModifyDrainState")
@@ -2876,6 +2917,11 @@ func HasDeviceSetNvlinkBwModeAsync() bool {
 	return Has("nvmlDeviceSetNvlinkBwModeAsync_v1")
 }
 
+// HasDeviceSetNvlinkNvleReady reports whether nvmlDeviceSetNvlinkNvleReady_v1 resolved in the loaded library.
+func HasDeviceSetNvlinkNvleReady() bool {
+	return Has("nvmlDeviceSetNvlinkNvleReady_v1")
+}
+
 // HasDeviceSetPersistenceMode reports whether nvmlDeviceSetPersistenceMode resolved in the loaded library.
 func HasDeviceSetPersistenceMode() bool {
 	return Has("nvmlDeviceSetPersistenceMode")
@@ -2929,6 +2975,11 @@ func HasDeviceSetVgpuSchedulerStateV2() bool {
 // HasDeviceSetVirtualizationMode reports whether nvmlDeviceSetVirtualizationMode resolved in the loaded library.
 func HasDeviceSetVirtualizationMode() bool {
 	return Has("nvmlDeviceSetVirtualizationMode")
+}
+
+// HasDeviceSetupNvlinkNvleEncryptionKey reports whether nvmlDeviceSetupNvlinkNvleEncryptionKey_v1 resolved in the loaded library.
+func HasDeviceSetupNvlinkNvleEncryptionKey() bool {
+	return Has("nvmlDeviceSetupNvlinkNvleEncryptionKey_v1")
 }
 
 // HasDeviceValidateInforom reports whether nvmlDeviceValidateInforom resolved in the loaded library.
@@ -3239,6 +3290,11 @@ func HasSystemGetConfComputeKeyRotationThresholdInfo() bool {
 // HasSystemGetConfComputeSettings reports whether nvmlSystemGetConfComputeSettings resolved in the loaded library.
 func HasSystemGetConfComputeSettings() bool {
 	return Has("nvmlSystemGetConfComputeSettings")
+}
+
+// HasSystemGetConfComputeSettingsV2 reports whether nvmlSystemGetConfComputeSettings_v2 resolved in the loaded library.
+func HasSystemGetConfComputeSettingsV2() bool {
+	return Has("nvmlSystemGetConfComputeSettings_v2")
 }
 
 // HasSystemGetConfComputeState reports whether nvmlSystemGetConfComputeState resolved in the loaded library.

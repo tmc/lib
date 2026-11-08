@@ -15562,9 +15562,9 @@
           "-headers-dir",
           "${HEADERS_REPO}",
           "-header",
-          "${HEADERS_REPO}/pinned/nvml/cuda-13.4/nvml.h",
+          "${HEADERS_REPO}/pinned/nvml/cuda-13.5/nvml.h",
           "-upstream-version",
-          "13.4",
+          "13.5",
           "-floor-header",
           "${HEADERS_REPO}/pinned/nvml/cuda-12.2/nvml.h",
           "-history-header",
@@ -15587,6 +15587,8 @@
           "${HEADERS_REPO}/pinned/nvml/cuda-13.2/nvml.h",
           "-history-header",
           "${HEADERS_REPO}/pinned/nvml/cuda-13.3/nvml.h",
+          "-history-header",
+          "${HEADERS_REPO}/pinned/nvml/cuda-13.4/nvml.h",
           "-docs-dir",
           "${CODEGEN_REPO}/docs",
           "-output",
@@ -15606,31 +15608,31 @@
           },
           {
             "path": "nvidia/nvml/constants.gen.go",
-            "sha256": "577cad2196bc5f2bfd65e414d48ac2567b8532caab7833df085982b700ad1e7d"
+            "sha256": "d5bbeb66787d048ab393cba411f90cdeebde4a5635b2f20e62b63019a70b5eda"
           },
           {
             "path": "nvidia/nvml/device.gen.go",
-            "sha256": "7831232ad8530ed6067c23bd19fe4068b14e9523a7c7215595322c896dd244e5"
+            "sha256": "6a826e8653215ea09971a2739b310326508a84019d0bacc1d26536082dd0f9ed"
           },
           {
             "path": "nvidia/nvml/doc.gen.go",
-            "sha256": "a1649c3994a4c4f03f177790951bcd8fc817bfdc2edee4fb910f1c1d9ca6ffc6"
+            "sha256": "516f992fe0cc0468ba8896f7a0875c200a3cfbc13700a80d503abeace286fc89"
           },
           {
             "path": "nvidia/nvml/enums.gen.go",
-            "sha256": "154b166f9a083d03014ecf803ded1cb5cf9fbdf69dfd4703c3ac780449795a83"
+            "sha256": "b0ae017b3b889d110b534fad0ba310fe55b6449408d1b5248d88dcdd26d06dc4"
           },
           {
             "path": "nvidia/nvml/event_set.gen.go",
-            "sha256": "05c4ae802a612a3d811517d7b38b0da351501d5e5177e2befba837b2df7ce543"
+            "sha256": "193e2cf781182e63338ae7cc5f258aca831a332941e5fc59bcfd5f5cda2b9040"
           },
           {
             "path": "nvidia/nvml/frozennames.txt",
-            "sha256": "8acce96748792a226f636f8347a5873d01a93ae627b18d46856897129e4c3cb8"
+            "sha256": "41845248e081ec957bf524c2a8125a114902bd68dd67a0e67d5b6758cc5aadde"
           },
           {
             "path": "nvidia/nvml/funcs.gen.go",
-            "sha256": "604c4734f03f0521245f05e4cc7f94fbc51170b3363912274e571b88a786d3ed"
+            "sha256": "eb151f485f8adf925683b37ee1264543c7941574bc14d09613cad38a30007774"
           },
           {
             "path": "nvidia/nvml/gpm_sample.gen.go",
@@ -15646,11 +15648,11 @@
           },
           {
             "path": "nvidia/nvml/init.gen.go",
-            "sha256": "5096a986d37e964f220c3200a1a1b655e4adaab5a87562b51060efa8d02ca3ad"
+            "sha256": "e7c13cf9bdfddb478e7dd2a4b4021f9467a94e8f85362eb4ba6d60f755fcd778"
           },
           {
             "path": "nvidia/nvml/layout.gen_test.go",
-            "sha256": "012aa0251016663a941fe1c0001602f22deed156d433187278109300e2354945"
+            "sha256": "9c4ad12770fdeb528632d319e98d1f37108cc1ab5e5e5de7e99cffd450999c0d"
           },
           {
             "path": "nvidia/nvml/loader.gen_test.go",
@@ -15666,19 +15668,19 @@
           },
           {
             "path": "nvidia/nvml/provenance.gen.go",
-            "sha256": "979831188b4a265c90775a3846e70fc51d98891ab652ff27c0daf59813a6e4ae"
+            "sha256": "3822b66c88922fbd2d876c1f8811d8966d15b287efaf92b043273b1ebf87c78c"
           },
           {
             "path": "nvidia/nvml/provenance.json",
-            "sha256": "77c1197afe0a88c91c48262d771e7fa0bba78472e91f57e0bce2cda64bc8bf06"
+            "sha256": "129aeab4f670e128e9fd17f69286dea19a2feb63e049651f2f8dd0e0b7fbce9e"
           },
           {
             "path": "nvidia/nvml/result.gen.go",
-            "sha256": "0c94862f1c603ac401ece24415c65ed442a9ae41085009813517414b1d9ddfcc"
+            "sha256": "08a5497f039ed4821fc881fbe75fe1db41d9b0abdba2ff35424f133fcd5391ad"
           },
           {
             "path": "nvidia/nvml/structs.gen.go",
-            "sha256": "0f33fb2783828567bfd581e4120b92c062eb943b2b125a4967dccbe933da3e03"
+            "sha256": "2971b49da8202e67d5d51e2ebd05ef41ede1799a490f9968385e78c0ed8f7d6f"
           },
           {
             "path": "nvidia/nvml/unit.gen.go",
@@ -15686,7 +15688,7 @@
           },
           {
             "path": "nvidia/nvml/versions.gen.go",
-            "sha256": "0bb5b4d55c25fe47b1f7f3f8c03578a8db50165f9987267284cbc6c65af4d46c"
+            "sha256": "719da39672de52e5dcab1661c0b1e7b09da180dc6c04db4896321f83738dff64"
           },
           {
             "path": "nvidia/nvml/vgpu_instance.gen.go",
@@ -15700,8 +15702,8 @@
         "toolchain": {
           "go": "go version go1.27.0 darwin/arm64"
         },
-        "source_state": "Generator identity restamped to clean tracked libgen sources at f2c7c990afdf7bce62d3d0d65b5eb4d26c7798cb.",
-        "comparison": "Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept."
+        "source_state": "Generator identity restamped to clean tracked libgen sources at 467a54f6e57b82823551b9030aa1d65d38955f1c.",
+        "comparison": "Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate."
       },
       "header": {
         "path": "pinned/nvml/cuda-13.4/nvml.h",
@@ -15712,17 +15714,17 @@
         "example_test.go",
         "physical_test.go"
       ],
-      "note": "The recipe uses nvml-survey and the pinned CUDA 13.3 header. Header provenance and output digests record this regeneration; runtime support is not established. Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 08e2a50eb) at libgen e557841d, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests. Adopts the 12.2 floor with pinned 12.3-13.3 history (user policy, 2026-09-30): plain names mean the floor C function, FooV2 binds _v2; the V2 struct field removals apidiff reports are pairing artifacts (layouts byte-identical). Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept.",
+      "note": "The recipe uses nvml-survey and the pinned CUDA 13.3 header. Header provenance and output digests record this regeneration; runtime support is not established. Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 08e2a50eb) at libgen e557841d, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests. Adopts the 12.2 floor with pinned 12.3-13.3 history (user policy, 2026-09-30): plain names mean the floor C function, FooV2 binds _v2; the V2 struct field removals apidiff reports are pairing artifacts (layouts byte-identical). Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate.",
       "package": "github.com/tmc/lib/nvidia/nvml",
       "repositories": {
         "codegen": {
-          "commit": "f2c7c990afdf7bce62d3d0d65b5eb4d26c7798cb",
-          "tree": "3148825b203e00ee071055f933b8510ebc2b67a3",
+          "commit": "467a54f6e57b82823551b9030aa1d65d38955f1c",
+          "tree": "9d193745a80d8d1a1dfa4a1dc69cac1c8ce2fbb3",
           "url": "https://github.com/tmc/libgen.git"
         },
         "headers": {
-          "commit": "206f45d8098104b5ec78fc715280cfda26088c38",
-          "tree": "f902671bd207cb3bdcc02dbe5c0f348ef8ddec72",
+          "commit": "9b11e6f91f5405fe5a0e5edd6efb6706a0a06f31",
+          "tree": "026a69180b15dc882b55cff94e6f1d73cba4393b",
           "url": "https://github.com/tmc/cuda-headers.git"
         },
         "lib": {

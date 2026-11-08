@@ -110,18 +110,11 @@ func (e EventSet) ContextData(params *EventSetGetContextDataV1) error {
 
 // ContextInfo gets metadata for a context record from the most recent event returned by [EventSet.WaitV3].
 //
-// The returned metadata identifies the NVML public interpretation, the source-defined context payload
-// type, payload size, and payload format version. The raw payload for any context record can be
-// copied with [EventSet.ContextData] and decoded using the public operational event
-// schema or documentation for
-// [EventSetGetContextInfoV1]sourceEventContextType. When
-// nvmlGpuOperationalEventContextType names a type-specific accessor, callers may use that
-// accessor instead. Metadata is replaced by the next successful call to [EventSet.WaitV3]
-// on the same event set.
-//
-// For Turing &tm; or newer fully supported devices.
-//
+// The returned metadata identifies the NVML public interpretation, the source-defined context payload type, payload size, and payload format version. The raw payload for any context record can be copied with [EventSet.ContextData]. When nvmlGpuOperationalEventContextType names a type-specific accessor, callers may use that accessor instead. Metadata is replaced by the next successful call to [EventSet.WaitV3] on the same event set.
+// For Turing or newer fully supported devices.
 // For Linux only.
+//
+// See also: [EventSetGetContextInfoV1], [EventSet.ContextCount], [EventSet.ContextData]
 //
 //   - params: Context index and returned context metadata
 //

@@ -107,6 +107,7 @@ var (
 	symdeviceGetGpuInstances                            uintptr
 	symdeviceGetGpuMaxPcieLinkGeneration                uintptr
 	symdeviceGetGpuOperationMode                        uintptr
+	symdeviceGetGpuUptime                               uintptr
 	symdeviceGetGraphicsRunningProcesses                uintptr
 	symdeviceGetGridLicensableFeatures                  uintptr
 	symdeviceGetGspFirmwareMode                         uintptr
@@ -154,6 +155,7 @@ var (
 	symdeviceGetNvLinkCapability                        uintptr
 	symdeviceGetNvLinkErrorCounter                      uintptr
 	symdeviceGetNvLinkInfo                              uintptr
+	symdeviceGetNvLinkInfoV3                            uintptr
 	symdeviceGetNvLinkRemoteDeviceType                  uintptr
 	symdeviceGetNvLinkRemotePciInfo                     uintptr
 	symdeviceGetNvLinkState                             uintptr
@@ -162,6 +164,8 @@ var (
 	symdeviceGetNvLinkUtilizationCounter                uintptr
 	symdeviceGetNvLinkVersion                           uintptr
 	symdeviceGetNvlinkBwMode                            uintptr
+	symdeviceGetNvlinkNvlePrivateInfo                   uintptr
+	symdeviceGetNvlinkRemapTableInfo                    uintptr
 	symdeviceGetNvlinkSupportedBwModes                  uintptr
 	symdeviceGetOfaUtilization                          uintptr
 	symdeviceGetP2PStatus                               uintptr
@@ -236,6 +240,7 @@ var (
 	symdeviceGetViolationStatus                         uintptr
 	symdeviceGetVirtualizationMode                      uintptr
 	symdeviceIsMigDeviceHandle                          uintptr
+	symdeviceLockNvlinkRemapTable                       uintptr
 	symDeviceModifyDrainState                           uintptr
 	symdeviceOnSameBoard                                uintptr
 	symdevicePerfMetricsGetSamples                      uintptr
@@ -280,6 +285,7 @@ var (
 	symdeviceSetNvLinkUtilizationControl                uintptr
 	symdeviceSetNvlinkBwMode                            uintptr
 	symdeviceSetNvlinkBwModeAsync                       uintptr
+	symdeviceSetNvlinkNvleReady                         uintptr
 	symdeviceSetPersistenceMode                         uintptr
 	symdeviceSetPowerManagementLimitV1                  uintptr
 	symdeviceSetPowerManagementLimit                    uintptr
@@ -291,6 +297,7 @@ var (
 	symdeviceSetVgpuSchedulerState                      uintptr
 	symdeviceSetVgpuSchedulerStateV2                    uintptr
 	symdeviceSetVirtualizationMode                      uintptr
+	symdeviceSetupNvlinkNvleEncryptionKey               uintptr
 	symdeviceValidateInforom                            uintptr
 	symdeviceVgpuForceGspUnload                         uintptr
 	symdeviceWorkloadPowerProfileClearRequestedProfiles uintptr
@@ -353,6 +360,7 @@ var (
 	symSystemGetConfComputeGpusReadyState               uintptr
 	symSystemGetConfComputeKeyRotationThresholdInfo     uintptr
 	symSystemGetConfComputeSettings                     uintptr
+	symSystemGetConfComputeSettingsV2                   uintptr
 	symSystemGetConfComputeState                        uintptr
 	symSystemGetCudaDriverVersion                       uintptr
 	symSystemGetCudaDriverVersionV1                     uintptr
@@ -1141,6 +1149,12 @@ func fndeviceGetGpuOperationMode(a0 Device, a1 *GpuOperationMode, a2 *GpuOperati
 	return Result(r1)
 }
 
+// fndeviceGetGpuUptime calls nvmlDeviceGetGpuUptime_v1.
+func fndeviceGetGpuUptime(a0 Device, a1 *GpuUptimeV1) Result {
+	r1, _ := ffiCall2(symdeviceGetGpuUptime, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+	return Result(r1)
+}
+
 // fndeviceGetGraphicsRunningProcesses calls nvmlDeviceGetGraphicsRunningProcesses_v3.
 func fndeviceGetGraphicsRunningProcesses(a0 Device, a1 *uint32, a2 *ProcessInfo) Result {
 	r1, _ := ffiCall3(symdeviceGetGraphicsRunningProcesses, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)))
@@ -1423,6 +1437,12 @@ func fndeviceGetNvLinkInfo(a0 Device, a1 *NvLinkInfo) Result {
 	return Result(r1)
 }
 
+// fndeviceGetNvLinkInfoV3 calls nvmlDeviceGetNvLinkInfo_v3.
+func fndeviceGetNvLinkInfoV3(a0 Device, a1 *NvLinkInfoV3) Result {
+	r1, _ := ffiCall2(symdeviceGetNvLinkInfoV3, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+	return Result(r1)
+}
+
 // fndeviceGetNvLinkRemoteDeviceType calls nvmlDeviceGetNvLinkRemoteDeviceType.
 func fndeviceGetNvLinkRemoteDeviceType(a0 Device, a1 uint32, a2 *IntNvLinkDeviceType) Result {
 	r1, _ := ffiCallWidths3(symdeviceGetNvLinkRemoteDeviceType, 0, 0xc, uintptr(a0), uintptr(a1), uintptr(unsafe.Pointer(a2)))
@@ -1468,6 +1488,18 @@ func fndeviceGetNvLinkVersion(a0 Device, a1 uint32, a2 *uint32) Result {
 // fndeviceGetNvlinkBwMode calls nvmlDeviceGetNvlinkBwMode.
 func fndeviceGetNvlinkBwMode(a0 Device, a1 *NvlinkGetBwMode) Result {
 	r1, _ := ffiCall2(symdeviceGetNvlinkBwMode, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+	return Result(r1)
+}
+
+// fndeviceGetNvlinkNvlePrivateInfo calls nvmlDeviceGetNvlinkNvlePrivateInfo_v1.
+func fndeviceGetNvlinkNvlePrivateInfo(a0 Device, a1 *NvlinkNvlePrivateInfoV1) Result {
+	r1, _ := ffiCall2(symdeviceGetNvlinkNvlePrivateInfo, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+	return Result(r1)
+}
+
+// fndeviceGetNvlinkRemapTableInfo calls nvmlDeviceGetNvlinkRemapTableInfo_v1.
+func fndeviceGetNvlinkRemapTableInfo(a0 Device, a1 *NvlinkGetRemapTableInfoV1) Result {
+	r1, _ := ffiCall2(symdeviceGetNvlinkRemapTableInfo, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
@@ -1915,6 +1947,12 @@ func fndeviceIsMigDeviceHandle(a0 Device, a1 *uint32) Result {
 	return Result(r1)
 }
 
+// fndeviceLockNvlinkRemapTable calls nvmlDeviceLockNvlinkRemapTable_v1.
+func fndeviceLockNvlinkRemapTable(a0 Device, a1 *NvlinkLockRemapTableV1) Result {
+	r1, _ := ffiCall2(symdeviceLockNvlinkRemapTable, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+	return Result(r1)
+}
+
 // fnDeviceModifyDrainState calls nvmlDeviceModifyDrainState.
 func fnDeviceModifyDrainState(a0 *PciInfo, a1 EnableState) Result {
 	r1, _ := ffiCallWidths2(symDeviceModifyDrainState, 0, 0xc, uintptr(unsafe.Pointer(a0)), uintptr(a1))
@@ -2179,6 +2217,12 @@ func fndeviceSetNvlinkBwModeAsync(a0 Device, a1 *NvlinkSetBwModeAsyncV1) Result 
 	return Result(r1)
 }
 
+// fndeviceSetNvlinkNvleReady calls nvmlDeviceSetNvlinkNvleReady_v1.
+func fndeviceSetNvlinkNvleReady(a0 Device, a1 *NvlinkSetNvleReadyV1) Result {
+	r1, _ := ffiCall2(symdeviceSetNvlinkNvleReady, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+	return Result(r1)
+}
+
 // fndeviceSetPersistenceMode calls nvmlDeviceSetPersistenceMode.
 func fndeviceSetPersistenceMode(a0 Device, a1 EnableState) Result {
 	r1, _ := ffiCallWidths2(symdeviceSetPersistenceMode, 0, 0xc, uintptr(a0), uintptr(a1))
@@ -2242,6 +2286,12 @@ func fndeviceSetVgpuSchedulerStateV2(a0 Device, a1 *VgpuSchedulerStateV2) Result
 // fndeviceSetVirtualizationMode calls nvmlDeviceSetVirtualizationMode.
 func fndeviceSetVirtualizationMode(a0 Device, a1 GpuVirtualizationMode) Result {
 	r1, _ := ffiCallWidths2(symdeviceSetVirtualizationMode, 0, 0xc, uintptr(a0), uintptr(a1))
+	return Result(r1)
+}
+
+// fndeviceSetupNvlinkNvleEncryptionKey calls nvmlDeviceSetupNvlinkNvleEncryptionKey_v1.
+func fndeviceSetupNvlinkNvleEncryptionKey(a0 Device, a1 *NvlinkSetupNvleEncryptionKeyV1) Result {
+	r1, _ := ffiCall2(symdeviceSetupNvlinkNvleEncryptionKey, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
@@ -2614,6 +2664,12 @@ func fnSystemGetConfComputeKeyRotationThresholdInfo(a0 *ConfComputeGetKeyRotatio
 // fnSystemGetConfComputeSettings calls nvmlSystemGetConfComputeSettings.
 func fnSystemGetConfComputeSettings(a0 *SystemConfComputeSettings) Result {
 	r1, _ := ffiCall1(symSystemGetConfComputeSettings, 0, uintptr(unsafe.Pointer(a0)))
+	return Result(r1)
+}
+
+// fnSystemGetConfComputeSettingsV2 calls nvmlSystemGetConfComputeSettings_v2.
+func fnSystemGetConfComputeSettingsV2(a0 *SystemConfComputeSettingsV2) Result {
+	r1, _ := ffiCall1(symSystemGetConfComputeSettingsV2, 0, uintptr(unsafe.Pointer(a0)))
 	return Result(r1)
 }
 
@@ -5974,6 +6030,17 @@ func deviceGetGpuOperationMode(device Device, current *GpuOperationMode, pending
 	return toError(fndeviceGetGpuOperationMode(device, current, pending), "nvmlDeviceGetGpuOperationMode")
 }
 
+// deviceGetGpuUptime wraps nvmlDeviceGetGpuUptime_v1.
+//
+//   - device: The identifier of the target device
+//   - uptime: Reference in which to return the GPU uptime
+func deviceGetGpuUptime(device Device, uptime *GpuUptimeV1) error {
+	if err := checkLibSym("nvmlDeviceGetGpuUptime_v1"); err != nil {
+		return err
+	}
+	return toError(fndeviceGetGpuUptime(device, uptime), "nvmlDeviceGetGpuUptime_v1")
+}
+
 // deviceGetGraphicsRunningProcesses gets information about processes with a graphics context on a device.
 //
 // For Kepler or newer fully supported devices.
@@ -7634,6 +7701,38 @@ func deviceGetNvLinkInfo(device Device) (NvLinkInfo, error) {
 
 var slotDeviceGetNvLinkInfo outSlot[NvLinkInfo]
 
+// deviceGetNvLinkInfoV3 queries NVLINK information associated with this device.
+//
+//   - device: The identifier of the target device
+//   - info: Reference to [NvLinkInfo]
+//
+// A nil error means query is success.
+//
+// Errors:
+//   - [ErrArgumentVersionMismatch]: if the version is invalid/unsupported
+//   - [ErrGpuIsLost]: if the target GPU has fallen off the bus or is otherwise inaccessible
+//   - [ErrInvalidArgument]: if device is invalid, or info is NULL
+//   - [ErrNotSupported]: if the device does not support this feature
+//   - [ErrUninitialized]: if the library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps nvmlDeviceGetNvLinkInfo_v3.
+func deviceGetNvLinkInfoV3(device Device) (NvLinkInfoV3, error) {
+	if err := checkLibSym("nvmlDeviceGetNvLinkInfo_v3"); err != nil {
+		var zero NvLinkInfoV3
+		return zero, err
+	}
+	out := slotDeviceGetNvLinkInfoV3.get()
+	defer slotDeviceGetNvLinkInfoV3.put(out)
+	if err := toError(fndeviceGetNvLinkInfoV3(device, out), "nvmlDeviceGetNvLinkInfo_v3"); err != nil {
+		var zero NvLinkInfoV3
+		return zero, err
+	}
+	return *out, nil
+}
+
+var slotDeviceGetNvLinkInfoV3 outSlot[NvLinkInfoV3]
+
 // deviceGetNvLinkRemoteDeviceType gets the NVLink device type of the remote device connected over the given link.
 //
 //   - device: The device handle of the target GPU
@@ -7887,6 +7986,46 @@ func deviceGetNvlinkBwMode(device Device, getBwMode *NvlinkGetBwMode) error {
 	}
 	return toError(fndeviceGetNvlinkBwMode(device, getBwMode), "nvmlDeviceGetNvlinkBwMode")
 }
+
+// deviceGetNvlinkNvlePrivateInfo wraps nvmlDeviceGetNvlinkNvlePrivateInfo_v1.
+//
+//   - device: in The identifier of the target device
+//   - privateInfo: out Reference to [NvlinkNvlePrivateInfoV1] struct
+func deviceGetNvlinkNvlePrivateInfo(device Device) (NvlinkNvlePrivateInfoV1, error) {
+	if err := checkLibSym("nvmlDeviceGetNvlinkNvlePrivateInfo_v1"); err != nil {
+		var zero NvlinkNvlePrivateInfoV1
+		return zero, err
+	}
+	out := slotDeviceGetNvlinkNvlePrivateInfo.get()
+	defer slotDeviceGetNvlinkNvlePrivateInfo.put(out)
+	if err := toError(fndeviceGetNvlinkNvlePrivateInfo(device, out), "nvmlDeviceGetNvlinkNvlePrivateInfo_v1"); err != nil {
+		var zero NvlinkNvlePrivateInfoV1
+		return zero, err
+	}
+	return *out, nil
+}
+
+var slotDeviceGetNvlinkNvlePrivateInfo outSlot[NvlinkNvlePrivateInfoV1]
+
+// deviceGetNvlinkRemapTableInfo wraps nvmlDeviceGetNvlinkRemapTableInfo_v1.
+//
+//   - device: in The identifier of the target device
+//   - remapTableInfo: out Reference to [NvlinkGetRemapTableInfoV1] struct
+func deviceGetNvlinkRemapTableInfo(device Device) (NvlinkGetRemapTableInfoV1, error) {
+	if err := checkLibSym("nvmlDeviceGetNvlinkRemapTableInfo_v1"); err != nil {
+		var zero NvlinkGetRemapTableInfoV1
+		return zero, err
+	}
+	out := slotDeviceGetNvlinkRemapTableInfo.get()
+	defer slotDeviceGetNvlinkRemapTableInfo.put(out)
+	if err := toError(fndeviceGetNvlinkRemapTableInfo(device, out), "nvmlDeviceGetNvlinkRemapTableInfo_v1"); err != nil {
+		var zero NvlinkGetRemapTableInfoV1
+		return zero, err
+	}
+	return *out, nil
+}
+
+var slotDeviceGetNvlinkRemapTableInfo outSlot[NvlinkGetRemapTableInfoV1]
 
 // deviceGetNvlinkSupportedBwModes gets the supported NvLink Reduced Bandwidth Modes of the device.
 //
@@ -10240,6 +10379,26 @@ func deviceIsMigDeviceHandle(device Device) (uint32, error) {
 
 var slotDeviceIsMigDeviceHandle outSlot[uint32]
 
+// deviceLockNvlinkRemapTable wraps nvmlDeviceLockNvlinkRemapTable_v1.
+//
+//   - device: in The identifier of the target device
+//   - remapTableLockInfo: in,out Reference to [NvlinkLockRemapTableV1] struct
+func deviceLockNvlinkRemapTable(device Device) (NvlinkLockRemapTableV1, error) {
+	if err := checkLibSym("nvmlDeviceLockNvlinkRemapTable_v1"); err != nil {
+		var zero NvlinkLockRemapTableV1
+		return zero, err
+	}
+	out := slotDeviceLockNvlinkRemapTable.get()
+	defer slotDeviceLockNvlinkRemapTable.put(out)
+	if err := toError(fndeviceLockNvlinkRemapTable(device, out), "nvmlDeviceLockNvlinkRemapTable_v1"); err != nil {
+		var zero NvlinkLockRemapTableV1
+		return zero, err
+	}
+	return *out, nil
+}
+
+var slotDeviceLockNvlinkRemapTable outSlot[NvlinkLockRemapTableV1]
+
 // DeviceModifyDrainState modifies the drain state of a GPU.
 //
 // This method forces a GPU to no longer accept new incoming requests. Any new NVML process will no longer see this GPU. Persistence mode for this GPU must be turned off before this call is made. Must be called as administrator. For Linux only.
@@ -11503,6 +11662,17 @@ func deviceSetNvlinkBwModeAsync(device Device, bSetBest uint32, bwMode uint32) (
 
 var slotDeviceSetNvlinkBwModeAsync outSlot[NvlinkSetBwModeAsyncV1]
 
+// deviceSetNvlinkNvleReady wraps nvmlDeviceSetNvlinkNvleReady_v1.
+//
+//   - device: in The identifier of the target device
+//   - setNvleReady: in Reference to [NvlinkSetNvleReadyV1] struct
+func deviceSetNvlinkNvleReady(device Device, setNvleReady *NvlinkSetNvleReadyV1) error {
+	if err := checkLibSym("nvmlDeviceSetNvlinkNvleReady_v1"); err != nil {
+		return err
+	}
+	return toError(fndeviceSetNvlinkNvleReady(device, setNvleReady), "nvmlDeviceSetNvlinkNvleReady_v1")
+}
+
 // deviceSetPersistenceMode sets the persistence mode for the device.
 //
 // For all products. For Linux only. Requires root/admin permissions.
@@ -11808,6 +11978,17 @@ func deviceSetVirtualizationMode(device Device, virtualMode GpuVirtualizationMod
 		return err
 	}
 	return toError(fndeviceSetVirtualizationMode(device, virtualMode), "nvmlDeviceSetVirtualizationMode")
+}
+
+// deviceSetupNvlinkNvleEncryptionKey wraps nvmlDeviceSetupNvlinkNvleEncryptionKey_v1.
+//
+//   - device: in The identifier of the target device
+//   - encryptionKey: in Reference to [NvlinkSetupNvleEncryptionKeyV1] struct
+func deviceSetupNvlinkNvleEncryptionKey(device Device, encryptionKey *NvlinkSetupNvleEncryptionKeyV1) error {
+	if err := checkLibSym("nvmlDeviceSetupNvlinkNvleEncryptionKey_v1"); err != nil {
+		return err
+	}
+	return toError(fndeviceSetupNvlinkNvleEncryptionKey(device, encryptionKey), "nvmlDeviceSetupNvlinkNvleEncryptionKey_v1")
 }
 
 // deviceValidateInforom reads the infoROM from the flash and verifies the checksums.
@@ -12124,18 +12305,11 @@ func eventSetGetContextData(set EventSet, params *EventSetGetContextDataV1) erro
 
 // eventSetGetContextInfo gets metadata for a context record from the most recent event returned by [EventSet.WaitV3].
 //
-// The returned metadata identifies the NVML public interpretation, the source-defined context payload
-// type, payload size, and payload format version. The raw payload for any context record can be
-// copied with [EventSet.ContextData] and decoded using the public operational event
-// schema or documentation for
-// [EventSetGetContextInfoV1]sourceEventContextType. When
-// nvmlGpuOperationalEventContextType names a type-specific accessor, callers may use that
-// accessor instead. Metadata is replaced by the next successful call to [EventSet.WaitV3]
-// on the same event set.
-//
-// For Turing &tm; or newer fully supported devices.
-//
+// The returned metadata identifies the NVML public interpretation, the source-defined context payload type, payload size, and payload format version. The raw payload for any context record can be copied with [EventSet.ContextData]. When nvmlGpuOperationalEventContextType names a type-specific accessor, callers may use that accessor instead. Metadata is replaced by the next successful call to [EventSet.WaitV3] on the same event set.
+// For Turing or newer fully supported devices.
 // For Linux only.
+//
+// See also: [EventSetGetContextInfoV1], [EventSet.ContextCount], [EventSet.ContextData]
 //
 //   - set: Event set previously used with [EventSet.WaitV3]
 //   - params: Context index and returned context metadata
@@ -13359,15 +13533,8 @@ func SetVgpuVersion(vgpuVersion *VgpuVersion) error {
 
 // Shutdown shuts down and cleanup NVML Library state.
 //
-// This will shut down and cleanup NVML Library state by releasing all device and
-// library resources previously allocated with [Init] or [InitWithFlags].
-// This should be called after all NVML work is done, and once for each call to
-// [Init] or [InitWithFlags].
-//
-// Complete shutdown will only occur when the reference count of all prior NVML
-// initializations reaches zero. No error will be reported if this is called
-// more times than [Init] or [InitWithFlags].
-//
+// This will shut down and cleanup NVML Library state by releasing all device and library resources previously allocated with [Init] or [InitWithFlags]. This should be called after all NVML work is done, and once for each call to [Init] or [InitWithFlags].
+// Complete shutdown will only occur when the reference count of all prior NVML initializations reaches zero. No error will be reported if this is called more times than [Init] or [InitWithFlags].
 // For all products.
 //
 // A nil error means the NVML Library was properly shut down.
@@ -13598,6 +13765,30 @@ func SystemGetConfComputeSettings(settings *SystemConfComputeSettings) error {
 		return err
 	}
 	return toError(fnSystemGetConfComputeSettings(settings), "nvmlSystemGetConfComputeSettings")
+}
+
+// SystemGetConfComputeSettingsV2 gets Conf Computing System Settings.
+//
+// For Hopper or newer fully supported devices. Supported on Linux, Windows TCC.
+//
+//   - settings: System CC settings
+//
+// A nil error means the query is success.
+//
+// Errors:
+//   - [ErrArgumentVersionMismatch]: If the provided version is invalid/unsupported
+//   - [ErrGpuIsLost]: If the target GPU has fallen off the bus or is otherwise inaccessible
+//   - [ErrInvalidArgument]: If device is invalid or counters is NULL
+//   - [ErrNotSupported]: If the device does not support this feature
+//   - [ErrUninitialized]: If the library has not been successfully initialized
+//   - [ErrUnknown]: On any unexpected error
+//
+// Wraps nvmlSystemGetConfComputeSettings_v2.
+func SystemGetConfComputeSettingsV2(settings *SystemConfComputeSettingsV2) error {
+	if err := checkLibSym("nvmlSystemGetConfComputeSettings_v2"); err != nil {
+		return err
+	}
+	return toError(fnSystemGetConfComputeSettingsV2(settings), "nvmlSystemGetConfComputeSettings_v2")
 }
 
 // SystemGetConfComputeState gets Conf Computing System State.
