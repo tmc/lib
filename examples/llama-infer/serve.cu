@@ -38,6 +38,9 @@ typedef unsigned char      iket_u8;
 #define IKET_POS_END          2u
 #define IKET_RANGE_PUSH_POP   2u
 #define IKET_PAYLOAD_NONE     0u
+#define IKET_PAYLOAD_I64      7u
+#define IKET_FLAG_SUBSTAGES   (1u << 0)
+#define IKET_FLAG_RING_WRAP   (1u << 1)
 
 struct iket_buffer_header {
     iket_u32 magic;
@@ -55,7 +58,7 @@ struct iket_buffer_header {
     iket_u32 cluster_dim_x;
     iket_u32 cluster_dim_y;
     iket_u32 cluster_dim_z;
-    iket_u32 reserved;
+    iket_u32 flags;
 };
 
 struct iket_warp_segment {
@@ -207,6 +210,8 @@ __device__ __forceinline__ void iket_emit_raw(
     iket_u16 event_id,
     iket_u8 pos,
     iket_u8 range_type,
+    iket_u8 payload_type,
+    iket_u64 payload,
     iket_u64 ts
 ) {
     iket_buffer_header* h = (iket_buffer_header*)prof;
@@ -228,11 +233,11 @@ __device__ __forceinline__ void iket_emit_raw(
     iket_raw_event* events_base = (iket_raw_event*)(segs + num_segs);
     iket_raw_event* ev = events_base + (iket_u64)seg_idx * max_ts + slot;
     const iket_u32 sealed = IKET_EVENT_SEAL_MASK | (iket_u32)range_type;
-    const iket_u32 meta_lo = (iket_u32)event_id | ((iket_u32)pos << 16) | ((iket_u32)IKET_PAYLOAD_NONE << 24);
+    const iket_u32 meta_lo = (iket_u32)event_id | ((iket_u32)pos << 16) | ((iket_u32)payload_type << 24);
     const iket_u64 word1 = (iket_u64)meta_lo | ((iket_u64)sealed << 32);
     ev->ts = ts;
     *((iket_u64*)ev + 1) = word1;
-    ev->payload = 0ull;
+    ev->payload = payload;
 }
 
 __device__ __forceinline__ void serve_iket_begin(iket_u16 id) {
@@ -244,15 +249,17 @@ __device__ __forceinline__ void serve_iket_begin(iket_u16 id) {
     const int first_lane = __ffs((int)mask) - 1;
     if (lane == (iket_u32)first_lane) {
         const iket_u64 ts = iket_now();
+        const iket_u64 gid = iket_gridid();
         iket_buffer_header* h = (iket_buffer_header*)p;
         iket_u32 warp_id = 0u, seg_idx = 0u;
         iket_warp_segment* seg = iket_locate_segment(h, &warp_id, &seg_idx);
         if (seg != nullptr) {
             iket_init_segment_meta(seg, warp_id);
+            seg->grid_id = gid;
             if (seg->warp_start_ts == 0ull || ts < seg->warp_start_ts) {
                 seg->warp_start_ts = ts;
             }
-            iket_emit_raw(p, id, IKET_POS_START, IKET_RANGE_PUSH_POP, ts);
+            iket_emit_raw(p, id, IKET_POS_START, IKET_RANGE_PUSH_POP, IKET_PAYLOAD_I64, gid, ts);
         }
     }
 }
@@ -266,7 +273,7 @@ __device__ __forceinline__ void serve_iket_end() {
     const int first_lane = __ffs((int)mask) - 1;
     if (lane == (iket_u32)first_lane) {
         const iket_u64 ts = iket_now();
-        iket_emit_raw(p, IKET_EVENT_POP, IKET_POS_END, IKET_RANGE_PUSH_POP, ts);
+        iket_emit_raw(p, IKET_EVENT_POP, IKET_POS_END, IKET_RANGE_PUSH_POP, IKET_PAYLOAD_NONE, 0ull, ts);
         iket_buffer_header* h = (iket_buffer_header*)p;
         iket_u32 warp_id = 0u, seg_idx = 0u;
         iket_warp_segment* seg = iket_locate_segment(h, &warp_id, &seg_idx);
@@ -280,7 +287,7 @@ __device__ __forceinline__ void serve_iket_sub_begin(iket_u16 id) {
     void* p = serve_iket_active_prof();
     if (p == nullptr) return;
     const iket_buffer_header* h = (const iket_buffer_header*)p;
-    if (iket_ldg_u32(&h->reserved) == 0u) return;
+    if ((iket_ldg_u32(&h->flags) & IKET_FLAG_SUBSTAGES) == 0u) return;
     serve_iket_begin(id);
 }
 
@@ -288,7 +295,7 @@ __device__ __forceinline__ void serve_iket_sub_end() {
     void* p = serve_iket_active_prof();
     if (p == nullptr) return;
     const iket_buffer_header* h = (const iket_buffer_header*)p;
-    if (iket_ldg_u32(&h->reserved) == 0u) return;
+    if ((iket_ldg_u32(&h->flags) & IKET_FLAG_SUBSTAGES) == 0u) return;
     serve_iket_end();
 }
 

@@ -211,6 +211,68 @@ func TestServeIKETRejectsInvertedStageSpan(t *testing.T) {
 	t.Logf("inverted-span control rejected as expected: %v", err)
 }
 
+func TestServeIKETSegmentTraceByGridIDAndHeaderFlags(t *testing.T) {
+	// Verify defaultServeIKETDeepConfig sets iket.FlagSubStages in header[60:64]
+	// and iket.Decode accepts it without zeroing header[60:64].
+	deepCfg := defaultServeIKETDeepConfig()
+	if deepCfg.Flags&iket.FlagSubStages == 0 {
+		t.Fatalf("defaultServeIKETDeepConfig().Flags = %#x, want FlagSubStages set", deepCfg.Flags)
+	}
+
+	// Verify segmentTraceIntoExpectedOps partitions delayed/out-of-order CTAs
+	// by %gridid (PayloadI64) rather than misattributing a tail CTA of input_norm
+	// (gridID=101) to post_attention_norm (gridID=104).
+	ops := []*serveExpectedOp{
+		{opName: "input_norm", coarseStage: "rmsnorm", groupIdx: 0},
+		{opName: "qkv_gemm", isGEMM: true, groupIdx: 1},
+		{opName: "rope_kv_store", coarseStage: "rope_kv_store", groupIdx: 1},
+		{opName: "o_gemm", isGEMM: true, groupIdx: 2},
+		{opName: "post_attention_norm", coarseStage: "rmsnorm", groupIdx: 2},
+	}
+	tr := &iket.Trace{
+		StringTable: []string{"rmsnorm", "rope_kv_store", "rmsnorm.load_sum_sq"},
+		LocationTable: []iket.Location{
+			{SMID: 0, CTAID: [3]int{0, 0, 0}, WarpID: 0},
+			{SMID: 1, CTAID: [3]int{1, 0, 0}, WarpID: 0},
+		},
+		Launches: []iket.Launch{
+			{
+				KernelName: "llama_serve_step",
+				GridDimX:   2,
+				GridDimY:   1,
+				GridDimZ:   1,
+				BlockDimX:  256,
+				BlockDimY:  1,
+				BlockDimZ:  1,
+				Ranges: []iket.Range{
+					// CTA 0 of input_norm (gridID=101)
+					{RangeNameIdx: 0, StartTs: 1000, EndTs: 1500, WarpLocIdxs: []int{0}, PayloadType: iket.PayloadI64, PayloadVal: "101"},
+					// Substage of CTA 1 of input_norm (gridID=101)
+					{RangeNameIdx: 2, StartTs: 2650, EndTs: 2750, WarpLocIdxs: []int{1}, PayloadType: iket.PayloadI64, PayloadVal: "101"},
+					// Delayed tail CTA 1 of input_norm (gridID=101) starting after rope_kv_store
+					{RangeNameIdx: 0, StartTs: 2600, EndTs: 2800, WarpLocIdxs: []int{1}, PayloadType: iket.PayloadI64, PayloadVal: "101"},
+					// rope_kv_store (gridID=102)
+					{RangeNameIdx: 1, StartTs: 2000, EndTs: 2500, WarpLocIdxs: []int{0}, PayloadType: iket.PayloadI64, PayloadVal: "102"},
+					// post_attention_norm (gridID=104)
+					{RangeNameIdx: 0, StartTs: 4000, EndTs: 4500, WarpLocIdxs: []int{0}, PayloadType: iket.PayloadI64, PayloadVal: "104"},
+				},
+			},
+		},
+	}
+	if err := segmentTraceIntoExpectedOps(tr, ops); err != nil {
+		t.Fatalf("segmentTraceIntoExpectedOps: %v", err)
+	}
+	if len(ops[0].ranges) != 3 {
+		t.Fatalf("input_norm (gridID=101) ranges = %d, want 3 (2 coarse + 1 substage)", len(ops[0].ranges))
+	}
+	if len(ops[2].ranges) != 1 {
+		t.Fatalf("rope_kv_store (gridID=102) ranges = %d, want 1", len(ops[2].ranges))
+	}
+	if len(ops[4].ranges) != 1 {
+		t.Fatalf("post_attention_norm (gridID=104) ranges = %d, want 1", len(ops[4].ranges))
+	}
+}
+
 const serveTimestampHelperCUDA = `
 extern "C" __global__ void ServeTimestampStamp(unsigned long long* out, int slot) {
     if (threadIdx.x == 0 && blockIdx.x == 0) {

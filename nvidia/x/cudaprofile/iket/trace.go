@@ -70,6 +70,7 @@ type LibExt struct {
 	Rank              int    `json:"rank,omitempty"`
 	LocationRanks     []int  `json:"locationRanks,omitempty"`
 	ToleranceNs       uint64 `json:"toleranceNs,omitempty"`
+	Flags             uint32 `json:"flags,omitempty"`
 }
 
 // Meta holds top-level format version metadata emitted by CUTLASS run-iket.
@@ -94,6 +95,7 @@ type Trace struct {
 	GraphLaunches     map[string][]Launch `json:"graphLaunches,omitempty"`
 	XLib              *LibExt             `json:"x-lib,omitempty"`
 	TimerResolutionNs uint64              `json:"-"`
+	Flags             uint32              `json:"-"`
 }
 
 // Location identifies a hardware (SM, TPC, GPC, CTA 3D coordinate, warp)

@@ -3,6 +3,7 @@ package iket_test
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -1249,4 +1250,104 @@ extern "C" __global__ void iket_native_wl_kernel(unsigned char* prof) {
 	}
 	t.Logf("GPU pass-after verified: WarpLifetime [%d, %d] strictly encloses inner_work range [%d, %d] (lead=%dns, span=%dns, tail=%dns)",
 		wl.StartTs, wl.EndTs, r.StartTs, r.EndTs, r.StartTs-wl.StartTs, r.EndTs-r.StartTs, wl.EndTs-r.EndTs)
+}
+
+func TestHeaderFlagsAndLiveConsumerValidation(t *testing.T) {
+	cfg := iket.Config{
+		Grid:             [3]int{1, 1, 1},
+		Block:            [3]int{32, 1, 1},
+		MaxEventsPerWarp: 8,
+		Flags:            iket.FlagSubStages | iket.FlagRingWrap,
+	}
+	info := iket.LaunchInfo{
+		KernelName: "flag_test_kernel",
+		Grid:       [3]int{1, 1, 1},
+		Block:      [3]int{32, 1, 1},
+		Names:      map[uint16]string{1: "stage_a", 2: "stage_a.sub"},
+	}
+	buf, err := iket.NewBuffer(cfg)
+	if err != nil {
+		t.Fatalf("NewBuffer(Flags=%#x): %v", cfg.Flags, err)
+	}
+	if gotFlags := binary.LittleEndian.Uint32(buf[60:64]); gotFlags != cfg.Flags {
+		t.Fatalf("buf[60:64] = %#x, want %#x", gotFlags, cfg.Flags)
+	}
+
+	// Populate one warp segment with a push/pop pair so Decode and LiveConsumer.Poll have sealed events.
+	le := binary.LittleEndian
+	segOff := 64
+	le.PutUint32(buf[segOff+0:], 2) // used = 2
+	le.PutUint32(buf[segOff+8:], 1) // sm_id + 1
+	le.PutUint64(buf[segOff+48:], 77)
+	le.PutUint64(buf[segOff+56:], 1000)
+	le.PutUint64(buf[segOff+64:], 2000)
+
+	evBase := 64 + 72
+	// Event 0: push stage_a at ts=1100
+	le.PutUint64(buf[evBase+0:], 1100)
+	le.PutUint16(buf[evBase+8:], 1)
+	buf[evBase+10] = uint8(iket.EventPosStart)
+	buf[evBase+11] = uint8(iket.PayloadNone)
+	le.PutUint32(buf[evBase+12:], 0x4c414500|uint32(iket.RangePushPop))
+	// Event 1: pop at ts=1900
+	ev1 := evBase + 24
+	le.PutUint64(buf[ev1+0:], 1900)
+	le.PutUint16(buf[ev1+8:], iket.EventPop)
+	buf[ev1+10] = uint8(iket.EventPosEnd)
+	buf[ev1+11] = uint8(iket.PayloadNone)
+	le.PutUint32(buf[ev1+12:], 0x4c414500|uint32(iket.RangePushPop))
+
+	for _, flagVal := range []uint32{
+		0,
+		iket.FlagSubStages,
+		iket.FlagRingWrap,
+		iket.FlagSubStages | iket.FlagRingWrap,
+	} {
+		le.PutUint32(buf[60:64], flagVal)
+		tr, err := iket.Decode(buf, info)
+		if err != nil {
+			t.Fatalf("Decode(flags=%#x): %v", flagVal, err)
+		}
+		if tr.Flags != flagVal {
+			t.Errorf("Decode(flags=%#x) tr.Flags = %#x, want %#x", flagVal, tr.Flags, flagVal)
+		}
+
+		lc, err := iket.NewLiveConsumer(cfg, info)
+		if err != nil {
+			t.Fatalf("NewLiveConsumer: %v", err)
+		}
+		ranges, _, _, err := lc.Poll(buf)
+		if err != nil {
+			t.Fatalf("LiveConsumer.Poll(flags=%#x): %v", flagVal, err)
+		}
+		if len(ranges) != 1 {
+			t.Fatalf("LiveConsumer.Poll(flags=%#x) len(ranges) = %d, want 1", flagVal, len(ranges))
+		}
+		if snap := lc.Trace(); snap.Flags != flagVal {
+			t.Errorf("LiveConsumer.Trace().Flags = %#x, want %#x", snap.Flags, flagVal)
+		}
+	}
+
+	// Negative / mutant controls: unknown flag bits must be rejected by NewBuffer, Decode, and LiveConsumer.Poll.
+	for _, badFlags := range []uint32{1 << 2, 0x80, 0xffff0000} {
+		if _, err := iket.NewBuffer(iket.Config{
+			Grid:             [3]int{1, 1, 1},
+			Block:            [3]int{32, 1, 1},
+			MaxEventsPerWarp: 8,
+			Flags:            badFlags,
+		}); err == nil {
+			t.Fatalf("NewBuffer(badFlags=%#x) succeeded, want error", badFlags)
+		}
+		le.PutUint32(buf[60:64], badFlags)
+		if _, err := iket.Decode(buf, info); err == nil {
+			t.Fatalf("Decode(badFlags=%#x) succeeded, want error", badFlags)
+		}
+		lc, err := iket.NewLiveConsumer(cfg, info)
+		if err != nil {
+			t.Fatalf("NewLiveConsumer: %v", err)
+		}
+		if _, _, _, err := lc.Poll(buf); err == nil {
+			t.Fatalf("LiveConsumer.Poll(badFlags=%#x) succeeded, want error", badFlags)
+		}
+	}
 }

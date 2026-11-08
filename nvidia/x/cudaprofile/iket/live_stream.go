@@ -92,6 +92,7 @@ type LiveConsumer struct {
 	launch      Launch
 	nextRangeID int
 	seenGridID  bool
+	flags       uint32
 }
 
 // IKETLiveConsumer is an alias for [LiveConsumer].
@@ -230,9 +231,11 @@ func (lc *LiveConsumer) validateBuffer(b []byte) error {
 	if v := le.Uint32(b[4:]); v != Version {
 		return fmt.Errorf("iket: unsupported version %d", v)
 	}
-	if r := le.Uint32(b[60:]); r != 0 {
-		return fmt.Errorf("iket: non-zero reserved header field %#x", r)
+	flags := le.Uint32(b[60:])
+	if flags&^ValidFlagsMask != 0 {
+		return fmt.Errorf("iket: unknown header flags %#x (valid mask %#x)", flags, ValidFlagsMask)
 	}
+	lc.flags = flags
 	numSegments := int(le.Uint32(b[8:]))
 	maxEvents := int(le.Uint32(b[12:]))
 	if numSegments != lc.numSegments || maxEvents != lc.maxEvents {
@@ -582,12 +585,17 @@ func (lc *LiveConsumer) Trace() *Trace {
 	l.Markers = mkrs
 	l.WarpLifetimes = wls
 
-	return &Trace{
+	tr := &Trace{
 		Meta:          &Meta{Version: Version},
 		StringTable:   st,
 		LocationTable: lt,
 		Launches:      []Launch{l},
+		Flags:         lc.flags,
 	}
+	if lc.flags != 0 {
+		tr.XLib = &LibExt{Flags: lc.flags}
+	}
+	return tr
 }
 
 // DrainAndReset polls any remaining sealed events across all warp segments,

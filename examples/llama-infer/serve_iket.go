@@ -4,7 +4,6 @@ package main
 
 import (
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -12,6 +11,7 @@ import (
 	"math"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unsafe"
@@ -109,13 +109,16 @@ func isServeCoarseStageName(name string) bool {
 
 func defaultServeIKETConfig() iket.Config {
 	maxEvents := 512
+	var flags uint32
 	if os.Getenv("LLAMA_SERVE_IKET_SUBSTAGES") == "1" || os.Getenv("LLAMA_SERVE_IKET_OTLP_OUT") != "" {
 		maxEvents = 2048
+		flags |= iket.FlagSubStages
 	}
 	return iket.Config{
 		Grid:             [3]int{4, 2, 1},
 		Block:            [3]int{1024, 1, 1},
 		MaxEventsPerWarp: maxEvents,
+		Flags:            flags,
 	}
 }
 
@@ -124,6 +127,7 @@ func defaultServeIKETDeepConfig() iket.Config {
 		Grid:             [3]int{4, 2, 1},
 		Block:            [3]int{1024, 1, 1},
 		MaxEventsPerWarp: 2048,
+		Flags:            iket.FlagSubStages,
 	}
 }
 
@@ -141,11 +145,19 @@ func compileServeKernels(dev *cuda.Device, disableIKET bool) (*nvrtcx.CompiledMo
 }
 
 type serveIKET struct {
+	mod            *cuda.Module
 	cfg            iket.Config
 	subStages      bool
+	ringSize       int
+	ringHead       int
+	ringCount      int
+	lastSlot       int
 	devBuf         cudamem.Slice[byte]
+	devRing        []cudamem.Slice[byte]
 	hostInit       []byte
 	hostDrain      []byte
+	hostRing       [][]byte
+	liveConsumers  []*iket.LiveConsumer
 	otlpOut        string
 	traceID        string
 	sessionSpanID  string
@@ -164,18 +176,34 @@ func setServeIKETProfGlobal(mod *cuda.Module, prof driver.DevicePtr) error {
 	})
 }
 
+func defaultServeIKETRingSize() int {
+	if s := strings.TrimSpace(os.Getenv("LLAMA_SERVE_IKET_RING")); s != "" {
+		if n, err := strconv.Atoi(s); err == nil && n > 0 {
+			return n
+		}
+	}
+	return 1
+}
+
 func (s *serveStep) enableIKET(cfg iket.Config) error {
 	subStages := os.Getenv("LLAMA_SERVE_IKET_SUBSTAGES") == "1" || os.Getenv("LLAMA_SERVE_IKET_OTLP_OUT") != ""
-	return s.enableIKETWithOptions(cfg, subStages)
+	return s.enableIKETRing(cfg, subStages, defaultServeIKETRingSize())
 }
 
 func (s *serveStep) enableIKETSubStages(cfg iket.Config) error {
-	return s.enableIKETWithOptions(cfg, true)
+	return s.enableIKETRing(cfg, true, defaultServeIKETRingSize())
 }
 
 func (s *serveStep) enableIKETWithOptions(cfg iket.Config, subStages bool) error {
+	return s.enableIKETRing(cfg, subStages, defaultServeIKETRingSize())
+}
+
+func (s *serveStep) enableIKETRing(cfg iket.Config, subStages bool, ringSize int) error {
 	if s == nil || s.mod == nil || s.arena == nil {
 		return errors.New("serve step: uninitialized step")
+	}
+	if ringSize <= 0 {
+		ringSize = 1
 	}
 	if cfg.Grid == ([3]int{}) {
 		cfg.Grid = [3]int{4, 2, 1}
@@ -189,36 +217,64 @@ func (s *serveStep) enableIKETWithOptions(cfg iket.Config, subStages bool) error
 	if subStages && cfg.MaxEventsPerWarp < 2048 {
 		cfg.MaxEventsPerWarp = 2048
 	}
+	if subStages {
+		cfg.Flags |= iket.FlagSubStages
+	}
+	if ringSize > 1 {
+		cfg.Flags |= iket.FlagRingWrap
+	}
 	raw, err := iket.NewBuffer(cfg)
 	if err != nil {
 		return fmt.Errorf("serve iket buffer: %w", err)
 	}
-	devBuf := cudamem.AllocIn[byte](s.arena, "serve-iket-buffer", len(raw))
-	if err := s.arena.Err(); err != nil {
-		return fmt.Errorf("serve iket device alloc: %w", err)
-	}
 	hostInit := make([]byte, len(raw))
 	copy(hostInit, raw)
-	if subStages {
-		// Header byte offset 60 is the u32 reserved field read by serve_iket_sub_enabled() in serve.cu.
-		binary.LittleEndian.PutUint32(hostInit[60:64], 1)
+
+	devRing := make([]cudamem.Slice[byte], ringSize)
+	hostRing := make([][]byte, ringSize)
+	liveConsumers := make([]*iket.LiveConsumer, ringSize)
+	info := iket.LaunchInfo{
+		KernelName: "llama_serve_step",
+		Grid:       cfg.Grid,
+		Block:      cfg.Block,
+		Names:      serveIKETStageNames(),
 	}
-	hostDrain := make([]byte, len(raw))
-	if err := devBuf.CopyFromHost(hostInit); err != nil {
-		return fmt.Errorf("serve iket device init: %w", err)
+	for i := range ringSize {
+		bufName := "serve-iket-buffer"
+		if ringSize > 1 {
+			bufName = fmt.Sprintf("serve-iket-buffer-%d", i)
+		}
+		devRing[i] = cudamem.AllocIn[byte](s.arena, bufName, len(raw))
+		if err := s.arena.Err(); err != nil {
+			return fmt.Errorf("serve iket device alloc[%d]: %w", i, err)
+		}
+		if err := devRing[i].CopyFromHost(hostInit); err != nil {
+			return fmt.Errorf("serve iket device init[%d]: %w", i, err)
+		}
+		hostRing[i] = make([]byte, len(raw))
+		lc, err := iket.NewLiveConsumer(cfg, info)
+		if err != nil {
+			return fmt.Errorf("serve iket live consumer[%d]: %w", i, err)
+		}
+		liveConsumers[i] = lc
 	}
-	if err := setServeIKETProfGlobal(s.mod, devBuf.Ptr()); err != nil {
+	if err := setServeIKETProfGlobal(s.mod, devRing[0].Ptr()); err != nil {
 		return fmt.Errorf("serve iket set global: %w", err)
 	}
 	nowNano := time.Now().UnixNano()
 	traceID := deriveServeHexID(fmt.Sprintf("llama-infer-trace:%d:%d", os.Getpid(), nowNano), 16)
 	sessionID := deriveServeHexID(fmt.Sprintf("llama-infer-session:%s", traceID), 8)
 	s.iket = &serveIKET{
+		mod:           s.mod,
 		cfg:           cfg,
 		subStages:     subStages,
-		devBuf:        devBuf,
+		ringSize:      ringSize,
+		devBuf:        devRing[0],
+		devRing:       devRing,
 		hostInit:      hostInit,
-		hostDrain:     hostDrain,
+		hostDrain:     hostRing[0],
+		hostRing:      hostRing,
+		liveConsumers: liveConsumers,
 		otlpOut:       strings.TrimSpace(os.Getenv("LLAMA_SERVE_IKET_OTLP_OUT")),
 		traceID:       traceID,
 		sessionSpanID: sessionID,
@@ -238,33 +294,99 @@ func (ik *serveIKET) resetAsync(stream *cuda.Stream) error {
 	if ik == nil {
 		return nil
 	}
-	return ik.devBuf.CopyFromHostAsync(ik.hostInit, stream)
+	slot := 0
+	if ik.ringSize > 1 {
+		slot = ik.ringHead % ik.ringSize
+		ik.ringHead = (slot + 1) % ik.ringSize
+	}
+	ik.lastSlot = slot
+	ik.ringCount++
+	ik.devBuf = ik.devRing[slot]
+	ik.hostDrain = ik.hostRing[slot]
+	if err := ik.devBuf.CopyFromHostAsync(ik.hostInit, stream); err != nil {
+		return err
+	}
+	if ik.ringSize > 1 && ik.mod != nil {
+		return setServeIKETProfGlobal(ik.mod, ik.devBuf.Ptr())
+	}
+	return nil
 }
 
 func (s *serveStep) drainIKET(kernelName string) (*iket.Trace, error) {
 	if s == nil || s.iket == nil {
 		return nil, errors.New("serve step: iket is not enabled")
 	}
+	slot := s.iket.lastSlot
+	return s.drainIKETSlot(slot, kernelName)
+}
+
+func (s *serveStep) drainIKETSlot(slot int, kernelName string) (*iket.Trace, error) {
+	if s == nil || s.iket == nil {
+		return nil, errors.New("serve step: iket is not enabled")
+	}
+	if slot < 0 || slot >= len(s.iket.devRing) {
+		return nil, fmt.Errorf("serve iket: slot %d out of range [0, %d)", slot, len(s.iket.devRing))
+	}
+	devBuf := s.iket.devRing[slot]
+	hostDrain := s.iket.hostRing[slot]
 	err := s.dev.WithContext(func() error {
-		return s.iket.devBuf.CopyToHost(s.iket.hostDrain)
+		return devBuf.CopyToHost(hostDrain)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("serve iket copy to host: %w", err)
 	}
-	// Clear the sub-stage gate flag at header[60:64] before iket.Decode validates header reserved == 0.
-	if len(s.iket.hostDrain) >= 64 {
-		binary.LittleEndian.PutUint32(s.iket.hostDrain[60:64], 0)
-	}
+	s.iket.hostDrain = hostDrain
 	name := kernelName
 	if name == "" {
 		name = "llama_serve_step"
 	}
-	return iket.Decode(s.iket.hostDrain, iket.LaunchInfo{
+	return iket.Decode(hostDrain, iket.LaunchInfo{
 		KernelName: name,
 		Grid:       s.iket.cfg.Grid,
 		Block:      s.iket.cfg.Block,
 		Names:      serveIKETStageNames(),
 	})
+}
+
+func (s *serveStep) drainIKETRing(kernelName string) ([]*iket.Trace, error) {
+	if s == nil || s.iket == nil {
+		return nil, errors.New("serve step: iket is not enabled")
+	}
+	n := min(s.iket.ringCount, s.iket.ringSize)
+	if n == 0 {
+		n = 1
+	}
+	startSlot := 0
+	if s.iket.ringCount > s.iket.ringSize && s.iket.ringSize > 1 {
+		startSlot = s.iket.ringHead % s.iket.ringSize
+	}
+	traces := make([]*iket.Trace, 0, n)
+	for i := range n {
+		slot := (startSlot + i) % max(s.iket.ringSize, 1)
+		tr, err := s.drainIKETSlot(slot, kernelName)
+		if err != nil {
+			return nil, err
+		}
+		traces = append(traces, tr)
+	}
+	return traces, nil
+}
+
+func (s *serveStep) pollIKETSlot(slot int) ([]iket.Range, []iket.Marker, []iket.WarpLifetime, error) {
+	if s == nil || s.iket == nil {
+		return nil, nil, nil, errors.New("serve step: iket is not enabled")
+	}
+	if slot < 0 || slot >= len(s.iket.devRing) {
+		return nil, nil, nil, fmt.Errorf("serve iket: slot %d out of range [0, %d)", slot, len(s.iket.devRing))
+	}
+	devBuf := s.iket.devRing[slot]
+	hostDrain := s.iket.hostRing[slot]
+	if err := s.dev.WithContext(func() error {
+		return devBuf.CopyToHost(hostDrain)
+	}); err != nil {
+		return nil, nil, nil, fmt.Errorf("serve iket copy to host: %w", err)
+	}
+	return s.iket.liveConsumers[slot].Poll(hostDrain)
 }
 
 func serveIKETToOTLP(
@@ -419,6 +541,15 @@ func (s *serveStep) expectedStepOps(sh serveShape) []*serveExpectedOp {
 	return ops
 }
 
+func rangeGridID(r iket.Range) int64 {
+	if (r.PayloadType == iket.PayloadI64 || r.PayloadType == iket.PayloadUI32 || r.PayloadType == iket.PayloadI32) && !r.PayloadVal.IsZero() {
+		if gid, err := strconv.ParseInt(string(r.PayloadVal), 10, 64); err == nil && gid != 0 {
+			return gid
+		}
+	}
+	return 0
+}
+
 func segmentTraceIntoExpectedOps(tr *iket.Trace, ops []*serveExpectedOp) error {
 	if tr == nil || len(tr.Launches) == 0 {
 		return errors.New("serve iket: empty trace")
@@ -444,6 +575,7 @@ func segmentTraceIntoExpectedOps(tr *iket.Trace, ops []*serveExpectedOp) error {
 	type indexedRange struct {
 		r         iket.Range
 		stageName string
+		gridID    int64
 	}
 	var coarseRanges []indexedRange
 	var subRanges []indexedRange
@@ -455,10 +587,11 @@ func segmentTraceIntoExpectedOps(tr *iket.Trace, ops []*serveExpectedOp) error {
 		if r.RangeNameIdx >= 0 && r.RangeNameIdx < len(tr.StringTable) {
 			name = tr.StringTable[r.RangeNameIdx]
 		}
+		ir := indexedRange{r: r, stageName: name, gridID: rangeGridID(r)}
 		if isServeCoarseStageName(name) || !strings.Contains(name, ".") {
-			coarseRanges = append(coarseRanges, indexedRange{r: r, stageName: name})
+			coarseRanges = append(coarseRanges, ir)
 		} else {
-			subRanges = append(subRanges, indexedRange{r: r, stageName: name})
+			subRanges = append(subRanges, ir)
 		}
 	}
 
@@ -474,9 +607,108 @@ func segmentTraceIntoExpectedOps(tr *iket.Trace, ops []*serveExpectedOp) error {
 		opIdx int
 	}
 	byWarpCoarse := make(map[int][]coarseAssignment)
+	opByGridID := make(map[int64]int)
+
+	recordCoarseRange := func(matched int, cr indexedRange) {
+		cop := customOps[matched]
+		cop.ranges = append(cop.ranges, cr.r)
+		if cop.minStartTick == 0 || cr.r.StartTs < cop.minStartTick {
+			cop.minStartTick = cr.r.StartTs
+		}
+		if cr.r.EndTs > cop.maxEndTick {
+			cop.maxEndTick = cr.r.EndTs
+		}
+		for _, locIdx := range cr.r.WarpLocIdxs {
+			byWarpCoarse[locIdx] = append(byWarpCoarse[locIdx], coarseAssignment{
+				r:     cr.r,
+				opIdx: matched,
+			})
+		}
+	}
+
+	// Group coarse ranges that carry a hardware %gridid by (gridID, stageName)
+	// so all warps/CTAs of the same kernel launch stay bundled together even when
+	// tail CTAs start after a subsequent launch begins.
+	type launchKey struct {
+		gridID    int64
+		stageName string
+	}
+	type launchBundle struct {
+		key        launchKey
+		minStartTs uint64
+		ranges     []indexedRange
+	}
+	bundleByKey := make(map[launchKey]*launchBundle)
+	var bundles []*launchBundle
+	var unbundled []indexedRange
+
+	for _, cr := range coarseRanges {
+		if cr.gridID != 0 {
+			lk := launchKey{gridID: cr.gridID, stageName: cr.stageName}
+			b, ok := bundleByKey[lk]
+			if !ok {
+				b = &launchBundle{key: lk, minStartTs: cr.r.StartTs}
+				bundleByKey[lk] = b
+				bundles = append(bundles, b)
+			} else if cr.r.StartTs < b.minStartTs {
+				b.minStartTs = cr.r.StartTs
+			}
+			b.ranges = append(b.ranges, cr)
+		} else {
+			unbundled = append(unbundled, cr)
+		}
+	}
+
+	if len(bundles) > 0 {
+		sort.Slice(bundles, func(i, j int) bool {
+			if bundles[i].minStartTs != bundles[j].minStartTs {
+				return bundles[i].minStartTs < bundles[j].minStartTs
+			}
+			return bundles[i].key.gridID < bundles[j].key.gridID
+		})
+		usedOp := make([]bool, len(customOps))
+		curOp := 0
+		for _, b := range bundles {
+			matched := -1
+			curGroup := customOps[curOp].groupIdx
+			for k := range customOps {
+				if !usedOp[k] && customOps[k].groupIdx == curGroup && customOps[k].coarseStage == b.key.stageName {
+					matched = k
+					break
+				}
+			}
+			if matched < 0 {
+				for k := curOp; k < len(customOps); k++ {
+					if !usedOp[k] && customOps[k].coarseStage == b.key.stageName {
+						matched = k
+						break
+					}
+				}
+			}
+			if matched < 0 {
+				for k := range customOps {
+					if customOps[k].coarseStage == b.key.stageName {
+						matched = k
+						break
+					}
+				}
+			}
+			if matched < 0 {
+				matched = curOp
+			}
+			usedOp[matched] = true
+			if matched > curOp {
+				curOp = matched
+			}
+			opByGridID[b.key.gridID] = matched
+			for _, cr := range b.ranges {
+				recordCoarseRange(matched, cr)
+			}
+		}
+	}
 
 	curOp := 0
-	for _, cr := range coarseRanges {
+	for _, cr := range unbundled {
 		matched := -1
 		curGroup := customOps[curOp].groupIdx
 		// First check within the current inter-GEMM group (where stage names are unique).
@@ -501,26 +733,18 @@ func segmentTraceIntoExpectedOps(tr *iket.Trace, ops []*serveExpectedOp) error {
 		if matched > curOp {
 			curOp = matched
 		}
-		cop := customOps[matched]
-		cop.ranges = append(cop.ranges, cr.r)
-		if cop.minStartTick == 0 || cr.r.StartTs < cop.minStartTick {
-			cop.minStartTick = cr.r.StartTs
-		}
-		if cr.r.EndTs > cop.maxEndTick {
-			cop.maxEndTick = cr.r.EndTs
-		}
-		for _, locIdx := range cr.r.WarpLocIdxs {
-			byWarpCoarse[locIdx] = append(byWarpCoarse[locIdx], coarseAssignment{
-				r:     cr.r,
-				opIdx: matched,
-			})
-		}
+		recordCoarseRange(matched, cr)
 	}
 
-	// Assign each fine sub-stage range to the custom kernel op of its enclosing coarse range on the same warp.
+	// Assign each fine sub-stage range to the custom kernel op of its launch %gridid or enclosing coarse range on the same warp.
 	for _, sr := range subRanges {
 		assigned := -1
-		if len(sr.r.WarpLocIdxs) > 0 {
+		if sr.gridID != 0 {
+			if opIdx, ok := opByGridID[sr.gridID]; ok {
+				assigned = opIdx
+			}
+		}
+		if assigned < 0 && len(sr.r.WarpLocIdxs) > 0 {
 			locIdx := sr.r.WarpLocIdxs[0]
 			var bestSpan uint64 = math.MaxUint64
 			for _, cand := range byWarpCoarse[locIdx] {

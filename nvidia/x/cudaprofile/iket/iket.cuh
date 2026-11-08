@@ -68,6 +68,11 @@ typedef signed char        iket_i8;
 #define IKET_PAYLOAD_FP64      14u
 #define IKET_PAYLOAD_POINTER   15u
 
+// iket_buffer_header.flags bitmask values.
+#define IKET_FLAG_SUBSTAGES    (1u << 0)
+#define IKET_FLAG_RING_WRAP    (1u << 1)
+#define IKET_VALID_FLAGS_MASK  (IKET_FLAG_SUBSTAGES | IKET_FLAG_RING_WRAP)
+
 // iket_buffer_header (64 bytes, 8-byte aligned) sits at offset 0 of the buffer.
 struct iket_buffer_header {
     iket_u32 magic;            // 0: IKET_MAGIC
@@ -85,7 +90,10 @@ struct iket_buffer_header {
     iket_u32 cluster_dim_x;    // 48: CTAs per cluster along X (default 1)
     iket_u32 cluster_dim_y;    // 52: CTAs per cluster along Y (default 1)
     iket_u32 cluster_dim_z;    // 56: CTAs per cluster along Z (default 1)
-    iket_u32 reserved;         // 60: must be 0
+    union {
+        iket_u32 flags;        // 60: IKET_FLAG_* bitmask (subset of IKET_VALID_FLAGS_MASK)
+        iket_u32 reserved;     // 60: legacy alias for flags
+    };
 };
 
 // iket_warp_segment (72 bytes, 8-byte aligned) describes one warp's event log.

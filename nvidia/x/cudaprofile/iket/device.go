@@ -41,6 +41,14 @@ const (
 	// MaxClusterSelect is the maximum cluster count per dimension before
 	// device-side cluster selection falls back or clamps.
 	MaxClusterSelect = 16
+	// FlagSubStages enables fine-grained nested sub-stage instrumentation in
+	// iket_buffer_header.flags (offset 60).
+	FlagSubStages uint32 = 1 << 0
+	// FlagRingWrap enables multi-step ring-buffer slot wrap mode in
+	// iket_buffer_header.flags (offset 60).
+	FlagRingWrap uint32 = 1 << 1
+	// ValidFlagsMask is the bitmask of all defined iket_buffer_header.flags bits.
+	ValidFlagsMask uint32 = FlagSubStages | FlagRingWrap
 )
 
 const (
@@ -207,9 +215,15 @@ type Config struct {
 	// EnabledCluster optionally restricts device recording to a single cluster
 	// coordinate (falling back to (0, 0, 0) if out of range of the launch).
 	EnabledCluster *[3]int
+	// Flags is an optional bitmask of FlagSubStages / FlagRingWrap written to
+	// iket_buffer_header.flags at offset 60.
+	Flags uint32
 }
 
 func (c Config) resolve() (numSegments, maxEvents, warpsPerBlock int, grid, cluster [3]int, err error) {
+	if c.Flags&^ValidFlagsMask != 0 {
+		return 0, 0, 0, [3]int{}, [3]int{}, fmt.Errorf("iket: unsupported header flags %#x (valid mask %#x)", c.Flags, ValidFlagsMask)
+	}
 	maxEvents = c.MaxEventsPerWarp
 	if maxEvents == 0 {
 		maxEvents = DefaultMaxTimestamps
@@ -305,6 +319,7 @@ func NewBuffer(c Config) ([]byte, error) {
 	le.PutUint32(b[48:], uint32(cluster[0]))
 	le.PutUint32(b[52:], uint32(cluster[1]))
 	le.PutUint32(b[56:], uint32(cluster[2]))
+	le.PutUint32(b[60:], c.Flags)
 	return b, nil
 }
 
@@ -338,8 +353,9 @@ func Decode(b []byte, info LaunchInfo) (*Trace, error) {
 	if v := le.Uint32(b[4:]); v != Version {
 		return nil, fmt.Errorf("iket: unsupported version %d", v)
 	}
-	if r := le.Uint32(b[60:]); r != 0 {
-		return nil, fmt.Errorf("iket: non-zero reserved header field %#x", r)
+	flags := le.Uint32(b[60:])
+	if flags&^ValidFlagsMask != 0 {
+		return nil, fmt.Errorf("iket: unknown header flags %#x (valid mask %#x)", flags, ValidFlagsMask)
 	}
 	numSegments := int(le.Uint32(b[8:]))
 	maxEvents := int(le.Uint32(b[12:]))
@@ -734,6 +750,10 @@ func Decode(b []byte, info LaunchInfo) (*Trace, error) {
 		StringTable:   stringTable,
 		LocationTable: locTable,
 		Launches:      []Launch{launch},
+		Flags:         flags,
+	}
+	if flags != 0 {
+		it.XLib = &LibExt{Flags: flags}
 	}
 
 	if totalDropped > 0 {
