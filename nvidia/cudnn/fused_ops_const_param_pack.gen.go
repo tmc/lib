@@ -10,6 +10,9 @@ import (
 //
 // The type of the descriptor is indicated by the enum value of paramLabel input.
 //
+//   - paramLabel: Input. Several types of descriptors can be retrieved by this getter function. The param input points to the descriptor itself, and this input indicates the type of the descriptor pointed to by the param input. The [FusedOpsConstParamLabel] enumerant type enables the selection of the type of the descriptor. Refer to the param description below
+//   - param: Input. Data pointer to the host memory associated with the descriptor that should be retrieved. The type of this descriptor depends on the value of paramLabel. For the given paramLabel, if the associated value inside the constPack is set to NULL or by default NULL, then cuDNN will copy the value or the opaque structure in the constPack to the host memory buffer pointed to by param. For more information, refer to the table in [FusedOpsConstParamLabel]
+//
 // A nil error means the descriptor values are retrieved successfully.
 //
 // Errors:

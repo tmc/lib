@@ -201,6 +201,10 @@
       "sha256": "f8719c2561284c738247916a2463b0cf26e255381dd648d9829b7fe0057fa77a"
     },
     {
+      "path": "pinned/cupti/cuda-12.2/generated_nvtx_meta.h",
+      "sha256": "6076ff443f20dece26f0f267ed9d309f1bd41daae5ec13805f9003afe04bdc72"
+    },
+    {
       "path": "pinned/cupti/cuda-12.3/cupti.h",
       "sha256": "2645720064c8318cf09bad9d7d5a9ab379cc7082e180ffd6773e9f878fcd103d"
     },
@@ -271,6 +275,10 @@
     {
       "path": "pinned/cupti/cuda-12.3/generated_cuda_runtime_api_meta.h",
       "sha256": "1eb6a4cbf85a004b5ef8c1e8ef33295ff4f8b7f546832eacdd0b74856d4b17fc"
+    },
+    {
+      "path": "pinned/cupti/cuda-12.3/generated_nvtx_meta.h",
+      "sha256": "6076ff443f20dece26f0f267ed9d309f1bd41daae5ec13805f9003afe04bdc72"
     },
     {
       "path": "pinned/cupti/cuda-12.4/cupti.h",
@@ -345,6 +353,10 @@
       "sha256": "0fc09b00ddfe8cbb85d8a19fb011d71042d280bf762ab500883bee81613c07c3"
     },
     {
+      "path": "pinned/cupti/cuda-12.4/generated_nvtx_meta.h",
+      "sha256": "6076ff443f20dece26f0f267ed9d309f1bd41daae5ec13805f9003afe04bdc72"
+    },
+    {
       "path": "pinned/cupti/cuda-12.5/cupti.h",
       "sha256": "2645720064c8318cf09bad9d7d5a9ab379cc7082e180ffd6773e9f878fcd103d"
     },
@@ -415,6 +427,10 @@
     {
       "path": "pinned/cupti/cuda-12.5/generated_cuda_runtime_api_meta.h",
       "sha256": "ac39de4dbaaf25b732863007653e23aef10c6c16ee66eead2ce6b356973e0b4b"
+    },
+    {
+      "path": "pinned/cupti/cuda-12.5/generated_nvtx_meta.h",
+      "sha256": "6076ff443f20dece26f0f267ed9d309f1bd41daae5ec13805f9003afe04bdc72"
     },
     {
       "path": "pinned/cupti/cuda-12.6/cupti.h",
@@ -501,6 +517,10 @@
       "sha256": "ac39de4dbaaf25b732863007653e23aef10c6c16ee66eead2ce6b356973e0b4b"
     },
     {
+      "path": "pinned/cupti/cuda-12.6/generated_nvtx_meta.h",
+      "sha256": "6076ff443f20dece26f0f267ed9d309f1bd41daae5ec13805f9003afe04bdc72"
+    },
+    {
       "path": "pinned/cupti/cuda-12.8/cupti.h",
       "sha256": "2645720064c8318cf09bad9d7d5a9ab379cc7082e180ffd6773e9f878fcd103d"
     },
@@ -583,6 +603,10 @@
     {
       "path": "pinned/cupti/cuda-12.8/generated_cuda_runtime_api_meta.h",
       "sha256": "0aece2683c0ed8c877de96822c62aa8bbdcf41f60d9b3a77f3062b8402be7e78"
+    },
+    {
+      "path": "pinned/cupti/cuda-12.8/generated_nvtx_meta.h",
+      "sha256": "6076ff443f20dece26f0f267ed9d309f1bd41daae5ec13805f9003afe04bdc72"
     },
     {
       "path": "pinned/cupti/cuda-12.9/cupti.h",
@@ -669,6 +693,10 @@
       "sha256": "7f70edac8505935751be24d3bc696cde2267dfd753ba0d99fe2c27a09d4c2ea3"
     },
     {
+      "path": "pinned/cupti/cuda-12.9/generated_nvtx_meta.h",
+      "sha256": "df876f59dc7c201b301f908a0d362622f662241259b404f1c20e5648f3c4d9c3"
+    },
+    {
       "path": "pinned/cupti/cuda-13.0/cupti.h",
       "sha256": "2b0a3268524bf80c13ffb173b7271295ee81161d220ea28951d748d5af26bd0e"
     },
@@ -751,6 +779,10 @@
     {
       "path": "pinned/cupti/cuda-13.0/generated_cuda_runtime_api_meta.h",
       "sha256": "00017b01a927a606efc56714d9aa8f5ace86960077d3329333a9e82906d6dea0"
+    },
+    {
+      "path": "pinned/cupti/cuda-13.0/generated_nvtx_meta.h",
+      "sha256": "df876f59dc7c201b301f908a0d362622f662241259b404f1c20e5648f3c4d9c3"
     },
     {
       "path": "pinned/cupti/cuda-13.1/cupti.h",
@@ -837,6 +869,10 @@
       "sha256": "7d4f567ca103cd264a62d5826e2614d95795dc6e7c48db323ab9e49cc0cc7b8b"
     },
     {
+      "path": "pinned/cupti/cuda-13.1/generated_nvtx_meta.h",
+      "sha256": "df876f59dc7c201b301f908a0d362622f662241259b404f1c20e5648f3c4d9c3"
+    },
+    {
       "path": "pinned/cupti/cuda-13.2/cupti.h",
       "sha256": "2b0a3268524bf80c13ffb173b7271295ee81161d220ea28951d748d5af26bd0e"
     },
@@ -919,6 +955,10 @@
     {
       "path": "pinned/cupti/cuda-13.2/generated_cuda_runtime_api_meta.h",
       "sha256": "2441318b44d6f582e783d47a97d80f9c80c2c5d27c4905b45f00bad960efe15c"
+    },
+    {
+      "path": "pinned/cupti/cuda-13.2/generated_nvtx_meta.h",
+      "sha256": "df876f59dc7c201b301f908a0d362622f662241259b404f1c20e5648f3c4d9c3"
     },
     {
       "path": "pinned/cupti/cuda-13.3/cupti.h",
@@ -1005,6 +1045,10 @@
       "sha256": "2f5f7d8b0f7358d088b7258935affc733931db8272bed48a21bc95286c20ef0c"
     },
     {
+      "path": "pinned/cupti/cuda-13.3/generated_nvtx_meta.h",
+      "sha256": "df876f59dc7c201b301f908a0d362622f662241259b404f1c20e5648f3c4d9c3"
+    },
+    {
       "path": "pinned/driver/cuda-12.2/cuda.h",
       "sha256": "a2b4436404c3a9a4231d667c811f24e9ddac256ab3f30c7a486120550abd78d5"
     },
@@ -1049,7 +1093,7 @@
       "sha256": "31df84e16179b6d97db4b3c0bae7697392a370b41983f4a8962f0e5a8069b577"
     }
   ],
-  "source_hash": "d96fcf57d7aa086ba69cbd44734b44012e745ce6a45a59f0a521f2f5308e185c",
+  "source_hash": "26e2920bb7b95cf207903f0d15a3508728f41d5023fe241b3774193d943dde1f",
   "limitations": [
     "Hash covers listed explicit header roots only, not transitive includes, docs, generator sources, toolchain or runtime compatibility.",
     "argv records portable argument names; host-specific paths are intentionally redacted.",

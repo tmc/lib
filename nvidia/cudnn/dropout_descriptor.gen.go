@@ -31,6 +31,8 @@ func (d DropoutDescriptor) Destroy() error { return (&d).Close() }
 
 // Get queries the fields of a previously initialized dropout descriptor.
 //
+//   - handle: Input. Handle to a previously created cuDNN context
+//
 // Errors:
 //   - [ErrBadParam]: One or more of the arguments was an invalid pointer.
 //
@@ -40,6 +42,12 @@ func (d DropoutDescriptor) Get(handle Handle) (float32, uintptr, uint64, error) 
 }
 
 // Restore restores a dropout descriptor to a previously saved-off state.
+//
+//   - handle: Input. Handle to a previously created cuDNN context
+//   - dropout: Input. Probability with which the value from an input tensor is set to 0 when performing dropout
+//   - states: Input. Pointer to GPU memory that holds random number generator states initialized by a prior call to [DropoutDescriptor.Set]
+//   - stateSizeInBytes: Input. Size in bytes of buffer holding random number generator states
+//   - seed: Input. Seed used in prior calls to [DropoutDescriptor.Set] that initialized states buffer. Using a different seed from this has no effect. A change of seed, and subsequent update to random number generator states can be achieved by calling [DropoutDescriptor.Set]
 //
 // Errors:
 //   - [ErrInvalidValue]: The states buffer size (as indicated in stateSizeInBytes) is too small.
@@ -53,6 +61,12 @@ func (d DropoutDescriptor) Restore(handle Handle, dropout float32, states driver
 //
 // If the states argument is equal to NULL, then the random number generator states won’t be initialized, and only the dropout value will be set. The user is expected not to change the memory pointed at by states for the duration of the computation.
 // When the states argument is not NULL, a cuRAND initialization kernel is invoked by [DropoutDescriptor.Set]. This kernel requires a substantial amount of GPU memory for the stack. Memory is released when the kernel finishes. The [ErrAllocFailed] status is returned when no sufficient free memory is available for the GPU stack.
+//
+//   - handle: Input. Handle to a previously created cuDNN context
+//   - dropout: Input. The probability with which the value from input is set to zero during the dropout layer
+//   - states: Output. Pointer to user-allocated GPU memory that will hold random number generator states
+//   - stateSizeInBytes: Input. Specifies the size in bytes of the provided memory for the states
+//   - seed: Input. Seed used to initialize random number generator states
 //
 // Errors:
 //   - [ErrAllocFailed]: The function failed to temporarily extend the GPU stack.

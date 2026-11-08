@@ -12,7 +12,7 @@ type EventWaitNode struct {
 
 // Event returns the event associated with an event wait node.
 //
-// Returns the event of event wait node hNode in eventOut.
+// Returns the event of event wait node hNode.
 //
 // See also: [Graph.AddEventWaitNode], [EventWaitNode.SetEvent], [EventRecordNode.Event], [Event.RecordWithFlags], [Stream.WaitEvent]
 //

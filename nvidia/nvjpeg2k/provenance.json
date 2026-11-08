@@ -7,7 +7,7 @@
   "argv": [
     "gen-nvjpeg2k",
     "-output",
-    "nvjpeg2k"
+    "${OUTPUT_DIR}"
   ],
   "inputs": [
     {

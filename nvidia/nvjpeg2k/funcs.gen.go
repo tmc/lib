@@ -945,6 +945,8 @@ var slotStreamGetImageInfo outSlot[ImageInfo]
 //   - componentId: [in] Component index
 //   - tileId: [in] Raster scan based tile index
 //   - resLevel: [in] Resolution level
+//   - resWidth: [out] Resolution width for the specified tile component and resolution level
+//   - resHeight: [out] Resolution height for the specified tile component and resolution level
 //
 // Wraps nvjpeg2kStreamGetResolutionComponentDim.
 func StreamGetResolutionComponentDim(streamHandle Bitstream, componentId uint32, tileId uint32, resLevel uint32) (resWidth uint32, resHeight uint32, err error) {
@@ -1001,6 +1003,8 @@ var slotStreamGetResolutionsInTile outSlot[uint32]
 //   - streamHandle: [in] Bitstream handle
 //   - componentId: [in] Component index
 //   - tileId: [in] Raster scan based tile index
+//   - tileWidth: [out] Tile width for the specified tile component
+//   - tileHeight: [out] Tile height for the specified tile component
 //
 // Wraps nvjpeg2kStreamGetTileComponentDim.
 func StreamGetTileComponentDim(streamHandle Bitstream, componentId uint32, tileId uint32) (tileWidth uint32, tileHeight uint32, err error) {

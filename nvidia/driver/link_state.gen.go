@@ -74,6 +74,9 @@ func (l LinkState) AddFile(type_ JitInputType, path *byte, numOptions uint32, op
 //
 // See also: [LinkCreate], [LinkState.AddData], [LinkState.AddFile], [LinkState.Close], [ModuleLoadData]
 //
+//   - cubinOut: On success, this will point to the output image
+//   - sizeOut: Optional parameter to receive the size of the generated image
+//
 // Errors:
 //   - [ErrInvalidHandle]
 //   - [ErrOutOfMemory]

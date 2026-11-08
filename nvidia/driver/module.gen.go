@@ -23,7 +23,7 @@ func (m Module) EnumerateFunctions(functions *Function, numFunctions uint32) err
 
 // Function returns a function handle.
 //
-// Returns in *hfunc the handle of the function of name name located in module hmod. If no function of that name exists, [Module.Function] returns [ErrNotFound].
+// Returns the handle of the function of name name located in module hmod. If no function of that name exists, [Module.Function] returns [ErrNotFound].
 //
 // See also: [Module.Global], [Module.TexRef], [ModuleLoad], [ModuleLoadData], [ModuleLoadDataEx], [ModuleLoadFatBinary], [Module.Close]
 //
@@ -43,7 +43,7 @@ func (m Module) Function(name string) (Function, error) {
 
 // FunctionCount returns the number of functions within a module.
 //
-// Returns in count the number of functions in mod.
+// Returns the number of functions in mod.
 //
 // Errors:
 //   - [ErrInvalidHandle]
@@ -60,6 +60,8 @@ func (m Module) FunctionCount() (uint32, error) {
 //
 // See also: [Module.Function], [Module.TexRef], [ModuleLoad], [ModuleLoadData], [ModuleLoadDataEx], [ModuleLoadFatBinary], [Module.Close], cudaGetSymbolAddress, cudaGetSymbolSize
 //
+//   - dptr: Returned global device pointer
+//   - bytes: Returned global size in bytes
 //   - name: Name of global to retrieve
 //
 // Errors:
@@ -76,7 +78,7 @@ func (m Module) Global(name string) (dptr DevicePtr, bytes uint, err error) {
 
 // SurfRef returns a handle to a surface reference.
 //
-// Returns in *pSurfRef the handle of the surface reference of name name in the module hmod. If no surface reference of that name exists, [Module.SurfRef] returns [ErrNotFound].
+// Returns the handle of the surface reference of name name in the module hmod. If no surface reference of that name exists, [Module.SurfRef] returns [ErrNotFound].
 //
 // See also: [Module.Function], [Module.Global], [Module.TexRef], [ModuleLoad], [ModuleLoadData], [ModuleLoadDataEx], [ModuleLoadFatBinary], [Module.Close]
 //
@@ -98,7 +100,7 @@ func (m Module) SurfRef(name *byte) (SurfRef, error) {
 
 // TexRef returns a handle to a texture reference.
 //
-// Returns in *pTexRef the handle of the texture reference of name name in the module hmod. If no texture reference of that name exists, [Module.TexRef] returns [ErrNotFound]. This texture reference handle should not be destroyed, since it will be destroyed when the module is unloaded.
+// Returns the handle of the texture reference of name name in the module hmod. If no texture reference of that name exists, [Module.TexRef] returns [ErrNotFound]. This texture reference handle should not be destroyed, since it will be destroyed when the module is unloaded.
 //
 // See also: [Module.Function], [Module.Global], [Module.SurfRef], [ModuleLoad], [ModuleLoadData], [ModuleLoadDataEx], [ModuleLoadFatBinary], [Module.Close]
 //

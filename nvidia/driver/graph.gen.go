@@ -4,7 +4,7 @@ package driver
 
 // AddBatchMemOpNode creates a batch memory operation node and adds it to a graph.
 //
-// Creates a new batch memory operation node and adds it to hGraph with numDependencies dependencies specified via dependencies and arguments specified in nodeParams. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned in phGraphNode.
+// Creates a new batch memory operation node and adds it to hGraph with numDependencies dependencies specified via dependencies and arguments specified in nodeParams. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned.
 // When the node is added, the paramArray inside nodeParams is copied and therefore it can be freed after the call returns.
 //
 // Warning: Improper use of this API may deadlock the application. Synchronization ordering established through this API is not visible to CUDA. CUDA tasks that are (even indirectly) ordered by this API should also have that order expressed with CUDA-visible dependencies such as events. This ensures that the scheduler does not serialize them in an improper order.
@@ -29,7 +29,7 @@ func (g Graph) AddBatchMemOpNode(dependencies *GraphNode, numDependencies uint, 
 
 // AddChildGraphNode creates a child graph node and adds it to a graph.
 //
-// Creates a new node which executes an embedded graph, and adds it to hGraph with numDependencies dependencies specified via dependencies. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned in phGraphNode.
+// Creates a new node which executes an embedded graph, and adds it to hGraph with numDependencies dependencies specified via dependencies. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned.
 // If childGraph contains allocation nodes, free nodes, or conditional nodes, this call will return an error.
 // The node executes an embedded child graph. The child graph is cloned in this call.
 //
@@ -92,7 +92,7 @@ func (g Graph) AddDependenciesV2(from *GraphNode, to *GraphNode, edgeData *Graph
 
 // AddEmptyNode creates an empty node and adds it to a graph.
 //
-// Creates a new node which performs no operation, and adds it to hGraph with numDependencies dependencies specified via dependencies. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned in phGraphNode.
+// Creates a new node which performs no operation, and adds it to hGraph with numDependencies dependencies specified via dependencies. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned.
 // An empty node performs no operation during execution, but can be used for transitive ordering. For example, a phased execution graph with 2 groups of n nodes with a barrier between them can be represented using an empty node and 2*n dependency edges, rather than no empty node and n^2 dependency edges.
 //
 // See also: [Graph.AddNode], [NewGraph], [GraphNode.Close], [Graph.AddChildGraphNode], [Graph.AddKernelNode], [Graph.AddHostNode], [Graph.AddMemcpyNode], [Graph.AddMemsetNode]
@@ -112,7 +112,7 @@ func (g Graph) AddEmptyNode(dependencies *GraphNode, numDependencies uint) (Grap
 
 // AddEventRecordNode creates an event record node and adds it to a graph.
 //
-// Creates a new event record node and adds it to hGraph with numDependencies dependencies specified via dependencies and event specified in event. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned in phGraphNode.
+// Creates a new event record node and adds it to hGraph with numDependencies dependencies specified via dependencies and event specified in event. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned.
 // Each launch of the graph will record event to capture execution of the node’s dependencies.
 //
 // See also: [Graph.AddNode], [Graph.AddEventWaitNode], [Event.RecordWithFlags], [Stream.WaitEvent], [NewGraph], [GraphNode.Close], [Graph.AddChildGraphNode], [Graph.AddEmptyNode], [Graph.AddKernelNode], [Graph.AddMemcpyNode], [Graph.AddMemsetNode]
@@ -135,7 +135,7 @@ func (g Graph) AddEventRecordNode(dependencies *GraphNode, numDependencies uint,
 
 // AddEventWaitNode creates an event wait node and adds it to a graph.
 //
-// Creates a new event wait node and adds it to hGraph with numDependencies dependencies specified via dependencies and event specified in event. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned in phGraphNode.
+// Creates a new event wait node and adds it to hGraph with numDependencies dependencies specified via dependencies and event specified in event. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned.
 // The graph node will wait for all work captured in event. See [Event.Record] for details on what is captured by an event. event may be from a different context or device than the launch stream.
 //
 // See also: [Graph.AddNode], [Graph.AddEventRecordNode], [Event.RecordWithFlags], [Stream.WaitEvent], [NewGraph], [GraphNode.Close], [Graph.AddChildGraphNode], [Graph.AddEmptyNode], [Graph.AddKernelNode], [Graph.AddMemcpyNode], [Graph.AddMemsetNode]
@@ -158,7 +158,7 @@ func (g Graph) AddEventWaitNode(dependencies *GraphNode, numDependencies uint, e
 
 // AddExternalSemaphoresSignalNode creates an external semaphore signal node and adds it to a graph.
 //
-// Creates a new external semaphore signal node and adds it to hGraph with numDependencies dependencies specified via dependencies and arguments specified in nodeParams. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned in phGraphNode.
+// Creates a new external semaphore signal node and adds it to hGraph with numDependencies dependencies specified via dependencies and arguments specified in nodeParams. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned.
 // Performs a signal operation on a set of externally allocated semaphore objects when the node is launched. The operation(s) will occur after all of the node’s dependencies have completed.
 //
 // See also: [Graph.AddNode], [ExternalSemaphoresSignalNode.Params], [ExternalSemaphoresSignalNode.SetParams], [GraphExec.ExternalSemaphoresSignalNodeSetParams], [Graph.AddExternalSemaphoresWaitNode], [ImportExternalSemaphore], [Stream.SignalExternalSemaphoresAsync], [Stream.WaitExternalSemaphoresAsync], [NewGraph], [GraphNode.Close], [Graph.AddEventRecordNode], [Graph.AddEventWaitNode], [Graph.AddChildGraphNode], [Graph.AddEmptyNode], [Graph.AddKernelNode], [Graph.AddMemcpyNode], [Graph.AddMemsetNode]
@@ -181,7 +181,7 @@ func (g Graph) AddExternalSemaphoresSignalNode(dependencies *GraphNode, numDepen
 
 // AddExternalSemaphoresWaitNode creates an external semaphore wait node and adds it to a graph.
 //
-// Creates a new external semaphore wait node and adds it to hGraph with numDependencies dependencies specified via dependencies and arguments specified in nodeParams. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned in phGraphNode.
+// Creates a new external semaphore wait node and adds it to hGraph with numDependencies dependencies specified via dependencies and arguments specified in nodeParams. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned.
 // Performs a wait operation on a set of externally allocated semaphore objects when the node is launched. The node’s dependencies will not be launched until the wait operation has completed.
 //
 // See also: [Graph.AddNode], [ExternalSemaphoresWaitNode.Params], [ExternalSemaphoresWaitNode.SetParams], [GraphExec.ExternalSemaphoresWaitNodeSetParams], [Graph.AddExternalSemaphoresSignalNode], [ImportExternalSemaphore], [Stream.SignalExternalSemaphoresAsync], [Stream.WaitExternalSemaphoresAsync], [NewGraph], [GraphNode.Close], [Graph.AddEventRecordNode], [Graph.AddEventWaitNode], [Graph.AddChildGraphNode], [Graph.AddEmptyNode], [Graph.AddKernelNode], [Graph.AddMemcpyNode], [Graph.AddMemsetNode]
@@ -204,7 +204,7 @@ func (g Graph) AddExternalSemaphoresWaitNode(dependencies *GraphNode, numDepende
 
 // AddHostNode creates a host execution node and adds it to a graph.
 //
-// Creates a new CPU execution node and adds it to hGraph with numDependencies dependencies specified via dependencies and arguments specified in nodeParams. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned in phGraphNode.
+// Creates a new CPU execution node and adds it to hGraph with numDependencies dependencies specified via dependencies and arguments specified in nodeParams. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned.
 // When the graph is launched, the node will invoke the specified CPU function. Host nodes are not supported under MPS with pre-Volta GPUs.
 //
 // See also: [Graph.AddNode], [Stream.LaunchHostFunc], [HostNode.Params], [HostNode.SetParams], [NewGraph], [GraphNode.Close], [Graph.AddChildGraphNode], [Graph.AddEmptyNode], [Graph.AddKernelNode], [Graph.AddMemcpyNode], [Graph.AddMemsetNode]
@@ -227,7 +227,7 @@ func (g Graph) AddHostNode(dependencies *GraphNode, numDependencies uint, nodePa
 
 // AddKernelNode creates a kernel execution node and adds it to a graph.
 //
-// Creates a new kernel execution node and adds it to hGraph with numDependencies dependencies specified via dependencies and arguments specified in nodeParams. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned in phGraphNode.
+// Creates a new kernel execution node and adds it to hGraph with numDependencies dependencies specified via dependencies and arguments specified in nodeParams. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned.
 //
 // When the graph is launched, the node will invoke kernel func on a ( gridDimX x gridDimY x gridDimZ) grid of blocks. Each block contains ( blockDimX x blockDimY x blockDimZ) threads.
 // sharedMemBytes sets the amount of dynamic shared memory that will be available to each thread block.
@@ -262,7 +262,7 @@ func (g Graph) AddKernelNode(dependencies *GraphNode, numDependencies uint, node
 
 // AddMemAllocNode creates an allocation node and adds it to a graph.
 //
-// Creates a new allocation node and adds it to hGraph with numDependencies dependencies specified via dependencies and arguments specified in nodeParams. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned in phGraphNode.
+// Creates a new allocation node and adds it to hGraph with numDependencies dependencies specified via dependencies and arguments specified in nodeParams. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned.
 // When [Graph.AddMemAllocNode] creates an allocation node, it returns the address of the allocation in nodeParams.dptr. The allocation’s address remains fixed across instantiations and launches.
 // If the allocation is freed in the same graph, by creating a free node using [Graph.AddMemFreeNode], the allocation can be accessed by nodes ordered after the allocation node but before the free node. These allocations cannot be freed outside the owning graph, and they can only be freed once in the owning graph.
 // If the allocation is not freed in the same graph, then it can be accessed not only by nodes in the graph which are ordered after the allocation node, but also by stream operations ordered after the graph’s execution but before the allocation is freed.
@@ -298,7 +298,7 @@ func (g Graph) AddMemAllocNode(dependencies *GraphNode, numDependencies uint, no
 
 // AddMemFreeNode creates a memory free node and adds it to a graph.
 //
-// Creates a new memory free node and adds it to hGraph with numDependencies dependencies specified via dependencies and arguments specified in nodeParams. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned in phGraphNode.
+// Creates a new memory free node and adds it to hGraph with numDependencies dependencies specified via dependencies and arguments specified in nodeParams. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned.
 // [Graph.AddMemFreeNode] will return [ErrInvalidValue] if the user attempts to free:
 //   - an allocation twice in the same graph.
 //   - an address that was not returned by an allocation node.
@@ -330,7 +330,7 @@ func (g Graph) AddMemFreeNode(dependencies *GraphNode, numDependencies uint, dpt
 
 // AddMemcpyNode creates a memcpy node and adds it to a graph.
 //
-// Creates a new memcpy node and adds it to hGraph with numDependencies dependencies specified via dependencies. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned in phGraphNode.
+// Creates a new memcpy node and adds it to hGraph with numDependencies dependencies specified via dependencies. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned.
 // When the graph is launched, the node will perform the memcpy described by copyParams. See [Memcpy3D] for a description of the structure and its restrictions.
 // Memcpy nodes have some additional restrictions with regards to managed memory, if the system contains at least one device which has a zero value for the device attribute [DevAttrConcurrentManagedAccess]. If one or more of the operands refer to managed memory, then using the memory type [MemoryTypeUnified] is disallowed for those operand(s). The managed memory will be treated as residing on either the host or the device, depending on which memory type is specified.
 //
@@ -354,7 +354,7 @@ func (g Graph) AddMemcpyNode(dependencies *GraphNode, numDependencies uint, copy
 
 // AddMemsetNode creates a memset node and adds it to a graph.
 //
-// Creates a new memset node and adds it to hGraph with numDependencies dependencies specified via dependencies. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned in phGraphNode.
+// Creates a new memset node and adds it to hGraph with numDependencies dependencies specified via dependencies. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned.
 // The element size must be 1, 2, or 4 bytes. When the graph is launched, the node will perform the memset described by memsetParams.
 //
 // See also: [Graph.AddNode], [DevicePtr.MemsetD2D32], [MemsetNode.Params], [MemsetNode.SetParams], [NewGraph], [GraphNode.Close], [Graph.AddChildGraphNode], [Graph.AddEmptyNode], [Graph.AddKernelNode], [Graph.AddHostNode], [Graph.AddMemcpyNode]
@@ -382,7 +382,7 @@ func (g Graph) AddMemsetNode(dependencies *GraphNode, numDependencies uint, mems
 // nodeParams is a tagged union. The node type should be specified in the type field, and type-specific parameters in the corresponding union member. All unused bytes - that is, reserved0 and all bytes past the utilized union member - must be set to zero. It is recommended to use brace initialization or memset to ensure all bytes are initialized.
 // Note that for some node types, nodeParams may contain “out parameters” which are modified during the call, such as nodeParams->alloc.dptr.
 // For kernel nodes, if both the kernel node’s [Function] and ctx are non-NULL, the underlying device context of ctx must match the device context that the [Function] was loaded into; otherwise the call returns [ErrInvalidContext].
-// A handle to the new node will be returned in phGraphNode.
+// A handle to the new node will be returned.
 //
 // See also: [NewGraph], [GraphNode.SetParamsV2], [GraphExec.NodeSetParams]
 //
@@ -406,7 +406,7 @@ func (g Graph) AddNode(dependencies *GraphNode, dependencyData *GraphEdgeData, n
 // Creates a new node in hGraph described by nodeParams with numDependencies dependencies specified via dependencies. numDependencies may be 0. dependencies may be null if numDependencies is 0. dependencies may not have any duplicate entries.
 // nodeParams is a tagged union. The node type should be specified in the type field, and type-specific parameters in the corresponding union member. All unused bytes - that is, reserved0 and all bytes past the utilized union member - must be set to zero. It is recommended to use brace initialization or memset to ensure all bytes are initialized.
 // Note that for some node types, nodeParams may contain “out parameters” which are modified during the call, such as nodeParams->alloc.dptr.
-// A handle to the new node will be returned in phGraphNode.
+// A handle to the new node will be returned.
 //
 // See also: [NewGraph], [GraphNode.SetParams], [GraphExec.NodeSetParams]
 //
@@ -431,7 +431,7 @@ func (g Graph) AddNodeV2(dependencies *GraphNode, dependencyData *GraphEdgeData,
 // nodeParams is a tagged union. The node type should be specified in the type field, and type-specific parameters in the corresponding union member. All unused bytes - that is, reserved0 and all bytes past the utilized union member - must be set to zero. It is recommended to use brace initialization or memset to ensure all bytes are initialized.
 // Note that for some node types, nodeParams may contain “out parameters” which are modified during the call, such as nodeParams->alloc.dptr.
 // For kernel nodes, if both the kernel node’s [Function] and ctx are non-NULL, the underlying device context of ctx must match the device context that the [Function] was loaded into; otherwise the call returns [ErrInvalidContext].
-// A handle to the new node will be returned in phGraphNode.
+// A handle to the new node will be returned.
 //
 // See also: [NewGraph], [GraphNode.SetParamsV2], [GraphExec.NodeSetParams]
 //
@@ -452,7 +452,7 @@ func (g Graph) AddNodeV3(dependencies *GraphNode, dependencyData *GraphEdgeData,
 
 // Clone clones a graph.
 //
-// This function creates a copy of originalGraph and returns it in phGraphClone. All parameters are copied into the cloned graph. The original graph may be modified after this call without affecting the clone.
+// This function creates a copy of originalGraph and returns it. All parameters are copied into the cloned graph. The original graph may be modified after this call without affecting the clone.
 // Child graph nodes in the original graph are recursively copied into the clone.
 //
 // Note: : Cloning is not supported for graphs which contain memory allocation nodes, memory free nodes, or conditional nodes.
@@ -571,7 +571,7 @@ func (g Graph) EdgesV2(from *GraphNode, to *GraphNode, edgeData *GraphEdgeData, 
 
 // Id returns the id of a given graph.
 //
-// Returns the id of hGraph in *graphId. The value in *graphId will match that referenced by [Graph.DebugDotPrint].
+// Returns the id of hGraph. The result will match that referenced by [Graph.DebugDotPrint].
 //
 // See also: [Graph.GetNodes], [Graph.DebugDotPrint] [GraphNode.ContainingGraph] [GraphNode.LocalId] [GraphNode.ToolsId] [GraphExec.Id]
 //
@@ -623,7 +623,7 @@ func (g Graph) RootNodes(rootNodes *GraphNode, numRootNodes *uint) error {
 
 // Instantiate creates an executable graph from a graph.
 //
-// Instantiates hGraph as an executable graph. The graph is validated for any structural constraints or intra-node constraints which were not previously validated. If instantiation is successful, a handle to the instantiated graph is returned in phGraphExec.
+// Instantiates hGraph as an executable graph. The graph is validated for any structural constraints or intra-node constraints which were not previously validated. If instantiation is successful, a handle to the instantiated graph is returned.
 // The flags parameter controls the behavior of instantiation and subsequent graph launches. Valid flags are:
 //   - [GraphInstantiateFlagAutoFreeOnLaunch], which configures a graph containing memory allocation nodes to automatically free any unfreed memory allocations before the graph is relaunched.
 //   - [GraphInstantiateFlagDeviceLaunch], which configures the graph for launch from the device. If this flag is passed, the executable graph handle returned can be used to launch the graph from both the host and device. This flag can only be used on platforms which support unified addressing. This flag cannot be used in conjunction with [GraphInstantiateFlagAutoFreeOnLaunch].
@@ -654,7 +654,7 @@ func (g Graph) Instantiate(flags GraphinstantiateFlags) (GraphExec, error) {
 
 // InstantiateWithParams creates an executable graph from a graph.
 //
-// Instantiates hGraph as an executable graph according to the instantiateParams structure. The graph is validated for any structural constraints or intra-node constraints which were not previously validated. If instantiation is successful, a handle to the instantiated graph is returned in phGraphExec.
+// Instantiates hGraph as an executable graph according to the instantiateParams structure. The graph is validated for any structural constraints or intra-node constraints which were not previously validated. If instantiation is successful, a handle to the instantiated graph is returned.
 // instantiateParams controls the behavior of instantiation and subsequent graph launches, as well as returning more detailed information in the event of an error.
 //
 // The flags field controls the behavior of instantiation and subsequent graph launches. Valid flags are:
@@ -775,7 +775,7 @@ func (g Graph) RetainUserObject(object UserObject, count uint32, flags Userobjec
 
 // NewGraph creates a graph.
 //
-// Creates an empty graph, which is returned via phGraph.
+// Creates an empty graph, which is returned.
 //
 // See also: [Graph.AddChildGraphNode], [Graph.AddEmptyNode], [Graph.AddKernelNode], [Graph.AddHostNode], [Graph.AddMemcpyNode], [Graph.AddMemsetNode], [Graph.Instantiate], [Graph.Destroy], [Graph.GetNodes], [Graph.RootNodes], [Graph.Edges], [Graph.Clone]
 //

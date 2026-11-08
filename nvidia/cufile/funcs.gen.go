@@ -712,7 +712,7 @@ func DriverClose() error {
 // This API is used to query what P2P modes are supported by cuFile for a certain filesystem or block device.
 //
 //   - statusFlag: The filesystem/device status flag (for example, [LustreSupported])
-//   - p2pFlags: Pointer to store the P2P flags
+//   - p2pFlags: The P2P flags
 //
 // Errors:
 //   - [DriverNotInitialized]: if the cuFile driver is not initialized.
@@ -937,7 +937,7 @@ func ExportPCIeTopology(filename *byte) error {
 // This API is used to get the BAR size of the GPU passed in as a parameter.
 //
 //   - gpuIndex: GPU index to query
-//   - barSize: Pointer to store the BAR size in KB
+//   - barSize: The BAR size in KB
 //
 // Errors:
 //   - [DriverNotInitialized]: if the driver is not initialized.
@@ -1003,8 +1003,8 @@ func GetParameterGpuBounceBufferSlabArray(sizeValues *uint, countValues *uint, l
 // This API is used to get the range a certain size_t parameter supports. This can help applications decide what values they can assign to certain parameters.
 //
 //   - param: [CUFileSizeTConfigParameter] configuration parameter
-//   - minValue: Pointer to store the minimum value
-//   - maxValue: Pointer to store the maximum value
+//   - minValue: The minimum value
+//   - maxValue: The maximum value
 //
 // Errors:
 //   - [InvalidValue]: if min_value or max_value is NULL.
@@ -1183,7 +1183,7 @@ var slotGetStatsL3 outSlot[StatsLevel3]
 //
 // Returns the currently configured stats level (0–3) in the provided pointer.
 //
-//   - level: Pointer to store the current statistics level
+//   - level: The current statistics level
 //
 // Errors:
 //   - CU_FILE_ERROR_INVALID_VALUE

@@ -3013,10 +3013,10 @@ func LoggerSetMask(mask int32) error {
 //   - handle: Handle to the cuSPARSE library context
 //   - opA: Operation op(A)
 //   - opB: Operation op(B)
-//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matA: Dense matrix matA
 //   - matB: Dense matrix matB
-//   - beta: β scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - beta: β scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matC: Sparse matrix matC
 //   - computeType: Datatype in which the computation is executed
 //   - alg: Algorithm for the computation
@@ -3043,10 +3043,10 @@ func sDDMM(handle Handle, opA Operation, opB Operation, alpha Scalar, matA Const
 //   - handle: Handle to the cuSPARSE library context
 //   - opA: Operation op(A)
 //   - opB: Operation op(B)
-//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matA: Dense matrix matA
 //   - matB: Dense matrix matB
-//   - beta: β scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - beta: β scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matC: Sparse matrix matC
 //   - computeType: Datatype in which the computation is executed
 //   - alg: Algorithm for the computation
@@ -3156,10 +3156,10 @@ var slotSDDMMBufferSize outSlot[uint]
 //   - handle: Handle to the cuSPARSE library context
 //   - opA: Operation op(A)
 //   - opB: Operation op(B)
-//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matA: Dense matrix matA
 //   - matB: Dense matrix matB
-//   - beta: β scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - beta: β scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matC: Sparse matrix matC
 //   - computeType: Datatype in which the computation is executed
 //   - alg: Algorithm for the computation
@@ -3288,10 +3288,10 @@ func setStream(handle Handle, streamId driver.Stream) error {
 //   - handle: Handle to the cuSPARSE library context
 //   - opA: Operation op(A)
 //   - opB: Operation op(B)
-//   - alpha: α scalar used for multiplication. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: α scalar used for multiplication. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matA: Sparse matrix A
 //   - matB: Sparse matrix B
-//   - beta: β scalar used for multiplication. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - beta: β scalar used for multiplication. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matC: Sparse matrix C
 //   - computeType: Enumerator specifying the datatype in which the computation is executed
 //   - alg: Enumerator specifying the algorithm for the computation
@@ -3353,10 +3353,10 @@ func spGEMMCompute(handle Handle, opA Operation, opB Operation, alpha Scalar, ma
 //   - handle: Handle to the cuSPARSE library context
 //   - opA: Operation op(A)
 //   - opB: Operation op(B)
-//   - alpha: α scalar used for multiplication. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: α scalar used for multiplication. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matA: Sparse matrix A
 //   - matB: Sparse matrix B
-//   - beta: β scalar used for multiplication. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - beta: β scalar used for multiplication. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matC: Sparse matrix C
 //   - computeType: Enumerator specifying the datatype in which the computation is executed
 //   - alg: Enumerator specifying the algorithm for the computation
@@ -3519,10 +3519,10 @@ func spGEMMDestroyDescr(descr SpGEMMDescr) error {
 //   - handle: Handle to the cuSPARSE library context
 //   - opA: Operation op(A)
 //   - opB: Operation op(B)
-//   - alpha: α scalar used for multiplication. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: α scalar used for multiplication. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matA: Sparse matrix A
 //   - matB: Sparse matrix B
-//   - beta: β scalar used for multiplication. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - beta: β scalar used for multiplication. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matC: Sparse matrix C
 //   - computeType: Enumerator specifying the datatype in which the computation is executed
 //   - alg: Enumerator specifying the algorithm for the computation
@@ -3632,10 +3632,10 @@ func spGEMMGetNumProducts(spgemmDescr SpGEMMDescr, numProds *int64) error {
 //   - handle: Handle to the cuSPARSE library context
 //   - opA: Operation op(A)
 //   - opB: Operation op(B)
-//   - alpha: α scalar used for multiplication. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: α scalar used for multiplication. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matA: Sparse matrix A
 //   - matB: Sparse matrix B
-//   - beta: β scalar used for multiplication. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - beta: β scalar used for multiplication. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matC: Sparse matrix C
 //   - computeType: Enumerator specifying the datatype in which the computation is executed
 //   - alg: Enumerator specifying the algorithm for the computation
@@ -3985,10 +3985,10 @@ func spGEMMreuseWorkEstimation(handle Handle, opA Operation, opB Operation, matA
 //   - handle: Handle to the cuSPARSE library context
 //   - opA: Operation op(A)
 //   - opB: Operation op(B)
-//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matA: Sparse matrix A
 //   - matB: Dense matrix B
-//   - beta: β scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - beta: β scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matC: Dense matrix C
 //   - computeType: Datatype in which the computation is executed
 //   - alg: Algorithm for the computation
@@ -4015,10 +4015,10 @@ func spMM(handle Handle, opA Operation, opB Operation, alpha Scalar, matA ConstS
 //   - handle: Handle to the cuSPARSE library context
 //   - opA: Operation op(A)
 //   - opB: Operation op(B)
-//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matA: Sparse matrix A
 //   - matB: Dense matrix B
-//   - beta: β scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - beta: β scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matC: Dense matrix C
 //   - computeType: Datatype in which the computation is executed
 //   - alg: Algorithm for the computation
@@ -4171,10 +4171,10 @@ var slotSpMMBufferSize outSlot[uint]
 //   - handle: Handle to the cuSPARSE library context
 //   - opA: Operation op(A)
 //   - opB: Operation op(B)
-//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matA: Sparse matrix A
 //   - matB: Dense matrix B
-//   - beta: β scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - beta: β scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matC: Dense matrix C
 //   - computeType: Datatype in which the computation is executed
 //   - alg: Algorithm for the computation
@@ -4275,10 +4275,10 @@ func spMMPreprocess(handle Handle, opA Operation, opB Operation, alpha Scalar, m
 //
 //   - handle: Handle to the cuSPARSE library context
 //   - opA: Operation op(A)
-//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matA: Sparse matrix A
 //   - vecX: Dense vector X
-//   - beta: β scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - beta: β scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - vecY: Dense vector Y
 //   - computeType: Datatype in which the computation is executed
 //   - alg: Algorithm for the computation
@@ -4304,10 +4304,10 @@ func spMV(handle Handle, opA Operation, alpha Scalar, matA ConstSpMatDescr, vecX
 //
 //   - handle: Handle to the cuSPARSE library context
 //   - opA: Operation op(A)
-//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matA: Sparse matrix A
 //   - vecX: Dense vector X
-//   - beta: β scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - beta: β scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - vecY: Dense vector Y
 //   - computeType: Datatype in which the computation is executed
 //   - alg: Algorithm for the computation
@@ -4396,8 +4396,8 @@ var slotSpMVBufferSize outSlot[uint]
 //
 //   - handle: Handle to the cuSPARSE library context
 //   - plan: Opaque descriptor for storing the multiplication execution plan, namely all the information necessary to execute [Handle.SpMVOp]
-//   - alpha: α scalar used for multiplication of type computeType. Its kind must match the compute type.
-//   - beta: β scalar used for multiplication of type computeType. Its kind must match the compute type.
+//   - alpha: α scalar used for multiplication of type computeType. Its kind must match the compute type. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
+//   - beta: β scalar used for multiplication of type computeType. Its kind must match the compute type. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - vecX: Dense vector X
 //   - vecY: Dense vector Y
 //   - vecZ: Dense vector Z
@@ -4867,10 +4867,10 @@ func spMVOpSetGlobalUserData(handle Handle, plan SpMVOpPlan, globalDataName *byt
 //
 //   - handle: Handle to the cuSPARSE library context
 //   - opA: Operation op(A)
-//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matA: Sparse matrix A
 //   - vecX: Dense vector X
-//   - beta: β scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - beta: β scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - vecY: Dense vector Y
 //   - computeType: Datatype in which the computation is executed
 //   - alg: Algorithm for the computation
@@ -5109,7 +5109,7 @@ func spMatSetValues(spMatDescr SpMatDescr, values driver.DevicePtr) error {
 //   - handle: Handle to the cuSPARSE library context
 //   - opA: Operation op(A)
 //   - opB: Operation op(B)
-//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matA: Sparse matrix A
 //   - matB: Dense matrix B
 //   - matC: Dense matrix C
@@ -5136,7 +5136,7 @@ func spSMAnalysis(handle Handle, opA Operation, opB Operation, alpha Scalar, mat
 //   - handle: Handle to the cuSPARSE library context
 //   - opA: Operation op(A)
 //   - opB: Operation op(B)
-//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matA: Sparse matrix A
 //   - matB: Dense matrix B
 //   - matC: Dense matrix C
@@ -5358,7 +5358,7 @@ func spSMDestroyDescr(descr SpSMDescr) error {
 //   - handle: Handle to the cuSPARSE library context
 //   - opA: Operation op(A)
 //   - opB: Operation op(B)
-//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matA: Sparse matrix A
 //   - matB: Dense matrix B
 //   - matC: Dense matrix C
@@ -5499,7 +5499,7 @@ func spSMUpdateMatrix(handle Handle, spsmDescr SpSMDescr, newValues driver.Devic
 //
 //   - handle: Handle to the cuSPARSE library context
 //   - opA: Operation op(A)
-//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matA: Sparse matrix A
 //   - vecX: Dense vector X
 //   - vecY: Dense vector Y
@@ -5525,7 +5525,7 @@ func spSVAnalysis(handle Handle, opA Operation, alpha Scalar, matA ConstSpMatDes
 //
 //   - handle: Handle to the cuSPARSE library context
 //   - opA: Operation op(A)
-//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matA: Sparse matrix A
 //   - vecX: Dense vector X
 //   - vecY: Dense vector Y
@@ -5743,7 +5743,7 @@ func spSVDestroyDescr(descr SpSVDescr) error {
 //
 //   - handle: Handle to the cuSPARSE library context
 //   - opA: Operation op(A)
-//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - matA: Sparse matrix A
 //   - vecX: Dense vector X
 //   - vecY: Dense vector Y

@@ -20,6 +20,9 @@ func ProfilerHostGetMetricPropertiesParamsSizeFor(version uint32) (uint, bool) {
 	}
 }
 
+// SetStructSize sets the size field of p to the size of the prefix of p
+// that a library reporting version reads. It fails for a version whose
+// layout was not measured.
 func (p *ProfilerHostGetMetricPropertiesParams) SetStructSize(version uint32) error {
 	size, ok := ProfilerHostGetMetricPropertiesParamsSizeFor(version)
 	if !ok {
@@ -42,6 +45,9 @@ func ProfilerHostInitializeParamsSizeFor(version uint32) (uint, bool) {
 	}
 }
 
+// SetStructSize sets the size field of p to the size of the prefix of p
+// that a library reporting version reads. It fails for a version whose
+// layout was not measured.
 func (p *ProfilerHostInitializeParams) SetStructSize(version uint32) error {
 	size, ok := ProfilerHostInitializeParamsSizeFor(version)
 	if !ok {

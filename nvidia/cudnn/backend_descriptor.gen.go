@@ -23,7 +23,12 @@ func NewBackendDescriptor(descriptorType BackendDescriptorType) (BackendDescript
 
 // Attribute retrieves the values of an attribute of a descriptor.
 //
-// attributeName is the name of the attribute whose value is requested. attributeType is the type of attribute. requestsedElementCount is the number of elements to be potentially retrieved. The retrieved values are stored in arrayOfElements. When the attribute is expected to have a single value, arrayOfElements can be pointer to the output value. This function will return CUDNN_STATUS_NOT_INTIALIZED if the descriptor has not been successfully finalized using [BackendDescriptor.Finalize].
+// attributeName is the name of the attribute whose value is requested. attributeType is the type of attribute. requestsedElementCount is the number of elements to be potentially retrieved. The number of elements for the requested attribute is returned. The retrieved values are stored in arrayOfElements. When the attribute is expected to have a single value, arrayOfElements can be pointer to the output value. This function will return CUDNN_STATUS_NOT_INTIALIZED if the descriptor has not been successfully finalized using [BackendDescriptor.Finalize].
+//
+//   - attributeName: Input. The name of the attribute being get from the on the descriptor
+//   - attributeType: Input. The type of attribute
+//   - requestedElementCount: Input. Number of elements to output to arrayOfElements
+//   - arrayOfElements: Input. Array of elements of the datatype of the attributeType. The data type of the attributeType is listed in the mapping table of [BackendAttributeType]
 //
 // A nil error means the attributeName was given to the descriptor successfully.
 //

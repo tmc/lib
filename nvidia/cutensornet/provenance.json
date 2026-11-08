@@ -9,7 +9,7 @@
     "-cuda-headers",
     "cuda-headers",
     "-output",
-    "cutensornet"
+    "${OUTPUT_DIR}"
   ],
   "inputs": [
     {

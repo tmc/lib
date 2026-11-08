@@ -93,6 +93,8 @@ func (b Bitstream) ImageInfo() (ImageInfo, error) {
 //   - componentId: [in] Component index
 //   - tileId: [in] Raster scan based tile index
 //   - resLevel: [in] Resolution level
+//   - resWidth: [out] Resolution width for the specified tile component and resolution level
+//   - resHeight: [out] Resolution height for the specified tile component and resolution level
 //
 // Wraps nvjpeg2kStreamGetResolutionComponentDim.
 func (b Bitstream) ResolutionComponentDim(componentId uint32, tileId uint32, resLevel uint32) (resWidth uint32, resHeight uint32, err error) {
@@ -122,6 +124,8 @@ func (b Bitstream) ResolutionsInTile(tileId uint32) (uint32, error) {
 //
 //   - componentId: [in] Component index
 //   - tileId: [in] Raster scan based tile index
+//   - tileWidth: [out] Tile width for the specified tile component
+//   - tileHeight: [out] Tile height for the specified tile component
 //
 // Wraps nvjpeg2kStreamGetTileComponentDim.
 func (b Bitstream) TileComponentDim(componentId uint32, tileId uint32) (tileWidth uint32, tileHeight uint32, err error) {

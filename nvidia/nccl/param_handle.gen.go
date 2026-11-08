@@ -15,7 +15,7 @@ func (p ParamHandle) Get(out unsafe.Pointer, maxLen int32, len_ *int32) error {
 	return paramGet(p, out, maxLen, len_)
 }
 
-// I16 reads the value of the parameter bound to h as the type T and stores it in *out.
+// I16 reads the value of the parameter bound to h as the type T and returns it.
 //
 // Returns ncclInvalidArgument if the parameter value cannot be converted to the requested type. These functions will also return ncclInvalidArgument if h or out is NULL.
 // This function family comes in all combinations of signed (I) and unsigned (U) for 8-, 16-, 32-, and 64-bit integers.
@@ -25,7 +25,7 @@ func (p ParamHandle) I16() (int16, error) {
 	return paramGetI16(p)
 }
 
-// I32 reads the value of the parameter bound to h as the type T and stores it in *out.
+// I32 reads the value of the parameter bound to h as the type T and returns it.
 //
 // Returns ncclInvalidArgument if the parameter value cannot be converted to the requested type. These functions will also return ncclInvalidArgument if h or out is NULL.
 // This function family comes in all combinations of signed (I) and unsigned (U) for 8-, 16-, 32-, and 64-bit integers.
@@ -35,7 +35,7 @@ func (p ParamHandle) I32() (int32, error) {
 	return paramGetI32(p)
 }
 
-// I64 reads the value of the parameter bound to h as the type T and stores it in *out.
+// I64 reads the value of the parameter bound to h as the type T and returns it.
 //
 // Returns ncclInvalidArgument if the parameter value cannot be converted to the requested type. These functions will also return ncclInvalidArgument if h or out is NULL.
 // This function family comes in all combinations of signed (I) and unsigned (U) for 8-, 16-, 32-, and 64-bit integers.
@@ -45,7 +45,7 @@ func (p ParamHandle) I64() (int64, error) {
 	return paramGetI64(p)
 }
 
-// I8 reads the value of the parameter bound to h as the type T and stores it in *out.
+// I8 reads the value of the parameter bound to h as the type T and returns it.
 //
 // Returns ncclInvalidArgument if the parameter value cannot be converted to the requested type. These functions will also return ncclInvalidArgument if h or out is NULL.
 // This function family comes in all combinations of signed (I) and unsigned (U) for 8-, 16-, 32-, and 64-bit integers.
@@ -57,14 +57,14 @@ func (p ParamHandle) I8() (int8, error) {
 
 // Str returns a C-style string representation of the parameter bound to h.
 //
-// The pointer written to *out is owned by the parameter system and is valid until the next call to [ParamHandle.Str] on the same thread. Callers that need to retain the value across calls must copy it.
+// The pointer returned is owned by the parameter system and is valid until the next call to [ParamHandle.Str] on the same thread. Callers that need to retain the value across calls must copy it.
 //
 // Wraps ncclParamGetStr.
 func (p ParamHandle) Str() (string, error) {
 	return paramGetStr(p)
 }
 
-// U16 reads the value of the parameter bound to h as the type T and stores it in *out.
+// U16 reads the value of the parameter bound to h as the type T and returns it.
 //
 // Returns ncclInvalidArgument if the parameter value cannot be converted to the requested type. These functions will also return ncclInvalidArgument if h or out is NULL.
 // This function family comes in all combinations of signed (I) and unsigned (U) for 8-, 16-, 32-, and 64-bit integers.
@@ -74,7 +74,7 @@ func (p ParamHandle) U16() (uint16, error) {
 	return paramGetU16(p)
 }
 
-// U32 reads the value of the parameter bound to h as the type T and stores it in *out.
+// U32 reads the value of the parameter bound to h as the type T and returns it.
 //
 // Returns ncclInvalidArgument if the parameter value cannot be converted to the requested type. These functions will also return ncclInvalidArgument if h or out is NULL.
 // This function family comes in all combinations of signed (I) and unsigned (U) for 8-, 16-, 32-, and 64-bit integers.
@@ -84,7 +84,7 @@ func (p ParamHandle) U32() (uint32, error) {
 	return paramGetU32(p)
 }
 
-// U64 reads the value of the parameter bound to h as the type T and stores it in *out.
+// U64 reads the value of the parameter bound to h as the type T and returns it.
 //
 // Returns ncclInvalidArgument if the parameter value cannot be converted to the requested type. These functions will also return ncclInvalidArgument if h or out is NULL.
 // This function family comes in all combinations of signed (I) and unsigned (U) for 8-, 16-, 32-, and 64-bit integers.
@@ -94,7 +94,7 @@ func (p ParamHandle) U64() (uint64, error) {
 	return paramGetU64(p)
 }
 
-// U8 reads the value of the parameter bound to h as the type T and stores it in *out.
+// U8 reads the value of the parameter bound to h as the type T and returns it.
 //
 // Returns ncclInvalidArgument if the parameter value cannot be converted to the requested type. These functions will also return ncclInvalidArgument if h or out is NULL.
 // This function family comes in all combinations of signed (I) and unsigned (U) for 8-, 16-, 32-, and 64-bit integers.

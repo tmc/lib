@@ -12,10 +12,10 @@
     "cuda-headers",
     "-docs-dir",
     "docs",
-    "-output",
-    "${OUTPUT_DIR}",
     "-upstream-version",
-    "13.4.59"
+    "13.4.59",
+    "-output",
+    "${OUTPUT_DIR}"
   ],
   "inputs": [
     {

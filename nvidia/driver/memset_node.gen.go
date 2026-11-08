@@ -12,7 +12,7 @@ type MemsetNode struct {
 
 // Params returns a memset node’s parameters.
 //
-// Returns the parameters of memset node hNode in nodeParams.
+// Returns the parameters of memset node hNode.
 //
 // See also: [GraphNode.Params], [DevicePtr.MemsetD2D32], [Graph.AddMemsetNode], [MemsetNode.SetParams]
 //

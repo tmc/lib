@@ -375,6 +375,9 @@ var slotSize outSlot[uint]
 
 // Version returns the current version of nvFatbin
 //
+//   - major (out): The major version
+//   - minor (out): The minor version
+//
 // Wraps nvFatbinVersion.
 func Version() (major uint32, minor uint32, err error) {
 	if err := checkLibSym("nvFatbinVersion"); err != nil {

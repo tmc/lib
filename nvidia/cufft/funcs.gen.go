@@ -786,7 +786,7 @@ func getPlanPropertyInt64(plan Handle, property Property) (int64, error) {
 
 var slotGetPlanPropertyInt64 outSlot[int64]
 
-// GetProperty returns in *value the number for the property described by type of the dynamically linked CUFFT library.
+// GetProperty returns the number for the property described by type of the dynamically linked CUFFT library.
 //
 //   - type_: CUDA library property
 //

@@ -43,7 +43,7 @@ func (k KernelNode) Attribute(attr int32) ([8]uint64, error) {
 
 // Params returns a kernel node’s parameters.
 //
-// Returns the parameters of kernel node hNode in nodeParams. The kernelParams or extra array returned in nodeParams, as well as the argument values it points to, are owned by the node. This memory remains valid until the node is destroyed or its parameters are modified, and should not be modified directly. Use [KernelNode.SetParams] to update the parameters of this node.
+// Returns the parameters of kernel node hNode. The kernelParams or extra array returned, as well as the argument values it points to, are owned by the node. This memory remains valid until the node is destroyed or its parameters are modified, and should not be modified directly. Use [KernelNode.SetParams] to update the parameters of this node.
 // The params will contain either kernelParams or extra, according to which of these was most recently set on the node.
 //
 // See also: [GraphNode.Params], [Function.LaunchKernel], [Graph.AddKernelNode], [KernelNode.SetParams]

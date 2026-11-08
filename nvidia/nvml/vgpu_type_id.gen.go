@@ -22,7 +22,7 @@ func (v VgpuTypeId) BAR1Info(bar1Info *VgpuTypeBar1Info) error {
 
 // Capabilities retrieves the requested capability for a given vGPU type.
 //
-// Refer to the [VgpuCapability] structure for the specific capabilities that can be queried. The return value in capResult should be treated as a boolean, with a non-zero value indicating that the capability is supported.
+// Refer to the [VgpuCapability] structure for the specific capabilities that can be queried. The return value should be treated as a boolean, with a non-zero value indicating that the capability is supported.
 // For Maxwell or newer fully supported devices.
 //
 //   - capability: Specifies the [VgpuCapability] to be queried

@@ -106,7 +106,7 @@ func (m MemoryPool) Attribute(attr MempoolAttribute, value unsafe.Pointer) error
 
 // ImportPointer imports a memory pool allocation from another process.
 //
-// Returns in ptrOut a pointer to the imported memory. The imported memory must not be accessed before the allocation operation completes in the exporting process. The imported memory must be freed from all importing processes before being freed in the exporting process. The pointer may be freed with [DevicePtr.Free] or [DevicePtr.FreeAsync]. If [DevicePtr.FreeAsync] is used, the free must be completed on the importing process before the free operation on the exporting process.
+// Returns a pointer to the imported memory. The imported memory must not be accessed before the allocation operation completes in the exporting process. The imported memory must be freed from all importing processes before being freed in the exporting process. The pointer may be freed with [DevicePtr.Free] or [DevicePtr.FreeAsync]. If [DevicePtr.FreeAsync] is used, the free must be completed on the importing process before the free operation on the exporting process.
 //
 // Note: The [DevicePtr.FreeAsync] api may be used in the exporting process before the [DevicePtr.FreeAsync] operation completes in its stream as long as the [DevicePtr.FreeAsync] in the exporting process specifies a stream with a stream dependency on the importing process’s [DevicePtr.FreeAsync].
 //
@@ -187,7 +187,7 @@ func (m MemoryPool) TrimTo(minBytesToKeep uint) error {
 
 // MemAllocFromPoolAsync allocates memory from a specified pool with stream ordered semantics.
 //
-// Inserts an allocation operation into hStream. A pointer to the allocated memory is returned immediately in *dptr. The allocation must not be accessed until the the allocation operation completes. The allocation comes from the specified memory pool.
+// Inserts an allocation operation into hStream. A pointer to the allocated memory is returned immediately. The allocation must not be accessed until the the allocation operation completes. The allocation comes from the specified memory pool.
 //
 // Note: The specified memory pool may be from a device different than that of the specified hStream.
 //
@@ -250,7 +250,7 @@ func (m MemoryPool) MemSetMemPool(location *MemLocation, type_ MemAllocationType
 
 // NewMemoryPool creates a memory pool.
 //
-// Creates a CUDA memory pool and returns the handle in pool. The poolProps determines the properties of the pool such as the backing device and IPC capabilities.
+// Creates a CUDA memory pool and returns the handle. The poolProps determines the properties of the pool such as the backing device and IPC capabilities.
 // To create a memory pool for HOST memory not targeting a specific NUMA node, applications must set set [MemPoolProps].[MemLocation].type to [MemLocationTypeHost]. [MemPoolProps].[MemLocation].id is ignored for such pools. Pools created with the type [MemLocationTypeHost] are not IPC capable and [MemPoolProps].handleTypes must be 0, any other values will result in [ErrInvalidValue]. To create a memory pool targeting a specific host NUMA node, applications must set [MemPoolProps].[MemLocation].type to [MemLocationTypeHostNuma] and [MemPoolProps].[MemLocation].id must specify the NUMA ID of the host memory node. Specifying [MemLocationTypeHostNumaCurrent] as the [MemPoolProps].[MemLocation].type will result in [ErrInvalidValue]. To create a memory pool targeting a specific device locality domain, applications must set [MemPoolProps].[MemLocation].type to [MemLocationTypeDeviceLocalityDomain], [MemPoolProps].[MemLocation].localized.deviceId must specify the device ID, and [MemPoolProps].[MemLocation].localized.localityDomainId must specify the locality domain ID. The locality domain ID must be a valid locality domain ID for the specified device. See also [Device.Attribute] with the attribute [DevAttrLocalityDomainCount].
 // By default, the pool’s memory will be accessible from the device it is allocated on. In the case of pools created with [MemLocationTypeHostNuma] or [MemLocationTypeHost], their default accessibility will be from the host CPU. Applications can control the maximum size of the pool by specifying a non-zero value for [MemPoolProps].maxSize. If set to 0, the maximum size of the pool will default to a system dependent value.
 // Applications that intend to use [MemHandleTypeFabric] based memory sharing must ensure: (1) nvidia-caps-imex-channels character device is created by the driver and is listed under /proc/devices (2) have at least one IMEX channel file accessible by the user launching the application.

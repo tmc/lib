@@ -6,7 +6,7 @@ import "unsafe"
 
 // CanAccessPeer queries if a device may directly access a peer device’s memory.
 //
-// Returns in *canAccessPeer a value of 1 if contexts on dev are capable of directly accessing memory from contexts on peerDev and 0 otherwise. If direct access of peerDev from dev is possible, then access may be enabled on two specific contexts by calling [Context.EnablePeerAccess].
+// Returns a value of 1 if contexts on dev are capable of directly accessing memory from contexts on peerDev and 0 otherwise. If direct access of peerDev from dev is possible, then access may be enabled on two specific contexts by calling [Context.EnablePeerAccess].
 //
 // See also: [Context.EnablePeerAccess], [Context.DisablePeerAccess], cudaDeviceCanAccessPeer
 //
@@ -31,7 +31,7 @@ func (d Device) ComputeCapability() (major int, minor int, err error) {
 
 // Attribute returns information about the device.
 //
-// Returns in *pi the integer value of the attribute attrib on device dev.
+// Returns the integer value of the attribute attrib on device dev.
 //
 // See also: [DeviceGetCount], [Device.Name], [Device.Uuid], [DeviceGet], [Device.TotalMem], [Device.ExecAffinitySupport], cudaDeviceGetAttribute, cudaGetDeviceProperties
 //
@@ -126,7 +126,7 @@ func (d Device) DevResource(type_ DevResourceType) (DevResource, error) {
 
 // ExecAffinitySupport returns information about the execution affinity support of the device.
 //
-// Returns in *pi whether execution affinity type type is supported by device dev. The supported types are:
+// Returns whether execution affinity type type is supported by device dev. The supported types are:
 //   - [ExecAffinityTypeSmCount]: 1 if context with limited SMs is supported by the device, or 0 if not;
 //
 // See also: [Device.Attribute], [DeviceGetCount], [Device.Name], [Device.Uuid], [DeviceGet], [Device.TotalMem]
@@ -184,7 +184,7 @@ func (d Device) GraphMemAttribute(attr GraphmemAttribute, value unsafe.Pointer) 
 
 // HostAtomicCapabilities queries details about atomic operations supported between the device and host.
 //
-// Returns in *capabilities the details about requested atomic *operations over the the link between dev and the host. The allocated size of *operations and *capabilities must be count.
+// Returns the details about requested atomic *operations over the the link between dev and the host. The allocated size of *operations and *capabilities must be count.
 // For each [AtomicOperation] in *operations, the corresponding result in *capabilities will be a bitmask indicating which of [AtomicOperationCapability] the link supports natively.
 // Returns [ErrInvalidDevice] if dev is not valid.
 // Returns [ErrInvalidValue] if *capabilities or *operations is NULL, if count is 0, or if any of *operations is not valid.
@@ -293,7 +293,7 @@ func (d Device) NvSciSyncAttributes(nvSciSyncAttrList unsafe.Pointer, flags int3
 
 // P2PAtomicCapabilities queries details about atomic operations supported between two devices.
 //
-// Returns in *capabilities the details about requested atomic *operations over the the link between srcDevice and dstDevice. The allocated size of *operations and *capabilities must be count.
+// Returns the details about requested atomic *operations over the the link between srcDevice and dstDevice. The allocated size of *operations and *capabilities must be count.
 // For each [AtomicOperation] in *operations, the corresponding result in *capabilities will be a bitmask indicating which of [AtomicOperationCapability] the link supports natively.
 // Returns [ErrInvalidDevice] if srcDevice or dstDevice are not valid or if they represent the same device.
 // Returns [ErrInvalidValue] if *capabilities or *operations is NULL, if count is 0, or if any of *operations is not valid.
@@ -315,7 +315,7 @@ func (d Device) P2PAtomicCapabilities(operations *AtomicOperation, count uint32,
 
 // P2PAttribute queries attributes of the link between two devices.
 //
-// Returns in *value the value of the requested attribute attrib of the link between srcDevice and dstDevice. The supported attributes are:
+// Returns the value of the requested attribute attrib of the link between srcDevice and dstDevice. The supported attributes are:
 //   - [DeviceP2PAttributePerformanceRank]: A relative value indicating the performance of the link between two devices.
 //   - [DeviceP2PAttributeAccessSupported] P2P: 1 if P2P Access is enable.
 //   - [DeviceP2PAttributeNativeAtomicSupported]: 1 if all CUDA-valid atomic operations over the link are supported.
@@ -361,7 +361,7 @@ func (d Device) PCIBusId() (string, error) {
 
 // Properties returns properties for a selected device.
 //
-// Returns in *prop the properties of device dev.
+// Returns the properties of device dev.
 //
 //   - maxThreadsPerBlock is the maximum number of threads per block;
 //   - maxThreadsDim[3] is the maximum sizes of each dimension of a block;
@@ -392,7 +392,7 @@ func (d Device) Properties() (Devprop, error) {
 
 // Texture1DLinearMaxWidth returns the maximum number of elements allocatable in a 1D linear texture for a given texture element size.
 //
-// Returns in maxWidthInElements the maximum number of texture elements allocatable in a 1D linear texture for given format and numChannels.
+// Returns the maximum number of texture elements allocatable in a 1D linear texture for given format and numChannels.
 //
 // See also: [Device.Attribute], [DeviceGetCount], [Device.Name], [Device.Uuid], [DeviceGet], cudaMemGetInfo, [Device.TotalMem]
 //
@@ -447,6 +447,9 @@ func (d Device) GraphMemTrim() error {
 // Returns in *flags the flags for the primary context of dev, and in *active whether it is active. See [Device.PrimaryCtxSetFlags] for flag values.
 //
 // See also: [Device.PrimaryCtxSetFlags], [CtxGetFlags], [CtxSetFlags], cudaGetDeviceFlags
+//
+//   - flags: Flags
+//   - active: Context state; 0 = inactive, 1 = active
 //
 // Errors:
 //   - [ErrDeinitialized]
@@ -557,7 +560,7 @@ func (d Device) PrimaryCtxSetFlags(flags CtxFlags) error {
 // The callback function being registered should be designed to return quickly (~10ms).
 // Any long running tasks should be queued for execution on an application thread.
 // Callbacks may not call [Device.RegisterAsyncNotification] or [Device.UnregisterAsyncNotification]. Doing so will result in [ErrNotPermitted]. Async notification callbacks execute in an undefined order and may be serialized.
-// Returns in *callback a handle representing the registered callback instance.
+// Returns a handle representing the registered callback instance.
 //
 // See also: [Device.UnregisterAsyncNotification]
 //
@@ -613,7 +616,7 @@ func (d Device) SetMemPool(pool MemoryPool) error {
 
 // TotalMem returns the total amount of memory on the device.
 //
-// Returns in *bytes the total amount of memory available on the device dev in bytes.
+// Returns the total amount of memory available on the device dev in bytes.
 //
 // See also: [Device.Attribute], [DeviceGetCount], [Device.Name], [Device.Uuid], [DeviceGet], [Device.ExecAffinitySupport], cudaMemGetInfo
 //
@@ -889,7 +892,7 @@ func (d Device) MulticastUnbind(mcHandle uint64, mcOffset uint, size uint) error
 
 // DeviceGet returns a handle to a compute device.
 //
-// Returns in *device a device handle given an ordinal in the range [0, [DeviceGetCount]-1].
+// Returns a device handle given an ordinal in the range [0, [DeviceGetCount]-1].
 //
 // See also: [Device.Attribute], [DeviceGetCount], [Device.Name], [Device.Uuid], [Device.Luid], [Device.TotalMem], [Device.ExecAffinitySupport]
 //

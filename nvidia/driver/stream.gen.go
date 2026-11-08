@@ -387,6 +387,9 @@ func (s Stream) Ctx() (Context, error) {
 //
 // See also: [Stream.Close], [NewStream] [StreamCreateWithPriority], [GreenCtx.StreamCreate], [Stream.Priority], [Stream.Flags], [Stream.Device], [Stream.WaitEvent], [Stream.Query], [Stream.Synchronize], [Stream.AddCallback], cudaStreamCreate, cudaStreamCreateWithFlags
 //
+//   - pCtx: Returned regular context associated with the stream
+//   - pGreenCtx: Returned green context if the stream is associated with a green context or NULL if not
+//
 // Errors:
 //   - [ErrDeinitialized]
 //   - [ErrInvalidContext]
@@ -400,7 +403,7 @@ func (s Stream) CtxV2() (pCtx Context, pGreenCtx GreenCtx, err error) {
 
 // DevResource gets stream resources.
 //
-// Get the type resources available to the hStream and store them in resource.
+// Get the type resources available to the hStream and return them.
 //
 // Note: The API will return [ErrInvalidResourceType] is type is [DevResourceTypeWorkqueueConfig] or [DevResourceTypeWorkqueue].
 //
@@ -422,7 +425,7 @@ func (s Stream) DevResource(type_ DevResourceType) (DevResource, error) {
 
 // Device returns the device handle of the stream.
 //
-// Returns in *device the device handle of the stream
+// # Returns the device handle of the stream
 //
 // See also: [Stream.Close], [NewStream], [GreenCtx.StreamCreate], [Stream.Flags]
 //
@@ -441,7 +444,7 @@ func (s Stream) Device() (Device, error) {
 
 // Flags queries the flags of a given stream.
 //
-// Query the flags of a stream created using [NewStream], [StreamCreateWithPriority] or [GreenCtx.StreamCreate] and return the flags in flags.
+// Query the flags of a stream created using [NewStream], [StreamCreateWithPriority] or [GreenCtx.StreamCreate] and return the flags.
 //
 // See also: [Stream.Close], [NewStream], [GreenCtx.StreamCreate], [Stream.Priority], cudaStreamGetFlags, [Stream.Device]
 //
@@ -462,8 +465,8 @@ func (s Stream) Flags() (uint32, error) {
 //
 // Returns the CUDA green context that the stream is associated with, or NULL if the stream is not associated with any green context.
 // The stream handle hStream can refer to any of the following:
-//   - a stream created via any of the CUDA driver APIs such as [NewStream], [StreamCreateWithPriority] and [GreenCtx.StreamCreate], or their runtime API equivalents such as cudaStreamCreate, cudaStreamCreateWithFlags and cudaStreamCreateWithPriority. If during stream creation the context that was active in the calling thread was obtained with [CtxFromGreenCtx], that green context is returned in phCtx. Otherwise, *phCtx is set to NULL instead.
-//   - special stream such as the NULL stream or CU_STREAM_LEGACY. In that case if context that is active in the calling thread was obtained with [CtxFromGreenCtx], that green context is returned. Otherwise, *phCtx is set to NULL instead.
+//   - a stream created via any of the CUDA driver APIs such as [NewStream], [StreamCreateWithPriority] and [GreenCtx.StreamCreate], or their runtime API equivalents such as cudaStreamCreate, cudaStreamCreateWithFlags and cudaStreamCreateWithPriority. If during stream creation the context that was active in the calling thread was obtained with [CtxFromGreenCtx], that green context is returned in phCtx. Otherwise, the result is NULL instead.
+//   - special stream such as the NULL stream or CU_STREAM_LEGACY. In that case if context that is active in the calling thread was obtained with [CtxFromGreenCtx], that green context is returned. Otherwise, the result is NULL instead.
 //
 // Passing an invalid handle will result in undefined behavior.
 //
@@ -482,7 +485,7 @@ func (s Stream) GreenCtx() (GreenCtx, error) {
 
 // Id returns the unique Id associated with the stream handle supplied.
 //
-// Returns in streamId the unique Id which is associated with the given stream handle. The Id is unique for the life of the program.
+// Returns the unique Id which is associated with the given stream handle. The Id is unique for the life of the program.
 // The stream handle hStream can refer to any of the following:
 //   - a stream created via any of the CUDA driver APIs such as [NewStream] and [StreamCreateWithPriority], or their runtime API equivalents such as cudaStreamCreate, cudaStreamCreateWithFlags and cudaStreamCreateWithPriority. Passing an invalid handle will result in undefined behavior.
 //   - any of the special streams such as the NULL stream, CU_STREAM_LEGACY and CU_STREAM_PER_THREAD. The runtime API equivalents of these are also accepted, which are NULL, cudaStreamLegacy and cudaStreamPerThread respectively.
@@ -500,7 +503,7 @@ func (s Stream) Id() (uint64, error) {
 
 // Priority queries the priority of a given stream.
 //
-// Query the priority of a stream created using [NewStream], [StreamCreateWithPriority] or [GreenCtx.StreamCreate] and return the priority in priority. Note that if the stream was created with a priority outside the numerical range returned by [CtxGetStreamPriorityRange], this function returns the clamped priority. See [StreamCreateWithPriority] for details about priority clamping.
+// Query the priority of a stream created using [NewStream], [StreamCreateWithPriority] or [GreenCtx.StreamCreate] and return the priority. Note that if the stream was created with a priority outside the numerical range returned by [CtxGetStreamPriorityRange], this function returns the clamped priority. See [StreamCreateWithPriority] for details about priority clamping.
 //
 // See also: [Stream.Close], [NewStream], [StreamCreateWithPriority], [GreenCtx.StreamCreate], [CtxGetStreamPriorityRange], [Stream.Flags], [Stream.Device], cudaStreamGetPriority
 //
@@ -519,12 +522,12 @@ func (s Stream) Priority() (int32, error) {
 
 // IsCapturing returns a stream’s capture status.
 //
-// Return the capture status of hStream via captureStatus. After a successful call, *captureStatus will contain one of the following:
+// Return the capture status of hStream via captureStatus. After a successful call, the result will contain one of the following:
 //   - [StreamCaptureStatusNone]: The stream is not capturing.
 //   - [StreamCaptureStatusActive]: The stream is capturing.
 //   - [StreamCaptureStatusInvalidated]: The stream was capturing but an error has invalidated the capture sequence. The capture sequence must be terminated with [Stream.EndCapture] on the stream where it was initiated in order to continue using hStream.
 //
-// Note that, if this is called on CU_STREAM_LEGACY (the “null stream”) while a blocking stream in the same context is capturing, it will return [ErrStreamCaptureImplicit] and *captureStatus is unspecified after the call. The blocking stream capture is not invalidated.
+// Note that, if this is called on CU_STREAM_LEGACY (the “null stream”) while a blocking stream in the same context is capturing, it will return [ErrStreamCaptureImplicit] and the result is unspecified after the call. The blocking stream capture is not invalidated.
 // When a blocking stream is capturing, the legacy stream is in an unusable state until the blocking stream capture is terminated. The legacy stream is not supported for stream capture, but attempted use would have an implicit dependency on the capturing stream(s).
 //
 // See also: [NewStream], [Stream.BeginCapture], [Stream.EndCapture]
@@ -870,7 +873,7 @@ func (s Stream) LaunchHostFuncV2(fn uintptr, userData uintptr, syncMode uint32) 
 
 // MemAllocAsync allocates memory with stream ordered semantics.
 //
-// Inserts an allocation operation into hStream. A pointer to the allocated memory is returned immediately in *dptr. The allocation must not be accessed until the the allocation operation completes. The allocation comes from the memory pool current to the stream’s device.
+// Inserts an allocation operation into hStream. A pointer to the allocated memory is returned immediately. The allocation must not be accessed until the the allocation operation completes. The allocation comes from the memory pool current to the stream’s device.
 //
 // Note: The default memory pool of a device contains device memory from that device.
 //
@@ -1310,7 +1313,7 @@ func (s Stream) WaitExternalSemaphoresAsync(extSemArray *ExternalSemaphore, para
 
 // NewStream creates a stream.
 //
-// Creates a stream and returns a handle in phStream. The Flags argument determines behaviors of the stream.
+// Creates a stream and returns a handle. The Flags argument determines behaviors of the stream.
 // Valid values for Flags are:
 //   - [StreamDefault]: Default stream creation flag.
 //   - [StreamNonBlocking]: Specifies that work running in the created stream may run concurrently with work in stream 0 (the NULL stream), and that the created stream should perform no implicit synchronization with stream 0.
@@ -1334,7 +1337,7 @@ func NewStream(flags StreamFlags) (Stream, error) {
 
 // StreamCreateWithPriority creates a stream with the given priority.
 //
-// Creates a stream with the specified priority and returns a handle in phStream. This affects the scheduling priority of work in the stream. Priorities provide a hint to preferentially run work with higher priority when possible, but do not preempt already-running work or provide any other functional guarantee on execution order.
+// Creates a stream with the specified priority and returns a handle. This affects the scheduling priority of work in the stream. Priorities provide a hint to preferentially run work with higher priority when possible, but do not preempt already-running work or provide any other functional guarantee on execution order.
 // priority follows a convention where lower numbers represent higher priorities. ‘0’ represents default priority. The range of meaningful numerical priorities can be queried using [CtxGetStreamPriorityRange]. If the specified priority is outside the numerical range returned by [CtxGetStreamPriorityRange], it will automatically be clamped to the lowest or the highest number in the range.
 //
 // Note: Stream priorities are supported only on GPUs with compute capability 3.5 or higher.

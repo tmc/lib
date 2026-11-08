@@ -12,7 +12,7 @@ type MemAllocNode struct {
 
 // Params returns a memory alloc node’s parameters.
 //
-// Returns the parameters of a memory alloc node hNode in paramsOut. The poolProps and accessDescs returned in paramsOut, are owned by the node. This memory remains valid until the node is destroyed. The returned parameters must not be modified.
+// Returns the parameters of a memory alloc node hNode. The poolProps and accessDescs returned, are owned by the node. This memory remains valid until the node is destroyed. The returned parameters must not be modified.
 //
 // See also: [GraphNode.Params], [Graph.AddMemAllocNode], [MemFreeNode.Params]
 //

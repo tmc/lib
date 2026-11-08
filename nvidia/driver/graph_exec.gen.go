@@ -163,7 +163,7 @@ func (g GraphExec) Flags() (uint64, error) {
 
 // Id returns the id of a given graph exec.
 //
-// Returns the id of hGraphExec in *graphId. The value in *graphId will match that referenced by [Graph.DebugDotPrint].
+// Returns the id of hGraphExec. The result will match that referenced by [Graph.DebugDotPrint].
 //
 // See also: [Graph.GetNodes], [Graph.DebugDotPrint] [GraphNode.ContainingGraph] [GraphNode.LocalId] [GraphNode.ToolsId] [Graph.Id]
 //

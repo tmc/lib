@@ -47,6 +47,8 @@ func (p PoolingDescriptor) ForwardOutputDim2D(inputTensorDesc TensorDescriptor) 
 //
 // Each dimension of the (nbDims-2)-D images of the output tensor is computed as follows:
 //
+//   - nbDims: Input. Number of dimensions in which pooling is to be applied
+//
 // A nil error means the function launched successfully.
 //
 // Errors:
@@ -60,6 +62,8 @@ func (p PoolingDescriptor) ForwardOutputDims(inputTensorDesc TensorDescriptor, n
 }
 
 // Get queries a previously initialized generic PoolingNd descriptor object.
+//
+//   - nbDimsRequested: Input. Dimension of the expected pooling descriptor. It is also the minimum size of the arrays windowDimA, paddingA, and strideA in order to be able to hold the results
 //
 // Errors:
 //   - [ErrNotSupported]: The parameter nbDimsRequested is greater than CUDNN_DIM_MAX.
@@ -81,6 +85,12 @@ func (p PoolingDescriptor) Get2D() (Pooling2DConfig, error) {
 }
 
 // Set initializes a previously created generic pooling descriptor object.
+//
+//   - mode: Input. Enumerant to specify the pooling mode
+//   - maxpoolingNanOpt: Input. Enumerant to specify the Nan propagation mode
+//   - windowDimA: Input. Array of dimension nbDims containing the window size for each dimension. The value of array elements must be greater than zero
+//   - paddingA: Input. Array of dimension nbDims containing the padding size for each dimension. Negative padding is allowed
+//   - strideA: Input. Array of dimension nbDims containing the striding size for each dimension. The value of array elements must be greater than zero (meaning, negative striding size is not allowed)
 //
 // Errors:
 //   - [ErrBadParam]: Either nbDims, or at least one of the elements of the arrays windowDimA or strideA is negative, or mode or maxpoolingNanOpt has an invalid enumerate value.

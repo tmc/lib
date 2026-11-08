@@ -9,7 +9,7 @@
     "-cuda-headers",
     "cuda-headers",
     "-output",
-    "cusolvermp"
+    "${OUTPUT_DIR}"
   ],
   "inputs": [
     {

@@ -36,6 +36,9 @@ func (r RNNDataDescriptor) Destroy() error { return (&r).Close() }
 
 // Get retrieves a previously created RNN data descriptor object.
 //
+//   - arrayLengthRequested: Input. The number of elements that the user requested for seqLengthArray
+//   - paddingFill: Output. Pointer to the host memory location to store the user defined symbol. The symbol should be interpreted as the same data type as the RNN data tensor
+//
 // A nil error means the parameters are fetched successfully.
 //
 // Errors:
@@ -49,6 +52,13 @@ func (r RNNDataDescriptor) Get(arrayLengthRequested int, paddingFill unsafe.Poin
 // Set initializes a previously created RNN data descriptor object.
 //
 // This data structure is intended to support the unpacked (padded) layout for input and output of extended RNN inference and training functions. A packed (unpadded) layout is also supported for backward compatibility.
+//
+//   - dataType: Input. The datatype of the RNN data tensor. For more information, refer to [DataType]
+//   - layout: Input. The memory layout of the RNN data tensor
+//   - maxSeqLength: Input. The maximum sequence length within this RNN data tensor. In the unpacked (padded) layout, this should include the padding vectors in each sequence. In the packed (unpadded) layout, this should be equal to the greatest element in seqLengthArray
+//   - vectorSize: Input. The vector length (embedding size) of the input or output tensor at each time-step
+//   - seqLengthArray: Input. An integer array with batchSize number of elements. Describes the length (number of time-steps) of each sequence. Each element in seqLengthArray must be greater than or equal to 0 but less than or equal to maxSeqLength. In the packed layout, the elements should be sorted in descending order, similar to the layout required by the non-extended RNN compute functions
+//   - paddingFill: Input. A user-defined symbol for filling the padding position in RNN output. This is only effective when the descriptor is describing the RNN output, and the unpacked layout is specified. The symbol should be in the host memory, and is interpreted as the same data type as that of the RNN data tensor. If a NULL pointer is passed in, then the padding position in the output will be undefined
 //
 // Errors:
 //   - [ErrAllocFailed]: The allocation of internal array storage has failed.

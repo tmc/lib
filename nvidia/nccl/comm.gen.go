@@ -127,14 +127,14 @@ func (c Comm) BroadcastConfig(sendbuff driver.DevicePtr, recvbuff driver.DeviceP
 	return broadcastConfig(sendbuff, recvbuff, count, datatype, root, c, stream, config)
 }
 
-// Count returns in count the number of ranks in the NCCL communicator comm.
+// Count returns the number of ranks in the NCCL communicator comm.
 //
 // Wraps ncclCommCount.
 func (c Comm) Count() (int32, error) {
 	return commCount(c)
 }
 
-// CuDevice returns in device the CUDA device associated with the NCCL communicator comm.
+// CuDevice returns the CUDA device associated with the NCCL communicator comm.
 //
 // Wraps ncclCommCuDevice.
 func (c Comm) CuDevice() (int32, error) {
@@ -261,7 +261,7 @@ func (c Comm) LastError() (string, error) {
 
 // MemStats queries communicator memory statistics.
 //
-// The stat parameter selects which statistic to retrieve, and the result is written to *value. See [CommMemStat] for the list of available statistics.
+// The stat parameter selects which statistic to retrieve, and the result is returned. See [CommMemStat] for the list of available statistics.
 //
 // Wraps ncclCommMemStats.
 func (c Comm) MemStats(stat CommMemStat) (uint64, error) {
@@ -291,7 +291,7 @@ func (c Comm) Recv(recvbuff driver.DevicePtr, count uint, datatype DataType, pee
 
 // RedOpCreatePreMulSum creates a new reduction operator which pre-multiplies input values by a given scalar locally before reducing them with peer values via summation.
 //
-// Both the input values and the scalar are of type datatype. For use only with collectives launched against comm and datatype. The residence argument indicates whether the memory pointed to by scalar should be dereferenced immediately by the host before this function returns (ncclScalarHostImmediate), or by the device during execution of the reduction collective (ncclScalarDevice). Upon return, the newly created operator’s handle is stored in op.
+// Both the input values and the scalar are of type datatype. For use only with collectives launched against comm and datatype. The residence argument indicates whether the memory pointed to by scalar should be dereferenced immediately by the host before this function returns (ncclScalarHostImmediate), or by the device during execution of the reduction collective (ncclScalarDevice). Upon return, the newly created operator’s handle is returned.
 //
 // Wraps ncclRedOpCreatePreMulSum.
 func (c Comm) RedOpCreatePreMulSum(scalar Buffer, datatype DataType, residence ScalarResidence) (RedOp, error) {
@@ -500,7 +500,7 @@ func (c Comm) UniqueId() (UniqueId, error) {
 	return commGetUniqueId(c)
 }
 
-// UserRank returns in rank the rank of the caller in the NCCL communicator comm.
+// UserRank returns the rank of the caller in the NCCL communicator comm.
 //
 // Wraps ncclCommUserRank.
 func (c Comm) UserRank() (int32, error) {

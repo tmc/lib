@@ -6,7 +6,7 @@ import "unsafe"
 
 // Get3DDescriptor gets a 3D CUDA array descriptor.
 //
-// Returns in *pArrayDescriptor a descriptor containing information on the format and dimensions of the CUDA array hArray. It is useful for subroutines that have been passed a CUDA array, but need to know the CUDA array parameters for validation or other purposes.
+// Returns a descriptor containing information on the format and dimensions of the CUDA array hArray. It is useful for subroutines that have been passed a CUDA array, but need to know the CUDA array parameters for validation or other purposes.
 // This function may be called on 1D and 2D arrays, in which case the Height and/or Depth members of the descriptor struct will be set to 0.
 //
 // See also: [NewArray3D], [NewArray], [Array.Close], [Array.Descriptor], [MemAlloc], [MemAllocHost], [MemAllocPitch], [Memcpy2D], [Stream.Memcpy2DAsync], [Memcpy2DUnaligned], [Memcpy3D], [Stream.Memcpy3DAsync], [Array.CopyFromArray], [DevicePtr.CopyFromArray], [Array.CopyToHost], [Array.CopyToHostAsync], [Array.CopyFromDevice], [DevicePtr.CopyFromDevice], [DevicePtr.CopyFromDeviceAsync], [DevicePtr.CopyToHost], [DevicePtr.CopyToHostAsync], [Array.CopyFromHost], [Array.CopyFromHostAsync], [DevicePtr.CopyFromHost], [DevicePtr.CopyFromHostAsync], [DevicePtr.Free], [MemFreeHost], [DevicePtr.MemGetAddressRange], [MemGetInfo], [MemHostAlloc], [MemHostGetDevicePointer], [DevicePtr.MemsetD2D8], [DevicePtr.MemsetD2D16], [DevicePtr.MemsetD2D32], [DevicePtr.MemsetD8], [DevicePtr.MemsetD16], [DevicePtr.MemsetD32], cudaArrayGetInfo
@@ -56,7 +56,7 @@ func (a *Array) Close() error {
 
 // Descriptor gets a 1D or 2D CUDA array descriptor.
 //
-// Returns in *pArrayDescriptor a descriptor containing information on the format and dimensions of the CUDA array hArray. It is useful for subroutines that have been passed a CUDA array, but need to know the CUDA array parameters for validation or other purposes.
+// Returns a descriptor containing information on the format and dimensions of the CUDA array hArray. It is useful for subroutines that have been passed a CUDA array, but need to know the CUDA array parameters for validation or other purposes.
 //
 // See also: [NewArray3D], [Array.Get3DDescriptor], [NewArray], [Array.Close], [MemAlloc], [MemAllocHost], [MemAllocPitch], [Memcpy2D], [Stream.Memcpy2DAsync], [Memcpy2DUnaligned], [Memcpy3D], [Stream.Memcpy3DAsync], [Array.CopyFromArray], [DevicePtr.CopyFromArray], [Array.CopyToHost], [Array.CopyToHostAsync], [Array.CopyFromDevice], [DevicePtr.CopyFromDevice], [DevicePtr.CopyFromDeviceAsync], [DevicePtr.CopyToHost], [DevicePtr.CopyToHostAsync], [Array.CopyFromHost], [Array.CopyFromHostAsync], [DevicePtr.CopyFromHost], [DevicePtr.CopyFromHostAsync], [DevicePtr.Free], [MemFreeHost], [DevicePtr.MemGetAddressRange], [MemGetInfo], [MemHostAlloc], [MemHostGetDevicePointer], [DevicePtr.MemsetD2D8], [DevicePtr.MemsetD2D16], [DevicePtr.MemsetD2D32], [DevicePtr.MemsetD8], [DevicePtr.MemsetD16], [DevicePtr.MemsetD32], cudaArrayGetInfo
 //
@@ -74,7 +74,7 @@ func (a Array) Descriptor() (ArrayDescriptor, error) {
 
 // MemoryRequirements returns the memory requirements of a CUDA array.
 //
-// Returns the memory requirements of a CUDA array in memoryRequirements If the CUDA array is not allocated with flag CUDA_ARRAY3D_DEFERRED_MAPPING [ErrInvalidValue] will be returned.
+// Returns the memory requirements of a CUDA array If the CUDA array is not allocated with flag CUDA_ARRAY3D_DEFERRED_MAPPING [ErrInvalidValue] will be returned.
 // The returned value in [ArrayMemoryRequirements].size represents the total size of the CUDA array. The returned value in [ArrayMemoryRequirements].alignment represents the alignment necessary for mapping the CUDA array.
 //
 // See also: [MipmappedArray.MemoryRequirements], [Stream.MemMapArrayAsync]
@@ -91,7 +91,7 @@ func (a Array) MemoryRequirements(device Device) (ArrayMemoryRequirements, error
 
 // Plane gets a CUDA array plane from a CUDA array.
 //
-// Returns in pPlaneArray a CUDA array that represents a single format plane of the CUDA array hArray.
+// Returns a CUDA array that represents a single format plane of the CUDA array hArray.
 // If planeIdx is greater than the maximum number of planes in this array or if the array does not have a multi-planar format e.g: [AdFormatNV12], then [ErrInvalidValue] is returned.
 // Note that if the hArray has format [AdFormatNV12], then passing in 0 for planeIdx returns a CUDA array of the same size as hArray but with one channel and [AdFormatUnsignedINT8] as its format. If 1 is passed for planeIdx, then the returned CUDA array has half the height and width of hArray with two channels and [AdFormatUnsignedINT8] as its format.
 //
@@ -113,7 +113,7 @@ func (a Array) Plane(planeIdx uint32) (Array, error) {
 
 // SparseProperties returns the layout properties of a sparse CUDA array.
 //
-// Returns the layout properties of a sparse CUDA array in sparseProperties If the CUDA array is not allocated with flag CUDA_ARRAY3D_SPARSE [ErrInvalidValue] will be returned.
+// Returns the layout properties of a sparse CUDA array If the CUDA array is not allocated with flag CUDA_ARRAY3D_SPARSE [ErrInvalidValue] will be returned.
 // If the returned value in [ArraySparseProperties].flags contains CU_ARRAY_SPARSE_PROPERTIES_SINGLE_MIPTAIL, then [ArraySparseProperties].miptailSize represents the total size of the array. Otherwise, it will be zero. Also, the returned value in [ArraySparseProperties].miptailFirstLevel is always zero. Note that the array must have been allocated using [NewArray] or [NewArray3D]. For CUDA arrays obtained using [MipmappedArray.Level], [ErrInvalidValue] will be returned. Instead, [MipmappedArray.SparseProperties] must be used to obtain the sparse properties of the entire CUDA mipmapped array to which array belongs to.
 //
 // See also: [MipmappedArray.SparseProperties], [Stream.MemMapArrayAsync]
@@ -343,7 +343,7 @@ func (a Array) CopyFromHostAsyncPtr(dstOffset uint, srcHost unsafe.Pointer, byte
 
 // NewArray3D creates a 3D CUDA array.
 //
-// Creates a CUDA array according to the [Array3dDescriptor] structure pAllocateArray and returns a handle to the new CUDA array in *pHandle.
+// Creates a CUDA array according to the [Array3dDescriptor] structure pAllocateArray and returns a handle to the new CUDA array.
 //
 //   - Width, Height, and Depth are the width, height, and depth of the CUDA array (in elements); the following types of CUDA arrays can be allocated: A 1D array is allocated if Height and Depth extents are both zero. A 2D array is allocated if only Depth extent is zero. A 3D array is allocated if all three extents are non-zero. A 1D layered CUDA array is allocated if only Height is zero and the CUDA_ARRAY3D_LAYERED flag is set. Each layer is a 1D array. The number of layers is determined by the depth extent. A 2D layered CUDA array is allocated if all three extents are non-zero and the CUDA_ARRAY3D_LAYERED flag is set. Each layer is a 2D array. The number of layers is determined by the depth extent. A cubemap CUDA array is allocated if all three extents are non-zero and the CUDA_ARRAY3D_CUBEMAP flag is set. Width must be equal to Height, and Depth must be six. A cubemap is a special type of 2D layered CUDA array, where the six layers represent the six faces of a cube. The order of the six layers in memory is the same as that listed in [ArrayCubemapFace]. A cubemap layered CUDA array is allocated if all three extents are non-zero, and both, CUDA_ARRAY3D_CUBEMAP and CUDA_ARRAY3D_LAYERED flags are set. Width must be equal to Height, and Depth must be a multiple of six. A cubemap layered CUDA array is a special type of 2D layered CUDA array that consists of a collection of cubemaps. The first six layers represent the first cubemap, the next six layers form the second cubemap, and so on.
 //   - Format specifies the format of the elements.
@@ -373,7 +373,7 @@ func NewArray3D(pAllocateArray *Array3dDescriptor) (Array, error) {
 
 // NewArray creates a 1D or 2D CUDA array.
 //
-// Creates a CUDA array according to the [ArrayDescriptor] structure pAllocateArray and returns a handle to the new CUDA array in *pHandle.
+// Creates a CUDA array according to the [ArrayDescriptor] structure pAllocateArray and returns a handle to the new CUDA array.
 //
 //   - Width, and Height are the width, and height of the CUDA array (in elements); the CUDA array is one-dimensional if height is 0, two-dimensional otherwise;
 //   - Format specifies the format of the elements.

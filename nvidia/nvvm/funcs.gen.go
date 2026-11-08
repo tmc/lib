@@ -402,6 +402,8 @@ func getProgramLog(prog Program) (string, error) {
 
 // getProgramLogSize gets the Size of Compiler/Verifier Message.
 //
+// The size of the message string (including the trailing NULL) is returned when the return value is [Success].
+//
 //   - prog (in): NVVM program
 //
 // The size counts the terminating NUL that [Program.Log] drops, so it is one more
@@ -425,6 +427,11 @@ func getProgramLogSize(prog Program) (uint, error) {
 var slotGetProgramLogSize outSlot[uint]
 
 // IRVersion gets the NVVM IR version.
+//
+//   - majorIR (out): NVVM IR major version number
+//   - minorIR (out): NVVM IR minor version number
+//   - majorDbg (out): NVVM IR debug metadata major version number
+//   - minorDbg (out): NVVM IR debug metadata minor version number
 //
 // Wraps nvvmIRVersion.
 func IRVersion() (majorIR int32, minorIR int32, majorDbg int32, minorDbg int32, err error) {
@@ -526,6 +533,9 @@ func verifyProgram(prog Program, options ...string) error {
 }
 
 // Version gets the NVVM version.
+//
+//   - major (out): NVVM major version number
+//   - minor (out): NVVM minor version number
 //
 // Wraps nvvmVersion.
 func Version() (major int32, minor int32, err error) {

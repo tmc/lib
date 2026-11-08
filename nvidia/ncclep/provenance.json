@@ -9,9 +9,7 @@
     "-api",
     "ncclep",
     "-output",
-    "${OUTPUT_DIR}",
-    "-cuda-headers",
-    "cuda-headers"
+    "${OUTPUT_DIR}"
   ],
   "inputs": [
     {

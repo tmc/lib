@@ -3944,7 +3944,7 @@ var (
 
 // array3DCreate creates a 3D CUDA array.
 //
-// Creates a CUDA array according to the [Array3dDescriptor] structure pAllocateArray and returns a handle to the new CUDA array in *pHandle.
+// Creates a CUDA array according to the [Array3dDescriptor] structure pAllocateArray and returns a handle to the new CUDA array.
 //
 //   - Width, Height, and Depth are the width, height, and depth of the CUDA array (in elements); the following types of CUDA arrays can be allocated: A 1D array is allocated if Height and Depth extents are both zero. A 2D array is allocated if only Depth extent is zero. A 3D array is allocated if all three extents are non-zero. A 1D layered CUDA array is allocated if only Height is zero and the CUDA_ARRAY3D_LAYERED flag is set. Each layer is a 1D array. The number of layers is determined by the depth extent. A 2D layered CUDA array is allocated if all three extents are non-zero and the CUDA_ARRAY3D_LAYERED flag is set. Each layer is a 2D array. The number of layers is determined by the depth extent. A cubemap CUDA array is allocated if all three extents are non-zero and the CUDA_ARRAY3D_CUBEMAP flag is set. Width must be equal to Height, and Depth must be six. A cubemap is a special type of 2D layered CUDA array, where the six layers represent the six faces of a cube. The order of the six layers in memory is the same as that listed in [ArrayCubemapFace]. A cubemap layered CUDA array is allocated if all three extents are non-zero, and both, CUDA_ARRAY3D_CUBEMAP and CUDA_ARRAY3D_LAYERED flags are set. Width must be equal to Height, and Depth must be a multiple of six. A cubemap layered CUDA array is a special type of 2D layered CUDA array that consists of a collection of cubemaps. The first six layers represent the first cubemap, the next six layers form the second cubemap, and so on.
 //   - Format specifies the format of the elements.
@@ -3986,7 +3986,7 @@ var slotArray3DCreate outSlot[Array]
 
 // array3DGetDescriptor gets a 3D CUDA array descriptor.
 //
-// Returns in *pArrayDescriptor a descriptor containing information on the format and dimensions of the CUDA array hArray. It is useful for subroutines that have been passed a CUDA array, but need to know the CUDA array parameters for validation or other purposes.
+// Returns a descriptor containing information on the format and dimensions of the CUDA array hArray. It is useful for subroutines that have been passed a CUDA array, but need to know the CUDA array parameters for validation or other purposes.
 // This function may be called on 1D and 2D arrays, in which case the Height and/or Depth members of the descriptor struct will be set to 0.
 //
 // See also: [NewArray3D], [NewArray], [Array.Close], [Array.Descriptor], [MemAlloc], [MemAllocHost], [MemAllocPitch], [Memcpy2D], [Stream.Memcpy2DAsync], [Memcpy2DUnaligned], [Memcpy3D], [Stream.Memcpy3DAsync], [Array.CopyFromArray], [DevicePtr.CopyFromArray], [Array.CopyToHost], [Array.CopyToHostAsync], [Array.CopyFromDevice], [DevicePtr.CopyFromDevice], [DevicePtr.CopyFromDeviceAsync], [DevicePtr.CopyToHost], [DevicePtr.CopyToHostAsync], [Array.CopyFromHost], [Array.CopyFromHostAsync], [DevicePtr.CopyFromHost], [DevicePtr.CopyFromHostAsync], [DevicePtr.Free], [MemFreeHost], [DevicePtr.MemGetAddressRange], [MemGetInfo], [MemHostAlloc], [MemHostGetDevicePointer], [DevicePtr.MemsetD2D8], [DevicePtr.MemsetD2D16], [DevicePtr.MemsetD2D32], [DevicePtr.MemsetD8], [DevicePtr.MemsetD16], [DevicePtr.MemsetD32], cudaArrayGetInfo
@@ -4020,7 +4020,7 @@ var slotArray3DGetDescriptor outSlot[Array3dDescriptor]
 
 // arrayCreate creates a 1D or 2D CUDA array.
 //
-// Creates a CUDA array according to the [ArrayDescriptor] structure pAllocateArray and returns a handle to the new CUDA array in *pHandle.
+// Creates a CUDA array according to the [ArrayDescriptor] structure pAllocateArray and returns a handle to the new CUDA array.
 //
 //   - Width, and Height are the width, and height of the CUDA array (in elements); the CUDA array is one-dimensional if height is 0, two-dimensional otherwise;
 //   - Format specifies the format of the elements.
@@ -4083,7 +4083,7 @@ func arrayDestroy(hArray Array) error {
 
 // arrayGetDescriptor gets a 1D or 2D CUDA array descriptor.
 //
-// Returns in *pArrayDescriptor a descriptor containing information on the format and dimensions of the CUDA array hArray. It is useful for subroutines that have been passed a CUDA array, but need to know the CUDA array parameters for validation or other purposes.
+// Returns a descriptor containing information on the format and dimensions of the CUDA array hArray. It is useful for subroutines that have been passed a CUDA array, but need to know the CUDA array parameters for validation or other purposes.
 //
 // See also: [NewArray3D], [Array.Get3DDescriptor], [NewArray], [Array.Close], [MemAlloc], [MemAllocHost], [MemAllocPitch], [Memcpy2D], [Stream.Memcpy2DAsync], [Memcpy2DUnaligned], [Memcpy3D], [Stream.Memcpy3DAsync], [Array.CopyFromArray], [DevicePtr.CopyFromArray], [Array.CopyToHost], [Array.CopyToHostAsync], [Array.CopyFromDevice], [DevicePtr.CopyFromDevice], [DevicePtr.CopyFromDeviceAsync], [DevicePtr.CopyToHost], [DevicePtr.CopyToHostAsync], [Array.CopyFromHost], [Array.CopyFromHostAsync], [DevicePtr.CopyFromHost], [DevicePtr.CopyFromHostAsync], [DevicePtr.Free], [MemFreeHost], [DevicePtr.MemGetAddressRange], [MemGetInfo], [MemHostAlloc], [MemHostGetDevicePointer], [DevicePtr.MemsetD2D8], [DevicePtr.MemsetD2D16], [DevicePtr.MemsetD2D32], [DevicePtr.MemsetD8], [DevicePtr.MemsetD16], [DevicePtr.MemsetD32], cudaArrayGetInfo
 //
@@ -4115,7 +4115,7 @@ var slotArrayGetDescriptor outSlot[ArrayDescriptor]
 
 // arrayGetMemoryRequirements returns the memory requirements of a CUDA array.
 //
-// Returns the memory requirements of a CUDA array in memoryRequirements If the CUDA array is not allocated with flag CUDA_ARRAY3D_DEFERRED_MAPPING [ErrInvalidValue] will be returned.
+// Returns the memory requirements of a CUDA array If the CUDA array is not allocated with flag CUDA_ARRAY3D_DEFERRED_MAPPING [ErrInvalidValue] will be returned.
 // The returned value in [ArrayMemoryRequirements].size represents the total size of the CUDA array. The returned value in [ArrayMemoryRequirements].alignment represents the alignment necessary for mapping the CUDA array.
 //
 // See also: [MipmappedArray.MemoryRequirements], [Stream.MemMapArrayAsync]
@@ -4145,7 +4145,7 @@ var slotArrayGetMemoryRequirements outSlot[ArrayMemoryRequirements]
 
 // arrayGetPlane gets a CUDA array plane from a CUDA array.
 //
-// Returns in pPlaneArray a CUDA array that represents a single format plane of the CUDA array hArray.
+// Returns a CUDA array that represents a single format plane of the CUDA array hArray.
 // If planeIdx is greater than the maximum number of planes in this array or if the array does not have a multi-planar format e.g: [AdFormatNV12], then [ErrInvalidValue] is returned.
 // Note that if the hArray has format [AdFormatNV12], then passing in 0 for planeIdx returns a CUDA array of the same size as hArray but with one channel and [AdFormatUnsignedINT8] as its format. If 1 is passed for planeIdx, then the returned CUDA array has half the height and width of hArray with two channels and [AdFormatUnsignedINT8] as its format.
 //
@@ -4180,7 +4180,7 @@ var slotArrayGetPlane outSlot[Array]
 
 // arrayGetSparseProperties returns the layout properties of a sparse CUDA array.
 //
-// Returns the layout properties of a sparse CUDA array in sparseProperties If the CUDA array is not allocated with flag CUDA_ARRAY3D_SPARSE [ErrInvalidValue] will be returned.
+// Returns the layout properties of a sparse CUDA array If the CUDA array is not allocated with flag CUDA_ARRAY3D_SPARSE [ErrInvalidValue] will be returned.
 // If the returned value in [ArraySparseProperties].flags contains CU_ARRAY_SPARSE_PROPERTIES_SINGLE_MIPTAIL, then [ArraySparseProperties].miptailSize represents the total size of the array. Otherwise, it will be zero. Also, the returned value in [ArraySparseProperties].miptailFirstLevel is always zero. Note that the array must have been allocated using [NewArray] or [NewArray3D]. For CUDA arrays obtained using [MipmappedArray.Level], [ErrInvalidValue] will be returned. Instead, [MipmappedArray.SparseProperties] must be used to obtain the sparse properties of the entire CUDA mipmapped array to which array belongs to.
 //
 // See also: [MipmappedArray.SparseProperties], [Stream.MemMapArrayAsync]
@@ -4260,7 +4260,7 @@ func CheckpointProcessCheckpoint(pid int32, args *CheckpointCheckpointArgs) erro
 
 // CheckpointProcessGetRestoreThreadId returns the restore thread ID for a CUDA process.
 //
-// Returns in *tid the thread ID of the CUDA restore thread for the process specified by pid.
+// Returns the thread ID of the CUDA restore thread for the process specified by pid.
 //
 //   - pid: The process ID of the CUDA process
 //
@@ -4288,7 +4288,7 @@ var slotCheckpointProcessGetRestoreThreadId outSlot[int32]
 
 // CheckpointProcessGetState returns the process state of a CUDA process.
 //
-// Returns in *state the current state of the CUDA process specified by pid.
+// Returns the current state of the CUDA process specified by pid.
 //
 //   - pid: The process ID of the CUDA process
 //
@@ -4645,7 +4645,7 @@ func CoredumpSetAttributeGlobal(attrib CoredumpSettings, value unsafe.Pointer, s
 
 // ctxAttach increments a context’s usage-count.
 //
-// Increments the usage count of the context and passes back a context handle in *pctx that must be passed to [Context.Detach] when the application is done with the context. [CtxAttach] fails if there is no context current to the thread.
+// Increments the usage count of the context and passes back a context handle that must be passed to [Context.Detach] when the application is done with the context. [CtxAttach] fails if there is no context current to the thread.
 // Currently, the flags parameter must be 0.
 //
 // See also: [NewContext], [Context.Close], [Context.Detach], [Context.ApiVersion], [CtxGetCacheConfig], [CtxGetDevice], [CtxGetFlags], [CtxGetLimit], [CtxPopCurrent], [Context.PushCurrent], [CtxSetCacheConfig], [CtxSetLimit], [CtxSynchronize]
@@ -4898,7 +4898,7 @@ func ctxEnablePeerAccess(peerContext Context, flags uint32) error {
 
 // ctxFromGreenCtx returns a [Context] handle for a green context.
 //
-// This API returns in pContext a [Context] handle that represents the specified green context hCtx. The returned handle can be passed to CUDA APIs that accept a [Context] and will be treated as if it were a primary context, while still honoring the resources and configuration associated with hCtx as applicable.
+// This API returns a [Context] handle that represents the specified green context hCtx. The returned handle can be passed to CUDA APIs that accept a [Context] and will be treated as if it were a primary context, while still honoring the resources and configuration associated with hCtx as applicable.
 // Applications that wish to use a green context with CUDA APIs that require a [Context] must use this API to obtain a handle to a [Context] representing the green context. Otherwise, passing a green context to such APIs will fail with [ErrInvalidContext].
 // The [Context] returned by [CtxFromGreenCtx] may be passed to CUDA Driver APIs that accept a [Context].
 //   - For APIs whose semantics are independent of green context resources, the operation is performed identically to how it would perform with a primary context.
@@ -4935,7 +4935,7 @@ var slotCtxFromGreenCtx outSlot[Context]
 
 // ctxGetApiVersion gets the context’s API version.
 //
-// Returns a version number in version corresponding to the capabilities of the context (e.g. 3010 or 3020), which library developers can use to direct callers to a specific API version. If ctx is NULL, returns the API version used to create the currently bound context.
+// Returns a version number corresponding to the capabilities of the context (e.g. 3010 or 3020), which library developers can use to direct callers to a specific API version. If ctx is NULL, returns the API version used to create the currently bound context.
 // Note that new API versions are only introduced when context capabilities are changed that break binary compatibility, so the API version and driver version may be different. For example, it is valid for the API version to be 3020 while the driver version is 4020.
 //
 // See also: [NewContext], [Context.Close], [CtxGetDevice], [CtxGetFlags], [CtxGetLimit], [CtxPopCurrent], [Context.PushCurrent], [CtxSetCacheConfig], [CtxSetLimit], [CtxSynchronize]
@@ -5003,7 +5003,7 @@ var slotCtxGetCacheConfig outSlot[FuncCacheConfig]
 
 // ctxGetCurrent returns the CUDA context bound to the calling CPU thread.
 //
-// Returns in *pctx the CUDA context bound to the calling CPU thread. If no context is bound to the calling CPU thread then *pctx is set to NULL and [Success] is returned.
+// Returns the CUDA context bound to the calling CPU thread. If no context is bound to the calling CPU thread then the result is NULL and [Success] is returned.
 //
 // See also: [Context.SetCurrent], [NewContext], [Context.Close], cudaGetDevice
 //
@@ -5063,7 +5063,7 @@ var slotCtxGetDevResource outSlot[DevResource]
 
 // CtxGetDevice returns the device handle for the current context.
 //
-// Returns in *device the handle of the current context’s device.
+// Returns the handle of the current context’s device.
 //
 // See also: [NewContext], [Context.Close], [Context.ApiVersion], [CtxGetCacheConfig], [CtxGetFlags], [CtxGetLimit], [CtxPopCurrent], [Context.PushCurrent], [CtxSetCacheConfig], [CtxSetLimit], [CtxSynchronize], cudaGetDevice
 //
@@ -5092,7 +5092,7 @@ var slotCtxGetDevice outSlot[Device]
 
 // ctxGetDeviceV2 returns the device handle for the specified context.
 //
-// Returns in *device the handle of the specified context’s device. If the specified context is NULL, the API will return the current context’s device.
+// Returns the handle of the specified context’s device. If the specified context is NULL, the API will return the current context’s device.
 //
 // See also: [CtxGetCurrent], [CtxPopCurrent], [Context.PushCurrent]
 //
@@ -5123,7 +5123,7 @@ var slotCtxGetDeviceV2 outSlot[Device]
 
 // CtxGetExecAffinity returns the execution affinity setting for the current context.
 //
-// Returns in *pExecAffinity the current value of type. The supported [ExecAffinityType] values are:
+// Returns the current value of type. The supported [ExecAffinityType] values are:
 //   - [ExecAffinityTypeSmCount]: number of SMs the context is limited to use.
 //
 // See also: [ExecAffinityParam]
@@ -5156,7 +5156,7 @@ var slotCtxGetExecAffinity outSlot[ExecAffinityParam]
 
 // CtxGetFlags returns the flags for the current context.
 //
-// Returns in *flags the flags of the current context. See [NewContext] for flag values.
+// Returns the flags of the current context. See [NewContext] for flag values.
 //
 // See also: [NewContext], [Context.ApiVersion], [CtxGetCacheConfig], [CtxGetCurrent], [CtxGetDevice], [CtxGetLimit], [CtxGetSharedMemConfig], [CtxGetStreamPriorityRange], [CtxSetFlags], cudaGetDeviceFlags
 //
@@ -5185,7 +5185,7 @@ var slotCtxGetFlags outSlot[uint32]
 
 // ctxGetId returns the unique Id associated with the context supplied.
 //
-// Returns in ctxId the unique Id which is associated with a given context. The Id is unique for the life of the program for this instance of CUDA. If context is supplied as NULL and there is one current, the Id of the current context is returned.
+// Returns the unique Id which is associated with a given context. The Id is unique for the life of the program for this instance of CUDA. If context is supplied as NULL and there is one current, the Id of the current context is returned.
 //
 // See also: [NewContext], [Context.Close], [Context.ApiVersion], [CtxGetCacheConfig], [CtxGetDevice], [CtxGetFlags], [CtxGetLimit], [Context.PushCurrent]
 //
@@ -5217,7 +5217,7 @@ var slotCtxGetId outSlot[uint64]
 
 // CtxGetLimit returns resource limits.
 //
-// Returns in *pvalue the current size of limit. The supported [Limit] values are:
+// Returns the current size of limit. The supported [Limit] values are:
 //   - [LimitStackSize]: stack size in bytes of each GPU thread.
 //   - [LimitPrintfFifoSize]: size in bytes of the FIFO used by the printf() device system call.
 //   - [LimitMallocHeapSize]: size in bytes of the heap used by the malloc() and free() device system calls.
@@ -5254,7 +5254,7 @@ var slotCtxGetLimit outSlot[uint]
 
 // CtxGetSharedMemConfig returns the current shared memory configuration for the current context.
 //
-// This function will return in pConfig the current size of shared memory banks in the current context. On devices with configurable shared memory banks, [CtxSetSharedMemConfig] can be used to change this setting, so that all subsequent kernel launches will by default use the new bank size. When [CtxGetSharedMemConfig] is called on devices without configurable shared memory, it will return the fixed bank size of the hardware.
+// This function will return the current size of shared memory banks in the current context. On devices with configurable shared memory banks, [CtxSetSharedMemConfig] can be used to change this setting, so that all subsequent kernel launches will by default use the new bank size. When [CtxGetSharedMemConfig] is called on devices without configurable shared memory, it will return the fixed bank size of the hardware.
 // The returned bank configurations can be either:
 //   - [SharedMemConfigFourByteBankSize]: shared memory bank width is four bytes.
 //   - [SharedMemConfigEightByteBankSize]: shared memory bank width will eight bytes.
@@ -5293,6 +5293,9 @@ var slotCtxGetSharedMemConfig outSlot[Sharedconfig]
 //
 // See also: [StreamCreateWithPriority], [Stream.Priority], [CtxGetDevice], [CtxGetFlags], [CtxSetLimit], [CtxSynchronize], cudaDeviceGetStreamPriorityRange
 //
+//   - leastPriority: Pointer to an int in which the numerical value for least stream priority is returned
+//   - greatestPriority: Pointer to an int in which the numerical value for greatest stream priority is returned
+//
 // Errors:
 //   - [ErrInvalidValue]
 //
@@ -5316,7 +5319,7 @@ var slotCtxGetStreamPriorityRange outSlot[struct {
 
 // ctxPopCurrent pops the current CUDA context from the current CPU thread.
 //
-// Pops the current CUDA context from the CPU thread and passes back the old context handle in *pctx. That context may then be made current to a different CPU thread by calling [Context.PushCurrent].
+// Pops the current CUDA context from the CPU thread and passes back the old context handle. That context may then be made current to a different CPU thread by calling [Context.PushCurrent].
 // If a context was current to the CPU thread before [NewContext] or [Context.PushCurrent] was called, this function makes that context current to the CPU thread again.
 //
 // See also: [NewContext], [Context.Close], [Context.ApiVersion], [CtxGetCacheConfig], [CtxGetDevice], [CtxGetFlags], [CtxGetLimit], [Context.PushCurrent], [CtxSetCacheConfig], [CtxSetLimit], [CtxSynchronize]
@@ -5785,7 +5788,7 @@ func DevSmResourceSplitByCount(result *DevResource, nbGroups *uint32, input *Dev
 
 // deviceCanAccessPeer queries if a device may directly access a peer device’s memory.
 //
-// Returns in *canAccessPeer a value of 1 if contexts on dev are capable of directly accessing memory from contexts on peerDev and 0 otherwise. If direct access of peerDev from dev is possible, then access may be enabled on two specific contexts by calling [Context.EnablePeerAccess].
+// Returns a value of 1 if contexts on dev are capable of directly accessing memory from contexts on peerDev and 0 otherwise. If direct access of peerDev from dev is possible, then access may be enabled on two specific contexts by calling [Context.EnablePeerAccess].
 //
 // See also: [Context.EnablePeerAccess], [Context.DisablePeerAccess], cudaDeviceCanAccessPeer
 //
@@ -5831,7 +5834,7 @@ func deviceComputeCapability(dev Device) (major int, minor int, err error) {
 
 // deviceGet returns a handle to a compute device.
 //
-// Returns in *device a device handle given an ordinal in the range [0, [DeviceGetCount]-1].
+// Returns a device handle given an ordinal in the range [0, [DeviceGetCount]-1].
 //
 // See also: [Device.Attribute], [DeviceGetCount], [Device.Name], [Device.Uuid], [Device.Luid], [Device.TotalMem], [Device.ExecAffinitySupport]
 //
@@ -5861,7 +5864,7 @@ var slotDeviceGet outSlot[Device]
 
 // deviceGetAttribute returns information about the device.
 //
-// Returns in *pi the integer value of the attribute attrib on device dev.
+// Returns the integer value of the attribute attrib on device dev.
 //
 // See also: [DeviceGetCount], [Device.Name], [Device.Uuid], [DeviceGet], [Device.TotalMem], [Device.ExecAffinitySupport], cudaDeviceGetAttribute, cudaGetDeviceProperties
 //
@@ -5978,7 +5981,7 @@ func deviceGetCliqueInfo(cliqueInfo *CliqueInfo, count *uint, dev Device) error 
 
 // DeviceGetCount returns the number of compute-capable devices.
 //
-// Returns in *count the number of devices with compute capability greater than or equal to 2.0 that are available for execution. If there is no such device, [DeviceGetCount] returns 0.
+// Returns the number of devices with compute capability greater than or equal to 2.0 that are available for execution. If there is no such device, [DeviceGetCount] returns 0.
 //
 // See also: [Device.Attribute], [Device.Name], [Device.Uuid], [Device.Luid], [DeviceGet], [Device.TotalMem], [Device.ExecAffinitySupport], cudaGetDeviceCount
 //
@@ -6070,7 +6073,7 @@ var slotDeviceGetDevResource outSlot[DevResource]
 
 // deviceGetExecAffinitySupport returns information about the execution affinity support of the device.
 //
-// Returns in *pi whether execution affinity type type is supported by device dev. The supported types are:
+// Returns whether execution affinity type type is supported by device dev. The supported types are:
 //   - [ExecAffinityTypeSmCount]: 1 if context with limited SMs is supported by the device, or 0 if not;
 //
 // See also: [Device.Attribute], [DeviceGetCount], [Device.Name], [Device.Uuid], [DeviceGet], [Device.TotalMem]
@@ -6159,7 +6162,7 @@ func deviceGetGraphMemAttribute(device Device, attr GraphmemAttribute, value uns
 
 // deviceGetHostAtomicCapabilities queries details about atomic operations supported between the device and host.
 //
-// Returns in *capabilities the details about requested atomic *operations over the the link between dev and the host. The allocated size of *operations and *capabilities must be count.
+// Returns the details about requested atomic *operations over the the link between dev and the host. The allocated size of *operations and *capabilities must be count.
 // For each [AtomicOperation] in *operations, the corresponding result in *capabilities will be a bitmask indicating which of [AtomicOperationCapability] the link supports natively.
 // Returns [ErrInvalidDevice] if dev is not valid.
 // Returns [ErrInvalidValue] if *capabilities or *operations is NULL, if count is 0, or if any of *operations is not valid.
@@ -6325,7 +6328,7 @@ func deviceGetNvSciSyncAttributes(nvSciSyncAttrList unsafe.Pointer, dev Device, 
 
 // deviceGetP2PAtomicCapabilities queries details about atomic operations supported between two devices.
 //
-// Returns in *capabilities the details about requested atomic *operations over the the link between srcDevice and dstDevice. The allocated size of *operations and *capabilities must be count.
+// Returns the details about requested atomic *operations over the the link between srcDevice and dstDevice. The allocated size of *operations and *capabilities must be count.
 // For each [AtomicOperation] in *operations, the corresponding result in *capabilities will be a bitmask indicating which of [AtomicOperationCapability] the link supports natively.
 // Returns [ErrInvalidDevice] if srcDevice or dstDevice are not valid or if they represent the same device.
 // Returns [ErrInvalidValue] if *capabilities or *operations is NULL, if count is 0, or if any of *operations is not valid.
@@ -6360,7 +6363,7 @@ var slotDeviceGetP2PAtomicCapabilities outSlot[uint32]
 
 // deviceGetP2PAttribute queries attributes of the link between two devices.
 //
-// Returns in *value the value of the requested attribute attrib of the link between srcDevice and dstDevice. The supported attributes are:
+// Returns the value of the requested attribute attrib of the link between srcDevice and dstDevice. The supported attributes are:
 //   - [DeviceP2PAttributePerformanceRank]: A relative value indicating the performance of the link between two devices.
 //   - [DeviceP2PAttributeAccessSupported] P2P: 1 if P2P Access is enable.
 //   - [DeviceP2PAttributeNativeAtomicSupported]: 1 if all CUDA-valid atomic operations over the link are supported.
@@ -6434,7 +6437,7 @@ func deviceGetPCIBusId(dev Device) (string, error) {
 
 // deviceGetProperties returns properties for a selected device.
 //
-// Returns in *prop the properties of device dev.
+// Returns the properties of device dev.
 //
 //   - maxThreadsPerBlock is the maximum number of threads per block;
 //   - maxThreadsDim[3] is the maximum sizes of each dimension of a block;
@@ -6479,7 +6482,7 @@ var slotDeviceGetProperties outSlot[Devprop]
 
 // deviceGetTexture1DLinearMaxWidth returns the maximum number of elements allocatable in a 1D linear texture for a given texture element size.
 //
-// Returns in maxWidthInElements the maximum number of texture elements allocatable in a 1D linear texture for given format and numChannels.
+// Returns the maximum number of texture elements allocatable in a 1D linear texture for given format and numChannels.
 //
 // See also: [Device.Attribute], [DeviceGetCount], [Device.Name], [Device.Uuid], [DeviceGet], cudaMemGetInfo, [Device.TotalMem]
 //
@@ -6568,6 +6571,8 @@ func deviceGraphMemTrim(device Device) error {
 // See also: [Device.PrimaryCtxSetFlags], [CtxGetFlags], [CtxSetFlags], cudaGetDeviceFlags
 //
 //   - dev: Device to get primary context flags for
+//   - flags: Flags
+//   - active: Context state; 0 = inactive, 1 = active
 //
 // Errors:
 //   - [ErrDeinitialized]
@@ -6719,7 +6724,7 @@ func devicePrimaryCtxSetFlags(dev Device, flags CtxFlags) error {
 // The callback function being registered should be designed to return quickly (~10ms).
 // Any long running tasks should be queued for execution on an application thread.
 // Callbacks may not call [Device.RegisterAsyncNotification] or [Device.UnregisterAsyncNotification]. Doing so will result in [ErrNotPermitted]. Async notification callbacks execute in an undefined order and may be serialized.
-// Returns in *callback a handle representing the registered callback instance.
+// Returns a handle representing the registered callback instance.
 //
 // See also: [Device.UnregisterAsyncNotification]
 //
@@ -6795,7 +6800,7 @@ func deviceSetMemPool(dev Device, pool MemoryPool) error {
 
 // deviceTotalMem returns the total amount of memory on the device.
 //
-// Returns in *bytes the total amount of memory available on the device dev in bytes.
+// Returns the total amount of memory available on the device dev in bytes.
 //
 // See also: [Device.Attribute], [DeviceGetCount], [Device.Name], [Device.Uuid], [DeviceGet], [Device.ExecAffinitySupport], cudaMemGetInfo
 //
@@ -6851,7 +6856,7 @@ func deviceUnregisterAsyncNotification(device Device, callback AsyncCallbackHand
 
 // DriverGetVersion returns the latest CUDA version supported by driver.
 //
-// Returns in *driverVersion the version of CUDA supported by the driver. The version is returned as (1000 * major + 10 * minor). For example, CUDA 9.2 would be represented by 9020.
+// Returns the version of CUDA supported by the driver. The version is returned as (1000 * major + 10 * minor). For example, CUDA 9.2 would be represented by 9020.
 // This function automatically returns [ErrInvalidValue] if driverVersion is NULL.
 //
 // See also: cudaDriverGetVersion, cudaRuntimeGetVersion
@@ -6876,7 +6881,7 @@ var slotDriverGetVersion outSlot[int32]
 
 // eventCreate creates an event.
 //
-// Creates an event *phEvent for the current context with the flags specified via Flags. Valid flags include:
+// Creates an event for the current context with the flags specified via Flags. Valid flags include:
 //   - [EventDefault]: Default event creation flag.
 //   - [EventBlockingSync]: Specifies that the created event should use blocking synchronization. A CPU thread that uses [Event.Synchronize] to wait on an event created with this flag will block until the event has actually been recorded.
 //   - [EventDisableTiming]: Specifies that the created event does not need to record timing data. Events created with this flag specified and the [EventBlockingSync] flag not specified will provide the best performance when used with [Stream.WaitEvent] and [Event.Query].
@@ -7149,7 +7154,7 @@ func eventSynchronize(hEvent Event) error {
 
 // externalMemoryGetMappedBuffer maps a buffer onto an imported memory object.
 //
-// Maps a buffer onto an imported memory object and returns a device pointer in devPtr.
+// Maps a buffer onto an imported memory object and returns a device pointer.
 // The properties of the buffer being mapped must be described in bufferDesc.
 //
 // [ExternalMemoryBufferDesc].offset is the offset in the memory object where the buffer’s base address is. [ExternalMemoryBufferDesc].size is the size of the buffer. [ExternalMemoryBufferDesc].flags must be zero.
@@ -7185,7 +7190,7 @@ var slotExternalMemoryGetMappedBuffer outSlot[DevicePtr]
 
 // externalMemoryGetMappedMipmappedArray maps a CUDA mipmapped array onto an external memory object.
 //
-// Maps a CUDA mipmapped array onto an external object and returns a handle to it in mipmap.
+// Maps a CUDA mipmapped array onto an external object and returns a handle to it.
 // The properties of the CUDA mipmapped array being mapped must be described in mipmapDesc.
 //
 // [ExternalMemoryMipmappedArrayDesc].offset is the offset in the memory object where the base level of the mipmap chain is. [ExternalMemoryMipmappedArrayDesc].arrayDesc describes the format, dimensions and type of the base level of the mipmap chain. For further details on these parameters, please refer to the documentation for [NewMipmappedArray]. Note that if the mipmapped array is bound as a color target in the graphics API, then the flag CUDA_ARRAY3D_COLOR_ATTACHMENT must be specified in [ExternalMemoryMipmappedArrayDesc].arrayDesc.Flags. [ExternalMemoryMipmappedArrayDesc].numLevels specifies the total number of levels in the mipmap chain.
@@ -7246,7 +7251,7 @@ func FlushGPUDirectRDMAWrites(target FlushGPUDirectRDMAWritesTarget, scope Flush
 
 // funcGetAttribute returns information about a function.
 //
-// Returns in *pi the integer value of the attribute attrib on the kernel given by hfunc. The supported attributes are:
+// Returns the integer value of the attribute attrib on the kernel given by hfunc. The supported attributes are:
 //   - [FuncAttributeMaxThreadsPerBlock]: The maximum number of threads per block, beyond which a launch of the function would fail. This number depends on both the function and the device on which the function is currently loaded.
 //   - [FuncAttributeSharedSizeBytes]: The size in bytes of statically-allocated shared memory per block required by this function. This does not include dynamically-allocated shared memory requested by the user at runtime.
 //   - [FuncAttributeConstSizeBytes]: The size in bytes of user-allocated constant memory required by this function.
@@ -7302,7 +7307,7 @@ var slotFuncGetAttribute outSlot[int32]
 
 // funcGetModule returns a module handle.
 //
-// Returns in *hmod the handle of the module that function hfunc is located in. The lifetime of the module corresponds to the lifetime of the context it was loaded in or until the module is explicitly unloaded.
+// Returns the handle of the module that function hfunc is located in. The lifetime of the module corresponds to the lifetime of the context it was loaded in or until the module is explicitly unloaded.
 // The CUDA runtime manages its own modules loaded into the primary context. If the handle returned by this API refers to a module loaded by the CUDA runtime, calling [Module.Close] on that module will result in undefined behavior.
 //
 //   - hfunc: Function to retrieve module for
@@ -7356,7 +7361,7 @@ func funcGetName(hfunc Function) (string, error) {
 
 // funcGetParamCount returns the number of parameters used by the function.
 //
-// Queries the number of kernel parameters used by func and returns it in paramCount.
+// Queries the number of kernel parameters used by func and returns it.
 //
 // See also: [Function.ParamInfo]
 //
@@ -7390,6 +7395,8 @@ var slotFuncGetParamCount outSlot[uint]
 //
 //   - func_: The function to query
 //   - paramIndex: The parameter index to query
+//   - paramOffset: Returns the offset into the device-side parameter layout at which the parameter resides
+//   - paramSize: Optionally returns the size of the parameter in the device-side parameter layout
 //
 // Errors:
 //   - [ErrInvalidValue]
@@ -7414,7 +7421,7 @@ var slotFuncGetParamInfo outSlot[struct {
 
 // funcIsLoaded returns if the function is loaded.
 //
-// Returns in state the loading state of function.
+// Returns the loading state of function.
 //
 // See also: [Function.Load], [Module.EnumerateFunctions]
 //
@@ -7640,8 +7647,10 @@ func GetExportTable(ppExportTable *uintptr, pExportTableId *Uuid) error {
 // See also: cudaGetDriverEntryPointByVersion
 //
 //   - symbol: The base name of the driver API function to look for. As an example, for the driver API [MemAlloc], symbol would be [MemAlloc] and cudaVersion would be the ABI compatible CUDA version for the _v2 variant
+//   - pfn: The function pointer to the requested driver function
 //   - cudaVersion: The CUDA version to look for the requested driver symbol
 //   - flags: Flags to specify search options
+//   - symbolStatus: The status of the search for symbol based on cudaVersion. See [DriverProcAddressQueryResult] for possible values
 //
 // Errors:
 //   - [ErrInvalidValue]
@@ -7668,7 +7677,7 @@ var slotGetProcAddress outSlot[struct {
 
 // graphAddBatchMemOpNode creates a batch memory operation node and adds it to a graph.
 //
-// Creates a new batch memory operation node and adds it to hGraph with numDependencies dependencies specified via dependencies and arguments specified in nodeParams. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned in phGraphNode.
+// Creates a new batch memory operation node and adds it to hGraph with numDependencies dependencies specified via dependencies and arguments specified in nodeParams. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned.
 // When the node is added, the paramArray inside nodeParams is copied and therefore it can be freed after the call returns.
 //
 // Warning: Improper use of this API may deadlock the application. Synchronization ordering established through this API is not visible to CUDA. CUDA tasks that are (even indirectly) ordered by this API should also have that order expressed with CUDA-visible dependencies such as events. This ensures that the scheduler does not serialize them in an improper order.
@@ -7705,7 +7714,7 @@ var slotGraphAddBatchMemOpNode outSlot[GraphNode]
 
 // graphAddChildGraphNode creates a child graph node and adds it to a graph.
 //
-// Creates a new node which executes an embedded graph, and adds it to hGraph with numDependencies dependencies specified via dependencies. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned in phGraphNode.
+// Creates a new node which executes an embedded graph, and adds it to hGraph with numDependencies dependencies specified via dependencies. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned.
 // If childGraph contains allocation nodes, free nodes, or conditional nodes, this call will return an error.
 // The node executes an embedded child graph. The child graph is cloned in this call.
 //
@@ -7788,7 +7797,7 @@ func graphAddDependenciesV2(hGraph Graph, from *GraphNode, to *GraphNode, edgeDa
 
 // graphAddEmptyNode creates an empty node and adds it to a graph.
 //
-// Creates a new node which performs no operation, and adds it to hGraph with numDependencies dependencies specified via dependencies. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned in phGraphNode.
+// Creates a new node which performs no operation, and adds it to hGraph with numDependencies dependencies specified via dependencies. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned.
 // An empty node performs no operation during execution, but can be used for transitive ordering. For example, a phased execution graph with 2 groups of n nodes with a barrier between them can be represented using an empty node and 2*n dependency edges, rather than no empty node and n^2 dependency edges.
 //
 // See also: [Graph.AddNode], [NewGraph], [GraphNode.Close], [Graph.AddChildGraphNode], [Graph.AddKernelNode], [Graph.AddHostNode], [Graph.AddMemcpyNode], [Graph.AddMemsetNode]
@@ -7821,7 +7830,7 @@ var slotGraphAddEmptyNode outSlot[GraphNode]
 
 // graphAddEventRecordNode creates an event record node and adds it to a graph.
 //
-// Creates a new event record node and adds it to hGraph with numDependencies dependencies specified via dependencies and event specified in event. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned in phGraphNode.
+// Creates a new event record node and adds it to hGraph with numDependencies dependencies specified via dependencies and event specified in event. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned.
 // Each launch of the graph will record event to capture execution of the node’s dependencies.
 //
 // See also: [Graph.AddNode], [Graph.AddEventWaitNode], [Event.RecordWithFlags], [Stream.WaitEvent], [NewGraph], [GraphNode.Close], [Graph.AddChildGraphNode], [Graph.AddEmptyNode], [Graph.AddKernelNode], [Graph.AddMemcpyNode], [Graph.AddMemsetNode]
@@ -7856,7 +7865,7 @@ var slotGraphAddEventRecordNode outSlot[GraphNode]
 
 // graphAddEventWaitNode creates an event wait node and adds it to a graph.
 //
-// Creates a new event wait node and adds it to hGraph with numDependencies dependencies specified via dependencies and event specified in event. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned in phGraphNode.
+// Creates a new event wait node and adds it to hGraph with numDependencies dependencies specified via dependencies and event specified in event. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned.
 // The graph node will wait for all work captured in event. See [Event.Record] for details on what is captured by an event. event may be from a different context or device than the launch stream.
 //
 // See also: [Graph.AddNode], [Graph.AddEventRecordNode], [Event.RecordWithFlags], [Stream.WaitEvent], [NewGraph], [GraphNode.Close], [Graph.AddChildGraphNode], [Graph.AddEmptyNode], [Graph.AddKernelNode], [Graph.AddMemcpyNode], [Graph.AddMemsetNode]
@@ -7891,7 +7900,7 @@ var slotGraphAddEventWaitNode outSlot[GraphNode]
 
 // graphAddExternalSemaphoresSignalNode creates an external semaphore signal node and adds it to a graph.
 //
-// Creates a new external semaphore signal node and adds it to hGraph with numDependencies dependencies specified via dependencies and arguments specified in nodeParams. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned in phGraphNode.
+// Creates a new external semaphore signal node and adds it to hGraph with numDependencies dependencies specified via dependencies and arguments specified in nodeParams. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned.
 // Performs a signal operation on a set of externally allocated semaphore objects when the node is launched. The operation(s) will occur after all of the node’s dependencies have completed.
 //
 // See also: [Graph.AddNode], [ExternalSemaphoresSignalNode.Params], [ExternalSemaphoresSignalNode.SetParams], [GraphExec.ExternalSemaphoresSignalNodeSetParams], [Graph.AddExternalSemaphoresWaitNode], [ImportExternalSemaphore], [Stream.SignalExternalSemaphoresAsync], [Stream.WaitExternalSemaphoresAsync], [NewGraph], [GraphNode.Close], [Graph.AddEventRecordNode], [Graph.AddEventWaitNode], [Graph.AddChildGraphNode], [Graph.AddEmptyNode], [Graph.AddKernelNode], [Graph.AddMemcpyNode], [Graph.AddMemsetNode]
@@ -7926,7 +7935,7 @@ var slotGraphAddExternalSemaphoresSignalNode outSlot[GraphNode]
 
 // graphAddExternalSemaphoresWaitNode creates an external semaphore wait node and adds it to a graph.
 //
-// Creates a new external semaphore wait node and adds it to hGraph with numDependencies dependencies specified via dependencies and arguments specified in nodeParams. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned in phGraphNode.
+// Creates a new external semaphore wait node and adds it to hGraph with numDependencies dependencies specified via dependencies and arguments specified in nodeParams. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned.
 // Performs a wait operation on a set of externally allocated semaphore objects when the node is launched. The node’s dependencies will not be launched until the wait operation has completed.
 //
 // See also: [Graph.AddNode], [ExternalSemaphoresWaitNode.Params], [ExternalSemaphoresWaitNode.SetParams], [GraphExec.ExternalSemaphoresWaitNodeSetParams], [Graph.AddExternalSemaphoresSignalNode], [ImportExternalSemaphore], [Stream.SignalExternalSemaphoresAsync], [Stream.WaitExternalSemaphoresAsync], [NewGraph], [GraphNode.Close], [Graph.AddEventRecordNode], [Graph.AddEventWaitNode], [Graph.AddChildGraphNode], [Graph.AddEmptyNode], [Graph.AddKernelNode], [Graph.AddMemcpyNode], [Graph.AddMemsetNode]
@@ -7961,7 +7970,7 @@ var slotGraphAddExternalSemaphoresWaitNode outSlot[GraphNode]
 
 // graphAddHostNode creates a host execution node and adds it to a graph.
 //
-// Creates a new CPU execution node and adds it to hGraph with numDependencies dependencies specified via dependencies and arguments specified in nodeParams. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned in phGraphNode.
+// Creates a new CPU execution node and adds it to hGraph with numDependencies dependencies specified via dependencies and arguments specified in nodeParams. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned.
 // When the graph is launched, the node will invoke the specified CPU function. Host nodes are not supported under MPS with pre-Volta GPUs.
 //
 // See also: [Graph.AddNode], [Stream.LaunchHostFunc], [HostNode.Params], [HostNode.SetParams], [NewGraph], [GraphNode.Close], [Graph.AddChildGraphNode], [Graph.AddEmptyNode], [Graph.AddKernelNode], [Graph.AddMemcpyNode], [Graph.AddMemsetNode]
@@ -7996,7 +8005,7 @@ var slotGraphAddHostNode outSlot[GraphNode]
 
 // graphAddKernelNode creates a kernel execution node and adds it to a graph.
 //
-// Creates a new kernel execution node and adds it to hGraph with numDependencies dependencies specified via dependencies and arguments specified in nodeParams. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned in phGraphNode.
+// Creates a new kernel execution node and adds it to hGraph with numDependencies dependencies specified via dependencies and arguments specified in nodeParams. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned.
 //
 // When the graph is launched, the node will invoke kernel func on a ( gridDimX x gridDimY x gridDimZ) grid of blocks. Each block contains ( blockDimX x blockDimY x blockDimZ) threads.
 // sharedMemBytes sets the amount of dynamic shared memory that will be available to each thread block.
@@ -8043,7 +8052,7 @@ var slotGraphAddKernelNode outSlot[GraphNode]
 
 // graphAddMemAllocNode creates an allocation node and adds it to a graph.
 //
-// Creates a new allocation node and adds it to hGraph with numDependencies dependencies specified via dependencies and arguments specified in nodeParams. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned in phGraphNode.
+// Creates a new allocation node and adds it to hGraph with numDependencies dependencies specified via dependencies and arguments specified in nodeParams. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned.
 // When [Graph.AddMemAllocNode] creates an allocation node, it returns the address of the allocation in nodeParams.dptr. The allocation’s address remains fixed across instantiations and launches.
 // If the allocation is freed in the same graph, by creating a free node using [Graph.AddMemFreeNode], the allocation can be accessed by nodes ordered after the allocation node but before the free node. These allocations cannot be freed outside the owning graph, and they can only be freed once in the owning graph.
 // If the allocation is not freed in the same graph, then it can be accessed not only by nodes in the graph which are ordered after the allocation node, but also by stream operations ordered after the graph’s execution but before the allocation is freed.
@@ -8091,7 +8100,7 @@ var slotGraphAddMemAllocNode outSlot[GraphNode]
 
 // graphAddMemFreeNode creates a memory free node and adds it to a graph.
 //
-// Creates a new memory free node and adds it to hGraph with numDependencies dependencies specified via dependencies and arguments specified in nodeParams. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned in phGraphNode.
+// Creates a new memory free node and adds it to hGraph with numDependencies dependencies specified via dependencies and arguments specified in nodeParams. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned.
 // [Graph.AddMemFreeNode] will return [ErrInvalidValue] if the user attempts to free:
 //   - an allocation twice in the same graph.
 //   - an address that was not returned by an allocation node.
@@ -8135,7 +8144,7 @@ var slotGraphAddMemFreeNode outSlot[GraphNode]
 
 // graphAddMemcpyNode creates a memcpy node and adds it to a graph.
 //
-// Creates a new memcpy node and adds it to hGraph with numDependencies dependencies specified via dependencies. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned in phGraphNode.
+// Creates a new memcpy node and adds it to hGraph with numDependencies dependencies specified via dependencies. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned.
 // When the graph is launched, the node will perform the memcpy described by copyParams. See [Memcpy3D] for a description of the structure and its restrictions.
 // Memcpy nodes have some additional restrictions with regards to managed memory, if the system contains at least one device which has a zero value for the device attribute [DevAttrConcurrentManagedAccess]. If one or more of the operands refer to managed memory, then using the memory type [MemoryTypeUnified] is disallowed for those operand(s). The managed memory will be treated as residing on either the host or the device, depending on which memory type is specified.
 //
@@ -8171,7 +8180,7 @@ var slotGraphAddMemcpyNode outSlot[GraphNode]
 
 // graphAddMemsetNode creates a memset node and adds it to a graph.
 //
-// Creates a new memset node and adds it to hGraph with numDependencies dependencies specified via dependencies. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned in phGraphNode.
+// Creates a new memset node and adds it to hGraph with numDependencies dependencies specified via dependencies. It is possible for numDependencies to be 0, in which case the node will be placed at the root of the graph. dependencies may not have any duplicate entries. A handle to the new node will be returned.
 // The element size must be 1, 2, or 4 bytes. When the graph is launched, the node will perform the memset described by memsetParams.
 //
 // See also: [Graph.AddNode], [DevicePtr.MemsetD2D32], [MemsetNode.Params], [MemsetNode.SetParams], [NewGraph], [GraphNode.Close], [Graph.AddChildGraphNode], [Graph.AddEmptyNode], [Graph.AddKernelNode], [Graph.AddHostNode], [Graph.AddMemcpyNode]
@@ -8211,7 +8220,7 @@ var slotGraphAddMemsetNode outSlot[GraphNode]
 // nodeParams is a tagged union. The node type should be specified in the type field, and type-specific parameters in the corresponding union member. All unused bytes - that is, reserved0 and all bytes past the utilized union member - must be set to zero. It is recommended to use brace initialization or memset to ensure all bytes are initialized.
 // Note that for some node types, nodeParams may contain “out parameters” which are modified during the call, such as nodeParams->alloc.dptr.
 // For kernel nodes, if both the kernel node’s [Function] and ctx are non-NULL, the underlying device context of ctx must match the device context that the [Function] was loaded into; otherwise the call returns [ErrInvalidContext].
-// A handle to the new node will be returned in phGraphNode.
+// A handle to the new node will be returned.
 //
 // See also: [NewGraph], [GraphNode.SetParamsV2], [GraphExec.NodeSetParams]
 //
@@ -8248,7 +8257,7 @@ var slotGraphAddNode outSlot[GraphNode]
 // Creates a new node in hGraph described by nodeParams with numDependencies dependencies specified via dependencies. numDependencies may be 0. dependencies may be null if numDependencies is 0. dependencies may not have any duplicate entries.
 // nodeParams is a tagged union. The node type should be specified in the type field, and type-specific parameters in the corresponding union member. All unused bytes - that is, reserved0 and all bytes past the utilized union member - must be set to zero. It is recommended to use brace initialization or memset to ensure all bytes are initialized.
 // Note that for some node types, nodeParams may contain “out parameters” which are modified during the call, such as nodeParams->alloc.dptr.
-// A handle to the new node will be returned in phGraphNode.
+// A handle to the new node will be returned.
 //
 // See also: [NewGraph], [GraphNode.SetParams], [GraphExec.NodeSetParams]
 //
@@ -8286,7 +8295,7 @@ var slotGraphAddNodeV2 outSlot[GraphNode]
 // nodeParams is a tagged union. The node type should be specified in the type field, and type-specific parameters in the corresponding union member. All unused bytes - that is, reserved0 and all bytes past the utilized union member - must be set to zero. It is recommended to use brace initialization or memset to ensure all bytes are initialized.
 // Note that for some node types, nodeParams may contain “out parameters” which are modified during the call, such as nodeParams->alloc.dptr.
 // For kernel nodes, if both the kernel node’s [Function] and ctx are non-NULL, the underlying device context of ctx must match the device context that the [Function] was loaded into; otherwise the call returns [ErrInvalidContext].
-// A handle to the new node will be returned in phGraphNode.
+// A handle to the new node will be returned.
 //
 // See also: [NewGraph], [GraphNode.SetParamsV2], [GraphExec.NodeSetParams]
 //
@@ -8320,7 +8329,7 @@ var slotGraphAddNodeV3 outSlot[GraphNode]
 
 // graphBatchMemOpNodeGetParams returns a batch mem op node’s parameters.
 //
-// Returns the parameters of batch mem op node hNode in nodeParamsOut. The paramArray returned in nodeParamsOut is owned by the node. This memory remains valid until the node is destroyed or its parameters are modified, and should not be modified directly. Use [BatchMemOpNode.SetParams] to update the parameters of this node.
+// Returns the parameters of batch mem op node hNode. The paramArray returned is owned by the node. This memory remains valid until the node is destroyed or its parameters are modified, and should not be modified directly. Use [BatchMemOpNode.SetParams] to update the parameters of this node.
 //
 // See also: [GraphNode.Params], [Stream.BatchMemOp], [Graph.AddBatchMemOpNode], [BatchMemOpNode.SetParams]
 //
@@ -8404,7 +8413,7 @@ var slotGraphChildGraphNodeGetGraph outSlot[Graph]
 
 // graphClone clones a graph.
 //
-// This function creates a copy of originalGraph and returns it in phGraphClone. All parameters are copied into the cloned graph. The original graph may be modified after this call without affecting the clone.
+// This function creates a copy of originalGraph and returns it. All parameters are copied into the cloned graph. The original graph may be modified after this call without affecting the clone.
 // Child graph nodes in the original graph are recursively copied into the clone.
 //
 // Note: : Cloning is not supported for graphs which contain memory allocation nodes, memory free nodes, or conditional nodes.
@@ -8471,7 +8480,7 @@ var slotGraphConditionalHandleCreate outSlot[uint64]
 
 // graphCreate creates a graph.
 //
-// Creates an empty graph, which is returned via phGraph.
+// Creates an empty graph, which is returned.
 //
 // See also: [Graph.AddChildGraphNode], [Graph.AddEmptyNode], [Graph.AddKernelNode], [Graph.AddHostNode], [Graph.AddMemcpyNode], [Graph.AddMemsetNode], [Graph.Instantiate], [Graph.Destroy], [Graph.GetNodes], [Graph.RootNodes], [Graph.Edges], [Graph.Clone]
 //
@@ -8564,7 +8573,7 @@ func graphDestroyNode(hNode GraphNode) error {
 
 // graphEventRecordNodeGetEvent returns the event associated with an event record node.
 //
-// Returns the event of event record node hNode in eventOut.
+// Returns the event of event record node hNode.
 //
 // See also: [Graph.AddEventRecordNode], [EventRecordNode.SetEvent], [EventWaitNode.Event], [Event.RecordWithFlags], [Stream.WaitEvent]
 //
@@ -8618,7 +8627,7 @@ func graphEventRecordNodeSetEvent(hNode GraphNode, event Event) error {
 
 // graphEventWaitNodeGetEvent returns the event associated with an event wait node.
 //
-// Returns the event of event wait node hNode in eventOut.
+// Returns the event of event wait node hNode.
 //
 // See also: [Graph.AddEventWaitNode], [EventWaitNode.SetEvent], [EventRecordNode.Event], [Event.RecordWithFlags], [Stream.WaitEvent]
 //
@@ -8861,7 +8870,7 @@ var slotGraphExecGetFlags outSlot[uint64]
 
 // graphExecGetId returns the id of a given graph exec.
 //
-// Returns the id of hGraphExec in *graphId. The value in *graphId will match that referenced by [Graph.DebugDotPrint].
+// Returns the id of hGraphExec. The result will match that referenced by [Graph.DebugDotPrint].
 //
 // See also: [Graph.GetNodes], [Graph.DebugDotPrint] [GraphNode.ContainingGraph] [GraphNode.LocalId] [GraphNode.ToolsId] [Graph.Id]
 //
@@ -9074,7 +9083,7 @@ func graphExecUpdate(hGraphExec GraphExec, hGraph Graph, resultInfo *GraphExecUp
 
 // graphExternalSemaphoresSignalNodeGetParams returns an external semaphore signal node’s parameters.
 //
-// Returns the parameters of an external semaphore signal node hNode in paramsOut. The extSemArray and paramsArray returned in paramsOut, are owned by the node. This memory remains valid until the node is destroyed or its parameters are modified, and should not be modified directly. Use [ExternalSemaphoresSignalNode.SetParams] to update the parameters of this node.
+// Returns the parameters of an external semaphore signal node hNode. The extSemArray and paramsArray returned, are owned by the node. This memory remains valid until the node is destroyed or its parameters are modified, and should not be modified directly. Use [ExternalSemaphoresSignalNode.SetParams] to update the parameters of this node.
 //
 // See also: [GraphNode.Params], [Function.LaunchKernel], [Graph.AddExternalSemaphoresSignalNode], [ExternalSemaphoresSignalNode.SetParams], [Graph.AddExternalSemaphoresWaitNode], [Stream.SignalExternalSemaphoresAsync], [Stream.WaitExternalSemaphoresAsync]
 //
@@ -9126,7 +9135,7 @@ func graphExternalSemaphoresSignalNodeSetParams(hNode GraphNode, nodeParams *Ext
 
 // graphExternalSemaphoresWaitNodeGetParams returns an external semaphore wait node’s parameters.
 //
-// Returns the parameters of an external semaphore wait node hNode in paramsOut. The extSemArray and paramsArray returned in paramsOut, are owned by the node. This memory remains valid until the node is destroyed or its parameters are modified, and should not be modified directly. Use [ExternalSemaphoresSignalNode.SetParams] to update the parameters of this node.
+// Returns the parameters of an external semaphore wait node hNode. The extSemArray and paramsArray returned, are owned by the node. This memory remains valid until the node is destroyed or its parameters are modified, and should not be modified directly. Use [ExternalSemaphoresSignalNode.SetParams] to update the parameters of this node.
 //
 // See also: [GraphNode.Params], [Function.LaunchKernel], [Graph.AddExternalSemaphoresWaitNode], [ExternalSemaphoresWaitNode.SetParams], [Stream.SignalExternalSemaphoresAsync], [Stream.WaitExternalSemaphoresAsync]
 //
@@ -9230,7 +9239,7 @@ func graphGetEdgesV2(hGraph Graph, from *GraphNode, to *GraphNode, edgeData *Gra
 
 // graphGetId returns the id of a given graph.
 //
-// Returns the id of hGraph in *graphId. The value in *graphId will match that referenced by [Graph.DebugDotPrint].
+// Returns the id of hGraph. The result will match that referenced by [Graph.DebugDotPrint].
 //
 // See also: [Graph.GetNodes], [Graph.DebugDotPrint] [GraphNode.ContainingGraph] [GraphNode.LocalId] [GraphNode.ToolsId] [GraphExec.Id]
 //
@@ -9304,7 +9313,7 @@ func graphGetRootNodes(hGraph Graph, rootNodes *GraphNode, numRootNodes *uint) e
 
 // graphHostNodeGetParams returns a host node’s parameters.
 //
-// Returns the parameters of host node hNode in nodeParams.
+// Returns the parameters of host node hNode.
 //
 // See also: [GraphNode.Params], [Stream.LaunchHostFunc], [Graph.AddHostNode], [HostNode.SetParams]
 //
@@ -9356,7 +9365,7 @@ func graphHostNodeSetParams(hNode GraphNode, nodeParams *HostNodeParams) error {
 
 // graphInstantiate creates an executable graph from a graph.
 //
-// Instantiates hGraph as an executable graph. The graph is validated for any structural constraints or intra-node constraints which were not previously validated. If instantiation is successful, a handle to the instantiated graph is returned in phGraphExec.
+// Instantiates hGraph as an executable graph. The graph is validated for any structural constraints or intra-node constraints which were not previously validated. If instantiation is successful, a handle to the instantiated graph is returned.
 // The flags parameter controls the behavior of instantiation and subsequent graph launches. Valid flags are:
 //   - [GraphInstantiateFlagAutoFreeOnLaunch], which configures a graph containing memory allocation nodes to automatically free any unfreed memory allocations before the graph is relaunched.
 //   - [GraphInstantiateFlagDeviceLaunch], which configures the graph for launch from the device. If this flag is passed, the executable graph handle returned can be used to launch the graph from both the host and device. This flag can only be used on platforms which support unified addressing. This flag cannot be used in conjunction with [GraphInstantiateFlagAutoFreeOnLaunch].
@@ -9400,7 +9409,7 @@ var slotGraphInstantiate outSlot[GraphExec]
 
 // graphInstantiateWithParams creates an executable graph from a graph.
 //
-// Instantiates hGraph as an executable graph according to the instantiateParams structure. The graph is validated for any structural constraints or intra-node constraints which were not previously validated. If instantiation is successful, a handle to the instantiated graph is returned in phGraphExec.
+// Instantiates hGraph as an executable graph according to the instantiateParams structure. The graph is validated for any structural constraints or intra-node constraints which were not previously validated. If instantiation is successful, a handle to the instantiated graph is returned.
 // instantiateParams controls the behavior of instantiation and subsequent graph launches, as well as returning more detailed information in the event of an error.
 //
 // The flags field controls the behavior of instantiation and subsequent graph launches. Valid flags are:
@@ -9500,7 +9509,7 @@ var slotGraphKernelNodeGetAttribute outSlot[[8]uint64]
 
 // graphKernelNodeGetParams returns a kernel node’s parameters.
 //
-// Returns the parameters of kernel node hNode in nodeParams. The kernelParams or extra array returned in nodeParams, as well as the argument values it points to, are owned by the node. This memory remains valid until the node is destroyed or its parameters are modified, and should not be modified directly. Use [KernelNode.SetParams] to update the parameters of this node.
+// Returns the parameters of kernel node hNode. The kernelParams or extra array returned, as well as the argument values it points to, are owned by the node. This memory remains valid until the node is destroyed or its parameters are modified, and should not be modified directly. Use [KernelNode.SetParams] to update the parameters of this node.
 // The params will contain either kernelParams or extra, according to which of these was most recently set on the node.
 //
 // See also: [GraphNode.Params], [Function.LaunchKernel], [Graph.AddKernelNode], [KernelNode.SetParams]
@@ -9594,7 +9603,7 @@ func graphLaunch(hGraphExec GraphExec, hStream Stream) error {
 
 // graphMemAllocNodeGetParams returns a memory alloc node’s parameters.
 //
-// Returns the parameters of a memory alloc node hNode in paramsOut. The poolProps and accessDescs returned in paramsOut, are owned by the node. This memory remains valid until the node is destroyed. The returned parameters must not be modified.
+// Returns the parameters of a memory alloc node hNode. The poolProps and accessDescs returned, are owned by the node. This memory remains valid until the node is destroyed. The returned parameters must not be modified.
 //
 // See also: [GraphNode.Params], [Graph.AddMemAllocNode], [MemFreeNode.Params]
 //
@@ -9624,7 +9633,7 @@ var slotGraphMemAllocNodeGetParams outSlot[MemAllocNodeParams]
 
 // graphMemFreeNodeGetParams returns a memory free node’s parameters.
 //
-// Returns the address of a memory free node hNode in dptrOut.
+// Returns the address of a memory free node hNode.
 //
 // See also: [GraphNode.Params], [Graph.AddMemFreeNode], [MemAllocNode.Params]
 //
@@ -9654,7 +9663,7 @@ var slotGraphMemFreeNodeGetParams outSlot[DevicePtr]
 
 // graphMemcpyNodeGetParams returns a memcpy node’s parameters.
 //
-// Returns the parameters of memcpy node hNode in nodeParams.
+// Returns the parameters of memcpy node hNode.
 //
 // See also: [GraphNode.Params], [Memcpy3D], [Graph.AddMemcpyNode], [MemcpyNode.SetParams]
 //
@@ -9706,7 +9715,7 @@ func graphMemcpyNodeSetParams(hNode GraphNode, nodeParams *Memcpy3d) error {
 
 // graphMemsetNodeGetParams returns a memset node’s parameters.
 //
-// Returns the parameters of memset node hNode in nodeParams.
+// Returns the parameters of memset node hNode.
 //
 // See also: [GraphNode.Params], [DevicePtr.MemsetD2D32], [Graph.AddMemsetNode], [MemsetNode.SetParams]
 //
@@ -9788,7 +9797,7 @@ var slotGraphNodeFindInClone outSlot[GraphNode]
 
 // graphNodeGetContainingGraph returns the graph that contains a given graph node.
 //
-// Returns the graph that contains hNode in *phGraph. If hNode is in a child graph, the child graph it is in is returned.
+// Returns the graph that contains hNode. If hNode is in a child graph, the child graph it is in is returned.
 //
 // See also: [Graph.GetNodes], [Graph.DebugDotPrint] [GraphNode.LocalId] [GraphNode.ToolsId] [Graph.Id] [GraphExec.Id]
 //
@@ -9955,7 +9964,7 @@ var slotGraphNodeGetEnabled outSlot[uint32]
 
 // graphNodeGetLocalId returns the local node id of a given graph node.
 //
-// Returns the node id of hNode in *nodeId. The nodeId matches that referenced by [Graph.DebugDotPrint]. The local nodeId and graphId together can uniquely identify the node.
+// Returns the node id of hNode. The nodeId matches that referenced by [Graph.DebugDotPrint]. The local nodeId and graphId together can uniquely identify the node.
 //
 // See also: [Graph.GetNodes], [Graph.DebugDotPrint] [GraphNode.ContainingGraph] [GraphNode.ToolsId] [Graph.Id] [GraphExec.Id]
 //
@@ -9983,8 +9992,8 @@ var slotGraphNodeGetLocalId outSlot[uint32]
 
 // graphNodeGetParams returns a graph node’s parameters.
 //
-// Returns the parameters of graph node hNode in *nodeParams.
-// Any pointers returned in *nodeParams point to driver-owned memory associated with the node. This memory remains valid until the node is destroyed. Any memory pointed to from *nodeParams must not be modified.
+// Returns the parameters of graph node hNode.
+// Any pointers returned point to driver-owned memory associated with the node. This memory remains valid until the node is destroyed. Any memory pointed to from *nodeParams must not be modified.
 // The returned parameters are a description of the node, but may not be identical to the struct provided at creation and may not be suitable for direct creation of identical nodes. This is because parameters may be partially unspecified and filled in by the driver at creation, may reference non-copyable handles, or may describe ownership semantics or other parameters that govern behavior of node creation but are not part of the final functional descriptor.
 //
 // See also: [GraphNode.SetParams], [Graph.AddNode], [GraphExec.NodeSetParams]
@@ -10041,7 +10050,7 @@ var slotGraphNodeGetToolsId outSlot[uint64]
 
 // graphNodeGetType returns a node’s type.
 //
-// Returns the node type of hNode in type.
+// Returns the node type of hNode.
 //
 // See also: [Graph.GetNodes], [Graph.RootNodes], [ChildGraphNode.Graph], [KernelNode.Params], [KernelNode.SetParams], [HostNode.Params], [HostNode.SetParams], [MemcpyNode.Params], [MemcpyNode.SetParams], [MemsetNode.Params], [MemsetNode.SetParams]
 //
@@ -10316,7 +10325,7 @@ func graphicsMapResources(count uint32, resources *GraphicsResource, hStream Str
 
 // graphicsResourceGetMappedMipmappedArray gets a mipmapped array through which to access a mapped graphics resource.
 //
-// Returns in *pMipmappedArray a mipmapped array through which the mapped graphics resource resource. The value set in *pMipmappedArray may change every time that resource is mapped.
+// Returns a mipmapped array through which the mapped graphics resource resource. The result may change every time that resource is mapped.
 // If resource is not a texture then it cannot be accessed via a mipmapped array and [ErrNotMappedAsArray] is returned. If resource is not mapped then [ErrNotMapped] is returned.
 //
 // See also: [GraphicsResource.MappedPointer], cudaGraphicsResourceGetMappedMipmappedArray
@@ -10357,6 +10366,8 @@ var slotGraphicsResourceGetMappedMipmappedArray outSlot[MipmappedArray]
 //
 // [Stream.GraphicsMapResources], [GraphicsResource.SubResourceGetMappedArray], cudaGraphicsResourceGetMappedPointer
 //
+//   - pDevPtr: Returned pointer through which resource may be accessed
+//   - pSize: Returned size of the buffer accessible starting at *pPointer
 //   - resource: Mapped resource to access
 //
 // Errors:
@@ -10421,7 +10432,7 @@ func graphicsResourceSetMapFlags(resource GraphicsResource, flags GraphicsMapRes
 
 // graphicsSubResourceGetMappedArray gets an array through which to access a subresource of a mapped graphics resource.
 //
-// Returns in *pArray an array through which the subresource of the mapped graphics resource resource which corresponds to array index arrayIndex and mipmap level mipLevel may be accessed. The value set in *pArray may change every time that resource is mapped.
+// Returns an array through which the subresource of the mapped graphics resource resource which corresponds to array index arrayIndex and mipmap level mipLevel may be accessed. The result may change every time that resource is mapped.
 // If resource is not a texture then it cannot be accessed via an array and [ErrNotMappedAsArray] is returned. If arrayIndex is not a valid array index for resource then [ErrInvalidValue] is returned. If mipLevel is not a valid mipmap level for resource then [ErrInvalidValue] is returned. If resource is not mapped then [ErrNotMapped] is returned.
 //
 // See also: [GraphicsResource.MappedPointer], cudaGraphicsSubResourceGetMappedArray
@@ -10612,7 +10623,7 @@ var slotGreenCtxGetDevResource outSlot[DevResource]
 
 // greenCtxGetId returns the unique Id associated with the green context supplied.
 //
-// Returns in greenCtxId the unique Id which is associated with a given green context. The Id is unique for the life of the program for this instance of CUDA. If green context is supplied as NULL and the current context is set to a green context, the Id of the current green context is returned.
+// Returns the unique Id which is associated with a given green context. The Id is unique for the life of the program for this instance of CUDA. If green context is supplied as NULL and the current context is set to a green context, the Id of the current green context is returned.
 //
 // See also: [NewGreenCtx], [GreenCtx.Close], [Context.Id]
 //
@@ -10670,7 +10681,7 @@ func greenCtxRecordEvent(hCtx GreenCtx, hEvent Event) error {
 
 // greenCtxStreamCreate creates a stream for use in the green context.
 //
-// Creates a stream for use in the specified green context greenCtx and returns a handle in phStream. The stream can be destroyed by calling [Stream.Close]. Note that the API ignores the context that is current to the calling thread and creates a stream in the specified green context greenCtx.
+// Creates a stream for use in the specified green context greenCtx and returns a handle. The stream can be destroyed by calling [Stream.Close]. Note that the API ignores the context that is current to the calling thread and creates a stream in the specified green context greenCtx.
 // The supported values for flags are:
 //   - [StreamNonBlocking]: This must be specified. It indicates that work running in the created stream may run concurrently with work in the default stream, and that the created stream should perform no implicit synchronization with the default stream.
 //
@@ -10738,7 +10749,7 @@ func greenCtxWaitEvent(hCtx GreenCtx, hEvent Event) error {
 
 // ImportExternalMemory imports an external memory object.
 //
-// Imports an externally allocated memory object and returns a handle to that in extMemOut.
+// Imports an externally allocated memory object and returns a handle to that.
 // The properties of the handle being imported must be described in memHandleDesc.
 //
 // [ExternalMemoryHandleDesc].type specifies the type of handle being imported.
@@ -10787,7 +10798,7 @@ var slotImportExternalMemory outSlot[ExternalMemory]
 
 // ImportExternalSemaphore imports an external semaphore.
 //
-// Imports an externally allocated synchronization object and returns a handle to that in extSemOut.
+// Imports an externally allocated synchronization object and returns a handle to that.
 // The properties of the handle being imported must be described in semHandleDesc.
 //
 // [ExternalSemaphoreHandleDesc].type specifies the type of handle being imported.
@@ -10983,7 +10994,7 @@ func IpcOpenEventHandle(handle IpcEventHandle) (Event, error) {
 // Calling [DevicePtr.Free] on an exported memory region before calling [DevicePtr.IpcCloseMemHandle] in the importing context will result in undefined behavior.
 // IPC functionality is restricted to devices with support for unified addressing on Linux and Windows operating systems. IPC functionality on Windows is supported for compatibility purposes but not recommended as it comes with performance cost. Users can test their device for IPC functionality by calling cuapiDeviceGetAttribute with [DevAttrIpcEventSupported]
 //
-// Note: No guarantees are made about the address returned in *pdptr. In particular, multiple processes may not receive the same address for the same handle.
+// Note: No guarantees are made about the address returned. In particular, multiple processes may not receive the same address for the same handle.
 //
 // See also: [MemAlloc], [DevicePtr.Free], [Event.IpcGetEventHandle], [IpcOpenEventHandle], [DevicePtr.IpcGetMemHandle], [DevicePtr.IpcCloseMemHandle], [Context.EnablePeerAccess], [Device.CanAccessPeer], cudaIpcOpenMemHandle
 //
@@ -11013,7 +11024,7 @@ func IpcOpenMemHandle(handle IpcMemHandle, flags IpcmemFlags) (DevicePtr, error)
 
 // kernelGetAttribute returns information about a kernel.
 //
-// Returns in *pi the integer value of the attribute attrib for the kernel kernel for the requested device dev. The supported attributes are:
+// Returns the integer value of the attribute attrib for the kernel kernel for the requested device dev. The supported attributes are:
 //   - [FuncAttributeMaxThreadsPerBlock]: The maximum number of threads per block, beyond which a launch of the kernel would fail. This number depends on both the kernel and the requested device.
 //   - [FuncAttributeSharedSizeBytes]: The size in bytes of statically-allocated shared memory per block required by this kernel. This does not include dynamically-allocated shared memory requested by the user at runtime.
 //   - [FuncAttributeConstSizeBytes]: The size in bytes of user-allocated constant memory required by this kernel.
@@ -11066,7 +11077,7 @@ var slotKernelGetAttribute outSlot[int32]
 
 // kernelGetFunction returns a function handle.
 //
-// Returns in pFunc the handle of the function for the requested kernel kernel and the current context. If function handle is not found, the call returns [ErrNotFound].
+// Returns the handle of the function for the requested kernel kernel and the current context. If function handle is not found, the call returns [ErrNotFound].
 //
 // See also: [LibraryLoadData], [LibraryLoadFromFile], [Library.Close], [Library.Kernel], [Library.Module], [Module.Function]
 //
@@ -11100,7 +11111,7 @@ var slotKernelGetFunction outSlot[Function]
 
 // kernelGetLibrary returns a library handle.
 //
-// # Returns in pLib the handle of the library for the requested kernel kernel
+// # Returns the handle of the library for the requested kernel kernel
 //
 // See also: [LibraryLoadData], [LibraryLoadFromFile], [Library.Close], [Library.Kernel]
 //
@@ -11155,7 +11166,7 @@ func kernelGetName(hfunc Kernel) (string, error) {
 
 // kernelGetParamCount returns the number of parameters used by the kernel.
 //
-// Queries the number of kernel parameters used by kernel and returns it in paramCount.
+// Queries the number of kernel parameters used by kernel and returns it.
 //
 // See also: [Kernel.ParamInfo]
 //
@@ -11189,6 +11200,8 @@ var slotKernelGetParamCount outSlot[uint]
 //
 //   - kernel: The kernel to query
 //   - paramIndex: The parameter index to query
+//   - paramOffset: Returns the offset into the device-side parameter layout at which the parameter resides
+//   - paramSize: Optionally returns the size of the parameter in the device-side parameter layout
 //
 // Errors:
 //   - [ErrInvalidValue]
@@ -11736,6 +11749,8 @@ func libraryEnumerateKernels(kernels *Kernel, numKernels uint32, lib Library) er
 //
 // See also: [LibraryLoadData], [LibraryLoadFromFile], [Library.Close], [Library.Module], [Module.Global]
 //
+//   - dptr: Returned global device pointer for the requested context
+//   - bytes: Returned global size in bytes
 //   - library: Library to retrieve global from
 //   - name: Name of global to retrieve
 //
@@ -11769,7 +11784,7 @@ var slotLibraryGetGlobal outSlot[struct {
 
 // libraryGetKernel returns a kernel handle.
 //
-// Returns in pKernel the handle of the kernel with name name located in library library. If kernel handle is not found, the call returns [ErrNotFound].
+// Returns the handle of the kernel with name name located in library library. If kernel handle is not found, the call returns [ErrNotFound].
 //
 // See also: [LibraryLoadData], [LibraryLoadFromFile], [Library.Close], [Kernel.Function], [Library.Module], [Module.Function]
 //
@@ -11801,7 +11816,7 @@ var slotLibraryGetKernel outSlot[Kernel]
 
 // libraryGetKernelCount returns the number of kernels within a library.
 //
-// Returns in count the number of kernels in lib.
+// Returns the number of kernels in lib.
 //
 //   - lib: Library to query
 //
@@ -11832,6 +11847,8 @@ var slotLibraryGetKernelCount outSlot[uint32]
 //
 // See also: [LibraryLoadData], [LibraryLoadFromFile], [Library.Close]
 //
+//   - dptr: Returned pointer to the managed memory
+//   - bytes: Returned memory size in bytes
 //   - library: Library to retrieve managed memory from
 //   - name: Name of managed memory to retrieve
 //
@@ -11863,7 +11880,7 @@ var slotLibraryGetManaged outSlot[struct {
 
 // libraryGetModule returns a module handle.
 //
-// Returns in pMod the module handle associated with the current context located in library library. If module handle is not found, the call returns [ErrNotFound].
+// Returns the module handle associated with the current context located in library library. If module handle is not found, the call returns [ErrNotFound].
 //
 // See also: [LibraryLoadData], [LibraryLoadFromFile], [Library.Close], [Module.Function]
 //
@@ -11897,7 +11914,7 @@ var slotLibraryGetModule outSlot[Module]
 
 // libraryGetUnifiedFunction returns a pointer to a unified function.
 //
-// Returns in *fptr the function pointer to a unified function denoted by symbol. If no unified function with name symbol exists, the call returns [ErrNotFound]. If there is no device with attribute [DevAttrUnifiedFunctionPointers] present in the system, the call may return [ErrNotFound].
+// Returns the function pointer to a unified function denoted by symbol. If no unified function with name symbol exists, the call returns [ErrNotFound]. If there is no device with attribute [DevAttrUnifiedFunctionPointers] present in the system, the call may return [ErrNotFound].
 //
 // See also: [LibraryLoadData], [LibraryLoadFromFile], [Library.Close]
 //
@@ -12140,6 +12157,8 @@ func linkAddFile(state LinkState, type_ JitInputType, path *byte, numOptions uin
 // See also: [LinkCreate], [LinkState.AddData], [LinkState.AddFile], [LinkState.Close], [ModuleLoadData]
 //
 //   - state: A pending linker invocation
+//   - cubinOut: On success, this will point to the output image
+//   - sizeOut: Optional parameter to receive the size of the generated image
 //
 // Errors:
 //   - [ErrInvalidHandle]
@@ -12405,6 +12424,8 @@ func LogicalEndpointExport(handle uintptr, leId LogicalEndpointId, handleType Lo
 //
 // See also: [LogicalEndpointCreate], [LogicalEndpointIdReserve], [LogicalEndpointIdRelease], [Device.LogicalEndpointAdd], [LogicalEndpointDestroy], [Device.LogicalEndpointBindAddr], [Device.LogicalEndpointBindMem], [Device.LogicalEndpointUnbind], [LogicalEndpointExport], [LogicalEndpointImport], [LogicalEndpointQuery]
 //
+//   - bindAlignment: Minimum alignment granularity of the proposed logical endpoint
+//   - maxSize: Maximum size of the logical endpoint
 //   - prop: Properties of the logical endpoint
 //
 // Errors:
@@ -12802,7 +12823,7 @@ func memAdvise(devPtr DevicePtr, count uint, advice MemAdvise, location MemLocat
 
 // MemAlloc allocates device memory.
 //
-// Allocates bytesize bytes of linear memory on the device and returns in *dptr a pointer to the allocated memory. The allocated memory is suitably aligned for any kind of variable. The memory is not cleared. If bytesize is 0, [MemAlloc] returns [ErrInvalidValue].
+// Allocates bytesize bytes of linear memory on the device and returns a pointer to the allocated memory. The allocated memory is suitably aligned for any kind of variable. The memory is not cleared. If bytesize is 0, [MemAlloc] returns [ErrInvalidValue].
 //
 // See also: [NewArray3D], [Array.Get3DDescriptor], [NewArray], [Array.Close], [Array.Descriptor], [MemAllocHost], [MemAllocPitch], [Memcpy2D], [Stream.Memcpy2DAsync], [Memcpy2DUnaligned], [Memcpy3D], [Stream.Memcpy3DAsync], [Array.CopyFromArray], [DevicePtr.CopyFromArray], [Array.CopyToHost], [Array.CopyToHostAsync], [Array.CopyFromDevice], [DevicePtr.CopyFromDevice], [DevicePtr.CopyFromDeviceAsync], [DevicePtr.CopyToHost], [DevicePtr.CopyToHostAsync], [Array.CopyFromHost], [Array.CopyFromHostAsync], [DevicePtr.CopyFromHost], [DevicePtr.CopyFromHostAsync], [DevicePtr.Free], [MemFreeHost], [DevicePtr.MemGetAddressRange], [MemGetInfo], [MemHostAlloc], [MemHostGetDevicePointer], [DevicePtr.MemsetD2D8], [DevicePtr.MemsetD2D16], [DevicePtr.MemsetD2D32], [DevicePtr.MemsetD8], [DevicePtr.MemsetD16], [DevicePtr.MemsetD32], cudaMalloc
 //
@@ -12852,7 +12873,7 @@ var slotMemAlloc outSlot[DevicePtr]
 
 // memAllocAsync allocates memory with stream ordered semantics.
 //
-// Inserts an allocation operation into hStream. A pointer to the allocated memory is returned immediately in *dptr. The allocation must not be accessed until the the allocation operation completes. The allocation comes from the memory pool current to the stream’s device.
+// Inserts an allocation operation into hStream. A pointer to the allocated memory is returned immediately. The allocation must not be accessed until the the allocation operation completes. The allocation comes from the memory pool current to the stream’s device.
 //
 // Note: The default memory pool of a device contains device memory from that device.
 //
@@ -12891,7 +12912,7 @@ var slotMemAllocAsync outSlot[DevicePtr]
 
 // memAllocFromPoolAsync allocates memory from a specified pool with stream ordered semantics.
 //
-// Inserts an allocation operation into hStream. A pointer to the allocated memory is returned immediately in *dptr. The allocation must not be accessed until the the allocation operation completes. The allocation comes from the specified memory pool.
+// Inserts an allocation operation into hStream. A pointer to the allocated memory is returned immediately. The allocation must not be accessed until the the allocation operation completes. The allocation comes from the specified memory pool.
 //
 // Note: The specified memory pool may be from a device different than that of the specified hStream.
 //
@@ -12959,7 +12980,7 @@ func MemAllocHost(pp *uintptr, bytesize uint) error {
 
 // MemAllocManaged allocates memory that will be automatically managed by the Unified Memory system.
 //
-// Allocates bytesize bytes of managed memory on the device and returns in *dptr a pointer to the allocated memory. If the device doesn’t support allocating managed memory, [ErrNotSupported] is returned. Support for managed memory can be queried using the device attribute [DevAttrManagedMemory]. The allocated memory is suitably aligned for any kind of variable. The memory is not cleared. If bytesize is 0, [MemAllocManaged] returns [ErrInvalidValue]. The pointer is valid on the CPU and on all GPUs in the system that support managed memory. All accesses to this pointer must obey the Unified Memory programming model.
+// Allocates bytesize bytes of managed memory on the device and returns a pointer to the allocated memory. If the device doesn’t support allocating managed memory, [ErrNotSupported] is returned. Support for managed memory can be queried using the device attribute [DevAttrManagedMemory]. The allocated memory is suitably aligned for any kind of variable. The memory is not cleared. If bytesize is 0, [MemAllocManaged] returns [ErrInvalidValue]. The pointer is valid on the CPU and on all GPUs in the system that support managed memory. All accesses to this pointer must obey the Unified Memory programming model.
 // flags specifies the default stream association for this allocation. flags must be one of [MemAttachGlobal] or [MemAttachHost]. If [MemAttachGlobal] is specified, then this memory is accessible from any stream on any device. If [MemAttachHost] is specified, then the allocation should not be accessed from devices that have a zero value for the device attribute [DevAttrConcurrentManagedAccess]; an explicit call to [Stream.AttachMemAsync] will be required to enable access on such devices.
 // If the association is later changed via [Stream.AttachMemAsync] to a single stream, the default association as specified during [MemAllocManaged] is restored when that stream is destroyed. For managed variables, the default association is always [MemAttachGlobal]. Note that destroying a stream is an asynchronous operation, and as a result, the change to default association won’t happen until all work in the stream has completed.
 // Memory allocated with [MemAllocManaged] should be released with [DevicePtr.Free].
@@ -13030,6 +13051,8 @@ var slotMemAllocManaged outSlot[DevicePtr]
 //
 // See also: [NewArray3D], [Array.Get3DDescriptor], [NewArray], [Array.Close], [Array.Descriptor], [MemAlloc], [MemAllocHost], [Memcpy2D], [Stream.Memcpy2DAsync], [Memcpy2DUnaligned], [Memcpy3D], [Stream.Memcpy3DAsync], [Array.CopyFromArray], [DevicePtr.CopyFromArray], [Array.CopyToHost], [Array.CopyToHostAsync], [Array.CopyFromDevice], [DevicePtr.CopyFromDevice], [DevicePtr.CopyFromDeviceAsync], [DevicePtr.CopyToHost], [DevicePtr.CopyToHostAsync], [Array.CopyFromHost], [Array.CopyFromHostAsync], [DevicePtr.CopyFromHost], [DevicePtr.CopyFromHostAsync], [DevicePtr.Free], [MemFreeHost], [DevicePtr.MemGetAddressRange], [MemGetInfo], [MemHostAlloc], [MemHostGetDevicePointer], [DevicePtr.MemsetD2D8], [DevicePtr.MemsetD2D16], [DevicePtr.MemsetD2D32], [DevicePtr.MemsetD8], [DevicePtr.MemsetD16], [DevicePtr.MemsetD32], cudaMallocPitch
 //
+//   - dptr: Returned device pointer
+//   - pPitch: Returned pitch of allocation in bytes
 //   - widthInBytes: Requested allocation width in bytes
 //   - height: Requested allocation height in rows
 //   - elementSizeBytes: Size of largest reads/writes for range
@@ -13322,6 +13345,8 @@ var slotMemGetAccess outSlot[uint64]
 //
 // See also: [NewArray3D], [Array.Get3DDescriptor], [NewArray], [Array.Close], [Array.Descriptor], [MemAlloc], [MemAllocHost], [MemAllocPitch], [Memcpy2D], [Stream.Memcpy2DAsync], [Memcpy2DUnaligned], [Memcpy3D], [Stream.Memcpy3DAsync], [Array.CopyFromArray], [DevicePtr.CopyFromArray], [Array.CopyToHost], [Array.CopyToHostAsync], [Array.CopyFromDevice], [DevicePtr.CopyFromDevice], [DevicePtr.CopyFromDeviceAsync], [DevicePtr.CopyToHost], [DevicePtr.CopyToHostAsync], [Array.CopyFromHost], [Array.CopyFromHostAsync], [DevicePtr.CopyFromHost], [DevicePtr.CopyFromHostAsync], [DevicePtr.Free], [MemFreeHost], [MemGetInfo], [MemHostAlloc], [MemHostGetDevicePointer], [DevicePtr.MemsetD2D8], [DevicePtr.MemsetD2D16], [DevicePtr.MemsetD2D32], [DevicePtr.MemsetD8], [DevicePtr.MemsetD16], [DevicePtr.MemsetD32]
 //
+//   - pbase: Returned base address
+//   - psize: Returned size of device memory allocation
 //   - dptr: Device pointer to query
 //
 // Errors:
@@ -13351,7 +13376,7 @@ var slotMemGetAddressRange outSlot[struct {
 
 // MemGetAllocationGranularity calculates either the minimal or recommended granularity.
 //
-// Calculates either the minimal or recommended granularity for a given allocation specification and returns it in granularity. This granularity can be used as a multiple for alignment, size, or address mapping.
+// Calculates either the minimal or recommended granularity for a given allocation specification and returns it. This granularity can be used as a multiple for alignment, size, or address mapping.
 //
 // See also: [MemCreate], [DevicePtr.MemMap]
 //
@@ -13476,6 +13501,9 @@ func memGetHandleForAddressRange(handle unsafe.Pointer, dptr DevicePtr, size uin
 // The integrated GPU on Tegra shares memory with CPU and other component of the SoC. The free and total values returned by the API excludes the SWAP memory space maintained by the OS on some platforms. The OS may move some of the memory pages into swap area as the GPU or CPU allocate or access memory. See Tegra app note on how to calculate total and free memory on Tegra.
 //
 // See also: [NewArray3D], [Array.Get3DDescriptor], [NewArray], [Array.Close], [Array.Descriptor], [MemAlloc], [MemAllocHost], [MemAllocPitch], [Memcpy2D], [Stream.Memcpy2DAsync], [Memcpy2DUnaligned], [Memcpy3D], [Stream.Memcpy3DAsync], [Array.CopyFromArray], [DevicePtr.CopyFromArray], [Array.CopyToHost], [Array.CopyToHostAsync], [Array.CopyFromDevice], [DevicePtr.CopyFromDevice], [DevicePtr.CopyFromDeviceAsync], [DevicePtr.CopyToHost], [DevicePtr.CopyToHostAsync], [Array.CopyFromHost], [Array.CopyFromHostAsync], [DevicePtr.CopyFromHost], [DevicePtr.CopyFromHostAsync], [DevicePtr.Free], [MemFreeHost], [DevicePtr.MemGetAddressRange], [MemHostAlloc], [MemHostGetDevicePointer], [DevicePtr.MemsetD2D8], [DevicePtr.MemsetD2D16], [DevicePtr.MemsetD2D32], [DevicePtr.MemsetD8], [DevicePtr.MemsetD16], [DevicePtr.MemsetD32], cudaMemGetInfo
+//
+//   - free: Returned free memory in bytes
+//   - total: Returned total memory in bytes
 //
 // Errors:
 //   - [ErrDeinitialized]
@@ -13841,7 +13869,7 @@ func memMapArrayAsync(mapInfoList *ArrayMapInfo, count uint32, hStream Stream) e
 
 // memPoolCreate creates a memory pool.
 //
-// Creates a CUDA memory pool and returns the handle in pool. The poolProps determines the properties of the pool such as the backing device and IPC capabilities.
+// Creates a CUDA memory pool and returns the handle. The poolProps determines the properties of the pool such as the backing device and IPC capabilities.
 // To create a memory pool for HOST memory not targeting a specific NUMA node, applications must set set [MemPoolProps].[MemLocation].type to [MemLocationTypeHost]. [MemPoolProps].[MemLocation].id is ignored for such pools. Pools created with the type [MemLocationTypeHost] are not IPC capable and [MemPoolProps].handleTypes must be 0, any other values will result in [ErrInvalidValue]. To create a memory pool targeting a specific host NUMA node, applications must set [MemPoolProps].[MemLocation].type to [MemLocationTypeHostNuma] and [MemPoolProps].[MemLocation].id must specify the NUMA ID of the host memory node. Specifying [MemLocationTypeHostNumaCurrent] as the [MemPoolProps].[MemLocation].type will result in [ErrInvalidValue]. To create a memory pool targeting a specific device locality domain, applications must set [MemPoolProps].[MemLocation].type to [MemLocationTypeDeviceLocalityDomain], [MemPoolProps].[MemLocation].localized.deviceId must specify the device ID, and [MemPoolProps].[MemLocation].localized.localityDomainId must specify the locality domain ID. The locality domain ID must be a valid locality domain ID for the specified device. See also [Device.Attribute] with the attribute [DevAttrLocalityDomainCount].
 // By default, the pool’s memory will be accessible from the device it is allocated on. In the case of pools created with [MemLocationTypeHostNuma] or [MemLocationTypeHost], their default accessibility will be from the host CPU. Applications can control the maximum size of the pool by specifying a non-zero value for [MemPoolProps].maxSize. If set to 0, the maximum size of the pool will default to a system dependent value.
 // Applications that intend to use [MemHandleTypeFabric] based memory sharing must ensure: (1) nvidia-caps-imex-channels character device is created by the driver and is listed under /proc/devices (2) have at least one IMEX channel file accessible by the user launching the application.
@@ -14060,7 +14088,7 @@ var slotMemPoolImportFromShareableHandle outSlot[MemoryPool]
 
 // memPoolImportPointer imports a memory pool allocation from another process.
 //
-// Returns in ptrOut a pointer to the imported memory. The imported memory must not be accessed before the allocation operation completes in the exporting process. The imported memory must be freed from all importing processes before being freed in the exporting process. The pointer may be freed with [DevicePtr.Free] or [DevicePtr.FreeAsync]. If [DevicePtr.FreeAsync] is used, the free must be completed on the importing process before the free operation on the exporting process.
+// Returns a pointer to the imported memory. The imported memory must not be accessed before the allocation operation completes in the exporting process. The imported memory must be freed from all importing processes before being freed in the exporting process. The pointer may be freed with [DevicePtr.Free] or [DevicePtr.FreeAsync]. If [DevicePtr.FreeAsync] is used, the free must be completed on the importing process before the free operation on the exporting process.
 //
 // Note: The [DevicePtr.FreeAsync] api may be used in the exporting process before the [DevicePtr.FreeAsync] operation completes in its stream as long as the [DevicePtr.FreeAsync] in the exporting process specifies a stream with a stream dependency on the importing process’s [DevicePtr.FreeAsync].
 //
@@ -15784,7 +15812,7 @@ func memsetD8Async(dstDevice DevicePtr, uc uint8, n uint, hStream Stream) error 
 
 // mipmappedArrayCreate creates a CUDA mipmapped array.
 //
-// Creates a CUDA mipmapped array according to the [Array3dDescriptor] structure pMipmappedArrayDesc and returns a handle to the new CUDA mipmapped array in *pHandle. numMipmapLevels specifies the number of mipmap levels to be allocated. This value is clamped to the range [1, 1 + floor(log2(max(width, height, depth)))].
+// Creates a CUDA mipmapped array according to the [Array3dDescriptor] structure pMipmappedArrayDesc and returns a handle to the new CUDA mipmapped array. numMipmapLevels specifies the number of mipmap levels to be allocated. This value is clamped to the range [1, 1 + floor(log2(max(width, height, depth)))].
 //
 //   - Width, Height, and Depth are the width, height, and depth of the CUDA array (in elements); the following types of CUDA arrays can be allocated: A 1D mipmapped array is allocated if Height and Depth extents are both zero. A 2D mipmapped array is allocated if only Depth extent is zero. A 3D mipmapped array is allocated if all three extents are non-zero. A 1D layered CUDA mipmapped array is allocated if only Height is zero and the CUDA_ARRAY3D_LAYERED flag is set. Each layer is a 1D array. The number of layers is determined by the depth extent. A 2D layered CUDA mipmapped array is allocated if all three extents are non-zero and the CUDA_ARRAY3D_LAYERED flag is set. Each layer is a 2D array. The number of layers is determined by the depth extent. A cubemap CUDA mipmapped array is allocated if all three extents are non-zero and the CUDA_ARRAY3D_CUBEMAP flag is set. Width must be equal to Height, and Depth must be six. A cubemap is a special type of 2D layered CUDA array, where the six layers represent the six faces of a cube. The order of the six layers in memory is the same as that listed in [ArrayCubemapFace]. A cubemap layered CUDA mipmapped array is allocated if all three extents are non-zero, and both, CUDA_ARRAY3D_CUBEMAP and CUDA_ARRAY3D_LAYERED flags are set. Width must be equal to Height, and Depth must be a multiple of six. A cubemap layered CUDA array is a special type of 2D layered CUDA array that consists of a collection of cubemaps. The first six layers represent the first cubemap, the next six layers form the second cubemap, and so on.
 //   - Format specifies the format of the elements.
@@ -15849,7 +15877,7 @@ func mipmappedArrayDestroy(hMipmappedArray MipmappedArray) error {
 
 // mipmappedArrayGetLevel gets a mipmap level of a CUDA mipmapped array.
 //
-// Returns in *pLevelArray a CUDA array that represents a single mipmap level of the CUDA mipmapped array hMipmappedArray.
+// Returns a CUDA array that represents a single mipmap level of the CUDA mipmapped array hMipmappedArray.
 // If level is greater than the maximum number of levels in this mipmapped array, [ErrInvalidValue] is returned.
 //
 // See also: [NewMipmappedArray], [MipmappedArray.Close], [NewArray], cudaGetMipmappedArrayLevel
@@ -15883,7 +15911,7 @@ var slotMipmappedArrayGetLevel outSlot[Array]
 
 // mipmappedArrayGetMemoryRequirements returns the memory requirements of a CUDA mipmapped array.
 //
-// Returns the memory requirements of a CUDA mipmapped array in memoryRequirements If the CUDA mipmapped array is not allocated with flag CUDA_ARRAY3D_DEFERRED_MAPPING [ErrInvalidValue] will be returned.
+// Returns the memory requirements of a CUDA mipmapped array If the CUDA mipmapped array is not allocated with flag CUDA_ARRAY3D_DEFERRED_MAPPING [ErrInvalidValue] will be returned.
 // The returned value in [ArrayMemoryRequirements].size represents the total size of the CUDA mipmapped array. The returned value in [ArrayMemoryRequirements].alignment
 // represents the alignment necessary for mapping the CUDA mipmapped
 // array.
@@ -15915,7 +15943,7 @@ var slotMipmappedArrayGetMemoryRequirements outSlot[ArrayMemoryRequirements]
 
 // mipmappedArrayGetSparseProperties returns the layout properties of a sparse CUDA mipmapped array.
 //
-// Returns the sparse array layout properties in sparseProperties If the CUDA mipmapped array is not allocated with flag CUDA_ARRAY3D_SPARSE [ErrInvalidValue] will be returned.
+// Returns the sparse array layout properties If the CUDA mipmapped array is not allocated with flag CUDA_ARRAY3D_SPARSE [ErrInvalidValue] will be returned.
 // For non-layered CUDA mipmapped arrays, [ArraySparseProperties].miptailSize returns the size of the mip tail region. The mip tail region includes all mip levels whose width, height or depth is less than that of the tile. For layered CUDA mipmapped arrays, if [ArraySparseProperties].flags contains CU_ARRAY_SPARSE_PROPERTIES_SINGLE_MIPTAIL, then [ArraySparseProperties].miptailSize specifies the size of the mip tail of all layers combined. Otherwise, [ArraySparseProperties].miptailSize specifies mip tail size per layer. The returned value of [ArraySparseProperties].miptailFirstLevel is valid only if [ArraySparseProperties].miptailSize is non-zero.
 //
 // See also: [Array.SparseProperties], [Stream.MemMapArrayAsync]
@@ -15967,7 +15995,7 @@ func moduleEnumerateFunctions(functions *Function, numFunctions uint32, mod Modu
 
 // moduleGetFunction returns a function handle.
 //
-// Returns in *hfunc the handle of the function of name name located in module hmod. If no function of that name exists, [Module.Function] returns [ErrNotFound].
+// Returns the handle of the function of name name located in module hmod. If no function of that name exists, [Module.Function] returns [ErrNotFound].
 //
 // See also: [Module.Global], [Module.TexRef], [ModuleLoad], [ModuleLoadData], [ModuleLoadDataEx], [ModuleLoadFatBinary], [Module.Close]
 //
@@ -15999,7 +16027,7 @@ var slotModuleGetFunction outSlot[Function]
 
 // moduleGetFunctionCount returns the number of functions within a module.
 //
-// Returns in count the number of functions in mod.
+// Returns the number of functions in mod.
 //
 //   - mod: Module to query
 //
@@ -16030,6 +16058,8 @@ var slotModuleGetFunctionCount outSlot[uint32]
 //
 // See also: [Module.Function], [Module.TexRef], [ModuleLoad], [ModuleLoadData], [ModuleLoadDataEx], [ModuleLoadFatBinary], [Module.Close], cudaGetSymbolAddress, cudaGetSymbolSize
 //
+//   - dptr: Returned global device pointer
+//   - bytes: Returned global size in bytes
 //   - hmod: Module to retrieve global from
 //   - name: Name of global to retrieve
 //
@@ -16087,7 +16117,7 @@ var slotModuleGetLoadingMode outSlot[ModuleLoadingMode]
 
 // moduleGetSurfRef returns a handle to a surface reference.
 //
-// Returns in *pSurfRef the handle of the surface reference of name name in the module hmod. If no surface reference of that name exists, [Module.SurfRef] returns [ErrNotFound].
+// Returns the handle of the surface reference of name name in the module hmod. If no surface reference of that name exists, [Module.SurfRef] returns [ErrNotFound].
 //
 // See also: [Module.Function], [Module.Global], [Module.TexRef], [ModuleLoad], [ModuleLoadData], [ModuleLoadDataEx], [ModuleLoadFatBinary], [Module.Close]
 //
@@ -16122,7 +16152,7 @@ var slotModuleGetSurfRef outSlot[SurfRef]
 
 // moduleGetTexRef returns a handle to a texture reference.
 //
-// Returns in *pTexRef the handle of the texture reference of name name in the module hmod. If no texture reference of that name exists, [Module.TexRef] returns [ErrNotFound]. This texture reference handle should not be destroyed, since it will be destroyed when the module is unloaded.
+// Returns the handle of the texture reference of name name in the module hmod. If no texture reference of that name exists, [Module.TexRef] returns [ErrNotFound]. This texture reference handle should not be destroyed, since it will be destroyed when the module is unloaded.
 //
 // See also: [Module.Function], [Module.Global], [Module.SurfRef], [ModuleLoad], [ModuleLoadData], [ModuleLoadDataEx], [ModuleLoadFatBinary], [Module.Close]
 //
@@ -16568,7 +16598,7 @@ var slotMulticastCreate outSlot[uint64]
 
 // MulticastGetGranularity calculates either the minimal or recommended granularity for multicast object.
 //
-// Calculates either the minimal or recommended granularity for a given set of multicast object properties and returns it in granularity. This granularity can be used as a multiple for size, bind offsets and address mappings of the multicast object.
+// Calculates either the minimal or recommended granularity for a given set of multicast object properties and returns it. This granularity can be used as a multiple for size, bind offsets and address mappings of the multicast object.
 //
 // See also: [MulticastCreate], [MulticastBindMem], [DevicePtr.MulticastBindAddr], [Device.MulticastUnbind], [Device.MulticastBindMemV2], [Device.MulticastBindAddrV2]
 //
@@ -16630,7 +16660,7 @@ func multicastUnbind(mcHandle uint64, dev Device, mcOffset uint, size uint) erro
 
 // occupancyAvailableDynamicSMemPerBlock returns dynamic shared memory available per block when launching numBlocks blocks on SM.
 //
-// Returns in *dynamicSmemSize the maximum size of dynamic shared memory to allow numBlocks blocks per SM.
+// Returns the maximum size of dynamic shared memory to allow numBlocks blocks per SM.
 // Note that the API can also be used with context-less kernel [Kernel] by querying the handle using [Library.Kernel] and then passing it to the API by casting to [Function]. Here, the context to use for calculations will be the current context.
 //
 //   - func_: Kernel function for which occupancy is calculated
@@ -16663,7 +16693,7 @@ var slotOccupancyAvailableDynamicSMemPerBlock outSlot[uint]
 
 // occupancyMaxActiveBlocksPerMultiprocessor returns occupancy of a function.
 //
-// Returns in *numBlocks the number of the maximum active blocks per streaming multiprocessor.
+// Returns the number of the maximum active blocks per streaming multiprocessor.
 // Note that the API can also be used with context-less kernel [Kernel] by querying the handle using [Library.Kernel] and then passing it to the API by casting to [Function]. Here, the context to use for calculations will be the current context.
 //
 // See also: cudaOccupancyMaxActiveBlocksPerMultiprocessor
@@ -16698,7 +16728,7 @@ var slotOccupancyMaxActiveBlocksPerMultiprocessor outSlot[int32]
 
 // occupancyMaxActiveBlocksPerMultiprocessorWithFlags returns occupancy of a function.
 //
-// Returns in *numBlocks the number of the maximum active blocks per streaming multiprocessor.
+// Returns the number of the maximum active blocks per streaming multiprocessor.
 // The Flags parameter controls how special cases are handled. The valid flags are:
 //   - [OccupancyDefault], which maintains the default behavior as [Function.MaxActiveBlocksPerMultiprocessor];
 //   - [OccupancyDisableCachingOverride], which suppresses the default behavior on platform where global caching affects occupancy. On such platforms, if caching is enabled, but per-block SM resource usage would result in zero occupancy, the occupancy calculator will calculate the occupancy as if caching is disabled. Setting [OccupancyDisableCachingOverride] makes the occupancy calculator to return 0 in such cases. More information can be found about this feature in the “Unified L1/Texture Cache” section of the Maxwell tuning guide.
@@ -16738,7 +16768,7 @@ var slotOccupancyMaxActiveBlocksPerMultiprocessorWithFlags outSlot[int32]
 
 // occupancyMaxActiveClusters returns the maximum number of clusters of the function that could coexist on the device under the launch configuration config.
 //
-// Given the kernel function ( func) and launch configuration ( config), return the maximum number of clusters that could co-exist on the target device in *numClusters.
+// Given the kernel function ( func) and launch configuration ( config), return the maximum number of clusters that could co-exist on the target device.
 //
 // If the function has required cluster size already set (see cudaFuncGetAttributes / [Function.Attribute]), the cluster size from config must either be unspecified or match the required size. Without required sizes, the cluster size must be specified in config, else the function will return an error.
 // Note that various attributes of the kernel function may affect occupancy calculation. Runtime environment may affect how the hardware schedules the clusters, so the calculated occupancy is not guaranteed to be achievable.
@@ -16788,6 +16818,8 @@ var slotOccupancyMaxActiveClusters outSlot[int32]
 //
 // See also: cudaOccupancyMaxPotentialBlockSize
 //
+//   - minGridSize: Returned minimum grid size needed to achieve the maximum occupancy
+//   - blockSize: Returned maximum block size that can achieve the maximum occupancy
 //   - func_: Kernel for which launch configuration is calculated
 //   - blockSizeToDynamicSMemSize: A function that calculates how much per-block dynamic shared memory func uses based on the block size (see [OccupancyB2DSize])
 //   - dynamicSMemSize: Dynamic shared memory usage intended, in bytes
@@ -16829,6 +16861,8 @@ var slotOccupancyMaxPotentialBlockSize outSlot[struct {
 //
 // See also: cudaOccupancyMaxPotentialBlockSizeWithFlags
 //
+//   - minGridSize: Returned minimum grid size needed to achieve the maximum occupancy
+//   - blockSize: Returned maximum block size that can achieve the maximum occupancy
 //   - func_: Kernel for which launch configuration is calculated
 //   - blockSizeToDynamicSMemSize: A function that calculates how much per-block dynamic shared memory func uses based on the block size (see [OccupancyB2DSize])
 //   - dynamicSMemSize: Dynamic shared memory usage intended, in bytes
@@ -16862,9 +16896,9 @@ var slotOccupancyMaxPotentialBlockSizeWithFlags outSlot[struct {
 
 // occupancyMaxPotentialClusterSize returns the maximum cluster size of the function under the launch configuration config.
 //
-// Given the kernel function ( func) and launch configuration ( config), return the maximum cluster size in *clusterSize.
+// Given the kernel function ( func) and launch configuration ( config), return the maximum cluster size.
 //
-// The cluster dimensions in config are ignored. If func has a required cluster size set (see cudaFuncGetAttributes / [Function.Attribute]), *clusterSize will reflect the required cluster size.
+// The cluster dimensions in config are ignored. If func has a required cluster size set (see cudaFuncGetAttributes / [Function.Attribute]), the result will reflect the required cluster size.
 // By default this function will always return a value that’s portable on future hardware. A higher value may be returned if the kernel function allows non-portable cluster sizes.
 // This function will respect the compile time launch bounds.
 // Note that the API can also be used with context-less kernel [Kernel] by querying the handle using [Library.Kernel] and then passing it to the API by casting to [Function]. Here, the context to use for calculations will either be taken from the specified stream config->hStream or the current context in case of NULL stream.
@@ -17472,7 +17506,7 @@ func streamCopyAttributes(dst Stream, src Stream) error {
 
 // streamCreate creates a stream.
 //
-// Creates a stream and returns a handle in phStream. The Flags argument determines behaviors of the stream.
+// Creates a stream and returns a handle. The Flags argument determines behaviors of the stream.
 // Valid values for Flags are:
 //   - [StreamDefault]: Default stream creation flag.
 //   - [StreamNonBlocking]: Specifies that work running in the created stream may run concurrently with work in stream 0 (the NULL stream), and that the created stream should perform no implicit synchronization with stream 0.
@@ -17508,7 +17542,7 @@ var slotStreamCreate outSlot[Stream]
 
 // streamCreateWithPriority creates a stream with the given priority.
 //
-// Creates a stream with the specified priority and returns a handle in phStream. This affects the scheduling priority of work in the stream. Priorities provide a hint to preferentially run work with higher priority when possible, but do not preempt already-running work or provide any other functional guarantee on execution order.
+// Creates a stream with the specified priority and returns a handle. This affects the scheduling priority of work in the stream. Priorities provide a hint to preferentially run work with higher priority when possible, but do not preempt already-running work or provide any other functional guarantee on execution order.
 // priority follows a convention where lower numbers represent higher priorities. ‘0’ represents default priority. The range of meaningful numerical priorities can be queried using [CtxGetStreamPriorityRange]. If the specified priority is outside the numerical range returned by [CtxGetStreamPriorityRange], it will automatically be clamped to the lowest or the highest number in the range.
 //
 // Note: Stream priorities are supported only on GPUs with compute capability 3.5 or higher.
@@ -17765,6 +17799,8 @@ var slotStreamGetCtx outSlot[Context]
 // See also: [Stream.Close], [NewStream] [StreamCreateWithPriority], [GreenCtx.StreamCreate], [Stream.Priority], [Stream.Flags], [Stream.Device], [Stream.WaitEvent], [Stream.Query], [Stream.Synchronize], [Stream.AddCallback], cudaStreamCreate, cudaStreamCreateWithFlags
 //
 //   - hStream: Handle to the stream to be queried
+//   - pCtx: Returned regular context associated with the stream
+//   - pGreenCtx: Returned green context if the stream is associated with a green context or NULL if not
 //
 // Errors:
 //   - [ErrDeinitialized]
@@ -17792,7 +17828,7 @@ var slotStreamGetCtxV2 outSlot[struct {
 
 // streamGetDevResource gets stream resources.
 //
-// Get the type resources available to the hStream and store them in resource.
+// Get the type resources available to the hStream and return them.
 //
 // Note: The API will return [ErrInvalidResourceType] is type is [DevResourceTypeWorkqueueConfig] or [DevResourceTypeWorkqueue].
 //
@@ -17827,7 +17863,7 @@ var slotStreamGetDevResource outSlot[DevResource]
 
 // streamGetDevice returns the device handle of the stream.
 //
-// Returns in *device the device handle of the stream
+// # Returns the device handle of the stream
 //
 // See also: [Stream.Close], [NewStream], [GreenCtx.StreamCreate], [Stream.Flags]
 //
@@ -17860,7 +17896,7 @@ var slotStreamGetDevice outSlot[Device]
 
 // streamGetFlags queries the flags of a given stream.
 //
-// Query the flags of a stream created using [NewStream], [StreamCreateWithPriority] or [GreenCtx.StreamCreate] and return the flags in flags.
+// Query the flags of a stream created using [NewStream], [StreamCreateWithPriority] or [GreenCtx.StreamCreate] and return the flags.
 //
 // See also: [Stream.Close], [NewStream], [GreenCtx.StreamCreate], [Stream.Priority], cudaStreamGetFlags, [Stream.Device]
 //
@@ -17895,8 +17931,8 @@ var slotStreamGetFlags outSlot[uint32]
 //
 // Returns the CUDA green context that the stream is associated with, or NULL if the stream is not associated with any green context.
 // The stream handle hStream can refer to any of the following:
-//   - a stream created via any of the CUDA driver APIs such as [NewStream], [StreamCreateWithPriority] and [GreenCtx.StreamCreate], or their runtime API equivalents such as cudaStreamCreate, cudaStreamCreateWithFlags and cudaStreamCreateWithPriority. If during stream creation the context that was active in the calling thread was obtained with [CtxFromGreenCtx], that green context is returned in phCtx. Otherwise, *phCtx is set to NULL instead.
-//   - special stream such as the NULL stream or CU_STREAM_LEGACY. In that case if context that is active in the calling thread was obtained with [CtxFromGreenCtx], that green context is returned. Otherwise, *phCtx is set to NULL instead.
+//   - a stream created via any of the CUDA driver APIs such as [NewStream], [StreamCreateWithPriority] and [GreenCtx.StreamCreate], or their runtime API equivalents such as cudaStreamCreate, cudaStreamCreateWithFlags and cudaStreamCreateWithPriority. If during stream creation the context that was active in the calling thread was obtained with [CtxFromGreenCtx], that green context is returned in phCtx. Otherwise, the result is NULL instead.
+//   - special stream such as the NULL stream or CU_STREAM_LEGACY. In that case if context that is active in the calling thread was obtained with [CtxFromGreenCtx], that green context is returned. Otherwise, the result is NULL instead.
 //
 // Passing an invalid handle will result in undefined behavior.
 //
@@ -17929,7 +17965,7 @@ var slotStreamGetGreenCtx outSlot[GreenCtx]
 
 // streamGetId returns the unique Id associated with the stream handle supplied.
 //
-// Returns in streamId the unique Id which is associated with the given stream handle. The Id is unique for the life of the program.
+// Returns the unique Id which is associated with the given stream handle. The Id is unique for the life of the program.
 // The stream handle hStream can refer to any of the following:
 //   - a stream created via any of the CUDA driver APIs such as [NewStream] and [StreamCreateWithPriority], or their runtime API equivalents such as cudaStreamCreate, cudaStreamCreateWithFlags and cudaStreamCreateWithPriority. Passing an invalid handle will result in undefined behavior.
 //   - any of the special streams such as the NULL stream, CU_STREAM_LEGACY and CU_STREAM_PER_THREAD. The runtime API equivalents of these are also accepted, which are NULL, cudaStreamLegacy and cudaStreamPerThread respectively.
@@ -17961,7 +17997,7 @@ var slotStreamGetId outSlot[uint64]
 
 // streamGetPriority queries the priority of a given stream.
 //
-// Query the priority of a stream created using [NewStream], [StreamCreateWithPriority] or [GreenCtx.StreamCreate] and return the priority in priority. Note that if the stream was created with a priority outside the numerical range returned by [CtxGetStreamPriorityRange], this function returns the clamped priority. See [StreamCreateWithPriority] for details about priority clamping.
+// Query the priority of a stream created using [NewStream], [StreamCreateWithPriority] or [GreenCtx.StreamCreate] and return the priority. Note that if the stream was created with a priority outside the numerical range returned by [CtxGetStreamPriorityRange], this function returns the clamped priority. See [StreamCreateWithPriority] for details about priority clamping.
 //
 // See also: [Stream.Close], [NewStream], [StreamCreateWithPriority], [GreenCtx.StreamCreate], [CtxGetStreamPriorityRange], [Stream.Flags], [Stream.Device], cudaStreamGetPriority
 //
@@ -17994,12 +18030,12 @@ var slotStreamGetPriority outSlot[int32]
 
 // streamIsCapturing returns a stream’s capture status.
 //
-// Return the capture status of hStream via captureStatus. After a successful call, *captureStatus will contain one of the following:
+// Return the capture status of hStream via captureStatus. After a successful call, the result will contain one of the following:
 //   - [StreamCaptureStatusNone]: The stream is not capturing.
 //   - [StreamCaptureStatusActive]: The stream is capturing.
 //   - [StreamCaptureStatusInvalidated]: The stream was capturing but an error has invalidated the capture sequence. The capture sequence must be terminated with [Stream.EndCapture] on the stream where it was initiated in order to continue using hStream.
 //
-// Note that, if this is called on CU_STREAM_LEGACY (the “null stream”) while a blocking stream in the same context is capturing, it will return [ErrStreamCaptureImplicit] and *captureStatus is unspecified after the call. The blocking stream capture is not invalidated.
+// Note that, if this is called on CU_STREAM_LEGACY (the “null stream”) while a blocking stream in the same context is capturing, it will return [ErrStreamCaptureImplicit] and the result is unspecified after the call. The blocking stream capture is not invalidated.
 // When a blocking stream is capturing, the legacy stream is in an unusable state until the blocking stream capture is terminated. The legacy stream is not supported for stream capture, but attempted use would have an implicit dependency on the capturing stream(s).
 //
 // See also: [NewStream], [Stream.BeginCapture], [Stream.EndCapture]
@@ -18283,7 +18319,7 @@ func streamWriteValue64(stream Stream, addr DevicePtr, value uint64, flags Strea
 
 // SurfObjectCreate creates a surface object.
 //
-// Creates a surface object and returns it in pSurfObject. pResDesc describes the data to perform surface load/stores on. [ResourceDesc].resType must be [ResourceTypeArray] and [ResourceDesc].res.array.hArray must be set to a valid CUDA array handle. [ResourceDesc].flags must be set to zero.
+// Creates a surface object and returns it. pResDesc describes the data to perform surface load/stores on. [ResourceDesc].resType must be [ResourceTypeArray] and [ResourceDesc].res.array.hArray must be set to a valid CUDA array handle. [ResourceDesc].flags must be set to zero.
 // Surface objects are only supported on devices of compute capability 3.0 or higher. Additionally, a surface object is an opaque value, and, as such, should only be accessed through CUDA API calls.
 //
 // See also: [SurfObjectDestroy], cudaCreateSurfaceObject
@@ -18368,7 +18404,7 @@ var slotSurfObjectGetResourceDesc outSlot[ResourceDesc]
 
 // surfRefGetArray passes back the CUDA array bound to a surface reference.
 //
-// Returns in *phArray the CUDA array bound to the surface reference hSurfRef, or returns [ErrInvalidValue] if the surface reference is not bound to any CUDA array.
+// Returns the CUDA array bound to the surface reference hSurfRef, or returns [ErrInvalidValue] if the surface reference is not bound to any CUDA array.
 //
 // See also: [Module.SurfRef], [SurfRef.SetArray]
 //
@@ -18695,7 +18731,7 @@ func TensorMapReplaceAddress(tensorMap *TensorMap, globalAddress DevicePtr) erro
 
 // TexObjectCreate creates a texture object.
 //
-// Creates a texture object and returns it in pTexObject. pResDesc describes the data to texture from. pTexDesc describes how the data should be sampled. pResViewDesc is an optional argument that specifies an alternate format for the data described by pResDesc, and also describes the subresource region to restrict access to when texturing. pResViewDesc can only be specified if the type of resource is a CUDA array or a CUDA mipmapped array not in a block compressed format.
+// Creates a texture object and returns it. pResDesc describes the data to texture from. pTexDesc describes how the data should be sampled. pResViewDesc is an optional argument that specifies an alternate format for the data described by pResDesc, and also describes the subresource region to restrict access to when texturing. pResViewDesc can only be specified if the type of resource is a CUDA array or a CUDA mipmapped array not in a block compressed format.
 // Texture objects are only supported on devices of compute capability 3.0 or higher. Additionally, a texture object is an opaque value, and, as such, should only be accessed through CUDA API calls.
 //
 //   - [ResourceDesc].resType specifies the type of resource to texture from.
@@ -18873,7 +18909,7 @@ var slotTexObjectGetTextureDesc outSlot[TextureDesc]
 
 // texRefCreate creates a texture reference.
 //
-// Creates a texture reference and returns its handle in *pTexRef. Once created, the application must call [TexRef.SetArray] or [TexRef.SetAddress] to associate the reference with allocated memory. Other texture reference functions are used to specify the format and interpretation (addressing, filtering, etc.) to be used when the memory is read through this texture reference.
+// Creates a texture reference and returns its handle. Once created, the application must call [TexRef.SetArray] or [TexRef.SetAddress] to associate the reference with allocated memory. Other texture reference functions are used to specify the format and interpretation (addressing, filtering, etc.) to be used when the memory is read through this texture reference.
 //
 // See also: [TexRef.Close]
 //
@@ -18928,7 +18964,7 @@ func texRefDestroy(hTexRef TexRef) error {
 
 // texRefGetAddress gets the address associated with a texture reference.
 //
-// Returns in *pdptr the base address bound to the texture reference hTexRef, or returns [ErrInvalidValue] if the texture reference is not bound to any device memory range.
+// Returns the base address bound to the texture reference hTexRef, or returns [ErrInvalidValue] if the texture reference is not bound to any device memory range.
 //
 // See also: [TexRef.SetAddress], [TexRef.SetAddress2D], [TexRef.SetAddressMode], [TexRef.SetArray], [TexRef.SetFilterMode], [TexRef.SetFlags], [TexRef.SetFormat], [TexRef.AddressMode], [TexRef.Array], [TexRef.FilterMode], [TexRef.Flags], [TexRef.Format]
 //
@@ -18961,7 +18997,7 @@ var slotTexRefGetAddress outSlot[DevicePtr]
 
 // texRefGetAddressMode gets the addressing mode used by a texture reference.
 //
-// Returns in *pam the addressing mode corresponding to the dimension dim of the texture reference hTexRef. Currently, the only valid value for dim are 0 and 1.
+// Returns the addressing mode corresponding to the dimension dim of the texture reference hTexRef. Currently, the only valid value for dim are 0 and 1.
 //
 // See also: [TexRef.SetAddress], [TexRef.SetAddress2D], [TexRef.SetAddressMode], [TexRef.SetArray], [TexRef.SetFilterMode], [TexRef.SetFlags], [TexRef.SetFormat], [TexRef.Address], [TexRef.Array], [TexRef.FilterMode], [TexRef.Flags], [TexRef.Format]
 //
@@ -18995,7 +19031,7 @@ var slotTexRefGetAddressMode outSlot[AddressMode]
 
 // texRefGetArray gets the array bound to a texture reference.
 //
-// Returns in *phArray the CUDA array bound to the texture reference hTexRef, or returns [ErrInvalidValue] if the texture reference is not bound to any CUDA array.
+// Returns the CUDA array bound to the texture reference hTexRef, or returns [ErrInvalidValue] if the texture reference is not bound to any CUDA array.
 //
 // See also: [TexRef.SetAddress], [TexRef.SetAddress2D], [TexRef.SetAddressMode], [TexRef.SetArray], [TexRef.SetFilterMode], [TexRef.SetFlags], [TexRef.SetFormat], [TexRef.Address], [TexRef.AddressMode], [TexRef.FilterMode], [TexRef.Flags], [TexRef.Format]
 //
@@ -19061,7 +19097,7 @@ var slotTexRefGetBorderColor outSlot[float32]
 
 // texRefGetFilterMode gets the filter-mode used by a texture reference.
 //
-// Returns in *pfm the filtering mode of the texture reference hTexRef.
+// Returns the filtering mode of the texture reference hTexRef.
 //
 // See also: [TexRef.SetAddress], [TexRef.SetAddress2D], [TexRef.SetAddressMode], [TexRef.SetArray], [TexRef.SetFilterMode], [TexRef.SetFlags], [TexRef.SetFormat], [TexRef.Address], [TexRef.AddressMode], [TexRef.Array], [TexRef.Flags], [TexRef.Format]
 //
@@ -19094,7 +19130,7 @@ var slotTexRefGetFilterMode outSlot[FilterMode]
 
 // texRefGetFlags gets the flags used by a texture reference.
 //
-// Returns in *pFlags the flags of the texture reference hTexRef.
+// Returns the flags of the texture reference hTexRef.
 //
 // See also: [TexRef.SetAddress], [TexRef.SetAddress2D], [TexRef.SetAddressMode], [TexRef.SetArray], [TexRef.SetFilterMode], [TexRef.SetFlags], [TexRef.SetFormat], [TexRef.Address], [TexRef.AddressMode], [TexRef.Array], [TexRef.FilterMode], [TexRef.Format]
 //
@@ -19131,6 +19167,8 @@ var slotTexRefGetFlags outSlot[uint32]
 //
 // See also: [TexRef.SetAddress], [TexRef.SetAddress2D], [TexRef.SetAddressMode], [TexRef.SetArray], [TexRef.SetFilterMode], [TexRef.SetFlags], [TexRef.SetFormat], [TexRef.Address], [TexRef.AddressMode], [TexRef.Array], [TexRef.FilterMode], [TexRef.Flags]
 //
+//   - pFormat: Returned format
+//   - pNumChannels: Returned number of components
 //   - hTexRef: Texture reference
 //
 // Errors:
@@ -19161,7 +19199,7 @@ var slotTexRefGetFormat outSlot[struct {
 
 // texRefGetMaxAnisotropy gets the maximum anisotropy for a texture reference.
 //
-// Returns the maximum anisotropy in pmaxAniso that’s used when reading memory through the texture reference hTexRef.
+// Returns the maximum anisotropy that’s used when reading memory through the texture reference hTexRef.
 //
 // See also: [TexRef.SetAddress], [TexRef.SetAddress2D], [TexRef.SetAddressMode], [TexRef.SetArray], [TexRef.SetFlags], [TexRef.SetFormat], [TexRef.Address], [TexRef.AddressMode], [TexRef.Array], [TexRef.FilterMode], [TexRef.Flags], [TexRef.Format]
 //
@@ -19194,7 +19232,7 @@ var slotTexRefGetMaxAnisotropy outSlot[int32]
 
 // texRefGetMipmapFilterMode gets the mipmap filtering mode for a texture reference.
 //
-// Returns the mipmap filtering mode in pfm that’s used when reading memory through the texture reference hTexRef.
+// Returns the mipmap filtering mode that’s used when reading memory through the texture reference hTexRef.
 //
 // See also: [TexRef.SetAddress], [TexRef.SetAddress2D], [TexRef.SetAddressMode], [TexRef.SetArray], [TexRef.SetFlags], [TexRef.SetFormat], [TexRef.Address], [TexRef.AddressMode], [TexRef.Array], [TexRef.FilterMode], [TexRef.Flags], [TexRef.Format]
 //
@@ -19264,6 +19302,8 @@ var slotTexRefGetMipmapLevelBias outSlot[float32]
 //
 // See also: [TexRef.SetAddress], [TexRef.SetAddress2D], [TexRef.SetAddressMode], [TexRef.SetArray], [TexRef.SetFlags], [TexRef.SetFormat], [TexRef.Address], [TexRef.AddressMode], [TexRef.Array], [TexRef.FilterMode], [TexRef.Flags], [TexRef.Format]
 //
+//   - pminMipmapLevelClamp: Returned mipmap min level clamp
+//   - pmaxMipmapLevelClamp: Returned mipmap max level clamp
 //   - hTexRef: Texture reference
 //
 // Errors:
@@ -19294,7 +19334,7 @@ var slotTexRefGetMipmapLevelClamp outSlot[struct {
 
 // texRefGetMipmappedArray gets the mipmapped array bound to a texture reference.
 //
-// Returns in *phMipmappedArray the CUDA mipmapped array bound to the texture reference hTexRef, or returns [ErrInvalidValue] if the texture reference is not bound to any CUDA mipmapped array.
+// Returns the CUDA mipmapped array bound to the texture reference hTexRef, or returns [ErrInvalidValue] if the texture reference is not bound to any CUDA mipmapped array.
 //
 // See also: [TexRef.SetAddress], [TexRef.SetAddress2D], [TexRef.SetAddressMode], [TexRef.SetArray], [TexRef.SetFilterMode], [TexRef.SetFlags], [TexRef.SetFormat], [TexRef.Address], [TexRef.AddressMode], [TexRef.FilterMode], [TexRef.Flags], [TexRef.Format]
 //
@@ -19328,7 +19368,7 @@ var slotTexRefGetMipmappedArray outSlot[MipmappedArray]
 // texRefSetAddress binds an address as a texture reference.
 //
 // Binds a linear address range to the texture reference hTexRef. Any previous address or CUDA array state associated with the texture reference is superseded by this function. Any memory previously bound to hTexRef is unbound.
-// Since the hardware enforces an alignment requirement on texture base addresses, [TexRef.SetAddress] passes back a byte offset in *ByteOffset that must be applied to texture fetches in order to read from the desired memory. This offset must be divided by the texel size and passed to kernels that read from the texture so they can be applied to the tex1Dfetch() function.
+// Since the hardware enforces an alignment requirement on texture base addresses, [TexRef.SetAddress] passes back a byte offset that must be applied to texture fetches in order to read from the desired memory. This offset must be divided by the texel size and passed to kernels that read from the texture so they can be applied to the tex1Dfetch() function.
 // If the device memory pointer was returned from [MemAlloc], the offset is guaranteed to be 0 and NULL may be passed as the ByteOffset parameter.
 // The total number of elements (or texels) in the linear address range cannot exceed [DevAttrMaximumTexture1dLinearWidth]. The number of elements is computed as ( bytes / bytesPerElement), where bytesPerElement is determined from the data format and number of components set using [TexRef.SetFormat].
 //

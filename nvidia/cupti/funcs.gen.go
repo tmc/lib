@@ -2191,7 +2191,7 @@ func activityGetAttributeV2(subscriber Subscriber, attr ActivityAttribute, value
 
 // activityGetEnabledKinds gets the enabled activity kinds for a subscriber.
 //
-// Note: If the provided buffer size is not sufficient to store all the enabled activity kinds, we populate the buffer with as much as we can, but return the true value of the number of enabled activity kinds in enabledKindsCount.
+// Note: If the provided buffer size is not sufficient to store all the enabled activity kinds, we populate the buffer with as much as we can, but return the true value of the number of enabled activity kinds.
 //
 //   - subscriber: The subscriber handle. If NULL, the union of activity kinds enabled across all subscribers is returned
 //   - buffer: The buffer to store the enabled activity kinds. If NULL, the number of enabled activity kinds is returned in enabledKindsCount
@@ -2873,7 +2873,7 @@ func DeviceGetEventDomainAttribute(device Device, eventDomain uint32, attrib Eve
 
 // DeviceGetNumEventDomains gets the number of domains for a device.
 //
-// Returns the number of domains in numDomains for a device.
+// Returns the number of domains for a device.
 //
 //   - device: CUDA device
 //   - numDomains: Returns the number of domains
@@ -3192,7 +3192,7 @@ func EventDomainGetAttribute(eventDomain uint32, attrib EventDomainAttribute, va
 
 // EventDomainGetNumEvents gets number of events in a domain.
 //
-// Returns the number of events in numEvents for a domain.
+// Returns the number of events for a domain.
 //
 //   - eventDomain: ID of the event domain
 //   - numEvents: Returns the number of events in the domain
@@ -3251,7 +3251,7 @@ func EventGetAttribute(event uint32, attrib EventAttribute, valueSize *uint, val
 
 // EventGetIdFromName finds an event by name.
 //
-// Find an event by name and return the event ID in *event.
+// Find an event by name and return the event ID.
 //
 //   - device: CUDA device
 //   - eventName: The name of the event to find
@@ -3260,7 +3260,7 @@ func EventGetAttribute(event uint32, attrib EventAttribute, valueSize *uint, val
 // Errors:
 //   - [ErrNotInitialized]
 //   - [ErrInvalidDevice]
-//   - [ErrInvalidEventName]: if unable to find an event with name eventName. In this case *event is undefined
+//   - [ErrInvalidEventName]: if unable to find an event with name eventName. In this case the result is undefined
 //   - [ErrInvalidParameter]: if eventName or event are NULL
 //
 // Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
@@ -3316,8 +3316,7 @@ func eventGroupAddEvent(eventGroup EventGroup, event uint32) error {
 
 // eventGroupCreate creates a new event group for a context.
 //
-// Creates a new event group for context and returns the new group
-// in *eventGroup.
+// Creates a new event group for context and returns the new group.
 //
 //   - context: The context for the event group
 //   - eventGroup: Returns the new event group
@@ -3852,7 +3851,7 @@ func GetCallbackName(domain CallbackDomain, cbid uint32) (string, error) {
 
 // getCallbackState gets the current enabled/disabled state of a callback for a specific domain and function ID.
 //
-// Returns non-zero in *enable if the callback for a domain and callback ID is enabled, and zero if not enabled.
+// Returns non-zero if the callback for a domain and callback ID is enabled, and zero if not enabled.
 //
 // Note: Thread-safety
 // : a subscriber must serialize access to [Subscriber.CallbackState], [Subscriber.EnableCallback], [Subscriber.EnableDomain], and [Subscriber.EnableAllDomains]. For example, if [Subscriber.CallbackState](sub,
@@ -3992,7 +3991,7 @@ var slotGetDeviceId outSlot[uint32]
 
 // getEnabledCallbacks gets the enabled callbacks for a subscriber.
 //
-// Note: If the provided buffer size is not sufficient to store all the enabled callbacks, we populate the buffer with as much as we can, but return the true value of the number of enabled callbacks in enabledCallbacksCount.
+// Note: If the provided buffer size is not sufficient to store all the enabled callbacks, we populate the buffer with as much as we can, but return the true value of the number of enabled callbacks.
 //
 //   - subscriber: The subscriber handle. If NULL, the union of callbacks (for that domain) enabled across all subscribers is returned
 //   - domain: The domain of the callbacks to get. If NULL, [ErrInvalidParameter] is returned
@@ -4334,7 +4333,7 @@ var slotGetTimestampV2 outSlot[uint64]
 
 // GetVersion gets the CUPTI API version.
 //
-// Return the API version in *version.
+// Return the API version.
 //
 // See also: CUPTI_API_VERSION
 //
@@ -4525,7 +4524,7 @@ func MetricGetAttribute(metric uint32, attrib MetricAttribute, valueSize *uint, 
 
 // MetricGetIdFromName finds an metric by name.
 //
-// Find a metric by name and return the metric ID in *metric.
+// Find a metric by name and return the metric ID.
 //
 //   - device: The CUDA device
 //   - metricName: The name of metric to find
@@ -4534,7 +4533,7 @@ func MetricGetAttribute(metric uint32, attrib MetricAttribute, valueSize *uint, 
 // Errors:
 //   - [ErrNotInitialized]
 //   - [ErrInvalidDevice]
-//   - [ErrInvalidMetricName]: if unable to find a metric with name metricName. In this case *metric is undefined
+//   - [ErrInvalidMetricName]: if unable to find a metric with name metricName. In this case the result is undefined
 //   - [ErrInvalidParameter]: if metricName or metric are NULL.
 //
 // Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
@@ -4559,7 +4558,7 @@ var slotMetricGetIdFromName outSlot[uint32]
 
 // MetricGetNumEvents gets number of events required to calculate a metric.
 //
-// Returns the number of events in numEvents that are required to
+// Returns the number of events that are required to
 // calculate a metric.
 //
 //   - metric: ID of the metric
@@ -4591,7 +4590,7 @@ var slotMetricGetNumEvents outSlot[uint32]
 
 // MetricGetNumProperties gets number of properties required to calculate a metric.
 //
-// Returns the number of properties in numProp that are required to
+// Returns the number of properties that are required to
 // calculate a metric.
 //
 //   - metric: ID of the metric
@@ -5648,11 +5647,12 @@ func ProfilerHostSetDevicePartitionInfo(pParams *ProfilerHostSetDevicePartitionI
 
 // ProfilerInitialize initializes the profiler interface.
 //
-// Loads the required libraries in the process address space.
-// Sets up the hooks with the CUDA driver.
+// Loads the required libraries in the process address space. Sets up the hooks with the CUDA driver.
 //
 // Errors:
 //   - [ErrNotInitialized]: if CUPTI could not dynamically load the nvperf* libraries. Ensure libnvperf_host.so and libnvperf_target.so, shipped alongside libcupti.so, are discoverable by the dynamic linker.
+//
+// Deprecated: This function is deprecated as of CUDA 13.0 and will be removed in the future. For legacy target profiling, use [RangeProfilerEnable] and the related Range Profiling APIs from cupti_range_profiler.h. PM Sampling still uses this initialization entry point.
 //
 // Wraps cuptiProfilerInitialize.
 func ProfilerInitialize(pParams *ProfilerInitializeParams) error {

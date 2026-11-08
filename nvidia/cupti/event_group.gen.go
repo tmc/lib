@@ -9,8 +9,7 @@ import (
 
 // NewEventGroup creates a new event group for a context.
 //
-// Creates a new event group for context and returns the new group
-// in *eventGroup.
+// Creates a new event group for context and returns the new group.
 //
 //   - context: The context for the event group
 //   - eventGroup: Returns the new event group

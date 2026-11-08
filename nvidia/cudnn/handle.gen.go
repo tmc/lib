@@ -139,6 +139,35 @@ func (h Handle) BatchNormalizationBackward(mode BatchNormMode, alphaDataDiff uns
 // Supported Configurations
 // This function supports the following combinations of data types for various descriptors.
 //
+//   - mode: Input. Mode of operation (spatial or per-activation). For more information, refer to [BatchNormMode]
+//   - bnOps: Input. Mode of operation. Currently, [BatchnormOpsBnActivation] and [BatchnormOpsBnAddActivation] are only supported in the NHWC layout. For more information, refer to [BatchNormOps]. This input can be used to set this function to perform either only the batch normalization, or batch normalization followed by activation, or batch normalization followed by element-wise addition and then activation
+//   - alphaDataDiff: Input. Pointers to scaling factors (in host memory) used to blend the gradient output dx with a prior value in the destination tensor as follows: dstValue = alpha[0]*resultValue + beta[0]*priorDstValue. For more information, refer to Scaling Parameters
+//   - betaDataDiff: Input. Pointers to scaling factors (in host memory) used to blend the gradient output dx with a prior value in the destination tensor as follows: dstValue = alpha[0]*resultValue + beta[0]*priorDstValue. For more information, refer to Scaling Parameters
+//   - alphaParamDiff: Input. Pointers to scaling factors (in host memory) used to blend the gradient outputs dBnScaleData and dBnBiasData with prior values in the destination tensor as follows: dstValue = alpha[0]*resultValue + beta[0]*priorDstValue. For more information, refer to Scaling Parameters
+//   - betaParamDiff: Input. Pointers to scaling factors (in host memory) used to blend the gradient outputs dBnScaleData and dBnBiasData with prior values in the destination tensor as follows: dstValue = alpha[0]*resultValue + beta[0]*priorDstValue. For more information, refer to Scaling Parameters
+//   - xDesc: Input. Tensor descriptors and pointers in the device memory for the layer’s x data, backpropagated gradient input dy, the original forward output y data. yDesc and yData are not needed if bnOps is set to [BatchnormOpsBn], users may pass NULL. For more information, refer to [TensorDescriptor]
+//   - yDesc: Input. Tensor descriptors and pointers in the device memory for the layer’s x data, backpropagated gradient input dy, the original forward output y data. yDesc and yData are not needed if bnOps is set to [BatchnormOpsBn], users may pass NULL. For more information, refer to [TensorDescriptor]
+//   - yData: Input. Tensor descriptors and pointers in the device memory for the layer’s x data, backpropagated gradient input dy, the original forward output y data. yDesc and yData are not needed if bnOps is set to [BatchnormOpsBn], users may pass NULL. For more information, refer to [TensorDescriptor]
+//   - dyDesc: Input. Tensor descriptors and pointers in the device memory for the layer’s x data, backpropagated gradient input dy, the original forward output y data. yDesc and yData are not needed if bnOps is set to [BatchnormOpsBn], users may pass NULL. For more information, refer to [TensorDescriptor]
+//   - dyData: Input. Tensor descriptors and pointers in the device memory for the layer’s x data, backpropagated gradient input dy, the original forward output y data. yDesc and yData are not needed if bnOps is set to [BatchnormOpsBn], users may pass NULL. For more information, refer to [TensorDescriptor]
+//   - dzDesc: Input. Tensor descriptors and pointers in the device memory for the computed gradient output dz, and dx. dzDesc is not needed when bnOps is [BatchnormOpsBn] or [BatchnormOpsBnActivation], users may pass NULL. For more information, refer to [TensorDescriptor]
+//   - dzData: Output. Tensor descriptors and pointers in the device memory for the computed gradient output dz, and dx. *dzData is not needed when bnOps is [BatchnormOpsBn] or [BatchnormOpsBnActivation], users may pass NULL. For more information, refer to [TensorDescriptor]
+//   - dxDesc: Input. Tensor descriptors and pointers in the device memory for the computed gradient output dz, and dx. dzDesc is not needed when bnOps is [BatchnormOpsBn] or [BatchnormOpsBnActivation], users may pass NULL. For more information, refer to [TensorDescriptor]
+//   - dxData: Output. Tensor descriptors and pointers in the device memory for the computed gradient output dz, and dx. *dzData is not needed when bnOps is [BatchnormOpsBn] or [BatchnormOpsBnActivation], users may pass NULL. For more information, refer to [TensorDescriptor]
+//   - dBnScaleBiasDesc: Input. Shared tensor descriptor for the following six tensors: bnScaleData, bnBiasData, dBnScaleData, dBnBiasData, savedMean, and savedInvVariance. For more information, refer to [TensorDescriptor.DeriveBN]. The dimensions for this tensor descriptor are dependent on normalization mode. Note: The data type of this tensor descriptor must be float for FP16 and FP32 input tensors and double for FP64 input tensors. For more information, refer to [TensorDescriptor]
+//   - bnScaleData: Input. Pointer in the device memory for the batch normalization scale parameter (in the Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift paper, the quantity scale is referred to as gamma)
+//   - bnBiasData: Input. Pointers in the device memory for the batch normalization bias parameter (in the Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift paper, bias is referred to as beta). This parameter is used only when activation should be performed
+//   - dBnScaleData: Output. Pointers in the device memory for the gradients of bnScaleData and bnBiasData, respectively
+//   - dBnBiasData: Output. Pointers in the device memory for the gradients of bnScaleData and bnBiasData, respectively
+//   - epsilon: Input. Epsilon value used in batch normalization formula. Its value should be equal to or greater than the value defined for CUDNN_BN_MIN_EPSILON in cudnn.h. The same epsilon value should be used in forward and backward functions
+//   - savedMean: Input. Optional cache parameters containing saved intermediate results computed during the forward pass. For this to work correctly, the layer’s x and bnScaleData, bnBiasData data has to remain unchanged until this backward function is called. Note that both these parameters can be NULL but only at the same time. It is recommended to use this cache since the memory overhead is relatively small
+//   - savedInvVariance: Input. Optional cache parameters containing saved intermediate results computed during the forward pass. For this to work correctly, the layer’s x and bnScaleData, bnBiasData data has to remain unchanged until this backward function is called. Note that both these parameters can be NULL but only at the same time. It is recommended to use this cache since the memory overhead is relatively small
+//   - activationDesc: Input. Descriptor for the activation operation. When the bnOps input is set to either [BatchnormOpsBnActivation] or [BatchnormOpsBnAddActivation] then this activation is used, otherwise the user may pass NULL
+//   - workSpace: Input. Pointer to the GPU workspace. If workspace is NULL and workSpaceSizeInBytes of zero is passed in, then this API will function exactly like the non-extended function [Handle.BatchNormalizationBackward]
+//   - workSpaceSizeInBytes: Input. The size of the workspace. It must be large enough to trigger the fast NHWC semi-persistent kernel by this function
+//   - reserveSpace: Input. Pointer to the GPU workspace for the reserveSpace
+//   - reserveSpaceSizeInBytes: Input. The size of the reserveSpace. It must be equal or larger than the amount required by [Handle.BatchNormalizationTrainingExReserveSpaceSize]
+//
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: Any of the pointers alphaDataDiff, betaDataDiff, alphaParamDiff, betaParamDiff, x, dy, dx, bnScale, resultBnScaleDiff, and resultBnBiasDiff is NULL. The number of xDesc, yDesc, or dxDesc tensor descriptor dimensions is not within the range of [4,5] (only 4D and 5D tensors are supported). dBnScaleBiasDesc dimensions not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for spatial, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. Exactly one of savedMean, savedInvVariance pointers is NULL. epsilon value is less than CUDNN_BN_MIN_EPSILON. Dimensions or data types mismatch for any pair of xDesc, dyDesc, and dxDesc.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
@@ -153,6 +182,16 @@ func (h Handle) BatchNormalizationBackwardEx(mode BatchNormMode, bnOps BatchNorm
 // BatchNormalizationBackwardExWorkspaceSize returns the amount of GPU memory workspace the user should allocate to be able to call [Handle.BatchNormalizationBackwardExWorkspaceSize] function for the specified bnOps input setting.
 //
 // The workspace allocated will then be passed to the function [Handle.BatchNormalizationBackwardExWorkspaceSize].
+//
+//   - mode: Input. Mode of operation (spatial or per-activation). For more information, refer to [BatchNormMode]
+//   - bnOps: Input. Mode of operation for the fast NHWC kernel. For more information, refer to [BatchNormOps]. This input can be used to set this function to perform either only the batch normalization, or batch normalization followed by activation, or batch normalization followed by element-wise addition and then activation
+//   - xDesc: Input. Tensor descriptors and pointers in the device memory for the layer’s x data, back propagated differential dy (inputs), the optional y input data, the optional dz output, and the dx output, which is the resulting differential with respect to x. For more information, refer to [TensorDescriptor]
+//   - yDesc: Input. Tensor descriptors and pointers in the device memory for the layer’s x data, back propagated differential dy (inputs), the optional y input data, the optional dz output, and the dx output, which is the resulting differential with respect to x. For more information, refer to [TensorDescriptor]
+//   - dyDesc: Input. Tensor descriptors and pointers in the device memory for the layer’s x data, back propagated differential dy (inputs), the optional y input data, the optional dz output, and the dx output, which is the resulting differential with respect to x. For more information, refer to [TensorDescriptor]
+//   - dzDesc: Input. Tensor descriptors and pointers in the device memory for the layer’s x data, back propagated differential dy (inputs), the optional y input data, the optional dz output, and the dx output, which is the resulting differential with respect to x. For more information, refer to [TensorDescriptor]
+//   - dxDesc: Input. Tensor descriptors and pointers in the device memory for the layer’s x data, back propagated differential dy (inputs), the optional y input data, the optional dz output, and the dx output, which is the resulting differential with respect to x. For more information, refer to [TensorDescriptor]
+//   - dBnScaleBiasDesc: Input. Shared tensor descriptor for the following six tensors: bnScaleData, bnBiasData, dBnScaleData, dBnBiasData, savedMean, and savedInvVariance. This is the shared tensor descriptor desc for the secondary tensor that was derived by [TensorDescriptor.DeriveBN]. The dimensions for this tensor descriptor are dependent on normalization mode. Note that the data type of this tensor descriptor must be float for FP16 and FP32 input tensors, and double for FP64 input tensors
+//   - activationDesc: Input. Descriptor for the activation operation. When the bnOps input is set to either [BatchnormOpsBnActivation] or [BatchnormOpsBnAddActivation], then this activation is used, otherwise user may pass NULL
 //
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: Number of xDesc, yDesc, or dxDesc tensor descriptor dimensions is not within the range of [4,5] (only 4D and 5D tensors are supported). dBnScaleBiasDesc dimensions not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for spatial, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. Dimensions or data types mismatch for any pair of xDesc, dyDesc, or dxDesc.
@@ -254,6 +293,25 @@ func (h Handle) BatchNormalizationForwardTraining(mode BatchNormMode, alpha unsa
 // Supported Configurations
 // This function supports the following combinations of data types for various descriptors.
 //
+//   - mode: Input. Mode of operation (spatial or per-activation). For more information, refer to [BatchNormMode]
+//   - bnOps: Input. Mode of operation for the fast NHWC kernel. For more information, refer to [BatchNormOps]. This input can be used to set this function to perform either only the batch normalization, or batch normalization followed by activation, or batch normalization followed by element-wise addition and then activation
+//   - alpha: Input. Pointers to scaling factors (in host memory) used to blend the layer output value with prior value in the destination tensor as follows: dstValue = alpha[0]*resultValue + beta[0]*priorDstValue. For more information, refer to Scaling Parameters
+//   - beta: Input. Pointers to scaling factors (in host memory) used to blend the layer output value with prior value in the destination tensor as follows: dstValue = alpha[0]*resultValue + beta[0]*priorDstValue. For more information, refer to Scaling Parameters
+//   - xDesc: Input. Tensor descriptors and pointers in device memory for the layer’s input x and output y, and for the optional z tensor input for residual addition to the result of the batch normalization operation, prior to the activation. The optional zDesc and *zData descriptors are only used when bnOps is [BatchnormOpsBnAddActivation], otherwise users may pass NULL. When in use, z should have exactly the same dimension as x and the final output y. For more information, refer to [TensorDescriptor]
+//   - xData: Input. Tensor descriptors and pointers in device memory for the layer’s input x and output y, and for the optional z tensor input for residual addition to the result of the batch normalization operation, prior to the activation. The optional zDesc and *zData descriptors are only used when bnOps is [BatchnormOpsBnAddActivation], otherwise users may pass NULL. When in use, z should have exactly the same dimension as x and the final output y. For more information, refer to [TensorDescriptor]
+//   - zDesc: Input. Tensor descriptors and pointers in device memory for the layer’s input x and output y, and for the optional z tensor input for residual addition to the result of the batch normalization operation, prior to the activation. The optional zDesc and *zData descriptors are only used when bnOps is [BatchnormOpsBnAddActivation], otherwise users may pass NULL. When in use, z should have exactly the same dimension as x and the final output y. For more information, refer to [TensorDescriptor]
+//   - zData: Input. Tensor descriptors and pointers in device memory for the layer’s input x and output y, and for the optional z tensor input for residual addition to the result of the batch normalization operation, prior to the activation. The optional zDesc and *zData descriptors are only used when bnOps is [BatchnormOpsBnAddActivation], otherwise users may pass NULL. When in use, z should have exactly the same dimension as x and the final output y. For more information, refer to [TensorDescriptor]
+//   - yDesc: Input. Tensor descriptors and pointers in device memory for the layer’s input x and output y, and for the optional z tensor input for residual addition to the result of the batch normalization operation, prior to the activation. The optional zDesc and *zData descriptors are only used when bnOps is [BatchnormOpsBnAddActivation], otherwise users may pass NULL. When in use, z should have exactly the same dimension as x and the final output y. For more information, refer to [TensorDescriptor]
+//   - yData: Input. Tensor descriptors and pointers in device memory for the layer’s input x and output y, and for the optional z tensor input for residual addition to the result of the batch normalization operation, prior to the activation. The optional zDesc and *zData descriptors are only used when bnOps is [BatchnormOpsBnAddActivation], otherwise users may pass NULL. When in use, z should have exactly the same dimension as x and the final output y. For more information, refer to [TensorDescriptor]
+//   - bnScaleBiasMeanVarDesc: Input. Shared tensor descriptor desc for the secondary tensor that was derived by [TensorDescriptor.DeriveBN]. The dimensions for this tensor descriptor are dependent on the normalization mode
+//   - exponentialAverageFactor: Input. Factor used in the moving average computation as follows: runningMean = runningMean*(1-factor) + newMean*factor. Use a factor=1/(1+n) at N-th call to the function to get the Cumulative Moving Average (CMA) behavior, for example: CMA[n] = (x[1]+...+x[n])/n. For example:
+//   - epsilon: Input. Epsilon value used in the batch normalization formula. Its value should be equal to or greater than the value defined for CUDNN_BN_MIN_EPSILON in cudnn.h. The same epsilon value should be used in forward and backward functions
+//   - activationDesc: Input. The tensor descriptor for the activation operation. When the bnOps input is set to either [BatchnormOpsBnActivation] or [BatchnormOpsBnAddActivation] then this activation is used, otherwise user may pass NULL
+//   - workspace: Input. *workspace is a pointer to the GPU workspace, and workSpaceSizeInBytes is the size of the workspace. When *workspace is not NULL and *workSpaceSizeInBytes is large enough, and the tensor layout is NHWC and the data type configuration is supported, then this function will trigger a new semi-persistent NHWC kernel for batch normalization. The workspace is not required to be clean. Also, the workspace does not need to remain unchanged between the forward and backward passes
+//   - workSpaceSizeInBytes: Input. *workspace is a pointer to the GPU workspace, and workSpaceSizeInBytes is the size of the workspace. When *workspace is not NULL and *workSpaceSizeInBytes is large enough, and the tensor layout is NHWC and the data type configuration is supported, then this function will trigger a new semi-persistent NHWC kernel for batch normalization. The workspace is not required to be clean. Also, the workspace does not need to remain unchanged between the forward and backward passes
+//   - reserveSpace: Input. Pointer to the GPU workspace for the reserveSpace
+//   - reserveSpaceSizeInBytes: Input. The size of the reserveSpace. Must be equal or larger than the amount required by [Handle.BatchNormalizationTrainingExReserveSpaceSize]
+//
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: One of the pointers alpha, beta, x, y, bnScaleData, and bnBiasData is NULL. The number of xDesc or yDesc tensor descriptor dimensions is not within the [4,5] range (only 4D and 5D tensors are supported.) bnScaleBiasMeanVarDesc dimensions are not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for spatial, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. Exactly one of saveMean, saveInvVariance pointers are NULL. Exactly one of resultRunningMeanData, resultRunningInvVarianceData pointers are NULL. epsilon value is less than CUDNN_BN_MIN_EPSILON. Dimensions or data types mismatch for xDesc and yDesc.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
@@ -269,6 +327,14 @@ func (h Handle) BatchNormalizationForwardTrainingEx(mode BatchNormMode, bnOps Ba
 //
 // This function returns the amount of GPU memory workspace the user should allocate to be able to call [Handle.BatchNormalizationForwardTrainingExWorkspaceSize] function for the specified bnOps input setting. The workspace allocated should then be passed by the user to the function [Handle.BatchNormalizationForwardTrainingExWorkspaceSize].
 //
+//   - mode: Input. Mode of operation (spatial or per-activation). For more information, refer to [BatchNormMode]
+//   - bnOps: Input. Mode of operation for the fast NHWC kernel. For more information, refer to [BatchNormOps]. This input can be used to set this function to perform either only the batch normalization, or batch normalization followed by activation, or batch normalization followed by element-wise addition and then activation
+//   - xDesc: Input. Tensor descriptors and pointers in the device memory for the layer’s x data, the optional z input data, and the y output. zDesc is only needed when bnOps is [BatchnormOpsBnAddActivation], otherwise the user may pass NULL. For more information, refer to [TensorDescriptor]
+//   - zDesc: Input. Tensor descriptors and pointers in the device memory for the layer’s x data, the optional z input data, and the y output. zDesc is only needed when bnOps is [BatchnormOpsBnAddActivation], otherwise the user may pass NULL. For more information, refer to [TensorDescriptor]
+//   - yDesc: Input. Tensor descriptors and pointers in the device memory for the layer’s x data, the optional z input data, and the y output. zDesc is only needed when bnOps is [BatchnormOpsBnAddActivation], otherwise the user may pass NULL. For more information, refer to [TensorDescriptor]
+//   - bnScaleBiasMeanVarDesc: Input. Shared tensor descriptor for the following six tensors: bnScaleData, bnBiasData, dBnScaleData, dBnBiasData, savedMean, and savedInvVariance. This is the shared tensor descriptor desc for the secondary tensor that was derived by [TensorDescriptor.DeriveBN]. The dimensions for this tensor descriptor are dependent on normalization mode. Note that the data type of this tensor descriptor must be float for FP16 and FP32 input tensors, and double for FP64 input tensors
+//   - activationDesc: Input. Descriptor for the activation operation. When the bnOps input is set to either [BatchnormOpsBnActivation] or [BatchnormOpsBnAddActivation], then this activation is used, otherwise user may pass NULL
+//
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: Number of xDesc, yDesc, or dxDesc tensor descriptor dimensions is not within the range of [4,5] (only 4D and 5D tensors are supported). dBnScaleBiasDesc dimensions not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for spatial, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. Dimensions or data types mismatch for any pair of xDesc or dyDesc.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
@@ -283,6 +349,11 @@ func (h Handle) BatchNormalizationForwardTrainingExWorkspaceSize(mode BatchNormM
 // BatchNormalizationTrainingExReserveSpaceSize returns the amount of reserve GPU memory workspace the user should allocate for the batch normalization operation, for the specified bnOps input setting.
 //
 // This function returns the amount of reserve GPU memory workspace the user should allocate for the batch normalization operation, for the specified bnOps input setting. In contrast to the workspace, the reserved space should be preserved between the forward and backward calls, and the data should not be altered.
+//
+//   - mode: Input. Mode of operation (spatial or per-activation). For more information, refer to [BatchNormMode]
+//   - bnOps: Input. Mode of operation for the fast NHWC kernel. For more information, refer to [BatchNormOps]. This input can be used to set this function to perform either only the batch normalization, or batch normalization followed by activation, or batch normalization followed by element-wise addition and then activation
+//   - activationDesc: Input. Descriptor for the activation operation. When the bnOps input is set to either [BatchnormOpsBnActivation] or [BatchnormOpsBnAddActivation], then this activation is used, otherwise user may pass NULL
+//   - xDesc: Input. Tensor descriptors and pointers in the device memory for the layer’s x data. For more information, refer to [TensorDescriptor]
 //
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: The xDesc tensor descriptor dimension is not within the [4,5] range (only 4D and 5D tensors are supported).
@@ -319,6 +390,18 @@ func (h Handle) BuildRNNDynamic(rnnDesc RNNDescriptor, miniBatch int32) error {
 //
 // This function can have an inconsistent interface depending on the [LossNormalizationMode] chosen (bound to the [CTCLossDescriptor] with [CTCLossDescriptor.SetEx]). For the [LossNormalizationNone], this function has an inconsistent interface, for example, the probs input is probability normalized by softmax, but the gradients output is with respect to the unnormalized activation. However, for [LossNormalizationSoftmax], the function has a consistent interface; all values are normalized by softmax.
 //
+//   - probsDesc: Input. Handle to the previously initialized probabilities tensor descriptor. For more information, refer to [TensorDescriptor]
+//   - probs: Input. Pointer to a previously initialized probabilities tensor. These input probabilities are normalized by softmax
+//   - hostLabels: Input. Pointer to a previously initialized labels list, in CPU memory
+//   - hostLabelLengths: Input. Pointer to a previously initialized lengths list in CPU memory, to walk the above labels list
+//   - hostInputLengths: Input. Pointer to a previously initialized list of the lengths of the timing steps in each batch, in CPU memory
+//   - costs: Output. Pointer to the computed costs of CTC
+//   - gradientsDesc: Input. Handle to a previously initialized gradient tensor descriptor
+//   - gradients: Output. Pointer to the computed gradients of CTC. These computed gradient outputs are with respect to the unnormalized activation
+//   - algo: Input. Enumerant that specifies the chosen CTC loss algorithm. For more information, refer to [CTCLossAlgo]
+//   - ctcLossDesc: Input. Handle to the previously initialized CTC loss descriptor. For more information, refer to [CTCLossDescriptor]
+//   - workspace: Input. Pointer to GPU memory of a workspace needed to be able to execute the specified algorithm
+//
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: The dimensions of probsDesc do not match the dimensions of gradientsDesc. The inputLengths do not agree with the first dimension of probsDesc. The workSpaceSizeInBytes is not sufficient. The labelLengths is greater than 255.
 //   - [ErrExecutionFailed]: The function failed to launch on the GPU.
@@ -334,6 +417,18 @@ func (h Handle) CTCLoss(probsDesc TensorDescriptor, probs driver.DevicePtr, host
 // Many CTC API functions were updated in version 8 with the _v8 suffix to support CUDA graphs. Label and input data is now passed in GPU memory.
 // This function can have an inconsistent interface depending on the [LossNormalizationMode] chosen (bound to the [CTCLossDescriptor] with [CTCLossDescriptor.SetEx]). For the [LossNormalizationNone], this function has an inconsistent interface, for example, the probs input is probability normalized by softmax, but the gradients output is with respect to the unnormalized activation. However, for [LossNormalizationSoftmax], the function has a consistent interface; all values are normalized by softmax.
 //
+//   - algo: Input. Enumerant that specifies the chosen CTC loss algorithm. For more information, refer to [CTCLossAlgo]
+//   - ctcLossDesc: Input. Handle to the previously initialized CTC loss descriptor. For more information, refer to [CTCLossDescriptor]
+//   - probsDesc: Input. Handle to the previously initialized probabilities tensor descriptor. For more information, refer to [TensorDescriptor]
+//   - probs: Input. Pointer to a previously initialized probabilities tensor. These input probabilities are normalized by softmax
+//   - labels: Input. Pointer to a previously initialized labels list, in GPU memory
+//   - labelLengths: Input. Pointer to a previously initialized lengths list in GPU memory, to walk the above labels list
+//   - inputLengths: Input. Pointer to a previously initialized list of the lengths of the timing steps in each batch, in GPU memory
+//   - costs: Output. Pointer to the computed costs of CTC
+//   - gradientsDesc: Input. Handle to a previously initialized gradient tensor descriptor
+//   - gradients: Output. Pointer to the computed gradients of CTC. These computed gradient outputs are with respect to the unnormalized activation
+//   - workspace: Input. Pointer to GPU memory of a workspace needed to be able to execute the specified algorithm
+//
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: The dimensions of probsDesc do not match the dimensions of gradientsDesc. The inputLengths do not agree with the first dimension of probsDesc. The workSpaceSizeInBytes is not sufficient. The labelLengths is greater than 256.
 //   - [ErrExecutionFailed]: The function failed to launch on the GPU.
@@ -348,6 +443,14 @@ func (h Handle) CTCLossV8(algo CTCLossAlgo, ctcLossDesc CTCLossDescriptor, probs
 //
 // The workspace allocated will then be passed to the routine [Handle.CTCLoss].
 //
+//   - probsDesc: Input. Handle to the previously initialized probabilities tensor descriptor
+//   - gradientsDesc: Input. Handle to a previously initialized gradient tensor descriptor
+//   - labels: Input. Pointer to a previously initialized labels list
+//   - labelLengths: Input. Pointer to a previously initialized lengths list, to walk the above labels list
+//   - inputLengths: Input. Pointer to a previously initialized list of the lengths of the timing steps in each batch
+//   - algo: Input. Enumerant that specifies the chosen CTC loss algorithm
+//   - ctcLossDesc: Input. Handle to the previously initialized CTC loss descriptor
+//
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: The dimensions of probsDesc do not match the dimensions of gradientsDesc The inputLengths do not agree with the first dimension of probsDesc The workSpaceSizeInBytes is not sufficient The labelLengths is greater than 256
 //   - [ErrNotSupported]: A compute or data type other than FLOAT was chosen, or an unknown algorithm type was chosen.
@@ -360,6 +463,11 @@ func (h Handle) CTCLossWorkspaceSize(probsDesc TensorDescriptor, gradientsDesc T
 // CTCLossWorkspaceSizeV8 returns the amount of GPU memory workspace the user needs to allocate to be able to call [Handle.CTCLossV8] with the specified algorithm.
 //
 // The workspace allocated will then be passed to the routine [Handle.CTCLossV8].
+//
+//   - algo: Input. Enumerant that specifies the chosen CTC loss algorithm
+//   - ctcLossDesc: Input. Handle to the previously initialized CTC loss descriptor
+//   - probsDesc: Input. Handle to the previously initialized probabilities tensor descriptor
+//   - gradientsDesc: Input. Handle to a previously initialized gradient tensor descriptor
 //
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: The dimensions of probsDesc do not match the dimensions of gradientsDesc
@@ -437,6 +545,19 @@ func (h Handle) ConvolutionBackwardBias(alpha unsafe.Pointer, dyDesc TensorDescr
 // The table below shows the list of the supported 2D and 3D convolutions. The 2D convolutions are described first, followed by the 3D convolutions.
 // For brevity, the short-form versions followed by > are used in the table below:
 //
+//   - alpha: Input. Pointers to scaling factors (in host memory) used to blend the computation result with prior value in the output layer as follows: dstValue = alpha[0]*result + beta[0]*priorDstValue. For more information, refer to Scaling Parameters
+//   - wDesc: Input. Handle to a previously initialized filter descriptor. For more information, refer to [FilterDescriptor]
+//   - w: Input. Data pointer to GPU memory associated with the filter descriptor wDesc
+//   - dyDesc: Input. Handle to the previously initialized input differential tensor descriptor. For more information, refer to [TensorDescriptor]
+//   - dy: Input. Data pointer to GPU memory associated with the input differential tensor descriptor dyDesc
+//   - convDesc: Input. Previously initialized convolution descriptor. For more information, refer to [ConvolutionDescriptor]
+//   - algo: Input. Enumerant that specifies which backward data convolution algorithm should be used to compute the results. For more information, refer to [ConvolutionBwdDataAlgo]
+//   - workSpace: Input. Data pointer to GPU memory to a workspace needed to be able to execute the specified algorithm. If no workspace is needed for a particular algorithm, that pointer can be NIL
+//   - workSpaceSizeInBytes: Input. Specifies the size in bytes of the provided workSpace
+//   - beta: Input. Pointers to scaling factors (in host memory) used to blend the computation result with prior value in the output layer as follows: dstValue = alpha[0]*result + beta[0]*priorDstValue. For more information, refer to Scaling Parameters
+//   - dxDesc: Input. Handle to the previously initialized output tensor descriptor
+//   - dx: Input/Output. Data pointer to GPU memory associated with the output tensor descriptor dxDesc that carries the result
+//
 // A nil error means the operation was launched successfully.
 //
 // Errors:
@@ -455,6 +576,9 @@ func (h Handle) ConvolutionBackwardData(alpha unsafe.Pointer, wDesc FilterDescri
 // ConvolutionBackwardDataAlgorithm serves as a heuristic for obtaining the best suited algorithm for [Handle.ConvolutionBackwardData] for the given layer specifications.
 //
 // This function serves as a heuristic for obtaining the best suited algorithm for [Handle.ConvolutionBackwardData] for the given layer specifications. This function will return all algorithms (including [TensorOpMath] and [DefaultMath] versions of algorithms where [TensorOpMath] may be available) sorted by expected (based on internal heuristic) relative performance with the fastest being index 0 of perfResults. For an exhaustive search for the fastest algorithm, use [Handle.FindConvolutionBackwardDataAlgorithm]. The total number of resulting algorithms can be queried through the returnedAlgoCount variable.
+//
+//   - convDesc: Input. Previously initialized convolution descriptor
+//   - requestedAlgoCount: Input. The maximum number of elements to be stored in perfResults
 //
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: One of the parameters handle, wDesc, dyDesc, convDesc, dxDesc, perfResults, or returnedAlgoCount is NULL. The numbers of feature maps of the input tensor and output tensor differ. The dataType of the two tensor descriptors or the filters are different. requestedAlgoCount is less than or equal to 0.
@@ -484,6 +608,12 @@ func (h Handle) ConvolutionBackwardDataAlgorithmMaxCount() (int32, error) {
 //
 // This function returns the amount of GPU memory workspace the user needs to allocate to be able to call [Handle.ConvolutionBackwardData] with the specified algorithm. The workspace allocated will then be passed to the routine [Handle.ConvolutionBackwardData]. The specified algorithm can be the result of the call to [Handle.ConvolutionBackwardDataAlgorithm] or can be chosen arbitrarily by the user. Note that not every algorithm is available for every configuration of the input tensor and/or every configuration of the convolution descriptor.
 //
+//   - wDesc: Input. Handle to a previously initialized filter descriptor
+//   - dyDesc: Input. Handle to the previously initialized input differential tensor descriptor
+//   - convDesc: Input. Previously initialized convolution descriptor
+//   - dxDesc: Input. Handle to the previously initialized output tensor descriptor
+//   - algo: Input. Enumerant that specifies the chosen convolution algorithm
+//
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: The numbers of feature maps of the input tensor and output tensor differ. The dataType of the two tensor descriptors or the filter are different.
 //   - [ErrNotSupported]: The combination of the tensor descriptors, filter descriptor, and convolution descriptor is not supported for the specified algorithm.
@@ -512,6 +642,19 @@ func (h Handle) ConvolutionBackwardDataWorkspaceSize(wDesc FilterDescriptor, dyD
 // For the following terms, the short-form versions shown in parentheses are used in the table below, for brevity:
 // For brevity, the short-form versions followed by > are used in the table below:
 //
+//   - alpha: Input. Pointers to scaling factors (in host memory) used to blend the computation result with prior value in the output layer as follows: dstValue = alpha[0]*result + beta[0]*priorDstValue. For more information, refer to Scaling Parameters
+//   - xDesc: Input. Handle to a previously initialized tensor descriptor. For more information, refer to [TensorDescriptor]
+//   - x: Input. Data pointer to GPU memory associated with the tensor descriptor xDesc
+//   - dyDesc: Input. Handle to the previously initialized input differential tensor descriptor
+//   - dy: Input. Data pointer to GPU memory associated with the backpropagation gradient tensor descriptor dyDesc
+//   - convDesc: Input. Previously initialized convolution descriptor. For more information, refer to [ConvolutionDescriptor]
+//   - algo: Input. Enumerant that specifies which convolution algorithm should be used to compute the results. For more information, refer to [ConvolutionBwdFilterAlgo]
+//   - workSpace: Input. Data pointer to GPU memory to a workspace needed to be able to execute the specified algorithm. If no workspace is needed for a particular algorithm, that pointer can be NIL
+//   - workSpaceSizeInBytes: Input. Specifies the size in bytes of the provided workSpace
+//   - beta: Input. Pointers to scaling factors (in host memory) used to blend the computation result with prior value in the output layer as follows: dstValue = alpha[0]*result + beta[0]*priorDstValue. For more information, refer to Scaling Parameters
+//   - dwDesc: Input. Handle to a previously initialized filter gradient descriptor. For more information, refer to [FilterDescriptor]
+//   - dw: Input/Output. Data pointer to GPU memory associated with the filter gradient descriptor dwDesc that carries the result
+//
 // A nil error means the operation was launched successfully.
 //
 // Errors:
@@ -530,6 +673,9 @@ func (h Handle) ConvolutionBackwardFilter(alpha unsafe.Pointer, xDesc TensorDesc
 // ConvolutionBackwardFilterAlgorithm serves as a heuristic for obtaining the best suited algorithm for [Handle.ConvolutionBackwardFilter] for the given layer specifications.
 //
 // This function serves as a heuristic for obtaining the best suited algorithm for [Handle.ConvolutionBackwardFilter] for the given layer specifications. This function will return all algorithms (including [TensorOpMath] and [DefaultMath] versions of algorithms where [TensorOpMath] may be available) sorted by expected (based on internal heuristic) relative performance with the fastest being index 0 of perfResults. For an exhaustive search for the fastest algorithm, use [Handle.FindConvolutionBackwardFilterAlgorithm]. The total number of resulting algorithms can be queried through the returnedAlgoCount variable.
+//
+//   - convDesc: Input. Previously initialized convolution descriptor
+//   - requestedAlgoCount: Input. The maximum number of elements to be stored in perfResults
 //
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: One of the parameters handle, xDesc, dyDesc, convDesc, dwDesc, perfResults, or returnedAlgoCount is NULL. The numbers of feature maps of the input tensor and output tensor differ. The dataType of the two tensor descriptors or the filter are different. requestedAlgoCount is less than or equal to 0.
@@ -558,6 +704,11 @@ func (h Handle) ConvolutionBackwardFilterAlgorithmMaxCount() (int32, error) {
 // ConvolutionBackwardFilterWorkspaceSize returns the amount of GPU memory workspace the user needs to allocate to be able to call [Handle.ConvolutionBackwardFilter] with the specified algorithm.
 //
 // This function returns the amount of GPU memory workspace the user needs to allocate to be able to call [Handle.ConvolutionBackwardFilter] with the specified algorithm. The workspace allocated will then be passed to the routine [Handle.ConvolutionBackwardFilter]. The specified algorithm can be the result of the call to [Handle.ConvolutionBackwardFilterAlgorithm] or can be chosen arbitrarily by the user. Note that not every algorithm is available for every configuration of the input tensor and/or every configuration of the convolution descriptor.
+//
+//   - xDesc: Input. Handle to the previously initialized input tensor descriptor
+//   - dyDesc: Input. Handle to the previously initialized input differential tensor descriptor
+//   - convDesc: Input. Previously initialized convolution descriptor
+//   - algo: Input. Enumerant that specifies the chosen convolution algorithm
 //
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: The numbers of feature maps of the input tensor and output tensor differ. The dataType of the two tensor descriptors or the filter are different.
@@ -591,6 +742,25 @@ func (h Handle) ConvolutionBackwardFilterWorkspaceSize(xDesc TensorDescriptor, d
 //	X_UINT8x4   X_INT8x4    X_INT32   X_INT8x4    X_FLOAT     X_FLOAT
 //	X_UINT8x4   X_INT8x4    X_INT32   X_FLOAT     X_FLOAT     X_FLOAT
 //	X_INT8x32   X_INT8x32   X_INT32   X_INT8x32   X_FLOAT     X_FLOAT
+//
+// Parameters:
+//   - alpha1: Input. Pointers to scaling factors (in host memory) used to blend the computation result of convolution with z and bias as follows: y = act (alpha1 * conv(x) + alpha2 * z + bias). For more information, refer to Scaling Parameters
+//   - xDesc: Input. Handle to a previously initialized tensor descriptor. For more information, refer to [TensorDescriptor]
+//   - x: Input. Data pointer to GPU memory associated with the tensor descriptor xDesc
+//   - wDesc: Input. Handle to a previously initialized filter descriptor. For more information, refer to [FilterDescriptor]
+//   - w: Input. Data pointer to GPU memory associated with the filter descriptor wDesc
+//   - convDesc: Input. Previously initialized convolution descriptor. For more information, refer to [ConvolutionDescriptor]
+//   - algo: Input. Enumerant that specifies which convolution algorithm should be used to compute the results. For more information, refer to [ConvolutionFwdAlgo]
+//   - workSpace: Input. Data pointer to GPU memory to a workspace needed to be able to execute the specified algorithm. If no workspace is needed for a particular algorithm, that pointer can be NIL
+//   - workSpaceSizeInBytes: Input. Specifies the size in bytes of the provided workSpace
+//   - alpha2: Input. Pointers to scaling factors (in host memory) used to blend the computation result of convolution with z and bias as follows: y = act (alpha1 * conv(x) + alpha2 * z + bias). For more information, refer to Scaling Parameters
+//   - zDesc: Input. Handle to a previously initialized tensor descriptor
+//   - z: Input. Data pointer to GPU memory associated with the tensor descriptor zDesc
+//   - biasDesc: Input. Handle to a previously initialized tensor descriptor
+//   - bias: Input. Data pointer to GPU memory associated with the tensor descriptor biasDesc
+//   - activationDesc: Input. Handle to a previously initialized activation descriptor. For more information, refer to [ActivationDescriptor]
+//   - yDesc: Input. Handle to a previously initialized tensor descriptor
+//   - y: Input/Output. Data pointer to GPU memory associated with the tensor descriptor yDesc that carries the result of the convolution. For the convolution step, this function supports the specific combinations of data types for xDesc, wDesc, convDesc, and yDesc as listed in the documentation of [Handle.ConvolutionForward]. The following table specifies the supported combinations of data types for x, y, z, bias, alpha1, and alpha2. Supported Combinations of Data Types (X = CUDNN_DATA) for [Handle.ConvolutionBiasActivationForward]
 //
 // A nil error means the operation was launched successfully.
 //
@@ -633,6 +803,19 @@ func (h Handle) ConvolutionBiasActivationForward(alpha1 unsafe.Pointer, xDesc Te
 // For brevity, the short-form versions followed by > are used in the table below:
 // Tensors can be converted to and from [TensorNchwVectC] with [Handle.TransformTensor].
 //
+//   - alpha: Input. Pointers to scaling factors (in host memory) used to blend the computation result with prior value in the output layer as follows: dstValue = alpha[0]*result + beta[0]*priorDstValue. For more information, refer to Scaling Parameters
+//   - xDesc: Input. Handle to a previously initialized tensor descriptor. For more information, refer to [TensorDescriptor]
+//   - x: Input. Data pointer to GPU memory associated with the tensor descriptor xDesc
+//   - wDesc: Input. Handle to a previously initialized filter descriptor. For more information, refer to [FilterDescriptor]
+//   - w: Input. Data pointer to GPU memory associated with the filter descriptor wDesc
+//   - convDesc: Input. Previously initialized convolution descriptor. For more information, refer to [ConvolutionDescriptor]
+//   - algo: Input. Enumerant that specifies which convolution algorithm should be used to compute the results. For more information, refer to [ConvolutionFwdAlgo]
+//   - workSpace: Input. Data pointer to GPU memory to a workspace needed to be able to execute the specified algorithm. If no workspace is needed for a particular algorithm, that pointer can be NIL
+//   - workSpaceSizeInBytes: Input. Specifies the size in bytes of the provided workSpace
+//   - beta: Input. Pointers to scaling factors (in host memory) used to blend the computation result with prior value in the output layer as follows: dstValue = alpha[0]*result + beta[0]*priorDstValue. For more information, refer to Scaling Parameters
+//   - yDesc: Input. Handle to a previously initialized tensor descriptor
+//   - y: Input/Output. Data pointer to GPU memory associated with the tensor descriptor yDesc that carries the result of the convolution
+//
 // A nil error means the operation was launched successfully.
 //
 // Errors:
@@ -651,6 +834,9 @@ func (h Handle) ConvolutionForward(alpha unsafe.Pointer, xDesc TensorDescriptor,
 // ConvolutionForwardAlgorithm serves as a heuristic for obtaining the best suited algorithm for [Handle.ConvolutionForward] for the given layer specifications.
 //
 // This function serves as a heuristic for obtaining the best suited algorithm for [Handle.ConvolutionForward] for the given layer specifications. This function will return all algorithms (including [TensorOpMath] and [DefaultMath] versions of algorithms where [TensorOpMath] may be available) sorted by expected (based on internal heuristic) relative performance with the fastest being index 0 of perfResults. For an exhaustive search for the fastest algorithm, use [Handle.FindConvolutionForwardAlgorithm]. The total number of resulting algorithms can be queried through the returnedAlgoCount variable.
+//
+//   - convDesc: Input. Previously initialized convolution descriptor
+//   - requestedAlgoCount: Input. The maximum number of elements to be stored in perfResults
 //
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: One of the parameters handle, xDesc, wDesc, convDesc, yDesc, perfResults, or returnedAlgoCount is NULL. Either yDesc or wDesc have different dimensions from xDesc. The data types of tensors xDesc, yDesc, or wDesc are not all the same. The number of feature maps in xDesc and wDesc differs. The tensor xDesc has a dimension smaller than 3. requestedAlgoCount is less than or equal to 0.
@@ -679,6 +865,12 @@ func (h Handle) ConvolutionForwardAlgorithmMaxCount() (int32, error) {
 // ConvolutionForwardWorkspaceSize returns the amount of GPU memory workspace the user needs to allocate to be able to call [Handle.ConvolutionForward] with the specified algorithm.
 //
 // This function returns the amount of GPU memory workspace the user needs to allocate to be able to call [Handle.ConvolutionForward] with the specified algorithm. The workspace allocated will then be passed to the routine [Handle.ConvolutionForward]. The specified algorithm can be the result of the call to [Handle.ConvolutionForwardAlgorithm] or can be chosen arbitrarily by the user. Note that not every algorithm is available for every configuration of the input tensor and/or every configuration of the convolution descriptor.
+//
+//   - xDesc: Input. Handle to the previously initialized x tensor descriptor
+//   - wDesc: Input. Handle to a previously initialized filter descriptor
+//   - convDesc: Input. Previously initialized convolution descriptor
+//   - yDesc: Input. Handle to the previously initialized y tensor descriptor
+//   - algo: Input. Enumerant that specifies the chosen convolution algorithm
 //
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: One of the parameters handle, xDesc, wDesc, convDesc, or yDesc is NULL. The tensor yDesc or wDesc are not of the same dimension as xDesc. The tensor xDesc, yDesc, or wDesc are not of the same data type. The numbers of feature maps of the tensor xDesc and wDesc differ. The tensor xDesc has a dimension smaller than 3.
@@ -749,6 +941,14 @@ func (h Handle) DivisiveNormalizationForward(normDesc LRNDescriptor, mode DivNor
 // If during forward dropout operation value from x was propagated to y then during backward operation value from dy will be propagated to dx, otherwise, dx value will be set to 0.
 // Better performance is obtained for fully packed tensors.
 //
+//   - dropoutDesc: Input. Previously created dropout descriptor object
+//   - dydesc: Input. Handle to a previously initialized tensor descriptor
+//   - dy: Input. Pointer to data of the tensor described by the dyDesc descriptor
+//   - dxdesc: Input. Handle to a previously initialized tensor descriptor
+//   - dx: Output. Pointer to data of the tensor described by the dxDesc descriptor
+//   - reserveSpace: Input. Pointer to user-allocated GPU memory used by this function. It is expected that reserveSpace was populated during a call to [Handle.DropoutForward] and has not been changed
+//   - reserveSpaceSizeInBytes: Input. Specifies the size in bytes of the provided memory for the reserve space
+//
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: The number of elements of input tensor and output tensors differ. The datatype of the input tensor and output tensors differs. The strides of the input tensor and output tensors differ and in-place operation is used (meaning, x and y pointers are equal). The provided reserveSpaceSizeInBytes is less than the value returned by [TensorDescriptor.DropoutGetReserveSpaceSize]. [DropoutDescriptor.Set] has not been called on dropoutDesc with non- NULL states argument.
 //   - [ErrExecutionFailed]: The function failed to launch on the GPU.
@@ -762,6 +962,14 @@ func (h Handle) DropoutBackward(dropoutDesc DropoutDescriptor, dydesc TensorDesc
 // DropoutForward performs forward dropout operation over x returning results in y.
 //
 // If dropout was used as a parameter to [DropoutDescriptor.Set], the approximate dropout fraction of x values will be replaced by a 0, and the rest will be scaled by 1/(1-dropout). This function should not be running concurrently with another [Handle.DropoutForward] function using the same states.
+//
+//   - dropoutDesc: Input. Previously created dropout descriptor object
+//   - xdesc: Input. Handle to a previously initialized tensor descriptor
+//   - x: Input. Pointer to data of the tensor described by the xDesc descriptor
+//   - ydesc: Input. Handle to a previously initialized tensor descriptor
+//   - y: Output. Pointer to data of the tensor described by the yDesc descriptor
+//   - reserveSpace: Output. Pointer to user-allocated GPU memory used by this function. It is expected that the contents of reserveSpace does not change between [Handle.DropoutForward] and [Handle.DropoutBackward] calls
+//   - reserveSpaceSizeInBytes: Input. Specifies the size in bytes of the provided memory for the reserve space
 //
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: The number of elements of input tensor and output tensors differ. The datatype of the input tensor and output tensors differs. The strides of the input tensor and output tensors differ and in-place operation is used (meaning, x and y pointers are equal). The provided reserveSpaceSizeInBytes is less than the value returned by [TensorDescriptor.DropoutGetReserveSpaceSize]. [DropoutDescriptor.Set] has not been called on dropoutDesc with non- NULL states argument.
@@ -786,6 +994,12 @@ func (h Handle) DropoutGetStatesSize() (int, error) {
 // Algorithms without the [TensorOpMath] availability will only be tried with [DefaultMath], and returned as such.
 // Memory is allocated via cudaMalloc(). The performance metrics are returned in the user-allocated array of [ConvolutionBwdDataAlgoPerf]. These metrics are written in a sorted fashion where the first element has the lowest compute time. The total number of resulting algorithms can be queried through the API [Handle.ConvolutionBackwardDataAlgorithmMaxCount].
 //
+//   - wDesc: Input. Handle to a previously initialized filter descriptor
+//   - dyDesc: Input. Handle to the previously initialized input differential tensor descriptor
+//   - convDesc: Input. Previously initialized convolution descriptor
+//   - dxDesc: Input. Handle to the previously initialized output tensor descriptor
+//   - requestedAlgoCount: Input. The maximum number of elements to be stored in perfResults
+//
 // Errors:
 //   - [ErrAllocFailed]: This function was unable to allocate memory to store sample input, filters, and output.
 //   - [ErrBadParam]: At least one of the following conditions are met: handle is not allocated properly wDesc, dyDesc, or dxDesc is not allocated properly wDesc, dyDesc, or dxDesc has fewer than 1 dimension Either returnedCount or perfResults is NIL requestedCount is less than 1
@@ -804,6 +1018,17 @@ func (h Handle) FindConvolutionBackwardDataAlgorithm(wDesc FilterDescriptor, dyD
 // Algorithms without the [TensorOpMath] availability will only be tried with [DefaultMath], and returned as such.
 // Memory is allocated via cudaMalloc(). The performance metrics are returned in the user-allocated array of [ConvolutionBwdDataAlgoPerf]. These metrics are written in a sorted fashion where the first element has the lowest compute time. The total number of resulting algorithms can be queried through the API [Handle.ConvolutionBackwardDataAlgorithmMaxCount].
 //
+//   - wDesc: Input. Handle to a previously initialized filter descriptor
+//   - w: Input. Data pointer to GPU memory associated with the filter descriptor wDesc
+//   - dyDesc: Input. Handle to the previously initialized input differential tensor descriptor
+//   - dy: Input. Data pointer to GPU memory associated with the filter descriptor dyDesc
+//   - convDesc: Input. Previously initialized convolution descriptor
+//   - dxDesc: Input. Handle to the previously initialized output tensor descriptor
+//   - dx: Input/Output. Data pointer to GPU memory associated with the tensor descriptor dxDesc. The content of this tensor will be overwritten with arbitrary values
+//   - requestedAlgoCount: Input. The maximum number of elements to be stored in perfResults
+//   - workSpace: Input. Data pointer to GPU memory is a necessary workspace for some algorithms. The size of this workspace will determine the availability of algorithms. A NIL pointer is considered a workSpace of 0 bytes
+//   - workSpaceSizeInBytes: Input. Specifies the size in bytes of the provided workSpace
+//
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: handle is not allocated properly wDesc, dyDesc, or dxDesc is not allocated properly wDesc, dyDesc, or dxDesc has fewer than 1 dimension Either returnedCount or perfResults is NIL requestedCount is less than 1
 //   - [ErrInternalError]: At least one of the following conditions are met: The function was unable to allocate necessary timing objects The function was unable to deallocate necessary timing objects The function was unable to deallocate sample input, filters, and output
@@ -820,6 +1045,12 @@ func (h Handle) FindConvolutionBackwardDataAlgorithmEx(wDesc FilterDescriptor, w
 // This function attempts all algorithms available for [Handle.ConvolutionBackwardFilter]. It will attempt both the provided convDesc mathType and [DefaultMath] (assuming the two differ).
 // Algorithms without the [TensorOpMath] availability will only be tried with [DefaultMath], and returned as such.
 // Memory is allocated via cudaMalloc(). The performance metrics are returned in the user-allocated array of [ConvolutionBwdFilterAlgoPerf]. These metrics are written in a sorted fashion where the first element has the lowest compute time. The total number of resulting algorithms can be queried through the API [Handle.ConvolutionBackwardFilterAlgorithmMaxCount].
+//
+//   - xDesc: Input. Handle to the previously initialized input tensor descriptor
+//   - dyDesc: Input. Handle to the previously initialized input differential tensor descriptor
+//   - convDesc: Input. Previously initialized convolution descriptor
+//   - dwDesc: Input. Handle to a previously initialized filter descriptor
+//   - requestedAlgoCount: Input. The maximum number of elements to be stored in perfResults
 //
 // Errors:
 //   - [ErrAllocFailed]: This function was unable to allocate memory to store sample input, filters and output.
@@ -839,6 +1070,16 @@ func (h Handle) FindConvolutionBackwardFilterAlgorithm(xDesc TensorDescriptor, d
 // Algorithms without the [TensorOpMath] availability will only be tried with [DefaultMath], and returned as such.
 // Memory is allocated via cudaMalloc(). The performance metrics are returned in the user-allocated array of [ConvolutionBwdFilterAlgoPerf]. These metrics are written in a sorted fashion where the first element has the lowest compute time. The total number of resulting algorithms can be queried through the API [Handle.ConvolutionBackwardFilterAlgorithmMaxCount].
 //
+//   - xDesc: Input. Handle to the previously initialized input tensor descriptor
+//   - x: Input. Data pointer to GPU memory associated with the filter descriptor xDesc
+//   - dyDesc: Input. Handle to the previously initialized input differential tensor descriptor
+//   - convDesc: Input. Previously initialized convolution descriptor
+//   - dwDesc: Input. Handle to a previously initialized filter descriptor
+//   - dw: Input/Output. Data pointer to GPU memory associated with the filter descriptor dwDesc. The content of this tensor will be overwritten with arbitrary values
+//   - requestedAlgoCount: Input. The maximum number of elements to be stored in perfResults
+//   - workSpace: Input. Data pointer to GPU memory is a necessary workspace for some algorithms. The size of this workspace will determine the availability of algorithms. A NIL pointer is considered a workSpace of 0 bytes
+//   - workSpaceSizeInBytes: Input. Specifies the size in bytes of the provided workSpace
+//
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: handle is not allocated properly xDesc, dyDesc, or dwDesc are not allocated properly xDesc, dyDesc, or dwDesc has fewer than 1 dimension x, dy, or dw is NIL Either returnedCount or perfResults is NIL requestedCount is less than 1
 //   - [ErrInternalError]: At least one of the following conditions are met: The function was unable to allocate necessary timing objects. The function was unable to deallocate necessary timing objects. The function was unable to deallocate sample input, filters, and output.
@@ -855,6 +1096,12 @@ func (h Handle) FindConvolutionBackwardFilterAlgorithmEx(xDesc TensorDescriptor,
 // This function attempts all algorithms available for [Handle.ConvolutionForward]. It will attempt both the provided convDesc mathType and [DefaultMath] (assuming the two differ).
 // Algorithms without the [TensorOpMath] availability will only be tried with [DefaultMath], and returned as such.
 // Memory is allocated via cudaMalloc(). The performance metrics are returned in the user-allocated array of [ConvolutionFwdAlgoPerf]. These metrics are written in a sorted fashion where the first element has the lowest compute time. The total number of resulting algorithms can be queried through the API [Handle.ConvolutionForwardAlgorithmMaxCount].
+//
+//   - xDesc: Input. Handle to the previously initialized input tensor descriptor
+//   - wDesc: Input. Handle to a previously initialized filter descriptor
+//   - convDesc: Input. Previously initialized convolution descriptor
+//   - yDesc: Input. Handle to the previously initialized output tensor descriptor
+//   - requestedAlgoCount: Input. The maximum number of elements to be stored in perfResults
 //
 // Errors:
 //   - [ErrAllocFailed]: This function was unable to allocate memory to store sample input, filters, and output.
@@ -873,6 +1120,17 @@ func (h Handle) FindConvolutionForwardAlgorithm(xDesc TensorDescriptor, wDesc Fi
 // This function attempts all algorithms available for [Handle.ConvolutionForward]. It will attempt both the provided convDesc mathType and [DefaultMath] (assuming the two differ).
 // Algorithms without the [TensorOpMath] availability will only be tried with [DefaultMath], and returned as such.
 // Memory is allocated via cudaMalloc(). The performance metrics are returned in the user-allocated array of [ConvolutionFwdAlgoPerf]. These metrics are written in a sorted fashion where the first element has the lowest compute time. The total number of resulting algorithms can be queried through the API [Handle.ConvolutionForwardAlgorithmMaxCount].
+//
+//   - xDesc: Input. Handle to the previously initialized input tensor descriptor
+//   - x: Input. Data pointer to GPU memory associated with the tensor descriptor xDesc
+//   - wDesc: Input. Handle to a previously initialized filter descriptor
+//   - w: Input. Data pointer to GPU memory associated with the filter descriptor wDesc
+//   - convDesc: Input. Previously initialized convolution descriptor
+//   - yDesc: Input. Handle to the previously initialized output tensor descriptor
+//   - y: Input/Output. Data pointer to GPU memory associated with the tensor descriptor yDesc. The content of this tensor will be overwritten with arbitrary values
+//   - requestedAlgoCount: Input. The maximum number of elements to be stored in perfResults
+//   - workSpace: Input. Data pointer to GPU memory is a necessary workspace for some algorithms. The size of this workspace will determine the availability of algorithms. A NIL pointer is considered a workSpace of 0 bytes
+//   - workSpaceSizeInBytes: Input. Specifies the size in bytes of the provided workSpace
 //
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: handle is not allocated properly xDesc, dyDesc, or dwDesc are not allocated properly xDesc, dyDesc, or dwDesc has fewer than 1 dimension x, w, or y is NIL Either returnedCount or perfResults is NIL requestedCount is less than 1
@@ -1006,6 +1264,9 @@ func (h Handle) LRNCrossChannelForward(normDesc LRNDescriptor, lrnMode LRNMode, 
 //
 // This function determines the optimum kernel to execute, and the workspace size the user should allocate, prior to the actual execution of the fused operations by [Handle.FusedOpsExecute].
 //
+//   - plan: Input. Pointer to a previously-created and initialized plan descriptor
+//   - constPack: Input. Pointer to the descriptor to the const parameters pack
+//
 // Errors:
 //   - [ErrBadParam]: If any of the inputs is NULL, or if the type of [FusedOps] in the constPack descriptor is unsupported.
 //
@@ -1021,6 +1282,29 @@ func (h Handle) MakeFusedOpsPlan(plan FusedOpsPlan, constPack FusedOpsConstParam
 // This function computes exact, first-order derivatives of the multihead attention block with respect to its inputs: Q, K, V. If y=F(w) is a vector-valued function that represents the multihead attention layer and it takes some vector χϵRⁿ as an input (with all other parameters and inputs constant), and outputs vector χϵRᵐ, then [Handle.MultiHeadAttnBackwardData] computes the result of (∂yᵢ/∂xⱼ)ᵀδₒᵤₜ where δₒᵤₜ is the mx1 gradient of the loss function with respect to multihead attention outputs. The δₒᵤₜ gradient is back propagated through prior layers of the deep learning model. ∂yᵢ/∂xⱼ is the mxn Jacobian matrix of F(x). The input is supplied via the dout argument and gradient results for Q, K, V are written to the dqueries, dkeys, and dvalues buffers.
 // The [Handle.MultiHeadAttnBackwardData] function does not output partial derivatives for residual connections because this result is equal to δₒᵤₜ. If the multihead attention model enables residual connections sourced directly from Q, then the dout tensor needs to be added to dqueries to obtain the correct result of the latter. This operation is demonstrated in the cuDNN multiHeadAttention sample code.
 // The [Handle.MultiHeadAttnBackwardData] function must be invoked after [Handle.MultiHeadAttnForward]. The loWinIdx[], hiWinIdx[], queries, keys, values, weights, and reserveSpace arguments should be the same as in the [Handle.MultiHeadAttnForward] call. devSeqLengthsDQDO[] and devSeqLengthsDKDV[] device arrays should contain the same start and end attention window indices as devSeqLengthsQO[] and devSeqLengthsKV[] arrays in the forward function invocation.
+//
+//   - attnDesc: Input. A previously initialized attention descriptor
+//   - loWinIdx: Input. Two host integer arrays specifying the start and end indices of the attention window for each Q time-step. The start index in K, V sets is inclusive, and the end index is exclusive
+//   - hiWinIdx: Input. Two host integer arrays specifying the start and end indices of the attention window for each Q time-step. The start index in K, V sets is inclusive, and the end index is exclusive
+//   - devSeqLengthsDQDO: Input. Device array containing a copy of the sequence length array from the dqDesc or doDesc sequence data descriptor
+//   - devSeqLengthsDKDV: Input. Device array containing a copy of the sequence length array from the dkDesc or dvDesc sequence data descriptor
+//   - doDesc: Input. Descriptor for the δₒᵤₜ gradients (vectors of partial derivatives of the loss function with respect to the multihead attention outputs)
+//   - dout: Input. Pointer to the δₒᵤₜ gradient data in the device memory
+//   - dqDesc: Input. Descriptor for queries and dqueries sequence data
+//   - dqueries: Output. Device pointer to gradients of the loss function computed with respect to queries vectors
+//   - queries: Input. Pointer to queries data in the device memory. This is the same input as in [Handle.MultiHeadAttnForward]
+//   - dkDesc: Input. Descriptor for keys and dkeys sequence data
+//   - dkeys: Output. Device pointer to gradients of the loss function computed with respect to keys vectors
+//   - keys: Input. Pointer to keys data in the device memory. This is the same input as in [Handle.MultiHeadAttnForward]
+//   - dvDesc: Input. Descriptor for values and dvalues sequence data
+//   - dvalues: Output. Device pointer to gradients of the loss function computed with respect to values vectors
+//   - values: Input. Pointer to values data in the device memory. This is the same input as in [Handle.MultiHeadAttnForward]
+//   - weightSizeInBytes: Input. Size of the weight buffer in bytes where all multihead attention trainable parameters are stored
+//   - weights: Input. Address of the weight buffer in the device memory
+//   - workSpaceSizeInBytes: Input. Size of the workspace buffer in bytes used for temporary API storage
+//   - workSpace: Input/Output. Address of the workspace buffer in the device memory
+//   - reserveSpaceSizeInBytes: Input. Size of the reserve-space buffer in bytes used for data exchange between forward and backward (gradient) API calls
+//   - reserveSpace: Input/Output. Address to the reserve-space buffer in the device memory
 //
 // A nil error means no errors were detected while processing API input arguments and launching GPU kernels.
 //
@@ -1045,6 +1329,24 @@ func (h Handle) MultiHeadAttnBackwardData(attnDesc AttnDescriptor, loWinIdx *int
 // Gradient of the loss function with respect to weights or biases is typically computed over multiple batches. In such a case, partial results computed for each batch should be summed together. The addGrad argument specifies if the gradients from the current batch should be added to previously computed results or the dweights buffer should be overwritten with the new results.
 // The [Handle.MultiHeadAttnBackwardWeights] function should be invoked after [Handle.MultiHeadAttnBackwardData]. The queries, keys, values, weights, and reserveSpace arguments should be the same as in [Handle.MultiHeadAttnForward] and [Handle.MultiHeadAttnBackwardData] calls. The dout argument should be the same as in [Handle.MultiHeadAttnBackwardData].
 //
+//   - attnDesc: Input. A previously initialized attention descriptor
+//   - addGrad: Input. Weight gradient output mode
+//   - qDesc: Input. Descriptor for the query sequence data
+//   - queries: Input. Pointer to queries sequence data in the device memory
+//   - kDesc: Input. Descriptor for the keys sequence data
+//   - keys: Input. Pointer to keys sequence data in the device memory
+//   - vDesc: Input. Descriptor for the values sequence data
+//   - values: Input. Pointer to values sequence data in the device memory
+//   - doDesc: Input. Descriptor for the δₒᵤₜ gradients (vectors of partial derivatives of the loss function with respect to the multihead attention outputs)
+//   - dout: Input. Pointer to the δₒᵤₜ gradient vectors in the device memory
+//   - weightSizeInBytes: Input. Size of the weights and dweights buffers in bytes
+//   - weights: Input. Address of the weight buffer in the device memory
+//   - dweights: Output. Address of the weight gradient buffer in the device memory
+//   - workSpaceSizeInBytes: Input. Size of the workspace buffer in bytes used for temporary API storage
+//   - workSpace: Input/Output. Address of the workspace buffer in the device memory
+//   - reserveSpaceSizeInBytes: Input. Size of the reserve-space buffer in bytes used for data exchange between forward and backward (gradient) API calls
+//   - reserveSpace: Input/Output. Address to the reserve-space buffer in the device memory
+//
 // A nil error means no errors were detected while processing API input arguments and launching GPU kernels.
 //
 // Errors:
@@ -1067,6 +1369,8 @@ func (h Handle) MultiHeadAttnBackwardWeights(attnDesc AttnDescriptor, addGrad Wg
 // The user must allocate weight, work, and reserve space buffer sizes in the GPU memory using cudaMalloc() with the reported buffer sizes. The buffers can be also carved out from a larger chunk of allocated memory but the buffer addresses must be at least 16B aligned.
 // The workspace buffer is used for temporary storage. Its content can be discarded or modified after all GPU kernels launched by the corresponding API complete. The reserve-space buffer is used to transfer intermediate results from [Handle.MultiHeadAttnForward] to [Handle.MultiHeadAttnBackwardData], and from [Handle.MultiHeadAttnBackwardData] to [Handle.MultiHeadAttnBackwardWeights]. The content of the reserve-space buffer cannot be modified until all GPU kernels launched by the above three multihead attention API functions finish.
 // All multihead attention weight and bias tensors are stored in a single weight buffer. For speed optimizations, the cuDNN API may change tensor layouts and their relative locations in the weight buffer based on the provided attention parameters. Use the [Handle.MultiHeadAttnWeights] function to obtain the start address and the shape of each weight or bias tensor.
+//
+//   - attnDesc: Input. Pointer to a previously initialized attention descriptor
 //
 // A nil error means the requested buffer sizes were computed successfully.
 //
@@ -1097,6 +1401,28 @@ func (h Handle) MultiHeadAttnBuffers(attnDesc AttnDescriptor) (int, int, int, er
 // Queries and residuals share the same qDesc descriptor in [Handle.MultiHeadAttnForward]. When residual connections are disabled, the residuals pointer should be NULL. When residual connections are enabled, the vector length in qDesc should match the vector length specified in the oDesc descriptor, so that a vector addition is feasible.
 // The queries, keys, and values pointers are not allowed to be NULL, even when K and V are the same inputs or Q, K, V are the same inputs.
 //
+//   - attnDesc: Input. A previously initialized attention descriptor
+//   - currIdx: Input. Time-step in queries to process. When the currIdx argument is negative, all Q time-steps are processed. When currIdx is zero or positive, the forward response is computed for the selected time-step only. The latter input can be used in inference mode only, to process one time-step while updating the next attention window and Q, R, K, V inputs in-between calls
+//   - loWinIdx: Input. Two host integer arrays specifying the start and end indices of the attention window for each Q time-step. The start index in K, V sets is inclusive, and the end index is exclusive
+//   - hiWinIdx: Input. Two host integer arrays specifying the start and end indices of the attention window for each Q time-step. The start index in K, V sets is inclusive, and the end index is exclusive
+//   - devSeqLengthsQO: Input. Device array specifying sequence lengths of query, residual, and output sequence data
+//   - devSeqLengthsKV: Input. Device array specifying sequence lengths of key and value input data
+//   - qDesc: Input. Descriptor for the query and residual sequence data
+//   - queries: Input. Pointer to queries data in the device memory
+//   - residuals: Input. Pointer to residual data in device memory. Set this argument to NULL if no residual connections are required
+//   - kDesc: Input. Descriptor for the keys sequence data
+//   - keys: Input. Pointer to keys data in the device memory
+//   - vDesc: Input. Descriptor for the values sequence data
+//   - values: Input. Pointer to values data in the device memory
+//   - oDesc: Input. Descriptor for the multihead attention output sequence data
+//   - out: Output. Pointer to device memory where the output response should be written
+//   - weightSizeInBytes: Input. Size of the weight buffer in bytes where all multihead attention trainable parameters are stored
+//   - weights: Input. Pointer to the weight buffer in device memory
+//   - workSpaceSizeInBytes: Input. Size of the workspace buffer in bytes used for temporary API storage
+//   - workSpace: Input/Output. Pointer to the workspace buffer in device memory
+//   - reserveSpaceSizeInBytes: Input. Size of the reserve-space buffer in bytes used for data exchange between forward and backward (gradient) API calls. This parameter should be zero in the inference mode and non-zero in the training mode
+//   - reserveSpace: Input/Output. Pointer to the reserve-space buffer in device memory. This argument should be NULL in inference mode and non-NULL in the training mode
+//
 // A nil error means no errors were detected while processing API input arguments and launching GPU kernels.
 //
 // Errors:
@@ -1117,8 +1443,14 @@ func (h Handle) MultiHeadAttnForward(attnDesc AttnDescriptor, currIdx int32, loW
 //
 // This function obtains the shape of the weight or bias tensor. It also retrieves the start address of tensor data located in the weight buffer. Use the wKind argument to select a particular tensor. For more information, refer to [MultiHeadAttnWeightKind] for the description of the enumerant type.
 // Biases are used in the input and output projections when the CUDNN_ATTN_ENABLE_PROJ_BIASES flag is set in the attention descriptor. Refer to [AttnDescriptor.Set] for the description of flags to control projection biases.
-// When the corresponding weight or bias tensor does not exist, the function writes NULL to the storage location pointed by wAddr and returns zeros in the wDesc tensor descriptor. The return status of the [Handle.MultiHeadAttnWeights] function is [Success] in this case.
+// When the corresponding weight or bias tensor does not exist, the function returns NULL and returns zeros in the wDesc tensor descriptor. The return status of the [Handle.MultiHeadAttnWeights] function is [Success] in this case.
 // The cuDNN multiHeadAttention sample code demonstrates how to access multihead attention weights. Although the buffer with weights and biases should be allocated in the GPU memory, the user can copy it to the host memory and invoke the [Handle.MultiHeadAttnWeights] function with the host weights address to obtain tensor pointers in the host memory. This scheme allows the user to inspect trainable parameters directly in the CPU memory.
+//
+//   - attnDesc: Input. A previously configured attention descriptor
+//   - wKind: Input. Enumerant type to specify which weight or bias tensor should be retrieved
+//   - weightSizeInBytes: Input. Buffer size that stores all multihead attention weights and biases
+//   - weights: Input. Pointer to the weight buffer in the host or device memory
+//   - wDesc: Output. The descriptor specifying weight or bias tensor shape. For weights, the wDesc.dimA[] array has three elements: [nHeads, projected size, original size]. For biases, the wDesc.dimA[] array also has three elements: [nHeads, projected size, 1]. The wDesc.strideA[] array describes how tensor elements are arranged in memory
 //
 // A nil error means the weight tensor descriptor and the address of data in the device memory were successfully retrieved.
 //
@@ -1142,6 +1474,38 @@ func (h Handle) MultiHeadAttnWeights(attnDesc AttnDescriptor, wKind MultiHeadAtt
 // When the tensor layout is NCHW, higher performance can be obtained when HW-packed tensors are used for x, dy, dx.
 // Higher performance for [NormPerChannel] mode can be obtained when the following conditions are true:
 //
+//   - mode: Input. Mode of operation (per-channel or per-activation). For more information, refer to [NormMode]
+//   - normOps: Input. Mode of post-operative. Currently [NormOpsNormActivation] and [NormOpsNormAddActivation] are only supported in the NHWC layout. For more information, refer to [NormOps]. This input can be used to set this function to perform either only the normalization, or normalization followed by activation, or normalization followed by element-wise addition and then activation
+//   - algo: Input. Algorithm to be performed. For more information, refer to [NormAlgo]
+//   - alphaDataDiff: Input. Pointers to scaling factors (in host memory) used to blend the gradient output dx with a prior value in the destination tensor as follows: dstValue = alpha[0]*resultValue + beta[0]*priorDstValue. For more information, refer to Scaling Parameters
+//   - betaDataDiff: Input. Pointers to scaling factors (in host memory) used to blend the gradient output dx with a prior value in the destination tensor as follows: dstValue = alpha[0]*resultValue + beta[0]*priorDstValue. For more information, refer to Scaling Parameters
+//   - alphaParamDiff: Input. Pointers to scaling factors (in host memory) used to blend the gradient outputs dNormScaleData and dNormBiasData with prior values in the destination tensor as follows: dstValue = alpha[0]*resultValue + beta[0]*priorDstValue. For more information, refer to Scaling Parameters
+//   - betaParamDiff: Input. Pointers to scaling factors (in host memory) used to blend the gradient outputs dNormScaleData and dNormBiasData with prior values in the destination tensor as follows: dstValue = alpha[0]*resultValue + beta[0]*priorDstValue. For more information, refer to Scaling Parameters
+//   - xDesc: Input. Tensor descriptors and pointers in the device memory for the layer’s x data, backpropagated gradient input dy, the original forward output y data. yDesc and yData are not needed if normOps is set to [NormOpsNorm], users may pass NULL. For more information, refer to [TensorDescriptor]
+//   - xData: Input. Tensor descriptors and pointers in the device memory for the layer’s x data, backpropagated gradient input dy, the original forward output y data. yDesc and yData are not needed if normOps is set to [NormOpsNorm], users may pass NULL. For more information, refer to [TensorDescriptor]
+//   - yDesc: Input. Tensor descriptors and pointers in the device memory for the layer’s x data, backpropagated gradient input dy, the original forward output y data. yDesc and yData are not needed if normOps is set to [NormOpsNorm], users may pass NULL. For more information, refer to [TensorDescriptor]
+//   - yData: Input. Tensor descriptors and pointers in the device memory for the layer’s x data, backpropagated gradient input dy, the original forward output y data. yDesc and yData are not needed if normOps is set to [NormOpsNorm], users may pass NULL. For more information, refer to [TensorDescriptor]
+//   - dyDesc: Input. Tensor descriptors and pointers in the device memory for the layer’s x data, backpropagated gradient input dy, the original forward output y data. yDesc and yData are not needed if normOps is set to [NormOpsNorm], users may pass NULL. For more information, refer to [TensorDescriptor]
+//   - dyData: Input. Tensor descriptors and pointers in the device memory for the layer’s x data, backpropagated gradient input dy, the original forward output y data. yDesc and yData are not needed if normOps is set to [NormOpsNorm], users may pass NULL. For more information, refer to [TensorDescriptor]
+//   - dzDesc: Input. Tensor descriptors and pointers in the device memory for the computed gradient output dz and dx. dzDesc is not needed when normOps is [NormOpsNorm] or [NormOpsNormActivation], users may pass NULL. For more information, refer to [TensorDescriptor]
+//   - dzData: Output. Tensor descriptors and pointers in the device memory for the computed gradient output dz and dx. *dzData is not needed when normOps is [NormOpsNorm] or [NormOpsNormActivation], users may pass NULL. For more information, refer to [TensorDescriptor]
+//   - dxDesc: Input. Tensor descriptors and pointers in the device memory for the computed gradient output dz and dx. dzDesc is not needed when normOps is [NormOpsNorm] or [NormOpsNormActivation], users may pass NULL. For more information, refer to [TensorDescriptor]
+//   - dxData: Output. Tensor descriptors and pointers in the device memory for the computed gradient output dz and dx. *dzData is not needed when normOps is [NormOpsNorm] or [NormOpsNormActivation], users may pass NULL. For more information, refer to [TensorDescriptor]
+//   - dNormScaleBiasDesc: Input. Shared tensor descriptor for the following six tensors: normScaleData, normBiasData, dNormScaleData, and dNormBiasData. The dimensions for this tensor descriptor are dependent on normalization mode. The data type of this tensor descriptor must be float for FP16 and FP32 input tensors and double for FP64 input tensors. For more information, refer to [TensorDescriptor]
+//   - normScaleData: Input. Pointer in the device memory for the normalization scale parameter (in the Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift paper, the quantity scale is referred to as gamma)
+//   - normBiasData: Input. Pointers in the device memory for the normalization bias parameter (in the Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift paper, bias is referred to as beta). This parameter is used only when activation should be performed
+//   - dNormScaleData: Output. Pointers in the device memory for the gradients of normScaleData and normBiasData, respectively
+//   - dNormBiasData: Output. Pointers in the device memory for the gradients of normScaleData and normBiasData, respectively
+//   - epsilon: Input. Epsilon value used in normalization formula. Its value should be equal to or greater than zero. The same epsilon value should be used in forward and backward functions
+//   - normMeanVarDesc: Input. Shared tensor descriptor for the following tensors: savedMean and savedInvVariance. The dimensions for this tensor descriptor are dependent on normalization mode. The data type of this tensor descriptor must be float for FP16 and FP32 input tensors and double for FP64 input tensors. For more information, refer to [TensorDescriptor]
+//   - savedMean: Input. Optional cache parameters containing saved intermediate results computed during the forward pass. For this to work correctly, the layer’s x and normScaleData, normBiasData data has to remain unchanged until this backward function is called. Note that both these parameters can be NULL but only at the same time. It is recommended to use this cache since the memory overhead is relatively small
+//   - savedInvVariance: Input. Optional cache parameters containing saved intermediate results computed during the forward pass. For this to work correctly, the layer’s x and normScaleData, normBiasData data has to remain unchanged until this backward function is called. Note that both these parameters can be NULL but only at the same time. It is recommended to use this cache since the memory overhead is relatively small
+//   - activationDesc: Input. Descriptor for the activation operation. When the normOps input is set to either [NormOpsNormActivation] or [NormOpsNormAddActivation] then this activation is used, otherwise the user may pass NULL
+//   - workSpace: Input. Pointer to the GPU workspace
+//   - workSpaceSizeInBytes: Input. The size of the workspace. It must be large enough to trigger the fast NHWC semi-persistent kernel by this function
+//   - reserveSpace: Input. Pointer to the GPU workspace for the reserveSpace
+//   - reserveSpaceSizeInBytes: Input. The size of the reserveSpace. It must be equal or larger than the amount required by [Handle.NormalizationTrainingReserveSpaceSize]
+//
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: Any of the pointers alphaDataDiff, betaDataDiff, alphaParamDiff, betaParamDiff, xData, dyData, dxData, normScaleData, dNormScaleData, and dNormBiasData is NULL. The number of xDesc, yDesc, or dxDesc tensor descriptor dimensions is not within the range of [4,5] (only 4D and 5D tensors are supported). dNormScaleBiasDesc dimensions not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for per-channel, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. Exactly one of savedMean, savedInvVariance pointers is NULL. epsilon value is less than zero. Dimensions or data types mismatch for any pair of xDesc, dyDesc, dxDesc, dNormScaleBiasDesc, or normMeanVarDesc.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
@@ -1156,6 +1520,18 @@ func (h Handle) NormalizationBackward(mode NormMode, normOps NormOps, algo NormA
 // NormalizationBackwardWorkspaceSize returns the amount of GPU memory workspace the user should allocate to be able to call [Handle.NormalizationBackward] function for the specified normOps and algo input setting.
 //
 // The workspace allocated will then be passed to the function [Handle.NormalizationBackward].
+//
+//   - mode: Input. Mode of operation (per-channel or per-activation). For more information, refer to [NormMode]
+//   - normOps: Input. Mode of post-operative. Currently [NormOpsNormActivation] and [NormOpsNormAddActivation] are only supported in the NHWC layout. For more information, refer to [NormOps]. This input can be used to set this function to perform either only the normalization, or normalization followed by activation, or normalization followed by element-wise addition and then activation
+//   - algo: Input. Algorithm to be performed. For more information, refer to [NormAlgo]
+//   - xDesc: Input. Tensor descriptors and pointers in the device memory for the layer’s x data, back propagated differential dy (inputs), the optional y input data, the optional dz output, and the dx output, which is the resulting differential with respect to x. For more information, refer to [TensorDescriptor]
+//   - yDesc: Input. Tensor descriptors and pointers in the device memory for the layer’s x data, back propagated differential dy (inputs), the optional y input data, the optional dz output, and the dx output, which is the resulting differential with respect to x. For more information, refer to [TensorDescriptor]
+//   - dyDesc: Input. Tensor descriptors and pointers in the device memory for the layer’s x data, back propagated differential dy (inputs), the optional y input data, the optional dz output, and the dx output, which is the resulting differential with respect to x. For more information, refer to [TensorDescriptor]
+//   - dzDesc: Input. Tensor descriptors and pointers in the device memory for the layer’s x data, back propagated differential dy (inputs), the optional y input data, the optional dz output, and the dx output, which is the resulting differential with respect to x. For more information, refer to [TensorDescriptor]
+//   - dxDesc: Input. Tensor descriptors and pointers in the device memory for the layer’s x data, back propagated differential dy (inputs), the optional y input data, the optional dz output, and the dx output, which is the resulting differential with respect to x. For more information, refer to [TensorDescriptor]
+//   - dNormScaleBiasDesc: Input. Shared tensor descriptor for the following four tensors: normScaleData, normBiasData, dNormScaleData, dNormBiasData. The dimensions for this tensor descriptor are dependent on normalization mode. Note that the data type of this tensor descriptor must be float for FP16 and FP32 input tensors, and double for FP64 input tensors
+//   - activationDesc: Input. Descriptor for the activation operation. When the normOps input is set to either [NormOpsNormActivation] or [NormOpsNormAddActivation], then this activation is used, otherwise the user may pass NULL
+//   - normMeanVarDesc: Input. Shared tensor descriptor for the following tensors: savedMean and savedInvVariance. The dimensions for this tensor descriptor are dependent on normalization mode. Note that the data type of this tensor descriptor must be float for FP16 and FP32 input tensors, and double for FP64 input tensors
 //
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: Number of xDesc, yDesc, or dxDesc tensor descriptor dimensions is not within the range of [4,5] (only 4D and 5D tensors are supported). dNormScaleBiasDesc dimensions not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for per-channel, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. Dimensions or data types mismatch for any pair of xDesc, dyDesc, or dxDesc.
@@ -1221,6 +1597,33 @@ func (h Handle) NormalizationForwardInference(mode NormMode, normOps NormOps, al
 // Only 4D and 5D tensors are supported. The epsilon value has to be the same during the training, the backpropagation, and the inference.
 // When the tensor layout is NCHW, higher performance can be obtained when HW-packed tensors are used for xData, yData.
 //
+//   - mode: Input. Mode of operation (per-channel or per-activation). For more information, refer to [NormMode]
+//   - normOps: Input. Mode of post-operative. Currently [NormOpsNormActivation] and [NormOpsNormAddActivation] are only supported in the NHWC layout. For more information, refer to [NormOps]. This input can be used to set this function to perform either only the normalization, or normalization followed by activation, or normalization followed by element-wise addition and then activation
+//   - algo: Input. Algorithm to be performed. For more information, refer to [NormAlgo]
+//   - alpha: Input. Pointers to scaling factors (in host memory) used to blend the layer output value with prior value in the destination tensor as follows: dstValue = alpha[0]*resultValue + beta[0]*priorDstValue. For more information, refer to Scaling Parameters
+//   - beta: Input. Pointers to scaling factors (in host memory) used to blend the layer output value with prior value in the destination tensor as follows: dstValue = alpha[0]*resultValue + beta[0]*priorDstValue. For more information, refer to Scaling Parameters
+//   - xDesc: Input. Handles to the previously initialized tensor descriptors
+//   - xData: Input. Data pointer to GPU memory associated with the tensor descriptor xDesc, for the layer’s x input data
+//   - normScaleBiasDesc: Input. Tensor descriptors and pointers in device memory for the normalization scale and bias parameters (in the Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift paper, bias is referred to as beta and scale as gamma). The dimensions for the tensor descriptor are dependent on the normalization mode
+//   - normScale: Input. Tensor descriptors and pointers in device memory for the normalization scale and bias parameters (in the Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift paper, bias is referred to as beta and scale as gamma). The dimensions for the tensor descriptor are dependent on the normalization mode
+//   - normBias: Input. Tensor descriptors and pointers in device memory for the normalization scale and bias parameters (in the Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift paper, bias is referred to as beta and scale as gamma). The dimensions for the tensor descriptor are dependent on the normalization mode
+//   - exponentialAverageFactor: Input. Factor used in the moving average computation as follows: runningMean = runningMean*(1-factor) + newMean*factor. Use a factor=1/(1+n) at N-th call to the function to get Cumulative Moving Average (CMA) behavior such that: CMA[n] = (x[1]+...+x[n])/n. This is proved below:
+//   - normMeanVarDesc: Input. Tensor descriptor used for following tensors: resultRunningMean, resultRunningVariance, resultSaveMean, resultSaveInvVariance
+//   - resultRunningMean: Input/Output. Pointers to the running mean and running variance data. Both these pointers can be NULL but only at the same time. The value stored in resultRunningVariance (or passed as an input in inference mode) is the sample variance and is the moving average of variance[x] where the variance is computed either over batch or spatial+batch dimensions depending on the mode. If these pointers are not NULL, the tensors should be initialized to some reasonable values or to 0
+//   - resultRunningVariance: Input/Output. Pointers to the running mean and running variance data. Both these pointers can be NULL but only at the same time. The value stored in resultRunningVariance (or passed as an input in inference mode) is the sample variance and is the moving average of variance[x] where the variance is computed either over batch or spatial+batch dimensions depending on the mode. If these pointers are not NULL, the tensors should be initialized to some reasonable values or to 0
+//   - epsilon: Input. Epsilon value used in the normalization formula. Its value should be equal to or greater than zero
+//   - resultSaveMean: Output. Optional cache parameters containing saved intermediate results computed during the forward pass. For this to work correctly, the layer’s x and normScale, normBias data has to remain unchanged until this backward function is called. Note that both these parameters can be NULL but only at the same time. It is recommended to use this cache since the memory overhead is relatively small
+//   - resultSaveInvVariance: Output. Optional cache parameters containing saved intermediate results computed during the forward pass. For this to work correctly, the layer’s x and normScale, normBias data has to remain unchanged until this backward function is called. Note that both these parameters can be NULL but only at the same time. It is recommended to use this cache since the memory overhead is relatively small
+//   - activationDesc: Input. The tensor descriptor for the activation operation. When the normOps input is set to either [NormOpsNormActivation] or [NormOpsNormAddActivation] then this activation is used, otherwise the user may pass NULL
+//   - zDesc: Input. Tensor descriptors and pointers in device memory for residual addition to the result of the normalization operation, prior to the activation. zDesc and *zData are optional and are only used when normOps is [NormOpsNormAddActivation], otherwise the user may pass NULL. When in use, z should have exactly the same dimension as xData and the final output yData. For more information, refer to [TensorDescriptor]
+//   - zData: Input. Tensor descriptors and pointers in device memory for residual addition to the result of the normalization operation, prior to the activation. zDesc and *zData are optional and are only used when normOps is [NormOpsNormAddActivation], otherwise the user may pass NULL. When in use, z should have exactly the same dimension as xData and the final output yData. For more information, refer to [TensorDescriptor]
+//   - yDesc: Input. Handles to the previously initialized tensor descriptors
+//   - yData: Output. Data pointer to GPU memory associated with the tensor descriptor yDesc, for the y output of the normalization layer
+//   - workspace: Input. *workspace is a pointer to the GPU workspace, and workSpaceSizeInBytes is the size of the workspace. When *workspace is not NULL and *workSpaceSizeInBytes is large enough, and the tensor layout is NHWC and the data type configuration is supported, then this function will trigger a semi-persistent NHWC kernel for normalization. The workspace is not required to be clean. Also, the workspace does not need to remain unchanged between the forward and backward passes
+//   - workSpaceSizeInBytes: Input. *workspace is a pointer to the GPU workspace, and workSpaceSizeInBytes is the size of the workspace. When *workspace is not NULL and *workSpaceSizeInBytes is large enough, and the tensor layout is NHWC and the data type configuration is supported, then this function will trigger a semi-persistent NHWC kernel for normalization. The workspace is not required to be clean. Also, the workspace does not need to remain unchanged between the forward and backward passes
+//   - reserveSpace: Input. Pointer to the GPU workspace for the reserveSpace
+//   - reserveSpaceSizeInBytes: Input. The size of the reserveSpace. Must be equal or larger than the amount required by [Handle.NormalizationTrainingReserveSpaceSize]
+//
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: One of the pointers alpha, beta, xData, yData, normScale, and normBias is NULL. The number of xDesc or yDesc tensor descriptor dimensions is not within the [4,5] range (only 4D and 5D tensors are supported). normScaleBiasDesc dimensions are not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for per-channel mode, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. Exactly one of resultSaveMean, resultSaveInvVariance pointers are NULL. Exactly one of resultRunningMean, resultRunningInvVariance pointers are NULL. epsilon value is less than zero. Dimensions or data types mismatch for xDesc or yDesc.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
@@ -1236,6 +1639,16 @@ func (h Handle) NormalizationForwardTraining(mode NormMode, normOps NormOps, alg
 //
 // The workspace allocated should then be passed by the user to the function [Handle.NormalizationForwardTraining].
 //
+//   - mode: Input. Mode of operation (per-channel or per-activation). For more information, refer to [NormMode]
+//   - normOps: Input. Mode of post-operative. Currently [NormOpsNormActivation] and [NormOpsNormAddActivation] are only supported in the NHWC layout. For more information, refer to [NormOps]. This input can be used to set this function to perform either only the normalization, or normalization followed by activation, or normalization followed by element-wise addition and then activation
+//   - algo: Input. Algorithm to be performed. For more information, refer to [NormAlgo]
+//   - xDesc: Input. Tensor descriptors and pointers in the device memory for the layer’s x data, back propagated differential dy (inputs), the optional y input data, the optional dz output, and the dx output, which is the resulting differential with respect to x. For more information, refer to [TensorDescriptor]
+//   - zDesc: Input. Tensor descriptors and pointers in the device memory for the layer’s x data, back propagated differential dy (inputs), the optional y input data, the optional dz output, and the dx output, which is the resulting differential with respect to x. For more information, refer to [TensorDescriptor]
+//   - yDesc: Input. Tensor descriptors and pointers in the device memory for the layer’s x data, back propagated differential dy (inputs), the optional y input data, the optional dz output, and the dx output, which is the resulting differential with respect to x. For more information, refer to [TensorDescriptor]
+//   - normScaleBiasDesc: Input. Shared tensor descriptor for the following four tensors: normScaleData and normBiasData. The dimensions for this tensor descriptor are dependent on normalization mode. Note that the data type of this tensor descriptor must be float for FP16 and FP32 input tensors, and double for FP64 input tensors
+//   - activationDesc: Input. Descriptor for the activation operation. When the normOps input is set to either [NormOpsNormActivation] or [NormOpsNormAddActivation], then this activation is used, otherwise the user may pass NULL
+//   - normMeanVarDesc: Input. Shared tensor descriptor for the following tensors: savedMean and savedInvVariance. The dimensions for this tensor descriptor are dependent on normalization mode. Note that the data type of this tensor descriptor must be float for FP16 and FP32 input tensors, and double for FP64 input tensors
+//
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: Number of xDesc, yDesc, or zDesc tensor descriptor dimensions is not within the range of [4,5] (only 4D and 5D tensors are supported). normScaleBiasDesc dimensions not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for per-channel, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. Dimensions or data types mismatch for any pair of xDesc or yDesc.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
@@ -1250,6 +1663,12 @@ func (h Handle) NormalizationForwardTrainingWorkspaceSize(mode NormMode, normOps
 // NormalizationTrainingReserveSpaceSize returns the amount of reserve GPU memory workspace the user should allocate for the normalization operation, for the specified normOps input setting.
 //
 // In contrast to the workspace, the reserved space should be preserved between the forward and backward calls, and the data should not be altered.
+//
+//   - mode: Input. Mode of operation (per-channel or per-activation). For more information, refer to [NormMode]
+//   - normOps: Input. Mode of post-operative. Currently [NormOpsNormActivation] and [NormOpsNormAddActivation] are only supported in the NHWC layout. For more information, refer to [NormOps]. This input can be used to set this function to perform either only the normalization, or normalization followed by activation, or normalization followed by element-wise addition and then activation
+//   - algo: Input. Algorithm to be performed. For more information, refer to [NormAlgo]
+//   - activationDesc: Input. Descriptor for the activation operation. When the normOps input is set to either [NormOpsNormActivation] or [NormOpsNormAddActivation], then this activation is used, otherwise the user may pass NULL
+//   - xDesc: Input. Tensor descriptors for the layer’s x data. For more information, refer to [TensorDescriptor]
 //
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: The xDesc tensor descriptor dimension is not within the [4,5] range (only 4D and 5D tensors are supported).
@@ -1378,6 +1797,9 @@ func (h Handle) PoolingForward(poolingDesc PoolingDescriptor, alpha unsafe.Point
 // The remote error status reported in rstatus can be set to: [Success], [ErrRuntimeInProgress], or [ErrRuntimeFpOverflow]. The remote kernel error is automatically cleared by [Handle.QueryRuntimeError].
 // The [Handle.QueryRuntimeError] function should be used in conjunction with [Handle.BatchNormalizationForwardTraining] and [Handle.BatchNormalizationBackward] when the [BatchNormMode] argument is [BatchnormSpatialPersistent].
 //
+//   - mode: Input. Remote error query mode
+//   - tag: Input/Output. Currently, this argument should be NULL
+//
 // A nil error means no errors detected ( rstatus holds a valid value).
 //
 // Errors:
@@ -1407,6 +1829,28 @@ func (h Handle) QueryRuntimeError(mode ErrQueryMode, tag *RuntimeTag) (Result, e
 // The [Handle.RNNBackwardData] function does not verify that sequence lengths stored in devSeqLengths in GPU memory are the same as in xDesc and yDesc descriptors in CPU memory. Sequence length arrays from xDesc and yDesc descriptors are checked for consistency, however.
 // The [Handle.RNNBackwardData] function must be called after [Handle.RNNForward]. The [Handle.RNNForward] function should be invoked with the fwdMode argument of type [ForwardMode] set to [FwdModeTraining].
 //
+//   - rnnDesc: Input. A previously initialized RNN descriptor
+//   - devSeqLengths: Input. A copy of seqLengthArray from xDesc or yDesc RNN data descriptors. The devSeqLengths array must be stored in GPU memory as it is accessed asynchronously by GPU kernels, possibly after the [Handle.RNNBackwardData] function exists. In cuDNN 8.9.1 and later versions, devSeqLengths should be NULL
+//   - yDesc: Input. A previously initialized descriptor corresponding to the RNN model primary output. The dataType, layout, maxSeqLength, batchSize, and seqLengthArray need to match that of xDesc
+//   - y: Input. Data pointers to GPU buffers holding the RNN model primary output and gradient deltas (gradient of the loss function with respect to y). The y output should be produced by the preceding [Handle.RNNForward] call. The y and dy vectors are expected to be laid out in memory according to the layout specified by yDesc. The elements in the tensor (including elements in padding vectors) must be densely packed. The y and dy arguments cannot be NULL
+//   - dy: Input. Data pointers to GPU buffers holding the RNN model primary output and gradient deltas (gradient of the loss function with respect to y). The y output should be produced by the preceding [Handle.RNNForward] call. The y and dy vectors are expected to be laid out in memory according to the layout specified by yDesc. The elements in the tensor (including elements in padding vectors) must be densely packed. The y and dy arguments cannot be NULL
+//   - xDesc: Input. A previously initialized RNN data descriptor corresponding to the gradient of the loss function with respect to the RNN primary model input. The dataType, layout, maxSeqLength, batchSize, and seqLengthArray must match that of yDesc. The parameter vectorSize must match the inputSize argument passed to the [RNNDescriptor.Set] function
+//   - dx: Output. Data pointer to GPU memory where back-propagated gradients of the loss function with respect to the RNN primary input x should be stored. The vectors are expected to be arranged in memory according to the layout specified by xDesc. The elements in the tensor (including padding vectors) must be densely packed. This argument cannot be NULL
+//   - hDesc: Input. A tensor descriptor describing the initial RNN hidden state hx and gradients of the loss function with respect to the initial of the final hidden state. Hidden state data and the corresponding gradients are fully packed. The first dimension of the tensor depends on the dirMode argument passed to the [RNNDescriptor.Set] function. If dirMode is [Unidirectional], then the first dimension should match the numLayers argument passed to [RNNDescriptor.Set]. If dirMode is [Bidirectional], then the first dimension should be double the numLayers argument passed to [RNNDescriptor.Set]. The second dimension must match the batchSize parameter described in xDesc. The third dimension depends on whether RNN mode is [Lstm] and whether the LSTM projection is enabled. Specifically: If RNN mode is [Lstm] and LSTM projection is enabled, the third dimension must match the projSize argument. Otherwise, the third dimension must match the hiddenSize argument
+//   - hx: Input. Addresses of GPU buffers with the RNN initial hidden state hx and gradient deltas dhy. Data dimensions are described by the hDesc tensor descriptor. If a NULL pointer is passed in hx or dhy arguments, the corresponding buffer is assumed to contain all zeros
+//   - dhy: Input. Addresses of GPU buffers with the RNN initial hidden state hx and gradient deltas dhy. Data dimensions are described by the hDesc tensor descriptor. If a NULL pointer is passed in hx or dhy arguments, the corresponding buffer is assumed to contain all zeros
+//   - dhx: Output. Pointer to the GPU buffer where first-order derivatives corresponding to initial hidden state variables should be stored. Data dimensions are described by the hDesc tensor descriptor. If a NULL pointer is assigned to dhx, the back-propagated derivatives are not saved
+//   - cDesc: Input. For LSTM networks only. A tensor descriptor describing the initial cell state cx and gradients of the loss function with respect to the initial of the final cell state. Cell state data are fully packed. The first dimension of the tensor depends on the dirMode argument passed to the [RNNDescriptor.Set] call. If dirMode is [Unidirectional], then the first dimension should match the numLayers argument passed to [RNNDescriptor.Set]. If dirMode is [Bidirectional], then the first dimension should be double the numLayers argument passed to [RNNDescriptor.Set]. The second tensor dimension must match the batchSize parameter in xDesc. The third dimension must match the hiddenSize argument passed to the [RNNDescriptor.Set] call
+//   - cx: Input. For LSTM networks only. Addresses of GPU buffers with the initial LSTM state data and gradient deltas dcy. Data dimensions are described by the cDesc tensor descriptor. If a NULL pointer is passed in cx or dcy arguments, the corresponding buffer is assumed to contain all zeros
+//   - dcy: Input. For LSTM networks only. Addresses of GPU buffers with the initial LSTM state data and gradient deltas dcy. Data dimensions are described by the cDesc tensor descriptor. If a NULL pointer is passed in cx or dcy arguments, the corresponding buffer is assumed to contain all zeros
+//   - dcx: Output. For LSTM networks only. Pointer to the GPU buffer where first-order derivatives corresponding to initial LSTM state variables should be stored. Data dimensions are described by the cDesc tensor descriptor. If a NULL pointer is assigned to dcx, the back-propagated derivatives are not saved
+//   - weightSpaceSize: Input. Specifies the size in bytes of the provided weight space buffer
+//   - weightSpace: Input. Address of the weight space buffer in GPU memory
+//   - workSpaceSize: Input. Specifies the size in bytes of the provided workspace buffer
+//   - workSpace: Input/Output. Address of the workspace buffer in GPU memory to store temporary data
+//   - reserveSpaceSize: Input. Specifies the size in bytes of the reserve-space buffer
+//   - reserveSpace: Input/Output. Address of the reserve-space buffer in GPU memory
+//
 // A nil error means no errors were detected while processing API input arguments and launching GPU kernels.
 //
 // Errors:
@@ -1428,6 +1872,22 @@ func (h Handle) RNNBackwardData(rnnDesc RNNDescriptor, devSeqLengths driver.Devi
 // Gradient of the loss function with respect to weights and biases is typically computed over multiple mini-batches. In such a case, partial results computed for each mini-batch should be aggregated. The addGrad argument specifies if gradients from the current mini-batch should be added to previously computed results ( [WgradModeAdd]) or the dweightSpace buffer should be overwritten with the new results ( [WgradModeSet]). Currently, the [Handle.RNNBackwardWeights] function supports the [WgradModeAdd] mode only so the dweightSpace buffer should be zeroed by the user before invoking the routine for the first time.
 // The same sequence lengths must be specified in the xDesc descriptor and in the device array devSeqLengths. Starting in cuDNN 8.9.1, the devSeqLengths parameter is no longer required and can be set to NULL. The variable sequence length array is transferred automatically to GPU memory by the [Handle.RNNBackwardWeights] function.
 // The [Handle.RNNBackwardWeights] function should be invoked after [Handle.RNNBackwardData].
+//
+//   - rnnDesc: Input. A previously initialized RNN descriptor
+//   - addGrad: Input. Weight gradient output mode. For more details, refer to the description of the [WgradMode] enumerated type. Currently, only the [WgradModeAdd] mode is supported by the [Handle.RNNBackwardWeights] function
+//   - devSeqLengths: Input. A copy of seqLengthArray from the xDesc RNN data descriptor. The devSeqLengths array must be stored in GPU memory as it is accessed asynchronously by GPU kernels, possibly after the [Handle.RNNBackwardWeights] function exists. In cuDNN 8.9.1 and later versions, devSeqLengths should be NULL
+//   - xDesc: Input. A previously initialized descriptor corresponding to the RNN model input data. This is the same RNN data descriptor as used in the preceding [Handle.RNNForward] and [Handle.RNNBackwardData] calls
+//   - x: Input. Pointer to the GPU buffer with the primary RNN input. The same buffer address x should be provided in prior [Handle.RNNForward] and [Handle.RNNBackwardData] calls
+//   - hDesc: Input. A tensor descriptor describing the initial RNN hidden state. Hidden state data are fully packed. This is the same tensor descriptor as used in prior [Handle.RNNForward] and [Handle.RNNBackwardData] calls
+//   - hx: Input. Pointer to the GPU buffer with the RNN initial hidden state. The same buffer address hx should be provided in prior [Handle.RNNForward] and [Handle.RNNBackwardData] calls
+//   - yDesc: Input. A previously initialized descriptor corresponding to the RNN model output data. This is the same RNN data descriptor as used in prior [Handle.RNNForward] and [Handle.RNNBackwardData] calls
+//   - y: Output. Pointer to the GPU buffer with the primary RNN output as generated by the prior [Handle.RNNForward] call. Data in the y buffer are described by the yDesc descriptor. Elements in the y tensor (including elements in padding vectors) must be densely packed
+//   - weightSpaceSize: Input. Specifies the size in bytes of the provided weight space buffer
+//   - dweightSpace: Output. Address of the weight space buffer in GPU memory
+//   - workSpaceSize: Input. Specifies the size in bytes of the provided workspace buffer
+//   - workSpace: Input/Output. Address of the workspace buffer in GPU memory to store temporary data
+//   - reserveSpaceSize: Input. Specifies the size in bytes of the reserve-space buffer
+//   - reserveSpace: Input/Output. Address of the reserve-space buffer in GPU memory
 //
 // A nil error means no errors were detected while processing API input arguments and launching GPU kernels.
 //
@@ -1451,6 +1911,26 @@ func (h Handle) RNNBackwardWeights(rnnDesc RNNDescriptor, addGrad WgradMode, dev
 // When the fwdMode parameter is set to [FwdModeTraining], the [Handle.RNNForward] function stores intermediate data required to compute first order derivatives in the reserve space buffer. Work and reserve space buffer sizes should be computed by the [Handle.RNNTempSpaceSizes] function with the same fwdMode setting as used in the [Handle.RNNForward] call.
 // The same layout type must be specified in xDesc and yDesc descriptors. The same sequence lengths must be configured in xDesc, yDesc and in the device array devSeqLengths. Starting in cuDNN 8.9.1, the devSeqLengths parameter is no longer required and can be set to NULL. The variable sequence length array is transferred automatically to GPU memory by the [Handle.RNNForward] function.
 // The [Handle.RNNForward] function does not verify that sequence lengths stored in devSeqLengths in GPU memory are the same as in xDesc and yDesc descriptors in CPU memory. Sequence length arrays from xDesc and yDesc descriptors are checked for consistency, however.
+//
+//   - rnnDesc: Input. A previously initialized RNN descriptor
+//   - fwdMode: Input. Specifies inference or training mode ( [FwdModeInference] and [FwdModeTraining]). In the training mode, additional data is stored in the reserve space buffer. This information is used in the backward pass to compute derivatives
+//   - devSeqLengths: Input. A copy of seqLengthArray from xDesc or yDesc RNN data descriptor. The devSeqLengths array must be stored in GPU memory as it is accessed asynchronously by GPU kernels, possibly after the [Handle.RNNForward] function exists. In cuDNN 8.9.1 and later versions, devSeqLengths should be NULL
+//   - xDesc: Input. A previously initialized descriptor corresponding to the RNN model primary input. The dataType, layout, maxSeqLength, batchSize, and seqLengthArray must match that of yDesc. The parameter vectorSize must match the inputSize argument passed to the [RNNDescriptor.Set] function
+//   - x: Input. Data pointer to the GPU memory associated with the RNN data descriptor xDesc. The vectors are expected to be arranged in memory according to the layout specified by xDesc. The elements in the tensor (including padding vectors) must be densely packed
+//   - yDesc: Input. A previously initialized RNN data descriptor. The dataType, layout, maxSeqLength, batchSize, and seqLengthArray must match that of xDesc. The parameter vectorSize depends on whether LSTM projection is enabled and whether the network is bidirectional. Specifically: For unidirectional models, the parameter vectorSize must match the hiddenSize argument passed to [RNNDescriptor.Set]. If the LSTM projection is enabled, the vectorSize must be the same as the projSize argument passed to [RNNDescriptor.Set]. For bidirectional models, if the RNN cellMode is [Lstm] and the projection feature is enabled, the parameter vectorSize must be 2x the projSize argument passed to [RNNDescriptor.Set]. Otherwise, it should be 2x the hiddenSize value
+//   - y: Output. Data pointer to the GPU memory associated with the RNN data descriptor yDesc. The vectors are expected to be laid out in memory according to the layout specified by yDesc. The elements in the tensor (including elements in the padding vector) must be densely packed, and no strides are supported
+//   - hDesc: Input. A tensor descriptor describing the initial or final hidden state of RNN. Hidden state data are fully packed. The first dimension of the tensor depends on the dirMode argument passed to the [RNNDescriptor.Set] function. If dirMode is [Unidirectional], then the first dimension should match the numLayers argument passed to [RNNDescriptor.Set]. If dirMode is [Bidirectional], then the first dimension should be double the numLayers argument passed to [RNNDescriptor.Set]. The second dimension must match the batchSize parameter described in xDesc. The third dimension depends on whether RNN mode is [Lstm] and whether the LSTM projection is enabled. Specifically: If RNN mode is [Lstm] and LSTM projection is enabled, the third dimension must match the projSize argument. Otherwise, the third dimension must match the hiddenSize argument passed to the [RNNDescriptor.Set] call used to initialize rnnDesc
+//   - hx: Input. Pointer to the GPU buffer with the RNN initial hidden state. Data dimensions are described by the hDesc tensor descriptor. If a NULL pointer is passed, the initial hidden state of the network will be initialized to zero
+//   - hy: Output. Pointer to the GPU buffer where the final RNN hidden state should be stored. Data dimensions are described by the hDesc tensor descriptor. If a NULL pointer is passed, the final hidden state of the network will not be saved
+//   - cDesc: Input. For LSTM networks only. A tensor descriptor describing the initial or final cell state for LSTM networks only. Cell state data are fully packed. The first dimension of the tensor depends on the dirMode argument passed to the [RNNDescriptor.Set] call. If dirMode is [Unidirectional] the first dimension should match the numLayers argument passed to [RNNDescriptor.Set]. If dirMode is [Bidirectional] the first dimension should match double the numLayers argument passed to [RNNDescriptor.Set]. The second tensor dimension must match the batchSize parameter in xDesc. The third dimension must match the hiddenSize argument passed to the [RNNDescriptor.Set] call
+//   - cx: Input. For LSTM networks only. Pointer to the GPU buffer with the initial LSTM state data. Data dimensions are described by the cDesc tensor descriptor. If a NULL pointer is passed, the initial cell state of the network will be initialized to zero
+//   - cy: Output. For LSTM networks only. Pointer to the GPU buffer where final LSTM state data should be stored. Data dimensions are described by the cDesc tensor descriptor. If a NULL pointer is passed, the final LSTM cell state will not be saved
+//   - weightSpaceSize: Input. Specifies the size in bytes of the provided weight space buffer
+//   - weightSpace: Input. Address of the weight space buffer in GPU memory
+//   - workSpaceSize: Input. Specifies the size in bytes of the provided workspace buffer
+//   - workSpace: Input/Output. Address of the workspace buffer in GPU memory to store temporary data
+//   - reserveSpaceSize: Input. Specifies the size in bytes of the reserve-space buffer
+//   - reserveSpace: Input/Output. Address of the reserve-space buffer in GPU memory
 //
 // A nil error means no errors were detected while processing API input arguments and launching GPU kernels.
 //
@@ -1486,6 +1966,14 @@ func (h Handle) RNNTempSpaceSizes(rnnDesc RNNDescriptor, fwdMode ForwardMode, xD
 
 // RNNWeightParams is used to obtain the start address and shape of every RNN weight matrix and bias vector in each pseudo-layer within the recurrent neural network model.
 //
+//   - rnnDesc: Input. A previously initialized RNN descriptor
+//   - pseudoLayer: Input. The pseudo-layer to query. In unidirectional RNNs, a pseudo-layer is the same as a physical layer ( pseudoLayer=0 is the RNN input layer, pseudoLayer=1 is the first hidden layer). In bidirectional RNNs, there are twice as many pseudo-layers in comparison to physical layers: pseudoLayer=0 refers to the forward direction sub-layer of the physical input layer pseudoLayer=1 refers to the backward direction sub-layer of the physical input layer pseudoLayer=2 is the forward direction sub-layer of the first hidden layer, and so on
+//   - weightSpaceSize: Input. Address of the weight space buffer. Starting from cuDNN version 9.1, this parameter can be NULL. This allows you to retrieve weight/bias offsets instead of the actual pointers within the buffer. For best performance, the recommended alignment of the weight space buffer should be 256 B or the same as returned by cudaMalloc()
+//   - weightSpace: Input. Pointer to the weight space buffer
+//   - linLayerID: Input. Weight matrix or bias vector linear ID index. If cellMode in rnnDesc was set to [RnnRelu] or [RnnTanh]: Value 0 references the weight matrix or bias vector used in conjunction with the input from the previous layer or input to the RNN model. Value 1 references the weight matrix or bias vector used in conjunction with the hidden state from the previous time step or the initial hidden state. If cellMode in rnnDesc was set to [Lstm]: Values 0, 1, 2, and 3 reference weight matrices or bias vectors used in conjunction with the input from the previous layer or input to the RNN model. Values 4, 5, 6, and 7 reference weight matrices or bias vectors used in conjunction with the hidden state from the previous time step or the initial hidden state. Value 8 corresponds to the projection matrix, if enabled (there is no bias in this operation). Values and their LSTM gates: If cellMode in rnnDesc was set to [Gru]: Values 0, 1, and 2 reference weight matrices or bias vectors used in conjunction with the input from the previous layer or input to the RNN model. Values 3, 4, and 5 reference weight matrices or bias vectors used in conjunction with the hidden state from the previous time step or the initial hidden state. Values and their GRU gates: For more information on modes and bias modes, refer to [RNNMode]
+//   - mDesc: Output. Handle to a previously created tensor descriptor. The shape of the corresponding weight matrix is returned in this descriptor in the following format: dimA[3] = {1, rows, cols}. The reported number of tensor dimensions is zero when the weight matrix does not exist. This situation occurs for input GEMM matrices of the first layer when [SkipInput] is selected or for the LSTM projection matrix when the feature is disabled
+//   - bDesc: Output. Handle to a previously created tensor descriptor. The shape of the corresponding bias vector is returned in this descriptor in the following format: dimA[3] = {1, rows, 1}. The reported number of tensor dimensions is zero when the bias vector does not exist
+//
 // A nil error means the query was completed successfully.
 //
 // Errors:
@@ -1501,6 +1989,8 @@ func (h Handle) RNNWeightParams(rnnDesc RNNDescriptor, pseudoLayer int32, weight
 // RNNWeightSpaceSize reports the required size of the weight space buffer in bytes.
 //
 // The weight space buffer holds all RNN weight matrices and bias vectors.
+//
+//   - rnnDesc: Input. A previously initialized RNN descriptor
 //
 // Errors:
 //   - [ErrBadParam]: An invalid input argument was encountered. For example, any input argument was NULL.
@@ -1521,6 +2011,18 @@ func (h Handle) RNNWeightSpaceSize(rnnDesc RNNDescriptor) (int, error) {
 // The HALF and INT8 data types may be mixed with the FLOAT data types. In these cases, the computation enum of reduceTensorDesc is required to be of type FLOAT.
 // Up to dimension 8, all tensor formats are supported. Beyond those dimensions, this routine is not supported.
 //
+//   - reduceTensorDesc: Input. Handle to a previously initialized reduce tensor descriptor
+//   - indices: Output. Handle to a previously allocated space for writing indices
+//   - indicesSizeInBytes: Input. Size of the above previously allocated space
+//   - workspace: Input. Handle to a previously allocated space for the reduction implementation
+//   - workspaceSizeInBytes: Input. Size of the above previously allocated space
+//   - alpha: Input. Pointers to scaling factors (in host memory) used to blend the source value with prior value in the destination tensor as follows: dstValue = alpha[0]*resultValue + beta[0]*priorDstValue. For more information, refer to Scaling Parameters
+//   - aDesc: Input. Handle to a previously initialized tensor descriptor
+//   - a: Input. Pointer to data of the tensor described by the aDesc descriptor
+//   - beta: Input. Pointers to scaling factors (in host memory) used to blend the source value with prior value in the destination tensor as follows: dstValue = alpha[0]*resultValue + beta[0]*priorDstValue. For more information, refer to Scaling Parameters
+//   - cDesc: Input. Handle to a previously initialized tensor descriptor
+//   - c: Input/Output. Pointer to data of the tensor described by the cDesc descriptor
+//
 // Errors:
 //   - CUDNN_INVALID_VALUE: The allocations for the indices or workspace are insufficient.
 //   - [ErrBadParam]: The corresponding dimensions of the input and output tensors all match, or the conditions in the above paragraphs are unmet.
@@ -1536,6 +2038,9 @@ func (h Handle) ReduceTensor(reduceTensorDesc ReduceTensorDescriptor, indices dr
 
 // ReductionIndicesSize is a helper function to return the minimum size of the index space to be passed to the reduction given the input and output tensors.
 //
+//   - aDesc: Input. Pointer to the input tensor descriptor
+//   - cDesc: Input. Pointer to the output tensor descriptor
+//
 // A nil error means the index space size is returned successfully.
 //
 // Deprecated: This function is deprecated.
@@ -1546,6 +2051,9 @@ func (h Handle) ReductionIndicesSize(reduceTensorDesc ReduceTensorDescriptor, aD
 }
 
 // ReductionWorkspaceSize is a helper function to return the minimum size of the workspace to be passed to the reduction given the input and output tensors.
+//
+//   - aDesc: Input. Pointer to the input tensor descriptor
+//   - cDesc: Input. Pointer to the output tensor descriptor
 //
 // A nil error means the workspace size is returned successfully.
 //

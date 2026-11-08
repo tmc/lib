@@ -3,15 +3,18 @@
 package driver
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -186,6 +189,7 @@ func loadLocked(path string) error {
 // path it was opened from. An explicit path wins; otherwise it checks the
 // library path environment variable, then platform-specific default names.
 func openLibrary(path string) (uintptr, string, error) {
+	pkgConfigDiagnostic = ""
 	if path == "" {
 		path = os.Getenv("CUDA_LIB_PATH")
 	}
@@ -205,6 +209,13 @@ func openLibrary(path string) (uintptr, string, error) {
 		}
 		attempts = append(attempts, LibraryAttempt{Name: name, Err: err})
 	}
+	for _, name := range pkgConfigLibraryPaths(names) {
+		h, err := openDynamicLibrary(name)
+		if err == nil {
+			return h, name, nil
+		}
+		attempts = append(attempts, LibraryAttempt{Name: name, Err: err})
+	}
 	return 0, "", newLibraryError("", attempts)
 }
 
@@ -216,8 +227,8 @@ type LibraryAttempt struct {
 
 // LibraryError reports that libcuda could not be opened. Attempts lists
 // every name tried in order. Path is set when an explicit path, from Load or
-// CUDA_LIB_PATH, was requested and failed. Hint, when non-empty, says where
-// pkg-config believes the library is installed.
+// CUDA_LIB_PATH, was requested and failed. Hint reports pkg-config discovery
+// results and query failures, when discovery ran.
 type LibraryError struct {
 	Library  string
 	Env      string
@@ -271,25 +282,212 @@ func newLibraryError(path string, attempts []LibraryAttempt) *LibraryError {
 	return &LibraryError{Library: "libcuda", Env: "CUDA_LIB_PATH", Path: path, Attempts: attempts, Hint: pkgConfigHint()}
 }
 
-// pkgConfigHint asks pkg-config where the library is installed so that a
-// load failure can say so. It runs only after every dlopen attempt has
-// failed, never chooses the library, and is silent when pkg-config is
-// absent or does not know the package.
-func pkgConfigHint() string {
-	const pkg = "cuda"
-	exe, err := exec.LookPath("pkg-config")
-	if err != nil {
-		return ""
+var pkgConfigDiagnostic string
+
+func pkgConfigHint() string { return pkgConfigDiagnostic }
+func pkgConfigLibraryPaths(names []string) []string {
+	return pkgConfigPaths(names, pkgConfigLibraryDirectories())
+}
+func pkgConfigLibraryDirectories() []string {
+	dirs, hint := pkgConfigDirectories([]string{"cuda"})
+	pkgConfigDiagnostic = hint
+	return dirs
+}
+
+// pkgConfigOutput bounds both output and execution of a metadata query.
+type pkgConfigOutput struct {
+	data []byte
+	err  error
+	stop func()
+}
+
+func (b *pkgConfigOutput) Write(p []byte) (int, error) {
+	if len(p) > (1<<20)-len(b.data) {
+		b.err = fmt.Errorf("pkg-config output exceeds 1 MiB")
+		if b.stop != nil {
+			b.stop()
+		}
+		return 0, b.err
 	}
-	out, err := exec.Command(exe, "--variable=libdir", pkg).Output()
-	if err != nil {
-		return ""
+	b.data = append(b.data, p...)
+	return len(p), nil
+}
+
+func pkgConfigQuery(ctx context.Context, command string, env []string, args ...string) (string, error) {
+	if command == "" {
+		command = os.Getenv("PKG_CONFIG")
 	}
-	dir := strings.TrimSpace(string(out))
-	if dir == "" {
-		return ""
+	if command == "" {
+		command = "pkg-config"
 	}
-	return "pkg-config reports " + pkg + " in " + dir
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, command, args...)
+	cmd.Env = env
+	cmd.WaitDelay = 100 * time.Millisecond
+	var out, stderr pkgConfigOutput
+	out.stop = func() { _ = cmd.Process.Kill() }
+	stderr.stop = out.stop
+	cmd.Stdout, cmd.Stderr = &out, &stderr
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		} else if out.err != nil {
+			err = out.err
+		} else if stderr.err != nil {
+			err = stderr.err
+		}
+		return "", fmt.Errorf("pkg-config %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(stderr.data)))
+	}
+	return strings.TrimRight(string(out.data), "\r\n"), nil
+}
+
+// pkgConfigSplit decodes shell-style words without evaluating them.
+func pkgConfigSplit(s string) ([]string, error) {
+	var words []string
+	var word strings.Builder
+	var quote rune
+	escaped, started := false, false
+	for _, r := range s {
+		if escaped {
+			if quote == '"' && r != '\\' && r != '"' && r != '$' && r != '`' && r != '\n' {
+				word.WriteRune('\\')
+			}
+			if r != '\n' {
+				word.WriteRune(r)
+			}
+			escaped = false
+			started = true
+			continue
+		}
+		if r == '\\' && quote != '\'' {
+			escaped = true
+			started = true
+			continue
+		}
+		if quote != 0 {
+			if r == quote {
+				quote = 0
+			} else {
+				word.WriteRune(r)
+			}
+			continue
+		}
+		switch r {
+		case '\'', '"':
+			quote = r
+			started = true
+		case ' ', '\t', '\r', '\n':
+			if started {
+				words = append(words, word.String())
+				word.Reset()
+				started = false
+			}
+		default:
+			word.WriteRune(r)
+			started = true
+		}
+	}
+	if escaped || quote != 0 {
+		return nil, fmt.Errorf("unterminated pkg-config argument")
+	}
+	if started {
+		words = append(words, word.String())
+	}
+	return words, nil
+}
+
+func pkgConfigValidate(packages []string) error {
+	for _, pkg := range packages {
+		if pkg == "" || pkg[0] == '-' {
+			return fmt.Errorf("invalid pkg-config module %q", pkg)
+		}
+		for _, r := range pkg {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("._+-", r)) {
+				return fmt.Errorf("invalid pkg-config module %q", pkg)
+			}
+		}
+	}
+	return nil
+}
+
+// pkgConfigDirectories finds absolute search directories, without interpreting
+// linker library names or changing the process's loader search path.
+func pkgConfigDirectories(packages []string) ([]string, string) {
+	if len(packages) == 0 {
+		return nil, ""
+	}
+	if err := pkgConfigValidate(packages); err != nil {
+		return nil, err.Error()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	var dirs, diagnostics []string
+	seen := make(map[string]bool)
+	add := func(dir string) {
+		if !filepath.IsAbs(dir) {
+			return
+		}
+		dir = filepath.Clean(dir)
+		if !seen[dir] {
+			seen[dir] = true
+			dirs = append(dirs, dir)
+		}
+	}
+	for _, pkg := range packages {
+		if ctx.Err() != nil {
+			diagnostics = append(diagnostics, ctx.Err().Error())
+			break
+		}
+		dir, err := pkgConfigQuery(ctx, "", nil, "--variable=libdir", pkg)
+		if err != nil {
+			diagnostics = append(diagnostics, err.Error())
+		} else if dir != "" {
+			add(dir)
+		}
+		out, err := pkgConfigQuery(ctx, "", nil, "--libs-only-L", pkg)
+		if err != nil {
+			diagnostics = append(diagnostics, err.Error())
+			continue
+		}
+		flags, err := pkgConfigSplit(out)
+		if err != nil {
+			diagnostics = append(diagnostics, err.Error())
+			continue
+		}
+		for i := 0; i < len(flags); i++ {
+			if flags[i] == "-L" && i+1 < len(flags) {
+				i++
+				add(flags[i])
+			} else if strings.HasPrefix(flags[i], "-L") {
+				add(strings.TrimPrefix(flags[i], "-L"))
+			}
+		}
+	}
+	hint := ""
+	if len(dirs) > 0 {
+		hint = "pkg-config reports " + strings.Join(packages, ", ") + " in " + strings.Join(dirs, ", ")
+	}
+	if len(diagnostics) > 0 {
+		if hint != "" {
+			hint += "; "
+		}
+		hint += strings.Join(diagnostics, "; ")
+	}
+	return dirs, hint
+}
+
+func pkgConfigPaths(names, dirs []string) []string {
+	var paths []string
+	for _, dir := range dirs {
+		for _, name := range names {
+			if name != filepath.Base(name) {
+				continue
+			}
+			paths = append(paths, filepath.Join(dir, name))
+		}
+	}
+	return paths
 }
 
 // libraryNames returns the platform-specific shared library names to try.
@@ -1687,8 +1885,10 @@ func HasCtxAttach() bool {
 	return Has("cuCtxAttach")
 }
 
-// HasCtxCreate reports whether cuCtxCreate bound, through any of
-// cuCtxCreate_v4, cuCtxCreate_v2. BoundSymbol reports which.
+// HasCtxCreate reports whether cuCtxCreate resolved in the loaded library.
+//
+// It resolves as the first of cuCtxCreate_v4, cuCtxCreate_v2 that the
+// library exports. [BoundSymbol] reports which.
 func HasCtxCreate() bool {
 	return BoundSymbol("cuCtxCreate") != ""
 }
@@ -2058,9 +2258,10 @@ func HasEventDestroy() bool {
 	return Has("cuEventDestroy_v2")
 }
 
-// HasEventElapsedTime reports whether cuEventElapsedTime bound, through
-// any of cuEventElapsedTime_v2, cuEventElapsedTime. BoundSymbol reports
-// which.
+// HasEventElapsedTime reports whether cuEventElapsedTime resolved in the loaded library.
+//
+// It resolves as the first of cuEventElapsedTime_v2, cuEventElapsedTime
+// that the library exports. [BoundSymbol] reports which.
 func HasEventElapsedTime() bool {
 	return BoundSymbol("cuEventElapsedTime") != ""
 }
@@ -2190,9 +2391,11 @@ func HasGraphAddChildGraphNode() bool {
 	return Has("cuGraphAddChildGraphNode")
 }
 
-// HasGraphAddDependencies reports whether cuGraphAddDependencies bound,
-// through any of cuGraphAddDependencies_v2, cuGraphAddDependencies.
-// BoundSymbol reports which.
+// HasGraphAddDependencies reports whether cuGraphAddDependencies resolved in the loaded library.
+//
+// It resolves as the first of cuGraphAddDependencies_v2,
+// cuGraphAddDependencies that the library exports. [BoundSymbol] reports
+// which.
 func HasGraphAddDependencies() bool {
 	return BoundSymbol("cuGraphAddDependencies") != ""
 }
@@ -2257,9 +2460,10 @@ func HasGraphAddMemsetNode() bool {
 	return Has("cuGraphAddMemsetNode")
 }
 
-// HasGraphAddNode reports whether cuGraphAddNode bound, through any of
-// cuGraphAddNode_v3, cuGraphAddNode_v2, cuGraphAddNode. BoundSymbol
-// reports which.
+// HasGraphAddNode reports whether cuGraphAddNode resolved in the loaded library.
+//
+// It resolves as the first of cuGraphAddNode_v3, cuGraphAddNode_v2,
+// cuGraphAddNode that the library exports. [BoundSymbol] reports which.
 func HasGraphAddNode() bool {
 	return BoundSymbol("cuGraphAddNode") != ""
 }
@@ -2434,8 +2638,10 @@ func HasGraphExternalSemaphoresWaitNodeSetParams() bool {
 	return Has("cuGraphExternalSemaphoresWaitNodeSetParams")
 }
 
-// HasGraphGetEdges reports whether cuGraphGetEdges bound, through any of
-// cuGraphGetEdges_v2, cuGraphGetEdges. BoundSymbol reports which.
+// HasGraphGetEdges reports whether cuGraphGetEdges resolved in the loaded library.
+//
+// It resolves as the first of cuGraphGetEdges_v2, cuGraphGetEdges that the
+// library exports. [BoundSymbol] reports which.
 func HasGraphGetEdges() bool {
 	return BoundSymbol("cuGraphGetEdges") != ""
 }
@@ -2550,9 +2756,11 @@ func HasGraphNodeGetContainingGraph() bool {
 	return Has("cuGraphNodeGetContainingGraph")
 }
 
-// HasGraphNodeGetDependencies reports whether cuGraphNodeGetDependencies
-// bound, through any of cuGraphNodeGetDependencies_v2,
-// cuGraphNodeGetDependencies. BoundSymbol reports which.
+// HasGraphNodeGetDependencies reports whether cuGraphNodeGetDependencies resolved in the loaded library.
+//
+// It resolves as the first of cuGraphNodeGetDependencies_v2,
+// cuGraphNodeGetDependencies that the library exports. [BoundSymbol]
+// reports which.
 func HasGraphNodeGetDependencies() bool {
 	return BoundSymbol("cuGraphNodeGetDependencies") != ""
 }
@@ -2562,10 +2770,11 @@ func HasGraphNodeGetDependenciesV2() bool {
 	return Has("cuGraphNodeGetDependencies_v2")
 }
 
-// HasGraphNodeGetDependentNodes reports whether
-// cuGraphNodeGetDependentNodes bound, through any of
-// cuGraphNodeGetDependentNodes_v2, cuGraphNodeGetDependentNodes.
-// BoundSymbol reports which.
+// HasGraphNodeGetDependentNodes reports whether cuGraphNodeGetDependentNodes resolved in the loaded library.
+//
+// It resolves as the first of cuGraphNodeGetDependentNodes_v2,
+// cuGraphNodeGetDependentNodes that the library exports. [BoundSymbol]
+// reports which.
 func HasGraphNodeGetDependentNodes() bool {
 	return BoundSymbol("cuGraphNodeGetDependentNodes") != ""
 }
@@ -2605,9 +2814,11 @@ func HasGraphNodeSetEnabled() bool {
 	return Has("cuGraphNodeSetEnabled")
 }
 
-// HasGraphNodeSetParams reports whether cuGraphNodeSetParams bound,
-// through any of cuGraphNodeSetParams_v2, cuGraphNodeSetParams.
-// BoundSymbol reports which.
+// HasGraphNodeSetParams reports whether cuGraphNodeSetParams resolved in the loaded library.
+//
+// It resolves as the first of cuGraphNodeSetParams_v2,
+// cuGraphNodeSetParams that the library exports. [BoundSymbol] reports
+// which.
 func HasGraphNodeSetParams() bool {
 	return BoundSymbol("cuGraphNodeSetParams") != ""
 }
@@ -2627,9 +2838,11 @@ func HasGraphReleaseUserObject() bool {
 	return Has("cuGraphReleaseUserObject")
 }
 
-// HasGraphRemoveDependencies reports whether cuGraphRemoveDependencies
-// bound, through any of cuGraphRemoveDependencies_v2,
-// cuGraphRemoveDependencies. BoundSymbol reports which.
+// HasGraphRemoveDependencies reports whether cuGraphRemoveDependencies resolved in the loaded library.
+//
+// It resolves as the first of cuGraphRemoveDependencies_v2,
+// cuGraphRemoveDependencies that the library exports. [BoundSymbol]
+// reports which.
 func HasGraphRemoveDependencies() bool {
 	return BoundSymbol("cuGraphRemoveDependencies") != ""
 }
@@ -3749,9 +3962,11 @@ func HasStreamGetAttribute() bool {
 	return Has("cuStreamGetAttribute")
 }
 
-// HasStreamGetCaptureInfo reports whether cuStreamGetCaptureInfo bound,
-// through any of cuStreamGetCaptureInfo_v3, cuStreamGetCaptureInfo_v2.
-// BoundSymbol reports which.
+// HasStreamGetCaptureInfo reports whether cuStreamGetCaptureInfo resolved in the loaded library.
+//
+// It resolves as the first of cuStreamGetCaptureInfo_v3,
+// cuStreamGetCaptureInfo_v2 that the library exports. [BoundSymbol]
+// reports which.
 func HasStreamGetCaptureInfo() bool {
 	return BoundSymbol("cuStreamGetCaptureInfo") != ""
 }
@@ -3821,10 +4036,11 @@ func HasStreamSynchronize() bool {
 	return Has("cuStreamSynchronize")
 }
 
-// HasStreamUpdateCaptureDependencies reports whether
-// cuStreamUpdateCaptureDependencies bound, through any of
-// cuStreamUpdateCaptureDependencies_v2, cuStreamUpdateCaptureDependencies.
-// BoundSymbol reports which.
+// HasStreamUpdateCaptureDependencies reports whether cuStreamUpdateCaptureDependencies resolved in the loaded library.
+//
+// It resolves as the first of cuStreamUpdateCaptureDependencies_v2,
+// cuStreamUpdateCaptureDependencies that the library exports.
+// [BoundSymbol] reports which.
 func HasStreamUpdateCaptureDependencies() bool {
 	return BoundSymbol("cuStreamUpdateCaptureDependencies") != ""
 }

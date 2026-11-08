@@ -776,7 +776,7 @@ func commAbort(comm Comm) error {
 	return toError(fncommAbort(comm), "ncclCommAbort")
 }
 
-// commCount returns in count the number of ranks in the NCCL communicator comm.
+// commCount returns the number of ranks in the NCCL communicator comm.
 //
 // Wraps ncclCommCount.
 func commCount(comm Comm) (int32, error) {
@@ -795,7 +795,7 @@ func commCount(comm Comm) (int32, error) {
 
 var slotCommCount outSlot[int32]
 
-// commCuDevice returns in device the CUDA device associated with the NCCL communicator comm.
+// commCuDevice returns the CUDA device associated with the NCCL communicator comm.
 //
 // Wraps ncclCommCuDevice.
 func commCuDevice(comm Comm) (int32, error) {
@@ -998,7 +998,7 @@ var slotCommInitRankScalable outSlot[Comm]
 
 // commMemStats queries communicator memory statistics.
 //
-// The stat parameter selects which statistic to retrieve, and the result is written to *value. See [CommMemStat] for the list of available statistics.
+// The stat parameter selects which statistic to retrieve, and the result is returned. See [CommMemStat] for the list of available statistics.
 //
 // Wraps ncclCommMemStats.
 func commMemStats(comm Comm, stat CommMemStat) (uint64, error) {
@@ -1109,7 +1109,7 @@ func commSuspend(comm Comm, flags int32) error {
 	return toError(fncommSuspend(comm, flags), "ncclCommSuspend")
 }
 
-// commUserRank returns in rank the rank of the caller in the NCCL communicator comm.
+// commUserRank returns the rank of the caller in the NCCL communicator comm.
 //
 // Wraps ncclCommUserRank.
 func commUserRank(comm Comm) (int32, error) {
@@ -1216,7 +1216,7 @@ var slotGetUniqueId outSlot[UniqueId]
 
 // GetVersion returns the version number of the currently linked NCCL library.
 //
-// The NCCL version number is returned in version and encoded as an integer which includes the NCCL_MAJOR, NCCL_MINOR and NCCL_PATCH levels. The version number returned will be the same as the NCCL_VERSION_CODE defined in nccl.h. NCCL version numbers can be compared using the supplied macro NCCL_VERSION as NCCL_VERSION(MAJOR,MINOR,PATCH)
+// The NCCL version number is returned and encoded as an integer which includes the NCCL_MAJOR, NCCL_MINOR and NCCL_PATCH levels. The version number returned will be the same as the NCCL_VERSION_CODE defined in nccl.h. NCCL version numbers can be compared using the supplied macro NCCL_VERSION as NCCL_VERSION(MAJOR,MINOR,PATCH)
 //
 // Wraps ncclGetVersion.
 func GetVersion() (int32, error) {
@@ -1301,9 +1301,9 @@ func MemFree(ptr driver.DevicePtr) error {
 	return toError(fnMemFree(uintptr(ptr)), "ncclMemFree")
 }
 
-// ParamBind looks up the parameter identified by key and stores a handle to it in *out.
+// ParamBind looks up the parameter identified by key and returns a handle to it.
 //
-// The returned handle is owned by the parameter system and must not be freed by the caller. If key does not match any registered parameter, the function returns an ncclInvalidArgument error and *out is left unmodified.
+// The returned handle is owned by the parameter system and must not be freed by the caller. If key does not match any registered parameter, the function returns an ncclInvalidArgument error and the result is left unmodified.
 // key is the canonical name of the parameter (typically the corresponding environment variable name).
 //
 // Wraps ncclParamBind.
@@ -1362,7 +1362,7 @@ func paramGet(h ParamHandle, out unsafe.Pointer, maxLen int32, len_ *int32) erro
 
 // ParamGetAllParameterKeys returns a pointer to the internal table of all registered parameter keys.
 //
-// *table is set to an array of const char* pointers, one per registered parameter, and *tableLen is set to the number of entries. The table and the strings it contains are owned by the parameter system. Both are valid until the next call to [ParamGetAllParameterKeys] on the same thread. The keys in the returned table are not sorted.
+// The result is an array of const char* pointers, one per registered parameter, and the length of the result is the number of entries. The table and the strings it contains are owned by the parameter system. Both are valid until the next call to [ParamGetAllParameterKeys] on the same thread. The keys in the returned table are not sorted.
 // This function returns parameters published in Environment Variables by default. Setting [ParamDumpAll] to true forces this function to return all parameters.
 //
 // Wraps ncclParamGetAllParameterKeys.
@@ -1387,7 +1387,7 @@ func ParamGetAllParameterKeys() ([]string, error) {
 	return strs, nil
 }
 
-// paramGetI16 reads the value of the parameter bound to h as the type T and stores it in *out.
+// paramGetI16 reads the value of the parameter bound to h as the type T and returns it.
 //
 // Returns ncclInvalidArgument if the parameter value cannot be converted to the requested type. These functions will also return ncclInvalidArgument if h or out is NULL.
 // This function family comes in all combinations of signed (I) and unsigned (U) for 8-, 16-, 32-, and 64-bit integers.
@@ -1409,7 +1409,7 @@ func paramGetI16(h ParamHandle) (int16, error) {
 
 var slotParamGetI16 outSlot[int16]
 
-// paramGetI32 reads the value of the parameter bound to h as the type T and stores it in *out.
+// paramGetI32 reads the value of the parameter bound to h as the type T and returns it.
 //
 // Returns ncclInvalidArgument if the parameter value cannot be converted to the requested type. These functions will also return ncclInvalidArgument if h or out is NULL.
 // This function family comes in all combinations of signed (I) and unsigned (U) for 8-, 16-, 32-, and 64-bit integers.
@@ -1431,7 +1431,7 @@ func paramGetI32(h ParamHandle) (int32, error) {
 
 var slotParamGetI32 outSlot[int32]
 
-// paramGetI64 reads the value of the parameter bound to h as the type T and stores it in *out.
+// paramGetI64 reads the value of the parameter bound to h as the type T and returns it.
 //
 // Returns ncclInvalidArgument if the parameter value cannot be converted to the requested type. These functions will also return ncclInvalidArgument if h or out is NULL.
 // This function family comes in all combinations of signed (I) and unsigned (U) for 8-, 16-, 32-, and 64-bit integers.
@@ -1453,7 +1453,7 @@ func paramGetI64(h ParamHandle) (int64, error) {
 
 var slotParamGetI64 outSlot[int64]
 
-// paramGetI8 reads the value of the parameter bound to h as the type T and stores it in *out.
+// paramGetI8 reads the value of the parameter bound to h as the type T and returns it.
 //
 // Returns ncclInvalidArgument if the parameter value cannot be converted to the requested type. These functions will also return ncclInvalidArgument if h or out is NULL.
 // This function family comes in all combinations of signed (I) and unsigned (U) for 8-, 16-, 32-, and 64-bit integers.
@@ -1477,7 +1477,7 @@ var slotParamGetI8 outSlot[int8]
 
 // ParamGetParameter looks up the parameter identified by key and returns its value as a null-terminated string.
 //
-// The pointer written to *value is owned by the parameter system and is valid until the next call to [ParamGetParameter] on the same thread. valueLen receives the length of the string in bytes, excluding the null terminator. Returns ncclInvalidArgument if key is not found.
+// The pointer returned is owned by the parameter system and is valid until the next call to [ParamGetParameter] on the same thread. valueLen receives the length of the string in bytes, excluding the null terminator. Returns ncclInvalidArgument if key is not found.
 //
 // Wraps ncclParamGetParameter.
 func ParamGetParameter(key string) (string, error) {
@@ -1497,7 +1497,7 @@ func ParamGetParameter(key string) (string, error) {
 
 // paramGetStr returns a C-style string representation of the parameter bound to h.
 //
-// The pointer written to *out is owned by the parameter system and is valid until the next call to [ParamHandle.Str] on the same thread. Callers that need to retain the value across calls must copy it.
+// The pointer returned is owned by the parameter system and is valid until the next call to [ParamHandle.Str] on the same thread. Callers that need to retain the value across calls must copy it.
 //
 // Wraps ncclParamGetStr.
 func paramGetStr(h ParamHandle) (string, error) {
@@ -1513,7 +1513,7 @@ func paramGetStr(h ParamHandle) (string, error) {
 	return goString(out), nil
 }
 
-// paramGetU16 reads the value of the parameter bound to h as the type T and stores it in *out.
+// paramGetU16 reads the value of the parameter bound to h as the type T and returns it.
 //
 // Returns ncclInvalidArgument if the parameter value cannot be converted to the requested type. These functions will also return ncclInvalidArgument if h or out is NULL.
 // This function family comes in all combinations of signed (I) and unsigned (U) for 8-, 16-, 32-, and 64-bit integers.
@@ -1535,7 +1535,7 @@ func paramGetU16(h ParamHandle) (uint16, error) {
 
 var slotParamGetU16 outSlot[uint16]
 
-// paramGetU32 reads the value of the parameter bound to h as the type T and stores it in *out.
+// paramGetU32 reads the value of the parameter bound to h as the type T and returns it.
 //
 // Returns ncclInvalidArgument if the parameter value cannot be converted to the requested type. These functions will also return ncclInvalidArgument if h or out is NULL.
 // This function family comes in all combinations of signed (I) and unsigned (U) for 8-, 16-, 32-, and 64-bit integers.
@@ -1557,7 +1557,7 @@ func paramGetU32(h ParamHandle) (uint32, error) {
 
 var slotParamGetU32 outSlot[uint32]
 
-// paramGetU64 reads the value of the parameter bound to h as the type T and stores it in *out.
+// paramGetU64 reads the value of the parameter bound to h as the type T and returns it.
 //
 // Returns ncclInvalidArgument if the parameter value cannot be converted to the requested type. These functions will also return ncclInvalidArgument if h or out is NULL.
 // This function family comes in all combinations of signed (I) and unsigned (U) for 8-, 16-, 32-, and 64-bit integers.
@@ -1579,7 +1579,7 @@ func paramGetU64(h ParamHandle) (uint64, error) {
 
 var slotParamGetU64 outSlot[uint64]
 
-// paramGetU8 reads the value of the parameter bound to h as the type T and stores it in *out.
+// paramGetU8 reads the value of the parameter bound to h as the type T and returns it.
 //
 // Returns ncclInvalidArgument if the parameter value cannot be converted to the requested type. These functions will also return ncclInvalidArgument if h or out is NULL.
 // This function family comes in all combinations of signed (I) and unsigned (U) for 8-, 16-, 32-, and 64-bit integers.
@@ -1635,7 +1635,7 @@ func recv(recvbuff driver.DevicePtr, count uint, datatype DataType, peer int32, 
 
 // redOpCreatePreMulSum creates a new reduction operator which pre-multiplies input values by a given scalar locally before reducing them with peer values via summation.
 //
-// Both the input values and the scalar are of type datatype. For use only with collectives launched against comm and datatype. The residence argument indicates whether the memory pointed to by scalar should be dereferenced immediately by the host before this function returns (ncclScalarHostImmediate), or by the device during execution of the reduction collective (ncclScalarDevice). Upon return, the newly created operator’s handle is stored in op.
+// Both the input values and the scalar are of type datatype. For use only with collectives launched against comm and datatype. The residence argument indicates whether the memory pointed to by scalar should be dereferenced immediately by the host before this function returns (ncclScalarHostImmediate), or by the device during execution of the reduction collective (ncclScalarDevice). Upon return, the newly created operator’s handle is returned.
 //
 // Wraps ncclRedOpCreatePreMulSum.
 func redOpCreatePreMulSum(scalar Buffer, datatype DataType, residence ScalarResidence, comm Comm) (RedOp, error) {

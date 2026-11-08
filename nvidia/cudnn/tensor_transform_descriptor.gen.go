@@ -31,6 +31,8 @@ func (t TensorTransformDescriptor) Destroy() error { return (&t).Close() }
 //
 // This function returns the values stored in a previously initialized tensor transform descriptor.
 //
+//   - nbDimsRequested: Input. The number of dimensions to consider. For more information, refer to Tensor Descriptor
+//
 // A nil error means the results were obtained successfully.
 //
 // Errors:
@@ -47,6 +49,9 @@ func (t TensorTransformDescriptor) Get(nbDimsRequested int) (TensorTransformConf
 //
 // This function initializes and returns a destination tensor descriptor destDesc for tensor transform operations. The initialization is done with the desired parameters described in the transform descriptor [TensorDescriptor].
 // The returned Tensor descriptor will be packed.
+//
+//   - srcDesc: Input. Handle to a previously initialized tensor descriptor
+//   - destDesc: Output. Handle of the tensor descriptor that will be initialized and returned
 //
 // A nil error means the tensor descriptor was initialized successfully.
 //

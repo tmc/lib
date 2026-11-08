@@ -55,7 +55,7 @@ func (g GreenCtx) DevResource(type_ DevResourceType) (DevResource, error) {
 
 // Id returns the unique Id associated with the green context supplied.
 //
-// Returns in greenCtxId the unique Id which is associated with a given green context. The Id is unique for the life of the program for this instance of CUDA. If green context is supplied as NULL and the current context is set to a green context, the Id of the current green context is returned.
+// Returns the unique Id which is associated with a given green context. The Id is unique for the life of the program for this instance of CUDA. If green context is supplied as NULL and the current context is set to a green context, the Id of the current green context is returned.
 //
 // See also: [NewGreenCtx], [GreenCtx.Close], [Context.Id]
 //
@@ -95,7 +95,7 @@ func (g GreenCtx) RecordEvent(hEvent Event) error {
 
 // StreamCreate creates a stream for use in the green context.
 //
-// Creates a stream for use in the specified green context greenCtx and returns a handle in phStream. The stream can be destroyed by calling [Stream.Close]. Note that the API ignores the context that is current to the calling thread and creates a stream in the specified green context greenCtx.
+// Creates a stream for use in the specified green context greenCtx and returns a handle. The stream can be destroyed by calling [Stream.Close]. Note that the API ignores the context that is current to the calling thread and creates a stream in the specified green context greenCtx.
 // The supported values for flags are:
 //   - [StreamNonBlocking]: This must be specified. It indicates that work running in the created stream may run concurrently with work in the default stream, and that the created stream should perform no implicit synchronization with the default stream.
 //

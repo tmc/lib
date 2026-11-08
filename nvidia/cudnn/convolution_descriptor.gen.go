@@ -34,6 +34,9 @@ func (c ConvolutionDescriptor) Destroy() error { return (&c).Close() }
 // This function returns the dimensions of the resulting 4D tensor of a 2D convolution, given the convolution descriptor, the input tensor descriptor and the filter descriptor. This function can help to set up the output tensor and allocate the proper amount of memory prior to launching the actual convolution.
 // Each dimension h and w of the output images is computed as follows:
 //
+//   - inputTensorDesc: Input. Handle to a previously initialized tensor descriptor
+//   - filterDesc: Input. Handle to a previously initialized filter descriptor
+//
 // Errors:
 //   - [ErrBadParam]: One or more of the descriptors has not been created correctly or there is a mismatch between the feature maps of inputTensorDesc and filterDesc.
 //
@@ -50,6 +53,10 @@ func (c ConvolutionDescriptor) ForwardOutputDim2D(inputTensorDesc TensorDescript
 // Each dimension of the (nbDims-2)-D images of the output tensor is computed as follows:
 // The dimensions provided by this routine must be strictly respected when calling [Handle.ConvolutionForward] or [Handle.ConvolutionBackwardBias]. Providing a smaller or larger output tensor is not supported by the convolution routines.
 //
+//   - inputTensorDesc: Input. Handle to a previously initialized tensor descriptor
+//   - filterDesc: Input. Handle to a previously initialized filter descriptor
+//   - nbDims: Input. Dimension of the output tensor
+//
 // A nil error means the routine exited successfully.
 //
 // Errors:
@@ -65,6 +72,8 @@ func (c ConvolutionDescriptor) ForwardOutputDims(inputTensorDesc TensorDescripto
 // Get queries a previously initialized convolution descriptor object.
 //
 // This function queries a previously initialized convolution descriptor object.
+//
+//   - arrayLengthRequested: Input. Dimension of the expected convolution descriptor. It is also the minimum size of the arrays padA, filterStrideA, and dilationA in order to be able to hold the results
 //
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: The descriptor convDesc is NIL. The arrayLengthRequest is negative.
@@ -144,6 +153,11 @@ func (c ConvolutionDescriptor) ReorderType() (ReorderType, error) {
 // This function initializes a previously created generic convolution descriptor object into a Nd correlation. That same convolution descriptor can be reused in the backward path provided it corresponds to the same layer. The convolution computation will be done in the specified dataType, which can be potentially different from the input/output tensors.
 //
 // Note: [DataHalf] in [ConvolutionDescriptor.Set] with HALF_CONVOLUTION_BWD_FILTER is not recommended as it is known to not be useful for any practical use case for training and will be considered to be blocked in a future cuDNN release. The use of [DataHalf] for input tensors in [TensorDescriptor.Set] and [DataFloat] in [ConvolutionDescriptor.Set] with HALF_CONVOLUTION_BWD_FILTER is recommended and is used with the automatic mixed precision (AMP) training in many well known deep learning frameworks.
+//
+//   - padA: Input. Array of dimension arrayLength containing the zero-padding size for each dimension. For every dimension, the padding represents the number of extra zeros implicitly concatenated at the start and at the end of every element of that dimension
+//   - filterStrideA: Input. Array of dimension arrayLength containing the filter stride for each dimension. For every dimension, the filter stride represents the number of elements to slide to reach the next start of the filtering window of the next point
+//   - dilationA: Input. Array of dimension arrayLength containing the dilation factor for each dimension
+//   - mode: Input. Selects between [Convolution] and [CrossCorrelation]
 //
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: The descriptor convDesc is NIL. The arrayLengthRequest is negative. The enumerant mode has an invalid value. The enumerant datatype has an invalid value. One of the elements of padA is strictly negative. One of the elements of strideA is negative or zero. One of the elements of dilationA is negative or zero.

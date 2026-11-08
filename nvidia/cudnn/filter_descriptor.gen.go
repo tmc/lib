@@ -33,6 +33,8 @@ func (f FilterDescriptor) Destroy() error { return (&f).Close() }
 //
 // This function queries a previously initialized FilterNd descriptor object.
 //
+//   - nbDimsRequested: Input. Dimension of the expected filter descriptor. It is also the minimum size of the arrays filterDimA in order to be able to hold the results
+//
 // Errors:
 //   - [ErrBadParam]: The parameter nbDimsRequested is negative.
 //
@@ -58,6 +60,10 @@ func (f FilterDescriptor) Get4D() (Filter4DConfig, error) {
 //
 // This function initializes a previously created filter descriptor object. The layout of the filters must be contiguous in memory.
 // The tensor format [TensorNhwc] has limited support in [Handle.ConvolutionForward], [Handle.ConvolutionBackwardData], and [Handle.ConvolutionBackwardFilter].
+//
+//   - dataType: Input. Data type
+//   - format: Input. Type of the filter layout format. If this input is set to [TensorNchw], which is one of the enumerant values allowed by [TensorFormat] descriptor, then the layout of the filter is as follows: For N=4, a 4D filter descriptor, the filter layout is in the form of KCRS: K represents the number of output feature maps C is the number of input feature maps R is the number of rows per filter S is the number of columns per filter For N=3, a 3D filter descriptor, the number S (number of columns per filter) is omitted. For N=5 and greater, the layout of the higher dimensions immediately follows RS. On the other hand, if this input is set to [TensorNhwc], then the layout of the filter is as follows: For N=4, a 4D filter descriptor, the filter layout is in the form of KRSC. For N=3, a 3D filter descriptor, the number S (number of columns per filter) is omitted, and the layout of C immediately follows R. For N=5 and greater, the layout of the higher dimensions are inserted between S and C
+//   - filterDimA: Input. Array of dimension nbDims containing the size of the filter for each dimension
 //
 // Errors:
 //   - [ErrBadParam]: At least one of the elements of the array filterDimA is negative or dataType or format has an invalid enumerant value.

@@ -34,7 +34,7 @@ func (t *TexRef) Close() error {
 
 // Address gets the address associated with a texture reference.
 //
-// Returns in *pdptr the base address bound to the texture reference hTexRef, or returns [ErrInvalidValue] if the texture reference is not bound to any device memory range.
+// Returns the base address bound to the texture reference hTexRef, or returns [ErrInvalidValue] if the texture reference is not bound to any device memory range.
 //
 // See also: [TexRef.SetAddress], [TexRef.SetAddress2D], [TexRef.SetAddressMode], [TexRef.SetArray], [TexRef.SetFilterMode], [TexRef.SetFlags], [TexRef.SetFormat], [TexRef.AddressMode], [TexRef.Array], [TexRef.FilterMode], [TexRef.Flags], [TexRef.Format]
 //
@@ -53,7 +53,7 @@ func (t TexRef) Address() (DevicePtr, error) {
 
 // AddressMode gets the addressing mode used by a texture reference.
 //
-// Returns in *pam the addressing mode corresponding to the dimension dim of the texture reference hTexRef. Currently, the only valid value for dim are 0 and 1.
+// Returns the addressing mode corresponding to the dimension dim of the texture reference hTexRef. Currently, the only valid value for dim are 0 and 1.
 //
 // See also: [TexRef.SetAddress], [TexRef.SetAddress2D], [TexRef.SetAddressMode], [TexRef.SetArray], [TexRef.SetFilterMode], [TexRef.SetFlags], [TexRef.SetFormat], [TexRef.Address], [TexRef.Array], [TexRef.FilterMode], [TexRef.Flags], [TexRef.Format]
 //
@@ -74,7 +74,7 @@ func (t TexRef) AddressMode(dim int32) (AddressMode, error) {
 
 // Array gets the array bound to a texture reference.
 //
-// Returns in *phArray the CUDA array bound to the texture reference hTexRef, or returns [ErrInvalidValue] if the texture reference is not bound to any CUDA array.
+// Returns the CUDA array bound to the texture reference hTexRef, or returns [ErrInvalidValue] if the texture reference is not bound to any CUDA array.
 //
 // See also: [TexRef.SetAddress], [TexRef.SetAddress2D], [TexRef.SetAddressMode], [TexRef.SetArray], [TexRef.SetFilterMode], [TexRef.SetFlags], [TexRef.SetFormat], [TexRef.Address], [TexRef.AddressMode], [TexRef.FilterMode], [TexRef.Flags], [TexRef.Format]
 //
@@ -112,7 +112,7 @@ func (t TexRef) BorderColor() (float32, error) {
 
 // FilterMode gets the filter-mode used by a texture reference.
 //
-// Returns in *pfm the filtering mode of the texture reference hTexRef.
+// Returns the filtering mode of the texture reference hTexRef.
 //
 // See also: [TexRef.SetAddress], [TexRef.SetAddress2D], [TexRef.SetAddressMode], [TexRef.SetArray], [TexRef.SetFilterMode], [TexRef.SetFlags], [TexRef.SetFormat], [TexRef.Address], [TexRef.AddressMode], [TexRef.Array], [TexRef.Flags], [TexRef.Format]
 //
@@ -131,7 +131,7 @@ func (t TexRef) FilterMode() (FilterMode, error) {
 
 // Flags gets the flags used by a texture reference.
 //
-// Returns in *pFlags the flags of the texture reference hTexRef.
+// Returns the flags of the texture reference hTexRef.
 //
 // See also: [TexRef.SetAddress], [TexRef.SetAddress2D], [TexRef.SetAddressMode], [TexRef.SetArray], [TexRef.SetFilterMode], [TexRef.SetFlags], [TexRef.SetFormat], [TexRef.Address], [TexRef.AddressMode], [TexRef.Array], [TexRef.FilterMode], [TexRef.Format]
 //
@@ -154,6 +154,9 @@ func (t TexRef) Flags() (uint32, error) {
 //
 // See also: [TexRef.SetAddress], [TexRef.SetAddress2D], [TexRef.SetAddressMode], [TexRef.SetArray], [TexRef.SetFilterMode], [TexRef.SetFlags], [TexRef.SetFormat], [TexRef.Address], [TexRef.AddressMode], [TexRef.Array], [TexRef.FilterMode], [TexRef.Flags]
 //
+//   - pFormat: Returned format
+//   - pNumChannels: Returned number of components
+//
 // Errors:
 //   - [ErrDeinitialized]
 //   - [ErrInvalidContext]
@@ -169,7 +172,7 @@ func (t TexRef) Format() (pFormat ArrayFormat, pNumChannels int32, err error) {
 
 // MaxAnisotropy gets the maximum anisotropy for a texture reference.
 //
-// Returns the maximum anisotropy in pmaxAniso that’s used when reading memory through the texture reference hTexRef.
+// Returns the maximum anisotropy that’s used when reading memory through the texture reference hTexRef.
 //
 // See also: [TexRef.SetAddress], [TexRef.SetAddress2D], [TexRef.SetAddressMode], [TexRef.SetArray], [TexRef.SetFlags], [TexRef.SetFormat], [TexRef.Address], [TexRef.AddressMode], [TexRef.Array], [TexRef.FilterMode], [TexRef.Flags], [TexRef.Format]
 //
@@ -188,7 +191,7 @@ func (t TexRef) MaxAnisotropy() (int32, error) {
 
 // MipmapFilterMode gets the mipmap filtering mode for a texture reference.
 //
-// Returns the mipmap filtering mode in pfm that’s used when reading memory through the texture reference hTexRef.
+// Returns the mipmap filtering mode that’s used when reading memory through the texture reference hTexRef.
 //
 // See also: [TexRef.SetAddress], [TexRef.SetAddress2D], [TexRef.SetAddressMode], [TexRef.SetArray], [TexRef.SetFlags], [TexRef.SetFormat], [TexRef.Address], [TexRef.AddressMode], [TexRef.Array], [TexRef.FilterMode], [TexRef.Flags], [TexRef.Format]
 //
@@ -230,6 +233,9 @@ func (t TexRef) MipmapLevelBias() (float32, error) {
 //
 // See also: [TexRef.SetAddress], [TexRef.SetAddress2D], [TexRef.SetAddressMode], [TexRef.SetArray], [TexRef.SetFlags], [TexRef.SetFormat], [TexRef.Address], [TexRef.AddressMode], [TexRef.Array], [TexRef.FilterMode], [TexRef.Flags], [TexRef.Format]
 //
+//   - pminMipmapLevelClamp: Returned mipmap min level clamp
+//   - pmaxMipmapLevelClamp: Returned mipmap max level clamp
+//
 // Errors:
 //   - [ErrDeinitialized]
 //   - [ErrInvalidContext]
@@ -245,7 +251,7 @@ func (t TexRef) MipmapLevelClamp() (pminMipmapLevelClamp float32, pmaxMipmapLeve
 
 // MipmappedArray gets the mipmapped array bound to a texture reference.
 //
-// Returns in *phMipmappedArray the CUDA mipmapped array bound to the texture reference hTexRef, or returns [ErrInvalidValue] if the texture reference is not bound to any CUDA mipmapped array.
+// Returns the CUDA mipmapped array bound to the texture reference hTexRef, or returns [ErrInvalidValue] if the texture reference is not bound to any CUDA mipmapped array.
 //
 // See also: [TexRef.SetAddress], [TexRef.SetAddress2D], [TexRef.SetAddressMode], [TexRef.SetArray], [TexRef.SetFilterMode], [TexRef.SetFlags], [TexRef.SetFormat], [TexRef.Address], [TexRef.AddressMode], [TexRef.FilterMode], [TexRef.Flags], [TexRef.Format]
 //
@@ -265,7 +271,7 @@ func (t TexRef) MipmappedArray() (MipmappedArray, error) {
 // SetAddress binds an address as a texture reference.
 //
 // Binds a linear address range to the texture reference hTexRef. Any previous address or CUDA array state associated with the texture reference is superseded by this function. Any memory previously bound to hTexRef is unbound.
-// Since the hardware enforces an alignment requirement on texture base addresses, [TexRef.SetAddress] passes back a byte offset in *ByteOffset that must be applied to texture fetches in order to read from the desired memory. This offset must be divided by the texel size and passed to kernels that read from the texture so they can be applied to the tex1Dfetch() function.
+// Since the hardware enforces an alignment requirement on texture base addresses, [TexRef.SetAddress] passes back a byte offset that must be applied to texture fetches in order to read from the desired memory. This offset must be divided by the texel size and passed to kernels that read from the texture so they can be applied to the tex1Dfetch() function.
 // If the device memory pointer was returned from [MemAlloc], the offset is guaranteed to be 0 and NULL may be passed as the ByteOffset parameter.
 // The total number of elements (or texels) in the linear address range cannot exceed [DevAttrMaximumTexture1dLinearWidth]. The number of elements is computed as ( bytes / bytesPerElement), where bytesPerElement is determined from the data format and number of components set using [TexRef.SetFormat].
 //
@@ -564,7 +570,7 @@ func (t TexRef) SetMipmappedArray(hMipmappedArray MipmappedArray, flags uint32) 
 
 // NewTexRef creates a texture reference.
 //
-// Creates a texture reference and returns its handle in *pTexRef. Once created, the application must call [TexRef.SetArray] or [TexRef.SetAddress] to associate the reference with allocated memory. Other texture reference functions are used to specify the format and interpretation (addressing, filtering, etc.) to be used when the memory is read through this texture reference.
+// Creates a texture reference and returns its handle. Once created, the application must call [TexRef.SetArray] or [TexRef.SetAddress] to associate the reference with allocated memory. Other texture reference functions are used to specify the format and interpretation (addressing, filtering, etc.) to be used when the memory is read through this texture reference.
 //
 // See also: [TexRef.Close]
 //

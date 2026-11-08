@@ -3,15 +3,18 @@
 package nvjitlink
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -249,6 +252,7 @@ func checkVersion() (bool, error) {
 //
 // It reports whether checkVersion verified the library it opened.
 func openLibrary(path string) (bool, error) {
+	pkgConfigDiagnostic = ""
 	if path == "" {
 		path = os.Getenv("NVJITLINK_LIB_PATH")
 	}
@@ -261,17 +265,22 @@ func openLibrary(path string) (bool, error) {
 	}
 	names := libraryNames()
 	var attempts []LibraryAttempt
-	for _, name := range names {
-		h, err := openDynamicLibrary(name)
-		if err != nil {
+	for pass := 0; pass < 2; pass++ {
+		if pass == 1 {
+			names = pkgConfigLibraryPaths(libraryNames())
+		}
+		for _, name := range names {
+			h, err := openDynamicLibrary(name)
+			if err != nil {
+				attempts = append(attempts, LibraryAttempt{Name: name, Err: err})
+				continue
+			}
+			verified, err := admit(h, name)
+			if err == nil {
+				return verified, nil
+			}
 			attempts = append(attempts, LibraryAttempt{Name: name, Err: err})
-			continue
 		}
-		verified, err := admit(h, name)
-		if err == nil {
-			return verified, nil
-		}
-		attempts = append(attempts, LibraryAttempt{Name: name, Err: err})
 	}
 	return false, newLibraryError("", attempts)
 }
@@ -302,8 +311,8 @@ type LibraryAttempt struct {
 
 // LibraryError reports that libnvJitLink could not be opened. Attempts lists
 // every name tried in order. Path is set when an explicit path, from Load or
-// NVJITLINK_LIB_PATH, was requested and failed. Hint, when non-empty, says where
-// pkg-config believes the library is installed.
+// NVJITLINK_LIB_PATH, was requested and failed. Hint reports pkg-config discovery
+// results and query failures, when discovery ran.
 type LibraryError struct {
 	Library  string
 	Env      string
@@ -357,25 +366,212 @@ func newLibraryError(path string, attempts []LibraryAttempt) *LibraryError {
 	return &LibraryError{Library: "libnvJitLink", Env: "NVJITLINK_LIB_PATH", Path: path, Attempts: attempts, Hint: pkgConfigHint()}
 }
 
-// pkgConfigHint asks pkg-config where the library is installed so that a
-// load failure can say so. It runs only after every dlopen attempt has
-// failed, never chooses the library, and is silent when pkg-config is
-// absent or does not know the package.
-func pkgConfigHint() string {
-	const pkg = "nvJitLink"
-	exe, err := exec.LookPath("pkg-config")
-	if err != nil {
-		return ""
+var pkgConfigDiagnostic string
+
+func pkgConfigHint() string { return pkgConfigDiagnostic }
+func pkgConfigLibraryPaths(names []string) []string {
+	return pkgConfigPaths(names, pkgConfigLibraryDirectories())
+}
+func pkgConfigLibraryDirectories() []string {
+	dirs, hint := pkgConfigDirectories([]string{"nvJitLink"})
+	pkgConfigDiagnostic = hint
+	return dirs
+}
+
+// pkgConfigOutput bounds both output and execution of a metadata query.
+type pkgConfigOutput struct {
+	data []byte
+	err  error
+	stop func()
+}
+
+func (b *pkgConfigOutput) Write(p []byte) (int, error) {
+	if len(p) > (1<<20)-len(b.data) {
+		b.err = fmt.Errorf("pkg-config output exceeds 1 MiB")
+		if b.stop != nil {
+			b.stop()
+		}
+		return 0, b.err
 	}
-	out, err := exec.Command(exe, "--variable=libdir", pkg).Output()
-	if err != nil {
-		return ""
+	b.data = append(b.data, p...)
+	return len(p), nil
+}
+
+func pkgConfigQuery(ctx context.Context, command string, env []string, args ...string) (string, error) {
+	if command == "" {
+		command = os.Getenv("PKG_CONFIG")
 	}
-	dir := strings.TrimSpace(string(out))
-	if dir == "" {
-		return ""
+	if command == "" {
+		command = "pkg-config"
 	}
-	return "pkg-config reports " + pkg + " in " + dir
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, command, args...)
+	cmd.Env = env
+	cmd.WaitDelay = 100 * time.Millisecond
+	var out, stderr pkgConfigOutput
+	out.stop = func() { _ = cmd.Process.Kill() }
+	stderr.stop = out.stop
+	cmd.Stdout, cmd.Stderr = &out, &stderr
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		} else if out.err != nil {
+			err = out.err
+		} else if stderr.err != nil {
+			err = stderr.err
+		}
+		return "", fmt.Errorf("pkg-config %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(stderr.data)))
+	}
+	return strings.TrimRight(string(out.data), "\r\n"), nil
+}
+
+// pkgConfigSplit decodes shell-style words without evaluating them.
+func pkgConfigSplit(s string) ([]string, error) {
+	var words []string
+	var word strings.Builder
+	var quote rune
+	escaped, started := false, false
+	for _, r := range s {
+		if escaped {
+			if quote == '"' && r != '\\' && r != '"' && r != '$' && r != '`' && r != '\n' {
+				word.WriteRune('\\')
+			}
+			if r != '\n' {
+				word.WriteRune(r)
+			}
+			escaped = false
+			started = true
+			continue
+		}
+		if r == '\\' && quote != '\'' {
+			escaped = true
+			started = true
+			continue
+		}
+		if quote != 0 {
+			if r == quote {
+				quote = 0
+			} else {
+				word.WriteRune(r)
+			}
+			continue
+		}
+		switch r {
+		case '\'', '"':
+			quote = r
+			started = true
+		case ' ', '\t', '\r', '\n':
+			if started {
+				words = append(words, word.String())
+				word.Reset()
+				started = false
+			}
+		default:
+			word.WriteRune(r)
+			started = true
+		}
+	}
+	if escaped || quote != 0 {
+		return nil, fmt.Errorf("unterminated pkg-config argument")
+	}
+	if started {
+		words = append(words, word.String())
+	}
+	return words, nil
+}
+
+func pkgConfigValidate(packages []string) error {
+	for _, pkg := range packages {
+		if pkg == "" || pkg[0] == '-' {
+			return fmt.Errorf("invalid pkg-config module %q", pkg)
+		}
+		for _, r := range pkg {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("._+-", r)) {
+				return fmt.Errorf("invalid pkg-config module %q", pkg)
+			}
+		}
+	}
+	return nil
+}
+
+// pkgConfigDirectories finds absolute search directories, without interpreting
+// linker library names or changing the process's loader search path.
+func pkgConfigDirectories(packages []string) ([]string, string) {
+	if len(packages) == 0 {
+		return nil, ""
+	}
+	if err := pkgConfigValidate(packages); err != nil {
+		return nil, err.Error()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	var dirs, diagnostics []string
+	seen := make(map[string]bool)
+	add := func(dir string) {
+		if !filepath.IsAbs(dir) {
+			return
+		}
+		dir = filepath.Clean(dir)
+		if !seen[dir] {
+			seen[dir] = true
+			dirs = append(dirs, dir)
+		}
+	}
+	for _, pkg := range packages {
+		if ctx.Err() != nil {
+			diagnostics = append(diagnostics, ctx.Err().Error())
+			break
+		}
+		dir, err := pkgConfigQuery(ctx, "", nil, "--variable=libdir", pkg)
+		if err != nil {
+			diagnostics = append(diagnostics, err.Error())
+		} else if dir != "" {
+			add(dir)
+		}
+		out, err := pkgConfigQuery(ctx, "", nil, "--libs-only-L", pkg)
+		if err != nil {
+			diagnostics = append(diagnostics, err.Error())
+			continue
+		}
+		flags, err := pkgConfigSplit(out)
+		if err != nil {
+			diagnostics = append(diagnostics, err.Error())
+			continue
+		}
+		for i := 0; i < len(flags); i++ {
+			if flags[i] == "-L" && i+1 < len(flags) {
+				i++
+				add(flags[i])
+			} else if strings.HasPrefix(flags[i], "-L") {
+				add(strings.TrimPrefix(flags[i], "-L"))
+			}
+		}
+	}
+	hint := ""
+	if len(dirs) > 0 {
+		hint = "pkg-config reports " + strings.Join(packages, ", ") + " in " + strings.Join(dirs, ", ")
+	}
+	if len(diagnostics) > 0 {
+		if hint != "" {
+			hint += "; "
+		}
+		hint += strings.Join(diagnostics, "; ")
+	}
+	return dirs, hint
+}
+
+func pkgConfigPaths(names, dirs []string) []string {
+	var paths []string
+	for _, dir := range dirs {
+		for _, name := range names {
+			if name != filepath.Base(name) {
+				continue
+			}
+			paths = append(paths, filepath.Join(dir, name))
+		}
+	}
+	return paths
 }
 
 // libraryNames returns the platform-specific shared library names to try.
@@ -728,151 +924,181 @@ func registerSymFallback(c *symbolChain) uintptr {
 	return sym
 }
 
-// HasAddData reports whether nvJitLinkAddData bound, through any of
-// __nvJitLinkAddData_13_4, __nvJitLinkAddData_13_3,
-// __nvJitLinkAddData_13_2, __nvJitLinkAddData_13_1,
-// __nvJitLinkAddData_13_0 or the unversioned nvJitLinkAddData, which is
-// bound only in a library whose version was verified. BoundSymbol reports
+// HasAddData reports whether nvJitLinkAddData resolved in the loaded library.
+//
+// It resolves as the first of __nvJitLinkAddData_13_4,
+// __nvJitLinkAddData_13_3, __nvJitLinkAddData_13_2,
+// __nvJitLinkAddData_13_1, __nvJitLinkAddData_13_0 that the library
+// exports, or else as the unversioned nvJitLinkAddData, which resolves
+// only in a library whose version was verified. [BoundSymbol] reports
 // which.
 func HasAddData() bool {
 	return BoundSymbol("nvJitLinkAddData") != ""
 }
 
-// HasAddFile reports whether nvJitLinkAddFile bound, through any of
-// __nvJitLinkAddFile_13_4, __nvJitLinkAddFile_13_3,
-// __nvJitLinkAddFile_13_2, __nvJitLinkAddFile_13_1,
-// __nvJitLinkAddFile_13_0 or the unversioned nvJitLinkAddFile, which is
-// bound only in a library whose version was verified. BoundSymbol reports
+// HasAddFile reports whether nvJitLinkAddFile resolved in the loaded library.
+//
+// It resolves as the first of __nvJitLinkAddFile_13_4,
+// __nvJitLinkAddFile_13_3, __nvJitLinkAddFile_13_2,
+// __nvJitLinkAddFile_13_1, __nvJitLinkAddFile_13_0 that the library
+// exports, or else as the unversioned nvJitLinkAddFile, which resolves
+// only in a library whose version was verified. [BoundSymbol] reports
 // which.
 func HasAddFile() bool {
 	return BoundSymbol("nvJitLinkAddFile") != ""
 }
 
-// HasComplete reports whether nvJitLinkComplete bound, through any of
-// __nvJitLinkComplete_13_4, __nvJitLinkComplete_13_3,
-// __nvJitLinkComplete_13_2, __nvJitLinkComplete_13_1,
-// __nvJitLinkComplete_13_0 or the unversioned nvJitLinkComplete, which is
-// bound only in a library whose version was verified. BoundSymbol reports
+// HasComplete reports whether nvJitLinkComplete resolved in the loaded library.
+//
+// It resolves as the first of __nvJitLinkComplete_13_4,
+// __nvJitLinkComplete_13_3, __nvJitLinkComplete_13_2,
+// __nvJitLinkComplete_13_1, __nvJitLinkComplete_13_0 that the library
+// exports, or else as the unversioned nvJitLinkComplete, which resolves
+// only in a library whose version was verified. [BoundSymbol] reports
 // which.
 func HasComplete() bool {
 	return BoundSymbol("nvJitLinkComplete") != ""
 }
 
-// HasCreate reports whether nvJitLinkCreate bound, through any of
-// __nvJitLinkCreate_13_4, __nvJitLinkCreate_13_3, __nvJitLinkCreate_13_2,
-// __nvJitLinkCreate_13_1, __nvJitLinkCreate_13_0 or the unversioned
-// nvJitLinkCreate, which is bound only in a library whose version was
-// verified. BoundSymbol reports which.
+// HasCreate reports whether nvJitLinkCreate resolved in the loaded library.
+//
+// It resolves as the first of __nvJitLinkCreate_13_4,
+// __nvJitLinkCreate_13_3, __nvJitLinkCreate_13_2, __nvJitLinkCreate_13_1,
+// __nvJitLinkCreate_13_0 that the library exports, or else as the
+// unversioned nvJitLinkCreate, which resolves only in a library whose
+// version was verified. [BoundSymbol] reports which.
 func HasCreate() bool {
 	return BoundSymbol("nvJitLinkCreate") != ""
 }
 
-// HasDestroy reports whether nvJitLinkDestroy bound, through any of
-// __nvJitLinkDestroy_13_4, __nvJitLinkDestroy_13_3,
-// __nvJitLinkDestroy_13_2, __nvJitLinkDestroy_13_1,
-// __nvJitLinkDestroy_13_0 or the unversioned nvJitLinkDestroy, which is
-// bound only in a library whose version was verified. BoundSymbol reports
+// HasDestroy reports whether nvJitLinkDestroy resolved in the loaded library.
+//
+// It resolves as the first of __nvJitLinkDestroy_13_4,
+// __nvJitLinkDestroy_13_3, __nvJitLinkDestroy_13_2,
+// __nvJitLinkDestroy_13_1, __nvJitLinkDestroy_13_0 that the library
+// exports, or else as the unversioned nvJitLinkDestroy, which resolves
+// only in a library whose version was verified. [BoundSymbol] reports
 // which.
 func HasDestroy() bool {
 	return BoundSymbol("nvJitLinkDestroy") != ""
 }
 
-// HasGetErrorLog reports whether nvJitLinkGetErrorLog bound, through any
-// of __nvJitLinkGetErrorLog_13_4, __nvJitLinkGetErrorLog_13_3,
-// __nvJitLinkGetErrorLog_13_2, __nvJitLinkGetErrorLog_13_1,
-// __nvJitLinkGetErrorLog_13_0 or the unversioned nvJitLinkGetErrorLog,
-// which is bound only in a library whose version was verified. BoundSymbol
+// HasGetErrorLog reports whether nvJitLinkGetErrorLog resolved in the loaded library.
+//
+// It resolves as the first of __nvJitLinkGetErrorLog_13_4,
+// __nvJitLinkGetErrorLog_13_3, __nvJitLinkGetErrorLog_13_2,
+// __nvJitLinkGetErrorLog_13_1, __nvJitLinkGetErrorLog_13_0 that the
+// library exports, or else as the unversioned nvJitLinkGetErrorLog, which
+// resolves only in a library whose version was verified. [BoundSymbol]
 // reports which.
 func HasGetErrorLog() bool {
 	return BoundSymbol("nvJitLinkGetErrorLog") != ""
 }
 
-// HasGetErrorLogSize reports whether nvJitLinkGetErrorLogSize bound,
-// through any of __nvJitLinkGetErrorLogSize_13_4,
+// HasGetErrorLogSize reports whether nvJitLinkGetErrorLogSize resolved in the loaded library.
+//
+// It resolves as the first of __nvJitLinkGetErrorLogSize_13_4,
 // __nvJitLinkGetErrorLogSize_13_3, __nvJitLinkGetErrorLogSize_13_2,
-// __nvJitLinkGetErrorLogSize_13_1, __nvJitLinkGetErrorLogSize_13_0 or the
-// unversioned nvJitLinkGetErrorLogSize, which is bound only in a library
-// whose version was verified. BoundSymbol reports which.
+// __nvJitLinkGetErrorLogSize_13_1, __nvJitLinkGetErrorLogSize_13_0 that
+// the library exports, or else as the unversioned
+// nvJitLinkGetErrorLogSize, which resolves only in a library whose version
+// was verified. [BoundSymbol] reports which.
 func HasGetErrorLogSize() bool {
 	return BoundSymbol("nvJitLinkGetErrorLogSize") != ""
 }
 
-// HasGetInfoLog reports whether nvJitLinkGetInfoLog bound, through any of
-// __nvJitLinkGetInfoLog_13_4, __nvJitLinkGetInfoLog_13_3,
-// __nvJitLinkGetInfoLog_13_2, __nvJitLinkGetInfoLog_13_1,
-// __nvJitLinkGetInfoLog_13_0 or the unversioned nvJitLinkGetInfoLog, which
-// is bound only in a library whose version was verified. BoundSymbol
-// reports which.
+// HasGetInfoLog reports whether nvJitLinkGetInfoLog resolved in the loaded library.
+//
+// It resolves as the first of __nvJitLinkGetInfoLog_13_4,
+// __nvJitLinkGetInfoLog_13_3, __nvJitLinkGetInfoLog_13_2,
+// __nvJitLinkGetInfoLog_13_1, __nvJitLinkGetInfoLog_13_0 that the library
+// exports, or else as the unversioned nvJitLinkGetInfoLog, which resolves
+// only in a library whose version was verified. [BoundSymbol] reports
+// which.
 func HasGetInfoLog() bool {
 	return BoundSymbol("nvJitLinkGetInfoLog") != ""
 }
 
-// HasGetInfoLogSize reports whether nvJitLinkGetInfoLogSize bound, through
-// any of __nvJitLinkGetInfoLogSize_13_4, __nvJitLinkGetInfoLogSize_13_3,
-// __nvJitLinkGetInfoLogSize_13_2, __nvJitLinkGetInfoLogSize_13_1,
-// __nvJitLinkGetInfoLogSize_13_0 or the unversioned
-// nvJitLinkGetInfoLogSize, which is bound only in a library whose version
-// was verified. BoundSymbol reports which.
+// HasGetInfoLogSize reports whether nvJitLinkGetInfoLogSize resolved in the loaded library.
+//
+// It resolves as the first of __nvJitLinkGetInfoLogSize_13_4,
+// __nvJitLinkGetInfoLogSize_13_3, __nvJitLinkGetInfoLogSize_13_2,
+// __nvJitLinkGetInfoLogSize_13_1, __nvJitLinkGetInfoLogSize_13_0 that the
+// library exports, or else as the unversioned nvJitLinkGetInfoLogSize,
+// which resolves only in a library whose version was verified.
+// [BoundSymbol] reports which.
 func HasGetInfoLogSize() bool {
 	return BoundSymbol("nvJitLinkGetInfoLogSize") != ""
 }
 
-// HasGetLinkedCubin reports whether nvJitLinkGetLinkedCubin bound, through
-// any of __nvJitLinkGetLinkedCubin_13_4, __nvJitLinkGetLinkedCubin_13_3,
-// __nvJitLinkGetLinkedCubin_13_2, __nvJitLinkGetLinkedCubin_13_1,
-// __nvJitLinkGetLinkedCubin_13_0 or the unversioned
-// nvJitLinkGetLinkedCubin, which is bound only in a library whose version
-// was verified. BoundSymbol reports which.
+// HasGetLinkedCubin reports whether nvJitLinkGetLinkedCubin resolved in the loaded library.
+//
+// It resolves as the first of __nvJitLinkGetLinkedCubin_13_4,
+// __nvJitLinkGetLinkedCubin_13_3, __nvJitLinkGetLinkedCubin_13_2,
+// __nvJitLinkGetLinkedCubin_13_1, __nvJitLinkGetLinkedCubin_13_0 that the
+// library exports, or else as the unversioned nvJitLinkGetLinkedCubin,
+// which resolves only in a library whose version was verified.
+// [BoundSymbol] reports which.
 func HasGetLinkedCubin() bool {
 	return BoundSymbol("nvJitLinkGetLinkedCubin") != ""
 }
 
-// HasGetLinkedCubinSize reports whether nvJitLinkGetLinkedCubinSize bound,
-// through any of __nvJitLinkGetLinkedCubinSize_13_4,
+// HasGetLinkedCubinSize reports whether nvJitLinkGetLinkedCubinSize resolved in the loaded library.
+//
+// It resolves as the first of __nvJitLinkGetLinkedCubinSize_13_4,
 // __nvJitLinkGetLinkedCubinSize_13_3, __nvJitLinkGetLinkedCubinSize_13_2,
 // __nvJitLinkGetLinkedCubinSize_13_1, __nvJitLinkGetLinkedCubinSize_13_0
-// or the unversioned nvJitLinkGetLinkedCubinSize, which is bound only in a
-// library whose version was verified. BoundSymbol reports which.
+// that the library exports, or else as the unversioned
+// nvJitLinkGetLinkedCubinSize, which resolves only in a library whose
+// version was verified. [BoundSymbol] reports which.
 func HasGetLinkedCubinSize() bool {
 	return BoundSymbol("nvJitLinkGetLinkedCubinSize") != ""
 }
 
-// HasGetLinkedLTOIR reports whether nvJitLinkGetLinkedLTOIR bound, through
-// any of __nvJitLinkGetLinkedLTOIR_13_4, __nvJitLinkGetLinkedLTOIR_13_3,
-// __nvJitLinkGetLinkedLTOIR_13_2, __nvJitLinkGetLinkedLTOIR_13_1,
-// __nvJitLinkGetLinkedLTOIR_13_0 or the unversioned
-// nvJitLinkGetLinkedLTOIR, which is bound only in a library whose version
-// was verified. BoundSymbol reports which.
+// HasGetLinkedLTOIR reports whether nvJitLinkGetLinkedLTOIR resolved in the loaded library.
+//
+// It resolves as the first of __nvJitLinkGetLinkedLTOIR_13_4,
+// __nvJitLinkGetLinkedLTOIR_13_3, __nvJitLinkGetLinkedLTOIR_13_2,
+// __nvJitLinkGetLinkedLTOIR_13_1, __nvJitLinkGetLinkedLTOIR_13_0 that the
+// library exports, or else as the unversioned nvJitLinkGetLinkedLTOIR,
+// which resolves only in a library whose version was verified.
+// [BoundSymbol] reports which.
 func HasGetLinkedLTOIR() bool {
 	return BoundSymbol("nvJitLinkGetLinkedLTOIR") != ""
 }
 
-// HasGetLinkedLTOIRSize reports whether nvJitLinkGetLinkedLTOIRSize bound,
-// through any of __nvJitLinkGetLinkedLTOIRSize_13_4,
+// HasGetLinkedLTOIRSize reports whether nvJitLinkGetLinkedLTOIRSize resolved in the loaded library.
+//
+// It resolves as the first of __nvJitLinkGetLinkedLTOIRSize_13_4,
 // __nvJitLinkGetLinkedLTOIRSize_13_3, __nvJitLinkGetLinkedLTOIRSize_13_2,
 // __nvJitLinkGetLinkedLTOIRSize_13_1, __nvJitLinkGetLinkedLTOIRSize_13_0
-// or the unversioned nvJitLinkGetLinkedLTOIRSize, which is bound only in a
-// library whose version was verified. BoundSymbol reports which.
+// that the library exports, or else as the unversioned
+// nvJitLinkGetLinkedLTOIRSize, which resolves only in a library whose
+// version was verified. [BoundSymbol] reports which.
 func HasGetLinkedLTOIRSize() bool {
 	return BoundSymbol("nvJitLinkGetLinkedLTOIRSize") != ""
 }
 
-// HasGetLinkedPtx reports whether nvJitLinkGetLinkedPtx bound, through any
-// of __nvJitLinkGetLinkedPtx_13_4, __nvJitLinkGetLinkedPtx_13_3,
-// __nvJitLinkGetLinkedPtx_13_2, __nvJitLinkGetLinkedPtx_13_1,
-// __nvJitLinkGetLinkedPtx_13_0 or the unversioned nvJitLinkGetLinkedPtx,
-// which is bound only in a library whose version was verified. BoundSymbol
+// HasGetLinkedPtx reports whether nvJitLinkGetLinkedPtx resolved in the loaded library.
+//
+// It resolves as the first of __nvJitLinkGetLinkedPtx_13_4,
+// __nvJitLinkGetLinkedPtx_13_3, __nvJitLinkGetLinkedPtx_13_2,
+// __nvJitLinkGetLinkedPtx_13_1, __nvJitLinkGetLinkedPtx_13_0 that the
+// library exports, or else as the unversioned nvJitLinkGetLinkedPtx, which
+// resolves only in a library whose version was verified. [BoundSymbol]
 // reports which.
 func HasGetLinkedPtx() bool {
 	return BoundSymbol("nvJitLinkGetLinkedPtx") != ""
 }
 
-// HasGetLinkedPtxSize reports whether nvJitLinkGetLinkedPtxSize bound,
-// through any of __nvJitLinkGetLinkedPtxSize_13_4,
+// HasGetLinkedPtxSize reports whether nvJitLinkGetLinkedPtxSize resolved in the loaded library.
+//
+// It resolves as the first of __nvJitLinkGetLinkedPtxSize_13_4,
 // __nvJitLinkGetLinkedPtxSize_13_3, __nvJitLinkGetLinkedPtxSize_13_2,
-// __nvJitLinkGetLinkedPtxSize_13_1, __nvJitLinkGetLinkedPtxSize_13_0 or
-// the unversioned nvJitLinkGetLinkedPtxSize, which is bound only in a
-// library whose version was verified. BoundSymbol reports which.
+// __nvJitLinkGetLinkedPtxSize_13_1, __nvJitLinkGetLinkedPtxSize_13_0 that
+// the library exports, or else as the unversioned
+// nvJitLinkGetLinkedPtxSize, which resolves only in a library whose
+// version was verified. [BoundSymbol] reports which.
 func HasGetLinkedPtxSize() bool {
 	return BoundSymbol("nvJitLinkGetLinkedPtxSize") != ""
 }

@@ -133,6 +133,8 @@ func (p Program) Log() (string, error) {
 
 // LogSize gets the Size of Compiler/Verifier Message.
 //
+// The size of the message string (including the trailing NULL) is returned when the return value is [Success].
+//
 // The size counts the terminating NUL that [Program.Log] drops, so it is one more
 // than the length of that result.
 //

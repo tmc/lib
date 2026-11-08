@@ -34,7 +34,7 @@ func (m *MipmappedArray) Close() error {
 
 // Level gets a mipmap level of a CUDA mipmapped array.
 //
-// Returns in *pLevelArray a CUDA array that represents a single mipmap level of the CUDA mipmapped array hMipmappedArray.
+// Returns a CUDA array that represents a single mipmap level of the CUDA mipmapped array hMipmappedArray.
 // If level is greater than the maximum number of levels in this mipmapped array, [ErrInvalidValue] is returned.
 //
 // See also: [NewMipmappedArray], [MipmappedArray.Close], [NewArray], cudaGetMipmappedArrayLevel
@@ -55,7 +55,7 @@ func (m MipmappedArray) Level(level uint32) (Array, error) {
 
 // MemoryRequirements returns the memory requirements of a CUDA mipmapped array.
 //
-// Returns the memory requirements of a CUDA mipmapped array in memoryRequirements If the CUDA mipmapped array is not allocated with flag CUDA_ARRAY3D_DEFERRED_MAPPING [ErrInvalidValue] will be returned.
+// Returns the memory requirements of a CUDA mipmapped array If the CUDA mipmapped array is not allocated with flag CUDA_ARRAY3D_DEFERRED_MAPPING [ErrInvalidValue] will be returned.
 // The returned value in [ArrayMemoryRequirements].size represents the total size of the CUDA mipmapped array. The returned value in [ArrayMemoryRequirements].alignment
 // represents the alignment necessary for mapping the CUDA mipmapped
 // array.
@@ -74,7 +74,7 @@ func (m MipmappedArray) MemoryRequirements(device Device) (ArrayMemoryRequiremen
 
 // SparseProperties returns the layout properties of a sparse CUDA mipmapped array.
 //
-// Returns the sparse array layout properties in sparseProperties If the CUDA mipmapped array is not allocated with flag CUDA_ARRAY3D_SPARSE [ErrInvalidValue] will be returned.
+// Returns the sparse array layout properties If the CUDA mipmapped array is not allocated with flag CUDA_ARRAY3D_SPARSE [ErrInvalidValue] will be returned.
 // For non-layered CUDA mipmapped arrays, [ArraySparseProperties].miptailSize returns the size of the mip tail region. The mip tail region includes all mip levels whose width, height or depth is less than that of the tile. For layered CUDA mipmapped arrays, if [ArraySparseProperties].flags contains CU_ARRAY_SPARSE_PROPERTIES_SINGLE_MIPTAIL, then [ArraySparseProperties].miptailSize specifies the size of the mip tail of all layers combined. Otherwise, [ArraySparseProperties].miptailSize specifies mip tail size per layer. The returned value of [ArraySparseProperties].miptailFirstLevel is valid only if [ArraySparseProperties].miptailSize is non-zero.
 //
 // See also: [Array.SparseProperties], [Stream.MemMapArrayAsync]
@@ -89,7 +89,7 @@ func (m MipmappedArray) SparseProperties() (ArraySparseProperties, error) {
 
 // NewMipmappedArray creates a CUDA mipmapped array.
 //
-// Creates a CUDA mipmapped array according to the [Array3dDescriptor] structure pMipmappedArrayDesc and returns a handle to the new CUDA mipmapped array in *pHandle. numMipmapLevels specifies the number of mipmap levels to be allocated. This value is clamped to the range [1, 1 + floor(log2(max(width, height, depth)))].
+// Creates a CUDA mipmapped array according to the [Array3dDescriptor] structure pMipmappedArrayDesc and returns a handle to the new CUDA mipmapped array. numMipmapLevels specifies the number of mipmap levels to be allocated. This value is clamped to the range [1, 1 + floor(log2(max(width, height, depth)))].
 //
 //   - Width, Height, and Depth are the width, height, and depth of the CUDA array (in elements); the following types of CUDA arrays can be allocated: A 1D mipmapped array is allocated if Height and Depth extents are both zero. A 2D mipmapped array is allocated if only Depth extent is zero. A 3D mipmapped array is allocated if all three extents are non-zero. A 1D layered CUDA mipmapped array is allocated if only Height is zero and the CUDA_ARRAY3D_LAYERED flag is set. Each layer is a 1D array. The number of layers is determined by the depth extent. A 2D layered CUDA mipmapped array is allocated if all three extents are non-zero and the CUDA_ARRAY3D_LAYERED flag is set. Each layer is a 2D array. The number of layers is determined by the depth extent. A cubemap CUDA mipmapped array is allocated if all three extents are non-zero and the CUDA_ARRAY3D_CUBEMAP flag is set. Width must be equal to Height, and Depth must be six. A cubemap is a special type of 2D layered CUDA array, where the six layers represent the six faces of a cube. The order of the six layers in memory is the same as that listed in [ArrayCubemapFace]. A cubemap layered CUDA mipmapped array is allocated if all three extents are non-zero, and both, CUDA_ARRAY3D_CUBEMAP and CUDA_ARRAY3D_LAYERED flags are set. Width must be equal to Height, and Depth must be a multiple of six. A cubemap layered CUDA array is a special type of 2D layered CUDA array that consists of a collection of cubemaps. The first six layers represent the first cubemap, the next six layers form the second cubemap, and so on.
 //   - Format specifies the format of the elements.

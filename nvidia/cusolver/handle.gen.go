@@ -1673,7 +1673,9 @@ func (h Handle) Clauum(uplo FillMode, n int32, a driver.DevicePtr, lda int32, wo
 	return clauum(h, uplo, n, a, lda, work, lwork, devInfo)
 }
 
-// ClauumBufferSize wraps cusolverDnClauumBufferSize, bound as cusolverDnClauum_bufferSize.
+// ClauumBufferSize wraps cusolverDnClauumBufferSize.
+//
+// Wraps cusolverDnClauumBufferSize, bound as cusolverDnClauum_bufferSize.
 func (h Handle) ClauumBufferSize(uplo FillMode, n int32, a driver.DevicePtr, lda int32) (int32, error) {
 	return clauumBufferSize(h, uplo, n, a, lda)
 }
@@ -1928,7 +1930,9 @@ func (h Handle) Csytri(uplo FillMode, n int32, a driver.DevicePtr, lda int32, ip
 	return csytri(h, uplo, n, a, lda, ipiv, work, lwork, info)
 }
 
-// CsytriBufferSize wraps cusolverDnCsytriBufferSize, bound as cusolverDnCsytri_bufferSize.
+// CsytriBufferSize wraps cusolverDnCsytriBufferSize.
+//
+// Wraps cusolverDnCsytriBufferSize, bound as cusolverDnCsytri_bufferSize.
 func (h Handle) CsytriBufferSize(uplo FillMode, n int32, a driver.DevicePtr, lda int32, ipiv driver.DevicePtr) (int32, error) {
 	return csytriBufferSize(h, uplo, n, a, lda, ipiv)
 }
@@ -3591,7 +3595,9 @@ func (h Handle) Dlauum(uplo FillMode, n int32, a driver.DevicePtr, lda int32, wo
 	return dlauum(h, uplo, n, a, lda, work, lwork, devInfo)
 }
 
-// DlauumBufferSize wraps cusolverDnDlauumBufferSize, bound as cusolverDnDlauum_bufferSize.
+// DlauumBufferSize wraps cusolverDnDlauumBufferSize.
+//
+// Wraps cusolverDnDlauumBufferSize, bound as cusolverDnDlauum_bufferSize.
 func (h Handle) DlauumBufferSize(uplo FillMode, n int32, a driver.DevicePtr, lda int32) (int32, error) {
 	return dlauumBufferSize(h, uplo, n, a, lda)
 }
@@ -4539,7 +4545,9 @@ func (h Handle) Dsytri(uplo FillMode, n int32, a driver.DevicePtr, lda int32, ip
 	return dsytri(h, uplo, n, a, lda, ipiv, work, lwork, info)
 }
 
-// DsytriBufferSize wraps cusolverDnDsytriBufferSize, bound as cusolverDnDsytri_bufferSize.
+// DsytriBufferSize wraps cusolverDnDsytriBufferSize.
+//
+// Wraps cusolverDnDsytriBufferSize, bound as cusolverDnDsytri_bufferSize.
 func (h Handle) DsytriBufferSize(uplo FillMode, n int32, a driver.DevicePtr, lda int32, ipiv driver.DevicePtr) (int32, error) {
 	return dsytriBufferSize(h, uplo, n, a, lda, ipiv)
 }
@@ -6201,7 +6209,9 @@ func (h Handle) Slauum(uplo FillMode, n int32, a driver.DevicePtr, lda int32, wo
 	return slauum(h, uplo, n, a, lda, work, lwork, devInfo)
 }
 
-// SlauumBufferSize wraps cusolverDnSlauumBufferSize, bound as cusolverDnSlauum_bufferSize.
+// SlauumBufferSize wraps cusolverDnSlauumBufferSize.
+//
+// Wraps cusolverDnSlauumBufferSize, bound as cusolverDnSlauum_bufferSize.
 func (h Handle) SlauumBufferSize(uplo FillMode, n int32, a driver.DevicePtr, lda int32) (int32, error) {
 	return slauumBufferSize(h, uplo, n, a, lda)
 }
@@ -7149,7 +7159,9 @@ func (h Handle) Ssytri(uplo FillMode, n int32, a driver.DevicePtr, lda int32, ip
 	return ssytri(h, uplo, n, a, lda, ipiv, work, lwork, info)
 }
 
-// SsytriBufferSize wraps cusolverDnSsytriBufferSize, bound as cusolverDnSsytri_bufferSize.
+// SsytriBufferSize wraps cusolverDnSsytriBufferSize.
+//
+// Wraps cusolverDnSsytriBufferSize, bound as cusolverDnSsytri_bufferSize.
 func (h Handle) SsytriBufferSize(uplo FillMode, n int32, a driver.DevicePtr, lda int32, ipiv driver.DevicePtr) (int32, error) {
 	return ssytriBufferSize(h, uplo, n, a, lda, ipiv)
 }
@@ -10687,7 +10699,9 @@ func (h Handle) Zlauum(uplo FillMode, n int32, a driver.DevicePtr, lda int32, wo
 	return zlauum(h, uplo, n, a, lda, work, lwork, devInfo)
 }
 
-// ZlauumBufferSize wraps cusolverDnZlauumBufferSize, bound as cusolverDnZlauum_bufferSize.
+// ZlauumBufferSize wraps cusolverDnZlauumBufferSize.
+//
+// Wraps cusolverDnZlauumBufferSize, bound as cusolverDnZlauum_bufferSize.
 func (h Handle) ZlauumBufferSize(uplo FillMode, n int32, a driver.DevicePtr, lda int32) (int32, error) {
 	return zlauumBufferSize(h, uplo, n, a, lda)
 }
@@ -10919,7 +10933,9 @@ func (h Handle) Zsytri(uplo FillMode, n int32, a driver.DevicePtr, lda int32, ip
 	return zsytri(h, uplo, n, a, lda, ipiv, work, lwork, info)
 }
 
-// ZsytriBufferSize wraps cusolverDnZsytriBufferSize, bound as cusolverDnZsytri_bufferSize.
+// ZsytriBufferSize wraps cusolverDnZsytriBufferSize.
+//
+// Wraps cusolverDnZsytriBufferSize, bound as cusolverDnZsytri_bufferSize.
 func (h Handle) ZsytriBufferSize(uplo FillMode, n int32, a driver.DevicePtr, lda int32, ipiv driver.DevicePtr) (int32, error) {
 	return zsytriBufferSize(h, uplo, n, a, lda, ipiv)
 }

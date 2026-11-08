@@ -372,7 +372,7 @@ func fnsetStream(a0 Generator, a1 driver.Stream) Result {
 // CreateGenerator creates new random number generator.
 //
 // Creates a new random number generator of type rngType
-// and returns it in *generator.
+// and returns it.
 //
 // Legal values for rngType are:
 //   - [CURAND_RNG_PseudoDefault]
@@ -461,7 +461,7 @@ var slotCreateGenerator outSlot[Generator]
 // CreateGeneratorHost creates new host CPU random number generator.
 //
 // Creates a new host CPU random number generator of type rngType
-// and returns it in *generator.
+// and returns it.
 //
 // Legal values for rngType are:
 //   - [CURAND_RNG_PseudoDefault]
@@ -1058,7 +1058,7 @@ var slotGetDirectionVectors64 outSlot[*DirectionVectors64]
 
 // GetProperty returns the value of the curand property.
 //
-// Return in *value the number for the property described by type of the
+// Return the number for the property described by type of the
 // dynamically linked CURAND library.
 //
 //   - type_: CUDA library property
@@ -1139,7 +1139,7 @@ var slotGetScrambleConstants64 outSlot[*uint64]
 
 // GetVersion returns the version number of the library.
 //
-// Return in *version the version number of the dynamically linked CURAND
+// Return the version number of the dynamically linked CURAND
 // library. The format is the same as CUDART_VERSION from the CUDA Runtime.
 // The only supported configuration is CURAND version equal to CUDA Runtime
 // version.

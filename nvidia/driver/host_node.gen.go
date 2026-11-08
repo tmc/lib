@@ -12,7 +12,7 @@ type HostNode struct {
 
 // Params returns a host node’s parameters.
 //
-// Returns the parameters of host node hNode in nodeParams.
+// Returns the parameters of host node hNode.
 //
 // See also: [GraphNode.Params], [Stream.LaunchHostFunc], [Graph.AddHostNode], [HostNode.SetParams]
 //

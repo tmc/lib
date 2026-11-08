@@ -101,7 +101,7 @@ func (c Context) EnablePeerAccess(flags uint32) error {
 
 // ApiVersion gets the context’s API version.
 //
-// Returns a version number in version corresponding to the capabilities of the context (e.g. 3010 or 3020), which library developers can use to direct callers to a specific API version. If ctx is NULL, returns the API version used to create the currently bound context.
+// Returns a version number corresponding to the capabilities of the context (e.g. 3010 or 3020), which library developers can use to direct callers to a specific API version. If ctx is NULL, returns the API version used to create the currently bound context.
 // Note that new API versions are only introduced when context capabilities are changed that break binary compatibility, so the API version and driver version may be different. For example, it is valid for the API version to be 3020 while the driver version is 4020.
 //
 // See also: [NewContext], [Context.Close], [CtxGetDevice], [CtxGetFlags], [CtxGetLimit], [CtxPopCurrent], [Context.PushCurrent], [CtxSetCacheConfig], [CtxSetLimit], [CtxSynchronize]
@@ -140,7 +140,7 @@ func (c Context) DevResource(type_ DevResourceType) (DevResource, error) {
 
 // DeviceV2 returns the device handle for the specified context.
 //
-// Returns in *device the handle of the specified context’s device. If the specified context is NULL, the API will return the current context’s device.
+// Returns the handle of the specified context’s device. If the specified context is NULL, the API will return the current context’s device.
 //
 // See also: [CtxGetCurrent], [CtxPopCurrent], [Context.PushCurrent]
 //
@@ -157,7 +157,7 @@ func (c Context) DeviceV2() (Device, error) {
 
 // Id returns the unique Id associated with the context supplied.
 //
-// Returns in ctxId the unique Id which is associated with a given context. The Id is unique for the life of the program for this instance of CUDA. If context is supplied as NULL and there is one current, the Id of the current context is returned.
+// Returns the unique Id which is associated with a given context. The Id is unique for the life of the program for this instance of CUDA. If context is supplied as NULL and there is one current, the Id of the current context is returned.
 //
 // See also: [NewContext], [Context.Close], [Context.ApiVersion], [CtxGetCacheConfig], [CtxGetDevice], [CtxGetFlags], [CtxGetLimit], [Context.PushCurrent]
 //
@@ -276,7 +276,7 @@ func (c Context) WaitEvent(hEvent Event) error {
 
 // CtxAttach increments a context’s usage-count.
 //
-// Increments the usage count of the context and passes back a context handle in *pctx that must be passed to [Context.Detach] when the application is done with the context. [CtxAttach] fails if there is no context current to the thread.
+// Increments the usage count of the context and passes back a context handle that must be passed to [Context.Detach] when the application is done with the context. [CtxAttach] fails if there is no context current to the thread.
 // Currently, the flags parameter must be 0.
 //
 // See also: [NewContext], [Context.Close], [Context.Detach], [Context.ApiVersion], [CtxGetCacheConfig], [CtxGetDevice], [CtxGetFlags], [CtxGetLimit], [CtxPopCurrent], [Context.PushCurrent], [CtxSetCacheConfig], [CtxSetLimit], [CtxSynchronize]
@@ -410,7 +410,7 @@ func CtxCreateV4(ctxCreateParams *CtxCreateParams, flags CtxFlags, dev Device) (
 
 // CtxFromGreenCtx returns a [Context] handle for a green context.
 //
-// This API returns in pContext a [Context] handle that represents the specified green context hCtx. The returned handle can be passed to CUDA APIs that accept a [Context] and will be treated as if it were a primary context, while still honoring the resources and configuration associated with hCtx as applicable.
+// This API returns a [Context] handle that represents the specified green context hCtx. The returned handle can be passed to CUDA APIs that accept a [Context] and will be treated as if it were a primary context, while still honoring the resources and configuration associated with hCtx as applicable.
 // Applications that wish to use a green context with CUDA APIs that require a [Context] must use this API to obtain a handle to a [Context] representing the green context. Otherwise, passing a green context to such APIs will fail with [ErrInvalidContext].
 // The [Context] returned by [CtxFromGreenCtx] may be passed to CUDA Driver APIs that accept a [Context].
 //   - For APIs whose semantics are independent of green context resources, the operation is performed identically to how it would perform with a primary context.
@@ -435,7 +435,7 @@ func CtxFromGreenCtx(hCtx GreenCtx) (Context, error) {
 
 // CtxGetCurrent returns the CUDA context bound to the calling CPU thread.
 //
-// Returns in *pctx the CUDA context bound to the calling CPU thread. If no context is bound to the calling CPU thread then *pctx is set to NULL and [Success] is returned.
+// Returns the CUDA context bound to the calling CPU thread. If no context is bound to the calling CPU thread then the result is NULL and [Success] is returned.
 //
 // See also: [Context.SetCurrent], [NewContext], [Context.Close], cudaGetDevice
 //
@@ -450,7 +450,7 @@ func CtxGetCurrent() (Context, error) {
 
 // CtxPopCurrent pops the current CUDA context from the current CPU thread.
 //
-// Pops the current CUDA context from the CPU thread and passes back the old context handle in *pctx. That context may then be made current to a different CPU thread by calling [Context.PushCurrent].
+// Pops the current CUDA context from the CPU thread and passes back the old context handle. That context may then be made current to a different CPU thread by calling [Context.PushCurrent].
 // If a context was current to the CPU thread before [NewContext] or [Context.PushCurrent] was called, this function makes that context current to the CPU thread again.
 //
 // See also: [NewContext], [Context.Close], [Context.ApiVersion], [CtxGetCacheConfig], [CtxGetDevice], [CtxGetFlags], [CtxGetLimit], [Context.PushCurrent], [CtxSetCacheConfig], [CtxSetLimit], [CtxSynchronize]

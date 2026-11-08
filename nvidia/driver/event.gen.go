@@ -209,7 +209,7 @@ func (e Event) IpcGetEventHandle() (IpcEventHandle, error) {
 
 // NewEvent creates an event.
 //
-// Creates an event *phEvent for the current context with the flags specified via Flags. Valid flags include:
+// Creates an event for the current context with the flags specified via Flags. Valid flags include:
 //   - [EventDefault]: Default event creation flag.
 //   - [EventBlockingSync]: Specifies that the created event should use blocking synchronization. A CPU thread that uses [Event.Synchronize] to wait on an event created with this flag will block until the event has actually been recorded.
 //   - [EventDisableTiming]: Specifies that the created event does not need to record timing data. Events created with this flag specified and the [EventBlockingSync] flag not specified will provide the best performance when used with [Stream.WaitEvent] and [Event.Query].

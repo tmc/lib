@@ -4,7 +4,7 @@ package driver
 
 // Array passes back the CUDA array bound to a surface reference.
 //
-// Returns in *phArray the CUDA array bound to the surface reference hSurfRef, or returns [ErrInvalidValue] if the surface reference is not bound to any CUDA array.
+// Returns the CUDA array bound to the surface reference hSurfRef, or returns [ErrInvalidValue] if the surface reference is not bound to any CUDA array.
 //
 // See also: [Module.SurfRef], [SurfRef.SetArray]
 //

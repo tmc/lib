@@ -41,6 +41,10 @@ func (s SeqDataDescriptor) Destroy() error { return (&s).Close() }
 // Now, the strA[] array can be used to compute the index to any sequence data element, for example:
 // The above code assumes that all four indices ( batch, beam, time, vect) are less than the corresponding value in the dimA[] array. The sample code also omits the strA[SeqdataVectDim] stride because its value is always 1, meaning, elements of one vector occupy a contiguous block of memory.
 //
+//   - nbDimsRequested: Input. The maximum number of consecutive elements that can be written to dimA[] and axes[] arrays starting from index zero. The recommended value for this argument is CUDNN_SEQDATA_DIM_COUNT
+//   - seqLengthSizeRequested: Input. The maximum number of consecutive elements that can be written to the seqLengthArray[] array starting from index zero
+//   - paddingFill: Output. Pointer to a storage location of dataType with the fill value that should be written to all padding vectors. Use NULL when an explicit initialization of output padding vectors was not requested
+//
 // A nil error means requested sequence data descriptor fields were retrieved successfully.
 //
 // Errors:
@@ -74,6 +78,12 @@ func (s SeqDataDescriptor) Get(nbDimsRequested int, seqLengthSizeRequested int, 
 // The last (outermost) dimension is TIME:
 // The four values of the axes[] array fully describe the data layout depicted in the figure.
 // The sequence data descriptor allows the user to select 3! = 6 different data layouts or permutations of BEAM, BATCH, and TIME dimensions. The multihead attention API supports all six layouts.
+//
+//   - dataType: Input. Data type of the sequence data buffer ( [DataHalf], [DataFloat], or [DataDouble])
+//   - dimA: Input. Integer array specifying sequence data dimensions. Use the [SeqDataAxis] enumerated type to index all active dimA[] elements
+//   - axes: Input. Array of [SeqDataAxis] that defines the layout of sequence data in memory. The first nbDims elements of axes[] should be initialized with the outermost dimension in axes[0] and the innermost dimension in axes[nbDims-1]
+//   - seqLengthArray: Input. An integer array that defines all sequence lengths of the container
+//   - paddingFill: Input. Must be NULL. Pointer to a value of dataType that is used to fill up output vectors beyond the valid length of each sequence or NULL to ignore this setting
 //
 // A nil error means all input arguments were validated and the sequence data descriptor was successfully updated.
 //

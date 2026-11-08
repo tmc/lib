@@ -4,7 +4,7 @@ package driver
 
 // Attribute returns information about a kernel.
 //
-// Returns in *pi the integer value of the attribute attrib for the kernel kernel for the requested device dev. The supported attributes are:
+// Returns the integer value of the attribute attrib for the kernel kernel for the requested device dev. The supported attributes are:
 //   - [FuncAttributeMaxThreadsPerBlock]: The maximum number of threads per block, beyond which a launch of the kernel would fail. This number depends on both the kernel and the requested device.
 //   - [FuncAttributeSharedSizeBytes]: The size in bytes of statically-allocated shared memory per block required by this kernel. This does not include dynamically-allocated shared memory requested by the user at runtime.
 //   - [FuncAttributeConstSizeBytes]: The size in bytes of user-allocated constant memory required by this kernel.
@@ -44,7 +44,7 @@ func (k Kernel) Attribute(attrib FunctionAttribute, dev Device) (int32, error) {
 
 // Function returns a function handle.
 //
-// Returns in pFunc the handle of the function for the requested kernel kernel and the current context. If function handle is not found, the call returns [ErrNotFound].
+// Returns the handle of the function for the requested kernel kernel and the current context. If function handle is not found, the call returns [ErrNotFound].
 //
 // See also: [LibraryLoadData], [LibraryLoadFromFile], [Library.Close], [Library.Kernel], [Library.Module], [Module.Function]
 //
@@ -64,7 +64,7 @@ func (k Kernel) Function() (Function, error) {
 
 // Library returns a library handle.
 //
-// # Returns in pLib the handle of the library for the requested kernel kernel
+// # Returns the handle of the library for the requested kernel kernel
 //
 // See also: [LibraryLoadData], [LibraryLoadFromFile], [Library.Close], [Library.Kernel]
 //
@@ -94,7 +94,7 @@ func (k Kernel) Name() (string, error) {
 
 // ParamCount returns the number of parameters used by the kernel.
 //
-// Queries the number of kernel parameters used by kernel and returns it in paramCount.
+// Queries the number of kernel parameters used by kernel and returns it.
 //
 // See also: [Kernel.ParamInfo]
 //
@@ -113,6 +113,8 @@ func (k Kernel) ParamCount() (uint, error) {
 // See also: [Function.ParamInfo]
 //
 //   - paramIndex: The parameter index to query
+//   - paramOffset: Returns the offset into the device-side parameter layout at which the parameter resides
+//   - paramSize: Optionally returns the size of the parameter in the device-side parameter layout
 //
 // Errors:
 //   - [ErrInvalidValue]

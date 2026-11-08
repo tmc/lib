@@ -11,7 +11,7 @@
     "-headers",
     "headers",
     "-output",
-    "nvdec"
+    "${OUTPUT_DIR}"
   ],
   "inputs": [
     {

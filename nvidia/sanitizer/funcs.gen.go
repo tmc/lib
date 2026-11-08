@@ -366,6 +366,7 @@ func AddPatchesFromFile(filename string, ctx driver.Context) error {
 // Equivalent of cudaMalloc that can be called within a callback function.
 //
 //   - ctx: Context for the allocation. If NULL, the current context will be used
+//   - devPtr: Pointer to allocated device memory
 //   - size: Allocation size in bytes
 //
 // Wraps sanitizerAlloc.
@@ -388,6 +389,7 @@ var slotAlloc outSlot[struct{ out0 uintptr }]
 // Equivalent of cudaMallocHost that can be called within a callback function.
 //
 //   - ctx: Context for the allocation. If NULL, the current context will be used
+//   - devPtr: Pointer to allocated host memory
 //   - size: Allocation size in bytes
 //
 // Wraps sanitizerAllocHost.
@@ -511,6 +513,8 @@ func FreeHost(ctx driver.Context, devPtr unsafe.Pointer) error {
 //
 //   - ctx (in): CUDA context in which the patches were loaded. If ctx is NULL, the current context will be used
 //   - deviceCallbackName (in): device function callback name
+//   - pc (out): Callback PC returned
+//   - size (out): Callback size returned
 //
 // Errors:
 //   - [ErrInvalidParameter]: if deviceCallbackName function cannot be located, if pc is NULL or if size is NULL.
@@ -536,7 +540,7 @@ var slotGetCallbackPcAndSize outSlot[struct {
 
 // getCallbackState gets the current enabled/disabled state of a callback for a specific domain and function ID.
 //
-// Returns non-zero in *enable if the callback for a domain and callback
+// Returns non-zero if the callback for a domain and callback
 // ID is enabled, and zero if not enabled.
 //
 // [Subscriber.CallbackState], [Subscriber.EnableCallback], [Subscriber.EnableDomain], and
@@ -626,6 +630,8 @@ var slotGetFunctionLoadedStatus outSlot[FunctionLoadedStatus]
 //
 //   - module (in): CUDA module containing the function
 //   - functionName (in): CUDA function name
+//   - pc (out): Function start program counter (PC) returned
+//   - size (out): Function size in bytes returned
 //
 // Errors:
 //   - [ErrInvalidParameter]: if functionName function. cannot be located, if pc is NULL or if size is NULL.

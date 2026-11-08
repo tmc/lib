@@ -128,7 +128,7 @@ func (s Subscriber) ActivityGetAttributeV2(attr ActivityAttribute, valueSize *ui
 
 // ActivityGetEnabledKinds gets the enabled activity kinds for a subscriber.
 //
-// Note: If the provided buffer size is not sufficient to store all the enabled activity kinds, we populate the buffer with as much as we can, but return the true value of the number of enabled activity kinds in enabledKindsCount.
+// Note: If the provided buffer size is not sufficient to store all the enabled activity kinds, we populate the buffer with as much as we can, but return the true value of the number of enabled activity kinds.
 //
 //   - buffer: The buffer to store the enabled activity kinds. If NULL, the number of enabled activity kinds is returned in enabledKindsCount
 //   - bufferSize: The size of the buffer. If NULL, only the number of enabled activity kinds is returned in enabledKindsCount. If NULL and buffer is not NULL, [ErrInvalidParameter] is returned
@@ -248,7 +248,7 @@ func (s Subscriber) ActivitySetAttributeV2(attr ActivityAttribute, valueSize *ui
 
 // CallbackState gets the current enabled/disabled state of a callback for a specific domain and function ID.
 //
-// Returns non-zero in *enable if the callback for a domain and callback ID is enabled, and zero if not enabled.
+// Returns non-zero if the callback for a domain and callback ID is enabled, and zero if not enabled.
 //
 // Note: Thread-safety
 // : a subscriber must serialize access to [Subscriber.CallbackState], [Subscriber.EnableCallback], [Subscriber.EnableDomain], and [Subscriber.EnableAllDomains]. For example, if [Subscriber.CallbackState](sub,
@@ -325,7 +325,7 @@ func (s Subscriber) EnableDomain(enable uint32, domain CallbackDomain) error {
 
 // EnabledCallbacks gets the enabled callbacks for a subscriber.
 //
-// Note: If the provided buffer size is not sufficient to store all the enabled callbacks, we populate the buffer with as much as we can, but return the true value of the number of enabled callbacks in enabledCallbacksCount.
+// Note: If the provided buffer size is not sufficient to store all the enabled callbacks, we populate the buffer with as much as we can, but return the true value of the number of enabled callbacks.
 //
 //   - domain: The domain of the callbacks to get. If NULL, [ErrInvalidParameter] is returned
 //   - buffer: The buffer to store the enabled callbacks. If NULL, the number of enabled callbacks is returned in enabledCallbacksCount

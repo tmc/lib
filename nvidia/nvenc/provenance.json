@@ -11,7 +11,7 @@
     "-headers",
     "nvenc-13.0",
     "-output",
-    "nvenc"
+    "${OUTPUT_DIR}"
   ],
   "inputs": [
     {

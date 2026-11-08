@@ -5939,7 +5939,7 @@ func (d Device) SupportedClocksThrottleReasons(supportedClocksThrottleReasons *u
 // SupportedEventTypes returns information about events supported on device.
 //
 // For Fermi or newer fully supported devices.
-// Events are not supported on Windows. So this function returns an empty mask in eventTypes on Windows.
+// Events are not supported on Windows. So this function returns an empty mask on Windows.
 //
 // See also: Event Types, [Device.RegisterEvents]
 //
@@ -6460,7 +6460,7 @@ func (d Device) VbiosVersion() (string, error) {
 
 // VgpuCapabilities retrieves the requested vGPU capability for GPU.
 //
-// Refer to the [DeviceVgpuCapability] structure for the specific capabilities that can be queried. The return value in capResult reports a non-zero value indicating that the capability is supported, and also reports the capability’s data based on the queried capability.
+// Refer to the [DeviceVgpuCapability] structure for the specific capabilities that can be queried. The return value reports a non-zero value indicating that the capability is supported, and also reports the capability’s data based on the queried capability.
 // For Maxwell or newer fully supported devices.
 //
 //   - capability: Specifies the [DeviceVgpuCapability] to be queried

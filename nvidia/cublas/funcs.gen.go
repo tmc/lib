@@ -4494,7 +4494,7 @@ func asumEx64(handle Handle, n int64, x driver.DevicePtr, xType DataType, incx i
 //
 //   - handle: Handle to the cuBLAS library context
 //   - n: Number of elements in the vector x and y
-//   - alpha: < type > scalar used for multiplication. Its kind must match alphaType; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: Scalar used for multiplication. Its kind must match alphaType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - alphaType: Enumerant specifying the datatype of scalar alpha
 //   - x: < type > vector with n elements
 //   - xType: Enumerant specifying the datatype of vector x
@@ -4543,7 +4543,7 @@ func axpyEx(handle Handle, n int32, alpha Scalar, alphaType DataType, x driver.D
 //
 //   - handle: Handle to the cuBLAS library context
 //   - n: Number of elements in the vector x and y
-//   - alpha: < type > scalar used for multiplication. Its kind must match alphaType; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: Scalar used for multiplication. Its kind must match alphaType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - alphaType: Enumerant specifying the datatype of scalar alpha
 //   - x: < type > vector with n elements
 //   - xType: Enumerant specifying the datatype of vector x
@@ -12624,14 +12624,14 @@ var slotDznrm264 outSlot[float64]
 //   - m: Number of rows of matrix op( Aarray[i]) and Carray[i]
 //   - n: Number of columns of matrix op( Barray[i]) and Carray[i]
 //   - k: Number of columns of op( Aarray[i]) and rows of op( Barray[i])
-//   - alpha: Scaling factor for matrix products of the type that corresponds to the computeType and Ctype, see the table below for details. Its kind must match computeType and ctype; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: Scaling factor for matrix products of the type that corresponds to the computeType and Ctype, see the table below for details. Its kind must match computeType and ctype; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - aarray: Array of pointers to < Atype > array, with each array of dim. lda x k with lda >= max(1, m) if transa == [OpN] and lda x m with lda >= max(1, k) otherwise. All pointers must meet certain alignment criteria. Please see below for details
 //   - atype: Enumerant specifying the datatype of Aarray
 //   - lda: Leading dimension of two-dimensional array used to store the matrix Aarray[i]
 //   - barray: Array of pointers to < Btype > array, with each array of dim. ldb x n with ldb >= max(1, k) if transb == [OpN] and ldb x k with ldb >= max(1,n) otherwise. All pointers must meet certain alignment criteria. Please see below for details
 //   - btype: Enumerant specifying the datatype of Barray
 //   - ldb: Leading dimension of two-dimensional array used to store matrix Barray[i]
-//   - beta: Scaling factor for Carray of the type that corresponds to the computeType and Ctype, see the table below for details. If beta == 0, Carray[i] does not have to be a valid input. Its kind must match computeType and ctype; a host [Scalar] of another kind is a *[ScalarError].
+//   - beta: Scaling factor for Carray of the type that corresponds to the computeType and Ctype, see the table below for details. If beta == 0, Carray[i] does not have to be a valid input. Its kind must match computeType and ctype; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - carray: Array of pointers to < Ctype > array. It has dimensions ldc x n with ldc >= max(1, m). Matrices Carray[i] should not overlap; otherwise, the behavior is undefined. All pointers must meet certain alignment criteria. Please see below for details
 //   - ctype: Enumerant specifying the datatype of Carray
 //   - ldc: Leading dimension of a two-dimensional array used to store each matrix Carray[i]
@@ -12705,14 +12705,14 @@ func gemmBatchedEx(handle Handle, transa Operation, transb Operation, m int32, n
 //   - m: Number of rows of matrix op( Aarray[i]) and Carray[i]
 //   - n: Number of columns of matrix op( Barray[i]) and Carray[i]
 //   - k: Number of columns of op( Aarray[i]) and rows of op( Barray[i])
-//   - alpha: Scaling factor for matrix products of the type that corresponds to the computeType and Ctype, see the table below for details. Its kind must match computeType and ctype; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: Scaling factor for matrix products of the type that corresponds to the computeType and Ctype, see the table below for details. Its kind must match computeType and ctype; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - aarray: Array of pointers to < Atype > array, with each array of dim. lda x k with lda >= max(1, m) if transa == [OpN] and lda x m with lda >= max(1, k) otherwise. All pointers must meet certain alignment criteria. Please see below for details
 //   - atype: Enumerant specifying the datatype of Aarray
 //   - lda: Leading dimension of two-dimensional array used to store the matrix Aarray[i]
 //   - barray: Array of pointers to < Btype > array, with each array of dim. ldb x n with ldb >= max(1, k) if transb == [OpN] and ldb x k with ldb >= max(1,n) otherwise. All pointers must meet certain alignment criteria. Please see below for details
 //   - btype: Enumerant specifying the datatype of Barray
 //   - ldb: Leading dimension of two-dimensional array used to store matrix Barray[i]
-//   - beta: Scaling factor for Carray of the type that corresponds to the computeType and Ctype, see the table below for details. If beta == 0, Carray[i] does not have to be a valid input. Its kind must match computeType and ctype; a host [Scalar] of another kind is a *[ScalarError].
+//   - beta: Scaling factor for Carray of the type that corresponds to the computeType and Ctype, see the table below for details. If beta == 0, Carray[i] does not have to be a valid input. Its kind must match computeType and ctype; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - carray: Array of pointers to < Ctype > array. It has dimensions ldc x n with ldc >= max(1, m). Matrices Carray[i] should not overlap; otherwise, the behavior is undefined. All pointers must meet certain alignment criteria. Please see below for details
 //   - ctype: Enumerant specifying the datatype of Carray
 //   - ldc: Leading dimension of a two-dimensional array used to store each matrix Carray[i]
@@ -12783,14 +12783,14 @@ func gemmBatchedEx64(handle Handle, transa Operation, transb Operation, m int64,
 //   - m: Number of rows of matrix op( A) and C
 //   - n: Number of columns of matrix op( B) and C
 //   - k: Number of columns of op( A) and rows of op( B)
-//   - alpha: Scaling factor for A*B of the type that corresponds to the computeType and Ctype, see the table below for details. Its kind must match computeType and ctype; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: Scaling factor for A*B of the type that corresponds to the computeType and Ctype, see the table below for details. Its kind must match computeType and ctype; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - a: < type > array of dimensions lda x k with lda >= max(1, m) if transa == [OpN] and lda x m with lda >= max(1, k) otherwise
 //   - atype: Enumerant specifying the datatype of matrix A
 //   - lda: Leading dimension of two-dimensional array used to store the matrix A
 //   - b: < type > array of dimension ldb x n with ldb >= max(1, k) if transb == [OpN] and ldb x k with ldb >= max(1,n) otherwise
 //   - btype: Enumerant specifying the datatype of matrix B
 //   - ldb: Leading dimension of two-dimensional array used to store matrix B
-//   - beta: Scaling factor for C of the type that corresponds to the computeType and Ctype, see the table below for details. If beta == 0, C does not have to be a valid input. Its kind must match computeType and ctype; a host [Scalar] of another kind is a *[ScalarError].
+//   - beta: Scaling factor for C of the type that corresponds to the computeType and Ctype, see the table below for details. If beta == 0, C does not have to be a valid input. Its kind must match computeType and ctype; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - c: < type > array of dimensions ldc x n with ldc >= max(1, m)
 //   - ctype: Enumerant specifying the datatype of matrix C
 //   - ldc: Leading dimension of a two-dimensional array used to store the matrix C
@@ -12860,14 +12860,14 @@ func gemmEx(handle Handle, transa Operation, transb Operation, m int32, n int32,
 //   - m: Number of rows of matrix op( A) and C
 //   - n: Number of columns of matrix op( B) and C
 //   - k: Number of columns of op( A) and rows of op( B)
-//   - alpha: Scaling factor for A*B of the type that corresponds to the computeType and Ctype, see the table below for details. Its kind must match computeType and ctype; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: Scaling factor for A*B of the type that corresponds to the computeType and Ctype, see the table below for details. Its kind must match computeType and ctype; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - a: < type > array of dimensions lda x k with lda >= max(1, m) if transa == [OpN] and lda x m with lda >= max(1, k) otherwise
 //   - atype: Enumerant specifying the datatype of matrix A
 //   - lda: Leading dimension of two-dimensional array used to store the matrix A
 //   - b: < type > array of dimension ldb x n with ldb >= max(1, k) if transb == [OpN] and ldb x k with ldb >= max(1,n) otherwise
 //   - btype: Enumerant specifying the datatype of matrix B
 //   - ldb: Leading dimension of two-dimensional array used to store matrix B
-//   - beta: Scaling factor for C of the type that corresponds to the computeType and Ctype, see the table below for details. If beta == 0, C does not have to be a valid input. Its kind must match computeType and ctype; a host [Scalar] of another kind is a *[ScalarError].
+//   - beta: Scaling factor for C of the type that corresponds to the computeType and Ctype, see the table below for details. If beta == 0, C does not have to be a valid input. Its kind must match computeType and ctype; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - c: < type > array of dimensions ldc x n with ldc >= max(1, m)
 //   - ctype: Enumerant specifying the datatype of matrix C
 //   - ldc: Leading dimension of a two-dimensional array used to store the matrix C
@@ -13084,7 +13084,7 @@ func gemmGroupedBatchedEx64(handle Handle, transaArray *Operation, transbArray *
 //   - m: Number of rows of matrix op( A[i]) and C[i]
 //   - n: Number of columns of matrix op( B[i]) and C[i]
 //   - k: Number of columns of op( A[i]) and rows of op( B[i])
-//   - alpha: Scaling factor for A*B of the < Scale Type > that corresponds to the computeType and Ctype, see the table below for details. Its kind must match computeType and ctype; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: Scaling factor for A*B of the type that corresponds to the computeType and Ctype, see the table below for details. Its kind must match computeType and ctype; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - a: Pointer to < Atype > matrix, A, corresponds to the first instance of the batch, with dimensions lda x k with lda >= max(1, m) if transa == [OpN] and lda x m with lda >= max(1, k) otherwise
 //   - atype: Enumerant specifying the datatype of A
 //   - lda: Leading dimension of two-dimensional array used to store the matrix A[i]
@@ -13093,7 +13093,7 @@ func gemmGroupedBatchedEx64(handle Handle, transaArray *Operation, transbArray *
 //   - btype: Enumerant specifying the datatype of B
 //   - ldb: Leading dimension of two-dimensional array used to store matrix B[i]
 //   - strideB: Value of type long long int that gives the offset in number of elements between B[i] and B[i+1]
-//   - beta: Scaling factor for C of the < Scale Type > that corresponds to the computeType and Ctype, see the table below for details. If beta == 0, C[i] does not have to be a valid input. Its kind must match computeType and ctype; a host [Scalar] of another kind is a *[ScalarError].
+//   - beta: Scaling factor for C of the type that corresponds to the computeType and Ctype, see the table below for details. If beta == 0, C[i] does not have to be a valid input. Its kind must match computeType and ctype; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - c: Pointer to < Ctype > matrix, C, corresponds to the first instance of the batch, with dimensions ldc x n with ldc >= max(1, m). Matrices C[i] should not overlap; otherwise, undefined behavior is expected
 //   - ctype: Enumerant specifying the datatype of C
 //   - ldc: Leading dimension of a two-dimensional array used to store each matrix C[i]
@@ -13166,7 +13166,7 @@ func gemmStridedBatchedEx(handle Handle, transa Operation, transb Operation, m i
 //   - m: Number of rows of matrix op( A[i]) and C[i]
 //   - n: Number of columns of matrix op( B[i]) and C[i]
 //   - k: Number of columns of op( A[i]) and rows of op( B[i])
-//   - alpha: Scaling factor for A*B of the < Scale Type > that corresponds to the computeType and Ctype, see the table below for details. Its kind must match computeType and ctype; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: Scaling factor for A*B of the type that corresponds to the computeType and Ctype, see the table below for details. Its kind must match computeType and ctype; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - a: Pointer to < Atype > matrix, A, corresponds to the first instance of the batch, with dimensions lda x k with lda >= max(1, m) if transa == [OpN] and lda x m with lda >= max(1, k) otherwise
 //   - atype: Enumerant specifying the datatype of A
 //   - lda: Leading dimension of two-dimensional array used to store the matrix A[i]
@@ -13175,7 +13175,7 @@ func gemmStridedBatchedEx(handle Handle, transa Operation, transb Operation, m i
 //   - btype: Enumerant specifying the datatype of B
 //   - ldb: Leading dimension of two-dimensional array used to store matrix B[i]
 //   - strideB: Value of type long long int that gives the offset in number of elements between B[i] and B[i+1]
-//   - beta: Scaling factor for C of the < Scale Type > that corresponds to the computeType and Ctype, see the table below for details. If beta == 0, C[i] does not have to be a valid input. Its kind must match computeType and ctype; a host [Scalar] of another kind is a *[ScalarError].
+//   - beta: Scaling factor for C of the type that corresponds to the computeType and Ctype, see the table below for details. If beta == 0, C[i] does not have to be a valid input. Its kind must match computeType and ctype; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - c: Pointer to < Ctype > matrix, C, corresponds to the first instance of the batch, with dimensions ldc x n with ldc >= max(1, m). Matrices C[i] should not overlap; otherwise, undefined behavior is expected
 //   - ctype: Enumerant specifying the datatype of C
 //   - ldc: Leading dimension of a two-dimensional array used to store each matrix C[i]
@@ -13491,7 +13491,7 @@ func getPointerMode(handle Handle) (PointerMode, error) {
 
 var slotGetPointerMode outSlot[PointerMode]
 
-// GetProperty returns the value of the requested property in memory pointed to by value.
+// GetProperty returns the value of the requested property.
 //
 // Refer to libraryPropertyType for supported types.
 //
@@ -15073,8 +15073,8 @@ func nrm2Ex64(handle Handle, n int64, x driver.DevicePtr, xType DataType, incx i
 //   - y: < type > vector with n elements
 //   - yType: Enumerant specifying the datatype of vector y
 //   - incy: Stride between consecutive elements of y
-//   - c: Cosine element of the rotation matrix. Its kind must match csType; a host [Scalar] of another kind is a *[ScalarError].
-//   - s: Sine element of the rotation matrix. Its kind must match csType; a host [Scalar] of another kind is a *[ScalarError].
+//   - c: Cosine element of the rotation matrix. Its kind must match csType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
+//   - s: Sine element of the rotation matrix. Its kind must match csType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - csType: Enumerant specifying the datatype of c and s
 //   - executiontype: Enumerant specifying the datatype in which the computation is executed
 //
@@ -15125,8 +15125,8 @@ func rotEx(handle Handle, n int32, x driver.DevicePtr, xType DataType, incx int3
 //   - y: < type > vector with n elements
 //   - yType: Enumerant specifying the datatype of vector y
 //   - incy: Stride between consecutive elements of y
-//   - c: Cosine element of the rotation matrix. Its kind must match csType; a host [Scalar] of another kind is a *[ScalarError].
-//   - s: Sine element of the rotation matrix. Its kind must match csType; a host [Scalar] of another kind is a *[ScalarError].
+//   - c: Cosine element of the rotation matrix. Its kind must match csType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
+//   - s: Sine element of the rotation matrix. Its kind must match csType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - csType: Enumerant specifying the datatype of c and s
 //   - executiontype: Enumerant specifying the datatype in which the computation is executed
 //
@@ -15352,7 +15352,7 @@ func saxpy64(handle Handle, n int64, alpha *float32, x driver.DevicePtr, incx in
 //
 //   - handle: Handle to the cuBLAS library context
 //   - n: Number of elements in the vector x
-//   - alpha: < type > scalar used for multiplication. Its kind must match alphaType; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: Scalar used for multiplication. Its kind must match alphaType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - alphaType: Enumerant specifying the datatype of scalar alpha
 //   - x: < type > vector with n elements
 //   - xType: Enumerant specifying the datatype of vector x
@@ -15398,7 +15398,7 @@ func scalEx(handle Handle, n int32, alpha Scalar, alphaType DataType, x driver.D
 //
 //   - handle: Handle to the cuBLAS library context
 //   - n: Number of elements in the vector x
-//   - alpha: < type > scalar used for multiplication. Its kind must match alphaType; a host [Scalar] of another kind is a *[ScalarError].
+//   - alpha: Scalar used for multiplication. Its kind must match alphaType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - alphaType: Enumerant specifying the datatype of scalar alpha
 //   - x: < type > vector with n elements
 //   - xType: Enumerant specifying the datatype of vector x

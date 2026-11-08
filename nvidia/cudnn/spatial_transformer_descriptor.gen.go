@@ -27,6 +27,10 @@ func (s SpatialTransformerDescriptor) Destroy() error { return (&s).Close() }
 
 // Set initializes a previously created generic spatial transformer descriptor object.
 //
+//   - samplerType: Input. Enumerant to specify the sampler type
+//   - dataType: Input. Data type
+//   - dimA: Input. Array of dimension nbDims containing the size of the transformed tensor for every dimension
+//
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: Either stDesc or dimA is NULL. Either dataType or samplerType has an invalid enumerant value.
 //

@@ -5374,7 +5374,9 @@ func clauum(handle Handle, uplo FillMode, n int32, a driver.DevicePtr, lda int32
 	return toError(fnclauum(handle, uplo, n, uintptr(a), lda, uintptr(work), lwork, uintptr(devInfo)), "cusolverDnClauum")
 }
 
-// clauumBufferSize wraps cusolverDnClauumBufferSize, bound as cusolverDnClauum_bufferSize.
+// clauumBufferSize wraps cusolverDnClauumBufferSize.
+//
+// Wraps cusolverDnClauumBufferSize, bound as cusolverDnClauum_bufferSize.
 func clauumBufferSize(handle Handle, uplo FillMode, n int32, a driver.DevicePtr, lda int32) (int32, error) {
 	if err := checkLibSym("cusolverDnClauum_bufferSize"); err != nil {
 		var zero int32
@@ -5786,7 +5788,9 @@ func csytri(handle Handle, uplo FillMode, n int32, a driver.DevicePtr, lda int32
 	return toError(fncsytri(handle, uplo, n, uintptr(a), lda, uintptr(ipiv), uintptr(work), lwork, uintptr(info)), "cusolverDnCsytri")
 }
 
-// csytriBufferSize wraps cusolverDnCsytriBufferSize, bound as cusolverDnCsytri_bufferSize.
+// csytriBufferSize wraps cusolverDnCsytriBufferSize.
+//
+// Wraps cusolverDnCsytriBufferSize, bound as cusolverDnCsytri_bufferSize.
 func csytriBufferSize(handle Handle, uplo FillMode, n int32, a driver.DevicePtr, lda int32, ipiv driver.DevicePtr) (int32, error) {
 	if err := checkLibSym("cusolverDnCsytri_bufferSize"); err != nil {
 		var zero int32
@@ -7856,7 +7860,9 @@ func dlauum(handle Handle, uplo FillMode, n int32, a driver.DevicePtr, lda int32
 	return toError(fndlauum(handle, uplo, n, uintptr(a), lda, uintptr(work), lwork, uintptr(devInfo)), "cusolverDnDlauum")
 }
 
-// dlauumBufferSize wraps cusolverDnDlauumBufferSize, bound as cusolverDnDlauum_bufferSize.
+// dlauumBufferSize wraps cusolverDnDlauumBufferSize.
+//
+// Wraps cusolverDnDlauumBufferSize, bound as cusolverDnDlauum_bufferSize.
 func dlauumBufferSize(handle Handle, uplo FillMode, n int32, a driver.DevicePtr, lda int32) (int32, error) {
 	if err := checkLibSym("cusolverDnDlauum_bufferSize"); err != nil {
 		var zero int32
@@ -9078,7 +9084,9 @@ func dsytri(handle Handle, uplo FillMode, n int32, a driver.DevicePtr, lda int32
 	return toError(fndsytri(handle, uplo, n, uintptr(a), lda, uintptr(ipiv), uintptr(work), lwork, uintptr(info)), "cusolverDnDsytri")
 }
 
-// dsytriBufferSize wraps cusolverDnDsytriBufferSize, bound as cusolverDnDsytri_bufferSize.
+// dsytriBufferSize wraps cusolverDnDsytriBufferSize.
+//
+// Wraps cusolverDnDsytriBufferSize, bound as cusolverDnDsytri_bufferSize.
 func dsytriBufferSize(handle Handle, uplo FillMode, n int32, a driver.DevicePtr, lda int32, ipiv driver.DevicePtr) (int32, error) {
 	if err := checkLibSym("cusolverDnDsytri_bufferSize"); err != nil {
 		var zero int32
@@ -9324,7 +9332,9 @@ func getMathMode(handle Handle) (MathMode, error) {
 
 var slotGetMathMode outSlot[MathMode]
 
-// GetProperty wraps cusolverDnGetProperty, bound as cusolverGetProperty.
+// GetProperty wraps cusolverDnGetProperty.
+//
+// Wraps cusolverDnGetProperty, bound as cusolverGetProperty.
 func GetProperty(type_ LibraryPropertyType) (int32, error) {
 	if err := checkLibSym("cusolverGetProperty"); err != nil {
 		var zero int32
@@ -9366,7 +9376,9 @@ func getStream(handle Handle) (driver.Stream, error) {
 
 var slotGetStream outSlot[driver.Stream]
 
-// GetVersion wraps cusolverDnGetVersion, bound as cusolverGetVersion.
+// GetVersion wraps cusolverDnGetVersion.
+//
+// Wraps cusolverDnGetVersion, bound as cusolverGetVersion.
 func GetVersion() (int32, error) {
 	if err := checkLibSym("cusolverGetVersion"); err != nil {
 		var zero int32
@@ -11751,7 +11763,9 @@ func slauum(handle Handle, uplo FillMode, n int32, a driver.DevicePtr, lda int32
 	return toError(fnslauum(handle, uplo, n, uintptr(a), lda, uintptr(work), lwork, uintptr(devInfo)), "cusolverDnSlauum")
 }
 
-// slauumBufferSize wraps cusolverDnSlauumBufferSize, bound as cusolverDnSlauum_bufferSize.
+// slauumBufferSize wraps cusolverDnSlauumBufferSize.
+//
+// Wraps cusolverDnSlauumBufferSize, bound as cusolverDnSlauum_bufferSize.
 func slauumBufferSize(handle Handle, uplo FillMode, n int32, a driver.DevicePtr, lda int32) (int32, error) {
 	if err := checkLibSym("cusolverDnSlauum_bufferSize"); err != nil {
 		var zero int32
@@ -12973,7 +12987,9 @@ func ssytri(handle Handle, uplo FillMode, n int32, a driver.DevicePtr, lda int32
 	return toError(fnssytri(handle, uplo, n, uintptr(a), lda, uintptr(ipiv), uintptr(work), lwork, uintptr(info)), "cusolverDnSsytri")
 }
 
-// ssytriBufferSize wraps cusolverDnSsytriBufferSize, bound as cusolverDnSsytri_bufferSize.
+// ssytriBufferSize wraps cusolverDnSsytriBufferSize.
+//
+// Wraps cusolverDnSsytriBufferSize, bound as cusolverDnSsytri_bufferSize.
 func ssytriBufferSize(handle Handle, uplo FillMode, n int32, a driver.DevicePtr, lda int32, ipiv driver.DevicePtr) (int32, error) {
 	if err := checkLibSym("cusolverDnSsytri_bufferSize"); err != nil {
 		var zero int32
@@ -17346,7 +17362,9 @@ func zlauum(handle Handle, uplo FillMode, n int32, a driver.DevicePtr, lda int32
 	return toError(fnzlauum(handle, uplo, n, uintptr(a), lda, uintptr(work), lwork, uintptr(devInfo)), "cusolverDnZlauum")
 }
 
-// zlauumBufferSize wraps cusolverDnZlauumBufferSize, bound as cusolverDnZlauum_bufferSize.
+// zlauumBufferSize wraps cusolverDnZlauumBufferSize.
+//
+// Wraps cusolverDnZlauumBufferSize, bound as cusolverDnZlauum_bufferSize.
 func zlauumBufferSize(handle Handle, uplo FillMode, n int32, a driver.DevicePtr, lda int32) (int32, error) {
 	if err := checkLibSym("cusolverDnZlauum_bufferSize"); err != nil {
 		var zero int32
@@ -17656,7 +17674,9 @@ func zsytri(handle Handle, uplo FillMode, n int32, a driver.DevicePtr, lda int32
 	return toError(fnzsytri(handle, uplo, n, uintptr(a), lda, uintptr(ipiv), uintptr(work), lwork, uintptr(info)), "cusolverDnZsytri")
 }
 
-// zsytriBufferSize wraps cusolverDnZsytriBufferSize, bound as cusolverDnZsytri_bufferSize.
+// zsytriBufferSize wraps cusolverDnZsytriBufferSize.
+//
+// Wraps cusolverDnZsytriBufferSize, bound as cusolverDnZsytri_bufferSize.
 func zsytriBufferSize(handle Handle, uplo FillMode, n int32, a driver.DevicePtr, lda int32, ipiv driver.DevicePtr) (int32, error) {
 	if err := checkLibSym("cusolverDnZsytri_bufferSize"); err != nil {
 		var zero int32

@@ -19,7 +19,7 @@ func (w Window) CftDeviceLeInfo(offset uint, peerCft int32, cftTeam Team) (leId 
 //
 // This function provides host-side access to LSA pointer functionality using LSA rank directly.
 // window is the NCCL window object (must not be NULL). offset is the byte offset within the window (must be >= 0 and < window size). lsaRank is the LSA rank of the target peer (must be >= 0 and < LSA team size). outPtr is the output parameter for the LSA pointer (must not be NULL).
-// On success, ncclSuccess is returned and the LSA pointer is returned in outPtr.
+// On success, ncclSuccess is returned and the LSA pointer is returned.
 // The window must be registered with a communicator that supports LSA. The LSA rank must be within the valid range for the LSA team, and the target peer must be load/store accessible (P2P connectivity required).
 //
 // Wraps ncclGetLsaDevicePointer.
@@ -33,7 +33,7 @@ func (w Window) LsaDevicePointer(offset uint, lsaRank int32) (driver.DevicePtr, 
 // window is the NCCL window object (must not be NULL). offset is the byte offset within the window. outPtr is the output parameter for the multimem pointer (must not be NULL).
 // This function requires LSA multimem support (multicast capability on the system). The window must be registered with a communicator that supports symmetric memory, and the hardware must support NVLink SHARP multicast functionality.
 //
-// Note: If the system does not support multimem, the function returns ncclSuccess with *outPtr set to nullptr. This allows applications to gracefully detect and handle the absence of multimem support without breaking the communicator. Users should check if the returned pointer is nullptr to determine availability.
+// Note: If the system does not support multimem, the function returns ncclSuccess with the result set to nullptr. This allows applications to gracefully detect and handle the absence of multimem support without breaking the communicator. Users should check if the returned pointer is nullptr to determine availability.
 //
 // Wraps ncclGetLsaMultimemDevicePointer.
 func (w Window) LsaMultimemDevicePointer(offset uint) (driver.DevicePtr, error) {
@@ -55,7 +55,7 @@ func (w Window) MultimemDeviceLeInfo(offset uint) (leId CftLeId, leOffset uint, 
 // window is the NCCL window object (must not be NULL). offset is the byte offset within the window. multimem is the multimem handle containing the multimem base pointer (multimem.mcBasePtr must not be NULL). outPtr is the output parameter for the multimem pointer (must not be NULL).
 // This function requires LSA multimem support (multicast capability on the system).
 //
-// Note: If the system does not support multimem, the function returns ncclSuccess with *outPtr set to nullptr. The function validates that multimem.mcBasePtr is not nullptr before proceeding.
+// Note: If the system does not support multimem, the function returns ncclSuccess with the result set to nullptr. The function validates that multimem.mcBasePtr is not nullptr before proceeding.
 //
 // Wraps ncclGetMultimemDevicePointer.
 func (w Window) MultimemDevicePointer(offset uint, multimem MultimemHandle) (driver.DevicePtr, error) {
@@ -75,8 +75,8 @@ func (w Window) PeerDeviceLeInfo(offset uint, peerWorld int32) (leId CftLeId, le
 //
 // This function converts world rank to LSA rank internally and provides host-side access to peer pointer functionality.
 // window is the NCCL window object (must not be NULL). offset is the byte offset within the window. peer is the world rank of the target peer (must be >= 0 and < communicator size). outPtr is the output parameter for the peer pointer (must not be NULL).
-// On success, ncclSuccess is returned and the peer pointer is returned in outPtr.
-// If the peer is not reachable via LSA (not in LSA team), outPtr is set to NULL and ncclSuccess is returned. This matches the behavior of the device-side ncclGetPeerPointer function.
+// On success, ncclSuccess is returned and the peer pointer is returned.
+// If the peer is not reachable via LSA (not in LSA team), the result is NULL and ncclSuccess is returned. This matches the behavior of the device-side ncclGetPeerPointer function.
 // The window must be registered with a communicator that supports LSA. The peer rank must be within the valid range for the communicator, and the target peer must be load/store accessible (P2P connectivity required).
 //
 // Wraps ncclGetPeerDevicePointer.

@@ -1061,6 +1061,9 @@ func SetPCHHeapSize(size uint) error {
 
 // Version sets the output parameters major and minor with the CUDA Runtime Compilation version number.
 //
+//   - major: CUDA Runtime Compilation major version number
+//   - minor: CUDA Runtime Compilation minor version number
+//
 // Errors:
 //   - [ErrInvalidInput]
 //

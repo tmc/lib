@@ -185,6 +185,7 @@ func loadLocked(path string) error {
 // path it was opened from. An explicit path wins; otherwise it checks the
 // library path environment variable, then platform-specific default names.
 func openLibrary(path string) (uintptr, string, error) {
+	pkgConfigDiagnostic = ""
 	if path == "" {
 		path = os.Getenv("NVJPEG2K_LIB_PATH")
 	}
@@ -204,6 +205,13 @@ func openLibrary(path string) (uintptr, string, error) {
 		}
 		attempts = append(attempts, LibraryAttempt{Name: name, Err: err})
 	}
+	for _, name := range pkgConfigLibraryPaths(names) {
+		h, err := openDynamicLibrary(name)
+		if err == nil {
+			return h, name, nil
+		}
+		attempts = append(attempts, LibraryAttempt{Name: name, Err: err})
+	}
 	return 0, "", newLibraryError("", attempts)
 }
 
@@ -215,8 +223,8 @@ type LibraryAttempt struct {
 
 // LibraryError reports that libnvjpeg2k could not be opened. Attempts lists
 // every name tried in order. Path is set when an explicit path, from Load or
-// NVJPEG2K_LIB_PATH, was requested and failed. Hint, when non-empty, says where
-// pkg-config believes the library is installed.
+// NVJPEG2K_LIB_PATH, was requested and failed. Hint reports pkg-config discovery
+// results and query failures, when discovery ran.
 type LibraryError struct {
 	Library  string
 	Env      string
@@ -270,12 +278,14 @@ func newLibraryError(path string, attempts []LibraryAttempt) *LibraryError {
 	return &LibraryError{Library: "libnvjpeg2k", Env: "NVJPEG2K_LIB_PATH", Path: path, Attempts: attempts, Hint: pkgConfigHint()}
 }
 
-// pkgConfigHint asks pkg-config where the library is installed so that a
-// load failure can say so. It runs only after every dlopen attempt has
-// failed, never chooses the library, and is silent when pkg-config is
-// absent or does not know the package.
-func pkgConfigHint() string {
-	return ""
+var pkgConfigDiagnostic string
+
+func pkgConfigHint() string { return pkgConfigDiagnostic }
+func pkgConfigLibraryPaths(names []string) []string {
+	return nil
+}
+func pkgConfigLibraryDirectories() []string {
+	return nil
 }
 
 // libraryNames returns the platform-specific shared library names to try.

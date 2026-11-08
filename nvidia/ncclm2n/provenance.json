@@ -9,9 +9,7 @@
     "-api",
     "ncclm2n",
     "-output",
-    "${OUTPUT_DIR}",
-    "-cuda-headers",
-    "cuda-headers"
+    "${OUTPUT_DIR}"
   ],
   "inputs": [
     {

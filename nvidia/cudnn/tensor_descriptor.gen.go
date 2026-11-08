@@ -78,6 +78,8 @@ func (t TensorDescriptor) DropoutGetReserveSpaceSize() (int, error) {
 
 // Get retrieves values stored in a previously initialized TensorNd descriptor object.
 //
+//   - nbDimsRequested: Input. Number of dimensions to extract from a given tensor descriptor. It is also the minimum size of the arrays dimA and strideA. If this number is greater than the resulting nbDims[0], only nbDims[0] dimensions will be returned
+//
 // A nil error means the results were returned successfully.
 //
 // Errors:
@@ -100,6 +102,10 @@ func (t TensorDescriptor) Get4D() (Tensor4DConfig, error) {
 // Set initializes a previously created generic tensor descriptor object.
 //
 // The total size of a tensor including the potential padding between dimensions is limited to 2 Giga-elements of type datatype. Tensors are restricted to having at least 4 dimensions, and at most CUDNN_DIM_MAX dimensions (defined in cudnn.h). When working with lower dimensional data, it is recommended that the user create a 4D tensor, and set the size along unused dimensions to 1.
+//
+//   - dataType: Input. Data type
+//   - dimA: Input. Array of dimension nbDims that contain the size of the tensor for every dimension. The size along unused dimensions should be set to 1. By convention, the ordering of dimensions in the array follows the format - [N, C, D, H, W], with W occupying the smallest index in the array
+//   - strideA: Input. Array of dimension nbDims that contain the stride of the tensor for every dimension. By convention, the ordering of the strides in the array follows the format - [Nstride, Cstride, Dstride, Hstride, Wstride], with Wstride occupying the smallest index in the array
 //
 // Errors:
 //   - [ErrBadParam]: At least one of the elements of the array dimA was negative or zero, or dataType has an invalid enumerant value.
@@ -157,6 +163,10 @@ func (t TensorDescriptor) Set4DEx(dataType DataType, n int32, c int32, h int32, 
 }
 
 // SetEx initializes an Nd tensor descriptor.
+//
+//   - format: Input. Tensor format
+//   - dataType: Input. Tensor data type
+//   - dimA: Input. Array containing the size of each dimension
 //
 // Errors:
 //   - [ErrBadParam]: Tensor descriptor was not allocated properly; or input parameters are not set correctly.

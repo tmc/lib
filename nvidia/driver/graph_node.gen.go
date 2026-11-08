@@ -21,7 +21,7 @@ func (g GraphNode) FindInClone(hClonedGraph Graph) (GraphNode, error) {
 
 // ContainingGraph returns the graph that contains a given graph node.
 //
-// Returns the graph that contains hNode in *phGraph. If hNode is in a child graph, the child graph it is in is returned.
+// Returns the graph that contains hNode. If hNode is in a child graph, the child graph it is in is returned.
 //
 // See also: [Graph.GetNodes], [Graph.DebugDotPrint] [GraphNode.LocalId] [GraphNode.ToolsId] [Graph.Id] [GraphExec.Id]
 //
@@ -145,7 +145,7 @@ func (g GraphNode) Enabled(hGraphExec GraphExec) (uint32, error) {
 
 // LocalId returns the local node id of a given graph node.
 //
-// Returns the node id of hNode in *nodeId. The nodeId matches that referenced by [Graph.DebugDotPrint]. The local nodeId and graphId together can uniquely identify the node.
+// Returns the node id of hNode. The nodeId matches that referenced by [Graph.DebugDotPrint]. The local nodeId and graphId together can uniquely identify the node.
 //
 // See also: [Graph.GetNodes], [Graph.DebugDotPrint] [GraphNode.ContainingGraph] [GraphNode.ToolsId] [Graph.Id] [GraphExec.Id]
 //
@@ -159,8 +159,8 @@ func (g GraphNode) LocalId() (uint32, error) {
 
 // Params returns a graph node’s parameters.
 //
-// Returns the parameters of graph node hNode in *nodeParams.
-// Any pointers returned in *nodeParams point to driver-owned memory associated with the node. This memory remains valid until the node is destroyed. Any memory pointed to from *nodeParams must not be modified.
+// Returns the parameters of graph node hNode.
+// Any pointers returned point to driver-owned memory associated with the node. This memory remains valid until the node is destroyed. Any memory pointed to from *nodeParams must not be modified.
 // The returned parameters are a description of the node, but may not be identical to the struct provided at creation and may not be suitable for direct creation of identical nodes. This is because parameters may be partially unspecified and filled in by the driver at creation, may reference non-copyable handles, or may describe ownership semantics or other parameters that govern behavior of node creation but are not part of the final functional descriptor.
 //
 // See also: [GraphNode.SetParams], [Graph.AddNode], [GraphExec.NodeSetParams]
@@ -189,7 +189,7 @@ func (g GraphNode) ToolsId() (uint64, error) {
 
 // Type returns a node’s type.
 //
-// Returns the node type of hNode in type.
+// Returns the node type of hNode.
 //
 // See also: [Graph.GetNodes], [Graph.RootNodes], [ChildGraphNode.Graph], [KernelNode.Params], [KernelNode.SetParams], [HostNode.Params], [HostNode.SetParams], [MemcpyNode.Params], [MemcpyNode.SetParams], [MemsetNode.Params], [MemsetNode.SetParams]
 //

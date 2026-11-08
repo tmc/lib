@@ -11,7 +11,7 @@
     "-cuda-headers",
     "cuda-headers",
     "-output",
-    "cudensitymat"
+    "${OUTPUT_DIR}"
   ],
   "inputs": [
     {

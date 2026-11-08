@@ -9177,7 +9177,7 @@ func deviceGetSupportedClocksThrottleReasons(device Device, supportedClocksThrot
 // deviceGetSupportedEventTypes returns information about events supported on device.
 //
 // For Fermi or newer fully supported devices.
-// Events are not supported on Windows. So this function returns an empty mask in eventTypes on Windows.
+// Events are not supported on Windows. So this function returns an empty mask on Windows.
 //
 // See also: Event Types, [Device.RegisterEvents]
 //
@@ -9757,7 +9757,7 @@ func deviceGetVbiosVersion(device Device) (string, error) {
 
 // deviceGetVgpuCapabilities retrieves the requested vGPU capability for GPU.
 //
-// Refer to the [DeviceVgpuCapability] structure for the specific capabilities that can be queried. The return value in capResult reports a non-zero value indicating that the capability is supported, and also reports the capability’s data based on the queried capability.
+// Refer to the [DeviceVgpuCapability] structure for the specific capabilities that can be queried. The return value reports a non-zero value indicating that the capability is supported, and also reports the capability’s data based on the queried capability.
 // For Maxwell or newer fully supported devices.
 //
 //   - device: The identifier of the target device
@@ -12418,7 +12418,7 @@ func GetVgpuCompatibility(vgpuMetadata *VgpuMetadata, pgpuMetadata *VgpuPgpuMeta
 
 // GetVgpuDriverCapabilities retrieves the requested vGPU driver capability.
 //
-// Refer to the [VgpuDriverCapability] structure for the specific capabilities that can be queried. The return value in capResult should be treated as a boolean, with a non-zero value indicating that the capability is supported.
+// Refer to the [VgpuDriverCapability] structure for the specific capabilities that can be queried. The return value should be treated as a boolean, with a non-zero value indicating that the capability is supported.
 // For Maxwell or newer fully supported devices.
 //
 //   - capability: Specifies the [VgpuDriverCapability] to be queried
@@ -15111,7 +15111,7 @@ func vgpuTypeGetBAR1Info(vgpuTypeId VgpuTypeId, bar1Info *VgpuTypeBar1Info) erro
 
 // vgpuTypeGetCapabilities retrieves the requested capability for a given vGPU type.
 //
-// Refer to the [VgpuCapability] structure for the specific capabilities that can be queried. The return value in capResult should be treated as a boolean, with a non-zero value indicating that the capability is supported.
+// Refer to the [VgpuCapability] structure for the specific capabilities that can be queried. The return value should be treated as a boolean, with a non-zero value indicating that the capability is supported.
 // For Maxwell or newer fully supported devices.
 //
 //   - vgpuTypeId: Handle to vGPU type

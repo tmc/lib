@@ -2390,7 +2390,9 @@ func addTensor(handle Handle, alpha unsafe.Pointer, aDesc TensorDescriptor, a dr
 	return toError(fnaddTensor(handle, alpha, aDesc, uintptr(a), beta, cDesc, uintptr(c)), "cudnnAddTensor")
 }
 
-// AdvVersionCheck Cross-library version checker.
+// AdvVersionCheck checks that the version of cuDNN's adv sub-library matches those of the sub-libraries it depends on.
+//
+// Cross-library version checker.
 //
 // Each sublibrary has a version checker that checks whether its own version matches that of its dependencies.
 //
@@ -2497,7 +2499,7 @@ func backendFinalize(descriptor BackendDescriptor) error {
 
 // backendGetAttribute retrieves the values of an attribute of a descriptor.
 //
-// attributeName is the name of the attribute whose value is requested. attributeType is the type of attribute. requestsedElementCount is the number of elements to be potentially retrieved. The retrieved values are stored in arrayOfElements. When the attribute is expected to have a single value, arrayOfElements can be pointer to the output value. This function will return CUDNN_STATUS_NOT_INTIALIZED if the descriptor has not been successfully finalized using [BackendDescriptor.Finalize].
+// attributeName is the name of the attribute whose value is requested. attributeType is the type of attribute. requestsedElementCount is the number of elements to be potentially retrieved. The number of elements for the requested attribute is returned. The retrieved values are stored in arrayOfElements. When the attribute is expected to have a single value, arrayOfElements can be pointer to the output value. This function will return CUDNN_STATUS_NOT_INTIALIZED if the descriptor has not been successfully finalized using [BackendDescriptor.Finalize].
 //
 //   - descriptor: Input. Instance of [BackendDescriptor] whose attribute the user wants to retrieve
 //   - attributeName: Input. The name of the attribute being get from the on the descriptor
@@ -2914,7 +2916,9 @@ func cTCLossV8(handle Handle, algo CTCLossAlgo, ctcLossDesc CTCLossDescriptor, p
 	return nil
 }
 
-// CnnVersionCheck Cross-library version checker.
+// CnnVersionCheck checks that the version of cuDNN's cnn sub-library matches those of the sub-libraries it depends on.
+//
+// Cross-library version checker.
 //
 // Each sublibrary has a version checker that checks whether its own version matches that of its dependencies.
 //
@@ -5370,7 +5374,9 @@ func getConvolutionReorderType(convDesc ConvolutionDescriptor) (ReorderType, err
 
 var slotGetConvolutionReorderType outSlot[struct{ v0 ReorderType }]
 
-// GetCudartVersion The same version of a given cuDNN library can be compiled against different CUDA toolkit versions.
+// GetCudartVersion returns the version of the CUDA toolkit the loaded cuDNN library was compiled against.
+//
+// The same version of a given cuDNN library can be compiled against different CUDA toolkit versions.
 //
 // This routine returns the CUDA toolkit version that the currently used cuDNN library has been compiled against.
 //
@@ -5703,7 +5709,7 @@ var slotGetMultiHeadAttnBuffers outSlot[struct {
 //
 // This function obtains the shape of the weight or bias tensor. It also retrieves the start address of tensor data located in the weight buffer. Use the wKind argument to select a particular tensor. For more information, refer to [MultiHeadAttnWeightKind] for the description of the enumerant type.
 // Biases are used in the input and output projections when the CUDNN_ATTN_ENABLE_PROJ_BIASES flag is set in the attention descriptor. Refer to [AttnDescriptor.Set] for the description of flags to control projection biases.
-// When the corresponding weight or bias tensor does not exist, the function writes NULL to the storage location pointed by wAddr and returns zeros in the wDesc tensor descriptor. The return status of the [Handle.MultiHeadAttnWeights] function is [Success] in this case.
+// When the corresponding weight or bias tensor does not exist, the function returns NULL and returns zeros in the wDesc tensor descriptor. The return status of the [Handle.MultiHeadAttnWeights] function is [Success] in this case.
 // The cuDNN multiHeadAttention sample code demonstrates how to access multihead attention weights. Although the buffer with weights and biases should be allocated in the GPU memory, the user can copy it to the host memory and invoke the [Handle.MultiHeadAttnWeights] function with the host weights address to obtain tensor pointers in the host memory. This scheme allows the user to inspect trainable parameters directly in the CPU memory.
 //
 //   - handle: Input. The current cuDNN context handle
@@ -6609,7 +6615,9 @@ func GetVersion() (uint, error) {
 	return _result, nil
 }
 
-// GraphVersionCheck Cross-library version checker.
+// GraphVersionCheck checks that the version of cuDNN's graph sub-library matches those of the sub-libraries it depends on.
+//
+// Cross-library version checker.
 //
 // Each sub-library has a version checker that checks whether its own version matches that of its dependencies.
 //
@@ -7140,7 +7148,9 @@ func opTensor(handle Handle, opTensorDesc OpTensorDescriptor, alpha1 unsafe.Poin
 	return toError(fnopTensor(handle, opTensorDesc, alpha1, aDesc, uintptr(a), alpha2, bDesc, uintptr(b), beta, cDesc, uintptr(c)), "cudnnOpTensor")
 }
 
-// OpsVersionCheck Cross-library version checker.
+// OpsVersionCheck checks that the version of cuDNN's ops sub-library matches those of the sub-libraries it depends on.
+//
+// Cross-library version checker.
 //
 // Each sublibrary has a version checker that checks whether its own version matches that of its dependencies.
 //

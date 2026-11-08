@@ -152,12 +152,12 @@ func (h *Handle) Close() error {
 // FP8 DType is not supported when scaling modes are one of [MatmulMatrixScaleOuterVec32F], [MatmulMatrixScaleVec12832F], and CUBLASLT_MATMUL_MATRIX_SCALE_BLK128x128_32F.
 //
 //   - computeDesc: Handle to a previously created matrix multiplication descriptor of type [MatmulDesc]
-//   - alpha: Pointers to the scalars used in the multiplication. Its kind must match the scale type of computeDesc ([MatmulDescScaleType]).
+//   - alpha: Scalar used in the multiplication. Its kind must match the scale type of computeDesc ([MatmulDescScaleType]). It holds a host value or, under a descriptor pointer mode ([MatmulDescPointerMode], [MatrixTransformDescPointerMode]) other than [PointerModeHost], a device address made with [DeviceScalar].
 //   - a: Pointers to the GPU memory associated with the corresponding descriptors Adesc, Bdesc and Cdesc
 //   - adesc: Handles to the previous created descriptors of the type [MatrixLayout]
 //   - b: Pointers to the GPU memory associated with the corresponding descriptors Adesc, Bdesc and Cdesc
 //   - bdesc: Handles to the previous created descriptors of the type [MatrixLayout]
-//   - beta: Pointers to the scalars used in the multiplication. Its kind must match the scale type of computeDesc ([MatmulDescScaleType]).
+//   - beta: Scalar used in the multiplication. Its kind must match the scale type of computeDesc ([MatmulDescScaleType]). It holds a host value or, under a descriptor pointer mode ([MatmulDescPointerMode], [MatrixTransformDescPointerMode]) other than [PointerModeHost], a device address made with [DeviceScalar].
 //   - c: Pointers to the GPU memory associated with the corresponding descriptors Adesc, Bdesc and Cdesc
 //   - cdesc: Handles to the previous created descriptors of the type [MatrixLayout]
 //   - d: Pointer to the GPU memory associated with the descriptor Ddesc
@@ -340,10 +340,10 @@ func (h Handle) MatmulAlgoInit(computeType ComputeType, scaleType DataType, atyp
 // where A, B are input matrices, and alpha and beta are input scalars. The transformation operation is defined by the transformDesc pointer. This function can be used to change the memory order of data or to scale and shift the values.
 //
 //   - transformDesc: Pointer to the opaque descriptor holding the matrix transformation operation. See [MatrixTransformDesc]
-//   - alpha: Pointers to the scalars used in the multiplication. Its kind must match the scale type of transformDesc ([MatrixTransformDescScaleType]).
+//   - alpha: Scalar used in the multiplication. Its kind must match the scale type of transformDesc ([MatrixTransformDescScaleType]). It holds a host value or, under a descriptor pointer mode ([MatmulDescPointerMode], [MatrixTransformDescPointerMode]) other than [PointerModeHost], a device address made with [DeviceScalar].
 //   - a: Pointers to the GPU memory associated with the corresponding descriptors Adesc and Bdesc
 //   - adesc: Handles to the previous created descriptors of the type [MatrixLayout]. Adesc or Bdesc can be NULL if the corresponding pointer is NULL and the corresponding scalar is zero
-//   - beta: Pointers to the scalars used in the multiplication. Its kind must match the scale type of transformDesc ([MatrixTransformDescScaleType]).
+//   - beta: Scalar used in the multiplication. Its kind must match the scale type of transformDesc ([MatrixTransformDescScaleType]). It holds a host value or, under a descriptor pointer mode ([MatmulDescPointerMode], [MatrixTransformDescPointerMode]) other than [PointerModeHost], a device address made with [DeviceScalar].
 //   - b: Pointers to the GPU memory associated with the corresponding descriptors Adesc and Bdesc
 //   - bdesc: Handles to the previous created descriptors of the type [MatrixLayout]. Adesc or Bdesc can be NULL if the corresponding pointer is NULL and the corresponding scalar is zero
 //   - c: Pointer to the GPU memory associated with the Cdesc descriptor

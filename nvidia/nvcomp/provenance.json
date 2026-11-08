@@ -7,7 +7,7 @@
   "argv": [
     "gen-nvcomp",
     "-output",
-    "nvcomp"
+    "${OUTPUT_DIR}"
   ],
   "inputs": [
     {

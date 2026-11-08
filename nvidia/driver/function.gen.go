@@ -6,7 +6,7 @@ import "unsafe"
 
 // Attribute returns information about a function.
 //
-// Returns in *pi the integer value of the attribute attrib on the kernel given by hfunc. The supported attributes are:
+// Returns the integer value of the attribute attrib on the kernel given by hfunc. The supported attributes are:
 //   - [FuncAttributeMaxThreadsPerBlock]: The maximum number of threads per block, beyond which a launch of the function would fail. This number depends on both the function and the device on which the function is currently loaded.
 //   - [FuncAttributeSharedSizeBytes]: The size in bytes of statically-allocated shared memory per block required by this function. This does not include dynamically-allocated shared memory requested by the user at runtime.
 //   - [FuncAttributeConstSizeBytes]: The size in bytes of user-allocated constant memory required by this function.
@@ -49,7 +49,7 @@ func (f Function) Attribute(attrib FunctionAttribute) (int32, error) {
 
 // Module returns a module handle.
 //
-// Returns in *hmod the handle of the module that function hfunc is located in. The lifetime of the module corresponds to the lifetime of the context it was loaded in or until the module is explicitly unloaded.
+// Returns the handle of the module that function hfunc is located in. The lifetime of the module corresponds to the lifetime of the context it was loaded in or until the module is explicitly unloaded.
 // The CUDA runtime manages its own modules loaded into the primary context. If the handle returned by this API refers to a module loaded by the CUDA runtime, calling [Module.Close] on that module will result in undefined behavior.
 //
 // Errors:
@@ -78,7 +78,7 @@ func (f Function) Name() (string, error) {
 
 // ParamCount returns the number of parameters used by the function.
 //
-// Queries the number of kernel parameters used by func and returns it in paramCount.
+// Queries the number of kernel parameters used by func and returns it.
 //
 // See also: [Function.ParamInfo]
 //
@@ -97,6 +97,8 @@ func (f Function) ParamCount() (uint, error) {
 // See also: [Kernel.ParamInfo]
 //
 //   - paramIndex: The parameter index to query
+//   - paramOffset: Returns the offset into the device-side parameter layout at which the parameter resides
+//   - paramSize: Optionally returns the size of the parameter in the device-side parameter layout
 //
 // Errors:
 //   - [ErrInvalidValue]
@@ -108,7 +110,7 @@ func (f Function) ParamInfo(paramIndex uint) (paramOffset uint, paramSize uint, 
 
 // IsLoaded returns if the function is loaded.
 //
-// Returns in state the loading state of function.
+// Returns the loading state of function.
 //
 // See also: [Function.Load], [Module.EnumerateFunctions]
 //
@@ -268,7 +270,7 @@ func (f Function) SetSharedSize(bytes uint32) error {
 
 // AvailableDynamicSMemPerBlock returns dynamic shared memory available per block when launching numBlocks blocks on SM.
 //
-// Returns in *dynamicSmemSize the maximum size of dynamic shared memory to allow numBlocks blocks per SM.
+// Returns the maximum size of dynamic shared memory to allow numBlocks blocks per SM.
 // Note that the API can also be used with context-less kernel [Kernel] by querying the handle using [Library.Kernel] and then passing it to the API by casting to [Function]. Here, the context to use for calculations will be the current context.
 //
 //   - numBlocks: Number of blocks to fit on SM
@@ -288,7 +290,7 @@ func (f Function) AvailableDynamicSMemPerBlock(numBlocks int32, blockSize int32)
 
 // MaxActiveBlocksPerMultiprocessor returns occupancy of a function.
 //
-// Returns in *numBlocks the number of the maximum active blocks per streaming multiprocessor.
+// Returns the number of the maximum active blocks per streaming multiprocessor.
 // Note that the API can also be used with context-less kernel [Kernel] by querying the handle using [Library.Kernel] and then passing it to the API by casting to [Function]. Here, the context to use for calculations will be the current context.
 //
 // See also: cudaOccupancyMaxActiveBlocksPerMultiprocessor
@@ -310,7 +312,7 @@ func (f Function) MaxActiveBlocksPerMultiprocessor(blockSize int32, dynamicSMemS
 
 // MaxActiveBlocksPerMultiprocessorWithFlags returns occupancy of a function.
 //
-// Returns in *numBlocks the number of the maximum active blocks per streaming multiprocessor.
+// Returns the number of the maximum active blocks per streaming multiprocessor.
 // The Flags parameter controls how special cases are handled. The valid flags are:
 //   - [OccupancyDefault], which maintains the default behavior as [Function.MaxActiveBlocksPerMultiprocessor];
 //   - [OccupancyDisableCachingOverride], which suppresses the default behavior on platform where global caching affects occupancy. On such platforms, if caching is enabled, but per-block SM resource usage would result in zero occupancy, the occupancy calculator will calculate the occupancy as if caching is disabled. Setting [OccupancyDisableCachingOverride] makes the occupancy calculator to return 0 in such cases. More information can be found about this feature in the “Unified L1/Texture Cache” section of the Maxwell tuning guide.
@@ -337,7 +339,7 @@ func (f Function) MaxActiveBlocksPerMultiprocessorWithFlags(blockSize int32, dyn
 
 // MaxActiveClusters returns the maximum number of clusters of the function that could coexist on the device under the launch configuration config.
 //
-// Given the kernel function ( func) and launch configuration ( config), return the maximum number of clusters that could co-exist on the target device in *numClusters.
+// Given the kernel function ( func) and launch configuration ( config), return the maximum number of clusters that could co-exist on the target device.
 //
 // If the function has required cluster size already set (see cudaFuncGetAttributes / [Function.Attribute]), the cluster size from config must either be unspecified or match the required size. Without required sizes, the cluster size must be specified in config, else the function will return an error.
 // Note that various attributes of the kernel function may affect occupancy calculation. Runtime environment may affect how the hardware schedules the clusters, so the calculated occupancy is not guaranteed to be achievable.
@@ -372,6 +374,8 @@ func (f Function) MaxActiveClusters(config *LaunchConfig) (int32, error) {
 //
 // See also: cudaOccupancyMaxPotentialBlockSize
 //
+//   - minGridSize: Returned minimum grid size needed to achieve the maximum occupancy
+//   - blockSize: Returned maximum block size that can achieve the maximum occupancy
 //   - blockSizeToDynamicSMemSize: A function that calculates how much per-block dynamic shared memory func uses based on the block size (see [OccupancyB2DSize])
 //   - dynamicSMemSize: Dynamic shared memory usage intended, in bytes
 //   - blockSizeLimit: The maximum block size func is designed to handle
@@ -399,6 +403,8 @@ func (f Function) MaxPotentialBlockSize(blockSizeToDynamicSMemSize uintptr, dyna
 //
 // See also: cudaOccupancyMaxPotentialBlockSizeWithFlags
 //
+//   - minGridSize: Returned minimum grid size needed to achieve the maximum occupancy
+//   - blockSize: Returned maximum block size that can achieve the maximum occupancy
 //   - blockSizeToDynamicSMemSize: A function that calculates how much per-block dynamic shared memory func uses based on the block size (see [OccupancyB2DSize])
 //   - dynamicSMemSize: Dynamic shared memory usage intended, in bytes
 //   - blockSizeLimit: The maximum block size func is designed to handle
@@ -418,9 +424,9 @@ func (f Function) MaxPotentialBlockSizeWithFlags(blockSizeToDynamicSMemSize uint
 
 // MaxPotentialClusterSize returns the maximum cluster size of the function under the launch configuration config.
 //
-// Given the kernel function ( func) and launch configuration ( config), return the maximum cluster size in *clusterSize.
+// Given the kernel function ( func) and launch configuration ( config), return the maximum cluster size.
 //
-// The cluster dimensions in config are ignored. If func has a required cluster size set (see cudaFuncGetAttributes / [Function.Attribute]), *clusterSize will reflect the required cluster size.
+// The cluster dimensions in config are ignored. If func has a required cluster size set (see cudaFuncGetAttributes / [Function.Attribute]), the result will reflect the required cluster size.
 // By default this function will always return a value that’s portable on future hardware. A higher value may be returned if the kernel function allows non-portable cluster sizes.
 // This function will respect the compile time launch bounds.
 // Note that the API can also be used with context-less kernel [Kernel] by querying the handle using [Library.Kernel] and then passing it to the API by casting to [Function]. Here, the context to use for calculations will either be taken from the specified stream config->hStream or the current context in case of NULL stream.

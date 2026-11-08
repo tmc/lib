@@ -4,7 +4,7 @@ package driver
 
 // MappedBuffer maps a buffer onto an imported memory object.
 //
-// Maps a buffer onto an imported memory object and returns a device pointer in devPtr.
+// Maps a buffer onto an imported memory object and returns a device pointer.
 // The properties of the buffer being mapped must be described in bufferDesc.
 //
 // [ExternalMemoryBufferDesc].offset is the offset in the memory object where the buffer’s base address is. [ExternalMemoryBufferDesc].size is the size of the buffer. [ExternalMemoryBufferDesc].flags must be zero.
@@ -27,7 +27,7 @@ func (e ExternalMemory) MappedBuffer(bufferDesc *ExternalMemoryBufferDesc) (Devi
 
 // MappedMipmappedArray maps a CUDA mipmapped array onto an external memory object.
 //
-// Maps a CUDA mipmapped array onto an external object and returns a handle to it in mipmap.
+// Maps a CUDA mipmapped array onto an external object and returns a handle to it.
 // The properties of the CUDA mipmapped array being mapped must be described in mipmapDesc.
 //
 // [ExternalMemoryMipmappedArrayDesc].offset is the offset in the memory object where the base level of the mipmap chain is. [ExternalMemoryMipmappedArrayDesc].arrayDesc describes the format, dimensions and type of the base level of the mipmap chain. For further details on these parameters, please refer to the documentation for [NewMipmappedArray]. Note that if the mipmapped array is bound as a color target in the graphics API, then the flag CUDA_ARRAY3D_COLOR_ATTACHMENT must be specified in [ExternalMemoryMipmappedArrayDesc].arrayDesc.Flags. [ExternalMemoryMipmappedArrayDesc].numLevels specifies the total number of levels in the mipmap chain.

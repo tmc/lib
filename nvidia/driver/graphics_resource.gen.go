@@ -4,7 +4,7 @@ package driver
 
 // MappedMipmappedArray gets a mipmapped array through which to access a mapped graphics resource.
 //
-// Returns in *pMipmappedArray a mipmapped array through which the mapped graphics resource resource. The value set in *pMipmappedArray may change every time that resource is mapped.
+// Returns a mipmapped array through which the mapped graphics resource resource. The result may change every time that resource is mapped.
 // If resource is not a texture then it cannot be accessed via a mipmapped array and [ErrNotMappedAsArray] is returned. If resource is not mapped then [ErrNotMapped] is returned.
 //
 // See also: [GraphicsResource.MappedPointer], cudaGraphicsResourceGetMappedMipmappedArray
@@ -30,6 +30,9 @@ func (g GraphicsResource) MappedMipmappedArray() (MipmappedArray, error) {
 //   - See also
 //
 // [Stream.GraphicsMapResources], [GraphicsResource.SubResourceGetMappedArray], cudaGraphicsResourceGetMappedPointer
+//
+//   - pDevPtr: Returned pointer through which resource may be accessed
+//   - pSize: Returned size of the buffer accessible starting at *pPointer
 //
 // Errors:
 //   - [ErrDeinitialized]
@@ -76,7 +79,7 @@ func (g GraphicsResource) SetMapFlags(flags GraphicsMapResourceFlags) error {
 
 // SubResourceGetMappedArray gets an array through which to access a subresource of a mapped graphics resource.
 //
-// Returns in *pArray an array through which the subresource of the mapped graphics resource resource which corresponds to array index arrayIndex and mipmap level mipLevel may be accessed. The value set in *pArray may change every time that resource is mapped.
+// Returns an array through which the subresource of the mapped graphics resource resource which corresponds to array index arrayIndex and mipmap level mipLevel may be accessed. The result may change every time that resource is mapped.
 // If resource is not a texture then it cannot be accessed via an array and [ErrNotMappedAsArray] is returned. If arrayIndex is not a valid array index for resource then [ErrInvalidValue] is returned. If mipLevel is not a valid mipmap level for resource then [ErrInvalidValue] is returned. If resource is not mapped then [ErrNotMapped] is returned.
 //
 // See also: [GraphicsResource.MappedPointer], cudaGraphicsSubResourceGetMappedArray

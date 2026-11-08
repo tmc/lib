@@ -12,7 +12,7 @@ type MemFreeNode struct {
 
 // Params returns a memory free node’s parameters.
 //
-// Returns the address of a memory free node hNode in dptrOut.
+// Returns the address of a memory free node hNode.
 //
 // See also: [GraphNode.Params], [Graph.AddMemFreeNode], [MemAllocNode.Params]
 //

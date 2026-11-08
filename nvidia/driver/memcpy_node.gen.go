@@ -12,7 +12,7 @@ type MemcpyNode struct {
 
 // Params returns a memcpy node’s parameters.
 //
-// Returns the parameters of memcpy node hNode in nodeParams.
+// Returns the parameters of memcpy node hNode.
 //
 // See also: [GraphNode.Params], [Memcpy3D], [Graph.AddMemcpyNode], [MemcpyNode.SetParams]
 //

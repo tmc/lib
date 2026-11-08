@@ -26,6 +26,8 @@ func (l Library) EnumerateKernels(kernels *Kernel, numKernels uint32) error {
 //
 // See also: [LibraryLoadData], [LibraryLoadFromFile], [Library.Close], [Library.Module], [Module.Global]
 //
+//   - dptr: Returned global device pointer for the requested context
+//   - bytes: Returned global size in bytes
 //   - name: Name of global to retrieve
 //
 // Errors:
@@ -44,7 +46,7 @@ func (l Library) Global(name string) (dptr DevicePtr, bytes uint, err error) {
 
 // Kernel returns a kernel handle.
 //
-// Returns in pKernel the handle of the kernel with name name located in library library. If kernel handle is not found, the call returns [ErrNotFound].
+// Returns the handle of the kernel with name name located in library library. If kernel handle is not found, the call returns [ErrNotFound].
 //
 // See also: [LibraryLoadData], [LibraryLoadFromFile], [Library.Close], [Kernel.Function], [Library.Module], [Module.Function]
 //
@@ -64,7 +66,7 @@ func (l Library) Kernel(name string) (Kernel, error) {
 
 // KernelCount returns the number of kernels within a library.
 //
-// Returns in count the number of kernels in lib.
+// Returns the number of kernels in lib.
 //
 // Errors:
 //   - [ErrInvalidHandle]
@@ -81,6 +83,8 @@ func (l Library) KernelCount() (uint32, error) {
 //
 // See also: [LibraryLoadData], [LibraryLoadFromFile], [Library.Close]
 //
+//   - dptr: Returned pointer to the managed memory
+//   - bytes: Returned memory size in bytes
 //   - name: Name of managed memory to retrieve
 //
 // Errors:
@@ -97,7 +101,7 @@ func (l Library) Managed(name string) (dptr DevicePtr, bytes uint, err error) {
 
 // Module returns a module handle.
 //
-// Returns in pMod the module handle associated with the current context located in library library. If module handle is not found, the call returns [ErrNotFound].
+// Returns the module handle associated with the current context located in library library. If module handle is not found, the call returns [ErrNotFound].
 //
 // See also: [LibraryLoadData], [LibraryLoadFromFile], [Library.Close], [Module.Function]
 //
@@ -117,7 +121,7 @@ func (l Library) Module() (Module, error) {
 
 // UnifiedFunction returns a pointer to a unified function.
 //
-// Returns in *fptr the function pointer to a unified function denoted by symbol. If no unified function with name symbol exists, the call returns [ErrNotFound]. If there is no device with attribute [DevAttrUnifiedFunctionPointers] present in the system, the call may return [ErrNotFound].
+// Returns the function pointer to a unified function denoted by symbol. If no unified function with name symbol exists, the call returns [ErrNotFound]. If there is no device with attribute [DevAttrUnifiedFunctionPointers] present in the system, the call may return [ErrNotFound].
 //
 // See also: [LibraryLoadData], [LibraryLoadFromFile], [Library.Close]
 //

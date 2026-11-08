@@ -4,7 +4,7 @@ package sanitizer
 
 // CallbackState gets the current enabled/disabled state of a callback for a specific domain and function ID.
 //
-// Returns non-zero in *enable if the callback for a domain and callback
+// Returns non-zero if the callback for a domain and callback
 // ID is enabled, and zero if not enabled.
 //
 // [Subscriber.CallbackState], [Subscriber.EnableCallback], [Subscriber.EnableDomain], and
