@@ -176,6 +176,80 @@ func TestDetectTerminalCUDAError(t *testing.T) {
 	}
 }
 
+func TestDetectTerminalCUDAErrorKeyOrder(t *testing.T) {
+	// Each case holds two diagnostics; want names the one that must win
+	// whatever order the JSON keys or array elements appear in.
+	tests := []struct {
+		name   string
+		k1, v1 string
+		k2, v2 string
+		want   string
+		tie    bool // same class: decided by sorted key, so both must share one object
+	}{
+		{
+			name: "no GPUs beats CUDA unavailable",
+			k1:   "error", v1: "RuntimeError: CUDA unavailable",
+			k2: "initialization_error", v2: "RuntimeError: No CUDA GPUs are available",
+			want: "RuntimeError: No CUDA GPUs are available",
+		},
+		{
+			name: "illegal address beats CUPTI symptom",
+			k1:   "capture_error", v1: "cuptiActivityFlushAll: CUPTI_ERROR_UNKNOWN",
+			k2: "stderr", v2: "CUDA error: an illegal memory access was encountered",
+			want: "CUDA error: an illegal memory access was encountered",
+		},
+		{
+			name: "Xid beats device-side assert",
+			k1:   "message", v1: "RuntimeError: CUDA error: device-side assert triggered",
+			k2: "diagnostic", v2: "NVRM: Xid (PCI:0000:01:00): 31, pid=42",
+			want: "NVRM: Xid (PCI:0000:01:00): 31, pid=42",
+		},
+		{
+			name: "same class ties to sorted key",
+			k1:   "stderr", v1: "RuntimeError: CUDA unavailable (stderr)",
+			k2: "error", v2: "RuntimeError: CUDA unavailable (error)",
+			want: "RuntimeError: CUDA unavailable (error)",
+			tie:  true,
+		},
+	}
+	wrap := []struct {
+		name    string
+		fn      func(a, b string) string
+		sameObj bool // both diagnostics in one object
+	}{
+		{"flat", func(a, b string) string { return `{` + a + `,` + b + `}` }, true},
+		{"nested object", func(a, b string) string { return `{"status":"HOLD","device_health":{` + a + `,` + b + `}}` }, true},
+		{"deep", func(a, b string) string { return `{"runs":[{"health":{` + a + `,` + b + `}}]}` }, true},
+		{"sibling objects", func(a, b string) string { return `{"x":{` + a + `},"y":{` + b + `}}` }, false},
+		{"array elements", func(a, b string) string { return `{"phases":[{` + a + `},{` + b + `}]}` }, false},
+	}
+	field := func(k, v string) string {
+		b, err := json.Marshal(map[string]string{k: v})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b[1 : len(b)-1])
+	}
+	for _, tt := range tests {
+		a, b := field(tt.k1, tt.v1), field(tt.k2, tt.v2)
+		for _, w := range wrap {
+			if tt.tie && !w.sameObj {
+				continue
+			}
+			for _, order := range []struct {
+				name string
+				out  string
+			}{{"forward", w.fn(a, b)}, {"reverse", w.fn(b, a)}} {
+				t.Run(tt.name+"/"+w.name+"/"+order.name, func(t *testing.T) {
+					if got := DetectTerminalCUDAError([]byte(order.out)); got != tt.want {
+						t.Errorf("DetectTerminalCUDAError(%s) = %q, want %q", order.out, got, tt.want)
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestTerminalCUDAErrorLatchesRunnerDespiteHealthyProbeAndZeroExit(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("needs /bin/sh")

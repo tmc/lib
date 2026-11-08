@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -194,23 +196,52 @@ func (r *Runner) exec(ctx context.Context, p Phase) (code int, timedOut bool, re
 	return -1, false, err.Error(), output
 }
 
-var terminalCUDAPattern = regexp.MustCompile(`(?i)` +
-	`\bCUDA\s+(?:is\s+)?unavailable\b` +
-	`|\bno CUDA GPUs are available\b` +
-	`|\bone [A-Za-z0-9_-]+ CUDA device required\b` +
-	`|\bone visible GPU required\b` +
-	`|\bCUDA\s+(?:driver\s+)?initialization (?:failed|error)\b` +
-	`|\bCUDA (?:error|warning):\s*(?:an illegal memory access|an illegal instruction|misaligned address|device-side assert|unspecified launch failure|the launch timed out and was terminated|uncorrectable ECC error|unknown error)\b` +
-	`|\ban illegal memory access was encountered\b` +
-	`|\bdevice-side assert triggered\b` +
-	`|\bcudaError(?:NoDevice|InsufficientDriver|InitializationError|IllegalAddress|IllegalInstruction|MisalignedAddress|Assert|LaunchFailure|LaunchTimeout|HardwareStackError|ECCUncorrectable|DevicesUnavailable|Unknown)\b` +
-	`|\bCUDA_ERROR_(?:NO_DEVICE|SYSTEM_DRIVER_MISMATCH|NOT_INITIALIZED|ILLEGAL_ADDRESS|ILLEGAL_INSTRUCTION|MISALIGNED_ADDRESS|ASSERT|LAUNCH_FAILED|LAUNCH_TIMEOUT|HARDWARE_STACK_ERROR|ECC_UNCORRECTABLE|DEVICES_UNAVAILABLE)\b` +
-	`|\bReturning \d+ \(CUDA_ERROR_[A-Z_]+\) from [A-Za-z_]\w*\b` +
-	`|\bNVRM:\s*Xid\b` +
-	`|\bXid\s*\([^)]*\):\s*\d+` +
-	`|\bDriver could not be loaded\b` +
-	`|\bCUPTI_ERROR_UNKNOWN\b`,
+// terminalCUDAClasses lists the terminal diagnostics that
+// [DetectTerminalCUDAError] recognizes, most specific first: hardware and
+// kernel faults, then failures to reach the device, then generic
+// availability messages and CUPTI symptoms. When a JSON receipt carries
+// several diagnostics, the one matching the earliest class is reported.
+var terminalCUDAClasses = []string{
+	`\bNVRM:\s*Xid\b`,
+	`\bXid\s*\([^)]*\):\s*\d+`,
+	`\bCUDA (?:error|warning):\s*(?:an illegal memory access|an illegal instruction|misaligned address|device-side assert|unspecified launch failure|the launch timed out and was terminated|uncorrectable ECC error|unknown error)\b`,
+	`\ban illegal memory access was encountered\b`,
+	`\bdevice-side assert triggered\b`,
+	`\bcudaError(?:NoDevice|InsufficientDriver|InitializationError|IllegalAddress|IllegalInstruction|MisalignedAddress|Assert|LaunchFailure|LaunchTimeout|HardwareStackError|ECCUncorrectable|DevicesUnavailable|Unknown)\b`,
+	`\bCUDA_ERROR_(?:NO_DEVICE|SYSTEM_DRIVER_MISMATCH|NOT_INITIALIZED|ILLEGAL_ADDRESS|ILLEGAL_INSTRUCTION|MISALIGNED_ADDRESS|ASSERT|LAUNCH_FAILED|LAUNCH_TIMEOUT|HARDWARE_STACK_ERROR|ECC_UNCORRECTABLE|DEVICES_UNAVAILABLE)\b`,
+	`\bReturning \d+ \(CUDA_ERROR_[A-Z_]+\) from [A-Za-z_]\w*\b`,
+	`\bCUDA\s+(?:driver\s+)?initialization (?:failed|error)\b`,
+	`\bDriver could not be loaded\b`,
+	`\bno CUDA GPUs are available\b`,
+	`\bone [A-Za-z0-9_-]+ CUDA device required\b`,
+	`\bone visible GPU required\b`,
+	`\bCUDA\s+(?:is\s+)?unavailable\b`,
+	`\bCUPTI_ERROR_UNKNOWN\b`,
+}
+
+var (
+	terminalCUDAPattern = regexp.MustCompile(`(?i)` + strings.Join(terminalCUDAClasses, "|"))
+	terminalCUDARanks   = compileClasses(terminalCUDAClasses)
 )
+
+func compileClasses(classes []string) []*regexp.Regexp {
+	res := make([]*regexp.Regexp, len(classes))
+	for i, c := range classes {
+		res[i] = regexp.MustCompile(`(?i)` + c)
+	}
+	return res
+}
+
+// terminalCUDARank returns the index in terminalCUDAClasses of the first
+// class that msg matches, or len(terminalCUDAClasses) if none does.
+func terminalCUDARank(msg string) int {
+	for i, re := range terminalCUDARanks {
+		if re.MatchString(msg) {
+			return i
+		}
+	}
+	return len(terminalCUDARanks)
+}
 
 var ignoredMetadataKeys = map[string]bool{
 	"source":          true,
@@ -238,8 +269,10 @@ var diagnosticStringKeys = map[string]bool{
 
 // DetectTerminalCUDAError inspects phase output (raw stdout/stderr, JSON lines,
 // or structured JSON receipts) and returns the first terminal CUDA or device
-// diagnostic found, or "" if none is present. Metadata fields such as
-// source_code or expected_errors in JSON objects are ignored.
+// diagnostic found, or "" if none is present. Within one JSON value the most
+// specific diagnostic wins regardless of key order (see terminalCUDAClasses).
+// Metadata fields such as source_code or expected_errors in JSON objects are
+// ignored.
 func DetectTerminalCUDAError(output []byte) string {
 	trimmed := bytes.TrimSpace(output)
 	if len(trimmed) == 0 {
@@ -272,38 +305,46 @@ func DetectTerminalCUDAError(output []byte) string {
 	return ""
 }
 
+// detectInJSONValue returns the most specific terminal diagnostic in v, as
+// ranked by terminalCUDARank. Ties go to the first diagnostic found when
+// visiting object keys in sorted order, an object's own diagnostic strings
+// before its nested values, and array elements in order.
 func detectInJSONValue(v any) string {
+	best, bestRank := "", len(terminalCUDARanks)
+	consider := func(m string) {
+		if m == "" {
+			return
+		}
+		if r := terminalCUDARank(m); best == "" || r < bestRank {
+			best, bestRank = m, r
+		}
+	}
 	switch x := v.(type) {
 	case map[string]any:
-		for k, val := range x {
+		keys := slices.Sorted(maps.Keys(x))
+		for _, k := range keys {
 			if ignoredMetadataKeys[k] {
 				continue
 			}
-			if str, ok := val.(string); ok && diagnosticStringKeys[k] {
-				if m := DetectTerminalCUDAError([]byte(str)); m != "" {
-					return m
-				}
+			if str, ok := x[k].(string); ok && diagnosticStringKeys[k] {
+				consider(DetectTerminalCUDAError([]byte(str)))
 			}
 		}
-		for k, val := range x {
+		for _, k := range keys {
 			if ignoredMetadataKeys[k] {
 				continue
 			}
-			switch val.(type) {
+			switch val := x[k].(type) {
 			case map[string]any, []any:
-				if m := detectInJSONValue(val); m != "" {
-					return m
-				}
+				consider(detectInJSONValue(val))
 			}
 		}
 	case []any:
 		for _, item := range x {
-			if m := detectInJSONValue(item); m != "" {
-				return m
-			}
+			consider(detectInJSONValue(item))
 		}
 	}
-	return ""
+	return best
 }
 
 // WriteCheckpoint writes v as indented JSON to path if and only if the
