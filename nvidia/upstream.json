@@ -3633,7 +3633,7 @@
           "-docs-dir",
           "${CODEGEN_REPO}/docs",
           "-upstream-version",
-          "13.4",
+          "13.5",
           "-floor-header",
           "${HEADERS_REPO}/pinned/cupti/cuda-12.2/cupti.h",
           "-history-header",
@@ -3656,6 +3656,8 @@
           "${HEADERS_REPO}/pinned/cupti/cuda-13.2/cupti.h",
           "-history-header",
           "${HEADERS_REPO}/pinned/cupti/cuda-13.3/cupti.h",
+          "-history-header",
+          "${HEADERS_REPO}/pinned/cupti/cuda-13.4/cupti.h",
           "-output",
           "${OUTPUT_DIR}"
         ],
@@ -3685,7 +3687,7 @@
           },
           {
             "path": "nvidia/cupti/enums.gen.go",
-            "sha256": "6ad795c7a8afde0a68e978c83d64f184f457e2fd28ddb6a622a550af62cfd751"
+            "sha256": "2e20409b808e796ee7fd725aaf7efad2a2f229ffc8262d7b73a62c5197a9dea2"
           },
           {
             "path": "nvidia/cupti/event_group.gen.go",
@@ -3697,7 +3699,7 @@
           },
           {
             "path": "nvidia/cupti/funcs.gen.go",
-            "sha256": "d3fc37b1b07c4ba710f17a210c95420b14fb3d19f0d159c412557027ca2449e5"
+            "sha256": "b8fa3a238ba5d6c4af02e04e79dd17abdd4c7d6a33700f1dc0da4a92ef7d88f9"
           },
           {
             "path": "nvidia/cupti/handles.gen.go",
@@ -3705,11 +3707,11 @@
           },
           {
             "path": "nvidia/cupti/init.gen.go",
-            "sha256": "a7f8d84e368a23843bd0f41ea3eec422bd5249c3a696727949d3878f7b89209c"
+            "sha256": "2415644737fc87082b566c7e747890d95a0cc756d9fe15ec7aa2a851372ec5c9"
           },
           {
             "path": "nvidia/cupti/layout.gen_test.go",
-            "sha256": "b012d2c69ade1834ac84a1aced83a706c4cb900c20c00442669596511888ba1f"
+            "sha256": "269b2da8632868b42ce7998cc4fe3e341f02619891017a01805d7777fcc85180"
           },
           {
             "path": "nvidia/cupti/loader.gen_test.go",
@@ -3725,7 +3727,7 @@
           },
           {
             "path": "nvidia/cupti/loadtime.gen_test.go",
-            "sha256": "c22968c3d67c1a892b02b00e75c775513e5763239c6ae107c84630bbf4155f23"
+            "sha256": "76cfae1f1250dc410a0cbc2b2e550c65207d9bcaa6f3ee03a4fbea16a4bdbe6c"
           },
           {
             "path": "nvidia/cupti/param_layout.gen.go",
@@ -3733,11 +3735,11 @@
           },
           {
             "path": "nvidia/cupti/provenance.gen.go",
-            "sha256": "1c5f3558bf059ae33140502b89fbd107be2423e6ba4fb08bef39135bcd88f111"
+            "sha256": "45edc438476ce972f7916d58efa8ee020725a428fce54dfe46fdd2334d1ffcd6"
           },
           {
             "path": "nvidia/cupti/provenance.json",
-            "sha256": "696b619cb4c9c1901c90dc073fed26236eb72842ff4f3632b63acd818df07aeb"
+            "sha256": "6a178ebfb53db2a364222184a332b676110baf51369927fbbbd7f02ea3a1cd62"
           },
           {
             "path": "nvidia/cupti/result.gen.go",
@@ -3745,7 +3747,7 @@
           },
           {
             "path": "nvidia/cupti/structs.gen.go",
-            "sha256": "13848febc0e6aa2533248202c8ebe0459e12403c9dfc87247abe7d0fe22eccae"
+            "sha256": "5eba0ef706afcb14c52bc9d9393c05e122dcbfd6b8a07ce3ba6c3543efe3bca8"
           },
           {
             "path": "nvidia/cupti/subscriber.gen.go",
@@ -3759,8 +3761,8 @@
         "toolchain": {
           "go": "go version go1.27.0 darwin/arm64"
         },
-        "source_state": "Generator identity restamped to clean tracked libgen sources at f2c7c990afdf7bce62d3d0d65b5eb4d26c7798cb.",
-        "comparison": "Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept."
+        "source_state": "Generator identity restamped to clean tracked libgen sources at 467a54f6e57b82823551b9030aa1d65d38955f1c.",
+        "comparison": "Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate."
       },
       "header": {
         "path": "cupti/cupti.h",
@@ -3781,22 +3783,22 @@
         {
           "path": "cupti/cupti_version.h",
           "repository": "headers",
-          "sha256": "c069af552cb74b132475d7f6b04c474ad69871f137cd3614e719b0a1ec68c382"
+          "sha256": "4cdc3ff1a2925b042f1b0889f22681df0621265850a45f067533292265cf6efd"
         },
         {
           "path": "cupti/cupti_activity.h",
           "repository": "headers",
-          "sha256": "ff3b1a42a7f553917471e163321b7ad3cf023233abd150f0c460fba56e62328c"
+          "sha256": "b74b704a6308bf3e0b191c6637cff3125dbd046fa5e6d16e44352110ff094db0"
         },
         {
           "path": "cupti/cupti_activity_deprecated.h",
           "repository": "headers",
-          "sha256": "48ead5967e2b9497e93dc7211244bfdf3730d261a703f53fa685bf8036db426e"
+          "sha256": "7d000e76253c51fce24599503c55434f2b93085f96386db59cd0e503802e8939"
         },
         {
           "path": "cupti/cupti_callbacks.h",
           "repository": "headers",
-          "sha256": "91596b1b244a40fe872e44d2c6b7248c002b2d1f8c20e0c71d3a9665f78d1ece"
+          "sha256": "26d16bc1d8ee2e5205aca3cdce0b5b20f6cedcb3c44935fb419a64ba8f8d7ae5"
         },
         {
           "path": "cupti/cupti_events.h",
@@ -3811,7 +3813,7 @@
         {
           "path": "cupti/cupti_profiler_target.h",
           "repository": "headers",
-          "sha256": "176003273e4d9155bd7f47a2d97b50cf2b1bf0b873b4b9e5ebd951b00f22b782"
+          "sha256": "c896649143730eec3c9321513728bdba3476ef0770b3edf606295f8c329df394"
         },
         {
           "path": "cupti/cupti_profiler_host.h",
@@ -3851,12 +3853,12 @@
         {
           "path": "cupti/cupti_driver_cbid.h",
           "repository": "headers",
-          "sha256": "4fd9ffc1abbbb9a66ff7c3392bacde6dce30aadd4cf4ae888e36546f0d23ed6b"
+          "sha256": "7eeec6bf331ae7b3d2ac236c708bd2c6eecace2c7aa858b9aa0c6a7efa9cb10b"
         },
         {
           "path": "cupti/cupti_runtime_cbid.h",
           "repository": "headers",
-          "sha256": "52e7bd666e366415bb50c68dfd7bd669e757d9bf6ea8f7a6a4b14fcfca344616"
+          "sha256": "63805457eafd7983e3423e2458f6f1cc6c6770c5c1a01583c6088b7c0cf46716"
         },
         {
           "path": "cupti/cupti_nvtx_cbid.h",
@@ -3888,17 +3890,17 @@
         "example_test.go",
         "physical_test.go"
       ],
-      "note": "CUPTI now generates from cupti-survey. The generated API matches the pre-migration package on linux/amd64, linux/arm64 and darwin/arm64; CUPTI tests pass. The ActivityDeviceAttribute Go fields retain their prior layout. Vet still reports the five existing unsafe.Pointer diagnostics in pcsampling_test.go. No native GPU runtime qualification is claimed. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept.",
+      "note": "CUPTI now generates from cupti-survey. The generated API matches the pre-migration package on linux/amd64, linux/arm64 and darwin/arm64; CUPTI tests pass. The ActivityDeviceAttribute Go fields retain their prior layout. Vet still reports the five existing unsafe.Pointer diagnostics in pcsampling_test.go. No native GPU runtime qualification is claimed. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate.",
       "package": "github.com/tmc/lib/nvidia/cupti",
       "repositories": {
         "codegen": {
-          "commit": "f2c7c990afdf7bce62d3d0d65b5eb4d26c7798cb",
-          "tree": "3148825b203e00ee071055f933b8510ebc2b67a3",
+          "commit": "467a54f6e57b82823551b9030aa1d65d38955f1c",
+          "tree": "9d193745a80d8d1a1dfa4a1dc69cac1c8ce2fbb3",
           "url": "https://github.com/tmc/libgen.git"
         },
         "headers": {
-          "commit": "206f45d8098104b5ec78fc715280cfda26088c38",
-          "tree": "f902671bd207cb3bdcc02dbe5c0f348ef8ddec72",
+          "commit": "9b11e6f91f5405fe5a0e5edd6efb6706a0a06f31",
+          "tree": "026a69180b15dc882b55cff94e6f1d73cba4393b",
           "url": "https://github.com/tmc/cuda-headers.git"
         },
         "lib": {
@@ -3919,7 +3921,7 @@
         {
           "path": "cuda_crt/crt/host_defines.h",
           "repository": "headers",
-          "sha256": "11b67879d28c09ee4b1aba1ebeeae7c62a0af7be8bcb6ffd499c34f10981e288"
+          "sha256": "263c17b5d4847692246c7002232a0269c9a111c9d50ad2cd3449baef58a6004b"
         },
         {
           "path": "cuda_cudart/builtin_types.h",
@@ -3934,7 +3936,7 @@
         {
           "path": "cuda_cudart/cuda_runtime_api.h",
           "repository": "headers",
-          "sha256": "2c6732345e9662d91733f5e45fa9c76c955640ef02c4bf17ceb7f1bcc209d3de"
+          "sha256": "f342678b8b0946910724763f45c33539a496257eebd38065465db8ab0b0737e3"
         },
         {
           "path": "cuda_cudart/device_types.h",
@@ -3944,7 +3946,7 @@
         {
           "path": "cuda_cudart/driver_types.h",
           "repository": "headers",
-          "sha256": "601cc73210a046d029e25f189ade5d02004aaa6c045a5100be80b5d5e52b5e57"
+          "sha256": "ba262fae44f216b4e817c010af4dc294985a0ff2857a16f1d83fc015651818ca"
         },
         {
           "path": "cuda_cudart/surface_types.h",
@@ -3969,7 +3971,7 @@
         {
           "path": "cuda_nvtx/nvtx3/nvToolsExt.h",
           "repository": "headers",
-          "sha256": "6d61597ba9462689f422d7196cf8c57a75ba72fea09e970321b5bf54d2326006"
+          "sha256": "b286f57ed2069c264eb347200d1ee10089a6cb440ab8c1cc2c9c8798a40770bc"
         },
         {
           "path": "cuda_nvtx/nvtx3/nvToolsExtCuda.h",
@@ -3984,7 +3986,7 @@
         {
           "path": "cuda_nvtx/nvtx3/nvToolsExtSync.h",
           "repository": "headers",
-          "sha256": "3f876bc6493b36723d826ae391695f9a89ba51c05edf7f30c247a5a24b41a359"
+          "sha256": "db23cc973c34d5d6dacee4d032b0e50c0183fd16c58afc6c3df4226ab7f8bc79"
         },
         {
           "path": "cuda_nvtx/nvtx3/nvtxDetail/nvtxImpl.h",
@@ -3999,12 +4001,12 @@
         {
           "path": "cuda_nvtx/nvtx3/nvtxDetail/nvtxImplCudaRt_v3.h",
           "repository": "headers",
-          "sha256": "ac6f9176d75d29faa953faae49adade5b280c66002f8721765bb2e851f761e37"
+          "sha256": "b6151324014922d2ceea77b0a19aa40efa4baf486c9e13c753a323da4294571f"
         },
         {
           "path": "cuda_nvtx/nvtx3/nvtxDetail/nvtxImplCuda_v3.h",
           "repository": "headers",
-          "sha256": "40e11d279df0ba2e662cf3fd82e536e9b6057977dc5f135c4eb1dcce96f338cd"
+          "sha256": "cf33a720d0baa0b70a134e8821c415f34921b489a131ae8e9c593fce22824a0b"
         },
         {
           "path": "cuda_nvtx/nvtx3/nvtxDetail/nvtxImplSync_v3.h",
@@ -4014,7 +4016,7 @@
         {
           "path": "cuda_nvtx/nvtx3/nvtxDetail/nvtxInit.h",
           "repository": "headers",
-          "sha256": "ecda10b6d576438001295ca056feb150be8a9f1901432e5169388f6a114f0c3c"
+          "sha256": "93d3075b81f48d4cdcd23e11db622bf4a0ce81c538acf6d2a6ff361a49df179a"
         },
         {
           "path": "cuda_nvtx/nvtx3/nvtxDetail/nvtxInitDecls.h",
@@ -4034,7 +4036,7 @@
         {
           "path": "cuda_nvtx/nvtx3/nvtxDetail/nvtxTypes.h",
           "repository": "headers",
-          "sha256": "8219a7ae5f239c43fc6dcb84ca64eaab4aa248041b558b88bc0c34355be29b51"
+          "sha256": "bc37d0d17aa0252e2abaea32b39edd5ea0d3c08f3a1f607b5b74a2e36eb06399"
         },
         {
           "path": "cupti/cupti.h",
@@ -4044,17 +4046,17 @@
         {
           "path": "cupti/cupti_activity.h",
           "repository": "headers",
-          "sha256": "ff3b1a42a7f553917471e163321b7ad3cf023233abd150f0c460fba56e62328c"
+          "sha256": "b74b704a6308bf3e0b191c6637cff3125dbd046fa5e6d16e44352110ff094db0"
         },
         {
           "path": "cupti/cupti_activity_deprecated.h",
           "repository": "headers",
-          "sha256": "48ead5967e2b9497e93dc7211244bfdf3730d261a703f53fa685bf8036db426e"
+          "sha256": "7d000e76253c51fce24599503c55434f2b93085f96386db59cd0e503802e8939"
         },
         {
           "path": "cupti/cupti_callbacks.h",
           "repository": "headers",
-          "sha256": "91596b1b244a40fe872e44d2c6b7248c002b2d1f8c20e0c71d3a9665f78d1ece"
+          "sha256": "26d16bc1d8ee2e5205aca3cdce0b5b20f6cedcb3c44935fb419a64ba8f8d7ae5"
         },
         {
           "path": "cupti/cupti_checkpoint.h",
@@ -4069,7 +4071,7 @@
         {
           "path": "cupti/cupti_driver_cbid.h",
           "repository": "headers",
-          "sha256": "4fd9ffc1abbbb9a66ff7c3392bacde6dce30aadd4cf4ae888e36546f0d23ed6b"
+          "sha256": "7eeec6bf331ae7b3d2ac236c708bd2c6eecace2c7aa858b9aa0c6a7efa9cb10b"
         },
         {
           "path": "cupti/cupti_events.h",
@@ -4104,7 +4106,7 @@
         {
           "path": "cupti/cupti_profiler_target.h",
           "repository": "headers",
-          "sha256": "176003273e4d9155bd7f47a2d97b50cf2b1bf0b873b4b9e5ebd951b00f22b782"
+          "sha256": "c896649143730eec3c9321513728bdba3476ef0770b3edf606295f8c329df394"
         },
         {
           "path": "cupti/cupti_range_profiler.h",
@@ -4119,7 +4121,7 @@
         {
           "path": "cupti/cupti_runtime_cbid.h",
           "repository": "headers",
-          "sha256": "52e7bd666e366415bb50c68dfd7bd669e757d9bf6ea8f7a6a4b14fcfca344616"
+          "sha256": "63805457eafd7983e3423e2458f6f1cc6c6770c5c1a01583c6088b7c0cf46716"
         },
         {
           "path": "cupti/cupti_sass_metrics.h",
@@ -4134,7 +4136,7 @@
         {
           "path": "cupti/cupti_version.h",
           "repository": "headers",
-          "sha256": "c069af552cb74b132475d7f6b04c474ad69871f137cd3614e719b0a1ec68c382"
+          "sha256": "4cdc3ff1a2925b042f1b0889f22681df0621265850a45f067533292265cf6efd"
         },
         {
           "path": "cupti/generated_cuda_meta.h",
@@ -4154,7 +4156,7 @@
         {
           "path": "driver/cuda.h",
           "repository": "headers",
-          "sha256": "7a79d67ca888061b1dfbe4739b51ad64f85a2f3ad874947ce09b2c635b4c7072"
+          "sha256": "f4250132eae986e244c693f562f81bdaa919c378665228bece23182da33a39b0"
         },
         {
           "path": "pinned/cupti/cuda-12.2/cuda_stdint.h",

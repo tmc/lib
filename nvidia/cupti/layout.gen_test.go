@@ -107,6 +107,27 @@ func TestGeneratedLayouts(t *testing.T) {
 	if got := unsafe.Offsetof(GraphData{}.GraphExec); got != 48 {
 		t.Errorf("offsetof(GraphData.GraphExec) = %d, want 48", got)
 	}
+	if got := unsafe.Sizeof(LogicalEndpointResourceData{}); got != 24 {
+		t.Errorf("sizeof(LogicalEndpointResourceData) = %d, want 24", got)
+	}
+	if got := unsafe.Alignof(LogicalEndpointResourceData{}); got != 8 {
+		t.Errorf("alignof(LogicalEndpointResourceData) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(LogicalEndpointResourceData{}.LogicalEndpointId); got != 0 {
+		t.Errorf("offsetof(LogicalEndpointResourceData.LogicalEndpointId) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(LogicalEndpointResourceData{}.Type); got != 4 {
+		t.Errorf("offsetof(LogicalEndpointResourceData.Type) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(LogicalEndpointResourceData{}.Size); got != 8 {
+		t.Errorf("offsetof(LogicalEndpointResourceData.Size) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(LogicalEndpointResourceData{}.TypeInfo); got != 16 {
+		t.Errorf("offsetof(LogicalEndpointResourceData.TypeInfo) = %d, want 16", got)
+	}
+	if got := unsafe.Offsetof(LogicalEndpointResourceData{}.Flags); got != 20 {
+		t.Errorf("offsetof(LogicalEndpointResourceData.Flags) = %d, want 20", got)
+	}
 	if got := unsafe.Sizeof(SynchronizeData{}); got != 16 {
 		t.Errorf("sizeof(SynchronizeData) = %d, want 16", got)
 	}
@@ -1907,44 +1928,56 @@ func TestGeneratedLayouts(t *testing.T) {
 	if got := unsafe.Offsetof(ActivitySharedAccess{}.Pad); got != 52 {
 		t.Errorf("offsetof(ActivitySharedAccess.Pad) = %d, want 52", got)
 	}
-	if got := unsafe.Sizeof(ActivityCudaEvent2{}); got != 56 {
-		t.Errorf("sizeof(ActivityCudaEvent2) = %d, want 56", got)
+	if got := unsafe.Sizeof(ActivityCudaEvent3{}); got != 80 {
+		t.Errorf("sizeof(ActivityCudaEvent3) = %d, want 80", got)
 	}
-	if got := unsafe.Alignof(ActivityCudaEvent2{}); got != 8 {
-		t.Errorf("alignof(ActivityCudaEvent2) = %d, want 8", got)
+	if got := unsafe.Alignof(ActivityCudaEvent3{}); got != 8 {
+		t.Errorf("alignof(ActivityCudaEvent3) = %d, want 8", got)
 	}
-	if got := unsafe.Offsetof(ActivityCudaEvent2{}.Kind); got != 0 {
-		t.Errorf("offsetof(ActivityCudaEvent2.Kind) = %d, want 0", got)
+	if got := unsafe.Offsetof(ActivityCudaEvent3{}.Kind); got != 0 {
+		t.Errorf("offsetof(ActivityCudaEvent3.Kind) = %d, want 0", got)
 	}
-	if got := unsafe.Offsetof(ActivityCudaEvent2{}.CorrelationId); got != 4 {
-		t.Errorf("offsetof(ActivityCudaEvent2.CorrelationId) = %d, want 4", got)
+	if got := unsafe.Offsetof(ActivityCudaEvent3{}.CorrelationId); got != 4 {
+		t.Errorf("offsetof(ActivityCudaEvent3.CorrelationId) = %d, want 4", got)
 	}
-	if got := unsafe.Offsetof(ActivityCudaEvent2{}.ContextId); got != 8 {
-		t.Errorf("offsetof(ActivityCudaEvent2.ContextId) = %d, want 8", got)
+	if got := unsafe.Offsetof(ActivityCudaEvent3{}.ContextId); got != 8 {
+		t.Errorf("offsetof(ActivityCudaEvent3.ContextId) = %d, want 8", got)
 	}
-	if got := unsafe.Offsetof(ActivityCudaEvent2{}.StreamId); got != 12 {
-		t.Errorf("offsetof(ActivityCudaEvent2.StreamId) = %d, want 12", got)
+	if got := unsafe.Offsetof(ActivityCudaEvent3{}.StreamId); got != 12 {
+		t.Errorf("offsetof(ActivityCudaEvent3.StreamId) = %d, want 12", got)
 	}
-	if got := unsafe.Offsetof(ActivityCudaEvent2{}.EventId); got != 16 {
-		t.Errorf("offsetof(ActivityCudaEvent2.EventId) = %d, want 16", got)
+	if got := unsafe.Offsetof(ActivityCudaEvent3{}.EventId); got != 16 {
+		t.Errorf("offsetof(ActivityCudaEvent3.EventId) = %d, want 16", got)
 	}
-	if got := unsafe.Offsetof(ActivityCudaEvent2{}.Pad); got != 20 {
-		t.Errorf("offsetof(ActivityCudaEvent2.Pad) = %d, want 20", got)
+	if got := unsafe.Offsetof(ActivityCudaEvent3{}.Pad); got != 20 {
+		t.Errorf("offsetof(ActivityCudaEvent3.Pad) = %d, want 20", got)
 	}
-	if got := unsafe.Offsetof(ActivityCudaEvent2{}.DeviceId); got != 24 {
-		t.Errorf("offsetof(ActivityCudaEvent2.DeviceId) = %d, want 24", got)
+	if got := unsafe.Offsetof(ActivityCudaEvent3{}.DeviceId); got != 24 {
+		t.Errorf("offsetof(ActivityCudaEvent3.DeviceId) = %d, want 24", got)
 	}
-	if got := unsafe.Offsetof(ActivityCudaEvent2{}.Pad2); got != 28 {
-		t.Errorf("offsetof(ActivityCudaEvent2.Pad2) = %d, want 28", got)
+	if got := unsafe.Offsetof(ActivityCudaEvent3{}.Pad2); got != 28 {
+		t.Errorf("offsetof(ActivityCudaEvent3.Pad2) = %d, want 28", got)
 	}
-	if got := unsafe.Offsetof(ActivityCudaEvent2{}.Reserved0); got != 32 {
-		t.Errorf("offsetof(ActivityCudaEvent2.Reserved0) = %d, want 32", got)
+	if got := unsafe.Offsetof(ActivityCudaEvent3{}.Reserved0); got != 32 {
+		t.Errorf("offsetof(ActivityCudaEvent3.Reserved0) = %d, want 32", got)
 	}
-	if got := unsafe.Offsetof(ActivityCudaEvent2{}.DeviceTimestamp); got != 40 {
-		t.Errorf("offsetof(ActivityCudaEvent2.DeviceTimestamp) = %d, want 40", got)
+	if got := unsafe.Offsetof(ActivityCudaEvent3{}.DeviceTimestamp); got != 40 {
+		t.Errorf("offsetof(ActivityCudaEvent3.DeviceTimestamp) = %d, want 40", got)
 	}
-	if got := unsafe.Offsetof(ActivityCudaEvent2{}.CudaEventSyncId); got != 48 {
-		t.Errorf("offsetof(ActivityCudaEvent2.CudaEventSyncId) = %d, want 48", got)
+	if got := unsafe.Offsetof(ActivityCudaEvent3{}.CudaEventSyncId); got != 48 {
+		t.Errorf("offsetof(ActivityCudaEvent3.CudaEventSyncId) = %d, want 48", got)
+	}
+	if got := unsafe.Offsetof(ActivityCudaEvent3{}.GraphNodeId); got != 56 {
+		t.Errorf("offsetof(ActivityCudaEvent3.GraphNodeId) = %d, want 56", got)
+	}
+	if got := unsafe.Offsetof(ActivityCudaEvent3{}.GraphId); got != 64 {
+		t.Errorf("offsetof(ActivityCudaEvent3.GraphId) = %d, want 64", got)
+	}
+	if got := unsafe.Offsetof(ActivityCudaEvent3{}.SourceGraphId); got != 68 {
+		t.Errorf("offsetof(ActivityCudaEvent3.SourceGraphId) = %d, want 68", got)
+	}
+	if got := unsafe.Offsetof(ActivityCudaEvent3{}.SourceGraphNodeId); got != 72 {
+		t.Errorf("offsetof(ActivityCudaEvent3.SourceGraphNodeId) = %d, want 72", got)
 	}
 	if got := unsafe.Sizeof(ActivityStream{}); got != 24 {
 		t.Errorf("sizeof(ActivityStream) = %d, want 24", got)
@@ -6325,6 +6358,45 @@ func TestGeneratedLayouts(t *testing.T) {
 	}
 	if got := unsafe.Offsetof(ActivityCudaEvent{}.Pad); got != 20 {
 		t.Errorf("offsetof(ActivityCudaEvent.Pad) = %d, want 20", got)
+	}
+	if got := unsafe.Sizeof(ActivityCudaEvent2{}); got != 56 {
+		t.Errorf("sizeof(ActivityCudaEvent2) = %d, want 56", got)
+	}
+	if got := unsafe.Alignof(ActivityCudaEvent2{}); got != 8 {
+		t.Errorf("alignof(ActivityCudaEvent2) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(ActivityCudaEvent2{}.Kind); got != 0 {
+		t.Errorf("offsetof(ActivityCudaEvent2.Kind) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(ActivityCudaEvent2{}.CorrelationId); got != 4 {
+		t.Errorf("offsetof(ActivityCudaEvent2.CorrelationId) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(ActivityCudaEvent2{}.ContextId); got != 8 {
+		t.Errorf("offsetof(ActivityCudaEvent2.ContextId) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(ActivityCudaEvent2{}.StreamId); got != 12 {
+		t.Errorf("offsetof(ActivityCudaEvent2.StreamId) = %d, want 12", got)
+	}
+	if got := unsafe.Offsetof(ActivityCudaEvent2{}.EventId); got != 16 {
+		t.Errorf("offsetof(ActivityCudaEvent2.EventId) = %d, want 16", got)
+	}
+	if got := unsafe.Offsetof(ActivityCudaEvent2{}.Pad); got != 20 {
+		t.Errorf("offsetof(ActivityCudaEvent2.Pad) = %d, want 20", got)
+	}
+	if got := unsafe.Offsetof(ActivityCudaEvent2{}.DeviceId); got != 24 {
+		t.Errorf("offsetof(ActivityCudaEvent2.DeviceId) = %d, want 24", got)
+	}
+	if got := unsafe.Offsetof(ActivityCudaEvent2{}.Pad2); got != 28 {
+		t.Errorf("offsetof(ActivityCudaEvent2.Pad2) = %d, want 28", got)
+	}
+	if got := unsafe.Offsetof(ActivityCudaEvent2{}.Reserved0); got != 32 {
+		t.Errorf("offsetof(ActivityCudaEvent2.Reserved0) = %d, want 32", got)
+	}
+	if got := unsafe.Offsetof(ActivityCudaEvent2{}.DeviceTimestamp); got != 40 {
+		t.Errorf("offsetof(ActivityCudaEvent2.DeviceTimestamp) = %d, want 40", got)
+	}
+	if got := unsafe.Offsetof(ActivityCudaEvent2{}.CudaEventSyncId); got != 48 {
+		t.Errorf("offsetof(ActivityCudaEvent2.CudaEventSyncId) = %d, want 48", got)
 	}
 	if got := unsafe.Sizeof(ActivitySynchronization{}); got != 40 {
 		t.Errorf("sizeof(ActivitySynchronization) = %d, want 40", got)

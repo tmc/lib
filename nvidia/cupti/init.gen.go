@@ -413,6 +413,9 @@ func (r *Activity) Record() any {
 	case ActivityKindOpenaccOther:
 		return (*ActivityOpenAccOther)(unsafe.Pointer(r))
 	case ActivityKindCudaEvent:
+		if libVersion >= 130500 {
+			return (*ActivityCudaEvent3)(unsafe.Pointer(r))
+		}
 		if libVersion >= 26 {
 			return (*ActivityCudaEvent2)(unsafe.Pointer(r))
 		}

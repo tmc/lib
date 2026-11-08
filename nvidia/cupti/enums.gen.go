@@ -104,8 +104,12 @@ const (
 	CbidResourceGraphNodeUpdated                   CallbackIdResource = 22 // CUDA graph node is updated.
 	// CbidResourceGraphNodeSetParams: Params are set for the CUDA graph node in the executable graph.
 	CbidResourceGraphNodeSetParams CallbackIdResource = 23
-	CbidResourceSize               CallbackIdResource = 24
-	CbidResourceForceInt           CallbackIdResource = 0x7fffffff
+	// CbidResourceLogicalEndpointCreated: A logical endpoint has been created. The resource data is of type [LogicalEndpointResourceData].
+	CbidResourceLogicalEndpointCreated CallbackIdResource = 24
+	// CbidResourceLogicalEndpointDestroyed: A logical endpoint is about to be destroyed. The resource data is of type [LogicalEndpointResourceData].
+	CbidResourceLogicalEndpointDestroyed CallbackIdResource = 25
+	CbidResourceSize                     CallbackIdResource = 26
+	CbidResourceForceInt                 CallbackIdResource = 0x7fffffff
 )
 
 // String returns the constant name, or a numeric representation for unknown values.
@@ -159,6 +163,10 @@ func (e CallbackIdResource) String() string {
 		return "CbidResourceGraphNodeUpdated"
 	case CbidResourceGraphNodeSetParams:
 		return "CbidResourceGraphNodeSetParams"
+	case CbidResourceLogicalEndpointCreated:
+		return "CbidResourceLogicalEndpointCreated"
+	case CbidResourceLogicalEndpointDestroyed:
+		return "CbidResourceLogicalEndpointDestroyed"
 	case CbidResourceSize:
 		return "CbidResourceSize"
 	case CbidResourceForceInt:
@@ -207,8 +215,9 @@ const (
 	// CbidStateFatalError: Notification of fatal errors - high impact, non-recoverable When encountered, CUPTI automatically invokes [Finalize] User can control behavior of the application in future from receiving this callback - such as continuing without profiling, or terminating the whole application.
 	CbidStateFatalError CallbackIdState = 1
 	// CbidStateError: Notification of non fatal errors - high impact, but recoverable
-	CbidStateError    CallbackIdState = 2
-	CbidStateWarning  CallbackIdState = 3 // Notification of warnings - low impact, recoverable.
+	CbidStateError CallbackIdState = 2
+	// CbidStateWarning: Notification of warnings - low impact, recoverable. This callback can be invoked on CUPTI's internal worker thread, since some warnings are raised while that thread populates activity records. The handler should not call CUPTI APIs which block until an activity flush completes, such as [ActivityFlushAll]. When the handler runs on the worker thread, such a call cannot wait for the thread which invoked it, so the flush is only requested and may not have happened by the time the call returns.
+	CbidStateWarning  CallbackIdState = 3
 	CbidStateSize     CallbackIdState = 4
 	CbidStateForceInt CallbackIdState = 0x7fffffff
 )
@@ -230,6 +239,35 @@ func (e CallbackIdState) String() string {
 		return "CbidStateForceInt"
 	}
 	return fmt.Sprintf("CallbackIdState(%d)", e)
+}
+
+// LogicalEndpointType represents logical endpoint type reported in [LogicalEndpointResourceData].
+//
+// These values mirror the CUDA driver's CUlogicalEndpointType.
+type LogicalEndpointType int32
+
+const (
+	LogicalEndpointTypeInvalid LogicalEndpointType = 0 // Invalid logical endpoint type.
+	// LogicalEndpointTypeUnicast: Unicast logical endpoint. The unicastDeviceId field is valid.
+	LogicalEndpointTypeUnicast LogicalEndpointType = 1
+	// LogicalEndpointTypeMulticast: Multicast logical endpoint. The multicastTeamSize field is valid.
+	LogicalEndpointTypeMulticast LogicalEndpointType = 2
+	LogicalEndpointTypeForceInt  LogicalEndpointType = 0x7fffffff
+)
+
+// String returns the constant name, or a numeric representation for unknown values.
+func (e LogicalEndpointType) String() string {
+	switch e {
+	case LogicalEndpointTypeInvalid:
+		return "LogicalEndpointTypeInvalid"
+	case LogicalEndpointTypeUnicast:
+		return "LogicalEndpointTypeUnicast"
+	case LogicalEndpointTypeMulticast:
+		return "LogicalEndpointTypeMulticast"
+	case LogicalEndpointTypeForceInt:
+		return "LogicalEndpointTypeForceInt"
+	}
+	return fmt.Sprintf("LogicalEndpointType(%d)", e)
 }
 
 // DeviceAttributeDeviceClass represents device class.
@@ -955,7 +993,7 @@ const (
 	ActivityKindOpenaccLaunch ActivityKind = 34
 	// ActivityKindOpenaccOther: OpenACC other events. The corresponding activity record structure is [ActivityOpenAccOther].
 	ActivityKindOpenaccOther ActivityKind = 35
-	// ActivityKindCudaEvent: Information about a CUDA event (cudaEvent). The corresponding activity record structure is [ActivityCudaEvent2].
+	// ActivityKindCudaEvent: Information about a CUDA event (cudaEvent). The corresponding activity record structure is [ActivityCudaEvent3].
 	ActivityKindCudaEvent ActivityKind = 36
 	// ActivityKindStream: Information about a CUDA stream. The corresponding activity record structure is [ActivityStream].
 	ActivityKindStream ActivityKind = 37
@@ -985,11 +1023,11 @@ const (
 	ActivityKindMemory2 ActivityKind = 49
 	// ActivityKindMemoryPool: Memory pool activity tracking creation, destruction and trimming of the memory pool. The corresponding activity record structure is [ActivityMemoryPool3].
 	ActivityKindMemoryPool ActivityKind = 50
-	// ActivityKindGraphTrace: Activity record for graph-level information. The corresponding activity record structure is [ActivityGraphTrace2].
+	// ActivityKindGraphTrace: Activity record for graph-level information. Successfully enabling this activity selects graph-level tracing for the CUPTI session. Disabling the activity stops delivery of graph records but does not restore node level tracing of graph nodes. The corresponding activity record structure is [ActivityGraphTrace2].
 	ActivityKindGraphTrace ActivityKind = 51
 	// ActivityKindJit: JIT (Just-in-time) operation tracking. The corresponding activity record structure is [ActivityJit2].
 	ActivityKindJit ActivityKind = 52
-	// ActivityKindDeviceGraphTrace: This activity can not be directly enabled or disabled. It is enabled when [ActivityKindGraphTrace] is enabled and device graph trace is enabled through API [ActivityEnableDeviceGraph]. The corresponding activity record structure is [ActivityDeviceGraphTrace].
+	// ActivityKindDeviceGraphTrace: This activity can not be directly enabled or disabled when using predefined records. It is enabled when [ActivityKindGraphTrace] is enabled and device graph trace is enabled through API [ActivityEnableDeviceGraph]. For user defined activity records, this activity kind must be explicitly enabled through API [Subscriber.ActivityEnableV2] The corresponding activity record structure is [ActivityDeviceGraphTrace].
 	ActivityKindDeviceGraphTrace ActivityKind = 53
 	// ActivityKindMemDecompress: Tracing batches of copies that are to be decompressed. The corresponding activity record structure is [ActivityMemDecompress].
 	ActivityKindMemDecompress ActivityKind = 54
@@ -3442,7 +3480,11 @@ const (
 	// CudaEventFieldDeviceTimestamp: uint64_t deviceTimestamp; The device-side timestamp on CUDA event record (in nanoseconds). Collection of this field is disabled by default. It can be enabled by calling CUPTI API [ActivityEnableCudaEventDeviceTimestamps]
 	CudaEventFieldDeviceTimestamp ActivityCudaEventFieldIds = 6
 	// CudaEventFieldCudaEventSyncId: uint64_t cudaEventSyncId; A unique ID to associate event synchronization records with the latest CUDA Event record. Similar field is added in [ActivitySynchronization2] to associate CUDA Event record to the synchronization record. The same CUDA event can be used multiple times, so the event id will not be unique to correlate the synchronization record with the latest CUDA Event record. This field will be unique and can be used to do the required correlation.
-	CudaEventFieldCudaEventSyncId ActivityCudaEventFieldIds = 7
+	CudaEventFieldCudaEventSyncId   ActivityCudaEventFieldIds = 7
+	CudaEventFieldGraphNodeId       ActivityCudaEventFieldIds = 8
+	CudaEventFieldGraphId           ActivityCudaEventFieldIds = 9
+	CudaEventFieldSourceGraphId     ActivityCudaEventFieldIds = 10
+	CudaEventFieldSourceGraphNodeId ActivityCudaEventFieldIds = 11
 )
 
 // String returns the constant name, or a numeric representation for unknown values.
@@ -3464,6 +3506,14 @@ func (e ActivityCudaEventFieldIds) String() string {
 		return "CudaEventFieldDeviceTimestamp"
 	case CudaEventFieldCudaEventSyncId:
 		return "CudaEventFieldCudaEventSyncId"
+	case CudaEventFieldGraphNodeId:
+		return "CudaEventFieldGraphNodeId"
+	case CudaEventFieldGraphId:
+		return "CudaEventFieldGraphId"
+	case CudaEventFieldSourceGraphId:
+		return "CudaEventFieldSourceGraphId"
+	case CudaEventFieldSourceGraphNodeId:
+		return "CudaEventFieldSourceGraphNodeId"
 	}
 	return fmt.Sprintf("ActivityCudaEventFieldIds(%d)", e)
 }
@@ -4978,7 +5028,7 @@ const (
 	ActivityAttrPerThreadActivityBuffer ActivityAttribute = 9
 	// ActivityAttrDeviceBufferSizeDeviceGraphs: The device memory size (in bytes) reserved for storing profiling data for device graph operations for each buffer on a context. The value is a size_t. Having larger buffer size means less flush operations but consumes more device memory. This value only applies to new allocations. Set this value before initializing CUDA or before creating a context to ensure it is considered for the following allocations. The default value is 16777216 (16MB). Note: The actual amount of device memory per context reserved by CUPTI might be larger.
 	ActivityAttrDeviceBufferSizeDeviceGraphs ActivityAttribute = 10
-	// ActivityAttrUserDefinedRecords: Enable user-defined activity records. The value is a uint8_t. When this attribute is enabled, CUPTI activity records will contain only the fields that are enabled for collection by the user. This can help to reduce the size of each activity record and decrease the overall memory consumption for activity collection. This attribute must be set before enabling any CUPTI activity kinds. The activity kinds should be enabled/disabled using CUPTI API [Subscriber.ActivityEnableV2] and [Subscriber.ActivityDisableV2] respectively. Minimum CUPTI Version: CUPTI_API_VERSION 130200 (CUDA 13.2). The CUPTI version can be queried using [GetVersion] API. Refer these links for online documentation: CUPTI Activity User-Defined Records: https://docs.nvidia.com/cupti/main/main.html#cupti-user-defined-activity-records Tutorial: https://docs.nvidia.com/cupti/tutorial/tutorial.html#tutorial-activity-user-defined-records Refer sample cupti_user_defined_records for usage. The default value is 0 i.e. CUPTI will provide records with all fields.
+	// ActivityAttrUserDefinedRecords: Enable user-defined activity records. The value is a uint8_t. When this attribute is enabled, CUPTI activity records will contain only the fields that are enabled for collection by the user. This can help to reduce the size of each activity record and decrease the overall memory consumption for activity collection. This attribute must be set before enabling any CUPTI activity kinds. The activity kinds should be enabled/disabled using CUPTI API [Subscriber.ActivityEnableV2] and [Subscriber.ActivityDisableV2] respectively. Minimum CUPTI Version: CUPTI_API_VERSION 130200 (CUDA 13.2) — beta. Productized (no longer beta) in CUPTI_API_VERSION 130300 (CUDA 13.3). The CUPTI version can be queried using [GetVersion] API. Refer these links for online documentation: CUPTI Activity User-Defined Records: https://docs.nvidia.com/cupti/main/main.html#cupti-user-defined-activity-records Tutorial: https://docs.nvidia.com/cupti/tutorial/tutorial.html#tutorial-activity-user-defined-records Refer sample cupti_user_defined_records for usage. The default value is 0 i.e. CUPTI will provide records with all fields.
 	ActivityAttrUserDefinedRecords ActivityAttribute = 11
 	// ActivityAttrMultipleSubscriberState: Allow multiple subscribers. The value is a uint8_t. If 0, only a single subscriber is allowed. If 1, multiple subscribers are allowed. If 2, this option has not been set by a prior subscriber, if there were any. In this case, the subscriber is free to set it during [SubscribeV2] call. Note that this attribute cannot be set by [ActivitySetAttribute] or [Subscriber.ActivitySetAttributeV2]. It can however be queried using [Subscriber.ActivityGetAttributeV2].
 	ActivityAttrMultipleSubscriberState ActivityAttribute = 12
@@ -4996,15 +5046,17 @@ const (
 	ActivityAttrEnableKernelLaunchAttributes ActivityAttribute = 18
 	// ActivityAttrEnableDeviceGraphTrace: Get the device graph trace enabled flag (for the specified subscriber). The value is a uint8_t. This can be used to toggle collecting device graph trace for graph records. By default, this flag is set to 0. If this flag is set to 1, device graph trace is collected for graph records. Note that this attribute can be set by [Subscriber.ActivitySetAttributeV2] and queried using [Subscriber.ActivityGetAttributeV2] for the specified subscriber.
 	ActivityAttrEnableDeviceGraphTrace ActivityAttribute = 19
-	// ActivityAttrEnableMultiSubscriberGraphTrace: Get the multi-subscriber graph level trace enabled flag. The value is a uint8_t. This attribute is only relevant for multi-subscriber mode. CUPTI currently does not support different subscribers to ask for node level trace and graph level trace concurrently. If this flag is disabled, body nodes of a graph are reported under normal concurrent kernel/ memcpy/ memset records. If this flag is enabled, body nodes of a graph are not reported under normal concurrent kernel/ memcpy/ memset records, but the graph is entirely reported as part of a single graph trace record(if [ActivityKindGraphTrace] is enabled for the subscriber). Note that this behavior is consistent across all subscribers, regardless of which activities each subscriber is enabling. If 0, multi-subscriber graph level trace is disabled. If 1, multi-subscriber graph level trace is enabled. The default value is 0. Note that this attribute can be set by [Subscriber.ActivitySetAttributeV2] and queried using [Subscriber.ActivityGetAttributeV2] for the specified subscriber. However, this attribute must be set before enabling any activity kind by any subscriber. This attribute is not subscriber specific, and the subscriber parameter is ignored. All subscribers will share the same multi-subscriber graph level trace enabled flag.
+	// ActivityAttrEnableMultiSubscriberGraphTrace: Get the multi-subscriber graph level trace enabled flag. The value is a uint8_t. This attribute is honored only when allowMultipleSubscribers is set to 1 in [SubscribeV2]. Otherwise setting it succeeds without changing the trace mode. CUPTI does not support different subscribers requesting node-level and graph-level trace concurrently. If this flag is disabled, body nodes of a graph are reported under normal concurrent kernel/ memcpy/ memset records. If this flag is enabled, body nodes of a graph are not reported under normal concurrent kernel/ memcpy/ memset records, but the graph is entirely reported as part of a single graph trace record(if [ActivityKindGraphTrace] is enabled for the subscriber). Note that this behavior is consistent across all subscribers, regardless of which activities each subscriber is enabling. If 0, multi-subscriber graph level trace is disabled. If 1, multi-subscriber graph level trace is enabled. The default value is 0. This attribute can be set by [Subscriber.ActivitySetAttributeV2] and queried using [Subscriber.ActivityGetAttributeV2]. In multi-subscriber mode, it must be set before any activity kind is enabled by any subscriber. The first value is global and remains locked after activity disable and subscriber teardown. A value of 0 prevents [ActivityKindGraphTrace] from being enabled. A value of 1 immediately selects graph-level trace globally; each subscriber must still enable [ActivityKindGraphTrace] to receive graph records. Graph trace mode remains active after the activity is disabled or all subscribers unsubscribe.
 	ActivityAttrEnableMultiSubscriberGraphTrace ActivityAttribute = 20
 	// ActivityAttrThreadIdType: Get or set the thread ID type (for the specified subscriber). The value is a [ActivityThreadIdType]. This attribute specifies the method used by CUPTI to obtain thread IDs. The default value is [ActivityThreadIdTypeDefault]. Note that this attribute can be set by [Subscriber.ActivitySetAttributeV2] and queried using [Subscriber.ActivityGetAttributeV2] for the specified subscriber.
 	ActivityAttrThreadIdType ActivityAttribute = 21
 	// ActivityAttrTimestampCallback: Get or set the timestamp callback function (for the specified subscriber). The value is a [TimestampCallbackFunc]. This attribute allows registering a custom timestamp callback function that CUPTI will use instead of its default CPU timer. The value can be NULL to unregister the callback. Note that this attribute can be set by [Subscriber.ActivitySetAttributeV2] and queried using [Subscriber.ActivityGetAttributeV2] for the specified subscriber.
 	ActivityAttrTimestampCallback ActivityAttribute = 22
 	// ActivityAttrEnableCigMode: Get or set the CIG (CUDA in Graphics) mode. The value is a uint8_t. This attribute allows enabling or disabling the CIG mode. Note that this attribute can be set by [Subscriber.ActivitySetAttributeV2] and queried using [Subscriber.ActivityGetAttributeV2].
-	ActivityAttrEnableCigMode        ActivityAttribute = 23
-	ActivityAttrCount                ActivityAttribute = 24
+	ActivityAttrEnableCigMode ActivityAttribute = 23
+	// ActivityAttrHesBufferSize: The memory size (in MB) reserved for storing timestamps for Hardware Event System (HES) for each context. The value is a size_t. This is a page-locked host memory. CUPTI pre-allocates a single circular buffer for HES for each context. The buffer gets filled as kernels, memcopies and memsets get launched and is emptied through internal flushes based on heuristics, or through user flushes. Having larger buffer size leaves less host memory for the application and will also require lesser user or internal flushes. Having smaller buffer size increases the risk of dropping timestamps for records if too many kernels or memcopies or memsets are launched at one time. The default value is 128 (128 MB) which can accommodate profiling data for roughly ~4000,000 kernels, memcopies and memsets combined. Note: This option applies only when [ActivityAttrEnableHes] is selected.
+	ActivityAttrHesBufferSize        ActivityAttribute = 24
+	ActivityAttrCount                ActivityAttribute = 25
 	ActivityAttrDeviceBufferForceInt ActivityAttribute = 0x7fffffff
 	// Deprecated: Use ActivityAttrEnableMultiSubscriberGraphTrace. CUDA 13.3 renamed CUPTI_ACTIVITY_ATTR_ENABLE_MULTI_SUBSCRIBER_GRAPH_LEVEL_TRACE; the value is unchanged.
 	ActivityAttrEnableMultiSubscriberGraphLevelTrace = ActivityAttrEnableMultiSubscriberGraphTrace
@@ -5063,6 +5115,8 @@ func (e ActivityAttribute) String() string {
 		return "ActivityAttrTimestampCallback"
 	case ActivityAttrEnableCigMode:
 		return "ActivityAttrEnableCigMode"
+	case ActivityAttrHesBufferSize:
+		return "ActivityAttrHesBufferSize"
 	case ActivityAttrCount:
 		return "ActivityAttrCount"
 	case ActivityAttrDeviceBufferForceInt:
@@ -5157,64 +5211,64 @@ const (
 	DriverCBIDCuModuleUnload                                       DriverTraceCBID = 22
 	DriverCBIDCuModuleGetFunction                                  DriverTraceCBID = 23
 	DriverCBIDCuModuleGetGlobal                                    DriverTraceCBID = 24
-	DriverCBIDCu64ModuleGetGlobal                                  DriverTraceCBID = 25
+	DriverCBIDCuda25                                               DriverTraceCBID = 25
 	DriverCBIDCuModuleGetTexRef                                    DriverTraceCBID = 26
 	DriverCBIDCuMemGetInfo                                         DriverTraceCBID = 27
-	DriverCBIDCu64MemGetInfo                                       DriverTraceCBID = 28
+	DriverCBIDCuda28                                               DriverTraceCBID = 28
 	DriverCBIDCuMemAlloc                                           DriverTraceCBID = 29
-	DriverCBIDCu64MemAlloc                                         DriverTraceCBID = 30
+	DriverCBIDCuda30                                               DriverTraceCBID = 30
 	DriverCBIDCuMemAllocPitch                                      DriverTraceCBID = 31
-	DriverCBIDCu64MemAllocPitch                                    DriverTraceCBID = 32
+	DriverCBIDCuda32                                               DriverTraceCBID = 32
 	DriverCBIDCuMemFree                                            DriverTraceCBID = 33
-	DriverCBIDCu64MemFree                                          DriverTraceCBID = 34
+	DriverCBIDCuda34                                               DriverTraceCBID = 34
 	DriverCBIDCuMemGetAddressRange                                 DriverTraceCBID = 35
-	DriverCBIDCu64MemGetAddressRange                               DriverTraceCBID = 36
+	DriverCBIDCuda36                                               DriverTraceCBID = 36
 	DriverCBIDCuMemAllocHost                                       DriverTraceCBID = 37
 	DriverCBIDCuMemFreeHost                                        DriverTraceCBID = 38
 	DriverCBIDCuMemHostAlloc                                       DriverTraceCBID = 39
 	DriverCBIDCuMemHostGetDevicePointer                            DriverTraceCBID = 40
-	DriverCBIDCu64MemHostGetDevicePointer                          DriverTraceCBID = 41
+	DriverCBIDCuda41                                               DriverTraceCBID = 41
 	DriverCBIDCuMemHostGetFlags                                    DriverTraceCBID = 42
 	DriverCBIDCuMemcpyHtoD                                         DriverTraceCBID = 43
-	DriverCBIDCu64MemcpyHtoD                                       DriverTraceCBID = 44
+	DriverCBIDCuda44                                               DriverTraceCBID = 44
 	DriverCBIDCuMemcpyDtoH                                         DriverTraceCBID = 45
-	DriverCBIDCu64MemcpyDtoH                                       DriverTraceCBID = 46
+	DriverCBIDCuda46                                               DriverTraceCBID = 46
 	DriverCBIDCuMemcpyDtoD                                         DriverTraceCBID = 47
-	DriverCBIDCu64MemcpyDtoD                                       DriverTraceCBID = 48
+	DriverCBIDCuda48                                               DriverTraceCBID = 48
 	DriverCBIDCuMemcpyDtoA                                         DriverTraceCBID = 49
-	DriverCBIDCu64MemcpyDtoA                                       DriverTraceCBID = 50
+	DriverCBIDCuda50                                               DriverTraceCBID = 50
 	DriverCBIDCuMemcpyAtoD                                         DriverTraceCBID = 51
-	DriverCBIDCu64MemcpyAtoD                                       DriverTraceCBID = 52
+	DriverCBIDCuda52                                               DriverTraceCBID = 52
 	DriverCBIDCuMemcpyHtoA                                         DriverTraceCBID = 53
 	DriverCBIDCuMemcpyAtoH                                         DriverTraceCBID = 54
 	DriverCBIDCuMemcpyAtoA                                         DriverTraceCBID = 55
 	DriverCBIDCuMemcpy2D                                           DriverTraceCBID = 56
 	DriverCBIDCuMemcpy2DUnaligned                                  DriverTraceCBID = 57
 	DriverCBIDCuMemcpy3D                                           DriverTraceCBID = 58
-	DriverCBIDCu64Memcpy3D                                         DriverTraceCBID = 59
+	DriverCBIDCuda59                                               DriverTraceCBID = 59
 	DriverCBIDCuMemcpyHtoDAsync                                    DriverTraceCBID = 60
-	DriverCBIDCu64MemcpyHtoDAsync                                  DriverTraceCBID = 61
+	DriverCBIDCuda61                                               DriverTraceCBID = 61
 	DriverCBIDCuMemcpyDtoHAsync                                    DriverTraceCBID = 62
-	DriverCBIDCu64MemcpyDtoHAsync                                  DriverTraceCBID = 63
+	DriverCBIDCuda63                                               DriverTraceCBID = 63
 	DriverCBIDCuMemcpyDtoDAsync                                    DriverTraceCBID = 64
-	DriverCBIDCu64MemcpyDtoDAsync                                  DriverTraceCBID = 65
+	DriverCBIDCuda65                                               DriverTraceCBID = 65
 	DriverCBIDCuMemcpyHtoAAsync                                    DriverTraceCBID = 66
 	DriverCBIDCuMemcpyAtoHAsync                                    DriverTraceCBID = 67
 	DriverCBIDCuMemcpy2DAsync                                      DriverTraceCBID = 68
 	DriverCBIDCuMemcpy3DAsync                                      DriverTraceCBID = 69
-	DriverCBIDCu64Memcpy3DAsync                                    DriverTraceCBID = 70
+	DriverCBIDCuda70                                               DriverTraceCBID = 70
 	DriverCBIDCuMemsetD8                                           DriverTraceCBID = 71
-	DriverCBIDCu64MemsetD8                                         DriverTraceCBID = 72
+	DriverCBIDCuda72                                               DriverTraceCBID = 72
 	DriverCBIDCuMemsetD16                                          DriverTraceCBID = 73
-	DriverCBIDCu64MemsetD16                                        DriverTraceCBID = 74
+	DriverCBIDCuda74                                               DriverTraceCBID = 74
 	DriverCBIDCuMemsetD32                                          DriverTraceCBID = 75
-	DriverCBIDCu64MemsetD32                                        DriverTraceCBID = 76
+	DriverCBIDCuda76                                               DriverTraceCBID = 76
 	DriverCBIDCuMemsetD2D8                                         DriverTraceCBID = 77
-	DriverCBIDCu64MemsetD2D8                                       DriverTraceCBID = 78
+	DriverCBIDCuda78                                               DriverTraceCBID = 78
 	DriverCBIDCuMemsetD2D16                                        DriverTraceCBID = 79
-	DriverCBIDCu64MemsetD2D16                                      DriverTraceCBID = 80
+	DriverCBIDCuda80                                               DriverTraceCBID = 80
 	DriverCBIDCuMemsetD2D32                                        DriverTraceCBID = 81
-	DriverCBIDCu64MemsetD2D32                                      DriverTraceCBID = 82
+	DriverCBIDCuda82                                               DriverTraceCBID = 82
 	DriverCBIDCuFuncSetBlockShape                                  DriverTraceCBID = 83
 	DriverCBIDCuFuncSetSharedSize                                  DriverTraceCBID = 84
 	DriverCBIDCuFuncGetAttribute                                   DriverTraceCBID = 85
@@ -5228,15 +5282,15 @@ const (
 	DriverCBIDCuTexRefDestroy                                      DriverTraceCBID = 93
 	DriverCBIDCuTexRefSetArray                                     DriverTraceCBID = 94
 	DriverCBIDCuTexRefSetAddress                                   DriverTraceCBID = 95
-	DriverCBIDCu64TexRefSetAddress                                 DriverTraceCBID = 96
+	DriverCBIDCuda96                                               DriverTraceCBID = 96
 	DriverCBIDCuTexRefSetAddress2D                                 DriverTraceCBID = 97
-	DriverCBIDCu64TexRefSetAddress2D                               DriverTraceCBID = 98
+	DriverCBIDCuda98                                               DriverTraceCBID = 98
 	DriverCBIDCuTexRefSetFormat                                    DriverTraceCBID = 99
 	DriverCBIDCuTexRefSetAddressMode                               DriverTraceCBID = 100
 	DriverCBIDCuTexRefSetFilterMode                                DriverTraceCBID = 101
 	DriverCBIDCuTexRefSetFlags                                     DriverTraceCBID = 102
 	DriverCBIDCuTexRefGetAddress                                   DriverTraceCBID = 103
-	DriverCBIDCu64TexRefGetAddress                                 DriverTraceCBID = 104
+	DriverCBIDCuda104                                              DriverTraceCBID = 104
 	DriverCBIDCuTexRefGetArray                                     DriverTraceCBID = 105
 	DriverCBIDCuTexRefGetAddressMode                               DriverTraceCBID = 106
 	DriverCBIDCuTexRefGetFilterMode                                DriverTraceCBID = 107
@@ -5263,7 +5317,7 @@ const (
 	DriverCBIDCuGraphicsUnregisterResource                         DriverTraceCBID = 128
 	DriverCBIDCuGraphicsSubResourceGetMappedArray                  DriverTraceCBID = 129
 	DriverCBIDCuGraphicsResourceGetMappedPointer                   DriverTraceCBID = 130
-	DriverCBIDCu64GraphicsResourceGetMappedPointer                 DriverTraceCBID = 131
+	DriverCBIDCuda131                                              DriverTraceCBID = 131
 	DriverCBIDCuGraphicsResourceSetMapFlags                        DriverTraceCBID = 132
 	DriverCBIDCuGraphicsMapResources                               DriverTraceCBID = 133
 	DriverCBIDCuGraphicsUnmapResources                             DriverTraceCBID = 134
@@ -5323,50 +5377,50 @@ const (
 	DriverCBIDCuGraphicsVDPAURegisterVideoSurface                  DriverTraceCBID = 188
 	DriverCBIDCuGraphicsVDPAURegisterOutputSurface                 DriverTraceCBID = 189
 	DriverCBIDCuModuleGetSurfRef                                   DriverTraceCBID = 190
-	DriverCBIDCuSurfRefCreate                                      DriverTraceCBID = 191
-	DriverCBIDCuSurfRefDestroy                                     DriverTraceCBID = 192
-	DriverCBIDCuSurfRefSetFormat                                   DriverTraceCBID = 193
+	DriverCBIDCuda191                                              DriverTraceCBID = 191
+	DriverCBIDCuda192                                              DriverTraceCBID = 192
+	DriverCBIDCuda193                                              DriverTraceCBID = 193
 	DriverCBIDCuSurfRefSetArray                                    DriverTraceCBID = 194
-	DriverCBIDCuSurfRefGetFormat                                   DriverTraceCBID = 195
+	DriverCBIDCuda195                                              DriverTraceCBID = 195
 	DriverCBIDCuSurfRefGetArray                                    DriverTraceCBID = 196
-	DriverCBIDCu64DeviceTotalMem                                   DriverTraceCBID = 197
-	DriverCBIDCu64D3D10ResourceGetMappedPointer                    DriverTraceCBID = 198
-	DriverCBIDCu64D3D10ResourceGetMappedSize                       DriverTraceCBID = 199
-	DriverCBIDCu64D3D10ResourceGetMappedPitch                      DriverTraceCBID = 200
-	DriverCBIDCu64D3D10ResourceGetSurfaceDimensions                DriverTraceCBID = 201
-	DriverCBIDCu64D3D9ResourceGetSurfaceDimensions                 DriverTraceCBID = 202
-	DriverCBIDCu64D3D9ResourceGetMappedPointer                     DriverTraceCBID = 203
-	DriverCBIDCu64D3D9ResourceGetMappedSize                        DriverTraceCBID = 204
-	DriverCBIDCu64D3D9ResourceGetMappedPitch                       DriverTraceCBID = 205
-	DriverCBIDCu64D3D9MapVertexBuffer                              DriverTraceCBID = 206
-	DriverCBIDCu64GLMapBufferObject                                DriverTraceCBID = 207
-	DriverCBIDCu64GLMapBufferObjectAsync                           DriverTraceCBID = 208
+	DriverCBIDCuda197                                              DriverTraceCBID = 197
+	DriverCBIDCuda198                                              DriverTraceCBID = 198
+	DriverCBIDCuda199                                              DriverTraceCBID = 199
+	DriverCBIDCuda200                                              DriverTraceCBID = 200
+	DriverCBIDCuda201                                              DriverTraceCBID = 201
+	DriverCBIDCuda202                                              DriverTraceCBID = 202
+	DriverCBIDCuda203                                              DriverTraceCBID = 203
+	DriverCBIDCuda204                                              DriverTraceCBID = 204
+	DriverCBIDCuda205                                              DriverTraceCBID = 205
+	DriverCBIDCuda206                                              DriverTraceCBID = 206
+	DriverCBIDCuda207                                              DriverTraceCBID = 207
+	DriverCBIDCuda208                                              DriverTraceCBID = 208
 	DriverCBIDCuD3D11GetDevices                                    DriverTraceCBID = 209
 	DriverCBIDCuD3D11CtxCreateOnDevice                             DriverTraceCBID = 210
 	DriverCBIDCuD3D10GetDevices                                    DriverTraceCBID = 211
 	DriverCBIDCuD3D10CtxCreateOnDevice                             DriverTraceCBID = 212
 	DriverCBIDCuD3D9GetDevices                                     DriverTraceCBID = 213
 	DriverCBIDCuD3D9CtxCreateOnDevice                              DriverTraceCBID = 214
-	DriverCBIDCu64MemHostAlloc                                     DriverTraceCBID = 215
+	DriverCBIDCuda215                                              DriverTraceCBID = 215
 	DriverCBIDCuMemsetD8Async                                      DriverTraceCBID = 216
-	DriverCBIDCu64MemsetD8Async                                    DriverTraceCBID = 217
+	DriverCBIDCuda217                                              DriverTraceCBID = 217
 	DriverCBIDCuMemsetD16Async                                     DriverTraceCBID = 218
-	DriverCBIDCu64MemsetD16Async                                   DriverTraceCBID = 219
+	DriverCBIDCuda219                                              DriverTraceCBID = 219
 	DriverCBIDCuMemsetD32Async                                     DriverTraceCBID = 220
-	DriverCBIDCu64MemsetD32Async                                   DriverTraceCBID = 221
+	DriverCBIDCuda221                                              DriverTraceCBID = 221
 	DriverCBIDCuMemsetD2D8Async                                    DriverTraceCBID = 222
-	DriverCBIDCu64MemsetD2D8Async                                  DriverTraceCBID = 223
+	DriverCBIDCuda223                                              DriverTraceCBID = 223
 	DriverCBIDCuMemsetD2D16Async                                   DriverTraceCBID = 224
-	DriverCBIDCu64MemsetD2D16Async                                 DriverTraceCBID = 225
+	DriverCBIDCuda225                                              DriverTraceCBID = 225
 	DriverCBIDCuMemsetD2D32Async                                   DriverTraceCBID = 226
-	DriverCBIDCu64MemsetD2D32Async                                 DriverTraceCBID = 227
-	DriverCBIDCu64ArrayCreate                                      DriverTraceCBID = 228
-	DriverCBIDCu64ArrayGetDescriptor                               DriverTraceCBID = 229
-	DriverCBIDCu64Array3DCreate                                    DriverTraceCBID = 230
-	DriverCBIDCu64Array3DGetDescriptor                             DriverTraceCBID = 231
-	DriverCBIDCu64Memcpy2D                                         DriverTraceCBID = 232
-	DriverCBIDCu64Memcpy2DUnaligned                                DriverTraceCBID = 233
-	DriverCBIDCu64Memcpy2DAsync                                    DriverTraceCBID = 234
+	DriverCBIDCuda227                                              DriverTraceCBID = 227
+	DriverCBIDCuda228                                              DriverTraceCBID = 228
+	DriverCBIDCuda229                                              DriverTraceCBID = 229
+	DriverCBIDCuda230                                              DriverTraceCBID = 230
+	DriverCBIDCuda231                                              DriverTraceCBID = 231
+	DriverCBIDCuda232                                              DriverTraceCBID = 232
+	DriverCBIDCuda233                                              DriverTraceCBID = 233
+	DriverCBIDCuda234                                              DriverTraceCBID = 234
 	DriverCBIDCuCtxCreateV2                                        DriverTraceCBID = 235
 	DriverCBIDCuD3D10CtxCreateV2                                   DriverTraceCBID = 236
 	DriverCBIDCuD3D11CtxCreateV2                                   DriverTraceCBID = 237
@@ -5380,7 +5434,7 @@ const (
 	DriverCBIDCuMemFreeV2                                          DriverTraceCBID = 245
 	DriverCBIDCuMemGetAddressRangeV2                               DriverTraceCBID = 246
 	DriverCBIDCuMemHostGetDevicePointerV2                          DriverTraceCBID = 247
-	DriverCBIDCuMemcpyV2                                           DriverTraceCBID = 248
+	DriverCBIDCuda248                                              DriverTraceCBID = 248
 	DriverCBIDCuMemsetD8V2                                         DriverTraceCBID = 249
 	DriverCBIDCuMemsetD16V2                                        DriverTraceCBID = 250
 	DriverCBIDCuMemsetD32V2                                        DriverTraceCBID = 251
@@ -5403,7 +5457,7 @@ const (
 	DriverCBIDCuD3D9MapVertexBufferV2                              DriverTraceCBID = 268
 	DriverCBIDCuGLMapBufferObjectV2                                DriverTraceCBID = 269
 	DriverCBIDCuGLMapBufferObjectAsyncV2                           DriverTraceCBID = 270
-	DriverCBIDCuMemHostAllocV2                                     DriverTraceCBID = 271
+	DriverCBIDCuda271                                              DriverTraceCBID = 271
 	DriverCBIDCuArrayCreateV2                                      DriverTraceCBID = 272
 	DriverCBIDCuArrayGetDescriptorV2                               DriverTraceCBID = 273
 	DriverCBIDCuArray3DCreateV2                                    DriverTraceCBID = 274
@@ -5447,9 +5501,9 @@ const (
 	DriverCBIDCuDeviceCanAccessPeer                                DriverTraceCBID = 312
 	DriverCBIDCuCtxEnablePeerAccess                                DriverTraceCBID = 313
 	DriverCBIDCuCtxDisablePeerAccess                               DriverTraceCBID = 314
-	DriverCBIDCuMemPeerRegister                                    DriverTraceCBID = 315
-	DriverCBIDCuMemPeerUnregister                                  DriverTraceCBID = 316
-	DriverCBIDCuMemPeerGetDevicePointer                            DriverTraceCBID = 317
+	DriverCBIDCuda315                                              DriverTraceCBID = 315
+	DriverCBIDCuda316                                              DriverTraceCBID = 316
+	DriverCBIDCuda317                                              DriverTraceCBID = 317
 	DriverCBIDCuMemcpyPeer                                         DriverTraceCBID = 318
 	DriverCBIDCuMemcpyPeerAsync                                    DriverTraceCBID = 319
 	DriverCBIDCuMemcpy3DPeer                                       DriverTraceCBID = 320
@@ -5507,8 +5561,8 @@ const (
 	DriverCBIDCuGetErrorString                                     DriverTraceCBID = 372
 	DriverCBIDCuGetErrorName                                       DriverTraceCBID = 373
 	DriverCBIDCuOccupancyMaxActiveBlocksPerMultiprocessor          DriverTraceCBID = 374
-	DriverCBIDCuCompilePtx                                         DriverTraceCBID = 375
-	DriverCBIDCuBinaryFree                                         DriverTraceCBID = 376
+	DriverCBIDCuda375                                              DriverTraceCBID = 375
+	DriverCBIDCuda376                                              DriverTraceCBID = 376
 	DriverCBIDCuStreamAttachMemAsync                               DriverTraceCBID = 377
 	DriverCBIDCuPointerSetAttribute                                DriverTraceCBID = 378
 	DriverCBIDCuMemHostRegisterV2                                  DriverTraceCBID = 379
@@ -5596,12 +5650,12 @@ const (
 	DriverCBIDCuStreamWriteValue32Ptsz                             DriverTraceCBID = 461
 	DriverCBIDCuStreamBatchMemOp                                   DriverTraceCBID = 462
 	DriverCBIDCuStreamBatchMemOpPtsz                               DriverTraceCBID = 463
-	DriverCBIDReserved464                                          DriverTraceCBID = 464
-	DriverCBIDReserved465                                          DriverTraceCBID = 465
+	DriverCBIDCuda464                                              DriverTraceCBID = 464
+	DriverCBIDCuda465                                              DriverTraceCBID = 465
 	DriverCBIDCuNNSetAllocator                                     DriverTraceCBID = 466
 	DriverCBIDCuMemPrefetchAsync                                   DriverTraceCBID = 467
 	DriverCBIDCuMemPrefetchAsyncPtsz                               DriverTraceCBID = 468
-	DriverCBIDReserved469                                          DriverTraceCBID = 469
+	DriverCBIDCuda469                                              DriverTraceCBID = 469
 	DriverCBIDCuEGLStreamConsumerConnectWithFlags                  DriverTraceCBID = 470
 	DriverCBIDCuMemRangeGetAttribute                               DriverTraceCBID = 471
 	DriverCBIDCuMemRangeGetAttributes                              DriverTraceCBID = 472
@@ -5691,8 +5745,8 @@ const (
 	DriverCBIDCuMemGetAllocationGranularity                        DriverTraceCBID = 556
 	DriverCBIDCuMemGetAllocationPropertiesFromHandle               DriverTraceCBID = 557
 	DriverCBIDCuMemGetAccess                                       DriverTraceCBID = 558
-	DriverCBIDCuStreamSetFlags                                     DriverTraceCBID = 559
-	DriverCBIDCuStreamSetFlagsPtsz                                 DriverTraceCBID = 560
+	DriverCBIDCuda559                                              DriverTraceCBID = 559
+	DriverCBIDCuda560                                              DriverTraceCBID = 560
 	DriverCBIDCuGraphExecUpdate                                    DriverTraceCBID = 561
 	DriverCBIDCuGraphExecMemcpyNodeSetParams                       DriverTraceCBID = 562
 	DriverCBIDCuGraphExecMemsetNodeSetParams                       DriverTraceCBID = 563
@@ -5918,15 +5972,15 @@ const (
 	DriverCBIDCuStreamBeginCaptureToCig                            DriverTraceCBID = 783
 	DriverCBIDCuMemPrefetchBatchAsync                              DriverTraceCBID = 784
 	DriverCBIDCuMemPrefetchBatchAsyncPtsz                          DriverTraceCBID = 785
-	DriverCBIDReserved786                                          DriverTraceCBID = 786
-	DriverCBIDReserved787                                          DriverTraceCBID = 787
-	DriverCBIDReserved788                                          DriverTraceCBID = 788
+	DriverCBIDCuda786                                              DriverTraceCBID = 786
+	DriverCBIDCuda787                                              DriverTraceCBID = 787
+	DriverCBIDCuda788                                              DriverTraceCBID = 788
 	DriverCBIDCuMemDiscardBatchAsync                               DriverTraceCBID = 789
 	DriverCBIDCuMemDiscardBatchAsyncPtsz                           DriverTraceCBID = 790
 	DriverCBIDCuMemDiscardAndPrefetchBatchAsync                    DriverTraceCBID = 791
 	DriverCBIDCuMemDiscardAndPrefetchBatchAsyncPtsz                DriverTraceCBID = 792
-	DriverCBIDReserved793                                          DriverTraceCBID = 793
-	DriverCBIDReserved794                                          DriverTraceCBID = 794
+	DriverCBIDCuda793                                              DriverTraceCBID = 793
+	DriverCBIDCuda794                                              DriverTraceCBID = 794
 	DriverCBIDCuCtxGetDeviceV2                                     DriverTraceCBID = 795
 	DriverCBIDCuMemcpyBatchAsyncV2                                 DriverTraceCBID = 796
 	DriverCBIDCuMemcpyBatchAsyncV2Ptsz                             DriverTraceCBID = 797
@@ -5938,7 +5992,7 @@ const (
 	DriverCBIDCuMemSetMemPool                                      DriverTraceCBID = 803
 	DriverCBIDCuDeviceGetP2PAtomicCapabilities                     DriverTraceCBID = 804
 	DriverCBIDCuDeviceGetHostAtomicCapabilities                    DriverTraceCBID = 805
-	DriverCBIDReserved806                                          DriverTraceCBID = 806
+	DriverCBIDCuda806                                              DriverTraceCBID = 806
 	DriverCBIDCuStreamGetDevResource                               DriverTraceCBID = 807
 	DriverCBIDCuStreamGetDevResourcePtsz                           DriverTraceCBID = 808
 	DriverCBIDCuGraphNodeGetContainingGraph                        DriverTraceCBID = 809
@@ -5949,24 +6003,24 @@ const (
 	DriverCBIDCuStreamBeginCaptureToCigPtsz                        DriverTraceCBID = 814
 	DriverCBIDCuStreamEndCaptureToCig                              DriverTraceCBID = 815
 	DriverCBIDCuStreamEndCaptureToCigPtsz                          DriverTraceCBID = 816
-	DriverCBIDReserved817                                          DriverTraceCBID = 817
-	DriverCBIDReserved818                                          DriverTraceCBID = 818
-	DriverCBIDReserved819                                          DriverTraceCBID = 819
+	DriverCBIDCuda817                                              DriverTraceCBID = 817
+	DriverCBIDCuda818                                              DriverTraceCBID = 818
+	DriverCBIDCuda819                                              DriverTraceCBID = 819
 	DriverCBIDCuMulticastBindMemV2                                 DriverTraceCBID = 820
 	DriverCBIDCuMulticastBindAddrV2                                DriverTraceCBID = 821
 	DriverCBIDCuDevSmResourceSplit                                 DriverTraceCBID = 822
-	DriverCBIDReserved823                                          DriverTraceCBID = 823
-	DriverCBIDReserved824                                          DriverTraceCBID = 824
-	DriverCBIDReserved825                                          DriverTraceCBID = 825
-	DriverCBIDReserved826                                          DriverTraceCBID = 826
-	DriverCBIDReserved827                                          DriverTraceCBID = 827
-	DriverCBIDReserved828                                          DriverTraceCBID = 828
-	DriverCBIDReserved829                                          DriverTraceCBID = 829
-	DriverCBIDReserved830                                          DriverTraceCBID = 830
+	DriverCBIDCuda823                                              DriverTraceCBID = 823
+	DriverCBIDCuda824                                              DriverTraceCBID = 824
+	DriverCBIDCuda825                                              DriverTraceCBID = 825
+	DriverCBIDCuda826                                              DriverTraceCBID = 826
+	DriverCBIDCuda827                                              DriverTraceCBID = 827
+	DriverCBIDCuda828                                              DriverTraceCBID = 828
+	DriverCBIDCuda829                                              DriverTraceCBID = 829
+	DriverCBIDCuda830                                              DriverTraceCBID = 830
 	DriverCBIDCuLaunchHostFuncV2                                   DriverTraceCBID = 831
 	DriverCBIDCuLaunchHostFuncV2Ptsz                               DriverTraceCBID = 832
-	DriverCBIDReserved833                                          DriverTraceCBID = 833
-	DriverCBIDReserved834                                          DriverTraceCBID = 834
+	DriverCBIDCuda833                                              DriverTraceCBID = 833
+	DriverCBIDCuda834                                              DriverTraceCBID = 834
 	DriverCBIDCuFuncGetParamCount                                  DriverTraceCBID = 835
 	DriverCBIDCuKernelGetParamCount                                DriverTraceCBID = 836
 	DriverCBIDCuMemcpyWithAttributesAsync                          DriverTraceCBID = 837
@@ -5994,58 +6048,245 @@ const (
 	DriverCBIDCuLogicalEndpointQuery                               DriverTraceCBID = 859
 	DriverCBIDCuMemGetLocationInfo                                 DriverTraceCBID = 860
 	DriverCBIDCuCheckpointOperationComplete                        DriverTraceCBID = 861
-	DriverCBIDReserved862                                          DriverTraceCBID = 862
+	DriverCBIDCuda862                                              DriverTraceCBID = 862
 	DriverCBIDCuGraphAddNodeV3                                     DriverTraceCBID = 863
 	DriverCBIDCuGraphNodeSetParamsV2                               DriverTraceCBID = 864
 	DriverCBIDCuDeviceGetFabricClusterUuid                         DriverTraceCBID = 865
 	DriverCBIDCuDeviceGetCliqueCount                               DriverTraceCBID = 866
 	DriverCBIDCuDeviceGetCliqueInfo                                DriverTraceCBID = 867
-	DriverCBIDSize                                                 DriverTraceCBID = 868
+	DriverCBIDCuda868                                              DriverTraceCBID = 868
+	DriverCBIDCuda869                                              DriverTraceCBID = 869
+	DriverCBIDCuda870                                              DriverTraceCBID = 870
+	DriverCBIDCuda871                                              DriverTraceCBID = 871
+	DriverCBIDCuda872                                              DriverTraceCBID = 872
+	DriverCBIDCuda873                                              DriverTraceCBID = 873
+	DriverCBIDCuda874                                              DriverTraceCBID = 874
+	DriverCBIDCuda875                                              DriverTraceCBID = 875
+	DriverCBIDCuda876                                              DriverTraceCBID = 876
+	DriverCBIDSize                                                 DriverTraceCBID = 877
 	DriverCBIDForceInt                                             DriverTraceCBID = 0x7fffffff
-	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSemaphoreCreate in CUDA 13.3 and left slot 786 allocated, as DriverCBIDReserved786. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.0.
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSemaphoreCreate in CUDA 13.3 and left slot 786 allocated, as DriverCBIDCuda786. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.0.
 	DriverCBIDCuSemaphoreCreate DriverTraceCBID = 786
-	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSemaphoreExport in CUDA 13.3 and left slot 787 allocated, as DriverCBIDReserved787. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.0.
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSemaphoreExport in CUDA 13.3 and left slot 787 allocated, as DriverCBIDCuda787. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.0.
 	DriverCBIDCuSemaphoreExport DriverTraceCBID = 787
-	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSemaphoreDestroy in CUDA 13.3 and left slot 788 allocated, as DriverCBIDReserved788. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.0.
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSemaphoreDestroy in CUDA 13.3 and left slot 788 allocated, as DriverCBIDCuda788. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.0.
 	DriverCBIDCuSemaphoreDestroy DriverTraceCBID = 788
-	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuMultiKernelCooperativeDomainCreate in CUDA 13.3 and left slot 793 allocated, as DriverCBIDReserved793. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.0.
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuMultiKernelCooperativeDomainCreate in CUDA 13.3 and left slot 793 allocated, as DriverCBIDCuda793. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.0.
 	DriverCBIDCuMultiKernelCooperativeDomainCreate DriverTraceCBID = 793
-	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuMultiKernelCooperativeDomainDestroy in CUDA 13.3 and left slot 794 allocated, as DriverCBIDReserved794. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.0.
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuMultiKernelCooperativeDomainDestroy in CUDA 13.3 and left slot 794 allocated, as DriverCBIDCuda794. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.0.
 	DriverCBIDCuMultiKernelCooperativeDomainDestroy DriverTraceCBID = 794
-	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuDriverGetGpuCodeIsaVersion in CUDA 13.3 and left slot 806 allocated, as DriverCBIDReserved806. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.0.
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuDriverGetGpuCodeIsaVersion in CUDA 13.3 and left slot 806 allocated, as DriverCBIDCuda806. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.0.
 	DriverCBIDCuDriverGetGpuCodeIsaVersion DriverTraceCBID = 806
-	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuGraphCreateWithArguments in CUDA 13.3 and left slot 817 allocated, as DriverCBIDReserved817. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuGraphCreateWithArguments in CUDA 13.3 and left slot 817 allocated, as DriverCBIDCuda817. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuGraphCreateWithArguments DriverTraceCBID = 817
-	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuGraphNodeAddRelocation in CUDA 13.3 and left slot 818 allocated, as DriverCBIDReserved818. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuGraphNodeAddRelocation in CUDA 13.3 and left slot 818 allocated, as DriverCBIDCuda818. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuGraphNodeAddRelocation DriverTraceCBID = 818
-	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuGraphLaunchWithArguments in CUDA 13.3 and left slot 819 allocated, as DriverCBIDReserved819. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuGraphLaunchWithArguments in CUDA 13.3 and left slot 819 allocated, as DriverCBIDCuda819. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuGraphLaunchWithArguments DriverTraceCBID = 819
-	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSubgridScheduleCreate in CUDA 13.3 and left slot 823 allocated, as DriverCBIDReserved823. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSubgridScheduleCreate in CUDA 13.3 and left slot 823 allocated, as DriverCBIDCuda823. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuSubgridScheduleCreate DriverTraceCBID = 823
-	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSubgridWorkerGridCreate in CUDA 13.3 and left slot 824 allocated, as DriverCBIDReserved824. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSubgridWorkerGridCreate in CUDA 13.3 and left slot 824 allocated, as DriverCBIDCuda824. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuSubgridWorkerGridCreate DriverTraceCBID = 824
-	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSubgridWorksetCreate in CUDA 13.3 and left slot 825 allocated, as DriverCBIDReserved825. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSubgridWorksetCreate in CUDA 13.3 and left slot 825 allocated, as DriverCBIDCuda825. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuSubgridWorksetCreate DriverTraceCBID = 825
-	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSubgridCreate in CUDA 13.3 and left slot 826 allocated, as DriverCBIDReserved826. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSubgridCreate in CUDA 13.3 and left slot 826 allocated, as DriverCBIDCuda826. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuSubgridCreate DriverTraceCBID = 826
-	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSubgridScheduleFinalize in CUDA 13.3 and left slot 827 allocated, as DriverCBIDReserved827. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSubgridScheduleFinalize in CUDA 13.3 and left slot 827 allocated, as DriverCBIDCuda827. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuSubgridScheduleFinalize DriverTraceCBID = 827
-	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSubgridScheduleLaunch in CUDA 13.3 and left slot 828 allocated, as DriverCBIDReserved828. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSubgridScheduleLaunch in CUDA 13.3 and left slot 828 allocated, as DriverCBIDCuda828. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuSubgridScheduleLaunch DriverTraceCBID = 828
-	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSubgridScheduleLaunch_ptsz in CUDA 13.3 and left slot 829 allocated, as DriverCBIDReserved829. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSubgridScheduleLaunch_ptsz in CUDA 13.3 and left slot 829 allocated, as DriverCBIDCuda829. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuSubgridScheduleLaunchPtsz DriverTraceCBID = 829
-	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSubgridScheduleDestroy in CUDA 13.3 and left slot 830 allocated, as DriverCBIDReserved830. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSubgridScheduleDestroy in CUDA 13.3 and left slot 830 allocated, as DriverCBIDCuda830. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuSubgridScheduleDestroy DriverTraceCBID = 830
-	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuFuncGetDeviceCodeInfo in CUDA 13.3 and left slot 833 allocated, as DriverCBIDReserved833. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuFuncGetDeviceCodeInfo in CUDA 13.3 and left slot 833 allocated, as DriverCBIDCuda833. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuFuncGetDeviceCodeInfo DriverTraceCBID = 833
-	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuKernelGetDeviceCodeInfo in CUDA 13.3 and left slot 834 allocated, as DriverCBIDReserved834. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuKernelGetDeviceCodeInfo in CUDA 13.3 and left slot 834 allocated, as DriverCBIDCuda834. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuKernelGetDeviceCodeInfo DriverTraceCBID = 834
-	// CUDA 12 only. The callback ID value is unchanged.
-	DriverCBIDCuNVNbufferGetPointer DriverTraceCBID = 464
-	// CUDA 12 only. The callback ID value is unchanged.
-	DriverCBIDCuNVNtextureGetArray DriverTraceCBID = 465
-	// CUDA 12 only. The callback ID value is unchanged.
-	DriverCBIDCuEventCreateFromNVNSync DriverTraceCBID = 469
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64ModuleGetGlobal in CUDA 13.5 and left slot 25 allocated, as DriverCBIDCuda25. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64ModuleGetGlobal DriverTraceCBID = 25
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemGetInfo in CUDA 13.5 and left slot 28 allocated, as DriverCBIDCuda28. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64MemGetInfo DriverTraceCBID = 28
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemAlloc in CUDA 13.5 and left slot 30 allocated, as DriverCBIDCuda30. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64MemAlloc DriverTraceCBID = 30
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemAllocPitch in CUDA 13.5 and left slot 32 allocated, as DriverCBIDCuda32. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64MemAllocPitch DriverTraceCBID = 32
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemFree in CUDA 13.5 and left slot 34 allocated, as DriverCBIDCuda34. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64MemFree DriverTraceCBID = 34
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemGetAddressRange in CUDA 13.5 and left slot 36 allocated, as DriverCBIDCuda36. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64MemGetAddressRange DriverTraceCBID = 36
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemHostGetDevicePointer in CUDA 13.5 and left slot 41 allocated, as DriverCBIDCuda41. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64MemHostGetDevicePointer DriverTraceCBID = 41
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemcpyHtoD in CUDA 13.5 and left slot 44 allocated, as DriverCBIDCuda44. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64MemcpyHtoD DriverTraceCBID = 44
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemcpyDtoH in CUDA 13.5 and left slot 46 allocated, as DriverCBIDCuda46. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64MemcpyDtoH DriverTraceCBID = 46
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemcpyDtoD in CUDA 13.5 and left slot 48 allocated, as DriverCBIDCuda48. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64MemcpyDtoD DriverTraceCBID = 48
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemcpyDtoA in CUDA 13.5 and left slot 50 allocated, as DriverCBIDCuda50. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64MemcpyDtoA DriverTraceCBID = 50
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemcpyAtoD in CUDA 13.5 and left slot 52 allocated, as DriverCBIDCuda52. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64MemcpyAtoD DriverTraceCBID = 52
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64Memcpy3D in CUDA 13.5 and left slot 59 allocated, as DriverCBIDCuda59. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64Memcpy3D DriverTraceCBID = 59
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemcpyHtoDAsync in CUDA 13.5 and left slot 61 allocated, as DriverCBIDCuda61. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64MemcpyHtoDAsync DriverTraceCBID = 61
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemcpyDtoHAsync in CUDA 13.5 and left slot 63 allocated, as DriverCBIDCuda63. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64MemcpyDtoHAsync DriverTraceCBID = 63
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemcpyDtoDAsync in CUDA 13.5 and left slot 65 allocated, as DriverCBIDCuda65. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64MemcpyDtoDAsync DriverTraceCBID = 65
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64Memcpy3DAsync in CUDA 13.5 and left slot 70 allocated, as DriverCBIDCuda70. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64Memcpy3DAsync DriverTraceCBID = 70
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemsetD8 in CUDA 13.5 and left slot 72 allocated, as DriverCBIDCuda72. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64MemsetD8 DriverTraceCBID = 72
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemsetD16 in CUDA 13.5 and left slot 74 allocated, as DriverCBIDCuda74. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64MemsetD16 DriverTraceCBID = 74
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemsetD32 in CUDA 13.5 and left slot 76 allocated, as DriverCBIDCuda76. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64MemsetD32 DriverTraceCBID = 76
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemsetD2D8 in CUDA 13.5 and left slot 78 allocated, as DriverCBIDCuda78. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64MemsetD2D8 DriverTraceCBID = 78
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemsetD2D16 in CUDA 13.5 and left slot 80 allocated, as DriverCBIDCuda80. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64MemsetD2D16 DriverTraceCBID = 80
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemsetD2D32 in CUDA 13.5 and left slot 82 allocated, as DriverCBIDCuda82. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64MemsetD2D32 DriverTraceCBID = 82
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64TexRefSetAddress in CUDA 13.5 and left slot 96 allocated, as DriverCBIDCuda96. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64TexRefSetAddress DriverTraceCBID = 96
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64TexRefSetAddress2D in CUDA 13.5 and left slot 98 allocated, as DriverCBIDCuda98. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64TexRefSetAddress2D DriverTraceCBID = 98
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64TexRefGetAddress in CUDA 13.5 and left slot 104 allocated, as DriverCBIDCuda104. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64TexRefGetAddress DriverTraceCBID = 104
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64GraphicsResourceGetMappedPointer in CUDA 13.5 and left slot 131 allocated, as DriverCBIDCuda131. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64GraphicsResourceGetMappedPointer DriverTraceCBID = 131
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSurfRefCreate in CUDA 13.5 and left slot 191 allocated, as DriverCBIDCuda191. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCuSurfRefCreate DriverTraceCBID = 191
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSurfRefDestroy in CUDA 13.5 and left slot 192 allocated, as DriverCBIDCuda192. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCuSurfRefDestroy DriverTraceCBID = 192
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSurfRefSetFormat in CUDA 13.5 and left slot 193 allocated, as DriverCBIDCuda193. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCuSurfRefSetFormat DriverTraceCBID = 193
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSurfRefGetFormat in CUDA 13.5 and left slot 195 allocated, as DriverCBIDCuda195. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCuSurfRefGetFormat DriverTraceCBID = 195
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64DeviceTotalMem in CUDA 13.5 and left slot 197 allocated, as DriverCBIDCuda197. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64DeviceTotalMem DriverTraceCBID = 197
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64D3D10ResourceGetMappedPointer in CUDA 13.5 and left slot 198 allocated, as DriverCBIDCuda198. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64D3D10ResourceGetMappedPointer DriverTraceCBID = 198
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64D3D10ResourceGetMappedSize in CUDA 13.5 and left slot 199 allocated, as DriverCBIDCuda199. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64D3D10ResourceGetMappedSize DriverTraceCBID = 199
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64D3D10ResourceGetMappedPitch in CUDA 13.5 and left slot 200 allocated, as DriverCBIDCuda200. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64D3D10ResourceGetMappedPitch DriverTraceCBID = 200
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64D3D10ResourceGetSurfaceDimensions in CUDA 13.5 and left slot 201 allocated, as DriverCBIDCuda201. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64D3D10ResourceGetSurfaceDimensions DriverTraceCBID = 201
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64D3D9ResourceGetSurfaceDimensions in CUDA 13.5 and left slot 202 allocated, as DriverCBIDCuda202. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64D3D9ResourceGetSurfaceDimensions DriverTraceCBID = 202
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64D3D9ResourceGetMappedPointer in CUDA 13.5 and left slot 203 allocated, as DriverCBIDCuda203. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64D3D9ResourceGetMappedPointer DriverTraceCBID = 203
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64D3D9ResourceGetMappedSize in CUDA 13.5 and left slot 204 allocated, as DriverCBIDCuda204. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64D3D9ResourceGetMappedSize DriverTraceCBID = 204
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64D3D9ResourceGetMappedPitch in CUDA 13.5 and left slot 205 allocated, as DriverCBIDCuda205. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64D3D9ResourceGetMappedPitch DriverTraceCBID = 205
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64D3D9MapVertexBuffer in CUDA 13.5 and left slot 206 allocated, as DriverCBIDCuda206. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64D3D9MapVertexBuffer DriverTraceCBID = 206
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64GLMapBufferObject in CUDA 13.5 and left slot 207 allocated, as DriverCBIDCuda207. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64GLMapBufferObject DriverTraceCBID = 207
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64GLMapBufferObjectAsync in CUDA 13.5 and left slot 208 allocated, as DriverCBIDCuda208. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64GLMapBufferObjectAsync DriverTraceCBID = 208
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemHostAlloc in CUDA 13.5 and left slot 215 allocated, as DriverCBIDCuda215. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64MemHostAlloc DriverTraceCBID = 215
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemsetD8Async in CUDA 13.5 and left slot 217 allocated, as DriverCBIDCuda217. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64MemsetD8Async DriverTraceCBID = 217
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemsetD16Async in CUDA 13.5 and left slot 219 allocated, as DriverCBIDCuda219. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64MemsetD16Async DriverTraceCBID = 219
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemsetD32Async in CUDA 13.5 and left slot 221 allocated, as DriverCBIDCuda221. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64MemsetD32Async DriverTraceCBID = 221
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemsetD2D8Async in CUDA 13.5 and left slot 223 allocated, as DriverCBIDCuda223. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64MemsetD2D8Async DriverTraceCBID = 223
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemsetD2D16Async in CUDA 13.5 and left slot 225 allocated, as DriverCBIDCuda225. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64MemsetD2D16Async DriverTraceCBID = 225
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemsetD2D32Async in CUDA 13.5 and left slot 227 allocated, as DriverCBIDCuda227. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64MemsetD2D32Async DriverTraceCBID = 227
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64ArrayCreate in CUDA 13.5 and left slot 228 allocated, as DriverCBIDCuda228. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64ArrayCreate DriverTraceCBID = 228
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64ArrayGetDescriptor in CUDA 13.5 and left slot 229 allocated, as DriverCBIDCuda229. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64ArrayGetDescriptor DriverTraceCBID = 229
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64Array3DCreate in CUDA 13.5 and left slot 230 allocated, as DriverCBIDCuda230. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64Array3DCreate DriverTraceCBID = 230
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64Array3DGetDescriptor in CUDA 13.5 and left slot 231 allocated, as DriverCBIDCuda231. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64Array3DGetDescriptor DriverTraceCBID = 231
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64Memcpy2D in CUDA 13.5 and left slot 232 allocated, as DriverCBIDCuda232. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64Memcpy2D DriverTraceCBID = 232
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64Memcpy2DUnaligned in CUDA 13.5 and left slot 233 allocated, as DriverCBIDCuda233. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64Memcpy2DUnaligned DriverTraceCBID = 233
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64Memcpy2DAsync in CUDA 13.5 and left slot 234 allocated, as DriverCBIDCuda234. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCu64Memcpy2DAsync DriverTraceCBID = 234
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuMemcpy_v2 in CUDA 13.5 and left slot 248 allocated, as DriverCBIDCuda248. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCuMemcpyV2 DriverTraceCBID = 248
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuMemHostAlloc_v2 in CUDA 13.5 and left slot 271 allocated, as DriverCBIDCuda271. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCuMemHostAllocV2 DriverTraceCBID = 271
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuMemPeerRegister in CUDA 13.5 and left slot 315 allocated, as DriverCBIDCuda315. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCuMemPeerRegister DriverTraceCBID = 315
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuMemPeerUnregister in CUDA 13.5 and left slot 316 allocated, as DriverCBIDCuda316. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCuMemPeerUnregister DriverTraceCBID = 316
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuMemPeerGetDevicePointer in CUDA 13.5 and left slot 317 allocated, as DriverCBIDCuda317. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCuMemPeerGetDevicePointer DriverTraceCBID = 317
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuCompilePtx in CUDA 13.5 and left slot 375 allocated, as DriverCBIDCuda375. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCuCompilePtx DriverTraceCBID = 375
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuBinaryFree in CUDA 13.5 and left slot 376 allocated, as DriverCBIDCuda376. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCuBinaryFree DriverTraceCBID = 376
+	// Deprecated: Use DriverCBIDCuda464. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved464; the value is unchanged.
+	DriverCBIDReserved464 = DriverCBIDCuda464
+	// Deprecated: Use DriverCBIDCuda465. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved465; the value is unchanged.
+	DriverCBIDReserved465 = DriverCBIDCuda465
+	// Deprecated: Use DriverCBIDCuda469. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved469; the value is unchanged.
+	DriverCBIDReserved469 = DriverCBIDCuda469
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuStreamSetFlags in CUDA 13.5 and left slot 559 allocated, as DriverCBIDCuda559. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCuStreamSetFlags DriverTraceCBID = 559
+	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuStreamSetFlags_ptsz in CUDA 13.5 and left slot 560 allocated, as DriverCBIDCuda560. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
+	DriverCBIDCuStreamSetFlagsPtsz DriverTraceCBID = 560
+	// Deprecated: Use DriverCBIDCuda786. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved786; the value is unchanged.
+	DriverCBIDReserved786 = DriverCBIDCuda786
+	// Deprecated: Use DriverCBIDCuda787. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved787; the value is unchanged.
+	DriverCBIDReserved787 = DriverCBIDCuda787
+	// Deprecated: Use DriverCBIDCuda788. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved788; the value is unchanged.
+	DriverCBIDReserved788 = DriverCBIDCuda788
+	// Deprecated: Use DriverCBIDCuda793. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved793; the value is unchanged.
+	DriverCBIDReserved793 = DriverCBIDCuda793
+	// Deprecated: Use DriverCBIDCuda794. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved794; the value is unchanged.
+	DriverCBIDReserved794 = DriverCBIDCuda794
+	// Deprecated: Use DriverCBIDCuda806. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved806; the value is unchanged.
+	DriverCBIDReserved806 = DriverCBIDCuda806
+	// Deprecated: Use DriverCBIDCuda817. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved817; the value is unchanged.
+	DriverCBIDReserved817 = DriverCBIDCuda817
+	// Deprecated: Use DriverCBIDCuda818. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved818; the value is unchanged.
+	DriverCBIDReserved818 = DriverCBIDCuda818
+	// Deprecated: Use DriverCBIDCuda819. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved819; the value is unchanged.
+	DriverCBIDReserved819 = DriverCBIDCuda819
+	// Deprecated: Use DriverCBIDCuda823. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved823; the value is unchanged.
+	DriverCBIDReserved823 = DriverCBIDCuda823
+	// Deprecated: Use DriverCBIDCuda824. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved824; the value is unchanged.
+	DriverCBIDReserved824 = DriverCBIDCuda824
+	// Deprecated: Use DriverCBIDCuda825. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved825; the value is unchanged.
+	DriverCBIDReserved825 = DriverCBIDCuda825
+	// Deprecated: Use DriverCBIDCuda826. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved826; the value is unchanged.
+	DriverCBIDReserved826 = DriverCBIDCuda826
+	// Deprecated: Use DriverCBIDCuda827. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved827; the value is unchanged.
+	DriverCBIDReserved827 = DriverCBIDCuda827
+	// Deprecated: Use DriverCBIDCuda828. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved828; the value is unchanged.
+	DriverCBIDReserved828 = DriverCBIDCuda828
+	// Deprecated: Use DriverCBIDCuda829. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved829; the value is unchanged.
+	DriverCBIDReserved829 = DriverCBIDCuda829
+	// Deprecated: Use DriverCBIDCuda830. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved830; the value is unchanged.
+	DriverCBIDReserved830 = DriverCBIDCuda830
+	// Deprecated: Use DriverCBIDCuda833. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved833; the value is unchanged.
+	DriverCBIDReserved833 = DriverCBIDCuda833
+	// Deprecated: Use DriverCBIDCuda834. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved834; the value is unchanged.
+	DriverCBIDReserved834 = DriverCBIDCuda834
+	// Deprecated: Use DriverCBIDCuda862. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved862; the value is unchanged.
+	DriverCBIDReserved862 = DriverCBIDCuda862
+	// Deprecated: Use DriverCBIDCuda464. CUDA 13.3 renamed CUPTI_DRIVER_TRACE_CBID_cuNVNbufferGetPointer; the value is unchanged.
+	DriverCBIDCuNVNbufferGetPointer = DriverCBIDCuda464
+	// Deprecated: Use DriverCBIDCuda465. CUDA 13.3 renamed CUPTI_DRIVER_TRACE_CBID_cuNVNtextureGetArray; the value is unchanged.
+	DriverCBIDCuNVNtextureGetArray = DriverCBIDCuda465
+	// Deprecated: Use DriverCBIDCuda469. CUDA 13.3 renamed CUPTI_DRIVER_TRACE_CBID_cuEventCreateFromNVNSync; the value is unchanged.
+	DriverCBIDCuEventCreateFromNVNSync = DriverCBIDCuda469
 )
 
 // String returns the constant name, or a numeric representation for unknown values.
@@ -6101,30 +6342,30 @@ func (e DriverTraceCBID) String() string {
 		return "DriverCBIDCuModuleGetFunction"
 	case DriverCBIDCuModuleGetGlobal:
 		return "DriverCBIDCuModuleGetGlobal"
-	case DriverCBIDCu64ModuleGetGlobal:
-		return "DriverCBIDCu64ModuleGetGlobal"
+	case DriverCBIDCuda25:
+		return "DriverCBIDCuda25"
 	case DriverCBIDCuModuleGetTexRef:
 		return "DriverCBIDCuModuleGetTexRef"
 	case DriverCBIDCuMemGetInfo:
 		return "DriverCBIDCuMemGetInfo"
-	case DriverCBIDCu64MemGetInfo:
-		return "DriverCBIDCu64MemGetInfo"
+	case DriverCBIDCuda28:
+		return "DriverCBIDCuda28"
 	case DriverCBIDCuMemAlloc:
 		return "DriverCBIDCuMemAlloc"
-	case DriverCBIDCu64MemAlloc:
-		return "DriverCBIDCu64MemAlloc"
+	case DriverCBIDCuda30:
+		return "DriverCBIDCuda30"
 	case DriverCBIDCuMemAllocPitch:
 		return "DriverCBIDCuMemAllocPitch"
-	case DriverCBIDCu64MemAllocPitch:
-		return "DriverCBIDCu64MemAllocPitch"
+	case DriverCBIDCuda32:
+		return "DriverCBIDCuda32"
 	case DriverCBIDCuMemFree:
 		return "DriverCBIDCuMemFree"
-	case DriverCBIDCu64MemFree:
-		return "DriverCBIDCu64MemFree"
+	case DriverCBIDCuda34:
+		return "DriverCBIDCuda34"
 	case DriverCBIDCuMemGetAddressRange:
 		return "DriverCBIDCuMemGetAddressRange"
-	case DriverCBIDCu64MemGetAddressRange:
-		return "DriverCBIDCu64MemGetAddressRange"
+	case DriverCBIDCuda36:
+		return "DriverCBIDCuda36"
 	case DriverCBIDCuMemAllocHost:
 		return "DriverCBIDCuMemAllocHost"
 	case DriverCBIDCuMemFreeHost:
@@ -6133,30 +6374,30 @@ func (e DriverTraceCBID) String() string {
 		return "DriverCBIDCuMemHostAlloc"
 	case DriverCBIDCuMemHostGetDevicePointer:
 		return "DriverCBIDCuMemHostGetDevicePointer"
-	case DriverCBIDCu64MemHostGetDevicePointer:
-		return "DriverCBIDCu64MemHostGetDevicePointer"
+	case DriverCBIDCuda41:
+		return "DriverCBIDCuda41"
 	case DriverCBIDCuMemHostGetFlags:
 		return "DriverCBIDCuMemHostGetFlags"
 	case DriverCBIDCuMemcpyHtoD:
 		return "DriverCBIDCuMemcpyHtoD"
-	case DriverCBIDCu64MemcpyHtoD:
-		return "DriverCBIDCu64MemcpyHtoD"
+	case DriverCBIDCuda44:
+		return "DriverCBIDCuda44"
 	case DriverCBIDCuMemcpyDtoH:
 		return "DriverCBIDCuMemcpyDtoH"
-	case DriverCBIDCu64MemcpyDtoH:
-		return "DriverCBIDCu64MemcpyDtoH"
+	case DriverCBIDCuda46:
+		return "DriverCBIDCuda46"
 	case DriverCBIDCuMemcpyDtoD:
 		return "DriverCBIDCuMemcpyDtoD"
-	case DriverCBIDCu64MemcpyDtoD:
-		return "DriverCBIDCu64MemcpyDtoD"
+	case DriverCBIDCuda48:
+		return "DriverCBIDCuda48"
 	case DriverCBIDCuMemcpyDtoA:
 		return "DriverCBIDCuMemcpyDtoA"
-	case DriverCBIDCu64MemcpyDtoA:
-		return "DriverCBIDCu64MemcpyDtoA"
+	case DriverCBIDCuda50:
+		return "DriverCBIDCuda50"
 	case DriverCBIDCuMemcpyAtoD:
 		return "DriverCBIDCuMemcpyAtoD"
-	case DriverCBIDCu64MemcpyAtoD:
-		return "DriverCBIDCu64MemcpyAtoD"
+	case DriverCBIDCuda52:
+		return "DriverCBIDCuda52"
 	case DriverCBIDCuMemcpyHtoA:
 		return "DriverCBIDCuMemcpyHtoA"
 	case DriverCBIDCuMemcpyAtoH:
@@ -6169,20 +6410,20 @@ func (e DriverTraceCBID) String() string {
 		return "DriverCBIDCuMemcpy2DUnaligned"
 	case DriverCBIDCuMemcpy3D:
 		return "DriverCBIDCuMemcpy3D"
-	case DriverCBIDCu64Memcpy3D:
-		return "DriverCBIDCu64Memcpy3D"
+	case DriverCBIDCuda59:
+		return "DriverCBIDCuda59"
 	case DriverCBIDCuMemcpyHtoDAsync:
 		return "DriverCBIDCuMemcpyHtoDAsync"
-	case DriverCBIDCu64MemcpyHtoDAsync:
-		return "DriverCBIDCu64MemcpyHtoDAsync"
+	case DriverCBIDCuda61:
+		return "DriverCBIDCuda61"
 	case DriverCBIDCuMemcpyDtoHAsync:
 		return "DriverCBIDCuMemcpyDtoHAsync"
-	case DriverCBIDCu64MemcpyDtoHAsync:
-		return "DriverCBIDCu64MemcpyDtoHAsync"
+	case DriverCBIDCuda63:
+		return "DriverCBIDCuda63"
 	case DriverCBIDCuMemcpyDtoDAsync:
 		return "DriverCBIDCuMemcpyDtoDAsync"
-	case DriverCBIDCu64MemcpyDtoDAsync:
-		return "DriverCBIDCu64MemcpyDtoDAsync"
+	case DriverCBIDCuda65:
+		return "DriverCBIDCuda65"
 	case DriverCBIDCuMemcpyHtoAAsync:
 		return "DriverCBIDCuMemcpyHtoAAsync"
 	case DriverCBIDCuMemcpyAtoHAsync:
@@ -6191,32 +6432,32 @@ func (e DriverTraceCBID) String() string {
 		return "DriverCBIDCuMemcpy2DAsync"
 	case DriverCBIDCuMemcpy3DAsync:
 		return "DriverCBIDCuMemcpy3DAsync"
-	case DriverCBIDCu64Memcpy3DAsync:
-		return "DriverCBIDCu64Memcpy3DAsync"
+	case DriverCBIDCuda70:
+		return "DriverCBIDCuda70"
 	case DriverCBIDCuMemsetD8:
 		return "DriverCBIDCuMemsetD8"
-	case DriverCBIDCu64MemsetD8:
-		return "DriverCBIDCu64MemsetD8"
+	case DriverCBIDCuda72:
+		return "DriverCBIDCuda72"
 	case DriverCBIDCuMemsetD16:
 		return "DriverCBIDCuMemsetD16"
-	case DriverCBIDCu64MemsetD16:
-		return "DriverCBIDCu64MemsetD16"
+	case DriverCBIDCuda74:
+		return "DriverCBIDCuda74"
 	case DriverCBIDCuMemsetD32:
 		return "DriverCBIDCuMemsetD32"
-	case DriverCBIDCu64MemsetD32:
-		return "DriverCBIDCu64MemsetD32"
+	case DriverCBIDCuda76:
+		return "DriverCBIDCuda76"
 	case DriverCBIDCuMemsetD2D8:
 		return "DriverCBIDCuMemsetD2D8"
-	case DriverCBIDCu64MemsetD2D8:
-		return "DriverCBIDCu64MemsetD2D8"
+	case DriverCBIDCuda78:
+		return "DriverCBIDCuda78"
 	case DriverCBIDCuMemsetD2D16:
 		return "DriverCBIDCuMemsetD2D16"
-	case DriverCBIDCu64MemsetD2D16:
-		return "DriverCBIDCu64MemsetD2D16"
+	case DriverCBIDCuda80:
+		return "DriverCBIDCuda80"
 	case DriverCBIDCuMemsetD2D32:
 		return "DriverCBIDCuMemsetD2D32"
-	case DriverCBIDCu64MemsetD2D32:
-		return "DriverCBIDCu64MemsetD2D32"
+	case DriverCBIDCuda82:
+		return "DriverCBIDCuda82"
 	case DriverCBIDCuFuncSetBlockShape:
 		return "DriverCBIDCuFuncSetBlockShape"
 	case DriverCBIDCuFuncSetSharedSize:
@@ -6243,12 +6484,12 @@ func (e DriverTraceCBID) String() string {
 		return "DriverCBIDCuTexRefSetArray"
 	case DriverCBIDCuTexRefSetAddress:
 		return "DriverCBIDCuTexRefSetAddress"
-	case DriverCBIDCu64TexRefSetAddress:
-		return "DriverCBIDCu64TexRefSetAddress"
+	case DriverCBIDCuda96:
+		return "DriverCBIDCuda96"
 	case DriverCBIDCuTexRefSetAddress2D:
 		return "DriverCBIDCuTexRefSetAddress2D"
-	case DriverCBIDCu64TexRefSetAddress2D:
-		return "DriverCBIDCu64TexRefSetAddress2D"
+	case DriverCBIDCuda98:
+		return "DriverCBIDCuda98"
 	case DriverCBIDCuTexRefSetFormat:
 		return "DriverCBIDCuTexRefSetFormat"
 	case DriverCBIDCuTexRefSetAddressMode:
@@ -6259,8 +6500,8 @@ func (e DriverTraceCBID) String() string {
 		return "DriverCBIDCuTexRefSetFlags"
 	case DriverCBIDCuTexRefGetAddress:
 		return "DriverCBIDCuTexRefGetAddress"
-	case DriverCBIDCu64TexRefGetAddress:
-		return "DriverCBIDCu64TexRefGetAddress"
+	case DriverCBIDCuda104:
+		return "DriverCBIDCuda104"
 	case DriverCBIDCuTexRefGetArray:
 		return "DriverCBIDCuTexRefGetArray"
 	case DriverCBIDCuTexRefGetAddressMode:
@@ -6313,8 +6554,8 @@ func (e DriverTraceCBID) String() string {
 		return "DriverCBIDCuGraphicsSubResourceGetMappedArray"
 	case DriverCBIDCuGraphicsResourceGetMappedPointer:
 		return "DriverCBIDCuGraphicsResourceGetMappedPointer"
-	case DriverCBIDCu64GraphicsResourceGetMappedPointer:
-		return "DriverCBIDCu64GraphicsResourceGetMappedPointer"
+	case DriverCBIDCuda131:
+		return "DriverCBIDCuda131"
 	case DriverCBIDCuGraphicsResourceSetMapFlags:
 		return "DriverCBIDCuGraphicsResourceSetMapFlags"
 	case DriverCBIDCuGraphicsMapResources:
@@ -6433,42 +6674,42 @@ func (e DriverTraceCBID) String() string {
 		return "DriverCBIDCuGraphicsVDPAURegisterOutputSurface"
 	case DriverCBIDCuModuleGetSurfRef:
 		return "DriverCBIDCuModuleGetSurfRef"
-	case DriverCBIDCuSurfRefCreate:
-		return "DriverCBIDCuSurfRefCreate"
-	case DriverCBIDCuSurfRefDestroy:
-		return "DriverCBIDCuSurfRefDestroy"
-	case DriverCBIDCuSurfRefSetFormat:
-		return "DriverCBIDCuSurfRefSetFormat"
+	case DriverCBIDCuda191:
+		return "DriverCBIDCuda191"
+	case DriverCBIDCuda192:
+		return "DriverCBIDCuda192"
+	case DriverCBIDCuda193:
+		return "DriverCBIDCuda193"
 	case DriverCBIDCuSurfRefSetArray:
 		return "DriverCBIDCuSurfRefSetArray"
-	case DriverCBIDCuSurfRefGetFormat:
-		return "DriverCBIDCuSurfRefGetFormat"
+	case DriverCBIDCuda195:
+		return "DriverCBIDCuda195"
 	case DriverCBIDCuSurfRefGetArray:
 		return "DriverCBIDCuSurfRefGetArray"
-	case DriverCBIDCu64DeviceTotalMem:
-		return "DriverCBIDCu64DeviceTotalMem"
-	case DriverCBIDCu64D3D10ResourceGetMappedPointer:
-		return "DriverCBIDCu64D3D10ResourceGetMappedPointer"
-	case DriverCBIDCu64D3D10ResourceGetMappedSize:
-		return "DriverCBIDCu64D3D10ResourceGetMappedSize"
-	case DriverCBIDCu64D3D10ResourceGetMappedPitch:
-		return "DriverCBIDCu64D3D10ResourceGetMappedPitch"
-	case DriverCBIDCu64D3D10ResourceGetSurfaceDimensions:
-		return "DriverCBIDCu64D3D10ResourceGetSurfaceDimensions"
-	case DriverCBIDCu64D3D9ResourceGetSurfaceDimensions:
-		return "DriverCBIDCu64D3D9ResourceGetSurfaceDimensions"
-	case DriverCBIDCu64D3D9ResourceGetMappedPointer:
-		return "DriverCBIDCu64D3D9ResourceGetMappedPointer"
-	case DriverCBIDCu64D3D9ResourceGetMappedSize:
-		return "DriverCBIDCu64D3D9ResourceGetMappedSize"
-	case DriverCBIDCu64D3D9ResourceGetMappedPitch:
-		return "DriverCBIDCu64D3D9ResourceGetMappedPitch"
-	case DriverCBIDCu64D3D9MapVertexBuffer:
-		return "DriverCBIDCu64D3D9MapVertexBuffer"
-	case DriverCBIDCu64GLMapBufferObject:
-		return "DriverCBIDCu64GLMapBufferObject"
-	case DriverCBIDCu64GLMapBufferObjectAsync:
-		return "DriverCBIDCu64GLMapBufferObjectAsync"
+	case DriverCBIDCuda197:
+		return "DriverCBIDCuda197"
+	case DriverCBIDCuda198:
+		return "DriverCBIDCuda198"
+	case DriverCBIDCuda199:
+		return "DriverCBIDCuda199"
+	case DriverCBIDCuda200:
+		return "DriverCBIDCuda200"
+	case DriverCBIDCuda201:
+		return "DriverCBIDCuda201"
+	case DriverCBIDCuda202:
+		return "DriverCBIDCuda202"
+	case DriverCBIDCuda203:
+		return "DriverCBIDCuda203"
+	case DriverCBIDCuda204:
+		return "DriverCBIDCuda204"
+	case DriverCBIDCuda205:
+		return "DriverCBIDCuda205"
+	case DriverCBIDCuda206:
+		return "DriverCBIDCuda206"
+	case DriverCBIDCuda207:
+		return "DriverCBIDCuda207"
+	case DriverCBIDCuda208:
+		return "DriverCBIDCuda208"
 	case DriverCBIDCuD3D11GetDevices:
 		return "DriverCBIDCuD3D11GetDevices"
 	case DriverCBIDCuD3D11CtxCreateOnDevice:
@@ -6481,46 +6722,46 @@ func (e DriverTraceCBID) String() string {
 		return "DriverCBIDCuD3D9GetDevices"
 	case DriverCBIDCuD3D9CtxCreateOnDevice:
 		return "DriverCBIDCuD3D9CtxCreateOnDevice"
-	case DriverCBIDCu64MemHostAlloc:
-		return "DriverCBIDCu64MemHostAlloc"
+	case DriverCBIDCuda215:
+		return "DriverCBIDCuda215"
 	case DriverCBIDCuMemsetD8Async:
 		return "DriverCBIDCuMemsetD8Async"
-	case DriverCBIDCu64MemsetD8Async:
-		return "DriverCBIDCu64MemsetD8Async"
+	case DriverCBIDCuda217:
+		return "DriverCBIDCuda217"
 	case DriverCBIDCuMemsetD16Async:
 		return "DriverCBIDCuMemsetD16Async"
-	case DriverCBIDCu64MemsetD16Async:
-		return "DriverCBIDCu64MemsetD16Async"
+	case DriverCBIDCuda219:
+		return "DriverCBIDCuda219"
 	case DriverCBIDCuMemsetD32Async:
 		return "DriverCBIDCuMemsetD32Async"
-	case DriverCBIDCu64MemsetD32Async:
-		return "DriverCBIDCu64MemsetD32Async"
+	case DriverCBIDCuda221:
+		return "DriverCBIDCuda221"
 	case DriverCBIDCuMemsetD2D8Async:
 		return "DriverCBIDCuMemsetD2D8Async"
-	case DriverCBIDCu64MemsetD2D8Async:
-		return "DriverCBIDCu64MemsetD2D8Async"
+	case DriverCBIDCuda223:
+		return "DriverCBIDCuda223"
 	case DriverCBIDCuMemsetD2D16Async:
 		return "DriverCBIDCuMemsetD2D16Async"
-	case DriverCBIDCu64MemsetD2D16Async:
-		return "DriverCBIDCu64MemsetD2D16Async"
+	case DriverCBIDCuda225:
+		return "DriverCBIDCuda225"
 	case DriverCBIDCuMemsetD2D32Async:
 		return "DriverCBIDCuMemsetD2D32Async"
-	case DriverCBIDCu64MemsetD2D32Async:
-		return "DriverCBIDCu64MemsetD2D32Async"
-	case DriverCBIDCu64ArrayCreate:
-		return "DriverCBIDCu64ArrayCreate"
-	case DriverCBIDCu64ArrayGetDescriptor:
-		return "DriverCBIDCu64ArrayGetDescriptor"
-	case DriverCBIDCu64Array3DCreate:
-		return "DriverCBIDCu64Array3DCreate"
-	case DriverCBIDCu64Array3DGetDescriptor:
-		return "DriverCBIDCu64Array3DGetDescriptor"
-	case DriverCBIDCu64Memcpy2D:
-		return "DriverCBIDCu64Memcpy2D"
-	case DriverCBIDCu64Memcpy2DUnaligned:
-		return "DriverCBIDCu64Memcpy2DUnaligned"
-	case DriverCBIDCu64Memcpy2DAsync:
-		return "DriverCBIDCu64Memcpy2DAsync"
+	case DriverCBIDCuda227:
+		return "DriverCBIDCuda227"
+	case DriverCBIDCuda228:
+		return "DriverCBIDCuda228"
+	case DriverCBIDCuda229:
+		return "DriverCBIDCuda229"
+	case DriverCBIDCuda230:
+		return "DriverCBIDCuda230"
+	case DriverCBIDCuda231:
+		return "DriverCBIDCuda231"
+	case DriverCBIDCuda232:
+		return "DriverCBIDCuda232"
+	case DriverCBIDCuda233:
+		return "DriverCBIDCuda233"
+	case DriverCBIDCuda234:
+		return "DriverCBIDCuda234"
 	case DriverCBIDCuCtxCreateV2:
 		return "DriverCBIDCuCtxCreateV2"
 	case DriverCBIDCuD3D10CtxCreateV2:
@@ -6547,8 +6788,8 @@ func (e DriverTraceCBID) String() string {
 		return "DriverCBIDCuMemGetAddressRangeV2"
 	case DriverCBIDCuMemHostGetDevicePointerV2:
 		return "DriverCBIDCuMemHostGetDevicePointerV2"
-	case DriverCBIDCuMemcpyV2:
-		return "DriverCBIDCuMemcpyV2"
+	case DriverCBIDCuda248:
+		return "DriverCBIDCuda248"
 	case DriverCBIDCuMemsetD8V2:
 		return "DriverCBIDCuMemsetD8V2"
 	case DriverCBIDCuMemsetD16V2:
@@ -6593,8 +6834,8 @@ func (e DriverTraceCBID) String() string {
 		return "DriverCBIDCuGLMapBufferObjectV2"
 	case DriverCBIDCuGLMapBufferObjectAsyncV2:
 		return "DriverCBIDCuGLMapBufferObjectAsyncV2"
-	case DriverCBIDCuMemHostAllocV2:
-		return "DriverCBIDCuMemHostAllocV2"
+	case DriverCBIDCuda271:
+		return "DriverCBIDCuda271"
 	case DriverCBIDCuArrayCreateV2:
 		return "DriverCBIDCuArrayCreateV2"
 	case DriverCBIDCuArrayGetDescriptorV2:
@@ -6681,12 +6922,12 @@ func (e DriverTraceCBID) String() string {
 		return "DriverCBIDCuCtxEnablePeerAccess"
 	case DriverCBIDCuCtxDisablePeerAccess:
 		return "DriverCBIDCuCtxDisablePeerAccess"
-	case DriverCBIDCuMemPeerRegister:
-		return "DriverCBIDCuMemPeerRegister"
-	case DriverCBIDCuMemPeerUnregister:
-		return "DriverCBIDCuMemPeerUnregister"
-	case DriverCBIDCuMemPeerGetDevicePointer:
-		return "DriverCBIDCuMemPeerGetDevicePointer"
+	case DriverCBIDCuda315:
+		return "DriverCBIDCuda315"
+	case DriverCBIDCuda316:
+		return "DriverCBIDCuda316"
+	case DriverCBIDCuda317:
+		return "DriverCBIDCuda317"
 	case DriverCBIDCuMemcpyPeer:
 		return "DriverCBIDCuMemcpyPeer"
 	case DriverCBIDCuMemcpyPeerAsync:
@@ -6801,10 +7042,10 @@ func (e DriverTraceCBID) String() string {
 		return "DriverCBIDCuGetErrorName"
 	case DriverCBIDCuOccupancyMaxActiveBlocksPerMultiprocessor:
 		return "DriverCBIDCuOccupancyMaxActiveBlocksPerMultiprocessor"
-	case DriverCBIDCuCompilePtx:
-		return "DriverCBIDCuCompilePtx"
-	case DriverCBIDCuBinaryFree:
-		return "DriverCBIDCuBinaryFree"
+	case DriverCBIDCuda375:
+		return "DriverCBIDCuda375"
+	case DriverCBIDCuda376:
+		return "DriverCBIDCuda376"
 	case DriverCBIDCuStreamAttachMemAsync:
 		return "DriverCBIDCuStreamAttachMemAsync"
 	case DriverCBIDCuPointerSetAttribute:
@@ -6979,18 +7220,18 @@ func (e DriverTraceCBID) String() string {
 		return "DriverCBIDCuStreamBatchMemOp"
 	case DriverCBIDCuStreamBatchMemOpPtsz:
 		return "DriverCBIDCuStreamBatchMemOpPtsz"
-	case DriverCBIDReserved464:
-		return "DriverCBIDReserved464"
-	case DriverCBIDReserved465:
-		return "DriverCBIDReserved465"
+	case DriverCBIDCuda464:
+		return "DriverCBIDCuda464"
+	case DriverCBIDCuda465:
+		return "DriverCBIDCuda465"
 	case DriverCBIDCuNNSetAllocator:
 		return "DriverCBIDCuNNSetAllocator"
 	case DriverCBIDCuMemPrefetchAsync:
 		return "DriverCBIDCuMemPrefetchAsync"
 	case DriverCBIDCuMemPrefetchAsyncPtsz:
 		return "DriverCBIDCuMemPrefetchAsyncPtsz"
-	case DriverCBIDReserved469:
-		return "DriverCBIDReserved469"
+	case DriverCBIDCuda469:
+		return "DriverCBIDCuda469"
 	case DriverCBIDCuEGLStreamConsumerConnectWithFlags:
 		return "DriverCBIDCuEGLStreamConsumerConnectWithFlags"
 	case DriverCBIDCuMemRangeGetAttribute:
@@ -7169,10 +7410,10 @@ func (e DriverTraceCBID) String() string {
 		return "DriverCBIDCuMemGetAllocationPropertiesFromHandle"
 	case DriverCBIDCuMemGetAccess:
 		return "DriverCBIDCuMemGetAccess"
-	case DriverCBIDCuStreamSetFlags:
-		return "DriverCBIDCuStreamSetFlags"
-	case DriverCBIDCuStreamSetFlagsPtsz:
-		return "DriverCBIDCuStreamSetFlagsPtsz"
+	case DriverCBIDCuda559:
+		return "DriverCBIDCuda559"
+	case DriverCBIDCuda560:
+		return "DriverCBIDCuda560"
 	case DriverCBIDCuGraphExecUpdate:
 		return "DriverCBIDCuGraphExecUpdate"
 	case DriverCBIDCuGraphExecMemcpyNodeSetParams:
@@ -7623,12 +7864,12 @@ func (e DriverTraceCBID) String() string {
 		return "DriverCBIDCuMemPrefetchBatchAsync"
 	case DriverCBIDCuMemPrefetchBatchAsyncPtsz:
 		return "DriverCBIDCuMemPrefetchBatchAsyncPtsz"
-	case DriverCBIDReserved786:
-		return "DriverCBIDReserved786"
-	case DriverCBIDReserved787:
-		return "DriverCBIDReserved787"
-	case DriverCBIDReserved788:
-		return "DriverCBIDReserved788"
+	case DriverCBIDCuda786:
+		return "DriverCBIDCuda786"
+	case DriverCBIDCuda787:
+		return "DriverCBIDCuda787"
+	case DriverCBIDCuda788:
+		return "DriverCBIDCuda788"
 	case DriverCBIDCuMemDiscardBatchAsync:
 		return "DriverCBIDCuMemDiscardBatchAsync"
 	case DriverCBIDCuMemDiscardBatchAsyncPtsz:
@@ -7637,10 +7878,10 @@ func (e DriverTraceCBID) String() string {
 		return "DriverCBIDCuMemDiscardAndPrefetchBatchAsync"
 	case DriverCBIDCuMemDiscardAndPrefetchBatchAsyncPtsz:
 		return "DriverCBIDCuMemDiscardAndPrefetchBatchAsyncPtsz"
-	case DriverCBIDReserved793:
-		return "DriverCBIDReserved793"
-	case DriverCBIDReserved794:
-		return "DriverCBIDReserved794"
+	case DriverCBIDCuda793:
+		return "DriverCBIDCuda793"
+	case DriverCBIDCuda794:
+		return "DriverCBIDCuda794"
 	case DriverCBIDCuCtxGetDeviceV2:
 		return "DriverCBIDCuCtxGetDeviceV2"
 	case DriverCBIDCuMemcpyBatchAsyncV2:
@@ -7663,8 +7904,8 @@ func (e DriverTraceCBID) String() string {
 		return "DriverCBIDCuDeviceGetP2PAtomicCapabilities"
 	case DriverCBIDCuDeviceGetHostAtomicCapabilities:
 		return "DriverCBIDCuDeviceGetHostAtomicCapabilities"
-	case DriverCBIDReserved806:
-		return "DriverCBIDReserved806"
+	case DriverCBIDCuda806:
+		return "DriverCBIDCuda806"
 	case DriverCBIDCuStreamGetDevResource:
 		return "DriverCBIDCuStreamGetDevResource"
 	case DriverCBIDCuStreamGetDevResourcePtsz:
@@ -7685,42 +7926,42 @@ func (e DriverTraceCBID) String() string {
 		return "DriverCBIDCuStreamEndCaptureToCig"
 	case DriverCBIDCuStreamEndCaptureToCigPtsz:
 		return "DriverCBIDCuStreamEndCaptureToCigPtsz"
-	case DriverCBIDReserved817:
-		return "DriverCBIDReserved817"
-	case DriverCBIDReserved818:
-		return "DriverCBIDReserved818"
-	case DriverCBIDReserved819:
-		return "DriverCBIDReserved819"
+	case DriverCBIDCuda817:
+		return "DriverCBIDCuda817"
+	case DriverCBIDCuda818:
+		return "DriverCBIDCuda818"
+	case DriverCBIDCuda819:
+		return "DriverCBIDCuda819"
 	case DriverCBIDCuMulticastBindMemV2:
 		return "DriverCBIDCuMulticastBindMemV2"
 	case DriverCBIDCuMulticastBindAddrV2:
 		return "DriverCBIDCuMulticastBindAddrV2"
 	case DriverCBIDCuDevSmResourceSplit:
 		return "DriverCBIDCuDevSmResourceSplit"
-	case DriverCBIDReserved823:
-		return "DriverCBIDReserved823"
-	case DriverCBIDReserved824:
-		return "DriverCBIDReserved824"
-	case DriverCBIDReserved825:
-		return "DriverCBIDReserved825"
-	case DriverCBIDReserved826:
-		return "DriverCBIDReserved826"
-	case DriverCBIDReserved827:
-		return "DriverCBIDReserved827"
-	case DriverCBIDReserved828:
-		return "DriverCBIDReserved828"
-	case DriverCBIDReserved829:
-		return "DriverCBIDReserved829"
-	case DriverCBIDReserved830:
-		return "DriverCBIDReserved830"
+	case DriverCBIDCuda823:
+		return "DriverCBIDCuda823"
+	case DriverCBIDCuda824:
+		return "DriverCBIDCuda824"
+	case DriverCBIDCuda825:
+		return "DriverCBIDCuda825"
+	case DriverCBIDCuda826:
+		return "DriverCBIDCuda826"
+	case DriverCBIDCuda827:
+		return "DriverCBIDCuda827"
+	case DriverCBIDCuda828:
+		return "DriverCBIDCuda828"
+	case DriverCBIDCuda829:
+		return "DriverCBIDCuda829"
+	case DriverCBIDCuda830:
+		return "DriverCBIDCuda830"
 	case DriverCBIDCuLaunchHostFuncV2:
 		return "DriverCBIDCuLaunchHostFuncV2"
 	case DriverCBIDCuLaunchHostFuncV2Ptsz:
 		return "DriverCBIDCuLaunchHostFuncV2Ptsz"
-	case DriverCBIDReserved833:
-		return "DriverCBIDReserved833"
-	case DriverCBIDReserved834:
-		return "DriverCBIDReserved834"
+	case DriverCBIDCuda833:
+		return "DriverCBIDCuda833"
+	case DriverCBIDCuda834:
+		return "DriverCBIDCuda834"
 	case DriverCBIDCuFuncGetParamCount:
 		return "DriverCBIDCuFuncGetParamCount"
 	case DriverCBIDCuKernelGetParamCount:
@@ -7775,8 +8016,8 @@ func (e DriverTraceCBID) String() string {
 		return "DriverCBIDCuMemGetLocationInfo"
 	case DriverCBIDCuCheckpointOperationComplete:
 		return "DriverCBIDCuCheckpointOperationComplete"
-	case DriverCBIDReserved862:
-		return "DriverCBIDReserved862"
+	case DriverCBIDCuda862:
+		return "DriverCBIDCuda862"
 	case DriverCBIDCuGraphAddNodeV3:
 		return "DriverCBIDCuGraphAddNodeV3"
 	case DriverCBIDCuGraphNodeSetParamsV2:
@@ -7787,6 +8028,24 @@ func (e DriverTraceCBID) String() string {
 		return "DriverCBIDCuDeviceGetCliqueCount"
 	case DriverCBIDCuDeviceGetCliqueInfo:
 		return "DriverCBIDCuDeviceGetCliqueInfo"
+	case DriverCBIDCuda868:
+		return "DriverCBIDCuda868"
+	case DriverCBIDCuda869:
+		return "DriverCBIDCuda869"
+	case DriverCBIDCuda870:
+		return "DriverCBIDCuda870"
+	case DriverCBIDCuda871:
+		return "DriverCBIDCuda871"
+	case DriverCBIDCuda872:
+		return "DriverCBIDCuda872"
+	case DriverCBIDCuda873:
+		return "DriverCBIDCuda873"
+	case DriverCBIDCuda874:
+		return "DriverCBIDCuda874"
+	case DriverCBIDCuda875:
+		return "DriverCBIDCuda875"
+	case DriverCBIDCuda876:
+		return "DriverCBIDCuda876"
 	case DriverCBIDSize:
 		return "DriverCBIDSize"
 	case DriverCBIDForceInt:
@@ -8365,7 +8624,8 @@ const (
 	RuntimeCBIDCudaStreamBeginRecaptureToGraphPtszV13030                   RuntimeTraceCBID = 563
 	RuntimeCBIDCuda564                                                     RuntimeTraceCBID = 564
 	RuntimeCBIDCudaMemGetLocationInfoV13040                                RuntimeTraceCBID = 565
-	RuntimeCBIDSize                                                        RuntimeTraceCBID = 566
+	RuntimeCBIDCuda566                                                     RuntimeTraceCBID = 566
+	RuntimeCBIDSize                                                        RuntimeTraceCBID = 567
 	RuntimeCBIDForceInt                                                    RuntimeTraceCBID = 0x7fffffff
 	// Deprecated: Use RuntimeCBIDCuda531. CUDA 13.4 renamed CUPTI_RUNTIME_TRACE_CBID_cuda531_v13010; the value is unchanged.
 	RuntimeCBIDCuda531V13010 = RuntimeCBIDCuda531
@@ -9532,6 +9792,8 @@ func (e RuntimeTraceCBID) String() string {
 		return "RuntimeCBIDCuda564"
 	case RuntimeCBIDCudaMemGetLocationInfoV13040:
 		return "RuntimeCBIDCudaMemGetLocationInfoV13040"
+	case RuntimeCBIDCuda566:
+		return "RuntimeCBIDCuda566"
 	case RuntimeCBIDSize:
 		return "RuntimeCBIDSize"
 	case RuntimeCBIDForceInt:
@@ -9831,7 +10093,7 @@ func (e ProfilerApi) String() string {
 
 // ClockControlMode represents clock control modes.
 //
-// Determines the frequency to which GPU clocks are pinned for a profiling session. Locking clocks produces reproducible metric values across kernel launches and replay passes. Clock locking is device-global -- affects all contexts on the GPU. It is not supported on platforms where the underlying driver clock-control operation is unavailable, such as MIG-partitioned devices. To skip clock locking entirely, simply do not call [ClockControlLock]. Numeric values start at 1 so that an uninitialized / zero-valued [ClockControlMode] is rejected with [ErrInvalidParameter] rather than silently locking clocks. \since CUDA 13.4.
+// Determines the frequency to which GPU clocks are pinned for a profiling session. Locking clocks produces reproducible metric values across kernel launches and replay passes. Clock locking is device-global -- affects all contexts on the GPU. It is not supported on platforms where the underlying driver clock-control operation is unavailable, such as MIG-partitioned devices. Clock control is currently supported on Windows and Linux desktop platforms; on all other platforms the clock-control APIs return [ErrNotSupported]. Tegra SoC GPUs do not support clock control either, and report the same error regardless of which platform build of CUPTI is used to profile them. To skip clock locking entirely, simply do not call [ClockControlLock]. Numeric values start at 1 so that an uninitialized / zero-valued [ClockControlMode] is rejected with [ErrInvalidParameter] rather than silently locking clocks. \since CUDA 13.4.
 type ClockControlMode int32
 
 const (
@@ -10208,7 +10470,7 @@ func (e CheckpointOptimizations) String() string {
 
 // Sentinel values and limits from the CUPTI headers.
 const (
-	ApiVersion                  = 130400
+	ApiVersion                  = 130500
 	AutoBoostInvalidClientPid   = 0
 	CorrelationIdUnknown        = 0
 	DecompressedBytesUnknown    = 0

@@ -111,6 +111,7 @@ func TestActivityRecord(t *testing.T) {
 		{ActivityKindOpenaccOther, 0, reflect.TypeFor[*ActivityOpenAccOther]()},
 		{ActivityKindCudaEvent, 0, reflect.TypeFor[*ActivityCudaEvent]()},
 		{ActivityKindCudaEvent, 26, reflect.TypeFor[*ActivityCudaEvent2]()},
+		{ActivityKindCudaEvent, 130500, reflect.TypeFor[*ActivityCudaEvent3]()},
 		{ActivityKindStream, 0, reflect.TypeFor[*ActivityStream]()},
 		{ActivityKindSynchronization, 0, reflect.TypeFor[*ActivitySynchronization]()},
 		{ActivityKindSynchronization, 26, reflect.TypeFor[*ActivitySynchronization2]()},

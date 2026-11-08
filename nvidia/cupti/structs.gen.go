@@ -54,6 +54,17 @@ type GraphData struct {
 	GraphExec     GraphExec
 }
 
+// LogicalEndpointResourceData represents logical endpoint data passed into a resource callback function.
+//
+// Logical endpoint data passed into a resource callback function as the cbdata argument to [CallbackFunc]. The cbdata will be this type for domain equal to [CbDomainResource] and cbid equal to [CbidResourceLogicalEndpointCreated] or [CbidResourceLogicalEndpointDestroyed]. The data is valid only within the invocation of the callback function that is passed the data. If you need to retain some data for use outside of the callback, you must make a copy of that data.
+type LogicalEndpointResourceData struct {
+	LogicalEndpointId uint32
+	Type              LogicalEndpointType
+	Size              uint64
+	TypeInfo          [1]uint32
+	Flags             uint32
+}
+
 // SynchronizeData represents data passed into a synchronize callback function.
 //
 // Data passed into a synchronize callback function as the cbdata argument to [CallbackFunc]. The cbdata will be this type for domain equal to [CbDomainSynchronize]. The callback data is valid only within the invocation of the callback function that is passed the data. If you need to retain some data for use outside of the callback, you must make a copy of that data.
@@ -545,7 +556,7 @@ type ActivityAPI struct {
 
 // ActivityApiCbidOptions represents per-cbid enable/disable options for API activity kinds.
 //
-// When enable = 1 (allowlist), records are generated only for the cbids listed in pCbids. When enable = 0 (denylist), records are generated for all cbids except those listed.
+// When enable = 1 (allowlist), records are generated only for the cbids listed in pCbids. When enable = 0 (denylist), records are generated for all cbids except those listed. \since CUPTI_API_VERSION 130400.
 type ActivityApiCbidOptions struct {
 	StructSize uint
 	PCbids     uintptr
@@ -555,7 +566,7 @@ type ActivityApiCbidOptions struct {
 
 // ActivityApiOptions represents kind-specific options for API activity kinds (RUNTIME, DRIVER).
 //
-// Pass a pointer to this struct via [ActivityConfig].pKindOptions when calling [Subscriber.ActivityEnableV2] to enable only a subset of cbids (allowlist) or to exclude specific noisy cbids (denylist). Supported only for [ActivityKindRuntime] and [ActivityKindDriver].
+// Pass a pointer to this struct via [ActivityConfig].pKindOptions when calling [Subscriber.ActivityEnableV2] to enable only a subset of cbids (allowlist) or to exclude specific noisy cbids (denylist). Supported only for [ActivityKindRuntime] and [ActivityKindDriver]. \since CUPTI_API_VERSION 130400.
 type ActivityApiOptions struct {
 	StructSize   uint
 	PCbidOptions uintptr
@@ -908,21 +919,25 @@ type ActivitySharedAccess struct {
 	Pad                           uint32
 }
 
-// ActivityCudaEvent2 represents the activity record for CUDA event.
+// ActivityCudaEvent3 represents the activity record for CUDA event.
 //
 // This activity is used to track recorded events. ([ActivityKindCudaEvent]).
-type ActivityCudaEvent2 struct {
-	Kind            ActivityKind
-	CorrelationId   uint32
-	ContextId       uint32
-	StreamId        uint32
-	EventId         uint32
-	Pad             uint32
-	DeviceId        uint32
-	Pad2            uint32
-	Reserved0       uintptr
-	DeviceTimestamp uint64
-	CudaEventSyncId uint64
+type ActivityCudaEvent3 struct {
+	Kind              ActivityKind
+	CorrelationId     uint32
+	ContextId         uint32
+	StreamId          uint32
+	EventId           uint32
+	Pad               uint32
+	DeviceId          uint32
+	Pad2              uint32
+	Reserved0         uintptr
+	DeviceTimestamp   uint64
+	CudaEventSyncId   uint64
+	GraphNodeId       uint64
+	GraphId           uint32
+	SourceGraphId     uint32
+	SourceGraphNodeId uint64
 }
 
 // ActivityStream represents the activity record for CUDA stream.
@@ -2776,6 +2791,25 @@ type ActivityCudaEvent struct {
 	StreamId      uint32
 	EventId       uint32
 	Pad           uint32
+}
+
+// ActivityCudaEvent2 represents the activity record for CUDA event.
+//
+// This activity is used to track recorded events. ([ActivityKindCudaEvent]).
+//
+// Deprecated: Structure deprecated in CUDA 13.5: Refer to [ActivityCudaEvent3] for the latest structure.
+type ActivityCudaEvent2 struct {
+	Kind            ActivityKind
+	CorrelationId   uint32
+	ContextId       uint32
+	StreamId        uint32
+	EventId         uint32
+	Pad             uint32
+	DeviceId        uint32
+	Pad2            uint32
+	Reserved0       uintptr
+	DeviceTimestamp uint64
+	CudaEventSyncId uint64
 }
 
 // ActivitySynchronization represents the activity record for synchronization management.

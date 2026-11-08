@@ -2647,13 +2647,15 @@ func CheckpointSave(handle *Checkpoint) error {
 // locks that were created by [ClockControlLock] in this process.
 //
 // If the query fails, pStatus is not modified. Failures can happen on
-// platforms where clock-control state is unavailable or access is restricted.
+// devices or platforms where clock-control state is unavailable or access is
+// restricted.
 //
 //   - ctx: A valid CUDA context on the device whose clock status should be queried
 //   - pStatus: Returns the device clock-control status
 //
 // Errors:
 //   - [ErrInvalidParameter]: ctx is NULL or pStatus is NULL
+//   - [ErrNotSupported]: Device or platform does not support clock control
 //   - [ErrUnknown]: An unspecified error occurred, preventing the query. \since CUDA 13.4
 //
 // Wraps cuptiClockControlGetStatus.
@@ -2691,7 +2693,7 @@ func ClockControlGetStatus(ctx driver.Context, pStatus *ClockControlStatus) erro
 //
 // Errors:
 //   - [ErrInvalidParameter]: ctx is NULL or mode is not a valid enum value
-//   - [ErrNotSupported]: Device does not support clock control
+//   - [ErrNotSupported]: Device or platform does not support clock control
 //   - [ErrInsufficientPrivileges]: BOOST mode failed -- typically requires elevated privileges
 //   - [ErrUnknown]: An unspecified error occurred, preventing the lock. \since CUDA 13.4
 //
@@ -2714,6 +2716,7 @@ func ClockControlLock(ctx driver.Context, mode ClockControlMode) error {
 // after [RangeProfilerDisable]).
 //
 // Errors:
+//   - [ErrNotSupported]: Clock control is not supported on this platform
 //   - [ErrUnknown]: An unspecified error occurred, preventing the unlock. \since CUDA 13.4
 //
 // Wraps cuptiClockControlUnlock.
@@ -3930,7 +3933,7 @@ func GetCubinCrc(pParams *GetCubinCrcParams) error {
 // GetCudaEventId gets the unique ID of a CUDA event.
 //
 // Returns the unique ID of the CUDA event. The ID matches the eventId
-// field reported in [ActivityCudaEvent2] activity records.
+// field reported in [ActivityCudaEvent3] activity records.
 //
 //   - event: The CUDA event
 //   - pEventId: Returns the unique ID of the event
