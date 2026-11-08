@@ -44,6 +44,24 @@ func TestAdvice_DetermineSMCountPrecedence(t *testing.T) {
 	}
 }
 
+// TestSMCountForRubinIsUnmeasured checks that a capture naming only a Rubin
+// architecture gets no SM count: no Rubin device has been probed.
+func TestSMCountForRubinIsUnmeasured(t *testing.T) {
+	for _, arch := range []string{"sm_107", "sm_107a"} {
+		cap := &cudacapture.Capture{
+			Files: map[string][]byte{
+				"capture-provenance.json": []byte(`{"arch":"` + arch + `"}`),
+			},
+		}
+		if got := parseArchFromCapture(cap); got != arch {
+			t.Fatalf("parseArchFromCapture = %q, want %q", got, arch)
+		}
+		if count, ok := determineSMCount(cap); ok {
+			t.Errorf("determineSMCount(%s) = (%d, true), want unknown", arch, count)
+		}
+	}
+}
+
 // TestCaptureSMCount checks where each SM count comes from, for every
 // architecture advise may see.
 func TestCaptureSMCount(t *testing.T) {
