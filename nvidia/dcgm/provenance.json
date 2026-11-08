@@ -8,6 +8,8 @@
     "gen-dcgm",
     "-headers",
     "headers",
+    "-target",
+    "x86_64-unknown-linux-gnu",
     "-output",
     "${OUTPUT_DIR}"
   ],

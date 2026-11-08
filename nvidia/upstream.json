@@ -9237,6 +9237,8 @@
           "./cmd/gen-dcgm",
           "-headers",
           "cmd/gen-dcgm/headers",
+          "-target",
+          "x86_64-unknown-linux-gnu",
           "-output",
           "${OUTPUT_DIR}"
         ],
@@ -9485,14 +9487,14 @@
           "sha256": "a16f962228f6f9e741ad8b420604dec0f07936e5aba165e2183f12b619f94b47"
         }
       ],
-      "note": "Regenerated 2026-09-08 after the generator config stopped listing the unversioned lib name; the Linux candidate list is now libdcgm.so.N alone. init.gen.go is the only file that changed and the exported API is unchanged. Regenerated 2026-11-08 at libgen cef9e790: adds the policy API (PolicyGet/Set/Trigger/Unregister, PolicyRegisterV1/V2, PolicyCallbackV1) and policy_legacy.gen.go from gen-dcgm 0cfcdcfa.",
+      "note": "Regenerated 2026-09-08 after the generator config stopped listing the unversioned lib name; the Linux candidate list is now libdcgm.so.N alone. init.gen.go is the only file that changed and the exported API is unchanged. Regenerated 2026-11-08 at libgen cef9e790: adds the policy API (PolicyGet/Set/Trigger/Unregister, PolicyRegisterV1/V2, PolicyCallbackV1) and policy_legacy.gen.go from gen-dcgm 0cfcdcfa. Restamped 2026-11-08 at libgen f2c7c990, which records -target in the generation argv.",
       "package": "github.com/tmc/lib/nvidia/dcgm",
       "repositories": {
         "codegen": {
-          "commit": "cef9e790dca5fb570f420d4f1bc9420b5c8088f8",
-          "tree": "4643e47ed11e69d13d19c18835bde3a03f16558f",
+          "commit": "f2c7c990afdf7bce62d3d0d65b5eb4d26c7798cb",
+          "tree": "3148825b203e00ee071055f933b8510ebc2b67a3",
           "url": "https://github.com/tmc/libgen.git",
-          "note": "Regenerated 2026-11-08 at libgen main cef9e790, which includes gen-dcgm's versioned policy callbacks (0cfcdcfa). The .gen.go outputs and policy_legacy.provenance.json match lib bda917cc1 byte for byte; provenance.json differs only in recording the nvgen recipe's -headers argument."
+          "note": "Regenerated 2026-11-08 at libgen main cef9e790, which includes gen-dcgm's versioned policy callbacks (0cfcdcfa). The .gen.go outputs and policy_legacy.provenance.json match lib bda917cc1 byte for byte; provenance.json differs only in recording the nvgen recipe's -headers argument. Restamped 2026-11-08 at libgen f2c7c990, whose nvgen recipe passes -target x86_64-unknown-linux-gnu; the outputs are unchanged and provenance.json now records that argument."
         },
         "lib": {
           "commit": "c30b2935e8073f0b02cd5f10edf751d5c7ea7eca",
