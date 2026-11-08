@@ -7064,11 +7064,11 @@
           "-headers-dir",
           "${HEADERS_REPO}",
           "-upstream-version",
-          "13.4",
+          "13.5",
           "-output",
           "${OUTPUT_DIR}"
         ],
-        "comparison": "Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept.",
+        "comparison": "Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate.",
         "cwd": "${CODEGEN_REPO}",
         "dependency_inventory": {
           "argv": [
@@ -7377,7 +7377,7 @@
           },
           {
             "path": "nvidia/cusparse/constants.gen.go",
-            "sha256": "badcbfb33bc8fa5ead5b5c4d8fb75da5f167ee6ddf7a1c894e3fc46ffd0c730e"
+            "sha256": "9e2fe7aa5343832822da6bc0ae78010f29d5b4759de2aa98fff4e336bccc5e6b"
           },
           {
             "path": "nvidia/cusparse/dn_mat_descr.gen.go",
@@ -7393,7 +7393,7 @@
           },
           {
             "path": "nvidia/cusparse/enums.gen.go",
-            "sha256": "cd1a28b5a4909290bf5db6a0297359cba7ce06a783a3dda60d99696f9b80b452"
+            "sha256": "34a1cd8bd692c5054c229153c735dec0a9f35ce6f547e8c8913e224af42b34cd"
           },
           {
             "path": "nvidia/cusparse/funcs.gen.go",
@@ -7405,11 +7405,15 @@
           },
           {
             "path": "nvidia/cusparse/handles.gen.go",
-            "sha256": "84c83fea2bbd333a0031a0527182ebd8bf258162a2103f8cf7a049173026d8e9"
+            "sha256": "ba995ecb0885c9fdf44e4edc2bc76878d28f4f95344829851b4d33caf9f86435"
           },
           {
             "path": "nvidia/cusparse/init.gen.go",
             "sha256": "84214a731b5843a3e4c2d4030af2c1e7fb1665a2ed601f7bfbbdafd6b49e3755"
+          },
+          {
+            "path": "nvidia/cusparse/layout.gen_test.go",
+            "sha256": "e72b21c1a8895385bf6971228b3b91ef4373b7305b6a3d14b78a7044750d5f4b"
           },
           {
             "path": "nvidia/cusparse/loader.gen_test.go",
@@ -7425,11 +7429,11 @@
           },
           {
             "path": "nvidia/cusparse/provenance.gen.go",
-            "sha256": "d5a80d27e01095d9ef596f79987fe284fe65121b4148a0b5806761b4c700d83b"
+            "sha256": "adc116d9d61aee24f21489a97d11d8c37054e58b89f118b887b482681c71c376"
           },
           {
             "path": "nvidia/cusparse/provenance.json",
-            "sha256": "ead09465bccaadab07581bf0b5bf3222b84a4bd05ed91b6380dd6f38c76f469d"
+            "sha256": "97d19a5ad408fae9547d99e261140a5e504ad656cce9360b897764a58e57dfde"
           },
           {
             "path": "nvidia/cusparse/result.gen.go",
@@ -7464,6 +7468,10 @@
             "sha256": "fdd7ab88cd3963e22184eda118db3c68ebe6deb265daac17b4f544f15fe7aa1b"
           },
           {
+            "path": "nvidia/cusparse/structs.gen.go",
+            "sha256": "a7be0ce51d93b6583ae08f5ec71df02149743738955f7aa77d4e052d9a51059e"
+          },
+          {
             "path": "nvidia/cusparse/types.gen.go",
             "sha256": "7b57e3a72f096b9e97db4d0ff7cb4c7d29553e23a418d4203471374ad958b97a"
           }
@@ -7471,7 +7479,7 @@
         "toolchain": {
           "go": "go version go1.27.0 darwin/arm64"
         },
-        "source_state": "Generator identity restamped to clean tracked libgen sources at f2c7c990afdf7bce62d3d0d65b5eb4d26c7798cb."
+        "source_state": "Generator identity restamped to clean tracked libgen sources at 467a54f6e57b82823551b9030aa1d65d38955f1c."
       },
       "generator_sources": [
         {
@@ -7540,7 +7548,7 @@
         },
         {
           "path": "contrib/cuda/cupti_config.go",
-          "sha256": "55fe778fcb5a28ec69816355fc54ba966d3f46d629e586052be289593eebfe43"
+          "sha256": "75cdace2cf5e9403f2b63c165e3a1d454ef0b128e2b7336861ad1fb37472471c"
         },
         {
           "path": "contrib/cuda/customizations.go",
@@ -7608,7 +7616,7 @@
         },
         {
           "path": "contrib/cuda/sanitizer_config.go",
-          "sha256": "6568c66ecdaf5879e4fc17f6b4d386cb66350ca2c2d4413641882f9f0b3d5982"
+          "sha256": "5ddb9b1da5b14d2b18ec41d68469a470b02057bf8cbe5c6e871b4f87a7de3621"
         },
         {
           "path": "contrib/cuda/testdata/cudnn_macros.h",
@@ -8148,7 +8156,7 @@
         },
         {
           "path": "internal/ffigen/generator.go",
-          "sha256": "c381ef523bc5cfee6ab6413d87a3197ff4bcce086aeb90067158f2e49cf8cbc0"
+          "sha256": "5f0573c58270807b4c16dedd7a7e1fddb514f315d4fdc0aef0b5e49ad1273190"
         },
         {
           "path": "internal/ffigen/generator_test.go",
@@ -8434,13 +8442,13 @@
       "header": {
         "path": "cusparse/cusparse.h",
         "repository": "headers",
-        "sha256": "65749b43a6acd035d3923e718f9a8f18d49d1e76d35dad85ea5331d1a851073b"
+        "sha256": "dda2149ec59c37df146525a925d03210256bbbfe637ac029ed42b059256f2481"
       },
       "header_dependencies": [
         {
           "path": "cuda_crt/crt/host_defines.h",
           "repository": "headers",
-          "sha256": "11b67879d28c09ee4b1aba1ebeeae7c62a0af7be8bcb6ffd499c34f10981e288"
+          "sha256": "263c17b5d4847692246c7002232a0269c9a111c9d50ad2cd3449baef58a6004b"
         },
         {
           "path": "cuda_cudart/builtin_types.h",
@@ -8460,7 +8468,7 @@
         {
           "path": "cuda_cudart/cuda_runtime_api.h",
           "repository": "headers",
-          "sha256": "2c6732345e9662d91733f5e45fa9c76c955640ef02c4bf17ceb7f1bcc209d3de"
+          "sha256": "f342678b8b0946910724763f45c33539a496257eebd38065465db8ab0b0737e3"
         },
         {
           "path": "cuda_cudart/device_types.h",
@@ -8470,7 +8478,7 @@
         {
           "path": "cuda_cudart/driver_types.h",
           "repository": "headers",
-          "sha256": "601cc73210a046d029e25f189ade5d02004aaa6c045a5100be80b5d5e52b5e57"
+          "sha256": "ba262fae44f216b4e817c010af4dc294985a0ff2857a16f1d83fc015651818ca"
         },
         {
           "path": "cuda_cudart/library_types.h",
@@ -8495,7 +8503,7 @@
         {
           "path": "cusparse/cusparse.h",
           "repository": "headers",
-          "sha256": "65749b43a6acd035d3923e718f9a8f18d49d1e76d35dad85ea5331d1a851073b"
+          "sha256": "dda2149ec59c37df146525a925d03210256bbbfe637ac029ed42b059256f2481"
         },
         {
           "path": "types/library_types.h",
@@ -8503,17 +8511,17 @@
           "sha256": "f75e715c673c5058112b60a0f3ed9dc529150f641bd21d868a20612d1da77f5f"
         }
       ],
-      "note": "Regenerated 2026-09-08 from the recorded recipe. The only change is the Linux candidate list, which no longer ends with the unversioned libcusparse.so; see the soname-pinning note in the cufft entry. Exported API is unchanged. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept.",
+      "note": "Regenerated 2026-09-08 from the recorded recipe. The only change is the Linux candidate list, which no longer ends with the unversioned libcusparse.so; see the soname-pinning note in the cufft entry. Exported API is unchanged. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate.",
       "package": "github.com/tmc/lib/nvidia/cusparse",
       "repositories": {
         "codegen": {
-          "commit": "f2c7c990afdf7bce62d3d0d65b5eb4d26c7798cb",
-          "tree": "3148825b203e00ee071055f933b8510ebc2b67a3",
+          "commit": "467a54f6e57b82823551b9030aa1d65d38955f1c",
+          "tree": "9d193745a80d8d1a1dfa4a1dc69cac1c8ce2fbb3",
           "url": "https://github.com/tmc/libgen.git"
         },
         "headers": {
-          "commit": "206f45d8098104b5ec78fc715280cfda26088c38",
-          "tree": "f902671bd207cb3bdcc02dbe5c0f348ef8ddec72",
+          "commit": "9b11e6f91f5405fe5a0e5edd6efb6706a0a06f31",
+          "tree": "026a69180b15dc882b55cff94e6f1d73cba4393b",
           "url": "https://github.com/tmc/cuda-headers.git"
         }
       },

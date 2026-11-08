@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generator": "github.com/tmc/libgen/cmd/cusparse-survey",
-  "upstream_version": "13.4",
+  "upstream_version": "13.5",
   "version_source": "explicit generator flag; not independently verified",
   "cwd": ".",
   "argv": [
@@ -12,17 +12,17 @@
     "-headers-dir",
     "cuda-headers",
     "-upstream-version",
-    "13.4",
+    "13.5",
     "-output",
     "${OUTPUT_DIR}"
   ],
   "inputs": [
     {
       "path": "cusparse.h",
-      "sha256": "65749b43a6acd035d3923e718f9a8f18d49d1e76d35dad85ea5331d1a851073b"
+      "sha256": "dda2149ec59c37df146525a925d03210256bbbfe637ac029ed42b059256f2481"
     }
   ],
-  "source_hash": "c6e40396d48fab66529a9626d95e0effd1bd79942586fd5e05e94ef07f0f3d97",
+  "source_hash": "7d804faa70a13254b34ff600cd63f7376fc7568ff4b6e5c7f94781a4fc3f231d",
   "limitations": [
     "Hash covers listed explicit header roots only, not transitive includes, docs, generator sources, toolchain or runtime compatibility.",
     "argv records portable argument names; host-specific paths are intentionally redacted.",

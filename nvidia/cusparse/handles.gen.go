@@ -47,11 +47,17 @@ type SpMatDescr uintptr
 // DnMatDescr is an opaque handle for cusparseDnMatDescr_t.
 type DnMatDescr uintptr
 
+// SpMVDescr is an opaque handle for cusparseSpMVDescr_t.
+type SpMVDescr uintptr
+
 // SpMVOpDescr is an opaque handle for cusparseSpMVOpDescr_t.
 type SpMVOpDescr uintptr
 
 // SpMVOpPlan is an opaque handle for cusparseSpMVOpPlan_t.
 type SpMVOpPlan uintptr
+
+// SpMatConvertDescr is an opaque handle for cusparseSpMatConvertDescr_t.
+type SpMatConvertDescr uintptr
 
 // SpSVDescr is an opaque handle for cusparseSpSVDescr_t.
 type SpSVDescr uintptr

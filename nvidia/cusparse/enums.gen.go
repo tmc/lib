@@ -296,8 +296,10 @@ func (e IndexType) String() string {
 type SpMatAttribute int32
 
 const (
-	SpmatFillMode SpMatAttribute = 0
-	SpmatDiagType SpMatAttribute = 1
+	SpmatFillMode     SpMatAttribute = 0
+	SpmatDiagType     SpMatAttribute = 1
+	SpmatStorage      SpMatAttribute = 2
+	SpmatSymmetryType SpMatAttribute = 3
 )
 
 // String returns the constant name, or a numeric representation for unknown values.
@@ -307,8 +309,56 @@ func (e SpMatAttribute) String() string {
 		return "SpmatFillMode"
 	case SpmatDiagType:
 		return "SpmatDiagType"
+	case SpmatStorage:
+		return "SpmatStorage"
+	case SpmatSymmetryType:
+		return "SpmatSymmetryType"
 	}
 	return fmt.Sprintf("SpMatAttribute(%d)", e)
+}
+
+// SpMatStorage represents cusparseSpMatStorage_t.
+type SpMatStorage int32
+
+const (
+	StoreFull  SpMatStorage = 0
+	StoreLower SpMatStorage = 1
+	StoreUpper SpMatStorage = 2
+)
+
+// String returns the constant name, or a numeric representation for unknown values.
+func (e SpMatStorage) String() string {
+	switch e {
+	case StoreFull:
+		return "StoreFull"
+	case StoreLower:
+		return "StoreLower"
+	case StoreUpper:
+		return "StoreUpper"
+	}
+	return fmt.Sprintf("SpMatStorage(%d)", e)
+}
+
+// SymmetryType represents cusparseSymmetryType_t.
+type SymmetryType int32
+
+const (
+	General   SymmetryType = 0
+	Symmetric SymmetryType = 1
+	Hermitian SymmetryType = 2
+)
+
+// String returns the constant name, or a numeric representation for unknown values.
+func (e SymmetryType) String() string {
+	switch e {
+	case General:
+		return "General"
+	case Symmetric:
+		return "Symmetric"
+	case Hermitian:
+		return "Hermitian"
+	}
+	return fmt.Sprintf("SymmetryType(%d)", e)
 }
 
 // SparseToDenseAlg represents cusparseSparseToDenseAlg_t.
@@ -377,6 +427,28 @@ func (e SpMVAlg) String() string {
 	return fmt.Sprintf("SpMVAlg(%d)", e)
 }
 
+// ApiParam represents cusparseApiParam_t.
+type ApiParam int32
+
+const (
+	ParamOp     ApiParam = 0
+	ParamAlg    ApiParam = 1
+	ParamBuffer ApiParam = 2
+)
+
+// String returns the constant name, or a numeric representation for unknown values.
+func (e ApiParam) String() string {
+	switch e {
+	case ParamOp:
+		return "ParamOp"
+	case ParamAlg:
+		return "ParamAlg"
+	case ParamBuffer:
+		return "ParamBuffer"
+	}
+	return fmt.Sprintf("ApiParam(%d)", e)
+}
+
 // SpMVOpAlg represents cusparseSpMVOpAlg_t.
 type SpMVOpAlg int32
 
@@ -399,11 +471,29 @@ func (e SpMVOpAlg) String() string {
 	return fmt.Sprintf("SpMVOpAlg(%d)", e)
 }
 
+// SpMatConvertAlg represents cusparseSpMatConvertAlg_t.
+type SpMatConvertAlg int32
+
+const (
+	SpmatConvertAlgDefault SpMatConvertAlg = 0
+)
+
+// String returns the constant name, or a numeric representation for unknown values.
+func (e SpMatConvertAlg) String() string {
+	switch e {
+	case SpmatConvertAlgDefault:
+		return "SpmatConvertAlgDefault"
+	}
+	return fmt.Sprintf("SpMatConvertAlg(%d)", e)
+}
+
 // SpSVAlg represents cusparseSpSVAlg_t.
 type SpSVAlg int32
 
 const (
 	SpsvAlgDefault SpSVAlg = 0
+	SpsvALG1       SpSVAlg = 1
+	SpsvALG2       SpSVAlg = 2
 )
 
 // String returns the constant name, or a numeric representation for unknown values.
@@ -411,6 +501,10 @@ func (e SpSVAlg) String() string {
 	switch e {
 	case SpsvAlgDefault:
 		return "SpsvAlgDefault"
+	case SpsvALG1:
+		return "SpsvALG1"
+	case SpsvALG2:
+		return "SpsvALG2"
 	}
 	return fmt.Sprintf("SpSVAlg(%d)", e)
 }
