@@ -8545,7 +8545,7 @@
           "-output",
           "${OUTPUT_DIR}"
         ],
-        "comparison": "Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept.",
+        "comparison": "Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate.",
         "cwd": "${CODEGEN_REPO}",
         "environment": {
           "GOWORK": "off",
@@ -8608,11 +8608,11 @@
           },
           {
             "path": "nvidia/custatevec/provenance.gen.go",
-            "sha256": "8a7ee2d4d4869f7a8f920f5abf7c592878bc57b1bbd4ff82ca452e1b40e989fa"
+            "sha256": "0ff8d7c473751d82271712f5d901823add6c0d97518ee24c9d18119339513218"
           },
           {
             "path": "nvidia/custatevec/provenance.json",
-            "sha256": "b8c7d4e21ac908e0b6eafaa2786398345e0a8eec88b77c784b26aa02eaca41b5"
+            "sha256": "23f2a57514d0fa82f2c42f147351eec86db3c447a6350f3d139560ada4a94fc9"
           },
           {
             "path": "nvidia/custatevec/result.gen.go",
@@ -8631,7 +8631,7 @@
             "sha256": "ec3139f6f363fda3d8e4341dd5a7aed8be6b881a1c761dd864dc8ac0cee9048a"
           }
         ],
-        "source_state": "Generator identity restamped to clean tracked libgen sources at f2c7c990afdf7bce62d3d0d65b5eb4d26c7798cb.",
+        "source_state": "Generator identity restamped to clean tracked libgen sources at 467a54f6e57b82823551b9030aa1d65d38955f1c.",
         "toolchain": {
           "go": "go version go1.27.0 darwin/arm64"
         },
@@ -8642,17 +8642,17 @@
         "repository": "codegen",
         "sha256": "9e1652e39be74c2af0fc8015d23678362273aecb0a0ef59924dcb6659180c40c"
       },
-      "note": "Regenerated 2026-09-08 from the recorded recipe. The only change is the Linux candidate list, which no longer ends with the unversioned libcustatevec.so; see the soname-pinning note in the cufft entry. Exported API is unchanged. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept.",
+      "note": "Regenerated 2026-09-08 from the recorded recipe. The only change is the Linux candidate list, which no longer ends with the unversioned libcustatevec.so; see the soname-pinning note in the cufft entry. Exported API is unchanged. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate.",
       "package": "github.com/tmc/lib/nvidia/custatevec",
       "repositories": {
         "codegen": {
-          "commit": "f2c7c990afdf7bce62d3d0d65b5eb4d26c7798cb",
-          "tree": "3148825b203e00ee071055f933b8510ebc2b67a3",
+          "commit": "467a54f6e57b82823551b9030aa1d65d38955f1c",
+          "tree": "9d193745a80d8d1a1dfa4a1dc69cac1c8ce2fbb3",
           "url": "https://github.com/tmc/libgen.git"
         },
         "headers": {
-          "commit": "206f45d8098104b5ec78fc715280cfda26088c38",
-          "tree": "f902671bd207cb3bdcc02dbe5c0f348ef8ddec72",
+          "commit": "9b11e6f91f5405fe5a0e5edd6efb6706a0a06f31",
+          "tree": "026a69180b15dc882b55cff94e6f1d73cba4393b",
           "url": "https://github.com/tmc/cuda-headers.git"
         },
         "lib": {
@@ -8682,7 +8682,7 @@
         {
           "path": "cuda_crt/crt/host_defines.h",
           "repository": "headers",
-          "sha256": "11b67879d28c09ee4b1aba1ebeeae7c62a0af7be8bcb6ffd499c34f10981e288"
+          "sha256": "263c17b5d4847692246c7002232a0269c9a111c9d50ad2cd3449baef58a6004b"
         },
         {
           "path": "cuda_cudart/builtin_types.h",
@@ -8697,7 +8697,7 @@
         {
           "path": "cuda_cudart/cuda_runtime_api.h",
           "repository": "headers",
-          "sha256": "2c6732345e9662d91733f5e45fa9c76c955640ef02c4bf17ceb7f1bcc209d3de"
+          "sha256": "f342678b8b0946910724763f45c33539a496257eebd38065465db8ab0b0737e3"
         },
         {
           "path": "cuda_cudart/device_types.h",
@@ -8707,7 +8707,7 @@
         {
           "path": "cuda_cudart/driver_types.h",
           "repository": "headers",
-          "sha256": "601cc73210a046d029e25f189ade5d02004aaa6c045a5100be80b5d5e52b5e57"
+          "sha256": "ba262fae44f216b4e817c010af4dc294985a0ff2857a16f1d83fc015651818ca"
         },
         {
           "path": "cuda_cudart/library_types.h",
