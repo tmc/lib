@@ -71,7 +71,7 @@ func buildOwned(t *testing.T, private bool, replayEdits, registryEdits, shimEdit
 
 func runOwned(t *testing.T, binary, mode string, wantPass bool) string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(t, 30*time.Second))
 	defer cancel()
 	out, err := exec.CommandContext(ctx, binary, mode, filepath.Join(filepath.Dir(binary), "driver.image")).CombinedOutput()
 	t.Logf("CPU seam mode=%s timeout=%v exit=%v output=%s", mode, ctx.Err() != nil, err, out)

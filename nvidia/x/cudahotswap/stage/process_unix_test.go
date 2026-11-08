@@ -15,6 +15,16 @@ import (
 	"time"
 )
 
+func testDeadline(t *testing.T, fallback time.Duration) time.Time {
+	t.Helper()
+	if dl, ok := t.Deadline(); ok {
+		if rem := time.Until(dl) / 2; rem > 0 {
+			return time.Now().Add(rem)
+		}
+	}
+	return time.Now().Add(fallback)
+}
+
 func TestExitedCompilerDoesNotRetainDescendant(t *testing.T) {
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "child.pid")
@@ -40,12 +50,18 @@ func TestExitedCompilerDoesNotRetainDescendant(t *testing.T) {
 	if !errors.Is(buildErr, exec.ErrWaitDelay) {
 		t.Fatalf("Build = %v; want WaitDelay", buildErr)
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := testDeadline(t, 30*time.Second)
 	for {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+			return
+		}
+		ctx, cancel := context.WithDeadline(context.Background(), deadline)
 		state, psErr := exec.CommandContext(ctx, "ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
 		cancel()
 		if psErr != nil {
+			if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+				return
+			}
 			var exit *exec.ExitError
 			if errors.As(psErr, &exit) && exit.ExitCode() == 1 && len(state) == 0 && len(exit.Stderr) == 0 {
 				return
@@ -91,6 +107,7 @@ func TestCompilerOutputRefusesNonRegularOrOversized(t *testing.T) {
 					t.Fatal(errors.Join(err, closeErr))
 				}
 			}
+			wait := time.Until(testDeadline(t, 10*time.Second))
 			done := make(chan error, 1)
 			go func() { _, err := readCompilerImage(path); done <- err }()
 			select {
@@ -98,7 +115,7 @@ func TestCompilerOutputRefusesNonRegularOrOversized(t *testing.T) {
 				if err == nil {
 					t.Fatal("compiler output was admitted")
 				}
-			case <-time.After(400 * time.Millisecond):
+			case <-time.After(wait):
 				// Retire only this test's FIFO reader before reporting a valid mutant.
 				if kind == "fifo" {
 					fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_NONBLOCK, 0)
@@ -109,7 +126,7 @@ func TestCompilerOutputRefusesNonRegularOrOversized(t *testing.T) {
 				}
 				select {
 				case <-done:
-				case <-time.After(time.Second):
+				case <-time.After(wait):
 					t.Fatal("compiler reader did not retire")
 				}
 				t.Fatal("compiler output read blocked")

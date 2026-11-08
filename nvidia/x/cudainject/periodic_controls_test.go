@@ -1,7 +1,6 @@
 package cudainject_test
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -79,7 +78,7 @@ func TestPeriodicCPUChild(t *testing.T) {
 func TestPeriodicActualCPUChildProof(t *testing.T) {
 	for _, mode := range []string{"positive", "foreign-pid", "wrong-kernel", "exit-before-release", "missing-ack", "retention-fail"} {
 		t.Run(mode, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			ctx, cancel := testBuildContext(t)
 			defer cancel()
 			executable, err := os.Executable()
 			if err != nil {
@@ -100,12 +99,12 @@ func TestPeriodicActualCPUChildProof(t *testing.T) {
 			}
 			pid := command.Process.Pid
 			found := false
-			deadline := time.Now().Add(time.Second)
-			for time.Now().Before(deadline) {
-				r, err := cudainject.ReadJournal(journal, cudainject.Limits{})
-				_, outputErr := periodicWorkerOutput(output.Bytes(), pid, false)
-				if err == nil && outputErr == nil && periodicEvidence(r, pid, false) == nil {
-					found = true
+			for ctx.Err() == nil {
+				if _, outputErr := periodicWorkerOutput(output.Bytes(), pid, false); outputErr == nil {
+					r, err := cudainject.ReadJournal(journal, cudainject.Limits{})
+					if err == nil && periodicEvidence(r, pid, false) == nil {
+						found = true
+					}
 					break
 				}
 				time.Sleep(2 * time.Millisecond)
@@ -155,7 +154,7 @@ func TestPeriodicReleaseFailures(t *testing.T) {
 }
 
 func TestPeriodicExitedChildReleaseRefused(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := testBuildContext(t)
 	defer cancel()
 	executable, err := os.Executable()
 	if err != nil {

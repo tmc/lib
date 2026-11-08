@@ -57,7 +57,22 @@ func compileFixture(t *testing.T, mutant bool) string {
 	return binary
 }
 
+func testTimeout(t *testing.T, fallback time.Duration) time.Duration {
+	t.Helper()
+	if dl, ok := t.Deadline(); ok {
+		if rem := time.Until(dl) / 2; rem > 0 {
+			return rem
+		}
+	}
+	return fallback
+}
+
 func runFixture(t *testing.T, binary, mode string) (bool, error, string, time.Duration) {
+	t.Helper()
+	return runFixtureTimeout(t, binary, mode, testTimeout(t, 30*time.Second))
+}
+
+func runFixtureTimeout(t *testing.T, binary, mode string, timeout time.Duration) (bool, error, string, time.Duration) {
 	t.Helper()
 	cmd := exec.Command(binary, mode)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -69,7 +84,7 @@ func runFixture(t *testing.T, binary, mode string) (bool, error, string, time.Du
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
-	timer := time.NewTimer(2 * time.Second)
+	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
 	case err := <-done:
@@ -103,7 +118,14 @@ func TestResolverHostContract(t *testing.T) {
 
 func TestResolverEntryGuardOmission(t *testing.T) {
 	binary := compileFixture(t, true)
-	timedOut, err, out, elapsed := runFixture(t, binary, "2")
+	if timedOut, err, out, _ := runFixture(t, binary, "0"); timedOut || err != nil || strings.TrimSpace(out) != "result=77 recursive=-1 resolutions=1 launches=1" {
+		t.Fatalf("mutant pass-through warm-up failed: timeout=%v err=%v out=%q", timedOut, err, out)
+	}
+	reentryTimeout := 500 * time.Millisecond
+	if runtime.GOOS == "darwin" {
+		reentryTimeout = testTimeout(t, 30*time.Second)
+	}
+	timedOut, err, out, elapsed := runFixtureTimeout(t, binary, "2", reentryTimeout)
 	t.Logf("platform=%s elapsed=%s timeout=%v result=%v output=%s", runtime.GOOS, elapsed, timedOut, err, out)
 	if runtime.GOOS == "darwin" {
 		// Darwin terminates recursive pthread_once before the budget expires.

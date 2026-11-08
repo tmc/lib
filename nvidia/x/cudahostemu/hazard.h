@@ -641,7 +641,7 @@ inline T* eg_emu_hazard_map_shared_rank(T* p, int r) {
     if (hc && hb && r != eg_emu_rank) {
         const int off = hb->offset_of(p);
         std::lock_guard<std::mutex> lock(hc->mu);
-        if (hc->wait_count[eg_emu_rank] == 0 || hc->wait_count[r] == 0 || hc->exited[r]) {
+        if (hc->wait_count[eg_emu_rank] == 0 || hc->wait_count[r] < hc->wait_count[eg_emu_rank]) {
             std::ostringstream oss;
             oss << "CTA " << hb->cta_id << " (rank " << eg_emu_rank << ", thread " << eg_emu_tid
                 << ") mapped peer CTA rank " << r << " shared memory at offset " << off

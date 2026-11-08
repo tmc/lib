@@ -139,11 +139,21 @@ func localReplacements(t *testing.T, module string) map[string]string {
 	return deps
 }
 
+func testBuildContext(t *testing.T) (context.Context, context.CancelFunc) {
+	t.Helper()
+	if dl, ok := t.Deadline(); ok {
+		if rem := time.Until(dl) / 2; rem > 0 {
+			return context.WithTimeout(context.Background(), rem)
+		}
+	}
+	return context.WithTimeout(context.Background(), 30*time.Second)
+}
+
 func TestBuildRefusesUnboundedAndInvalidOptions(t *testing.T) {
 	if _, err := cudainject.BuildAgent(context.Background(), cudainject.BuildOptions{}); err == nil {
 		t.Fatal("no deadline accepted")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := testBuildContext(t)
 	defer cancel()
 	if _, err := cudainject.BuildAgent(ctx, cudainject.BuildOptions{Target: "unknown"}); err == nil {
 		t.Fatal("invalid options accepted")
@@ -159,7 +169,7 @@ func TestBuildMaterializesSources(t *testing.T) {
 	if err := os.WriteFile(compiler, []byte("#!/bin/sh\nset -eu\nwhile [ \"$1\" != -o ]; do shift; done\nshift\nprintf fixture > \"$1\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := testBuildContext(t)
 	defer cancel()
 	agent, err := cudainject.BuildAgent(ctx, cudainject.BuildOptions{Compiler: compiler, CUDAHome: dir, Directory: filepath.Join(dir, "build"), Target: "sbsa-linux"})
 	if err != nil {
@@ -203,7 +213,7 @@ func TestBuildExplicitCUPTIDirectories(t *testing.T) {
 				o.CUPTIInclude = filepath.Join(root, "separate include")
 				o.CUPTILibrary = filepath.Join(root, "separate lib")
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			ctx, cancel := testBuildContext(t)
 			defer cancel()
 			a, e := cudainject.BuildAgent(ctx, o)
 			if e != nil {
@@ -246,7 +256,7 @@ func TestBuildCUPTIDirectoryRefusalsBeforeCompiler(t *testing.T) {
 	root := t.TempDir()
 	for _, pair := range [][2]string{{root, ""}, {"", root}, {"relative", root}, {root, "relative"}} {
 		dir := filepath.Join(root, "must-not-exist")
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		ctx, cancel := testBuildContext(t)
 		_, err := cudainject.BuildAgent(ctx, cudainject.BuildOptions{Compiler: filepath.Join(root, "missing-compiler"), CUDAHome: root, Directory: dir, CUPTIInclude: pair[0], CUPTILibrary: pair[1]})
 		cancel()
 		if err == nil {

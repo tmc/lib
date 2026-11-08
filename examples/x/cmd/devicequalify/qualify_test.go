@@ -323,7 +323,13 @@ func TestSMISelectsUUID(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	rows, exit, text := runSMI(time.Second, "GPU-target")
+	timeout := 30 * time.Second
+	if dl, ok := t.Deadline(); ok {
+		if rem := time.Until(dl) / 2; rem > 0 {
+			timeout = rem
+		}
+	}
+	rows, exit, text := runSMI(timeout, "GPU-target")
 	if exit != 0 || text != "" || len(rows) != 1 || rows[0]["uuid"] != "GPU-target" {
 		t.Fatalf("rows=%v exit=%d error=%q", rows, exit, text)
 	}

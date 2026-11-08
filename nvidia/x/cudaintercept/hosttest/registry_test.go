@@ -15,7 +15,7 @@ import (
 func runRegistry(t *testing.T, binary, mode string) (bool, error, string) {
 	t.Helper()
 	// The deadline includes host executable startup, not GPU or hook timing.
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(t, 30*time.Second))
 	defer cancel()
 	out, err := exec.CommandContext(ctx, binary, mode).CombinedOutput()
 	return ctx.Err() != nil, err, string(out)

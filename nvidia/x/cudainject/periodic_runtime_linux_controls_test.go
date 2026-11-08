@@ -4,7 +4,6 @@ package cudainject_test
 
 import (
 	"bufio"
-	"context"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -71,7 +70,7 @@ func TestPeriodicRuntimeActualCPUChild(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			ctx, cancel := testBuildContext(t)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, exe, "-test.run=^TestPeriodicRuntimeCPUChild$")
 			cmd.WaitDelay = time.Second

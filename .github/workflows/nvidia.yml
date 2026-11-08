@@ -1,0 +1,32 @@
+name: nvidia-hostgate
+
+on:
+  push:
+    branches:
+      - main
+      - next
+      - 'work/**'
+      - 'lane/**'
+      - 'feat/**'
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  hostgate:
+    name: Host CI Gate (nvidia + examples)
+    runs-on: ubuntu-latest
+    env:
+      GOWORK: "off"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: nvidia/go.mod
+          cache-dependency-path: |
+            nvidia/go.sum
+            examples/go.sum
+      - name: Run host CI gate
+        working-directory: nvidia
+        run: go run ./internal/cmd/hostgate

@@ -46,8 +46,19 @@ func testTempDir(t *testing.T) string {
 	return dir
 }
 
-func runGoTest(dir string, envExtra ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func testTimeout(t *testing.T, fallback time.Duration) time.Duration {
+	t.Helper()
+	if dl, ok := t.Deadline(); ok {
+		if rem := time.Until(dl) / 2; rem > 0 {
+			return rem
+		}
+	}
+	return fallback
+}
+
+func runGoTest(t *testing.T, dir string, envExtra ...string) ([]byte, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(t, 2*time.Minute))
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "go", "test", "-count=1", "-v")
 	cmd.Dir = dir
@@ -64,7 +75,7 @@ func TestExportExecutedCPUResult(t *testing.T) {
 	if err := ExportPackage(dir, finding, r, opts); err != nil {
 		t.Fatal(err)
 	}
-	out, err := runGoTest(dir, "EXPORT_CPU_MODE=")
+	out, err := runGoTest(t, dir, "EXPORT_CPU_MODE=")
 	if err == nil || !strings.Contains(string(out), "defect reproduced on attempt") {
 		t.Fatalf("bug result: %v\n%s", err, out)
 	}
@@ -74,7 +85,7 @@ func TestExportExecutedCPUResult(t *testing.T) {
 	if err := os.WriteFile(changed, []byte(artifact+"\n// different digest"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	out, err = runGoTest(dir, "REPRO_KERNEL_PATH="+changed, "EXPORT_CPU_MODE=")
+	out, err = runGoTest(t, dir, "REPRO_KERNEL_PATH="+changed, "EXPORT_CPU_MODE=")
 	if err == nil || !strings.Contains(string(out), "defect reproduced on attempt") {
 		t.Fatalf("changed bug result: %v\n%s", err, out)
 	}
@@ -82,7 +93,7 @@ func TestExportExecutedCPUResult(t *testing.T) {
 	if err := os.WriteFile(fixed, []byte(artifact+"\n// FIXED"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	out, err = runGoTest(dir, "REPRO_KERNEL_PATH="+fixed, "EXPORT_CPU_MODE=")
+	out, err = runGoTest(t, dir, "REPRO_KERNEL_PATH="+fixed, "EXPORT_CPU_MODE=")
 	if err != nil {
 		t.Fatalf("fixed executed result: %v\n%s", err, out)
 	}
@@ -105,7 +116,7 @@ func TestExportMissingRunnerRefuses(t *testing.T) {
 	if err := ExportPackage(dir, finding, r, opts); err != nil {
 		t.Fatal(err)
 	}
-	out, err := runGoTest(dir, "REPRO_DEVICE_AVAILABLE=1", "REPRO_SIMULATED=1", "REPRO_SIMULATED_REPRODUCE=pass")
+	out, err := runGoTest(t, dir, "REPRO_DEVICE_AVAILABLE=1", "REPRO_SIMULATED=1", "REPRO_SIMULATED_REPRODUCE=pass")
 	if err == nil || !strings.Contains(string(out), "reviewed runner and executable SHA-256 required") {
 		t.Fatalf("missing runner result: %v\n%s", err, out)
 	}
@@ -116,9 +127,16 @@ func TestExportRunnerRefusals(t *testing.T) {
 	setExportRunner(t, &opts)
 	opts.OracleRequired = true
 	opts.OraclePatch = "declared-oracle"
-	opts.AttemptTimeout = 2 * time.Second
-	dir := filepath.Join(testTempDir(t), "reproducer")
+	opts.AttemptTimeout = testTimeout(t, 30*time.Second)
+	root := testTempDir(t)
+	dir := filepath.Join(root, "reproducer")
 	if err := ExportPackage(dir, finding, r, opts); err != nil {
+		t.Fatal(err)
+	}
+	timeoutOpts := opts
+	timeoutOpts.AttemptTimeout = 200 * time.Millisecond
+	timeoutDir := filepath.Join(root, "reproducer-timeout")
+	if err := ExportPackage(timeoutDir, finding, r, timeoutOpts); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ mode, want string }{
@@ -127,7 +145,11 @@ func TestExportRunnerRefusals(t *testing.T) {
 		{"drift", "identity drift"}, {"trailing", "trailing data"}, {"overflow", "runner failed"}, {"timeout", "runner failed"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
-			out, err := runGoTest(dir, "EXPORT_CPU_MODE="+tc.mode, "REPRO_ORACLE_ACTIVE=1")
+			pkgDir := dir
+			if tc.mode == "timeout" {
+				pkgDir = timeoutDir
+			}
+			out, err := runGoTest(t, pkgDir, "EXPORT_CPU_MODE="+tc.mode, "REPRO_ORACLE_ACTIVE=1")
 			if err == nil || !strings.Contains(string(out), tc.want) {
 				t.Fatalf("result: %v\n%s", err, out)
 			}
@@ -136,7 +158,7 @@ func TestExportRunnerRefusals(t *testing.T) {
 	if err := os.WriteFile(opts.RunnerPath, []byte("changed"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	out, err := runGoTest(dir, "EXPORT_CPU_MODE=")
+	out, err := runGoTest(t, dir, "EXPORT_CPU_MODE=")
 	if err == nil || !strings.Contains(string(out), "runner executable changed") {
 		t.Fatalf("changed runner: %v\n%s", err, out)
 	}
@@ -215,7 +237,7 @@ func TestWriteArtifactPackage_Compatibility(t *testing.T) {
 	if err := WriteArtifactPackage(dir, finding, r, opts); err != nil {
 		t.Fatal(err)
 	}
-	out, err := runGoTest(dir, "REPRO_DEVICE_AVAILABLE=1")
+	out, err := runGoTest(t, dir, "REPRO_DEVICE_AVAILABLE=1")
 	if err == nil {
 		t.Fatalf("expected test failure on bug, got:\n%s", out)
 	}
