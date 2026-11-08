@@ -192,7 +192,8 @@ const (
 	NvmeP2PSupported      DriverStatusFlags = 11 // !< Do not use this macro. This is deprecated now
 	ScatefsSupported      DriverStatusFlags = 12 // !< Support for ScateFS
 	VirtiofsSupported     DriverStatusFlags = 13 // !<Support for VirtioFS
-	MaxTargetTypes        DriverStatusFlags = 14 // !<Maximum FS supported
+	PanfsSupported        DriverStatusFlags = 14 // !< Support for PanFS
+	MaxTargetTypes        DriverStatusFlags = 15 // !<Maximum FS supported
 )
 
 // String returns the constant name, or a numeric representation for unknown values.
@@ -224,6 +225,8 @@ func (e DriverStatusFlags) String() string {
 		return "ScatefsSupported"
 	case VirtiofsSupported:
 		return "VirtiofsSupported"
+	case PanfsSupported:
+		return "PanfsSupported"
 	case MaxTargetTypes:
 		return "MaxTargetTypes"
 	}

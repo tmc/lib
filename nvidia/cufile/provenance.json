@@ -16,10 +16,10 @@
   "inputs": [
     {
       "path": "cufile.h",
-      "sha256": "4a4751e238ccb28f9197248d9887eea108d735fa7bd7ec08fad3e5dcb36fca46"
+      "sha256": "e9314020f95a8f806d1884b6ded4462ce2daba3fcde050925ab7afdf4e9c3674"
     }
   ],
-  "source_hash": "c7e1af43c6271ea4925848f4ce47be8a4f9a6e5cf46609ac8a8c8a0a5e287f77",
+  "source_hash": "33fe25e0af9707c0d2c4eca569ef2d3ad509f1727bfef78dda3da4f5957d5a0a",
   "limitations": [
     "Hash covers listed explicit header roots only, not transitive includes, docs, generator sources, toolchain or runtime compatibility.",
     "argv records portable argument names; host-specific paths are intentionally redacted.",

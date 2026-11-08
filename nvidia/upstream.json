@@ -2167,7 +2167,7 @@
           "-output",
           "${OUTPUT_DIR}"
         ],
-        "comparison": "Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept.",
+        "comparison": "Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate.",
         "cwd": "${CODEGEN_REPO}",
         "dependency_inventory": {
           "argv": [
@@ -2720,7 +2720,7 @@
           },
           {
             "path": "nvidia/cufile/enums.gen.go",
-            "sha256": "733be9cd685bf01521d83e4f7076d25d95b06ec9f586e26f4c11a20d7b75d261"
+            "sha256": "9364a0a3c5ab0b3efc60d8aee3c7bc606a63da776ce350000b70f2930cfb03f2"
           },
           {
             "path": "nvidia/cufile/funcs.gen.go",
@@ -2748,11 +2748,11 @@
           },
           {
             "path": "nvidia/cufile/provenance.gen.go",
-            "sha256": "230df4079724c3593d0870cd72fc2d58076f247397cb0564189ec96c13dfa170"
+            "sha256": "6f77366c25bc60ad60a2744ca4895c4a20f84be7aa5eee94d1212b5ac26a07c6"
           },
           {
             "path": "nvidia/cufile/provenance.json",
-            "sha256": "7fd7b877e8c5b6bb6b85e66663d35efc4e4b217463f9ccfa3817d1eb8c282a8f"
+            "sha256": "e193d839e7fdd3b9a5c577f9090a34af6c50389f6937f8ce6c9967a9892e5d09"
           },
           {
             "path": "nvidia/cufile/result.gen.go",
@@ -2770,7 +2770,7 @@
         "toolchain": {
           "go": "go version go1.27.0 darwin/arm64"
         },
-        "source_state": "Generator identity restamped to clean tracked libgen sources at f2c7c990afdf7bce62d3d0d65b5eb4d26c7798cb."
+        "source_state": "Generator identity restamped to clean tracked libgen sources at 467a54f6e57b82823551b9030aa1d65d38955f1c."
       },
       "generator_sources": [
         {
@@ -3299,7 +3299,7 @@
         },
         {
           "path": "internal/ffigen/generator.go",
-          "sha256": "c381ef523bc5cfee6ab6413d87a3197ff4bcce086aeb90067158f2e49cf8cbc0"
+          "sha256": "5f0573c58270807b4c16dedd7a7e1fddb514f315d4fdc0aef0b5e49ad1273190"
         },
         {
           "path": "internal/ffigen/generator_test.go",
@@ -3577,31 +3577,31 @@
       "header": {
         "path": "libcufile/cufile.h",
         "repository": "headers",
-        "sha256": "4a4751e238ccb28f9197248d9887eea108d735fa7bd7ec08fad3e5dcb36fca46"
+        "sha256": "e9314020f95a8f806d1884b6ded4462ce2daba3fcde050925ab7afdf4e9c3674"
       },
       "header_dependencies": [
         {
           "path": "driver/cuda.h",
           "repository": "headers",
-          "sha256": "7a79d67ca888061b1dfbe4739b51ad64f85a2f3ad874947ce09b2c635b4c7072"
+          "sha256": "f4250132eae986e244c693f562f81bdaa919c378665228bece23182da33a39b0"
         },
         {
           "path": "libcufile/cufile.h",
           "repository": "headers",
-          "sha256": "4a4751e238ccb28f9197248d9887eea108d735fa7bd7ec08fad3e5dcb36fca46"
+          "sha256": "e9314020f95a8f806d1884b6ded4462ce2daba3fcde050925ab7afdf4e9c3674"
         }
       ],
-      "note": "Regenerated 2026-09-08 from the recorded recipe. The only change is the Linux candidate list, which no longer ends with the unversioned libcufile.so; see the soname-pinning note in the cufft entry. Exported API is unchanged. Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 08e2a50eb) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept.",
+      "note": "Regenerated 2026-09-08 from the recorded recipe. The only change is the Linux candidate list, which no longer ends with the unversioned libcufile.so; see the soname-pinning note in the cufft entry. Exported API is unchanged. Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 08e2a50eb) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate.",
       "package": "github.com/tmc/lib/nvidia/cufile",
       "repositories": {
         "codegen": {
-          "commit": "f2c7c990afdf7bce62d3d0d65b5eb4d26c7798cb",
-          "tree": "3148825b203e00ee071055f933b8510ebc2b67a3",
+          "commit": "467a54f6e57b82823551b9030aa1d65d38955f1c",
+          "tree": "9d193745a80d8d1a1dfa4a1dc69cac1c8ce2fbb3",
           "url": "https://github.com/tmc/libgen.git"
         },
         "headers": {
-          "commit": "206f45d8098104b5ec78fc715280cfda26088c38",
-          "tree": "f902671bd207cb3bdcc02dbe5c0f348ef8ddec72",
+          "commit": "9b11e6f91f5405fe5a0e5edd6efb6706a0a06f31",
+          "tree": "026a69180b15dc882b55cff94e6f1d73cba4393b",
           "url": "https://github.com/tmc/cuda-headers.git"
         }
       },
