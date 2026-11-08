@@ -18,10 +18,10 @@
   "inputs": [
     {
       "path": "nvrtc.h",
-      "sha256": "0b8cbeb0b5a6ec2c835b03b4b6c8b8e9e8eae4f1cd95a1a652e6fc5cb1b3efed"
+      "sha256": "d70ac3bc5a2e07adbf7ce8ab64d4b5217c5818d600502a703b03b1858e339b72"
     }
   ],
-  "source_hash": "93d948ebeadf22113c03d371165e8bd6841648cde01d05330c3cde2c4330acc1",
+  "source_hash": "3f7d28e8dc7d3c83ba3aa4a1784055eaee49dabe9bbc5118e663d836c4411da4",
   "limitations": [
     "Hash covers listed explicit header roots only, not transitive includes, docs, generator sources, toolchain or runtime compatibility.",
     "argv records portable argument names; host-specific paths are intentionally redacted.",

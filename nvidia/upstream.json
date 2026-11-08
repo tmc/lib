@@ -15887,11 +15887,11 @@
           },
           {
             "path": "nvidia/nvrtc/provenance.gen.go",
-            "sha256": "494aebefe9bbe200d9b311762f2b939836f79f49393414babda5f977be5054e0"
+            "sha256": "474cab9a70a02bd9b5d1f2ab59852003d3711bf5e14cce4425135e068674dbf8"
           },
           {
             "path": "nvidia/nvrtc/provenance.json",
-            "sha256": "c6bb49b539a56380aa45695091d938fdbca3e7d42279e2d25a262a870103feac"
+            "sha256": "b9a60176a2bf0dcf163a1c7d32cac7fe31d9a6c9aef2889c9cf011506984d897"
           },
           {
             "path": "nvidia/nvrtc/result.gen.go",
@@ -15902,8 +15902,8 @@
             "sha256": "b0c4be6d4825c3bf64b5b3699a257477e4f89bf0895d6477e069f0b8d29118fb"
           }
         ],
-        "comparison": "Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept.",
-        "source_state": "Generator identity restamped to clean tracked libgen sources at f2c7c990afdf7bce62d3d0d65b5eb4d26c7798cb.",
+        "comparison": "Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate.",
+        "source_state": "Generator identity restamped to clean tracked libgen sources at 467a54f6e57b82823551b9030aa1d65d38955f1c.",
         "note": "Reproduced from a clean libgen worktree; nvjitlink outputs also regenerate byte-identically at the same ffigen source commit.",
         "toolchain": {
           "go": "go version go1.27.0 darwin/arm64"
@@ -15942,19 +15942,19 @@
       "header": {
         "path": "nvrtc/nvrtc.h",
         "repository": "headers",
-        "sha256": "0b8cbeb0b5a6ec2c835b03b4b6c8b8e9e8eae4f1cd95a1a652e6fc5cb1b3efed"
+        "sha256": "d70ac3bc5a2e07adbf7ce8ab64d4b5217c5818d600502a703b03b1858e339b72"
       },
-      "note": "Switched NVRTC from gen-nvidia to nvrtc-survey. The API remains unchanged; the generated loader accepts runtime majors 12 and 13, matching shipped behavior. Paired headers are exposed as Header values, and optional C error-log outputs are hidden while their detail is appended to returned errors. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept.",
+      "note": "Switched NVRTC from gen-nvidia to nvrtc-survey. The API remains unchanged; the generated loader accepts runtime majors 12 and 13, matching shipped behavior. Paired headers are exposed as Header values, and optional C error-log outputs are hidden while their detail is appended to returned errors. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate.",
       "package": "github.com/tmc/lib/nvidia/nvrtc",
       "repositories": {
         "codegen": {
-          "commit": "f2c7c990afdf7bce62d3d0d65b5eb4d26c7798cb",
-          "tree": "3148825b203e00ee071055f933b8510ebc2b67a3",
+          "commit": "467a54f6e57b82823551b9030aa1d65d38955f1c",
+          "tree": "9d193745a80d8d1a1dfa4a1dc69cac1c8ce2fbb3",
           "url": "https://github.com/tmc/libgen.git"
         },
         "headers": {
-          "commit": "206f45d8098104b5ec78fc715280cfda26088c38",
-          "tree": "f902671bd207cb3bdcc02dbe5c0f348ef8ddec72",
+          "commit": "9b11e6f91f5405fe5a0e5edd6efb6706a0a06f31",
+          "tree": "026a69180b15dc882b55cff94e6f1d73cba4393b",
           "url": "https://github.com/tmc/cuda-headers.git"
         },
         "lib": {
@@ -15987,7 +15987,7 @@
         {
           "path": "nvrtc/nvrtc.h",
           "repository": "headers",
-          "sha256": "0b8cbeb0b5a6ec2c835b03b4b6c8b8e9e8eae4f1cd95a1a652e6fc5cb1b3efed"
+          "sha256": "d70ac3bc5a2e07adbf7ce8ab64d4b5217c5818d600502a703b03b1858e339b72"
         }
       ]
     },
