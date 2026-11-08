@@ -111,7 +111,7 @@ func TestAffineNativeAdmissionGuardsActualDeviceRoute(t *testing.T) {
 	devices := 0
 	ast.Inspect(native.Body, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
-		if !ok || !affineSelector(call.Fun, "cuda", "NewDevice") {
+		if !ok || !affineSelector(call.Fun, "cuda", "NewDevice") && !affineSelector(call.Fun, "cudatest", "RequireOwned") {
 			return true
 		}
 		devices++
