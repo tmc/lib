@@ -22,7 +22,13 @@ import (
 // default-directory environment export and inherited-style admission.
 func acquireCleanupDir(t *testing.T) string {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "lock")
+	// Holds are keyed by the lock path with its parent's symlinks resolved,
+	// as on macOS, where the temporary directory is under /var -> /private/var.
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(parent, "lock")
 	t.Setenv("GPU_LOCKDIR", dir)
 	t.Setenv("GPU_LOCK_HELD", "")
 	return dir
