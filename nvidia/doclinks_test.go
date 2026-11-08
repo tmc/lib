@@ -17,6 +17,11 @@ import (
 // the symbols it binds, which may be several tried in turn.
 var wrapsLine = regexp.MustCompile(`^Wraps (\w+)(?:, bound as (\w+)|, bound to the first of .+)?\.$`)
 
+// leadWrapsLine matches the lead the generator writes when the C
+// documentation has no brief for a function, "X wraps cX.". Since libgen
+// abe5f3f1 the symbols it binds follow in a Wraps paragraph of their own.
+var leadWrapsLine = regexp.MustCompile(`^(\w+) wraps \w+\.$`)
+
 // unlinkedCNames reports doc comments on exported declarations in the
 // generated files of dir that name a C function the package wraps without
 // linking it. Such prose points readers at a symbol they cannot call from Go
@@ -62,6 +67,9 @@ func unlinkedCNames(dir string) ([]string, error) {
 		for _, line := range strings.Split(cg.Text(), "\n") {
 			if wrapsLine.MatchString(line) {
 				continue
+			}
+			if m := leadWrapsLine.FindStringSubmatch(line); m != nil && m[1] == decl {
+				continue // the generated lead names what it wraps on purpose, as Wraps does
 			}
 			for _, m := range cname.FindAllStringSubmatch(line, -1) {
 				if m[2] == decl {
