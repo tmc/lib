@@ -333,7 +333,7 @@
           "-output",
           "${OUTPUT_DIR}"
         ],
-        "comparison": "Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept.",
+        "comparison": "Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate.",
         "cwd": "${CODEGEN_REPO}",
         "environment": {
           "GOWORK": "off",
@@ -354,7 +354,7 @@
           },
           {
             "path": "nvidia/cublaslt/enums.gen.go",
-            "sha256": "be342023401994a1a7685928d1a0041495fc448b9de7b28c86c7fa8dd370a16a"
+            "sha256": "9f4730fc3b557d8edcbd99310d9694f4bf150d46c666d4a703e1d6ac5f262149"
           },
           {
             "path": "nvidia/cublaslt/funcs.gen.go",
@@ -406,11 +406,11 @@
           },
           {
             "path": "nvidia/cublaslt/provenance.gen.go",
-            "sha256": "3e6b127bebb9b82c1e5aa573f4401349f747cec99b17280644383975e4f7086c"
+            "sha256": "443bb0a5e9eb8d162e62079ad608b0a94084c34fa2409ed55ed080ce609cf676"
           },
           {
             "path": "nvidia/cublaslt/provenance.json",
-            "sha256": "2f2536508f80be118310d7db67a906c4d214f9a6f5e7fd816df08b1d9d4f0e71"
+            "sha256": "d7fa1a0b1092acecbe11ffd4f8c7491d8ed90f6a6fed9b28ab0d10a034e7ae76"
           },
           {
             "path": "nvidia/cublaslt/result.gen.go",
@@ -428,25 +428,25 @@
         "toolchain": {
           "go": "go version go1.27.0 darwin/arm64"
         },
-        "source_state": "Generator identity restamped to clean tracked libgen sources at f2c7c990afdf7bce62d3d0d65b5eb4d26c7798cb.",
+        "source_state": "Generator identity restamped to clean tracked libgen sources at 467a54f6e57b82823551b9030aa1d65d38955f1c.",
         "duplicate_header_check": "Before generation, compare all five cuBLAS header names across the include path and reject differing copies. The headers list pins the directly read cublas/ and libcublas/ copies; the oracle includes one identical copy per name."
       },
       "header": {
         "path": "cublas/cublasLt.h",
         "repository": "headers",
-        "sha256": "e8d82298d0cd6223960a062c230d0d842c884d4a65dd79d592154ea318cb9af9"
+        "sha256": "95268583832b0da6daaa7a7fb2c4d6c560d15e5fe5ea77f3f4ff715125452ab4"
       },
-      "note": "The generator is cmd/cublaslt-survey. As with cublas, the survey had never set ffigen PlatformLoader, and it also never emitted callbacks.gen.go, so a regeneration would have dropped the Windows loader and the exported LoggerCallback type. Both were fixed in the generator before this regeneration was taken; callbacks.gen.go is now generated rather than carried from an old gen-nvidia run, which also repairs its garbled doc comment. The loader pins the Linux soname major. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept.",
+      "note": "The generator is cmd/cublaslt-survey. As with cublas, the survey had never set ffigen PlatformLoader, and it also never emitted callbacks.gen.go, so a regeneration would have dropped the Windows loader and the exported LoggerCallback type. Both were fixed in the generator before this regeneration was taken; callbacks.gen.go is now generated rather than carried from an old gen-nvidia run, which also repairs its garbled doc comment. The loader pins the Linux soname major. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate.",
       "package": "github.com/tmc/lib/nvidia/cublaslt",
       "repositories": {
         "codegen": {
-          "commit": "f2c7c990afdf7bce62d3d0d65b5eb4d26c7798cb",
-          "tree": "3148825b203e00ee071055f933b8510ebc2b67a3",
+          "commit": "467a54f6e57b82823551b9030aa1d65d38955f1c",
+          "tree": "9d193745a80d8d1a1dfa4a1dc69cac1c8ce2fbb3",
           "url": "https://github.com/tmc/libgen.git"
         },
         "headers": {
-          "commit": "206f45d8098104b5ec78fc715280cfda26088c38",
-          "tree": "f902671bd207cb3bdcc02dbe5c0f348ef8ddec72",
+          "commit": "9b11e6f91f5405fe5a0e5edd6efb6706a0a06f31",
+          "tree": "026a69180b15dc882b55cff94e6f1d73cba4393b",
           "url": "https://github.com/tmc/cuda-headers.git"
         }
       },
@@ -455,12 +455,12 @@
         {
           "path": "cublas/cublasLt.h",
           "repository": "headers",
-          "sha256": "e8d82298d0cd6223960a062c230d0d842c884d4a65dd79d592154ea318cb9af9"
+          "sha256": "95268583832b0da6daaa7a7fb2c4d6c560d15e5fe5ea77f3f4ff715125452ab4"
         },
         {
           "path": "cublas/cublas_api.h",
           "repository": "headers",
-          "sha256": "c1b432ebf9d61aedfac3230c456c7501f7925a2e5a8951172f47bb58d2e093a4"
+          "sha256": "1c98178eae8101e2e8d8d34c9a1c21aa1907d6f51de2e4de12086f34c3ad6c51"
         },
         {
           "path": "cuda_cccl/nv/detail/__preprocessor",
@@ -480,7 +480,7 @@
         {
           "path": "cuda_crt/crt/host_defines.h",
           "repository": "headers",
-          "sha256": "11b67879d28c09ee4b1aba1ebeeae7c62a0af7be8bcb6ffd499c34f10981e288"
+          "sha256": "263c17b5d4847692246c7002232a0269c9a111c9d50ad2cd3449baef58a6004b"
         },
         {
           "path": "cuda_cudart/builtin_types.h",
@@ -495,12 +495,12 @@
         {
           "path": "cuda_cudart/cuda_bf16.h",
           "repository": "headers",
-          "sha256": "f708c6dd9c3737a51def69029db5b1959a718efd7e1a757b444a7b571286eb8e"
+          "sha256": "a8fc49c08e74c10a72a06a44f907d1a9f6131bc1b6931624e3c26fc0fa5201e2"
         },
         {
           "path": "cuda_cudart/cuda_bf16.hpp",
           "repository": "headers",
-          "sha256": "b51e9983ddef78e46e518abf541785dcbd6889e6fb86c5303a82fd31cf143e9b"
+          "sha256": "b499390ae517f53aa17ecd148cf01ee434e85b6dd811a2311364da903e5f466f"
         },
         {
           "path": "cuda_cudart/cuda_device_runtime_api.h",
@@ -510,17 +510,17 @@
         {
           "path": "cuda_cudart/cuda_fp16.h",
           "repository": "headers",
-          "sha256": "31eca36c73566489c6f745d448c4ed93538b6099894effba2f687898f866e64a"
+          "sha256": "b0d4c4df187dcdfaf4dcb5de214c6b4577af08533ca5694e21d7fb1781bd7ee3"
         },
         {
           "path": "cuda_cudart/cuda_fp16.hpp",
           "repository": "headers",
-          "sha256": "016ce919f3c729be3ae2df385941dabc0a48b8861a75fe3fe880134914b9bbbb"
+          "sha256": "547c952293bb2144546fe2689b787f20ee5c7d8b380116cba3292200903a2ad6"
         },
         {
           "path": "cuda_cudart/cuda_runtime_api.h",
           "repository": "headers",
-          "sha256": "2c6732345e9662d91733f5e45fa9c76c955640ef02c4bf17ceb7f1bcc209d3de"
+          "sha256": "f342678b8b0946910724763f45c33539a496257eebd38065465db8ab0b0737e3"
         },
         {
           "path": "cuda_cudart/device_types.h",
@@ -530,7 +530,7 @@
         {
           "path": "cuda_cudart/driver_types.h",
           "repository": "headers",
-          "sha256": "601cc73210a046d029e25f189ade5d02004aaa6c045a5100be80b5d5e52b5e57"
+          "sha256": "ba262fae44f216b4e817c010af4dc294985a0ff2857a16f1d83fc015651818ca"
         },
         {
           "path": "cuda_cudart/library_types.h",
@@ -572,12 +572,12 @@
         {
           "path": "cublas/cublas_api.h",
           "repository": "headers",
-          "sha256": "c1b432ebf9d61aedfac3230c456c7501f7925a2e5a8951172f47bb58d2e093a4"
+          "sha256": "1c98178eae8101e2e8d8d34c9a1c21aa1907d6f51de2e4de12086f34c3ad6c51"
         },
         {
           "path": "libcublas/cublas_api.h",
           "repository": "headers",
-          "sha256": "c1b432ebf9d61aedfac3230c456c7501f7925a2e5a8951172f47bb58d2e093a4"
+          "sha256": "1c98178eae8101e2e8d8d34c9a1c21aa1907d6f51de2e4de12086f34c3ad6c51"
         },
         {
           "path": "cublas/cublas_v2.h",
@@ -602,12 +602,12 @@
         {
           "path": "cublas/cublasLt.h",
           "repository": "headers",
-          "sha256": "e8d82298d0cd6223960a062c230d0d842c884d4a65dd79d592154ea318cb9af9"
+          "sha256": "95268583832b0da6daaa7a7fb2c4d6c560d15e5fe5ea77f3f4ff715125452ab4"
         },
         {
           "path": "libcublas/cublasLt.h",
           "repository": "headers",
-          "sha256": "e8d82298d0cd6223960a062c230d0d842c884d4a65dd79d592154ea318cb9af9"
+          "sha256": "95268583832b0da6daaa7a7fb2c4d6c560d15e5fe5ea77f3f4ff715125452ab4"
         },
         {
           "path": "cublas/cublasXt.h",

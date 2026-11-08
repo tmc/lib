@@ -2560,6 +2560,7 @@ const (
 	MatmulDescEmulationDescriptor     MatmulDescAttributes = 38
 	MatmulDescAlphaBatchStride        MatmulDescAttributes = 39
 	MatmulDescBetaBatchStride         MatmulDescAttributes = 40
+	MatmulDescBatchInvarianceFlags    MatmulDescAttributes = 41
 )
 
 // String returns the constant name, or a numeric representation for unknown values.
@@ -2635,8 +2636,44 @@ func (e MatmulDescAttributes) String() string {
 		return "MatmulDescAlphaBatchStride"
 	case MatmulDescBetaBatchStride:
 		return "MatmulDescBetaBatchStride"
+	case MatmulDescBatchInvarianceFlags:
+		return "MatmulDescBatchInvarianceFlags"
 	}
 	return fmt.Sprintf("MatmulDescAttributes(%d)", e)
+}
+
+// MatmulBatchInvarianceFlags represents experimental: batch invariance flags.
+type MatmulBatchInvarianceFlags int32
+
+const (
+	BatchInvarianceDisabled MatmulBatchInvarianceFlags = 0x0
+	BatchInvarianceAlign2B  MatmulBatchInvarianceFlags = 0x1
+	BatchInvarianceAlign4B  MatmulBatchInvarianceFlags = 0x2
+	BatchInvarianceAlign8B  MatmulBatchInvarianceFlags = 0x3
+	BatchInvarianceAlign16B MatmulBatchInvarianceFlags = 0x4
+	BatchInvarianceAuto     MatmulBatchInvarianceFlags = 0x8
+	BatchInvarianceUnset    MatmulBatchInvarianceFlags = 0x8000
+)
+
+// String returns the constant name, or a numeric representation for unknown values.
+func (e MatmulBatchInvarianceFlags) String() string {
+	switch e {
+	case BatchInvarianceDisabled:
+		return "BatchInvarianceDisabled"
+	case BatchInvarianceAlign2B:
+		return "BatchInvarianceAlign2B"
+	case BatchInvarianceAlign4B:
+		return "BatchInvarianceAlign4B"
+	case BatchInvarianceAlign8B:
+		return "BatchInvarianceAlign8B"
+	case BatchInvarianceAlign16B:
+		return "BatchInvarianceAlign16B"
+	case BatchInvarianceAuto:
+		return "BatchInvarianceAuto"
+	case BatchInvarianceUnset:
+		return "BatchInvarianceUnset"
+	}
+	return fmt.Sprintf("MatmulBatchInvarianceFlags(%d)", e)
 }
 
 // MatrixTransformDescAttributes represents matrix transform descriptor attributes to define details of the operation.
