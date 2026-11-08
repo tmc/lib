@@ -27,18 +27,23 @@ func auditLaunchGeometry(cap *cudacapture.Capture, report *Report) {
 		return
 	}
 
-	smCount, smSrc, hasSMCount := determineSMCount(cap)
-	maxWarpsPerSM, maxBlocksPerSM, limitSrc, hasLimits := determineDeviceLimits(cap)
+	sms, hasSMCount := captureSMCount(cap)
+	smCount := sms.n
+	maxWarpsPerSM, maxBlocksPerSM, hasLimits := determineDeviceLimits(cap)
 
-	if !hasLimits && !hasSMCount && cap.Profile != nil && len(launches) > 0 {
-		report.Items = append(report.Items, Item{
-			Severity:                 SeverityContext,
-			Category:                 CategoryArchitecture,
-			EvidenceLevel:            EvidenceUnmeasured,
-			Finding:                  "Device architecture and SM count metadata are not recorded in this capture, and no local CUDA device is available; theoretical SM occupancy and SM grid starvation audits were skipped.",
-			ActionableRecommendation: "Record device provenance in the capture (e.g. capture-provenance.json) or run advise on a host equipped with the target GPU architecture.",
-			NextMeasurement:          "capture-provenance.json with device compute capability and SM count",
-		})
+	if cap.Profile != nil && len(launches) > 0 {
+		if !hasLimits {
+			report.Items = append(report.Items, skippedAuditItem(
+				unknownArchReason(parseArchFromCapture(cap))+"; advise does not query the local host's device, so the single-warp theoretical SM occupancy audit was skipped.",
+				"device compute capability supported by x/cudaoccupancy",
+			))
+		}
+		if !hasSMCount {
+			report.Items = append(report.Items, skippedAuditItem(
+				"Device SM count is not recorded in this capture and not implied by the device it names (an architecture alone does not imply one: its products differ); advise does not query the local host's device, so the SM grid starvation audit was skipped.",
+				"device SM count",
+			))
+		}
 	}
 
 	// 1. Underpopulated Thread Block / Single-Warp Warning (<= 32 threads)
@@ -73,12 +78,8 @@ func auditLaunchGeometry(cap *cudacapture.Capture, report *Report) {
 				}
 				seenSingleWarp[launch.Kernel] = true
 
-				provSuffix := ""
-				if limitSrc == sourceLiveDevice {
-					provSuffix = " (hardware limits inferred from local host device, not recorded in capture)"
-				}
-				finding := fmt.Sprintf("Single-warp thread blocks limit theoretical SM occupancy: kernel %q launched with %d block threads (<= 32) reaches %d%% theoretical occupancy with %d/%d resident warps/SM across %d blocks/SM%s",
-					launch.Kernel, launch.BlockThreads, occupancyPct, residentWarpsPerSM, maxWarpsPerSM, blocksPerSM, provSuffix)
+				finding := fmt.Sprintf("Single-warp thread blocks limit theoretical SM occupancy: kernel %q launched with %d block threads (<= 32) reaches %d%% theoretical occupancy with %d/%d resident warps/SM across %d blocks/SM",
+					launch.Kernel, launch.BlockThreads, occupancyPct, residentWarpsPerSM, maxWarpsPerSM, blocksPerSM)
 
 				report.Items = append(report.Items, Item{
 					rule:                     "single-warp",
@@ -169,25 +170,48 @@ func auditLaunchGeometry(cap *cudacapture.Capture, report *Report) {
 				}
 				parts = append(parts, fmt.Sprintf("%s (%d blocks, %d%% idle)", st.kernel, st.blocks, st.idlePct))
 			}
-			provSuffix := ""
-			if smSrc == sourceLiveDevice {
-				provSuffix = " (SM count inferred from local host device, not recorded in capture)"
-			}
 			loc := Location{}
 			if len(list) == 1 {
 				loc = Location{Kernel: list[0].kernel}
 			}
+			evidence := EvidenceObserved
+			if sms.datasheet {
+				evidence = EvidenceSuspected
+			}
 			report.Items = append(report.Items, Item{
 				Severity:      SeverityContext,
 				Category:      CategoryArchitecture,
-				EvidenceLevel: EvidenceObserved,
+				EvidenceLevel: evidence,
 				Location:      loc,
-				Finding: fmt.Sprintf("%d kernel(s) launched with fewer grid blocks than the GPU has SMs (%d SMs)%s: %s. Whether that is a shortfall depends on how much work there is; this capture does not record how the grids were chosen.",
-					len(list), smCount, provSuffix, strings.Join(parts, ", ")),
+				Finding: fmt.Sprintf("%d kernel(s) launched with fewer grid blocks than the GPU has SMs (%s): %s. Whether that is a shortfall depends on how much work there is; this capture does not record how the grids were chosen.",
+					len(list), sms.describe(), strings.Join(parts, ", ")),
 				ActionableRecommendation: "Compare achieved occupancy against these grids before changing any of them. A grid smaller than the SM count is a fact about the launch, not a defect: it is a problem only where there is more work available than the grid exposes.",
 				NextMeasurement:          "sm__warps_active.avg.pct_of_peak_sustained_active per kernel, against the grid sizes above",
 			})
 		}
+	}
+}
+
+// unknownArchReason says why the capture's architecture gives no occupancy
+// limits: either the capture records none, or it records one that
+// x/cudaoccupancy does not describe.
+func unknownArchReason(arch string) string {
+	if arch == "" {
+		return "Device architecture is not recorded in this capture"
+	}
+	return fmt.Sprintf("Device architecture %q is recorded in this capture but is not in the occupancy table", arch)
+}
+
+// skippedAuditItem discloses a geometry audit that could not run because the
+// capture lacks the device fact it needs.
+func skippedAuditItem(finding, fact string) Item {
+	return Item{
+		Severity:                 SeverityContext,
+		Category:                 CategoryArchitecture,
+		EvidenceLevel:            EvidenceUnmeasured,
+		Finding:                  finding,
+		ActionableRecommendation: "Record device provenance in the capture (e.g. capture-provenance.json with compute capability and SM count) and re-run advise.",
+		NextMeasurement:          "capture-provenance.json with " + fact,
 	}
 }
 
@@ -253,8 +277,7 @@ func worstKernel(stats map[string]*underSubscribedStat) (string, uint64) {
 // auditUnderSubscribedLaunches reports launches whose total thread count cannot
 // occupy the device: single-threaded launches, and launches that cannot supply
 // one warp per SM. The per-SM rule needs the device SM count; when the capture
-// does not record it and no local device answers, only the single-thread rule
-// runs and the finding says so.
+// does not record it, only the single-thread rule runs and the finding says so.
 func auditUnderSubscribedLaunches(cap *cudacapture.Capture, report *Report) {
 	if cap == nil {
 		return
@@ -264,7 +287,7 @@ func auditUnderSubscribedLaunches(cap *cudacapture.Capture, report *Report) {
 		return
 	}
 
-	smCount, smSrc, hasSMCount := determineSMCount(cap)
+	smCount, hasSMCount := determineSMCount(cap)
 	warpPerSMThreads := 0
 	if hasSMCount {
 		warpPerSMThreads = smCount * warpSize
@@ -319,7 +342,7 @@ func auditUnderSubscribedLaunches(cap *cudacapture.Capture, report *Report) {
 		finding := fmt.Sprintf("Single-threaded kernel launches leave the device idle: %d of %d captured launches (%.1f%%) ran one thread (grid 1 x block 1), consuming %.2f ms of device time; worst offenders: %s",
 			singleCount, geometryLaunches, float64(singleCount)*100.0/float64(geometryLaunches), float64(singleNs)/1e6, formatUnderSubscribed(single))
 		if !hasSMCount {
-			finding += " (device SM count is not recorded in this capture and no local CUDA device answered, so the one-warp-per-SM rule was skipped)"
+			finding += " (device SM count is not recorded in this capture and advise does not query the local device, so the one-warp-per-SM rule was skipped)"
 		}
 		kernel, _ := worstKernel(single)
 		report.Items = append(report.Items, Item{
@@ -337,10 +360,6 @@ func auditUnderSubscribedLaunches(cap *cudacapture.Capture, report *Report) {
 	}
 
 	if subWarpCount > 0 {
-		provSuffix := ""
-		if smSrc == sourceLiveDevice {
-			provSuffix = " (SM count inferred from local host device, not recorded in capture)"
-		}
 		kernel, _ := worstKernel(subWarp)
 		report.Items = append(report.Items, Item{
 			Severity:        SeverityCost,
@@ -350,8 +369,8 @@ func auditUnderSubscribedLaunches(cap *cudacapture.Capture, report *Report) {
 			Location: Location{
 				Kernel: kernel,
 			},
-			Finding: fmt.Sprintf("Launch geometry cannot fill one warp per SM: %d of %d captured launches (%.1f%%) ran fewer than %d total threads (%d SMs x %d threads per warp), consuming %.2f ms of device time; worst offenders: %s%s",
-				subWarpCount, geometryLaunches, float64(subWarpCount)*100.0/float64(geometryLaunches), warpPerSMThreads, smCount, warpSize, float64(subWarpNs)/1e6, formatUnderSubscribed(subWarp), provSuffix),
+			Finding: fmt.Sprintf("Launch geometry cannot fill one warp per SM: %d of %d captured launches (%.1f%%) ran fewer than %d total threads (%d SMs x %d threads per warp), consuming %.2f ms of device time; worst offenders: %s",
+				subWarpCount, geometryLaunches, float64(subWarpCount)*100.0/float64(geometryLaunches), warpPerSMThreads, smCount, warpSize, float64(subWarpNs)/1e6, formatUnderSubscribed(subWarp)),
 			ActionableRecommendation: fmt.Sprintf("Grow the grid so at least one warp is resident per SM (>= %d total threads), or batch the independent launches of this kernel into a single dispatch.", warpPerSMThreads),
 			NextMeasurement:          "A/B wall-clock timing with increased grid size",
 		})

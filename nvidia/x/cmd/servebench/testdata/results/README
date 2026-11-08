@@ -1,0 +1,49 @@
+servebench results: examples/llama-infer vs vLLM on one NVIDIA L4
+
+Host:     lib-nccl-2xl4-20261106 (GCE us-west1-a), 2x NVIDIA L4 24GB,
+          driver 580.178.04, CUDA 12.9 at /usr/local/cuda; GPU 0 measured,
+          SM clock 2040/2040 MHz at record time
+Date:     2026-11-07 UTC (2026-11-06 local)
+Model:    unsloth/Llama-3.2-1B-Instruct rev 5a8abab4a5d6f164389b1079fb721cfab8d7126c
+          (ungated mirror of meta-llama/Llama-3.2-1B-Instruct, which is gated)
+Ours:     examples/llama-infer at 6025b4208 plus the uncommitted linux
+          build fix in this tree, -serve, -max-seq-len 2048
+vLLM:     0.33.0 (PyPI, torch 2.14.0+cu130), V1 engine, CUDA graphs,
+          prefix caching on, --max-model-len 2048 --gpu-memory-utilization 0.85
+Workload: servebench run -api completions -n 64 -warmup 4 -concurrency 1,4,16
+          -prompt-len uniform:200:400 -output-len 128 -seed 1 -ignore-eos
+          (sha256 16aa9ccfe820...; every point sent the same prompts,
+          before servebench drew a prompt set per point)
+
+Each arm runs under gpu-lock through arm.sh: start the engine on GPU 0,
+wait for /v1/models, run servebench, stop the engine. queue.sh queues the
+arms in ABBA order. In the arm logs that were read (vllm-1, ours-f32-1),
+nvidia-smi listed no compute processes on either GPU before the engine
+started, and servebench printed no CONTENDED line for vllm-1.
+
+The record JSONs were written on the VM, in
+~/tmp/lib-wt-llama-megakernel/20261106-bench/results/, and a power loss
+stopped the VM before they were copied here. The numbers below are
+servebench's own summary lines, read from the arm logs at the time.
+
+vllm-1 (bf16) valid, not contended
+  c=1  ok=64/64 out_tok/s=95.4   ttft_p50=24.5ms ttft_p99=28.1ms tpot_p50=10.37ms e2e_p50=1342.8ms
+  c=4  ok=64/64 out_tok/s=364.7  ttft_p50=32.9ms ttft_p99=37.9ms tpot_p50=10.79ms e2e_p50=1403.7ms
+  c=16 ok=64/64 out_tok/s=1353.4 ttft_p50=51.5ms ttft_p99=61.7ms tpot_p50=11.49ms e2e_p50=1509.5ms
+
+ours-bf16-1 (bf16) INVALID at every point: 64 of 64 requests failed
+  Every stream ended without [DONE]. In bf16 (and f16) prefill,
+  gpu_matrix_cuda.go hands a half-precision WeightSlice to a cuBLASLt plan
+  built for R32F matrices, which reads twice the weight's bytes and faults
+  (CUBLAS_STATUS_EXECUTION_FAILED, then CUDA_ERROR_ILLEGAL_ADDRESS). The
+  tree now refuses that call with an error instead of faulting, and
+  api_openai.go drops the error from the stream with no error event.
+
+ours-f32-1 (f32) only the first point was read before the power loss
+  c=1  ok=64/64 out_tok/s=14.2   ttft_p50=2025.3ms ttft_p99=3199.8ms tpot_p50=55.01ms e2e_p50=9011.7ms
+
+The bf16 vLLM record and the f32 llama-infer record differ in dtype, so
+servebench compare refuses to put them in one table. The f32 vLLM arms
+(vllm-f32-1, vllm-f32-2) and ours-f32-2 were queued and may have finished
+before the power loss; their JSONs, if present, are in the VM directory
+above.

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
+	"github.com/tmc/lib/nvidia/x/cudakernel"
 )
 
 // Policy defines an observational policy evaluator.
@@ -151,7 +152,7 @@ func (e *Evaluator) Evaluate(ctx context.Context, pol Policy, in Input) (Snapsho
 		isStale = true
 		staleReason = "input timestamp moved backwards"
 	}
-	if e.source != nil && (e.source.DeviceID != in.Provenance.DeviceID || e.source.DriverVersion != in.Provenance.DriverVersion || e.source.KernelModule != in.Provenance.KernelModule) {
+	if e.source != nil && (!sameSource(*e.source, in.Provenance)) {
 		return Snapshot{}, errors.New("cudashadow: input source changed; use a new evaluator")
 	}
 
@@ -194,6 +195,9 @@ func (e *Evaluator) Evaluate(ctx context.Context, pol Policy, in Input) (Snapsho
 		e.storeSnapshotLocked(snap)
 		return snap, fmt.Errorf("cudashadow evaluate: %w", err)
 	}
+
+	// Detach the decision from policy-owned storage before returning it.
+	dec.Parameters = maps.Clone(dec.Parameters)
 
 	// Update sequence tracker
 	if in.Provenance.Sequence > 0 {
@@ -270,11 +274,17 @@ func (e *Evaluator) RecordOutcome(snapshotID string, outcome ObservedOutcome) er
 
 	for i := range e.snapshots {
 		if e.snapshots[i].ID == snapshotID {
+			if e.snapshots[i].Provenance.Kind == "artifact_description" && !outcome.LatencyUnavailable {
+				return errors.New("cudashadow: artifact completion latency unavailable")
+			}
 			if e.snapshots[i].ObservedOutcome != nil {
 				return errors.New("cudashadow: outcome already recorded")
 			}
 			if outcome.TimestampNano < e.snapshots[i].Provenance.TimestampNano {
 				return errors.New("cudashadow: outcome precedes input")
+			}
+			if e.snapshots[i].Status != StatusValid {
+				return errors.New("cudashadow: outcome requires valid snapshot")
 			}
 			outcome.Details = maps.Clone(outcome.Details)
 			e.snapshots[i].ObservedOutcome = &outcome
@@ -286,9 +296,21 @@ func (e *Evaluator) RecordOutcome(snapshotID string, outcome ObservedOutcome) er
 
 // Replay re-evaluates a sequence of recorded snapshots against the policy,
 // asserting deterministic reproduction of decisions.
+//
+// Like WriteHistory, Replay refuses a history with more than 4096 snapshots,
+// an invalid snapshot, or a compact encoding over 16 MiB before it copies any
+// snapshot or calls the policy. Because every snapshot is validated first,
+// an invalid snapshot is reported ahead of a cancellation, policy identity
+// mismatch, ordering error or evaluation failure at any step.
+// A policy error takes precedence over cancellation during that call. If the
+// policy succeeds, cancellation is checked before accepting its decision.
+// Returned snapshots are independent of both history and policy result maps.
 func (e *Evaluator) Replay(ctx context.Context, pol Policy, history []Snapshot) ([]Snapshot, error) {
 	if pol == nil || reflect.ValueOf(pol).Kind() == reflect.Pointer && reflect.ValueOf(pol).IsNil() {
 		return nil, errors.New("cudashadow replay: policy cannot be nil")
+	}
+	if _, _, err := checkHistory(history, "cudashadow replay step"); err != nil {
+		return nil, err
 	}
 	replayed := make([]Snapshot, 0, len(history))
 	var lastSequence uint64
@@ -302,15 +324,12 @@ func (e *Evaluator) Replay(ctx context.Context, pol Policy, history []Snapshot) 
 		if !reflect.DeepEqual(pol.Info(), snap.Policy) {
 			return nil, fmt.Errorf("cudashadow replay step %d: policy identity mismatch", i)
 		}
-		if err := snap.Validate(); err != nil {
-			return nil, fmt.Errorf("cudashadow replay step %d: %w", i, err)
-		}
 		if snap.Status == StatusValid && snap.Provenance.Sequence > 0 && lastSequence > 0 && snap.Provenance.Sequence <= lastSequence {
 			return nil, errors.New("cudashadow replay: sequence disorder")
 		}
 		// Re-evaluate input if original status was valid
 		if snap.Status == StatusValid {
-			if previous != nil && (previous.DeviceID != snap.Provenance.DeviceID || previous.DriverVersion != snap.Provenance.DriverVersion || previous.KernelModule != snap.Provenance.KernelModule || previous.TimestampNano > snap.Provenance.TimestampNano) {
+			if previous != nil && (!sameSource(*previous, snap.Provenance) || previous.TimestampNano > snap.Provenance.TimestampNano) {
 				return nil, errors.New("cudashadow replay: source change or timestamp disorder")
 			}
 			current := snap.Provenance
@@ -319,6 +338,9 @@ func (e *Evaluator) Replay(ctx context.Context, pol Policy, history []Snapshot) 
 				lastSequence = snap.Provenance.Sequence
 			}
 			dec, err := pol.Evaluate(ctx, cloneInput(snap.Input))
+			if err == nil {
+				err = ctx.Err()
+			}
 			if err != nil {
 				return nil, fmt.Errorf("cudashadow replay step %d (id %s): evaluation failed: %w", i, snap.ID, err)
 			}
@@ -330,12 +352,10 @@ func (e *Evaluator) Replay(ctx context.Context, pol Policy, history []Snapshot) 
 				return nil, fmt.Errorf("cudashadow replay step %d (id %s): parameter mismatch: recorded %v, got %v",
 					i, snap.ID, snap.Decision.Parameters, dec.Parameters)
 			}
-			snapCopy := snap
-			snapCopy.Decision = dec
-			replayed = append(replayed, snapCopy)
+			replayed = append(replayed, cloneSnapshot(snap))
 		} else {
 			// Retain non-valid snapshot as recorded
-			replayed = append(replayed, snap)
+			replayed = append(replayed, cloneSnapshot(snap))
 		}
 	}
 
@@ -357,6 +377,15 @@ func cloneInput(in Input) Input {
 	}
 	if in.PTX != nil {
 		v := *in.PTX
+		if v.Geometry != nil {
+			g := *v.Geometry
+			v.Geometry = &g
+		}
+		if v.Schema != nil {
+			schema := *v.Schema
+			schema.Params = append([]cudakernel.Param(nil), schema.Params...)
+			v.Schema = &schema
+		}
 		in.PTX = &v
 	}
 	return in
@@ -371,4 +400,8 @@ func cloneSnapshot(s Snapshot) Snapshot {
 		s.ObservedOutcome = &v
 	}
 	return s
+}
+
+func sameSource(a, b Provenance) bool {
+	return a.Kind == b.Kind && a.Source == b.Source && a.DeviceID == b.DeviceID && a.DriverVersion == b.DriverVersion && a.KernelModule == b.KernelModule
 }

@@ -1,0 +1,90 @@
+# Two engines on the same traffic compare; the slower one has ratio > 1.
+exec chmod +x smi
+exec servebench run -url $FAKE/s/ttft=20ms,itl=5ms -engine fast -engine-version 1 -model m -dtype bf16 -nvidia-smi $WORK/smi -n 6 -warmup 0 -concurrency 1,2 -output-len 6 -o fast.json
+exec servebench run -url $FAKE/s/ttft=80ms,itl=20ms -engine slow -engine-version 2 -model m -dtype bf16 -nvidia-smi $WORK/smi -n 6 -warmup 0 -concurrency 1,2 -output-len 6 -o slow.json
+exec servebench compare fast.json slow.json
+stdout '^A: fast 1 commit - \(1 runs\)$'
+stdout '^B: slow 2 commit - \(1 runs\)$'
+stdout '^concurrency 1$'
+stdout '^concurrency 2$'
+stdout 'requests ok/sent +6/6 +6/6'
+stdout 'output tokens +36 +36 +1.000'
+stdout 'ttft p50 +2[0-9]\.[0-9] +[89][0-9]\.[0-9] +[3-5]\.[0-9]+'
+! stdout CONTENDED
+
+# The record from GET /version is kept.
+grep 'fake-1' fast.json
+
+# Repeats of one engine pool; repeats of two engines do not. Pooled sides
+# pair when they hold the same -repeat values, in any order.
+exec servebench run -url $FAKE/s/ttft=20ms,itl=5ms -engine fast -engine-version 1 -model m -dtype bf16 -nvidia-smi $WORK/smi -n 6 -warmup 0 -concurrency 1,2 -output-len 6 -repeat 1 -o fast2.json
+exec servebench run -url $FAKE/s/ttft=80ms,itl=20ms -engine slow -engine-version 2 -model m -dtype bf16 -nvidia-smi $WORK/smi -n 6 -warmup 0 -concurrency 1,2 -output-len 6 -repeat 1 -o slow2.json
+exec servebench compare fast.json,fast2.json slow2.json,slow.json
+stdout '^A: fast 1 commit - \(2 runs\)$'
+stdout '^repeats A 0,1 B 1,0$'
+stdout 'requests ok/sent +12/12 +12/12'
+stdout 'per run'
+exec servebench compare fast2.json slow2.json
+! exec servebench compare fast.json,fast2.json slow.json
+stderr 'concurrency 1: prompt sets do not pair: A sent \[[0-9a-f]{12} [0-9a-f]{12}\], B sent \[[0-9a-f]{12}\]'
+! exec servebench compare fast.json slow2.json
+stderr 'prompt sets do not pair.*same -repeat values \(A 0, B 1\)'
+! exec servebench compare fast.json,fast.json slow.json,slow2.json
+stderr 'prompt sets do not pair'
+
+# A record without prompt-set hashes predates per-point prompt sets.
+exec sed 's/"prompt_set_sha256": "[0-9a-f]*"/"prompt_set_sha256": ""/' slow.json
+cp stdout old.json
+! exec servebench compare fast.json old.json
+stderr 'old.json: concurrency 1 has no prompt set hash; the record predates per-point prompt sets, rerun it'
+! exec servebench compare fast.json,slow.json slow.json
+stderr 'one side holds repeats of one engine'
+
+# Different traffic, model or dtype is refused.
+exec servebench run -url $FAKE/s/ttft=20ms,itl=5ms -engine x -seed 2 -model m -dtype bf16 -nvidia-smi $WORK/smi -n 6 -warmup 0 -concurrency 1,2 -output-len 6 -o seed2.json
+! exec servebench compare fast.json seed2.json
+stderr 'workload hash differs'
+exec servebench run -url $FAKE/s/ttft=20ms,itl=5ms -engine x -model m -dtype fp16 -nvidia-smi $WORK/smi -n 6 -warmup 0 -concurrency 1,2 -output-len 6 -o fp16.json
+! exec servebench compare fast.json fp16.json
+stderr 'dtype differs: bf16 vs fp16'
+exec servebench run -url $FAKE/s/ttft=20ms,itl=5ms -engine x -model m -dtype bf16 -nvidia-smi $WORK/smi -n 6 -warmup 0 -concurrency 1 -output-len 6 -o c1.json
+! exec servebench compare fast.json c1.json
+stderr 'concurrency differs'
+
+# The model name sent in requests is not part of the traffic.
+exec servebench run -url $FAKE/s/ttft=20ms,itl=5ms -engine x -model m -served-model other -dtype bf16 -nvidia-smi $WORK/smi -n 6 -warmup 0 -concurrency 1,2 -output-len 6 -o served.json
+exec servebench compare fast.json served.json
+
+# A foreign process on the measured GPU marks the record contended, and
+# compare refuses it unless asked, then labels the table.
+cp apps-busy apps
+exec servebench run -url $FAKE/s/ttft=20ms,itl=5ms -engine busy -model m -dtype bf16 -nvidia-smi $WORK/smi -n 6 -warmup 0 -concurrency 1,2 -output-len 6 -o busy.json
+stdout 'CONTENDED: 777:python'
+! exec servebench compare fast.json busy.json
+stderr 'contended records .*busy.json'
+exec servebench compare -allow-contended fast.json busy.json
+stdout '^CONTENDED: busy.json$'
+
+# The engine's own process, and processes on other GPUs, do not count.
+cp apps-engine apps
+exec servebench run -url $FAKE/s/ttft=20ms,itl=5ms -engine mine -engine-pid 4242 -model m -dtype bf16 -nvidia-smi $WORK/smi -n 6 -warmup 0 -concurrency 1,2 -output-len 6 -o mine.json
+! stdout CONTENDED
+grep '"engine": true' mine.json
+exec servebench compare fast.json mine.json
+
+# Without -engine-pid the engine's process cannot be told apart.
+exec servebench run -url $FAKE/s/ttft=20ms,itl=5ms -engine anon -model m -dtype bf16 -nvidia-smi $WORK/smi -n 6 -warmup 0 -concurrency 1,2 -output-len 6 -o anon.json
+stdout 'CONTENDED: 4242:engine'
+grep '"unattributed": true' anon.json
+
+-- smi --
+#!/bin/sh
+case "$*" in
+*query-gpu*) echo 'GPU-aaaa, NVIDIA L4, 580.1, 23034, 2040, 2040, 6250, 72.00, P0' ;;
+*compute-apps*) cat "$(dirname "$0")/apps" 2>/dev/null || true ;;
+esac
+-- apps-busy --
+777, python, GPU-aaaa, 1200
+-- apps-engine --
+4242, engine, GPU-aaaa, 9000
+888, other-gpu-job, GPU-bbbb, 5000

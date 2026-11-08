@@ -1,4 +1,5 @@
-// Package ncclinspector reads bounded NCCL Inspector v4.1 JSON Lines and attributes collective stalls.
+// Package ncclinspector reads bounded NCCL Inspector v4.1 JSON Lines and
+// attributes collective stalls.
 //
 // It distinguishes collective, point-to-point and dump-statistics records.
 // Communicator, rank, process and operation sequence identity are retained;
@@ -20,6 +21,25 @@
 // on Linux and Darwin. Callers own polling, cancellation and append coordination.
 // Finite Read continues to refuse incomplete captures.
 //
-// Text, Prometheus, OTLP and other format versions are not supported.
-// Official source and example provenance is in testdata/README.md.
+// Two other inputs bind to Inspector records. [ReadProfilerTrace] reads the
+// v7 Chrome trace JSON of the NCCL example profiler for a caller-selected
+// [ProfilerProfile], and [BindProfiler] joins it to one [Record].
+// [ReadProgressSnapshots] reads the [ProgressSchema] sidecar written by the
+// task-owned monitor patch in testdata, which stock NCCL does not emit, and
+// [SummarizeProgress] joins it to one [Record]. [NewClockTransform] and
+// [ComposeClockTransforms] model caller-supplied clock calibrations; they do
+// not measure them.
+//
+// [DecodeOTLPMetrics] decodes the Inspector's OTLP/HTTP metrics export
+// (NCCL_INSPECTOR_OTEL_EXPORT=1), which is JSON, not protobuf, into
+// [OTLPPoint] values; unknown metrics and attributes are kept.
+// [OTLPHandler] receives those exports at POST /v1/metrics. The export
+// carries no rank, and its aggregated mode carries no operation counts; set
+// NCCL_INSPECTOR_OTEL_VERBOSE=1 for per-operation points with sequence
+// numbers. A process exports OTLP or JSON Lines, not both.
+//
+// Text and Prometheus output, and Inspector format versions other than
+// v4.1, are not supported. Inspector fixture provenance, for JSON Lines and
+// OTLP, is in testdata/README.md; profiler provenance is in
+// PROFILER-PROVENANCE.md.
 package ncclinspector

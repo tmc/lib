@@ -1,0 +1,36 @@
+# regex op -- first match wins, matched against cudaprof's kernel key
+# (demangled, no parameters, no template arguments).
+#
+# GEMMs are one op here: kernel names do not say which projection a GEMM
+# is (one cuBLAS gemv kernel serves all five in ours and vLLM). cudaprof delta
+# splits op gemm into gemm_qkv, gemm_o, gemm_gate_up, gemm_down and lm_head
+# by position in the layer. Attention kernels serve both phases in vLLM and
+# SGLang; cudaprof delta names attention by the step it ran in.
+
+# ours (examples/llama-infer)
+^ServePrefillAttention$                       attention_prefill
+^ServeAttention(4|8|Combine)?$               attention_decode
+^ServeRoPEStore$                              rope
+^ServeRMSNorm$                                rmsnorm
+^ServeSwiGLU$                                 swiglu_act
+^ServeArgmax$                                 sampling
+^ServeEmbed$                                  embedding
+
+# vLLM 0.33.0 (torch.compile Triton fusions, vllm_flash_attn) and SGLang
+embedding                                     embedding
+rms_norm|rmsnorm|RMSNorm                      rmsnorm
+silu|SiluAndMul|act_and_mul                   swiglu_act
+flash_fwd|BatchPrefill|BatchDecode|MergeState|fmha|attention   attention_decode
+reshape_and_cache|store_kvcache|set_kv_buffer  kv_write
+rotary|rope|RoPE|index_select_mul_split       rope
+sample|_bias_kernel|_temperature|_min_p|_penalties|TopK|topk|argmax|softcap|^at::native::reduce_kernel$   sampling
+
+# SGLang 0.5.23 (flashinfer, sgl-kernel). In vLLM indexSelectSmallIndex is the
+# gather of the rows that feed lm_head, a few microseconds per step, not the
+# embedding (vLLM fuses that into a Triton kernel).
+indexSelectSmallIndex|vectorized_gather_kernel   embedding
+
+gemv|gemm|cutlass|splitKreduce|nvjet|cublas   gemm
+
+# No catch-all: cudaprof reports what is left as (unmatched), and cudaprof delta
+# reports it as op other.

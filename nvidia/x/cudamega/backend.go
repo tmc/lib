@@ -1,6 +1,7 @@
 package cudamega
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/tmc/lib/nvidia/x/cudataskgraph"
@@ -77,7 +78,7 @@ func (f Fence) String() string {
 // persistent worker needs.
 //
 // The set is deliberately the smallest one that expresses the worker and no
-// smaller. Six of the methods are the synchronization primitives the model
+// smaller. The methods include the synchronization primitives the model
 // rests on:
 //
 //   - [Backend.Barrier] is the workgroup barrier, over the threads of one
@@ -89,8 +90,10 @@ func (f Fence) String() string {
 //     CTA scope a backend may serve it with a workgroup-scoped barrier
 //     primitive -- an mbarrier on CUDA -- which is why the optional seventh
 //     primitive is a quality of this method rather than a method of its own.
-//   - [Backend.NextRound] is where a worker with nothing ready waits. It is
-//     the only method that may wait at all.
+//   - [Backend.Entry] joins the initial completion checks of all workers,
+//     before any producer can publish, using separate startup state.
+//   - [Backend.NextRound] is where a worker with nothing ready waits after
+//     entry. Both waits are bounded.
 //   - [Backend.Residency] is the residency query.
 //   - [Backend.ForwardProgress] is the co-residency guarantee, which is the
 //     actual boundary. See [ForwardProgress].
@@ -130,6 +133,11 @@ type Backend interface {
 	// generated worker's entry makes: a geometry that is not the one the
 	// program was built for, or an empty extent.
 	Begin(p *Program) error
+
+	// Entry checks the initially zero completion words and joins every worker
+	// before any task may publish. Startup state is fresh for each invocation.
+	// The wait is bounded and requires the declared forward-progress admission.
+	Entry() error
 
 	// BeginSelection opens the worker's selection loop and takes stock of the
 	// tasks this worker owns. A rendering backend emits the loop; a
@@ -181,10 +189,10 @@ type Backend interface {
 	Fence(i, dep int, s cudataskgraph.Scope, k Fence) error
 
 	// Compute applies step i's operation to this worker's share of the
-	// step's elements, reading from step src's output or, when src is
-	// negative, from the program input. The share is taken over the step's
-	// owning CTA range, not over the grid.
-	Compute(i, src int, op Operation) error
+	// step's elements. sources lists data operands in Body order, independently
+	// of ordering-only dependencies; a negative source denotes the input.
+	// The share is taken over the step's owning CTA range, not over the grid.
+	Compute(i int, sources []int, op Operation) error
 
 	// Publish increments step i's completion word with a device-scope atomic
 	// add, once per worker.
@@ -194,7 +202,7 @@ type Backend interface {
 	EndTask(i int) error
 
 	// NextRound ends one pass over the worker's owned tasks and reports
-	// whether another is needed. It is the only method that waits, and a
+	// whether another is needed. After Entry it is the only wait, and a
 	// worker reaches it only having declined every task it owns, so what it
 	// waits for is another worker's publication and never its own.
 	NextRound() (bool, error)
@@ -253,6 +261,8 @@ type Program struct {
 	// What the generated worker's prologue needs, decided once here because
 	// it is a property of the program and not of any backend.
 	needSpin, needBarrier, needPhase bool
+	// bound means the program has explicit operands, extents or a caller body.
+	bound bool
 }
 
 // NewProgram binds a graph and its operations to a grid and a target.
@@ -265,6 +275,9 @@ type Program struct {
 //
 // Unsupported, reported rather than approximated:
 //
+//   - Every target below the emitter floor, sm_80. Device and system
+//     ordering primitives predate this floor, but the emitted worker is only
+//     supported from sm_80 onward.
 //   - [cudataskgraph.ScopeCluster]. Below sm_90 the target has no
 //     barrier.cluster to order one with. At sm_90 and above it needs the
 //     distributed shared memory and participation contract lane 09 owns, and
@@ -272,13 +285,21 @@ type Program struct {
 //     Both refuse; they refuse for different reasons, and the message says
 //     which, because only the second one lane 09 can lift.
 //   - [cudataskgraph.ScopeCTA] below sm_80, which has no mbarrier.
+//   - A CTA-scope producer with a non-CTA consumer. Its mbarrier publication
+//     cannot be replaced with a wider release, even in a one-CTA grid.
 //   - Either end of a dependency edge at CTA scope in a multi-CTA grid. An
 //     mbarrier in one CTA's shared memory orders that CTA only, so it can
 //     neither publish to another CTA nor observe what another CTA published.
 //     The producer's end is refused as well as the consumer's: a CTA-scope
 //     release publishes a completion word that a CTA in another block will
 //     read, and that is the same defect seen from the other side.
+//   - A task whose data inputs or extent the worker cannot execute. See
+//     [ErrUnsupportedInputs].
 func NewProgram(g cudataskgraph.Graph, operations map[string]Operation, grid Grid, target Target) (*Program, error) {
+	return newProgram(g, operations, grid, target, false)
+}
+
+func newProgram(g cudataskgraph.Graph, operations map[string]Operation, grid Grid, target Target, typed bool) (*Program, error) {
 	tasks := g.Tasks()
 	if len(tasks) == 0 || len(tasks) > 1024 || len(operations) != len(tasks) {
 		return nil, fmt.Errorf("finite program requires 1..1024 operations matching its tasks")
@@ -286,7 +307,13 @@ func NewProgram(g cudataskgraph.Graph, operations map[string]Operation, grid Gri
 	if err := grid.Validate(); err != nil {
 		return nil, err
 	}
+	if grid.MaxElements == 0 {
+		return nil, fmt.Errorf("program requires a nonzero maximum element extent")
+	}
 	if _, _, _, err := target.Capability(); err != nil {
+		return nil, err
+	}
+	if err := validateTypedMoE(tasks, operations, grid); err != nil {
 		return nil, err
 	}
 	dependedOn := make(map[string]bool, len(tasks))
@@ -321,8 +348,34 @@ func NewProgram(g cudataskgraph.Graph, operations map[string]Operation, grid Gri
 	indices := make(map[string]int, len(tasks))
 	for i, t := range tasks {
 		op, ok := operations[t.ID]
-		if !ok || op.Kind != Add && op.Kind != Multiply {
+		if !ok || op.Body == nil && op.Kind != Add && op.Kind != Multiply && op.typedMoE == nil && !(typed && op.Kind == MoEGateUp && op.moe != nil) {
 			return nil, fmt.Errorf("task %q has no supported operation", t.ID)
+		}
+		if op.Body != nil && (op.Kind != 0 || op.Scalar != 0 || op.Body.Inputs() < 1 || op.Body.Inputs() > 1024) {
+			return nil, fmt.Errorf("task %q has an invalid or ambiguous body", t.ID)
+		}
+		if op.typedMoE == nil {
+			inputs := len(t.Inputs)
+			if inputs == 0 {
+				inputs = 1 // An undeclared data binding follows the graph's documented default.
+			}
+			if inputs != operationInputs(op) {
+				return nil, fmt.Errorf("task %q has %d operands, body requires %d: %w", t.ID, inputs, operationInputs(op), ErrUnsupportedInputs)
+			}
+		}
+		if t.Extent > uint64(^uint32(0)) || t.Extent > uint64(grid.MaxElements) {
+			return nil, fmt.Errorf("task %q extent exceeds the declared worker bound: %w", t.ID, ErrUnsupportedInputs)
+		}
+		p.bound = p.bound || len(t.Inputs) != 0 || t.Extent != 0 || op.Body != nil
+		if op.moe != nil {
+			if !typed || op.Kind != MoEGateUp || len(tasks) > 2 || len(t.Deps) != 0 || grid.CTAs != uint32(len(tasks)) || grid.ThreadsPerCTA != 32 || t.Scope != cudataskgraph.ScopeDevice || len(tasks) == 2 && grid.Policy != CountedPolicy {
+				return nil, fmt.Errorf("typed weight payload requires one or two independent device-scope tasks with one 32-thread CTA each")
+			}
+			if err := op.moe.validate(); err != nil {
+				return nil, err
+			}
+			value := *op.moe
+			op.moe = &value
 		}
 		if err := supportsScope(target, t.Scope); err != nil {
 			return nil, fmt.Errorf("task %q: %w", t.ID, err)
@@ -341,12 +394,11 @@ func NewProgram(g cudataskgraph.Graph, operations map[string]Operation, grid Gri
 			if !ok {
 				return nil, fmt.Errorf("task %q precedes dependency %q", t.ID, d)
 			}
-			// The edge is ordered at the higher of the two scopes it
-			// joins. It needs no admissibility check of its own: the
-			// higher of two scopes is one of them, and each end is
-			// refused above if this target cannot order it. The same
-			// argument covers release[i], which is a max over this
-			// task's scope and its consumers'.
+			if byID[d].Scope == cudataskgraph.ScopeCTA && t.Scope != cudataskgraph.ScopeCTA {
+				return nil, fmt.Errorf("task %q at CTA scope has non-CTA consumer %q; an mbarrier cannot publish at %s scope", d, t.ID, scopeName(t.Scope))
+			}
+			// Admitted edges use the higher scope. CTA publication is
+			// an mbarrier protocol, so it cannot be widened by this rule.
 			e := byID[d].Scope
 			if t.Scope > e {
 				e = t.Scope
@@ -367,10 +419,7 @@ func NewProgram(g cudataskgraph.Graph, operations map[string]Operation, grid Gri
 		if len(deps) > 0 {
 			p.needSpin = true
 		}
-		// The mbarrier and its phase are needed by the fence sites that
-		// order at CTA scope, which is not the same set as the tasks that
-		// declare it: a CTA-scope task with a device-scope consumer releases
-		// at device scope and arrives at no mbarrier.
+		// CTA release and CTA edges use an mbarrier and its phase.
 		if release[i] == cudataskgraph.ScopeCTA {
 			p.needBarrier = true
 		}
@@ -380,8 +429,25 @@ func NewProgram(g cudataskgraph.Graph, operations map[string]Operation, grid Gri
 			}
 		}
 	}
+	// Validate relationships known at construction. Undeclared extents are
+	// resolved and checked by Invocation before storage allocation or execution.
+	for i, s := range p.steps {
+		for _, d := range p.inputSources(i) {
+			if d >= 0 && s.Task.Extent != 0 && p.steps[d].Task.Extent != 0 && p.steps[d].Task.Extent < s.Task.Extent {
+				return nil, fmt.Errorf("task %q extent exceeds task %q: %w", s.Task.ID, p.steps[d].Task.ID, ErrUnsupportedInputs)
+			}
+		}
+	}
 	return p, nil
 }
+
+// ErrUnsupportedInputs reports a task whose declared data inputs or extent
+// the worker cannot execute.
+//
+// Data operands must match the body's arity, and every operand must cover the
+// consuming task's exact extent. Deps not named by Inputs are ordering edges.
+// Undeclared extents are resolved by Program.Invocation before allocation.
+var ErrUnsupportedInputs = errors.New("unsupported task inputs")
 
 // supportsScope reports whether target can order a scope, and why not when it
 // cannot.
@@ -406,6 +472,13 @@ func supportsScope(target Target, s cudataskgraph.Scope) error {
 		}
 		return fmt.Errorf("cluster scope on target %s needs lane 09's participation contract", target)
 	case cudataskgraph.ScopeDevice, cudataskgraph.ScopeSystem:
+		ok, err := target.atLeast(8, 0)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("target %s predates emitter floor %s", target, SM80)
+		}
 		return nil
 	}
 	return fmt.Errorf("no synchronization is defined for scope %s", scopeName(s))
@@ -415,7 +488,16 @@ func supportsScope(target Target, s cudataskgraph.Scope) error {
 func (p *Program) Steps() []Step {
 	out := make([]Step, len(p.steps))
 	for i, s := range p.steps {
+		if s.Operation.typedMoE != nil {
+			value := *s.Operation.typedMoE
+			s.Operation.typedMoE = &value
+		}
+		if s.Operation.moe != nil {
+			value := *s.Operation.moe
+			s.Operation.moe = &value
+		}
 		s.Task.Deps = append([]string(nil), s.Task.Deps...)
+		s.Task.Inputs = append([]string(nil), s.Task.Inputs...)
 		s.Deps = append([]int(nil), s.Deps...)
 		s.EdgeScope = append([]cudataskgraph.Scope(nil), s.EdgeScope...)
 		out[i] = s
@@ -440,7 +522,7 @@ type Runner struct {
 
 // NewRunner binds p to b, or reports why b may not run p.
 //
-// Two refusals live here and nowhere else. A backend that declares no
+// A program must carry its declared maximum before binding. A backend that declares no
 // forward-progress guarantee is refused, because the worker's dependency wait
 // is a spin and a spin is only a wait where the predecessor is guaranteed to
 // run. A backend whose residency admits fewer workers than the program's grid
@@ -449,6 +531,9 @@ type Runner struct {
 func NewRunner(p *Program, b Backend) (*Runner, error) {
 	if p == nil {
 		return nil, fmt.Errorf("nil program")
+	}
+	if p.grid.MaxElements == 0 {
+		return nil, fmt.Errorf("program requires a nonzero maximum element extent")
 	}
 	if b == nil {
 		return nil, fmt.Errorf("nil backend")
@@ -485,12 +570,14 @@ func NewRunner(p *Program, b Backend) (*Runner, error) {
 // The outer loop is the selection loop. The inner pass visits every step in
 // program order, which is the order the emitted text lays them down; a worker
 // that owns none of them, or that finds none of its own ready, falls through
-// to [Backend.NextRound], which is where waiting happens and the only place
-// it happens.
+// to [Backend.NextRound], where dependency waiting happens.
 func (r *Runner) Run() error {
 	p, b := r.p, r.b
 	if err := b.Begin(p); err != nil {
 		return fmt.Errorf("begin: %w", err)
+	}
+	if err := b.Entry(); err != nil {
+		return fmt.Errorf("entry: %w", err)
 	}
 	if err := b.BeginSelection(); err != nil {
 		return fmt.Errorf("selection: %w", err)
@@ -534,11 +621,7 @@ func (r *Runner) Run() error {
 					return fmt.Errorf("task %q: %w", s.Task.ID, err)
 				}
 			}
-			src := -1
-			if len(s.Deps) > 0 {
-				src = s.Deps[0]
-			}
-			if err := b.Compute(i, src, s.Operation); err != nil {
+			if err := b.Compute(i, p.inputSources(i), s.Operation); err != nil {
 				return fmt.Errorf("task %q: compute: %w", s.Task.ID, err)
 			}
 			if err := b.Fence(i, -1, s.ReleaseScope, Release); err != nil {

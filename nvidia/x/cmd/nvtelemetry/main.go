@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -41,8 +42,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runFetchEndpoint(args[1:], stdout, stderr)
 	case "serve":
 		return runServe(args[1:], stdout, stderr)
+	case "probe":
+		return runProbe(args[1:], stdout, stderr)
 	case "record":
 		return runRecord(args[1:], stdout, stderr)
+	case "refresh":
+		return runRefresh(args[1:], stdout, stderr)
 	case "replay":
 		return runReplay(args[1:], stdout, stderr)
 	case "summary":
@@ -66,7 +71,9 @@ Commands:
   deliver  Deliver an encoded OTLP metrics or logs request with bounded retries
   fetch-endpoint Fetch one explicitly configured provider or managed endpoint
   serve    Serve bounded cached Prometheus/OpenMetrics snapshots
+  probe    Check an authenticated local health or readiness endpoint
   record   Record continuous GPU telemetry to a JSONL stream
+  refresh  Refresh configured attribution and workload sources for bounded cycles
   replay   Replay or validate a recorded JSONL telemetry stream
   summary  Compute time-weighted and energy summaries for a phase window
   help     Show this help message
@@ -241,10 +248,7 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 				flightRec.Push(record)
 			}
 			if r, matched, ok := nvtelemetry.EvaluateSample(s, []nvtelemetry.TriggerPolicy{policy}); ok {
-				val := r.Value
-				if r.IsInt {
-					val = float64(r.IntValue)
-				}
+				val := triggerMetricValue(r)
 				receipt, triggerErr := coord.Trigger(escalationCtx, cudaflightrecorder.TriggerRequest{
 					TenantID:    *tenantID,
 					Reason:      matched.Reason,
@@ -350,6 +354,25 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 
 var deviceUUIDPattern = regexp.MustCompile(`^(GPU-|MIG-)[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$|^MIG-GPU-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/[0-9]+/[0-9]+$`)
 
+// triggerMetricValue converts an admitted trigger scalar to the receipt's
+// float64 representation, using the same integer rounding as TriggerPolicy.
+func triggerMetricValue(r nvtelemetry.Reading) float64 {
+	if n := r.Number; n != nil {
+		switch {
+		case n.Float != nil:
+			return *n.Float
+		case n.Int != nil:
+			return float64(*n.Int)
+		case n.Uint != nil:
+			return float64(*n.Uint)
+		}
+	}
+	if r.IsInt {
+		return float64(r.IntValue)
+	}
+	return r.Value
+}
+
 func parseDeviceUUIDs(input string) ([]string, error) {
 	if input == "" {
 		return nil, nil
@@ -411,7 +434,8 @@ func runReplay(args []string, stdout, stderr io.Writer) error {
 
 	fmt.Fprintf(stdout, "Replayed run %s (collector: %s, devices: %d, complete: %v)\n",
 		manifest.RunID, manifest.CollectorVersion, len(manifest.Devices), manifest.IsComplete)
-	for phaseName, wSummaries := range windowSummaries {
+	for _, phaseName := range sortedPhaseNames(windowSummaries) {
+		wSummaries := windowSummaries[phaseName]
 		fmt.Fprintf(stdout, "  Phase: %s (%d metrics, %d energy summaries)\n",
 			phaseName, len(wSummaries), len(energySummaries[phaseName]))
 	}
@@ -551,4 +575,13 @@ func newMockSampler() *nvtelemetry.FakeSampler {
 	s := nvtelemetry.NewFakeSampler(meta)
 	s.Enqueue(readings...)
 	return s
+}
+
+func sortedPhaseNames(summaries map[string][]nvtelemetry.WindowSummary) []string {
+	phaseNames := make([]string, 0, len(summaries))
+	for phaseName := range summaries {
+		phaseNames = append(phaseNames, phaseName)
+	}
+	sort.Strings(phaseNames)
+	return phaseNames
 }

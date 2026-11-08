@@ -11,6 +11,16 @@
 // across distinct timing channels. Optional hardware lock verification ensures
 // trials have exclusive GPU access.
 //
+// [TrajectoryMemory] ranks qualified producer-declared rollouts by dimensionless
+// log2 speedup, retaining negative regression and correctness-failure rewards.
+// [ObserveTrajectory] requires a live device, inherited hardware lock and
+// explicit completed event receipts. A nil device remains PendingHardware.
+// Persisted checksums establish integrity, not physical execution or producer
+// authenticity; hardware admission and independent numerical controls remain
+// the native producer's responsibility.
+// Record accepts only the exact live observation. ImportTrusted is an explicit
+// trust boundary for persisted observations and is not native qualification.
+//
 // Basic usage:
 //
 //	arms := []cudatrial.Arm{
@@ -49,4 +59,11 @@
 //
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia. Its API may change or be removed in patch releases.
+//
+// RaceCorpus evaluates cuHadron race cases with per-case access models. It
+// reports unsupported hardware as pending. ConformanceRate requires a
+// separately validated [ExecControl] for the same configuration. Lane 52
+// writes a JSON receipt with `configuration` and `passed` fields; callers load
+// it with [ReadExecControl] and pass the result to ConformanceRate.
+// Cases derive from NVlabs/cuHadron commit 0a6c6d5 (Apache-2.0).
 package cudatrial

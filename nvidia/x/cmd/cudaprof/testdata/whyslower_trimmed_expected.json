@@ -1,0 +1,2038 @@
+{
+  "ours-c1": {
+    "name": "ours",
+    "engine": "ours",
+    "marker": "^ServeEmbed$",
+    "token_kernel": "^ServeRoPEStore$",
+    "captures": null,
+    "pid": "235201",
+    "kernels_by_pid": {
+      "235201": 757
+    },
+    "step_counts": {
+      "total": 5,
+      "warmup": 0,
+      "steady_decode": 2,
+      "prefill": 1,
+      "pre_prefill": 2
+    },
+    "window": {
+      "decode_token_grid": 1,
+      "first_step": 0,
+      "steps": 5,
+      "decode_steps": 2
+    },
+    "decode_step": {
+      "wall_ms": 11.5885,
+      "busy_ms": 11.3398,
+      "idle_ms": 0.2488,
+      "overlap_ms": 0,
+      "kernels": 148,
+      "ops": {
+        "attention_decode": 1.0278,
+        "embedding": 0.0062,
+        "gemm_down": 2.0937,
+        "gemm_gate_up": 4.2873,
+        "gemm_o": 0.5972,
+        "gemm_qkv": 0.851,
+        "lm_head": 2.0609,
+        "memcpy/memset": 0.0037,
+        "rmsnorm": 0.2441,
+        "rope": 0.0896,
+        "sampling": 0.0437,
+        "swiglu_act": 0.0344
+      },
+      "steps": 2,
+      "statistic": "mean over steps",
+      "median": {
+        "wall_ms": 11.5885,
+        "busy_ms": 11.3398,
+        "idle_ms": 0.2488,
+        "kernels": 148,
+        "ops": {
+          "attention_decode": 1.0278,
+          "embedding": 0.0062,
+          "gemm_down": 2.0937,
+          "gemm_gate_up": 4.2873,
+          "gemm_o": 0.5972,
+          "gemm_qkv": 0.851,
+          "lm_head": 2.0609,
+          "memcpy/memset": 0.0037,
+          "rmsnorm": 0.2441,
+          "rope": 0.0896,
+          "sampling": 0.0437,
+          "swiglu_act": 0.0344
+        }
+      },
+      "ops_sum_over_busy": 1,
+      "step_boundary": "marker kernel ^ServeEmbed$: one step from each launch to the next",
+      "crosscheck_cudaprof_iterations": {
+        "matched": 2,
+        "unmatched": 0,
+        "max_wall_diff_ns": 0,
+        "max_busy_diff_ns": 0,
+        "mean_wall_ms_steps": 11.588542,
+        "mean_wall_ms_cudaprof": 11.588542,
+        "mean_busy_ms_steps": 11.339774,
+        "mean_busy_ms_cudaprof": 11.339774,
+        "launches_cudaprof": {
+          "148": 2
+        }
+      }
+    },
+    "prefill": {
+      "token_grid": 384,
+      "prefill_index": 0,
+      "ms": 22.9381,
+      "busy_ms": 22.5429,
+      "idle_ms": 0.3952,
+      "ops": {
+        "attention_prefill": 3.4163,
+        "embedding": 0.0092,
+        "gemm_down": 4.171,
+        "gemm_gate_up": 9.036,
+        "gemm_o": 0.8909,
+        "gemm_qkv": 1.5724,
+        "lm_head": 2.0908,
+        "memcpy/memset": 0.0035,
+        "rmsnorm": 0.3708,
+        "rope": 0.1577,
+        "sampling": 0.0324,
+        "swiglu_act": 0.792
+      },
+      "prefills_in_window": 1,
+      "step_index": 1,
+      "note": "one step holding the prefill: wall from its marker to the next"
+    },
+    "unmatched_pct_of_kernel_time": 0,
+    "graph_replay": false,
+    "api_overhead_per_launch_us": 1.5,
+    "idle_adjusted_ms": 0.0268,
+    "repeat_runs": [
+      {
+        "arm_name": "ours",
+        "capture_path": "/var/folders/kj/qbc32fzd2pv6ngnsysy8vpmw0000gn/T/TestDeltaGoldenFixture3796734461/001/ours-c1.pprof",
+        "tag": "ours-c1",
+        "engine": "ours",
+        "marker": "^ServeEmbed$",
+        "token_kernel": "^ServeRoPEStore$",
+        "pid": "235201",
+        "kernels_by_pid": {
+          "235201": 757
+        },
+        "step_counts": {
+          "total": 5,
+          "warmup": 0,
+          "steady_decode": 2,
+          "prefill": 1,
+          "pre_prefill": 2
+        },
+        "window": {
+          "decode_token_grid": 1,
+          "first_step": 0,
+          "steps": 5,
+          "decode_steps": 2
+        },
+        "decode_step": {
+          "wall_ms": 11.5885,
+          "busy_ms": 11.3398,
+          "idle_ms": 0.2488,
+          "overlap_ms": 0,
+          "kernels": 148,
+          "ops": {
+            "attention_decode": 1.0278,
+            "embedding": 0.0062,
+            "gemm_down": 2.0937,
+            "gemm_gate_up": 4.2873,
+            "gemm_o": 0.5972,
+            "gemm_qkv": 0.851,
+            "lm_head": 2.0609,
+            "memcpy/memset": 0.0037,
+            "rmsnorm": 0.2441,
+            "rope": 0.0896,
+            "sampling": 0.0437,
+            "swiglu_act": 0.0344
+          },
+          "steps": 2,
+          "statistic": "mean over steps",
+          "median": {
+            "wall_ms": 11.5885,
+            "busy_ms": 11.3398,
+            "idle_ms": 0.2488,
+            "kernels": 148,
+            "ops": {
+              "attention_decode": 1.0278,
+              "embedding": 0.0062,
+              "gemm_down": 2.0937,
+              "gemm_gate_up": 4.2873,
+              "gemm_o": 0.5972,
+              "gemm_qkv": 0.851,
+              "lm_head": 2.0609,
+              "memcpy/memset": 0.0037,
+              "rmsnorm": 0.2441,
+              "rope": 0.0896,
+              "sampling": 0.0437,
+              "swiglu_act": 0.0344
+            }
+          },
+          "ops_sum_over_busy": 1,
+          "step_boundary": "marker kernel ^ServeEmbed$: one step from each launch to the next",
+          "crosscheck_cudaprof_iterations": {
+            "matched": 2,
+            "unmatched": 0,
+            "max_wall_diff_ns": 0,
+            "max_busy_diff_ns": 0,
+            "mean_wall_ms_steps": 11.588542,
+            "mean_wall_ms_cudaprof": 11.588542,
+            "mean_busy_ms_steps": 11.339774,
+            "mean_busy_ms_cudaprof": 11.339774,
+            "launches_cudaprof": {
+              "148": 2
+            }
+          }
+        },
+        "prefill": {
+          "token_grid": 384,
+          "prefill_index": 0,
+          "ms": 22.9381,
+          "busy_ms": 22.5429,
+          "idle_ms": 0.3952,
+          "ops": {
+            "attention_prefill": 3.4163,
+            "embedding": 0.0092,
+            "gemm_down": 4.171,
+            "gemm_gate_up": 9.036,
+            "gemm_o": 0.8909,
+            "gemm_qkv": 1.5724,
+            "lm_head": 2.0908,
+            "memcpy/memset": 0.0035,
+            "rmsnorm": 0.3708,
+            "rope": 0.1577,
+            "sampling": 0.0324,
+            "swiglu_act": 0.792
+          },
+          "prefills_in_window": 1,
+          "step_index": 1,
+          "note": "one step holding the prefill: wall from its marker to the next"
+        },
+        "top_kernels": [
+          {
+            "name": "std::enable_if::type internal::gemvx::kernel",
+            "op": "gemm_gate_up",
+            "count": 64,
+            "total_ms": 17.096,
+            "mean_us": 267.13
+          },
+          {
+            "name": "std::enable_if::type internal::gemvx::kernel",
+            "op": "lm_head",
+            "count": 5,
+            "total_ms": 10.332,
+            "mean_us": 2066.435
+          },
+          {
+            "name": "ampere_s1688gemm_bf16_128x128_ldg8_stages_32x1_tn",
+            "op": "gemm_gate_up",
+            "count": 16,
+            "total_ms": 9.036,
+            "mean_us": 564.753
+          },
+          {
+            "name": "std::enable_if::type internal::gemvx::kernel",
+            "op": "gemm_down",
+            "count": 64,
+            "total_ms": 8.405,
+            "mean_us": 131.332
+          },
+          {
+            "name": "ampere_s16816gemm_bf16_256x128_ldg8_stages_32x3_tn",
+            "op": "gemm_down",
+            "count": 16,
+            "total_ms": 4.171,
+            "mean_us": 260.686
+          },
+          {
+            "name": "ServeAttention",
+            "op": "attention_decode",
+            "count": 80,
+            "total_ms": 3.758,
+            "mean_us": 46.977
+          },
+          {
+            "name": "std::enable_if::type internal::gemvx::kernel",
+            "op": "gemm_qkv",
+            "count": 64,
+            "total_ms": 3.392,
+            "mean_us": 52.995
+          },
+          {
+            "name": "ServePrefillAttention",
+            "op": "attention_prefill",
+            "count": 16,
+            "total_ms": 3.154,
+            "mean_us": 197.112
+          },
+          {
+            "name": "std::enable_if::type internal::gemvx::kernel",
+            "op": "gemm_o",
+            "count": 64,
+            "total_ms": 2.378,
+            "mean_us": 37.157
+          },
+          {
+            "name": "ampere_s1688gemm_bf16_128x128_ldg8_stages_32x1_tn",
+            "op": "gemm_qkv",
+            "count": 16,
+            "total_ms": 1.572,
+            "mean_us": 98.272
+          }
+        ],
+        "validity": {
+          "arm": "ours-c1",
+          "capture": "/var/folders/kj/qbc32fzd2pv6ngnsysy8vpmw0000gn/T/TestDeltaGoldenFixture3796734461/001/ours-c1.pprof",
+          "engine": "ours",
+          "valid": true,
+          "outcome": "collected",
+          "run_completeness": "complete",
+          "dropped_records": 0,
+          "unmatched_pct_of_kernel_time": 0,
+          "unmatched_core_pct_of_kernel_time": 0,
+          "ops_sum_over_busy": 1,
+          "wall_busy_idle_diff_ms": 0.0001,
+          "crosscheck_cudaprof_iterations": {
+            "matched": 2,
+            "unmatched": 0,
+            "max_wall_diff_ns": 0,
+            "max_busy_diff_ns": 0,
+            "mean_wall_ms_steps": 11.588542,
+            "mean_wall_ms_cudaprof": 11.588542,
+            "mean_busy_ms_steps": 11.339774,
+            "mean_busy_ms_cudaprof": 11.339774,
+            "launches_cudaprof": {
+              "148": 2
+            }
+          },
+          "contended": false,
+          "checks": {
+            "capture_complete": true,
+            "kernels_present": true,
+            "ops_sum": true,
+            "ops_unmatched": true,
+            "uncontended": true,
+            "wall_crosscheck": true,
+            "wall_identity": true
+          }
+        },
+        "prefill_wall_mean_ms": 22.9381,
+        "prefill_wall_p50_ms": 22.9381,
+        "prefill_steps_total": 1
+      }
+    ]
+  },
+  "ours-c16": {
+    "name": "ours",
+    "engine": "ours",
+    "marker": "^ServeEmbed$",
+    "token_kernel": "^ServeRoPEStore$",
+    "captures": null,
+    "pid": "272512",
+    "kernels_by_pid": {
+      "272512": 821
+    },
+    "step_counts": {
+      "total": 5,
+      "warmup": 0,
+      "steady_decode": 1,
+      "prefill": 2,
+      "pre_prefill": 2
+    },
+    "window": {
+      "decode_token_grid": 16,
+      "first_step": 0,
+      "steps": 5,
+      "decode_steps": 1
+    },
+    "decode_step": {
+      "wall_ms": 12.8283,
+      "busy_ms": 12.4505,
+      "idle_ms": 0.3779,
+      "overlap_ms": 0.0031,
+      "kernels": 164,
+      "ops": {
+        "attention_decode": 1.6322,
+        "embedding": 0.0065,
+        "gemm_down": 2.2273,
+        "gemm_gate_up": 4.4626,
+        "gemm_o": 0.6169,
+        "gemm_qkv": 0.8766,
+        "lm_head": 2.1539,
+        "memcpy/memset": 0.0036,
+        "rmsnorm": 0.2522,
+        "rope": 0.098,
+        "sampling": 0.0611,
+        "swiglu_act": 0.0627
+      },
+      "steps": 1,
+      "statistic": "mean over steps",
+      "median": {
+        "wall_ms": 12.8283,
+        "busy_ms": 12.4505,
+        "idle_ms": 0.3779,
+        "kernels": 164,
+        "ops": {
+          "attention_decode": 1.6322,
+          "embedding": 0.0065,
+          "gemm_down": 2.2273,
+          "gemm_gate_up": 4.4626,
+          "gemm_o": 0.6169,
+          "gemm_qkv": 0.8766,
+          "lm_head": 2.1539,
+          "memcpy/memset": 0.0036,
+          "rmsnorm": 0.2522,
+          "rope": 0.098,
+          "sampling": 0.0611,
+          "swiglu_act": 0.0627
+        }
+      },
+      "ops_sum_over_busy": 1.0002,
+      "step_boundary": "marker kernel ^ServeEmbed$: one step from each launch to the next",
+      "crosscheck_cudaprof_iterations": {
+        "matched": 1,
+        "unmatched": 0,
+        "max_wall_diff_ns": 0,
+        "max_busy_diff_ns": 0,
+        "mean_wall_ms_steps": 12.828341,
+        "mean_wall_ms_cudaprof": 12.828341,
+        "mean_busy_ms_steps": 12.450456,
+        "mean_busy_ms_cudaprof": 12.450456,
+        "launches_cudaprof": {
+          "164": 1
+        }
+      }
+    },
+    "prefill": {
+      "token_grid": 384,
+      "prefill_index": 1,
+      "ms": 28.1769,
+      "busy_ms": 27.688,
+      "idle_ms": 0.4889,
+      "ops": {
+        "attention_prefill": 5.9627,
+        "embedding": 0.0116,
+        "gemm_down": 4.7132,
+        "gemm_gate_up": 10.0923,
+        "gemm_o": 1.1584,
+        "gemm_qkv": 1.8935,
+        "lm_head": 2.1963,
+        "memcpy/memset": 0.0037,
+        "rmsnorm": 0.4745,
+        "rope": 0.2133,
+        "sampling": 0.0639,
+        "swiglu_act": 0.9046
+      },
+      "prefills_in_window": 2,
+      "step_index": 2,
+      "note": "one step holding the prefill: wall from its marker to the next"
+    },
+    "unmatched_pct_of_kernel_time": 0,
+    "graph_replay": false,
+    "api_overhead_per_launch_us": 1.5,
+    "idle_adjusted_ms": 0.1319,
+    "repeat_runs": [
+      {
+        "arm_name": "ours",
+        "capture_path": "/var/folders/kj/qbc32fzd2pv6ngnsysy8vpmw0000gn/T/TestDeltaGoldenFixture3796734461/001/ours-c16.pprof",
+        "tag": "ours-c16",
+        "engine": "ours",
+        "marker": "^ServeEmbed$",
+        "token_kernel": "^ServeRoPEStore$",
+        "pid": "272512",
+        "kernels_by_pid": {
+          "272512": 821
+        },
+        "step_counts": {
+          "total": 5,
+          "warmup": 0,
+          "steady_decode": 1,
+          "prefill": 2,
+          "pre_prefill": 2
+        },
+        "window": {
+          "decode_token_grid": 16,
+          "first_step": 0,
+          "steps": 5,
+          "decode_steps": 1
+        },
+        "decode_step": {
+          "wall_ms": 12.8283,
+          "busy_ms": 12.4505,
+          "idle_ms": 0.3779,
+          "overlap_ms": 0.0031,
+          "kernels": 164,
+          "ops": {
+            "attention_decode": 1.6322,
+            "embedding": 0.0065,
+            "gemm_down": 2.2273,
+            "gemm_gate_up": 4.4626,
+            "gemm_o": 0.6169,
+            "gemm_qkv": 0.8766,
+            "lm_head": 2.1539,
+            "memcpy/memset": 0.0036,
+            "rmsnorm": 0.2522,
+            "rope": 0.098,
+            "sampling": 0.0611,
+            "swiglu_act": 0.0627
+          },
+          "steps": 1,
+          "statistic": "mean over steps",
+          "median": {
+            "wall_ms": 12.8283,
+            "busy_ms": 12.4505,
+            "idle_ms": 0.3779,
+            "kernels": 164,
+            "ops": {
+              "attention_decode": 1.6322,
+              "embedding": 0.0065,
+              "gemm_down": 2.2273,
+              "gemm_gate_up": 4.4626,
+              "gemm_o": 0.6169,
+              "gemm_qkv": 0.8766,
+              "lm_head": 2.1539,
+              "memcpy/memset": 0.0036,
+              "rmsnorm": 0.2522,
+              "rope": 0.098,
+              "sampling": 0.0611,
+              "swiglu_act": 0.0627
+            }
+          },
+          "ops_sum_over_busy": 1.0002,
+          "step_boundary": "marker kernel ^ServeEmbed$: one step from each launch to the next",
+          "crosscheck_cudaprof_iterations": {
+            "matched": 1,
+            "unmatched": 0,
+            "max_wall_diff_ns": 0,
+            "max_busy_diff_ns": 0,
+            "mean_wall_ms_steps": 12.828341,
+            "mean_wall_ms_cudaprof": 12.828341,
+            "mean_busy_ms_steps": 12.450456,
+            "mean_busy_ms_cudaprof": 12.450456,
+            "launches_cudaprof": {
+              "164": 1
+            }
+          }
+        },
+        "prefill": {
+          "token_grid": 384,
+          "prefill_index": 1,
+          "ms": 28.1769,
+          "busy_ms": 27.688,
+          "idle_ms": 0.4889,
+          "ops": {
+            "attention_prefill": 5.9627,
+            "embedding": 0.0116,
+            "gemm_down": 4.7132,
+            "gemm_gate_up": 10.0923,
+            "gemm_o": 1.1584,
+            "gemm_qkv": 1.8935,
+            "lm_head": 2.1963,
+            "memcpy/memset": 0.0037,
+            "rmsnorm": 0.4745,
+            "rope": 0.2133,
+            "sampling": 0.0639,
+            "swiglu_act": 0.9046
+          },
+          "prefills_in_window": 2,
+          "step_index": 2,
+          "note": "one step holding the prefill: wall from its marker to the next"
+        },
+        "top_kernels": [
+          {
+            "name": "ampere_s1688gemm_bf16_128x128_ldg8_stages_32x1_tn",
+            "op": "gemm_gate_up",
+            "count": 32,
+            "total_ms": 19.697,
+            "mean_us": 615.535
+          },
+          {
+            "name": "cutlass::Kernel2",
+            "op": "gemm_gate_up",
+            "count": 48,
+            "total_ms": 13.363,
+            "mean_us": 278.4
+          },
+          {
+            "name": "cutlass::Kernel2",
+            "op": "lm_head",
+            "count": 5,
+            "total_ms": 10.855,
+            "mean_us": 2170.966
+          },
+          {
+            "name": "ampere_s16816gemm_bf16_256x128_ldg8_stages_32x3_tn",
+            "op": "gemm_down",
+            "count": 32,
+            "total_ms": 9.193,
+            "mean_us": 287.274
+          },
+          {
+            "name": "ServePrefillAttention",
+            "op": "attention_prefill",
+            "count": 80,
+            "total_ms": 8.254,
+            "mean_us": 103.177
+          },
+          {
+            "name": "ServeAttention",
+            "op": "attention_decode",
+            "count": 80,
+            "total_ms": 7.801,
+            "mean_us": 97.507
+          },
+          {
+            "name": "cutlass::Kernel2",
+            "op": "gemm_down",
+            "count": 48,
+            "total_ms": 6.664,
+            "mean_us": 138.824
+          },
+          {
+            "name": "ampere_s1688gemm_bf16_128x128_ldg8_stages_32x1_tn",
+            "op": "gemm_qkv",
+            "count": 32,
+            "total_ms": 3.631,
+            "mean_us": 113.462
+          },
+          {
+            "name": "cutlass::Kernel2",
+            "op": "gemm_qkv",
+            "count": 48,
+            "total_ms": 2.62,
+            "mean_us": 54.576
+          },
+          {
+            "name": "ampere_s16816gemm_bf16_128x128_ldg8_stages_64x3_tn",
+            "op": "gemm_o",
+            "count": 32,
+            "total_ms": 2.225,
+            "mean_us": 69.525
+          }
+        ],
+        "validity": {
+          "arm": "ours-c16",
+          "capture": "/var/folders/kj/qbc32fzd2pv6ngnsysy8vpmw0000gn/T/TestDeltaGoldenFixture3796734461/001/ours-c16.pprof",
+          "engine": "ours",
+          "valid": true,
+          "outcome": "collected",
+          "run_completeness": "complete",
+          "dropped_records": 0,
+          "unmatched_pct_of_kernel_time": 0,
+          "unmatched_core_pct_of_kernel_time": 0,
+          "ops_sum_over_busy": 1.0002,
+          "wall_busy_idle_diff_ms": 0.0001,
+          "crosscheck_cudaprof_iterations": {
+            "matched": 1,
+            "unmatched": 0,
+            "max_wall_diff_ns": 0,
+            "max_busy_diff_ns": 0,
+            "mean_wall_ms_steps": 12.828341,
+            "mean_wall_ms_cudaprof": 12.828341,
+            "mean_busy_ms_steps": 12.450456,
+            "mean_busy_ms_cudaprof": 12.450456,
+            "launches_cudaprof": {
+              "164": 1
+            }
+          },
+          "contended": false,
+          "checks": {
+            "capture_complete": true,
+            "kernels_present": true,
+            "ops_sum": true,
+            "ops_unmatched": true,
+            "uncontended": true,
+            "wall_crosscheck": true,
+            "wall_identity": true
+          }
+        },
+        "prefill_wall_mean_ms": 29.8597,
+        "prefill_wall_p50_ms": 29.8597,
+        "prefill_steps_total": 2
+      }
+    ]
+  },
+  "sglang-c1": {
+    "name": "sglang",
+    "engine": "sglang",
+    "marker": "indexSelectSmallIndex|vectorized_gather_kernel",
+    "token_kernel": "store_kvcache",
+    "captures": null,
+    "pid": "241919",
+    "kernels_by_pid": {
+      "241919": 1100
+    },
+    "step_counts": {
+      "total": 5,
+      "warmup": 0,
+      "steady_decode": 2,
+      "prefill": 1,
+      "pre_prefill": 2
+    },
+    "window": {
+      "decode_token_grid": 2,
+      "first_step": 0,
+      "steps": 5,
+      "decode_steps": 2
+    },
+    "decode_step": {
+      "wall_ms": 10.3388,
+      "busy_ms": 10.3034,
+      "idle_ms": 0.0354,
+      "overlap_ms": 0.0581,
+      "kernels": 204,
+      "ops": {
+        "attention_decode": 0.2013,
+        "embedding": 0.0037,
+        "gemm_down": 2.0777,
+        "gemm_gate_up": 4.2704,
+        "gemm_o": 0.5879,
+        "gemm_qkv": 0.8437,
+        "kv_write": 0.0263,
+        "lm_head": 2.0601,
+        "memcpy/memset": 0.012,
+        "other": 0.0859,
+        "rmsnorm": 0.0897,
+        "rope": 0.0296,
+        "sampling": 0.0424,
+        "swiglu_act": 0.0306
+      },
+      "steps": 2,
+      "statistic": "mean over steps",
+      "median": {
+        "wall_ms": 10.3388,
+        "busy_ms": 10.3034,
+        "idle_ms": 0.0354,
+        "kernels": 204,
+        "ops": {
+          "attention_decode": 0.2013,
+          "embedding": 0.0037,
+          "gemm_down": 2.0777,
+          "gemm_gate_up": 4.2704,
+          "gemm_o": 0.5879,
+          "gemm_qkv": 0.8437,
+          "kv_write": 0.0263,
+          "lm_head": 2.0601,
+          "memcpy/memset": 0.012,
+          "other": 0.0859,
+          "rmsnorm": 0.0897,
+          "rope": 0.0296,
+          "sampling": 0.0424,
+          "swiglu_act": 0.0306
+        }
+      },
+      "ops_sum_over_busy": 1.0056,
+      "step_boundary": "marker kernel indexSelectSmallIndex|vectorized_gather_kernel: one step from each launch to the next",
+      "crosscheck_cudaprof_iterations": {
+        "matched": 2,
+        "unmatched": 0,
+        "max_wall_diff_ns": 0,
+        "max_busy_diff_ns": 0,
+        "mean_wall_ms_steps": 10.3387835,
+        "mean_wall_ms_cudaprof": 10.3387835,
+        "mean_busy_ms_steps": 10.303421,
+        "mean_busy_ms_cudaprof": 10.303421,
+        "launches_cudaprof": {
+          "202": 1,
+          "206": 1
+        }
+      }
+    },
+    "prefill": {
+      "token_grid": 73,
+      "prefill_index": 0,
+      "ms": 16.5635,
+      "busy_ms": 15.6441,
+      "idle_ms": 0.9194,
+      "ops": {
+        "attention_prefill": 0.5297,
+        "embedding": 0.0048,
+        "gemm_down": 3.2118,
+        "gemm_gate_up": 6.5622,
+        "gemm_o": 0.8306,
+        "gemm_qkv": 1.5363,
+        "kv_write": 0.0359,
+        "lm_head": 2.0847,
+        "memcpy/memset": 0.0483,
+        "other": 0.205,
+        "rmsnorm": 0.2548,
+        "rope": 0.062,
+        "sampling": 0.0372,
+        "swiglu_act": 0.2445
+      },
+      "prefills_in_window": 1,
+      "step_index": 1,
+      "note": "one step holding the prefill: wall from its marker to the next"
+    },
+    "unmatched_pct_of_kernel_time": 0.92,
+    "graph_replay": false,
+    "api_overhead_per_launch_us": 1.5,
+    "idle_adjusted_ms": 0.0354,
+    "repeat_runs": [
+      {
+        "arm_name": "sglang",
+        "capture_path": "/var/folders/kj/qbc32fzd2pv6ngnsysy8vpmw0000gn/T/TestDeltaGoldenFixture3796734461/001/sglang-c1.pprof",
+        "tag": "sglang-c1",
+        "engine": "sglang",
+        "marker": "indexSelectSmallIndex|vectorized_gather_kernel",
+        "token_kernel": "store_kvcache",
+        "pid": "241919",
+        "kernels_by_pid": {
+          "241919": 1100
+        },
+        "step_counts": {
+          "total": 5,
+          "warmup": 0,
+          "steady_decode": 2,
+          "prefill": 1,
+          "pre_prefill": 2
+        },
+        "window": {
+          "decode_token_grid": 2,
+          "first_step": 0,
+          "steps": 5,
+          "decode_steps": 2
+        },
+        "decode_step": {
+          "wall_ms": 10.3388,
+          "busy_ms": 10.3034,
+          "idle_ms": 0.0354,
+          "overlap_ms": 0.0581,
+          "kernels": 204,
+          "ops": {
+            "attention_decode": 0.2013,
+            "embedding": 0.0037,
+            "gemm_down": 2.0777,
+            "gemm_gate_up": 4.2704,
+            "gemm_o": 0.5879,
+            "gemm_qkv": 0.8437,
+            "kv_write": 0.0263,
+            "lm_head": 2.0601,
+            "memcpy/memset": 0.012,
+            "other": 0.0859,
+            "rmsnorm": 0.0897,
+            "rope": 0.0296,
+            "sampling": 0.0424,
+            "swiglu_act": 0.0306
+          },
+          "steps": 2,
+          "statistic": "mean over steps",
+          "median": {
+            "wall_ms": 10.3388,
+            "busy_ms": 10.3034,
+            "idle_ms": 0.0354,
+            "kernels": 204,
+            "ops": {
+              "attention_decode": 0.2013,
+              "embedding": 0.0037,
+              "gemm_down": 2.0777,
+              "gemm_gate_up": 4.2704,
+              "gemm_o": 0.5879,
+              "gemm_qkv": 0.8437,
+              "kv_write": 0.0263,
+              "lm_head": 2.0601,
+              "memcpy/memset": 0.012,
+              "other": 0.0859,
+              "rmsnorm": 0.0897,
+              "rope": 0.0296,
+              "sampling": 0.0424,
+              "swiglu_act": 0.0306
+            }
+          },
+          "ops_sum_over_busy": 1.0056,
+          "step_boundary": "marker kernel indexSelectSmallIndex|vectorized_gather_kernel: one step from each launch to the next",
+          "crosscheck_cudaprof_iterations": {
+            "matched": 2,
+            "unmatched": 0,
+            "max_wall_diff_ns": 0,
+            "max_busy_diff_ns": 0,
+            "mean_wall_ms_steps": 10.3387835,
+            "mean_wall_ms_cudaprof": 10.3387835,
+            "mean_busy_ms_steps": 10.303421,
+            "mean_busy_ms_cudaprof": 10.303421,
+            "launches_cudaprof": {
+              "202": 1,
+              "206": 1
+            }
+          }
+        },
+        "prefill": {
+          "token_grid": 73,
+          "prefill_index": 0,
+          "ms": 16.5635,
+          "busy_ms": 15.6441,
+          "idle_ms": 0.9194,
+          "ops": {
+            "attention_prefill": 0.5297,
+            "embedding": 0.0048,
+            "gemm_down": 3.2118,
+            "gemm_gate_up": 6.5622,
+            "gemm_o": 0.8306,
+            "gemm_qkv": 1.5363,
+            "kv_write": 0.0359,
+            "lm_head": 2.0847,
+            "memcpy/memset": 0.0483,
+            "other": 0.205,
+            "rmsnorm": 0.2548,
+            "rope": 0.062,
+            "sampling": 0.0372,
+            "swiglu_act": 0.2445
+          },
+          "prefills_in_window": 1,
+          "step_index": 1,
+          "note": "one step holding the prefill: wall from its marker to the next"
+        },
+        "top_kernels": [
+          {
+            "name": "std::enable_if::type internal::gemvx::kernel",
+            "op": "gemm_gate_up",
+            "count": 64,
+            "total_ms": 17.05,
+            "mean_us": 266.409
+          },
+          {
+            "name": "std::enable_if::type internal::gemvx::kernel",
+            "op": "lm_head",
+            "count": 5,
+            "total_ms": 10.319,
+            "mean_us": 2063.849
+          },
+          {
+            "name": "std::enable_if::type internal::gemvx::kernel",
+            "op": "gemm_down",
+            "count": 64,
+            "total_ms": 8.364,
+            "mean_us": 130.689
+          },
+          {
+            "name": "ampere_bf16_s1688gemm_bf16_128x128_ldg8_f2f_stages_32x1_tn",
+            "op": "gemm_gate_up",
+            "count": 16,
+            "total_ms": 6.562,
+            "mean_us": 410.137
+          },
+          {
+            "name": "std::enable_if::type internal::gemvx::kernel",
+            "op": "gemm_qkv",
+            "count": 64,
+            "total_ms": 3.368,
+            "mean_us": 52.63
+          },
+          {
+            "name": "ampere_bf16_s16816gemm_bf16_256x128_ldg8_f2f_stages_32x3_tn",
+            "op": "gemm_down",
+            "count": 16,
+            "total_ms": 3.212,
+            "mean_us": 200.736
+          },
+          {
+            "name": "std::enable_if::type internal::gemvx::kernel",
+            "op": "gemm_o",
+            "count": 64,
+            "total_ms": 2.343,
+            "mean_us": 36.617
+          },
+          {
+            "name": "ampere_bf16_s1688gemm_bf16_128x128_ldg8_f2f_stages_32x1_tn",
+            "op": "gemm_qkv",
+            "count": 16,
+            "total_ms": 1.536,
+            "mean_us": 96.018
+          },
+          {
+            "name": "ampere_bf16_s16816gemm_bf16_128x128_ldg8_f2f_stages_64x3_tn",
+            "op": "gemm_o",
+            "count": 16,
+            "total_ms": 0.831,
+            "mean_us": 51.91
+          },
+          {
+            "name": "flashinfer::BatchPrefillWithPagedKVCacheKernel",
+            "op": "attention_decode",
+            "count": 80,
+            "total_ms": 0.678,
+            "mean_us": 8.473
+          }
+        ],
+        "validity": {
+          "arm": "sglang-c1",
+          "capture": "/var/folders/kj/qbc32fzd2pv6ngnsysy8vpmw0000gn/T/TestDeltaGoldenFixture3796734461/001/sglang-c1.pprof",
+          "engine": "sglang",
+          "valid": true,
+          "outcome": "collected",
+          "run_completeness": "complete",
+          "dropped_records": 0,
+          "unmatched_pct_of_kernel_time": 0.92,
+          "unmatched_core_pct_of_kernel_time": 0.008,
+          "ops_sum_over_busy": 1.0056,
+          "wall_busy_idle_diff_ms": 0,
+          "crosscheck_cudaprof_iterations": {
+            "matched": 2,
+            "unmatched": 0,
+            "max_wall_diff_ns": 0,
+            "max_busy_diff_ns": 0,
+            "mean_wall_ms_steps": 10.3387835,
+            "mean_wall_ms_cudaprof": 10.3387835,
+            "mean_busy_ms_steps": 10.303421,
+            "mean_busy_ms_cudaprof": 10.303421,
+            "launches_cudaprof": {
+              "202": 1,
+              "206": 1
+            }
+          },
+          "contended": false,
+          "checks": {
+            "capture_complete": true,
+            "kernels_present": true,
+            "ops_sum": true,
+            "ops_unmatched": true,
+            "uncontended": true,
+            "wall_crosscheck": true,
+            "wall_identity": true
+          }
+        },
+        "prefill_wall_mean_ms": 16.5635,
+        "prefill_wall_p50_ms": 16.5635,
+        "prefill_steps_total": 1
+      }
+    ]
+  },
+  "sglang-c16": {
+    "name": "sglang",
+    "engine": "sglang",
+    "marker": "indexSelectSmallIndex|vectorized_gather_kernel",
+    "token_kernel": "store_kvcache",
+    "captures": null,
+    "pid": "277429",
+    "kernels_by_pid": {
+      "277429": 1048
+    },
+    "step_counts": {
+      "total": 6,
+      "warmup": 0,
+      "steady_decode": 2,
+      "prefill": 1,
+      "pre_prefill": 3
+    },
+    "window": {
+      "decode_token_grid": 32,
+      "first_step": 0,
+      "steps": 6,
+      "decode_steps": 2
+    },
+    "decode_step": {
+      "wall_ms": 11.8529,
+      "busy_ms": 11.8143,
+      "idle_ms": 0.0386,
+      "overlap_ms": 0.2123,
+      "kernels": 232,
+      "ops": {
+        "attention_decode": 0.8972,
+        "embedding": 0.0162,
+        "gemm_down": 2.2216,
+        "gemm_gate_up": 4.5261,
+        "gemm_o": 0.6202,
+        "gemm_qkv": 0.8797,
+        "kv_write": 0.0323,
+        "lm_head": 2.1297,
+        "memcpy/memset": 0.0388,
+        "other": 0.3656,
+        "rmsnorm": 0.1464,
+        "rope": 0.0402,
+        "sampling": 0.0633,
+        "swiglu_act": 0.0492
+      },
+      "steps": 2,
+      "statistic": "mean over steps",
+      "median": {
+        "wall_ms": 11.8529,
+        "busy_ms": 11.8143,
+        "idle_ms": 0.0386,
+        "kernels": 232,
+        "ops": {
+          "attention_decode": 0.8972,
+          "embedding": 0.0162,
+          "gemm_down": 2.2216,
+          "gemm_gate_up": 4.5261,
+          "gemm_o": 0.6202,
+          "gemm_qkv": 0.8797,
+          "kv_write": 0.0323,
+          "lm_head": 2.1297,
+          "memcpy/memset": 0.0388,
+          "other": 0.3656,
+          "rmsnorm": 0.1464,
+          "rope": 0.0402,
+          "sampling": 0.0633,
+          "swiglu_act": 0.0492
+        }
+      },
+      "ops_sum_over_busy": 1.018,
+      "step_boundary": "marker kernel indexSelectSmallIndex|vectorized_gather_kernel: one step from each launch to the next",
+      "crosscheck_cudaprof_iterations": {
+        "matched": 2,
+        "unmatched": 0,
+        "max_wall_diff_ns": 0,
+        "max_busy_diff_ns": 0,
+        "mean_wall_ms_steps": 11.8528665,
+        "mean_wall_ms_cudaprof": 11.8528665,
+        "mean_busy_ms_steps": 11.8142815,
+        "mean_busy_ms_cudaprof": 11.8142815,
+        "launches_cudaprof": {
+          "218": 1,
+          "246": 1
+        }
+      }
+    },
+    "prefill": {
+      "token_grid": 456,
+      "prefill_index": 0,
+      "ms": 80.0004,
+      "busy_ms": 79.7066,
+      "idle_ms": 0.2938,
+      "ops": {
+        "attention_prefill": 2.501,
+        "embedding": 0.0161,
+        "gemm_down": 18.4078,
+        "gemm_gate_up": 36.4572,
+        "gemm_o": 5.1874,
+        "gemm_qkv": 7.2318,
+        "kv_write": 0.147,
+        "memcpy/memset": 0.2345,
+        "other": 0.7093,
+        "rmsnorm": 2.1819,
+        "rope": 0.5398,
+        "swiglu_act": 6.0996
+      },
+      "prefills_in_window": 1,
+      "step_index": 1,
+      "note": "one step holding the prefill: wall from its marker to the next"
+    },
+    "unmatched_pct_of_kernel_time": 1.812,
+    "graph_replay": false,
+    "api_overhead_per_launch_us": 1.5,
+    "idle_adjusted_ms": 0.0386,
+    "repeat_runs": [
+      {
+        "arm_name": "sglang",
+        "capture_path": "/var/folders/kj/qbc32fzd2pv6ngnsysy8vpmw0000gn/T/TestDeltaGoldenFixture3796734461/001/sglang-c16.pprof",
+        "tag": "sglang-c16",
+        "engine": "sglang",
+        "marker": "indexSelectSmallIndex|vectorized_gather_kernel",
+        "token_kernel": "store_kvcache",
+        "pid": "277429",
+        "kernels_by_pid": {
+          "277429": 1048
+        },
+        "step_counts": {
+          "total": 6,
+          "warmup": 0,
+          "steady_decode": 2,
+          "prefill": 1,
+          "pre_prefill": 3
+        },
+        "window": {
+          "decode_token_grid": 32,
+          "first_step": 0,
+          "steps": 6,
+          "decode_steps": 2
+        },
+        "decode_step": {
+          "wall_ms": 11.8529,
+          "busy_ms": 11.8143,
+          "idle_ms": 0.0386,
+          "overlap_ms": 0.2123,
+          "kernels": 232,
+          "ops": {
+            "attention_decode": 0.8972,
+            "embedding": 0.0162,
+            "gemm_down": 2.2216,
+            "gemm_gate_up": 4.5261,
+            "gemm_o": 0.6202,
+            "gemm_qkv": 0.8797,
+            "kv_write": 0.0323,
+            "lm_head": 2.1297,
+            "memcpy/memset": 0.0388,
+            "other": 0.3656,
+            "rmsnorm": 0.1464,
+            "rope": 0.0402,
+            "sampling": 0.0633,
+            "swiglu_act": 0.0492
+          },
+          "steps": 2,
+          "statistic": "mean over steps",
+          "median": {
+            "wall_ms": 11.8529,
+            "busy_ms": 11.8143,
+            "idle_ms": 0.0386,
+            "kernels": 232,
+            "ops": {
+              "attention_decode": 0.8972,
+              "embedding": 0.0162,
+              "gemm_down": 2.2216,
+              "gemm_gate_up": 4.5261,
+              "gemm_o": 0.6202,
+              "gemm_qkv": 0.8797,
+              "kv_write": 0.0323,
+              "lm_head": 2.1297,
+              "memcpy/memset": 0.0388,
+              "other": 0.3656,
+              "rmsnorm": 0.1464,
+              "rope": 0.0402,
+              "sampling": 0.0633,
+              "swiglu_act": 0.0492
+            }
+          },
+          "ops_sum_over_busy": 1.018,
+          "step_boundary": "marker kernel indexSelectSmallIndex|vectorized_gather_kernel: one step from each launch to the next",
+          "crosscheck_cudaprof_iterations": {
+            "matched": 2,
+            "unmatched": 0,
+            "max_wall_diff_ns": 0,
+            "max_busy_diff_ns": 0,
+            "mean_wall_ms_steps": 11.8528665,
+            "mean_wall_ms_cudaprof": 11.8528665,
+            "mean_busy_ms_steps": 11.8142815,
+            "mean_busy_ms_cudaprof": 11.8142815,
+            "launches_cudaprof": {
+              "218": 1,
+              "246": 1
+            }
+          }
+        },
+        "prefill": {
+          "token_grid": 456,
+          "prefill_index": 0,
+          "ms": 80.0004,
+          "busy_ms": 79.7066,
+          "idle_ms": 0.2938,
+          "ops": {
+            "attention_prefill": 2.501,
+            "embedding": 0.0161,
+            "gemm_down": 18.4078,
+            "gemm_gate_up": 36.4572,
+            "gemm_o": 5.1874,
+            "gemm_qkv": 7.2318,
+            "kv_write": 0.147,
+            "memcpy/memset": 0.2345,
+            "other": 0.7093,
+            "rmsnorm": 2.1819,
+            "rope": 0.5398,
+            "swiglu_act": 6.0996
+          },
+          "prefills_in_window": 1,
+          "step_index": 1,
+          "note": "one step holding the prefill: wall from its marker to the next"
+        },
+        "top_kernels": [
+          {
+            "name": "cutlass::Kernel2",
+            "op": "gemm_gate_up",
+            "count": 64,
+            "total_ms": 50.017,
+            "mean_us": 781.52
+          },
+          {
+            "name": "cutlass::Kernel2",
+            "op": "gemm_down",
+            "count": 64,
+            "total_ms": 25.062,
+            "mean_us": 391.599
+          },
+          {
+            "name": "cutlass::Kernel2",
+            "op": "lm_head",
+            "count": 5,
+            "total_ms": 10.811,
+            "mean_us": 2162.16
+          },
+          {
+            "name": "ampere_bf16_s1688gemm_bf16_128x128_ldg8_f2f_stages_32x1_tn",
+            "op": "gemm_qkv",
+            "count": 16,
+            "total_ms": 7.232,
+            "mean_us": 451.989
+          },
+          {
+            "name": "sglang::act_and_mul_kernel",
+            "op": "swiglu_act",
+            "count": 64,
+            "total_ms": 6.244,
+            "mean_us": 97.565
+          },
+          {
+            "name": "ampere_bf16_s1688gemm_bf16_128x128_ldg8_f2f_stages_32x1_tn",
+            "op": "gemm_o",
+            "count": 16,
+            "total_ms": 5.187,
+            "mean_us": 324.21
+          },
+          {
+            "name": "flashinfer::BatchPrefillWithPagedKVCacheKernel",
+            "op": "attention_decode",
+            "count": 64,
+            "total_ms": 3.344,
+            "mean_us": 52.247
+          },
+          {
+            "name": "cutlass::Kernel2",
+            "op": "gemm_qkv",
+            "count": 48,
+            "total_ms": 2.633,
+            "mean_us": 54.844
+          },
+          {
+            "name": "kernel_cutlass_kernel_flashinfernormkernelsfused_add_rmsnormFusedAddRMSNormKernel_object_at__tensorptrbf16gmemalign128oi64204820481_tensorptrbf16gmemalign128oi64204820481_tensorptrbf16gme_0",
+            "op": "rmsnorm",
+            "count": 128,
+            "total_ms": 2.578,
+            "mean_us": 20.138
+          },
+          {
+            "name": "cutlass::Kernel2",
+            "op": "gemm_o",
+            "count": 48,
+            "total_ms": 1.856,
+            "mean_us": 38.664
+          }
+        ],
+        "validity": {
+          "arm": "sglang-c16",
+          "capture": "/var/folders/kj/qbc32fzd2pv6ngnsysy8vpmw0000gn/T/TestDeltaGoldenFixture3796734461/001/sglang-c16.pprof",
+          "engine": "sglang",
+          "valid": true,
+          "outcome": "collected",
+          "run_completeness": "complete",
+          "dropped_records": 0,
+          "unmatched_pct_of_kernel_time": 1.812,
+          "unmatched_core_pct_of_kernel_time": 0.057,
+          "ops_sum_over_busy": 1.018,
+          "wall_busy_idle_diff_ms": 0,
+          "crosscheck_cudaprof_iterations": {
+            "matched": 2,
+            "unmatched": 0,
+            "max_wall_diff_ns": 0,
+            "max_busy_diff_ns": 0,
+            "mean_wall_ms_steps": 11.8528665,
+            "mean_wall_ms_cudaprof": 11.8528665,
+            "mean_busy_ms_steps": 11.8142815,
+            "mean_busy_ms_cudaprof": 11.8142815,
+            "launches_cudaprof": {
+              "218": 1,
+              "246": 1
+            }
+          },
+          "contended": false,
+          "checks": {
+            "capture_complete": true,
+            "kernels_present": true,
+            "ops_sum": true,
+            "ops_unmatched": true,
+            "uncontended": true,
+            "wall_crosscheck": true,
+            "wall_identity": true
+          }
+        },
+        "prefill_wall_mean_ms": 80.0004,
+        "prefill_wall_p50_ms": 80.0004,
+        "prefill_steps_total": 1
+      }
+    ]
+  },
+  "vllm-c1": {
+    "name": "vllm",
+    "engine": "vllm",
+    "marker": "^triton_red_fused__to_copy_embedding_rms_norm",
+    "token_kernel": "reshape_and_cache",
+    "captures": null,
+    "pid": "238294",
+    "kernels_by_pid": {
+      "238294": 1053
+    },
+    "step_counts": {
+      "total": 5,
+      "warmup": 0,
+      "steady_decode": 2,
+      "prefill": 1,
+      "pre_prefill": 2
+    },
+    "window": {
+      "decode_token_grid": 1,
+      "first_step": 0,
+      "steps": 5,
+      "decode_steps": 2
+    },
+    "decode_step": {
+      "wall_ms": 10.5347,
+      "busy_ms": 10.4807,
+      "idle_ms": 0.0539,
+      "overlap_ms": 0.0013,
+      "kernels": 212.5,
+      "ops": {
+        "attention_decode": 0.2837,
+        "embedding": 0.0038,
+        "gemm_down": 2.0895,
+        "gemm_gate_up": 4.2742,
+        "gemm_o": 0.5876,
+        "gemm_qkv": 0.8455,
+        "kv_write": 0.0441,
+        "lm_head": 2.0604,
+        "memcpy/memset": 0.0327,
+        "other": 0.0478,
+        "rmsnorm": 0.0856,
+        "rope": 0.0721,
+        "sampling": 0.0292,
+        "swiglu_act": 0.0257
+      },
+      "steps": 2,
+      "statistic": "mean over steps",
+      "median": {
+        "wall_ms": 10.5347,
+        "busy_ms": 10.4807,
+        "idle_ms": 0.0539,
+        "kernels": 212.5,
+        "ops": {
+          "attention_decode": 0.2837,
+          "embedding": 0.0038,
+          "gemm_down": 2.0895,
+          "gemm_gate_up": 4.2742,
+          "gemm_o": 0.5876,
+          "gemm_qkv": 0.8455,
+          "kv_write": 0.0441,
+          "lm_head": 2.0604,
+          "memcpy/memset": 0.0327,
+          "other": 0.0478,
+          "rmsnorm": 0.0856,
+          "rope": 0.0721,
+          "sampling": 0.0292,
+          "swiglu_act": 0.0257
+        }
+      },
+      "ops_sum_over_busy": 1.0001,
+      "step_boundary": "marker kernel ^triton_red_fused__to_copy_embedding_rms_norm: one step from each launch to the next",
+      "crosscheck_cudaprof_iterations": {
+        "matched": 2,
+        "unmatched": 0,
+        "max_wall_diff_ns": 0,
+        "max_busy_diff_ns": 0,
+        "mean_wall_ms_steps": 10.534651,
+        "mean_wall_ms_cudaprof": 10.534651,
+        "mean_busy_ms_steps": 10.4807195,
+        "mean_busy_ms_cudaprof": 10.4807195,
+        "launches_cudaprof": {
+          "212": 1,
+          "213": 1
+        }
+      }
+    },
+    "prefill": {
+      "token_grid": 384,
+      "prefill_index": 0,
+      "ms": 17.3817,
+      "busy_ms": 16.7843,
+      "idle_ms": 0.5974,
+      "ops": {
+        "attention_prefill": 0.7577,
+        "embedding": 0.0075,
+        "gemm_down": 3.6758,
+        "gemm_gate_up": 7.2315,
+        "gemm_o": 0.8239,
+        "gemm_qkv": 1.4261,
+        "kv_write": 0.1052,
+        "lm_head": 2.081,
+        "memcpy/memset": 0.0064,
+        "other": 0.0368,
+        "rmsnorm": 0.207,
+        "rope": 0.113,
+        "sampling": 0.0268,
+        "swiglu_act": 0.2871
+      },
+      "prefills_in_window": 1,
+      "step_index": 1,
+      "note": "one step holding the prefill: wall from its marker to the next"
+    },
+    "unmatched_pct_of_kernel_time": 0.407,
+    "graph_replay": false,
+    "api_overhead_per_launch_us": 1.5,
+    "idle_adjusted_ms": 0.0539,
+    "repeat_runs": [
+      {
+        "arm_name": "vllm",
+        "capture_path": "/var/folders/kj/qbc32fzd2pv6ngnsysy8vpmw0000gn/T/TestDeltaGoldenFixture3796734461/001/vllm-c1.pprof",
+        "tag": "vllm-c1",
+        "engine": "vllm",
+        "marker": "^triton_red_fused__to_copy_embedding_rms_norm",
+        "token_kernel": "reshape_and_cache",
+        "pid": "238294",
+        "kernels_by_pid": {
+          "238294": 1053
+        },
+        "step_counts": {
+          "total": 5,
+          "warmup": 0,
+          "steady_decode": 2,
+          "prefill": 1,
+          "pre_prefill": 2
+        },
+        "window": {
+          "decode_token_grid": 1,
+          "first_step": 0,
+          "steps": 5,
+          "decode_steps": 2
+        },
+        "decode_step": {
+          "wall_ms": 10.5347,
+          "busy_ms": 10.4807,
+          "idle_ms": 0.0539,
+          "overlap_ms": 0.0013,
+          "kernels": 212.5,
+          "ops": {
+            "attention_decode": 0.2837,
+            "embedding": 0.0038,
+            "gemm_down": 2.0895,
+            "gemm_gate_up": 4.2742,
+            "gemm_o": 0.5876,
+            "gemm_qkv": 0.8455,
+            "kv_write": 0.0441,
+            "lm_head": 2.0604,
+            "memcpy/memset": 0.0327,
+            "other": 0.0478,
+            "rmsnorm": 0.0856,
+            "rope": 0.0721,
+            "sampling": 0.0292,
+            "swiglu_act": 0.0257
+          },
+          "steps": 2,
+          "statistic": "mean over steps",
+          "median": {
+            "wall_ms": 10.5347,
+            "busy_ms": 10.4807,
+            "idle_ms": 0.0539,
+            "kernels": 212.5,
+            "ops": {
+              "attention_decode": 0.2837,
+              "embedding": 0.0038,
+              "gemm_down": 2.0895,
+              "gemm_gate_up": 4.2742,
+              "gemm_o": 0.5876,
+              "gemm_qkv": 0.8455,
+              "kv_write": 0.0441,
+              "lm_head": 2.0604,
+              "memcpy/memset": 0.0327,
+              "other": 0.0478,
+              "rmsnorm": 0.0856,
+              "rope": 0.0721,
+              "sampling": 0.0292,
+              "swiglu_act": 0.0257
+            }
+          },
+          "ops_sum_over_busy": 1.0001,
+          "step_boundary": "marker kernel ^triton_red_fused__to_copy_embedding_rms_norm: one step from each launch to the next",
+          "crosscheck_cudaprof_iterations": {
+            "matched": 2,
+            "unmatched": 0,
+            "max_wall_diff_ns": 0,
+            "max_busy_diff_ns": 0,
+            "mean_wall_ms_steps": 10.534651,
+            "mean_wall_ms_cudaprof": 10.534651,
+            "mean_busy_ms_steps": 10.4807195,
+            "mean_busy_ms_cudaprof": 10.4807195,
+            "launches_cudaprof": {
+              "212": 1,
+              "213": 1
+            }
+          }
+        },
+        "prefill": {
+          "token_grid": 384,
+          "prefill_index": 0,
+          "ms": 17.3817,
+          "busy_ms": 16.7843,
+          "idle_ms": 0.5974,
+          "ops": {
+            "attention_prefill": 0.7577,
+            "embedding": 0.0075,
+            "gemm_down": 3.6758,
+            "gemm_gate_up": 7.2315,
+            "gemm_o": 0.8239,
+            "gemm_qkv": 1.4261,
+            "kv_write": 0.1052,
+            "lm_head": 2.081,
+            "memcpy/memset": 0.0064,
+            "other": 0.0368,
+            "rmsnorm": 0.207,
+            "rope": 0.113,
+            "sampling": 0.0268,
+            "swiglu_act": 0.2871
+          },
+          "prefills_in_window": 1,
+          "step_index": 1,
+          "note": "one step holding the prefill: wall from its marker to the next"
+        },
+        "top_kernels": [
+          {
+            "name": "std::enable_if::type internal::gemvx::kernel",
+            "op": "gemm_gate_up",
+            "count": 64,
+            "total_ms": 17.064,
+            "mean_us": 266.617
+          },
+          {
+            "name": "std::enable_if::type internal::gemvx::kernel",
+            "op": "lm_head",
+            "count": 5,
+            "total_ms": 10.322,
+            "mean_us": 2064.361
+          },
+          {
+            "name": "std::enable_if::type internal::gemvx::kernel",
+            "op": "gemm_down",
+            "count": 64,
+            "total_ms": 8.401,
+            "mean_us": 131.261
+          },
+          {
+            "name": "ampere_bf16_s1688gemm_bf16_128x128_ldg8_f2f_stages_32x1_tn",
+            "op": "gemm_gate_up",
+            "count": 16,
+            "total_ms": 7.231,
+            "mean_us": 451.966
+          },
+          {
+            "name": "ampere_bf16_s16816gemm_bf16_256x128_ldg8_f2f_stages_32x3_tn",
+            "op": "gemm_down",
+            "count": 16,
+            "total_ms": 3.676,
+            "mean_us": 229.74
+          },
+          {
+            "name": "std::enable_if::type internal::gemvx::kernel",
+            "op": "gemm_qkv",
+            "count": 64,
+            "total_ms": 3.378,
+            "mean_us": 52.789
+          },
+          {
+            "name": "std::enable_if::type internal::gemvx::kernel",
+            "op": "gemm_o",
+            "count": 64,
+            "total_ms": 2.346,
+            "mean_us": 36.656
+          },
+          {
+            "name": "flash::flash_fwd_splitkv_kernel",
+            "op": "attention_decode",
+            "count": 80,
+            "total_ms": 1.46,
+            "mean_us": 18.255
+          },
+          {
+            "name": "ampere_bf16_s1688gemm_bf16_128x128_ldg8_f2f_stages_32x1_tn",
+            "op": "gemm_qkv",
+            "count": 16,
+            "total_ms": 1.426,
+            "mean_us": 89.134
+          },
+          {
+            "name": "ampere_bf16_s16816gemm_bf16_128x128_ldg8_f2f_stages_64x3_tn",
+            "op": "gemm_o",
+            "count": 16,
+            "total_ms": 0.824,
+            "mean_us": 51.492
+          }
+        ],
+        "validity": {
+          "arm": "vllm-c1",
+          "capture": "/var/folders/kj/qbc32fzd2pv6ngnsysy8vpmw0000gn/T/TestDeltaGoldenFixture3796734461/001/vllm-c1.pprof",
+          "engine": "vllm",
+          "valid": true,
+          "outcome": "collected",
+          "run_completeness": "complete",
+          "dropped_records": 0,
+          "unmatched_pct_of_kernel_time": 0.407,
+          "unmatched_core_pct_of_kernel_time": 0.008,
+          "ops_sum_over_busy": 1.0001,
+          "wall_busy_idle_diff_ms": 0.0001,
+          "crosscheck_cudaprof_iterations": {
+            "matched": 2,
+            "unmatched": 0,
+            "max_wall_diff_ns": 0,
+            "max_busy_diff_ns": 0,
+            "mean_wall_ms_steps": 10.534651,
+            "mean_wall_ms_cudaprof": 10.534651,
+            "mean_busy_ms_steps": 10.4807195,
+            "mean_busy_ms_cudaprof": 10.4807195,
+            "launches_cudaprof": {
+              "212": 1,
+              "213": 1
+            }
+          },
+          "contended": false,
+          "checks": {
+            "capture_complete": true,
+            "kernels_present": true,
+            "ops_sum": true,
+            "ops_unmatched": true,
+            "uncontended": true,
+            "wall_crosscheck": true,
+            "wall_identity": true
+          }
+        },
+        "prefill_wall_mean_ms": 17.3817,
+        "prefill_wall_p50_ms": 17.3817,
+        "prefill_steps_total": 1
+      }
+    ]
+  },
+  "vllm-c16": {
+    "name": "vllm",
+    "engine": "vllm",
+    "marker": "^triton_red_fused__to_copy_embedding_rms_norm",
+    "token_kernel": "reshape_and_cache",
+    "captures": null,
+    "pid": "275251",
+    "kernels_by_pid": {
+      "275251": 1134
+    },
+    "step_counts": {
+      "total": 5,
+      "warmup": 0,
+      "steady_decode": 2,
+      "prefill": 2,
+      "pre_prefill": 1
+    },
+    "window": {
+      "decode_token_grid": 16,
+      "first_step": 0,
+      "steps": 5,
+      "decode_steps": 2
+    },
+    "decode_step": {
+      "wall_ms": 11.8147,
+      "busy_ms": 11.7604,
+      "idle_ms": 0.0543,
+      "overlap_ms": 0.0051,
+      "kernels": 244.5,
+      "ops": {
+        "attention_decode": 0.8459,
+        "embedding": 0.0076,
+        "gemm_down": 2.2252,
+        "gemm_gate_up": 4.4555,
+        "gemm_o": 0.6152,
+        "gemm_qkv": 0.9021,
+        "kv_write": 0.056,
+        "lm_head": 2.132,
+        "memcpy/memset": 0.0096,
+        "other": 0.2214,
+        "rmsnorm": 0.1167,
+        "rope": 0.0885,
+        "sampling": 0.0451,
+        "swiglu_act": 0.0447
+      },
+      "steps": 2,
+      "statistic": "mean over steps",
+      "median": {
+        "wall_ms": 11.8147,
+        "busy_ms": 11.7604,
+        "idle_ms": 0.0543,
+        "kernels": 244.5,
+        "ops": {
+          "attention_decode": 0.8459,
+          "embedding": 0.0076,
+          "gemm_down": 2.2252,
+          "gemm_gate_up": 4.4555,
+          "gemm_o": 0.6152,
+          "gemm_qkv": 0.9021,
+          "kv_write": 0.056,
+          "lm_head": 2.132,
+          "memcpy/memset": 0.0096,
+          "other": 0.2214,
+          "rmsnorm": 0.1167,
+          "rope": 0.0885,
+          "sampling": 0.0451,
+          "swiglu_act": 0.0447
+        }
+      },
+      "ops_sum_over_busy": 1.0004,
+      "step_boundary": "marker kernel ^triton_red_fused__to_copy_embedding_rms_norm: one step from each launch to the next",
+      "crosscheck_cudaprof_iterations": {
+        "matched": 2,
+        "unmatched": 0,
+        "max_wall_diff_ns": 0,
+        "max_busy_diff_ns": 0,
+        "mean_wall_ms_steps": 11.8147105,
+        "mean_wall_ms_cudaprof": 11.8147105,
+        "mean_busy_ms_steps": 11.7603755,
+        "mean_busy_ms_cudaprof": 11.7603755,
+        "launches_cudaprof": {
+          "244": 1,
+          "245": 1
+        }
+      }
+    },
+    "prefill": {
+      "token_grid": 2048,
+      "prefill_index": 0,
+      "ms": 96.4777,
+      "busy_ms": 96.1817,
+      "idle_ms": 0.296,
+      "ops": {
+        "attention_prefill": 5.8386,
+        "embedding": 0.0348,
+        "gemm_down": 21.4708,
+        "gemm_gate_up": 42.2323,
+        "gemm_o": 5.8,
+        "gemm_qkv": 8.4504,
+        "kv_write": 0.6193,
+        "lm_head": 2.1332,
+        "memcpy/memset": 0.0115,
+        "other": 0.0956,
+        "rmsnorm": 2.7675,
+        "rope": 0.6507,
+        "sampling": 0.0431,
+        "swiglu_act": 6.0354
+      },
+      "prefills_in_window": 2,
+      "step_index": 0,
+      "note": "one step holding the prefill: wall from its marker to the next"
+    },
+    "unmatched_pct_of_kernel_time": 0.37,
+    "graph_replay": false,
+    "api_overhead_per_launch_us": 1.5,
+    "idle_adjusted_ms": 0.0543,
+    "repeat_runs": [
+      {
+        "arm_name": "vllm",
+        "capture_path": "/var/folders/kj/qbc32fzd2pv6ngnsysy8vpmw0000gn/T/TestDeltaGoldenFixture3796734461/001/vllm-c16.pprof",
+        "tag": "vllm-c16",
+        "engine": "vllm",
+        "marker": "^triton_red_fused__to_copy_embedding_rms_norm",
+        "token_kernel": "reshape_and_cache",
+        "pid": "275251",
+        "kernels_by_pid": {
+          "275251": 1134
+        },
+        "step_counts": {
+          "total": 5,
+          "warmup": 0,
+          "steady_decode": 2,
+          "prefill": 2,
+          "pre_prefill": 1
+        },
+        "window": {
+          "decode_token_grid": 16,
+          "first_step": 0,
+          "steps": 5,
+          "decode_steps": 2
+        },
+        "decode_step": {
+          "wall_ms": 11.8147,
+          "busy_ms": 11.7604,
+          "idle_ms": 0.0543,
+          "overlap_ms": 0.0051,
+          "kernels": 244.5,
+          "ops": {
+            "attention_decode": 0.8459,
+            "embedding": 0.0076,
+            "gemm_down": 2.2252,
+            "gemm_gate_up": 4.4555,
+            "gemm_o": 0.6152,
+            "gemm_qkv": 0.9021,
+            "kv_write": 0.056,
+            "lm_head": 2.132,
+            "memcpy/memset": 0.0096,
+            "other": 0.2214,
+            "rmsnorm": 0.1167,
+            "rope": 0.0885,
+            "sampling": 0.0451,
+            "swiglu_act": 0.0447
+          },
+          "steps": 2,
+          "statistic": "mean over steps",
+          "median": {
+            "wall_ms": 11.8147,
+            "busy_ms": 11.7604,
+            "idle_ms": 0.0543,
+            "kernels": 244.5,
+            "ops": {
+              "attention_decode": 0.8459,
+              "embedding": 0.0076,
+              "gemm_down": 2.2252,
+              "gemm_gate_up": 4.4555,
+              "gemm_o": 0.6152,
+              "gemm_qkv": 0.9021,
+              "kv_write": 0.056,
+              "lm_head": 2.132,
+              "memcpy/memset": 0.0096,
+              "other": 0.2214,
+              "rmsnorm": 0.1167,
+              "rope": 0.0885,
+              "sampling": 0.0451,
+              "swiglu_act": 0.0447
+            }
+          },
+          "ops_sum_over_busy": 1.0004,
+          "step_boundary": "marker kernel ^triton_red_fused__to_copy_embedding_rms_norm: one step from each launch to the next",
+          "crosscheck_cudaprof_iterations": {
+            "matched": 2,
+            "unmatched": 0,
+            "max_wall_diff_ns": 0,
+            "max_busy_diff_ns": 0,
+            "mean_wall_ms_steps": 11.8147105,
+            "mean_wall_ms_cudaprof": 11.8147105,
+            "mean_busy_ms_steps": 11.7603755,
+            "mean_busy_ms_cudaprof": 11.7603755,
+            "launches_cudaprof": {
+              "244": 1,
+              "245": 1
+            }
+          }
+        },
+        "prefill": {
+          "token_grid": 2048,
+          "prefill_index": 0,
+          "ms": 96.4777,
+          "busy_ms": 96.1817,
+          "idle_ms": 0.296,
+          "ops": {
+            "attention_prefill": 5.8386,
+            "embedding": 0.0348,
+            "gemm_down": 21.4708,
+            "gemm_gate_up": 42.2323,
+            "gemm_o": 5.8,
+            "gemm_qkv": 8.4504,
+            "kv_write": 0.6193,
+            "lm_head": 2.1332,
+            "memcpy/memset": 0.0115,
+            "other": 0.0956,
+            "rmsnorm": 2.7675,
+            "rope": 0.6507,
+            "sampling": 0.0431,
+            "swiglu_act": 6.0354
+          },
+          "prefills_in_window": 2,
+          "step_index": 0,
+          "note": "one step holding the prefill: wall from its marker to the next"
+        },
+        "top_kernels": [
+          {
+            "name": "cutlass::Kernel2",
+            "op": "gemm_gate_up",
+            "count": 80,
+            "total_ms": 94.169,
+            "mean_us": 1177.117
+          },
+          {
+            "name": "cutlass::Kernel2",
+            "op": "gemm_down",
+            "count": 80,
+            "total_ms": 47.769,
+            "mean_us": 597.118
+          },
+          {
+            "name": "ampere_bf16_s1688gemm_bf16_128x128_ldg8_f2f_stages_32x1_tn",
+            "op": "gemm_qkv",
+            "count": 32,
+            "total_ms": 16.143,
+            "mean_us": 504.473
+          },
+          {
+            "name": "flash::flash_fwd_splitkv_kernel",
+            "op": "attention_decode",
+            "count": 80,
+            "total_ms": 15.152,
+            "mean_us": 189.395
+          },
+          {
+            "name": "triton_poi_fused_mul_silu_slice_1",
+            "op": "swiglu_act",
+            "count": 80,
+            "total_ms": 12.088,
+            "mean_us": 151.099
+          },
+          {
+            "name": "ampere_bf16_s1688gemm_bf16_128x128_ldg8_f2f_stages_32x1_tn",
+            "op": "gemm_o",
+            "count": 32,
+            "total_ms": 11.076,
+            "mean_us": 346.128
+          },
+          {
+            "name": "cutlass::Kernel2",
+            "op": "lm_head",
+            "count": 5,
+            "total_ms": 10.669,
+            "mean_us": 2133.79
+          },
+          {
+            "name": "triton_red_fused_fused_add_rms_norm_0",
+            "op": "rmsnorm",
+            "count": 80,
+            "total_ms": 2.88,
+            "mean_us": 36.002
+          },
+          {
+            "name": "triton_red_fused_fused_add_rms_norm_2",
+            "op": "rmsnorm",
+            "count": 80,
+            "total_ms": 2.821,
+            "mean_us": 35.258
+          },
+          {
+            "name": "cutlass::Kernel2",
+            "op": "gemm_qkv",
+            "count": 48,
+            "total_ms": 2.687,
+            "mean_us": 55.986
+          }
+        ],
+        "validity": {
+          "arm": "vllm-c16",
+          "capture": "/var/folders/kj/qbc32fzd2pv6ngnsysy8vpmw0000gn/T/TestDeltaGoldenFixture3796734461/001/vllm-c16.pprof",
+          "engine": "vllm",
+          "valid": true,
+          "outcome": "collected",
+          "run_completeness": "complete",
+          "dropped_records": 0,
+          "unmatched_pct_of_kernel_time": 0.37,
+          "unmatched_core_pct_of_kernel_time": 0.003,
+          "ops_sum_over_busy": 1.0004,
+          "wall_busy_idle_diff_ms": 0,
+          "crosscheck_cudaprof_iterations": {
+            "matched": 2,
+            "unmatched": 0,
+            "max_wall_diff_ns": 0,
+            "max_busy_diff_ns": 0,
+            "mean_wall_ms_steps": 11.8147105,
+            "mean_wall_ms_cudaprof": 11.8147105,
+            "mean_busy_ms_steps": 11.7603755,
+            "mean_busy_ms_cudaprof": 11.7603755,
+            "launches_cudaprof": {
+              "244": 1,
+              "245": 1
+            }
+          },
+          "contended": false,
+          "checks": {
+            "capture_complete": true,
+            "kernels_present": true,
+            "ops_sum": true,
+            "ops_unmatched": true,
+            "uncontended": true,
+            "wall_crosscheck": true,
+            "wall_identity": true
+          }
+        },
+        "prefill_wall_mean_ms": 93.3354,
+        "prefill_wall_p50_ms": 93.3354,
+        "prefill_steps_total": 2
+      }
+    ]
+  }
+}

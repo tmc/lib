@@ -1,0 +1,294 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cudaautotune"
+	"github.com/tmc/lib/nvidia/x/cudagraph"
+	"github.com/tmc/lib/nvidia/x/cudalayer"
+	"github.com/tmc/lib/nvidia/x/cudammap"
+	"github.com/tmc/lib/nvidia/x/cudamultimem"
+	"github.com/tmc/lib/nvidia/x/cudapipeline"
+	"github.com/tmc/lib/nvidia/x/cudaprofile"
+	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/cudatma"
+)
+
+// DecoderLayerIKETReport summarizes the 6-stage payload-keyed causal verification
+// of a single-rank transformer decoder layer (`rmsnorm -> qkv -> rope -> attn -> o_proj -> mlp`).
+type DecoderLayerIKETReport struct {
+	Tokens             int                  `json:"tokens"`
+	Dim                int                  `json:"dim"`
+	Threads            int                  `json:"threads"`
+	DAGViolations      int                  `json:"dag_violations"`
+	CriticalPathNs     uint64               `json:"critical_path_ns"`
+	CriticalPathStages []string             `json:"critical_path_stages"`
+	PerfettoProtoBytes int                  `json:"perfetto_proto_bytes"`
+	Regions            []iket.RegionSummary `json:"regions"`
+	Output             []float32            `json:"output"`
+}
+
+// VerifyDecoderLayerIKET instruments and traces the 6-stage transformer decoder
+// layer (on host via cudahostemu when dev is nil, or on GPU via NVRTC when dev
+// is non-nil), verifies the causal `cudalayer.DecoderIKETDAG` with `token_id`
+// payload pairing, computes Critical Path Method (CPM) slack, and encodes a
+// Perfetto `.pftrace` protobuf stream.
+func VerifyDecoderLayerIKET(ctx context.Context, dev *cuda.Device, dim, threads, tokens int) (*DecoderLayerIKETReport, []byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cfg := cudalayer.ProjectionNormConfig{
+		Dim:     dim,
+		Threads: threads,
+		Epsilon: 1e-5,
+	}
+	var (
+		trace *iket.Trace
+		out   []float32
+		err   error
+	)
+	if dev != nil {
+		trace, out, err = cudalayer.LaunchDecoderLayerIKET(ctx, dev, cfg, tokens)
+	} else {
+		trace, out, err = cudalayer.TraceDecoderLayer(ctx, cfg, tokens)
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("trace decoder layer IKET: %w", err)
+	}
+	dag, err := cudalayer.DecoderIKETDAG()
+	if err != nil {
+		return nil, nil, fmt.Errorf("build decoder layer IKET DAG: %w", err)
+	}
+	_, violations, err := dag.CheckTrace(trace)
+	if err != nil {
+		return nil, nil, fmt.Errorf("check decoder layer IKET DAG: %w", err)
+	}
+	cp, err := dag.CriticalPath(trace)
+	if err != nil {
+		return nil, nil, fmt.Errorf("decoder layer critical path: %w", err)
+	}
+	regions, err := trace.SummarizeRegions()
+	if err != nil {
+		return nil, nil, fmt.Errorf("summarize decoder layer regions: %w", err)
+	}
+	var pfBuf bytes.Buffer
+	if err := trace.WritePerfetto(&pfBuf); err != nil {
+		return nil, nil, fmt.Errorf("encode decoder layer Perfetto .pftrace: %w", err)
+	}
+	rep := &DecoderLayerIKETReport{
+		Tokens:             tokens,
+		Dim:                dim,
+		Threads:            threads,
+		DAGViolations:      len(violations),
+		CriticalPathNs:     cp.MakespanNs,
+		CriticalPathStages: cp.CriticalChain,
+		PerfettoProtoBytes: pfBuf.Len(),
+		Regions:            regions,
+		Output:             out,
+	}
+	return rep, pfBuf.Bytes(), nil
+}
+
+// VerifyAsyncTMAPipelineRingIKET simulates and verifies a multi-stage circular
+// `step % numStages` asynchronous TMA + mbarrier producer/consumer pipeline
+// using payload-keyed step pairing (`cudapipeline.CheckPipelineRingIKET` and
+// `cudapipeline.AnalyzePipelineIKET`).
+func VerifyAsyncTMAPipelineRingIKET(numCTAs, numStages, numTiles int, copyNs, waitNs, computeNs uint64) (*cudapipeline.PipelineIKETAnalysis, int, error) {
+	trace, err := cudapipeline.SimulatePipelineIKETTrace(numCTAs, numStages, numTiles, copyNs, waitNs, computeNs)
+	if err != nil {
+		return nil, 0, fmt.Errorf("simulate pipeline IKET trace: %w", err)
+	}
+	ringViolations, err := cudapipeline.CheckPipelineRingIKET(
+		trace,
+		numStages,
+		"tma_producer_copy",
+		"mbarrier_consumer_wait",
+		"mma_consumer_compute",
+		"mbarrier_stage_release",
+	)
+	if err != nil {
+		return nil, 0, fmt.Errorf("check pipeline ring IKET: %w", err)
+	}
+	analysis, err := cudapipeline.AnalyzePipelineIKET(trace, numStages)
+	if err != nil {
+		return nil, 0, fmt.Errorf("analyze pipeline IKET: %w", err)
+	}
+	return analysis, ringViolations, nil
+}
+
+// CompareGraphReplayJitterABBA evaluates a counterbalanced ABBA trial schedule
+// (`cudagraph.ABBASchedule` and `cudagraph.CompareReplayJitterABBA`) comparing
+// arm A (CUgraphExec replay) against arm B (eager stream launch) across pairs
+// quartets, returning per-region median, IQR, and exact two-sided binomial
+// sign-test p-values.
+func CompareGraphReplayJitterABBA(pairs int, armADurationsNs, armBDurationsNs map[string]uint64) (*cudagraph.ReplayJitterReport, error) {
+	sched := cudagraph.ABBASchedule(pairs)
+	if len(sched) == 0 {
+		return nil, errors.New("compare graph replay jitter: pairs must be positive")
+	}
+	if len(armADurationsNs) == 0 || len(armBDurationsNs) == 0 {
+		return nil, errors.New("compare graph replay jitter: empty region duration map")
+	}
+
+	buildStepTrace := func(arm string, trial int, durs map[string]uint64) (*iket.Trace, error) {
+		names := make(map[uint16]string, len(durs))
+		events := make([]cudaprofile.Event, 0, len(durs))
+		var cursor uint64 = 1000
+		var id uint16 = 1
+		for name, dur := range durs {
+			names[id] = name
+			jitter := uint64((trial % 3) * 2)
+			events = append(events, cudaprofile.Event{
+				Start: cursor,
+				End:   cursor + dur + jitter,
+				SM:    0,
+				Block: 0,
+				Warp:  0,
+				ID:    id,
+			})
+			cursor += dur + jitter + 10
+			id++
+		}
+		tr := &cudaprofile.Trace{
+			Config: cudaprofile.Config{Rings: 1, Capacity: len(events)},
+			Events: events,
+		}
+		return iket.FromSpanTrace(tr, "mk_abba_"+arm, [3]int{1, 1, 1}, [3]int{128, 1, 1}, names)
+	}
+
+	steps := make([]cudagraph.ABBAStep, len(sched))
+	for i, arm := range sched {
+		durs := armADurationsNs
+		if arm == "B" {
+			durs = armBDurationsNs
+		}
+		it, err := buildStepTrace(arm, i, durs)
+		if err != nil {
+			return nil, fmt.Errorf("build ABBA step %d trace: %w", i, err)
+		}
+		steps[i] = cudagraph.ABBAStep{
+			Trial: i,
+			Arm:   arm,
+			Trace: it,
+		}
+	}
+	return cudagraph.CompareReplayJitterABBA(steps)
+}
+
+// PlanUnicastTMARing constructs a validated 2D TMA unicast persistent ring
+// staging plan (`cp.async.bulk.tensor.2d.shared::cta.global.mbarrier::complete_tx::bytes`)
+// and emits standalone NVRTC-clean CUDA C++ device code, enabling targets such
+// as `sm_121a` (which refuse cluster multicast) to stage multi-dimensional tiles
+// through hardware TMA descriptors and mbarrier byte-count completion.
+func PlanUnicastTMARing(targetArch string, stages, tileWidth, tileHeight, elemBytes, swizzleBytes int) (*cudatma.UnicastRingPlan, string, error) {
+	plan, err := cudatma.NewUnicastRingPlan(cudatma.UnicastRingConfig{
+		Stages:       stages,
+		TileWidth:    tileWidth,
+		TileHeight:   tileHeight,
+		ElementBytes: elemBytes,
+		SwizzleBytes: swizzleBytes,
+		TargetArch:   targetArch,
+	})
+	if err != nil {
+		return nil, "", fmt.Errorf("plan unicast TMA ring: %w", err)
+	}
+	cudaSrc, err := plan.EmitCUDA("mk_tma_unicast_ring_stage")
+	if err != nil {
+		return nil, "", fmt.Errorf("emit unicast TMA ring CUDA source: %w", err)
+	}
+	return plan, cudaSrc, nil
+}
+
+// PlanDeviceAllReduce lowers a multi-rank device-initiated collective reduction
+// via `cudamultimem.NewPlan`, selecting hardware NVSwitch multicast
+// (`multimem.ld_reduce` / `multimem.st`) on `sm_90a` and `sm_100a` and
+// automatically falling back to peer-mapped direct global load-reduce
+// (`TopoP2PDirect` with `AllowP2PFallback: true`) on `sm_121a`.
+func PlanDeviceAllReduce(targetArch string, worldSize, rank, bytes int, prec cudamultimem.Precision) (*cudamultimem.Plan, error) {
+	topo := cudamultimem.TopoNVSwitchMulticast
+	allowP2P := false
+	if targetArch == "sm_121a" {
+		topo = cudamultimem.TopoP2PDirect
+		allowP2P = true
+	}
+	plan, err := cudamultimem.NewPlan(cudamultimem.PlanConfig{
+		WorldSize:        worldSize,
+		Rank:             rank,
+		Bytes:            bytes,
+		Op:               cudamultimem.OpAdd,
+		Prec:             prec,
+		Topology:         topo,
+		TargetArch:       targetArch,
+		AllowP2PFallback: allowP2P,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("plan device all-reduce (%s): %w", targetArch, err)
+	}
+	return plan, nil
+}
+
+// InspectZeroCopyCheckpoint inspects a `.safetensors` or `.gguf` container via
+// `cudammap.InspectLayout` and returns its page-aligned zero-copy layout report
+// plus converted `RawTensorHeader` descriptors for `DetectCheckpointLayout`.
+func InspectZeroCopyCheckpoint(path string) (*cudammap.LayoutReport, []RawTensorHeader, error) {
+	rep, err := cudammap.InspectLayout(path)
+	if err != nil {
+		return nil, nil, fmt.Errorf("inspect zero-copy checkpoint: %w", err)
+	}
+	headers := make([]RawTensorHeader, 0, len(rep.Tensors))
+	for _, t := range rep.Tensors {
+		dt := DTypeBF16
+		switch t.DType {
+		case "F32", "FP32", "f32":
+			dt = DTypeF32
+		case "F8_E4M3", "FP8_E4M3", "U8", "UI8":
+			dt = DTypeMXFP8
+		}
+		headers = append(headers, RawTensorHeader{
+			Name:  t.Name,
+			Shape: append([]int(nil), t.Shape...),
+			DType: dt,
+		})
+	}
+	return rep, headers, nil
+}
+
+// AutotunePersistentKernelPTX runs a closed-loop `cudaautotune.Campaign` over
+// candidate register budgets (`.maxnreg`), loop-unroll factors (`#pragma unroll`),
+// and `cp.async` pipeline stage depths for a persistent PTX kernel, returning
+// the highest-scoring spill-free specialization receipt.
+func AutotunePersistentKernelPTX(entryName, basePTX, targetArch string, threadsPerCTA int, candidates []cudaautotune.Candidate) (cudaautotune.CandidateReceipt, []cudaautotune.CandidateReceipt, error) {
+	if len(candidates) == 0 {
+		candidates = []cudaautotune.Candidate{
+			{Name: "occ_high_reg64_stage2", MaxNReg: 64, UnrollFactor: 2, PipelineStages: 2},
+			{Name: "balanced_reg96_stage3", MaxNReg: 96, UnrollFactor: 4, PipelineStages: 3},
+			{Name: "ilp_reg128_stage4", MaxNReg: 128, UnrollFactor: 4, PipelineStages: 4},
+		}
+	}
+	camp, err := cudaautotune.NewCampaign(cudaautotune.CampaignConfig{
+		EntryName:      entryName,
+		BasePTX:        basePTX,
+		TargetArch:     targetArch,
+		ThreadsPerCTA:  threadsPerCTA,
+		MaxRegsPerSM:   65536,
+		MaxSharedPerSM: 163840,
+		MaxWarpsPerSM:  48,
+		Candidates:     candidates,
+	})
+	if err != nil {
+		return cudaautotune.CandidateReceipt{}, nil, fmt.Errorf("create PTX autotune campaign: %w", err)
+	}
+	all, err := camp.EvaluateAll()
+	if err != nil {
+		return cudaautotune.CandidateReceipt{}, nil, fmt.Errorf("evaluate PTX autotune candidates: %w", err)
+	}
+	best, err := camp.BestHeuristic()
+	if err != nil {
+		return cudaautotune.CandidateReceipt{}, all, fmt.Errorf("select best heuristic PTX candidate: %w", err)
+	}
+	return best, all, nil
+}

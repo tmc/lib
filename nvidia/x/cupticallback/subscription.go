@@ -1,14 +1,23 @@
 package cupticallback
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
 	"github.com/tmc/lib/nvidia/cupti"
-	"github.com/tmc/lib/nvidia/driver"
+)
+
+const (
+	// subscriberNameMaxLen is CUPTI_SUBSCRIBER_NAME_MAX_LEN.
+	subscriberNameMaxLen = 53
+	// oldSubscriberNameMinLen is CUPTI_OLD_SUBSCRIBER_NAME_MIN_LEN.
+	oldSubscriberNameMinLen = 64
 )
 
 var (
@@ -16,17 +25,55 @@ var (
 	trampoline     uintptr
 	trampolineErr  error
 
-	// subscribeMu serializes Subscribe so two goroutines cannot race to
-	// establish a subscription.
+	// subscribeMu serializes changes to handlers and nextToken.
 	subscribeMu sync.Mutex
+	nextToken   uintptr
 
-	handlerSlot atomic.Pointer[handlerState]
-	tracker     = &reentrancyTracker{active: make(map[uint64]int)}
+	// handlers maps the userdata token given to CUPTI to the subscription
+	// it belongs to. The map is replaced, never modified, so dispatch reads
+	// it without locking.
+	handlers atomic.Pointer[map[uintptr]*handlerState]
+
+	tracker = &reentrancyTracker{active: make(map[uint64]int)}
 )
 
 type handlerState struct {
 	opts    Options
 	handler Handler
+}
+
+// activeHandlers returns the number of live subscriptions.
+func activeHandlers() int {
+	m := handlers.Load()
+	if m == nil {
+		return 0
+	}
+	return len(*m)
+}
+
+func lookupHandler(token uintptr) *handlerState {
+	m := handlers.Load()
+	if m == nil {
+		return nil
+	}
+	return (*m)[token]
+}
+
+// setHandler sets or, if h is nil, removes the handler for token.
+// The caller holds subscribeMu.
+func setHandler(token uintptr, h *handlerState) {
+	next := make(map[uintptr]*handlerState)
+	if m := handlers.Load(); m != nil {
+		for k, v := range *m {
+			next[k] = v
+		}
+	}
+	if h == nil {
+		delete(next, token)
+	} else {
+		next[token] = h
+	}
+	handlers.Store(&next)
 }
 
 func getTrampoline() (uintptr, error) {
@@ -44,8 +91,11 @@ func getTrampoline() (uintptr, error) {
 	return trampoline, nil
 }
 
-func dispatch(userdata uintptr, domain cupti.CallbackDomain, cbid uint32, cbdata unsafe.Pointer) {
-	h := handlerSlot.Load()
+// dispatch is the native callback. CUPTI passes back the token the
+// subscription registered as userdata; with multiple subscribers, CUPTI
+// calls dispatch once per subscriber with that subscriber's token.
+func dispatch(token uintptr, domain cupti.CallbackDomain, cbid uint32, cbdata unsafe.Pointer) {
+	h := lookupHandler(token)
 	if h == nil {
 		return
 	}
@@ -59,131 +109,83 @@ func dispatch(userdata uintptr, domain cupti.CallbackDomain, cbid uint32, cbdata
 	}
 
 	if h.opts.RawCallback != nil {
-		h.opts.RawCallback(userdata, domain, cbid, cbdata)
+		h.opts.RawCallback(h.opts.Userdata, domain, cbid, cbdata)
 	}
 
 	if h.handler != nil {
-		evt := decodeEvent(userdata, domain, cbid, cbdata, reentrant)
+		evt := decodeEvent(h.opts.Userdata, domain, cbid, cbdata, reentrant)
 		h.handler.HandleCallback(evt)
 	}
 }
 
-type rawCallbackData struct {
-	callbackSite        cupti.ApiCallbackSite
-	functionName        *byte
-	functionParams      unsafe.Pointer
-	functionReturnValue unsafe.Pointer
-	symbolName          *byte
-	context             driver.Context
-	contextUid          uint32
-	correlationData     *uint64
-	correlationId       uint32
+// A ConflictError reports that CUPTI refused a cuptiSubscribe_v2
+// subscription because another subscriber or tool holds CUPTI.
+type ConflictError struct {
+	// Existing is the name CUPTI reported for the subscriber or tool
+	// already holding CUPTI. It may be empty.
+	Existing string
+	Err      error
 }
 
-func decodeEvent(userdata uintptr, domain cupti.CallbackDomain, cbid uint32, cbdata unsafe.Pointer, reentrant bool) *Event {
-	evt := &Event{
-		Userdata:  userdata,
-		Domain:    domain,
-		ID:        cbid,
-		Reentrant: reentrant,
-		Raw:       cbdata,
-	}
-
-	if cbdata == nil {
-		return evt
-	}
-
-	switch domain {
-	case cupti.CbDomainDriverApi, cupti.CbDomainRuntimeApi:
-		raw := (*rawCallbackData)(cbdata)
-		api := &ApiData{
-			CallbackSite:        raw.callbackSite,
-			FunctionName:        goString(raw.functionName),
-			SymbolName:          goString(raw.symbolName),
-			FunctionParams:      raw.functionParams,
-			FunctionReturnValue: raw.functionReturnValue,
-			Context:             raw.context,
-			ContextUid:          raw.contextUid,
-			CorrelationId:       raw.correlationId,
-		}
-		if raw.correlationData != nil {
-			api.CorrelationData = *raw.correlationData
-		}
-		evt.Api = api
-		evt.Name = api.FunctionName
-
-	case cupti.CbDomainResource:
-		raw := (*cupti.ResourceData)(cbdata)
-		evt.Res = &ResourceData{
-			Context:            raw.Context,
-			ResourceHandle:     raw.ResourceHandle[0],
-			ResourceDescriptor: raw.ResourceDescriptor,
-		}
-
-	case cupti.CbDomainSynchronize:
-		raw := (*cupti.SynchronizeData)(cbdata)
-		evt.Sync = &SynchronizeData{
-			Context: raw.Context,
-			Stream:  raw.Stream,
-		}
-
-	case cupti.CbDomainNvtx:
-		raw := (*struct {
-			functionName *byte
-		})(cbdata)
-		nvtx := &NvtxData{
-			FunctionName: goString(raw.functionName),
-		}
-		evt.Nvtx = nvtx
-		evt.Name = nvtx.FunctionName
-
-	case cupti.CbDomainState:
-		raw := (*cupti.StateData)(cbdata)
-		evt.State = &StateData{
-			Notification: raw.Notification,
-		}
-	}
-
-	return evt
+func (e *ConflictError) Error() string {
+	return fmt.Sprintf("cupticallback: subscribe: CUPTI refused, held by %q: %v", e.Existing, e.Err)
 }
 
-func goString(p *byte) string {
-	if p == nil {
-		return ""
-	}
-	var b []byte
-	for ptr := p; *ptr != 0; ptr = (*byte)(unsafe.Add(unsafe.Pointer(ptr), 1)) {
-		b = append(b, *ptr)
-	}
-	return string(b)
-}
+func (e *ConflictError) Unwrap() error { return e.Err }
 
 // Subscription represents an active CUPTI callback subscription.
 type Subscription struct {
-	mu          sync.Mutex
-	sub         cupti.Subscriber
-	opts        Options
-	closed      bool
-	unsubscribe func() error
+	mu     sync.Mutex
+	sub    cupti.Subscriber
+	token  uintptr
+	opts   Options
+	closed bool
 }
 
 // Subscribe initializes and registers a CUPTI callback subscriber with the given options and handler.
 //
-// The native CUPTI API admits at most one active subscriber per process.
-// If a subscriber is already active, Subscribe returns cupti.ErrMultipleSubscribersNotSupported.
+// By default Subscribe uses cuptiSubscribe, which admits one subscriber per
+// process; if a subscription from this package is already active,
+// Subscribe returns an error wrapping cupti.ErrMultipleSubscribersNotSupported.
+//
+// If opts.AllowMultiple is set and the loaded CUPTI is 13.2 or later,
+// Subscribe uses cuptiSubscribe_v2 and asks CUPTI to admit other
+// subscribers alongside this one. CUPTI then decides; if it refuses,
+// Subscribe returns a [*ConflictError] naming the existing holder. With an
+// older CUPTI, including 13.0 and 13.1 whose cuptiSubscribe_v2 has no
+// allowMultipleSubscribers field, Subscribe keeps the single-subscriber
+// behavior.
+//
+// CUPTI 13.2 fixes the mode at the process's first subscription: after a
+// single subscriber, every later multi-subscriber request is refused, and
+// after a multi-subscriber one, every later single-subscriber request is,
+// even once all subscribers have unsubscribed. CUPTI 13.3 and 13.4 reset
+// the mode when the last subscriber unsubscribes.
 func Subscribe(opts Options, handler Handler) (*Subscription, error) {
-	if err := CheckVersion(); err != nil {
+	v, err := checkedVersion()
+	if err != nil {
 		return nil, err
 	}
 	if handler == nil && opts.RawCallback == nil {
 		return nil, fmt.Errorf("cupticallback: subscribe: handler and RawCallback cannot both be nil")
 	}
+	if len(opts.Name) > subscriberNameMaxLen {
+		return nil, fmt.Errorf("cupticallback: subscribe: name %q longer than %d bytes", opts.Name, subscriberNameMaxLen)
+	}
+	if bytes.IndexByte([]byte(opts.Name), 0) >= 0 {
+		return nil, fmt.Errorf("cupticallback: subscribe: name %q contains NUL", opts.Name)
+	}
 
 	subscribeMu.Lock()
 	defer subscribeMu.Unlock()
 
-	if handlerSlot.Load() != nil {
-		return nil, fmt.Errorf("cupticallback: subscribe: subscriber already active in process: %w", cupti.ErrMultipleSubscribersNotSupported)
+	multiple := opts.AllowMultiple && canSubscribeMultiple(v, native.HasSubscribeV2())
+	if !multiple && activeHandlers() > 0 {
+		why := ""
+		if opts.AllowMultiple {
+			why = fmt.Sprintf(" (CUPTI %d cannot admit multiple subscribers; need cuptiSubscribe_v2 from CUDA 13.2 or later)", v)
+		}
+		return nil, fmt.Errorf("cupticallback: subscribe: subscriber already active in process%s: %w", why, cupti.ErrMultipleSubscribersNotSupported)
 	}
 
 	cb, err := getTrampoline()
@@ -191,23 +193,57 @@ func Subscribe(opts Options, handler Handler) (*Subscription, error) {
 		return nil, err
 	}
 
-	sub, err := cupti.Subscribe(cb, opts.Userdata)
+	nextToken++
+	token := nextToken
+	var sub cupti.Subscriber
+	if multiple {
+		sub, err = subscribeMultiple(cb, token, opts.Name)
+	} else {
+		sub, err = native.Subscribe(cb, token)
+		if err != nil {
+			err = fmt.Errorf("cupticallback: subscribe: %w", err)
+		}
+	}
 	if err != nil {
-		return nil, fmt.Errorf("cupticallback: subscribe: %w", err)
+		return nil, err
 	}
 
-	s := &Subscription{
-		sub:         sub,
-		unsubscribe: sub.Unsubscribe,
-		opts:        opts,
+	setHandler(token, &handlerState{opts: opts, handler: handler})
+	return &Subscription{sub: sub, token: token, opts: opts}, nil
+}
+
+// v2Request holds a CUpti_SubscriberParams and the strings it points to.
+// It is heap-allocated so the pointers stay valid during the call.
+type v2Request struct {
+	params cupti.SubscriberParams
+	name   [subscriberNameMaxLen + 1]byte
+	old    [oldSubscriberNameMinLen]byte
+}
+
+func subscribeMultiple(cb, token uintptr, name string) (cupti.Subscriber, error) {
+	req := new(v2Request)
+	req.params.StructSize = uint(unsafe.Sizeof(req.params))
+	if name != "" {
+		copy(req.name[:], name)
+		req.params.SubscriberName = uintptr(unsafe.Pointer(&req.name[0]))
 	}
+	req.params.OldSubscriberName = uintptr(unsafe.Pointer(&req.old[0]))
+	req.params.OldSubscriberSize = uint(len(req.old))
+	req.params.AllowMultipleSubscribers = 1
 
-	handlerSlot.Store(&handlerState{
-		opts:    opts,
-		handler: handler,
-	})
-
-	return s, nil
+	sub, err := native.SubscribeV2(cb, token, &req.params)
+	runtime.KeepAlive(req)
+	if err != nil {
+		if errors.Is(err, cupti.ErrMultipleSubscribersNotSupported) {
+			old := req.old[:]
+			if i := bytes.IndexByte(old, 0); i >= 0 {
+				old = old[:i]
+			}
+			return 0, &ConflictError{Existing: string(old), Err: err}
+		}
+		return 0, fmt.Errorf("cupticallback: subscribe: %w", err)
+	}
+	return sub, nil
 }
 
 // SubscribeFunc registers fn as a callback handler with default options.
@@ -227,11 +263,7 @@ func (s *Subscription) Handle() cupti.Subscriber {
 func (s *Subscription) EnableDomain(domain cupti.CallbackDomain, enable bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var val uint32
-	if enable {
-		val = 1
-	}
-	if err := s.sub.EnableDomain(val, domain); err != nil {
+	if err := native.EnableDomain(s.sub, flag(enable), domain); err != nil {
 		return fmt.Errorf("cupticallback: enable domain %v: %w", domain, err)
 	}
 	return nil
@@ -241,14 +273,17 @@ func (s *Subscription) EnableDomain(domain cupti.CallbackDomain, enable bool) er
 func (s *Subscription) EnableCallback(domain cupti.CallbackDomain, cbid uint32, enable bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var val uint32
-	if enable {
-		val = 1
-	}
-	if err := s.sub.EnableCallback(val, domain, cbid); err != nil {
+	if err := native.EnableCallback(s.sub, flag(enable), domain, cbid); err != nil {
 		return fmt.Errorf("cupticallback: enable callback (%v, %d): %w", domain, cbid, err)
 	}
 	return nil
+}
+
+func flag(b bool) uint32 {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // EnableAllDomains enables or disables callbacks in all domains.
@@ -309,14 +344,12 @@ func (s *Subscription) Unsubscribe() error {
 	if s.closed {
 		return nil
 	}
-	unsubscribe := s.unsubscribe
-	if unsubscribe == nil {
-		unsubscribe = s.sub.Unsubscribe
-	}
-	if err := unsubscribe(); err != nil {
+	if err := native.Unsubscribe(s.sub); err != nil {
 		return fmt.Errorf("cupticallback: unsubscribe: %w", err)
 	}
-	handlerSlot.Store(nil)
+	subscribeMu.Lock()
+	setHandler(s.token, nil)
+	subscribeMu.Unlock()
 	s.closed = true
 	return nil
 }

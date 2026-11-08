@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -8,11 +9,13 @@ import (
 	"io"
 	"math"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
@@ -21,6 +24,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudaprof/overview"
 	languagestack "github.com/tmc/lib/nvidia/x/cudaprof/stack"
 	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
 	"github.com/tmc/lib/nvidia/x/cuptiactivity"
 	"github.com/tmc/lib/nvidia/x/perfetto"
 )
@@ -46,6 +50,7 @@ type exportOptions struct {
 	demangle             bool
 	summary              bool
 	telemetry            bool
+	findings             bool
 	submissionLinks      bool
 	graphLifecycle       bool
 	memory               bool
@@ -53,14 +58,28 @@ type exportOptions struct {
 	summaryMarker        *regexp.Regexp
 	capturePath          string
 	outPath              string
+	iketPath             string
+	ncclInspectorPath    string
+	steps                int
+	retainWindowOnly     bool
+	hasTimeRange         bool
+	timeRangeStart       int64
+	timeRangeEnd         int64
 	maxRecords           int64
 	journalBytes         int64
 	limits               cudacapture.Limits
+	goTrace              goTraceOptions
 }
 
 var errExportHelp = errors.New("export: help requested")
 
 func runExportCommand(args []string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return runExport(ctx, args)
+}
+
+func runExport(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		printExportHelp()
 		return nil
@@ -97,7 +116,14 @@ func runExportCommand(args []string) error {
 	if err := attachLanguageStacks(cap, records); err != nil {
 		return err
 	}
-	records, err = appendLanguageSamples(cap, records)
+	groups, err := readLanguageSamples(ctx, cap, opts.goTrace)
+	if err != nil {
+		return err
+	}
+	// Detach the report so the groups' samples are not retained through
+	// decode and encode.
+	unavailable, omitted := unavailableLanguageGroups(groups)
+	records, err = appendLanguageGroups(records, groups)
 	if err != nil {
 		return err
 	}
@@ -115,6 +141,28 @@ func runExportCommand(args []string) error {
 			return err
 		}
 	}
+	if opts.steps > 0 {
+		if winStart, winEnd, ok := selectStepsWindow(records, opts.steps, opts.summaryMarker); ok {
+			records = filterTraceRecordsByWindow(records, winStart, winEnd)
+			decoded = filterTimelineRecordsByWindow(decoded, int64(winStart), int64(winEnd))
+		}
+	}
+	if opts.hasTimeRange {
+		winStart, winEnd := resolveTraceWindow(records, opts.timeRangeStart, opts.timeRangeEnd)
+		records = filterTraceRecordsByWindow(records, winStart, winEnd)
+		decoded = filterTimelineRecordsByWindow(decoded, int64(winStart), int64(winEnd))
+	}
+	if len(records) == 0 {
+		return errors.New("no trace records remain in selected window")
+	}
+	iketTrace, err := loadUnifiedIKET(cap, opts.iketPath)
+	if err != nil {
+		return err
+	}
+	ncclRecords, err := loadUnifiedNCCLInspector(cap, opts.ncclInspectorPath)
+	if err != nil {
+		return err
+	}
 	origin := traceOrigin(records)
 	if opts.graphLifecycle {
 		origin = lifecycleOrigin(decoded, origin)
@@ -127,11 +175,23 @@ func runExportCommand(args []string) error {
 		report := detailOverview(overview.Analyze(decoded, opts.summaryDomain, opts.summaryMarker), opts.detail)
 		summary = &report
 	}
-	if err := requireProjectionTracks(projectionTrackBound(records, summary, &decoded, len(telemetry), opts.submissionLinks, opts.graphLifecycle, opts.memory, false), opts.maxTracks); err != nil {
+	trackBound := projectionTrackBound(records, summary, &decoded, len(telemetry), opts.submissionLinks, opts.graphLifecycle, opts.memory, false)
+	trackBound += unifiedTrackBound(records, iketTrace, ncclRecords)
+	if opts.findings {
+		trackBound++
+	}
+	if err := requireProjectionTracks(trackBound, opts.maxTracks); err != nil {
 		return err
 	}
 	if err := requireSummaryReferences(summaryReferenceBound(summary), opts.maxSummaryReferences); err != nil {
 		return err
+	}
+	var findings []tracecontract.Finding
+	if opts.findings {
+		findings, err = exportRecordFindings(journals, traceExportIdentity{sha256: sha, path: path}, captureExportStatus(cap), maxRecords, journalBytes)
+		if err != nil {
+			return err
+		}
 	}
 	var n int
 	err = atomicExport(opts.outPath, []string{path}, opts.outputBytes, func(f io.Writer) error {
@@ -141,6 +201,11 @@ func runExportCommand(args []string) error {
 		identity := traceExportIdentity{sha256: sha, path: path, summaryReferences: opts.maxSummaryReferences}
 		var err error
 		n, err = writeTraceOrigin(f, records, origin, 0, "", identity)
+		if err == nil {
+			var auxTracks int
+			auxTracks, err = writeUnifiedAuxTracks(f, records, iketTrace, ncclRecords, origin, 0, 0, "", identity)
+			n += auxTracks
+		}
 		if err == nil && opts.summary {
 			err = writeOverviewTraceAt(f, *summary, origin, 1<<48, 0, 0, identity)
 		}
@@ -167,6 +232,9 @@ func runExportCommand(args []string) error {
 				err = writeIsolationTrace(f, captureIsolation(cap), identity, 7<<48, 0)
 			}
 		}
+		if err == nil && opts.findings {
+			err = writeRecordFindings(f, findings, identity, 8<<48)
+		}
 		return err
 	})
 	if err != nil {
@@ -184,6 +252,12 @@ func runExportCommand(args []string) error {
 	}
 	for _, line := range externalSummaryLines(ext) {
 		fmt.Println(line)
+	}
+	for _, u := range unavailable {
+		fmt.Println(u.line())
+	}
+	if omitted > 0 {
+		fmt.Println(goTraceOmittedLine(omitted))
 	}
 	return nil
 }
@@ -263,6 +337,8 @@ func parseExportArgs(rawArgs []string) (exportOptions, error) {
 			opts.graphLifecycle = true
 		case arg == "-memory":
 			opts.memory = true
+		case arg == "-findings" || arg == "--findings":
+			opts.findings = true
 		case arg == "-telemetry" || arg == "--telemetry":
 			opts.telemetry = true
 		case arg == "-summary" || arg == "--summary":
@@ -289,6 +365,58 @@ func parseExportArgs(rawArgs []string) (exportOptions, error) {
 				return exportOptions{}, fmt.Errorf("invalid journal bytes: %s", arg)
 			}
 			opts.journalBytes = v
+		case (arg == "-go-trace-decoder" || arg == "-go-trace-scratch") && i+1 < len(args):
+			i++
+			if err := opts.goTrace.set(arg[1:], args[i]); err != nil {
+				return exportOptions{}, err
+			}
+		case strings.HasPrefix(arg, "-go-trace-decoder="), strings.HasPrefix(arg, "-go-trace-scratch="):
+			name, value, _ := strings.Cut(arg[1:], "=")
+			if err := opts.goTrace.set(name, value); err != nil {
+				return exportOptions{}, err
+			}
+		case (arg == "-iket" || arg == "--iket") && i+1 < len(args):
+			i++
+			opts.iketPath = args[i]
+		case strings.HasPrefix(arg, "-iket="), strings.HasPrefix(arg, "--iket="):
+			opts.iketPath = arg[strings.Index(arg, "=")+1:]
+		case (arg == "-nccl-inspector" || arg == "--nccl-inspector") && i+1 < len(args):
+			i++
+			opts.ncclInspectorPath = args[i]
+		case strings.HasPrefix(arg, "-nccl-inspector="), strings.HasPrefix(arg, "--nccl-inspector="):
+			opts.ncclInspectorPath = arg[strings.Index(arg, "=")+1:]
+		case (arg == "-steps" || arg == "--steps") && i+1 < len(args):
+			i++
+			v, err := strconv.Atoi(args[i])
+			if err != nil || v <= 0 {
+				return exportOptions{}, fmt.Errorf("invalid steps: %s", args[i])
+			}
+			opts.steps = v
+			opts.retainWindowOnly = true
+		case strings.HasPrefix(arg, "-steps="), strings.HasPrefix(arg, "--steps="):
+			v, err := strconv.Atoi(arg[strings.Index(arg, "=")+1:])
+			if err != nil || v <= 0 {
+				return exportOptions{}, fmt.Errorf("invalid steps: %s", arg)
+			}
+			opts.steps = v
+			opts.retainWindowOnly = true
+		case arg == "-retain-window-only" || arg == "--retain-window-only":
+			opts.retainWindowOnly = true
+		case (arg == "-time-range" || arg == "--time-range") && i+1 < len(args):
+			i++
+			s, e, err := parseTimeRangeFlag(args[i])
+			if err != nil {
+				return exportOptions{}, err
+			}
+			opts.hasTimeRange = true
+			opts.timeRangeStart, opts.timeRangeEnd = s, e
+		case strings.HasPrefix(arg, "-time-range="), strings.HasPrefix(arg, "--time-range="):
+			s, e, err := parseTimeRangeFlag(arg[strings.Index(arg, "=")+1:])
+			if err != nil {
+				return exportOptions{}, err
+			}
+			opts.hasTimeRange = true
+			opts.timeRangeStart, opts.timeRangeEnd = s, e
 		case strings.HasPrefix(arg, "-"):
 			return exportOptions{}, fmt.Errorf("unknown flag: %s", arg)
 		case opts.capturePath == "":
@@ -296,6 +424,9 @@ func parseExportArgs(rawArgs []string) (exportOptions, error) {
 		default:
 			return exportOptions{}, fmt.Errorf("unexpected argument: %s", arg)
 		}
+	}
+	if err := opts.goTrace.check(); err != nil {
+		return exportOptions{}, err
 	}
 	if opts.summaryDomain != "driver" && opts.summaryDomain != "runtime" {
 		return exportOptions{}, fmt.Errorf("invalid summary API domain %q", opts.summaryDomain)
@@ -346,11 +477,13 @@ Options:
   -memory           append observed memory service and policy evidence
   -submission-links  append exact API/activity identity flows (not dependencies)
   -graph-lifecycle   append observed lifecycle events and coverage
+  -findings         append admitted and withheld raw-record count findings
   -telemetry        append bounded NVML query intervals, without interpolation
   -summary          append observed hierarchy and token overview tracks
   -summary-domain driver|runtime  API domain for explicit context (default driver)
   -summary-marker RE  append separately labeled inferred kernel intervals
   -demangle         display demangled kernel names; retain raw_symbol args
+  `+goTraceOptionsHelp+`
   -o <path>          output file (default: the capture path with .pftrace)
   --max-records=N    maximum journal records to decode (default: the larger of
                      1048576 and what the capture records)

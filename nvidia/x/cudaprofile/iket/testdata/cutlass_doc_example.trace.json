@@ -1,0 +1,78 @@
+{
+  "stringTable": ["mainloop", "checkpoint"],
+  "locationTable": [
+    {
+      "smId": 0,
+      "tpcId": 0,
+      "gpcId": 0,
+      "ctaId": [0, 0, 0],
+      "warpId": 0
+    }
+  ],
+  "launches": [
+    {
+      "contextId": 12345,
+      "gridId": 0,
+      "kernelName": "my_kernel",
+      "gridDimX": 4,
+      "gridDimY": 2,
+      "gridDimZ": 1,
+      "blockDimX": 128,
+      "blockDimY": 1,
+      "blockDimZ": 1,
+      "ranges": [
+        {
+          "rangeId": 0,
+          "rangeNameIdx": 0,
+          "rangeColor": 0,
+          "rangeScope": 0,
+          "rangeType": 0,
+          "startTs": 1000,
+          "endTs": 2500,
+          "internalEvents": [
+            {
+              "timestamp": 1500,
+              "eventId": 3
+            }
+          ],
+          "warpLocIdxs": [0]
+        }
+      ],
+      "markers": [
+        {
+          "markerNameIdx": 1,
+          "timestamp": 1500,
+          "color": 0,
+          "locIdx": 0,
+          "payloadType": 1,
+          "payloadVal": 7
+        }
+      ],
+      "warpLifetimes": [
+        {
+          "startTs": 900,
+          "endTs": 3800,
+          "locIdx": 0
+        }
+      ]
+    }
+  ],
+  "graphLaunches": {
+    "graph_exec_1:0": [
+      {
+        "contextId": 12345,
+        "gridId": 1,
+        "kernelName": "my_kernel",
+        "gridDimX": 4,
+        "gridDimY": 2,
+        "gridDimZ": 1,
+        "blockDimX": 128,
+        "blockDimY": 1,
+        "blockDimZ": 1,
+        "ranges": [],
+        "markers": [],
+        "warpLifetimes": []
+      }
+    ]
+  }
+}

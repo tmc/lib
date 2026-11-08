@@ -1,0 +1,89 @@
+# By default (-sample-every 0), GPU processes are sampled only between
+# points (before and after each measured point), and no sample timestamp
+# falls inside any point's [Start, End] window.
+exec chmod +x smi
+exec servebench run -url $FAKE/s/ttft=20ms,itl=5ms -engine fast -model m -dtype bf16 -nvidia-smi $WORK/smi -n 4 -warmup 1 -concurrency 1,2 -output-len 4 -o between.json
+! stdout CONTENDED
+samples between.json before after before after
+
+# Both the before and after samples contribute to the contended verdict.
+cp apps-before-only apps-plan
+exec servebench run -url $FAKE/s/ttft=10ms,itl=2ms -engine bonly -model m -dtype bf16 -nvidia-smi $WORK/smi -n 2 -warmup 0 -concurrency 1 -output-len 2 -o bonly.json
+stdout 'CONTENDED: 701:before-hog'
+samples bonly.json before after
+
+cp apps-after-only apps-plan
+exec servebench run -url $FAKE/s/ttft=10ms,itl=2ms -engine aonly -model m -dtype bf16 -nvidia-smi $WORK/smi -n 2 -warmup 0 -concurrency 1 -output-len 2 -o aonly.json
+stdout 'CONTENDED: 702:after-hog'
+samples aonly.json before after
+
+# -sample-every opts in to periodic in-window sampling.
+rm apps-plan
+exec servebench run -url $FAKE/s/ttft=40ms,itl=20ms -sample-every 10ms -engine optin -model m -dtype bf16 -nvidia-smi $WORK/smi -n 2 -warmup 0 -concurrency 1 -output-len 4 -o during.json
+samples during.json -during
+
+# On unified-memory GPUs (NVIDIA GB10, memory.total = [N/A]), a non-engine
+# host CPU process >= 50% CPU marks the record contended, while idle daemons
+# (< 50% CPU) or the engine's own PID do not. Loaded CUDA library versions
+# from /proc/<pid>/maps (cuda-maps) are stamped into the record and summary.
+exec chmod +x smi-gb10
+cp apps-host-hog apps-host
+cp loadavg-gb10 loadavg
+cp maps-gb10 cuda-maps
+exec servebench run -url $FAKE/s/ttft=10ms,itl=2ms -engine gb10hog -engine-pid 4242 -model m -dtype bf16 -nvidia-smi $WORK/smi-gb10 -n 2 -warmup 0 -concurrency 1 -output-len 2 -o gb10-hog.json
+stdout 'cuda toolkit 13.0 cublaslt 13.7.0.27 nvrtc 13.4.59'
+stdout 'CONTENDED: 901:go-build'
+grep '"cublaslt_version": "13.7.0.27"' gb10-hog.json
+grep '"nvrtc_version": "13.4.59"' gb10-hog.json
+grep '"loadavg": "2.14 1.05 0.88"' gb10-hog.json
+
+cp apps-host-quiet apps-host
+exec servebench run -url $FAKE/s/ttft=10ms,itl=2ms -engine gb10quiet -engine-pid 4242 -model m -dtype bf16 -nvidia-smi $WORK/smi-gb10 -n 2 -warmup 0 -concurrency 1 -output-len 2 -o gb10-quiet.json
+! stdout CONTENDED
+
+-- smi --
+#!/bin/sh
+dir=$(dirname "$0")
+case "$*" in
+*query-gpu*)
+	echo 'GPU-aaaa, NVIDIA L4, 580.1, 23034, 2040, 2040, 6250, 72.00, P0'
+	;;
+*compute-apps*)
+	if [ -f "$dir/apps-plan" ]; then
+		head -n 1 "$dir/apps-plan" | tr ';' '\n' | sed '/^$/d'
+		tail -n +2 "$dir/apps-plan" > "$dir/apps-plan.tmp"
+		mv "$dir/apps-plan.tmp" "$dir/apps-plan"
+	fi
+	;;
+esac
+-- apps-before-only --
+701, before-hog, GPU-aaaa, 1200
+
+-- apps-after-only --
+
+702, after-hog, GPU-aaaa, 1200
+-- smi-gb10 --
+#!/bin/sh
+case "$*" in
+*query-gpu*)
+	echo 'GPU-gb10, NVIDIA GB10, 580.142, [N/A], 2522, 3003, [N/A], [N/A], P0'
+	;;
+*compute-apps*)
+	echo '4242, llama-infer, GPU-gb10, 2948'
+	;;
+esac
+-- apps-host-hog --
+4242 98.5 llama-infer
+901 185.2 go-build
+112 11.7 ghostty
+-- apps-host-quiet --
+4242 98.5 llama-infer
+112 11.7 ghostty
+113 6.7 k3s-server
+-- loadavg-gb10 --
+2.14 1.05 0.88 3/1420 1709999
+-- maps-gb10 --
+ffff80000000-ffff80100000 r-xp 00000000 00:00 0 /usr/local/cuda-13.0/targets/sbsa-linux/lib/libcublasLt.so.13.7.0.27
+ffff80200000-ffff80300000 r-xp 00000000 00:00 0 /usr/local/cuda-13.0/targets/sbsa-linux/lib/libnvrtc.so.13.4.59
+ffff80400000-ffff80500000 r-xp 00000000 00:00 0 /usr/local/cuda-13.0/targets/sbsa-linux/lib/libcudart.so.13.0.85
+ffff80600000-ffff80700000 r-xp 00000000 00:00 0 /usr/lib/aarch64-linux-gnu/libcuda.so.580.142

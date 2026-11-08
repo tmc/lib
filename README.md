@@ -12,7 +12,7 @@ its own release tags (`<dir>/vX.Y.Z`).
 | Module | Import path | Description |
 |---|---|---|
 | `nvidia` | `github.com/tmc/lib/nvidia` | Purego bindings for the CUDA driver, runtime, math libraries, NCCL, CUPTI, and Compute Sanitizer |
-| `ebpfhost` | `github.com/tmc/lib/ebpfhost` | Optional Linux BPF and host probe collection |
+| `ebpfhost` | `github.com/tmc/lib/ebpfhost` | Linux tracefs uprobes and scheduler events |
 | `rocm` | `github.com/tmc/lib/rocm` | Purego HIP runtime bindings |
 | `apple` | `github.com/tmc/lib/apple` | Purego bindings for Metal, plus Metal capture and profiling |
 | `openxla` | `github.com/tmc/lib/openxla` | Purego bindings for the PJRT C API |
@@ -23,14 +23,13 @@ its own release tags (`<dir>/vX.Y.Z`).
 | `lldb` | `github.com/tmc/lib/lldb` | Purego LLDB C API bindings |
 | `treesitter` | `github.com/tmc/lib/treesitter` | Purego tree-sitter parsing bindings |
 | `gguf` | `github.com/tmc/lib/gguf` | GGUF model container reading |
-| `examples` | `github.com/tmc/lib/examples` | Cross-module tools and benchmark helpers; not released |
+| `examples` | `github.com/tmc/lib/examples` | Programs that span modules; not released |
 
 Packages under a module's `x/` directory, such as `nvidia/x`, have an API that
 is still moving. They will change without a major version bump.
 `hf/hftokenizer` carries the same notice in its package documentation.
 
-See [BPF and GPU observations](nvidia/x/BPF.md) for optional host collection,
-telemetry, experimental device instrumentation and their qualification limits.
+For host BPF and GPU observations, see [BPF support](nvidia/x/BPF.md).
 
 ## Usage
 

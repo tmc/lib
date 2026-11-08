@@ -258,8 +258,24 @@ func (res *iterationsResult) write(w io.Writer, kernels int) error {
 	fmt.Fprintf(w, "\nops (per steady iteration)\n")
 	tw = tabwriter.NewWriter(w, 0, 4, 2, ' ', tabwriter.AlignRight)
 	fmt.Fprintf(tw, "\texclusive ms\tof busy\tlaunches\tsummed ms\t\n")
+	var gemmExcl, gemmSum int64
+	var gemmLaunches, gemmRoleCount int
 	for _, g := range r.Groups {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t\n", g.Group, ms(g.Exclusive), pct(g.Exclusive, s.BusyNanos), per(g.Launches), ms(g.Summed))
+		switch g.Group {
+		case "gemm_qkv", "gemm_o", "gemm_gate_up", "gemm_down", "lm_head":
+			gemmRoleCount++
+			gemmExcl += g.Exclusive
+			gemmSum += g.Summed
+			gemmLaunches += g.Launches
+		case "gemm", "gemm_unplaced":
+			gemmExcl += g.Exclusive
+			gemmSum += g.Summed
+			gemmLaunches += g.Launches
+		}
+	}
+	if gemmRoleCount > 0 {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t\n", gemmAllFiveMetric, ms(gemmExcl), pct(gemmExcl, s.BusyNanos), per(gemmLaunches), ms(gemmSum))
 	}
 	tw.Flush()
 

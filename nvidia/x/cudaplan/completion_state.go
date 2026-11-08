@@ -17,6 +17,8 @@ type completionState struct {
 	destroy  func() error
 	releases []func()
 	once     sync.Once
+	outcome  func() error
+	result   error
 }
 
 func (s *completionState) complete() {
@@ -41,6 +43,9 @@ func (s *completionState) Wait(ctx context.Context) error {
 				return fmt.Errorf("cudaplan: wait: %w", err)
 			}
 		}
+		if s.outcome != nil {
+			s.result = s.outcome()
+		}
 		s.complete()
 	}
 
@@ -51,7 +56,7 @@ func (s *completionState) Wait(ctx context.Context) error {
 		s.destroy = nil
 	}
 
-	return nil
+	return s.result
 }
 
 // newEventCompletion creates a Completion backed by a CUDA stream and event.
@@ -107,7 +112,9 @@ func newEventCompletion(dev *cuda.Device, stream *cuda.Stream, event *cuda.Event
 	return &Completion{state: s}, nil
 }
 
-// newHostCompletion creates a test double completion for host-only testing.
+// newHostCompletion creates a completion for an owned drain function.
+// Native execution passes Stream.Synchronize; tests may supply a controlled
+// wait. A canceled or failed drain retains every release callback.
 func newHostCompletion(waitFn func(context.Context) error, destroyFn func() error, releases ...func()) *Completion {
 	s := &completionState{
 		wait:     waitFn,

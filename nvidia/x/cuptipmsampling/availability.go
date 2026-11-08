@@ -28,6 +28,9 @@ func initProfiler() error {
 // CounterAvailability queries the hardware counter availability image for the specified device.
 // This image is used by the host profiler to filter out unavailable raw hardware metrics.
 func CounterAvailability(deviceIndex uint32) ([]byte, error) {
+	if err := CheckNsightPerfCoexistence(); err != nil {
+		return nil, err
+	}
 	if _, err := CheckVersion(); err != nil {
 		return nil, err
 	}

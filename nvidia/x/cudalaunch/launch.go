@@ -9,6 +9,9 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cudaheadroom"
+	"github.com/tmc/lib/nvidia/x/cudashape"
+	"github.com/tmc/lib/nvidia/x/cudashared"
 )
 
 // DevicePtrProvider represents any type that exposes a raw GPU device pointer.
@@ -26,15 +29,18 @@ type DeviceSlice interface {
 
 // Launcher builds and executes a CUDA kernel dispatch.
 type Launcher struct {
-	fn      driver.Function
-	owned   *cuda.Kernel
-	grid    driver.Dim3
-	block   driver.Dim3
-	shmem   uint32
-	stream  *cuda.Stream
-	counter *Counter
-	attrs   []driver.LaunchAttribute
-	sig     *Signature
+	fn             driver.Function
+	owned          *cuda.Kernel
+	grid           driver.Dim3
+	gridConfigured bool
+	block          driver.Dim3
+	shmem          uint32
+	stream         *cuda.Stream
+	counter        *Counter
+	attrs          []driver.LaunchAttribute
+	sig            *Signature
+	sharedPlan     *cudashared.Plan
+	otherStatic    int64
 }
 
 // Counter counts successful CUDA kernel submissions.
@@ -82,6 +88,26 @@ func OwnedKernel(fn *cuda.Kernel) *Launcher {
 // at least 1.
 func (l *Launcher) Grid(x, y, z uint32) *Launcher {
 	l.grid = driver.Dims(x, y, z)
+	l.gridConfigured = true
+	return l
+}
+
+// Config updates non-zero launch dimensions and shared memory from cfg. Zero
+// SharedMem leaves the launcher's current dynamic shared-memory value unchanged.
+func (l *Launcher) Config(cfg Config) *Launcher {
+	if !cfg.Grid.IsZero() {
+		l.grid = driver.Dims(cfg.Grid.X, cfg.Grid.Y, cfg.Grid.Z)
+		l.gridConfigured = true
+	}
+	if cfg.Block.X != 0 || cfg.Block.Y != 0 || cfg.Block.Z != 0 {
+		l.block = cfg.Block
+	}
+	if cfg.SharedMem != 0 {
+		l.shmem = cfg.SharedMem
+	}
+	if cfg.Stream != nil {
+		l.stream = cfg.Stream
+	}
 	return l
 }
 
@@ -208,6 +234,13 @@ func (l *Launcher) PrepareSharedMem(targetDev ...*cuda.Device) error {
 		if err := l.owned.SetAttribute(driver.FuncAttributeMaxDynamicSharedSizeBytes, int(l.shmem)); err != nil {
 			return fmt.Errorf("cudalaunch: set max dynamic shared memory: %w", err)
 		}
+		readback, err := l.owned.Attribute(driver.FuncAttributeMaxDynamicSharedSizeBytes)
+		if err != nil {
+			return fmt.Errorf("cudalaunch: read dynamic shared memory limit: %w", err)
+		}
+		if readback < int(l.shmem) {
+			return fmt.Errorf("cudalaunch: dynamic shared memory readback %d below requested %d", readback, l.shmem)
+		}
 		return nil
 	}
 
@@ -247,6 +280,18 @@ func (l *Launcher) PrepareSharedMem(targetDev ...*cuda.Device) error {
 	})
 	if err != nil {
 		return fmt.Errorf("cudalaunch: set max dynamic shared memory: %w", err)
+	}
+	var readback int32
+	err = dev.WithContext(func() error {
+		var err error
+		readback, err = l.fn.Attribute(driver.FuncAttributeMaxDynamicSharedSizeBytes)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("cudalaunch: read dynamic shared memory limit: %w", err)
+	}
+	if readback < int32(l.shmem) {
+		return fmt.Errorf("cudalaunch: dynamic shared memory readback %d below requested %d", readback, l.shmem)
 	}
 	return nil
 }
@@ -359,11 +404,23 @@ func (l *Launcher) WithSignature(sig Signature) *Launcher {
 }
 
 // Launch packs the provided Go arguments and dispatches the kernel.
+// If any cudalayout.Partition parameters are passed, launch grid dimensions are
+// automatically inferred and validated, and partition pointers, non-innermost
+// strides, and tile extents are bound into the kernel argument buffer.
 func (l *Launcher) Launch(args ...any) error {
 	if l.owned == nil && l.fn == 0 {
 		return fmt.Errorf("cudalaunch: nil kernel")
 	}
-	if l.shmem > 0 {
+	args, err := l.ResolveArgs(args...)
+	if err != nil {
+		return err
+	}
+
+	if l.sharedPlan != nil {
+		if err := l.checkSharedPlan(); err != nil {
+			return err
+		}
+	} else if l.shmem > 0 {
 		if l.owned != nil || l.stream != nil {
 			if err := l.PrepareSharedMem(); err != nil {
 				return err
@@ -436,10 +493,44 @@ func (l *Launcher) Launch(args ...any) error {
 	return nil
 }
 
+// ResolveArgs expands partition arguments and infers the launch grid without
+// calling the CUDA driver. An inferred grid persists in Describe and later
+// launches until Grid or Config changes it.
+func (l *Launcher) ResolveArgs(args ...any) ([]any, error) {
+	expanded, partitions := expandPartitionArgs(args)
+	if len(partitions) == 0 {
+		return expanded, nil
+	}
+	var explicit cudashape.Grid3D
+	if l.gridConfigured {
+		explicit = cudashape.Grid3D{X: l.grid.X, Y: l.grid.Y, Z: l.grid.Z}
+	}
+	inferred, err := inferLaunchGrid(explicit, partitions)
+	if err != nil {
+		return nil, err
+	}
+	for _, attr := range l.attrs {
+		if attr.Id != driver.LaunchAttributeClusterDimension {
+			continue
+		}
+		dim := attr.Value.ClusterDim()
+		cluster := [3]uint32{dim.X, dim.Y, dim.Z}
+		for i, extent := range inferred.Dims() {
+			if cluster[i] == 0 || extent%cluster[i] != 0 {
+				return nil, fmt.Errorf("%w: inferred grid %v is not divisible by cluster dimension %v", ErrClusterGridMismatch, inferred, cluster)
+			}
+		}
+	}
+	l.grid = driver.Dims(inferred.X, inferred.Y, inferred.Z)
+	return expanded, nil
+}
+
 // PackArgs marshals Go values into an array of pointers as expected by cuLaunchKernel.
 // Struct arguments are guaranteed to have 16-byte alignment per NVCC ABI requirements.
+// Partition parameters are automatically unpacked into base device pointers and tile strides.
 func PackArgs(args ...any) ([]unsafe.Pointer, error) {
-	return packArgs(args)
+	expanded, _ := expandPartitionArgs(args)
+	return packArgs(expanded)
 }
 
 // packArgs marshals Go values into an array of pointers as expected by cuLaunchKernel.
@@ -558,4 +649,47 @@ func OccupancyMaxPotentialBlockSize(fn driver.Function, dynamicSMemBytes uint, b
 		return 0, 0, fmt.Errorf("cudalaunch: occupancy calculation: %w", err)
 	}
 	return int(minGrid), int(block), nil
+}
+
+// PrepareSharedPlan binds a plan to this owned kernel, configures its dynamic
+// limit with readback, and sets the launch's dynamic bytes. otherStatic has the
+// correspondence contract of cudaheadroom.PreparePlan. Callers must serialize
+// plan/configuration/lifetime changes through launch. Launch checks fresh limits
+// and refuses overriding shared-memory modes or a changed shared-byte count.
+func (l *Launcher) PrepareSharedPlan(plan *cudashared.Plan, otherStatic int64) (cudaheadroom.Budget, error) {
+	if l == nil || l.owned == nil {
+		return cudaheadroom.Budget{}, fmt.Errorf("cudalaunch: shared plan requires an owned kernel")
+	}
+	if err := l.sharedPlanMode(); err != nil {
+		return cudaheadroom.Budget{}, err
+	}
+	b, err := cudaheadroom.PreparePlan(l.owned, plan, otherStatic)
+	if err != nil {
+		return b, err
+	}
+	if plan.DynamicBytes() > int64(^uint32(0)) {
+		return b, fmt.Errorf("cudalaunch: shared plan size exceeds launch range")
+	}
+	l.sharedPlan = plan
+	l.otherStatic = otherStatic
+	l.shmem = uint32(plan.DynamicBytes())
+	return b, nil
+}
+func (l *Launcher) sharedPlanMode() error {
+	for _, a := range l.attrs {
+		if a.Id == driver.LaunchAttributeSharedMemoryMode {
+			return fmt.Errorf("cudalaunch: shared plan does not support a launch shared-memory mode override")
+		}
+	}
+	return nil
+}
+func (l *Launcher) checkSharedPlan() error {
+	if err := l.sharedPlanMode(); err != nil {
+		return err
+	}
+	if l.sharedPlan.DynamicBytes() != int64(l.shmem) {
+		return fmt.Errorf("cudalaunch: launch shared bytes differ from bound plan")
+	}
+	_, err := cudaheadroom.CheckPlan(l.owned, l.sharedPlan, l.otherStatic)
+	return err
 }

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/journal"
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
@@ -25,75 +26,77 @@ type captureHandshake struct {
 }
 
 type captureRecordPayload struct {
-	State               string     `json:"state"`
-	Kind                string     `json:"kind"`
-	Subtype             string     `json:"subtype"`
-	ModuleID            uint32     `json:"module_id"`
-	ModuleSize          uint64     `json:"module_size"`
-	ModuleFile          string     `json:"module_file"`
-	ModuleStored        bool       `json:"module_stored"`
-	ModuleReason        string     `json:"module_reason"`
-	ModuleUnchecked     bool       `json:"module_unchecked"`
-	PCFunction          string     `json:"pc_function"`
-	PCOffset            uint64     `json:"pc_offset"`
-	PCSamples           uint64     `json:"pc_samples"`
-	Name                string     `json:"name"`
-	Error               string     `json:"error"`
-	Message             string     `json:"message"`
-	Operation           string     `json:"operation"`
-	Valid               bool       `json:"valid"`
-	Start               uint64     `json:"start"`
-	End                 uint64     `json:"end"`
-	Bytes               uint64     `json:"bytes"`
-	Queued              uint64     `json:"queued"`
-	Submitted           uint64     `json:"submitted"`
-	CopyKind            uint8      `json:"copy_kind"`
-	Value               uint32     `json:"value"`
-	OverheadKind        uint32     `json:"overhead_kind"`
-	ObjectKind          uint32     `json:"object_kind"`
-	SyncType            uint32     `json:"sync_type"`
-	CudaEventID         uint32     `json:"cuda_event_id"`
-	Device              uint32     `json:"device"`
-	Context             uint32     `json:"context"`
-	Stream              uint32     `json:"stream"`
-	Correlation         uint32     `json:"correlation"`
-	RuntimeCorrelation  uint32     `json:"runtime_correlation"`
-	ExternalKind        uint32     `json:"external_kind"`
-	ExternalID          uint64     `json:"external_id"`
-	Domain              string     `json:"domain"`
-	LifecycleEvent      string     `json:"lifecycle_event"`
-	DependencyEvent     string     `json:"dependency_event"`
-	Site                string     `json:"site"`
-	Ordinal             uint64     `json:"ordinal"`
-	CallbackID          uint32     `json:"callback_id"`
-	ProcessID           uint32     `json:"process_id"`
-	ThreadID            uint32     `json:"thread_id"`
-	MarkerDomain        string     `json:"marker_domain"`
-	MarkerID            uint32     `json:"marker_id"`
-	MarkerFlags         uint32     `json:"marker_flags"`
-	ReturnValue         uint32     `json:"return_value"`
-	GridDim             [3]uint32  `json:"grid"`
-	GridDimRaw          *[3]uint32 `json:"grid_dim"`
-	GridX               uint32     `json:"grid_x"`
-	GridY               uint32     `json:"grid_y"`
-	GridZ               uint32     `json:"grid_z"`
-	BlockDim            [3]uint32  `json:"block"`
-	BlockDimRaw         *[3]uint32 `json:"block_dim"`
-	BlockX              uint32     `json:"block_x"`
-	BlockY              uint32     `json:"block_y"`
-	BlockZ              uint32     `json:"block_z"`
-	RegistersPerThread  uint32     `json:"registers_per_thread"`
-	Registers           uint32     `json:"registers"`
-	DynamicSharedMemory uint32     `json:"dynamic_shared_memory"`
-	Smem                uint32     `json:"smem"`
-	GraphID             uint32     `json:"graph_id"`
-	GraphNodeID         uint64     `json:"graph_node_id"`
-	Edge                string     `json:"edge"`
-	API                 string     `json:"api"`
-	Index               uint32     `json:"index"`
-	ToggleFailures      uint32     `json:"toggle_failures"`
-	FlushNanos          uint64     `json:"flush_nanos"`
-	Dropped             uint64     `json:"dropped"`
+	State               string            `json:"state"`
+	Trigger             string            `json:"trigger"`
+	Kind                string            `json:"kind"`
+	Subtype             string            `json:"subtype"`
+	ModuleID            uint32            `json:"module_id"`
+	ModuleSize          uint64            `json:"module_size"`
+	ModuleFile          string            `json:"module_file"`
+	ModuleStored        bool              `json:"module_stored"`
+	ModuleReason        string            `json:"module_reason"`
+	ModuleUnchecked     bool              `json:"module_unchecked"`
+	PCFunction          string            `json:"pc_function"`
+	PCOffset            uint64            `json:"pc_offset"`
+	PCSamples           uint64            `json:"pc_samples"`
+	PCReasons           map[string]uint64 `json:"pc_reasons,omitempty"`
+	Name                string            `json:"name"`
+	Error               string            `json:"error"`
+	Message             string            `json:"message"`
+	Operation           string            `json:"operation"`
+	Valid               bool              `json:"valid"`
+	Start               uint64            `json:"start"`
+	End                 uint64            `json:"end"`
+	Bytes               uint64            `json:"bytes"`
+	Queued              uint64            `json:"queued"`
+	Submitted           uint64            `json:"submitted"`
+	CopyKind            uint8             `json:"copy_kind"`
+	Value               uint32            `json:"value"`
+	OverheadKind        uint32            `json:"overhead_kind"`
+	ObjectKind          uint32            `json:"object_kind"`
+	SyncType            uint32            `json:"sync_type"`
+	CudaEventID         uint32            `json:"cuda_event_id"`
+	Device              uint32            `json:"device"`
+	Context             uint32            `json:"context"`
+	Stream              uint32            `json:"stream"`
+	Correlation         uint32            `json:"correlation"`
+	RuntimeCorrelation  uint32            `json:"runtime_correlation"`
+	ExternalKind        uint32            `json:"external_kind"`
+	ExternalID          uint64            `json:"external_id"`
+	Domain              string            `json:"domain"`
+	LifecycleEvent      string            `json:"lifecycle_event"`
+	DependencyEvent     string            `json:"dependency_event"`
+	Site                string            `json:"site"`
+	Ordinal             uint64            `json:"ordinal"`
+	CallbackID          uint32            `json:"callback_id"`
+	ProcessID           uint32            `json:"process_id"`
+	ThreadID            uint32            `json:"thread_id"`
+	MarkerDomain        string            `json:"marker_domain"`
+	MarkerID            uint32            `json:"marker_id"`
+	MarkerFlags         uint32            `json:"marker_flags"`
+	ReturnValue         uint32            `json:"return_value"`
+	GridDim             [3]uint32         `json:"grid"`
+	GridDimRaw          *[3]uint32        `json:"grid_dim"`
+	GridX               uint32            `json:"grid_x"`
+	GridY               uint32            `json:"grid_y"`
+	GridZ               uint32            `json:"grid_z"`
+	BlockDim            [3]uint32         `json:"block"`
+	BlockDimRaw         *[3]uint32        `json:"block_dim"`
+	BlockX              uint32            `json:"block_x"`
+	BlockY              uint32            `json:"block_y"`
+	BlockZ              uint32            `json:"block_z"`
+	RegistersPerThread  uint32            `json:"registers_per_thread"`
+	Registers           uint32            `json:"registers"`
+	DynamicSharedMemory uint32            `json:"dynamic_shared_memory"`
+	Smem                uint32            `json:"smem"`
+	GraphID             uint32            `json:"graph_id"`
+	GraphNodeID         uint64            `json:"graph_node_id"`
+	Edge                string            `json:"edge"`
+	API                 string            `json:"api"`
+	Index               uint32            `json:"index"`
+	ToggleFailures      uint32            `json:"toggle_failures"`
+	FlushNanos          uint64            `json:"flush_nanos"`
+	Dropped             uint64            `json:"dropped"`
 	// The finalized record carries the breakdown of what the producer lost.
 	// Dropped above is their sum, and a sum cannot be acted on: the mechanisms
 	// have different remedies and one of them is not a remedy the reader has.
@@ -114,11 +117,13 @@ type captureRecordPayload struct {
 	PCWritten            uint32 `json:"pc_written"`
 	PCFolded             uint64 `json:"pc_folded"`
 	PCTotal              uint64 `json:"pc_total"`
-	PCHardwareLost       uint64 `json:"pc_hw_dropped"`
-	PCUnkeyed            uint64 `json:"pc_unkeyed"`
-	PCOverflows          uint64 `json:"pc_overflows"`
-	BackpressureMaxNanos uint64 `json:"backpressure_max_nanos"`
-	DrainWriteMaxNanos   uint64 `json:"drain_write_max_nanos"`
+	PCDropped            uint64          `json:"pc_dropped"`
+	PCHardwareLost       uint64          `json:"pc_hw_dropped"`
+	PCUnkeyed            uint64          `json:"pc_unkeyed"`
+	PCOverflows          uint64          `json:"pc_overflows"`
+	HWTrace              *HWTraceSummary `json:"hw_trace"`
+	BackpressureMaxNanos uint64          `json:"backpressure_max_nanos"`
+	DrainWriteMaxNanos   uint64          `json:"drain_write_max_nanos"`
 }
 
 // observeOptions carries the caller's explicit choices into journal
@@ -162,6 +167,14 @@ type observeOptions struct {
 	// then ends unfinalized with no activity record is reported as
 	// captureOutcomeGoExit, naming the flag that would have published it.
 	goTarget *executableIdentity
+	producer *producerIdentity
+}
+
+func (o observeOptions) producerIdentity() producerIdentity {
+	if o.producer != nil {
+		return *o.producer
+	}
+	return buildProducer()
 }
 
 // observeCaptureSession observes one capture session and always stamps the
@@ -173,13 +186,97 @@ func observeCaptureSession(result captureResult, dir, session string, opts obser
 }
 
 // withRunCompleteness classifies the run from evidence the capture already
-// retains. It never modifies CaptureSuccess: the two answer different
-// questions, and collapsing them is what let a target-qualified boolean stand
-// for a run whose worker generations failed.
+// retains. When PC sampling dropped samples, overflowed buffers, or failed to
+// write every distinct PC, the run is marked partial and never successful.
 func withRunCompleteness(result captureResult) captureResult {
 	result.UnqualifiedGenerations = unqualifiedGenerations(result.WorkerGenerations)
+	result.UnfinalizedChildPIDs = unfinalizedChildPIDs(result.TargetPID, result.WorkerGenerations)
 	result.RunCompleteness = runCompletenessOf(result.TransportReady, result.CollectorFinalized, result.UnqualifiedGenerations, result.DroppedRecords, result.ActivityRecords)
+	if len(result.UnfinalizedChildPIDs) > 0 {
+		result.CaptureSuccess = false
+		if result.Outcome == "" || result.Outcome == captureOutcomeCollected || result.Outcome == captureOutcomeObserved {
+			result.Outcome = captureOutcomeNotFinalized
+		}
+		msg := fmt.Sprintf("unfinalized CUDA child process(es): pid %s", formatUint64List(result.UnfinalizedChildPIDs))
+		if result.CaptureError == "" {
+			result.CaptureError = msg
+		} else if !strings.Contains(result.CaptureError, msg) {
+			result.CaptureError += "; " + msg
+		}
+	}
+	if result.PCSampling != nil && result.PCSampling.Total > 0 && len(result.Activities) > 0 {
+		result.PCSampling.UncoveredHotKernels = uncoveredHotKernels(result.Activities, result.PCSamples)
+	}
+	if msg := result.PCSampling.lossReason(); msg != "" {
+		if result.RunCompleteness == runComplete || result.RunCompleteness == runEmpty {
+			result.RunCompleteness = runPartial
+		}
+		result.CaptureSuccess = false
+		if result.Outcome == "" || result.Outcome == captureOutcomeCollected || result.Outcome == captureOutcomeObserved {
+			result.Outcome = captureOutcomePartialPCSampling
+		}
+		if result.CaptureError == "" {
+			result.CaptureError = msg
+		} else if !strings.Contains(result.CaptureError, msg) {
+			result.CaptureError += "; " + msg
+		}
+	}
+	if msg := result.HWTrace.fallbackMessage(); msg != "" {
+		if result.RunCompleteness == "" || result.RunCompleteness == runComplete || result.RunCompleteness == runEmpty {
+			result.RunCompleteness = runPartial
+		}
+		result.CaptureSuccess = false
+		if result.Outcome == "" || result.Outcome == captureOutcomeCollected || result.Outcome == captureOutcomeObserved || result.Outcome == "initialized-no-activity" {
+			result.Outcome = CompletionReasonPartialHWTrace
+		}
+		if result.CaptureError == "" {
+			result.CaptureError = msg
+		} else if !strings.Contains(result.CaptureError, msg) {
+			result.CaptureError += "; " + msg
+		}
+	}
 	return result
+}
+
+func (h *HWTraceSummary) fallbackMessage() string {
+	if h == nil || !h.Requested || h.Active {
+		return ""
+	}
+	reason := strings.TrimSpace(h.FallbackReason)
+	if reason == "" && h.EnableError != "" {
+		reason = h.EnableError
+	}
+	if reason == "" {
+		reason = "hardware event system (HES) tracing did not become active"
+	}
+	return fmt.Sprintf("hw-trace incomplete: %s (re-run with --allow-incomplete to admit fallback capture)", reason)
+}
+
+func unfinalizedChildPIDs(targetPID int, workers []captureWorker) []uint64 {
+	seen := make(map[uint64]bool)
+	var pids []uint64
+	for _, w := range workers {
+		if w.Process == 0 || (targetPID > 0 && w.Process == uint64(targetPID)) {
+			continue
+		}
+		if w.Finalized || w.Disposition == "finalized" || w.Disposition == captureWorkerNoCUDA || w.Disposition == "injection-failed" {
+			continue
+		}
+		if !seen[w.Process] {
+			seen[w.Process] = true
+			pids = append(pids, w.Process)
+		}
+	}
+	sort.Slice(pids, func(i, j int) bool { return pids[i] < pids[j] })
+	return pids
+}
+
+func formatUint64List(vals []uint64) string {
+	parts := make([]string, len(vals))
+	for i, v := range vals {
+		parts[i] = fmt.Sprintf("%d", v)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // runCompletenessOf is the single classification rule, shared by the writer and
@@ -268,6 +365,8 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 	var workerDuration, workerCopyBytes, workerExternal, workerHostSamples, workerDropped, workerRecords uint64
 	var workerModules []captureModule
 	var workerPCSamples []capturePCSample
+	var workerPCSampling *capturePCSampling
+	var workerHWTrace *HWTraceSummary
 	workers := make([]captureWorker, 0)
 	var targetHandshakeSeen bool
 	var targetInjectionFailure string
@@ -298,60 +397,70 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 			worker := captureWorker{Process: f.h.Process, Generation: f.h.Generation, Disposition: "incomplete"}
 			if f.h.InjectionFailure != "" {
 				worker.Failure, worker.Disposition = f.h.InjectionFailure, "injection-failed"
-			} else if records, state, metrics, activities, apis, _, err := observeJournal(filepath.Join(f.path, "capture.journal"), session, int(f.h.Process), opts.maxJournalRecords); err == nil || (recoverWorkers && errors.Is(err, errJournalNotFinalized)) {
-				result.noteJournal(state, err)
-				// Identity is checked before anything is contributed, whether
-				// or not the generation finalized.
-				if state.generation != f.h.Generation {
-					worker.Failure, worker.Disposition = "handshake generation mismatch", "identity-mismatch"
-					workers = append(workers, worker)
-					continue
-				}
-				worker.Records, worker.ActivityRecords, worker.Finalized = state.records, records.Records, state.finalized
-				if !opts.targetOnly && (state.finalized || err != nil) {
-					for i := range activities {
-						activities[i].Process = f.h.Process
-					}
-					workerProducers = append(workerProducers, contributingProducer{process: f.h.Process, revision: state.agentRevision, records: records.Records})
-					workerActivities = append(workerActivities, activities...)
-					workerAPIs = append(workerAPIs, apis...)
-					workerDuration += metrics.duration
-					workerCopyBytes += metrics.copyBytes
-					workerExternal += metrics.external
-					workerHostSamples += metrics.hostSamples
-					workerModules = append(workerModules, metrics.modules...)
-					workerPCSamples = append(workerPCSamples, metrics.pcSamples...)
-					workerDropped += records.Dropped
-					workerRecords += records.Records
-				}
-				switch {
-				case err != nil:
-					// Recovered but unfinalized: the loss disposition, if the
-					// producer reported one, stays visible in Failure.
-					worker.Disposition = captureWorkerUnfinalizedPartial
-					worker.Failure = state.failure
-					if worker.Failure == "" {
-						worker.Failure = err.Error()
-					}
-					result.RecoveredGenerations++
-					result.RecoveredActivityRecords += records.Records
-					result.RecoveredDroppedRecords += records.Dropped
-				case state.failure != "":
-					worker.Failure, worker.Disposition = state.failure, state.failure
-				case state.finalized:
-					worker.Disposition = "finalized"
-					if injectedWorker == nil {
-						st := state
-						injectedWorker, injectedWorkerTransport = &st, f.h.TransportReady
-					}
-				}
 			} else {
-				result.noteJournal(state, err)
-				worker.Failure = err.Error()
-				if state.failure != "" {
-					worker.Failure = state.failure
-					if state.failureError != "" {
-						worker.Failure += ": " + state.failureError
+				records, state, metrics, activities, apis, _, err := observeJournal(filepath.Join(f.path, "capture.journal"), session, int(f.h.Process), opts.maxJournalRecords)
+				if err != nil && errors.Is(err, errJournalNotFinalized) && state.ranNoCUDA(records) && state.generation == f.h.Generation {
+					result.noteJournal(state, err)
+					worker.Records = state.records
+					worker.Disposition = captureWorkerNoCUDA
+					worker.Failure = ""
+				} else if err == nil || (recoverWorkers && errors.Is(err, errJournalNotFinalized)) {
+					result.noteJournal(state, err)
+					// Identity is checked before anything is contributed, whether
+					// or not the generation finalized.
+					if state.generation != f.h.Generation {
+						worker.Failure, worker.Disposition = "handshake generation mismatch", "identity-mismatch"
+						workers = append(workers, worker)
+						continue
+					}
+					worker.Records, worker.ActivityRecords, worker.Finalized = state.records, records.Records, state.finalized
+					if !opts.targetOnly && (state.finalized || err != nil) {
+						for i := range activities {
+							activities[i].Process = f.h.Process
+						}
+						workerProducers = append(workerProducers, contributingProducer{process: f.h.Process, revision: state.agentRevision, records: records.Records})
+						workerActivities = append(workerActivities, activities...)
+						workerAPIs = append(workerAPIs, apis...)
+						workerDuration += metrics.duration
+						workerCopyBytes += metrics.copyBytes
+						workerExternal += metrics.external
+						workerHostSamples += metrics.hostSamples
+						workerModules = append(workerModules, metrics.modules...)
+						workerPCSamples = append(workerPCSamples, metrics.pcSamples...)
+						workerPCSampling = mergePCSampling(workerPCSampling, metrics.pcSampling)
+						workerHWTrace = mergeHWTrace(workerHWTrace, metrics.hwTrace)
+						workerDropped += records.Dropped
+						workerRecords += records.Records
+					}
+					switch {
+					case err != nil:
+						// Recovered but unfinalized: the loss disposition, if the
+						// producer reported one, stays visible in Failure.
+						worker.Disposition = captureWorkerUnfinalizedPartial
+						worker.Failure = state.failure
+						if worker.Failure == "" {
+							worker.Failure = err.Error()
+						}
+						result.RecoveredGenerations++
+						result.RecoveredActivityRecords += records.Records
+						result.RecoveredDroppedRecords += records.Dropped
+					case state.failure != "":
+						worker.Failure, worker.Disposition = state.failure, state.failure
+					case state.finalized:
+						worker.Disposition = "finalized"
+						if injectedWorker == nil {
+							st := state
+							injectedWorker, injectedWorkerTransport = &st, f.h.TransportReady
+						}
+					}
+				} else {
+					result.noteJournal(state, err)
+					worker.Failure = err.Error()
+					if state.failure != "" {
+						worker.Failure = state.failure
+						if state.failureError != "" {
+							worker.Failure += ": " + state.failureError
+						}
 					}
 				}
 			}
@@ -441,7 +550,16 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 		// loaded device code and launched none of it still loaded it, and the
 		// image is the evidence of what was there to launch.
 		result.Modules = append(result.Modules, workerModules...)
-		result.PCSamples = append(result.PCSamples, workerPCSamples...)
+		rawPCSamples := len(result.PCSamples) + len(workerPCSamples)
+		result.PCSamples = foldPCSamples(append(result.PCSamples, workerPCSamples...))
+		result.PCSampling = mergePCSampling(result.PCSampling, workerPCSampling)
+		result.HWTrace = mergeHWTrace(result.HWTrace, workerHWTrace)
+		if dedup := uint32(rawPCSamples - len(result.PCSamples)); dedup > 0 && result.PCSampling != nil && result.PCSampling.Written == result.PCSampling.Distinct {
+			if result.PCSampling.Distinct >= dedup {
+				result.PCSampling.Distinct -= dedup
+				result.PCSampling.Written -= dedup
+			}
+		}
 		if len(workerActivities) == 0 {
 			return result
 		}
@@ -459,10 +577,7 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 		if targetInjectionFailure != "" {
 			result.Outcome, result.CaptureError = captureOutcomeInjection, targetInjectionFailure
 		} else if targetFailureState.failure != "" {
-			errStr := targetFailureState.failure
-			if targetFailureState.failureError != "" {
-				errStr += ": " + targetFailureState.failureError
-			}
+			errStr := agentFailureMessage(targetFailureState.failure, targetFailureState.failureError)
 			if targetFailureState.failure == "cupti_unavailable" {
 				result.Outcome, result.CaptureError = captureOutcomeUnsupported, errStr
 			} else {
@@ -497,7 +612,17 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 			result.TransportReady = targetObservedTransport
 			result.BootstrapSeen = targetObservedState.bootstrap
 			result.CollectorFinalized = followedCollectorsPublished(workers)
-			result.Capability = stampProducerScope(stampProducer(targetObservedState.capabilityData, buildProducer()), targetObservedState.agentRevision, workerProducers)
+			if injectedWorker != nil && injectedWorker.finalizeTrigger != "" {
+				result.FinalizeTrigger = injectedWorker.finalizeTrigger
+			} else {
+				result.FinalizeTrigger = targetObservedState.finalizeTrigger
+			}
+			result.Capability = stampProducerScope(stampProducer(targetObservedState.capabilityData, opts.producerIdentity()), targetObservedState.agentRevision, workerProducers)
+			if err := checkAgentPair(opts.producerIdentity(), nil, targetObservedState.agentRevision); err != nil {
+				result.Outcome = captureOutcomeInjection
+				result.CaptureError = err.Error()
+				return result
+			}
 			result = mergeWorkers(result)
 			if result.ActivityRecords > 0 {
 				result.Outcome, result.CaptureSuccess = captureOutcomeCollected, true
@@ -551,11 +676,13 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 	}
 	result.TransportReady = true
 	result.BootstrapSeen, result.CollectorFinalized = selectedState.bootstrap, selectedState.finalized
+	result.FinalizeTrigger = selectedState.finalizeTrigger
 	result.ActivityRecords, result.DroppedRecords = selectedRecords.Records, selectedRecords.Dropped
 	result.ExternalRecords = selectedMetrics.external
 	result.HostSampleRecords = selectedMetrics.hostSamples
 	result.Modules = selectedMetrics.modules
 	result.PCSamples, result.PCSampling = selectedMetrics.pcSamples, selectedMetrics.pcSampling
+	result.HWTrace = selectedMetrics.hwTrace
 	result.RecordLoss = selectedMetrics.loss.orNil()
 	result.ActivityNanos, result.CopyBytes, result.Activities = selectedMetrics.duration, selectedMetrics.copyBytes, selectedActivities
 	result.APIRecords = selectedAPIs
@@ -565,12 +692,17 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 			result.Activities[i].Process = uint64(result.TargetPID)
 		}
 	}
-	result.Capability = stampProducer(selectedState.capabilityData, buildProducer())
+	result.Capability = stampProducer(selectedState.capabilityData, opts.producerIdentity())
 	// The capability record comes from the target's journal alone, but the
 	// activity records above it may have come from several processes, each with
 	// its own agent. Say so when they are not the same producer.
 	result.Capability = stampProducerScope(result.Capability, selectedState.agentRevision, workerProducers)
 	result.PhaseReceipt = buildPhaseReceipt(result, selectedPhaseEdges)
+	if err := checkAgentPair(opts.producerIdentity(), nil, selectedState.agentRevision); err != nil {
+		result.Outcome = captureOutcomeInjection
+		result.CaptureError = err.Error()
+		return result
+	}
 	if targetRecovered {
 		// The generation decoded completely and passed every identity and
 		// ordering check, so its records stand; what is unknown is whether it
@@ -584,10 +716,7 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 		return applyPartialRecovery(result)
 	}
 	if selectedState.failure != "" {
-		errStr := selectedState.failure
-		if selectedState.failureError != "" {
-			errStr += ": " + selectedState.failureError
-		}
+		errStr := agentFailureMessage(selectedState.failure, selectedState.failureError)
 		result.CaptureError = errStr
 		if selectedState.failure == "cupti_unavailable" {
 			result.Outcome = captureOutcomeUnsupported
@@ -609,6 +738,97 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 	}
 	_ = opts.injectionRequested
 	return applyPartialRecovery(result)
+}
+
+// agentFailureMessage formats a failure the agent published, adding the
+// likely cause for the CUPTI results whose names do not say it.
+func mergePCSampling(dst, src *capturePCSampling) *capturePCSampling {
+	if src == nil {
+		return dst
+	}
+	if dst == nil {
+		cp := *src
+		cp.normalize()
+		return &cp
+	}
+	out := *dst
+	if out.Period == 0 {
+		out.Period = src.Period
+	}
+	if src.HardwareBytes > out.HardwareBytes {
+		out.HardwareBytes = src.HardwareBytes
+	}
+	out.Distinct += src.Distinct
+	out.Written += src.Written
+	out.Folded += src.Folded
+	out.Total += src.Total
+	out.Dropped += src.Dropped
+	out.HardwareLost += src.HardwareLost
+	out.Unkeyed += src.Unkeyed
+	out.Overflows += src.Overflows
+	out.normalize()
+	return &out
+}
+
+func isNoCUDAHWTraceFallback(reason string) bool {
+	return strings.Contains(reason, "CU_INIT_FINISHED callback never fired")
+}
+
+func mergeHWTrace(dst, src *HWTraceSummary) *HWTraceSummary {
+	if src == nil {
+		return dst
+	}
+	if dst == nil {
+		cp := *src
+		return &cp
+	}
+	out := *dst
+	out.Requested = dst.Requested || src.Requested
+	switch {
+	case dst.Active && !src.Active && isNoCUDAHWTraceFallback(src.FallbackReason):
+		// Keep dst: src was a helper process that never initialized CUDA.
+	case !dst.Active && src.Active && isNoCUDAHWTraceFallback(dst.FallbackReason):
+		// Replace dst: dst was a launcher/wrapper that never initialized CUDA.
+		out = *src
+		out.Requested = dst.Requested || src.Requested
+	case !src.Active:
+		out.Active = false
+		if src.Method != "" {
+			out.Method = src.Method
+		}
+		if src.EnableResult != 0 || out.EnableResult == 0 {
+			out.EnableResult = src.EnableResult
+		}
+		if src.EnableError != "" {
+			out.EnableError = src.EnableError
+		}
+		if src.FallbackReason != "" {
+			out.FallbackReason = src.FallbackReason
+		}
+	}
+	return &out
+}
+
+// CUPTI_ERROR_UNKNOWN from cuptiActivityRegisterCallbacks was seen on an
+// H200 container that had lost its GPU: the same arm's ncu said the driver
+// could not be loaded, nvidia-smi exited 255, and the device nodes no longer
+// opened. The result named CUPTI, but CUPTI was the first library to ask the
+// driver for anything.
+func agentFailureMessage(failure, detail string) string {
+	msg := failure
+	if detail == "" {
+		return msg
+	}
+	msg += ": " + detail
+	switch {
+	case strings.Contains(detail, "CUPTI_ERROR_UNKNOWN"):
+		msg += " (CUPTI_ERROR_UNKNOWN during setup usually means the process could not reach the driver or device, not a CUPTI fault;" +
+			" check device access with cudadoctor -health before blaming the profiler)"
+	case strings.Contains(detail, "CUPTI_ERROR_INSUFFICIENT_PRIVILEGES"):
+		msg += " (GPU performance counters are restricted to administrators: set NVreg_RestrictProfilingToAdminUsers=0 for the nvidia module," +
+			" or run as root or with CAP_SYS_ADMIN; ncu reports the same as ERR_NVGPUCTRPERM)"
+	}
+	return msg
 }
 
 // captureWorkerUnfinalizedPartial labels a worker generation whose records
@@ -726,9 +946,10 @@ type journalState struct {
 	// stamped into its capability record, "" when it named none. A session
 	// merges journals from several processes and publishes one capability
 	// record; this is what says whether that record describes them all.
-	agentRevision string
-	failure       string
-	failureError  string
+	agentRevision   string
+	finalizeTrigger string
+	failure         string
+	failureError    string
 }
 
 // ranNoCUDA reports whether the generation this state describes ran no CUDA
@@ -749,6 +970,7 @@ type journalMetrics struct {
 	modules                                    []captureModule
 	pcSamples                                  []capturePCSample
 	pcSampling                                 *capturePCSampling
+	hwTrace                                    *HWTraceSummary
 }
 
 // capturePCSample is one program counter the agent's sampler saw, folded over
@@ -756,26 +978,135 @@ type journalMetrics struct {
 // sampled PC; ModuleID is the module whose image CUPTI's cubin CRC matched, 0
 // when no loaded image did.
 type capturePCSample struct {
-	ModuleID uint32 `json:"module_id"`
-	Function string `json:"function"`
-	Offset   uint64 `json:"offset"`
-	Samples  uint64 `json:"samples"`
+	ModuleID uint32            `json:"module_id"`
+	Function string            `json:"function"`
+	Offset   uint64            `json:"offset"`
+	Samples  uint64            `json:"samples"`
+	Reasons  map[string]uint64 `json:"reasons,omitempty"`
 }
 
 // capturePCSampling is what the sampler itself did. Folded against Total says
-// how many samples reached the table, and the rest name the three ways a
-// sample does not: the hardware buffer filled, the fold table filled, or a
-// function name was too long to key on.
+// how many samples reached the table, and the rest name the ways a sample does
+// not: the hardware buffer filled, the fold table dropped without flushing, or
+// a function name was too long to key on.
 type capturePCSampling struct {
-	Period        uint32 `json:"period"`
-	HardwareBytes uint64 `json:"hardware_bytes"`
-	Distinct      uint32 `json:"distinct"`
-	Written       uint32 `json:"written"`
-	Folded        uint64 `json:"folded"`
-	Total         uint64 `json:"total"`
-	HardwareLost  uint64 `json:"hardware_dropped"`
-	Unkeyed       uint64 `json:"unkeyed"`
-	Overflows     uint64 `json:"buffer_overflows"`
+	Period              uint32   `json:"period"`
+	HardwareBytes       uint64   `json:"hardware_bytes"`
+	Distinct            uint32   `json:"distinct"`
+	Written             uint32   `json:"written"`
+	Folded              uint64   `json:"folded"`
+	Total               uint64   `json:"total"`
+	Dropped             uint64   `json:"dropped"`
+	HardwareLost        uint64   `json:"hardware_dropped"`
+	Unkeyed             uint64   `json:"unkeyed"`
+	Overflows           uint64   `json:"buffer_overflows"`
+	UncoveredHotKernels []string `json:"uncovered_hot_kernels,omitempty"`
+}
+
+func uncoveredHotKernels(activities []captureActivity, samples []capturePCSample) []string {
+	var totalKernelNanos uint64
+	kernelNanos := make(map[string]uint64)
+	for _, a := range activities {
+		if !a.Valid || !strings.EqualFold(a.Subtype, "kernel") || a.Name == "" || a.End <= a.Start {
+			continue
+		}
+		d := a.End - a.Start
+		kernelNanos[a.Name] += d
+		totalKernelNanos += d
+	}
+	if totalKernelNanos == 0 {
+		return nil
+	}
+	covered := make(map[string]uint64, len(samples))
+	for _, s := range samples {
+		if s.Function != "" && s.Samples > 0 {
+			covered[s.Function] += s.Samples
+		}
+	}
+	var uncovered []string
+	for name, nanos := range kernelNanos {
+		if float64(nanos) >= 0.01*float64(totalKernelNanos) && covered[name] == 0 {
+			uncovered = append(uncovered, name)
+		}
+	}
+	sort.Strings(uncovered)
+	return uncovered
+}
+
+func (p *capturePCSampling) normalize() {
+	if p == nil {
+		return
+	}
+	if p.Total > p.Folded && p.Dropped < p.Total-p.Folded {
+		p.Dropped = p.Total - p.Folded
+	}
+}
+
+func (p *capturePCSampling) lossReason() string {
+	if p == nil {
+		return ""
+	}
+	p.normalize()
+	sampleLoss := p.Total > p.Folded || p.Dropped > 0 || p.Overflows > 0 || p.HardwareLost > 0 || p.Unkeyed > 0 || p.Written < p.Distinct
+	if !sampleLoss && len(p.UncoveredHotKernels) == 0 {
+		return ""
+	}
+	if !sampleLoss {
+		return fmt.Sprintf("pc sampling incomplete: %d kernel(s) with >=1%% of kernel time have 0 PC samples (%s)",
+			len(p.UncoveredHotKernels), strings.Join(p.UncoveredHotKernels, ", "))
+	}
+	msg := fmt.Sprintf("pc sampling incomplete: folded %d of %d samples (dropped=%d, hw_dropped=%d, unkeyed=%d, overflows=%d, written=%d/%d)",
+		p.Folded, p.Total, p.Dropped, p.HardwareLost, p.Unkeyed, p.Overflows, p.Written, p.Distinct)
+	if len(p.UncoveredHotKernels) > 0 {
+		msg += fmt.Sprintf("; %d kernel(s) with >=1%% of kernel time have 0 PC samples (%s)",
+			len(p.UncoveredHotKernels), strings.Join(p.UncoveredHotKernels, ", "))
+	}
+	return msg
+}
+
+type pcSampleKey struct {
+	moduleID uint32
+	function string
+	offset   uint64
+}
+
+func foldPCSamples(samples []capturePCSample) []capturePCSample {
+	if len(samples) <= 1 {
+		return samples
+	}
+	index := make(map[pcSampleKey]int, len(samples))
+	out := make([]capturePCSample, 0, len(samples))
+	for _, s := range samples {
+		key := pcSampleKey{moduleID: s.ModuleID, function: s.Function, offset: s.Offset}
+		if idx, ok := index[key]; ok {
+			out[idx].Samples += s.Samples
+			if len(s.Reasons) > 0 {
+				if out[idx].Reasons == nil {
+					out[idx].Reasons = make(map[string]uint64, len(s.Reasons))
+				}
+				for reason, count := range s.Reasons {
+					out[idx].Reasons[reason] += count
+				}
+			}
+			continue
+		}
+		var reasons map[string]uint64
+		if len(s.Reasons) > 0 {
+			reasons = make(map[string]uint64, len(s.Reasons))
+			for reason, count := range s.Reasons {
+				reasons[reason] = count
+			}
+		}
+		index[key] = len(out)
+		out = append(out, capturePCSample{
+			ModuleID: s.ModuleID,
+			Function: s.Function,
+			Offset:   s.Offset,
+			Samples:  s.Samples,
+			Reasons:  reasons,
+		})
+	}
+	return out
 }
 
 // captureModule is one module image the agent saw the driver load. File names
@@ -1235,11 +1566,28 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 			}
 			switch payload.Kind {
 			case "pcsample":
+				if payload.PCSamples == 0 || len(payload.PCReasons) == 0 {
+					return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("PC sample record missing stall reasons")
+				}
+				var reasonSum uint64
+				for _, n := range payload.PCReasons {
+					if n == 0 {
+						return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("PC sample record carries zero stall reason count")
+					}
+					if math.MaxUint64-reasonSum < n {
+						return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("PC sample stall reason count overflows")
+					}
+					reasonSum += n
+				}
+				if reasonSum != payload.PCSamples {
+					return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, fmt.Errorf("PC sample stall reasons sum to %d, want %d", reasonSum, payload.PCSamples)
+				}
 				metrics.pcSamples = append(metrics.pcSamples, capturePCSample{
 					ModuleID: payload.ModuleID,
 					Function: payload.PCFunction,
 					Offset:   payload.PCOffset,
 					Samples:  payload.PCSamples,
+					Reasons:  payload.PCReasons,
 				})
 			case "pcsampling":
 				metrics.pcSampling = &capturePCSampling{
@@ -1249,10 +1597,12 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 					Written:       payload.PCWritten,
 					Folded:        payload.PCFolded,
 					Total:         payload.PCTotal,
+					Dropped:       payload.PCDropped,
 					HardwareLost:  payload.PCHardwareLost,
 					Unkeyed:       payload.PCUnkeyed,
 					Overflows:     payload.PCOverflows,
 				}
+				metrics.pcSampling.normalize()
 			default:
 				return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("untyped PC sample record")
 			}
@@ -1261,6 +1611,7 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 				return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("invalid finalized ordering")
 			}
 			terminal, state.finalized = true, true
+			state.finalizeTrigger = payload.Trigger
 			if payload.Dropped > recovered.Stats.Dropped {
 				recovered.Stats.Dropped = payload.Dropped
 			}
@@ -1276,6 +1627,10 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 
 				BackpressureMaxNanos: payload.BackpressureMaxNanos,
 				DrainWriteMaxNanos:   payload.DrainWriteMaxNanos,
+			}
+			if payload.HWTrace != nil {
+				cp := *payload.HWTrace
+				metrics.hwTrace = &cp
 			}
 			switch payload.State {
 			case "no_cuda_observed":
@@ -1312,6 +1667,14 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 			}
 		default:
 			return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("unknown record kind")
+		}
+	}
+	rawPCSamples := len(metrics.pcSamples)
+	metrics.pcSamples = foldPCSamples(metrics.pcSamples)
+	if dedup := uint32(rawPCSamples - len(metrics.pcSamples)); dedup > 0 && metrics.pcSampling != nil && metrics.pcSampling.Written == metrics.pcSampling.Distinct {
+		if metrics.pcSampling.Distinct >= dedup {
+			metrics.pcSampling.Distinct -= dedup
+			metrics.pcSampling.Written -= dedup
 		}
 	}
 	recovered.Stats.Records = activity

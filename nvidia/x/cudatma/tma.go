@@ -1,16 +1,36 @@
 package cudatma
 
 import (
+	"errors"
 	"fmt"
-	"github.com/tmc/lib/nvidia/driver"
 	"math"
 	"sort"
+	"sync"
+
+	"github.com/tmc/lib/nvidia/driver"
 )
 
 const (
 	TargetSM100a = "sm_100a"
+	TargetSM103a = "sm_103a"
+	TargetSM107a = "sm_107a"
+	TargetSM100f = "sm_100f"
+	TargetSM103f = "sm_103f"
+	TargetSM107f = "sm_107f"
 	TargetSM121a = "sm_121a"
 )
+
+func isAdmittedTMEMTarget(target string) bool {
+	switch target {
+	case TargetSM100a, TargetSM103a, TargetSM107a, TargetSM100f, TargetSM103f, TargetSM107f:
+		return true
+	}
+	return false
+}
+
+func isAdmittedTMATarget(target string) bool {
+	return isAdmittedTMEMTarget(target) || target == TargetSM121a
+}
 
 type Direction uint8
 
@@ -147,11 +167,11 @@ func (d Descriptor) EncodeTiled() (*driver.TensorMap, error) {
 }
 
 func (d Descriptor) Validate() error {
-	if d.Target != TargetSM100a && d.Target != TargetSM121a {
+	if !isAdmittedTMATarget(d.Target) {
 		return fmt.Errorf("unsupported target %q", d.Target)
 	}
-	if d.Rank < 2 || d.Rank > MaxRank {
-		return fmt.Errorf("rank must be between 2 and %d", MaxRank)
+	if d.Rank < 1 || d.Rank > MaxRank {
+		return fmt.Errorf("rank must be between 1 and %d", MaxRank)
 	}
 	if d.Base%16 != 0 {
 		return fmt.Errorf("base 0x%x is not 16-byte aligned", d.Base)
@@ -163,11 +183,14 @@ func (d Descriptor) Validate() error {
 		if d.Dims[i] == 0 || d.Box[i] == 0 || uint64(d.Box[i]) > d.Dims[i] {
 			return fmt.Errorf("dimension %d is zero", i)
 		}
+		if d.Dims[i] > 1<<32 || d.Box[i] > 256 {
+			return fmt.Errorf("dimension %d exceeds tensor-map limits", i)
+		}
 	}
 	// The driver reads Rank-1 global strides; the innermost dimension is
 	// implicitly contiguous and carries no stride.
 	for i := 0; i < d.Rank-1; i++ {
-		if d.Strides[i] == 0 || d.Strides[i]%16 != 0 {
+		if d.Strides[i] == 0 || d.Strides[i]%16 != 0 || d.Strides[i] >= 1<<40 {
 			return fmt.Errorf("stride %d must be a nonzero 16-byte multiple", i)
 		}
 	}
@@ -210,6 +233,19 @@ func (d Descriptor) Validate() error {
 	default:
 		return fmt.Errorf("unsupported interleave %d", d.Interleave)
 	}
+	if d.Interleave == driver.TensorMapInterleave32B {
+		if d.Base%32 != 0 || d.Swizzle != 32 {
+			return fmt.Errorf("32-byte interleave requires 32-byte base alignment and swizzle")
+		}
+		for i := 0; i < d.Rank-1; i++ {
+			if d.Strides[i]%32 != 0 {
+				return fmt.Errorf("stride %d is not 32-byte aligned", i)
+			}
+		}
+	}
+	if d.Interleave == driver.TensorMapInterleaveNone && d.Swizzle != 0 && width > uint64(d.Swizzle) {
+		return fmt.Errorf("box width %d exceeds swizzle %d", width, d.Swizzle)
+	}
 	switch d.L2Promotion {
 	case driver.TensorMapL2PromotionNone, driver.TensorMapL2PromotionL264B,
 		driver.TensorMapL2PromotionL2128B, driver.TensorMapL2PromotionL2256B:
@@ -224,8 +260,9 @@ func (d Descriptor) Validate() error {
 	return nil
 }
 
-// Transfer is a checked operation description. Staged must be true for
-// sm_121a global-to-TMEM because that target has no direct path.
+// Transfer is a checked operation description. GlobalToTMEM requires
+// TargetSM100a, TargetSM103a, TargetSM107a, TargetSM100f, TargetSM103f, or TargetSM107f;
+// Validate rejects sm_121a even when Staged is true.
 type Transfer struct {
 	Descriptor          Descriptor
 	Direction           Direction
@@ -243,62 +280,141 @@ func (t Transfer) Validate() error {
 	if t.Bytes == 0 || t.Bytes > math.MaxUint64-t.SharedOffset {
 		return fmt.Errorf("invalid transfer extent")
 	}
-	if t.Direction == GlobalToTMEM && t.Descriptor.Target != TargetSM100a {
+	if t.Direction == GlobalToTMEM && !isAdmittedTMEMTarget(t.Descriptor.Target) {
 		return fmt.Errorf("global-to-tmem is unsupported on %s", t.Descriptor.Target)
 	}
 	return nil
 }
 
-// Multicast tracks one transaction per destination CTA rank.
+// ErrDuplicateCompletion reports a second completion from a multicast
+// destination rank that has already completed.
+var ErrDuplicateCompletion = errors.New("duplicate completion")
+
+// Multicast is a handle for one host-side multicast transaction. Copying a
+// Multicast copies the handle, not the transaction: both values share one
+// completion state. Call NewMulticast to create a separate transaction.
+//
+// The exported fields are descriptive snapshots from construction. Changing
+// them does not reconfigure the transaction. The zero value is not usable:
+// Complete reports an error, and CompleteAll and Participating report false.
+// Methods synchronize shared completion state across copied handles. Direct
+// concurrent access to the exported fields requires caller synchronization.
 type Multicast struct {
-	SourceRank   uint32
+	// SourceRank is the source CTA rank recorded at construction. It is a
+	// descriptive snapshot; methods use the private transaction state.
+	SourceRank uint32
+	// Destinations is a sorted copy of the ranks passed to NewMulticast;
+	// later changes to the caller's slice do not reach it. Value copies of
+	// a Multicast share this slice's backing array, so an element written
+	// through one copy is visible through the others. The transaction's
+	// destinations, byte count and completion state are private,
+	// synchronized state that this slice never reconfigures.
 	Destinations []uint32
-	Mask         uint64
-	Bytes        uint64
-	completed    map[uint32]uint64
+	// Mask is the destination bit mask recorded at construction. It is a
+	// descriptive snapshot; methods use the private transaction state.
+	Mask uint64
+	// Bytes is the byte count recorded at construction. It is a descriptive
+	// snapshot; methods use the private transaction state.
+	Bytes uint64
+	state *multicastState
 }
 
+// multicastState is shared by copied handles. Its constructor fields never
+// change; completed is protected by mu.
+type multicastState struct {
+	mu              sync.Mutex
+	sourceRank      uint32
+	destinations    []uint32
+	destinationMask uint64
+	bytes           uint64
+	completedMask   uint64
+}
+
+// NewMulticast tracks transactions for CTA ranks 0 through 15.
+// The source and every destination must be in that range.
 func NewMulticast(source uint32, destinations []uint32, bytes uint64) (Multicast, error) {
+	if source >= 16 {
+		return Multicast{}, fmt.Errorf("source rank %d must be between 0 and 15", source)
+	}
 	if len(destinations) == 0 || bytes == 0 {
 		return Multicast{}, fmt.Errorf("multicast requires destinations and bytes")
 	}
-	m := Multicast{SourceRank: source, Destinations: append([]uint32(nil), destinations...), Bytes: bytes, completed: make(map[uint32]uint64)}
-	for _, r := range destinations {
-		if r >= 64 {
-			return Multicast{}, fmt.Errorf("destination rank %d exceeds mask", r)
+	canonical := append([]uint32(nil), destinations...)
+	var mask uint64
+	for _, r := range canonical {
+		if r >= 16 {
+			return Multicast{}, fmt.Errorf("destination rank %d must be between 0 and 15", r)
 		}
-		if m.Mask&(uint64(1)<<r) != 0 {
+		if mask&(uint64(1)<<r) != 0 {
 			return Multicast{}, fmt.Errorf("duplicate destination rank %d", r)
 		}
-		m.Mask |= uint64(1) << r
+		mask |= uint64(1) << r
 	}
-	sort.Slice(m.Destinations, func(i, j int) bool { return m.Destinations[i] < m.Destinations[j] })
-	return m, nil
+	sort.Slice(canonical, func(i, j int) bool { return canonical[i] < canonical[j] })
+	state := &multicastState{
+		sourceRank:      source,
+		destinations:    append([]uint32(nil), canonical...),
+		destinationMask: mask,
+		bytes:           bytes,
+	}
+	return Multicast{
+		SourceRank:   source,
+		Destinations: append([]uint32(nil), canonical...),
+		Mask:         mask,
+		Bytes:        bytes,
+		state:        state,
+	}, nil
 }
+
+// Complete records the transaction for one destination rank. Each rank
+// completes exactly once across all copied handles; concurrent attempts are
+// serialized, and a second completion returns an error wrapping
+// [ErrDuplicateCompletion] without changing the recorded state.
 func (m *Multicast) Complete(rank uint32, bytes uint64) error {
 	if m == nil {
 		return fmt.Errorf("nil multicast")
 	}
-	if m.completed == nil {
+	if m.state == nil {
 		return fmt.Errorf("uninitialized multicast")
 	}
-	if rank >= 16 || m.Mask&(uint64(1)<<rank) == 0 {
+	s := m.state
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if rank >= 16 || s.destinationMask&(uint64(1)<<rank) == 0 {
 		return fmt.Errorf("rank %d is not a destination", rank)
 	}
-	if bytes != m.Bytes {
-		return fmt.Errorf("rank %d completed %d bytes, want %d", rank, bytes, m.Bytes)
+	bit := uint64(1) << rank
+	if s.completedMask&bit != 0 {
+		return fmt.Errorf("rank %d: %w", rank, ErrDuplicateCompletion)
 	}
-	m.completed[rank] = bytes
+	if bytes != s.bytes {
+		return fmt.Errorf("rank %d completed %d bytes, want %d", rank, bytes, s.bytes)
+	}
+	s.completedMask |= bit
 	return nil
 }
+
+// CompleteAll reports whether every constructor destination completed.
+// Completion reads are synchronized across copied handles.
 func (m Multicast) CompleteAll() bool {
-	return len(m.Destinations) > 0 && len(m.completed) == len(m.Destinations)
+	if m.state == nil {
+		return false
+	}
+	s := m.state
+	s.mu.Lock()
+	done := s.destinationMask != 0 && s.completedMask == s.destinationMask
+	s.mu.Unlock()
+	return done
 }
-func (m Multicast) Participating(rank uint32) bool { return rank < 16 && m.Mask&(uint64(1)<<rank) != 0 }
+
+// Participating reports whether rank was a destination at construction.
+func (m Multicast) Participating(rank uint32) bool {
+	return m.state != nil && rank < 16 && m.state.destinationMask&(uint64(1)<<rank) != 0
+}
 
 // FixtureSource emits an ordinary synchronous global-to-shared fixture.
 func FixtureSource(target string, elements int) (string, error) {
-	if target != TargetSM100a && target != TargetSM121a {
+	if !isAdmittedTMATarget(target) {
 		return "", fmt.Errorf("unsupported target %q", target)
 	}
 	if elements <= 0 {
@@ -327,7 +443,7 @@ func FixtureSource(target string, elements int) (string, error) {
 // "=r" operand as the destination is an arguments mismatch that ptxas
 // rejects outright.
 func TMAFixtureSource(target string) (string, error) {
-	if target != TargetSM100a && target != TargetSM121a {
+	if !isAdmittedTMATarget(target) {
 		return "", fmt.Errorf("unsupported target %q", target)
 	}
 	return fmt.Sprintf(`#include <cuda.h>
@@ -357,9 +473,24 @@ extern "C" __global__ void tma_fixture(__grid_constant__ const CUtensorMap map) 
 `, target), nil
 }
 
-// MulticastSource is intentionally unsupported until the exact PTX multicast
-// qualifier, cluster mask, and completion protocol are qualified together.
-// shared::cluster addressing alone is not multicast.
+// MulticastSource emits a real two-CTA, two-dimensional FP32 fixture. Both
+// CTAs receive a 128-byte tile. Launch one 2x1x1 cluster with 136 shared bytes,
+// encode the returned fixture's equivalent tensor map, and pass coordinates
+// (0, 0). Compiler and native qualification are separate from emission.
 func MulticastSource(target string) (string, error) {
-	return "", fmt.Errorf("multicast source unsupported for %s: target-specific PTX protocol is unqualified", target)
+	d := Descriptor{Target: target, Rank: 2, Base: 0x1000,
+		Dims: [MaxRank]uint64{32, 1}, Strides: [MaxRank]uint64{128},
+		Box: [MaxRank]uint32{32, 1}, ElementBytes: 4, ElementType: ElementTypeFloat32}
+	c := MulticastConfig{Descriptor: d, Cluster: [3]uint32{2, 1, 1},
+		Destinations: []uint32{0, 1}, AvailableSharedBytes: 136,
+		SharedLimitProvenance: "fixture requested allocation, not queried device capability"}
+	for rank := uint32(0); rank < 2; rank++ {
+		c.Windows = append(c.Windows, SharedWindow{Rank: rank, Descriptor: d,
+			BarrierOffset: 128, ReservedBytes: 136})
+	}
+	p, err := NewMulticastPlan(c)
+	if err != nil {
+		return "", err
+	}
+	return p.Source()
 }

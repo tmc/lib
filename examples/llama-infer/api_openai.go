@@ -1,0 +1,581 @@
+//go:build !tpu
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/tmc/lib/examples/internal/continuousbatch"
+)
+
+// ChatMessage represents a single message in the chat history.
+type ChatMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+// ChatCompletionRequest is the incoming payload for /v1/chat/completions.
+type ChatCompletionRequest struct {
+	Model       string        `json:"model"`
+	Messages    []ChatMessage `json:"messages"`
+	Prompt      string        `json:"prompt,omitempty"`
+	User        string        `json:"user,omitempty"`
+	MaxTokens   int           `json:"max_tokens,omitempty"`
+	Temperature float32       `json:"temperature,omitempty"`
+	Stream      bool          `json:"stream,omitempty"`
+	// StreamOptions.IncludeUsage adds a final chunk carrying usage.
+	StreamOptions *StreamOptions `json:"stream_options,omitempty"`
+	// Stop ends generation at the first occurrence of any of its strings,
+	// which are not included in the output.
+	Stop StopList `json:"stop,omitempty"`
+	// IgnoreEOS generates exactly MaxTokens tokens.
+	IgnoreEOS bool `json:"ignore_eos,omitempty"`
+	// MinTokens is the number of tokens generated before end of sequence
+	// is honored.
+	MinTokens int `json:"min_tokens,omitempty"`
+	// ExecutionNodeID selects where this request runs. An omitted value or
+	// "local" runs on this server; a registered peer ID runs remotely.
+	ExecutionNodeID string `json:"execution_node_id,omitempty"`
+}
+
+// StreamOptions configures a streaming response.
+type StreamOptions struct {
+	IncludeUsage bool `json:"include_usage"`
+}
+
+// StopList is the OpenAI stop parameter: a string or a list of strings.
+type StopList []string
+
+func (l *StopList) UnmarshalJSON(b []byte) error {
+	var one string
+	if err := json.Unmarshal(b, &one); err == nil {
+		*l = StopList{one}
+		return nil
+	}
+	var many []string
+	if err := json.Unmarshal(b, &many); err != nil {
+		return fmt.Errorf("stop must be a string or a list of strings")
+	}
+	*l = many
+	return nil
+}
+
+// Usage counts the tokens of a completion.
+type Usage struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	TotalTokens      int `json:"total_tokens"`
+}
+
+// ChatCompletionChoice is a single generation candidate.
+type ChatCompletionChoice struct {
+	Index        int         `json:"index"`
+	Message      ChatMessage `json:"message"`
+	FinishReason string      `json:"finish_reason"`
+}
+
+// NodeRouting is a legacy advisory prefill/decode role plan. It does not
+// identify where a completion ran; new responses use ExecutionTarget instead.
+type NodeRouting struct {
+	PrefillNodeID   string  `json:"prefill_node_id"`
+	PrefillPlatform string  `json:"prefill_platform"`
+	PrefillTFLOPs   float64 `json:"prefill_tflops"`
+	DecodeNodeID    string  `json:"decode_node_id"`
+	DecodePlatform  string  `json:"decode_platform"`
+	DecodeBandwidth float64 `json:"decode_bandwidth_gbs"`
+	TotalNodes      int     `json:"total_nodes"`
+	Reason          string  `json:"reason"`
+}
+
+// ExecutionTarget identifies the node that ran a completion.
+// It is distinct from an advisory prefill/decode role plan.
+type ExecutionTarget struct {
+	NodeID   string `json:"node_id"`
+	Platform string `json:"platform"`
+	Local    bool   `json:"local"`
+}
+
+// ExecutionNode describes one currently registered execution target.
+type ExecutionNode struct {
+	ExecutionTarget
+	Available bool   `json:"available"`
+	Reason    string `json:"reason,omitempty"`
+}
+
+// ExecutionNodesResponse lists the local server and registered mesh peers.
+type ExecutionNodesResponse struct {
+	Self  ExecutionNode   `json:"self"`
+	Peers []ExecutionNode `json:"peers"`
+}
+
+// ChatCompletionResponse is the non-streaming response format.
+type ChatCompletionResponse struct {
+	ID                  string                 `json:"id"`
+	Object              string                 `json:"object"`
+	Created             int64                  `json:"created"`
+	Model               string                 `json:"model"`
+	Choices             []ChatCompletionChoice `json:"choices"`
+	Usage               Usage                  `json:"usage"`
+	Execution           *ExecutionTarget       `json:"execution_target,omitempty"`
+	TokenIDs            []int32                `json:"token_ids,omitempty"`
+	NodeRouting         *NodeRouting           `json:"node_routing,omitempty"`
+	CandidateGeneration uint64                 `json:"candidate_generation"`
+	CandidateLabel      string                 `json:"candidate_label,omitempty"`
+}
+
+// ChatCompletionChunkChoice represents a delta chunk in SSE streaming.
+// A /v1/completions stream carries Text instead of Delta.
+type ChatCompletionChunkChoice struct {
+	Index        int          `json:"index"`
+	Delta        *ChatMessage `json:"delta,omitempty"`
+	Text         *string      `json:"text,omitempty"`
+	FinishReason *string      `json:"finish_reason"`
+}
+
+// ChatCompletionChunk is the SSE stream chunk format.
+type ChatCompletionChunk struct {
+	ID                  string                      `json:"id"`
+	Object              string                      `json:"object"`
+	Created             int64                       `json:"created"`
+	Model               string                      `json:"model"`
+	Choices             []ChatCompletionChunkChoice `json:"choices"`
+	Usage               *Usage                      `json:"usage,omitempty"`
+	Execution           *ExecutionTarget            `json:"execution_target,omitempty"`
+	NodeRouting         *NodeRouting                `json:"node_routing,omitempty"`
+	CandidateGeneration uint64                      `json:"candidate_generation"`
+	CandidateLabel      string                      `json:"candidate_label,omitempty"`
+}
+
+// StreamError is the event a stream sends when generation fails after the
+// response has begun.
+type StreamError struct {
+	Error struct {
+		Message string `json:"message"`
+		Type    string `json:"type"`
+	} `json:"error"`
+}
+
+// ModelObject represents a model descriptor in /v1/models.
+type ModelObject struct {
+	ID      string `json:"id"`
+	Object  string `json:"object"`
+	Created int64  `json:"created"`
+	OwnedBy string `json:"owned_by"`
+}
+
+// ModelsResponse is the response payload for /v1/models.
+type ModelsResponse struct {
+	Object string        `json:"object"`
+	Data   []ModelObject `json:"data"`
+}
+
+func executionTargetFromTelemetry(node NodeTelemetry, local bool) ExecutionTarget {
+	platform := node.OS + "/" + node.Arch
+	if node.OS == "" || node.Arch == "" {
+		platform = runtime.GOOS + "/" + runtime.GOARCH
+	}
+	return ExecutionTarget{
+		NodeID:   node.NodeID,
+		Platform: platform,
+		Local:    local,
+	}
+}
+
+func (s *TelemetryServer) executionNodes() ExecutionNodesResponse {
+	local := ExecutionNode{
+		ExecutionTarget: ExecutionTarget{
+			NodeID:   "local",
+			Platform: runtime.GOOS + "/" + runtime.GOARCH,
+			Local:    true,
+		},
+		Available: true,
+	}
+	if s.clusterNode == nil {
+		return ExecutionNodesResponse{Self: local}
+	}
+
+	mesh := s.clusterNode.MeshState()
+	local.ExecutionTarget = executionTargetFromTelemetry(mesh.SelfNode, true)
+	peers := make([]ExecutionNode, 0, len(mesh.Peers))
+	for _, peer := range mesh.Peers {
+		node := ExecutionNode{ExecutionTarget: executionTargetFromTelemetry(peer, false)}
+		if _, err := s.clusterNode.PeerAddr(peer.NodeID); err != nil {
+			node.Reason = err.Error()
+		} else {
+			node.Available = true
+		}
+		peers = append(peers, node)
+	}
+	return ExecutionNodesResponse{Self: local, Peers: peers}
+}
+
+func (s *TelemetryServer) resolveExecutionTarget(nodeID string) (ExecutionTarget, error) {
+	selection := strings.TrimSpace(nodeID)
+	nodes := s.executionNodes()
+	if selection == "" || selection == "local" {
+		return nodes.Self.ExecutionTarget, nil
+	}
+	if selection == nodes.Self.NodeID {
+		return ExecutionTarget{}, fmt.Errorf("execution node %q is this server; use \"local\" or omit execution_node_id", selection)
+	}
+	for _, peer := range nodes.Peers {
+		if peer.NodeID != selection {
+			continue
+		}
+		if !peer.Available {
+			return ExecutionTarget{}, fmt.Errorf("execution node %q is unavailable: %s", selection, peer.Reason)
+		}
+		return peer.ExecutionTarget, nil
+	}
+	return ExecutionTarget{}, fmt.Errorf("unknown execution node %q", selection)
+}
+
+func (s *TelemetryServer) handleExecutionNodes(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(s.executionNodes())
+}
+
+func (s *TelemetryServer) handleV1Models(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+
+	var data []ModelObject
+	if s.clusterNode != nil {
+		for _, m := range s.clusterNode.SelfTelemetry().AvailableModels {
+			data = append(data, ModelObject{
+				ID:      m.ModelID,
+				Object:  "model",
+				Created: time.Now().Unix(),
+				OwnedBy: "huggingface",
+			})
+		}
+	}
+	if len(data) == 0 {
+		data = []ModelObject{
+			{
+				ID:      s.cfg.Name,
+				Object:  "model",
+				Created: time.Now().Unix(),
+				OwnedBy: "tmc/lib",
+			},
+		}
+	}
+
+	resp := ModelsResponse{
+		Object: "list",
+		Data:   data,
+	}
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var req ChatCompletionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, fmt.Sprintf("invalid JSON payload: %v", err), http.StatusBadRequest)
+		return
+	}
+
+	// Format prompt from messages
+	isLlama3 := strings.Contains(strings.ToLower(s.cfg.Name), "llama-3") || strings.Contains(strings.ToLower(s.cfg.Name), "llama3")
+	var promptBuilder strings.Builder
+	for _, m := range req.Messages {
+		if isLlama3 {
+			promptBuilder.WriteString(fmt.Sprintf("<|start_header_id|>%s<|end_header_id|>\n\n%s<|eot_id|>", m.Role, m.Content))
+		} else {
+			promptBuilder.WriteString(fmt.Sprintf("%s: %s\n", m.Role, m.Content))
+		}
+	}
+	if len(req.Messages) > 0 {
+		if isLlama3 {
+			promptBuilder.WriteString("<|start_header_id|>assistant<|end_header_id|>\n\n")
+		} else {
+			promptBuilder.WriteString("assistant: ")
+		}
+	}
+	prompt := promptBuilder.String()
+	if prompt == "" {
+		prompt = req.Prompt
+	}
+	if prompt == "" {
+		prompt = "The key to scalable AI architectures is"
+	}
+
+	maxTokens := req.MaxTokens
+	if maxTokens <= 0 {
+		maxTokens = 64
+	}
+	minTokens := req.MinTokens
+	if req.IgnoreEOS {
+		minTokens = maxTokens
+	}
+
+	promptTokens, promptTokenIDs := s.promptTokens(prompt)
+
+	target, err := s.resolveExecutionTarget(req.ExecutionNodeID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if req.Stream && !target.Local {
+		http.Error(w, "streaming is unavailable for a remote execution node", http.StatusBadRequest)
+		return
+	}
+
+	reqID := fmt.Sprintf("chatcmpl-%d", time.Now().UnixNano())
+	created := time.Now().Unix()
+	releaseSlot := func() {}
+	if !target.Local || s.continuous == nil {
+		releaseSlot, err = s.acquireRequestSlot(r.Context(), reqID, strings.TrimSpace(req.User), "chat_completion", req.Stream)
+		if err != nil {
+			http.Error(w, "request canceled while waiting for inference slot", http.StatusRequestTimeout)
+			return
+		}
+	}
+	defer releaseSlot()
+
+	completions := r.URL.Path == "/v1/completions"
+	if req.Stream {
+		flusher, ok := w.(http.Flusher)
+		if !ok {
+			http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Connection", "keep-alive")
+		object := "chat.completion.chunk"
+		if completions {
+			object = "text_completion"
+		}
+		send := func(v any) {
+			b, _ := json.Marshal(v)
+			fmt.Fprintf(w, "data: %s\n\n", b)
+			flusher.Flush()
+		}
+		chunk := func(text string, finish *string) ChatCompletionChunk {
+			choice := ChatCompletionChunkChoice{FinishReason: finish}
+			if completions {
+				choice.Text = &text
+			} else {
+				choice.Delta = &ChatMessage{Role: "assistant", Content: text}
+			}
+			candGen, candLabel := s.CandidateStamp()
+			return ChatCompletionChunk{ID: reqID, Object: object, Created: created, Model: s.cfg.Name, Execution: &target, CandidateGeneration: candGen, CandidateLabel: candLabel, Choices: []ChatCompletionChunkChoice{choice}}
+		}
+		stop := newStopFilter(req.Stop)
+		tokenCount := 0
+		err := s.generateLocal(r.Context(), reqID, prompt, promptTokenIDs, maxTokens, minTokens, func(tok continuousbatch.Token) bool {
+			tokenCount++
+			out, stopped := stop.write(tok.Text)
+			if out != "" {
+				send(chunk(out, nil))
+			}
+			return !stopped
+		})
+		if err != nil {
+			var e StreamError
+			e.Error.Message = err.Error()
+			e.Error.Type = "server_error"
+			send(e)
+			fmt.Fprintf(w, "data: [DONE]\n\n")
+			flusher.Flush()
+			return
+		}
+		if out := stop.flush(); out != "" {
+			send(chunk(out, nil))
+		}
+		finish := finishReason(stop.stopped, tokenCount, maxTokens)
+		send(chunk("", &finish))
+		if req.StreamOptions != nil && req.StreamOptions.IncludeUsage {
+			usage := Usage{PromptTokens: promptTokens, CompletionTokens: tokenCount, TotalTokens: promptTokens + tokenCount}
+			candGen, candLabel := s.CandidateStamp()
+			send(ChatCompletionChunk{ID: reqID, Object: object, Created: created, Model: s.cfg.Name, CandidateGeneration: candGen, CandidateLabel: candLabel, Choices: []ChatCompletionChunkChoice{}, Usage: &usage})
+		}
+		fmt.Fprintf(w, "data: [DONE]\n\n")
+		flusher.Flush()
+		return
+	}
+
+	// Non-streaming response
+	var fullText strings.Builder
+	var tokenIDs []int32
+	tokenCount := 0
+	stopped := false
+	if target.Local {
+		stop := newStopFilter(req.Stop)
+		err := s.generateLocal(r.Context(), reqID, prompt, promptTokenIDs, maxTokens, minTokens, func(tok continuousbatch.Token) bool {
+			tokenCount++
+			tokenIDs = append(tokenIDs, tok.ID)
+			out, done := stop.write(tok.Text)
+			fullText.WriteString(out)
+			return !done
+		})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		fullText.WriteString(stop.flush())
+		stopped = stop.stopped
+	} else {
+		result, err := s.clusterNode.GenerateRemote(r.Context(), target.NodeID, prompt, maxTokens)
+		if err != nil {
+			http.Error(w, fmt.Sprintf("remote generation: %v", err), http.StatusBadGateway)
+			return
+		}
+		target.NodeID = result.NodeID
+		fullText.WriteString(result.Text)
+		tokenIDs = result.Tokens
+		tokenCount = len(result.Tokens)
+	}
+
+	candGen, candLabel := s.CandidateStamp()
+	resp := ChatCompletionResponse{
+		ID:                  reqID,
+		Object:              "chat.completion",
+		Created:             created,
+		Model:               s.cfg.Name,
+		Execution:           &target,
+		TokenIDs:            tokenIDs,
+		CandidateGeneration: candGen,
+		CandidateLabel:      candLabel,
+		Choices: []ChatCompletionChoice{
+			{
+				Index: 0,
+				Message: ChatMessage{
+					Role:    "assistant",
+					Content: fullText.String(),
+				},
+				FinishReason: finishReason(stopped, tokenCount, maxTokens),
+			},
+		},
+		Usage: Usage{PromptTokens: promptTokens, CompletionTokens: tokenCount, TotalTokens: promptTokens + tokenCount},
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func finishReason(stopped bool, tokens, maxTokens int) string {
+	if !stopped && tokens >= maxTokens {
+		return "length"
+	}
+	return "stop"
+}
+
+// promptTokens tokenizes prompt as prefill will, with the configured BOS,
+// and reports the count. Without a tokenizer it estimates the count and
+// returns no IDs, leaving tokenization to the backend.
+func (s *TelemetryServer) promptTokens(prompt string) (int, []int32) {
+	if s.engine == nil || s.engine.tokenizer == nil {
+		return len(prompt) / 4, nil
+	}
+	ids, err := prefillTokens(s.cfg, s.engine.tokenizer, &continuousbatch.State{Prompt: prompt})
+	if err != nil || len(ids) == 0 {
+		return len(prompt) / 4, nil
+	}
+	return len(ids), ids
+}
+
+// generateLocal generates a completion on this server, calling yield with
+// each token until it returns false or generation ends.
+func (s *TelemetryServer) generateLocal(ctx context.Context, id, prompt string, promptTokenIDs []int32, maxTokens, minTokens int, yield func(continuousbatch.Token) bool) error {
+	if s.continuous == nil {
+		if s.engine == nil {
+			return nil
+		}
+		return s.engine.Generate(ctx, s.cfg, prompt, maxTokens, func(id int32, text string) bool {
+			return yield(continuousbatch.Token{ID: id, Text: text})
+		})
+	}
+	response, err := s.continuous.Submit(ctx, continuousbatch.Request{ID: id, Prompt: prompt, PromptTokenIDs: promptTokenIDs, MaxTokens: maxTokens, MinTokens: minTokens})
+	if err != nil {
+		return err
+	}
+	for token := range response.Tokens {
+		if !yield(token) {
+			response.Cancel()
+			for range response.Tokens {
+			}
+			<-response.Done
+			return nil
+		}
+	}
+	return <-response.Done
+}
+
+// A stopFilter passes generated text through until it contains a stop
+// string. It holds back any suffix that could begin one.
+type stopFilter struct {
+	stops   []string
+	held    string
+	stopped bool
+}
+
+func newStopFilter(stops []string) *stopFilter {
+	f := &stopFilter{}
+	for _, s := range stops {
+		if s != "" {
+			f.stops = append(f.stops, s)
+		}
+	}
+	return f
+}
+
+// write adds text and returns what may be emitted, and whether a stop string
+// was found. After a stop, write returns nothing.
+func (f *stopFilter) write(text string) (string, bool) {
+	if f.stopped {
+		return "", true
+	}
+	buf := f.held + text
+	cut := -1
+	for _, s := range f.stops {
+		if i := strings.Index(buf, s); i >= 0 && (cut < 0 || i < cut) {
+			cut = i
+		}
+	}
+	if cut >= 0 {
+		f.held, f.stopped = "", true
+		return buf[:cut], true
+	}
+	keep := 0
+	for _, s := range f.stops {
+		for n := min(len(s)-1, len(buf)); n > keep; n-- {
+			if strings.HasSuffix(buf, s[:n]) {
+				keep = n
+				break
+			}
+		}
+	}
+	f.held = buf[len(buf)-keep:]
+	return buf[:len(buf)-keep], false
+}
+
+// flush returns the held text at the end of generation.
+func (f *stopFilter) flush() string {
+	out := f.held
+	f.held = ""
+	return out
+}

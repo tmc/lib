@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"text/tabwriter"
 
-	"github.com/tmc/lib/nvidia/x/cudasotaeval"
+	"github.com/tmc/lib/nvidia/x/cudadiageval"
 )
 
 func main() {
@@ -26,7 +26,7 @@ func main() {
 func run(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
 		printUsage(stderr)
-		return errors.New("command required: run, verify, or claim")
+		return errors.New("command required: run, verify, claim, ledger, compare, or registered-pair")
 	}
 
 	switch args[0] {
@@ -34,6 +34,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return cmdRun(args[1:], stdout, stderr)
 	case "verify":
 		return cmdVerify(args[1:], stdout, stderr)
+	case "registered-pair":
+		return cmdRegisteredPair(args[1:], stdout, stderr)
+	case "compare":
+		return cmdCompare(args[1:], stdout, stderr)
+	case "ledger":
+		return cmdLedger(args[1:], stdout, stderr)
 	case "claim":
 		return cmdClaim(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
@@ -52,6 +58,10 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  gpudiageval run [flags]      Execute evaluation protocol across 4 property gates")
 	fmt.Fprintln(w, "  gpudiageval verify [flags]   Validate evaluation artifacts and manifest integrity")
 	fmt.Fprintln(w, "  gpudiageval claim [flags]    Display bounded comparative claim from evaluation report")
+	fmt.Fprintln(w, "  gpudiageval ledger -file path -root dir  Check qualification receipt consistency")
+	fmt.Fprintln(w, "  gpudiageval compare -protocol path -candidate path -comparator path")
+	fmt.Fprintln(w, "  gpudiageval registered-pair -registration path -ledger path -candidate path -comparator path -root dir")
+	fmt.Fprintln(w, "    Check registered pair integrity and factual results; independent acceptance is unavailable")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Flags for 'run':")
 	fmt.Fprintln(w, "  -phase string               Evaluation phase: 'pilot' or 'qualification' (default: pilot)")
@@ -88,10 +98,10 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
-	phase := cudasotaeval.Phase(phaseStr)
-	proto := cudasotaeval.DefaultProtocol(phase)
+	phase := cudadiageval.Phase(phaseStr)
+	proto := cudadiageval.DefaultProtocol(phase)
 
-	if phase == cudasotaeval.PhaseQualification {
+	if phase == cudadiageval.PhaseQualification {
 		if err := proto.Freeze(); err != nil {
 			return fmt.Errorf("freeze protocol: %w", err)
 		}
@@ -100,16 +110,16 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
-	cfg := cudasotaeval.DefaultEvalConfig()
+	cfg := cudadiageval.DefaultEvalConfig()
 	cfg.ExerciseStress = stress
 
-	report, err := cudasotaeval.RunEvaluation(ctx, proto, cfg)
+	report, err := cudadiageval.RunEvaluation(ctx, proto, cfg)
 	if err != nil {
 		return fmt.Errorf("run evaluation: %w", err)
 	}
 
 	if outDir != "" {
-		if _, err := cudasotaeval.WriteReportArtifacts(outDir, report); err != nil {
+		if _, err := cudadiageval.WriteReportArtifacts(outDir, report); err != nil {
 			return fmt.Errorf("write artifacts: %w", err)
 		}
 	}
@@ -124,9 +134,9 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-func printReportSummary(w io.Writer, report *cudasotaeval.EvaluationReport, outDir string) {
+func printReportSummary(w io.Writer, report *cudadiageval.EvaluationReport, outDir string) {
 	fmt.Fprintln(w, "================================================================================")
-	fmt.Fprintln(w, "               CUDA SOTA EVALUATION REPORT & CLAIM QUALIFICATION                ")
+	fmt.Fprintln(w, "            CUDA DIAGNOSTIC EVALUATION REPORT & CLAIM QUALIFICATION             ")
 	fmt.Fprintln(w, "================================================================================")
 	fmt.Fprintf(w, "Protocol:      %s (Phase: %s)\n", report.Protocol.Name, report.Protocol.Phase)
 	fmt.Fprintf(w, "Hardware:      %s (%s), Driver: %s, CUDA: %s\n",
@@ -193,7 +203,7 @@ func cmdVerify(args []string, stdout, stderr io.Writer) error {
 		return errors.New("missing required -dir flag")
 	}
 
-	manifest, err := cudasotaeval.VerifyManifest(dir)
+	manifest, err := cudadiageval.VerifyManifest(dir)
 	if err != nil {
 		return fmt.Errorf("verification failed: %w", err)
 	}
@@ -205,7 +215,7 @@ func cmdVerify(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("read evaluation report: %w", err)
 	}
 
-	var report cudasotaeval.EvaluationReport
+	var report cudadiageval.EvaluationReport
 	if err := json.Unmarshal(repData, &report); err != nil {
 		return fmt.Errorf("parse evaluation report: %w", err)
 	}
@@ -215,7 +225,7 @@ func cmdVerify(args []string, stdout, stderr io.Writer) error {
 		ManifestDigest string                      `json:"manifest_digest"`
 		FilesChecked   int                         `json:"files_checked"`
 		ReportPassed   bool                        `json:"report_passed"`
-		Gates          []cudasotaeval.PropertyGate `json:"gates"`
+		Gates          []cudadiageval.PropertyGate `json:"gates"`
 	}{
 		Verified:       true,
 		ManifestDigest: manifest.ManifestSHA256,
@@ -269,12 +279,12 @@ func cmdClaim(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("read report: %w", err)
 	}
 
-	var report cudasotaeval.EvaluationReport
+	var report cudadiageval.EvaluationReport
 	if err := json.Unmarshal(data, &report); err != nil {
 		return fmt.Errorf("unmarshal report: %w", err)
 	}
 
-	claim, err := cudasotaeval.FormulateClaim(&report)
+	claim, err := cudadiageval.FormulateClaim(&report)
 	if err != nil {
 		return fmt.Errorf("formulate claim: %w", err)
 	}
@@ -287,4 +297,34 @@ func cmdClaim(args []string, stdout, stderr io.Writer) error {
 
 	fmt.Fprint(stdout, claim.Format())
 	return nil
+}
+
+// cmdLedger checks receipt consistency; it never executes retained commands.
+func cmdLedger(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("ledger", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	file := fs.String("file", "", "Bounded qualification ledger JSON")
+	root := fs.String("root", "", "Receipt artifact root")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *file == "" || *root == "" || fs.NArg() != 0 {
+		return errors.New("ledger requires -file and -root with no positional arguments")
+	}
+	f, err := os.Open(*file)
+	if err != nil {
+		return fmt.Errorf("open ledger: %w", err)
+	}
+	defer f.Close()
+	ledger, err := cudadiageval.ReadQualificationLedger(f)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	results, err := cudadiageval.VerifyQualificationLedger(ctx, *root, *ledger)
+	if err != nil {
+		return err
+	}
+	return writeComparisonJSON(stdout, results)
 }

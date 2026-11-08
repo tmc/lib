@@ -8,6 +8,8 @@
 // by extraction of the optimal expression according to a cost model.
 //
 // Rewrite rule suites:
+//   - [LazyFusionRewriteRules]: discovers contiguous fusible elementwise subgraphs bounded by
+//     reductions or compactions and groups them for mega-kernel extraction.
 //   - [TransformerTileRules]: fuses composite transformer layer subgraphs (RMSNorm -> QKV, Matmul -> SwiGLU / GeLU)
 //     into unified declarative Tile IR operations (__tile_global__).
 //   - [TMALayoutRules]: introduces hardware layout hints satisfying Tensor Memory Accelerator (TMA)
@@ -60,10 +62,10 @@
 // Graph construction and rewriting run in Go. GPU candidate benchmarking
 // additionally uses the CUDA driver and runtime compiler through the CUDA wrappers.
 //
+// Extracted expressions retain their canonical e-class and introducing rewrite.
+// [EmitCUDA] produces CUDA source and line attribution; [Source.ReferenceGraph] supplies
+// a CPU reference for the emitted expression.
+//
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia. Its API may change or be removed in patch releases.
-//
-// Extracted expressions retain their canonical e-class and introducing rewrite.
-// EmitCUDA produces CUDA source and line attribution; ReferenceGraph supplies
-// a CPU reference for the emitted expression.
 package egraph

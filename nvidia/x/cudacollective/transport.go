@@ -6,7 +6,6 @@ import (
 	"sync"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/nccl"
 	"github.com/tmc/lib/nvidia/x/nvlshm"
 )
 
@@ -19,6 +18,7 @@ const (
 	TransportTypeNCCLTest
 	TransportTypeTCPSocket
 	TransportTypeControlPlaneTest
+	TransportTypeGIN
 )
 
 func (t TransportType) String() string {
@@ -33,12 +33,18 @@ func (t TransportType) String() string {
 		return "tcpsocket"
 	case TransportTypeControlPlaneTest:
 		return "controlplanetest"
+	case TransportTypeGIN:
+		return "ncclgin"
 	default:
 		return fmt.Sprintf("TransportType(%d)", int(t))
 	}
 }
 
-// Transport is the abstraction for data movement between ranks.
+// Transport is the abstraction for data movement between ranks. Execute must
+// establish quiescence before returning, or return a CompletionError retaining
+// the incomplete operation. Close must not return nil until all admitted work
+// is quiescent. On Close error the caller retains buffers and native handles
+// and may retry Close explicitly; cancellation alone never permits release.
 type Transport interface {
 	Type() TransportType
 	Available(membership Membership) bool
@@ -46,8 +52,7 @@ type Transport interface {
 	Close() error
 }
 
-// Resolver manages transport resolution hierarchy:
-// nvlshm -> moonep -> nccltest / TCP socket fallback.
+// Resolver selects the first available transport in priority order.
 type Resolver struct {
 	mu         sync.Mutex
 	transports []Transport
@@ -60,6 +65,7 @@ func NewResolver(transports ...Transport) *Resolver {
 			transports: []Transport{
 				&NVLSHMTransport{},
 				&MoonEPTransport{},
+				&GINTransport{},
 				&NCCLTransport{},
 				&TCPSocketTransport{},
 			},
@@ -82,11 +88,11 @@ func (r *Resolver) Resolve(m Membership, req TopologyRequirement) (Transport, er
 				continue
 			}
 		case TopologyNVLink:
-			if tr.Type() != TransportTypeNVLSHM && tr.Type() != TransportTypeMoonEP {
+			if tr.Type() != TransportTypeNVLSHM && tr.Type() != TransportTypeMoonEP && tr.Type() != TransportTypeGIN {
 				continue
 			}
 		case TopologyRDMA:
-			if tr.Type() != TransportTypeMoonEP && tr.Type() != TransportTypeNCCLTest {
+			if tr.Type() != TransportTypeMoonEP && tr.Type() != TransportTypeGIN && tr.Type() != TransportTypeNCCLTest {
 				continue
 			}
 		}
@@ -171,43 +177,8 @@ func (t *MoonEPTransport) Execute(ctx context.Context, comm *Communicator, op Op
 
 func (t *MoonEPTransport) Close() error { return nil }
 
-// NCCLTransport implements Transport backed by nvidia/nccl / x/nccltest.
-type NCCLTransport struct {
-	Comms []nccl.Comm
-}
-
-func (t *NCCLTransport) Type() TransportType { return TransportTypeNCCLTest }
-
-func (t *NCCLTransport) Available(m Membership) bool {
-	// NCCL requires shared library and CUDA devices
-	v, err := nccl.GetVersion()
-	return err == nil && v > 0
-}
-
-func (t *NCCLTransport) Execute(ctx context.Context, comm *Communicator, op OperationDescriptor, sendBuf, recvBuf driver.DevicePtr) error {
-	if comm == nil {
-		return ErrCommunicatorClosed
-	}
-	if err := comm.CheckAlive(); err != nil {
-		return err
-	}
-	if !t.Available(comm.Membership()) {
-		return fmt.Errorf("%w: NCCL shared library or device unavailable", ErrExecutionUnavailable)
-	}
-	return fmt.Errorf("%w: native nccl collective execution pending hardware qualification", ErrExecutionUnavailable)
-}
-
-func (t *NCCLTransport) Close() error {
-	for _, c := range t.Comms {
-		if c != 0 {
-			_ = c.Destroy()
-		}
-	}
-	t.Comms = nil
-	return nil
-}
-
-// TCPSocketTransport implements fallback TCP socket transport.
+// TCPSocketTransport describes a TCP collective transport that is not
+// implemented. It is never available and refuses execution.
 type TCPSocketTransport struct {
 	HubAddr string
 }
@@ -215,7 +186,7 @@ type TCPSocketTransport struct {
 func (t *TCPSocketTransport) Type() TransportType { return TransportTypeTCPSocket }
 
 func (t *TCPSocketTransport) Available(m Membership) bool {
-	return true
+	return false
 }
 
 func (t *TCPSocketTransport) Execute(ctx context.Context, comm *Communicator, op OperationDescriptor, sendBuf, recvBuf driver.DevicePtr) error {
@@ -228,13 +199,13 @@ func (t *TCPSocketTransport) Execute(ctx context.Context, comm *Communicator, op
 	if sendBuf == 0 || recvBuf == 0 {
 		return ErrNilBuffer
 	}
-	// Fallback executes control host transfer
-	return nil
+	return fmt.Errorf("%w: tcp collective transport is not implemented", ErrExecutionUnavailable)
 }
 
 func (t *TCPSocketTransport) Close() error { return nil }
 
-// DeterministicTestTransport provides a host-simulated transport for test environments.
+// DeterministicTestTransport validates control-plane metadata for host tests.
+// It does not read or write device buffers.
 type DeterministicTestTransport struct {
 	mu           sync.Mutex
 	worldSize    int
@@ -242,7 +213,8 @@ type DeterministicTestTransport struct {
 	closed       bool
 }
 
-// NewDeterministicTestTransport returns an in-memory transport simulating collective data transfer.
+// NewDeterministicTestTransport returns a control-plane test transport for
+// worldSize ranks. It does not perform collective data transfer.
 func NewDeterministicTestTransport(worldSize int) *DeterministicTestTransport {
 	chans := make([]chan []byte, worldSize)
 	for i := range chans {

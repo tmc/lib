@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudalowering"
 	"github.com/tmc/lib/nvidia/x/cudaptx"
@@ -65,4 +66,29 @@ func ExampleReport_Err() {
 	fmt.Println(r.Err())
 	// Output:
 	// cudalowering: _Z7spillerPfPKfi: spill: 5 STL, no st.local
+}
+
+func ExampleVerifyNoSharedConversions() {
+	m, err := cudaptx.Parse(strings.NewReader(".version 8.0\n.target sm_121\n.address_size 64\n.entry kernel() { ret; }\n"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	d, err := cudasass.Parse(strings.NewReader("code for sm_121\nFunction : kernel\n/*0000*/ LDS R1, [R0];\n/*0010*/ EXIT;\n"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	r, err := cudalowering.VerifyNoSharedConversions(m, d, "%sharedSlot")
+	if err != nil {
+		log.Fatal(err)
+	}
+	// This supported direct-access fragment contains no recognized conversion.
+	hasSharedConv := false
+	for _, div := range r.Divergences {
+		if div.Kind == cudalowering.SharedConversion {
+			hasSharedConv = true
+		}
+	}
+	fmt.Println("shared conversions found:", hasSharedConv)
+	// Output:
+	// shared conversions found: false
 }

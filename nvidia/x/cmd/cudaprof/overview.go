@@ -28,6 +28,7 @@ type overviewRawRecord struct {
 }
 
 type overviewResult struct {
+	Validity         Validity               `json:"validity"`
 	Isolation        isolation.Result       `json:"gpu_isolation"`
 	Version          int                    `json:"version"`
 	Capture          string                 `json:"capture"`
@@ -80,7 +81,7 @@ func runOverview(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	result := overviewResult{Isolation: captureIsolation(cap), Version: 1, Capture: fs.Arg(0), SHA256: sha, Completeness: "unknown", Stationarity: "unassessed", Correctness: "unverified", Domain: *domain}
+	result := overviewResult{Validity: BuildValidity(cap), Isolation: captureIsolation(cap), Version: 1, Capture: fs.Arg(0), SHA256: sha, Completeness: "unknown", Stationarity: "unassessed", Correctness: "unverified", Domain: *domain}
 	if data, ok := cap.Files["capture-status.json"]; ok {
 		var envelope struct {
 			Status captureResult `json:"status"`

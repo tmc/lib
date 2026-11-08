@@ -13,6 +13,11 @@ import (
 
 // Disassembly represents a parsed collection of disassembled SASS functions.
 type Disassembly struct {
+	// Target is the explicit architecture declared by .target or a code-for
+	// preamble. It is empty when declarations are missing, malformed,
+	// conflicting, or exceed the parser's target declaration bounds.
+	// It is not inferred from instruction spellings or binary encodings.
+	Target    string
 	Functions []*Function
 	funcMap   map[string]*Function
 	sections  []Section
@@ -30,6 +35,13 @@ type Function struct {
 	// division slowpath, after the kernel's own code in the same section,
 	// and their instructions are in Instructions like any other.
 	Symbols []Symbol
+
+	// ELFSection is the ELF section the instructions were read from, as
+	// the listing names it: ".text.<Name>" when a header spelled it, and ""
+	// when every header was a spelling that names no section, such as
+	// cuobjdump's "Function : <Name>". [Parse] refuses a listing that
+	// opens any other code section, so no other value occurs.
+	ELFSection string
 
 	// Labels maps each code label in the function, such as ".L_x_0", to the
 	// address of the instruction that follows it. A label with no instruction
@@ -138,7 +150,160 @@ func (d *Disassembly) Function(name string) *Function {
 var sourceLocationPattern = regexp.MustCompile(`^//##\s+File\s+"([^"]+)",\s+line\s+([0-9]+)`)
 var inlineLocationPattern = regexp.MustCompile(`\s+inlined\s+at\s+"([^"]+)",\s+line\s+([0-9]+)`)
 
+// findAddressCommentEnd finds the index of the closing "*/" for a leading
+// "/*" comment in trimmed. It searches in trimmed[2:] to avoid matching
+// overlapping characters (such as in "/*/"). It returns -1 if trimmed does
+// not begin with "/*" or if no closing "*/" follows.
+func findAddressCommentEnd(trimmed string) int {
+	if !strings.HasPrefix(trimmed, "/*") {
+		return -1
+	}
+	idx := strings.Index(trimmed[2:], "*/")
+	if idx == -1 {
+		return -1
+	}
+	return idx + 2
+}
+
+// targetAlignment returns the instruction alignment in bytes for target.
+// Architectures prior to sm_70 (sm_30 through sm_62) have 8-byte instructions.
+// Modern architectures (sm_70 and later) have 16-byte instructions.
+// If target is unparseable or unknown, it defaults to 16 bytes.
+func targetAlignment(target string) uint64 {
+	target = strings.TrimPrefix(target, "sm_")
+	target = strings.TrimPrefix(target, "SM")
+	var num int
+	for _, r := range target {
+		if r >= '0' && r <= '9' {
+			num = num*10 + int(r-'0')
+		} else {
+			break
+		}
+	}
+	if num > 0 && num < 70 {
+		return 8
+	}
+	return 16
+}
+
 // Parse reads SASS disassembly text from r and returns a Disassembly.
+//
+// A ".text.NAME:" label names the kernel NAME. Parse reads the label from
+// left to right, skipping each terminated string or character literal as
+// rule 1 below reads one; the first "//" outside a literal begins a comment
+// that is not part of the label. The label's terminal colon is the first
+// colon outside a literal and before that comment that is followed by
+// nothing but blanks, "/* */" comments and a final "//" comment, where a
+// blank is any Unicode white space. A ".text." line with no such colon names
+// the kernel by its text before that comment. So these labels name k, k and
+// f<S{": //"}>() in turn:
+//
+//	.text.k // note:
+//	.text.k: // a: b
+//	.text.f<S{": //"}>():
+//
+// A ".section .text.NAME" directive names the kernel NAME. Its flags field,
+// if it has one, is the first comma outside a literal that is followed by
+// optional spaces or tabs, a terminated double-quoted literal holding only
+// LLVM's section flag bytes (a, e, o, w, x, M, S, T, G, R, ?, c, d, l, s
+// and y, or none), and then the end of the line, a "//" comment, or a
+// comma, optional spaces or tabs and a section type: '@' or '%' followed by
+// identifier bytes or a quoted literal, or a quoted literal alone. The
+// fields after the comma that follows the type, such as an entry size or a
+// group, are not read, even a quoted group made only of flag bytes. A
+// directive with no flags field names the kernel by its whole text. So a
+// comma or quote inside a literal, a comma and quoted literal that more of
+// the name follows, and a comma and quoted literal holding any other byte
+// that no type follows belong to the name. The first three of these
+// directives name the kernel decltype(fp, "<char const [5]>") s1<int>(int),
+// the fourth names the kernel k, "lit", and the last two name the kernel k:
+//
+//	.section .text.decltype(fp, "<char const [5]>") s1<int>(int),"ax",@progbits
+//	.section .text.decltype(fp, "<char const [5]>") s1<int>(int), "ax", @progbits
+//	.section .text.decltype(fp, "<char const [5]>") s1<int>(int)
+//	.section .text.k, "lit"
+//	.section .text.k,"axG",@progbits,"x"
+//	.section .text.k,"ax",@progbits, "a"
+//
+// Parse returns an error, rather than guess where the section's name ends,
+// for a ".section" directive whose name, the text before its flags field,
+// holds a literal left open as rule 1 below reads one; or ends, split at its
+// commas outside every literal, in a quoted literal, a type and only
+// metadata fields (each a quoted literal or text with no blank, quote or
+// bracket), which is a flags field holding a byte LLVM does not read; or
+// whose flags field is followed by a later comma that would itself begin a
+// flags field where the text before that comma is a name Parse accepts. So
+// Parse refuses
+//
+//	.section .text.k"x
+//	.section .text.k,"axq",@progbits
+//	.section .text.k,"axq",@progbits,"grp",comdat
+//	.section .text.k, "a","ax",@progbits
+//
+// A demangled name's string literals are arguments that a bracket outside
+// every literal closes after them, so they are never read as such a flags
+// field: the directive
+//
+//	.section .text.decltype(g(fp, "<char const [2]>", "<char const [3]>", 0)) s1<int>(int),"ax",@progbits
+//
+// names the kernel decltype(g(fp, "<char const [2]>", "<char const [3]>",
+// 0)) s1<int>(int).
+//
+// A name that itself ends, outside every literal, in a comma and a quoted
+// literal of flag bytes, with no second such field after it, is read as a
+// shorter name and its flags: the directive
+//
+//	.section .text.k, "a"
+//
+// names the kernel k, never k, "a". No such name is supported.
+//
+// Parse returns an error, rather than guess where the kernel's name ends,
+// for a ".text." line whose name, read from left to right, breaks this
+// lexical rule:
+//
+//  1. A double or single quote begins a literal that ends at the next
+//     unescaped copy of the same quote; a backslash escapes the byte after
+//     it. Nothing inside a literal counts below. An unterminated literal is
+//     refused.
+//  2. Only '(', '[' and '{' open a bracket, and only ')', ']' and '}' close
+//     one; '<' and '>' are ignored. A closing bracket that does not match
+//     the innermost open bracket, or a bracket left open, is refused.
+//  3. Every "::" is accepted. A run of three or more colons is refused.
+//  4. A single colon is accepted only
+//     (a) in "[abi:" followed by one or more letters, digits, '_' or '$'
+//     and then ']', as in "h[abi:cxx11](int)";
+//     (b) in "auto:N", where "auto" begins the name or follows a byte other
+//     than a letter, digit, '_' or '$', and N is one or more digits
+//     followed by a byte other than those, as in "{lambda(auto:1)#1}";
+//     (c) as a conditional's colon, paired with the latest '?' at the same
+//     (), [] or {} depth that no colon has paired, with text other than
+//     white space between them, as in "decltype(fp ? 1 : 2) f<int>(int)".
+//     Every other single colon is refused.
+//  5. "/*", "*/" and "//" are refused.
+//
+// So ".text.k:junk", ".text.k: junk", ".text.k:\u00a0junk",
+// ".text.k /* c */:" and ".text.k(a ? b) : c" are refused. Because '<' and
+// '>' are not brackets, every "::" is accepted, a conditional pairs at any
+// depth and "[abi:" and "auto:N" carry no condition on what precedes or
+// encloses them, some constructed lines that are no C++ name are accepted
+// and name a kernel by their whole name: ".text.k ? f<a : b>",
+// ".text.f<1 >> 2, b ? 1 : 2>()", ".text.k ? junk : junk", ".text.k:: junk",
+// ".text.k ::junk", ".text.f(a::)" and ".text.k [abi:cxx11]" among them.
+//
+// A colon, comma, quote or "//" inside a terminated literal, as in
+// SL8<L8{"a//b"}> or S<5>{": //"}, belongs to the name and ends neither a
+// label nor a directive's name. These rules are lexical; Parse is not a C++
+// parser. It still refuses, or does not support:
+//
+//   - a label holding a literal left open, refused whatever follows the
+//     open quote, since rule 1 cannot tell where the literal would end;
+//   - a directive whose name itself ends, outside every literal, in a comma
+//     and a quoted literal of flag bytes, which is read as a shorter name
+//     followed by flags, or in a comma, a quoted literal, a type and
+//     metadata fields, which is refused;
+//   - a directive name breaking rules 2 through 5: a ".section" directive's
+//     name is checked only for a literal left open, so it is otherwise read
+//     as its text before the flags field and is not refused.
 func Parse(r io.Reader) (*Disassembly, error) {
 	scanner := bufio.NewScanner(r)
 	d := &Disassembly{
@@ -166,16 +331,55 @@ func Parse(r io.Reader) (*Disassembly, error) {
 	// pointer into it would then write to a stale copy.
 	curSection := -1
 	pendingBanner := ""
+	archAlign := uint64(16)
+	targetDeclarations := 0
+	targetUnknown := false
+	curSecHasAddr := false
+	curSecLastAddr := uint64(0)
+	// curNonText names the code section other than .text.<kernel> that the
+	// listing has open, or is empty. Data may follow its header; an
+	// instruction may not.
+	curNonText := ""
 
 	for scanner.Scan() {
 		line := scanner.Text()
 		trimmed := strings.TrimSpace(line)
+
+		if target, declared := disassemblyTarget(trimmed); declared {
+			targetDeclarations++
+			if target == "" || targetDeclarations > 4096 || (d.Target != "" && d.Target != target) {
+				targetUnknown = true
+			}
+			if targetUnknown {
+				d.Target = ""
+			} else {
+				d.Target = target
+			}
+			archAlign = targetAlignment(d.Target)
+		}
+
+		if malformedTextLabel(trimmed) {
+			return nil, fmt.Errorf("cudasass: malformed label %q", trimmed)
+		}
+		if malformedSectionDirective(trimmed) {
+			return nil, fmt.Errorf("cudasass: malformed section directive %q", trimmed)
+		}
+
+		if name, nonText, opens := openedSection(trimmed); opens {
+			curNonText = ""
+			if nonText {
+				curNonText = name
+			}
+		} else if name, ok := nonTextLabel(trimmed); ok {
+			curNonText = name
+		}
 
 		// Section accounting runs before the blank-line skip below so that a
 		// section's Text is the listing region byte for byte, blank lines and
 		// all, rather than a filtered rendering of it.
 		if bannerName, isBanner := sectionBanner(trimmed); isBanner {
 			curSection, pendingBanner = -1, ""
+			curSecHasAddr, curSecLastAddr = false, 0
 			if bannerName != "" {
 				pendingBanner = line
 			}
@@ -186,13 +390,16 @@ func Parse(r io.Reader) (*Disassembly, error) {
 			// second would open a second region for a kernel the listing
 			// contains once -- and leave the first region holding only the
 			// kernel's header lines, with none of its instructions.
-			d.sections = append(d.sections, Section{Name: name})
+			d.sections = append(d.sections, Section{Name: name, ELFSection: headerELFSection(trimmed)})
 			curSection = len(d.sections) - 1
+			curSecHasAddr, curSecLastAddr = false, 0
 			if pendingBanner != "" {
 				d.sections[curSection].Text = append(d.sections[curSection].Text, pendingBanner...)
 				d.sections[curSection].Text = append(d.sections[curSection].Text, '\n')
 			}
 			pendingBanner = ""
+		} else if curSection >= 0 && d.sections[curSection].ELFSection == "" {
+			d.sections[curSection].ELFSection = headerELFSection(trimmed)
 		}
 		if curSection >= 0 {
 			d.sections[curSection].Text = append(d.sections[curSection].Text, line...)
@@ -257,6 +464,9 @@ func Parse(r io.Reader) (*Disassembly, error) {
 				d.Functions = append(d.Functions, curFn)
 				d.funcMap[fnName] = curFn
 			}
+			if curFn.ELFSection == "" {
+				curFn.ELFSection = headerELFSection(trimmed)
+			}
 			continue
 		}
 
@@ -267,6 +477,22 @@ func Parse(r io.Reader) (*Disassembly, error) {
 
 		// Parse instruction line
 		if inst, sawEncoding, ok := parseInstructionLine(line); ok {
+			if curNonText != "" {
+				return nil, fmt.Errorf("cudasass: section %s: instruction at 0x%04x: %w", curNonText, inst.Address, ErrNotTextSection)
+			}
+			if curSection < 0 {
+				return nil, fmt.Errorf("cudasass: instruction at 0x%04x outside section", inst.Address)
+			}
+			secName := d.sections[curSection].Name
+			if inst.Address%archAlign != 0 {
+				return nil, fmt.Errorf("cudasass: section %s: misaligned instruction address 0x%04x (must be a multiple of %d)", secName, inst.Address, archAlign)
+			}
+			if curSecHasAddr && inst.Address <= curSecLastAddr {
+				return nil, fmt.Errorf("cudasass: section %s: decreasing address 0x%04x after 0x%04x", secName, inst.Address, curSecLastAddr)
+			}
+			curSecHasAddr = true
+			curSecLastAddr = inst.Address
+
 			inst.SourceFile = curSourceFile
 			inst.SourceLine = curSourceLine
 			inst.InlinedFile = curInlinedFile
@@ -331,12 +557,30 @@ func DisassembleCFG(cubin []byte, basicBlocks bool) (string, error) {
 	return string(r.Stdout), nil
 }
 
+// extractFunctionName returns the kernel a header line names, or "" if line
+// is not a kernel header. The name is the header's whole text between its
+// prefix and its terminator, so a demangled name such as
+// "scale(float *, int)" keeps its spaces, commas and colons. A
+// ".section .text.NAME" directive's name ends at the comma before its flags
+// field, as sectionFlags finds it, or at the end of the line when it has no
+// flags field. A ".text.NAME:" label ends at the colon labelColon finds,
+// which is followed only by blanks and comments, such as the live-register
+// table nvdisasm appends in --life-range-mode count. A ".text." line without
+// such a colon still names a kernel, by its text before any "//" comment
+// outside a literal (see lineComment), so that the kernel it begins is never
+// merged into the one before it. Parse refuses the label lines whose name
+// malformedTextLabel rejects before extractFunctionName reads them.
 func extractFunctionName(line string) string {
-	if strings.HasPrefix(line, ".section") {
-		fields := strings.Fields(line)
-		if len(fields) >= 2 && strings.HasPrefix(fields[1], ".text.") {
-			return strings.TrimSuffix(strings.SplitN(strings.TrimPrefix(fields[1], ".text."), ",", 2)[0], ":")
+	if isSectionDirective(line) {
+		rest := sectionBody(line)
+		if i, _ := sectionFlags(rest); i >= 0 {
+			rest = strings.TrimSpace(rest[:i])
 		}
+		name, ok := strings.CutPrefix(rest, ".text.")
+		if !ok {
+			return ""
+		}
+		return strings.TrimSuffix(name, ":")
 	}
 	if strings.HasPrefix(line, "Function : ") {
 		return strings.TrimSpace(strings.TrimPrefix(line, "Function : "))
@@ -344,14 +588,60 @@ func extractFunctionName(line string) string {
 	if strings.HasPrefix(line, "--- Kernel: ") && strings.HasSuffix(line, " ---") {
 		return strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "--- Kernel: "), " ---"))
 	}
-	if strings.HasPrefix(line, ".text.") {
-		name := strings.TrimPrefix(line, ".text.")
-		if idx := strings.IndexAny(name, ":\t "); idx != -1 {
-			name = name[:idx]
+	if rest, ok := strings.CutPrefix(line, ".text."); ok {
+		if i := labelColon(rest); i >= 0 {
+			return strings.TrimSpace(rest[:i])
 		}
-		return strings.TrimSpace(name)
+		if i := lineComment(rest); i >= 0 {
+			rest = rest[:i]
+		}
+		return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(rest), ":"))
 	}
 	return ""
+}
+
+// labelColon returns the index in rest, a ".text." label with its prefix
+// removed, of the colon that ends the label, or -1 if none does. It reads
+// rest as lineComment does: a quote that opens a terminated literal is
+// skipped through the literal's closing quote, and the first "//" outside a
+// literal begins a comment, after which no colon ends the label. A demangled
+// name's own colons, as in "ns::scale", are followed by more of the name; the
+// label's colon is the first one outside a literal and before any comment
+// that labelTail accepts what follows.
+func labelColon(rest string) int {
+	lits := readLiterals(rest)
+	for i := 0; i < len(rest); i++ {
+		switch rest[i] {
+		case '"', '\'':
+			if end := lits.end(i); end >= 0 {
+				i = end
+			}
+		case '/':
+			if i+1 < len(rest) && rest[i+1] == '/' {
+				return -1
+			}
+		case ':':
+			if labelTail(rest[i+1:]) {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// labelTail reports whether tail, the text after a colon in a ".text."
+// label, is nothing but blanks, "/* */" comments and a final "//" comment,
+// so that the colon ends the label.
+func labelTail(tail string) bool {
+	tail = strings.TrimSpace(tail)
+	for strings.HasPrefix(tail, "/*") {
+		end := strings.Index(tail[2:], "*/")
+		if end < 0 {
+			break
+		}
+		tail = strings.TrimSpace(tail[2+end+2:])
+	}
+	return tail == "" || strings.HasPrefix(tail, "//")
 }
 
 // codeLabel parses a label line such as ".L_x_0:". Function headers are
@@ -366,16 +656,37 @@ func codeLabel(line string) (string, bool) {
 
 // functionSymbol parses a ".type NAME,@function" directive.
 func functionSymbol(line string) (string, bool) {
-	if !strings.HasPrefix(line, ".type") {
+	rest, ok := strings.CutPrefix(line, ".type")
+	if !ok || rest == "" || (rest[0] != ' ' && rest[0] != '\t') {
 		return "", false
 	}
-	fields := strings.Fields(line)
-	if len(fields) < 2 {
+	rest = strings.TrimSpace(rest)
+	if i := lineComment(rest); i >= 0 {
+		rest = rest[:i]
+	}
+	i := strings.LastIndexByte(rest, ',')
+	if i < 0 || strings.TrimSpace(rest[i+1:]) != "@function" {
 		return "", false
 	}
-	name, typ, ok := strings.Cut(fields[len(fields)-1], ",")
-	if !ok || typ != "@function" || name == "" {
+	name := strings.TrimSpace(rest[:i])
+	if name == "" {
 		return "", false
+	}
+	if name[0] == '"' {
+		end := literalEnd(name, 0)
+		if end != len(name)-1 || end == 1 {
+			return "", false
+		}
+		return name[1:end], true
+	}
+	for i := 0; i < len(name); i++ {
+		if name[i] == '"' || name[i] == '\'' {
+			end := literalEnd(name, i)
+			if end < 0 {
+				return "", false
+			}
+			i = end
+		}
 	}
 	return name, true
 }
@@ -402,11 +713,7 @@ func ParseInstructionLine(line string) (Instruction, bool) {
 // that carried no encoding at all.
 func parseInstructionLine(line string) (Instruction, bool, bool) {
 	trimmed := strings.TrimSpace(line)
-	if !strings.HasPrefix(trimmed, "/*") {
-		return Instruction{}, false, false
-	}
-
-	closeIdx := strings.Index(trimmed, "*/")
+	closeIdx := findAddressCommentEnd(trimmed)
 	if closeIdx == -1 {
 		return Instruction{}, false, false
 	}
@@ -494,4 +801,37 @@ func encodingWord(s string) (uint64, bool) {
 		return 0, false
 	}
 	return word, true
+}
+
+// disassemblyTarget extracts only an explicit bounded architecture token.
+// Target failures leave ordinary instruction parsing usable; consumers that
+// need target identity must reject an unavailable Disassembly.Target.
+func disassemblyTarget(line string) (target string, declared bool) {
+	var rest string
+	if line == ".target" || line == "code for" {
+		return "", true
+	} else if strings.HasPrefix(line, ".target ") || strings.HasPrefix(line, ".target\t") {
+		rest = line[len(".target"):]
+	} else if strings.HasPrefix(line, "code for ") {
+		rest = line[len("code for "):]
+	} else {
+		return "", false
+	}
+	rest = strings.TrimLeft(rest, " \t")
+	end := 0
+	for end < len(rest) && rest[end] != ' ' && rest[end] != '\t' && rest[end] != ',' {
+		if end >= 128 {
+			return "", true
+		}
+		c := rest[end]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_') {
+			return "", true
+		}
+		end++
+	}
+	token := rest[:end]
+	if !strings.HasPrefix(token, "sm_") || len(token) <= len("sm_") {
+		return "", true
+	}
+	return strings.Clone(token), true
 }

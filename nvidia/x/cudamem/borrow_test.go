@@ -2,10 +2,9 @@ package cudamem
 
 import (
 	"errors"
-	"testing"
-
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"testing"
 )
 
 func TestBorrowActualOwnerAndAliases(t *testing.T) {

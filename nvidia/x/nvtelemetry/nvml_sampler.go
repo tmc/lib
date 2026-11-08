@@ -239,6 +239,18 @@ func NewNVMLSampler(clock Clock, devices ...nvml.Device) (*NVMLSampler, error) {
 		_, eventErr := d.CurrentClocksEventReasons()
 		assessField(MetricClocksEventReasons, eventErr)
 
+		_, pcieRxErr := d.PcieThroughput(nvml.PcieUtilRxBytes)
+		assessField(MetricPCIeRxBytesPerSec, pcieRxErr)
+
+		_, pcieTxErr := d.PcieThroughput(nvml.PcieUtilTxBytes)
+		assessField(MetricPCIeTxBytesPerSec, pcieTxErr)
+
+		_, eccCorrErr := d.TotalEccErrors(nvml.MemoryErrorTypeCorrected, nvml.VolatileEcc)
+		assessField("ecc_corrected_errors", eccCorrErr)
+
+		_, eccUncorrErr := d.TotalEccErrors(nvml.MemoryErrorTypeUncorrected, nvml.VolatileEcc)
+		assessField("ecc_uncorrected_errors", eccUncorrErr)
+
 		s.metadata[i] = DeviceMetadata{
 			UUID:                    uuid,
 			Index:                   int(idx),
@@ -361,6 +373,30 @@ func (s *NVMLSampler) Sample(ctx context.Context) ([]Reading, error) {
 		reasons, reasonsErr := d.CurrentClocksEventReasons()
 		qEnd = s.clock.NowMonotonic()
 		addReadingWithBounds(MetricClocksEventReasons, UnitBitmask, float64(reasons), reasons, true, reasonsErr, qStart, qEnd)
+
+		// PCIe RX/TX throughput (NVML reports 1 KB/s granularity -> bytes_per_sec)
+		qStart = s.clock.NowMonotonic()
+		pcieRxKB, pcieRxErr := d.PcieThroughput(nvml.PcieUtilRxBytes)
+		qEnd = s.clock.NowMonotonic()
+		pcieRxBytes := uint64(pcieRxKB) * 1024
+		addReadingWithBounds(MetricPCIeRxBytesPerSec, UnitBytesPerSec, float64(pcieRxBytes), pcieRxBytes, true, pcieRxErr, qStart, qEnd)
+
+		qStart = s.clock.NowMonotonic()
+		pcieTxKB, pcieTxErr := d.PcieThroughput(nvml.PcieUtilTxBytes)
+		qEnd = s.clock.NowMonotonic()
+		pcieTxBytes := uint64(pcieTxKB) * 1024
+		addReadingWithBounds(MetricPCIeTxBytesPerSec, UnitBytesPerSec, float64(pcieTxBytes), pcieTxBytes, true, pcieTxErr, qStart, qEnd)
+
+		// Volatile ECC counters
+		qStart = s.clock.NowMonotonic()
+		eccCorr, eccCorrErr := d.TotalEccErrors(nvml.MemoryErrorTypeCorrected, nvml.VolatileEcc)
+		qEnd = s.clock.NowMonotonic()
+		addReadingWithBounds("ecc_corrected_errors", "count", float64(eccCorr), eccCorr, true, eccCorrErr, qStart, qEnd)
+
+		qStart = s.clock.NowMonotonic()
+		eccUncorr, eccUncorrErr := d.TotalEccErrors(nvml.MemoryErrorTypeUncorrected, nvml.VolatileEcc)
+		qEnd = s.clock.NowMonotonic()
+		addReadingWithBounds("ecc_uncorrected_errors", "count", float64(eccUncorr), eccUncorr, true, eccUncorrErr, qStart, qEnd)
 	}
 
 	return readings, nil

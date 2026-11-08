@@ -1,0 +1,34 @@
+# -dry-run sends nothing and needs no server or GPU. The workload of the
+# L4 runs in testdata/results hashes to f11c2c96dd05...; a change to
+# prompt generation or request bodies must change this hash. (The records
+# described in testdata/results/README predate per-point prompt sets and
+# hashed to 16aa9ccfe820....)
+exec servebench run -dry-run -url http://127.0.0.1:1 -engine x -model m -dtype bf16 -n 64 -warmup 4 -concurrency 1,4,16 -prompt-len uniform:200:400 -output-len 128 -seed 1
+stdout '^dry run: 64 requests per point to http://127.0.0.1:1/v1/completions$'
+stdout '"sha256": "f11c2c96dd05'
+stdout '"repeat": 0'
+stdout '^point 0 concurrency 1 prompt_set_sha256 664e236074ad'
+stdout '^point 1 concurrency 4 prompt_set_sha256 60fe7d285407'
+stdout '^point 2 concurrency 16 prompt_set_sha256 d4035e39e611'
+stdout '^first request \{"ignore_eos":true,"max_tokens":128,"min_tokens":128,"model":"m","prompt":"0 '
+stdout '"stream":true,"stream_options":\{"include_usage":true\},"temperature":0\}$'
+
+# Another repeat sends other prompts at every point under the same
+# workload hash.
+exec servebench run -dry-run -repeat 1 -url http://127.0.0.1:1 -engine x -model m -dtype bf16 -n 64 -warmup 4 -concurrency 1,4,16 -prompt-len uniform:200:400 -output-len 128 -seed 1
+stdout '"sha256": "f11c2c96dd05'
+stdout '"repeat": 1'
+stdout '^point 0 concurrency 1 prompt_set_sha256 f03d3c2471e0'
+! stdout '664e236074ad|60fe7d285407|d4035e39e611'
+! exec servebench run -dry-run -repeat -1 -url http://h -engine x -model m -dtype bf16
+stderr 'bad -repeat -1'
+
+# The served model name is not part of the hash.
+exec servebench run -dry-run -url http://h -engine x -model m -served-model other -dtype bf16 -n 64 -warmup 4 -concurrency 1,4,16 -prompt-len uniform:200:400 -output-len 128 -seed 1
+stdout '"sha256": "f11c2c96dd05'
+stdout '"model":"other"'
+
+# Chat requests send messages, and hash differently.
+exec servebench run -dry-run -api chat -url http://h -engine x -model m -dtype bf16 -n 2 -prompt-len 3 -output-len 2
+stdout '/v1/chat/completions$'
+stdout '"messages":\[\{"content":"0 [a-z]+ [a-z]+","role":"user"\}\]'

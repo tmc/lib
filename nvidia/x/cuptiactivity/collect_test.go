@@ -117,3 +117,55 @@ func TestMemoryInstantCompleteness(t *testing.T) {
 		}
 	}
 }
+
+func TestCollectionDriverAPIFirewall(t *testing.T) {
+	size := int(unsafe.Sizeof(cupti.ActivityAPI{}))
+	pool, err := newBufferPool(size*4, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ptr, bytes := pool.request()
+	b := pool.buffers[ptr]
+	apis := unsafe.Slice((*cupti.ActivityAPI)(unsafe.Pointer(&b.words[0])), 3)
+	apis[0] = cupti.ActivityAPI{Kind: cupti.ActivityKindDriver, Start: 10, End: 20, CorrelationId: 1, Cbid: 100}
+	apis[1] = cupti.ActivityAPI{Kind: cupti.ActivityKindDriver, Start: 21, End: 30, CorrelationId: 2, Cbid: 100}
+	apis[2] = cupti.ActivityAPI{Kind: cupti.ActivityKindDriver, Start: 31, End: 40, CorrelationId: 3, Cbid: 200}
+
+	lookups := 0
+	idx := 0
+	c := collection{
+		pool:     pool,
+		limit:    10,
+		firewall: DefaultDriverAPIFirewall(),
+		layouts:  map[cupti.ActivityKind]uint{cupti.ActivityKindDriver: uint(size)},
+		driverCallbackName: func(cbid uint32) (string, error) {
+			lookups++
+			if cbid == 100 {
+				return "cuCtxGetCurrent", nil
+			}
+			return "cuLaunchKernel", nil
+		},
+		next: func(_ *uint8, _ uint, out **cupti.Activity) error {
+			if idx >= 3 {
+				return cupti.ErrMaxLimitReached
+			}
+			*out = (*cupti.Activity)(unsafe.Pointer(&apis[idx]))
+			idx++
+			return nil
+		},
+		dropped: func(driver.Context, uint32) (uint, error) { return 0, nil },
+	}
+	c.complete(0, 0, ptr, bytes, uint(size*3))
+	if c.totalDriverAPIs != 3 || c.keptDriverAPIs != 1 || c.droppedDriverAPIs != 2 {
+		t.Fatalf("stats: total=%d kept=%d dropped=%d", c.totalDriverAPIs, c.keptDriverAPIs, c.droppedDriverAPIs)
+	}
+	if lookups != 2 {
+		t.Fatalf("cbid lookups = %d, want 2 (cached on second cbid=100)", lookups)
+	}
+	if len(c.records) != 1 || c.records[0].Name != "cuLaunchKernel" {
+		t.Fatalf("records = %+v, want [cuLaunchKernel]", c.records)
+	}
+	if err := c.checkBlindFirewall(); err != nil {
+		t.Fatalf("checkBlindFirewall() = %v", err)
+	}
+}

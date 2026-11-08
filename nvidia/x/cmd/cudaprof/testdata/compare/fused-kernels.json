@@ -1,4 +1,30 @@
 {
+	"validity": {
+		"liveness_controls": {
+			"passed": 1,
+			"failed": 0,
+			"passed_names": [
+				"zero_record_drops"
+			],
+			"status": "1 passed, 0 failed (zero_record_drops)"
+		},
+		"overhead": {
+			"mode": "external-posthoc",
+			"summary": "external-posthoc"
+		},
+		"contention": {
+			"status": "uncontended",
+			"summary": "uncontended (host_cpu=clean)"
+		},
+		"clock_throttle": {
+			"start_sm_clock_mhz": 0,
+			"end_sm_clock_mhz": 0,
+			"throttle_reasons_bitmask": 0,
+			"sw_power_cap": false,
+			"hw_thermal_slowdown": false,
+			"status": "start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)"
+		}
+	},
 	"base": {
 		"capture": "",
 		"window": "phase",

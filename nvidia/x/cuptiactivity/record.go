@@ -42,9 +42,13 @@ type Record struct {
 	LaunchType                              cupti.ActivityLaunchType
 	// Graph identities belong to this process/context, not a global namespace.
 	// Zero graph/node IDs mean a non-graph launch in the qualified layout.
-	GraphID        uint32
-	GraphNodeID    uint64
-	DeviceLaunched bool
+	// SourceGraphID and SourceGraphNodeID identify the original template graph
+	// and node when a CUDA 13.4+ activity record includes the source-graph tail.
+	GraphID           uint32
+	GraphNodeID       uint64
+	SourceGraphID     uint32
+	SourceGraphNodeID uint64
+	DeviceLaunched    bool
 	// CopyKind is the native transfer direction for memcpy records, not a
 	// measurement of physical memory traffic.
 	CopyKind cupti.ActivityMemcpyKind
@@ -157,8 +161,8 @@ func decodeRecord(data []byte, kind cupti.ActivityKind, name func(uintptr) (stri
 		r = k.Record()
 	case cupti.ActivityKindMemcpy:
 		// The record may be wider than ActivityMemcpy6 -- CUDA 13.4 appends a
-		// source-graph tail this decoder does not read -- but it must never be
-		// narrower than the struct being cast over it.
+		// source-graph tail -- but it must never be narrower than the struct
+		// being cast over it.
 		if len(data) < cupti.ActivityMemcpy6Size {
 			return Record{}, fmt.Errorf("cuptiactivity: buffer too small for ActivityMemcpy6: %d bytes (want %d)", len(data), cupti.ActivityMemcpy6Size)
 		}
@@ -169,6 +173,10 @@ func decodeRecord(data []byte, kind cupti.ActivityKind, name func(uintptr) (stri
 		r.RuntimeCorrelationID, r.CopyCount = a.RuntimeCorrelationId, a.CopyCount
 		r.SourceMemoryKind, r.DestinationMemoryKind = cupti.ActivityMemoryKind(a.SrcKind), cupti.ActivityMemoryKind(a.DstKind)
 		r.GraphID, r.GraphNodeID, r.DeviceLaunched = a.GraphId, a.GraphNodeId, a.IsDeviceLaunched != 0
+		if len(data) >= cupti.ActivityMemcpy7Size {
+			a7 := *(*cupti.ActivityMemcpy7)(unsafe.Pointer(&data[0]))
+			r.SourceGraphID, r.SourceGraphNodeID = a7.SourceGraphId, a7.SourceGraphNodeId
+		}
 	case cupti.ActivityKindMemset:
 		if len(data) < cupti.ActivityMemset4Size {
 			return Record{}, fmt.Errorf("cuptiactivity: buffer too small for ActivityMemset4: %d bytes (want %d)", len(data), cupti.ActivityMemset4Size)
@@ -177,6 +185,10 @@ func decodeRecord(data []byte, kind cupti.ActivityKind, name func(uintptr) (stri
 		r.Start, r.End, r.CorrelationID = a.Start, a.End, a.CorrelationId
 		r.DeviceID, r.ContextID, r.StreamID, r.Bytes = a.DeviceId, a.ContextId, a.StreamId, a.Bytes
 		r.GraphID, r.GraphNodeID, r.DeviceLaunched = a.GraphId, a.GraphNodeId, a.IsDeviceLaunched != 0
+		if len(data) >= cupti.ActivityMemset5Size {
+			a5 := *(*cupti.ActivityMemset5)(unsafe.Pointer(&data[0]))
+			r.SourceGraphID, r.SourceGraphNodeID = a5.SourceGraphId, a5.SourceGraphNodeId
+		}
 	case cupti.ActivityKindExternalCorrelation:
 		a := *(*cupti.ActivityExternalCorrelation)(unsafe.Pointer(&data[0]))
 		r.ExternalKind, r.ExternalID, r.CorrelationID = a.ExternalKind, a.ExternalId, a.CorrelationId
@@ -186,6 +198,13 @@ func decodeRecord(data []byte, kind cupti.ActivityKind, name func(uintptr) (stri
 		r.ContextID, r.StreamID = a.ContextId, a.StreamId
 		r.Synchronization, r.CudaEventID, r.CudaEventSyncID = a.Type, a.CudaEventId, a.CudaEventSyncId
 		r.ReturnValue = a.ReturnValue
+	case cupti.ActivityKindGraphTrace:
+		if len(data) < int(unsafe.Sizeof(cupti.ActivityGraphTrace2{})) {
+			return Record{}, fmt.Errorf("cuptiactivity: buffer too small for ActivityGraphTrace2: %d bytes", len(data))
+		}
+		a := *(*cupti.ActivityGraphTrace2)(unsafe.Pointer(&data[0]))
+		r.Start, r.End, r.CorrelationID = a.Start, a.End, a.CorrelationId
+		r.DeviceID, r.GraphID, r.ContextID, r.StreamID = a.DeviceId, a.GraphId, a.ContextId, a.StreamId
 	case cupti.ActivityKindMemory2:
 		a := *(*cupti.ActivityMemory4)(unsafe.Pointer(&data[0]))
 		r.MemoryOperation, r.MemoryKind = a.MemoryOperationType, a.MemoryKind

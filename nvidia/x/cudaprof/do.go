@@ -174,6 +174,15 @@ var (
 	externalStackBudget = 4096
 	externalStackCount  int
 	externalStackLosses uint64
+
+	externalLabelsMu    sync.RWMutex
+	externalLabels      = make(map[externalStackKey]map[string]string)
+	externalLabelBudget = 4096
+	externalLabelCount  int
+	externalLabelLosses uint64
+
+	activeExternalMu    sync.RWMutex
+	activeExternalStack = make(map[cupti.ExternalCorrelationKind][]uint64)
 )
 
 type externalStackKey struct {
@@ -276,6 +285,160 @@ func ExternalStackLosses() uint64 {
 	externalStacksMu.RLock()
 	defer externalStacksMu.RUnlock()
 	return externalStackLosses
+}
+
+// ExternalStacksSnapshot returns a copy of all captured call stacks for kind,
+// keyed by external correlation ID.
+func ExternalStacksSnapshot(kind cupti.ExternalCorrelationKind) map[uint64][]string {
+	externalStacksMu.RLock()
+	defer externalStacksMu.RUnlock()
+	out := make(map[uint64][]string)
+	for key, stacks := range externalStacks {
+		if key.kind != kind || len(stacks) == 0 {
+			continue
+		}
+		cp := make([]string, len(stacks[0]))
+		copy(cp, stacks[0])
+		out[key.id] = cp
+	}
+	return out
+}
+
+// ExternalLabels returns the captured pprof label map in the custom0 correlation
+// namespace for id, or false if no labels were recorded.
+func ExternalLabels(id uint64) (map[string]string, bool) {
+	return ExternalLabelsKind(cupti.ExternalCorrelationKindCustom0, id)
+}
+
+// ExternalLabelsKind returns the captured pprof label map for the given external
+// kind and ID, or false if no labels were recorded.
+func ExternalLabelsKind(kind cupti.ExternalCorrelationKind, id uint64) (map[string]string, bool) {
+	externalLabelsMu.RLock()
+	defer externalLabelsMu.RUnlock()
+	labels, ok := externalLabels[externalStackKey{kind: kind, id: id}]
+	if !ok || len(labels) == 0 {
+		return nil, false
+	}
+	res := make(map[string]string, len(labels))
+	for k, v := range labels {
+		res[k] = v
+	}
+	return res, true
+}
+
+// RecordExternalLabels records a pprof label map in the custom0 correlation namespace.
+func RecordExternalLabels(id uint64, labels map[string]string) bool {
+	return RecordExternalLabelsKind(cupti.ExternalCorrelationKindCustom0, id, labels)
+}
+
+// RecordExternalLabelsKind records a pprof label map for the given external
+// correlation kind and ID.
+func RecordExternalLabelsKind(kind cupti.ExternalCorrelationKind, id uint64, labels map[string]string) bool {
+	if id == 0 || len(labels) == 0 {
+		return false
+	}
+	externalLabelsMu.Lock()
+	defer externalLabelsMu.Unlock()
+	key := externalStackKey{kind: kind, id: id}
+	if _, exists := externalLabels[key]; !exists {
+		if externalLabelBudget <= 0 || externalLabelCount >= externalLabelBudget {
+			externalLabelLosses++
+			return false
+		}
+		externalLabelCount++
+	}
+	cp := make(map[string]string, len(labels))
+	for k, v := range labels {
+		cp[k] = v
+	}
+	externalLabels[key] = cp
+	return true
+}
+
+// ExternalLabelsSnapshot returns a copy of all captured label maps for kind,
+// keyed by external correlation ID.
+func ExternalLabelsSnapshot(kind cupti.ExternalCorrelationKind) map[uint64]map[string]string {
+	externalLabelsMu.RLock()
+	defer externalLabelsMu.RUnlock()
+	out := make(map[uint64]map[string]string)
+	for key, labels := range externalLabels {
+		if key.kind != kind || len(labels) == 0 {
+			continue
+		}
+		cp := make(map[string]string, len(labels))
+		for k, v := range labels {
+			cp[k] = v
+		}
+		out[key.id] = cp
+	}
+	return out
+}
+
+// ResetExternalLabels clears all captured external correlation label maps.
+func ResetExternalLabels() {
+	externalLabelsMu.Lock()
+	defer externalLabelsMu.Unlock()
+	externalLabels = make(map[externalStackKey]map[string]string)
+	externalLabelCount = 0
+	externalLabelLosses = 0
+}
+
+// ExternalLabelLosses reports label maps that were not retained after the budget filled.
+func ExternalLabelLosses() uint64 {
+	externalLabelsMu.RLock()
+	defer externalLabelsMu.RUnlock()
+	return externalLabelLosses
+}
+
+// ActiveExternalID returns the innermost external correlation ID currently
+// pushed for kind, or false if no Do scope is active for kind.
+func ActiveExternalID(kind cupti.ExternalCorrelationKind) (uint64, bool) {
+	activeExternalMu.RLock()
+	defer activeExternalMu.RUnlock()
+	stack := activeExternalStack[kind]
+	if len(stack) == 0 {
+		return 0, false
+	}
+	return stack[len(stack)-1], true
+}
+
+func pushActiveExternalID(kind cupti.ExternalCorrelationKind, id uint64) {
+	if id == 0 {
+		return
+	}
+	activeExternalMu.Lock()
+	activeExternalStack[kind] = append(activeExternalStack[kind], id)
+	activeExternalMu.Unlock()
+}
+
+func popActiveExternalID(kind cupti.ExternalCorrelationKind, id uint64) {
+	activeExternalMu.Lock()
+	stack := activeExternalStack[kind]
+	for i := len(stack) - 1; i >= 0; i-- {
+		if stack[i] == id {
+			activeExternalStack[kind] = append(stack[:i], stack[i+1:]...)
+			break
+		}
+	}
+	activeExternalMu.Unlock()
+}
+
+func captureCallerLabels(ctx context.Context, kind cupti.ExternalCorrelationKind, id uint64) {
+	if ctx == nil {
+		return
+	}
+	var m map[string]string
+	pprof.ForLabels(ctx, func(key, value string) bool {
+		if m == nil {
+			m = make(map[string]string, 4)
+		}
+		m[key] = value
+		return true
+	})
+	if len(m) == 0 {
+		return
+	}
+	RecordExternalLabelsKind(kind, id, m)
 }
 
 // ExternalStackRecord associates a Do call-site stack with one CUPTI external
@@ -469,6 +632,8 @@ func pushCorrelation(ctx context.Context, id uint64) (entered regionBrackets) {
 			entered.cupti = true
 			entered.kind = kind
 			captureCallerStack(kind, id)
+			captureCallerLabels(ctx, kind, id)
+			pushActiveExternalID(kind, id)
 		}
 	}
 	return entered
@@ -481,6 +646,7 @@ func pushCorrelation(ctx context.Context, id uint64) (entered regionBrackets) {
 // recorded since is attributed to the wrong scope.
 func popCorrelation(id uint64, entered regionBrackets) {
 	if entered.cupti {
+		popActiveExternalID(entered.kind, id)
 		got, err := popExternalID(entered.kind)
 		switch {
 		case err != nil:

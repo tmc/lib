@@ -8,3 +8,6 @@ const defaultOps = "default"
 
 //go:embed defaultops.txt
 var defaultOpsText string
+
+//go:embed ops_default.txt
+var defaultDeltaOpsText string

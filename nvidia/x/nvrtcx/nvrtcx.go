@@ -21,17 +21,19 @@ import (
 
 // CompiledModule represents the compiled output of an NVRTC JIT compilation.
 type CompiledModule struct {
-	lowered      map[string]string
-	output       OutputKind
-	ltoir        []byte
-	tileir       []byte
-	optixir      []byte
-	ptx          string
-	cubin        []byte
-	log          string
-	key          string
-	jitOptions   cudakernel.JITOptions
-	dependencies []cudakernel.Dependency
+	lowered              map[string]string
+	output               OutputKind
+	ltoir                []byte
+	tileir               []byte
+	optixir              []byte
+	ptx                  string
+	cubin                []byte
+	log                  string
+	key                  string
+	jitOptions           cudakernel.JITOptions
+	compilerOptions      []string
+	compilerOptionsKnown bool
+	dependencies         []cudakernel.Dependency
 }
 
 // PTX returns the compiled PTX assembly text.
@@ -67,6 +69,9 @@ func (cm *CompiledModule) Load(dev *cuda.Device) (driver.Module, error) {
 	if cm == nil {
 		return 0, fmt.Errorf("nvrtcx: nil compiled module")
 	}
+	if err := cm.jitOptions.Validate(); err != nil {
+		return 0, err
+	}
 	if cm.output == OutputOptiXIR || len(cm.optixir) > 0 {
 		return 0, fmt.Errorf("nvrtcx: OptiX IR must be passed to optixModuleCreate")
 	}
@@ -87,17 +92,19 @@ func (cm *CompiledModule) Load(dev *cuda.Device) (driver.Module, error) {
 			mod = m
 			return err
 		}
+		var cubinErr error
 		if len(cm.cubin) > 0 {
 			m, err := driver.ModuleLoadData(cm.cubin)
 			if err == nil {
 				mod = m
 				return nil
 			}
+			cubinErr = fmt.Errorf("load cubin: %w", err)
 			if cm.ptx == "" {
-				return fmt.Errorf("load cubin: %w", err)
+				return cubinErr
 			}
 		}
-		// Fallback to loading PTX string
+		// Fall back to JIT-compiling the PTX.
 		if cm.ptx != "" {
 			cstr := append([]byte(cm.ptx), 0)
 			jitOpts, jitVals := cm.jitOptions.DriverOptions()
@@ -109,6 +116,10 @@ func (cm *CompiledModule) Load(dev *cuda.Device) (driver.Module, error) {
 				m, err = driver.ModuleLoadData(cstr)
 			}
 			if err != nil {
+				err = ptxVersionError(cm.ptx, err)
+				if cubinErr != nil {
+					return errors.Join(cubinErr, fmt.Errorf("load ptx: %w", err))
+				}
 				return err
 			}
 			mod = m
@@ -140,6 +151,16 @@ func (cm *CompiledModule) JITOptions() cudakernel.JITOptions {
 	return cm.jitOptions
 }
 
+// CompilerOptions returns the NVRTC options observed at the compile call.
+// The boolean is false when the module came from a cache entry that predates
+// option provenance or from a caller-created module without that metadata.
+func (cm *CompiledModule) CompilerOptions() ([]string, bool) {
+	if cm == nil || !cm.compilerOptionsKnown {
+		return nil, false
+	}
+	return append([]string(nil), cm.compilerOptions...), true
+}
+
 // SetJITOptions updates the driver JIT compiler options attached to the module.
 func (cm *CompiledModule) SetJITOptions(opts cudakernel.JITOptions) {
 	if cm != nil {
@@ -160,6 +181,9 @@ func (cm *CompiledModule) Dependencies() []cudakernel.Dependency {
 func (cm *CompiledModule) ToArtifact(entryPoint string, schema cudakernel.Schema, target string) (*cudakernel.Artifact, error) {
 	if cm == nil {
 		return nil, fmt.Errorf("nvrtcx: nil compiled module")
+	}
+	if !cm.compilerOptionsKnown {
+		return nil, fmt.Errorf("nvrtcx: compiler option provenance unavailable")
 	}
 
 	var kind cudakernel.Kind
@@ -223,6 +247,7 @@ func (cm *CompiledModule) ToArtifact(entryPoint string, schema cudakernel.Schema
 		cudakernel.WithResources(res),
 		cudakernel.WithJIT(cm.jitOptions),
 		cudakernel.WithToolchain("nvrtc"),
+		cudakernel.WithCompilerOptions(cm.compilerOptions),
 		cudakernel.WithDependencies(cm.dependencies),
 	)
 }
@@ -247,6 +272,18 @@ type options struct {
 	ctx               context.Context
 	jitOptions        cudakernel.JITOptions
 	strictNVRTC       bool
+	cachePreflight    *compileCachePreflight
+}
+
+// compileCachePreflight supplies asserted metadata for a cache-only call.
+// It does not describe loaded-library capability. The required miss error
+// prevents such a call from creating a native program.
+type compileCachePreflight struct {
+	major, minor int32
+	path         string
+	identity     string
+	verify       func(string, string) error
+	miss         error
 }
 
 // Option configures JIT compilation.
@@ -296,6 +333,10 @@ func WithName(name string) Option {
 // WithArch configures the target virtual compute architecture (for example,
 // compute_80 for major=8, minor=0). Use WithArch when generating virtual PTX
 // for multi-target binaries or cross-compilation.
+//
+// Loading PTX requires a driver JIT that supports its ISA version; unsupported
+// versions return [driver.ErrUnsupportedPtxVersion]. For a local device, prefer
+// [WithDeviceArch] or [WithPhysicalArch], which produce CUBIN.
 func WithArch(major, minor int) Option {
 	return func(o *options) {
 		if major <= 0 || minor < 0 {
@@ -452,7 +493,7 @@ func (cm *CompiledModule) LoadOutput(dev *cuda.Device, kind OutputKind) (driver.
 	if cm == nil {
 		return 0, fmt.Errorf("nvrtcx: nil compiled module")
 	}
-	selected := &CompiledModule{output: kind}
+	selected := &CompiledModule{output: kind, jitOptions: cm.jitOptions}
 	switch kind {
 	case OutputPTX:
 		selected.ptx = cm.ptx
@@ -634,11 +675,9 @@ func Compile(src string, opts ...Option) (*CompiledModule, error) {
 	if cfg.strictNVRTC && len(offlineFlags) > 0 {
 		return nil, fmt.Errorf("nvrtcx: strict NVRTC rejected offline flags: %s", strings.Join(offlineFlags, ", "))
 	}
-	if cfg.jitOptions.MaxRegisters == 0 && extractedJIT.MaxRegisters > 0 {
-		cfg.jitOptions.MaxRegisters = extractedJIT.MaxRegisters
-	}
-	if cfg.jitOptions.OptLevel == 0 && extractedJIT.OptLevel > 0 {
-		cfg.jitOptions.OptLevel = extractedJIT.OptLevel
+	cfg.jitOptions = resolveJITOptions(cfg.jitOptions, extractedJIT)
+	if err := cfg.jitOptions.Validate(); err != nil {
+		return nil, err
 	}
 
 	// External dependency tracking:
@@ -652,16 +691,47 @@ func Compile(src string, opts ...Option) (*CompiledModule, error) {
 
 	// Resolve the loaded compiler before looking up any compiled artifact.
 	// A cache hit must not bypass a missing or incompatible compiler installation.
-	major, minor, err := nvrtc.Version()
-	if err != nil {
-		return nil, fmt.Errorf("nvrtcx: compiler version: %w", err)
+	var preflight *compileCachePreflight
+	if cfg.cachePreflight != nil {
+		p := *cfg.cachePreflight
+		if p.major <= 0 || p.minor < 0 || p.path == "" || p.identity == "" || p.verify == nil || p.miss == nil {
+			return nil, fmt.Errorf("nvrtcx: incomplete cache preflight")
+		}
+		preflight = &p
+	}
+	compilerPath := nvrtc.Path
+	verifyIdentity := verifyLoadedCompilerIdentity
+	var major, minor int32
+	if preflight == nil {
+		major, minor, err = nvrtc.Version()
+		if err != nil {
+			return nil, fmt.Errorf("nvrtcx: compiler version: %w", err)
+		}
+	} else {
+		major, minor = preflight.major, preflight.minor
+		compilerPath = func() string { return preflight.path }
+		verifyIdentity = preflight.verify
 	}
 	if !hasNVRTCCache(major, minor) {
 		cfg.flags = slices.DeleteFunc(cfg.flags, isNoCacheFlag)
 		sourceFlags = slices.DeleteFunc(sourceFlags, isNoCacheFlag)
 	}
-	identity := fmt.Sprintf("nvrtc %d.%d %s output=%d cache=%q", major, minor, nvrtc.Path(), cfg.output, cacheMagic)
+	var toolIdentity string
+	if preflight == nil {
+		var toolQualified bool
+		toolIdentity, toolQualified, err = loadedCompilerIdentity(compilerPath())
+		if err != nil {
+			return nil, err
+		}
+		if !toolQualified {
+			cfg.useCache = false
+		}
+	} else {
+		toolIdentity = preflight.identity
+	}
+	identity := fmt.Sprintf("nvrtc %d.%d %s %s output=%d cache=%q", major, minor, compilerPath(), toolIdentity, cfg.output, cacheMagic)
 	inputKey := computeCacheKey(src, cfg.name, cfg.flags, cfg.headers)
+	inputKey = jitCacheKey(inputKey, cfg.jitOptions)
 	inputKey = computeCacheKey(inputKey, "name-expressions-v1", cfg.expressions, nil)
 	if len(deps) > 0 && allTracked {
 		depKey := computeDependencyKey(deps)
@@ -670,6 +740,9 @@ func Compile(src string, opts ...Option) (*CompiledModule, error) {
 	key := compilerCacheKey(inputKey, identity)
 	if cfg.useCache {
 		if cached, ok := lookupCache(key); ok {
+			if err := verifyIdentity(compilerPath(), toolIdentity); err != nil {
+				return nil, err
+			}
 			return cached, nil
 		}
 	}
@@ -678,8 +751,15 @@ func Compile(src string, opts ...Option) (*CompiledModule, error) {
 		// Recheck cache inside singleflight
 		if cfg.useCache {
 			if cached, ok := lookupCache(key); ok {
+				if err := verifyIdentity(compilerPath(), toolIdentity); err != nil {
+					return nil, err
+				}
 				return cached, nil
 			}
+		}
+
+		if preflight != nil {
+			return nil, preflight.miss
 		}
 
 		headers := make([]nvrtc.Header, 0, len(cfg.headers))
@@ -688,8 +768,8 @@ func Compile(src string, opts ...Option) (*CompiledModule, error) {
 		}
 		sort.Slice(headers, func(i, j int) bool { return headers[i].Name < headers[j].Name })
 
-		// compileOnce creates and compiles a program. A non-nil err means
-		// no program is left to destroy.
+		// compileOnce creates and compiles a program. On error, a failed
+		// destruction is retained by the error for the caller to retry.
 		compileOnce := func() (prog nvrtc.Program, log string, compileErr, logErr, err error) {
 			prog, err = nvrtc.CreateProgram(src, cfg.name, headers...)
 			if err != nil {
@@ -700,19 +780,22 @@ func Compile(src string, opts ...Option) (*CompiledModule, error) {
 				err := prog.AddNameExpression(&name[0])
 				runtime.KeepAlive(name)
 				if err != nil {
-					_ = prog.Destroy()
-					return 0, "", nil, nil, fmt.Errorf("nvrtcx: register %q: %w", expression, err)
+					pending := prog
+					_, err = finishProgram(nil, fmt.Errorf("nvrtcx: register %q: %w", expression, err), pending.Destroy)
+					return 0, "", nil, nil, err
 				}
 			}
 			if cfg.ctx != nil && nvrtc.HasSetFlowCallback() {
 				token, unregister := registerFlowContext(cfg.ctx)
 				defer unregister()
 				if err := prog.SetFlowCallback(getFlowCallback(), token); err != nil {
-					_ = prog.Destroy()
-					return 0, "", nil, nil, fmt.Errorf("nvrtcx: set flow callback: %w", err)
+					pending := prog
+					_, err = finishProgram(nil, fmt.Errorf("nvrtcx: set flow callback: %w", err), pending.Destroy)
+					return 0, "", nil, nil, err
 				}
 			}
 			compileErr = prog.Compile(sourceFlags...)
+			repairSignalActions()
 			log, logErr = prog.Log()
 			return prog, log, compileErr, logErr, nil
 		}
@@ -722,8 +805,8 @@ func Compile(src string, opts ...Option) (*CompiledModule, error) {
 			return nil, err
 		}
 		if compileErr != nil && cfg.ctx != nil && cfg.ctx.Err() != nil {
-			_ = prog.Destroy()
-			return nil, fmt.Errorf("nvrtcx: compile: %w", cfg.ctx.Err())
+			pending := prog
+			return finishProgram(nil, fmt.Errorf("nvrtcx: compile: %w", cfg.ctx.Err()), pending.Destroy)
 		}
 
 		// Handle PCH heap exhaustion retry
@@ -737,26 +820,30 @@ func Compile(src string, opts ...Option) (*CompiledModule, error) {
 			reqSize, reqErr := prog.PCHHeapSizeRequired()
 			if reqErr == nil && reqSize > 0 {
 				if setErr := nvrtc.SetPCHHeapSize(reqSize); setErr == nil {
-					_ = prog.Destroy()
+					pending := prog
+					if _, err := finishProgram(nil, nil, pending.Destroy); err != nil {
+						return nil, errors.Join(compilerDiagnostic(compileErr, logErr, log), err)
+					}
 					prog, log, compileErr, logErr, err = compileOnce()
 					if err != nil {
 						return nil, err
 					}
 					if compileErr != nil && cfg.ctx != nil && cfg.ctx.Err() != nil {
-						_ = prog.Destroy()
-						return nil, fmt.Errorf("nvrtcx: compile: %w", cfg.ctx.Err())
+						pending := prog
+						return finishProgram(nil, fmt.Errorf("nvrtcx: compile: %w", cfg.ctx.Err()), pending.Destroy)
 					}
 				}
 			}
 		}
 
 		defer func() {
-			result, resultErr = finishProgram(result, resultErr, func() error { return prog.Destroy() })
-			if resultErr == nil && cfg.useCache {
-				if err := storeCache(key, result); err != nil {
-					result, resultErr = nil, err
-				}
+			var cache func(*CompiledModule) error
+			if cfg.useCache {
+				cache = func(result *CompiledModule) error { return storeCache(key, result) }
 			}
+			result, resultErr = finishCompilation(result, resultErr,
+				func() error { return prog.Destroy() },
+				func() error { return verifyLoadedCompilerIdentity(nvrtc.Path(), toolIdentity) }, cache)
 		}()
 
 		if err := compilerDiagnostic(compileErr, logErr, log); err != nil {
@@ -798,12 +885,25 @@ func Compile(src string, opts ...Option) (*CompiledModule, error) {
 			res.lowered[expression] = string(copied)
 		}
 		res.jitOptions = cfg.jitOptions
+		res.compilerOptions = append([]string(nil), sourceFlags...)
+		res.compilerOptionsKnown = true
 		res.dependencies = deps
 		res.log = log
 		res.key = key
 
 		return res, nil
 	})
+}
+
+func resolveJITOptions(explicit, extracted cudakernel.JITOptions) cudakernel.JITOptions {
+	if explicit.MaxRegisters == 0 {
+		explicit.MaxRegisters = extracted.MaxRegisters
+	}
+	if !explicit.OptLevelSet && explicit.OptLevel == 0 {
+		explicit.OptLevel = extracted.OptLevel
+		explicit.OptLevelSet = extracted.OptLevelSet
+	}
+	return explicit
 }
 
 func compilerDiagnostic(compileErr, logErr error, log string) error {

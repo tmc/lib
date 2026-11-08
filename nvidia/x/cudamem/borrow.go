@@ -2,7 +2,6 @@ package cudamem
 
 import (
 	"errors"
-
 	"github.com/tmc/lib/nvidia/x/cuda"
 )
 

@@ -272,11 +272,11 @@ func Covered(inst Instruction) (string, bool) {
 // trip vacuous.
 func ReEncode(inst Instruction, arch Arch) (Encoding, error) {
 	if arch != SM121a {
-		return Encoding{}, fmt.Errorf("re-encoding is calibrated for %s only, not %s", SM121a, arch)
+		return Encoding{}, fmt.Errorf("re-encoding: %w", &ControlDecodeError{Arch: arch})
 	}
-	c, ok := DecodeControl(inst.Encoding, arch)
-	if !ok {
-		return Encoding{}, fmt.Errorf("no control code captured for %s at %#x", inst.Opcode, inst.Address)
+	c, err := DecodeControl(inst.Encoding, arch)
+	if err != nil {
+		return Encoding{}, fmt.Errorf("decode control for %s at %#x: %w", inst.Opcode, inst.Address, err)
 	}
 	for _, f := range forms {
 		if f.match(inst) {
@@ -468,7 +468,7 @@ type MutationPlan struct {
 	FormTo   string
 	Before   Encoding
 	After    Encoding
-	Control  ControlCode // carried unchanged from Before; see [Verdict.ControlCodeIsOutOfBand]
+	Control  ControlCode // carried unchanged from Before, or the new code in a plan from [OptimizeFunctionControl]
 }
 
 // CheckMutation decides whether m may be applied to fn, and returns the plan
@@ -493,7 +493,7 @@ type MutationPlan struct {
 //     the case this check and not the edge comparison catches.
 func CheckMutation(fn *Function, arch Arch, m Mutation, liveOut LiveSet) (MutationPlan, error) {
 	if arch != SM121a {
-		return MutationPlan{}, fmt.Errorf("the patch path is calibrated for %s only, not %s", SM121a, arch)
+		return MutationPlan{}, fmt.Errorf("patch path: %w", &ControlDecodeError{Arch: arch})
 	}
 	if fn == nil {
 		return MutationPlan{}, fmt.Errorf("no function")
@@ -503,7 +503,7 @@ func CheckMutation(fn *Function, arch Arch, m Mutation, liveOut LiveSet) (Mutati
 	}
 	orig := fn.Instructions[m.Index]
 	if !orig.Encoding.Present() {
-		return MutationPlan{}, fmt.Errorf("instruction %d at %#x has no captured encoding", m.Index, orig.Address)
+		return MutationPlan{}, fmt.Errorf("instruction %d at %#x: %w", m.Index, orig.Address, &ControlDecodeError{Arch: arch, MissingEncoding: true})
 	}
 	fromForm, ok := Covered(orig)
 	if !ok {
@@ -524,16 +524,19 @@ func CheckMutation(fn *Function, arch Arch, m Mutation, liveOut LiveSet) (Mutati
 		return MutationPlan{}, fmt.Errorf("instruction %d at %#x does not round-trip byte-identically (%v vs %v); its bits are not understood well enough to patch",
 			m.Index, orig.Address, again, orig.Encoding)
 	}
-	control, ok := DecodeControl(orig.Encoding, arch)
-	if !ok {
-		return MutationPlan{}, fmt.Errorf("no control code decoded at %#x", orig.Address)
+	control, err := DecodeControl(orig.Encoding, arch)
+	if err != nil {
+		return MutationPlan{}, fmt.Errorf("decode control at %#x: %w", orig.Address, err)
 	}
 	after, err := ReEncode(rep, arch)
 	if err != nil {
 		return MutationPlan{}, fmt.Errorf("re-encoding the replacement: %w", err)
 	}
-	gotControl, ok := DecodeControl(after, arch)
-	if !ok || gotControl != control {
+	gotControl, err := DecodeControl(after, arch)
+	if err != nil {
+		return MutationPlan{}, fmt.Errorf("decode replacement control: %w", err)
+	}
+	if gotControl != control {
 		return MutationPlan{}, fmt.Errorf("the replacement's control code is %v, want the original's %v", gotControl, control)
 	}
 
@@ -748,11 +751,17 @@ func TextSectionName(kernel string) string { return ".text." + kernel }
 
 // Mirrors returns the sections that carry a second copy of the kernel's text.
 //
-// CUDA 13.4's ptxas emits, beside every `.text.<kernel>`, a compressed
-// `.nv.capmerc.text.<kernel>` holding the same instruction stream in an
-// undocumented form. Patching the text section alone leaves that copy stale.
-// Which copy a given driver loads is not decided here and cannot be decided by
-// a load, so the presence of a mirror is reported and the load gate refuses.
+// CUDA 13.4's ptxas emits, beside every `.text.<kernel>`, a
+// `.nv.capmerc.text.<kernel>` in an undocumented form (0x102 bytes beside
+// addk's 0x200 bytes of text in testdata/roundtrip). What it encodes has not
+// been measured, and patching the text section alone leaves it unchanged.
+// Which bytes execute was measured once, on the GB10 host, by flipping one
+// byte at stride 16, reloading, launching and comparing the result: 40 of 53
+// flips in `.text.<kernel>` failed the launch and 0 of 25 in the capmerc
+// section did, so under that driver and launch configuration the executed
+// bytes come from `.text`. That says nothing about what the capmerc section
+// is for, and nothing here repeats the measurement, so the presence of a
+// mirror is reported and the load gate refuses.
 func (im *CubinImage) Mirrors(kernel string) []string {
 	want := TextSectionName(kernel)
 	var out []string
@@ -911,15 +920,18 @@ func (p PatchedImage) Loadable() error {
 // AuthorizeLoad is the host-side gate every device load of a patched image
 // passes. It loads nothing itself.
 //
-// env is the environment lookup, normally os.Getenv. [cudalock.Inherited]
-// must corroborate the lock's live owner before a candidate image reaches
-// the shared device.
+// env is the environment lookup, normally os.Getenv. The GPU lock is required
+// because a candidate binary of unknown validity can hang or fault the device,
+// and the device is shared. The lock must be one an ancestor holds, as
+// [cudalock.Inherited] checks: run the load under gpu-lock itself, not under
+// "gpu-lock env GPU_LOCK_HELD=1", which replaces the holder's pid with a
+// value that names no holder.
 func AuthorizeLoad(p PatchedImage, env func(string) string) error {
 	if err := p.Loadable(); err != nil {
 		return err
 	}
 	if _, err := cudalock.Inherited(env); err != nil {
-		return fmt.Errorf("%w: %w", ErrLockNotHeld, err)
+		return fmt.Errorf("%w: %w; run under gpu-lock", ErrLockNotHeld, err)
 	}
 	return nil
 }

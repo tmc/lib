@@ -63,6 +63,12 @@ func run() error {
 		fmt.Print(usage)
 		return nil
 	}
+	if isCollectorConfigInvocation(os.Args[1:]) {
+		return runCollectorConfigCLI(os.Args[1:], os.Stdin, os.Stdout)
+	}
+	if isKernelInvocation(os.Args[1:]) {
+		return runKernelCLI(os.Args[1:], os.Stdout)
+	}
 	if cmd, ok := lookupCommand(os.Args[1]); ok {
 		return cmd.invoke(os.Args[1:])
 	}
@@ -75,13 +81,21 @@ func run() error {
 	var cap *cudacapture.Capture
 	var isTempDir bool
 	var extractDir string
+	var isIKETProfile bool
 
 	fi, err := os.Stat(path)
 	if err != nil {
 		return fmt.Errorf("verify capture: %w", err)
 	}
 
-	if fi.IsDir() {
+	if !fi.IsDir() && isIKETTracePath(path) {
+		cap, err = readIKETTraceCapture(path)
+		if err != nil {
+			return fmt.Errorf("verify capture: %w", err)
+		}
+		isIKETProfile = true
+		extractDir = filepath.Dir(path)
+	} else if fi.IsDir() {
 		cap, err = cudacapture.ReadDir(path)
 		if err != nil {
 			return fmt.Errorf("verify capture: %w", err)
@@ -190,9 +204,12 @@ func run() error {
 			code = &cudacapture.Code{}
 		}
 	}
-	tool, err := newObjectTool(cap, code, extractDir)
-	if err != nil && len(cap.CodeUnavailable) == 0 {
-		return err
+	var tool *objectTool
+	if !isIKETProfile {
+		tool, err = newObjectTool(cap, code, extractDir)
+		if err != nil && len(cap.CodeUnavailable) == 0 {
+			return err
+		}
 	}
 	if tool == nil {
 		tool = &objectTool{images: make(map[string]*objectImage)}
@@ -211,13 +228,15 @@ func run() error {
 	}
 	// State what the shares below are shares of, and refuse to rank by a total
 	// the profile cannot relate to elapsed time.
-	if err := preflightCoverage(os.Stderr, cap, args, allowUnknownCoverage); err != nil {
-		return err
-	}
-	// Ordered after the coverage statement so a selected column that the
-	// statement does not describe is named directly beneath it.
-	if err := preflightSampleIndex(os.Stderr, cap, args); err != nil {
-		return err
+	if !isIKETProfile {
+		if err := preflightCoverage(os.Stderr, cap, args, allowUnknownCoverage); err != nil {
+			return err
+		}
+		// Ordered after the coverage statement so a selected column that the
+		// statement does not describe is named directly beneath it.
+		if err := preflightSampleIndex(os.Stderr, cap, args); err != nil {
+			return err
+		}
 	}
 	reportProvenance(os.Stderr, cap)
 	reportMissingModuleCode(os.Stderr, cap)
@@ -277,6 +296,11 @@ func (f *fetcher) Fetch(src string, duration, timeout time.Duration) (*profile.P
 		return nil, "", err
 	}
 	if path != f.path {
+		if isIKETTracePath(path) {
+			if iketCap, err := readIKETTraceCapture(path); err == nil && iketCap.Profile != nil {
+				return iketCap.Profile.Copy(), path, nil
+			}
+		}
 		file, err := os.Open(path)
 		if err != nil {
 			return nil, "", err
@@ -369,6 +393,10 @@ func (f *fetcher) Fetch(src string, duration, timeout time.Duration) (*profile.P
 					fmt.Sprintf("WARNING: TMA failure at %s:%d: %s (reason: %s)", r.File, r.Line, r.Remark, r.Reason))
 			}
 		}
+	}
+
+	if it, iketName, err := capturefiles.IKET(f.cap); err == nil && it != nil {
+		appendIKETProfile(p, it, iketName)
 	}
 
 	var meta exampleMetadata

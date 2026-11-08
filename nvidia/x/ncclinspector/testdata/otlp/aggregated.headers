@@ -1,0 +1,6 @@
+POST /v1/metrics HTTP/1.1
+Host: 127.0.0.1:PORT
+Content-Type: application/json
+Accept: application/json
+Connection: close
+Content-Length: 4930

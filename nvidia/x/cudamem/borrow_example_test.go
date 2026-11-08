@@ -2,7 +2,6 @@ package cudamem_test
 
 import (
 	"fmt"
-
 	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 

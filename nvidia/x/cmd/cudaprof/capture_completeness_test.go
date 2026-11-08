@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -415,5 +417,62 @@ func TestInspectDerivesPartialWhenRecordsDropped(t *testing.T) {
 	coverage := inspectCoverageOf(t, legacy)
 	if coverage.RunCompleteness != runPartial {
 		t.Fatalf("run_completeness = %q, want %q", coverage.RunCompleteness, runPartial)
+	}
+}
+
+// TestHWTraceFallbackMarksCapturePartial is the must-fail mutant test for P17:
+// when --hw-trace is requested (requested=true) and CUPTI either returns an
+// enable error (e.g. CUPTI_ERROR_NOT_SUPPORTED on sm_89) or invokes the
+// CUPTI_CB_DOMAIN_STATE callback indicating fallback to semaphore tracing
+// (active=false), withRunCompleteness must mark run_completeness = "partial",
+// outcome = CompletionReasonPartialHWTrace ("partial-hw-trace"), and
+// capture_success = false, and checkCaptureCompletion must reject the capture
+// unless --allow-incomplete (or --allow-partial) is set.
+func TestHWTraceFallbackMarksCapturePartial(t *testing.T) {
+	dir := t.TempDir()
+	var sid [16]byte
+	raw, _ := hex.DecodeString(completenessSessionID)
+	copy(sid[:], raw)
+
+	writeHandshake(t, dir, completenessSessionID, 41, 2)
+	appendRecords(t, filepath.Join(dir, "capture.journal"), sid, 41, 2, []wire.Record{
+		{Kind: wire.KindBootstrap, Payload: []byte(`{"kind":"bootstrap"}`)},
+		{Kind: wire.KindCapability, Payload: []byte(`{"kind":"capability","hw_trace_requested":true}`)},
+		{Kind: wire.KindActivity, Payload: []byte(`{"kind":"activity","subtype":"kernel","valid":true,"start":10,"end":20,"grid":[1,1,1],"block":[128,1,1]}`)},
+		{Kind: wire.KindFinalized, Payload: []byte(`{"state":"collected","activity":1,"hw_trace":{"requested":true,"active":false,"method":"enable_hw_trace","enable_result":27,"enable_error":"CUPTI_ERROR_NOT_SUPPORTED","fallback_reason":"cuptiActivityEnableHWTrace: CUPTI_ERROR_NOT_SUPPORTED (27)"}}`)},
+	})
+
+	got := observeCompleteness(t, dir)
+	if got.HWTrace == nil {
+		t.Fatal("HWTrace summary missing from observed capture")
+	}
+	if !got.HWTrace.Requested || got.HWTrace.Active {
+		t.Fatalf("HWTrace = %+v, want Requested=true Active=false", got.HWTrace)
+	}
+	if got.RunCompleteness != runPartial {
+		t.Fatalf("run_completeness = %q, want %q", got.RunCompleteness, runPartial)
+	}
+	if got.Outcome != CompletionReasonPartialHWTrace {
+		t.Fatalf("outcome = %q, want %q", got.Outcome, CompletionReasonPartialHWTrace)
+	}
+	if got.CaptureSuccess {
+		t.Fatal("CaptureSuccess = true, want false when hw-trace fell back")
+	}
+
+	// Without --allow-incomplete, checkCaptureCompletion must reject with exit code 2.
+	var stderr bytes.Buffer
+	err := checkCaptureCompletion(&stderr, got, captureOptions{HWTrace: true, hwTraceSet: true})
+	if err == nil {
+		t.Fatal("checkCaptureCompletion succeeded on hw-trace fallback without --allow-incomplete")
+	}
+	var exitErr *exitCodeError
+	if !errors.As(err, &exitErr) || exitErr.Code != 2 {
+		t.Fatalf("checkCaptureCompletion err = %v, want exitCodeError{Code: 2}", err)
+	}
+
+	// With --allow-incomplete, checkCaptureCompletion must admit the capture.
+	stderr.Reset()
+	if err := checkCaptureCompletion(&stderr, got, captureOptions{HWTrace: true, hwTraceSet: true, AllowIncomplete: true}); err != nil {
+		t.Fatalf("checkCaptureCompletion with --allow-incomplete failed: %v", err)
 	}
 }

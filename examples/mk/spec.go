@@ -1,0 +1,1256 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"strings"
+)
+
+// DType identifies the storage and compute element format for a tensor or topology.
+type DType string
+
+const (
+	DTypeBF16    DType = "bf16"
+	DTypeF32     DType = "f32"
+	DTypeFP8E4M3 DType = "fp8_e4m3"
+	DTypeMXFP8   DType = "mxfp8"
+)
+
+// ParseDType parses a case-insensitive dtype identifier into a canonical DType.
+func ParseDType(s string) (DType, error) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "bf16", "bfloat16":
+		return DTypeBF16, nil
+	case "f32", "float32", "fp32":
+		return DTypeF32, nil
+	case "fp8", "fp8_e4m3", "e4m3", "float8_e4m3fn":
+		return DTypeFP8E4M3, nil
+	case "mxfp8", "mx_fp8", "mxfp8_e4m3":
+		return DTypeMXFP8, nil
+	default:
+		return "", fmt.Errorf("unsupported dtype %q", s)
+	}
+}
+
+// BytesPerElem returns the byte width of a single primary data element.
+func (d DType) BytesPerElem() int64 {
+	switch d {
+	case DTypeF32:
+		return 4
+	case DTypeFP8E4M3, DTypeMXFP8:
+		return 1
+	case DTypeBF16:
+		return 2
+	default:
+		return 2
+	}
+}
+
+// IsBlockScaled reports whether the dtype carries per-block UE8M0 scale tensors.
+func (d DType) IsBlockScaled() bool {
+	return d == DTypeMXFP8
+}
+
+// AttentionKind distinguishes full-sequence causal attention from bounded ring/sliding-window attention.
+type AttentionKind string
+
+const (
+	AttnFull    AttentionKind = "full"
+	AttnSliding AttentionKind = "sliding"
+)
+
+// FFNKind distinguishes a dense feed-forward layer from a sparsely-routed Mixture-of-Experts layer.
+type FFNKind string
+
+const (
+	FFNDense FFNKind = "dense"
+	FFNMoE   FFNKind = "moe"
+)
+
+// ScoreKind specifies the router gating activation function for MoE layers.
+type ScoreKind string
+
+const (
+	ScoreSoftmax ScoreKind = "softmax"
+	ScoreSigmoid ScoreKind = "sigmoid"
+)
+
+// ActKind specifies the elementwise activation function inside feed-forward blocks.
+type ActKind string
+
+const (
+	ActSiLU ActKind = "silu"
+	ActGELU ActKind = "gelu"
+)
+
+// LayerSpec describes the attention and feed-forward operator kinds for a single transformer block.
+type LayerSpec struct {
+	Index int           `json:"index"`
+	Attn  AttentionKind `json:"attn"`
+	FFN   FFNKind       `json:"ffn"`
+}
+
+// MoESpec describes a sparsely-routed Mixture-of-Experts configuration.
+type MoESpec struct {
+	NumExperts       int       `json:"num_experts"`
+	TopK             int       `json:"top_k"`
+	NumSharedExperts int       `json:"num_shared_experts"`
+	ExpertInterSize  int       `json:"expert_inter_size"`
+	NumDensePrefix   int       `json:"num_dense_prefix"`
+	Score            ScoreKind `json:"score"`
+	RouteNorm        bool      `json:"route_norm"`
+	RouteScale       float32   `json:"route_scale"`
+}
+
+// QuantSpec describes block-scaled weight and activation quantization parameters.
+type QuantSpec struct {
+	Method      string `json:"method"`
+	BlockSize   int    `json:"block_size"`
+	DataFormat  string `json:"data_format"`
+	ScaleFormat string `json:"scale_format"`
+}
+
+// DraftSpec describes a multi-layer hidden-state tap speculative drafter.
+type DraftSpec struct {
+	NumDraftTokens int   `json:"num_draft_tokens"`
+	TapLayers      []int `json:"tap_layers"`
+	HiddenSize     int   `json:"hidden_size"`
+	NumLayers      int   `json:"num_layers"`
+}
+
+// ShardSpec describes Expert Parallel (EP) and Tensor Parallel (TP) partition coordinates.
+type ShardSpec struct {
+	EPRank   int `json:"ep_rank"`
+	EPDegree int `json:"ep_degree"`
+	TPRank   int `json:"tp_rank,omitempty"`
+	TPDegree int `json:"tp_degree,omitempty"`
+}
+
+// Validate checks that the shard coordinates are consistent with the topology.
+func (s ShardSpec) Validate(t *Topology) error {
+	if s.EPDegree <= 0 {
+		return fmt.Errorf("ep_degree must be positive, got %d", s.EPDegree)
+	}
+	if s.EPRank < 0 || s.EPRank >= s.EPDegree {
+		return fmt.Errorf("ep_rank %d out of range [0, %d)", s.EPRank, s.EPDegree)
+	}
+	if s.TPDegree < 0 {
+		return fmt.Errorf("tp_degree must be non-negative, got %d", s.TPDegree)
+	}
+	if s.TPDegree > 0 && (s.TPRank < 0 || s.TPRank >= s.TPDegree) {
+		return fmt.Errorf("tp_rank %d out of range [0, %d)", s.TPRank, s.TPDegree)
+	}
+	if t != nil && t.MoE != nil && s.EPDegree > 1 {
+		if t.MoE.NumExperts%s.EPDegree != 0 {
+			return fmt.Errorf("num_experts %d is not divisible by ep_degree %d", t.MoE.NumExperts, s.EPDegree)
+		}
+	}
+	return nil
+}
+
+// ExpertRange returns the half-open routed expert interval [start, end) assigned to EPRank.
+func (s ShardSpec) ExpertRange(numExperts int) (start, end int, err error) {
+	if s.EPDegree <= 0 {
+		return 0, 0, fmt.Errorf("ep_degree must be positive, got %d", s.EPDegree)
+	}
+	if s.EPRank < 0 || s.EPRank >= s.EPDegree {
+		return 0, 0, fmt.Errorf("ep_rank %d out of range [0, %d)", s.EPRank, s.EPDegree)
+	}
+	if numExperts <= 0 || numExperts%s.EPDegree != 0 {
+		return 0, 0, fmt.Errorf("num_experts %d must be positive and divisible by ep_degree %d", numExperts, s.EPDegree)
+	}
+	perRank := numExperts / s.EPDegree
+	return s.EPRank * perRank, (s.EPRank + 1) * perRank, nil
+}
+
+// RopeScaling describes rotary position embedding frequency scaling parameters.
+type RopeScaling struct {
+	RopeType                      string  `json:"rope_type,omitempty"`
+	Type                          string  `json:"type,omitempty"`
+	Factor                        float64 `json:"factor,omitempty"`
+	LowFreqFactor                 float64 `json:"low_freq_factor,omitempty"`
+	HighFreqFactor                float64 `json:"high_freq_factor,omitempty"`
+	OriginalMaxPositionEmbeddings int     `json:"original_max_position_embeddings,omitempty"`
+}
+
+// Topology is a model-agnostic structural specification of a decoder workload.
+type Topology struct {
+	HiddenSize        int          `json:"hidden_size"`
+	IntermediateSize  int          `json:"intermediate_size"`
+	NumLayers         int          `json:"num_layers"`
+	NumAttentionHeads int          `json:"num_attention_heads"`
+	NumKeyValueHeads  int          `json:"num_key_value_heads"`
+	HeadDim           int          `json:"head_dim"`
+	VocabSize         int          `json:"vocab_size"`
+	MaxSeqLen         int          `json:"max_seq_len"`
+	RopeTheta         float64      `json:"rope_theta"`
+	RopeScaling       *RopeScaling `json:"rope_scaling,omitempty"`
+	NormEps           float64      `json:"norm_eps"`
+	DType             DType        `json:"dtype"`
+	Activation        ActKind      `json:"activation,omitempty"`
+	TieWordEmbeddings bool         `json:"tie_word_embeddings,omitempty"`
+	EOSTokenIDs       []int32      `json:"eos_token_ids,omitempty"`
+	SlidingWindow     int          `json:"sliding_window,omitempty"`
+	GlobalAttnEveryN  int          `json:"global_attn_every_n,omitempty"`
+	Layers            []LayerSpec  `json:"layers"`
+	MoE               *MoESpec     `json:"moe,omitempty"`
+	Quant             *QuantSpec   `json:"quant,omitempty"`
+	Draft             *DraftSpec   `json:"draft,omitempty"`
+}
+
+// TensorSpec describes an expected checkpoint or runtime tensor on a specific EP rank.
+type TensorSpec struct {
+	Name       string `json:"name"`
+	Shape      []int  `json:"shape"`
+	DType      DType  `json:"dtype"`
+	Layer      int    `json:"layer"`
+	Expert     int    `json:"expert"`
+	IsScale    bool   `json:"is_scale"`
+	Replicated bool   `json:"replicated"`
+	Bytes      int64  `json:"bytes"`
+}
+
+// FootprintReport summarizes parameter counts, weight and scale storage, hybrid KV cache
+// memory, and per-rank HBM fit for a topology under a given dtype and EP degree.
+type FootprintReport struct {
+	DType               DType   `json:"dtype"`
+	EPDegree            int     `json:"ep_degree"`
+	BatchSize           int     `json:"batch_size"`
+	SeqLen              int     `json:"seq_len"`
+	TotalParams         int64   `json:"total_params"`
+	ActiveParamsPerTok  int64   `json:"active_params_per_tok"`
+	ReplicatedParams    int64   `json:"replicated_params"`
+	RoutedParamsTotal   int64   `json:"routed_params_total"`
+	RoutedParamsPerRank int64   `json:"routed_params_per_rank"`
+	ReplicatedBytes     int64   `json:"replicated_bytes"`
+	RoutedBytesPerRank  int64   `json:"routed_bytes_per_rank"`
+	ScaleBytesPerRank   int64   `json:"scale_bytes_per_rank"`
+	WeightBytesPerRank  int64   `json:"weight_bytes_per_rank"`
+	KVCacheSlidingBytes int64   `json:"kv_cache_sliding_bytes"`
+	KVCacheFullBytes    int64   `json:"kv_cache_full_bytes"`
+	KVCacheBytes        int64   `json:"kv_cache_bytes"`
+	KVCacheDenseEqBytes int64   `json:"kv_cache_dense_eq_bytes"`
+	TotalBytesPerRank   int64   `json:"total_bytes_per_rank"`
+	HBMBudgetBytes      int64   `json:"hbm_budget_bytes"`
+	HeadroomBytes       int64   `json:"headroom_bytes"`
+	FitsInHBM           bool    `json:"fits_in_hbm"`
+	UtilizationPct      float64 `json:"utilization_pct"`
+}
+
+// rawConfigUnion captures both native mk Topology JSON keys and generic model config.json keys.
+type rawConfigUnion struct {
+	// Shared or native mk fields
+	HiddenSize        int         `json:"hidden_size"`
+	IntermediateSize  int         `json:"intermediate_size"`
+	NumLayers         int         `json:"num_layers"`
+	NumHiddenLayers   int         `json:"num_hidden_layers"`
+	NLayer            int         `json:"n_layer"`
+	NumAttentionHeads int         `json:"num_attention_heads"`
+	NHead             int         `json:"n_head"`
+	NumKeyValueHeads  int         `json:"num_key_value_heads"`
+	HeadDim           int         `json:"head_dim"`
+	VocabSize         int         `json:"vocab_size"`
+	MaxSeqLen         int         `json:"max_seq_len"`
+	MaxPosEmbeddings  int             `json:"max_position_embeddings"`
+	RopeTheta         float64         `json:"rope_theta"`
+	RopeScaling       *RopeScaling    `json:"rope_scaling"`
+	NormEps           float64         `json:"norm_eps"`
+	RMSNormEps        float64         `json:"rms_norm_eps"`
+	LayerNormEps      float64         `json:"layer_norm_eps"`
+	DType             string          `json:"dtype"`
+	TorchDType        string          `json:"torch_dtype"`
+	Activation        string          `json:"activation"`
+	HiddenAct         string          `json:"hidden_act"`
+	TieWordEmbeddings bool            `json:"tie_word_embeddings"`
+	RawEOSTokenID     json.RawMessage `json:"eos_token_id"`
+	EOSTokenIDs       []int32         `json:"eos_token_ids"`
+	SlidingWindow     int             `json:"sliding_window"`
+	GlobalAttnEveryN  int         `json:"global_attn_every_n"`
+	GlobalAttnEveryNL int         `json:"global_attn_every_n_layers"`
+	LayerTypes        []string    `json:"layer_types"`
+	Layers            []LayerSpec `json:"layers"`
+	MoE               *MoESpec    `json:"moe"`
+	Quant             *QuantSpec  `json:"quant"`
+	Draft             *DraftSpec  `json:"draft"`
+
+	// Generic flat MoE keys in config.json
+	NumExperts        int     `json:"num_experts"`
+	NumLocalExperts   int     `json:"num_local_experts"`
+	NRoutedExperts    int     `json:"n_routed_experts"`
+	NumExpertsPerTok  int     `json:"num_experts_per_tok"`
+	TopK              int     `json:"top_k"`
+	MoETopK           int     `json:"moe_top_k"`
+	NumSharedExperts  int     `json:"num_shared_experts"`
+	NSharedExperts    int     `json:"n_shared_experts"`
+	MoEInterSize      int     `json:"moe_intermediate_size"`
+	ExpertInterSize   int     `json:"expert_inter_size"`
+	NumDenseLayers    int     `json:"num_dense_layers"`
+	FirstKDense       int     `json:"first_k_dense_replace"`
+	NumDensePrefix    int     `json:"num_dense_prefix"`
+	ScoreFunc         string  `json:"score_func"`
+	ScoringFunc       string  `json:"scoring_func"`
+	RouteNorm         *bool   `json:"route_norm"`
+	NormTopKProb      *bool   `json:"norm_topk_prob"`
+	RouteScale        float32 `json:"route_scale"`
+	RoutedScalingFact float32 `json:"routed_scaling_factor"`
+
+	// Generic quantization_config object
+	QuantizationConfig *struct {
+		QuantMethod string `json:"quant_method"`
+		Method      string `json:"method"`
+		BlockSize   int    `json:"block_size"`
+		GroupSize   int    `json:"group_size"`
+		DataFormat  string `json:"data_format"`
+		WeightsDT   string `json:"weights_dtype"`
+		Fmt         string `json:"fmt"`
+		ScaleFormat string `json:"scale_format"`
+		ScaleDT     string `json:"scale_dtype"`
+	} `json:"quantization_config"`
+
+	// Optional nested text_config for composite configs
+	TextConfig *json.RawMessage `json:"text_config"`
+}
+
+// ParseTopologyJSON parses either a native mk Topology JSON document or infers a
+// Topology automatically from a generic config.json structure without inspecting
+// any model family name.
+func ParseTopologyJSON(r io.Reader) (*Topology, error) {
+	if r == nil {
+		return nil, errors.New("nil reader")
+	}
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, fmt.Errorf("read topology json: %w", err)
+	}
+	var raw rawConfigUnion
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, fmt.Errorf("decode topology json: %w", err)
+	}
+	if raw.HiddenSize == 0 && raw.TextConfig != nil {
+		if err := json.Unmarshal(*raw.TextConfig, &raw); err != nil {
+			return nil, fmt.Errorf("decode nested text_config json: %w", err)
+		}
+	}
+
+	t := &Topology{
+		HiddenSize:        raw.HiddenSize,
+		IntermediateSize:  raw.IntermediateSize,
+		NumLayers:         firstPositive(raw.NumLayers, raw.NumHiddenLayers, raw.NLayer),
+		NumAttentionHeads: firstPositive(raw.NumAttentionHeads, raw.NHead),
+		NumKeyValueHeads:  raw.NumKeyValueHeads,
+		HeadDim:           raw.HeadDim,
+		VocabSize:         raw.VocabSize,
+		MaxSeqLen:         firstPositive(raw.MaxSeqLen, raw.MaxPosEmbeddings, 4096),
+		RopeTheta:         firstPositiveFloat(raw.RopeTheta, 10000.0),
+		RopeScaling:       raw.RopeScaling,
+		NormEps:           firstPositiveFloat(raw.NormEps, raw.RMSNormEps, raw.LayerNormEps, 1e-5),
+		TieWordEmbeddings: raw.TieWordEmbeddings,
+		EOSTokenIDs:       parseEOSTokenIDs(raw.RawEOSTokenID, raw.EOSTokenIDs),
+		SlidingWindow:     raw.SlidingWindow,
+		GlobalAttnEveryN:  firstPositive(raw.GlobalAttnEveryN, raw.GlobalAttnEveryNL),
+		Layers:            raw.Layers,
+		MoE:               raw.MoE,
+		Quant:             raw.Quant,
+		Draft:             raw.Draft,
+	}
+
+	if t.NumKeyValueHeads == 0 && t.NumAttentionHeads > 0 {
+		t.NumKeyValueHeads = t.NumAttentionHeads
+	}
+	if t.HeadDim == 0 && t.HiddenSize > 0 && t.NumAttentionHeads > 0 {
+		t.HeadDim = t.HiddenSize / t.NumAttentionHeads
+	}
+
+	actStr := strings.ToLower(strings.TrimSpace(firstNonEmpty(raw.Activation, raw.HiddenAct)))
+	switch {
+	case strings.Contains(actStr, "gelu"):
+		t.Activation = ActGELU
+	default:
+		t.Activation = ActSiLU
+	}
+
+	dtypeStr := firstNonEmpty(raw.DType, raw.TorchDType)
+	if dtypeStr != "" {
+		if dt, err := ParseDType(dtypeStr); err == nil {
+			t.DType = dt
+		}
+	}
+	if t.DType == "" {
+		t.DType = DTypeBF16
+	}
+
+	// Infer QuantSpec if quantization_config is present in generic config.json.
+	if t.Quant == nil && raw.QuantizationConfig != nil {
+		qc := raw.QuantizationConfig
+		method := strings.ToLower(firstNonEmpty(qc.QuantMethod, qc.Method))
+		blockSize := firstPositive(qc.BlockSize, qc.GroupSize)
+		dataFmt := strings.ToLower(firstNonEmpty(qc.DataFormat, qc.WeightsDT, qc.Fmt))
+		scaleFmt := strings.ToLower(firstNonEmpty(qc.ScaleFormat, qc.ScaleDT))
+		if strings.Contains(method, "mxfp8") || blockSize == 32 && (strings.Contains(dataFmt, "e4m3") || strings.Contains(scaleFmt, "e8m0")) {
+			if method == "" {
+				method = "mxfp8"
+			}
+			if blockSize == 0 {
+				blockSize = 32
+			}
+			if dataFmt == "" {
+				dataFmt = "e4m3"
+			}
+			if scaleFmt == "" {
+				scaleFmt = "ue8m0"
+			}
+			t.DType = DTypeMXFP8
+		}
+		t.Quant = &QuantSpec{
+			Method:      method,
+			BlockSize:   blockSize,
+			DataFormat:  dataFmt,
+			ScaleFormat: scaleFmt,
+		}
+	}
+	if t.DType == DTypeMXFP8 && t.Quant == nil {
+		t.Quant = &QuantSpec{
+			Method:      "mxfp8",
+			BlockSize:   32,
+			DataFormat:  "e4m3",
+			ScaleFormat: "ue8m0",
+		}
+	}
+	if t.Quant != nil && strings.EqualFold(t.Quant.Method, "mxfp8") && raw.DType == "" {
+		t.DType = DTypeMXFP8
+		if t.Quant.BlockSize == 0 {
+			t.Quant.BlockSize = 32
+		}
+		if t.Quant.DataFormat == "" {
+			t.Quant.DataFormat = "e4m3"
+		}
+		if t.Quant.ScaleFormat == "" {
+			t.Quant.ScaleFormat = "ue8m0"
+		}
+	}
+
+	// Infer MoESpec from flat keys when not explicitly nested under "moe".
+	numExperts := firstPositive(raw.NumExperts, raw.NumLocalExperts, raw.NRoutedExperts)
+	if t.MoE == nil && numExperts > 0 {
+		topK := firstPositive(raw.NumExpertsPerTok, raw.TopK, raw.MoETopK, 2)
+		shared := firstPositive(raw.NumSharedExperts, raw.NSharedExperts)
+		expertInter := firstPositive(raw.MoEInterSize, raw.ExpertInterSize, t.IntermediateSize)
+		densePrefix := firstPositive(raw.NumDenseLayers, raw.FirstKDense, raw.NumDensePrefix)
+		routeNorm := false
+		if raw.RouteNorm != nil {
+			routeNorm = *raw.RouteNorm
+		} else if raw.NormTopKProb != nil {
+			routeNorm = *raw.NormTopKProb
+		}
+		scoreStr := strings.ToLower(firstNonEmpty(raw.ScoreFunc, raw.ScoringFunc))
+		score := ScoreSoftmax
+		if scoreStr == "sigmoid" || (scoreStr == "" && routeNorm) {
+			score = ScoreSigmoid
+		}
+		routeScale := raw.RouteScale
+		if routeScale == 0 {
+			routeScale = raw.RoutedScalingFact
+		}
+		if routeScale == 0 {
+			routeScale = 1.0
+		}
+		t.MoE = &MoESpec{
+			NumExperts:       numExperts,
+			TopK:             topK,
+			NumSharedExperts: shared,
+			ExpertInterSize:  expertInter,
+			NumDensePrefix:   densePrefix,
+			Score:            score,
+			RouteNorm:        routeNorm,
+			RouteScale:       routeScale,
+		}
+	} else if t.MoE != nil {
+		if t.MoE.Score == "" {
+			t.MoE.Score = ScoreSigmoid
+		}
+		if t.MoE.RouteScale == 0 {
+			t.MoE.RouteScale = 1.0
+		}
+	}
+
+	t.populateLayersWithTypes(raw.LayerTypes)
+
+	if t.Draft != nil {
+		if len(t.Draft.TapLayers) == 0 && t.NumLayers >= 3 {
+			taps := t.DefaultTapLayers()
+			t.Draft.TapLayers = []int{taps[0], taps[1], taps[2]}
+		}
+		if t.Draft.HiddenSize == 0 {
+			t.Draft.HiddenSize = t.HiddenSize
+		}
+		if t.Draft.NumLayers == 0 {
+			t.Draft.NumLayers = 1
+		}
+		if t.Draft.NumDraftTokens == 0 {
+			t.Draft.NumDraftTokens = 3
+		}
+	}
+
+	return t, nil
+}
+
+// PopulateLayers synthesizes the per-layer schedule if Layers is empty.
+func (t *Topology) PopulateLayers() {
+	t.populateLayersWithTypes(nil)
+}
+
+func (t *Topology) populateLayersWithTypes(layerTypes []string) {
+	if len(t.Layers) > 0 || t.NumLayers <= 0 {
+		return
+	}
+	t.Layers = make([]LayerSpec, t.NumLayers)
+	for i := 0; i < t.NumLayers; i++ {
+		attn := AttnFull
+		if i < len(layerTypes) {
+			lt := strings.ToLower(layerTypes[i])
+			if strings.Contains(lt, "sliding") {
+				attn = AttnSliding
+			}
+		} else if t.SlidingWindow > 0 {
+			if t.GlobalAttnEveryN > 0 {
+				if (i+1)%t.GlobalAttnEveryN != 0 {
+					attn = AttnSliding
+				}
+			} else {
+				attn = AttnSliding
+			}
+		}
+
+		ffn := FFNDense
+		if t.MoE != nil && t.MoE.NumExperts > 0 && i >= t.MoE.NumDensePrefix {
+			ffn = FFNMoE
+		}
+		t.Layers[i] = LayerSpec{
+			Index: i,
+			Attn:  attn,
+			FFN:   ffn,
+		}
+	}
+}
+
+// DefaultTapLayers returns the default 3-layer hidden-state tap indices [N-3, N-2, N-1]
+// used for speculative draft conditioning when NumLayers >= 3.
+func (t *Topology) DefaultTapLayers() [3]int {
+	if t == nil || t.NumLayers <= 1 {
+		return [3]int{0, 0, 0}
+	}
+	if t.NumLayers == 2 {
+		return [3]int{0, 1, 1}
+	}
+	n := t.NumLayers
+	return [3]int{n - 3, n - 2, n - 1}
+}
+
+func parseEOSTokenIDs(rawMsg json.RawMessage, explicit []int32) []int32 {
+	if len(explicit) > 0 {
+		return append([]int32(nil), explicit...)
+	}
+	if len(rawMsg) == 0 {
+		return nil
+	}
+	var single int32
+	if err := json.Unmarshal(rawMsg, &single); err == nil && single != 0 {
+		return []int32{single}
+	}
+	var multiple []int32
+	if err := json.Unmarshal(rawMsg, &multiple); err == nil && len(multiple) > 0 {
+		return multiple
+	}
+	return nil
+}
+
+// IsEOS reports whether tok is one of the topology's configured end-of-sequence token IDs.
+func (t *Topology) IsEOS(tok int32) bool {
+	if t == nil {
+		return false
+	}
+	for _, id := range t.EOSTokenIDs {
+		if id == tok {
+			return true
+		}
+	}
+	return false
+}
+
+// RopeInvFreq returns the HeadDim/2 rotary inverse frequencies in float32,
+// applying wavelength-smoothed frequency scaling when RopeScaling is configured.
+func (t *Topology) RopeInvFreq() ([]float32, error) {
+	if t == nil {
+		return nil, errors.New("rope: nil topology")
+	}
+	dim := t.HeadDim
+	if dim <= 0 && t.NumAttentionHeads > 0 {
+		dim = t.HiddenSize / t.NumAttentionHeads
+	}
+	if dim <= 0 || dim%2 != 0 {
+		return nil, fmt.Errorf("rope: head dimension %d is not even", dim)
+	}
+	base := t.RopeTheta
+	if base == 0 {
+		base = 10000
+	}
+	inv := make([]float32, dim/2)
+	for i := range inv {
+		inv[i] = float32(1 / math.Pow(base, float64(float32(2*i)/float32(dim))))
+	}
+	rs := t.RopeScaling
+	if rs == nil {
+		return inv, nil
+	}
+	kind := strings.ToLower(strings.TrimSpace(firstNonEmpty(rs.RopeType, rs.Type)))
+	if kind == "" || kind == "default" {
+		return inv, nil
+	}
+	if rs.Factor <= 0 || rs.HighFreqFactor <= rs.LowFreqFactor || rs.OriginalMaxPositionEmbeddings <= 0 {
+		return nil, fmt.Errorf("rope: invalid rope_scaling parameters for kind %q", kind)
+	}
+	old := float32(rs.OriginalMaxPositionEmbeddings)
+	factor, low, high := float32(rs.Factor), float32(rs.LowFreqFactor), float32(rs.HighFreqFactor)
+	lowWavelen, highWavelen := old/low, old/high
+	for i, f := range inv {
+		wavelen := 2 * math.Pi / f
+		switch {
+		case wavelen < highWavelen:
+		case wavelen > lowWavelen:
+			inv[i] = f / factor
+		default:
+			smooth := (old/wavelen - low) / (high - low)
+			inv[i] = (1-smooth)*f/factor + smooth*f
+		}
+	}
+	return inv, nil
+}
+
+// Validate checks structural, GQA, sharding, and block-32 MXFP8 hardware alignment invariants.
+func (t *Topology) Validate() error {
+	if t == nil {
+		return errors.New("nil topology")
+	}
+	if t.HiddenSize <= 0 {
+		return fmt.Errorf("hidden_size must be positive, got %d", t.HiddenSize)
+	}
+	if t.IntermediateSize <= 0 {
+		return fmt.Errorf("intermediate_size must be positive, got %d", t.IntermediateSize)
+	}
+	if t.NumLayers <= 0 {
+		return fmt.Errorf("num_layers must be positive, got %d", t.NumLayers)
+	}
+	if t.NumAttentionHeads <= 0 {
+		return fmt.Errorf("num_attention_heads must be positive, got %d", t.NumAttentionHeads)
+	}
+	if t.NumKeyValueHeads <= 0 {
+		return fmt.Errorf("num_key_value_heads must be positive, got %d", t.NumKeyValueHeads)
+	}
+	if t.NumKeyValueHeads > t.NumAttentionHeads || t.NumAttentionHeads%t.NumKeyValueHeads != 0 {
+		return fmt.Errorf("num_attention_heads (%d) must be a positive multiple of num_key_value_heads (%d)",
+			t.NumAttentionHeads, t.NumKeyValueHeads)
+	}
+	if t.HeadDim <= 0 {
+		return fmt.Errorf("head_dim must be positive, got %d", t.HeadDim)
+	}
+	if t.VocabSize <= 0 {
+		return fmt.Errorf("vocab_size must be positive, got %d", t.VocabSize)
+	}
+	if t.SlidingWindow < 0 {
+		return fmt.Errorf("sliding_window must be non-negative, got %d", t.SlidingWindow)
+	}
+	if t.GlobalAttnEveryN < 0 {
+		return fmt.Errorf("global_attn_every_n must be non-negative, got %d", t.GlobalAttnEveryN)
+	}
+	if t.GlobalAttnEveryN > 0 && t.SlidingWindow <= 0 {
+		return fmt.Errorf("global_attn_every_n (%d) requires positive sliding_window (%d)",
+			t.GlobalAttnEveryN, t.SlidingWindow)
+	}
+
+	if len(t.Layers) == 0 {
+		t.PopulateLayers()
+	}
+	if len(t.Layers) != t.NumLayers {
+		return fmt.Errorf("layers count (%d) does not match num_layers (%d)", len(t.Layers), t.NumLayers)
+	}
+
+	for i, l := range t.Layers {
+		if l.Index != i {
+			return fmt.Errorf("layer %d has mismatched index %d", i, l.Index)
+		}
+		if l.Attn != AttnFull && l.Attn != AttnSliding {
+			return fmt.Errorf("layer %d has invalid attention kind %q", i, l.Attn)
+		}
+		if l.Attn == AttnSliding && t.SlidingWindow <= 0 {
+			return fmt.Errorf("layer %d uses sliding attention but sliding_window is %d", i, t.SlidingWindow)
+		}
+		if l.FFN != FFNDense && l.FFN != FFNMoE {
+			return fmt.Errorf("layer %d has invalid ffn kind %q", i, l.FFN)
+		}
+		if l.FFN == FFNMoE && t.MoE == nil {
+			return fmt.Errorf("layer %d uses moe ffn but moe spec is nil", i)
+		}
+	}
+
+	if t.MoE != nil {
+		if t.MoE.NumExperts <= 0 {
+			return fmt.Errorf("moe.num_experts must be positive, got %d", t.MoE.NumExperts)
+		}
+		if t.MoE.TopK <= 0 || t.MoE.TopK > t.MoE.NumExperts {
+			return fmt.Errorf("moe.top_k (%d) must be in [1, %d]", t.MoE.TopK, t.MoE.NumExperts)
+		}
+		if t.MoE.ExpertInterSize <= 0 {
+			return fmt.Errorf("moe.expert_inter_size must be positive, got %d", t.MoE.ExpertInterSize)
+		}
+		if t.MoE.NumSharedExperts < 0 {
+			return fmt.Errorf("moe.num_shared_experts must be non-negative, got %d", t.MoE.NumSharedExperts)
+		}
+		if t.MoE.NumDensePrefix < 0 || t.MoE.NumDensePrefix > t.NumLayers {
+			return fmt.Errorf("moe.num_dense_prefix (%d) out of range [0, %d]", t.MoE.NumDensePrefix, t.NumLayers)
+		}
+		if t.MoE.Score != ScoreSoftmax && t.MoE.Score != ScoreSigmoid {
+			return fmt.Errorf("moe.score %q must be %q or %q", t.MoE.Score, ScoreSoftmax, ScoreSigmoid)
+		}
+	}
+
+	isMXFP8 := t.DType == DTypeMXFP8 || (t.Quant != nil && strings.EqualFold(t.Quant.Method, "mxfp8"))
+	if isMXFP8 {
+		if t.Quant != nil && t.Quant.BlockSize != 0 && t.Quant.BlockSize != 32 {
+			return fmt.Errorf("mxfp8 requires block_size 32, got %d", t.Quant.BlockSize)
+		}
+		if t.HiddenSize%32 != 0 {
+			return fmt.Errorf("mxfp8 requires hidden_size (%d) to be divisible by 32", t.HiddenSize)
+		}
+		if t.IntermediateSize%32 != 0 {
+			return fmt.Errorf("mxfp8 requires intermediate_size (%d) to be divisible by 32", t.IntermediateSize)
+		}
+		qDim := t.NumAttentionHeads * t.HeadDim
+		if qDim%32 != 0 {
+			return fmt.Errorf("mxfp8 requires attention projection dim (%d) to be divisible by 32", qDim)
+		}
+		if t.MoE != nil && t.MoE.ExpertInterSize%32 != 0 {
+			return fmt.Errorf("mxfp8 requires moe.expert_inter_size (%d) to be divisible by 32", t.MoE.ExpertInterSize)
+		}
+	}
+
+	if t.Draft != nil {
+		if t.Draft.NumDraftTokens <= 0 {
+			return fmt.Errorf("draft.num_draft_tokens must be positive, got %d", t.Draft.NumDraftTokens)
+		}
+		for _, tap := range t.Draft.TapLayers {
+			if tap < 0 || tap >= t.NumLayers {
+				return fmt.Errorf("draft tap layer %d out of range [0, %d)", tap, t.NumLayers)
+			}
+		}
+	}
+
+	return nil
+}
+
+// NumSlidingLayers returns the number of layers configured with AttnSliding.
+func (t *Topology) NumSlidingLayers() int {
+	n := 0
+	for _, l := range t.Layers {
+		if l.Attn == AttnSliding {
+			n++
+		}
+	}
+	return n
+}
+
+// NumFullLayers returns the number of layers configured with AttnFull.
+func (t *Topology) NumFullLayers() int {
+	n := 0
+	for _, l := range t.Layers {
+		if l.Attn == AttnFull {
+			n++
+		}
+	}
+	return n
+}
+
+// NumDenseLayers returns the number of layers configured with FFNDense.
+func (t *Topology) NumDenseLayers() int {
+	n := 0
+	for _, l := range t.Layers {
+		if l.FFN == FFNDense {
+			n++
+		}
+	}
+	return n
+}
+
+// NumMoELayers returns the number of layers configured with FFNMoE.
+func (t *Topology) NumMoELayers() int {
+	n := 0
+	for _, l := range t.Layers {
+		if l.FFN == FFNMoE {
+			n++
+		}
+	}
+	return n
+}
+
+// ExpectedTensors enumerates all expected weight and block-scale tensors for rank epRank
+// of epDegree. Routed experts are filtered to the contiguous partition
+// [epRank*(NumExperts/epDegree), (epRank+1)*(NumExperts/epDegree)). When the topology uses
+// MXFP8, each quantized linear projection is accompanied by a .weight_scale [N, K/32] tensor.
+func (t *Topology) ExpectedTensors(epRank, epDegree int) ([]TensorSpec, error) {
+	if err := t.Validate(); err != nil {
+		return nil, err
+	}
+	shard := ShardSpec{EPRank: epRank, EPDegree: epDegree}
+	if err := shard.Validate(t); err != nil {
+		return nil, err
+	}
+
+	isMXFP8 := t.DType == DTypeMXFP8 || (t.Quant != nil && strings.EqualFold(t.Quant.Method, "mxfp8"))
+	linearDType := t.DType
+	if linearDType == "" {
+		linearDType = DTypeBF16
+	}
+	nonQuantDType := DTypeBF16
+	if t.DType == DTypeF32 {
+		nonQuantDType = DTypeF32
+	}
+
+	var specs []TensorSpec
+
+	addNonQuant := func(name string, shape []int, layer int) {
+		elems := int64(1)
+		for _, d := range shape {
+			elems *= int64(d)
+		}
+		specs = append(specs, TensorSpec{
+			Name:       name,
+			Shape:      shape,
+			DType:      nonQuantDType,
+			Layer:      layer,
+			Expert:     -1,
+			IsScale:    false,
+			Replicated: true,
+			Bytes:      elems * nonQuantDType.BytesPerElem(),
+		})
+	}
+
+	addLinear := func(prefix string, outDim, inDim, layer, expert int, replicated bool) {
+		wBytes := int64(outDim) * int64(inDim) * linearDType.BytesPerElem()
+		specs = append(specs, TensorSpec{
+			Name:       prefix + ".weight",
+			Shape:      []int{outDim, inDim},
+			DType:      linearDType,
+			Layer:      layer,
+			Expert:     expert,
+			IsScale:    false,
+			Replicated: replicated,
+			Bytes:      wBytes,
+		})
+		if isMXFP8 {
+			scaleCols := inDim / 32
+			specs = append(specs, TensorSpec{
+				Name:       prefix + ".weight_scale",
+				Shape:      []int{outDim, scaleCols},
+				DType:      DTypeMXFP8,
+				Layer:      layer,
+				Expert:     expert,
+				IsScale:    true,
+				Replicated: replicated,
+				Bytes:      int64(outDim) * int64(scaleCols),
+			})
+		}
+	}
+
+	// Token embedding table (replicated).
+	addNonQuant("model.embed_tokens.weight", []int{t.VocabSize, t.HiddenSize}, -1)
+
+	qDim := t.NumAttentionHeads * t.HeadDim
+	kvDim := t.NumKeyValueHeads * t.HeadDim
+
+	var expStart, expEnd int
+	if t.MoE != nil {
+		var err error
+		expStart, expEnd, err = shard.ExpertRange(t.MoE.NumExperts)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	for _, layer := range t.Layers {
+		l := layer.Index
+		p := fmt.Sprintf("model.layers.%d", l)
+
+		addNonQuant(p+".input_layernorm.weight", []int{t.HiddenSize}, l)
+		addLinear(p+".self_attn.q_proj", qDim, t.HiddenSize, l, -1, true)
+		addLinear(p+".self_attn.k_proj", kvDim, t.HiddenSize, l, -1, true)
+		addLinear(p+".self_attn.v_proj", kvDim, t.HiddenSize, l, -1, true)
+		addLinear(p+".self_attn.o_proj", t.HiddenSize, qDim, l, -1, true)
+		addNonQuant(p+".post_attention_layernorm.weight", []int{t.HiddenSize}, l)
+
+		if layer.FFN == FFNDense {
+			addLinear(p+".mlp.gate_proj", t.IntermediateSize, t.HiddenSize, l, -1, true)
+			addLinear(p+".mlp.up_proj", t.IntermediateSize, t.HiddenSize, l, -1, true)
+			addLinear(p+".mlp.down_proj", t.HiddenSize, t.IntermediateSize, l, -1, true)
+		} else if t.MoE != nil {
+			addNonQuant(p+".mlp.gate.weight", []int{t.MoE.NumExperts, t.HiddenSize}, l)
+			if t.MoE.NumSharedExperts > 0 {
+				sharedInter := t.MoE.NumSharedExperts * t.MoE.ExpertInterSize
+				addLinear(p+".mlp.shared_experts.gate_proj", sharedInter, t.HiddenSize, l, -1, true)
+				addLinear(p+".mlp.shared_experts.up_proj", sharedInter, t.HiddenSize, l, -1, true)
+				addLinear(p+".mlp.shared_experts.down_proj", t.HiddenSize, sharedInter, l, -1, true)
+			}
+			for e := expStart; e < expEnd; e++ {
+				ep := fmt.Sprintf("%s.mlp.experts.%d", p, e)
+				addLinear(ep+".gate_proj", t.MoE.ExpertInterSize, t.HiddenSize, l, e, false)
+				addLinear(ep+".up_proj", t.MoE.ExpertInterSize, t.HiddenSize, l, e, false)
+				addLinear(ep+".down_proj", t.HiddenSize, t.MoE.ExpertInterSize, l, e, false)
+			}
+		}
+	}
+
+	addNonQuant("model.norm.weight", []int{t.HiddenSize}, -1)
+	if !t.TieWordEmbeddings {
+		addNonQuant("lm_head.weight", []int{t.VocabSize, t.HiddenSize}, -1)
+	}
+
+	return specs, nil
+}
+
+// EstimateFootprint computes parameter counts, replicated vs routed weight bytes, block-scale
+// bytes, hybrid KV cache bytes (using SlidingWindow for AttnSliding layers and seqLen for
+// AttnFull layers), and per-rank HBM fit.
+func (t *Topology) EstimateFootprint(dtype DType, epDegree, batchSize, seqLen int, hbmBudgetBytes int64) FootprintReport {
+	if dtype == "" {
+		dtype = t.DType
+	}
+	if dtype == "" {
+		dtype = DTypeBF16
+	}
+	if epDegree <= 0 {
+		epDegree = 1
+	}
+	if batchSize <= 0 {
+		batchSize = 1
+	}
+	if seqLen <= 0 {
+		seqLen = t.MaxSeqLen
+		if seqLen <= 0 {
+			seqLen = 4096
+		}
+	}
+	if len(t.Layers) == 0 && t.NumLayers > 0 {
+		t.PopulateLayers()
+	}
+
+	nonQuantElemBytes := int64(2)
+	if dtype == DTypeF32 {
+		nonQuantElemBytes = 4
+	}
+	linearElemBytes := dtype.BytesPerElem()
+	isBlockScaled := dtype.IsBlockScaled()
+
+	// Embeddings + final norm + output head (replicated, non-quantized).
+	embedParams := int64(t.VocabSize) * int64(t.HiddenSize)
+	if !t.TieWordEmbeddings {
+		embedParams *= 2
+	}
+	normParams := int64(2*len(t.Layers)+1) * int64(t.HiddenSize)
+
+	qDim := int64(t.NumAttentionHeads) * int64(t.HeadDim)
+	kvDim := int64(t.NumKeyValueHeads) * int64(t.HeadDim)
+	attnLinearPerLayer := 2*qDim*int64(t.HiddenSize) + 2*kvDim*int64(t.HiddenSize)
+
+	var (
+		replicatedLinearParams int64
+		routerGateParams       int64
+		routedParamsTotal      int64
+		activeRoutedPerTok     int64
+	)
+
+	for _, layer := range t.Layers {
+		replicatedLinearParams += attnLinearPerLayer
+		if layer.FFN == FFNDense {
+			replicatedLinearParams += 3 * int64(t.HiddenSize) * int64(t.IntermediateSize)
+		} else if t.MoE != nil {
+			routerGateParams += int64(t.MoE.NumExperts) * int64(t.HiddenSize)
+			if t.MoE.NumSharedExperts > 0 {
+				sharedInter := int64(t.MoE.NumSharedExperts) * int64(t.MoE.ExpertInterSize)
+				replicatedLinearParams += 3 * int64(t.HiddenSize) * sharedInter
+			}
+			expertParams := 3 * int64(t.HiddenSize) * int64(t.MoE.ExpertInterSize)
+			routedParamsTotal += int64(t.MoE.NumExperts) * expertParams
+			activeRoutedPerTok += int64(t.MoE.TopK) * expertParams
+		}
+	}
+
+	if t.Draft != nil {
+		draftH := int64(t.Draft.HiddenSize)
+		if draftH <= 0 {
+			draftH = int64(t.HiddenSize)
+		}
+		draftL := int64(t.Draft.NumLayers)
+		if draftL <= 0 {
+			draftL = 1
+		}
+		// Fusion projection [HiddenSize, 3*HiddenSize] + draft transformer block(s).
+		replicatedLinearParams += 3*int64(t.HiddenSize)*draftH + draftL*(attnLinearPerLayer+3*draftH*int64(t.IntermediateSize))
+	}
+
+	replicatedNonQuantParams := embedParams + normParams + routerGateParams
+	replicatedParams := replicatedNonQuantParams + replicatedLinearParams
+	totalParams := replicatedParams + routedParamsTotal
+	activeParamsPerTok := replicatedParams + activeRoutedPerTok
+	routedParamsPerRank := routedParamsTotal / int64(epDegree)
+
+	replicatedBytes := replicatedNonQuantParams*nonQuantElemBytes + replicatedLinearParams*linearElemBytes
+	routedBytesPerRank := routedParamsPerRank * linearElemBytes
+
+	var scaleBytesPerRank int64
+	if isBlockScaled {
+		blockSize := int64(32)
+		if t.Quant != nil && t.Quant.BlockSize > 0 {
+			blockSize = int64(t.Quant.BlockSize)
+		}
+		scaleBytesPerRank = (replicatedLinearParams + routedParamsPerRank) / blockSize
+	}
+
+	weightBytesPerRank := replicatedBytes + routedBytesPerRank + scaleBytesPerRank
+
+	// Hybrid KV cache: 2 tensors (K and V) * batchSize * tokens * NumKeyValueHeads * HeadDim * 2 bytes (BF16 KV).
+	const kvElemBytes = int64(2)
+	kvPerTokenPerLayer := 2 * int64(batchSize) * kvDim * kvElemBytes
+
+	var kvSlidingBytes, kvFullBytes int64
+	for _, layer := range t.Layers {
+		if layer.Attn == AttnSliding && t.SlidingWindow > 0 {
+			effSeq := seqLen
+			if t.SlidingWindow < effSeq {
+				effSeq = t.SlidingWindow
+			}
+			kvSlidingBytes += int64(effSeq) * kvPerTokenPerLayer
+		} else {
+			kvFullBytes += int64(seqLen) * kvPerTokenPerLayer
+		}
+	}
+	kvTotalBytes := kvSlidingBytes + kvFullBytes
+	kvDenseEqBytes := int64(len(t.Layers)) * int64(seqLen) * kvPerTokenPerLayer
+
+	totalBytesPerRank := weightBytesPerRank + kvTotalBytes
+	var headroom int64
+	fits := true
+	var utilPct float64
+	if hbmBudgetBytes > 0 {
+		headroom = hbmBudgetBytes - totalBytesPerRank
+		fits = totalBytesPerRank <= hbmBudgetBytes
+		utilPct = float64(totalBytesPerRank) * 100.0 / float64(hbmBudgetBytes)
+	}
+
+	return FootprintReport{
+		DType:               dtype,
+		EPDegree:            epDegree,
+		BatchSize:           batchSize,
+		SeqLen:              seqLen,
+		TotalParams:         totalParams,
+		ActiveParamsPerTok:  activeParamsPerTok,
+		ReplicatedParams:    replicatedParams,
+		RoutedParamsTotal:   routedParamsTotal,
+		RoutedParamsPerRank: routedParamsPerRank,
+		ReplicatedBytes:     replicatedBytes,
+		RoutedBytesPerRank:  routedBytesPerRank,
+		ScaleBytesPerRank:   scaleBytesPerRank,
+		WeightBytesPerRank:  weightBytesPerRank,
+		KVCacheSlidingBytes: kvSlidingBytes,
+		KVCacheFullBytes:    kvFullBytes,
+		KVCacheBytes:        kvTotalBytes,
+		KVCacheDenseEqBytes: kvDenseEqBytes,
+		TotalBytesPerRank:   totalBytesPerRank,
+		HBMBudgetBytes:      hbmBudgetBytes,
+		HeadroomBytes:       headroom,
+		FitsInHBM:           fits,
+		UtilizationPct:      utilPct,
+	}
+}
+
+// LoadTopologyFile reads and parses a topology JSON or model config.json file from disk.
+func LoadTopologyFile(path string) (*Topology, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open topology config %s: %w", path, err)
+	}
+	defer f.Close()
+	return ParseTopologyJSON(f)
+}
+
+// PresetTopology returns a clean, model-agnostic structural topology preset by name
+// ("small", "medium", or "extended").
+func PresetTopology(name string) (*Topology, error) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "", "small", "tiny", "default":
+		t := &Topology{
+			HiddenSize:        256,
+			IntermediateSize:  1024,
+			NumLayers:         4,
+			NumAttentionHeads: 8,
+			NumKeyValueHeads:  2,
+			HeadDim:           32,
+			VocabSize:         4096,
+			MaxSeqLen:         4096,
+			RopeTheta:         10000.0,
+			NormEps:           1e-5,
+			DType:             DTypeMXFP8,
+			Activation:        ActSiLU,
+			SlidingWindow:     512,
+			GlobalAttnEveryN:  2,
+			MoE: &MoESpec{
+				NumExperts:       8,
+				TopK:             2,
+				NumSharedExperts: 1,
+				ExpertInterSize:  256,
+				NumDensePrefix:   1,
+				Score:            ScoreSigmoid,
+				RouteNorm:        true,
+				RouteScale:       1.0,
+			},
+			Quant: &QuantSpec{
+				Method:      "mxfp8",
+				BlockSize:   32,
+				DataFormat:  "e4m3",
+				ScaleFormat: "ue8m0",
+			},
+			Draft: &DraftSpec{
+				NumDraftTokens: 3,
+				TapLayers:      []int{1, 2, 3},
+				HiddenSize:     256,
+				NumLayers:      1,
+			},
+		}
+		t.PopulateLayers()
+		return t, nil
+
+	case "medium":
+		t := &Topology{
+			HiddenSize:        2048,
+			IntermediateSize:  8192,
+			NumLayers:         24,
+			NumAttentionHeads: 32,
+			NumKeyValueHeads:  8,
+			HeadDim:           64,
+			VocabSize:         65536,
+			MaxSeqLen:         32768,
+			RopeTheta:         500000.0,
+			NormEps:           1e-5,
+			DType:             DTypeMXFP8,
+			Activation:        ActSiLU,
+			SlidingWindow:     4096,
+			GlobalAttnEveryN:  4,
+			MoE: &MoESpec{
+				NumExperts:       64,
+				TopK:             4,
+				NumSharedExperts: 1,
+				ExpertInterSize:  1024,
+				NumDensePrefix:   2,
+				Score:            ScoreSigmoid,
+				RouteNorm:        true,
+				RouteScale:       1.0,
+			},
+			Quant: &QuantSpec{
+				Method:      "mxfp8",
+				BlockSize:   32,
+				DataFormat:  "e4m3",
+				ScaleFormat: "ue8m0",
+			},
+			Draft: &DraftSpec{
+				NumDraftTokens: 3,
+				TapLayers:      []int{21, 22, 23},
+				HiddenSize:     2048,
+				NumLayers:      1,
+			},
+		}
+		t.PopulateLayers()
+		return t, nil
+
+	case "extended", "large":
+		t := &Topology{
+			HiddenSize:        3072,
+			IntermediateSize:  12288,
+			NumLayers:         56,
+			NumAttentionHeads: 48,
+			NumKeyValueHeads:  8,
+			HeadDim:           64,
+			VocabSize:         131072,
+			MaxSeqLen:         131072,
+			RopeTheta:         1000000.0,
+			NormEps:           1e-5,
+			DType:             DTypeMXFP8,
+			Activation:        ActSiLU,
+			SlidingWindow:     4096,
+			GlobalAttnEveryN:  4,
+			MoE: &MoESpec{
+				NumExperts:       256,
+				TopK:             4,
+				NumSharedExperts: 1,
+				ExpertInterSize:  1536,
+				NumDensePrefix:   4,
+				Score:            ScoreSigmoid,
+				RouteNorm:        true,
+				RouteScale:       1.0,
+			},
+			Quant: &QuantSpec{
+				Method:      "mxfp8",
+				BlockSize:   32,
+				DataFormat:  "e4m3",
+				ScaleFormat: "ue8m0",
+			},
+			Draft: &DraftSpec{
+				NumDraftTokens: 3,
+				TapLayers:      []int{53, 54, 55},
+				HiddenSize:     3072,
+				NumLayers:      1,
+			},
+		}
+		t.PopulateLayers()
+		return t, nil
+
+	default:
+		return nil, fmt.Errorf("unknown topology preset %q (want small, medium, or extended)", name)
+	}
+}
+
+// ResolveTopology loads a topology from configPath when non-empty, or falls back to
+// PresetTopology(preset).
+func ResolveTopology(configPath, preset string) (*Topology, error) {
+	if strings.TrimSpace(configPath) != "" {
+		return LoadTopologyFile(configPath)
+	}
+	return PresetTopology(preset)
+}
+
+func firstPositive(vals ...int) int {
+	for _, v := range vals {
+		if v > 0 {
+			return v
+		}
+	}
+	return 0
+}
+
+func firstPositiveFloat(vals ...float64) float64 {
+	for _, v := range vals {
+		if v > 0 {
+			return v
+		}
+	}
+	return 0
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}

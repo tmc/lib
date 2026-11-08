@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/cudaevidence"
 	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
 	"github.com/tmc/lib/nvidia/x/cudaptx"
 	"github.com/tmc/lib/nvidia/x/cudasass"
@@ -15,12 +16,47 @@ import (
 // Analyze synthesizes diagnostics across compiler remarks, register pressure curves,
 // and PTX architecture audits.
 func Analyze(cap *cudacapture.Capture) (*Report, error) {
+	return analyze(cap, nil)
+}
+
+// AnalyzeWithEvidence analyzes cap with caller-supplied artifact, compiler and
+// workload provenance. source must describe the exact kernel entry. Its locator
+// identifies the caller's retained association, not a hardware attestation.
+//
+// Numeric shares require a complete, loss-free journal agreeing with the
+// profile's kernel-time population. Missing or contradictory capture facts
+// leave the share Unread. The capture can check recorded image, target and
+// workload facts, but cannot authenticate the supplied compiler key or prove
+// that supplied records came from a physical device. Shares are never Measured.
+// The caller must not mutate cap or its profile during either analysis call.
+func AnalyzeWithEvidence(cap *cudacapture.Capture, source cudaevidence.Source) (*Report, error) {
+	if err := source.Identity.Validate(); err != nil {
+		return nil, fmt.Errorf("analyze evidence: %w", err)
+	}
+	if strings.TrimSpace(source.Producer) == "" || strings.TrimSpace(source.Locator) == "" {
+		return nil, errors.New("analyze evidence: missing producer or locator")
+	}
+	if cap != nil && cap.Profile != nil {
+		if err := cap.Profile.CheckValid(); err != nil {
+			return nil, fmt.Errorf("analyze evidence profile: %w", err)
+		}
+		for _, t := range cap.Profile.SampleType {
+			if t == nil {
+				return nil, errors.New("analyze evidence profile: nil sample type")
+			}
+		}
+	}
+	return analyze(cap, &source)
+}
+
+func analyze(cap *cudacapture.Capture, source *cudaevidence.Source) (*Report, error) {
 	if cap == nil {
 		return nil, errors.New("nil capture")
 	}
 
 	report := &Report{
-		Items: make([]Item, 0),
+		Items:    make([]Item, 0),
+		Validity: BuildValidity(cap),
 	}
 
 	// 1. Compiler Remarks (via x/tileiras)
@@ -99,6 +135,9 @@ func Analyze(cap *cudacapture.Capture) (*Report, error) {
 	images, unread := kernelImages(cap)
 	disasm, modules := adviseDisassembly(cap, images)
 	resources := kernelResources(images)
+	if len(resources) == 0 {
+		resources = ptxasResources(capturePTXASReport(cap), parseArchFromCapture(cap))
+	}
 
 	ptxData, ptxFile, _ := capturefiles.PTX(cap)
 	var ptxMod *cudaptx.Module
@@ -115,11 +154,12 @@ func Analyze(cap *cudacapture.Capture) (*Report, error) {
 		frames[k.Name] = max(frames[k.Name], k.FrameSizeBytes)
 	}
 	auditPreciseFloatMath(cap, report, mathKernels, math, frames)
+	auditElectedBulkCopies(report, disasm, modules)
 
 	if disasm != nil {
-		// Do not substitute a measured architecture when capture metadata is
-		// absent. SASS pressure findings remain useful without it; occupancy
-		// must stay unread rather than borrow another GPU's limits.
+		// No default: an occupancy figure computed for an architecture the
+		// capture does not name is another device's figure. The cliff
+		// findings below then state the register count without one.
 		arch := parseArchFromCapture(cap)
 		for _, fn := range disasm.Functions {
 			var peakGPR, peakUGPR int
@@ -145,7 +185,7 @@ func Analyze(cap *cudacapture.Capture) (*Report, error) {
 					spills = append(spills, inst)
 				}
 
-				// Check SASS for IMAD.WIDE scalar fallback
+				// Wide address arithmetic can occur in scalar, vector, and TMA paths.
 				if strings.HasPrefix(inst.Opcode, "IMAD.WIDE") || inst.Opcode == "IMAD.WIDE" {
 					imadWides = append(imadWides, inst)
 				}
@@ -155,17 +195,12 @@ func Analyze(cap *cudacapture.Capture) (*Report, error) {
 			// a finding per instruction charged the kernel's time to each.
 			if len(imadWides) > 0 {
 				first := imadWides[0]
-				severity := SeverityCost
-				recommendation := "If address patterns are regular and aligned, use vectorized 128-bit memory addressing or hardware TMA descriptors on sm_90+ to eliminate scalar 64-bit integer address multiplications."
-				if isStreamingKernelName(fn.Name) {
-					severity = SeverityContext
-					recommendation = "This kernel name suggests a streaming copy or elementwise workload. Scalar address arithmetic is a low-priority static-code observation here; check global-memory throughput and transaction efficiency before changing address calculations."
-				}
 				report.Items = append(report.Items, Item{
-					rule:          "imad-wide",
-					Severity:      severity,
-					Category:      CategoryArchitecture,
-					EvidenceLevel: EvidenceSuspected,
+					rule:                 "imad-wide",
+					Severity:             SeverityContext,
+					NoRuntimeAttribution: true,
+					Category:             CategoryArchitecture,
+					EvidenceLevel:        EvidenceSuspected,
 					Location: Location{
 						Kernel: fn.Name,
 						Module: modules[fn],
@@ -173,9 +208,9 @@ func Analyze(cap *cudacapture.Capture) (*Report, error) {
 						File:   first.SourceFile,
 						Line:   first.SourceLine,
 					},
-					Finding:                  fmt.Sprintf("Scalar address arithmetic fallback (%s) in kernel %q: %d instructions, at %s", first.Opcode, fn.Name, len(imadWides), formatPCs(imadWides)),
-					ActionableRecommendation: recommendation,
-					NextMeasurement:          "A/B wall-clock timing or profiling with hardware instruction counters",
+					Finding:                  fmt.Sprintf("Wide address arithmetic (%s) in kernel %q: %d instructions, at %s", first.Opcode, fn.Name, len(imadWides), formatPCs(imadWides)),
+					ActionableRecommendation: "Wide address arithmetic is normal in many memory paths, including vectorized and TMA kernels. Inspect actual memory widths, strides, alignment and layout before considering a vector or TMA alternative; instruction presence alone establishes neither compiler fallback nor inefficiency.",
+					NextMeasurement:          "Inspect source-to-SASS memory operations and layout, then compare exact-case timings and instruction/issue counters before attributing cost.",
 				})
 			}
 
@@ -284,6 +319,8 @@ func Analyze(cap *cudacapture.Capture) (*Report, error) {
 		}
 	}
 
+	auditTensorPath(parseArchFromCapture(cap), disasm, modules, report)
+
 	// 3. PTX Architecture Audits (via x/cudaptx)
 	if mod := ptxMod; mod != nil {
 		target := mod.Target
@@ -377,7 +414,7 @@ func Analyze(cap *cudacapture.Capture) (*Report, error) {
 					})
 				}
 
-				// Report scalar address arithmetic
+				// PTX wide arithmetic is a static occurrence, not a cost estimate.
 				for i, mad := range madWides {
 					if i >= 2 {
 						break
@@ -393,13 +430,14 @@ func Analyze(cap *cudacapture.Capture) (*Report, error) {
 					}
 					report.Items = append(report.Items, Item{
 						rule:                     "ptx-mad-wide",
-						Severity:                 SeverityCost,
+						Severity:                 SeverityContext,
+						NoRuntimeAttribution:     true,
 						Category:                 CategoryArchitecture,
 						EvidenceLevel:            EvidenceSuspected,
 						Location:                 loc,
-						Finding:                  fmt.Sprintf("Scalar address arithmetic fallback (%s) detected in kernel %q on target %s", mad.Opcode, k.Name, target),
-						ActionableRecommendation: "If indexing into contiguous arrays or structured tensors, use vectorized pointer indexing or TMA multidimensional tensor descriptors on sm_90+ to eliminate scalar 64-bit integer address multiplications.",
-						NextMeasurement:          "A/B wall-clock timing",
+						Finding:                  fmt.Sprintf("Wide address arithmetic (%s) detected in kernel %q on target %s", mad.Opcode, k.Name, target),
+						ActionableRecommendation: "Wide address arithmetic can remain in vectorized and TMA paths. Inspect actual memory widths, strides, alignment and layout before considering an alternative; PTX presence alone establishes neither compiler fallback nor inefficiency.",
+						NextMeasurement:          "Inspect final SASS memory operations and layout, then compare exact-case timings and instruction/issue counters before attributing cost.",
 					})
 				}
 			}
@@ -410,7 +448,7 @@ func Analyze(cap *cudacapture.Capture) (*Report, error) {
 	auditCaptureStatus(cap, report)
 
 	// 3. CUBIN ELF Resource & Microarchitecture Occupancy Audit (via x/cudaoccupancy)
-	auditCUBINResourceOccupancy(cap, report, resources, launchesByKernel, math)
+	auditCUBINResourceOccupancy(cap, report, resources, launchesByKernel, math, ptxTensorMemory(ptxMod))
 
 	// 4. Launch Geometry Audits (Underpopulated Thread Block & SM Grid Starvation)
 	auditLaunchGeometry(cap, report)
@@ -429,6 +467,7 @@ func Analyze(cap *cudacapture.Capture) (*Report, error) {
 	// 7a. Whole-capture duty cycle. This runs before the dominance audit so
 	// that an idle-dominated capture says so above every kernel-time finding.
 	auditDeviceDutyCycle(cap, report)
+	auditCommunication(cap, report)
 
 	// 8. Kernel Family Dominance Audit (Macro Architectural Bottlenecks)
 	kernelTimes, totalTime := computeProfileTimes(cap)
@@ -436,12 +475,18 @@ func Analyze(cap *cudacapture.Capture) (*Report, error) {
 	hasTiming := hasDeviceTiming(cap)
 	auditKernelFamilyDominance(cap, report, kernelTimes, totalTime, hasTiming)
 	auditMissingModuleCode(cap, report, kernelTimes, totalTime, hasTiming)
+	if err := analyzeIKET(cap, report); err != nil {
+		return nil, err
+	}
 
 	markUnreadSources(report, unread)
 
 	// Finalize device times and rank findings by device time
-	report.SampleOnly = !hasTiming
+	report.CompileOnly = cap.Profile == nil || len(cap.Profile.Sample) == 0
+	report.NoProfileSamples = report.CompileOnly
+	report.SampleOnly = !hasTiming && !report.CompileOnly
 	finalizeAndRankFindingsWithTiming(report, kernelTimes, totalTime, hasTiming)
+	classifyProfileShares(cap, report, source)
 	for _, item := range report.Items {
 		if item.EvidenceLevel == EvidenceSuspected || item.EvidenceLevel == EvidenceUnmeasured {
 			report.EvidenceGuidance = "Suspected findings are heuristics. Capture with --pcsampling for per-PC evidence; bandwidth and occupancy claims require hardware counters through the CUPTI Profiling API with replay (for example, x/cuptirange)."

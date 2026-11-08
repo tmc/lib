@@ -7,8 +7,8 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudair"
 )
 
-// Example demonstrates constructing a rank membership, resolving a transport,
-// creating a communicator, and configuring an operation descriptor.
+// Example demonstrates constructing a rank membership and its clique,
+// resolving a transport, creating a communicator, and configuring an operation descriptor.
 func Example() {
 	ranks := []cudacollective.Rank{
 		{ID: 0, HostID: "node-0", DeviceID: 0},
@@ -21,19 +21,22 @@ func Example() {
 		return
 	}
 
-	// The transport chain is given explicitly. NewResolver with no arguments
-	// picks the best transport the host can offer, which makes the example's
-	// output depend on whether libnccl is installed.
-	resolver := cudacollective.NewResolver(&cudacollective.TCPSocketTransport{})
+	// This explicit control-plane transport checks metadata without moving data.
+	resolver := cudacollective.NewResolver(cudacollective.NewDeterministicTestTransport(2))
 	transport, err := resolver.Resolve(membership, cudacollective.TopologyAny)
 	if err != nil {
 		fmt.Printf("resolve error: %v\n", err)
 		return
 	}
 
+	clique, err := cudacollective.NewClique(membership)
+	if err != nil {
+		fmt.Printf("clique error: %v\n", err)
+		return
+	}
 	comm, err := cudacollective.NewCommunicator(cudacollective.CommunicatorConfig{
 		Rank:       0,
-		Membership: membership,
+		Clique:     clique,
 		Generation: 1,
 		Transport:  transport,
 	})
@@ -54,7 +57,7 @@ func Example() {
 		comm.Rank(), comm.Membership().WorldSize(), comm.Transport().Type(), op.Kind)
 
 	// Output:
-	// Rank: 0, WorldSize: 2, Transport: tcpsocket, Op: AllReduce
+	// Rank: 0, WorldSize: 2, Transport: controlplanetest, Op: AllReduce
 }
 
 func ExampleNewMembership() {

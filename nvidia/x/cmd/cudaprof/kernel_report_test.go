@@ -1,0 +1,473 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/cudaroofline"
+	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
+	"github.com/tmc/lib/nvidia/x/cuptirange"
+	"github.com/tmc/lib/nvidia/x/cuptisass"
+)
+
+func sampleMegakernelInput(name string, durationNs float64, attnDurNs uint64, dramBytes float64, smThroughputPct float64) KernelReportInput {
+	trace := &iket.Trace{
+		Meta:        &iket.Meta{Version: 1},
+		StringTable: []string{"rmsnorm", "qkv_gemv", "rope", "gqa_attention", "swiglu_mlp"},
+		LocationTable: []iket.Location{
+			{SMID: 0, TPCID: 0, GPCID: 0, CTAID: [3]int{0, 0, 0}, WarpID: 0},
+		},
+		Launches: []iket.Launch{
+			{
+				ContextID:  1,
+				GridID:     1,
+				KernelName: name,
+				GridDimX:   120,
+				GridDimY:   1,
+				GridDimZ:   1,
+				BlockDimX:  256,
+				BlockDimY:  1,
+				BlockDimZ:  1,
+				Ranges: []iket.Range{
+					{RangeID: 0, RangeNameIdx: 0, RangeScope: iket.ScopeIntraWarp, RangeType: iket.RangePushPop, StartTs: 0, EndTs: 4000, WarpLocIdxs: []int{0}},
+					{RangeID: 1, RangeNameIdx: 1, RangeScope: iket.ScopeIntraWarp, RangeType: iket.RangePushPop, StartTs: 4000, EndTs: 16000, WarpLocIdxs: []int{0}},
+					{RangeID: 2, RangeNameIdx: 2, RangeScope: iket.ScopeIntraWarp, RangeType: iket.RangePushPop, StartTs: 16000, EndTs: 18000, WarpLocIdxs: []int{0}},
+					{RangeID: 3, RangeNameIdx: 3, RangeScope: iket.ScopeIntraWarp, RangeType: iket.RangePushPop, StartTs: 18000, EndTs: 18000 + attnDurNs, WarpLocIdxs: []int{0}},
+					{RangeID: 4, RangeNameIdx: 4, RangeScope: iket.ScopeIntraWarp, RangeType: iket.RangePushPop, StartTs: 18000 + attnDurNs, EndTs: 28000 + attnDurNs, WarpLocIdxs: []int{0}},
+				},
+			},
+		},
+	}
+	dag, _ := iket.NewDAG("megakernel_decode")
+	_ = dag.AddEdge("rmsnorm", "qkv_gemv", "norm_out", "smem")
+	_ = dag.AddEdge("qkv_gemv", "rope", "qkv_proj", "reg")
+	_ = dag.AddEdge("rope", "gqa_attention", "q_rot", "smem")
+	_ = dag.AddEdge("gqa_attention", "swiglu_mlp", "attn_out", "smem")
+
+	stageWork := map[string]cudaroofline.RegionWork{
+		"rmsnorm":       {FLOPs: 1_600_000, Bytes: 800_000},
+		"qkv_gemv":      {FLOPs: 120_000_000, Bytes: 2_500_000},
+		"rope":          {FLOPs: 800_000, Bytes: 400_000},
+		"gqa_attention": {FLOPs: 32_000_000, Bytes: 4_200_000},
+		"swiglu_mlp":    {FLOPs: 240_000_000, Bytes: 2_100_000},
+	}
+
+	ptxWithLines := `.version 8.5
+.target sm_89
+.file 1 "serve.cu"
+#line 42 "serve.cu"
+ld.global.v4.u32 {%r1, %r2, %r3, %r4}, [%rd1];
+#line 58 "serve.cu"
+bar.sync 0;
+#line 74 "serve.cu"
+mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 {%f1, %f2, %f3, %f4}, {%r5, %r6}, {%r7}, {%f1, %f2, %f3, %f4};
+#line 91 "serve.cu"
+ex2.approx.ftz.f32 %f5, %f1;
+`
+
+	return KernelReportInput{
+		KernelName: name,
+		DeviceName: "NVIDIA L4",
+		Arch:       "sm_89",
+		Residency:  cudaroofline.DeviceResident,
+		Precision:  cudaroofline.BF16Tensor,
+		FLOPs:      3.944e8,
+		DurationNs: durationNs,
+		RangeResults: []cuptirange.Metric{
+			{Name: "gpu__time_duration.sum", Value: durationNs},
+			{Name: "dram__bytes_read.sum", Value: dramBytes * 0.85},
+			{Name: "dram__bytes_write.sum", Value: dramBytes * 0.15},
+			{Name: "dram__bytes.sum", Value: dramBytes},
+			{Name: "lts__t_sectors.sum", Value: (dramBytes * 1.6) / 32.0},
+			{Name: "lts__t_sector_hit_rate.pct", Value: 72.5},
+			{Name: "l1tex__t_bytes.sum", Value: dramBytes * 2.4},
+			{Name: "sm__throughput.avg.pct_of_peak_sustained_elapsed", Value: smThroughputPct},
+			{Name: "sm__warps_active.avg.pct_of_peak_sustained_active", Value: 54.0},
+			{Name: "sm__maximum_warps_per_active_cycle_pct", Value: 66.67},
+			{Name: "sm__inst_executed.sum", Value: 128000},
+			{Name: "smsp__sass_average_data_bytes_per_sector_mem_global_op_ld.pct", Value: 96.5},
+			{Name: "smsp__sass_average_data_bytes_per_sector_mem_global_op_st.pct", Value: 100.0},
+		},
+		PCSamples: []cuptipcsampling.SASSMetric{
+			{
+				PC:           0x0010,
+				KernelName:   name,
+				TotalSamples: 480,
+				StallSamples: 480,
+				Stalls: []cuptipcsampling.PipelineStall{
+					{Name: "stall_long_scoreboard", Samples: 480},
+				},
+			},
+			{
+				PC:           0x0020,
+				KernelName:   name,
+				TotalSamples: 220,
+				StallSamples: 220,
+				Stalls: []cuptipcsampling.PipelineStall{
+					{Name: "stall_barrier", Samples: 220},
+				},
+			},
+			{
+				PC:           0x0030,
+				KernelName:   name,
+				TotalSamples: 210,
+				Selected:     50,
+				StallSamples: 160,
+				Stalls: []cuptipcsampling.PipelineStall{
+					{Name: "stall_math_pipe_throttle", Samples: 160},
+				},
+			},
+			{
+				PC:           0x0040,
+				KernelName:   name,
+				TotalSamples: 90,
+				StallSamples: 90,
+				Stalls: []cuptipcsampling.PipelineStall{
+					{Name: "stall_mio_throttle", Samples: 90},
+				},
+			},
+		},
+		RequirePCSamples: true,
+		SASSRecords: []cuptisass.Record{
+			{
+				FunctionName: name,
+				PCOffset:     0x0010,
+				Values: []cuptisass.InstanceValue{
+					{MetricID: 1, Value: 48000},
+					{MetricID: 2, Value: 1536000},
+					{MetricID: 3, Value: 0},
+					{MetricID: 4, Value: 192000},
+				},
+			},
+			{
+				FunctionName: name,
+				PCOffset:     0x0020,
+				Values: []cuptisass.InstanceValue{
+					{MetricID: 1, Value: 16000},
+					{MetricID: 2, Value: 512000},
+					{MetricID: 3, Value: 0},
+					{MetricID: 4, Value: 0},
+				},
+			},
+			{
+				FunctionName: name,
+				PCOffset:     0x0030,
+				Values: []cuptisass.InstanceValue{
+					{MetricID: 1, Value: 44000},
+					{MetricID: 2, Value: 1408000},
+					{MetricID: 3, Value: 0},
+					{MetricID: 4, Value: 0},
+				},
+			},
+			{
+				FunctionName: name,
+				PCOffset:     0x0040,
+				Values: []cuptisass.InstanceValue{
+					{MetricID: 1, Value: 20000},
+					{MetricID: 2, Value: 640000},
+					{MetricID: 3, Value: 32000},
+					{MetricID: 4, Value: 40000},
+				},
+			},
+		},
+		SourceLines: map[int]SourceLineRef{
+			0x0010: {File: "serve.cu", Line: 42, PTXLine: 5, Mnemonic: "LDG.E.128"},
+			0x0020: {File: "serve.cu", Line: 58, PTXLine: 7, Mnemonic: "BAR.SYNC"},
+			0x0030: {File: "serve.cu", Line: 74, PTXLine: 9, Mnemonic: "HMMA.16816.F32.BF16"},
+			0x0040: {File: "serve.cu", Line: 91, PTXLine: 11, Mnemonic: "MUFU.EX2"},
+		},
+		PTXSource: ptxWithLines,
+		OccupancyConfig: &OccupancyLaunchConfig{
+			BlockSize:           256,
+			GridSize:            120,
+			RegistersPerThread:  64,
+			StaticSharedBytes:   16384,
+			DynamicSharedBytes:  8192,
+			MaxWarpsPerSM:       48,
+			MaxBlocksPerSM:      24,
+			MaxRegistersPerSM:   65536,
+			MaxSharedBytesPerSM: 102400,
+		},
+		IKETTrace:     trace,
+		IKETDAG:       dag,
+		IKETStageWork: stageWork,
+	}
+}
+
+func TestKernelReportSections(t *testing.T) {
+	in := sampleMegakernelInput("ServeMegakernelDecode", 50000, 22000, 1.0e7, 28.5)
+	rep, err := BuildKernelReport(in)
+	if err != nil {
+		t.Fatalf("BuildKernelReport failed: %v", err)
+	}
+
+	// Section 1: Speed of Light (SoL)
+	if rep.SoL.DurationNs != 50000 {
+		t.Fatalf("SoL.DurationNs = %v, want 50000", rep.SoL.DurationNs)
+	}
+	if math.Abs(rep.SoL.DRAMBandwidthGBps-200.0) > 1e-6 {
+		t.Fatalf("SoL.DRAMBandwidthGBps = %v, want 200.0", rep.SoL.DRAMBandwidthGBps)
+	}
+	if rep.SoL.Classification != cudaroofline.ClassMemoryBound {
+		t.Fatalf("SoL.Classification = %q, want %q", rep.SoL.Classification, cudaroofline.ClassMemoryBound)
+	}
+	if rep.SoL.CeilingPeakTFLOPS != 80.08 {
+		t.Fatalf("SoL.CeilingPeakTFLOPS = %v, want 80.08 (L4 BF16Tensor ceiling)", rep.SoL.CeilingPeakTFLOPS)
+	}
+	if rep.SoL.L2BandwidthGBps <= rep.SoL.DRAMBandwidthGBps {
+		t.Fatalf("SoL.L2BandwidthGBps (%v) should exceed DRAMBandwidthGBps (%v)", rep.SoL.L2BandwidthGBps, rep.SoL.DRAMBandwidthGBps)
+	}
+
+	// Verify compute_bound and above_ceiling classifications as well.
+	computeIn := sampleMegakernelInput("TiledBF16GEMM", 50000, 22000, 1.0e6, 78.0)
+	computeIn.DeviceName = "NVIDIA GB10"
+	computeIn.Arch = "sm_121a"
+	computeIn.FLOPs = 3.5e9 // 70 TFLOP/s vs 20 GB/s on GB10 (88.46 TFLOP/s BF16Tensor ceiling)
+	computeRep, err := BuildKernelReport(computeIn)
+	if err != nil {
+		t.Fatalf("BuildKernelReport(compute_bound) failed: %v", err)
+	}
+	if computeRep.SoL.Classification != cudaroofline.ClassComputeBound {
+		t.Fatalf("computeRep.SoL.Classification = %q, want %q", computeRep.SoL.Classification, cudaroofline.ClassComputeBound)
+	}
+
+	aboveIn := sampleMegakernelInput("ImpossibleKernel", 1000, 500, 5.0e5, 99.0)
+	aboveRep, err := BuildKernelReport(aboveIn)
+	if err != nil {
+		t.Fatalf("BuildKernelReport(above_ceiling) failed: %v", err)
+	}
+	if aboveRep.SoL.Classification != cudaroofline.ClassAboveCeiling {
+		t.Fatalf("aboveRep.SoL.Classification = %q, want %q", aboveRep.SoL.Classification, cudaroofline.ClassAboveCeiling)
+	}
+
+	// Section 2: Memory Workload Analysis
+	if rep.MemoryWorkload.HBMTotalBytes != 1.0e7 {
+		t.Fatalf("MemoryWorkload.HBMTotalBytes = %v, want 1.0e7", rep.MemoryWorkload.HBMTotalBytes)
+	}
+	if rep.MemoryWorkload.L2HitRatePct != 72.5 {
+		t.Fatalf("MemoryWorkload.L2HitRatePct = %v, want 72.5", rep.MemoryWorkload.L2HitRatePct)
+	}
+	if rep.MemoryWorkload.GlobalLoadEfficiencyPct != 96.5 || rep.MemoryWorkload.GlobalStoreEfficiencyPct != 100.0 {
+		t.Fatalf("MemoryWorkload efficiencies = (%v, %v), want (96.5, 100.0)",
+			rep.MemoryWorkload.GlobalLoadEfficiencyPct, rep.MemoryWorkload.GlobalStoreEfficiencyPct)
+	}
+
+	// Section 3: Occupancy
+	if rep.Occupancy.AchievedOccupancyPct != 54.0 {
+		t.Fatalf("Occupancy.AchievedOccupancyPct = %v, want 54.0", rep.Occupancy.AchievedOccupancyPct)
+	}
+	if rep.Occupancy.Limiter != "registers" {
+		t.Fatalf("Occupancy.Limiter = %q, want %q", rep.Occupancy.Limiter, "registers")
+	}
+	if rep.Occupancy.RegisterLimitWarps != 32 {
+		t.Fatalf("Occupancy.RegisterLimitWarps = %d, want 32", rep.Occupancy.RegisterLimitWarps)
+	}
+
+	// Section 4: Warp State & Stall Reasons
+	if rep.WarpStalls.TotalSamples != 1000 || rep.WarpStalls.StallSamples != 950 || rep.WarpStalls.SelectedSamples != 50 {
+		t.Fatalf("WarpStalls counts = (%d, %d, %d), want (1000, 950, 50)",
+			rep.WarpStalls.TotalSamples, rep.WarpStalls.StallSamples, rep.WarpStalls.SelectedSamples)
+	}
+	if rep.WarpStalls.DominantStall != "stall_long_scoreboard" {
+		t.Fatalf("WarpStalls.DominantStall = %q, want stall_long_scoreboard", rep.WarpStalls.DominantStall)
+	}
+	wantReasons := []string{
+		"stall_long_scoreboard",
+		"stall_barrier",
+		"stall_math_pipe_throttle",
+		"stall_mio_throttle",
+		"selected",
+	}
+	if len(rep.WarpStalls.Reasons) != len(wantReasons) {
+		t.Fatalf("len(WarpStalls.Reasons) = %d, want %d", len(rep.WarpStalls.Reasons), len(wantReasons))
+	}
+	for i, want := range wantReasons {
+		if rep.WarpStalls.Reasons[i].Reason != want {
+			t.Fatalf("WarpStalls.Reasons[%d].Reason = %q, want %q", i, rep.WarpStalls.Reasons[i].Reason, want)
+		}
+	}
+
+	// Section 5: Source / PTX / SASS Line Attribution
+	if rep.SourceAttribution.AttributedPCSamples != 1000 || rep.SourceAttribution.TotalSASSInstructions != 4 {
+		t.Fatalf("SourceAttribution totals = (%d samples, %d sass inst), want (1000, 4)",
+			rep.SourceAttribution.AttributedPCSamples, rep.SourceAttribution.TotalSASSInstructions)
+	}
+	if len(rep.SourceAttribution.Hotspots) != 4 {
+		t.Fatalf("len(SourceAttribution.Hotspots) = %d, want 4", len(rep.SourceAttribution.Hotspots))
+	}
+	topHotspot := rep.SourceAttribution.Hotspots[0]
+	if topHotspot.File != "serve.cu" || topHotspot.Line != 42 || topHotspot.PCSamples != 480 || topHotspot.DominantStall != "stall_long_scoreboard" {
+		t.Fatalf("topHotspot = %+v, want serve.cu:42 with 480 samples and stall_long_scoreboard", topHotspot)
+	}
+
+	// Section 6: Beyond ncu — In-Kernel IKET Stages
+	if len(rep.IKETStages.Stages) != 5 {
+		t.Fatalf("len(IKETStages.Stages) = %d, want 5", len(rep.IKETStages.Stages))
+	}
+	if rep.IKETStages.CriticalPathDurationNs != 50000 {
+		t.Fatalf("IKETStages.CriticalPathDurationNs = %d, want 50000", rep.IKETStages.CriticalPathDurationNs)
+	}
+	if rep.IKETStages.BottleneckStageName != "gqa_attention" {
+		t.Fatalf("IKETStages.BottleneckStageName = %q, want gqa_attention",
+			rep.IKETStages.BottleneckStageName)
+	}
+
+	// Verify text rendering includes all 6 section headers.
+	var textBuf bytes.Buffer
+	if err := rep.WriteText(&textBuf); err != nil {
+		t.Fatalf("rep.WriteText failed: %v", err)
+	}
+	rendered := textBuf.String()
+	for _, wantHeader := range []string{
+		"== 1. Speed of Light (SoL) ==",
+		"== 2. Memory Workload Analysis ==",
+		"== 3. Occupancy ==",
+		"== 4. Warp State & Stall Reasons ==",
+		"== 5. Source / PTX / SASS Line Attribution ==",
+		"== 6. Beyond ncu: In-Kernel IKET Stages ==",
+		"serve.cu:42",
+		"gqa_attention",
+	} {
+		if !strings.Contains(rendered, wantHeader) {
+			t.Fatalf("WriteText output missing %q:\n%s", wantHeader, rendered)
+		}
+	}
+
+	// Blind-collector control 1: zero range counters must fail with ErrIncompleteKernelReport.
+	blindRange := in
+	blindRange.DurationNs = 0
+	blindRange.Counters = nil
+	blindRange.RangeResults = []cuptirange.Metric{
+		{Name: "gpu__time_duration.sum", Value: 0},
+		{Name: "dram__bytes.sum", Value: 0},
+	}
+	if _, err := BuildKernelReport(blindRange); !errors.Is(err, ErrIncompleteKernelReport) {
+		t.Fatalf("BuildKernelReport(blind range counters) error = %v, want %v", err, ErrIncompleteKernelReport)
+	}
+
+	// Blind-collector control 2: zero PC samples when requested must fail with ErrIncompleteKernelReport.
+	blindPC := in
+	blindPC.PCSamples = []cuptipcsampling.SASSMetric{
+		{
+			PC:         0x0010,
+			KernelName: "ServeMegakernelDecode",
+			Stalls: []cuptipcsampling.PipelineStall{
+				{Name: "stall_long_scoreboard", Samples: 0},
+			},
+		},
+	}
+	if _, err := BuildKernelReport(blindPC); !errors.Is(err, ErrIncompleteKernelReport) {
+		t.Fatalf("BuildKernelReport(blind PC sampling) error = %v, want %v", err, ErrIncompleteKernelReport)
+	}
+}
+
+func TestKernelReportDiff(t *testing.T) {
+	baseIn := sampleMegakernelInput("ServeMegakernel_candA", 50000, 22000, 1.0e7, 28.5)
+	candIn := sampleMegakernelInput("ServeMegakernel_candB", 38000, 10000, 7.6e6, 37.5)
+
+	baseRep, err := BuildKernelReport(baseIn)
+	if err != nil {
+		t.Fatalf("BuildKernelReport(base) failed: %v", err)
+	}
+	candRep, err := BuildKernelReport(candIn)
+	if err != nil {
+		t.Fatalf("BuildKernelReport(cand) failed: %v", err)
+	}
+
+	diff, err := DiffKernelReports(baseRep, candRep, candIn.IKETDAG)
+	if err != nil {
+		t.Fatalf("DiffKernelReports failed: %v", err)
+	}
+
+	if diff.DurationDeltaNs != -12000 {
+		t.Fatalf("diff.DurationDeltaNs = %v, want -12000", diff.DurationDeltaNs)
+	}
+	wantSpeedup := 50000.0 / 38000.0
+	if math.Abs(diff.SpeedupX-wantSpeedup) > 1e-6 {
+		t.Fatalf("diff.SpeedupX = %v, want %v", diff.SpeedupX, wantSpeedup)
+	}
+	if diff.CriticalPathDeltaNs != -12000 {
+		t.Fatalf("diff.CriticalPathDeltaNs = %d, want -12000", diff.CriticalPathDeltaNs)
+	}
+	if len(diff.SectionDeltas) < 10 {
+		t.Fatalf("len(diff.SectionDeltas) = %d, want >= 10", len(diff.SectionDeltas))
+	}
+	if len(diff.StageDeltas) != 5 {
+		t.Fatalf("len(diff.StageDeltas) = %d, want 5", len(diff.StageDeltas))
+	}
+
+	// Stage "gqa_attention" shrank from 22000 ns to 10000 ns (2.20x speedup).
+	var attnDelta *IKETStageDelta
+	for i := range diff.StageDeltas {
+		if diff.StageDeltas[i].Name == "gqa_attention" {
+			attnDelta = &diff.StageDeltas[i]
+			break
+		}
+	}
+	if attnDelta == nil {
+		t.Fatal("missing gqa_attention in diff.StageDeltas")
+	}
+	if attnDelta.DeltaDurationNs != -12000 || math.Abs(attnDelta.SpeedupX-2.2) > 1e-6 {
+		t.Fatalf("gqa_attention delta = %+v, want DeltaDurationNs=-12000 and SpeedupX=2.2", *attnDelta)
+	}
+
+	// Test CLI invocation for both single-kernel report and -diff (text and JSON).
+	tmpDir := t.TempDir()
+	basePath := filepath.Join(tmpDir, "base.json")
+	candPath := filepath.Join(tmpDir, "cand.json")
+
+	baseBytes, err := json.MarshalIndent(baseIn, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal baseIn: %v", err)
+	}
+	candBytes, err := json.MarshalIndent(candIn, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal candIn: %v", err)
+	}
+	if err := os.WriteFile(basePath, baseBytes, 0600); err != nil {
+		t.Fatalf("write base.json: %v", err)
+	}
+	if err := os.WriteFile(candPath, candBytes, 0600); err != nil {
+		t.Fatalf("write cand.json: %v", err)
+	}
+
+	var singleOut bytes.Buffer
+	if err := runKernelCLI([]string{"kernel", "-json", candPath}, &singleOut); err != nil {
+		t.Fatalf("runKernelCLI(single -json) failed: %v", err)
+	}
+	var decodedRep KernelProfileReport
+	if err := json.Unmarshal(singleOut.Bytes(), &decodedRep); err != nil {
+		t.Fatalf("unmarshal single JSON report: %v", err)
+	}
+	if decodedRep.KernelName != "ServeMegakernel_candB" {
+		t.Fatalf("decodedRep.KernelName = %q, want ServeMegakernel_candB", decodedRep.KernelName)
+	}
+
+	var diffTextOut bytes.Buffer
+	if err := runKernelCLI([]string{"kernel", "-diff", basePath, candPath}, &diffTextOut); err != nil {
+		t.Fatalf("runKernelCLI(-diff text) failed: %v", err)
+	}
+	if !strings.Contains(diffTextOut.String(), "== In-Kernel IKET Stage Deltas ==") ||
+		!strings.Contains(diffTextOut.String(), "gqa_attention") {
+		t.Fatalf("diff text output missing stage deltas:\n%s", diffTextOut.String())
+	}
+
+	var diffJSONOut bytes.Buffer
+	if err := runKernelCLI([]string{"kernel", "-json", "-diff", basePath, candPath}, &diffJSONOut); err != nil {
+		t.Fatalf("runKernelCLI(-json -diff) failed: %v", err)
+	}
+	var decodedDiff KernelCandidateDiff
+	if err := json.Unmarshal(diffJSONOut.Bytes(), &decodedDiff); err != nil {
+		t.Fatalf("unmarshal diff JSON: %v", err)
+	}
+	if decodedDiff.CriticalPathDeltaNs != -12000 {
+		t.Fatalf("decodedDiff.CriticalPathDeltaNs = %d, want -12000", decodedDiff.CriticalPathDeltaNs)
+	}
+}

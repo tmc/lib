@@ -52,6 +52,12 @@
 #define CUDAPROF_AGENT_REVISION ""
 #endif
 
+/* Embedded in .rodata so cudaprof can read the agent's build revision from the
+   shared object on disk before the target runs, and refuse a mismatched
+   cudaprof/cupti_agent.so pair even when the target never loads the agent. */
+__attribute__((used)) static const char cudaprof_agent_revision_tag[] =
+	"cudaprof_agent_revision=" CUDAPROF_AGENT_REVISION;
+
 /* CUDAPROF_CAPABILITY_BUFFER is the capability record's formatting buffer.
    It is a macro so a test can build the agent with a buffer too small to hold
    the record and exercise the truncation path, which is otherwise reachable
@@ -265,6 +271,7 @@ static const char *graph_trace_mode = "node";
 static int sync_enabled;
 static int external_enabled;
 static int marker_enabled;
+static int api_records_enabled;
 static int runtime_enabled;
 static int driver_enabled;
 static int callback_registered;
@@ -285,6 +292,39 @@ static int graph_lifecycle_enabled;
 static int graph_lifecycle_requested;
 static unsigned graph_runtime_replay_enabled;
 static int range_subscribed;
+
+/* Hardware Event System (HES) kernel timestamp tracing (--hw-trace /
+   CUDAPROF_HW_TRACE=1). Prefers CUPTI_ACTIVITY_ATTR_ENABLE_HES (13) via
+   cuptiActivitySetAttribute_v2 / cuptiActivitySetAttribute when exported, and
+   calls cuptiActivityEnableHWTrace(1) in CUPTI_CBID_RESOURCE_CU_INIT_FINISHED
+   (after driver initialization and before context creation). Subscribes to
+   CUPTI_CB_DOMAIN_STATE so any asynchronous fallback to software/semaphore
+   tracing is recorded rather than silently ignored. */
+#ifndef CUPTI_ACTIVITY_ATTR_ENABLE_HES
+#define CUPTI_ACTIVITY_ATTR_ENABLE_HES 13
+#endif
+typedef CUptiResult (CUPTIAPI *pfn_set_attr_v2)(CUpti_SubscriberHandle, int, size_t *, void *);
+typedef CUptiResult (CUPTIAPI *pfn_set_attr)(int, size_t *, void *);
+typedef CUptiResult (CUPTIAPI *pfn_get_attr_v2)(CUpti_SubscriberHandle, int, size_t *, void *);
+typedef CUptiResult (CUPTIAPI *pfn_get_attr)(int, size_t *, void *);
+typedef CUptiResult (CUPTIAPI *pfn_enable_hw_trace)(uint8_t);
+typedef CUptiResult (CUPTIAPI *pfn_get_result_string)(CUptiResult, const char **);
+static int hw_trace_requested;
+static _Atomic int hw_trace_active;
+static _Atomic int hw_trace_cu_init_seen;
+static _Atomic int hw_trace_state_fallback_seen;
+static _Atomic int hw_trace_zero_ts_kernels;
+static _Atomic int hw_trace_enable_result = -1;
+static char hw_trace_method[32];
+static char hw_trace_enable_error[128];
+static char hw_trace_fallback_reason[256];
+static pthread_mutex_t hw_trace_mu = PTHREAD_MUTEX_INITIALIZER;
+static pfn_set_attr_v2 fn_set_attr_v2;
+static pfn_set_attr fn_set_attr;
+static pfn_get_attr_v2 fn_get_attr_v2;
+static pfn_get_attr fn_get_attr;
+static pfn_enable_hw_trace fn_enable_hw_trace;
+static pfn_get_result_string fn_get_result_string;
 #define RANGE_NONE 0
 #define RANGE_GATED 1
 #define RANGE_UNAVAILABLE 2
@@ -372,6 +412,8 @@ static _Atomic int term_signalled;
 static pthread_t terminator;
 static struct sigaction prev_sigterm;
 static int sigterm_installed;
+static int sigterm_rechain;
+static pthread_mutex_t sigterm_mu = PTHREAD_MUTEX_INITIALIZER;
 /* exit_group finalization: the seccomp listener. See install_exit_group. */
 static int exit_listener = -1;
 /* The rendezvous socket a descendant listens on instead; see
@@ -1072,7 +1114,7 @@ static int append_activity(const char *kind, const char *name, uint64_t start, u
 	uint32_t runtime_correlation, uint32_t device, uint32_t context, uint32_t stream, uint32_t correlation,
 	uint32_t grid_x, uint32_t grid_y, uint32_t grid_z,
 	uint32_t block_x, uint32_t block_y, uint32_t block_z,
-	uint32_t registers_per_thread, uint32_t dynamic_shared_memory,
+	uint32_t registers_per_thread, uint32_t dynamic_shared_memory, uint32_t static_shared_memory,
 	uint32_t graph_id, uint64_t graph_node_id, uint32_t module_id) {
 	char payload[MAX_PAYLOAD];
 	int n = snprintf(payload, sizeof(payload), "{\"kind\":\"activity\",\"subtype\":\"%s\",\"name\":\"", kind);
@@ -1089,11 +1131,11 @@ static int append_activity(const char *kind, const char *name, uint64_t start, u
 	}
 	int valid = start != CUPTI_TIMESTAMP_UNKNOWN && end != CUPTI_TIMESTAMP_UNKNOWN && end >= start;
 	n += snprintf(payload + n, sizeof(payload) - (size_t)n,
-		"\",\"valid\":%s,\"start\":%" PRIu64 ",\"end\":%" PRIu64 ",\"bytes\":%" PRIu64 ",\"queued\":%" PRIu64 ",\"submitted\":%" PRIu64 ",\"copy_kind\":%u,\"value\":%u,\"runtime_correlation\":%u,\"device\":%u,\"context\":%u,\"stream\":%u,\"correlation\":%u,\"grid\":[%u,%u,%u],\"block\":[%u,%u,%u],\"grid_x\":%u,\"grid_y\":%u,\"grid_z\":%u,\"block_x\":%u,\"block_y\":%u,\"block_z\":%u,\"registers_per_thread\":%u,\"dynamic_shared_memory\":%u,\"graph_id\":%u,\"graph_node_id\":%" PRIu64 ",\"module_id\":%u}",
+		"\",\"valid\":%s,\"start\":%" PRIu64 ",\"end\":%" PRIu64 ",\"bytes\":%" PRIu64 ",\"queued\":%" PRIu64 ",\"submitted\":%" PRIu64 ",\"copy_kind\":%u,\"value\":%u,\"runtime_correlation\":%u,\"device\":%u,\"context\":%u,\"stream\":%u,\"correlation\":%u,\"grid\":[%u,%u,%u],\"block\":[%u,%u,%u],\"grid_x\":%u,\"grid_y\":%u,\"grid_z\":%u,\"block_x\":%u,\"block_y\":%u,\"block_z\":%u,\"registers_per_thread\":%u,\"dynamic_shared_memory\":%u,\"static_shared_bytes\":%u,\"graph_id\":%u,\"graph_node_id\":%" PRIu64 ",\"module_id\":%u}",
 		valid ? "true" : "false", start, end, bytes, queued, submitted, copy_kind, memset_value, runtime_correlation, device, context, stream, correlation,
 		grid_x, grid_y, grid_z, block_x, block_y, block_z,
 		grid_x, grid_y, grid_z, block_x, block_y, block_z,
-		registers_per_thread, dynamic_shared_memory, graph_id, graph_node_id, module_id);
+		registers_per_thread, dynamic_shared_memory, static_shared_memory, graph_id, graph_node_id, module_id);
 	/* The name guard above reserves one escaped byte, not the several hundred
 	   the fields below take, so a name within a tail's length of the buffer
 	   passes it and overflows here. */
@@ -1866,6 +1908,8 @@ static void stop_host_sampler(void) {
    empties the queue is exactly what the exiting target does not reach. The
    constructor publishes it if the request arrives before the capability record
    is down, since a consumer refuses an activity record that precedes one. */
+static void rechain_sigterm(void);
+
 static void publish_device_active(void) {
 	int expected = 0;
 	if (!atomic_compare_exchange_strong(&device_active_written, &expected, 1)) return;
@@ -1874,6 +1918,7 @@ static void publish_device_active(void) {
 }
 
 static void note_device_active(void) {
+	if (sigterm_rechain) rechain_sigterm();
 	if (atomic_exchange(&device_active, 1)) return;
 	if (atomic_load(&journal_ready)) publish_device_active();
 }
@@ -1950,6 +1995,9 @@ static void CUPTIAPI buffer_completed(CUcontext context, uint32_t stream_id, uin
 		if (record->kind == CUPTI_ACTIVITY_KIND_KERNEL || record->kind == CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL) {
 			if (rp + sizeof(CUDAPROF_KERNEL_TYPE) < rp || rp + sizeof(CUDAPROF_KERNEL_TYPE) > end) { const char *failure = "{\"state\":\"producer_failure\",\"error\":\"short kernel record\"}"; (void)queue_pending(KIND_FAILURE, now_ns(), failure, strlen(failure)); break; }
 			const CUDAPROF_KERNEL_TYPE *k = (const CUDAPROF_KERNEL_TYPE *)record;
+			if (hw_trace_requested && (k->start == 0 || k->end == 0)) {
+				atomic_fetch_add(&hw_trace_zero_ts_kernels, 1);
+			}
 			(void)append_activity("kernel", k->name, k->start, k->end, 0, k->queued, k->submitted, 0, 0, 0, k->deviceId, k->contextId, k->streamId, k->correlationId,
 				(uint32_t)(k->gridX > 0 ? k->gridX : 0),
 				(uint32_t)(k->gridY > 0 ? k->gridY : 0),
@@ -1959,24 +2007,27 @@ static void CUPTIAPI buffer_completed(CUcontext context, uint32_t stream_id, uin
 				(uint32_t)(k->blockZ > 0 ? k->blockZ : 0),
 				(uint32_t)k->registersPerThread,
 				(uint32_t)(k->dynamicSharedMemory > 0 ? k->dynamicSharedMemory : 0),
+				(uint32_t)(k->staticSharedMemory > 0 ? k->staticSharedMemory : 0),
 				CUDAPROF_GRAPH_ID(k), CUDAPROF_GRAPH_NODE_ID(k), CUDAPROF_GRAPH_NODE_ID(k) ? graph_module(CUDAPROF_GRAPH_NODE_ID(k)) : launch_module(k->correlationId));
 		} else if (record->kind == CUPTI_ACTIVITY_KIND_MEMCPY) {
 			if (rp + sizeof(CUpti_ActivityMemcpy6) < rp || rp + sizeof(CUpti_ActivityMemcpy6) > end) { const char *failure = "{\"state\":\"producer_failure\",\"error\":\"short Memcpy6 record\"}"; (void)queue_pending(KIND_FAILURE, now_ns(), failure, strlen(failure)); break; }
 			const CUpti_ActivityMemcpy6 *m6 = (const CUpti_ActivityMemcpy6 *)record;
 			(void)append_activity("memcpy", "", m6->start, m6->end, m6->bytes, 0, 0, m6->copyKind, 0, m6->runtimeCorrelationId, m6->deviceId, m6->contextId, m6->streamId, m6->correlationId,
-				0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+				0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 		} else if (record->kind == CUPTI_ACTIVITY_KIND_MEMSET) {
 			if (rp + sizeof(CUpti_ActivityMemset4) < rp || rp + sizeof(CUpti_ActivityMemset4) > end) { const char *failure = "{\"state\":\"producer_failure\",\"error\":\"short Memset4 record\"}"; (void)queue_pending(KIND_FAILURE, now_ns(), failure, strlen(failure)); break; }
 			const CUpti_ActivityMemset4 *ms = (const CUpti_ActivityMemset4 *)record;
 			(void)append_activity("memset", "", ms->start, ms->end, ms->bytes, 0, 0, 0, ms->value, 0, ms->deviceId, ms->contextId, ms->streamId, ms->correlationId,
-				0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+				0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 		} else if (record->kind == CUPTI_ACTIVITY_KIND_UNIFIED_MEMORY_COUNTER) {
 			if (rp + sizeof(CUpti_ActivityUnifiedMemoryCounter3) < rp || rp + sizeof(CUpti_ActivityUnifiedMemoryCounter3) > end) { const char *failure = "{\"state\":\"producer_failure\",\"error\":\"short UnifiedMemoryCounter3 record\"}"; (void)queue_pending(KIND_FAILURE, now_ns(), failure, strlen(failure)); break; }
 			(void)append_unified_memory((const CUpti_ActivityUnifiedMemoryCounter3 *)record);
 		} else if (record->kind == CUPTI_ACTIVITY_KIND_DRIVER || record->kind == CUPTI_ACTIVITY_KIND_RUNTIME) {
 			if (rp + sizeof(CUpti_ActivityAPI) < rp || rp + sizeof(CUpti_ActivityAPI) > end) { const char *failure = "{\"state\":\"producer_failure\",\"error\":\"short API record\"}"; (void)queue_pending(KIND_FAILURE, now_ns(), failure, strlen(failure)); break; }
-			const CUpti_ActivityAPI *api = (const CUpti_ActivityAPI *)record;
-			(void)append_api(record->kind == CUPTI_ACTIVITY_KIND_DRIVER ? "driver" : "runtime", api);
+			if (api_records_enabled) {
+				const CUpti_ActivityAPI *api = (const CUpti_ActivityAPI *)record;
+				(void)append_api(record->kind == CUPTI_ACTIVITY_KIND_DRIVER ? "driver" : "runtime", api);
+			}
 		} else if (record->kind == CUPTI_ACTIVITY_KIND_EXTERNAL_CORRELATION) {
 			if (rp + sizeof(CUpti_ActivityExternalCorrelation) < rp || rp + sizeof(CUpti_ActivityExternalCorrelation) > end) { const char *failure = "{\"state\":\"producer_failure\",\"error\":\"short external correlation record\"}"; (void)queue_pending(KIND_FAILURE, now_ns(), failure, strlen(failure)); break; }
 			const CUpti_ActivityExternalCorrelation *x = (const CUpti_ActivityExternalCorrelation *)record;
@@ -2076,8 +2127,18 @@ static void *terminator_thread(void *arg) {
 	   exposure is not new -- it is what the default-disposition case has
 	   always had -- and the alternative is a route that silently collects
 	   nothing. */
-	(void)sigaction(SIGTERM, &prev_sigterm, NULL);
+	pthread_mutex_lock(&sigterm_mu);
+	struct sigaction prev = prev_sigterm;
+	(void)sigaction(SIGTERM, &prev, NULL);
+	pthread_mutex_unlock(&sigterm_mu);
+	sigset_t set;
+	sigemptyset(&set);
+	sigaddset(&set, SIGTERM);
+	(void)pthread_sigmask(SIG_BLOCK, &set, NULL);
 	(void)kill(getpid(), SIGTERM);
+	struct timespec ts = {0, 20000000};
+	nanosleep(&ts, NULL);
+	(void)pthread_sigmask(SIG_UNBLOCK, &set, NULL);
 	return NULL;
 }
 
@@ -2094,6 +2155,8 @@ static int open_term_pipe(void) {
 }
 
 static void install_sigterm(void) {
+	const char *rechain_env = getenv("CUDAPROF_SIGTERM_RECHAIN");
+	sigterm_rechain = rechain_env != NULL && strcmp(rechain_env, "1") == 0;
 	struct sigaction current;
 	if (sigaction(SIGTERM, NULL, &current) != 0) return;
 	/* A target that ignores SIGTERM is not terminating; do not resurrect the
@@ -2108,9 +2171,32 @@ static void install_sigterm(void) {
 	struct sigaction sa;
 	memset(&sa, 0, sizeof(sa));
 	sa.sa_sigaction = cudaprof_sigterm_handler;
-	sa.sa_flags = SA_SIGINFO | SA_RESTART;
+	sa.sa_flags = SA_SIGINFO | SA_RESTART | SA_ONSTACK;
 	sigfillset(&sa.sa_mask);
 	if (sigaction(SIGTERM, &sa, NULL) == 0) sigterm_installed = 1;
+}
+
+/* Runtime environments such as Go and Python install their own SIGTERM
+   handler after the ELF constructor runs. Re-chaining at InitializeInjection,
+   CUPTI callbacks, and activity buffer requests preserves the runtime's
+   handler in prev_sigterm while keeping the agent's self-pipe finalizer ahead
+   of process termination. */
+static void rechain_sigterm(void) {
+	if (!sigterm_installed || atomic_load(&term_signalled) || atomic_load(&shutdown_started)) return;
+	if (pthread_mutex_trylock(&sigterm_mu) != 0) return;
+	struct sigaction current;
+	if (sigaction(SIGTERM, NULL, &current) == 0 &&
+	    current.sa_sigaction != cudaprof_sigterm_handler &&
+	    current.sa_handler != SIG_IGN) {
+		prev_sigterm = current;
+		struct sigaction sa;
+		memset(&sa, 0, sizeof(sa));
+		sa.sa_sigaction = cudaprof_sigterm_handler;
+		sa.sa_flags = SA_SIGINFO | SA_RESTART | SA_ONSTACK;
+		sigfillset(&sa.sa_mask);
+		(void)sigaction(SIGTERM, &sa, NULL);
+	}
+	pthread_mutex_unlock(&sigterm_mu);
 }
 
 /* Crash trace. With CUDAPROF_CRASH_TRACE=N the agent keeps the last API
@@ -2802,27 +2888,40 @@ static int track_module_callback(CUpti_CallbackDomain domain, CUpti_CallbackId c
    two builds of one graph would make ambiguous -- the same reason the kernel
    records above follow handles rather than names.
 
-   Samples fold into a fixed table keyed by module, function and offset, and
-   are written once at finalize. A record per drain would be one record per PC
-   per wakeup for the whole run, all of them saying the same thing about the
-   same instruction. */
+   Samples fold into a fixed table keyed by module, function and offset. When
+   the table reaches its load limit during a run, it flushes its rows to the
+   journal and resets so memory stays bounded while no PC is dropped; whatever
+   remains is flushed at finalize. The consumer folds duplicate (module,
+   function, offset) records across flushes. */
 
 #define PCSAMPLE_NAME_BYTES 256
-#define PCSAMPLE_SLOTS 8192
+#define PCSAMPLE_SLOTS 65536
+#define PCSAMPLE_MAX_REASONS 64
 #define MODULE_CRC_SLOTS 256
 
 static int pcsampling_requested;
 static int pcsampling_running;
-static uint32_t pcsampling_period = 10;
-static uint32_t pcsampling_sleep_ms = 10;
-static uint64_t pcsampling_scratch_bytes = 4ull << 20;
-static uint64_t pcsampling_hardware_bytes = 16ull << 20;
+static uint32_t pcsampling_period = 14;
+static uint32_t pcsampling_sleep_ms = 5;
+static uint64_t pcsampling_scratch_bytes = 128ull << 20;
+static uint64_t pcsampling_hardware_bytes = 512ull << 20;
 static uint64_t pcsampling_hardware_used;
-static size_t pcsampling_pcs = 1024;
+static size_t pcsampling_pcs = 65536;
+static unsigned pc_table_limit = PCSAMPLE_SLOTS;
+static int pcsampling_no_flush;
+static unsigned pcsampling_emitted_rows;
+static unsigned pcsampling_written_rows;
 static CUcontext pcsampling_context;
+static CUcontext pcsampling_pending_ctx;
+static CUptiResult pcsampling_pending_result;
+static const char *pcsampling_pending_op;
+static int pcsampling_deferred;
+static int pcsampling_nvperf_preloaded;
+static pthread_mutex_t pcsampling_init_mu = PTHREAD_MUTEX_INITIALIZER;
 static CUpti_PCSamplingData *pcsampling_output;
 static CUpti_PCSamplingData *pcsampling_drain;
 static uint32_t *pcsampling_reasons;
+static char pcsampling_reason_names[PCSAMPLE_MAX_REASONS][CUPTI_STALL_REASON_STRING_SIZE];
 static size_t pcsampling_reason_count;
 static pthread_t pcsampling_thread;
 static int pcsampling_thread_started;
@@ -2837,6 +2936,7 @@ static struct pc_row {
 	char name[PCSAMPLE_NAME_BYTES];
 	uint64_t offset;
 	uint64_t samples;
+	uint64_t reasons[PCSAMPLE_MAX_REASONS];
 	uint32_t module_id;
 } pc_table[PCSAMPLE_SLOTS];
 static unsigned pc_table_used;
@@ -2869,15 +2969,64 @@ static void bind_module_crc(const void *cubin, size_t size, uint32_t id) {
 	pthread_mutex_unlock(&pcsampling_mu);
 }
 
-/* pcsampling_fold adds one PC's samples to the table. A name too long for a
-   row is counted as unkeyed rather than truncated: a truncated symbol reads
-   as a different symbol, and two kernels sharing a prefix would silently
-   merge, which is the rule the kernel records follow too. */
-static void pcsampling_fold(uint64_t crc, const char *name, uint64_t offset, uint64_t samples) {
-	if (samples == 0 || name == NULL || *name == '\0') return;
-	if (strnlen(name, PCSAMPLE_NAME_BYTES) >= PCSAMPLE_NAME_BYTES) {
+static int emit_pc_row(const struct pc_row *row) {
+	char payload[MAX_PAYLOAD];
+	int n = snprintf(payload, sizeof(payload), "{\"kind\":\"pcsample\",\"module_id\":%" PRIu32 ",\"pc_offset\":%" PRIu64 ",\"pc_samples\":%" PRIu64 ",\"pc_function\":\"", row->module_id, row->offset, row->samples);
+	if (n < 0 || (size_t)n >= sizeof(payload)) { (void)payload_overflow("pcsample"); return -1; }
+	if ((n = append_escaped(payload, sizeof(payload), n, row->name, "pc sample function")) < 0) return -1;
+	int w = snprintf(payload + n, sizeof(payload) - (size_t)n, "\",\"pc_reasons\":{");
+	if (w < 0 || (size_t)(n + w) >= sizeof(payload)) { (void)payload_overflow("pcsample"); return -1; }
+	n += w;
+	int first_reason = 1, overflow = 0;
+	for (size_t k = 0; k < pcsampling_reason_count && k < PCSAMPLE_MAX_REASONS; k++) {
+		if (row->reasons[k] == 0) continue;
+		if (!first_reason) {
+			if ((size_t)n + 2 >= sizeof(payload)) { overflow = 1; break; }
+			payload[n++] = ',';
+		}
+		if ((size_t)n + 2 >= sizeof(payload)) { overflow = 1; break; }
+		payload[n++] = '"';
+		if ((n = append_escaped(payload, sizeof(payload), n, pcsampling_reason_names[k], "pc sample stall reason")) < 0) { overflow = 1; break; }
+		w = snprintf(payload + n, sizeof(payload) - (size_t)n, "\":%" PRIu64, row->reasons[k]);
+		if (w < 0 || (size_t)(n + w) >= sizeof(payload)) { overflow = 1; break; }
+		n += w;
+		first_reason = 0;
+	}
+	if (overflow || (size_t)n + 3 >= sizeof(payload)) { (void)payload_overflow("pcsample"); return -1; }
+	payload[n++] = '}';
+	payload[n++] = '}';
+	payload[n] = '\0';
+	pcsampling_emitted_rows++;
+	if (queue_pending(KIND_PCSAMPLE, now_ns(), payload, (size_t)n) == 0) {
+		pcsampling_written_rows++;
+		return 0;
+	}
+	return -1;
+}
+
+static void flush_pc_table_locked(void) {
+	if (pc_table_used == 0) return;
+	for (unsigned i = 0; i < PCSAMPLE_SLOTS; i++) {
+		struct pc_row *row = &pc_table[i];
+		if (row->name[0] == '\0' || row->samples == 0) continue;
+		(void)emit_pc_row(row);
+	}
+	memset(pc_table, 0, sizeof(pc_table));
+	pc_table_used = 0;
+}
+
+/* pcsampling_fold adds one PC's samples and per-reason counts to the table. A
+   name too long for a row is counted as unkeyed rather than truncated: a
+   truncated symbol reads as a different symbol, and two kernels sharing a
+   prefix would silently merge, which is the rule the kernel records follow too.
+   When the table reaches its load limit, it flushes to the journal and resets
+   so no PC is dropped from the fold table. Returns 1 when the sample was folded
+   and 0 when it could not be keyed or the table was configured not to flush. */
+static int pcsampling_fold(uint64_t crc, const char *name, uint64_t offset, uint64_t samples, const uint64_t *reasons) {
+	if (samples == 0) return 0;
+	if (name == NULL || *name == '\0' || strnlen(name, PCSAMPLE_NAME_BYTES) >= PCSAMPLE_NAME_BYTES) {
 		atomic_fetch_add(&pcsampling_unkeyed, samples);
-		return;
+		return 0;
 	}
 	uint64_t h = 1469598103934665603ull;
 	for (const unsigned char *p = (const unsigned char *)name; *p; p++) { h ^= *p; h *= 1099511628211ull; }
@@ -2888,25 +3037,48 @@ static void pcsampling_fold(uint64_t crc, const char *name, uint64_t offset, uin
 	for (unsigned i = 0; i < module_crc_count; i++) {
 		if (module_crcs[i].crc == crc) { id = module_crcs[i].id; break; }
 	}
+	unsigned flush_threshold = pc_table_limit;
+	if (flush_threshold == PCSAMPLE_SLOTS && !pcsampling_no_flush) {
+		flush_threshold = (PCSAMPLE_SLOTS * 3) / 4;
+	}
 	for (unsigned probe = 0; probe < PCSAMPLE_SLOTS; probe++) {
 		struct pc_row *row = &pc_table[(h + probe) % PCSAMPLE_SLOTS];
 		if (row->name[0] == '\0') {
+			if (pc_table_used >= flush_threshold) {
+				if (pcsampling_no_flush || !atomic_load(&journal_ready)) {
+					if (pcsampling_no_flush || pc_table_used >= pc_table_limit) {
+						pthread_mutex_unlock(&pcsampling_mu);
+						atomic_fetch_add(&pcsampling_unkeyed, samples);
+						return 0;
+					}
+				} else {
+					flush_pc_table_locked();
+					row = &pc_table[h % PCSAMPLE_SLOTS];
+				}
+			}
 			memcpy(row->name, name, strlen(name) + 1);
 			row->offset = offset;
 			row->module_id = id;
 			row->samples = samples;
+			for (size_t k = 0; k < pcsampling_reason_count && k < PCSAMPLE_MAX_REASONS; k++) {
+				row->reasons[k] = reasons[k];
+			}
 			pc_table_used++;
 			pthread_mutex_unlock(&pcsampling_mu);
-			return;
+			return 1;
 		}
 		if (row->offset == offset && row->module_id == id && strcmp(row->name, name) == 0) {
 			row->samples += samples;
+			for (size_t k = 0; k < pcsampling_reason_count && k < PCSAMPLE_MAX_REASONS; k++) {
+				row->reasons[k] += reasons[k];
+			}
 			pthread_mutex_unlock(&pcsampling_mu);
-			return;
+			return 1;
 		}
 	}
 	pthread_mutex_unlock(&pcsampling_mu);
 	atomic_fetch_add(&pcsampling_unkeyed, samples);
+	return 0;
 }
 
 /* pcsampling_collect folds a filled buffer and empties it for reuse. Only the
@@ -2915,20 +3087,53 @@ static void pcsampling_fold(uint64_t crc, const char *name, uint64_t offset, uin
    already counted: including them doubles the total against CUPTI's own. */
 static void pcsampling_collect(CUpti_PCSamplingData *d) {
 	if (d == NULL) return;
-	atomic_fetch_add(&pcsampling_total, d->totalSamples);
+	uint64_t user_total = d->totalSamples >= d->nonUsrKernelsTotalSamples
+		? d->totalSamples - d->nonUsrKernelsTotalSamples
+		: d->totalSamples;
+	atomic_fetch_add(&pcsampling_total, user_total);
 	atomic_fetch_add(&pcsampling_hw_dropped, d->droppedSamples);
+	if (d->hardwareBufferFull) {
+		atomic_fetch_add(&pcsampling_overflows, 1);
+	}
+	if (d->totalNumPcs > d->collectNumPcs) {
+		atomic_fetch_add(&pcsampling_overflows, 1);
+	}
 	size_t n = d->totalNumPcs < d->collectNumPcs ? d->totalNumPcs : d->collectNumPcs;
 	for (size_t i = 0; i < n; i++) {
 		CUpti_PCSamplingPCData *pc = &d->pPcData[i];
 		uint64_t samples = 0;
-		for (size_t j = 0; j < pc->stallReasonCount; j++) samples += pc->stallReason[j].samples;
-		pcsampling_fold(pc->cubinCrc, pc->functionName, pc->pcOffset, samples);
-		atomic_fetch_add(&pcsampling_folded, samples);
+		uint64_t reasons[PCSAMPLE_MAX_REASONS];
+		memset(reasons, 0, sizeof(reasons));
+		for (size_t j = 0; j < pc->stallReasonCount; j++) {
+			uint32_t s = pc->stallReason[j].samples;
+			if (s == 0) continue;
+			uint32_t idx = pc->stallReason[j].pcSamplingStallReasonIndex;
+			size_t slot = PCSAMPLE_MAX_REASONS;
+			if (j < pcsampling_reason_count && j < PCSAMPLE_MAX_REASONS && pcsampling_reasons[j] == idx) {
+				slot = j;
+			} else {
+				for (size_t k = 0; k < pcsampling_reason_count && k < PCSAMPLE_MAX_REASONS; k++) {
+					if (pcsampling_reasons[k] == idx) {
+						slot = k;
+						break;
+					}
+				}
+			}
+			if (slot < PCSAMPLE_MAX_REASONS) {
+				reasons[slot] += s;
+				samples += s;
+			}
+		}
+		if (pcsampling_fold(pc->cubinCrc, pc->functionName, pc->pcOffset, samples, reasons)) {
+			atomic_fetch_add(&pcsampling_folded, samples);
+		}
 	}
 	d->totalNumPcs = 0;
 	d->totalSamples = 0;
 	d->droppedSamples = 0;
 	d->remainingNumPcs = 0;
+	d->nonUsrKernelsTotalSamples = 0;
+	d->hardwareBufferFull = 0;
 }
 
 /* pcsampling_drain_once reads one buffer's worth and reports whether CUPTI
@@ -2974,16 +3179,18 @@ static void *pcsampling_worker_main(void *arg) {
 /* pcsampling_alloc_buffer builds one parsed-data buffer: the header, the PC
    array, and one stall-reason array per PC. CUPTI writes into all three. */
 static CUpti_PCSamplingData *pcsampling_alloc_buffer(size_t pcs, size_t reasons) {
+	if (pcs == 0 || reasons == 0) return NULL;
 	CUpti_PCSamplingData *d = calloc(1, sizeof(*d));
 	if (d == NULL) return NULL;
 	d->size = sizeof(CUpti_PCSamplingData);
 	d->collectNumPcs = pcs;
 	d->pPcData = calloc(pcs, sizeof(CUpti_PCSamplingPCData));
 	if (d->pPcData == NULL) { free(d); return NULL; }
+	CUpti_PCSamplingStallReason *block = calloc(pcs * reasons, sizeof(CUpti_PCSamplingStallReason));
+	if (block == NULL) { free(d->pPcData); free(d); return NULL; }
 	for (size_t i = 0; i < pcs; i++) {
 		d->pPcData[i].size = sizeof(CUpti_PCSamplingPCData);
-		d->pPcData[i].stallReason = calloc(reasons, sizeof(CUpti_PCSamplingStallReason));
-		if (d->pPcData[i].stallReason == NULL) return NULL;
+		d->pPcData[i].stallReason = &block[i * reasons];
 	}
 	return d;
 }
@@ -3023,27 +3230,99 @@ static CUptiResult pcsampling_apply(CUcontext ctx, uint64_t hardware_bytes) {
 	return cuptiPCSamplingSetConfigurationAttribute(&params);
 }
 
-/* pcsampling_begin configures and starts sampling on the first context the
+/* pcsampling_preload_dir loads Perfworks host/target libraries from the
+   directory containing path, if present. */
+static void pcsampling_preload_dir(const char *path) {
+	if (path == NULL || path[0] == '\0') return;
+	const char *slash = strrchr(path, '/');
+	if (slash == NULL) return;
+	size_t dir_len = (size_t)(slash - path);
+	char candidate[PATH_MAX];
+	static const char *const libs[] = {
+		"libnvperf_host.so",
+		"libnvperf_target.so",
+	};
+	for (size_t i = 0; i < sizeof(libs) / sizeof(libs[0]); i++) {
+		int n = snprintf(candidate, sizeof(candidate), "%.*s/%s", (int)dir_len, path, libs[i]);
+		if (n > 0 && (size_t)n < sizeof(candidate)) (void)dlopen(candidate, RTLD_LAZY | RTLD_GLOBAL);
+	}
+}
+
+/* CUPTI 13's cuptiProfilerInitialize and cuptiPmSamplingEnable pass
+   libcupti.so's directory to NVPW_SetLibraryLoadPaths before calling
+   NVPW_InitializeHost, but cuptiPCSamplingEnable's internal constructor does
+   not, leaving NVPW_InitializeHost to call bare dlopen("libnvperf_host.so").
+   Because ELF DT_RUNPATH on the agent does not apply transitively to dlopen
+   inside libcupti.so, preloading libnvperf_host.so from libcupti.so's own
+   directory (and its resolved realpath directory when libcupti.so is a
+   symlink) places DT_SONAME in the dynamic linker's global map before
+   cuptiPCSamplingEnable runs. */
+static void pcsampling_preload_nvperf(void) {
+	if (pcsampling_nvperf_preloaded) return;
+	pcsampling_nvperf_preloaded = 1;
+	const char *cupti_path = cupti_library_path();
+	pcsampling_preload_dir(cupti_path);
+	char resolved[PATH_MAX];
+	if (cupti_path != NULL && cupti_path[0] == '/' && realpath(cupti_path, resolved) != NULL) {
+		pcsampling_preload_dir(resolved);
+	}
+}
+
+static void pcsampling_disable_context(CUcontext ctx) {
+	CUpti_PCSamplingDisableParams disable;
+	memset(&disable, 0, sizeof(disable));
+	disable.size = CUpti_PCSamplingDisableParamsSize;
+	disable.ctx = ctx;
+	(void)cuptiPCSamplingDisable(&disable);
+}
+
+/* pcsampling_try_begin configures and starts sampling on the first context the
    target creates. A second context is left alone and recorded: CUPTI
    configures per context, and sampling two would need two buffers, two drains
    and a way for a record to say which context a PC came from, none of which
    the record shape carries.
 
+   When defer_on_zero is non-zero (inside CUPTI_CBID_RESOURCE_CONTEXT_CREATED
+   or a context-activation exit callback before the first kernel launch), a
+   zero-reason answer or premature enable refusal tears down CUPTI's cached
+   per-context state via cuptiPCSamplingDisable and defers initialization to
+   context activation or the first launch on that context.
+
    The reason selection drops the _not_issued companions, so the buffer holds
    what pcsampling_collect is allowed to sum. */
-static void pcsampling_begin(CUcontext ctx) {
+static void pcsampling_try_begin(CUcontext ctx, int defer_on_zero) {
 	if (!pcsampling_requested || ctx == NULL) return;
+	pthread_mutex_lock(&pcsampling_init_mu);
 	if (pcsampling_running || pcsampling_context != NULL) {
 		if (ctx != pcsampling_context) record_cupti_failure("pc sampling covers the first context only", CUPTI_ERROR_NOT_SUPPORTED);
+		pthread_mutex_unlock(&pcsampling_init_mu);
 		return;
 	}
-	pcsampling_context = ctx;
+	if (pcsampling_pending_ctx != NULL && ctx != pcsampling_pending_ctx) {
+		record_cupti_failure("pc sampling covers the first context only", CUPTI_ERROR_NOT_SUPPORTED);
+		pthread_mutex_unlock(&pcsampling_init_mu);
+		return;
+	}
+	pcsampling_preload_nvperf();
 	CUpti_PCSamplingEnableParams enable;
 	memset(&enable, 0, sizeof(enable));
 	enable.size = CUpti_PCSamplingEnableParamsSize;
 	enable.ctx = ctx;
 	CUptiResult r = cuptiPCSamplingEnable(&enable);
-	if (r != CUPTI_SUCCESS) { record_cupti_failure("cuptiPCSamplingEnable", r); return; }
+	if (r != CUPTI_SUCCESS) {
+		if (defer_on_zero) {
+			pcsampling_pending_ctx = ctx;
+			pcsampling_pending_result = r;
+			pcsampling_pending_op = "cuptiPCSamplingEnable";
+			pcsampling_deferred = 1;
+		} else {
+			pcsampling_context = ctx;
+			pcsampling_deferred = 0;
+			record_cupti_failure("cuptiPCSamplingEnable", r);
+		}
+		pthread_mutex_unlock(&pcsampling_init_mu);
+		return;
+	}
 
 	size_t count = 0;
 	CUpti_PCSamplingGetNumStallReasonsParams num;
@@ -3052,14 +3331,45 @@ static void pcsampling_begin(CUcontext ctx) {
 	num.ctx = ctx;
 	num.numStallReasons = &count;
 	r = cuptiPCSamplingGetNumStallReasons(&num);
-	if (r != CUPTI_SUCCESS || count == 0) { record_cupti_failure("cuptiPCSamplingGetNumStallReasons", r); return; }
+	if (r != CUPTI_SUCCESS || count == 0) {
+		/* CUPTI caches its per-context PC sampling state on the first
+		   cuptiPCSamplingEnable call and returns that cached zero-reason
+		   state on subsequent calls unless cuptiPCSamplingDisable tears
+		   it down first. */
+		pcsampling_disable_context(ctx);
+		if (defer_on_zero) {
+			pcsampling_pending_ctx = ctx;
+			pcsampling_pending_result = r;
+			pcsampling_pending_op = "cuptiPCSamplingGetNumStallReasons";
+			pcsampling_deferred = 1;
+		} else {
+			pcsampling_context = ctx;
+			pcsampling_deferred = 0;
+			record_cupti_failure("cuptiPCSamplingGetNumStallReasons", r);
+		}
+		pthread_mutex_unlock(&pcsampling_init_mu);
+		return;
+	}
 
 	uint32_t *indexes = calloc(count, sizeof(*indexes));
 	char **names = calloc(count, sizeof(*names));
-	if (indexes == NULL || names == NULL) { free(indexes); free(names); return; }
+	if (indexes == NULL || names == NULL) {
+		free(indexes);
+		free(names);
+		pcsampling_disable_context(ctx);
+		pthread_mutex_unlock(&pcsampling_init_mu);
+		return;
+	}
 	for (size_t i = 0; i < count; i++) {
 		names[i] = calloc(CUPTI_STALL_REASON_STRING_SIZE, 1);
-		if (names[i] == NULL) return;
+		if (names[i] == NULL) {
+			for (size_t j = 0; j < i; j++) free(names[j]);
+			free(names);
+			free(indexes);
+			pcsampling_disable_context(ctx);
+			pthread_mutex_unlock(&pcsampling_init_mu);
+			return;
+		}
 	}
 	CUpti_PCSamplingGetStallReasonsParams reasons;
 	memset(&reasons, 0, sizeof(reasons));
@@ -3069,23 +3379,64 @@ static void pcsampling_begin(CUcontext ctx) {
 	reasons.stallReasonIndex = indexes;
 	reasons.stallReasons = names;
 	r = cuptiPCSamplingGetStallReasons(&reasons);
-	if (r != CUPTI_SUCCESS) { record_cupti_failure("cuptiPCSamplingGetStallReasons", r); return; }
+	if (r != CUPTI_SUCCESS) {
+		for (size_t i = 0; i < count; i++) free(names[i]);
+		free(names);
+		free(indexes);
+		pcsampling_disable_context(ctx);
+		pcsampling_context = ctx;
+		pcsampling_deferred = 0;
+		record_cupti_failure("cuptiPCSamplingGetStallReasons", r);
+		pthread_mutex_unlock(&pcsampling_init_mu);
+		return;
+	}
 	pcsampling_reasons = calloc(count, sizeof(*pcsampling_reasons));
-	if (pcsampling_reasons == NULL) return;
-	for (size_t i = 0; i < count; i++) {
+	if (pcsampling_reasons == NULL) {
+		for (size_t i = 0; i < count; i++) free(names[i]);
+		free(names);
+		free(indexes);
+		pcsampling_disable_context(ctx);
+		pthread_mutex_unlock(&pcsampling_init_mu);
+		return;
+	}
+	pcsampling_reason_count = 0;
+	for (size_t i = 0; i < count && pcsampling_reason_count < PCSAMPLE_MAX_REASONS; i++) {
 		const char *companion = "_not_issued";
 		size_t n = strlen(names[i]), c = strlen(companion);
 		if (n > c && strcmp(names[i] + n - c, companion) == 0) continue;
+		snprintf(pcsampling_reason_names[pcsampling_reason_count], sizeof(pcsampling_reason_names[0]), "%s", names[i]);
 		pcsampling_reasons[pcsampling_reason_count++] = indexes[i];
 	}
 	for (size_t i = 0; i < count; i++) free(names[i]);
 	free(names);
 	free(indexes);
-	if (pcsampling_reason_count == 0) return;
+	if (pcsampling_reason_count == 0) {
+		free(pcsampling_reasons);
+		pcsampling_reasons = NULL;
+		pcsampling_disable_context(ctx);
+		if (defer_on_zero) {
+			pcsampling_pending_ctx = ctx;
+			pcsampling_pending_result = CUPTI_SUCCESS;
+			pcsampling_pending_op = "cuptiPCSamplingGetNumStallReasons";
+			pcsampling_deferred = 1;
+		} else {
+			pcsampling_context = ctx;
+			pcsampling_deferred = 0;
+			record_cupti_failure("cuptiPCSamplingGetNumStallReasons", CUPTI_SUCCESS);
+		}
+		pthread_mutex_unlock(&pcsampling_init_mu);
+		return;
+	}
 
+	pcsampling_context = ctx;
+	pcsampling_deferred = 0;
 	pcsampling_output = pcsampling_alloc_buffer(pcsampling_pcs, pcsampling_reason_count);
 	pcsampling_drain = pcsampling_alloc_buffer(pcsampling_pcs, pcsampling_reason_count);
-	if (pcsampling_output == NULL || pcsampling_drain == NULL) return;
+	if (pcsampling_output == NULL || pcsampling_drain == NULL) {
+		pcsampling_disable_context(ctx);
+		pthread_mutex_unlock(&pcsampling_init_mu);
+		return;
+	}
 
 	uint64_t bytes = pcsampling_hardware_bytes;
 	for (;;) {
@@ -3094,7 +3445,12 @@ static void pcsampling_begin(CUcontext ctx) {
 		record_cupti_failure("cuptiPCSamplingSetConfigurationAttribute(hardware buffer)", r);
 		bytes /= 2;
 	}
-	if (r != CUPTI_SUCCESS) { record_cupti_failure("cuptiPCSamplingSetConfigurationAttribute", r); return; }
+	if (r != CUPTI_SUCCESS) {
+		pcsampling_disable_context(ctx);
+		record_cupti_failure("cuptiPCSamplingSetConfigurationAttribute", r);
+		pthread_mutex_unlock(&pcsampling_init_mu);
+		return;
+	}
 	pcsampling_hardware_used = bytes;
 
 	CUpti_PCSamplingStartParams start;
@@ -3102,9 +3458,76 @@ static void pcsampling_begin(CUcontext ctx) {
 	start.size = CUpti_PCSamplingStartParamsSize;
 	start.ctx = ctx;
 	r = cuptiPCSamplingStart(&start);
-	if (r != CUPTI_SUCCESS) { record_cupti_failure("cuptiPCSamplingStart", r); return; }
+	if (r != CUPTI_SUCCESS) {
+		pcsampling_disable_context(ctx);
+		record_cupti_failure("cuptiPCSamplingStart", r);
+		pthread_mutex_unlock(&pcsampling_init_mu);
+		return;
+	}
 	pcsampling_running = 1;
 	if (pthread_create(&pcsampling_thread, NULL, pcsampling_worker_main, NULL) == 0) pcsampling_thread_started = 1;
+	pthread_mutex_unlock(&pcsampling_init_mu);
+}
+
+static void pcsampling_begin(CUcontext ctx) {
+	pcsampling_try_begin(ctx, 1);
+}
+
+static void pcsampling_callback(CUpti_CallbackDomain domain, CUpti_CallbackId cbid, const CUpti_CallbackData *data) {
+	if (!pcsampling_requested || pcsampling_running || pcsampling_context != NULL || data == NULL) return;
+	int defer_on_zero = 0;
+	if (domain == CUPTI_CB_DOMAIN_DRIVER_API && data->callbackSite == CUPTI_API_EXIT) {
+		switch (cbid) {
+		case CUPTI_DRIVER_TRACE_CBID_cuCtxCreate:
+		case CUPTI_DRIVER_TRACE_CBID_cuCtxCreate_v2:
+		case CUPTI_DRIVER_TRACE_CBID_cuCtxCreate_v3:
+		case CUPTI_DRIVER_TRACE_CBID_cuCtxSetCurrent:
+		case CUPTI_DRIVER_TRACE_CBID_cuCtxPushCurrent:
+		case CUPTI_DRIVER_TRACE_CBID_cuCtxPushCurrent_v2:
+		case CUPTI_DRIVER_TRACE_CBID_cuDevicePrimaryCtxRetain:
+			defer_on_zero = 1;
+			break;
+		default:
+			return;
+		}
+	} else if (domain == CUPTI_CB_DOMAIN_DRIVER_API && data->callbackSite == CUPTI_API_ENTER) {
+		switch (cbid) {
+		case CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel:
+		case CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel_ptsz:
+		case CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx:
+		case CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx_ptsz:
+		case CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel:
+		case CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel_ptsz:
+		case CUPTI_DRIVER_TRACE_CBID_cuGraphLaunch:
+		case CUPTI_DRIVER_TRACE_CBID_cuGraphLaunch_ptsz:
+			defer_on_zero = 0;
+			break;
+		default:
+			return;
+		}
+	} else if (domain == CUPTI_CB_DOMAIN_RUNTIME_API && data->callbackSite == CUPTI_API_ENTER) {
+		switch (cbid) {
+		case CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000:
+		case CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_ptsz_v7000:
+		case CUPTI_RUNTIME_TRACE_CBID_cudaLaunchCooperativeKernel_v9000:
+		case CUPTI_RUNTIME_TRACE_CBID_cudaLaunchCooperativeKernel_ptsz_v9000:
+		case CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_v11060:
+		case CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_ptsz_v11060:
+		case CUPTI_RUNTIME_TRACE_CBID_cudaGraphLaunch_v10000:
+		case CUPTI_RUNTIME_TRACE_CBID_cudaGraphLaunch_ptsz_v10000:
+			defer_on_zero = 0;
+			break;
+		default:
+			return;
+		}
+	} else {
+		return;
+	}
+	CUcontext ctx = data->context != NULL ? data->context : pcsampling_pending_ctx;
+	if (ctx == NULL) return;
+	atomic_fetch_add(&callback_active, 1);
+	if (!atomic_load(&shutdown_started)) pcsampling_try_begin(ctx, defer_on_zero);
+	atomic_fetch_sub(&callback_active, 1);
 }
 
 static void stop_pcsampling_worker(void) {
@@ -3119,13 +3542,25 @@ static void stop_pcsampling_worker(void) {
    is left into the configured buffer -- which is why that buffer is collected
    after the disable and not before. */
 static void flush_pcsampling(void) {
-	if (!pcsampling_running) return;
+	if (!pcsampling_running) {
+		if (pcsampling_deferred && pcsampling_context == NULL) {
+			pcsampling_deferred = 0;
+			record_cupti_failure(pcsampling_pending_op != NULL ? pcsampling_pending_op : "cuptiPCSamplingGetNumStallReasons", pcsampling_pending_result);
+		}
+		return;
+	}
+	if (pcsampling_output != NULL && (pcsampling_output->totalNumPcs > 0 || pcsampling_output->totalSamples > 0 || pcsampling_output->droppedSamples > 0 || pcsampling_output->hardwareBufferFull)) {
+		pcsampling_collect(pcsampling_output);
+	}
 	CUpti_PCSamplingStopParams stop;
 	memset(&stop, 0, sizeof(stop));
 	stop.size = CUpti_PCSamplingStopParamsSize;
 	stop.ctx = pcsampling_context;
 	CUptiResult r = cuptiPCSamplingStop(&stop);
 	if (r != CUPTI_SUCCESS) record_cupti_failure("cuptiPCSamplingStop", r);
+	if (pcsampling_output != NULL && (pcsampling_output->totalNumPcs > 0 || pcsampling_output->totalSamples > 0 || pcsampling_output->droppedSamples > 0 || pcsampling_output->hardwareBufferFull)) {
+		pcsampling_collect(pcsampling_output);
+	}
 	for (int i = 0; i < 4096; i++) {
 		if (!pcsampling_drain_once()) break;
 	}
@@ -3136,27 +3571,28 @@ static void flush_pcsampling(void) {
 	r = cuptiPCSamplingDisable(&disable);
 	if (r != CUPTI_SUCCESS) record_cupti_failure("cuptiPCSamplingDisable", r);
 	pcsampling_running = 0;
+	if (pcsampling_output != NULL && pcsampling_output->remainingNumPcs > 0) {
+		atomic_fetch_add(&pcsampling_overflows, 1);
+	}
 	pcsampling_collect(pcsampling_output);
 
-	unsigned written = 0;
-	for (unsigned i = 0; i < PCSAMPLE_SLOTS; i++) {
-		struct pc_row *row = &pc_table[i];
-		if (row->name[0] == '\0' || row->samples == 0) continue;
-		char payload[MAX_PAYLOAD];
-		int n = snprintf(payload, sizeof(payload), "{\"kind\":\"pcsample\",\"module_id\":%" PRIu32 ",\"pc_offset\":%" PRIu64 ",\"pc_samples\":%" PRIu64 ",\"pc_function\":\"", row->module_id, row->offset, row->samples);
-		if (n < 0 || (size_t)n >= sizeof(payload)) continue;
-		if ((n = append_escaped(payload, sizeof(payload), n, row->name, "pc sample function")) < 0) continue;
-		if ((size_t)n + 2 >= sizeof(payload)) continue;
-		payload[n++] = '"';
-		payload[n++] = '}';
-		if (queue_pending(KIND_PCSAMPLE, now_ns(), payload, (size_t)n) == 0) written++;
-	}
+	pthread_mutex_lock(&pcsampling_mu);
+	flush_pc_table_locked();
+	unsigned emitted = pcsampling_emitted_rows;
+	unsigned written = pcsampling_written_rows;
+	pthread_mutex_unlock(&pcsampling_mu);
+
+	uint64_t folded = atomic_load(&pcsampling_folded);
+	uint64_t total = atomic_load(&pcsampling_total);
+	uint64_t hw_dropped = atomic_load(&pcsampling_hw_dropped);
+	uint64_t unkeyed = atomic_load(&pcsampling_unkeyed);
+	uint64_t overflows = atomic_load(&pcsampling_overflows);
+	uint64_t dropped = total > folded ? total - folded : 0;
 	char payload[MAX_PAYLOAD];
 	int n = snprintf(payload, sizeof(payload),
-		"{\"kind\":\"pcsampling\",\"pc_period\":%" PRIu32 ",\"pc_hardware_bytes\":%" PRIu64 ",\"pc_distinct\":%u,\"pc_written\":%u,\"pc_folded\":%" PRIu64 ",\"pc_total\":%" PRIu64 ",\"pc_hw_dropped\":%" PRIu64 ",\"pc_unkeyed\":%" PRIu64 ",\"pc_overflows\":%" PRIu64 "}",
-		pcsampling_period, pcsampling_hardware_used, pc_table_used, written,
-		atomic_load(&pcsampling_folded), atomic_load(&pcsampling_total), atomic_load(&pcsampling_hw_dropped),
-		atomic_load(&pcsampling_unkeyed), atomic_load(&pcsampling_overflows));
+		"{\"kind\":\"pcsampling\",\"pc_period\":%" PRIu32 ",\"pc_hardware_bytes\":%" PRIu64 ",\"pc_distinct\":%u,\"pc_written\":%u,\"pc_folded\":%" PRIu64 ",\"pc_total\":%" PRIu64 ",\"pc_dropped\":%" PRIu64 ",\"pc_hw_dropped\":%" PRIu64 ",\"pc_unkeyed\":%" PRIu64 ",\"pc_overflows\":%" PRIu64 "}",
+		pcsampling_period, pcsampling_hardware_used, emitted, written,
+		folded, total, dropped, hw_dropped, unkeyed, overflows);
 	if (n > 0 && (size_t)n < sizeof(payload)) (void)queue_pending(KIND_PCSAMPLE, now_ns(), payload, (size_t)n);
 }
 
@@ -3243,9 +3679,224 @@ static void graph_lifecycle_callback(CUpti_CallbackDomain domain, CUpti_Callback
  if (n>0 && (size_t)n<sizeof(payload)) (void)queue_pending(KIND_API,ts,payload,(size_t)n);
 }
 
+static void sanitize_json_str(char *dst, size_t cap, const char *src) {
+	if (cap == 0) return;
+	size_t j = 0;
+	for (const unsigned char *p = (const unsigned char *)(src ? src : ""); *p && j + 1 < cap; p++) {
+		unsigned char c = *p;
+		if (c == '"' || c == '\\') continue;
+		if (c < 0x20 || c > 0x7e) c = ' ';
+		dst[j++] = (char)c;
+	}
+	dst[j] = '\0';
+}
+
+static const char *hw_trace_result_name(CUptiResult r) {
+	const char *s = NULL;
+	if (fn_get_result_string != NULL && fn_get_result_string(r, &s) == CUPTI_SUCCESS && s != NULL && *s != '\0') {
+		return s;
+	}
+	switch ((int)r) {
+	case 0: return "CUPTI_SUCCESS";
+	case 1: return "CUPTI_ERROR_INVALID_PARAMETER";
+	case 14: return "CUPTI_ERROR_NOT_COMPATIBLE";
+	case 15: return "CUPTI_ERROR_NOT_INITIALIZED";
+	case 27: return "CUPTI_ERROR_NOT_SUPPORTED";
+	default: return "CUPTI_ERROR";
+	}
+}
+
+static void hw_trace_resolve_symbols(void) {
+	*(void **)(&fn_set_attr_v2) = dlsym(RTLD_DEFAULT, "cuptiActivitySetAttribute_v2");
+	*(void **)(&fn_set_attr) = dlsym(RTLD_DEFAULT, "cuptiActivitySetAttribute");
+	*(void **)(&fn_get_attr_v2) = dlsym(RTLD_DEFAULT, "cuptiActivityGetAttribute_v2");
+	*(void **)(&fn_get_attr) = dlsym(RTLD_DEFAULT, "cuptiActivityGetAttribute");
+	*(void **)(&fn_enable_hw_trace) = dlsym(RTLD_DEFAULT, "cuptiActivityEnableHWTrace");
+	*(void **)(&fn_get_result_string) = dlsym(RTLD_DEFAULT, "cuptiGetResultString");
+}
+
+static void hw_trace_try_enable(int is_cu_init_finished) {
+	if (!hw_trace_requested) return;
+	pthread_mutex_lock(&hw_trace_mu);
+	if (is_cu_init_finished) atomic_store(&hw_trace_cu_init_seen, 1);
+	if (atomic_load(&hw_trace_state_fallback_seen)) {
+		atomic_store(&hw_trace_active, 0);
+		pthread_mutex_unlock(&hw_trace_mu);
+		return;
+	}
+	int enable_ok = 0;
+	CUptiResult last_r = (CUptiResult)27;
+	const char *chosen_method = "";
+	if (fn_set_attr_v2 != NULL && range_subscribed) {
+		uint8_t val = 1;
+		size_t sz = sizeof(val);
+		CUptiResult r = fn_set_attr_v2(range_subscriber, CUPTI_ACTIVITY_ATTR_ENABLE_HES, &sz, &val);
+		if (r == CUPTI_SUCCESS) {
+			enable_ok = 1;
+			last_r = r;
+			chosen_method = "attr_v2";
+		} else {
+			last_r = r;
+		}
+	}
+	if (!enable_ok && fn_set_attr != NULL) {
+		uint8_t val = 1;
+		size_t sz = sizeof(val);
+		CUptiResult r = fn_set_attr(CUPTI_ACTIVITY_ATTR_ENABLE_HES, &sz, &val);
+		if (r == CUPTI_SUCCESS) {
+			enable_ok = 1;
+			last_r = r;
+			chosen_method = "attr_v2";
+		} else {
+			last_r = r;
+		}
+	}
+	if (fn_enable_hw_trace != NULL) {
+		CUptiResult r_hw = fn_enable_hw_trace(1);
+		if (r_hw == CUPTI_SUCCESS) {
+			if (!enable_ok) {
+				enable_ok = 1;
+				last_r = r_hw;
+				chosen_method = "enable_hw_trace";
+			}
+		} else if (is_cu_init_finished || !enable_ok) {
+			enable_ok = 0;
+			last_r = r_hw;
+			chosen_method = "enable_hw_trace";
+		}
+	} else if (!enable_ok && fn_set_attr_v2 == NULL && fn_set_attr == NULL) {
+		chosen_method = "";
+		last_r = (CUptiResult)27;
+		sanitize_json_str(hw_trace_enable_error, sizeof(hw_trace_enable_error), "CUPTI_ERROR_NOT_SUPPORTED");
+		sanitize_json_str(hw_trace_fallback_reason, sizeof(hw_trace_fallback_reason),
+			"neither cuptiActivitySetAttribute_v2 nor cuptiActivityEnableHWTrace exported by libcupti.so");
+	}
+	if (chosen_method[0] != '\0') {
+		sanitize_json_str(hw_trace_method, sizeof(hw_trace_method), chosen_method);
+	}
+	if (is_cu_init_finished) {
+		if (enable_ok && fn_get_attr != NULL) {
+			uint8_t read_val = 1;
+			size_t sz = sizeof(read_val);
+			if (fn_get_attr(CUPTI_ACTIVITY_ATTR_ENABLE_HES, &sz, &read_val) == CUPTI_SUCCESS && read_val == 0) {
+				enable_ok = 0;
+				last_r = (CUptiResult)27;
+				sanitize_json_str(hw_trace_enable_error, sizeof(hw_trace_enable_error), "CUPTI_ERROR_NOT_SUPPORTED");
+				sanitize_json_str(hw_trace_fallback_reason, sizeof(hw_trace_fallback_reason),
+					"CUPTI_ACTIVITY_ATTR_ENABLE_HES readback is 0 after cuInit (HES unsupported)");
+			}
+		}
+		if (atomic_load(&hw_trace_state_fallback_seen)) {
+			enable_ok = 0;
+		}
+		if (enable_ok) {
+			atomic_store(&hw_trace_active, 1);
+			atomic_store(&hw_trace_enable_result, 0);
+			hw_trace_enable_error[0] = '\0';
+			hw_trace_fallback_reason[0] = '\0';
+		} else {
+			atomic_store(&hw_trace_active, 0);
+			atomic_store(&hw_trace_enable_result, (int)last_r);
+			const char *rname = hw_trace_result_name(last_r);
+			if (hw_trace_enable_error[0] == '\0') {
+				sanitize_json_str(hw_trace_enable_error, sizeof(hw_trace_enable_error), rname);
+			}
+			if (hw_trace_fallback_reason[0] == '\0') {
+				char raw_reason[256];
+				snprintf(raw_reason, sizeof(raw_reason), "%s: %s (%d)",
+					hw_trace_method[0] != '\0' ? hw_trace_method : "hw_trace", rname, (int)last_r);
+				sanitize_json_str(hw_trace_fallback_reason, sizeof(hw_trace_fallback_reason), raw_reason);
+			}
+		}
+	}
+	pthread_mutex_unlock(&hw_trace_mu);
+}
+
+static void hw_trace_state_callback(CUpti_CallbackId cbid, const void *cbdata) {
+	if (!hw_trace_requested || cbdata == NULL) return;
+	const CUpti_StateData *sd = (const CUpti_StateData *)cbdata;
+	pthread_mutex_lock(&hw_trace_mu);
+	atomic_store(&hw_trace_state_fallback_seen, 1);
+	atomic_store(&hw_trace_active, 0);
+	atomic_store(&hw_trace_enable_result, (int)sd->notification.result);
+	const char *rname = hw_trace_result_name(sd->notification.result);
+	sanitize_json_str(hw_trace_enable_error, sizeof(hw_trace_enable_error), rname);
+	char raw_reason[256];
+	snprintf(raw_reason, sizeof(raw_reason), "CUPTI_CB_DOMAIN_STATE (cbid=%u): %s (%d): %s",
+		(unsigned)cbid, rname, (int)sd->notification.result,
+		sd->notification.message != NULL ? sd->notification.message : "state fallback");
+	sanitize_json_str(hw_trace_fallback_reason, sizeof(hw_trace_fallback_reason), raw_reason);
+	pthread_mutex_unlock(&hw_trace_mu);
+}
+
+static void hw_trace_drain_before_forced_flush(void) {
+	if (!hw_trace_requested || !atomic_load(&hw_trace_active)) return;
+	/* Under HES, CUPTI's background HES worker thread triggers the GPU hardware
+	   HES buffer DMA flush after poll() during a flush request (sem_request).
+	   A single forced flush (cuptiActivityFlushAll(1)) can race that async DMA
+	   and return incomplete kernel records with start=0, end=0. Sleeping before
+	   and between non-forced flushes (cuptiActivityFlushAll(0)) lets the HES
+	   worker thread finish its poll/semaphore cycle and correlate hardware
+	   timestamps into the activity records without prematurely evicting
+	   incomplete activity buffers. */
+	struct timespec initial_wait = {0, 15000000};
+	nanosleep(&initial_wait, NULL);
+	for (int i = 0; i < 3; i++) {
+		(void)cuptiActivityFlushAll(0);
+		struct timespec ts = {0, 5000000};
+		nanosleep(&ts, NULL);
+	}
+	(void)cuptiActivityFlushAll(0);
+}
+
+static void hw_trace_settle_before_finalize(void) {
+	if (!hw_trace_requested) return;
+	pthread_mutex_lock(&hw_trace_mu);
+	if (atomic_load(&hw_trace_state_fallback_seen)) {
+		atomic_store(&hw_trace_active, 0);
+	}
+	int zero_ts = atomic_load(&hw_trace_zero_ts_kernels);
+	if (zero_ts > 0) {
+		atomic_store(&hw_trace_active, 0);
+		if (hw_trace_fallback_reason[0] == '\0') {
+			char raw_reason[256];
+			snprintf(raw_reason, sizeof(raw_reason),
+				"CUPTI emitted %d kernel activity record(s) with zero hardware timestamps (start=0, end=0)", zero_ts);
+			sanitize_json_str(hw_trace_fallback_reason, sizeof(hw_trace_fallback_reason), raw_reason);
+		}
+	}
+	if (!atomic_load(&hw_trace_active) && hw_trace_fallback_reason[0] == '\0') {
+		if (!atomic_load(&hw_trace_cu_init_seen)) {
+			sanitize_json_str(hw_trace_fallback_reason, sizeof(hw_trace_fallback_reason),
+				"CU_INIT_FINISHED callback never fired (CUDA driver not initialized)");
+		} else {
+			sanitize_json_str(hw_trace_fallback_reason, sizeof(hw_trace_fallback_reason),
+				"hardware event system (HES) tracing did not become active");
+		}
+	}
+	pthread_mutex_unlock(&hw_trace_mu);
+}
+
 static void CUPTIAPI range_callback(void *userdata, CUpti_CallbackDomain domain, CUpti_CallbackId cbid, const void *cbdata) {
 	(void)userdata;
-	if (cbdata == NULL || atomic_load(&shutdown_started)) return;
+	if (atomic_load(&shutdown_started)) return;
+	if (sigterm_rechain) rechain_sigterm();
+	if (domain == CUPTI_CB_DOMAIN_STATE) {
+		if (cbdata == NULL) return;
+		atomic_fetch_add(&callback_active, 1);
+		if (!atomic_load(&shutdown_started)) hw_trace_state_callback(cbid, cbdata);
+		atomic_fetch_sub(&callback_active, 1);
+		return;
+	}
+	if (domain == CUPTI_CB_DOMAIN_RESOURCE && cbid == CUPTI_CBID_RESOURCE_CU_INIT_FINISHED) {
+		if (hw_trace_requested) {
+			atomic_fetch_add(&callback_active, 1);
+			if (!atomic_load(&shutdown_started)) hw_trace_try_enable(1);
+			atomic_fetch_sub(&callback_active, 1);
+		}
+		return;
+	}
+	if (cbdata == NULL) return;
 	/* The resource domain passes a different structure than the API domains do,
 	   so the domain is tested before the pointer is interpreted. Reading a
 	   CUpti_ResourceData as a CUpti_CallbackData is not an error the compiler
@@ -3325,6 +3976,7 @@ static void CUPTIAPI range_callback(void *userdata, CUpti_CallbackDomain domain,
 		if (!atomic_load(&gemm_hooked)) gemm_probe();
 		if (data->callbackSite == CUPTI_API_ENTER && gemm_launch_cbid(cbid)) gemm_launch(data->correlationId);
 	}
+	if (pcsampling_requested) pcsampling_callback(domain, cbid, data);
 	if (modules_enabled && track_module_callback(domain, cbid, data)) return;
 	int start;
 	const char *api;
@@ -3391,12 +4043,17 @@ static void CUPTIAPI range_callback(void *userdata, CUpti_CallbackDomain domain,
 			   A start edge is stamped once collection is on, so the range
 			   opens no earlier than the gate. */
 			uint64_t ts = start ? 0 : now_ns();
-			int failures = set_activity_collection(start);
 			uint64_t flush_ns = 0;
+			if (!start && hw_trace_requested) {
+				uint64_t t0 = now_ns();
+				hw_trace_drain_before_forced_flush();
+				flush_ns += now_ns() - t0;
+			}
+			int failures = set_activity_collection(start);
 			if (!start) {
 				uint64_t t0 = now_ns();
 				(void)cuptiActivityFlushAll(0);
-				flush_ns = now_ns() - t0;
+				flush_ns += now_ns() - t0;
 			} else {
 				ts = now_ns();
 			}
@@ -3632,6 +4289,29 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 		}
 	}
 	configure_memory_activity(runtime_version, fn_get_struct_size);
+	/* CUPTI_ACTIVITY_ATTR_ENABLE_HES must be set before enabling any activity
+	   kind by any subscriber (cupti_activity.h). Subscribe and enable HES here
+	   before cuptiActivityEnable(CONCURRENT_KERNEL), then reuse range_subscriber
+	   below for the remaining callback domains. */
+	const char *hw_trace_env = getenv("CUDAPROF_HW_TRACE");
+	hw_trace_requested = hw_trace_env != NULL && strcmp(hw_trace_env, "0") != 0 && strcmp(hw_trace_env, "off") != 0 && strcmp(hw_trace_env, "false") != 0;
+	if (hw_trace_requested) {
+		hw_trace_resolve_symbols();
+		CUptiResult sub = cuptiSubscribe(&range_subscriber, range_callback, NULL);
+		if (sub != CUPTI_SUCCESS) {
+			record_cupti_failure("cuptiSubscribe(hw_trace)", sub);
+			atomic_store(&hw_trace_enable_result, (int)sub);
+			sanitize_json_str(hw_trace_enable_error, sizeof(hw_trace_enable_error), hw_trace_result_name(sub));
+			sanitize_json_str(hw_trace_fallback_reason, sizeof(hw_trace_fallback_reason), "cuptiSubscribe failed for HW trace callbacks");
+		} else {
+			range_subscribed = 1;
+			CUptiResult sr = cuptiEnableDomain(1, range_subscriber, CUPTI_CB_DOMAIN_STATE);
+			if (sr != CUPTI_SUCCESS) record_cupti_failure("cuptiEnableDomain(state)", sr);
+			CUptiResult ir = cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_CU_INIT_FINISHED);
+			if (ir != CUPTI_SUCCESS) record_cupti_failure("cuptiEnableCallback(cuInit finished)", ir);
+			hw_trace_try_enable(0);
+		}
+	}
 	const char *kernel_mode = "concurrent_kernel";
 	result = cuptiActivityEnable(CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL);
 	if (result != CUPTI_SUCCESS) {
@@ -3728,7 +4408,12 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 	   degradation. */
 	const char *api_setting = getenv("CUDAPROF_API_ACTIVITY");
 	int api_requested = !(api_setting != NULL && strcmp(api_setting, "0") == 0);
-	if (api_requested) {
+	api_records_enabled = api_requested;
+	/* CUPTI's HES hardware trace decoder correlates hardware event buffer
+	   entries with driver/runtime launch activity to populate kernel records.
+	   Keep RUNTIME and DRIVER activity enabled inside CUPTI when hw_trace is
+	   requested while suppressing KIND_API journal records when !api_requested. */
+	if (api_requested || hw_trace_requested) {
 		result = cuptiActivityEnable(CUPTI_ACTIVITY_KIND_RUNTIME);
 		if (result != CUPTI_SUCCESS) {
 			record_cupti_failure("cuptiActivityEnable(RUNTIME)", result);
@@ -3745,7 +4430,7 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 	// "untyped or out-of-order activity" -- a complaint about the next record,
 	// naming neither this buffer nor the field that overflowed it.
 	char capability[CUDAPROF_CAPABILITY_BUFFER];
-	if (api_requested) {
+	if (api_requested || hw_trace_requested) {
 		result = cuptiActivityEnable(CUPTI_ACTIVITY_KIND_DRIVER);
 		if (result != CUPTI_SUCCESS) {
 			record_cupti_failure("cuptiActivityEnable(DRIVER)", result);
@@ -3802,6 +4487,12 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 	if (period >= 5 && period <= 31) pcsampling_period = (uint32_t)period;
 	pcsampling_hardware_bytes = env_bytes("CUDAPROF_PCSAMPLING_HARDWARE_BYTES", pcsampling_hardware_bytes);
 	pcsampling_scratch_bytes = env_bytes("CUDAPROF_PCSAMPLING_SCRATCH_BYTES", pcsampling_scratch_bytes);
+	uint64_t pcs_limit = env_bytes("CUDAPROF_PCSAMPLING_PCS", pcsampling_pcs);
+	if (pcs_limit >= 1 && pcs_limit <= (1ull << 20)) pcsampling_pcs = (size_t)pcs_limit;
+	uint64_t table_slots = env_bytes("CUDAPROF_PCSAMPLING_TABLE_SLOTS", PCSAMPLE_SLOTS);
+	if (table_slots >= 1 && table_slots <= PCSAMPLE_SLOTS) pc_table_limit = (unsigned)table_slots;
+	const char *no_flush_env = getenv("CUDAPROF_PCSAMPLING_NO_FLUSH");
+	pcsampling_no_flush = no_flush_env != NULL && strcmp(no_flush_env, "1") == 0;
 	/* cuBLASLt calls: gated for the same reason as modules, and not free --
 	   the library formats a line per call. */
 	const char *gemms_env = getenv("CUDAPROF_GEMMS");
@@ -3814,8 +4505,8 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 	unsigned crash_requested = crash_depth;
 	const char *dependency_env = getenv("CUDAPROF_DEPENDENCIES");
 	dependency_requested = dependency_env != NULL && strcmp(dependency_env, "1") == 0;
-	if (range_requested || stop_requested || modules_enabled || pcsampling_requested || crash_depth > 0 || gemms_requested || graph_lifecycle_requested || dependency_requested || memory_policy_requested) {
-		CUptiResult sub = cuptiSubscribe(&range_subscriber, range_callback, NULL);
+	if (range_requested || stop_requested || modules_enabled || pcsampling_requested || crash_depth > 0 || gemms_requested || graph_lifecycle_requested || dependency_requested || memory_policy_requested || sigterm_rechain || hw_trace_requested) {
+		CUptiResult sub = range_subscribed ? CUPTI_SUCCESS : cuptiSubscribe(&range_subscriber, range_callback, NULL);
 		if (sub != CUPTI_SUCCESS) {
 			record_cupti_failure("cuptiSubscribe(profiler API)", sub);
 			if (range_requested) range_gated = RANGE_UNAVAILABLE;
@@ -3824,8 +4515,18 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 			pcsampling_requested = 0;
 			crash_depth = 0;
 			gemms_requested = 0;
+			if (hw_trace_requested) {
+				atomic_store(&hw_trace_enable_result, (int)sub);
+				sanitize_json_str(hw_trace_enable_error, sizeof(hw_trace_enable_error), hw_trace_result_name(sub));
+				sanitize_json_str(hw_trace_fallback_reason, sizeof(hw_trace_fallback_reason), "cuptiSubscribe failed for HW trace callbacks");
+			}
 		} else {
 			range_subscribed = 1;
+			if (sigterm_rechain) {
+				(void)cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_CONTEXT_CREATED);
+				(void)cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel);
+				(void)cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000);
+			}
 			if (memory_policy_requested) enable_memory_policy(range_subscriber);
 			if (dependency_requested) {
 				CUptiResult dr = cuptiEnableDomain(1, range_subscriber, CUPTI_CB_DOMAIN_DRIVER_API);
@@ -3883,6 +4584,36 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 				if (cr != CUPTI_SUCCESS) {
 					record_cupti_failure("cuptiEnableCallback(context created)", cr);
 					pcsampling_requested = 0;
+				} else {
+					static const struct { CUpti_CallbackDomain domain; CUpti_CallbackId cbid; } pcsampling_trace[] = {
+						{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuCtxCreate},
+						{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuCtxCreate_v2},
+						{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuCtxCreate_v3},
+						{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuCtxSetCurrent},
+						{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuCtxPushCurrent},
+						{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuCtxPushCurrent_v2},
+						{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuDevicePrimaryCtxRetain},
+						{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel},
+						{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel_ptsz},
+						{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx},
+						{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx_ptsz},
+						{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel},
+						{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel_ptsz},
+						{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphLaunch},
+						{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphLaunch_ptsz},
+						{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000},
+						{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_ptsz_v7000},
+						{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchCooperativeKernel_v9000},
+						{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchCooperativeKernel_ptsz_v9000},
+						{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_v11060},
+						{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_ptsz_v11060},
+						{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphLaunch_v10000},
+						{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphLaunch_ptsz_v10000},
+					};
+					for (size_t i = 0; i < sizeof(pcsampling_trace) / sizeof(pcsampling_trace[0]); i++) {
+						CUptiResult r = cuptiEnableCallback(1, range_subscriber, pcsampling_trace[i].domain, pcsampling_trace[i].cbid);
+						if (r != CUPTI_SUCCESS) record_cupti_failure("cuptiEnableCallback(pc sampling retry)", r);
+					}
 				}
 			}
 			if (modules_enabled) {
@@ -3982,7 +4713,7 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 			if (range_requested) range_gated = opens_armed > 0 && closes_armed > 0 ? RANGE_GATED : RANGE_UNAVAILABLE;
 			if (stop_requested) finalize_mode = closes_armed > 0 ? FINALIZE_PROFILER_STOP : FINALIZE_UNAVAILABLE;
 			if (range_gated == RANGE_GATED) (void)set_activity_collection(0);
-			else if (finalize_mode != FINALIZE_PROFILER_STOP && !modules_enabled && crash_depth == 0 && !gemms_requested && !graph_lifecycle_enabled && !dependency_enabled && !memory_policy_enabled) {
+			else if (finalize_mode != FINALIZE_PROFILER_STOP && !modules_enabled && !pcsampling_requested && crash_depth == 0 && !gemms_requested && !graph_lifecycle_enabled && !dependency_enabled && !memory_policy_enabled && !sigterm_rechain && !hw_trace_requested) {
 				(void)cuptiUnsubscribe(range_subscriber);
 				range_subscribed = 0;
 			}
@@ -4028,7 +4759,7 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 			if (n > 0 && (size_t)n < sizeof(failure)) (void)write_record(KIND_FAILURE, now_ns(), failure, (size_t)n);
 		}
 	}
-	int capability_len = snprintf(capability, sizeof(capability), "{\"kind\":\"capability\",\"activity\":true,\"api_records\":%s,\"driver_api\":%s,\"runtime_api\":%s,\"external_correlation\":true,\"nvtx_markers\":%s,\"capture_range\":\"%s\",\"compile_cupti\":%d,\"runtime_cupti\":%u,%s\"layout_check\":\"%s\",\"kernel_mode\":\"%s\",\"kernel_layout\":\"%s\",\"memcpy_layout\":\"Memcpy6\",\"memsets\":%s,\"memsets_requested\":%s,\"overheads\":%s,\"graph_traces\":%s,\"graph_trace_mode\":\"%s\",\"graph_lifecycle\":\"%s\",\"graph_lifecycle_coverage\":\"driver_partial\",\"graph_runtime_replay\":%s,\"synchronization\":%s,\"clocks_unified\":%s,\"cupti_clock\":\"%s\",\"device_active_note\":true,\"sigterm_finalize\":%s,\"finalize\":\"%s\",\"flush_interval_ms\":%ld,\"atfork_guard\":%s,\"drain_batch\":%d,\"queue_capacity\":%d,\"admit_wait_nanos\":%ld,\"host_sample\":\"%s\",\"host_sample_hz\":%d,\"host_sample_root\":\"%s\",\"host_sample_root_override\":%s,\"clock_ticks_per_second\":%ld,\"modules\":\"%s\",\"pc_sampling\":\"%s\",\"pc_sampling_period\":%u,\"crash_trace\":\"%s\",\"crash_trace_depth\":%u,\"gemms\":\"%s\",\"library\":\"%s\"}", api_requested ? "true" : "false", driver_enabled ? "true" : "false", runtime_enabled ? "true" : "false", marker_enabled ? "true" : "false", range_gated == RANGE_GATED ? "cudaProfilerApi" : range_gated == RANGE_UNAVAILABLE ? "requested_unavailable" : "none", CUPTI_API_VERSION, runtime_version, agent_revision_field, layout_check, kernel_mode, CUDAPROF_KERNEL_LAYOUT, memset_enabled ? "true" : "false", memset_requested ? "true" : "false", overhead_enabled ? "true" : "false", graph_trace_enabled ? "true" : "false", graph_trace_mode, graph_lifecycle_enabled ? "collected" : graph_lifecycle_requested ? "requested_unavailable" : "off", graph_runtime_replay_enabled == 3 ? "true" : "false", sync_enabled ? "true" : "false", clock_state == AGENT_CLOCK_UNIFIED ? "true" : "false", clock_state == AGENT_CLOCK_UNIFIED ? "monotonic" : clock_state == AGENT_CLOCK_REFUSED ? "platform_default_callback_refused" : "platform_default_callback_unsupported", sigterm_installed ? "true" : "false", finalize_mode == FINALIZE_PROFILER_STOP ? "profiler-stop" : finalize_mode == FINALIZE_EXIT_GROUP ? "exit-group" : finalize_mode == FINALIZE_UNAVAILABLE ? "requested_unavailable" : "exit", flush_interval_ms, atfork_guard ? "true" : "false", DRAIN_BATCH, PENDING_RECORDS, (long)ADMIT_WAIT_NANOS, host_sample_disposition, host_sample_hz, host_sample_root, host_sample_root_override ? "true" : "false", host_sample_clk_tck, modules_enabled ? "collected" : modules_requested ? "requested_unavailable" : "off", pcsampling_requested ? "requested" : pcsampling_requested_at_start ? "requested_unavailable" : "off", pcsampling_period, crash_depth > 0 ? "armed" : crash_requested > 0 ? "requested_unavailable" : "off", crash_depth, gemms_requested ? "requested" : gemms_requested_at_start ? "requested_unavailable" : "off", cupti_library_path());
+	int capability_len = snprintf(capability, sizeof(capability), "{\"kind\":\"capability\",\"activity\":true,\"api_records\":%s,\"driver_api\":%s,\"runtime_api\":%s,\"external_correlation\":true,\"nvtx_markers\":%s,\"capture_range\":\"%s\",\"compile_cupti\":%d,\"runtime_cupti\":%u,%s\"layout_check\":\"%s\",\"kernel_mode\":\"%s\",\"kernel_layout\":\"%s\",\"memcpy_layout\":\"Memcpy6\",\"memsets\":%s,\"memsets_requested\":%s,\"overheads\":%s,\"graph_traces\":%s,\"graph_trace_mode\":\"%s\",\"graph_lifecycle\":\"%s\",\"graph_lifecycle_coverage\":\"driver_partial\",\"graph_runtime_replay\":%s,\"synchronization\":%s,\"clocks_unified\":%s,\"cupti_clock\":\"%s\",\"device_active_note\":true,\"sigterm_finalize\":%s,\"finalize\":\"%s\",\"flush_interval_ms\":%ld,\"atfork_guard\":%s,\"drain_batch\":%d,\"queue_capacity\":%d,\"admit_wait_nanos\":%ld,\"host_sample\":\"%s\",\"host_sample_hz\":%d,\"host_sample_root\":\"%s\",\"host_sample_root_override\":%s,\"clock_ticks_per_second\":%ld,\"modules\":\"%s\",\"pc_sampling\":\"%s\",\"pc_sampling_period\":%u,\"crash_trace\":\"%s\",\"crash_trace_depth\":%u,\"gemms\":\"%s\",\"hw_trace_requested\":%s,\"library\":\"%s\"}", api_records_enabled ? "true" : "false", (api_records_enabled && driver_enabled) ? "true" : "false", (api_records_enabled && runtime_enabled) ? "true" : "false", marker_enabled ? "true" : "false", range_gated == RANGE_GATED ? "cudaProfilerApi" : range_gated == RANGE_UNAVAILABLE ? "requested_unavailable" : "none", CUPTI_API_VERSION, runtime_version, agent_revision_field, layout_check, kernel_mode, CUDAPROF_KERNEL_LAYOUT, memset_enabled ? "true" : "false", memset_requested ? "true" : "false", overhead_enabled ? "true" : "false", graph_trace_enabled ? "true" : "false", graph_trace_mode, graph_lifecycle_enabled ? "collected" : graph_lifecycle_requested ? "requested_unavailable" : "off", graph_runtime_replay_enabled == 3 ? "true" : "false", sync_enabled ? "true" : "false", clock_state == AGENT_CLOCK_UNIFIED ? "true" : "false", clock_state == AGENT_CLOCK_UNIFIED ? "monotonic" : clock_state == AGENT_CLOCK_REFUSED ? "platform_default_callback_refused" : "platform_default_callback_unsupported", sigterm_installed ? "true" : "false", finalize_mode == FINALIZE_PROFILER_STOP ? "profiler-stop" : finalize_mode == FINALIZE_EXIT_GROUP ? "exit-group" : finalize_mode == FINALIZE_UNAVAILABLE ? "requested_unavailable" : "exit", flush_interval_ms, atfork_guard ? "true" : "false", DRAIN_BATCH, PENDING_RECORDS, (long)ADMIT_WAIT_NANOS, host_sample_disposition, host_sample_hz, host_sample_root, host_sample_root_override ? "true" : "false", host_sample_clk_tck, modules_enabled ? "collected" : modules_requested ? "requested_unavailable" : "off", pcsampling_requested ? "requested" : pcsampling_requested_at_start ? "requested_unavailable" : "off", pcsampling_period, crash_depth > 0 ? "armed" : crash_requested > 0 ? "requested_unavailable" : "off", crash_depth, gemms_requested ? "requested" : gemms_requested_at_start ? "requested_unavailable" : "off", hw_trace_requested ? "true" : "false", cupti_library_path());
 	(void)write_record(KIND_BOOTSTRAP, now_ns(), bootstrap, strlen(bootstrap));
 	capability_len = append_memory_capability(capability, sizeof(capability), capability_len);
 	capability_len = append_dependency_capability(capability, sizeof(capability), capability_len);
@@ -4088,6 +4819,7 @@ static void cudaprof_cupti_finalize(const char *trigger, int in_range_callback) 
 	stop_pcsampling_worker();
 	int flush_error = 0;
 	if (callback_registered && (concurrent_enabled || legacy_enabled || memcpy_enabled || memset_enabled || overhead_enabled || graph_trace_enabled || sync_enabled || external_enabled || marker_enabled || runtime_enabled || driver_enabled)) {
+		hw_trace_drain_before_forced_flush();
 		if (cuptiActivityFlushAll(1) != CUPTI_SUCCESS) flush_error = 1;
 		/* A gated run whose range is still open is disabled here exactly as an
 		   ungated one is; a gated run already closed disables nothing, which
@@ -4113,19 +4845,37 @@ static void cudaprof_cupti_finalize(const char *trigger, int in_range_callback) 
 	atomic_store(&shutdown_started, 1);
 	for (int i = 0; i < 1000 && (atomic_load(&callback_active) != 0 || buffers_in_use()); i++) { struct timespec ts = {0, 1000000}; nanosleep(&ts, NULL); }
 	if (atomic_load(&callback_active) != 0 || buffers_in_use()) flush_error = 1;
+	stop_host_sampler();
+	/* Before callbacks_closed is set and before the ring is closed: the folded
+	   PC table can hold up to PCSAMPLE_SLOTS (65536) rows while PENDING_RECORDS
+	   is 2048, so queue_pending must still be allowed to wait on
+	   pending_space_cond while drain_worker empties batches to disk. Setting
+	   callbacks_closed first abandons the backpressure wait in queue_pending and
+	   drops every row past PENDING_RECORDS with queue_capacity_dropped. */
+	flush_pcsampling();
 	atomic_store(&callbacks_closed, 1);
 	for (int i = 0; i < 1000 && (atomic_load(&callback_active) != 0 || buffers_in_use()); i++) { struct timespec ts = {0, 1000000}; nanosleep(&ts, NULL); }
 	if (atomic_load(&callback_active) != 0 || buffers_in_use()) flush_error = 1;
 	if (flush_error) atomic_store(&producer_failed, 1);
-	stop_host_sampler();
-	/* Before the ring is closed: the folded table is written as ordinary
-	   records and needs the drain to still be taking them. */
-	flush_pcsampling();
 	pthread_mutex_lock(&pending_mu); worker_stop = 1; pthread_cond_signal(&pending_cond); pthread_cond_broadcast(&pending_space_cond); pthread_mutex_unlock(&pending_mu);
 	if (pthread_join(worker, NULL) != 0) atomic_store(&producer_failed, 1);
+	hw_trace_settle_before_finalize();
+	char hw_trace_json[768];
+	hw_trace_json[0] = '\0';
+	if (hw_trace_requested) {
+		pthread_mutex_lock(&hw_trace_mu);
+		(void)snprintf(hw_trace_json, sizeof(hw_trace_json),
+			",\"hw_trace\":{\"requested\":true,\"active\":%s,\"method\":\"%s\",\"enable_result\":%d,\"enable_error\":\"%s\",\"fallback_reason\":\"%s\"}",
+			atomic_load(&hw_trace_active) ? "true" : "false",
+			hw_trace_method,
+			atomic_load(&hw_trace_enable_result),
+			hw_trace_enable_error,
+			hw_trace_fallback_reason);
+		pthread_mutex_unlock(&hw_trace_mu);
+	}
 	char payload[MAX_PAYLOAD];
 	const char *state = atomic_load(&producer_failed) ? "producer_failure" : (atomic_load(&activity_count) ? "collected" : "initialized_no_activity");
-	int n = snprintf(payload, sizeof(payload), "{\"state\":\"%s\",\"trigger\":\"%s\",\"activity\":%" PRIu64 ",\"dropped\":%" PRIu64 ",\"native_dropped\":%" PRIu64 ",\"queue_dropped\":%" PRIu64 ",\"queue_oversize_dropped\":%" PRIu64 ",\"queue_contention_dropped\":%" PRIu64 ",\"queue_capacity_dropped\":%" PRIu64 ",\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"backpressure_waits\":%" PRIu64 ",\"backpressure_nanos\":%" PRIu64 ",\"backpressure_max_nanos\":%" PRIu64 ",\"drain_batches\":%" PRIu64 ",\"drain_max_batch\":%" PRIu64 ",\"drain_write_nanos\":%" PRIu64 ",\"drain_write_max_nanos\":%" PRIu64 ",\"callbacks\":%" PRIu64 ",\"callback_nanos\":%" PRIu64 ",\"callback_max_nanos\":%" PRIu64 ",\"by_kind\":{\"activity\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"api\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"external\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"failure\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"host\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"module\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"pcsample\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"gemm\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "}},\"modules_written\":%u,\"modules_omitted\":%u,\"module_bytes\":%" PRIu64 ",\"module_seen_max\":%u,\"modules_unchecked\":%u,\"host_samples\":%" PRIu64 ",\"host_sample_records\":%" PRIu64 ",\"gemm_calls\":%" PRIu64 ",\"gemm_launches\":%" PRIu64 ",\"gemm_oversize\":%" PRIu64 ",\"gemm_library\":\"%s\"}", state, finalize_trigger, atomic_load(&activity_count), atomic_load(&dropped_count), atomic_load(&native_dropped_count), atomic_load(&queue_dropped_count), atomic_load(&queue_oversize_dropped), atomic_load(&queue_contention_dropped), atomic_load(&queue_capacity_dropped), atomic_load(&offered_count), atomic_load(&drain_records), atomic_load(&queue_backpressure_waits), atomic_load(&queue_backpressure_nanos), atomic_load(&queue_backpressure_max_nanos), atomic_load(&drain_batches), atomic_load(&drain_max_batch), atomic_load(&drain_write_nanos), atomic_load(&drain_write_max_nanos), atomic_load(&callback_count), atomic_load(&callback_total_nanos), atomic_load(&callback_max_nanos),
+	int n = snprintf(payload, sizeof(payload), "{\"state\":\"%s\",\"trigger\":\"%s\",\"activity\":%" PRIu64 ",\"dropped\":%" PRIu64 ",\"native_dropped\":%" PRIu64 ",\"queue_dropped\":%" PRIu64 ",\"queue_oversize_dropped\":%" PRIu64 ",\"queue_contention_dropped\":%" PRIu64 ",\"queue_capacity_dropped\":%" PRIu64 ",\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"backpressure_waits\":%" PRIu64 ",\"backpressure_nanos\":%" PRIu64 ",\"backpressure_max_nanos\":%" PRIu64 ",\"drain_batches\":%" PRIu64 ",\"drain_max_batch\":%" PRIu64 ",\"drain_write_nanos\":%" PRIu64 ",\"drain_write_max_nanos\":%" PRIu64 ",\"callbacks\":%" PRIu64 ",\"callback_nanos\":%" PRIu64 ",\"callback_max_nanos\":%" PRIu64 ",\"by_kind\":{\"activity\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"api\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"external\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"failure\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"host\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"module\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"pcsample\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"gemm\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "}},\"modules_written\":%u,\"modules_omitted\":%u,\"module_bytes\":%" PRIu64 ",\"module_seen_max\":%u,\"modules_unchecked\":%u,\"host_samples\":%" PRIu64 ",\"host_sample_records\":%" PRIu64 ",\"gemm_calls\":%" PRIu64 ",\"gemm_launches\":%" PRIu64 ",\"gemm_oversize\":%" PRIu64 ",\"gemm_library\":\"%s\"%s}", state, finalize_trigger, atomic_load(&activity_count), atomic_load(&dropped_count), atomic_load(&native_dropped_count), atomic_load(&queue_dropped_count), atomic_load(&queue_oversize_dropped), atomic_load(&queue_contention_dropped), atomic_load(&queue_capacity_dropped), atomic_load(&offered_count), atomic_load(&drain_records), atomic_load(&queue_backpressure_waits), atomic_load(&queue_backpressure_nanos), atomic_load(&queue_backpressure_max_nanos), atomic_load(&drain_batches), atomic_load(&drain_max_batch), atomic_load(&drain_write_nanos), atomic_load(&drain_write_max_nanos), atomic_load(&callback_count), atomic_load(&callback_total_nanos), atomic_load(&callback_max_nanos),
 		atomic_load(&offered_by_kind[KIND_ACTIVITY]), atomic_load(&retained_by_kind[KIND_ACTIVITY]), atomic_load(&dropped_by_kind[KIND_ACTIVITY]),
 		atomic_load(&offered_by_kind[KIND_API]), atomic_load(&retained_by_kind[KIND_API]), atomic_load(&dropped_by_kind[KIND_API]),
 		atomic_load(&offered_by_kind[KIND_EXTERNAL]), atomic_load(&retained_by_kind[KIND_EXTERNAL]), atomic_load(&dropped_by_kind[KIND_EXTERNAL]),
@@ -4136,7 +4886,7 @@ static void cudaprof_cupti_finalize(const char *trigger, int in_range_callback) 
 		atomic_load(&offered_by_kind[KIND_GEMM]), atomic_load(&retained_by_kind[KIND_GEMM]), atomic_load(&dropped_by_kind[KIND_GEMM]),
 		module_seq - module_omitted, module_omitted, module_total_bytes, (unsigned)MODULE_SEEN_MAX, module_unchecked,
 		atomic_load(&host_samples_taken), atomic_load(&host_sample_records),
-		atomic_load(&gemm_calls), atomic_load(&gemm_launches), atomic_load(&gemm_oversize), gemm_library);
+		atomic_load(&gemm_calls), atomic_load(&gemm_launches), atomic_load(&gemm_oversize), gemm_library, hw_trace_json);
 	if (n < 0 || (size_t)n >= sizeof(payload) || write_record(KIND_FINALIZED, now_ns(), payload, (size_t)n) != 0) atomic_store(&producer_failed, 1);
 	if (fsync(journal_fd) != 0) atomic_store(&producer_failed, 1);
 	if (close(journal_fd) != 0) atomic_store(&producer_failed, 1);
@@ -4187,6 +4937,10 @@ int cudaprof_finalize(void) {
    collecting is what its journal says, not this. */
 __attribute__((visibility("default"))) int InitializeInjection(void);
 int InitializeInjection(void) {
+	rechain_sigterm();
+	if (hw_trace_requested && !atomic_load(&hw_trace_cu_init_seen)) {
+		hw_trace_try_enable(1);
+	}
 	return 1;
 }
 

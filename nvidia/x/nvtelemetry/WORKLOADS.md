@@ -17,11 +17,29 @@ work from a metric's name.
 | --- | --- | --- | --- | --- |
 | Triton | `25.06` | `ReadServingExposition` | Requests, failed requests, uncached inference items, uncached batch executions, response-cache lookups, cumulative durations, pending requests, first-response histogram | Source-derived protocol controls pass; pinned server capture pending |
 | vLLM | `0.8.5` | `ReadServingExposition` | Legacy `engine/metrics.py` prefill/generation counters, finish-reason labels, scheduler gauges, KV-cache fractions and latency/token histograms | Source-derived protocol controls pass; pinned engine capture pending; V1-specific and later-version mappings pending |
-| Ray | `2.44.0` | `ReadServingExposition` | Logical resource assignment, tasks/actors by state and selected reporter node-GPU gauges | Source-derived protocol controls pass; pinned cluster capture pending |
+| Ray | `2.44.0` | `ReadServingExposition` | Logical resource assignment, tasks/actors by state and selected reporter node-GPU gauges; GPU memory in integer MiB | Source-derived protocol controls pass; pinned cluster capture pending |
+| SGLang | `0.5.21` | `ReadServingExposition` | Aggregate request/token counters, scheduler and KV-cache gauges, request/queue/token histograms, disaggregated queue and KV transfer, plus documented host-cache capacity/eviction families; source labels retained | Pinned source-derived constructed controls pass; authentic producer capture pending; no per-request identity or independent outcomes |
+| Dynamo | `1.5.1` | `ReadServingExposition` | Runtime worker and frontend request, cancellation/rejection, token, latency, routing/backpressure, KV-cache event, and per-worker aggregate families; runtime labels retained | Pinned source-derived constructed controls pass; authentic scrape and exact image/build identity pending; not an authenticated SGLang 0.5.21 image pairing |
 | MLflow | `2.22.0` | `ReadMLflowHistory` | Native metric-history response, user-defined scalar values, Unix milliseconds, explicit steps and pagination | Native offline file-store SDK/serializer capture and public reader-to-step-report replay pass; endpoint capture pending |
 | W&B | `0.19.11` | `ReadWandBHistory` | Native history JSONL numeric scalars, `_timestamp` seconds and `_step`; media/nested values remain raw | Source-derived protocol controls pass; pinned native history export pending |
 | ClearML | `1.18.0/api-2.9` | `ReadClearMLScalars` | `events.get_task_events` response data or successful HTTP envelope; `training_stats_scalar`, variant, iteration, task, Unix milliseconds and scroll token | Source-derived protocol controls pass; pinned task export pending; scalar-histogram endpoint intentionally unsupported because its schema is opaque |
-| PyTorch | `2.7.0` | `ReadPyTorchAnnotations` | Native Chrome-trace complete CPU `user_annotation` intervals; exact names, PID/TID and args retained | Source-derived protocol controls pass; pinned profiler export pending; a bounded profile is not a continuous metric stream |
+| PyTorch | `2.7.0` | `ReadPyTorchAnnotations` | Chrome-trace complete CPU `user_annotation` intervals; exact names, PID/TID and args retained | Historical source-derived protocol controls; authentic 2.7 profiler export pending |
+| PyTorch | `2.10.0`, selected CPU subset | `ReadPyTorchAnnotations` | Complete CPU annotations from the selected eager and Inductor exports; repeated names, raw numeric spelling, PID/TID and args retained | Actual local CPU exports replay through the reader and imported CPU summary; native IDs, compiler membership, training and HTTP qualification remain open |
+
+The 2.10.0 profile requires `schemaVersion: 1`, a present empty
+`deviceProperties` array, and only `user_annotation`, `cpu_op`, `Trace` or
+uncategorized events. This checks a caller-selected version contract; it does
+not authenticate the producer or prove a complete population with no native work.
+The historical 2.7.0 schema, device and raw GPU/flow behavior is unchanged.
+The selected 2.10.0 profile is offline only; `FetchWorkload` still admits only
+2.7.0 PyTorch downloads. A bounded annotation profile is not a continuous stream.
+
+Both profiles retain timestamp and duration spelling and convert event
+microseconds exactly to integer nanoseconds. Chrome display formatting and the
+raw base-time header do not establish an absolute clock mapping. The genuine
+2.10.0 fixtures are siblings of `testdata/workload`, not replacements for its
+constructed 2.7.0 fixture; their provenance and remaining limits are recorded in
+`testdata/workload/PROVENANCE.md`.
 
 Unknown provider/version combinations are errors. Unmapped Prometheus metric
 names are reported in `UnmappedNames` and preserved in `Raw`. Summaries,
@@ -59,6 +77,67 @@ cache hits, successful requests, uncached inference items and uncached batch
 executions remain separate denominators. KV-cache fractions are not total device
 memory. Ray logical GPU assignment is not GPU activity. No goodput or
 tokens-per-joule policy is inferred by these readers.
+
+Ray 2.44.0 `ray_node_gram_used` and `ray_node_gram_available` have unit `MiB`.
+The pinned `reporter_agent.py` floors NVML byte counts to integer MiB
+(`int(bytes) // MB` with `MB = 1024 * 1024`) and records the used value and the
+difference of floored total and used unchanged. Its `Gauge` declarations say
+`bytes`, and the exported HELP text ("Total GPU RAM usage on a ray node") names
+no unit; the emitted values govern. Earlier readers labelled these same values
+`bytes`; that label was wrong. Values are not multiplied back into bytes: used
+memory was floored, and available memory, a difference of two floored values,
+can exceed the floored free memory by 1 MiB. Raw bytes, hashes, numeric
+spelling and the retained fixtures are unchanged, and a result typed by an
+earlier reader is corrected by rereading its `Raw`. This is a source-conformance
+correction; no Ray process was run and authentic capture remains pending.
+
+SGLang `num_requests_total` counts requests processed; it is not a successful
+request count. Its abort, retraction, retry, transfer-failure, queue, cache and
+KV-transfer families remain distinct. The source does not give every usage or
+ratio gauge a common numeric scale, so unspecified units stay `unknown`.
+Pinned SGLang and Dynamo source dimensions are checked on the resolved family for every
+`_bucket`, `_sum`, and `_count` sample while each output point retains the
+producer's original sample name and raw scrape bytes. SGLang streaming
+request/token counters and TTFT/E2E histograms require `is_streaming=true|false`;
+per-stage latency requires `stage`; realtime and effective-token counters
+require their source-defined `mode` values; graph-memory gauges require a
+`phase` label. Dynamo migration metrics require `migration_type` and duration
+histograms also require `outcome`; router overlap metrics require
+`worker_type=prefill`; tokenizer cached/uncached token counters require `model`.
+
+Dynamo v1.5.1's three engine gauges are sourced from
+`components/src/dynamo/common/utils/prometheus.py` at commit
+`2093662a4d4e5fd318732935213dde08dc7be818` (retained snapshot SHA256
+`44965a5ff37346c2e6456f87c7f3a454ef0148e1777fbf44fb38f4afb530851c`) and
+`lib/runtime/src/metrics/prometheus_names.rs` at that commit (snapshot SHA256
+`f1ffbad29088e6512add04208364db766b67dee0635747795c9450e2f3fefdef`). The
+cache-usage and total-block gauges require the hierarchy labels
+`dynamo_namespace`, `dynamo_component`, and `dynamo_endpoint`, plus `model` and
+`dp_rank`; model-load time requires the hierarchy labels and `model`. The
+Python source's `component` label is the same `dynamo_component` hierarchy
+label, not a separate `component` dimension. Cache usage remains a fraction
+from 0 through 1.
+
+Dynamo worker cancellation counts cancellation signals received, not proven
+engine aborts. `dynamo_component_gpu_cache_usage_percent` is documented on a
+0.0–1.0 scale and is kept as a fraction (`1`); it is not multiplied by 100.
+Worker `dynamo_component_*` metrics require runtime hierarchy labels; frontend
+worker gauges use `worker_id`, `dp_rank`, and `worker_type` without those
+hierarchy labels. Request-populated time series may be absent until a matching
+request is observed; absence remains distinct from a measured zero. The SGLang
+v0.5.21 and Dynamo v1.5.1 pins are independent source contracts. The Dynamo
+v1.5.1 image template takes a runtime image/tag as input and does not pin the
+SGLang engine version. NIXL is a separate telemetry source; these metrics do
+not establish transfer-event completeness or silent-buffer-loss detection.
+Aggregates do not expand into the request/attempt records accepted by
+`ServingContext`.
+Neither pinned source exposes a universal request/attempt/batch join key in
+these aggregate families. SGLang exposes request counters and sequence/token
+aggregates but no general batch identity; Dynamo's route and worker metrics are
+labelled aggregate populations. `ServingContext` can carry independently
+supplied attempts and outcomes, but those records must come from the consumer's
+own event log. This reader does not synthesize them, infer a successful output
+from `requests_total`, or allocate shared GPU work to requests.
 
 `InspectTrainingSteps` reports observed steps, gaps per rank and missing expected
 ranks per observed step. Unknown rank remains unknown. Concurrent runs and
@@ -168,3 +247,37 @@ scroll contract. It requires a fresh task-specific POST body and bounds raw
 bytes, raw events and pages independently of scalar filtering. Original page
 bytes, hashes and integer request values are retained; contradictory totals
 and repeated pages are refused.
+
+### Additional vLLM 0.8.5 V1 contract
+
+Set `WorkloadSource.Engine` to exactly `v1` with provider `vllm` and version
+`0.8.5`. Omitted Engine retains the historical legacy mapping and JSON/series
+identity. A mapped legacy sample carrying an `engine` label is ambiguous and
+requires the explicit selector. Other nonempty selectors/provider/version
+combinations refuse before HTTP transport. Engine names are case sensitive.
+
+This additional contract follows official vLLM tag `v0.8.5`, commit
+`ba41cc90e8ef7f236347b2f1599eec2cbb9e1f0d`, `vllm/v1/metrics/loggers.py`,
+`stats.py` and `vllm/v1/engine/__init__.py`. It selects 15 families: prompt and
+generation token counters; finished-request counters by stop, length or abort;
+running/waiting request gauges; GPU KV-cache fraction; and histograms for first
+token, output token, end-to-end request, prompt tokens, generation tokens,
+queue time, inference time, prefill time and decode time. Every selected series
+requires nonempty `model_name` and a canonical nonnegative decimal `engine`
+index. Finish reason is required only on the finished-request counter; `le` is
+allowed only on histogram buckets. Other selected-family labels refuse.
+
+Engine index remains part of series hashes through reader, window and OTLP.
+OTLP adds `nvtelemetry.workload.engine_contract="v1"`. Durations describe
+aggregate producer intervals, including the producer's preemption intervals;
+they do not identify individual requests or GPU execution. An abort remains a
+separate finish reason and is not accepted-output success. KV usage is a
+fraction, where 1 means 100 percent, without a byte conversion.
+
+The `.prom.control` fixture is a constructed source-derived control. It is not
+an authentic deployment capture. Legacy swapped/CPU-cache families, V1 prefix
+cache queries/hits, preemptions, iteration/max-generation token histograms,
+n/max_tokens parameter histograms, LoRA/cache configuration and speculative
+metrics remain raw/unmapped pending a separately selected contract and owner.
+Actual deployment capture and newer version migrations remain pending. This
+15-family slice does not close all V1 metrics or original120.

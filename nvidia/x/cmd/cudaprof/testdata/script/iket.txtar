@@ -1,0 +1,540 @@
+# cudaprof iket trace summary, DAG verification, critical path, differential analysis, Perfetto flow, and P2/P3 regressions.
+
+# 1. Baseline DAG check, block-scoped critical path, and Perfetto flow export.
+exec cudaprof iket -dag gemm.iket_dag.json -scope block -critical-path -flow flow.json baseline.iket.json
+cmp stdout baseline_cp.golden
+! cmp stdout baseline_cp_mutated.golden
+exists flow.json
+grep '"cat":"iket_flow"' flow.json
+grep '"name":"tma_to_mma"' flow.json
+
+# 2. Differential analysis (-diff) against faster candidate trace.
+exec cudaprof iket -dag gemm.iket_dag.json -diff faster.iket.json baseline.iket.json
+stdout 'IKET differential report: kernel=sm100_gemm'
+stdout 'load_gmem  500      250      -250      2.00x    FASTER'
+stdout 'mma_main   600      300      -300      2.00x    FASTER'
+stdout 'OVERALL    1100     550      -550      2.00x    FASTER'
+stdout 'DAG EDGE DIFF \(baseline_violations=0, candidate_violations=0\):'
+
+# 3. P2 regression: multi-rank trace with (rank: 0, blockZ: 1) and (rank: 1, blockZ: 0) preserves distinct locations.
+exec cudaprof iket -dag gemm.iket_dag.json -scope block -flow multirank_flow.json multirank.iket.json
+stdout 'DAG gemm_pipeline \(1 edge\(s\), 0 violation\(s\)\):'
+stdout 'load_gmem -> mma_main  mbarrier  2      100         100         0'
+grep '"name":"Rank 0"' multirank_flow.json
+grep '"name":"Rank 1"' multirank_flow.json
+grep '"name":"rank 0 block \(0,0,1\) warp 0"' multirank_flow.json
+grep '"name":"rank 1 block \(0,0,0\) warp 0"' multirank_flow.json
+
+# 4. P3 regression (a): DAG with an unpaired edge (Count == 0) fails closed with unpaired_edge violation.
+! exec cudaprof iket -dag unpaired.iket_dag.json -json baseline.iket.json
+stdout '"Kind": "unpaired_edge"'
+stderr 'unpaired_edge'
+
+# 5. P3 regression (b): trace with a dropped source event fails under positional pairing with count_mismatch,
+# and succeeds when paired by payload (-pair-by-payload).
+! exec cudaprof iket -dag gemm.iket_dag.json -json dropped_event.iket.json
+stdout '"Kind": "count_mismatch"'
+stderr 'count_mismatch'
+
+exec cudaprof iket -dag gemm.iket_dag.json -pair-by-payload dropped_event.iket.json
+stdout 'DAG gemm_pipeline \(1 edge\(s\), 0 violation\(s\)\):'
+stdout 'load_gmem -> mma_main  mbarrier  1      100         100         0'
+
+# 6. N1: Capture directory, .cudaprof file, and .tar.gz bundle inputs produce identical output to trace.iket.json.
+exec python3 setup_captures.py
+exec cudaprof -pack sample.cudaprof capdir/gpu.pprof
+
+exec cudaprof iket -dag gemm.iket_dag.json baseline.iket.json
+cp stdout want_iket.txt
+
+exec cudaprof iket capdir
+cmp stdout want_iket.txt
+
+exec cudaprof iket sample.cudaprof
+cmp stdout want_iket.txt
+
+exec cudaprof iket sample.tar.gz
+cmp stdout want_iket.txt
+
+# 7. N1: -dag overrides an embedded DAG in a capture.
+exec cudaprof iket -dag override.iket_dag.json baseline.iket.json
+cp stdout want_override.txt
+
+exec cudaprof iket -dag override.iket_dag.json capdir
+cmp stdout want_override.txt
+stdout 'DAG override_pipeline \(1 edge\(s\), 0 violation\(s\)\):'
+
+# 8. N1: Two candidate *.iket.json files fail closed naming both files.
+! exec cudaprof iket twocand_dir
+stderr 'a\.iket\.json, b\.iket\.json'
+
+# 9. N1: Capture with no IKET sidecar fails closed with "no IKET trace in capture".
+! exec cudaprof iket nosidecar_dir
+stderr 'no IKET trace in capture'
+
+# 10. W5: Perfetto .pftrace protobuf export with CUTLASS track layout.
+exec cudaprof iket -perfetto out.pftrace baseline.iket.json
+exists out.pftrace
+grep 'WarpLifeTime' out.pftrace
+grep 'CTA \(0,0,0\)' out.pftrace
+grep 'load_gmem' out.pftrace
+grep 'mma_main' out.pftrace
+
+-- override.iket_dag.json --
+{
+  "name": "override_pipeline",
+  "regions": [
+    "load_gmem",
+    "mma_main"
+  ],
+  "edges": [
+    {
+      "source": "load_gmem",
+      "target": "mma_main",
+      "label": "override_edge",
+      "via": "mbarrier"
+    }
+  ]
+}
+-- setup_captures.py --
+import hashlib
+import io
+import json
+import os
+import tarfile
+
+pprof_bytes = b"\x0a\x04\x08\x01\x10\x02\x32\x00\x32\x08gpu_time\x32\x0bnanoseconds"
+trace_bytes = open("baseline.iket.json", "rb").read()
+dag_bytes = open("gemm.iket_dag.json", "rb").read()
+
+def write_capture_dir(dirname, extra_files):
+    os.makedirs(dirname, exist_ok=True)
+    files = {
+        "kernels.cu": b"void sm100_gemm() {}\n",
+        "kernels.ptx": b"// PTX\n",
+        "kernels.cubin": b"CUBIN_DATA",
+        "kernels.sass": b"// SASS\n",
+    }
+    files.update(extra_files)
+    sha = {}
+    for name, data in files.items():
+        with open(os.path.join(dirname, name), "wb") as f:
+            f.write(data)
+        sha[name] = hashlib.sha256(data).hexdigest()
+    manifest = {
+        "version": 2,
+        "code": {
+            "source": "kernels.cu",
+            "ptx": "kernels.ptx",
+            "cubin": "kernels.cubin",
+            "sass": "kernels.sass",
+        },
+        "sha256": sha,
+    }
+    with open(os.path.join(dirname, "manifest.json"), "w") as f:
+        json.dump(manifest, f, indent=2)
+    with open(os.path.join(dirname, "gpu.pprof"), "wb") as f:
+        f.write(pprof_bytes)
+
+write_capture_dir("capdir", {
+    "iket.trace.json": trace_bytes,
+    "iket.dag.json": dag_bytes,
+})
+
+write_capture_dir("twocand_dir", {
+    "a.iket.json": trace_bytes,
+    "b.iket.json": trace_bytes,
+})
+
+write_capture_dir("nosidecar_dir", {})
+
+with tarfile.open("sample.tar.gz", "w:gz") as tf:
+    for name, data in [
+        ("manifest.json", json.dumps({"reason": "iket bundle test"}).encode("utf-8")),
+        ("iket.trace.json", trace_bytes),
+        ("iket.dag.json", dag_bytes),
+    ]:
+        info = tarfile.TarInfo(name=name)
+        info.size = len(data)
+        tf.addfile(info, io.BytesIO(data))
+-- gemm.iket_dag.json --
+{
+  "name": "gemm_pipeline",
+  "regions": [
+    "load_gmem",
+    "mma_main"
+  ],
+  "edges": [
+    {
+      "source": "load_gmem",
+      "target": "mma_main",
+      "label": "tma_to_mma",
+      "via": "mbarrier"
+    }
+  ]
+}
+-- unpaired.iket_dag.json --
+{
+  "name": "unpaired_pipeline",
+  "regions": [
+    "load_gmem",
+    "mma_main",
+    "epilogue_store"
+  ],
+  "edges": [
+    {
+      "source": "load_gmem",
+      "target": "mma_main",
+      "label": "tma_to_mma",
+      "via": "mbarrier"
+    },
+    {
+      "source": "mma_main",
+      "target": "epilogue_store",
+      "label": "mma_to_epilogue",
+      "via": "tmem"
+    }
+  ]
+}
+-- baseline.iket.json --
+{
+  "stringTable": [
+    "load_gmem",
+    "mma_main"
+  ],
+  "locationTable": [
+    {
+      "smId": 0,
+      "tpcId": 0,
+      "gpcId": 0,
+      "ctaId": [0, 0, 0],
+      "warpId": 0
+    }
+  ],
+  "launches": [
+    {
+      "contextId": 1,
+      "gridId": 1,
+      "kernelName": "sm100_gemm",
+      "gridDimX": 1,
+      "gridDimY": 1,
+      "gridDimZ": 1,
+      "blockDimX": 128,
+      "blockDimY": 1,
+      "blockDimZ": 1,
+      "ranges": [
+        {
+          "rangeId": 0,
+          "rangeNameIdx": 0,
+          "rangeColor": 0,
+          "rangeScope": 0,
+          "rangeType": 1,
+          "startTs": 1000,
+          "endTs": 1500,
+          "internalEvents": [],
+          "warpLocIdxs": [0]
+        },
+        {
+          "rangeId": 1,
+          "rangeNameIdx": 1,
+          "rangeColor": 0,
+          "rangeScope": 0,
+          "rangeType": 1,
+          "startTs": 1600,
+          "endTs": 2200,
+          "internalEvents": [],
+          "warpLocIdxs": [0]
+        }
+      ],
+      "markers": [],
+      "warpLifetimes": [
+        {
+          "locIdx": 0,
+          "startTs": 1000,
+          "endTs": 2200
+        }
+      ]
+    }
+  ]
+}
+-- faster.iket.json --
+{
+  "stringTable": [
+    "load_gmem",
+    "mma_main"
+  ],
+  "locationTable": [
+    {
+      "smId": 0,
+      "tpcId": 0,
+      "gpcId": 0,
+      "ctaId": [0, 0, 0],
+      "warpId": 0
+    }
+  ],
+  "launches": [
+    {
+      "contextId": 1,
+      "gridId": 1,
+      "kernelName": "sm100_gemm",
+      "gridDimX": 1,
+      "gridDimY": 1,
+      "gridDimZ": 1,
+      "blockDimX": 128,
+      "blockDimY": 1,
+      "blockDimZ": 1,
+      "ranges": [
+        {
+          "rangeId": 0,
+          "rangeNameIdx": 0,
+          "rangeColor": 0,
+          "rangeScope": 0,
+          "rangeType": 1,
+          "startTs": 1000,
+          "endTs": 1250,
+          "internalEvents": [],
+          "warpLocIdxs": [0]
+        },
+        {
+          "rangeId": 1,
+          "rangeNameIdx": 1,
+          "rangeColor": 0,
+          "rangeScope": 0,
+          "rangeType": 1,
+          "startTs": 1350,
+          "endTs": 1650,
+          "internalEvents": [],
+          "warpLocIdxs": [0]
+        }
+      ],
+      "markers": [],
+      "warpLifetimes": [
+        {
+          "locIdx": 0,
+          "startTs": 1000,
+          "endTs": 1650
+        }
+      ]
+    }
+  ]
+}
+-- multirank.iket.json --
+{
+  "stringTable": [
+    "load_gmem",
+    "mma_main"
+  ],
+  "locationTable": [
+    {
+      "smId": 0,
+      "tpcId": 0,
+      "gpcId": 0,
+      "ctaId": [0, 0, 1],
+      "warpId": 0
+    },
+    {
+      "smId": 0,
+      "tpcId": 0,
+      "gpcId": 0,
+      "ctaId": [0, 0, 0],
+      "warpId": 0
+    }
+  ],
+  "launches": [
+    {
+      "contextId": 1,
+      "gridId": 1,
+      "kernelName": "sm100_multirank_gemm",
+      "gridDimX": 1,
+      "gridDimY": 1,
+      "gridDimZ": 2,
+      "blockDimX": 128,
+      "blockDimY": 1,
+      "blockDimZ": 1,
+      "ranges": [
+        {
+          "rangeId": 0,
+          "rangeNameIdx": 0,
+          "rangeColor": 0,
+          "rangeScope": 0,
+          "rangeType": 1,
+          "startTs": 1000,
+          "endTs": 1500,
+          "internalEvents": [],
+          "warpLocIdxs": [0]
+        },
+        {
+          "rangeId": 1,
+          "rangeNameIdx": 1,
+          "rangeColor": 0,
+          "rangeScope": 0,
+          "rangeType": 1,
+          "startTs": 1600,
+          "endTs": 2200,
+          "internalEvents": [],
+          "warpLocIdxs": [0]
+        },
+        {
+          "rangeId": 2,
+          "rangeNameIdx": 0,
+          "rangeColor": 0,
+          "rangeScope": 0,
+          "rangeType": 1,
+          "startTs": 1100,
+          "endTs": 1600,
+          "internalEvents": [],
+          "warpLocIdxs": [1]
+        },
+        {
+          "rangeId": 3,
+          "rangeNameIdx": 1,
+          "rangeColor": 0,
+          "rangeScope": 0,
+          "rangeType": 1,
+          "startTs": 1700,
+          "endTs": 2300,
+          "internalEvents": [],
+          "warpLocIdxs": [1]
+        }
+      ],
+      "markers": [],
+      "warpLifetimes": [
+        {
+          "locIdx": 0,
+          "startTs": 1000,
+          "endTs": 2200
+        },
+        {
+          "locIdx": 1,
+          "startTs": 1100,
+          "endTs": 2300
+        }
+      ]
+    }
+  ],
+  "x-lib": {
+    "locationRanks": [0, 1]
+  }
+}
+-- dropped_event.iket.json --
+{
+  "stringTable": [
+    "load_gmem",
+    "mma_main"
+  ],
+  "locationTable": [
+    {
+      "smId": 0,
+      "tpcId": 0,
+      "gpcId": 0,
+      "ctaId": [0, 0, 0],
+      "warpId": 0
+    }
+  ],
+  "launches": [
+    {
+      "contextId": 1,
+      "gridId": 1,
+      "kernelName": "sm100_gemm",
+      "gridDimX": 1,
+      "gridDimY": 1,
+      "gridDimZ": 1,
+      "blockDimX": 128,
+      "blockDimY": 1,
+      "blockDimZ": 1,
+      "ranges": [
+        {
+          "rangeId": 0,
+          "rangeNameIdx": 1,
+          "rangeColor": 0,
+          "rangeScope": 0,
+          "rangeType": 1,
+          "startTs": 1100,
+          "endTs": 1600,
+          "internalEvents": [],
+          "warpLocIdxs": [0],
+          "payloadType": 1,
+          "payloadVal": 10
+        },
+        {
+          "rangeId": 1,
+          "rangeNameIdx": 0,
+          "rangeColor": 0,
+          "rangeScope": 0,
+          "rangeType": 1,
+          "startTs": 2000,
+          "endTs": 2500,
+          "internalEvents": [],
+          "warpLocIdxs": [0],
+          "payloadType": 1,
+          "payloadVal": 20
+        },
+        {
+          "rangeId": 2,
+          "rangeNameIdx": 1,
+          "rangeColor": 0,
+          "rangeScope": 0,
+          "rangeType": 1,
+          "startTs": 2600,
+          "endTs": 3100,
+          "internalEvents": [],
+          "warpLocIdxs": [0],
+          "payloadType": 1,
+          "payloadVal": 20
+        }
+      ],
+      "markers": [],
+      "warpLifetimes": [
+        {
+          "locIdx": 0,
+          "startTs": 1100,
+          "endTs": 3100
+        }
+      ]
+    }
+  ]
+}
+-- baseline_cp.golden --
+IKET trace: 1 launch(es), 0 graph launch(es), 2 region(s)
+Validity:
+  LivenessControls: 2 passed, 0 failed (iket_launches_present, iket_dag_validated)
+  Overhead:         external-posthoc
+  Contention:       uncontended (host_cpu=clean)
+  ClockThrottle:    start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)
+REGION     RANGES  MARKERS  MIN_NS  P50_NS  MAX_NS  TOTAL_NS
+load_gmem  1       0        500     500     500     500
+mma_main   1       0        600     600     600     600
+
+DAG gemm_pipeline (1 edge(s), 0 violation(s)):
+SOURCE -> TARGET       VIA       COUNT  MIN_GAP_NS  MAX_GAP_NS  VIOLATIONS
+load_gmem -> mma_main  mbarrier  1      100         100         0
+
+CRITICAL PATH:
+MakespanNs: 1100
+BottleneckRegion: mma_main
+CriticalChain: load_gmem -> mma_main
+REGION     COUNT  MEAN_NS  TOTAL_NS  SLACK_NS  ON_CRITICAL_PATH
+load_gmem  1      500      500       0         true
+mma_main   1      600      600       0         true
+-- baseline_cp_mutated.golden --
+IKET trace: 1 launch(es), 0 graph launch(es), 2 region(s)
+Validity:
+  LivenessControls: 2 passed, 0 failed (iket_launches_present, iket_dag_validated)
+  Overhead:         external-posthoc
+  Contention:       uncontended (host_cpu=clean)
+  ClockThrottle:    start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)
+REGION     RANGES  MARKERS  MIN_NS  P50_NS  MAX_NS  TOTAL_NS
+load_gmem  1       0        500     500     500     500
+mma_main   1       0        600     600     600     600
+
+DAG gemm_pipeline (1 edge(s), 0 violation(s)):
+SOURCE -> TARGET       VIA       COUNT  MIN_GAP_NS  MAX_GAP_NS  VIOLATIONS
+load_gmem -> mma_main  mbarrier  1      100         100         0
+
+CRITICAL PATH:
+MakespanNs: 9999
+BottleneckRegion: mma_main
+CriticalChain: load_gmem -> mma_main
+REGION     COUNT  MEAN_NS  TOTAL_NS  SLACK_NS  ON_CRITICAL_PATH
+load_gmem  1      500      500       0         true
+mma_main   1      600      600       0         true

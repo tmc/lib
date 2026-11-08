@@ -1,0 +1,15 @@
+{
+  "source_sha256": "d8bc5d8e410413bb02508550c5097f0a334a821c467d103e810070d1ff69deac",
+  "kernels": {
+    "_Z15moe8_moe_w13_wsiPKtPKiPKjPKhPKfS2_Pt": {
+      "loads": {
+        "nc.f32": 1,
+        "nc.u32": 7
+      },
+      "stores": {
+        "u32": 16
+      },
+      "late_loads": 0
+    }
+  }
+}

@@ -14,7 +14,7 @@ import (
 	"github.com/ebitengine/purego"
 )
 
-const policyStub = `
+const notificationStub = `
 #include <stdint.h>
 #include <stddef.h>
 #include <pthread.h>
@@ -59,7 +59,7 @@ int fixture_emit(uintptr_t h) {
 }
 `
 
-func TestPolicyStub(t *testing.T) {
+func TestPolicyNotificationsStub(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("host shared-library fixture uses a Unix C compiler")
 	}
@@ -69,7 +69,7 @@ func TestPolicyStub(t *testing.T) {
 	}
 	dir := t.TempDir()
 	source := filepath.Join(dir, "policy.c")
-	if err := os.WriteFile(source, []byte(policyStub), 0600); err != nil {
+	if err := os.WriteFile(source, []byte(notificationStub), 0600); err != nil {
 		t.Fatal(err)
 	}
 	library := filepath.Join(dir, "policy.so")
@@ -82,15 +82,15 @@ func TestPolicyStub(t *testing.T) {
 	if output, err := exec.CommandContext(ctx, cc, args...).CombinedOutput(); err != nil {
 		t.Fatalf("compile stub: %v\n%s", err, output)
 	}
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPolicyStubChild$", "-test.count=1")
-	cmd.Env = append(os.Environ(), "DCGM_POLICY_STUB=1", "DCGM_LIB_PATH="+library)
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPolicyNotificationsStubChild$", "-test.count=1")
+	cmd.Env = append(os.Environ(), "DCGM_NOTIFICATIONS_STUB=1", "DCGM_LIB_PATH="+library)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("stub child: %v\n%s", err, output)
 	}
 }
 
-func TestPolicyStubChild(t *testing.T) {
-	if os.Getenv("DCGM_POLICY_STUB") != "1" {
+func TestPolicyNotificationsStubChild(t *testing.T) {
+	if os.Getenv("DCGM_NOTIFICATIONS_STUB") != "1" {
 		t.Skip("fixture subprocess")
 	}
 	if err := Load(os.Getenv("DCGM_LIB_PATH")); err != nil {

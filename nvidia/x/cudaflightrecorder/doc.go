@@ -19,6 +19,16 @@
 // cooldown, refused, stopped) with trigger hysteresis, post-incident cooldowns,
 // pre-trigger evidence retention, and non-stealing CUPTI compatibility negotiation.
 //
+// # Always-On Rolling Device Ring
+//
+// A [DeviceRing] attaches to a [Recorder] to maintain a bounded rolling lookback
+// window across CUPTI activity records ([cuptiactivity.Record]), hardware
+// performance monitor counter snapshots ([cuptipmsampling.Sample]), and
+// in-kernel warp event streams ([iket.LiveConsumer]). When [DeviceRing.ObserveStep]
+// observes a step exceeding [DeviceRingConfig.StepLatencyThreshold], it evicts
+// records older than the lookback window and writes a snapshot bundle containing
+// device_ring.json.
+//
 // # Basic Usage
 //
 // Configure and start a flight recorder with a 10-second circular buffer and Go tracing:

@@ -1,0 +1,1049 @@
+//go:build linux && !tpu
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cudagraph"
+	"github.com/tmc/lib/nvidia/x/cudalaunch"
+	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/nvrtcx"
+)
+
+const baselineServeCUSHA256 = "04c96b2445eb6e3a786aa0e67e2a3646fafcf40a88258ed87768a2255356cf9e"
+
+func uninstrumentedServeCU(src string) (string, error) {
+	const startMarker = "#if !defined(LLAMA_SERVE_IKET) && !defined(CUDAPROFILE_DISABLE)\n"
+	const endMarker = "#line 19\n"
+	i := strings.Index(src, startMarker)
+	j := strings.Index(src, endMarker)
+	if i < 0 || j < 0 || j < i {
+		return "", errors.New("missing CUDAPROFILE_DISABLE header block in serve.cu")
+	}
+	out := src[:i] + src[j+len(endMarker):]
+	replacements := [][2]string{
+		{" SERVE_IKET_BEGIN(SERVE_IKET_EMBED_LOOKUP)", ""},
+		{" SERVE_IKET_BEGIN(SERVE_IKET_RMSNORM)", ""},
+		{" SERVE_IKET_BEGIN(SERVE_IKET_ROPE_KV_STORE)", ""},
+		{" SERVE_IKET_BEGIN(SERVE_IKET_DECODE_ATTENTION)", ""},
+		{" SERVE_IKET_BEGIN(SERVE_IKET_SWIGLU)", ""},
+		{" SERVE_IKET_BEGIN(SERVE_IKET_ARGMAX_REDUCE)", ""},
+		{" SERVE_IKET_BEGIN(SERVE_IKET_PREFILL_ATTENTION)", ""},
+		{" SERVE_IKET_BEGIN(SERVE_IKET_DECODE_ATTN_COMBINE)", ""},
+		{" SERVE_IKET_BEGIN(SERVE_IKET_QUANT_BF16_TO_FP8)", ""},
+		{" SERVE_IKET_BEGIN(SERVE_IKET_SCALE_LOGITS_FP8)", ""},
+		{" SERVE_IKET_SUB_BEGIN(SERVE_IKET_RMSNORM_LOAD_SUM_SQ)", ""},
+		{" SERVE_IKET_SUB_BEGIN(SERVE_IKET_RMSNORM_BLOCK_REDUCE)", ""},
+		{" SERVE_IKET_SUB_BEGIN(SERVE_IKET_RMSNORM_SCALE_PACK_STORE)", ""},
+		{" SERVE_IKET_SUB_BEGIN(SERVE_IKET_ROPE_QK_ROTATE_STORE)", ""},
+		{" SERVE_IKET_SUB_BEGIN(SERVE_IKET_ROPE_V_CACHE_STORE)", ""},
+		{" SERVE_IKET_SUB_BEGIN(SERVE_IKET_DECODE_ATTN_Q_SETUP)", ""},
+		{" SERVE_IKET_SUB_BEGIN(SERVE_IKET_DECODE_ATTN_KV_LOOP_SOFTMAX)", ""},
+		{" SERVE_IKET_SUB_BEGIN(SERVE_IKET_DECODE_ATTN_MERGE_WRITE)", ""},
+		{" SERVE_IKET_SUB_BEGIN(SERVE_IKET_PREFILL_ATTN_Q_FRAG_SETUP)", ""},
+		{" SERVE_IKET_SUB_BEGIN(SERVE_IKET_PREFILL_ATTN_KV_CP_ASYNC_MMA)", ""},
+		{" SERVE_IKET_SUB_BEGIN(SERVE_IKET_PREFILL_ATTN_EPILOGUE_STORE)", ""},
+		{" SERVE_IKET_SUB_BEGIN(SERVE_IKET_QUANT_FP8_AMAX_REDUCE)", ""},
+		{" SERVE_IKET_SUB_BEGIN(SERVE_IKET_QUANT_FP8_PACK_STORE)", ""},
+		{" SERVE_IKET_SUB_BEGIN(SERVE_IKET_SWIGLU_SILU_COMPUTE)", ""},
+		{" SERVE_IKET_SUB_BEGIN(SERVE_IKET_SWIGLU_PACK_STORE)", ""},
+		{" SERVE_IKET_SUB_BEGIN(SERVE_IKET_ARGMAX_VOCAB_SCAN)", ""},
+		{" SERVE_IKET_SUB_BEGIN(SERVE_IKET_ARGMAX_WARP_BLOCK_REDUCE)", ""},
+		{" SERVE_IKET_SUB_END()", ""},
+		{" SERVE_IKET_END()", ""},
+	}
+	for _, r := range replacements {
+		out = strings.ReplaceAll(out, r[0], r[1])
+	}
+	return out, nil
+}
+
+func sha256Hex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func TestServeCUDisabledByteIdentical(t *testing.T) {
+	baselineSrc, err := uninstrumentedServeCU(serveKernelsCUDA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sha256Hex([]byte(baselineSrc)); got != baselineServeCUSHA256 {
+		t.Fatalf("reconstructed baseline serve.cu sha256 = %s, want %s (4a16af9d1)", got, baselineServeCUSHA256)
+	}
+
+	dev, err := cuda.NewDevice(0)
+	if err != nil {
+		t.Skipf("CUDA device unavailable: %v", err)
+	}
+	defer dev.Close()
+
+	baselineCompiled, err := nvrtcx.Compile(
+		baselineSrc,
+		nvrtcx.WithName("llama_serve.cu"),
+		nvrtcx.WithDeviceArch(dev),
+	)
+	if err != nil {
+		t.Fatalf("compile uninstrumented baseline serve.cu: %v", err)
+	}
+	defaultCompiled, err := nvrtcx.Compile(
+		serveKernelsCUDA,
+		nvrtcx.WithName("llama_serve.cu"),
+		nvrtcx.WithDeviceArch(dev),
+	)
+	if err != nil {
+		t.Fatalf("compile default serve.cu (no defines): %v", err)
+	}
+	disabledCompiled, err := compileServeKernels(dev, true)
+	if err != nil {
+		t.Fatalf("compile serve.cu with -DCUDAPROFILE_DISABLE: %v", err)
+	}
+	enabledCompiled, err := compileServeKernels(dev, false)
+	if err != nil {
+		t.Fatalf("compile serve.cu with IKET enabled: %v", err)
+	}
+
+	basePTX := []byte(baselineCompiled.PTX())
+	defPTX := []byte(defaultCompiled.PTX())
+	disPTX := []byte(disabledCompiled.PTX())
+	enPTX := []byte(enabledCompiled.PTX())
+
+	baseHash := sha256Hex(basePTX)
+	defHash := sha256Hex(defPTX)
+	disHash := sha256Hex(disPTX)
+	enHash := sha256Hex(enPTX)
+
+	t.Logf("baseline (4a16af9d1) PTX: %d bytes, sha256=%s", len(basePTX), baseHash)
+	t.Logf("default (no defines) PTX: %d bytes, sha256=%s", len(defPTX), defHash)
+	t.Logf("-DCUDAPROFILE_DISABLE PTX: %d bytes, sha256=%s", len(disPTX), disHash)
+	t.Logf("IKET-enabled         PTX: %d bytes, sha256=%s", len(enPTX), enHash)
+
+	if !bytes.Equal(basePTX, defPTX) {
+		t.Fatalf("default (no defines) PTX differs from uninstrumented 4a16af9d1 baseline (sha256 %s != %s)", defHash, baseHash)
+	}
+	if !bytes.Equal(basePTX, disPTX) {
+		t.Fatalf("-DCUDAPROFILE_DISABLE PTX differs from uninstrumented 4a16af9d1 baseline (sha256 %s != %s)", disHash, baseHash)
+	}
+	if len(baselineCompiled.CUBIN()) > 0 || len(disabledCompiled.CUBIN()) > 0 {
+		baseCUBIN := baselineCompiled.CUBIN()
+		defCUBIN := defaultCompiled.CUBIN()
+		disCUBIN := disabledCompiled.CUBIN()
+		t.Logf("baseline CUBIN: %d bytes (sha256=%s), default CUBIN: %d bytes (sha256=%s), -DCUDAPROFILE_DISABLE CUBIN: %d bytes (sha256=%s)",
+			len(baseCUBIN), sha256Hex(baseCUBIN), len(defCUBIN), sha256Hex(defCUBIN), len(disCUBIN), sha256Hex(disCUBIN))
+		if !bytes.Equal(baseCUBIN, defCUBIN) {
+			t.Fatalf("default (no defines) CUBIN differs from baseline CUBIN")
+		}
+		if !bytes.Equal(baseCUBIN, disCUBIN) {
+			t.Fatalf("-DCUDAPROFILE_DISABLE CUBIN differs from baseline CUBIN")
+		}
+	}
+	if bytes.Equal(basePTX, enPTX) {
+		t.Fatal("IKET-enabled PTX is identical to baseline PTX; expected IKET instrumentation")
+	}
+	if !bytes.Contains(enPTX, []byte("serve_iket_prof")) || !bytes.Contains(enPTX, []byte("%globaltimer")) {
+		t.Fatal("IKET-enabled PTX is missing serve_iket_prof or globaltimer")
+	}
+}
+
+func TestServeIKETRejectsInvertedStageSpan(t *testing.T) {
+	tr := &iket.Trace{
+		StringTable: []string{"decode_attention"},
+		LocationTable: []iket.Location{
+			{SMID: 3, CTAID: [3]int{0, 0, 0}, WarpID: 0},
+		},
+		Launches: []iket.Launch{
+			{
+				KernelName: "llama_serve_decode",
+				GridDimX:   8,
+				GridDimY:   1,
+				GridDimZ:   1,
+				BlockDimX:  128,
+				BlockDimY:  1,
+				BlockDimZ:  1,
+				Ranges: []iket.Range{
+					{
+						RangeNameIdx: 0,
+						RangeScope:   iket.ScopeIntraWarp,
+						RangeType:    iket.RangePushPop,
+						StartTs:      5000,
+						EndTs:        4900, // inverted: end < start
+						WarpLocIdxs:  []int{0},
+					},
+				},
+			},
+		},
+	}
+	cal := &iket.ClockCalibration{
+		HostBaseNs:   1_700_000_000_000_000_000,
+		DeviceBaseNs: 1000,
+		Scale:        1.0,
+	}
+	_, _, err := serveIKETToOTLP(
+		"4bf92f3577b34da6a3ce929d0e0e4736",
+		"00f067aa0ba902b7",
+		tr,
+		cal,
+		nil,
+	)
+	if err == nil {
+		t.Fatal("serveIKETToOTLP succeeded on inverted stage span, want ErrInvertedStageSpan")
+	}
+	if !errors.Is(err, iket.ErrInvertedStageSpan) || !errors.Is(err, cudaotlp.ErrInvertedStageSpan) {
+		t.Fatalf("serveIKETToOTLP err = %v, want ErrInvertedStageSpan", err)
+	}
+	t.Logf("inverted-span control rejected as expected: %v", err)
+}
+
+const serveTimestampHelperCUDA = `
+extern "C" __global__ void ServeTimestampStamp(unsigned long long* out, int slot) {
+    if (threadIdx.x == 0 && blockIdx.x == 0) {
+        unsigned long long t;
+        asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t));
+        out[slot] = t;
+    }
+}
+`
+
+type serveTimestampBracket struct {
+	mod    *cuda.Module
+	kernel *cuda.Kernel
+	devBuf cudamem.Slice[uint64]
+	host   []uint64
+}
+
+func newServeTimestampBracket(dev *cuda.Device, arena *cudamem.Arena) (*serveTimestampBracket, error) {
+	compiled, err := nvrtcx.Compile(
+		serveTimestampHelperCUDA,
+		nvrtcx.WithName("serve_ts_stamp.cu"),
+		nvrtcx.WithDeviceArch(dev),
+	)
+	if err != nil {
+		return nil, err
+	}
+	mod, err := loadCUDAProgram(dev, compiled)
+	if err != nil {
+		return nil, err
+	}
+	fn, err := mod.Function("ServeTimestampStamp")
+	if err != nil {
+		mod.Close()
+		return nil, err
+	}
+	devBuf := cudamem.AllocIn[uint64](arena, "serve-ts-stamp", 2)
+	if err := arena.Err(); err != nil {
+		mod.Close()
+		return nil, err
+	}
+	return &serveTimestampBracket{
+		mod:    mod,
+		kernel: fn,
+		devBuf: devBuf,
+		host:   make([]uint64, 2),
+	}, nil
+}
+
+func (b *serveTimestampBracket) close() error {
+	if b == nil || b.mod == nil {
+		return nil
+	}
+	return b.mod.Close()
+}
+
+func (b *serveTimestampBracket) stamp(stream *cuda.Stream, slot int32) error {
+	return cudalaunch.OwnedKernel(b.kernel).On(stream).Grid(1, 1, 1).Block(1, 1, 1).Launch(b.devBuf, slot)
+}
+
+func (b *serveTimestampBracket) readSpan(dev *cuda.Device) (startTick, endTick uint64, err error) {
+	err = dev.WithContext(func() error {
+		return b.devBuf.CopyToHost(b.host)
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	return b.host[0], b.host[1], nil
+}
+
+func calibrateDeviceGlobaltimer(dev *cuda.Device, stream *cuda.Stream, ts *serveTimestampBracket) (*iket.ClockCalibration, error) {
+	if err := ts.stamp(stream, 0); err != nil {
+		return nil, err
+	}
+	if err := stream.Synchronize(context.Background()); err != nil {
+		return nil, err
+	}
+	hostNow := uint64(time.Now().UnixNano())
+	devTick, _, err := ts.readSpan(dev)
+	if err != nil {
+		return nil, err
+	}
+	return &iket.ClockCalibration{
+		HostBaseNs:   hostNow,
+		DeviceBaseNs: devTick,
+		Scale:        1.0,
+	}, nil
+}
+
+func loadOrBuildServeTestModel(t *testing.T) (*cuda.Device, *cudamem.Tracker, *GPUModelWeights, ModelConfig, func()) {
+	t.Helper()
+	path := os.Getenv("LLAMA_MODEL_PATH")
+	if path != "" {
+		cfg := Llama3_2_1BConfig(path)
+		cfg.Precision = "bf16"
+		cfg.MaxSeqLen = 512
+		eng, err := GetOrCompileEngine(cfg)
+		if err != nil {
+			t.Fatalf("GetOrCompileEngine(%q): %v", path, err)
+		}
+		return eng.dev, eng.memory, eng.weights, eng.mCfg, func() {}
+	}
+
+	dev, err := cuda.NewDevice(0)
+	if err != nil {
+		t.Skipf("CUDA device unavailable: %v", err)
+	}
+	tracker := &cudamem.Tracker{}
+	arena := cudamem.NewTrackedArena(dev, tracker)
+	cfg := ModelConfig{
+		HiddenSize:        512,
+		IntermediateSize:  1024,
+		NumHiddenLayers:   2,
+		NumAttentionHeads: 8,
+		NumKeyValueHeads:  2,
+		VocabSize:         256,
+		MaxSeqLen:         256,
+		RmsNormEps:        1e-5,
+		RopeTheta:         500000.0,
+	}
+	hd := cfg.HeadDim()
+	qDim := cfg.NumAttentionHeads * hd
+	kvDim := cfg.NumKeyValueHeads * hd
+	mkSlice := func(n int, scale float32) WeightSlice {
+		host := make([]float32, n)
+		for i := range host {
+			host[i] = float32(math.Sin(float64(i+1))) * scale
+		}
+		ws, err := uploadWeights(arena, WeightBF16, host)
+		if err != nil {
+			t.Fatalf("uploadWeights(%d): %v", n, err)
+		}
+		return ws
+	}
+	w := &GPUModelWeights{
+		dtype:       WeightBF16,
+		arena:       arena,
+		EmbedTokens: mkSlice(cfg.VocabSize*cfg.HiddenSize, 0.02),
+		Norm:        mkSlice(cfg.HiddenSize, 1.0),
+		LMHead:      mkSlice(cfg.VocabSize*cfg.HiddenSize, 0.02),
+		Layers:      make([]GPULayerWeights, cfg.NumHiddenLayers),
+	}
+	for i := range w.Layers {
+		w.Layers[i] = GPULayerWeights{
+			InputNorm: mkSlice(cfg.HiddenSize, 1.0),
+			PostNorm:  mkSlice(cfg.HiddenSize, 1.0),
+			WQ:        mkSlice(qDim*cfg.HiddenSize, 0.02),
+			WK:        mkSlice(kvDim*cfg.HiddenSize, 0.02),
+			WV:        mkSlice(kvDim*cfg.HiddenSize, 0.02),
+			WO:        mkSlice(cfg.HiddenSize*qDim, 0.02),
+			WGate:     mkSlice(cfg.IntermediateSize*cfg.HiddenSize, 0.02),
+			WUp:       mkSlice(cfg.IntermediateSize*cfg.HiddenSize, 0.02),
+			WDown:     mkSlice(cfg.HiddenSize*cfg.IntermediateSize, 0.02),
+		}
+	}
+	cleanup := func() {
+		_ = arena.Free()
+		_ = dev.Close()
+	}
+	return dev, tracker, w, cfg, cleanup
+}
+
+func countTraceStageRanges(tr *iket.Trace) map[string]int {
+	counts := make(map[string]int)
+	if tr == nil {
+		return counts
+	}
+	for _, l := range tr.Launches {
+		for _, r := range l.Ranges {
+			if r.RangeNameIdx >= 0 && r.RangeNameIdx < len(tr.StringTable) {
+				counts[tr.StringTable[r.RangeNameIdx]]++
+			}
+		}
+	}
+	return counts
+}
+
+func TestServeIKETDrainAndOTLP(t *testing.T) {
+	t.Setenv("LLAMA_SERVE_IKET", "1")
+	t.Setenv("LLAMA_SERVE_IKET_SUBSTAGES", "1")
+	dev, tracker, weights, cfg, cleanup := loadOrBuildServeTestModel(t)
+	defer cleanup()
+
+	step, err := newServeStep(dev, tracker, weights, cfg, 4)
+	if err != nil {
+		t.Fatalf("newServeStep: %v", err)
+	}
+	defer step.close()
+
+	tsBracket, err := newServeTimestampBracket(dev, step.arena)
+	if err != nil {
+		t.Fatalf("newServeTimestampBracket: %v", err)
+	}
+	defer tsBracket.close()
+
+	cal, err := calibrateDeviceGlobaltimer(dev, step.stream, tsBracket)
+	if err != nil {
+		t.Fatalf("calibrateDeviceGlobaltimer: %v", err)
+	}
+
+	traceID := "4bf92f3577b34da6a3ce929d0e0e4736"
+	if os.Getenv("LLAMA_IKET_EXPORT_DIR") != "" {
+		traceID = deriveServeHexID(fmt.Sprintf("llama-infer-bf16-1b:%d", time.Now().UnixNano()), 16)
+	}
+	const sessionSpanID = "00f067aa0ba90200"
+
+	// 1. Run a 16-row prefill step (exercises ServePrefillAttention).
+	prefillRows := make([]serveRow, 16)
+	for i := range prefillRows {
+		prefillRows[i] = serveRow{token: int32(10 + i), slot: 0, pos: i}
+	}
+	prefillSh, err := step.layout(prefillRows, []int{15})
+	if err != nil {
+		t.Fatalf("prefill layout: %v", err)
+	}
+	if _, err := step.run(context.Background(), prefillRows, []int{15}); err != nil {
+		t.Fatalf("prefill step.run: %v", err)
+	}
+
+	prefillTrace, err := step.drainIKET("llama_serve_prefill_step")
+	if err != nil {
+		t.Fatalf("drainIKET(prefill): %v", err)
+	}
+	prefillCounts := countTraceStageRanges(prefillTrace)
+	wantPrefillStages := []string{
+		"embed_lookup",
+		"rmsnorm",
+		"rmsnorm.load_sum_sq",
+		"rmsnorm.block_reduce",
+		"rmsnorm.scale_pack_store",
+		"rope_kv_store",
+		"rope.qk_rotate_store",
+		"rope.v_cache_store",
+		"prefill_attention",
+		"prefill_attn.q_frag_setup",
+		"prefill_attn.kv_cp_async_mma",
+		"prefill_attn.epilogue_store",
+		"swiglu",
+		"swiglu.silu_compute",
+		"swiglu.pack_store",
+		"argmax_reduce",
+		"argmax.vocab_scan",
+		"argmax.warp_block_reduce",
+	}
+	for _, stage := range wantPrefillStages {
+		if prefillCounts[stage] == 0 {
+			t.Fatalf("prefill trace missing stage %q (counts=%v)", stage, prefillCounts)
+		}
+	}
+
+	prefillSpans, prefillSummaries, err := step.stepHierarchyToOTLP(
+		prefillSh,
+		prefillTrace,
+		&ServeStepOTLPOptions{
+			TraceID:         traceID,
+			SessionSpanID:   sessionSpanID,
+			EmitSessionSpan: false,
+			StepIndex:       0,
+			Phase:           "prefill",
+			BatchRows:       len(prefillRows),
+			Calibration:     cal,
+		},
+	)
+	if err != nil {
+		t.Fatalf("stepHierarchyToOTLP(prefill): %v", err)
+	}
+
+	// 2. Run a decode step (exercises serve_attention).
+	decodeRows := []serveRow{
+		{token: 42, slot: 0, pos: 16},
+	}
+	decodeSh, err := step.layout(decodeRows, []int{0})
+	if err != nil {
+		t.Fatalf("decode layout: %v", err)
+	}
+	if _, err := step.run(context.Background(), decodeRows, []int{0}); err != nil {
+		t.Fatalf("decode step.run: %v", err)
+	}
+
+	decodeTrace, err := step.drainIKET("llama_serve_decode_step")
+	if err != nil {
+		t.Fatalf("drainIKET(decode): %v", err)
+	}
+	decodeCounts := countTraceStageRanges(decodeTrace)
+	wantDecodeStages := []string{
+		"embed_lookup",
+		"rmsnorm",
+		"rope_kv_store",
+		"decode_attention",
+		"decode_attn.q_setup",
+		"decode_attn.kv_loop_softmax",
+		"decode_attn.merge_write",
+		"decode_attn_combine",
+		"swiglu",
+		"argmax_reduce",
+	}
+	for _, stage := range wantDecodeStages {
+		if decodeCounts[stage] == 0 {
+			t.Fatalf("decode trace missing stage %q (counts=%v)", stage, decodeCounts)
+		}
+	}
+
+	decodeSpans, decodeSummaries, err := step.stepHierarchyToOTLP(
+		decodeSh,
+		decodeTrace,
+		&ServeStepOTLPOptions{
+			TraceID:         traceID,
+			SessionSpanID:   sessionSpanID,
+			EmitSessionSpan: false,
+			StepIndex:       1,
+			Phase:           "decode",
+			BatchRows:       len(decodeRows),
+			Calibration:     cal,
+		},
+	)
+	if err != nil {
+		t.Fatalf("stepHierarchyToOTLP(decode): %v", err)
+	}
+
+	sessionSpan := step.buildSessionSpan(
+		traceID,
+		sessionSpanID,
+		prefillSpans[0].Start,
+		decodeSpans[0].End,
+		&ServeStepOTLPOptions{TraceID: traceID, SessionSpanID: sessionSpanID},
+	)
+	batchSpans := make([]cudaotlp.Span, 0, 1+len(prefillSpans)+len(decodeSpans))
+	batchSpans = append(batchSpans, sessionSpan)
+	batchSpans = append(batchSpans, prefillSpans...)
+	batchSpans = append(batchSpans, decodeSpans...)
+
+	// Verify 6-level span hierarchy: capture -> prefill/step -> layer -> kernel (custom & GEMM) -> iket_stage (depth 0 & depth 1).
+	kindCounts := make(map[string]int)
+	depthCounts := make(map[int]int)
+	gemmSpans := 0
+	for _, sp := range batchSpans {
+		if k, ok := sp.Attrs["span_kind"].(string); ok {
+			kindCounts[k]++
+		}
+		if cat, ok := sp.Attrs["kernel.category"].(string); ok && cat == "cublaslt_gemm" {
+			gemmSpans++
+		}
+		if d, ok := sp.Attrs["iket_depth"].(int); ok {
+			depthCounts[d]++
+		}
+	}
+	if kindCounts[cudaotlp.SpanKindCapture] != 1 {
+		t.Fatalf("capture spans = %d, want 1", kindCounts[cudaotlp.SpanKindCapture])
+	}
+	if kindCounts[cudaotlp.SpanKindPrefill] != 1 || kindCounts[cudaotlp.SpanKindStep] != 1 {
+		t.Fatalf("prefill/step spans = %d/%d, want 1/1", kindCounts[cudaotlp.SpanKindPrefill], kindCounts[cudaotlp.SpanKindStep])
+	}
+	if kindCounts[cudaotlp.SpanKindLayer] == 0 {
+		t.Fatalf("layer spans = 0, want > 0")
+	}
+	if gemmSpans == 0 {
+		t.Fatalf("sandwiched cublaslt_gemm spans = 0, want > 0")
+	}
+	if depthCounts[0] == 0 || depthCounts[1] == 0 {
+		t.Fatalf("iket_depth counts = %v, want both depth 0 and depth 1 > 0", depthCounts)
+	}
+
+	// Verify OTLP payload marshaling through P13's single encoder (nvidia/x/cudaotlp).
+	payload, err := cudaotlp.MarshalTraces(batchSpans, &cudaotlp.EncodeOptions{
+		ServiceName: "llama-infer",
+		ScopeName:   "github.com/tmc/lib/examples/llama-infer",
+	})
+	if err != nil {
+		t.Fatalf("cudaotlp.MarshalTraces: %v", err)
+	}
+	var jsonlBuf bytes.Buffer
+	if err := cudaotlp.WriteSpansJSONL(&jsonlBuf, batchSpans); err != nil {
+		t.Fatalf("cudaotlp.WriteSpansJSONL: %v", err)
+	}
+
+	t.Logf("prefill IKET: locations=%d launches=%d summaries=%d", len(prefillTrace.LocationTable), len(prefillTrace.Launches), len(prefillSummaries))
+	for _, s := range prefillSummaries {
+		t.Logf("  prefill stage %-32s ranges=%4d p50=%6d ns p99=%6d ns share=%.4f",
+			s.StageName, s.Ranges, s.P50DurNs, s.P99DurNs, s.CriticalPathShare)
+	}
+	t.Logf("decode IKET: locations=%d launches=%d summaries=%d", len(decodeTrace.LocationTable), len(decodeTrace.Launches), len(decodeSummaries))
+	for _, s := range decodeSummaries {
+		t.Logf("  decode  stage %-32s ranges=%4d p50=%6d ns p99=%6d ns share=%.4f",
+			s.StageName, s.Ranges, s.P50DurNs, s.P99DurNs, s.CriticalPathShare)
+	}
+	t.Logf("6-level OTLP batch: total_spans=%d kinds=%v gemm_spans=%d depth0=%d depth1=%d proto_bytes=%d jsonl_bytes=%d",
+		len(batchSpans), kindCounts, gemmSpans, depthCounts[0], depthCounts[1], len(payload), jsonlBuf.Len())
+
+	// Log 3 sample OTLP child spans as JSON for inspection.
+	sampleCount := 0
+	for _, sp := range batchSpans {
+		if sp.ParentID == "" {
+			continue
+		}
+		raw, err := json.Marshal(sp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("sample OTLP child span [%d]: %s", sampleCount, string(raw))
+		sampleCount++
+		if sampleCount >= 3 {
+			break
+		}
+	}
+
+	if exportDir := strings.TrimSpace(os.Getenv("LLAMA_IKET_EXPORT_DIR")); exportDir != "" {
+		if err := os.MkdirAll(exportDir, 0o755); err != nil {
+			t.Fatalf("MkdirAll(%q): %v", exportDir, err)
+		}
+		bf16Path := exportDir + "/llama_3_2_1b_bf16_iket.jsonl"
+		if err := os.WriteFile(bf16Path, jsonlBuf.Bytes(), 0o644); err != nil {
+			t.Fatalf("WriteFile(%q): %v", bf16Path, err)
+		}
+		t.Logf("wrote BF16 6-level OTel JSONL trace (%d spans, %d bytes) to %s", len(batchSpans), jsonlBuf.Len(), bf16Path)
+
+		// Also run FP8 prefill + decode and export llama_3_2_1b_fp8_iket.jsonl.
+		t.Setenv("LLAMA_SERVE_DTYPE", "fp8")
+		fp8Step, err := newServeStep(dev, tracker, weights, cfg, 4)
+		if err != nil {
+			t.Fatalf("newServeStep(fp8): %v", err)
+		}
+		defer fp8Step.close()
+
+		fp8TraceID := deriveServeHexID(fmt.Sprintf("llama-infer-fp8-1b:%d", time.Now().UnixNano()), 16)
+		fp8SessionID := deriveServeHexID("session:"+fp8TraceID, 8)
+
+		fp8PrefillSh, err := fp8Step.layout(prefillRows, []int{15})
+		if err != nil {
+			t.Fatalf("fp8 prefill layout: %v", err)
+		}
+		if _, err := fp8Step.run(context.Background(), prefillRows, []int{15}); err != nil {
+			t.Fatalf("fp8 prefill run: %v", err)
+		}
+		fp8PrefillTrace, err := fp8Step.drainIKET("llama_serve_fp8_prefill_step")
+		if err != nil {
+			t.Fatalf("fp8 drainIKET(prefill): %v", err)
+		}
+		fp8PrefillSpans, _, err := fp8Step.stepHierarchyToOTLP(
+			fp8PrefillSh,
+			fp8PrefillTrace,
+			&ServeStepOTLPOptions{
+				TraceID:         fp8TraceID,
+				SessionSpanID:   fp8SessionID,
+				EmitSessionSpan: false,
+				StepIndex:       0,
+				Phase:           "prefill",
+				BatchRows:       len(prefillRows),
+				Calibration:     cal,
+			},
+		)
+		if err != nil {
+			t.Fatalf("fp8 stepHierarchyToOTLP(prefill): %v", err)
+		}
+
+		fp8DecodeSh, err := fp8Step.layout(decodeRows, []int{0})
+		if err != nil {
+			t.Fatalf("fp8 decode layout: %v", err)
+		}
+		if _, err := fp8Step.run(context.Background(), decodeRows, []int{0}); err != nil {
+			t.Fatalf("fp8 decode run: %v", err)
+		}
+		fp8DecodeTrace, err := fp8Step.drainIKET("llama_serve_fp8_decode_step")
+		if err != nil {
+			t.Fatalf("fp8 drainIKET(decode): %v", err)
+		}
+		fp8DecodeCounts := countTraceStageRanges(fp8DecodeTrace)
+		for _, wantFP8Stage := range []string{"decode_attention", "quant_bf16_to_fp8", "scale_logits_fp8"} {
+			if fp8DecodeCounts[wantFP8Stage] == 0 {
+				t.Fatalf("fp8 decode trace missing stage %q (counts=%v)", wantFP8Stage, fp8DecodeCounts)
+			}
+		}
+		fp8DecodeSpans, _, err := fp8Step.stepHierarchyToOTLP(
+			fp8DecodeSh,
+			fp8DecodeTrace,
+			&ServeStepOTLPOptions{
+				TraceID:         fp8TraceID,
+				SessionSpanID:   fp8SessionID,
+				EmitSessionSpan: false,
+				StepIndex:       1,
+				Phase:           "decode",
+				BatchRows:       len(decodeRows),
+				Calibration:     cal,
+			},
+		)
+		if err != nil {
+			t.Fatalf("fp8 stepHierarchyToOTLP(decode): %v", err)
+		}
+
+		fp8SessionSpan := fp8Step.buildSessionSpan(
+			fp8TraceID,
+			fp8SessionID,
+			fp8PrefillSpans[0].Start,
+			fp8DecodeSpans[0].End,
+			&ServeStepOTLPOptions{TraceID: fp8TraceID, SessionSpanID: fp8SessionID},
+		)
+		fp8Batch := make([]cudaotlp.Span, 0, 1+len(fp8PrefillSpans)+len(fp8DecodeSpans))
+		fp8Batch = append(fp8Batch, fp8SessionSpan)
+		fp8Batch = append(fp8Batch, fp8PrefillSpans...)
+		fp8Batch = append(fp8Batch, fp8DecodeSpans...)
+
+		var fp8Buf bytes.Buffer
+		if err := cudaotlp.WriteSpansJSONL(&fp8Buf, fp8Batch); err != nil {
+			t.Fatalf("fp8 WriteSpansJSONL: %v", err)
+		}
+		fp8Path := exportDir + "/llama_3_2_1b_fp8_iket.jsonl"
+		if err := os.WriteFile(fp8Path, fp8Buf.Bytes(), 0o644); err != nil {
+			t.Fatalf("WriteFile(%q): %v", fp8Path, err)
+		}
+		t.Logf("wrote FP8 6-level OTel JSONL trace (%d spans, %d bytes, trace_id=%s) to %s",
+			len(fp8Batch), fp8Buf.Len(), fp8TraceID, fp8Path)
+	}
+}
+
+type gpuContentionStamp struct {
+	Host             string   `json:"host"`
+	GPUName          string   `json:"gpu_name"`
+	DriverVersion    string   `json:"driver_version"`
+	PreRunIdle       bool     `json:"pre_run_idle"`
+	PostRunIdle      bool     `json:"post_run_idle"`
+	OtherComputePIDs []string `json:"other_compute_pids,omitempty"`
+}
+
+func sampleGPUContention() gpuContentionStamp {
+	host, _ := os.Hostname()
+	stamp := gpuContentionStamp{
+		Host:        host,
+		PreRunIdle:  true,
+		PostRunIdle: true,
+	}
+	myPID := strconv.Itoa(os.Getpid())
+	var gpuFlag []string
+	if cvd := strings.TrimSpace(os.Getenv("CUDA_VISIBLE_DEVICES")); cvd != "" && !strings.Contains(cvd, ",") {
+		gpuFlag = []string{"-i", cvd}
+	}
+	gpuArgs := append([]string{"--query-gpu=name,driver_version", "--format=csv,noheader"}, gpuFlag...)
+	gpuQuery := exec.Command("nvidia-smi", gpuArgs...)
+	if out, err := gpuQuery.Output(); err == nil {
+		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		if len(lines) > 0 {
+			parts := strings.Split(lines[0], ",")
+			if len(parts) >= 2 {
+				stamp.GPUName = strings.TrimSpace(parts[0])
+				stamp.DriverVersion = strings.TrimSpace(parts[1])
+			}
+		}
+	}
+	appArgs := append([]string{"--query-compute-apps=pid,process_name", "--format=csv,noheader"}, gpuFlag...)
+	appQuery := exec.Command("nvidia-smi", appArgs...)
+	if out, err := appQuery.Output(); err == nil {
+		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			fields := strings.Split(line, ",")
+			pid := strings.TrimSpace(fields[0])
+			if pid != "" && pid != myPID {
+				stamp.OtherComputePIDs = append(stamp.OtherComputePIDs, line)
+				stamp.PreRunIdle = false
+			}
+		}
+	}
+	return stamp
+}
+
+func cloneServeStepWithCompileMode(base *serveStep, disableIKET bool, enableRuntimeIKET bool) (*serveStep, error) {
+	compiled, err := compileServeKernels(base.dev, disableIKET)
+	if err != nil {
+		return nil, err
+	}
+	mod, err := loadCUDAProgram(base.dev, compiled)
+	if err != nil {
+		return nil, err
+	}
+	s := &serveStep{
+		dev:       base.dev,
+		stream:    base.stream,
+		mod:       mod,
+		cfg:       base.cfg,
+		slots:     base.slots,
+		arena:     base.arena,
+		embed:     base.embed,
+		lmHead:    base.lmHead,
+		norm:      base.norm,
+		layers:    base.layers,
+		invFreq:   base.invFreq,
+		kCache:    base.kCache,
+		vCache:    base.vCache,
+		x:         base.x,
+		qkv:       base.qkv,
+		gu:        base.gu,
+		logits:    base.logits,
+		partial:   base.partial,
+		normX:     base.normX,
+		attn:      base.attn,
+		act:       base.act,
+		fp8:       base.fp8,
+		normXFP8:  base.normXFP8,
+		attnFP8:   base.attnFP8,
+		actFP8:    base.actFP8,
+		wScales:   base.wScales,
+		xScales:   base.xScales,
+		outScales: base.outScales,
+		headScale: base.headScale,
+		io:        base.io,
+		hostIO:    base.hostIO,
+		out:       base.out,
+		graphs:    map[serveShape]*cudagraph.Exec{},
+		eager:     base.eager,
+		tiled:     base.tiled,
+		lt:        base.lt,
+		workspace: base.workspace,
+		qkvP:      base.qkvP,
+		oP:        base.oP,
+		guP:       base.guP,
+		downP:     base.downP,
+		headP:     base.headP,
+	}
+	if err := cudalaunch.BindOwned(s.mod, &s.k); err != nil {
+		mod.Close()
+		return nil, err
+	}
+	s.attention = s.k.Attention8
+	if s.cfg.NumAttentionHeads/s.cfg.NumKeyValueHeads <= 4 {
+		s.attention = s.k.Attention4
+	}
+	if enableRuntimeIKET {
+		if err := s.enableIKET(defaultServeIKETConfig()); err != nil {
+			mod.Close()
+			return nil, err
+		}
+	}
+	return s, nil
+}
+
+func isCustomServeOp(name string) bool {
+	switch name {
+	case "embed", "norm", "rope-store", "attention", "attention-combine", "tile-attention", "attn-quant", "swiglu", "final-norm", "argmax":
+		return true
+	default:
+		return false
+	}
+}
+
+func TestServeIKETOverheadABBA(t *testing.T) {
+	if os.Getenv("LLAMA_SERVE_IKET_ABBA") == "" {
+		t.Skip("LLAMA_SERVE_IKET_ABBA is empty")
+	}
+	if os.Getenv("GPU_LOCK_HELD") == "" {
+		t.Fatal("GPU_LOCK_HELD must be set when running TestServeIKETOverheadABBA")
+	}
+
+	preStamp := sampleGPUContention()
+	dev, tracker, weights, cfg, cleanup := loadOrBuildServeTestModel(t)
+	defer cleanup()
+
+	baseStep, err := newServeStep(dev, tracker, weights, cfg, 4)
+	if err != nil {
+		t.Fatalf("newServeStep: %v", err)
+	}
+	defer baseStep.close()
+
+	stepDisabled, err := cloneServeStepWithCompileMode(baseStep, true, false)
+	if err != nil {
+		t.Fatalf("cloneServeStepWithCompileMode(disabled): %v", err)
+	}
+	defer stepDisabled.mod.Close()
+
+	stepEnabled, err := cloneServeStepWithCompileMode(baseStep, false, true)
+	if err != nil {
+		t.Fatalf("cloneServeStepWithCompileMode(enabled): %v", err)
+	}
+	defer stepEnabled.mod.Close()
+
+	tsBracket, err := newServeTimestampBracket(dev, baseStep.arena)
+	if err != nil {
+		t.Fatalf("newServeTimestampBracket: %v", err)
+	}
+	defer tsBracket.close()
+
+	// Seed KV cache with a 64-token prompt on slot 0.
+	const ctxLen = 64
+	promptRows := make([]serveRow, ctxLen)
+	for i := range promptRows {
+		promptRows[i] = serveRow{token: int32(100 + i), slot: 0, pos: i}
+	}
+	if _, err := stepDisabled.run(context.Background(), promptRows, []int{ctxLen - 1}); err != nil {
+		t.Fatalf("seed prefill: %v", err)
+	}
+
+	measureOpsSpan := func(step *serveStep, sh serveShape, customOnly bool) (uint64, error) {
+		ops := step.ops(sh)
+		var duration uint64
+		err := step.dev.WithContext(func() error {
+			if step.iket != nil {
+				if err := step.iket.resetAsync(step.stream); err != nil {
+					return err
+				}
+			}
+			if err := tsBracket.stamp(step.stream, 0); err != nil {
+				return err
+			}
+			for _, op := range ops {
+				if customOnly && !isCustomServeOp(op.name) {
+					continue
+				}
+				if err := op.run(); err != nil {
+					return err
+				}
+			}
+			if err := tsBracket.stamp(step.stream, 1); err != nil {
+				return err
+			}
+			if err := step.stream.Synchronize(context.Background()); err != nil {
+				return err
+			}
+			s0, s1, err := tsBracket.readSpan(step.dev)
+			if err != nil {
+				return err
+			}
+			if s1 <= s0 {
+				return fmt.Errorf("non-positive span: %d..%d", s0, s1)
+			}
+			duration = s1 - s0
+			return nil
+		})
+		return duration, err
+	}
+
+	const pairs = 20
+	const warmup = 5
+
+	type workloadSpec struct {
+		name       string
+		rows       []serveRow
+		outs       []int
+		customOnly bool
+	}
+	decodeRows := []serveRow{
+		{token: 123, slot: 0, pos: ctxLen},
+		{token: 124, slot: 1, pos: 0},
+		{token: 125, slot: 2, pos: 0},
+		{token: 126, slot: 3, pos: 0},
+	}
+	decodeOuts := []int{0, 1, 2, 3}
+
+	workloads := []workloadSpec{
+		{name: "custom_kernels_decode_4rows", rows: decodeRows, outs: decodeOuts, customOnly: true},
+		{name: "custom_kernels_prefill_64rows", rows: promptRows, outs: []int{ctxLen - 1}, customOnly: true},
+		{name: "full_step_decode_4rows", rows: decodeRows, outs: decodeOuts, customOnly: false},
+		{name: "full_step_prefill_64rows", rows: promptRows, outs: []int{ctxLen - 1}, customOnly: false},
+	}
+
+	for _, wl := range workloads {
+		if _, err := stepDisabled.run(context.Background(), wl.rows, wl.outs); err != nil {
+			t.Fatalf("%s setup: %v", wl.name, err)
+		}
+		sh, err := stepDisabled.layout(wl.rows, wl.outs)
+		if err != nil {
+			t.Fatalf("%s layout: %v", wl.name, err)
+		}
+
+		for range warmup {
+			if _, err := measureOpsSpan(stepDisabled, sh, wl.customOnly); err != nil {
+				t.Fatalf("%s warmup disabled: %v", wl.name, err)
+			}
+			if _, err := measureOpsSpan(stepEnabled, sh, wl.customOnly); err != nil {
+				t.Fatalf("%s warmup enabled: %v", wl.name, err)
+			}
+		}
+
+		abba := make([]iket.ABBASpanBlock, pairs)
+		aa := make([]iket.ABBASpanBlock, pairs)
+		for i := range pairs {
+			a1, err := measureOpsSpan(stepDisabled, sh, wl.customOnly)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b1, err := measureOpsSpan(stepEnabled, sh, wl.customOnly)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b2, err := measureOpsSpan(stepEnabled, sh, wl.customOnly)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a2, err := measureOpsSpan(stepDisabled, sh, wl.customOnly)
+			if err != nil {
+				t.Fatal(err)
+			}
+			abba[i] = iket.ABBASpanBlock{Untraced1: a1, Traced1: b1, Traced2: b2, Untraced2: a2}
+
+			c1, err := measureOpsSpan(stepDisabled, sh, wl.customOnly)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c2, err := measureOpsSpan(stepDisabled, sh, wl.customOnly)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c3, err := measureOpsSpan(stepDisabled, sh, wl.customOnly)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c4, err := measureOpsSpan(stepDisabled, sh, wl.customOnly)
+			if err != nil {
+				t.Fatal(err)
+			}
+			aa[i] = iket.ABBASpanBlock{Untraced1: c1, Traced1: c2, Traced2: c3, Untraced2: c4}
+		}
+
+		rep, err := iket.MeasureIKETInstrumentationOverhead(abba, aa)
+		if err != nil {
+			t.Fatalf("%s MeasureIKETInstrumentationOverhead: %v", wl.name, err)
+		}
+		t.Logf("ABBA_OVERHEAD workload=%s pairs=%d median_untraced_ns=%.1f median_traced_ns=%.1f delta_ns=%+.1f overhead_pct=%+.3f%% slower=%d faster=%d sign_p=%.4f aa_noise_delta_ns=%+.1f aa_noise_pct=%+.3f%% aa_sign_p=%.4f",
+			wl.name,
+			rep.Pairs,
+			rep.MedianUntracedNs,
+			rep.MedianTracedNs,
+			rep.MedianDeltaNs,
+			rep.OverheadPct,
+			rep.TracedSlower,
+			rep.TracedFaster,
+			rep.SignPValue,
+			rep.NoiseFloorDeltaNs,
+			rep.NoiseFloorPct,
+			rep.ControlSignPValue,
+		)
+	}
+
+	postStamp := sampleGPUContention()
+	preStamp.PostRunIdle = postStamp.PreRunIdle
+	preStamp.OtherComputePIDs = append(preStamp.OtherComputePIDs, postStamp.OtherComputePIDs...)
+	stampJSON, _ := json.Marshal(preStamp)
+	t.Logf("CONTENTION_STAMP %s", string(stampJSON))
+}

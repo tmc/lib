@@ -1,0 +1,109 @@
+package iket_test
+
+import (
+	"bytes"
+	"fmt"
+
+	"github.com/tmc/lib/nvidia/x/cudaprofile"
+	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+)
+
+func Example() {
+	tr := &cudaprofile.Trace{
+		Config: cudaprofile.Config{Rings: 1, Capacity: 4},
+		Events: []cudaprofile.Event{
+			{Start: 1000, End: 1000, SM: 0, Block: 0, Warp: 0, ID: 1},
+			{Start: 1000, End: 1800, SM: 0, Block: 0, Warp: 0, ID: 2},
+		},
+	}
+	var buf bytes.Buffer
+	err := iket.WriteSpanTrace(&buf, tr, "gemm_kernel", [3]int{1, 1, 1}, [3]int{32, 1, 1}, map[uint16]string{
+		1: "tma_arrive",
+		2: "mma_main",
+	})
+	if err != nil {
+		panic(err)
+	}
+	it, err := iket.ParseTrace(&buf)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Printf("kernel=%s ranges=%d markers=%d strings=%v\n",
+		it.Launches[0].KernelName, len(it.Launches[0].Ranges), len(it.Launches[0].Markers), it.StringTable)
+	// Output:
+	// kernel=gemm_kernel ranges=1 markers=1 strings=[tma_arrive mma_main]
+}
+
+func ExampleNewDAG() {
+	dag, err := iket.NewDAG("warp_specialized_gemm")
+	if err != nil {
+		panic(err)
+	}
+	if err := dag.AddEdge("dma_load", "mma_compute", "smem_pipe", "mbarrier"); err != nil {
+		panic(err)
+	}
+	fmt.Printf("dag=%s regions=%v edges=%d\n", dag.Name, dag.Regions, len(dag.Edges))
+	// Output:
+	// dag=warp_specialized_gemm regions=[dma_load mma_compute] edges=1
+}
+
+func ExampleTrace_SummarizeRegions() {
+	tr := &cudaprofile.Trace{
+		Config: cudaprofile.Config{Rings: 1, Capacity: 4},
+		Events: []cudaprofile.Event{
+			{Start: 1000, End: 1000, Block: 0, Warp: 0, ID: 1},
+			{Start: 1000, End: 1400, Block: 0, Warp: 0, ID: 2},
+			{Start: 1500, End: 2100, Block: 0, Warp: 0, ID: 2},
+		},
+	}
+	it, err := iket.FromSpanTrace(tr, "gemm_kernel", [3]int{1, 1, 1}, [3]int{32, 1, 1}, map[uint16]string{
+		1: "tma_arrive",
+		2: "mma_main",
+	})
+	if err != nil {
+		panic(err)
+	}
+	summaries, err := it.SummarizeRegions()
+	if err != nil {
+		panic(err)
+	}
+	for _, s := range summaries {
+		fmt.Printf("%s: ranges=%d markers=%d min=%d max=%d total=%d\n",
+			s.Name, s.Ranges, s.Markers, s.MinDurNs, s.MaxDurNs, s.TotalDurNs)
+	}
+	// Output:
+	// mma_main: ranges=2 markers=0 min=400 max=600 total=1000
+	// tma_arrive: ranges=0 markers=1 min=0 max=0 total=0
+}
+
+func ExampleDAG_CheckTrace() {
+	tr := &cudaprofile.Trace{
+		Config: cudaprofile.Config{Rings: 1, Capacity: 4},
+		Events: []cudaprofile.Event{
+			{Start: 1000, End: 1300, Block: 0, Warp: 0, ID: 1},
+			{Start: 1350, End: 1800, Block: 0, Warp: 0, ID: 2},
+		},
+	}
+	it, err := iket.FromSpanTrace(tr, "gemm_kernel", [3]int{1, 1, 1}, [3]int{32, 1, 1}, map[uint16]string{
+		1: "dma_load",
+		2: "mma_compute",
+	})
+	if err != nil {
+		panic(err)
+	}
+	dag, err := iket.NewDAG("warp_specialized_gemm")
+	if err != nil {
+		panic(err)
+	}
+	if err := dag.AddEdge("dma_load", "mma_compute", "smem_pipe", "mbarrier"); err != nil {
+		panic(err)
+	}
+	edges, violations, err := dag.CheckTrace(it)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Printf("edge=%s->%s count=%d min_gap=%d violations=%d\n",
+		edges[0].Source, edges[0].Target, edges[0].Count, edges[0].MinGapNs, len(violations))
+	// Output:
+	// edge=dma_load->mma_compute count=1 min_gap=50 violations=0
+}

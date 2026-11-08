@@ -25,6 +25,7 @@ type traceViewResult struct {
 	Backend        string            `json:"backend"`
 	View           string            `json:"view"`
 	State          string            `json:"state"`
+	Validity       Validity          `json:"validity"`
 	Qualifications map[string]string `json:"qualifications,omitempty"`
 	Evidence       any               `json:"evidence"`
 	Limits         []string          `json:"limits"`
@@ -90,7 +91,7 @@ func runTraceSummary(args []string, out io.Writer) error {
 	if (*shapePath != "" || *campaignPath != "") && input.Kind != "comparison_archive" {
 		return errors.New("trace summary: bound comparison evidence requires a comparison archive")
 	}
-	result := traceViewResult{Consumer: currentBuild(), Options: map[string]any{"resource_limits": resourceLimits.receipt(), "api_domain": *domain, "iteration_marker": *pattern, "view": *view, "top": *top, "shape_receipt": *shapePath, "campaign_receipt": *campaignPath}, Version: 1, Schema: "cudaprof.trace-summary.v1", Input: input.Path, SHA256: input.SHA256, Kind: input.Kind, Backend: "native", View: *view, State: "observed", Limits: []string{"collector, correctness, workload coverage, stationarity, shape and dependency completeness are independent", "native v1 markers lack request identity; native v2 request metrics require validated lifecycle endpoints and counters"}}
+	result := traceViewResult{Consumer: currentBuild(), Options: map[string]any{"resource_limits": resourceLimits.receipt(), "api_domain": *domain, "iteration_marker": *pattern, "view": *view, "top": *top, "shape_receipt": *shapePath, "campaign_receipt": *campaignPath}, Version: 1, Schema: "cudaprof.trace-summary.v1", Input: input.Path, SHA256: input.SHA256, Kind: input.Kind, Backend: "native", View: *view, State: "observed", Validity: BuildValidity(input.Capture), Limits: []string{"collector, correctness, workload coverage, stationarity, shape and dependency completeness are independent", "native v1 markers lack request identity; native v2 request metrics require validated lifecycle endpoints and counters"}}
 	var failure error
 	var backendFailure error
 	if input.Kind == "comparison_archive" && *view == "comparison" {
@@ -210,7 +211,7 @@ func writeTraceView(out io.Writer, result traceViewResult, jsonOutput bool) erro
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(result)
 	}
-	if _, err := fmt.Fprintf(out, "%s v%d: %s\ninput: %s\nsha256: %s\nbackend: %s (%s)\n", result.Schema, result.Version, result.State, result.Input, result.SHA256, result.Backend, result.Kind); err != nil {
+	if _, err := fmt.Fprintf(out, "%s v%d: %s\ninput: %s\nsha256: %s\nbackend: %s (%s)\nValidity:\n%s", result.Schema, result.Version, result.State, result.Input, result.SHA256, result.Backend, result.Kind, result.Validity.FormatLines("  ")); err != nil {
 		return err
 	}
 	encoder := json.NewEncoder(out)

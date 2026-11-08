@@ -42,6 +42,7 @@ const (
 	kindAPI        = 7
 	kindHost       = 8
 	kindModule     = 9
+	kindPCSample   = 10
 )
 
 const sessionHex = "00112233445566778899aabbccddeeff"
@@ -153,9 +154,28 @@ type harnessResult struct {
 	InitRC      int `json:"init_rc"`
 	InitRCAgain int `json:"init_rc_again"`
 
-	// module-chains only: how many API and resource callbacks the stub
-	// delivered to the producer.
-	Fired int `json:"fired"`
+	// module-chains and pcsampling: how many API and resource callbacks the
+	// stub delivered to the producer, and how many PC sampling enables and
+	// stall reasons were configured.
+	Fired             int    `json:"fired"`
+	EnableCalls       uint   `json:"enable_calls"`
+	ConfiguredReasons uint64 `json:"configured_reasons"`
+}
+
+type pcSampleRecord struct {
+	Kind     string            `json:"kind"`
+	ModuleID uint32            `json:"module_id"`
+	Offset   uint64            `json:"pc_offset"`
+	Samples  uint64            `json:"pc_samples"`
+	Function string            `json:"pc_function"`
+	Reasons  map[string]uint64 `json:"pc_reasons"`
+	Period   uint32            `json:"pc_period"`
+	Distinct uint              `json:"pc_distinct"`
+	Written  uint              `json:"pc_written"`
+	Folded   uint64            `json:"pc_folded"`
+	Total    uint64            `json:"pc_total"`
+	Dropped  uint64            `json:"pc_dropped"`
+	Unkeyed  uint64            `json:"pc_unkeyed"`
 }
 
 // cuptiSuccess and cuptiErrorNotSupported are the stub CUPTI's values for
@@ -188,6 +208,7 @@ type capture struct {
 	syncs          []syncRecord
 	hosts          []hostSampleRecord
 	modules        []moduleRecord
+	pcSamples      []pcSampleRecord
 	// moduleKernels are the module-chains scenario's kernel records.
 	moduleKernels []moduleKernel
 	// order is every record's kind in journal order. The producer's ordering
@@ -591,6 +612,12 @@ func decode(t *testing.T, path, wantRevision string) capture {
 				t.Fatalf("module payload %q: %v", r.Payload, err)
 			}
 			c.modules = append(c.modules, m)
+		case kindPCSample:
+			var p pcSampleRecord
+			if err := json.Unmarshal(r.Payload, &p); err != nil {
+				t.Fatalf("pc sample payload %q: %v", r.Payload, err)
+			}
+			c.pcSamples = append(c.pcSamples, p)
 		case kindAPI:
 			var e struct {
 				Kind            string
@@ -3940,4 +3967,172 @@ func TestGraphChildCallbacks(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestPCSamplingDeferredContextAndZeroReasonControls(t *testing.T) {
+	bin := controlBinary(t, cuda13Build...)
+	env := []string{"CUDAPROF_PCSAMPLING=1", "CUDAPROF_MODULES=1"}
+
+	for _, tc := range []struct {
+		name            string
+		readyAfter      string
+		numReasons      string
+		onlyNotIssued   string
+		wantEnableCalls uint
+		wantConfigured  uint64
+		wantFailure     bool
+	}{
+		{
+			name:            "immediate on context created",
+			readyAfter:      "0",
+			numReasons:      "4",
+			onlyNotIssued:   "0",
+			wantEnableCalls: 1,
+			wantConfigured:  2,
+			wantFailure:     false,
+		},
+		{
+			name:            "deferred from context created to cuCtxSetCurrent",
+			readyAfter:      "1",
+			numReasons:      "4",
+			onlyNotIssued:   "0",
+			wantEnableCalls: 2,
+			wantConfigured:  2,
+			wantFailure:     false,
+		},
+		{
+			name:            "deferred from cuCtxSetCurrent to first cuLaunchKernel",
+			readyAfter:      "2",
+			numReasons:      "6",
+			onlyNotIssued:   "0",
+			wantEnableCalls: 3,
+			wantConfigured:  3,
+			wantFailure:     false,
+		},
+		{
+			name:            "must fail when zero stall reasons persist through launch",
+			readyAfter:      "0",
+			numReasons:      "0",
+			onlyNotIssued:   "0",
+			wantEnableCalls: 3,
+			wantConfigured:  0,
+			wantFailure:     true,
+		},
+		{
+			name:            "must fail when only _not_issued stall reasons are returned",
+			readyAfter:      "0",
+			numReasons:      "2",
+			onlyNotIssued:   "1",
+			wantEnableCalls: 3,
+			wantConfigured:  0,
+			wantFailure:     true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, status, captures := runBuilt(t, bin, env, "pcsampling", tc.readyAfter, tc.numReasons, tc.onlyNotIssued)
+			c := only(t, captures)
+			if !status.Exited() || status.ExitStatus() != 0 {
+				t.Fatalf("status=%v", status)
+			}
+			if res.EnableCalls != tc.wantEnableCalls {
+				t.Fatalf("enable_calls=%d, want %d", res.EnableCalls, tc.wantEnableCalls)
+			}
+			if res.ConfiguredReasons != tc.wantConfigured {
+				t.Fatalf("configured_reasons=%d, want %d", res.ConfiguredReasons, tc.wantConfigured)
+			}
+			if tc.wantFailure {
+				if len(c.pcSamples) != 0 {
+					t.Fatalf("unexpected PC samples on zero-reason control: %+v", c.pcSamples)
+				}
+				found := false
+				for _, f := range c.failures {
+					if strings.Contains(f, `"state":"cupti_unavailable"`) && strings.Contains(f, `"operation":"cuptiPCSamplingGetNumStallReasons"`) {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatalf("expected cuptiPCSamplingGetNumStallReasons failure, got %v", c.failures)
+				}
+				return
+			}
+			if len(c.failures) != 0 {
+				t.Fatalf("unexpected failures: %v", c.failures)
+			}
+			if len(c.pcSamples) != 2 {
+				t.Fatalf("pcSamples=%+v, want 1 pcsample + 1 pcsampling summary", c.pcSamples)
+			}
+			sample, summary := c.pcSamples[0], c.pcSamples[1]
+			if sample.Kind != "pcsample" || sample.ModuleID != 22 || sample.Function != "cudaprof_pcsample_kernel" || sample.Offset != 0x80 || sample.Samples != 7 {
+				t.Fatalf("sample=%+v", sample)
+			}
+			var reasonSum uint64
+			for _, n := range sample.Reasons {
+				reasonSum += n
+			}
+			if len(sample.Reasons) == 0 || reasonSum != sample.Samples {
+				t.Fatalf("sample.Reasons=%v (sum=%d), want non-empty summing to %d", sample.Reasons, reasonSum, sample.Samples)
+			}
+			if summary.Kind != "pcsampling" || summary.Folded != 7 || summary.Total != 7 || summary.Distinct != 1 || summary.Written != 1 {
+				t.Fatalf("summary=%+v", summary)
+			}
+		})
+	}
+
+	t.Run("flush exceeds ring capacity without drop", func(t *testing.T) {
+		largeEnv := append(append([]string{}, env...), "CUDAPROF_TEST_PCSAMPLING_DISTINCT_PCS=2500")
+		_, status, captures := runBuilt(t, bin, largeEnv, "pcsampling", "0", "4", "0")
+		c := only(t, captures)
+		if !status.Exited() || status.ExitStatus() != 0 {
+			t.Fatalf("status=%v", status)
+		}
+		if c.finalized.State != "collected" || c.finalized.Dropped != 0 || c.finalized.QueueCapacityDropped != 0 {
+			t.Fatalf("finalized=%+v, want collected with 0 dropped records", c.finalized)
+		}
+		if len(c.pcSamples) != 2501 {
+			t.Fatalf("len(pcSamples)=%d, want 2501 (2500 pcsample + 1 pcsampling summary)", len(c.pcSamples))
+		}
+		summary := c.pcSamples[len(c.pcSamples)-1]
+		if summary.Kind != "pcsampling" || summary.Distinct != 2500 || summary.Written != 2500 || summary.Folded != 2500*7 || summary.Dropped != 0 {
+			t.Fatalf("summary=%+v", summary)
+		}
+	})
+
+	t.Run("small table flushes on full without dropping PCs", func(t *testing.T) {
+		flushEnv := append(append([]string{}, env...),
+			"CUDAPROF_PCSAMPLING_TABLE_SLOTS=4",
+			"CUDAPROF_TEST_PCSAMPLING_DISTINCT_PCS=12",
+		)
+		_, status, captures := runBuilt(t, bin, flushEnv, "pcsampling", "0", "4", "0")
+		c := only(t, captures)
+		if !status.Exited() || status.ExitStatus() != 0 {
+			t.Fatalf("status=%v", status)
+		}
+		if len(c.pcSamples) != 13 {
+			t.Fatalf("len(pcSamples)=%d, want 13 (12 pcsample + 1 pcsampling summary)", len(c.pcSamples))
+		}
+		summary := c.pcSamples[len(c.pcSamples)-1]
+		if summary.Kind != "pcsampling" || summary.Distinct != 12 || summary.Written != 12 || summary.Folded != 12*7 || summary.Total != 12*7 || summary.Dropped != 0 {
+			t.Fatalf("summary=%+v", summary)
+		}
+	})
+
+	t.Run("small table with flush disabled reports dropped samples", func(t *testing.T) {
+		dropEnv := append(append([]string{}, env...),
+			"CUDAPROF_PCSAMPLING_TABLE_SLOTS=4",
+			"CUDAPROF_PCSAMPLING_NO_FLUSH=1",
+			"CUDAPROF_TEST_PCSAMPLING_DISTINCT_PCS=12",
+		)
+		_, status, captures := runBuilt(t, bin, dropEnv, "pcsampling", "0", "4", "0")
+		c := only(t, captures)
+		if !status.Exited() || status.ExitStatus() != 0 {
+			t.Fatalf("status=%v", status)
+		}
+		if len(c.pcSamples) != 5 {
+			t.Fatalf("len(pcSamples)=%d, want 5 (4 pcsample + 1 pcsampling summary)", len(c.pcSamples))
+		}
+		summary := c.pcSamples[len(c.pcSamples)-1]
+		if summary.Kind != "pcsampling" || summary.Distinct != 4 || summary.Written != 4 || summary.Folded != 4*7 || summary.Total != 12*7 || summary.Dropped != 8*7 || summary.Unkeyed != 8*7 {
+			t.Fatalf("summary=%+v", summary)
+		}
+	})
 }

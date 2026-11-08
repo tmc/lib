@@ -2,7 +2,7 @@ package main
 
 import (
 	"archive/tar"
-	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -12,8 +12,10 @@ import (
 	"io"
 	"math"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
+	"syscall"
 
 	"github.com/tmc/lib/nvidia/x/cudacapture"
 	"github.com/tmc/lib/nvidia/x/cudaprof/isolation"
@@ -38,6 +40,7 @@ and clock domain as the raw records; missing application context stays unknown.
 -summary-domain selects driver (default) or runtime submission identity,
 without fallback between domains. -summary-marker adds separately labeled
 inferred kernel intervals; the alignment marker is not used implicitly.
+` + goTraceOptionsHelp + `
 `
 
 type exportCompareOptions struct {
@@ -61,7 +64,13 @@ type exportCompareOptions struct {
 	skips                    [2]int
 	expects                  [2]int
 	out                      string
+	steps                    int
+	retainWindowOnly         bool
+	hasTimeRange             bool
+	timeRangeStart           int64
+	timeRangeEnd             int64
 	maxRecords, journalBytes int64
+	goTrace                  goTraceOptions
 }
 
 type alignmentArm struct {
@@ -93,9 +102,24 @@ type alignmentArm struct {
 	Isolation        isolation.Result `json:"isolation"`
 	showMemory       bool
 	detail           string
+
+	// GoTraceUnavailable lists, within a report budget of 64 entries and
+	// 256 KiB of encoded JSON, the language groups recorded as unavailable
+	// while reading this arm. Empty or absent, with no omitted count, means
+	// no unavailable observation was recorded, not that a decoder
+	// succeeded. Neither field enters any capture, alignment or
+	// completeness verdict.
+	GoTraceUnavailable []goTraceUnavailable `json:"go_trace_unavailable,omitempty"`
+	// GoTraceUnavailableOmitted counts unavailable groups left out of
+	// GoTraceUnavailable by its report budget: diagnostic entries omitted
+	// from this report, not lost profile records, completed decoding,
+	// missing evidence or a health verdict. Absent or zero means none
+	// were omitted.
+	GoTraceUnavailableOmitted int `json:"go_trace_unavailable_omitted,omitempty"`
 }
 
 type alignmentReceipt struct {
+	outputBytes          int64
 	maxTracks            int64
 	maxSummaryReferences int64
 	Detail               string          `json:"detail"`
@@ -105,6 +129,7 @@ type alignmentReceipt struct {
 	GraphLifecycle       bool            `json:"graph_lifecycle_requested,omitempty"`
 	SummaryMarker        string          `json:"summary_inferred_marker,omitempty"`
 	SummaryDomain        string          `json:"summary_api_domain,omitempty"`
+	GoTraceDecoder       string          `json:"go_trace_decoder,omitempty"`
 	Version              int             `json:"version"`
 	Mode                 string          `json:"mode"`
 	Marker               string          `json:"marker"`
@@ -148,8 +173,26 @@ func parseExportCompareArgs(args []string, out io.Writer) (exportCompareOptions,
 	fs.IntVar(&opts.expects[1], "target-expect-markers", 0, "independent workload invariant for target, 0 means unchecked")
 	fs.Int64Var(&opts.maxRecords, "max-records", 0, "maximum decoded journal records; 0 uses capture budget")
 	fs.Int64Var(&opts.journalBytes, "journal-bytes", 0, "maximum decompressed journal bytes; 0 uses capture budget")
+	fs.IntVar(&opts.steps, "steps", 0, "select and retain only the first N steady iterations in the comparison window")
+	fs.BoolVar(&opts.retainWindowOnly, "retain-window-only", false, "retain only records inside the selected comparison window")
+	timeRangeFlag := fs.String("time-range", "", "retain only records overlapping start_ns:end_ns")
+	opts.goTrace.register(fs)
 	if err := fs.Parse(args); err != nil {
 		return opts, err
+	}
+	if err := opts.goTrace.check(); err != nil {
+		return opts, fmt.Errorf("export-compare: %w", err)
+	}
+	if opts.steps < 0 {
+		return opts, errors.New("export-compare: invalid -steps")
+	}
+	if *timeRangeFlag != "" {
+		s, e, err := parseTimeRangeFlag(*timeRangeFlag)
+		if err != nil {
+			return opts, fmt.Errorf("export-compare: %w", err)
+		}
+		opts.hasTimeRange = true
+		opts.timeRangeStart, opts.timeRangeEnd = s, e
 	}
 	if *summaryMarker != "" {
 		marker, err := regexp.Compile(*summaryMarker)
@@ -178,6 +221,12 @@ func parseExportCompareArgs(args []string, out io.Writer) (exportCompareOptions,
 	if w == nil {
 		return opts, errors.New("export-compare: -iteration-marker is required")
 	}
+	if opts.steps > 0 {
+		if w.count == 0 || opts.steps < w.count {
+			w.count = opts.steps
+		}
+		opts.retainWindowOnly = true
+	}
 	opts.window = *w
 	if fs.NArg() != 2 {
 		return opts, errors.New("export-compare: want base and target capture paths")
@@ -204,6 +253,12 @@ func parseExportCompareArgs(args []string, out io.Writer) (exportCompareOptions,
 }
 
 func runExportCompareCommand(args []string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return runExportCompare(ctx, args)
+}
+
+func runExportCompare(ctx context.Context, args []string) error {
 	opts, err := parseExportCompareArgs(args, os.Stdout)
 	if errors.Is(err, flag.ErrHelp) {
 		return nil
@@ -213,7 +268,7 @@ func runExportCompareCommand(args []string) error {
 	}
 	restore := exportMemoryBudget(opts.memoryBytes)
 	defer restore()
-	receipt := alignmentReceipt{maxTracks: opts.maxTracks, maxSummaryReferences: opts.maxSummaryReferences, Detail: opts.detail, Memory: opts.memory, Version: 1, Mode: "independent runs aligned by selected start marker; no clock synchronization claimed", Marker: opts.window.marker.String(), TimeScale: 1, Telemetry: opts.telemetry, SubmissionLinks: opts.submissionLinks, GraphLifecycle: opts.graphLifecycle}
+	receipt := alignmentReceipt{outputBytes: opts.outputBytes, maxTracks: opts.maxTracks, maxSummaryReferences: opts.maxSummaryReferences, Detail: opts.detail, Memory: opts.memory, Version: 1, Mode: "independent runs aligned by selected start marker; no clock synchronization claimed", Marker: opts.window.marker.String(), TimeScale: 1, Telemetry: opts.telemetry, SubmissionLinks: opts.submissionLinks, GraphLifecycle: opts.graphLifecycle, GoTraceDecoder: opts.goTrace.decoder}
 	if opts.summary || opts.submissionLinks {
 		receipt.SummaryDomain = opts.summaryDomain
 		if opts.summaryMarker != nil {
@@ -221,7 +276,7 @@ func runExportCompareCommand(args []string) error {
 		}
 	}
 	for i := range 2 {
-		arm, err := loadAlignmentArm(opts, i)
+		arm, err := loadAlignmentArm(ctx, opts, i)
 		if err != nil {
 			return fmt.Errorf("export-compare %s: %w", opts.labels[i], err)
 		}
@@ -240,11 +295,17 @@ func runExportCompareCommand(args []string) error {
 	fmt.Printf("wrote %s: %d aligned intervals per arm, all records retained\n", opts.out, receipt.Arms[0].Iterations)
 	for _, arm := range receipt.Arms {
 		fmt.Printf("%s: collector complete; marker invariant %s; selected stationarity %t; full gate %t\n", arm.Label, arm.MarkerVerdict, arm.Stationarity.Pass, arm.FullGate.Pass)
+		for _, u := range arm.GoTraceUnavailable {
+			fmt.Printf("%s: %s\n", arm.Label, u.line())
+		}
+		if arm.GoTraceUnavailableOmitted > 0 {
+			fmt.Printf("%s: %s\n", arm.Label, goTraceOmittedLine(arm.GoTraceUnavailableOmitted))
+		}
 	}
 	return nil
 }
 
-func loadAlignmentArm(opts exportCompareOptions, i int) (alignmentArm, error) {
+func loadAlignmentArm(ctx context.Context, opts exportCompareOptions, i int) (alignmentArm, error) {
 	arm := alignmentArm{Path: opts.paths[i], Label: opts.labels[i], Trace: fmt.Sprintf("arm-%d.pftrace", i), Skip: opts.skips[i], Expected: opts.expects[i], MarkerVerdict: "unchecked"}
 	cap, digest, err := readAlignmentCapture(arm.Path, opts.limits)
 	if err != nil {
@@ -292,12 +353,32 @@ func loadAlignmentArm(opts exportCompareOptions, i int) (alignmentArm, error) {
 	if err := attachLanguageStacks(cap, arm.records); err != nil {
 		return arm, err
 	}
-	arm.records, err = appendLanguageSamples(cap, arm.records)
+	groups, err := readLanguageSamples(ctx, cap, opts.goTrace)
+	if err != nil {
+		return arm, err
+	}
+	arm.GoTraceUnavailable, arm.GoTraceUnavailableOmitted = unavailableLanguageGroups(groups)
+	arm.records, err = appendLanguageGroups(arm.records, groups)
 	if err != nil {
 		return arm, err
 	}
 	if opts.demangle {
 		demangleTraceRecords(arm.records)
+	}
+	if opts.retainWindowOnly {
+		arm.records = filterTraceRecordsByWindow(arm.records, uint64(arm.Start), uint64(arm.End))
+		if opts.summary {
+			filtered := filterTimelineRecordsByWindow(records, arm.Start, arm.End)
+			report := detailOverview(overview.Analyze(filtered, opts.summaryDomain, opts.summaryMarker), opts.detail)
+			arm.overview = &report
+		}
+	}
+	if opts.hasTimeRange {
+		winStart, winEnd := resolveTraceWindow(arm.records, opts.timeRangeStart, opts.timeRangeEnd)
+		arm.records = filterTraceRecordsByWindow(arm.records, winStart, winEnd)
+	}
+	if len(arm.records) == 0 {
+		return arm, errors.New("no trace records remain in selected window")
 	}
 	arm.detail = opts.detail
 	arm.Records = len(arm.records)
@@ -307,6 +388,9 @@ func loadAlignmentArm(opts exportCompareOptions, i int) (alignmentArm, error) {
 			return arm, errors.New("record timestamp exceeds signed comparison clock")
 		}
 		arm.Origin = min(arm.Origin, int64(r.rec.Start))
+	}
+	if opts.retainWindowOnly || opts.hasTimeRange {
+		arm.Origin = min(arm.Origin, arm.Start)
 	}
 	if opts.graphLifecycle {
 		arm.Origin = int64(lifecycleOrigin(records, uint64(arm.Origin)))
@@ -429,6 +513,28 @@ func writeComparisonBundle(w io.Writer, r alignmentReceipt) error {
 		_, err := tw.Write(data)
 		return err
 	}
+	memberStream := func(name string, rd io.Reader, size int64, sha256Hex string) error {
+		if name != ".cudaprof-bindings.json" {
+			kind, source := "metadata", ""
+			for _, arm := range r.Arms {
+				if name == arm.Trace {
+					kind, source = "trace", arm.SHA256
+				}
+			}
+			binding, err := tracecontract.Digest(name, kind, source, nil)
+			if err != nil {
+				return err
+			}
+			binding.Bytes = size
+			binding.SHA256 = sha256Hex
+			bindings.Members = append(bindings.Members, binding)
+		}
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0644, Size: size}); err != nil {
+			return err
+		}
+		_, err := io.Copy(tw, rd)
+		return err
+	}
 	files := []map[string]any{}
 	attrs := map[string]any{"cudaprof.alignment": r.Mode, "cudaprof.time_scale": 1, "cudaprof.base_byte_shift_ns": r.Arms[0].Offset, "cudaprof.marker": r.Marker, "cudaprof.receipt": ".alignment.json"}
 	for i, a := range r.Arms {
@@ -451,12 +557,26 @@ func writeComparisonBundle(w io.Writer, r alignmentReceipt) error {
 	if err := member("perfetto_manifest.json", data); err != nil {
 		return err
 	}
+	armLimit := r.outputBytes
+	if armLimit <= 0 {
+		armLimit = defaultExportBytes
+	}
 	for i, a := range r.Arms {
-		var buf bytes.Buffer
-		var output io.Writer = &limitedExportWriter{Writer: &buf, remaining: defaultExportBytes}
+		tmpFile, err := os.CreateTemp("", ".cudaprof-compare-arm-*.pftrace")
+		if err != nil {
+			return err
+		}
+		tmpPath := tmpFile.Name()
+		cleanupTmp := func() {
+			_ = tmpFile.Close()
+			_ = os.Remove(tmpPath)
+		}
+		armHash := sha256.New()
+		var output io.Writer = &limitedExportWriter{Writer: io.MultiWriter(tmpFile, armHash), remaining: armLimit}
 		records := append([]traceRecord(nil), a.records...)
 		for j := range records {
 			if records[j].rec.End > math.MaxUint64-uint64(r.Arms[0].Offset) {
+				cleanupTmp()
 				return errors.New("comparison timestamp overflow")
 			}
 			records[j].rec.Start += uint64(r.Arms[0].Offset)
@@ -467,27 +587,32 @@ func writeComparisonBundle(w io.Writer, r alignmentReceipt) error {
 		identity := traceExportIdentity{sha256: a.SHA256, path: a.Path, arm: a.Label, shift: uint64(r.Arms[0].Offset), summaryReferences: referenceLimit}
 		n, err := writeTraceOrigin(output, records, origin, base, a.Label+": ", identity)
 		if err != nil {
+			cleanupTmp()
 			return err
 		}
 		if len(a.telemetry) > 0 {
 			if err := writeTelemetryTraceAt(output, a.telemetry, origin, uint64(i+1)<<50, uint64(r.Arms[0].Offset), perfetto.ClockBoottime); err != nil {
+				cleanupTmp()
 				return err
 			}
 		}
 		if a.provenance != nil {
 			if r.SubmissionLinks {
 				if err := writeSubmissionTrace(output, *a.provenance, a.provenanceDomain, origin, uint64(i+1)<<52, uint64(r.Arms[0].Offset), perfetto.ClockBoottime, identity); err != nil {
+					cleanupTmp()
 					return err
 				}
 			}
 			if a.showLifecycle {
 				if err := writeGraphLifecycleTrace(output, *a.provenance, origin, uint64(i+1)<<54, uint64(r.Arms[0].Offset), perfetto.ClockBoottime); err != nil {
+					cleanupTmp()
 					return err
 				}
 			}
 		}
 		if a.provenance != nil && a.showMemory {
 			if err := writeMemoryTrace(output, *a.provenance, origin, uint64(i+1)<<56, uint64(r.Arms[0].Offset), perfetto.ClockBoottime); err != nil {
+				cleanupTmp()
 				return err
 			}
 		}
@@ -496,6 +621,7 @@ func writeComparisonBundle(w io.Writer, r alignmentReceipt) error {
 		id := base + uint64(n+1)
 		verdict := fmt.Sprintf("%s alignment (collector complete; marker %s; stationarity selected=%t full=%t)", a.Label, a.MarkerVerdict, a.Stationarity.Pass, a.FullGate.Pass)
 		if err := pw.WriteTrackDescriptor(id, verdict, 0); err != nil {
+			cleanupTmp()
 			return err
 		}
 		end := int64(0)
@@ -511,15 +637,18 @@ func writeComparisonBundle(w io.Writer, r alignmentReceipt) error {
 				continue
 			}
 			if err := pw.WriteSliceBegin(id, uint64(span.start+r.Arms[0].Offset), span.name, "comparison"); err != nil {
+				cleanupTmp()
 				return err
 			}
 			if err := pw.WriteSliceEnd(id, uint64(span.end+r.Arms[0].Offset)); err != nil {
+				cleanupTmp()
 				return err
 			}
 		}
 
 		markerID := id + 1
 		if err := pw.WriteTrackDescriptor(markerID, a.Label+": selected boundaries", 0); err != nil {
+			cleanupTmp()
 			return err
 		}
 		boundary := 0
@@ -528,12 +657,14 @@ func writeComparisonBundle(w io.Writer, r alignmentReceipt) error {
 				continue
 			}
 			if err := pw.WriteInstant(markerID, uint64(mark-a.Origin+r.Arms[0].Offset), fmt.Sprintf("selected boundary %d", boundary), "comparison-boundary"); err != nil {
+				cleanupTmp()
 				return err
 			}
 			boundary++
 		}
 		if a.overview != nil {
 			if err := writeOverviewTraceAt(output, *a.overview, origin, uint64(i+1)<<48, uint64(r.Arms[0].Offset), perfetto.ClockBoottime, identity); err != nil {
+				cleanupTmp()
 				return err
 			}
 		}
@@ -549,15 +680,25 @@ func writeComparisonBundle(w io.Writer, r alignmentReceipt) error {
 			}
 			receipt.Gates["stationarity"] = tracecontract.Gate{Disposition: verdict, Reason: "selected iteration gate", Provenance: "alignment receipt"}
 			if err := writeExportReceipt(pw, receipt, uint64(i+1)<<58, uint64(r.Arms[0].Offset)); err != nil {
+				cleanupTmp()
 				return err
 			}
 		}
 		if a.SHA256 != "" {
 			if err := writeIsolationTrace(output, a.Isolation, identity, uint64(i+1)<<60, perfetto.ClockBoottime); err != nil {
+				cleanupTmp()
 				return err
 			}
 		}
-		if err := member(a.Trace, buf.Bytes()); err != nil {
+		fi, err := tmpFile.Stat()
+		if err == nil {
+			_, err = tmpFile.Seek(0, io.SeekStart)
+		}
+		if err == nil {
+			err = memberStream(a.Trace, tmpFile, fi.Size(), hex.EncodeToString(armHash.Sum(nil)))
+		}
+		cleanupTmp()
+		if err != nil {
 			return err
 		}
 	}

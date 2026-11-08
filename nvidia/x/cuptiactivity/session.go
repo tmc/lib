@@ -21,7 +21,28 @@ type Result struct {
 	DiscardedRecords  uint64
 	DroppedRecords    uint64
 	CallbackErrors    uint64
+	TotalDriverAPIs   uint64
+	KeptDriverAPIs    uint64
+	DroppedDriverAPIs uint64
+	CallbackNanos     uint64
 	FirstError        error
+}
+
+// CheckFirewall returns [ErrBlindAPIFirewall] if all driver API records were
+// dropped while device work or driver API calls occurred.
+func (r Result) CheckFirewall() error {
+	var deviceWork uint64
+	for _, rec := range r.Records {
+		if isDeviceExecutionKind(rec.Kind) {
+			deviceWork++
+		}
+	}
+	return FirewallStats{
+		TotalDriverAPIs:   r.TotalDriverAPIs,
+		KeptDriverAPIs:    r.KeptDriverAPIs,
+		DroppedDriverAPIs: r.DroppedDriverAPIs,
+		CallbackNanos:     r.CallbackNanos,
+	}.CheckBlind(deviceWork)
 }
 
 // Close stops owned activity kinds and flushes their buffers. Native cleanup
@@ -35,7 +56,21 @@ func (s *Session) Close() error {
 	if s.owner == nil {
 		return errors.New("cuptiactivity: uninitialized session")
 	}
-	return s.owner.close()
+	s.owner.mu.Lock()
+	alreadyClosed := s.owner.closed
+	s.owner.mu.Unlock()
+	if alreadyClosed {
+		return nil
+	}
+	if err := s.owner.close(); err != nil {
+		return err
+	}
+	if s.collection != nil {
+		if err := s.collection.checkBlindFirewall(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Result returns a copied snapshot. A snapshot taken before Close is not final.
@@ -51,7 +86,10 @@ func (s *Session) Result() Result {
 	r := Result{
 		Records: append([]Record(nil), c.records...), Closed: closed,
 		IncompleteRecords: c.incomplete, DiscardedRecords: c.discarded,
-		DroppedRecords: c.nativeDropped, CallbackErrors: c.failures, FirstError: c.firstError,
+		DroppedRecords: c.nativeDropped, CallbackErrors: c.failures,
+		TotalDriverAPIs: c.totalDriverAPIs, KeptDriverAPIs: c.keptDriverAPIs,
+		DroppedDriverAPIs: c.droppedDriverAPIs, CallbackNanos: c.callbackNanos,
+		FirstError: c.firstError,
 	}
 	c.mu.Unlock()
 	r.PendingBuffers, r.RefusedBuffers = c.pool.status()

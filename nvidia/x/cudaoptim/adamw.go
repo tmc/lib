@@ -40,10 +40,11 @@ type Group struct {
 
 // Config holds the hyperparameters shared by every group.
 type Config struct {
-	LR    float32 // initial learning rate; see [AdamW.SetLR]
-	Beta1 float32
-	Beta2 float32
-	Eps   float32
+	LR          float32 // initial learning rate; see [AdamW.SetLR]
+	Beta1       float32
+	Beta2       float32
+	Eps         float32
+	WeightDecay float32
 
 	// MaxNorm clips the gradients, before the update, so that their global
 	// L2 norm is at most MaxNorm, as torch.nn.utils.clip_grad_norm_ does.

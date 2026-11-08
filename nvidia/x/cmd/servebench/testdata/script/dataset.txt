@@ -1,0 +1,35 @@
+# A dataset file replays fixed prompts; its hash identifies the traffic.
+# The first -warmup prompts warm the server and are not measured.
+exec chmod +x smi
+exec servebench run -url $FAKE/s/ttft=5ms,itl=1ms -dataset prompts.jsonl -engine fake -model m -dtype bf16 -nvidia-smi $WORK/smi -warmup 1 -o d.json
+stdout '^c=1 ok=2/2 '
+within d.json workload.n 2 2
+within d.json points.0.summary.output_tokens 7 7
+within d.json points.0.prompt_words_total 5 5
+within d.json points.0.max_tokens_total 7 7
+grep '"dataset_sha256": "[0-9a-f]{64}"' d.json
+grep '"prompt_set_sha256": "[0-9a-f]{64}"' d.json
+! exec servebench run -url $FAKE/s/ttft=5ms,itl=1ms -dataset prompts.jsonl -engine fake -model m -dtype bf16 -nvidia-smi $WORK/smi -warmup 3 -o d3.json
+stderr 'dataset has 3 prompts, need more than -warmup 3'
+
+# The same seed and flags give the same workload hash; another seed does not.
+exec servebench run -url $FAKE/s/ttft=1ms,itl=1ms -seed 7 -engine a -model m -dtype bf16 -nvidia-smi $WORK/smi -n 3 -warmup 0 -output-len uniform:2:5 -prompt-len normal:30:5 -o a.json
+exec servebench run -url $FAKE/s/ttft=1ms,itl=1ms -seed 7 -engine b -model m -dtype bf16 -nvidia-smi $WORK/smi -n 3 -warmup 0 -output-len uniform:2:5 -prompt-len normal:30:5 -o b.json
+exec servebench compare a.json b.json
+stdout 'output tokens +([0-9]+) +([0-9]+) +1.000'
+
+! exec servebench run -url $FAKE/s/x -engine a -model m -dtype bf16 -prompt-len zipf:3 -o z.json
+stderr 'bad distribution "zipf:3"'
+! exec servebench run -url $FAKE/s/x -model m -dtype bf16 -o z.json
+stderr '-url, -engine, -model and -dtype are required'
+
+-- prompts.jsonl --
+{"prompt": "hello there", "max_tokens": 2}
+{"prompt": "a b c", "max_tokens": 3}
+
+{"prompt": "two words", "max_tokens": 4}
+-- smi --
+#!/bin/sh
+case "$*" in
+*query-gpu*) echo 'GPU-aaaa, NVIDIA L4, 580.1, 23034, 2040, 2040, 6250, 72.00, P0' ;;
+esac

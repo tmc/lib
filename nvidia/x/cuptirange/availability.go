@@ -28,6 +28,9 @@ func CounterAvailability(dev *cuda.Device, maxBytes int) (image []byte, err erro
 	if dev == nil || maxBytes <= 0 {
 		return nil, errors.New("cuptirange: invalid counter availability arguments")
 	}
+	if err := CheckNsightPerfCoexistence(); err != nil {
+		return nil, err
+	}
 	version, err := cupti.GetVersion()
 	if err != nil {
 		return nil, err

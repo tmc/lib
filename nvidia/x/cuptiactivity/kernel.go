@@ -78,6 +78,8 @@ func (k KernelRecord) Record() Record {
 		LaunchType:           k.LaunchType,
 		GraphID:              k.GraphID,
 		GraphNodeID:          k.GraphNodeID,
+		SourceGraphID:        k.SourceGraphID,
+		SourceGraphNodeID:    k.SourceGraphNodeID,
 		DeviceLaunched:       k.DeviceLaunched,
 	}
 }
@@ -114,8 +116,61 @@ func (r Record) Kernel() KernelRecord {
 		LaunchType:           r.LaunchType,
 		GraphID:              r.GraphID,
 		GraphNodeID:          r.GraphNodeID,
+		SourceGraphID:        r.SourceGraphID,
+		SourceGraphNodeID:    r.SourceGraphNodeID,
 		DeviceLaunched:       r.DeviceLaunched,
 	}
+}
+
+const activityKernel9Size = int(unsafe.Sizeof(cupti.ActivityKernel9{}))
+
+// DecodeKernel9 decodes a CUDA 12.x ActivityKernel9 record (208 bytes).
+func DecodeKernel9(data []byte, name func(uintptr) (string, error)) (KernelRecord, error) {
+	if len(data) < activityKernel9Size {
+		return KernelRecord{}, fmt.Errorf("cuptiactivity: buffer too small for ActivityKernel9: %d bytes (want %d)", len(data), activityKernel9Size)
+	}
+	a := *(*cupti.ActivityKernel9)(unsafe.Pointer(&data[0]))
+	if a.Kind != cupti.ActivityKindConcurrentKernel && a.Kind != cupti.ActivityKindKernel {
+		return KernelRecord{}, fmt.Errorf("cuptiactivity: unexpected activity kind %s for ActivityKernel9", a.Kind)
+	}
+	k := KernelRecord{
+		Kind:                 a.Kind,
+		CorrelationID:        a.CorrelationId,
+		Start:                a.Start,
+		End:                  a.End,
+		Completed:            a.Completed,
+		DeviceID:             a.DeviceId,
+		ContextID:            a.ContextId,
+		StreamID:             a.StreamId,
+		GridX:                a.GridX,
+		GridY:                a.GridY,
+		GridZ:                a.GridZ,
+		BlockX:               a.BlockX,
+		BlockY:               a.BlockY,
+		BlockZ:               a.BlockZ,
+		StaticSharedMemory:   a.StaticSharedMemory,
+		DynamicSharedMemory:  a.DynamicSharedMemory,
+		LocalMemoryPerThread: a.LocalMemoryPerThread,
+		LocalMemoryTotal:     a.LocalMemoryTotalV2,
+		GridID:               a.GridId,
+		RegistersPerThread:   a.RegistersPerThread,
+		Queued:               a.Queued,
+		Submitted:            a.Submitted,
+		LaunchType:           cupti.ActivityLaunchType(a.LaunchType),
+		GraphID:              a.GraphId,
+		GraphNodeID:          a.GraphNodeId,
+	}
+	if a.Name != 0 {
+		if name == nil {
+			return KernelRecord{}, errors.New("cuptiactivity: missing kernel name copier")
+		}
+		n, err := name(a.Name)
+		if err != nil {
+			return KernelRecord{}, fmt.Errorf("cuptiactivity: copy kernel name: %w", err)
+		}
+		k.Name = strings.Clone(n)
+	}
+	return k, nil
 }
 
 // DecodeKernel10 decodes a CUDA 13.0–13.4 ActivityKernel10 record (216 bytes).
@@ -326,7 +381,7 @@ func DecodeKernel13(data []byte, name func(uintptr) (string, error)) (KernelReco
 }
 
 // DecodeKernel decodes a kernel activity record from a byte slice, selecting the
-// appropriate decoder based on the record buffer size. It supports ActivityKernel10
+// appropriate decoder based on the record buffer size. It supports ActivityKernel9
 // through ActivityKernel13.
 func DecodeKernel(data []byte, name func(uintptr) (string, error)) (KernelRecord, error) {
 	switch {
@@ -338,7 +393,9 @@ func DecodeKernel(data []byte, name func(uintptr) (string, error)) (KernelRecord
 		return DecodeKernel11(data, name)
 	case len(data) >= cupti.ActivityKernel10Size:
 		return DecodeKernel10(data, name)
+	case len(data) >= activityKernel9Size:
+		return DecodeKernel9(data, name)
 	default:
-		return KernelRecord{}, fmt.Errorf("cuptiactivity: buffer too small for kernel record: %d bytes (minimum %d)", len(data), cupti.ActivityKernel10Size)
+		return KernelRecord{}, fmt.Errorf("cuptiactivity: buffer too small for kernel record: %d bytes (minimum %d)", len(data), activityKernel9Size)
 	}
 }

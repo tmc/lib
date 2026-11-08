@@ -1,0 +1,8 @@
+graph graph_exec_1:0 launch 0: my_kernel (gridId=1)	slice_begin=0 slice_end=0 instant=0 annotations=0
+launch 0: my_kernel (gridId=0)	slice_begin=0 slice_end=0 instant=0 annotations=0
+launch 0: my_kernel (gridId=0)/sm0	slice_begin=0 slice_end=0 instant=0 annotations=0
+launch 0: my_kernel (gridId=0)/sm0/CTA (0,0,0)	slice_begin=0 slice_end=0 instant=0 annotations=0
+launch 0: my_kernel (gridId=0)/sm0/CTA (0,0,0)/warp 0	slice_begin=0 slice_end=0 instant=0 annotations=0
+launch 0: my_kernel (gridId=0)/sm0/CTA (0,0,0)/warp 0/Marker	slice_begin=0 slice_end=0 instant=1 annotations=1 [payload=7]
+launch 0: my_kernel (gridId=0)/sm0/CTA (0,0,0)/warp 0/WarpLifeTime	slice_begin=1 slice_end=1 instant=0 annotations=0
+launch 0: my_kernel (gridId=0)/sm0/CTA (0,0,0)/warp 0/mainloop	slice_begin=1 slice_end=1 instant=1 annotations=1 [eventId=3]

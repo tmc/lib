@@ -20,7 +20,7 @@ type Policy struct {
 
 func (p Policy) validate() error {
 	switch p.Timing {
-	case "wall_elapsed", "summed_kernel", "gpu_busy", "api_call":
+	case "wall_elapsed", "cuda_event_elapsed", "summed_kernel", "gpu_busy", "api_call":
 	default:
 		return fmt.Errorf("history: unsupported timing channel")
 	}
@@ -70,7 +70,7 @@ func Compare(a, b Record, p Policy) (Comparison, error) {
 		return out, err
 	}
 	out.CompilerChanged = a.CompilerKey != b.CompilerKey
-	out.CodeChanged = (a.Artifact == nil) != (b.Artifact == nil) || (a.Artifact != nil && b.Artifact != nil && a.Artifact.Digest != b.Artifact.Digest)
+	out.CodeChanged = (a.Artifact == nil) != (b.Artifact == nil) || (a.Artifact != nil && b.Artifact != nil && a.Artifact.Digest() != b.Artifact.Digest())
 	facts := func(r Record, axis string) map[string]Fact {
 		m := map[string]Fact{}
 		for _, f := range r.Facts {

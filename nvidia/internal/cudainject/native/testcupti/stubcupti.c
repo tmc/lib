@@ -10,6 +10,7 @@
 #include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
 #include <string.h>
@@ -149,7 +150,7 @@ static CUpti_CallbackFunc subscriber_cb;
 static void *subscriber_data;
 static int subscriber_live;
 
-#define TEST_MAX_ENABLED_CBIDS 64
+#define TEST_MAX_ENABLED_CBIDS 128
 static struct { unsigned domain, cbid; } enabled_cbids[TEST_MAX_ENABLED_CBIDS];
 static unsigned enabled_cbid_count;
 /* Domains enabled whole by cuptiEnableDomain, indexed by domain. */
@@ -806,52 +807,223 @@ CUptiResult cudaprof_test_mock_short_graph_trace_struct_size(CUpti_ActivityKind 
 	}
 }
 
-/* PC sampling. The harness has no hardware sampler, so the surface reports
-   itself unavailable: a producer that treats an unavailable sampler as a
-   failure of the whole capture would fail here, which is the point. */
+/* PC sampling. By default the harness reports the surface unavailable: a
+   producer that treats an unavailable sampler as a failure of the whole
+   capture would fail here, which is the point.
+
+   When cudaprof_test_configure_pcsampling enables the stub, it models CUPTI
+   13's per-context state caching: cuptiPCSamplingEnable allocates per-context
+   state once and caches the stall-reason count produced at that moment,
+   returning the cached count on subsequent calls until cuptiPCSamplingDisable
+   tears the state down. */
+static int pcsampling_stub_mode;
+static int pcsampling_stub_ready_after;
+static size_t pcsampling_stub_num_reasons;
+static int pcsampling_stub_only_not_issued;
+static int pcsampling_stub_state_allocated;
+static int pcsampling_stub_enable_calls;
+static size_t pcsampling_stub_cached_reasons;
+static size_t pcsampling_stub_configured_reasons;
+static int pcsampling_stub_started;
+static size_t pcsampling_stub_emitted_pcs;
+static CUpti_PCSamplingData *pcsampling_stub_output_buf;
+
+void cudaprof_test_configure_pcsampling(int ready_after_calls, size_t num_reasons, int only_not_issued) {
+	pcsampling_stub_mode = 1;
+	pcsampling_stub_ready_after = ready_after_calls;
+	pcsampling_stub_num_reasons = num_reasons;
+	pcsampling_stub_only_not_issued = only_not_issued;
+	pcsampling_stub_state_allocated = 0;
+	pcsampling_stub_enable_calls = 0;
+	pcsampling_stub_cached_reasons = 0;
+	pcsampling_stub_configured_reasons = 0;
+	pcsampling_stub_started = 0;
+	pcsampling_stub_emitted_pcs = 0;
+	pcsampling_stub_output_buf = NULL;
+}
+
+unsigned cudaprof_test_pcsampling_enable_calls(void) {
+	return (unsigned)pcsampling_stub_enable_calls;
+}
+
+size_t cudaprof_test_pcsampling_configured_reasons(void) {
+	return pcsampling_stub_configured_reasons;
+}
+
+int cudaprof_test_create_context(CUcontext ctx) {
+	if (!subscriber_live || subscriber_cb == NULL) return 0;
+	if (!cudaprof_test_callback_enabled(CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_CONTEXT_CREATED)) return 0;
+	CUpti_ResourceData res;
+	memset(&res, 0, sizeof res);
+	res.context = ctx;
+	subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_CONTEXT_CREATED, &res);
+	return 1;
+}
+
+int cudaprof_test_activate_context(CUcontext ctx, unsigned cbid) {
+	if (!subscriber_live || subscriber_cb == NULL) return 0;
+	if (!cudaprof_test_callback_enabled(CUPTI_CB_DOMAIN_DRIVER_API, cbid)) return 0;
+	CUpti_CallbackData data;
+	memset(&data, 0, sizeof data);
+	data.callbackSite = CUPTI_API_EXIT;
+	data.functionName = "cuCtxSetCurrent";
+	data.context = ctx;
+	data.correlationId = 1;
+	subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_DRIVER_API, (CUpti_CallbackId)cbid, &data);
+	return 1;
+}
+
+int cudaprof_test_launch_context(CUcontext ctx, unsigned domain, unsigned cbid) {
+	if (!subscriber_live || subscriber_cb == NULL) return 0;
+	if (!cudaprof_test_callback_enabled(domain, cbid)) return 0;
+	CUpti_CallbackData data;
+	memset(&data, 0, sizeof data);
+	data.callbackSite = CUPTI_API_ENTER;
+	data.functionName = "cuLaunchKernel";
+	data.context = ctx;
+	data.correlationId = 2;
+	subscriber_cb(subscriber_data, (CUpti_CallbackDomain)domain, (CUpti_CallbackId)cbid, &data);
+	return 1;
+}
+
+static size_t pcsampling_stub_target_pcs(void) {
+	const char *env = getenv("CUDAPROF_TEST_PCSAMPLING_DISTINCT_PCS");
+	if (env != NULL && *env != '\0') {
+		unsigned long n = strtoul(env, NULL, 10);
+		if (n > 0) return (size_t)n;
+	}
+	return 1;
+}
+
+static void pcsampling_stub_write_sample(CUpti_PCSamplingData *d) {
+	if (d == NULL || d->collectNumPcs == 0 || d->pPcData == NULL || d->pPcData[0].stallReason == NULL) return;
+	size_t target = pcsampling_stub_target_pcs();
+	if (pcsampling_stub_emitted_pcs >= target) {
+		d->totalNumPcs = 0;
+		d->totalSamples = 0;
+		d->droppedSamples = 0;
+		d->remainingNumPcs = 0;
+		return;
+	}
+	size_t remaining = target - pcsampling_stub_emitted_pcs;
+	size_t batch = remaining > d->collectNumPcs ? d->collectNumPcs : remaining;
+	d->totalNumPcs = batch;
+	d->totalSamples = batch * 7;
+	d->droppedSamples = 0;
+	d->remainingNumPcs = remaining - batch;
+	size_t modulo = 0;
+	const char *mod_env = getenv("CUDAPROF_TEST_PCSAMPLING_REPEAT_MODULO");
+	if (mod_env != NULL && *mod_env != '\0') {
+		modulo = (size_t)strtoul(mod_env, NULL, 10);
+	}
+	for (size_t i = 0; i < batch; i++) {
+		size_t idx = pcsampling_stub_emitted_pcs + i;
+		if (modulo > 0) idx %= modulo;
+		d->pPcData[i].cubinCrc = 0x1234;
+		d->pPcData[i].pcOffset = 0x80 + (uint64_t)(idx * 16);
+		d->pPcData[i].functionName = "cudaprof_pcsample_kernel";
+		d->pPcData[i].stallReasonCount = 1;
+		d->pPcData[i].stallReason[0].pcSamplingStallReasonIndex = 100;
+		d->pPcData[i].stallReason[0].samples = 7;
+	}
+	pcsampling_stub_emitted_pcs += batch;
+}
+
 CUptiResult cuptiPCSamplingEnable(CUpti_PCSamplingEnableParams *pParams) {
-	(void)pParams;
-	return CUPTI_ERROR_NOT_SUPPORTED;
+	if (!pcsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
+	if (pParams == NULL || pParams->ctx == NULL) return CUPTI_ERROR_INVALID_PARAMETER;
+	if (!pcsampling_stub_state_allocated) {
+		pcsampling_stub_state_allocated = 1;
+		pcsampling_stub_enable_calls++;
+		if (pcsampling_stub_enable_calls > pcsampling_stub_ready_after) {
+			pcsampling_stub_cached_reasons = pcsampling_stub_num_reasons;
+		} else {
+			pcsampling_stub_cached_reasons = 0;
+		}
+	}
+	return CUPTI_SUCCESS;
 }
 
 CUptiResult cuptiPCSamplingDisable(CUpti_PCSamplingDisableParams *pParams) {
-	(void)pParams;
-	return CUPTI_ERROR_NOT_SUPPORTED;
+	if (!pcsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
+	if (pParams == NULL || pParams->ctx == NULL) return CUPTI_ERROR_INVALID_PARAMETER;
+	if (pcsampling_stub_started && pcsampling_stub_emitted_pcs < pcsampling_stub_target_pcs()) {
+		pcsampling_stub_write_sample(pcsampling_stub_output_buf);
+	}
+	pcsampling_stub_started = 0;
+	pcsampling_stub_state_allocated = 0;
+	return CUPTI_SUCCESS;
 }
 
 CUptiResult cuptiPCSamplingStart(CUpti_PCSamplingStartParams *pParams) {
-	(void)pParams;
-	return CUPTI_ERROR_NOT_SUPPORTED;
+	if (!pcsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
+	if (pParams == NULL || pParams->ctx == NULL || !pcsampling_stub_state_allocated) return CUPTI_ERROR_INVALID_PARAMETER;
+	pcsampling_stub_started = 1;
+	pcsampling_stub_emitted_pcs = 0;
+	return CUPTI_SUCCESS;
 }
 
 CUptiResult cuptiPCSamplingStop(CUpti_PCSamplingStopParams *pParams) {
-	(void)pParams;
-	return CUPTI_ERROR_NOT_SUPPORTED;
+	if (!pcsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
+	if (pParams == NULL || pParams->ctx == NULL || !pcsampling_stub_started) return CUPTI_ERROR_INVALID_PARAMETER;
+	return CUPTI_SUCCESS;
 }
 
 CUptiResult cuptiPCSamplingGetData(CUpti_PCSamplingGetDataParams *pParams) {
-	(void)pParams;
-	return CUPTI_ERROR_NOT_SUPPORTED;
+	if (!pcsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
+	if (pParams == NULL || pParams->pcSamplingData == NULL) return CUPTI_ERROR_INVALID_PARAMETER;
+	CUpti_PCSamplingData *d = (CUpti_PCSamplingData *)pParams->pcSamplingData;
+	if (pcsampling_stub_started && pcsampling_stub_emitted_pcs < pcsampling_stub_target_pcs()) {
+		pcsampling_stub_write_sample(d);
+		return CUPTI_SUCCESS;
+	}
+	d->totalNumPcs = 0;
+	d->totalSamples = 0;
+	d->droppedSamples = 0;
+	d->remainingNumPcs = 0;
+	return CUPTI_SUCCESS;
 }
 
 CUptiResult cuptiPCSamplingSetConfigurationAttribute(CUpti_PCSamplingConfigurationInfoParams *pParams) {
-	(void)pParams;
-	return CUPTI_ERROR_NOT_SUPPORTED;
+	if (!pcsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
+	if (pParams == NULL || pParams->pPCSamplingConfigurationInfo == NULL) return CUPTI_ERROR_INVALID_PARAMETER;
+	for (size_t i = 0; i < pParams->numAttributes; i++) {
+		CUpti_PCSamplingConfigurationInfo *info = &pParams->pPCSamplingConfigurationInfo[i];
+		if (info->attributeType == CUPTI_PC_SAMPLING_CONFIGURATION_ATTR_TYPE_STALL_REASON) {
+			pcsampling_stub_configured_reasons = info->attributeData.stallReasonData.stallReasonCount;
+		} else if (info->attributeType == CUPTI_PC_SAMPLING_CONFIGURATION_ATTR_TYPE_SAMPLING_DATA_BUFFER) {
+			pcsampling_stub_output_buf = (CUpti_PCSamplingData *)info->attributeData.samplingDataBufferData.samplingDataBuffer;
+		}
+	}
+	return CUPTI_SUCCESS;
 }
 
 CUptiResult cuptiPCSamplingGetNumStallReasons(CUpti_PCSamplingGetNumStallReasonsParams *pParams) {
-	(void)pParams;
-	return CUPTI_ERROR_NOT_SUPPORTED;
+	if (!pcsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
+	if (pParams == NULL || pParams->numStallReasons == NULL || !pcsampling_stub_state_allocated) return CUPTI_ERROR_INVALID_PARAMETER;
+	*pParams->numStallReasons = pcsampling_stub_cached_reasons;
+	return CUPTI_SUCCESS;
 }
 
 CUptiResult cuptiPCSamplingGetStallReasons(CUpti_PCSamplingGetStallReasonsParams *pParams) {
-	(void)pParams;
-	return CUPTI_ERROR_NOT_SUPPORTED;
+	if (!pcsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
+	if (pParams == NULL || pParams->stallReasonIndex == NULL || pParams->stallReasons == NULL) return CUPTI_ERROR_INVALID_PARAMETER;
+	for (size_t i = 0; i < pParams->numStallReasons; i++) {
+		pParams->stallReasonIndex[i] = (uint32_t)(100 + i);
+		if (pcsampling_stub_only_not_issued || (i % 2) == 1) {
+			snprintf(pParams->stallReasons[i], CUPTI_STALL_REASON_STRING_SIZE, "smsp__pcsamp_warps_issue_stalled_reason_%zu_not_issued", i);
+		} else {
+			snprintf(pParams->stallReasons[i], CUPTI_STALL_REASON_STRING_SIZE, "smsp__pcsamp_warps_issue_stalled_reason_%zu", i);
+		}
+	}
+	return CUPTI_SUCCESS;
 }
 
 CUptiResult cuptiGetCubinCrc(CUpti_GetCubinCrcParams *pParams) {
-	(void)pParams;
-	return CUPTI_ERROR_NOT_SUPPORTED;
+	if (!pcsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
+	if (pParams == NULL) return CUPTI_ERROR_INVALID_PARAMETER;
+	pParams->cubinCrc = 0x1234;
+	return CUPTI_SUCCESS;
 }
 
 CUptiResult cuptiGetGraphNodeId(CUgraphNode node, uint64_t *id) {

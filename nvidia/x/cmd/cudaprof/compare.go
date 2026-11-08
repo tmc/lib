@@ -491,9 +491,10 @@ func (b stageBoundaries) order() []string {
 // Comparison is the whole result of one compare run. Terms and Ops are in
 // integer nanoseconds; a delta is target minus base.
 type Comparison struct {
-	Base   *CompareSide  `json:"base"`
-	Target *CompareSide  `json:"target"`
-	Terms  []GapIntDelta `json:"terms"`
+	Validity Validity      `json:"validity"`
+	Base     *CompareSide  `json:"base"`
+	Target   *CompareSide  `json:"target"`
+	Terms    []GapIntDelta `json:"terms"`
 
 	// OpStatus is UNREAD when graph replay hid device time from the census;
 	// Ops is then empty rather than a floor that reads like a total.
@@ -879,6 +880,7 @@ func compareCaptures(base, target *cudacapture.Capture, rules opRules, stages st
 	if err != nil {
 		return nil, err
 	}
+	c.Validity = BuildValidity(base, target)
 	return c, nil
 }
 
@@ -891,7 +893,7 @@ func compareSides(b, t *CompareSide, rules opRules, stages stageBoundaries, opts
 	if b.ComputeCapability != "" && t.ComputeCapability != "" && b.ComputeCapability != t.ComputeCapability {
 		return nil, fmt.Errorf("captures ran on different compute capabilities: base %s, target %s", b.ComputeCapability, t.ComputeCapability)
 	}
-	c := &Comparison{Base: b, Target: t, OpStatus: "MEASURED", Cudaprof: currentBuild()}
+	c := &Comparison{Validity: Validity{}.Normalized(), Base: b, Target: t, OpStatus: "MEASURED", Cudaprof: currentBuild()}
 	c.Terms = []GapIntDelta{
 		intDelta("window", b.WindowNanos, t.WindowNanos),
 		intDelta("lead_in", b.LeadInNanos, t.LeadInNanos),
@@ -1713,6 +1715,7 @@ func (c *Comparison) writeBody(w io.Writer) error {
 	for _, n := range c.Notes {
 		fmt.Fprintf(w, "note: %s\n", n)
 	}
+	fmt.Fprintf(w, "Validity:\n%s", c.Validity.FormatLines("  "))
 	fmt.Fprintln(w)
 
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)

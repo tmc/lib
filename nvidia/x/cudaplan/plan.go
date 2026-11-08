@@ -22,6 +22,8 @@ type planConfig struct {
 	peakBudget  int
 	enableGraph bool
 	registry    *KernelRegistry
+	finiteMega  bool
+	countedCTAs uint32
 	// Injected failures for testing
 	injectCompileErrorAfterResource bool
 	injectResourceCleanupHook       func()
@@ -85,10 +87,10 @@ func WithInjectedCompileFailure(inject bool, onResourceAcquired func()) PlanOpti
 type ExecutablePlan struct {
 	mu               sync.Mutex
 	dev              *cuda.Device
-	snap             *cudair.Snapshot
+	snap             nodeSnapshot
 	steps            []StepPlan
 	workspace        *WorkspaceManager
-	modules          map[*cudakernel.Artifact]*cuda.Module
+	modules          map[cudakernel.Artifact]*cuda.Module
 	pendingModules   []driver.Module // Loaded modules whose context ownership was not adopted.
 	cublasEngine     *cublasltx.Engine
 	graphExec        *cudagraph.Exec
@@ -104,15 +106,41 @@ type ExecutablePlan struct {
 	failedInvocation *Completion
 	closed           bool
 	staleGraph       bool
+	megaArtifact     *cudakernel.Artifact
+	megaNames        []string
+	megaLowering     Lowering
+	countedCTAs      uint32
+	megaStateOffset  int
+	backendDecisions []BackendDecision
 }
 
 // Compile builds an ExecutablePlan from a validated cudair.Snapshot.
 // On compilation failure, acquired resources are closed. If cleanup also fails,
 // Compile returns the closed-to-execution plan with the error; the caller must
 // retry its Close before releasing the device. Otherwise the error result is nil.
-func Compile(snap *cudair.Snapshot, opts ...PlanOption) (p *ExecutablePlan, err error) {
-	if snap == nil {
+func Compile(source *cudair.Snapshot, opts ...PlanOption) (p *ExecutablePlan, err error) {
+	if source == nil {
 		return nil, errors.New("cudaplan: nil snapshot")
+	}
+	snap, err := freezeExecution(source)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[string]bool)
+	stepCount := 0
+	for _, node := range snap.Order() {
+		if node.Name == "" || names[node.Name] {
+			return nil, fmt.Errorf("cudaplan: duplicate or empty tensor name %q", node.Name)
+		}
+		names[node.Name] = true
+		if node.Kind != cudair.KindInput {
+			stepCount++
+		}
+		if node.Kind == cudair.KindMatMul {
+			if err := validateMatMulNode(node); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	cfg := planConfig{
@@ -124,6 +152,9 @@ func Compile(snap *cudair.Snapshot, opts ...PlanOption) (p *ExecutablePlan, err 
 				return nil, err
 			}
 		}
+	}
+	if cfg.finiteMega && cfg.enableGraph {
+		return nil, fmt.Errorf("%w: finite Mega cannot be combined with graph replay", ErrUnsupportedBackend)
 	}
 	if cfg.enableGraph {
 		if cfg.dev == nil || !graphAvailable() {
@@ -140,10 +171,26 @@ func Compile(snap *cudair.Snapshot, opts ...PlanOption) (p *ExecutablePlan, err 
 		dev:             cfg.dev,
 		graphReplay:     cfg.enableGraph,
 		snap:            snap,
-		modules:         make(map[*cudakernel.Artifact]*cuda.Module),
+		modules:         make(map[cudakernel.Artifact]*cuda.Module),
 		requiredInputs:  make(map[string]int),
 		requiredOutputs: make(map[string]int),
 		intermediateLoc: make(map[string]int),
+	}
+	deviceTarget := ""
+	if cfg.finiteMega {
+		target := "sm_80"
+		if cfg.dev != nil {
+			deviceTarget, err = planDeviceTarget(cfg.dev)
+			if err != nil {
+				return nil, err
+			}
+			target = deviceTarget
+		}
+		plan.countedCTAs = cfg.countedCTAs
+		plan.megaArtifact, plan.megaNames, err = planMegaArtifact(snap, target, cfg.countedCTAs)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	// Defer cleanup on any error during compilation
@@ -158,7 +205,35 @@ func Compile(snap *cudair.Snapshot, opts ...PlanOption) (p *ExecutablePlan, err 
 		plan.requiredInputs[inp.Name] = inp.SizeBytes()
 	}
 	for _, out := range snap.Outputs() {
+		if out.Kind == cudair.KindInput {
+			return nil, fmt.Errorf("%w: an input-only output requires an explicit copy operation", ErrUnsupportedBackend)
+		}
 		plan.requiredOutputs[out.Name] = out.SizeBytes()
+	}
+
+	// Capture handles once for both reservation and execution. Matmul uses
+	// vendor scratch; the finite worker has its own generated artifact ABI.
+	artifacts := make(map[int]*cudakernel.Artifact)
+	for _, n := range snap.Order() {
+		if n.Kind == cudair.KindInput {
+			continue
+		}
+		var art *cudakernel.Artifact
+		if cfg.registry != nil {
+			art = cfg.registry.Get(n.Op)
+			if art == nil {
+				art = cfg.registry.Get(n.Name)
+			}
+		}
+		if cfg.finiteMega {
+			art = captureArtifact(plan.megaArtifact)
+		}
+		artifacts[n.ID] = art
+		if art != nil && n.Kind != cudair.KindMatMul && !cfg.finiteMega && (cfg.dev != nil || art.Resources().Workspace.Bytes != 0) {
+			if err := validateKernelSchema(art, len(n.Inputs)); err != nil {
+				return nil, fmt.Errorf("cudaplan: artifact for %s: %w", n.Name, err)
+			}
+		}
 	}
 
 	// Calculate workspace demands
@@ -174,6 +249,27 @@ func Compile(snap *cudair.Snapshot, opts ...PlanOption) (p *ExecutablePlan, err 
 				return nil, fmt.Errorf("cudaplan: invalid workspace range for %s", node.Name)
 			}
 			plan.intermediateLoc[node.Name] = offset
+		}
+	}
+
+	if cfg.countedCTAs != 0 {
+		plan.megaStateOffset, totalScratchBytes, err = countedWorkspace(totalScratchBytes, len(plan.megaNames), cfg.peakBudget)
+		if err != nil {
+			return nil, err
+		}
+	}
+	scratch, totalScratchBytes, err := planArtifactWorkspace(snap.Order(), artifacts, cfg.finiteMega, totalScratchBytes, cfg.peakBudget)
+	if err != nil {
+		return nil, err
+	}
+
+	// Resolve the actual device only after the host workspace budget checks.
+	// No-device compilation keeps target facts unknown, including when its
+	// finite code generator uses the existing sm_80 inspection default.
+	if cfg.dev != nil && deviceTarget == "" {
+		deviceTarget, err = planDeviceTarget(cfg.dev)
+		if err != nil {
+			return nil, err
 		}
 	}
 
@@ -211,7 +307,11 @@ func Compile(snap *cudair.Snapshot, opts ...PlanOption) (p *ExecutablePlan, err 
 
 	if hasMatMul && cfg.dev != nil {
 		plan.graphCapture = cfg.enableGraph
-		engine, err := cublasltx.NewEngine(cfg.dev, cublasltx.WithWorkspaceBytes(16*1024*1024))
+		vendorBytes, err := vendorWorkspaceBudget(totalScratchBytes, cfg.peakBudget)
+		if err != nil {
+			return nil, err
+		}
+		engine, err := cublasltx.NewEngine(cfg.dev, cublasltx.WithWorkspaceBytes(vendorBytes))
 		plan.cublasEngine = engine
 		if err != nil {
 			return nil, fmt.Errorf("cudaplan: init cublaslt engine: %w", err)
@@ -234,31 +334,30 @@ func Compile(snap *cudair.Snapshot, opts ...PlanOption) (p *ExecutablePlan, err 
 			}
 		}
 
-		backend := SelectBackend(n.Op, cfg.enableGraph)
-		var art *cudakernel.Artifact
-		if cfg.registry != nil {
-			art = cfg.registry.Get(n.Op)
-			if art == nil {
-				art = cfg.registry.Get(n.Name)
-			}
+		art := artifacts[n.ID]
+		region := Region{stepIdx, stepIdx + 1}
+		if cfg.finiteMega {
+			region = Region{0, stepCount}
 		}
+		decision, err := SelectBackend(BackendRequest{
+			DeviceTarget: deviceTarget, Region: region, StepIndex: stepIdx, StepCount: stepCount,
+			Kind: n.Kind, GraphRequested: cfg.enableGraph,
+			GraphAvailable:  cfg.dev == nil || graphAvailable(),
+			VendorAvailable: cfg.dev == nil || plan.cublasEngine != nil,
+			RequireArtifact: cfg.dev != nil, Artifact: art,
+			FiniteMegaRequested: cfg.finiteMega, FiniteMegaAdmitted: plan.megaArtifact != nil, MegaCTAs: cfg.countedCTAs,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("cudaplan: select backend for %s: %w", n.Name, err)
+		}
+		backend := decision.Backend
 		if cfg.dev != nil && (backend == BackendLaunch || backend == BackendGraph) && art == nil {
 			return nil, fmt.Errorf("%w: no kernel artifact for %s", ErrUnsupportedBackend, n.Name)
-		}
-		if cfg.dev != nil && art != nil && (backend == BackendLaunch || backend == BackendGraph) {
-			if len(art.Schema.Params) != len(n.Inputs)+1 {
-				return nil, fmt.Errorf("%w: artifact schema for %s has %d parameters, want %d", ErrUnsupportedBackend, n.Name, len(art.Schema.Params), len(n.Inputs)+1)
-			}
-			for i, param := range art.Schema.Params {
-				if !param.IsPointer || param.Type != "ptr" {
-					return nil, fmt.Errorf("%w: artifact schema for %s parameter %d is not a device pointer", ErrUnsupportedBackend, n.Name, i)
-				}
-			}
 		}
 
 		// Load module if artifact is present and device is bound
 		if art != nil && cfg.dev != nil {
-			if _, exists := plan.modules[art]; !exists {
+			if _, exists := plan.modules[*art]; !exists {
 				load := func() (driver.Module, error) { return art.Load(cfg.dev) }
 				own := func(raw driver.Module) (*cuda.Module, error) { return cuda.OwnModule(cfg.dev, raw) }
 				if err := plan.loadModule(art, load, own); err != nil {
@@ -290,15 +389,130 @@ func Compile(snap *cudair.Snapshot, opts ...PlanOption) (p *ExecutablePlan, err 
 			IsOutput:        isOut,
 			WorkspaceOffset: plan.intermediateLoc[n.Name],
 			WorkspaceBytes:  n.SizeBytes(),
+			ScratchOffset:   scratch[n.ID].offset,
+			ScratchCapacity: scratch[n.ID].capacity,
 			Dependencies:    deps,
 		}
 
 		plan.steps = append(plan.steps, step)
+		plan.backendDecisions = append(plan.backendDecisions, decision)
 		nodeStepMap[n] = stepIdx
 		stepIdx++
 	}
 
+	if cfg.finiteMega {
+		plan.megaLowering, err = LowerRegion(plan.steps, plan.backendDecisions[0].Region)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return plan, nil
+}
+
+func planDeviceTarget(dev *cuda.Device) (string, error) {
+	major, minor, err := dev.ComputeCapability()
+	if err != nil {
+		return "", fmt.Errorf("cudaplan: device target: %w", err)
+	}
+	return fmt.Sprintf("sm_%d%d", major, minor), nil
+}
+
+// BackendDecisions returns detached compile-time admission decisions in step
+// order. Ordinary/vendor/graph candidates cover one step; a finite worker
+// candidate covers the whole plan. Without WithDevice, device facts remain
+// unknown. These are choices, not execution receipts; Completion.ExecutedSteps
+// reports actual submitted backends after Execute.
+func (p *ExecutablePlan) BackendDecisions() []BackendDecision {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]BackendDecision(nil), p.backendDecisions...)
+}
+
+type scratchReservation struct{ offset, capacity int }
+
+// planArtifactWorkspace allocates no device storage. Every ordinary/graph
+// step gets a disjoint interval; task-graph concurrency cannot alias scratch.
+// Vendor scratch and tensor output ranges keep their separate meanings.
+func planArtifactWorkspace(nodes []*cudair.Node, artifacts map[int]*cudakernel.Artifact, finiteMega bool, prefix, budget int) (map[int]scratchReservation, int, error) {
+	if prefix < 0 || budget < 0 || prefix > budget {
+		return nil, 0, ErrWorkspaceBudgetExceeded
+	}
+	reserved := make(map[int]scratchReservation)
+	cursor := prefix
+	maxInt := uint64(^uint(0) >> 1)
+	for _, n := range nodes {
+		art := artifacts[n.ID]
+		if n.Kind == cudair.KindInput || n.Kind == cudair.KindMatMul || art == nil {
+			continue
+		}
+		w := art.Resources().Workspace
+		if err := art.Validate(); err != nil {
+			return nil, 0, err
+		}
+		if w.Bytes == 0 {
+			continue
+		}
+		if finiteMega {
+			return nil, 0, fmt.Errorf("%w: finite worker does not bind artifact workspace", ErrUnsupportedBackend)
+		}
+		slack := uint64(w.Alignment) - 1
+		if w.Bytes > maxInt || slack > maxInt-w.Bytes {
+			return nil, 0, fmt.Errorf("%w: artifact workspace size or alignment overflows int", ErrWorkspaceBudgetExceeded)
+		}
+		capacity := int(w.Bytes + slack)
+		if uint64(cursor) > maxInt-uint64(capacity) {
+			return nil, 0, ErrWorkspaceBudgetExceeded
+		}
+		reserved[n.ID] = scratchReservation{cursor, capacity}
+		cursor += capacity
+		if cursor > budget {
+			return nil, 0, ErrWorkspaceBudgetExceeded
+		}
+	}
+	// Match the actual WorkspaceManager allocation, including final padding.
+	padding := (256 - cursor%256) % 256
+	if uint64(cursor) > maxInt-uint64(padding) {
+		return nil, 0, ErrWorkspaceBudgetExceeded
+	}
+	cursor += padding
+	if cursor > budget {
+		return nil, 0, ErrWorkspaceBudgetExceeded
+	}
+	return reserved, cursor, nil
+}
+
+func validateKernelSchema(art *cudakernel.Artifact, inputs int) error {
+	if err := art.Validate(); err != nil {
+		return err
+	}
+	want := inputs + 1
+	if art.Resources().Workspace.Bytes != 0 {
+		want++
+	}
+	params := art.Schema().Params
+	if len(params) != want {
+		return fmt.Errorf("%w: kernel schema has %d parameters, want %d", ErrUnsupportedBackend, len(params), want)
+	}
+	for i, p := range params {
+		if !p.IsPointer || p.Type != "ptr" || p.ByteWidth != 8 {
+			return fmt.Errorf("%w: kernel parameter %d is not an eight-byte device pointer", ErrUnsupportedBackend, i)
+		}
+	}
+	return nil
+}
+
+func vendorWorkspaceBudget(scratch, peak int) (int, error) {
+	if scratch < 0 || scratch > int(^uint(0)>>1)-255 {
+		return 0, ErrWorkspaceBudgetExceeded
+	}
+	aligned := (scratch + 255) &^ 255
+	if aligned > peak {
+		return 0, ErrWorkspaceBudgetExceeded
+	}
+	return min(16*1024*1024, peak-aligned), nil
 }
 
 func (p *ExecutablePlan) loadModule(art *cudakernel.Artifact, load func() (driver.Module, error), own func(driver.Module) (*cuda.Module, error)) error {
@@ -316,7 +530,7 @@ func (p *ExecutablePlan) loadModule(art *cudakernel.Artifact, load func() (drive
 	if err != nil {
 		return fmt.Errorf("retain context: %w", err)
 	}
-	p.modules[art] = mod
+	p.modules[*art] = mod
 	p.pendingModules = p.pendingModules[:len(p.pendingModules)-1]
 	return nil
 }
@@ -337,8 +551,8 @@ func (p *ExecutablePlan) RequiredInputs() map[string]int {
 
 // Steps returns the plan's dispatches in execution order.
 //
-// The slices each step holds are shared with the plan; treat the result as
-// read-only. It is here so that a region of a compiled plan can be lowered by
+// Step slices and artifact handles are detached from the execution owner.
+// It is here so that a region of a compiled plan can be lowered by
 // [LowerRegion] without the plan having to know what it is lowered into.
 func (p *ExecutablePlan) Steps() []StepPlan {
 	if p == nil {
@@ -346,7 +560,13 @@ func (p *ExecutablePlan) Steps() []StepPlan {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return append([]StepPlan(nil), p.steps...)
+	steps := append([]StepPlan(nil), p.steps...)
+	for i := range steps {
+		steps[i].InputNames = append([]string(nil), steps[i].InputNames...)
+		steps[i].Dependencies = append([]int(nil), steps[i].Dependencies...)
+		steps[i].Artifact = captureArtifact(steps[i].Artifact)
+	}
+	return steps
 }
 
 // RequiredOutputs returns the map of output node names to required buffer byte lengths.
@@ -370,6 +590,10 @@ func (p *ExecutablePlan) RequiredOutputs() map[string]int {
 // Invariant: An ExecutablePlan admits only one active invocation at a time.
 // A submission error may return a non-nil Completion for work already queued.
 // Wait on that completion or call Close to drain it before releasing bindings.
+// The device and stream must remain open until the completion is closed.
+// Completion drains the stream, conservatively including any other work
+// submitted to that stream before the drain. Done stays false until that
+// drain succeeds.
 func (p *ExecutablePlan) Execute(stream *cuda.Stream, bindings *Bindings) (completion *Completion, retErr error) {
 	if p == nil {
 		return nil, errors.New("cudaplan: nil plan")
@@ -392,12 +616,45 @@ func (p *ExecutablePlan) Execute(stream *cuda.Stream, bindings *Bindings) (compl
 	if p.dev == nil || stream == nil {
 		return nil, ErrExecutionUnavailable
 	}
+	if stream.Device() != p.dev {
+		return nil, ErrCrossDeviceBuffer
+	}
 
 	// Validate bindings against plan requirements
 	if err := bindings.Validate(p.dev, p.requiredInputs, p.requiredOutputs); err != nil {
 		return nil, fmt.Errorf("cudaplan: validate bindings: %w", err)
 	}
+	if err := bindings.validateTypes(p.snap); err != nil {
+		return nil, err
+	}
 
+	releases, err := bindings.borrow()
+	if err != nil {
+		return nil, err
+	}
+	if p.workspace != nil {
+		buffer := p.workspace.Buffer()
+		if buffer.Len() > 0 {
+			release, e := buffer.Borrow(p.dev)
+			if e != nil {
+				for _, release := range releases {
+					release()
+				}
+				return nil, fmt.Errorf("cudaplan: borrow workspace: %w", e)
+			}
+			releases = append(releases, release)
+		}
+	}
+	// Until submission succeeds, all borrowed owners can be released locally.
+	transferred := false
+	borrowReleases := releases
+	defer func() {
+		if !transferred {
+			for _, release := range borrowReleases {
+				release()
+			}
+		}
+	}()
 	// Retain borrowed buffers
 	p.inFlight = true
 	releasePlan := func() {
@@ -406,17 +663,6 @@ func (p *ExecutablePlan) Execute(stream *cuda.Stream, bindings *Bindings) (compl
 		p.mu.Unlock()
 	}
 
-	var releases []func()
-	for _, b := range bindings.inputs {
-		if b.Release != nil {
-			releases = append(releases, b.Release)
-		}
-	}
-	for _, b := range bindings.outputs {
-		if b.Release != nil {
-			releases = append(releases, b.Release)
-		}
-	}
 	releases = append(releases, releasePlan)
 
 	// Resolve buffer pointers for all nodes (inputs, outputs, and intermediates)
@@ -457,43 +703,121 @@ func (p *ExecutablePlan) Execute(stream *cuda.Stream, bindings *Bindings) (compl
 		}
 	}
 
-	// Record completion event
-	event, err := p.dev.NewEvent()
-	if err != nil {
-		p.inFlight = false
-		return nil, fmt.Errorf("cudaplan: create completion event: %w", err)
-	}
 	// A failed enqueue can leave earlier work on the stream. Preserve all
-	// leases until that stream has drained, even if event recording failed.
+	// leases until that stream has drained. Using the existing owned stream
+	// avoids allocating another native owner for every invocation.
+	var executed []ExecutedStep
 	defer func() {
 		if retErr != nil {
+			transferred = true
 			p.inFlight = true
 			completion = newHostCompletion(stream.Synchronize, nil, releases...)
 			p.failedInvocation = completion
+		}
+		if completion != nil {
+			completion.steps = executed
 		}
 	}()
 
 	if p.graphReplay {
 		if err := p.graphExec.Launch(stream); err != nil {
-			_ = event.Close()
 			return nil, fmt.Errorf("cudaplan: replay graph: %w", err)
 		}
-	} else if err := p.enqueue(stream, nodePointers); err != nil {
-		_ = event.Close()
+		for i, step := range p.steps {
+			executed = append(executed, ExecutedStep{i, step.NodeName, BackendGraph})
+		}
+	} else if err := p.enqueueWith(stream, nodePointers, func(i int, step StepPlan) {
+		executed = append(executed, ExecutedStep{i, step.NodeName, BackendLaunch})
+		if step.Backend == BackendCuBLASLt {
+			executed[len(executed)-1].Backend = BackendCuBLASLt
+		}
+		if step.Backend == BackendMega {
+			executed[len(executed)-1].Backend = BackendMega
+		}
+	}); err != nil {
 		return nil, err
 	}
-
-	if err := event.Record(stream); err != nil {
-		_ = event.Close()
-		p.inFlight = false
-		return nil, fmt.Errorf("cudaplan: record completion event: %w", err)
+	completion = newHostCompletion(stream.Synchronize, nil, releases...)
+	if p.countedCTAs != 0 {
+		completion.state.outcome = p.countedOutcome
 	}
-
-	return newEventCompletion(p.dev, stream, event, releases)
+	transferred = true
+	return completion, nil
 }
 
 func (p *ExecutablePlan) enqueue(stream *cuda.Stream, nodePointers map[string]driver.DevicePtr) error {
-	for _, step := range p.steps {
+	return p.enqueueWith(stream, nodePointers, nil)
+}
+
+func (p *ExecutablePlan) enqueueWith(stream *cuda.Stream, nodePointers map[string]driver.DevicePtr, record func(int, StepPlan)) error {
+	if p.megaArtifact != nil {
+		for _, id := range p.megaLowering.TaskIDs() {
+			binding, ok := p.megaLowering.Binding(id)
+			if !ok || binding.Artifact == nil || *binding.Artifact != *p.megaArtifact || binding.Backend != BackendMega {
+				return fmt.Errorf("%w: finite worker task binding %s", ErrUnsupportedBackend, id)
+			}
+			for _, name := range binding.InputNames {
+				if nodePointers[name] == 0 {
+					return fmt.Errorf("%w: task %s input %s", ErrMissingBinding, id, name)
+				}
+			}
+			if !binding.IsOutput {
+				if p.workspace == nil {
+					return fmt.Errorf("%w: finite worker workspace", ErrMissingBinding)
+				}
+				ptr, err := p.workspace.SliceAt(binding.WorkspaceOffset, binding.WorkspaceBytes)
+				if err != nil {
+					return err
+				}
+				nodePointers[binding.OutputName] = ptr
+			}
+		}
+		mod := p.modules[*p.megaArtifact]
+		if mod == nil {
+			return fmt.Errorf("%w: finite worker module missing", ErrUnsupportedBackend)
+		}
+		kernel, err := mod.Function(p.megaArtifact.EntryPoint())
+		if err != nil {
+			return err
+		}
+		args := make([]any, len(p.megaNames))
+		for i, name := range p.megaNames {
+			if nodePointers[name] == 0 {
+				return fmt.Errorf("%w: finite worker tensor %s", ErrMissingBinding, name)
+			}
+			args[i] = nodePointers[name]
+		}
+		if p.countedCTAs != 0 {
+			if err := p.admitCounted(kernel); err != nil {
+				return err
+			}
+			state, err := p.workspace.SliceAt(p.megaStateOffset, (len(p.megaNames)+1)*4)
+			if err != nil {
+				return err
+			}
+			if err := p.dev.WithContext(func() error { return state.MemsetD32Async(0, uint(len(p.megaNames)+1), stream.Raw()) }); err != nil {
+				return err
+			}
+			args = append(args, state)
+		}
+		if _, err := p.megaArtifact.Pack(args...); err != nil {
+			return err
+		}
+		grid := uint32(1)
+		if p.countedCTAs != 0 {
+			grid = p.countedCTAs
+		}
+		if err := cudalaunch.OwnedKernel(kernel).Grid(grid, 1, 1).Block(256, 1, 1).On(stream).WithCooperative(p.countedCTAs != 0).Launch(args...); err != nil {
+			return err
+		}
+		if record != nil {
+			for i, step := range p.steps {
+				record(i, step)
+			}
+		}
+		return nil
+	}
+	for i, step := range p.steps {
 		switch step.Backend {
 		case BackendCuBLASLt:
 			if p.cublasEngine == nil {
@@ -531,14 +855,17 @@ func (p *ExecutablePlan) enqueue(stream *cuda.Stream, nodePointers map[string]dr
 			}
 
 		case BackendLaunch, BackendGraph:
+			if step.Artifact == nil {
+				return fmt.Errorf("%w: missing artifact for %s", ErrUnsupportedBackend, step.NodeName)
+			}
 			if step.Artifact != nil {
-				mod := p.modules[step.Artifact]
+				mod := p.modules[*step.Artifact]
 				if mod == nil {
 					return fmt.Errorf("cudaplan: module not loaded for %s", step.NodeName)
 				}
-				kernel, err := mod.Function(step.Artifact.EntryPoint)
+				kernel, err := mod.Function(step.Artifact.EntryPoint())
 				if err != nil {
-					return fmt.Errorf("cudaplan: get function %s: %w", step.Artifact.EntryPoint, err)
+					return fmt.Errorf("cudaplan: get function %s: %w", step.Artifact.EntryPoint(), err)
 				}
 
 				args, blocks, err := p.kernelArguments(step, nodePointers)
@@ -555,6 +882,11 @@ func (p *ExecutablePlan) enqueue(stream *cuda.Stream, nodePointers map[string]dr
 					return fmt.Errorf("cudaplan: launch %s: %w", step.NodeName, err)
 				}
 			}
+		default:
+			return fmt.Errorf("%w: step %s selects %s", ErrUnsupportedBackend, step.NodeName, step.Backend)
+		}
+		if record != nil {
+			record(i, step)
 		}
 	}
 

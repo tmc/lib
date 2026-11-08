@@ -1,0 +1,16 @@
+{
+  "source_sha256": "bf8e3cf6e56f41f1990a596bfc6f1d92814cd6d62a75839c8033e50fd71d57b2",
+  "kernels": {
+    "_Z15moe8_expert_sumiPKtPKfPKiS2_Pt": {
+      "loads": {
+        "nc.f32": 2,
+        "nc.u32": 1,
+        "nc.v4.u32": 8
+      },
+      "stores": {
+        "v4.u32": 1
+      },
+      "late_loads": 8
+    }
+  }
+}

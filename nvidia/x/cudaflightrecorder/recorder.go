@@ -2,7 +2,9 @@ package cudaflightrecorder
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/pprof/profile"
 	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/x/cuptiactivity"
 	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
@@ -37,9 +40,9 @@ type Config struct {
 	RecordGPUPprof         bool            // Whether to capture GPU pprof profile in snapshots (gpu.pprof)
 	RecordPerfetto         bool            // Whether to capture Perfetto timeline in snapshots (timeline.pftrace)
 	MaxProviderOutputBytes int64           // Max bytes allowed per provider output (default: 64 MiB)
-	MaxSnapshotBytes       int64           // Max bytes allowed for snapshot bundle (default: 256 MiB)
+	MaxSnapshotBytes       int64           // Max retained file payload bytes; manifest/TAR framing have a separate global limit (default: 256 MiB)
 	MaxQueuedJobs          int             // Max pending async snapshot jobs (default: 16)
-	MaxDiskRetentionBytes  int64           // Max total disk bytes for retained snapshots (default: 1 GiB)
+	SystemInfo             *SystemInfo     // Optional canonical system/device/library provenance record
 }
 
 // Record represents a single timestamped GPU execution observation in the ring buffer.
@@ -56,6 +59,7 @@ type Record struct {
 type Recorder struct {
 	cfg        Config
 	mu         sync.Mutex
+	calMu      sync.Mutex // serializes CalibrateClock
 	running    bool
 	closed     bool
 	cleanupErr error
@@ -78,6 +82,11 @@ type Recorder struct {
 	activityUncertaintyNs int64
 	activityCalibratedAt  time.Time
 	activityCalibrated    bool
+	deviceRing            *DeviceRing
+
+	// calibrate reads the host-to-device clock correspondence for
+	// CalibrateClock. New sets it to calibrateCUPTITimestamp; tests replace it.
+	calibrate func() (hostNs, deviceNs, uncertaintyNs int64, err error)
 }
 
 // New creates a new flight recorder with the supplied configuration.
@@ -100,14 +109,12 @@ func New(cfg Config) (*Recorder, error) {
 	if cfg.MaxQueuedJobs <= 0 {
 		cfg.MaxQueuedJobs = 16
 	}
-	if cfg.MaxDiskRetentionBytes <= 0 {
-		cfg.MaxDiskRetentionBytes = 1 << 30
-	}
 
 	r := &Recorder{
 		cfg:        cfg,
 		records:    make([]Record, cfg.Capacity),
 		extraFiles: make(map[string][]byte),
+		calibrate:  calibrateCUPTITimestamp,
 	}
 
 	if cfg.GoTraceEnabled {
@@ -147,6 +154,13 @@ func (r *Recorder) SetPerfettoProvider(p func(context.Context) ([]byte, error)) 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.perfettoProvider = p
+}
+
+// SetSystemInfo attaches a canonical SystemInfo record to snapshots produced by r.
+func (r *Recorder) SetSystemInfo(info *SystemInfo) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cfg.SystemInfo = info
 }
 
 // AttachFile attaches a named static artifact (such as kernels.ptx or kernels.sass) to snapshots.
@@ -257,6 +271,11 @@ func allKnownPreTriggerFamilies() []string {
 }
 
 // Start begins continuous in-memory flight recording.
+//
+// Start does not load or call CUPTI. Until CalibrateClock succeeds, activity
+// records pushed with PushActivityRecord carry timestamp 0 and the
+// activity.uncalibrated label, and snapshots report the configured clock
+// uncertainty, or -1 when none is configured.
 func (r *Recorder) Start() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -275,35 +294,99 @@ func (r *Recorder) Start() error {
 	}
 
 	r.startTime = time.Now()
-	if hostNs, deviceNs, uncertaintyNs, err := calibrateCUPTITimestamp(); err == nil {
-		r.activityHostNs, r.activityDeviceNs = hostNs, deviceNs
-		r.activityUncertaintyNs, r.activityCalibrated = uncertaintyNs, true
-		r.activityCalibratedAt = time.Now()
-	}
 	r.running = true
 	return nil
 }
 
-// clockDriftPPM is the measured host-to-device oscillator drift, in parts per million.
-const clockDriftPPM = 11
+// CalibrateClock measures the correspondence between the host clock and the
+// CUPTI device timestamp clock. After it succeeds, PushActivityRecord maps
+// device timestamps onto the host clock, and snapshots report clock
+// uncertainty source "estimated": half the host-clock bracket measured around
+// the device clock read, plus an allowance for drift since the read at an
+// assumed 11 ppm. Only the bracket is measured. The estimate is not a
+// qualified bound on the physical alignment error: the true drift rate of
+// the clocks is not measured.
+//
+// CalibrateClock is vendor library access: it loads libcupti if it is not
+// already loaded and calls cuptiGetTimestamp. It does not enable activity
+// collection.
+//
+// CalibrateClock returns an error and changes nothing if the recorder is not
+// running, if the clock read fails, or if the recorder is stopped before the
+// read completes. A later successful call replaces an earlier calibration.
+// Concurrent calls are serialized.
+func (r *Recorder) CalibrateClock() error {
+	r.calMu.Lock()
+	defer r.calMu.Unlock()
 
-func uncertaintyAfter(bracketNs int64, elapsed time.Duration) int64 {
+	r.mu.Lock()
+	err := r.checkRunningLocked()
+	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
+
+	hostNs, deviceNs, uncertaintyNs, err := r.calibrate()
+	if err != nil {
+		return fmt.Errorf("cudaflightrecorder: calibrate clock: %w", err)
+	}
+	at := time.Now()
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	// Stop may have run during the read; its result must not outlive it.
+	if err := r.checkRunningLocked(); err != nil {
+		return err
+	}
+	r.activityHostNs, r.activityDeviceNs = hostNs, deviceNs
+	r.activityUncertaintyNs, r.activityCalibratedAt = uncertaintyNs, at
+	r.activityCalibrated = true
+	return nil
+}
+
+func (r *Recorder) checkRunningLocked() error {
+	if r.closed {
+		return errors.New("cudaflightrecorder: recorder is closed")
+	}
+	if !r.running {
+		return errors.New("cudaflightrecorder: recorder not running")
+	}
+	return nil
+}
+
+// assumedClockDriftPPM is the host-to-device oscillator drift rate, in parts
+// per million, assumed to accrue after a calibration. It is a model parameter,
+// not a measurement of any host or device.
+const assumedClockDriftPPM = 11
+
+// driftAllowance returns the uncertainty that the assumed drift rate adds
+// over elapsed.
+func driftAllowance(elapsed time.Duration) int64 {
 	if elapsed < 0 {
 		elapsed = 0
 	}
-	return bracketNs + int64(elapsed)*clockDriftPPM/1e6
+	return int64(elapsed) * assumedClockDriftPPM / 1e6
+}
+
+// uncertaintyAfter extrapolates a measured bracket half-width by the assumed
+// drift over elapsed. The result is an estimate, not a measured accuracy.
+func uncertaintyAfter(bracketNs int64, elapsed time.Duration) int64 {
+	return bracketNs + driftAllowance(elapsed)
 }
 
 // clockUncertainty reports the host-to-device clock alignment error to record
-// with a snapshot, and where that number came from. A bracket measured at Start
-// takes precedence over a configured estimate, widened for the drift accrued
-// since it was taken. With neither, the uncertainty is unknown and is reported
-// as -1 rather than 0, so that a caller cannot mistake "not measured" for
-// "perfectly aligned".
+// with a snapshot, and where that number came from. A calibration takes
+// precedence over a configured estimate. Its source is "estimated": the
+// half-width of the bracket CalibrateClock measured plus driftAllowance for the
+// time since, which is extrapolated from the assumed drift rate. Neither part
+// measures the drift, so the value is not a qualified error bound. With
+// neither a calibration nor a configured estimate, the uncertainty is unknown
+// and is reported as -1 rather than 0, so that a caller cannot mistake
+// "unknown" for "perfectly aligned".
 func clockUncertainty(calibrated bool, bracketNs int64, sinceCalibration time.Duration, configuredNs int64) (int64, string) {
 	switch {
 	case calibrated:
-		return uncertaintyAfter(bracketNs, sinceCalibration), "measured"
+		return uncertaintyAfter(bracketNs, sinceCalibration), "estimated"
 	case configuredNs > 0:
 		return configuredNs, "configured"
 	}
@@ -312,12 +395,15 @@ func clockUncertainty(calibrated bool, bracketNs int64, sinceCalibration time.Du
 
 // Stop halts flight recording permanently. Later starts fail and pushes are
 // counted as dropped. Repeated stops are harmless; snapshots remain available.
+// A Go tracer stop failure is kept as the cleanup error reported by Close.
 func (r *Recorder) Stop() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	if r.goTracer != nil {
-		r.goTracer.Stop()
+		if err := r.goTracer.Stop(); err != nil && r.cleanupErr == nil {
+			r.cleanupErr = fmt.Errorf("cudaflightrecorder: stop go trace: %w", err)
+		}
 	}
 
 	r.running = false
@@ -395,7 +481,9 @@ func (r *Recorder) PushPMSample(sample cuptipmsampling.Sample) {
 }
 
 // PushActivityRecord records a CUPTI activity using the host clock as its timestamp.
-// Device timestamps are not comparable with the host timestamps used by Go traces.
+// Device timestamps are not comparable with the host timestamps used by Go traces,
+// so the activity start is mapped through the calibration made by CalibrateClock.
+// Without one, the record has timestamp 0 and the activity.uncalibrated label.
 func (r *Recorder) PushActivityRecord(activity cuptiactivity.Record) {
 	var duration uint64
 	if activity.Complete {
@@ -426,9 +514,15 @@ func mapCUPTITimestamp(hostNs, deviceNs int64, activityNs uint64) int64 {
 	return hostNs + int64(activityNs-uint64(deviceNs))
 }
 
+// Errors from the clock reads. CalibrateClock adds the package prefix.
+var (
+	errCUPTITimestampUnavailable = errors.New("CUPTI timestamp unavailable")
+	errHostClockBackwards        = errors.New("host clock went backwards")
+)
+
 func calibrateCUPTITimestamp() (hostNs, deviceNs, uncertaintyNs int64, err error) {
 	if !cupti.HasGetTimestamp() {
-		return 0, 0, 0, errors.New("cudaflightrecorder: CUPTI timestamp unavailable")
+		return 0, 0, 0, errCUPTITimestampUnavailable
 	}
 	return calibrateWith(cupti.GetTimestamp)
 }
@@ -451,7 +545,7 @@ func calibrateWith(read func() (uint64, error)) (hostNs, deviceNs, uncertaintyNs
 	}
 	after := time.Now().UnixNano()
 	if after < before {
-		return 0, 0, 0, errors.New("cudaflightrecorder: host clock went backwards")
+		return 0, 0, 0, errHostClockBackwards
 	}
 	return before + (after-before)/2, int64(device), (after - before) / 2, nil
 }
@@ -468,12 +562,29 @@ func (r *Recorder) Snapshot(ctx context.Context, w io.Writer, reason string) (*M
 	}
 
 	r.mu.Lock()
+	devRing := r.deviceRing
+	r.mu.Unlock()
+	var ringTriggerNs int64
+	if devRing != nil {
+		devRing.mu.Lock()
+		ringTriggerNs = devRing.snapshotTriggerNs
+		devRing.mu.Unlock()
+	}
+
+	r.mu.Lock()
 	// Drain current valid records within the configured time window
 	capacity := len(r.records)
 	records := make([]Record, 0, r.count)
 	now := time.Now()
 	nowNs := now.UnixNano()
+	if ringTriggerNs > 0 {
+		nowNs = ringTriggerNs
+		now = time.Unix(0, nowNs).UTC()
+	}
 	windowNs := r.cfg.Window.Nanoseconds()
+	if devRing != nil && devRing.cfg.Window > 0 && ringTriggerNs > 0 {
+		windowNs = devRing.cfg.Window.Nanoseconds()
+	}
 	cutoffNs := nowNs - windowNs
 
 	outsideWindow := 0
@@ -481,7 +592,7 @@ func (r *Recorder) Snapshot(ctx context.Context, w io.Writer, reason string) (*M
 	for i := 0; i < r.count; i++ {
 		idx := (startIdx + i) % capacity
 		rec := r.records[idx]
-		if rec.TimestampNs >= cutoffNs {
+		if rec.TimestampNs >= cutoffNs && (ringTriggerNs == 0 || rec.TimestampNs <= nowNs) {
 			records = append(records, rec)
 		} else {
 			outsideWindow++
@@ -549,8 +660,8 @@ func (r *Recorder) Snapshot(ctx context.Context, w io.Writer, reason string) (*M
 		} else {
 			bundle.Files["go.trace"] = data
 			goTraceBytes = int64(len(data))
-			goHasData = true
-			providerStatus["go.trace"] = fmt.Sprintf("valid (%d bytes)", len(data))
+			providerStatus["go.trace"] = "unvalidated: Go execution trace decoder unavailable; raw artifact retained, timing unavailable"
+			lossReasons = append(lossReasons, "go.trace format and timing unvalidated")
 		}
 	} else if cfg.GoTraceEnabled {
 		providerStatus["go.trace"] = "unavailable: provider not configured"
@@ -568,7 +679,7 @@ func (r *Recorder) Snapshot(ctx context.Context, w io.Writer, reason string) (*M
 		} else if int64(len(data)) > maxProviderBytes {
 			providerStatus["gpu.pprof"] = fmt.Sprintf("rejected: output %d bytes exceeds budget %d bytes", len(data), maxProviderBytes)
 			lossReasons = append(lossReasons, "gpu.pprof exceeded output budget")
-		} else if err := validateGPUPprof(data); err != nil {
+		} else if err := validateGPUPprof(data, maxProviderBytes); err != nil {
 			providerStatus["gpu.pprof"] = fmt.Sprintf("rejected: %v", err)
 			lossReasons = append(lossReasons, fmt.Sprintf("gpu.pprof invalid: %v", err))
 		} else {
@@ -596,7 +707,8 @@ func (r *Recorder) Snapshot(ctx context.Context, w io.Writer, reason string) (*M
 			lossReasons = append(lossReasons, fmt.Sprintf("timeline.pftrace invalid: %v", err))
 		} else {
 			bundle.Files["timeline.pftrace"] = data
-			providerStatus["timeline.pftrace"] = fmt.Sprintf("valid (%d bytes)", len(data))
+			providerStatus["timeline.pftrace"] = "unvalidated: Perfetto decoder unavailable; raw artifact retained"
+			lossReasons = append(lossReasons, "timeline.pftrace format unvalidated")
 		}
 	} else if cfg.RecordPerfetto {
 		providerStatus["timeline.pftrace"] = "unavailable: provider not configured"
@@ -605,20 +717,15 @@ func (r *Recorder) Snapshot(ctx context.Context, w io.Writer, reason string) (*M
 
 	// 4. Attach extra user files
 	for name, data := range extraFiles {
+		if _, exists := bundle.Files[name]; exists {
+			return nil, fmt.Errorf("cudaflightrecorder: attachment replaces snapshot artifact %q", name)
+		}
 		bundle.Files[name] = data
 	}
 
 	// Check total snapshot size budget
-	var totalBytes int64
-	for _, f := range bundle.Files {
-		totalBytes += int64(len(f))
-	}
-	maxSnapBytes := cfg.MaxSnapshotBytes
-	if maxSnapBytes <= 0 {
-		maxSnapBytes = 256 << 20
-	}
-	if totalBytes > maxSnapBytes {
-		return nil, fmt.Errorf("%w: bundle size %d bytes exceeds budget %d bytes", ErrSnapshotBudgetExceeded, totalBytes, maxSnapBytes)
+	if err := checkSnapshotPayload(bundle.Files, cfg.MaxSnapshotBytes); err != nil {
+		return nil, err
 	}
 
 	// 5. Align host clock and device timestamps to compute spans
@@ -654,8 +761,10 @@ func (r *Recorder) Snapshot(ctx context.Context, w io.Writer, reason string) (*M
 		OverlapReliable:        overlapReliable,
 		ProviderStatus:         providerStatus,
 		LossReasons:            lossReasons,
+		SystemInfo:             cfg.SystemInfo,
 	}
 	bundle.Manifest = manifest
+	bundle.SystemInfo = cfg.SystemInfo
 
 	if err := WriteBundle(w, bundle); err != nil {
 		return nil, fmt.Errorf("cudaflightrecorder: write snapshot bundle: %w", err)
@@ -674,6 +783,8 @@ func isPlaceholderPayload(data []byte) bool {
 	return false
 }
 
+// validateGoTrace rejects placeholders and bad headers only. Successful header
+// admission does not validate trace records or establish timing coverage.
 func validateGoTrace(data []byte) error {
 	if isPlaceholderPayload(data) {
 		return fmt.Errorf("%w: go.trace contains placeholder string", ErrPlaceholderRejected)
@@ -689,7 +800,10 @@ func validateGoTrace(data []byte) error {
 	return nil
 }
 
-func validateGPUPprof(data []byte) error {
+func validateGPUPprof(data []byte, limit int64) error {
+	if limit <= 0 || limit > maxBundleBytes {
+		limit = maxBundleBytes
+	}
 	if isPlaceholderPayload(data) {
 		return fmt.Errorf("%w: gpu.pprof contains placeholder string", ErrPlaceholderRejected)
 	}
@@ -699,9 +813,31 @@ func validateGPUPprof(data []byte) error {
 	if !bytes.HasPrefix(data, []byte{0x1f, 0x8b}) {
 		return fmt.Errorf("%w: gpu.pprof missing gzip magic header", ErrArtifactInvalid)
 	}
+	// Bound decompression before handing bytes to the existing profile decoder.
+	z, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("%w: gpu.pprof gzip: %v", ErrArtifactInvalid, err)
+	}
+	defer z.Close()
+	decoded, err := io.ReadAll(io.LimitReader(z, limit+1))
+	if err != nil {
+		return fmt.Errorf("%w: gpu.pprof gzip: %v", ErrArtifactInvalid, err)
+	}
+	if int64(len(decoded)) > limit {
+		return fmt.Errorf("%w: gpu.pprof decompressed output exceeds %d bytes", ErrProviderBudgetExceeded, limit)
+	}
+	p, err := profile.ParseUncompressed(decoded)
+	if err == nil {
+		err = p.CheckValid()
+	}
+	if err != nil {
+		return fmt.Errorf("%w: gpu.pprof profile: %v", ErrArtifactInvalid, err)
+	}
 	return nil
 }
 
+// validatePerfetto rejects placeholders and short input only. Without a full
+// decoder, retained bytes remain explicitly unvalidated in ProviderStatus.
 func validatePerfetto(data []byte) error {
 	if isPlaceholderPayload(data) {
 		return fmt.Errorf("%w: timeline.pftrace contains placeholder string", ErrPlaceholderRejected)
@@ -712,12 +848,37 @@ func validatePerfetto(data []byte) error {
 	return nil
 }
 
+// checkSnapshotPayload applies the configured retained-file budget. Manifest
+// metadata and TAR framing are subject to WriteBundle's separate global limit.
+func checkSnapshotPayload(files map[string][]byte, limit int64) error {
+	if limit <= 0 {
+		limit = 256 << 20
+	}
+	var total int64
+	for _, data := range files {
+		if int64(len(data)) > limit-total {
+			return fmt.Errorf("%w: retained file payload exceeds budget %d bytes", ErrSnapshotBudgetExceeded, limit)
+		}
+		total += int64(len(data))
+	}
+	return nil
+}
+
 // FaultSnapshot writes a zero-device crash dump TAR archive to w using exclusively
 // host DRAM circular buffer records and host-side telemetry, without contacting
-// the GPU or driver. It embeds fault metadata and negative rewrite rules for egraph.
+// the GPU or driver. It preserves fault facts and candidate identity without
+// admitting broad rewrite bans from an unreproduced fault.
 func (r *Recorder) FaultSnapshot(ctx context.Context, w io.Writer, fault FaultInfo) (*Manifest, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if fault.Candidate != nil {
+		if err := fault.Candidate.Validate(); err != nil {
+			return nil, err
+		}
+		if fault.ErrorName != CandidateReferenceMismatch || fault.ErrorCode != 0 {
+			return nil, fmt.Errorf("%w: candidate association requires comparison failure", ErrArtifactInvalid)
+		}
 	}
 
 	r.mu.Lock()
@@ -740,6 +901,8 @@ func (r *Recorder) FaultSnapshot(ctx context.Context, w io.Writer, fault FaultIn
 		}
 	}
 	dropped := r.dropped
+	maxSnapshotBytes := r.cfg.MaxSnapshotBytes
+	sysInfo := r.cfg.SystemInfo
 	extraFiles := make(map[string][]byte, len(r.extraFiles))
 	for k, v := range r.extraFiles {
 		extraFiles[k] = v
@@ -770,18 +933,29 @@ func (r *Recorder) FaultSnapshot(ctx context.Context, w io.Writer, fault FaultIn
 	}
 	bundle.Files["fault.json"] = faultBytes
 
-	// 2. Serialize negative_rules.json to feed negative rewrite constraints to egraph
-	rules := fault.FailedRuleNames
-	if len(rules) == 0 && fault.OffendingKernel != "" {
-		rules = []string{"ban_kernel:" + fault.OffendingKernel}
+	// 2. Preserve a candidate-only constraint. Failed rule names remain raw facts
+	// in fault.json; reproduction and broader policy admission are not provided.
+	digest := fault.ModuleDigest
+	decodedDigest, digestErr := hex.DecodeString(digest)
+	identityStatus := "candidate-only quarantine; no reproduced rule policy"
+	if digestErr != nil || len(decodedDigest) != 32 {
+		digest = ""
+		identityStatus = "quarantine withheld: exact SHA256 candidate identity unavailable"
+	}
+	failureClass := "gpu_fault"
+	if fault.ErrorName == CandidateReferenceMismatch {
+		failureClass = "comparison_failure"
+		identityStatus = "quarantine withheld: exact search invocation association unavailable"
+	}
+	if fault.Candidate != nil {
+		identityStatus = "candidate-only quarantine for exact search invocation; evaluator-observed comparison, caller-asserted identities; no reproduced rule policy"
 	}
 	negConstraint := NegativeRewriteConstraint{
-		CandidateDigest:  fault.ModuleDigest,
-		OffendingKernel:  fault.OffendingKernel,
-		QuarantinedRules: rules,
-		Reason:           fmt.Sprintf("gpu_fault: %s (%d): %s", fault.ErrorName, fault.ErrorCode, fault.ErrorMessage),
-		PruneSubtree:     true,
-		Timestamp:        now,
+		Candidate:       fault.Candidate,
+		CandidateDigest: digest,
+		OffendingKernel: fault.OffendingKernel,
+		Reason:          fmt.Sprintf("%s; %s: %s (%d): %s", identityStatus, failureClass, fault.ErrorName, fault.ErrorCode, fault.ErrorMessage),
+		Timestamp:       now,
 	}
 	negBytes, err := json.MarshalIndent(negConstraint, "", "  ")
 	if err != nil {
@@ -791,7 +965,13 @@ func (r *Recorder) FaultSnapshot(ctx context.Context, w io.Writer, fault FaultIn
 
 	// 3. Attach static extra files
 	for name, data := range extraFiles {
+		if _, exists := bundle.Files[name]; exists {
+			return nil, fmt.Errorf("cudaflightrecorder: attachment replaces fault artifact %q", name)
+		}
 		bundle.Files[name] = data
+	}
+	if err := checkSnapshotPayload(bundle.Files, maxSnapshotBytes); err != nil {
+		return nil, err
 	}
 
 	reason := "fault:" + fault.ErrorName
@@ -810,8 +990,10 @@ func (r *Recorder) FaultSnapshot(ctx context.Context, w io.Writer, fault FaultIn
 		ClockUncertaintySource: "host_only",
 		OverlapReliable:        false,
 		LossReasons:            []string{fmt.Sprintf("fault_occurred: %s", fault.ErrorMessage)},
+		SystemInfo:             sysInfo,
 	}
 	bundle.Manifest = manifest
+	bundle.SystemInfo = sysInfo
 
 	if err := WriteBundle(w, bundle); err != nil {
 		return nil, fmt.Errorf("cudaflightrecorder: write fault snapshot bundle: %w", err)

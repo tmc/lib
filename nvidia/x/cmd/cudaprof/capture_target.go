@@ -18,11 +18,24 @@ const captureOutcomeTargetFailed = "target-failed"
 // captureOutcomeTargetFailed. A capture that already failed keeps its own
 // outcome, which names what went wrong first, and a cancelled one is left
 // alone: the controller killed that target itself.
+func isCleanSIGTERMFinalize(status captureResult) bool {
+	if !status.CollectorFinalized || status.UnqualifiedGenerations > 0 || len(status.UnfinalizedChildPIDs) > 0 || status.DroppedRecords > 0 || status.ActivityRecords == 0 {
+		return false
+	}
+	if status.FinalizeTrigger == "signal" {
+		return status.TargetSignal == "" || signalName(status.TargetSignal) == "SIGTERM"
+	}
+	return signalName(status.TargetSignal) == "SIGTERM"
+}
+
 func markTargetFailed(result captureResult) captureResult {
 	if !result.CaptureSuccess || result.Cancelled {
 		return result
 	}
 	if result.TargetSignal == "" && result.TargetExitCode == 0 {
+		return result
+	}
+	if isCleanSIGTERMFinalize(result) {
 		return result
 	}
 	result.Outcome, result.CaptureSuccess = captureOutcomeTargetFailed, false
@@ -73,6 +86,9 @@ func targetFailureMessage(result captureResult) string {
 // written before captureOutcomeTargetFailed existed.
 func targetFailure(status *captureResult) error {
 	if status.TargetSignal == "" && status.TargetExitCode == 0 {
+		return nil
+	}
+	if isCleanSIGTERMFinalize(*status) {
 		return nil
 	}
 	return errors.New(targetFailureMessage(*status) + ": its records cover the run only until it stopped")

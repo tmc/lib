@@ -1,10 +1,13 @@
 package cudasass
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cudaerrors"
 )
 
 // This file implements the SASS dependency and control-code model for one
@@ -145,16 +148,37 @@ func (c ControlCode) String() string {
 	return b.String()
 }
 
+// A ControlDecodeError reports a refused static control-code decode. It does
+// not report a measured hardware capability.
+type ControlDecodeError struct {
+	Arch Arch // requested architecture
+
+	// MissingEncoding is true when arch is calibrated but no encoding was captured.
+	MissingEncoding bool
+}
+
+func (e *ControlDecodeError) Error() string {
+	if e.MissingEncoding {
+		return fmt.Sprintf("no encoding captured for control-code decode on %s", e.Arch)
+	}
+	return fmt.Sprintf("control-code decode is calibrated for %s only, not %q", SM121a, e.Arch)
+}
+
 // DecodeControl returns the control code carried by e on arch.
 //
-// It reports false for any architecture other than [SM121a], and for an
-// encoding that was never captured. The field offsets were calibrated on
-// sm_121a only, and an encoding fact is not generalized across SM versions:
+// It returns a [ControlDecodeError] for any architecture other than [SM121a],
+// checked before a missing encoding. A present encoding can carry an all-zero
+// ControlCode; nil error distinguishes this known value from refusal.
+// The field offsets were calibrated on sm_121a only, and an encoding fact
+// is not generalized across SM versions:
 // decoding sm_90 bits at sm_121a offsets yields a barrier index that is
 // structurally well formed and meaningless.
-func DecodeControl(e Encoding, arch Arch) (ControlCode, bool) {
-	if arch != SM121a || !e.Present() {
-		return ControlCode{}, false
+func DecodeControl(e Encoding, arch Arch) (ControlCode, error) {
+	if arch != SM121a {
+		return ControlCode{}, &ControlDecodeError{Arch: arch}
+	}
+	if !e.Present() {
+		return ControlCode{}, &ControlDecodeError{Arch: arch, MissingEncoding: true}
 	}
 	return ControlCode{
 		Stall:        uint8(e.Hi >> ctrlShift & (1<<stallWidth - 1)),
@@ -163,7 +187,7 @@ func DecodeControl(e Encoding, arch Arch) (ControlCode, bool) {
 		ReadBarrier:  uint8(e.Hi >> readBarShift & (1<<barWidth - 1)),
 		WaitMask:     uint8(e.Hi >> waitShift & (1<<waitWidth - 1)),
 		Reuse:        uint8(e.Hi >> reuseShift & (1<<reuseWidth - 1)),
-	}, true
+	}, nil
 }
 
 // EncodeControl returns e with its control field replaced by c. It reports an
@@ -171,7 +195,7 @@ func DecodeControl(e Encoding, arch Arch) (ControlCode, bool) {
 // truncating it into the field.
 func EncodeControl(e Encoding, c ControlCode, arch Arch) (Encoding, error) {
 	if arch != SM121a {
-		return Encoding{}, fmt.Errorf("control codes are calibrated for %s only, not %s", SM121a, arch)
+		return Encoding{}, fmt.Errorf("%w: control codes are calibrated for %s only, not %s", cudaerrors.ErrUnsupported, SM121a, arch)
 	}
 	if err := c.Valid(); err != nil {
 		return Encoding{}, err
@@ -527,7 +551,7 @@ type Edge struct {
 // a swap is safe.
 func Dependencies(b BasicBlock, arch Arch) ([]Edge, error) {
 	if arch != SM121a {
-		return nil, fmt.Errorf("dependency model is calibrated for %s only, not %s", SM121a, arch)
+		return nil, fmt.Errorf("dependency model: %w", &ControlDecodeError{Arch: arch})
 	}
 	type rw struct{ defs, uses []Register }
 	info := make([]rw, len(b.Instructions))
@@ -571,9 +595,9 @@ func Dependencies(b BasicBlock, arch Arch) ([]Edge, error) {
 				edges = append(edges, Edge{earlier, later, Memory, Register{}})
 			}
 			// A barrier the earlier instruction sets and the later waits on.
-			eCtl, ok1 := DecodeControl(b.Instructions[earlier].Encoding, arch)
-			lCtl, ok2 := DecodeControl(b.Instructions[later].Encoding, arch)
-			if ok1 && ok2 {
+			eCtl, err1 := DecodeControl(b.Instructions[earlier].Encoding, arch)
+			lCtl, err2 := DecodeControl(b.Instructions[later].Encoding, arch)
+			if err1 == nil && err2 == nil {
 				for _, set := range []uint8{eCtl.WriteBarrier, eCtl.ReadBarrier} {
 					if set != NoBarrier && lCtl.Waits(int(set)) {
 						edges = append(edges, Edge{earlier, later, Barrier, Register{}})
@@ -634,15 +658,15 @@ func (l Legality) String() string {
 // not a claim that the resulting sequence is faster, and not a claim that it
 // loads, which is what the step 4 feasibility gate decides.
 func CanSwap(b BasicBlock, i, j int, arch Arch, policy NumericalPolicy) Legality {
+	if i < 0 || i >= len(b.Instructions) || j < 0 || j >= len(b.Instructions) {
+		return Legality{Reasons: []string{"position out of range"}}
+	}
 	if j != i+1 {
 		if i == j+1 {
 			i, j = j, i
 		} else {
 			return Legality{Reasons: []string{fmt.Sprintf("positions %d and %d are not adjacent", i, j)}}
 		}
-	}
-	if i < 0 || j >= len(b.Instructions) {
-		return Legality{Reasons: []string{"position out of range"}}
 	}
 	edges, err := Dependencies(b, arch)
 	if err != nil {
@@ -692,10 +716,10 @@ func CanSwap(b BasicBlock, i, j int, arch Arch, policy NumericalPolicy) Legality
 // here. A swap of two instructions whose stall counts differ is therefore
 // refused rather than approximated.
 func RecomputeControl(a, c Instruction, arch Arch) (aAfter, cAfter ControlCode, err error) {
-	ca, ok1 := DecodeControl(a.Encoding, arch)
-	cc, ok2 := DecodeControl(c.Encoding, arch)
-	if !ok1 || !ok2 {
-		return ControlCode{}, ControlCode{}, fmt.Errorf("no control code captured for both instructions on %s", arch)
+	ca, err1 := DecodeControl(a.Encoding, arch)
+	cc, err2 := DecodeControl(c.Encoding, arch)
+	if err1 != nil || err2 != nil {
+		return ControlCode{}, ControlCode{}, fmt.Errorf("decode controls for both instructions on %s: %w", arch, errors.Join(err1, err2))
 	}
 	if ca.Stall != cc.Stall {
 		return ControlCode{}, ControlCode{}, fmt.Errorf("stall counts differ (%d and %d) and no sm_121a latency table is available to recompute them", ca.Stall, cc.Stall)
@@ -737,6 +761,16 @@ func (s LiveSet) Registers() []Register {
 // that passes nil is asserting the block's successors read nothing, which is
 // true only for a block ending in EXIT.
 //
+// A write kills a register only if the instruction always executes: it is
+// unguarded or guarded by @PT or @UPT. Any other guard makes the write a
+// may-def. On the path where the guard is false the old value survives, so a
+// register live after a guarded write is still live before it. This includes
+// @!PT and @!UPT, which never execute and so write nothing, and a guard this
+// package cannot parse, which is never taken to be unconditional. The
+// registers an instruction reads, including its guard, are live before it
+// whatever its guard, which over-approximates liveness for an instruction that
+// never executes.
+//
 // It reports an error for the same reason [Dependencies] does: an unclassified
 // opcode makes every set after it wrong, and a liveness set that is quietly
 // wrong is worse than none, because it is what a reordering is checked against.
@@ -767,8 +801,10 @@ func Liveness(b BasicBlock, liveOut LiveSet, arch Arch) ([]LiveSet, error) {
 		for r := range live {
 			next[r] = true
 		}
-		for _, d := range defs {
-			delete(next, d)
+		if always, _ := guard(b.Instructions[i].Predicate); always {
+			for _, d := range defs {
+				delete(next, d)
+			}
 		}
 		for _, u := range uses {
 			next[u] = true
@@ -808,7 +844,7 @@ func (p StallProfile) Valid() error {
 		if p.Source == "" {
 			return fmt.Errorf("stall profile %q claims a measurement with no source", p.Reason)
 		}
-		if p.Percent < 0 || p.Percent > 100 {
+		if !(0 <= p.Percent && p.Percent <= 100) {
 			return fmt.Errorf("stall profile %q: measured percentage %g outside 0-100", p.Reason, p.Percent)
 		}
 		return nil

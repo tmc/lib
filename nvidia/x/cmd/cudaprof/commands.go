@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -54,6 +55,9 @@ To view automated kernel optimization advice:
   cudaprof advise [-e] [-limit N] capture.pprof
   cudaprof inspect --advise capture.pprof
 
+To analyze source-bound counter actions without a profile or CUDA:
+  cudaprof advise-counters [-json] [-max-bytes N] actions.json|-
+
 To analyze GPU idle gaps and duty cycle from the capture journal:
   cudaprof gaps [--warmup-ms=N] [--json] capture.pprof
 
@@ -78,6 +82,9 @@ To inspect retained device-to-submission links:
 
 To decompose why target took longer than base, per op or stage, in exact nanoseconds:
   cudaprof compare [-phase i] [-warmup-until=RE | -warmup-ms=N] [-ops ops.txt [-ops-check]] [-stages stages.txt [-stage-entries]] [-by phase|range|module] [-templates] [-allow-unresolved] [-max-records=N] [-json] base.pprof target.pprof
+
+To compare per-step decode and prefill op waterfalls across two or more engines or runs:
+  cudaprof delta [-ops FILE] [-marker ENGINE=REGEX ...] [-prefill-index N] [-servebench FILE] [-kernels REGEX] [-gaps] [-ncu DIR] [-otlp ENDPOINT] [-json] A.pprof B.pprof [C.pprof...]
 
 To measure each iteration between launches of a marker kernel, with a gate and advice:
   cudaprof iterations -iteration-marker=RE [-nvtx] [-skip-iterations=1] [-expect-markers=N] [-ops ops.txt] [-json] capture.pprof
@@ -116,6 +123,10 @@ To validate historical counter selections or compare collected receipts:
 
 To export, check, summarize, or query a timeline:
   cudaprof trace COMMAND [options]
+  cudaprof summary [-json] [-top N] [-max-records N] capture.pprof
+
+To render a 6-section Nsight Compute-depth report for a single CUDA kernel:
+  cudaprof kernel [-json] [-diff base.json] input.json
 
 To retain late GPU isolation evidence in a new capture:
   cudaprof isolation bind -receipt FILE -o NEW.pprof INPUT.pprof
@@ -125,6 +136,16 @@ To print the build of this cudaprof:
 
 To import a bounded offline Nsight Compute project export:
   cudaprof import-ncu [-json] [-limit N] envelope.json
+  cudaprof import-ncu -raw [-json] [-ceiling GB/s] raw.csv
+
+To verify capture completeness receipts against the strict qualification gate:
+  cudaprof verify-capture [-json] capture.json...
+
+To compose passive health and workload evidence, optionally importing NVSentinel JSON:
+  cudaprof health-capacity -health health.json -telemetry telemetry.jsonl -input options.json [-nvsentinel request.json]
+
+To summarize supplied compiler members against retained activity:
+  cudaprof operator-summary -run-id ID context.json activities.jsonl
 
 To read immutable profiling history or plan an observation-driven bisect:
   cudaprof history snapshot.ndjson
@@ -133,8 +154,14 @@ To read immutable profiling history or plan an observation-driven bisect:
 
 To derive an experiment plan from an admitted incident or verify reproducibility:
   cudaprof regress plan -incident incident.json [-o plan.json]
-  cudaprof regress check -plan plan.json
+  cudaprof regress check -plan plan.json -environment observed-environment.json
   cudaprof regress export -plan plan.json -o dir
+
+To summarize an IKET trace, check a region DAG, or export Chrome/Perfetto JSON:
+  cudaprof iket [-dag file.iket_dag.json] [-chrome out.json] [-json] trace.iket.json
+
+To plan an adaptive one-sided NCCL GIN collective across network rails:
+  cudaprof gin [-ranks N] [-op alltoall|allreduce|reducescatter|allgather] [-bytes N] [-contexts N] [-rails N] [-degraded N] [-stalled N] [-json]
 
 To print the usage of a command:
   cudaprof help [command]
@@ -145,6 +172,7 @@ const (
 	packUsage    = "usage: cudaprof -pack output.pprof path/to/gpu.pprof"
 	helpUsage    = "usage: cudaprof help [command]"
 	versionUsage = "usage: cudaprof version"
+	summaryUsage = "usage: cudaprof summary [-json] [-top N] [-max-records N] <capture.pprof|capture.journal>"
 )
 
 // A command is a cudaprof subcommand.
@@ -165,6 +193,8 @@ func commands() []command {
 	return []command{
 		{name: "isolation", run: func(args []string) error { return runIsolationCommand(args[1:], os.Stdout) }},
 		{name: "trace", run: func(args []string) error { return runTraceCommand(args[1:]) }},
+		{name: "summary", usage: summaryUsage, run: func(args []string) error { return runTraceAlias("summary", args) }},
+		{name: "kernel", usage: kernelUsage, run: func(args []string) error { return runKernelCLI(args, os.Stdout) }},
 		{name: "counter-gemv", run: func(args []string) error { return runCounterGEMVCommand(args[1:]) }},
 		{name: "overview", run: func(args []string) error { return runOverviewCommand(args[1:]) }},
 		{name: "comparison-summary", run: func(args []string) error { return runComparisonSummaryCommand(args[1:], os.Stdout) }},
@@ -173,10 +203,15 @@ func commands() []command {
 		{name: "probe", run: func(args []string) error { return runProbeCommand(args[1:]) }},
 		{name: "counter-receipt", run: func(args []string) error { return runCounterReceiptCommand(args[1:]) }},
 		{name: "capture", run: func(args []string) error { return runCaptureCommand(args[1:]) }},
+		{name: "verify-capture", usage: verifyCaptureUsage, run: func(args []string) error { return runVerifyCaptureCommand(args[1:], os.Stdout) }},
 		{name: "import-ncu", usage: importNCUUsage, run: func(args []string) error { return runImportNCUCommand(args[1:], os.Stdout) }},
+		{name: "health-capacity", usage: healthCapacityUsage, run: func(args []string) error { return runHealthCapacityCommand(args[1:], os.Stdout) }},
+		{name: "operator-summary", usage: operatorSummaryUsage, run: func(args []string) error { return runOperatorSummaryCommand(args[1:], os.Stdout) }},
 		{name: "history", usage: historyUsage, run: func(args []string) error { return runHistoryCommand(args[1:], os.Stdout) }},
 		{name: "bisect", usage: bisectUsage, run: func(args []string) error { return runBisectCommand(args[1:], os.Stdout) }},
 		{name: "regress", usage: regressUsage, run: func(args []string) error { return runRegressCommand(args[1:], os.Stdout) }},
+		{name: "iket", usage: iketUsage, run: func(args []string) error { return runIKETCommand(args[1:], os.Stdout) }},
+		{name: "gin", usage: ginUsage, run: func(args []string) error { return cmdGIN(context.Background(), os.Stdout, os.Stderr, args[1:]) }},
 		{name: "inspect", usage: inspectUsage, run: func(args []string) error { return runInspectCommand(args[1:]) }},
 		{name: "export-compare", run: func(args []string) error { return runTraceAlias("compare", args) }},
 		{name: "export", run: func(args []string) error { return runTraceAlias("export", args) }},
@@ -186,12 +221,14 @@ func commands() []command {
 		{name: "bbcfg", usage: bbcfgUsage, run: runCFGCommand},
 		{name: "view", aliases: []string{"web"}, run: runViewCommand},
 		{name: "advise", usage: adviseUsage, run: func(args []string) error { return runAdviseCommand(args[1:]) }},
+		{name: "advise-counters", usage: adviseCountersUsage, run: func(args []string) error { return runAdviseCountersCommand(args[1:], os.Stdin, os.Stdout) }},
 		{name: "gaps", run: func(args []string) error { return runGapsCommand(args[1:]) }},
 		{name: "gemms", usage: gemmsUsage, run: runGEMMsCommand},
 		{name: "shape-compare", run: func(args []string) error { return runShapeCompareCommand(args[1:]) }},
 		{name: "memory", run: func(args []string) error { return runMemoryCommand(args[1:]) }},
 		{name: "correlate", run: func(args []string) error { return runCorrelateCommand(args[1:]) }},
 		{name: "compare", run: func(args []string) error { return runCompareCommand(args[1:], os.Stdout) }},
+		{name: "delta", usage: deltaUsage, run: func(args []string) error { return runDeltaCommand(args[1:], os.Stdout, os.Stderr) }},
 		{name: "iterations", usage: iterationsUsage, run: func(args []string) error { return runIterationsCommand(args[1:], os.Stdout) }},
 		{name: "ab", run: func(args []string) error { return runABCommand(args[1:], os.Stdout, os.Stderr) }},
 		{name: "kernels", run: func(args []string) error { return runKernelsCommand(args[1:], os.Stdout) }},

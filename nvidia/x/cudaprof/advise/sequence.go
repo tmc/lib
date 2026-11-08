@@ -446,42 +446,6 @@ func auditStreamKernelSequences(cap *cudacapture.Capture, report *Report) {
 					})
 				}
 			}
-
-			// Pointwise Fusion Opportunity for generic short kernel pairs
-			if !seenFusion[key] && ps.count >= 20 && cleanName1 != cleanName2 {
-				avgDur := uint64(0)
-				if ps.totalDur > 0 {
-					avgDur = ps.totalDur / uint64(ps.count*2)
-				}
-				if avgDur == 0 || avgDur < 30000 {
-					seenFusion[key] = true
-					finding := fmt.Sprintf("Pointwise kernel fusion opportunity: sequential kernel pair (%s followed by %s) was launched %d times on stream %d", cleanName1, cleanName2, ps.count, streamID)
-					if ps.totalDur > 0 {
-						finding += fmt.Sprintf(" (accumulating %s)", time.Duration(ps.totalDur).String())
-					}
-					rec := fmt.Sprintf("Fuse %s and %s into a single kernel to keep intermediate activations in registers/shared memory, eliminating %d kernel launches and DRAM traffic.", cleanName1, cleanName2, ps.count)
-
-					report.Items = append(report.Items, Item{
-						rule:          "fusion",
-						Severity:      SeverityCost,
-						Category:      CategoryMemoryCompute,
-						EvidenceLevel: EvidenceSuspected,
-						// The pair is the unit of device time here, so the item carries the
-						// sum the finding already names. Without it the item reaches a
-						// consumer with neither device_time_nanos nor share_of_profile --
-						// Location.Kernel is "A -> B", which is no kernel in the profile, so
-						// the fill-in below looks it up and finds nothing. Pairs overlap, so
-						// these shares do not sum with the per-kernel ones.
-						DeviceTimeNanos: int64(ps.totalDur),
-						Location: Location{
-							Kernel: fmt.Sprintf("%s -> %s", cleanName1, cleanName2),
-						},
-						Finding:                  finding,
-						ActionableRecommendation: rec,
-						NextMeasurement:          "A/B wall-clock timing with fused kernel",
-					})
-				}
-			}
 		}
 	}
 }

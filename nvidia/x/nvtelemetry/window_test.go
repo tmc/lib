@@ -1,6 +1,7 @@
 package nvtelemetry_test
 
 import (
+	"bytes"
 	"math"
 	"testing"
 
@@ -17,6 +18,7 @@ func TestTimeWeightedMeanDiffersFromArithmeticMean(t *testing.T) {
 			Readings: []nvtelemetry.Reading{
 				{
 					Name:       nvtelemetry.MetricGPUUtilization,
+					Unit:       nvtelemetry.UnitPercent,
 					DeviceUUID: "GPU-TEST",
 					Evidence:   nvtelemetry.EvidenceMeasured,
 					Value:      10.0,
@@ -28,6 +30,7 @@ func TestTimeWeightedMeanDiffersFromArithmeticMean(t *testing.T) {
 			Readings: []nvtelemetry.Reading{
 				{
 					Name:       nvtelemetry.MetricGPUUtilization,
+					Unit:       nvtelemetry.UnitPercent,
 					DeviceUUID: "GPU-TEST",
 					Evidence:   nvtelemetry.EvidenceMeasured,
 					Value:      10.0,
@@ -39,6 +42,7 @@ func TestTimeWeightedMeanDiffersFromArithmeticMean(t *testing.T) {
 			Readings: []nvtelemetry.Reading{
 				{
 					Name:       nvtelemetry.MetricGPUUtilization,
+					Unit:       nvtelemetry.UnitPercent,
 					DeviceUUID: "GPU-TEST",
 					Evidence:   nvtelemetry.EvidenceMeasured,
 					Value:      90.0,
@@ -73,6 +77,77 @@ func TestTimeWeightedMeanDiffersFromArithmeticMean(t *testing.T) {
 	}
 }
 
+func TestV2UnavailableEnergyDoesNotBecomeReset(t *testing.T) {
+	type point struct {
+		value     uint64
+		available bool
+	}
+	tests := []struct {
+		name   string
+		values []point
+		valid  bool
+		reset  bool
+		reason string
+	}{
+		{"increasing", []point{{10, true}, {20, true}}, true, false, ""},
+		{"unavailable gap", []point{{10, true}, {0, false}, {20, true}}, false, false, nvtelemetry.ReasonGapExceeded},
+		{"actual reset", []point{{20, true}, {10, true}}, false, true, nvtelemetry.ReasonCounterReset},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var stream bytes.Buffer
+			writer := nvtelemetry.NewWriter(&stream, nvtelemetry.CollectorConfig{})
+			manifest := nvtelemetry.Manifest{
+				RunID: "v2-unavailable-gap", SchemaVersion: nvtelemetry.SchemaVersionV2,
+				Devices: []nvtelemetry.DeviceMetadata{{UUID: "GPU-v2-gap"}}, StartTimeMonotonic: 10,
+			}
+			if err := writer.WriteManifest(&manifest); err != nil {
+				t.Fatalf("write V2 manifest: %v", err)
+			}
+			for i, point := range tt.values {
+				reading := nvtelemetry.Reading{
+					Name: nvtelemetry.MetricTotalEnergyMJ, Unit: nvtelemetry.UnitMillijoules,
+					DeviceUUID: "GPU-v2-gap", Evidence: nvtelemetry.EvidenceUnavailable,
+					UnavailableReason: nvtelemetry.ReasonUnsupported, IsInt: true,
+				}
+				if point.available {
+					reading.Evidence = nvtelemetry.EvidenceMeasured
+					reading.UnavailableReason = ""
+					reading.IntValue = point.value
+				}
+				sample := nvtelemetry.Sample{
+					Seq: uint64(i + 1), QueryStartNanos: int64(10 + i*10), QueryEndNanos: int64(10 + i*10),
+					Readings: []nvtelemetry.Reading{reading},
+				}
+				if err := writer.WriteSample(&sample); err != nil {
+					t.Fatalf("write V2 sample %d: %v", i, err)
+				}
+			}
+			manifest.TotalSamples = uint64(len(tt.values))
+			manifest.EndTimeMonotonic = int64(10 + len(tt.values)*10)
+			manifest.IsComplete = true
+			if err := writer.WriteManifest(&manifest); err != nil {
+				t.Fatalf("write V2 completion: %v", err)
+			}
+
+			_, _, energies, err := nvtelemetry.Replay(bytes.NewReader(stream.Bytes()), 0, nvtelemetry.WindowOptions{})
+			if err != nil {
+				t.Fatalf("replay V2 stream: %v", err)
+			}
+			if len(energies["full_run"]) != 1 {
+				t.Fatalf("got %d V2 energy summaries, want 1", len(energies["full_run"]))
+			}
+			got := energies["full_run"][0]
+			if got.Valid != tt.valid || got.ResetDetected != tt.reset || got.Reason != tt.reason {
+				t.Fatalf("energy = %+v; want valid=%v reset=%v reason=%q", got, tt.valid, tt.reset, tt.reason)
+			}
+			if tt.name == "unavailable gap" && (got.StartEnergyMJ != 10 || got.EndEnergyMJ != 20) {
+				t.Fatalf("gap lost exact endpoints: %+v", got)
+			}
+		})
+	}
+}
+
 func TestCumulativeEnergyResetDetected(t *testing.T) {
 	samples := []nvtelemetry.Sample{
 		{
@@ -80,6 +155,7 @@ func TestCumulativeEnergyResetDetected(t *testing.T) {
 			Readings: []nvtelemetry.Reading{
 				{
 					Name:       nvtelemetry.MetricTotalEnergyMJ,
+					Unit:       nvtelemetry.UnitMillijoules,
 					DeviceUUID: "GPU-TEST",
 					Evidence:   nvtelemetry.EvidenceMeasured,
 					IntValue:   100_000,
@@ -92,6 +168,7 @@ func TestCumulativeEnergyResetDetected(t *testing.T) {
 			Readings: []nvtelemetry.Reading{
 				{
 					Name:       nvtelemetry.MetricTotalEnergyMJ,
+					Unit:       nvtelemetry.UnitMillijoules,
 					DeviceUUID: "GPU-TEST",
 					Evidence:   nvtelemetry.EvidenceMeasured,
 					IntValue:   120_000,
@@ -104,6 +181,7 @@ func TestCumulativeEnergyResetDetected(t *testing.T) {
 			Readings: []nvtelemetry.Reading{
 				{
 					Name:       nvtelemetry.MetricTotalEnergyMJ,
+					Unit:       nvtelemetry.UnitMillijoules,
 					DeviceUUID: "GPU-TEST",
 					Evidence:   nvtelemetry.EvidenceMeasured,
 					IntValue:   5_000, // RESET! Counter decreased
@@ -138,6 +216,7 @@ func TestWindowCoverageAndGaps(t *testing.T) {
 			Readings: []nvtelemetry.Reading{
 				{
 					Name:       nvtelemetry.MetricGPUUtilization,
+					Unit:       nvtelemetry.UnitPercent,
 					DeviceUUID: "GPU-TEST",
 					Evidence:   nvtelemetry.EvidenceMeasured,
 					Value:      50.0,
@@ -149,6 +228,7 @@ func TestWindowCoverageAndGaps(t *testing.T) {
 			Readings: []nvtelemetry.Reading{
 				{
 					Name:       nvtelemetry.MetricGPUUtilization,
+					Unit:       nvtelemetry.UnitPercent,
 					DeviceUUID: "GPU-TEST",
 					Evidence:   nvtelemetry.EvidenceMeasured,
 					Value:      50.0,
@@ -181,6 +261,7 @@ func TestWindowDoesNotBridgeUnavailableGaps(t *testing.T) {
 			Readings: []nvtelemetry.Reading{
 				{
 					Name:       nvtelemetry.MetricGPUUtilization,
+					Unit:       nvtelemetry.UnitPercent,
 					DeviceUUID: "GPU-TEST",
 					Evidence:   nvtelemetry.EvidenceMeasured,
 					Value:      50.0,
@@ -192,6 +273,7 @@ func TestWindowDoesNotBridgeUnavailableGaps(t *testing.T) {
 			Readings: []nvtelemetry.Reading{
 				{
 					Name:              nvtelemetry.MetricGPUUtilization,
+					Unit:              nvtelemetry.UnitPercent,
 					DeviceUUID:        "GPU-TEST",
 					Evidence:          nvtelemetry.EvidenceUnavailable,
 					UnavailableReason: nvtelemetry.ReasonQueryFailure,
@@ -203,6 +285,7 @@ func TestWindowDoesNotBridgeUnavailableGaps(t *testing.T) {
 			Readings: []nvtelemetry.Reading{
 				{
 					Name:              nvtelemetry.MetricGPUUtilization,
+					Unit:              nvtelemetry.UnitPercent,
 					DeviceUUID:        "GPU-TEST",
 					Evidence:          nvtelemetry.EvidenceUnavailable,
 					UnavailableReason: nvtelemetry.ReasonQueryFailure,
@@ -214,6 +297,7 @@ func TestWindowDoesNotBridgeUnavailableGaps(t *testing.T) {
 			Readings: []nvtelemetry.Reading{
 				{
 					Name:       nvtelemetry.MetricGPUUtilization,
+					Unit:       nvtelemetry.UnitPercent,
 					DeviceUUID: "GPU-TEST",
 					Evidence:   nvtelemetry.EvidenceMeasured,
 					Value:      50.0,
@@ -245,6 +329,7 @@ func TestWindowMaxAllowedGapEnforcement(t *testing.T) {
 			Readings: []nvtelemetry.Reading{
 				{
 					Name:       nvtelemetry.MetricGPUUtilization,
+					Unit:       nvtelemetry.UnitPercent,
 					DeviceUUID: "GPU-TEST",
 					Evidence:   nvtelemetry.EvidenceMeasured,
 					Value:      40.0,
@@ -256,6 +341,7 @@ func TestWindowMaxAllowedGapEnforcement(t *testing.T) {
 			Readings: []nvtelemetry.Reading{
 				{
 					Name:       nvtelemetry.MetricGPUUtilization,
+					Unit:       nvtelemetry.UnitPercent,
 					DeviceUUID: "GPU-TEST",
 					Evidence:   nvtelemetry.EvidenceMeasured,
 					Value:      50.0,
@@ -267,6 +353,7 @@ func TestWindowMaxAllowedGapEnforcement(t *testing.T) {
 			Readings: []nvtelemetry.Reading{
 				{
 					Name:       nvtelemetry.MetricGPUUtilization,
+					Unit:       nvtelemetry.UnitPercent,
 					DeviceUUID: "GPU-TEST",
 					Evidence:   nvtelemetry.EvidenceMeasured,
 					Value:      60.0,
@@ -309,5 +396,26 @@ func TestEnergySummaryRetainsWindowIdentity(t *testing.T) {
 	p := nvtelemetry.IntegratePowerToEnergy("measurement", "GPU", []nvtelemetry.SamplePoint{{Timestamp: 10, Value: 1000, Available: true}, {Timestamp: 20, Value: 1000, Available: true}}, 10, 20, nvtelemetry.WindowOptions{})
 	if p.StartMonoNanos != 10 || p.EndMonoNanos != 20 || p.TotalDurationNanos != 10 {
 		t.Fatalf("missing power window identity: %+v", p)
+	}
+}
+
+func TestWindowHistogramBoundaryPreservesScalarZero(t *testing.T) {
+	scalar := func(v float64) nvtelemetry.Reading {
+		return nvtelemetry.Reading{Name: "window_latency", DeviceUUID: "GPU-hw", Unit: nvtelemetry.UnitSeconds, Backend: "fixture", Evidence: nvtelemetry.EvidenceMeasured, Number: &nvtelemetry.Number{Float: &v}}
+	}
+	readings := []nvtelemetry.Reading{scalar(0), hwReading(10, 30, []uint64{1, 2}, "delta"), scalar(4)}
+	samples := hwSamples(readings...)
+	for i := range samples {
+		samples[i].QueryStartNanos = int64(10 + i*10)
+		samples[i].QueryEndNanos = samples[i].QueryStartNanos + 1
+	}
+	m, decoded := hwCanonical(t, samples, nvtelemetry.SchemaVersionV5)
+	summaries, energy := nvtelemetry.AggregateWindow("window", 10, 30, decoded, nvtelemetry.WindowOptions{})
+	if len(summaries) != 1 || len(energy) != 0 || summaries[0].SampleCount != 2 || summaries[0].ArithmeticMean != 2 || summaries[0].Min != 0 || summaries[0].HistogramBoundaryCount != 1 || summaries[0].HistogramBoundaryReason != nvtelemetry.HistogramWindowReasonMixedValueKinds || summaries[0].CoveredDurationNanos != 0 {
+		t.Fatal(summaries, energy)
+	}
+	distributions, e := nvtelemetry.AggregateHistogramWindow("window", 10, 30, decoded, hwOptions(m, nvtelemetry.HistogramWindowDelta))
+	if e != nil || len(distributions) != 1 || distributions[0].Reason != nvtelemetry.HistogramWindowReasonMixedValueKinds {
+		t.Fatal(distributions, e)
 	}
 }

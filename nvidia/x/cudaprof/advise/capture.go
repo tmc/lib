@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudacapture"
 	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
 	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
@@ -42,134 +41,45 @@ func parseSM(s string) int {
 	return num
 }
 
-// queryLiveDeviceSMCount attempts to query the physical SM count from a live CUDA device.
-func queryLiveDeviceSMCount() int {
-	defer func() {
-		_ = recover()
-	}()
-	dev, err := cuda.NewDevice(0)
-	if err != nil || dev == nil {
-		return 0
-	}
-	defer dev.Close()
-	count, err := dev.MultiprocessorCount()
-	if err != nil || count <= 0 {
-		return 0
-	}
-	return count
-}
+// The device facts below come from the capture alone. Advise is an offline
+// analysis: it never opens a local device to fill in what the capture did not
+// record, because the analyzing host is not the host that ran the workload.
+// A rule that needs a missing fact is skipped and says so.
 
-// queryLiveDeviceArch attempts to query the compute capability from a live CUDA device.
-func queryLiveDeviceArch() string {
-	defer func() {
-		_ = recover()
-	}()
-	dev, err := cuda.NewDevice(0)
-	if err != nil || dev == nil {
-		return ""
+// determineDeviceLimits looks up the physical max warps per SM and max blocks
+// per SM for the capture's architecture via x/cudaoccupancy. It returns
+// ok=false when the capture does not record a known architecture.
+func determineDeviceLimits(cap *cudacapture.Capture) (maxWarps int, maxBlocks int, ok bool) {
+	if cap == nil {
+		return 0, 0, false
 	}
-	defer dev.Close()
-	major, minor, err := dev.ComputeCapability()
-	if err != nil || major <= 0 {
-		return ""
+	arch := parseArchFromCapture(cap)
+	if arch == "" {
+		return 0, 0, false
 	}
-	return fmt.Sprintf("sm_%d%d", major, minor)
-}
-
-type deviceSource int
-
-const (
-	sourceUnknown deviceSource = iota
-	sourceCapture
-	sourceLiveDevice
-)
-
-// determineArchWithSource determines the GPU architecture/compute capability by inspecting
-// capture metadata/PTX/provenance, querying a live device if available, or returning empty string if unknown.
-func determineArchWithSource(cap *cudacapture.Capture) (string, deviceSource) {
-	if cap != nil {
-		if arch := parseArchFromCapture(cap); arch != "" {
-			return arch, sourceCapture
-		}
+	dev, err := cudaoccupancy.LookupDevice(arch)
+	if err != nil || dev.MaxWarpsPerSM <= 0 {
+		return 0, 0, false
 	}
-	if arch := queryLiveDeviceArch(); arch != "" {
-		return arch, sourceLiveDevice
-	}
-	return "", sourceUnknown
-}
-
-// determineDeviceLimits looks up the physical max warps per SM and max blocks per SM
-// keyed by compute capability via x/cudaoccupancy. Returns ok=false if architecture is unknown.
-func determineDeviceLimits(cap *cudacapture.Capture) (maxWarps int, maxBlocks int, src deviceSource, ok bool) {
-	arch, src := determineArchWithSource(cap)
-	if arch != "" {
-		if dev, err := cudaoccupancy.LookupDevice(arch); err == nil && dev.MaxWarpsPerSM > 0 {
-			return dev.MaxWarpsPerSM, dev.MaxBlocksPerSM, src, true
-		}
-	}
-	return 0, 0, sourceUnknown, false
-}
-
-// determineSMCount determines the device SM count by inspecting capture metadata,
-// looking up the capture's target architecture, or querying a live device as fallback.
-// It returns ok=false when the hardware SM count cannot be determined.
-func determineSMCount(cap *cudacapture.Capture) (int, deviceSource, bool) {
-	// 1. Explicit SM count from capture metadata/provenance.
-	if cap != nil {
-		if count := parseSMCountFromCapture(cap); count > 0 {
-			return count, sourceCapture, true
-		}
-	}
-
-	// 2. SM count derived from the capture's own target architecture / PTX.
-	if cap != nil {
-		if arch := parseArchFromCapture(cap); arch != "" {
-			if count := smCountForArch(arch); count > 0 {
-				return count, sourceCapture, true
-			}
-		}
-	}
-
-	// 3. Fall back to live CUDA device hardware only when capture has no device identity.
-	if count := queryLiveDeviceSMCount(); count > 0 {
-		return count, sourceLiveDevice, true
-	}
-
-	return 0, sourceUnknown, false
+	return dev.MaxWarpsPerSM, dev.MaxBlocksPerSM, true
 }
 
 func parseSMCountFromCapture(cap *cudacapture.Capture) int {
 	if cap == nil {
 		return 0
 	}
+	if cap.SystemInfo != nil && cap.SystemInfo.SMCount > 0 {
+		return cap.SystemInfo.SMCount
+	}
 	if len(cap.Metadata) > 0 {
 		if count := parseSMCountFromJSON(cap.Metadata); count > 0 {
 			return count
 		}
 	}
-	for _, name := range []string{"capture-provenance.json", "capture-status.json", "status.json", "manifest.json", "provenance.json"} {
+	for _, name := range captureProvenanceFiles {
 		if data, ok := cap.Files[name]; ok && len(data) > 0 {
 			if count := parseSMCountFromJSON(data); count > 0 {
 				return count
-			}
-		}
-	}
-	if cap.Profile != nil {
-		for _, c := range cap.Profile.Comments {
-			cLower := strings.ToLower(c)
-			switch {
-			case strings.Contains(cLower, "gb10"):
-				return 48
-			case strings.Contains(cLower, "gb200"):
-				return 136
-			case strings.Contains(cLower, "b200") || strings.Contains(cLower, "b100"):
-				return 132
-			case strings.Contains(cLower, "h100"):
-				return 132
-			case strings.Contains(cLower, "rtx 4090"):
-				return 128
-			case strings.Contains(cLower, "a100"):
-				return 108
 			}
 		}
 	}
@@ -184,50 +94,12 @@ func parseSMCountFromJSON(data []byte) int {
 	return findSMCountInMap(m)
 }
 
-func findSMCountInMap(m map[string]any) int {
-	keys := []string{"sm_count", "smCount", "multiprocessor_count", "multiprocessorCount", "sms", "sm_num"}
-	for _, k := range keys {
-		if v, ok := m[k]; ok {
-			if f, ok := v.(float64); ok && f > 0 {
-				return int(f)
-			}
-			if s, ok := v.(string); ok {
-				if n, err := strconv.Atoi(s); err == nil && n > 0 {
-					return n
-				}
-			}
-		}
-	}
-	if dev, ok := m["device"].(string); ok && dev != "" {
-		devLower := strings.ToLower(dev)
-		switch {
-		case strings.Contains(devLower, "gb10"):
-			return 48
-		case strings.Contains(devLower, "gb200"):
-			return 136
-		case strings.Contains(devLower, "b200") || strings.Contains(devLower, "b100"):
-			return 132
-		case strings.Contains(devLower, "h100"):
-			return 132
-		case strings.Contains(devLower, "rtx 4090"):
-			return 128
-		case strings.Contains(devLower, "a100"):
-			return 108
-		}
-	}
-	for _, v := range m {
-		if subMap, ok := v.(map[string]any); ok {
-			if count := findSMCountInMap(subMap); count > 0 {
-				return count
-			}
-		}
-	}
-	return 0
-}
-
 func parseArchFromCapture(cap *cudacapture.Capture) string {
 	if cap == nil {
 		return ""
+	}
+	if cap.SystemInfo != nil && cap.SystemInfo.SMArch != "" {
+		return cap.SystemInfo.SMArch
 	}
 	if ptxData, _, _ := capturefiles.PTX(cap); len(ptxData) > 0 {
 		if mod, err := cudaptx.ParseBytes(ptxData); err == nil && mod != nil && mod.Target != "" {
@@ -267,7 +139,47 @@ func parseArchFromCapture(cap *cudacapture.Capture) string {
 			}
 		}
 	}
-	return ""
+	if data, ok := findCaptureCUBIN(cap); ok {
+		if arch := cubinArch(data); arch != "" {
+			return arch
+		}
+	}
+	for _, m := range cap.Modules {
+		if m.Code.CUBIN != "" {
+			if arch := cubinArch(cap.Files[m.Code.CUBIN]); arch != "" {
+				return arch
+			}
+		}
+	}
+	if dev := captureDeviceName(cap); dev != "" {
+		if p, ok := productProfile(dev); ok && p.Target != "" {
+			return p.Target
+		}
+	}
+	return ptxasArch(capturePTXASReport(cap))
+}
+
+// cubinArch returns the "sm_NNN" architecture a cubin's ELF header records,
+// or "". From ELF ABI version 8 (CUDA 13) the SM number is bits 8-15 of
+// e_flags, and before it bits 0-7; read from cubins nvcc 13.4 built for
+// sm_80 through sm_121a. The feature suffix is not decoded.
+func cubinArch(data []byte) string {
+	if len(data) < 52 || string(data[:4]) != "\x7fELF" {
+		return ""
+	}
+	off := 48 // e_flags in a 64-bit header
+	if data[4] == 1 {
+		off = 36
+	}
+	flags := uint32(data[off]) | uint32(data[off+1])<<8 | uint32(data[off+2])<<16 | uint32(data[off+3])<<24
+	sm := flags & 0xff
+	if data[8] >= 8 {
+		sm = flags >> 8 & 0xff
+	}
+	if sm == 0 {
+		return ""
+	}
+	return fmt.Sprintf("sm_%d", sm)
 }
 
 func findArchInMap(m map[string]any) string {
@@ -286,36 +198,6 @@ func findArchInMap(m map[string]any) string {
 		}
 	}
 	return ""
-}
-
-func smCountForArch(arch string) int {
-	arch = strings.ToLower(strings.TrimSpace(arch))
-	arch = strings.TrimPrefix(arch, "compute_")
-	arch = strings.TrimPrefix(arch, "sm_")
-	switch {
-	case strings.HasPrefix(arch, "121"):
-		// GB10 (SM 12.1). Measured on hardware; see x/cudaoccupancy SM121.
-		// GB200 is sm_100a, not sm_121a.
-		return 48
-	case strings.HasPrefix(arch, "120"):
-		return 136 // Blackwell sm_120
-	case strings.HasPrefix(arch, "100"):
-		return 132 // Blackwell sm_100 (B100)
-	case strings.HasPrefix(arch, "90"):
-		return 132 // Hopper H100 SXM (132 SMs) / PCIe (114 SMs)
-	case strings.HasPrefix(arch, "89"):
-		return 128 // Ada Lovelace AD102 (RTX 4090: 128, L40S: 142)
-	case strings.HasPrefix(arch, "86"):
-		return 84 // Ampere GA102
-	case strings.HasPrefix(arch, "80"):
-		return 108 // Ampere A100 SXM (108 SMs)
-	case strings.HasPrefix(arch, "75"):
-		return 72 // Turing TU102
-	case strings.HasPrefix(arch, "70"):
-		return 80 // Volta GV100
-	default:
-		return 0
-	}
 }
 
 type launchRecord struct {

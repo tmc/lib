@@ -22,8 +22,8 @@ func TestPCSampleRecordsDecode(t *testing.T) {
 		{Kind: wire.KindBootstrap, Payload: []byte(`{"kind":"bootstrap"}`)},
 		{Kind: wire.KindCapability, Payload: []byte(`{"kind":"capability"}`)},
 		{Kind: wire.KindActivity, Payload: []byte(`{"kind":"activity","subtype":"kernel","name":"k","valid":true,"start":100,"end":200,"module_id":22}`)},
-		{Kind: wire.KindPCSample, Payload: []byte(`{"kind":"pcsample","module_id":22,"pc_offset":112,"pc_samples":9,"pc_function":"fused_gate"}`)},
-		{Kind: wire.KindPCSample, Payload: []byte(`{"kind":"pcsample","module_id":23,"pc_offset":16,"pc_samples":4,"pc_function":"fused_gate"}`)},
+		{Kind: wire.KindPCSample, Payload: []byte(`{"kind":"pcsample","module_id":22,"pc_offset":112,"pc_samples":9,"pc_function":"fused_gate","pc_reasons":{"smsp__pcsamp_warps_issue_stalled_long_scoreboard":6,"smsp__pcsamp_warps_issue_stalled_selected":3}}`)},
+		{Kind: wire.KindPCSample, Payload: []byte(`{"kind":"pcsample","module_id":23,"pc_offset":16,"pc_samples":4,"pc_function":"fused_gate","pc_reasons":{"smsp__pcsamp_warps_issue_stalled_wait":4}}`)},
 		{Kind: wire.KindPCSample, Payload: []byte(`{"kind":"pcsampling","pc_period":10,"pc_hardware_bytes":16777216,"pc_distinct":13,"pc_written":13,"pc_folded":78,"pc_total":144,"pc_hw_dropped":0,"pc_unkeyed":0,"pc_overflows":0}`)},
 		{Kind: wire.KindFinalized, Payload: []byte(`{"state":"collected","activity":1}`)},
 	})
@@ -38,7 +38,7 @@ func TestPCSampleRecordsDecode(t *testing.T) {
 	if len(metrics.pcSamples) != 2 {
 		t.Fatalf("got %d PC samples, want 2", len(metrics.pcSamples))
 	}
-	if got := metrics.pcSamples[0]; got.ModuleID != 22 || got.Offset != 112 || got.Samples != 9 || got.Function != "fused_gate" {
+	if got := metrics.pcSamples[0]; got.ModuleID != 22 || got.Offset != 112 || got.Samples != 9 || got.Function != "fused_gate" || got.Reasons["smsp__pcsamp_warps_issue_stalled_long_scoreboard"] != 6 || got.Reasons["smsp__pcsamp_warps_issue_stalled_selected"] != 3 {
 		t.Errorf("PC sample = %+v", got)
 	}
 	// The summary is what says how much of the run the samples above account
@@ -47,7 +47,7 @@ func TestPCSampleRecordsDecode(t *testing.T) {
 	if metrics.pcSampling == nil {
 		t.Fatal("no sampling summary")
 	}
-	if got := *metrics.pcSampling; got.Period != 10 || got.Distinct != 13 || got.Folded != 78 || got.Total != 144 {
+	if got := *metrics.pcSampling; got.Period != 10 || got.Distinct != 13 || got.Folded != 78 || got.Total != 144 || got.Dropped != 66 {
 		t.Errorf("sampling summary = %+v", got)
 	}
 }
@@ -66,6 +66,45 @@ func TestPCSampleRecordRejectsUnknownKind(t *testing.T) {
 	})
 	if _, _, _, _, _, _, err := observeJournal(journalPath, moduleSession, 1234, 0); err == nil {
 		t.Fatal("an unknown PC sample payload was accepted")
+	}
+}
+
+func TestPCSampleRecordRejectsMissingReasons(t *testing.T) {
+	cases := []struct {
+		name    string
+		payload string
+	}{
+		{
+			name:    "missing reasons",
+			payload: `{"kind":"pcsample","module_id":22,"pc_offset":112,"pc_samples":9,"pc_function":"fused_gate"}`,
+		},
+		{
+			name:    "empty reasons",
+			payload: `{"kind":"pcsample","module_id":22,"pc_offset":112,"pc_samples":9,"pc_function":"fused_gate","pc_reasons":{}}`,
+		},
+		{
+			name:    "mismatched reason sum",
+			payload: `{"kind":"pcsample","module_id":22,"pc_offset":112,"pc_samples":9,"pc_function":"fused_gate","pc_reasons":{"smsp__pcsamp_warps_issue_stalled_wait":5}}`,
+		},
+		{
+			name:    "zero reason count",
+			payload: `{"kind":"pcsample","module_id":22,"pc_offset":112,"pc_samples":9,"pc_function":"fused_gate","pc_reasons":{"smsp__pcsamp_warps_issue_stalled_wait":9,"smsp__pcsamp_warps_issue_stalled_selected":0}}`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			journalPath := filepath.Join(dir, "capture.journal")
+			appendRecords(t, journalPath, moduleSessionID(t), 1234, 1, []wire.Record{
+				{Kind: wire.KindBootstrap, Payload: []byte(`{"kind":"bootstrap"}`)},
+				{Kind: wire.KindCapability, Payload: []byte(`{"kind":"capability"}`)},
+				{Kind: wire.KindPCSample, Payload: []byte(tc.payload)},
+				{Kind: wire.KindFinalized, Payload: []byte(`{"state":"collected"}`)},
+			})
+			if _, _, _, _, _, _, err := observeJournal(journalPath, moduleSession, 1234, 0); err == nil {
+				t.Fatalf("accepted PC sample without valid stall reasons: %s", tc.payload)
+			}
+		})
 	}
 }
 
@@ -183,7 +222,16 @@ func TestPCSamplesReachTheCapture(t *testing.T) {
 		Outcome:    captureOutcomeCollected,
 		ScratchDir: scratch,
 		Activities: []captureActivity{{Subtype: "kernel", Name: "fused_gate", Valid: true, Start: 100, End: 200}},
-		PCSamples:  []capturePCSample{{ModuleID: 22, Function: "fused_gate", Offset: 0x10, Samples: 7}},
+		PCSamples: []capturePCSample{{
+			ModuleID: 22,
+			Function: "fused_gate",
+			Offset:   0x10,
+			Samples:  7,
+			Reasons: map[string]uint64{
+				"smsp__pcsamp_warps_issue_stalled_long_scoreboard": 5,
+				"smsp__pcsamp_warps_issue_stalled_selected":        2,
+			},
+		}},
 		PCSampling: &capturePCSampling{Period: 10, Distinct: 1, Written: 1, Folded: 7, Total: 7},
 	}
 	if err := writeCaptureStatus(out, result, captureArtifactBudget{}); err != nil {
@@ -198,23 +246,188 @@ func TestPCSamplesReachTheCapture(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read capture: %v", err)
 	}
-	idx := -1
+	totals := make(map[string]int64)
 	for i, st := range c.Profile.SampleType {
-		if st.Type == pcSampleType {
-			idx = i
+		for _, s := range c.Profile.Sample {
+			if i >= len(s.Value) {
+				t.Fatalf("sample %v was not widened to the new dimension", s.Value)
+			}
+			totals[st.Type] += s.Value[i]
 		}
 	}
-	if idx < 0 {
-		t.Fatalf("capture has no %s dimension", pcSampleType)
+	if totals[pcSampleType] != 7 {
+		t.Errorf("PC samples total %d, want 7", totals[pcSampleType])
 	}
-	var total int64
-	for _, s := range c.Profile.Sample {
-		if idx >= len(s.Value) {
-			t.Fatalf("sample %v was not widened to the new dimension", s.Value)
-		}
-		total += s.Value[idx]
+	if totals["stall_mem"] != 5 {
+		t.Errorf("stall_mem total %d, want 5", totals["stall_mem"])
 	}
-	if total != 7 {
-		t.Errorf("PC samples total %d, want 7", total)
+	if totals["inst_executed"] != 2 {
+		t.Errorf("inst_executed total %d, want 2", totals["inst_executed"])
+	}
+}
+
+func TestPCSamplingZeroStallReasonsFailsCapture(t *testing.T) {
+	dir := t.TempDir()
+	writeHandshake(t, dir, moduleSession, 1234, 1)
+	appendRecords(t, filepath.Join(dir, "capture.journal"), moduleSessionID(t), 1234, 1, []wire.Record{
+		{Kind: wire.KindBootstrap, Payload: []byte(`{"kind":"bootstrap"}`)},
+		{Kind: wire.KindCapability, Payload: []byte(`{"kind":"capability","pc_sampling":"requested","pc_sampling_period":10}`)},
+		{Kind: wire.KindFailure, Payload: []byte(`{"state":"cupti_unavailable","operation":"cuptiPCSamplingGetNumStallReasons","result":0,"message":"CUPTI_SUCCESS"}`)},
+		{Kind: wire.KindActivity, Payload: []byte(`{"kind":"activity","subtype":"kernel","name":"fused_gate","valid":true,"start":100,"end":200}`)},
+		{Kind: wire.KindFinalized, Payload: []byte(`{"state":"collected","activity":1}`)},
+	})
+	got := observeCaptureSession(captureResult{TargetPID: 1234}, dir, moduleSession, observeOptions{injectionRequested: true})
+	if got.CaptureSuccess {
+		t.Fatalf("CaptureSuccess = true on zero stall-reason failure: %+v", got)
+	}
+	if got.Outcome != captureOutcomeUnsupported {
+		t.Fatalf("Outcome = %q, want %q", got.Outcome, captureOutcomeUnsupported)
+	}
+	if got.CaptureError != "cupti_unavailable: cuptiPCSamplingGetNumStallReasons: CUPTI_SUCCESS" {
+		t.Fatalf("CaptureError = %q", got.CaptureError)
+	}
+}
+
+func TestPCSamplingWorkerSummaryMerged(t *testing.T) {
+	dir := completenessSession(t, completenessWorker{
+		process:    50,
+		generation: 60,
+		records: []wire.Record{
+			{Kind: wire.KindBootstrap, Payload: []byte(`{"kind":"bootstrap"}`)},
+			{Kind: wire.KindCapability, Payload: []byte(`{"kind":"capability","pc_sampling":"requested"}`)},
+			{Kind: wire.KindActivity, Payload: []byte(`{"kind":"activity","subtype":"kernel","name":"worker_kernel","valid":true,"start":10,"end":20}`)},
+			{Kind: wire.KindPCSample, Payload: []byte(`{"kind":"pcsample","module_id":3,"pc_offset":64,"pc_samples":19,"pc_function":"worker_kernel","pc_reasons":{"smsp__pcsamp_warps_issue_stalled_long_scoreboard":19}}`)},
+			{Kind: wire.KindPCSample, Payload: []byte(`{"kind":"pcsampling","pc_period":10,"pc_hardware_bytes":16777216,"pc_distinct":1,"pc_written":1,"pc_folded":19,"pc_total":19}`)},
+			{Kind: wire.KindFinalized, Payload: []byte(`{"state":"collected","activity":1}`)},
+		},
+	})
+	got := observeCompleteness(t, dir)
+	if !got.CaptureSuccess || got.Outcome != captureOutcomeCollected {
+		t.Fatalf("outcome = %q, success = %v", got.Outcome, got.CaptureSuccess)
+	}
+	if len(got.PCSamples) != 1 || got.PCSamples[0].Function != "worker_kernel" || got.PCSamples[0].Samples != 19 {
+		t.Fatalf("PCSamples = %+v", got.PCSamples)
+	}
+	if got.PCSampling == nil || got.PCSampling.Folded != 19 || got.PCSampling.Total != 19 {
+		t.Fatalf("PCSampling = %+v", got.PCSampling)
+	}
+}
+
+func TestPCSamplingLossMarksCapturePartial(t *testing.T) {
+	cases := []struct {
+		name        string
+		summaryJSON string
+		wantDropped uint64
+	}{
+		{
+			name:        "table overflow drops samples",
+			summaryJSON: `{"kind":"pcsampling","pc_period":10,"pc_hardware_bytes":16777216,"pc_distinct":1024,"pc_written":1024,"pc_folded":15244,"pc_total":2061813,"pc_hw_dropped":0,"pc_unkeyed":0,"pc_overflows":0}`,
+			wantDropped: 2061813 - 15244,
+		},
+		{
+			name:        "buffer overflows",
+			summaryJSON: `{"kind":"pcsampling","pc_period":10,"pc_hardware_bytes":16777216,"pc_distinct":1,"pc_written":1,"pc_folded":7,"pc_total":7,"pc_hw_dropped":0,"pc_unkeyed":0,"pc_overflows":3}`,
+			wantDropped: 0,
+		},
+		{
+			name:        "hardware dropped samples",
+			summaryJSON: `{"kind":"pcsampling","pc_period":10,"pc_hardware_bytes":16777216,"pc_distinct":1,"pc_written":1,"pc_folded":7,"pc_total":12,"pc_hw_dropped":5,"pc_unkeyed":0,"pc_overflows":0}`,
+			wantDropped: 5,
+		},
+		{
+			name:        "unkeyed symbol",
+			summaryJSON: `{"kind":"pcsampling","pc_period":10,"pc_hardware_bytes":16777216,"pc_distinct":1,"pc_written":1,"pc_folded":7,"pc_total":11,"pc_hw_dropped":0,"pc_unkeyed":4,"pc_overflows":0}`,
+			wantDropped: 4,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeHandshake(t, dir, moduleSession, 1234, 1)
+			appendRecords(t, filepath.Join(dir, "capture.journal"), moduleSessionID(t), 1234, 1, []wire.Record{
+				{Kind: wire.KindBootstrap, Payload: []byte(`{"kind":"bootstrap"}`)},
+				{Kind: wire.KindCapability, Payload: []byte(`{"kind":"capability","pc_sampling":"requested","pc_sampling_period":10}`)},
+				{Kind: wire.KindActivity, Payload: []byte(`{"kind":"activity","subtype":"kernel","name":"fused_gate","valid":true,"start":100,"end":200}`)},
+				{Kind: wire.KindPCSample, Payload: []byte(`{"kind":"pcsample","module_id":22,"pc_offset":16,"pc_samples":7,"pc_function":"fused_gate","pc_reasons":{"smsp__pcsamp_warps_issue_stalled_wait":7}}`)},
+				{Kind: wire.KindPCSample, Payload: []byte(tc.summaryJSON)},
+				{Kind: wire.KindFinalized, Payload: []byte(`{"state":"collected","activity":1}`)},
+			})
+			got := observeCaptureSession(captureResult{TargetPID: 1234}, dir, moduleSession, observeOptions{injectionRequested: true})
+			if got.RunCompleteness != runPartial {
+				t.Fatalf("RunCompleteness = %q, want %q", got.RunCompleteness, runPartial)
+			}
+			if got.CaptureSuccess {
+				t.Fatalf("CaptureSuccess = true, want false on PC sampling loss: %+v", got)
+			}
+			if got.Outcome == captureOutcomeCollected {
+				t.Fatalf("Outcome = %q, must not be %q on PC sampling loss", got.Outcome, captureOutcomeCollected)
+			}
+			if got.PCSampling == nil {
+				t.Fatal("missing PCSampling summary")
+			}
+			if got.PCSampling.Dropped != tc.wantDropped {
+				t.Fatalf("PCSampling.Dropped = %d, want %d", got.PCSampling.Dropped, tc.wantDropped)
+			}
+		})
+	}
+}
+
+func TestPCSamplingFoldsAcrossTableFlushes(t *testing.T) {
+	dir := t.TempDir()
+	writeHandshake(t, dir, moduleSession, 1234, 1)
+	appendRecords(t, filepath.Join(dir, "capture.journal"), moduleSessionID(t), 1234, 1, []wire.Record{
+		{Kind: wire.KindBootstrap, Payload: []byte(`{"kind":"bootstrap"}`)},
+		{Kind: wire.KindCapability, Payload: []byte(`{"kind":"capability","pc_sampling":"requested","pc_sampling_period":10}`)},
+		{Kind: wire.KindActivity, Payload: []byte(`{"kind":"activity","subtype":"kernel","name":"fused_gate","valid":true,"start":100,"end":200}`)},
+		{Kind: wire.KindPCSample, Payload: []byte(`{"kind":"pcsample","module_id":22,"pc_offset":16,"pc_samples":9,"pc_function":"fused_gate","pc_reasons":{"smsp__pcsamp_warps_issue_stalled_long_scoreboard":6,"smsp__pcsamp_warps_issue_stalled_selected":3}}`)},
+		{Kind: wire.KindPCSample, Payload: []byte(`{"kind":"pcsample","module_id":22,"pc_offset":32,"pc_samples":4,"pc_function":"fused_gate","pc_reasons":{"smsp__pcsamp_warps_issue_stalled_wait":4}}`)},
+		{Kind: wire.KindPCSample, Payload: []byte(`{"kind":"pcsample","module_id":22,"pc_offset":16,"pc_samples":5,"pc_function":"fused_gate","pc_reasons":{"smsp__pcsamp_warps_issue_stalled_long_scoreboard":2,"smsp__pcsamp_warps_issue_stalled_wait":3}}`)},
+		{Kind: wire.KindPCSample, Payload: []byte(`{"kind":"pcsampling","pc_period":10,"pc_hardware_bytes":16777216,"pc_distinct":3,"pc_written":3,"pc_folded":18,"pc_total":18,"pc_dropped":0,"pc_hw_dropped":0,"pc_unkeyed":0,"pc_overflows":0}`)},
+		{Kind: wire.KindFinalized, Payload: []byte(`{"state":"collected","activity":1}`)},
+	})
+	got := observeCaptureSession(captureResult{TargetPID: 1234}, dir, moduleSession, observeOptions{injectionRequested: true})
+	if !got.CaptureSuccess || got.RunCompleteness != runComplete || got.Outcome != captureOutcomeCollected {
+		t.Fatalf("got outcome=%q completeness=%q success=%v err=%q", got.Outcome, got.RunCompleteness, got.CaptureSuccess, got.CaptureError)
+	}
+	if len(got.PCSamples) != 2 {
+		t.Fatalf("len(PCSamples) = %d, want 2 folded PCs", len(got.PCSamples))
+	}
+	first := got.PCSamples[0]
+	if first.ModuleID != 22 || first.Function != "fused_gate" || first.Offset != 16 || first.Samples != 14 {
+		t.Fatalf("first folded PC = %+v", first)
+	}
+	if first.Reasons["smsp__pcsamp_warps_issue_stalled_long_scoreboard"] != 8 || first.Reasons["smsp__pcsamp_warps_issue_stalled_selected"] != 3 || first.Reasons["smsp__pcsamp_warps_issue_stalled_wait"] != 3 {
+		t.Fatalf("first folded PC reasons = %+v", first.Reasons)
+	}
+	if got.PCSampling == nil || got.PCSampling.Distinct != 2 || got.PCSampling.Written != 2 || got.PCSampling.Folded != 18 || got.PCSampling.Total != 18 || got.PCSampling.Dropped != 0 {
+		t.Fatalf("PCSampling = %+v", got.PCSampling)
+	}
+}
+
+func TestPCSamplingUncoveredHotKernelMarksCapturePartial(t *testing.T) {
+	dir := t.TempDir()
+	writeHandshake(t, dir, moduleSession, 1234, 1)
+	appendRecords(t, filepath.Join(dir, "capture.journal"), moduleSessionID(t), 1234, 1, []wire.Record{
+		{Kind: wire.KindBootstrap, Payload: []byte(`{"kind":"bootstrap"}`)},
+		{Kind: wire.KindCapability, Payload: []byte(`{"kind":"capability","pc_sampling":"requested","pc_sampling_period":10}`)},
+		{Kind: wire.KindActivity, Payload: []byte(`{"kind":"activity","subtype":"kernel","name":"covered_kernel","valid":true,"start":100,"end":9100}`)},
+		{Kind: wire.KindActivity, Payload: []byte(`{"kind":"activity","subtype":"kernel","name":"uncovered_hot_kernel","valid":true,"start":9100,"end":10000}`)},
+		{Kind: wire.KindActivity, Payload: []byte(`{"kind":"activity","subtype":"kernel","name":"tiny_cold_kernel","valid":true,"start":10000,"end":10050}`)},
+		{Kind: wire.KindPCSample, Payload: []byte(`{"kind":"pcsample","module_id":22,"pc_offset":16,"pc_samples":20,"pc_function":"covered_kernel","pc_reasons":{"smsp__pcsamp_warps_issue_stalled_wait":20}}`)},
+		{Kind: wire.KindPCSample, Payload: []byte(`{"kind":"pcsampling","pc_period":10,"pc_hardware_bytes":16777216,"pc_distinct":1,"pc_written":1,"pc_folded":20,"pc_total":20,"pc_dropped":0,"pc_hw_dropped":0,"pc_unkeyed":0,"pc_overflows":0}`)},
+		{Kind: wire.KindFinalized, Payload: []byte(`{"state":"collected","activity":3}`)},
+	})
+	got := observeCaptureSession(captureResult{TargetPID: 1234}, dir, moduleSession, observeOptions{injectionRequested: true})
+	if got.RunCompleteness != runPartial {
+		t.Fatalf("RunCompleteness = %q, want %q", got.RunCompleteness, runPartial)
+	}
+	if got.CaptureSuccess {
+		t.Fatalf("CaptureSuccess = true, want false on uncovered >=1%% kernel: %+v", got)
+	}
+	if got.Outcome != captureOutcomePartialPCSampling {
+		t.Fatalf("Outcome = %q, want %q", got.Outcome, captureOutcomePartialPCSampling)
+	}
+	if got.PCSampling == nil || len(got.PCSampling.UncoveredHotKernels) != 1 || got.PCSampling.UncoveredHotKernels[0] != "uncovered_hot_kernel" {
+		t.Fatalf("UncoveredHotKernels = %v, want [uncovered_hot_kernel]", got.PCSampling)
 	}
 }

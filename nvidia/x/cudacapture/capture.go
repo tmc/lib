@@ -13,7 +13,12 @@ import (
 	"strings"
 
 	"github.com/google/pprof/profile"
+	"github.com/tmc/lib/nvidia/x/internal/systeminfo"
 )
+
+// SystemInfo is the canonical system, device, driver, loaded-library, clock,
+// power, throttle, and host-CPU contention record embedded in captures.
+type SystemInfo = systeminfo.SystemInfo
 
 // Wire protocol prefix for v2 captures embedded in pprof comments.
 const (
@@ -135,6 +140,7 @@ type Capture struct {
 	// disposition when that artifact was not retained or could not be captured.
 	CodeUnavailable map[string]string
 	Identity        *ComparisonIdentity
+	SystemInfo      *SystemInfo
 	Metadata        json.RawMessage
 	// Limits holds the bounds above the package defaults that the capture's
 	// writer recorded, on a capture that was read. A write records the
@@ -152,6 +158,7 @@ type Manifest struct {
 	Unavailable  map[string]string   `json:"code_unavailable,omitempty"`
 	SHA256       map[string]string   `json:"sha256"`
 	Identity     *ComparisonIdentity `json:"identity,omitempty"`
+	SystemInfo   *SystemInfo         `json:"system_info,omitempty"`
 	Metadata     json.RawMessage     `json:"metadata,omitempty"`
 	// Limits records the bounds the writer raised above the package
 	// defaults, so a reader can admit the capture it wrote.
@@ -393,7 +400,7 @@ func WriteLimits(w io.Writer, c *Capture, l Limits) error {
 	}
 
 	version := 2
-	if len(c.Modules) > 0 || len(c.CodeUnavailable) > 0 || len(c.Descriptors) > 0 || len(c.Observations) > 0 || c.Identity != nil {
+	if len(c.Modules) > 0 || len(c.CodeUnavailable) > 0 || len(c.Descriptors) > 0 || len(c.Observations) > 0 || c.Identity != nil || c.SystemInfo != nil {
 		version = 3
 	}
 	manifest := Manifest{
@@ -405,6 +412,7 @@ func WriteLimits(w io.Writer, c *Capture, l Limits) error {
 		Unavailable:  c.CodeUnavailable,
 		SHA256:       make(map[string]string, len(c.Files)),
 		Identity:     c.Identity,
+		SystemInfo:   c.SystemInfo,
 		Metadata:     c.Metadata,
 		Limits:       l.raised(),
 	}
@@ -574,6 +582,7 @@ func decodeEmbeddedV2(p *profile.Profile, data []byte, l Limits) (*Capture, erro
 		Descriptors:     emb.Manifest.Descriptors,
 		Observations:    emb.Manifest.Observations,
 		Identity:        emb.Manifest.Identity,
+		SystemInfo:      emb.Manifest.SystemInfo,
 		Metadata:        emb.Manifest.Metadata,
 		Limits:          recordedLimits(emb.Manifest.Limits),
 	}
@@ -665,7 +674,7 @@ func WriteDirLimits(dir string, c *Capture, l Limits) error {
 	}
 
 	version := 2
-	if len(c.Modules) > 0 || len(c.CodeUnavailable) > 0 || len(c.Descriptors) > 0 || len(c.Observations) > 0 || c.Identity != nil {
+	if len(c.Modules) > 0 || len(c.CodeUnavailable) > 0 || len(c.Descriptors) > 0 || len(c.Observations) > 0 || c.Identity != nil || c.SystemInfo != nil {
 		version = 3
 	}
 	manifest := Manifest{
@@ -677,6 +686,7 @@ func WriteDirLimits(dir string, c *Capture, l Limits) error {
 		Unavailable:  c.CodeUnavailable,
 		SHA256:       make(map[string]string, len(c.Files)),
 		Identity:     c.Identity,
+		SystemInfo:   c.SystemInfo,
 		Metadata:     c.Metadata,
 		Limits:       l.raised(),
 	}
@@ -866,6 +876,7 @@ func readDirV2(dir string, manifestBytes []byte, l Limits) (*Capture, error) {
 		Descriptors:     m.Descriptors,
 		Observations:    m.Observations,
 		Identity:        m.Identity,
+		SystemInfo:      m.SystemInfo,
 		Metadata:        m.Metadata,
 		Limits:          recordedLimits(m.Limits),
 	}

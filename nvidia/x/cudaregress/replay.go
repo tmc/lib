@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"hash"
 	"math"
 	"os/exec"
 	"path/filepath"
@@ -70,9 +71,30 @@ func CheckNumericalCorrectness(reference, candidate []float64, tolerance float64
 	return nil
 }
 
+const maxCommandOutputBytes = 16 << 20
+const commandTimeout = 30 * time.Second
+
+type commandDigestWriter struct {
+	hash          hash.Hash
+	bytes         int
+	cancel        context.CancelFunc
+	limitExceeded bool
+}
+
+func (w *commandDigestWriter) Write(p []byte) (int, error) {
+	if len(p) > maxCommandOutputBytes-w.bytes {
+		w.limitExceeded = true
+		w.cancel()
+		return 0, errors.New("cudaregress: command output limit exceeded")
+	}
+	w.bytes += len(p)
+	return w.hash.Write(p)
+}
+
 // SafeCommandArm constructs a verified trial arm that directly executes a declared binary.
 // It verifies that binaryPath corresponds to a declared and digest-verified binary artifact,
-// and executes directly without shell interpolation.
+// and executes directly without shell interpolation. Each invocation is limited
+// to 30 seconds and 16 MiB of combined output, hashed without retaining it.
 func SafeCommandArm(plan *ExperimentPlan, name, binaryPath string, args ...string) (cudatrial.Arm, error) {
 	if plan == nil {
 		return cudatrial.Arm{}, errors.New("cudaregress: nil plan")
@@ -108,10 +130,23 @@ func SafeCommandArm(plan *ExperimentPlan, name, binaryPath string, args ...strin
 				return cudatrial.Receipt{}, err
 			}
 
-			cmd := exec.CommandContext(ctx, cleanBinary, args...)
+			if ctx == nil {
+				return cudatrial.Receipt{}, errors.New("cudaregress: nil command context")
+			}
+			commandCtx, cancel := context.WithTimeout(ctx, commandTimeout)
+			defer cancel()
+			out := &commandDigestWriter{hash: sha256.New(), cancel: cancel}
+			cmd := exec.CommandContext(commandCtx, cleanBinary, args...)
+			cmd.Stdout, cmd.Stderr = out, out
+			cmd.WaitDelay = time.Second
 			start := time.Now()
-			out, err := cmd.CombinedOutput()
+			err := cmd.Run()
 			finish := time.Now()
+			if out.limitExceeded {
+				err = errors.New("cudaregress: command output limit exceeded")
+			} else if commandCtx.Err() != nil {
+				err = commandCtx.Err()
+			}
 			if err != nil {
 				return cudatrial.Receipt{Complete: false, Err: err}, err
 			}
@@ -119,7 +154,7 @@ func SafeCommandArm(plan *ExperimentPlan, name, binaryPath string, args ...strin
 			r := cudatrial.Receipt{
 				Name:        name,
 				Complete:    true,
-				Digest:      fmt.Sprintf("%x", sha256.Sum256(out)),
+				Digest:      fmt.Sprintf("%x", out.hash.Sum(nil)),
 				Started:     start,
 				Finished:    finish,
 				WallElapsed: wall,
@@ -172,7 +207,7 @@ func Replay(ctx context.Context, plan *ExperimentPlan, runner ReplayRunner, opts
 	// 3. Validate timing channel.
 	timingKind := effectivePlan.TimingScope.Channel
 	switch timingKind {
-	case cudatrial.TimingWallElapsed, cudatrial.TimingSummedKernel, cudatrial.TimingGPUBusy, cudatrial.TimingAPICall:
+	case cudatrial.TimingWallElapsed, cudatrial.TimingCUDAEvent, cudatrial.TimingSummedKernel, cudatrial.TimingGPUBusy, cudatrial.TimingAPICall:
 	default:
 		return nil, nil, fmt.Errorf("%w: %q", ErrUnsupportedTimingChannel, timingKind)
 	}
@@ -181,6 +216,7 @@ func Replay(ctx context.Context, plan *ExperimentPlan, runner ReplayRunner, opts
 		ExecutionID:         fmt.Sprintf("exec-%s-%d", effectivePlan.PlanID, time.Now().UnixNano()),
 		PlanID:              effectivePlan.PlanID,
 		PlanDigest:          effectivePlan.PlanDigest,
+		ParentPlanDigest:    effectivePlan.ParentPlanDigest,
 		StartedAt:           time.Now(),
 		EnvironmentObserved: opts.CurrentEnvironment,
 		OutputDigests:       make(map[string]string),
@@ -372,6 +408,9 @@ func CompareExecution(plan *ExperimentPlan, exec *ExecutionReceipt, opts ReplayO
 	if plan == nil || exec == nil {
 		return nil, errors.New("cudaregress: nil plan or execution receipt")
 	}
+	if err := validateComparisonExecution(plan, exec); err != nil {
+		return nil, err
+	}
 
 	timingKind := plan.TimingScope.Channel
 	var baseDurs, candDurs []time.Duration
@@ -419,7 +458,7 @@ func CompareExecution(plan *ExperimentPlan, exec *ExecutionReceipt, opts ReplayO
 		}
 	}
 	for f := range candFamMap {
-		if !baseFamMap[f] && !candFamMap[f] {
+		if !baseFamMap[f] {
 			comp.MissingFamilies = append(comp.MissingFamilies, f)
 		}
 	}
@@ -519,4 +558,59 @@ func CompareExecution(plan *ExperimentPlan, exec *ExecutionReceipt, opts ReplayO
 	}
 
 	return comp, nil
+}
+
+// validateComparisonExecution checks retained experiment identity and the exact
+// comparative population produced by Replay. It does not authenticate receipt
+// claims, parent lineage, artifacts or the observed execution environment.
+func validateComparisonExecution(plan *ExperimentPlan, exec *ExecutionReceipt) error {
+	if exec.ExecutionID == "" || plan.PlanID == "" || plan.PlanDigest == "" || exec.PlanID != plan.PlanID || exec.PlanDigest != plan.PlanDigest {
+		return errors.New("cudaregress: comparison receipt identity mismatch")
+	}
+	digest, err := ComputePlanDigest(plan)
+	if err != nil {
+		return fmt.Errorf("cudaregress: comparison plan digest: %w", err)
+	}
+	if digest != plan.PlanDigest {
+		return errors.New("cudaregress: comparison plan digest mismatch")
+	}
+	if plan.Version != Version || plan.Rounds <= 0 || plan.StoppingRules.MaxTrials <= 0 || plan.Rounds > plan.StoppingRules.MaxTrials/2 {
+		return errors.New("cudaregress: invalid comparison plan population")
+	}
+	switch plan.ExecutionOrder {
+	case "ABBA", "interleaved", "sequential":
+	default:
+		return errors.New("cudaregress: invalid comparison plan order")
+	}
+	if exec.RoundsCompleted < 0 || exec.RoundsCompleted > plan.Rounds || len(exec.ArmReceipts) > 2*plan.Rounds {
+		return errors.New("cudaregress: comparison round count contradicts plan")
+	}
+	completed := 2 * exec.RoundsCompleted
+	if len(exec.ArmReceipts) < completed || len(exec.ArmReceipts)-completed > 2 {
+		return errors.New("cudaregress: comparison receipts contradict completed rounds")
+	}
+	if !exec.Partial && (exec.RoundsCompleted != plan.Rounds || len(exec.ArmReceipts) != 2*plan.Rounds) {
+		return errors.New("cudaregress: complete comparison is missing planned arms")
+	}
+	for i, receipt := range exec.ArmReceipts {
+		round := i/2 + 1
+		name := "baseline"
+		candidateFirst := plan.ExecutionOrder == "ABBA" && round%2 == 0
+		if (i%2 == 1) != candidateFirst {
+			name = "candidate"
+		}
+		if receipt.Round != round || receipt.Name != name {
+			return errors.New("cudaregress: comparison arm or round differs from planned order")
+		}
+		if receipt.Complete && receipt.Err != nil || !exec.Partial && !receipt.Complete {
+			return errors.New("cudaregress: comparison arm completeness is contradictory")
+		}
+	}
+	// Replay may halt on the last failed arm before incrementing RoundsCompleted.
+	// An otherwise complete pair has passed that increment and cannot claim this
+	// extra, unfinished round. A one-arm prefix can end on cancellation.
+	if exec.Partial && len(exec.ArmReceipts)-completed == 2 && exec.ArmReceipts[len(exec.ArmReceipts)-1].Complete {
+		return errors.New("cudaregress: comparison completed pair is not counted")
+	}
+	return nil
 }

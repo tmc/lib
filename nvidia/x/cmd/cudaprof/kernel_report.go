@@ -1,0 +1,1552 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+
+	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/cudaroofline"
+	"github.com/tmc/lib/nvidia/x/cudasass"
+	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
+	"github.com/tmc/lib/nvidia/x/cuptirange"
+	"github.com/tmc/lib/nvidia/x/cuptisass"
+)
+
+// ErrIncompleteKernelReport is returned by BuildKernelReport when required
+// hardware counter data is missing or zero (blind-collector control), or when
+// PC sampling was requested/supplied with zero collected samples.
+var ErrIncompleteKernelReport = errors.New("cudaprof: incomplete kernel report")
+
+const kernelUsage = `usage: cudaprof kernel [-json] [-diff <base.json>] <input.json>
+
+Render a 6-section Nsight Compute-depth report for a single CUDA kernel
+(Speed of Light, Memory Workload Analysis, Occupancy, Warp State & Stall
+Reasons, Source / PTX / SASS Line Attribution, and In-Kernel IKET Stages),
+or compare two egraph candidate kernels with -diff.
+`
+
+// KernelReportMetricNames lists the canonical Nsight Compute / CUPTI Range
+// hardware counter names evaluated by BuildKernelReport and compared by the
+// native ncu golden oracle.
+var KernelReportMetricNames = []string{
+	"gpu__time_duration.sum",
+	"dram__bytes_read.sum",
+	"dram__bytes_write.sum",
+	"dram__bytes.sum",
+	"lts__t_sectors.sum",
+	"lts__t_sector_hit_rate.pct",
+	"lts__t_sectors_srcunit_tex_lookup_miss.sum",
+	"lts__t_sectors_srcunit_tex_op_read_lookup_miss.sum",
+	"lts__t_sectors_srcunit_tex_op_write_lookup_miss.sum",
+	"l1tex__t_bytes.sum",
+	"sm__throughput.avg.pct_of_peak_sustained_elapsed",
+	"sm__warps_active.avg.pct_of_peak_sustained_active",
+	"sm__maximum_warps_per_active_cycle_pct",
+	"sm__inst_executed.sum",
+	"smsp__sass_average_data_bytes_per_sector_mem_global_op_ld.pct",
+	"smsp__sass_average_data_bytes_per_sector_mem_global_op_st.pct",
+}
+
+// SourceLineRef maps an instruction offset or generated line to a source
+// location (for example from a #line directive in PTX or CUDA source) and
+// optional PTX/SASS text.
+type SourceLineRef struct {
+	File     string `json:"file"`
+	Line     int    `json:"line"`
+	PTXLine  int    `json:"ptx_line,omitempty"`
+	Mnemonic string `json:"mnemonic,omitempty"`
+}
+
+// OccupancyLaunchConfig describes a kernel's launch configuration and hardware
+// resource usage for theoretical occupancy and limiter analysis.
+type OccupancyLaunchConfig struct {
+	BlockSize              int `json:"block_size"`
+	GridSize               int `json:"grid_size,omitempty"`
+	RegistersPerThread     int `json:"registers_per_thread"`
+	StaticSharedBytes      int `json:"static_shared_bytes,omitempty"`
+	DynamicSharedBytes     int `json:"dynamic_shared_bytes,omitempty"`
+	MaxWarpsPerSM          int `json:"max_warps_per_sm,omitempty"`
+	MaxBlocksPerSM         int `json:"max_blocks_per_sm,omitempty"`
+	MaxRegistersPerSM      int `json:"max_registers_per_sm,omitempty"`
+	MaxSharedBytesPerSM    int `json:"max_shared_bytes_per_sm,omitempty"`
+	RegisterAllocationGran int `json:"register_allocation_granularity,omitempty"`
+	SharedAllocationGran   int `json:"shared_allocation_granularity,omitempty"`
+}
+
+// KernelReportInput supplies the raw or pre-evaluated telemetry for a single
+// CUDA kernel execution to BuildKernelReport.
+type KernelReportInput struct {
+	KernelName       string                             `json:"kernel_name"`
+	DeviceName       string                             `json:"device_name"`
+	Arch             string                             `json:"arch,omitempty"`
+	Residency        cudaroofline.Residency             `json:"residency,omitempty"`
+	Precision        cudaroofline.Precision             `json:"precision,omitempty"`
+	FLOPs            float64                            `json:"flops,omitempty"`
+	DurationNs       float64                            `json:"duration_ns,omitempty"`
+	Counters         map[string]float64                 `json:"counters,omitempty"`
+	RangeResults     []cuptirange.Metric                `json:"range_results,omitempty"`
+	PCSamples        []cuptipcsampling.SASSMetric       `json:"pc_samples,omitempty"`
+	RequirePCSamples bool                               `json:"require_pc_samples,omitempty"`
+	SASSRecords      []cuptisass.Record                 `json:"sass_records,omitempty"`
+	Disassembly      *cudasass.Function                 `json:"-"`
+	SourceLines      map[int]SourceLineRef              `json:"source_lines,omitempty"`
+	PTXSource        string                             `json:"ptx_source,omitempty"`
+	OccupancyConfig  *OccupancyLaunchConfig             `json:"occupancy_config,omitempty"`
+	IKETTrace        *iket.Trace                        `json:"iket_trace,omitempty"`
+	IKETDAG          *iket.DAG                          `json:"iket_dag,omitempty"`
+	IKETStageWork    map[string]cudaroofline.RegionWork `json:"iket_stage_work,omitempty"`
+	Validity         *Validity                          `json:"validity,omitempty"`
+}
+
+// KernelProfileReport is the structured 6-section Nsight Compute-depth report
+// produced by BuildKernelReport.
+type KernelProfileReport struct {
+	Validity          Validity                 `json:"validity"`
+	KernelName        string                   `json:"kernel_name"`
+	DeviceName        string                   `json:"device_name"`
+	Arch              string                   `json:"arch,omitempty"`
+	Precision         cudaroofline.Precision   `json:"precision"`
+	SoL               SpeedOfLightSection      `json:"speed_of_light"`
+	MemoryWorkload    MemoryWorkloadSection    `json:"memory_workload"`
+	Occupancy         OccupancySection         `json:"occupancy"`
+	WarpStalls        WarpStallSection         `json:"warp_stalls"`
+	SourceAttribution SourceAttributionSection `json:"source_attribution"`
+	IKETStages        IKETStageSection         `json:"iket_stages"`
+}
+
+// SpeedOfLightSection is Section 1 of KernelProfileReport (Nsight Compute SoL).
+type SpeedOfLightSection struct {
+	DurationNs            float64 `json:"duration_ns"`
+	SMThroughputPct       float64 `json:"sm_throughput_pct"`
+	RooflineComputePct    float64 `json:"roofline_compute_pct"`
+	AchievedTFLOPS        float64 `json:"achieved_tflops"`
+	CeilingPeakTFLOPS     float64 `json:"ceiling_peak_tflops"`
+	DRAMBandwidthGBps     float64 `json:"dram_bandwidth_gbps"`
+	DRAMThroughputPct     float64 `json:"dram_throughput_pct"`
+	CeilingPeakMemoryGBps float64 `json:"ceiling_peak_memory_gbps"`
+	L2BandwidthGBps       float64 `json:"l2_bandwidth_gbps"`
+	ArithmeticIntensity   float64 `json:"arithmetic_intensity"`
+	RidgeFLOPPerByte      float64 `json:"ridge_flop_per_byte"`
+	Classification        string  `json:"classification"`
+	Bottleneck            string  `json:"bottleneck"`
+}
+
+// MemoryWorkloadSection is Section 2 of KernelProfileReport.
+type MemoryWorkloadSection struct {
+	HBMReadBytes             float64 `json:"hbm_read_bytes"`
+	HBMWriteBytes            float64 `json:"hbm_write_bytes"`
+	HBMTotalBytes            float64 `json:"hbm_total_bytes"`
+	L2TrafficBytes           float64 `json:"l2_traffic_bytes"`
+	L2HitRatePct             float64 `json:"l2_hit_rate_pct"`
+	L1SharedTrafficBytes     float64 `json:"l1_shared_traffic_bytes"`
+	GlobalLoadEfficiencyPct  float64 `json:"global_load_efficiency_pct"`
+	GlobalStoreEfficiencyPct float64 `json:"global_store_efficiency_pct"`
+}
+
+// OccupancySection is Section 3 of KernelProfileReport.
+type OccupancySection struct {
+	TheoreticalOccupancyPct float64 `json:"theoretical_occupancy_pct"`
+	AchievedOccupancyPct    float64 `json:"achieved_occupancy_pct"`
+	TheoreticalActiveWarps  float64 `json:"theoretical_active_warps_per_sm"`
+	AchievedActiveWarps     float64 `json:"achieved_active_warps_per_sm"`
+	MaxWarpsPerSM           int     `json:"max_warps_per_sm"`
+	ActiveBlocksPerSM       int     `json:"active_blocks_per_sm"`
+	BlockLimitWarps         int     `json:"block_limit_warps"`
+	RegisterLimitWarps      int     `json:"register_limit_warps"`
+	SharedMemLimitWarps     int     `json:"shared_mem_limit_warps"`
+	Limiter                 string  `json:"limiter"`
+}
+
+// StallReasonEntry is one row of WarpStallSection.
+type StallReasonEntry struct {
+	Reason       string  `json:"reason"`
+	Samples      uint64  `json:"samples"`
+	PctOfSamples float64 `json:"pct_of_samples"`
+	PctOfStalls  float64 `json:"pct_of_stalls"`
+}
+
+// WarpStallSection is Section 4 of KernelProfileReport.
+type WarpStallSection struct {
+	ExecutedInstructions float64            `json:"executed_instructions"`
+	TotalSamples         uint64             `json:"total_samples"`
+	StallSamples         uint64             `json:"stall_samples"`
+	SelectedSamples      uint64             `json:"selected_samples"`
+	DominantStall        string             `json:"dominant_stall,omitempty"`
+	Reasons              []StallReasonEntry `json:"reasons"`
+}
+
+// SourceHotspotLine is one attributed line in SourceAttributionSection.
+type SourceHotspotLine struct {
+	File                 string  `json:"file"`
+	Line                 int     `json:"line"`
+	PTXLine              int     `json:"ptx_line,omitempty"`
+	InstOffset           uint64  `json:"inst_offset"`
+	Mnemonic             string  `json:"mnemonic,omitempty"`
+	PCSamples            uint64  `json:"pc_samples"`
+	SamplePct            float64 `json:"sample_pct"`
+	SASSInstCount        int     `json:"sass_inst_count"`
+	ExecutedInstructions uint64  `json:"executed_instructions"`
+	ActiveThreads        uint64  `json:"active_threads"`
+	PredOffThreads       uint64  `json:"pred_off_threads"`
+	MemorySectors        uint64  `json:"memory_sectors"`
+	DominantStall        string  `json:"dominant_stall,omitempty"`
+}
+
+// SourceAttributionSection is Section 5 of KernelProfileReport.
+type SourceAttributionSection struct {
+	TotalPCSamples            uint64              `json:"total_pc_samples"`
+	AttributedPCSamples       uint64              `json:"attributed_pc_samples"`
+	TotalSASSInstructions     int                 `json:"total_sass_instructions"`
+	TotalExecutedInstructions uint64              `json:"total_executed_instructions"`
+	Hotspots                  []SourceHotspotLine `json:"hotspots"`
+}
+
+// IKETStageEntry is one in-kernel stage row in IKETStageSection.
+type IKETStageEntry struct {
+	Name                 string  `json:"name"`
+	Count                int     `json:"count"`
+	TotalDurationNs      uint64  `json:"total_duration_ns"`
+	MeanDurationNs       uint64  `json:"mean_duration_ns"`
+	P50DurationNs        uint64  `json:"p50_duration_ns"`
+	ShareOfStageTotalPct float64 `json:"share_of_stage_total_pct"`
+	CriticalPathSharePct float64 `json:"critical_path_share_pct"`
+	SlackNs              uint64  `json:"slack_ns"`
+	OnCriticalPath       bool    `json:"on_critical_path"`
+	Classification       string  `json:"classification,omitempty"`
+	ComputeCeilingPct    float64 `json:"compute_ceiling_pct,omitempty"`
+	MemoryCeilingPct     float64 `json:"memory_ceiling_pct,omitempty"`
+}
+
+// IKETStageSection is Section 6 of KernelProfileReport (Beyond ncu).
+type IKETStageSection struct {
+	TotalStageDurationNs   uint64           `json:"total_stage_duration_ns"`
+	CriticalPathDurationNs uint64           `json:"critical_path_duration_ns"`
+	BottleneckStageName    string           `json:"bottleneck_stage_name,omitempty"`
+	Stages                 []IKETStageEntry `json:"stages"`
+}
+
+// SectionMetricDelta compares a single scalar metric between baseline and
+// candidate KernelProfileReports.
+type SectionMetricDelta struct {
+	Section   string  `json:"section"`
+	Metric    string  `json:"metric"`
+	Unit      string  `json:"unit"`
+	Base      float64 `json:"base"`
+	Candidate float64 `json:"candidate"`
+	Delta     float64 `json:"delta"`
+	DeltaPct  float64 `json:"delta_pct"`
+}
+
+// IKETStageDelta compares a single in-kernel IKET stage between baseline and
+// candidate KernelProfileReports.
+type IKETStageDelta struct {
+	Name                  string  `json:"name"`
+	BaseDurationNs        uint64  `json:"base_duration_ns"`
+	CandidateDurationNs   uint64  `json:"candidate_duration_ns"`
+	DeltaDurationNs       int64   `json:"delta_duration_ns"`
+	SpeedupX              float64 `json:"speedup_x"`
+	BaseCritSharePct      float64 `json:"base_crit_share_pct"`
+	CandidateCritSharePct float64 `json:"candidate_crit_share_pct"`
+	BaseOnCritPath        bool    `json:"base_on_critical_path"`
+	CandidateOnCritPath   bool    `json:"candidate_on_critical_path"`
+}
+
+// KernelCandidateDiff is the side-by-side comparison of two candidate kernels
+// across all 6 sections and in-kernel IKET stages.
+type KernelCandidateDiff struct {
+	Validity                Validity             `json:"validity"`
+	BaseKernel              string               `json:"base_kernel"`
+	CandidateKernel         string               `json:"candidate_kernel"`
+	DeviceName              string               `json:"device_name"`
+	DurationDeltaNs         float64              `json:"duration_delta_ns"`
+	SpeedupX                float64              `json:"speedup_x"`
+	BaseClassification      string               `json:"base_classification"`
+	CandidateClassification string               `json:"candidate_classification"`
+	CriticalPathDeltaNs     int64                `json:"critical_path_delta_ns"`
+	CriticalPathSpeedupX    float64              `json:"critical_path_speedup_x"`
+	SectionDeltas           []SectionMetricDelta `json:"section_deltas"`
+	StageDeltas             []IKETStageDelta     `json:"stage_deltas,omitempty"`
+}
+
+// BuildKernelReport combines cuptirange counters, cuptipcsampling warp stall
+// samples, cuptisass instruction metrics, cudaroofline ceilings, and iket.Trace
+// in-kernel stages into a 6-section KernelProfileReport.
+func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
+	if strings.TrimSpace(in.KernelName) == "" {
+		return nil, fmt.Errorf("%w: kernel name is empty", ErrIncompleteKernelReport)
+	}
+	counters := mergeCounters(in.Counters, in.RangeResults)
+	durationNs := in.DurationNs
+	if durationNs <= 0 {
+		durationNs = firstPositive(counters,
+			"gpu__time_duration.sum",
+			"gpu__time_duration.avg",
+		)
+	}
+
+	// Blind-collector control 1: range counters must not be empty or all zero.
+	var nonZeroCounters int
+	for _, v := range counters {
+		if v > 0 && !math.IsNaN(v) && !math.IsInf(v, 0) {
+			nonZeroCounters++
+		}
+	}
+	if durationNs <= 0 || nonZeroCounters == 0 {
+		return nil, fmt.Errorf("%w: range counters or kernel duration are missing or zero", ErrIncompleteKernelReport)
+	}
+
+	// Blind-collector control 2: when PC sampling is requested (either via
+	// RequirePCSamples or a non-nil PCSamples slice), zero total samples fails
+	// closed with ErrIncompleteKernelReport.
+	var totalPCSamples uint64
+	for _, sm := range in.PCSamples {
+		totalPCSamples += sampleTotalFor(sm)
+	}
+	if (in.RequirePCSamples || in.PCSamples != nil) && totalPCSamples == 0 {
+		return nil, fmt.Errorf("%w: pc sampling requested for %q but collected zero samples", ErrIncompleteKernelReport, in.KernelName)
+	}
+
+	residency := in.Residency
+	if residency == "" {
+		residency = cudaroofline.DeviceResident
+	}
+	precision := in.Precision
+	if precision == "" {
+		precision = cudaroofline.FP32
+	}
+
+	model, peakTFLOPS, err := resolveRooflineModel(in.DeviceName, in.Arch, residency, precision)
+	if err != nil {
+		return nil, err
+	}
+	ceil := model.Ceiling
+
+	// Section 2: Memory Workload Analysis (computed first so HBMTotalBytes
+	// feeds Section 1 roofline classification).
+	readBytes := counters["dram__bytes_read.sum"]
+	writeBytes := counters["dram__bytes_write.sum"]
+	totalHBMBytes := counters["dram__bytes.sum"]
+	if totalHBMBytes <= 0 && readBytes <= 0 && writeBytes <= 0 {
+		// Coherent unified-memory SoC fallback (for example GB10 / GB20B where
+		// backing LPDDR5x system memory traffic is measured by 32-byte L2 sector misses).
+		readBytes = counters["lts__t_sectors_srcunit_tex_op_read_lookup_miss.sum"] * 32.0
+		writeBytes = counters["lts__t_sectors_srcunit_tex_op_write_lookup_miss.sum"] * 32.0
+		totalHBMBytes = counters["lts__t_sectors_srcunit_tex_lookup_miss.sum"] * 32.0
+	}
+	if totalHBMBytes <= 0 {
+		totalHBMBytes = readBytes + writeBytes
+	} else if readBytes == 0 && writeBytes == 0 {
+		readBytes = totalHBMBytes
+	}
+	if totalHBMBytes > 0 && counters["dram__bytes.sum"] <= 0 {
+		counters["dram__bytes.sum"] = totalHBMBytes
+	}
+	l2Bytes := counters["lts__t_bytes.sum"]
+	if l2Bytes <= 0 {
+		if sectors := counters["lts__t_sectors.sum"]; sectors > 0 {
+			l2Bytes = sectors * 32.0
+		}
+	}
+	l2HitRate := counters["lts__t_sector_hit_rate.pct"]
+	l1Bytes := counters["l1tex__t_bytes.sum"]
+	if l1Bytes <= 0 && len(in.SASSRecords) > 0 {
+		for _, rec := range in.SASSRecords {
+			_, _, _, sectors := unpackSASSRecordValues(rec.Values)
+			l1Bytes += float64(sectors) * 32.0
+		}
+	}
+	loadEff := firstPositive(counters,
+		"smsp__sass_average_data_bytes_per_sector_mem_global_op_ld.pct",
+		"smsp__sass_average_data_bytes_per_sector_mem_global_op_ld.ratio",
+	)
+	storeEff := firstPositive(counters,
+		"smsp__sass_average_data_bytes_per_sector_mem_global_op_st.pct",
+		"smsp__sass_average_data_bytes_per_sector_mem_global_op_st.ratio",
+	)
+	memSection := MemoryWorkloadSection{
+		HBMReadBytes:             readBytes,
+		HBMWriteBytes:            writeBytes,
+		HBMTotalBytes:            totalHBMBytes,
+		L2TrafficBytes:           l2Bytes,
+		L2HitRatePct:             l2HitRate,
+		L1SharedTrafficBytes:     l1Bytes,
+		GlobalLoadEfficiencyPct:  loadEff,
+		GlobalStoreEfficiencyPct: storeEff,
+	}
+
+	// Section 1: Speed of Light (SoL) + cudaroofline classification.
+	smThroughputPct := firstPositive(counters,
+		"sm__throughput.avg.pct_of_peak_sustained_elapsed",
+		"sm__cycles_active.avg.pct_of_peak_sustained_elapsed",
+	)
+	sec := durationNs / 1e9
+	dramGBps := 0.0
+	l2GBps := 0.0
+	if sec > 0 {
+		dramGBps = (totalHBMBytes / sec) / 1e9
+		l2GBps = (l2Bytes / sec) / 1e9
+	}
+	dramPct := 0.0
+	if ceil.PeakMemoryGBps > 0 {
+		dramPct = (dramGBps / ceil.PeakMemoryGBps) * 100.0
+	}
+
+	flops := in.FLOPs
+	if flops <= 0 && smThroughputPct > 0 && peakTFLOPS > 0 && sec > 0 {
+		flops = (smThroughputPct / 100.0) * peakTFLOPS * 1e12 * sec
+	}
+
+	var (
+		achievedTFLOPS float64
+		roofComputePct float64
+		ai             float64
+		ridge          float64
+		boundClass     string
+	)
+	if ceil.PeakMemoryGBps > 0 {
+		ridge = (peakTFLOPS * 1e3) / ceil.PeakMemoryGBps
+	}
+	durUint := uint64(math.Round(durationNs))
+	if durUint == 0 {
+		durUint = 1
+	}
+	if flops > 0 && totalHBMBytes > 0 {
+		pt, err := model.EvaluatePrecision(in.KernelName, precision, uint64(math.Round(flops)), uint64(math.Round(totalHBMBytes)), durUint)
+		if err != nil {
+			pt = model.Evaluate(in.KernelName, uint64(math.Round(flops)), uint64(math.Round(totalHBMBytes)), durUint)
+		}
+		achievedTFLOPS = pt.AttainedTFLOPS
+		if peakTFLOPS > 0 {
+			roofComputePct = (achievedTFLOPS / peakTFLOPS) * 100.0
+		}
+		if ceil.PeakMemoryGBps > 0 {
+			dramPct = (pt.AttainedGBps / ceil.PeakMemoryGBps) * 100.0
+		}
+		ai = pt.Intensity
+		boundClass = pt.Classification
+	} else {
+		if sec > 0 && flops > 0 {
+			achievedTFLOPS = (flops / sec) / 1e12
+		}
+		if peakTFLOPS > 0 && achievedTFLOPS > 0 {
+			roofComputePct = (achievedTFLOPS / peakTFLOPS) * 100.0
+		} else {
+			roofComputePct = smThroughputPct
+		}
+		if roofComputePct > 100.0 || dramPct > 100.0 {
+			boundClass = cudaroofline.ClassAboveCeiling
+		} else if dramPct >= roofComputePct {
+			boundClass = cudaroofline.ClassMemoryBound
+		} else {
+			boundClass = cudaroofline.ClassComputeBound
+		}
+	}
+	effectiveComputePct := smThroughputPct
+	if effectiveComputePct <= 0 {
+		effectiveComputePct = roofComputePct
+	}
+	bottleneck := "memory"
+	if boundClass == cudaroofline.ClassComputeBound {
+		bottleneck = "compute"
+	} else if boundClass == cudaroofline.ClassAboveCeiling {
+		bottleneck = "above_ceiling"
+	}
+	solSection := SpeedOfLightSection{
+		DurationNs:            durationNs,
+		SMThroughputPct:       effectiveComputePct,
+		RooflineComputePct:    roofComputePct,
+		AchievedTFLOPS:        achievedTFLOPS,
+		CeilingPeakTFLOPS:     peakTFLOPS,
+		DRAMBandwidthGBps:     dramGBps,
+		DRAMThroughputPct:     dramPct,
+		CeilingPeakMemoryGBps: ceil.PeakMemoryGBps,
+		L2BandwidthGBps:       l2GBps,
+		ArithmeticIntensity:   ai,
+		RidgeFLOPPerByte:      ridge,
+		Classification:        boundClass,
+		Bottleneck:            bottleneck,
+	}
+
+	// Section 3: Occupancy.
+	occSection := buildOccupancySection(counters, in.OccupancyConfig)
+
+	// Section 4: Warp State & Stall Reasons.
+	instExec := counters["sm__inst_executed.sum"]
+	if instExec <= 0 && len(in.SASSRecords) > 0 {
+		for _, rec := range in.SASSRecords {
+			execInst, _, _, _ := unpackSASSRecordValues(rec.Values)
+			instExec += float64(execInst)
+		}
+	}
+	stallSection := buildWarpStallSection(in.PCSamples, instExec)
+
+	// Section 5: Source / PTX / SASS Line Attribution.
+	sourceLines := cloneSourceLines(in.SourceLines)
+	if in.PTXSource != "" {
+		for k, v := range ParseLineDirectives(in.PTXSource) {
+			if _, exists := sourceLines[k]; !exists {
+				sourceLines[k] = v
+			}
+		}
+	}
+	srcSection := buildSourceAttributionSection(in.KernelName, in.PCSamples, in.SASSRecords, in.Disassembly, sourceLines)
+
+	// Section 6: Beyond ncu — In-Kernel IKET Stages.
+	iketSection, err := buildIKETStageSection(in.IKETTrace, in.IKETDAG, in.IKETStageWork, model)
+	if err != nil {
+		return nil, err
+	}
+
+	devName := ceil.Device
+	if devName == "" {
+		devName = ceil.DeviceName
+	}
+	if devName == "" {
+		devName = in.DeviceName
+	}
+
+	var val Validity
+	if in.Validity != nil {
+		val = in.Validity.Normalized()
+	} else {
+		val = defaultKernelValidity(in, totalPCSamples)
+	}
+
+	return &KernelProfileReport{
+		Validity:          val,
+		KernelName:        in.KernelName,
+		DeviceName:        devName,
+		Arch:              in.Arch,
+		Precision:         precision,
+		SoL:               solSection,
+		MemoryWorkload:    memSection,
+		Occupancy:         occSection,
+		WarpStalls:        stallSection,
+		SourceAttribution: srcSection,
+		IKETStages:        iketSection,
+	}, nil
+}
+
+func sampleTotalFor(sm cuptipcsampling.SASSMetric) uint64 {
+	if sm.TotalSamples > 0 {
+		return sm.TotalSamples
+	}
+	var sum uint64
+	sum += sm.Selected
+	for _, st := range sm.Stalls {
+		sum += st.Samples
+	}
+	return sum
+}
+
+func unpackSASSRecordValues(vals []cuptisass.InstanceValue) (execInst, activeThreads, predOffThreads, memorySectors uint64) {
+	if len(vals) > 0 {
+		execInst = vals[0].Value
+	}
+	if len(vals) > 1 {
+		activeThreads = vals[1].Value
+	}
+	if len(vals) > 2 {
+		predOffThreads = vals[2].Value
+	}
+	if len(vals) > 3 {
+		memorySectors = vals[3].Value
+	}
+	return execInst, activeThreads, predOffThreads, memorySectors
+}
+
+func mergeCounters(raw map[string]float64, results []cuptirange.Metric) map[string]float64 {
+	out := make(map[string]float64, len(raw)+len(results))
+	for k, v := range raw {
+		out[k] = v
+	}
+	for _, r := range results {
+		if r.Name != "" {
+			out[r.Name] = r.Value
+		}
+	}
+	return out
+}
+
+func firstPositive(m map[string]float64, keys ...string) float64 {
+	for _, k := range keys {
+		if v, ok := m[k]; ok && v > 0 && !math.IsNaN(v) && !math.IsInf(v, 0) {
+			return v
+		}
+	}
+	return 0
+}
+
+func resolveRooflineModel(deviceName, arch string, residency cudaroofline.Residency, precision cudaroofline.Precision) (*cudaroofline.Model, float64, error) {
+	dev := strings.TrimSpace(deviceName)
+	if dev == "" {
+		dev = "NVIDIA L4"
+	}
+	ceil, err := cudaroofline.LookupDeviceCeiling(dev, residency)
+	if err != nil {
+		upper := strings.ToUpper(dev)
+		switch {
+		case strings.Contains(upper, "GB10"):
+			ceil, err = cudaroofline.LookupDeviceCeiling("NVIDIA GB10", residency)
+		case strings.Contains(upper, "L4"):
+			ceil, err = cudaroofline.LookupDeviceCeiling("NVIDIA L4", residency)
+		case strings.Contains(upper, "H200"):
+			ceil, err = cudaroofline.LookupDeviceCeiling("NVIDIA H200", residency)
+		default:
+			if arch != "" {
+				ceil, err = cudaroofline.LookupCeiling(arch, residency)
+			}
+		}
+		if err != nil {
+			return nil, 0, err
+		}
+	}
+	m := cudaroofline.NewModelWithCeiling(ceil)
+	peakTFLOPS := ceil.PeakTFLOPS
+	if precision != "" && precision != cudaroofline.FP32 {
+		if pPeak, _, pErr := m.PeakTFLOPSFor(precision); pErr == nil && pPeak > 0 {
+			peakTFLOPS = pPeak
+		}
+	}
+	return m, peakTFLOPS, nil
+}
+
+func buildOccupancySection(counters map[string]float64, cfg *OccupancyLaunchConfig) OccupancySection {
+	maxWarps := 48
+	maxBlocks := 24
+	maxRegs := 65536
+	maxShared := 102400
+	regGran := 256
+	sharedGran := 128
+
+	if cfg != nil {
+		if cfg.MaxWarpsPerSM > 0 {
+			maxWarps = cfg.MaxWarpsPerSM
+		}
+		if cfg.MaxBlocksPerSM > 0 {
+			maxBlocks = cfg.MaxBlocksPerSM
+		}
+		if cfg.MaxRegistersPerSM > 0 {
+			maxRegs = cfg.MaxRegistersPerSM
+		}
+		if cfg.MaxSharedBytesPerSM > 0 {
+			maxShared = cfg.MaxSharedBytesPerSM
+		}
+		if cfg.RegisterAllocationGran > 0 {
+			regGran = cfg.RegisterAllocationGran
+		}
+		if cfg.SharedAllocationGran > 0 {
+			sharedGran = cfg.SharedAllocationGran
+		}
+	}
+
+	achievedPct := firstPositive(counters,
+		"sm__warps_active.avg.pct_of_peak_sustained_active",
+		"sm__warps_active.avg.pct_of_peak_sustained_elapsed",
+	)
+	theoreticalPct := firstPositive(counters,
+		"sm__maximum_warps_per_active_cycle_pct",
+		"sm__maximum_warps_avg_per_active_cycle_pct",
+	)
+
+	blockLimitWarps := maxWarps
+	regLimitWarps := maxWarps
+	sharedLimitWarps := maxWarps
+	activeBlocks := maxBlocks
+	limiter := "warps_per_sm"
+
+	if cfg != nil && cfg.BlockSize > 0 {
+		warpsPerBlock := (cfg.BlockSize + 31) / 32
+		if warpsPerBlock < 1 {
+			warpsPerBlock = 1
+		}
+		blocksByWarps := maxWarps / warpsPerBlock
+		blocksBySlot := maxBlocks
+		if blocksByWarps < blocksBySlot {
+			blockLimitWarps = blocksByWarps * warpsPerBlock
+		} else {
+			blockLimitWarps = blocksBySlot * warpsPerBlock
+			if blockLimitWarps > maxWarps {
+				blockLimitWarps = maxWarps
+			}
+		}
+
+		blocksByRegs := maxBlocks
+		if cfg.RegistersPerThread > 0 {
+			regsPerWarp := roundUp(cfg.RegistersPerThread*32, regGran)
+			maxWarpsByReg := maxRegs / regsPerWarp
+			blocksByRegs = maxWarpsByReg / warpsPerBlock
+			regLimitWarps = blocksByRegs * warpsPerBlock
+			if regLimitWarps > maxWarps {
+				regLimitWarps = maxWarps
+			}
+		}
+
+		blocksByShared := maxBlocks
+		totalSharedPerBlock := cfg.StaticSharedBytes + cfg.DynamicSharedBytes
+		if totalSharedPerBlock > 0 {
+			allocShared := roundUp(totalSharedPerBlock, sharedGran)
+			blocksByShared = maxShared / allocShared
+			sharedLimitWarps = blocksByShared * warpsPerBlock
+			if sharedLimitWarps > maxWarps {
+				sharedLimitWarps = maxWarps
+			}
+		}
+
+		activeBlocks = minInt(blocksByWarps, minInt(blocksBySlot, minInt(blocksByRegs, blocksByShared)))
+		if activeBlocks < 0 {
+			activeBlocks = 0
+		}
+		theoWarps := activeBlocks * warpsPerBlock
+		if theoWarps > maxWarps {
+			theoWarps = maxWarps
+		}
+		if theoreticalPct <= 0 && maxWarps > 0 {
+			theoreticalPct = (float64(theoWarps) / float64(maxWarps)) * 100.0
+		}
+
+		minLimit := minInt(blockLimitWarps, minInt(regLimitWarps, sharedLimitWarps))
+		switch {
+		case regLimitWarps == minLimit && regLimitWarps < maxWarps:
+			limiter = "registers"
+		case sharedLimitWarps == minLimit && sharedLimitWarps < maxWarps:
+			limiter = "shared_memory"
+		case blockLimitWarps == minLimit && blockLimitWarps < maxWarps:
+			limiter = "block_size"
+		default:
+			limiter = "warps_per_sm"
+		}
+	}
+
+	if theoreticalPct <= 0 {
+		theoreticalPct = 100.0
+	}
+	theoWarps := (theoreticalPct / 100.0) * float64(maxWarps)
+	achWarps := (achievedPct / 100.0) * float64(maxWarps)
+
+	return OccupancySection{
+		TheoreticalOccupancyPct: theoreticalPct,
+		AchievedOccupancyPct:    achievedPct,
+		TheoreticalActiveWarps:  theoWarps,
+		AchievedActiveWarps:     achWarps,
+		MaxWarpsPerSM:           maxWarps,
+		ActiveBlocksPerSM:       activeBlocks,
+		BlockLimitWarps:         blockLimitWarps,
+		RegisterLimitWarps:      regLimitWarps,
+		SharedMemLimitWarps:     sharedLimitWarps,
+		Limiter:                 limiter,
+	}
+}
+
+func roundUp(n, gran int) int {
+	if gran <= 1 {
+		return n
+	}
+	return ((n + gran - 1) / gran) * gran
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func isSelectedReason(reason string) bool {
+	r := strings.ToLower(strings.TrimSpace(reason))
+	return (strings.Contains(r, "selected") && !strings.Contains(r, "not_selected")) ||
+		strings.HasSuffix(r, "_active") ||
+		r == "active"
+}
+
+func normalizeStallReason(reason string) string {
+	r := strings.TrimSpace(reason)
+	r = strings.TrimPrefix(r, "smsp__pcsamp_warps_issue_stalled_")
+	r = strings.TrimPrefix(r, "pcsamp_warps_issue_stalled_")
+	if !strings.HasPrefix(r, "stall_") && !isSelectedReason(r) && r != "no_stall" {
+		return "stall_" + r
+	}
+	return r
+}
+
+func buildWarpStallSection(samples []cuptipcsampling.SASSMetric, executedInst float64) WarpStallSection {
+	byReason := make(map[string]uint64)
+	var total uint64
+	var stallTotal uint64
+	var selectedTotal uint64
+
+	for _, sm := range samples {
+		if sm.Selected > 0 {
+			selectedTotal += sm.Selected
+			total += sm.Selected
+			byReason["selected"] += sm.Selected
+		}
+		for _, st := range sm.Stalls {
+			if st.Samples == 0 {
+				continue
+			}
+			raw := st.Name
+			if raw == "" {
+				raw = st.RawName
+			}
+			total += st.Samples
+			norm := normalizeStallReason(raw)
+			byReason[norm] += st.Samples
+			if isSelectedReason(norm) {
+				selectedTotal += st.Samples
+			} else if norm != "no_stall" && !strings.Contains(strings.ToLower(norm), "stall_none") {
+				stallTotal += st.Samples
+			}
+		}
+	}
+
+	reasons := make([]StallReasonEntry, 0, len(byReason))
+	for reason, count := range byReason {
+		pctAll := 0.0
+		if total > 0 {
+			pctAll = (float64(count) / float64(total)) * 100.0
+		}
+		pctStall := 0.0
+		if stallTotal > 0 && !isSelectedReason(reason) && reason != "no_stall" {
+			pctStall = (float64(count) / float64(stallTotal)) * 100.0
+		}
+		reasons = append(reasons, StallReasonEntry{
+			Reason:       reason,
+			Samples:      count,
+			PctOfSamples: pctAll,
+			PctOfStalls:  pctStall,
+		})
+	}
+	sort.Slice(reasons, func(i, j int) bool {
+		if reasons[i].Samples != reasons[j].Samples {
+			return reasons[i].Samples > reasons[j].Samples
+		}
+		return reasons[i].Reason < reasons[j].Reason
+	})
+
+	dominant := ""
+	for _, r := range reasons {
+		if !isSelectedReason(r.Reason) && r.Reason != "no_stall" {
+			dominant = r.Reason
+			break
+		}
+	}
+
+	return WarpStallSection{
+		ExecutedInstructions: executedInst,
+		TotalSamples:         total,
+		StallSamples:         stallTotal,
+		SelectedSamples:      selectedTotal,
+		DominantStall:        dominant,
+		Reasons:              reasons,
+	}
+}
+
+// ParseLineDirectives parses #line directives and .loc directives in CUDA C++
+// or PTX text into a 1-based generated line -> SourceLineRef table.
+func ParseLineDirectives(src string) map[int]SourceLineRef {
+	out := make(map[int]SourceLineRef)
+	files := make(map[int]string)
+	curFile := ""
+	curLine := 0
+
+	lines := strings.Split(src, "\n")
+	for idx, raw := range lines {
+		genLine := idx + 1
+		trimmed := strings.TrimSpace(raw)
+		if strings.HasPrefix(trimmed, "#line ") || strings.HasPrefix(trimmed, "# ") {
+			fields := strings.Fields(trimmed)
+			if len(fields) >= 3 {
+				if n, err := strconv.Atoi(fields[1]); err == nil && n > 0 {
+					curLine = n
+					curFile = strings.Trim(fields[2], "\"")
+					continue
+				}
+			}
+		}
+		if strings.HasPrefix(trimmed, ".file ") {
+			fields := strings.Fields(trimmed)
+			if len(fields) >= 3 {
+				if fIdx, err := strconv.Atoi(fields[1]); err == nil {
+					files[fIdx] = strings.Trim(fields[2], "\",")
+				}
+			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, ".loc ") {
+			fields := strings.Fields(trimmed)
+			if len(fields) >= 3 {
+				fIdx, err1 := strconv.Atoi(fields[1])
+				lineNo, err2 := strconv.Atoi(fields[2])
+				if err1 == nil && err2 == nil && lineNo > 0 {
+					if f, ok := files[fIdx]; ok {
+						curFile = f
+					}
+					curLine = lineNo
+				}
+			}
+			continue
+		}
+		if curFile != "" && curLine > 0 && trimmed != "" && !strings.HasPrefix(trimmed, "//") {
+			mnemonic := ""
+			if fields := strings.Fields(trimmed); len(fields) > 0 {
+				mnemonic = strings.TrimSuffix(fields[0], ":")
+			}
+			out[genLine] = SourceLineRef{
+				File:     curFile,
+				Line:     curLine,
+				PTXLine:  genLine,
+				Mnemonic: mnemonic,
+			}
+			curLine++
+		}
+	}
+	return out
+}
+
+func cloneSourceLines(in map[int]SourceLineRef) map[int]SourceLineRef {
+	out := make(map[int]SourceLineRef, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
+func buildSourceAttributionSection(
+	kernelName string,
+	samples []cuptipcsampling.SASSMetric,
+	sassRecords []cuptisass.Record,
+	disasm *cudasass.Function,
+	sourceLines map[int]SourceLineRef,
+) SourceAttributionSection {
+	type lineAgg struct {
+		file            string
+		line            int
+		ptxLine         int
+		instOffset      uint64
+		mnemonic        string
+		pcSamples       uint64
+		sassInstOffsets map[uint64]struct{}
+		execInst        uint64
+		activeThreads   uint64
+		predOffThreads  uint64
+		memorySectors   uint64
+		stallCounts     map[string]uint64
+	}
+
+	type lineKey struct {
+		file string
+		line int
+		off  uint64
+	}
+
+	resolveOffset := func(offset uint64) SourceLineRef {
+		if ref, ok := sourceLines[int(offset)]; ok {
+			return ref
+		}
+		if disasm != nil {
+			for _, inst := range disasm.Instructions {
+				if inst.Address == offset {
+					file := inst.SourceFile
+					if file == "" {
+						file = kernelName + ".cu"
+					}
+					return SourceLineRef{
+						File:     file,
+						Line:     inst.SourceLine,
+						PTXLine:  inst.PTXLine,
+						Mnemonic: inst.Opcode,
+					}
+				}
+			}
+		}
+		return SourceLineRef{
+			File: kernelName + ".cu",
+			Line: int(offset/16) + 1,
+		}
+	}
+
+	aggs := make(map[lineKey]*lineAgg)
+	getAgg := func(offset uint64) *lineAgg {
+		ref := resolveOffset(offset)
+		key := lineKey{file: ref.File, line: ref.Line}
+		if ref.Line == 0 {
+			key.off = offset
+		}
+		a, ok := aggs[key]
+		if !ok {
+			a = &lineAgg{
+				file:            ref.File,
+				line:            ref.Line,
+				ptxLine:         ref.PTXLine,
+				instOffset:      offset,
+				mnemonic:        ref.Mnemonic,
+				sassInstOffsets: make(map[uint64]struct{}),
+				stallCounts:     make(map[string]uint64),
+			}
+			aggs[key] = a
+		}
+		if offset < a.instOffset {
+			a.instOffset = offset
+		}
+		if a.mnemonic == "" && ref.Mnemonic != "" {
+			a.mnemonic = ref.Mnemonic
+		}
+		if a.ptxLine == 0 && ref.PTXLine > 0 {
+			a.ptxLine = ref.PTXLine
+		}
+		return a
+	}
+
+	var totalPCSamples uint64
+	var attributedPCSamples uint64
+	for _, sm := range samples {
+		count := sampleTotalFor(sm)
+		if count == 0 {
+			continue
+		}
+		totalPCSamples += count
+		a := getAgg(sm.PC)
+		a.pcSamples += count
+		a.sassInstOffsets[sm.PC] = struct{}{}
+		for _, st := range sm.Stalls {
+			if st.Samples == 0 {
+				continue
+			}
+			raw := st.Name
+			if raw == "" {
+				raw = st.RawName
+			}
+			norm := normalizeStallReason(raw)
+			if !isSelectedReason(norm) && norm != "no_stall" {
+				a.stallCounts[norm] += st.Samples
+			}
+		}
+		attributedPCSamples += count
+	}
+
+	totalSASSInst := 0
+	var totalExecInst uint64
+	for _, rec := range sassRecords {
+		totalSASSInst++
+		execInst, activeThreads, predOff, sectors := unpackSASSRecordValues(rec.Values)
+		totalExecInst += execInst
+		a := getAgg(uint64(rec.PCOffset))
+		a.sassInstOffsets[uint64(rec.PCOffset)] = struct{}{}
+		a.execInst += execInst
+		a.activeThreads += activeThreads
+		a.predOffThreads += predOff
+		a.memorySectors += sectors
+	}
+
+	hotspots := make([]SourceHotspotLine, 0, len(aggs))
+	for _, a := range aggs {
+		domStall := ""
+		var domCount uint64
+		for reason, count := range a.stallCounts {
+			if count > domCount || (count == domCount && reason < domStall) {
+				domCount = count
+				domStall = reason
+			}
+		}
+		samplePct := 0.0
+		if totalPCSamples > 0 {
+			samplePct = (float64(a.pcSamples) / float64(totalPCSamples)) * 100.0
+		}
+		hotspots = append(hotspots, SourceHotspotLine{
+			File:                 a.file,
+			Line:                 a.line,
+			PTXLine:              a.ptxLine,
+			InstOffset:           a.instOffset,
+			Mnemonic:             a.mnemonic,
+			PCSamples:            a.pcSamples,
+			SamplePct:            samplePct,
+			SASSInstCount:        len(a.sassInstOffsets),
+			ExecutedInstructions: a.execInst,
+			ActiveThreads:        a.activeThreads,
+			PredOffThreads:       a.predOffThreads,
+			MemorySectors:        a.memorySectors,
+			DominantStall:        domStall,
+		})
+	}
+
+	sort.Slice(hotspots, func(i, j int) bool {
+		if hotspots[i].PCSamples != hotspots[j].PCSamples {
+			return hotspots[i].PCSamples > hotspots[j].PCSamples
+		}
+		if hotspots[i].ExecutedInstructions != hotspots[j].ExecutedInstructions {
+			return hotspots[i].ExecutedInstructions > hotspots[j].ExecutedInstructions
+		}
+		if hotspots[i].File != hotspots[j].File {
+			return hotspots[i].File < hotspots[j].File
+		}
+		return hotspots[i].Line < hotspots[j].Line
+	})
+
+	if totalSASSInst == 0 {
+		for _, h := range hotspots {
+			totalSASSInst += h.SASSInstCount
+		}
+	}
+
+	return SourceAttributionSection{
+		TotalPCSamples:            totalPCSamples,
+		AttributedPCSamples:       attributedPCSamples,
+		TotalSASSInstructions:     totalSASSInst,
+		TotalExecutedInstructions: totalExecInst,
+		Hotspots:                  hotspots,
+	}
+}
+
+func buildIKETStageSection(
+	trace *iket.Trace,
+	dag *iket.DAG,
+	stageWork map[string]cudaroofline.RegionWork,
+	model *cudaroofline.Model,
+) (IKETStageSection, error) {
+	if trace == nil {
+		return IKETStageSection{}, nil
+	}
+	summaries, err := trace.SummarizeRegions()
+	if err != nil {
+		return IKETStageSection{}, err
+	}
+	if len(summaries) == 0 {
+		return IKETStageSection{}, nil
+	}
+
+	var cpReport *iket.CriticalPathReport
+	if dag != nil {
+		cpReport, err = dag.CriticalPath(trace)
+		if err != nil {
+			return IKETStageSection{}, err
+		}
+	}
+
+	var roofByRegion map[string]cudaroofline.IKETRegionPoint
+	if len(stageWork) > 0 && model != nil {
+		pts, err := model.EvaluateIKETTrace(trace, stageWork)
+		if err != nil {
+			return IKETStageSection{}, err
+		}
+		roofByRegion = make(map[string]cudaroofline.IKETRegionPoint, len(pts))
+		for _, p := range pts {
+			roofByRegion[p.Summary.Name] = p
+		}
+	}
+
+	var totalStageDurNs uint64
+	for _, s := range summaries {
+		totalStageDurNs += s.TotalDurNs
+	}
+
+	cpNodes := make(map[string]iket.CriticalPathNode)
+	var critMakespanNs uint64
+	var bottleneckName string
+	if cpReport != nil {
+		critMakespanNs = cpReport.MakespanNs
+		bottleneckName = cpReport.BottleneckRegion
+		for _, n := range cpReport.Nodes {
+			cpNodes[n.Region] = n
+		}
+	} else {
+		critMakespanNs = totalStageDurNs
+	}
+
+	var maxCritDur uint64
+	stages := make([]IKETStageEntry, 0, len(summaries))
+	for _, s := range summaries {
+		count := s.Ranges
+		if count == 0 {
+			count = s.Markers
+		}
+		var meanNs uint64
+		if count > 0 {
+			meanNs = s.TotalDurNs / uint64(count)
+		}
+		sharePct := 0.0
+		if totalStageDurNs > 0 {
+			sharePct = (float64(s.TotalDurNs) / float64(totalStageDurNs)) * 100.0
+		}
+		onCrit := true
+		var slackNs uint64
+		if node, ok := cpNodes[s.Name]; ok {
+			onCrit = node.OnCriticalPath
+			slackNs = node.SlackNs
+			if node.MeanDurNs > 0 {
+				meanNs = node.MeanDurNs
+			}
+		}
+		critSharePct := 0.0
+		if onCrit && critMakespanNs > 0 {
+			critSharePct = (float64(meanNs) / float64(critMakespanNs)) * 100.0
+		}
+		if onCrit && meanNs >= maxCritDur {
+			maxCritDur = meanNs
+			if bottleneckName == "" {
+				bottleneckName = s.Name
+			}
+		}
+
+		entry := IKETStageEntry{
+			Name:                 s.Name,
+			Count:                count,
+			TotalDurationNs:      s.TotalDurNs,
+			MeanDurationNs:       meanNs,
+			P50DurationNs:        s.P50DurNs,
+			ShareOfStageTotalPct: sharePct,
+			CriticalPathSharePct: critSharePct,
+			SlackNs:              slackNs,
+			OnCriticalPath:       onCrit,
+		}
+		if rp, ok := roofByRegion[s.Name]; ok {
+			entry.Classification = rp.Point.Classification
+			if model.Ceiling.PeakTFLOPS > 0 {
+				entry.ComputeCeilingPct = (rp.Point.AttainedTFLOPS / model.Ceiling.PeakTFLOPS) * 100.0
+			}
+			if model.Ceiling.PeakMemoryGBps > 0 {
+				entry.MemoryCeilingPct = (rp.Point.AttainedGBps / model.Ceiling.PeakMemoryGBps) * 100.0
+			}
+		}
+		stages = append(stages, entry)
+	}
+
+	return IKETStageSection{
+		TotalStageDurationNs:   totalStageDurNs,
+		CriticalPathDurationNs: critMakespanNs,
+		BottleneckStageName:    bottleneckName,
+		Stages:                 stages,
+	}, nil
+}
+
+// DiffKernelReports compares two KernelProfileReports across all 6 sections and
+// their in-kernel IKET stages.
+func DiffKernelReports(base, cand *KernelProfileReport, _ *iket.DAG) (*KernelCandidateDiff, error) {
+	if base == nil || cand == nil {
+		return nil, fmt.Errorf("%w: cannot diff nil kernel report", ErrIncompleteKernelReport)
+	}
+	if base.SoL.DurationNs <= 0 || cand.SoL.DurationNs <= 0 {
+		return nil, fmt.Errorf("%w: kernel report has non-positive duration", ErrIncompleteKernelReport)
+	}
+
+	addDelta := func(section, metric, unit string, b, c float64) SectionMetricDelta {
+		d := c - b
+		pct := 0.0
+		if b != 0 {
+			pct = (d / b) * 100.0
+		}
+		return SectionMetricDelta{
+			Section:   section,
+			Metric:    metric,
+			Unit:      unit,
+			Base:      b,
+			Candidate: c,
+			Delta:     d,
+			DeltaPct:  pct,
+		}
+	}
+
+	sectionDeltas := []SectionMetricDelta{
+		addDelta("speed_of_light", "duration_ns", "ns", base.SoL.DurationNs, cand.SoL.DurationNs),
+		addDelta("speed_of_light", "sm_throughput_pct", "%", base.SoL.SMThroughputPct, cand.SoL.SMThroughputPct),
+		addDelta("speed_of_light", "roofline_compute_pct", "%", base.SoL.RooflineComputePct, cand.SoL.RooflineComputePct),
+		addDelta("speed_of_light", "dram_bandwidth_gbps", "GB/s", base.SoL.DRAMBandwidthGBps, cand.SoL.DRAMBandwidthGBps),
+		addDelta("speed_of_light", "dram_throughput_pct", "%", base.SoL.DRAMThroughputPct, cand.SoL.DRAMThroughputPct),
+		addDelta("speed_of_light", "l2_bandwidth_gbps", "GB/s", base.SoL.L2BandwidthGBps, cand.SoL.L2BandwidthGBps),
+		addDelta("memory_workload", "hbm_total_bytes", "bytes", base.MemoryWorkload.HBMTotalBytes, cand.MemoryWorkload.HBMTotalBytes),
+		addDelta("memory_workload", "l2_hit_rate_pct", "%", base.MemoryWorkload.L2HitRatePct, cand.MemoryWorkload.L2HitRatePct),
+		addDelta("memory_workload", "global_load_efficiency_pct", "%", base.MemoryWorkload.GlobalLoadEfficiencyPct, cand.MemoryWorkload.GlobalLoadEfficiencyPct),
+		addDelta("memory_workload", "global_store_efficiency_pct", "%", base.MemoryWorkload.GlobalStoreEfficiencyPct, cand.MemoryWorkload.GlobalStoreEfficiencyPct),
+		addDelta("occupancy", "theoretical_occupancy_pct", "%", base.Occupancy.TheoreticalOccupancyPct, cand.Occupancy.TheoreticalOccupancyPct),
+		addDelta("occupancy", "achieved_occupancy_pct", "%", base.Occupancy.AchievedOccupancyPct, cand.Occupancy.AchievedOccupancyPct),
+		addDelta("warp_stalls", "executed_instructions", "inst", base.WarpStalls.ExecutedInstructions, cand.WarpStalls.ExecutedInstructions),
+		addDelta("warp_stalls", "stall_samples", "samples", float64(base.WarpStalls.StallSamples), float64(cand.WarpStalls.StallSamples)),
+		addDelta("source_attribution", "total_sass_instructions", "inst", float64(base.SourceAttribution.TotalSASSInstructions), float64(cand.SourceAttribution.TotalSASSInstructions)),
+	}
+
+	baseByStage := make(map[string]IKETStageEntry, len(base.IKETStages.Stages))
+	candByStage := make(map[string]IKETStageEntry, len(cand.IKETStages.Stages))
+	stageNameSet := make(map[string]struct{})
+	for _, s := range base.IKETStages.Stages {
+		baseByStage[s.Name] = s
+		stageNameSet[s.Name] = struct{}{}
+	}
+	for _, s := range cand.IKETStages.Stages {
+		candByStage[s.Name] = s
+		stageNameSet[s.Name] = struct{}{}
+	}
+
+	stageNames := make([]string, 0, len(stageNameSet))
+	for name := range stageNameSet {
+		stageNames = append(stageNames, name)
+	}
+	sort.Strings(stageNames)
+
+	stageDeltas := make([]IKETStageDelta, 0, len(stageNames))
+	for _, name := range stageNames {
+		bs := baseByStage[name]
+		cs := candByStage[name]
+		speedup := 0.0
+		if cs.MeanDurationNs > 0 {
+			speedup = float64(bs.MeanDurationNs) / float64(cs.MeanDurationNs)
+		}
+		stageDeltas = append(stageDeltas, IKETStageDelta{
+			Name:                  name,
+			BaseDurationNs:        bs.MeanDurationNs,
+			CandidateDurationNs:   cs.MeanDurationNs,
+			DeltaDurationNs:       int64(cs.MeanDurationNs) - int64(bs.MeanDurationNs),
+			SpeedupX:              speedup,
+			BaseCritSharePct:      bs.CriticalPathSharePct,
+			CandidateCritSharePct: cs.CriticalPathSharePct,
+			BaseOnCritPath:        bs.OnCriticalPath,
+			CandidateOnCritPath:   cs.OnCriticalPath,
+		})
+	}
+
+	critSpeedup := 0.0
+	if cand.IKETStages.CriticalPathDurationNs > 0 {
+		critSpeedup = float64(base.IKETStages.CriticalPathDurationNs) / float64(cand.IKETStages.CriticalPathDurationNs)
+	}
+
+	return &KernelCandidateDiff{
+		Validity:                mergeValidities(base.Validity, cand.Validity),
+		BaseKernel:              base.KernelName,
+		CandidateKernel:         cand.KernelName,
+		DeviceName:              cand.DeviceName,
+		DurationDeltaNs:         cand.SoL.DurationNs - base.SoL.DurationNs,
+		SpeedupX:                base.SoL.DurationNs / cand.SoL.DurationNs,
+		BaseClassification:      base.SoL.Classification,
+		CandidateClassification: cand.SoL.Classification,
+		CriticalPathDeltaNs:     int64(cand.IKETStages.CriticalPathDurationNs) - int64(base.IKETStages.CriticalPathDurationNs),
+		CriticalPathSpeedupX:    critSpeedup,
+		SectionDeltas:           sectionDeltas,
+		StageDeltas:             stageDeltas,
+	}, nil
+}
+
+// WriteText renders the 6-section KernelProfileReport as human-readable tables.
+func (r *KernelProfileReport) WriteText(w io.Writer) error {
+	var buf bytes.Buffer
+	tw := tabwriter.NewWriter(&buf, 0, 4, 2, ' ', 0)
+
+	fmt.Fprintf(tw, "Kernel Report: %s (%s", r.KernelName, r.DeviceName)
+	if r.Arch != "" {
+		fmt.Fprintf(tw, ", %s", r.Arch)
+	}
+	fmt.Fprintf(tw, ", precision=%s)\n\n", r.Precision)
+	fmt.Fprintf(tw, "== Validity ==\n")
+	fmt.Fprint(tw, r.Validity.FormatLines("  "))
+	fmt.Fprintln(tw)
+
+	fmt.Fprintf(tw, "== 1. Speed of Light (SoL) ==\n")
+	fmt.Fprintf(tw, "Duration:\t%.1f ns\n", r.SoL.DurationNs)
+	fmt.Fprintf(tw, "SM Compute Throughput:\t%.2f%% (roofline ceiling: %.2f%% of %.2f TFLOP/s, achieved %.2f TFLOP/s)\n",
+		r.SoL.SMThroughputPct, r.SoL.RooflineComputePct, r.SoL.CeilingPeakTFLOPS, r.SoL.AchievedTFLOPS)
+	fmt.Fprintf(tw, "DRAM Bandwidth:\t%.2f GB/s (%.2f%% of %.1f GB/s ceiling)\n",
+		r.SoL.DRAMBandwidthGBps, r.SoL.DRAMThroughputPct, r.SoL.CeilingPeakMemoryGBps)
+	fmt.Fprintf(tw, "L2 Bandwidth:\t%.2f GB/s\n", r.SoL.L2BandwidthGBps)
+	fmt.Fprintf(tw, "Roofline Classification:\t%s (AI=%.2f FLOP/B, ridge=%.2f FLOP/B, bottleneck=%s)\n\n",
+		r.SoL.Classification, r.SoL.ArithmeticIntensity, r.SoL.RidgeFLOPPerByte, r.SoL.Bottleneck)
+
+	fmt.Fprintf(tw, "== 2. Memory Workload Analysis ==\n")
+	fmt.Fprintf(tw, "HBM Traffic:\t%.0f B total (read=%.0f B, write=%.0f B)\n",
+		r.MemoryWorkload.HBMTotalBytes, r.MemoryWorkload.HBMReadBytes, r.MemoryWorkload.HBMWriteBytes)
+	fmt.Fprintf(tw, "L2 Cache:\t%.0f B traffic, %.2f%% hit rate\n",
+		r.MemoryWorkload.L2TrafficBytes, r.MemoryWorkload.L2HitRatePct)
+	fmt.Fprintf(tw, "L1/Shared Traffic:\t%.0f B\n", r.MemoryWorkload.L1SharedTrafficBytes)
+	fmt.Fprintf(tw, "Global Efficiency:\tload=%.2f%%, store=%.2f%%\n\n",
+		r.MemoryWorkload.GlobalLoadEfficiencyPct, r.MemoryWorkload.GlobalStoreEfficiencyPct)
+
+	fmt.Fprintf(tw, "== 3. Occupancy ==\n")
+	fmt.Fprintf(tw, "Theoretical Occupancy:\t%.2f%% (%.1f / %d warps/SM)\n",
+		r.Occupancy.TheoreticalOccupancyPct, r.Occupancy.TheoreticalActiveWarps, r.Occupancy.MaxWarpsPerSM)
+	fmt.Fprintf(tw, "Achieved Occupancy:\t%.2f%% (%.1f / %d warps/SM)\n",
+		r.Occupancy.AchievedOccupancyPct, r.Occupancy.AchievedActiveWarps, r.Occupancy.MaxWarpsPerSM)
+	fmt.Fprintf(tw, "Warp Limiters:\tlimiter=%s (block=%d, registers=%d, shared=%d warps/SM, active_blocks=%d)\n\n",
+		r.Occupancy.Limiter, r.Occupancy.BlockLimitWarps, r.Occupancy.RegisterLimitWarps, r.Occupancy.SharedMemLimitWarps, r.Occupancy.ActiveBlocksPerSM)
+
+	fmt.Fprintf(tw, "== 4. Warp State & Stall Reasons ==\n")
+	fmt.Fprintf(tw, "Executed Instructions:\t%.0f\n", r.WarpStalls.ExecutedInstructions)
+	fmt.Fprintf(tw, "PC Samples:\t%d total (%d stall, %d selected, dominant=%s)\n",
+		r.WarpStalls.TotalSamples, r.WarpStalls.StallSamples, r.WarpStalls.SelectedSamples, r.WarpStalls.DominantStall)
+	if len(r.WarpStalls.Reasons) > 0 {
+		fmt.Fprintf(tw, "REASON\tSAMPLES\t%%SAMPLES\t%%STALLS\n")
+		for _, sr := range r.WarpStalls.Reasons {
+			fmt.Fprintf(tw, "%s\t%d\t%.2f%%\t%.2f%%\n",
+				sr.Reason, sr.Samples, sr.PctOfSamples, sr.PctOfStalls)
+		}
+	}
+	fmt.Fprintln(tw)
+
+	fmt.Fprintf(tw, "== 5. Source / PTX / SASS Line Attribution ==\n")
+	fmt.Fprintf(tw, "Attributed Samples:\t%d / %d (SASS instructions=%d, executed=%d)\n",
+		r.SourceAttribution.AttributedPCSamples, r.SourceAttribution.TotalPCSamples,
+		r.SourceAttribution.TotalSASSInstructions, r.SourceAttribution.TotalExecutedInstructions)
+	if len(r.SourceAttribution.Hotspots) > 0 {
+		fmt.Fprintf(tw, "SOURCE\tPTX\tPC\tSAMPLES\t%%SAMPLES\tSASS_INST\tEXEC_INST\tDOMINANT_STALL\n")
+		for _, h := range r.SourceAttribution.Hotspots {
+			fmt.Fprintf(tw, "%s:%d\t%d\t0x%x\t%d\t%.2f%%\t%d\t%d\t%s\n",
+				h.File, h.Line, h.PTXLine, h.InstOffset, h.PCSamples, h.SamplePct,
+				h.SASSInstCount, h.ExecutedInstructions, h.DominantStall)
+		}
+	}
+	fmt.Fprintln(tw)
+
+	fmt.Fprintf(tw, "== 6. Beyond ncu: In-Kernel IKET Stages ==\n")
+	fmt.Fprintf(tw, "Critical Path:\t%d ns (total stage sum=%d ns, bottleneck=%s)\n",
+		r.IKETStages.CriticalPathDurationNs, r.IKETStages.TotalStageDurationNs, r.IKETStages.BottleneckStageName)
+	if len(r.IKETStages.Stages) > 0 {
+		fmt.Fprintf(tw, "STAGE\tMEAN_NS\tSHARE%%\tCRIT_SHARE%%\tSLACK_NS\tCRIT_PATH\tBOUND\n")
+		for _, s := range r.IKETStages.Stages {
+			fmt.Fprintf(tw, "%s\t%d\t%.2f%%\t%.2f%%\t%d\t%t\t%s\n",
+				s.Name, s.MeanDurationNs, s.ShareOfStageTotalPct,
+				s.CriticalPathSharePct, s.SlackNs, s.OnCriticalPath, s.Classification)
+		}
+	}
+
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	_, err := w.Write(buf.Bytes())
+	return err
+}
+
+// WriteText renders the two-kernel candidate diff as human-readable tables.
+func (d *KernelCandidateDiff) WriteText(w io.Writer) error {
+	var buf bytes.Buffer
+	tw := tabwriter.NewWriter(&buf, 0, 4, 2, ' ', 0)
+
+	fmt.Fprintf(tw, "Kernel Candidate Diff: %s -> %s (%s)\n", d.BaseKernel, d.CandidateKernel, d.DeviceName)
+	fmt.Fprintf(tw, "Duration Delta:\t%+.1f ns (%.2fx speedup, %s -> %s)\n",
+		d.DurationDeltaNs, d.SpeedupX, d.BaseClassification, d.CandidateClassification)
+	if d.CriticalPathSpeedupX > 0 {
+		fmt.Fprintf(tw, "IKET Critical Path Delta:\t%+d ns (%.2fx speedup)\n",
+			d.CriticalPathDeltaNs, d.CriticalPathSpeedupX)
+	}
+	fmt.Fprintln(tw)
+	fmt.Fprintf(tw, "== Validity ==\n")
+	fmt.Fprint(tw, d.Validity.FormatLines("  "))
+	fmt.Fprintln(tw)
+
+	fmt.Fprintf(tw, "== Per-Section Metric Deltas ==\n")
+	fmt.Fprintf(tw, "SECTION\tMETRIC\tBASE\tCANDIDATE\tDELTA\tDELTA%%\n")
+	for _, m := range d.SectionDeltas {
+		fmt.Fprintf(tw, "%s\t%s (%s)\t%.2f\t%.2f\t%+.2f\t%+.2f%%\n",
+			m.Section, m.Metric, m.Unit, m.Base, m.Candidate, m.Delta, m.DeltaPct)
+	}
+
+	if len(d.StageDeltas) > 0 {
+		fmt.Fprintln(tw)
+		fmt.Fprintf(tw, "== In-Kernel IKET Stage Deltas ==\n")
+		fmt.Fprintf(tw, "STAGE\tBASE_NS\tCAND_NS\tDELTA_NS\tSPEEDUP\tBASE_CRIT%%\tCAND_CRIT%%\n")
+		for _, s := range d.StageDeltas {
+			fmt.Fprintf(tw, "%s\t%d\t%d\t%+d\t%.2fx\t%.2f%%\t%.2f%%\n",
+				s.Name, s.BaseDurationNs, s.CandidateDurationNs,
+				s.DeltaDurationNs, s.SpeedupX, s.BaseCritSharePct, s.CandidateCritSharePct)
+		}
+	}
+
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	_, err := w.Write(buf.Bytes())
+	return err
+}
+
+func isKernelInvocation(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	if args[0] == "kernel" {
+		return true
+	}
+	return len(args) == 2 && args[0] == "help" && args[1] == "kernel"
+}
+
+func runKernelCLI(args []string, stdout io.Writer) error {
+	if len(args) == 2 && args[0] == "help" && args[1] == "kernel" {
+		_, err := io.WriteString(stdout, kernelUsage)
+		return err
+	}
+	if len(args) > 0 && args[0] == "kernel" {
+		args = args[1:]
+	}
+	if len(args) == 0 || (len(args) == 1 && isHelpFlag(args[0])) {
+		_, err := io.WriteString(stdout, kernelUsage)
+		return err
+	}
+
+	fs := flag.NewFlagSet("cudaprof kernel", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	jsonOut := fs.Bool("json", false, "emit JSON output")
+	diffBase := fs.String("diff", "", "baseline kernel report input JSON to diff against")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return fmt.Errorf("%s", strings.TrimSpace(kernelUsage))
+	}
+
+	targetInput, err := loadKernelReportInputFile(fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	targetReport, err := BuildKernelReport(targetInput)
+	if err != nil {
+		return err
+	}
+
+	if *diffBase != "" {
+		baseInput, err := loadKernelReportInputFile(*diffBase)
+		if err != nil {
+			return err
+		}
+		baseReport, err := BuildKernelReport(baseInput)
+		if err != nil {
+			return err
+		}
+		dag := targetInput.IKETDAG
+		if dag == nil {
+			dag = baseInput.IKETDAG
+		}
+		diff, err := DiffKernelReports(baseReport, targetReport, dag)
+		if err != nil {
+			return err
+		}
+		if *jsonOut {
+			enc := json.NewEncoder(stdout)
+			enc.SetIndent("", "  ")
+			return enc.Encode(diff)
+		}
+		return diff.WriteText(stdout)
+	}
+
+	if *jsonOut {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(targetReport)
+	}
+	return targetReport.WriteText(stdout)
+}
+
+func loadKernelReportInputFile(path string) (KernelReportInput, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return KernelReportInput{}, fmt.Errorf("read kernel report input %s: %w", path, err)
+	}
+	var in KernelReportInput
+	if err := json.Unmarshal(data, &in); err != nil {
+		return KernelReportInput{}, fmt.Errorf("decode kernel report input %s: %w", path, err)
+	}
+	return in, nil
+}

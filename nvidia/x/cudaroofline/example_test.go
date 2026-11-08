@@ -1,6 +1,7 @@
 package cudaroofline_test
 
 import (
+	"errors"
 	"fmt"
 	"log"
 
@@ -65,4 +66,92 @@ func ExampleLookupCeiling() {
 	// Output:
 	// device           239.6 GB/s (measured)
 	// host_page_table  162.4 GB/s (measured)
+}
+
+// ExampleLookupDeviceCeiling judges a kernel against the bandwidth measured on
+// the product it ran on, named as nvidia-smi reports it, rather than against
+// the architecture's datasheet row.
+func ExampleLookupDeviceCeiling() {
+	c, err := cudaroofline.LookupDeviceCeiling("NVIDIA H200", cudaroofline.DeviceResident)
+	if err != nil {
+		panic(err)
+	}
+	m := cudaroofline.NewModelWithCeiling(c)
+	// 8,617,984 bytes in 16,608 ns.
+	j := m.Judge(cudaroofline.Operation{Name: "attention", Bytes: 8617984, Precision: cudaroofline.BF16Tensor}, 16608)
+	fmt.Printf("%s %s: floor %.0f ns against %.0f GB/s (%s), %s\n", c.Device, c.Architecture, j.FloorNs, c.PeakMemoryGBps, c.MemoryProvenance, j.Verdict)
+
+	_, err = cudaroofline.LookupDeviceCeiling("NVIDIA H100 80GB HBM3", cudaroofline.DeviceResident)
+	fmt.Println(err != nil)
+	// Output:
+	// NVIDIA H200 sm_90: floor 3145 ns against 2740 GB/s (measured), accepted
+	// true
+}
+
+func ExampleColdRingPlan() {
+	slots, totalBytes, err := cudaroofline.ColdRingPlan(16<<20, cudaroofline.DefaultMinWorkingSetBytes)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("slots=%d total=%d MiB\n", slots, totalBytes>>20)
+	// Output:
+	// slots=32 total=512 MiB
+}
+
+func ExampleModel_CheckColdBenchmark() {
+	c, err := cudaroofline.LookupDeviceCeiling("NVIDIA L4", cudaroofline.DeviceResident)
+	if err != nil {
+		log.Fatal(err)
+	}
+	m := cudaroofline.NewModelWithCeiling(c)
+
+	slots, totalBytes, err := cudaroofline.ColdRingPlan(16<<20, cudaroofline.DefaultMinWorkingSetBytes)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// Cold 32-buffer ring rotation on NVIDIA L4: passes self-check.
+	cold, err := m.CheckColdBenchmark(cudaroofline.ColdCheckInput{
+		Name:              "qkv_m16",
+		BytesPerIter:      16 << 20,
+		FLOPsPerIter:      (16 << 20) * 16,
+		Precision:         cudaroofline.BF16Tensor,
+		DistinctBuffers:   slots,
+		WorkingSetBytes:   totalBytes,
+		DurationPerIterNs: 83180,
+	})
+	fmt.Println(cold.Format, "err:", err)
+
+	// Reusing a single 16 MiB buffer stays in L4's 48 MiB L2 at 750 GB/s:
+	// rejected by both ErrWarmBufferReuse and ErrAboveCeiling.
+	_, warmErr := m.CheckColdBenchmark(cudaroofline.ColdCheckInput{
+		Name:              "qkv_m16_warm",
+		BytesPerIter:      16 << 20,
+		DistinctBuffers:   1,
+		WorkingSetBytes:   16 << 20,
+		DurationPerIterNs: float64(16<<20) / 750.0,
+	})
+	fmt.Printf("warm reuse: warm=%v above_ceiling=%v\n",
+		errors.Is(warmErr, cudaroofline.ErrWarmBufferReuse),
+		errors.Is(warmErr, cudaroofline.ErrAboveCeiling))
+
+	// Output:
+	// qkv_m16: 16.78 MB / 83.2 us = 201.7 GB/s (77.1% of 261.6 GB/s ceiling, 32 cold buffers = 536.9 MB) err: <nil>
+	// warm reuse: warm=true above_ceiling=true
+}
+
+func ExampleModel_EvaluatePrecision() {
+	c, err := cudaroofline.LookupDeviceCeiling("NVIDIA L4", cudaroofline.DeviceResident)
+	if err != nil {
+		log.Fatal(err)
+	}
+	m := cudaroofline.NewModelWithCeiling(c)
+	pt, err := m.EvaluatePrecision("gemm_bf16", cudaroofline.BF16Tensor, 137_438_953_472, 100_663_296, 2_021_160)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("%s: %.1f TFLOPS (%s, %.0f%% of %s ceiling)\n",
+		pt.Name, pt.AttainedTFLOPS, pt.Classification, pt.Efficiency*100, pt.CeilingProvenance)
+	// Output:
+	// gemm_bf16: 68.0 TFLOPS (compute_bound, 85% of measured ceiling)
 }

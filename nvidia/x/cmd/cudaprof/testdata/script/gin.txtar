@@ -1,0 +1,47 @@
+# cudaprof gin adaptive collective planner across healthy, degraded, and stalled rails.
+
+# Healthy rails (default -gin-type gdaki) matches golden table output.
+exec cudaprof gin -gin-type gdaki
+cmp stdout healthy.golden
+
+# Proxy backend also plans over active rails.
+exec cudaprof gin -gin-type proxy -ranks 4 -op allreduce -rails 4 -stalled 1 -degraded 1
+stdout 'SelectedTransport  ncclgin'
+stdout 'ActiveRails        \[2 3\]'
+stdout 'DegradedRails      \[1\]'
+stdout 'EffectiveBwGBps    100.0'
+stdout 'RMASteps           3'
+
+# Degraded-only rails report fallback reason gin_degraded_rails_only.
+exec cudaprof gin -ranks 4 -op reducescatter -rails 3 -stalled 1 -degraded 2
+stdout 'SelectedTransport  ncclgin'
+stdout 'ActiveRails        \[1 2\]'
+stdout 'DegradedRails      \[1 2\]'
+stdout 'EffectiveBwGBps    25.0'
+stdout 'FallbackReason     gin_degraded_rails_only'
+
+# All rails stalled falls back to NVLSHM.
+exec cudaprof gin -ranks 4 -op allgather -rails 2 -stalled 2
+stdout 'SelectedTransport  nvlshm'
+stdout 'EffectiveBwGBps    0.0'
+stdout 'FallbackReason     all_gin_rails_stalled'
+stdout 'RMASteps           0'
+
+# Structured JSON output.
+exec cudaprof gin -ranks 4 -rails 2 -json
+stdout '"SelectedTransport": 6'
+stdout '"EffectiveBwGBps": 100'
+stdout '"RMASteps": 3'
+
+# GinTypeNone (-gin-type none) on hardware without RDMA/GIN support prints unsupported and exits nonzero.
+! exec cudaprof gin -gin-type none
+stderr 'unsupported'
+
+-- healthy.golden --
+FIELD              VALUE
+SelectedTransport  ncclgin
+ActiveRails        [0 1 2 3]
+DegradedRails      []
+EffectiveBwGBps    200.0
+FallbackReason     none
+RMASteps           7

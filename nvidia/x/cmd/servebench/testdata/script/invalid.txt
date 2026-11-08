@@ -1,0 +1,49 @@
+# A point with failed requests reports no numbers, and compare refuses it.
+exec chmod +x smi
+! exec servebench run -url $FAKE/s/fail=3,ttft=1ms,itl=1ms -engine fake -model m -dtype bf16 -nvidia-smi $WORK/smi -n 9 -warmup 0 -output-len 4 -o fail.json
+stderr '1 of 1 load points invalid; record written'
+stdout '^c=1 INVALID: 3 of 9 requests failed$'
+! stdout 'out_tok/s'
+grep '"summary": null' fail.json
+grep '500 Internal Server Error: injected failure' fail.json
+! exec servebench compare fail.json fail.json
+stderr 'concurrency 1 is invalid: 3 of 9 requests failed'
+
+# A server that stops before max_tokens under -ignore-eos is invalid:
+# it did less work than asked.
+! exec servebench run -url $FAKE/s/short=2,ttft=1ms,itl=1ms -engine fake -model m -dtype bf16 -nvidia-smi $WORK/smi -n 3 -warmup 0 -output-len 5 -o short.json
+stdout 'INVALID: 3 of 3 requests stopped before max_tokens under ignore_eos'
+
+# Without -ignore-eos a short output is allowed.
+exec servebench run -url $FAKE/s/short=2,ttft=1ms,itl=1ms -ignore-eos=false -engine fake -model m -dtype bf16 -nvidia-smi $WORK/smi -n 3 -warmup 0 -output-len 5 -o eos.json
+stdout '^c=1 ok=3/3 '
+within eos.json points.0.summary.output_tokens 9 9
+
+# Usage that disagrees with the stream is counted, and usage wins.
+exec servebench run -url $FAKE/s/usage=9,ttft=1ms,itl=1ms -ignore-eos=false -engine fake -model m -dtype bf16 -nvidia-smi $WORK/smi -n 2 -warmup 0 -output-len 4 -o mis.json
+within mis.json points.0.summary.usage_mismatch 2 2
+within mis.json points.0.summary.output_tokens 18 18
+within mis.json points.0.requests.0.chunks 4 4
+
+# No usage: the stream count stands, prompt tokens are unknown.
+exec servebench run -url $FAKE/s/usage=-1,ttft=1ms,itl=1ms -engine fake -model m -dtype bf16 -nvidia-smi $WORK/smi -n 2 -warmup 0 -output-len 4 -o nouse.json
+within nouse.json points.0.summary.output_tokens 8 8
+within nouse.json points.0.summary.prompt_tokens -1 -1
+
+# A dead server: every request fails.
+! exec servebench run -url http://127.0.0.1:1 -engine none -model m -dtype bf16 -nvidia-smi $WORK/smi -n 2 -warmup 0 -o dead.json
+stdout 'INVALID: 2 of 2 requests failed'
+
+# Without nvidia-smi the GPU is unknown and compare refuses.
+exec servebench run -url $FAKE/s/ttft=1ms,itl=1ms -engine fake -model m -dtype bf16 -nvidia-smi $WORK/nosuch -n 2 -warmup 0 -output-len 2 -o nogpu.json
+stdout 'gpu unknown'
+stdout CONTENDED
+! exec servebench compare nogpu.json nogpu.json
+stderr 'GPU unknown'
+
+-- smi --
+#!/bin/sh
+case "$*" in
+*query-gpu*) echo 'GPU-aaaa, NVIDIA L4, 580.1, 23034, 2040, 2040, 6250, 72.00, P0' ;;
+*compute-apps*) ;;
+esac

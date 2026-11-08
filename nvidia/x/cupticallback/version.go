@@ -3,7 +3,6 @@ package cupticallback
 import (
 	"fmt"
 
-	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/internal/cuptiversion"
 )
 
@@ -36,12 +35,31 @@ func supportedVersion(v uint32) bool {
 // CheckVersion verifies that the loaded CUPTI library version matches an
 // admitted layout witness.
 func CheckVersion() error {
-	v, err := cupti.GetVersion()
+	_, err := checkedVersion()
+	return err
+}
+
+// checkedVersion returns the loaded CUPTI version if it is supported.
+func checkedVersion() (uint32, error) {
+	v, err := native.GetVersion()
 	if err != nil {
-		return fmt.Errorf("cupticallback: get version: %w", err)
+		return 0, fmt.Errorf("cupticallback: get version: %w", err)
 	}
 	if !supportedVersion(v) {
-		return fmt.Errorf("cupticallback: unsupported CUPTI version %d", v)
+		return 0, fmt.Errorf("cupticallback: unsupported CUPTI version %d", v)
 	}
-	return nil
+	return v, nil
+}
+
+// multiSubscriberVersion is the first CUPTI version whose
+// CUpti_SubscriberParams has allowMultipleSubscribers (CUDA 13.2).
+// CUDA 13.0 and 13.1 export cuptiSubscribe_v2 with a 32-byte
+// CUpti_SubscriberParams that ends at oldSubscriberSize, so the symbol
+// alone does not mean multiple subscribers can be requested.
+const multiSubscriberVersion = 130200
+
+// canSubscribeMultiple reports whether CUPTI version v, loaded with or
+// without cuptiSubscribe_v2, accepts a request for multiple subscribers.
+func canSubscribeMultiple(v uint32, hasV2 bool) bool {
+	return hasV2 && v >= multiSubscriberVersion
 }

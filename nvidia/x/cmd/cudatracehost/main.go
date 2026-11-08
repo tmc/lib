@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/tmc/lib/nvidia/x/cudaprobe"
 	"os"
 	"os/signal"
 	"strings"
@@ -24,6 +25,8 @@ func main() {
 func run() (err error) {
 	var cfg cudatracehost.Config
 	var symbols string
+	var declarations interpositionFlags
+	flag.Var(&declarations, "interposition", "repeat symbol=declared_active|declared_inactive=evidence (caller-reported; omitted symbols unknown)")
 	flag.StringVar(&cfg.Backend, "backend", "bpf", "bpf or tracefs; no automatic fallback")
 	flag.IntVar(&cfg.PID, "pid", 0, "target process ID")
 	flag.StringVar(&cfg.Library, "library", "", "absolute mapped CUDA library path")
@@ -33,8 +36,11 @@ func run() (err error) {
 	flag.StringVar(&cfg.TraceRoot, "tracefs", "/sys/kernel/tracing", "tracefs mount")
 	flag.BoolVar(&cfg.Scheduler, "scheduler", true, "capture scheduler evidence for current target threads")
 	flag.BoolVar(&cfg.UserStack, "user-stack", false, "capture bounded frame-pointer user stacks (bpf only)")
+	flag.DurationVar(&cfg.ThreadRescanInterval, "thread-rescan-interval", 0, "opt-in bounded CUDA thread rescan interval (bpf only)")
+	flag.IntVar(&cfg.MaxThreadRescans, "max-thread-rescans", 32, "maximum rescan attempts, 1 to 128")
 	flag.Parse()
 	cfg.Symbols = strings.Split(symbols, ",")
+	cfg.Interposition = declarations
 	c, err := cudatracehost.Open(cfg)
 	if err != nil {
 		return err
@@ -56,7 +62,7 @@ func run() (err error) {
 		if err != nil {
 			reason = err.Error()
 		}
-		err = errors.Join(err, out.Encode(map[string]any{"schema": "cudatracehost/v1", "kind": "completion", "complete": false, "reason": reason, "cleanup_status": status, "ring": stats, "written_native": writtenNative, "lifecycle_loss_status": "unknown"}))
+		err = errors.Join(err, out.Encode(map[string]any{"schema": "cudatracehost/v1", "kind": "completion", "complete": false, "reason": reason, "cleanup_status": status, "ring": stats, "written_native": writtenNative, "lifecycle_loss_status": "unknown", "manifest": c.Manifest()}))
 	}()
 	allocation := "unavailable"
 	ring := "unavailable"
@@ -69,7 +75,7 @@ func run() (err error) {
 	}
 	for {
 		r, err := c.Next(ctx)
-		if r.Raw != "" || r.Native != nil || r.Capture != nil || r.Call != nil {
+		if r.Raw != "" || r.Native != nil || r.Capture != nil || r.Call != nil || r.ThreadRescan != nil {
 			if writeErr := out.Encode(r); writeErr != nil {
 				return writeErr
 			}
@@ -81,4 +87,25 @@ func run() (err error) {
 			return err
 		}
 	}
+}
+
+type interpositionFlags []cudatracehost.InterpositionDeclaration
+
+func (v *interpositionFlags) String() string { return "" }
+func (v *interpositionFlags) Set(value string) error {
+	fields := strings.SplitN(value, "=", 3)
+	if len(fields) != 3 || len(fields[0]) == 0 || len(fields[0]) > 256 || len(*v) >= 128 {
+		return fmt.Errorf("interposition: expected symbol=status=evidence")
+	}
+	d := cudatracehost.InterpositionDeclaration{Symbol: fields[0], Interposition: cudaprobe.Interposition{Status: fields[1], Evidence: fields[2]}}
+	if err := d.Interposition.Validate(); err != nil {
+		return err
+	}
+	for _, old := range *v {
+		if old.Symbol == d.Symbol {
+			return fmt.Errorf("interposition: duplicate symbol")
+		}
+	}
+	*v = append(*v, d)
+	return nil
 }

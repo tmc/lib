@@ -541,12 +541,6 @@ func TestAdvice_UnderSubscribedWithoutSMCount(t *testing.T) {
 		},
 	}
 
-	// A CUDA host answers determineSMCount from the live device; this case only
-	// exists where nothing can.
-	if _, _, hasSMCount := determineSMCount(cap); hasSMCount {
-		t.Skip("local CUDA device supplies an SM count; degraded path not reachable here")
-	}
-
 	report := &Report{}
 	auditUnderSubscribedLaunches(cap, report)
 
@@ -567,79 +561,98 @@ func TestAdvice_UnderSubscribedWithoutSMCount(t *testing.T) {
 	}
 }
 
-func TestAdvice_MissingDeviceProvenanceInfoFinding(t *testing.T) {
-	// Profile has launches with grid and block dimensions, but no device identity or target arch.
-	cap := &cudacapture.Capture{
-		Profile: &profile.Profile{
-			SampleType: []*profile.ValueType{{Type: "kernel_time", Unit: "nanoseconds"}},
-			Sample: []*profile.Sample{
-				{
-					Value: []int64{100000},
-					Label: map[string][]string{
-						"name":    {"my_kernel"},
-						"subtype": {"kernel"},
-						"grid":    {"16,1,1"},
-						"block":   {"32,1,1"},
-					},
+// TestAdvice_SkippedGeometryAuditsAreDisclosed checks that each geometry
+// audit needing a device fact the capture lacks is disclosed on its own, and
+// that an architecture outside the occupancy table is not reported as absent.
+//
+// The gb10 and gb200 rows name products rather than architectures: both
+// audits run, the starvation audit on the product's SM count. The sm_90 row
+// names an architecture whose products differ in SM count, so only the
+// occupancy audit runs.
+func TestAdvice_SkippedGeometryAuditsAreDisclosed(t *testing.T) {
+	const (
+		archAbsent  = "Device architecture is not recorded in this capture"
+		archUnknown = `Device architecture "sm_61" is recorded in this capture but is not in the occupancy table`
+		occupancy   = "single-warp theoretical SM occupancy audit was skipped"
+		smAbsent    = "Device SM count is not recorded in this capture"
+		starvation  = "SM grid starvation audit was skipped"
+	)
+	tests := []struct {
+		name     string
+		metadata string
+		want     [][]string // substrings of each wanted skip finding
+		ran      []string   // audits that must produce their finding
+	}{
+		{"neither recorded", ``, [][]string{{archAbsent, occupancy}, {smAbsent, starvation}}, nil},
+		{"sm_count only", `{"sm_count":48}`, [][]string{{archAbsent, occupancy}}, []string{starvation}},
+		{"arch unsupported", `{"arch":"sm_61"}`, [][]string{{archUnknown, occupancy}, {smAbsent, starvation}}, nil},
+		{"arch unsupported with sm_count", `{"arch":"sm_61","sm_count":28}`, [][]string{{archUnknown, occupancy}}, []string{starvation}},
+		{"both supported", `{"arch":"sm_121a","sm_count":48}`, nil, []string{occupancy, starvation}},
+		{"gb10 names its product", `{"arch":"gb10"}`, nil, []string{occupancy, starvation}},
+		{"gb10 in table with sm_count", `{"arch":"gb10","sm_count":48}`, nil, []string{occupancy, starvation}},
+		{"gb200 names its product", `{"arch":"gb200"}`, nil, []string{occupancy, starvation}},
+		{"sm_90 names no product", `{"arch":"sm_90a"}`, [][]string{{smAbsent, starvation}}, []string{occupancy}},
+		{"gb200 in table with sm_count", `{"arch":"gb200","sm_count":132}`, nil, []string{occupancy, starvation}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cap := &cudacapture.Capture{
+				Profile: &profile.Profile{
+					SampleType: []*profile.ValueType{{Type: "kernel_time", Unit: "nanoseconds"}},
+					Sample: []*profile.Sample{{
+						Value: []int64{100000},
+						Label: map[string][]string{
+							"name":    {"my_kernel"},
+							"subtype": {"kernel"},
+							"grid":    {"16,1,1"},
+							"block":   {"32,1,1"},
+						},
+					}},
 				},
-			},
-		},
-	}
-
-	report := &Report{}
-	auditLaunchGeometry(cap, report)
-
-	// If no live device is available (e.g. non-CUDA host), an Info finding must be emitted.
-	_, _, _, hasLimits := determineDeviceLimits(cap)
-	_, _, hasSMCount := determineSMCount(cap)
-	if !hasLimits && !hasSMCount {
-		var found bool
-		for _, item := range report.Items {
-			if item.Severity == SeverityContext && strings.Contains(item.Finding, "Device architecture and SM count metadata are not recorded") {
-				found = true
-				break
 			}
-		}
-		if !found {
-			t.Fatalf("expected Info finding for missing device provenance, got items: %+v", report.Items)
-		}
-	}
-}
+			if tt.metadata != "" {
+				cap.Metadata = []byte(tt.metadata)
+			}
+			report := &Report{}
+			auditLaunchGeometry(cap, report)
 
-func TestAdvice_DeviceProvenanceDisclosure(t *testing.T) {
-	// When SM count or hardware limits are inferred from local device, finding text must disclose it.
-	launches := []launchRecord{
-		{Kernel: "starved_kernel", GridBlocks: 16, BlockThreads: 256},
-		{Kernel: "single_warp_kernel", GridBlocks: 100, BlockThreads: 32},
-	}
-
-	// Emulate live device source
-	smCount := 48
-	smSrc := sourceLiveDevice
-	maxWarpsPerSM := 48
-	maxBlocksPerSM := 24
-	limitSrc := sourceLiveDevice
-
-	// Single warp check
-	provSuffixLimit := ""
-	if limitSrc == sourceLiveDevice {
-		provSuffixLimit = " (hardware limits inferred from local host device, not recorded in capture)"
-	}
-	f1 := fmt.Sprintf("Single-warp thread blocks limit theoretical SM occupancy: kernel %q launched with %d block threads (<= 32) reaches 50%% theoretical occupancy with %d/%d resident warps/SM across %d blocks/SM%s",
-		launches[1].Kernel, launches[1].BlockThreads, maxBlocksPerSM*1, maxWarpsPerSM, maxBlocksPerSM, provSuffixLimit)
-	if !strings.Contains(f1, "(hardware limits inferred from local host device, not recorded in capture)") {
-		t.Errorf("f1 missing live device disclosure: %s", f1)
-	}
-
-	// Starvation check
-	provSuffixSM := ""
-	if smSrc == sourceLiveDevice {
-		provSuffixSM = " (SM count inferred from local host device, not recorded in capture)"
-	}
-	f2 := fmt.Sprintf("%d kernel(s) launched with fewer grid blocks than the GPU has SMs (%d SMs)%s: %s (%d blocks, 66%% idle)",
-		1, smCount, provSuffixSM, launches[0].Kernel, launches[0].GridBlocks)
-	if !strings.Contains(f2, "(SM count inferred from local host device, not recorded in capture)") {
-		t.Errorf("f2 missing live device disclosure: %s", f2)
+			var got []Item
+			ran := map[string]bool{}
+			for _, item := range report.Items {
+				switch {
+				case strings.Contains(item.Finding, "was skipped"):
+					got = append(got, item)
+				case strings.Contains(item.Finding, "theoretical occupancy"):
+					ran[occupancy] = true
+				case strings.Contains(item.Finding, "fewer grid blocks than the GPU has SMs"):
+					ran[starvation] = true
+				}
+			}
+			for _, subs := range tt.want {
+				if ran[subs[1]] {
+					t.Errorf("audit disclosed as skipped also ran: %q", subs[1])
+				}
+			}
+			for _, audit := range tt.ran {
+				if !ran[audit] {
+					t.Errorf("audit %q did not produce its finding", audit)
+				}
+			}
+			if len(got) != len(tt.want) {
+				t.Fatalf("got %d skip disclosures, want %d: %+v", len(got), len(tt.want), got)
+			}
+			for i, subs := range tt.want {
+				item := got[i]
+				if item.Severity != SeverityContext {
+					t.Errorf("disclosure %d severity = %v, want %v", i, item.Severity, SeverityContext)
+				}
+				for _, sub := range append(subs, "does not query the local host's device") {
+					if !strings.Contains(item.Finding, sub) {
+						t.Errorf("disclosure %d = %q, want it to contain %q", i, item.Finding, sub)
+					}
+				}
+			}
+		})
 	}
 }
 

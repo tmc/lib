@@ -12,9 +12,14 @@ import (
 )
 
 // ExportOptions selects a bounded snapshot encoding. Metrics use private names
-// nvtelemetry.*, not the developmental OpenTelemetry hardware conventions.
+// gpu.* for registered device metrics, not the developmental OpenTelemetry
+// hardware conventions. Resource and point attributes remain nvtelemetry.*.
 // CounterStartUnixNanos must be explicitly known for cumulative OTLP counters.
 type ExportOptions struct {
+	UnixTimeMapping       *UnixTimeMapping
+	HistogramBindings     []HistogramBinding
+	MaxMetrics            int
+	MaxExplicitBounds     int
 	MaxReadings, MaxBytes int
 	OpenMetrics           bool
 	CounterStartUnixNanos int64
@@ -140,13 +145,38 @@ func otlpAttributes(r Reading, o ExportOptions) []any {
 }
 
 func exportReading(r Reading) error {
+	if err := validateSuppliedLogEvent(r); err != nil {
+		return err
+	}
+
 	if !exportText(r.Backend) || !exportText(r.SourceTimestampDomain) {
 		return fmt.Errorf("export: invalid provenance")
 	}
 	if err := ValidateReadingSource(r.Source); err != nil {
 		return fmt.Errorf("export: source: %w", err)
 	}
-	if err := validateManagedValue(r); err != nil {
+	// Managed validators consume the legacy view, as in ReadStream's V3
+	// admission. This view is never encoded; Number remains exact in output.
+	managedReading := r
+	if r.Number != nil && r.Source != nil {
+		if r.IsInt || r.IntValue != 0 || r.Value != 0 {
+			return fmt.Errorf("export: conflicting scalar representations")
+		}
+		if err := validNumber(r.Number); err != nil {
+			return fmt.Errorf("export: invalid canonical number")
+		}
+		switch {
+		case r.Number.Uint != nil:
+			managedReading.IsInt = true
+			managedReading.IntValue = *r.Number.Uint
+			managedReading.Value = float64(*r.Number.Uint)
+		case r.Number.Float != nil:
+			managedReading.Value = *r.Number.Float
+		default:
+			return fmt.Errorf("export: signed managed mapping unsupported")
+		}
+	}
+	if err := validateManagedValue(managedReading); err != nil {
 		return fmt.Errorf("export: source value: %w", err)
 	}
 	if r.Source != nil {
@@ -182,7 +212,8 @@ func exportReading(r Reading) error {
 // gauges. Evidence and reported producer/backend metadata use at most 16 fixed
 // labels; raw source IDs and labels are omitted. Clock presence flags distinguish
 // known zero from unknown; numeric clock bounds remain in diagnostic JSON or OTLP.
-// Reported native origin does not establish independent acquisition.
+// Reported native origin does not establish independent acquisition. The fixed
+// exposition profile has device scope; entity-assigned readings require OTLP.
 func WriteExposition(w io.Writer, readings []Reading, o ExportOptions) error {
 	n, b, e := exportLimits(o)
 	if e != nil {
@@ -197,6 +228,9 @@ func WriteExposition(w io.Writer, readings []Reading, o ExportOptions) error {
 	for _, r := range readings {
 		if e := exportReading(r); e != nil {
 			return e
+		}
+		if r.Observation != nil && (r.Observation.Assignment != nil || r.Observation.Scope == "process") {
+			return fmt.Errorf("export: entity attribution requires OTLP")
 		}
 		if r.Evidence != EvidenceMeasured && r.Evidence != EvidenceDerived && r.Evidence != EvidenceUnavailable {
 			return fmt.Errorf("export: invalid evidence")
@@ -233,13 +267,14 @@ func WriteExposition(w io.Writer, readings []Reading, o ExportOptions) error {
 		available := 0
 		if r.IsAvailable() {
 			available = 1
-			if math.IsNaN(r.Value) || math.IsInf(r.Value, 0) {
-				return fmt.Errorf("export: non-finite value")
+			_, value, err := exportScalar(r)
+			if err != nil {
+				return err
 			}
-			value := strconv.FormatFloat(r.Value, 'g', -1, 64)
-			if r.IsInt {
-				value = strconv.FormatUint(r.IntValue, 10)
+			if kind == KindCounter && len(value) > 0 && value[0] == '-' && value != "-0" {
+				return fmt.Errorf("export: negative cumulative counter")
 			}
+
 			fmt.Fprintf(&out, "%s%s %s\n", name, label, value)
 		}
 		fmt.Fprintf(&out, "%s_available%s %d\n", name, label, available)
@@ -256,13 +291,53 @@ func WriteExposition(w io.Writer, readings []Reading, o ExportOptions) error {
 // WriteOTLPMetrics writes an OTLP/HTTP JSON ExportMetricsServiceRequest. Gauges
 // have no invented start time. Cumulative counters require an explicit epoch.
 // Bitmasks/events and unavailable readings are refused, not miscast as gauges.
+// Resource attributes preserve bounded caller-asserted entity relationships.
+// Owner attributes require explicit process scope, complete identity and a current
+// matching clock epoch; missing attribution remains device-only. This does not
+// divide or duplicate whole-device measurements across allocation recipients.
 // Point attributes preserve evidence, bounded reported provenance, and clock
 // presence. Known clock bounds use exact decimal intValue strings. Sensor
 // timestamps retain their declared domain without an inferred unit. timeUnixNano
 // remains the collector wall timestamp, not a sensor timestamp. Attribute names
 // have the nvtelemetry. prefix followed by the exposition label name, except
 // device_uuid, which uses nvtelemetry.device.uuid.
+// Mapped V5 histograms allow 32 ordinary attributes plus the exact 13
+// source-time attributes; this does not extend the closed attribute profile.
 func WriteOTLPMetrics(w io.Writer, readings []Reading, o ExportOptions) error {
+	histogram := len(o.HistogramBindings) > 0 || o.MaxMetrics != 0 || o.MaxExplicitBounds != 0 || o.UnixTimeMapping != nil
+	for _, r := range readings {
+		if r.Observation != nil && (r.Observation.Histogram != nil || r.Observation.OTLPScopeName != nil || r.Observation.OTLPClock != nil || r.Observation.OTLPSourceTime != nil) {
+			histogram = true
+		}
+	}
+	if histogram {
+		return writeHistogramMetrics(w, readings, o)
+	}
+	return writeScalarOTLPMetrics(w, readings, o)
+}
+
+// otlpDeviceMetricName is the closed Original31 device metric profile. The old
+// wire spelling nvtelemetry.<name> maps one-to-one to gpu.<name>; canonical
+// Reading names, resource attributes and generic histograms are unchanged.
+func otlpDeviceMetricName(name string) (string, bool) {
+	switch name {
+	case MetricGPUUtilization, MetricMemoryUtilization, MetricMemoryUsedBytes,
+		MetricMemoryTotalBytes, MetricPowerUsageMW, MetricTotalEnergyMJ,
+		MetricTemperatureC, MetricSMClockMHz, MetricMemoryClockMHz,
+		MetricSMActivity, MetricTensorActivity, MetricDRAMActivity,
+		MetricPCIeRxBytesPerSec, MetricPCIeTxBytesPerSec,
+		MetricNVLinkRxBytesPerSec, MetricNVLinkTxBytesPerSec,
+		MetricPCIERxBytes, MetricPCIETxBytes,
+		"nvlink_dl_replay_errors", "nvlink_dl_recovery_errors",
+		"nvlink_dl_crc_flit_errors", "nvlink_dl_crc_data_errors", "nvlink_dl_ecc_data_errors",
+		"ecc_corrected_errors", "ecc_uncorrected_errors",
+		"retired_pages_multiple_single_bit_ecc", "retired_pages_double_bit_ecc":
+		return "gpu." + name, true
+	}
+	return "", false
+}
+
+func writeScalarOTLPMetrics(w io.Writer, readings []Reading, o ExportOptions) error {
 	n, b, e := exportLimits(o)
 	if e != nil {
 		return e
@@ -270,7 +345,7 @@ func WriteOTLPMetrics(w io.Writer, readings []Reading, o ExportOptions) error {
 	if len(readings) > n {
 		return fmt.Errorf("export: reading limit")
 	}
-	metrics := make([]any, 0, len(readings))
+	resources := newOTLPEntityExport("Metrics", b)
 	seen := map[string]bool{}
 	for _, r := range readings {
 		if e := exportReading(r); e != nil {
@@ -286,7 +361,11 @@ func WriteOTLPMetrics(w io.Writer, readings []Reading, o ExportOptions) error {
 		if !ok || unit != r.Unit || r.TimestampUnix <= 0 || r.DeviceUUID == "" || len(r.DeviceUUID) > 256 {
 			return fmt.Errorf("export: invalid identity, unit or timestamp")
 		}
-		key := r.Name + "/" + r.DeviceUUID
+		attrs, resourceKey, err := exportEntityResource(r, o)
+		if err != nil {
+			return err
+		}
+		key := exportSeriesKey(r, resourceKey)
 		if seen[key] {
 			return fmt.Errorf("export: duplicate series")
 		}
@@ -296,22 +375,33 @@ func WriteOTLPMetrics(w io.Writer, readings []Reading, o ExportOptions) error {
 			return fmt.Errorf("export: unsupported metric kind")
 		}
 		point := map[string]any{"timeUnixNano": strconv.FormatInt(r.TimestampUnix, 10), "attributes": otlpAttributes(r, o)}
-		if r.IsInt {
-			if r.IntValue > math.MaxInt64 {
-				return fmt.Errorf("export: otlp signed integer overflow")
-			}
-			point["asInt"] = strconv.FormatUint(r.IntValue, 10)
-		} else {
-			if math.IsNaN(r.Value) || math.IsInf(r.Value, 0) {
-				return fmt.Errorf("export: non-finite value")
-			}
-			point["asDouble"] = r.Value
+		valueKind, value, err := exportScalar(r)
+		if err != nil {
+			return err
 		}
-		ucum := map[string]string{"percent": "%", "bytes": "By", "bytes_per_sec": "By/s", "milliwatts": "mW", "millijoules": "mJ", "celsius": "Cel", "mhz": "MHz", "joules": "J"}[unit]
+		if kind == KindCounter && len(value) > 0 && value[0] == '-' && value != "-0" {
+			return fmt.Errorf("export: negative cumulative counter")
+		}
+		if valueKind == "float" {
+			point["asDouble"] = json.Number(value)
+		} else {
+			if valueKind == "uint" {
+				n, _ := strconv.ParseUint(value, 10, 64)
+				if n > math.MaxInt64 {
+					return fmt.Errorf("export: otlp signed integer overflow")
+				}
+			}
+			point["asInt"] = value
+		}
+		ucum := map[string]string{"percent": "%", "bytes": "By", "bytes_per_sec": "By/s", "milliwatts": "mW", "millijoules": "mJ", "celsius": "Cel", "mhz": "MHz", "joules": "J", "count": "1"}[unit]
 		if ucum == "" {
 			return fmt.Errorf("export: unsupported unit")
 		}
-		metric := map[string]any{"name": "nvtelemetry." + r.Name, "unit": ucum}
+		name, ok := otlpDeviceMetricName(r.Name)
+		if !ok {
+			return fmt.Errorf("export: unsupported device metric")
+		}
+		metric := map[string]any{"name": name, "unit": ucum}
 		points := []any{point}
 		if kind == KindCounter {
 			if !o.HasCounterStart || o.CounterStartUnixNanos <= 0 || o.CounterStartUnixNanos > r.TimestampUnix {
@@ -322,13 +412,11 @@ func WriteOTLPMetrics(w io.Writer, readings []Reading, o ExportOptions) error {
 		} else {
 			metric["gauge"] = map[string]any{"dataPoints": points}
 		}
-		metrics = append(metrics, metric)
+		if err := resources.add(resourceKey, attrs, metric); err != nil {
+			return err
+		}
 	}
-	data, e := json.Marshal(map[string]any{"resourceMetrics": []any{map[string]any{"scopeMetrics": []any{map[string]any{"scope": map[string]string{"name": "github.com/tmc/lib/nvidia/x/nvtelemetry"}, "metrics": metrics}}}}})
-	if e != nil {
-		return e
-	}
-	return exportWrite(w, data, b)
+	return resources.write(w)
 }
 
 // exportLogReason admits fixed status classes, never arbitrary driver text.
@@ -349,7 +437,8 @@ func exportLogReason(reason string) string {
 // No severity or sensor time is inferred. An unknown collector wall timestamp
 // omits timeUnixNano. Unavailable reasons retain fixed canonical status classes;
 // unrecognized reasons become "unknown". Raw labels, source IDs, and native
-// error text are omitted.
+// error text are omitted. Resource identity follows WriteOTLPMetrics. Canonical
+// signed diagnostic values use value_int64; uint64 values never pass through floats.
 func WriteOTLPLogs(w io.Writer, readings []Reading, o ExportOptions) error {
 	n, b, err := exportLimits(o)
 	if err != nil {
@@ -358,7 +447,7 @@ func WriteOTLPLogs(w io.Writer, readings []Reading, o ExportOptions) error {
 	if len(readings) > n {
 		return fmt.Errorf("export logs: reading limit")
 	}
-	records := make([]any, 0, len(readings))
+	resources := newOTLPEntityExport("Logs", b)
 	for _, r := range readings {
 		if err := exportReading(r); err != nil {
 			return err
@@ -374,14 +463,18 @@ func WriteOTLPLogs(w io.Writer, readings []Reading, o ExportOptions) error {
 		if !ok {
 			return fmt.Errorf("export logs: unsupported metric kind")
 		}
-		if r.IsAvailable() && (kind == KindBitmask || kind == KindEvent) && !r.IsInt {
-			return fmt.Errorf("export logs: event or bitmask requires integer")
+		if !r.IsAvailable() && r.Number != nil {
+			return fmt.Errorf("export logs: unavailable reading has a number")
 		}
 		fields := []any{}
 		add := func(key, value string) {
 			fields = append(fields, map[string]any{"key": key, "value": map[string]string{"stringValue": value}})
 		}
-		add("schema", "nvtelemetry.logs.v1")
+		schema := "logs.v1"
+		if suppliedLogEvent(r.Name) {
+			schema = "logs.events.v1"
+		}
+		add("schema", "nvtelemetry."+schema)
 		add("name", r.Name)
 		add("unit", r.Unit)
 		add("kind", string(kind))
@@ -391,13 +484,23 @@ func WriteOTLPLogs(w io.Writer, readings []Reading, o ExportOptions) error {
 		}
 		if r.IsAvailable() {
 			fields[4] = map[string]any{"key": "status", "value": map[string]string{"stringValue": "available"}}
-			if r.IsInt {
-				add("value_uint64", strconv.FormatUint(r.IntValue, 10))
-			} else {
-				if math.IsNaN(r.Value) || math.IsInf(r.Value, 0) {
-					return fmt.Errorf("export logs: non-finite value")
-				}
-				add("value_float64", strconv.FormatFloat(r.Value, 'g', -1, 64))
+			valueKind, value, err := exportScalar(r)
+			if err != nil {
+				return err
+			}
+			if (kind == KindBitmask || kind == KindEvent) && valueKind != "uint" {
+				return fmt.Errorf("export logs: event or bitmask requires unsigned integer")
+			}
+			if kind == KindCounter && len(value) > 0 && value[0] == '-' && value != "-0" {
+				return fmt.Errorf("export logs: negative cumulative counter")
+			}
+			switch valueKind {
+			case "uint":
+				add("value_uint64", value)
+			case "int":
+				add("value_int64", value)
+			default:
+				add("value_float64", value)
 			}
 		}
 		attrs := otlpAttributes(r, o)
@@ -405,19 +508,33 @@ func WriteOTLPLogs(w io.Writer, readings []Reading, o ExportOptions) error {
 		for _, a := range attrs {
 			attr := a.(map[string]any)
 			if attr["key"] == "nvtelemetry.export_schema" {
-				attr["value"] = map[string]string{"stringValue": "logs.v1"}
+				attr["value"] = map[string]string{"stringValue": schema}
 			}
 		}
 		attrs = append(attrs, map[string]any{"key": "nvtelemetry.collector_timestamp_known", "value": map[string]string{"stringValue": strconv.FormatBool(r.TimestampUnix > 0)}})
 		record := map[string]any{"body": map[string]any{"kvlistValue": map[string]any{"values": fields}}, "attributes": attrs}
-		if r.TimestampUnix > 0 {
-			record["timeUnixNano"] = strconv.FormatInt(r.TimestampUnix, 10)
+		var resourceAttrs []any
+		var resourceKey string
+		var err error
+		if suppliedLogEvent(r.Name) {
+			attrs, err = eventLogTime(r, o, record, attrs)
+			if err != nil {
+				return err
+			}
+			record["attributes"] = attrs
+			resourceAttrs, resourceKey, err = eventEntityResource(r, o)
+		} else {
+			if r.TimestampUnix > 0 {
+				record["timeUnixNano"] = strconv.FormatInt(r.TimestampUnix, 10)
+			}
+			resourceAttrs, resourceKey, err = exportEntityResource(r, o)
 		}
-		records = append(records, record)
+		if err != nil {
+			return err
+		}
+		if err := resources.add(resourceKey, resourceAttrs, record); err != nil {
+			return err
+		}
 	}
-	data, err := json.Marshal(map[string]any{"resourceLogs": []any{map[string]any{"scopeLogs": []any{map[string]any{"scope": map[string]string{"name": "github.com/tmc/lib/nvidia/x/nvtelemetry"}, "logRecords": records}}}}})
-	if err != nil {
-		return err
-	}
-	return exportWrite(w, data, b)
+	return resources.write(w)
 }

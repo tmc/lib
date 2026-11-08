@@ -1,13 +1,18 @@
 package cudasearch
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/tmc/lib/egraphcore"
 	"github.com/tmc/lib/nvidia/x/cudatrial"
 	"github.com/tmc/lib/nvidia/x/egraph"
 )
@@ -16,18 +21,40 @@ import (
 // rejected by Search. Zero state, depth, action and evaluation limits select
 // defaults; zero memory, extraction, compilation and timeout limits are unlimited.
 type SearchBudget struct {
-	MaxStates          int           // Initial state plus attempted transitions, including failures/no-ops.
-	MaxNodesPerState   int           // Maximum admitted e-nodes per state; zero is unlimited.
-	MaxClassesPerState int           // Maximum admitted e-classes per state; zero is unlimited.
-	MaxDepth           int           // Maximum transition depth from root
-	MaxActions         int           // Maximum candidate actions evaluated per state
-	MaxTotalActions    int           // Maximum attempted transitions across the search (default 1000)
-	MaxMemoryBytes     int64         // Maximum accounted search state memory (or 0 for unlimited)
-	MaxEvaluations     int           // Maximum number of compiler/evaluator calls
-	MaxExtractions     int           // Built-in evaluator extraction attempts; zero is unlimited.
-	MaxExtractionWork  int           // Total built-in extraction work units; zero is unlimited.
-	MaxCompilations    int           // Built-in evaluator compile attempts; zero is unlimited.
-	Timeout            time.Duration // Maximum wall time for search
+	MaxStates          int // Initial state plus attempted transitions, including failures/no-ops.
+	MaxNodesPerState   int // Maximum admitted e-nodes per state; zero is unlimited.
+	MaxClassesPerState int // Maximum admitted e-classes per state; zero is unlimited.
+	MaxDepth           int // Maximum transition depth from root
+	MaxActions         int // Maximum candidate actions evaluated per state
+	MaxTotalActions    int // Maximum attempted transitions across the search (default 1000)
+	// MaxMemoryBytes limits accounted storage: reachable state and payload
+	// storage, retained candidate data, declared callback workspace, and device
+	// buffers reserved by built-in compilers. Zero is unlimited. Accounting uses
+	// Go value sizes, slice capacities, strings and live map entries; it excludes
+	// allocator/map bucket overhead, runtime/driver/compiler internals and caller
+	// captures. Built-in matching, extraction, clone copies and rewrite transitions
+	// reserve their supported storage before allocation; post-transition reachable
+	// state measurement remains a conservative extra charge on the branch owner.
+	// Ordinary scoring/policy setup also reserves its supported copies and
+	// encodings. Profile/catalog setup and evaluator metadata remain partial, so
+	// this is not a complete owned cap. Frontier/tree containers, fingerprints
+	// and retained rejection copies reserve their declared storage before
+	// allocation. Their map units are a header and key/value slots, not a bound
+	// on runtime bucket storage.
+	MaxMemoryBytes int64
+	// CallbackMemoryBytes declares the maximum simultaneously owned storage of
+	// opaque evaluator/compiler callbacks, including opaque executable workspace.
+	// With a memory limit, zero refuses callbacks lacking built-in accounting.
+	// The caller must uphold this declaration; it is not a sandbox or measured
+	// peak. A zero-allocation callback still needs a conservative positive
+	// declaration because zero means undeclared. Built-in compiler device buffers
+	// are reserved separately.
+	CallbackMemoryBytes int64
+	MaxEvaluations      int           // Maximum number of compiler/evaluator calls
+	MaxExtractions      int           // Built-in evaluator extraction attempts; zero is unlimited.
+	MaxExtractionWork   int           // Total built-in extraction work units; zero is unlimited.
+	MaxCompilations     int           // Built-in evaluator compile attempts; zero is unlimited.
+	Timeout             time.Duration // Maximum wall time for search
 }
 
 // DefaultBudget provides sensible conservative limits.
@@ -49,9 +76,10 @@ func DefaultBudget() SearchBudget {
 type BeamConfig struct {
 	EvaluatorID string // Caller-qualified evaluator/callback policy identity, if needed.
 	Profile     *ProfileActions
-	BeamWidth   int          // Number of top candidate states retained per depth level
-	Budget      SearchBudget // Search resource budget
-	RootName    string       // E-graph named root to extract/evaluate (default: "root")
+	Memory      *SearchMemory // Optional frozen catalog and cross-task exploration policy.
+	BeamWidth   int           // Number of top candidate states retained per depth level
+	Budget      SearchBudget  // Search resource budget
+	RootName    string        // E-graph named root to extract/evaluate (default: "root")
 }
 
 // BeamSearch executes deterministic beam exploration over e-graph rewrite transitions.
@@ -114,12 +142,29 @@ func (b *BeamSearch) Search(ctx context.Context, initial *egraph.SearchState, ru
 
 	startTime := time.Now()
 	budget := b.cfg.Budget
-	profile := freezeProfileActions(b.cfg.Profile)
 	ctx, work, err := searchWorkBudget(ctx, budget, eval)
 	if err != nil {
 		return nil, err
 	}
-	policy, policyComplete, err := makeSearchPolicy("beam", b.cfg.RootName, budget, map[string]string{"beam_width": fmt.Sprint(b.cfg.BeamWidth), "tie_order": "full-replay-path-v1"}, 0, rules, eval, work, profile, b.cfg.EvaluatorID)
+	defer work.closeSearch()
+	book, err := newSearchBookkeeping(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer book.close()
+	if err := validateMemoryEvaluator(b.cfg.Memory, eval, book.temporary()); err != nil {
+		return nil, err
+	}
+	var priors profileActions
+	if err := freezeBoundedSearchMemory(b.cfg.Memory, &priors, book.temporary(), book.retained()); err != nil {
+		return nil, err
+	}
+	profile, err := freezeBoundedProfile(b.cfg.Profile, book.temporary(), book.retained())
+	if err != nil {
+		return nil, err
+	}
+	profile.memory, profile.weights = priors.memory, priors.weights
+	policy, policyComplete, err := makeSearchPolicy("beam", b.cfg.RootName, budget, searchPolicyOptions{beamWidth: b.cfg.BeamWidth}, 0, rules, eval, work, profile, b.cfg.EvaluatorID)
 	if err != nil {
 		return nil, err
 	}
@@ -132,53 +177,66 @@ func (b *BeamSearch) Search(ctx context.Context, initial *egraph.SearchState, ru
 	stateCount := 0
 	evalCount := 0
 	actionCount := 0
-	var accountedMemory int64
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrSearchCancelled, err)
 	}
 
-	rootID, ok := initial.CanonicalRoot(b.cfg.RootName)
-	if !ok {
-		return nil, fmt.Errorf("cudasearch: missing search root %q", b.cfg.RootName)
+	borrowedInitial := initial
+	if work.memory.limit > 0 {
+		initial, err = cloneSearchState(ctx, initial)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if err := admitGraphBudget(initial, budget); err != nil {
 		return nil, err
 	}
-	accountedMemory = estimateStateMemory(initial)
-	if budget.MaxMemoryBytes > 0 && accountedMemory > budget.MaxMemoryBytes {
-		return nil, ErrMemoryBudgetExceeded
+	if err := retainSearchValue(ctx, borrowedInitial, false); err != nil {
+		return nil, err
+	}
+	rootID, ok := initial.CanonicalRoot(b.cfg.RootName)
+	if !ok {
+		return nil, fmt.Errorf("cudasearch: missing search root %q", b.cfg.RootName)
 	}
 
 	// Evaluate initial state candidate
-	initCand, err := eval.Evaluate(ctx, initial, rootID)
+	initCand, err := evaluateSearch(ctx, eval, initial, rootID)
 	evalCount++
 	if err == nil {
 		err = admitSearchCandidate(initCand)
 	}
 	if err != nil {
 		failure := fmt.Errorf("cudasearch: failed evaluating initial state: %w", err)
-		return &SearchResult{PolicyID: policy, PolicyComplete: policyComplete, Strategy: "beam",
-			ProfileDecision: profile.decision, ProfileGuidance: profile.guidance, ProfileFallback: profile.fallback,
-			Rejected: []CandidateRejection{rejection(initial, eval, err)}, StopReason: failure,
+		initCand.Close()
+		rejectedInitial, memoryErr := retainSearchRejection(ctx, initial, eval, err)
+		var initialRejections []CandidateRejection
+		if memoryErr == nil {
+			initialRejections, memoryErr = bookkeepingAppend(book.retained(), initialRejections, rejectedInitial)
+		}
+		if memoryErr != nil {
+			failure = errors.Join(failure, memoryErr)
+		}
+		return &SearchResult{bookkeeping: book.takeResult(), clones: work.memory.takeClones(), PolicyID: policy, PolicyComplete: policyComplete, Strategy: "beam",
+			MemoryDecision: profile.memory, ProfileDecision: profile.decision, ProfileGuidance: profile.guidance, ProfileFallback: profile.fallback,
+			Rejected: initialRejections, StopReason: failure,
 			StatesVisited: 1, Evaluations: 1, Extractions: work.extractions, ExtractionWork: work.extractionWork,
-			Compilations: work.compilations, WorkAccounted: work.known, AccountedBytes: accountedMemory,
+			Compilations: work.compilations, WorkAccounted: work.known, AccountedBytes: work.memory.accountedBytes(),
 			Duration: time.Since(startTime)}, failure
 	}
 
 	initCost := initCand.Cost
 	initialItem := beamItem{
-		state:      initial.Clone(),
+		state:      initial,
 		cost:       initCost,
 		derivation: initial.Derivation,
 		candidate:  initCand,
 	}
 
 	stateCount = 1
-	currentBeam := []beamItem{initialItem}
+	var currentBeam []beamItem
 	var bestGlobal *CandidatePlan = initCand
 	bestPath := initial.Derivation
 	var allEvaluated []*CandidatePlan
-	allEvaluated = append(allEvaluated, initCand)
 	var rejected []CandidateRejection
 	var stopReason error
 	finish := func(err error) (*SearchResult, error) {
@@ -188,11 +246,35 @@ func (b *BeamSearch) Search(ctx context.Context, initial *egraph.SearchState, ru
 		if err != nil {
 			stopReason = err
 		}
-		return &SearchResult{PolicyID: policy, PolicyComplete: policyComplete, ProfileDecision: profile.decision, ProfileGuidance: profile.guidance, ProfileFallback: profile.fallback, Strategy: "beam", Winner: bestGlobal, AllCandidates: allEvaluated, Rejected: rejected, StopReason: stopReason, StatesVisited: stateCount, ActionsAttempted: actionCount, Evaluations: evalCount, Extractions: work.extractions, ExtractionWork: work.extractionWork, Compilations: work.compilations, WorkAccounted: work.known, AccountedBytes: accountedMemory, Duration: time.Since(startTime)}, err
+		return &SearchResult{bookkeeping: book.takeResult(), clones: work.memory.takeClones(), MemoryDecision: profile.memory, PolicyID: policy, PolicyComplete: policyComplete, ProfileDecision: profile.decision, ProfileGuidance: profile.guidance, ProfileFallback: profile.fallback, Strategy: "beam", Winner: bestGlobal, AllCandidates: allEvaluated, Rejected: rejected, StopReason: stopReason, StatesVisited: stateCount, ActionsAttempted: actionCount, Evaluations: evalCount, Extractions: work.extractions, ExtractionWork: work.extractionWork, Compilations: work.compilations, WorkAccounted: work.known, AccountedBytes: work.memory.accountedBytes(), Duration: time.Since(startTime)}, err
+	}
+	allEvaluated, err = bookkeepingAppend(book.retained(), allEvaluated, initCand)
+	if err != nil {
+		return finish(err)
+	}
+	currentBeam, err = bookkeepingAppend(book.temporary(), currentBeam, initialItem)
+	if err != nil {
+		return finish(err)
 	}
 
-	seenStates := make(map[string]bool)
-	seenStates[stateFingerprint(initial)] = true
+	if work.memory.limit == 0 {
+		cloned, err := cloneSearchState(ctx, initial)
+		if err != nil {
+			return finish(err)
+		}
+		currentBeam[0].state = cloned
+	}
+	seenStates, err := bookkeepingMap[string, bool](book.temporary())
+	if err != nil {
+		return finish(err)
+	}
+	fp, err := stateFingerprintWithMemory(initial, book.temporary())
+	if err != nil {
+		return finish(err)
+	}
+	if err := bookkeepingPut(book.temporary(), seenStates, fp, true); err != nil {
+		return finish(err)
+	}
 
 	for depth := 1; depth <= budget.MaxDepth; depth++ {
 		if err := ctx.Err(); err != nil {
@@ -223,7 +305,12 @@ func (b *BeamSearch) Search(ctx context.Context, initial *egraph.SearchState, ru
 			if actionLimit <= 0 {
 				actionLimit = 50
 			}
-			actions := egraph.EnumerateActionsBounded(item.state.Graph, rules, actionLimit)
+			ownedActions, err := enumerateSearchActions(ctx, item.state, rules, actionLimit)
+			if err != nil {
+				return finish(err)
+			}
+			defer ownedActions.Close()
+			actions := ownedActions.Actions
 			profile.order(actions)
 
 			for _, act := range actions {
@@ -245,8 +332,15 @@ func (b *BeamSearch) Search(ctx context.Context, initial *egraph.SearchState, ru
 				stateCount++
 
 				actionCount++
-				res, applyErr := item.state.ApplyAction(act)
+				res, cloneOwner, applyErr := applySearchAction(ctx, item.state, act)
+				if errors.Is(applyErr, ErrMemoryBudgetExceeded) || errors.Is(applyErr, ErrMemoryAccountingUnavailable) {
+					if cloneOwner != nil {
+						work.memory.retainClone(cloneOwner)
+					}
+					return finish(applyErr)
+				}
 				if applyErr != nil || res.NoOp {
+					cloneOwner.close()
 					continue
 				}
 				if err := admitGraphBudget(res.State, budget); err != nil {
@@ -254,16 +348,15 @@ func (b *BeamSearch) Search(ctx context.Context, initial *egraph.SearchState, ru
 					return finish(nil)
 				}
 
-				fp := stateFingerprint(res.State)
+				fp, err := stateFingerprintWithMemory(res.State, book.temporary())
+				if err != nil {
+					return finish(err)
+				}
 				if seenStates[fp] {
 					continue
 				}
-				seenStates[fp] = true
-
-				mem := estimateStateMemory(res.State)
-				accountedMemory += mem
-				if budget.MaxMemoryBytes > 0 && accountedMemory > budget.MaxMemoryBytes {
-					return finish(ErrMemoryBudgetExceeded)
+				if err := bookkeepingPut(book.temporary(), seenStates, fp, true); err != nil {
+					return finish(err)
 				}
 
 				// Extract and evaluate candidate from this state
@@ -277,32 +370,51 @@ func (b *BeamSearch) Search(ctx context.Context, initial *egraph.SearchState, ru
 					break
 				}
 
-				cand, evalErr := eval.Evaluate(ctx, res.State, candRoot)
+				cand, evalErr := evaluateSearch(ctx, eval, res.State, candRoot)
 				evalCount++
 				if evalErr == nil {
 					evalErr = admitComparableCandidate(cand, initCand)
 				}
 				if evalErr != nil {
-					rejected = append(rejected, rejection(res.State, eval, evalErr))
+					cand.Close()
+					r, memoryErr := retainSearchRejection(ctx, res.State, eval, evalErr)
+					if memoryErr != nil {
+						return finish(memoryErr)
+					}
+					rejected, memoryErr = bookkeepingAppend(book.retained(), rejected, r)
+					if memoryErr != nil {
+						return finish(memoryErr)
+					}
+					if errors.Is(evalErr, ErrMemoryBudgetExceeded) || errors.Is(evalErr, ErrMemoryAccountingUnavailable) {
+						return finish(evalErr)
+					}
 					if work.exhausted {
 						return finish(nil)
 					}
 					continue
 				}
 
-				allEvaluated = append(allEvaluated, cand)
+				// Keep a newly admitted best even if the candidate pool cannot grow.
+				if cand.Cost < bestGlobal.Cost || (cand.Cost == bestGlobal.Cost && compareSearchDerivations(res.State.Derivation, bestPath) < 0) {
+					bestGlobal = cand
+					bestPath = res.State.Derivation
+				}
+				allEvaluated, err = bookkeepingAppend(book.retained(), allEvaluated, cand)
+				if err != nil {
+					if cand != bestGlobal {
+						cand.Close()
+					}
+					return finish(err)
+				}
 
-				nextFrontier = append(nextFrontier, beamItem{
+				nextFrontier, err = bookkeepingAppend(book.temporary(), nextFrontier, beamItem{
 					state:      res.State,
 					cost:       cand.Cost,
 					derivation: res.State.Derivation,
 					candidate:  cand,
 				})
-
-				// Update best global independently of beam pruning
-				if cand.Cost < bestGlobal.Cost || (cand.Cost == bestGlobal.Cost && compareDerivations(res.State.Derivation, bestPath) < 0) {
-					bestGlobal = cand
-					bestPath = res.State.Derivation
+				if err != nil {
+					return finish(err)
 				}
 			}
 		}
@@ -315,11 +427,14 @@ func (b *BeamSearch) Search(ctx context.Context, initial *egraph.SearchState, ru
 		// Sort nextFrontier with stable tie-breaking:
 		// Primary: Cost (ascending, lower is better)
 		// Secondary: full replay-path lexicographical order
-		sort.SliceStable(nextFrontier, func(i, j int) bool {
-			if nextFrontier[i].cost != nextFrontier[j].cost {
-				return nextFrontier[i].cost < nextFrontier[j].cost
+		slices.SortStableFunc(nextFrontier, func(a, b beamItem) int {
+			if a.cost < b.cost {
+				return -1
 			}
-			return compareDerivations(nextFrontier[i].derivation, nextFrontier[j].derivation) < 0
+			if a.cost > b.cost {
+				return 1
+			}
+			return compareSearchDerivations(a.derivation, b.derivation)
 		})
 
 		// Retain up to BeamWidth items
@@ -351,7 +466,7 @@ func admitSearchCandidate(c *CandidatePlan) error {
 			return fmt.Errorf("%w: measured candidate has no complete receipt", ErrNoAdmittedPlan)
 		}
 		kind := c.Receipt.TimingKind
-		if kind != cudatrial.TimingSummedKernel && kind != cudatrial.TimingGPUBusy {
+		if kind != cudatrial.TimingSummedKernel && kind != cudatrial.TimingGPUBusy && kind != cudatrial.TimingCUDAEvent {
 			return ErrTimingKindMismatch
 		}
 		if duration, err := c.Receipt.DurationFor(kind); err != nil || duration <= 0 {
@@ -380,50 +495,150 @@ func admitComparableCandidate(c, baseline *CandidatePlan) error {
 // search's initial graph. Different derivations remain distinct even when they
 // extract the same program; this is not a semantic graph-equivalence test.
 func stateFingerprint(s *egraph.SearchState) string {
+	key, _ := stateFingerprintWithMemory(s, nil)
+	return key
+}
+
+// Count the exact encoded bytes first. Sorting uses one admitted key buffer;
+// the builder then requests its complete capacity before writing any bytes.
+func stateFingerprintWithMemory(s *egraph.SearchState, memory *egraphcore.MemoryScope) (string, error) {
 	if s == nil || s.Graph == nil {
-		return "<nil>"
+		return "<nil>", nil
 	}
-	var sb strings.Builder
-	writeString := func(value string) {
-		fmt.Fprintf(&sb, "%d:", len(value))
-		sb.WriteString(value)
+	keyCount := len(s.Roots)
+	for _, action := range s.Derivation {
+		keyCount = max(keyCount, len(action.Subst))
 	}
-	keys := make([]string, 0, len(s.Roots))
-	for key := range s.Roots {
-		keys = append(keys, key)
+	if err := bookkeepingSlots[string](memory, keyCount); err != nil {
+		return "", err
 	}
-	sort.Strings(keys)
-	fmt.Fprintf(&sb, "%d;", len(keys))
-	for _, key := range keys {
-		writeString(key)
-		fmt.Fprintf(&sb, "%d;", s.Graph.Find(s.Roots[key]))
-	}
-	fmt.Fprintf(&sb, "%d;", len(s.Derivation))
-	for _, a := range s.Derivation {
-		writeString(a.RuleName)
-		writeString(a.RuleID)
-		writeString(a.Source)
-		writeString(a.RHSNode)
-		fmt.Fprintf(&sb, "%d;%d;", a.ClassID, a.StepIndex)
+	keys := make([]string, 0, keyCount)
+	write := func(w *stateKeyWriter) {
 		keys = keys[:0]
-		for key := range a.Subst {
+		for key := range s.Roots {
 			keys = append(keys, key)
 		}
 		sort.Strings(keys)
-		fmt.Fprintf(&sb, "%d;", len(keys))
+		w.number(int64(len(keys)), ';')
 		for _, key := range keys {
-			writeString(key)
-			fmt.Fprintf(&sb, "%d;", a.Subst[key])
+			w.text(key)
+			w.number(int64(s.Graph.Find(s.Roots[key])), ';')
+		}
+		w.number(int64(len(s.Derivation)), ';')
+		for _, a := range s.Derivation {
+			w.text(a.RuleName)
+			w.text(a.RuleID)
+			w.text(a.Source)
+			w.text(a.RHSNode)
+			w.number(int64(a.ClassID), ';')
+			w.number(int64(a.StepIndex), ';')
+			keys = keys[:0]
+			for key := range a.Subst {
+				keys = append(keys, key)
+			}
+			sort.Strings(keys)
+			w.number(int64(len(keys)), ';')
+			for _, key := range keys {
+				w.text(key)
+				w.number(int64(a.Subst[key]), ';')
+			}
 		}
 	}
-	return sb.String()
+	w := stateKeyWriter{counting: true}
+	write(&w)
+	if w.overflow || w.bytes > math.MaxInt {
+		return "", ErrMemoryBudgetExceeded
+	}
+	if err := bookkeepingSlots[byte](memory, int(w.bytes)); err != nil {
+		return "", err
+	}
+	w.counting = false
+	w.builder.Grow(int(w.bytes))
+	write(&w)
+	return w.builder.String(), nil
+}
+
+type stateKeyWriter struct {
+	builder            strings.Builder
+	bytes              int64
+	counting, overflow bool
+}
+
+func (w *stateKeyWriter) add(n int) {
+	if int64(n) > math.MaxInt64-w.bytes {
+		w.overflow = true
+	} else {
+		w.bytes += int64(n)
+	}
+}
+
+func (w *stateKeyWriter) number(n int64, suffix byte) {
+	var buf [21]byte
+	value := strconv.AppendInt(buf[:0], n, 10)
+	value = append(value, suffix)
+	if w.counting {
+		w.add(len(value))
+	} else {
+		w.builder.Write(value)
+	}
+}
+
+func (w *stateKeyWriter) text(value string) {
+	w.number(int64(len(value)), ':')
+	if w.counting {
+		w.add(len(value))
+	} else {
+		w.builder.WriteString(value)
+	}
+}
+
+// Search's sort comparator must not allocate substitution-key slices. Scan
+// the next lexical key instead; this preserves the existing replay ordering.
+func compareSearchDerivations(a, b []egraph.Action) int {
+	for i := 0; i < min(len(a), len(b)); i++ {
+		x, y := a[i], b[i]
+		for _, pair := range [][2]string{{x.RuleName, y.RuleName}, {x.RuleID, y.RuleID}, {x.Source, y.Source}, {x.RHSNode, y.RHSNode}} {
+			if n := cmp.Compare(pair[0], pair[1]); n != 0 {
+				return n
+			}
+		}
+		if n := cmp.Compare(x.ClassID, y.ClassID); n != 0 {
+			return n
+		}
+		if n := cmp.Compare(x.StepIndex, y.StepIndex); n != 0 {
+			return n
+		}
+		previous := ""
+		for j := 0; j < min(len(x.Subst), len(y.Subst)); j++ {
+			next := func(values egraph.Subst) string {
+				key, found := "", false
+				for k := range values {
+					if (j == 0 || k > previous) && (!found || k < key) {
+						key, found = k, true
+					}
+				}
+				return key
+			}
+			xk, yk := next(x.Subst), next(y.Subst)
+			if n := cmp.Compare(xk, yk); n != 0 {
+				return n
+			}
+			if n := cmp.Compare(x.Subst[xk], y.Subst[yk]); n != 0 {
+				return n
+			}
+			previous = xk
+		}
+		if n := cmp.Compare(len(x.Subst), len(y.Subst)); n != 0 {
+			return n
+		}
+	}
+	return cmp.Compare(len(a), len(b))
 }
 
 func estimateStateMemory(s *egraph.SearchState) int64 {
-	if s == nil || s.Graph == nil {
-		return 0
+	bytes, err := storageBytes(s)
+	if err != nil {
+		return math.MaxInt64
 	}
-	// Conservative estimate: ~512 bytes per class + ~128 bytes per derivation step + 2048 base
-	classes := len(s.Graph.Classes())
-	return int64(2048 + (classes * 512) + (len(s.Derivation) * 128))
+	return bytes
 }

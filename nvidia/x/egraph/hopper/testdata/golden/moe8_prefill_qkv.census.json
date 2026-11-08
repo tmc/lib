@@ -1,0 +1,12 @@
+{
+  "source_sha256": "39e2345117c60396f7acc75332855e890e1e29560019be81585fcc166e3f413b",
+  "kernels": {
+    "_Z16moe8_prefill_qkviPKtS0_Pt": {
+      "loads": {},
+      "stores": {
+        "u32": 32
+      },
+      "late_loads": 0
+    }
+  }
+}

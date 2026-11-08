@@ -26,11 +26,50 @@ func BlockReduceSum(vals []float32) float32 {
 // MatMul computes standard row-major matrix multiplication C = A x B on CPU.
 // A has shape (M x K), B has shape (K x N), returning C of shape (M x N).
 func MatMul(a, b []float32, M, N, K int) ([]float32, error) {
-	if len(a) != M*K || len(b) != K*N {
+	if M < 0 || N < 0 || K < 0 {
+		return nil, fmt.Errorf("cudaref: negative MatMul dimension (%d x %d, %d x %d)", M, K, K, N)
+	}
+
+	maxInt := int(^uint(0) >> 1)
+	product := func(name string, x, y int) (int, error) {
+		if x != 0 && y > maxInt/x {
+			return 0, fmt.Errorf("cudaref: %s element count overflows int", name)
+		}
+		return x * y, nil
+	}
+	inputElements, err := product("MatMul A", M, K)
+	if err != nil {
+		return nil, err
+	}
+	rightElements, err := product("MatMul B", K, N)
+	if err != nil {
+		return nil, err
+	}
+	outputElements, err := product("MatMul output", M, N)
+	if err != nil {
+		return nil, err
+	}
+	for _, buffer := range []struct {
+		name     string
+		elements int
+	}{
+		{"MatMul A", inputElements},
+		{"MatMul B", rightElements},
+		{"MatMul output", outputElements},
+	} {
+		if buffer.elements > maxInt/4 {
+			return nil, fmt.Errorf("cudaref: %s float32 byte size overflows int", buffer.name)
+		}
+	}
+
+	if len(a) != inputElements || len(b) != rightElements {
 		return nil, fmt.Errorf("cudaref: dimension mismatch in MatMul (%dx%d, %dx%d)", M, K, K, N)
 	}
 
-	c := make([]float32, M*N)
+	c := make([]float32, outputElements)
+	if outputElements == 0 {
+		return c, nil
+	}
 	for i := 0; i < M; i++ {
 		for j := 0; j < N; j++ {
 			var acc float64
@@ -78,7 +117,15 @@ func Softmax(src []float32) []float32 {
 }
 
 // ElementwiseUnary evaluates unary operations on CPU with explicit IEEE-754 adherence.
+// relu_grad chooses the zero subgradient at x == 0; all unary operations,
+// including relu_grad and gelu_grad, propagate NaN.
 func ElementwiseUnary(src []float32, op string) ([]float32, error) {
+	switch op {
+	case "relu", "relu_grad", "gelu", "gelu_grad", "silu", "exp", "log", "sqrt", "neg":
+	default:
+		return nil, fmt.Errorf("cudaref: unknown unary op %s", op)
+	}
+
 	dst := make([]float32, len(src))
 	for i, v := range src {
 		if math.IsNaN(float64(v)) {
@@ -92,10 +139,22 @@ func ElementwiseUnary(src []float32, op string) ([]float32, error) {
 			} else {
 				dst[i] = 0.0
 			}
+		case "relu_grad":
+			if v > 0 {
+				dst[i] = 1
+			} else {
+				dst[i] = 0
+			}
 		case "gelu":
 			// Exact erf formulation: 0.5 * x * (1 + erf(x / sqrt(2)))
 			x := float64(v)
 			dst[i] = float32(0.5 * x * (1.0 + math.Erf(x/math.Sqrt2)))
+		case "gelu_grad":
+			// Exact derivative: Phi(x) + x*phi(x).
+			x := float64(v)
+			cdf := 0.5 * (1.0 + math.Erf(x/math.Sqrt2))
+			pdf := math.Exp(-0.5*x*x) / math.Sqrt(2*math.Pi)
+			dst[i] = float32(cdf + x*pdf)
 		case "silu":
 			x := float64(v)
 			dst[i] = float32(x / (1.0 + math.Exp(-x)))
@@ -107,8 +166,6 @@ func ElementwiseUnary(src []float32, op string) ([]float32, error) {
 			dst[i] = float32(math.Sqrt(float64(v)))
 		case "neg":
 			dst[i] = -v
-		default:
-			return nil, fmt.Errorf("cudaref: unknown unary op %s", op)
 		}
 	}
 	return dst, nil
@@ -119,6 +176,12 @@ func ElementwiseBinary(a, b []float32, op string) ([]float32, error) {
 	if len(a) != len(b) {
 		return nil, fmt.Errorf("cudaref: length mismatch (%d vs %d)", len(a), len(b))
 	}
+	switch op {
+	case "add", "sub", "mul", "multiply", "div":
+	default:
+		return nil, fmt.Errorf("cudaref: unknown binary op %s", op)
+	}
+
 	dst := make([]float32, len(a))
 	for i := range a {
 		switch op {
@@ -130,8 +193,6 @@ func ElementwiseBinary(a, b []float32, op string) ([]float32, error) {
 			dst[i] = a[i] * b[i]
 		case "div":
 			dst[i] = a[i] / b[i]
-		default:
-			return nil, fmt.Errorf("cudaref: unknown binary op %s", op)
 		}
 	}
 	return dst, nil

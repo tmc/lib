@@ -22,8 +22,10 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/cudadiag"
 	"github.com/tmc/lib/nvidia/x/cudaprof"
 	"github.com/tmc/lib/nvidia/x/cudaprof/isolation"
+	"github.com/tmc/lib/nvidia/x/cuptiactivity"
 	"github.com/tmc/lib/nvidia/x/internal/capturefiles"
 )
 
@@ -51,6 +53,15 @@ const (
 	// own outcome is unknown, so the capture is explicitly partial and never
 	// successful. See observeOptions.recoverUnfinalized.
 	captureOutcomePartialRecovered = "partial-recovered"
+	// captureOutcomePartialPCSampling reports a capture whose activity stream
+	// finalized cleanly while its PC sampling table or hardware buffer dropped
+	// samples or overflowed.
+	captureOutcomePartialPCSampling = "partial-pcsampling"
+	// CompletionReasonPartialHWTrace reports a capture that requested hardware
+	// event system (HES) kernel timestamp tracing (--hw-trace) where HES failed
+	// to activate or fell back to software/semaphore tracing.
+	CompletionReasonPartialHWTrace = "partial-hw-trace"
+	captureOutcomePartialHWTrace   = CompletionReasonPartialHWTrace
 )
 
 // Whole-run completeness. CaptureSuccess qualifies the target generation only:
@@ -218,6 +229,7 @@ func (l captureLoss) retainedFraction() (float64, bool) {
 // captureOptions is the policy for one capture invocation. command contains
 // the target argv after the -- separator and is never interpreted by a shell.
 type captureOptions struct {
+	ConfigFile             string
 	CapturePlanFile        string
 	CapturePlanCooperative bool
 
@@ -245,8 +257,10 @@ type captureOptions struct {
 	// cuts journal volume by an order of magnitude. apiActivitySet records
 	// whether the caller said anything, so an untouched flag leaves the
 	// target's own environment alone, as the collection policy below does.
-	APIActivity    bool
-	apiActivitySet bool
+	APIActivity          bool
+	apiActivitySet       bool
+	APIFirewall          *cuptiactivity.DriverAPIFirewall
+	UnfilteredDriverAPIs bool
 	// HostSampleHz samples thread run states and CPU tick counters from the
 	// native agent. It does not collect host stack traces. hostSampleSet lets
 	// zero explicitly disable sampling inherited from the caller's environment.
@@ -275,6 +289,10 @@ type captureOptions struct {
 	// beta and algorithm -- and the kernels it launched. Off by default:
 	// the library formats a log line per call.
 	GEMMs            bool
+	// HWTrace enables CUPTI Hardware Event System (HES) kernel timestamps
+	// (--hw-trace, exported as CUDAPROF_HW_TRACE=1). Off by default.
+	HWTrace          bool
+	hwTraceSet       bool
 	RequireComplete  bool
 	IsolationReceipt string
 	ObserveIsolation bool
@@ -298,6 +316,9 @@ type captureOptions struct {
 	// journal over MaxJournalRecords. Without it such a capture is still
 	// written, but the command exits nonzero naming the flags to rerun with.
 	AllowPartial bool
+	// AllowIncomplete accepts a capture whose --hw-trace request fell back to
+	// software/semaphore tracing (run_completeness="partial", outcome="partial-hw-trace").
+	AllowIncomplete bool
 	// RecoverUnfinalized admits records from readable generations that carry no
 	// finalized record, as an explicitly labelled partial. It never makes a
 	// capture successful and never affects a finalized generation.
@@ -341,11 +362,22 @@ type captureOptions struct {
 	// Nil reads them through NVML.
 	openGPU gpuOpener
 
+	// producer overrides buildProducer() in tests that exercise version
+	// checks from a test binary that carries no vcs.revision of its own.
+	producer *producerIdentity
+
 	// ReplaceEmptyOutput records that Output exists and holds no activity
 	// records, so this run may take the name. The removal is deliberately not
 	// done at parse time: parsing arguments must not delete a file, and the
 	// command does it once, before the target runs.
 	ReplaceEmptyOutput bool
+}
+
+func (o captureOptions) producerIdentity() producerIdentity {
+	if o.producer != nil {
+		return *o.producer
+	}
+	return buildProducer()
 }
 
 // The values --capture-range and --finalize accept. They are the agent's
@@ -400,16 +432,21 @@ type captureResult struct {
 	TargetExitCode     int    `json:"target_exit_code"`
 	TargetSignal       string `json:"target_signal,omitempty"`
 	Cancelled          bool   `json:"cancelled,omitempty"`
-	TransportReady     bool   `json:"transport_ready"`
-	BootstrapSeen      bool   `json:"bootstrap_seen"`
-	CollectorFinalized bool   `json:"collector_finalized"`
-	ActivityRecords    uint64 `json:"activity_records"`
+	TransportReady       bool     `json:"transport_ready"`
+	BootstrapSeen        bool     `json:"bootstrap_seen"`
+	CollectorFinalized   bool     `json:"collector_finalized"`
+	FinalizeTrigger      string   `json:"finalize_trigger,omitempty"`
+	UnfinalizedChildPIDs []uint64 `json:"unfinalized_child_pids,omitempty"`
+	ActivityRecords      uint64   `json:"activity_records"`
 	ExternalRecords    uint64 `json:"external_records,omitempty"`
 	// HostSampleRecords counts the producer's per-thread host run-state
 	// records. It is not device work and is deliberately separate from
 	// ActivityRecords: it is what says whether the host was running, blocked
 	// on I/O, or asleep during a device gap.
 	HostSampleRecords uint64          `json:"host_sample_records,omitempty"`
+	TotalDriverAPIs   uint64          `json:"total_driver_apis,omitempty"`
+	KeptDriverAPIs    uint64          `json:"kept_driver_apis,omitempty"`
+	DroppedDriverAPIs uint64          `json:"dropped_driver_apis,omitempty"`
 	APIRecords        []captureAPI    `json:"api_records,omitempty"`
 	WorkerGenerations []captureWorker `json:"worker_generations,omitempty"`
 	// RecordLoss breaks down what the producer never wrote, when the agent
@@ -455,6 +492,9 @@ type captureResult struct {
 	// itself saw. They are absent unless the capture asked for sampling.
 	PCSamples  []capturePCSample  `json:"pc_samples,omitempty"`
 	PCSampling *capturePCSampling `json:"pc_sampling,omitempty"`
+	// HWTrace reports the outcome of --hw-trace (CUPTI Hardware Event System
+	// kernel timestamp tracing) when requested.
+	HWTrace *HWTraceSummary `json:"hw_trace,omitempty"`
 	// RecoveredGenerations and RecoveredActivityRecords count only what came
 	// from unfinalized generations, so a reader can subtract the recovered
 	// contribution from the totals above. They are zero unless recovery was
@@ -471,11 +511,24 @@ type captureResult struct {
 	// WallClock places the capture's CLOCK_MONOTONIC timestamps, the range
 	// edges among them, in wall time. It is nil where the controller has no
 	// CLOCK_MONOTONIC.
-	WallClock    *captureWallClock  `json:"wall_clock,omitempty"`
-	Capability   json.RawMessage    `json:"capability,omitempty"`
-	Target       *targetEnvironment `json:"target_environment,omitempty"`
-	CaptureError string             `json:"capture_error,omitempty"`
-	ScratchDir   string             `json:"scratch_dir,omitempty"`
+	WallClock    *captureWallClock    `json:"wall_clock,omitempty"`
+	Capability   json.RawMessage      `json:"capability,omitempty"`
+	SystemInfo   *cudadiag.SystemInfo `json:"system_info,omitempty"`
+	Target       *targetEnvironment   `json:"target_environment,omitempty"`
+	CaptureError string               `json:"capture_error,omitempty"`
+	ScratchDir   string               `json:"scratch_dir,omitempty"`
+}
+
+// HWTraceSummary records whether CUPTI Hardware Event System (HES) kernel
+// timestamp tracing (--hw-trace) was requested, whether it became active, how
+// it was enabled, and why it fell back to software/semaphore tracing if not.
+type HWTraceSummary struct {
+	Requested      bool   `json:"requested"`
+	Active         bool   `json:"active"`
+	Method         string `json:"method,omitempty"`
+	EnableResult   int    `json:"enable_result,omitempty"`
+	EnableError    string `json:"enable_error,omitempty"`
+	FallbackReason string `json:"fallback_reason,omitempty"`
 }
 
 // captureActivity represents one observed GPU kernel execution or memory copy.
@@ -535,6 +588,25 @@ type captureWorker struct {
 // every target argument, including strings beginning with a dash.
 func parseCaptureArgs(args []string) (captureOptions, error) {
 	o := captureOptions{Trace: true, APIActivity: true, FollowChildren: true, Replay: "off", Timeout: 0, DrainTimeout: 2 * time.Second}
+	for j := 0; j < len(args); j++ {
+		if args[j] == "--" {
+			break
+		}
+		name, value, hasValue := strings.Cut(args[j], "=")
+		if name == "--config" || name == "-config" {
+			cfgPath, next, err := captureValue(args, j, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			j = next
+			cfg, err := LoadCollectorConfig(cfgPath)
+			if err != nil {
+				return o, err
+			}
+			o.ConfigFile = cfgPath
+			cfg.applyToCaptureOptions(&o)
+		}
+	}
 	var i int
 	for i < len(args) {
 		arg := args[i]
@@ -549,6 +621,13 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 		switch name {
 		case "-h", "-help", "--help":
 			return o, flag.ErrHelp
+		case "--config", "-config":
+			v, next, err := captureValue(args, i, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			i = next
+			o.ConfigFile = v
 		case "--trace":
 			o.Trace = true
 		case "--stacks":
@@ -569,6 +648,18 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 				return o, err
 			}
 			o.APIActivity, o.apiActivitySet = v, true
+		case "--api-firewall", "-api-firewall":
+			v, next, err := captureValue(args, i, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			i = next
+			fw, unfiltered, err := parseAPIFirewallSpec(v)
+			if err != nil {
+				return o, err
+			}
+			o.APIFirewall = fw
+			o.UnfilteredDriverAPIs = unfiltered
 		case "--memsets", "-memsets":
 			v, err := captureBool(name, value, hasValue)
 			if err != nil {
@@ -610,6 +701,12 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 				return o, err
 			}
 			o.GEMMs = v
+		case "--hw-trace", "-hw-trace":
+			v, err := captureBool(name, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			o.HWTrace, o.hwTraceSet = v, true
 		case "--pcsampling-period":
 			v, next, err := captureValue(args, i, value, hasValue)
 			if err != nil {
@@ -647,6 +744,8 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 			o.RequireComplete = true
 		case "--allow-partial":
 			o.AllowPartial = true
+		case "--allow-incomplete", "-allow-incomplete":
+			o.AllowIncomplete = true
 		case "--recover-unfinalized":
 			o.RecoverUnfinalized = true
 		case "--capture-total-bytes":
@@ -1053,6 +1152,9 @@ func captureEnvironment(o captureOptions, session, dir string) []string {
 	env = setCaptureEnv(env, "CUDAPROF_PROTOCOL", strconv.Itoa(captureProtocolVersion))
 	env = setCaptureEnv(env, "CUDAPROF_SESSION", session)
 	env = setCaptureEnv(env, "CUDAPROF_TRANSPORT", dir)
+	if lookupEnv(env, "CUDAPROF_SIGTERM_RECHAIN") == "" {
+		env = setCaptureEnv(env, "CUDAPROF_SIGTERM_RECHAIN", "1")
+	}
 	if o.Stacks {
 		env = setCaptureEnv(env, "CUDAPROF_STACK_DIR", filepath.Join(dir, "stacks"))
 		env = setCaptureEnv(env, "CUDAPROF_GO_STACKS", "1")
@@ -1117,6 +1219,11 @@ func captureEnvironment(o captureOptions, session, dir string) []string {
 	if o.GEMMs {
 		env = setCaptureEnv(env, "CUDAPROF_GEMMS", "1")
 	}
+	if o.HWTrace {
+		env = setCaptureEnv(env, "CUDAPROF_HW_TRACE", "1")
+	} else if o.hwTraceSet {
+		env = setCaptureEnv(env, "CUDAPROF_HW_TRACE", "0")
+	}
 	if o.FlushInterval > 0 {
 		env = setCaptureEnv(env, "CUDAPROF_FLUSH_INTERVAL_MS", strconv.FormatInt(o.FlushInterval.Milliseconds(), 10))
 	}
@@ -1148,6 +1255,9 @@ func captureEnvironment(o captureOptions, session, dir string) []string {
 		memoryPolicy = "1"
 	}
 	env = setCaptureEnv(env, "CUDAPROF_MEMORY_POLICY", memoryPolicy)
+	if o.Inject != "" && !hasCaptureEnv(env, "CUDAPROF_SIGTERM_RECHAIN") {
+		env = setCaptureEnv(env, "CUDAPROF_SIGTERM_RECHAIN", "1")
+	}
 	if o.Inject != "" && o.InjectMode == injectModeCUDA {
 		// The driver dlopens this path from whatever directory the target
 		// runs in, so a relative one would name a different file or none.
@@ -1334,6 +1444,12 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 	}
 	if o.Inject != "" {
 		result.Target.Agent = identifyExecutable(o.Inject)
+		if err := checkAgentPair(o.producerIdentity(), result.Target.Agent, ""); err != nil {
+			result.Outcome = captureOutcomeInjection
+			result.CaptureError = err.Error()
+			result.RunCompleteness = runUnknown
+			return result, nil
+		}
 	}
 	log := o.Log
 	if log == nil {
@@ -1422,7 +1538,21 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 	if clocks != nil {
 		edgeSamples = clocks.finish()
 	}
-	observe := observeOptions{injectionRequested: o.Inject != "", cudaInjection: o.Inject != "" && o.InjectMode == injectModeCUDA, noInject: o.NoInject, targetOnly: !o.FollowChildren, recoverUnfinalized: o.RecoverUnfinalized, maxJournalRecords: o.MaxJournalRecords}
+	var targetTermBySIGTERM bool
+	if waitErr != nil {
+		var ee *exec.ExitError
+		if errors.As(waitErr, &ee) {
+			if status, ok := ee.Sys().(syscall.WaitStatus); ok {
+				if status.Signaled() && status.Signal() == syscall.SIGTERM {
+					targetTermBySIGTERM = true
+				} else if !status.Signaled() && status.ExitStatus() == 128+int(syscall.SIGTERM) {
+					targetTermBySIGTERM = true
+				}
+			}
+		}
+	}
+	waitForChildWorkers(dir, session, cmd.Process.Pid, targetTermBySIGTERM, o.DrainTimeout)
+	observe := observeOptions{injectionRequested: o.Inject != "", cudaInjection: o.Inject != "" && o.InjectMode == injectModeCUDA, noInject: o.NoInject, targetOnly: !o.FollowChildren, recoverUnfinalized: o.RecoverUnfinalized, maxJournalRecords: o.MaxJournalRecords, producer: o.producer}
 	if goExit {
 		observe.goTarget = result.Target.Executable
 	}
@@ -1434,13 +1564,23 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 		attachEdgeClocks(result.PhaseReceipt, edgeSamples)
 	}
 	result = excludeKernels(result, o.Exclude)
+	if o.APIFirewall != nil {
+		filtered, fwErr := filterCaptureDriverAPIs(result, o.APIFirewall, nil)
+		result = filtered
+		if fwErr != nil {
+			result.CaptureSuccess = false
+			if result.CaptureError == "" {
+				result.CaptureError = fwErr.Error()
+			}
+		}
+	}
 	if o.RequireComplete && result.RunCompleteness != runComplete {
 		result.CaptureSuccess = false
 		if result.CaptureError == "" {
 			if result.DroppedRecords > 0 {
 				result.CaptureError = fmt.Sprintf("dropped %d records", result.DroppedRecords)
 			} else if result.UnqualifiedGenerations > 0 {
-				result.CaptureError = fmt.Sprintf("%d unqualified worker generation(s)", result.UnqualifiedGenerations)
+				result.CaptureError = fmt.Sprintf("%d unqualified worker generation(s): processes the target spawned, such as a JIT compiler, loaded the agent and did not publish a finalized journal; see worker_generations", result.UnqualifiedGenerations)
 			} else {
 				result.CaptureError = fmt.Sprintf("run completeness is %s", result.RunCompleteness)
 			}
@@ -1470,6 +1610,85 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 		return result, nil
 	}
 	return result, fmt.Errorf("wait for capture target: %w", waitErr)
+}
+
+func waitForChildWorkers(dir, session string, targetPID int, targetTermBySIGTERM bool, timeout time.Duration) {
+	if timeout <= 0 {
+		timeout = 2 * time.Second
+	}
+	deadline := time.Now().Add(timeout)
+	signaled := make(map[uint64]bool)
+	for time.Now().Before(deadline) {
+		matches, err := filepath.Glob(filepath.Join(dir, "process-*", "handshake.json"))
+		if err != nil || len(matches) == 0 {
+			return
+		}
+		if !targetTermBySIGTERM {
+			for _, p := range matches {
+				data, err := os.ReadFile(p)
+				if err != nil {
+					continue
+				}
+				var h captureHandshake
+				if json.Unmarshal(data, &h) != nil || h.Process != uint64(targetPID) {
+					continue
+				}
+				_, st, _, _, _, _, jerr := observeJournal(filepath.Join(filepath.Dir(p), "capture.journal"), session, targetPID, 0)
+				if jerr == nil && st.finalizeTrigger == "signal" {
+					targetTermBySIGTERM = true
+				}
+			}
+		}
+		pending := false
+		for _, p := range matches {
+			data, err := os.ReadFile(p)
+			if err != nil {
+				continue
+			}
+			var h captureHandshake
+			if json.Unmarshal(data, &h) != nil || h.Process == 0 || h.Process == uint64(targetPID) {
+				continue
+			}
+			jpath := filepath.Join(filepath.Dir(p), "capture.journal")
+			_, st, _, _, _, _, jerr := observeJournal(jpath, session, int(h.Process), 0)
+			if jerr == nil && st.finalized {
+				continue
+			}
+			if !childProcessAlive(int(h.Process)) {
+				continue
+			}
+			pending = true
+			if targetTermBySIGTERM && !signaled[h.Process] {
+				signaled[h.Process] = true
+				_ = syscall.Kill(int(h.Process), syscall.SIGTERM)
+			}
+		}
+		if !pending {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func childProcessAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	if err := syscall.Kill(pid, 0); err != nil {
+		return false
+	}
+	if runtime.GOOS == "linux" {
+		if data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); err == nil {
+			s := string(data)
+			if idx := strings.LastIndexByte(s, ')'); idx >= 0 && idx+2 < len(s) {
+				state := s[idx+2]
+				if state == 'Z' || state == 'X' {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 // excludeKernels drops the kernels named by --exclude from this capture's

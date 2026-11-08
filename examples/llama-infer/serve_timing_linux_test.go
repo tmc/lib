@@ -1,0 +1,457 @@
+//go:build linux && !tpu
+
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/tmc/lib/examples/internal/continuousbatch"
+	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cudagraph"
+)
+
+// TestServeStepTiming reports the wall time of serving steps: a prefill of
+// a 300-token prompt, and decode steps at several widths with 300 tokens of
+// context. It asserts nothing; run it with LLAMA_SERVE_TIMING=1.
+func TestServeStepTiming(t *testing.T) {
+	path := os.Getenv("LLAMA_MODEL_PATH")
+	if path == "" || os.Getenv("LLAMA_SERVE_TIMING") == "" {
+		t.Skip("LLAMA_MODEL_PATH or LLAMA_SERVE_TIMING is empty")
+	}
+	cfg := Llama3_2_1BConfig(path)
+	cfg.Precision = "bf16"
+	if strings.EqualFold(os.Getenv("LLAMA_SERVE_DTYPE"), "fp8") {
+		cfg.Precision = "fp8"
+	}
+	cfg.MaxSeqLen = 2048
+	eng, err := GetOrCompileEngine(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const slots, ctxLen = 64, 300
+	step, err := newServeStep(eng.dev, eng.memory, eng.weights, eng.mCfg, slots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer step.close()
+	ctx := context.Background()
+	median := func(f func() error, n int) time.Duration {
+		var ds []time.Duration
+		for range n {
+			start := time.Now()
+			if err := f(); err != nil {
+				t.Fatal(err)
+			}
+			ds = append(ds, time.Since(start))
+		}
+		sort.Slice(ds, func(i, j int) bool { return ds[i] < ds[j] })
+		return ds[len(ds)/2]
+	}
+	prompt := make([]serveRow, ctxLen)
+	for i := range prompt {
+		prompt[i] = serveRow{token: int32(1000 + i), pos: i}
+	}
+	for slot := range slots {
+		for i := range prompt {
+			prompt[i].slot = slot
+		}
+		d := median(func() error { _, err := step.run(ctx, prompt, []int{ctxLen - 1}); return err }, 1)
+		if slot == 0 {
+			t.Logf("prefill %d rows: %v", ctxLen, d)
+		}
+	}
+	d := median(func() error { _, err := step.run(ctx, prompt, []int{ctxLen - 1}); return err }, 9)
+	t.Logf("prefill %d rows: median %v", ctxLen, d)
+	for _, b := range []int{1, 4, 16, 64} {
+		rows := make([]serveRow, b)
+		outs := make([]int, b)
+		for i := range rows {
+			rows[i] = serveRow{token: 1234, slot: i, pos: ctxLen}
+			outs[i] = i
+		}
+		d := median(func() error { _, err := step.run(ctx, rows, outs); return err }, 50)
+		t.Logf("decode %d rows at context %d: median %v", b, ctxLen, d)
+		if b == 1 || b == 16 {
+			opTimes(t, step, rows, outs)
+		}
+	}
+	// A mixed step, as at c=16: 16 decoding sequences and a prompt chunk.
+	mixed := make([]serveRow, 0, 384)
+	var mixedOuts []int
+	for i := range 16 {
+		mixed = append(mixed, serveRow{token: 1234, slot: i, pos: ctxLen})
+		mixedOuts = append(mixedOuts, i)
+	}
+	for p := 0; len(mixed) < cap(mixed); p++ {
+		mixed = append(mixed, serveRow{token: int32(1000 + p), slot: 16, pos: p})
+	}
+	mixedOuts = append(mixedOuts, len(mixed)-1)
+	d = median(func() error { _, err := step.run(ctx, mixed, mixedOuts); return err }, 50)
+	t.Logf("mixed 16 decode and %d prompt rows: median %v", len(mixed)-16, d)
+	opTimes(t, step, mixed, mixedOuts)
+	opTimes(t, step, prompt, []int{ctxLen - 1})
+	for _, m := range []int{serveRows(16), serveRows(ctxLen)} {
+		planTimes(t, step, m)
+	}
+}
+
+// planTimes reports the time of each candidate algorithm of the layer
+// multiplies at width m, marking the one the step uses.
+func planTimes(t *testing.T, step *serveStep, m int) {
+	t.Helper()
+	normX, attn, act, resD := step.normX.Ptr(), step.attn.Ptr(), step.act.Ptr(), step.x.Ptr()
+	if step.fp8 {
+		normX, attn, act, resD = step.normXFP8.Ptr(), step.attnFP8.Ptr(), step.actFP8.Ptr(), step.qkv.Ptr()
+	}
+	err := step.dev.WithContext(func() error {
+		for _, g := range []struct {
+			name string
+			p    *servePlan
+			x, d driver.DevicePtr
+			w    func(serveLayer) driver.DevicePtr
+		}{
+			{"qkv", step.qkvP[m], normX, step.qkv.Ptr(), func(l serveLayer) driver.DevicePtr { return l.qkv }},
+			{"o", step.oP[m], attn, resD, func(l serveLayer) driver.DevicePtr { return l.o }},
+			{"gate-up", step.guP[m], normX, step.gu.Ptr(), func(l serveLayer) driver.DevicePtr { return l.gateUp }},
+			{"down", step.downP[m], act, resD, func(l serveLayer) driver.DevicePtr { return l.down }},
+		} {
+			times, err := step.timePlan(g.p, g.x, g.d, g.w)
+			if err != nil {
+				return err
+			}
+			var b strings.Builder
+			for i, d := range times {
+				mark := ""
+				if g.p.candidates[i].Algo == g.p.algo {
+					mark = "*"
+				}
+				fmt.Fprintf(&b, " %.3f%s", float64(d.Microseconds())/1000, mark)
+			}
+			t.Logf("%d rows %-8s ms:%s", m, g.name, b.String())
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// opTimes runs one step over rows to set up its inputs, then reports the
+// device time of each op name: its launches, a pass over all layers at a
+// time so that as in a step each layer's weights come from memory rather
+// than the L2 cache, are captured reps times into one graph, and a replay
+// of the graph is timed with events. Timing launches from the host instead
+// measures the host's launch rate, not the kernels.
+//
+// An op run alone at full load can run at lower clocks than in a step: on
+// an L4 at its power limit, prefill gate-up reads up to 1.5x its time in a
+// step. The report marks the multiplies wide enough to be compute-bound.
+func opTimes(t *testing.T, step *serveStep, rows []serveRow, outs []int) {
+	t.Helper()
+	if _, err := step.run(context.Background(), rows, outs); err != nil {
+		t.Fatal(err)
+	}
+	sh, lerr := step.layout(rows, outs)
+	if lerr != nil {
+		t.Fatal(lerr)
+	}
+	const reps = 5
+	var names []string
+	byName := map[string][]serveOp{}
+	for _, op := range step.ops(sh) {
+		if byName[op.name] == nil {
+			names = append(names, op.name)
+		}
+		byName[op.name] = append(byName[op.name], op)
+	}
+	start, err := step.dev.NewEvent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer start.Close()
+	end, err := step.dev.NewEvent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer end.Close()
+	totals := map[string]time.Duration{}
+	var sum time.Duration
+	for _, n := range names {
+		d, err := step.opGraphTime(byName[n], reps, start, end)
+		if err != nil {
+			t.Fatalf("time %s: %v", n, err)
+		}
+		totals[n] = d / reps
+		sum += totals[n]
+	}
+	// The width of each multiply, by op name.
+	gemmRows := map[string]int{"qkv": sh.rows, "o": sh.rows, "gate-up": sh.rows, "down": sh.rows, "lm-head": sh.outputs}
+	t.Logf("ops for %d rows (%d outputs), device time in a graph, total %v:", len(rows), len(outs), sum)
+	for _, n := range names {
+		launch := float64(totals[n].Nanoseconds()) / 1000 / float64(len(byName[n]))
+		note := ""
+		if gemmRows[n] > 64 {
+			note = "  compute-bound GEMM: device clock-sensitive; use nsys or step wall"
+		}
+		t.Logf("  %-17s %8.3f ms %5.1f%% %7.2f us/launch%s", n, float64(totals[n].Microseconds())/1000, 100*float64(totals[n])/float64(sum), launch, note)
+	}
+}
+
+// opGraphTime captures reps passes of ops into one graph, replays it once to
+// warm up, and returns the device time of a second replay.
+func (s *serveStep) opGraphTime(ops []serveOp, reps int, start, end *cuda.Event) (time.Duration, error) {
+	err := s.dev.WithContext(func() error {
+		var err error
+		g, cerr := cudagraph.CaptureWithMode(s.stream, driver.StreamCaptureModeThreadLocal, func() {
+			for range reps {
+				for _, op := range ops {
+					if err = op.run(); err != nil {
+						return
+					}
+				}
+			}
+		})
+		if g != nil {
+			defer g.Destroy()
+		}
+		if err = errors.Join(err, cerr); err != nil {
+			return fmt.Errorf("capture: %w", err)
+		}
+		e, err := g.Instantiate()
+		if err != nil {
+			return fmt.Errorf("instantiate: %w", err)
+		}
+		defer e.Destroy()
+		if err := e.Launch(s.stream); err != nil {
+			return err
+		}
+		if err := start.Record(s.stream); err != nil {
+			return err
+		}
+		if err := e.Launch(s.stream); err != nil {
+			return err
+		}
+		if err := end.Record(s.stream); err != nil {
+			return err
+		}
+		return s.stream.Synchronize(context.Background())
+	})
+	if err != nil {
+		return 0, err
+	}
+	return end.ElapsedSince(start)
+}
+
+// timePlan times each of p's candidate algorithms over every layer's
+// weights, after a warm-up pass, and leaves p's algorithm unchanged.
+// The caller holds the device context.
+func (s *serveStep) timePlan(p *servePlan, x, d driver.DevicePtr, weight func(serveLayer) driver.DevicePtr) ([]time.Duration, error) {
+	algo, workspace := p.algo, p.workspace
+	defer func() { p.algo, p.workspace = algo, workspace }()
+	times := make([]time.Duration, len(p.candidates))
+	for i, c := range p.candidates {
+		p.algo, p.workspace = c.Algo, c.WorkspaceSize
+		for range 2 {
+			start := time.Now()
+			for _, l := range s.layers {
+				if err := s.gemm(p, x, weight(l), d); err != nil {
+					return nil, err
+				}
+			}
+			if err := s.stream.Synchronize(context.Background()); err != nil {
+				return nil, err
+			}
+			times[i] = time.Since(start)
+		}
+	}
+	return times, nil
+}
+
+// TestServeDecodeIdle reports the device idle per decode step of the
+// serving backend under the continuous scheduler: the wall time of a run of
+// decode steps less the device time of the same steps, replayed with their
+// rows and positions and timed with events between launches queued back to
+// back. A control run adds a known host delay to each step, which the idle
+// must show. It asserts nothing; run it with LLAMA_SERVE_TIMING=1.
+func TestServeDecodeIdle(t *testing.T) {
+	path := os.Getenv("LLAMA_MODEL_PATH")
+	if path == "" || os.Getenv("LLAMA_SERVE_TIMING") == "" {
+		t.Skip("LLAMA_MODEL_PATH or LLAMA_SERVE_TIMING is empty")
+	}
+	cfg := Llama3_2_1BConfig(path)
+	cfg.Precision = "bf16"
+	cfg.MaxSeqLen = 2048
+	eng, err := GetOrCompileEngine(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := newServeBackend(eng, cfg, servingSequences)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	const delay = 200 * time.Microsecond
+	for range 2 {
+		for _, c := range []int{1, 16} {
+			for _, d := range []time.Duration{0, delay} {
+				wall, dev, steps := decodeIdle(t, b, c, d)
+				t.Logf("decode %d rows, host delay %v: %d steps, wall %v/step, device %v/step, idle %v/step",
+					c, d, steps, wall, dev, wall-dev)
+			}
+		}
+	}
+}
+
+// decodeIdle generates from c prompts on b and returns the wall and device
+// time per step of the decode steps carrying all c sequences, delaying the
+// host by delay before each.
+func decodeIdle(t *testing.T, b *serveBackend, c int, delay time.Duration) (wall, dev time.Duration, steps int) {
+	t.Helper()
+	const prompt, n = 300, 200
+	tb := &timedBackend{serveBackend: b, delay: delay}
+	sched, err := continuousbatch.New(tb, continuousbatch.Config{MaxActive: servingSequences, MaxQueue: 4 * servingSequences, MaxBatch: servingSequences, BatchWait: servingBatchWait, TokenBuffer: 1024, PrefillWorkers: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for i := range c {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ids := make([]int32, prompt)
+			for j := range ids {
+				ids[j] = int32(1000 + i + j)
+			}
+			resp, err := sched.Submit(context.Background(), continuousbatch.Request{ID: fmt.Sprint("p", i), PromptTokenIDs: ids, MaxTokens: n, MinTokens: n})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			for range resp.Tokens {
+			}
+			if err := <-resp.Done; err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if err := sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Once all c sequences decode, every prompt is prefilled, so these
+	// steps carry decode rows alone and nothing runs between them.
+	first, last := -1, -1
+	for i, rows := range tb.rows {
+		if len(rows) == c {
+			if first < 0 {
+				first = i
+			}
+			last = i
+		}
+	}
+	if first < 0 {
+		t.Fatalf("no decode step of %d rows", c)
+	}
+	for i := first; i <= last; i++ {
+		if len(tb.rows[i]) != c {
+			t.Fatalf("decode step %d has %d rows between steps of %d", i, len(tb.rows[i]), c)
+		}
+		dev += graphTime(t, b.step, tb.rows[i])
+	}
+	steps = last - first + 1
+	wall = tb.exit[last].Sub(tb.enter[first])
+	return wall / time.Duration(steps), dev / time.Duration(steps), steps
+}
+
+// timedBackend records each decode call's rows and when it starts and
+// ends, and spins for delay at its start.
+type timedBackend struct {
+	*serveBackend
+	delay       time.Duration
+	enter, exit []time.Time
+	rows        [][]serveRow
+}
+
+func (b *timedBackend) DecodeBatch(ctx context.Context, states []*continuousbatch.State) []continuousbatch.Result {
+	start := time.Now()
+	b.enter = append(b.enter, start)
+	var rows []serveRow
+	for _, s := range states {
+		if seq, ok := s.KV.(serveSequence); ok {
+			rows = append(rows, serveRow{token: s.Current, slot: seq.slot, pos: s.Position})
+		}
+	}
+	b.rows = append(b.rows, rows)
+	for time.Since(start) < b.delay {
+	}
+	r := b.serveBackend.DecodeBatch(ctx, states)
+	b.exit = append(b.exit, time.Now())
+	return r
+}
+
+// graphTime returns the device time of one decode step over rows, from
+// events between launches of its graph queued back to back, so that no
+// host gap falls between them.
+func graphTime(t *testing.T, step *serveStep, rows []serveRow) time.Duration {
+	t.Helper()
+	outs := make([]int, len(rows))
+	for i := range outs {
+		outs[i] = i
+	}
+	// The step leaves rows' inputs on the device for the launches below.
+	if _, err := step.run(context.Background(), rows, outs); err != nil {
+		t.Fatal(err)
+	}
+	sh, lerr := step.layout(rows, outs)
+	if lerr != nil {
+		t.Fatal(lerr)
+	}
+	const reps = 3
+	var d time.Duration
+	err := step.dev.WithContext(func() error {
+		exec, err := step.graph(sh)
+		if err != nil {
+			return err
+		}
+		var evs [2]*cuda.Event
+		for i := range evs {
+			if evs[i], err = step.dev.NewEvent(); err != nil {
+				return err
+			}
+			defer evs[i].Close()
+		}
+		// A launch queued first keeps the timed ones from waiting on the host.
+		if err := exec.Launch(step.stream); err != nil {
+			return err
+		}
+		if err := evs[0].Record(step.stream); err != nil {
+			return err
+		}
+		for range reps {
+			if err := exec.Launch(step.stream); err != nil {
+				return err
+			}
+		}
+		if err := evs[1].Record(step.stream); err != nil {
+			return err
+		}
+		if err := step.stream.Synchronize(context.Background()); err != nil {
+			return err
+		}
+		d, err = evs[1].ElapsedSince(evs[0])
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d / reps
+}

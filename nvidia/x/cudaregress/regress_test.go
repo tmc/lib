@@ -8,11 +8,13 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudacache"
 	"github.com/tmc/lib/nvidia/x/cudadiag"
+	"github.com/tmc/lib/nvidia/x/cudakernel"
 	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
 	"github.com/tmc/lib/nvidia/x/cudaprofilehistory"
 	"github.com/tmc/lib/nvidia/x/cudaregress"
@@ -484,20 +486,21 @@ func TestReplay_PartialRun(t *testing.T) {
 
 func TestPreserve_MissingFamiliesVsMeasuredZero(t *testing.T) {
 	inc := validAdmittedIncident()
-	plan, _, err := cudaregress.NewPlanFromIncident(inc, cudaregress.PlanOptions{})
+	plan, _, err := cudaregress.NewPlanFromIncident(inc, cudaregress.PlanOptions{Rounds: 3})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
 	execRec := &cudaregress.ExecutionReceipt{
+		PlanID: plan.PlanID, PlanDigest: plan.PlanDigest, RoundsCompleted: 3,
 		ExecutionID: "exec-fam-test",
 		ArmReceipts: []cudatrial.Receipt{
-			{Name: "baseline", Complete: true, WallElapsed: 100 * time.Microsecond},
-			{Name: "baseline", Complete: true, WallElapsed: 100 * time.Microsecond},
-			{Name: "baseline", Complete: true, WallElapsed: 100 * time.Microsecond},
-			{Name: "candidate", Complete: true, WallElapsed: 100 * time.Microsecond},
-			{Name: "candidate", Complete: true, WallElapsed: 100 * time.Microsecond},
-			{Name: "candidate", Complete: true, WallElapsed: 100 * time.Microsecond},
+			{Name: "baseline", Round: 1, Complete: true, WallElapsed: 100 * time.Microsecond},
+			{Name: "candidate", Round: 1, Complete: true, WallElapsed: 100 * time.Microsecond},
+			{Name: "candidate", Round: 2, Complete: true, WallElapsed: 100 * time.Microsecond},
+			{Name: "baseline", Round: 2, Complete: true, WallElapsed: 100 * time.Microsecond},
+			{Name: "baseline", Round: 3, Complete: true, WallElapsed: 100 * time.Microsecond},
+			{Name: "candidate", Round: 3, Complete: true, WallElapsed: 100 * time.Microsecond},
 		},
 	}
 
@@ -523,20 +526,21 @@ func TestPreserve_MissingFamiliesVsMeasuredZero(t *testing.T) {
 
 func TestPreserve_ResourceVsPerformanceChanges(t *testing.T) {
 	inc := validAdmittedIncident()
-	plan, _, err := cudaregress.NewPlanFromIncident(inc, cudaregress.PlanOptions{})
+	plan, _, err := cudaregress.NewPlanFromIncident(inc, cudaregress.PlanOptions{Rounds: 3})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
 	execRec := &cudaregress.ExecutionReceipt{
+		PlanID: plan.PlanID, PlanDigest: plan.PlanDigest, RoundsCompleted: 3,
 		ExecutionID: "exec-res-test",
 		ArmReceipts: []cudatrial.Receipt{
-			{Name: "baseline", Complete: true, WallElapsed: 100 * time.Microsecond},
-			{Name: "baseline", Complete: true, WallElapsed: 100 * time.Microsecond},
-			{Name: "baseline", Complete: true, WallElapsed: 100 * time.Microsecond},
-			{Name: "candidate", Complete: true, WallElapsed: 100 * time.Microsecond},
-			{Name: "candidate", Complete: true, WallElapsed: 100 * time.Microsecond},
-			{Name: "candidate", Complete: true, WallElapsed: 100 * time.Microsecond},
+			{Name: "baseline", Round: 1, Complete: true, WallElapsed: 100 * time.Microsecond},
+			{Name: "candidate", Round: 1, Complete: true, WallElapsed: 100 * time.Microsecond},
+			{Name: "candidate", Round: 2, Complete: true, WallElapsed: 100 * time.Microsecond},
+			{Name: "baseline", Round: 2, Complete: true, WallElapsed: 100 * time.Microsecond},
+			{Name: "baseline", Round: 3, Complete: true, WallElapsed: 100 * time.Microsecond},
+			{Name: "candidate", Round: 3, Complete: true, WallElapsed: 100 * time.Microsecond},
 		},
 	}
 
@@ -567,6 +571,8 @@ func TestPreserve_ResourceVsPerformanceChanges(t *testing.T) {
 
 func TestProfileHistoryLink(t *testing.T) {
 	inc := validAdmittedIncident()
+	inc.ObservedEnvironment.Clock = "test_clock"
+	inc.ObservedEnvironment.Domain = "test_domain"
 	plan, _, err := cudaregress.NewPlanFromIncident(inc, cudaregress.PlanOptions{
 		ExecutionScope: cudaregress.TimingScope{Channel: cudatrial.TimingWallElapsed},
 	})
@@ -576,6 +582,8 @@ func TestProfileHistoryLink(t *testing.T) {
 
 	execRec := &cudaregress.ExecutionReceipt{
 		ExecutionID:         "exec-hist-test",
+		PlanID:              plan.PlanID,
+		PlanDigest:          plan.PlanDigest,
 		OutputsVerified:     true,
 		OutputDigests:       map[string]string{"candidate": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
 		EnvironmentObserved: inc.ObservedEnvironment,
@@ -593,7 +601,13 @@ func TestProfileHistoryLink(t *testing.T) {
 		Verdict:           cudaprofilehistory.Pass,
 	}
 
+	art, err := cudakernel.NewArtifact(cudakernel.KindPTX, []byte(".version 8.0\n.target sm_121a\n.address_size 64\n.visible .entry matmul() { ret; }\n"), "matmul", cudakernel.Schema{}, "sm_121a")
+	if err != nil {
+		t.Fatal(err)
+	}
 	rec, err := cudaregress.LinkToProfileHistory(plan, execRec, compRec, cudaregress.HistoryLinkOptions{
+		CompilerInputKey: "test-source",
+		Artifact:         art,
 		Compiler: cudacache.CompilerIdentity{
 			NVRTCVersion: "12.8",
 			DriverSONAME: "libcuda.so.1",
@@ -704,9 +718,9 @@ func TestComparisonDoesNotSubstituteTiming(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	execution := &cudaregress.ExecutionReceipt{ArmReceipts: []cudatrial.Receipt{{Name: "baseline", Complete: true, WallElapsed: time.Second}}}
-	if _, err := cudaregress.CompareExecution(plan, execution, cudaregress.ReplayOptions{}); err == nil {
-		t.Fatal("wall duration substituted for GPU busy time")
+	execution := &cudaregress.ExecutionReceipt{ExecutionID: "missing-channel", PlanID: plan.PlanID, PlanDigest: plan.PlanDigest, Partial: true, ArmReceipts: []cudatrial.Receipt{{Name: "baseline", Round: 1, Complete: true, WallElapsed: time.Second}}}
+	if _, err := cudaregress.CompareExecution(plan, execution, cudaregress.ReplayOptions{}); err == nil || !strings.Contains(err.Error(), "missing requested timing channel") {
+		t.Fatalf("requested channel did not fail at timing admission: %v", err)
 	}
 }
 

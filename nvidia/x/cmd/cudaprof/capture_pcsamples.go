@@ -4,10 +4,12 @@ import (
 	"context"
 	"sort"
 	"strconv"
+	"sync"
 
 	"github.com/google/pprof/profile"
 	"github.com/tmc/lib/nvidia/x/cudacapture"
 	"github.com/tmc/lib/nvidia/x/cudasass"
+	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
 )
 
 // pcSampleType is the dimension the agent's program-counter samples are
@@ -29,11 +31,63 @@ const pcSampleType = "pc_samples"
 // as unresolved rather than disappearing: the device did the work either way,
 // and a total that silently omits it is wrong in the direction that matters.
 func projectPCSamples(c *cudacapture.Capture, samples []capturePCSample, attachments map[string][]byte) {
+	if len(samples) == 0 || c == nil || c.Profile == nil {
+		return
+	}
 	counts := make([]deviceCount, 0, len(samples))
+	reasonNames := make(map[string]struct{})
 	for _, s := range samples {
 		counts = append(counts, deviceCount{ModuleID: s.ModuleID, Function: s.Function, Offset: s.Offset, Value: int64(s.Samples)})
+		for name := range s.Reasons {
+			reasonNames[name] = struct{}{}
+		}
 	}
-	projectCounts(c, pcSampleType, "samples", counts, attachments)
+	code := buildModuleCodes(c.Modules, counts, attachments)
+	projectCountsWithCode(c, pcSampleType, "samples", counts, code)
+	if len(reasonNames) == 0 {
+		return
+	}
+	var inv cuptipcsampling.ReasonInventory
+	for name := range reasonNames {
+		inv.Reasons = append(inv.Reasons, cuptipcsampling.StallReason{Index: uint32(len(inv.Reasons) + 1), Name: name})
+	}
+	routing := inv.Routing()
+	byType := make(map[string][]deviceCount)
+	for _, s := range samples {
+		if len(s.Reasons) == 0 {
+			continue
+		}
+		perPC := make(map[string]int64)
+		for name, count := range s.Reasons {
+			if count == 0 {
+				continue
+			}
+			target := routing[name]
+			switch target {
+			case "", "companion":
+				continue
+			case "unmapped":
+				target = "stall_other"
+			}
+			perPC[target] += int64(count)
+		}
+		for dim, val := range perPC {
+			if val > 0 {
+				byType[dim] = append(byType[dim], deviceCount{
+					ModuleID: s.ModuleID,
+					Function: s.Function,
+					Offset:   s.Offset,
+					Value:    val,
+				})
+			}
+		}
+	}
+	dimensions := append([]string{"inst_executed"}, cuptipcsampling.StallSampleTypes()...)
+	for _, dim := range dimensions {
+		if dimCounts := byType[dim]; len(dimCounts) > 0 {
+			projectCountsWithCode(c, dim, "samples", dimCounts, code)
+		}
+	}
 }
 
 // A deviceCount is a quantity one instruction of one module accounted for:
@@ -47,9 +101,50 @@ type deviceCount struct {
 	Value    int64
 }
 
+func buildModuleCodes(modules []cudacapture.Module, samples []deviceCount, attachments map[string][]byte) map[uint32]*moduleCode {
+	needed := make(map[uint32]bool, len(modules))
+	for _, s := range samples {
+		if s.ModuleID != 0 && s.Value != 0 {
+			needed[s.ModuleID] = true
+		}
+	}
+	code := make(map[uint32]*moduleCode, len(modules))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, m := range modules {
+		if m.DriverID == 0 {
+			continue
+		}
+		if !needed[m.DriverID] {
+			code[m.DriverID] = &moduleCode{name: m.ID}
+			continue
+		}
+		m := m
+		cubin := attachments[m.Code.CUBIN]
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			mc := newModuleCode(m, cubin)
+			mu.Lock()
+			code[m.DriverID] = mc
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	return code
+}
+
 // projectCounts adds per-instruction counts to the capture's profile as a
 // sample type of their own, in the stack shape described above.
 func projectCounts(c *cudacapture.Capture, dimension, unit string, samples []deviceCount, attachments map[string][]byte) {
+	if len(samples) == 0 || c.Profile == nil {
+		return
+	}
+	code := buildModuleCodes(c.Modules, samples, attachments)
+	projectCountsWithCode(c, dimension, unit, samples, code)
+}
+
+func projectCountsWithCode(c *cudacapture.Capture, dimension, unit string, samples []deviceCount, code map[uint32]*moduleCode) {
 	if len(samples) == 0 || c.Profile == nil {
 		return
 	}
@@ -69,15 +164,6 @@ func projectCounts(c *cudacapture.Capture, dimension, unit string, samples []dev
 	for _, l := range c.Profile.Location {
 		b.nextLocation = max(b.nextLocation, l.ID)
 	}
-	// Disassembly is per module and every sample of a module needs it, so it
-	// is done once per module rather than once per sample.
-	code := map[uint32]*moduleCode{}
-	for _, m := range c.Modules {
-		if m.DriverID == 0 {
-			continue
-		}
-		code[m.DriverID] = newModuleCode(m, attachments[m.Code.CUBIN])
-	}
 	sort.Slice(samples, func(i, j int) bool {
 		if samples[i].ModuleID != samples[j].ModuleID {
 			return samples[i].ModuleID < samples[j].ModuleID
@@ -95,17 +181,30 @@ func projectCounts(c *cudacapture.Capture, dimension, unit string, samples []dev
 	}
 }
 
+type pcResolveKey struct {
+	function string
+	offset   uint64
+}
+
+type pcResolved struct {
+	name    string
+	ordinal int
+	file    string
+	line    int
+}
+
 // moduleCode is one module's disassembly, or the absence of one. A module
 // whose image the capture did not keep, and a module nvdisasm could not be
 // run on, are the same thing here: the offsets cannot be named, and the
 // samples are projected without them.
 type moduleCode struct {
-	name string
-	dis  *cudasass.Disassembly
+	name  string
+	dis   *cudasass.Disassembly
+	cache map[pcResolveKey]pcResolved
 }
 
 func newModuleCode(m cudacapture.Module, cubin []byte) *moduleCode {
-	c := &moduleCode{name: m.ID}
+	c := &moduleCode{name: m.ID, cache: make(map[pcResolveKey]pcResolved)}
 	if len(cubin) == 0 {
 		return c
 	}
@@ -129,16 +228,29 @@ func (c *moduleCode) resolve(function string, offset uint64) (name string, ordin
 	if c == nil || c.dis == nil {
 		return function, 0, "", 0
 	}
+	if c.cache == nil {
+		c.cache = make(map[pcResolveKey]pcResolved)
+	}
+	key := pcResolveKey{function: function, offset: offset}
+	if hit, ok := c.cache[key]; ok {
+		return hit.name, hit.ordinal, hit.file, hit.line
+	}
 	fn := findKernel(c.dis, function)
 	if fn == nil {
-		return function, 0, "", 0
+		res := pcResolved{name: function}
+		c.cache[key] = res
+		return res.name, 0, "", 0
 	}
 	for i, in := range fn.Instructions {
 		if in.Address == offset {
-			return fn.Name, i + 1, in.SourceFile, in.SourceLine
+			res := pcResolved{name: fn.Name, ordinal: i + 1, file: in.SourceFile, line: in.SourceLine}
+			c.cache[key] = res
+			return res.name, res.ordinal, res.file, res.line
 		}
 	}
-	return fn.Name, 0, "", 0
+	res := pcResolved{name: fn.Name}
+	c.cache[key] = res
+	return res.name, 0, "", 0
 }
 
 // pcBuilder appends samples to a profile, reusing a function and a location

@@ -13,6 +13,12 @@
 //     mbarrier.try_wait.parity and mbarrier.test_wait.parity.
 //   - Tensor Memory (TMEM): verifies Blackwell TMEM allocation limits, alignment, and column constraints.
 //
+// For dynamic In-Kernel Event Tracing (IKET) verification of N-stage
+// circular producer/consumer pipelines, [CheckPipelineRingIKET] and
+// [AnalyzePipelineIKET] pair ranges by their step payload rather than slice
+// position to verify intra-step handoffs and circular slot (step % N) reuse
+// against [PipelineIKETDAG].
+//
 // # Hardware Grounding
 //
 // Grounded in sm_100 and sm_121a (Blackwell) where TMA (cp.async.bulk.tensor.2d),

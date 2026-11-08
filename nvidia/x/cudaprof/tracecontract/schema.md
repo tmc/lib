@@ -105,4 +105,3 @@ Admission is computed strictly from the evidence each finding actually requires:
 - Out-of-bounds intervals are withheld with `capture_bounds_exceeded`.
 - `experimentally_confirmed` findings additionally require an explicit, verified intervention and control receipt.
 - Downstream prose/LLM summaries cannot upgrade a finding's evidence class.
-

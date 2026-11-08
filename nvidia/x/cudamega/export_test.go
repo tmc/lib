@@ -8,3 +8,7 @@ package cudamega
 // API does not is a backend value to wrap, so that the driver's calls into it
 // can be counted.
 func CUDASourceBackend(p *Program) Backend { return &cudaSource{p: p} }
+
+// RequireGIN is the capability check [LaunchPartitionedProgramNCCLGin]
+// applies before compiling or launching anything.
+var RequireGIN = requireGIN

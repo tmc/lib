@@ -16,10 +16,12 @@ import (
 // activities. External-correlation records require an instrumented producer
 // that pushes and pops external IDs on the thread issuing CUDA calls.
 type Config struct {
-	Kinds       []cupti.ActivityKind
-	BufferBytes int
-	MaxBuffers  int
-	MaxRecords  int
+	Kinds                []cupti.ActivityKind
+	BufferBytes          int
+	MaxBuffers           int
+	MaxRecords           int
+	Firewall             *DriverAPIFirewall
+	UnfilteredDriverAPIs bool
 }
 
 var nativeSessions struct {
@@ -47,6 +49,13 @@ func Start(config Config) (*Session, error) {
 	if config.MaxRecords <= 0 {
 		return nil, errors.New("cuptiactivity: record limit must be positive")
 	}
+	fw := config.Firewall
+	if fw == nil && !config.UnfilteredDriverAPIs {
+		fw = DefaultDriverAPIFirewall()
+	}
+	if err := fw.Validate(); err != nil {
+		return nil, err
+	}
 	pool, err := newBufferPool(config.BufferBytes, config.MaxBuffers)
 	if err != nil {
 		return nil, err
@@ -59,11 +68,19 @@ func Start(config Config) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
+	for _, kind := range config.Kinds {
+		if kind == cupti.ActivityKindGraphTrace {
+			layouts[cupti.ActivityKindGraphTrace] = uint(unsafe.Sizeof(cupti.ActivityGraphTrace2{}))
+		}
+	}
 	if err := validateKinds(config.Kinds, layouts); err != nil {
 		return nil, err
 	}
 	c := &collection{pool: pool, layouts: layouts, next: cupti.ActivityGetNextRecord,
-		name: nativeName, dropped: cupti.ActivityGetNumDroppedRecords, limit: config.MaxRecords}
+		name: nativeName, driverCallbackName: func(cbid uint32) (string, error) {
+			return cupti.GetCallbackName(cupti.CbDomainDriverApi, cbid)
+		},
+		firewall: fw, dropped: cupti.ActivityGetNumDroppedRecords, limit: config.MaxRecords}
 	nativeSessions.Lock()
 	if nativeSessions.active != nil {
 		nativeSessions.Unlock()

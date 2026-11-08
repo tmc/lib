@@ -61,6 +61,9 @@ func newSession(cfg Config, api sessionAPI) (result *Session, err error) {
 	if len(cfg.MetricNames) == 0 {
 		return nil, errors.New("cuptipmsampling: at least one metric name must be specified")
 	}
+	if err := CheckNsightPerfCoexistence(); err != nil {
+		return nil, err
+	}
 
 	v, err := api.version()
 	if err != nil {
@@ -150,6 +153,9 @@ func newSession(cfg Config, api sessionAPI) (result *Session, err error) {
 	if sizeParams.CounterDataSize == 0 {
 		return nil, errors.New("cuptipmsampling: counter data size returned zero")
 	}
+	if sizeParams.CounterDataSize > uint(^uint(0)>>1) || (cfg.MaxCounterDataBytes != 0 && sizeParams.CounterDataSize > cfg.MaxCounterDataBytes) {
+		return nil, errors.New("cuptipmsampling: counter data size exceeds allocation limit")
+	}
 
 	// 4. Allocate and initialize counter data image
 	counterData := make([]byte, sizeParams.CounterDataSize)
@@ -180,6 +186,9 @@ func (s *Session) Start() error {
 	}
 	if s.started {
 		return errors.New("cuptipmsampling: session is already started")
+	}
+	if err := CheckNsightPerfCoexistence(); err != nil {
+		return err
 	}
 
 	var startParams cupti.PmSamplingStartParams

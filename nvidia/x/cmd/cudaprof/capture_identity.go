@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"debug/buildinfo"
 	"encoding/hex"
@@ -32,6 +33,13 @@ type executableIdentity struct {
 
 	// Go is the build information of a Go binary, and absent for any other.
 	Go *goBuildIdentity `json:"go,omitempty"`
+
+	// AgentRevision is the CUDAPROF_AGENT_REVISION embedded in a CUPTI
+	// agent shared library, when the file carries one. AgentRevisionStamped
+	// reports whether the file is a cupti_agent shared library at all, even
+	// when built without -DCUDAPROF_AGENT_REVISION.
+	AgentRevision        string `json:"agent_revision,omitempty"`
+	AgentRevisionStamped bool   `json:"-"`
 
 	// Error says why the file could not be identified. The other fields
 	// are then unset, never zero values standing in for a reading.
@@ -156,6 +164,54 @@ func identifyExecutable(path string) *executableIdentity {
 			}
 		}
 		id.Go = g
+	} else if rev, stamped := extractAgentRevision(f); stamped {
+		id.AgentRevision = rev
+		id.AgentRevisionStamped = true
 	}
 	return id
+}
+
+const (
+	agentRevisionTag    = "cudaprof_agent_revision="
+	agentCapabilityMark = `"agent_revision":"%s",`
+)
+
+// extractAgentRevision scans r for the revision marker cupti_agent.c embeds in
+// .rodata. It returns (rev, true) when the file is a cupti_agent shared
+// library; rev is empty when the agent was compiled without
+// -DCUDAPROF_AGENT_REVISION or predates the embedded revision tag.
+func extractAgentRevision(r io.ReadSeeker) (string, bool) {
+	if _, err := r.Seek(0, io.SeekStart); err != nil {
+		return "", false
+	}
+	const overlap = 256
+	buf := make([]byte, 64<<10)
+	var carry int
+	var sawAgent bool
+	for {
+		n, err := r.Read(buf[carry:])
+		total := carry + n
+		if total > 0 {
+			window := buf[:total]
+			if idx := bytes.Index(window, []byte(agentRevisionTag)); idx >= 0 {
+				rest := window[idx+len(agentRevisionTag):]
+				if end := bytes.IndexByte(rest, 0); end >= 0 && end <= 128 {
+					return string(rest[:end]), true
+				}
+			}
+			if bytes.Contains(window, []byte(agentCapabilityMark)) {
+				sawAgent = true
+			}
+			if total > overlap {
+				copy(buf[:overlap], window[total-overlap:])
+				carry = overlap
+			} else {
+				carry = total
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	return "", sawAgent
 }

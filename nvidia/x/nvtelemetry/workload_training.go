@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"reflect"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 type workloadJSONNumber string
@@ -33,11 +36,14 @@ func (n *workloadJSONNumber) UnmarshalJSON(raw []byte) error {
 }
 
 func decodeWorkloadJSON(raw []byte, dst any) error {
+	if !utf8.Valid(raw) || !validJSONUnicodeScalars(raw) {
+		return errors.New("workload JSON is not valid Unicode")
+	}
 	// encoding/json normally accepts duplicate object keys. That would erase
 	// contradictory producer identities, timestamps or metric values.
 	check := json.NewDecoder(bytes.NewReader(raw))
 	check.UseNumber()
-	if err := checkWorkloadJSON(check, 0); err != nil {
+	if err := checkStreamJSON(check, 0, reflect.TypeOf(dst)); err != nil {
 		return err
 	}
 	if _, err := check.Token(); err != io.EOF {
@@ -53,48 +59,6 @@ func decodeWorkloadJSON(raw []byte, dst any) error {
 		return errors.New("trailing workload JSON")
 	}
 	return nil
-}
-
-func checkWorkloadJSON(d *json.Decoder, depth int) error {
-	if depth > 128 {
-		return errors.New("workload JSON nesting limit exceeded")
-	}
-	t, err := d.Token()
-	if err != nil {
-		return err
-	}
-	delim, ok := t.(json.Delim)
-	if !ok {
-		return nil
-	}
-	switch delim {
-	case '{':
-		seen := map[string]bool{}
-		for d.More() {
-			k, err := d.Token()
-			if err != nil {
-				return err
-			}
-			key, ok := k.(string)
-			if !ok || seen[key] {
-				return errors.New("duplicate workload JSON key")
-			}
-			seen[key] = true
-			if err := checkWorkloadJSON(d, depth+1); err != nil {
-				return err
-			}
-		}
-	case '[':
-		for d.More() {
-			if err := checkWorkloadJSON(d, depth+1); err != nil {
-				return err
-			}
-		}
-	default:
-		return errors.New("invalid workload JSON delimiter")
-	}
-	_, err = d.Token()
-	return err
 }
 
 func trainingMetric(e WorkloadExport, name, value, timestamp string, timeScale int64, step *int64, labels map[string]string, l WorkloadLimits) (WorkloadMetric, error) {
@@ -302,4 +266,55 @@ func ReadClearMLScalars(r io.Reader, s WorkloadSource, l WorkloadLimits) (Worklo
 		e.Metrics = append(e.Metrics, p)
 	}
 	return e, nil
+}
+
+// validJSONUnicodeScalars rejects unpaired UTF-16 surrogate escapes inside
+// JSON strings. encoding/json otherwise replaces them with U+FFFD, which can
+// merge distinct producer metric names. The reader still validates JSON syntax.
+func validJSONUnicodeScalars(raw []byte) bool {
+	inString := false
+	for i := 0; i < len(raw); i++ {
+		if !inString {
+			if raw[i] == '"' {
+				inString = true
+			}
+			continue
+		}
+		if raw[i] == '"' {
+			inString = false
+			continue
+		}
+		if raw[i] != '\\' {
+			continue
+		}
+		i++
+		if i >= len(raw) {
+			return false
+		}
+		if raw[i] != 'u' {
+			continue
+		}
+		if i+4 >= len(raw) {
+			return false
+		}
+		v, err := strconv.ParseUint(string(raw[i+1:i+5]), 16, 16)
+		if err != nil {
+			return false
+		}
+		i += 4
+		if v >= 0xdc00 && v <= 0xdfff {
+			return false
+		}
+		if v >= 0xd800 && v <= 0xdbff {
+			if i+6 >= len(raw) || raw[i+1] != '\\' || raw[i+2] != 'u' {
+				return false
+			}
+			low, err := strconv.ParseUint(string(raw[i+3:i+7]), 16, 16)
+			if err != nil || low < 0xdc00 || low > 0xdfff {
+				return false
+			}
+			i += 6
+		}
+	}
+	return !inString
 }

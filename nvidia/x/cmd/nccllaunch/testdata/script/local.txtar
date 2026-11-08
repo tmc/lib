@@ -1,0 +1,70 @@
+# nccllaunch in local mode: one process per rank on this host.
+
+# Each rank gets its own rank and local rank, and all share nranks, the
+# root address and the launch id. A stale NCCLBOOT_ variable is dropped.
+env NCCLBOOT_RANK=9
+exec nccllaunch -lock= -gpus-per-host 3 -- bootenv
+stdout -count=3 '^\[rank [012]\] env NCCLBOOT_LAUNCH_ID=[0-9a-f]{16} '
+stdout '^\[rank 0\] env NCCLBOOT_LAUNCH_ID=\w+ NCCLBOOT_LISTEN_ADDR=127\.0\.0\.1:\d+ NCCLBOOT_LOCAL_RANK=0 NCCLBOOT_NRANKS=3 NCCLBOOT_RANK=0 NCCLBOOT_ROOT_ADDR=127\.0\.0\.1:\d+ NCCLBOOT_TIMEOUT=2m0s$'
+stdout '^\[rank 1\] env NCCLBOOT_LAUNCH_ID=\w+ NCCLBOOT_LOCAL_RANK=1 NCCLBOOT_NRANKS=3 NCCLBOOT_RANK=1 NCCLBOOT_ROOT_ADDR=127\.0\.0\.1:\d+ NCCLBOOT_TIMEOUT=2m0s$'
+stdout '^\[rank 2\] env .*NCCLBOOT_LOCAL_RANK=2 NCCLBOOT_NRANKS=3 NCCLBOOT_RANK=2 '
+! stdout 'NCCLBOOT_RANK=9'
+! stdout 'GPU_LOCK_HELD'
+env NCCLBOOT_RANK=
+
+# The ranks exchange a random id that only rank 0 generates.
+env BOOTENV_OUT=$WORK
+exec nccllaunch -lock= -gpus-per-host 3 -- bootenv share
+stdout -count=3 '^\[rank [012]\] id sha256 [0-9a-f]{64}$'
+cmp id.0 id.1
+cmp id.0 id.2
+
+# The same over a shared id file.
+rm id.0 id.1 id.2
+exec nccllaunch -lock= -gpus-per-host 2 -id-file $WORK/idfile -- bootenv share
+stdout 'NCCLBOOT_ID_FILE=.*idfile'
+! stdout 'NCCLBOOT_ROOT_ADDR'
+cmp id.0 id.1
+env BOOTENV_OUT=
+
+# One lock per host: the wrapper runs once and both ranks inherit it.
+exec nccllaunch -lock 'sh fakelock.sh' -gpus-per-host 2 -- bootenv
+stderr -count=1 '^fakelock: acquired'
+stdout -count=2 '^\[rank [01]\] env GPU_LOCK_HELD=\d+ NCCLBOOT_'
+
+# -C and -env reach every rank.
+mkdir sub
+exec nccllaunch -lock= -C sub -env BOOTENV_X=1 -gpus-per-host 2 -- bootenv
+stdout -count=2 '^\[rank [01]\] dir sub$'
+stdout -count=2 ' BOOTENV_X=1 '
+
+# The first failing rank's status is the launch's; the others are stopped.
+env BOOTENV_FAIL_RANK=1
+exec sh -c 'nccllaunch -lock= -grace 1s -gpus-per-host 3 -- bootenv; echo status=$?'
+stdout 'status=3'
+stderr '^\[rank 1\] failing on purpose$'
+stderr '^nccllaunch: rank 1: exit status 3; stopping 2 others$'
+! stdout 'woke'
+
+# The same through the lock wrapper's agent.
+exec sh -c 'nccllaunch -lock ''sh fakelock.sh'' -grace 1s -gpus-per-host 3 -- bootenv; echo status=$?'
+stdout 'status=3'
+! stdout 'woke'
+
+# -timeout stops everything with status 124.
+env BOOTENV_FAIL_RANK=none
+exec sh -c 'nccllaunch -lock= -timeout 300ms -grace 1s -gpus-per-host 2 -- bootenv; echo status=$?'
+stdout 'status=124'
+stderr 'nccllaunch: timeout; stopping 2 processes'
+! stdout 'woke'
+
+# A command that cannot start fails the launch.
+env BOOTENV_FAIL_RANK=
+! exec nccllaunch -lock= -- no-such-command-xyz
+stderr 'nccllaunch: rank 0: exec: "no-such-command-xyz"'
+
+-- fakelock.sh --
+echo "fakelock: acquired pid $$" >&2
+GPU_LOCK_HELD=$$
+export GPU_LOCK_HELD
+"$@"

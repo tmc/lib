@@ -2,6 +2,7 @@ package nvtx
 
 import (
 	"os"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"unsafe"
@@ -41,6 +42,9 @@ const (
 
 	// Message Types
 	messageTypeAscii = 1
+
+	// NVTX_INJECTION_INITIALIZER_CORE selector for cuNvtxGetInjectionInitializer (nvtxTypes.h:152).
+	nvtxInjectionInitializerCore = 1
 )
 
 type eventAttributes struct {
@@ -132,6 +136,10 @@ var (
 
 	etblCallbacks   exportTableCallbacks
 	etblVersionInfo exportTableVersionInfo
+
+	// Test hooks for NVTX 3.7 CUDA driver injection discovery.
+	cudaDriverLibraryPath = defaultCUDADriverLibrary
+	cudaDriverMarkerPaths []string
 )
 
 func initTables() {
@@ -261,21 +269,48 @@ func initInjection() {
 	if injectionPath == "" {
 		injectionPath = os.Getenv("NVTX_INJECTION32_PATH")
 	}
-	if injectionPath == "" {
+	// "./." cannot name a loadable library and is NVTX 3.7's sentinel for
+	// disabling injection without falling back to the CUDA driver (nvtxInit.h:420-430).
+	if injectionPath == "./." {
 		return
 	}
 
-	handle, err := openDynamicLibrary(injectionPath)
-	if err != nil {
-		return
-	}
-
-	initFn, err := lookupLibrarySymbol(handle, "InitializeInjectionNvtx2")
-	if err != nil || initFn == 0 {
-		initFn, err = lookupLibrarySymbol(handle, "InitializeInjectionNvtx")
-		if err != nil || initFn == 0 {
+	var handle uintptr
+	var initFn uintptr
+	if injectionPath != "" {
+		var err error
+		handle, err = openDynamicLibrary(injectionPath)
+		if err != nil {
 			return
 		}
+		initFn, err = lookupLibrarySymbol(handle, "InitializeInjectionNvtx2")
+		if err != nil || initFn == 0 {
+			initFn, err = lookupLibrarySymbol(handle, "InitializeInjectionNvtx")
+			if err != nil || initFn == 0 {
+				_ = closeDynamicLibrary(handle)
+				return
+			}
+		}
+	} else if shouldUseCUDADriverInjection() {
+		var err error
+		handle, err = openDynamicLibrary(cudaDriverLibraryPath)
+		if err != nil || handle == 0 {
+			return
+		}
+		getInitializer, err := lookupLibrarySymbol(handle, "cuNvtxGetInjectionInitializer")
+		if err == nil && getInitializer != 0 {
+			var genericFn uintptr
+			r, _, _ := purego.SyscallN(getInitializer, nvtxInjectionInitializerCore, uintptr(unsafe.Pointer(&genericFn)))
+			if int32(r) == 0 && genericFn != 0 {
+				initFn = genericFn
+			}
+		}
+		if initFn == 0 {
+			_ = closeDynamicLibrary(handle)
+			return
+		}
+	} else {
+		return
 	}
 
 	initTables()
@@ -284,7 +319,54 @@ func initInjection() {
 	r, _, _ := purego.SyscallN(initFn, cbGetExportTable)
 	if r != 0 {
 		enabled = true
+	} else if handle != 0 {
+		_ = closeDynamicLibrary(handle)
 	}
+}
+
+// shouldUseCUDADriverInjection checks for the nvtx-cuda.yaml marker file that
+// tools such as Nsight Perf SDK advertise when requesting CUDA driver NVTX
+// injection (NVTX v3.7 nvtxInit.h:163-184, 271-361).
+func shouldUseCUDADriverInjection() bool {
+	if len(cudaDriverMarkerPaths) > 0 {
+		for _, p := range cudaDriverMarkerPaths {
+			if fileExists(p) {
+				return true
+			}
+		}
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		if dir := os.Getenv("ProgramFiles"); dir != "" {
+			if fileExists(filepath.Join(dir, "NVIDIA Corporation", "NVTX", "runtime", "nvtx-cuda.yaml")) {
+				return true
+			}
+		}
+		if dir := os.Getenv("LOCALAPPDATA"); dir != "" {
+			if fileExists(filepath.Join(dir, "NVIDIA Corporation", "NVTX", "nvtx-cuda.yaml")) {
+				return true
+			}
+		}
+		return false
+	}
+	if fileExists("/run/nvidia/nvtx/nvtx-cuda.yaml") {
+		return true
+	}
+	if os.Geteuid() == 0 {
+		return fileExists("/run/nvidia/nvtx/user.0/nvtx-cuda.yaml")
+	}
+	if dir := os.Getenv("XDG_RUNTIME_DIR"); dir != "" {
+		return fileExists(filepath.Join(dir, "nvidia", "nvtx", "nvtx-cuda.yaml"))
+	}
+	return false
+}
+
+func fileExists(path string) bool {
+	if path == "" {
+		return false
+	}
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 func ensureInit() {

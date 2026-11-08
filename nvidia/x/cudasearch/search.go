@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/tmc/lib/egraphcore"
 	"github.com/tmc/lib/nvidia/x/cudacache"
 	"github.com/tmc/lib/nvidia/x/cudaprof"
 	"github.com/tmc/lib/nvidia/x/cudatrial"
@@ -15,17 +16,24 @@ import (
 // Evaluator abstracts candidate code generation, compilation, execution, and timing.
 type Evaluator interface {
 	// Evaluate extracts and evaluates a candidate from the given search state root.
+	// Search borrows its input. With a memory limit, even the initial evaluation
+	// uses an owned copy. Branch states and their derivation maps remain owned
+	// by the returned SearchResult until Close; callbacks must not use retained
+	// branch aliases after that owner closes.
 	Evaluate(ctx context.Context, state *egraph.SearchState, root egraph.Id) (*CandidatePlan, error)
 }
 
 // SearchResult records the outcome of a search exploration run.
 type SearchResult struct {
+	clones          *stateClone
+	bookkeeping     *egraphcore.MemoryScope
 	PolicyID        cudacache.SearchPolicyID
 	PolicyComplete  bool  // False when policy inputs cannot be identified completely.
 	Seed            int64 // Effective per-search RNG seed, or zero for a deterministic strategy.
 	ProfileGuidance *cudaprof.SearchGuidance
 	ProfileFallback string // Reason configured evidence could not guide exploration.
 	ProfileDecision *ProfileDecision
+	MemoryDecision  *MemoryDecision // Frozen exploration priors; never an objective measurement.
 	// StopReason records why exploration stopped early. A nonnil result may
 	// accompany an error and still contain the best already validated plan.
 	StopReason       error
@@ -40,11 +48,19 @@ type SearchResult struct {
 	Compilations     int
 	WorkAccounted    bool // False means evaluator extraction/compile counts are unknown.
 	ActionsAttempted int  // Includes unsuccessful and no-op transitions.
-	AccountedBytes   int64
-	Duration         time.Duration
+	// AccountedBytes is the peak of conservative storage reservations during
+	// Search. Clones, including pruned states, remain owned until Close because
+	// candidate/rejection paths can alias their maps. Clone scratch stays charged
+	// too; policy container/fingerprint scratch releases on Search return.
+	// This can exceed live storage; transition growth remains partial. See SearchBudget.
+	AccountedBytes int64
+	Duration       time.Duration
 }
 
 // CandidateRejection retains a failed evaluation and its exact transition path.
+// Err retains the evaluator's original error identity. With a memory limit its
+// reachable storage is accounted without calling Error; unsupported opaque
+// storage refuses retention.
 type CandidateRejection struct {
 	Derivation []egraph.Action
 	Err        error
@@ -67,8 +83,12 @@ type MockEvaluator struct {
 }
 
 // Evaluate extracts the best AST from root and scores it.
-func (m *MockEvaluator) Evaluate(ctx context.Context, state *egraph.SearchState, root egraph.Id) (*CandidatePlan, error) {
-	scoring := mockScoring(ctx, m)
+func (m *MockEvaluator) Evaluate(ctx context.Context, state *egraph.SearchState, root egraph.Id) (candidate *CandidatePlan, err error) {
+	scoring, scoringOwner, err := mockScoringMemory(ctx, m)
+	if err != nil {
+		return nil, fmt.Errorf("cudasearch: mock scoring setup: %w", err)
+	}
+	defer scoringOwner.Close()
 	if state == nil || state.Graph == nil {
 		return nil, fmt.Errorf("cudasearch: nil state in evaluate")
 	}
@@ -84,17 +104,34 @@ func (m *MockEvaluator) Evaluate(ctx context.Context, state *egraph.SearchState,
 	if err := chargeWork(ctx, false); err != nil {
 		return nil, err
 	}
-	expr, astCost, err := extractSearch(ctx, state, root, m.CostModel)
+	owner, err := extractSearch(ctx, state, root, m.CostModel)
 	if err != nil {
 		return nil, fmt.Errorf("cudasearch: extraction failed: %w", err)
 	}
+	defer func() {
+		if candidate == nil || err != nil {
+			owner.Close()
+		}
+	}()
+	expr, astCost := owner.Expr, owner.Cost
 
 	if m.FailCandidate != nil && m.FailCandidate(expr) {
 		return nil, fmt.Errorf("cudasearch: candidate failed correctness validation")
 	}
 
+	metadata, scratch, err := newMockMetadata(ctx, expr, state.Derivation)
+	if err != nil {
+		return nil, fmt.Errorf("cudasearch: mock metadata: %w", err)
+	}
+	defer scratch.Close()
+	defer func() {
+		if candidate == nil || err != nil {
+			metadata.Close()
+		}
+	}()
 	// This identifies the extracted plan, not its floating-point outputs.
-	h := sha256.Sum256([]byte(expr.Fingerprint()))
+	fingerprint := expr.Fingerprint()
+	h := sha256.Sum256([]byte(fingerprint))
 	digest := fmt.Sprintf("%x", h)
 
 	// Build evaluation receipt
@@ -114,24 +151,31 @@ func (m *MockEvaluator) Evaluate(ctx context.Context, state *egraph.SearchState,
 	_ = r.RecordTiming(cudatrial.TimingSummedKernel, dur)
 	_ = r.RecordTiming(cudatrial.TimingWallElapsed, dur+5*time.Microsecond)
 
-	totalCost, scoreErr := scoring.model.Score(r, scoring.evidence[expr.Fingerprint()])
+	totalCost, scoreErr := scoring.model.Score(r, scoring.evidence[fingerprint])
 	if scoreErr != nil {
 		return nil, scoreErr
 	}
 
 	cand := &CandidatePlan{
-		ID:           fmt.Sprintf("cand-%s-%d", expr.Op, len(state.Derivation)),
-		Expr:         expr,
-		Derivation:   append([]egraph.Action(nil), state.Derivation...),
-		Cost:         totalCost,
-		CostSource:   CostEstimated,
-		Receipt:      r,
-		Generation:   1,
-		ScoringEpoch: scoring.model.Epoch,
-		Validated:    true,
-		Digest:       digest,
+		ID:               fmt.Sprintf("cand-%s-%d", expr.Op, len(state.Derivation)),
+		Expr:             expr,
+		Derivation:       make([]egraph.Action, len(state.Derivation)),
+		Cost:             totalCost,
+		CostSource:       CostEstimated,
+		Receipt:          r,
+		Generation:       1,
+		ScoringEpoch:     scoring.model.Epoch,
+		Validated:        true,
+		Digest:           digest,
+		extraction:       owner,
+		extractionLedger: searchMemoryBudget(ctx),
+		metadata:         metadata,
 	}
-	if evidence := scoring.evidence[expr.Fingerprint()]; scoring.model.acceptsEvidence(evidence) {
+	if metadata != nil {
+		cand.metadataLedger = searchMemoryBudget(ctx)
+	}
+	copy(cand.Derivation, state.Derivation)
+	if evidence := scoring.evidence[fingerprint]; scoring.model.acceptsEvidence(evidence) {
 		copy := *evidence
 		cand.Profile = &copy
 	}

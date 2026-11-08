@@ -12,7 +12,27 @@
 // carried from vendor documentation and never measured in this repository. A
 // ratio against an unverified ceiling is a hypothesis about the hardware, not a
 // reading of it. Only the GB10 (sm_121, sm_121a) memory bandwidths are
-// measured; every other figure in the table is unverified.
+// measured; every other figure in the architecture table is unverified.
+//
+// An architecture does not name a memory system: an H100 SXM and an H200 are
+// both sm_90, and an RTX 4090 and an L4 are both sm_89. [LookupDeviceCeiling]
+// therefore keys measured ceilings by product name, as NVML reports it
+// ("NVIDIA H200", "NVIDIA L4", "NVIDIA GB10"), and never falls back to the
+// architecture table for a product it does not know:
+//
+//   - NVIDIA L4 (sm_89, 2040 MHz max boost, 72 W board limit): 261.6 GB/s
+//     device memory bandwidth (Measured, uint4 __ldcs streaming read over
+//     512 MiB; D2D copy is 232.9 GB/s) and 80.08 TFLOPS [BF16Tensor]
+//     (Measured, sustained cublasGemmEx 4096^3 over 3.46 s after 4.36 s warmup
+//     at 1455->1425 MHz, 71.86->71.84 W under SwPowerCap; 20-iter 26.3 ms boost
+//     burst is 104.65-105.85 TFLOPS before the 72 W cap engages).
+//   - NVIDIA GB10 (sm_121, 3003 MHz max boost): 239.6 GB/s device memory
+//     bandwidth (best of a 32-geometry sweep over 4 GiB float4 reads; single
+//     384x256 geometry uint4 __ldcs 512 MiB median-of-20 is 236.2 GB/s),
+//     162.4 GB/s host-page-table bandwidth, and 88.46 TFLOPS [BF16Tensor]
+//     (Measured, sustained cublasGemmEx 4096^3 over 2.83 s after 3.55 s warmup
+//     at 2528 MHz, 73.17->73.23 W, 0x0).
+//   - NVIDIA H200 (sm_90): 2740.48 GB/s device memory bandwidth (Measured).
 //
 // A ceiling is also specific to a Residency, because bandwidth belongs to the
 // memory path rather than to the architecture. On GB10 the same kernel reading
@@ -42,6 +62,17 @@
 //	point := model.Evaluate("q8_0_matvec", 1048576, 524288, 12000)
 //	fmt.Printf("%s: %.2f TFLOPS, %.2f FLOP/B (%s)\n",
 //		point.Name, point.AttainedTFLOPS, point.Intensity, point.Classification)
+//
+// # Benchmark Cold-Buffer Self-Check
+//
+// Microbenchmarks that time repeated kernel launches over a single layer buffer
+// (for example, an 8–33 MiB weight matrix) read from L2 cache (48 MiB on L4,
+// 24 MiB on GB10) instead of DRAM, reporting apparent bandwidths 3–4x above the
+// physical DRAM ceiling. [ColdRingPlan] sizes a ring of distinct buffers at or
+// above [DefaultMinWorkingSetBytes] (512 MiB), and [Model.CheckColdBenchmark]
+// validates both that the rotated working set clears the cold floor
+// ([ErrWarmBufferReuse]) and that the achieved rate does not exceed the
+// hardware ceiling ([ErrAboveCeiling]).
 //
 // # Visualization
 //

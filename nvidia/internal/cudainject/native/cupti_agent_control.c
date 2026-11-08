@@ -169,6 +169,11 @@ static volatile sig_atomic_t app_terminated;
 
 static void app_sigterm(int signo) { (void)signo; app_terminated = 1; }
 
+static void app_sigterm_exit_group(int signo) {
+	(void)signo;
+	_exit(128 + SIGTERM);
+}
+
 static unsigned arg_uint(int argc, char **argv, int index, unsigned fallback) {
 	if (index >= argc) return fallback;
 	unsigned long v = strtoul(argv[index], NULL, 10);
@@ -351,6 +356,76 @@ int main(int argc, char **argv) {
 		return 0;
 	}
 
+	if (strcmp(scenario, "sigterm-rechain-worker") == 0) {
+		struct sigaction sa;
+		memset(&sa, 0, sizeof(sa));
+		sa.sa_handler = app_sigterm_exit_group;
+		sigemptyset(&sa.sa_mask);
+		(void)sigaction(SIGTERM, &sa, NULL);
+		(void)InitializeInjection();
+		(void)cudaprof_test_offer(buffers, buffers, buffers, 0);
+		unsigned char ready = 1;
+		ssize_t w = write(3, &ready, 1);
+		(void)w;
+		(void)close(3);
+		for (int i = 0; i < 1000; i++) {
+			struct timespec ts = {0, 10000000L};
+			nanosleep(&ts, NULL);
+		}
+		_exit(2);
+	}
+
+	if (strcmp(scenario, "sigterm-rechain-child") == 0) {
+		unsigned kill_child = arg_uint(argc, argv, 6, 0);
+		struct sigaction sa;
+		memset(&sa, 0, sizeof(sa));
+		sa.sa_handler = app_sigterm_exit_group;
+		sigemptyset(&sa.sa_mask);
+		(void)sigaction(SIGTERM, &sa, NULL);
+		(void)InitializeInjection();
+		int offered = cudaprof_test_offer(buffers, buffers, buffers, 0);
+		int ready_pipe[2];
+		if (pipe(ready_pipe) != 0) return 2;
+		pid_t child = fork();
+		if (child < 0) return 2;
+		if (child == 0) {
+			(void)close(ready_pipe[0]);
+			if (ready_pipe[1] != 3) {
+				if (dup2(ready_pipe[1], 3) < 0) _exit(6);
+				(void)close(ready_pipe[1]);
+			}
+			char n[3][16];
+			snprintf(n[0], sizeof n[0], "%u", threads);
+			snprintf(n[1], sizeof n[1], "%u", buffers);
+			snprintf(n[2], sizeof n[2], "%u", per_buffer);
+			char *args[] = {argv[0], "sigterm-rechain-worker", n[0], n[1], n[2], NULL};
+			execv(argv[0], args);
+			_exit(6);
+		}
+		(void)close(ready_pipe[1]);
+		unsigned char ready = 0;
+		(void)read(ready_pipe[0], &ready, 1);
+		(void)close(ready_pipe[0]);
+		printf("{\"scenario\":\"sigterm-rechain-child\",\"offered\":%d,\"child_pid\":%d,\"kill_child\":%u}\n",
+			offered, (int)child, kill_child);
+		fflush(stdout);
+		if (kill_child) {
+			(void)kill(child, SIGKILL);
+			int st = 0;
+			(void)waitpid(child, &st, 0);
+		} else {
+			(void)kill(child, SIGTERM);
+			int st = 0;
+			(void)waitpid(child, &st, 0);
+		}
+		(void)kill(getpid(), SIGTERM);
+		for (int i = 0; i < 1000; i++) {
+			struct timespec ts = {0, 10000000L};
+			nanosleep(&ts, NULL);
+		}
+		_exit(2);
+	}
+
 	/* modules loads <distinct> module images <repeats> times each, which is
 	   how a target that loads one module per context looks to the producer.
 	   Past the producer's duplicate table a repeat can no longer be
@@ -480,6 +555,26 @@ int main(int argc, char **argv) {
 		int offered = 0;
 		for (uint32_t c = 101; c <= 109; c++) offered += cudaprof_test_offer_kernel(c);
 		printf("{\"scenario\":\"module-chains\",\"offered\":%d,\"fired\":%d}\n", offered, fired);
+		fflush(stdout);
+		return 0;
+	}
+
+	if (strcmp(scenario, "pcsampling") == 0) {
+		unsigned ready_after = arg_uint(argc, argv, 2, 0);
+		unsigned num_reasons = arg_uint(argc, argv, 3, 4);
+		unsigned only_not_issued = arg_uint(argc, argv, 4, 0);
+		static const char image[16] = "\x7f" "ELF-test-cubin";
+		CUcontext ctx = (CUcontext)(uintptr_t)0x7000;
+		int fired = 0;
+
+		cudaprof_test_configure_pcsampling((int)ready_after, (size_t)num_reasons, (int)only_not_issued);
+		fired += cudaprof_test_create_context(ctx);
+		fired += cudaprof_test_load_module(22, image, sizeof image);
+		fired += cudaprof_test_activate_context(ctx, CUPTI_DRIVER_TRACE_CBID_cuCtxSetCurrent);
+		fired += cudaprof_test_launch_context(ctx, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel);
+		int offered = cudaprof_test_offer_kernel(2);
+		printf("{\"scenario\":\"pcsampling\",\"offered\":%d,\"fired\":%d,\"enable_calls\":%u,\"configured_reasons\":%zu}\n",
+			offered, fired, cudaprof_test_pcsampling_enable_calls(), cudaprof_test_pcsampling_configured_reasons());
 		fflush(stdout);
 		return 0;
 	}

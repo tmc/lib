@@ -1,10 +1,39 @@
   field Ceiling.Architecture string
   field Ceiling.ComputeProvenance Provenance
+  field Ceiling.Device string
+  field Ceiling.DeviceName string
   field Ceiling.L2BandwidthGBps float64
+  field Ceiling.MaxSMClockMHz uint32
   field Ceiling.MemoryProvenance Provenance
   field Ceiling.PeakMemoryGBps float64
   field Ceiling.PeakTFLOPS float64
+  field Ceiling.PrecisionPeaks map[Precision]PrecisionPeak
   field Ceiling.Residency Residency
+  field ColdCheckInput.BytesPerIter int64
+  field ColdCheckInput.DistinctBuffers int
+  field ColdCheckInput.DurationPerIterNs float64
+  field ColdCheckInput.FLOPsPerIter int64
+  field ColdCheckInput.MinWorkingSetBytes int64
+  field ColdCheckInput.Name string
+  field ColdCheckInput.Precision Precision
+  field ColdCheckInput.WorkingSetBytes int64
+  field ColdCheckResult.AchievedGBps float64
+  field ColdCheckResult.AchievedTFLOPS float64
+  field ColdCheckResult.BandwidthFraction float64
+  field ColdCheckResult.BytesPerIter int64
+  field ColdCheckResult.CeilingGBps float64
+  field ColdCheckResult.CeilingTFLOPS float64
+  field ColdCheckResult.DistinctBuffers int
+  field ColdCheckResult.DurationPerIterNs float64
+  field ColdCheckResult.Format string
+  field ColdCheckResult.Name string
+  field ColdCheckResult.Point OperationalPoint
+  field ColdCheckResult.WorkingSetBytes int64
+  field CompoundDataMovement.OperationalIntensity float64
+  field CompoundDataMovement.ReadBytes uint64
+  field CompoundDataMovement.TensorTransfers map[string]uint64
+  field CompoundDataMovement.TotalBytes uint64
+  field CompoundDataMovement.WriteBytes uint64
   field DeviceRecord.Architecture string
   field DeviceRecord.ComputeProvenance string
   field DeviceRecord.MemoryProvenance string
@@ -12,6 +41,33 @@
   field DeviceRecord.PeakPrecision string
   field DeviceRecord.PeakTFLOPS float64
   field DeviceRecord.Residency string
+  field GEMMReductionRound.Additions uint64
+  field GEMMReductionRound.InputPartials uint64
+  field GEMMReductionRound.OutputPartials uint64
+  field GEMMReductionRound.ReadBytes uint64
+  field GEMMReductionRound.WriteBytes uint64
+  field GEMMSpatialProfile.LaneMesh map[string]int
+  field GEMMSplitKMovement.DRAM CompoundDataMovement
+  field GEMMSplitKMovement.ExecutedFLOPs uint64
+  field GEMMSplitKMovement.GEMM SpatialHierarchyMovement
+  field GEMMSplitKMovement.MergeRegisterBytes uint64
+  field GEMMSplitKMovement.OutputBytes uint64
+  field GEMMSplitKMovement.Partials uint64
+  field GEMMSplitKMovement.PeakLivePartialBytes uint64
+  field GEMMSplitKMovement.ReductionAdditions uint64
+  field GEMMSplitKMovement.Rounds []GEMMReductionRound
+  field GEMMSplitKMovement.WorkspaceBytes uint64
+  field HardwareCalibration.LatencyNs float64
+  field HardwareCalibration.Status HardwareVerificationStatus
+  field HierarchyLevel.Level cudalayout.StorageLevel
+  field HierarchyLevel.ResidentBytes uint64
+  field HierarchyLevel.Tensors map[cudalayout.TensorRole]TensorMovement
+  field HierarchyMovement.DRAM CompoundDataMovement
+  field HierarchyMovement.Levels []HierarchyLevel
+  field IKETRegionPoint.Point KernelPoint
+  field IKETRegionPoint.Summary iket.RegionSummary
+  field IKETRegionPoint.TotalBytes uint64
+  field IKETRegionPoint.TotalFLOPs uint64
   field Judgment.Axis LimitingAxis
   field Judgment.Basis FloorBasis
   field Judgment.CeilingProvenance Provenance
@@ -38,9 +94,28 @@
   field Operation.FLOPs uint64
   field Operation.Name string
   field Operation.Precision Precision
+  field PrecisionPeak.Citation string
+  field PrecisionPeak.PeakTFLOPS float64
+  field PrecisionPeak.Provenance Provenance
+  field PrecisionPeak.Sparse bool
   field Record.Device DeviceRecord
   field Record.Triples []Triple
   field Record.Version int
+  field RegionWork.Bytes uint64
+  field RegionWork.FLOPs uint64
+  field RegionWork.PerInvocation bool
+  field SpatialHierarchyLevel.Instances uint64
+  field SpatialHierarchyLevel.Level cudalayout.StorageLevel
+  field SpatialHierarchyLevel.Tensors map[cudalayout.TensorRole]SpatialTensorMovement
+  field SpatialHierarchyMovement.ComputeInstances uint64
+  field SpatialHierarchyMovement.Levels []SpatialHierarchyLevel
+  field SpatialHierarchyMovement.Movement HierarchyMovement
+  field SpatialTensorMovement.MaxResidentUnionBytes uint64
+  field SpatialTensorMovement.ParentFanout uint64
+  field SpatialTensorMovement.PerInstance TensorMovement
+  field TensorMovement.ReadBytes uint64
+  field TensorMovement.ResidentBytes uint64
+  field TensorMovement.WriteBytes uint64
   field Triple.Axis string
   field Triple.Basis string
   field Triple.Bytes uint64
@@ -60,6 +135,7 @@ const ClassComputeBound
 const ClassMemoryBound
 const ClassUnconstrained
 const ComputeLimited
+const DefaultMinWorkingSetBytes
 const DeviceResident
 const FP16
 const FP16Tensor
@@ -83,32 +159,69 @@ const Unverified
 const VerdictAccepted
 const VerdictRejected
 const VerdictUnjudged
+const VerificationPending
 func (*Model) CeilingAt(intensity float64) float64
+func (*Model) CeilingAtFor(p Precision, intensity float64) (float64, error)
+func (*Model) CheckColdBenchmark(in ColdCheckInput) (ColdCheckResult, error)
 func (*Model) Evaluate(kernelName string, flops uint64, bytesTransferred uint64, durationNs uint64) KernelPoint
+func (*Model) EvaluateIKETTrace(trace *iket.Trace, work map[string]RegionWork) ([]IKETRegionPoint, error)
+func (*Model) EvaluatePrecision(kernelName string, p Precision, flops uint64, bytesTransferred uint64, durationNs uint64) (KernelPoint, error)
 func (*Model) Floor(op Operation) Judgment
 func (*Model) Judge(op Operation, durationNs uint64) Judgment
 func (*Model) KneeIntensity() float64
+func (*Model) PeakTFLOPSFor(p Precision) (float64, Provenance, error)
 func (*Model) RenderSVG(w io.Writer, points []KernelPoint) error
+func (Precision) IsFloatingPoint() bool
+func (Precision) IsValid() bool
 func (Record) Encode(w io.Writer) error
 func (Record) Validate() error
+func AnalyticalDataMovement(problem, tileFactors, dtypes map[string]int, bypassed map[string]bool) (CompoundDataMovement, error)
+func AnalyticalGEMMHierarchy(mapping cudalayout.MapSpace, dtypes map[cudalayout.TensorRole]int) (HierarchyMovement, error)
+func AnalyticalGEMMSpatial(mapping cudalayout.MapSpace, dtypes map[cudalayout.TensorRole]int, profile GEMMSpatialProfile) (SpatialHierarchyMovement, error)
+func AnalyticalGEMMSplitK(mapping cudalayout.MapSpace, dtypes map[cudalayout.TensorRole]int, profile GEMMSpatialProfile) (GEMMSplitKMovement, error)
+func ColdRingPlan(elemBytes, minWorkingSetBytes int64) (slots int, totalBytes int64, err error)
 func DecodeRecord(rd io.Reader) (Record, error)
+func KernelPoints(pts []IKETRegionPoint) []KernelPoint
 func LookupCeiling(arch string, residency Residency) (Ceiling, error)
+func LookupDeviceCeiling(device string, residency Residency) (Ceiling, error)
 func NewModel(arch string, residency Residency) (*Model, error)
 func NewModelWithCeiling(c Ceiling) *Model
 func NewRecord(m *Model, judgments []Judgment) Record
 func PeakTFLOPSFor(arch string, p Precision) (float64, Provenance, error)
 func ValidateCeiling(c Ceiling) error
+func VerifyHardwareExecution(target string, probe HardwareProbe) (HardwareCalibration, error)
 type Ceiling struct
+type ColdCheckInput struct
+type ColdCheckResult struct
+type CompoundDataMovement struct
 type DeviceRecord struct
 type FloorBasis string
+type GEMMReductionRound struct
+type GEMMSpatialProfile struct
+type GEMMSplitKMovement struct
+type HardwareCalibration struct
+type HardwareProbe func(target string) (available bool, err error)
+type HardwareVerificationStatus string
+type HierarchyLevel struct
+type HierarchyMovement struct
+type IKETRegionPoint struct
 type Judgment struct
 type KernelPoint struct
 type LimitingAxis string
 type Model struct
 type Operation struct
+type OperationalPoint KernelPoint
 type Precision string
+type PrecisionPeak struct
 type Provenance string
 type Record struct
+type RegionWork struct
 type Residency string
+type SpatialHierarchyLevel struct
+type SpatialHierarchyMovement struct
+type SpatialTensorMovement struct
+type TensorMovement struct
 type Triple struct
 type Verdict string
+var ErrAboveCeiling
+var ErrWarmBufferReuse

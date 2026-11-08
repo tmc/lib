@@ -13,71 +13,102 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | --- | --- |
 | [cublasltx](cublasltx/) | Package cublasltx provides an owning cuBLASLt matrix multiplication engine. |
 | [cuda](cuda/) | Package cuda provides idiomatic, high-level Go abstractions over NVIDIA CUDA devices, execution contexts, streams, and events. |
+| [cudaagreement](cudaagreement/) | Package cudaagreement executes one plan through more than one CUDA backend and reports, per step, the backend that actually ran it. |
 | [cudaattn](cudaattn/) | Package cudaattn provides causal attention CUDA source and JIT compilation. |
+| [cudaautograd](cudaautograd/) | Package cudaautograd implements reverse-mode automatic differentiation over authoritative cudair graphs, gradient checks, and offline training slices. |
+| [cudaautotune](cudaautotune/) | Package cudaautotune implements closed-loop PTX register-budget (.maxnreg), loop-unroll (#pragma unroll), and cp.async pipeline stage autotuning for persistent CUDA kernels. |
+| [cudabatch](cudabatch/) | Package cudabatch provides continuous batch scheduling, admission control, token and memory budgeting, fairness policies, validated shape binding, and KV cache lifetime tracking for LLM inference. |
 | [cudabench](cudabench/) | Package cudabench provides precise GPU event-timed benchmarking utilities for Go testing. |
 | [cudablock](cudablock/) | Package cudablock provides high-performance CUDA thread-block and warp-level primitives for collective reductions, prefix scans, and cooperative tile staging into shared memory. |
 | [cudabpf](cudabpf/) | Package cudabpf validates NVIDIA experimental driver-policy capabilities, owns compiled-object attachments through a consumer-supplied loader, and provides host models of placement and scheduling decisions. |
 | [cudabpfdev](cudabpfdev/) | Package cudabpfdev verifies and translates bounded warp instrumentation programs. |
 | [cudacache](cudacache/) | Package cudacache provides content-addressed local and remote caching for compiled CUDA kernel artifacts and search evaluation receipts. |
 | [cudacapture](cudacapture/) | Package cudacapture reads and writes portable CUDA execution captures containing pprof profiles, source code, compilation artifacts, and disassembly. |
+| [cudacc](cudacc/) | Package cudacc plans and checks the host side of NVIDIA Confidential Computing: single-GPU CC-On and multi-GPU protected PCIe (PPCIE) or NVLink encryption (NVLE). |
 | [cudacensus](cudacensus/) | Package cudacensus turns a GPU trace capture into a per-kernel census and, where the caller can supply a cost model, into roofline points. |
+| [cudacheck](cudacheck/) | Package cudacheck validates numerical accuracy and catches precision drift by comparing GPU activations against CPU reference implementations. |
+| [cudacluster](cudacluster/) | Package cudacluster expresses thread-block-cluster distributed shared memory. |
 | [cudacmp](cudacmp/) | Package cudacmp implements pure-Go differential CUDA performance analysis. |
 | [cudacollective](cudacollective/) | Package cudacollective defines collective communication plans, rank membership, communicator generations, multi-transport fallback resolution, and double-buffered pipelined transfers for distributed CUDA execution. |
+| [cudadecomp](cudadecomp/) | Package cudadecomp prepares weight tensors for the CUDA hardware decompression engine and stages them from storage through decompression to their consumer. |
 | [cudadevicetable](cudadevicetable/) | Package cudadevicetable holds GPU device facts that were read from a real device, separated from the ones that were not. |
 | [cudadiag](cudadiag/) | Package cudadiag provides evidence-admitted diagnostic mechanisms for CUDA workloads. |
 | [cudadiagdemo](cudadiagdemo/) | Package cudadiagdemo exercises GPU diagnosis and regression APIs with a synthetic concurrent Go service fixture. |
+| [cudadiageval](cudadiageval/) | Package cudadiageval exercises workload attribution, diagnosis, and replay using synthetic host fixtures. |
 | [cudaerrors](cudaerrors/) | Package cudaerrors holds the sentinels that more than one package must agree on. |
 | [cudaevidence](cudaevidence/) | Package cudaevidence classifies CUDA observations and the conclusions drawn from them. |
 | [cudaflightrecorder](cudaflightrecorder/) | Package cudaflightrecorder coordinates continuous in-memory flight recording across host Go execution traces and GPU device observations, and escalates anomalous incidents within declared resource budgets. |
 | [cudafuse](cudafuse/) | Package cudafuse compiles sub-graphs of elementwise and reduction operations into single fused CUDA mega-kernels. |
 | [cudagradcheck](cudagradcheck/) | Package cudagradcheck checks gradients computed by hand-written GPU kernels against float64 host oracles. |
+| [cudagrammar](cudagrammar/) | Package cudagrammar constrains language model generation to JSON that conforms to a schema. |
 | [cudagraph](cudagraph/) | Package cudagraph provides an experimental Go interface for building, capturing, instantiating, and launching CUDA Graphs. |
+| [cudagreen](cudagreen/) | Package cudagreen plans and creates CUDA green contexts that partition a GPU's streaming multiprocessors among workloads. |
 | [cudagroup](cudagroup/) | Package cudagroup describes bounded CUDA execution-group contracts. |
+| [cudaheadroom](cudaheadroom/) | Package cudaheadroom checks shared-memory plans against a loaded CUDA kernel. |
 | [cudahf](cudahf/) | Package cudahf finds model files in the local Hugging Face hub cache. |
+| [cudahostemu](cudahostemu/) | Package cudahostemu runs CUDA kernel source on the host CPU, for testing kernels where no GPU is available. |
 | [cudahotswap](cudahotswap/) | Package cudahotswap checks and replaces CUDA kernels in a retained service. |
 | [cudainject](cudainject/) | Package cudainject builds the CUPTI injection agent and reads its artifacts. |
+| [cudainspect](cudainspect/) | Package cudainspect inspects supplied CUDA artifacts and emits bounded, schema-versioned reports. |
 | [cudair](cudair/) | Package cudair provides a typed Intermediate Representation (IR) graph, immutable validated snapshots, and waterfall memory arena planning for GPU tensor graphs. |
 | [cudakernel](cudakernel/) | Package cudakernel provides immutable kernel artifact descriptors, ABI parameter schemas, fixed-width argument packing, and hardware resource contracts for CUDA execution. |
+| [cudakv](cudakv/) | Package cudakv provides static and paged key-value caches for autoregressive transformer decoding, plus host-side residency and prefix bookkeeping. |
+| [cudakvrot](cudakvrot/) | Package cudakvrot provides advanced KV-cache management policies including sliding window attention (SWA) and chunked prefill scheduling. |
 | [cudalaunch](cudalaunch/) | Package cudalaunch configures CUDA kernel launches and marshals Go values as kernel parameters. |
+| [cudalayer](cudalayer/) | Package cudalayer provides experimental CUDA decoder-layer kernels and JIT compilation for the llama inference example. |
 | [cudalayout](cudalayout/) | Package cudalayout describes checked physical tile layouts. |
 | [cudalineinfo](cudalineinfo/) | Package cudalineinfo attributes device code to the source it was generated from. |
-| [cudalock](cudalock/) | Package cudalock coordinates exclusive GPU access across processes and tests. |
+| [cudaliveness](cudaliveness/) | Package cudaliveness asserts that an instrumentation probe was live for a run. |
+| [cudalock](cudalock/) | Package cudalock coordinates exclusive GPU access across cooperating processes. |
 | [cudalowering](cudalowering/) | Package cudalowering compares the PTX for a kernel with the SASS it lowered to. |
-| [cudamega](cudamega/) | Package cudamega provides persistent grid execution, cooperative SM task queues, and mega-kernel runtime dispatching. |
+| [cudamega](cudamega/) | Package cudamega schedules finite task graphs and generates CUDA workers. |
+| [cudamegacpu](cudamegacpu/) | Package cudamegacpu runs a [cudamega.Program] on operating-system threads. |
 | [cudamem](cudamem/) | Package cudamem provides typed abstractions for GPU device allocations, host-pinned memory, streaming I/O, and stream-ordered memory pools. |
 | [cudamemtrack](cudamemtrack/) | Package cudamemtrack tracks GPU memory allocations, calculates heap fragmentation ratios, and detects memory leaks at teardown. |
+| [cudammap](cudammap/) | Package cudammap maps read-only model files (.gguf and .safetensors) from disk into a process's address space and registers their page-aligned spans for zero-copy GPU device access on coherent unified-memory targets such as Grace-Blackwell (sm_121a GB10 and sm_100a GB200). |
 | [cudamoe](cudamoe/) | Package cudamoe provides Mixture of Experts routing and expert cache offloading for CUDA. |
-| [cudancuimport](cudancuimport/) | Package cudancuimport reads a bounded project envelope around an offline NVIDIA Nsight Compute details CSV export. |
-| [cudansysimport](cudansysimport/) | Package cudansysimport imports a bounded subset of documented Nsight Systems SQLite exports through a small read-only database boundary. |
+| [cudamtp](cudamtp/) | Package cudamtp implements Multi-Token Prediction (MTP) and speculative tree decoding optimized via fused CUDA C++ megakernels on NVIDIA GPUs. |
+| [cudamultimem](cudamultimem/) | Package cudamultimem plans and emits device-initiated NVLink and peer-to-peer multicast reductions (multimem.ld_reduce and multimem.red) for persistent CUDA megakernels without host-side collective launches. |
 | [cudaobjdump](cudaobjdump/) | Package cudaobjdump inspects CUDA code embedded in host binaries and cubins using the installed cuobjdump executable. |
 | [cudaoccupancy](cudaoccupancy/) | Package cudaoccupancy models GPU hardware resource limits and calculates theoretical warp occupancy directly from compiled CUDA binary (CUBIN) images. |
 | [cudaoptim](cudaoptim/) | Package cudaoptim implements optimizer steps for training with hand-written CUDA kernels: AdamW with decoupled weight decay, global gradient-norm clipping, and non-finite gradient detection. |
+| [cudaotlp](cudaotlp/) | Package cudaotlp encodes CUDA profiling captures, in-kernel event trace (IKET) stage spans and summaries, and continual-optimization candidate lineage as OpenTelemetry (OTLP) trace batches and newline-delimited JSON streams. |
+| [cudaoutputcoverage](cudaoutputcoverage/) | Package cudaoutputcoverage checks which logical CUDA output elements were written, independently of numerical output agreement. |
+| [cudapdl](cudapdl/) | Package cudapdl implements Programmatic Dependent Launch (PDL) region composition, eligibility evaluation, and hardware/software fallback policies for NVIDIA GPUs. |
+| [cudaphase](cudaphase/) | Package cudaphase times the phases of a kernel from inside it, one row of timestamps per block, and summarizes them where no profiler runs, such as a remote judge that returns only the tail of a program's output. |
 | [cudapipeline](cudapipeline/) | Package cudapipeline provides static verification and transaction-barrier analysis for asynchronous tensor copy pipelines. |
 | [cudaplan](cudaplan/) | Package cudaplan provides executable plans, resource ownership, and completion tracking for CUDA execution graphs and compiled kernels. |
-| [cudaprepack](cudaprepack/) | Package cudaprepack provides ahead-of-time (AOT) hardware layout transformations for NVIDIA Blackwell TMA (cp.async.bulk.tensor.2d) tensor boxes and microscaled sub-byte formats. |
+| [cudaprecompiled](cudaprecompiled/) | Package cudaprecompiled loads CUDA C++ device code that may have been compiled ahead of time by cudaprecompile. |
+| [cudaprepack](cudaprepack/) | Package cudaprepack transforms host tensor storage and describes its byte layout. |
 | [cudaprobe](cudaprobe/) | Package cudaprobe decodes CUDA API observations and tracks allocation lifetimes within one observed process. |
-| [cudaprof](cudaprof/) | Package cudaprof writes caller-supplied CUDA execution observations as Go profiles, Perfetto traces, and bounded in-memory recordings. |
+| [cudaprof](cudaprof/) | Package cudaprof writes caller-supplied and in-process CUPTI CUDA execution observations as Go profiles, Perfetto traces, and bounded in-memory recordings. |
 | [cudaprofagent](cudaprofagent/) | Package cudaprofagent lets a Go program finalize an attached cudaprof CUPTI agent before it exits. |
+| [cudaprofile](cudaprofile/) | Package cudaprofile records per-SM %globaltimer span rings from inside persistent CUDA kernels and exports them as Chrome Trace Event JSON for ui.perfetto.dev and chrome://tracing. |
 | [cudaprofilehistory](cudaprofilehistory/) | Package cudaprofilehistory retains bounded, immutable observations of CUDA artifacts and profiling receipts. |
 | [cudaptx](cudaptx/) | Package cudaptx parses NVIDIA PTX virtual assembly. |
 | [cudaquant](cudaquant/) | Package cudaquant decodes Q4_0 and Q8_0 blocks used by CUDA kernels. |
-| [cudarecipe](cudarecipe/) | Package cudarecipe inspects supplied CUDA artifacts and emits bounded, schema-versioned reports. |
+| [cudaready](cudaready/) | Package cudaready holds ready.cuh, epoch-tagged dataflow counters for persistent and cooperative CUDA kernels: a stage signals a counter when its writes are visible, and a later stage waits for the count it needs instead of a grid-wide barrier. |
 | [cudareduce](cudareduce/) | Package cudareduce provides deterministic column reductions for backward passes: bias gradients, per-group embedding gradients, and the LayerNorm weight and bias gradients. |
-| [cudaref](cudaref/) | Package cudaref provides an independent CPU reference implementation and numerical oracle for validating GPU kernel operations and semantic IR execution graphs. |
+| [cudaref](cudaref/) | Package cudaref provides CPU reference operations for cudair graphs. |
 | [cudareg](cudareg/) | Package cudareg checks a bounded setmaxnreg producer-consumer protocol. |
 | [cudaregress](cudaregress/) | Package cudaregress turns admitted CUDA performance and diagnostic incidents into bounded, reproducible regression trials. |
+| [cudarepro](cudarepro/) | Package cudarepro reduces recorded GPU failures without editing kernel source. |
 | [cudaroofline](cudaroofline/) | Package cudaroofline models kernel arithmetic intensity (FLOPs/byte) and evaluates a launch against device ceilings. |
 | [cudasafetensors](cudasafetensors/) | Package cudasafetensors copies tensors from safetensors files into CUDA device memory. |
+| [cudasample](cudasample/) | Package cudasample provides a CUDA greedy-argmax kernel and its CPU reference. |
 | [cudasanitizer](cudasanitizer/) | Package cudasanitizer runs a program under the NVIDIA compute-sanitizer command-line tool and classifies what happened. |
 | [cudasass](cudasass/) | Package cudasass parses and inspects NVIDIA Streaming Multiprocessor (SASS) machine assembly. |
+| [cudaschedule](cudaschedule/) | Package cudaschedule implements deterministic schedule-perturbation campaigns for PTX assembly. |
 | [cudasearch](cudasearch/) | Package cudasearch provides workload-bound search strategies (Beam and MCTS) over e-graph program rewrite transitions for CUDA execution plans. |
+| [cudaserver](cudaserver/) | Package cudaserver provides an HTTP inference server with OpenAI-compatible /v1/chat/completions and /v1/models routes, Server-Sent Events (SSE) streaming, and a Prometheus text /metrics route. |
 | [cudashadow](cudashadow/) | Package cudashadow provides an observation-only evaluation and deterministic replay framework for GPU driver and runtime policies. |
 | [cudashape](cudashape/) | Package cudashape provides checked multi-dimensional tensor shapes, overflow-checked byte size calculation, stride and layout analysis, and bounded symbolic dimension binding with equality and divisibility constraints. |
 | [cudashared](cudashared/) | Package cudashared plans checked per-block shared-memory storage. |
-| [cudasotaeval](cudasotaeval/) | Package cudasotaeval exercises workload attribution, diagnosis, and replay using synthetic host fixtures. |
+| [cudaspec](cudaspec/) | Package cudaspec provides high-throughput speculative decoding algorithms, explicit branch state, tree attention masks, proposal lifecycle management, prompt-cache n-gram drafting, and batched multi-token verification. |
 | [cudataskgraph](cudataskgraph/) | Package cudataskgraph validates finite task DAGs and tracks epoch-scoped publication and abort state. |
+| [cudatemplate](cudatemplate/) | Package cudatemplate formats multi-turn chat messages into model-specific prompt strings. |
 | [cudatensor](cudatensor/) | Package cudatensor provides a fluent, checked tensor frontend for constructing computation graphs with deferred symbolic execution, shape verification, and frontend error propagation. |
-| [cudatest](cudatest/) | Package cudatest provides CUDA hardware requirements and scoped device-memory checks for tests. |
+| [cudatest](cudatest/) | Package cudatest provides owned CUDA devices, hardware requirements, and scoped device-memory checks for tests. |
 | [cudatma](cudatma/) | Package cudatma describes checked tensor-map transfers and device-local multicast participation. |
 | [cudatmem](cudatmem/) | Package cudatmem models the checked device Tensor Memory allocation protocol for the sm_100a target family. |
 | [cudatrace](cudatrace/) | Package cudatrace records host-side CUDA submission regions and explicit timestamped GPU spans in Perfetto traces. |
@@ -92,20 +123,40 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [cuptipmsampling](cuptipmsampling/) | Package cuptipmsampling provides CUPTI Performance Monitor (PM) sampling for NVIDIA GPUs. |
 | [cuptirange](cuptirange/) | Package cuptirange configures, collects and evaluates CUPTI Range Profiling metrics with explicit memory and replay limits. |
 | [cuptisass](cuptisass/) | Package cuptisass provides CUPTI SASS metrics data collection for NVIDIA GPUs. |
+| [dcgmjson](dcgmjson/) | Package dcgmjson reads bounded, single-iteration dcgmi diag -j output from the pinned DCGM 4.6.1 producer. |
 | [egraph](egraph/) | Package egraph implements a lightweight, pure-Go E-Graph (equivalence graph) and equality saturation engine for term rewriting, program optimization, kernel fusion, declarative C++ Tile IR lowering, and sub-byte quantized inference. |
+| [elfinspect](elfinspect/) | Package elfinspect reads ELF headers, sections, segments, and symbol tables. |
+| [gpucampaign](gpucampaign/) | Package gpucampaign runs the phases of a bounded GPU measurement campaign as subprocesses and records a receipt for each, so that a campaign that loses its GPU, overruns its time or crashes still says what ran. |
+| [gpuhealth](gpuhealth/) | Package gpuhealth checks, from inside a process about to measure, that it can still reach an NVIDIA GPU: the device nodes open read-write, NVML answers through nvidia-smi, and the expected GPU is the one present. |
+| [imex](imex/) | Package imex reads finite IMEX domain JSON snapshots supplied by a caller. |
+| [moonep](moonep/) | Package moonep is a Go port of the host-side layer of MoonEP (github.com/MoonshotAI/MoonEP), an expert-parallel MoE communication library. |
+| [mxfp4](mxfp4/) | Package mxfp4 provides OCP Microscaling FP4 (E2M1) quantization, dequantization, and CUDA fused GEMV kernels. |
+| [nccldev](nccldev/) | Package nccldev prepares NCCL 2.31 device-API resources for persistent CUDA megakernels, without nvcc or cgo. |
 | [ncclinspector](ncclinspector/) | Package ncclinspector reads bounded NCCL Inspector v4.1 JSON Lines and attributes collective stalls. |
+| [nccljoin](nccljoin/) | Package nccljoin aligns decoded NCCL Inspector collectives within an explicit caller-selected job and communicator epoch. |
 | [ncclras](ncclras/) | Package ncclras reads bounded NCCL RAS status and queries an explicit TCP address. |
 | [nccltest](nccltest/) | Package nccltest provides Go testing support for NCCL collective correctness and performance comparisons with NVIDIA/nccl-tests. |
+| [nsightcompute](nsightcompute/) | Package nsightcompute reads a bounded project envelope around an offline NVIDIA Nsight Compute details CSV export. |
+| [nsightsystems](nsightsystems/) | Package nsightsystems imports a bounded subset of documented Nsight Systems SQLite exports through a small read-only database boundary. |
 | [nvfatbinx](nvfatbinx/) | Package nvfatbinx packages alternative CUDA device images into a fatbinary. |
+| [nvidiasmi](nvidiasmi/) | Package nvidiasmi parses the output of nvidia-smi and runs its GPU reset. |
 | [nvjitlinkx](nvjitlinkx/) | Package nvjitlinkx links CUDA device-code inputs with nvJitLink. |
+| [nvl72](nvl72/) | Package nvl72 emits multi-GPU NVLink 5 and NVLink 6 symmetric-memory collective kernels, 72-rank and 144-rank Wide Expert Parallelism (Wide-EP) pipelines, O(1) NVSwitch multicast barriers, fabric tensor descriptors, and 4-tier GB200/GB300 NVL72 and Vera Rubin NVL144/NVL576 rack and pod planners. |
 | [nvlshm](nvlshm/) | Package nvlshm provides cross-process NVLink shared GPU buffers built on the CUDA virtual memory management (VMM) API, with optional NVSwitch multicast mappings. |
 | [nvrtcx](nvrtcx/) | Package nvrtcx provides runtime compilation of CUDA C++ source code into explicit compiler artifacts with content-addressed caching. |
 | [nvtelemetry](nvtelemetry/) | Package nvtelemetry collects NVIDIA telemetry through NVML, DCGM, and bounded documented exports, and records JSONL streams for replay and window summaries. |
 | [nvtelemetrybridge](nvtelemetrybridge/) | Package nvtelemetrybridge publishes bounded NVML polling snapshots in a BPF hash map for independent readers. |
 | [nvtx](nvtx/) | Package nvtx provides a pure-Go, zero-cgo implementation of NVIDIA Tools Extension (NVTX v3). |
 | [nvvmx](nvvmx/) | Package nvvmx compiles NVVM IR with owned inputs and copied output. |
+| [okcprofile](okcprofile/) | Package okcprofile reads Open Kernel Challenge judge profiles: the JSON a judge returns after timing a submission against its baseline. |
+| [pairedtiming](pairedtiming/) | Package pairedtiming estimates the speedup of a candidate over a baseline from paired GPU timings run in ABBA blocks. |
 | [perfetto](perfetto/) | Package perfetto implements a streaming wire-format encoder for Perfetto trace files (.pftrace) compatible with the Chrome / Perfetto UI trace viewer. |
+| [ptxasinfo](ptxasinfo/) | Package ptxasinfo parses the resource report that ptxas prints with -v (--verbose), as in nvcc -Xptxas -v. |
+| [puffernet](puffernet/) | Package puffernet runs the default PufferLib 5.0 policy network on CUDA. |
+| [rankgroup](rankgroup/) | Package rankgroup runs the ranks of a tensor-parallel group from one process, either all on one GPU or one per GPU, and sums buffers across them through an [AllReducer]. |
 | [safetensors](safetensors/) | Package safetensors reads and writes the Hugging Face safetensors format. |
+| [sassequiv](sassequiv/) | Package sassequiv compares two compilations of a kernel, from their SASS, to find a change in what they compute. |
+| [tcgen05](tcgen05/) | Package tcgen05 implements Blackwell (sm_100a, sm_103a, sm_100f, sm_103f) and Vera Rubin (sm_107a, sm_107f) Tensor Memory (TMEM) Fifth- and Sixth-Generation Tensor Core (tcgen05 / PTX ISA 9.4), FlashAttention-4 paged and absorbed Multi-head Latent Attention (MLA), 2:4 structured sparsity and spcompress, and Cluster Launch Control (CLC) kernel emitters, hardware descriptors, and GB200/GB300/VR200 residency planners. |
 | [tileir](tileir/) | Package tileir provides abstract syntax tree (AST) representations, type models, textual MLIR parsing, and binary bytecode decoding for CUDA Tile IR (.tilebc / .tileirbc). |
 | [tileiras](tileiras/) | Package tileiras provides programmatic invocation and diagnostics parsing for NVIDIA's tileiras optimizing Tile IR assembler. |
 | [tileirdisasm](tileirdisasm/) | Package tileirdisasm disassembles binary CUDA Tile IR bytecode (.tilebc) and parses textual Tile IR into an SSA abstract syntax tree (AST). |

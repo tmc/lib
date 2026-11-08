@@ -1,0 +1,32 @@
+Host: dgx (linux/arm64)
+GPU: NVIDIA GB10 (sm_121a, compute capability 12.1)
+Driver: 580.173.02
+CUDA Toolkit: 13.4 (nvcc V13.4.59, Build cuda_13.4.r13.4/compiler.38657139_0)
+Python: 3.12 (aarch64-linux-gnu)
+Packages:
+  nvidia-cutlass-dsl==4.8.1
+  nvidia-cutlass-dsl-libs-base==4.8.1 (cp312-manylinux_2_28_aarch64)
+  nvidia-cutlass-dsl-libs-core==4.8.1
+  nvidia-cutlass-dsl-libs-cu12==4.8.1 (cp312-manylinux_2_28_aarch64)
+  cuda-bindings==13.5.0
+Date: 2026-11-06
+
+Commands (executed under /home/tmc/ml-explore/bin/gpu-lock with 0 foreign compute apps):
+  1. Full 2x1x1 grid capture:
+     /home/tmc/ml-explore/bin/gpu-lock run-iket \
+       --output-dir ~/tmp/lib-wt-llama-megakernel/20261106-iket-fixture/out-all \
+       --clobber profile --postprocess all \
+       -- python cutlass_gb10_kernel.py
+
+  2. Single-cluster (1,0,0) capture (committed as cutlass_gb10.trace.json):
+     /home/tmc/ml-explore/bin/gpu-lock run-iket \
+       --output-dir ~/tmp/lib-wt-llama-megakernel/20261106-iket-fixture/out-cluster \
+       --clobber profile --postprocess all --enabled-cluster 1,0,0 \
+       -- python cutlass_gb10_kernel.py
+
+SHA-256 checksums:
+  2ff0c8bd7f530e076ae1396faf554cf94f3dca7b6d4917e3a65aab93ee08478a  cutlass_gb10_kernel.py
+  4fab25cf00e1abf800d69c99859c1ad6f7bbafb28d47d4becd47560c9504050f  out-cluster/iket_pid_0x15da00.trace.json (6,621 bytes -> cutlass_gb10.trace.json)
+  62f32a41c7b33b245898b857fa4c341f7ea55c96b33a7eab966f42b9fce11e7e  out-cluster/iket_pid_0x15da00.pftrace (4,492 bytes; summarized as cutlass_gb10.pftrace.txt, raw binary kept in ~/tmp/lib-wt-llama-megakernel/20261106-iket-fixture/out-cluster/)
+  3223c0a7f75442c1f9cc9181e1c17a5342eb88b2960d080f75cbce26142c73a1  out-all/iket_pid_0x15d9c6.trace.json (12,487 bytes)
+  17f0470eddedfc870aba809c54fd8803f2b5acfc4718381f519a66af253b818c  out-all/iket_pid_0x15d9c6.pftrace (8,139 bytes)

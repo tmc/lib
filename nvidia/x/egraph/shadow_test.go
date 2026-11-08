@@ -3,11 +3,10 @@ package egraph
 import (
 	"context"
 	"errors"
-	"runtime"
+	"slices"
 	"sync"
 	"testing"
 	"time"
-	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
@@ -39,17 +38,63 @@ func (m *mockShadowExecutor) ExecuteShadow(ctx context.Context, s *cuda.Stream, 
 }
 
 type mockGraphUpdater struct {
-	mu           sync.Mutex
-	gridUpdates  []driver.Dim3
-	paramUpdates []driver.KernelNodeParams
-	argUpdates   [][]any
-	nodeUpdates  []cudagraph.KernelNodeUpdate
+	mu            sync.Mutex
+	launchErr     error // returned by SetKernelNodeLaunch
+	argErr        error // returned by UpdateKernelNode
+	calls         []string
+	gridUpdates   []driver.Dim3
+	launchUpdates [][2]driver.Dim3 // grid, block
+	paramUpdates  []driver.KernelNodeParams
+	argUpdates    [][]any
+	nodeUpdates   []cudagraph.KernelNodeUpdate
+	node          mockNode // committed state
+}
+
+func (m *mockGraphUpdater) updates() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.gridUpdates) + len(m.launchUpdates) + len(m.paramUpdates) + len(m.argUpdates) + len(m.nodeUpdates)
+}
+
+// mockNode is the launch state a mockGraphUpdater commits, all or nothing.
+type mockNode struct {
+	grid, block driver.Dim3
+	args        []any
+}
+
+func (m *mockGraphUpdater) commit(grid, block driver.Dim3, args []any) {
+	if grid != (driver.Dim3{}) {
+		m.node.grid = grid
+	}
+	if block != (driver.Dim3{}) {
+		m.node.block = block
+	}
+	if len(args) > 0 {
+		m.node.args = args
+	}
+}
+
+func (m *mockGraphUpdater) SetKernelNodeLaunch(node *cudagraph.Node, grid, block driver.Dim3, args ...any) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.calls = append(m.calls, "launch")
+	if m.launchErr != nil {
+		return m.launchErr
+	}
+	m.launchUpdates = append(m.launchUpdates, [2]driver.Dim3{grid, block})
+	if len(args) > 0 {
+		m.argUpdates = append(m.argUpdates, args)
+	}
+	m.commit(grid, block, args)
+	return nil
 }
 
 func (m *mockGraphUpdater) SetKernelNodeGrid(node *cudagraph.Node, grid driver.Dim3) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.calls = append(m.calls, "grid")
 	m.gridUpdates = append(m.gridUpdates, grid)
+	m.commit(grid, driver.Dim3{}, nil)
 	return nil
 }
 
@@ -65,8 +110,13 @@ func (m *mockGraphUpdater) SetKernelNodeParams(node *cudagraph.Node, params *dri
 func (m *mockGraphUpdater) UpdateKernelNode(node *cudagraph.Node, grid driver.Dim3, args ...any) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.calls = append(m.calls, "args")
+	if m.argErr != nil {
+		return m.argErr
+	}
 	m.gridUpdates = append(m.gridUpdates, grid)
 	m.argUpdates = append(m.argUpdates, args)
+	m.commit(grid, driver.Dim3{}, args)
 	return nil
 }
 
@@ -563,10 +613,143 @@ func TestPGOTrackerPlanPromotion(t *testing.T) {
 	}
 }
 
+func TestHotSwapNodeBlockDim(t *testing.T) {
+	errLaunch := errors.New("launch rejected")
+	errArgs := errors.New("args rejected")
+	type launch = [2]driver.Dim3
+	tests := []struct {
+		name        string
+		launchErr   error
+		argErr      error
+		cand        TuningCandidate
+		args        []any
+		wantErr     error // matched with errors.Is; nil means success
+		wantGeom    bool  // want *cudagraph.LaunchGeometryError
+		wantCalls   []string
+		wantGrids   []driver.Dim3
+		wantLaunch  []launch
+		wantArgSets int
+	}{
+		{
+			name:       "block and grid in one update",
+			cand:       TuningCandidate{BlockDim: 256, GridDim: 4},
+			wantCalls:  []string{"launch"},
+			wantLaunch: []launch{{driver.Dims(4, 1, 1), driver.Dims(256, 1, 1)}},
+		},
+		{
+			name:       "block with zero grid keeps grid",
+			cand:       TuningCandidate{BlockDim: 128},
+			wantCalls:  []string{"launch"},
+			wantLaunch: []launch{{{}, driver.Dims(128, 1, 1)}},
+		},
+		{
+			name:      "zero block updates grid only",
+			cand:      TuningCandidate{GridDim: 8},
+			wantCalls: []string{"grid"},
+			wantGrids: []driver.Dim3{driver.Dims(8, 1, 1)},
+		},
+		{
+			name: "zero block and grid makes no update",
+		},
+		{
+			name:        "args with block in one update",
+			cand:        TuningCandidate{BlockDim: 128, GridDim: 8},
+			args:        []any{int32(1)},
+			wantCalls:   []string{"launch"},
+			wantLaunch:  []launch{{driver.Dims(8, 1, 1), driver.Dims(128, 1, 1)}},
+			wantArgSets: 1,
+		},
+		{
+			name:        "args with zero block and grid",
+			args:        []any{int32(1)},
+			wantCalls:   []string{"args"},
+			wantGrids:   []driver.Dim3{{}},
+			wantArgSets: 1,
+		},
+		{
+			name:      "args rejection",
+			argErr:    errArgs,
+			cand:      TuningCandidate{GridDim: 8},
+			args:      []any{int32(1)},
+			wantErr:   errArgs,
+			wantCalls: []string{"args"},
+		},
+		{
+			name:      "block rejection with args",
+			launchErr: errLaunch,
+			cand:      TuningCandidate{BlockDim: 128, GridDim: 8},
+			args:      []any{int32(1)},
+			wantErr:   errLaunch,
+			wantCalls: []string{"launch"},
+		},
+		{
+			name:      "block rejection",
+			launchErr: errLaunch,
+			cand:      TuningCandidate{BlockDim: 512, GridDim: 2},
+			wantErr:   errLaunch,
+			wantCalls: []string{"launch"},
+		},
+		{name: "block over 1024 threads", cand: TuningCandidate{BlockDim: 1025, GridDim: 8}, wantGeom: true},
+		{name: "block over 1024 threads with args", cand: TuningCandidate{BlockDim: 2048}, args: []any{int32(1)}, wantGeom: true},
+		{name: "block overflows uint32", cand: TuningCandidate{BlockDim: 1<<32 + 128}, wantGeom: true},
+		{name: "grid over limit", cand: TuningCandidate{BlockDim: 128, GridDim: 1 << 31}, wantGeom: true},
+		{name: "grid overflows uint32", cand: TuningCandidate{GridDim: 1<<32 + 8}, wantGeom: true},
+		{name: "negative block", cand: TuningCandidate{BlockDim: -1, GridDim: 8}, wantErr: errAny},
+		{name: "negative grid", cand: TuningCandidate{BlockDim: 128, GridDim: -1}, wantErr: errAny},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			prior := mockNode{grid: driver.Dims(2, 1, 1), block: driver.Dims(16, 16, 1), args: []any{int32(0)}}
+			u := &mockGraphUpdater{launchErr: tt.launchErr, argErr: tt.argErr, node: prior}
+			err := HotSwapNode(u, &cudagraph.Node{}, tt.cand, tt.args...)
+			var ge *cudagraph.LaunchGeometryError
+			switch {
+			case tt.wantGeom:
+				if !errors.As(err, &ge) {
+					t.Fatalf("HotSwapNode error = %v, want *cudagraph.LaunchGeometryError", err)
+				}
+			case tt.wantErr == errAny:
+				if err == nil {
+					t.Fatal("HotSwapNode error = nil, want error")
+				}
+			case tt.wantErr != nil:
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("HotSwapNode error = %v, want %v", err, tt.wantErr)
+				}
+			default:
+				if err != nil {
+					t.Fatalf("HotSwapNode: %v", err)
+				}
+			}
+			if !slices.Equal(u.calls, tt.wantCalls) {
+				t.Errorf("calls = %v, want %v", u.calls, tt.wantCalls)
+			}
+			if !slices.Equal(u.gridUpdates, tt.wantGrids) {
+				t.Errorf("grid updates = %v, want %v", u.gridUpdates, tt.wantGrids)
+			}
+			if !slices.Equal(u.launchUpdates, tt.wantLaunch) {
+				t.Errorf("launch updates = %v, want %v", u.launchUpdates, tt.wantLaunch)
+			}
+			if len(u.argUpdates) != tt.wantArgSets {
+				t.Errorf("arg updates = %d, want %d", len(u.argUpdates), tt.wantArgSets)
+			}
+			if len(u.paramUpdates)+len(u.nodeUpdates) != 0 {
+				t.Errorf("unexpected param or node updates: %v %v", u.paramUpdates, u.nodeUpdates)
+			}
+			if err != nil && (u.node.grid != prior.grid || u.node.block != prior.block || !slices.Equal(u.node.args, prior.args)) {
+				t.Errorf("failed update changed node: %+v, was %+v", u.node, prior)
+			}
+		})
+	}
+}
+
+// errAny marks a test case that wants any non-nil error.
+var errAny = errors.New("any error")
+
 func TestInPlaceGraphNodeUpdate(t *testing.T) {
 	node := &cudagraph.Node{}
 
-	t.Run("HotSwapNode grid update", func(t *testing.T) {
+	t.Run("HotSwapNode launch update", func(t *testing.T) {
 		updater := &mockGraphUpdater{}
 		cand := TuningCandidate{
 			BlockDim: 256,
@@ -576,11 +759,11 @@ func TestInPlaceGraphNodeUpdate(t *testing.T) {
 		if err := HotSwapNode(updater, node, cand); err != nil {
 			t.Fatalf("HotSwapNode: %v", err)
 		}
-		if len(updater.gridUpdates) != 1 {
-			t.Fatalf("len(gridUpdates) = %d, want 1", len(updater.gridUpdates))
+		if len(updater.launchUpdates) != 1 {
+			t.Fatalf("len(launchUpdates) = %d, want 1", len(updater.launchUpdates))
 		}
-		if updater.gridUpdates[0].X != 8 {
-			t.Errorf("grid.X = %d, want 8", updater.gridUpdates[0].X)
+		if got := updater.launchUpdates[0]; got[0].X != 8 || got[1].X != 256 {
+			t.Errorf("launch = grid %v block %v, want grid 8 block 256", got[0], got[1])
 		}
 	})
 
@@ -645,8 +828,36 @@ func TestInPlaceGraphNodeUpdate(t *testing.T) {
 		if !promoted {
 			t.Fatal("PromoteAndApply returned false, want true")
 		}
-		if len(updater.gridUpdates) != 1 || updater.gridUpdates[0].X != 4 {
-			t.Errorf("gridUpdates = %v, want [{X:4 Y:1 Z:1}]", updater.gridUpdates)
+		want := [][2]driver.Dim3{{driver.Dims(4, 1, 1), driver.Dims(256, 1, 1)}}
+		if !slices.Equal(updater.launchUpdates, want) {
+			t.Errorf("launchUpdates = %v, want %v", updater.launchUpdates, want)
+		}
+	})
+
+	t.Run("PromoteAndApply refuses invalid geometry", func(t *testing.T) {
+		updater := &mockGraphUpdater{}
+		tracker := &PGOTracker{}
+		current := TuningCandidate{BlockDim: 128, GridDim: 8, KernelName: "K_Slow"}
+		candidate := TuningCandidate{BlockDim: 2048, GridDim: 4, KernelName: "K_Fast"}
+		tracker.Record(current.Key(), 100*time.Microsecond)
+		tracker.Record(candidate.Key(), 60*time.Microsecond)
+
+		tuner, err := NewShadowTuner(nil, WithPGOTracker(tracker))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tuner.Close()
+
+		promoted, err := tuner.PromoteAndApply(updater, node, current, candidate, PromotionPolicy{MinObservations: 1})
+		var ge *cudagraph.LaunchGeometryError
+		if !errors.As(err, &ge) {
+			t.Fatalf("PromoteAndApply error = %v, want *cudagraph.LaunchGeometryError", err)
+		}
+		if promoted {
+			t.Error("PromoteAndApply returned true, want false")
+		}
+		if n := updater.updates(); n != 0 {
+			t.Errorf("updates = %d, want 0", n)
 		}
 	})
 
@@ -816,8 +1027,14 @@ extern "C" __global__ void vectorAdd(float *a, float *b, float *c, int n) {
 		t.Errorf("PGO Score = %v, %v, want > 0, true", score, ok)
 	}
 
-	// Test in-place graph update on real CUDA GraphExec
+	// Test in-place graph update on real CUDA GraphExec.
 	const n = 1024
+	a := make([]float32, n)
+	b := make([]float32, n)
+	for i := range a {
+		a[i] = float32(i)
+		b[i] = float32(2 * i)
+	}
 	bufA, err := cudamem.Alloc[float32](dev, n)
 	if err != nil {
 		t.Fatal(err)
@@ -836,30 +1053,34 @@ extern "C" __global__ void vectorAdd(float *a, float *b, float *c, int n) {
 	}
 	defer dev.WithContext(bufC.Free)
 
-	// Create and instantiate CUDA graph
+	if err := dev.WithContext(func() error {
+		if err := bufA.CopyFromHost(a); err != nil {
+			return err
+		}
+		if err := bufB.CopyFromHost(b); err != nil {
+			return err
+		}
+		return bufC.CopyFromHost(make([]float32, n))
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	g, err := cudagraph.New(dev)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer g.Destroy()
 
-	count := int32(n)
-	kernelArgs := []any{bufA, bufB, bufC, count}
-	packed, err := cudalaunch.PackArgs(kernelArgs...)
-	if err != nil {
-		t.Fatal(err)
+	// AddLaunch gives the graph, and every Exec instantiated from it, owned
+	// argument storage; HotSwapNode's launch updates depend on it. The initial
+	// grid covers only half of the vector, so the full result below is
+	// produced only if a hot-swapped launch reached the executable graph.
+	desc := cudalaunch.Description{
+		Function: fn,
+		Grid:     driver.Dims(n/256, 1, 1),
+		Block:    driver.Dims(128, 1, 1),
 	}
-	defer runtime.KeepAlive(packed)
-
-	var kp driver.KernelNodeParams
-	kp.Func = fn
-	kp.GridDim = driver.Dim3{X: n / 128, Y: 1, Z: 1}
-	kp.BlockDim = driver.Dim3{X: 128, Y: 1, Z: 1}
-	if len(packed) > 0 {
-		kp.KernelParams = uintptr(unsafe.Pointer(&packed[0]))
-	}
-
-	node, err := g.AddKernelNode(&kp)
+	node, err := g.AddLaunch(desc, []any{bufA, bufB, bufC, int32(n)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -870,12 +1091,78 @@ extern "C" __global__ void vectorAdd(float *a, float *b, float *c, int n) {
 	}
 	defer exec.Destroy()
 
-	// Hot-swap grid dimension in-place
-	candNew := TuningCandidate{
-		BlockDim: 256,
-		GridDim:  n / 256,
+	readC := func() []float32 {
+		t.Helper()
+		if err := stream.Synchronize(ctx); err != nil {
+			t.Fatalf("synchronize: %v", err)
+		}
+		got := make([]float32, n)
+		if err := dev.WithContext(func() error { return bufC.CopyToHost(got) }); err != nil {
+			t.Fatal(err)
+		}
+		return got
 	}
-	if err := HotSwapNode(exec, node, candNew); err != nil {
+
+	clearC := func() {
+		t.Helper()
+		if err := dev.WithContext(func() error { return bufC.CopyFromHost(make([]float32, n)) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkC := func(when string, covered int) {
+		t.Helper()
+		got := readC()
+		for i := range got {
+			want := a[i] + b[i]
+			if i >= covered {
+				want = 0
+			}
+			if got[i] != want {
+				t.Fatalf("c[%d] = %v %s, want %v", i, got[i], when, want)
+			}
+		}
+	}
+
+	// A candidate no device can launch is refused without changing the
+	// node: the Exec still computes only the first half of the vector.
+	err = HotSwapNode(exec, node, TuningCandidate{BlockDim: 2048, GridDim: n / 128})
+	var ge *cudagraph.LaunchGeometryError
+	if !errors.As(err, &ge) {
+		t.Fatalf("HotSwapNode with block 2048 = %v, want *cudagraph.LaunchGeometryError", err)
+	}
+	if err := exec.Launch(stream); err != nil {
+		t.Fatalf("launch after refused hot swap: %v", err)
+	}
+	checkC("after refused hot swap", n/2)
+
+	// Doubling the block at the same grid covers the whole vector only if
+	// the new block reached the executable graph.
+	clearC()
+	if err := HotSwapNode(exec, node, TuningCandidate{BlockDim: 256}); err != nil {
+		t.Fatalf("HotSwapNode block 256 on real GraphExec: %v", err)
+	}
+	if err := exec.Launch(stream); err != nil {
+		t.Fatalf("launch after block hot swap: %v", err)
+	}
+	checkC("after block hot swap", n)
+
+	// The block update kept the owned arguments: a grid-only update that
+	// halves the grid at block 256 still launches and covers half.
+	clearC()
+	if err := HotSwapNode(exec, node, TuningCandidate{GridDim: n / 512}); err != nil {
+		t.Fatalf("HotSwapNode grid after block hot swap: %v", err)
+	}
+	if err := exec.Launch(stream); err != nil {
+		t.Fatalf("launch after grid hot swap: %v", err)
+	}
+	checkC("after grid hot swap", n/2)
+
+	clearC()
+	if err := HotSwapNode(exec, node, TuningCandidate{BlockDim: 128, GridDim: n / 128}); err != nil {
 		t.Fatalf("HotSwapNode on real GraphExec: %v", err)
 	}
+	if err := exec.Launch(stream); err != nil {
+		t.Fatalf("launch hot-swapped graph: %v", err)
+	}
+	checkC("after hot swap", n)
 }

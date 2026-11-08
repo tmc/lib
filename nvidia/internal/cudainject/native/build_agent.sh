@@ -49,8 +49,10 @@ else
 fi
 
 $CC -std=c11 -O2 -fPIC -shared "$@" \
-	-I"$CUDA_HOME/targets/$target/include" -I"$CUDA_HOME/include" -I"$dir" \
+	-I"$CUDA_HOME/targets/$target/include" -I"$CUDA_HOME/include" -I"$CUDA_HOME/extras/CUPTI/include" -I"$dir" \
 	"$dir/cupti_agent.c" -o "$out/cupti_agent.so" \
-	-L"$CUDA_HOME/targets/$target/lib" -L"$CUDA_HOME/lib64" -lcupti -lpthread
+	-L"$CUDA_HOME/targets/$target/lib" -L"$CUDA_HOME/lib64" -L"$CUDA_HOME/extras/CUPTI/lib64" \
+	-Wl,-rpath,"$CUDA_HOME/targets/$target/lib" -Wl,-rpath,"$CUDA_HOME/lib64" -Wl,-rpath,"$CUDA_HOME/extras/CUPTI/lib64" \
+	-lcupti -lpthread
 
 echo "built $out/cupti_agent.so${rev:+ from $rev}"

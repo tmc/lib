@@ -22,11 +22,15 @@ type PipelineManager struct {
 	buf          DoubleBuffer
 	activeSlot   int // 0 or 1
 	inFlight     [2]*InFlightTransfer
+	completed    [2]bool
+	unquiesced   [2]*CompletionError
 	maxQueueSize int
 	pending      int32
 }
 
 // NewPipelineManager creates a PipelineManager for comm with double buffering on buf.
+// The slot ranges [Slots[i], Slots[i]+Bytes) must not wrap the address space
+// and must not intersect; adjacent ranges are allowed.
 func NewPipelineManager(comm *Communicator, buf DoubleBuffer, maxQueueSize int) (*PipelineManager, error) {
 	if comm == nil {
 		return nil, ErrCommunicatorClosed
@@ -34,11 +38,16 @@ func NewPipelineManager(comm *Communicator, buf DoubleBuffer, maxQueueSize int) 
 	if buf.Slots[0] == 0 || buf.Slots[1] == 0 {
 		return nil, ErrNilBuffer
 	}
-	if buf.Slots[0] == buf.Slots[1] {
-		return nil, ErrBufferOverlap
-	}
 	if buf.Bytes <= 0 {
 		return nil, ErrBufferLengthMismatch
+	}
+	n := uint64(buf.Bytes)
+	s0, s1 := uint64(buf.Slots[0]), uint64(buf.Slots[1])
+	if s0 > ^uint64(0)-n || s1 > ^uint64(0)-n {
+		return nil, fmt.Errorf("%w: slot range of %d bytes wraps the address space", ErrBufferLengthMismatch, buf.Bytes)
+	}
+	if s0 < s1+n && s1 < s0+n {
+		return nil, fmt.Errorf("%w: slots [%#x, %#x) and [%#x, %#x) intersect", ErrBufferOverlap, s0, s0+n, s1, s1+n)
 	}
 	if maxQueueSize <= 0 {
 		maxQueueSize = 2 // Default double-buffer queue limit
@@ -55,10 +64,16 @@ func NewPipelineManager(comm *Communicator, buf DoubleBuffer, maxQueueSize int) 
 // If the target slot is currently in flight or maxQueueSize is exceeded,
 // it fails with ErrBackpressureExceeded or ErrBufferInUse rather than corrupting memory.
 func (p *PipelineManager) SubmitStage(ctx context.Context, op OperationDescriptor) (*InFlightTransfer, error) {
+	if p == nil || p.comm == nil {
+		return nil, ErrCommunicatorClosed
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
 	if err := p.comm.CheckAlive(); err != nil {
+		return nil, err
+	}
+	if err := op.Validate(p.comm.Membership().WorldSize()); err != nil {
 		return nil, err
 	}
 
@@ -87,6 +102,7 @@ func (p *PipelineManager) SubmitStage(ctx context.Context, op OperationDescripto
 	}
 
 	p.inFlight[slot] = tr
+	p.completed[slot] = false
 	atomic.AddInt32(&p.pending, 1)
 
 	// Advance ping-pong slot
@@ -95,11 +111,35 @@ func (p *PipelineManager) SubmitStage(ctx context.Context, op OperationDescripto
 	return tr, nil
 }
 
-// CompleteStage marks a completed transfer stage, decrementing pending backpressure.
+// CompleteStage retires quiescent work, decrementing pending backpressure.
+// A pending CompletionError does not establish quiescence and leaves the slot
+// reserved. After its Close succeeds, call CompleteStage again with the same
+// error to retire the transfer while preserving its execution failure.
 func (p *PipelineManager) CompleteStage(tr *InFlightTransfer, err error) {
 	if tr == nil {
 		return
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if tr.Slot < 0 || tr.Slot >= len(p.inFlight) || p.inFlight[tr.Slot] != tr || p.completed[tr.Slot] {
+		return
+	}
+	if pending := pendingCompletion(err); pending != nil {
+		if p.unquiesced[tr.Slot] == nil {
+			p.unquiesced[tr.Slot] = pending
+		}
+		return
+	}
+	if pending := p.unquiesced[tr.Slot]; pending != nil {
+		if pending.Pending() {
+			return
+		}
+		if err == nil {
+			err = pending
+		}
+		p.unquiesced[tr.Slot] = nil
+	}
+	p.completed[tr.Slot] = true
 	p.comm.ReleaseTransferBuffer(tr, err)
 	atomic.AddInt32(&p.pending, -1)
 }

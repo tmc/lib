@@ -45,6 +45,9 @@ func (c *counterStore) collectReplayMode(config []byte, maxRanges, maxPasses uin
 	if c.config != nil {
 		return 0, errors.New("cuptirange: counter store already configured")
 	}
+	if err := CheckNsightPerfCoexistence(); err != nil {
+		return 0, err
+	}
 	c.config = append([]byte(nil), config...)
 	c.pin.Pin(&c.config[0])
 	params := cupti.RangeProfilerSetConfigParams{

@@ -1,0 +1,34 @@
+cutlass_doc_example.trace.json
+  Source: https://docs.nvidia.com/cutlass/latest/media/docs/pythonDSL/guides/iket_profiling.html
+  ("Last updated on Oct 16, 2026", section "JSON Trace Shape").
+  Transcribed byte-for-byte from the documented simplified IKET trace example.
+
+cutlass_dag.iket_dag.json
+  Source: cutlass.cute.experimental.iket.dag (CUTLASS 4.x CuTe DSL).
+  Produced by running dag("gemm").edge("tma_load", "mma_main", label="smem", via="mbarrier").edge("mma_main", "epilogue").to_json().
+
+cutlass_doc_example.pftrace.txt
+  Decoded Perfetto track-path and event/annotation count summary of
+  cutlass_doc_example.trace.json under CUTLASS's Perfetto track hierarchy
+  (launch -> sm<smId> -> CTA (x,y,z) -> warp N -> WarpLifeTime / StackedRanges / <rangeName> / Marker).
+  Binary .pftrace files are excluded from git per repository policy.
+
+cutlass_gb10.trace.json
+  Real CUTLASS run-iket (nvidia-cutlass-dsl==4.8.1) decoded JSON trace captured
+  on NVIDIA GB10 (sm_121a, driver 580.173.02, CUDA 13.4) with
+  --enabled-cluster 1,0,0 --postprocess all on cutlass_gb10_kernel.py.
+
+cutlass_gb10.pftrace.txt
+  Decoded Perfetto track-path and event/annotation count summary produced by
+  cudaprofile.SummarizePerfettoTrace on the real run-iket .pftrace captured on
+  NVIDIA GB10 (sm_121a). Raw .pftrace binaries are kept outside the repository.
+
+cutlass_gb10_kernel.py
+  Self-contained CuTe DSL kernel exercising iket.mark (i32, f32, Int64, Float64),
+  nested iket.range_push / iket.range_pop, iket.range_start / iket.range_end,
+  iket.sentinel_token across iterations, two warp roles, a 2x1x1 grid, and a
+  CUDA-graph replay on NVIDIA GB10 (sm_121a).
+
+PROVENANCE_GB10
+  Toolchain, GPU, driver, wheel version, command lines, and SHA-256 digests for
+  the GB10 run-iket fixture.

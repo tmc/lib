@@ -27,16 +27,34 @@
 //   - Output and artifacts: [WithOutput], [WithNameExpressions], [WithName], [WithNoCache], [WithFlag]
 //
 // Cache keys include source, program name, in-memory headers, flags, output
-// selection, and the NVRTC version and library path. They do not hash library
+// selection, and the NVRTC version and library path. When the loaded NVRTC
+// file can be located (on Linux through /proc/self/maps), keys also include
+// its size, modification time, device and inode, so replacing the library or
+// rewriting it in place changes the key. They do not hash library
 // contents or headers read from external include paths. Use WithNoCache when
 // those inputs can change without changing the key.
 //
+// # Spliced Device Functions
+//
+// [SpliceAndCompile] sends the fully spliced source through the same cache.
+// The key also includes name expressions and tracked external dependency
+// contents; caching is disabled when an external dependency cannot be tracked.
+// The compiler identity includes the NVRTC version and path, output kind, and
+// cache format. JIT options are not part of the key even though SpliceAndCompile
+// forwards them and the returned CompiledModule retains them. Callers that use
+// different JIT options with the same compile inputs should disable the cache
+// until that identity boundary includes JIT options.
+//
 // # Usage
+//
+// To load on a local device, compile CUBIN with [WithDeviceArch] or
+// [WithPhysicalArch]. PTX from [WithArch] is JIT-compiled by the driver,
+// which must support the emitted PTX ISA version.
 //
 // Illustrative fragment; sourceCode and dev are supplied by the caller:
 //
 //	mod, err := nvrtcx.Compile(sourceCode,
-//		nvrtcx.WithArch(8, 0),
+//		nvrtcx.WithDeviceArch(dev),
 //		nvrtcx.WithStandard("c++17"),
 //		nvrtcx.WithFastMath(),
 //	)

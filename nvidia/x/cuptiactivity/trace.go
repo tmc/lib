@@ -87,6 +87,12 @@ func WriteRecordWithCallstack(w *perfetto.Writer, track uint64, origin uint64, r
 			perfetto.NewUintAnnotation("graph_id", uint64(r.GraphID)),
 			perfetto.NewUintAnnotation("graph_node_id", r.GraphNodeID),
 			perfetto.NewBoolAnnotation("device_launched", r.DeviceLaunched))
+		if r.SourceGraphID != 0 {
+			annotations = append(annotations, perfetto.NewUintAnnotation("source_graph_id", uint64(r.SourceGraphID)))
+		}
+		if r.SourceGraphNodeID != 0 {
+			annotations = append(annotations, perfetto.NewUintAnnotation("source_graph_node_id", r.SourceGraphNodeID))
+		}
 	}
 	if r.Kind == cupti.ActivityKindSynchronization {
 		annotations = append(annotations,

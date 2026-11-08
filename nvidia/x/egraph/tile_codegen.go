@@ -3,27 +3,222 @@ package egraph
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/tileir"
 	"github.com/tmc/lib/nvidia/x/tileiras"
 )
 
-// GenerateDeclarativeTile generates declarative C++ Tile IR source code
-// using the cuda::tiles namespace and __tile_global__ execution model.
-//
-// It targets hardware Tensor Core units and asynchronous TMA transfers,
-// ensuring memory access spans are 16-byte aligned and tile box extents
-// satisfy TMA hardware constraints.
+type rmsNormConfig struct {
+	hasWeight bool
+	wName     string
+	wVal      float32
+	hasWVal   bool
+	epsName   string
+	epsVal    float32
+	hasEps    bool
+}
+
+func numericValue(data any) (float32, bool) {
+	switch v := data.(type) {
+	case float32:
+		return v, true
+	case float64:
+		return float32(v), true
+	case int:
+		return float32(v), true
+	case int32:
+		return float32(v), true
+	case int64:
+		return float32(v), true
+	case string:
+		if f, err := strconv.ParseFloat(v, 32); err == nil {
+			return float32(f), true
+		}
+	}
+	return 0, false
+}
+
+func extractRMSNormConfig(expr *Expr) rmsNormConfig {
+	cfg := rmsNormConfig{
+		hasWeight: true,
+		wName:     "W_norm",
+		epsName:   "eps",
+		epsVal:    1e-5,
+	}
+	if expr == nil {
+		return cfg
+	}
+
+	var wExpr, epsExpr *Expr
+	switch expr.Op {
+	case "rmsnorm", "tile_rmsnorm", "fused_rmsnorm":
+		if len(expr.Children) == 2 {
+			cfg.hasWeight = false
+			epsExpr = expr.Children[1]
+		} else if len(expr.Children) >= 3 {
+			cfg.hasWeight = true
+			wExpr = expr.Children[1]
+			epsExpr = expr.Children[2]
+		}
+	case "tile_rmsnorm_qkv", "fused_rmsnorm_qkv", "tile_rmsnorm_proj", "fused_rmsnorm_proj", "fused_rmsnorm_gemv":
+		if len(expr.Children) == 3 {
+			cfg.hasWeight = false
+			epsExpr = expr.Children[1]
+		} else if len(expr.Children) >= 4 {
+			cfg.hasWeight = true
+			wExpr = expr.Children[1]
+			epsExpr = expr.Children[2]
+		}
+	case "tile_rmsnorm_qkv_split", "fused_rmsnorm_qkv_split":
+		if len(expr.Children) == 5 {
+			cfg.hasWeight = false
+			epsExpr = expr.Children[1]
+		} else if len(expr.Children) >= 6 {
+			cfg.hasWeight = true
+			wExpr = expr.Children[1]
+			epsExpr = expr.Children[2]
+		}
+	case "tile_rmsnorm_gemv_swiglu", "tile_rmsnorm_swiglu", "fused_rmsnorm_gemv_swiglu", "fused_rmsnorm_swiglu":
+		if len(expr.Children) == 6 {
+			cfg.hasWeight = false
+			epsExpr = expr.Children[1]
+		} else if len(expr.Children) >= 7 {
+			cfg.hasWeight = true
+			wExpr = expr.Children[1]
+			epsExpr = expr.Children[2]
+		}
+	default:
+		for _, ch := range expr.Children {
+			if ch != nil && (ch.Op == "rmsnorm" || strings.Contains(ch.Op, "rmsnorm")) {
+				return extractRMSNormConfig(ch)
+			}
+		}
+	}
+
+	if wExpr != nil {
+		if wExpr.Op != "" {
+			cfg.wName = wExpr.Op
+		}
+		if len(wExpr.Children) == 0 {
+			if v, ok := numericValue(wExpr.Data); ok {
+				cfg.wVal = v
+				cfg.hasWVal = true
+			} else if v, err := strconv.ParseFloat(wExpr.Op, 32); err == nil {
+				cfg.wVal = float32(v)
+				cfg.hasWVal = true
+			}
+		}
+	}
+
+	if epsExpr != nil {
+		if epsExpr.Op != "" {
+			cfg.epsName = epsExpr.Op
+		}
+		if len(epsExpr.Children) == 0 {
+			if v, ok := numericValue(epsExpr.Data); ok {
+				cfg.epsVal = v
+				cfg.hasEps = true
+			} else if v, err := strconv.ParseFloat(epsExpr.Op, 32); err == nil {
+				cfg.epsVal = float32(v)
+				cfg.hasEps = true
+			}
+		}
+	}
+
+	return cfg
+}
+
+func sanitizeTileIdent(s string) string {
+	var sb strings.Builder
+	for i, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r == '_' || (i > 0 && r >= '0' && r <= '9') {
+			sb.WriteRune(r)
+		} else if i == 0 && r >= '0' && r <= '9' {
+			sb.WriteByte('_')
+			sb.WriteRune(r)
+		} else {
+			sb.WriteByte('_')
+		}
+	}
+	out := sb.String()
+	if out == "" {
+		return "sym"
+	}
+	return out
+}
+
+func formatTileFloat(v float32) string {
+	s := strconv.FormatFloat(float64(v), 'g', -1, 32)
+	if !strings.ContainsAny(s, ".eE") {
+		s += ".0"
+	}
+	return s
+}
+
+func declarativeRMSNormPrelude(elemType string, cfg rmsNormConfig) (epsSetup, weightView, normTileExpr string) {
+	epsSetup = "    const float norm_eps = eps;"
+	if cfg.hasEps {
+		epsSetup = fmt.Sprintf("    const float norm_eps = %sf;\n    (void)eps;", strconv.FormatFloat(float64(cfg.epsVal), 'g', -1, 32))
+	} else if cfg.epsName != "" && cfg.epsName != "eps" {
+		epsSetup = fmt.Sprintf("    const float norm_eps = eps; // eps: %s", sanitizeTileIdent(cfg.epsName))
+	}
+
+	if !cfg.hasWeight {
+		weightView = "    (void)W_norm;"
+		normTileExpr = fmt.Sprintf("tile<%s, shape<TM, TK>>{x.load(m, k) * rms_scale}", elemType)
+		return epsSetup, weightView, normTileExpr
+	}
+
+	if cfg.hasWVal {
+		weightView = fmt.Sprintf("    (void)W_norm;\n    const %s w_norm_const = static_cast<%s>(%sf);", elemType, elemType, strconv.FormatFloat(float64(cfg.wVal), 'g', -1, 32))
+		normTileExpr = fmt.Sprintf("tile<%s, shape<TM, TK>>{(x.load(m, k) * rms_scale) * w_norm_const}", elemType)
+		return epsSetup, weightView, normTileExpr
+	}
+
+	wComment := ""
+	if cfg.wName != "" && cfg.wName != "w" && cfg.wName != "W_norm" {
+		wComment = fmt.Sprintf(" // weight: %s", sanitizeTileIdent(cfg.wName))
+	}
+	weightView = fmt.Sprintf("    auto w_norm_span = tensor_span{assume_aligned<16>(W_norm), extents{1, K}};%s\n    auto w_norm = partition_view{w_norm_span, shape<1, TK>{}};", wComment)
+	normTileExpr = fmt.Sprintf("tile<%s, shape<TM, TK>>{(x.load(m, k) * rms_scale) * w_norm.load(0, k)}", elemType)
+	return epsSetup, weightView, normTileExpr
+}
+
+// GenerateDeclarativeTile generates C++ Tile source. Normalized projections
+// require the shape and ABI contract documented by TileNormalizedProjection.
+// Ordinary MMA and FFN kernels retain pointer arguments followed by runtime
+// M,N,K. Buffers are disjoint, contiguous row-major matrices: MMA uses A[M,K],
+// B[K,N], C[M,N]; FFN uses X[M,K], input weights[K,N], down weights[N,K],
+// Out[M,K]. The reference launch uses CTA0 to visit every output tile; other
+// CTAs do nothing. Nonpositive or overflowing byte extents do nothing before
+// addresses are formed. Callers still own buffer sizes, lifetimes and launch
+// admission. No tensor-core throughput or non-FP32 numerical parity is implied.
+// Source generation does not establish compiler acceptance or device parity.
 func GenerateDeclarativeTile(expr *Expr, opts CodegenOptions) (string, error) {
 	if expr == nil {
 		return "", fmt.Errorf("egraph: nil expr passed to GenerateDeclarativeTile")
 	}
+	if normalizedProjectionOp(expr.Op) {
+		_, source, err := lowerNormalizedProjection(expr, opts)
+		return source, err
+	}
+	if normalizedSwiGLUNode(expr) {
+		return "", fmt.Errorf("egraph: %s requires full-row RMS normalization and composite output lowering", expr.Op)
+	}
+
 	if opts.KernelName == "" {
 		opts.KernelName = "DeclarativeTileKernel"
 	}
 	if opts.Precision == "" {
 		opts.Precision = "float"
+	}
+
+	if !strings.HasPrefix(expr.Op, "tile_") && len(expr.Children) > 0 {
+		if fused := fuseNode(expr); fused != nil && strings.HasPrefix(fused.Op, "tile_") {
+			expr = fused
+		}
 	}
 
 	elemType := "float"
@@ -49,19 +244,16 @@ func GenerateDeclarativeTile(expr *Expr, opts CodegenOptions) (string, error) {
 	sb.WriteString("#include \"cuda_tile.h\"\n")
 	sb.WriteString("using namespace cuda::tiles;\n\n")
 
-	if !IsLowerableTileIROp(expr.Op) {
+	canLowerRootNorm := expr.Op == "rmsnorm" && len(expr.Children) > 0
+	if !IsLowerableTileIROp(expr.Op) && !canLowerRootNorm {
 		return "", fmt.Errorf("egraph: no Tile IR lowering for operator %q", expr.Op)
 	}
 
+	cfg := extractRMSNormConfig(expr)
+
 	switch expr.Op {
-	case "tile_rmsnorm_gemv_swiglu", "tile_rmsnorm_swiglu", "fused_rmsnorm_gemv_swiglu", "fused_rmsnorm_swiglu":
-		sb.WriteString(generateDeclarativeRMSNormGEMVSwiGLU(opts.KernelName, elemType))
-	case "tile_rmsnorm_qkv_split", "fused_rmsnorm_qkv_split":
-		sb.WriteString(generateDeclarativeRMSNormQKVSplit(opts.KernelName, elemType))
-	case "tile_rmsnorm_qkv", "fused_rmsnorm_qkv":
-		sb.WriteString(generateDeclarativeRMSNormQKV(opts.KernelName, elemType))
-	case "tile_rmsnorm_proj", "fused_rmsnorm_proj":
-		sb.WriteString(generateDeclarativeRMSNormProj(opts.KernelName, elemType))
+	case "tile_rmsnorm", "fused_rmsnorm", "rmsnorm":
+		sb.WriteString(generateDeclarativeRMSNorm(opts.KernelName, elemType, cfg))
 	case "tile_swiglu", "fused_swiglu":
 		sb.WriteString(generateDeclarativeSwiGLU(opts.KernelName, elemType))
 	case "tile_geglu", "fused_geglu":
@@ -81,211 +273,161 @@ func GenerateDeclarativeTile(expr *Expr, opts CodegenOptions) (string, error) {
 	return sb.String(), nil
 }
 
-func generateDeclarativeRMSNormQKVSplit(kernelName, elemType string) string {
+func generateDeclarativeRMSNorm(kernelName, elemType string, cfg rmsNormConfig) string {
+	epsSetup, weightView, normTileExpr := declarativeRMSNormPrelude(elemType, cfg)
 	return fmt.Sprintf(`extern "C" __tile_global__ void %s(
     const %s* __restrict__ X,
     const %s* __restrict__ W_norm,
-    const %s* __restrict__ W_q,
-    const %s* __restrict__ W_k,
-    const %s* __restrict__ W_v,
     %s* __restrict__ Out,
-    int M, int N, int K,
+    int M, int K,
     float eps
 ) {
-    constexpr int TM = 16, TN = 16, TK = 16;
+    constexpr int TM = 16, TK = 16;
+%s
     auto x_span = tensor_span{assume_aligned<16>(X), extents{M, K}};
-    auto w_q_span = tensor_span{assume_aligned<16>(W_q), extents{K, N}};
-    auto w_k_span = tensor_span{assume_aligned<16>(W_k), extents{K, N}};
-    auto w_v_span = tensor_span{assume_aligned<16>(W_v), extents{K, N}};
-    auto out_span = tensor_span{assume_aligned<16>(Out), extents{M, N}};
+%s
+    auto out_span = tensor_span{assume_aligned<16>(Out), extents{M, K}};
 
     auto x = partition_view{x_span, shape<TM, TK>{}};
-    auto w_q = partition_view{w_q_span, shape<TK, TN>{}};
-    auto w_k = partition_view{w_k_span, shape<TK, TN>{}};
-    auto w_v = partition_view{w_v_span, shape<TK, TN>{}};
-    auto out = partition_view{out_span, shape<TM, TN>{}};
+    auto out = partition_view{out_span, shape<TM, TK>{}};
 
-    auto sum_q = full<tile<%s, shape<TM, TN>>>(0.0f);
-    auto sum_k = full<tile<%s, shape<TM, TN>>>(0.0f);
-    auto sum_v = full<tile<%s, shape<TM, TN>>>(0.0f);
-    for (auto k : irange(0, K / TK)) {
-        sum_q = mma(x.load(0, k), w_q.load(k, 0), sum_q);
-        sum_k = mma(x.load(0, k), w_k.load(k, 0), sum_k);
-        sum_v = mma(x.load(0, k), w_v.load(k, 0), sum_v);
+    const int m_tiles = (M + TM - 1) / TM;
+    const int k_tiles = (K + TK - 1) / TK;
+    for (auto m : irange(0, m_tiles)) {
+        auto sq_sum = full<tile<float, shape<TM, 1>>>(0.0f);
+        for (auto k : irange(0, k_tiles)) {
+            auto x_tile = x.load(m, k);
+            sq_sum = sq_sum + row_sum(x_tile * x_tile);
+        }
+        auto rms_scale = rsqrt(sq_sum / static_cast<float>(K) + norm_eps);
+        for (auto k : irange(0, k_tiles)) {
+            auto x_norm = %s;
+            out.store(x_norm, m, k);
+        }
     }
-    out.store(sum_q + sum_k + sum_v, 0, 0);
 }
-`, kernelName, elemType, elemType, elemType, elemType, elemType, elemType, elemType, elemType, elemType)
-}
-
-func generateDeclarativeRMSNormQKV(kernelName, elemType string) string {
-	return fmt.Sprintf(`extern "C" __tile_global__ void %s(
-    const %s* __restrict__ X,
-    const %s* __restrict__ W_norm,
-    const %s* __restrict__ W_qkv,
-    %s* __restrict__ Out,
-    int M, int N, int K,
-    float eps
-) {
-    constexpr int TM = 16, TN = 16, TK = 16;
-    auto x_span = tensor_span{assume_aligned<16>(X), extents{M, K}};
-    auto w_span = tensor_span{assume_aligned<16>(W_qkv), extents{K, N}};
-    auto out_span = tensor_span{assume_aligned<16>(Out), extents{M, N}};
-
-    auto x = partition_view{x_span, shape<TM, TK>{}};
-    auto w = partition_view{w_span, shape<TK, TN>{}};
-    auto out = partition_view{out_span, shape<TM, TN>{}};
-
-    auto sum = full<tile<%s, shape<TM, TN>>>(0.0f);
-    for (auto k : irange(0, K / TK)) {
-        sum = mma(x.load(0, k), w.load(k, 0), sum);
-    }
-    out.store(sum, 0, 0);
-}
-`, kernelName, elemType, elemType, elemType, elemType, elemType)
-}
-
-func generateDeclarativeRMSNormProj(kernelName, elemType string) string {
-	return fmt.Sprintf(`extern "C" __tile_global__ void %s(
-    const %s* __restrict__ X,
-    const %s* __restrict__ W_norm,
-    const %s* __restrict__ W_proj,
-    %s* __restrict__ Out,
-    int M, int N, int K,
-    float eps
-) {
-    constexpr int TM = 16, TN = 16, TK = 16;
-    auto x_span = tensor_span{assume_aligned<16>(X), extents{M, K}};
-    auto w_span = tensor_span{assume_aligned<16>(W_proj), extents{K, N}};
-    auto out_span = tensor_span{assume_aligned<16>(Out), extents{M, N}};
-
-    auto x = partition_view{x_span, shape<TM, TK>{}};
-    auto w = partition_view{w_span, shape<TK, TN>{}};
-    auto out = partition_view{out_span, shape<TM, TN>{}};
-
-    auto sum = full<tile<%s, shape<TM, TN>>>(0.0f);
-    for (auto k : irange(0, K / TK)) {
-        sum = mma(x.load(0, k), w.load(k, 0), sum);
-    }
-    out.store(sum, 0, 0);
-}
-`, kernelName, elemType, elemType, elemType, elemType, elemType)
+`, kernelName, elemType, elemType, elemType, epsSetup, weightView, normTileExpr)
 }
 
 func generateDeclarativeSwiGLU(kernelName, elemType string) string {
-	return fmt.Sprintf(`extern "C" __tile_global__ void %s(
-    const %s* __restrict__ X,
-    const %s* __restrict__ W_gate,
-    const %s* __restrict__ W_up,
-    const %s* __restrict__ W_down,
-    %s* __restrict__ Out,
-    int M, int N, int K
-) {
-    constexpr int TM = 16, TN = 16, TK = 16;
-    auto x = partition_view{tensor_span{assume_aligned<16>(X), extents{M, K}}, shape<TM, TK>{}};
-    auto wg = partition_view{tensor_span{assume_aligned<16>(W_gate), extents{K, N}}, shape<TK, TN>{}};
-    auto wu = partition_view{tensor_span{assume_aligned<16>(W_up), extents{K, N}}, shape<TK, TN>{}};
-    auto wd = partition_view{tensor_span{assume_aligned<16>(W_down), extents{N, K}}, shape<TN, TK>{}};
-    auto out = partition_view{tensor_span{assume_aligned<16>(Out), extents{M, K}}, shape<TM, TK>{}};
-
-    auto gate = full<tile<%s, shape<TM, TN>>>(0.0f);
-    auto up = full<tile<%s, shape<TM, TN>>>(0.0f);
-    for (auto k : irange(0, K / TK)) {
-        gate = mma(x.load(0, k), wg.load(k, 0), gate);
-        up = mma(x.load(0, k), wu.load(k, 0), up);
-    }
-    auto act = (gate / (1.0f + exp(-gate))) * up;
-
-    auto down = full<tile<%s, shape<TM, TK>>>(0.0f);
-    for (auto n : irange(0, N / TN)) {
-        down = mma(act, wd.load(n, 0), down);
-    }
-    out.store(down, 0, 0);
-}
-`, kernelName, elemType, elemType, elemType, elemType, elemType, elemType, elemType, elemType)
+	return generateDeclarativeFFN(kernelName, elemType, true, false)
 }
 
 func generateDeclarativeGeGLU(kernelName, elemType string) string {
-	return fmt.Sprintf(`extern "C" __tile_global__ void %s(
-    const %s* __restrict__ X,
-    const %s* __restrict__ W_gate,
-    const %s* __restrict__ W_up,
-    const %s* __restrict__ W_down,
-    %s* __restrict__ Out,
-    int M, int N, int K
-) {
-    constexpr int TM = 16, TN = 16, TK = 16;
-    auto x = partition_view{tensor_span{assume_aligned<16>(X), extents{M, K}}, shape<TM, TK>{}};
-    auto wg = partition_view{tensor_span{assume_aligned<16>(W_gate), extents{K, N}}, shape<TK, TN>{}};
-    auto wu = partition_view{tensor_span{assume_aligned<16>(W_up), extents{K, N}}, shape<TK, TN>{}};
-    auto wd = partition_view{tensor_span{assume_aligned<16>(W_down), extents{N, K}}, shape<TN, TK>{}};
-    auto out = partition_view{tensor_span{assume_aligned<16>(Out), extents{M, K}}, shape<TM, TK>{}};
-
-    auto gate = full<tile<%s, shape<TM, TN>>>(0.0f);
-    auto up = full<tile<%s, shape<TM, TN>>>(0.0f);
-    for (auto k : irange(0, K / TK)) {
-        gate = mma(x.load(0, k), wg.load(k, 0), gate);
-        up = mma(x.load(0, k), wu.load(k, 0), up);
-    }
-    auto gelu = 0.5f * gate * (1.0f + erf(gate * 0.7071067811865475f));
-    auto act = gelu * up;
-
-    auto down = full<tile<%s, shape<TM, TK>>>(0.0f);
-    for (auto n : irange(0, N / TN)) {
-        down = mma(act, wd.load(n, 0), down);
-    }
-    out.store(down, 0, 0);
-}
-`, kernelName, elemType, elemType, elemType, elemType, elemType, elemType, elemType, elemType)
+	return generateDeclarativeFFN(kernelName, elemType, true, true)
 }
 
 func generateDeclarativeGeLU(kernelName, elemType string) string {
-	return fmt.Sprintf(`extern "C" __tile_global__ void %s(
+	return generateDeclarativeFFN(kernelName, elemType, false, true)
+}
+
+// The reference source uses masked pointer tiles rather than relying on a
+// partition view's padding behavior. Reshape/masked-load syntax still requires
+// qualification against the selected CUDA Tile header and compiler.
+func declarativeMatrixSupport() string {
+	return `#ifndef EGRAPH_DECLARATIVE_MATRIX_DEFINED
+#define EGRAPH_DECLARATIVE_MATRIX_DEFINED
+template<class T> inline bool egraph_tile_shape(int M, int N, int K, bool ffn) {
+    if (M <= 0 || N <= 0 || K <= 0) return false;
+    constexpr long long limit = 9223372036854775807LL / sizeof(T);
+    return (long long)M <= limit / K && (long long)K <= limit / N &&
+           (ffn || (long long)M <= limit / N);
+}
+inline auto egraph_tile_indices() {
+    return reshape<shape<16, 16>>(iota<tile<long long, shape<256>>>());
+}
+template<class T> inline auto egraph_tile_load(const T* base, long long r, long long c, int rows, int cols) {
+    auto indices = egraph_tile_indices();
+    auto row = r + indices / 16LL;
+    auto col = c + indices % 16LL;
+    auto valid = (row < (long long)rows) & (col < (long long)cols);
+    auto offset = select(valid, row * (long long)cols + col, full<tile<long long, shape<16, 16>>>(0LL));
+    return load_masked(base + offset, valid, full<tile<T, shape<16, 16>>>(T(0)));
+}
+template<class T, class V> inline void egraph_tile_store(T* base, V value, long long r, long long c, int rows, int cols) {
+    auto indices = egraph_tile_indices();
+    auto row = r + indices / 16LL;
+    auto col = c + indices % 16LL;
+    auto valid = (row < (long long)rows) & (col < (long long)cols);
+    auto offset = select(valid, row * (long long)cols + col, full<tile<long long, shape<16, 16>>>(0LL));
+    store_masked(base + offset, value, valid);
+}
+#endif
+`
+}
+
+func generateDeclarativeFFN(kernelName, elemType string, gated, gelu bool) string {
+	inputWeight, downWeight := "W_in", "W_out"
+	upParam, upInit, upMMA, upMultiply := "", "", "", ""
+	if gated {
+		inputWeight, downWeight = "W_gate", "W_down"
+		upParam = fmt.Sprintf("    const %s* __restrict__ W_up,\n", elemType)
+		upInit = fmt.Sprintf("                auto up = full<tile<%s, shape<16, 16>>>(0.0f);\n", elemType)
+		upMMA = "                    up = mma(x, egraph_tile_load(W_up, (long long)k * 16, (long long)n * 16, K, N), up);\n"
+		upMultiply = "                act = act * up;\n"
+	}
+	activation := "gate / (1.0f + exp(-gate))"
+	if gelu {
+		activation = "0.5f * gate * (1.0f + erf(gate * 0.7071067811865475f))"
+	}
+	return declarativeMatrixSupport() + fmt.Sprintf(`extern "C" __tile_global__ void %s(
     const %s* __restrict__ X,
-    const %s* __restrict__ W_in,
-    const %s* __restrict__ W_out,
+    const %s* __restrict__ %s,
+%s    const %s* __restrict__ %s,
     %s* __restrict__ Out,
     int M, int N, int K
 ) {
-    constexpr int TM = 16, TN = 16, TK = 16;
-    auto x = partition_view{tensor_span{assume_aligned<16>(X), extents{M, K}}, shape<TM, TK>{}};
-    auto wi = partition_view{tensor_span{assume_aligned<16>(W_in), extents{K, N}}, shape<TK, TN>{}};
-    auto wo = partition_view{tensor_span{assume_aligned<16>(W_out), extents{N, K}}, shape<TN, TK>{}};
-    auto out = partition_view{tensor_span{assume_aligned<16>(Out), extents{M, K}}, shape<TM, TK>{}};
-
-    auto mid = full<tile<%s, shape<TM, TN>>>(0.0f);
-    for (auto k : irange(0, K / TK)) {
-        mid = mma(x.load(0, k), wi.load(k, 0), mid);
+    if (!egraph_tile_shape<%s>(M, N, K, true)) return;
+    if (bid().x != 0 || bid().y != 0 || bid().z != 0) return;
+    const int row_tiles = (M - 1) / 16 + 1;
+    const int hidden_tiles = (N - 1) / 16 + 1;
+    const int output_tiles = (K - 1) / 16 + 1;
+    for (auto m : irange(0, row_tiles)) {
+        for (auto o : irange(0, output_tiles)) {
+            auto down = full<tile<%s, shape<16, 16>>>(0.0f);
+            for (auto n : irange(0, hidden_tiles)) {
+                auto gate = full<tile<%s, shape<16, 16>>>(0.0f);
+%s                for (auto k : irange(0, output_tiles)) {
+                    auto x = egraph_tile_load(X, (long long)m * 16, (long long)k * 16, M, K);
+                    gate = mma(x, egraph_tile_load(%s, (long long)k * 16, (long long)n * 16, K, N), gate);
+%s                }
+                auto act = %s;
+%s                auto hidden = (long long)n * 16 + egraph_tile_indices() %% 16LL;
+                act = select(hidden < (long long)N, act, full<decltype(act)>(0.0f));
+                down = mma(act, egraph_tile_load(%s, (long long)n * 16, (long long)o * 16, N, K), down);
+            }
+            egraph_tile_store(Out, down, (long long)m * 16, (long long)o * 16, M, K);
+        }
     }
-    auto act = 0.5f * mid * (1.0f + erf(mid * 0.7071067811865475f));
-
-    auto down = full<tile<%s, shape<TM, TK>>>(0.0f);
-    for (auto n : irange(0, N / TN)) {
-        down = mma(act, wo.load(n, 0), down);
-    }
-    out.store(down, 0, 0);
 }
-`, kernelName, elemType, elemType, elemType, elemType, elemType, elemType)
+`, kernelName, elemType, elemType, inputWeight, upParam, elemType, downWeight, elemType,
+		elemType, elemType, elemType, upInit, inputWeight, upMMA, activation, upMultiply, downWeight)
 }
 
 func generateDeclarativeMMA(kernelName, elemType string) string {
-	return fmt.Sprintf(`extern "C" __tile_global__ void %s(
+	return declarativeMatrixSupport() + fmt.Sprintf(`extern "C" __tile_global__ void %s(
     const %s* __restrict__ A,
     const %s* __restrict__ B,
     %s* __restrict__ C,
     int M, int N, int K
 ) {
-    constexpr int TM = 16, TN = 16, TK = 16;
-    auto a = partition_view{tensor_span{assume_aligned<16>(A), extents{M, K}}, shape<TM, TK>{}};
-    auto b = partition_view{tensor_span{assume_aligned<16>(B), extents{K, N}}, shape<TK, TN>{}};
-    auto c = partition_view{tensor_span{assume_aligned<16>(C), extents{M, N}}, shape<TM, TN>{}};
-    auto sum = full<tile<%s, shape<TM, TN>>>(0.0f);
-    for (auto k : irange(0, K / TK)) {
-        sum = mma(a.load(0, k), b.load(k, 0), sum);
+    if (!egraph_tile_shape<%s>(M, N, K, false)) return;
+    if (bid().x != 0 || bid().y != 0 || bid().z != 0) return;
+    const int row_tiles = (M - 1) / 16 + 1;
+    const int column_tiles = (N - 1) / 16 + 1;
+    const int reduction_tiles = (K - 1) / 16 + 1;
+    for (auto m : irange(0, row_tiles)) {
+        for (auto n : irange(0, column_tiles)) {
+            auto sum = full<tile<%s, shape<16, 16>>>(0.0f);
+            for (auto k : irange(0, reduction_tiles)) {
+                sum = mma(egraph_tile_load(A, (long long)m * 16, (long long)k * 16, M, K),
+                          egraph_tile_load(B, (long long)k * 16, (long long)n * 16, K, N), sum);
+            }
+            egraph_tile_store(C, sum, (long long)m * 16, (long long)n * 16, M, N);
+        }
     }
-    c.store(sum, 0, 0);
 }
-`, kernelName, elemType, elemType, elemType, elemType)
+`, kernelName, elemType, elemType, elemType, elemType, elemType)
 }
 
 func generateDeclarativeFP8(kernelName string) string {
@@ -330,49 +472,6 @@ func generateDeclarativeFP4(kernelName string) string {
 `, kernelName)
 }
 
-func generateDeclarativeRMSNormGEMVSwiGLU(kernelName, elemType string) string {
-	return fmt.Sprintf(`extern "C" __tile_global__ void %s(
-    const %s* __restrict__ X,
-    const %s* __restrict__ W_norm,
-    const %s* __restrict__ W_proj,
-    const %s* __restrict__ W_gate,
-    const %s* __restrict__ W_up,
-    const %s* __restrict__ W_down,
-    %s* __restrict__ Out,
-    int M, int N, int K,
-    float eps
-) {
-    constexpr int TM = 16, TN = 16, TK = 16;
-    auto x = partition_view{tensor_span{assume_aligned<16>(X), extents{M, K}}, shape<TM, TK>{}};
-    auto wn = partition_view{tensor_span{assume_aligned<16>(W_norm), extents{K, 1}}, shape<TK, 1>{}};
-    auto wp = partition_view{tensor_span{assume_aligned<16>(W_proj), extents{K, N}}, shape<TK, TN>{}};
-    auto wg = partition_view{tensor_span{assume_aligned<16>(W_gate), extents{N, N}}, shape<TN, TN>{}};
-    auto wu = partition_view{tensor_span{assume_aligned<16>(W_up), extents{N, N}}, shape<TN, TN>{}};
-    auto wd = partition_view{tensor_span{assume_aligned<16>(W_down), extents{N, K}}, shape<TN, TK>{}};
-    auto out = partition_view{tensor_span{assume_aligned<16>(Out), extents{M, K}}, shape<TM, TK>{}};
-
-    auto proj = full<tile<%s, shape<TM, TN>>>(0.0f);
-    for (auto k : irange(0, K / TK)) {
-        proj = mma(x.load(0, k), wp.load(k, 0), proj);
-    }
-
-    auto gate = full<tile<%s, shape<TM, TN>>>(0.0f);
-    auto up = full<tile<%s, shape<TM, TN>>>(0.0f);
-    for (auto n : irange(0, N / TN)) {
-        gate = mma(proj, wg.load(n, 0), gate);
-        up = mma(proj, wu.load(n, 0), up);
-    }
-    auto act = (gate / (1.0f + exp(-gate))) * up;
-
-    auto down = full<tile<%s, shape<TM, TK>>>(0.0f);
-    for (auto n : irange(0, N / TN)) {
-        down = mma(act, wd.load(n, 0), down);
-    }
-    out.store(down, 0, 0);
-}
-`, kernelName, elemType, elemType, elemType, elemType, elemType, elemType, elemType, elemType, elemType, elemType, elemType)
-}
-
 // Lowerer translates egraph expressions into Tile IR modules and textual IR.
 type Lowerer struct {
 	opts CodegenOptions
@@ -400,24 +499,17 @@ func GenerateTileIR(node *Node, opts ...CodegenOptions) (string, error) {
 
 // ToTileIR lowers an extracted AST Expr into an intermediate Tile IR Module (tileir.Module).
 //
-// The resulting Module can be rendered into canonical Tile IR MLIR text (mod.String())
-// or serialized to Tile IR binary bytecode (mod.EncodeBytecode()).
+// The resulting Module can be rendered as Tile IR text with Module.String.
+// Normalized projections use the supported straight-line bytecode subset.
+// Other lowerings may require operation or region encoding not yet supported.
 func ToTileIR(expr *Expr, opts CodegenOptions) (*tileir.Module, error) {
 	return NewLowerer(opts).Lower(expr)
 }
 
-// AssembleTileIR lowers expr to Tile IR bytecode and assembles it into a device
-// CUBIN with the external tileiras assembler. The asm options are passed through
-// to tileiras; use tileiras.WithGPUName to select the target architecture.
-//
-// The returned bytes are always a CUBIN. If the assembler is not installed,
-// AssembleTileIR returns an error wrapping [tileiras.ErrNotFound]; callers that
-// want the unassembled bytecode in that case must ask for it explicitly with
-// [ToTileIR] and Module.EncodeBytecode.
-//
-// This does not presently succeed against a real assembler: tileir's bytecode
-// encoder omits result types and operands, and the assembler rejects the body.
-// See that package's documentation.
+// AssembleTileIR attempts to encode and assemble expr as a device CUBIN.
+// Unsupported operation or region encoding returns an error wrapping
+// [tileir.ErrUnsupportedASTEncoding] before invoking the assembler. Successful
+// encoding or assembly does not establish numerical parity on a device.
 func AssembleTileIR(ctx context.Context, expr *Expr, opts CodegenOptions, asm ...tileiras.Option) ([]byte, error) {
 	mod, err := ToTileIR(expr, opts)
 	if err != nil {
@@ -446,6 +538,58 @@ func (l *Lowerer) Generate(node *Node) (string, error) {
 	return mod.String(), nil
 }
 
+func buildTileIRRMSNormOps(cfg rmsNormConfig, tile64, tile64f32 *tileir.TileType) (wParamName string, loadWOp *tileir.Operation, normOps []*tileir.Operation, normedSSA string) {
+	epsSSA := "%cst_eps"
+	if !cfg.hasEps && cfg.epsName != "" && cfg.epsName != "eps" {
+		epsSSA = "%cst_" + sanitizeTileIdent(cfg.epsName)
+	}
+	epsAttr := fmt.Sprintf("<f32: %s>", formatTileFloat(cfg.epsVal))
+
+	normOps = []*tileir.Operation{
+		{OpCode: "cuda_tile.constant", Results: []string{"%cst_dim"}, Attributes: "<f32: 64.0>", Type: tile64f32.String(), TypeVal: tile64f32},
+		{OpCode: "cuda_tile.constant", Results: []string{epsSSA}, Attributes: epsAttr, Type: tile64f32.String(), TypeVal: tile64f32},
+		{OpCode: "cuda_tile.mulf", Results: []string{"%x_sq"}, Operands: []string{"%vX", "%vX"}, Type: tile64.String(), TypeVal: tile64},
+		{OpCode: "cuda_tile.reduce_sum", Results: []string{"%x_sq_sum"}, Operands: []string{"%x_sq"}, Type: tile64.String(), TypeVal: tile64},
+		{OpCode: "cuda_tile.divf", Results: []string{"%x_mean"}, Operands: []string{"%x_sq_sum", "%cst_dim"}, Type: tile64.String(), TypeVal: tile64},
+		{OpCode: "cuda_tile.addf", Results: []string{"%x_var"}, Operands: []string{"%x_mean", epsSSA}, Type: tile64.String(), TypeVal: tile64},
+		{OpCode: "cuda_tile.rsqrt", Results: []string{"%r_rms"}, Operands: []string{"%x_var"}, Type: tile64.String(), TypeVal: tile64},
+		{OpCode: "cuda_tile.mulf", Results: []string{"%x_norm"}, Operands: []string{"%vX", "%r_rms"}, Type: tile64.String(), TypeVal: tile64},
+	}
+
+	if !cfg.hasWeight {
+		return "", nil, normOps, "%x_norm"
+	}
+
+	wParamName = "%W_norm"
+	wSSA := "%vWnorm"
+	if !cfg.hasWVal && cfg.wName != "" && cfg.wName != "w" && cfg.wName != "W_norm" {
+		ident := sanitizeTileIdent(cfg.wName)
+		wParamName = "%W_norm_" + ident
+		wSSA = "%vWnorm_" + ident
+	}
+
+	if cfg.hasWVal {
+		wAttr := fmt.Sprintf("<f32: %s>", formatTileFloat(cfg.wVal))
+		normOps = append(normOps,
+			&tileir.Operation{OpCode: "cuda_tile.constant", Results: []string{"%cst_wnorm"}, Attributes: wAttr, Type: tile64.String(), TypeVal: tile64},
+			&tileir.Operation{OpCode: "cuda_tile.mulf", Results: []string{"%x_scaled"}, Operands: []string{"%x_norm", "%cst_wnorm"}, Type: tile64.String(), TypeVal: tile64},
+		)
+		return wParamName, nil, normOps, "%x_scaled"
+	}
+
+	loadWOp = &tileir.Operation{
+		OpCode:   "cuda_tile.load_view_tko",
+		Results:  []string{wSSA},
+		Operands: []string{wParamName, "%tok0"},
+		Type:     tile64.String(),
+		TypeVal:  tile64,
+	}
+	normOps = append(normOps,
+		&tileir.Operation{OpCode: "cuda_tile.mulf", Results: []string{"%x_scaled"}, Operands: []string{"%x_norm", wSSA}, Type: tile64.String(), TypeVal: tile64},
+	)
+	return wParamName, loadWOp, normOps, "%x_scaled"
+}
+
 // Lower lowers an extracted AST Node into an intermediate Tile IR Module (tileir.Module).
 func (l *Lowerer) Lower(node *Node) (*tileir.Module, error) {
 	if node == nil {
@@ -455,8 +599,18 @@ func (l *Lowerer) Lower(node *Node) (*tileir.Module, error) {
 	// If node is an unfused composite expression, attempt to fuse using TransformerTileRules.
 	if !strings.HasPrefix(node.Op, "tile_") && len(node.Children) > 0 {
 		if fused := fuseNode(node); fused != nil && strings.HasPrefix(fused.Op, "tile_") {
+			// Shape specialization belongs to the original root, not a rewrite leaf.
+			fused.Data = node.Data
 			node = fused
 		}
+	}
+
+	if normalizedProjectionOp(node.Op) {
+		mod, _, err := lowerNormalizedProjection(node, l.opts)
+		return mod, err
+	}
+	if normalizedSwiGLUNode(node) {
+		return nil, fmt.Errorf("egraph: %s requires full-row RMS normalization and composite output lowering", node.Op)
 	}
 
 	var elemType tileir.Type = tileir.Float32
@@ -488,121 +642,37 @@ func (l *Lowerer) Lower(node *Node) (*tileir.Module, error) {
 	tile64 := tileir.NewTile([]int64{64, 64}, elemType)
 	tile64f32 := tileir.NewTile([]int64{64, 64}, tileir.Float32)
 
-	if !IsLowerableTileIROp(node.Op) {
+	canLowerRootNorm := node.Op == "rmsnorm" && len(node.Children) > 0
+	if !IsLowerableTileIROp(node.Op) && !canLowerRootNorm {
 		return nil, fmt.Errorf("egraph: no Tile IR lowering for operator %q", node.Op)
 	}
 
+	cfg := extractRMSNormConfig(node)
+
 	switch node.Op {
-	case "tile_rmsnorm_gemv_swiglu", "tile_rmsnorm_swiglu", "fused_rmsnorm_gemv_swiglu", "fused_rmsnorm_swiglu":
+	case "tile_rmsnorm", "fused_rmsnorm", "rmsnorm":
+		wParamName, loadWOp, normOps, normedSSA := buildTileIRRMSNormOps(cfg, tile64, tile64f32)
 		fn.Params = []*tileir.Param{
 			{Name: "%X", Type: tilePtr.String(), TypeVal: tilePtr},
-			{Name: "%W_norm", Type: tilePtr.String(), TypeVal: tilePtr},
-			{Name: "%W_proj", Type: tilePtr.String(), TypeVal: tilePtr},
-			{Name: "%W_gate", Type: tilePtr.String(), TypeVal: tilePtr},
-			{Name: "%W_up", Type: tilePtr.String(), TypeVal: tilePtr},
-			{Name: "%W_down", Type: tilePtr.String(), TypeVal: tilePtr},
-			{Name: "%Out", Type: tileF32Ptr.String(), TypeVal: tileF32Ptr},
 		}
-		fn.Operations = []*tileir.Operation{
-			{OpCode: "cuda_tile.make_token", Results: []string{"%tok0"}, Type: tileir.Token.String(), TypeVal: tileir.Token},
-			{OpCode: "cuda_tile.load_view_tko", Results: []string{"%vX"}, Operands: []string{"%X", "%tok0"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.load_view_tko", Results: []string{"%vWnorm"}, Operands: []string{"%W_norm", "%tok0"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.load_view_tko", Results: []string{"%vWproj"}, Operands: []string{"%W_proj", "%tok0"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.load_view_tko", Results: []string{"%vWg"}, Operands: []string{"%W_gate", "%tok0"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.load_view_tko", Results: []string{"%vWu"}, Operands: []string{"%W_up", "%tok0"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.load_view_tko", Results: []string{"%vWd"}, Operands: []string{"%W_down", "%tok0"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.constant", Results: []string{"%cst0"}, Attributes: "<f32: 0.0>", Type: tile64f32.String(), TypeVal: tile64f32},
-			{OpCode: "cuda_tile.constant", Results: []string{"%cst1"}, Attributes: "<f32: 1.0>", Type: tile64f32.String(), TypeVal: tile64f32},
-			// RMSNorm
-			{OpCode: "cuda_tile.mulf", Results: []string{"%x_sq"}, Operands: []string{"%vX", "%vX"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.rsqrt", Results: []string{"%r_rms"}, Operands: []string{"%x_sq"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.mulf", Results: []string{"%x_norm"}, Operands: []string{"%vX", "%r_rms"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.mulf", Results: []string{"%x_scaled"}, Operands: []string{"%x_norm", "%vWnorm"}, Type: tile64.String(), TypeVal: tile64},
-			// GEMV Projection
-			{OpCode: "cuda_tile.mmaf", Results: []string{"%proj"}, Operands: []string{"%x_scaled", "%vWproj", "%cst0"}, Type: tile64f32.String(), TypeVal: tile64f32},
-			// SwiGLU FFN
-			{OpCode: "cuda_tile.mmaf", Results: []string{"%gate"}, Operands: []string{"%proj", "%vWg", "%cst0"}, Type: tile64f32.String(), TypeVal: tile64f32},
-			{OpCode: "cuda_tile.mmaf", Results: []string{"%up"}, Operands: []string{"%proj", "%vWu", "%cst0"}, Type: tile64f32.String(), TypeVal: tile64f32},
-			{OpCode: "cuda_tile.negf", Results: []string{"%neg_gate"}, Operands: []string{"%gate"}, Type: tile64f32.String(), TypeVal: tile64f32},
-			{OpCode: "cuda_tile.exp", Results: []string{"%exp_gate"}, Operands: []string{"%neg_gate"}, Type: tile64f32.String(), TypeVal: tile64f32},
-			{OpCode: "cuda_tile.addf", Results: []string{"%denom"}, Operands: []string{"%cst1", "%exp_gate"}, Type: tile64f32.String(), TypeVal: tile64f32},
-			{OpCode: "cuda_tile.divf", Results: []string{"%sig_gate"}, Operands: []string{"%cst1", "%denom"}, Type: tile64f32.String(), TypeVal: tile64f32},
-			{OpCode: "cuda_tile.mulf", Results: []string{"%silu_gate"}, Operands: []string{"%gate", "%sig_gate"}, Type: tile64f32.String(), TypeVal: tile64f32},
-			{OpCode: "cuda_tile.mulf", Results: []string{"%act"}, Operands: []string{"%silu_gate", "%up"}, Type: tile64f32.String(), TypeVal: tile64f32},
-			{OpCode: "cuda_tile.mmaf", Results: []string{"%acc"}, Operands: []string{"%act", "%vWd", "%cst0"}, Type: tile64f32.String(), TypeVal: tile64f32},
-			{OpCode: "cuda_tile.return"},
+		if wParamName != "" {
+			fn.Params = append(fn.Params, &tileir.Param{Name: wParamName, Type: tilePtr.String(), TypeVal: tilePtr})
 		}
+		fn.Params = append(fn.Params, &tileir.Param{Name: "%Out", Type: tileF32Ptr.String(), TypeVal: tileF32Ptr})
 
-	case "tile_rmsnorm_qkv_split", "fused_rmsnorm_qkv_split":
-		fn.Params = []*tileir.Param{
-			{Name: "%X", Type: tilePtr.String(), TypeVal: tilePtr},
-			{Name: "%W_norm", Type: tilePtr.String(), TypeVal: tilePtr},
-			{Name: "%W_q", Type: tilePtr.String(), TypeVal: tilePtr},
-			{Name: "%W_k", Type: tilePtr.String(), TypeVal: tilePtr},
-			{Name: "%W_v", Type: tilePtr.String(), TypeVal: tilePtr},
-			{Name: "%Out", Type: tileF32Ptr.String(), TypeVal: tileF32Ptr},
-		}
-		fn.Operations = []*tileir.Operation{
+		ops := []*tileir.Operation{
 			{OpCode: "cuda_tile.make_token", Results: []string{"%tok0"}, Type: tileir.Token.String(), TypeVal: tileir.Token},
 			{OpCode: "cuda_tile.load_view_tko", Results: []string{"%vX"}, Operands: []string{"%X", "%tok0"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.load_view_tko", Results: []string{"%vWnorm"}, Operands: []string{"%W_norm", "%tok0"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.load_view_tko", Results: []string{"%vWq"}, Operands: []string{"%W_q", "%tok0"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.load_view_tko", Results: []string{"%vWk"}, Operands: []string{"%W_k", "%tok0"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.load_view_tko", Results: []string{"%vWv"}, Operands: []string{"%W_v", "%tok0"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.constant", Results: []string{"%cst0"}, Attributes: "<f32: 0.0>", Type: tile64f32.String(), TypeVal: tile64f32},
-			{OpCode: "cuda_tile.mulf", Results: []string{"%x_sq"}, Operands: []string{"%vX", "%vX"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.rsqrt", Results: []string{"%r_rms"}, Operands: []string{"%x_sq"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.mulf", Results: []string{"%x_norm"}, Operands: []string{"%vX", "%r_rms"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.mulf", Results: []string{"%x_scaled"}, Operands: []string{"%x_norm", "%vWnorm"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.mmaf", Results: []string{"%q"}, Operands: []string{"%x_scaled", "%vWq", "%cst0"}, Type: tile64f32.String(), TypeVal: tile64f32},
-			{OpCode: "cuda_tile.mmaf", Results: []string{"%k"}, Operands: []string{"%x_scaled", "%vWk", "%cst0"}, Type: tile64f32.String(), TypeVal: tile64f32},
-			{OpCode: "cuda_tile.mmaf", Results: []string{"%v"}, Operands: []string{"%x_scaled", "%vWv", "%cst0"}, Type: tile64f32.String(), TypeVal: tile64f32},
-			{OpCode: "cuda_tile.addf", Results: []string{"%kv"}, Operands: []string{"%k", "%v"}, Type: tile64f32.String(), TypeVal: tile64f32},
-			{OpCode: "cuda_tile.addf", Results: []string{"%acc"}, Operands: []string{"%q", "%kv"}, Type: tile64f32.String(), TypeVal: tile64f32},
-			{OpCode: "cuda_tile.return"},
 		}
-
-	case "tile_rmsnorm_qkv", "fused_rmsnorm_qkv":
-		fn.Params = []*tileir.Param{
-			{Name: "%X", Type: tilePtr.String(), TypeVal: tilePtr},
-			{Name: "%W_norm", Type: tilePtr.String(), TypeVal: tilePtr},
-			{Name: "%W_qkv", Type: tilePtr.String(), TypeVal: tilePtr},
-			{Name: "%Out", Type: tileF32Ptr.String(), TypeVal: tileF32Ptr},
+		if loadWOp != nil {
+			ops = append(ops, loadWOp)
 		}
-		fn.Operations = []*tileir.Operation{
-			{OpCode: "cuda_tile.make_token", Results: []string{"%tok0"}, Type: tileir.Token.String(), TypeVal: tileir.Token},
-			{OpCode: "cuda_tile.load_view_tko", Results: []string{"%vX"}, Operands: []string{"%X", "%tok0"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.load_view_tko", Results: []string{"%vWnorm"}, Operands: []string{"%W_norm", "%tok0"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.load_view_tko", Results: []string{"%vWqkv"}, Operands: []string{"%W_qkv", "%tok0"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.constant", Results: []string{"%cst0"}, Attributes: "<f32: 0.0>", Type: tile64f32.String(), TypeVal: tile64f32},
-			{OpCode: "cuda_tile.mulf", Results: []string{"%x_sq"}, Operands: []string{"%vX", "%vX"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.rsqrt", Results: []string{"%r_rms"}, Operands: []string{"%x_sq"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.mulf", Results: []string{"%x_norm"}, Operands: []string{"%vX", "%r_rms"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.mulf", Results: []string{"%x_scaled"}, Operands: []string{"%x_norm", "%vWnorm"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.mmaf", Results: []string{"%acc"}, Operands: []string{"%x_scaled", "%vWqkv", "%cst0"}, Type: tile64f32.String(), TypeVal: tile64f32},
-			{OpCode: "cuda_tile.return"},
-		}
-
-	case "tile_rmsnorm_proj", "fused_rmsnorm_proj":
-		fn.Params = []*tileir.Param{
-			{Name: "%X", Type: tilePtr.String(), TypeVal: tilePtr},
-			{Name: "%W_norm", Type: tilePtr.String(), TypeVal: tilePtr},
-			{Name: "%W_proj", Type: tilePtr.String(), TypeVal: tilePtr},
-			{Name: "%Out", Type: tileF32Ptr.String(), TypeVal: tileF32Ptr},
-		}
-		fn.Operations = []*tileir.Operation{
-			{OpCode: "cuda_tile.make_token", Results: []string{"%tok0"}, Type: tileir.Token.String(), TypeVal: tileir.Token},
-			{OpCode: "cuda_tile.load_view_tko", Results: []string{"%vX"}, Operands: []string{"%X", "%tok0"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.load_view_tko", Results: []string{"%vWnorm"}, Operands: []string{"%W_norm", "%tok0"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.load_view_tko", Results: []string{"%vWproj"}, Operands: []string{"%W_proj", "%tok0"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.constant", Results: []string{"%cst0"}, Attributes: "<f32: 0.0>", Type: tile64f32.String(), TypeVal: tile64f32},
-			{OpCode: "cuda_tile.mulf", Results: []string{"%x_sq"}, Operands: []string{"%vX", "%vX"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.rsqrt", Results: []string{"%r_rms"}, Operands: []string{"%x_sq"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.mulf", Results: []string{"%x_norm"}, Operands: []string{"%vX", "%r_rms"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.mulf", Results: []string{"%x_scaled"}, Operands: []string{"%x_norm", "%vWnorm"}, Type: tile64.String(), TypeVal: tile64},
-			{OpCode: "cuda_tile.mmaf", Results: []string{"%acc"}, Operands: []string{"%x_scaled", "%vWproj", "%cst0"}, Type: tile64f32.String(), TypeVal: tile64f32},
-			{OpCode: "cuda_tile.return"},
-		}
+		ops = append(ops, normOps...)
+		ops = append(ops,
+			&tileir.Operation{OpCode: "cuda_tile.store_view_tko", Operands: []string{normedSSA, "%Out", "%tok0"}, Type: tile64f32.String(), TypeVal: tile64f32},
+			&tileir.Operation{OpCode: "cuda_tile.return"},
+		)
+		fn.Operations = ops
 
 	case "tile_swiglu", "fused_swiglu":
 		fn.Params = []*tileir.Param{
@@ -629,6 +699,7 @@ func (l *Lowerer) Lower(node *Node) (*tileir.Module, error) {
 			{OpCode: "cuda_tile.mulf", Results: []string{"%silu_gate"}, Operands: []string{"%gate", "%sig_gate"}, Type: tile64f32.String(), TypeVal: tile64f32},
 			{OpCode: "cuda_tile.mulf", Results: []string{"%act"}, Operands: []string{"%silu_gate", "%up"}, Type: tile64f32.String(), TypeVal: tile64f32},
 			{OpCode: "cuda_tile.mmaf", Results: []string{"%acc"}, Operands: []string{"%act", "%vWd", "%cst0"}, Type: tile64f32.String(), TypeVal: tile64f32},
+			{OpCode: "cuda_tile.store_view_tko", Operands: []string{"%acc", "%Out", "%tok0"}, Type: tile64f32.String(), TypeVal: tile64f32},
 			{OpCode: "cuda_tile.return"},
 		}
 
@@ -657,6 +728,7 @@ func (l *Lowerer) Lower(node *Node) (*tileir.Module, error) {
 			{OpCode: "cuda_tile.mulf", Results: []string{"%gelu_gate"}, Operands: []string{"%gate", "%sig_gate"}, Type: tile64f32.String(), TypeVal: tile64f32},
 			{OpCode: "cuda_tile.mulf", Results: []string{"%act"}, Operands: []string{"%gelu_gate", "%up"}, Type: tile64f32.String(), TypeVal: tile64f32},
 			{OpCode: "cuda_tile.mmaf", Results: []string{"%acc"}, Operands: []string{"%act", "%vWd", "%cst0"}, Type: tile64f32.String(), TypeVal: tile64f32},
+			{OpCode: "cuda_tile.store_view_tko", Operands: []string{"%acc", "%Out", "%tok0"}, Type: tile64f32.String(), TypeVal: tile64f32},
 			{OpCode: "cuda_tile.return"},
 		}
 
@@ -681,6 +753,7 @@ func (l *Lowerer) Lower(node *Node) (*tileir.Module, error) {
 			{OpCode: "cuda_tile.divf", Results: []string{"%sig"}, Operands: []string{"%cst1", "%denom"}, Type: tile64f32.String(), TypeVal: tile64f32},
 			{OpCode: "cuda_tile.mulf", Results: []string{"%act"}, Operands: []string{"%mid", "%sig"}, Type: tile64f32.String(), TypeVal: tile64f32},
 			{OpCode: "cuda_tile.mmaf", Results: []string{"%acc"}, Operands: []string{"%act", "%vWout", "%cst0"}, Type: tile64f32.String(), TypeVal: tile64f32},
+			{OpCode: "cuda_tile.store_view_tko", Operands: []string{"%acc", "%Out", "%tok0"}, Type: tile64f32.String(), TypeVal: tile64f32},
 			{OpCode: "cuda_tile.return"},
 		}
 
@@ -704,6 +777,7 @@ func (l *Lowerer) Lower(node *Node) (*tileir.Module, error) {
 			{OpCode: "cuda_tile.mmaf", Results: []string{"%raw"}, Operands: []string{"%vA", "%vB", "%cst0"}, Type: tile64f32.String(), TypeVal: tile64f32},
 			{OpCode: "cuda_tile.mulf", Results: []string{"%scale"}, Operands: []string{"%vSa", "%vSb"}, Type: tile64f32.String(), TypeVal: tile64f32},
 			{OpCode: "cuda_tile.mulf", Results: []string{"%acc"}, Operands: []string{"%raw", "%scale"}, Type: tile64f32.String(), TypeVal: tile64f32},
+			{OpCode: "cuda_tile.store_view_tko", Operands: []string{"%acc", "%C", "%tok0"}, Type: tile64f32.String(), TypeVal: tile64f32},
 			{OpCode: "cuda_tile.return"},
 		}
 
@@ -727,6 +801,7 @@ func (l *Lowerer) Lower(node *Node) (*tileir.Module, error) {
 			{OpCode: "cuda_tile.mmaf", Results: []string{"%raw"}, Operands: []string{"%vA", "%vB", "%cst0"}, Type: tile64f32.String(), TypeVal: tile64f32},
 			{OpCode: "cuda_tile.mulf", Results: []string{"%scale"}, Operands: []string{"%vSa", "%vSb"}, Type: tile64f32.String(), TypeVal: tile64f32},
 			{OpCode: "cuda_tile.mulf", Results: []string{"%acc"}, Operands: []string{"%raw", "%scale"}, Type: tile64f32.String(), TypeVal: tile64f32},
+			{OpCode: "cuda_tile.store_view_tko", Operands: []string{"%acc", "%C", "%tok0"}, Type: tile64f32.String(), TypeVal: tile64f32},
 			{OpCode: "cuda_tile.return"},
 		}
 
@@ -742,6 +817,7 @@ func (l *Lowerer) Lower(node *Node) (*tileir.Module, error) {
 			{OpCode: "cuda_tile.load_view_tko", Results: []string{"%vB"}, Operands: []string{"%B", "%tok0"}, Type: tile64.String(), TypeVal: tile64},
 			{OpCode: "cuda_tile.constant", Results: []string{"%cst0"}, Attributes: "<f32: 0.0>", Type: tile64f32.String(), TypeVal: tile64f32},
 			{OpCode: "cuda_tile.mmaf", Results: []string{"%acc"}, Operands: []string{"%vA", "%vB", "%cst0"}, Type: tile64f32.String(), TypeVal: tile64f32},
+			{OpCode: "cuda_tile.store_view_tko", Operands: []string{"%acc", "%C", "%tok0"}, Type: tile64f32.String(), TypeVal: tile64f32},
 			{OpCode: "cuda_tile.return"},
 		}
 
@@ -767,6 +843,9 @@ func fuseNode(node *Node) *Node {
 	var addExpr func(e *Expr) Id
 	addExpr = func(e *Expr) Id {
 		if len(e.Children) == 0 {
+			if e.Data != nil {
+				return g.Add(ENode{Op: e.Op, Data: e.Data})
+			}
 			return g.Add(NewLeaf(e.Op))
 		}
 		childIds := make([]Id, len(e.Children))
@@ -777,7 +856,9 @@ func fuseNode(node *Node) *Node {
 	}
 	rootId := addExpr(node)
 	rules := TransformerTileRules()
-	Saturate(g, rules, 15)
+	if _, err := SaturateChecked(g, rules, SaturationOptions{MaxIterations: 15}); err != nil {
+		return node
+	}
 	best, _, err := ExtractBest(g, rootId, FusedMegakernelCost{})
 	if err == nil && best != nil {
 		return best

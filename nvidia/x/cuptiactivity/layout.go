@@ -28,11 +28,26 @@ func (e *LayoutError) Error() string {
 	return fmt.Sprintf("cuptiactivity: unqualified %s record size %d (Go base layout %d; every decodable kind is checked)", e.Kind, e.NativeSize, e.GoSize)
 }
 
-// recordLayouts admits CUPTI 13.x and verifies the record sizes emitted by the
-// loaded library before decoding. A different major version remains
-// unqualified. Size checks are required for every admitted version because a
-// version number alone does not prove that record layouts are unchanged.
+// recordLayouts admits CUPTI 12.9 (API version 27) and 13.x and verifies the
+// record sizes emitted by the loaded library before decoding. A different
+// version remains unqualified. Size checks are required for every admitted 13.x
+// version because a version number alone does not prove that record layouts are
+// unchanged; on CUPTI 12.9 (API version 27), cuptiActivityGetStructSize is
+// absent and the fixed CUDA 12.9 layouts (ActivityKernel9, ActivityMemcpy6,
+// ActivityMemset4) are used.
 func recordLayouts(version uint32, size func(cupti.ActivityKind, uint32) (uint, error)) (map[cupti.ActivityKind]uint, error) {
+	if version == 27 {
+		return map[cupti.ActivityKind]uint{
+			cupti.ActivityKindDriver:              uint(unsafe.Sizeof(cupti.ActivityAPI{})),
+			cupti.ActivityKindRuntime:             uint(unsafe.Sizeof(cupti.ActivityAPI{})),
+			cupti.ActivityKindConcurrentKernel:    uint(unsafe.Sizeof(cupti.ActivityKernel9{})),
+			cupti.ActivityKindMemcpy:              uint(unsafe.Sizeof(cupti.ActivityMemcpy6{})),
+			cupti.ActivityKindMemset:              uint(unsafe.Sizeof(cupti.ActivityMemset4{})),
+			cupti.ActivityKindExternalCorrelation: uint(unsafe.Sizeof(cupti.ActivityExternalCorrelation{})),
+			cupti.ActivityKindMemory2:             uint(unsafe.Sizeof(cupti.ActivityMemory4{})),
+			cupti.ActivityKindSynchronization:     uint(unsafe.Sizeof(cupti.ActivitySynchronization2{})),
+		}, nil
+	}
 	if version < 130000 || version >= 140000 {
 		return nil, fmt.Errorf("cuptiactivity: unqualified CUPTI record version %d (want 13.x)", version)
 	}
@@ -111,8 +126,8 @@ func validKernelLayout(version uint32, size uint) bool {
 		return version >= 130000 && version < 140000
 	case cupti.ActivityKernel11Size: // 224 bytes: CUDA 13.0–13.4
 		return version >= 130000 && version < 140000
-	case cupti.ActivityKernel12Size: // 232 bytes: CUDA 13.4
-		return version >= 130400 && version < 140000
+	case cupti.ActivityKernel12Size: // 232 bytes: CUDA 13.2–13.4
+		return version >= 130200 && version < 140000
 	case cupti.ActivityKernel13Size: // 248 bytes: CUDA 13.4
 		return version >= 130400 && version < 140000
 	default:

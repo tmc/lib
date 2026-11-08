@@ -18,16 +18,46 @@
 //
 // CapturePhase composes the PC sampling lifecycle into a bounded phase operation
 // with explicit limits, workload completion and device synchronization, final
-// draining, and cleanup, reporting loss, remaining samples, consumer failure,
+// draining, and cleanup, reporting loss, remaining PC records, consumer failure,
 // and cancellation separately.
 // ProfileBridge exposes named-PC, dropped, and unattributed sample counts.
 // Its stall coverage uses all three counts in the denominator, so CUPTI loss
 // and empty kernel names lower coverage rather than disappearing from it.
 //
-// Collection is restricted to Linux amd64/arm64 and CUPTI 13.x layouts. A 13.x
-// release newer than the newest qualified one uses that release's layout.
-// This layout restriction is not native hardware qualification. Native reason
-// counts are not legacy stall enums or inferred instruction metrics.
+// Collection is restricted to Linux amd64/arm64. Sampling admits the recorded
+// CUPTI runtimes 130001, 130101, 130200, 130202, 130301 and 130400. Runtime
+// 130401 retains its historical source admission with layout 130400; this alias
+// is not fresh physical qualification. Unlisted and future runtimes are refused.
+// Layout admission is not native hardware qualification. Native reason counts
+// are not legacy stall enums or inferred instruction metrics.
+//
+// Load every module a context will sample before PC sampling is first
+// configured on that context. This is observed behaviour on CUPTI 13.4 on a
+// GB10 (sm_121a), not a documented rule. Each session there enabled for its
+// reason inventory, disabled, then ran a Start session. When a new module
+// was loaded into the context between sessions, a later
+// cuptiPCSamplingEnable intermittently returned
+// CUPTI_ERROR_INVALID_OPERATION. On 2026-10-27, in runs of four such
+// sessions on one context, each run its own process:
+//   - one module per session, loaded and unloaded around it: 1/5 runs
+//     passed, and 2/5 for the egraph/autotune collector;
+//   - the same with GOGC=off: 0/5;
+//   - the same with a context synchronize after each disable: 1/5;
+//   - the same with a synchronize and a 50ms sleep after each load: 3/5;
+//   - no module at all: 5/5;
+//   - one module loaded before the first session: 5/5 and 4/5 in two
+//     batches; the one failure was the separate final-buffer loss error
+//     at Close, not an enable;
+//   - every session's module loaded before the first session: 5/5, and
+//     5/5 again in a later batch.
+//
+// In that later batch the autotune collector, preloading every candidate
+// module, passed 5/5, and its native qualification test 5/5; the collector
+// loading a module per session failed 5/5, every time at an enable.
+//
+// The CUPTI guide's PC sampling example configures and enables a context
+// once, samples ranges with Start and Stop, and disables it at the end. It
+// does not show disabling and re-enabling a context.
 //
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia. Its API may change or be removed in patch releases.

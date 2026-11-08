@@ -66,6 +66,7 @@ func TestCommunicatorGeneration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	q := testClique(t, m)
 
 	transport := cudacollective.NewDeterministicTestTransport(2)
 	defer transport.Close()
@@ -73,7 +74,7 @@ func TestCommunicatorGeneration(t *testing.T) {
 	// Invalid generation 0
 	_, err = cudacollective.NewCommunicator(cudacollective.CommunicatorConfig{
 		Rank:       0,
-		Membership: m,
+		Clique:     q,
 		Generation: 0,
 		Transport:  transport,
 	})
@@ -84,7 +85,7 @@ func TestCommunicatorGeneration(t *testing.T) {
 	// Valid generation 1
 	comm, err := cudacollective.NewCommunicator(cudacollective.CommunicatorConfig{
 		Rank:       0,
-		Membership: m,
+		Clique:     q,
 		Generation: 1,
 		Transport:  transport,
 	})
@@ -118,12 +119,13 @@ func TestCollectiveBufferLifetime(t *testing.T) {
 		{ID: 1, HostID: "hostA", DeviceID: 1},
 	}
 	m, _ := cudacollective.NewMembership(ranks)
+	q := testClique(t, m)
 	transport := cudacollective.NewDeterministicTestTransport(2)
 	defer transport.Close()
 
 	comm, err := cudacollective.NewCommunicator(cudacollective.CommunicatorConfig{
 		Rank:       0,
-		Membership: m,
+		Clique:     q,
 		Generation: 1,
 		Transport:  transport,
 	})
@@ -178,12 +180,13 @@ func TestDistributedBackpressure(t *testing.T) {
 		{ID: 1, HostID: "hostA", DeviceID: 1},
 	}
 	m, _ := cudacollective.NewMembership(ranks)
+	q := testClique(t, m)
 	transport := cudacollective.NewDeterministicTestTransport(2)
 	defer transport.Close()
 
 	comm, _ := cudacollective.NewCommunicator(cudacollective.CommunicatorConfig{
 		Rank:       0,
-		Membership: m,
+		Clique:     q,
 		Generation: 1,
 		Transport:  transport,
 	})
@@ -203,9 +206,10 @@ func TestDistributedBackpressure(t *testing.T) {
 
 	ctx := context.Background()
 	op := cudacollective.OperationDescriptor{
-		Kind:     cudacollective.KindAllReduce,
-		DataType: cudair.Float32,
-		Count:    2048,
+		Kind:      cudacollective.KindAllReduce,
+		DataType:  cudair.Float32,
+		Count:     2048,
+		Reduction: cudacollective.ReductionSum,
 	}
 
 	// Stage 1: slot 0
@@ -252,12 +256,13 @@ func TestRankFailure(t *testing.T) {
 		{ID: 2, HostID: "hostA", DeviceID: 2},
 	}
 	m, _ := cudacollective.NewMembership(ranks)
+	q := testClique(t, m)
 	transport := cudacollective.NewDeterministicTestTransport(3)
 	defer transport.Close()
 
 	comm, _ := cudacollective.NewCommunicator(cudacollective.CommunicatorConfig{
 		Rank:       0,
-		Membership: m,
+		Clique:     q,
 		Generation: 1,
 		Transport:  transport,
 	})
@@ -298,39 +303,31 @@ func TestUnsupportedDeviceCollective(t *testing.T) {
 		t.Fatalf("cross-host NVSwitch multicast: got %v, want ErrUnsupportedDevice", err)
 	}
 
-	// TopologyAny falls through the chain to the socket fallback. The chain is
-	// given explicitly: the default one includes NCCL, whose Available reports
-	// only whether libnccl loads, so on a host with NCCL installed this would
-	// stop at nccltest and the assertion would be testing the host rather than
-	// the fall-through.
+	// The unimplemented TCP transport cannot supply a cross-host fallback.
 	resolver := cudacollective.NewResolver(
 		&cudacollective.NVLSHMTransport{},
 		&cudacollective.MoonEPTransport{},
 		&cudacollective.TCPSocketTransport{},
 	)
 	tr, err := resolver.Resolve(m, cudacollective.TopologyAny)
-	if err != nil {
-		t.Fatalf("topology any should resolve fallback: %v", err)
-	}
-	if tr.Type() != cudacollective.TransportTypeTCPSocket {
-		t.Fatalf("got transport %v, want TransportTypeTCPSocket", tr.Type())
+	if tr != nil || !errors.Is(err, cudacollective.ErrExecutionUnavailable) {
+		t.Fatalf("topology any without a backend: transport %v, error %v", tr, err)
 	}
 }
 
-// TestNativeCollectiveReference verifies native collective reference execution policy.
-// In the absence of an authorized hardware test gate, it ensures explicit ErrExecutionUnavailable
-// rather than silent fabricated host success.
-func TestNativeCollectiveReference(t *testing.T) {
+// TestUninitializedNCCLTransportRefusesExecution checks host-side admission.
+func TestUninitializedNCCLTransportRefusesExecution(t *testing.T) {
 	ranks := []cudacollective.Rank{
 		{ID: 0, HostID: "hostA", DeviceID: 0},
 		{ID: 1, HostID: "hostA", DeviceID: 1},
 	}
 	m, _ := cudacollective.NewMembership(ranks)
+	q := testClique(t, m)
 
 	ncclTr := &cudacollective.NCCLTransport{}
 	comm, _ := cudacollective.NewCommunicator(cudacollective.CommunicatorConfig{
 		Rank:       0,
-		Membership: m,
+		Clique:     q,
 		Generation: 1,
 		Transport:  ncclTr,
 	})
@@ -340,9 +337,10 @@ func TestNativeCollectiveReference(t *testing.T) {
 	defer cancel()
 
 	op := cudacollective.OperationDescriptor{
-		Kind:     cudacollective.KindAllReduce,
-		DataType: cudair.Float32,
-		Count:    1024,
+		Kind:      cudacollective.KindAllReduce,
+		DataType:  cudair.Float32,
+		Count:     1024,
+		Reduction: cudacollective.ReductionSum,
 	}
 
 	// Attempting native execution in unit test environment must return ErrExecutionUnavailable
@@ -350,4 +348,14 @@ func TestNativeCollectiveReference(t *testing.T) {
 	if !errors.Is(err, cudacollective.ErrExecutionUnavailable) {
 		t.Fatalf("native execute without hardware: got %v, want ErrExecutionUnavailable", err)
 	}
+}
+
+// testClique returns a new Clique for m.
+func testClique(t *testing.T, m cudacollective.Membership) *cudacollective.Clique {
+	t.Helper()
+	q, err := cudacollective.NewClique(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return q
 }

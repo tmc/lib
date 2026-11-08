@@ -142,6 +142,9 @@ func (p *Plan) captureReplay(dev *cuda.Device, limits Limits, options CaptureOpt
 	if p == nil || dev == nil || limits.MaxPasses == 0 || limits.MaxRanges == 0 || uint64(limits.MaxRangeTreeNodes) < uint64(limits.MaxRanges) || limits.MaxCounterBytes <= 0 {
 		return nil, errors.New("cuptirange: invalid capture arguments")
 	}
+	if err := CheckNsightPerfCoexistence(); err != nil {
+		return nil, err
+	}
 	p.mu.Lock()
 	if p.active {
 		p.mu.Unlock()

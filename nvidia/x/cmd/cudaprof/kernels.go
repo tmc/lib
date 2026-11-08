@@ -32,10 +32,11 @@ type KernelStat struct {
 
 // KernelReport is the output of "cudaprof kernels".
 type KernelReport struct {
-	Capture string       `json:"capture"`
-	Side    *CompareSide `json:"window"`
-	Grep    string       `json:"grep,omitempty"`
-	Kernels []KernelStat `json:"kernels"`
+	Validity Validity     `json:"validity"`
+	Capture  string       `json:"capture"`
+	Side     *CompareSide `json:"window"`
+	Grep     string       `json:"grep,omitempty"`
+	Kernels  []KernelStat `json:"kernels"`
 }
 
 // runKernelsCommand implements "cudaprof kernels".
@@ -124,7 +125,7 @@ func kernelReport(cap *cudacapture.Capture, re *regexp.Regexp, opts compareOptio
 	if err != nil {
 		return nil, err
 	}
-	r := &KernelReport{Side: side, Kernels: []KernelStat{}}
+	r := &KernelReport{Validity: BuildValidity(cap), Side: side, Kernels: []KernelStat{}}
 	for key, t := range side.ops {
 		if !re.MatchString(key) {
 			continue
@@ -155,6 +156,7 @@ func kernelReport(cap *cudacapture.Capture, re *regexp.Regexp, opts compareOptio
 
 func (r *KernelReport) write(w io.Writer) error {
 	fmt.Fprintf(w, "capture %s\n        %s\n", r.Capture, r.Side.windowLine())
+	fmt.Fprintf(w, "Validity:\n%s", r.Validity.FormatLines("  "))
 	if r.Side.UnresolvedNanos > 0 {
 		fmt.Fprintf(w, "note: %d ns of graph replay is covered by no resolved record; kernels inside it are not listed\n", r.Side.UnresolvedNanos)
 	}

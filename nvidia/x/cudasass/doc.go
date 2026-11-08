@@ -47,6 +47,75 @@
 // that handles only this spelling has not been exercised against real tool
 // output.
 //
+// [Function.ELFSection] and [Section.ELFSection] record the ELF section a
+// kernel's instructions were read from, ".text.NAME", when a header names it,
+// and are empty for "Function : NAME" and "--- Kernel: NAME ---". ptxas also
+// emits a ".nv.capmerc.text.NAME" section beside each kernel's text; it is not
+// the code that was measured to execute (see [CubinImage.Mirrors]). Parse
+// refuses a listing with an instruction under that section, or under any
+// other code section not named ".text.NAME", whether the section was opened
+// by a ".section" directive, a banner or its label, with an error wrapping
+// [ErrNotTextSection], rather than merge the instruction into the kernel. Only
+// the next ".section" directive or banner ends such a section; a label or a
+// kernel header under it does not. Such a section holding only data is
+// accepted, as are data sections such as ".nv.constant0.NAME".
+//
+// # Instruction layout and alignment
+//
+// SASS instruction addresses must be aligned to hardware instruction boundaries.
+// On modern architectures (sm_70 and later, covering Volta, Turing, Ampere, Ada,
+// Hopper, and Blackwell), instructions are 16 bytes, requiring addr%16 == 0.
+// On older architectures (sm_30 through sm_62), instructions are 8 bytes, requiring
+// addr%8 == 0. When no .target directive is present in the listing, the parser
+// defaults to sm_70+ (16-byte alignment). Misaligned instruction addresses return
+// an error.
+//
+// Instruction addresses within each section must be strictly increasing.
+// Decreasing or duplicate addresses within a section return an error naming the
+// section and the offending addresses.
+//
+// Every instruction in a disassembly listing must belong to a kernel section.
+// An instruction appearing before any kernel header, or after the trailing SYMBOLS
+// banner, is outside any section and is rejected with an error.
+//
+// # Control codes and dependency barriers
+//
+// [EncodeControl] encodes control fields into instruction encodings. Control codes
+// are currently calibrated for sm_121a only; attempting to encode control codes for
+// an uncalibrated architecture returns an error that wraps [github.com/tmc/lib/nvidia/x/cudaerrors.ErrUnsupported],
+// allowing callers to test it with [errors.Is].
+//
+// # Spill and register gate
+//
+// [ProveDisassembly] checks each kernel of a listing against a
+// [CubinConstraint]: register count, STL and LDL instructions, ptxas-reported
+// spill bytes and stack frame, the presence of tensor-core MMA instructions,
+// and waits that cannot delay anything. [ProveCubin] runs nvdisasm first.
+// The checks count instructions; they do not reason about which paths
+// execute. [CheckRegisterFile] is the register-file equation for the warp
+// groups of one CTA.
+//
+// # Control-code optimization
+//
+// [OptimizeBasicBlockControl] rewrites only the control fields of a basic
+// block: it lowers stall counts to a latency table, moves a variable-latency
+// producer off a write barrier it shares, sets operand reuse flags and keeps
+// the warp from yielding inside runs of tensor-pipe instructions. Every
+// change is checked by [VerifyHazardSafety] against the register
+// dependencies of the block and kept only if it passes; a boundary check
+// keeps the distances that dependencies into and out of the block might
+// need. [OptimizeFunctionControl] returns the changes as [MutationPlan]
+// values for [CubinImage.Apply], and [CheckControlOnly] confirms that a plan
+// changes nothing outside the control field.
+//
+// The hazard model is calibrated against nothing but ptxas output: the
+// latencies in [ObservedLatencies] are the tightest separations ptxas
+// emitted in this package's sm_121a fixtures. Functional-unit pacing is not
+// modelled, which is why stalls next to variable-latency, branch or NOP
+// instructions are left alone. No optimized image has been run on a device
+// here, and the fixture CUBIN's capmerc mirror makes [PatchedImage.Loadable]
+// refuse it.
+//
 // # Cubin formats
 //
 // A cubin carries its producing toolkit's version in the ELF header: nvcc

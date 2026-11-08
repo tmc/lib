@@ -3,7 +3,8 @@
 //
 // cudaplan compiles validated IR graphs (from [cudair]) into executable plans with explicit
 // inputs, outputs, memory bindings, workspace management, and completion ownership. It supports
-// both ordinary kernel dispatch via [cudalaunch] and CUDA Graph replay via [cudagraph].
+// both ordinary kernel dispatch via [cudalaunch] and CUDA Graph replay via [cudagraph], as well
+// as per-bucket graph capture and replay lifecycles via [BucketGraphPool].
 //
 // # Basic Usage
 //

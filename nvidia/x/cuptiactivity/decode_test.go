@@ -223,6 +223,13 @@ func TestDecodeKernelVersions(t *testing.T) {
 			if r.LocalMemoryPerThread != 64 || r.LocalMemoryTotal != 4096 {
 				t.Errorf("Record local memory mismatch: %+v", r)
 			}
+			if r.SourceGraphID != tt.wantSrcGraphID || r.SourceGraphNodeID != tt.wantSrcNodeID {
+				t.Errorf("Record source graph mismatch: got (%d, %d), want (%d, %d)", r.SourceGraphID, r.SourceGraphNodeID, tt.wantSrcGraphID, tt.wantSrcNodeID)
+			}
+			roundTrip := r.Kernel()
+			if roundTrip.SourceGraphID != tt.wantSrcGraphID || roundTrip.SourceGraphNodeID != tt.wantSrcNodeID {
+				t.Errorf("Record.Kernel() source graph mismatch: got (%d, %d), want (%d, %d)", roundTrip.SourceGraphID, roundTrip.SourceGraphNodeID, tt.wantSrcGraphID, tt.wantSrcNodeID)
+			}
 
 			// Test Perfetto export
 			var buf bytes.Buffer
@@ -291,7 +298,8 @@ func TestDecodeKernelBoundedOverrunProtection(t *testing.T) {
 	}{
 		{"empty buffer", 0, cuptiactivity.DecodeKernel},
 		{"too small (10 bytes)", 10, cuptiactivity.DecodeKernel},
-		{"short of K10 (215 bytes)", 215, cuptiactivity.DecodeKernel},
+		{"short of K9 (207 bytes)", 207, cuptiactivity.DecodeKernel},
+		{"short of K9 for DecodeKernel9", 207, cuptiactivity.DecodeKernel9},
 		{"short of K10 for DecodeKernel10", 215, cuptiactivity.DecodeKernel10},
 		{"short of K11 for DecodeKernel11", 216, cuptiactivity.DecodeKernel11},
 		{"short of K12 for DecodeKernel12", 224, cuptiactivity.DecodeKernel12},

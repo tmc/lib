@@ -1,6 +1,7 @@
 // Cudaprof records a CUDA program's device timeline with CUPTI and reads the
 // resulting capture: kernel totals and source through upstream pprof, PTX and
-// NVIDIA disassembly, idle gaps, a per-op comparison of two captures, a
+// NVIDIA disassembly, single-kernel Nsight Compute-depth reports and candidate
+// diffs (cudaprof kernel), idle gaps, a per-op comparison of two captures, a
 // census of cuBLASLt calls, the verdict of an ABBA timing campaign, and a
 // Perfetto trace.
 //

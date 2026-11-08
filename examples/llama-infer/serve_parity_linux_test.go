@@ -1,0 +1,465 @@
+//go:build linux && !tpu
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/tmc/lib/examples/internal/continuousbatch"
+)
+
+// serveReference is testdata/serve_parity_llama32_1b.json: greedy
+// continuations of fixed prompts from transformers, in bfloat16 and float32.
+type serveReference struct {
+	NewTokens int `json:"new_tokens"`
+	Prompts   []struct {
+		IDs      []int32 `json:"ids"`
+		BFloat16 []int32 `json:"bfloat16"`
+		Float32  []int32 `json:"float32"`
+		// Float32Margin is, at each generated position, the float32
+		// reference's top logit less its second.
+		Float32Margin []float32 `json:"float32_margin"`
+		// Float32PrefillTop and Float32DecodeTop are the float32
+		// reference's largest logits at the prompt's last position and,
+		// fed the float32 run's first token, at the position after.
+		Float32PrefillTop serveTopLogits `json:"float32_prefill_top"`
+		Float32DecodeTop  serveTopLogits `json:"float32_decode_top"`
+	} `json:"prompts"`
+	WikiText2 serveWikiText2 `json:"wikitext2"`
+}
+
+// serveWikiText2 holds a fixed 2,048-token prefix of the WikiText-2 raw test
+// split and the reference perplexities from transformers and vLLM fp8.
+type serveWikiText2 struct {
+	Dataset     string  `json:"dataset"`
+	VLLMVersion string  `json:"vllm_version"`
+	Float32PPL  float64 `json:"float32_ppl"`
+	BFloat16PPL float64 `json:"bfloat16_ppl"`
+	VLLMFP8PPL  float64 `json:"vllm_fp8_ppl"`
+	IDs         []int32 `json:"ids"`
+}
+
+// serveTopLogits is a reference's largest logits, largest first.
+type serveTopLogits struct {
+	IDs    []int32   `json:"ids"`
+	Logits []float32 `json:"logits"`
+}
+
+func commonPrefix(a, b []int32) int {
+	n := 0
+	for n < len(a) && n < len(b) && a[n] == b[n] {
+		n++
+	}
+	return n
+}
+
+// TestServeGreedyParity generates the reference prompts on the bfloat16
+// serving backend, all at once and then one at a time, and compares the
+// tokens with transformers' float32 run. Precision alone moves a greedy
+// choice between near-tied logits: transformers' own bfloat16 run leaves the
+// float32 one where its top two logits differ by 0.054 and 0.009. So a run
+// may diverge from the reference only where the reference's margin is below
+// serveTieMargin; elsewhere a divergence is a defect.
+const serveTieMargin = 0.1
+
+func TestServeGreedyParity(t *testing.T) {
+	path := os.Getenv("LLAMA_MODEL_PATH")
+	if path == "" {
+		t.Skip("LLAMA_MODEL_PATH is empty")
+	}
+	data, err := os.ReadFile("testdata/serve_parity_llama32_1b.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ref serveReference
+	if err := json.Unmarshal(data, &ref); err != nil {
+		t.Fatal(err)
+	}
+	if len(ref.Prompts) == 0 || ref.NewTokens == 0 {
+		t.Fatal("empty reference")
+	}
+	cfg := Llama3_2_1BConfig(path)
+	cfg.Precision = "bf16"
+	if strings.EqualFold(os.Getenv("LLAMA_SERVE_DTYPE"), "fp8") {
+		cfg.Precision = "fp8"
+	}
+	cfg.MaxSeqLen = 2048
+	eng, err := GetOrCompileEngine(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend, err := newServeBackend(eng, cfg, len(ref.Prompts))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Close()
+	sched, err := continuousbatch.New(backend, continuousbatch.Config{MaxActive: len(ref.Prompts), MaxQueue: len(ref.Prompts), TokenBuffer: ref.NewTokens + 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sched.Close()
+
+	generate := func(i int) ([]int32, error) {
+		p := ref.Prompts[i]
+		resp, err := sched.Submit(context.Background(), continuousbatch.Request{ID: fmt.Sprint("p", i), PromptTokenIDs: p.IDs, MaxTokens: ref.NewTokens, MinTokens: ref.NewTokens})
+		if err != nil {
+			return nil, err
+		}
+		var ids []int32
+		for tok := range resp.Tokens {
+			ids = append(ids, tok.ID)
+		}
+		return ids, <-resp.Done
+	}
+	batched := make([][]int32, len(ref.Prompts))
+	errs := make([]error, len(ref.Prompts))
+	var wg sync.WaitGroup
+	for i := range ref.Prompts {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			batched[i], errs[i] = generate(i)
+		}()
+	}
+	wg.Wait()
+	serial := make([][]int32, len(ref.Prompts))
+	for i := range ref.Prompts {
+		if errs[i] != nil {
+			t.Fatalf("prompt %d batched: %v", i, errs[i])
+		}
+		if serial[i], err = generate(i); err != nil {
+			t.Fatalf("prompt %d serial: %v", i, err)
+		}
+	}
+
+	for i, p := range ref.Prompts {
+		for _, run := range []struct {
+			name string
+			ids  []int32
+		}{{"batched", batched[i]}, {"serial", serial[i]}} {
+			if len(run.ids) != ref.NewTokens {
+				t.Errorf("prompt %d %s: %d tokens, want %d", i, run.name, len(run.ids), ref.NewTokens)
+			}
+			d := commonPrefix(run.ids, p.Float32)
+			t.Logf("prompt %d (%d tokens) %s: agrees with float32 for %d, bfloat16 for %d; transformers bfloat16 agrees with float32 for %d",
+				i, len(p.IDs), run.name, d, commonPrefix(run.ids, p.BFloat16), commonPrefix(p.BFloat16, p.Float32))
+			if d < len(run.ids) && d < len(p.Float32Margin) && p.Float32Margin[d] >= serveTieMargin {
+				t.Errorf("prompt %d %s: diverges at token %d, where the reference margin is %.4f", i, run.name, d, p.Float32Margin[d])
+			}
+		}
+	}
+}
+
+// serveLogitTolerance bounds the difference between the bfloat16 serving
+// step's logits and transformers' float32 ones at the reference's largest
+// logits. Computing in bfloat16 leaves differences of up to 0.106 on the L4
+// (0.070 with split attention); the tolerance is twice the smaller. Scaling
+// the prompt rows' attention by 0.9 moves every prompt's logits by 0.19 to
+// 1.77. In fp8 mode TestServeLogits logs the maximum logit difference for
+// diagnostics while TestServeFP8Perplexity gates numeric quality against the
+// independent vLLM fp8 and bfloat16 perplexity oracles.
+const serveLogitTolerance = 0.14
+
+// TestServeLogits compares the serving step's logits with transformers'
+// float32 ones at each reference prompt's last position, which prefill
+// computes, and at the next position, which a decode step computes.
+// Greedy tokens agree through small errors that logits show: scaling the
+// prompt rows' attention by 0.9 keeps every greedy token.
+func TestServeLogits(t *testing.T) {
+	path := os.Getenv("LLAMA_MODEL_PATH")
+	if path == "" {
+		t.Skip("LLAMA_MODEL_PATH is empty")
+	}
+	data, err := os.ReadFile("testdata/serve_parity_llama32_1b.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ref serveReference
+	if err := json.Unmarshal(data, &ref); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Llama3_2_1BConfig(path)
+	cfg.Precision = "bf16"
+	if strings.EqualFold(os.Getenv("LLAMA_SERVE_DTYPE"), "fp8") {
+		cfg.Precision = "fp8"
+	}
+	cfg.MaxSeqLen = 2048
+	eng, err := GetOrCompileEngine(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step, err := newServeStep(eng.dev, eng.memory, eng.weights, eng.mCfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer step.close()
+	vocab := eng.mCfg.VocabSize
+	logits := make([]float32, vocab)
+	// run runs rows in steps of at most servePrefillRows and returns the
+	// logits of the last row.
+	run := func(rows []serveRow) ([]float32, error) {
+		for len(rows) > servePrefillRows {
+			if _, err := step.run(context.Background(), rows[:servePrefillRows], nil); err != nil {
+				return nil, err
+			}
+			rows = rows[servePrefillRows:]
+		}
+		if _, err := step.run(context.Background(), rows, []int{len(rows) - 1}); err != nil {
+			return nil, err
+		}
+		err := step.dev.WithContext(func() error { return step.logits.Slice(0, vocab).CopyToHost(logits) })
+		return logits, err
+	}
+	var worst float32
+	for i, p := range ref.Prompts {
+		if len(p.Float32PrefillTop.IDs) == 0 || len(p.Float32DecodeTop.IDs) == 0 || len(p.Float32) == 0 {
+			t.Fatalf("prompt %d: reference has no logits", i)
+		}
+		rows := make([]serveRow, len(p.IDs))
+		for j, id := range p.IDs {
+			rows[j] = serveRow{token: id, pos: j}
+		}
+		for _, c := range []struct {
+			name string
+			rows []serveRow
+			top  serveTopLogits
+		}{
+			{"prefill", rows, p.Float32PrefillTop},
+			{"decode", []serveRow{{token: p.Float32[0], pos: len(p.IDs)}}, p.Float32DecodeTop},
+		} {
+			got, err := run(c.rows)
+			if err != nil {
+				t.Fatalf("prompt %d %s: %v", i, c.name, err)
+			}
+			var diff float32
+			for j, id := range c.top.IDs {
+				diff = max(diff, abs32(got[id]-c.top.Logits[j]))
+			}
+			worst = max(worst, diff)
+			t.Logf("prompt %d (%d tokens) %s: max logit difference %.4f", i, len(p.IDs), c.name, diff)
+			if !step.fp8 && diff > serveLogitTolerance {
+				t.Errorf("prompt %d %s: logits differ from the reference by %.4f, more than %.2f", i, c.name, diff, serveLogitTolerance)
+			}
+		}
+	}
+	t.Logf("max logit difference %.4f", worst)
+}
+
+const (
+	// serveFP8MaxVLLMPPLRatio allows fp8-ours perplexity to exceed the
+	// vLLM fp8 oracle by at most 1%.
+	serveFP8MaxVLLMPPLRatio = 1.01
+	// serveFP8MaxBF16PPLRatio bounds fp8-ours perplexity to within 1% of
+	// bf16-ours on the held-out WikiText-2 sequence (measured +0.08%).
+	serveFP8MaxBF16PPLRatio = 1.01
+)
+
+// TestServeFP8Perplexity evaluates next-token perplexity on a held-out
+// 2,048-token WikiText-2 test sequence for bf16-ours, fp8-ours, and the
+// 0.9x FP8 weight-scale mutant, comparing against the vLLM fp8 oracle.
+func TestServeFP8Perplexity(t *testing.T) {
+	path := os.Getenv("LLAMA_MODEL_PATH")
+	if path == "" {
+		t.Skip("LLAMA_MODEL_PATH is empty")
+	}
+	data, err := os.ReadFile("testdata/serve_parity_llama32_1b.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ref serveReference
+	if err := json.Unmarshal(data, &ref); err != nil {
+		t.Fatal(err)
+	}
+	wt := ref.WikiText2
+	if len(wt.IDs) < 256 || wt.VLLMFP8PPL <= 0 {
+		t.Fatal("missing wikitext2 oracle in reference")
+	}
+	cfg := Llama3_2_1BConfig(path)
+	cfg.Precision = "bf16"
+	cfg.MaxSeqLen = max(2048, len(wt.IDs))
+	eng, err := GetOrCompileEngine(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	evalPPL := func(fp8 bool, scaleMutant, minW float32) (float64, error) {
+		origFP8 := eng.weights.fp8
+		origMut := serveFP8ScaleMutant
+		origMinW := serveFP8SmoothMinW
+		origEnv := os.Getenv("LLAMA_SERVE_DTYPE")
+		eng.weights.fp8 = fp8
+		serveFP8ScaleMutant = scaleMutant
+		serveFP8SmoothMinW = minW
+		if fp8 {
+			os.Setenv("LLAMA_SERVE_DTYPE", "fp8")
+		} else {
+			os.Setenv("LLAMA_SERVE_DTYPE", "bf16")
+		}
+		defer func() {
+			eng.weights.fp8 = origFP8
+			serveFP8ScaleMutant = origMut
+			serveFP8SmoothMinW = origMinW
+			os.Setenv("LLAMA_SERVE_DTYPE", origEnv)
+		}()
+		step, err := newServeStep(eng.dev, eng.memory, eng.weights, eng.mCfg, 1)
+		if err != nil {
+			return 0, err
+		}
+		defer step.close()
+
+		vocab := eng.mCfg.VocabSize
+		nPred := len(wt.IDs) - 1
+		const decodeTail = 127
+		prefillEnd := max(0, nPred-decodeTail)
+		hostLogits := make([]float32, serveOutputRows*vocab)
+		var totalNLL float64
+
+		addNLL := func(logits []float32, target int32) {
+			m := float64(logits[0])
+			for _, v := range logits[1:] {
+				if fv := float64(v); fv > m {
+					m = fv
+				}
+			}
+			var sum float64
+			for _, v := range logits {
+				sum += math.Exp(float64(v) - m)
+			}
+			totalNLL += math.Log(sum) + m - float64(logits[target])
+		}
+
+		for pos := 0; pos < prefillEnd; {
+			chunk := min(serveOutputRows, prefillEnd-pos)
+			rows := make([]serveRow, chunk)
+			outIdx := make([]int, chunk)
+			for i := range chunk {
+				rows[i] = serveRow{token: wt.IDs[pos+i], slot: 0, pos: pos + i}
+				outIdx[i] = i
+			}
+			if _, err := step.run(context.Background(), rows, outIdx); err != nil {
+				return 0, err
+			}
+			if err := step.dev.WithContext(func() error {
+				return step.logits.Slice(0, chunk*vocab).CopyToHost(hostLogits[:chunk*vocab])
+			}); err != nil {
+				return 0, err
+			}
+			for i := range chunk {
+				addNLL(hostLogits[i*vocab:(i+1)*vocab], wt.IDs[pos+i+1])
+			}
+			pos += chunk
+		}
+		for pos := prefillEnd; pos < nPred; pos++ {
+			rows := []serveRow{{token: wt.IDs[pos], slot: 0, pos: pos}}
+			if _, err := step.run(context.Background(), rows, []int{0}); err != nil {
+				return 0, err
+			}
+			if err := step.dev.WithContext(func() error {
+				return step.logits.Slice(0, vocab).CopyToHost(hostLogits[:vocab])
+			}); err != nil {
+				return 0, err
+			}
+			addNLL(hostLogits[:vocab], wt.IDs[pos+1])
+		}
+		return math.Exp(totalNLL / float64(nPred)), nil
+	}
+
+	bf16PPL, err := evalPPL(false, 1.0, serveFP8SmoothMinW)
+	if err != nil {
+		t.Fatalf("bf16 perplexity: %v", err)
+	}
+	fp8PPL, err := evalPPL(true, 1.0, serveFP8SmoothMinW)
+	if err != nil {
+		t.Fatalf("fp8 perplexity: %v", err)
+	}
+	mutantPPL, err := evalPPL(true, 0.9, serveFP8SmoothMinW)
+	if err != nil {
+		t.Fatalf("0.9x mutant perplexity: %v", err)
+	}
+	for _, mw := range []float32{1.0, 0.5, serveFP8SmoothMinW, 0.125} {
+		ppl, err := evalPPL(true, 1.0, mw)
+		if err != nil {
+			t.Fatalf("minW %.4f perplexity: %v", mw, err)
+		}
+		t.Logf("smoothquant minW=%.4f: fp8 ppl=%.4f (vs bf16 %+.2f%%)", mw, ppl, (ppl/bf16PPL-1)*100)
+	}
+
+	vllmLimit := wt.VLLMFP8PPL * serveFP8MaxVLLMPPLRatio
+	bf16Limit := bf16PPL * serveFP8MaxBF16PPLRatio
+	gateLimit := min(vllmLimit, bf16Limit)
+	relBF16 := (fp8PPL/bf16PPL - 1) * 100
+	relVLLM := (fp8PPL/wt.VLLMFP8PPL - 1) * 100
+	t.Logf("wikitext2 (%d tokens): bf16-ours=%.4f fp8-ours=%.4f vllm-fp8=%.4f (transformers f32=%.4f bf16=%.4f); fp8 vs bf16=%+.2f%%, fp8 vs vllm-fp8=%+.2f%%; 0.9x mutant=%.4f (gate <= %.4f)",
+		len(wt.IDs), bf16PPL, fp8PPL, wt.VLLMFP8PPL, wt.Float32PPL, wt.BFloat16PPL, relBF16, relVLLM, mutantPPL, gateLimit)
+
+	if fp8PPL > vllmLimit {
+		t.Errorf("fp8-ours ppl %.4f exceeds vLLM-fp8 ppl %.4f * %.2f = %.4f", fp8PPL, wt.VLLMFP8PPL, serveFP8MaxVLLMPPLRatio, vllmLimit)
+	}
+	if fp8PPL > bf16Limit {
+		t.Errorf("fp8-ours ppl %.4f exceeds bf16-ours ppl %.4f * %.2f = %.4f", fp8PPL, bf16PPL, serveFP8MaxBF16PPLRatio, bf16Limit)
+	}
+	if mutantPPL <= gateLimit*1.10 {
+		t.Errorf("0.9x scale mutant ppl %.4f did not fail gate (<= %.4f) by >10%%", mutantPPL, gateLimit)
+	}
+}
+
+func abs32(x float32) float32 { return max(x, -x) }
+
+// TestServeTiledPrefill compares the logits of a 300-token prefill
+// attended a tile at a time, by ServePrefillAttention, with those of the
+// same rows attended one at a time. The reference prompts fit one key
+// chunk of the tiled kernel, so only this prompt, five chunks long, runs
+// its online softmax across chunks.
+func TestServeTiledPrefill(t *testing.T) {
+	path := os.Getenv("LLAMA_MODEL_PATH")
+	if path == "" {
+		t.Skip("LLAMA_MODEL_PATH is empty")
+	}
+	cfg := Llama3_2_1BConfig(path)
+	cfg.Precision = "bf16"
+	cfg.MaxSeqLen = 2048
+	eng, err := GetOrCompileEngine(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step, err := newServeStep(eng.dev, eng.memory, eng.weights, eng.mCfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer step.close()
+	if !step.tiled {
+		t.Fatal("step does not attend in tiles")
+	}
+	rows := make([]serveRow, 300)
+	for i := range rows {
+		rows[i] = serveRow{token: int32(1000 + i*7919%30000), pos: i}
+	}
+	vocab := eng.mCfg.VocabSize
+	run := func(tiled bool) []float32 {
+		step.tiled = tiled
+		if _, err := step.run(context.Background(), rows, []int{len(rows) - 1}); err != nil {
+			t.Fatal(err)
+		}
+		logits := make([]float32, vocab)
+		if err := step.dev.WithContext(func() error { return step.logits.Slice(0, vocab).CopyToHost(logits) }); err != nil {
+			t.Fatal(err)
+		}
+		return logits
+	}
+	tiled, single := run(true), run(false)
+	var diff float32
+	for i := range tiled {
+		diff = max(diff, abs32(tiled[i]-single[i]))
+	}
+	t.Logf("max logit difference %.4f", diff)
+	if diff > serveLogitTolerance {
+		t.Errorf("tiled and single-row prefill logits differ by %.4f, more than %.2f", diff, serveLogitTolerance)
+	}
+}

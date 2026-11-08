@@ -239,3 +239,52 @@ func producerScopeNote(described string, others []otherProducer) string {
 	b.WriteString("; their capabilities are not stated here")
 	return b.String()
 }
+
+// cleanRevision strips a trailing -dirty or +suffix from a revision string so
+// a short git hash from build_agent.sh ("6ac49d9e8" or "6ac49d9e8-dirty") and
+// a full vcs.revision from go build ("6ac49d9e81c9295dc3100fd349c36cccaae9952a")
+// can be compared by prefix.
+func cleanRevision(rev string) string {
+	if i := strings.IndexAny(rev, "-+"); i >= 0 {
+		rev = rev[:i]
+	}
+	return strings.TrimSpace(rev)
+}
+
+// revisionsMatch reports whether two VCS revision strings name the same commit,
+// allowing one to be a short prefix of the other after stripping -dirty/+...
+// suffixes.
+func revisionsMatch(a, b string) bool {
+	ca, cb := cleanRevision(a), cleanRevision(b)
+	if ca == "" || cb == "" {
+		return false
+	}
+	if len(ca) > len(cb) {
+		ca, cb = cb, ca
+	}
+	return len(ca) >= 7 && strings.HasPrefix(cb, ca) || ca == cb
+}
+
+// checkAgentPair reports an error when cudaprof and cupti_agent.so carry
+// revisions that disagree. When cudaprof itself has no VCS revision (for
+// example, go test or a build with -buildvcs=false), nothing is refused unless
+// the agent binary and the journal capability record name different revisions.
+func checkAgentPair(p producerIdentity, agent *executableIdentity, journalAgentRev string) error {
+	if p.Revision != "" {
+		if agent != nil && agent.AgentRevisionStamped {
+			if agent.AgentRevision == "" {
+				return fmt.Errorf("agent %s has no build revision (built without -DCUDAPROF_AGENT_REVISION) while cudaprof is at revision %s; rebuild cupti_agent.so with build_agent.sh from the same commit", agent.Path, p.Revision)
+			}
+			if !revisionsMatch(p.Revision, agent.AgentRevision) {
+				return fmt.Errorf("agent revision %s (%s) does not match cudaprof revision %s", agent.AgentRevision, agent.Path, p.Revision)
+			}
+		}
+		if journalAgentRev != "" && !revisionsMatch(p.Revision, journalAgentRev) {
+			return fmt.Errorf("agent revision %s does not match cudaprof revision %s", journalAgentRev, p.Revision)
+		}
+	}
+	if agent != nil && agent.AgentRevision != "" && journalAgentRev != "" && !revisionsMatch(agent.AgentRevision, journalAgentRev) {
+		return fmt.Errorf("journal agent revision %s does not match injected agent revision %s (%s)", journalAgentRev, agent.AgentRevision, agent.Path)
+	}
+	return nil
+}

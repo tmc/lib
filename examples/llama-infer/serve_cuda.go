@@ -1,0 +1,982 @@
+//go:build !darwin && !tpu
+
+package main
+
+import (
+	"context"
+	_ "embed"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"strings"
+	"sync"
+	"unsafe"
+
+	"github.com/tmc/lib/nvidia/cublaslt"
+	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cudagraph"
+	"github.com/tmc/lib/nvidia/x/cudalaunch"
+	"github.com/tmc/lib/nvidia/x/cudamem"
+)
+
+//go:embed serve.cu
+var serveKernelsCUDA string
+
+// serveKernels names the entry points of serve.cu.
+type serveKernels struct {
+	Embed     *cuda.Kernel `cuda:"ServeEmbed"`
+	RMSNorm   *cuda.Kernel `cuda:"ServeRMSNorm"`
+	RoPEStore *cuda.Kernel `cuda:"ServeRoPEStore"`
+	// Attention4 and Attention8 attend for groups of up to 4 and 8 query
+	// heads per key head.
+	Attention4 *cuda.Kernel `cuda:"ServeAttention4"`
+	Attention8 *cuda.Kernel `cuda:"ServeAttention8"`
+	SwiGLU     *cuda.Kernel `cuda:"ServeSwiGLU"`
+	// AttentionCombine joins the splits of attention.
+	AttentionCombine *cuda.Kernel `cuda:"ServeAttentionCombine"`
+	// PrefillAttention attends tiles of consecutive rows of one sequence.
+	PrefillAttention *cuda.Kernel `cuda:"ServePrefillAttention"`
+	Argmax           *cuda.Kernel `cuda:"ServeArgmax"`
+	QuantRowsFP8     *cuda.Kernel `cuda:"ServeQuantRowsBF16ToFP8"`
+	RMSNormFP8       *cuda.Kernel `cuda:"ServeRMSNormFP8"`
+	SwiGLUFP8        *cuda.Kernel `cuda:"ServeSwiGLUFP8"`
+	ScaleLogitsFP8   *cuda.Kernel `cuda:"ServeScaleLogitsFP8"`
+}
+
+const (
+	// servePrefillRows bounds the rows of one step, and so its activation
+	// storage, independently of prompt length.
+	servePrefillRows = 512
+	// serveDecodeRows is the most sequences one decode step carries.
+	serveDecodeRows = 64
+	// serveOutputRows is the most rows of one step that produce a token:
+	// every decoding sequence and the prompts whose prefill ends there.
+	serveOutputRows = 2 * serveDecodeRows
+	// serveAttentionThreads is the attention block width.
+	serveAttentionThreads = 128
+	serveWorkspaceBytes   = 32 << 20
+	// servePrefillTile is the most rows of an attention tile, PT in serve.cu.
+	servePrefillTile = 16
+)
+
+var (
+	// serveFP8SmoothMinW is the SmoothQuant clamp floor for RMSNorm channel
+	// weights folded into QKV and gate-up FP8 weights: s_c = clamp(|w_c|, minW, 1)
+	// shifts ~2 e4m3fn exponent bits (~4x) from outlier activation channels into
+	// the 8-bit weights (WikiText-2 2k-token ppl sweep: minW=1.0 -> 10.0084,
+	// 0.5 -> 10.0423, 0.24 -> 9.9912, 0.125 -> 10.0564; 0.24 just below 2^-2
+	// avoids power-of-two e4m3fn rounding ties under tensor-core prefill
+	// attention).
+	serveFP8SmoothMinW float32 = 0.24
+	// serveFP8ScaleMutant multiplies FP8 weight scales during quantization;
+	// tests set it to verify the quality gate rejects corrupted scales.
+	serveFP8ScaleMutant float32 = 1
+)
+
+// Offsets, in multiples of servePrefillRows, of the arrays in serveStep.io.
+const (
+	ioTokens = iota
+	ioSlots
+	ioPos
+	ioOutputs
+	ioTiles  // the last element is the tile count
+	ioSingle // the rows attended one at a time, padded with -1
+	ioOut
+)
+
+// serveRows returns the row count a step of n rows runs at. Steps are
+// padded to a fixed set of widths so that a small set of matrix plans
+// covers them; padding rows store and attend nothing.
+func serveRows(n int) int {
+	for _, w := range [...]int{1, 2, 4, 8, 16, 24, 32, 48, 64} {
+		if n <= w {
+			return w
+		}
+	}
+	return (n + 31) / 32 * 32
+}
+
+// serveWidths returns every width serveRows can return for at most max rows.
+func serveWidths(max int) []int {
+	var ws []int
+	for n := 1; n <= max; n++ {
+		if w := serveRows(n); len(ws) == 0 || ws[len(ws)-1] != w {
+			ws = append(ws, w)
+		}
+	}
+	return ws
+}
+
+// A serveStep runs the bfloat16 forward pass for a batch of rows drawn from
+// any number of sequences, each held in one slot of a fixed KV pool.
+//
+// Projections are cuBLASLt bfloat16 matrix multiplies with float32 output.
+// The output and down projections accumulate into the float32 residual
+// stream (beta = 1), so the residual adds cost nothing.
+type serveStep struct {
+	dev    *cuda.Device
+	stream *cuda.Stream
+	mod    *cuda.Module
+	k      serveKernels
+	// attention is the attention kernel for the model's group size.
+	attention *cuda.Kernel
+	cfg       ModelConfig
+	slots     int
+	arena     *cudamem.Arena
+
+	embed, lmHead, norm driver.DevicePtr
+	layers              []serveLayer
+	invFreq             cudamem.Slice[float32]
+	kCache, vCache      cudamem.Slice[uint16]
+
+	x, qkv, gu, logits cudamem.Slice[float32]
+	partial            cudamem.Slice[float32] // split attention results
+	normX, attn, act   cudamem.Slice[uint16]
+	fp8                bool
+	normXFP8, attnFP8  cudamem.Slice[byte]
+	actFP8             cudamem.Slice[byte]
+	wScales, xScales   cudamem.Slice[float32]
+	outScales          cudamem.Slice[float32]
+	headScale          driver.DevicePtr
+	// mu serializes steps, which share the storage below.
+	mu sync.Mutex
+	// io holds, at multiples of servePrefillRows, the step's tokens, slots,
+	// positions, output row indices, attention tiles, the indices of the
+	// rows attended one at a time, and output tokens; the tile count follows
+	// the tiles. hostIO is everything but the output tokens.
+	io     cudamem.Slice[int32]
+	hostIO []int32
+	out    []int32
+
+	// graphs holds the captured step for each shape. With eager set
+	// (LLAMA_SERVE_EAGER=1) steps are launched directly.
+	graphs map[serveShape]*cudagraph.Exec
+	eager  bool
+	// tiled reports whether the attention shape suits ServePrefillAttention:
+	// head_dim 64 and servePrefillTile rows of query heads per key head
+	// filling its 64 queries.
+	tiled bool
+
+	lt                          cublaslt.Handle
+	workspace                   cudamem.Slice[byte]
+	qkvP, oP, guP, downP, headP map[int]*servePlan
+	iket                        *serveIKET
+}
+
+type serveLayer struct {
+	inNorm, postNorm                         driver.DevicePtr
+	qkv, o, gateUp, down                     driver.DevicePtr
+	qkvScale, oScale, gateUpScale, downScale driver.DevicePtr
+}
+
+// A servePlan is one cuBLASLt bfloat16 multiply D[m,n] = X[m,k] W[n,k]^T
+// (+ D when accumulating), with row-major X, W and D.
+//
+// Row-major D = X W^T is column-major D^T = W X^T, so the plan describes
+// the column-major product with W transposed: the layout cuBLAS kernels
+// for linear layers are tuned for.
+type servePlan struct {
+	desc       cublaslt.MatmulDesc
+	w, x, d    cublaslt.MatrixLayout
+	algo       cublaslt.MatmulAlgo
+	workspace  uint
+	accumulate bool
+	// candidates are the usable algorithms the heuristic proposed, best
+	// first; the step uses the first.
+	candidates []cublaslt.MatmulHeuristicResult
+}
+
+// newServePlan plans the multiply. Unless splitK is set, it excludes
+// algorithms that split the k dimension.
+func newServePlan(h cublaslt.Handle, m, n, k int, accumulate, splitK bool) (_ *servePlan, err error) {
+	return newServePlanDType(h, m, n, k, accumulate, splitK, false, 0)
+}
+
+func newServePlanFP8(h cublaslt.Handle, m, n, k int, accumulate, splitK bool, scale driver.DevicePtr) (_ *servePlan, err error) {
+	return newServePlanDType(h, m, n, k, accumulate, splitK, true, scale)
+}
+
+func newServePlanDType(h cublaslt.Handle, m, n, k int, accumulate, splitK, fp8 bool, scale driver.DevicePtr) (_ *servePlan, err error) {
+	p := &servePlan{accumulate: accumulate}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, p.close())
+		}
+	}()
+	if p.desc, err = cublaslt.NewMatmulDesc(cublaslt.Compute32F, cublaslt.R32F); err != nil {
+		return nil, err
+	}
+	trans := cublaslt.CublasOpT
+	if err := p.desc.SetAttribute(cublaslt.MatmulDescTransa, unsafe.Pointer(&trans), uint(unsafe.Sizeof(trans))); err != nil {
+		return nil, err
+	}
+	inType := cublaslt.R16BF
+	if fp8 {
+		inType = cublaslt.R8F_E4M3
+		if err := p.desc.SetAttribute(cublaslt.MatmulDescAScalePointer, unsafe.Pointer(&scale), uint(unsafe.Sizeof(scale))); err != nil {
+			return nil, err
+		}
+		if err := p.desc.SetAttribute(cublaslt.MatmulDescBScalePointer, unsafe.Pointer(&scale), uint(unsafe.Sizeof(scale))); err != nil {
+			return nil, err
+		}
+	}
+	if p.w, err = cublaslt.NewMatrixLayout(inType, uint64(k), uint64(n), int64(k)); err != nil {
+		return nil, err
+	}
+	if p.x, err = cublaslt.NewMatrixLayout(inType, uint64(k), uint64(m), int64(k)); err != nil {
+		return nil, err
+	}
+	if p.d, err = cublaslt.NewMatrixLayout(cublaslt.R32F, uint64(n), uint64(m), int64(n)); err != nil {
+		return nil, err
+	}
+	pref, err := cublaslt.NewMatmulPreference()
+	if err != nil {
+		return nil, err
+	}
+	defer pref.Close()
+	ws := uint64(serveWorkspaceBytes)
+	if err := pref.SetAttribute(cublaslt.MatmulPrefMaxWorkspaceBytes, unsafe.Pointer(&ws), uint(unsafe.Sizeof(ws))); err != nil {
+		return nil, err
+	}
+	if !splitK {
+		mask := uint32(cublaslt.ReductionSchemeNone)
+		if err := pref.SetAttribute(cublaslt.MatmulPrefReductionSchemeMask, unsafe.Pointer(&mask), uint(unsafe.Sizeof(mask))); err != nil {
+			return nil, err
+		}
+	}
+	var results [8]cublaslt.MatmulHeuristicResult
+	count, err := h.MatmulAlgoGetHeuristic(p.desc, p.w, p.x, p.d, p.d, pref, results[:])
+	if err != nil {
+		return nil, err
+	}
+	if fp8 {
+		for _, r := range results[:count] {
+			if r.State == cublaslt.Success && r.WorkspaceSize == 0 {
+				p.candidates = append(p.candidates, r)
+			}
+		}
+	}
+	for _, r := range results[:count] {
+		if r.State == cublaslt.Success && r.WorkspaceSize <= serveWorkspaceBytes && (!fp8 || r.WorkspaceSize != 0) {
+			p.candidates = append(p.candidates, r)
+		}
+	}
+	if len(p.candidates) == 0 {
+		return nil, errors.New("no usable algorithm")
+	}
+	p.algo, p.workspace = p.candidates[0].Algo, p.candidates[0].WorkspaceSize
+	return p, nil
+}
+
+func (p *servePlan) close() error {
+	if p == nil {
+		return nil
+	}
+	var err error
+	for _, l := range []cublaslt.MatrixLayout{p.w, p.x, p.d} {
+		if l != 0 {
+			err = errors.Join(err, l.Close())
+		}
+	}
+	if p.desc != 0 {
+		err = errors.Join(err, p.desc.Close())
+	}
+	return err
+}
+
+// newServeStep builds the step over the uploaded bfloat16 weights, with a
+// pool of slots sequences of up to cfg.MaxSeqLen positions.
+func newServeStep(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int) (_ *serveStep, err error) {
+	if w == nil || w.DType() != WeightBF16 {
+		return nil, errors.New("serve step: needs bfloat16 weights")
+	}
+	hd := cfg.HeadDim()
+	group := 0
+	if cfg.NumKeyValueHeads > 0 {
+		group = cfg.NumAttentionHeads / cfg.NumKeyValueHeads
+	}
+	if hd < 8 || hd > 128 || hd&(hd-1) != 0 || group < 1 || group > 8 || group*cfg.NumKeyValueHeads != cfg.NumAttentionHeads {
+		return nil, fmt.Errorf("serve step: unsupported attention shape: %d heads, %d kv heads, head dim %d", cfg.NumAttentionHeads, cfg.NumKeyValueHeads, hd)
+	}
+	// ServeRMSNorm holds a row in registers, eight values per thread in
+	// whole warps of at most 1024 threads, and ServeSwiGLU loads four values
+	// at a time.
+	if h := cfg.HiddenSize; h%256 != 0 || h > 8*1024 || cfg.IntermediateSize%4 != 0 {
+		return nil, fmt.Errorf("serve step: unsupported widths: hidden %d, intermediate %d", h, cfg.IntermediateSize)
+	}
+	if slots <= 0 || slots > serveDecodeRows {
+		return nil, fmt.Errorf("serve step: %d slots, want 1 to %d", slots, serveDecodeRows)
+	}
+	for _, l := range w.Layers {
+		if l.QBias.Len() != 0 || l.KBias.Len() != 0 || l.VBias.Len() != 0 {
+			return nil, errors.New("serve step: projection biases are unsupported")
+		}
+	}
+	invFreq, err := cfg.RopeInvFreq()
+	if err != nil {
+		return nil, fmt.Errorf("serve step: %w", err)
+	}
+	h, inter, vocab := cfg.HiddenSize, cfg.IntermediateSize, cfg.VocabSize
+	qDim, kvDim := cfg.NumAttentionHeads*hd, cfg.NumKeyValueHeads*hd
+	qkvDim := qDim + 2*kvDim
+	s := &serveStep{dev: dev, cfg: cfg, slots: slots, graphs: map[serveShape]*cudagraph.Exec{}, eager: os.Getenv("LLAMA_SERVE_EAGER") == "1",
+		tiled: hd == 64 && group*servePrefillTile == 64 && os.Getenv("LLAMA_SERVE_UNTILED") != "1",
+		fp8:   w.fp8 || strings.EqualFold(os.Getenv("LLAMA_SERVE_DTYPE"), "fp8")}
+	if s.fp8 {
+		if inter%4 != 0 || inter > 16*512 || qDim%4 != 0 || vocab%4 != 0 || qkvDim%4 != 0 {
+			return nil, fmt.Errorf("serve step: unsupported fp8 widths: hidden %d, intermediate %d, vocab %d", h, inter, vocab)
+		}
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, s.close())
+		}
+	}()
+	if s.stream, err = dev.NewStream(); err != nil {
+		return nil, fmt.Errorf("serve step: stream: %w", err)
+	}
+	compiled, err := compileServeKernels(dev, os.Getenv("LLAMA_SERVE_IKET") != "1" && os.Getenv("LLAMA_SERVE_IKET_OTLP_OUT") == "")
+	if err != nil {
+		return nil, fmt.Errorf("serve step: compile kernels: %w", err)
+	}
+	if s.mod, err = loadCUDAProgram(dev, compiled); err != nil {
+		return nil, fmt.Errorf("serve step: %w", err)
+	}
+	if err := cudalaunch.BindOwned(s.mod, &s.k); err != nil {
+		return nil, fmt.Errorf("serve step: %w", err)
+	}
+	s.attention = s.k.Attention8
+	if group <= 4 {
+		s.attention = s.k.Attention4
+	}
+
+	R := servePrefillRows
+	cacheLen := slots * cfg.NumHiddenLayers * cfg.MaxSeqLen * kvDim
+	a := cudamem.NewTrackedArena(dev, tracker)
+	s.arena = a
+	s.invFreq = cudamem.AllocIn[float32](a, "serve-inv-freq", len(invFreq))
+	s.kCache = cudamem.AllocIn[uint16](a, "serve-k-cache", cacheLen)
+	s.vCache = cudamem.AllocIn[uint16](a, "serve-v-cache", cacheLen)
+	s.x = cudamem.AllocIn[float32](a, "serve-x", R*h)
+	s.normX = cudamem.AllocIn[uint16](a, "serve-norm-x", R*h)
+	s.qkv = cudamem.AllocIn[float32](a, "serve-qkv", R*qkvDim)
+	s.attn = cudamem.AllocIn[uint16](a, "serve-attn", R*qDim)
+	s.gu = cudamem.AllocIn[float32](a, "serve-gate-up", R*2*inter)
+	s.act = cudamem.AllocIn[uint16](a, "serve-act", R*inter)
+	s.logits = cudamem.AllocIn[float32](a, "serve-logits", serveOutputRows*vocab)
+	s.partial = cudamem.AllocIn[float32](a, "serve-attention-partial", serveSplitBlocks*(qDim/cfg.NumKeyValueHeads+group+1))
+	s.io = cudamem.AllocIn[int32](a, "serve-io", ioOut*R+R)
+	s.workspace = cudamem.AllocIn[byte](a, "serve-workspace", serveWorkspaceBytes)
+	var (
+		qkvW, guW           cudamem.Slice[uint16]
+		qkvFP8, oFP8, guFP8 cudamem.Slice[byte]
+		downFP8, headFP8    cudamem.Slice[byte]
+	)
+	if s.fp8 {
+		numW := 4 + cfg.NumHiddenLayers*(qkvDim+2*h+2*inter) + vocab
+		s.normXFP8 = cudamem.AllocIn[byte](a, "serve-norm-x-fp8", R*h)
+		s.attnFP8 = cudamem.AllocIn[byte](a, "serve-attn-fp8", R*qDim)
+		s.actFP8 = cudamem.AllocIn[byte](a, "serve-act-fp8", R*inter)
+		s.wScales = cudamem.AllocIn[float32](a, "serve-w-scales", numW)
+		s.xScales = cudamem.AllocIn[float32](a, "serve-x-scales", R)
+		s.outScales = cudamem.AllocIn[float32](a, "serve-out-scales", R)
+		qkvW = cudamem.AllocIn[uint16](a, "serve-qkv-staging", qkvDim*h)
+		guW = cudamem.AllocIn[uint16](a, "serve-gate-up-staging", 2*inter*h)
+		qkvFP8 = cudamem.AllocIn[byte](a, "serve-qkv-weights-fp8", cfg.NumHiddenLayers*qkvDim*h)
+		oFP8 = cudamem.AllocIn[byte](a, "serve-o-weights-fp8", cfg.NumHiddenLayers*h*qDim)
+		guFP8 = cudamem.AllocIn[byte](a, "serve-gate-up-weights-fp8", cfg.NumHiddenLayers*2*inter*h)
+		downFP8 = cudamem.AllocIn[byte](a, "serve-down-weights-fp8", cfg.NumHiddenLayers*h*inter)
+		headFP8 = cudamem.AllocIn[byte](a, "serve-lm-head-weights-fp8", vocab*h)
+	} else {
+		qkvW = cudamem.AllocIn[uint16](a, "serve-qkv-weights", cfg.NumHiddenLayers*qkvDim*h)
+		guW = cudamem.AllocIn[uint16](a, "serve-gate-up-weights", cfg.NumHiddenLayers*2*inter*h)
+	}
+	if err := a.Err(); err != nil {
+		return nil, fmt.Errorf("serve step: allocate: %w", err)
+	}
+	if err := dev.WithContext(func() error { return s.persistGateUp(dev) }); err != nil {
+		return nil, fmt.Errorf("serve step: %w", err)
+	}
+	s.hostIO = make([]int32, ioOut*R)
+	s.out = make([]int32, R)
+	if err := s.invFreq.CopyFromHost(invFreq); err != nil {
+		return nil, fmt.Errorf("serve step: %w", err)
+	}
+	if s.fp8 {
+		if err := s.wScales.Slice(0, 1).CopyFromHost([]float32{1}); err != nil {
+			return nil, fmt.Errorf("serve step: %w", err)
+		}
+	}
+
+	// The query, key and value projections run as one multiply, and so do
+	// gate and up, over weights concatenated by output row.
+	s.embed, s.lmHead, s.norm = w.EmbedTokens.Ptr(), w.LMHead.Ptr(), w.Norm.Ptr()
+	wScaleOff := 4
+	quantW := func(src cudamem.Slice[uint16], colNorm driver.DevicePtr, minW float32, dst cudamem.Slice[byte], rows, cols int) (driver.DevicePtr, error) {
+		scale := s.wScales.Slice(wScaleOff, wScaleOff+rows)
+		wScaleOff += rows
+		var noSlots cudamem.Slice[int32]
+		k := func(fn *cuda.Kernel) *cudalaunch.Launcher { return cudalaunch.OwnedKernel(fn).On(s.stream) }
+		if err := k(s.k.QuantRowsFP8).Grid(uint32(rows), 1, 1).Block(256, 1, 1).Launch(src, noSlots, colNorm, minW, dst, scale, int32(cols), serveFP8ScaleMutant); err != nil {
+			return 0, err
+		}
+		return scale.Ptr(), nil
+	}
+	for i, l := range w.Layers {
+		q := qkvW
+		if !s.fp8 {
+			q = qkvW.Slice(i*qkvDim*h, (i+1)*qkvDim*h)
+		}
+		g := guW
+		if !s.fp8 {
+			g = guW.Slice(i*2*inter*h, (i+1)*2*inter*h)
+		}
+		for _, c := range []struct {
+			dst cudamem.Slice[uint16]
+			src WeightSlice
+		}{
+			{q.Slice(0, qDim*h), l.WQ},
+			{q.Slice(qDim*h, (qDim+kvDim)*h), l.WK},
+			{q.Slice((qDim+kvDim)*h, qkvDim*h), l.WV},
+			{g.Slice(0, inter*h), l.WGate},
+			{g.Slice(inter*h, 2*inter*h), l.WUp},
+		} {
+			if c.src.half.Len() != c.dst.Len() {
+				return nil, fmt.Errorf("serve step: layer %d: weight holds %d values, want %d", i, c.src.half.Len(), c.dst.Len())
+			}
+			if err := c.dst.CopyDeviceToDevice(c.src.half); err != nil {
+				return nil, fmt.Errorf("serve step: layer %d: %w", i, err)
+			}
+		}
+		if !s.fp8 {
+			s.layers = append(s.layers, serveLayer{
+				inNorm: l.InputNorm.Ptr(), postNorm: l.PostNorm.Ptr(),
+				qkv: q.Ptr(), o: l.WO.Ptr(), gateUp: g.Ptr(), down: l.WDown.Ptr(),
+			})
+			continue
+		}
+		var sl serveLayer
+		sl.inNorm, sl.postNorm = l.InputNorm.Ptr(), l.PostNorm.Ptr()
+		err := dev.WithContext(func() error {
+			qDst := qkvFP8.Slice(i*qkvDim*h, (i+1)*qkvDim*h)
+			oDst := oFP8.Slice(i*h*qDim, (i+1)*h*qDim)
+			gDst := guFP8.Slice(i*2*inter*h, (i+1)*2*inter*h)
+			dDst := downFP8.Slice(i*h*inter, (i+1)*h*inter)
+			var err error
+			if sl.qkvScale, err = quantW(q, l.InputNorm.Ptr(), serveFP8SmoothMinW, qDst, qkvDim, h); err != nil {
+				return err
+			}
+			if sl.oScale, err = quantW(l.WO.half, 0, 0, oDst, h, qDim); err != nil {
+				return err
+			}
+			if sl.gateUpScale, err = quantW(g, l.PostNorm.Ptr(), serveFP8SmoothMinW, gDst, 2*inter, h); err != nil {
+				return err
+			}
+			if sl.downScale, err = quantW(l.WDown.half, 0, 0, dDst, h, inter); err != nil {
+				return err
+			}
+			sl.qkv, sl.o, sl.gateUp, sl.down = qDst.Ptr(), oDst.Ptr(), gDst.Ptr(), dDst.Ptr()
+			return s.stream.Synchronize(context.Background())
+		})
+		if err != nil {
+			return nil, fmt.Errorf("serve step: layer %d fp8 quantize: %w", i, err)
+		}
+		s.layers = append(s.layers, sl)
+	}
+	if s.fp8 {
+		err := dev.WithContext(func() error {
+			var err error
+			if s.headScale, err = quantW(w.LMHead.half, 0, 0, headFP8, vocab, h); err != nil {
+				return err
+			}
+			s.lmHead = headFP8.Ptr()
+			return s.stream.Synchronize(context.Background())
+		})
+		if err != nil {
+			return nil, fmt.Errorf("serve step: lm_head fp8 quantize: %w", err)
+		}
+	}
+
+	err = dev.WithContext(func() error {
+		var err error
+		if s.lt, err = cublaslt.Create(); err != nil {
+			return fmt.Errorf("create cuBLASLt handle: %w", err)
+		}
+		s.qkvP, s.oP, s.guP, s.downP, s.headP = map[int]*servePlan{}, map[int]*servePlan{}, map[int]*servePlan{}, map[int]*servePlan{}, map[int]*servePlan{}
+		for _, m := range serveWidths(R) {
+			for _, p := range []struct {
+				plans              map[int]*servePlan
+				n, k               int
+				accumulate, splitK bool
+			}{
+				{s.qkvP, qkvDim, h, false, true},
+				{s.oP, h, qDim, !s.fp8, true},
+				// For gate and up at 384 rows the heuristic's first
+				// choice splits k in two, and takes 10.0 ms over 16
+				// layers on an L4 where the same tile unsplit takes 8.0.
+				{s.guP, 2 * inter, h, false, false},
+				{s.downP, h, inter, !s.fp8, true},
+			} {
+				if s.fp8 {
+					p.plans[m], err = newServePlanFP8(s.lt, m, p.n, p.k, p.accumulate, p.splitK, s.wScales.Ptr())
+				} else {
+					p.plans[m], err = newServePlan(s.lt, m, p.n, p.k, p.accumulate, p.splitK)
+				}
+				if err != nil {
+					return fmt.Errorf("plan %dx%dx%d: %w", m, p.n, p.k, err)
+				}
+			}
+		}
+		for _, m := range serveWidths(serveOutputRows) {
+			if s.fp8 {
+				s.headP[m], err = newServePlanFP8(s.lt, m, vocab, h, false, true, s.wScales.Ptr())
+			} else {
+				s.headP[m], err = newServePlan(s.lt, m, vocab, h, false, true)
+			}
+			if err != nil {
+				return fmt.Errorf("plan %dx%dx%d: %w", m, vocab, h, err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("serve step: %w", err)
+	}
+	if os.Getenv("LLAMA_SERVE_IKET") == "1" || os.Getenv("LLAMA_SERVE_IKET_OTLP_OUT") != "" {
+		if err := s.enableIKET(defaultServeIKETConfig()); err != nil {
+			return nil, fmt.Errorf("serve step: enable iket: %w", err)
+		}
+	}
+	if s.fp8 && !s.eager {
+		err := dev.WithContext(func() error {
+			for _, m := range serveWidths(serveDecodeRows) {
+				if _, err := s.graph(serveShape{rows: m, outputs: m, singles: m}); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, fmt.Errorf("serve step: %w", err)
+		}
+	}
+	return s, nil
+}
+
+// persistGateUp asks the L2 cache to keep the gate and up projections,
+// which ServeSwiGLU reads right after the multiply writes them: half of L2,
+// or less if the device allows less, is set aside for lines of s.gu. The
+// step's stream carries the access policy, clipped to the largest window
+// the device accepts, and its captured graphs inherit it. Without it the
+// weights streaming through the multiply evict much of
+// s.gu, and at 383 rows ServeSwiGLU moves 31 MB at 540 GB/s instead of 1.06
+// TB/s. The set-aside is a limit of the context, so it applies to every
+// stream in it. On a device with no persisting L2 it does nothing.
+// The caller holds the device context.
+func (s *serveStep) persistGateUp(dev *cuda.Device) error {
+	max, err := dev.Attribute(driver.DevAttrMaxPersistingL2CacheSize)
+	if err != nil {
+		return err
+	}
+	l2, err := dev.Attribute(driver.DevAttrL2CacheSize)
+	if err != nil {
+		return err
+	}
+	win, err := dev.Attribute(driver.DevAttrMaxAccessPolicyWindowSize)
+	if err != nil {
+		return err
+	}
+	set := min(max, l2/2)
+	if set <= 0 || win <= 0 {
+		return nil
+	}
+	if err := driver.CtxSetLimit(driver.LimitPersistingL2CacheSize, uint(set)); err != nil {
+		return fmt.Errorf("set persisting L2 size: %w", err)
+	}
+	var v driver.LaunchAttributeValue
+	w := v.AccessPolicyWindow()
+	w.BasePtr = uintptr(s.gu.Ptr())
+	w.NumBytes = min(uint(s.gu.Len())*uint(unsafe.Sizeof(float32(0))), uint(win))
+	w.HitRatio = min(1, float32(set)/float32(w.NumBytes))
+	w.HitProp = driver.AccessPropertyPersisting
+	w.MissProp = driver.AccessPropertyStreaming
+	if err := s.stream.Raw().SetAttribute(int32(driver.LaunchAttributeAccessPolicyWindow), &v.Data); err != nil {
+		return fmt.Errorf("set gate and up access policy: %w", err)
+	}
+	return nil
+}
+
+// serveSplitBlocks is the number of attention blocks below which a step
+// splits each row's positions among more blocks: about nine per SM.
+const serveSplitBlocks = 512
+
+// serveMaxSplits is the most blocks one row and key head is split among.
+const serveMaxSplits = 16
+
+// attentionSplits returns the number of blocks attending each row and key
+// head of a step of m rows.
+func (s *serveStep) attentionSplits(m int) int {
+	if s.fp8 {
+		return 1
+	}
+	return min(serveMaxSplits, max(1, serveSplitBlocks/(s.cfg.NumKeyValueHeads*m)))
+}
+
+func (s *serveStep) close() error {
+	if s == nil {
+		return nil
+	}
+	var err error
+	for _, e := range s.graphs {
+		err = errors.Join(err, e.Destroy())
+	}
+	for _, plans := range []map[int]*servePlan{s.qkvP, s.oP, s.guP, s.downP, s.headP} {
+		for _, p := range plans {
+			err = errors.Join(err, p.close())
+		}
+	}
+	if s.lt != 0 {
+		err = errors.Join(err, s.dev.WithContext(s.lt.Close))
+		s.lt = 0
+	}
+	if s.arena != nil {
+		err = errors.Join(err, s.arena.Free())
+		s.arena = nil
+	}
+	if s.mod != nil {
+		err = errors.Join(err, s.mod.Close())
+		s.mod = nil
+	}
+	if s.stream != nil {
+		err = errors.Join(err, s.stream.Close())
+		s.stream = nil
+	}
+	return err
+}
+
+// A serveRow is one token of a step: token at position pos of the sequence
+// in slot.
+type serveRow struct {
+	token int32
+	slot  int
+	pos   int
+}
+
+// A serveShape is what a step launches: the padded widths of its rows, its
+// output rows, and its rows attended one at a time (0 when there are none),
+// and whether it has attention tiles. A step launches no attention grid
+// that would find nothing to attend.
+type serveShape struct {
+	rows, outputs, singles int
+	tiles                  bool
+}
+
+// layout writes a step's rows and outputs to hostIO and returns its shape.
+func (s *serveStep) layout(rows []serveRow, outputs []int) (serveShape, error) {
+	n := len(rows)
+	R := servePrefillRows
+	m := serveRows(n)
+	io := func(i int) []int32 { return s.hostIO[i*R : (i+1)*R] }
+	tokens, slots, pos, outIdx, tiles, single := io(ioTokens), io(ioSlots), io(ioPos), io(ioOutputs), io(ioTiles), io(ioSingle)
+	for i := range m {
+		tokens[i], slots[i], pos[i] = 0, -1, 0
+		if i < n {
+			r := rows[i]
+			if r.token < 0 || int(r.token) >= s.cfg.VocabSize || r.slot < 0 || r.slot >= s.slots || r.pos < 0 || r.pos >= s.cfg.MaxSeqLen {
+				return serveShape{}, fmt.Errorf("serve step: invalid row %d: %+v", i, r)
+			}
+			tokens[i], slots[i], pos[i] = r.token, int32(r.slot), int32(r.pos)
+		}
+	}
+	// Runs of rows of one sequence at consecutive positions are attended a
+	// tile at a time; the rest, one row at a time.
+	nt, ns := 0, 0
+	for i := 0; i < n; {
+		j := i + 1
+		for j < n && j-i < servePrefillTile && s.tiled && rows[j].slot == rows[i].slot && rows[j].pos == rows[j-1].pos+1 {
+			j++
+		}
+		if j-i > 1 {
+			tiles[nt] = int32(i | (j-i)<<16)
+			nt++
+		} else {
+			single[ns] = int32(i)
+			ns++
+		}
+		i = j
+	}
+	s.hostIO[ioTiles*R+R-1] = int32(nt)
+	sh := serveShape{rows: m, tiles: nt > 0}
+	if ns > 0 {
+		sh.singles = serveRows(ns)
+	}
+	for i := ns; i < sh.singles; i++ {
+		single[i] = -1
+	}
+	if len(outputs) > 0 {
+		sh.outputs = serveRows(len(outputs))
+		for i := range sh.outputs {
+			outIdx[i] = int32(outputs[min(i, len(outputs)-1)])
+			if outIdx[i] < 0 || int(outIdx[i]) >= n {
+				return serveShape{}, fmt.Errorf("serve step: output row %d out of range", outIdx[i])
+			}
+		}
+	}
+	return sh, nil
+}
+
+// run computes one step over rows and returns the argmax next token after
+// each row listed in outputs, in order. With no outputs it only fills the
+// cache.
+func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]int32, error) {
+	n := len(rows)
+	if n == 0 || n > servePrefillRows || len(outputs) > serveOutputRows {
+		return nil, fmt.Errorf("serve step: %d rows, %d outputs", n, len(outputs))
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sh, err := s.layout(rows, outputs)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	R := servePrefillRows
+	var out []int32
+	err = s.dev.WithContext(func() error {
+		exec, err := s.graph(sh)
+		if err != nil {
+			return err
+		}
+		err = s.io.Slice(0, ioOut*R).CopyFromHostAsync(s.hostIO, s.stream)
+		if err == nil && s.iket != nil {
+			err = s.iket.resetAsync(s.stream)
+		}
+		if err == nil {
+			if exec != nil {
+				err = exec.Launch(s.stream)
+			} else {
+				err = s.launch(sh)
+			}
+		}
+		if err == nil && sh.outputs > 0 {
+			err = s.io.Slice(ioOut*R, ioOut*R+sh.outputs).CopyToHostAsync(s.out[:sh.outputs], s.stream)
+		}
+		// A cancellable context makes Synchronize poll with a backoff that
+		// reaches milliseconds, a step's worth of latency. Submitted work
+		// cannot be cancelled anyway, so wait for it directly.
+		err = errors.Join(err, s.stream.Synchronize(context.Background()))
+		out = append([]int32(nil), s.out[:len(outputs)]...)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("serve step: %w", err)
+	}
+	if s.iket != nil && s.iket.otlpOut != "" {
+		if err := s.exportStepOTLP(sh, len(rows)); err != nil {
+			return nil, fmt.Errorf("serve step otlp: %w", err)
+		}
+	}
+	return out, nil
+}
+
+// graph returns the captured step of shape sh, capturing it on first use.
+// It returns nil when steps run eagerly.
+func (s *serveStep) graph(sh serveShape) (*cudagraph.Exec, error) {
+	if s.eager || (s.fp8 && (sh.tiles || sh.rows != sh.outputs || sh.rows != sh.singles)) {
+		return nil, nil
+	}
+	if e := s.graphs[sh]; e != nil {
+		return e, nil
+	}
+	m := sh.rows
+	var err error
+	g, cerr := cudagraph.CaptureWithMode(s.stream, driver.StreamCaptureModeThreadLocal, func() { err = s.launch(sh) })
+	if g != nil {
+		defer g.Destroy()
+	}
+	if err = errors.Join(err, cerr); err != nil {
+		return nil, fmt.Errorf("capture %d rows: %w", m, err)
+	}
+	e, err := g.Instantiate()
+	if err != nil {
+		if e != nil {
+			e.Destroy()
+		}
+		return nil, fmt.Errorf("instantiate %d rows: %w", m, err)
+	}
+	s.graphs[sh] = e
+	return e, nil
+}
+
+// launch enqueues the kernels of a step of shape sh. It reads the rows from
+// io and writes the output tokens there.
+func (s *serveStep) launch(sh serveShape) error {
+	for _, op := range s.ops(sh) {
+		if err := op.run(); err != nil {
+			return fmt.Errorf("%s: %w", op.name, err)
+		}
+	}
+	return nil
+}
+
+// A serveOp is one launch of a step.
+type serveOp struct {
+	name string
+	run  func() error
+}
+
+// ops returns the launches of a step of shape sh.
+func (s *serveStep) ops(sh serveShape) []serveOp {
+	m, mo, ms := sh.rows, sh.outputs, sh.singles
+	cfg := &s.cfg
+	R := servePrefillRows
+	io := func(i int) cudamem.Slice[int32] { return s.io.Slice(i*R, (i+1)*R) }
+	tokens, slots, pos, outIdx, outTokens := io(ioTokens), io(ioSlots), io(ioPos), io(ioOutputs), io(ioOut)
+	tiles, single, ntiles := io(ioTiles), io(ioSingle), s.io.Slice(ioTiles*R+R-1, ioTiles*R+R)
+	k := func(fn *cuda.Kernel) *cudalaunch.Launcher { return cudalaunch.OwnedKernel(fn).On(s.stream) }
+	h, inter, hd := cfg.HiddenSize, cfg.IntermediateSize, cfg.HeadDim()
+	normThreads := uint32(h / 8)
+	qH, kvH := cfg.NumAttentionHeads, cfg.NumKeyValueHeads
+	layers, maxSeq := int32(cfg.NumHiddenLayers), int32(cfg.MaxSeqLen)
+	scale := float32(1 / math.Sqrt(float64(hd)))
+	var noRows cudamem.Slice[int32]
+	splits := s.attentionSplits(m)
+
+	qDim := qH * hd
+	normOp := func(name string, rows int, rowIdx cudamem.Slice[int32], res, resWScale, w driver.DevicePtr, minW float32, outScale cudamem.Slice[float32]) serveOp {
+		if !s.fp8 {
+			return serveOp{name, func() error {
+				return k(s.k.RMSNorm).Grid(uint32(rows), 1, 1).Block(normThreads, 1, 1).Launch(s.x, rowIdx, w, s.normX, int32(h), cfg.RmsNormEps)
+			}}
+		}
+		return serveOp{name, func() error {
+			return k(s.k.RMSNormFP8).Grid(uint32(rows), 1, 1).Block(normThreads, 1, 1).
+				Launch(s.x, rowIdx, slots, res, s.xScales, resWScale, w, minW, s.normXFP8, outScale, int32(h), cfg.RmsNormEps)
+		}}
+	}
+
+	ops := []serveOp{{"embed", func() error {
+		return k(s.k.Embed).Grid(uint32(m), 1, 1).Block(256, 1, 1).Launch(s.embed, tokens, s.x, int32(h))
+	}}}
+	for i, l := range s.layers {
+		var inRes, inResW driver.DevicePtr
+		if s.fp8 && i > 0 {
+			inRes = s.qkv.Ptr()
+			inResW = s.layers[i-1].downScale
+		}
+		var postRes, postResW driver.DevicePtr
+		if s.fp8 {
+			postRes = s.qkv.Ptr()
+			postResW = l.oScale
+		}
+		ops = append(ops,
+			normOp("norm", m, noRows, inRes, inResW, l.inNorm, serveFP8SmoothMinW, s.xScales),
+			serveOp{"qkv", func() error {
+				if s.fp8 {
+					return s.gemm(s.qkvP[m], s.normXFP8.Ptr(), l.qkv, s.qkv.Ptr())
+				}
+				return s.gemm(s.qkvP[m], s.normX.Ptr(), l.qkv, s.qkv.Ptr())
+			}},
+			serveOp{"rope-store", func() error {
+				var xScale, wScale driver.DevicePtr
+				if s.fp8 {
+					xScale, wScale = s.xScales.Ptr(), l.qkvScale
+				}
+				return k(s.k.RoPEStore).Grid(uint32(m), 1, 1).Block(256, 1, 1).
+					Launch(s.qkv, s.invFreq, slots, pos, xScale, wScale, s.kCache, s.vCache, int32(qH), int32(kvH), int32(hd), maxSeq, int32(i), layers)
+			}},
+		)
+		if ms > 0 {
+			ops = append(ops, serveOp{"attention", func() error {
+				return k(s.attention).Grid(uint32(kvH), uint32(ms), uint32(splits)).Block(serveAttentionThreads, 1, 1).
+					Launch(s.qkv, s.kCache, s.vCache, single, slots, pos, s.attn, s.partial, int32(qH), int32(kvH), int32(hd), maxSeq, int32(i), layers, scale)
+			}})
+		}
+		if ms > 0 && splits > 1 {
+			ops = append(ops, serveOp{"attention-combine", func() error {
+				return k(s.k.AttentionCombine).Grid(uint32(kvH), uint32(ms), 1).Block(256, 1, 1).
+					Launch(s.partial, single, s.attn, int32(qH), int32(kvH), int32(hd), int32(splits))
+			}})
+		}
+		if sh.tiles {
+			ops = append(ops, serveOp{"tile-attention", func() error {
+				return k(s.k.PrefillAttention).Grid(uint32(kvH), uint32(m/2), 1).Block(128, 1, 1).
+					Launch(s.qkv, s.kCache, s.vCache, slots, pos, tiles, ntiles, s.attn, int32(qH), int32(kvH), maxSeq, int32(i), layers, scale)
+			}})
+		}
+		if s.fp8 {
+			ops = append(ops, serveOp{"attn-quant", func() error {
+				return k(s.k.QuantRowsFP8).Grid(uint32(m), 1, 1).Block(256, 1, 1).
+					Launch(s.attn, slots, driver.DevicePtr(0), float32(0), s.attnFP8, s.xScales, int32(qDim), float32(1))
+			}})
+		}
+		ops = append(ops,
+			serveOp{"o", func() error {
+				if s.fp8 {
+					return s.gemm(s.oP[m], s.attnFP8.Ptr(), l.o, s.qkv.Ptr())
+				}
+				return s.gemm(s.oP[m], s.attn.Ptr(), l.o, s.x.Ptr())
+			}},
+			normOp("norm", m, noRows, postRes, postResW, l.postNorm, serveFP8SmoothMinW, s.xScales),
+			serveOp{"gate-up", func() error {
+				if s.fp8 {
+					return s.gemm(s.guP[m], s.normXFP8.Ptr(), l.gateUp, s.gu.Ptr())
+				}
+				return s.gemm(s.guP[m], s.normX.Ptr(), l.gateUp, s.gu.Ptr())
+			}},
+			serveOp{"swiglu", func() error {
+				if !s.fp8 {
+					return k(s.k.SwiGLU).Grid(uint32((inter/4+255)/256), uint32(m), 1).Block(256, 1, 1).Launch(s.gu, s.act, int32(inter))
+				}
+				return k(s.k.SwiGLUFP8).Grid(uint32(m), 1, 1).Block(512, 1, 1).
+					Launch(s.gu, slots, s.xScales, l.gateUpScale, s.actFP8, s.xScales, int32(inter))
+			}},
+			serveOp{"down", func() error {
+				if s.fp8 {
+					return s.gemm(s.downP[m], s.actFP8.Ptr(), l.down, s.qkv.Ptr())
+				}
+				return s.gemm(s.downP[m], s.act.Ptr(), l.down, s.x.Ptr())
+			}},
+		)
+	}
+	if mo == 0 {
+		return ops
+	}
+	var lastDown driver.DevicePtr
+	if s.fp8 {
+		lastDown = s.layers[len(s.layers)-1].downScale
+	}
+	vocab := cfg.VocabSize
+	return append(ops,
+		normOp("final-norm", mo, outIdx, s.qkv.Ptr(), lastDown, s.norm, 0, s.outScales),
+		serveOp{"lm-head", func() error {
+			if !s.fp8 {
+				return s.gemm(s.headP[mo], s.normX.Ptr(), s.lmHead, s.logits.Ptr())
+			}
+			if err := s.gemm(s.headP[mo], s.normXFP8.Ptr(), s.lmHead, s.logits.Ptr()); err != nil {
+				return err
+			}
+			return k(s.k.ScaleLogitsFP8).Grid(uint32((vocab/4+255)/256), uint32(mo), 1).Block(256, 1, 1).
+				Launch(s.logits, s.outScales, s.headScale, int32(vocab))
+		}},
+		serveOp{"argmax", func() error {
+			return k(s.k.Argmax).Grid(uint32(mo), 1, 1).Block(1024, 1, 1).Launch(s.logits, outTokens, int32(vocab))
+		}},
+	)
+}
+
+func (s *serveStep) gemm(p *servePlan, x, w, d driver.DevicePtr) error {
+	if p == nil {
+		return errors.New("missing matrix plan")
+	}
+	beta := cublaslt.Float32Scalar(0)
+	if p.accumulate {
+		beta = cublaslt.Float32Scalar(1)
+	}
+	return s.lt.Matmul(p.desc, cublaslt.Float32Scalar(1), w, p.w, x, p.x, beta, d, p.d, d, p.d,
+		&p.algo, s.workspace.Ptr(), p.workspace, s.stream.Raw())
+}

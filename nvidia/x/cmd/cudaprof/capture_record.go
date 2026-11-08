@@ -33,6 +33,13 @@ func runCaptureCommand(args []string) error {
 		printCaptureHelp()
 		return nil
 	}
+	if isCollectorConfigInvocation(args) {
+		return runCollectorConfigCLI(args, os.Stdin, os.Stdout)
+	}
+	args, iketSpec, iketFromFlag, err := extractCaptureIKETArgs(args)
+	if err != nil {
+		return err
+	}
 	opts, err := parseCaptureArgs(args)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -41,6 +48,7 @@ func runCaptureCommand(args []string) error {
 		}
 		return err
 	}
+	configureCaptureIKET(&opts, iketSpec, iketFromFlag)
 	// An output that holds no activity records does not block its own retry.
 	// The removal happens before the target runs, not at publication time:
 	// writeCaptureStatus publishes with os.Link precisely so a concurrent
@@ -58,6 +66,7 @@ func runCaptureCommand(args []string) error {
 		fmt.Fprintln(os.Stderr, "cudaprof: error: no injection library specified (--inject /path/to/agent.so, CUDAPROF_INJECT, or CUDAPROF_AGENT); target will not run")
 	}
 	result, runErr := runCaptureWithPlan(context.Background(), opts, runCapture)
+	stampCaptureIKETRequest(&result, iketSpec, iketFromFlag)
 	attachCaptureIsolation(&result, opts.IsolationReceipt)
 	if opts.LaunchManifest {
 		result.LaunchManifest = buildLaunchManifest(result)
@@ -116,16 +125,32 @@ func runCaptureCommand(args []string) error {
 	if runErr != nil {
 		return runErr
 	}
+	if err := checkCaptureCompletion(os.Stderr, result, opts); err != nil {
+		return err
+	}
+	if opts.Iterations != nil {
+		cap, err := readCapturePathLimits(opts.Output, cudacapture.Limits{FileBytes: opts.CaptureFileBytes, TotalBytes: opts.CaptureTotalBytes})
+		if err != nil {
+			return fmt.Errorf("iteration gate: read capture: %w", err)
+		}
+		return captureIterationGate(os.Stderr, cap, *opts.Iterations)
+	}
+	return nil
+}
+
+func checkCaptureCompletion(stderr io.Writer, result captureResult, opts captureOptions) error {
 	partial := partialCapture(result)
-	if partial != nil && opts.AllowPartial {
-		fmt.Fprintf(os.Stderr, "cudaprof: %v\n", partial)
+	if partial != nil && (opts.AllowPartial || opts.AllowIncomplete) {
+		fmt.Fprintf(stderr, "cudaprof: %v\n", partial)
 		partial = nil
 	}
-	if result.TargetSignal != "" {
-		return &exitCodeError{Code: 128, Err: errors.New(targetFailureMessage(result))}
-	}
-	if result.TargetExitCode != 0 {
-		return &exitCodeError{Code: result.TargetExitCode, Err: errors.New(targetFailureMessage(result))}
+	if !isCleanSIGTERMFinalize(result) {
+		if result.TargetSignal != "" {
+			return &exitCodeError{Code: 128, Err: errors.New(targetFailureMessage(result))}
+		}
+		if result.TargetExitCode != 0 {
+			return &exitCodeError{Code: result.TargetExitCode, Err: errors.New(targetFailureMessage(result))}
+		}
 	}
 	if partial != nil {
 		return &exitCodeError{Code: 2, Err: partial}
@@ -134,18 +159,17 @@ func runCaptureCommand(args []string) error {
 		if opts.NoInject && result.TargetExitCode == 0 {
 			return nil
 		}
+		if (opts.AllowIncomplete || opts.AllowPartial) && result.Outcome == CompletionReasonPartialHWTrace && result.TargetExitCode == 0 && result.TargetSignal == "" {
+			if result.CaptureError != "" {
+				fmt.Fprintf(stderr, "cudaprof: %s\n", result.CaptureError)
+			}
+			return nil
+		}
 		msg := "capture incomplete"
 		if result.CaptureError != "" {
 			msg = fmt.Sprintf("capture incomplete: %s", result.CaptureError)
 		}
 		return &exitCodeError{Code: 2, Err: errors.New(msg)}
-	}
-	if opts.Iterations != nil {
-		cap, err := readCapturePathLimits(opts.Output, cudacapture.Limits{FileBytes: opts.CaptureFileBytes, TotalBytes: opts.CaptureTotalBytes})
-		if err != nil {
-			return fmt.Errorf("iteration gate: read capture: %w", err)
-		}
-		return captureIterationGate(os.Stderr, cap, *opts.Iterations)
 	}
 	return nil
 }
@@ -885,8 +909,9 @@ func writeCapture(path string, result captureResult, budget captureArtifactBudge
 	p, sampleRecords := cudacapture.BuildActivityProfileIndex(result.Session, uint64(result.TargetPID), result.Activities, result.APIRecords)
 	var err error
 	c := &cudacapture.Capture{
-		Profile: p,
-		Files:   map[string][]byte{"capture-status.json": metadata},
+		Profile:    p,
+		SystemInfo: result.SystemInfo,
+		Files:      map[string][]byte{"capture-status.json": metadata},
 		CodeUnavailable: map[string]string{
 			"source": "source was not available in this capture",
 			"ptx":    "PTX was not available in this capture",
@@ -903,7 +928,7 @@ func writeCapture(path string, result captureResult, budget captureArtifactBudge
 		if err != nil {
 			return nil, err
 		}
-		c.Profile, err = labelExternalStacks(c.Profile, result.Activities, sampleRecords, stackData, uint64(result.TargetPID))
+		c.Profile, err = labelExternalStacks(c.Profile, result.Activities, result.APIRecords, sampleRecords, stackData, uint64(result.TargetPID))
 		if err != nil {
 			return nil, err
 		}
@@ -919,7 +944,7 @@ func writeCapture(path string, result captureResult, budget captureArtifactBudge
 		if err != nil {
 			return nil, err
 		}
-		c.Profile, err = labelExternalStacks(c.Profile, result.Activities, sampleRecords, nil, uint64(result.TargetPID))
+		c.Profile, err = labelExternalStacks(c.Profile, result.Activities, result.APIRecords, sampleRecords, nil, uint64(result.TargetPID))
 		if err != nil {
 			return nil, err
 		}
@@ -979,6 +1004,7 @@ func writeCapture(path string, result captureResult, budget captureArtifactBudge
 	if len(provData) > 0 {
 		c.Files["capture-provenance.json"] = provData
 	}
+	attachIKETSidecars(c, result)
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return nil, err
 	}
@@ -1100,6 +1126,15 @@ Options:
                                 bounds used are recorded as "limits" in capture-status.json
                                 and in the capture manifest, so cudaprof's readers admit
                                 the capture without restating them
+  --allow-incomplete            admit a partial capture when an explicitly requested mode
+                                such as --hw-trace fell back (outcome partial-hw-trace)
+  --hw-trace[=false]            request hardware event system (HES) kernel timestamps via
+                                CUPTI_ACTIVITY_ATTR_ENABLE_HES / cuptiActivityEnableHWTrace
+                                inside CUPTI_CBID_RESOURCE_CU_INIT_FINISHED (sets
+                                CUDAPROF_HW_TRACE). Off by default; if HES is unsupported
+                                or CUPTI falls back to semaphore tracing, the capture is
+                                marked run_completeness: "partial" (outcome partial-hw-trace)
+                                and fails unless --allow-incomplete is set
   --capture-range <mode>        %[4]s (default) or %[5]s, which collects only between
                                 the target's own cuProfilerStart and cuProfilerStop
                                 (driver.ProfilerStart/ProfilerStop in Go); sets

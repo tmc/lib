@@ -47,6 +47,9 @@ func newCounterStore(context driver.Context, metrics []string, maxRanges uint, m
 	if api.profiler == nil {
 		return nil, errors.New("cuptirange: no profiler initializer")
 	}
+	if err := CheckNsightPerfCoexistence(); err != nil {
+		return nil, err
+	}
 	profiler := cupti.ProfilerInitializeParams{}
 	profiler.StructSize = uint(unsafe.Offsetof(profiler.PPriv) + unsafe.Sizeof(profiler.PPriv))
 	if err := api.profiler(&profiler); err != nil {

@@ -1,0 +1,20 @@
+{
+  "name": "gemm",
+  "regions": [
+    "epilogue",
+    "mma_main",
+    "tma_load"
+  ],
+  "edges": [
+    {
+      "source": "tma_load",
+      "target": "mma_main",
+      "label": "smem",
+      "via": "mbarrier"
+    },
+    {
+      "source": "mma_main",
+      "target": "epilogue"
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+package cudaotlp_test
+
+import (
+	"bytes"
+	"fmt"
+
+	"github.com/tmc/lib/nvidia/x/cudaotlp"
+)
+
+func Example() {
+	traceID := cudaotlp.DeterministicTraceID("example-capture")
+	kernelSpanID := cudaotlp.DeterministicSpanID("example-capture", "k", "0")
+
+	children, summaries, err := cudaotlp.IKETChildSpans(traceID, kernelSpanID, []cudaotlp.StageSpan{
+		{
+			StageName:        "producer_dma",
+			StartTick:        1000,
+			EndTick:          1640,
+			SMID:             2,
+			WarpID:           0,
+			BlockID:          0,
+			TickResolutionNs: 32,
+		},
+	}, nil, nil)
+	if err != nil {
+		fmt.Println("error:", err)
+		return
+	}
+	var jsonl, proto bytes.Buffer
+	if err := cudaotlp.WriteSpansJSONL(&jsonl, children); err != nil {
+		fmt.Println("error:", err)
+		return
+	}
+	err = cudaotlp.WriteTraces(&proto, children, nil)
+	fmt.Printf("children=%d summaries=%d unresolved=%v jsonl_ok=%v wire_ok=%v err=%v\n",
+		len(children), len(summaries), summaries[0].Unresolved, jsonl.Len() > 0, proto.Len() > 0, err)
+	// Output:
+	// children=1 summaries=1 unresolved=false jsonl_ok=true wire_ok=true err=<nil>
+}
+
+func ExampleCandidateLineageSpan() {
+	traceID := cudaotlp.DeterministicTraceID("c7-lineage")
+	rootID := cudaotlp.DeterministicSpanID("c7-lineage", "root")
+
+	span, err := cudaotlp.CandidateLineageSpan(traceID, rootID, cudaotlp.CandidateLineage{
+		CandidateID:       "cand_01",
+		ParentCandidateID: "cand_00",
+		Generation:        1,
+		EClassID:          3,
+		ENode:             "fused_rmsnorm_qkv",
+		ABBADeltaPct:      -2.4,
+		AANoisePct:        0.15,
+		GateStatus:        "passed",
+		Promoted:          true,
+		StartNs:           1000,
+		EndNs:             2000,
+	})
+	fmt.Printf("kind=%v promoted=%v err=%v\n", span.Attrs["span_kind"], span.Attrs["promoted"], err)
+	// Output:
+	// kind=candidate promoted=true err=<nil>
+}

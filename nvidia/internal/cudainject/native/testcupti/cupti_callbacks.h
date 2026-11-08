@@ -78,17 +78,24 @@ typedef enum {
 	CUPTI_DRIVER_TRACE_CBID_cuGraphKernelNodeSetParams = 521,
 	CUPTI_DRIVER_TRACE_CBID_cuGraphKernelNodeSetParams_v2 = 691,
 	CUPTI_DRIVER_TRACE_CBID_cuGraphNodeSetParams = 713,
+	CUPTI_DRIVER_TRACE_CBID_cuCtxCreate = 10,
+	CUPTI_DRIVER_TRACE_CBID_cuCtxPushCurrent = 14,
 	CUPTI_DRIVER_TRACE_CBID_cuModuleLoad = 18,
 	CUPTI_DRIVER_TRACE_CBID_cuModuleLoadData = 19,
 	CUPTI_DRIVER_TRACE_CBID_cuModuleLoadDataEx = 20,
 	CUPTI_DRIVER_TRACE_CBID_cuModuleLoadFatBinary = 21,
 	CUPTI_DRIVER_TRACE_CBID_cuModuleGetFunction = 23,
+	CUPTI_DRIVER_TRACE_CBID_cuCtxCreate_v2 = 235,
+	CUPTI_DRIVER_TRACE_CBID_cuCtxSetCurrent = 303,
 	CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel = 307,
 	CUPTI_DRIVER_TRACE_CBID_cuProfilerStart = 308,
 	CUPTI_DRIVER_TRACE_CBID_cuProfilerStop = 309,
+	CUPTI_DRIVER_TRACE_CBID_cuCtxPushCurrent_v2 = 323,
+	CUPTI_DRIVER_TRACE_CBID_cuDevicePrimaryCtxRetain = 386,
 	CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel_ptsz = 442,
 	CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel = 477,
 	CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel_ptsz = 478,
+	CUPTI_DRIVER_TRACE_CBID_cuCtxCreate_v3 = 645,
 	CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx = 652,
 	CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx_ptsz = 653,
 	CUPTI_DRIVER_TRACE_CBID_cuLibraryLoadData = 678,
@@ -102,9 +109,24 @@ typedef enum {
    not the image it was loaded from. */
 typedef enum {
 	CUPTI_CBID_RESOURCE_CONTEXT_CREATED = 1,
+	CUPTI_CBID_RESOURCE_CU_INIT_FINISHED = 5,
 	CUPTI_CBID_RESOURCE_GRAPHNODE_CLONED = 20,
 	CUPTI_CBID_RESOURCE_MODULE_LOADED = 6
 } CUpti_CallbackIdResource;
+
+typedef enum {
+	CUPTI_CBID_STATE_INVALID = 0,
+	CUPTI_CBID_STATE_FATAL_ERROR = 1,
+	CUPTI_CBID_STATE_ERROR = 2,
+	CUPTI_CBID_STATE_WARNING = 3
+} CUpti_CallbackIdState;
+
+typedef struct {
+	struct {
+		CUptiResult result;
+		const char *message;
+	} notification;
+} CUpti_StateData;
 
 /* The driver handles module attribution threads together. They are opaque
    pointers to the agent, which never dereferences one: a handle is only ever

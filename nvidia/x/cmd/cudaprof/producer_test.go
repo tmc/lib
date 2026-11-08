@@ -2,8 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -209,5 +214,85 @@ func TestUnfinalizedHintSpeaksOnlyToTheSignatureItRecognizes(t *testing.T) {
 				t.Errorf("hint = %q, want empty", got)
 			}
 		})
+	}
+}
+
+func buildStampedAgentLibrary(t *testing.T, rev string) string {
+	t.Helper()
+	cc, err := exec.LookPath("cc")
+	if err != nil {
+		t.Skip("no C compiler")
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "agent.c")
+	code := fmt.Sprintf("__attribute__((used)) static const char tag[] = %q;\nint cudaprof_test_agent;\n", "cudaprof_agent_revision="+rev)
+	if err := os.WriteFile(src, []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lib := filepath.Join(dir, "cupti_agent.so")
+	if out, err := exec.Command(cc, "-shared", "-fPIC", "-o", lib, src).CombinedOutput(); err != nil {
+		t.Fatalf("cc: %v\n%s", err, out)
+	}
+	lib, err = filepath.EvalSymlinks(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return lib
+}
+
+func TestRunCaptureRefusesMismatchedAgentPair(t *testing.T) {
+	agent6ac := buildStampedAgentLibrary(t, "6ac49d9e8")
+	agentUnstamped := buildStampedAgentLibrary(t, "")
+
+	if id := identifyExecutable(agent6ac); !id.AgentRevisionStamped || id.AgentRevision != "6ac49d9e8" {
+		t.Fatalf("identifyExecutable(agent6ac) = %+v, want AgentRevision=6ac49d9e8 stamped=true", id)
+	}
+	if id := identifyExecutable(agentUnstamped); !id.AgentRevisionStamped || id.AgentRevision != "" {
+		t.Fatalf("identifyExecutable(agentUnstamped) = %+v, want empty AgentRevision stamped=true", id)
+	}
+
+	// Mismatched pair: old cudaprof (311a19e5f) + new agent (6ac49d9e8) under
+	// --inject-mode=cuda-injection must be refused with a version check before
+	// producing an empty "no process loaded the agent" capture.
+	oldProducer := producerIdentity{Revision: "311a19e5f", Modified: true}
+	mismatchRes, err := runCapture(context.Background(), captureOptions{
+		command:    []string{"true"},
+		Inject:     agent6ac,
+		InjectMode: injectModeCUDA,
+		producer:   &oldProducer,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mismatchRes.Outcome != captureOutcomeInjection || mismatchRes.CaptureSuccess {
+		t.Fatalf("mismatched pair outcome = %q, success = %v; want %q, false", mismatchRes.Outcome, mismatchRes.CaptureSuccess, captureOutcomeInjection)
+	}
+	if !strings.Contains(mismatchRes.CaptureError, "agent revision 6ac49d9e8") || !strings.Contains(mismatchRes.CaptureError, "does not match cudaprof revision 311a19e5f") {
+		t.Fatalf("mismatched pair CaptureError = %q, want version mismatch naming both revisions", mismatchRes.CaptureError)
+	}
+	if mismatchRes.TargetPID != 0 {
+		t.Fatalf("mismatched pair spawned target pid %d; want refusal before spawn", mismatchRes.TargetPID)
+	}
+
+	// Unstamped agent (built manually without -DCUDAPROF_AGENT_REVISION) paired
+	// with a VCS-stamped cudaprof is also refused at preflight.
+	unstampedRes, err := runCapture(context.Background(), captureOptions{
+		command:    []string{"true"},
+		Inject:     agentUnstamped,
+		InjectMode: injectModeCUDA,
+		producer:   &oldProducer,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unstampedRes.Outcome != captureOutcomeInjection || !strings.Contains(unstampedRes.CaptureError, "has no build revision") {
+		t.Fatalf("unstamped agent result = %+v, want injection-failed naming missing build revision", unstampedRes)
+	}
+
+	// Matched pair (full vcs.revision vs short agent revision + -dirty suffix)
+	// passes the preflight version check.
+	matchedProducer := producerIdentity{Revision: "6ac49d9e81c9295dc3100fd349c36cccaae9952a"}
+	if err := checkAgentPair(matchedProducer, identifyExecutable(agent6ac), "6ac49d9e8-dirty"); err != nil {
+		t.Fatalf("matched pair rejected: %v", err)
 	}
 }

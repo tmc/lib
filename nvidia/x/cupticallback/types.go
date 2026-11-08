@@ -104,6 +104,16 @@ type Options struct {
 	// Userdata is an opaque value passed back to callback invocations.
 	// It must not be a Go pointer.
 	Userdata uintptr
+
+	// AllowMultiple asks CUPTI to admit other subscribers in the process
+	// alongside this one, using cuptiSubscribe_v2. It takes effect only
+	// with CUPTI 13.2 or later; see [Subscribe].
+	AllowMultiple bool
+
+	// Name identifies the subscriber to CUPTI and to other tools
+	// ("CUPTI for <Name>"). It is used only with AllowMultiple and is at
+	// most 53 bytes.
+	Name string
 }
 
 // Dispatcher routes callback events to per-domain handler functions.

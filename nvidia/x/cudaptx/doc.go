@@ -8,7 +8,9 @@
 // lowering can be checked at both levels. Module.AuditArchitecture and
 // Module.AuditVersion check the instructions a kernel uses against the .target
 // and .version the module declares; Module.ExplainLoadError names that header
-// in a module load the driver has already rejected.
+// in a module load the driver has already rejected. MergeModules splices a
+// library PTX module into a primary PTX module for whole-program compilation
+// without relocatable device code (-rdc).
 //
 // Operands are kept as unparsed text. PTX operand syntax is large and the
 // consumers in this repository attribute samples to source lines rather than

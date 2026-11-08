@@ -1,0 +1,139 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// A chunk is the part of an OpenAI streaming event servebench reads. It
+// covers both chat (delta.content) and completions (text) events.
+type chunk struct {
+	Choices []struct {
+		Text  string `json:"text"`
+		Delta struct {
+			Content          string `json:"content"`
+			ReasoningContent string `json:"reasoning_content"`
+		} `json:"delta"`
+	} `json:"choices"`
+	Usage *struct {
+		PromptTokens     int `json:"prompt_tokens"`
+		CompletionTokens int `json:"completion_tokens"`
+	} `json:"usage"`
+	Error json.RawMessage `json:"error"`
+}
+
+// text returns the generated text the chunk carries.
+func (c *chunk) text() string {
+	var b strings.Builder
+	for _, ch := range c.Choices {
+		b.WriteString(ch.Text)
+		b.WriteString(ch.Delta.Content)
+		b.WriteString(ch.Delta.ReasoningContent)
+	}
+	return b.String()
+}
+
+// do sends one streaming request and measures it. Times are measured from
+// just before the request is written. r.Error is set on any failure; the
+// timings of a failed request are not used.
+func do(ctx context.Context, client *http.Client, url string, body []byte, r *Request) {
+	r.UsageOutput, r.UsagePrompt = -1, -1
+	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
+	if err != nil {
+		r.Error = err.Error()
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+
+	start := time.Now()
+	resp, err := client.Do(req)
+	if err != nil {
+		r.Error = err.Error()
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		r.Error = fmt.Sprintf("%s: %s", resp.Status, bytes.TrimSpace(msg))
+		return
+	}
+
+	var (
+		ttft   time.Duration
+		last   time.Time
+		doneAt time.Time // zero until [DONE]
+	)
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(nil, 16<<20)
+	for sc.Scan() {
+		line := sc.Bytes()
+		data, ok := bytes.CutPrefix(line, []byte("data:"))
+		if !ok {
+			continue // blank separator, comment, event: or id: line
+		}
+		data = bytes.TrimSpace(data)
+		if string(data) == "[DONE]" {
+			doneAt = time.Now()
+			break
+		}
+		now := time.Now()
+		var c chunk
+		if err := json.Unmarshal(data, &c); err != nil {
+			r.Error = fmt.Sprintf("bad event %q: %v", truncate(data, 80), err)
+			return
+		}
+		if len(c.Error) > 0 && string(c.Error) != "null" {
+			r.Error = "server error: " + string(truncate(c.Error, 200))
+			return
+		}
+		if c.Usage != nil {
+			r.UsagePrompt = c.Usage.PromptTokens
+			r.UsageOutput = c.Usage.CompletionTokens
+		}
+		hasText := c.text() != ""
+		if ttft == 0 && hasText {
+			ttft = now.Sub(start)
+		}
+		if !hasText {
+			continue
+		}
+		if r.Chunks > 0 {
+			r.ITL = append(r.ITL, now.Sub(last).Seconds())
+		}
+		last = now
+		r.Chunks++
+	}
+	if err := sc.Err(); err != nil {
+		r.Error = "read stream: " + err.Error()
+		return
+	}
+	if doneAt.IsZero() {
+		r.Error = "stream ended without [DONE]"
+		return
+	}
+	if r.Chunks == 0 {
+		r.Error = "no generated text"
+		return
+	}
+	r.TTFT = ttft.Seconds()
+	r.E2E = doneAt.Sub(start).Seconds()
+	r.OutputTokens = r.Chunks
+	if r.UsageOutput >= 0 {
+		r.OutputTokens = r.UsageOutput
+	}
+}
+
+func truncate(b []byte, n int) []byte {
+	if len(b) > n {
+		return append(b[:n:n], "..."...)
+	}
+	return b
+}

@@ -6,32 +6,26 @@ import (
 )
 
 func TestUnsubscribeRetainsHandlerOnFailure(t *testing.T) {
-	previous := handlerSlot.Load()
-	state := &handlerState{}
-	handlerSlot.Store(state)
-	t.Cleanup(func() { handlerSlot.Store(previous) })
-	calls := 0
-	fail := errors.New("native unsubscribe")
-	s := &Subscription{unsubscribe: func() error {
-		calls++
-		if calls == 1 {
-			return fail
-		}
-		return nil
-	}}
-	if err := s.Unsubscribe(); !errors.Is(err, fail) {
-		t.Fatalf("Unsubscribe=%v", err)
+	f := newFake(t, 130400, true)
+	s, err := SubscribeFunc(func(*Event) {})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if handlerSlot.Load() != state || s.closed {
+	f.unsubErr = errFakeUnsubscribe
+	if err := s.Unsubscribe(); !errors.Is(err, errFakeUnsubscribe) {
+		t.Fatalf("Unsubscribe = %v", err)
+	}
+	if lookupHandler(s.token) == nil || s.closed {
 		t.Fatal("failed unsubscribe discarded active handler")
 	}
+	f.unsubErr = nil
 	if err := s.Unsubscribe(); err != nil {
 		t.Fatal(err)
 	}
-	if handlerSlot.Load() != nil || !s.closed {
+	if lookupHandler(s.token) != nil || !s.closed {
 		t.Fatal("successful unsubscribe retained handler")
 	}
-	if err := s.Unsubscribe(); err != nil || calls != 2 {
-		t.Fatalf("repeat=%v calls=%d", err, calls)
+	if err := s.Unsubscribe(); err != nil || f.unsubscribes != 1 {
+		t.Fatalf("repeat = %v, unsubscribes = %d", err, f.unsubscribes)
 	}
 }

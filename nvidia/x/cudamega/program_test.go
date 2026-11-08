@@ -31,7 +31,7 @@ func programOps() map[string]cudamega.Operation {
 
 func TestProgramSourceFiniteNumericalFixture(t *testing.T) {
 	g := programGraph(t, 16)
-	s, err := cudamega.ProgramSource(g, programOps(), cudamega.Grid{CTAs: 1, ThreadsPerCTA: 128}, goldenTarget)
+	s, err := cudamega.ProgramSource(g, programOps(), cudamega.Grid{CTAs: 1, ThreadsPerCTA: 128, MaxElements: 3}, goldenTarget)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestSchedulerResourceAndCloneContracts(t *testing.T) {
 func TestProgramSourceFailsClosed(t *testing.T) {
 	g := programGraph(t, 1)
 	ops := programOps()
-	grid := cudamega.Grid{CTAs: 1, ThreadsPerCTA: 128}
+	grid := cudamega.Grid{CTAs: 1, ThreadsPerCTA: 128, MaxElements: 3}
 	cluster, err := cudataskgraph.New([]cudataskgraph.Task{{ID: "x", Rank: 0, Scope: cudataskgraph.ScopeCluster}})
 	if err != nil {
 		t.Fatal(err)
@@ -90,8 +90,8 @@ func TestProgramSourceFailsClosed(t *testing.T) {
 	if _, err := cudamega.ProgramSource(g, map[string]cudamega.Operation{"add3": ops["add3"]}, grid, goldenTarget); err == nil {
 		t.Fatal("accepted incomplete operation set")
 	}
-	if _, err := cudamega.ProgramSource(g, ops, cudamega.Grid{CTAs: 1, ThreadsPerCTA: 100}, goldenTarget); err == nil {
-		t.Fatal("accepted a block that is not a whole number of warps")
+	if _, err := cudamega.ProgramSource(g, ops, cudamega.Grid{CTAs: 1, ThreadsPerCTA: 1025, MaxElements: 3}, goldenTarget); err == nil {
+		t.Fatal("accepted a block with more than 1024 threads")
 	}
 }
 
@@ -114,10 +114,17 @@ func TestCTAScopeRefusedOnBothEndsOfACrossCTAEdge(t *testing.T) {
 		"produce": {Kind: cudamega.Add, Scalar: 1},
 		"consume": {Kind: cudamega.Multiply, Scalar: 2},
 	}
-	if _, err := cudamega.ProgramSource(g, ops, cudamega.Grid{CTAs: 1, ThreadsPerCTA: 32}, goldenTarget); err != nil {
-		t.Fatalf("one CTA: a CTA-scope edge is orderable and must be accepted: %v", err)
+	local, err := cudataskgraph.New([]cudataskgraph.Task{
+		{ID: "produce", Rank: 0, Scope: cudataskgraph.ScopeCTA},
+		{ID: "consume", Deps: []string{"produce"}, Rank: 1, Scope: cudataskgraph.ScopeCTA},
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	_, err = cudamega.ProgramSource(g, ops, cudamega.Grid{CTAs: 2, ThreadsPerCTA: 32}, goldenTarget)
+	if _, err := cudamega.ProgramSource(local, ops, cudamega.Grid{CTAs: 1, ThreadsPerCTA: 32, MaxElements: 3}, goldenTarget); err != nil {
+		t.Fatalf("one CTA: a CTA-to-CTA edge must be accepted: %v", err)
+	}
+	_, err = cudamega.ProgramSource(g, ops, cudamega.Grid{CTAs: 2, ThreadsPerCTA: 32, MaxElements: 3}, goldenTarget)
 	if err == nil {
 		t.Fatal("two CTAs: accepted a CTA-scope producer whose consumer runs in another CTA")
 	}
@@ -315,12 +322,17 @@ func TestIndependentTaskHasNoSpinToBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	ops := map[string]cudamega.Operation{"solo": {Kind: cudamega.Add, Scalar: 1}}
-	src, err := cudamega.ProgramSource(g, ops, cudamega.Grid{CTAs: 2, ThreadsPerCTA: 128}, goldenTarget)
+	src, err := cudamega.ProgramSource(g, ops, cudamega.Grid{CTAs: 2, ThreadsPerCTA: 128, MaxElements: 3}, goldenTarget)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, unwanted := range []string{"spins", "spin_limit"} {
-		if strings.Contains(src, unwanted) {
+		// All workers must first finish the distinct, bounded entry wait.
+		entryEnd := strings.Index(src, "// entry protocol end")
+		if entryEnd < 0 {
+			t.Fatal("entry protocol missing")
+		}
+		if strings.Contains(src[entryEnd:], unwanted) {
 			t.Errorf("a dependency-free task emitted %q, which nothing in it can reach:\n%s", unwanted, src)
 		}
 	}

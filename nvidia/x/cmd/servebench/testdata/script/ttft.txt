@@ -1,0 +1,40 @@
+# TTFT is the time to the first chunk carrying text, not to the role-only
+# chunk a chat server sends first. The fake server sends the role chunk at
+# once, text after 200ms, then a token every 20ms.
+exec chmod +x smi
+exec servebench run -url $FAKE/s/role=1,ttft=200ms,itl=20ms -api chat -engine fake -model m -dtype bf16 -nvidia-smi $WORK/smi -n 8 -warmup 0 -concurrency 2 -prompt-len 20 -output-len 10 -o r.json
+stdout 'engine fake'
+stdout 'gpu 0 NVIDIA L4 driver 580.1'
+stdout '^c=2 ok=8/8 '
+! stdout CONTENDED
+within r.json points.0.summary.ttft.p50 0.19 0.32
+within r.json points.0.summary.ttft.p99 0.19 0.40
+within r.json points.0.summary.tpot.p50 0.018 0.05
+within r.json points.0.summary.itl.p50 0.018 0.05
+within r.json points.0.summary.itl.n 72 72
+within r.json points.0.summary.e2e.p50 0.37 0.60
+within r.json points.0.summary.output_tokens 80 80
+within r.json points.0.summary.prompt_tokens 56 56
+within r.json points.0.summary.usage_mismatch 0 0
+within r.json points.0.summary.good_frac 1 1
+within r.json points.0.prompt_words_total 160 160
+grep '"valid": true' r.json
+
+# Empty-text chunks between tokens are not tokens and not ITL samples.
+exec servebench run -url $FAKE/s/ttft=50ms,itl=10ms,empty=1 -engine fake -model m -dtype bf16 -nvidia-smi $WORK/smi -n 4 -warmup 1 -concurrency 1 -prompt-len 5 -output-len 6 -o e.json
+within e.json points.0.summary.output_tokens 24 24
+within e.json points.0.summary.itl.n 20 20
+within e.json points.0.requests.0.chunks 6 6
+within e.json points.0.summary.ttft.p50 0.045 0.15
+
+# The goodput SLO counts requests whose TTFT is within the limit.
+exec servebench run -url $FAKE/s/ttft=200ms -engine fake -model m -dtype bf16 -nvidia-smi $WORK/smi -n 4 -warmup 0 -output-len 3 -slo-ttft 100ms -o slo.json
+within slo.json points.0.summary.good_frac 0 0
+within slo.json points.0.summary.goodput 0 0
+
+-- smi --
+#!/bin/sh
+case "$*" in
+*query-gpu*) echo 'GPU-aaaa, NVIDIA L4, 580.1, 23034, 2040, 2040, 6250, 72.00, P0' ;;
+*compute-apps*) cat "$(dirname "$0")/apps" 2>/dev/null || true ;;
+esac

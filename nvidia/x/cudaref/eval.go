@@ -20,9 +20,45 @@ func Evaluate(g *cudair.Graph, inputs map[string][]float32) (map[string][]float3
 	return EvaluateSnapshot(snap, inputs)
 }
 
-// EvaluateSnapshot executes a validated immutable snapshot on the CPU.
+// EvaluateSnapshot executes a validated immutable snapshot on the CPU and
+// returns the value of each output node keyed by node name. An output node
+// listed more than once yields a single entry. Distinct output nodes that
+// share a name cannot be keyed by name, so EvaluateSnapshot reports an error
+// for them rather than return only one; use EvaluateSnapshotAll to read such
+// outputs by node ID.
 func EvaluateSnapshot(snap *cudair.Snapshot, inputs map[string][]float32) (map[string][]float32, error) {
-	values := make(map[*cudair.Node][]float32)
+	values, err := EvaluateSnapshotAll(snap, inputs)
+	if err != nil {
+		return nil, err
+	}
+	outs := snap.Outputs()
+	outputs := make(map[string][]float32, len(outs))
+	ids := make(map[string]int, len(outs))
+	for _, outNode := range outs {
+		if id, ok := ids[outNode.Name]; ok && id != outNode.ID {
+			return nil, fmt.Errorf("cudaref: output name %q is shared by nodes %d and %d", outNode.Name, id, outNode.ID)
+		}
+		ids[outNode.Name] = outNode.ID
+		outputs[outNode.Name] = values[outNode.ID]
+	}
+	return outputs, nil
+}
+
+// EvaluateSnapshotAll executes a validated immutable snapshot on the CPU and
+// returns the value of every node, keyed by node ID. Input values are copied.
+// Every node must use Float32; other data types are rejected before loading inputs.
+// Empty mean reductions produce NaN for each output cell; if there are no
+// output cells, the result is empty.
+func EvaluateSnapshotAll(snap *cudair.Snapshot, inputs map[string][]float32) (map[int][]float32, error) {
+	if snap == nil {
+		return nil, errors.New("cudaref: nil snapshot")
+	}
+	for _, n := range snap.Order() {
+		if n.Type != cudair.Float32 {
+			return nil, fmt.Errorf("cudaref: node %s: unsupported data type %s; requires float32", n.Name, n.Type)
+		}
+	}
+	values := make(map[int][]float32)
 
 	// Validate and load inputs
 	for _, inNode := range snap.Inputs() {
@@ -38,7 +74,7 @@ func EvaluateSnapshot(snap *cudair.Snapshot, inputs map[string][]float32) (map[s
 		// Defensive copy to prevent external mutation
 		cp := make([]float32, len(buf))
 		copy(cp, buf)
-		values[inNode] = cp
+		values[inNode.ID] = cp
 	}
 
 	// Sequential execution along topological order
@@ -52,31 +88,31 @@ func EvaluateSnapshot(snap *cudair.Snapshot, inputs map[string][]float32) (map[s
 			if len(n.ConstValues) > 0 {
 				cp := make([]float32, len(n.ConstValues))
 				copy(cp, n.ConstValues)
-				values[n] = cp
+				values[n.ID] = cp
 			} else {
-				values[n] = make([]float32, n.NumElements())
+				values[n.ID] = make([]float32, n.NumElements())
 			}
 
 		case cudair.KindUnary:
-			inData := values[n.Inputs[0]]
+			inData := values[n.Inputs[0].ID]
 			out, err := ElementwiseUnary(inData, n.Op)
 			if err != nil {
 				return nil, fmt.Errorf("cudaref: node %s: %w", n.Name, err)
 			}
-			values[n] = out
+			values[n.ID] = out
 
 		case cudair.KindBinary:
-			aData := values[n.Inputs[0]]
-			bData := values[n.Inputs[1]]
-			out, err := ElementwiseBinary(aData, bData, n.Op)
+			aData := values[n.Inputs[0].ID]
+			bData := values[n.Inputs[1].ID]
+			out, err := ElementwiseBinary(expandScalar(aData, n.NumElements()), expandScalar(bData, n.NumElements()), n.Op)
 			if err != nil {
 				return nil, fmt.Errorf("cudaref: node %s: %w", n.Name, err)
 			}
-			values[n] = out
+			values[n.ID] = out
 
 		case cudair.KindMatMul:
-			aData := values[n.Inputs[0]]
-			bData := values[n.Inputs[1]]
+			aData := values[n.Inputs[0].ID]
+			bData := values[n.Inputs[1].ID]
 			M := n.Inputs[0].Shape[0]
 			K := n.Inputs[0].Shape[1]
 			N := n.Inputs[1].Shape[1]
@@ -84,63 +120,59 @@ func EvaluateSnapshot(snap *cudair.Snapshot, inputs map[string][]float32) (map[s
 			if err != nil {
 				return nil, fmt.Errorf("cudaref: node %s: %w", n.Name, err)
 			}
-			values[n] = out
+			values[n.ID] = out
 
 		case cudair.KindReduce:
-			inData := values[n.Inputs[0]]
+			inData := values[n.Inputs[0].ID]
 			inShape := n.Inputs[0].Shape
 			axis := n.Axes[0]
 			out, err := evalReduce(inData, inShape, axis, n.Op)
 			if err != nil {
 				return nil, fmt.Errorf("cudaref: node %s: %w", n.Name, err)
 			}
-			values[n] = out
+			values[n.ID] = out
 
 		case cudair.KindReshape:
-			inData := values[n.Inputs[0]]
+			inData := values[n.Inputs[0].ID]
 			out := make([]float32, len(inData))
 			copy(out, inData)
-			values[n] = out
+			values[n.ID] = out
 
 		case cudair.KindTranspose:
-			inData := values[n.Inputs[0]]
+			inData := values[n.Inputs[0].ID]
 			out, err := evalTranspose(inData, n.Inputs[0].Shape, n.Perm)
 			if err != nil {
 				return nil, fmt.Errorf("cudaref: node %s: %w", n.Name, err)
 			}
-			values[n] = out
+			values[n.ID] = out
 
 		case cudair.KindSlice:
-			inData := values[n.Inputs[0]]
+			inData := values[n.Inputs[0].ID]
 			out, err := evalSlice(inData, n.Inputs[0].Shape, n.SliceStarts, n.SliceEnds, n.SliceSteps)
 			if err != nil {
 				return nil, fmt.Errorf("cudaref: node %s: %w", n.Name, err)
 			}
-			values[n] = out
+			values[n.ID] = out
 
 		case cudair.KindConcat:
 			var inDataSlice [][]float32
 			var inShapes [][]int
 			for _, inp := range n.Inputs {
-				inDataSlice = append(inDataSlice, values[inp])
+				inDataSlice = append(inDataSlice, values[inp.ID])
 				inShapes = append(inShapes, inp.Shape)
 			}
 			out, err := evalConcat(inDataSlice, inShapes, n.Axis)
 			if err != nil {
 				return nil, fmt.Errorf("cudaref: node %s: %w", n.Name, err)
 			}
-			values[n] = out
+			values[n.ID] = out
 
 		default:
 			return nil, fmt.Errorf("cudaref: unsupported op kind %v", n.Kind)
 		}
 	}
 
-	outputs := make(map[string][]float32, len(snap.Outputs()))
-	for _, outNode := range snap.Outputs() {
-		outputs[outNode.Name] = values[outNode]
-	}
-	return outputs, nil
+	return values, nil
 }
 
 func evalReduce(in []float32, inShape []int, axis int, op string) ([]float32, error) {
@@ -172,6 +204,12 @@ func evalReduce(in []float32, inShape []int, axis int, op string) ([]float32, er
 				out[i] = float32(math.Inf(-1))
 			}
 			return out, nil
+		case "mean":
+			// An empty mean has no finite arithmetic identity.
+			for i := range out {
+				out[i] = float32(math.NaN())
+			}
+			return out, nil
 		default:
 			return nil, fmt.Errorf("unsupported empty reduction op %q", op)
 		}
@@ -188,6 +226,13 @@ func evalReduce(in []float32, inShape []int, axis int, op string) ([]float32, er
 					acc += float64(in[inIdx])
 				}
 				out[outIdx] = float32(acc)
+			case "mean":
+				var acc float64
+				for r := 0; r < reduceSize; r++ {
+					inIdx := outer*(reduceSize*innerSize) + r*innerSize + inner
+					acc += float64(in[inIdx])
+				}
+				out[outIdx] = float32(acc / float64(reduceSize))
 			case "max":
 				firstIdx := outer*(reduceSize*innerSize) + inner
 				maxVal := in[firstIdx]
@@ -209,6 +254,18 @@ func evalReduce(in []float32, inShape []int, axis int, op string) ([]float32, er
 		}
 	}
 	return out, nil
+}
+
+// expandScalar applies the IR's bounded scalar broadcast contract.
+func expandScalar(values []float32, size int) []float32 {
+	if len(values) != 1 || size == 1 {
+		return values
+	}
+	out := make([]float32, size)
+	for i := range out {
+		out[i] = values[0]
+	}
+	return out
 }
 
 func evalTranspose(in []float32, inShape []int, perm []int) ([]float32, error) {

@@ -8,6 +8,11 @@ gpu at range edges (NVML, read after each edge):
 note: base: launch configuration (grid, block, dynamic shared memory) not recorded, so no op's configuration is compared
 note: target: launch configuration (grid, block, dynamic shared memory) not recorded, so no op's configuration is compared
 note: no -ops file: every kernel is its own op, so kernels that differ in name between the captures do not join
+Validity:
+  LivenessControls: 1 passed, 0 failed (zero_record_drops)
+  Overhead:         external-posthoc
+  Contention:       uncontended (host_cpu=clean)
+  ClockThrottle:    start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)
 
                            ns  base  target  delta
                        window  1000    1000     +0

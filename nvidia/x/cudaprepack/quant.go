@@ -229,29 +229,46 @@ func quantizeE2M1(v float32) byte {
 	return 15 // -6.0
 }
 
-// PackMXFP4 quantizes float32 data into OCP MXFP4 format and repacks into contiguous
-// hardware tiles conforming to sm_121a 16-byte alignment and 128-byte box width limits.
+// PackMXFP4 quantizes float32 values into 16-byte-aligned row-major MXFP4 payload
+// bytes, float16 group scales, and up to 128-byte box metadata.
 func PackMXFP4(src []float32, rows, cols int, groupSize int) (*PrepackedTensor, error) {
 	if groupSize <= 0 || groupSize%32 != 0 {
 		return nil, fmt.Errorf("cudaprepack: groupSize must be a multiple of 32, got %d", groupSize)
 	}
-	if cols%groupSize != 0 {
-		return nil, fmt.Errorf("cudaprepack: cols (%d) must be a multiple of groupSize (%d)", cols, groupSize)
+	if rows <= 0 {
+		return nil, fmt.Errorf("cudaprepack: MXFP4 rows must be positive, got %d", rows)
 	}
-	if len(src) < rows*cols {
-		return nil, fmt.Errorf("cudaprepack: source buffer too short")
+	if cols <= 0 || cols%groupSize != 0 {
+		return nil, fmt.Errorf("cudaprepack: MXFP4 cols must be a positive multiple of groupSize %d, got %d", groupSize, cols)
+	}
+	elems, ok := checkedMul(rows, cols)
+	if !ok {
+		return nil, fmt.Errorf("cudaprepack: MXFP4 element count overflows (%d x %d)", rows, cols)
+	}
+	if len(src) < elems {
+		return nil, fmt.Errorf("cudaprepack: source buffer too short (got %d, want %d)", len(src), elems)
 	}
 
 	numGroupsPerRow := cols / groupSize
-	totalGroups := rows * numGroupsPerRow
+	totalGroups := rows * numGroupsPerRow // at most elems
 
 	// 32 elements = 16 bytes payload
 	bytesPerGroup := groupSize / 2
-	rawRowBytes := numGroupsPerRow * bytesPerGroup
-	paddedRowStride := ((rawRowBytes + MinAddressAlignment - 1) / MinAddressAlignment) * MinAddressAlignment
+	paddedRowStride, ok := roundUpInt(numGroupsPerRow*bytesPerGroup, MinAddressAlignment)
+	if !ok {
+		return nil, fmt.Errorf("cudaprepack: MXFP4 row stride overflows")
+	}
+	payloadBytes, ok := checkedMul(rows, paddedRowStride)
+	if !ok {
+		return nil, fmt.Errorf("cudaprepack: MXFP4 payload extent overflows")
+	}
+	scaleBytes, ok := checkedMul(totalGroups, 2)
+	if !ok {
+		return nil, fmt.Errorf("cudaprepack: MXFP4 scale extent overflows")
+	}
 
-	payload := make([]byte, rows*paddedRowStride)
-	scales := make([]byte, totalGroups*2) // Float16 scale per group
+	payload := make([]byte, payloadBytes)
+	scales := make([]byte, scaleBytes) // Float16 scale per group
 
 	for r := 0; r < rows; r++ {
 		for g := 0; g < numGroupsPerRow; g++ {
@@ -315,18 +332,78 @@ func PackMXFP4(src []float32, rows, cols int, groupSize int) (*PrepackedTensor, 
 	}, nil
 }
 
-// DequantizeMXFP4 unpacks pre-packed MXFP4 tiles and scales into dst.
-func DequantizeMXFP4(p *PrepackedTensor, groupSize int, dst []float32) error {
-	if p.Type != TypeMXFP4 {
-		return fmt.Errorf("cudaprepack: tensor type is %s, want MXFP4", p.Type)
+type quantizedLayout struct {
+	rows, cols, stride int
+}
+
+// decoderLayout validates the row-major host layout used by these decoders.
+// Transfer box dimensions, device addresses and target architecture do not
+// change the host byte layout and are not tensor-map validation here.
+func decoderLayout(p *PrepackedTensor, types ...DataType) (quantizedLayout, error) {
+	if p == nil {
+		return quantizedLayout{}, fmt.Errorf("cudaprepack: nil quantized tensor")
 	}
-	cols := int(p.BoxDesc.GlobalDims[0])
-	rows := int(p.BoxDesc.GlobalDims[1])
-	paddedRowStride := int(p.BoxDesc.GlobalStrides[0])
+	validType := false
+	for _, dt := range types {
+		validType = validType || p.Type == dt
+	}
+	b := p.BoxDesc
+	if !validType || b.DataType != p.Type || b.Rank != 2 || b.GlobalDims[2] != 1 {
+		return quantizedLayout{}, fmt.Errorf("cudaprepack: invalid quantized tensor dimensions or type")
+	}
+	if b.Swizzle != SwizzleNone || b.Interleave != InterleaveNone || b.ElementStrides != [3]uint32{1, 1, 1} || b.GlobalStrides[1] != 0 || b.GlobalStrides[2] != 0 || len(p.Metadata) != 0 {
+		return quantizedLayout{}, fmt.Errorf("cudaprepack: unsupported quantized host layout")
+	}
+	if b.GlobalDims[0] == 0 || b.GlobalDims[1] == 0 || b.GlobalDims[0] > uint64(math.MaxInt) || b.GlobalDims[1] > uint64(math.MaxInt) || b.GlobalStrides[0] <= 0 || uint64(b.GlobalStrides[0]) > uint64(math.MaxInt) {
+		return quantizedLayout{}, fmt.Errorf("cudaprepack: quantized extent cannot be represented")
+	}
+	l := quantizedLayout{rows: int(b.GlobalDims[1]), cols: int(b.GlobalDims[0]), stride: int(b.GlobalStrides[0])}
+	if l.stride%MinAddressAlignment != 0 {
+		return quantizedLayout{}, fmt.Errorf("cudaprepack: quantized row stride is not aligned")
+	}
+	return l, nil
+}
+
+func (l quantizedLayout) checkData(p *PrepackedTensor, rowBytes, scaleBytes int) error {
+	if l.stride < rowBytes {
+		return fmt.Errorf("cudaprepack: quantized row stride is too small")
+	}
+	payloadBytes, ok := checkedMul(l.rows, l.stride)
+	if !ok {
+		return fmt.Errorf("cudaprepack: quantized payload extent overflows")
+	}
+	if len(p.Payload) < payloadBytes || len(p.Scales) < scaleBytes {
+		return fmt.Errorf("cudaprepack: quantized payload or scales are truncated")
+	}
+	return nil
+}
+
+// DequantizeMXFP4 unpacks row-major MXFP4 payload and contiguous scales into dst.
+// groupSize must match the encoding and be a positive multiple of 32. Swizzled,
+// interleaved and sparse host layouts are unsupported. Invalid input leaves dst unchanged.
+func DequantizeMXFP4(p *PrepackedTensor, groupSize int, dst []float32) error {
+	l, err := decoderLayout(p, TypeMXFP4)
+	if err != nil {
+		return err
+	}
+	cols, rows, paddedRowStride := l.cols, l.rows, l.stride
+	if groupSize <= 0 || groupSize%32 != 0 || cols%groupSize != 0 {
+		return fmt.Errorf("cudaprepack: MXFP4 columns must be divisible by a positive group size multiple of 32")
+	}
 	numGroupsPerRow := cols / groupSize
 	bytesPerGroup := groupSize / 2
-
-	if len(dst) < rows*cols {
+	elements, ok := checkedMul(rows, cols)
+	if !ok || elements > math.MaxInt/4 {
+		return fmt.Errorf("cudaprepack: MXFP4 output extent overflows")
+	}
+	scaleBytes, ok := checkedMul(rows, numGroupsPerRow, 2)
+	if !ok {
+		return fmt.Errorf("cudaprepack: MXFP4 scale extent overflows")
+	}
+	if err := l.checkData(p, cols/2, scaleBytes); err != nil {
+		return err
+	}
+	if len(dst) < elements {
 		return fmt.Errorf("cudaprepack: destination slice too short")
 	}
 
@@ -351,23 +428,23 @@ func DequantizeMXFP4(p *PrepackedTensor, groupSize int, dst []float32) error {
 	return nil
 }
 
-// RepackQ8_0 repacks standard 34-byte Q8_0 blocks (2B scale + 32B int8) into contiguous
-// 128-byte hardware tiles and an aligned scale buffer for sm_121a TMA bulk streaming.
+// RepackQ8_0 separates standard 34-byte Q8_0 blocks into row-major quantization
+// bytes and two-byte scale entries. Device alignment and tensor-map construction
+// are caller responsibilities.
 func RepackQ8_0(rawBlocks []byte, rows, cols int) (*PrepackedTensor, error) {
-	if cols%32 != 0 {
-		return nil, fmt.Errorf("cudaprepack: cols (%d) must be a multiple of 32", cols)
+	storage, err := q8Storage(rows, cols, cols)
+	if err != nil {
+		return nil, err
 	}
 	numBlocksPerRow := cols / 32
-	totalBlocks := rows * numBlocksPerRow
-	if len(rawBlocks) < totalBlocks*34 {
-		return nil, fmt.Errorf("cudaprepack: rawBlocks buffer too short (got %d, want %d)", len(rawBlocks), totalBlocks*34)
+	if len(rawBlocks) < storage.RawBytes {
+		return nil, fmt.Errorf("cudaprepack: rawBlocks buffer too short (got %d, want %d)", len(rawBlocks), storage.RawBytes)
 	}
 
-	rawRowBytes := numBlocksPerRow * 32
-	paddedRowStride := ((rawRowBytes + MinAddressAlignment - 1) / MinAddressAlignment) * MinAddressAlignment
+	paddedRowStride := storage.RowStride
 
-	payload := make([]byte, rows*paddedRowStride)
-	scales := make([]byte, totalBlocks*2)
+	payload := make([]byte, storage.PayloadBytes)
+	scales := make([]byte, storage.ScaleBytes)
 
 	for r := 0; r < rows; r++ {
 		for b := 0; b < numBlocksPerRow; b++ {
@@ -389,10 +466,7 @@ func RepackQ8_0(rawBlocks []byte, rows, cols int) (*PrepackedTensor, error) {
 		boxWidthBytes = paddedRowStride
 	}
 	box0 := uint32(boxWidthBytes) // 1 byte per element
-	box1 := uint32(32)
-	if box1 > uint32(rows) {
-		box1 = uint32(rows)
-	}
+	box1 := uint32(min(32, rows))
 
 	desc := BoxDescriptor{
 		Rank:           2,
@@ -416,16 +490,14 @@ func RepackQ8_0(rawBlocks []byte, rows, cols int) (*PrepackedTensor, error) {
 
 // UnpackQ8_0 converts pre-packed Q8_0 tiles back into standard 34-byte interleaved Q8_0 blocks.
 func UnpackQ8_0(p *PrepackedTensor) ([]byte, error) {
-	if p.Type != TypeQ8_0 {
-		return nil, fmt.Errorf("cudaprepack: tensor type is %s, want Q8_0", p.Type)
+	storage, err := DescribeQ8(p)
+	if err != nil {
+		return nil, err
 	}
-	cols := int(p.BoxDesc.GlobalDims[0])
-	rows := int(p.BoxDesc.GlobalDims[1])
-	paddedRowStride := int(p.BoxDesc.GlobalStrides[0])
+	cols, rows, paddedRowStride := storage.Cols, storage.Rows, storage.RowStride
 	numBlocksPerRow := cols / 32
-	totalBlocks := rows * numBlocksPerRow
 
-	out := make([]byte, totalBlocks*34)
+	out := make([]byte, storage.RawBytes)
 	for r := 0; r < rows; r++ {
 		for b := 0; b < numBlocksPerRow; b++ {
 			blkIdx := r*numBlocksPerRow + b
@@ -443,23 +515,39 @@ func UnpackQ8_0(p *PrepackedTensor) ([]byte, error) {
 	return out, nil
 }
 
-// RepackIQ2_XXS repacks standard 66-byte IQ2_XXS super-blocks (2B scale + 64B grid payload)
-// into contiguous 128-byte hardware tiles for sm_121a TMA bulk streaming.
+// RepackIQ2_XXS separates 66-byte IQ2_XXS super-blocks into 16-byte-aligned
+// row-major 64-byte payload rows, 2-byte scales, and up to 128-byte box metadata.
 func RepackIQ2_XXS(rawBlocks []byte, rows, cols int) (*PrepackedTensor, error) {
-	if cols%256 != 0 {
-		return nil, fmt.Errorf("cudaprepack: cols (%d) must be a multiple of 256 for IQ2_XXS", cols)
+	if rows <= 0 {
+		return nil, fmt.Errorf("cudaprepack: IQ2_XXS rows must be positive, got %d", rows)
+	}
+	if cols <= 0 || cols%256 != 0 {
+		return nil, fmt.Errorf("cudaprepack: IQ2_XXS cols must be a positive multiple of 256, got %d", cols)
 	}
 	numBlocksPerRow := cols / 256
-	totalBlocks := rows * numBlocksPerRow
-	if len(rawBlocks) < totalBlocks*66 {
-		return nil, fmt.Errorf("cudaprepack: rawBlocks too short (got %d, want %d)", len(rawBlocks), totalBlocks*66)
+	totalBlocks, ok := checkedMul(rows, numBlocksPerRow)
+	if !ok {
+		return nil, fmt.Errorf("cudaprepack: IQ2_XXS block count overflows")
+	}
+	rawBytes, ok := checkedMul(totalBlocks, 66)
+	if !ok {
+		return nil, fmt.Errorf("cudaprepack: IQ2_XXS source extent overflows")
+	}
+	if len(rawBlocks) < rawBytes {
+		return nil, fmt.Errorf("cudaprepack: rawBlocks too short (got %d, want %d)", len(rawBlocks), rawBytes)
 	}
 
-	rawRowBytes := numBlocksPerRow * 64
-	paddedRowStride := ((rawRowBytes + MinAddressAlignment - 1) / MinAddressAlignment) * MinAddressAlignment
+	paddedRowStride, ok := roundUpInt(numBlocksPerRow*64, MinAddressAlignment)
+	if !ok {
+		return nil, fmt.Errorf("cudaprepack: IQ2_XXS row stride overflows")
+	}
+	payloadBytes, ok := checkedMul(rows, paddedRowStride)
+	if !ok {
+		return nil, fmt.Errorf("cudaprepack: IQ2_XXS payload extent overflows")
+	}
 
-	payload := make([]byte, rows*paddedRowStride)
-	scales := make([]byte, totalBlocks*2)
+	payload := make([]byte, payloadBytes)
+	scales := make([]byte, totalBlocks*2) // at most rawBytes
 
 	for r := 0; r < rows; r++ {
 		for b := 0; b < numBlocksPerRow; b++ {
@@ -506,18 +594,31 @@ func RepackIQ2_XXS(rawBlocks []byte, rows, cols int) (*PrepackedTensor, error) {
 	}, nil
 }
 
-// UnpackIQ2_XXS unpacks pre-packed IQ2_XXS back to standard 66-byte blocks.
+// UnpackIQ2_XXS unpacks row-major IQ2_XXS payload and contiguous scales back to
+// standard 66-byte blocks. Swizzled, interleaved and sparse host layouts are unsupported.
 func UnpackIQ2_XXS(p *PrepackedTensor) ([]byte, error) {
-	if p.Type != TypeIQ2_XXS {
-		return nil, fmt.Errorf("cudaprepack: tensor type is %s, want IQ2_XXS", p.Type)
+	l, err := decoderLayout(p, TypeIQ2_XXS)
+	if err != nil {
+		return nil, err
 	}
-	cols := int(p.BoxDesc.GlobalDims[0])
-	rows := int(p.BoxDesc.GlobalDims[1])
-	paddedRowStride := int(p.BoxDesc.GlobalStrides[0])
+	cols, rows, paddedRowStride := l.cols, l.rows, l.stride
+	if cols%256 != 0 {
+		return nil, fmt.Errorf("cudaprepack: IQ2_XXS columns must be divisible by 256")
+	}
 	numBlocksPerRow := cols / 256
-	totalBlocks := rows * numBlocksPerRow
-
-	out := make([]byte, totalBlocks*66)
+	totalBlocks, ok := checkedMul(rows, numBlocksPerRow)
+	if !ok {
+		return nil, fmt.Errorf("cudaprepack: IQ2_XXS block count overflows")
+	}
+	rawBytes, ok := checkedMul(totalBlocks, 66)
+	if !ok {
+		return nil, fmt.Errorf("cudaprepack: IQ2_XXS output extent overflows")
+	}
+	// The scale extent is smaller than the checked 66-byte block extent.
+	if err := l.checkData(p, cols/4, totalBlocks*2); err != nil {
+		return nil, err
+	}
+	out := make([]byte, rawBytes)
 	for r := 0; r < rows; r++ {
 		for b := 0; b < numBlocksPerRow; b++ {
 			blkIdx := r*numBlocksPerRow + b
@@ -535,18 +636,34 @@ func UnpackIQ2_XXS(p *PrepackedTensor) ([]byte, error) {
 	return out, nil
 }
 
-// QuantizeFP8 converts float32 matrix into FP8 E4M3 or E5M2 and formats into contiguous TMA tiles.
+// QuantizeFP8 converts a float32 matrix into 16-byte-aligned row-major FP8 E4M3 or E5M2 payload bytes with up to 128-byte box metadata.
 func QuantizeFP8(src []float32, rows, cols int, dt DataType) (*PrepackedTensor, error) {
 	if dt != TypeFP8_E4M3 && dt != TypeFP8_E5M2 {
 		return nil, fmt.Errorf("cudaprepack: unsupported FP8 type %s", dt)
 	}
-	if len(src) < rows*cols {
-		return nil, fmt.Errorf("cudaprepack: source buffer too short")
+	if rows <= 0 {
+		return nil, fmt.Errorf("cudaprepack: FP8 rows must be positive, got %d", rows)
+	}
+	if cols <= 0 {
+		return nil, fmt.Errorf("cudaprepack: FP8 cols must be positive, got %d", cols)
+	}
+	elems, ok := checkedMul(rows, cols)
+	if !ok {
+		return nil, fmt.Errorf("cudaprepack: FP8 element count overflows (%d x %d)", rows, cols)
+	}
+	if len(src) < elems {
+		return nil, fmt.Errorf("cudaprepack: source buffer too short (got %d, want %d)", len(src), elems)
 	}
 
-	rawRowBytes := cols // 1 byte per element
-	paddedRowStride := ((rawRowBytes + MinAddressAlignment - 1) / MinAddressAlignment) * MinAddressAlignment
-	payload := make([]byte, rows*paddedRowStride)
+	paddedRowStride, ok := roundUpInt(cols, MinAddressAlignment) // 1 byte per element
+	if !ok {
+		return nil, fmt.Errorf("cudaprepack: FP8 row stride overflows")
+	}
+	payloadBytes, ok := checkedMul(rows, paddedRowStride)
+	if !ok {
+		return nil, fmt.Errorf("cudaprepack: FP8 payload extent overflows")
+	}
+	payload := make([]byte, payloadBytes)
 
 	for r := 0; r < rows; r++ {
 		dstOffset := r * paddedRowStride
@@ -589,16 +706,22 @@ func QuantizeFP8(src []float32, rows, cols int, dt DataType) (*PrepackedTensor, 
 	}, nil
 }
 
-// DequantizeFP8 converts prepacked FP8 matrix back to float32.
+// DequantizeFP8 converts a row-major FP8 matrix back to float32. Swizzled,
+// interleaved and sparse host layouts are unsupported. Invalid input leaves dst unchanged.
 func DequantizeFP8(p *PrepackedTensor, dst []float32) error {
-	if p.Type != TypeFP8_E4M3 && p.Type != TypeFP8_E5M2 {
-		return fmt.Errorf("cudaprepack: tensor type is %s, want FP8", p.Type)
+	l, err := decoderLayout(p, TypeFP8_E4M3, TypeFP8_E5M2)
+	if err != nil {
+		return err
 	}
-	cols := int(p.BoxDesc.GlobalDims[0])
-	rows := int(p.BoxDesc.GlobalDims[1])
-	paddedRowStride := int(p.BoxDesc.GlobalStrides[0])
-
-	if len(dst) < rows*cols {
+	cols, rows, paddedRowStride := l.cols, l.rows, l.stride
+	elements, ok := checkedMul(rows, cols)
+	if !ok || elements > math.MaxInt/4 {
+		return fmt.Errorf("cudaprepack: FP8 output extent overflows")
+	}
+	if err := l.checkData(p, cols, 0); err != nil {
+		return err
+	}
+	if len(dst) < elements {
 		return fmt.Errorf("cudaprepack: destination slice too short")
 	}
 

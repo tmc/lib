@@ -15,7 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
+	"time"
 
 	"github.com/tmc/lib/ebpfhost"
 	"github.com/tmc/lib/nvidia/x/cudaprobe"
@@ -25,6 +25,9 @@ import (
 // must be the target's mapped image, not an unrelated host library. Layer is
 // either runtime or driver; combining layers would double count nested APIs.
 type Config struct {
+	// Interposition declares exact selected symbols; omitted symbols remain unknown.
+	// Declarations are caller-reported and do not establish verified coactivity.
+	Interposition                      []InterpositionDeclaration
 	Backend                            string
 	PID                                int
 	Library, Version, Layer, TraceRoot string
@@ -32,46 +35,58 @@ type Config struct {
 	Scheduler                          bool
 	UserStack                          bool
 	MaxPending                         int
+	ThreadRescanInterval               time.Duration
+	MaxThreadRescans                   int
 }
 
 // Collector owns probe lifetime and bounded host-call correlation. It exposes
 // raw scheduler events without claiming an exact request/goroutine join.
 type Collector struct {
-	execKnown   bool
-	delivered   atomic.Uint64
-	execID      uint64
-	cleanupErr  error
-	done        chan struct{}
-	stopOnce    sync.Once
-	stateMu     sync.Mutex
-	terminalErr error
-	closeMu     sync.Mutex
-	held        *os.File
-	group       *bpfprobe.Group
-	events      chan transportEvent
-	cancel      context.CancelFunc
-	wait        sync.WaitGroup
-	tagNames    map[uint64]string
-	trace       *ebpfhost.Collector
-	calls       *Correlator
-	process     cudaprobe.Process
-	pid         int
-	manifest    Manifest
+	rescanner      *threadRescanner
+	rescanCancel   context.CancelFunc
+	rescanWait     sync.WaitGroup
+	rescanInterval time.Duration
+	execKnown      bool
+	delivered      atomic.Uint64
+	execID         uint64
+	cleanupErr     error
+	done           chan struct{}
+	stopOnce       sync.Once
+	stateMu        sync.Mutex
+	terminalErr    error
+	closeMu        sync.Mutex
+	held           *os.File
+	group          *bpfprobe.Group
+	events         chan transportEvent
+	cancel         context.CancelFunc
+	wait           sync.WaitGroup
+	tagNames       map[uint64]string
+	trace          *ebpfhost.Collector
+	calls          *Correlator
+	process        cudaprobe.Process
+	pid            int
+	manifest       Manifest
 }
 
 // Result preserves raw transport even when a line cannot be decoded. Scheduler
 // is an observed host scheduling line, not GPU evidence.
 type Result struct {
-	Call      *CallInterval
-	Native    *bpfprobe.Event
-	Raw       string
-	Capture   *cudaprobe.Capture
-	Scheduler bool
+	Call          *CallInterval
+	Native        *bpfprobe.Event
+	Raw           string
+	Capture       *cudaprobe.Capture
+	Scheduler     bool
+	ThreadRescan  *ThreadRescan
+	PairingStatus string
 }
 
 // Open resolves and attaches entry/return probes. Permission, missing symbols,
 // unsupported signatures and tracefs failures return errors without fallback.
 func Open(cfg Config) (*Collector, error) {
+	declarations, err := validateInterposition(cfg)
+	if err != nil {
+		return nil, err
+	}
 	if runtime.GOOS != "linux" || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") {
 		return nil, fmt.Errorf("cudatracehost: linux/amd64 or linux/arm64 required")
 	}
@@ -123,8 +138,7 @@ func Open(cfg Config) (*Collector, error) {
 	if err != nil {
 		return nil, err
 	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || stat.Ino != mappedInode || !sameDevice(uint64(stat.Dev), mappedDev) {
+	if !sameMappedFile(info, mappedInode, mappedDev) {
 		return nil, fmt.Errorf("cudatracehost: mapped library inode changed")
 	}
 	imageELF, err := elf.NewFile(held)
@@ -161,7 +175,7 @@ func Open(cfg Config) (*Collector, error) {
 		tagNames[uint64(2*i)] = fmt.Sprintf("cuda%d_in", i)
 		tagNames[uint64(2*i+1)] = fmt.Sprintf("cuda%d_out", i)
 		name := fmt.Sprintf("cuda%d", i)
-		id := cudaprobe.Identity{Process: cudaprobe.Process{PID: uint32(cfg.PID), Generation: generation}, Provenance: "linux_tracefs_uprobe", Library: cfg.Library, BuildID: image.BuildID, Version: cfg.Version, Symbol: symbol, ABI: captureABI()}
+		id := probeIdentity(cfg, generation, symbol, image.BuildID, declarations[symbol])
 		targets = append(targets, Target{Name: name, Identity: id, Arguments: n})
 		var fetch []string
 		regs, stackOffset := captureRegisters()
@@ -188,29 +202,30 @@ func Open(cfg Config) (*Collector, error) {
 	if backend != "tracefs" && backend != "bpf" {
 		return nil, fmt.Errorf("cudatracehost: unsupported backend %s", backend)
 	}
+	if err := validateRescan(cfg, backend); err != nil {
+		return nil, err
+	}
 	var trace *ebpfhost.Collector
 	var group *bpfprobe.Group
+	coverage := SnapshotCoverage{Status: "unavailable", FutureThreads: "unobserved", BlindInterval: "backend_snapshot_unverified"}
+	var discoveryStart time.Time
 	if backend == "tracefs" {
 		trace, err = ebpfhost.Open(ebpfhost.Config{PID: cfg.PID, TraceRoot: cfg.TraceRoot, Probes: probes, Scheduler: cfg.Scheduler, Lifecycle: true})
 	} else {
-		tids, readErr := os.ReadDir(fmt.Sprintf("/proc/%d/task", cfg.PID))
-		if readErr != nil {
-			return nil, readErr
-		}
-		if len(tids)*len(probes) > 256 {
-			return nil, fmt.Errorf("cudatracehost: attachment snapshot exceeds 256 probes")
+		coverage, discoveryStart, err = discoverCoverage(cfg.PID, len(probes))
+		if err != nil {
+			return nil, err
 		}
 		var configs []bpfprobe.Config
-		for _, tid := range tids {
-			id, e := strconv.Atoi(tid.Name())
-			if e != nil {
-				return nil, e
-			}
+		coverage.AttachmentStartNanos = time.Since(discoveryStart).Nanoseconds()
+		for _, tid := range coverage.Threads {
+			id := int(tid.TID)
 			for i, p := range probes {
 				configs = append(configs, bpfprobe.Config{Path: p.Path, Offset: p.Offset, PID: id, Tag: uint64(i), Return: p.Return, Capacity: 65536, OutputPointer: outputPointer(targets[i/2].Identity.Symbol), UserStack: cfg.UserStack, CorrelationTag: uint64(i/2 + 1), TGID: uint32(cfg.PID)})
 			}
 		}
 		group, err = bpfprobe.AttachGroup(configs)
+		coverage.AttachmentEndNanos = time.Since(discoveryStart).Nanoseconds()
 		if err == nil {
 			trace, err = ebpfhost.Open(ebpfhost.Config{PID: cfg.PID, TraceRoot: cfg.TraceRoot, Scheduler: cfg.Scheduler, Lifecycle: true})
 			if err != nil {
@@ -228,6 +243,15 @@ func Open(cfg Config) (*Collector, error) {
 		if group != nil {
 			group.Close()
 		}
+	}
+
+	if backend == "bpf" {
+		if err := verifyThreads(coverage.Threads, func(tid int) (uint64, error) { return taskGeneration(cfg.PID, tid) }); err != nil {
+			cleanup()
+			return nil, err
+		}
+		coverage.VerificationEndNanos = time.Since(discoveryStart).Nanoseconds()
+		coverage.Status = "generation_verified_attachment_snapshot"
 	}
 
 	after, err := ebpfhost.ProcessStartTime(cfg.PID)
@@ -253,7 +277,10 @@ func Open(cfg Config) (*Collector, error) {
 			calls.targets[k] = t
 		}
 	}
-	m := Manifest{Backend: backend, Clock: "linux_monotonic", Epoch: strings.TrimSpace(string(boot)), Process: cudaprobe.Process{PID: uint32(cfg.PID), Generation: generation}, Images: images, Complete: false, LossStatus: "unknown", ThreadScope: "attachment_snapshot", LibraryVersionStatus: "caller_reported"}
+	m := Manifest{ThreadCoverage: coverage, Backend: backend, Clock: "linux_monotonic", Epoch: strings.TrimSpace(string(boot)), Process: cudaprobe.Process{PID: uint32(cfg.PID), Generation: generation}, Images: images, Complete: false, LossStatus: "unknown", ThreadScope: "attachment_snapshot", LibraryVersionStatus: "caller_reported"}
+	for _, target := range targets {
+		m.Interposition = append(m.Interposition, calls.targets[target.Name].Identity)
+	}
 	if backend == "bpf" {
 		m.ThreadScope = "attachment_snapshot_new_threads_unknown"
 		m.KernelBTFHash = group.KernelBTFHash
@@ -262,6 +289,37 @@ func Open(cfg Config) (*Collector, error) {
 		m.TaskExecSize = group.TaskExecSize
 	}
 	c := &Collector{done: make(chan struct{}), held: held, trace: trace, group: group, calls: calls, process: m.Process, pid: cfg.PID, manifest: m, tagNames: tagNames}
+	if cfg.ThreadRescanInterval > 0 {
+		initial := make(map[uint32]uint64)
+		known := make(map[uint32]uint64)
+		for _, t := range coverage.Threads {
+			initial[t.TID] = t.Generation
+			known[t.TID] = t.Generation
+		}
+		c.rescanInterval = cfg.ThreadRescanInterval
+		c.rescanner = &threadRescanner{initial: initial, known: known, limit: cfg.MaxThreadRescans, probes: len(probes), now: func() int64 { return time.Since(discoveryStart).Nanoseconds() }, generation: func(tid int) (uint64, error) { return taskGeneration(cfg.PID, tid) }, process: func() error {
+			g, e := ebpfhost.ProcessStartTime(cfg.PID)
+			if e != nil {
+				return e
+			}
+			if g != generation {
+				return fmt.Errorf("cudatracehost: process lifetime changed during rescan")
+			}
+			return nil
+		}, discover: func() ([]ThreadSnapshot, error) {
+			v, _, e := discoverCoverage(cfg.PID, len(probes))
+			return v.Threads, e
+		}, attach: func(threads []ThreadSnapshot, verify func() error) error {
+			var configs []bpfprobe.Config
+			for _, t := range threads {
+				for i, p := range probes {
+					configs = append(configs, bpfprobe.Config{Path: p.Path, Offset: p.Offset, PID: int(t.TID), Tag: uint64(i), Return: p.Return, Capacity: 65536, OutputPointer: outputPointer(targets[i/2].Identity.Symbol), UserStack: cfg.UserStack, CorrelationTag: uint64(i/2 + 1), TGID: uint32(cfg.PID)})
+				}
+			}
+			return group.Add(configs, verify)
+		}}
+		c.manifest.ThreadScope = "bounded_rescan_blind_intervals_unknown"
+	}
 	if group != nil {
 		c.startReaders()
 	}
@@ -352,6 +410,7 @@ func (c *Collector) Close() error {
 	c.closeMu.Lock()
 	defer c.closeMu.Unlock()
 	c.markTerminal(os.ErrClosed)
+	c.stopRescans()
 	if c.cancel != nil {
 		c.cancel()
 	}
@@ -380,6 +439,12 @@ func (c *Collector) Close() error {
 // Manifest records attachment provenance and explicit coverage limits. Epoch
 // is the kernel boot ID for the monotonic clock, not a sensor clock mapping.
 type Manifest struct {
+	// Interposition binds caller declarations to actual attachment target identities.
+	Interposition                                 []cudaprobe.Identity
+	ThreadCoverage                                SnapshotCoverage
+	ThreadRescans                                 []ThreadRescan
+	ThreadRescanInterval                          time.Duration
+	MaxThreadRescans                              int
 	TaskExecOffset, TaskExecSize                  uint32
 	KernelBTFHash                                 string
 	TaskStartOffset                               uint32
@@ -393,20 +458,31 @@ type Manifest struct {
 // Manifest returns a copy of immutable attachment provenance.
 func (c *Collector) Manifest() Manifest {
 	m := c.manifest
+	m.Interposition = append([]cudaprobe.Identity(nil), m.Interposition...)
+	if c.rescanner != nil {
+		m.ThreadRescans = c.rescanner.snapshot()
+		m.ThreadRescanInterval = c.rescanInterval
+		m.MaxThreadRescans = c.rescanner.limit
+	}
 	m.Images = append([]ebpfhost.Image(nil), m.Images...)
+	m.ThreadCoverage.Threads = append([]ThreadSnapshot(nil), m.ThreadCoverage.Threads...)
 	return m
 }
 
 type transportEvent struct {
-	native *bpfprobe.Event
-	raw    string
-	err    error
+	coverage *ThreadRescan
+	native   *bpfprobe.Event
+	raw      string
+	err      error
 }
 
 func (c *Collector) startReaders() {
 	ctx, cancel := context.WithCancel(context.Background())
 	c.cancel = cancel
 	c.events = make(chan transportEvent, 256)
+	if c.rescanner != nil {
+		c.startRescans(ctx, c.rescanInterval)
+	}
 	send := func(e transportEvent) bool {
 		select {
 		case c.events <- e:
@@ -459,6 +535,9 @@ func (c *Collector) nextBPF(ctx context.Context) (Result, error) {
 			c.calls.Gap()
 			return Result{Raw: e.raw}, fmt.Errorf("cudatracehost: process lifetime changed during BPF read")
 		}
+		if e.coverage != nil {
+			return Result{ThreadRescan: e.coverage}, e.err
+		}
 		if e.err != nil {
 			c.calls.Gap()
 			return Result{}, e.err
@@ -489,6 +568,12 @@ func (c *Collector) nextBPF(ctx context.Context) (Result, error) {
 			return r, err
 		}
 		tid := uint32(e.native.PIDTGID)
+		if c.rescanner != nil {
+			if _, ok := c.rescanner.initial[tid]; !ok {
+				r.PairingStatus = "withheld_dynamic_thread_coverage"
+				return r, nil
+			}
+		}
 		name, ok := c.tagNames[e.native.Tag]
 		if !ok {
 			c.calls.Gap()
@@ -559,6 +644,10 @@ func (c *Collector) closedError() error {
 	return os.ErrClosed
 }
 
+func sameMappedIdentity(ino, dev, mappedInode uint64, mappedDev string) bool {
+	return ino == mappedInode && sameDevice(dev, mappedDev)
+}
+
 func sameDevice(dev uint64, text string) bool {
 	a, b, ok := strings.Cut(text, ":")
 	if !ok {
@@ -585,6 +674,7 @@ type StopStats struct {
 }
 
 func (c *Collector) StopAndStats() (StopStats, error) {
+	c.stopRescans()
 	s := StopStats{Delivered: c.delivered.Load(), RingStatus: "unavailable"}
 	if c.group == nil {
 		return s, nil
@@ -651,4 +741,42 @@ func validateImageABI(class elf.Class, data elf.Data, machine elf.Machine, arch 
 		return fmt.Errorf("cudatracehost: ELF architecture does not match %s capture ABI", arch)
 	}
 	return nil
+}
+
+// InterpositionDeclaration reports the caller's interposition status for Symbol.
+// Symbol must be one of Config.Symbols. Evidence is bounded by Interposition.Validate.
+type InterpositionDeclaration struct {
+	Symbol        string
+	Interposition cudaprobe.Interposition
+}
+
+func validateInterposition(cfg Config) (map[string]cudaprobe.Interposition, error) {
+	if len(cfg.Interposition) > 128 {
+		return nil, fmt.Errorf("cudatracehost: too many interposition declarations")
+	}
+	selected := make(map[string]bool, len(cfg.Symbols))
+	for _, symbol := range cfg.Symbols {
+		selected[symbol] = true
+	}
+	declarations := make(map[string]cudaprobe.Interposition, len(cfg.Interposition))
+	for _, d := range cfg.Interposition {
+		if len(d.Symbol) == 0 || len(d.Symbol) > 256 || !selected[d.Symbol] {
+			return nil, fmt.Errorf("cudatracehost: interposition symbol is not selected")
+		}
+		if _, ok := declarations[d.Symbol]; ok {
+			return nil, fmt.Errorf("cudatracehost: duplicate interposition declaration")
+		}
+		if err := d.Interposition.Validate(); err != nil {
+			return nil, err
+		}
+		declarations[d.Symbol] = d.Interposition
+	}
+	return declarations, nil
+}
+
+func probeIdentity(cfg Config, generation uint64, symbol, buildID string, declaration cudaprobe.Interposition) cudaprobe.Identity {
+	if declaration.Status == "" {
+		declaration.Status = "unknown"
+	}
+	return cudaprobe.Identity{Process: cudaprobe.Process{PID: uint32(cfg.PID), Generation: generation}, Provenance: "linux_tracefs_uprobe", Library: cfg.Library, BuildID: buildID, Version: cfg.Version, Symbol: symbol, ABI: captureABI(), Interposition: declaration}
 }

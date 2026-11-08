@@ -1,9 +1,45 @@
-// Package cudamega provides persistent grid execution, cooperative SM task queues,
-// and mega-kernel runtime dispatching.
+// Package cudamega schedules finite task graphs and generates CUDA workers.
 //
-// Instead of dispatching hundreds of short-lived individual CUDA kernels from the host CPU,
-// cudamega launches a single persistent grid of thread blocks that stay resident on GPU SMs,
-// popping dynamic work items from a ring buffer queue in device memory with atomic synchronization.
+// [NewProgram] binds operations to a validated graph, a target, and the
+// caller's measured worker residency. [ProgramSource] emits a persistent
+// worker and an ordinary-launch reference for the same tasks. Callers retain
+// the worker's buffers until stream completion.
+//
+// [PartitionedProgram] is a synthetic scheduling exercise: its regression loss
+// and hash-feature tokens test persistent queue and barrier plumbing across
+// Train, Serve and Sim SM partitions, not a real language model.
+// [PartitionedProgram.TracedKernelSource], [PartitionedProgram.IKETDAG] and
+// [LaunchPartitionedProgramIKET] instrument and verify phase spans and step
+// markers with In-Kernel Event Tracing (IKET) and region dependency graphs.
+// [GINCollectiveSpec] and [PartitionedProgram.GINKernelSource] add in-kernel
+// NCCL 2.31 GPU-Initiated Networking (GIN) RMA synchronization phases to the
+// traced worker, with one of two backends selected by
+// [GINCollectiveSpec.Backend]:
+//
+//   - [BackendLoopback], the default, calls single-GPU test doubles that
+//     store and count signals in local windows. [LaunchPartitionedProgramGIN]
+//     compiles it with NVRTC and runs it on one GPU.
+//   - [BackendNCCLGin] calls ncclGin_C_init, ncclGinPut (with a signal to
+//     the peer rank's window), ncclGinReadSignal, ncclGinWaitSignal and
+//     ncclGinFlush. [LaunchPartitionedProgramNCCLGin] links it with
+//     libnccl_device.ltoir through [nccldev.Toolchain.CompileAndLink] and
+//     launches it with a real device communicator ([GINResources]); it
+//     refuses, with an error wrapping
+//     [github.com/tmc/lib/nvidia/x/cudaerrors.ErrUnsupported], a
+//     communicator without an active GIN backend, and never falls back to
+//     the loopback test double.
+//
+// The GIN phases are
+// compiled/linked; loopback-emulated; never executed over a network:
+// no machine this package has been tested on has a GIN backend.
+// The BackendNCCLGin tests are gated: NCCLDEV_LINK_TEST=1 links the worker
+// (NCCLDEV_LINK_ARCHS selects architectures), and NCCLDEV_NATIVE_TEST=1 under
+// an inherited GPU lock runs it across two ranks with data checks and a
+// no-put control when the communicator has GIN, and otherwise checks the
+// refusal and skips; NCCLDEV_REQUIRE_GIN=1 turns that skip into a failure.
+//
+// [RecommendRoleSplitIKET] and [AutotunePartitionedRoleSplitIKET] rebalance SM
+// partitions across roles from captured IKET traces against [RoleSplitTarget].
 //
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia. Its API may change or be removed in patch releases.

@@ -1,0 +1,83 @@
+// Command servebench drives an OpenAI-compatible inference server with a
+// fixed, seeded workload and records per-request latency, so that two
+// engines can be compared on identical hardware, model and traffic.
+//
+// Usage:
+//
+//	servebench run -url URL -engine NAME -model ID [flags]
+//	servebench compare [-allow-contended] A.json[,A2.json...] B.json[,B2.json...]
+//	servebench summary R.json
+//
+// Run sends streaming requests to URL/v1/chat/completions (or
+// URL/v1/completions with -api completions) at each concurrency level in
+// -concurrency, or at a Poisson request rate with -rate. Prompts are built
+// from a seeded word list (-prompt-len, -output-len take "N",
+// "uniform:LO:HI" or "normal:MEAN:SD") or read from a JSON Lines file
+// (-dataset, one {"prompt": ..., "max_tokens": N} per line).
+//
+// Each load point sends its own synthetic prompts, drawn from -seed,
+// -repeat and the point's index, so that an engine's prefix cache cannot
+// serve one point from another; the -warmup prompts sent before a point
+// are drawn apart from its measured prompts. Give each repeat of an ABBA
+// run its own -repeat (1, 2, ...) and the same value to the two engines'
+// arms of that repeat. With -dataset every point sends the same file: the
+// first -warmup prompts warm the server and the rest are measured.
+//
+// The same flags always produce byte-identical request bodies. The
+// workload hash is the SHA-256 of the bodies at repeat 0, so it names the
+// workload definition and is shared by all repeats; each point's record
+// also holds the SHA-256 of the bodies it measured (prompt_set_sha256).
+//
+// Around each point, run reads the server's Prometheus /metrics and
+// records the prefix-cache hit rate from counter deltas: vLLM's
+// vllm:prefix_cache_hits_total over vllm:prefix_cache_queries_total, or
+// SGLang's sglang:cached_tokens_total over sglang:prompt_tokens_total
+// (SGLang needs --enable-metrics). SGLang's sglang:cache_hit_rate gauge,
+// which covers recent requests rather than the point, is used only when
+// no counters are exposed, and is recorded as approximate. A point whose
+// hit rate exceeds 1% is invalid unless -allow-prefix-hits is given.
+// A vLLM or SGLang server, known by its -engine name, the owned_by field
+// of GET /v1/models, or a vllm: or sglang: metric family, must expose
+// these metrics: without them the point is invalid unless
+// -allow-missing-prefix-metrics is given. For other engines missing
+// metrics are recorded as unavailable.
+//
+// For each request run records the time to first token (first chunk that
+// carries generated text, not the role-only chunk), the gaps between
+// text-bearing chunks (inter-token latency), the time per output token
+// after the first, the end-to-end latency, and the output token count from
+// the stream, cross-checked against the usage block when the server
+// returns one. Per load point it reports request and token throughput and
+// goodput: requests per second that met the -slo-ttft and -slo-tpot limits.
+// Percentiles are linearly interpolated (p50, p90, p99).
+//
+// The record stamps the engine (-engine, -engine-version, -engine-commit,
+// plus whatever GET /version and /v1/models report), the model
+// (-model, -model-revision, -dtype), the GPU (nvidia-smi name, UUID, driver,
+// clocks), the loaded CUDA shared library versions (libcublasLt.so,
+// libnvrtc.so, libcuda.so, libcudart.so from /proc/<engine-pid>/maps or the
+// dynamic linker), and the compute processes on that GPU, sampled before and
+// after each load point (and periodically during the run with -sample-every).
+// Between-point nvidia-smi checks are paired with a zero-perturbation /proc
+// contention timeline (-timeline-every, -proc-root) that scans /proc/*/fd for
+// mid-run foreign /dev/nvidia* bursts, records the engine's mapped CUDA shared
+// libraries from /proc/<pid>/maps, and on unified-memory GPUs (-unified-memory
+// or Grace Blackwell GB10) flags non-engine host-CPU contention from
+// /proc/*/stat and /proc/loadavg. A process on the measured GPU that is not the
+// engine (-engine-pid and its descendants), or on a unified-memory GPU (such as
+// NVIDIA GB10) a non-engine host CPU process at or above 50% CPU, marks the
+// record contended.
+//
+// A load point with any failed request, any short output under
+// -ignore-eos, a prefix-cache hit rate above 1%, missing prefix-cache
+// metrics from vLLM or SGLang, or no requests is invalid: its summary is
+// withheld and compare refuses it. Compare also refuses two records whose
+// workload hash, model, dtype, GPU name or driver differ, and contended records unless -allow-contended is given,
+// in which case the table is labelled CONTENDED. Several comma-separated
+// records per side (repeats of one engine, such as the A and A' arms of an
+// ABBA run) are pooled. The sides must pair: at each point, the prompt-set
+// hashes of one side's records must be those of the other's, counted with
+// multiplicity, as when both sides hold one record of each -repeat.
+// Compare refuses records without prompt-set hashes, which predate
+// per-point prompt sets.
+package main

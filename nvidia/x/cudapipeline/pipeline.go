@@ -2,6 +2,7 @@ package cudapipeline
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -60,37 +61,34 @@ func (t *BarrierTracker) ValidateKernel(k *cudaptx.Kernel) ([]ValidationError, e
 	t.Reset()
 	var violations []ValidationError
 
-	// Control-flow audit: unstructured branches, loops, or backward jumps across
-	// barrier protocol sequences cannot guarantee static phase parity or transaction balance,
-	// and must be reported as unsupported/unverified control flow.
+	// The parsed instruction list does not retain labels. It cannot prove a
+	// branch target or backedge, including the loops produced by EmitWaitLoop.
+	// Report those protocols as unsupported rather than trusting label spelling.
 	hasBarrierOps := false
 	for _, inst := range k.Instructions {
-		if strings.HasPrefix(inst.Opcode, "mbarrier.") || strings.HasPrefix(inst.Opcode, "cp.async.bulk") {
+		if protocolOpcode(inst.Opcode) {
 			hasBarrierOps = true
 			break
 		}
 	}
 	if hasBarrierOps {
 		for idx, inst := range k.Instructions {
-			// Check for branches/jumps across barrier sequences
-			if strings.HasPrefix(inst.Opcode, "bra") || strings.HasPrefix(inst.Opcode, "call") || (strings.HasPrefix(inst.Opcode, "ret") && idx < len(k.Instructions)-1) {
-				// We permit spin-wait loops like @!p bra wait_loop, but arbitrary control flow around
-				// stages or barrier transitions is unsupported.
-				if strings.HasPrefix(inst.Opcode, "bra") {
-					operands := cudaptx.SplitOperands(inst.Operands)
-					if len(operands) > 0 {
-						target := strings.TrimSpace(operands[0])
-						if !strings.Contains(target, "wait") && !strings.Contains(target, "spin") {
-							violations = append(violations, ValidationError{
-								Line:      inst.Line,
-								Opcode:    inst.Opcode,
-								Violation: ErrUnsupportedControlFlow,
-								Message:   fmt.Sprintf("branch to %q introduces unsupported control flow across pipeline barrier protocol", target),
-							})
-						}
-					}
+			op, _, _ := strings.Cut(inst.Opcode, ".")
+			switch op {
+			case "bra", "brx", "call":
+			case "ret", "exit":
+				if idx == len(k.Instructions)-1 && inst.Predicate == "" {
+					continue
 				}
+			default:
+				continue
 			}
+			violations = append(violations, ValidationError{
+				Line:      inst.Line,
+				Opcode:    inst.Opcode,
+				Violation: ErrUnsupportedControlFlow,
+				Message:   "instruction-only analysis cannot verify control flow across the barrier protocol",
+			})
 		}
 	}
 
@@ -102,16 +100,82 @@ func (t *BarrierTracker) ValidateKernel(k *cudaptx.Kernel) ([]ValidationError, e
 	return violations, nil
 }
 
+func protocolOpcode(op string) bool {
+	return op == "mbarrier" || strings.HasPrefix(op, "mbarrier.") || strings.HasPrefix(op, "cp.async.bulk")
+}
+
+// modeledProtocolOpcode lists the exact instruction forms understood by the
+// handlers below. It is an analysis subset, not an assembler capability table.
+// In particular, the legacy TMEM forms still require their explicit opt-in.
+func modeledProtocolOpcode(op string) bool {
+	switch op {
+	case "mbarrier.init.shared::cta.b64",
+		"mbarrier.inval.shared::cta.b64",
+		"mbarrier.arrive.expect_tx.shared::cta.b64",
+		"mbarrier.expect_tx.shared::cta.b64",
+		"mbarrier.arrive.shared::cta.b64",
+		"mbarrier.complete_tx.shared::cta.b64",
+		"mbarrier.try_wait.parity.shared::cta.b64",
+		"mbarrier.test_wait.parity.shared::cta.b64",
+		"mbarrier.try_wait.shared::cta.b64",
+		"mbarrier.test_wait.shared::cta.b64",
+		"cp.async.bulk.tensor.2d.shared::cta.global.mbarrier::complete_tx::bytes",
+		"cp.async.bulk.tensor.2d.shared::cluster.global.mbarrier::complete_tx::bytes",
+		"cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes",
+		"cp.async.bulk.tensor.2d.tmem.global.mbarrier::complete_tx::bytes",
+		"cp.async.bulk.tmem.global.mbarrier::complete_tx::bytes":
+		return true
+	}
+	return false
+}
+
 func (t *BarrierTracker) processInstruction(inst cudaptx.Instruction) []ValidationError {
+	if protocolOpcode(inst.Opcode) && (!modeledProtocolOpcode(inst.Opcode) || inst.Predicate != "") {
+		return []ValidationError{{
+			Line:      inst.Line,
+			Opcode:    inst.Opcode,
+			Violation: "unsupported pipeline instruction",
+			Message:   "instruction form or predicate is outside the modeled barrier protocol",
+		}}
+	}
 	var violations []ValidationError
 	operands := cudaptx.SplitOperands(inst.Operands)
+	// Read a numeric move source before invalidating destinations, including
+	// when the source and destination are the same register.
+	var moveValue int64
+	var moveKnown bool
+	if strings.HasPrefix(inst.Opcode, "mov.") && len(operands) >= 2 && inst.Predicate == "" {
+		moveValue, moveKnown = t.resolveInt(cleanAddress(operands[1]))
+	}
 
-	// Register tracking
+	// Forget each possible destination before the value handlers below.
+	// Compound destinations do not have modeled scalar value semantics.
+	dst := ""
+	if len(operands) > 0 {
+		destinations := strings.FieldsFunc(operands[0], func(r rune) bool {
+			return strings.ContainsRune("{}()|, \t", r)
+		})
+		for _, destination := range destinations {
+			if strings.HasPrefix(destination, "%") {
+				delete(t.regs, destination)
+				delete(t.regSyms, destination)
+			}
+		}
+		if len(destinations) == 1 && destinations[0] == operands[0] && strings.HasPrefix(operands[0], "%") {
+			dst = operands[0]
+		}
+	}
+
+	// Track values only for unconditional scalar destinations.
 	if strings.HasPrefix(inst.Opcode, "mov.") && len(operands) >= 2 {
-		dst := operands[0]
+		if dst == "" || inst.Predicate != "" {
+			return nil
+		}
 		src := cleanAddress(operands[1])
-		if val, err := strconv.ParseInt(src, 0, 64); err == nil {
-			t.regs[dst] = val
+		// A numeric register copy takes its source value now. Retaining only
+		// its spelling would either lose this fact or follow a later write.
+		if moveKnown {
+			t.regs[dst] = moveValue
 		} else {
 			t.regSyms[dst] = src
 		}
@@ -119,9 +183,10 @@ func (t *BarrierTracker) processInstruction(inst cudaptx.Instruction) []Validati
 	}
 
 	if strings.HasPrefix(inst.Opcode, "ld.param.") && len(operands) >= 2 {
-		dst := operands[0]
-		src := cleanAddress(operands[1])
-		t.regSyms[dst] = src
+		if dst == "" || inst.Predicate != "" {
+			return nil
+		}
+		t.regSyms[dst] = cleanAddress(operands[1])
 		return nil
 	}
 
@@ -185,17 +250,17 @@ func (t *BarrierTracker) processInstruction(inst cudaptx.Instruction) []Validati
 	// 1. mbarrier.init
 	if strings.HasPrefix(inst.Opcode, "mbarrier.init") {
 		if len(operands) < 1 {
-			return nil
+			return []ValidationError{{Line: inst.Line, Opcode: inst.Opcode,
+				Violation: "unverified barrier arrival count",
+				Message:   "barrier initialization has no address or arrival count"}}
 		}
 		addr := t.resolveSymbol(cleanAddress(operands[0]))
-		count := int64(1)
+		var count int64
+		var known bool
 		if len(operands) >= 2 {
-			if c, ok := t.resolveInt(operands[1]); ok && c > 0 {
-				count = c
-			}
-		}
-		if defaultCount, ok := t.barrierArrivals[addr]; ok && len(operands) < 2 {
-			count = int64(defaultCount)
+			count, known = t.resolveInt(operands[1])
+		} else if defaultCount, ok := t.barrierArrivals[addr]; ok {
+			count, known = int64(defaultCount), true
 		}
 
 		b, exists := t.barriers[addr]
@@ -211,17 +276,32 @@ func (t *BarrierTracker) processInstruction(inst cudaptx.Instruction) []Validati
 		}
 
 		b = t.getOrCreateBarrier(addr)
-		b.Initialized = true
+		// Refuse an unresolved or invalid initialization rather than inventing
+		// one arrival. Subsequent uses remain uninitialized, including after
+		// an earlier valid init, so no wait can manufacture a verified phase.
+		b.Initialized = false
 		b.Invalidated = false
 		b.InitLine = inst.Line
+		b.ExpectedArrivals = 0
+		b.PendingArrivals = 0
+		b.Phase = 0
+		b.resetTransactions()
+		if !known || count <= 0 || uint64(count) > uint64(^uint(0)>>1) {
+			kind := "unverified barrier arrival count"
+			message := "arrival count cannot be resolved; barrier initialization remains unverified"
+			if known {
+				kind = "invalid barrier arrival count"
+				message = "arrival count must be positive and representable by the barrier model"
+			}
+			violations = append(violations, ValidationError{
+				Line: inst.Line, Opcode: inst.Opcode, Violation: kind,
+				Barrier: addr, Actual: count, Message: message,
+			})
+			return violations
+		}
+		b.Initialized = true
 		b.ExpectedArrivals = int(count)
 		b.PendingArrivals = int(count)
-		b.Phase = 0
-		b.ExpectedTxBytes = 0
-		b.CompletedTxBytes = 0
-		b.HasExpectedTx = false
-		b.Arrived = false
-		b.CopyCount = 0
 		b.Events = append(b.Events, BarrierEvent{
 			Line:   inst.Line,
 			Opcode: inst.Opcode,
@@ -288,20 +368,23 @@ func (t *BarrierTracker) processInstruction(inst cudaptx.Instruction) []Validati
 			return violations
 		}
 
-		txBytes, _ := t.resolveInt(operands[2])
-		b.ExpectedTxBytes += txBytes
+		txBytes, known := t.resolveInt(operands[2])
+		if err := addTransactionBytes(&b.ExpectedTxBytes, &b.ExpectedTxBytesUnknown, txBytes, known); err != nil {
+			violations = append(violations, invalidTransactionBytes(inst, b, err))
+		}
 		b.HasExpectedTx = true
 		b.Arrived = true
 		if b.PendingArrivals > 0 {
 			b.PendingArrivals--
 		}
 		b.Events = append(b.Events, BarrierEvent{
-			Line:   inst.Line,
-			Opcode: inst.Opcode,
-			Kind:   EventExpectTx,
-			Phase:  b.Phase,
-			Bytes:  txBytes,
-			Count:  1,
+			Line:         inst.Line,
+			Opcode:       inst.Opcode,
+			Kind:         EventExpectTx,
+			Phase:        b.Phase,
+			Bytes:        txBytes,
+			BytesUnknown: !known,
+			Count:        1,
 		})
 		return violations
 	}
@@ -335,15 +418,18 @@ func (t *BarrierTracker) processInstruction(inst cudaptx.Instruction) []Validati
 			return violations
 		}
 
-		txBytes, _ := t.resolveInt(operands[1])
-		b.ExpectedTxBytes += txBytes
+		txBytes, known := t.resolveInt(operands[1])
+		if err := addTransactionBytes(&b.ExpectedTxBytes, &b.ExpectedTxBytesUnknown, txBytes, known); err != nil {
+			violations = append(violations, invalidTransactionBytes(inst, b, err))
+		}
 		b.HasExpectedTx = true
 		b.Events = append(b.Events, BarrierEvent{
-			Line:   inst.Line,
-			Opcode: inst.Opcode,
-			Kind:   EventExpectTx,
-			Phase:  b.Phase,
-			Bytes:  txBytes,
+			Line:         inst.Line,
+			Opcode:       inst.Opcode,
+			Kind:         EventExpectTx,
+			Phase:        b.Phase,
+			Bytes:        txBytes,
+			BytesUnknown: !known,
 		})
 		return violations
 	}
@@ -427,14 +513,17 @@ func (t *BarrierTracker) processInstruction(inst cudaptx.Instruction) []Validati
 			return violations
 		}
 
-		txBytes, _ := t.resolveInt(operands[1])
-		b.CompletedTxBytes += txBytes
+		txBytes, known := t.resolveInt(operands[1])
+		if err := addTransactionBytes(&b.CompletedTxBytes, &b.CompletedTxBytesUnknown, txBytes, known); err != nil {
+			violations = append(violations, invalidTransactionBytes(inst, b, err))
+		}
 		b.Events = append(b.Events, BarrierEvent{
-			Line:   inst.Line,
-			Opcode: inst.Opcode,
-			Kind:   EventCopy,
-			Phase:  b.Phase,
-			Bytes:  txBytes,
+			Line:         inst.Line,
+			Opcode:       inst.Opcode,
+			Kind:         EventCopy,
+			Phase:        b.Phase,
+			Bytes:        txBytes,
+			BytesUnknown: !known,
 		})
 		return violations
 	}
@@ -490,16 +579,17 @@ func (t *BarrierTracker) processInstruction(inst cudaptx.Instruction) []Validati
 
 		tmap := extractTensorMap(operands[1])
 		size, hasSize := t.getTensorSize(tmap)
-		if hasSize {
-			b.CompletedTxBytes += size
+		if err := addTransactionBytes(&b.CompletedTxBytes, &b.CompletedTxBytesUnknown, size, hasSize); err != nil {
+			violations = append(violations, invalidTransactionBytes(inst, b, err))
 		}
 		b.CopyCount++
 		b.Events = append(b.Events, BarrierEvent{
-			Line:   inst.Line,
-			Opcode: inst.Opcode,
-			Kind:   EventCopy,
-			Phase:  b.Phase,
-			Bytes:  size,
+			Line:         inst.Line,
+			Opcode:       inst.Opcode,
+			Kind:         EventCopy,
+			Phase:        b.Phase,
+			Bytes:        size,
+			BytesUnknown: !hasSize,
 		})
 		return violations
 	}
@@ -553,15 +643,18 @@ func (t *BarrierTracker) processInstruction(inst cudaptx.Instruction) []Validati
 			})
 		}
 
-		size, _ := t.resolveInt(operands[2])
-		b.CompletedTxBytes += size
+		size, known := t.resolveInt(operands[2])
+		if err := addTransactionBytes(&b.CompletedTxBytes, &b.CompletedTxBytesUnknown, size, known); err != nil {
+			violations = append(violations, invalidTransactionBytes(inst, b, err))
+		}
 		b.CopyCount++
 		b.Events = append(b.Events, BarrierEvent{
-			Line:   inst.Line,
-			Opcode: inst.Opcode,
-			Kind:   EventCopy,
-			Phase:  b.Phase,
-			Bytes:  size,
+			Line:         inst.Line,
+			Opcode:       inst.Opcode,
+			Kind:         EventCopy,
+			Phase:        b.Phase,
+			Bytes:        size,
+			BytesUnknown: !known,
 		})
 		return violations
 	}
@@ -599,29 +692,37 @@ func (t *BarrierTracker) processInstruction(inst cudaptx.Instruction) []Validati
 		}
 
 		parity, ok := t.resolveInt(operands[2])
-		if ok {
-			if parity != 0 && parity != 1 {
-				violations = append(violations, ValidationError{
-					Line:      inst.Line,
-					Opcode:    inst.Opcode,
-					Violation: ErrInvalidParity,
-					Barrier:   addr,
-					Phase:     b.Phase,
-					Actual:    parity,
-					Message:   fmt.Sprintf("invalid phase parity value %d (must be 0 or 1)", parity),
-				})
-			} else if parity != int64(b.Parity()) {
-				violations = append(violations, ValidationError{
-					Line:      inst.Line,
-					Opcode:    inst.Opcode,
-					Violation: ErrPhaseParity,
-					Barrier:   addr,
-					Phase:     b.Phase,
-					Expected:  int64(b.Parity()),
-					Actual:    parity,
-					Message:   fmt.Sprintf("phase parity mismatch on %q: expected parity %d for phase %d, got %d", addr, b.Parity(), b.Phase, parity),
-				})
-			}
+		if !ok {
+			return []ValidationError{{
+				Line:      inst.Line,
+				Opcode:    inst.Opcode,
+				Violation: "unverified wait parity",
+				Barrier:   addr,
+				Phase:     b.Phase,
+				Message:   "wait parity cannot be resolved; barrier phase remains unverified",
+			}}
+		}
+		if parity != 0 && parity != 1 {
+			violations = append(violations, ValidationError{
+				Line:      inst.Line,
+				Opcode:    inst.Opcode,
+				Violation: ErrInvalidParity,
+				Barrier:   addr,
+				Phase:     b.Phase,
+				Actual:    parity,
+				Message:   fmt.Sprintf("invalid phase parity value %d (must be 0 or 1)", parity),
+			})
+		} else if parity != int64(b.Parity()) {
+			violations = append(violations, ValidationError{
+				Line:      inst.Line,
+				Opcode:    inst.Opcode,
+				Violation: ErrPhaseParity,
+				Barrier:   addr,
+				Phase:     b.Phase,
+				Expected:  int64(b.Parity()),
+				Actual:    parity,
+				Message:   fmt.Sprintf("phase parity mismatch on %q: expected parity %d for phase %d, got %d", addr, b.Parity(), b.Phase, parity),
+			})
 		}
 
 		if !b.Arrived || b.PendingArrivals > 0 {
@@ -637,31 +738,7 @@ func (t *BarrierTracker) processInstruction(inst cudaptx.Instruction) []Validati
 			})
 		}
 
-		if b.HasExpectedTx {
-			if b.CopyCount == 0 && b.ExpectedTxBytes > 0 {
-				violations = append(violations, ValidationError{
-					Line:      inst.Line,
-					Opcode:    inst.Opcode,
-					Violation: ErrMismatchedTxBytes,
-					Barrier:   addr,
-					Phase:     b.Phase,
-					Expected:  b.ExpectedTxBytes,
-					Actual:    0,
-					Message:   fmt.Sprintf("transaction byte count mismatch on %q: expected %d bytes, 0 copy operations issued", addr, b.ExpectedTxBytes),
-				})
-			} else if b.CompletedTxBytes > 0 && b.ExpectedTxBytes != b.CompletedTxBytes {
-				violations = append(violations, ValidationError{
-					Line:      inst.Line,
-					Opcode:    inst.Opcode,
-					Violation: ErrMismatchedTxBytes,
-					Barrier:   addr,
-					Phase:     b.Phase,
-					Expected:  b.ExpectedTxBytes,
-					Actual:    b.CompletedTxBytes,
-					Message:   fmt.Sprintf("transaction byte count mismatch on %q: expected %d bytes, completed %d bytes", addr, b.ExpectedTxBytes, b.CompletedTxBytes),
-				})
-			}
-		}
+		violations = append(violations, transactionBalance(inst, b)...)
 
 		b.Events = append(b.Events, BarrierEvent{
 			Line:   inst.Line,
@@ -672,11 +749,7 @@ func (t *BarrierTracker) processInstruction(inst cudaptx.Instruction) []Validati
 		})
 		b.Phase++
 		b.PendingArrivals = b.ExpectedArrivals
-		b.ExpectedTxBytes = 0
-		b.CompletedTxBytes = 0
-		b.HasExpectedTx = false
-		b.Arrived = false
-		b.CopyCount = 0
+		b.resetTransactions()
 		return violations
 	}
 
@@ -722,31 +795,7 @@ func (t *BarrierTracker) processInstruction(inst cudaptx.Instruction) []Validati
 			})
 		}
 
-		if b.HasExpectedTx {
-			if b.CopyCount == 0 && b.ExpectedTxBytes > 0 {
-				violations = append(violations, ValidationError{
-					Line:      inst.Line,
-					Opcode:    inst.Opcode,
-					Violation: ErrMismatchedTxBytes,
-					Barrier:   addr,
-					Phase:     b.Phase,
-					Expected:  b.ExpectedTxBytes,
-					Actual:    0,
-					Message:   fmt.Sprintf("transaction byte count mismatch on %q: expected %d bytes, 0 copy operations issued", addr, b.ExpectedTxBytes),
-				})
-			} else if b.CompletedTxBytes > 0 && b.ExpectedTxBytes != b.CompletedTxBytes {
-				violations = append(violations, ValidationError{
-					Line:      inst.Line,
-					Opcode:    inst.Opcode,
-					Violation: ErrMismatchedTxBytes,
-					Barrier:   addr,
-					Phase:     b.Phase,
-					Expected:  b.ExpectedTxBytes,
-					Actual:    b.CompletedTxBytes,
-					Message:   fmt.Sprintf("transaction byte count mismatch on %q: expected %d bytes, completed %d bytes", addr, b.ExpectedTxBytes, b.CompletedTxBytes),
-				})
-			}
-		}
+		violations = append(violations, transactionBalance(inst, b)...)
 
 		b.Events = append(b.Events, BarrierEvent{
 			Line:   inst.Line,
@@ -756,15 +805,59 @@ func (t *BarrierTracker) processInstruction(inst cudaptx.Instruction) []Validati
 		})
 		b.Phase++
 		b.PendingArrivals = b.ExpectedArrivals
-		b.ExpectedTxBytes = 0
-		b.CompletedTxBytes = 0
-		b.HasExpectedTx = false
-		b.Arrived = false
-		b.CopyCount = 0
+		b.resetTransactions()
 		return violations
 	}
 
 	return nil
+}
+
+// addTransactionBytes retains the sum of resolved valid sizes, but never
+// treats an unresolved or unrepresentable contribution as a known zero.
+func addTransactionBytes(total *int64, unknown *bool, bytes int64, known bool) error {
+	if !known {
+		*unknown = true
+		return nil
+	}
+	if bytes < 0 {
+		*unknown = true
+		return fmt.Errorf("negative transaction byte size %d", bytes)
+	}
+	if bytes > math.MaxInt64-*total {
+		*unknown = true
+		return fmt.Errorf("transaction byte total overflows int64")
+	}
+	*total += bytes
+	return nil
+}
+
+func invalidTransactionBytes(inst cudaptx.Instruction, b *BarrierState, err error) ValidationError {
+	return ValidationError{
+		Line: inst.Line, Opcode: inst.Opcode, Barrier: b.Name, Phase: b.Phase,
+		Violation: ErrInvalidTxBytes, Message: err.Error(),
+	}
+}
+
+func transactionBalance(inst cudaptx.Instruction, b *BarrierState) []ValidationError {
+	if b.ExpectedTxBytesUnknown || b.CompletedTxBytesUnknown {
+		return []ValidationError{{
+			Line: inst.Line, Opcode: inst.Opcode, Barrier: b.Name, Phase: b.Phase,
+			Violation: ErrUnverifiedTxBytes,
+			Message: fmt.Sprintf("transaction byte balance cannot be verified: expected total unknown=%t, completed total unknown=%t; known subtotals %d and %d",
+				b.ExpectedTxBytesUnknown, b.CompletedTxBytesUnknown, b.ExpectedTxBytes, b.CompletedTxBytes),
+		}}
+	}
+	if !b.HasExpectedTx || b.ExpectedTxBytes == b.CompletedTxBytes {
+		return nil
+	}
+	message := fmt.Sprintf("transaction byte count mismatch on %q: expected %d bytes, completed %d bytes", b.Name, b.ExpectedTxBytes, b.CompletedTxBytes)
+	if b.CopyCount == 0 && b.CompletedTxBytes == 0 {
+		message = fmt.Sprintf("transaction byte count mismatch on %q: expected %d bytes, 0 copy operations issued", b.Name, b.ExpectedTxBytes)
+	}
+	return []ValidationError{{
+		Line: inst.Line, Opcode: inst.Opcode, Barrier: b.Name, Phase: b.Phase,
+		Violation: ErrMismatchedTxBytes, Expected: b.ExpectedTxBytes, Actual: b.CompletedTxBytes, Message: message,
+	}}
 }
 
 func (t *BarrierTracker) resolveInt(valStr string) (int64, bool) {

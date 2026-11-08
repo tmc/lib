@@ -1,0 +1,78 @@
+# The engine's prefix-cache counters are read around each point. A hit
+# rate above 1% marks the point invalid: the run measured a cache.
+exec chmod +x smi
+! exec servebench run -url $FAKE/s/cache=50,ttft=1ms,itl=1ms -engine fake -model m -dtype bf16 -nvidia-smi $WORK/smi -n 4 -warmup 1 -concurrency 1,2 -output-len 2 -o hit.json
+stdout '^c=1 INVALID: prefix cache hit rate 50.0% above 1% \(vllm:prefix_cache_hits/vllm:prefix_cache_queries\)$'
+stderr '2 of 2 load points invalid; record written'
+within hit.json points.0.prefix_cache.hit_rate 0.5 0.5
+within hit.json points.0.prefix_cache.queries 400 400
+within hit.json points.1.prefix_cache.hits 200 200
+grep '"required_by": "metric family vllm:"' hit.json
+! exec servebench compare hit.json hit.json
+stderr 'concurrency 1 is invalid: prefix cache hit rate 50.0%'
+
+# -allow-prefix-hits keeps the points, and compare notes the hits.
+exec servebench run -url $FAKE/s/cache=50,ttft=1ms,itl=1ms,x=2 -allow-prefix-hits -engine fake -model m -dtype bf16 -nvidia-smi $WORK/smi -n 4 -warmup 1 -concurrency 1,2 -output-len 2 -o allow.json
+stdout '^c=1 ok=4/4 .* prefix_hit=50.0%$'
+grep '"allow_prefix_hits": true' allow.json
+exec servebench compare allow.json allow.json
+stdout '^note: prefix cache hit rate above 1%: allow.json 50.0% allow.json 50.0%$'
+
+# One percent is allowed.
+exec servebench run -url $FAKE/s/cache=1,ttft=1ms,itl=1ms -engine fake -model m -dtype bf16 -nvidia-smi $WORK/smi -n 4 -warmup 0 -output-len 2 -o one.json
+stdout '^c=1 ok=4/4 .* prefix_hit=1.0%$'
+grep '"available": true' one.json
+
+# vLLM 0.33.0 counters, from real expositions: a fresh server, then one
+# that served 47676 prompt tokens with 31616 from the prefix cache.
+! exec servebench run -url $FAKE/s/metrics=vllm-0.33.0-prefix-off:vllm-0.33.0-prefix-on,ttft=1ms,itl=1ms -engine vllm -model m -dtype bf16 -nvidia-smi $WORK/smi -n 2 -warmup 0 -output-len 2 -o vllm.json
+stdout '^c=1 INVALID: prefix cache hit rate 66.3% above 1% \(vllm:prefix_cache_hits/vllm:prefix_cache_queries\)$'
+within vllm.json points.0.prefix_cache.queries 47676 47676
+within vllm.json points.0.prefix_cache.hits 31616 31616
+grep '"required_by": "-engine vllm"' vllm.json
+
+# vLLM with prefix caching off counts no queries and no hits: hit rate 0.
+exec servebench run -url $FAKE/s/metrics=vllm-0.33.0-prefix-off:vllm-0.33.0-prefix-off,ttft=1ms,itl=1ms -engine vllm -model m -dtype bf16 -nvidia-smi $WORK/smi -n 2 -warmup 0 -output-len 2 -o off.json
+stdout '^c=1 ok=2/2 .* prefix_hit=0.0%$'
+within off.json points.0.prefix_cache.queries 0 0
+
+# SGLang 0.5.23 counters, from real expositions: a fresh server, which
+# has no sglang:cached_tokens_total yet, then one that served three
+# prompts (358 tokens), one of them twice (91 cached tokens). The
+# sglang:cache_hit_rate gauge in the same exposition reads 0.989, the
+# last request alone; it is not used when the counters are present.
+! exec servebench run -url $FAKE/s/metrics=sglang-0.5.23-before:sglang-0.5.23-after,ttft=1ms,itl=1ms -engine sglang -model m -dtype bf16 -nvidia-smi $WORK/smi -n 2 -warmup 0 -output-len 2 -o sg.json
+stdout '^c=1 INVALID: prefix cache hit rate 25.4% above 1% \(sglang:cached_tokens/sglang:prompt_tokens\)$'
+within sg.json points.0.prefix_cache.queries 358 358
+within sg.json points.0.prefix_cache.hits 91 91
+! grep approximate sg.json
+
+# vLLM and SGLang must expose the metrics: without them the point is
+# invalid. The engine is known by -engine, by owned_by in /v1/models, or
+# by a vllm: or sglang: metric family.
+! exec servebench run -url $FAKE/s/ttft=1ms,itl=1ms -engine vllm -model m -dtype bf16 -nvidia-smi $WORK/smi -n 2 -warmup 0 -output-len 2 -o vmiss.json
+stdout '^c=1 INVALID: prefix cache metrics required \(-engine vllm\) but unavailable: GET /metrics: 404 Not Found$'
+! exec servebench run -url $FAKE/s/owned=sglang,ttft=1ms,itl=1ms -engine x -model m -dtype bf16 -nvidia-smi $WORK/smi -n 2 -warmup 0 -output-len 2 -o omiss.json
+stdout 'INVALID: prefix cache metrics required \(/v1/models owned_by sglang\) but unavailable'
+! exec servebench run -url $FAKE/s/metrics=sglang-0.5.23-before:empty,ttft=1ms,itl=1ms -engine x -model m -dtype bf16 -nvidia-smi $WORK/smi -n 2 -warmup 0 -output-len 2 -o fmiss.json
+stdout 'INVALID: prefix cache metrics required \(metric family sglang:\) but unavailable: no prefix cache metric in /metrics'
+
+# -allow-missing-prefix-metrics keeps such points, and says so.
+exec servebench run -url $FAKE/s/ttft=1ms,itl=1ms,x=3 -allow-missing-prefix-metrics -engine vllm -model m -dtype bf16 -nvidia-smi $WORK/smi -n 2 -warmup 0 -output-len 2 -o vallow.json
+stdout '^c=1 ok=2/2 .* prefix_hit=-$'
+grep '"allow_missing_prefix_metrics": true' vallow.json
+grep '"required": true' vallow.json
+
+# Other engines may lack the metrics; the point records them unavailable.
+exec servebench run -url $FAKE/s/ttft=1ms,itl=1ms -engine llama-infer -model m -dtype bf16 -nvidia-smi $WORK/smi -n 2 -warmup 0 -output-len 2 -o ours.json
+stdout '^c=1 ok=2/2 .* prefix_hit=-$'
+grep '"required": false' ours.json
+grep '"available": false' ours.json
+grep '"reason": "GET /metrics: 404 Not Found"' ours.json
+
+-- smi --
+#!/bin/sh
+case "$*" in
+*query-gpu*) echo 'GPU-aaaa, NVIDIA L4, 580.1, 23034, 2040, 2040, 6250, 72.00, P0' ;;
+*compute-apps*) ;;
+esac

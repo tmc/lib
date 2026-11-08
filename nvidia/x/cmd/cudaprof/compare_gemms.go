@@ -15,9 +15,10 @@ const compareGEMMsUsage = "usage: cudaprof compare -gemms [-phase i] [-warmup-un
 // A GEMMComparison joins two captures' cuBLASLt calls by shape, operand
 // order and types.
 type GEMMComparison struct {
-	Base   *GEMMCensus      `json:"base"`
-	Target *GEMMCensus      `json:"target"`
-	Shapes []GEMMShapeDelta `json:"shapes"`
+	Validity Validity         `json:"validity"`
+	Base     *GEMMCensus      `json:"base"`
+	Target   *GEMMCensus      `json:"target"`
+	Shapes   []GEMMShapeDelta `json:"shapes"`
 }
 
 // A GEMMShapeDelta is one shape as each side ran it. A side that has no
@@ -87,7 +88,7 @@ func runCompareGEMMs(args []string, stdout io.Writer) error {
 }
 
 func compareGEMMs(base, target *GEMMCensus) *GEMMComparison {
-	c := &GEMMComparison{Base: base, Target: target}
+	c := &GEMMComparison{Validity: Validity{}.Normalized(), Base: base, Target: target}
 	shapes := make(map[string]*GEMMShapeDelta)
 	add := func(census *GEMMCensus, side func(*GEMMShapeDelta) **GEMMShapeTotal) {
 		for _, r := range census.Rows {
@@ -136,7 +137,7 @@ func (c *GEMMComparison) write(w io.Writer) error {
 		}
 		fmt.Fprintf(w, "%s: %s\n  %s\n  %d calls, %d joined, %d unparsed; kernel time %s ms\n", s.name, s.c.Capture, s.c.Side.windowLine(), s.c.Calls, s.c.Joined, s.c.Unparsed, gemmMS(total))
 	}
-	fmt.Fprintln(w)
+	fmt.Fprintf(w, "Validity:\n%s\n", strings.TrimRight(c.Validity.FormatLines("  "), "\n"))
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
 	fmt.Fprintln(tw, "shape MxNxK\top\ttypes\tbase calls\ttarget calls\tbase us/call\ttarget us/call\tdelta us/call\tbase ms\ttarget ms\tdelta ms\t")
 	for i := range c.Shapes {

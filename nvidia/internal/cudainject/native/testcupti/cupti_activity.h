@@ -80,6 +80,7 @@ typedef struct {
 	uint32_t deviceId, contextId, streamId, correlationId;
 	int32_t gridX, gridY, gridZ;
 	int32_t blockX, blockY, blockZ;
+	int32_t staticSharedMemory;
 	uint16_t registersPerThread;
 	int32_t dynamicSharedMemory;
 	uint32_t graphId;
@@ -93,6 +94,7 @@ typedef struct {
 	uint32_t deviceId, contextId, streamId, correlationId;
 	int32_t gridX, gridY, gridZ;
 	int32_t blockX, blockY, blockZ;
+	int32_t staticSharedMemory;
 	uint16_t registersPerThread;
 	int32_t dynamicSharedMemory;
 	uint32_t graphId;

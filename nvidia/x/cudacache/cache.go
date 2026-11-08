@@ -40,7 +40,47 @@ const (
 
 	// DefaultMaxRemoteDownloadBytes is the default maximum size for remote downloads (64 MB).
 	DefaultMaxRemoteDownloadBytes int64 = 64 << 20
+
+	// ArtifactSchemaVersion is the persisted JSON schema version for cached artifacts.
+	ArtifactSchemaVersion = 1
 )
+
+// persistedArtifact is a cache entry: schema_version beside the flattened
+// artifact fields. Kind and Digest precede the embedded spec to keep the
+// field order of existing entries; the outer Kind shadows ArtifactSpec.Kind.
+type persistedArtifact struct {
+	SchemaVersion int             `json:"schema_version"`
+	Kind          cudakernel.Kind `json:"kind"`
+	Digest        string          `json:"digest"`
+	cudakernel.ArtifactSpec
+}
+
+// MarshalArtifact encodes art as a versioned cudacache artifact JSON entry.
+func MarshalArtifact(art *cudakernel.Artifact) ([]byte, error) {
+	if art == nil {
+		return nil, errors.New("cudacache: nil artifact")
+	}
+	if err := art.Validate(); err != nil {
+		return nil, fmt.Errorf("cudacache: invalid artifact: %w", err)
+	}
+	return json.Marshal(persistedArtifact{
+		SchemaVersion: ArtifactSchemaVersion,
+		Kind:          art.Kind(),
+		Digest:        art.Digest(),
+		ArtifactSpec:  art.Spec(),
+	})
+}
+
+// MarshalReceipt encodes receipt as a versioned cudacache search receipt JSON entry.
+func MarshalReceipt(receipt *SearchReceipt) ([]byte, error) {
+	if receipt == nil {
+		return nil, errors.New("cudacache: nil receipt")
+	}
+	if err := receipt.Validate(); err != nil {
+		return nil, fmt.Errorf("cudacache: invalid receipt: %w", err)
+	}
+	return json.Marshal(receipt)
+}
 
 // Config configures the local and optional remote cache.
 type Config struct {
@@ -70,6 +110,8 @@ type Cache struct {
 	maxRemoteBytes   int64
 	remote           RemoteSource
 	trust            TrustPolicy
+	trajectoryMu     sync.Mutex // Serializes trajectory publication and quarantine.
+	publicationMu    sync.Mutex // Keeps artifact and receipt disk and memory publication together.
 
 	// flightMu guards concurrent writes/downloads for identical keys.
 	flightMu sync.Mutex
@@ -92,8 +134,17 @@ func New(cfg Config) (*Cache, error) {
 	if cfg.MaxArtifactBytes < 0 || cfg.MaxRemoteDownloadBytes < 0 || cfg.MaxArtifactBytes == math.MaxInt64 || cfg.MaxRemoteDownloadBytes == math.MaxInt64 {
 		return nil, errors.New("cudacache: invalid byte limit")
 	}
-	if cfg.Remote != nil && (cfg.Trust.RequireSigned || len(cfg.Trust.AllowedOrigins) != 0) {
-		return nil, fmt.Errorf("%w: remote authentication is not implemented", ErrUntrustedSource)
+	trust, err := copyTrust(cfg.Trust)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Remote != nil && trust.authenticated() {
+		if len(trust.Signers) == 0 {
+			return nil, fmt.Errorf("%w: pinned signer keys required", ErrUntrustedSource)
+		}
+		if _, ok := cfg.Remote.(RemoteProofSource); !ok {
+			return nil, fmt.Errorf("%w: proof transport unavailable", ErrUntrustedSource)
+		}
 	}
 	if cfg.RootDir == "" {
 		return nil, errors.New("cudacache: root directory cannot be empty")
@@ -116,7 +167,7 @@ func New(cfg Config) (*Cache, error) {
 		maxArtifactBytes: maxArt,
 		maxRemoteBytes:   maxRemote,
 		remote:           cfg.Remote,
-		trust:            cfg.Trust,
+		trust:            trust,
 		flight:           make(map[string]*flightCall),
 		memArtifacts:     make(map[string]*cudakernel.Artifact),
 		memReceipts:      make(map[string]*SearchReceipt),
@@ -142,38 +193,46 @@ func (c *Cache) PutArtifact(ctx context.Context, key string, art *cudakernel.Art
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if art == nil {
-		return errors.New("cudacache: nil artifact")
-	}
-	if err := validateKey(key); err != nil {
+	art, data, err := c.prepareArtifact(key, art)
+	if err != nil {
 		return err
 	}
-	if err := art.Validate(); err != nil {
-		return fmt.Errorf("cudacache: invalid artifact: %w", err)
-	}
+	c.publicationMu.Lock()
+	defer c.publicationMu.Unlock()
+	return c.publishArtifact(key, art, data)
+}
 
-	data, err := json.Marshal(art)
+// prepareArtifact validates and detaches an artifact before publication.
+func (c *Cache) prepareArtifact(key string, art *cudakernel.Artifact) (*cudakernel.Artifact, []byte, error) {
+	if art == nil {
+		return nil, nil, errors.New("cudacache: nil artifact")
+	}
+	if err := validateKey(key); err != nil {
+		return nil, nil, err
+	}
+	data, err := MarshalArtifact(art)
 	if err != nil {
-		return fmt.Errorf("cudacache: marshal artifact: %w", err)
+		return nil, nil, err
 	}
-
 	if int64(len(data)) > c.maxArtifactBytes {
-		return fmt.Errorf("cudacache: artifact size (%d bytes) exceeds limit (%d bytes)", len(data), c.maxArtifactBytes)
+		return nil, nil, fmt.Errorf("cudacache: artifact size (%d bytes) exceeds limit (%d bytes)", len(data), c.maxArtifactBytes)
 	}
 	art, err = c.validateAndDecodeArtifact(key, data, "")
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
+	return art, data, nil
+}
 
-	destPath := c.artifactPath(key)
-	if err := c.atomicWrite(destPath, data); err != nil {
+// publishArtifact writes prepared bytes and their detached memory value.
+// The caller must hold publicationMu.
+func (c *Cache) publishArtifact(key string, art *cudakernel.Artifact, data []byte) error {
+	if err := c.atomicWrite(c.artifactPath(key), data); err != nil {
 		return fmt.Errorf("cudacache: write artifact: %w", err)
 	}
-
 	c.memMu.Lock()
 	c.memArtifacts[key] = art
 	c.memMu.Unlock()
-
 	return nil
 }
 
@@ -194,7 +253,7 @@ func (c *Cache) GetArtifact(ctx context.Context, key string) (*cudakernel.Artifa
 	art, ok := c.memArtifacts[key]
 	c.memMu.RUnlock()
 	if ok {
-		return cloneArtifact(art)
+		return cloneArtifact(art), nil
 	}
 
 	// Single flight deduplication for disk/remote load
@@ -210,7 +269,7 @@ func (c *Cache) GetArtifact(ctx context.Context, key string) (*cudakernel.Artifa
 			return nil, fc.err
 		}
 		if a, ok := fc.val.(*cudakernel.Artifact); ok {
-			return cloneArtifact(a)
+			return cloneArtifact(a), nil
 		}
 		return nil, ErrNotFound
 	}
@@ -230,13 +289,107 @@ func (c *Cache) GetArtifact(ctx context.Context, key string) (*cudakernel.Artifa
 	if err != nil {
 		return nil, err
 	}
-	return cloneArtifact(art)
+	return cloneArtifact(art), nil
 }
 
 func (c *Cache) loadArtifact(ctx context.Context, key string) (*cudakernel.Artifact, error) {
 	destPath := c.artifactPath(key)
 
 	// 2. Local disk check
+	c.publicationMu.Lock()
+	art, err := c.loadLocalArtifact(key, destPath)
+	c.publicationMu.Unlock()
+	if !errors.Is(err, ErrNotFound) {
+		return art, err
+	}
+
+	// 3. Remote source lookup. Callbacks run outside the publication lock.
+	if c.remote == nil {
+		return nil, ErrNotFound
+	}
+
+	rc, size, remoteErr := c.remote.FetchArtifact(ctx, key)
+	var remoteData []byte
+	if rc != nil {
+		if remoteErr == nil {
+			if size > c.maxRemoteBytes {
+				remoteErr = fmt.Errorf("%w: remote size %d exceeds limit %d", ErrDownloadLimitExceeded, size, c.maxRemoteBytes)
+			} else {
+				remoteData, remoteErr = io.ReadAll(io.LimitReader(rc, c.maxRemoteBytes+1))
+				if remoteErr != nil {
+					remoteErr = fmt.Errorf("read remote artifact: %w", remoteErr)
+				} else if int64(len(remoteData)) > c.maxRemoteBytes {
+					remoteErr = fmt.Errorf("%w: downloaded %d bytes, exceeds limit %d", ErrDownloadLimitExceeded, len(remoteData), c.maxRemoteBytes)
+				}
+			}
+		}
+		if closeErr := rc.Close(); closeErr != nil {
+			remoteErr = errors.Join(remoteErr, fmt.Errorf("close remote artifact: %w", closeErr))
+		}
+	} else if remoteErr == nil {
+		remoteErr = errors.New("nil artifact stream")
+	}
+	if err := remoteError(ctx, remoteErr); err != nil {
+		return nil, fmt.Errorf("cudacache: remote artifact: %w", err)
+	}
+
+	if err := c.verifyRemote(ctx, RemoteArtifact, key, remoteData); err != nil {
+		return nil, err
+	}
+	art, err = c.validateAndDecodeArtifact(key, remoteData, "")
+	if err != nil {
+		return nil, err
+	}
+
+	c.publicationMu.Lock()
+	defer c.publicationMu.Unlock()
+	// A local publication completed while the callback ran takes precedence.
+	c.memMu.RLock()
+	current, ok := c.memArtifacts[key]
+	c.memMu.RUnlock()
+	if ok {
+		return current, nil
+	}
+
+	// Non-fatal write error: still return the validated artifact.
+	_ = c.atomicWrite(destPath, remoteData)
+	c.memMu.Lock()
+	c.memArtifacts[key] = art
+	c.memMu.Unlock()
+	return art, nil
+}
+
+// remoteError preserves provider errors and classifies only transport failures
+// as outages. Cancellation and declared cache outcomes retain their identities.
+func remoteError(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return errors.Join(ctx.Err(), err)
+	}
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	if errors.Is(err, ErrRemoteNotFound) {
+		return fmt.Errorf("%w: %w", ErrNotFound, err)
+	}
+	for _, outcome := range []error{
+		ErrNotFound, ErrDownloadLimitExceeded, ErrCorruptArtifact, ErrCorruptReceipt,
+		ErrUntrustedSource, ErrIncompatibleTarget, ErrUnqualifiedOutcome, ErrRemoteUnavailable,
+	} {
+		if errors.Is(err, outcome) {
+			return err
+		}
+	}
+	return fmt.Errorf("%w: %w", ErrRemoteUnavailable, err)
+}
+
+// loadLocalArtifact runs under publicationMu, including validation and quarantine.
+func (c *Cache) loadLocalArtifact(key, destPath string) (*cudakernel.Artifact, error) {
+	c.memMu.RLock()
+	art, ok := c.memArtifacts[key]
+	c.memMu.RUnlock()
+	if ok {
+		return art, nil
+	}
 	data, err := readFileBounded(destPath, c.maxArtifactBytes)
 	if err == nil {
 		art, err := c.validateAndDecodeArtifact(key, data, destPath)
@@ -251,55 +404,7 @@ func (c *Cache) loadArtifact(ctx context.Context, key string) (*cudakernel.Artif
 		return nil, fmt.Errorf("cudacache: read artifact file: %w", err)
 	}
 
-	// 3. Remote source lookup
-	if c.remote == nil {
-		return nil, ErrNotFound
-	}
-
-	rc, size, err := c.remote.FetchArtifact(ctx, key)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if errors.Is(err, ErrRemoteNotFound) {
-			return nil, ErrNotFound
-		}
-		return nil, fmt.Errorf("%w: %v", ErrRemoteUnavailable, err)
-	}
-	if rc == nil {
-		return nil, fmt.Errorf("%w: nil artifact stream", ErrRemoteUnavailable)
-	}
-	defer rc.Close()
-
-	if size > c.maxRemoteBytes {
-		return nil, fmt.Errorf("%w: remote size %d exceeds limit %d", ErrDownloadLimitExceeded, size, c.maxRemoteBytes)
-	}
-
-	// Bounded reading to guard against malicious/unbounded streams
-	limitReader := io.LimitReader(rc, c.maxRemoteBytes+1)
-	remoteData, err := io.ReadAll(limitReader)
-	if err != nil {
-		return nil, fmt.Errorf("cudacache: read remote stream: %w", err)
-	}
-	if int64(len(remoteData)) > c.maxRemoteBytes {
-		return nil, fmt.Errorf("%w: downloaded %d bytes, exceeds limit %d", ErrDownloadLimitExceeded, len(remoteData), c.maxRemoteBytes)
-	}
-
-	art, err := c.validateAndDecodeArtifact(key, remoteData, "")
-	if err != nil {
-		return nil, err
-	}
-
-	// Write verified artifact to local CAS
-	if err := c.atomicWrite(destPath, remoteData); err != nil {
-		// Non-fatal write error: still return artifact
-	}
-
-	c.memMu.Lock()
-	c.memArtifacts[key] = art
-	c.memMu.Unlock()
-
-	return art, nil
+	return nil, ErrNotFound
 }
 
 func (c *Cache) validateAndDecodeArtifact(key string, data []byte, localFilePath string) (*cudakernel.Artifact, error) {
@@ -308,26 +413,45 @@ func (c *Cache) validateAndDecodeArtifact(key string, data []byte, localFilePath
 		return nil, fmt.Errorf("%w: artifact bytes %d exceed limit", ErrCorruptArtifact, len(data))
 	}
 
-	var art cudakernel.Artifact
-	if err := json.Unmarshal(data, &art); err != nil {
+	var header struct {
+		SchemaVersion *int `json:"schema_version"`
+	}
+	if err := json.Unmarshal(data, &header); err != nil {
 		c.quarantine(key, data, localFilePath)
 		return nil, fmt.Errorf("%w: unmarshal failed: %v", ErrCorruptArtifact, err)
 	}
-
-	// Verify SHA-256 of Raw bytes against art.Digest
-	computed := sha256.Sum256(art.Raw)
-	computedHex := hex.EncodeToString(computed[:])
-	if art.Digest != computedHex {
+	if header.SchemaVersion == nil || *header.SchemaVersion != ArtifactSchemaVersion {
+		version := 0
+		if header.SchemaVersion != nil {
+			version = *header.SchemaVersion
+		}
 		c.quarantine(key, data, localFilePath)
-		return nil, fmt.Errorf("%w: digest mismatch (want %s, got %s)", ErrCorruptArtifact, art.Digest, computedHex)
+		return nil, fmt.Errorf("%w: unsupported artifact schema version %d (want %d)", ErrCorruptArtifact, version, ArtifactSchemaVersion)
 	}
 
-	if err := art.Validate(); err != nil {
+	var p persistedArtifact
+	if err := json.Unmarshal(data, &p); err != nil {
+		c.quarantine(key, data, localFilePath)
+		return nil, fmt.Errorf("%w: unmarshal failed: %v", ErrCorruptArtifact, err)
+	}
+	spec := p.ArtifactSpec
+	spec.Kind = p.Kind
+
+	// Verify SHA-256 of Raw bytes against the recorded digest.
+	computed := sha256.Sum256(spec.Raw)
+	computedHex := hex.EncodeToString(computed[:])
+	if p.Digest != computedHex {
+		c.quarantine(key, data, localFilePath)
+		return nil, fmt.Errorf("%w: digest mismatch (want %s, got %s)", ErrCorruptArtifact, p.Digest, computedHex)
+	}
+
+	art, err := cudakernel.NewArtifactFromSpec(spec)
+	if err != nil {
 		c.quarantine(key, data, localFilePath)
 		return nil, fmt.Errorf("%w: validation failed: %v", ErrCorruptArtifact, err)
 	}
 
-	return &art, nil
+	return art, nil
 }
 
 func (c *Cache) quarantine(key string, data []byte, localFilePath string) {
@@ -339,6 +463,33 @@ func (c *Cache) quarantine(key string, data []byte, localFilePath string) {
 	}
 	qPath := filepath.Join(c.quarantineDir, fmt.Sprintf("%s.%d.corrupt", key, time.Now().UnixNano()))
 	_ = os.WriteFile(qPath, data, 0o644)
+}
+
+func decodeReceipt(key string, data []byte) (*SearchReceipt, error) {
+	var header struct {
+		SchemaVersion *int `json:"schema_version"`
+	}
+	if err := json.Unmarshal(data, &header); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrCorruptReceipt, err)
+	}
+	if header.SchemaVersion == nil || *header.SchemaVersion != ReceiptSchemaVersion {
+		version := 0
+		if header.SchemaVersion != nil {
+			version = *header.SchemaVersion
+		}
+		return nil, fmt.Errorf("%w: unsupported receipt schema version %d (want %d)", ErrCorruptReceipt, version, ReceiptSchemaVersion)
+	}
+	var receipt SearchReceipt
+	if err := json.Unmarshal(data, (*receiptAlias)(&receipt)); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrCorruptReceipt, err)
+	}
+	if err := receipt.Validate(); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrCorruptReceipt, err)
+	}
+	if SearchReceiptKey(receipt.PolicyID, receipt.WorkloadKey) != key {
+		return nil, fmt.Errorf("%w: identity mismatch", ErrCorruptReceipt)
+	}
+	return &receipt, nil
 }
 
 // PutReceipt writes a SearchReceipt under policyID and workloadKey.
@@ -354,25 +505,27 @@ func (c *Cache) PutReceipt(ctx context.Context, receipt *SearchReceipt) error {
 	}
 
 	key := SearchReceiptKey(receipt.PolicyID, receipt.WorkloadKey)
-	data, err := json.Marshal(receipt)
+	data, err := MarshalReceipt(receipt)
 	if err != nil {
 		return fmt.Errorf("cudacache: marshal receipt: %w", err)
 	}
 	if int64(len(data)) > c.maxArtifactBytes {
 		return ErrDownloadLimitExceeded
 	}
-	var snapshot SearchReceipt
-	if err := json.Unmarshal(data, &snapshot); err != nil {
+	snapshot, err := decodeReceipt(key, data)
+	if err != nil {
 		return err
 	}
 
 	destPath := c.receiptPath(key)
+	c.publicationMu.Lock()
+	defer c.publicationMu.Unlock()
 	if err := c.atomicWrite(destPath, data); err != nil {
 		return fmt.Errorf("cudacache: write receipt: %w", err)
 	}
 
 	c.memMu.Lock()
-	c.memReceipts[key] = &snapshot
+	c.memReceipts[key] = snapshot
 	c.memMu.Unlock()
 
 	return nil
@@ -395,55 +548,75 @@ func (c *Cache) GetReceipt(ctx context.Context, policyID SearchPolicyID, workloa
 
 	// Disk check
 	destPath := c.receiptPath(key)
-	data, err := readFileBounded(destPath, c.maxArtifactBytes)
-	if err == nil {
-		var receipt SearchReceipt
-		if err := json.Unmarshal(data, &receipt); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrCorruptReceipt, err)
+	c.publicationMu.Lock()
+	r, err := c.loadLocalReceipt(key, destPath)
+	c.publicationMu.Unlock()
+	if !errors.Is(err, ErrNotFound) {
+		if err != nil {
+			return nil, err
 		}
-		if err := receipt.Validate(); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrCorruptReceipt, err)
-		}
-		if SearchReceiptKey(receipt.PolicyID, receipt.WorkloadKey) != key {
-			return nil, fmt.Errorf("%w: identity mismatch", ErrCorruptReceipt)
-		}
-		c.memMu.Lock()
-		c.memReceipts[key] = &receipt
-		c.memMu.Unlock()
-		return cloneReceipt(&receipt)
-	} else if !os.IsNotExist(err) {
-		return nil, fmt.Errorf("cudacache: read receipt file: %w", err)
+		return cloneReceipt(r)
 	}
 
-	// Remote check
+	// Remote check. Callbacks run outside the publication lock.
 	if c.remote != nil {
 		rData, err := c.remote.FetchReceipt(ctx, key)
+		if err == nil && ctx.Err() != nil {
+			err = ctx.Err()
+		}
 		if err == nil {
 			if int64(len(rData)) > c.maxRemoteBytes || int64(len(rData)) > c.maxArtifactBytes {
 				return nil, ErrDownloadLimitExceeded
 			}
-			var receipt SearchReceipt
-			if err := json.Unmarshal(rData, &receipt); err != nil {
-				return nil, fmt.Errorf("%w: %v", ErrCorruptReceipt, err)
+			if err := c.verifyRemote(ctx, RemoteReceipt, key, rData); err != nil {
+				return nil, err
 			}
-			if err := receipt.Validate(); err != nil {
-				return nil, fmt.Errorf("%w: %v", ErrCorruptReceipt, err)
+			receipt, err := decodeReceipt(key, rData)
+			if err != nil {
+				return nil, err
 			}
-			if SearchReceiptKey(receipt.PolicyID, receipt.WorkloadKey) != key {
-				return nil, fmt.Errorf("%w: identity mismatch", ErrCorruptReceipt)
+
+			c.publicationMu.Lock()
+			defer c.publicationMu.Unlock()
+			// Preserve any publication completed while the callback ran.
+			c.memMu.RLock()
+			current, ok := c.memReceipts[key]
+			c.memMu.RUnlock()
+			if ok {
+				return cloneReceipt(current)
 			}
 			_ = c.atomicWrite(destPath, rData)
 			c.memMu.Lock()
-			c.memReceipts[key] = &receipt
+			c.memReceipts[key] = receipt
 			c.memMu.Unlock()
-			return cloneReceipt(&receipt)
+			return cloneReceipt(receipt)
 		}
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+		return nil, fmt.Errorf("cudacache: fetch receipt: %w", remoteError(ctx, err))
+	}
+
+	return nil, ErrNotFound
+}
+
+// loadLocalReceipt runs under publicationMu so it cannot cache an older disk read.
+func (c *Cache) loadLocalReceipt(key, destPath string) (*SearchReceipt, error) {
+	c.memMu.RLock()
+	r, ok := c.memReceipts[key]
+	c.memMu.RUnlock()
+	if ok {
+		return r, nil
+	}
+	data, err := readFileBounded(destPath, c.maxArtifactBytes)
+	if err == nil {
+		receipt, err := decodeReceipt(key, data)
+		if err != nil {
+			return nil, err
 		}
-		if !errors.Is(err, ErrRemoteNotFound) {
-			return nil, fmt.Errorf("cudacache: fetch receipt: %w", err)
-		}
+		c.memMu.Lock()
+		c.memReceipts[key] = receipt
+		c.memMu.Unlock()
+		return receipt, nil
+	} else if !os.IsNotExist(err) {
+		return nil, fmt.Errorf("cudacache: read receipt file: %w", err)
 	}
 
 	return nil, ErrNotFound
@@ -477,14 +650,11 @@ func readFileBounded(path string, limit int64) ([]byte, error) {
 	return b, nil
 }
 
-func cloneArtifact(a *cudakernel.Artifact) (*cudakernel.Artifact, error) {
-	b, err := json.Marshal(a)
-	if err != nil {
-		return nil, err
-	}
-	var copy cudakernel.Artifact
-	err = json.Unmarshal(b, &copy)
-	return &copy, err
+// cloneArtifact copies the handle so a caller replacing *a cannot replace
+// the cached handle. The copy shares the artifact's immutable identity.
+func cloneArtifact(a *cudakernel.Artifact) *cudakernel.Artifact {
+	copy := *a
+	return &copy
 }
 
 func cloneReceipt(r *SearchReceipt) (*SearchReceipt, error) {
