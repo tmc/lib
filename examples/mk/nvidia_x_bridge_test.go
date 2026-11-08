@@ -203,6 +203,25 @@ func TestInspectZeroCopyCheckpointAndAutotunePTX(t *testing.T) {
 	}
 }
 
+func TestVerifyCUDAMegaCooperativeDecodeHostEmu(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	sum, err := VerifyCUDAMegaCooperativeDecode(ctx, 2)
+	if err != nil {
+		t.Fatalf("VerifyCUDAMegaCooperativeDecode(batchM=2): %v", err)
+	}
+	if sum.IKETViolations != 0 {
+		t.Errorf("IKETViolations = %d, want 0", sum.IKETViolations)
+	}
+	if sum.MaxAbsLogitDiff > 1e-4 {
+		t.Errorf("MaxAbsLogitDiff = %g, want <= 1e-4", sum.MaxAbsLogitDiff)
+	}
+	if len(sum.Tokens) != 2 {
+		t.Errorf("len(Tokens) = %d, want 2", len(sum.Tokens))
+	}
+}
+
 func TestVerifyDecoderLayerIKETNative(t *testing.T) {
 	if os.Getenv("MK_NATIVE_TEST") != "1" {
 		t.Skip("native qualification pending: MK_NATIVE_TEST=1 required")

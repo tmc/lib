@@ -77,8 +77,10 @@ type GPUScratchpad struct {
 	FFNOut       cudamem.Slice[float32]
 	Logits       cudamem.Slice[float32]
 	TokenIn      cudamem.Slice[int32]
+	PosIn        cudamem.Slice[int32]
 	TokenOut     cudamem.Slice[int32]
 	HostTokenIn  []int32
+	HostPosIn    []int32
 	HostTokenOut []int32
 
 	arena *cudamem.Arena
@@ -115,8 +117,10 @@ func NewGPUScratchpad(dev *cuda.Device, tracker *cudamem.Tracker, cfg *ModelConf
 		FFNOut:       cudamem.AllocIn[float32](a, "ffnOut", cfg.HiddenSize),
 		Logits:       cudamem.AllocIn[float32](a, "logits", cfg.VocabSize),
 		TokenIn:      cudamem.AllocIn[int32](a, "tokenIn", 1),
+		PosIn:        cudamem.AllocIn[int32](a, "posIn", 1),
 		TokenOut:     cudamem.AllocIn[int32](a, "tokenOut", 1),
 		HostTokenIn:  make([]int32, 1),
+		HostPosIn:    make([]int32, 1),
 		HostTokenOut: make([]int32, 1),
 		arena:        a,
 	}
@@ -312,6 +316,17 @@ func gpuForwardPassStep(
 func gpuStageToken(sp *GPUScratchpad, tokenID int32, stream *cuda.Stream) error {
 	hostTokenIn := []int32{tokenID}
 	return sp.TokenIn.CopyFromHostAsync(hostTokenIn, stream)
+}
+
+// gpuStageTokenAndPos copies both the input token and the decode position to
+// device-resident scalar slots in sp ahead of a CUDA graph replay so the
+// captured graph needs no per-token cuGraphExecUpdate.
+func gpuStageTokenAndPos(sp *GPUScratchpad, tokenID int32, pos int, stream *cuda.Stream) error {
+	if err := gpuStageToken(sp, tokenID, stream); err != nil {
+		return err
+	}
+	hostPosIn := []int32{int32(pos)}
+	return sp.PosIn.CopyFromHostAsync(hostPosIn, stream)
 }
 
 // gpuReadToken returns the sampled token once the stream has drained.

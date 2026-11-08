@@ -183,6 +183,7 @@ type serveStep struct {
 	workspace                   cudamem.Slice[byte]
 	qkvP, oP, guP, downP, headP map[int]*servePlan
 	iket                        *serveIKET
+	mega                        *serveMegakernel
 	// reqTrace traces the steps of traced requests; nil unless enabled.
 	reqTrace *serveRequestTrace
 
@@ -734,6 +735,11 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 			return nil, fmt.Errorf("serve step: enable iket: %w", err)
 		}
 	}
+	if serveMegakernelEnabled() && !s.fp8 && s.tp == nil {
+		if s.mega, err = newServeMegakernel(s); err != nil {
+			return nil, fmt.Errorf("serve step: megakernel: %w", err)
+		}
+	}
 	if s.fp8 && !s.eager {
 		err := dev.WithContext(func() error {
 			for _, sh := range fp8DecodeWarmShapes() {
@@ -939,6 +945,10 @@ func (s *serveStep) close() error {
 	}
 	for _, e := range s.graphs {
 		err = errors.Join(err, e.Destroy())
+	}
+	if s.mega != nil {
+		err = errors.Join(err, s.mega.close())
+		s.mega = nil
 	}
 	for _, plans := range []map[int]*servePlan{s.qkvP, s.oP, s.guP, s.downP, s.headP} {
 		for _, p := range plans {
@@ -1565,6 +1575,9 @@ type serveOp struct {
 
 // ops returns the launches of a step of shape sh.
 func (s *serveStep) ops(sh serveShape) []serveOp {
+	if s.mega != nil && !s.fp8 && s.tp == nil && !sh.tiles && sh.rows <= serveMegaMaxRows {
+		return s.mega.ops(s, sh)
+	}
 	m, mo, ms := sh.rows, sh.outputs, sh.singles
 	cfg := &s.cfg
 	R := s.maxRows

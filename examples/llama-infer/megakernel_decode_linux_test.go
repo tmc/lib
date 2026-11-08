@@ -1,0 +1,833 @@
+//go:build linux && !tpu
+
+package main
+
+import (
+	"context"
+	"math"
+	"os"
+	"slices"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmc/lib/nvidia/cupti"
+	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cudaattn"
+	"github.com/tmc/lib/nvidia/x/cudakv"
+	"github.com/tmc/lib/nvidia/x/cudalock"
+	"github.com/tmc/lib/nvidia/x/cudamega"
+	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuptiactivity"
+	"github.com/tmc/lib/nvidia/x/nvrtcx"
+)
+
+func TestDecodeGraphZeroUpdateReplay(t *testing.T) {
+	if os.Getenv("LLAMA_MEGAKERNEL_NATIVE") != "1" && os.Getenv("LLAMA_SERVE_IKET_NATIVE") != "1" {
+		t.Skip("native qualification pending: LLAMA_MEGAKERNEL_NATIVE=1 required")
+	}
+	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+		t.Fatalf("native gate enabled without inherited GPU lock: %v", err)
+	}
+
+	dev, err := cuda.NewDevice(0)
+	if err != nil {
+		t.Fatalf("cuda.NewDevice(0): %v", err)
+	}
+	defer dev.Close()
+
+	cfg := ModelConfig{
+		HiddenSize:        128,
+		IntermediateSize:  256,
+		NumHiddenLayers:   2,
+		NumAttentionHeads: 4,
+		NumKeyValueHeads:  2,
+		VocabSize:         64,
+		MaxSeqLen:         32,
+		RmsNormEps:        1e-5,
+		RopeTheta:         10000.0,
+		FuseEGraph:        true,
+	}
+	hd := cfg.HeadDim()
+	qDim := cfg.NumAttentionHeads * hd
+	kvDim := cfg.NumKeyValueHeads * hd
+
+	mkHost := func(n int, scale float32, seed int) []float32 {
+		out := make([]float32, n)
+		for i := range out {
+			out[i] = float32(math.Sin(float64(i*7+seed))) * scale
+		}
+		return out
+	}
+	hostW := &ModelWeights{
+		EmbedTokens: mkHost(cfg.VocabSize*cfg.HiddenSize, 0.05, 1),
+		Norm:        mkHost(cfg.HiddenSize, 1.0, 2),
+		LMHead:      mkHost(cfg.VocabSize*cfg.HiddenSize, 0.05, 3),
+		Layers:      make([]LayerWeights, cfg.NumHiddenLayers),
+	}
+	for l := 0; l < cfg.NumHiddenLayers; l++ {
+		hostW.Layers[l] = LayerWeights{
+			InputNorm: mkHost(cfg.HiddenSize, 1.0, 10+l*10),
+			PostNorm:  mkHost(cfg.HiddenSize, 1.0, 11+l*10),
+			WQ:        mkHost(qDim*cfg.HiddenSize, 0.04, 12+l*10),
+			WK:        mkHost(kvDim*cfg.HiddenSize, 0.04, 13+l*10),
+			WV:        mkHost(kvDim*cfg.HiddenSize, 0.04, 14+l*10),
+			WO:        mkHost(cfg.HiddenSize*qDim, 0.04, 15+l*10),
+			WGate:     mkHost(cfg.IntermediateSize*cfg.HiddenSize, 0.04, 16+l*10),
+			WUp:       mkHost(cfg.IntermediateSize*cfg.HiddenSize, 0.04, 17+l*10),
+			WDown:     mkHost(cfg.HiddenSize*cfg.IntermediateSize, 0.04, 18+l*10),
+		}
+	}
+
+	tracker := &cudamem.Tracker{}
+	gpuW, err := UploadModelToGPU(dev, tracker, hostW, &cfg)
+	if err != nil {
+		t.Fatalf("UploadModelToGPU: %v", err)
+	}
+	defer gpuW.Free()
+
+	gm, err := CompileGPUModules(dev)
+	if err != nil {
+		t.Fatalf("CompileGPUModules: %v", err)
+	}
+	defer gm.Close()
+
+	attnCompiled, err := nvrtcx.Compile(cudaattn.CausalFlashAttentionTemplate,
+		nvrtcx.WithName("attn.cu"),
+		nvrtcx.WithDeviceArch(dev),
+	)
+	if err != nil {
+		t.Fatalf("Compile attn.cu: %v", err)
+	}
+	attnMod, err := loadCUDAProgram(dev, attnCompiled)
+	if err != nil {
+		t.Fatalf("loadCUDAProgram(attn): %v", err)
+	}
+	defer attnMod.Close()
+	rawAttn, err := attnMod.Function("CausalFlashAttentionDecode")
+	if err != nil {
+		t.Fatalf("Function(CausalFlashAttentionDecode): %v", err)
+	}
+	attnFn, err := newBoundedKernel(dev, rawAttn)
+	if err != nil {
+		t.Fatalf("newBoundedKernel: %v", err)
+	}
+
+	const argmaxSrc = `
+extern "C" __global__ void TestArgmaxSample(const float* __restrict__ logits, int* __restrict__ out, int vocab) {
+    if (threadIdx.x == 0 && blockIdx.x == 0) {
+        float best = logits[0];
+        int best_i = 0;
+        for (int i = 1; i < vocab; ++i) {
+            if (logits[i] > best) {
+                best = logits[i];
+                best_i = i;
+            }
+        }
+        out[0] = best_i;
+    }
+}
+`
+	sampleCompiled, err := nvrtcx.Compile(argmaxSrc,
+		nvrtcx.WithName("sample.cu"),
+		nvrtcx.WithDeviceArch(dev),
+	)
+	if err != nil {
+		t.Fatalf("Compile sample.cu: %v", err)
+	}
+	sampleMod, err := loadCUDAProgram(dev, sampleCompiled)
+	if err != nil {
+		t.Fatalf("loadCUDAProgram(sample): %v", err)
+	}
+	defer sampleMod.Close()
+	sampleFn, err := sampleMod.Function("TestArgmaxSample")
+	if err != nil {
+		t.Fatalf("Function(TestArgmaxSample): %v", err)
+	}
+
+	stream, err := dev.NewStream()
+	if err != nil {
+		t.Fatalf("NewStream: %v", err)
+	}
+	defer stream.Close()
+
+	kvEager, err := cudakv.NewTracked(dev, tracker, cfg.NumHiddenLayers, cfg.NumKeyValueHeads, hd, cfg.MaxSeqLen)
+	if err != nil {
+		t.Fatalf("NewTracked(eager): %v", err)
+	}
+	defer kvEager.Close()
+
+	spEager, err := NewGPUScratchpad(dev, tracker, &cfg)
+	if err != nil {
+		t.Fatalf("NewGPUScratchpad(eager): %v", err)
+	}
+	defer spEager.Free()
+	spEager.graph = nil
+
+	kvGraph, err := cudakv.NewTracked(dev, tracker, cfg.NumHiddenLayers, cfg.NumKeyValueHeads, hd, cfg.MaxSeqLen)
+	if err != nil {
+		t.Fatalf("NewTracked(graph): %v", err)
+	}
+	defer kvGraph.Close()
+
+	spGraph, err := NewGPUScratchpad(dev, tracker, &cfg)
+	if err != nil {
+		t.Fatalf("NewGPUScratchpad(graph): %v", err)
+	}
+	defer spGraph.Free()
+	spGraph.graph = &decodeGraph{}
+
+	const steps = 8
+	tokEager := int32(3)
+	tokGraph := int32(3)
+	for pos := 0; pos < steps; pos++ {
+		var err error
+		tokEager, err = GPUForwardPassStep(gpuW, &cfg, kvEager, spEager, gm, attnFn, sampleFn, tokEager, pos, stream, true)
+		if err != nil {
+			t.Fatalf("eager GPUForwardPassStep(pos=%d): %v", pos, err)
+		}
+		tokGraph, err = spGraph.graph.step(gpuW, &cfg, kvGraph, spGraph, gm, attnFn, sampleFn, tokGraph, pos, stream, nil)
+		if err != nil {
+			t.Fatalf("graph step(pos=%d): %v", pos, err)
+		}
+		if tokGraph != tokEager {
+			t.Fatalf("pos=%d: graph token=%d != eager token=%d", pos, tokGraph, tokEager)
+		}
+	}
+
+	if spGraph.graph.rebuilds != 1 {
+		t.Fatalf("decodeGraph rebuilds = %d, want 1 (zero per-token cuGraphExecUpdate)", spGraph.graph.rebuilds)
+	}
+	if spGraph.graph.replays != steps {
+		t.Fatalf("decodeGraph replays = %d, want %d", spGraph.graph.replays, steps)
+	}
+}
+
+func TestServeMegakernelDecodeParityAndZeroMemset(t *testing.T) {
+	if os.Getenv("LLAMA_MEGAKERNEL_NATIVE") != "1" && os.Getenv("LLAMA_SERVE_IKET_NATIVE") != "1" {
+		t.Skip("native qualification pending: LLAMA_MEGAKERNEL_NATIVE=1 required")
+	}
+	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+		t.Fatalf("native gate enabled without inherited GPU lock: %v", err)
+	}
+
+	dev, tracker, w, cfg, cleanup := loadOrBuildServeTestModel(t)
+	defer cleanup()
+
+	t.Setenv("LLAMA_SERVE_MEGAKERNEL", "0")
+	baseStep, err := newServeStep(dev, tracker, w, cfg, 8)
+	if err != nil {
+		t.Fatalf("newServeStep(baseline): %v", err)
+	}
+	defer baseStep.close()
+
+	t.Setenv("LLAMA_SERVE_MEGAKERNEL", "1")
+	megaStep, err := newServeStep(dev, tracker, w, cfg, 8)
+	if err != nil {
+		t.Fatalf("newServeStep(megakernel): %v", err)
+	}
+	defer megaStep.close()
+
+	if megaStep.mega == nil {
+		t.Fatal("megaStep.mega is nil with LLAMA_SERVE_MEGAKERNEL=1")
+	}
+	if _, err := cudamega.PrepareCooperativeGrid(
+		megaStep.mega.grid.CTAs,
+		megaStep.mega.grid.ThreadsPerCTA,
+		megaStep.mega.grid.SharedBytes,
+		megaStep.mega.grid.MaxActivePerSM,
+		megaStep.mega.grid.MultiProcessorCount,
+	); err != nil {
+		t.Fatalf("PrepareCooperativeGrid validation failed: %v", err)
+	}
+
+	ctx := context.Background()
+	for _, m := range []int{1, 2, 4} {
+		for stepIdx := 0; stepIdx < 4; stepIdx++ {
+			rows := make([]serveRow, m)
+			outputs := make([]int, m)
+			for r := 0; r < m; r++ {
+				rows[r] = serveRow{
+					token: int32((stepIdx*7 + r*5 + 3) % cfg.VocabSize),
+					slot:  r,
+					pos:   stepIdx,
+				}
+				outputs[r] = r
+			}
+			want, err := baseStep.run(ctx, rows, outputs)
+			if err != nil {
+				t.Fatalf("baseStep.run(m=%d, step=%d): %v", m, stepIdx, err)
+			}
+			got, err := megaStep.run(ctx, rows, outputs)
+			if err != nil {
+				t.Fatalf("megaStep.run(m=%d, step=%d): %v", m, stepIdx, err)
+			}
+			for r := 0; r < m; r++ {
+				if got[r] != want[r] {
+					t.Fatalf("m=%d step=%d row=%d: megakernel token=%d != baseline token=%d", m, stepIdx, r, got[r], want[r])
+				}
+			}
+		}
+	}
+
+	// Verify monotonic epoch counter advanced without any cudaMemsetAsync reset.
+	hostEpoch := make([]uint64, 1)
+	if err := dev.WithContext(func() error { return megaStep.mega.readyEpoch.CopyToHost(hostEpoch) }); err != nil {
+		t.Fatalf("CopyToHost(readyEpoch): %v", err)
+	}
+	epoch := hostEpoch[0] >> 32
+	if epoch == 0 {
+		t.Fatalf("megakernel readyEpoch upper 32 bits = 0 after 12 multi-layer decode steps, want > 0")
+	}
+}
+
+func TestServeMegakernelL4Qualification(t *testing.T) {
+	if os.Getenv("LLAMA_MEGAKERNEL_L4_QUAL") != "1" {
+		t.Skip("native qualification pending: LLAMA_MEGAKERNEL_L4_QUAL=1 required")
+	}
+	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+		t.Fatalf("native gate enabled without inherited GPU lock: %v", err)
+	}
+	modelPath := os.Getenv("LLAMA_MODEL_PATH")
+	if modelPath == "" {
+		t.Fatal("LLAMA_MEGAKERNEL_L4_QUAL=1 requires LLAMA_MODEL_PATH pointing to Llama-3.2-1B-Instruct")
+	}
+
+	cfg := Llama3_2_1BConfig(modelPath)
+	cfg.Precision = "bf16"
+	cfg.MaxSeqLen = 512
+	eng, err := GetOrCompileEngine(cfg)
+	if err != nil {
+		t.Fatalf("GetOrCompileEngine(%q): %v", modelPath, err)
+	}
+	dev, tracker, w, mCfg := eng.dev, eng.memory, eng.weights, eng.mCfg
+
+	t.Setenv("LLAMA_SERVE_MEGAKERNEL", "0")
+	baseStep, err := newServeStep(dev, tracker, w, mCfg, 8)
+	if err != nil {
+		t.Fatalf("newServeStep(baseline): %v", err)
+	}
+	defer baseStep.close()
+
+	t.Setenv("LLAMA_SERVE_MEGAKERNEL", "1")
+	megaStep, err := newServeStep(dev, tracker, w, mCfg, 8)
+	if err != nil {
+		t.Fatalf("newServeStep(megakernel): %v", err)
+	}
+	defer megaStep.close()
+	if megaStep.mega == nil {
+		t.Fatal("megaStep.mega is nil")
+	}
+	t.Logf("MEGA_GRID ctas=%d threads=%d maxActivePerSM=%d sms=%d maxResident=%d",
+		megaStep.mega.grid.CTAs, megaStep.mega.grid.ThreadsPerCTA,
+		megaStep.mega.grid.MaxActivePerSM, megaStep.mega.grid.MultiProcessorCount,
+		megaStep.mega.grid.MaxResidentCTAs())
+
+	ctx := context.Background()
+
+	// Build 4 distinct tokenized prompts so slots 0..3 hold real KV prefixes.
+	prompts := []string{
+		"<|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\nExplain how a GPU warp scheduler hides global memory latency in three concise sentences.<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n",
+		"<|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\nList the first eight prime numbers in ascending order.<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n",
+		"<|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\nWhat is the capital city of Japan and what island is it on?<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n",
+		"<|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\nWrite a short formula for kinetic energy in classical mechanics.<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n",
+	}
+	promptToks := make([][]int32, len(prompts))
+	for i, p := range prompts {
+		toks, err := eng.tokenizer.Encode(p)
+		if err != nil {
+			t.Fatalf("Encode prompt %d: %v", i, err)
+		}
+		if len(toks) < 8 {
+			t.Fatalf("prompt %d too short: %d tokens", i, len(toks))
+		}
+		promptToks[i] = toks
+	}
+
+	prefillSlots := func(step *serveStep, numSlots int) ([]int32, []int) {
+		firstTok := make([]int32, numSlots)
+		nextPos := make([]int, numSlots)
+		for sIdx := 0; sIdx < numSlots; sIdx++ {
+			pt := promptToks[sIdx]
+			rows := make([]serveRow, len(pt))
+			for j, tok := range pt {
+				rows[j] = serveRow{token: tok, slot: sIdx, pos: j}
+			}
+			out, err := step.run(ctx, rows, []int{len(pt) - 1})
+			if err != nil {
+				t.Fatalf("prefill slot %d: %v", sIdx, err)
+			}
+			firstTok[sIdx] = out[0]
+			nextPos[sIdx] = len(pt)
+		}
+		return firstTok, nextPos
+	}
+
+	readLogits := func(step *serveStep, mo int) []float32 {
+		host := make([]float32, mo*mCfg.VocabSize)
+		if err := dev.WithContext(func() error {
+			return step.logits.Slice(0, mo*mCfg.VocabSize).CopyToHost(host)
+		}); err != nil {
+			t.Fatalf("CopyToHost(logits): %v", err)
+		}
+		return host
+	}
+
+	top2Margin := func(logits []float32) float32 {
+		best1, best2 := float32(math.Inf(-1)), float32(math.Inf(-1))
+		for _, v := range logits {
+			if v > best1 {
+				best2 = best1
+				best1 = v
+			} else if v > best2 {
+				best2 = v
+			}
+		}
+		return best1 - best2
+	}
+
+	// 1. CUPTI Activity Count: Launches & GPU Kernels per Token (Normal Graph vs Megakernel Graph vs Megakernel Eager).
+	t.Run("CUPTILaunchesPerToken", func(t *testing.T) {
+		const traceTokens = 32
+		measureCUPTI := func(label string, step *serveStep, eager bool, batchM int) (kernelsPerTok, graphLaunchPerTok, driverLaunchPerTok, runtimeLaunchPerTok, memsetsPerTok float64) {
+			prevEager := step.eager
+			step.eager = eager
+			defer func() { step.eager = prevEager }()
+
+			initTok, initPos := prefillSlots(step, batchM)
+			// Warm up 4 decode steps so graph capture & workspace setup happen outside CUPTI.
+			rows := make([]serveRow, batchM)
+			outs := make([]int, batchM)
+			for r := 0; r < batchM; r++ {
+				rows[r] = serveRow{token: initTok[r], slot: r, pos: initPos[r]}
+				outs[r] = r
+			}
+			for wStep := 0; wStep < 4; wStep++ {
+				next, err := step.run(ctx, rows, outs)
+				if err != nil {
+					t.Fatalf("%s warmup step %d: %v", label, wStep, err)
+				}
+				for r := 0; r < batchM; r++ {
+					rows[r].token = next[r]
+					rows[r].pos++
+				}
+			}
+			if err := dev.WithContext(driver.CtxSynchronize); err != nil {
+				t.Fatalf("%s pre-CUPTI sync: %v", label, err)
+			}
+
+			sess, err := cuptiactivity.Start(cuptiactivity.Config{
+				Kinds: []cupti.ActivityKind{
+					cupti.ActivityKindConcurrentKernel,
+					cupti.ActivityKindDriver,
+					cupti.ActivityKindRuntime,
+					cupti.ActivityKindMemset,
+				},
+				BufferBytes:          4 << 20,
+				MaxBuffers:           32,
+				MaxRecords:           200000,
+				UnfilteredDriverAPIs: true,
+			})
+			if sess != nil {
+				defer sess.Close()
+			}
+			if err != nil {
+				t.Fatalf("cuptiactivity.Start(%s): %v", label, err)
+			}
+
+			for tokIdx := 0; tokIdx < traceTokens; tokIdx++ {
+				next, err := step.run(ctx, rows, outs)
+				if err != nil {
+					t.Fatalf("%s step %d: %v", label, tokIdx, err)
+				}
+				for r := 0; r < batchM; r++ {
+					rows[r].token = next[r]
+					rows[r].pos++
+				}
+			}
+			if err := dev.WithContext(driver.CtxSynchronize); err != nil {
+				t.Fatalf("%s post-CUPTI sync: %v", label, err)
+			}
+			if err := sess.Close(); err != nil {
+				t.Fatalf("cuptiactivity.Close(%s): %v", label, err)
+			}
+			res := sess.Result()
+			if !res.Closed || res.PendingBuffers != 0 || res.RefusedBuffers != 0 || res.DroppedRecords != 0 || res.IncompleteRecords != 0 || res.FirstError != nil {
+				t.Fatalf("%s unclean CUPTI result: closed=%v pending=%d refused=%d dropped=%d incomplete=%d err=%v",
+					label, res.Closed, res.PendingBuffers, res.RefusedBuffers, res.DroppedRecords, res.IncompleteRecords, res.FirstError)
+			}
+
+			var totalKernels, graphKernels, memsets int
+			kernelNames := map[string]int{}
+			driverCalls := map[string]int{}
+			runtimeCalls := map[string]int{}
+			for _, rec := range res.Records {
+				switch rec.Kind {
+				case cupti.ActivityKindConcurrentKernel:
+					totalKernels++
+					if rec.GraphID != 0 {
+						graphKernels++
+					}
+					kernelNames[rec.Name]++
+				case cupti.ActivityKindMemset:
+					memsets++
+				case cupti.ActivityKindDriver:
+					name, err := cupti.GetCallbackName(cupti.CbDomainDriverApi, rec.CallbackID)
+					if err == nil {
+						driverCalls[name]++
+					}
+				case cupti.ActivityKindRuntime:
+					name, err := cupti.GetCallbackName(cupti.CbDomainRuntimeApi, rec.CallbackID)
+					if err == nil {
+						runtimeCalls[name]++
+					}
+				}
+			}
+
+			var cuGraphLaunches, cuKernelLaunches, cudaRuntimeLaunches int
+			for name, cnt := range driverCalls {
+				switch name {
+				case "cuGraphLaunch", "cuGraphLaunch_ptsz":
+					cuGraphLaunches += cnt
+				case "cuLaunchKernel", "cuLaunchKernel_ptsz", "cuLaunchKernelEx", "cuLaunchKernelEx_ptsz", "cuLaunchCooperativeKernel", "cuLaunchCooperativeKernel_ptsz":
+					cuKernelLaunches += cnt
+				}
+			}
+			for name, cnt := range runtimeCalls {
+				if strings.HasPrefix(name, "cudaLaunch") || strings.HasPrefix(name, "cudaGraphLaunch") {
+					cudaRuntimeLaunches += cnt
+				}
+			}
+
+			kernelsPerTok = float64(totalKernels) / float64(traceTokens)
+			graphLaunchPerTok = float64(cuGraphLaunches) / float64(traceTokens)
+			driverLaunchPerTok = float64(cuKernelLaunches) / float64(traceTokens)
+			runtimeLaunchPerTok = float64(cudaRuntimeLaunches) / float64(traceTokens)
+			memsetsPerTok = float64(memsets) / float64(traceTokens)
+
+			t.Logf("CUPTI_LAUNCHES label=%s batchM=%d steps=%d total_gpu_kernels=%d (%.2f/step, graph_node_kernels=%d) cuGraphLaunch=%d (%.2f/step) cuLaunchKernel=%d (%.2f/step) cudaLaunchRuntime=%d (%.2f/step) memsets=%d (%.2f/step)",
+				label, batchM, traceTokens, totalKernels, kernelsPerTok, graphKernels,
+				cuGraphLaunches, graphLaunchPerTok, cuKernelLaunches, driverLaunchPerTok,
+				cudaRuntimeLaunches, runtimeLaunchPerTok, memsets, memsetsPerTok)
+
+			type kv struct {
+				k string
+				v int
+			}
+			var sortedK []kv
+			for k, v := range kernelNames {
+				sortedK = append(sortedK, kv{k, v})
+			}
+			sort.Slice(sortedK, func(i, j int) bool { return sortedK[i].v > sortedK[j].v })
+			for _, item := range sortedK {
+				t.Logf("  CUPTI_KERNEL label=%s count=%d (%.2f/step) name=%s", label, item.v, float64(item.v)/float64(traceTokens), item.k)
+			}
+			return
+		}
+
+		for _, batchM := range []int{1, 4} {
+			gK, gGL, gKL, gRL, gMem := measureCUPTI("normal_graph", baseStep, false, batchM)
+			mGK, mGGL, mGKL, mGRL, mGMem := measureCUPTI("megakernel_graph", megaStep, false, batchM)
+			mEK, mEGL, mEKL, mERL, mEMem := measureCUPTI("megakernel_eager", megaStep, true, batchM)
+
+			if gK < 140 || gGL != 1.0 || gKL != 0.0 || gMem != 0.0 {
+				t.Fatalf("unexpected normal_graph M=%d CUPTI counts: kernels=%.2f graphLaunch=%.2f driverLaunch=%.2f runtimeLaunch=%.2f memsets=%.2f",
+					batchM, gK, gGL, gKL, gRL, gMem)
+			}
+			if mGK != 3.0 || mGGL != 1.0 || mGKL != 0.0 || mGMem != 0.0 {
+				t.Fatalf("unexpected megakernel_graph M=%d CUPTI counts: kernels=%.2f (want 3.00) graphLaunch=%.2f (want 1.00) driverLaunch=%.2f (want 0.00) runtimeLaunch=%.2f memsets=%.2f (want 0.00)",
+					batchM, mGK, mGGL, mGKL, mGRL, mGMem)
+			}
+			if mEK != 3.0 || mEGL != 0.0 || mEKL < 2.0 || mEMem != 0.0 {
+				t.Fatalf("unexpected megakernel_eager M=%d CUPTI counts: kernels=%.2f (want 3.00) graphLaunch=%.2f (want 0.00) driverLaunch=%.2f (want >=2.00) runtimeLaunch=%.2f memsets=%.2f (want 0.00)",
+					batchM, mEK, mEGL, mEKL, mERL, mEMem)
+			}
+		}
+	})
+
+	// 2. Greedy Token & Logit Parity on 16-Layer Llama-3.2-1B-Instruct + Mutant Control.
+	t.Run("GreedyTokenParityAndMutantControl", func(t *testing.T) {
+		const genSteps = 64
+		for _, batchM := range []int{1, 4} {
+			baseTok, basePos := prefillSlots(baseStep, batchM)
+			megaTok, megaPos := prefillSlots(megaStep, batchM)
+			for r := 0; r < batchM; r++ {
+				if baseTok[r] != megaTok[r] {
+					t.Fatalf("M=%d prefill token[%d]: base=%d mega=%d", batchM, r, baseTok[r], megaTok[r])
+				}
+			}
+
+			// Teacher-forced step-by-step greedy parity & logit diff across 64 decode steps.
+			tfMatches := 0
+			tfTotal := genSteps * batchM
+			var maxStepLogitDiff float32
+			var maxFlipMargin float32
+			tfRowsBase := make([]serveRow, batchM)
+			tfRowsMega := make([]serveRow, batchM)
+			outs := make([]int, batchM)
+			for r := 0; r < batchM; r++ {
+				tfRowsBase[r] = serveRow{token: baseTok[r], slot: r, pos: basePos[r]}
+				tfRowsMega[r] = serveRow{token: megaTok[r], slot: r, pos: megaPos[r]}
+				outs[r] = r
+			}
+			for sIdx := 0; sIdx < genSteps; sIdx++ {
+				wantOut, err := baseStep.run(ctx, tfRowsBase, outs)
+				if err != nil {
+					t.Fatalf("M=%d baseStep.run(step=%d): %v", batchM, sIdx, err)
+				}
+				gotOut, err := megaStep.run(ctx, tfRowsMega, outs)
+				if err != nil {
+					t.Fatalf("M=%d megaStep.run(step=%d): %v", batchM, sIdx, err)
+				}
+				baseLogits := readLogits(baseStep, batchM)
+				megaLogits := readLogits(megaStep, batchM)
+				for i := range baseLogits {
+					d := float32(math.Abs(float64(baseLogits[i] - megaLogits[i])))
+					if d > maxStepLogitDiff {
+						maxStepLogitDiff = d
+					}
+				}
+				for r := 0; r < batchM; r++ {
+					rowLogits := baseLogits[r*mCfg.VocabSize : (r+1)*mCfg.VocabSize]
+					margin := top2Margin(rowLogits)
+					if wantOut[r] == gotOut[r] {
+						tfMatches++
+					} else {
+						if margin > maxFlipMargin {
+							maxFlipMargin = margin
+						}
+						t.Logf("NEAR_TIE_FLIP M=%d step=%d slot=%d want=%d got=%d base_top2_margin=%.6f",
+							batchM, sIdx, r, wantOut[r], gotOut[r], margin)
+						if margin > 0.25 {
+							t.Fatalf("M=%d step=%d slot=%d: non-near-tie token mismatch want=%d got=%d margin=%.6f",
+								batchM, sIdx, r, wantOut[r], gotOut[r], margin)
+						}
+					}
+					// Advance both with baseStep's token for teacher-forced alignment.
+					tfRowsBase[r].token = wantOut[r]
+					tfRowsBase[r].pos++
+					tfRowsMega[r].token = wantOut[r]
+					tfRowsMega[r].pos++
+				}
+			}
+
+			// Free-running autoregressive greedy rollout across 64 decode steps.
+			baseTokAR, basePosAR := prefillSlots(baseStep, batchM)
+			megaTokAR, megaPosAR := prefillSlots(megaStep, batchM)
+			arRowsBase := make([]serveRow, batchM)
+			arRowsMega := make([]serveRow, batchM)
+			for r := 0; r < batchM; r++ {
+				arRowsBase[r] = serveRow{token: baseTokAR[r], slot: r, pos: basePosAR[r]}
+				arRowsMega[r] = serveRow{token: megaTokAR[r], slot: r, pos: megaPosAR[r]}
+			}
+			arMatches := 0
+			firstDivStep := make([]int, batchM)
+			firstDivMargin := make([]float32, batchM)
+			for r := range firstDivStep {
+				firstDivStep[r] = -1
+			}
+			for sIdx := 0; sIdx < genSteps; sIdx++ {
+				wantOut, err := baseStep.run(ctx, arRowsBase, outs)
+				if err != nil {
+					t.Fatalf("AR M=%d baseStep.run(step=%d): %v", batchM, sIdx, err)
+				}
+				gotOut, err := megaStep.run(ctx, arRowsMega, outs)
+				if err != nil {
+					t.Fatalf("AR M=%d megaStep.run(step=%d): %v", batchM, sIdx, err)
+				}
+				baseLogits := readLogits(baseStep, batchM)
+				for r := 0; r < batchM; r++ {
+					if wantOut[r] == gotOut[r] {
+						arMatches++
+					} else if firstDivStep[r] == -1 {
+						firstDivStep[r] = sIdx
+						firstDivMargin[r] = top2Margin(baseLogits[r*mCfg.VocabSize : (r+1)*mCfg.VocabSize])
+					}
+					arRowsBase[r].token = wantOut[r]
+					arRowsBase[r].pos++
+					arRowsMega[r].token = gotOut[r]
+					arRowsMega[r].pos++
+				}
+			}
+			t.Logf("GREEDY_PARITY M=%d steps=%d teacher_forced=%d/%d (%.2f%%) max_logit_diff=%.6f max_flip_margin=%.6f autoregressive=%d/%d (%.2f%%) first_div_step=%v first_div_margin=%v",
+				batchM, genSteps, tfMatches, tfTotal, 100*float64(tfMatches)/float64(tfTotal),
+				maxStepLogitDiff, maxFlipMargin,
+				arMatches, tfTotal, 100*float64(arMatches)/float64(tfTotal),
+				firstDivStep, firstDivMargin)
+		}
+
+		// Positive control mutant: omitResidual=1 (eager so cached graph isn't replayed) MUST fail parity loudly.
+		baseTokM, basePosM := prefillSlots(baseStep, 1)
+		megaTokM, megaPosM := prefillSlots(megaStep, 1)
+		mRowBase := []serveRow{{token: baseTokM[0], slot: 0, pos: basePosM[0]}}
+		mRowMega := []serveRow{{token: megaTokM[0], slot: 0, pos: megaPosM[0]}}
+		wantClean, err := baseStep.run(ctx, mRowBase, []int{0})
+		if err != nil {
+			t.Fatalf("mutant control baseStep: %v", err)
+		}
+		cleanLogits := readLogits(baseStep, 1)
+
+		megaStep.mega.omitResidual = 1
+		megaStep.eager = true
+		gotMut, err := megaStep.run(ctx, mRowMega, []int{0})
+		megaStep.mega.omitResidual = 0
+		megaStep.eager = false
+		if err != nil {
+			t.Fatalf("mutant control megaStep: %v", err)
+		}
+		mutLogits := readLogits(megaStep, 1)
+		var mutMaxDiff float32
+		for i := range cleanLogits {
+			d := float32(math.Abs(float64(cleanLogits[i] - mutLogits[i])))
+			if d > mutMaxDiff {
+				mutMaxDiff = d
+			}
+		}
+		t.Logf("MUTANT_POSITIVE_CONTROL omitResidual=1 clean_tok=%d mut_tok=%d max_logit_diff=%.6f", wantClean[0], gotMut[0], mutMaxDiff)
+		if mutMaxDiff < 1.0 || gotMut[0] == wantClean[0] {
+			t.Fatalf("omitResidual=1 mutant control did not fire: clean=%d mut=%d maxDiff=%.6f", wantClean[0], gotMut[0], mutMaxDiff)
+		}
+	})
+
+	// 3. Paired 20-Round ABBA TPOT Timing at c=1 (M=1) and c=4 (M=4).
+	t.Run("TPOT_ABBA_C1_and_C4", func(t *testing.T) {
+		const (
+			abbaPairs   = 20
+			stepsPerLeg = 32
+			warmupSteps = 8
+		)
+
+		median := func(xs []float64) float64 {
+			cp := slices.Clone(xs)
+			sort.Float64s(cp)
+			n := len(cp)
+			if n == 0 {
+				return 0
+			}
+			if n%2 == 1 {
+				return cp[n/2]
+			}
+			return 0.5 * (cp[n/2-1] + cp[n/2])
+		}
+
+		for _, batchM := range []int{1, 4} {
+			baseTok, basePos := prefillSlots(baseStep, batchM)
+			megaTok, megaPos := prefillSlots(megaStep, batchM)
+
+			evStartBase, err := dev.NewEvent()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer evStartBase.Close()
+			evEndBase, err := dev.NewEvent()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer evEndBase.Close()
+
+			evStartMega, err := dev.NewEvent()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer evStartMega.Close()
+			evEndMega, err := dev.NewEvent()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer evEndMega.Close()
+
+			runLeg := func(step *serveStep, evS, evE *cuda.Event, initTok []int32, initPos []int, nSteps int) (gpuMsPerStep, wallMsPerStep float64) {
+				rows := make([]serveRow, batchM)
+				outs := make([]int, batchM)
+				for r := 0; r < batchM; r++ {
+					rows[r] = serveRow{token: initTok[r], slot: r, pos: initPos[r]}
+					outs[r] = r
+				}
+				if err := dev.WithContext(func() error {
+					if err := step.stream.Synchronize(ctx); err != nil {
+						return err
+					}
+					return evS.Record(step.stream)
+				}); err != nil {
+					t.Fatalf("evS.Record: %v", err)
+				}
+				t0 := time.Now()
+				for sIdx := 0; sIdx < nSteps; sIdx++ {
+					next, err := step.run(ctx, rows, outs)
+					if err != nil {
+						t.Fatalf("ABBA leg step %d: %v", sIdx, err)
+					}
+					for r := 0; r < batchM; r++ {
+						rows[r].token = next[r]
+						rows[r].pos++
+					}
+				}
+				if err := dev.WithContext(func() error {
+					if err := evE.Record(step.stream); err != nil {
+						return err
+					}
+					return step.stream.Synchronize(ctx)
+				}); err != nil {
+					t.Fatalf("evE.Record/Sync: %v", err)
+				}
+				wallDur := time.Since(t0)
+				gpuDur, err := evE.ElapsedSince(evS)
+				if err != nil {
+					t.Fatalf("ElapsedSince: %v", err)
+				}
+				gpuMsPerStep = float64(gpuDur.Nanoseconds()) / 1e6 / float64(nSteps)
+				wallMsPerStep = float64(wallDur.Nanoseconds()) / 1e6 / float64(nSteps)
+				return
+			}
+
+			// Warm up both paths so graphs are instantiated and clocks settle.
+			_, _ = runLeg(baseStep, evStartBase, evEndBase, baseTok, basePos, warmupSteps)
+			_, _ = runLeg(megaStep, evStartMega, evEndMega, megaTok, megaPos, warmupSteps)
+
+			var aGPU, bGPU, aWall, bWall, aaNoiseGPU []float64
+			megaFaster, megaSlower := 0, 0
+			for p := 0; p < abbaPairs; p++ {
+				// ABBA: A1 (normal graph), B1 (megakernel), B2 (megakernel), A2 (normal graph)
+				a1G, a1W := runLeg(baseStep, evStartBase, evEndBase, baseTok, basePos, stepsPerLeg)
+				b1G, b1W := runLeg(megaStep, evStartMega, evEndMega, megaTok, megaPos, stepsPerLeg)
+				b2G, b2W := runLeg(megaStep, evStartMega, evEndMega, megaTok, megaPos, stepsPerLeg)
+				a2G, a2W := runLeg(baseStep, evStartBase, evEndBase, baseTok, basePos, stepsPerLeg)
+
+				aMeanG := 0.5 * (a1G + a2G)
+				bMeanG := 0.5 * (b1G + b2G)
+				aMeanW := 0.5 * (a1W + a2W)
+				bMeanW := 0.5 * (b1W + b2W)
+
+				aGPU = append(aGPU, aMeanG)
+				bGPU = append(bGPU, bMeanG)
+				aWall = append(aWall, aMeanW)
+				bWall = append(bWall, bMeanW)
+				aaNoiseGPU = append(aaNoiseGPU, a2G-a1G)
+
+				if bMeanG < aMeanG {
+					megaFaster++
+				} else if bMeanG > aMeanG {
+					megaSlower++
+				}
+			}
+
+			medAGPU := median(aGPU)
+			medBGPU := median(bGPU)
+			medAWall := median(aWall)
+			medBWall := median(bWall)
+			medAANoise := median(aaNoiseGPU)
+			deltaGPU := medBGPU - medAGPU
+			deltaGPUPct := 100.0 * deltaGPU / medAGPU
+			deltaWall := medBWall - medAWall
+			deltaWallPct := 100.0 * deltaWall / medAWall
+
+			t.Logf("TPOT_ABBA c=%d pairs=%d steps_per_leg=%d normal_graph_gpu_ms=%.4f megakernel_gpu_ms=%.4f delta_gpu_ms=%+.4f (%+.2f%%) normal_graph_wall_ms=%.4f megakernel_wall_ms=%.4f delta_wall_ms=%+.4f (%+.2f%%) mega_faster=%d mega_slower=%d aa_noise_gpu_ms=%+.4f",
+				batchM, abbaPairs, stepsPerLeg,
+				medAGPU, medBGPU, deltaGPU, deltaGPUPct,
+				medAWall, medBWall, deltaWall, deltaWallPct,
+				megaFaster, megaSlower, medAANoise)
+		}
+	})
+}

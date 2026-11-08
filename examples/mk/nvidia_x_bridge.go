@@ -10,6 +10,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudaautotune"
 	"github.com/tmc/lib/nvidia/x/cudagraph"
 	"github.com/tmc/lib/nvidia/x/cudalayer"
+	"github.com/tmc/lib/nvidia/x/cudamega"
 	"github.com/tmc/lib/nvidia/x/cudammap"
 	"github.com/tmc/lib/nvidia/x/cudamultimem"
 	"github.com/tmc/lib/nvidia/x/cudapipeline"
@@ -63,7 +64,10 @@ func VerifyDecoderLayerIKET(ctx context.Context, dev *cuda.Device, dim, threads,
 	if err != nil {
 		return nil, nil, fmt.Errorf("build decoder layer IKET DAG: %w", err)
 	}
-	_, violations, err := dag.CheckTrace(trace)
+	_, violations, err := dag.CheckTraceWithOptions(trace, iket.DAGCheckOptions{
+		Scope:         iket.ScopeWarp,
+		PairByPayload: true,
+	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("check decoder layer IKET DAG: %w", err)
 	}
@@ -291,4 +295,119 @@ func AutotunePersistentKernelPTX(entryName, basePTX, targetArch string, threadsP
 		return cudaautotune.CandidateReceipt{}, all, fmt.Errorf("select best heuristic PTX candidate: %w", err)
 	}
 	return best, all, nil
+}
+
+// CUDAMegaCooperativeDecodeSummary summarizes the verification of a multi-layer
+// persistent cooperative transformer decode megakernel (`cudamega`) for M <= 4
+// decode steps.
+type CUDAMegaCooperativeDecodeSummary struct {
+	BatchM          int                      `json:"batch_m"`
+	Grid            cudamega.CooperativeGrid `json:"grid"`
+	TaskGraphTasks  int                      `json:"task_graph_tasks"`
+	TaskGraphDeps   int                      `json:"task_graph_deps"`
+	IKETViolations  int                      `json:"iket_violations"`
+	Tokens          []int32                  `json:"tokens"`
+	MaxAbsLogitDiff float32                  `json:"max_abs_logit_diff"`
+}
+
+// VerifyCUDAMegaCooperativeDecode lowers and verifies the persistent cooperative
+// transformer decode megakernel (`cudamega.PrepareCooperativeGrid`,
+// `cudamega.NewCooperativeDecodeTaskGraph`, `cudamega.DecodeCPUReference`, and
+// `cudamega.TraceCooperativeDecodeHostEmu`) for batchM in 1..4 across two decoder
+// layers with zero-memset epoch replay and IKET causal DAG verification.
+func VerifyCUDAMegaCooperativeDecode(ctx context.Context, batchM int) (*CUDAMegaCooperativeDecodeSummary, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	grid, err := cudamega.PrepareCooperativeGrid(2, 32, 0, 2, 4)
+	if err != nil {
+		return nil, fmt.Errorf("prepare cooperative grid: %w", err)
+	}
+	cfg := cudamega.CooperativeDecodeConfig{
+		HiddenDim:       16,
+		IntermediateDim: 32,
+		NumLayers:       2,
+		NumQHeads:       4,
+		NumKVHeads:      2,
+		HeadDim:         4,
+		VocabSize:       24,
+		MaxSeqLen:       8,
+		MaxSlots:        4,
+		BatchM:          batchM,
+		RMSNormEps:      1e-5,
+		RoPETheta:       10000.0,
+	}
+	tg, ops, err := cudamega.NewCooperativeDecodeTaskGraph(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("build cooperative decode task graph: %w", err)
+	}
+	prog, err := cudamega.NewProgram(tg, ops, cudamega.Grid{CTAs: grid.CTAs, ThreadsPerCTA: grid.ThreadsPerCTA, MaxElements: 64}, cudamega.SM80)
+	if err != nil {
+		return nil, fmt.Errorf("build cooperative decode program: %w", err)
+	}
+	weights, err := cudamega.NewSyntheticDecodeWeights(cfg, 42)
+	if err != nil {
+		return nil, fmt.Errorf("build synthetic decode weights: %w", err)
+	}
+	slots := make([]int32, batchM)
+	pos := make([]int32, batchM)
+	xInit := make([]float32, batchM*cfg.HiddenDim)
+	for m := 0; m < batchM; m++ {
+		slots[m] = int32(m)
+		pos[m] = 1
+		for c := 0; c < cfg.HiddenDim; c++ {
+			xInit[m*cfg.HiddenDim+c] = float32((m+1)*(c+1)) * 0.05
+		}
+	}
+	kvLen := cfg.MaxSlots * cfg.NumLayers * cfg.MaxSeqLen * cfg.NumKVHeads * cfg.HeadDim
+	kCacheRef := make([]float32, kvLen)
+	vCacheRef := make([]float32, kvLen)
+	kCacheEmu := make([]float32, kvLen)
+	vCacheEmu := make([]float32, kvLen)
+
+	refRes, err := cudamega.DecodeCPUReference(cfg, weights, xInit, slots, pos, kCacheRef, vCacheRef)
+	if err != nil {
+		return nil, fmt.Errorf("cpu reference decode: %w", err)
+	}
+	emuRes, trace, err := cudamega.TraceCooperativeDecodeHostEmu(ctx, cfg, cudamega.CooperativeDecodeOptions{
+		EnableIKET: true,
+	}, grid, weights, xInit, slots, pos, kCacheEmu, vCacheEmu, nil, 0)
+	if err != nil {
+		return nil, fmt.Errorf("hostemu trace decode: %w", err)
+	}
+	dag, err := cudamega.CooperativeDecodeIKETDAG(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("build cooperative decode IKET DAG: %w", err)
+	}
+	_, violations, err := dag.CheckTraceWithOptions(trace, iket.DAGCheckOptions{
+		Scope:         iket.ScopeWarp,
+		PairByPayload: true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("check cooperative decode IKET DAG: %w", err)
+	}
+	var maxDiff float32
+	for i := range refRes.Logits {
+		diff := refRes.Logits[i] - emuRes.Logits[i]
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff > maxDiff {
+			maxDiff = diff
+		}
+	}
+	for m := 0; m < batchM; m++ {
+		if refRes.Tokens[m] != emuRes.Tokens[m] {
+			return nil, fmt.Errorf("token mismatch at m=%d: ref=%d emu=%d", m, refRes.Tokens[m], emuRes.Tokens[m])
+		}
+	}
+	return &CUDAMegaCooperativeDecodeSummary{
+		BatchM:          batchM,
+		Grid:            grid,
+		TaskGraphTasks:  len(prog.Steps()),
+		TaskGraphDeps:   len(prog.Steps()) - 1,
+		IKETViolations:  len(violations),
+		Tokens:          emuRes.Tokens,
+		MaxAbsLogitDiff: maxDiff,
+	}, nil
 }

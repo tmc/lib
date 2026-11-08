@@ -58,6 +58,14 @@
 // cp.async.bulk.wait_group.sync_restrict::proxy::async N so TMA bulk waits do
 // not serialize generic-proxy traffic.
 //
+// [PrepareCooperativeGrid], [NewLlamaDecodeTaskGraph], [LlamaDecodeSource], and
+// [TraceLlamaDecodeHostEmu] lower a multi-layer Llama decode block (RMSNorm,
+// QKV projection, split-half RoPE + KV cache append, causal GQA decode
+// attention, O projection + residual, FFN RMSNorm, SwiGLU MLP + residual,
+// final RMSNorm, and LM-head greedy argmax) for M = 1..4 rows with
+// occupancy-bounded cooperative grids, monotonic 64-bit epoch-tagged grid
+// barriers requiring zero per-step memset, and optional IKET stage tracing.
+//
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia. Its API may change or be removed in patch releases.
 package cudamega
