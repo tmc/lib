@@ -20,7 +20,7 @@
   "inputs": [
     {
       "path": "cuda_cudart/driver_types.h",
-      "sha256": "601cc73210a046d029e25f189ade5d02004aaa6c045a5100be80b5d5e52b5e57"
+      "sha256": "ba262fae44f216b4e817c010af4dc294985a0ff2857a16f1d83fc015651818ca"
     },
     {
       "path": "cuda_cudart/library_types.h",
@@ -52,14 +52,14 @@
     },
     {
       "path": "runtime/driver_types.h",
-      "sha256": "601cc73210a046d029e25f189ade5d02004aaa6c045a5100be80b5d5e52b5e57"
+      "sha256": "ba262fae44f216b4e817c010af4dc294985a0ff2857a16f1d83fc015651818ca"
     },
     {
       "path": "types/library_types.h",
       "sha256": "f75e715c673c5058112b60a0f3ed9dc529150f641bd21d868a20612d1da77f5f"
     }
   ],
-  "source_hash": "0a3826577e479eb54bdeeae9ab4b90559def5d18b8063e62790efd9bf6a3e19f",
+  "source_hash": "82bc24e3ec2d31e63a69571d4ca1d74787092323920e912547a5a716b2e8a812",
   "limitations": [
     "Hash covers listed explicit header roots only, not transitive includes, docs, generator sources, toolchain or runtime compatibility.",
     "argv records portable argument names; host-specific paths are intentionally redacted.",
