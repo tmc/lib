@@ -300,8 +300,14 @@ static int range_subscribed;
    (after driver initialization and before context creation). Subscribes to
    CUPTI_CB_DOMAIN_STATE so any asynchronous fallback to software/semaphore
    tracing is recorded rather than silently ignored. */
+#ifndef CUPTI_ACTIVITY_ATTR_DEVICE_BUFFER_SIZE
+#define CUPTI_ACTIVITY_ATTR_DEVICE_BUFFER_SIZE 0
+#endif
 #ifndef CUPTI_ACTIVITY_ATTR_ENABLE_HES
 #define CUPTI_ACTIVITY_ATTR_ENABLE_HES 13
+#endif
+#ifndef CUPTI_ACTIVITY_ATTR_HES_BUFFER_SIZE
+#define CUPTI_ACTIVITY_ATTR_HES_BUFFER_SIZE 24
 #endif
 typedef CUptiResult (CUPTIAPI *pfn_set_attr_v2)(CUpti_SubscriberHandle, int, size_t *, void *);
 typedef CUptiResult (CUPTIAPI *pfn_set_attr)(int, size_t *, void *);
@@ -310,6 +316,10 @@ typedef CUptiResult (CUPTIAPI *pfn_get_attr)(int, size_t *, void *);
 typedef CUptiResult (CUPTIAPI *pfn_enable_hw_trace)(uint8_t);
 typedef CUptiResult (CUPTIAPI *pfn_get_result_string)(CUptiResult, const char **);
 static int hw_trace_requested;
+static int hw_trace_enable_ok;
+static size_t hw_trace_buffer_mb_requested;
+static size_t hw_trace_buffer_mb_active;
+static int hw_trace_buffer_set_result = -1;
 static _Atomic int hw_trace_active;
 static _Atomic int hw_trace_cu_init_seen;
 static _Atomic int hw_trace_state_fallback_seen;
@@ -3715,6 +3725,60 @@ static void hw_trace_resolve_symbols(void) {
 	*(void **)(&fn_get_result_string) = dlsym(RTLD_DEFAULT, "cuptiGetResultString");
 }
 
+/* Configures CUPTI_ACTIVITY_ATTR_HES_BUFFER_SIZE (24, in MB, default 128 MB)
+   when CUDAPROF_HW_TRACE_BUFFER_MB is set. Note: on CUPTI 2026.4.0 / sm_121a,
+   zero-timestamp failures are invariant to HES buffer size (1/3 pass rate at
+   each of 128, 512, and 1024 MB on tiny-5tok; 0/5 on llama3.2-1b). */
+static void hw_trace_configure_buffers(void) {
+	const char *hes_mb_env = getenv("CUDAPROF_HW_TRACE_BUFFER_MB");
+	if (hes_mb_env != NULL && *hes_mb_env != '\0') {
+		char *end = NULL;
+		unsigned long mb = strtoul(hes_mb_env, &end, 10);
+		if (end != hes_mb_env && *end == '\0' && mb > 0) {
+			hw_trace_buffer_mb_requested = (size_t)mb;
+			size_t val = (size_t)mb;
+			size_t sz = sizeof(val);
+			CUptiResult r = (CUptiResult)27;
+			if (fn_set_attr_v2 != NULL && range_subscribed) {
+				r = fn_set_attr_v2(range_subscriber, CUPTI_ACTIVITY_ATTR_HES_BUFFER_SIZE, &sz, &val);
+			}
+			if (r != CUPTI_SUCCESS && fn_set_attr != NULL) {
+				sz = sizeof(val);
+				r = fn_set_attr(CUPTI_ACTIVITY_ATTR_HES_BUFFER_SIZE, &sz, &val);
+			}
+			hw_trace_buffer_set_result = (int)r;
+		}
+	}
+	size_t read_mb = 0;
+	size_t rsz = sizeof(read_mb);
+	if (fn_get_attr_v2 != NULL && range_subscribed &&
+	    fn_get_attr_v2(range_subscriber, CUPTI_ACTIVITY_ATTR_HES_BUFFER_SIZE, &rsz, &read_mb) == CUPTI_SUCCESS) {
+		hw_trace_buffer_mb_active = read_mb;
+	} else if (fn_get_attr != NULL) {
+		rsz = sizeof(read_mb);
+		if (fn_get_attr(CUPTI_ACTIVITY_ATTR_HES_BUFFER_SIZE, &rsz, &read_mb) == CUPTI_SUCCESS) {
+			hw_trace_buffer_mb_active = read_mb;
+		}
+	}
+	const char *dev_mb_env = getenv("CUDAPROF_DEVICE_BUFFER_MB");
+	if (dev_mb_env != NULL && *dev_mb_env != '\0') {
+		char *end = NULL;
+		unsigned long mb = strtoul(dev_mb_env, &end, 10);
+		if (end != dev_mb_env && *end == '\0' && mb > 0) {
+			size_t bytes = (size_t)mb << 20;
+			size_t sz = sizeof(bytes);
+			CUptiResult dr = (CUptiResult)27;
+			if (fn_set_attr_v2 != NULL && range_subscribed) {
+				dr = fn_set_attr_v2(range_subscriber, CUPTI_ACTIVITY_ATTR_DEVICE_BUFFER_SIZE, &sz, &bytes);
+			}
+			if (dr != CUPTI_SUCCESS && fn_set_attr != NULL) {
+				sz = sizeof(bytes);
+				(void)fn_set_attr(CUPTI_ACTIVITY_ATTR_DEVICE_BUFFER_SIZE, &sz, &bytes);
+			}
+		}
+	}
+}
+
 static void hw_trace_try_enable(int is_cu_init_finished) {
 	if (!hw_trace_requested) return;
 	pthread_mutex_lock(&hw_trace_mu);
@@ -3724,10 +3788,17 @@ static void hw_trace_try_enable(int is_cu_init_finished) {
 		pthread_mutex_unlock(&hw_trace_mu);
 		return;
 	}
+	int was_collecting = 0;
+	if (is_cu_init_finished && atomic_load(&collecting)) {
+		was_collecting = 1;
+		(void)set_activity_collection(0);
+	}
 	int enable_ok = 0;
 	CUptiResult last_r = (CUptiResult)27;
-	const char *chosen_method = "";
-	if (fn_set_attr_v2 != NULL && range_subscribed) {
+	const char *chosen_method = hw_trace_method;
+	const char *force_method = getenv("CUDAPROF_HW_TRACE_METHOD");
+	int prefer_legacy = force_method != NULL && strcmp(force_method, "enable_hw_trace") == 0;
+	if (!prefer_legacy && fn_set_attr_v2 != NULL && range_subscribed) {
 		uint8_t val = 1;
 		size_t sz = sizeof(val);
 		CUptiResult r = fn_set_attr_v2(range_subscriber, CUPTI_ACTIVITY_ATTR_ENABLE_HES, &sz, &val);
@@ -3739,7 +3810,7 @@ static void hw_trace_try_enable(int is_cu_init_finished) {
 			last_r = r;
 		}
 	}
-	if (!enable_ok && fn_set_attr != NULL) {
+	if (!enable_ok && !prefer_legacy && fn_set_attr != NULL) {
 		uint8_t val = 1;
 		size_t sz = sizeof(val);
 		CUptiResult r = fn_set_attr(CUPTI_ACTIVITY_ATTR_ENABLE_HES, &sz, &val);
@@ -3751,35 +3822,48 @@ static void hw_trace_try_enable(int is_cu_init_finished) {
 			last_r = r;
 		}
 	}
-	if (fn_enable_hw_trace != NULL) {
+	if (!enable_ok && hw_trace_enable_ok) {
+		enable_ok = 1;
+		last_r = CUPTI_SUCCESS;
+	}
+	if (fn_enable_hw_trace != NULL && (!enable_ok || prefer_legacy || (is_cu_init_finished && strcmp(hw_trace_method, "enable_hw_trace") == 0))) {
 		CUptiResult r_hw = fn_enable_hw_trace(1);
 		if (r_hw == CUPTI_SUCCESS) {
-			if (!enable_ok) {
-				enable_ok = 1;
-				last_r = r_hw;
-				chosen_method = "enable_hw_trace";
-			}
+			enable_ok = 1;
+			last_r = r_hw;
+			if (chosen_method[0] == '\0' || prefer_legacy) chosen_method = "enable_hw_trace";
 		} else if (is_cu_init_finished || !enable_ok) {
 			enable_ok = 0;
 			last_r = r_hw;
 			chosen_method = "enable_hw_trace";
 		}
-	} else if (!enable_ok && fn_set_attr_v2 == NULL && fn_set_attr == NULL) {
+	} else if (!enable_ok && fn_set_attr_v2 == NULL && fn_set_attr == NULL && fn_enable_hw_trace == NULL) {
 		chosen_method = "";
 		last_r = (CUptiResult)27;
 		sanitize_json_str(hw_trace_enable_error, sizeof(hw_trace_enable_error), "CUPTI_ERROR_NOT_SUPPORTED");
 		sanitize_json_str(hw_trace_fallback_reason, sizeof(hw_trace_fallback_reason),
 			"neither cuptiActivitySetAttribute_v2 nor cuptiActivityEnableHWTrace exported by libcupti.so");
 	}
-	if (chosen_method[0] != '\0') {
+	hw_trace_enable_ok = enable_ok;
+	if (enable_ok) {
+		hw_trace_configure_buffers();
+	}
+	if (chosen_method != hw_trace_method && chosen_method[0] != '\0') {
 		sanitize_json_str(hw_trace_method, sizeof(hw_trace_method), chosen_method);
 	}
 	if (is_cu_init_finished) {
-		if (enable_ok && fn_get_attr != NULL) {
+		if (enable_ok) {
 			uint8_t read_val = 1;
 			size_t sz = sizeof(read_val);
-			if (fn_get_attr(CUPTI_ACTIVITY_ATTR_ENABLE_HES, &sz, &read_val) == CUPTI_SUCCESS && read_val == 0) {
+			CUptiResult gr = (CUptiResult)27;
+			if (fn_get_attr_v2 != NULL && range_subscribed) {
+				gr = fn_get_attr_v2(range_subscriber, CUPTI_ACTIVITY_ATTR_ENABLE_HES, &sz, &read_val);
+			} else if (fn_get_attr != NULL) {
+				gr = fn_get_attr(CUPTI_ACTIVITY_ATTR_ENABLE_HES, &sz, &read_val);
+			}
+			if (gr == CUPTI_SUCCESS && read_val == 0) {
 				enable_ok = 0;
+				hw_trace_enable_ok = 0;
 				last_r = (CUptiResult)27;
 				sanitize_json_str(hw_trace_enable_error, sizeof(hw_trace_enable_error), "CUPTI_ERROR_NOT_SUPPORTED");
 				sanitize_json_str(hw_trace_fallback_reason, sizeof(hw_trace_fallback_reason),
@@ -3788,6 +3872,7 @@ static void hw_trace_try_enable(int is_cu_init_finished) {
 		}
 		if (atomic_load(&hw_trace_state_fallback_seen)) {
 			enable_ok = 0;
+			hw_trace_enable_ok = 0;
 		}
 		if (enable_ok) {
 			atomic_store(&hw_trace_active, 1);
@@ -3808,6 +3893,9 @@ static void hw_trace_try_enable(int is_cu_init_finished) {
 				sanitize_json_str(hw_trace_fallback_reason, sizeof(hw_trace_fallback_reason), raw_reason);
 			}
 		}
+	}
+	if (was_collecting) {
+		(void)set_activity_collection(1);
 	}
 	pthread_mutex_unlock(&hw_trace_mu);
 }
@@ -3831,6 +3919,32 @@ static void hw_trace_state_callback(CUpti_CallbackId cbid, const void *cbdata) {
 
 static void hw_trace_drain_before_forced_flush(void) {
 	if (!hw_trace_requested || !atomic_load(&hw_trace_active)) return;
+	/* When finalization runs on a background thread (e.g., exit_watcher under
+	   --finalize exit-group or terminator_thread under SIGTERM), that thread
+	   has no CUDA context bound unless it retains and binds the primary
+	   context before flushing CUPTI. */
+	const char *bind_ctx_env = getenv("CUDAPROF_HW_TRACE_BIND_CTX_ON_DRAIN");
+	if (bind_ctx_env != NULL && strcmp(bind_ctx_env, "1") == 0) {
+		typedef int (*pfn_cu_device_get)(int *, int);
+		typedef int (*pfn_cu_primary_ctx_retain)(void **, int);
+		typedef int (*pfn_cu_ctx_set_current)(void *);
+		typedef int (*pfn_cu_ctx_sync)(void);
+		pfn_cu_device_get fn_dev_get = NULL;
+		pfn_cu_primary_ctx_retain fn_ctx_retain = NULL;
+		pfn_cu_ctx_set_current fn_ctx_set = NULL;
+		pfn_cu_ctx_sync fn_ctx_sync = NULL;
+		*(void **)(&fn_dev_get) = dlsym(RTLD_DEFAULT, "cuDeviceGet");
+		*(void **)(&fn_ctx_retain) = dlsym(RTLD_DEFAULT, "cuDevicePrimaryCtxRetain");
+		*(void **)(&fn_ctx_set) = dlsym(RTLD_DEFAULT, "cuCtxSetCurrent");
+		*(void **)(&fn_ctx_sync) = dlsym(RTLD_DEFAULT, "cuCtxSynchronize");
+		int dev = 0;
+		void *ctx = NULL;
+		if (fn_dev_get != NULL && fn_ctx_retain != NULL && fn_ctx_set != NULL &&
+		    fn_dev_get(&dev, 0) == 0 && fn_ctx_retain(&ctx, dev) == 0 && ctx != NULL) {
+			(void)fn_ctx_set(ctx);
+			if (fn_ctx_sync != NULL) (void)fn_ctx_sync();
+		}
+	}
 	/* Under HES, CUPTI's background HES worker thread triggers the GPU hardware
 	   HES buffer DMA flush after poll() during a flush request (sem_request).
 	   A single forced flush (cuptiActivityFlushAll(1)) can race that async DMA
@@ -4865,12 +4979,16 @@ static void cudaprof_cupti_finalize(const char *trigger, int in_range_callback) 
 	if (hw_trace_requested) {
 		pthread_mutex_lock(&hw_trace_mu);
 		(void)snprintf(hw_trace_json, sizeof(hw_trace_json),
-			",\"hw_trace\":{\"requested\":true,\"active\":%s,\"method\":\"%s\",\"enable_result\":%d,\"enable_error\":\"%s\",\"fallback_reason\":\"%s\"}",
+			",\"hw_trace\":{\"requested\":true,\"active\":%s,\"method\":\"%s\",\"enable_result\":%d,\"enable_error\":\"%s\",\"fallback_reason\":\"%s\",\"buffer_mb\":%zu,\"buffer_mb_requested\":%zu,\"buffer_set_result\":%d,\"zero_ts_kernels\":%d}",
 			atomic_load(&hw_trace_active) ? "true" : "false",
 			hw_trace_method,
 			atomic_load(&hw_trace_enable_result),
 			hw_trace_enable_error,
-			hw_trace_fallback_reason);
+			hw_trace_fallback_reason,
+			hw_trace_buffer_mb_active,
+			hw_trace_buffer_mb_requested,
+			hw_trace_buffer_set_result,
+			atomic_load(&hw_trace_zero_ts_kernels));
 		pthread_mutex_unlock(&hw_trace_mu);
 	}
 	char payload[MAX_PAYLOAD];

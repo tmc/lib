@@ -522,13 +522,21 @@ type captureResult struct {
 // HWTraceSummary records whether CUPTI Hardware Event System (HES) kernel
 // timestamp tracing (--hw-trace) was requested, whether it became active, how
 // it was enabled, and why it fell back to software/semaphore tracing if not.
+// BufferMB / BufferMBRequested / BufferSetResult record CUPTI_ACTIVITY_ATTR_HES_BUFFER_SIZE
+// (configured via CUDAPROF_HW_TRACE_BUFFER_MB; on CUPTI 2026.4.0 / sm_121a,
+// zero-timestamp failures are invariant to buffer size across 128/512/1024 MB),
+// and ZeroTSKernels counts kernel records emitted with start=0, end=0.
 type HWTraceSummary struct {
-	Requested      bool   `json:"requested"`
-	Active         bool   `json:"active"`
-	Method         string `json:"method,omitempty"`
-	EnableResult   int    `json:"enable_result,omitempty"`
-	EnableError    string `json:"enable_error,omitempty"`
-	FallbackReason string `json:"fallback_reason,omitempty"`
+	Requested         bool   `json:"requested"`
+	Active            bool   `json:"active"`
+	Method            string `json:"method,omitempty"`
+	EnableResult      int    `json:"enable_result,omitempty"`
+	EnableError       string `json:"enable_error,omitempty"`
+	FallbackReason    string `json:"fallback_reason,omitempty"`
+	BufferMB          uint64 `json:"buffer_mb,omitempty"`
+	BufferMBRequested uint64 `json:"buffer_mb_requested,omitempty"`
+	BufferSetResult   int    `json:"buffer_set_result,omitempty"`
+	ZeroTSKernels     int    `json:"zero_ts_kernels,omitempty"`
 }
 
 // captureActivity represents one observed GPU kernel execution or memory copy.

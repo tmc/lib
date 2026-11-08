@@ -439,7 +439,7 @@ func TestHWTraceFallbackMarksCapturePartial(t *testing.T) {
 		{Kind: wire.KindBootstrap, Payload: []byte(`{"kind":"bootstrap"}`)},
 		{Kind: wire.KindCapability, Payload: []byte(`{"kind":"capability","hw_trace_requested":true}`)},
 		{Kind: wire.KindActivity, Payload: []byte(`{"kind":"activity","subtype":"kernel","valid":true,"start":10,"end":20,"grid":[1,1,1],"block":[128,1,1]}`)},
-		{Kind: wire.KindFinalized, Payload: []byte(`{"state":"collected","activity":1,"hw_trace":{"requested":true,"active":false,"method":"enable_hw_trace","enable_result":27,"enable_error":"CUPTI_ERROR_NOT_SUPPORTED","fallback_reason":"cuptiActivityEnableHWTrace: CUPTI_ERROR_NOT_SUPPORTED (27)"}}`)},
+		{Kind: wire.KindFinalized, Payload: []byte(`{"state":"collected","activity":1,"hw_trace":{"requested":true,"active":false,"method":"enable_hw_trace","enable_result":27,"enable_error":"CUPTI_ERROR_NOT_SUPPORTED","fallback_reason":"cuptiActivityEnableHWTrace: CUPTI_ERROR_NOT_SUPPORTED (27)","buffer_mb":512,"buffer_mb_requested":512,"buffer_set_result":0,"zero_ts_kernels":1}}`)},
 	})
 
 	got := observeCompleteness(t, dir)
@@ -448,6 +448,9 @@ func TestHWTraceFallbackMarksCapturePartial(t *testing.T) {
 	}
 	if !got.HWTrace.Requested || got.HWTrace.Active {
 		t.Fatalf("HWTrace = %+v, want Requested=true Active=false", got.HWTrace)
+	}
+	if got.HWTrace.BufferMB != 512 || got.HWTrace.BufferMBRequested != 512 || got.HWTrace.BufferSetResult != 0 || got.HWTrace.ZeroTSKernels != 1 {
+		t.Fatalf("HWTrace buffer/zero_ts fields = %+v, want BufferMB=512, BufferMBRequested=512, BufferSetResult=0, ZeroTSKernels=1", got.HWTrace)
 	}
 	if got.RunCompleteness != runPartial {
 		t.Fatalf("run_completeness = %q, want %q", got.RunCompleteness, runPartial)
