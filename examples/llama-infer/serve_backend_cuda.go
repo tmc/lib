@@ -19,7 +19,8 @@ import (
 // many of its rows as fit beside the decode rows, and the steps after carry
 // the rest. Sharing the step shares its weight reads, which bound a decode
 // step's time, so a prefill costs the decoding sequences little. With no
-// sequence decoding, the prefill runs its own steps.
+// sequence decoding, the prefill runs its own steps. Each prompt is
+// reported as soon as its last row has run.
 type serveBackend struct {
 	engine *ModelEngine
 	cfg    Config
@@ -46,11 +47,11 @@ type serveSequence struct {
 // A servePrompt is a prompt being prefilled.
 type servePrompt struct {
 	seq    serveSequence
+	state  *continuousbatch.State
 	tokens []int32
 	next   int   // first position not yet computed
 	first  int32 // the token after the prompt, once done
-	err    error
-	done   chan struct{}
+	report func(continuousbatch.Result)
 }
 
 func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend, error) {
@@ -104,54 +105,61 @@ func (b *serveBackend) Prefill(ctx context.Context, state *continuousbatch.State
 	return r[0].Token, r[0].Err
 }
 
+// PrefillBatch prefills requests and waits for all of them.
 func (b *serveBackend) PrefillBatch(requests []continuousbatch.PrefillRequest) []continuousbatch.Result {
 	results := make([]continuousbatch.Result, len(requests))
-	prompts := make([]*servePrompt, len(requests))
+	var wg sync.WaitGroup
+	wg.Add(len(requests))
+	b.StartPrefill(requests, func(i int, r continuousbatch.Result) {
+		results[i] = r
+		wg.Done()
+	})
+	wg.Wait()
+	return results
+}
+
+// StartPrefill queues requests behind the pending prompts. The next decode
+// step takes their rows; with no sequence decoding, prefill-only steps do.
+func (b *serveBackend) StartPrefill(requests []continuousbatch.PrefillRequest, report func(int, continuousbatch.Result)) {
+	prompts := make([]*servePrompt, 0, len(requests))
 	for i, req := range requests {
 		p, err := b.newPrompt(req)
 		if err != nil {
-			results[i].Err = fmt.Errorf("cuda prefill: %w", err)
+			report(i, continuousbatch.Result{Err: fmt.Errorf("cuda prefill: %w", err)})
 			continue
 		}
-		prompts[i] = p
+		p.report = func(r continuousbatch.Result) { report(i, r) }
+		prompts = append(prompts, p)
 	}
 	b.mu.Lock()
-	for _, p := range prompts {
-		if p != nil {
-			b.pending = append(b.pending, p)
-		}
-	}
-	decoding := b.live > 0
+	b.pending = append(b.pending, prompts...)
+	idle := b.live == 0 && len(prompts) > 0
 	b.mu.Unlock()
-	if !decoding {
-		b.drain()
+	if idle {
+		go b.drain()
 	}
-	for i, p := range prompts {
-		if p == nil {
-			continue
-		}
-		<-p.done
-		r := &results[i]
-		if p.err != nil {
-			b.release(p.seq)
-			r.Err = fmt.Errorf("cuda prefill: %w", p.err)
-			continue
-		}
-		text, err := b.engine.tokenizer.Decode([]int32{p.first})
-		if err != nil {
-			b.release(p.seq)
-			r.Err = fmt.Errorf("cuda prefill: decode token: %w", err)
-			continue
-		}
-		b.mu.Lock()
-		b.live++
-		b.mu.Unlock()
-		state := requests[i].State
-		state.KV = p.seq
-		state.Position = len(p.tokens)
-		*r = continuousbatch.Result{Token: continuousbatch.Token{ID: p.first, Text: text}, Done: b.cfg.IsEOS(p.first)}
+}
+
+// finishPrompt reports a prompt whose last row has run, or whose step
+// failed with err.
+func (b *serveBackend) finishPrompt(p *servePrompt, err error) {
+	if err != nil {
+		b.release(p.seq)
+		p.report(continuousbatch.Result{Err: fmt.Errorf("cuda prefill: %w", err)})
+		return
 	}
-	return results
+	text, err := b.engine.tokenizer.Decode([]int32{p.first})
+	if err != nil {
+		b.release(p.seq)
+		p.report(continuousbatch.Result{Err: fmt.Errorf("cuda prefill: decode token: %w", err)})
+		return
+	}
+	b.mu.Lock()
+	b.live++
+	b.mu.Unlock()
+	p.state.KV = p.seq
+	p.state.Position = len(p.tokens)
+	p.report(continuousbatch.Result{Token: continuousbatch.Token{ID: p.first, Text: text}, Done: b.cfg.IsEOS(p.first)})
 }
 
 func (b *serveBackend) newPrompt(req continuousbatch.PrefillRequest) (*servePrompt, error) {
@@ -172,18 +180,19 @@ func (b *serveBackend) newPrompt(req continuousbatch.PrefillRequest) (*serveProm
 	if err != nil {
 		return nil, err
 	}
-	return &servePrompt{seq: seq, tokens: tokens, done: make(chan struct{})}, nil
+	return &servePrompt{seq: seq, state: req.State, tokens: tokens}, nil
 }
 
-// drain runs prefill-only steps until no prompt is pending.
+// drain runs prefill-only steps while prompts are pending and no sequence
+// is decoding. Once one is, its decode steps take the rest.
 func (b *serveBackend) drain() {
 	b.stepMu.Lock()
 	defer b.stepMu.Unlock()
 	for {
 		b.mu.Lock()
-		n := len(b.pending)
+		idle := len(b.pending) > 0 && b.live == 0
 		b.mu.Unlock()
-		if n == 0 {
+		if !idle {
 			return
 		}
 		b.runLocked(context.Background(), nil)
@@ -191,8 +200,8 @@ func (b *serveBackend) drain() {
 }
 
 // runLocked runs one step: the decode rows, then as many pending prompt rows
-// as fit. It returns the next token of each decode row. The caller holds
-// stepMu.
+// as fit. It reports the prompts the step finishes and returns the next
+// token of each decode row. The caller holds stepMu.
 func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow) ([]int32, error) {
 	rows := decode
 	outputs := make([]int, len(decode), serveOutputRows)
@@ -228,23 +237,24 @@ func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow) ([]int3
 	next, err := b.step.run(ctx, rows, outputs)
 	b.mu.Lock()
 	j := len(decode)
-	finished := 0
+	var done []*servePrompt
 	for _, pt := range parts {
 		switch {
 		case err != nil:
-			pt.p.err = err
 		case pt.last:
 			pt.p.first = next[j]
 			j++
 		default:
 			continue
 		}
-		finished++
-		close(pt.p.done)
+		done = append(done, pt.p)
 	}
 	// Finished prompts lead the queue, in the order they were taken.
-	b.pending = b.pending[finished:]
+	b.pending = b.pending[len(done):]
 	b.mu.Unlock()
+	for _, p := range done {
+		b.finishPrompt(p, err)
+	}
 	if err != nil {
 		return nil, err
 	}

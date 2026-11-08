@@ -60,6 +60,17 @@ type BatchPrefiller interface {
 	PrefillBatch([]PrefillRequest) []Result
 }
 
+// PrefillStreamer optionally prefills requests alongside running decode
+// steps. StartPrefill queues the requests and returns without waiting for
+// them. It later calls report once for each request, from any goroutine and
+// in any order, as soon as that request is prefilled; i is the request's
+// index in requests. Every request must be reported, even after the
+// scheduler is closed, and report must not be called with locks held that
+// Release takes.
+type PrefillStreamer interface {
+	StartPrefill(requests []PrefillRequest, report func(i int, r Result))
+}
+
 type Result struct {
 	Token Token
 	Done  bool
@@ -142,6 +153,7 @@ type sequence struct {
 
 type Scheduler struct {
 	backend    Backend
+	streamer   PrefillStreamer // nil unless backend implements it
 	cfg        Config
 	submit     chan *sequence
 	prefill    chan *sequence
@@ -151,6 +163,7 @@ type Scheduler struct {
 	done       chan struct{}
 	shutdown   chan struct{}
 	workers    sync.WaitGroup
+	prefilling sync.WaitGroup // prefills started on streamer, not yet reported
 	admission  chan struct{}
 	workCtx    context.Context
 	workCancel context.CancelFunc
@@ -189,12 +202,16 @@ func New(backend Backend, cfg Config) (*Scheduler, error) {
 		cfg.PrefillWorkers = 1
 	}
 	workers := cfg.PrefillWorkers
+	streamer, _ := backend.(PrefillStreamer)
 	if _, ok := backend.(BatchPrefiller); ok {
 		workers = 1
 	}
+	if streamer != nil {
+		workers = 0
+	}
 	workCtx, workCancel := context.WithCancel(context.Background())
 	s := &Scheduler{
-		backend: backend, cfg: cfg,
+		backend: backend, streamer: streamer, cfg: cfg,
 		submit: make(chan *sequence, cfg.MaxActive+cfg.MaxQueue), prefill: make(chan *sequence, cfg.MaxActive),
 		prefilled: make(chan prefillResult, cfg.MaxActive), wake: make(chan struct{}, 1),
 		stop: make(chan struct{}), done: make(chan struct{}), shutdown: make(chan struct{}),
@@ -249,48 +266,52 @@ func (s *Scheduler) run() {
 	active := make([]*sequence, 0, s.cfg.MaxActive)
 	queued := make([]*sequence, 0, s.cfg.MaxQueue)
 	inflight := 0
+	admit := func(result prefillResult) {
+		inflight--
+		if result.active {
+			active = append(active, result.seq)
+		}
+	}
 	var decodeAt time.Time
 	for {
-	dispatch:
-		for len(active)+inflight < s.cfg.MaxActive && len(queued) > 0 {
-			seq := queued[0]
-			select {
-			case s.prefill <- seq:
-				queued = queued[1:]
-				inflight++
-			case <-s.stop:
-				return
-			default:
-				break dispatch
-			}
-		}
-		s.setCounts(len(active), len(queued)+len(s.submit))
-		if len(active) > 0 {
-			decodeAt = keepDecodeDeadline(decodeAt, time.Now(), s.cfg.BatchWait)
-			wait := time.Until(decodeAt)
-			if wait < 0 {
-				wait = 0
-			}
-			timer := time.NewTimer(wait)
+		// Take every arrival and prefill result already waiting before
+		// choosing what to run. Taking one per pass would let a ready decode
+		// deadline win the select about half the time, so k waiting events
+		// would join over about k decode steps.
+	take:
+		for {
 			select {
 			case seq := <-s.submit:
 				queued = append(queued, seq)
-				timer.Stop()
-				continue
 			case result := <-s.prefilled:
-				inflight--
-				if result.active {
-					active = append(active, result.seq)
+				admit(result)
+			case <-s.stop:
+				s.stopRun(active, inflight)
+				return
+			default:
+				break take
+			}
+		}
+		queued, inflight = s.dispatch(queued, len(active), inflight)
+		s.setCounts(len(active), len(queued)+len(s.submit))
+		if len(active) > 0 {
+			decodeAt = keepDecodeDeadline(decodeAt, time.Now(), s.cfg.BatchWait)
+			if wait := time.Until(decodeAt); wait > 0 {
+				timer := time.NewTimer(wait)
+				select {
+				case seq := <-s.submit:
+					queued = append(queued, seq)
+				case result := <-s.prefilled:
+					admit(result)
+				case <-s.wake:
+				case <-s.stop:
+					timer.Stop()
+					s.stopRun(active, inflight)
+					return
+				case <-timer.C:
 				}
 				timer.Stop()
 				continue
-			case <-s.wake:
-				timer.Stop()
-				continue
-			case <-s.stop:
-				timer.Stop()
-				return
-			case <-timer.C:
 			}
 			decodeAt = time.Time{}
 			active = s.decode(active)
@@ -301,15 +322,80 @@ func (s *Scheduler) run() {
 		case seq := <-s.submit:
 			queued = append(queued, seq)
 		case result := <-s.prefilled:
-			inflight--
-			if result.active {
-				active = append(active, result.seq)
-			}
+			admit(result)
 		case <-s.wake:
 		case <-s.stop:
+			s.stopRun(active, inflight)
 			return
 		}
 	}
+}
+
+// stopRun ends the active sequences when the scheduler stops. With a
+// streaming backend it also waits for the inflight prefills and ends each
+// as it is reported. A backend may hold a prompt until no sequence it has
+// prefilled is live, so a prefilled sequence left unreleased in s.prefilled
+// would keep the prompts behind it from ever being reported.
+func (s *Scheduler) stopRun(active []*sequence, inflight int) {
+	for _, seq := range active {
+		s.finish(seq, ErrClosed)
+	}
+	if s.streamer == nil {
+		return
+	}
+	for ; inflight > 0; inflight-- {
+		result := <-s.prefilled
+		s.finish(result.seq, ErrClosed)
+	}
+}
+
+// dispatch starts prefilling queued sequences while the active and
+// prefilling sequences leave room, and returns the rest of queued and the
+// new count of prefilling sequences.
+func (s *Scheduler) dispatch(queued []*sequence, active, inflight int) ([]*sequence, int) {
+	n := min(len(queued), s.cfg.MaxActive-active-inflight)
+	if n <= 0 {
+		return queued, inflight
+	}
+	if s.streamer == nil {
+		for range n {
+			select {
+			case s.prefill <- queued[0]:
+				queued = queued[1:]
+				inflight++
+			default:
+				return queued, inflight
+			}
+		}
+		return queued, inflight
+	}
+	requests := make([]PrefillRequest, 0, n)
+	ready := make([]*sequence, 0, n)
+	for _, seq := range queued[:n] {
+		if err := seq.ctx.Err(); err != nil {
+			s.finish(seq, err)
+			continue
+		}
+		requests = append(requests, PrefillRequest{Context: seq.ctx, State: &seq.state})
+		ready = append(ready, seq)
+	}
+	queued = queued[n:]
+	if len(ready) == 0 {
+		return queued, inflight
+	}
+	now := time.Now()
+	s.mu.Lock()
+	for _, seq := range ready {
+		s.metrics.Prefills++
+		s.metrics.QueueTime += now.Sub(seq.queuedAt)
+	}
+	s.mu.Unlock()
+	s.prefilling.Add(len(ready))
+	s.streamer.StartPrefill(requests, func(i int, r Result) {
+		s.completePrefill(ready[i], r)
+		s.prefilling.Done()
+	})
+	return queued, inflight + len(ready)
 }
 
 // keepDecodeDeadline starts one decode window and preserves it while admission
@@ -598,6 +684,7 @@ func (s *Scheduler) Close() error {
 	}
 	<-s.done
 	s.workers.Wait()
+	s.prefilling.Wait()
 	s.abortAll(ErrClosed)
 	s.setCounts(0, 0)
 	close(s.shutdown)

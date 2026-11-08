@@ -5,20 +5,62 @@ package main
 import (
 	"context"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
 )
 
-// TestServeOrphanedPromptsFinish releases the last decoding sequence while a
-// batch of two prompts waits for decode steps to carry it. The first prompt
-// fits one step and the second needs three, so the steps that take over,
-// which run without a decoding sequence, finish the first prompt while the
-// second still has rows. Those steps must run until both are done: the batch
-// returns, and its sequences start decoding, only once every prompt in it is
-// prefilled, so no decode step can carry the second prompt's rest.
+// TestServeOrphanedPromptsFinish releases the last decoding sequence while
+// two prompts wait for its decode steps to carry them. The prefill-only steps
+// that take over must run until both are done. The first prompt fits one
+// step and the second needs two, so the first must be reported while the
+// second still has rows. Once reported it is a decoding sequence and the
+// prefill-only steps stop; releasing it at its first token, as a sequence
+// that ends there is released, must start them again.
 func TestServeOrphanedPromptsFinish(t *testing.T) {
+	b, live := newDecodingServeBackend(t)
+	ctx := context.Background()
+
+	states := []*continuousbatch.State{testPrompt(20), testPrompt(servePrefillRows + 300)}
+	type report struct {
+		i       int
+		err     error
+		pending int
+	}
+	reports := make(chan report, len(states))
+	b.StartPrefill([]continuousbatch.PrefillRequest{{Context: ctx, State: states[0]}, {Context: ctx, State: states[1]}}, func(i int, r continuousbatch.Result) {
+		b.mu.Lock()
+		n := len(b.pending)
+		b.mu.Unlock()
+		b.Release(states[i])
+		reports <- report{i, r.Err, n}
+	})
+	b.Release(live)
+
+	for want := range states {
+		select {
+		case r := <-reports:
+			if r.err != nil {
+				t.Fatal(r.err)
+			}
+			if r.i != want {
+				t.Fatalf("prompt %d reported, want %d", r.i, want)
+			}
+			if want == 0 && r.pending != 1 {
+				t.Fatalf("short prompt reported with %d prompts pending, want 1", r.pending)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("orphaned prompts did not finish prefill")
+		}
+	}
+}
+
+// newDecodingServeBackend returns a backend with three slots and one
+// sequence prefilled on it, ready to decode.
+func newDecodingServeBackend(t *testing.T) (*serveBackend, *continuousbatch.State) {
+	t.Helper()
 	path := os.Getenv("LLAMA_MODEL_PATH")
 	if path == "" {
 		t.Skip("LLAMA_MODEL_PATH is empty")
@@ -34,45 +76,97 @@ func TestServeOrphanedPromptsFinish(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer b.Close()
-
-	prompt := func(n int) *continuousbatch.State {
-		ids := make([]int32, n)
-		for i := range ids {
-			ids[i] = int32(1000 + i)
-		}
-		return &continuousbatch.State{PromptTokenIDs: ids}
-	}
-	ctx := context.Background()
-	live := prompt(8)
-	if r := b.PrefillBatch([]continuousbatch.PrefillRequest{{Context: ctx, State: live}}); r[0].Err != nil {
+	t.Cleanup(b.Close)
+	live := testPrompt(8)
+	r := b.PrefillBatch([]continuousbatch.PrefillRequest{{Context: context.Background(), State: live}})
+	if r[0].Err != nil {
 		t.Fatal(r[0].Err)
 	}
+	live.Current = r[0].Token.ID
+	return b, live
+}
 
-	short, long := prompt(8), prompt(2*servePrefillRows+100)
-	done := make(chan []continuousbatch.Result, 1)
-	go func() {
-		done <- b.PrefillBatch([]continuousbatch.PrefillRequest{{Context: ctx, State: short}, {Context: ctx, State: long}})
-	}()
+func testPrompt(n int) *continuousbatch.State {
+	ids := make([]int32, n)
+	for i := range ids {
+		ids[i] = int32(1000 + i)
+	}
+	return &continuousbatch.State{PromptTokenIDs: ids}
+}
+
+// startPrefill starts prefilling states on b and returns a channel that
+// receives the index of each state as it is reported.
+func startPrefill(t *testing.T, b *serveBackend, states ...*continuousbatch.State) <-chan int {
+	t.Helper()
+	requests := make([]continuousbatch.PrefillRequest, len(states))
+	for i, state := range states {
+		requests[i] = continuousbatch.PrefillRequest{Context: context.Background(), State: state}
+	}
+	reported := make(chan int, len(states))
+	b.StartPrefill(requests, func(i int, r continuousbatch.Result) {
+		if r.Err != nil {
+			t.Error(r.Err)
+		}
+		reported <- i
+	})
+	return reported
+}
+
+// decodeStep runs one decode step of live on b.
+func decodeStep(t *testing.T, b *serveBackend, live *continuousbatch.State) {
+	t.Helper()
+	r := b.DecodeBatch(context.Background(), []*continuousbatch.State{live})
+	if r[0].Err != nil {
+		t.Fatal(r[0].Err)
+	}
+	live.Current = r[0].Token.ID
+	live.Position++
+}
+
+// reportedNow returns the indexes reported so far.
+func reportedNow(reported <-chan int) []int {
+	var got []int
 	for {
-		b.mu.Lock()
-		n := len(b.pending)
-		b.mu.Unlock()
-		if n == 2 {
-			break
+		select {
+		case i := <-reported:
+			got = append(got, i)
+		default:
+			return got
 		}
-		time.Sleep(time.Millisecond)
 	}
-	b.Release(live)
+}
 
-	select {
-	case results := <-done:
-		for _, r := range results {
-			if r.Err != nil {
-				t.Fatal(r.Err)
-			}
-		}
-	case <-time.After(30 * time.Second):
-		t.Fatal("orphaned prompts did not finish prefill")
+// TestServePromptJoinsNextStep starts a prompt while a sequence decodes and
+// then runs one decode step. The prompt fits beside the decode row, so that
+// step must carry all of it and report it.
+func TestServePromptJoinsNextStep(t *testing.T) {
+	b, live := newDecodingServeBackend(t)
+	short := testPrompt(20)
+	reported := startPrefill(t, b, short)
+	decodeStep(t, b, live)
+	if got := reportedNow(reported); !slices.Equal(got, []int{0}) {
+		t.Fatalf("after one decode step, reported %v, want [0]", got)
 	}
+	b.Release(short)
+	b.Release(live)
+}
+
+// TestServeReportsEachPrompt starts a 20-token prompt and a longer one in
+// one call while a sequence decodes. The first decode step finishes the
+// short prompt but not the long one, and must report the short one then.
+func TestServeReportsEachPrompt(t *testing.T) {
+	b, live := newDecodingServeBackend(t)
+	short, long := testPrompt(20), testPrompt(servePrefillRows+300)
+	reported := startPrefill(t, b, short, long)
+	decodeStep(t, b, live)
+	if got := reportedNow(reported); !slices.Equal(got, []int{0}) {
+		t.Fatalf("after first decode step, reported %v, want [0]", got)
+	}
+	decodeStep(t, b, live)
+	if got := reportedNow(reported); !slices.Equal(got, []int{1}) {
+		t.Fatalf("after second decode step, reported %v, want [1]", got)
+	}
+	b.Release(short)
+	b.Release(long)
+	b.Release(live)
 }
