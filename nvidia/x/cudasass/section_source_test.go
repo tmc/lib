@@ -218,7 +218,7 @@ func TestParseOtherErrorsAreNotTextSectionErrors(t *testing.T) {
 	for _, listing := range []string{
 		".text.k:\n /*0001*/ NOP ;\n",
 		".text.k:\n /*0010*/ NOP ;\n /*0000*/ EXIT ;\n",
-		" /*0000*/ NOP ;\n",
+		" /*0000*/ NOP ;\n.text.k:\n",
 	} {
 		_, err := cudasass.ParseString(listing)
 		if err == nil {

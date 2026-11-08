@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte(" /*0000*/ NOP ;\n.text.k:\n /*0010*/ EXIT ;\n")

@@ -340,6 +340,15 @@ func Parse(r io.Reader) (*Disassembly, error) {
 	// listing has open, or is empty. Data may follow its header; an
 	// instruction may not.
 	curNonText := ""
+	// nvdisasm's --binary mode prints bare instructions with no section or
+	// kernel header. An instruction before any header opens one implicit
+	// section and function, both named "default", and a header after that
+	// is an error: in a listing with headers, an instruction before the
+	// first one is outside any section. implicitAddr is the address of the
+	// instruction that opened the implicit section.
+	sawHeader := false
+	implicit := false
+	implicitAddr := uint64(0)
 
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -377,7 +386,15 @@ func Parse(r io.Reader) (*Disassembly, error) {
 		// Section accounting runs before the blank-line skip below so that a
 		// section's Text is the listing region byte for byte, blank lines and
 		// all, rather than a filtered rendering of it.
-		if bannerName, isBanner := sectionBanner(trimmed); isBanner {
+		bannerName, isBanner := sectionBanner(trimmed)
+		_, _, opens := openedSection(trimmed)
+		if isBanner || opens || extractFunctionName(trimmed) != "" {
+			if implicit {
+				return nil, fmt.Errorf("cudasass: instruction at 0x%04x outside section: header %q follows it", implicitAddr, trimmed)
+			}
+			sawHeader = true
+		}
+		if isBanner {
 			curSection, pendingBanner = -1, ""
 			curSecHasAddr, curSecLastAddr = false, 0
 			if bannerName != "" {
@@ -479,6 +496,13 @@ func Parse(r io.Reader) (*Disassembly, error) {
 		if inst, sawEncoding, ok := parseInstructionLine(line); ok {
 			if curNonText != "" {
 				return nil, fmt.Errorf("cudasass: section %s: instruction at 0x%04x: %w", curNonText, inst.Address, ErrNotTextSection)
+			}
+			if curSection < 0 && !sawHeader && curFn == nil {
+				implicit, implicitAddr = true, inst.Address
+				d.sections = append(d.sections, Section{Name: "default"})
+				curSection = len(d.sections) - 1
+				d.sections[curSection].Text = append(d.sections[curSection].Text, line...)
+				d.sections[curSection].Text = append(d.sections[curSection].Text, '\n')
 			}
 			if curSection < 0 {
 				return nil, fmt.Errorf("cudasass: instruction at 0x%04x outside section", inst.Address)
