@@ -18,10 +18,10 @@
   "inputs": [
     {
       "path": "nvJitLink.h",
-      "sha256": "4837ebb7294c5956360b940d747ff5f46067cfe855dc00bbd2d9d736bbc8faa5"
+      "sha256": "3726aae592e0a91c53f826009da53a8bafb16dffc413884803e600630f347e72"
     }
   ],
-  "source_hash": "fd3eeb638341b85cfd298a3920707723a3239561a1369684606fc36f2a1570bf",
+  "source_hash": "82cc8408a15cdcc0a5cbb1906399ab8b2a3d4f908b2f9e5633bb756e631b8e76",
   "limitations": [
     "Hash covers listed explicit header roots only, not transitive includes, docs, generator sources, toolchain or runtime compatibility.",
     "argv records portable argument names; host-specific paths are intentionally redacted.",

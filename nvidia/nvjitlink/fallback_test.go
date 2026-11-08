@@ -19,10 +19,10 @@ const stubEnv = "NVJITLINK_FALLBACK_STUB"
 // the loader nothing to fall back to.
 //
 // Every nvJitLink entry point is an inline function that forwards to a symbol
-// carrying the toolkit version, so this package binds __nvJitLinkCreate_13_4.
+// carrying the toolkit version, so this package binds __nvJitLinkCreate_13_5.
 // Libraries from CUDA 12.1 onward also export an unsuffixed nvJitLinkCreate,
 // which the loader binds instead once the library's version checks out. CUDA
-// 12.0 and 12.2 export neither that alias nor the _13_4 symbol, so by
+// 12.0 and 12.2 export neither that alias nor the _13_5 symbol, so by
 // construction the fallback cannot rescue them and the call must fail.
 //
 // What is worth pinning is that it fails well: a *SymbolError naming the
@@ -41,8 +41,8 @@ func TestNoFallbackFailsCleanly(t *testing.T) {
 		t.Fatal("Create succeeded against a library exporting no usable symbol")
 	} else if se := new(nvjitlink.SymbolError); !errors.As(err, &se) {
 		t.Fatalf("Create returned %v (%T), want *SymbolError", err, err)
-	} else if se.Symbol != "__nvJitLinkCreate_13_4" {
-		t.Errorf("SymbolError.Symbol = %q, want %q", se.Symbol, "__nvJitLinkCreate_13_4")
+	} else if se.Symbol != "__nvJitLinkCreate_13_5" {
+		t.Errorf("SymbolError.Symbol = %q, want %q", se.Symbol, "__nvJitLinkCreate_13_5")
 	} else {
 		t.Logf("Create failed cleanly: %v", err)
 	}
@@ -90,8 +90,8 @@ func TestNoFallbackWithoutVersionCheck(t *testing.T) {
 	if !errors.As(err, &se) {
 		t.Fatalf("Create returned %v (%T), want *SymbolError", err, err)
 	}
-	if se.Symbol != "__nvJitLinkCreate_13_4" {
-		t.Errorf("SymbolError.Symbol = %q, want %q", se.Symbol, "__nvJitLinkCreate_13_4")
+	if se.Symbol != "__nvJitLinkCreate_13_5" {
+		t.Errorf("SymbolError.Symbol = %q, want %q", se.Symbol, "__nvJitLinkCreate_13_5")
 	}
 	if nvjitlink.HasCreate() {
 		t.Error("HasCreate = true in a library whose version was not checked")

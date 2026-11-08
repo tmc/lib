@@ -15222,7 +15222,7 @@
           "-output",
           "${OUTPUT_DIR}"
         ],
-        "comparison": "Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept.",
+        "comparison": "Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate.",
         "cwd": "${CODEGEN_REPO}",
         "environment": {
           "GOWORK": "off",
@@ -15262,11 +15262,11 @@
           },
           {
             "path": "nvidia/nvjitlink/funcs.gen.go",
-            "sha256": "6de8cc5e1fe96d860632217c9bb7d44e2aa2c6c15c737a2fbaefbaca7c28ad94"
+            "sha256": "aa052a95951c3739d7d321316f898953274872e2deddfc6a45a95420ccfbb8aa"
           },
           {
             "path": "nvidia/nvjitlink/handle.gen.go",
-            "sha256": "358bff00ad5cca6cc29b36c61174c9d1218c7c6d2ca4e45347606f6a1c9f2bf6"
+            "sha256": "54fbd1f85a59964a78408cd68b1d5f2c9b4fcd99d8cee1c1ef7aa86d58e40b9f"
           },
           {
             "path": "nvidia/nvjitlink/handles.gen.go",
@@ -15274,7 +15274,7 @@
           },
           {
             "path": "nvidia/nvjitlink/init.gen.go",
-            "sha256": "c49ade18a87714348dba625d4eb0347f7b5f226812cc372d65074285437d5c6c"
+            "sha256": "ca53785bb227ebd2dbe66da7b6bff5ae2cb6257c48219384af869965f86b44ab"
           },
           {
             "path": "nvidia/nvjitlink/loader.gen_test.go",
@@ -15290,18 +15290,18 @@
           },
           {
             "path": "nvidia/nvjitlink/provenance.gen.go",
-            "sha256": "df269c3d96d5a8dbcd3442dc658802e89e692a948e88e723a8ed828b22b050c9"
+            "sha256": "a05997b8d59952444ba1de4f425343434427f71dd625c4e0c3c7292b39605567"
           },
           {
             "path": "nvidia/nvjitlink/provenance.json",
-            "sha256": "7a31eda309e8afa37313940ca3d4a8ffa02efd2357c58e15c2ac581e392bbce8"
+            "sha256": "4656bf8e6113a4f04d0d99332ae09e2f6c49d6dc2b70818ea8e30d52d440b66d"
           },
           {
             "path": "nvidia/nvjitlink/result.gen.go",
             "sha256": "835add22880b843a2e8d3913465264a9915bbf66f966ed5d65ec7d9eeea5f265"
           }
         ],
-        "source_state": "Generator identity restamped to clean tracked libgen sources at f2c7c990afdf7bce62d3d0d65b5eb4d26c7798cb.",
+        "source_state": "Generator identity restamped to clean tracked libgen sources at 467a54f6e57b82823551b9030aa1d65d38955f1c.",
         "supplemental_runs": [
           {
             "argv": [
@@ -15339,19 +15339,19 @@
       "header": {
         "path": "nvjitlink/nvJitLink.h",
         "repository": "headers",
-        "sha256": "4837ebb7294c5956360b940d747ff5f46067cfe855dc00bbd2d9d736bbc8faa5"
+        "sha256": "3726aae592e0a91c53f826009da53a8bafb16dffc413884803e600630f347e72"
       },
-      "note": "Regenerated to add the post-load version gate: the loader calls this library's own version entry point once after binding symbols and refuses the load if the major does not match the declared soname major. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept.",
+      "note": "Regenerated to add the post-load version gate: the loader calls this library's own version entry point once after binding symbols and refuses the load if the major does not match the declared soname major. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate.",
       "package": "github.com/tmc/lib/nvidia/nvjitlink",
       "repositories": {
         "codegen": {
-          "commit": "f2c7c990afdf7bce62d3d0d65b5eb4d26c7798cb",
-          "tree": "3148825b203e00ee071055f933b8510ebc2b67a3",
+          "commit": "467a54f6e57b82823551b9030aa1d65d38955f1c",
+          "tree": "9d193745a80d8d1a1dfa4a1dc69cac1c8ce2fbb3",
           "url": "https://github.com/tmc/libgen.git"
         },
         "headers": {
-          "commit": "206f45d8098104b5ec78fc715280cfda26088c38",
-          "tree": "f902671bd207cb3bdcc02dbe5c0f348ef8ddec72",
+          "commit": "9b11e6f91f5405fe5a0e5edd6efb6706a0a06f31",
+          "tree": "026a69180b15dc882b55cff94e6f1d73cba4393b",
           "url": "https://github.com/tmc/cuda-headers.git"
         },
         "lib": {
@@ -15382,7 +15382,7 @@
         {
           "path": "nvjitlink/nvJitLink.h",
           "repository": "headers",
-          "sha256": "4837ebb7294c5956360b940d747ff5f46067cfe855dc00bbd2d9d736bbc8faa5"
+          "sha256": "3726aae592e0a91c53f826009da53a8bafb16dffc413884803e600630f347e72"
         }
       ]
     },
