@@ -46,6 +46,7 @@ func runCmd(args []string, stdout, stderr io.Writer) error {
 		olen           = fs.String("output-len", "128", "output length in tokens (max_tokens), same forms")
 		dataset        = fs.String("dataset", "", "JSON Lines `file` of {\"prompt\", \"max_tokens\"}; overrides -prompt-len, -output-len, -n")
 		temp           = fs.Float64("temperature", 0, "sampling temperature")
+		topP           = fs.Float64("top-p", 0, "nucleus sampling `p` in (0, 1]; 0 omits top_p")
 		ignoreEOS      = fs.Bool("ignore-eos", true, "ask the server to generate exactly max_tokens")
 		conc           = fs.String("concurrency", "1", "comma-separated concurrency `levels`")
 		arrival        = fs.String("arrival", "closed", "request arrival mode: closed or poisson (open-loop)")
@@ -145,13 +146,16 @@ func runCmd(args []string, stdout, stderr io.Writer) error {
 		*served = *model
 	}
 
+	if *topP < 0 || *topP > 1 {
+		return fmt.Errorf("run: bad -top-p %v: want 0 (omitted) or (0, 1]", *topP)
+	}
 	arrivalMode := ""
 	if *arrival == "poisson" {
 		arrivalMode = "poisson"
 	}
 	w := &Workload{
 		API: *api, Seed: *seed, Repeat: *repeat, N: *n, Warmup: *warmup, PromptLen: *plen, OutputLen: *olen,
-		Temperature: *temp, IgnoreEOS: *ignoreEOS, Concurrency: levels, Arrival: arrivalMode, Rate: *rate, Rates: pointRates,
+		Temperature: *temp, TopP: *topP, IgnoreEOS: *ignoreEOS, Concurrency: levels, Arrival: arrivalMode, Rate: *rate, Rates: pointRates,
 		SLOTTFT: sloTTFT.Seconds(), SLOTPOT: sloTPOT.Seconds(),
 	}
 	var sets, sets0 []promptSet

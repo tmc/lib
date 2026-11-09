@@ -32,3 +32,12 @@ stdout '"model":"other"'
 exec servebench run -dry-run -api chat -url http://h -engine x -model m -dtype bf16 -n 2 -prompt-len 3 -output-len 2
 stdout '/v1/chat/completions$'
 stdout '"messages":\[\{"content":"0 [a-z]+ [a-z]+","role":"user"\}\]'
+
+# -top-p adds top_p to every request, and so changes the workload hash;
+# without it the bodies, and the hash above, are unchanged.
+exec servebench run -dry-run -url http://h -engine x -model m -dtype bf16 -n 64 -warmup 4 -concurrency 1,4,16 -prompt-len uniform:200:400 -output-len 128 -seed 1 -temperature 0.7 -top-p 0.9
+stdout '"top_p": 0.9'
+stdout '"temperature":0.7,"top_p":0.9\}$'
+! stdout '"sha256": "f11c2c96dd05'
+! exec servebench run -dry-run -url http://h -engine x -model m -dtype bf16 -top-p 1.5
+stderr 'bad -top-p 1.5'

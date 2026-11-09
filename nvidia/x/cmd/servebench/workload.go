@@ -35,6 +35,7 @@ type Workload struct {
 	Dataset     string    `json:"dataset,omitempty"`
 	DatasetHash string    `json:"dataset_sha256,omitempty"`
 	Temperature float64   `json:"temperature"`
+	TopP        float64   `json:"top_p,omitempty"` // 0 omits top_p from requests
 	IgnoreEOS   bool      `json:"ignore_eos"`
 	Concurrency []int     `json:"concurrency"`
 	Arrival     string    `json:"arrival,omitempty"` // "closed" (default) or "poisson" (open-loop)
@@ -243,6 +244,9 @@ func (w *Workload) body(model string, p prompt) []byte {
 		"temperature":    w.Temperature,
 		"stream":         true,
 		"stream_options": map[string]any{"include_usage": true},
+	}
+	if w.TopP > 0 {
+		m["top_p"] = w.TopP
 	}
 	if w.IgnoreEOS {
 		m["ignore_eos"] = true
