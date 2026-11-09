@@ -1,41 +1,88 @@
 package tileir
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
 
 func TestCheckOpTable(t *testing.T) {
 	f32 := NewTile([]int64{4}, Float32)
-	op := func(code, attrs string) *Operation {
-		return &Operation{OpCode: code, Results: []string{"%r"}, Operands: []string{"%a", "%a"}, Attributes: attrs, TypeVal: f32, Type: f32.String()}
+	v134 := BytecodeVersion{Major: 13, Minor: 4}
+	v135 := BytecodeVersion{Major: 13, Minor: 5}
+	op := func(code, attrs string, results int, operands ...string) *Operation {
+		o := &Operation{OpCode: code, Operands: operands, Attributes: attrs, TypeVal: f32, Type: f32.String()}
+		for range results {
+			o.Results = append(o.Results, "%r")
+		}
+		return o
 	}
+	const rn = "{rounding_mode = nearest_even}"
+	red := "{memory_ordering_semantics = weak, memory_scope = device, mode = add}"
 	tests := []struct {
 		name string
 		op   *Operation
+		v    BytecodeVersion
 		want string // substring of the error; empty means no error
 	}{
-		{"addf", op("cuda_tile.addf", "{rounding_mode = nearest_even}"), ""},
-		{"reduce", op("cuda_tile.reduce", "{dim = 0}"), ""},
-		{"reduce_sum", op("cuda_tile.reduce_sum", ""), `"cuda_tile.reduce_sum" is not in`},
-		{"unprefixed", op("addf", ""), `"addf" is not in`},
-		{"unknown attribute", op("cuda_tile.addf", "{axis = 0}"), `no attribute "axis"`},
-		{"non-dictionary attribute", op("cuda_tile.constant", "<f32: 1.0>"), "attributes"},
-		{"bad type", &Operation{OpCode: "cuda_tile.addf", Type: "tile<4xq7>"}, "type"},
+		{"addf", op("cuda_tile.addf", rn, 1, "%a", "%b"), v134, ""},
+		{"reduce", op("cuda_tile.reduce", "{dim = 0, identities = [0.0]}", 1, "%a"), v134, ""},
+		{"reduce_sum", op("cuda_tile.reduce_sum", "", 1, "%a"), v134, `"cuda_tile.reduce_sum" is not in`},
+		{"unprefixed", op("addf", rn, 1, "%a", "%b"), v134, `"addf" is not in`},
+		{"unknown attribute", op("cuda_tile.addf", "{rounding_mode = nearest_even, axis = 0}", 1, "%a", "%b"), v134, `no attribute "axis"`},
+		{"non-dictionary attribute", op("cuda_tile.constant", "<f32: 1.0>", 1), v134, "attributes"},
+		{"bad type", &Operation{OpCode: "cuda_tile.addf", Results: []string{"%r"}, Operands: []string{"%a", "%b"}, Attributes: rn, Type: "tile<4xq7>"}, v134, "type"},
+
+		{"addf one operand", op("cuda_tile.addf", rn, 1, "%a"), v134, "1 operands, want 2 to 2"},
+		{"addf three operands", op("cuda_tile.addf", rn, 1, "%a", "%b", "%c"), v134, "3 operands, want 2 to 2"},
+		{"load optional operands", op("cuda_tile.load_ptr_tko", "{memory_ordering_semantics = weak}", 2, "%p", "%m", "%pad", "%t"), v134, ""},
+		{"load too many operands", op("cuda_tile.load_ptr_tko", "{memory_ordering_semantics = weak}", 2, "%p", "%m", "%pad", "%t", "%x"), v134, "5 operands, want 1 to 4"},
+		{"variadic too few operands", op("cuda_tile.atomic_red_view_tko", red, 1, "%v"), v134, "1 operands, want at least 2"},
+		{"addf two results", op("cuda_tile.addf", rn, 2, "%a", "%b"), v134, "2 results, want 1"},
+
+		{"addf no rounding mode", op("cuda_tile.addf", "", 1, "%a", "%b"), v134, `missing required attribute "rounding_mode"`},
+		{"constant no value", op("cuda_tile.constant", "", 1), v134, `missing required attribute "value"`},
+		{"maxf optional unit absent", op("cuda_tile.maxf", "", 1, "%a", "%b"), v134, ""},
+
+		// exp's rounding_mode arrived in 13.3: required from then on.
+		{"exp needs rounding mode", op("cuda_tile.exp", "", 1, "%a"), v134, `missing required attribute "rounding_mode"`},
+		{"exp before 13.3", op("cuda_tile.exp", "", 1, "%a"), BytecodeVersion{Major: 13, Minor: 2}, ""},
+		{"exp rounding mode before 13.3", op("cuda_tile.exp", "{rounding_mode = full}", 1, "%a"), BytecodeVersion{Major: 13, Minor: 2}, `"rounding_mode" requires bytecode version 13.3`},
+
+		// atomic_red_view_tko's inbounds arrived in 13.5.
+		{"inbounds at 13.4", op("cuda_tile.atomic_red_view_tko", "{memory_ordering_semantics = weak, memory_scope = device, mode = add, inbounds = true}", 1, "%v", "%i", "%x"), v134, `"inbounds" requires bytecode version 13.5`},
+		{"no inbounds at 13.4", op("cuda_tile.atomic_red_view_tko", red, 1, "%v", "%i", "%x"), v134, ""},
+		{"no inbounds at 13.5", op("cuda_tile.atomic_red_view_tko", red, 1, "%v", "%i", "%x"), v135, `missing required attribute "inbounds"`},
+
+		// multimem_store_view_tko is a 13.5 operation.
+		{"13.5 op at 13.4", op("cuda_tile.multimem_store_view_tko", "", 1), v134, "requires bytecode version 13.5"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			m := &Module{Functions: []*Function{{Name: "k", Operations: []*Operation{tt.op}}}}
-			err := m.CheckOpTable()
+			err := m.CheckOpTableVersion(tt.v)
 			if tt.want == "" {
 				if err != nil {
-					t.Fatalf("CheckOpTable = %v, want nil", err)
+					t.Fatalf("CheckOpTableVersion(%s) = %v, want nil", tt.v, err)
 				}
 				return
 			}
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("CheckOpTable = %v, want error containing %q", err, tt.want)
+				t.Fatalf("CheckOpTableVersion(%s) = %v, want error containing %q", tt.v, err, tt.want)
+			}
+			if !errors.Is(err, ErrOpTable) {
+				t.Fatalf("CheckOpTableVersion(%s) = %v, does not match ErrOpTable", tt.v, err)
 			}
 		})
+	}
+}
+
+// TestCheckOpTableDefaultVersion checks that CheckOpTable checks at the
+// version EncodeBytecode writes.
+func TestCheckOpTableDefaultVersion(t *testing.T) {
+	m := &Module{Functions: []*Function{{Name: "k", Operations: []*Operation{{OpCode: "cuda_tile.multimem_store_view_tko", Results: []string{"%t"}}}}}}
+	got, want := m.CheckOpTable(), m.CheckOpTableVersion(DefaultBytecodeVersion)
+	if (got == nil) != (want == nil) {
+		t.Fatalf("CheckOpTable() = %v, CheckOpTableVersion(%s) = %v", got, DefaultBytecodeVersion, want)
 	}
 }

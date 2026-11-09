@@ -6,47 +6,63 @@ import (
 	"strings"
 )
 
-// CheckOpTable reports an error for every operation, attribute or type in m
-// that NVIDIA's operation table does not define. The table is opSpecs,
-// generated from the cuda-tile TableGen sources (see internal/gentileops).
-//
-// An operation must be spelled "cuda_tile.<mnemonic>" and name an opSpecs
-// entry. Its attributes must be a dictionary whose keys are attributes of
-// that operation. Every parameter and result type must parse.
-//
-// CheckOpTable checks names only. Passing it does not mean the module
-// encodes, verifies or computes anything in particular.
+// ErrOpTable matches, under [errors.Is], every error [Module.CheckOpTable]
+// reports.
+var ErrOpTable = errors.New("tileir: operation does not match the cuda-tile operation table")
+
+// CheckOpTable is [Module.CheckOpTableVersion] at [DefaultBytecodeVersion].
 func (m *Module) CheckOpTable() error {
+	return m.CheckOpTableVersion(DefaultBytecodeVersion)
+}
+
+// CheckOpTableVersion reports an error for every operation, attribute or
+// type in m that NVIDIA's operation table does not define for bytecode
+// version v. The table is opSpecs, generated from the cuda-tile TableGen
+// sources (see internal/gentileops).
+//
+// An operation must be spelled "cuda_tile.<mnemonic>", name an opSpecs
+// entry, and exist at v. Its attributes must be a dictionary whose keys
+// are attributes of that operation that exist at v, and it must set every
+// attribute the table requires at v. Its result count must be the
+// table's, and its operand count must lie between the operation's plain
+// operands and its plain plus optional operands (with no upper bound for a
+// variadic operand). Every parameter and result type must parse.
+//
+// CheckOpTableVersion checks the table only. It does not check regions,
+// attribute values, operand types or SSA dominance, and passing it does
+// not mean the module encodes or computes anything in particular. Every
+// error matches [ErrOpTable].
+func (m *Module) CheckOpTableVersion(v BytecodeVersion) error {
 	if m == nil {
-		return errors.New("tileir: nil module")
+		return fmt.Errorf("%w: nil module", ErrOpTable)
 	}
 	var errs []error
 	for _, fn := range m.Functions {
 		if fn == nil {
-			errs = append(errs, errors.New("tileir: nil function"))
+			errs = append(errs, fmt.Errorf("%w: nil function", ErrOpTable))
 			continue
 		}
 		for _, p := range fn.Params {
 			if p == nil {
-				errs = append(errs, fmt.Errorf("tileir: %s: nil parameter", fn.Name))
+				errs = append(errs, fmt.Errorf("%w: %s: nil parameter", ErrOpTable, fn.Name))
 				continue
 			}
 			if p.TypeVal == nil {
 				if _, err := ParseType(p.Type); err != nil {
-					errs = append(errs, fmt.Errorf("tileir: %s: parameter %s type %q: %v", fn.Name, p.Name, p.Type, err))
+					errs = append(errs, fmt.Errorf("%w: %s: parameter %s type %q: %v", ErrOpTable, fn.Name, p.Name, p.Type, err))
 				}
 			}
 		}
 		for i, op := range fn.Operations {
-			if err := checkOpTable(op); err != nil {
-				errs = append(errs, fmt.Errorf("tileir: %s op %d: %w", fn.Name, i, err))
+			if err := checkOpTable(op, v); err != nil {
+				errs = append(errs, fmt.Errorf("%w: %s op %d: %v", ErrOpTable, fn.Name, i, err))
 			}
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func checkOpTable(op *Operation) error {
+func checkOpTable(op *Operation, v BytecodeVersion) error {
 	if op == nil {
 		return errors.New("nil operation")
 	}
@@ -54,19 +70,29 @@ func checkOpTable(op *Operation) error {
 	if !ok || !strings.HasPrefix(op.OpCode, "cuda_tile.") {
 		return fmt.Errorf("operation %q is not in the cuda-tile operation table", op.OpCode)
 	}
+	if !versionAtLeast(v, spec.Since) {
+		return fmt.Errorf("%s requires bytecode version %s, checking %s", op.OpCode, spec.Since, v)
+	}
+	attrs := map[string]string{}
 	if op.Attributes != "" {
-		attrs, err := astAttributes(op.Attributes)
+		var err error
+		attrs, err = astAttributes(op.Attributes)
 		if err != nil {
 			return fmt.Errorf("%s attributes %q: %v", op.OpCode, op.Attributes, err)
 		}
-		for name := range attrs {
-			found := false
-			for _, a := range spec.Attributes {
-				found = found || a.Name == name
-			}
-			if !found {
-				return fmt.Errorf("%s has no attribute %q in the cuda-tile operation table", op.OpCode, name)
-			}
+	}
+	for name := range attrs {
+		i := attrIndex(spec, name)
+		if i < 0 {
+			return fmt.Errorf("%s has no attribute %q in the cuda-tile operation table", op.OpCode, name)
+		}
+		if a := spec.Attributes[i]; !versionAtLeast(v, a.Since) {
+			return fmt.Errorf("%s attribute %q requires bytecode version %s, checking %s", op.OpCode, name, a.Since, v)
+		}
+	}
+	for _, a := range spec.Attributes {
+		if _, ok := attrs[a.Name]; !ok && !a.Optional && versionAtLeast(v, a.Since) {
+			return fmt.Errorf("%s is missing required attribute %q", op.OpCode, a.Name)
 		}
 	}
 	if op.TypeVal == nil && op.Type != "" {
@@ -74,5 +100,35 @@ func checkOpTable(op *Operation) error {
 			return fmt.Errorf("%s type %q: %v", op.OpCode, op.Type, err)
 		}
 	}
+	if !spec.VariadicResults && len(op.Results) != spec.NumResults {
+		return fmt.Errorf("%s has %d results, want %d", op.OpCode, len(op.Results), spec.NumResults)
+	}
+	lo, hi, variadic := 0, 0, false
+	for _, k := range spec.Operands {
+		switch k {
+		case operandPlain:
+			lo++
+			hi++
+		case operandOptional:
+			hi++
+		case operandVariadic:
+			variadic = true
+		}
+	}
+	switch n := len(op.Operands); {
+	case variadic && n < lo:
+		return fmt.Errorf("%s has %d operands, want at least %d", op.OpCode, n, lo)
+	case !variadic && (n < lo || n > hi):
+		return fmt.Errorf("%s has %d operands, want %d to %d", op.OpCode, n, lo, hi)
+	}
 	return nil
+}
+
+func attrIndex(spec opSpec, name string) int {
+	for i, a := range spec.Attributes {
+		if a.Name == name {
+			return i
+		}
+	}
+	return -1
 }
