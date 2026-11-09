@@ -1,0 +1,10 @@
+// Feature: griddepcontrol -- programmatic dependent launch, Gluon launch_pdl.
+.version 9.0
+.target TARGET
+.address_size 64
+.visible .entry probe()
+{
+  griddepcontrol.wait;
+  griddepcontrol.launch_dependents;
+  ret;
+}

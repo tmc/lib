@@ -1,0 +1,14 @@
+// Feature: stmatrix -- warp-wide matrix store to shared memory (stmatrix).
+.version 9.0
+.target TARGET
+.address_size 64
+.visible .entry probe(.param .u64 smem)
+{
+  .reg .b64 %rd<2>;
+  .reg .b32 %r<5>;
+  ld.param.u64 %rd1, [smem];
+  cvta.to.shared.u64 %rd1, %rd1;
+  mov.u32 %r1, 0;
+  stmatrix.sync.aligned.m8n8.x4.shared.b16 [%rd1], {%r1, %r1, %r1, %r1};
+  ret;
+}

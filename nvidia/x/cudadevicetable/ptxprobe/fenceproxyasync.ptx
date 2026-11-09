@@ -1,0 +1,10 @@
+// Feature: fenceproxyasync -- async-proxy fence, Gluon fence_async_shared.
+.version 9.0
+.target TARGET
+.address_size 64
+.visible .entry probe()
+{
+  fence.proxy.async.shared::cta;
+  fence.mbarrier_init.release.cluster;
+  ret;
+}

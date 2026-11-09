@@ -1,0 +1,18 @@
+// Feature: tmareduce -- TMA reduce store (cp.reduce.async.bulk.tensor), Gluon tma.async_atomic_add.
+.version 9.0
+.target TARGET
+.address_size 64
+.visible .entry probe(.param .u64 tmap, .param .u64 smem)
+{
+  .reg .b64 %rd<3>;
+  .reg .b32 %r<3>;
+  ld.param.u64 %rd1, [tmap];
+  ld.param.u64 %rd2, [smem];
+  cvta.to.shared.u64 %rd2, %rd2;
+  mov.u32 %r1, 0;
+  mov.u32 %r2, 0;
+  cp.reduce.async.bulk.tensor.2d.global.shared::cta.add.tile.bulk_group [%rd1, {%r1, %r2}], [%rd2];
+  cp.async.bulk.commit_group;
+  cp.async.bulk.wait_group.read 0;
+  ret;
+}

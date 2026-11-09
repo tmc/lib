@@ -210,6 +210,44 @@ func TestMBarrierSplitsAtHopper(t *testing.T) {
 	}
 }
 
+// TestGluonFeatureSplits pins where the constructs Triton Gluon kernels lower
+// to become available: TMA reduce and im2col with Hopper, gather4, cluster
+// launch control and packed f32x2 arithmetic with Blackwell (including the
+// GB10 sm_121a), and tcgen05's block-scaled and two-CTA forms only on the
+// datacenter Blackwell targets.
+func TestGluonFeatureSplits(t *testing.T) {
+	features := []string{"cpasyncmbarrier", "fenceproxyasync", "griddepcontrol", "stmatrix", "tmareduce", "tmaim2col", "tmagather4", "clc", "f32x2", "tcgen05blockscale", "tcgen05cta2"}
+	tests := []struct {
+		target string
+		want   []bool // indexed like features
+	}{
+		{"sm_80", []bool{true, false, false, false, false, false, false, false, false, false, false}},
+		{"sm_89", []bool{true, false, false, false, false, false, false, false, false, false, false}},
+		{"sm_90a", []bool{true, true, true, true, true, true, false, false, false, false, false}},
+		{"sm_100a", []bool{true, true, true, true, true, true, true, true, true, true, true}},
+		{"sm_103a", []bool{true, true, true, true, true, true, true, true, true, true, true}},
+		{"sm_120a", []bool{true, true, true, true, true, true, true, true, true, false, false}},
+		{"sm_121a", []bool{true, true, true, true, true, true, true, true, true, false, false}},
+	}
+	for _, tt := range tests {
+		tgt, ok := LookupTarget(tt.target)
+		if !ok {
+			t.Errorf("%s not probed", tt.target)
+			continue
+		}
+		for i, feature := range features {
+			got, err := tgt.Supports(feature)
+			if err != nil {
+				t.Errorf("%s: %v", tt.target, err)
+				continue
+			}
+			if got != tt.want[i] {
+				t.Errorf("%s supports %s = %v, want %v", tt.target, feature, got, tt.want[i])
+			}
+		}
+	}
+}
+
 // TestRecordedFixturesExist keeps a recorded claim re-runnable. A fixture path
 // that no longer resolves makes the fact it backs unreproducible.
 func TestRecordedFixturesExist(t *testing.T) {

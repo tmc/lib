@@ -124,14 +124,44 @@
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
         "host": "dgx",
-        "probedAt": "2026-10-28"
+        "probedAt": "2026-11-09"
       },
       "features": {
+        "clc": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_100 clc.ptx",
+          "fixture": "ptxprobe/clc.ptx"
+        },
         "cluster": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_100 cluster.ptx",
           "fixture": "ptxprobe/cluster.ptx"
+        },
+        "cpasyncmbarrier": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_100 cpasyncmbarrier.ptx",
+          "fixture": "ptxprobe/cpasyncmbarrier.ptx"
+        },
+        "f32x2": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_100 f32x2.ptx",
+          "fixture": "ptxprobe/f32x2.ptx"
+        },
+        "fenceproxyasync": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_100 fenceproxyasync.ptx",
+          "fixture": "ptxprobe/fenceproxyasync.ptx"
+        },
+        "griddepcontrol": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_100 griddepcontrol.ptx",
+          "fixture": "ptxprobe/griddepcontrol.ptx"
         },
         "mbarrier": {
           "supported": true,
@@ -171,6 +201,12 @@
           "fixture": "ptxprobe/setmaxnreg.ptx",
           "diagnostic": "ptxas setmaxnreg.ptx, line 7; error   : Instruction 'setmaxnreg.dec' not supported on .target 'sm_100'"
         },
+        "stmatrix": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_100 stmatrix.ptx",
+          "fixture": "ptxprobe/stmatrix.ptx"
+        },
         "tcgen05": {
           "supported": false,
           "source": "probed",
@@ -178,17 +214,49 @@
           "fixture": "ptxprobe/tcgen05.ptx",
           "diagnostic": "ptxas tcgen05.ptx, line 9; error   : Instruction 'tcgen05.alloc' not supported on .target 'sm_100'"
         },
+        "tcgen05blockscale": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_100 tcgen05blockscale.ptx",
+          "fixture": "ptxprobe/tcgen05blockscale.ptx",
+          "diagnostic": "ptxas tcgen05blockscale.ptx, line 17; error   : Instruction 'tcgen05.mma' not supported on .target 'sm_100'"
+        },
+        "tcgen05cta2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_100 tcgen05cta2.ptx",
+          "fixture": "ptxprobe/tcgen05cta2.ptx",
+          "diagnostic": "ptxas tcgen05cta2.ptx, line 15; error   : Instruction 'tcgen05.mma' not supported on .target 'sm_100'"
+        },
         "tma": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_100 tma.ptx",
           "fixture": "ptxprobe/tma.ptx"
         },
+        "tmagather4": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_100 tmagather4.ptx",
+          "fixture": "ptxprobe/tmagather4.ptx"
+        },
+        "tmaim2col": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_100 tmaim2col.ptx",
+          "fixture": "ptxprobe/tmaim2col.ptx"
+        },
         "tmamulticast": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_100 tmamulticast.ptx",
           "fixture": "ptxprobe/tmamulticast.ptx"
+        },
+        "tmareduce": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_100 tmareduce.ptx",
+          "fixture": "ptxprobe/tmareduce.ptx"
         },
         "wgmma": {
           "supported": false,
@@ -206,14 +274,44 @@
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
         "host": "dgx",
-        "probedAt": "2026-10-28"
+        "probedAt": "2026-11-09"
       },
       "features": {
+        "clc": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_100a clc.ptx",
+          "fixture": "ptxprobe/clc.ptx"
+        },
         "cluster": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_100a cluster.ptx",
           "fixture": "ptxprobe/cluster.ptx"
+        },
+        "cpasyncmbarrier": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_100a cpasyncmbarrier.ptx",
+          "fixture": "ptxprobe/cpasyncmbarrier.ptx"
+        },
+        "f32x2": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_100a f32x2.ptx",
+          "fixture": "ptxprobe/f32x2.ptx"
+        },
+        "fenceproxyasync": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_100a fenceproxyasync.ptx",
+          "fixture": "ptxprobe/fenceproxyasync.ptx"
+        },
+        "griddepcontrol": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_100a griddepcontrol.ptx",
+          "fixture": "ptxprobe/griddepcontrol.ptx"
         },
         "mbarrier": {
           "supported": true,
@@ -252,11 +350,29 @@
           "instrument": "ptxas -arch=sm_100a setmaxnreg.ptx",
           "fixture": "ptxprobe/setmaxnreg.ptx"
         },
+        "stmatrix": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_100a stmatrix.ptx",
+          "fixture": "ptxprobe/stmatrix.ptx"
+        },
         "tcgen05": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_100a tcgen05.ptx",
           "fixture": "ptxprobe/tcgen05.ptx"
+        },
+        "tcgen05blockscale": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_100a tcgen05blockscale.ptx",
+          "fixture": "ptxprobe/tcgen05blockscale.ptx"
+        },
+        "tcgen05cta2": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_100a tcgen05cta2.ptx",
+          "fixture": "ptxprobe/tcgen05cta2.ptx"
         },
         "tma": {
           "supported": true,
@@ -264,11 +380,29 @@
           "instrument": "ptxas -arch=sm_100a tma.ptx",
           "fixture": "ptxprobe/tma.ptx"
         },
+        "tmagather4": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_100a tmagather4.ptx",
+          "fixture": "ptxprobe/tmagather4.ptx"
+        },
+        "tmaim2col": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_100a tmaim2col.ptx",
+          "fixture": "ptxprobe/tmaim2col.ptx"
+        },
         "tmamulticast": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_100a tmamulticast.ptx",
           "fixture": "ptxprobe/tmamulticast.ptx"
+        },
+        "tmareduce": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_100a tmareduce.ptx",
+          "fixture": "ptxprobe/tmareduce.ptx"
         },
         "wgmma": {
           "supported": false,
@@ -286,14 +420,44 @@
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
         "host": "dgx",
-        "probedAt": "2026-10-28"
+        "probedAt": "2026-11-09"
       },
       "features": {
+        "clc": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_103a clc.ptx",
+          "fixture": "ptxprobe/clc.ptx"
+        },
         "cluster": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_103a cluster.ptx",
           "fixture": "ptxprobe/cluster.ptx"
+        },
+        "cpasyncmbarrier": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_103a cpasyncmbarrier.ptx",
+          "fixture": "ptxprobe/cpasyncmbarrier.ptx"
+        },
+        "f32x2": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_103a f32x2.ptx",
+          "fixture": "ptxprobe/f32x2.ptx"
+        },
+        "fenceproxyasync": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_103a fenceproxyasync.ptx",
+          "fixture": "ptxprobe/fenceproxyasync.ptx"
+        },
+        "griddepcontrol": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_103a griddepcontrol.ptx",
+          "fixture": "ptxprobe/griddepcontrol.ptx"
         },
         "mbarrier": {
           "supported": true,
@@ -332,11 +496,29 @@
           "instrument": "ptxas -arch=sm_103a setmaxnreg.ptx",
           "fixture": "ptxprobe/setmaxnreg.ptx"
         },
+        "stmatrix": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_103a stmatrix.ptx",
+          "fixture": "ptxprobe/stmatrix.ptx"
+        },
         "tcgen05": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_103a tcgen05.ptx",
           "fixture": "ptxprobe/tcgen05.ptx"
+        },
+        "tcgen05blockscale": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_103a tcgen05blockscale.ptx",
+          "fixture": "ptxprobe/tcgen05blockscale.ptx"
+        },
+        "tcgen05cta2": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_103a tcgen05cta2.ptx",
+          "fixture": "ptxprobe/tcgen05cta2.ptx"
         },
         "tma": {
           "supported": true,
@@ -344,11 +526,29 @@
           "instrument": "ptxas -arch=sm_103a tma.ptx",
           "fixture": "ptxprobe/tma.ptx"
         },
+        "tmagather4": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_103a tmagather4.ptx",
+          "fixture": "ptxprobe/tmagather4.ptx"
+        },
+        "tmaim2col": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_103a tmaim2col.ptx",
+          "fixture": "ptxprobe/tmaim2col.ptx"
+        },
         "tmamulticast": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_103a tmamulticast.ptx",
           "fixture": "ptxprobe/tmamulticast.ptx"
+        },
+        "tmareduce": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_103a tmareduce.ptx",
+          "fixture": "ptxprobe/tmareduce.ptx"
         },
         "wgmma": {
           "supported": false,
@@ -366,14 +566,44 @@
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
         "host": "dgx",
-        "probedAt": "2026-10-28"
+        "probedAt": "2026-11-09"
       },
       "features": {
+        "clc": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_110a clc.ptx",
+          "fixture": "ptxprobe/clc.ptx"
+        },
         "cluster": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_110a cluster.ptx",
           "fixture": "ptxprobe/cluster.ptx"
+        },
+        "cpasyncmbarrier": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_110a cpasyncmbarrier.ptx",
+          "fixture": "ptxprobe/cpasyncmbarrier.ptx"
+        },
+        "f32x2": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_110a f32x2.ptx",
+          "fixture": "ptxprobe/f32x2.ptx"
+        },
+        "fenceproxyasync": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_110a fenceproxyasync.ptx",
+          "fixture": "ptxprobe/fenceproxyasync.ptx"
+        },
+        "griddepcontrol": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_110a griddepcontrol.ptx",
+          "fixture": "ptxprobe/griddepcontrol.ptx"
         },
         "mbarrier": {
           "supported": true,
@@ -412,11 +642,29 @@
           "instrument": "ptxas -arch=sm_110a setmaxnreg.ptx",
           "fixture": "ptxprobe/setmaxnreg.ptx"
         },
+        "stmatrix": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_110a stmatrix.ptx",
+          "fixture": "ptxprobe/stmatrix.ptx"
+        },
         "tcgen05": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_110a tcgen05.ptx",
           "fixture": "ptxprobe/tcgen05.ptx"
+        },
+        "tcgen05blockscale": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_110a tcgen05blockscale.ptx",
+          "fixture": "ptxprobe/tcgen05blockscale.ptx"
+        },
+        "tcgen05cta2": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_110a tcgen05cta2.ptx",
+          "fixture": "ptxprobe/tcgen05cta2.ptx"
         },
         "tma": {
           "supported": true,
@@ -424,11 +672,29 @@
           "instrument": "ptxas -arch=sm_110a tma.ptx",
           "fixture": "ptxprobe/tma.ptx"
         },
+        "tmagather4": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_110a tmagather4.ptx",
+          "fixture": "ptxprobe/tmagather4.ptx"
+        },
+        "tmaim2col": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_110a tmaim2col.ptx",
+          "fixture": "ptxprobe/tmaim2col.ptx"
+        },
         "tmamulticast": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_110a tmamulticast.ptx",
           "fixture": "ptxprobe/tmamulticast.ptx"
+        },
+        "tmareduce": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_110a tmareduce.ptx",
+          "fixture": "ptxprobe/tmareduce.ptx"
         },
         "wgmma": {
           "supported": false,
@@ -446,14 +712,44 @@
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
         "host": "dgx",
-        "probedAt": "2026-10-28"
+        "probedAt": "2026-11-09"
       },
       "features": {
+        "clc": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_120 clc.ptx",
+          "fixture": "ptxprobe/clc.ptx"
+        },
         "cluster": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_120 cluster.ptx",
           "fixture": "ptxprobe/cluster.ptx"
+        },
+        "cpasyncmbarrier": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_120 cpasyncmbarrier.ptx",
+          "fixture": "ptxprobe/cpasyncmbarrier.ptx"
+        },
+        "f32x2": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_120 f32x2.ptx",
+          "fixture": "ptxprobe/f32x2.ptx"
+        },
+        "fenceproxyasync": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_120 fenceproxyasync.ptx",
+          "fixture": "ptxprobe/fenceproxyasync.ptx"
+        },
+        "griddepcontrol": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_120 griddepcontrol.ptx",
+          "fixture": "ptxprobe/griddepcontrol.ptx"
         },
         "mbarrier": {
           "supported": true,
@@ -493,6 +789,12 @@
           "fixture": "ptxprobe/setmaxnreg.ptx",
           "diagnostic": "ptxas setmaxnreg.ptx, line 7; error   : Instruction 'setmaxnreg.dec' not supported on .target 'sm_120'"
         },
+        "stmatrix": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_120 stmatrix.ptx",
+          "fixture": "ptxprobe/stmatrix.ptx"
+        },
         "tcgen05": {
           "supported": false,
           "source": "probed",
@@ -500,17 +802,49 @@
           "fixture": "ptxprobe/tcgen05.ptx",
           "diagnostic": "ptxas tcgen05.ptx, line 9; error   : Instruction 'tcgen05.alloc' not supported on .target 'sm_120'"
         },
+        "tcgen05blockscale": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_120 tcgen05blockscale.ptx",
+          "fixture": "ptxprobe/tcgen05blockscale.ptx",
+          "diagnostic": "ptxas tcgen05blockscale.ptx, line 17; error   : Instruction 'tcgen05.mma' not supported on .target 'sm_120'"
+        },
+        "tcgen05cta2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_120 tcgen05cta2.ptx",
+          "fixture": "ptxprobe/tcgen05cta2.ptx",
+          "diagnostic": "ptxas tcgen05cta2.ptx, line 15; error   : Instruction 'tcgen05.mma' not supported on .target 'sm_120'"
+        },
         "tma": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_120 tma.ptx",
           "fixture": "ptxprobe/tma.ptx"
         },
+        "tmagather4": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_120 tmagather4.ptx",
+          "fixture": "ptxprobe/tmagather4.ptx"
+        },
+        "tmaim2col": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_120 tmaim2col.ptx",
+          "fixture": "ptxprobe/tmaim2col.ptx"
+        },
         "tmamulticast": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_120 tmamulticast.ptx",
           "fixture": "ptxprobe/tmamulticast.ptx"
+        },
+        "tmareduce": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_120 tmareduce.ptx",
+          "fixture": "ptxprobe/tmareduce.ptx"
         },
         "wgmma": {
           "supported": false,
@@ -528,14 +862,44 @@
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
         "host": "dgx",
-        "probedAt": "2026-10-28"
+        "probedAt": "2026-11-09"
       },
       "features": {
+        "clc": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_120a clc.ptx",
+          "fixture": "ptxprobe/clc.ptx"
+        },
         "cluster": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_120a cluster.ptx",
           "fixture": "ptxprobe/cluster.ptx"
+        },
+        "cpasyncmbarrier": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_120a cpasyncmbarrier.ptx",
+          "fixture": "ptxprobe/cpasyncmbarrier.ptx"
+        },
+        "f32x2": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_120a f32x2.ptx",
+          "fixture": "ptxprobe/f32x2.ptx"
+        },
+        "fenceproxyasync": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_120a fenceproxyasync.ptx",
+          "fixture": "ptxprobe/fenceproxyasync.ptx"
+        },
+        "griddepcontrol": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_120a griddepcontrol.ptx",
+          "fixture": "ptxprobe/griddepcontrol.ptx"
         },
         "mbarrier": {
           "supported": true,
@@ -573,6 +937,12 @@
           "instrument": "ptxas -arch=sm_120a setmaxnreg.ptx",
           "fixture": "ptxprobe/setmaxnreg.ptx"
         },
+        "stmatrix": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_120a stmatrix.ptx",
+          "fixture": "ptxprobe/stmatrix.ptx"
+        },
         "tcgen05": {
           "supported": false,
           "source": "probed",
@@ -580,17 +950,49 @@
           "fixture": "ptxprobe/tcgen05.ptx",
           "diagnostic": "ptxas tcgen05.ptx, line 9; error   : Instruction 'tcgen05.alloc' not supported on .target 'sm_120a'"
         },
+        "tcgen05blockscale": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_120a tcgen05blockscale.ptx",
+          "fixture": "ptxprobe/tcgen05blockscale.ptx",
+          "diagnostic": "ptxas tcgen05blockscale.ptx, line 17; error   : Instruction 'tcgen05.mma' not supported on .target 'sm_120a'"
+        },
+        "tcgen05cta2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_120a tcgen05cta2.ptx",
+          "fixture": "ptxprobe/tcgen05cta2.ptx",
+          "diagnostic": "ptxas tcgen05cta2.ptx, line 15; error   : Instruction 'tcgen05.mma' not supported on .target 'sm_120a'"
+        },
         "tma": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_120a tma.ptx",
           "fixture": "ptxprobe/tma.ptx"
         },
+        "tmagather4": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_120a tmagather4.ptx",
+          "fixture": "ptxprobe/tmagather4.ptx"
+        },
+        "tmaim2col": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_120a tmaim2col.ptx",
+          "fixture": "ptxprobe/tmaim2col.ptx"
+        },
         "tmamulticast": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_120a tmamulticast.ptx",
           "fixture": "ptxprobe/tmamulticast.ptx"
+        },
+        "tmareduce": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_120a tmareduce.ptx",
+          "fixture": "ptxprobe/tmareduce.ptx"
         },
         "wgmma": {
           "supported": false,
@@ -608,14 +1010,44 @@
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
         "host": "dgx",
-        "probedAt": "2026-10-28"
+        "probedAt": "2026-11-09"
       },
       "features": {
+        "clc": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_121 clc.ptx",
+          "fixture": "ptxprobe/clc.ptx"
+        },
         "cluster": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_121 cluster.ptx",
           "fixture": "ptxprobe/cluster.ptx"
+        },
+        "cpasyncmbarrier": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_121 cpasyncmbarrier.ptx",
+          "fixture": "ptxprobe/cpasyncmbarrier.ptx"
+        },
+        "f32x2": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_121 f32x2.ptx",
+          "fixture": "ptxprobe/f32x2.ptx"
+        },
+        "fenceproxyasync": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_121 fenceproxyasync.ptx",
+          "fixture": "ptxprobe/fenceproxyasync.ptx"
+        },
+        "griddepcontrol": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_121 griddepcontrol.ptx",
+          "fixture": "ptxprobe/griddepcontrol.ptx"
         },
         "mbarrier": {
           "supported": true,
@@ -655,6 +1087,12 @@
           "fixture": "ptxprobe/setmaxnreg.ptx",
           "diagnostic": "ptxas setmaxnreg.ptx, line 7; error   : Instruction 'setmaxnreg.dec' not supported on .target 'sm_121'"
         },
+        "stmatrix": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_121 stmatrix.ptx",
+          "fixture": "ptxprobe/stmatrix.ptx"
+        },
         "tcgen05": {
           "supported": false,
           "source": "probed",
@@ -662,17 +1100,49 @@
           "fixture": "ptxprobe/tcgen05.ptx",
           "diagnostic": "ptxas tcgen05.ptx, line 9; error   : Instruction 'tcgen05.alloc' not supported on .target 'sm_121'"
         },
+        "tcgen05blockscale": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_121 tcgen05blockscale.ptx",
+          "fixture": "ptxprobe/tcgen05blockscale.ptx",
+          "diagnostic": "ptxas tcgen05blockscale.ptx, line 17; error   : Instruction 'tcgen05.mma' not supported on .target 'sm_121'"
+        },
+        "tcgen05cta2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_121 tcgen05cta2.ptx",
+          "fixture": "ptxprobe/tcgen05cta2.ptx",
+          "diagnostic": "ptxas tcgen05cta2.ptx, line 15; error   : Instruction 'tcgen05.mma' not supported on .target 'sm_121'"
+        },
         "tma": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_121 tma.ptx",
           "fixture": "ptxprobe/tma.ptx"
         },
+        "tmagather4": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_121 tmagather4.ptx",
+          "fixture": "ptxprobe/tmagather4.ptx"
+        },
+        "tmaim2col": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_121 tmaim2col.ptx",
+          "fixture": "ptxprobe/tmaim2col.ptx"
+        },
         "tmamulticast": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_121 tmamulticast.ptx",
           "fixture": "ptxprobe/tmamulticast.ptx"
+        },
+        "tmareduce": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_121 tmareduce.ptx",
+          "fixture": "ptxprobe/tmareduce.ptx"
         },
         "wgmma": {
           "supported": false,
@@ -690,14 +1160,44 @@
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
         "host": "dgx",
-        "probedAt": "2026-10-28"
+        "probedAt": "2026-11-09"
       },
       "features": {
+        "clc": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_121a clc.ptx",
+          "fixture": "ptxprobe/clc.ptx"
+        },
         "cluster": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_121a cluster.ptx",
           "fixture": "ptxprobe/cluster.ptx"
+        },
+        "cpasyncmbarrier": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_121a cpasyncmbarrier.ptx",
+          "fixture": "ptxprobe/cpasyncmbarrier.ptx"
+        },
+        "f32x2": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_121a f32x2.ptx",
+          "fixture": "ptxprobe/f32x2.ptx"
+        },
+        "fenceproxyasync": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_121a fenceproxyasync.ptx",
+          "fixture": "ptxprobe/fenceproxyasync.ptx"
+        },
+        "griddepcontrol": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_121a griddepcontrol.ptx",
+          "fixture": "ptxprobe/griddepcontrol.ptx"
         },
         "mbarrier": {
           "supported": true,
@@ -735,6 +1235,12 @@
           "instrument": "ptxas -arch=sm_121a setmaxnreg.ptx",
           "fixture": "ptxprobe/setmaxnreg.ptx"
         },
+        "stmatrix": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_121a stmatrix.ptx",
+          "fixture": "ptxprobe/stmatrix.ptx"
+        },
         "tcgen05": {
           "supported": false,
           "source": "probed",
@@ -742,17 +1248,49 @@
           "fixture": "ptxprobe/tcgen05.ptx",
           "diagnostic": "ptxas tcgen05.ptx, line 9; error   : Instruction 'tcgen05.alloc' not supported on .target 'sm_121a'"
         },
+        "tcgen05blockscale": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_121a tcgen05blockscale.ptx",
+          "fixture": "ptxprobe/tcgen05blockscale.ptx",
+          "diagnostic": "ptxas tcgen05blockscale.ptx, line 17; error   : Instruction 'tcgen05.mma' not supported on .target 'sm_121a'"
+        },
+        "tcgen05cta2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_121a tcgen05cta2.ptx",
+          "fixture": "ptxprobe/tcgen05cta2.ptx",
+          "diagnostic": "ptxas tcgen05cta2.ptx, line 15; error   : Instruction 'tcgen05.mma' not supported on .target 'sm_121a'"
+        },
         "tma": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_121a tma.ptx",
           "fixture": "ptxprobe/tma.ptx"
         },
+        "tmagather4": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_121a tmagather4.ptx",
+          "fixture": "ptxprobe/tmagather4.ptx"
+        },
+        "tmaim2col": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_121a tmaim2col.ptx",
+          "fixture": "ptxprobe/tmaim2col.ptx"
+        },
         "tmamulticast": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_121a tmamulticast.ptx",
           "fixture": "ptxprobe/tmamulticast.ptx"
+        },
+        "tmareduce": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_121a tmareduce.ptx",
+          "fixture": "ptxprobe/tmareduce.ptx"
         },
         "wgmma": {
           "supported": false,
@@ -770,15 +1308,50 @@
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
         "host": "dgx",
-        "probedAt": "2026-10-28"
+        "probedAt": "2026-11-09"
       },
       "features": {
+        "clc": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_75 clc.ptx",
+          "fixture": "ptxprobe/clc.ptx",
+          "diagnostic": "ptxas clc.ptx, line 12; error   : Feature 'clusterlaunchcontrol.try_cancel.async' requires .target sm_100 or higher"
+        },
         "cluster": {
           "supported": false,
           "source": "probed",
           "instrument": "ptxas -arch=sm_75 cluster.ptx",
           "fixture": "ptxprobe/cluster.ptx",
           "diagnostic": "ptxas cluster.ptx, line 10; error   : Feature 'barrier.cluster.arrive' requires .target sm_90 or higher"
+        },
+        "cpasyncmbarrier": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_75 cpasyncmbarrier.ptx",
+          "fixture": "ptxprobe/cpasyncmbarrier.ptx",
+          "diagnostic": "ptxas cpasyncmbarrier.ptx, line 10; error   : Feature 'cp.async.mbarrier.arrive' requires .target sm_80 or higher"
+        },
+        "f32x2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_75 f32x2.ptx",
+          "fixture": "ptxprobe/f32x2.ptx",
+          "diagnostic": "ptxas f32x2.ptx, line 10; error   : Feature 'add.f32x2' requires .target sm_100 or higher"
+        },
+        "fenceproxyasync": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_75 fenceproxyasync.ptx",
+          "fixture": "ptxprobe/fenceproxyasync.ptx",
+          "diagnostic": "ptxas fenceproxyasync.ptx, line 7; error   : Modifier '.async' requires .target sm_90 or higher"
+        },
+        "griddepcontrol": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_75 griddepcontrol.ptx",
+          "fixture": "ptxprobe/griddepcontrol.ptx",
+          "diagnostic": "ptxas griddepcontrol.ptx, line 7; error   : Modifier '.wait' requires .target sm_90 or higher"
         },
         "mbarrier": {
           "supported": false,
@@ -822,12 +1395,33 @@
           "fixture": "ptxprobe/setmaxnreg.ptx",
           "diagnostic": "ptxas setmaxnreg.ptx, line 7; error   : Instruction 'setmaxnreg.dec' not supported on .target 'sm_75'"
         },
+        "stmatrix": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_75 stmatrix.ptx",
+          "fixture": "ptxprobe/stmatrix.ptx",
+          "diagnostic": "ptxas stmatrix.ptx, line 12; error   : Feature 'stmatrix' requires .target sm_90 or higher"
+        },
         "tcgen05": {
           "supported": false,
           "source": "probed",
           "instrument": "ptxas -arch=sm_75 tcgen05.ptx",
           "fixture": "ptxprobe/tcgen05.ptx",
           "diagnostic": "ptxas tcgen05.ptx, line 9; error   : Instruction 'tcgen05.alloc' not supported on .target 'sm_75'"
+        },
+        "tcgen05blockscale": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_75 tcgen05blockscale.ptx",
+          "fixture": "ptxprobe/tcgen05blockscale.ptx",
+          "diagnostic": "ptxas tcgen05blockscale.ptx, line 17; error   : Instruction 'tcgen05.mma' not supported on .target 'sm_75'"
+        },
+        "tcgen05cta2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_75 tcgen05cta2.ptx",
+          "fixture": "ptxprobe/tcgen05cta2.ptx",
+          "diagnostic": "ptxas tcgen05cta2.ptx, line 15; error   : Instruction 'tcgen05.mma' not supported on .target 'sm_75'"
         },
         "tma": {
           "supported": false,
@@ -836,12 +1430,33 @@
           "fixture": "ptxprobe/tma.ptx",
           "diagnostic": "ptxas tma.ptx, line 16; error   : Feature 'cp.async.bulk.tensor' requires .target sm_90 or higher"
         },
+        "tmagather4": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_75 tmagather4.ptx",
+          "fixture": "ptxprobe/tmagather4.ptx",
+          "diagnostic": "ptxas tmagather4.ptx, line 15; error   : Feature 'cp.async.bulk.tensor' requires .target sm_90 or higher"
+        },
+        "tmaim2col": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_75 tmaim2col.ptx",
+          "fixture": "ptxprobe/tmaim2col.ptx",
+          "diagnostic": "ptxas tmaim2col.ptx, line 18; error   : Feature 'cp.async.bulk.tensor' requires .target sm_90 or higher"
+        },
         "tmamulticast": {
           "supported": false,
           "source": "probed",
           "instrument": "ptxas -arch=sm_75 tmamulticast.ptx",
           "fixture": "ptxprobe/tmamulticast.ptx",
           "diagnostic": "ptxas tmamulticast.ptx, line 24; error   : Feature 'cp.async.bulk.tensor' requires .target sm_90 or higher"
+        },
+        "tmareduce": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_75 tmareduce.ptx",
+          "fixture": "ptxprobe/tmareduce.ptx",
+          "diagnostic": "ptxas tmareduce.ptx, line 14; error   : Feature 'cp.reduce.async.bulk.tensor' requires .target sm_90 or higher"
         },
         "wgmma": {
           "supported": false,
@@ -859,15 +1474,49 @@
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
         "host": "dgx",
-        "probedAt": "2026-10-28"
+        "probedAt": "2026-11-09"
       },
       "features": {
+        "clc": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_80 clc.ptx",
+          "fixture": "ptxprobe/clc.ptx",
+          "diagnostic": "ptxas clc.ptx, line 12; error   : Feature 'clusterlaunchcontrol.try_cancel.async' requires .target sm_100 or higher"
+        },
         "cluster": {
           "supported": false,
           "source": "probed",
           "instrument": "ptxas -arch=sm_80 cluster.ptx",
           "fixture": "ptxprobe/cluster.ptx",
           "diagnostic": "ptxas cluster.ptx, line 10; error   : Feature 'barrier.cluster.arrive' requires .target sm_90 or higher"
+        },
+        "cpasyncmbarrier": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_80 cpasyncmbarrier.ptx",
+          "fixture": "ptxprobe/cpasyncmbarrier.ptx"
+        },
+        "f32x2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_80 f32x2.ptx",
+          "fixture": "ptxprobe/f32x2.ptx",
+          "diagnostic": "ptxas f32x2.ptx, line 10; error   : Feature 'add.f32x2' requires .target sm_100 or higher"
+        },
+        "fenceproxyasync": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_80 fenceproxyasync.ptx",
+          "fixture": "ptxprobe/fenceproxyasync.ptx",
+          "diagnostic": "ptxas fenceproxyasync.ptx, line 7; error   : Modifier '.async' requires .target sm_90 or higher"
+        },
+        "griddepcontrol": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_80 griddepcontrol.ptx",
+          "fixture": "ptxprobe/griddepcontrol.ptx",
+          "diagnostic": "ptxas griddepcontrol.ptx, line 7; error   : Modifier '.wait' requires .target sm_90 or higher"
         },
         "mbarrier": {
           "supported": true,
@@ -909,12 +1558,33 @@
           "fixture": "ptxprobe/setmaxnreg.ptx",
           "diagnostic": "ptxas setmaxnreg.ptx, line 7; error   : Instruction 'setmaxnreg.dec' not supported on .target 'sm_80'"
         },
+        "stmatrix": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_80 stmatrix.ptx",
+          "fixture": "ptxprobe/stmatrix.ptx",
+          "diagnostic": "ptxas stmatrix.ptx, line 12; error   : Feature 'stmatrix' requires .target sm_90 or higher"
+        },
         "tcgen05": {
           "supported": false,
           "source": "probed",
           "instrument": "ptxas -arch=sm_80 tcgen05.ptx",
           "fixture": "ptxprobe/tcgen05.ptx",
           "diagnostic": "ptxas tcgen05.ptx, line 9; error   : Instruction 'tcgen05.alloc' not supported on .target 'sm_80'"
+        },
+        "tcgen05blockscale": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_80 tcgen05blockscale.ptx",
+          "fixture": "ptxprobe/tcgen05blockscale.ptx",
+          "diagnostic": "ptxas tcgen05blockscale.ptx, line 17; error   : Instruction 'tcgen05.mma' not supported on .target 'sm_80'"
+        },
+        "tcgen05cta2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_80 tcgen05cta2.ptx",
+          "fixture": "ptxprobe/tcgen05cta2.ptx",
+          "diagnostic": "ptxas tcgen05cta2.ptx, line 15; error   : Instruction 'tcgen05.mma' not supported on .target 'sm_80'"
         },
         "tma": {
           "supported": false,
@@ -923,12 +1593,33 @@
           "fixture": "ptxprobe/tma.ptx",
           "diagnostic": "ptxas tma.ptx, line 16; error   : Feature 'cp.async.bulk.tensor' requires .target sm_90 or higher"
         },
+        "tmagather4": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_80 tmagather4.ptx",
+          "fixture": "ptxprobe/tmagather4.ptx",
+          "diagnostic": "ptxas tmagather4.ptx, line 15; error   : Feature 'cp.async.bulk.tensor' requires .target sm_90 or higher"
+        },
+        "tmaim2col": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_80 tmaim2col.ptx",
+          "fixture": "ptxprobe/tmaim2col.ptx",
+          "diagnostic": "ptxas tmaim2col.ptx, line 18; error   : Feature 'cp.async.bulk.tensor' requires .target sm_90 or higher"
+        },
         "tmamulticast": {
           "supported": false,
           "source": "probed",
           "instrument": "ptxas -arch=sm_80 tmamulticast.ptx",
           "fixture": "ptxprobe/tmamulticast.ptx",
           "diagnostic": "ptxas tmamulticast.ptx, line 24; error   : Feature 'cp.async.bulk.tensor' requires .target sm_90 or higher"
+        },
+        "tmareduce": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_80 tmareduce.ptx",
+          "fixture": "ptxprobe/tmareduce.ptx",
+          "diagnostic": "ptxas tmareduce.ptx, line 14; error   : Feature 'cp.reduce.async.bulk.tensor' requires .target sm_90 or higher"
         },
         "wgmma": {
           "supported": false,
@@ -946,15 +1637,49 @@
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
         "host": "dgx",
-        "probedAt": "2026-10-28"
+        "probedAt": "2026-11-09"
       },
       "features": {
+        "clc": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_86 clc.ptx",
+          "fixture": "ptxprobe/clc.ptx",
+          "diagnostic": "ptxas clc.ptx, line 12; error   : Feature 'clusterlaunchcontrol.try_cancel.async' requires .target sm_100 or higher"
+        },
         "cluster": {
           "supported": false,
           "source": "probed",
           "instrument": "ptxas -arch=sm_86 cluster.ptx",
           "fixture": "ptxprobe/cluster.ptx",
           "diagnostic": "ptxas cluster.ptx, line 10; error   : Feature 'barrier.cluster.arrive' requires .target sm_90 or higher"
+        },
+        "cpasyncmbarrier": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_86 cpasyncmbarrier.ptx",
+          "fixture": "ptxprobe/cpasyncmbarrier.ptx"
+        },
+        "f32x2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_86 f32x2.ptx",
+          "fixture": "ptxprobe/f32x2.ptx",
+          "diagnostic": "ptxas f32x2.ptx, line 10; error   : Feature 'add.f32x2' requires .target sm_100 or higher"
+        },
+        "fenceproxyasync": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_86 fenceproxyasync.ptx",
+          "fixture": "ptxprobe/fenceproxyasync.ptx",
+          "diagnostic": "ptxas fenceproxyasync.ptx, line 7; error   : Modifier '.async' requires .target sm_90 or higher"
+        },
+        "griddepcontrol": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_86 griddepcontrol.ptx",
+          "fixture": "ptxprobe/griddepcontrol.ptx",
+          "diagnostic": "ptxas griddepcontrol.ptx, line 7; error   : Modifier '.wait' requires .target sm_90 or higher"
         },
         "mbarrier": {
           "supported": true,
@@ -996,12 +1721,33 @@
           "fixture": "ptxprobe/setmaxnreg.ptx",
           "diagnostic": "ptxas setmaxnreg.ptx, line 7; error   : Instruction 'setmaxnreg.dec' not supported on .target 'sm_86'"
         },
+        "stmatrix": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_86 stmatrix.ptx",
+          "fixture": "ptxprobe/stmatrix.ptx",
+          "diagnostic": "ptxas stmatrix.ptx, line 12; error   : Feature 'stmatrix' requires .target sm_90 or higher"
+        },
         "tcgen05": {
           "supported": false,
           "source": "probed",
           "instrument": "ptxas -arch=sm_86 tcgen05.ptx",
           "fixture": "ptxprobe/tcgen05.ptx",
           "diagnostic": "ptxas tcgen05.ptx, line 9; error   : Instruction 'tcgen05.alloc' not supported on .target 'sm_86'"
+        },
+        "tcgen05blockscale": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_86 tcgen05blockscale.ptx",
+          "fixture": "ptxprobe/tcgen05blockscale.ptx",
+          "diagnostic": "ptxas tcgen05blockscale.ptx, line 17; error   : Instruction 'tcgen05.mma' not supported on .target 'sm_86'"
+        },
+        "tcgen05cta2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_86 tcgen05cta2.ptx",
+          "fixture": "ptxprobe/tcgen05cta2.ptx",
+          "diagnostic": "ptxas tcgen05cta2.ptx, line 15; error   : Instruction 'tcgen05.mma' not supported on .target 'sm_86'"
         },
         "tma": {
           "supported": false,
@@ -1010,12 +1756,33 @@
           "fixture": "ptxprobe/tma.ptx",
           "diagnostic": "ptxas tma.ptx, line 16; error   : Feature 'cp.async.bulk.tensor' requires .target sm_90 or higher"
         },
+        "tmagather4": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_86 tmagather4.ptx",
+          "fixture": "ptxprobe/tmagather4.ptx",
+          "diagnostic": "ptxas tmagather4.ptx, line 15; error   : Feature 'cp.async.bulk.tensor' requires .target sm_90 or higher"
+        },
+        "tmaim2col": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_86 tmaim2col.ptx",
+          "fixture": "ptxprobe/tmaim2col.ptx",
+          "diagnostic": "ptxas tmaim2col.ptx, line 18; error   : Feature 'cp.async.bulk.tensor' requires .target sm_90 or higher"
+        },
         "tmamulticast": {
           "supported": false,
           "source": "probed",
           "instrument": "ptxas -arch=sm_86 tmamulticast.ptx",
           "fixture": "ptxprobe/tmamulticast.ptx",
           "diagnostic": "ptxas tmamulticast.ptx, line 24; error   : Feature 'cp.async.bulk.tensor' requires .target sm_90 or higher"
+        },
+        "tmareduce": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_86 tmareduce.ptx",
+          "fixture": "ptxprobe/tmareduce.ptx",
+          "diagnostic": "ptxas tmareduce.ptx, line 14; error   : Feature 'cp.reduce.async.bulk.tensor' requires .target sm_90 or higher"
         },
         "wgmma": {
           "supported": false,
@@ -1033,15 +1800,49 @@
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
         "host": "dgx",
-        "probedAt": "2026-10-28"
+        "probedAt": "2026-11-09"
       },
       "features": {
+        "clc": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_87 clc.ptx",
+          "fixture": "ptxprobe/clc.ptx",
+          "diagnostic": "ptxas clc.ptx, line 12; error   : Feature 'clusterlaunchcontrol.try_cancel.async' requires .target sm_100 or higher"
+        },
         "cluster": {
           "supported": false,
           "source": "probed",
           "instrument": "ptxas -arch=sm_87 cluster.ptx",
           "fixture": "ptxprobe/cluster.ptx",
           "diagnostic": "ptxas cluster.ptx, line 10; error   : Feature 'barrier.cluster.arrive' requires .target sm_90 or higher"
+        },
+        "cpasyncmbarrier": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_87 cpasyncmbarrier.ptx",
+          "fixture": "ptxprobe/cpasyncmbarrier.ptx"
+        },
+        "f32x2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_87 f32x2.ptx",
+          "fixture": "ptxprobe/f32x2.ptx",
+          "diagnostic": "ptxas f32x2.ptx, line 10; error   : Feature 'add.f32x2' requires .target sm_100 or higher"
+        },
+        "fenceproxyasync": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_87 fenceproxyasync.ptx",
+          "fixture": "ptxprobe/fenceproxyasync.ptx",
+          "diagnostic": "ptxas fenceproxyasync.ptx, line 7; error   : Modifier '.async' requires .target sm_90 or higher"
+        },
+        "griddepcontrol": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_87 griddepcontrol.ptx",
+          "fixture": "ptxprobe/griddepcontrol.ptx",
+          "diagnostic": "ptxas griddepcontrol.ptx, line 7; error   : Modifier '.wait' requires .target sm_90 or higher"
         },
         "mbarrier": {
           "supported": true,
@@ -1083,12 +1884,33 @@
           "fixture": "ptxprobe/setmaxnreg.ptx",
           "diagnostic": "ptxas setmaxnreg.ptx, line 7; error   : Instruction 'setmaxnreg.dec' not supported on .target 'sm_87'"
         },
+        "stmatrix": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_87 stmatrix.ptx",
+          "fixture": "ptxprobe/stmatrix.ptx",
+          "diagnostic": "ptxas stmatrix.ptx, line 12; error   : Feature 'stmatrix' requires .target sm_90 or higher"
+        },
         "tcgen05": {
           "supported": false,
           "source": "probed",
           "instrument": "ptxas -arch=sm_87 tcgen05.ptx",
           "fixture": "ptxprobe/tcgen05.ptx",
           "diagnostic": "ptxas tcgen05.ptx, line 9; error   : Instruction 'tcgen05.alloc' not supported on .target 'sm_87'"
+        },
+        "tcgen05blockscale": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_87 tcgen05blockscale.ptx",
+          "fixture": "ptxprobe/tcgen05blockscale.ptx",
+          "diagnostic": "ptxas tcgen05blockscale.ptx, line 17; error   : Instruction 'tcgen05.mma' not supported on .target 'sm_87'"
+        },
+        "tcgen05cta2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_87 tcgen05cta2.ptx",
+          "fixture": "ptxprobe/tcgen05cta2.ptx",
+          "diagnostic": "ptxas tcgen05cta2.ptx, line 15; error   : Instruction 'tcgen05.mma' not supported on .target 'sm_87'"
         },
         "tma": {
           "supported": false,
@@ -1097,12 +1919,33 @@
           "fixture": "ptxprobe/tma.ptx",
           "diagnostic": "ptxas tma.ptx, line 16; error   : Feature 'cp.async.bulk.tensor' requires .target sm_90 or higher"
         },
+        "tmagather4": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_87 tmagather4.ptx",
+          "fixture": "ptxprobe/tmagather4.ptx",
+          "diagnostic": "ptxas tmagather4.ptx, line 15; error   : Feature 'cp.async.bulk.tensor' requires .target sm_90 or higher"
+        },
+        "tmaim2col": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_87 tmaim2col.ptx",
+          "fixture": "ptxprobe/tmaim2col.ptx",
+          "diagnostic": "ptxas tmaim2col.ptx, line 18; error   : Feature 'cp.async.bulk.tensor' requires .target sm_90 or higher"
+        },
         "tmamulticast": {
           "supported": false,
           "source": "probed",
           "instrument": "ptxas -arch=sm_87 tmamulticast.ptx",
           "fixture": "ptxprobe/tmamulticast.ptx",
           "diagnostic": "ptxas tmamulticast.ptx, line 24; error   : Feature 'cp.async.bulk.tensor' requires .target sm_90 or higher"
+        },
+        "tmareduce": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_87 tmareduce.ptx",
+          "fixture": "ptxprobe/tmareduce.ptx",
+          "diagnostic": "ptxas tmareduce.ptx, line 14; error   : Feature 'cp.reduce.async.bulk.tensor' requires .target sm_90 or higher"
         },
         "wgmma": {
           "supported": false,
@@ -1120,15 +1963,49 @@
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
         "host": "dgx",
-        "probedAt": "2026-10-28"
+        "probedAt": "2026-11-09"
       },
       "features": {
+        "clc": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_89 clc.ptx",
+          "fixture": "ptxprobe/clc.ptx",
+          "diagnostic": "ptxas clc.ptx, line 12; error   : Feature 'clusterlaunchcontrol.try_cancel.async' requires .target sm_100 or higher"
+        },
         "cluster": {
           "supported": false,
           "source": "probed",
           "instrument": "ptxas -arch=sm_89 cluster.ptx",
           "fixture": "ptxprobe/cluster.ptx",
           "diagnostic": "ptxas cluster.ptx, line 10; error   : Feature 'barrier.cluster.arrive' requires .target sm_90 or higher"
+        },
+        "cpasyncmbarrier": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_89 cpasyncmbarrier.ptx",
+          "fixture": "ptxprobe/cpasyncmbarrier.ptx"
+        },
+        "f32x2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_89 f32x2.ptx",
+          "fixture": "ptxprobe/f32x2.ptx",
+          "diagnostic": "ptxas f32x2.ptx, line 10; error   : Feature 'add.f32x2' requires .target sm_100 or higher"
+        },
+        "fenceproxyasync": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_89 fenceproxyasync.ptx",
+          "fixture": "ptxprobe/fenceproxyasync.ptx",
+          "diagnostic": "ptxas fenceproxyasync.ptx, line 7; error   : Modifier '.async' requires .target sm_90 or higher"
+        },
+        "griddepcontrol": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_89 griddepcontrol.ptx",
+          "fixture": "ptxprobe/griddepcontrol.ptx",
+          "diagnostic": "ptxas griddepcontrol.ptx, line 7; error   : Modifier '.wait' requires .target sm_90 or higher"
         },
         "mbarrier": {
           "supported": true,
@@ -1170,12 +2047,33 @@
           "fixture": "ptxprobe/setmaxnreg.ptx",
           "diagnostic": "ptxas setmaxnreg.ptx, line 7; error   : Instruction 'setmaxnreg.dec' not supported on .target 'sm_89'"
         },
+        "stmatrix": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_89 stmatrix.ptx",
+          "fixture": "ptxprobe/stmatrix.ptx",
+          "diagnostic": "ptxas stmatrix.ptx, line 12; error   : Feature 'stmatrix' requires .target sm_90 or higher"
+        },
         "tcgen05": {
           "supported": false,
           "source": "probed",
           "instrument": "ptxas -arch=sm_89 tcgen05.ptx",
           "fixture": "ptxprobe/tcgen05.ptx",
           "diagnostic": "ptxas tcgen05.ptx, line 9; error   : Instruction 'tcgen05.alloc' not supported on .target 'sm_89'"
+        },
+        "tcgen05blockscale": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_89 tcgen05blockscale.ptx",
+          "fixture": "ptxprobe/tcgen05blockscale.ptx",
+          "diagnostic": "ptxas tcgen05blockscale.ptx, line 17; error   : Instruction 'tcgen05.mma' not supported on .target 'sm_89'"
+        },
+        "tcgen05cta2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_89 tcgen05cta2.ptx",
+          "fixture": "ptxprobe/tcgen05cta2.ptx",
+          "diagnostic": "ptxas tcgen05cta2.ptx, line 15; error   : Instruction 'tcgen05.mma' not supported on .target 'sm_89'"
         },
         "tma": {
           "supported": false,
@@ -1184,12 +2082,33 @@
           "fixture": "ptxprobe/tma.ptx",
           "diagnostic": "ptxas tma.ptx, line 16; error   : Feature 'cp.async.bulk.tensor' requires .target sm_90 or higher"
         },
+        "tmagather4": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_89 tmagather4.ptx",
+          "fixture": "ptxprobe/tmagather4.ptx",
+          "diagnostic": "ptxas tmagather4.ptx, line 15; error   : Feature 'cp.async.bulk.tensor' requires .target sm_90 or higher"
+        },
+        "tmaim2col": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_89 tmaim2col.ptx",
+          "fixture": "ptxprobe/tmaim2col.ptx",
+          "diagnostic": "ptxas tmaim2col.ptx, line 18; error   : Feature 'cp.async.bulk.tensor' requires .target sm_90 or higher"
+        },
         "tmamulticast": {
           "supported": false,
           "source": "probed",
           "instrument": "ptxas -arch=sm_89 tmamulticast.ptx",
           "fixture": "ptxprobe/tmamulticast.ptx",
           "diagnostic": "ptxas tmamulticast.ptx, line 24; error   : Feature 'cp.async.bulk.tensor' requires .target sm_90 or higher"
+        },
+        "tmareduce": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_89 tmareduce.ptx",
+          "fixture": "ptxprobe/tmareduce.ptx",
+          "diagnostic": "ptxas tmareduce.ptx, line 14; error   : Feature 'cp.reduce.async.bulk.tensor' requires .target sm_90 or higher"
         },
         "wgmma": {
           "supported": false,
@@ -1207,14 +2126,46 @@
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
         "host": "dgx",
-        "probedAt": "2026-10-28"
+        "probedAt": "2026-11-09"
       },
       "features": {
+        "clc": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_90 clc.ptx",
+          "fixture": "ptxprobe/clc.ptx",
+          "diagnostic": "ptxas clc.ptx, line 12; error   : Feature 'clusterlaunchcontrol.try_cancel.async' requires .target sm_100 or higher"
+        },
         "cluster": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_90 cluster.ptx",
           "fixture": "ptxprobe/cluster.ptx"
+        },
+        "cpasyncmbarrier": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_90 cpasyncmbarrier.ptx",
+          "fixture": "ptxprobe/cpasyncmbarrier.ptx"
+        },
+        "f32x2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_90 f32x2.ptx",
+          "fixture": "ptxprobe/f32x2.ptx",
+          "diagnostic": "ptxas f32x2.ptx, line 10; error   : Feature 'add.f32x2' requires .target sm_100 or higher"
+        },
+        "fenceproxyasync": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_90 fenceproxyasync.ptx",
+          "fixture": "ptxprobe/fenceproxyasync.ptx"
+        },
+        "griddepcontrol": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_90 griddepcontrol.ptx",
+          "fixture": "ptxprobe/griddepcontrol.ptx"
         },
         "mbarrier": {
           "supported": true,
@@ -1254,6 +2205,12 @@
           "fixture": "ptxprobe/setmaxnreg.ptx",
           "diagnostic": "ptxas setmaxnreg.ptx, line 7; error   : Instruction 'setmaxnreg.dec' not supported on .target 'sm_90'"
         },
+        "stmatrix": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_90 stmatrix.ptx",
+          "fixture": "ptxprobe/stmatrix.ptx"
+        },
         "tcgen05": {
           "supported": false,
           "source": "probed",
@@ -1261,17 +2218,50 @@
           "fixture": "ptxprobe/tcgen05.ptx",
           "diagnostic": "ptxas tcgen05.ptx, line 9; error   : Instruction 'tcgen05.alloc' not supported on .target 'sm_90'"
         },
+        "tcgen05blockscale": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_90 tcgen05blockscale.ptx",
+          "fixture": "ptxprobe/tcgen05blockscale.ptx",
+          "diagnostic": "ptxas tcgen05blockscale.ptx, line 17; error   : Instruction 'tcgen05.mma' not supported on .target 'sm_90'"
+        },
+        "tcgen05cta2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_90 tcgen05cta2.ptx",
+          "fixture": "ptxprobe/tcgen05cta2.ptx",
+          "diagnostic": "ptxas tcgen05cta2.ptx, line 15; error   : Instruction 'tcgen05.mma' not supported on .target 'sm_90'"
+        },
         "tma": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_90 tma.ptx",
           "fixture": "ptxprobe/tma.ptx"
         },
+        "tmagather4": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_90 tmagather4.ptx",
+          "fixture": "ptxprobe/tmagather4.ptx",
+          "diagnostic": "ptxas tmagather4.ptx, line 15; error   : Feature '.tile::gather4 with destination state space as .shared::cta' requires .target sm_100 or higher"
+        },
+        "tmaim2col": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_90 tmaim2col.ptx",
+          "fixture": "ptxprobe/tmaim2col.ptx"
+        },
         "tmamulticast": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_90 tmamulticast.ptx",
           "fixture": "ptxprobe/tmamulticast.ptx"
+        },
+        "tmareduce": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_90 tmareduce.ptx",
+          "fixture": "ptxprobe/tmareduce.ptx"
         },
         "wgmma": {
           "supported": false,
@@ -1289,14 +2279,46 @@
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
         "host": "dgx",
-        "probedAt": "2026-10-28"
+        "probedAt": "2026-11-09"
       },
       "features": {
+        "clc": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_90a clc.ptx",
+          "fixture": "ptxprobe/clc.ptx",
+          "diagnostic": "ptxas clc.ptx, line 12; error   : Feature 'clusterlaunchcontrol.try_cancel.async' requires .target sm_100 or higher"
+        },
         "cluster": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_90a cluster.ptx",
           "fixture": "ptxprobe/cluster.ptx"
+        },
+        "cpasyncmbarrier": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_90a cpasyncmbarrier.ptx",
+          "fixture": "ptxprobe/cpasyncmbarrier.ptx"
+        },
+        "f32x2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_90a f32x2.ptx",
+          "fixture": "ptxprobe/f32x2.ptx",
+          "diagnostic": "ptxas f32x2.ptx, line 10; error   : Feature 'add.f32x2' requires .target sm_100 or higher"
+        },
+        "fenceproxyasync": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_90a fenceproxyasync.ptx",
+          "fixture": "ptxprobe/fenceproxyasync.ptx"
+        },
+        "griddepcontrol": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_90a griddepcontrol.ptx",
+          "fixture": "ptxprobe/griddepcontrol.ptx"
         },
         "mbarrier": {
           "supported": true,
@@ -1335,6 +2357,12 @@
           "instrument": "ptxas -arch=sm_90a setmaxnreg.ptx",
           "fixture": "ptxprobe/setmaxnreg.ptx"
         },
+        "stmatrix": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_90a stmatrix.ptx",
+          "fixture": "ptxprobe/stmatrix.ptx"
+        },
         "tcgen05": {
           "supported": false,
           "source": "probed",
@@ -1342,17 +2370,50 @@
           "fixture": "ptxprobe/tcgen05.ptx",
           "diagnostic": "ptxas tcgen05.ptx, line 9; error   : Instruction 'tcgen05.alloc' not supported on .target 'sm_90a'"
         },
+        "tcgen05blockscale": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_90a tcgen05blockscale.ptx",
+          "fixture": "ptxprobe/tcgen05blockscale.ptx",
+          "diagnostic": "ptxas tcgen05blockscale.ptx, line 17; error   : Instruction 'tcgen05.mma' not supported on .target 'sm_90a'"
+        },
+        "tcgen05cta2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_90a tcgen05cta2.ptx",
+          "fixture": "ptxprobe/tcgen05cta2.ptx",
+          "diagnostic": "ptxas tcgen05cta2.ptx, line 15; error   : Instruction 'tcgen05.mma' not supported on .target 'sm_90a'"
+        },
         "tma": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_90a tma.ptx",
           "fixture": "ptxprobe/tma.ptx"
         },
+        "tmagather4": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_90a tmagather4.ptx",
+          "fixture": "ptxprobe/tmagather4.ptx",
+          "diagnostic": "ptxas tmagather4.ptx, line 15; error   : Feature '.tile::gather4 with destination state space as .shared::cta' requires .target sm_100 or higher"
+        },
+        "tmaim2col": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_90a tmaim2col.ptx",
+          "fixture": "ptxprobe/tmaim2col.ptx"
+        },
         "tmamulticast": {
           "supported": true,
           "source": "probed",
           "instrument": "ptxas -arch=sm_90a tmamulticast.ptx",
           "fixture": "ptxprobe/tmamulticast.ptx"
+        },
+        "tmareduce": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_90a tmareduce.ptx",
+          "fixture": "ptxprobe/tmareduce.ptx"
         },
         "wgmma": {
           "supported": true,

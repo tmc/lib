@@ -1,0 +1,14 @@
+// Feature: f32x2 -- packed two-lane float arithmetic, Gluon blackwell add2/mul2/fma2.
+.version 9.0
+.target TARGET
+.address_size 64
+.visible .entry probe(.param .u64 out)
+{
+  .reg .b64 %rd<5>;
+  ld.param.u64 %rd1, [out];
+  mov.b64 %rd2, 0;
+  add.rn.f32x2 %rd3, %rd2, %rd2;
+  fma.rn.f32x2 %rd4, %rd3, %rd3, %rd2;
+  st.global.b64 [%rd1], %rd4;
+  ret;
+}

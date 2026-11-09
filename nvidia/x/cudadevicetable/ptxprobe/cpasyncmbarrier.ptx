@@ -1,0 +1,12 @@
+// Feature: cpasyncmbarrier -- cp.async completion tracked by an mbarrier, Gluon ampere async_copy.mbarrier_arrive.
+.version 9.0
+.target TARGET
+.address_size 64
+.visible .entry probe(.param .u64 bar)
+{
+  .reg .b64 %rd<2>;
+  ld.param.u64 %rd1, [bar];
+  cvta.to.shared.u64 %rd1, %rd1;
+  cp.async.mbarrier.arrive.noinc.shared::cta.b64 [%rd1];
+  ret;
+}

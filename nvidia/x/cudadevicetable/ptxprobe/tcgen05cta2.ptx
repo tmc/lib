@@ -1,0 +1,17 @@
+// Feature: tcgen05cta2 -- two-CTA tcgen05.mma (cta_group::2), Gluon TensorMemoryLayout(two_ctas=True).
+.version 9.0
+.target TARGET
+.address_size 64
+.visible .entry probe(.param .u64 adesc, .param .u64 bdesc)
+{
+  .reg .b64 %rd<3>;
+  .reg .b32 %r<3>;
+  .reg .pred %p<2>;
+  ld.param.u64 %rd1, [adesc];
+  ld.param.u64 %rd2, [bdesc];
+  mov.u32 %r1, 0;
+  mov.u32 %r2, 0;
+  setp.ne.u32 %p1, %r1, 0;
+  tcgen05.mma.cta_group::2.kind::f16 [%r1], %rd1, %rd2, %r2, %p1;
+  ret;
+}
