@@ -4,10 +4,11 @@
 immutable and supports concurrent encoding and decoding. It has no runtime
 module dependencies and does not fetch model files.
 
-Supported pipelines use deterministic byte-level BPE with the GPT-2, Qwen2 or
-Llama3 split pattern, no normalization or NFC, literal added tokens, and no
-post-processor, ByteLevel processing, or a single-input TemplateProcessing
-sequence. The file controls BOS insertion. Unknown pipeline options, padding,
+Supported pipelines use deterministic byte-level BPE, optionally with
+`ignore_merges`, the GPT-2, Qwen2 or Llama3 split pattern, no normalization or
+NFC, literal added tokens, and no post-processor, ByteLevel processing, a
+single-input TemplateProcessing sequence, or a Sequence of those two, as
+Llama 3 has. The file controls BOS insertion. Unknown pipeline options, padding,
 truncation, stochastic merges, byte fallback, and added-token normalization,
 word-boundary or stripping policies return errors.
 

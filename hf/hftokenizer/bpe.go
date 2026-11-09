@@ -38,6 +38,9 @@ func (t *Tokenizer) encodePiece(s string, ids []int32) []int32 {
 	if len(s) == 1 {
 		return append(ids, t.bytes[s[0]])
 	}
+	if id, ok := t.words[s]; ok {
+		return append(ids, id)
+	}
 	nodes := make([]piece, len(s))
 	for i := range nodes {
 		nodes[i] = piece{id: t.bytes[s[i]], prev: i - 1, next: i + 1}

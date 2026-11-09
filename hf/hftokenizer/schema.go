@@ -72,10 +72,13 @@ func parse(data []byte) (*Tokenizer, error) {
 		return nil, fmt.Errorf("tokenizer: truncation and padding are unsupported")
 	}
 	m := s.Model
-	if m.Type != "BPE" || m.Dropout != nil && *m.Dropout != 0 || m.UnkToken != nil || m.ContinuingSubwordPrefix != "" || m.EndOfWordSuffix != "" || m.FuseUnk || m.ByteFallback || m.IgnoreMerges {
+	if m.Type != "BPE" || m.Dropout != nil && *m.Dropout != 0 || m.UnkToken != nil || m.ContinuingSubwordPrefix != "" || m.EndOfWordSuffix != "" || m.FuseUnk || m.ByteFallback {
 		return nil, fmt.Errorf("tokenizer: unsupported BPE model options")
 	}
 	t := &Tokenizer{merges: make(map[pair]merge), tokens: make(map[int32][]byte), special: make(map[int32]bool), maxID: -1}
+	if m.IgnoreMerges {
+		t.words = make(map[string]int32, len(m.Vocab))
+	}
 	var err error
 	if present(s.Normalizer) {
 		var n struct {
@@ -105,6 +108,9 @@ func parse(data []byte) (*Tokenizer, error) {
 		}
 		names[id] = name
 		t.tokens[id] = decodePiece(name, inverse)
+		if t.words != nil && byteLevelName(name, inverse) {
+			t.words[string(t.tokens[id])] = id
+		}
 		if id > t.maxID {
 			t.maxID = id
 		}
@@ -255,7 +261,39 @@ func (t *Tokenizer) parsePostProcessor(raw json.RawMessage, names map[int32]stri
 	if err := json.Unmarshal(raw, &kind); err != nil {
 		return fmt.Errorf("tokenizer: invalid post-processor: %w", err)
 	}
-	if kind.Type == "ByteLevel" {
+	if kind.Type != "Sequence" {
+		return t.parseProcessor(raw, kind.Type, names)
+	}
+	// A Sequence applies each processor in turn. ByteLevel changes only
+	// offsets, so at most one TemplateProcessing determines the IDs.
+	var seq struct {
+		Type       string            `json:"type"`
+		Processors []json.RawMessage `json:"processors"`
+	}
+	if err := strictJSON(raw, &seq); err != nil {
+		return fmt.Errorf("tokenizer: post-processor sequence: %w", err)
+	}
+	templates := 0
+	for _, p := range seq.Processors {
+		if err := json.Unmarshal(p, &kind); err != nil {
+			return fmt.Errorf("tokenizer: invalid post-processor: %w", err)
+		}
+		if kind.Type == "TemplateProcessing" {
+			if templates++; templates > 1 {
+				return fmt.Errorf("tokenizer: unsupported post-processor sequence")
+			}
+		} else if kind.Type != "ByteLevel" {
+			return fmt.Errorf("tokenizer: unsupported post-processor %q in sequence", kind.Type)
+		}
+		if err := t.parseProcessor(p, kind.Type, names); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t *Tokenizer) parseProcessor(raw json.RawMessage, kind string, names map[int32]string) error {
+	if kind == "ByteLevel" {
 		var b byteLevel
 		if err := strictJSON(raw, &b); err != nil {
 			return fmt.Errorf("tokenizer: byte-level post-processor: %w", err)

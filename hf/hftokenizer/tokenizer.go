@@ -20,6 +20,11 @@ type Tokenizer struct {
 	split               splitKind
 	nfc, addPrefixSpace bool
 	maxID               int32
+
+	// words maps the bytes of each vocabulary entry to its ID when the
+	// model sets ignore_merges: a piece in the vocabulary is then one
+	// token, whatever the merges would make of it.
+	words map[string]int32
 }
 
 type addedToken struct {
@@ -171,6 +176,17 @@ func decodePiece(s string, alphabet map[rune]byte) []byte {
 		out = append(out, b)
 	}
 	return out
+}
+
+// byteLevelName reports whether every rune of s is in the byte alphabet,
+// so that decodePiece maps s to bytes rather than returning it unchanged.
+func byteLevelName(s string, alphabet map[rune]byte) bool {
+	for _, r := range s {
+		if _, ok := alphabet[r]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func lossyUTF8(b []byte) string {

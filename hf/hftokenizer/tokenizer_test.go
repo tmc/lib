@@ -401,6 +401,29 @@ func BenchmarkEncode(b *testing.B) {
 	}
 }
 
+// BenchmarkEncodeRun encodes long runs that are each one pre-tokenized
+// piece, so BPE must merge in about n log n steps, not n squared.
+func BenchmarkEncodeRun(b *testing.B) {
+	tok, err := newMutated(b, "testdata/llama.json", func(map[string]any) {})
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, tt := range []struct{ name, text string }{
+		{"a", strings.Repeat("a", 20000)},
+		{"space", strings.Repeat(" ", 20000)},
+		{"ab", strings.Repeat("ab", 10000)},
+	} {
+		b.Run(tt.name, func(b *testing.B) {
+			b.SetBytes(int64(len(tt.text)))
+			for b.Loop() {
+				if _, err := tok.Encode(tt.text); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 // TestAddedTokenNormalizedInvariant accepts a normalized added token when the
 // normalizer leaves its content unchanged, as ModernBERT's whitespace runs do.
 func TestAddedTokenNormalizedInvariant(t *testing.T) {
@@ -440,7 +463,17 @@ func TestAddedTokenLStrip(t *testing.T) {
 // loadMutated builds a tokenizer from the Qwen fixture with change applied.
 func loadMutated(t *testing.T, change func(map[string]any)) *Tokenizer {
 	t.Helper()
-	data, err := os.ReadFile("testdata/qwen.json")
+	tok, err := newMutated(t, "testdata/qwen.json", change)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tok
+}
+
+// newMutated builds a tokenizer from the fixture file with change applied.
+func newMutated(t testing.TB, file string, change func(map[string]any)) (*Tokenizer, error) {
+	t.Helper()
+	data, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -453,9 +486,84 @@ func loadMutated(t *testing.T, change func(map[string]any)) *Tokenizer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tok, err := New(bytes.NewReader(b))
+	return New(bytes.NewReader(b))
+}
+
+// TestIgnoreMerges checks that with ignore_merges a pre-tokenized piece in
+// the vocabulary is one token. The vocabulary gains "aaaa", which no merge
+// produces. The IDs come from tokenizers 0.23.3 on the same mutation.
+func TestIgnoreMerges(t *testing.T) {
+	for _, tt := range []struct {
+		ignore bool
+		want   []int32
+	}{
+		{false, []int32{264, 256, 256, 32, 256, 257, 265}},
+		{true, []int32{264, 270, 32, 256, 257, 265}},
+	} {
+		t.Run(fmt.Sprint(tt.ignore), func(t *testing.T) {
+			tok, err := newMutated(t, "testdata/llama.json", func(s map[string]any) {
+				m := s["model"].(map[string]any)
+				m["vocab"].(map[string]any)["aaaa"] = 270
+				m["ignore_merges"] = tt.ignore
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := tok.Encode("aaaa aaaaa")
+			if err != nil || !slices.Equal(got, tt.want) {
+				t.Fatalf("Encode = %v, %v, want %v", got, err, tt.want)
+			}
+		})
+	}
+}
+
+// TestPostProcessorSequence checks Llama 3's post-processor shape: a
+// Sequence of ByteLevel, which changes only offsets, and TemplateProcessing.
+func TestPostProcessorSequence(t *testing.T) {
+	plain := readTokenizer(t, "testdata/llama.json")
+	want, err := plain.Encode("abc <tag> é")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return tok
+	byteLevel := map[string]any{"type": "ByteLevel", "add_prefix_space": true, "trim_offsets": false, "use_regex": true}
+	for _, tt := range []struct {
+		name  string
+		procs func(template any) []any
+		valid bool
+	}{
+		{"ByteLevel then template", func(tp any) []any { return []any{byteLevel, tp} }, true},
+		{"template then ByteLevel", func(tp any) []any { return []any{tp, byteLevel} }, true},
+		{"template only", func(tp any) []any { return []any{tp} }, true},
+		{"empty", func(tp any) []any { return []any{} }, true},
+		{"two templates", func(tp any) []any { return []any{tp, tp} }, false},
+		{"unknown processor", func(tp any) []any { return []any{map[string]any{"type": "BertProcessing"}, tp} }, false},
+		{"unknown field", func(tp any) []any {
+			return []any{map[string]any{"type": "ByteLevel", "add_prefix_space": true, "trim_offsets": false, "use_regex": true, "x": 1}, tp}
+		}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tok, err := newMutated(t, "testdata/llama.json", func(s map[string]any) {
+				s["post_processor"] = map[string]any{"type": "Sequence", "processors": tt.procs(s["post_processor"])}
+			})
+			if !tt.valid {
+				if err == nil {
+					t.Fatal("accepted unsupported post-processor")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := tok.Encode("abc <tag> é")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.name == "empty" {
+				want, _ = plain.EncodeRaw("abc <tag> é")
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("Encode = %v, want %v", got, want)
+			}
+		})
+	}
 }
