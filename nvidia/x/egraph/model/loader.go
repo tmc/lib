@@ -8,7 +8,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cudatma"
-	"github.com/tmc/lib/nvidia/x/egraph/tilebridge"
+	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 	"github.com/tmc/lib/nvidia/x/safetensors"
 	"github.com/tmc/lib/nvidia/x/tcgen05"
 )
@@ -301,7 +301,7 @@ func (l *StreamLoader) pack(name string, rows, cols int, dtype safetensors.Dtype
 			}
 			binary.LittleEndian.PutUint32(b.ScaleBytes[4*r:], math.Float32bits(s))
 			for c, v := range row {
-				payload[r*cols+c] = tilebridge.E4M3Bits(v / s)
+				payload[r*cols+c] = hopper.E4M3Bits(v / s)
 			}
 		}
 		b.RowBytes = cols
@@ -525,7 +525,7 @@ func unpack(b PackedTensorBundle) ([]float32, error) {
 		for r := range rows {
 			s := math.Float32frombits(binary.LittleEndian.Uint32(b.ScaleBytes[4*r:]))
 			for c := range cols {
-				out[r*cols+c] = tilebridge.FromE4M3Bits(payload[r*cols+c]) * s
+				out[r*cols+c] = hopper.FromE4M3Bits(payload[r*cols+c]) * s
 			}
 		}
 	case FormatNVFP4ScaleVec4X, FormatSparse2To4NVFP4:

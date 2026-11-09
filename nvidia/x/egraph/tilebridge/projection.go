@@ -7,7 +7,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/tileir"
 )
 
-// NormalizedProjectionToTileIR lowers a normalized projection, an
+// LowerNormalizedProjection lowers a normalized projection, an
 // [egraph.Expr] whose Op is tile_rmsnorm_proj, tile_rmsnorm_qkv or
 // tile_rmsnorm_qkv_split (or a fused_ alias) and whose Data is an
 // [egraph.TileNormalizedProjection], to a Tile IR module with one entry
@@ -18,7 +18,7 @@ import (
 // [egraph.TileNormalizedProjection] for the layout and launch grid. Each tile
 // block computes 16 columns of one row. The reduction and the projections
 // visit all K positions in order in FP32.
-func NormalizedProjectionToTileIR(e *egraph.Expr, name string) (*tileir.Module, error) {
+func LowerNormalizedProjection(e *egraph.Expr, name string) (*tileir.Module, error) {
 	if e == nil {
 		return nil, fmt.Errorf("tilebridge: nil normalized projection")
 	}

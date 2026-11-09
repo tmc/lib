@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 	"github.com/tmc/lib/nvidia/x/tileir"
 )
 
@@ -11,17 +12,15 @@ const (
 	// maxLanes is the widest vector tile our bytecode encoder admits.
 	maxLanes = 1024
 
-	// maxRowOps bounds the operations RowToTileIR emits. Reductions are
-	// unrolled (see RowToTileIR), so the bound limits D times the cost of
+	// maxRowOps bounds the operations lowerRow emits. Reductions are
+	// unrolled (see lowerRow), so the bound limits D times the cost of
 	// one reduction term.
 	maxRowOps = 1 << 18
 )
 
-// RowToTileIR lowers a RowKernel into a *tileir.Module with one tile block
-// per row. Every input and output must be FP32 and every reduction a sum or
-// a maximum; anything else is refused with an [*UnsupportedError]. Every
-// operation, attribute and type in the result is in the Tile IR op table
-// ([tileir.Module.CheckOpTable]).
+// lowerRow lowers k, which has passed checkRow, to a module with one tile
+// block per row. Every operation, attribute and type in the result is in
+// the Tile IR op table ([tileir.Module.CheckOpTable]).
 //
 // Elementwise values are computed on tiles of W lanes, where W is the
 // smallest power of two not below D, capped at 1024; a row wider than W is
@@ -35,35 +34,16 @@ const (
 // module therefore needs no region encoding. cuda_tile.reduce would express
 // a reduction in one operation, but our bytecode encoder does not encode
 // regions.
-func RowToTileIR(k *RowKernel) (*tileir.Module, error) {
-	if k == nil {
-		return nil, fmt.Errorf("tilebridge: nil RowKernel")
-	}
-	if k.Name == "" {
-		return nil, fmt.Errorf("tilebridge: row kernel Name must not be empty")
-	}
-	if k.D < 1 {
-		return nil, fmt.Errorf("tilebridge: row kernel %s: unsupported width %d", k.Name, k.D)
-	}
-	if len(k.Outputs) == 0 {
-		return nil, fmt.Errorf("tilebridge: row kernel %s: no outputs", k.Name)
-	}
-	for _, t := range append(slices.Clone(k.Inputs), k.Outputs...) {
-		if t.DType != 0 && t.DType != F32 {
-			return nil, unsupported(k.Name, "RowTensor.DType", "%s has dtype %d; only F32 lowers", t.Name, t.DType)
-		}
-	}
-	for _, o := range k.Outputs {
-		if o.Kind != 0 && o.Kind != RowData {
-			return nil, unsupported(k.Name, "RowTensor.Kind", "output %s has kind %d; only RowData lowers", o.Name, o.Kind)
-		}
-	}
+func lowerRow(k hopper.RowKernel) (*tileir.Module, error) {
+	bodies := make(map[string]lambda, len(k.Values))
 	for _, v := range k.Values {
-		if v.Reduce != "" && v.Reduce != "sum" && v.Reduce != "max" {
-			return nil, unsupported(k.Name, "RowValue.Reduce", "%q", v.Reduce)
+		l, err := parseLambda(v.Body.String())
+		if err != nil {
+			return nil, unsupported(k.Name, "RowValue.Body", "value %s: %v", v.Name, err)
 		}
+		bodies[v.Name] = l
 	}
-	lw := &rowLowering{k: k, w: 1}
+	lw := &rowLowering{k: k, bodies: bodies, w: 1}
 	for lw.w < int64(k.D) && lw.w < maxLanes {
 		lw.w <<= 1
 	}
@@ -86,7 +66,8 @@ func RowToTileIR(k *RowKernel) (*tileir.Module, error) {
 }
 
 type rowLowering struct {
-	k      *RowKernel
+	k      hopper.RowKernel
+	bodies map[string]lambda
 	w      int64 // lanes in an elementwise tile
 	b      tileBuilder
 	params []*tileir.Param
@@ -129,7 +110,7 @@ func (lw *rowLowering) lower() error {
 		lw.params = append(lw.params, &tileir.Param{Name: "%" + o.Name, Type: ptrF32.String(), TypeVal: ptrF32})
 	}
 	for _, in := range k.Inputs {
-		name := "%" + in.buffer()
+		name := "%" + in.BufferName()
 		if !slices.ContainsFunc(lw.params, func(p *tileir.Param) bool { return p.Name == name }) {
 			lw.params = append(lw.params, &tileir.Param{Name: name, Type: ptrF32.String(), TypeVal: ptrF32})
 		}
@@ -204,15 +185,15 @@ func (lw *rowLowering) chunk(start int64) error {
 	for _, in := range k.Inputs {
 		var val string
 		switch in.Kind {
-		case RowData:
-			val, lw.tok = b.loadMasked(ptr("%"+in.buffer(), masked(rowCols, in.Offset)), valid, pad, lw.tok, wide)
-		case ColVector:
-			val, lw.tok = b.loadMasked(ptr("%"+in.buffer(), masked(lanes, in.Offset)), valid, pad, lw.tok, wide)
-		case RowScalar:
+		case hopper.RowData:
+			val, lw.tok = b.loadMasked(ptr("%"+in.BufferName(), masked(rowCols, in.Offset)), valid, pad, lw.tok, wide)
+		case hopper.ColVector:
+			val, lw.tok = b.loadMasked(ptr("%"+in.BufferName(), masked(lanes, in.Offset)), valid, pad, lw.tok, wide)
+		case hopper.RowScalar:
 			idx := b.binOpI("addi", b.broadcast(lw.row1, i64w), lw.constI64("off", int64(in.Offset), wide), i64w)
-			val, lw.tok = b.loadTile(ptr("%"+in.buffer(), idx), lw.tok, wide)
-		case Scalar:
-			val, lw.tok = b.loadTile(ptr("%"+in.buffer(), lw.constI64("off", int64(in.Offset), wide)), lw.tok, wide)
+			val, lw.tok = b.loadTile(ptr("%"+in.BufferName(), idx), lw.tok, wide)
+		case hopper.Scalar:
+			val, lw.tok = b.loadTile(ptr("%"+in.BufferName(), lw.constI64("off", int64(in.Offset), wide)), lw.tok, wide)
 		default:
 			return unsupported(k.Name, "RowTensor.Kind", "input %s has kind %d", in.Name, in.Kind)
 		}
@@ -231,7 +212,7 @@ func (lw *rowLowering) chunk(start int64) error {
 			}
 			args[i] = ssa
 		}
-		val, err := b.emitLambda(v.Body, args, wide)
+		val, err := b.emitLambda(lw.bodies[v.Name], args, wide)
 		if err != nil {
 			return fmt.Errorf("value %s: %w", v.Name, err)
 		}
@@ -248,7 +229,7 @@ func (lw *rowLowering) chunk(start int64) error {
 }
 
 // reduce folds v over columns 0 through D-1 and returns a tile<1xf32>.
-func (lw *rowLowering) reduce(v RowValue) (string, error) {
+func (lw *rowLowering) reduce(v hopper.RowValue) (string, error) {
 	b := &lw.b
 	var acc string
 	for c := 0; c < lw.k.D; c++ {
@@ -288,29 +269,29 @@ func (lw *rowLowering) term(name string, c int, memo map[string]string) (string,
 		return r, nil
 	}
 	b := &lw.b
-	if i := slices.IndexFunc(lw.k.Inputs, func(t RowTensor) bool { return t.Name == name }); i >= 0 {
+	if i := slices.IndexFunc(lw.k.Inputs, func(t hopper.RowTensor) bool { return t.Name == name }); i >= 0 {
 		in := lw.k.Inputs[i]
 		var idx string
 		switch in.Kind {
-		case RowData:
+		case hopper.RowData:
 			idx = b.binOpI("addi", lw.rowBase, lw.constI64("col", int64(c+in.Offset), shape1), i64x1)
-		case ColVector:
+		case hopper.ColVector:
 			idx = lw.constI64("col", int64(c+in.Offset), shape1)
-		case RowScalar:
+		case hopper.RowScalar:
 			idx = b.binOpI("addi", lw.row1, lw.constI64("off", int64(in.Offset), shape1), i64x1)
-		case Scalar:
+		case hopper.Scalar:
 			idx = lw.constI64("off", int64(in.Offset), shape1)
 		default:
 			return "", unsupported(lw.k.Name, "RowTensor.Kind", "input %s has kind %d", in.Name, in.Kind)
 		}
 		ptr := b.ssa("ptr")
-		b.emit([]string{ptr}, "offset", []string{lw.base1["%"+in.buffer()], idx}, "", ptrF32x(shape1))
+		b.emit([]string{ptr}, "offset", []string{lw.base1["%"+in.BufferName()], idx}, "", ptrF32x(shape1))
 		val, tok := b.loadTile(ptr, lw.tok, shape1)
 		lw.tok = tok
 		memo[name] = val
 		return val, nil
 	}
-	i := slices.IndexFunc(lw.k.Values, func(v RowValue) bool { return v.Name == name })
+	i := slices.IndexFunc(lw.k.Values, func(v hopper.RowValue) bool { return v.Name == name })
 	if i < 0 {
 		return "", unsupported(lw.k.Name, "RowValue.Args", "argument %q is not an input or earlier value", name)
 	}
@@ -323,7 +304,7 @@ func (lw *rowLowering) term(name string, c int, memo map[string]string) (string,
 		}
 		args[i] = t
 	}
-	t, err := b.emitLambda(v.Body, args, shape1)
+	t, err := b.emitLambda(lw.bodies[v.Name], args, shape1)
 	if err != nil {
 		return "", fmt.Errorf("value %s: %w", v.Name, err)
 	}

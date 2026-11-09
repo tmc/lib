@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
-	"github.com/tmc/lib/nvidia/x/egraph/tilebridge"
+	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 )
 
 func TestFaultRecordEncoding(t *testing.T) {
@@ -96,9 +96,9 @@ func randomTile(r *rand.Rand, format string, m, n, k int) (a, b []float32) {
 		case "f32":
 			return r.Float32()*2 - 1
 		case "bf16":
-			return tilebridge.BF16.Round(float32(r.NormFloat64()))
+			return hopper.BF16.Round(float32(r.NormFloat64()))
 		case "e4m3":
-			return tilebridge.E4M3.Round(float32(r.NormFloat64() * 8))
+			return hopper.E4M3.Round(float32(r.NormFloat64() * 8))
 		case "nvfp4":
 			return DecodeE2M1(uint8(r.IntN(16))) * float32(math.Ldexp(1, r.IntN(5)-2))
 		case "cancel":
@@ -125,10 +125,10 @@ func TestVerifyTileABFTCleanTiles(t *testing.T) {
 	outputs := []struct {
 		name string
 		rel  float32
-		dt   tilebridge.DType
+		dt   hopper.DType
 	}{
-		{"f32", 0, tilebridge.F32},
-		{"bf16", 1.0 / 256, tilebridge.BF16},
+		{"f32", 0, hopper.F32},
+		{"bf16", 1.0 / 256, hopper.BF16},
 	}
 	tiles := 0
 	for i := range 1000 {

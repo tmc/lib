@@ -7,12 +7,12 @@ import (
 	"github.com/tmc/lib/nvidia/x/egraph/tilebridge"
 )
 
-func ExampleNormalizedProjectionToTileIR() {
+func ExampleLowerNormalizedProjection() {
 	shape := egraph.TileNormalizedProjection{M: 2, N: 17, K: 65}
 	expr := &egraph.Expr{Op: "tile_rmsnorm_proj", Data: shape, Children: []*egraph.Expr{
 		egraph.NewLeafNode("x"), egraph.NewLeafNode("norm"), egraph.NewLeafNode("eps"), egraph.NewLeafNode("projection"),
 	}}
-	mod, err := tilebridge.NormalizedProjectionToTileIR(expr, "")
+	mod, err := tilebridge.LowerNormalizedProjection(expr, "")
 	if err != nil {
 		panic(err)
 	}

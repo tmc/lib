@@ -112,7 +112,7 @@ func TestNormalizedProjectionEncodedSemantics(t *testing.T) {
 		for _, s := range []egraph.TileNormalizedProjection{{M: 1, N: 1, K: 1}, {M: 2, N: 17, K: 15}, {M: 3, N: 65, K: 17}, {M: 17, N: 19, K: 65}, {M: 2, N: 33, K: 128}} {
 			for _, eps := range []float32{1e-5, 0.25, 3} {
 				for _, zero := range []bool{false, true} {
-					mod, err := NormalizedProjectionToTileIR(normalizedFixture(op, s), "")
+					mod, err := LowerNormalizedProjection(normalizedFixture(op, s), "")
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -165,7 +165,7 @@ func TestNormalizedProjectionAdmission(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := normalizedFixture("tile_rmsnorm_proj", s)
 			tc.change(e)
-			if _, err := NormalizedProjectionToTileIR(e, tc.kernel); err == nil {
+			if _, err := LowerNormalizedProjection(e, tc.kernel); err == nil {
 				t.Fatal("invalid typed contract accepted")
 			}
 		})
@@ -187,14 +187,14 @@ func TestNormalizedProjectionRefusesComposites(t *testing.T) {
 		}
 	}
 	for _, e := range exprs {
-		if _, err := NormalizedProjectionToTileIR(e, ""); !errors.Is(err, ErrUnsupported) {
-			t.Errorf("NormalizedProjectionToTileIR(%s) = %v, want ErrUnsupported", e.Op, err)
+		if _, err := LowerNormalizedProjection(e, ""); !errors.Is(err, ErrUnsupported) {
+			t.Errorf("LowerNormalizedProjection(%s) = %v, want ErrUnsupported", e.Op, err)
 		}
 	}
 }
 
 func TestNormalizedProjectionABI(t *testing.T) {
-	mod, err := NormalizedProjectionToTileIR(normalizedFixture("tile_rmsnorm_qkv_split", egraph.TileNormalizedProjection{M: 3, N: 65, K: 17}), "")
+	mod, err := LowerNormalizedProjection(normalizedFixture("tile_rmsnorm_qkv_split", egraph.TileNormalizedProjection{M: 3, N: 65, K: 17}), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +214,7 @@ func TestNormalizedProjectionCausalOmissions(t *testing.T) {
 	s := egraph.TileNormalizedProjection{M: 3, N: 65, K: 65}
 	for _, mutant := range []string{"normalization", "elementwise rsqrt", "epsilon", "normalization weights", "projection weights", "wrong axis", "first reduction tile", "first output tile", "missing row", "missing store", "layout stride", "split only Q"} {
 		t.Run(mutant, func(t *testing.T) {
-			mod, err := NormalizedProjectionToTileIR(normalizedFixture("tile_rmsnorm_qkv_split", s), "")
+			mod, err := LowerNormalizedProjection(normalizedFixture("tile_rmsnorm_qkv_split", s), "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -393,7 +393,7 @@ func TestNormalizedProjectionExtractionBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NormalizedProjectionToTileIR(best, ""); err == nil || !strings.Contains(err.Error(), "shape metadata") {
+	if _, err := LowerNormalizedProjection(best, ""); err == nil || !strings.Contains(err.Error(), "shape metadata") {
 		t.Fatalf("unbound extracted shape: %v", err)
 	}
 	original := best.Fingerprint()
@@ -401,7 +401,7 @@ func TestNormalizedProjectionExtractionBinding(t *testing.T) {
 	if best.Fingerprint() == original {
 		t.Fatal("shape missing from expression fingerprint")
 	}
-	mod, err := NormalizedProjectionToTileIR(best, "")
+	mod, err := LowerNormalizedProjection(best, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -410,7 +410,7 @@ func TestNormalizedProjectionExtractionBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	best.Data = egraph.TileNormalizedProjection{M: 2, N: 19, K: 65}
-	other, err := NormalizedProjectionToTileIR(best, "")
+	other, err := LowerNormalizedProjection(best, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -422,14 +422,14 @@ func TestNormalizedProjectionExtractionBinding(t *testing.T) {
 	// to the symbolic runtime eps parameter.
 	unfused := egraph.NewNodeExpr("matmul", egraph.NewNodeExpr("rmsnorm", egraph.NewLeafNode("x"), egraph.NewLeafNode("norm"), egraph.NewLeafNode(0.1)), egraph.NewLeafNode("weights"))
 	unfused.Data = egraph.TileNormalizedProjection{M: 2, N: 17, K: 65}
-	if _, err := NormalizedProjectionToTileIR(unfused, ""); err == nil {
+	if _, err := LowerNormalizedProjection(unfused, ""); err == nil {
 		t.Fatal("unfused literal epsilon accepted")
 	}
 }
 
 func TestNormalizedProjectionConstructionBudget(t *testing.T) {
 	// K=4096 is past the old K128 limit; no tensors are allocated.
-	mod, err := NormalizedProjectionToTileIR(normalizedFixture("tile_rmsnorm_proj", egraph.TileNormalizedProjection{M: 1, N: 1, K: 4096}), "")
+	mod, err := LowerNormalizedProjection(normalizedFixture("tile_rmsnorm_proj", egraph.TileNormalizedProjection{M: 1, N: 1, K: 4096}), "")
 	if err != nil {
 		t.Fatal(err)
 	}

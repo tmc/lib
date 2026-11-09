@@ -1,22 +1,28 @@
-// Package tilebridge lowers FP32 row kernel specifications and egraph
-// normalized projections ([NormalizedProjectionToTileIR]) into NVIDIA CUDA
-// Tile IR modules, formats and parses textual Tile IR, encodes Tile IR
-// bytecode, and interprets the decoded bytecode. It is the only Tile IR
-// lowering in egraph and its subpackages.
+// Package tilebridge lowers hopper kernels to NVIDIA CUDA Tile IR modules
+// and checks the modules against an independent reference. It is the only
+// Tile IR lowering in egraph and its subpackages.
 //
-// [VerifyDualTargetAgreement] checks a row kernel's CUDA C++ (under
-// cudahostemu) and its Tile IR module (comments stripped, encoded, decoded
-// and interpreted) against a float64 evaluation of the kernel description.
-// Passing shows that our encoder's bytecode, read back by our decoder,
-// computes the kernel. It does not show that tileiras accepts the bytecode or
-// that a GPU running it agrees.
+// [Lower] lowers a [hopper.PlanKernel], [LowerPlan] every kernel of a
+// [hopper.Plan], and [LowerMegakernel] a one-stage [hopper.Megakernel].
+// Only FP32 row kernels lower. [LowerNormalizedProjection] lowers an egraph
+// normalized projection. Every op, attribute and type emitted is in the
+// Tile IR op table, and a module's meaning is its operations: comments and
+// SSA names carry nothing.
 //
-// GEMMs, multi-stage megakernels and row kernels using features this
-// package cannot express are refused with an [*UnsupportedError].
+// [Verify] checks hopper's CUDA C++ for a row kernel (under cudahostemu)
+// and its Tile IR module (comments stripped, encoded, decoded and run by
+// [Eval]) against a float64 evaluation of the kernel description. Passing
+// shows that our encoder's bytecode, read back by our decoder, computes the
+// kernel. It does not show that tileiras accepts the bytecode or that a GPU
+// running it agrees.
+//
+// GEMMs, multi-stage megakernels and row kernels using features the
+// lowering cannot express are refused with an [*UnsupportedError] naming
+// the hopper field responsible.
 //
 // Basic usage:
 //
-//	rk := tilebridge.NewRMSNormKernel("rmsnorm_f32", 64, 1e-5)
-//	mod, err := tilebridge.StepToTileIR(tilebridge.Step{Row: &rk})
-//	bc, err := tilebridge.EncodeTileIR(mod)
+//	mod, err := tilebridge.Lower(hopper.PlanKernel{Row: &k})
+//	bc, err := mod.EncodeBytecode()
+//	rep, err := tilebridge.Verify(ctx, hopper.PlanKernel{Row: &k, Rows: 4})
 package tilebridge

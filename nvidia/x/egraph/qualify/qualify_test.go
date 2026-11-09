@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
+	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 	"github.com/tmc/lib/nvidia/x/egraph/tilebridge"
 )
 
@@ -45,8 +46,8 @@ func TestQualifySM100Kernels(t *testing.T) {
 
 func TestQualifyStepSpecAndPlanSpec(t *testing.T) {
 	ctx := context.Background()
-	rk := tilebridge.NewRMSNormKernel("qualify_rmsnorm_f32", 64, 1e-5)
-	tbStep := tilebridge.Step{Row: &rk}
+	rk := rmsNormKernel("qualify_rmsnorm_f32", 64, 1e-5)
+	tbStep := hopper.PlanKernel{Row: &rk, Rows: 4}
 
 	const rmsSrc = `
 #include <cmath>
@@ -90,10 +91,6 @@ extern "C" __global__ void qualify_rmsnorm_f32(int M, const float* __restrict__ 
 		CheckNVFP4SASS:   true,
 		TileIRBytecode:   &tbStep,
 		TileIRDualTarget: &tbStep,
-		DualM:            4,
-		DualN:            64,
-		DualK:            64,
-		Eps:              1e-5,
 	}
 
 	receipt, err := QualifyStepSpec(ctx, spec)
@@ -129,8 +126,8 @@ extern "C" __global__ void qualify_rmsnorm_f32(int M, const float* __restrict__ 
 	// comment present, because no check reads comments.
 	bad := rk
 	bad.Values = slices.Clone(rk.Values)
-	bad.Values[0] = tilebridge.RowValue{Name: bad.Values[0].Name, Body: tilebridge.MustLambda("(add (mul $0 $0) 0)"), Args: []string{"x"}}
-	mutant, err := tilebridge.RowToTileIR(&bad)
+	bad.Values[0] = hopper.RowValue{Name: bad.Values[0].Name, Body: hopper.MustLambda("(add (mul $0 $0) 0)"), Args: []string{"x"}}
+	mutant, err := tilebridge.Lower(hopper.PlanKernel{Row: &bad})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +142,7 @@ extern "C" __global__ void qualify_rmsnorm_f32(int M, const float* __restrict__ 
 		t.Fatalf("QualifyStepSpec(add-with-zero mutant) = %+v, %v; want a reference disagreement", r, err)
 	}
 	t.Logf("mutant rejected: %v", err)
-	_, err = QualifySource(ctx, "mutant", rmsSrc, spec.Launch, QualifyOptions{TileIRStep: &tbStep, TileIRModule: mutant, DualM: 4})
+	_, err = QualifySource(ctx, "mutant", rmsSrc, spec.Launch, QualifyOptions{TileIRKernel: &tbStep, TileIRModule: mutant})
 	if err == nil || !strings.Contains(err.Error(), "disagrees with its float64 reference") {
 		t.Fatalf("QualifySource(add-with-zero mutant) = %v; want a reference disagreement", err)
 	}

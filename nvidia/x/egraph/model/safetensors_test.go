@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/egraph/tilebridge"
+	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 	"github.com/tmc/lib/nvidia/x/safetensors"
 )
 
@@ -43,8 +43,8 @@ func TestLoadLayerSafetensors(t *testing.T) {
 		inNorm := make([]uint16, H)
 		postNorm := make([]uint16, H)
 		for i := range H {
-			inNorm[i] = tilebridge.BF16Bits(float32(0.8 + 0.4*r.Float64()))
-			postNorm[i] = tilebridge.BF16Bits(float32(0.8 + 0.4*r.Float64()))
+			inNorm[i] = hopper.BF16Bits(float32(0.8 + 0.4*r.Float64()))
+			postNorm[i] = hopper.BF16Bits(float32(0.8 + 0.4*r.Float64()))
 		}
 
 		qBytes := randBytes(G * D * H * 2)
@@ -126,15 +126,15 @@ func TestLoadLayerSafetensors(t *testing.T) {
 		randScales := func(n int) []byte {
 			b := make([]byte, n)
 			for i := range b {
-				b[i] = tilebridge.E4M3Bits(float32(0.125 + 0.5*r.Float64()))
+				b[i] = hopper.E4M3Bits(float32(0.125 + 0.5*r.Float64()))
 			}
 			return b
 		}
 		inNorm := make([]uint16, H)
 		postNorm := make([]uint16, H)
 		for i := range H {
-			inNorm[i] = tilebridge.BF16Bits(1.0)
-			postNorm[i] = tilebridge.BF16Bits(1.0)
+			inNorm[i] = hopper.BF16Bits(1.0)
+			postNorm[i] = hopper.BF16Bits(1.0)
 		}
 
 		qDim := G * D

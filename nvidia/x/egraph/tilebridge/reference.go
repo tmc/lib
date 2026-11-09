@@ -4,13 +4,14 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 	"github.com/tmc/lib/nvidia/x/tileir"
 )
 
 // referenceRow evaluates k in float64 from its description alone. It never
 // sees CUDA source or a Tile IR module, so it can judge both. It returns
 // each output, rows by D, by name.
-func referenceRow(k RowKernel, inputs map[string][]float32, rows int) (map[string][]float64, error) {
+func referenceRow(k hopper.RowKernel, inputs map[string][]float32, rows int) (map[string][]float64, error) {
 	if len(k.Outputs) == 0 {
 		return nil, fmt.Errorf("tilebridge: row kernel %s has no outputs", k.Name)
 	}
@@ -22,21 +23,21 @@ func referenceRow(k RowKernel, inputs map[string][]float32, rows int) (map[strin
 	for r := range rows {
 		env := make(map[string][]float64)
 		for _, in := range k.Inputs {
-			buf, ok := inputs[in.buffer()]
+			buf, ok := inputs[in.BufferName()]
 			if !ok {
-				return nil, fmt.Errorf("tilebridge: reference: missing input %s", in.buffer())
+				return nil, fmt.Errorf("tilebridge: reference: missing input %s", in.BufferName())
 			}
 			col := make([]float64, d)
 			for c := range col {
 				var i int
 				switch in.Kind {
-				case RowData:
+				case hopper.RowData:
 					i = r*d + c + in.Offset
-				case ColVector:
+				case hopper.ColVector:
 					i = c + in.Offset
-				case RowScalar:
+				case hopper.RowScalar:
 					i = r + in.Offset
-				case Scalar:
+				case hopper.Scalar:
 					i = in.Offset
 				default:
 					return nil, fmt.Errorf("tilebridge: reference: input %s has kind %d", in.Name, in.Kind)
@@ -49,6 +50,10 @@ func referenceRow(k RowKernel, inputs map[string][]float32, rows int) (map[strin
 			env[in.Name] = col
 		}
 		for _, v := range k.Values {
+			body, err := parseLambda(v.Body.String())
+			if err != nil {
+				return nil, fmt.Errorf("tilebridge: reference: value %s: %w", v.Name, err)
+			}
 			col := make([]float64, d)
 			args := make([]float64, len(v.Args))
 			for c := range col {
@@ -59,7 +64,7 @@ func referenceRow(k RowKernel, inputs map[string][]float32, rows int) (map[strin
 					}
 					args[i] = x[c]
 				}
-				col[c] = v.Body.eval64(args)
+				col[c] = body.eval64(args)
 			}
 			switch v.Reduce {
 			case "":
@@ -99,7 +104,7 @@ func fill(s []float64, v float64) {
 
 // eval64 evaluates l in float64. The bf16 and e4m3 operators still round to
 // their formats.
-func (l Lambda) eval64(args []float64) float64 {
+func (l lambda) eval64(args []float64) float64 {
 	if l.root == nil {
 		return args[0]
 	}
@@ -154,38 +159,24 @@ func (n *lambdaNode) eval64(args []float64) float64 {
 	case "sin":
 		return math.Sin(a)
 	case "bf16":
-		return float64(BF16.Round(float32(a)))
+		return float64(hopper.BF16.Round(float32(a)))
 	case "e4m3":
-		return float64(E4M3.Round(float32(a)))
+		return float64(hopper.E4M3.Round(float32(a)))
 	}
 	panic("unreachable: lambda operator " + n.op)
 }
 
-// EvalTileIRReference interprets a row kernel module from its operations
-// alone, one tile block per row for M rows of K columns. inputs maps buffer
-// names to contents; the first parameter is the output and is returned.
-// N and eps are unused: the module carries its own constants.
+// Eval runs mod's entry function on bufs, one tile block per row for
+// k.Rows rows. bufs maps parameter names, without the leading %, to FP32
+// buffers, and stores write into them; a scalar f32 parameter takes its
+// value from a one-element buffer.
 //
-// See evalModule for what the interpreter does and does not see.
-func EvalTileIRReference(mod *tileir.Module, inputs map[string][]float32, M, N, K int, eps float32) ([]float32, error) {
-	if mod == nil || len(mod.Functions) == 0 || len(mod.Functions[0].Params) == 0 {
-		return nil, fmt.Errorf("tilebridge: empty TileIR module")
+// Eval first strips mod's comments, encodes it and decodes the bytecode,
+// and runs the decoded module, so it sees only what tileiras would see. It
+// is an executor of the lowering, not an oracle.
+func Eval(mod *tileir.Module, k hopper.PlanKernel, bufs map[string][]float32) error {
+	if k.Rows <= 0 {
+		return fmt.Errorf("tilebridge: %d rows", k.Rows)
 	}
-	if M <= 0 || K <= 0 {
-		return nil, fmt.Errorf("tilebridge: invalid dimensions M=%d, K=%d", M, K)
-	}
-	bufs := make(map[string][]float32, len(inputs)+1)
-	for k, v := range inputs {
-		bufs[k] = v
-	}
-	out := make([]float32, M*K)
-	for i := range out {
-		out[i] = float32(math.NaN())
-	}
-	name := mod.Functions[0].Params[0].Name[1:]
-	bufs[name] = out
-	if err := evalModule(mod, [3]int{M, 1, 1}, bufs); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return evalModule(mod, [3]int{k.Rows, 1, 1}, bufs)
 }

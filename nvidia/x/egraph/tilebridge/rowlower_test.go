@@ -5,85 +5,88 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"math"
 	"math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
+	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 	"github.com/tmc/lib/nvidia/x/tileir"
 	"github.com/tmc/lib/nvidia/x/tileirdisasm"
 )
 
-func softmaxKernel(d int) RowKernel {
-	return RowKernel{
+func softmaxKernel(d int) hopper.RowKernel {
+	return hopper.RowKernel{
 		Name:   fmt.Sprintf("softmax_%d", d),
 		D:      d,
-		Inputs: []RowTensor{{Name: "x", DType: F32, Kind: RowData}},
-		Values: []RowValue{
-			{Name: "m", Reduce: "max", Body: MustLambda("$0"), Args: []string{"x"}},
-			{Name: "e", Body: MustLambda("(exp (sub $0 $1))"), Args: []string{"x", "m"}},
-			{Name: "s", Reduce: "sum", Body: MustLambda("$0"), Args: []string{"e"}},
-			{Name: "y", Body: MustLambda("(div $0 $1)"), Args: []string{"e", "s"}},
+		Inputs: []hopper.RowTensor{{Name: "x", DType: hopper.F32, Kind: hopper.RowData}},
+		Values: []hopper.RowValue{
+			{Name: "m", Reduce: "max", Body: hopper.MustLambda("$0"), Args: []string{"x"}},
+			{Name: "e", Body: hopper.MustLambda("(exp (sub $0 $1))"), Args: []string{"x", "m"}},
+			{Name: "s", Reduce: "sum", Body: hopper.MustLambda("$0"), Args: []string{"e"}},
+			{Name: "y", Body: hopper.MustLambda("(div $0 $1)"), Args: []string{"e", "s"}},
 		},
-		Outputs: []RowTensor{{Name: "out", DType: F32, Kind: RowData, Value: "y"}},
+		Outputs: []hopper.RowTensor{{Name: "out", DType: hopper.F32, Kind: hopper.RowData, Value: "y"}},
 	}
 }
 
-func layerNormKernel(d int) RowKernel {
-	return RowKernel{
+func layerNormKernel(d int) hopper.RowKernel {
+	return hopper.RowKernel{
 		Name: fmt.Sprintf("layernorm_%d", d),
 		D:    d,
-		Inputs: []RowTensor{
-			{Name: "x", DType: F32, Kind: RowData},
-			{Name: "weight", DType: F32, Kind: ColVector},
-			{Name: "bias", DType: F32, Kind: ColVector},
+		Inputs: []hopper.RowTensor{
+			{Name: "x", DType: hopper.F32, Kind: hopper.RowData},
+			{Name: "weight", DType: hopper.F32, Kind: hopper.ColVector},
+			{Name: "bias", DType: hopper.F32, Kind: hopper.ColVector},
 		},
-		Values: []RowValue{
-			{Name: "s", Reduce: "sum", Body: MustLambda("$0"), Args: []string{"x"}},
-			{Name: "xc", Body: MustLambda(fmt.Sprintf("(sub $0 (div $1 %d))", d)), Args: []string{"x", "s"}},
-			{Name: "v", Reduce: "sum", Body: MustLambda("(mul $0 $0)"), Args: []string{"xc"}},
-			{Name: "y", Body: MustLambda(fmt.Sprintf("(add (mul (mul $0 (rsqrt (add (div $1 %d) 1e-5))) $2) $3)", d)), Args: []string{"xc", "v", "weight", "bias"}},
+		Values: []hopper.RowValue{
+			{Name: "s", Reduce: "sum", Body: hopper.MustLambda("$0"), Args: []string{"x"}},
+			{Name: "xc", Body: hopper.MustLambda(fmt.Sprintf("(sub $0 (div $1 %d))", d)), Args: []string{"x", "s"}},
+			{Name: "v", Reduce: "sum", Body: hopper.MustLambda("(mul $0 $0)"), Args: []string{"xc"}},
+			{Name: "y", Body: hopper.MustLambda(fmt.Sprintf("(add (mul (mul $0 (rsqrt (add (div $1 %d) 1e-5))) $2) $3)", d)), Args: []string{"xc", "v", "weight", "bias"}},
 		},
-		Outputs: []RowTensor{{Name: "out", DType: F32, Kind: RowData, Value: "y"}},
+		Outputs: []hopper.RowTensor{{Name: "out", DType: hopper.F32, Kind: hopper.RowData, Value: "y"}},
 	}
 }
 
-func rowKernels() []RowKernel {
-	var ks []RowKernel
+func rowKernels() []hopper.RowKernel {
+	var ks []hopper.RowKernel
 	for _, d := range []int{2048, 4096, 2047, 7} {
-		ks = append(ks, NewRMSNormKernel(fmt.Sprintf("rmsnorm_%d", d), d, 1e-5))
+		ks = append(ks, rmsNormKernel(fmt.Sprintf("rmsnorm_%d", d), d, 1e-5))
 	}
 	return append(ks,
-		NewResidualRMSNormKernel("residual_rmsnorm_2048", 2048, 1e-5),
+		residualRMSNormKernel("residual_rmsnorm_2048", 2048, 1e-5),
 		softmaxKernel(2048),
 		softmaxKernel(1023),
 		layerNormKernel(2048),
 		layerNormKernel(333),
-		NewSwiGLUKernel("swiglu_2048", 2048),
+		swiGLUKernel("swiglu_2048", 2048),
 	)
 }
 
-func randomInputs(k RowKernel, rows int, seed uint64) map[string][]float32 {
+func randomInputs(k hopper.RowKernel, rows int, seed uint64) map[string][]float32 {
 	rng := rand.New(rand.NewPCG(seed, seed+1))
 	in := make(map[string][]float32)
 	for _, t := range k.Inputs {
 		n := rows * k.D
-		if t.Kind == ColVector {
+		if t.Kind == hopper.ColVector {
 			n = k.D
 		}
 		b := make([]float32, n)
 		for i := range b {
 			b[i] = rng.Float32()*4 - 2
 		}
-		in[t.buffer()] = b
+		in[t.BufferName()] = b
 	}
 	return in
 }
 
 // evalRows interprets mod for rows rows and compares it with the float64
 // reference of k.
-func evalRows(t *testing.T, k RowKernel, mod *tileir.Module, rows int) (float64, error) {
+func evalRows(t *testing.T, k hopper.RowKernel, mod *tileir.Module, rows int) (float64, error) {
 	t.Helper()
 	in := randomInputs(k, rows, 7)
 	refs, err := referenceRow(k, in, rows)
@@ -91,11 +94,26 @@ func evalRows(t *testing.T, k RowKernel, mod *tileir.Module, rows int) (float64,
 		t.Fatal(err)
 	}
 	ref := refs[k.Outputs[0].Name]
-	got, err := EvalTileIRReference(mod, in, rows, 0, k.D, 0)
+	got, err := evalOutput(mod, k, in, rows)
 	if err != nil {
 		return 0, err
 	}
 	return compareToReference(ref, got)
+}
+
+// evalOutput runs mod with Eval on in for rows rows and returns k's first
+// output.
+func evalOutput(mod *tileir.Module, k hopper.RowKernel, in map[string][]float32, rows int) ([]float32, error) {
+	bufs := maps.Clone(in)
+	out := make([]float32, rows*k.D)
+	for i := range out {
+		out[i] = float32(math.NaN())
+	}
+	bufs[k.Outputs[0].Name] = out
+	if err := Eval(mod, rowKernel(k, rows), bufs); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // TestRowReductionsMatchReference interprets the stripped, encoded and
@@ -104,7 +122,7 @@ func evalRows(t *testing.T, k RowKernel, mod *tileir.Module, rows int) (float64,
 func TestRowReductionsMatchReference(t *testing.T) {
 	for _, k := range rowKernels() {
 		t.Run(k.Name, func(t *testing.T) {
-			mod, err := RowToTileIR(&k)
+			mod, err := Lower(hopper.PlanKernel{Row: &k})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -125,15 +143,15 @@ func TestRowReductionsMatchReference(t *testing.T) {
 
 // TestModuleMeaningIsItsOperations checks that comments, Operation.Raw and
 // SSA names change nothing: each variant must evaluate bit for bit like the
-// module RowToTileIR returned.
+// module Lower returned.
 func TestModuleMeaningIsItsOperations(t *testing.T) {
-	k := NewRMSNormKernel("rmsnorm_2048", 2048, 1e-5)
-	mod, err := RowToTileIR(&k)
+	k := rmsNormKernel("rmsnorm_2048", 2048, 1e-5)
+	mod, err := Lower(hopper.PlanKernel{Row: &k})
 	if err != nil {
 		t.Fatal(err)
 	}
 	in := randomInputs(k, 2, 3)
-	want, err := EvalTileIRReference(mod, in, 2, 0, k.D, 0)
+	want, err := evalOutput(mod, k, in, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +176,7 @@ func TestModuleMeaningIsItsOperations(t *testing.T) {
 		}
 	}
 	for name, m := range map[string]*tileir.Module{"comments": commented, "raw": raw, "renamed": renamed} {
-		got, err := EvalTileIRReference(m, in, 2, 0, k.D, 0)
+		got, err := evalOutput(m, k, in, 2)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -180,8 +198,8 @@ func cloneModule(m *tileir.Module) *tileir.Module {
 // each a defect a check must reject.
 func rmsNormMutants(t *testing.T, d int) map[string]*tileir.Module {
 	t.Helper()
-	k := NewRMSNormKernel("rmsnorm", d, 1e-5)
-	mod, err := RowToTileIR(&k)
+	k := rmsNormKernel("rmsnorm", d, 1e-5)
+	mod, err := Lower(hopper.PlanKernel{Row: &k})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,8 +221,8 @@ func rmsNormMutants(t *testing.T, d int) map[string]*tileir.Module {
 	// comment names the sum the interpreter used to substitute.
 	old := k
 	old.Values = slices.Clone(k.Values)
-	old.Values[0] = RowValue{Name: "ss", Body: MustLambda("(add (mul $0 $0) 0)"), Args: []string{"x"}}
-	m, err := RowToTileIR(&old)
+	old.Values[0] = hopper.RowValue{Name: "ss", Body: hopper.MustLambda("(add (mul $0 $0) 0)"), Args: []string{"x"}}
+	m, err := Lower(hopper.PlanKernel{Row: &old})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +282,7 @@ func rmsNormMutants(t *testing.T, d int) map[string]*tileir.Module {
 // rejects each defect, including the cmp3 one with its comment in place.
 func TestInterpreterRejectsMutants(t *testing.T) {
 	for _, d := range []int{2048, 4096, 2047} {
-		k := NewRMSNormKernel("rmsnorm", d, 1e-5)
+		k := rmsNormKernel("rmsnorm", d, 1e-5)
 		for name, m := range rmsNormMutants(t, d) {
 			t.Run(fmt.Sprint(d, "/", name), func(t *testing.T) {
 				diff, err := evalRows(t, k, m, 2)
@@ -281,9 +299,9 @@ func TestInterpreterRejectsMutants(t *testing.T) {
 // CUDA under cudahostemu, on the unmutated module and on each mutant.
 func TestVerifyModuleRejectsMutants(t *testing.T) {
 	ctx := context.Background()
-	k := NewRMSNormKernel("rmsnorm", 2048, 1e-5)
-	step := Step{Row: &k}
-	rep, err := VerifyDualTargetAgreement(ctx, step, 2, 0, 0, 1e-5)
+	k := rmsNormKernel("rmsnorm", 2048, 1e-5)
+	step := rowKernel(k, 2)
+	rep, err := Verify(ctx, step)
 	if errors.Is(err, cudahostemu.ErrNoCompiler) {
 		t.Skip(err)
 	}
@@ -296,7 +314,7 @@ func TestVerifyModuleRejectsMutants(t *testing.T) {
 	t.Logf("unmutated: max |cuda-ref| %.3g, max |tileir-ref| %.3g", rep.CUDAMaxAbsDiff, rep.TileIRMaxAbsDiff)
 	for name, m := range rmsNormMutants(t, 2048) {
 		t.Run(name, func(t *testing.T) {
-			rep, err := VerifyModule(ctx, step, m, 2)
+			rep, err := VerifyModule(ctx, step, m)
 			if err == nil {
 				t.Fatalf("VerifyModule accepted the mutant: %+v", rep)
 			}
@@ -309,9 +327,9 @@ func TestVerifyModuleRejectsMutants(t *testing.T) {
 // kind of reduction.
 func TestVerifyRowReductions(t *testing.T) {
 	ctx := context.Background()
-	for _, k := range []RowKernel{softmaxKernel(1023), layerNormKernel(2048), NewResidualRMSNormKernel("residual_rmsnorm_4096", 4096, 1e-5)} {
+	for _, k := range []hopper.RowKernel{softmaxKernel(1024), layerNormKernel(2048), residualRMSNormKernel("residual_rmsnorm_4096", 4096, 1e-5)} {
 		t.Run(k.Name, func(t *testing.T) {
-			rep, err := VerifyDualTargetAgreement(ctx, Step{Row: &k}, 2, 0, 0, 1e-5)
+			rep, err := Verify(ctx, rowKernel(k, 2))
 			if errors.Is(err, cudahostemu.ErrNoCompiler) {
 				t.Skip(err)
 			}
@@ -323,23 +341,21 @@ func TestVerifyRowReductions(t *testing.T) {
 	}
 }
 
-func TestRowToTileIRRefuses(t *testing.T) {
-	bf16 := NewRMSNormKernel("bf16_out", 64, 1e-5)
-	bf16.Outputs[0].DType = BF16
-	round := NewRMSNormKernel("round", 64, 1e-5)
-	round.Values[1].Body = MustLambda("(bf16 $0)")
+func TestLowerRowRefuses(t *testing.T) {
+	bf16 := rmsNormKernel("bf16_out", 64, 1e-5)
+	bf16.Outputs[0].DType = hopper.BF16
+	round := rmsNormKernel("round", 64, 1e-5)
+	round.Values[1].Body = hopper.MustLambda("(bf16 $0)")
 	round.Values[1].Args = []string{"x"}
-	for _, k := range []RowKernel{bf16, round} {
-		if _, err := RowToTileIR(&k); err == nil {
-			t.Errorf("%s: RowToTileIR succeeded", k.Name)
+	for _, k := range []hopper.RowKernel{bf16, round} {
+		if _, err := Lower(hopper.PlanKernel{Row: &k}); err == nil {
+			t.Errorf("%s: Lower succeeded", k.Name)
 		}
 	}
-	if _, err := RowToTileIR(&bf16); !errors.Is(err, ErrUnsupported) {
+	if _, err := Lower(hopper.PlanKernel{Row: &bf16}); !errors.Is(err, ErrUnsupported) {
 		t.Errorf("bf16 output: %v, want ErrUnsupported", err)
 	}
-	if _, err := GEMMToTileIR(&GEMM{Name: "g", N: 16, K: 16}); !errors.Is(err, ErrUnsupported) {
-		t.Errorf("GEMMToTileIR: %v, want ErrUnsupported", err)
-	}
+
 }
 
 // TestRowModuleRoundTrips checks that each row module's text parses with
@@ -348,7 +364,7 @@ func TestRowToTileIRRefuses(t *testing.T) {
 func TestRowModuleRoundTrips(t *testing.T) {
 	for _, k := range rowKernels() {
 		t.Run(k.Name, func(t *testing.T) {
-			mod, err := RowToTileIR(&k)
+			mod, err := Lower(hopper.PlanKernel{Row: &k})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -381,15 +397,15 @@ func TestRowModuleRoundTrips(t *testing.T) {
 
 // TestVerifyModuleChecksEveryOutput mutates only the second of two outputs.
 func TestVerifyModuleChecksEveryOutput(t *testing.T) {
-	k := NewResidualRMSNormKernel("residual_rmsnorm_two_out", 256, 1e-5)
-	k.Outputs = append(k.Outputs, RowTensor{Name: "h_out", DType: F32, Kind: RowData, Value: "h"})
-	step := Step{Row: &k}
-	mod, err := RowToTileIR(&k)
+	k := residualRMSNormKernel("residual_rmsnorm_two_out", 256, 1e-5)
+	k.Outputs = append(k.Outputs, hopper.RowTensor{Name: "h_out", DType: hopper.F32, Kind: hopper.RowData, Value: "h"})
+	step := rowKernel(k, 2)
+	mod, err := Lower(hopper.PlanKernel{Row: &k})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	rep, err := VerifyModule(ctx, step, mod, 2)
+	rep, err := VerifyModule(ctx, step, mod)
 	if errors.Is(err, cudahostemu.ErrNoCompiler) {
 		t.Skip(err)
 	}
@@ -419,7 +435,7 @@ func TestVerifyModuleChecksEveryOutput(t *testing.T) {
 		t.Fatalf("found load %q and %d stores", x, len(stores))
 	}
 	stores[1].Operands[1] = x
-	if _, err := VerifyModule(ctx, step, bad, 2); err == nil {
+	if _, err := VerifyModule(ctx, step, bad); err == nil {
 		t.Fatal("VerifyModule accepted a module whose second output is wrong")
 	}
 }

@@ -14,7 +14,7 @@ func buildTestCrossLayerMegakernel(t *testing.T, useSkinny bool) *hopper.Megaker
 		D = 256
 	)
 
-	norm0 := NewHopperRMSNormKernel("l0_rmsnorm", D, 1e-5)
+	norm0 := rmsNormKernel("l0_rmsnorm", D, 1e-5)
 	var proj0 hopper.PlanKernel
 	if useSkinny {
 		sg0 := hopper.SkinnyGEMM{
@@ -79,7 +79,7 @@ func buildTestCrossLayerMegakernel(t *testing.T, useSkinny bool) *hopper.Megaker
 		},
 	}
 
-	resNorm1 := NewHopperResidualRMSNormKernel("l1_res_rmsnorm", D, 1e-5)
+	resNorm1 := residualRMSNormKernel("l1_res_rmsnorm", D, 1e-5)
 	resNorm1.Outputs[0] = hopper.RowTensor{
 		Name:  "l1_norm_bf16",
 		DType: hopper.BF16,
@@ -145,21 +145,21 @@ func buildTestCrossLayerMegakernel(t *testing.T, useSkinny bool) *hopper.Megaker
 	return &mega
 }
 
-func TestLowerCrossLayerMegakernelRefusesStages(t *testing.T) {
+func TestLowerMegakernel(t *testing.T) {
 	mega := buildTestCrossLayerMegakernel(t, false)
 	if len(mega.Stages) < 2 {
 		t.Fatalf("test megakernel has %d stages", len(mega.Stages))
 	}
-	if _, err := LowerCrossLayerMegakernelToTileIR(mega); !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("LowerCrossLayerMegakernelToTileIR = %v, want ErrUnsupported", err)
+	if _, err := LowerMegakernel(mega); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("LowerMegakernel = %v, want ErrUnsupported", err)
 	}
-	if _, err := LowerCrossLayerMegakernelToTileIR(nil); err == nil {
+	if _, err := LowerMegakernel(nil); err == nil {
 		t.Error("nil megakernel: no error")
 	}
 
-	norm := NewHopperRMSNormKernel("norm", 256, 1e-5)
+	norm := rmsNormKernel("norm", 256, 1e-5)
 	one := &hopper.Megakernel{Name: "one", Stages: []hopper.MegaStage{{Name: "norm", Kernel: hopper.PlanKernel{Row: &norm}}}}
-	mod, err := LowerCrossLayerMegakernelToTileIR(one)
+	mod, err := LowerMegakernel(one)
 	if err != nil {
 		t.Fatal(err)
 	}

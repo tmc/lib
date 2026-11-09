@@ -15,11 +15,8 @@ import (
 
 // QualifyStep runs the unified host-side static and dynamic qualification gate
 // on step.
-func QualifyStep(ctx context.Context, step Step, M, N, K int, eps float32) (*QualificationReceipt, error) {
-	if eps <= 0 {
-		eps = 1e-5
-	}
-	spec, receipt, err := buildQualifyStepSpec(step, M, N, K, eps)
+func QualifyStep(ctx context.Context, step Step, M, N, K int) (*QualificationReceipt, error) {
+	spec, receipt, err := buildQualifyStepSpec(step, M, N, K)
 	if err != nil {
 		return receipt, err
 	}
@@ -29,7 +26,7 @@ func QualifyStep(ctx context.Context, step Step, M, N, K int, eps float32) (*Qua
 // QualifyPlan runs [QualifyStep] across every step in plan.Steps(), and when
 // plan is megakernel- or PDL-compatible, also verifies that plan.Megakernel
 // and plan.EmitPDL succeed cleanly.
-func QualifyPlan(ctx context.Context, plan *hopper.Plan, M, N, K int, eps float32) ([]QualificationReceipt, error) {
+func QualifyPlan(ctx context.Context, plan *hopper.Plan, M, N, K int) ([]QualificationReceipt, error) {
 	if plan == nil || len(plan.Kernels) == 0 {
 		return nil, fmt.Errorf("qualify plan: empty plan")
 	}
@@ -40,7 +37,7 @@ func QualifyPlan(ctx context.Context, plan *hopper.Plan, M, N, K int, eps float3
 	steps := plan.Steps()
 	receipts := make([]QualificationReceipt, 0, len(steps))
 	for i, st := range steps {
-		r, err := QualifyStep(ctx, st, M, N, K, eps)
+		r, err := QualifyStep(ctx, st, M, N, K)
 		if err != nil {
 			return receipts, fmt.Errorf("qualify plan %s step %d (%s): %w", plan.Name, i, stepName(st), err)
 		}
@@ -70,7 +67,7 @@ func QualifyPlan(ctx context.Context, plan *hopper.Plan, M, N, K int, eps float3
 	return receipts, nil
 }
 
-func buildQualifyStepSpec(step Step, M, N, K int, eps float32) (KernelStepSpec, *QualificationReceipt, error) {
+func buildQualifyStepSpec(step Step, M, N, K int) (KernelStepSpec, *QualificationReceipt, error) {
 	switch {
 	case step.Row != nil:
 		rk := *step.Row
@@ -114,22 +111,17 @@ func buildQualifyStepSpec(step Step, M, N, K int, eps float32) (KernelStepSpec, 
 			LeadingIntArgs:  []int{hazRows},
 			ParamDecls:      rk.Params()[1:],
 			DefaultBufBytes: max(hazRows*rk.D*8, 65536),
-			Eps:             eps,
 		}
 		// A row kernel tilebridge refuses gets no dual-target check; any
 		// other lowering failure is a failure.
-		dualM := min(max(rows, 1), 4)
-		tb, err := tilebridge.ToTileBridgeStep(rk, dualM, true)
-		if err == nil {
-			_, err = tilebridge.StepToTileIR(tb)
-		}
+		dual := hopper.PlanKernel{Row: &rk, Rows: min(max(rows, 1), 4)}
+		_, err = tilebridge.Lower(dual)
 		switch {
 		case errors.Is(err, tilebridge.ErrUnsupported):
 		case err != nil:
 			return KernelStepSpec{}, receipt, fmt.Errorf("row kernel %s TileIR: %w", rk.Name, err)
 		default:
-			spec.TileIRDualTarget = &tb
-			spec.DualM, spec.DualN, spec.DualK = dualM, N, rk.D
+			spec.TileIRDualTarget = &dual
 		}
 		return spec, receipt, nil
 
@@ -184,7 +176,6 @@ func buildQualifyStepSpec(step Step, M, N, K int, eps float32) (KernelStepSpec, 
 			ParamDecls:      normed.Params(),
 			DefaultBufBytes: max(normed.N*normed.K*2, max(normed.WorkspaceBytes(), 65536)),
 			CheckNVFP4SASS:  normed.Weight == hopper.WeightNVFP4,
-			Eps:             eps,
 		}, receipt, nil
 
 	case step.Tile != nil:
@@ -243,7 +234,6 @@ func buildQualifyStepSpec(step Step, M, N, K int, eps float32) (KernelStepSpec, 
 			NamedBuffers:    namedBufs,
 			DefaultBufBytes: max(max(m, normed.BM)*normed.N*4, max(normed.N*normed.K*2*experts, max(normed.WorkspaceBytes(), 65536))),
 			CheckNVFP4SASS:  normed.Weight == hopper.WeightNVFP4,
-			Eps:             eps,
 		}, receipt, nil
 
 	case step.Attention != nil:

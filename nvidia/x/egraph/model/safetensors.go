@@ -10,7 +10,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/egraph/bitopt"
-	"github.com/tmc/lib/nvidia/x/egraph/tilebridge"
+	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 	"github.com/tmc/lib/nvidia/x/safetensors"
 )
 
@@ -337,12 +337,12 @@ func QuantizeTensorNVFP4(vals []float32, n, k int) (packed, scales []byte, err e
 				maxAbs = a
 			}
 		}
-		sb := tilebridge.E4M3Bits(maxAbs / 6.0)
+		sb := hopper.E4M3Bits(maxAbs / 6.0)
 		if sb == 0 {
-			sb = tilebridge.E4M3Bits(1.0)
+			sb = hopper.E4M3Bits(1.0)
 		}
 		scales[blk] = sb
-		sc := tilebridge.FromE4M3Bits(sb)
+		sc := hopper.FromE4M3Bits(sb)
 		for i := range 16 {
 			v := vals[base+i] / sc
 			var sign uint8
@@ -382,7 +382,7 @@ func DequantizeTensorNVFP4(packed, scales []byte, n, k int, globalScale float32)
 		if code&8 != 0 {
 			v = -v
 		}
-		out[i] = v * (tilebridge.FromE4M3Bits(scales[i/16]) * globalScale)
+		out[i] = v * (hopper.FromE4M3Bits(scales[i/16]) * globalScale)
 	}
 	return out, nil
 }
@@ -932,7 +932,7 @@ func BuildDenseLayerBuffers(
 			sliced := wBytes[:targetN*k]
 			bf := make([]byte, 2*len(sliced))
 			for i, b := range sliced {
-				binary.LittleEndian.PutUint16(bf[2*i:], tilebridge.BF16Bits(tilebridge.FromE4M3Bits(b)))
+				binary.LittleEndian.PutUint16(bf[2*i:], hopper.BF16Bits(hopper.FromE4M3Bits(b)))
 			}
 			return bf, nil, "uint16_t", nil
 
@@ -962,7 +962,7 @@ func BuildDenseLayerBuffers(
 		out := make([]byte, wantLen)
 		n := min(len(vals), wantLen)
 		for i := range n {
-			out[i] = tilebridge.E4M3Bits(vals[i])
+			out[i] = hopper.E4M3Bits(vals[i])
 		}
 		return out
 	}
@@ -981,7 +981,7 @@ func BuildDenseLayerBuffers(
 		case "qk_norm_w":
 			unit := make([]uint16, tensorSize(in.Shape))
 			for i := range unit {
-				unit[i] = tilebridge.BF16Bits(1.0)
+				unit[i] = hopper.BF16Bits(1.0)
 			}
 			data = EncodeU16LE(unit)
 		case "wq", "wq_q":
@@ -1046,7 +1046,7 @@ func decodeNormBF16(t safetensors.Tensor, wantLen int) ([]uint16, error) {
 	case safetensors.F32:
 		for i := range out {
 			f := math.Float32frombits(binary.LittleEndian.Uint32(t.Data[4*i:]))
-			out[i] = tilebridge.BF16Bits(f)
+			out[i] = hopper.BF16Bits(f)
 		}
 	default:
 		return nil, fmt.Errorf("tensor %q: unsupported norm dtype %q", t.Name, t.Dtype)
@@ -1075,7 +1075,7 @@ func EncodeU16LE(v []uint16) []byte {
 func EncodeF32ToBF16LE(v []float32) []byte {
 	b := make([]byte, 2*len(v))
 	for i, f := range v {
-		binary.LittleEndian.PutUint16(b[2*i:], tilebridge.BF16Bits(f))
+		binary.LittleEndian.PutUint16(b[2*i:], hopper.BF16Bits(f))
 	}
 	return b
 }
@@ -1104,7 +1104,7 @@ func DecodeOutputF32(dt DType, b []byte) []float32 {
 	case BF16:
 		out := make([]float32, len(b)/2)
 		for i := range out {
-			out[i] = tilebridge.FromBF16Bits(binary.LittleEndian.Uint16(b[2*i:]))
+			out[i] = hopper.FromBF16Bits(binary.LittleEndian.Uint16(b[2*i:]))
 		}
 		return out
 	case F32:
@@ -1116,7 +1116,7 @@ func DecodeOutputF32(dt DType, b []byte) []float32 {
 	case E4M3:
 		out := make([]float32, len(b))
 		for i, x := range b {
-			out[i] = tilebridge.FromE4M3Bits(x)
+			out[i] = hopper.FromE4M3Bits(x)
 		}
 		return out
 	default:

@@ -3,17 +3,17 @@ package qualify
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
-	"github.com/tmc/lib/nvidia/x/egraph/tilebridge"
 )
 
 func TestQualifyStep(t *testing.T) {
 	ctx := context.Background()
 
-	rmsnorm := tilebridge.NewHopperRMSNormKernel("qualify_rmsnorm_f32", 64, 1e-5)
+	rmsnorm := rmsNormKernel("qualify_rmsnorm_f32", 64, 1e-5)
 	skinny := hopper.SkinnyGEMM{
 		Name:     "qualify_skinny_gemm",
 		N:        64,
@@ -54,7 +54,6 @@ func TestQualifyStep(t *testing.T) {
 		name       string
 		step       Step
 		M, N, K    int
-		eps        float32
 		wantSASS   bool
 		wantTileIR bool
 	}{
@@ -64,7 +63,6 @@ func TestQualifyStep(t *testing.T) {
 			M:          4,
 			N:          64,
 			K:          64,
-			eps:        1e-5,
 			wantSASS:   false,
 			wantTileIR: true,
 		},
@@ -74,7 +72,6 @@ func TestQualifyStep(t *testing.T) {
 			M:          4,
 			N:          64,
 			K:          256,
-			eps:        1e-5,
 			wantSASS:   false,
 			wantTileIR: false, // GEMMs have no Tile IR lowering
 		},
@@ -84,7 +81,6 @@ func TestQualifyStep(t *testing.T) {
 			M:          16,
 			N:          128,
 			K:          64,
-			eps:        1e-5,
 			wantSASS:   true,
 			wantTileIR: false, // GEMMs have no Tile IR lowering
 		},
@@ -94,7 +90,6 @@ func TestQualifyStep(t *testing.T) {
 			M:          1,
 			N:          64,
 			K:          64,
-			eps:        1e-5,
 			wantSASS:   false,
 			wantTileIR: false,
 		},
@@ -102,7 +97,7 @@ func TestQualifyStep(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			receipt, err := QualifyStep(ctx, tc.step, tc.M, tc.N, tc.K, tc.eps)
+			receipt, err := QualifyStep(ctx, tc.step, tc.M, tc.N, tc.K)
 			if errors.Is(err, cudahostemu.ErrNoCompiler) {
 				t.Skip("no host C++ compiler; skipping qualification check")
 			}
@@ -154,7 +149,7 @@ func TestQualifyPlan(t *testing.T) {
 		t.Fatalf("expected multi-step plan, got %d steps", len(plan.Steps()))
 	}
 
-	receipts, err := QualifyPlan(ctx, plan, 4, 64, 256, 1e-5)
+	receipts, err := QualifyPlan(ctx, plan, 4, 64, 256)
 	if errors.Is(err, cudahostemu.ErrNoCompiler) {
 		t.Skip("no host C++ compiler; skipping plan qualification check")
 	}
@@ -175,5 +170,24 @@ func TestQualifyPlan(t *testing.T) {
 		if want := plan.Steps()[i].Row != nil; r.TileIRAgreement != want {
 			t.Errorf("step %d (%s): TileIRAgreement = %v, want %v", i, r.Name, r.TileIRAgreement, want)
 		}
+	}
+}
+
+// rmsNormKernel returns an RMSNorm row kernel of width d:
+//
+//	out[m, c] = x[m, c] * rsqrt(mean(x[m, :]^2) + eps) * weight[c]
+func rmsNormKernel(name string, d int, eps float32) hopper.RowKernel {
+	return hopper.RowKernel{
+		Name: name,
+		D:    d,
+		Inputs: []hopper.RowTensor{
+			{Name: "x", DType: hopper.F32, Kind: hopper.RowData},
+			{Name: "weight", DType: hopper.F32, Kind: hopper.ColVector},
+		},
+		Values: []hopper.RowValue{
+			{Name: "ss", Reduce: "sum", Body: hopper.MustLambda("(mul $0 $0)"), Args: []string{"x"}},
+			{Name: "y", Body: hopper.MustLambda(fmt.Sprintf("(mul (mul $0 (rsqrt (add (div $1 %d) %.9g))) $2)", d, eps)), Args: []string{"x", "ss", "weight"}},
+		},
+		Outputs: []hopper.RowTensor{{Name: "out", DType: hopper.F32, Kind: hopper.RowData, Value: "y"}},
 	}
 }

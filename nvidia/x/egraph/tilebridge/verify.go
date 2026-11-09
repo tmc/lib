@@ -7,18 +7,9 @@ import (
 	"math"
 	"math/rand/v2"
 
+	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 	"github.com/tmc/lib/nvidia/x/tileir"
 )
-
-// GEMMToTileIR refuses every GEMM. The lowering it replaced emitted one
-// 16x16x16 mmaf whatever N and K were, indexed its output so that tiles
-// overlapped, and kept N, K and the epilogue only in comments.
-func GEMMToTileIR(g *GEMM) (*tileir.Module, error) {
-	if g == nil {
-		return nil, errors.New("tilebridge: nil GEMM")
-	}
-	return nil, unsupported(g.Name, "GEMM", "no Tile IR lowering expresses N, K and the output index in operations")
-}
 
 // Agreement tolerances. An element agrees with the float64 reference r when
 // it is within agreeAbs + agreeRel*|r| of it.
@@ -27,9 +18,9 @@ const (
 	agreeRel = 1e-5
 )
 
-// DualTargetReport is the result of checking a row kernel's CUDA C++ and its
-// Tile IR module against a float64 reference of the kernel's description.
-type DualTargetReport struct {
+// A Report is the result of checking a row kernel's CUDA C++ and its Tile IR
+// module against a float64 reference of the kernel's description.
+type Report struct {
 	KernelName string
 
 	// TileIRModule is the module that was checked, with comments stripped,
@@ -50,33 +41,37 @@ type DualTargetReport struct {
 	MaxAbsDiff       float64 // max |CUDA - Tile IR|
 }
 
-// VerifyDualTargetAgreement lowers step with [StepToTileIR] and checks the
-// module with [VerifyModule].
-func VerifyDualTargetAgreement(ctx context.Context, step Step, M, N, K int, eps float32) (*DualTargetReport, error) {
-	mod, err := StepToTileIR(step)
+// Verify lowers k with [Lower] and checks the module with [VerifyModule].
+func Verify(ctx context.Context, k hopper.PlanKernel) (*Report, error) {
+	mod, err := Lower(k)
 	if err != nil {
 		return nil, err
 	}
-	return VerifyModule(ctx, step, mod, M)
+	return VerifyModule(ctx, k, mod)
 }
 
-// VerifyModule checks mod, a Tile IR lowering of step, on M rows of random
-// inputs. The oracle is a float64 evaluation of step's description, which
-// sees neither the CUDA source nor mod. Both the CUDA C++ (under
-// cudahostemu) and mod (comments stripped, encoded, decoded and
+// VerifyModule checks mod, a Tile IR lowering of k, on k.Rows rows of
+// random inputs. The oracle is a float64 evaluation of k's description,
+// which sees neither the CUDA source nor mod. Both hopper's CUDA C++ for k
+// (under cudahostemu) and mod (comments stripped, encoded, decoded and
 // interpreted) must agree with it to within agreeAbs + agreeRel*|ref| at
 // every element. Only row kernels can be checked.
-func VerifyModule(ctx context.Context, step Step, mod *tileir.Module, M int) (*DualTargetReport, error) {
-	if step.GEMM != nil {
-		return nil, unsupported(step.GEMM.Name, "GEMM", "no Tile IR lowering to check")
+//
+// Passing shows that our encoder's bytecode, read back by our decoder,
+// computes the kernel. It does not show that tileiras accepts the bytecode
+// or that a GPU running it agrees.
+func VerifyModule(ctx context.Context, k hopper.PlanKernel, mod *tileir.Module) (*Report, error) {
+	if k.Row == nil {
+		return nil, refuseKind(k)
 	}
-	if step.Row == nil {
-		return nil, errors.New("tilebridge: nil step")
-	}
+	M := k.Rows
 	if M <= 0 {
 		return nil, fmt.Errorf("tilebridge: %d rows", M)
 	}
-	rk := *step.Row
+	rk := *k.Row
+	if err := checkRow(rk); err != nil {
+		return nil, err
+	}
 	stripped, err := stripComments(mod)
 	if err != nil {
 		return nil, err
@@ -89,17 +84,17 @@ func VerifyModule(ctx context.Context, step Step, mod *tileir.Module, M int) (*D
 	rng := rand.New(rand.NewPCG(42, 43))
 	inputs := make(map[string][]float32)
 	for _, in := range rk.Inputs {
-		buf := in.buffer()
+		buf := in.BufferName()
 		if _, ok := inputs[buf]; ok {
 			continue
 		}
 		n := M * rk.D
 		switch in.Kind {
-		case ColVector:
+		case hopper.ColVector:
 			n = rk.D
-		case RowScalar:
+		case hopper.RowScalar:
 			n = M
-		case Scalar:
+		case hopper.Scalar:
 			n = 1
 		}
 		n += in.Offset
@@ -114,7 +109,7 @@ func VerifyModule(ctx context.Context, step Step, mod *tileir.Module, M int) (*D
 	if err != nil {
 		return nil, err
 	}
-	cudas, err := runRowKernelHostEmu(ctx, rk, inputs, M, rk.D)
+	cudas, err := runRowKernelHostEmu(ctx, rk, inputs, M)
 	if err != nil {
 		return nil, fmt.Errorf("tilebridge: cudahostemu %s: %w", rk.Name, err)
 	}
@@ -140,7 +135,7 @@ func VerifyModule(ctx context.Context, step Step, mod *tileir.Module, M int) (*D
 		cuda = append(cuda, cudas[o.Name]...)
 		tile = append(tile, bufs[o.Name]...)
 	}
-	rep := &DualTargetReport{
+	rep := &Report{
 		KernelName:   rk.Name,
 		TileIRModule: stripped,
 		Bytecode:     bc,
