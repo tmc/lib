@@ -614,6 +614,10 @@ func Decode(b []byte, info LaunchInfo) (*Trace, error) {
 				}
 
 			case EventPosEnd:
+				var cycles uint64
+				if rawPType == PayloadCycles {
+					cycles = payloadBits
+				}
 				if eventID == EventPop || rangeType == RangePushPop {
 					if len(pushStack) == 0 {
 						return nil, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d: unbalanced range_pop with empty stack", s, loc.CTAID, warpID, i)
@@ -632,6 +636,7 @@ func Decode(b []byte, info LaunchInfo) (*Trace, error) {
 						RangeType:      RangePushPop,
 						StartTs:        or.startTs,
 						EndTs:          ts,
+						Cycles:         cycles,
 						InternalEvents: or.internalEvents,
 						WarpLocIdxs:    []int{locIdx},
 						PayloadType:    or.payloadType,
@@ -650,7 +655,7 @@ func Decode(b []byte, info LaunchInfo) (*Trace, error) {
 						startEndOpen[eventID] = q[1:]
 					}
 					or.closed = true
-					if or.payloadType != pType {
+					if rawPType != PayloadCycles && or.payloadType != pType {
 						return nil, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d: range_end for event id %d has payloadType %d, want %d from range_start",
 							s, loc.CTAID, warpID, i, eventID, pType, or.payloadType)
 					}
@@ -665,6 +670,7 @@ func Decode(b []byte, info LaunchInfo) (*Trace, error) {
 						RangeType:      RangeStartEnd,
 						StartTs:        or.startTs,
 						EndTs:          ts,
+						Cycles:         cycles,
 						InternalEvents: or.internalEvents,
 						WarpLocIdxs:    []int{locIdx},
 						PayloadType:    or.payloadType,
@@ -783,6 +789,8 @@ func decodeRawPayload(pt PayloadType, bits uint64) (PayloadType, Payload, error)
 		return pt, Uint64Payload(uint64(uint32(bits))), nil
 	case PayloadI64:
 		return pt, Int64Payload(int64(bits)), nil
+	case PayloadCycles:
+		return PayloadCycles, Uint64Payload(bits), nil
 	case PayloadFP4, PayloadFP8:
 		return pt, Uint64Payload(uint64(uint8(bits))), nil
 	case PayloadFP16:

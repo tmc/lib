@@ -1,10 +1,13 @@
 package cudaotlp_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"math"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudaliveness"
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
 )
@@ -94,7 +97,7 @@ func TestAppendIKETChildSpansMultiLaunchParenting(t *testing.T) {
 		},
 	}
 
-	cal := cudaotlp.ClockCalibration{
+	cal := iket.ClockCalibration{
 		Rank:         0,
 		HostBaseNs:   kernelSpans[0].Start,
 		DeviceBaseNs: 10_000,
@@ -261,7 +264,7 @@ func TestIKETChildSpansPrologueCalibration(t *testing.T) {
 				},
 			},
 		}
-		cal := cudaotlp.ClockCalibration{
+		cal := iket.ClockCalibration{
 			Rank:         0,
 			HostBaseNs:   1_000_000,
 			DeviceBaseNs: 10_000,
@@ -322,7 +325,7 @@ func TestIKETChildSpansPrologueCalibration(t *testing.T) {
 						},
 					},
 				}
-				cal := cudaotlp.ClockCalibration{
+				cal := iket.ClockCalibration{
 					Rank:         0,
 					HostBaseNs:   1_000_000,
 					DeviceBaseNs: 10_000,
@@ -367,4 +370,210 @@ func TestIKETChildSpansPrologueCalibration(t *testing.T) {
 			t.Fatalf("IKETChildSpans(inverted WarpLifetime) err = %v, want ErrInvertedStageSpan", err)
 		}
 	})
+}
+
+func TestIKETChildSpansEffectiveSMClockAndCycles(t *testing.T) {
+	traceID := "0102030405060708090a0b0c0d0e0f10"
+	parentID := "1112131415161718"
+
+	rawTrace := &iket.Trace{
+		TimerResolutionNs: 32,
+		StringTable: []string{
+			"decode_attention",
+			"rmsnorm_no_cycles",
+			"zero_dur_stage",
+		},
+		LocationTable: []iket.Location{
+			{SMID: 2, CTAID: [3]int{0, 0, 0}, WarpID: 0},
+			{SMID: 2, CTAID: [3]int{0, 0, 0}, WarpID: 1},
+		},
+		Launches: []iket.Launch{
+			{
+				KernelName: "ServeDecode",
+				GridDimX:   1,
+				GridDimY:   1,
+				GridDimZ:   1,
+				BlockDimX:  64,
+				BlockDimY:  1,
+				BlockDimZ:  1,
+				Ranges: []iket.Range{
+					{
+						RangeID:      0,
+						RangeNameIdx: 0,
+						RangeScope:   iket.ScopeIntraWarp,
+						RangeType:    iket.RangePushPop,
+						StartTs:      10_000,
+						EndTs:        11_000, // 1,000 ns
+						Cycles:       2_400,  // 2.4 GHz
+						WarpLocIdxs:  []int{0},
+					},
+					{
+						RangeID:      1,
+						RangeNameIdx: 0,
+						RangeScope:   iket.ScopeIntraWarp,
+						RangeType:    iket.RangePushPop,
+						StartTs:      10_000,
+						EndTs:        11_200, // 1,200 ns
+						Cycles:       3_000,  // max cycles = 3,000
+						WarpLocIdxs:  []int{1},
+					},
+					{
+						RangeID:      2,
+						RangeNameIdx: 1,
+						RangeScope:   iket.ScopeIntraWarp,
+						RangeType:    iket.RangePushPop,
+						StartTs:      12_000,
+						EndTs:        12_500, // 500 ns, Cycles == 0
+						Cycles:       0,
+						WarpLocIdxs:  []int{0},
+					},
+					{
+						RangeID:      3,
+						RangeNameIdx: 2,
+						RangeScope:   iket.ScopeIntraWarp,
+						RangeType:    iket.RangeStartEnd,
+						StartTs:      13_000,
+						EndTs:        13_000, // 0 ns, Cycles > 0
+						Cycles:       480,
+						WarpLocIdxs:  []int{0},
+					},
+				},
+			},
+		},
+	}
+
+	spans, summaries, err := cudaotlp.IKETChildSpans(traceID, parentID, rawTrace, nil, &cudaotlp.IKETOptions{
+		Engine:      "ours",
+		Concurrency: 1,
+		CaptureID:   "cap_dual_clock",
+	})
+	if err != nil {
+		t.Fatalf("IKETChildSpans: %v", err)
+	}
+	if len(spans) != 4 {
+		t.Fatalf("len(spans) = %d, want 4", len(spans))
+	}
+	if len(summaries) != 3 {
+		t.Fatalf("len(summaries) = %d, want 3", len(summaries))
+	}
+
+	// Verify StageSummary for decode_attention.
+	var attnSum *cudaotlp.StageSummary
+	for i := range summaries {
+		if summaries[i].StageName == "decode_attention" {
+			attnSum = &summaries[i]
+			break
+		}
+	}
+	if attnSum == nil {
+		t.Fatal("missing decode_attention StageSummary")
+	}
+	if attnSum.P50DurNs != 1_000 || attnSum.CyclesP50 != 2_400 || attnSum.CyclesMax != 3_000 {
+		t.Fatalf("decode_attention summary = %+v, want P50DurNs=1000 CyclesP50=2400 CyclesMax=3000", *attnSum)
+	}
+	if math.Abs(attnSum.EffectiveSMClockGHz-2.4) > 1e-9 {
+		t.Fatalf("decode_attention EffectiveSMClockGHz = %v, want 2.4", attnSum.EffectiveSMClockGHz)
+	}
+
+	// Verify spans[0] and spans[1] (decode_attention, Cycles > 0 && DurNs > 0) emit all 3 attributes.
+	for _, idx := range []int{0, 1} {
+		sp := spans[idx]
+		if got, ok := sp.Attrs["iket.cycles_p50"].(int64); !ok || got != 2_400 {
+			t.Errorf("spans[%d].Attrs[iket.cycles_p50] = (%v, %T), want int64(2400)", idx, sp.Attrs["iket.cycles_p50"], sp.Attrs["iket.cycles_p50"])
+		}
+		if got, ok := sp.Attrs["iket.cycles_max"].(int64); !ok || got != 3_000 {
+			t.Errorf("spans[%d].Attrs[iket.cycles_max] = (%v, %T), want int64(3000)", idx, sp.Attrs["iket.cycles_max"], sp.Attrs["iket.cycles_max"])
+		}
+		if got, ok := sp.Attrs["iket.effective_sm_clock_ghz"].(float64); !ok || math.Abs(got-2.4) > 1e-9 {
+			t.Errorf("spans[%d].Attrs[iket.effective_sm_clock_ghz] = (%v, %T), want 2.4", idx, sp.Attrs["iket.effective_sm_clock_ghz"], sp.Attrs["iket.effective_sm_clock_ghz"])
+		}
+	}
+
+	// Verify spans[2] (Cycles == 0) and spans[3] (DurNs == 0) omit the cycle/clock attributes.
+	for _, idx := range []int{2, 3} {
+		sp := spans[idx]
+		for _, k := range []string{"iket.cycles_p50", "iket.cycles_max", "iket.effective_sm_clock_ghz"} {
+			if v, exists := sp.Attrs[k]; exists {
+				t.Errorf("spans[%d] (%s) unexpectedly emitted %s=%v", idx, sp.Name, k, v)
+			}
+		}
+	}
+
+	// Also verify JSON trace coercion preserves Cycles.
+	var jsonBuf bytes.Buffer
+	if err := rawTrace.WriteJSON(&jsonBuf); err != nil {
+		t.Fatalf("WriteJSON: %v", err)
+	}
+	jsonSpans, _, err := cudaotlp.IKETChildSpans(traceID, parentID, jsonBuf.Bytes(), nil, nil)
+	if err != nil {
+		t.Fatalf("IKETChildSpans(JSON bytes): %v", err)
+	}
+	if got := jsonSpans[0].Attrs["iket.effective_sm_clock_ghz"]; got != 2.4 {
+		t.Fatalf("JSON-coerced spans[0] iket.effective_sm_clock_ghz = %v, want 2.4", got)
+	}
+
+	// Also verify StageSpan slice coercion preserves Cycles.
+	stageSpans, err := iket.StageSpans(rawTrace, nil, 32)
+	if err != nil {
+		t.Fatalf("iket.StageSpans: %v", err)
+	}
+	fromStageSpans, _, err := cudaotlp.IKETChildSpans(traceID, parentID, stageSpans, nil, nil)
+	if err != nil {
+		t.Fatalf("IKETChildSpans([]StageSpan): %v", err)
+	}
+	if got := fromStageSpans[0].Attrs["iket.cycles_max"]; got != int64(3_000) {
+		t.Fatalf("StageSpan-coerced spans[0] iket.cycles_max = %v, want 3000", got)
+	}
+
+	// Also verify *cudaotlp.IKETTrace with DurNs > 0 and Cycles > 0.
+	coercedTrace := &cudaotlp.IKETTrace{
+		SchemaVersion: "1.0.0",
+		RegionTable:   map[int]string{1: "epilogue"},
+		LocationTable: map[int]cudaotlp.IKETLocation{0: {SM: 1, Block: 0, Warp: 0}},
+		Launches: map[string]cudaotlp.IKETLaunch{
+			"0": {
+				LaunchID:   0,
+				KernelName: "epilogue_kernel",
+				Ranges: []cudaotlp.IKETRange{
+					{LocationID: 0, StartTs: 0, EndTs: 500, DurNs: 500, Cycles: 1_050, RegionID: 1},
+				},
+			},
+		},
+	}
+	rawCoercedJSON, err := json.Marshal(coercedTrace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cSpans, _, err := cudaotlp.IKETChildSpans(traceID, parentID, rawCoercedJSON, nil, nil)
+	if err != nil {
+		t.Fatalf("IKETChildSpans(IKETTrace JSON): %v", err)
+	}
+	if got := cSpans[0].Attrs["iket.effective_sm_clock_ghz"]; got != 2.1 {
+		t.Fatalf("IKETTrace JSON iket.effective_sm_clock_ghz = %v, want 2.1", got)
+	}
+
+	// Liveness controls: Refused invalid traceID, Planted inverted stage span.
+	_, _, refusedErr := cudaotlp.IKETChildSpans("bad-trace-id", parentID, rawTrace, nil, nil)
+	inverted := &cudaotlp.IKETTrace{
+		SchemaVersion: "1.0.0",
+		RegionTable:   map[int]string{1: "inverted"},
+		LocationTable: map[int]cudaotlp.IKETLocation{0: {SM: 0}},
+		Launches: map[string]cudaotlp.IKETLaunch{
+			"0": {
+				Ranges: []cudaotlp.IKETRange{
+					{LocationID: 0, StartTs: 2000, EndTs: 1000, RegionID: 1},
+				},
+			},
+		},
+	}
+	planted := 0
+	if _, _, pErr := cudaotlp.IKETChildSpans(traceID, parentID, inverted, nil, nil); errors.Is(pErr, cudaotlp.ErrInvertedStageSpan) {
+		planted = 1
+	}
+	if err := cudaliveness.Assert(
+		cudaliveness.Refused{Site: "IKETChildSpans invalid trace_id", Rejected: refusedErr != nil, Ran: true},
+		cudaliveness.Planted{Site: "IKETChildSpans inverted range", Reported: planted, Ran: true},
+	); err != nil {
+		t.Fatal(err)
+	}
 }

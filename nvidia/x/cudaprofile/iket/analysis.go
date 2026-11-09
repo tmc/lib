@@ -29,27 +29,29 @@ const (
 type PayloadType int
 
 const (
-	PayloadNone PayloadType = 0
-	PayloadI8   PayloadType = 1
-	PayloadUI8  PayloadType = 2
-	PayloadI16  PayloadType = 3
-	PayloadUI16 PayloadType = 4
-	PayloadI32  PayloadType = 5
-	PayloadUI32 PayloadType = 6
-	PayloadI64  PayloadType = 7
-	PayloadFP4  PayloadType = 9
-	PayloadFP8  PayloadType = 10
-	PayloadFP16 PayloadType = 11
-	PayloadBF16 PayloadType = 12
-	PayloadFP32 PayloadType = 13
-	PayloadFP64 PayloadType = 14
-	PayloadPTR  PayloadType = 15
+	PayloadNone   PayloadType = 0
+	PayloadI8     PayloadType = 1
+	PayloadUI8    PayloadType = 2
+	PayloadI16    PayloadType = 3
+	PayloadUI16   PayloadType = 4
+	PayloadI32    PayloadType = 5
+	PayloadUI32   PayloadType = 6
+	PayloadI64    PayloadType = 7
+	PayloadCycles PayloadType = 8
+	PayloadFP4    PayloadType = 9
+	PayloadFP8    PayloadType = 10
+	PayloadFP16   PayloadType = 11
+	PayloadBF16   PayloadType = 12
+	PayloadFP32   PayloadType = 13
+	PayloadFP64   PayloadType = 14
+	PayloadPTR    PayloadType = 15
 
 	// Aliases for pointer, integer, and floating-point payload types.
-	PayloadPointer PayloadType = PayloadPTR
-	PayloadInt64   PayloadType = PayloadI64
-	PayloadUint64  PayloadType = PayloadUI32
-	PayloadFloat64 PayloadType = PayloadFP64
+	PayloadPointer       PayloadType = PayloadPTR
+	PayloadInt64         PayloadType = PayloadI64
+	PayloadUint64        PayloadType = PayloadUI32
+	PayloadFloat64       PayloadType = PayloadFP64
+	IKET_PAYLOAD_CYCLES  PayloadType = PayloadCycles
 )
 
 // Payload is a JSON-number-backed payload value carried on a [Range]

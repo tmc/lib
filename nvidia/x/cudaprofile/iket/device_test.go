@@ -546,6 +546,164 @@ __global__ void err_kernel(unsigned char* prof) {
 	}
 }
 
+func TestDualClockCyclesHostEmu(t *testing.T) {
+	if iket.PayloadCycles != 8 || iket.IKET_PAYLOAD_CYCLES != 8 {
+		t.Fatalf("PayloadCycles = %d, want 8", iket.PayloadCycles)
+	}
+	reg, err := iket.NewNames("push_pop_no_payload", "push_pop_i32", "start_end_no_payload", "start_end_i32", "start_end_explicit_end")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := `#include "iket.cuh"` + "\n" + reg.HeaderDefines("ID_") + `
+__global__ void iket_dual_clock_kernel(unsigned char* prof) {
+    // 1. push/pop with no start payload: 1000 ns, 2400 cycles (2.4 GHz)
+    iket_hostemu_set_clock(10000ull);
+    iket_hostemu_set_cycles(50000ull);
+    iket_range_push(prof, ID_PUSH_POP_NO_PAYLOAD);
+    iket_hostemu_set_clock(11000ull);
+    iket_hostemu_set_cycles(52400ull);
+    iket_range_pop(prof);
+
+    // 2. push/pop with I32 start payload: 500 ns, 1200 cycles
+    iket_hostemu_set_clock(12000ull);
+    iket_hostemu_set_cycles(60000ull);
+    iket_range_push(prof, ID_PUSH_POP_I32, (int)77);
+    iket_hostemu_set_clock(12500ull);
+    iket_hostemu_set_cycles(61200ull);
+    iket_range_pop(prof);
+
+    // 3. start/end with no payload: 800 ns, 1920 cycles
+    iket_hostemu_set_clock(13000ull);
+    iket_hostemu_set_cycles(70000ull);
+    iket_range_token tok1 = iket_range_start(prof, ID_START_END_NO_PAYLOAD);
+    iket_hostemu_set_clock(13800ull);
+    iket_hostemu_set_cycles(71920ull);
+    iket_range_end(prof, tok1);
+
+    // 4. start/end with I32 start payload and no explicit end payload: 400 ns, 960 cycles
+    iket_hostemu_set_clock(14000ull);
+    iket_hostemu_set_cycles(80000ull);
+    iket_range_token tok2 = iket_range_start(prof, ID_START_END_I32, (int)99);
+    iket_hostemu_set_clock(14400ull);
+    iket_hostemu_set_cycles(80960ull);
+    iket_range_end(prof, tok2);
+
+    // 5. start/end with explicit end payload: preserves explicit end payload (Cycles == 0)
+    iket_hostemu_set_clock(15000ull);
+    iket_hostemu_set_cycles(90000ull);
+    iket_range_token tok3 = iket_range_start(prof, ID_START_END_EXPLICIT_END, (int)11);
+    iket_hostemu_set_clock(15500ull);
+    iket_hostemu_set_cycles(91200ull);
+    iket_range_end(prof, tok3, (int)11);
+}`
+	cfg := iket.Config{
+		Grid:             [3]int{1, 1, 1},
+		Block:            [3]int{32, 1, 1},
+		MaxEventsPerWarp: 32,
+	}
+	info := iket.LaunchInfo{
+		ContextID:  1,
+		GridID:     1,
+		KernelName: "iket_dual_clock_kernel",
+		Grid:       [3]int{1, 1, 1},
+		Block:      [3]int{32, 1, 1},
+		Names:      reg.Map(),
+	}
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "iket.cuh"), []byte(iket.Header), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	buf, err := iket.NewBuffer(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cudahostemu.Run(context.Background(), dir, cudahostemu.Program{
+		Source: src,
+		Flags:  []string{"-I", dir},
+		Launch: "eg_emu_launch(dim3(1), dim3(32), 0, iket_dual_clock_kernel, prof)",
+		Buffers: []cudahostemu.Buffer{
+			{Name: "prof", CType: "unsigned char", Data: buf},
+		},
+	})
+	if errors.Is(err, cudahostemu.ErrNoCompiler) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	it, err := iket.Decode(out["prof"], info)
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	l := it.Launches[0]
+	if len(l.Ranges) != 5 {
+		t.Fatalf("len(Ranges) = %d, want 5", len(l.Ranges))
+	}
+	wantCycles := []uint64{2400, 1200, 1920, 960, 0}
+	for i, want := range wantCycles {
+		if l.Ranges[i].Cycles != want {
+			t.Errorf("Ranges[%d] (%s) Cycles = %d, want %d",
+				i, it.StringTable[l.Ranges[i].RangeNameIdx], l.Ranges[i].Cycles, want)
+		}
+	}
+	if got, err := l.Ranges[1].PayloadVal.Int(); err != nil || got != 77 {
+		t.Errorf("Ranges[1] payload = (%v, %v), want 77", l.Ranges[1].PayloadVal, err)
+	}
+	if got, err := l.Ranges[3].PayloadVal.Int(); err != nil || got != 99 {
+		t.Errorf("Ranges[3] payload = (%v, %v), want 99", l.Ranges[3].PayloadVal, err)
+	}
+	if got, err := l.Ranges[4].PayloadVal.Int(); err != nil || got != 11 {
+		t.Errorf("Ranges[4] payload = (%v, %v), want 11", l.Ranges[4].PayloadVal, err)
+	}
+
+	// Verify LiveConsumer.Poll also populates Range.Cycles.
+	lc, err := iket.NewLiveConsumer(cfg, info)
+	if err != nil {
+		t.Fatalf("NewLiveConsumer: %v", err)
+	}
+	liveRanges, _, _, err := lc.Poll(out["prof"])
+	if err != nil {
+		t.Fatalf("LiveConsumer.Poll: %v", err)
+	}
+	if len(liveRanges) != 5 {
+		t.Fatalf("len(liveRanges) = %d, want 5", len(liveRanges))
+	}
+	for i, want := range wantCycles {
+		if liveRanges[i].Cycles != want {
+			t.Errorf("liveRanges[%d].Cycles = %d, want %d", i, liveRanges[i].Cycles, want)
+		}
+	}
+
+	// Verify TraceToOTLPSpans propagates iket.cycles_p50, iket.cycles_max, and iket.effective_sm_clock_ghz.
+	spans, summaries, err := iket.TraceToOTLPSpans(
+		"0102030405060708090a0b0c0d0e0f10",
+		"1112131415161718",
+		it,
+		nil,
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("TraceToOTLPSpans: %v", err)
+	}
+	if len(spans) != 5 || len(summaries) != 5 {
+		t.Fatalf("spans=%d summaries=%d, want 5 and 5", len(spans), len(summaries))
+	}
+	if got := spans[0].Attrs["iket.cycles_p50"]; got != int64(2400) {
+		t.Errorf("spans[0] iket.cycles_p50 = %v, want 2400", got)
+	}
+	if got := spans[0].Attrs["iket.cycles_max"]; got != int64(2400) {
+		t.Errorf("spans[0] iket.cycles_max = %v, want 2400", got)
+	}
+	if got := spans[0].Attrs["iket.effective_sm_clock_ghz"]; got != 2.4 {
+		t.Errorf("spans[0] iket.effective_sm_clock_ghz = %v, want 2.4", got)
+	}
+	if _, exists := spans[4].Attrs["iket.effective_sm_clock_ghz"]; exists {
+		t.Errorf("spans[4] (explicit end payload, Cycles==0) unexpectedly emitted iket.effective_sm_clock_ghz")
+	}
+}
+
 func TestNativeIKETNestedDepth9(t *testing.T) {
 	dev, stream := openIKETNativeGate(t)
 

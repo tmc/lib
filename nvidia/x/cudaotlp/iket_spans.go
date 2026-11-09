@@ -138,6 +138,7 @@ type StageSpan struct {
 	StartNs          uint64 `json:"start_ns"`
 	EndNs            uint64 `json:"end_ns"`
 	DurationNs       uint64 `json:"duration_ns"`
+	Cycles           uint64 `json:"cycles,omitempty"`
 	SMID             int    `json:"sm_id"`
 	WarpID           int    `json:"warp_id"`
 	BlockID          int    `json:"block_id"`
@@ -149,19 +150,22 @@ type StageSpan struct {
 // StageSummary aggregates per-stage latency percentiles, warp skew, critical
 // path share, and timer resolution flag across an IKET trace.
 type StageSummary struct {
-	StageName         string  `json:"stage_name"`
-	RegionID          int     `json:"region_id"`
-	Ranges            int     `json:"ranges"`
-	Markers           int     `json:"markers"`
-	MinDurNs          uint64  `json:"min_dur_ns"`
-	P50DurNs          uint64  `json:"p50_dur_ns"`
-	P99DurNs          uint64  `json:"p99_dur_ns"`
-	MaxDurNs          uint64  `json:"max_dur_ns"`
-	TotalDurNs        uint64  `json:"total_dur_ns"`
-	WarpSkewNs        uint64  `json:"warp_skew_ns"`
-	CriticalPathShare float64 `json:"critical_path_share"`
-	TickResolutionNs  uint64  `json:"tick_resolution_ns"`
-	Unresolved        bool    `json:"unresolved"`
+	StageName           string  `json:"stage_name"`
+	RegionID            int     `json:"region_id"`
+	Ranges              int     `json:"ranges"`
+	Markers             int     `json:"markers"`
+	MinDurNs            uint64  `json:"min_dur_ns"`
+	P50DurNs            uint64  `json:"p50_dur_ns"`
+	P99DurNs            uint64  `json:"p99_dur_ns"`
+	MaxDurNs            uint64  `json:"max_dur_ns"`
+	TotalDurNs          uint64  `json:"total_dur_ns"`
+	CyclesP50           uint64  `json:"cycles_p50,omitempty"`
+	CyclesMax           uint64  `json:"cycles_max,omitempty"`
+	EffectiveSMClockGHz float64 `json:"effective_sm_clock_ghz,omitempty"`
+	WarpSkewNs          uint64  `json:"warp_skew_ns"`
+	CriticalPathShare   float64 `json:"critical_path_share"`
+	TickResolutionNs    uint64  `json:"tick_resolution_ns"`
+	Unresolved          bool    `json:"unresolved"`
 }
 
 // IKETTrace is the canonical JSON-compatible representation of a decoded
@@ -193,6 +197,7 @@ type IKETRange struct {
 	StartTs        uint64              `json:"start_ts"`
 	EndTs          uint64              `json:"end_ts"`
 	DurNs          uint64              `json:"dur_ns"`
+	Cycles         uint64              `json:"cycles,omitempty"`
 	RegionID       int                 `json:"region_id"`
 	InternalEvents []IKETInternalEvent `json:"internal_events,omitempty"`
 	PayloadType    int                 `json:"payload_type,omitempty"`
@@ -372,6 +377,7 @@ func decodeIKETJSON(raw []byte) (*IKETTrace, error) {
 			RangeNameIdx   int                    `json:"rangeNameIdx"`
 			StartTs        uint64                 `json:"startTs"`
 			EndTs          uint64                 `json:"endTs"`
+			Cycles         uint64                 `json:"cycles"`
 			WarpLocIdxs    []int                  `json:"warpLocIdxs"`
 			InternalEvents []cutlassInternalEvent `json:"internalEvents"`
 			PayloadType    int                    `json:"payloadType"`
@@ -467,6 +473,7 @@ func decodeIKETJSON(raw []byte) (*IKETTrace, error) {
 					StartTs:        r.StartTs,
 					EndTs:          r.EndTs,
 					DurNs:          dur,
+					Cycles:         r.Cycles,
 					RegionID:       r.RangeNameIdx,
 					InternalEvents: ies,
 					PayloadType:    r.PayloadType,
@@ -627,6 +634,10 @@ func coerceCUTLASSTraceReflect(rv reflect.Value) (*IKETTrace, bool, error) {
 				if endTs >= startTs {
 					dur = endTs - startTs
 				}
+				var cycles uint64
+				if cf := r.FieldByName("Cycles"); cf.IsValid() && cf.CanUint() {
+					cycles = cf.Uint()
+				}
 				var ies []IKETInternalEvent
 				if ief := r.FieldByName("InternalEvents"); ief.IsValid() && ief.Kind() == reflect.Slice {
 					for k := 0; k < ief.Len(); k++ {
@@ -646,6 +657,7 @@ func coerceCUTLASSTraceReflect(rv reflect.Value) (*IKETTrace, bool, error) {
 					StartTs:        startTs,
 					EndTs:          endTs,
 					DurNs:          dur,
+					Cycles:         cycles,
 					RegionID:       regID,
 					InternalEvents: ies,
 					PayloadType:    rPType,
@@ -758,11 +770,16 @@ func stageSpansToTrace(spans []StageSpan) (*IKETTrace, error) {
 			Warp:  s.WarpID,
 			Rank:  s.Rank,
 		}
+		durNs := endTick - startTick
+		if durNs == 0 && s.DurationNs > 0 {
+			durNs = s.DurationNs
+		}
 		ranges = append(ranges, IKETRange{
 			LocationID: locID,
 			StartTs:    startTick,
 			EndTs:      endTick,
-			DurNs:      endTick - startTick,
+			DurNs:      durNs,
+			Cycles:     s.Cycles,
 			RegionID:   regID,
 		})
 	}
@@ -1047,6 +1064,7 @@ func summarizeCoercedIKET(t *IKETTrace, cal clockCalibration, hasCal bool, opts 
 		regionID  int
 		name      string
 		durs      []uint64
+		cycles    []uint64
 		intervals []timeInterval
 		markers   int
 		total     uint64
@@ -1087,8 +1105,17 @@ func summarizeCoercedIKET(t *IKETTrace, cal clockCalibration, hasCal bool, opts 
 					ErrInvertedStageSpan, lk, i, eNs, sNs)
 			}
 			dur := eNs - sNs
+			if dur == 0 && r.DurNs > 0 {
+				dur = r.DurNs
+				if hasCal && cal.Scale > 0 && cal.Scale != 1.0 {
+					dur = uint64(math.Round(float64(r.DurNs) * cal.Scale))
+				}
+			}
 			a := getAccum(r.RegionID)
 			a.durs = append(a.durs, dur)
+			if r.Cycles > 0 {
+				a.cycles = append(a.cycles, r.Cycles)
+			}
 			a.total += dur
 			if depths[i] == 0 {
 				a.hasDepth0 = true
@@ -1159,6 +1186,16 @@ func summarizeCoercedIKET(t *IKETTrace, cal clockCalibration, hasCal bool, opts 
 					share = 1.0
 				}
 				s.CriticalPathShare = share
+			}
+		}
+		if len(a.cycles) > 0 {
+			sortedCycles := make([]uint64, len(a.cycles))
+			copy(sortedCycles, a.cycles)
+			sort.Slice(sortedCycles, func(i, j int) bool { return sortedCycles[i] < sortedCycles[j] })
+			s.CyclesP50 = sortedCycles[(len(sortedCycles)-1)*50/100]
+			s.CyclesMax = sortedCycles[len(sortedCycles)-1]
+			if s.P50DurNs > 0 {
+				s.EffectiveSMClockGHz = float64(s.CyclesP50) / float64(s.P50DurNs)
 			}
 		}
 		summaries = append(summaries, s)
@@ -1374,6 +1411,12 @@ func buildLaunchIKETChildSpans(
 				ErrInvertedStageSpan, lk, idx, eNs, sNs)
 		}
 		durNs := eNs - sNs
+		if durNs == 0 && r.DurNs > 0 {
+			durNs = r.DurNs
+			if hasCal && launchCal.Scale > 0 && launchCal.Scale != 1.0 {
+				durNs = uint64(math.Round(float64(r.DurNs) * launchCal.Scale))
+			}
+		}
 		durUs := float64(durNs) / 1e3
 
 		stageName := stageNames[idx]
@@ -1419,6 +1462,23 @@ func buildLaunchIKETChildSpans(
 			"warp_skew_from_min_ns": skewFromMin,
 			"is_straggler_warp":     isStraggler,
 			"stage_ranges":          sum.Ranges,
+		}
+		if r.Cycles > 0 && durNs > 0 {
+			cyclesP50 := sum.CyclesP50
+			if cyclesP50 == 0 {
+				cyclesP50 = r.Cycles
+			}
+			cyclesMax := sum.CyclesMax
+			if cyclesMax == 0 {
+				cyclesMax = r.Cycles
+			}
+			p50DurNs := sum.P50DurNs
+			if p50DurNs == 0 {
+				p50DurNs = durNs
+			}
+			attrs["iket.cycles_p50"] = int64(cyclesP50)
+			attrs["iket.cycles_max"] = int64(cyclesMax)
+			attrs["iket.effective_sm_clock_ghz"] = float64(cyclesP50) / float64(p50DurNs)
 		}
 		if launch.KernelName != "" {
 			attrs["kernel_name"] = launch.KernelName

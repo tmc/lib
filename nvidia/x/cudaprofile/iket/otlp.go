@@ -100,6 +100,7 @@ func StageSpans(tr *Trace, cal *ClockCalibration, tickResolutionNs uint64) ([]St
 				StartNs:          startNs,
 				EndNs:            endNs,
 				DurationNs:       durNs,
+				Cycles:           r.Cycles,
 				SMID:             loc.SMID,
 				WarpID:           loc.WarpID,
 				BlockID:          blockID,

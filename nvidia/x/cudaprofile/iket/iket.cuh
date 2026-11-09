@@ -60,6 +60,7 @@ typedef signed char        iket_i8;
 #define IKET_PAYLOAD_I32       5u
 #define IKET_PAYLOAD_UI32      6u
 #define IKET_PAYLOAD_I64       7u
+#define IKET_PAYLOAD_CYCLES    8u
 #define IKET_PAYLOAD_FP4       9u
 #define IKET_PAYLOAD_FP8       10u
 #define IKET_PAYLOAD_FP16      11u
@@ -130,6 +131,7 @@ struct iket_range_token {
     iket_u16 id;
     iket_u8  active;
     iket_u8  payload_type;
+    iket_u64 start_clock;
 };
 
 struct iket_encoded_payload {
@@ -140,6 +142,8 @@ struct iket_encoded_payload {
 #if defined(CUDAHOSTEMU)
 inline std::atomic<iket_u64> iket_emu_fixed_clock{0};
 inline iket_u64 (*iket_emu_clock_fn)() = nullptr;
+inline std::atomic<iket_u64> iket_emu_fixed_cycles{0};
+inline iket_u64 (*iket_emu_cycles_fn)() = nullptr;
 inline thread_local iket_u32 iket_emu_active_mask = 0;
 
 inline void iket_hostemu_set_clock(iket_u64 ts) {
@@ -147,6 +151,12 @@ inline void iket_hostemu_set_clock(iket_u64 ts) {
 }
 inline void iket_hostemu_set_clock_fn(iket_u64 (*fn)()) {
     iket_emu_clock_fn = fn;
+}
+inline void iket_hostemu_set_cycles(iket_u64 cycles) {
+    iket_emu_fixed_cycles.store(cycles, std::memory_order_relaxed);
+}
+inline void iket_hostemu_set_cycles_fn(iket_u64 (*fn)()) {
+    iket_emu_cycles_fn = fn;
 }
 inline void iket_hostemu_set_activemask(iket_u32 mask) {
     iket_emu_active_mask = mask;
@@ -162,6 +172,16 @@ inline iket_u64 iket_now() {
     return (iket_u64)std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
 }
+inline iket_u64 iket_clock64() {
+    if (iket_emu_cycles_fn != nullptr) {
+        return iket_emu_cycles_fn();
+    }
+    iket_u64 fixed = iket_emu_fixed_cycles.load(std::memory_order_relaxed);
+    if (fixed != 0) {
+        return fixed;
+    }
+    return iket_now() * 2ull;
+}
 inline iket_u32 iket_smid() { return 0u; }
 inline iket_u64 iket_gridid() { return 1ull; }
 #define IKET_DEV inline
@@ -170,6 +190,11 @@ __device__ __forceinline__ iket_u64 iket_now() {
     iket_u64 t;
     asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t));
     return t;
+}
+__device__ __forceinline__ iket_u64 iket_clock64() {
+    iket_u64 c;
+    asm volatile("mov.u64 %0, %%clock64;" : "=l"(c));
+    return c;
 }
 __device__ __forceinline__ iket_u32 iket_smid() {
     iket_u32 s;
@@ -550,7 +575,7 @@ IKET_DEV void iket_emit_raw(
 #else
     const iket_u32 mask = __activemask();
     const int first_lane = __ffs((int)mask) - 1;
-    const iket_u64 chosen_payload = payload_bits;
+    iket_u64 chosen_payload = payload_bits;
     const iket_u8 chosen_type = payload_type;
     if (lane == (iket_u32)first_lane) {
         if (iket_cluster_filter(prof) == nullptr)
@@ -573,6 +598,35 @@ IKET_DEV void iket_emit_raw(
                 const iket_u32 num_segs = iket_ldg_u32(&h->num_segments);
                 iket_warp_segment* segs = (iket_warp_segment*)(h + 1);
                 iket_raw_event* events_base = (iket_raw_event*)(segs + num_segs);
+                if (pos == IKET_POS_END && range_type == IKET_RANGE_PUSH_POP && chosen_type == IKET_PAYLOAD_CYCLES) {
+                    const iket_u64 end_clk = chosen_payload;
+                    chosen_payload = 0ull;
+                    const iket_raw_event* warp_evs = events_base + (iket_u64)seg_idx * max_ts;
+                    iket_u32 depth = 0u;
+                    for (iket_u32 idx = slot; idx > 0u; --idx) {
+                        const iket_raw_event* prev = &warp_evs[idx - 1u];
+                        if ((prev->reserved & 0xffu) != IKET_RANGE_PUSH_POP)
+                            continue;
+                        if (prev->pos == IKET_POS_END) {
+                            depth += 1u;
+                        } else if (prev->pos == IKET_POS_START) {
+                            if (depth == 0u) {
+                                if (prev->payload_type == IKET_PAYLOAD_NONE) {
+                                    const iket_u64 start_clk = prev->payload;
+                                    chosen_payload = end_clk >= start_clk ? (end_clk - start_clk) : 0ull;
+                                } else if (prev->payload_type != IKET_PAYLOAD_I64 &&
+                                           prev->payload_type != IKET_PAYLOAD_FP64 &&
+                                           prev->payload_type != IKET_PAYLOAD_POINTER) {
+                                    const iket_u32 start_clk32 = (iket_u32)(prev->payload >> 32);
+                                    const iket_u32 end_clk32 = (iket_u32)end_clk;
+                                    chosen_payload = end_clk32 >= start_clk32 ? (iket_u64)(end_clk32 - start_clk32) : 0ull;
+                                }
+                                break;
+                            }
+                            depth -= 1u;
+                        }
+                    }
+                }
                 iket_raw_event* ev = events_base + (iket_u64)seg_idx * max_ts + slot;
                 const iket_u32 sealed = IKET_EVENT_SEAL_MASK | (iket_u32)range_type;
 #if defined(CUDAHOSTEMU)
@@ -626,38 +680,44 @@ IKET_DEV void iket_mark_bf16(void* prof, iket_u16 id, iket_u16 bf16_bits) {
 // iket_range_push pushes a LIFO range onto the warp event log without any
 // fixed-depth device stack limit.
 IKET_DEV void iket_range_push(void* prof, iket_u16 id) {
-    iket_emit_raw(prof, id, IKET_POS_START, IKET_RANGE_PUSH_POP, IKET_PAYLOAD_NONE, 0ull);
+    iket_emit_raw(prof, id, IKET_POS_START, IKET_RANGE_PUSH_POP, IKET_PAYLOAD_NONE, iket_clock64());
 }
 
 template <typename T>
 IKET_DEV void iket_range_push(void* prof, iket_u16 id, T payload) {
     iket_encoded_payload p = iket_encode_payload(payload);
-    iket_emit_raw(prof, id, IKET_POS_START, IKET_RANGE_PUSH_POP, p.type, p.bits);
+    iket_u64 bits = p.bits;
+    if (p.type != IKET_PAYLOAD_I64 && p.type != IKET_PAYLOAD_FP64 && p.type != IKET_PAYLOAD_POINTER) {
+        bits = (bits & 0xffffffffull) | ((iket_u64)(iket_u32)iket_clock64() << 32);
+    }
+    iket_emit_raw(prof, id, IKET_POS_START, IKET_RANGE_PUSH_POP, p.type, bits);
 }
 
-// iket_range_pop pops the innermost open LIFO range using reserved event id 31.
+// iket_range_pop pops the innermost open LIFO range using reserved event id 31,
+// recording delta_cycles = end_clock64 - start_clock64 with IKET_PAYLOAD_CYCLES.
 IKET_DEV void iket_range_pop(void* prof) {
-    iket_emit_raw(prof, IKET_EVENT_POP, IKET_POS_END, IKET_RANGE_PUSH_POP, IKET_PAYLOAD_NONE, 0ull);
+    iket_emit_raw(prof, IKET_EVENT_POP, IKET_POS_END, IKET_RANGE_PUSH_POP, IKET_PAYLOAD_CYCLES, iket_clock64());
 }
 
 // iket_sentinel_token returns an inactive token whose iket_range_end is a no-op.
 IKET_DEV iket_range_token iket_sentinel_token(iket_u16 id) {
-    iket_range_token tok = {id, 0u, IKET_PAYLOAD_NONE};
+    iket_range_token tok = {id, 0u, IKET_PAYLOAD_NONE, 0ull};
     return tok;
 }
 
 // iket_range_start begins a token-paired range with no payload.
 IKET_DEV iket_range_token iket_range_start(void* prof, iket_u16 id) {
 #if defined(CUDAPROFILE_DISABLE)
-    iket_range_token tok = {id, 0u, IKET_PAYLOAD_NONE};
+    iket_range_token tok = {id, 0u, IKET_PAYLOAD_NONE, 0ull};
     return tok;
 #else
     if (prof == nullptr) {
-        iket_range_token tok = {id, 0u, IKET_PAYLOAD_NONE};
+        iket_range_token tok = {id, 0u, IKET_PAYLOAD_NONE, 0ull};
         return tok;
     }
-    iket_emit_raw(prof, id, IKET_POS_START, IKET_RANGE_START_END, IKET_PAYLOAD_NONE, 0ull);
-    iket_range_token tok = {id, 1u, IKET_PAYLOAD_NONE};
+    const iket_u64 c0 = iket_clock64();
+    iket_emit_raw(prof, id, IKET_POS_START, IKET_RANGE_START_END, IKET_PAYLOAD_NONE, c0);
+    iket_range_token tok = {id, 1u, IKET_PAYLOAD_NONE, c0};
     return tok;
 #endif
 }
@@ -666,26 +726,31 @@ IKET_DEV iket_range_token iket_range_start(void* prof, iket_u16 id) {
 template <typename T>
 IKET_DEV iket_range_token iket_range_start(void* prof, iket_u16 id, T payload) {
 #if defined(CUDAPROFILE_DISABLE)
-    iket_range_token tok = {id, 0u, IKET_PAYLOAD_NONE};
+    iket_range_token tok = {id, 0u, IKET_PAYLOAD_NONE, 0ull};
     return tok;
 #else
     if (prof == nullptr) {
-        iket_range_token tok = {id, 0u, IKET_PAYLOAD_NONE};
+        iket_range_token tok = {id, 0u, IKET_PAYLOAD_NONE, 0ull};
         return tok;
     }
+    const iket_u64 c0 = iket_clock64();
     iket_encoded_payload p = iket_encode_payload(payload);
     iket_emit_raw(prof, id, IKET_POS_START, IKET_RANGE_START_END, p.type, p.bits);
-    iket_range_token tok = {id, 1u, p.type};
+    iket_range_token tok = {id, 1u, p.type, c0};
     return tok;
 #endif
 }
 
 // iket_range_end closes a token-paired range; if tok is a sentinel token, it is a no-op.
+// When no explicit end payload is supplied, it records delta_cycles = end_clock64 - start_clock64
+// with IKET_PAYLOAD_CYCLES.
 IKET_DEV void iket_range_end(void* prof, iket_range_token tok) {
 #if !defined(CUDAPROFILE_DISABLE)
     if (prof == nullptr || tok.active == 0u)
         return;
-    iket_emit_raw(prof, tok.id, IKET_POS_END, IKET_RANGE_START_END, IKET_PAYLOAD_NONE, 0ull);
+    const iket_u64 c1 = iket_clock64();
+    const iket_u64 delta = c1 >= tok.start_clock ? (c1 - tok.start_clock) : 0ull;
+    iket_emit_raw(prof, tok.id, IKET_POS_END, IKET_RANGE_START_END, IKET_PAYLOAD_CYCLES, delta);
 #endif
 }
 

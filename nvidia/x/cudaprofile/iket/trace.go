@@ -159,6 +159,7 @@ type Range struct {
 	RangeType      RangeType       `json:"rangeType"`
 	StartTs        uint64          `json:"startTs"`
 	EndTs          uint64          `json:"endTs"`
+	Cycles         uint64          `json:"cycles,omitempty"`
 	InternalEvents []InternalEvent `json:"internalEvents"`
 	WarpLocIdxs    []int           `json:"warpLocIdxs"`
 	PayloadType    PayloadType     `json:"payloadType,omitempty"`

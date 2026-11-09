@@ -39,6 +39,7 @@ typedef unsigned char      iket_u8;
 #define IKET_RANGE_PUSH_POP   2u
 #define IKET_PAYLOAD_NONE     0u
 #define IKET_PAYLOAD_I64      7u
+#define IKET_PAYLOAD_CYCLES   8u
 #define IKET_FLAG_SUBSTAGES   (1u << 0)
 #define IKET_FLAG_RING_WRAP   (1u << 1)
 
@@ -122,6 +123,12 @@ __device__ __forceinline__ iket_u64 iket_now() {
     iket_u64 t;
     asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t));
     return t;
+}
+
+__device__ __forceinline__ iket_u64 iket_clock64() {
+    iket_u64 c;
+    asm volatile("mov.u64 %0, %%clock64;" : "=l"(c));
+    return c;
 }
 
 __device__ __forceinline__ iket_u32 iket_smid() {
@@ -211,8 +218,8 @@ __device__ __forceinline__ void iket_emit_raw(
     iket_u8 pos,
     iket_u8 range_type,
     iket_u8 payload_type,
-    iket_u64 payload,
-    iket_u64 ts
+    iket_u64 ts,
+    iket_u64 payload_bits
 ) {
     iket_buffer_header* h = (iket_buffer_header*)prof;
     iket_u32 warp_id = 0u, seg_idx = 0u;
@@ -231,13 +238,34 @@ __device__ __forceinline__ void iket_emit_raw(
     const iket_u32 num_segs = iket_ldg_u32(&h->num_segments);
     iket_warp_segment* segs = (iket_warp_segment*)(h + 1);
     iket_raw_event* events_base = (iket_raw_event*)(segs + num_segs);
+    iket_u64 chosen_payload = payload_bits;
+    if (pos == IKET_POS_END && range_type == IKET_RANGE_PUSH_POP && payload_type == IKET_PAYLOAD_CYCLES) {
+        const iket_u64 end_clk = chosen_payload;
+        chosen_payload = 0ull;
+        iket_raw_event* warp_evs = events_base + (iket_u64)seg_idx * max_ts;
+        iket_u32 depth = 0u;
+        for (iket_u32 idx = slot; idx > 0u; --idx) {
+            iket_raw_event* prev = &warp_evs[idx - 1u];
+            if (prev->pos == IKET_POS_END) {
+                depth += 1u;
+            } else if (prev->pos == IKET_POS_START) {
+                if (depth == 0u) {
+                    const iket_u64 start_clk = prev->payload;
+                    chosen_payload = end_clk >= start_clk ? (end_clk - start_clk) : 0ull;
+                    prev->payload = iket_gridid();
+                    break;
+                }
+                depth -= 1u;
+            }
+        }
+    }
     iket_raw_event* ev = events_base + (iket_u64)seg_idx * max_ts + slot;
     const iket_u32 sealed = IKET_EVENT_SEAL_MASK | (iket_u32)range_type;
     const iket_u32 meta_lo = (iket_u32)event_id | ((iket_u32)pos << 16) | ((iket_u32)payload_type << 24);
     const iket_u64 word1 = (iket_u64)meta_lo | ((iket_u64)sealed << 32);
     ev->ts = ts;
     *((iket_u64*)ev + 1) = word1;
-    ev->payload = payload;
+    ev->payload = chosen_payload;
 }
 
 __device__ __forceinline__ void serve_iket_begin(iket_u16 id) {
@@ -249,6 +277,7 @@ __device__ __forceinline__ void serve_iket_begin(iket_u16 id) {
     const int first_lane = __ffs((int)mask) - 1;
     if (lane == (iket_u32)first_lane) {
         const iket_u64 ts = iket_now();
+        const iket_u64 clk = iket_clock64();
         const iket_u64 gid = iket_gridid();
         iket_buffer_header* h = (iket_buffer_header*)p;
         iket_u32 warp_id = 0u, seg_idx = 0u;
@@ -259,7 +288,7 @@ __device__ __forceinline__ void serve_iket_begin(iket_u16 id) {
             if (seg->warp_start_ts == 0ull || ts < seg->warp_start_ts) {
                 seg->warp_start_ts = ts;
             }
-            iket_emit_raw(p, id, IKET_POS_START, IKET_RANGE_PUSH_POP, IKET_PAYLOAD_I64, gid, ts);
+            iket_emit_raw(p, id, IKET_POS_START, IKET_RANGE_PUSH_POP, IKET_PAYLOAD_I64, ts, clk);
         }
     }
 }
@@ -272,8 +301,9 @@ __device__ __forceinline__ void serve_iket_end() {
     const iket_u32 lane = t & 31u;
     const int first_lane = __ffs((int)mask) - 1;
     if (lane == (iket_u32)first_lane) {
+        const iket_u64 clk = iket_clock64();
         const iket_u64 ts = iket_now();
-        iket_emit_raw(p, IKET_EVENT_POP, IKET_POS_END, IKET_RANGE_PUSH_POP, IKET_PAYLOAD_NONE, 0ull, ts);
+        iket_emit_raw(p, IKET_EVENT_POP, IKET_POS_END, IKET_RANGE_PUSH_POP, IKET_PAYLOAD_CYCLES, ts, clk);
         iket_buffer_header* h = (iket_buffer_header*)p;
         iket_u32 warp_id = 0u, seg_idx = 0u;
         iket_warp_segment* seg = iket_locate_segment(h, &warp_id, &seg_idx);

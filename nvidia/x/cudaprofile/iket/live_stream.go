@@ -428,6 +428,10 @@ func (lc *LiveConsumer) Poll(b []byte) (ranges []Range, markers []Marker, lifeti
 				}
 
 			case EventPosEnd:
+				var cycles uint64
+				if rawPType == PayloadCycles {
+					cycles = payloadBits
+				}
 				if eventID == EventPop || rangeType == RangePushPop {
 					if len(ws.pushStack) == 0 {
 						return ranges, markers, lifetimes, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d: unbalanced range_pop with empty stack",
@@ -448,6 +452,7 @@ func (lc *LiveConsumer) Poll(b []byte) (ranges []Range, markers []Marker, lifeti
 						RangeType:      RangePushPop,
 						StartTs:        or.startTs,
 						EndTs:          ts,
+						Cycles:         cycles,
 						InternalEvents: or.internalEvents,
 						WarpLocIdxs:    []int{locIdx},
 						LocIdx:         locIdx,
@@ -470,7 +475,7 @@ func (lc *LiveConsumer) Poll(b []byte) (ranges []Range, markers []Marker, lifeti
 						ws.startEndOpen[eventID] = q[1:]
 					}
 					or.closed = true
-					if or.payloadType != pType {
+					if rawPType != PayloadCycles && or.payloadType != pType {
 						return ranges, markers, lifetimes, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d: range_end for event id %d has payloadType %d, want %d from range_start",
 							s, loc.CTAID, warpID, i, eventID, pType, or.payloadType)
 					}
@@ -486,6 +491,7 @@ func (lc *LiveConsumer) Poll(b []byte) (ranges []Range, markers []Marker, lifeti
 						RangeType:      RangeStartEnd,
 						StartTs:        or.startTs,
 						EndTs:          ts,
+						Cycles:         cycles,
 						InternalEvents: or.internalEvents,
 						WarpLocIdxs:    []int{locIdx},
 						LocIdx:         locIdx,
