@@ -41,13 +41,54 @@
 // [StageSpans], [TraceToOTLPSpans], [AppendOTLPSpans], and [SummarizeOTLPStages]
 // convert calibrated stage intervals into OpenTelemetry child spans through
 // [github.com/tmc/lib/nvidia/x/cudaotlp] (rejecting inverted ranges with
-// [ErrInvertedStageSpan]), and [ABBASpanBlock], [OverheadSummary], [OverheadReport],
-// [ComputeABBAOverhead], [MeasureInstrumentationOverhead], and
-// [MeasureIKETInstrumentationOverhead] analyze ABBA-ordered traced vs.
-// untraced device %globaltimer makespans with a two-sided binomial sign test
-// and an untraced-vs-untraced A/A noise-floor control.
+// [ErrInvertedStageSpan] and resolving per-device %globaltimer tick resolution
+// via [Trace.ResolveTimerResolutionNs] and [MeasureTraceTimerResolution]),
+// [ABBASpanBlock], [OverheadSummary], [OverheadReport], [ComputeABBAOverhead],
+// [MeasureInstrumentationOverhead], and [MeasureIKETInstrumentationOverhead]
+// analyze ABBA-ordered traced vs. untraced device %globaltimer makespans with
+// a two-sided binomial sign test and an untraced-vs-untraced A/A noise-floor
+// control, and [ValidationReport], [DeviceTimerResolution],
+// [SummarizeDeviceTimerResolution], [KnownDurationControl],
+// [BuildKnownDurationControl], [PopulateAndValidateKnownDurations],
+// [CrossSMReport], [SummarizeCrossSMSpread], [OverheadWithAAComparison],
+// [CompareOverheadWithAA], [NegativeControlReport], and
+// [RunConstantTimestampNegativeControl] validate IKET timestamps against
+// independent CUDA stream event and CUPTI kernel activity clocks, cross-SM
+// release skew, ABBA overhead vs. A/A noise floor, and constant-timestamp
+// negative controls.
 //
 // Native qualification (CUDAPROFILE_NATIVE_TEST=1 under gpu-lock) verified:
+//
+//   - TestNativeIKETInstrumentValidation on NVIDIA GB10 (host dgx, sm_121a,
+//     48 SMs, driver 580.173.02, CUDA 13.0 / nvcc V13.4, 2026-11-08): measured
+//     %globaltimer tick resolution 32 ns (4,096 samples, min/GCD delta 32 ns);
+//     verified 4 known-duration %clock64 spin controls (2 µs, 50 µs, 500 µs,
+//     2 ms) against launch-overhead-adjusted CUDA events (|iket - adj_event|
+//     255 ns / 8.05% at 2 µs, 448 ns / 0.88% at 50 µs, 5,152 ns / 1.02% at
+//     500 µs, 6,145 ns / 0.31% at 2 ms) and CUPTI kernel activity (|iket -
+//     adj_cupti| <= 34 ns / <= 0.94% across all 4 durations); measured 48-SM
+//     1,000-release cross-SM %globaltimer consistency upper bound (including
+//     global-flag propagation skew) p50=288 ns, p99=320 ns, max=352 ns;
+//     measured N=20 ABBA pairs of off_vs_coarse (+8,256.0 ns / +173.74%,
+//     p=1.907e-06) and off_vs_substage (+22,728.0 ns / +478.79%, p=1.907e-06)
+//     against an A/A noise floor of 0.0 ns (0.00%, p=0.4240); and confirmed
+//     constant-timestamp negative control rejection.
+//
+//   - TestNativeIKETInstrumentValidation on NVIDIA L4 (host
+//     lib-nccl-2xl4-20261106 GPU 1, sm_89, 58 SMs, driver 580.178.04,
+//     CUDA 12.9, 2026-11-08): measured %globaltimer tick resolution 1,024 ns
+//     (4,096 samples, min/GCD delta 1,024 ns); verified 4 known-duration
+//     %clock64 spin controls (2 µs, 50 µs, 500 µs, 2 ms) against
+//     launch-overhead-adjusted CUDA events (|iket - adj_event| 575 ns at 2 µs,
+//     576 ns / 1.14% at 50 µs, 31 ns / 0.01% at 500 µs, 160 ns / 0.01% at 2 ms)
+//     and CUPTI kernel activity (|iket - adj_cupti| <= 479 ns across all 4
+//     durations; differential CUPTI error <= 31 ns); measured 58-SM
+//     1,000-release cross-SM %globaltimer consistency upper bound (including
+//     global-flag propagation skew) p50=320 ns, p99=352 ns, max=384 ns;
+//     measured N=20 ABBA pairs of off_vs_coarse (+9,792.0 ns / +149.63%,
+//     p=1.907e-06) and off_vs_substage (+25,632.0 ns / +391.69%, p=1.907e-06)
+//     against an A/A noise floor of 0.0 ns (0.00%, p=0.5078); and confirmed
+//     constant-timestamp negative control rejection.
 //
 //   - TestNativeIKETInstrumentationOverhead on NVIDIA GB10 (host dgx, sm_121a,
 //     48 SMs, driver 580.173.02, CUDA 13.4 / nvcc V13.4.59, 2026-11-07): over
@@ -61,6 +102,7 @@
 //     concurrent warps; 32/32 blocks traced slower, two-sided sign test
 //     p=4.657e-10), against an N=32 untraced-vs-untraced A/A control noise
 //     floor of -176.0 ns (-0.34%, two-sided sign test p=0.8601).
+//
 //   - TestNativeIKETInstrumentationOverhead on NVIDIA L4 (host
 //     lib-nccl-2xl4-20261106 GPU 1, sm_89, 58 SMs, driver 580.178.04,
 //     CUDA 13.2 / nvcc 12.9, 2026-11-07): over the same N=32 ABBA-ordered
@@ -71,6 +113,7 @@
 //     slower, two-sided sign test p=4.657e-10), against an N=32
 //     untraced-vs-untraced A/A control noise floor of 0.0 ns (0.00%,
 //     two-sided sign test p=1.0).
+//
 //   - TestNativeIKETEndToEndMegakernel in package
 //     [github.com/tmc/lib/nvidia/x/egraph/qualify] (measured 2026-11-07 over
 //     N=32 ABBA-ordered pairs of an L1-instrumented 3-stage persistent

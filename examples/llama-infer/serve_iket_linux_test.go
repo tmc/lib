@@ -940,11 +940,23 @@ func TestServeIKETOverheadABBA(t *testing.T) {
 	}
 	defer stepDisabled.mod.Close()
 
-	stepEnabled, err := cloneServeStepWithCompileMode(baseStep, false, true)
+	stepCoarse, err := cloneServeStepWithCompileMode(baseStep, false, false)
 	if err != nil {
-		t.Fatalf("cloneServeStepWithCompileMode(enabled): %v", err)
+		t.Fatalf("cloneServeStepWithCompileMode(coarse): %v", err)
 	}
-	defer stepEnabled.mod.Close()
+	defer stepCoarse.mod.Close()
+	if err := stepCoarse.enableIKETWithOptions(defaultServeIKETConfig(), false); err != nil {
+		t.Fatalf("enableIKETWithOptions(coarse): %v", err)
+	}
+
+	stepSubStages, err := cloneServeStepWithCompileMode(baseStep, false, false)
+	if err != nil {
+		t.Fatalf("cloneServeStepWithCompileMode(sub_stages): %v", err)
+	}
+	defer stepSubStages.mod.Close()
+	if err := stepSubStages.enableIKETSubStages(defaultServeIKETDeepConfig()); err != nil {
+		t.Fatalf("enableIKETSubStages: %v", err)
+	}
 
 	tsBracket, err := newServeTimestampBracket(dev, baseStep.arena)
 	if err != nil {
@@ -1038,23 +1050,27 @@ func TestServeIKETOverheadABBA(t *testing.T) {
 			if _, err := measureOpsSpan(stepDisabled, sh, wl.customOnly); err != nil {
 				t.Fatalf("%s warmup disabled: %v", wl.name, err)
 			}
-			if _, err := measureOpsSpan(stepEnabled, sh, wl.customOnly); err != nil {
-				t.Fatalf("%s warmup enabled: %v", wl.name, err)
+			if _, err := measureOpsSpan(stepCoarse, sh, wl.customOnly); err != nil {
+				t.Fatalf("%s warmup coarse: %v", wl.name, err)
+			}
+			if _, err := measureOpsSpan(stepSubStages, sh, wl.customOnly); err != nil {
+				t.Fatalf("%s warmup sub_stages: %v", wl.name, err)
 			}
 		}
 
-		abba := make([]iket.ABBASpanBlock, pairs)
+		abbaCoarse := make([]iket.ABBASpanBlock, pairs)
+		abbaSub := make([]iket.ABBASpanBlock, pairs)
 		aa := make([]iket.ABBASpanBlock, pairs)
 		for i := range pairs {
 			a1, err := measureOpsSpan(stepDisabled, sh, wl.customOnly)
 			if err != nil {
 				t.Fatal(err)
 			}
-			b1, err := measureOpsSpan(stepEnabled, sh, wl.customOnly)
+			b1, err := measureOpsSpan(stepCoarse, sh, wl.customOnly)
 			if err != nil {
 				t.Fatal(err)
 			}
-			b2, err := measureOpsSpan(stepEnabled, sh, wl.customOnly)
+			b2, err := measureOpsSpan(stepCoarse, sh, wl.customOnly)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1062,7 +1078,25 @@ func TestServeIKETOverheadABBA(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			abba[i] = iket.ABBASpanBlock{Untraced1: a1, Traced1: b1, Traced2: b2, Untraced2: a2}
+			abbaCoarse[i] = iket.ABBASpanBlock{Untraced1: a1, Traced1: b1, Traced2: b2, Untraced2: a2}
+
+			sa1, err := measureOpsSpan(stepDisabled, sh, wl.customOnly)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sb1, err := measureOpsSpan(stepSubStages, sh, wl.customOnly)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sb2, err := measureOpsSpan(stepSubStages, sh, wl.customOnly)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sa2, err := measureOpsSpan(stepDisabled, sh, wl.customOnly)
+			if err != nil {
+				t.Fatal(err)
+			}
+			abbaSub[i] = iket.ABBASpanBlock{Untraced1: sa1, Traced1: sb1, Traced2: sb2, Untraced2: sa2}
 
 			c1, err := measureOpsSpan(stepDisabled, sh, wl.customOnly)
 			if err != nil {
@@ -1083,24 +1117,35 @@ func TestServeIKETOverheadABBA(t *testing.T) {
 			aa[i] = iket.ABBASpanBlock{Untraced1: c1, Traced1: c2, Traced2: c3, Untraced2: c4}
 		}
 
-		rep, err := iket.MeasureIKETInstrumentationOverhead(abba, aa)
-		if err != nil {
-			t.Fatalf("%s MeasureIKETInstrumentationOverhead: %v", wl.name, err)
+		for _, tc := range []struct {
+			mode   string
+			blocks []iket.ABBASpanBlock
+		}{
+			{mode: "off_vs_coarse", blocks: abbaCoarse},
+			{mode: "off_vs_substage", blocks: abbaSub},
+		} {
+			comp, err := iket.CompareOverheadWithAA(tc.mode, tc.blocks, aa, 0)
+			if err != nil {
+				t.Fatalf("%s CompareOverheadWithAA(%s): %v", wl.name, tc.mode, err)
+			}
+			t.Logf("ABBA_OVERHEAD workload=%s mode=%s pairs=%d median_untraced_ns=%.1f median_traced_ns=%.1f delta_ns=%+.1f overhead_pct=%+.3f%% slower=%d faster=%d sign_p=%.4g aa_noise_delta_ns=%+.1f aa_noise_pct=%+.3f%% aa_sign_p=%.4g exceeds_aa=%v conclusion=%q",
+				wl.name,
+				comp.Mode,
+				comp.Pairs,
+				comp.ABBA.MedianUntracedNs,
+				comp.ABBA.MedianTracedNs,
+				comp.ABBA.MedianDeltaNs,
+				comp.ABBA.OverheadPct,
+				comp.ABBA.TracedSlower,
+				comp.ABBA.TracedFaster,
+				comp.ABBA.SignPValue,
+				comp.AAControl.MedianDeltaNs,
+				comp.AAControl.OverheadPct,
+				comp.AAControl.SignPValue,
+				comp.ExceedsAANoiseFloor,
+				comp.Conclusion,
+			)
 		}
-		t.Logf("ABBA_OVERHEAD workload=%s pairs=%d median_untraced_ns=%.1f median_traced_ns=%.1f delta_ns=%+.1f overhead_pct=%+.3f%% slower=%d faster=%d sign_p=%.4f aa_noise_delta_ns=%+.1f aa_noise_pct=%+.3f%% aa_sign_p=%.4f",
-			wl.name,
-			rep.Pairs,
-			rep.MedianUntracedNs,
-			rep.MedianTracedNs,
-			rep.MedianDeltaNs,
-			rep.OverheadPct,
-			rep.TracedSlower,
-			rep.TracedFaster,
-			rep.SignPValue,
-			rep.NoiseFloorDeltaNs,
-			rep.NoiseFloorPct,
-			rep.ControlSignPValue,
-		)
 	}
 
 	postStamp := sampleGPUContention()

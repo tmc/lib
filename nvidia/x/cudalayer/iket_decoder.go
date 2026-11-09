@@ -783,7 +783,9 @@ func launchDecoderLayerWithPayloadExpr(ctx context.Context, dev *cuda.Device, cf
 			}
 		}
 	}
-	it.TimerResolutionNs = iket.DefaultGlobalTimerToleranceNs
+	if it.ResolveTimerResolutionNs() == 0 {
+		it.TimerResolutionNs = iket.DefaultGlobalTimerToleranceNs
+	}
 
 	return it, out, nil
 }

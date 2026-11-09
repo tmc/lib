@@ -82,6 +82,7 @@ func VerifyGlobalTimerSchedule(sass string) (GlobalTimerScheduleReport, error) {
 		havePendingSync    bool
 		lastSysMembar      sassInst
 		pendingSealStore   bool
+		sealedSinceTimer   bool
 	)
 
 	for i, rawLine := range strings.Split(sass, "\n") {
@@ -125,6 +126,7 @@ func VerifyGlobalTimerSchedule(sass string) (GlobalTimerScheduleReport, error) {
 			havePrevSample = true
 			barriersSinceTimer = 0
 			havePendingSync = false
+			sealedSinceTimer = false
 			continue
 		}
 
@@ -151,9 +153,10 @@ func VerifyGlobalTimerSchedule(sass string) (GlobalTimerScheduleReport, error) {
 						BarrierInst: inst.text,
 						Reason:      "start_timer_sunk_below_barrier",
 					})
-				} else {
+				} else if !(sealedSinceTimer && isRegisterMaskWarpSync(inst)) {
 					pendingSyncBarrier = inst
 					havePendingSync = true
+					sealedSinceTimer = false
 				}
 			}
 
@@ -205,6 +208,7 @@ func VerifyGlobalTimerSchedule(sass string) (GlobalTimerScheduleReport, error) {
 
 		if pendingSealStore && isGlobalStore(inst) {
 			pendingSealStore = false
+			sealedSinceTimer = true
 		}
 	}
 
@@ -495,6 +499,36 @@ func isSyncBarrier(inst sassInst) bool {
 	return inst.mnemonic == "BAR" || inst.mnemonic == "WARPSYNC"
 }
 
+// isRegisterMaskWarpSync reports whether inst is a dynamic register-mask
+// WARPSYNC instruction (such as WARPSYNC R20 on sm_89 or WARPSYNC.COLLECTIVE
+// R25, (.L_x_198) on sm_121a) emitted by ptxas for __syncwarp(mask) active-lane
+// reconvergence after a single-leader ring-buffer write, as opposed to an
+// all-lanes stage barrier (WARPSYNC.ALL or WARPSYNC 0xffffffff).
+func isRegisterMaskWarpSync(inst sassInst) bool {
+	if inst.mnemonic != "WARPSYNC" || strings.Contains(inst.opcode, ".ALL") {
+		return false
+	}
+	firstOp := strings.TrimSpace(inst.operands)
+	if comma := strings.IndexByte(firstOp, ','); comma >= 0 {
+		firstOp = strings.TrimSpace(firstOp[:comma])
+	}
+	up := strings.ToUpper(firstOp)
+	if up == "RZ" || up == "URZ" {
+		return false
+	}
+	if strings.HasPrefix(up, "UR") {
+		return len(up) > 2 && up[2] >= '0' && up[2] <= '9'
+	}
+	if strings.HasPrefix(up, "R") {
+		return len(up) > 1 && up[1] >= '0' && up[1] <= '9'
+	}
+	return false
+}
+
+// isDepBarrier reports whether inst is a SASS DEPBAR instruction. Note that
+// DEPBAR is a per-warp scoreboard wait (waiting for asynchronous memory or math
+// pipe completion) rather than a cross-thread CTA barrier; counting it as a
+// barrier here makes the hoist check conservatively stricter.
 func isDepBarrier(inst sassInst) bool {
 	return inst.mnemonic == "DEPBAR"
 }

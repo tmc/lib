@@ -708,6 +708,35 @@ func TestVerifyInstrumentedDecoderLayerSASS(t *testing.T) {
 		t.Fatal("VerifyGlobalTimerSchedule(no SR_GLOBALTIMER reads) succeeded, want error")
 	}
 
+	// Mutation F: append ptxas sm_121a/sm_89 out-of-line post-seal __syncwarp(mask)
+	// slow-path stubs (WARPSYNC.COLLECTIVE R17 / R25 on sm_121a and WARPSYNC R20 on sm_89)
+	// after EXIT; valid post-seal reconvergence must pass, while hoisting the end timer
+	// above a pre-commit WARPSYNC.COLLECTIVE R17 must fail.
+	postSealWarpSyncSASS := fullSASS + `
+        /*ac80*/                   WARPSYNC.COLLECTIVE R17 ;
+        /*b460*/                   WARPSYNC.COLLECTIVE R25, (.L_x_198) ;
+        /*b480*/                   WARPSYNC R20 ;
+`
+	if _, err := cudalowering.VerifyGlobalTimerSchedule(postSealWarpSyncSASS); err != nil {
+		t.Fatalf("VerifyGlobalTimerSchedule(post-seal WARPSYNC.COLLECTIVE R17/R25) unexpected error: %v", err)
+	}
+	preCommitWarpSyncMutant := strings.Replace(
+		decoderStageRMSNormSASS,
+		"        /*0f20*/                   BAR.SYNC.DEFER_BLOCKING 0x0 ;\n        /*0f50*/                   CS2UR UR12, SR_GLOBALTIMERLO ;",
+		"        /*0f50*/                   CS2UR UR12, SR_GLOBALTIMERLO ;\n        /*0f20*/                   WARPSYNC.COLLECTIVE R17 ;",
+		1,
+	)
+	if preCommitWarpSyncMutant == decoderStageRMSNormSASS {
+		t.Fatal("failed to construct pre-commit WARPSYNC.COLLECTIVE R17 mutant")
+	}
+	if _, err := cudalowering.VerifyGlobalTimerSchedule(preCommitWarpSyncMutant); err == nil {
+		t.Fatal("VerifyGlobalTimerSchedule(timer hoisted above pre-commit WARPSYNC.COLLECTIVE R17) succeeded, want hoist violation error")
+	}
+	postSealAllLanesWarpSyncMutant := fullSASS + "\n        /*b500*/                   WARPSYNC 0xffffffff ;\n"
+	if _, err := cudalowering.VerifyGlobalTimerSchedule(postSealAllLanesWarpSyncMutant); err == nil {
+		t.Fatal("VerifyGlobalTimerSchedule(trailing all-lanes WARPSYNC 0xffffffff without timer) succeeded, want hoist violation error")
+	}
+
 	// 4. Live toolchain verification: when nvcc and nvdisasm are in PATH, compile
 	// the actual cudalayer.InstrumentDecoderKernelSource CUDA C++ source with
 	// cudaprofile.cuh to a cubin and disassemble with nvdisasm -c.

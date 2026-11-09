@@ -2873,7 +2873,9 @@ func (g *LlamaDecodeMegakernelGPU) runStep(
 		if err != nil {
 			return nil, VerifyStepResult{}, nil, fmt.Errorf("cudalayer: decode IKET: %w", err)
 		}
-		it.TimerResolutionNs = iket.DefaultGlobalTimerToleranceNs
+		if it.ResolveTimerResolutionNs() == 0 {
+			it.TimerResolutionNs = iket.DefaultGlobalTimerToleranceNs
+		}
 	}
 
 	var logits []float32

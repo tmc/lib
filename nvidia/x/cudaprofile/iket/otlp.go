@@ -46,10 +46,7 @@ func StageSpans(tr *Trace, cal *ClockCalibration, tickResolutionNs uint64) ([]St
 	}
 	tickRes := tickResolutionNs
 	if tickRes == 0 {
-		tickRes = tr.TimerResolutionNs
-	}
-	if tickRes == 0 && tr.XLib != nil {
-		tickRes = tr.XLib.TimerResolutionNs
+		tickRes = tr.ResolveTimerResolutionNs()
 	}
 	if tickRes == 0 {
 		tickRes = cudaotlp.DefaultGlobaltimerResolutionNs
@@ -148,6 +145,7 @@ func TraceToOTLPSpans(traceID, parentKernelSpanID string, tr *Trace, cal *ClockC
 	if err := validateTraceForOTLP(tr); err != nil {
 		return nil, nil, err
 	}
+	tr.ResolveTimerResolutionNs()
 	var calArg any
 	if cal != nil {
 		calArg = *cal
@@ -162,6 +160,7 @@ func AppendOTLPSpans(spans []OTLPSpan, parentKernelSpanID string, tr *Trace, cal
 	if err := validateTraceForOTLP(tr); err != nil {
 		return nil, nil, err
 	}
+	tr.ResolveTimerResolutionNs()
 	var calArg any
 	if cal != nil {
 		calArg = *cal
@@ -176,5 +175,6 @@ func SummarizeOTLPStages(tr *Trace, opts *OTLPOptions) ([]OTLPStageSummary, erro
 	if err := validateTraceForOTLP(tr); err != nil {
 		return nil, err
 	}
+	tr.ResolveTimerResolutionNs()
 	return cudaotlp.SummarizeIKETStages(tr, opts)
 }

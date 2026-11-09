@@ -340,12 +340,17 @@ func (s *serveStep) drainIKETSlot(slot int, kernelName string) (*iket.Trace, err
 	if name == "" {
 		name = "llama_serve_step"
 	}
-	return iket.Decode(hostDrain, iket.LaunchInfo{
+	tr, err := iket.Decode(hostDrain, iket.LaunchInfo{
 		KernelName: name,
 		Grid:       s.iket.cfg.Grid,
 		Block:      s.iket.cfg.Block,
 		Names:      serveIKETStageNames(),
 	})
+	if err != nil {
+		return nil, err
+	}
+	tr.ResolveTimerResolutionNs()
+	return tr, nil
 }
 
 func (s *serveStep) drainIKETRing(kernelName string) ([]*iket.Trace, error) {
@@ -1107,9 +1112,11 @@ func (s *serveStep) stepHierarchyToOTLP(
 			layerCustomNs += opDurNs
 
 			singleTrace := &iket.Trace{
-				Meta:          tr.Meta,
-				StringTable:   tr.StringTable,
-				LocationTable: tr.LocationTable,
+				Meta:              tr.Meta,
+				StringTable:       tr.StringTable,
+				LocationTable:     tr.LocationTable,
+				XLib:              tr.XLib,
+				TimerResolutionNs: tr.TimerResolutionNs,
 				Launches: []iket.Launch{
 					{
 						KernelName: op.kernelName,
@@ -1129,8 +1136,9 @@ func (s *serveStep) stepHierarchyToOTLP(
 				singleTrace,
 				cal,
 				&iket.OTLPOptions{
-					Engine:      "llama-infer",
-					Concurrency: 1,
+					TickResolutionNs: tr.TimerResolutionNs,
+					Engine:           "llama-infer",
+					Concurrency:      1,
 				},
 			)
 			if err != nil {
