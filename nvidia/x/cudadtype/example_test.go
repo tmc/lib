@@ -58,11 +58,12 @@ func ExampleE4M3frombits() {
 }
 
 func ExampleDType_Round() {
-	for _, d := range []cudadtype.DType{cudadtype.BF16, cudadtype.F16, cudadtype.E4M3} {
+	for _, d := range []cudadtype.DType{cudadtype.BF16, cudadtype.F16, cudadtype.E4M3, cudadtype.E2M1} {
 		fmt.Println(d, d.Round(0.3), d.Round(5))
 	}
 	// Output:
 	// bf16 0.30078125 5
 	// f16 0.30004883 5
 	// e4m3 0.3125 5
+	// e2m1 0.5 4
 }

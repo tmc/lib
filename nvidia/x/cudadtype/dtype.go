@@ -86,8 +86,11 @@ func (d DType) CType() string {
 }
 
 // Round returns f rounded to d, as the matching CUDA conversion does:
-// cvt.rn.bf16.f32 for BF16, cvt.rn.f16.f32 for F16, and
-// cvt.rn.satfinite.e4m3x2.f32 for E4M3. Other types return f unchanged.
+// cvt.rn.bf16.f32 for BF16, cvt.rn.f16.f32 for F16,
+// cvt.rn.satfinite.e4m3x2.f32 for E4M3, and cvt.rn.satfinite.e2m1x2.f32
+// for E2M1, except that E2M1 returns NaN unchanged. E2M1 rounding ignores
+// block scales: callers divide by the scale first. Other types return f
+// unchanged.
 func (d DType) Round(f float32) float32 {
 	switch d {
 	case BF16:
@@ -96,6 +99,8 @@ func (d DType) Round(f float32) float32 {
 		return F16frombits(F16bits(f))
 	case E4M3:
 		return E4M3frombits(E4M3bits(f))
+	case E2M1:
+		return roundE2M1(f)
 	}
 	return f
 }

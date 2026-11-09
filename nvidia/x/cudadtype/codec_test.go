@@ -145,6 +145,55 @@ func TestDecodeNaNPayload(t *testing.T) {
 	}
 }
 
+// e2m1Nearest is a brute-force oracle for E2M1 rounding: the grid value
+// nearest |f|, ties to the even code, saturating at 6.
+func e2m1Nearest(f float32) float32 {
+	grid := [8]float64{0, 0.5, 1, 1.5, 2, 3, 4, 6}
+	a := math.Abs(float64(f))
+	best := 0
+	for i := 1; i < len(grid); i++ {
+		d, bd := math.Abs(a-grid[i]), math.Abs(a-grid[best])
+		if d < bd || d == bd && i%2 == 0 {
+			best = i
+		}
+	}
+	if a > 6 {
+		best = 7
+	}
+	return float32(math.Copysign(grid[best], float64(f)))
+}
+
+func TestRoundE2M1(t *testing.T) {
+	tests := []struct {
+		in, want float32
+	}{
+		{0.25, 0}, {0.26, 0.5}, {0.75, 1}, {1.25, 1}, {1.75, 2}, {2.5, 2},
+		{3.5, 4}, {5, 4}, {5.0001, 6}, {6, 6}, {7, 6}, {100, 6},
+		{float32(math.Inf(1)), 6}, {float32(math.Inf(-1)), -6},
+		{-0.3, -0.5}, {-2.9, -3},
+	}
+	for _, tt := range tests {
+		if got := E2M1.Round(tt.in); got != tt.want {
+			t.Errorf("E2M1.Round(%v) = %v, want %v", tt.in, got, tt.want)
+		}
+	}
+	if got := E2M1.Round(-0.1); got != 0 || !math.Signbit(float64(got)) {
+		t.Errorf("E2M1.Round(-0.1) = %v, want -0", got)
+	}
+	if got := E2M1.Round(float32(math.NaN())); got == got {
+		t.Errorf("E2M1.Round(NaN) = %v, want NaN", got)
+	}
+	for _, u := range codecInputs() {
+		f := math.Float32frombits(u)
+		if f != f {
+			continue
+		}
+		if got, want := E2M1.Round(f), e2m1Nearest(f); math.Float32bits(got) != math.Float32bits(want) {
+			t.Fatalf("E2M1.Round(%v) = %v, want %v", f, got, want)
+		}
+	}
+}
+
 // The old* functions are the codecs as tcgen05, nvl72, egraph/train and
 // egraph/hopper each carried them, kept to pin the exported ones bit for bit.
 

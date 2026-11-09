@@ -110,3 +110,22 @@ func E4M3frombits(b uint8) float32 {
 	}
 	return v
 }
+
+// roundE2M1 rounds f to the nearest float4_e2m1fn value, ties to even,
+// saturating to ±6. The grid is ±{0, 0.5, 1, 1.5, 2, 3, 4, 6}: steps of
+// 0.5 below 2, 1 below 4, and 2 above. E2M1 has no NaN, so NaN is
+// returned unchanged.
+func roundE2M1(f float32) float32 {
+	a := math.Abs(float64(f))
+	switch {
+	case a != a:
+		return f
+	case a < 2:
+		a = math.RoundToEven(a*2) / 2
+	case a < 4:
+		a = math.RoundToEven(a)
+	default:
+		a = min(2*math.RoundToEven(a/2), 6)
+	}
+	return float32(math.Copysign(a, float64(f)))
+}
