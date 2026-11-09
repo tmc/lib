@@ -94,11 +94,12 @@ func (h serveTuneHost) key(m, n, k int, fp8, accumulate, splitK bool) serveTuneC
 // autotuning accepts in a candidate.
 //
 // For fp8 it is zero: a candidate must reproduce the default bit for bit.
-// The fp8 defaults never split k, and on an L4 every unsplit candidate
-// matches the default exactly while every split-k one differs by up to
-// 4.4e-4. A split-k pick at one row count but not another makes a
-// sequence's tokens depend on the rows batched with it, because each fp8
-// layer requantizes its inputs and so amplifies the difference.
+// A split-k pick at one row count but not another makes a sequence's
+// tokens depend on the rows batched with it, because each fp8 layer
+// requantizes its inputs and so amplifies the difference. On an L4 every
+// unsplit fp8 candidate matches the default exactly while every split-k
+// one differs by up to 4.4e-4. fp8 plans exclude split-k algorithms when
+// they are built; this check is the second line of defense.
 //
 // The bfloat16 defaults already differ across row counts, so for bfloat16
 // the tolerance only rejects a wrong product: candidates there differ

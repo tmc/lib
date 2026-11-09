@@ -260,6 +260,11 @@ type servePlan struct {
 
 // newServePlan plans the multiply. Unless splitK is set, it excludes
 // algorithms that split the k dimension.
+//
+// An fp8 plan never splits k, whatever splitK says: the step's fp8
+// results must not depend on how many rows a step runs, and a split
+// reduction sums a row in a different order from the unsplit kernels
+// that serve other row counts (see serveTuneTolerance).
 func newServePlan(h cublaslt.Handle, m, n, k int, accumulate, splitK bool) (_ *servePlan, err error) {
 	return newServePlanDType(h, m, n, k, accumulate, splitK, false, 0)
 }
@@ -269,6 +274,7 @@ func newServePlanFP8(h cublaslt.Handle, m, n, k int, accumulate, splitK bool, sc
 }
 
 func newServePlanDType(h cublaslt.Handle, m, n, k int, accumulate, splitK, fp8 bool, scale driver.DevicePtr) (_ *servePlan, err error) {
+	splitK = splitK && !fp8
 	p := &servePlan{m: m, n: n, k: k, fp8: fp8, accumulate: accumulate, splitK: splitK}
 	defer func() {
 		if err != nil {
@@ -332,6 +338,14 @@ func newServePlanDType(h cublaslt.Handle, m, n, k int, accumulate, splitK, fp8 b
 		if r.State == cublaslt.Success && r.WorkspaceSize <= serveWorkspaceBytes && (!fp8 || r.WorkspaceSize != 0) {
 			p.candidates = append(p.candidates, r)
 		}
+	}
+	if !splitK {
+		// The mask asks the heuristic for unsplit algorithms; check
+		// that each one is.
+		p.candidates = slices.DeleteFunc(p.candidates, func(r cublaslt.MatmulHeuristicResult) bool {
+			c, err := cublasltx.AlgoConfigOf(&r.Algo)
+			return err != nil || c.SplitK > 1
+		})
 	}
 	if len(p.candidates) == 0 {
 		return nil, errors.New("no usable algorithm")
