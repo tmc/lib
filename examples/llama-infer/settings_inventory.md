@@ -75,6 +75,11 @@ With default settings (`serve.pre_capture_graphs = false`), `warmSettings` captu
 | `cli.bench_mode` | `server.BenchMode` | `-bench` | — | `bool` | `false` | `false\|true` | `restart_only` | `startup` | One-shot benchmark mode |
 | `cli.bench_count` | `server.BenchCount` | `-bench-count` | — | `int` | `10` | `1..10000` | `restart_only` | `startup` | Benchmark iteration count |
 | `cli.inferbench_spec` | `server.InferbenchSpec` | `-inferbench-spec` | — | `string` | `""` | `path` | `restart_only` | `startup` | Inferbench spec path |
+| `cli.replay_descriptors` | `server.ReplayDescriptors` | `-replay-descriptors` | — | `string` | `""` | `path` | `restart_only` | `startup` | Replays a step descriptor log and exits |
+| `serve.descriptors` | `server.ServeDescriptors` | `-serve-descriptors` | — | `bool` | `false` | `false\|true` | `restart_only` | `startup` | Drives each serve step through a step descriptor |
+| `serve.descriptor_log_path` | `server.ServeDescriptorLog` | `-serve-descriptor-log` | — | `string` | `""` | `path` | `restart_only` | `startup` | Rotating step descriptor log, with `-serve-descriptors` |
+| `serve.descriptor_log_max_bytes` | `server.ServeDescriptorLogMaxBytes` | `-serve-descriptor-log-max-bytes` | — | `int` | `268435456` | `>=1` | `restart_only` | `startup` | Descriptor log file size before rotation |
+| `serve.descriptor_log_keep` | `server.ServeDescriptorLogKeep` | `-serve-descriptor-log-keep` | — | `int` | `4` | `>=0` | `restart_only` | `startup` | Rotated descriptor log files kept |
 | `sys.home_dir` | `server.HomeDir` | — | `HOME` | `string` | `""` | `path` | `restart_only` | `startup` | Default checkpoint lookup root |
 | `compiler.fuse_egraph` | `compiler.FuseEGraph` | `-fuse-egraph` | — | `bool` | `false` | `false\|true` | `restart_only` | `startup` | E-graph fusion toggle |
 | `compiler.search_graphs` | `compiler.SearchGraphs` | `-search-graphs` | — | `int` | `100` | `0..10000` | `restart_only` | `startup` | E-graph search breadth |

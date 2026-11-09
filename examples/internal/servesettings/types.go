@@ -208,11 +208,24 @@ type Server struct {
 	BenchCount     int    `json:"bench_count"`
 	InferbenchSpec string `json:"inferbench_spec"`
 	HomeDir        string `json:"home_dir"`
+	// ReplayDescriptors and the ServeDescriptor fields are the step
+	// descriptor flags of llama-infer; see its serve_stepdesc.go.
+	ReplayDescriptors          string `json:"replay_descriptors"`
+	ServeDescriptors           bool   `json:"serve_descriptors"`
+	ServeDescriptorLog         string `json:"serve_descriptor_log"`
+	ServeDescriptorLogMaxBytes int    `json:"serve_descriptor_log_max_bytes"`
+	ServeDescriptorLogKeep     int    `json:"serve_descriptor_log_keep"`
 }
 
 func (s Server) Validate() error {
 	if s.BenchCount < 1 || s.BenchCount > 10000 {
 		return fmt.Errorf("cli.bench_count outside 1..10000")
+	}
+	if s.ServeDescriptorLogMaxBytes < 1 {
+		return fmt.Errorf("serve.descriptor_log_max_bytes below 1")
+	}
+	if s.ServeDescriptorLogKeep < 0 {
+		return fmt.Errorf("serve.descriptor_log_keep below 0")
 	}
 	return nil
 }
