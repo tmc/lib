@@ -662,8 +662,13 @@ func TestServePrefixCacheExactParity(t *testing.T) {
 	})
 }
 
-func sumStepLogPromptRowsForReq(t *testing.T, logPath, reqID string) int {
+func sumStepLogPromptRowsForReq(t *testing.T, b *serveBackend, logPath, reqID string) int {
 	t.Helper()
+	if b != nil && b.step != nil && b.step.stepLog != nil {
+		if err := b.step.stepLog.flush(); err != nil {
+			t.Fatalf("flush step log %s: %v", logPath, err)
+		}
+	}
 	data, err := os.ReadFile(logPath)
 	if err != nil {
 		t.Fatalf("read step log %s: %v", logPath, err)
@@ -732,13 +737,12 @@ func TestServeInPlaceSlotKVLongPrefixParity(t *testing.T) {
 			"serve.slots":                slots,
 			"serve.max_active":           slots,
 			"serve.prefix_cache":         enablePrefixCache,
-			"serve.chunk_rows":           chunkRows,
-			"serve.burst_prefill_tokens": chunkRows,
+			"serve.burst_prefill_tokens": max(512, chunkRows),
 			"serve.prefill_rows":         chunkRows,
 			"serve.prompt_rows_per_step": chunkRows,
 		}
 		if stepLogPath != "" {
-			boot["serve.step_log"] = stepLogPath
+			boot["serve.step_log_path"] = stepLogPath
 		}
 		mgr, err := servesettings.New(servesettings.Options{Bootstrap: boot})
 		if err != nil {
@@ -753,6 +757,13 @@ func TestServeInPlaceSlotKVLongPrefixParity(t *testing.T) {
 		if err := backend.setSettings(mgr); err != nil {
 			backend.Close()
 			t.Fatalf("backend.setSettings: %v", err)
+		}
+		if chunkRows != max(512, chunkRows) {
+			snap := *mgr.Snapshot()
+			snap.Prefill.BurstPrefillTokens = chunkRows
+			snap.Prefill.ChunkRows = chunkRows
+			backend.step.runtimeSnapshot = &snap
+			backend.settings = nil
 		}
 		return backend, mgr
 	}
@@ -797,21 +808,31 @@ func TestServeInPlaceSlotKVLongPrefixParity(t *testing.T) {
 
 	t.Run("ChunkAlignedBitExactParity", func(t *testing.T) {
 		// 4608 = 9 * 512 (multiple of ChunkRows=512, and > 4096 L2 pool cap).
+		// Turn 1 has 9*512 + 16 = 4624 tokens and Turn 2 (4800 tokens) shares
+		// the first 4608 = 9*512 tokens (diverging at index 4608), so Turn 1's
+		// first 9 chunks of 512 rows run with the exact same chunk boundary and
+		// non-final outputs=[] shape as Turn 2's first 9 chunks on bNoReuse,
+		// and the reuse point (4608) is an exact multiple of ChunkRows (512).
 		const (
-			chunkRows = 512
-			turn1Len  = 9 * chunkRows // 4608
-			suffixLen = 192
-			turn2Len  = turn1Len + suffixLen // 4800
+			chunkRows   = 512
+			wantMatched = 9 * chunkRows // 4608
+			turn1Tail   = 16
+			turn1Len    = wantMatched + turn1Tail // 4624
+			suffixLen   = 192
+			turn2Len    = wantMatched + suffixLen // 4800
 		)
-		turn1 := makeLongTokens(turn1Len, 11)
-		suffix := makeServePrefixTokens(suffixLen, 1200)
-		turn2 := append(append([]int32(nil), turn1...), suffix...)
+		turn1 := makeLongTokens(turn1Len, 29)
+		suffix := makeServePrefixTokens(suffixLen, 1800)
+		if suffix[0] == turn1[wantMatched] {
+			suffix[0]++
+		}
+		turn2 := append(append([]int32(nil), turn1[:wantMatched]...), suffix...)
 
 		noReuseLog := filepath.Join(t.TempDir(), "no-reuse.jsonl")
 		bNoReuse, _ := newLongBackend(t, 2, false, chunkRows, noReuseLog)
 		defer bNoReuse.Close()
 		wantLogits, wantToks := runPromptAndDecode(t, bNoReuse, "aligned-t2-noreuse", turn2, genTokens)
-		if gotRows := sumStepLogPromptRowsForReq(t, noReuseLog, "aligned-t2-noreuse"); gotRows != turn2Len {
+		if gotRows := sumStepLogPromptRowsForReq(t, bNoReuse, noReuseLog, "aligned-t2-noreuse"); gotRows != turn2Len {
 			t.Fatalf("no-reuse step-log PromptRows = %d, want %d", gotRows, turn2Len)
 		}
 
@@ -821,15 +842,15 @@ func TestServeInPlaceSlotKVLongPrefixParity(t *testing.T) {
 		_, _ = runPromptAndDecode(t, bReuse, "aligned-t1-warm", turn1, 16)
 		gotLogits, gotToks := runPromptAndDecode(t, bReuse, "aligned-t2-reuse", turn2, genTokens)
 
-		gotPromptRows := sumStepLogPromptRowsForReq(t, reuseLog, "aligned-t2-reuse")
-		wantPromptRows := turn2Len - turn1Len // 4800 - 4608 = 192
+		gotPromptRows := sumStepLogPromptRowsForReq(t, bReuse, reuseLog, "aligned-t2-reuse")
+		wantPromptRows := turn2Len - wantMatched // 4800 - 4608 = 192
 		if gotPromptRows != wantPromptRows {
 			t.Fatalf("reuse step-log PromptRows = %d, want %d (len=%d - matched=%d)",
-				gotPromptRows, wantPromptRows, turn2Len, turn1Len)
+				gotPromptRows, wantPromptRows, turn2Len, wantMatched)
 		}
 		hits, total, _ := bReuse.servePrefixTokenCounters()
-		if hits != turn1Len || total != turn1Len+turn2Len {
-			t.Fatalf("counters = (hits=%d, total=%d), want (%d, %d)", hits, total, turn1Len, turn1Len+turn2Len)
+		if hits != wantMatched || total != turn1Len+turn2Len {
+			t.Fatalf("counters = (hits=%d, total=%d), want (%d, %d)", hits, total, wantMatched, turn1Len+turn2Len)
 		}
 
 		diff := maxAbsLogitDiff(wantLogits, gotLogits)
@@ -892,7 +913,7 @@ func TestServeInPlaceSlotKVLongPrefixParity(t *testing.T) {
 			if hits != wantMatched {
 				t.Fatalf("prompt %d: hits = %d, want %d (288*16; +1 off-by-one would give 4624)", pIdx, hits, wantMatched)
 			}
-			gotPromptRows := sumStepLogPromptRowsForReq(t, stepLog, fmt.Sprintf("p%d-t2", pIdx))
+			gotPromptRows := sumStepLogPromptRowsForReq(t, nil, stepLog, fmt.Sprintf("p%d-t2", pIdx))
 			wantPromptRows := turn2Len - wantMatched // 4800 - 4608 = 192
 			if gotPromptRows != wantPromptRows {
 				t.Fatalf("prompt %d: step-log PromptRows = %d, want %d", pIdx, gotPromptRows, wantPromptRows)
@@ -984,7 +1005,7 @@ func TestServeInPlaceSlotKVLongPrefixParity(t *testing.T) {
 		}
 		// 3. Turn 2 matches all 4608 tokens in slot 0 in place (PromptRows == 192).
 		_, _ = runPromptAndDecode(t, b, "lru-t2-slot", turn2, 4)
-		if gotRows := sumStepLogPromptRowsForReq(t, stepLog, "lru-t2-slot"); gotRows != turn2Len-turn1Len {
+		if gotRows := sumStepLogPromptRowsForReq(t, b, stepLog, "lru-t2-slot"); gotRows != turn2Len-turn1Len {
 			t.Fatalf("lru-t2-slot PromptRows = %d, want %d", gotRows, turn2Len-turn1Len)
 		}
 
@@ -993,7 +1014,7 @@ func TestServeInPlaceSlotKVLongPrefixParity(t *testing.T) {
 		// Turn 3 restores 4096 tokens from the pool and prefills 4800 - 4096 = 704 rows.
 		b.resetSlotKV()
 		_, _ = runPromptAndDecode(t, b, "lru-t3-pool", turn2, 4)
-		if gotRows := sumStepLogPromptRowsForReq(t, stepLog, "lru-t3-pool"); gotRows != turn2Len-4096 {
+		if gotRows := sumStepLogPromptRowsForReq(t, b, stepLog, "lru-t3-pool"); gotRows != turn2Len-4096 {
 			t.Fatalf("lru-t3-pool PromptRows = %d, want %d (4800 - 4096 from L2 pool)", gotRows, turn2Len-4096)
 		}
 	})
