@@ -51,9 +51,9 @@ func stripComments(mod *tileir.Module) (*tileir.Module, error) {
 
 // evalModule runs the first function of mod once per block of grid.
 //
-// It strips comments, checks every name against the cuda-tile operation
-// table, encodes the module to bytecode, decodes the bytecode and interprets
-// the decoded operations. It therefore sees exactly the operations tileiras
+// It strips comments, encodes the module to bytecode (the encoder checks
+// it against the cuda-tile operation table, [tileir.Module.CheckOpTable]),
+// decodes the bytecode and interprets the decoded operations. It therefore sees exactly the operations tileiras
 // would be given, and nothing else: no comment, value name or Go-side
 // description of the kernel. bufs maps parameter names, without the leading
 // %, to FP32 buffers; stores write into them. A scalar f32 parameter takes
@@ -65,9 +65,6 @@ func evalModule(mod *tileir.Module, grid [3]int, bufs map[string][]float32) erro
 	stripped, err := stripComments(mod)
 	if err != nil {
 		return err
-	}
-	if err := stripped.CheckOpTable(); err != nil {
-		return fmt.Errorf("hoppertileir: %w", err)
 	}
 	if len(stripped.Functions) == 0 {
 		return errors.New("hoppertileir: module has no functions")
