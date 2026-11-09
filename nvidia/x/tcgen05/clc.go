@@ -291,17 +291,21 @@ EG_DEV bool eg_clc_query_is_canceled(uint4 resp) {
 #if defined(EG_HOST_EMU) || defined(EG_EMU)
     return eg_emu_clc_query_is_canceled(resp);
 #elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
+    // The response is rebuilt as one .b128 register from two 64-bit halves:
+    // mov.b128 takes a {b64, b64} vector, not four b32 elements.
+    const uint64_t lo = ((uint64_t)resp.y << 32) | resp.x;
+    const uint64_t hi = ((uint64_t)resp.w << 32) | resp.z;
     uint32_t pred;
     asm volatile(
         "{\n\t"
         ".reg .pred p;\n\t"
-        ".reg .b128 %0;\n\t"
-        "mov.b128 %0, {%1, %2, %3, %4};\n\t"
-        "clusterlaunchcontrol.query_cancel.is_canceled.pred.b128 p, %0;\n\t"
+        ".reg .b128 clc_resp;\n\t"
+        "mov.b128 clc_resp, {%1, %2};\n\t"
+        "clusterlaunchcontrol.query_cancel.is_canceled.pred.b128 p, clc_resp;\n\t"
         "selp.u32 %0, 1, 0, p;\n\t"
         "}"
         : "=r"(pred)
-        : "r"(resp.x), "r"(resp.y), "r"(resp.z), "r"(resp.w));
+        : "l"(lo), "l"(hi));
     return pred != 0;
 #else
     (void)resp;
@@ -315,15 +319,17 @@ EG_DEV uint32_t eg_clc_query_first_ctaid_x(uint4 resp) {
 #if defined(EG_HOST_EMU) || defined(EG_EMU)
     return eg_emu_clc_query_first_ctaid_x(resp);
 #elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
+    const uint64_t lo = ((uint64_t)resp.y << 32) | resp.x;
+    const uint64_t hi = ((uint64_t)resp.w << 32) | resp.z;
     uint32_t ctaid_x;
     asm volatile(
         "{\n\t"
-        ".reg .b128 %1;\n\t"
-        "mov.b128 %1, {%1, %2, %3, %4};\n\t"
-        "clusterlaunchcontrol.query_cancel.get_first_ctaid::x.b32.b128 %0, %1;\n\t"
+        ".reg .b128 clc_resp;\n\t"
+        "mov.b128 clc_resp, {%1, %2};\n\t"
+        "clusterlaunchcontrol.query_cancel.get_first_ctaid::x.b32.b128 %0, clc_resp;\n\t"
         "}"
         : "=r"(ctaid_x)
-        : "r"(resp.x), "r"(resp.y), "r"(resp.z), "r"(resp.w));
+        : "l"(lo), "l"(hi));
     return ctaid_x;
 #else
     (void)resp;

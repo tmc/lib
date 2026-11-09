@@ -29,8 +29,8 @@ func TestCLCPersistentTileGEMMSource(t *testing.T) {
 	}
 	for _, want := range []string{
 		"clusterlaunchcontrol.try_cancel.async.shared::cta.mbarrier::complete_tx::bytes.b128 [%0], [%1];",
-		"clusterlaunchcontrol.query_cancel.is_canceled.pred.b128 p, %0;",
-		"clusterlaunchcontrol.query_cancel.get_first_ctaid::x.b32.b128 %0, %1;",
+		"clusterlaunchcontrol.query_cancel.is_canceled.pred.b128 p, clc_resp;",
+		"clusterlaunchcontrol.query_cancel.get_first_ctaid::x.b32.b128 %0, clc_resp;",
 		"eg_emu_clc_try_cancel_async",
 		"eg_emu_clc_query_is_canceled",
 		"eg_emu_clc_query_first_ctaid_x",
