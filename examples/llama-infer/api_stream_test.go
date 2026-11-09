@@ -51,7 +51,7 @@ func TestStopFilter(t *testing.T) {
 	}
 }
 
-// scriptBackend generates the letters of text, one per token, and reports
+// scriptBackend generates the bytes of text, one per token, and reports
 // end of sequence on the token at eos (1-based; 0 never). It fails the
 // decode that would produce token failAt.
 type scriptBackend struct {
@@ -65,7 +65,8 @@ func (b *scriptBackend) result(state *continuousbatch.State) continuousbatch.Res
 	if n == b.failAt {
 		return continuousbatch.Result{Err: errors.New("injected decode failure")}
 	}
-	c := string(b.text[(n-1)%len(b.text)])
+	i := (n - 1) % len(b.text)
+	c := b.text[i : i+1]
 	return continuousbatch.Result{Token: continuousbatch.Token{ID: int32(n), Text: c}, Done: n == b.eos}
 }
 
@@ -179,6 +180,20 @@ func TestCompletionsStream(t *testing.T) {
 			backend: scriptBackend{text: "abcdefgh"},
 			body:    `{"prompt":"p","max_tokens":8,"stream":true,"stop":["zz","c"]}`,
 			want:    streamResult{text: "ab", finish: "stop", done: true},
+		},
+		{
+			// Each token is one byte, so a stream that sent each token's
+			// text at once would split every multi-byte rune.
+			name:    "utf-8 split across tokens",
+			backend: scriptBackend{text: "aé😀中"},
+			body:    `{"prompt":"p","max_tokens":10,"stream":true}`,
+			want:    streamResult{text: "aé😀中", finish: "length", done: true},
+		},
+		{
+			name:    "utf-8 split before stop",
+			backend: scriptBackend{text: "é😀中x"},
+			body:    `{"prompt":"p","max_tokens":10,"stream":true,"stop":"中"}`,
+			want:    streamResult{text: "é😀", finish: "stop", done: true},
 		},
 		{
 			name:    "mid-stream error",
