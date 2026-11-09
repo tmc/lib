@@ -344,6 +344,10 @@ func (p *servePlan) close() error {
 	return err
 }
 
+func serveFP8EnvEnabled() bool {
+	return strings.EqualFold(os.Getenv("LLAMA_SERVE_DTYPE"), "fp8")
+}
+
 // newServeStep builds the step over the uploaded bfloat16 weights, with a
 // pool of slots sequences of up to cfg.MaxSeqLen positions.
 func newServeStep(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int) (_ *serveStep, err error) {
@@ -388,11 +392,11 @@ func newServeStep(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights
 		graphs:     map[serveShape]*cudagraph.Exec{},
 		eager:      os.Getenv("LLAMA_SERVE_EAGER") == "1",
 		tiled:      hd == 64 && group*servePrefillTile == 64 && os.Getenv("LLAMA_SERVE_UNTILED") != "1",
-		fp8:        w.fp8 || strings.EqualFold(os.Getenv("LLAMA_SERVE_DTYPE"), "fp8"),
+		fp8:        w.fp8 || serveFP8EnvEnabled(),
 		pageable:   os.Getenv("LLAMA_SERVE_PAGEABLE_IO") == "1" || os.Getenv("LLAMA_SERVE_PAGEABLE") == "1",
 		hostTiming: os.Getenv("LLAMA_SERVE_HOST_TIMING") == "1"}
 	if s.fp8 {
-		if inter%4 != 0 || inter > 16*512 || qDim%4 != 0 || vocab%4 != 0 || qkvDim%4 != 0 {
+		if inter%4 != 0 || inter > 16*1024 || qDim%4 != 0 || vocab%4 != 0 || qkvDim%4 != 0 {
 			return nil, fmt.Errorf("serve step: unsupported fp8 widths: hidden %d, intermediate %d, vocab %d", h, inter, vocab)
 		}
 	}
@@ -404,7 +408,7 @@ func newServeStep(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights
 	if s.stream, err = dev.NewStream(); err != nil {
 		return nil, fmt.Errorf("serve step: stream: %w", err)
 	}
-	compiled, err := compileServeKernels(dev, os.Getenv("LLAMA_SERVE_IKET") != "1" && os.Getenv("LLAMA_SERVE_IKET_OTLP_OUT") == "")
+	compiled, err := compileServeKernels(dev, os.Getenv("LLAMA_SERVE_IKET") != "1" && serveOTLPOutEnv() == "")
 	if err != nil {
 		return nil, fmt.Errorf("serve step: compile kernels: %w", err)
 	}
@@ -634,7 +638,7 @@ func newServeStep(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights
 	if err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
-	if os.Getenv("LLAMA_SERVE_IKET") == "1" || os.Getenv("LLAMA_SERVE_IKET_OTLP_OUT") != "" {
+	if os.Getenv("LLAMA_SERVE_IKET") == "1" || serveOTLPOutEnv() != "" {
 		if err := s.enableIKET(defaultServeIKETConfig()); err != nil {
 			return nil, fmt.Errorf("serve step: enable iket: %w", err)
 		}
@@ -1258,7 +1262,7 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 				if !s.fp8 {
 					return k(s.k.SwiGLU).Grid(uint32((inter/4+255)/256), uint32(m), 1).Block(256, 1, 1).Launch(s.gu, s.act, int32(inter))
 				}
-				return k(s.k.SwiGLUFP8).Grid(uint32(m), 1, 1).Block(512, 1, 1).
+				return k(s.k.SwiGLUFP8).Grid(uint32(m), 1, 1).Block(serveSwiGLUFP8Threads(inter), 1, 1).
 					Launch(s.gu, slots, s.xScales, l.gateUpScale, s.actFP8, s.xScales, int32(inter))
 			}},
 			serveOp{"down", func() error {

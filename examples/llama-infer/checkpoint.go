@@ -84,6 +84,10 @@ func expectedCheckpointTensors(cfg *ModelConfig) []expectedTensor {
 	return want
 }
 
+func isIgnoredCheckpointTensor(name string) bool {
+	return strings.HasSuffix(name, ".rotary_emb.inv_freq")
+}
+
 func auditCheckpoint(cfg *ModelConfig, found map[string]checkpointTensor, targetType string) (CheckpointReceipt, error) {
 	receipt := CheckpointReceipt{SchemaVersion: 1, ModelType: cfg.ModelType, TargetType: targetType}
 	want := expectedCheckpointTensors(cfg)
@@ -119,6 +123,10 @@ func auditCheckpoint(cfg *ModelConfig, found map[string]checkpointTensor, target
 	}
 	for name, got := range found {
 		if _, ok := expected[name]; ok {
+			continue
+		}
+		if isIgnoredCheckpointTensor(name) {
+			receipt.Tensors = append(receipt.Tensors, TensorConsumption{Name: name, DType: got.DType, Shape: append([]int(nil), got.Shape...), Shard: got.Shard, Action: "ignored", Reason: "computed from rope_theta"})
 			continue
 		}
 		receipt.Tensors = append(receipt.Tensors, TensorConsumption{Name: name, DType: got.DType, Shape: append([]int(nil), got.Shape...), Shard: got.Shard, Action: "unused", Reason: "not consumed by the configured model"})

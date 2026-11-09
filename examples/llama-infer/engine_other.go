@@ -336,8 +336,9 @@ type cudaEngineKey struct {
 	fuseEGraph bool
 	// pagedKV is the environment switch at compile time, so a process that
 	// compiles one config both ways holds two engines rather than one.
-	pagedKV bool
-	fp8KV   bool
+	pagedKV   bool
+	fp8KV     bool
+	cudaGraph bool
 }
 
 func cudaEngineCacheKey(cfg Config) cudaEngineKey {
@@ -352,6 +353,7 @@ func cudaEngineCacheKey(cfg Config) cudaEngineKey {
 		fuseEGraph: cfg.FuseEGraph,
 		pagedKV:    pagedKVEnabled(),
 		fp8KV:      fp8KVEnabled(),
+		cudaGraph:  cudaGraphEnabled(),
 	}
 }
 
@@ -505,11 +507,16 @@ func GetOrCompileCudaEngine(cfg Config) (_ *ModelEngine, resultErr error) {
 		return nil, fmt.Errorf("weight precision: %w", err)
 	}
 
+	var consumption CheckpointReceipt
 	memory := new(cudamem.Tracker)
 	if retained != nil {
+		consumption = retained.Consumption
 		gpuWeights, err = UploadRetainedModelToGPUAs(dev, memory, retained, &mCfg, weightDType)
+		retained = nil
 	} else {
+		consumption = weights.Consumption
 		gpuWeights, err = UploadModelToGPUAs(dev, memory, weights, &mCfg, weightDType)
+		weights = nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("upload weights to gpu: %w", err)
@@ -616,12 +623,6 @@ func GetOrCompileCudaEngine(cfg Config) (_ *ModelEngine, resultErr error) {
 		}
 	}
 
-	var consumption CheckpointReceipt
-	if retained != nil {
-		consumption = retained.Consumption
-	} else {
-		consumption = weights.Consumption
-	}
 	metrics := NewRuntimeMetrics(256)
 	eng := &ModelEngine{
 		dev:         dev,
@@ -865,6 +866,13 @@ func GPUBatchedPrefillPass(eng *ModelEngine, cfg Config, promptTokens []int32) (
 	return GPUBatchedPrefillPassKV(eng, cfg, nil, promptTokens, 0)
 }
 
+func gpuEnginePrefill(eng *ModelEngine, cfg Config, promptTokens []int32) (int32, error) {
+	if eng != nil && eng.weights != nil && eng.weights.DType() != WeightF32 {
+		return GPUPrefillPassKV(eng, cfg, nil, promptTokens)
+	}
+	return GPUBatchedPrefillPass(eng, cfg, promptTokens)
+}
+
 // GPUBatchedPrefillPassKV processes prompt rows with matrix projections,
 // preserving cache positions before startPos. Callers must serialize engine use.
 func GPUBatchedPrefillPassKV(eng *ModelEngine, cfg Config, skv *SequenceKVCache, promptTokens []int32, startPos int) (int32, error) {
@@ -968,12 +976,12 @@ func (eng *ModelEngine) Generate(ctx context.Context, cfg Config, prompt string,
 	if err != nil || len(promptTokens) == 0 {
 		promptTokens = []int32{1}
 	}
-	if cfg.BOSTokenID != 0 {
+	if cfg.BOSTokenID != 0 && (len(promptTokens) == 0 || promptTokens[0] != cfg.BOSTokenID) {
 		promptTokens = append([]int32{cfg.BOSTokenID}, promptTokens...)
 	}
 
 	t0 := time.Now()
-	nextTokID, err := GPUBatchedPrefillPass(eng, cfg, promptTokens)
+	nextTokID, err := gpuEnginePrefill(eng, cfg, promptTokens)
 	if err != nil {
 		return fmt.Errorf("cuda generate prefill: %w", err)
 	}
@@ -1074,7 +1082,7 @@ func RunBenchSuite(cfg Config, count int) error {
 	if err != nil || len(promptTokens) == 0 {
 		promptTokens = []int32{1}
 	}
-	if cfg.BOSTokenID != 0 {
+	if cfg.BOSTokenID != 0 && (len(promptTokens) == 0 || promptTokens[0] != cfg.BOSTokenID) {
 		promptTokens = append([]int32{cfg.BOSTokenID}, promptTokens...)
 	}
 
@@ -1087,7 +1095,7 @@ func RunBenchSuite(cfg Config, count int) error {
 	if err := eng.ResetKV(); err != nil {
 		return fmt.Errorf("cuda benchmark warmup reset: %w", err)
 	}
-	curr, err := GPUBatchedPrefillPass(eng, cfg, promptTokens)
+	curr, err := gpuEnginePrefill(eng, cfg, promptTokens)
 	if err != nil {
 		return fmt.Errorf("cuda benchmark warmup prefill: %w", err)
 	}
@@ -1139,7 +1147,7 @@ func RunBenchSuite(cfg Config, count int) error {
 				return fmt.Errorf("cuda benchmark reset: %w", err)
 			}
 			t0 := time.Now()
-			currTok, err := GPUBatchedPrefillPass(eng, cfg, promptTokens)
+			currTok, err := gpuEnginePrefill(eng, cfg, promptTokens)
 			ttftDur := time.Since(t0)
 			if err != nil {
 				return fmt.Errorf("cuda benchmark prefill: %w", err)

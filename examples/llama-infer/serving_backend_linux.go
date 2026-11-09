@@ -182,6 +182,9 @@ func cudaServingConfig(engine *ModelEngine, cfg Config) Config {
 	cfg.MaxSeqLen = model.MaxSeqLen
 	cfg.Eps = model.RmsNormEps
 	cfg.RopeTheta = model.RopeTheta
+	if cfg.BOSTokenID == 0 {
+		cfg.BOSTokenID = model.BOSTokenID
+	}
 	cfg.EOSTokenID = model.EOSTokenID
 	cfg.EOSTokenIDs = append([]int32(nil), model.EOSTokenIDs...)
 	return cfg

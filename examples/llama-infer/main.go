@@ -44,6 +44,8 @@ type Config struct {
 	PeerStatePath string
 	// ServeMode serves OpenAI-compatible requests until SIGINT or SIGTERM.
 	ServeMode bool
+	// ServeSlots overrides the continuous serving slot count when nonzero.
+	ServeSlots int
 	// BOSTokenID is prepended to the prompt when nonzero. LLaMA 3 conditions
 	// on a beginning-of-text token, and its absence skews the first generated
 	// token.
@@ -121,9 +123,10 @@ func Llama3_2_1BConfig(modelPath string) Config {
 }
 
 // Llama3_8BConfig returns configuration for standard LLaMA-3-8B.
-func Llama3_8BConfig() Config {
+func Llama3_8BConfig(modelPath string) Config {
 	return Config{
-		Name:        "LLaMA-3-8B",
+		Name:        "LLaMA-3-8B-Instruct",
+		ModelPath:   modelPath,
 		VocabSize:   128256,
 		Dim:         4096,
 		HiddenDim:   14336,
@@ -137,6 +140,27 @@ func Llama3_8BConfig() Config {
 		BOSTokenID:  128000,
 		EOSTokenID:  128009,
 		EOSTokenIDs: []int32{128001, 128008, 128009},
+	}
+}
+
+// Llama2_13BConfig returns configuration for standard LLaMA-2-13B-hf.
+func Llama2_13BConfig(modelPath string) Config {
+	return Config{
+		Name:        "LLaMA-2-13B-hf",
+		ModelPath:   modelPath,
+		VocabSize:   32000,
+		Dim:         5120,
+		HiddenDim:   13824,
+		NumLayers:   40,
+		NumHeads:    40,
+		NumKVHeads:  40,
+		HeadDim:     128,
+		MaxSeqLen:   4096,
+		Eps:         1e-5,
+		RopeTheta:   10000.0,
+		BOSTokenID:  1,
+		EOSTokenID:  2,
+		EOSTokenIDs: []int32{2},
 	}
 }
 
@@ -174,15 +198,67 @@ func findDefaultLlama3_2_1BPath() string {
 			return p
 		}
 	}
-	matches, _ := filepath.Glob(os.ExpandEnv("$HOME/.cache/huggingface/hub/models--meta-llama--Llama-3.2-1B-Instruct/snapshots/*"))
-	if len(matches) > 0 {
-		return matches[0]
+	for _, pat := range []string{
+		"$HOME/.cache/huggingface/hub/models--meta-llama--Llama-3.2-1B-Instruct/snapshots/*",
+		"$HOME/.cache/huggingface/hub/models--unsloth--Llama-3.2-1B-Instruct/snapshots/*",
+	} {
+		if matches, _ := filepath.Glob(os.ExpandEnv(pat)); len(matches) > 0 {
+			return matches[0]
+		}
+	}
+	return ""
+}
+
+func findDefaultLlama3_8BPath() string {
+	candidates := []string{
+		"../../models/Meta-Llama-3-8B-Instruct",
+		"../models/Meta-Llama-3-8B-Instruct",
+		"models/Meta-Llama-3-8B-Instruct",
+		os.ExpandEnv("$HOME/.llama/checkpoints/Meta-Llama-3-8B-Instruct"),
+		os.ExpandEnv("$HOME/models/Meta-Llama-3-8B-Instruct"),
+	}
+	for _, p := range candidates {
+		if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+			return p
+		}
+	}
+	for _, pat := range []string{
+		"$HOME/.cache/huggingface/hub/models--NousResearch--Meta-Llama-3-8B-Instruct/snapshots/*",
+		"$HOME/.cache/huggingface/hub/models--meta-llama--Meta-Llama-3-8B-Instruct/snapshots/*",
+	} {
+		if matches, _ := filepath.Glob(os.ExpandEnv(pat)); len(matches) > 0 {
+			return matches[0]
+		}
+	}
+	return ""
+}
+
+func findDefaultLlama2_13BPath() string {
+	candidates := []string{
+		"../../models/Llama-2-13b-hf",
+		"../models/Llama-2-13b-hf",
+		"models/Llama-2-13b-hf",
+		os.ExpandEnv("$HOME/.llama/checkpoints/Llama-2-13b-hf"),
+		os.ExpandEnv("$HOME/models/Llama-2-13b-hf"),
+	}
+	for _, p := range candidates {
+		if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+			return p
+		}
+	}
+	for _, pat := range []string{
+		"$HOME/.cache/huggingface/hub/models--NousResearch--Llama-2-13b-hf/snapshots/*",
+		"$HOME/.cache/huggingface/hub/models--meta-llama--Llama-2-13b-hf/snapshots/*",
+	} {
+		if matches, _ := filepath.Glob(os.ExpandEnv(pat)); len(matches) > 0 {
+			return matches[0]
+		}
 	}
 	return ""
 }
 
 func main() {
-	modelSize := flag.String("model", "llama3.2-1b", "model size (tiny, llama3.2-1b, 1b, 8b)")
+	modelSize := flag.String("model", "llama3.2-1b", "model size (tiny, llama3.2-1b, 1b, 8b, 13b)")
 	modelPath := flag.String("path", "", "path to model directory containing model.safetensors")
 	precision := flag.String("precision", "", "numeric precision (f32, f16, bf16, fp8; default: model preset)")
 	dtypeFlag := flag.String("dtype", "", "alias for -precision")
@@ -195,6 +271,7 @@ func main() {
 	nodeKeyPath := flag.String("node-key", defaultNodeKeyPath(), "path to persistent Iroh node key")
 	peerStatePath := flag.String("peer-state", defaultPeerStatePath(), "path to persistent mesh peer registrations")
 	serve := flag.Bool("serve", false, "run in continuous OpenAI-compatible serving mode")
+	serveSlots := flag.Int("serve-slots", 0, "override continuous serving slot count (1..64; 0 uses model-aware default)")
 	benchMode := flag.Bool("bench", false, "run benchstat-compatible benchmark suite")
 	benchCount := flag.Int("bench-count", 10, "number of benchmark iterations to run")
 	inferbenchSpec := flag.String("inferbench-spec", "", "collect one fail-closed inference benchmark arm from JSON")
@@ -214,8 +291,13 @@ func main() {
 	if *modelPath != "" {
 		if loadedCfg, err := LoadModelConfig(*modelPath); err == nil {
 			name := filepath.Base(*modelPath)
-			if *modelSize == "llama3.2-1b" || *modelSize == "llama3.2" || *modelSize == "3.2-1b" {
+			switch *modelSize {
+			case "1b", "llama3.2-1b", "llama3.2", "3.2-1b":
 				name = "LLaMA-3.2-1B-Instruct"
+			case "8b", "llama3", "llama3-8b":
+				name = "LLaMA-3-8B-Instruct"
+			case "13b", "llama2-13b":
+				name = "LLaMA-2-13B-hf"
 			}
 			maxSeq := loadedCfg.MaxSeqLen
 			if maxSeq <= 0 || (maxSeq > *maxSeqLenFlag && *maxSeqLenFlag > 0) {
@@ -234,6 +316,7 @@ func main() {
 				MaxSeqLen:   maxSeq,
 				Eps:         loadedCfg.RmsNormEps,
 				RopeTheta:   loadedCfg.RopeTheta,
+				BOSTokenID:  loadedCfg.BOSTokenID,
 				EOSTokenID:  loadedCfg.EOSTokenID,
 				EOSTokenIDs: loadedCfg.EOSTokenIDs,
 			}
@@ -244,18 +327,19 @@ func main() {
 
 	if *modelPath == "" {
 		switch *modelSize {
-		case "llama3.2-1b", "llama3.2", "3.2-1b":
-			path := *modelPath
-			if path == "" {
-				path = findDefaultLlama3_2_1BPath()
-			}
-			cfg = Llama3_2_1BConfig(path)
-		case "1b", "tinyllama":
+		case "1b", "llama3.2-1b", "llama3.2", "3.2-1b":
+			cfg = Llama3_2_1BConfig(findDefaultLlama3_2_1BPath())
+		case "1.1b", "tinyllama":
 			cfg = TinyLlama_1_1BConfig()
-		case "8b", "llama3":
-			cfg = Llama3_8BConfig()
+		case "8b", "llama3", "llama3-8b":
+			cfg = Llama3_8BConfig(findDefaultLlama3_8BPath())
+		case "13b", "llama2-13b":
+			cfg = Llama2_13BConfig(findDefaultLlama2_13BPath())
 		default:
 			cfg = DefaultTinyLlamaConfig()
+		}
+		if *maxSeqLenFlag > 0 && cfg.MaxSeqLen > *maxSeqLenFlag {
+			cfg.MaxSeqLen = *maxSeqLenFlag
 		}
 	}
 	if *precision != "" {
@@ -269,6 +353,7 @@ func main() {
 	cfg.NodeKeyPath = *nodeKeyPath
 	cfg.PeerStatePath = *peerStatePath
 	cfg.ServeMode = *serve
+	cfg.ServeSlots = *serveSlots
 	cfg.SearchGraphs = *searchGraphs
 
 	if *searchDepthsFlag != "" {

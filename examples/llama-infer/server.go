@@ -306,6 +306,33 @@ func (s *TelemetryServer) RecordGeneration(rec GenerationRecord) {
 // servingSequences is how many sequences the server generates at once.
 const servingSequences = 64
 
+func effectiveServingSequences(cfg Config) (int, error) {
+	if cfg.ServeSlots != 0 {
+		if cfg.ServeSlots < 1 || cfg.ServeSlots > servingSequences {
+			return 0, fmt.Errorf("serve slots %d out of range [1, %d]", cfg.ServeSlots, servingSequences)
+		}
+		return cfg.ServeSlots, nil
+	}
+	slots := servingSequences
+	hd := cfg.HeadDim
+	if hd <= 0 && cfg.NumHeads > 0 {
+		hd = cfg.Dim / cfg.NumHeads
+	}
+	kvDim := cfg.NumKVHeads * hd
+	maxSeq := cfg.MaxSeqLen
+	if maxSeq <= 0 {
+		maxSeq = 2048
+	}
+	if cfg.NumLayers > 0 && kvDim > 0 {
+		perSlotBytes := int64(2) * int64(cfg.NumLayers) * int64(maxSeq) * int64(kvDim) * 2
+		const maxDefaultKVBytes = 16 << 30
+		if perSlotBytes > 0 && int64(slots)*perSlotBytes > maxDefaultKVBytes {
+			slots = max(8, int(maxDefaultKVBytes/perSlotBytes))
+		}
+	}
+	return slots, nil
+}
+
 // NewTelemetryServer initializes a new diagnostic HTTP server.
 func NewTelemetryServer(engine *ModelEngine, cfg Config) *TelemetryServer {
 	s := &TelemetryServer{
@@ -316,12 +343,15 @@ func NewTelemetryServer(engine *ModelEngine, cfg Config) *TelemetryServer {
 		requestScheduler: newRequestSlotScheduler(1),
 	}
 	s.candidateCtrl = NewCandidateController(s)
-	if engine != nil {
-		backend, err := newPlatformServingBackend(engine, cfg, servingSequences)
+	slots, slotErr := effectiveServingSequences(cfg)
+	if slotErr != nil {
+		s.continuousInitErr = fmt.Errorf("configure serving slots: %w", slotErr)
+	} else if engine != nil {
+		backend, err := newPlatformServingBackend(engine, cfg, slots)
 		if err != nil {
 			s.continuousInitErr = fmt.Errorf("initialize continuous serving backend: %w", err)
 		} else {
-			scheduler, err := newServingScheduler(backend, continuousbatch.Config{MaxActive: servingSequences, MaxQueue: 4 * servingSequences, MaxBatch: servingSequences, BatchWait: servingBatchWait, TokenBuffer: 1024, PrefillWorkers: 4})
+			scheduler, err := newServingScheduler(backend, continuousbatch.Config{MaxActive: slots, MaxQueue: 4 * slots, MaxBatch: slots, BatchWait: servingBatchWait, TokenBuffer: 1024, PrefillWorkers: 4})
 			if err != nil {
 				s.continuousInitErr = fmt.Errorf("initialize continuous serving scheduler: %w", err)
 				if backend != nil {

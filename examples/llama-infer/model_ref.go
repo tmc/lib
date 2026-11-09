@@ -28,6 +28,8 @@ type ModelConfig struct {
 	MaxSeqLen         int             `json:"max_position_embeddings"`
 	TieWordEmbeddings bool            `json:"tie_word_embeddings"`
 	FuseEGraph        bool            `json:"fuse_egraph"`
+	RawBOSTokenID     json.RawMessage `json:"bos_token_id"`
+	BOSTokenID        int32           `json:"-"`
 	RawEOSTokenID     json.RawMessage `json:"eos_token_id"`
 	EOSTokenID        int32           `json:"-"`
 	EOSTokenIDs       []int32         `json:"-"`
@@ -198,14 +200,19 @@ func LoadModelConfig(dir string) (*ModelConfig, error) {
 		return 0, nil
 	}
 
+	cfg.BOSTokenID, _ = parseEOS(cfg.RawBOSTokenID)
 	cfg.EOSTokenID, cfg.EOSTokenIDs = parseEOS(cfg.RawEOSTokenID)
 	if len(cfg.EOSTokenIDs) == 0 {
 		genConfigPath := filepath.Join(dir, "generation_config.json")
 		if genBytes, err := os.ReadFile(genConfigPath); err == nil {
 			var genRaw struct {
+				BOSTokenID json.RawMessage `json:"bos_token_id"`
 				EOSTokenID json.RawMessage `json:"eos_token_id"`
 			}
 			if err := json.Unmarshal(genBytes, &genRaw); err == nil {
+				if cfg.BOSTokenID == 0 {
+					cfg.BOSTokenID, _ = parseEOS(genRaw.BOSTokenID)
+				}
 				cfg.EOSTokenID, cfg.EOSTokenIDs = parseEOS(genRaw.EOSTokenID)
 			}
 		}

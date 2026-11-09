@@ -1,9 +1,13 @@
 package main
 
 import (
+	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,11 +19,13 @@ type Tokenizer interface {
 	Decode(tokens []int32) (string, error)
 }
 
-// BpeTokenizer implements a Byte-Pair Encoding tokenizer compatible with Hugging Face tokenizer.json.
+// BpeTokenizer implements a Byte-Pair Encoding tokenizer compatible with Hugging Face tokenizer.json
+// and SentencePiece tokenizer.model files.
 type BpeTokenizer struct {
 	vocab        map[string]int32
 	invVocab     map[int32]string
 	merges       map[string]int
+	scores       map[string]float32
 	byteTokens   map[byte]string
 	special      map[string]int32
 	specialNames []string
@@ -36,10 +42,20 @@ type hfTokenizerSchema struct {
 	} `json:"added_tokens"`
 }
 
-// LoadHFTokenizer parses a Hugging Face tokenizer.json file.
+// LoadHFTokenizer parses a Hugging Face tokenizer.json file, falling back to
+// a sibling SentencePiece tokenizer.model when tokenizer.json is absent.
 func LoadHFTokenizer(path string) (*BpeTokenizer, error) {
+	if strings.HasSuffix(path, ".model") {
+		return LoadSentencePieceTokenizer(path)
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) && filepath.Base(path) == "tokenizer.json" {
+			spPath := filepath.Join(filepath.Dir(path), "tokenizer.model")
+			if _, spErr := os.Stat(spPath); spErr == nil {
+				return LoadSentencePieceTokenizer(spPath)
+			}
+		}
 		return nil, fmt.Errorf("tokenizer: read file: %w", err)
 	}
 
@@ -103,6 +119,156 @@ func LoadHFTokenizer(path string) (*BpeTokenizer, error) {
 	}, nil
 }
 
+// LoadSentencePieceTokenizer parses a SentencePiece ModelProto file (tokenizer.model).
+func LoadSentencePieceTokenizer(path string) (*BpeTokenizer, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("tokenizer: read sentencepiece model: %w", err)
+	}
+	return parseSentencePieceModelProto(data)
+}
+
+func parseSentencePieceModelProto(data []byte) (*BpeTokenizer, error) {
+	vocab := make(map[string]int32)
+	invVocab := make(map[int32]string)
+	scores := make(map[string]float32)
+	special := make(map[string]int32)
+	byteTokens := make(map[byte]string, 256)
+	for b := 0; b < 256; b++ {
+		byteTokens[byte(b)] = fmt.Sprintf("<0x%02X>", b)
+	}
+
+	var id int32
+	i := 0
+	for i < len(data) {
+		tag, n := binary.Uvarint(data[i:])
+		if n <= 0 {
+			return nil, errors.New("tokenizer: invalid sentencepiece protobuf tag")
+		}
+		i += n
+		fieldNum := tag >> 3
+		wireType := tag & 7
+		switch wireType {
+		case 0:
+			_, vn := binary.Uvarint(data[i:])
+			if vn <= 0 {
+				return nil, errors.New("tokenizer: invalid sentencepiece varint")
+			}
+			i += vn
+		case 1:
+			if i+8 > len(data) {
+				return nil, errors.New("tokenizer: truncated sentencepiece fixed64")
+			}
+			i += 8
+		case 2:
+			length, ln := binary.Uvarint(data[i:])
+			if ln <= 0 || length > uint64(len(data)-i-ln) {
+				return nil, errors.New("tokenizer: truncated sentencepiece length-delimited field")
+			}
+			i += ln
+			sub := data[i : i+int(length)]
+			i += int(length)
+			if fieldNum == 1 {
+				piece, score, ptype, ok := parseSentencePieceEntry(sub)
+				if !ok {
+					return nil, errors.New("tokenizer: malformed sentencepiece entry")
+				}
+				vocab[piece] = id
+				invVocab[id] = piece
+				// Normal (1) and user-defined (4) pieces participate in BPE merges.
+				if ptype == 1 || ptype == 4 {
+					scores[piece] = score
+				}
+				// Unknown (2), control (3), and user-defined (4) pieces are matched as special tokens.
+				if piece != "" && (ptype == 2 || ptype == 3 || ptype == 4) {
+					special[piece] = id
+				}
+				id++
+			}
+		case 5:
+			if i+4 > len(data) {
+				return nil, errors.New("tokenizer: truncated sentencepiece fixed32")
+			}
+			i += 4
+		default:
+			return nil, fmt.Errorf("tokenizer: unsupported protobuf wire type %d", wireType)
+		}
+	}
+	if len(vocab) == 0 {
+		return nil, errors.New("tokenizer: sentencepiece model contains no vocabulary pieces")
+	}
+	specialNames := make([]string, 0, len(special))
+	for s := range special {
+		specialNames = append(specialNames, s)
+	}
+	sort.Slice(specialNames, func(i, j int) bool {
+		if len(specialNames[i]) != len(specialNames[j]) {
+			return len(specialNames[i]) > len(specialNames[j])
+		}
+		return specialNames[i] < specialNames[j]
+	})
+	return &BpeTokenizer{
+		vocab:        vocab,
+		invVocab:     invVocab,
+		merges:       make(map[string]int),
+		scores:       scores,
+		byteTokens:   byteTokens,
+		special:      special,
+		specialNames: specialNames,
+	}, nil
+}
+
+func parseSentencePieceEntry(sub []byte) (piece string, score float32, ptype uint64, ok bool) {
+	ptype = 1
+	j := 0
+	for j < len(sub) {
+		tag, n := binary.Uvarint(sub[j:])
+		if n <= 0 {
+			return "", 0, 0, false
+		}
+		j += n
+		fnum := tag >> 3
+		wtype := tag & 7
+		switch wtype {
+		case 0:
+			v, vn := binary.Uvarint(sub[j:])
+			if vn <= 0 {
+				return "", 0, 0, false
+			}
+			j += vn
+			if fnum == 3 {
+				ptype = v
+			}
+		case 1:
+			if j+8 > len(sub) {
+				return "", 0, 0, false
+			}
+			j += 8
+		case 2:
+			l, ln := binary.Uvarint(sub[j:])
+			if ln <= 0 || l > uint64(len(sub)-j-ln) {
+				return "", 0, 0, false
+			}
+			j += ln
+			if fnum == 1 {
+				piece = string(sub[j : j+int(l)])
+			}
+			j += int(l)
+		case 5:
+			if j+4 > len(sub) {
+				return "", 0, 0, false
+			}
+			if fnum == 2 {
+				score = math.Float32frombits(binary.LittleEndian.Uint32(sub[j : j+4]))
+			}
+			j += 4
+		default:
+			return "", 0, 0, false
+		}
+	}
+	return piece, score, ptype, true
+}
+
 // NewByteTokenizer creates a default byte-level fallback tokenizer mapping raw bytes 0..255.
 func NewByteTokenizer() *BpeTokenizer {
 	vocab := make(map[string]int32, 256)
@@ -126,8 +292,13 @@ func NewByteTokenizer() *BpeTokenizer {
 
 // Encode converts a string prompt into an array of token IDs.
 func (tok *BpeTokenizer) Encode(text string) ([]int32, error) {
+	var tokens []int32
+	if len(tok.merges) > 0 || len(tok.scores) > 0 {
+		if bosID, ok := tok.vocab["<s>"]; ok {
+			tokens = append(tokens, bosID)
+		}
+	}
 	if len(tok.specialNames) > 0 {
-		var tokens []int32
 		remaining := text
 		for len(remaining) > 0 {
 			earliestIdx := -1
@@ -159,11 +330,15 @@ func (tok *BpeTokenizer) Encode(text string) ([]int32, error) {
 		}
 		return tokens, nil
 	}
-	return tok.encodeTextChunk(text)
+	subTokens, err := tok.encodeTextChunk(text)
+	if err != nil {
+		return nil, err
+	}
+	return append(tokens, subTokens...), nil
 }
 
 func (tok *BpeTokenizer) encodeTextChunk(text string) ([]int32, error) {
-	if len(tok.merges) == 0 {
+	if len(tok.merges) == 0 && len(tok.scores) == 0 {
 		// Fast-path byte tokenizer
 		bytes := []byte(text)
 		tokens := make([]int32, len(bytes))
@@ -178,14 +353,12 @@ func (tok *BpeTokenizer) encodeTextChunk(text string) ([]int32, error) {
 	}
 
 	var tokens []int32
-	// Prepend BOS token if present
-	if bosID, ok := tok.vocab["<s>"]; ok {
-		tokens = append(tokens, bosID)
-	}
 
 	// Check for SentencePiece prefix (\u2581) or GPT-2 prefix (Ġ)
 	spPrefix := ""
-	if _, ok := tok.vocab["\u2581The"]; ok {
+	if len(tok.scores) > 0 {
+		spPrefix = "\u2581"
+	} else if _, ok := tok.vocab["\u2581The"]; ok {
 		spPrefix = "\u2581"
 	} else if _, ok := tok.vocab["ĠThe"]; ok {
 		spPrefix = "Ġ"
@@ -206,18 +379,22 @@ func (tok *BpeTokenizer) encodeTextChunk(text string) ([]int32, error) {
 			pieces[j] = string(r)
 		}
 
-		// Iteratively merge BPE pairs with lowest rank
+		// Iteratively merge BPE pairs with lowest rank (or highest SentencePiece score)
 		for len(pieces) > 1 {
 			bestRank := 1 << 30
+			bestScore := float32(math.Inf(-1))
 			bestIdx := -1
 
 			for j := 0; j < len(pieces)-1; j++ {
-				pair := pieces[j] + " " + pieces[j+1]
-				if rank, exists := tok.merges[pair]; exists {
-					if rank < bestRank {
+				if len(tok.merges) > 0 {
+					pair := pieces[j] + " " + pieces[j+1]
+					if rank, exists := tok.merges[pair]; exists && rank < bestRank {
 						bestRank = rank
 						bestIdx = j
 					}
+				} else if score, exists := tok.scores[pieces[j]+pieces[j+1]]; exists && score > bestScore {
+					bestScore = score
+					bestIdx = j
 				}
 			}
 

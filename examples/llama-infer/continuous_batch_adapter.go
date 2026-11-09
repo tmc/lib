@@ -572,7 +572,7 @@ func prefillTokens(cfg Config, tokenizer Tokenizer, state *continuousbatch.State
 	if err != nil {
 		return nil, fmt.Errorf("prefill tokenize: %w", err)
 	}
-	if cfg.BOSTokenID != 0 {
+	if cfg.BOSTokenID != 0 && (len(tokens) == 0 || tokens[0] != cfg.BOSTokenID) {
 		tokens = append([]int32{cfg.BOSTokenID}, tokens...)
 	}
 	return tokens, nil

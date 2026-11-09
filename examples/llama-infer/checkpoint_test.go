@@ -82,3 +82,15 @@ func TestAuditCheckpointRequiresUntiedHead(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 }
+
+func TestAuditCheckpointIgnoresRotaryInvFreq(t *testing.T) {
+	cfg, found := checkpointFixture()
+	found["model.layers.0.self_attn.rotary_emb.inv_freq"] = checkpointTensor{DType: "F32", Shape: []int{1}}
+	receipt, err := auditCheckpoint(cfg, found, "F32")
+	if err != nil {
+		t.Fatalf("auditCheckpoint rejected rotary_emb.inv_freq: %v", err)
+	}
+	if receipt.Verdict != "accepted" {
+		t.Fatalf("verdict = %q, want accepted", receipt.Verdict)
+	}
+}

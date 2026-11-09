@@ -263,12 +263,25 @@ func uploadRetainedWeights(arena *cudamem.Arena, d WeightDType, t *RetainedTenso
 	if t == nil || t.Elems() == 0 {
 		return WeightSlice{dtype: d}, nil
 	}
-	if d == WeightF32 || t.DType != d.CheckpointDType() {
+	if d == WeightF32 {
 		return uploadWeights(arena, d, t.DecodeFloat32())
 	}
 	packed := make([]uint16, t.Elems())
-	for i := range packed {
-		packed[i] = binary.LittleEndian.Uint16(t.Raw[i*2:])
+	switch {
+	case t.DType == d.CheckpointDType():
+		for i := range packed {
+			packed[i] = binary.LittleEndian.Uint16(t.Raw[i*2:])
+		}
+	case t.DType == "F16" && d == WeightBF16:
+		for i := range packed {
+			packed[i] = float32ToBfloat16(float16ToFloat32(binary.LittleEndian.Uint16(t.Raw[i*2:])))
+		}
+	case t.DType == "BF16" && d == WeightF16:
+		for i := range packed {
+			packed[i] = float32ToFloat16(bfloat16ToFloat32(binary.LittleEndian.Uint16(t.Raw[i*2:])))
+		}
+	default:
+		return uploadWeights(arena, d, t.DecodeFloat32())
 	}
 	s := cudamem.AllocIn[uint16](arena, "model-weight", len(packed))
 	if err := arena.Err(); err != nil {

@@ -117,6 +117,13 @@ func serveOTLPOutEnv() string {
 	return strings.TrimSpace(os.Getenv("LLAMA_SERVE_OTLP_OUT"))
 }
 
+func serveSwiGLUFP8Threads(inter int) uint32 {
+	if inter > 16*512 {
+		return 1024
+	}
+	return 512
+}
+
 func servePerfettoOutEnv() string {
 	if v := strings.TrimSpace(os.Getenv("LLAMA_SERVE_PERFETTO_OUT")); v != "" {
 		return v
@@ -504,6 +511,9 @@ func (s *serveStep) enableIKETRing(cfg iket.Config, subStages bool, ringSize int
 	if subStages && cfg.MaxEventsPerWarp < 2048 {
 		cfg.MaxEventsPerWarp = 2048
 	}
+	if subStages && s.cfg.NumHiddenLayers > 20 && cfg.MaxEventsPerWarp < 4096 {
+		cfg.MaxEventsPerWarp = 4096
+	}
 	if subStages {
 		cfg.Flags |= iket.FlagSubStages
 	}
@@ -733,7 +743,7 @@ func (s *serveStep) drainIKETSlot(slot int, kernelName string) (*iket.Trace, err
 		Names:      serveIKETStageNames(),
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("serve iket decode: %w", err)
 	}
 	tr.ResolveTimerResolutionNs()
 	pairs := len(s.iket.hostGEMMTicksInit) / 2
@@ -845,6 +855,7 @@ type ServeStepOTLPOptions struct {
 	GPUName            string
 	GPUArch            string
 	DriverVersion      string
+	PeakDRAMGBps       float64
 	HostName           string
 	Calibration        *iket.ClockCalibration
 	GEMMTicks          [][2]uint64
@@ -907,7 +918,7 @@ func (s *serveStep) expectedStepOps(sh serveShape) []*serveExpectedOp {
 	if s.fp8 {
 		swigluKernel = "ServeSwiGLUFP8"
 		swigluGrid = [3]int{m, 1, 1}
-		swigluBlock = [3]int{512, 1, 1}
+		swigluBlock = [3]int{int(serveSwiGLUFP8Threads(inter)), 1, 1}
 	}
 
 	var ops []*serveExpectedOp
@@ -949,7 +960,11 @@ func (s *serveStep) expectedStepOps(sh serveShape) []*serveExpectedOp {
 
 	addCustom("llama_infer.embedding", "embedding", -1, "embedding", "ServeEmbed", "embed", "embed_lookup", [3]int{m, 1, 1}, [3]int{256, 1, 1})
 
-	for i := range s.layers {
+	numLayers := len(s.layers)
+	if numLayers == 0 {
+		numLayers = cfg.NumHiddenLayers
+	}
+	for i := range numLayers {
 		sec := fmt.Sprintf("llama_infer.layer.%02d", i)
 		addCustom(sec, "transformer_layer", i, "attn", rmsnormKernel, "input_norm", "rmsnorm", [3]int{m, 1, 1}, [3]int{normThreads, 1, 1})
 		addGEMM(sec, "transformer_layer", i, "attn", "qkv_gemm", m, qkvDim, h)
@@ -974,7 +989,7 @@ func (s *serveStep) expectedStepOps(sh serveShape) []*serveExpectedOp {
 	}
 
 	if mo > 0 {
-		lmIdx := len(s.layers)
+		lmIdx := numLayers
 		sec := "llama_infer.lm_head"
 		addCustom(sec, "lm_head", lmIdx, "lm_head", rmsnormKernel, "final_norm", "rmsnorm", [3]int{mo, 1, 1}, [3]int{normThreads, 1, 1})
 		addGEMM(sec, "lm_head", lmIdx, "lm_head", "lm_head_gemm", mo, vocab, h)
@@ -1462,20 +1477,50 @@ func (s *serveStep) precisionString() string {
 	return "bf16"
 }
 
-func (s *serveStep) buildSessionSpan(traceID, sessionSpanID string, startNs, endNs uint64, opts *ServeStepOTLPOptions) cudaotlp.Span {
-	if endNs <= startNs {
-		endNs = startNs + 1
+func (s *serveStep) modelParamsAndWeightBytes() (paramsB float64, weightBytes int64) {
+	if s == nil {
+		return 0, 0
 	}
-	host := ""
-	if opts != nil && opts.HostName != "" {
-		host = opts.HostName
-	} else {
-		host, _ = os.Hostname()
+	cfg := &s.cfg
+	h := int64(cfg.HiddenSize)
+	inter := int64(cfg.IntermediateSize)
+	hd := int64(cfg.HeadDim())
+	qDim := int64(cfg.NumAttentionHeads) * hd
+	kvDim := int64(cfg.NumKeyValueHeads) * hd
+	qkvDim := qDim + 2*kvDim
+	vocab := int64(cfg.VocabSize)
+	layers := int64(cfg.NumHiddenLayers)
+
+	embedElems := vocab * h
+	layerProjElems := qkvDim*h + h*qDim + 2*inter*h + h*inter
+	layerNormElems := 2 * h
+	finalNormElems := h
+	headElems := int64(0)
+	if !cfg.TieWordEmbeddings {
+		headElems = vocab * h
 	}
-	gpuName := "NVIDIA L4"
-	gpuArch := "sm_89"
-	driverVer := ""
-	var cal *iket.ClockCalibration
+	totalParams := embedElems + layers*(layerProjElems+layerNormElems) + finalNormElems + headElems
+	paramsB = math.Round((float64(totalParams)/1e9)*100) / 100
+
+	projElemBytes := int64(2)
+	if s.fp8 {
+		projElemBytes = 1
+	}
+	weightBytes = (layers*layerNormElems+finalNormElems)*2 + (layers*layerProjElems+vocab*h)*projElemBytes
+	return paramsB, weightBytes
+}
+
+func (s *serveStep) detectGPUInfo(opts *ServeStepOTLPOptions) (gpuName, gpuArch, driverVer string, peakDRAMGBps float64) {
+	gpuName = "NVIDIA L4"
+	gpuArch = "sm_89"
+	if s != nil && s.dev != nil {
+		if name, err := s.dev.Name(); err == nil && name != "" {
+			gpuName = name
+		}
+		if maj, min, err := s.dev.ComputeCapability(); err == nil && maj > 0 {
+			gpuArch = fmt.Sprintf("sm_%d%d", maj, min)
+		}
+	}
 	if opts != nil {
 		if opts.GPUName != "" {
 			gpuName = opts.GPUName
@@ -1486,17 +1531,46 @@ func (s *serveStep) buildSessionSpan(traceID, sessionSpanID string, startNs, end
 		if opts.DriverVersion != "" {
 			driverVer = opts.DriverVersion
 		}
+	}
+	peakDRAMGBps = 300.0
+	if strings.Contains(gpuName, "GB10") || strings.HasPrefix(gpuArch, "sm_121") {
+		peakDRAMGBps = 273.0
+	}
+	if opts != nil && opts.PeakDRAMGBps > 0 {
+		peakDRAMGBps = opts.PeakDRAMGBps
+	}
+	return gpuName, gpuArch, driverVer, peakDRAMGBps
+}
+
+func (s *serveStep) buildSessionSpan(traceID, sessionSpanID string, startNs, endNs uint64, opts *ServeStepOTLPOptions) cudaotlp.Span {
+	if endNs <= startNs {
+		endNs = startNs + 1
+	}
+	host := ""
+	if opts != nil && opts.HostName != "" {
+		host = opts.HostName
+	} else {
+		host, _ = os.Hostname()
+	}
+	gpuName, gpuArch, driverVer, peakDRAMGBps := s.detectGPUInfo(opts)
+	var cal *iket.ClockCalibration
+	if opts != nil {
 		cal = opts.Calibration
 	}
 	if cal == nil && s != nil && s.iket != nil {
 		cal = s.iket.cal
+	}
+	paramsB, weightBytes := s.modelParamsAndWeightBytes()
+	family := "llama3"
+	if s.cfg.VocabSize == 32000 {
+		family = "llama2"
 	}
 	cov := s.iketGraphAttributionCoverage(nil, opts)
 	attrs := map[string]any{
 		"span_kind":                           cudaotlp.SpanKindCapture,
 		"engine":                              "llama-infer",
 		"precision":                           s.precisionString(),
-		"model.family":                        "llama3",
+		"model.family":                        family,
 		"model.layers":                        s.cfg.NumHiddenLayers,
 		"model.hidden_size":                   s.cfg.HiddenSize,
 		"model.intermediate_size":             s.cfg.IntermediateSize,
@@ -1505,8 +1579,11 @@ func (s *serveStep) buildSessionSpan(traceID, sessionSpanID string, startNs, end
 		"model.head_dim":                      s.cfg.HeadDim(),
 		"model.vocab_size":                    s.cfg.VocabSize,
 		"model.max_seq_len":                   s.cfg.MaxSeqLen,
+		"llama.model.params_b":                paramsB,
+		"llama.model.weight_bytes":            weightBytes,
 		"gpu.name":                            gpuName,
 		"gpu.arch":                            gpuArch,
+		"gpu.peak_dram_gbps":                  peakDRAMGBps,
 		"host.name":                           host,
 		"iket.sub_stages_enabled":             s.iket != nil && s.iket.subStages,
 		"iket.max_events_per_warp":            0,
@@ -1661,12 +1738,16 @@ func (s *serveStep) stepHierarchyToOTLP(
 		layers[len(layers)-1].ops = append(layers[len(layers)-1].ops, op)
 	}
 
+	_, _, _, peakDRAMGBps := s.detectGPUInfo(opts)
+	paramsB, modelWeightBytes := s.modelParamsAndWeightBytes()
+
 	var (
 		stepStartNs       uint64
 		stepEndNs         uint64
 		totalCustomNs     uint64
 		totalGEMMNs       uint64
 		totalGEMMFlops    int64
+		totalGEMMBytes    int64
 		customKernelCount int
 		gemmCount         int
 		stepMaxWarpSkewNs int64
@@ -1714,6 +1795,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 			layerAttnNs        uint64
 			layerMLPNs         uint64
 			layerGEMMFlops     int64
+			layerGEMMBytes     int64
 			layerMaxWarpSkewNs int64
 			layerChildSpans    []cudaotlp.Span
 		)
@@ -1767,6 +1849,8 @@ func (s *serveStep) stepHierarchyToOTLP(
 				layerGEMMFlops += flops
 				gemmBytes := int64(elemBytes)*(int64(op.gemmK)*int64(op.gemmN)+int64(op.gemmM)*int64(op.gemmK)) +
 					int64(outBytes)*int64(op.gemmM)*int64(op.gemmN)
+				totalGEMMBytes += gemmBytes
+				layerGEMMBytes += gemmBytes
 				tflops := float64(flops) / float64(opDurNs) / 1e3
 				dramGBps := float64(gemmBytes) / float64(opDurNs)
 
@@ -1933,6 +2017,8 @@ func (s *serveStep) stepHierarchyToOTLP(
 
 		layerDurNs := max(layerEndNs-layerStartNs, 1)
 		layerTFLOPS := float64(layerGEMMFlops) / float64(layerDurNs) / 1e3
+		layerDRAMGBps := float64(layerGEMMBytes) / float64(layerDurNs)
+		layerBWPct := layerDRAMGBps / peakDRAMGBps * 100.0
 		layerSpan := cudaotlp.Span{
 			TraceID:  traceID,
 			SpanID:   layerSpanID,
@@ -1945,6 +2031,8 @@ func (s *serveStep) stepHierarchyToOTLP(
 				"engine":                    "llama-infer",
 				"phase":                     phase,
 				"precision":                 precision,
+				"llama.model.params_b":      paramsB,
+				"llama.model.weight_bytes":  modelWeightBytes,
 				"layer.index":               lg.layerIndex,
 				"layer.type":                lg.layerType,
 				"layer.duration_ns":         int64(layerDurNs),
@@ -1956,7 +2044,10 @@ func (s *serveStep) stepHierarchyToOTLP(
 				"layer.gemm_share":          float64(layerGEMMNs) / float64(layerDurNs),
 				"layer.max_warp_skew_ns":    layerMaxWarpSkewNs,
 				"layer.gemm_flops":          layerGEMMFlops,
+				"layer.gemm_bytes":          layerGEMMBytes,
 				"layer.achieved_tflops":     layerTFLOPS,
+				"cuda.achieved_dram_gbps":   layerDRAMGBps,
+				"cuda.roofline_bw_pct":      layerBWPct,
 			},
 		}
 		bodySpans = append(bodySpans, layerSpan)
@@ -1991,6 +2082,8 @@ func (s *serveStep) stepHierarchyToOTLP(
 	}
 
 	stepDurNs := max(stepEndNs-stepStartNs, 1)
+	stepDRAMGBps := float64(totalGEMMBytes) / float64(stepDurNs)
+	stepBWPct := stepDRAMGBps / peakDRAMGBps * 100.0
 	stepSpanKind := cudaotlp.SpanKindStep
 	stepSpanName := "llama_infer.step.decode"
 	if phase == "prefill" {
@@ -2002,6 +2095,8 @@ func (s *serveStep) stepHierarchyToOTLP(
 		"engine":                             "llama-infer",
 		"phase":                              phase,
 		"precision":                          precision,
+		"llama.model.params_b":               paramsB,
+		"llama.model.weight_bytes":           modelWeightBytes,
 		"step.index":                         stepIdx,
 		"batch_rows":                         batchRows,
 		"padded_rows":                        sh.rows,
@@ -2017,7 +2112,10 @@ func (s *serveStep) stepHierarchyToOTLP(
 		"step.custom_kernel_share":           float64(totalCustomNs) / float64(stepDurNs),
 		"step.gemm_share":                    float64(totalGEMMNs) / float64(stepDurNs),
 		"step.gemm_flops":                    totalGEMMFlops,
+		"step.gemm_bytes":                    totalGEMMBytes,
 		"step.achieved_tflops":               float64(totalGEMMFlops) / float64(stepDurNs) / 1e3,
+		"cuda.achieved_dram_gbps":            stepDRAMGBps,
+		"cuda.roofline_bw_pct":               stepBWPct,
 		"step.custom_kernel_count":           customKernelCount,
 		"step.gemm_count":                    gemmCount,
 		"step.max_warp_skew_ns":              stepMaxWarpSkewNs,
