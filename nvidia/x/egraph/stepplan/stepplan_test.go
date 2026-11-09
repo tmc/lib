@@ -708,7 +708,8 @@ func TestSoundness(t *testing.T) {
 		}
 
 		// Nested layer_slice inside another chain's slice must return ErrUnsupported
-		// (including all saturated forms of ls(0,2, seq(ls(0,2,d), d))).
+		// (including all saturated forms of ls(0,2, seq(ls(0,2,d), d)) and nested
+		// layer_slice inside par branches).
 		nb := stepplan.NewBuilder()
 		nestedRoot := nb.LayerSlice(0, 2, nb.Seq(nb.LayerSlice(0, 2, nb.Decode(2, 2)), nb.Decode(2, 2)))
 		if _, _, _, _, err := stepplan.SaturateAndExtract(
@@ -725,11 +726,78 @@ func TestSoundness(t *testing.T) {
 		if len(nestedCandidates) < 2 {
 			t.Fatalf("nested layer_slice saturated root class has %d candidates, want >= 2", len(nestedCandidates))
 		}
+		nestedCandidates = append(nestedCandidates,
+			&egraph.Expr{
+				Op: "layer_slice:lo=0:hi=2",
+				Children: []*egraph.Expr{{
+					Op: "par",
+					Children: []*egraph.Expr{
+						{Op: "part:sms=14"},
+						{Op: "layer_slice:lo=0:hi=2", Children: []*egraph.Expr{{Op: "decode:M=2:ctx=2"}}},
+						{Op: "part:sms=42"},
+						{Op: "prefill:req=2:start=0:len=2"},
+					},
+				}},
+			},
+			&egraph.Expr{
+				Op: "layer_slice:lo=0:hi=2",
+				Children: []*egraph.Expr{{
+					Op: "par",
+					Children: []*egraph.Expr{
+						{Op: "part:sms=14"},
+						{Op: "decode:M=2:ctx=2"},
+						{Op: "part:sms=42"},
+						{Op: "layer_slice:lo=0:hi=2", Children: []*egraph.Expr{{Op: "prefill:req=2:start=0:len=2"}}},
+					},
+				}},
+			},
+		)
 		mNested := stepplan.NewToyModel(1)
 		stNested := stepplan.NewToyState(1, mNested)
 		for cIdx, cand := range nestedCandidates {
 			if _, err := stepplan.Interpret(cand, mNested, stNested); !errors.Is(err, stepplan.ErrUnsupported) {
 				t.Fatalf("nested layer_slice candidate[%d] (%s) Interpret err = %v, want wrapping ErrUnsupported", cIdx, cand, err)
+			}
+		}
+
+		// A par branch revisiting a (slot, pos) touched earlier in the same slice
+		// must preserve the visit count across ToyState.clone() and match the
+		// unsliced execution.
+		parRevisitBody := &egraph.Expr{
+			Op: "seq",
+			Children: []*egraph.Expr{
+				{Op: "decode_slot:req=0:ctx=2"},
+				{
+					Op: "par",
+					Children: []*egraph.Expr{
+						{Op: "part:sms=14"},
+						{Op: "decode_slot:req=0:ctx=2"},
+						{Op: "part:sms=42"},
+						{Op: "prefill:req=2:start=0:len=2"},
+					},
+				},
+			},
+		}
+		parRevisitSplit := &egraph.Expr{
+			Op: "layer_slice:lo=1:hi=2",
+			Children: []*egraph.Expr{{
+				Op:       "layer_slice:lo=0:hi=1",
+				Children: []*egraph.Expr{parRevisitBody},
+			}},
+		}
+		for _, seed := range []int64{1, 7, 19, 42} {
+			m := stepplan.NewToyModel(seed)
+			st := stepplan.NewToyState(seed, m)
+			flatRes, err := stepplan.Interpret(parRevisitBody, m, st)
+			if err != nil {
+				t.Fatalf("seed %d Interpret(parRevisitBody) failed: %v", seed, err)
+			}
+			slicedRes, err := stepplan.Interpret(parRevisitSplit, m, st)
+			if err != nil {
+				t.Fatalf("seed %d Interpret(parRevisitSplit) failed: %v", seed, err)
+			}
+			if err := stepplan.EquivalentExec(flatRes, slicedRes); err != nil {
+				t.Fatalf("seed %d parRevisitSplit EquivalentExec failed: %v", seed, err)
 			}
 		}
 	})

@@ -200,12 +200,13 @@ func DiffLaunchOps(got, want []LaunchOp) []LaunchDiff {
 // e-graph expression and lowered substep/kernel sequences for every configured
 // bucket and computing the deterministic [Plan.PlanHash].
 //
-// When [ScheduleSpec.LayerSlice] > 0, sequential ([ScheduleSeqDecodePrefill],
-// [ScheduleSeqPrefillDecode]) and parallel ([ScheduleParSplit]) schedules
-// interleave decode and prefill substeps across each [lo, hi) layer slice. Any
-// runtime that binds and executes those interleaved substeps must maintain a
-// per-substep residual buffer across slice boundaries (whereas today's
-// serveStep in examples/llama-infer allocates a single shared s.x buffer).
+// When 0 < [ScheduleSpec.LayerSlice] < [ModelDims.Layers], sequential
+// ([ScheduleSeqDecodePrefill], [ScheduleSeqPrefillDecode]) and parallel
+// ([ScheduleParSplit]) schedules interleave decode and prefill substeps across
+// each [lo, hi) layer slice. Any runtime that binds and executes those
+// interleaved substeps must maintain a per-substep residual buffer across
+// slice boundaries (whereas today's serveStep in examples/llama-infer allocates
+// a single shared s.x buffer).
 func LowerPlan(cfg PlanConfig) (*Plan, error) {
 	model := cfg.Model.normalized()
 	if err := model.Validate(); err != nil {
@@ -1354,11 +1355,11 @@ func lowerEPOps(model ModelDims, ep int, key BucketKey) ([]LaunchOp, error) {
 // [StepDescriptor] (including its wire-encodable [*stepdesc.Descriptor]) and
 // one ordered [LaunchOp] slice per substep.
 //
-// When plan uses [ScheduleSpec.LayerSlice] > 0 with a sequential
-// ([ScheduleSeqDecodePrefill], [ScheduleSeqPrefillDecode]) or parallel
-// ([ScheduleParSplit]) schedule, the returned substeps interleave decode and
-// prefill across each [LayerLo, LayerHi) slice; any runtime that binds them
-// needs a per-substep residual buffer (whereas today's serveStep in
+// When plan uses 0 < [ScheduleSpec.LayerSlice] < [ModelDims.Layers] with a
+// sequential ([ScheduleSeqDecodePrefill], [ScheduleSeqPrefillDecode]) or
+// parallel ([ScheduleParSplit]) schedule, the returned substeps interleave
+// decode and prefill across each [LayerLo, LayerHi) slice; any runtime that
+// binds them needs a per-substep residual buffer (whereas today's serveStep in
 // examples/llama-infer has a single shared s.x buffer).
 func LowerStep(plan *Plan, step StepInput) ([]StepDescriptor, [][]LaunchOp, error) {
 	if err := plan.Validate(); err != nil {
