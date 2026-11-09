@@ -308,6 +308,15 @@ type Snapshot struct {
 }
 
 func (s Snapshot) Validate() error {
+	if s.Compiler.FlightDir != "" {
+		t, err := s.Tracing.Resolve()
+		if err != nil {
+			return err
+		}
+		if t.IKETEnabled || t.IKETOTLPOut != "" || t.IKETPerfettoOut != "" {
+			return fmt.Errorf("flight recording cannot share continuous IKET buffers")
+		}
+	}
 	if s.Compiler.FlightDir != "" && s.Tracing.Mode != "" && !strings.HasPrefix(s.Tracing.Mode, "iket-") {
 		return fmt.Errorf("trace.flight_dir requires an IKET trace.mode when a mode is selected")
 	}

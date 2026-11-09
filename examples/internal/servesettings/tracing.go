@@ -20,6 +20,9 @@ func (t Tracing) Resolve() (Tracing, error) {
 	if sample.Kind == cudaotlp.SampleEvery && t.BaselineSampleOneInN > 1000000000/sample.N {
 		return t, fmt.Errorf("trace.sample and baseline sampling product exceeds 1000000000")
 	}
+	if t.Mode == "" && t.RequestsEnabled && (t.IKETEnabled || t.IKETOTLPOut != "" || t.IKETPerfettoOut != "") {
+		return t, fmt.Errorf("request tracing cannot share continuous IKET buffers")
+	}
 	if t.Mode == "" {
 		if t.Out != "" {
 			return t, fmt.Errorf("trace.out requires trace.mode")

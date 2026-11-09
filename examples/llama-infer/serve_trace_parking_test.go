@@ -169,3 +169,14 @@ func TestServeTraceSamplingProductBounds(t *testing.T) {
 		t.Fatal("accepted sampling product whose downstream rate can overflow")
 	}
 }
+
+func TestServeTraceCaptureOwnershipContradictions(t *testing.T) {
+	for _, values := range []map[string]any{
+		{"trace.requests_enabled": true, "trace.iket_otlp_out": "trace"},
+		{"trace.flight_dir": "flight", "trace.mode": "iket-stage", "trace.out": "trace"},
+	} {
+		if _, err := servesettings.New(servesettings.Options{Bootstrap: values}); err == nil {
+			t.Fatal("accepted shared continuous/request buffer ownership", values)
+		}
+	}
+}
