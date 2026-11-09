@@ -17,6 +17,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
 	"github.com/tmc/lib/nvidia/x/cudatma"
+	"github.com/tmc/lib/nvidia/x/nvfatbinx"
 )
 
 // FatbinMagic opens every CUDA fatbin container.
@@ -133,64 +134,34 @@ func BuildFatbin(entries []FatbinEntry) ([]byte, error) {
 }
 
 // InspectFatbin lists the entries of one or more concatenated fatbin
-// containers. Errors carry the byte offset of the bad header.
+// containers, as read by [nvfatbinx.Inspect]. Errors carry the byte offset
+// of the bad header.
 func InspectFatbin(data []byte) ([]FatbinEntry, error) {
-	var entries []FatbinEntry
-	for pos := 0; pos < len(data); {
-		if len(data)-pos < fatbinHeaderSize {
-			return nil, fmt.Errorf("inspect fatbin: truncated container header at offset %d", pos)
-		}
-		if m := binary.LittleEndian.Uint32(data[pos:]); m != FatbinMagic {
-			return nil, fmt.Errorf("inspect fatbin: bad magic %#x at offset %d", m, pos)
-		}
-		hsize := int(binary.LittleEndian.Uint16(data[pos+6:]))
-		size := binary.LittleEndian.Uint64(data[pos+8:])
-		if hsize < fatbinHeaderSize || uint64(len(data)-pos-hsize) < size {
-			return nil, fmt.Errorf("inspect fatbin: container at offset %d overruns the data", pos)
-		}
-		start := pos + hsize
-		end := start + int(size)
-		for p := start; p < end; {
-			if end-p < fatbinEntrySize {
-				return nil, fmt.Errorf("inspect fatbin: truncated entry header at offset %d", p)
-			}
-			kind := int(binary.LittleEndian.Uint16(data[p:]))
-			ehsize := int(binary.LittleEndian.Uint32(data[p+4:]))
-			psize := binary.LittleEndian.Uint64(data[p+8:])
-			if ehsize < fatbinEntrySize || uint64(end-p-ehsize) < psize {
-				return nil, fmt.Errorf("inspect fatbin: entry at offset %d overruns its container", p)
-			}
-			if kind != FatbinKindPTX && kind != FatbinKindCubin {
-				return nil, fmt.Errorf("inspect fatbin: entry at offset %d has kind %d", p, kind)
-			}
-			flags := binary.LittleEndian.Uint64(data[p+40:])
-			e := FatbinEntry{
-				Kind:         kind,
-				SM:           int(binary.LittleEndian.Uint32(data[p+28:])),
-				ArchSpecific: flags&fatbinFlagArchSpecific != 0,
-				Minor:        int(binary.LittleEndian.Uint16(data[p+24:])),
-				Major:        int(binary.LittleEndian.Uint16(data[p+26:])),
-				Compressed:   flags&(fatbinFlagCompressLZ4|fatbinFlagCompressZstd) != 0,
-			}
-			if e.Compressed {
-				if csize := binary.LittleEndian.Uint32(data[p+16:]); uint64(csize) > psize {
-					return nil, fmt.Errorf("inspect fatbin: entry at offset %d has compressed size %d beyond its payload %d", p, csize, psize)
-				}
-				e.UncompressedSize = int(binary.LittleEndian.Uint64(data[p+56:]))
-			} else {
-				payload := data[p+ehsize : p+ehsize+int(psize)]
-				if kind == FatbinKindPTX {
-					payload = bytes.TrimRight(payload, "\x00")
-				}
-				e.Payload = payload
-			}
-			entries = append(entries, e)
-			p += ehsize + int(psize)
-		}
-		pos = end
+	list, err := nvfatbinx.Inspect(data)
+	if err != nil {
+		return nil, fmt.Errorf("inspect fatbin: %w", err)
 	}
-	if len(entries) == 0 {
-		return nil, fmt.Errorf("inspect fatbin: no entries")
+	entries := make([]FatbinEntry, len(list))
+	for i, e := range list {
+		arch, specific := strings.CutSuffix(e.Arch, "a")
+		sm, err := strconv.Atoi(arch)
+		if err != nil {
+			return nil, fmt.Errorf("inspect fatbin: entry %d has architecture %q", i, e.Arch)
+		}
+		kind := FatbinKindCubin
+		if e.Kind == nvfatbinx.PTX {
+			kind = FatbinKindPTX
+		}
+		entries[i] = FatbinEntry{
+			Kind:             kind,
+			SM:               sm,
+			ArchSpecific:     specific,
+			Major:            e.Major,
+			Minor:            e.Minor,
+			Compressed:       e.Compressed,
+			UncompressedSize: e.UncompressedSize,
+			Payload:          e.Data,
+		}
 	}
 	return entries, nil
 }
