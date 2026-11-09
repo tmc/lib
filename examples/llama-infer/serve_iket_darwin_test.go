@@ -32,7 +32,7 @@ const (
 	serveAttentionThreads = 128
 	serveSplitBlocks      = 512
 	serveMaxSplits        = 16
-	baselineServeCUSHA256 = "94af9d17a304b76c988ff10cf565c5b35ff88aeb5b9d667e29cb8441e451ae23"
+	baselineServeCUSHA256 = "d0cf770bdb45190f5be0ab7a6b3bcd185b3dfcc65590094561cd1151373fc753"
 )
 
 type serveLayer struct{}
@@ -138,7 +138,7 @@ func TestServeCUDisabledByteIdentical(t *testing.T) {
 	}
 	sum := sha256.Sum256([]byte(baselineSrc))
 	if got := hex.EncodeToString(sum[:]); got != baselineServeCUSHA256 {
-		t.Fatalf("reconstructed baseline serve.cu sha256 = %s, want %s (4a16af9d1)", got, baselineServeCUSHA256)
+		t.Fatalf("reconstructed baseline serve.cu sha256 = %s, want %s", got, baselineServeCUSHA256)
 	}
 }
 

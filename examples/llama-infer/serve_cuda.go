@@ -377,14 +377,8 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 	if cfg.NumKeyValueHeads > 0 {
 		group = cfg.NumAttentionHeads / cfg.NumKeyValueHeads
 	}
-	if hd < 8 || hd > 128 || hd&(hd-1) != 0 || group < 1 || group > 8 || group*cfg.NumKeyValueHeads != cfg.NumAttentionHeads {
-		return nil, fmt.Errorf("serve step: unsupported attention shape: %d heads, %d kv heads, head dim %d", cfg.NumAttentionHeads, cfg.NumKeyValueHeads, hd)
-	}
-	// ServeRMSNorm holds a row in registers, eight values per thread in
-	// whole warps of at most 1024 threads, and ServeSwiGLU loads four values
-	// at a time.
-	if h := cfg.HiddenSize; h%256 != 0 || h > 8*1024 || cfg.IntermediateSize%4 != 0 {
-		return nil, fmt.Errorf("serve step: unsupported widths: hidden %d, intermediate %d", h, cfg.IntermediateSize)
+	if err := checkServeShape(cfg, false); err != nil {
+		return nil, fmt.Errorf("serve step: %w", err)
 	}
 	if slots <= 0 || slots > serveDecodeRows {
 		return nil, fmt.Errorf("serve step: %d slots, want 1 to %d", slots, serveDecodeRows)
@@ -409,10 +403,8 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 		tiled:    hd == 64 && group*servePrefillTile == 64 && !snapshot.Prefill.UntiledAttention,
 		fp8:      w.fp8 || strings.EqualFold(snapshot.Model.WeightDType, "fp8"),
 		pageable: snapshot.Prefill.PageableIO, hostTiming: snapshot.Tracing.HostTiming}
-	if s.fp8 {
-		if inter%4 != 0 || inter > 16*1024 || qDim%4 != 0 || vocab%4 != 0 || qkvDim%4 != 0 {
-			return nil, fmt.Errorf("serve step: unsupported fp8 widths: hidden %d, intermediate %d, vocab %d", h, inter, vocab)
-		}
+	if err := checkServeShape(cfg, s.fp8); err != nil {
+		return nil, fmt.Errorf("serve step: %w", err)
 	}
 	defer func() {
 		if err != nil {

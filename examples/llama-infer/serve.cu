@@ -1155,9 +1155,49 @@ extern "C" __global__ void ServeRMSNormFP8(float* __restrict__ x, const int* __r
     } SERVE_IKET_SUB_END() SERVE_IKET_END()
 }
 
+// swiglu_fp8_4 returns silu(g)*u for four gate and up values after scaling
+// each by the row's activation scale sx and its column's weight scale.
+__device__ __forceinline__ float4 swiglu_fp8_4(float4 g, float4 u, float sx, float4 gw, float4 uw) {
+    g.x *= sx * gw.x; g.y *= sx * gw.y; g.z *= sx * gw.z; g.w *= sx * gw.w;
+    u.x *= sx * uw.x; u.y *= sx * uw.y; u.z *= sx * uw.z; u.w *= sx * uw.w;
+    float4 v;
+    v.x = (g.x / (1.0f + expf(-g.x))) * u.x;
+    v.y = (g.y / (1.0f + expf(-g.y))) * u.y;
+    v.z = (g.z / (1.0f + expf(-g.z))) * u.z;
+    v.w = (g.w / (1.0f + expf(-g.w))) * u.w;
+    return v;
+}
+
+// swiglu_fp8_wide is ServeSwiGLUFP8 for a row wider than the 16 values per
+// thread it holds in registers. It computes the row twice, once for its
+// largest magnitude and once to store it, rather than holding it, so any
+// width fits. The two passes compute each value by the same expression as
+// the register path, so the stored bytes are the same.
+__device__ __forceinline__ void swiglu_fp8_wide(const float4* __restrict__ row,
+    const float4* __restrict__ gw4, float sx, unsigned* __restrict__ o4,
+    float* __restrict__ scale_out, int r, int n4, float* red) {
+    const float4* uw4 = gw4 + n4;
+    float amax = 0.0f;
+    for (int i = threadIdx.x; i < n4; i += blockDim.x) {
+        float4 v = swiglu_fp8_4(row[i], row[n4 + i], sx, gw4[i], uw4[i]);
+        amax = fmaxf(amax, fabsf(v.x));
+        amax = fmaxf(amax, fabsf(v.y));
+        amax = fmaxf(amax, fabsf(v.z));
+        amax = fmaxf(amax, fabsf(v.w));
+    }
+    float max_v = fmaxf(block_max(amax, red), 1e-12f);
+    if (threadIdx.x == 0) scale_out[r] = max_v * (1.0f / 448.0f);
+    float inv = 448.0f / max_v;
+    for (int i = threadIdx.x; i < n4; i += blockDim.x) {
+        float4 v = swiglu_fp8_4(row[i], row[n4 + i], sx, gw4[i], uw4[i]);
+        o4[i] = pack_fp8x4(v.x * inv, v.y * inv, v.z * inv, v.w * inv);
+    }
+}
+
 // ServeSwiGLUFP8 writes silu(gate)*up for each row in float8_e4m3fn and
 // writes the row's dequantization scale to scale_out[r]. inter is a multiple
-// of 4 and at most 16*blockDim.
+// of 4. A row of at most 16*blockDim values is held in registers; a wider
+// one, such as the 28672 of a 70B model, is computed twice instead.
 // Grid: rows. Block: a multiple of 32, at most 1024.
 extern "C" __global__ void ServeSwiGLUFP8(const float* __restrict__ gu,
     const int* __restrict__ slots, const float* __restrict__ x_scale,
@@ -1171,6 +1211,12 @@ extern "C" __global__ void ServeSwiGLUFP8(const float* __restrict__ gu,
         if (threadIdx.x == 0) scale_out[r] = 0.0f;
         return;
     } SERVE_IKET_BEGIN(SERVE_IKET_SWIGLU) SERVE_IKET_SUB_BEGIN(SERVE_IKET_SWIGLU_SILU_COMPUTE)
+    if (n4 > 4 * (int)blockDim.x) {
+        swiglu_fp8_wide(reinterpret_cast<const float4*>(gu + (long long)r * 2 * inter),
+            reinterpret_cast<const float4*>(w_scale), x_scale[r], o4, scale_out, r, n4, red);
+        SERVE_IKET_SUB_END() SERVE_IKET_END()
+        return;
+    }
     const float4* row = reinterpret_cast<const float4*>(gu + (long long)r * 2 * inter);
     const float4* gw4 = reinterpret_cast<const float4*>(w_scale);
     const float4* uw4 = gw4 + n4;
