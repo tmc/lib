@@ -165,7 +165,7 @@ func TestTMAGather4Spec(t *testing.T) {
 			t.Fatalf("target %s FormatPTX() failed: %v", target, err)
 		}
 		for _, want := range []string{
-			"cp.async.bulk.tensor.2d.shared::cta.global.tile.gather4.mbarrier::complete_tx::bytes",
+			"cp.async.bulk.tensor.2d.shared::cta.global.tile::gather4.mbarrier::complete_tx::bytes",
 			".L2::cache_hint",
 		} {
 			if !strings.Contains(ptx, want) {
@@ -185,7 +185,7 @@ func TestTMAGather4Spec(t *testing.T) {
 	if err != nil {
 		t.Fatalf("scatter4 FormatPTX() failed: %v", err)
 	}
-	if !strings.Contains(scatterPTX, "cp.async.bulk.tensor.2d.global.shared::cta.tile.scatter4") {
+	if !strings.Contains(scatterPTX, "cp.async.bulk.tensor.2d.global.shared::cta.tile::scatter4.bulk_group") {
 		t.Fatalf("scatter4 FormatPTX() = %q, missing scatter4 opcode", scatterPTX)
 	}
 	if strings.Contains(scatterPTX, ".L2::cache_hint") {
@@ -202,6 +202,14 @@ func TestTMAGather4Spec(t *testing.T) {
 		{
 			name: "sm_90a rejected for gather4",
 			spec: TMAGather4Spec{Target: TargetSM90a, Mode: TMAGather4Load, ColDim: 32, ElemBytes: 4, RowIndices: [4]int32{0, 1, 2, 3}},
+		},
+		{
+			name: "sm_121a rejected for scatter4",
+			spec: TMAGather4Spec{Target: TargetSM121a, Mode: TMAScatter4Store, ColDim: 32, ElemBytes: 4, RowIndices: [4]int32{0, 1, 2, 3}},
+		},
+		{
+			name: "sm_120a rejected for scatter4",
+			spec: TMAGather4Spec{Target: TargetSM120a, Mode: TMAScatter4Store, ColDim: 32, ElemBytes: 4, RowIndices: [4]int32{0, 1, 2, 3}},
 		},
 		{
 			name: "invalid mode",
@@ -417,5 +425,5 @@ func ExampleTMAGather4Spec() {
 	// Output:
 	// createpolicy.fractional.L2::evict_first.L2::evict_unchanged.b64 %0, %1;
 	// 512
-	// cp.async.bulk.tensor.2d.shared::cta.global.tile.gather4.mbarrier::complete_tx::bytes.L2::cache_hint [%0], [%1, {%2, %3, %4, %5, %6}], [%7], %8;
+	// cp.async.bulk.tensor.2d.shared::cta.global.tile::gather4.mbarrier::complete_tx::bytes.L2::cache_hint [%0], [%1, {%2, %3, %4, %5, %6}], [%7], %8;
 }

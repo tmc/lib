@@ -91,8 +91,9 @@ const (
 )
 
 // TMAGather4Spec describes a Blackwell (sm_100a, sm_103a, sm_100f, sm_120a,
-// sm_121a) 2D TMA .gather4 or .scatter4 transfer that gathers or scatters four
-// non-contiguous global rows of width ColDim elements in a single instruction.
+// sm_121a) 2D TMA .tile::gather4 or .tile::scatter4 transfer that gathers or
+// scatters four non-contiguous global rows of width ColDim elements in a
+// single instruction. sm_120a and sm_121a have only the gather.
 type TMAGather4Spec struct {
 	Target     string
 	Mode       TMAGather4Mode
@@ -118,6 +119,11 @@ func (s TMAGather4Spec) Validate() error {
 	}
 	if s.Mode != TMAGather4Load && s.Mode != TMAScatter4Store {
 		return fmt.Errorf("unsupported gather4 mode %q", s.Mode)
+	}
+	// ptxas 13.4 and 13.5: "Feature '.tile::scatter4' not supported on
+	// .target 'sm_121a'", and likewise sm_120a. Both accept .tile::gather4.
+	if s.Mode == TMAScatter4Store && (s.Target == TargetSM120a || s.Target == TargetSM121a) {
+		return fmt.Errorf("scatter4 is not supported on target %q", s.Target)
 	}
 	if s.ElemBytes != 1 && s.ElemBytes != 2 && s.ElemBytes != 4 {
 		return fmt.Errorf("element bytes %d must be 1, 2, or 4", s.ElemBytes)
@@ -149,8 +155,8 @@ func (s TMAGather4Spec) TransferBytes() int {
 }
 
 // FormatPTX emits the PTX cp.async.bulk.tensor.2d instruction for a 4-row
-// .gather4 load or .scatter4 store, appending .L2::cache_hint when L2Policy is
-// non-nil.
+// .tile::gather4 load or .tile::scatter4 store, appending .L2::cache_hint when
+// L2Policy is non-nil. The store completes through the bulk async-group.
 func (s TMAGather4Spec) FormatPTX() (string, error) {
 	if err := s.Validate(); err != nil {
 		return "", err
@@ -158,14 +164,14 @@ func (s TMAGather4Spec) FormatPTX() (string, error) {
 	switch s.Mode {
 	case TMAGather4Load:
 		if s.L2Policy != nil {
-			return "cp.async.bulk.tensor.2d.shared::cta.global.tile.gather4.mbarrier::complete_tx::bytes.L2::cache_hint [%0], [%1, {%2, %3, %4, %5, %6}], [%7], %8;", nil
+			return "cp.async.bulk.tensor.2d.shared::cta.global.tile::gather4.mbarrier::complete_tx::bytes.L2::cache_hint [%0], [%1, {%2, %3, %4, %5, %6}], [%7], %8;", nil
 		}
-		return "cp.async.bulk.tensor.2d.shared::cta.global.tile.gather4.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3, %4, %5, %6}], [%7];", nil
+		return "cp.async.bulk.tensor.2d.shared::cta.global.tile::gather4.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3, %4, %5, %6}], [%7];", nil
 	case TMAScatter4Store:
 		if s.L2Policy != nil {
-			return "cp.async.bulk.tensor.2d.global.shared::cta.tile.scatter4.L2::cache_hint [%0, {%1, %2, %3, %4, %5}], [%6], %7;", nil
+			return "cp.async.bulk.tensor.2d.global.shared::cta.tile::scatter4.bulk_group.L2::cache_hint [%0, {%1, %2, %3, %4, %5}], [%6], %7;", nil
 		}
-		return "cp.async.bulk.tensor.2d.global.shared::cta.tile.scatter4 [%0, {%1, %2, %3, %4, %5}], [%6];", nil
+		return "cp.async.bulk.tensor.2d.global.shared::cta.tile::scatter4.bulk_group [%0, {%1, %2, %3, %4, %5}], [%6];", nil
 	default:
 		return "", fmt.Errorf("unsupported gather4 mode %q", s.Mode)
 	}

@@ -74,7 +74,7 @@ func TestPlanLoRAGather(t *testing.T) {
 	if len(specs) != 9 || specs[2].RowIndices != [4]int32{0, 3, 7, 7} {
 		t.Fatalf("Gather4Specs = %+v", specs)
 	}
-	if ptx, err := specs[0].FormatPTX(); err != nil || !strings.Contains(ptx, ".gather4") {
+	if ptx, err := specs[0].FormatPTX(); err != nil || !strings.Contains(ptx, ".tile::gather4") {
 		t.Fatalf("FormatPTX = %q, %v", ptx, err)
 	}
 	if _, err := p.Gather4Specs("sm_100a", 2, 4); err == nil {

@@ -380,7 +380,7 @@ func TestRoutingPlanGather4Specs(t *testing.T) {
 		t.Fatalf("%d specs for %d quads", len(specs), len(p.Gather4Indices))
 	}
 	ptx, err := specs[0].FormatPTX()
-	if err != nil || !strings.Contains(ptx, "tile.gather4") {
+	if err != nil || !strings.Contains(ptx, "tile::gather4") {
 		t.Fatalf("FormatPTX = %q, %v", ptx, err)
 	}
 	if _, err := p.Gather4Specs("sm_90a", 64, 2); err == nil {
