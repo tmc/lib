@@ -20,6 +20,7 @@ import (
 // lane44/50 budget is 30000 spans plus events per minute; this is an admission
 // bound, not a measured overhead or export-volume claim.
 type flightSpanEncoder struct {
+	budget int
 	mu     sync.Mutex
 	minute time.Time
 	used   int
@@ -99,7 +100,11 @@ func (e *flightSpanEncoder) encode(ctx context.Context, w io.Writer, d fr.TailDe
 		if _, err := cudaotlp.InspectExport(spans); err != nil {
 			return fmt.Errorf("serve flight recorder: span schema: %w", err)
 		}
-		if e.used+count > 30000 {
+		budget := e.budget
+		if budget == 0 {
+			budget = 30000
+		}
+		if e.used+count > budget {
 			return fmt.Errorf("%w: flight spans and events per minute", fr.ErrEscalationRefused)
 		}
 		if err := cudaotlp.WriteSpansJSONL(w, spans); err != nil {

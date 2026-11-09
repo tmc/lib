@@ -300,6 +300,17 @@ func flightOptionsFromSettings(snapshot *servesettings.Snapshot, base serveFligh
 	c := snapshot.Compiler
 	base.Dir, base.Ring = c.FlightDir, c.FlightRingSlots
 	base.TestDelayStep, base.TestDelay = uint64(c.FlightTestDelayStep), time.Duration(c.FlightTestDelayNS)
+
+	t := snapshot.Tracing
+	base.SampleEvery = uint64(t.BaselineSampleOneInN)
+	base.TTFTTarget = time.Duration(t.TailTTFTThresholdMS * float64(time.Millisecond))
+	base.ITLTarget = time.Duration(t.TailITLThresholdMS * float64(time.Millisecond))
+	base.ignoreErrors = !t.TailKeepOnError
+	// Zero leaves the continuous target unbounded; the lane50 hard cap remains.
+	base.eventBudget = 30000
+	if t.ContinuousEventsPerMinute > 0 {
+		base.eventBudget = min(base.eventBudget, t.ContinuousEventsPerMinute)
+	}
 	return base, nil
 }
 

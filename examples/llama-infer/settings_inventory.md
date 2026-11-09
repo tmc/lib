@@ -8,6 +8,8 @@ Non-graph live transitions (`live_next_step` with `graph_impact = none`, or `liv
 
 With default settings (`serve.pre_capture_graphs = false`), `warmSettings` captures no bf16 CUDA graphs at startup or during live transitions; for fp8 it keeps the 9 decode graphs built at startup on the initial attach and re-captures those 9 shapes on a live transition. Other missing shapes are captured on first use via `s.graph(sh)` (matching the `b9ede6838` baseline). When opt-in `serve.pre_capture_graphs = true` is enabled, `warmSettings` pre-captures the conservative shape set under `serveBackend.stepMu` because `serveStep` shares one device arena and CUDA stream; the resulting step-path stall duration is measured and recorded in `serveGraphWarmStats.DurationMS` and `Snapshot.WarmDurationMS`.
 
+When flight recording starts, it snapshots `trace.tail_keep_on_error`, `trace.tail_ttft_threshold_ms`, `trace.tail_itl_threshold_ms`, `trace.baseline_sample_one_in_n`, and `trace.continuous_events_per_minute`. Changing those values while flight recording is active is NACKed and requires restart; their registry mutability remains live for other modes. Zero TTFT and ITL thresholds disable their respective flight triggers. A zero continuous-event target sets no configured continuous target, while flight recording retains its hard limit of 30,000 spans plus events per minute.
+
 ## Registered Settings
 
 | Key | Resource.Field | Flag | Env | Type | Default | Range | Mutability | Graph Impact | Notes / Replaced Env |

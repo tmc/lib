@@ -3337,7 +3337,11 @@ func (rt *serveRequestTrace) plan(id uint64, sh serveShape, p *serveStepTrace) *
 			return nil
 		}
 	}
-	job := &serveTraceJob{snapshot: rt.step.runtimeSnapshot, id: int64(id), slot: slot, sh: sh, plan: p, members: members, sub: rt.flight != nil, flightTracked: tracked}
+	var snapshot *servesettings.Snapshot
+	if rt.step != nil {
+		snapshot = rt.step.runtimeSnapshot
+	}
+	job := &serveTraceJob{snapshot: snapshot, id: int64(id), slot: slot, sh: sh, plan: p, members: members, sub: rt.flight != nil, flightTracked: tracked}
 
 	for _, m := range members {
 		job.sub = job.sub || m.trace.SubStages

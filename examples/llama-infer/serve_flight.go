@@ -17,6 +17,8 @@ import (
 // Defaults remain off; Dir opts in at startup. Live changes require draining the
 // old recorder before replacing its immutable retention and sampling policy.
 type serveFlightOptions struct {
+	ignoreErrors                         bool
+	eventBudget                          int
 	TestDelayStep                        uint64
 	TestDelay                            time.Duration
 	Dir                                  string
@@ -61,6 +63,7 @@ func (o serveFlightOptions) validate() error {
 // The request and step bounds also bound pending completion metadata. It never
 // claims an absent or overwritten device buffer was captured.
 type serveFlightRecorder struct {
+	ignoreErrors          bool
 	delay                 *serveFlightDelay
 	cleanup               func() error
 	stopManual            func()
@@ -203,7 +206,7 @@ func (f *serveFlightRecorder) run() {
 			ids = append(append([]uint64(nil), ids...), r.lost)
 		}
 		o := r.observation
-		_, err := f.tail.Complete(context.Background(), r.id, ids, o.TTFT, o.MaxITL, o.Err != nil)
+		_, err := f.tail.Complete(context.Background(), r.id, ids, o.TTFT, o.MaxITL, o.Err != nil && !f.ignoreErrors)
 		if err != nil {
 			f.report(err)
 		}

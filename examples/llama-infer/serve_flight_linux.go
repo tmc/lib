@@ -43,7 +43,7 @@ func (s *serveStep) enableFlightRecorder(slots int, opts serveFlightOptions) err
 	if err := coord.Arm(); err != nil {
 		return errors.Join(err, cleanup())
 	}
-	tail, err := fr.NewTailRecorder(rec, coord, fr.TailConfig{EncodeSnapshot: (&flightSpanEncoder{cfg: rt.cfg}).encode, MaxSteps: len(rt.bufs) + 1, MaxBytes: maxBytes, Predecessors: len(rt.bufs), SnapshotsPerMinute: rate, StepThreshold: opts.StepThreshold, TTFTTarget: opts.TTFTTarget, ITLTarget: opts.ITLTarget, SampleEvery: uint64(sample), TenantID: "llama-serve"})
+	tail, err := fr.NewTailRecorder(rec, coord, fr.TailConfig{EncodeSnapshot: (&flightSpanEncoder{cfg: rt.cfg, budget: opts.eventBudget}).encode, MaxSteps: len(rt.bufs) + 1, MaxBytes: maxBytes, Predecessors: len(rt.bufs), SnapshotsPerMinute: rate, StepThreshold: opts.StepThreshold, TTFTTarget: opts.TTFTTarget, ITLTarget: opts.ITLTarget, SampleEvery: uint64(sample), TenantID: "llama-serve"})
 	if err != nil {
 		return errors.Join(err, cleanup())
 	}
@@ -63,6 +63,7 @@ func (s *serveStep) enableFlightRecorder(slots int, opts serveFlightOptions) err
 	if err != nil {
 		return errors.Join(err, cleanup())
 	}
+	f.ignoreErrors = opts.ignoreErrors
 	if opts.TestDelayStep > 0 {
 		f.delay, err = s.newFlightDelay(opts.TestDelayStep, uint64(opts.TestDelay))
 		if err != nil {

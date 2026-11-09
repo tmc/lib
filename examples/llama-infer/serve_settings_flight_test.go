@@ -68,7 +68,7 @@ func TestFlightSettingsSnapshotActivation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Dir != "snapshot" || got.Ring != 8 || got.TestDelayStep != 9 || got.TestDelay != 125*time.Millisecond || got.SampleEvery != 7 || got.MaxBytes != 1<<20 || snapshot.Compiler != before {
+	if got.Dir != "snapshot" || got.Ring != 8 || got.TestDelayStep != 9 || got.TestDelay != 125*time.Millisecond || got.SampleEvery != 1 || got.MaxBytes != 1<<20 || snapshot.Compiler != before {
 		t.Fatalf("snapshot activation: %+v", got)
 	}
 	off, err := servesettings.New(servesettings.Options{})
@@ -119,5 +119,40 @@ func TestFlightSettingsTailUpdates(t *testing.T) {
 	unrelated.Tracing.IKETOptions = "level=kernel"
 	if err := validateFlightTracingUpdate(current, &unrelated, true); err != nil {
 		t.Fatalf("unrelated tracing controls refused: %v", err)
+	}
+}
+
+func TestFlightSettingsInitialTailPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		bootstrap    map[string]any
+		sample       uint64
+		ttft, itl    time.Duration
+		ignoreErrors bool
+		budget       int
+	}{
+		{name: "defaults and zero targets", sample: 1, budget: 30000},
+		{name: "configured policy", bootstrap: map[string]any{"trace.tail_keep_on_error": false, "trace.tail_ttft_threshold_ms": 12.5, "trace.tail_itl_threshold_ms": 7.25, "trace.baseline_sample_one_in_n": 7, "trace.continuous_events_per_minute": 1000}, sample: 7, ttft: 12500 * time.Microsecond, itl: 7250 * time.Microsecond, ignoreErrors: true, budget: 1000},
+		{name: "upstream target above hard cap", bootstrap: map[string]any{"trace.continuous_events_per_minute": 60000}, sample: 1, budget: 30000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manager, err := servesettings.New(servesettings.Options{Bootstrap: tc.bootstrap})
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := manager.Snapshot().Tracing
+			// Nonzero legacy defaults must not override explicit zero snapshot targets.
+			base := serveFlightOptions{SampleEvery: 100, TTFTTarget: 500 * time.Millisecond, ITLTarget: 50 * time.Millisecond}
+			got, err := flightOptionsFromSettings(manager.Snapshot(), base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.SampleEvery != tc.sample || got.TTFTTarget != tc.ttft || got.ITLTarget != tc.itl || got.ignoreErrors != tc.ignoreErrors || got.eventBudget != tc.budget {
+				t.Fatalf("initial policy: %+v", got)
+			}
+			if manager.Snapshot().Tracing != before {
+				t.Fatal("activation mutated immutable snapshot")
+			}
+		})
 	}
 }
