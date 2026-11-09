@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
@@ -149,9 +151,15 @@ type serveStep struct {
 	// positions, output row indices, attention tiles, the indices of the
 	// rows attended one at a time, and output tokens; the tile count follows
 	// the tiles. hostIO is everything but the output tokens.
-	io     cudamem.Slice[int32]
-	hostIO []int32
-	out    []int32
+	io          cudamem.Slice[int32]
+	hostIOAlloc cudamem.HostAllocation[int32]
+	outAlloc    cudamem.HostAllocation[int32]
+	hostIO      []int32
+	out         []int32
+	pageable    bool
+
+	hostTiming  bool
+	hostTimings []serveHostTiming
 
 	// graphs holds the captured step for each shape. With eager set
 	// (LLAMA_SERVE_EAGER=1) steps are launched directly.
@@ -178,6 +186,21 @@ type serveStep struct {
 	runCtx              context.Context
 	capturingGraph      bool
 	runningStep         bool
+}
+
+// A serveHostTiming records the host-side phases of one serving step when
+// LLAMA_SERVE_HOST_TIMING=1 is set.
+type serveHostTiming struct {
+	rows       int
+	decode     int
+	outputs    int
+	pack       time.Duration
+	h2d        time.Duration
+	launch     time.Duration
+	syncWait   time.Duration
+	d2h        time.Duration
+	detokenize time.Duration
+	scheduler  time.Duration
 }
 
 type serveLayer struct {
@@ -337,8 +360,10 @@ func newServeStep(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights
 	qDim, kvDim := cfg.NumAttentionHeads*hd, cfg.NumKeyValueHeads*hd
 	qkvDim := qDim + 2*kvDim
 	s := &serveStep{dev: dev, cfg: cfg, slots: slots, graphs: map[serveShape]*cudagraph.Exec{}, eager: os.Getenv("LLAMA_SERVE_EAGER") == "1",
-		tiled: hd == 64 && group*servePrefillTile == 64 && os.Getenv("LLAMA_SERVE_UNTILED") != "1",
-		fp8:   w.fp8 || strings.EqualFold(os.Getenv("LLAMA_SERVE_DTYPE"), "fp8")}
+		tiled:      hd == 64 && group*servePrefillTile == 64 && os.Getenv("LLAMA_SERVE_UNTILED") != "1",
+		fp8:        w.fp8 || strings.EqualFold(os.Getenv("LLAMA_SERVE_DTYPE"), "fp8"),
+		pageable:   os.Getenv("LLAMA_SERVE_PAGEABLE_IO") == "1" || os.Getenv("LLAMA_SERVE_PAGEABLE") == "1",
+		hostTiming: os.Getenv("LLAMA_SERVE_HOST_TIMING") == "1"}
 	if s.fp8 {
 		if inter%4 != 0 || inter > 16*512 || qDim%4 != 0 || vocab%4 != 0 || qkvDim%4 != 0 {
 			return nil, fmt.Errorf("serve step: unsupported fp8 widths: hidden %d, intermediate %d, vocab %d", h, inter, vocab)
@@ -414,8 +439,26 @@ func newServeStep(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights
 	if err := dev.WithContext(func() error { return s.persistGateUp(dev) }); err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
-	s.hostIO = make([]int32, ioOut*R)
-	s.out = make([]int32, R)
+	if s.pageable {
+		s.hostIO = make([]int32, ioOut*R)
+		s.out = make([]int32, R)
+	} else {
+		err := dev.WithContext(func() error {
+			var err error
+			if s.hostIOAlloc, err = cudamem.AllocHost[int32](ioOut * R); err != nil {
+				return err
+			}
+			if s.outAlloc, err = cudamem.AllocHost[int32](R); err != nil {
+				return err
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, fmt.Errorf("serve step: allocate host staging: %w", err)
+		}
+		s.hostIO = s.hostIOAlloc.Slice()
+		s.out = s.outAlloc.Slice()
+	}
 	if err := s.invFreq.CopyFromHost(invFreq); err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
@@ -643,6 +686,11 @@ func (s *serveStep) close() error {
 	if s == nil {
 		return nil
 	}
+	if s.hostTiming && len(s.hostTimings) > 0 {
+		if summary := s.hostTimingSummary(0); summary != "" {
+			fmt.Fprintln(os.Stderr, summary)
+		}
+	}
 	var err error
 	if s.iket != nil {
 		err = errors.Join(err, s.iket.close())
@@ -660,9 +708,18 @@ func (s *serveStep) close() error {
 		err = errors.Join(err, s.dev.WithContext(s.lt.Close))
 		s.lt = 0
 	}
+<<<<<<< HEAD
 	if s.iket != nil {
 		err = errors.Join(err, s.iket.close())
 		s.iket = nil
+=======
+	if s.hostIOAlloc.Ptr() != 0 || s.outAlloc.Ptr() != 0 {
+		err = errors.Join(err, s.dev.WithContext(func() error {
+			return errors.Join(s.hostIOAlloc.Free(), s.outAlloc.Free())
+		}))
+		s.hostIOAlloc = cudamem.HostAllocation[int32]{}
+		s.outAlloc = cudamem.HostAllocation[int32]{}
+>>>>>>> 0aa2588e1 (examples/llama-infer: use pinned staging buffers and async detokenization)
 	}
 	if s.arena != nil {
 		err = errors.Join(err, s.arena.Free())
@@ -760,9 +817,19 @@ func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var ht serveHostTiming
+	var t0 time.Time
+	if s.hostTiming {
+		ht.rows = n
+		ht.outputs = len(outputs)
+		t0 = time.Now()
+	}
 	sh, err := s.layout(rows, outputs)
 	if err != nil {
 		return nil, err
+	}
+	if s.hostTiming {
+		ht.pack = time.Since(t0)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -804,6 +871,9 @@ func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]
 				s.iket.hasLastGraph = true
 			}
 			s.lastHostStartNs, _ = iket.MonotonicNanos()
+			if s.hostTiming {
+				t0 = time.Now()
+			}
 			if cudaprof.CorrelationDisposition() != cudaprof.CorrelationOff {
 				cudaprof.DoOp(stepCtx, "io_h2d", func(context.Context) {
 					err = s.io.Slice(0, ioOut*R).CopyFromHostAsync(s.hostIO, s.stream)
@@ -819,6 +889,10 @@ func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]
 				} else {
 					err = s.iket.resetAsync(s.stream)
 				}
+			}
+			if s.hostTiming {
+				ht.h2d = time.Since(t0)
+				t0 = time.Now()
 			}
 			if err == nil {
 				if exec != nil {
@@ -838,6 +912,15 @@ func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]
 					s.runningStep = false
 				}
 			}
+			if s.hostTiming {
+				ht.launch = time.Since(t0)
+				t0 = time.Now()
+			}
+			if s.pageable && s.hostTiming && err == nil {
+				err = s.stream.Synchronize(context.Background())
+				ht.syncWait = time.Since(t0)
+				t0 = time.Now()
+			}
 			if err == nil && sh.outputs > 0 {
 				if cudaprof.CorrelationDisposition() != cudaprof.CorrelationOff {
 					cudaprof.DoOp(stepCtx, "io_d2h", func(context.Context) {
@@ -847,6 +930,10 @@ func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]
 					err = s.io.Slice(ioOut*R, ioOut*R+sh.outputs).CopyToHostAsync(s.out[:sh.outputs], s.stream)
 				}
 			}
+			if s.hostTiming && !s.pageable {
+				ht.d2h = time.Since(t0)
+				t0 = time.Now()
+			}
 			s.lastHostLaunchEndNs, _ = iket.MonotonicNanos()
 			// A cancellable context makes Synchronize poll with a backoff that
 			// reaches milliseconds, a step's worth of latency. Submitted work
@@ -854,7 +941,14 @@ func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]
 			syncErr := s.stream.Synchronize(context.Background())
 			s.lastHostEndNs, _ = iket.MonotonicNanos()
 			err = errors.Join(err, syncErr)
+			if s.hostTiming && !s.pageable {
+				ht.syncWait = time.Since(t0)
+				t0 = time.Now()
+			}
 			out = append([]int32(nil), s.out[:len(outputs)]...)
+			if s.hostTiming {
+				ht.d2h += time.Since(t0)
+			}
 			return err
 		})
 	})
@@ -865,12 +959,98 @@ func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]
 	if err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
+	if s.hostTiming {
+		s.hostTimings = append(s.hostTimings, ht)
+	}
 	if s.iket != nil && (s.iket.otlpOut != "" || s.iket.perfettoOut != "") {
 		if err := s.exportStepOTLP(sh, len(rows), graphHit); err != nil {
 			return nil, fmt.Errorf("serve step otlp: %w", err)
 		}
 	}
 	return out, nil
+}
+
+func (s *serveStep) resetHostTimings() {
+	s.mu.Lock()
+	s.hostTimings = s.hostTimings[:0]
+	s.mu.Unlock()
+}
+
+// hostTimingSummary formats the mean and median per-step host timing
+// breakdown for pure decode steps of decodeRows rows (or all pure decode
+// widths when decodeRows == 0).
+func (s *serveStep) hostTimingSummary(decodeRows int) string {
+	s.mu.Lock()
+	samples := slices.Clone(s.hostTimings)
+	s.mu.Unlock()
+	if len(samples) == 0 {
+		return ""
+	}
+	var widths []int
+	if decodeRows > 0 {
+		widths = []int{decodeRows}
+	} else {
+		seen := map[int]bool{}
+		for _, h := range samples {
+			if h.decode > 0 && h.rows == h.decode && !seen[h.decode] {
+				seen[h.decode] = true
+				widths = append(widths, h.decode)
+			}
+		}
+		slices.Sort(widths)
+	}
+	var b strings.Builder
+	for _, w := range widths {
+		var match []serveHostTiming
+		for _, h := range samples {
+			if h.decode == w && h.rows == w && h.scheduler > 0 {
+				match = append(match, h)
+			}
+		}
+		if len(match) == 0 {
+			for _, h := range samples {
+				if h.decode == w && h.rows == w {
+					match = append(match, h)
+				}
+			}
+		}
+		if len(match) == 0 {
+			continue
+		}
+		stat := func(sel func(serveHostTiming) time.Duration) (mean, p50 float64) {
+			ds := make([]time.Duration, len(match))
+			var sum time.Duration
+			for i, h := range match {
+				d := sel(h)
+				ds[i] = d
+				sum += d
+			}
+			slices.Sort(ds)
+			return float64(sum.Nanoseconds()) / 1000 / float64(len(match)), float64(ds[len(ds)/2].Nanoseconds()) / 1000
+		}
+		packM, packP := stat(func(h serveHostTiming) time.Duration { return h.pack })
+		h2dM, h2dP := stat(func(h serveHostTiming) time.Duration { return h.h2d })
+		launchM, launchP := stat(func(h serveHostTiming) time.Duration { return h.launch })
+		syncM, syncP := stat(func(h serveHostTiming) time.Duration { return h.syncWait })
+		d2hM, d2hP := stat(func(h serveHostTiming) time.Duration { return h.d2h })
+		detokM, detokP := stat(func(h serveHostTiming) time.Duration { return h.detokenize })
+		schedM, schedP := stat(func(h serveHostTiming) time.Duration { return h.scheduler })
+		hostM, hostP := stat(func(h serveHostTiming) time.Duration {
+			return h.pack + h.h2d + h.launch + h.d2h + h.detokenize + h.scheduler
+		})
+		if b.Len() > 0 {
+			b.WriteByte('\n')
+		}
+		fmt.Fprintf(&b, "host timing (decode=%d, steps=%d, pageable=%v): "+
+			"pack=%.1fus(p50=%.1fus) H2D=%.1fus(p50=%.1fus) launch_or_replay=%.1fus(p50=%.1fus) "+
+			"sync_wait=%.1fus(p50=%.1fus) D2H=%.1fus(p50=%.1fus) detokenize=%.1fus(p50=%.1fus) "+
+			"scheduler_inter_step=%.1fus(p50=%.1fus) host_overhead=%.1fus(p50=%.1fus)",
+			w, len(match), s.pageable,
+			packM, packP, h2dM, h2dP, launchM, launchP,
+			syncM, syncP, d2hM, d2hP, detokM, detokP,
+			schedM, schedP, hostM, hostP)
+	}
+	return b.String()
 }
 
 // graph returns the captured step of shape sh, capturing it on first use.

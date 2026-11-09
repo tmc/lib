@@ -301,11 +301,16 @@ func TestServeDecodeIdle(t *testing.T) {
 	defer b.Close()
 	const delay = 200 * time.Microsecond
 	for range 2 {
-		for _, c := range []int{1, 16} {
+		for _, c := range []int{1, 4, 16} {
 			for _, d := range []time.Duration{0, delay} {
 				wall, dev, steps := decodeIdle(t, b, c, d)
 				t.Logf("decode %d rows, host delay %v: %d steps, wall %v/step, device %v/step, idle %v/step",
 					c, d, steps, wall, dev, wall-dev)
+				if d == 0 && b.step.hostTiming {
+					if summary := b.step.hostTimingSummary(c); summary != "" {
+						t.Logf("  %s", summary)
+					}
+				}
 			}
 		}
 	}
@@ -317,6 +322,8 @@ func TestServeDecodeIdle(t *testing.T) {
 func decodeIdle(t *testing.T, b *serveBackend, c int, delay time.Duration) (wall, dev time.Duration, steps int) {
 	t.Helper()
 	const prompt, n = 300, 200
+	b.step.resetHostTimings()
+	b.lastStepEnd = time.Time{}
 	tb := &timedBackend{serveBackend: b, delay: delay}
 	sched, err := continuousbatch.New(tb, continuousbatch.Config{MaxActive: servingSequences, MaxQueue: 4 * servingSequences, MaxBatch: servingSequences, BatchWait: servingBatchWait, TokenBuffer: 1024, PrefillWorkers: 4})
 	if err != nil {
@@ -347,6 +354,11 @@ func decodeIdle(t *testing.T, b *serveBackend, c int, delay time.Duration) (wall
 	if err := sched.Close(); err != nil {
 		t.Fatal(err)
 	}
+	// Snapshot the host timings captured during the scheduler run before
+	// graphTime replays steps on b.step.
+	b.step.mu.Lock()
+	capturedTimings := append([]serveHostTiming(nil), b.step.hostTimings...)
+	b.step.mu.Unlock()
 	// Once all c sequences decode, every prompt is prefilled, so these
 	// steps carry decode rows alone and nothing runs between them.
 	first, last := -1, -1
@@ -367,6 +379,9 @@ func decodeIdle(t *testing.T, b *serveBackend, c int, delay time.Duration) (wall
 		}
 		dev += graphTime(t, b.step, tb.rows[i])
 	}
+	b.step.mu.Lock()
+	b.step.hostTimings = capturedTimings
+	b.step.mu.Unlock()
 	steps = last - first + 1
 	wall = tb.exit[last].Sub(tb.enter[first])
 	return wall / time.Duration(steps), dev / time.Duration(steps), steps
@@ -454,4 +469,48 @@ func graphTime(t *testing.T, step *serveStep, rows []serveRow) time.Duration {
 		t.Fatal(err)
 	}
 	return d / reps
+}
+
+func TestServeHostTimingBreakdown(t *testing.T) {
+	path := os.Getenv("LLAMA_MODEL_PATH")
+	if path == "" || os.Getenv("LLAMA_SERVE_TIMING") == "" {
+		t.Skip("LLAMA_MODEL_PATH or LLAMA_SERVE_TIMING is empty")
+	}
+	cfg := Llama3_2_1BConfig(path)
+	cfg.Precision = "bf16"
+	cfg.MaxSeqLen = 2048
+	eng, err := GetOrCompileEngine(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LLAMA_SERVE_HOST_TIMING", "1")
+	arms := []struct {
+		name     string
+		pageable string
+		syncDet  string
+	}{
+		{name: "baseline(pageable+sync_detok)", pageable: "1", syncDet: "1"},
+		{name: "pinned+async_detok", pageable: "", syncDet: ""},
+		{name: "mutant_pageable_io", pageable: "1", syncDet: ""},
+		{name: "mutant_sync_detokenize", pageable: "", syncDet: "1"},
+	}
+	for _, arm := range arms {
+		t.Setenv("LLAMA_SERVE_PAGEABLE_IO", arm.pageable)
+		t.Setenv("LLAMA_SERVE_SYNC_DETOKENIZE", arm.syncDet)
+		b, err := newServeBackend(eng, cfg, servingSequences)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Warm up once before measuring.
+		_, _, _ = decodeIdle(t, b, 4, 0)
+		for _, c := range []int{4, 16} {
+			wall, dev, steps := decodeIdle(t, b, c, 0)
+			summary := b.step.hostTimingSummary(c)
+			b.step.resetHostTimings()
+			t.Logf("[%s] decode %d rows: %d steps, wall %v/step, device %v/step, idle %v/step",
+				arm.name, c, steps, wall, dev, wall-dev)
+			t.Logf("  %s", summary)
+		}
+		b.Close()
+	}
 }

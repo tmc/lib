@@ -100,6 +100,14 @@ type PrefillStreamer interface {
 	StartPrefill(requests []PrefillRequest, report func(i int, r Result))
 }
 
+// Detokenizer optionally decodes token IDs into text off the decode step's
+// critical path. When Backend implements Detokenizer, Prefill, StartPrefill,
+// and DecodeBatch may leave Token.Text empty and let the scheduler populate
+// it before delivering tokens to callers while the next device step runs.
+type Detokenizer interface {
+	Detokenize(id int32) (string, error)
+}
+
 type Result struct {
 	Token Token
 	Done  bool
@@ -169,20 +177,32 @@ func (st *State) done(eos bool) bool {
 }
 
 type sequence struct {
-	state    State
-	ctx      context.Context
-	cancel   context.CancelFunc
-	tokens   chan Token
-	done     chan error
-	queuedAt time.Time
-	firstAt  time.Time
-	lastAt   time.Time
-	finish   sync.Once
+	state       State
+	ctx         context.Context
+	cancel      context.CancelFunc
+	tokens      chan Token
+	done        chan error
+	queuedAt    time.Time
+	firstAt     time.Time
+	lastAt      time.Time
+	finish      sync.Once
+	detokMu     sync.Mutex
+	inFlight    int
+	detokClosed bool
+	detokErr    error
+}
+
+type detokItem struct {
+	seq    *sequence
+	tok    Token
+	finish bool
+	err    error
 }
 
 type Scheduler struct {
 	backend    Backend
 	streamer   PrefillStreamer // nil unless backend implements it
+	detok      Detokenizer     // nil unless backend implements it
 	cfg        Config
 	submit     chan *sequence
 	prefill    chan *sequence
@@ -196,6 +216,12 @@ type Scheduler struct {
 	admission  chan struct{}
 	workCtx    context.Context
 	workCancel context.CancelFunc
+
+	detokMu   sync.Mutex
+	detokQ    []detokItem
+	detokWake chan struct{}
+	detokDone chan struct{}
+	detokStop bool
 
 	mu      sync.Mutex
 	closed  bool
@@ -233,6 +259,10 @@ func New(backend Backend, cfg Config) (*Scheduler, error) {
 	}
 	workers := cfg.PrefillWorkers
 	streamer, _ := backend.(PrefillStreamer)
+	detok, _ := backend.(Detokenizer)
+	if toggle, ok := backend.(interface{ AsyncDetokenize() bool }); ok && !toggle.AsyncDetokenize() {
+		detok = nil
+	}
 	if _, ok := backend.(BatchPrefiller); ok {
 		workers = 1
 	}
@@ -241,13 +271,18 @@ func New(backend Backend, cfg Config) (*Scheduler, error) {
 	}
 	workCtx, workCancel := context.WithCancel(context.Background())
 	s := &Scheduler{
-		backend: backend, streamer: streamer, cfg: cfg,
+		backend: backend, streamer: streamer, detok: detok, cfg: cfg,
 		submit: make(chan *sequence, cfg.MaxActive+cfg.MaxQueue), prefill: make(chan *sequence, cfg.MaxActive),
 		prefilled: make(chan prefillResult, cfg.MaxActive), wake: make(chan struct{}, 1),
 		stop: make(chan struct{}), done: make(chan struct{}), shutdown: make(chan struct{}),
 		admission: make(chan struct{}, cfg.MaxActive+cfg.MaxQueue), workCtx: workCtx, workCancel: workCancel,
 		live:    make(map[*sequence]struct{}),
 		metrics: Metrics{BatchSizes: make(map[int]uint64)},
+	}
+	if detok != nil {
+		s.detokWake = make(chan struct{}, 1)
+		s.detokDone = make(chan struct{})
+		go s.detokLoop()
 	}
 	for i := 0; i < workers; i++ {
 		s.workers.Add(1)
@@ -671,6 +706,26 @@ func (s *Scheduler) decode(active []*sequence) []*sequence {
 }
 
 func (s *Scheduler) emit(seq *sequence, tok Token) bool {
+	if s.detok != nil {
+		if err := seq.ctx.Err(); err != nil {
+			s.finish(seq, err)
+			return false
+		}
+		seq.detokMu.Lock()
+		if seq.detokClosed {
+			seq.detokMu.Unlock()
+			return false
+		}
+		if len(seq.tokens)+seq.inFlight >= cap(seq.tokens) {
+			seq.detokMu.Unlock()
+			s.finish(seq, ErrSlowConsumer)
+			return false
+		}
+		seq.inFlight++
+		s.enqueueDetok(detokItem{seq: seq, tok: tok})
+		seq.detokMu.Unlock()
+		return true
+	}
 	select {
 	case seq.tokens <- tok:
 		s.mu.Lock()
@@ -686,6 +741,83 @@ func (s *Scheduler) emit(seq *sequence, tok Token) bool {
 	}
 }
 
+func (s *Scheduler) enqueueDetok(item detokItem) {
+	s.detokMu.Lock()
+	s.detokQ = append(s.detokQ, item)
+	s.detokMu.Unlock()
+	select {
+	case s.detokWake <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Scheduler) detokLoop() {
+	defer close(s.detokDone)
+	var batch []detokItem
+	for {
+		s.detokMu.Lock()
+		batch = append(batch[:0], s.detokQ...)
+		clear(s.detokQ)
+		s.detokQ = s.detokQ[:0]
+		stopping := s.detokStop && len(batch) == 0
+		s.detokMu.Unlock()
+		if stopping {
+			return
+		}
+		if len(batch) == 0 {
+			<-s.detokWake
+			continue
+		}
+		for _, item := range batch {
+			seq := item.seq
+			if item.finish {
+				err := item.err
+				seq.detokMu.Lock()
+				if err == nil && seq.detokErr != nil {
+					err = seq.detokErr
+				}
+				seq.detokMu.Unlock()
+				s.finishChannels(seq, err)
+				continue
+			}
+			seq.detokMu.Lock()
+			failed := seq.detokErr != nil
+			seq.detokMu.Unlock()
+			if failed {
+				seq.detokMu.Lock()
+				seq.inFlight--
+				seq.detokMu.Unlock()
+				continue
+			}
+			tok := item.tok
+			if tok.Text == "" {
+				text, err := s.detok.Detokenize(tok.ID)
+				if err != nil {
+					detokErr := fmt.Errorf("detokenize: %w", err)
+					seq.detokMu.Lock()
+					seq.inFlight--
+					if seq.detokErr == nil {
+						seq.detokErr = detokErr
+					}
+					seq.detokMu.Unlock()
+					s.finish(seq, detokErr)
+					continue
+				}
+				tok.Text = text
+			}
+			seq.detokMu.Lock()
+			seq.inFlight--
+			if seq.detokErr == nil {
+				seq.tokens <- tok
+				s.mu.Lock()
+				s.metrics.Tokens++
+				s.mu.Unlock()
+			}
+			seq.detokMu.Unlock()
+		}
+	}
+}
+
 func (s *Scheduler) finish(seq *sequence, err error) {
 	seq.finish.Do(func() {
 		s.mu.Lock()
@@ -696,22 +828,33 @@ func (s *Scheduler) finish(seq *sequence, err error) {
 		}
 		seq.cancel()
 		s.backend.Release(&seq.state)
-		close(seq.tokens)
-		seq.done <- err
-		close(seq.done)
-		s.mu.Lock()
-		delete(s.live, seq)
-		<-s.admission
-		switch {
-		case errors.Is(err, context.Canceled):
-			s.metrics.Canceled++
-		case err != nil:
-			s.metrics.Failed++
-		default:
-			s.metrics.Completed++
+		if s.detok != nil {
+			seq.detokMu.Lock()
+			seq.detokClosed = true
+			s.enqueueDetok(detokItem{seq: seq, finish: true, err: err})
+			seq.detokMu.Unlock()
+			return
 		}
-		s.mu.Unlock()
+		s.finishChannels(seq, err)
 	})
+}
+
+func (s *Scheduler) finishChannels(seq *sequence, err error) {
+	close(seq.tokens)
+	seq.done <- err
+	close(seq.done)
+	s.mu.Lock()
+	delete(s.live, seq)
+	<-s.admission
+	switch {
+	case errors.Is(err, context.Canceled):
+		s.metrics.Canceled++
+	case err != nil:
+		s.metrics.Failed++
+	default:
+		s.metrics.Completed++
+	}
+	s.mu.Unlock()
 }
 
 func (s *Scheduler) abortAll(err error) {
@@ -748,6 +891,16 @@ func (s *Scheduler) Close() error {
 	s.workers.Wait()
 	s.prefilling.Wait()
 	s.abortAll(ErrClosed)
+	if s.detok != nil {
+		s.detokMu.Lock()
+		s.detokStop = true
+		s.detokMu.Unlock()
+		select {
+		case s.detokWake <- struct{}{}:
+		default:
+		}
+		<-s.detokDone
+	}
 	s.setCounts(0, 0)
 	close(s.shutdown)
 	return nil

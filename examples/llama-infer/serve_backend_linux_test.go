@@ -170,3 +170,58 @@ func TestServeReportsEachPrompt(t *testing.T) {
 	b.Release(long)
 	b.Release(live)
 }
+
+func TestServePinnedStagingAndMutants(t *testing.T) {
+	path := os.Getenv("LLAMA_MODEL_PATH")
+	if path == "" {
+		t.Skip("LLAMA_MODEL_PATH is empty")
+	}
+	cfg := Llama3_2_1BConfig(path)
+	cfg.Precision = "bf16"
+	cfg.MaxSeqLen = 2048
+	eng, err := GetOrCompileEngine(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("LLAMA_SERVE_PAGEABLE_IO", "")
+	t.Setenv("LLAMA_SERVE_SYNC_DETOKENIZE", "")
+	t.Setenv("LLAMA_SERVE_HOST_TIMING", "1")
+	b, err := newServeBackend(eng, cfg, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.step.pageable {
+		t.Fatal("default serveStep has pageable=true, want false")
+	}
+	if b.step.hostIOAlloc.Ptr() == 0 || b.step.outAlloc.Ptr() == 0 {
+		t.Fatalf("pinned allocations missing: hostIOAlloc=%#x outAlloc=%#x", b.step.hostIOAlloc.Ptr(), b.step.outAlloc.Ptr())
+	}
+	if len(b.step.hostIO) != ioOut*servePrefillRows || len(b.step.out) != servePrefillRows {
+		t.Fatalf("unexpected slice lengths: hostIO=%d out=%d", len(b.step.hostIO), len(b.step.out))
+	}
+	if b.syncDetok {
+		t.Fatal("default serveBackend has syncDetok=true, want false")
+	}
+	b.Close()
+	if b.step.hostIOAlloc.Ptr() != 0 || b.step.outAlloc.Ptr() != 0 {
+		t.Fatalf("pinned allocations not cleared on Close: hostIOAlloc=%#x outAlloc=%#x", b.step.hostIOAlloc.Ptr(), b.step.outAlloc.Ptr())
+	}
+
+	t.Setenv("LLAMA_SERVE_PAGEABLE_IO", "1")
+	t.Setenv("LLAMA_SERVE_SYNC_DETOKENIZE", "1")
+	mb, err := newServeBackend(eng, cfg, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mb.Close()
+	if !mb.step.pageable {
+		t.Fatal("mutant LLAMA_SERVE_PAGEABLE_IO=1 has pageable=false, want true")
+	}
+	if mb.step.hostIOAlloc.Ptr() != 0 || mb.step.outAlloc.Ptr() != 0 {
+		t.Fatalf("mutant LLAMA_SERVE_PAGEABLE_IO=1 allocated pinned buffers: hostIOAlloc=%#x outAlloc=%#x", mb.step.hostIOAlloc.Ptr(), mb.step.outAlloc.Ptr())
+	}
+	if !mb.syncDetok {
+		t.Fatal("mutant LLAMA_SERVE_SYNC_DETOKENIZE=1 has syncDetok=false, want true")
+	}
+}

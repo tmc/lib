@@ -395,3 +395,148 @@ func TestWaveFromContext(t *testing.T) {
 		t.Fatalf("second wave = %+v, want decode with increasing ID", backend.waves[1])
 	}
 }
+
+type asyncDetokBackend struct {
+	mu          sync.Mutex
+	decodeCalls int
+	step2Entered chan struct{}
+	step1Detok   chan struct{}
+	failTokenID  int32
+}
+
+func (b *asyncDetokBackend) Prefill(_ context.Context, state *State) (Token, error) {
+	state.KV = new(int)
+	return Token{ID: 1}, nil
+}
+
+func (b *asyncDetokBackend) StartPrefill(requests []PrefillRequest, report func(int, Result)) {
+	for i, req := range requests {
+		if err := req.Context.Err(); err != nil {
+			report(i, Result{Err: err})
+			continue
+		}
+		req.State.KV = new(int)
+		report(i, Result{Token: Token{ID: 1}})
+	}
+}
+
+func (b *asyncDetokBackend) DecodeBatch(_ context.Context, states []*State) []Result {
+	b.mu.Lock()
+	b.decodeCalls++
+	call := b.decodeCalls
+	step2 := b.step2Entered
+	b.mu.Unlock()
+	if call == 2 && step2 != nil {
+		close(step2)
+	}
+	results := make([]Result, len(states))
+	for i, st := range states {
+		next := st.Current + 1
+		if st.ID == "bad-detok" && next == 3 {
+			next = b.failTokenID
+		}
+		results[i] = Result{Token: Token{ID: next}}
+	}
+	return results
+}
+
+func (b *asyncDetokBackend) Release(*State) {}
+
+func (b *asyncDetokBackend) Detokenize(id int32) (string, error) {
+	if b.failTokenID != 0 && id == b.failTokenID {
+		return "", errors.New("bad token id")
+	}
+	if id == 2 && b.step1Detok != nil {
+		select {
+		case <-b.step1Detok:
+		default:
+			close(b.step1Detok)
+			<-b.step2Entered
+		}
+	}
+	return string(rune('a' + id - 1)), nil
+}
+
+func TestDetokenizerOffCriticalPath(t *testing.T) {
+	backend := &asyncDetokBackend{
+		step2Entered: make(chan struct{}),
+		step1Detok:   make(chan struct{}),
+	}
+	s := newTestScheduler(t, backend, Config{
+		MaxActive:   8,
+		MaxQueue:    16,
+		MaxBatch:    8,
+		TokenBuffer: 16,
+	})
+	const nReq = 4
+	const nTok = 6
+	resps := make([]*Response, nReq)
+	for i := range resps {
+		resp, err := s.Submit(context.Background(), Request{
+			ID:        string(rune('A' + i)),
+			MaxTokens: nTok,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		resps[i] = resp
+	}
+	for i, resp := range resps {
+		tokens, err := collect(t, resp)
+		if err != nil {
+			t.Fatalf("request %d: %v", i, err)
+		}
+		if len(tokens) != nTok {
+			t.Fatalf("request %d got %d tokens, want %d", i, len(tokens), nTok)
+		}
+		for j, tok := range tokens {
+			wantID := int32(j + 1)
+			wantText := string(rune('a' + j))
+			if tok.ID != wantID || tok.Text != wantText {
+				t.Fatalf("request %d token %d = %+v, want ID=%d Text=%q", i, j, tok, wantID, wantText)
+			}
+		}
+	}
+}
+
+func TestDetokenizerErrorIsolationAndBackpressure(t *testing.T) {
+	backend := &asyncDetokBackend{failTokenID: 99}
+	s := newTestScheduler(t, backend, Config{
+		MaxActive:   4,
+		MaxQueue:    4,
+		MaxBatch:    4,
+		TokenBuffer: 8,
+	})
+	good, err := s.Submit(context.Background(), Request{ID: "good", MaxTokens: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad, err := s.Submit(context.Background(), Request{ID: "bad-detok", MaxTokens: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens, err := collect(t, good)
+	if err != nil || len(tokens) != 5 {
+		t.Fatalf("good: len=%d err=%v", len(tokens), err)
+	}
+	if _, err := collect(t, bad); err == nil {
+		t.Fatal("expected detokenize error for bad-detok")
+	}
+
+	slowS := newTestScheduler(t, &asyncDetokBackend{}, Config{
+		MaxActive:   1,
+		MaxQueue:    1,
+		MaxBatch:    1,
+		TokenBuffer: 1,
+	})
+	slow, err := slowS.Submit(context.Background(), Request{ID: "slow", MaxTokens: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	for range slow.Tokens {
+	}
+	if err := <-slow.Done; !errors.Is(err, ErrSlowConsumer) {
+		t.Fatalf("slow consumer error = %v, want ErrSlowConsumer", err)
+	}
+}

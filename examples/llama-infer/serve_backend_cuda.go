@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,12 +25,14 @@ import (
 // sequence decoding, the prefill runs its own steps. Each prompt is
 // reported as soon as its last row has run.
 type serveBackend struct {
-	engine *ModelEngine
-	cfg    Config
-	step   *serveStep
+	engine    *ModelEngine
+	cfg       Config
+	step      *serveStep
+	syncDetok bool
 
 	// stepMu is held while a step runs.
-	stepMu sync.Mutex
+	stepMu      sync.Mutex
+	lastStepEnd time.Time
 
 	mu      sync.Mutex
 	free    []int
@@ -62,12 +65,29 @@ func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend,
 	if err != nil {
 		return nil, err
 	}
-	b := &serveBackend{engine: engine, cfg: cudaServingConfig(engine, cfg), step: step, gen: make([]uint64, slots)}
+	b := &serveBackend{
+		engine:    engine,
+		cfg:       cudaServingConfig(engine, cfg),
+		step:      step,
+		gen:       make([]uint64, slots),
+		syncDetok: os.Getenv("LLAMA_SERVE_SYNC_DETOKENIZE") == "1" || os.Getenv("LLAMA_SERVE_SYNC_DETOK") == "1",
+	}
 	for i := slots - 1; i >= 0; i-- {
 		b.free = append(b.free, i)
 	}
 	return b, nil
 }
+
+// Detokenize decodes a single token ID for off-critical-path detokenization
+// in continuousbatch.Scheduler.
+func (b *serveBackend) Detokenize(id int32) (string, error) {
+	if b.engine == nil || b.engine.tokenizer == nil {
+		return "", nil
+	}
+	return b.engine.tokenizer.Decode([]int32{id})
+}
+
+func (b *serveBackend) AsyncDetokenize() bool { return !b.syncDetok }
 
 func (b *serveBackend) acquire() (serveSequence, error) {
 	b.mu.Lock()
@@ -114,6 +134,9 @@ func (b *serveBackend) PrefillBatch(requests []continuousbatch.PrefillRequest) [
 	var wg sync.WaitGroup
 	wg.Add(len(requests))
 	b.StartPrefill(requests, func(i int, r continuousbatch.Result) {
+		if r.Err == nil && r.Token.Text == "" {
+			r.Token.Text, r.Err = b.Detokenize(r.Token.ID)
+		}
 		results[i] = r
 		wg.Done()
 	})
@@ -145,17 +168,23 @@ func (b *serveBackend) StartPrefill(requests []continuousbatch.PrefillRequest, r
 
 // finishPrompt reports a prompt whose last row has run, or whose step
 // failed with err.
-func (b *serveBackend) finishPrompt(p *servePrompt, err error) {
+func (b *serveBackend) finishPrompt(p *servePrompt, err error) time.Duration {
 	if err != nil {
 		b.release(p.seq)
 		p.report(continuousbatch.Result{Err: fmt.Errorf("cuda prefill: %w", err)})
-		return
+		return 0
 	}
-	text, err := b.engine.tokenizer.Decode([]int32{p.first})
-	if err != nil {
-		b.release(p.seq)
-		p.report(continuousbatch.Result{Err: fmt.Errorf("cuda prefill: decode token: %w", err)})
-		return
+	var text string
+	var detokDur time.Duration
+	if b.syncDetok {
+		t0 := time.Now()
+		text, err = b.engine.tokenizer.Decode([]int32{p.first})
+		detokDur = time.Since(t0)
+		if err != nil {
+			b.release(p.seq)
+			p.report(continuousbatch.Result{Err: fmt.Errorf("cuda prefill: decode token: %w", err)})
+			return detokDur
+		}
 	}
 	b.mu.Lock()
 	b.live++
@@ -163,6 +192,7 @@ func (b *serveBackend) finishPrompt(p *servePrompt, err error) {
 	p.state.KV = p.seq
 	p.state.Position = len(p.tokens)
 	p.report(continuousbatch.Result{Token: continuousbatch.Token{ID: p.first, Text: text}, Done: b.cfg.IsEOS(p.first)})
+	return detokDur
 }
 
 func (b *serveBackend) newPrompt(req continuousbatch.PrefillRequest) (*servePrompt, error) {
@@ -198,14 +228,22 @@ func (b *serveBackend) drain() {
 		if !idle {
 			return
 		}
-		b.runLocked(context.Background(), nil)
+		var schedGap time.Duration
+		enter := time.Now()
+		if b.step.hostTiming && !b.lastStepEnd.IsZero() {
+			schedGap = enter.Sub(b.lastStepEnd)
+		}
+		_, _ = b.runLocked(context.Background(), nil, enter, schedGap)
+		if b.step.hostTiming {
+			b.lastStepEnd = time.Now()
+		}
 	}
 }
 
 // runLocked runs one step: the decode rows, then as many pending prompt rows
 // as fit. It reports the prompts the step finishes and returns the next
 // token of each decode row. The caller holds stepMu.
-func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow) ([]int32, error) {
+func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow, enter time.Time, schedGap time.Duration) ([]int32, error) {
 	rows := decode
 	outputs := make([]int, len(decode), serveOutputRows)
 	for i := range outputs {
@@ -237,6 +275,7 @@ func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow) ([]int3
 	if len(rows) == 0 {
 		return nil, nil
 	}
+<<<<<<< HEAD
 	wave, hasWave := continuousbatch.WaveFromContext(ctx)
 	if !hasWave || wave.ID == 0 {
 		wave.ID = b.waveSeq.Add(1)
@@ -258,6 +297,12 @@ func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow) ([]int3
 		}
 	}
 	ctx = continuousbatch.WithWave(ctx, wave)
+=======
+	var prePack time.Duration
+	if b.step.hostTiming && !enter.IsZero() {
+		prePack = time.Since(enter)
+	}
+>>>>>>> 0aa2588e1 (examples/llama-infer: use pinned staging buffers and async detokenization)
 	next, err := b.step.run(ctx, rows, outputs)
 	b.mu.Lock()
 	j := len(decode)
@@ -276,16 +321,32 @@ func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow) ([]int3
 	// Finished prompts lead the queue, in the order they were taken.
 	b.pending = b.pending[len(done):]
 	b.mu.Unlock()
+	var detokDur time.Duration
 	for _, p := range done {
-		b.finishPrompt(p, err)
+		detokDur += b.finishPrompt(p, err)
 	}
 	if err != nil {
 		return nil, err
+	}
+	if b.step.hostTiming {
+		b.step.mu.Lock()
+		if n := len(b.step.hostTimings); n > 0 {
+			ht := &b.step.hostTimings[n-1]
+			ht.decode = len(decode)
+			ht.pack += prePack
+			ht.detokenize += detokDur
+			ht.scheduler = schedGap
+		}
+		b.step.mu.Unlock()
 	}
 	return next[:len(decode)], nil
 }
 
 func (b *serveBackend) DecodeBatch(ctx context.Context, states []*continuousbatch.State) []continuousbatch.Result {
+	var enter time.Time
+	if b.step.hostTiming {
+		enter = time.Now()
+	}
 	results := make([]continuousbatch.Result, len(states))
 	if err := cudaContextErr(ctx, "cuda decode"); err != nil {
 		return batchError(results, err)
@@ -324,18 +385,40 @@ func (b *serveBackend) DecodeBatch(ctx context.Context, states []*continuousbatc
 	}
 	ctx = continuousbatch.WithWave(ctx, wave)
 	b.stepMu.Lock()
-	next, err := b.runLocked(ctx, rows)
-	b.stepMu.Unlock()
+	var schedGap time.Duration
+	if b.step.hostTiming && !b.lastStepEnd.IsZero() {
+		schedGap = enter.Sub(b.lastStepEnd)
+	}
+	next, err := b.runLocked(ctx, rows, enter, schedGap)
 	if err != nil {
+		b.stepMu.Unlock()
 		for _, i := range owners {
 			results[i].Err = fmt.Errorf("cuda decode: %w", err)
 		}
 		return results
 	}
+	var detokDur time.Duration
 	for j, i := range owners {
-		text, err := b.engine.tokenizer.Decode([]int32{next[j]})
-		results[i] = continuousbatch.Result{Token: continuousbatch.Token{ID: next[j], Text: text}, Done: b.cfg.IsEOS(next[j]), Err: err}
+		var text string
+		var derr error
+		if b.syncDetok {
+			t0 := time.Now()
+			text, derr = b.engine.tokenizer.Decode([]int32{next[j]})
+			detokDur += time.Since(t0)
+		}
+		results[i] = continuousbatch.Result{Token: continuousbatch.Token{ID: next[j], Text: text}, Done: b.cfg.IsEOS(next[j]), Err: derr}
 	}
+	if b.step.hostTiming {
+		if detokDur > 0 {
+			b.step.mu.Lock()
+			if n := len(b.step.hostTimings); n > 0 {
+				b.step.hostTimings[n-1].detokenize += detokDur
+			}
+			b.step.mu.Unlock()
+		}
+		b.lastStepEnd = time.Now()
+	}
+	b.stepMu.Unlock()
 	return results
 }
 
