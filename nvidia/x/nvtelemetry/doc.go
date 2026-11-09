@@ -33,6 +33,7 @@
 // and clocks event reasons on its own goroutine into a bounded ring. Its
 // Window summarizes the samples within a trace span, Attrs turns the summary
 // into cudaotlp span attributes, and Stable flags A/B arms whose SM clocks
-// differ. Sample times are NVML query times on the host monotonic clock, not
+// differ. StepGroups gathers steps shorter than the sampling period into
+// windows that hold samples. Sample times are NVML query times on the host monotonic clock, not
 // sensor times.
 package nvtelemetry

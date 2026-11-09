@@ -73,3 +73,22 @@ func ExampleStable() {
 	// sm clock spread 3.03% exceeds 2.00%: window 1 at 1980 MHz, window 0 at 2040 MHz
 	// <nil>
 }
+
+func ExampleStepGroups() {
+	clock := nvtelemetry.NewFakeClock(0, 0)
+	m := nvtelemetry.NewMonitor(l4{sm: 2040}, nvtelemetry.MonitorConfig{Clock: clock, Period: time.Minute})
+	defer m.Close()
+
+	// Group 10 ms steps into windows of at least 30 ms.
+	g := m.StepGroups(30 * time.Millisecond)
+	for i := range 7 {
+		clock.Advance(10 * time.Millisecond) // step i runs
+		g.Step()
+		if _, n, ok := g.Window(); ok {
+			fmt.Printf("step %d closes a window of %d steps\n", i, n)
+		}
+	}
+	// Output:
+	// step 2 closes a window of 3 steps
+	// step 5 closes a window of 3 steps
+}
