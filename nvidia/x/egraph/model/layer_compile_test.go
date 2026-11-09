@@ -14,10 +14,6 @@ import (
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 )
 
-func TestParseArchConfig(t *testing.T) {
-	TestArchParseConfig(t)
-}
-
 func TestCompileLayerSchedules(t *testing.T) {
 	moeCfg := ArchConfig{
 		HiddenSize:          1024,

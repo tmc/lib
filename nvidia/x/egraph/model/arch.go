@@ -1,13 +1,13 @@
 package model
 
 import (
-	"encoding/json"
 	"fmt"
 	"math"
 	"slices"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudaroofline"
+	"github.com/tmc/lib/nvidia/x/egraph/modelfacts"
 )
 
 // A DType is the storage element type of a model tensor.
@@ -129,120 +129,90 @@ const (
 	FFNRoutedMoE FFNType = "routed_moe"
 )
 
-// QuantConfig describes weight and KV-cache quantization settings in a model config.
-type QuantConfig struct {
-	QuantMethod   string `json:"quant_method,omitempty"`
-	QuantAlgo     string `json:"quant_algo,omitempty"`
-	Format        string `json:"format,omitempty"`
-	KVCacheScheme string `json:"kv_cache_scheme,omitempty"`
-}
-
-// RoPEConfig describes rotary position embedding parameters.
-type RoPEConfig struct {
-	Theta             float64 `json:"rope_theta,omitempty"`
-	RotaryDim         int     `json:"rotary_dim,omitempty"`
-	PartialRotaryFact float64 `json:"partial_rotary_factor,omitempty"`
-}
-
-// MoEConfig summarizes routed Mixture-of-Experts parameters.
-type MoEConfig struct {
-	NumExperts          int `json:"num_experts"`
-	NumLocalExperts     int `json:"num_local_experts"`
-	NumExpertsPerTok    int `json:"num_experts_per_tok"`
-	MoEIntermediateSize int `json:"moe_intermediate_size"`
-}
-
 // ArchConfig describes a transformer decoder architecture (dense GQA or
-// routed MoE, optional gated attention and QK norm, BF16/E4M3/NVFP4 weights).
-// It unmarshals directly from standard HuggingFace config.json bytes via
-// [ParseArchConfig].
+// routed MoE, optional gated attention and QK norm, BF16/E4M3/NVFP4 weights)
+// for layer compilation and cost estimation. [ArchConfigFromFacts] fills it
+// from a [modelfacts.Model]; it carries no RoPE facts.
 type ArchConfig struct {
-	Architectures       []string `json:"architectures,omitempty"`
-	HiddenSize          int      `json:"hidden_size"`
-	IntermediateSize    int      `json:"intermediate_size"`
-	MoEIntermediateSize int      `json:"moe_intermediate_size,omitempty"`
-	NumHiddenLayers     int      `json:"num_hidden_layers"`
-	NumAttentionHeads   int      `json:"num_attention_heads"`
-	NumKeyValueHeads    int      `json:"num_key_value_heads"`
-	HeadDim             int      `json:"head_dim,omitempty"`
-	NumLocalExperts     int      `json:"num_local_experts,omitempty"`
-	NumExperts          int      `json:"num_experts,omitempty"`
-	NumExpertsPerTok    int      `json:"num_experts_per_tok,omitempty"`
-	RMSNormEps          float32  `json:"rms_norm_eps,omitempty"`
-	QKNorm              bool     `json:"qk_norm,omitempty"`
-	AttentionGate       bool     `json:"attention_gate,omitempty"`
-	WeightDType         DType    `json:"-"` // BF16, E4M3, NVFP4 (inferred from quantization_config or explicit)
-	KVDType             DType    `json:"-"` // BF16 or E4M3
+	HiddenSize          int     `json:"hidden_size"`
+	IntermediateSize    int     `json:"intermediate_size"`
+	MoEIntermediateSize int     `json:"moe_intermediate_size,omitempty"`
+	NumHiddenLayers     int     `json:"num_hidden_layers"`
+	NumAttentionHeads   int     `json:"num_attention_heads"`
+	NumKeyValueHeads    int     `json:"num_key_value_heads"`
+	HeadDim             int     `json:"head_dim,omitempty"`
+	NumLocalExperts     int     `json:"num_local_experts,omitempty"`
+	NumExperts          int     `json:"num_experts,omitempty"`
+	NumExpertsPerTok    int     `json:"num_experts_per_tok,omitempty"`
+	RMSNormEps          float32 `json:"rms_norm_eps,omitempty"`
+	QKNorm              bool    `json:"qk_norm,omitempty"`
+	AttentionGate       bool    `json:"attention_gate,omitempty"`
+	WeightDType         DType   `json:"-"` // BF16, E4M3, NVFP4 (inferred from quantization_config or explicit)
+	KVDType             DType   `json:"-"` // BF16 or E4M3
 }
 
-type rawArchConfig struct {
-	ArchConfig
-	NRoutedExperts     int          `json:"n_routed_experts,omitempty"`
-	NumExpertsPerToken int          `json:"num_experts_per_token,omitempty"`
-	KVCacheDType       string       `json:"kv_cache_dtype,omitempty"`
-	WeightDTypeName    string       `json:"weight_dtype,omitempty"`
-	QuantizationConfig *QuantConfig `json:"quantization_config,omitempty"`
+// ArchConfigFromFacts summarizes m as an [ArchConfig]. Every layer must
+// agree on the facts ArchConfig carries, and m must not need what the
+// compiled layer leaves out: post-norms, norm offsets, biases, a residual
+// multiplier, or an activation other than SiLU.
+func ArchConfigFromFacts(m *modelfacts.Model) (ArchConfig, error) {
+	if err := m.Validate(); err != nil {
+		return ArchConfig{}, fmt.Errorf("arch config: %w", err)
+	}
+	l0 := m.Layers[0]
+	c := ArchConfig{
+		HiddenSize:        m.Hidden,
+		IntermediateSize:  l0.MLP.Intermediate,
+		NumHiddenLayers:   len(m.Layers),
+		NumAttentionHeads: l0.Heads,
+		NumKeyValueHeads:  l0.KVHeads,
+		HeadDim:           l0.HeadDim,
+		RMSNormEps:        float32(l0.AttnNorm.Eps),
+		QKNorm:            l0.QKNorm != nil,
+		AttentionGate:     l0.Attention.OutputGate,
+		WeightDType:       formatDType[m.Weights],
+		KVDType:           formatDType[m.KVCache],
+	}
+	if e := l0.MLP.Experts; e != nil {
+		c.NumExperts, c.NumExpertsPerTok, c.MoEIntermediateSize = e.Count, e.TopK, e.Intermediate
+	}
+	for i := range m.Layers {
+		if err := archLayerFits(&m.Layers[i], &c); err != nil {
+			return ArchConfig{}, fmt.Errorf("arch config: layer %d: %w", i, err)
+		}
+	}
+	return ValidateArchConfig(c)
 }
 
-// ParseArchConfig unmarshals a HuggingFace-style config.json payload into an
-// [ArchConfig], inferring WeightDType and KVDType from quantization_config when
-// present and filling defaults.
-func ParseArchConfig(data []byte) (ArchConfig, error) {
-	var raw rawArchConfig
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return ArchConfig{}, fmt.Errorf("parse arch config: %w", err)
-	}
-	cfg := raw.ArchConfig
-	if cfg.NumExperts == 0 && raw.NRoutedExperts > 0 {
-		cfg.NumExperts = raw.NRoutedExperts
-	}
-	if cfg.NumExpertsPerTok == 0 && raw.NumExpertsPerToken > 0 {
-		cfg.NumExpertsPerTok = raw.NumExpertsPerToken
-	}
-	cfg.WeightDType = BF16
-	cfg.KVDType = BF16
+var formatDType = map[string]DType{"bf16": BF16, "e4m3": E4M3, "nvfp4": NVFP4}
 
-	if raw.QuantizationConfig != nil {
-		qm := strings.ToLower(strings.TrimSpace(raw.QuantizationConfig.QuantMethod))
-		qa := strings.ToLower(strings.TrimSpace(raw.QuantizationConfig.QuantAlgo + " " + raw.QuantizationConfig.Format))
-		switch {
-		case qm == "nvfp4" || qm == "fp4" || qm == "e2m1" || strings.Contains(qm, "nvfp4") || strings.Contains(qa, "nvfp4"):
-			cfg.WeightDType = NVFP4
-			cfg.KVDType = E4M3
-		case qm == "fp8" || qm == "e4m3" || strings.Contains(qm, "fp8") || strings.Contains(qa, "fp8") || strings.Contains(qa, "e4m3"):
-			cfg.WeightDType = E4M3
-			cfg.KVDType = E4M3
-		case qm == "modelopt":
-			cfg.WeightDType = NVFP4
-			cfg.KVDType = E4M3
-		}
-		if kvs := strings.ToLower(strings.TrimSpace(raw.QuantizationConfig.KVCacheScheme)); kvs != "" {
-			if strings.Contains(kvs, "fp8") || strings.Contains(kvs, "e4m3") {
-				cfg.KVDType = E4M3
-			} else if strings.Contains(kvs, "bf16") {
-				cfg.KVDType = BF16
-			}
-		}
+// archLayerFits reports how l differs from c or needs a fact c cannot hold.
+func archLayerFits(l *modelfacts.Layer, c *ArchConfig) error {
+	var experts [3]int
+	if e := l.MLP.Experts; e != nil {
+		experts = [3]int{e.Count, e.TopK, e.Intermediate}
 	}
-	if raw.WeightDTypeName != "" {
-		switch strings.ToLower(strings.TrimSpace(raw.WeightDTypeName)) {
-		case "nvfp4", "fp4", "e2m1":
-			cfg.WeightDType = NVFP4
-		case "fp8", "e4m3", "fp8_e4m3":
-			cfg.WeightDType = E4M3
-		case "bf16", "bfloat16":
-			cfg.WeightDType = BF16
-		}
+	switch {
+	case l.Heads != c.NumAttentionHeads || l.KVHeads != c.NumKeyValueHeads || l.HeadDim != c.HeadDim:
+		return fmt.Errorf("heads %d/%d×%d differ from layer 0", l.Heads, l.KVHeads, l.HeadDim)
+	case l.MLP.Intermediate != c.IntermediateSize || experts != [3]int{c.NumExperts, c.NumExpertsPerTok, c.MoEIntermediateSize}:
+		return fmt.Errorf("mlp sizes differ from layer 0")
+	case (l.QKNorm != nil) != c.QKNorm || l.Attention.OutputGate != c.AttentionGate:
+		return fmt.Errorf("qk norm or output gate differs from layer 0")
+	case float32(l.AttnNorm.Eps) != c.RMSNormEps || float32(l.MLPNorm.Eps) != c.RMSNormEps:
+		return fmt.Errorf("norm eps differs from layer 0")
+	case l.PostAttnNorm != nil || l.PostMLPNorm != nil:
+		return fmt.Errorf("post-norms are not compiled")
+	case l.AttnNorm.Offset != 0 || l.MLPNorm.Offset != 0 || l.QKNorm != nil && (l.QKNorm.Q.Offset != 0 || l.QKNorm.K.Offset != 0):
+		return fmt.Errorf("norm offsets are not compiled")
+	case l.Q.Bias != "" || l.K.Bias != "" || l.V.Bias != "" || l.O.Bias != "" || l.MLP.Gate.Bias != "" || l.MLP.Up.Bias != "" || l.MLP.Down.Bias != "":
+		return fmt.Errorf("biases are not compiled")
+	case l.Residual != 1:
+		return fmt.Errorf("residual multiplier %v is not compiled", l.Residual)
+	case l.MLP.Activation != "silu":
+		return fmt.Errorf("activation %s is not compiled", l.MLP.Activation)
 	}
-	if raw.KVCacheDType != "" {
-		switch strings.ToLower(strings.TrimSpace(raw.KVCacheDType)) {
-		case "fp8", "e4m3", "fp8_e4m3":
-			cfg.KVDType = E4M3
-		case "bf16", "bfloat16":
-			cfg.KVDType = BF16
-		}
-	}
-	return ValidateArchConfig(cfg)
+	return nil
 }
 
 // IsMoE reports whether c configures a routed Mixture-of-Experts layer.

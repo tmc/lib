@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,41 +13,67 @@ import (
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 	"github.com/tmc/lib/nvidia/x/egraph/model"
+	"github.com/tmc/lib/nvidia/x/egraph/modelfacts"
 )
+
+// testFacts returns a model record with layers identical GQA layers of
+// headDim 64, with routed experts and a gated attention output when
+// experts is not nil.
+func testFacts(hidden, inter, layers, heads, kv int, experts *modelfacts.Experts) *modelfacts.Model {
+	m := &modelfacts.Model{Hidden: hidden, Weights: "bf16", KVCache: "bf16"}
+	for i := range layers {
+		p := fmt.Sprintf("model.layers.%d.", i)
+		l := modelfacts.Layer{
+			Heads: heads, KVHeads: kv, HeadDim: 64,
+			AttnNorm:  modelfacts.Norm{Weight: p + "input_layernorm.weight", Eps: 1e-5},
+			MLPNorm:   modelfacts.Norm{Weight: p + "post_attention_layernorm.weight", Eps: 1e-5},
+			Q:         modelfacts.Projection{Weight: p + "self_attn.q_proj.weight"},
+			K:         modelfacts.Projection{Weight: p + "self_attn.k_proj.weight"},
+			V:         modelfacts.Projection{Weight: p + "self_attn.v_proj.weight"},
+			O:         modelfacts.Projection{Weight: p + "self_attn.o_proj.weight"},
+			RoPE:      modelfacts.RoPE{Theta: 10000, RotaryDim: 64},
+			Attention: modelfacts.Attention{Scale: 0.125},
+			Residual:  1,
+			MLP:       modelfacts.MLP{Activation: "silu", Intermediate: inter},
+		}
+		if experts != nil {
+			e := *experts
+			e.Router = p + "mlp.gate.weight"
+			l.MLP.Experts = &e
+			l.Attention.OutputGate = true
+		} else {
+			l.MLP.Gate = modelfacts.Projection{Weight: p + "mlp.gate_proj.weight"}
+			l.MLP.Up = modelfacts.Projection{Weight: p + "mlp.up_proj.weight"}
+			l.MLP.Down = modelfacts.Projection{Weight: p + "mlp.down_proj.weight"}
+		}
+		m.Layers = append(m.Layers, l)
+	}
+	return m
+}
+
+func writeFacts(t *testing.T, path string, m *modelfacts.Model) {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := modelfacts.Encode(&buf, m); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestEGCompileCLI(t *testing.T) {
 	dir := t.TempDir()
-	denseCfgPath := filepath.Join(dir, "dense_config.json")
-	if err := os.WriteFile(denseCfgPath, []byte(`{
-		"hidden_size": 1024,
-		"intermediate_size": 2048,
-		"num_hidden_layers": 16,
-		"num_attention_heads": 16,
-		"num_key_value_heads": 4,
-		"rms_norm_eps": 1e-5
-	}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	moeCfgPath := filepath.Join(dir, "moe_config.json")
-	if err := os.WriteFile(moeCfgPath, []byte(`{
-		"hidden_size": 1024,
-		"moe_intermediate_size": 512,
-		"num_hidden_layers": 24,
-		"num_attention_heads": 16,
-		"num_key_value_heads": 2,
-		"num_local_experts": 4,
-		"num_experts": 16,
-		"num_experts_per_tok": 4,
-		"attention_gate": true,
-		"quantization_config": {"quant_method": "nvfp4"}
-	}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	denseCfgPath := filepath.Join(dir, "dense_facts.json")
+	writeFacts(t, denseCfgPath, testFacts(1024, 2048, 16, 16, 4, nil))
+	moeCfgPath := filepath.Join(dir, "moe_facts.json")
+	moe := testFacts(1024, 0, 24, 16, 2, &modelfacts.Experts{Count: 16, TopK: 4, Intermediate: 512})
+	moe.Weights, moe.KVCache = "nvfp4", "e4m3"
+	writeFacts(t, moeCfgPath, moe)
 
 	t.Run("format_cuda", func(t *testing.T) {
 		var out, errBuf bytes.Buffer
-		code := run([]string{"-config", denseCfgPath, "-device", "NVIDIA H200", "-m", "1,16,128", "-seq", "1024", "-format", "cuda"}, &out, &errBuf)
+		code := run([]string{"-facts", denseCfgPath, "-device", "NVIDIA H200", "-m", "1,16,128", "-seq", "1024", "-format", "cuda"}, &out, &errBuf)
 		if code != 0 {
 			t.Fatalf("exit %d: %s", code, errBuf.String())
 		}
@@ -66,7 +93,7 @@ func TestEGCompileCLI(t *testing.T) {
 
 	t.Run("format_tvmffi", func(t *testing.T) {
 		var out, errBuf bytes.Buffer
-		code := run([]string{"-config", denseCfgPath, "-m", "1,64", "-format", "tvmffi"}, &out, &errBuf)
+		code := run([]string{"-facts", denseCfgPath, "-m", "1,64", "-format", "tvmffi"}, &out, &errBuf)
 		if code != 0 {
 			t.Fatalf("exit %d: %s", code, errBuf.String())
 		}
@@ -90,7 +117,7 @@ func TestEGCompileCLI(t *testing.T) {
 
 	t.Run("format_json_moe_gb10", func(t *testing.T) {
 		var out, errBuf bytes.Buffer
-		code := run([]string{"-config", moeCfgPath, "-device", "NVIDIA GB10", "-m", "2,64", "-seq", "512", "-format", "json"}, &out, &errBuf)
+		code := run([]string{"-facts", moeCfgPath, "-device", "NVIDIA GB10", "-m", "2,64", "-seq", "512", "-format", "json"}, &out, &errBuf)
 		if code != 0 {
 			t.Fatalf("exit %d: %s", code, errBuf.String())
 		}
@@ -111,7 +138,7 @@ func TestEGCompileCLI(t *testing.T) {
 
 	t.Run("beam_flag", func(t *testing.T) {
 		var outJSON, errBuf bytes.Buffer
-		code := run([]string{"-config", denseCfgPath, "-device", "NVIDIA H200", "-m", "1,64", "-seq", "512", "-beam", "3", "-format", "json"}, &outJSON, &errBuf)
+		code := run([]string{"-facts", denseCfgPath, "-device", "NVIDIA H200", "-m", "1,64", "-seq", "512", "-beam", "3", "-format", "json"}, &outJSON, &errBuf)
 		if code != 0 {
 			t.Fatalf("exit %d: %s", code, errBuf.String())
 		}
@@ -144,7 +171,7 @@ func TestEGCompileCLI(t *testing.T) {
 
 		var outCUDA bytes.Buffer
 		errBuf.Reset()
-		code = run([]string{"-config", denseCfgPath, "-device", "NVIDIA H200", "-m", "1", "-seq", "512", "-beam", "2", "-format", "cuda"}, &outCUDA, &errBuf)
+		code = run([]string{"-facts", denseCfgPath, "-device", "NVIDIA H200", "-m", "1", "-seq", "512", "-beam", "2", "-format", "cuda"}, &outCUDA, &errBuf)
 		if code != 0 {
 			t.Fatalf("cuda beam exit %d: %s", code, errBuf.String())
 		}
@@ -195,7 +222,7 @@ ptxas info    : Used 128 registers, 16384 bytes smem, 384 bytes cmem[0]
 
 		var outJSON, errBuf bytes.Buffer
 		code := run([]string{
-			"-config", denseCfgPath,
+			"-facts", denseCfgPath,
 			"-device", "NVIDIA H200",
 			"-m", "128",
 			"-seq", "512",
@@ -228,7 +255,7 @@ ptxas info    : Used 128 registers, 16384 bytes smem, 384 bytes cmem[0]
 	t.Run("cross_layer_flag", func(t *testing.T) {
 		var outJSON, errBuf bytes.Buffer
 		code := run([]string{
-			"-config", denseCfgPath,
+			"-facts", denseCfgPath,
 			"-device", "NVIDIA H200",
 			"-m", "1,64",
 			"-seq", "512",
@@ -271,7 +298,7 @@ ptxas info    : Used 128 registers, 16384 bytes smem, 384 bytes cmem[0]
 
 		var outCUDA bytes.Buffer
 		errBuf.Reset()
-		code = run([]string{"-config", denseCfgPath, "-m", "1", "-cross-layer", "-format", "cuda"}, &outCUDA, &errBuf)
+		code = run([]string{"-facts", denseCfgPath, "-m", "1", "-cross-layer", "-format", "cuda"}, &outCUDA, &errBuf)
 		if code != 0 {
 			t.Fatalf("cuda cross-layer exit %d: %s", code, errBuf.String())
 		}
@@ -311,7 +338,7 @@ ptxas info    : Used 128 registers, 16384 bytes smem, 384 bytes cmem[0]
 
 		var outJSON, errBuf bytes.Buffer
 		code := run([]string{
-			"-config", denseCfgPath,
+			"-facts", denseCfgPath,
 			"-device", "NVIDIA H200",
 			"-m", "1,16",
 			"-pgo-cache-dir", cacheDir,
@@ -334,14 +361,20 @@ ptxas info    : Used 128 registers, 16384 bytes smem, 384 bytes cmem[0]
 	})
 
 	t.Run("errors", func(t *testing.T) {
+		// A Hugging Face config.json is not a facts record.
+		hfConfig := filepath.Join(dir, "config.json")
+		if err := os.WriteFile(hfConfig, []byte(`{"hidden_size": 1024, "intermediate_size": 2048, "num_attention_heads": 16}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		for _, args := range [][]string{
+			{"-facts", hfConfig},
 			{},
-			{"-config", filepath.Join(dir, "missing.json")},
-			{"-config", denseCfgPath, "-m", "bad"},
-			{"-config", denseCfgPath, "-format", "unknown"},
-			{"-config", denseCfgPath, "-beam", "-1"},
-			{"-config", denseCfgPath, "-ptxas-loop"},
-			{"-config", denseCfgPath, "-ptxas-log", filepath.Join(dir, "missing.log")},
+			{"-facts", filepath.Join(dir, "missing.json")},
+			{"-facts", denseCfgPath, "-m", "bad"},
+			{"-facts", denseCfgPath, "-format", "unknown"},
+			{"-facts", denseCfgPath, "-beam", "-1"},
+			{"-facts", denseCfgPath, "-ptxas-loop"},
+			{"-facts", denseCfgPath, "-ptxas-log", filepath.Join(dir, "missing.log")},
 		} {
 			var out, errBuf bytes.Buffer
 			if code := run(args, &out, &errBuf); code == 0 {

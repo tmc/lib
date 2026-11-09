@@ -2,161 +2,110 @@ package model
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/egraph/modelfacts"
 )
 
-func TestArchParseConfig(t *testing.T) {
-	tests := []struct {
-		name        string
-		json        string
-		wantErr     bool
-		checkConfig func(t *testing.T, cfg ArchConfig)
-	}{
-		{
-			name: "dense_gqa",
-			json: `{
-				"architectures": ["TransformerForCausalLM"],
-				"hidden_size": 4096,
-				"intermediate_size": 14336,
-				"num_hidden_layers": 32,
-				"num_attention_heads": 32,
-				"num_key_value_heads": 8,
-				"rms_norm_eps": 1e-5
-			}`,
-			checkConfig: func(t *testing.T, cfg ArchConfig) {
-				if cfg.HiddenSize != 4096 || cfg.IntermediateSize != 14336 {
-					t.Errorf("dims = (%d, %d), want (4096, 14336)", cfg.HiddenSize, cfg.IntermediateSize)
-				}
-				if cfg.NumAttentionHeads != 32 || cfg.NumKeyValueHeads != 8 || cfg.HeadDim != 128 {
-					t.Errorf("heads = (%d, %d, d=%d), want (32, 8, 128)",
-						cfg.NumAttentionHeads, cfg.NumKeyValueHeads, cfg.HeadDim)
-				}
-				if cfg.IsMoE() {
-					t.Errorf("IsMoE() = true, want false")
-				}
-				if cfg.AttentionKind() != AttentionGQA {
-					t.Errorf("AttentionKind() = %v, want %v", cfg.AttentionKind(), AttentionGQA)
-				}
-				if cfg.FFNKind() != FFNSwiGLU {
-					t.Errorf("FFNKind() = %v, want %v", cfg.FFNKind(), FFNSwiGLU)
-				}
-				if cfg.WeightDType != BF16 || cfg.KVDType != BF16 || cfg.WeightFormat() != WeightBF16 {
-					t.Errorf("dtypes = (w=%v, kv=%v, wf=%v), want (bf16, bf16, bf16)",
-						cfg.WeightDType, cfg.KVDType, cfg.WeightFormat())
-				}
-			},
-		},
-		{
-			name: "moe_gated_attn_nvfp4",
-			json: `{
-				"architectures": ["MoEDecoderForCausalLM"],
-				"hidden_size": 4096,
-				"intermediate_size": 14336,
-				"moe_intermediate_size": 2048,
-				"num_hidden_layers": 48,
-				"num_attention_heads": 32,
-				"num_key_value_heads": 4,
-				"head_dim": 64,
-				"num_local_experts": 8,
-				"num_experts": 64,
-				"num_experts_per_tok": 8,
-				"rms_norm_eps": 1e-6,
-				"qk_norm": true,
-				"attention_gate": true,
-				"quantization_config": {
-					"quant_method": "nvfp4"
-				}
-			}`,
-			checkConfig: func(t *testing.T, cfg ArchConfig) {
-				if !cfg.IsMoE() {
-					t.Fatalf("IsMoE() = false, want true")
-				}
-				if cfg.AttentionKind() != AttentionGatedGQA {
-					t.Errorf("AttentionKind() = %v, want %v", cfg.AttentionKind(), AttentionGatedGQA)
-				}
-				if cfg.FFNKind() != FFNRoutedMoE {
-					t.Errorf("FFNKind() = %v, want %v", cfg.FFNKind(), FFNRoutedMoE)
-				}
-				if cfg.NumLocalExperts != 8 || cfg.NumExperts != 64 || cfg.NumExpertsPerTok != 8 {
-					t.Errorf("experts = (%d/%d top-%d), want (8/64 top-8)",
-						cfg.NumLocalExperts, cfg.NumExperts, cfg.NumExpertsPerTok)
-				}
-				if !cfg.QKNorm || !cfg.AttentionGate {
-					t.Errorf("QKNorm=%v AttentionGate=%v, want true, true", cfg.QKNorm, cfg.AttentionGate)
-				}
-				if cfg.WeightDType != NVFP4 || cfg.WeightFormat() != WeightNVFP4 {
-					t.Errorf("WeightDType=%v WeightFormat=%v, want nvfp4", cfg.WeightDType, cfg.WeightFormat())
-				}
-				if cfg.KVDType != E4M3 {
-					t.Errorf("KVDType=%v, want e4m3", cfg.KVDType)
-				}
-			},
-		},
-		{
-			name: "fp8_quant_config",
-			json: `{
-				"hidden_size": 2048,
-				"intermediate_size": 8192,
-				"num_attention_heads": 16,
-				"num_key_value_heads": 4,
-				"quantization_config": {
-					"quant_method": "fp8"
-				}
-			}`,
-			checkConfig: func(t *testing.T, cfg ArchConfig) {
-				if cfg.WeightDType != E4M3 || cfg.WeightFormat() != WeightE4M3 || cfg.KVDType != E4M3 {
-					t.Errorf("got WeightDType=%v WeightFormat=%v KVDType=%v, want e4m3",
-						cfg.WeightDType, cfg.WeightFormat(), cfg.KVDType)
-				}
-			},
-		},
-		{
-			name: "modelopt_quant_config",
-			json: `{
-				"hidden_size": 2048,
-				"intermediate_size": 8192,
-				"num_attention_heads": 16,
-				"num_key_value_heads": 4,
-				"quantization_config": {
-					"quant_method": "modelopt"
-				}
-			}`,
-			checkConfig: func(t *testing.T, cfg ArchConfig) {
-				if cfg.WeightDType != NVFP4 || cfg.WeightFormat() != WeightNVFP4 {
-					t.Errorf("got WeightDType=%v WeightFormat=%v, want nvfp4",
-						cfg.WeightDType, cfg.WeightFormat())
-				}
-			},
-		},
-		{
-			name:    "invalid_missing_hidden_size",
-			json:    `{"intermediate_size": 1024, "num_attention_heads": 8}`,
-			wantErr: true,
-		},
-		{
-			name:    "invalid_bad_gqa_ratio",
-			json:    `{"hidden_size": 1024, "intermediate_size": 2048, "num_attention_heads": 8, "num_key_value_heads": 3}`,
-			wantErr: true,
-		},
+// testFacts returns a dense GQA model record with layers identical layers.
+func testFacts(hidden, inter, layers, heads, kv, headDim int) *modelfacts.Model {
+	m := &modelfacts.Model{Hidden: hidden, Weights: "bf16", KVCache: "bf16"}
+	for i := range layers {
+		p := fmt.Sprintf("model.layers.%d.", i)
+		m.Layers = append(m.Layers, modelfacts.Layer{
+			Heads: heads, KVHeads: kv, HeadDim: headDim,
+			AttnNorm:  modelfacts.Norm{Weight: p + "input_layernorm.weight", Eps: 1e-5},
+			MLPNorm:   modelfacts.Norm{Weight: p + "post_attention_layernorm.weight", Eps: 1e-5},
+			Q:         modelfacts.Projection{Weight: p + "self_attn.q_proj.weight"},
+			K:         modelfacts.Projection{Weight: p + "self_attn.k_proj.weight"},
+			V:         modelfacts.Projection{Weight: p + "self_attn.v_proj.weight"},
+			O:         modelfacts.Projection{Weight: p + "self_attn.o_proj.weight"},
+			RoPE:      modelfacts.RoPE{Theta: 500000, RotaryDim: headDim},
+			Attention: modelfacts.Attention{Scale: 1 / math.Sqrt(float64(headDim))},
+			Residual:  1,
+			MLP: modelfacts.MLP{Activation: "silu", Intermediate: inter,
+				Gate: modelfacts.Projection{Weight: p + "mlp.gate_proj.weight"},
+				Up:   modelfacts.Projection{Weight: p + "mlp.up_proj.weight"},
+				Down: modelfacts.Projection{Weight: p + "mlp.down_proj.weight"}},
+		})
+	}
+	return m
+}
+
+// moeFacts is testFacts with routed experts, gated attention and QK norm
+// on every layer.
+func moeFacts(weights, kv string) *modelfacts.Model {
+	m := testFacts(4096, 14336, 4, 32, 4, 64)
+	m.Weights, m.KVCache = weights, kv
+	for i := range m.Layers {
+		l := &m.Layers[i]
+		l.MLP.Experts = &modelfacts.Experts{Count: 64, TopK: 8, Intermediate: 2048, Router: fmt.Sprintf("model.layers.%d.mlp.gate.weight", i)}
+		l.Attention.OutputGate = true
+		l.QKNorm = &modelfacts.QKNorm{Q: modelfacts.Norm{Weight: "q_norm", Eps: 1e-5}, K: modelfacts.Norm{Weight: "k_norm", Eps: 1e-5}}
+	}
+	return m
+}
+
+func TestArchConfigFromFacts(t *testing.T) {
+	cfg, err := ArchConfigFromFacts(testFacts(4096, 14336, 32, 32, 8, 128))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.HiddenSize != 4096 || cfg.IntermediateSize != 14336 || cfg.NumHiddenLayers != 32 {
+		t.Errorf("dims = (%d, %d, %d layers), want (4096, 14336, 32)", cfg.HiddenSize, cfg.IntermediateSize, cfg.NumHiddenLayers)
+	}
+	if cfg.NumAttentionHeads != 32 || cfg.NumKeyValueHeads != 8 || cfg.HeadDim != 128 || cfg.RMSNormEps != 1e-5 {
+		t.Errorf("heads = (%d, %d, d=%d) eps %v, want (32, 8, 128) 1e-5", cfg.NumAttentionHeads, cfg.NumKeyValueHeads, cfg.HeadDim, cfg.RMSNormEps)
+	}
+	if cfg.IsMoE() || cfg.AttentionKind() != AttentionGQA || cfg.FFNKind() != FFNSwiGLU {
+		t.Errorf("kinds = (moe %v, %v, %v), want dense gqa swiglu", cfg.IsMoE(), cfg.AttentionKind(), cfg.FFNKind())
+	}
+	if cfg.WeightDType != BF16 || cfg.KVDType != BF16 || cfg.WeightFormat() != WeightBF16 {
+		t.Errorf("dtypes = (w=%v, kv=%v, wf=%v), want bf16", cfg.WeightDType, cfg.KVDType, cfg.WeightFormat())
 	}
 
+	cfg, err = ArchConfigFromFacts(moeFacts("nvfp4", "e4m3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.IsMoE() || cfg.FFNKind() != FFNRoutedMoE || cfg.AttentionKind() != AttentionGatedGQA || !cfg.QKNorm {
+		t.Errorf("moe kinds = (moe %v, %v, %v, qk %v)", cfg.IsMoE(), cfg.FFNKind(), cfg.AttentionKind(), cfg.QKNorm)
+	}
+	if cfg.NumExperts != 64 || cfg.NumLocalExperts != 64 || cfg.NumExpertsPerTok != 8 || cfg.MoEIntermediateSize != 2048 {
+		t.Errorf("experts = (%d/%d top-%d, %d), want (64/64 top-8, 2048)", cfg.NumLocalExperts, cfg.NumExperts, cfg.NumExpertsPerTok, cfg.MoEIntermediateSize)
+	}
+	if cfg.WeightFormat() != WeightNVFP4 || cfg.KVDType != E4M3 {
+		t.Errorf("formats = (%v, %v), want nvfp4, e4m3", cfg.WeightFormat(), cfg.KVDType)
+	}
+	if cfg, err = ArchConfigFromFacts(moeFacts("e4m3", "e4m3")); err != nil || cfg.WeightFormat() != WeightE4M3 {
+		t.Errorf("fp8 = %v, %v; want e4m3 weights", cfg.WeightFormat(), err)
+	}
+}
+
+func TestArchConfigFromFactsRefuses(t *testing.T) {
+	norm := &modelfacts.Norm{Weight: "post", Eps: 1e-5}
+	tests := []struct {
+		name   string
+		mutate func(*modelfacts.Model)
+		want   string
+	}{
+		{"invalid", func(m *modelfacts.Model) { m.Layers[1].KVHeads = 3 }, "do not divide"},
+		{"heads differ", func(m *modelfacts.Model) { m.Layers[1].KVHeads = 2 }, "differ from layer 0"},
+		{"post norm", func(m *modelfacts.Model) { m.Layers[0].PostMLPNorm = norm }, "post-norms"},
+		{"offset", func(m *modelfacts.Model) { m.Layers[0].AttnNorm.Offset = 1 }, "offsets"},
+		{"bias", func(m *modelfacts.Model) { m.Layers[0].Q.Bias = "q.bias" }, "biases"},
+		{"residual", func(m *modelfacts.Model) { m.Layers[0].Residual = 0.22 }, "residual"},
+		{"activation", func(m *modelfacts.Model) { m.Layers[0].MLP.Activation = "gelu_tanh" }, "activation"},
+		{"eps", func(m *modelfacts.Model) { m.Layers[1].MLPNorm.Eps = 1e-6 }, "eps"},
+	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cfg, err := ParseArchConfig([]byte(tt.json))
-			if tt.wantErr {
-				if err == nil {
-					t.Fatalf("ParseArchConfig succeeded, want error")
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("ParseArchConfig: %v", err)
-			}
-			if tt.checkConfig != nil {
-				tt.checkConfig(t, cfg)
-			}
-		})
+		m := testFacts(1024, 2048, 2, 16, 4, 64)
+		tt.mutate(m)
+		if _, err := ArchConfigFromFacts(m); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: ArchConfigFromFacts = %v, want error containing %q", tt.name, err, tt.want)
+		}
 	}
 }
 
@@ -220,18 +169,12 @@ func TestBuildMultiBucketDispatcherSource(t *testing.T) {
 	}
 }
 
-func ExampleParseArchConfig() {
-	cfg, err := ParseArchConfig([]byte(`{
-		"hidden_size": 4096,
-		"intermediate_size": 14336,
-		"num_attention_heads": 32,
-		"num_key_value_heads": 8,
-		"quantization_config": {"quant_method": "nvfp4"}
-	}`))
+func ExampleArchConfigFromFacts() {
+	cfg, err := ArchConfigFromFacts(moeFacts("nvfp4", "e4m3"))
 	if err != nil {
 		panic(err)
 	}
-	fmt.Println(cfg.HiddenSize, cfg.HeadDim, cfg.WeightFormat(), SelectLayerExecutionMode(4))
+	fmt.Println(cfg.HiddenSize, cfg.HeadDim, cfg.WeightFormat(), cfg.FFNKind(), SelectLayerExecutionMode(4))
 	// Output:
-	// 4096 128 nvfp4 persistent_megakernel
+	// 4096 64 nvfp4 routed_moe persistent_megakernel
 }

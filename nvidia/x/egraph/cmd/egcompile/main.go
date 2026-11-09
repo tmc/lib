@@ -1,13 +1,16 @@
-// Egcompile compiles a HuggingFace model architecture config.json into
-// multi-bucket Hopper/Blackwell CUDA C++ kernels, TVM-FFI headers, or JSON
+// Egcompile compiles a model facts record (a JSON
+// [github.com/tmc/lib/nvidia/x/egraph/modelfacts.Model]) into multi-bucket Hopper/Blackwell CUDA C++ kernels, TVM-FFI headers, or JSON
 // cost plans, with optional structural e-graph beam extraction (-beam),
 // zero-GPU ptxas -v closed-loop schedule refinement (-ptxas-log),
 // cross-layer persistent megakernel fusion (-cross-layer), and verified PGO
 // cache inspection (-pgo-cache-dir).
 //
+// egcompile does not read Hugging Face config.json files; the modelir
+// adapter in the examples module writes the facts record.
+//
 // Usage:
 //
-//	egcompile -config config.json [-device "NVIDIA H200"] [-m 1,16,128] [-seq 1024] [-format cuda|tvmffi|json] [-beam N] [-ptxas-log file.log] [-cross-layer] [-pgo-cache-dir dir]
+//	egcompile -facts facts.json [-device "NVIDIA H200"] [-m 1,16,128] [-seq 1024] [-format cuda|tvmffi|json] [-beam N] [-ptxas-log file.log] [-cross-layer] [-pgo-cache-dir dir]
 package main
 
 import (
@@ -24,6 +27,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 	"github.com/tmc/lib/nvidia/x/egraph/model"
+	"github.com/tmc/lib/nvidia/x/egraph/modelfacts"
 	"github.com/tmc/lib/nvidia/x/egraph/qualify"
 	"github.com/tmc/lib/nvidia/x/ptxasinfo"
 )
@@ -93,7 +97,7 @@ func main() {
 func run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("egcompile", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	configPath := fs.String("config", "", "path to model config.json")
+	factsPath := fs.String("facts", "", "path to a model facts JSON record")
 	device := fs.String("device", "NVIDIA H200", "target GPU device name")
 	mBuckets := fs.String("m", "1,16,128", "comma-separated M batch/token buckets")
 	seqLen := fs.Int("seq", 1024, "maximum sequence length")
@@ -104,13 +108,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 	crossLayer := fs.Bool("cross-layer", false, "build cross-layer persistent megakernel fusing post-attention with next-layer QKV")
 	pgoCacheDir := fs.String("pgo-cache-dir", "", "path to verified PGO cache directory to inspect/report")
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "usage: egcompile -config config.json [-device name] [-m buckets] [-seq len] [-format cuda|tvmffi|json] [-beam N] [-ptxas-log file.log] [-cross-layer] [-pgo-cache-dir dir]\n")
+		fmt.Fprintf(stderr, "usage: egcompile -facts facts.json [-device name] [-m buckets] [-seq len] [-format cuda|tvmffi|json] [-beam N] [-ptxas-log file.log] [-cross-layer] [-pgo-cache-dir dir]\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	cfgFile := strings.TrimSpace(*configPath)
+	cfgFile := strings.TrimSpace(*factsPath)
 	if cfgFile == "" && fs.NArg() == 1 {
 		cfgFile = fs.Arg(0)
 	}
@@ -158,11 +162,16 @@ func compileWithOptions(opts compileOptions, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	data, err := os.ReadFile(opts.cfgFile)
+	f, err := os.Open(opts.cfgFile)
 	if err != nil {
 		return err
 	}
-	cfg, err := model.ParseArchConfig(data)
+	facts, err := modelfacts.Decode(f)
+	f.Close()
+	if err != nil {
+		return fmt.Errorf("%s: %w", opts.cfgFile, err)
+	}
+	cfg, err := model.ArchConfigFromFacts(facts)
 	if err != nil {
 		return fmt.Errorf("%s: %w", opts.cfgFile, err)
 	}
