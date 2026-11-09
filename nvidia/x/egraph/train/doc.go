@@ -8,7 +8,7 @@
 // Each kernel descriptor validates its configuration and emits a self-contained
 // CUDA C++ translation unit via CUDA, Launcher, and Emit (or Source):
 //
-//	k := train.RMSNormBackward{Name: "rmsnorm_bwd", Cols: 128, Eps: 1e-5, DType: train.BF16}
+//	k := train.RMSNormBackward{Name: "rmsnorm_bwd", Cols: 128, Eps: 1e-5, DType: cudadtype.BF16}
 //	src, err := k.Emit()
 //
 // [FusedGRPOChunk] and [MuonNewtonSchulz] emit FP32 SIMT kernels for the

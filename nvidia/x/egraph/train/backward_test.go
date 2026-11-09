@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudagradcheck"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 )
@@ -100,27 +101,27 @@ func randVals(r *rand.Rand, n int, scale float64) []float64 {
 	return v
 }
 
-func roundDType(d DType, v float64) float64 {
+func roundDType(d cudadtype.DType, v float64) float64 {
 	f := float32(v)
 	switch d {
-	case BF16:
+	case cudadtype.BF16:
 		return float64(FromBF16Bits(BF16Bits(f)))
-	case FP16:
+	case cudadtype.F16:
 		return float64(FromF16Bits(F16Bits(f)))
 	default:
 		return float64(f)
 	}
 }
 
-func encodeBwdBuf(d DType, vals []float64) (ctype string, data []byte) {
+func encodeBwdBuf(d cudadtype.DType, vals []float64) (ctype string, data []byte) {
 	switch d {
-	case BF16:
+	case cudadtype.BF16:
 		u := make([]uint16, len(vals))
 		for i, v := range vals {
 			u[i] = BF16Bits(float32(v))
 		}
 		return "__nv_bfloat16", u16Bytes(u)
-	case FP16:
+	case cudadtype.F16:
 		u := make([]uint16, len(vals))
 		for i, v := range vals {
 			u[i] = F16Bits(float32(v))
@@ -135,16 +136,16 @@ func encodeBwdBuf(d DType, vals []float64) (ctype string, data []byte) {
 	}
 }
 
-func decodeBwdBuf(d DType, raw []byte) []float64 {
+func decodeBwdBuf(d cudadtype.DType, raw []byte) []float64 {
 	switch d {
-	case BF16:
+	case cudadtype.BF16:
 		u := bytesU16(raw)
 		out := make([]float64, len(u))
 		for i, b := range u {
 			out[i] = float64(FromBF16Bits(b))
 		}
 		return out
-	case FP16:
+	case cudadtype.F16:
 		u := bytesU16(raw)
 		out := make([]float64, len(u))
 		for i, b := range u {
@@ -161,18 +162,18 @@ func decodeBwdBuf(d DType, raw []byte) []float64 {
 	}
 }
 
-func gradTol(d DType) cudagradcheck.Tolerance {
+func gradTol(d cudadtype.DType) cudagradcheck.Tolerance {
 	switch d {
-	case BF16:
+	case cudadtype.BF16:
 		return cudagradcheck.Tolerance{Atol: 2e-2, Rtol: 2e-2}
-	case FP16:
+	case cudadtype.F16:
 		return cudagradcheck.Tolerance{Atol: 3e-3, Rtol: 3e-3}
 	default:
 		return cudagradcheck.Tolerance{Atol: 2e-5, Rtol: 1e-3}
 	}
 }
 
-func quantizeSlice(d DType, v []float64) []float64 {
+func quantizeSlice(d cudadtype.DType, v []float64) []float64 {
 	out := make([]float64, len(v))
 	for i, x := range v {
 		out[i] = roundDType(d, x)
@@ -186,12 +187,12 @@ func TestRMSNormBackward(t *testing.T) {
 		rows    int
 		cols    int
 		threads int
-		dtype   DType
+		dtype   cudadtype.DType
 	}{
-		{"fp32_r3_c32_t32", 3, 32, 32, FP32},
-		{"fp32_r2_c96_t64", 2, 96, 64, FP32},
-		{"bf16_r3_c64_t32", 3, 64, 32, BF16},
-		{"fp16_r3_c64_t32", 3, 64, 32, FP16},
+		{"fp32_r3_c32_t32", 3, 32, 32, cudadtype.F32},
+		{"fp32_r2_c96_t64", 2, 96, 64, cudadtype.F32},
+		{"bf16_r3_c64_t32", 3, 64, 32, cudadtype.BF16},
+		{"fp16_r3_c64_t32", 3, 64, 32, cudadtype.F16},
 	}
 
 	const eps = 1e-5
@@ -233,7 +234,7 @@ func TestRMSNormBackward(t *testing.T) {
 			)
 
 			gotDX := decodeBwdBuf(tc.dtype, res["dX"])
-			gotDW := decodeBwdBuf(FP32, res["dW_accum"])
+			gotDW := decodeBwdBuf(cudadtype.F32, res["dW_accum"])
 
 			forward := func(curX, curW []float64) float64 {
 				var total float64
@@ -267,7 +268,7 @@ func TestRMSNormBackward(t *testing.T) {
 			{Name: "123bad", Cols: 32},
 			{Name: "ok", Cols: 0},
 			{Name: "ok", Cols: 32, Eps: -1},
-			{Name: "ok", Cols: 32, DType: E4M3},
+			{Name: "ok", Cols: 32, DType: cudadtype.E4M3},
 			{Name: "ok", Cols: 32, Threads: 48},
 		} {
 			if _, err := bad.Emit(); err == nil {
@@ -283,12 +284,12 @@ func TestSwiGLUBackward(t *testing.T) {
 		rows    int
 		cols    int
 		threads int
-		dtype   DType
+		dtype   cudadtype.DType
 	}{
-		{"fp32_r3_c32_t32", 3, 32, 32, FP32},
-		{"fp32_r2_c96_t64", 2, 96, 64, FP32},
-		{"bf16_r3_c64_t32", 3, 64, 32, BF16},
-		{"fp16_r3_c64_t32", 3, 64, 32, FP16},
+		{"fp32_r3_c32_t32", 3, 32, 32, cudadtype.F32},
+		{"fp32_r2_c96_t64", 2, 96, 64, cudadtype.F32},
+		{"bf16_r3_c64_t32", 3, 64, 32, cudadtype.BF16},
+		{"fp16_r3_c64_t32", 3, 64, 32, cudadtype.F16},
 	}
 
 	for _, tc := range tests {
@@ -349,7 +350,7 @@ func TestSwiGLUBackward(t *testing.T) {
 		for _, bad := range []SwiGLUBackward{
 			{Name: "bad-name", Cols: 32},
 			{Name: "ok", Cols: 0},
-			{Name: "ok", Cols: 32, DType: U8},
+			{Name: "ok", Cols: 32, DType: cudadtype.U8},
 			{Name: "ok", Cols: 32, Threads: 16},
 		} {
 			if _, err := bad.Emit(); err == nil {
@@ -366,13 +367,13 @@ func TestCrossEntropySoftcapBackward(t *testing.T) {
 		vocab   int
 		softcap float32
 		threads int
-		dtype   DType
+		dtype   cudadtype.DType
 		targets []int32
 	}{
-		{"fp32_softcap30", 4, 48, 30.0, 32, FP32, []int32{3, 19, 47, 0}},
-		{"fp32_nosoftcap", 3, 64, 0.0, 32, FP32, []int32{11, 63, -1}},
-		{"bf16_softcap15", 3, 64, 15.0, 32, BF16, []int32{7, 32, 60}},
-		{"fp16_softcap20", 3, 64, 20.0, 32, FP16, []int32{5, 18, 42}},
+		{"fp32_softcap30", 4, 48, 30.0, 32, cudadtype.F32, []int32{3, 19, 47, 0}},
+		{"fp32_nosoftcap", 3, 64, 0.0, 32, cudadtype.F32, []int32{11, 63, -1}},
+		{"bf16_softcap15", 3, 64, 15.0, 32, cudadtype.BF16, []int32{7, 32, 60}},
+		{"fp16_softcap20", 3, 64, 20.0, 32, cudadtype.F16, []int32{5, 18, 42}},
 	}
 
 	for _, tc := range tests {
@@ -391,10 +392,10 @@ func TestCrossEntropySoftcapBackward(t *testing.T) {
 			}
 
 			logits := quantizeSlice(tc.dtype, randVals(rng, tc.rows*tc.vocab, 2.5))
-			dLossF64 := quantizeSlice(FP32, randVals(rng, tc.rows, 0.9))
+			dLossF64 := quantizeSlice(cudadtype.F32, randVals(rng, tc.rows, 0.9))
 
 			ct, logitsBytes := encodeBwdBuf(tc.dtype, logits)
-			_, dLossBytes := encodeBwdBuf(FP32, dLossF64)
+			_, dLossBytes := encodeBwdBuf(cudadtype.F32, dLossF64)
 			_, dLogitsPoison := encodeBwdBuf(tc.dtype, make([]float64, len(logits)))
 			for i := range dLogitsPoison {
 				dLogitsPoison[i] = 0xff
@@ -459,7 +460,7 @@ func TestCrossEntropySoftcapBackward(t *testing.T) {
 		for _, bad := range []CrossEntropySoftcapBackward{
 			{Name: "bad name", Vocab: 32},
 			{Name: "ok", Vocab: 0},
-			{Name: "ok", Vocab: 32, DType: I32},
+			{Name: "ok", Vocab: 32, DType: cudadtype.I32},
 			{Name: "ok", Vocab: 32, Threads: 2048},
 		} {
 			if _, err := bad.Emit(); err == nil {

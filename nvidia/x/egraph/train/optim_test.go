@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudagradcheck"
 )
 
@@ -14,11 +15,11 @@ func TestFusedAdamW(t *testing.T) {
 		name    string
 		n       int
 		threads int
-		dtype   DType
+		dtype   cudadtype.DType
 	}{
-		{"bf16_n96_t32", 96, 32, BF16},
-		{"fp16_n96_t32", 96, 32, FP16},
-		{"fp32_n128_t64", 128, 64, FP32},
+		{"bf16_n96_t32", 96, 32, cudadtype.BF16},
+		{"fp16_n96_t32", 96, 32, cudadtype.F16},
+		{"fp32_n128_t64", 128, 64, cudadtype.F32},
 	}
 
 	const (
@@ -163,7 +164,7 @@ func TestFusedAdamW(t *testing.T) {
 	t.Run("validation_errors", func(t *testing.T) {
 		for _, bad := range []FusedAdamW{
 			{Name: "9bad"},
-			{Name: "ok", DType: E2M1},
+			{Name: "ok", DType: cudadtype.E2M1},
 			{Name: "ok", Threads: 100},
 		} {
 			if _, err := bad.Emit(); err == nil {

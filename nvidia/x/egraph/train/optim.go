@@ -3,6 +3,8 @@ package train
 import (
 	"fmt"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 // FusedAdamW emits a fused CUDA C++ AdamW optimizer kernel with FP32 master
@@ -17,7 +19,7 @@ import (
 //	master_w[i] = w; param[i] = DType(w)
 type FusedAdamW struct {
 	Name    string
-	DType   DType // parameter dtype (BF16 or FP16, or FP32) alongside FP32 master weights & moments
+	DType   cudadtype.DType // parameter dtype (BF16 or FP16, or FP32) alongside FP32 master weights & moments
 	Threads int
 }
 
@@ -29,7 +31,7 @@ func (k FusedAdamW) norm() (FusedAdamW, string, error) {
 		return k, "", fmt.Errorf("fused adamw: bad name %q", k.Name)
 	}
 	if k.DType == 0 {
-		k.DType = BF16
+		k.DType = cudadtype.BF16
 	}
 	ct, err := bwdCType(k.DType)
 	if err != nil {

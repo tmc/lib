@@ -5,45 +5,9 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
-
-// A DType is the element type of a tensor in memory.
-// Values in registers are always FP32; a DType says how they are stored.
-type DType uint8
-
-const (
-	F32  DType = iota + 1
-	BF16       // bfloat16, round to nearest even
-	E4M3       // float8_e4m3fn, saturating to ±448
-	E2M1       // float4_e2m1fn, two codes per byte, element 2i in the low nibble
-	U8
-	I32
-	I64
-	// F16 is IEEE binary16 (half precision), rounded to nearest even.
-	F16
-
-	// FP16 and FP32 are aliases for [F16] and [F32].
-	FP16 = F16
-	FP32 = F32
-)
-
-var dtypeNames = [...]string{
-	F32:  "f32",
-	BF16: "bf16",
-	E4M3: "e4m3",
-	E2M1: "e2m1",
-	U8:   "u8",
-	I32:  "i32",
-	I64:  "i64",
-	F16:  "f16",
-}
-
-func (d DType) String() string {
-	if int(d) < len(dtypeNames) && dtypeNames[d] != "" {
-		return dtypeNames[d]
-	}
-	return fmt.Sprintf("DType(%d)", uint8(d))
-}
 
 // BF16Bits returns the bfloat16 encoding of f, rounded to nearest even.
 func BF16Bits(f float32) uint16 {
@@ -609,13 +573,13 @@ func launcher(name string, params []string, grid func(*strings.Builder)) string 
 	return b.String()
 }
 
-func bwdCType(d DType) (string, error) {
+func bwdCType(d cudadtype.DType) (string, error) {
 	switch d {
-	case BF16:
+	case cudadtype.BF16:
 		return "__nv_bfloat16", nil
-	case FP16:
+	case cudadtype.F16:
 		return "__half", nil
-	case FP32:
+	case cudadtype.F32:
 		return "float", nil
 	default:
 		return "", fmt.Errorf("unsupported dtype %v (want BF16, FP16, or FP32)", d)
@@ -643,7 +607,7 @@ type RMSNormBackward struct {
 	Name    string
 	Cols    int
 	Eps     float32
-	DType   DType // BF16, FP16, FP32
+	DType   cudadtype.DType // BF16, FP16, FP32
 	Threads int
 }
 
@@ -664,7 +628,7 @@ func (k RMSNormBackward) norm() (RMSNormBackward, string, error) {
 		k.Eps = 1e-5
 	}
 	if k.DType == 0 {
-		k.DType = BF16
+		k.DType = cudadtype.BF16
 	}
 	ct, err := bwdCType(k.DType)
 	if err != nil {
@@ -774,7 +738,7 @@ func (k RMSNormBackward) Emit() (string, error) {
 type SwiGLUBackward struct {
 	Name    string
 	Cols    int // output hidden cols (GateUp has 2*Cols)
-	DType   DType
+	DType   cudadtype.DType
 	Threads int
 }
 
@@ -789,7 +753,7 @@ func (k SwiGLUBackward) norm() (SwiGLUBackward, string, error) {
 		return k, "", fmt.Errorf("swiglu backward %s: cols %d must be positive", k.Name, k.Cols)
 	}
 	if k.DType == 0 {
-		k.DType = BF16
+		k.DType = cudadtype.BF16
 	}
 	ct, err := bwdCType(k.DType)
 	if err != nil {
@@ -891,7 +855,7 @@ type CrossEntropySoftcapBackward struct {
 	Name    string
 	Vocab   int
 	Softcap float32 // if > 0, applies cap * tanh(z / cap) before softmax
-	DType   DType
+	DType   cudadtype.DType
 	Threads int
 }
 
@@ -906,7 +870,7 @@ func (k CrossEntropySoftcapBackward) norm() (CrossEntropySoftcapBackward, string
 		return k, "", fmt.Errorf("cross entropy backward %s: vocab %d must be positive", k.Name, k.Vocab)
 	}
 	if k.DType == 0 {
-		k.DType = BF16
+		k.DType = cudadtype.BF16
 	}
 	ct, err := bwdCType(k.DType)
 	if err != nil {

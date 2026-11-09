@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 var e2m1Magnitudes = [8]float32{0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0}
@@ -230,10 +232,10 @@ func StochasticRoundNVFP4(vals []float32, seed uint32) (packed, scales []uint8, 
 //   - Transposed column-wise [N, M/2] packed E2M1 codes and [N, M/16] UE4M3
 //     scales for wGrad (dW = dY^T * X, reducing along M).
 func QuantizeGradDualAxisNVFP4(dY []float32, M, N int, seed uint32) (rowPacked, rowScales, colPacked, colScales []uint8, err error) {
-	return quantizeGradDualAxisNVFP4DType(dY, M, N, FP32, seed)
+	return quantizeGradDualAxisNVFP4DType(dY, M, N, cudadtype.F32, seed)
 }
 
-func quantizeGradDualAxisNVFP4DType(dY []float32, M, N int, dt DType, seed uint32) (rowPacked, rowScales, colPacked, colScales []uint8, err error) {
+func quantizeGradDualAxisNVFP4DType(dY []float32, M, N int, dt cudadtype.DType, seed uint32) (rowPacked, rowScales, colPacked, colScales []uint8, err error) {
 	if M < 16 || M%16 != 0 {
 		return nil, nil, nil, nil, fmt.Errorf("quantize grad dual axis nvfp4: M %d must be a positive multiple of 16", M)
 	}
@@ -245,9 +247,9 @@ func quantizeGradDualAxisNVFP4DType(dY []float32, M, N int, dt DType, seed uint3
 	}
 	roundIn := func(v float32) float32 {
 		switch dt {
-		case BF16:
+		case cudadtype.BF16:
 			return FromBF16Bits(BF16Bits(v))
-		case FP16:
+		case cudadtype.F16:
 			return FromF16Bits(F16Bits(v))
 		default:
 			return v
@@ -609,8 +611,8 @@ EG_DEV void eg_bwd_tcgen05_ld_f32(float* reg_out, uint32_t tmem_addr, int row, i
 //     for wGrad (dW = dY^T * X, reducing along M).
 type DualAxisGradQuantizer struct {
 	Name  string
-	M, N  int   // rows (tokens/batch) and columns (out features); multiples of 16
-	DType DType // input dtype: FP32 (default), BF16, or FP16
+	M, N  int             // rows (tokens/batch) and columns (out features); multiples of 16
+	DType cudadtype.DType // input dtype: FP32 (default), BF16, or FP16
 	Seed  uint32
 }
 
@@ -628,7 +630,7 @@ func (k DualAxisGradQuantizer) norm() (DualAxisGradQuantizer, string, error) {
 		return k, "", fmt.Errorf("dual axis grad quantizer %s: N %d must be a positive multiple of 16", k.Name, k.N)
 	}
 	if k.DType == 0 {
-		k.DType = FP32
+		k.DType = cudadtype.F32
 	}
 	ct, err := bwdCType(k.DType)
 	if err != nil {

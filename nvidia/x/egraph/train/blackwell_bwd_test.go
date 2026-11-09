@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudagradcheck"
 )
 
@@ -73,12 +74,12 @@ func TestDualAxisGradQuantizer(t *testing.T) {
 	tests := []struct {
 		name  string
 		m, n  int
-		dtype DType
+		dtype cudadtype.DType
 		seed  uint32
 	}{
-		{"fp32_16x16", 16, 16, FP32, 0x12345678},
-		{"fp32_32x48", 32, 48, FP32, 0xdeadbeef},
-		{"bf16_32x32", 32, 32, BF16, 0xCAFEBABE},
+		{"fp32_16x16", 16, 16, cudadtype.F32, 0x12345678},
+		{"fp32_32x48", 32, 48, cudadtype.F32, 0xdeadbeef},
+		{"bf16_32x32", 32, 32, cudadtype.BF16, 0xCAFEBABE},
 	}
 
 	for _, tc := range tests {
@@ -140,7 +141,7 @@ func TestDualAxisGradQuantizer(t *testing.T) {
 			{Name: "123bad", M: 16, N: 16},
 			{Name: "ok", M: 12, N: 16},
 			{Name: "ok", M: 16, N: 24},
-			{Name: "ok", M: 16, N: 16, DType: U8},
+			{Name: "ok", M: 16, N: 16, DType: cudadtype.U8},
 		} {
 			if _, err := bad.Source(); err == nil {
 				t.Errorf("expected error for %+v", bad)
@@ -212,9 +213,9 @@ func TestTCGen05LinearBackward(t *testing.T) {
 				t.Fatalf("quantized Source missing tcgen05.mma.cta_group::1.kind::mxf4nvf4.block_scale")
 			}
 
-			xF64 := quantizeSlice(FP32, randVals(rng, tc.m*tc.k, 0.5))
-			wF64 := quantizeSlice(FP32, randVals(rng, tc.n*tc.k, 0.5))
-			dyF64 := quantizeSlice(FP32, randVals(rng, tc.m*tc.n, 0.5))
+			xF64 := quantizeSlice(cudadtype.F32, randVals(rng, tc.m*tc.k, 0.5))
+			wF64 := quantizeSlice(cudadtype.F32, randVals(rng, tc.n*tc.k, 0.5))
+			dyF64 := quantizeSlice(cudadtype.F32, randVals(rng, tc.m*tc.n, 0.5))
 
 			xF32 := make([]float32, len(xF64))
 			wF32 := make([]float32, len(wF64))
@@ -264,8 +265,8 @@ func TestTCGen05LinearBackward(t *testing.T) {
 			}
 
 			// 2. Verify dX and dW against finite-difference numerical gradients of Y = X * W^T.
-			gotDX := decodeBwdBuf(FP32, res["dX"])
-			gotDW := decodeBwdBuf(FP32, res["dW"])
+			gotDX := decodeBwdBuf(cudadtype.F32, res["dX"])
+			gotDW := decodeBwdBuf(cudadtype.F32, res["dW"])
 
 			forward := func(curX, curW []float64) float64 {
 				var total float64
