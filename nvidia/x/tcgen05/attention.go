@@ -69,6 +69,8 @@ EG_DEV void eg_tmem_commit_group(uint64_t* mbar) {
 #ifdef __CUDA_ARCH__
     const uint32_t s = (uint32_t)__cvta_generic_to_shared(mbar);
     if constexpr (CTA_GROUP == 2) {
+        // The CTA mask is an operand only with .multicast::cluster: ptxas
+        // rejects "... .shared::cluster.b64 [bar], 3" with "Arguments mismatch".
         asm volatile("tcgen05.commit.cta_group::2.mbarrier::arrive::one.shared::cluster.multicast::cluster.b64 [%0], %1;"
                      :: "r"(s), "h"((uint16_t)0x3) : "memory");
     } else {
