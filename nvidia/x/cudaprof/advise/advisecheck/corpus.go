@@ -1,0 +1,249 @@
+package advisecheck
+
+import (
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cudaprof/advise"
+)
+
+// Schema names.
+const (
+	ManifestSchema = "advisecheck-manifest/v1"
+	LabelsSchema   = "advisecheck-labels/v1"
+)
+
+// A Manifest lists the cases of a corpus. It holds no ground truth.
+type Manifest struct {
+	Schema string `json:"schema"`
+	Cases  []Case `json:"cases"`
+}
+
+// A Case is one capture and the advise report produced from it. Paths are
+// relative to the manifest's directory.
+type Case struct {
+	ID            string `json:"id"`
+	Capture       string `json:"capture"`
+	CaptureSHA256 string `json:"capture_sha256"`
+	Report        string `json:"report"`
+	ReportSHA256  string `json:"report_sha256"`
+}
+
+// Labels hold the ground truth of a corpus, kept apart from the manifest
+// and from every capture.
+type Labels struct {
+	Schema string  `json:"schema"`
+	Cases  []Label `json:"cases"`
+}
+
+// A Label is the ground truth of one case. It comes from the planted knob,
+// never from advise.
+type Label struct {
+	Case    string  `json:"case"`
+	Cause   string  `json:"cause"`
+	Knob    string  `json:"knob"`
+	Setting float64 `json:"setting"` // 0 means the cause is absent
+	// Kernel is the planted kernel, or "" for a cause of the whole capture
+	// such as host idle.
+	Kernel string `json:"kernel,omitempty"`
+	// Expect lists the rule ids the cause should fire when Setting != 0,
+	// and that must stay silent when Setting == 0.
+	Expect []string `json:"expect"`
+	// Confirm names the independent counter that showed the cause moved,
+	// read on a separate pass and not an input of the rules in Expect.
+	Confirm string `json:"confirm,omitempty"`
+}
+
+// Positive reports whether the label says rule should fire.
+func (l Label) Positive(rule string) bool {
+	if l.Setting == 0 {
+		return false
+	}
+	for _, r := range l.Expect {
+		if r == rule {
+			return true
+		}
+	}
+	return false
+}
+
+// decodeStrict decodes one JSON value from data into v, refusing unknown
+// fields and trailing data.
+func decodeStrict(data []byte, v any) error {
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	if err := d.Decode(v); err != nil {
+		return err
+	}
+	if _, err := d.Token(); err != io.EOF {
+		return fmt.Errorf("trailing data")
+	}
+	return nil
+}
+
+var hexDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// ReadManifest reads and checks a manifest.
+func ReadManifest(path string) (*Manifest, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read manifest: %w", err)
+	}
+	var m Manifest
+	if err := decodeStrict(data, &m); err != nil {
+		return nil, fmt.Errorf("decode manifest %s: %w", path, err)
+	}
+	if m.Schema != ManifestSchema {
+		return nil, fmt.Errorf("manifest %s: schema %q, want %q", path, m.Schema, ManifestSchema)
+	}
+	seen := make(map[string]bool)
+	for _, c := range m.Cases {
+		if c.ID == "" || seen[c.ID] {
+			return nil, fmt.Errorf("manifest %s: empty or duplicate case id %q", path, c.ID)
+		}
+		seen[c.ID] = true
+		if !hexDigest.MatchString(c.ReportSHA256) || (c.Capture != "" && !hexDigest.MatchString(c.CaptureSHA256)) {
+			return nil, fmt.Errorf("manifest %s: case %s: malformed sha256", path, c.ID)
+		}
+	}
+	return &m, nil
+}
+
+// ReadLabels reads and checks a labels file.
+func ReadLabels(path string) (*Labels, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read labels: %w", err)
+	}
+	var l Labels
+	if err := decodeStrict(data, &l); err != nil {
+		return nil, fmt.Errorf("decode labels %s: %w", path, err)
+	}
+	if l.Schema != LabelsSchema {
+		return nil, fmt.Errorf("labels %s: schema %q, want %q", path, l.Schema, LabelsSchema)
+	}
+	seen := make(map[string]bool)
+	for _, c := range l.Cases {
+		if c.Case == "" || seen[c.Case] {
+			return nil, fmt.Errorf("labels %s: empty or duplicate case %q", path, c.Case)
+		}
+		if c.Cause == "" || c.Knob == "" {
+			return nil, fmt.Errorf("labels %s: case %s: cause and knob are required", path, c.Case)
+		}
+		seen[c.Case] = true
+	}
+	return &l, nil
+}
+
+// LoadReports reads every case's report and checks the report and capture
+// digests against the manifest. dir is the manifest's directory.
+func LoadReports(m *Manifest, dir string) (map[string]*advise.Report, error) {
+	reports := make(map[string]*advise.Report)
+	for _, c := range m.Cases {
+		data, err := readDigest(filepath.Join(dir, c.Report), c.ReportSHA256)
+		if err != nil {
+			return nil, fmt.Errorf("case %s: report: %w", c.ID, err)
+		}
+		if c.Capture != "" {
+			if _, err := readDigest(filepath.Join(dir, c.Capture), c.CaptureSHA256); err != nil {
+				return nil, fmt.Errorf("case %s: capture: %w", c.ID, err)
+			}
+		}
+		var r advise.Report
+		if err := json.Unmarshal(data, &r); err != nil {
+			return nil, fmt.Errorf("case %s: decode report: %w", c.ID, err)
+		}
+		reports[c.ID] = &r
+	}
+	return reports, nil
+}
+
+func readDigest(path, want string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(data)
+	if got := hex.EncodeToString(sum[:]); got != want {
+		return nil, fmt.Errorf("%s: sha256 %s, manifest says %s", path, got, want)
+	}
+	return data, nil
+}
+
+// labelTokens returns the strings that would reveal a label: each cause
+// and knob name, in its hyphen, underscore and space spellings.
+func labelTokens(l *Labels) []string {
+	seen := make(map[string]bool)
+	var toks []string
+	add := func(s string) {
+		s = strings.ToLower(s)
+		for _, t := range []string{s, strings.ReplaceAll(s, "-", "_"), strings.ReplaceAll(s, "-", " ")} {
+			if len(t) >= 4 && !seen[t] {
+				seen[t] = true
+				toks = append(toks, t)
+			}
+		}
+	}
+	for _, c := range l.Cases {
+		add(c.Cause)
+		add(c.Knob)
+	}
+	return toks
+}
+
+// A Leak is a label token found inside an analyzed artifact.
+type Leak struct {
+	File  string
+	Token string
+}
+
+// CheckBlind reports every label token that occurs, ignoring case, in the
+// named capture files. A corpus is blind only when it returns no leaks: a
+// planted kernel named after its cause, or a knob recorded as a profile
+// label, would let advise or an analyst read the answer. Reports are not
+// checked; their prose is advise output, and rule ids are not label tokens.
+func CheckBlind(l *Labels, artifacts map[string][]byte) []Leak {
+	toks := labelTokens(l)
+	var leaks []Leak
+	for _, name := range sortedKeys(artifacts) {
+		data, err := inflate(artifacts[name])
+		if err != nil {
+			leaks = append(leaks, Leak{name, "unreadable: " + err.Error()})
+			continue
+		}
+		low := bytes.ToLower(data)
+		for _, t := range toks {
+			if bytes.Contains(low, []byte(t)) {
+				leaks = append(leaks, Leak{name, t})
+			}
+		}
+	}
+	return leaks
+}
+
+// inflate returns data with any gzip layers removed. A pprof profile and a
+// capture journal are gzip streams, whose compressed bytes would hide every
+// token from a plain search.
+func inflate(data []byte) ([]byte, error) {
+	for len(data) > 2 && data[0] == 0x1f && data[1] == 0x8b {
+		z, err := gzip.NewReader(bytes.NewReader(data))
+		if err != nil {
+			return nil, fmt.Errorf("gunzip: %w", err)
+		}
+		out, err := io.ReadAll(z)
+		if err != nil {
+			return nil, fmt.Errorf("gunzip: %w", err)
+		}
+		data = out
+	}
+	return data, nil
+}
