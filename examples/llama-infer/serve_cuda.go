@@ -9,7 +9,11 @@ import (
 	"fmt"
 	"math"
 	"os"
+<<<<<<< HEAD
 	"slices"
+=======
+	"strconv"
+>>>>>>> 96c06ec59 (examples/llama-infer,examples/mk: split prefill-only step row budget)
 	"strings"
 	"sync"
 	"time"
@@ -52,9 +56,15 @@ type serveKernels struct {
 }
 
 const (
-	// servePrefillRows bounds the rows of one step, and so its activation
-	// storage, independently of prompt length.
+	// servePrefillRows is the default row budget of a prefill-only step
+	// (with no decode rows), overridable via LLAMA_SERVE_PREFILL_ROWS.
 	servePrefillRows = 512
+	// serveMixedRows bounds the rows of a mixed step (carrying decode and
+	// prompt rows).
+	serveMixedRows = 512
+	// serveMaxPrefillRows is the largest prefill-only step row budget
+	// accepted from LLAMA_SERVE_PREFILL_ROWS.
+	serveMaxPrefillRows = 2048
 	// serveDecodeRows is the most sequences one decode step carries.
 	serveDecodeRows = 64
 	// serveOutputRows is the most rows of one step that produce a token:
@@ -72,6 +82,32 @@ const (
 	serveTuneReps            = 5
 )
 
+// servePrefillOnlyRows returns the row budget for a step with no decode rows,
+// reading LLAMA_SERVE_PREFILL_ROWS and defaulting to servePrefillRows.
+func servePrefillOnlyRows() (int, error) {
+	s := strings.TrimSpace(os.Getenv("LLAMA_SERVE_PREFILL_ROWS"))
+	if s == "" {
+		return servePrefillRows, nil
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < servePrefillRows || n > serveMaxPrefillRows {
+		return 0, fmt.Errorf("LLAMA_SERVE_PREFILL_ROWS=%q: want %d to %d", s, servePrefillRows, serveMaxPrefillRows)
+	}
+	return n, nil
+}
+
+// serveStepRowBudget returns the row budget of a step with decodeRows decode
+// rows when prefill-only steps have budget prefillOnlyRows.
+func serveStepRowBudget(decodeRows, prefillOnlyRows int) int {
+	if decodeRows > 0 {
+		return serveMixedRows
+	}
+	if prefillOnlyRows <= 0 {
+		return servePrefillRows
+	}
+	return prefillOnlyRows
+}
+
 var (
 	// serveFP8SmoothMinW is the SmoothQuant clamp floor for RMSNorm channel
 	// weights folded into QKV and gate-up FP8 weights: s_c = clamp(|w_c|, minW, 1)
@@ -86,7 +122,7 @@ var (
 	serveFP8ScaleMutant float32 = 1
 )
 
-// Offsets, in multiples of servePrefillRows, of the arrays in serveStep.io.
+// Offsets, in multiples of s.maxRows, of the arrays in serveStep.io.
 const (
 	ioTokens = iota
 	ioSlots
@@ -109,10 +145,11 @@ type serveStep struct {
 	mod    *cuda.Module
 	k      serveKernels
 	// attention is the attention kernel for the model's group size.
-	attention *cuda.Kernel
-	cfg       ModelConfig
-	slots     int
-	arena     *cudamem.Arena
+	attention            *cuda.Kernel
+	cfg                  ModelConfig
+	slots                int
+	prefillRows, maxRows int
+	arena                *cudamem.Arena
 
 	embed, lmHead, norm driver.DevicePtr
 	layers              []serveLayer
@@ -131,7 +168,7 @@ type serveStep struct {
 	headScale          driver.DevicePtr
 	// mu serializes steps, which share the storage below.
 	mu sync.Mutex
-	// io holds, at multiples of servePrefillRows, the step's tokens, slots,
+	// io holds, at multiples of s.maxRows, the step's tokens, slots,
 	// positions, output row indices, attention tiles, the indices of the
 	// rows attended one at a time, and output tokens; the tile count follows
 	// the tiles. hostIO is everything but the output tokens.
@@ -342,10 +379,17 @@ func newServeStep(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights
 	if err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
+	prefillRows, err := servePrefillOnlyRows()
+	if err != nil {
+		return nil, fmt.Errorf("serve step: %w", err)
+	}
+	maxRows := max(serveMixedRows, prefillRows)
 	h, inter, vocab := cfg.HiddenSize, cfg.IntermediateSize, cfg.VocabSize
 	qDim, kvDim := cfg.NumAttentionHeads*hd, cfg.NumKeyValueHeads*hd
 	qkvDim := qDim + 2*kvDim
-	s := &serveStep{dev: dev, cfg: cfg, slots: slots, graphs: map[serveShape]*cudagraph.Exec{}, eager: os.Getenv("LLAMA_SERVE_EAGER") == "1",
+	s := &serveStep{dev: dev, cfg: cfg, slots: slots, prefillRows: prefillRows, maxRows: maxRows,
+		graphs:     map[serveShape]*cudagraph.Exec{},
+		eager:      os.Getenv("LLAMA_SERVE_EAGER") == "1",
 		tiled:      hd == 64 && group*servePrefillTile == 64 && os.Getenv("LLAMA_SERVE_UNTILED") != "1",
 		fp8:        w.fp8 || strings.EqualFold(os.Getenv("LLAMA_SERVE_DTYPE"), "fp8"),
 		pageable:   os.Getenv("LLAMA_SERVE_PAGEABLE_IO") == "1" || os.Getenv("LLAMA_SERVE_PAGEABLE") == "1",
@@ -378,7 +422,7 @@ func newServeStep(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights
 		s.attention = s.k.Attention4
 	}
 
-	R := servePrefillRows
+	R := s.maxRows
 	cacheLen := slots * cfg.NumHiddenLayers * cfg.MaxSeqLen * kvDim
 	a := cudamem.NewTrackedArena(dev, tracker)
 	s.arena = a
@@ -711,18 +755,16 @@ func (s *serveStep) close() error {
 		err = errors.Join(err, s.dev.WithContext(s.lt.Close))
 		s.lt = 0
 	}
-<<<<<<< HEAD
 	if s.iket != nil {
 		err = errors.Join(err, s.iket.close())
 		s.iket = nil
-=======
+	}
 	if s.hostIOAlloc.Ptr() != 0 || s.outAlloc.Ptr() != 0 {
 		err = errors.Join(err, s.dev.WithContext(func() error {
 			return errors.Join(s.hostIOAlloc.Free(), s.outAlloc.Free())
 		}))
 		s.hostIOAlloc = cudamem.HostAllocation[int32]{}
 		s.outAlloc = cudamem.HostAllocation[int32]{}
->>>>>>> 0aa2588e1 (examples/llama-infer: use pinned staging buffers and async detokenization)
 	}
 	if s.arena != nil {
 		err = errors.Join(err, s.arena.Free())
@@ -759,7 +801,7 @@ type serveShape struct {
 // layout writes a step's rows and outputs to hostIO and returns its shape.
 func (s *serveStep) layout(rows []serveRow, outputs []int) (serveShape, error) {
 	n := len(rows)
-	R := servePrefillRows
+	R := s.maxRows
 	m := serveRows(n)
 	io := func(i int) []int32 { return s.hostIO[i*R : (i+1)*R] }
 	tokens, slots, pos, outIdx, tiles, single := io(ioTokens), io(ioSlots), io(ioPos), io(ioOutputs), io(ioTiles), io(ioSingle)
@@ -815,7 +857,7 @@ func (s *serveStep) layout(rows []serveRow, outputs []int) (serveShape, error) {
 // cache.
 func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]int32, error) {
 	n := len(rows)
-	if n == 0 || n > servePrefillRows || len(outputs) > serveOutputRows {
+	if n == 0 || n > s.maxRows || len(outputs) > serveOutputRows {
 		return nil, fmt.Errorf("serve step: %d rows, %d outputs", n, len(outputs))
 	}
 	s.mu.Lock()
@@ -837,7 +879,7 @@ func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	R := servePrefillRows
+	R := s.maxRows
 	s.stepSeq++
 	stepNum := s.stepSeq
 	stepLabel := fmt.Sprintf("step_%d", stepNum)
@@ -857,7 +899,6 @@ func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]
 	if hasWave && wave.ID > 0 {
 		labelPairs = append(labelPairs, "wave", fmt.Sprintf("%d", wave.ID))
 	}
-
 	var out []int32
 	var graphHit bool
 	extID := cudaprof.DoID(ctx, cudaprof.Labels(labelPairs...), func(stepCtx context.Context) {
@@ -1121,7 +1162,7 @@ type serveOp struct {
 func (s *serveStep) ops(sh serveShape) []serveOp {
 	m, mo, ms := sh.rows, sh.outputs, sh.singles
 	cfg := &s.cfg
-	R := servePrefillRows
+	R := s.maxRows
 	io := func(i int) cudamem.Slice[int32] { return s.io.Slice(i*R, (i+1)*R) }
 	tokens, slots, pos, outIdx, outTokens := io(ioTokens), io(ioSlots), io(ioPos), io(ioOutputs), io(ioOut)
 	tiles, single, ntiles := io(ioTiles), io(ioSingle), s.io.Slice(ioTiles*R+R-1, ioTiles*R+R)

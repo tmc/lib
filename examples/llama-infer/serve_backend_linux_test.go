@@ -23,7 +23,7 @@ func TestServeOrphanedPromptsFinish(t *testing.T) {
 	b, live := newDecodingServeBackend(t)
 	ctx := context.Background()
 
-	states := []*continuousbatch.State{testPrompt(20), testPrompt(servePrefillRows + 300)}
+	states := []*continuousbatch.State{testPrompt(20), testPrompt(min(b.step.cfg.MaxSeqLen-1, b.step.prefillRows+300))}
 	type report struct {
 		i       int
 		err     error
@@ -156,7 +156,7 @@ func TestServePromptJoinsNextStep(t *testing.T) {
 // short prompt but not the long one, and must report the short one then.
 func TestServeReportsEachPrompt(t *testing.T) {
 	b, live := newDecodingServeBackend(t)
-	short, long := testPrompt(20), testPrompt(servePrefillRows+300)
+	short, long := testPrompt(20), testPrompt(serveMixedRows+300)
 	reported := startPrefill(t, b, short, long)
 	decodeStep(t, b, live)
 	if got := reportedNow(reported); !slices.Equal(got, []int{0}) {
@@ -224,4 +224,76 @@ func TestServePinnedStagingAndMutants(t *testing.T) {
 	if !mb.syncDetok {
 		t.Fatal("mutant LLAMA_SERVE_SYNC_DETOKENIZE=1 has syncDetok=false, want true")
 	}
+}
+
+// TestServePrefillOnlyBudget checks that LLAMA_SERVE_PREFILL_ROWS raises the
+// row budget of prefill-only steps while leaving mixed steps capped at
+// serveMixedRows.
+func TestServePrefillOnlyBudget(t *testing.T) {
+	for _, tt := range []struct {
+		env     string
+		want    int
+		wantErr bool
+	}{
+		{"", servePrefillRows, false},
+		{"512", 512, false},
+		{"1024", 1024, false},
+		{"2048", 2048, false},
+		{"256", 0, true},
+		{"4096", 0, true},
+		{"bad", 0, true},
+	} {
+		t.Setenv("LLAMA_SERVE_PREFILL_ROWS", tt.env)
+		got, err := servePrefillOnlyRows()
+		if (err != nil) != tt.wantErr || got != tt.want {
+			t.Fatalf("LLAMA_SERVE_PREFILL_ROWS=%q: got (%d, %v), want (%d, err=%v)", tt.env, got, err, tt.want, tt.wantErr)
+		}
+		if !tt.wantErr {
+			if b := serveStepRowBudget(0, got); b != tt.want {
+				t.Fatalf("serveStepRowBudget(0, %d) = %d, want %d", got, b, tt.want)
+			}
+			if b := serveStepRowBudget(1, got); b != serveMixedRows {
+				t.Fatalf("serveStepRowBudget(1, %d) = %d, want %d", got, b, serveMixedRows)
+			}
+		}
+	}
+
+	t.Setenv("LLAMA_SERVE_PREFILL_ROWS", "2048")
+	b, live := newDecodingServeBackend(t)
+	if b.step.prefillRows != 2048 || b.step.maxRows != 2048 {
+		t.Fatalf("step prefillRows=%d maxRows=%d, want 2048", b.step.prefillRows, b.step.maxRows)
+	}
+	p0, p1 := testPrompt(800), testPrompt(1500)
+	reported := startPrefill(t, b, p0, p1)
+
+	// One decode step is a mixed step (1 decode row), so it must carry only
+	// serveMixedRows-1 = 511 rows of p0 and report neither prompt.
+	decodeStep(t, b, live)
+	if got := reportedNow(reported); len(got) != 0 {
+		t.Fatalf("after mixed decode step, reported %v, want []", got)
+	}
+	b.mu.Lock()
+	next0 := b.pending[0].next
+	b.mu.Unlock()
+	if want := serveMixedRows - 1; next0 != want {
+		t.Fatalf("after mixed decode step, pending[0].next = %d, want %d", next0, want)
+	}
+
+	// Releasing live starts drain(). Because startPrefill does not release p0
+	// when p0 is reported, finishPrompt sets b.live = 1 after the first
+	// prefill-only step and drain() stops after that single step. The step
+	// must therefore carry all remaining 289 + 1500 = 1789 rows in one pass.
+	b.Release(live)
+	for want := range 2 {
+		select {
+		case got := <-reported:
+			if got != want {
+				t.Fatalf("reported %d, want %d", got, want)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatalf("timed out waiting for prompt %d after prefill-only step", want)
+		}
+	}
+	b.Release(p0)
+	b.Release(p1)
 }

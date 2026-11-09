@@ -932,3 +932,38 @@ func TestNativeServeGreedyParity(t *testing.T) {
 		}
 	})
 }
+
+func TestServePrefillOnlyBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		env       string
+		wantRows  int
+		wantErr   bool
+		decode    int
+		wantLimit int
+	}{
+		{"default_prefill_only", "", 512, false, 0, 512},
+		{"default_mixed", "", 512, false, 1, 512},
+		{"env_1024_prefill_only", "1024", 1024, false, 0, 1024},
+		{"env_1024_mixed", "1024", 1024, false, 4, 512},
+		{"env_2048_prefill_only", "2048", 2048, false, 0, 2048},
+		{"env_2048_mixed", "2048", 2048, false, 1, 512},
+		{"env_invalid_high", "4096", 0, true, 0, 0},
+		{"env_invalid_low", "256", 0, true, 0, 0},
+		{"env_invalid_str", "bad", 0, true, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("MK_SERVE_PREFILL_ROWS", tc.env)
+			gotRows, err := servePrefillOnlyRows()
+			if (err != nil) != tc.wantErr || gotRows != tc.wantRows {
+				t.Fatalf("servePrefillOnlyRows() with MK_SERVE_PREFILL_ROWS=%q = (%d, %v), want (%d, err=%v)", tc.env, gotRows, err, tc.wantRows, tc.wantErr)
+			}
+			if !tc.wantErr {
+				gotLimit := serveStepRowBudget(tc.decode, gotRows)
+				if gotLimit != tc.wantLimit {
+					t.Fatalf("serveStepRowBudget(decode=%d, prefillRows=%d) = %d, want %d", tc.decode, gotRows, gotLimit, tc.wantLimit)
+				}
+			}
+		})
+	}
+}

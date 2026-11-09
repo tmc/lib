@@ -39,11 +39,11 @@ func TestServePrefillTiming(t *testing.T) {
 		}
 		prefill := func() error {
 			rows := prompt
-			for len(rows) > servePrefillRows {
-				if _, err := step.run(ctx, rows[:servePrefillRows], nil); err != nil {
+			for len(rows) > step.prefillRows {
+				if _, err := step.run(ctx, rows[:step.prefillRows], nil); err != nil {
 					return err
 				}
-				rows = rows[servePrefillRows:]
+				rows = rows[step.prefillRows:]
 			}
 			_, err := step.run(ctx, rows, []int{len(rows) - 1})
 			return err
@@ -59,7 +59,7 @@ func TestServePrefillTiming(t *testing.T) {
 		ds = ds[1:]
 		sort.Slice(ds, func(i, j int) bool { return ds[i] < ds[j] })
 		t.Logf("prefill %d tokens: median %v [%v, %v]", n, ds[len(ds)/2], ds[0], ds[len(ds)-1])
-		last := prompt[(n-1)/servePrefillRows*servePrefillRows:]
+		last := prompt[(n-1)/step.prefillRows*step.prefillRows:]
 		opTimes(t, step, last, []int{len(last) - 1})
 		planTimes(t, step, serveRows(len(last)))
 	}

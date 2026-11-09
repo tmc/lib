@@ -254,9 +254,10 @@ func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow, enter t
 		last bool
 	}
 	var parts []part
+	limit := serveStepRowBudget(len(decode), b.step.prefillRows)
 	b.mu.Lock()
 	for _, p := range b.pending {
-		room := servePrefillRows - len(rows)
+		room := limit - len(rows)
 		if room == 0 || len(outputs) == cap(outputs) {
 			break
 		}

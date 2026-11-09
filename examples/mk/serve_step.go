@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -57,11 +58,35 @@ type graphBucketKey struct {
 
 const (
 	servePrefillRows      = 512
+	serveMixedRows        = 512
+	serveMaxPrefillRows   = 2048
 	serveDecodeRows       = 64
 	serveAttentionThreads = 128
 	serveWorkspaceBytes   = 32 << 20
 	defaultServeMaxSeqLen = 2048
 )
+
+func servePrefillOnlyRows() (int, error) {
+	s := strings.TrimSpace(os.Getenv("MK_SERVE_PREFILL_ROWS"))
+	if s == "" {
+		return servePrefillRows, nil
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < servePrefillRows || n > serveMaxPrefillRows {
+		return 0, fmt.Errorf("MK_SERVE_PREFILL_ROWS=%q: want %d to %d", s, servePrefillRows, serveMaxPrefillRows)
+	}
+	return n, nil
+}
+
+func serveStepRowBudget(decodeRows, prefillOnlyRows int) int {
+	if decodeRows > 0 {
+		return serveMixedRows
+	}
+	if prefillOnlyRows <= 0 {
+		return servePrefillRows
+	}
+	return prefillOnlyRows
+}
 
 func serveRows(n int) int {
 	for _, w := range [...]int{1, 2, 4, 8, 16, 24, 32, 48, 64} {
@@ -199,6 +224,8 @@ type CheckpointServeStep struct {
 	tokenizer *Tokenizer
 	maxSeqLen int
 	slots     int
+
+	prefillRows, maxRows int
 
 	dev       *cuda.Device
 	stream    *cuda.Stream
@@ -364,6 +391,12 @@ func NewCheckpointServeStep(dir string, slots, maxSeqLen int) (_ *CheckpointServ
 		tok = NewByteLevelTokenizer(topo.VocabSize)
 	}
 
+	prefillRows, err := servePrefillOnlyRows()
+	if err != nil {
+		return nil, fmt.Errorf("checkpoint serve step: %w", err)
+	}
+	maxRows := max(serveMixedRows, prefillRows)
+
 	dev, err := cuda.NewDevice(0)
 	if err != nil {
 		return nil, fmt.Errorf("%w: open cuda device 0: %v", ErrNativeUnavailable, err)
@@ -375,6 +408,8 @@ func NewCheckpointServeStep(dir string, slots, maxSeqLen int) (_ *CheckpointServ
 		tokenizer:        tok,
 		maxSeqLen:        maxSeqLen,
 		slots:            slots,
+		prefillRows:      prefillRows,
+		maxRows:          maxRows,
 		dev:              dev,
 		seqSlot:          make(map[string]int),
 		graphs:           make(map[graphBucketKey]*cudagraph.Exec),
@@ -417,7 +452,7 @@ func NewCheckpointServeStep(dir string, slots, maxSeqLen int) (_ *CheckpointServ
 	h, inter, vocab := topo.HiddenSize, topo.IntermediateSize, topo.VocabSize
 	qDim, kvDim := topo.NumAttentionHeads*hd, topo.NumKeyValueHeads*hd
 	qkvDim := qDim + 2*kvDim
-	R := servePrefillRows
+	R := s.maxRows
 	cacheLen := slots * topo.NumLayers * maxSeqLen * kvDim
 
 	a := cudamem.NewArena(dev)
@@ -825,11 +860,19 @@ func (s *CheckpointServeStep) WeightsCorrupted() bool {
 	return s.weightsCorrupted
 }
 
+func (s *CheckpointServeStep) stepMaxRows() int {
+	if s != nil && s.maxRows > 0 {
+		return s.maxRows
+	}
+	return servePrefillRows
+}
+
 // RunStep computes one forward pass over rows and returns the argmax next token
 // for each row index listed in outputs.
 func (s *CheckpointServeStep) RunStep(ctx context.Context, rows []serveRow, outputs []int) ([]int32, error) {
 	n := len(rows)
-	if n == 0 || n > servePrefillRows || len(outputs) > serveDecodeRows {
+	R := s.stepMaxRows()
+	if n == 0 || n > R || len(outputs) > serveDecodeRows {
 		return nil, fmt.Errorf("checkpoint serve step: %d rows, %d outputs", n, len(outputs))
 	}
 	s.mu.Lock()
@@ -840,7 +883,6 @@ func (s *CheckpointServeStep) RunStep(ctx context.Context, rows []serveRow, outp
 	if s.canaryDelay > 0 {
 		time.Sleep(s.canaryDelay)
 	}
-	R := servePrefillRows
 	m := serveRows(n)
 	tokens, slots, pos, outIdx := s.hostIO[:R], s.hostIO[R:2*R], s.hostIO[2*R:3*R], s.hostIO[3*R:4*R]
 	for i := range m {
@@ -892,7 +934,7 @@ func (s *CheckpointServeStep) RunStep(ctx context.Context, rows []serveRow, outp
 }
 
 func (s *CheckpointServeStep) launch(m, mo int, submitted *bool) error {
-	R := servePrefillRows
+	R := s.stepMaxRows()
 	*submitted = true
 	if err := s.io.Slice(0, 4*R).CopyFromHostAsync(s.hostIO, s.stream); err != nil {
 		return err
@@ -908,7 +950,7 @@ func (s *CheckpointServeStep) launch(m, mo int, submitted *bool) error {
 
 func (s *CheckpointServeStep) launchGraphBody(m, mo int) error {
 	topo := s.topo
-	R := servePrefillRows
+	R := s.stepMaxRows()
 	tokens, slots, pos := s.io.Slice(0, R), s.io.Slice(R, 2*R), s.io.Slice(2*R, 3*R)
 	outIdx, outTokens := s.io.Slice(3*R, 4*R), s.io.Slice(4*R, 5*R)
 	k := func(fn *cuda.Kernel) *cudalaunch.Launcher { return cudalaunch.OwnedKernel(fn).On(s.stream) }
@@ -1058,7 +1100,7 @@ func (s *CheckpointServeStep) RecaptureGraphs(buckets []int) error {
 			return nil
 		}
 		nextGraphs := make(map[graphBucketKey]*cudagraph.Exec, len(buckets))
-		R := servePrefillRows
+		R := s.stepMaxRows()
 		tokens, slots, pos, outIdx := s.hostIO[:R], s.hostIO[R:2*R], s.hostIO[2*R:3*R], s.hostIO[3*R:4*R]
 		capturedM := make(map[int]bool, len(buckets))
 		for _, b := range buckets {
@@ -1252,7 +1294,8 @@ func (s *CheckpointServeStep) RunStepLayersProfiled(
 		return nil, errors.New("checkpoint serve step: nil step")
 	}
 	n := len(rows)
-	if n == 0 || n > servePrefillRows || len(outputs) > serveDecodeRows {
+	R := s.stepMaxRows()
+	if n == 0 || n > R || len(outputs) > serveDecodeRows {
 		return nil, fmt.Errorf("checkpoint serve step: %d rows, %d outputs", n, len(outputs))
 	}
 	s.mu.Lock()
@@ -1260,7 +1303,6 @@ func (s *CheckpointServeStep) RunStepLayersProfiled(
 	if maxLayers <= 0 || maxLayers > len(s.layers) {
 		maxLayers = len(s.layers)
 	}
-	R := servePrefillRows
 	m := serveRows(n)
 	tokens, slots, pos, outIdx := s.hostIO[:R], s.hostIO[R:2*R], s.hostIO[2*R:3*R], s.hostIO[3*R:4*R]
 	for i := range m {
@@ -1317,7 +1359,7 @@ func (s *CheckpointServeStep) launchLayersProfiled(
 	submitted *bool,
 ) error {
 	topo := s.topo
-	R := servePrefillRows
+	R := s.stepMaxRows()
 	*submitted = true
 
 	var stepErr error
@@ -1614,6 +1656,14 @@ func (e *BatchEngine) executeCheckpointServeBatch(step *CheckpointServeStep, liv
 		return true
 	}
 
+	decodeSeqs := 0
+	for _, seq := range liveBatch {
+		if !seq.req.InjectFault && seq.prefillPos >= len(seq.promptTokens) {
+			decodeSeqs++
+		}
+	}
+	stepLimit := serveStepRowBudget(decodeSeqs, step.prefillRows)
+
 	for _, seq := range liveBatch {
 		if seq.req.InjectFault {
 			failSeq(seq, ErrLiveStepFaultInjected)
@@ -1628,7 +1678,7 @@ func (e *BatchEngine) executeCheckpointServeBatch(step *CheckpointServeStep, liv
 
 		if seq.prefillPos < len(seq.promptTokens) {
 			for seq.prefillPos < len(seq.promptTokens) {
-				if len(rows) == servePrefillRows || (seq.prefillPos == len(seq.promptTokens)-1 && len(outputs) == serveDecodeRows) {
+				if len(rows) == stepLimit || (seq.prefillPos == len(seq.promptTokens)-1 && len(outputs) == serveDecodeRows) {
 					if !flush() {
 						return nil
 					}
@@ -1654,7 +1704,7 @@ func (e *BatchEngine) executeCheckpointServeBatch(step *CheckpointServeStep, liv
 			failSeq(seq, errors.New("checkpoint serve step: decode sequence has zero generated tokens after prefill"))
 			continue
 		}
-		if len(rows) == servePrefillRows || len(outputs) == serveDecodeRows {
+		if len(rows) == stepLimit || len(outputs) == serveDecodeRows {
 			if !flush() {
 				return nil
 			}

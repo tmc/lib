@@ -212,14 +212,14 @@ func TestServeLogits(t *testing.T) {
 	}
 	vocab := eng.mCfg.VocabSize
 	logits := make([]float32, vocab)
-	// run runs rows in steps of at most servePrefillRows and returns the
+	// run runs rows in steps of at most step.prefillRows and returns the
 	// logits of the last row.
 	run := func(rows []serveRow) ([]float32, error) {
-		for len(rows) > servePrefillRows {
-			if _, err := step.run(context.Background(), rows[:servePrefillRows], nil); err != nil {
+		for len(rows) > step.prefillRows {
+			if _, err := step.run(context.Background(), rows[:step.prefillRows], nil); err != nil {
 				return nil, err
 			}
-			rows = rows[servePrefillRows:]
+			rows = rows[step.prefillRows:]
 		}
 		if _, err := step.run(context.Background(), rows, []int{len(rows) - 1}); err != nil {
 			return nil, err
