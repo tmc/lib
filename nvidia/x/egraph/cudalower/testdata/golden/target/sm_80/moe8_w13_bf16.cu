@@ -426,48 +426,7 @@ EG_DEV float eg_sigmoid(float x) { return 1.0f / (1.0f + expf(-x)); }
 EG_DEV float eg_silu(float x) { return x / (1.0f + expf(-x)); }
 #endif // EG_PRELUDE
 
-// eg_wgmma_desc_128b returns a 128B-swizzled wgmma shared-memory matrix
-// descriptor (layout mode 1, bits [63:62] = 1, LBO = 16) for the matrix at p
-// with stride byte offset sbo.
-EG_DEV uint64_t eg_wgmma_desc_128b(const void* p, uint32_t sbo) {
-#if defined(EG_HOST_EMU)
-    return eg_emu_wgmma_desc_128b(p, sbo);
-#else
-    const uint64_t a = (uint32_t)__cvta_generic_to_shared(p);
-    return ((a & 0x3ffffu) >> 4) | ((uint64_t)1u << 16) | ((uint64_t)((sbo & 0x3ffffu) >> 4) << 32) | ((uint64_t)1u << 62);
-#endif
-}
-
-EG_DEV uint32_t eg_swizzle_128b(uint32_t offset) {
-    return offset ^ (((offset >> 7) & 7u) << 4);
-}
-
-EG_DEV void moe8_w13_bf16_moe8_w13_bf16_out_wgmma(float* d, uint64_t da, uint64_t db) {
-#if defined(EG_HOST_EMU)
-    eg_emu_wgmma_bf16(d, da, db, 128);
-#elif defined(__CUDA_ARCH_FEAT_SM90_ALL)
-    asm volatile(
-        "{\n.reg .pred p;\nsetp.ne.b32 p, %66, 0;\n"
-        "wgmma.mma_async.sync.aligned.m64n128k16.f32.bf16.bf16 {"
-        "%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, "
-        "%16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31, "
-        "%32, %33, %34, %35, %36, %37, %38, %39, %40, %41, %42, %43, %44, %45, %46, %47, "
-        "%48, %49, %50, %51, %52, %53, %54, %55, %56, %57, %58, %59, %60, %61, %62, %63"
-        "}, %64, %65, p, 1, 1, 0, 0;\n}\n"
-        : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3]), "+f"(d[4]), "+f"(d[5]), "+f"(d[6]), "+f"(d[7]), "+f"(d[8]), "+f"(d[9]), "+f"(d[10]), "+f"(d[11]), "+f"(d[12]), "+f"(d[13]), "+f"(d[14]), "+f"(d[15]),
-          "+f"(d[16]), "+f"(d[17]), "+f"(d[18]), "+f"(d[19]), "+f"(d[20]), "+f"(d[21]), "+f"(d[22]), "+f"(d[23]), "+f"(d[24]), "+f"(d[25]), "+f"(d[26]), "+f"(d[27]), "+f"(d[28]), "+f"(d[29]), "+f"(d[30]), "+f"(d[31]),
-          "+f"(d[32]), "+f"(d[33]), "+f"(d[34]), "+f"(d[35]), "+f"(d[36]), "+f"(d[37]), "+f"(d[38]), "+f"(d[39]), "+f"(d[40]), "+f"(d[41]), "+f"(d[42]), "+f"(d[43]), "+f"(d[44]), "+f"(d[45]), "+f"(d[46]), "+f"(d[47]),
-          "+f"(d[48]), "+f"(d[49]), "+f"(d[50]), "+f"(d[51]), "+f"(d[52]), "+f"(d[53]), "+f"(d[54]), "+f"(d[55]), "+f"(d[56]), "+f"(d[57]), "+f"(d[58]), "+f"(d[59]), "+f"(d[60]), "+f"(d[61]), "+f"(d[62]), "+f"(d[63])
-        : "l"(da), "l"(db), "r"(1));
-#elif defined(__CUDA_ARCH__) && (__CUDA_ARCH__ != 900)
-#error "wgmma requires sm_90a"
-#else
-    (void)d; (void)da; (void)db;
-    __trap();
-#endif
-}
-
-// moe8_w13_bf16_moe8_w13_bf16_out: out = (mul (silu $0) $1) over x[M, 4096] · W[8192, 4096]ᵀ (bf16), 128x128 tiles, 3 stages, wgmma.
+// moe8_w13_bf16_moe8_w13_bf16_out: out = (mul (silu $0) $1) over x[M, 4096] · W[8192, 4096]ᵀ (bf16), 64x128 tiles, 3 stages.
 __global__ void __launch_bounds__(256) moe8_w13_bf16_moe8_w13_bf16_out(
     int m_total,
     const uint16_t* __restrict__ x,
@@ -475,46 +434,35 @@ __global__ void __launch_bounds__(256) moe8_w13_bf16_moe8_w13_bf16_out(
     const uint16_t* __restrict__ w,
     const int32_t* __restrict__ offsets,
     uint16_t* __restrict__ out) {
-    constexpr int N = 8192, K = 4096, BM = 128, BN = 128, BK = 64, STAGES = 3, KT = K / BK;
+    constexpr int N = 8192, K = 4096, BM = 64, BN = 128, BK = 64, STAGES = 3, LD = 72;
     constexpr int NOUT = N / 2;
-    const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31, wgi = warp / 4;
+    constexpr int WM = BM / 2, WN = BN / 4, MT = WM / 16, NT = WN / 8, KT = K / BK;
+    const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31, wm = warp / 4, wn = warp % 4;
     const int e = blockIdx.z, row0 = offsets[e], row1 = offsets[e + 1];
-    constexpr int GROUP_M = 8, NUM_N = N / BN;
-    const int num_m = (row1 - row0 + BM - 1) / BM;
-    const int pid = blockIdx.y * gridDim.x + blockIdx.x;
-    if (pid >= num_m * NUM_N) return;
-    const int in_group = GROUP_M * NUM_N;
-    const int first_m = (pid / in_group) * GROUP_M;
-    const int gsz = min(num_m - first_m, GROUP_M);
-    const int tile_m = first_m + (pid % in_group) % gsz;
-    const int tile_n = (pid % in_group) / gsz;
-    const int bm0 = row0 + tile_m * BM, bn0 = tile_n * BN;
+    const int bm0 = row0 + blockIdx.y * BM, bn0 = blockIdx.x * BN;
     if (bm0 >= row1) return;
-    EG_DYNAMIC_SMEM(unsigned char, smem); // [STAGES][BM*64 + BN*64] BF16 in core-matrix order
-    constexpr int STAGE = (BM + BN) * BK * 2;
-    const uint16_t* const we = w + (size_t)e * N * K;
-    // Tile row j < BN/2 is gate column j, row BN/2 + j its up column.
+    EG_DYNAMIC_SMEM(uint16_t, sa); // [STAGES][BM][LD], then the W ring
+    // Tile row j: warp column j / WN holds WN/2 gate rows, then the matching up rows.
     auto wrow = [&](int j) {
-        const int c = tile_n * (BN / 2) + j % (BN / 2);
-        return j < BN / 2 ? c : NOUT + c;
+        const int o = j % WN, c = blockIdx.x * (BN / 2) + (j / WN) * (WN / 2) + o % (WN / 2);
+        return o < WN / 2 ? c : NOUT + c;
     };
+    uint16_t* const sb = sa + STAGES * BM * LD; // [STAGES][BN][LD]
+    const uint16_t* const we = w + (size_t)e * N * K;
     __shared__ int srow[BM];
     for (int r = tid; r < BM; r += 256) srow[r] = rows[min(bm0 + r, row1 - 1)];
     __syncthreads();
-    auto core = [](int r, int ch) { return (int)eg_swizzle_128b((uint32_t)(r * 128 + ch * 16)); };
     auto load = [&](int st, int kt) {
-        unsigned char* const sa = smem + st * STAGE;
-        unsigned char* const sb = sa + BM * BK * 2;
         for (int c = tid; c < BM * 8; c += 256) {
             const int r = c / 8, ch = c % 8;
-            eg_cp_async16(sa + core(r, ch), x + (size_t)srow[r] * K + kt * BK + ch * 8);
+            eg_cp_async16(&sa[(st * BM + r) * LD + ch * 8], x + (size_t)srow[r] * K + kt * BK + ch * 8);
         }
         for (int c = tid; c < BN * 8; c += 256) {
             const int r = c / 8, ch = c % 8;
-            eg_cp_async16(sb + core(r, ch), we + (size_t)wrow(r) * K + kt * BK + ch * 8);
+            eg_cp_async16(&sb[(st * BN + r) * LD + ch * 8], we + (size_t)wrow(r) * K + kt * BK + ch * 8);
         }
     };
-    float d[BN / 2] = {};
+    float acc[MT][NT][4] = {};
 #pragma unroll
     for (int s = 0; s < STAGES - 1; ++s) {
         if (s < KT) load(s, s);
@@ -522,42 +470,54 @@ __global__ void __launch_bounds__(256) moe8_w13_bf16_moe8_w13_bf16_out(
     }
     for (int kt = 0; kt < KT; ++kt) {
         eg_cp_async_wait<STAGES - 2>();
-        eg_fence_proxy_async();
         __syncthreads();
         if (kt + STAGES - 1 < KT) load((kt + STAGES - 1) % STAGES, kt + STAGES - 1);
         eg_cp_async_commit();
-        const unsigned char* const sa = smem + (kt % STAGES) * STAGE;
-        const unsigned char* const sb = sa + BM * BK * 2;
-        eg_wgmma_fence();
+        const int st = kt % STAGES;
 #pragma unroll
-        for (int ks = 0; ks < BK / 16; ++ks)
-            moe8_w13_bf16_moe8_w13_bf16_out_wgmma(d, eg_wgmma_desc_128b(sa + wgi * 8 * 1024 + ks * 32, 1024), eg_wgmma_desc_128b(sb + ks * 32, 1024));
-        eg_wgmma_commit();
-        eg_wgmma_wait<0>();
-    }
-    eg_cp_async_wait<0>();
-    // Accumulator d[nt*4 + i]: row (warp % 4)*16 + lane/4 + 8*(i/2), column nt*8 + 2*(lane%4) + (i&1).
+        for (int ks = 0; ks < BK / 16; ++ks) {
+            uint32_t af[MT][4], bf[NT][2];
 #pragma unroll
-    for (int nt = 0; nt < BN / 16; ++nt) {
-        float yv[2]; // a row's two adjacent columns, stored together
+            for (int mt = 0; mt < MT; ++mt)
+                eg_ldmatrix_x4(af[mt], &sa[(st * BM + wm * WM + mt * 16 + lane % 16) * LD + ks * 16 + (lane / 16) * 8]);
 #pragma unroll
-        for (int i = 0; i < 4; ++i) {
-            const int m = bm0 + wgi * 64 + (warp % 4) * 16 + lane / 4 + 8 * (i / 2);
-            const int n = tile_n * (BN / 2) + nt * 8 + 2 * (lane % 4) + (i & 1);
-            if (m >= row1) continue;
-            const float v = d[nt * 4 + i];
-            const float u = d[(nt + BN / 16) * 4 + i];
-            yv[i & 1] = (eg_silu((v)) * (u));
-            if (i & 1) eg_store<2>(out + (size_t)m * NOUT + n - 1, yv);
+            for (int np = 0; np < NT / 2; ++np) {
+                uint32_t t4[4];
+                eg_ldmatrix_x4(t4, &sb[(st * BN + wn * WN + np * 16 + lane % 8 + 8 * (lane / 16)) * LD + ks * 16 + 8 * ((lane / 8) % 2)]);
+                bf[2 * np][0] = t4[0]; bf[2 * np][1] = t4[1];
+                bf[2 * np + 1][0] = t4[2]; bf[2 * np + 1][1] = t4[3];
+            }
+#pragma unroll
+            for (int mt = 0; mt < MT; ++mt)
+#pragma unroll
+                for (int nt = 0; nt < NT; ++nt) eg_mma_bf16(acc[mt][nt], af[mt], bf[nt], acc[mt][nt]);
         }
     }
+    eg_cp_async_wait<0>();
+#pragma unroll
+    for (int mt = 0; mt < MT; ++mt)
+#pragma unroll
+        for (int nt = 0; nt < NT / 2; ++nt) {
+            float yv[2]; // a row's two adjacent columns, stored together
+#pragma unroll
+            for (int i = 0; i < 4; ++i) {
+                const int m = bm0 + wm * WM + mt * 16 + lane / 4 + 8 * (i / 2);
+                const int n = blockIdx.x * (BN / 2) + wn * (WN / 2) + nt * 8 + 2 * (lane % 4) + (i & 1);
+                if (m >= row1) continue;
+                const float v = acc[mt][nt][i];
+                const float u = acc[mt][nt + NT / 2][i];
+                const float y = (eg_silu((v)) * (u));
+                yv[i & 1] = y;
+                if (i & 1) eg_store<2>(out + (size_t)m * NOUT + n - 1, yv);
+            }
+        }
 }
 
 inline void moe8_w13_bf16_moe8_w13_bf16_out_launch(int m, int max_rows, int experts, const uint16_t* __restrict__ x, const int32_t* __restrict__ rows, const uint16_t* __restrict__ w, const int32_t* __restrict__ offsets, uint16_t* __restrict__ out, cudaStream_t stream) {
-    constexpr int smem = 98304;
+    constexpr int smem = 82944;
     static const cudaError_t attr = cudaFuncSetAttribute(moe8_w13_bf16_moe8_w13_bf16_out, cudaFuncAttributeMaxDynamicSharedMemorySize, smem);
     (void)attr;
-    const dim3 grid(64, (max_rows + 127) / 128, experts), block(256);
+    const dim3 grid(64, (max_rows + 63) / 64, experts), block(256);
     if (grid.y > 0 && grid.z > 0) EG_LAUNCH(moe8_w13_bf16_moe8_w13_bf16_out, grid, block, smem, stream, m, x, rows, w, offsets, out);
 }
 

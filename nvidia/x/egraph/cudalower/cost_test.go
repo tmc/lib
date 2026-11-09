@@ -329,6 +329,58 @@ func TestCompileWithCostSchedules(t *testing.T) {
 	})
 }
 
+func TestSelectSchedulesTileWGMMATargets(t *testing.T) {
+	parallelTest(t)
+	buildTileExpr := func(nvfp4 bool) *egraph.Expr {
+		b := NewBuilder()
+		x := b.Input("x", BF16, 16, 4096)
+		var w egraph.Id
+		if nvfp4 {
+			wq := b.Input("wq", U8, 8, 8192, 2048)
+			wsf := b.Input("wsf", U8, 8, 8192, 256)
+			wgs := b.Input("wgs", F32, 8)
+			w = b.NVFP4(wq, wsf, wgs)
+		} else {
+			w = b.Input("w", BF16, 8, 8192, 4096)
+		}
+		offsets := b.Input("offsets", I32, 9)
+		rows := b.Input("rows", I32, 128)
+		expr, err := Optimize(b.G, b.SwiGLU(b.GroupedMatMul(x, w, offsets, rows)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return expr
+	}
+	bf16Expr := buildTileExpr(false)
+	nvfp4Expr := buildTileExpr(true)
+
+	for _, target := range append([]string{"sm_90"}, targetGoldenTargets...) {
+		wantWGMMA := target == "sm_90a"
+		cfg := targetCostConfig(target)
+		for _, tc := range []struct {
+			label string
+			expr  *egraph.Expr
+		}{
+			{"bf16", bf16Expr},
+			{"nvfp4", nvfp4Expr},
+		} {
+			plan, err := CompileFor(tc.expr, "w13_"+tc.label, BF16, target)
+			if err != nil {
+				t.Fatalf("%s/%s CompileFor: %v", target, tc.label, err)
+			}
+			if err := plan.SelectSchedules(cfg); err != nil {
+				t.Fatalf("%s/%s SelectSchedules: %v", target, tc.label, err)
+			}
+			if len(plan.Kernels) != 1 || plan.Kernels[0].Tile == nil {
+				t.Fatalf("%s/%s kernels = %+v, want 1 TileGEMM", target, tc.label, plan.Kernels)
+			}
+			if got := plan.Kernels[0].Tile.WGMMA; got != wantWGMMA {
+				t.Errorf("%s/%s TileGEMM.WGMMA = %t, want %t", target, tc.label, got, wantWGMMA)
+			}
+		}
+	}
+}
+
 func ExampleCompileWithCost() {
 	b := NewBuilder()
 	x := b.Input("x", BF16, 128, 256)

@@ -426,124 +426,7 @@ EG_DEV float eg_sigmoid(float x) { return 1.0f / (1.0f + expf(-x)); }
 EG_DEV float eg_silu(float x) { return x / (1.0f + expf(-x)); }
 #endif // EG_PRELUDE
 
-#if defined(EG_HOST_EMU)
-EG_DEV uint32_t __funnelshift_l(uint32_t lo, uint32_t hi, uint32_t shift) {
-    return (uint32_t)((((uint64_t)hi << 32) | (uint64_t)lo) << (shift & 31u) >> 32);
-}
-#endif
-// eg_dequant_1w: 9 instructions (bitopt).
-__device__ __forceinline__ void eg_dequant_1w(const uint32_t (&q)[1], uint32_t (&a)[4]) {
-    const uint32_t t1 = q[0] << 4;
-    const uint32_t t2 = __funnelshift_l(q[0], q[0], 10);
-    const uint32_t t3 = q[0] << 6;
-    const uint32_t t4 = q[0] >> 2;
-    a[0] = (q[0] & 0x81c081c0u);
-    a[1] = (t1 & 0x81c081c0u);
-    a[2] = (t2 & 0x81c081c0u);
-    a[3] = (t3 & 0x80c080c0u) | (t4 & 0x01000100u);
-}
-
-// eg_dequant_2w: 16 instructions (bitopt).
-__device__ __forceinline__ void eg_dequant_2w(const uint32_t (&q)[2], uint32_t (&a)[8]) {
-    const uint32_t t0 = q[0] << 2;
-    const uint32_t t1 = q[0] << 6;
-    const uint32_t t2 = __funnelshift_l(q[0], q[0], 12);
-    const uint32_t t3 = q[1] << 4;
-    const uint32_t t4 = __funnelshift_l(q[1], q[1], 10);
-    const uint32_t t5 = __funnelshift_l(q[1], q[1], 14);
-    const uint32_t t6 = __byte_perm(q[0], q[1], 0x4163);
-    a[0] = (t0 & 0x81c081c0u);
-    a[1] = (t1 & 0x81c081c0u);
-    a[2] = (t2 & 0x81c081c0u);
-    a[3] = (t3 & 0x81c081c0u);
-    a[4] = (t4 & 0x81c081c0u);
-    a[5] = (t5 & 0x81c081c0u);
-    a[6] = (t6 & 0x81c081c0u);
-    a[7] = (q[0] & 0x01800180u) | (q[1] & 0x80408040u);
-}
-
-// eg_dequant9 unpacks a dequant9-repacked 32-bit word into four bf16x2
-// registers holding unscaled E2M1 subnormals (v * 2^-126 as bf16) in 9
-// integer instructions via bitopt's eg_dequant_1w.
-EG_DEV void eg_dequant9(uint32_t q, uint32_t& a0, uint32_t& a1, uint32_t& a2, uint32_t& a3) {
-    const uint32_t qv[1] = {q};
-    uint32_t av[4];
-    eg_dequant_1w(qv, av);
-    a0 = av[0]; a1 = av[1]; a2 = av[2]; a3 = av[3];
-}
-
-// eg_scale_e4m3_bf16x2 converts an E4M3 byte b to bf16x2 of (sf * 2^118, sf * 2^118):
-// positive normal E4M3 bytes take the 1-instruction b * 16 + 0x7700 fast path;
-// zero, subnormals, negatives and 0x7f/0xff NaN take the exact fallback.
-EG_DEV uint32_t eg_scale_e4m3_bf16x2(uint32_t b) {
-    const uint32_t byte = b & 0xffu;
-    if ((byte & 0x80u) == 0u && ((byte >> 3) & 15u) != 0u && byte != 0x7fu) {
-        const uint32_t x = byte | (byte << 16);
-        return x * 16u + 0x77007700u;
-    }
-    if ((byte & 0x7fu) == 0x7fu) return 0x7fc07fc0u;
-    const float v = eg_e4m3_to_f32(byte) * __uint_as_float(0x7a800000u); // 2^118
-    const uint32_t u = eg_f32_to_bf16(v);
-    return u | (u << 16);
-}
-
-EG_DEV uint32_t eg_mul_bf16x2(uint32_t a, uint32_t b) {
-#if defined(EG_HOST_EMU)
-    return eg_pack_bf16x2(eg_bf16_to_f32(a) * eg_bf16_to_f32(b), eg_bf16_hi_to_f32(a) * eg_bf16_hi_to_f32(b));
-#else
-    uint32_t r;
-    asm("mul.rn.bf16x2 %0, %1, %2;" : "=r"(r) : "r"(a), "r"(b));
-    return r;
-#endif
-}
-
-EG_DEV uint32_t eg_wgmma_decode_nibble(uint32_t q, int j) {
-    const uint32_t x = q >> (4 * j);
-    return ((x << 6) & 0x01C001C0u) | ((x << 12) & 0x80008000u);
-}
-
-// eg_wgmma_desc_128b returns a 128B-swizzled wgmma shared-memory matrix
-// descriptor (layout mode 1, bits [63:62] = 1, LBO = 16) for the matrix at p
-// with stride byte offset sbo.
-EG_DEV uint64_t eg_wgmma_desc_128b(const void* p, uint32_t sbo) {
-#if defined(EG_HOST_EMU)
-    return eg_emu_wgmma_desc_128b(p, sbo);
-#else
-    const uint64_t a = (uint32_t)__cvta_generic_to_shared(p);
-    return ((a & 0x3ffffu) >> 4) | ((uint64_t)1u << 16) | ((uint64_t)((sbo & 0x3ffffu) >> 4) << 32) | ((uint64_t)1u << 62);
-#endif
-}
-
-EG_DEV uint32_t eg_swizzle_128b(uint32_t offset) {
-    return offset ^ (((offset >> 7) & 7u) << 4);
-}
-
-EG_DEV void moe8_w13_nvfp4_moe8_w13_nvfp4_out_wgmma(float* d, uint64_t da, uint64_t db) {
-#if defined(EG_HOST_EMU)
-    eg_emu_wgmma_bf16(d, da, db, 128);
-#elif defined(__CUDA_ARCH_FEAT_SM90_ALL)
-    asm volatile(
-        "{\n.reg .pred p;\nsetp.ne.b32 p, %66, 0;\n"
-        "wgmma.mma_async.sync.aligned.m64n128k16.f32.bf16.bf16 {"
-        "%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, "
-        "%16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31, "
-        "%32, %33, %34, %35, %36, %37, %38, %39, %40, %41, %42, %43, %44, %45, %46, %47, "
-        "%48, %49, %50, %51, %52, %53, %54, %55, %56, %57, %58, %59, %60, %61, %62, %63"
-        "}, %64, %65, p, 1, 1, 0, 0;\n}\n"
-        : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3]), "+f"(d[4]), "+f"(d[5]), "+f"(d[6]), "+f"(d[7]), "+f"(d[8]), "+f"(d[9]), "+f"(d[10]), "+f"(d[11]), "+f"(d[12]), "+f"(d[13]), "+f"(d[14]), "+f"(d[15]),
-          "+f"(d[16]), "+f"(d[17]), "+f"(d[18]), "+f"(d[19]), "+f"(d[20]), "+f"(d[21]), "+f"(d[22]), "+f"(d[23]), "+f"(d[24]), "+f"(d[25]), "+f"(d[26]), "+f"(d[27]), "+f"(d[28]), "+f"(d[29]), "+f"(d[30]), "+f"(d[31]),
-          "+f"(d[32]), "+f"(d[33]), "+f"(d[34]), "+f"(d[35]), "+f"(d[36]), "+f"(d[37]), "+f"(d[38]), "+f"(d[39]), "+f"(d[40]), "+f"(d[41]), "+f"(d[42]), "+f"(d[43]), "+f"(d[44]), "+f"(d[45]), "+f"(d[46]), "+f"(d[47]),
-          "+f"(d[48]), "+f"(d[49]), "+f"(d[50]), "+f"(d[51]), "+f"(d[52]), "+f"(d[53]), "+f"(d[54]), "+f"(d[55]), "+f"(d[56]), "+f"(d[57]), "+f"(d[58]), "+f"(d[59]), "+f"(d[60]), "+f"(d[61]), "+f"(d[62]), "+f"(d[63])
-        : "l"(da), "l"(db), "r"(1));
-#elif defined(__CUDA_ARCH__) && (__CUDA_ARCH__ != 900)
-#error "wgmma requires sm_90a"
-#else
-    (void)d; (void)da; (void)db;
-    __trap();
-#endif
-}
-
-// moe8_w13_nvfp4_moe8_w13_nvfp4_out: out = (mul (silu $0) $1) over x[M, 4096] · W[8192, 4096]ᵀ (nvfp4), 128x128 tiles, 3 stages, wgmma.
+// moe8_w13_nvfp4_moe8_w13_nvfp4_out: out = (mul (silu $0) $1) over x[M, 4096] · W[8192, 4096]ᵀ (nvfp4), 64x128 tiles, 3 stages.
 __global__ void __launch_bounds__(256) moe8_w13_nvfp4_moe8_w13_nvfp4_out(
     int m_total,
     const uint16_t* __restrict__ x,
@@ -553,51 +436,39 @@ __global__ void __launch_bounds__(256) moe8_w13_nvfp4_moe8_w13_nvfp4_out(
     const float* __restrict__ w_gs,
     const int32_t* __restrict__ offsets,
     uint16_t* __restrict__ out) {
-    constexpr int N = 8192, K = 4096, BM = 128, BN = 128, BK = 64, STAGES = 3, KT = K / BK;
+    constexpr int N = 8192, K = 4096, BM = 64, BN = 128, BK = 64, STAGES = 3, LD = 72;
     constexpr int NOUT = N / 2;
-    const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31, wgi = warp / 4;
+    constexpr int WM = BM / 2, WN = BN / 4, MT = WM / 16, NT = WN / 8, KT = K / BK;
+    const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31, wm = warp / 4, wn = warp % 4;
     const int e = blockIdx.z, row0 = offsets[e], row1 = offsets[e + 1];
-    constexpr int GROUP_M = 8, NUM_N = N / BN;
-    const int num_m = (row1 - row0 + BM - 1) / BM;
-    const int pid = blockIdx.y * gridDim.x + blockIdx.x;
-    if (pid >= num_m * NUM_N) return;
-    const int in_group = GROUP_M * NUM_N;
-    const int first_m = (pid / in_group) * GROUP_M;
-    const int gsz = min(num_m - first_m, GROUP_M);
-    const int tile_m = first_m + (pid % in_group) % gsz;
-    const int tile_n = (pid % in_group) / gsz;
-    const int bm0 = row0 + tile_m * BM, bn0 = tile_n * BN;
+    const int bm0 = row0 + blockIdx.y * BM, bn0 = blockIdx.x * BN;
     if (bm0 >= row1) return;
-    EG_DYNAMIC_SMEM(unsigned char, smem); // [STAGES][BM*64 + BN*64] BF16 in core-matrix order
-    constexpr int STAGE = ((BM + BN) * BK * 2 + BN * (32 + 4) + 1023) / 1024 * 1024;
+    EG_DYNAMIC_SMEM(uint16_t, sa); // [STAGES][BM][LD], then the W ring
+    // Tile row j: warp column j / WN holds WN/2 gate rows, then the matching up rows.
+    auto wrow = [&](int j) {
+        const int o = j % WN, c = blockIdx.x * (BN / 2) + (j / WN) * (WN / 2) + o % (WN / 2);
+        return o < WN / 2 ? c : NOUT + c;
+    };
+    uint8_t* const sbq = reinterpret_cast<uint8_t*>(sa + STAGES * BM * LD); // [STAGES][BN][48]
+    uint8_t* const sbs = sbq + STAGES * BN * 48;                                 // [STAGES][BN][4]
     const uint8_t* const we = w + (size_t)e * N * (K / 2);
     const uint8_t* const se = w_sf + (size_t)e * N * (K / 16);
     const float gs = w_gs[e];
-    // Tile row j < BN/2 is gate column j, row BN/2 + j its up column.
-    auto wrow = [&](int j) {
-        const int c = tile_n * (BN / 2) + j % (BN / 2);
-        return j < BN / 2 ? c : NOUT + c;
-    };
     __shared__ int srow[BM];
     for (int r = tid; r < BM; r += 256) srow[r] = rows[min(bm0 + r, row1 - 1)];
     __syncthreads();
-    auto core = [](int r, int ch) { return (int)eg_swizzle_128b((uint32_t)(r * 128 + ch * 16)); };
     auto load = [&](int st, int kt) {
-        unsigned char* const sa = smem + st * STAGE;
-        unsigned char* const sb = sa + BM * BK * 2;
         for (int c = tid; c < BM * 8; c += 256) {
             const int r = c / 8, ch = c % 8;
-            eg_cp_async16(sa + core(r, ch), x + (size_t)srow[r] * K + kt * BK + ch * 8);
+            eg_cp_async16(&sa[(st * BM + r) * LD + ch * 8], x + (size_t)srow[r] * K + kt * BK + ch * 8);
         }
-        uint8_t* const sbq = sb + BN * BK * 2;
-        uint8_t* const sbs = sbq + BN * 32;
         for (int c = tid; c < BN * 2; c += 256) {
             const int r = c / 2, ch = c % 2;
-            eg_cp_async16(sbq + r * 32 + ch * 16, we + (size_t)wrow(r) * (K / 2) + kt * 32 + ch * 16);
+            eg_cp_async16(&sbq[(st * BN + r) * 48 + ch * 16], we + (size_t)wrow(r) * (K / 2) + kt * 32 + ch * 16);
         }
-        for (int r = tid; r < BN; r += 256) eg_cp_async4(sbs + r * 4, se + (size_t)wrow(r) * (K / 16) + kt * 4);
+        for (int r = tid; r < BN; r += 256) eg_cp_async4(&sbs[(st * BN + r) * 4], se + (size_t)wrow(r) * (K / 16) + kt * 4);
     };
-    float d[BN / 2] = {};
+    float acc[MT][NT][4] = {};
 #pragma unroll
     for (int s = 0; s < STAGES - 1; ++s) {
         if (s < KT) load(s, s);
@@ -608,56 +479,55 @@ __global__ void __launch_bounds__(256) moe8_w13_nvfp4_moe8_w13_nvfp4_out(
         __syncthreads();
         if (kt + STAGES - 1 < KT) load((kt + STAGES - 1) % STAGES, kt + STAGES - 1);
         eg_cp_async_commit();
-        unsigned char* const sa = smem + (kt % STAGES) * STAGE;
-        unsigned char* const sb = sa + BM * BK * 2;
-        const uint8_t* const sbq = sb + BN * BK * 2;
-        const uint8_t* const sbs = sbq + BN * 32;
-        for (int c = tid; c < BN * 8; c += 256) {
-            const int r = c / 8, ch = c % 8, ks = ch / 2;
-            const uint32_t q = *reinterpret_cast<const uint32_t*>(sbq + r * 32 + ch * 4);
-            uint32_t h0[2], h1[2];
-            eg_e2m1x4_to_bf16x4(q & 0xffffu, h0);
-            eg_e2m1x4_to_bf16x4(q >> 16, h1);
-            const float sf = eg_e4m3_to_f32(sbs[r * 4 + ks]);
-            *reinterpret_cast<eg_u32x4*>(sb + core(r, ch)) = eg_u32x4{
-                eg_pack_bf16x2(eg_bf16_to_f32(h0[0]) * sf, eg_bf16_hi_to_f32(h0[0]) * sf),
-                eg_pack_bf16x2(eg_bf16_to_f32(h0[1]) * sf, eg_bf16_hi_to_f32(h0[1]) * sf),
-                eg_pack_bf16x2(eg_bf16_to_f32(h1[0]) * sf, eg_bf16_hi_to_f32(h1[0]) * sf),
-                eg_pack_bf16x2(eg_bf16_to_f32(h1[1]) * sf, eg_bf16_hi_to_f32(h1[1]) * sf),
-            };
-        }
-        eg_fence_proxy_async();
-        __syncthreads();
-        eg_wgmma_fence();
+        const int st = kt % STAGES;
 #pragma unroll
-        for (int ks = 0; ks < BK / 16; ++ks)
-            moe8_w13_nvfp4_moe8_w13_nvfp4_out_wgmma(d, eg_wgmma_desc_128b(sa + wgi * 8 * 1024 + ks * 32, 1024), eg_wgmma_desc_128b(sb + ks * 32, 1024));
-        eg_wgmma_commit();
-        eg_wgmma_wait<0>();
+        for (int ks = 0; ks < BK / 16; ++ks) {
+            uint32_t af[MT][4], bf[NT][2];
+#pragma unroll
+            for (int mt = 0; mt < MT; ++mt)
+                eg_ldmatrix_x4(af[mt], &sa[(st * BM + wm * WM + mt * 16 + lane % 16) * LD + ks * 16 + (lane / 16) * 8]);
+#pragma unroll
+            for (int nt = 0; nt < NT; ++nt) {
+                // b0 holds k = 2t, 2t+1 (byte t of the k16 step), b1 k + 8 (byte t + 4).
+                const int r = st * BN + wn * WN + nt * 8 + lane / 4;
+                const uint8_t* const qb = &sbq[r * 48 + ks * 8 + lane % 4];
+                uint32_t h[2];
+                eg_e2m1x4_to_bf16x4(qb[0] | (uint32_t)qb[4] << 8, h);
+                const float sf = eg_e4m3_to_f32(sbs[r * 4 + ks]);
+                bf[nt][0] = eg_pack_bf16x2(eg_bf16_to_f32(h[0]) * sf, eg_bf16_hi_to_f32(h[0]) * sf);
+                bf[nt][1] = eg_pack_bf16x2(eg_bf16_to_f32(h[1]) * sf, eg_bf16_hi_to_f32(h[1]) * sf);
+            }
+#pragma unroll
+            for (int mt = 0; mt < MT; ++mt)
+#pragma unroll
+                for (int nt = 0; nt < NT; ++nt) eg_mma_bf16(acc[mt][nt], af[mt], bf[nt], acc[mt][nt]);
+        }
     }
     eg_cp_async_wait<0>();
-    // Accumulator d[nt*4 + i]: row (warp % 4)*16 + lane/4 + 8*(i/2), column nt*8 + 2*(lane%4) + (i&1).
 #pragma unroll
-    for (int nt = 0; nt < BN / 16; ++nt) {
-        float yv[2]; // a row's two adjacent columns, stored together
+    for (int mt = 0; mt < MT; ++mt)
 #pragma unroll
-        for (int i = 0; i < 4; ++i) {
-            const int m = bm0 + wgi * 64 + (warp % 4) * 16 + lane / 4 + 8 * (i / 2);
-            const int n = tile_n * (BN / 2) + nt * 8 + 2 * (lane % 4) + (i & 1);
-            if (m >= row1) continue;
-            const float v = d[nt * 4 + i] * gs;
-            const float u = d[(nt + BN / 16) * 4 + i] * gs;
-            yv[i & 1] = (eg_silu((v)) * (u));
-            if (i & 1) eg_store<2>(out + (size_t)m * NOUT + n - 1, yv);
+        for (int nt = 0; nt < NT / 2; ++nt) {
+            float yv[2]; // a row's two adjacent columns, stored together
+#pragma unroll
+            for (int i = 0; i < 4; ++i) {
+                const int m = bm0 + wm * WM + mt * 16 + lane / 4 + 8 * (i / 2);
+                const int n = blockIdx.x * (BN / 2) + wn * (WN / 2) + nt * 8 + 2 * (lane % 4) + (i & 1);
+                if (m >= row1) continue;
+                const float v = acc[mt][nt][i] * gs;
+                const float u = acc[mt][nt + NT / 2][i] * gs;
+                const float y = (eg_silu((v)) * (u));
+                yv[i & 1] = y;
+                if (i & 1) eg_store<2>(out + (size_t)m * NOUT + n - 1, yv);
+            }
         }
-    }
 }
 
 inline void moe8_w13_nvfp4_moe8_w13_nvfp4_out_launch(int m, int max_rows, int experts, const uint16_t* __restrict__ x, const int32_t* __restrict__ rows, const uint8_t* __restrict__ w, const uint8_t* __restrict__ w_sf, const float* __restrict__ w_gs, const int32_t* __restrict__ offsets, uint16_t* __restrict__ out, cudaStream_t stream) {
-    constexpr int smem = 113664;
+    constexpr int smem = 47616;
     static const cudaError_t attr = cudaFuncSetAttribute(moe8_w13_nvfp4_moe8_w13_nvfp4_out, cudaFuncAttributeMaxDynamicSharedMemorySize, smem);
     (void)attr;
-    const dim3 grid(64, (max_rows + 127) / 128, experts), block(256);
+    const dim3 grid(64, (max_rows + 63) / 64, experts), block(256);
     if (grid.y > 0 && grid.z > 0) EG_LAUNCH(moe8_w13_nvfp4_moe8_w13_nvfp4_out, grid, block, smem, stream, m, x, rows, w, w_sf, w_gs, offsets, out);
 }
 

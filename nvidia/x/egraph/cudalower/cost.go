@@ -72,6 +72,37 @@ func (c CostConfig) profile() (cudadevicetable.Profile, bool) {
 	return p, err == nil
 }
 
+func (c CostConfig) target() (cudadevicetable.Target, bool) {
+	if dev := strings.ToLower(strings.TrimSpace(c.Device)); strings.HasPrefix(dev, "sm_") {
+		return cudadevicetable.LookupTarget(dev)
+	}
+	for _, name := range []string{c.Device, c.Ceiling.Device} {
+		if name == "" {
+			continue
+		}
+		if p, err := cudadevicetable.LookupProfile(name); err == nil {
+			return cudadevicetable.LookupTarget(p.Target)
+		}
+	}
+	if arch := strings.ToLower(strings.TrimSpace(c.Ceiling.Architecture)); strings.HasPrefix(arch, "sm_") {
+		if t, ok := cudadevicetable.LookupTarget(arch); ok {
+			return t, true
+		}
+	}
+	if p, ok := c.profile(); ok {
+		return cudadevicetable.LookupTarget(p.Target)
+	}
+	return cudadevicetable.Target{}, false
+}
+
+func (c CostConfig) hasWGMMA() bool {
+	if t, ok := c.target(); ok {
+		yes, err := t.Supports("wgmma")
+		return err == nil && yes
+	}
+	return false
+}
+
 func (c CostConfig) norm() (CostConfig, error) {
 	if c.Residency == "" {
 		c.Residency = cudaroofline.DeviceResident
@@ -147,7 +178,8 @@ func (c CostConfig) isBlackwell() bool {
 //     with WeightNVFP4);
 //   - TileGEMM enables BlackwellFP4 (with GroupM = 8 when M >= 64) when
 //     targeting Blackwell with WeightNVFP4, or WGMMA, Swizzle128B, and
-//     GroupM = 8 when M >= 64 and K is a multiple of 64;
+//     GroupM = 8 when the target supports wgmma, M >= 64, and K is a
+//     multiple of 64;
 //   - RowKernel enables Cluster when CanCluster holds;
 //   - PagedAttention enables Swizzle, TableAhead = Stages - 1, and
 //     DeviceSplits (or ClusterCombine when splits are a multiple of 8).
@@ -191,7 +223,7 @@ func (p *Plan) SelectSchedules(cfg CostConfig) error {
 				if _, err := cand.norm(); err == nil {
 					*k.Tile = cand
 				}
-			} else if k.M >= 64 && t.K >= 64 && t.K%64 == 0 && t.Weight != WeightBF16HiLo {
+			} else if cfg.hasWGMMA() && k.M >= 64 && t.K >= 64 && t.K%64 == 0 && t.Weight != WeightBF16HiLo {
 				cand := t
 				cand.BM = 128
 				if cand.N%128 == 0 && (!cand.GLU || (cand.N/2)%64 == 0) {
