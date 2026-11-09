@@ -1,0 +1,518 @@
+package frontend
+
+import (
+	"errors"
+	"fmt"
+	"math"
+
+	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/modelfacts"
+)
+
+// A Layer is one decoder layer lowered from [modelfacts] records. It is a
+// sequence of stages, each an imported graph, with holes between them for
+// the computations the layer leaves to other components.
+type Layer struct {
+	// Stages are in execution order. A stage's inputs are the layer input
+	// "layer_in", the RoPE tables, earlier stage outputs and hole outputs,
+	// each named by its tensor leaf; its output is a tensor named after the
+	// stage.
+	Stages []Stage
+	// Holes are the computations no stage lowers.
+	Holes []Hole
+	// Unlowered names the holes, in order.
+	Unlowered []string
+	// WeightMap maps every checkpoint tensor the layer reads to its shape.
+	WeightMap map[string][]int
+}
+
+// A Stage is a lowered part of a layer. Its Plan is nil: [hopper.Compile]
+// does not yet cover every width a model uses (a skinny GEMM needs K a
+// multiple of 256, a row kernel a supported width), so callers compile
+// the Expr for the shapes they serve.
+type Stage struct {
+	// Name is the stage's name and the leaf name of its output.
+	Name string
+	// Out is the dtype the output is stored in.
+	Out hopper.DType
+	ImportResult
+}
+
+// A Hole is a computation of a layer that no stage lowers: the attention
+// core, which lane 71's kernels fill, or routed experts.
+type Hole struct {
+	// Name is the hole's name and the leaf name of its output.
+	Name string
+	// Inputs name the stage outputs the hole reads.
+	Inputs []string
+	// Out and Shape are the stored dtype and shape of the output.
+	Out   hopper.DType
+	Shape []int
+	// Attention is set for the attention core. Its q and k inputs are
+	// [tokens, heads·HeadDim] in the column order of [Weight.Interleave].
+	Attention *AttentionHole
+	// Experts is set for routed experts.
+	Experts *modelfacts.Experts
+}
+
+// AttentionHole holds the facts the attention core needs.
+type AttentionHole struct {
+	Heads, KVHeads, HeadDim int
+	modelfacts.Attention
+}
+
+// An Interleave reorders the leading RotaryDim rows of each HeadDim-row
+// block of a weight from rotate-half order, where row i pairs with row
+// i+RotaryDim/2, to interleaved order, where row 2i pairs with row 2i+1.
+// The lowered RoPE rotates interleaved pairs; queries and keys permuted
+// alike give the same attention scores. The zero Interleave is the
+// identity.
+type Interleave struct {
+	HeadDim, RotaryDim int
+}
+
+// Source returns the source row stored at row i of the reordered weight.
+func (p Interleave) Source(i int) int {
+	if p.RotaryDim == 0 {
+		return i
+	}
+	head, c := i/p.HeadDim, i%p.HeadDim
+	if c < p.RotaryDim {
+		half := p.RotaryDim / 2
+		c = c/2 + (c%2)*half
+	}
+	return head*p.HeadDim + c
+}
+
+// ImportLayer lowers layer i of m for a step of tokens rows. The stages
+// are:
+//
+//	attn_norm  x = AttnNorm(layer_in), stored BF16
+//	q, k       RoPE(QKNorm(x·Qᵀ + b)), FP32
+//	v          x·Vᵀ + b, FP32
+//	attention  (hole) softmax(Scale·q·kᵀ)·v, stored BF16
+//	attn_out   layer_in + Residual·PostAttnNorm(attention·Oᵀ + b), stored BF16
+//	mlp        attn_out + Residual·PostMLPNorm(Down(act(Gate·n)·Up·n)), FP32
+//
+// with n = MLPNorm(attn_out). RoPE reads the tables "rope_cos_q",
+// "rope_sin_q", "rope_cos_k" and "rope_sin_k" from [RoPETables]. For a
+// layer with routed experts, the mlp stage splits around an "experts" hole.
+// Every branch follows the facts; nothing depends on a model's name.
+func ImportLayer(m *modelfacts.Model, i, tokens int) (Layer, error) {
+	if err := m.Validate(); err != nil {
+		return Layer{}, fmt.Errorf("import layer: %w", err)
+	}
+	if i < 0 || i >= len(m.Layers) {
+		return Layer{}, fmt.Errorf("import layer: layer %d of %d", i, len(m.Layers))
+	}
+	if tokens <= 0 {
+		return Layer{}, fmt.Errorf("import layer: %d tokens", tokens)
+	}
+	f := &m.Layers[i]
+	if f.Attention.OutputGate {
+		return Layer{}, errors.New("import layer: attention output gate is not lowered")
+	}
+	b := &layerBuilder{facts: f, hidden: m.Hidden, tokens: tokens, out: Layer{WeightMap: make(map[string][]int)}}
+	steps := []func() error{b.attnNorm, b.query, b.key, b.value, b.attention, b.attnOut}
+	if f.MLP.Experts != nil {
+		steps = append(steps, b.mlpNorm, b.experts)
+	}
+	steps = append(steps, b.mlp)
+	for _, step := range steps {
+		if err := step(); err != nil {
+			return Layer{}, fmt.Errorf("import layer %d: %w", i, err)
+		}
+	}
+	return b.out, nil
+}
+
+type layerBuilder struct {
+	facts  *modelfacts.Layer
+	hidden int
+	tokens int
+	out    Layer
+	l      *lowerer // the stage being built
+}
+
+func (b *layerBuilder) weight(name string, shape ...int) value {
+	b.out.WeightMap[name] = shape
+	return b.l.weight(name, hopper.BF16, shape)
+}
+
+// rotatedWeight is a weight whose rows feed RoPE, reordered to the
+// interleaved layout when the checkpoint stores rotate-half pairs.
+func (b *layerBuilder) rotatedWeight(name string, shape ...int) value {
+	w := b.weight(name, shape...)
+	if r := b.facts.RoPE; !r.Interleaved {
+		w.leaf.interleave = Interleave{HeadDim: b.facts.HeadDim, RotaryDim: r.RotaryDim}
+	}
+	return w
+}
+
+// finish ends the stage whose root is v, storing it as d.
+func (b *layerBuilder) finish(name string, v value, d hopper.DType) error {
+	var err error
+	if d == hopper.BF16 {
+		if v, err = b.l.convert(v, d); err != nil {
+			return err
+		}
+	}
+	res, err := b.l.optimize(v)
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	b.out.Stages = append(b.out.Stages, Stage{Name: name, Out: d, ImportResult: res})
+	b.l = nil
+	return nil
+}
+
+func (b *layerBuilder) attnNorm() error {
+	b.l = newLowerer()
+	h := b.l.input("layer_in", hopper.BF16, []int{b.tokens, b.hidden})
+	x, err := b.norm(h, b.facts.AttnNorm, b.hidden)
+	if err != nil {
+		return err
+	}
+	return b.finish("attn_norm", x, hopper.BF16)
+}
+
+// norm is an RMSNorm of x over its last axis of width d.
+func (b *layerBuilder) norm(x value, n modelfacts.Norm, d int) (value, error) {
+	return b.normWeight(x, n, b.weight(n.Weight, d))
+}
+
+func (b *layerBuilder) normWeight(x value, n modelfacts.Norm, w value) (value, error) {
+	g, err := b.l.convert(w, hopper.F32)
+	if err != nil {
+		return value{}, err
+	}
+	if n.Offset != 0 {
+		if g, err = b.l.binary("add", g, b.l.constant(float32(n.Offset), hopper.F32)); err != nil {
+			return value{}, err
+		}
+	}
+	return b.l.rmsNorm(x, g, float32(n.Eps))
+}
+
+// project is x·wᵀ + bias for a projection with out rows.
+func (b *layerBuilder) project(x value, p modelfacts.Projection, out, in int) (value, error) {
+	return b.projectWith(x, p, out, in, b.weight)
+}
+
+// projectWith is project with the weights declared by weight.
+func (b *layerBuilder) projectWith(x value, p modelfacts.Projection, out, in int, weight func(string, ...int) value) (value, error) {
+	y, err := b.l.matmul(x, weight(p.Weight, out, in), false)
+	if err != nil || p.Bias == "" {
+		return y, err
+	}
+	bias, err := b.l.convert(weight(p.Bias, out), hopper.F32)
+	if err != nil {
+		return value{}, err
+	}
+	return b.l.binary("add", y, bias)
+}
+
+func (b *layerBuilder) query() error {
+	var n *modelfacts.Norm
+	if b.facts.QKNorm != nil {
+		n = &b.facts.QKNorm.Q
+	}
+	return b.rotated("q", b.facts.Q, b.facts.Heads, n)
+}
+
+func (b *layerBuilder) key() error {
+	var n *modelfacts.Norm
+	if b.facts.QKNorm != nil {
+		n = &b.facts.QKNorm.K
+	}
+	return b.rotated("k", b.facts.K, b.facts.KVHeads, n)
+}
+
+// rotated lowers a query or key: the projection, the per-head norm and RoPE.
+func (b *layerBuilder) rotated(name string, p modelfacts.Projection, heads int, n *modelfacts.Norm) error {
+	f := b.facts
+	b.l = newLowerer()
+	x := b.l.input("attn_norm", hopper.BF16, []int{b.tokens, b.hidden})
+	y, err := b.projectWith(x, p, heads*f.HeadDim, b.hidden, b.rotatedWeight)
+	if err != nil {
+		return err
+	}
+	rows := []int{b.tokens * heads, f.HeadDim}
+	if y, err = b.l.reshape(y, rows); err != nil {
+		return err
+	}
+	if n != nil {
+		if y, err = b.normWeight(y, *n, b.rotatedWeight(n.Weight, f.HeadDim)); err != nil {
+			return err
+		}
+	}
+	// Interleaved pairs rotate as y·cos + pair(y)·sgn·sin.
+	cos := b.l.input("rope_cos_"+name, hopper.F32, rows)
+	sin := b.l.input("rope_sin_"+name, hopper.F32, rows)
+	sw, err := b.l.pair(y)
+	if err != nil {
+		return err
+	}
+	sg, err := b.l.sgn(y)
+	if err != nil {
+		return err
+	}
+	a, err := b.l.binary("mul", y, cos)
+	if err == nil {
+		sw, err = b.l.binary("mul", sw, sg)
+	}
+	if err == nil {
+		sw, err = b.l.binary("mul", sw, sin)
+	}
+	if err == nil {
+		a, err = b.l.binary("add", a, sw)
+	}
+	if err == nil {
+		a, err = b.l.reshape(a, []int{b.tokens, heads * f.HeadDim})
+	}
+	if err != nil {
+		return err
+	}
+	return b.finish(name, a, hopper.F32)
+}
+
+func (b *layerBuilder) value() error {
+	f := b.facts
+	b.l = newLowerer()
+	x := b.l.input("attn_norm", hopper.BF16, []int{b.tokens, b.hidden})
+	y, err := b.project(x, f.V, f.KVHeads*f.HeadDim, b.hidden)
+	if err != nil {
+		return err
+	}
+	return b.finish("v", y, hopper.F32)
+}
+
+func (b *layerBuilder) attention() error {
+	f := b.facts
+	b.out.Holes = append(b.out.Holes, Hole{
+		Name:      "attention",
+		Inputs:    []string{"q", "k", "v"},
+		Out:       hopper.BF16,
+		Shape:     []int{b.tokens, f.Heads * f.HeadDim},
+		Attention: &AttentionHole{Heads: f.Heads, KVHeads: f.KVHeads, HeadDim: f.HeadDim, Attention: f.Attention},
+	})
+	b.out.Unlowered = append(b.out.Unlowered, "attention")
+	return nil
+}
+
+// residual is h + Residual·PostNorm(y), with h the BF16 residual stream.
+func (b *layerBuilder) residual(h, y value, post *modelfacts.Norm) (value, error) {
+	var err error
+	if post != nil {
+		if y, err = b.norm(y, *post, b.hidden); err != nil {
+			return value{}, err
+		}
+	}
+	if r := b.facts.Residual; r != 1 {
+		if y, err = b.l.binary("mul", y, b.l.constant(float32(r), hopper.F32)); err != nil {
+			return value{}, err
+		}
+	}
+	h32, err := b.l.convert(h, hopper.F32)
+	if err != nil {
+		return value{}, err
+	}
+	return b.l.binary("add", y, h32)
+}
+
+func (b *layerBuilder) attnOut() error {
+	f := b.facts
+	b.l = newLowerer()
+	a := b.l.input("attention", hopper.BF16, []int{b.tokens, f.Heads * f.HeadDim})
+	h := b.l.input("layer_in", hopper.BF16, []int{b.tokens, b.hidden})
+	y, err := b.project(a, f.O, b.hidden, f.Heads*f.HeadDim)
+	if err == nil {
+		y, err = b.residual(h, y, f.PostAttnNorm)
+	}
+	if err != nil {
+		return err
+	}
+	return b.finish("attn_out", y, hopper.BF16)
+}
+
+func (b *layerBuilder) mlpNorm() error {
+	b.l = newLowerer()
+	h := b.l.input("attn_out", hopper.BF16, []int{b.tokens, b.hidden})
+	n, err := b.norm(h, b.facts.MLPNorm, b.hidden)
+	if err != nil {
+		return err
+	}
+	return b.finish("mlp_norm", n, hopper.BF16)
+}
+
+func (b *layerBuilder) experts() error {
+	e := b.facts.MLP.Experts
+	b.out.WeightMap[e.Router] = []int{e.Count, b.hidden}
+	b.out.Holes = append(b.out.Holes, Hole{
+		Name:    "experts",
+		Inputs:  []string{"mlp_norm"},
+		Out:     hopper.F32,
+		Shape:   []int{b.tokens, b.hidden},
+		Experts: e,
+	})
+	b.out.Unlowered = append(b.out.Unlowered, "experts")
+	return nil
+}
+
+// mlp lowers the feed-forward block and the second residual. For a dense
+// layer the term is the one [ImportHFConfig] built for the MLP sub-block.
+func (b *layerBuilder) mlp() error {
+	f := b.facts
+	b.l = newLowerer()
+	h := b.l.input("attn_out", hopper.BF16, []int{b.tokens, b.hidden})
+	var y value
+	var err error
+	if f.MLP.Experts == nil {
+		var n value
+		if n, err = b.norm(h, f.MLPNorm, b.hidden); err == nil {
+			n, err = b.l.convert(n, hopper.BF16)
+		}
+		if err == nil {
+			y, err = b.gated(n)
+		}
+	} else {
+		y = b.l.input("experts", hopper.F32, []int{b.tokens, b.hidden})
+		if f.MLP.Gate.Weight != "" {
+			n := b.l.input("mlp_norm", hopper.BF16, []int{b.tokens, b.hidden})
+			var shared value
+			if shared, err = b.gated(n); err == nil {
+				y, err = b.l.binary("add", shared, y)
+			}
+		}
+	}
+	if err == nil {
+		y, err = b.residual(h, y, f.PostMLPNorm)
+	}
+	if err != nil {
+		return err
+	}
+	return b.finish("mlp", y, hopper.F32)
+}
+
+// gated is Down(act(Gate·n) ⊙ Up·n) for BF16 n.
+func (b *layerBuilder) gated(n value) (value, error) {
+	mlp := b.facts.MLP
+	d, inter := b.hidden, mlp.Intermediate
+	u, err := b.project(n, mlp.Up, inter, d)
+	if err != nil {
+		return value{}, err
+	}
+	g, err := b.project(n, mlp.Gate, inter, d)
+	if err != nil {
+		return value{}, err
+	}
+	a, err := b.activation(g, mlp.Activation)
+	if err == nil {
+		a, err = b.l.binary("mul", a, u)
+	}
+	if err == nil {
+		a, err = b.l.convert(a, hopper.BF16)
+	}
+	if err != nil {
+		return value{}, err
+	}
+	return b.project(a, mlp.Down, d, inter)
+}
+
+// geluTanhScale is 2·sqrt(2/π): gelu_tanh(x) = x·sigmoid(2·sqrt(2/π)·(x + 0.044715·x³)),
+// the identity 0.5·(1 + tanh(z)) = sigmoid(2z) applied to the tanh form.
+var geluTanhScale = float32(2 * math.Sqrt(2/math.Pi))
+
+func (b *layerBuilder) activation(g value, act string) (value, error) {
+	l := b.l
+	var z value
+	var err error
+	switch act {
+	case "silu":
+		z = g
+	case "gelu_tanh":
+		var g3 value
+		if g3, err = l.binary("mul", g, g); err == nil {
+			g3, err = l.binary("mul", g3, g)
+		}
+		if err == nil {
+			g3, err = l.binary("mul", g3, l.constant(0.044715, hopper.F32))
+		}
+		if err == nil {
+			z, err = l.binary("add", g, g3)
+		}
+		if err == nil {
+			z, err = l.binary("mul", z, l.constant(geluTanhScale, hopper.F32))
+		}
+	default:
+		return value{}, fmt.Errorf("activation %q is not lowered", act)
+	}
+	if err != nil {
+		return value{}, err
+	}
+	s, err := l.unary("sigmoid", z)
+	if err != nil {
+		return value{}, err
+	}
+	return l.binary("mul", g, s)
+}
+
+// RoPETables returns the cosine and sine tables a layer's q or k stage
+// reads, for heads heads at the given token positions: [len(positions)·heads,
+// HeadDim] in the interleaved column order, with cos 1 and sin 0 past the
+// rotary columns.
+func RoPETables(f *modelfacts.Layer, heads int, positions []int) (cos, sin hopper.Value) {
+	inv := InverseFrequencies(f.RoPE)
+	d := f.HeadDim
+	shape := []int{len(positions) * heads, d}
+	cos = hopper.Value{Shape: shape, Data: make([]float64, shape[0]*d)}
+	sin = hopper.Value{Shape: shape, Data: make([]float64, shape[0]*d)}
+	for t, pos := range positions {
+		for h := range heads {
+			row := (t*heads + h) * d
+			for c := range d {
+				if c >= f.RoPE.RotaryDim {
+					cos.Data[row+c] = 1
+					continue
+				}
+				angle := float64(pos) * inv[c/2]
+				cos.Data[row+c], sin.Data[row+c] = math.Cos(angle), math.Sin(angle)
+			}
+		}
+	}
+	return cos, sin
+}
+
+// InverseFrequencies returns the RotaryDim/2 inverse frequencies of r,
+// θ^(-2i/RotaryDim), rescaled as r.Scaling says.
+func InverseFrequencies(r modelfacts.RoPE) []float64 {
+	inv := make([]float64, r.RotaryDim/2)
+	for i := range inv {
+		inv[i] = 1 / math.Pow(r.Theta, float64(2*i)/float64(r.RotaryDim))
+	}
+	s := r.Scaling
+	if s == nil {
+		return inv
+	}
+	switch s.Type {
+	case "linear":
+		for i := range inv {
+			inv[i] /= s.Factor
+		}
+	case "llama3":
+		orig := float64(s.OriginalMaxPos)
+		lowWave, highWave := orig/s.LowFreqFactor, orig/s.HighFreqFactor
+		for i, f := range inv {
+			wave := 2 * math.Pi / f
+			switch {
+			case wave < highWave:
+			case wave > lowWave:
+				inv[i] = f / s.Factor
+			default:
+				smooth := (orig/wave - s.LowFreqFactor) / (s.HighFreqFactor - s.LowFreqFactor)
+				inv[i] = (1-smooth)*f/s.Factor + smooth*f
+			}
+		}
+	}
+	return inv
+}

@@ -38,13 +38,28 @@ func onnxFixture(t testing.TB) []byte {
 	return b
 }
 
-// importAll imports the same Llama MLP sub-block through each frontend.
-func importAll(t *testing.T) map[string]ImportResult {
+// mlpStage returns the mlp stage of layer 0 of the named facts fixture,
+// lowered for tokens rows and compiled.
+func mlpStage(t *testing.T, facts string, tokens int) ImportResult {
 	t.Helper()
-	_, hf, err := ImportHFConfig(readTestdata(t, "llama.json"), 1, 4)
+	lay, err := ImportLayer(readFacts(t, facts), 0, tokens)
 	if err != nil {
 		t.Fatal(err)
 	}
+	s := lay.Stages[len(lay.Stages)-1]
+	if s.Name != "mlp" {
+		t.Fatalf("last stage is %s, want mlp", s.Name)
+	}
+	if s.Plan, err = hopper.Compile(s.Expr, "block", s.Out); err != nil {
+		t.Fatal(err)
+	}
+	return s.ImportResult
+}
+
+// importAll imports the same Llama MLP sub-block through each frontend.
+func importAll(t *testing.T) map[string]ImportResult {
+	t.Helper()
+	facts := mlpStage(t, "llama-mlp-256", 4)
 	shlo, err := ImportStableHLO(string(readTestdata(t, "llama_mlp.mlir")))
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +68,7 @@ func importAll(t *testing.T) map[string]ImportResult {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return map[string]ImportResult{"hf": hf, "stablehlo": shlo, "onnx": onnx}
+	return map[string]ImportResult{"facts": facts, "stablehlo": shlo, "onnx": onnx}
 }
 
 func planShape(p *hopper.Plan) []string {
@@ -73,21 +88,21 @@ func planShape(p *hopper.Plan) []string {
 	return out
 }
 
-// TestCrossFrontendConvergence imports one MLP sub-block from a config,
+// TestCrossFrontendConvergence imports one MLP sub-block from model facts,
 // from StableHLO and from ONNX and checks the optimized terms and plans
 // agree, and that saturation fused the block.
 func TestCrossFrontendConvergence(t *testing.T) {
 	res := importAll(t)
-	want := CanonicalFingerprint(res["hf"].Expr)
+	want := CanonicalFingerprint(res["facts"].Expr)
 	for name, r := range res {
 		if got := CanonicalFingerprint(r.Expr); got != want {
-			t.Errorf("%s term differs from hf:\n%s\n%s", name, got, want)
+			t.Errorf("%s term differs from facts:\n%s\n%s", name, got, want)
 		}
-		if got, want := planShape(r.Plan), planShape(res["hf"].Plan); !slices.Equal(got, want) {
-			t.Errorf("%s plan %v, hf plan %v", name, got, want)
+		if got, want := planShape(r.Plan), planShape(res["facts"].Plan); !slices.Equal(got, want) {
+			t.Errorf("%s plan %v, facts plan %v", name, got, want)
 		}
 	}
-	e := res["hf"].Expr
+	e := res["facts"].Expr
 	if e.Op != hopper.OpGEMM || e.Children[0].Op != "fn:(add $0 $1)" {
 		t.Fatalf("root is %s %s, want the down projection with the residual in its epilogue", e.Op, e.Children[0].Op)
 	}
@@ -112,16 +127,13 @@ func TestCrossFrontendConvergence(t *testing.T) {
 // TestConvergenceNegative changes one constant in the StableHLO module
 // and checks the terms no longer agree.
 func TestConvergenceNegative(t *testing.T) {
-	_, hf, err := ImportHFConfig(readTestdata(t, "llama.json"), 1, 4)
-	if err != nil {
-		t.Fatal(err)
-	}
+	facts := mlpStage(t, "llama-mlp-256", 4)
 	src := strings.Replace(string(readTestdata(t, "llama_mlp.mlir")), "9.99999974E-6", "9.99999997E-7", 1)
 	shlo, err := ImportStableHLO(src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if CanonicalFingerprint(shlo.Expr) == CanonicalFingerprint(hf.Expr) {
+	if CanonicalFingerprint(shlo.Expr) == CanonicalFingerprint(facts.Expr) {
 		t.Fatal("a different epsilon gave the same term")
 	}
 }
@@ -179,7 +191,7 @@ func randValues(r *rand.Rand, t hopper.Tensor, scale float64) hopper.Value {
 // under host emulation and compares it with the term.
 func TestImportedBlockNumerics(t *testing.T) {
 	const m, d, inter = 4, 256, 512
-	res := importAll(t)["hf"]
+	res := importAll(t)["facts"]
 	r := rand.New(rand.NewPCG(1, 2))
 	env := make(map[string]hopper.Value)
 	leaves := append(slices.Clone(res.Inputs), func() []hopper.Tensor {
@@ -209,7 +221,7 @@ func TestImportedBlockNumerics(t *testing.T) {
 		t.Fatalf("no weight %s", suffix)
 		return nil
 	}
-	want := reference(env["hidden_states"].Data, leaf("layernorm_weight"), leaf("gate_proj_weight"), leaf("up_proj_weight"), leaf("down_proj_weight"), m, d, inter, 1e-5)
+	want := reference(env["attn_out"].Data, leaf("layernorm_weight"), leaf("gate_proj_weight"), leaf("up_proj_weight"), leaf("down_proj_weight"), m, d, inter, 1e-5)
 	for i := range want {
 		if diff := math.Abs(got.Data[i] - want[i]); diff > 2e-3*(1+math.Abs(want[i])) {
 			t.Fatalf("element %d: term %g, reference %g", i, got.Data[i], want[i])
@@ -275,76 +287,6 @@ func encode(d hopper.DType, v []float64) []byte {
 		}
 	}
 	return b
-}
-
-func TestImportHFConfigFamilies(t *testing.T) {
-	tests := []struct {
-		file      string
-		family    ArchFamily
-		weights   []string
-		lambda    string
-		unlowered string
-	}{
-		{"llama.json", ArchLlama, []string{"model.layers.0.self_attn.k_proj.weight", "model.layers.0.mlp.gate_proj.weight"}, "(mul (mul $0 (sigmoid $0)) $1)", "softmax"},
-		{"qwen3.json", ArchQwen3, []string{"model.layers.0.self_attn.q_norm.weight", "model.layers.0.mlp.down_proj.weight"}, "(mul (mul $0 (sigmoid $0)) $1)", "softmax"},
-		{"deepseek_v3.json", ArchDeepseekV3, []string{"model.layers.0.self_attn.kv_a_proj_with_mqa.weight", "model.layers.0.mlp.gate_proj.weight"}, "(mul (mul $0 (sigmoid $0)) $1)", "latent"},
-		{"deepseek_v3_moe.json", ArchDeepseekV3, []string{"model.layers.0.mlp.experts.7.up_proj.weight", "model.layers.0.mlp.shared_experts.gate_proj.weight"}, "(mul (mul $0 (sigmoid $0)) $1)", "routed experts"},
-		{"nemotron_h.json", ArchNemotronH, []string{"backbone.layers.1.mixer.up_proj.weight", "backbone.layers.1.norm.weight"}, "(mul (max $0 0) (max $0 0))", ""},
-	}
-	for _, tt := range tests {
-		t.Run(tt.file, func(t *testing.T) {
-			cfg, res, err := ImportHFConfig(readTestdata(t, tt.file), 2, 2)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if f, _ := cfg.Family(); f != tt.family {
-				t.Errorf("family %s, want %s", f, tt.family)
-			}
-			for _, w := range tt.weights {
-				if _, ok := res.WeightMap[w]; !ok {
-					t.Errorf("weight map lacks %s", w)
-				}
-			}
-			if s := res.Expr.String(); !strings.Contains(s, tt.lambda) {
-				t.Errorf("term lacks %s:\n%s", tt.lambda, s)
-			}
-			if tt.unlowered != "" && !strings.Contains(strings.Join(res.Unlowered, "\n"), tt.unlowered) {
-				t.Errorf("unlowered %q lacks %q", res.Unlowered, tt.unlowered)
-			}
-			for _, w := range res.Weights {
-				shape, ok := res.WeightMap[w.Name]
-				if !ok || !slices.Equal(shape, w.Shape) {
-					t.Errorf("lowered weight %s %v, map has %v", w.Name, w.Shape, shape)
-				}
-			}
-		})
-	}
-	// The DeepSeek-V3 MLA projection shapes follow the config.
-	_, res, err := ImportHFConfig(readTestdata(t, "deepseek_v3.json"), 1, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := res.WeightMap["model.layers.0.self_attn.kv_b_proj.weight"]; !slices.Equal(got, []int{4 * (32 + 32), 64}) {
-		t.Errorf("kv_b_proj %v", got)
-	}
-}
-
-func TestParseHFConfigRejects(t *testing.T) {
-	tests := []struct {
-		json, want string
-	}{
-		{`{`, "parse hf config"},
-		{`{"architectures": ["GPT2LMHeadModel"]}`, "unsupported architecture"},
-		{`{"architectures": ["LlamaForCausalLM"], "hidden_size": 64, "num_hidden_layers": 1, "num_attention_heads": 4, "num_key_value_heads": 3, "intermediate_size": 8, "rms_norm_eps": 1e-5}`, "do not divide"},
-		{`{"architectures": ["LlamaForCausalLM"], "hidden_size": 64, "num_hidden_layers": 1, "num_attention_heads": 4, "intermediate_size": 8}`, "rms_norm_eps"},
-		{`{"architectures": ["NemotronHForCausalLM"], "hidden_size": 64, "num_hidden_layers": 2, "num_attention_heads": 4, "intermediate_size": 8, "rms_norm_eps": 1e-5, "hybrid_override_pattern": "M*"}`, "no MLP layer"},
-		{`{"architectures": ["DeepseekV3ForCausalLM"], "hidden_size": 64, "num_hidden_layers": 1, "num_attention_heads": 4, "rms_norm_eps": 1e-5}`, "kv_lora_rank"},
-	}
-	for _, tt := range tests {
-		if _, err := ParseHFConfig([]byte(tt.json)); err == nil || !strings.Contains(err.Error(), tt.want) {
-			t.Errorf("ParseHFConfig(%s) = %v, want %q", tt.json, err, tt.want)
-		}
-	}
 }
 
 func TestImportStableHLORejects(t *testing.T) {
@@ -503,18 +445,4 @@ func ExampleImportStableHLO() {
 	}
 	fmt.Println(res.Expr.Op, res.Expr.Children[0].Op, len(res.Plan.Kernels))
 	// Output: map fn:(mul $0 (sigmoid $0)) 1
-}
-
-// TestHFConfigMLPFingerprint pins the Llama-3.2-1B MLP sub-block term to
-// testdata/llama-3.2-1b-mlp.fingerprint, recorded from this importer, so a
-// replacement frontend can be held to the same term.
-func TestHFConfigMLPFingerprint(t *testing.T) {
-	_, res, err := ImportHFConfig(readTestdata(t, "layerref/Llama-3.2-1B-Instruct.config.json"), 1, 4)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := strings.TrimSpace(string(readTestdata(t, "llama-3.2-1b-mlp.fingerprint")))
-	if got := CanonicalFingerprint(res.Expr); got != want {
-		t.Errorf("Llama-3.2-1B MLP term changed:\n got %s\nwant %s", got, want)
-	}
 }

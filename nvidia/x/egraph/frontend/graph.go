@@ -23,6 +23,9 @@ type Weight struct {
 	// Transposed reports that the source stores the weight [K, N] and
 	// the loader must transpose it into the leaf.
 	Transposed bool
+	// Interleave reorders the weight's rows (its only axis, for a vector)
+	// as the loader copies them into the leaf.
+	Interleave Interleave
 }
 
 // An ImportResult is an imported graph.
@@ -59,9 +62,10 @@ type value struct {
 }
 
 type pendingLeaf struct {
-	name  string
-	ids   map[bool]egraph.Id // by transposed
-	shape []int
+	name       string
+	ids        map[bool]egraph.Id // by transposed
+	shape      []int
+	interleave Interleave
 }
 
 // lowerer builds hopper terms for an importer.
@@ -143,7 +147,7 @@ func (l *lowerer) leafTerm(v value, transposed bool) egraph.Id {
 		shape[0], shape[1] = shape[1], shape[0]
 	}
 	name := l.leafName(p.name)
-	l.weights = append(l.weights, Weight{Name: p.name, Leaf: name, DType: v.cast, Shape: shape, Transposed: transposed})
+	l.weights = append(l.weights, Weight{Name: p.name, Leaf: name, DType: v.cast, Shape: shape, Transposed: transposed, Interleave: p.interleave})
 	id := l.b.Input(name, v.cast, shape...)
 	p.ids[transposed] = id
 	return id
@@ -369,17 +373,44 @@ func size(shape []int) int {
 	return n
 }
 
+// pair swaps columns 2i and 2i+1 of x.
+func (l *lowerer) pair(x value) (value, error) {
+	id, err := l.term(x)
+	if err != nil {
+		return value{}, err
+	}
+	return value{id: l.b.Pair(id), shape: x.shape, dtype: x.dtype}, nil
+}
+
+// sgn is -1 at the even columns of x and +1 at the odd ones.
+func (l *lowerer) sgn(x value) (value, error) {
+	id, err := l.term(x)
+	if err != nil {
+		return value{}, err
+	}
+	return value{id: l.b.Sgn(id), shape: x.shape, dtype: hopper.F32}, nil
+}
+
 // finish optimizes and compiles root.
 func (l *lowerer) finish(root value) (ImportResult, error) {
+	res, err := l.optimize(root)
+	if err != nil {
+		return res, err
+	}
+	if res.Plan, err = hopper.Compile(res.Expr, "block", hopper.F32); err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
+// optimize extracts the optimized term for root, without compiling it.
+func (l *lowerer) optimize(root value) (ImportResult, error) {
 	id, err := l.term(root)
 	if err != nil {
 		return ImportResult{}, err
 	}
 	res := ImportResult{Graph: l.b.G, Root: id, Inputs: l.inputs, Weights: l.weights}
 	if res.Expr, err = Optimize(l.b.G, id); err != nil {
-		return res, err
-	}
-	if res.Plan, err = hopper.Compile(res.Expr, "block", hopper.F32); err != nil {
 		return res, err
 	}
 	return res, nil

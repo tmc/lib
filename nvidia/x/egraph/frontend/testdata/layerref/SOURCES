@@ -1,0 +1,15 @@
+Hugging Face configs used by layer_ref.py, as repository, revision, sha256.
+granite-synthetic.config.json is synthetic: a small GraniteConfig with
+residual_multiplier and attention_multiplier set.
+
+unsloth/gemma-3-1b-it 5b11413a10db4e486ef16a20101fd028f8f2499c c5b2136c452797c0c52cba5793ced59d95453dfdc3444433b03e27699ff1c2cd
+unsloth/Qwen3-0.6B db4e90b8359f816f09bf5c944797ce116f26da3c 1d7ec2a05129f0f312442fb97a672ed5a7feed05757e520b99affea703513ec3
+unsloth/Llama-3.2-1B-Instruct 5a8abab4a5d6f164389b1079fb721cfab8d7126c dfb67fd8afe73a1c75245824ef9d64a6ba8983025447e3bf76aa1ea57ee46152
+unsloth/Qwen2.5-0.5B c96fd10340df5cf3780725aceb6f123e0987eea2 e4229e9fe6bd44f3c3077a4a5b9952e8949c105a5b091b2b77b72e03dfc1c277
+
+../facts holds the expected egraph model facts for each config, derived
+by hand from the config and transformers 5.2.0 (gemma3 (1 + w) norms,
+modeling_gemma3.py:145; sliding pattern, configuration_gemma3.py:191-196;
+local RoPE base, configuration_gemma3.py:225; Qwen3 q_norm and k_norm,
+modeling_qwen3.py:248-249). They are the records the modelir adapter in
+examples must produce once modelir carries these facts.

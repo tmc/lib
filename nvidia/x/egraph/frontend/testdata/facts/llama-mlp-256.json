@@ -1,0 +1,100 @@
+{
+ "hidden": 256,
+ "vocab": 1024,
+ "weights": "bf16",
+ "kv_cache": "bf16",
+ "layers": [
+  {
+   "heads": 4,
+   "kv_heads": 2,
+   "head_dim": 64,
+   "attn_norm": {
+    "weight": "model.layers.0.input_layernorm.weight",
+    "eps": 1e-05
+   },
+   "q": {
+    "weight": "model.layers.0.self_attn.q_proj.weight"
+   },
+   "k": {
+    "weight": "model.layers.0.self_attn.k_proj.weight"
+   },
+   "v": {
+    "weight": "model.layers.0.self_attn.v_proj.weight"
+   },
+   "o": {
+    "weight": "model.layers.0.self_attn.o_proj.weight"
+   },
+   "mlp_norm": {
+    "weight": "model.layers.0.post_attention_layernorm.weight",
+    "eps": 1e-05
+   },
+   "rope": {
+    "theta": 500000.0,
+    "rotary_dim": 64
+   },
+   "attention": {
+    "scale": 0.125
+   },
+   "residual": 1.0,
+   "mlp": {
+    "activation": "silu",
+    "intermediate": 512,
+    "gate": {
+     "weight": "model.layers.0.mlp.gate_proj.weight"
+    },
+    "up": {
+     "weight": "model.layers.0.mlp.up_proj.weight"
+    },
+    "down": {
+     "weight": "model.layers.0.mlp.down_proj.weight"
+    }
+   }
+  },
+  {
+   "heads": 4,
+   "kv_heads": 2,
+   "head_dim": 64,
+   "attn_norm": {
+    "weight": "model.layers.1.input_layernorm.weight",
+    "eps": 1e-05
+   },
+   "q": {
+    "weight": "model.layers.1.self_attn.q_proj.weight"
+   },
+   "k": {
+    "weight": "model.layers.1.self_attn.k_proj.weight"
+   },
+   "v": {
+    "weight": "model.layers.1.self_attn.v_proj.weight"
+   },
+   "o": {
+    "weight": "model.layers.1.self_attn.o_proj.weight"
+   },
+   "mlp_norm": {
+    "weight": "model.layers.1.post_attention_layernorm.weight",
+    "eps": 1e-05
+   },
+   "rope": {
+    "theta": 500000.0,
+    "rotary_dim": 64
+   },
+   "attention": {
+    "scale": 0.125
+   },
+   "residual": 1.0,
+   "mlp": {
+    "activation": "silu",
+    "intermediate": 512,
+    "gate": {
+     "weight": "model.layers.1.mlp.gate_proj.weight"
+    },
+    "up": {
+     "weight": "model.layers.1.mlp.up_proj.weight"
+    },
+    "down": {
+     "weight": "model.layers.1.mlp.down_proj.weight"
+    }
+   }
+  }
+ ]
+}
