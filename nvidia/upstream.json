@@ -9292,7 +9292,7 @@
           },
           {
             "path": "nvidia/dcgm/field_policy_v3.provenance.json",
-            "sha256": "5bab9b297c3afd831568682ab2c1f25b80a86bcab401f3a468d6f24b1e8470b3",
+            "sha256": "4755f566a15c213595d43144b4eb6051195e0d5574cc3964da5944aa89d209c3",
             "generation_recipe": "field-policy-v3"
           },
           {
@@ -9448,8 +9448,6 @@
               "-field-policy-v3",
               "-upstream-version",
               "1:4.7.0-2",
-              "-headers",
-              "cmd/gen-dcgm/headers-4.7.0-2",
               "-target",
               "x86_64-unknown-linux-gnu",
               "-output",
@@ -9458,9 +9456,9 @@
             "cwd": "${LIBGEN_REPO}",
             "generator_repository": {
               "url": "https://github.com/tmc/libgen.git",
-              "commit": "5104be3e169f2f79dc3dc8f393498cdec750f083",
-              "tree": "f866020e36ed409e4eb7dfe07bb9a69b890a5edf",
-              "note": "libgen 5104be3e (2026-10-11) is on no libgen main line; it is kept by the local ref parked/dcgm-field-policy-v3. It vendors cmd/gen-dcgm/headers-4.7.0-2, extracted from NVIDIA's datacenter-gpu-manager-4-dev 1:4.7.0-2 package under NVIDIA's proprietary license. Reproduced 2026-11-08: all three outputs byte for byte."
+              "commit": "329ce92911cc661660ca59c7deef3c410f53f499",
+              "tree": "6b54cbcb64f83eb8b9f924ba9fa05d1240115d6c",
+              "note": "libgen 329ce929 (main, 2026-11-08) ports parked 5104be3e without vendoring NVIDIA's proprietary datacenter-gpu-manager-4-dev 1:4.7.0-2 headers: gen-dcgm fetches the pinned .deb into os.UserCacheDir()/libgen/gen-dcgm/4.7.0-2 (or -cache DIR; -headers DIR also accepted) and checks it and every extracted file against cmd/gen-dcgm/headers-4.7.0-2/SHA256SUMS.txt. Extraction needs zstd. Reproduced 2026-11-08: both .gen.go outputs byte for byte against 5104be3e; field_policy_v3.provenance.json records SHA256SUMS.txt in place of the vendored README.md, otherwise identical."
             }
           }
         }

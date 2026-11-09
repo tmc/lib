@@ -95,7 +95,7 @@
   ],
   "inputs": {
     "LICENSE.txt": "966df7a5de3855eb06ba92026867f14d048f6d77411cf5105e950ea76806582d",
-    "README.md": "8c04eec8416544de87ab5dc69950cfdfc3f2be6530db7e617773dd27d02c5b9f",
+    "SHA256SUMS.txt": "f34fd6103db7d3026ecd1b26c2831d81fdd81c6a56b0a86bf206f94788d3a33c",
     "dcgm_agent.h": "0a50783e3f87ac7ecfd5f9b0b6690ff74e7eff9b12ea6c3c192c6af8bea58484",
     "dcgm_api_export.h": "e462c500ef01d5dddfceaf3a52ead9c32ab5453fba57739e73f2e925d084ff0c",
     "dcgm_errors.h": "07df866aba09e66b0940bca5b42acde2632bd02c4f44b3eb6126d961d6e1f48c",
