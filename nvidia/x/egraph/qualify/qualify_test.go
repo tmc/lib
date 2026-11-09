@@ -3,6 +3,8 @@ package qualify
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
@@ -120,6 +122,32 @@ extern "C" __global__ void qualify_rmsnorm_f32(int M, const float* __restrict__ 
 	}
 	if len(planReceipts) != 1 || !planReceipts[0].Passed() {
 		t.Fatalf("unexpected plan receipts: %+v", planReceipts)
+	}
+
+	// The cmp3 defect: the sum of squares lowered as an elementwise add of
+	// zero, with a comment naming the sum. The gate must reject it with the
+	// comment present, because no check reads comments.
+	bad := rk
+	bad.Values = slices.Clone(rk.Values)
+	bad.Values[0] = tilebridge.RowValue{Name: bad.Values[0].Name, Body: tilebridge.MustLambda("(add (mul $0 $0) 0)"), Args: []string{"x"}}
+	mutant, err := tilebridge.RowToTileIR(&bad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range mutant.Functions[0].Operations {
+		if op.OpCode == "cuda_tile.addf" {
+			mutant.Comments = append(mutant.Comments, "// hopper.reduce: "+op.Results[0]+"=sum")
+		}
+	}
+	spec.TileIRModule = mutant
+	r, err := QualifyStepSpec(ctx, spec)
+	if err == nil || r.TileIRAgreement || !strings.Contains(err.Error(), "disagrees with its float64 reference") {
+		t.Fatalf("QualifyStepSpec(add-with-zero mutant) = %+v, %v; want a reference disagreement", r, err)
+	}
+	t.Logf("mutant rejected: %v", err)
+	_, err = QualifySource(ctx, "mutant", rmsSrc, spec.Launch, QualifyOptions{TileIRStep: &tbStep, TileIRModule: mutant, DualM: 4})
+	if err == nil || !strings.Contains(err.Error(), "disagrees with its float64 reference") {
+		t.Fatalf("QualifySource(add-with-zero mutant) = %v; want a reference disagreement", err)
 	}
 }
 

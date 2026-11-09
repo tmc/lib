@@ -5,8 +5,9 @@
 // Qualification combines static CUDA C++ and launcher validation, host-emulated
 // concurrency and warpgroup hazard checking via [cudahostemu.CheckHazards],
 // symbolic SASS equivalence verification for NVFP4 bit-routing and E4M3 scale
-// conversion, dual-target numerical agreement against Tile IR bytecode
-// modules, and Blackwell sm_100a Tensor Memory (TMEM) trace verification via
+// conversion, agreement of a row kernel's CUDA C++ and Tile IR module with a
+// float64 reference of the kernel (host-side only; see
+// [QualificationReceipt.TileIRAgreement]), and Blackwell sm_100a Tensor Memory (TMEM) trace verification via
 // [cudatmem.VerifyTrace].
 //
 // Deterministic mode: [AuditPTXDeterminism] flags floating-point add

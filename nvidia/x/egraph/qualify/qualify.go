@@ -38,6 +38,7 @@ type QualifyOptions struct {
 	TMEMArch       cudatmem.Target
 	TMEMEvents     []cudatmem.TraceEvent
 	TileIRStep     *tilebridge.Step
+	TileIRModule   *tileir.Module // when non-nil, checked in place of TileIRStep's lowering
 	DualM          int
 	DualN          int
 	DualK          int
@@ -70,8 +71,17 @@ type QualificationReceipt struct {
 	HazardCount       int
 	Hazards           []cudahostemu.Hazard
 	SASSEquivVerified bool
-	TileIRAgreement   bool
-	TileIRMaxAbsDiff  float64
+
+	// TileIRAgreement reports that the CUDA C++ under cudahostemu and the
+	// Tile IR module (comments stripped, encoded, decoded, interpreted)
+	// both matched a float64 reference of the kernel description at every
+	// one of TileIRElements elements. TileIRMaxAbsDiff is the larger of
+	// the two maximum differences from that reference. This is proof level
+	// (b), our encoder and decoder only: no tileiras, no GPU.
+	TileIRAgreement  bool
+	TileIRMaxAbsDiff float64
+	TileIRElements   int
+
 	TMEMTraceVerified bool
 	TMEMPeakColumns   uint32
 }
@@ -119,6 +129,7 @@ type KernelStepSpec struct {
 	CheckNVFP4SASS   bool
 	TileIRBytecode   *tilebridge.Step
 	TileIRDualTarget *tilebridge.Step
+	TileIRModule     *tileir.Module // when non-nil, checked in place of TileIRDualTarget's lowering
 	DualM            int
 	DualN            int
 	DualK            int
@@ -198,18 +209,13 @@ func QualifySource(ctx context.Context, name, src string, launch cudahostemu.Lau
 			rep.Stages = append(rep.Stages, StageResult{Stage: "tileir", Status: StageFailed, Summary: err.Error()})
 			return rep, fmt.Errorf("qualify source %s TileIR bytecode: %w", name, err)
 		}
-		eps := opts.Eps
-		if eps <= 0 {
-			eps = 1e-5
-		}
-		dtRep, err := tilebridge.VerifyDualTargetAgreement(ctx, *opts.TileIRStep, opts.DualM, opts.DualN, opts.DualK, eps)
+		dtRep, err := verifyDualTarget(ctx, *opts.TileIRStep, opts.TileIRModule, opts.DualM)
 		if err != nil {
 			rep.Stages = append(rep.Stages, StageResult{Stage: "tileir", Status: StageFailed, Summary: err.Error()})
 			return rep, fmt.Errorf("qualify source %s VerifyDualTargetAgreement: %w", name, err)
 		}
-		rep.Receipt.TileIRAgreement = true
-		rep.Receipt.TileIRMaxAbsDiff = dtRep.MaxAbsDiff
-		rep.Stages = append(rep.Stages, StageResult{Stage: "tileir", Status: StagePassed, Summary: fmt.Sprintf("max_abs_diff=%g", dtRep.MaxAbsDiff)})
+		recordDualTarget(&rep.Receipt, dtRep)
+		rep.Stages = append(rep.Stages, StageResult{Stage: "tileir", Status: StagePassed, Summary: fmt.Sprintf("max_abs_diff=%g over %d elements", rep.Receipt.TileIRMaxAbsDiff, dtRep.Elements)})
 	}
 
 	return rep, nil
@@ -222,9 +228,11 @@ func QualifySource(ctx context.Context, name, src string, launch cudahostemu.Lau
 //     warpgroup divergences, and 0 named barrier mismatches.
 //  3. When spec.CheckNVFP4SASS is true, verifies symbolic SASS equivalence via
 //     [VerifyDequantProgramsSASS] and [ProveScaleConversionSASS].
-//  4. When spec.TileIRBytecode or spec.TileIRDualTarget is non-nil, lowers the
-//     step to a *tileir.Module (\x7fTileIR\x00 bytecode) and verifies
-//     dual-target numerical agreement against cudahostemu.Run.
+//  4. When spec.TileIRBytecode is non-nil, lowers it with
+//     [VerifyStepTileIRBytecode]. When spec.TileIRDualTarget is non-nil,
+//     checks it, or spec.TileIRModule if set, with [tilebridge.VerifyModule]:
+//     the CUDA C++ under cudahostemu and the Tile IR module must both match
+//     a float64 reference of the kernel description.
 func QualifyStepSpec(ctx context.Context, spec KernelStepSpec) (*QualificationReceipt, error) {
 	kind := spec.Kind
 	if kind == "" {
@@ -300,16 +308,11 @@ func QualifyStepSpec(ctx context.Context, spec KernelStepSpec) (*QualificationRe
 		}
 	}
 	if spec.TileIRDualTarget != nil {
-		eps := spec.Eps
-		if eps <= 0 {
-			eps = 1e-5
-		}
-		dtRep, err := tilebridge.VerifyDualTargetAgreement(ctx, *spec.TileIRDualTarget, spec.DualM, spec.DualN, spec.DualK, eps)
+		dtRep, err := verifyDualTarget(ctx, *spec.TileIRDualTarget, spec.TileIRModule, spec.DualM)
 		if err != nil {
 			return receipt, fmt.Errorf("%s %s VerifyDualTargetAgreement: %w", kind, spec.Name, err)
 		}
-		receipt.TileIRAgreement = true
-		receipt.TileIRMaxAbsDiff = dtRep.MaxAbsDiff
+		recordDualTarget(receipt, dtRep)
 	}
 
 	return receipt, nil
@@ -556,12 +559,34 @@ func scaleE4M3ToBF16(b uint8) uint16 {
 	return tilebridge.BF16Bits(float32(v))
 }
 
-// VerifyStepTileIRBytecode lowers step to Tile IR, round-trips it through
-// FormatTileIR and ParseTileIR, and verifies that it encodes to valid
-// \x7fTileIR\x00 bytecode.
+// verifyDualTarget checks mod, or step's own lowering when mod is nil, with
+// [tilebridge.VerifyModule].
+func verifyDualTarget(ctx context.Context, step tilebridge.Step, mod *tileir.Module, m int) (*tilebridge.DualTargetReport, error) {
+	if mod == nil {
+		var err error
+		if mod, err = tilebridge.StepToTileIR(step); err != nil {
+			return nil, err
+		}
+	}
+	return tilebridge.VerifyModule(ctx, step, mod, m)
+}
+
+func recordDualTarget(r *QualificationReceipt, rep *tilebridge.DualTargetReport) {
+	r.TileIRAgreement = rep.Elements > 0
+	r.TileIRMaxAbsDiff = max(rep.CUDAMaxAbsDiff, rep.TileIRMaxAbsDiff)
+	r.TileIRElements = rep.Elements
+}
+
+// VerifyStepTileIRBytecode lowers step to Tile IR, checks that every
+// operation is in the Tile IR op table, round-trips it through FormatTileIR
+// and ParseTileIR, and verifies that it encodes to valid \x7fTileIR\x00
+// bytecode. It says nothing about what the module computes.
 func VerifyStepTileIRBytecode(step tilebridge.Step) error {
 	mod, err := tilebridge.StepToTileIR(step)
 	if err != nil {
+		return err
+	}
+	if err := mod.CheckOpTable(); err != nil {
 		return err
 	}
 	text := tilebridge.FormatTileIR(mod)
