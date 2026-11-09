@@ -94,7 +94,7 @@ func TestEgraphDecoderSkinnyEmulated(t *testing.T) {
 	// to the largest reference logit, and the step it occurred at,
 	// teacher-forcing the emulated tokens into the reference.
 	run := func(t *testing.T, steps int, poisonCounters bool) (worst float64, at int, toks, refs []int32) {
-		e := newEmuDecoder(t, &cfg, w, target, false)
+		e := newEmuDecoder(t, &cfg, w, egraphOptions{Profile: targetProfile(t, target), Attn: true, AttnSplits: 2}, false)
 		tails := 0
 		for _, p := range e.eg.decodePlans() {
 			for _, k := range p.Kernels {

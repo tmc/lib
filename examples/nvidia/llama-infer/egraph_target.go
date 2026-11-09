@@ -13,23 +13,22 @@ import (
 )
 
 // deviceProfile returns the profile of dev: its product's datasheet
-// profile, or its target's when the product is not listed, with the SM
-// count and shared memory limits read from dev.
+// profile ([cudadevicetable.LookupDevice]), with the SM count and shared
+// memory limits read from dev. A device whose name names no listed
+// product, of a target whose products differ in bandwidth, as an sm_89
+// device not named L4, L40S or RTX 4090, is an error.
 func deviceProfile(dev *cuda.Device) (cudadevicetable.Profile, error) {
 	name, err := dev.Name()
 	if err != nil {
 		return cudadevicetable.Profile{}, fmt.Errorf("device name: %w", err)
 	}
-	p, err := cudadevicetable.LookupProfile(name)
+	major, minor, err := dev.ComputeCapability()
 	if err != nil {
-		major, minor, err := dev.ComputeCapability()
-		if err != nil {
-			return cudadevicetable.Profile{}, fmt.Errorf("device compute capability: %w", err)
-		}
-		if p, err = cudadevicetable.LookupProfile(fmt.Sprintf("sm_%d%da", major, minor)); err != nil {
-			return cudadevicetable.Profile{}, err
-		}
-		p.Product = name
+		return cudadevicetable.Profile{}, fmt.Errorf("device compute capability: %w", err)
+	}
+	p, err := cudadevicetable.LookupDevice(name, major, minor)
+	if err != nil {
+		return cudadevicetable.Profile{}, err
 	}
 	for _, a := range []struct {
 		v    *cudadevicetable.Value

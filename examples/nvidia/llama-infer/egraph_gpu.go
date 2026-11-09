@@ -29,6 +29,7 @@ type egraphLaunch struct {
 	epoch       int
 	pos         []egraphPosArg     // arguments that follow the position
 	kern        *hopper.PlanKernel // the plan kernel, for row-count changes
+	plan        *hopper.Plan       // the plan l runs a kernel of, or nil
 }
 
 // withRows returns l over the first n rows of its plan's M: a tile, tcgen05
@@ -148,6 +149,8 @@ type egraphDecoder struct {
 	// pointer, so cuLaunchKernel copies them into the parameter space.
 	tmaps  map[egraphTensorMap]*driver.TensorMap
 	encode func(hopper.TensorMap2D, driver.DevicePtr) (*driver.TensorMap, error)
+
+	ik *egraphIKET // with -egraph-iket
 }
 
 // An egraphTensorMap is a tensor map's shape and the buffer it covers.
@@ -190,6 +193,9 @@ func newEgraphDecoder(dev *cuda.Device, cfg *ModelConfig, gpuW *GPUModelWeights,
 	if (opt.PrefillRows != 0 || opt.AttnSplits != 0) && !opt.Attn {
 		return nil, errors.New("e-graph prefill and attention splits need generated attention")
 	}
+	if opt.IKET && !opt.Attn {
+		return nil, errors.New("e-graph iket needs generated attention")
+	}
 	if opt.SMs == 0 {
 		if opt.SMs, err = dev.Attribute(driver.DevAttrMultiprocessorCount); err != nil {
 			return nil, fmt.Errorf("read SM count: %w", err)
@@ -199,7 +205,7 @@ func newEgraphDecoder(dev *cuda.Device, cfg *ModelConfig, gpuW *GPUModelWeights,
 	if err != nil {
 		return nil, fmt.Errorf("read compute capability: %w", err)
 	}
-	if err := checkEgraphTarget(fmt.Sprintf("sm_%d%da", major, minor), opt.Profile); err != nil {
+	if err := checkEgraphTarget(cudadevicetable.TargetName(major, minor), opt.Profile); err != nil {
 		return nil, err
 	}
 	bias := len(gpuW.Layers) > 0 && gpuW.Layers[0].QBias.Len() > 0
@@ -263,6 +269,9 @@ func newEgraphDecoder(dev *cuda.Device, cfg *ModelConfig, gpuW *GPUModelWeights,
 				return nil, fmt.Errorf("zero %s ready counters: %w", m.Name, err)
 			}
 		}
+	}
+	if opt.IKET {
+		eg.ik = newEgraphIKET(opt.Profile, opt.IKETDelay)
 	}
 	if err := eg.compile(dev, opt.PDL); err != nil {
 		return nil, err
@@ -402,6 +411,11 @@ func newEgraphDecoder(dev *cuda.Device, cfg *ModelConfig, gpuW *GPUModelWeights,
 	}
 	if err := eg.bindDecode(cfg, b); err != nil {
 		return nil, err
+	}
+	if eg.ik != nil {
+		if err := eg.ik.alloc(dev, eg); err != nil {
+			return nil, err
+		}
 	}
 	if (opt.Autonomous || opt.PGOCacheDir != "") && cfg.NumHiddenLayers > 1 {
 		eg.autonomous, err = NewAutonomousDecodeEngine(AutonomousDecodeConfig{
@@ -782,13 +796,25 @@ func kernelName(k hopper.PlanKernel) (string, error) {
 // the plans they run, and the name expressions of its kernels. It needs no
 // device.
 func (eg *egraphDecoder) source() (string, []string, error) {
+	var scopes map[string]hopper.IKETScope
 	var src strings.Builder
 	src.WriteString(hopper.Prelude)
 	src.WriteString(hopper.PDLHelpers())
+	if eg.ik != nil {
+		var err error
+		if scopes, err = eg.ik.assign(eg); err != nil {
+			return "", nil, err
+		}
+		src.WriteString(hopper.IKETScopePrelude(len(scopes)))
+	}
 	var names []string
 	for _, p := range eg.planList() {
 		if m, ok := eg.megas[p]; ok {
-			cu, err := m.CUDA()
+			emit := m.CUDA
+			if eg.ik != nil {
+				emit = m.TracedCUDA
+			}
+			cu, err := emit()
 			if err != nil {
 				return "", nil, fmt.Errorf("emit %s: %w", m.Name, err)
 			}
@@ -859,7 +885,14 @@ func (eg *egraphDecoder) source() (string, []string, error) {
 			names = append(names, pf.flash.Name)
 		}
 	}
-	return src.String(), names, nil
+	if eg.ik == nil {
+		return src.String(), names, nil
+	}
+	cu, _, err := hopper.AddIKETScope(src.String(), scopes)
+	if err != nil {
+		return "", nil, err
+	}
+	return cu, names, nil
 }
 
 // compile builds eg's module. With pdl, every kernel in it waits for its
@@ -938,6 +971,7 @@ func (eg *egraphDecoder) bind(p *hopper.Plan, bufs map[string]driver.DevicePtr) 
 	if m, ok := eg.megas[p]; ok {
 		grid, block := m.Grid()
 		l := egraphLaunch{
+			plan:  p,
 			fn:    eg.fns[m.Name],
 			grid:  [3]uint32{uint32(grid[0]), uint32(grid[1]), uint32(grid[2])},
 			block: [3]uint32{uint32(block[0]), uint32(block[1]), uint32(block[2])},
@@ -952,6 +986,10 @@ func (eg *egraphDecoder) bind(p *hopper.Plan, bufs map[string]driver.DevicePtr) 
 		}
 		l.epoch = len(l.args) + 1
 		l.args = append(l.args, eg.ready[p].Ptr(), uint32(0))
+		if eg.ik != nil {
+			// TracedCUDA's trace buffer, which eg.ik.alloc sets.
+			l.args = append(l.args, driver.DevicePtr(0))
+		}
 		return []egraphLaunch{l}, nil
 	}
 	var out []egraphLaunch
@@ -961,7 +999,7 @@ func (eg *egraphDecoder) bind(p *hopper.Plan, bufs map[string]driver.DevicePtr) 
 		if err != nil {
 			return nil, err
 		}
-		l := egraphLaunch{fn: eg.fns[name], epoch: -1, kern: k}
+		l := egraphLaunch{fn: eg.fns[name], epoch: -1, kern: k, plan: p}
 		var grid, block [3]int
 		args := k.Args
 		switch {
@@ -1140,6 +1178,9 @@ func (eg *egraphDecoder) Close() error {
 		errs = append(errs, eg.pf.free(), freeOwned(&eg.pfWS))
 	}
 	errs = append(errs, freeOwned(&eg.mmaWS))
+	if eg.ik != nil {
+		errs = append(errs, eg.ik.close())
+	}
 	for p, r := range eg.ready {
 		errs = append(errs, freeOwned(&r))
 		delete(eg.ready, p)

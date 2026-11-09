@@ -78,6 +78,8 @@ var (
 	egraphSplitsFlag      = flag.Int("egraph-attn-splits", -1, "with -egraph-attn, split decode attention's keys among this many CTAs per KV head (-1: SMs / KV heads; 0: no splits)")
 	egraphEmitFlag        = flag.String("egraph-emit", "", "write the e-graph kernels for -egraph-target, planned for -model's config.json, to this directory and exit; needs no GPU")
 	egraphTargetFlag      = flag.String("egraph-target", "sm_121a", "with -egraph-emit, the target or product to plan for, such as sm_103a, GB300 or H200; with -egraph, it must name this device's target (default: the device's)")
+	egraphIKETFlag        = flag.String("egraph-iket", "", "with -egraph and -egraph-attn, time every generated decode kernel per CTA with IKET and write the session, decode step, layer and kernel spans to this file as OTLP JSONL")
+	egraphIKETDelayFlag   = flag.String("egraph-iket-delay", "", "with -egraph-iket, kernel:ns plants a busy-wait of ns nanoseconds at the end of every CTA of decode kernel kernel (the index -egraph-iket prints), for a positive control")
 	egraphCrossLayerFlag  = flag.Bool("egraph-cross-layer", false, "with -egraph, fuse each layer's post plan with the next layer's attn_in plan across the inter-layer boundary")
 	egraphPTXASLoopFlag   = flag.Bool("egraph-ptxas-loop", false, "with -egraph, refine generated decode plans with closed-loop ptxas -v spill and register feedback")
 	egraphPGOCacheDirFlag = flag.String("egraph-pgo-cache-dir", "", "with -egraph, directory for verified on-disk PGO schedules and cubins")
@@ -355,7 +357,7 @@ func runGPUInference(
 		if err != nil {
 			return fmt.Errorf("e-graph target: %w", err)
 		}
-		if err := checkEgraphTarget(fmt.Sprintf("sm_%d%da", major, minor), want); err != nil {
+		if err := checkEgraphTarget(cudadevicetable.TargetName(major, minor), want); err != nil {
 			return err
 		}
 	}
@@ -476,6 +478,16 @@ func runGPUInference(
 	if *egraphMegaFlag && !*egraphFlag {
 		return errors.New("-egraph-mega needs -egraph")
 	}
+	if *egraphIKETFlag != "" && (!*egraphFlag || !*egraphAttnFlag || *tpFlag > 0 || *specDraftFlag > 0 || *benchFlag) {
+		return errors.New("-egraph-iket needs -egraph with -egraph-attn, and not -tp, -draft or -bench")
+	}
+	if *egraphIKETDelayFlag != "" && *egraphIKETFlag == "" {
+		return errors.New("-egraph-iket-delay needs -egraph-iket")
+	}
+	iketDelay, err := parseEgraphIKETDelay(*egraphIKETDelayFlag)
+	if err != nil {
+		return err
+	}
 	if *tpFlag > 0 && (!*egraphFlag || !*egraphAttnFlag || *egraphMegaFlag || *egraphPDLFlag || *cudaGraphFlag || *specDraftFlag > 0 || *benchFlag) {
 		return errors.New("-tp needs -egraph with -egraph-attn, and not -egraph-mega, -egraph-pdl, -cuda-graph, -draft or -bench")
 	}
@@ -568,6 +580,8 @@ func runGPUInference(
 			PTXASLoop:    *egraphPTXASLoopFlag,
 			PGOCacheDir:  *egraphPGOCacheDirFlag,
 			Autonomous:   *egraphAutonomousFlag,
+			IKET:         *egraphIKETFlag != "",
+			IKETDelay:    iketDelay,
 		})
 		if eg != nil {
 			defer func() {
@@ -588,6 +602,9 @@ func runGPUInference(
 			eg.Kernels(), strings.Join(gen, ", "), strings.Join(fallback, ", "))
 		if pdl {
 			fmt.Printf("[E-Graph] programmatic dependent launch: %d generated kernels wait at entry\n", len(eg.pdl))
+		}
+		if eg.ik != nil {
+			fmt.Printf("[E-Graph IKET] decode kernels timed per CTA: %s\n", eg.ik.describe())
 		}
 		if eg.pf != nil {
 			tiles, skinny := eg.prefillGEMMs()
@@ -717,6 +734,11 @@ func runGPUInference(
 	plain := func(step int, nextTokID int32, curPos int) (int32, error) {
 		var tok int32
 		var err error
+		if gm.eg != nil && gm.eg.ik != nil {
+			if err := gm.eg.iketBegin(); err != nil {
+				return 0, err
+			}
+		}
 		labels := cudaprof.Labels("phase", "decode", "step", fmt.Sprintf("%d", step+1), "pos", fmt.Sprintf("%d", curPos), "token_id", fmt.Sprintf("%d", nextTokID))
 		cudaprof.Do(context.Background(), labels, func(stepCtx context.Context) {
 			if tpd != nil {
@@ -746,6 +768,11 @@ func runGPUInference(
 		})
 		if err != nil {
 			return 0, fmt.Errorf("gpu decode step %d: %w", step, err)
+		}
+		if gm.eg != nil && gm.eg.ik != nil {
+			if err := gm.eg.iketEnd(cfg, step, curPos); err != nil {
+				return 0, err
+			}
 		}
 		return tok, nil
 	}
@@ -784,6 +811,11 @@ func runGPUInference(
 	}
 
 	fmt.Printf("\nGEN_IDS: %v\n", st.generated)
+	if gm.eg != nil && gm.eg.ik != nil {
+		if err := writeEgraphIKET(*egraphIKETFlag, gm.eg.ik, cfg); err != nil {
+			return err
+		}
+	}
 	if timer != nil && *stepTimesFlag {
 		// Steps 0..len(promptTokens)-1 are prefill positions; the rest decode.
 		for i, s := range timer.steps {

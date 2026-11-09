@@ -13,6 +13,7 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cudadevicetable"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
+	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 )
 
@@ -89,7 +90,7 @@ func TestEgraphDecoderTCGen05Emulated(t *testing.T) {
 	const first = 7
 
 	run := func(t *testing.T, stale bool) (logits [][]float32, tokens []int32, encodes int) {
-		e := newEmuDecoder(t, &cfg, w, "sm_100a", stale)
+		e := newEmuDecoder(t, &cfg, w, egraphOptions{Profile: targetProfile(t, "sm_100a"), Attn: true, AttnSplits: 2}, stale)
 		for _, p := range []*hopper.Plan{e.eg.plans.attnIn, e.eg.plans.post, e.eg.plans.head} {
 			for _, k := range p.Kernels {
 				if k.GEMM != nil || k.Tile != nil {
@@ -152,11 +153,15 @@ type emuDecoder struct {
 	mapOrder []*driver.TensorMap
 	encodes  int
 	b        egraphBuffers
+	iket     []string          // with opt.IKET: the trace buffers, in eg.ik.bufs order
+	res      map[string][]byte // every buffer after the last run
 }
 
-func newEmuDecoder(t *testing.T, cfg *ModelConfig, w *ModelWeights, target string, stale bool) *emuDecoder {
+// newEmuDecoder returns an emulated decoder for cfg and w with the plans
+// opt selects. With opt.IKET its kernels trace into emulated IKET buffers.
+func newEmuDecoder(t *testing.T, cfg *ModelConfig, w *ModelWeights, opt egraphOptions, stale bool) *emuDecoder {
 	t.Helper()
-	plans, err := buildEgraphPlans(cfg, false, egraphOptions{Profile: targetProfile(t, target), Attn: true, AttnSplits: 2})
+	plans, err := buildEgraphPlans(cfg, false, opt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,6 +177,9 @@ func newEmuDecoder(t *testing.T, cfg *ModelConfig, w *ModelWeights, target strin
 		tempPtr: make(map[string]driver.DevicePtr),
 		posKind: make(map[driver.Function]string),
 		posArgs: make(map[driver.Function][]egraphPosArg),
+	}
+	if opt.IKET {
+		e.eg.ik = newEgraphIKET(opt.Profile, opt.IKETDelay)
 	}
 	_, names, err := e.eg.source()
 	if err != nil {
@@ -272,6 +280,26 @@ func newEmuDecoder(t *testing.T, cfg *ModelConfig, w *ModelWeights, target strin
 	if e.encodes != len(e.eg.tmaps) {
 		t.Fatalf("%d tensor map encodes for %d distinct maps", e.encodes, len(e.eg.tmaps))
 	}
+	if ik := e.eg.ik; ik != nil {
+		if err := ik.bindLaunches(e.eg); err != nil {
+			t.Fatal(err)
+		}
+		for i, c := range ik.configs(e.eg) {
+			init, err := iket.NewBuffer(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			name := fmt.Sprintf("iket%d", i)
+			p := e.alloc(name, init)
+			e.iket = append(e.iket, name)
+			for l, b := range ik.megaBuf {
+				if b == i {
+					args := ik.launches[l].args
+					args[len(args)-1] = p
+				}
+			}
+		}
+	}
 	return e
 }
 
@@ -351,6 +379,11 @@ func (e *emuDecoder) run(t *testing.T, first int32, steps int) ([][]float32, []i
 		t.Fatal(err)
 	}
 	var b strings.Builder
+	if ik := e.eg.ik; ik != nil {
+		for i := range ik.kernels {
+			fmt.Fprintf(&b, "eg_iket_prof[%d] = %s;\n", i, e.iket[i])
+		}
+	}
 	for i, m := range e.mapOrder {
 		fmt.Fprintf(&b, "const eg_tmap tm%d = %s;\n", i, e.maps[m])
 	}
@@ -389,6 +422,7 @@ tok = best;
 	if err != nil {
 		t.Fatalf("emulated decode: %v", err)
 	}
+	e.res = res
 	logits := make([][]float32, steps)
 	tokens := make([]int32, steps)
 	for s := range steps {

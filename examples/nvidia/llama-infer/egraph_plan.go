@@ -75,6 +75,11 @@ type egraphOptions struct {
 	// the kernel before it. The caller sets it only for sm_90 and newer.
 	PDL bool
 
+	// IKET times every generated decode launch per CTA ([egraphIKET]),
+	// with IKETDelay planted for a positive control. It needs Attn.
+	IKET      bool
+	IKETDelay egraphIKETDelay
+
 	// PrefillRows, with Attn, prefills in chunks of this many rows: 0
 	// prefills token by token, < 0 picks the cache length.
 	PrefillRows int
