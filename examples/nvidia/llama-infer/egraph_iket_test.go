@@ -439,11 +439,11 @@ func TestEgraphIKETSpanBudget(t *testing.T) {
 			if len(spans) != tt.want || len(spans) > egraphIKETStepSpanBudget {
 				t.Errorf("%d spans per step, want %d (budget %d)", len(spans), tt.want, egraphIKETStepSpanBudget)
 			}
-			if err := ik.keep(0, spans); err != nil {
+			if err := ik.keep(0, spans[:1], spans[1:], egraphStepTimes{}); err != nil {
 				t.Fatal(err)
 			}
 			var out bytes.Buffer
-			if _, err := ik.write(&out, &cfg); err != nil {
+			if _, _, err := ik.write(&out, &cfg); err != nil {
 				t.Fatal(err)
 			}
 			kernels, predicted := 0, 0
@@ -625,9 +625,9 @@ func TestEgraphIKETEmulated(t *testing.T) {
 
 // TestEgraphIKETLongRun traces 600 decode steps of llama32_1B's megakernel
 // decoder, 166 spans each, three times the 32,000 spans PrepareExport
-// takes: the trace must sample down to the limit, stamping each kept
-// step's spans with the steps it stands for, and refuse a step over the
-// per-step budget.
+// takes: the trace must keep every step span but sample the layer, kernel
+// and stage spans down to the limit, stamping each kept one with the steps
+// it stands for, and refuse a step over the per-step budget.
 func TestEgraphIKETLongRun(t *testing.T) {
 	const steps = 600
 	cfg := llama32_1B
@@ -642,7 +642,7 @@ func TestEgraphIKETLongRun(t *testing.T) {
 	for step := range steps {
 		spans := ik.spans(eg, step, step, ts)
 		all = append(all, spans...)
-		if err := ik.keep(step, spans); err != nil {
+		if err := ik.keep(step, spans[:1], spans[1:], egraphStepTimes{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -650,32 +650,71 @@ func TestEgraphIKETLongRun(t *testing.T) {
 	if _, _, err := cudaotlp.PrepareExport(append([]cudaotlp.Span{ik.sessionSpan(&cfg)}, all...), cudaotlp.ExportOptions{FullDetail: true}); err == nil {
 		t.Fatalf("%d unsampled spans passed PrepareExport", len(all)+1)
 	}
-	out, err := ik.export(&cfg)
+	out, _, err := ik.export(&cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	perStep := len(all) / steps
+	body := len(all)/steps - 1
 	kept := (steps + ik.rate - 1) / ik.rate
-	if ik.rate < 2 || len(ik.steps) != kept || len(out) != 1+kept*perStep || len(out) > egraphIKETMaxSpans {
-		t.Errorf("rate %d: kept %d steps (want %d), %d spans (want %d, at most %d)", ik.rate, len(ik.steps), kept, len(out), 1+kept*perStep, egraphIKETMaxSpans)
+	if want := 1 + steps + kept*body; ik.rate < 2 || len(ik.steps) != steps || ik.truncated || len(out) != want || len(out) > egraphIKETMaxSpans {
+		t.Errorf("rate %d: %d steps (want %d), truncated %v, %d spans (want %d, at most %d)", ik.rate, len(ik.steps), steps, ik.truncated, len(out), want, egraphIKETMaxSpans)
 	}
 	session := out[0]
-	if session.Attrs["decode_steps"] != steps || session.Attrs["session.steps"] != kept || session.Attrs["SampleRate"] != 1 {
-		t.Errorf("session decode_steps %v session.steps %v SampleRate %v, want %d, %d, 1", session.Attrs["decode_steps"], session.Attrs["session.steps"], session.Attrs["SampleRate"], steps, kept)
+	if session.Attrs["decode_steps"] != steps || session.Attrs["session.steps"] != "decode(M=1)x600" || session.Attrs["SampleRate"] != 1 {
+		t.Errorf("session decode_steps %v session.steps %v SampleRate %v, want %d, decode(M=1)x600, 1", session.Attrs["decode_steps"], session.Attrs["session.steps"], session.Attrs["SampleRate"], steps)
 	}
+	stepOf := make(map[string]int) // step span ID -> index
 	for _, s := range out[1:] {
-		if s.Attrs["SampleRate"] != ik.rate {
-			t.Fatalf("%s: SampleRate %v, want %d", s.Name, s.Attrs["SampleRate"], ik.rate)
-		}
-		if s.Attrs["span_kind"] == cudaotlp.SpanKindStep && s.Attrs["step.index"].(int)%ik.rate != 0 {
-			t.Errorf("kept step %v, not a multiple of the rate %d", s.Attrs["step.index"], ik.rate)
+		if s.Attrs["span_kind"] == cudaotlp.SpanKindStep {
+			stepOf[s.SpanID] = s.Attrs["step.index"].(int)
 		}
 	}
-	t.Logf("LONGRUN %d steps of %d spans: rate %d, kept %d steps, %d spans", steps, perStep, ik.rate, kept, len(out))
+	layers := 0
+	for _, s := range out[1:] {
+		want := ik.rate
+		if s.Attrs["span_kind"] == cudaotlp.SpanKindStep {
+			want = 1
+		}
+		if s.Attrs["SampleRate"] != want {
+			t.Fatalf("%s: SampleRate %v, want %d", s.Name, s.Attrs["SampleRate"], want)
+		}
+		if s.Attrs["span_kind"] == cudaotlp.SpanKindLayer {
+			layers++
+			if i := stepOf[s.ParentID]; i%ik.rate != 0 {
+				t.Errorf("layer span of step %d, not a multiple of the rate %d", i, ik.rate)
+			}
+		}
+	}
+	if layers != kept*(cfg.NumHiddenLayers+1) {
+		t.Errorf("%d layer spans, want %d", layers, kept*(cfg.NumHiddenLayers+1))
+	}
+	t.Logf("LONGRUN %d steps of %d spans: rate %d, kept %d steps' bodies, %d spans", steps, body+1, ik.rate, kept, len(out))
 
-	over := make([]cudaotlp.Span, egraphIKETStepSpanBudget+1)
-	if err := ik.keep(steps, over); err == nil {
-		t.Errorf("a step of %d spans passed the budget of %d", len(over), egraphIKETStepSpanBudget)
+	over := make([]cudaotlp.Span, egraphIKETStepSpanBudget)
+	if err := ik.keep(steps, over[:1], over[1:], egraphStepTimes{begin: 1}); err == nil {
+		t.Errorf("a step of %d spans and its host spans passed the budget of %d", len(over), egraphIKETStepSpanBudget)
+	}
+}
+
+// TestEgraphIKETTruncate traces steps of 100 step-level spans each, which
+// no sampling can shrink: past the span limit the trace keeps no more
+// steps, still counts them, and says so.
+func TestEgraphIKETTruncate(t *testing.T) {
+	ik := newEgraphIKET(mustProfile(t, "GB10"), egraphIKETDelay{})
+	ik.traceID = egraphSpanID("test", "trace", 0)
+	const steps = 400
+	for step := range steps {
+		head := make([]cudaotlp.Span, 100)
+		head[0] = cudaotlp.Span{Start: uint64(step) * 10, End: uint64(step)*10 + 5}
+		if err := ik.keep(step, head, nil, egraphStepTimes{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := (egraphIKETMaxSpans - 2) / 100; !ik.truncated || len(ik.steps) != want || ik.decoded != steps || 2+ik.nspans > egraphIKETMaxSpans {
+		t.Errorf("truncated %v, kept %d steps (want %d), decoded %d, %d spans", ik.truncated, len(ik.steps), want, ik.decoded, ik.nspans)
+	}
+	if s := ik.sessionSpan(&llama32_1B); s.Attrs["session.max_spans_truncated"] != true {
+		t.Errorf("session.max_spans_truncated %v", s.Attrs["session.max_spans_truncated"])
 	}
 }
 

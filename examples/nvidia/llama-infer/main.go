@@ -728,6 +728,21 @@ func runGPUInference(
 		}
 	}
 
+	if gm.eg != nil && gm.eg.ik != nil {
+		// The prefill's host bracket becomes the trace's prefill span.
+		ik, inner := gm.eg.ik, prefill
+		prefill = func(tokID int32, pos int) (int32, error) {
+			if pos == 0 {
+				ik.prefillBegin()
+			}
+			tok, err := inner(tokID, pos)
+			if pos == len(promptTokens)-1 {
+				ik.prefillEnd(len(promptTokens))
+			}
+			return tok, err
+		}
+	}
+
 	show := func(tok int32) error {
 		return printToken(tokenizer, tok)
 	}

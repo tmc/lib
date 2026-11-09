@@ -1243,8 +1243,22 @@ func (eg *egraphDecoder) emitStep(
 		return nil
 	}
 
+	// With -egraph-iket, stamp kernels bracket the hand-written embedding
+	// lookup and argmax ([egraphIKET.glueSpans]).
+	stamp := func(slot int32) error {
+		if eg.ik == nil {
+			return nil
+		}
+		return emit(cudalaunch.Kernel(eg.ik.stampFn).Grid(1, 1, 1).Block(1, 1, 1), eg.ik.stamps.Ptr(), slot)
+	}
+	if err := stamp(stampEmbedStart); err != nil {
+		return err
+	}
 	if err := emit(cudalaunch.Kernel(gm.embedBF16Fn).Grid(1, 1, 1).Block(256, 1, 1),
 		gpuW.EmbedTokens, tokenSrc, sp.X, int32(cfg.HiddenSize)); err != nil {
+		return err
+	}
+	if err := stamp(stampEmbedEnd); err != nil {
 		return err
 	}
 	if err := launch(eg.norm); err != nil {
@@ -1301,6 +1315,12 @@ func (eg *egraphDecoder) emitStep(
 	if err := launch(eg.head); err != nil {
 		return err
 	}
-	return emit(cudalaunch.Kernel(sampleFn).Grid(cudasample.ArgmaxBlocks(cfg.VocabSize), 1, 1).Block(cudasample.ArgmaxBlockDim, 1, 1),
-		sp.Logits, sp.TokenOut, int32(cfg.VocabSize))
+	if err := stamp(stampArgmaxStart); err != nil {
+		return err
+	}
+	if err := emit(cudalaunch.Kernel(sampleFn).Grid(cudasample.ArgmaxBlocks(cfg.VocabSize), 1, 1).Block(cudasample.ArgmaxBlockDim, 1, 1),
+		sp.Logits, sp.TokenOut, int32(cfg.VocabSize)); err != nil {
+		return err
+	}
+	return stamp(stampArgmaxEnd)
 }

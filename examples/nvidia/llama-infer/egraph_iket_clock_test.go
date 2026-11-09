@@ -26,7 +26,8 @@ func TestEgraphIKETWallClock(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := ik.keep(0, ik.spans(eg, 0, 9, ts)); err != nil {
+		spans := ik.spans(eg, 0, 9, ts)
+		if err := ik.keep(0, spans[:1], spans[1:], egraphStepTimes{}); err != nil {
 			t.Fatal(err)
 		}
 		return ik
@@ -43,8 +44,8 @@ func TestEgraphIKETWallClock(t *testing.T) {
 		t.Fatal(err)
 	}
 	ik.clock = egraphClock{cal: cal, samples: samples, tickNs: 1024, wallNs: bootUnix}
-	device := ik.steps[0].spans[0].Start
-	out, err := ik.export(&cfg)
+	device := ik.steps[0].head[0].Start
+	out, _, err := ik.export(&cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +65,7 @@ func TestEgraphIKETWallClock(t *testing.T) {
 	}
 
 	// The control: uncalibrated, spans keep the device's time, in 1970.
-	raw, err := newIK().export(&cfg)
+	raw, _, err := newIK().export(&cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
