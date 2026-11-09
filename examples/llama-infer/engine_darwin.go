@@ -335,13 +335,6 @@ type BatchedLayerResult struct {
 	Dispatches      int
 }
 
-// SamplerConfig is the request-local sampling contract for a model tail.
-// Only deterministic argmax is currently supported.
-type SamplerConfig struct {
-	Method      string
-	Temperature float32
-}
-
 // BatchedModelTail owns capacity-sized scratch buffers reused across steps.
 // In particular, logits are allocated once rather than B*vocab on every call.
 type BatchedModelTail struct {
@@ -411,7 +404,7 @@ func (t *BatchedModelTail) Run(eng *ModelEngine, cfg Config, hidden []float32, s
 		return BatchedModelTailResult{}, errors.New("batched model tail: sampler count does not match batch")
 	}
 	for _, sampler := range samplers {
-		if (sampler.Method != "" && sampler.Method != "argmax") || sampler.Temperature != 0 {
+		if !sampler.Greedy() {
 			return BatchedModelTailResult{}, errors.New("batched model tail: stochastic sampling unsupported")
 		}
 	}
@@ -502,7 +495,7 @@ func validateBatchedTail(eng *ModelEngine, cfg Config, t *BatchedModelTail, inpu
 		return errors.New("batched model tail: sampler count does not match batch")
 	}
 	for _, sampler := range samplers {
-		if (sampler.Method != "" && sampler.Method != "argmax") || sampler.Temperature != 0 {
+		if !sampler.Greedy() {
 			return errors.New("batched model tail: stochastic sampling unsupported")
 		}
 	}

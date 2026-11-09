@@ -1346,12 +1346,32 @@ func (e *AfmoeModelBatchEngine) BatchVerifySpecStep(ctx context.Context, items [
 }
 
 // AfmoeSamplingParams represents SGLang / OpenAI sampling parameters.
+// AfmoeHTTPServer decodes greedily only: it refuses a request whose
+// Temperature is above 0, or whose TopP, TopK or MinP filters without an
+// explicit Temperature (SGLang would sample those at its default of 1).
 type AfmoeSamplingParams struct {
-	MaxNewTokens int     `json:"max_new_tokens,omitempty"`
-	Temperature  float64 `json:"temperature,omitempty"`
-	StopTokenIDs []int   `json:"stop_token_ids,omitempty"`
-	IgnoreEOS    bool    `json:"ignore_eos,omitempty"`
-	DraftSteps   int     `json:"draft_steps,omitempty"`
+	MaxNewTokens int      `json:"max_new_tokens,omitempty"`
+	Temperature  *float64 `json:"temperature,omitempty"`
+	TopP         *float64 `json:"top_p,omitempty"`
+	TopK         *int     `json:"top_k,omitempty"`
+	MinP         *float64 `json:"min_p,omitempty"`
+	StopTokenIDs []int    `json:"stop_token_ids,omitempty"`
+	IgnoreEOS    bool     `json:"ignore_eos,omitempty"`
+	DraftSteps   int      `json:"draft_steps,omitempty"`
+}
+
+// greedyErr reports an error unless p selects the argmax token.
+func (p AfmoeSamplingParams) greedyErr() error {
+	if p.Temperature != nil {
+		if t := *p.Temperature; t != 0 {
+			return fmt.Errorf("temperature %v: afmoe serving decodes greedily only; send temperature 0 or omit it", t)
+		}
+		return nil
+	}
+	if p.TopP != nil && *p.TopP < 1 || p.TopK != nil && *p.TopK > 0 || p.MinP != nil && *p.MinP > 0 {
+		return errors.New("top_p, top_k and min_p need temperature > 0, and afmoe serving decodes greedily only; send temperature 0 or omit them")
+	}
+	return nil
 }
 
 // AfmoeGenerateRequest is the SGLang-compatible `/generate` request payload.
@@ -1393,7 +1413,10 @@ type AfmoeOpenAICompletionRequest struct {
 	Prompt      any                      `json:"prompt,omitempty"`
 	Messages    []AfmoeOpenAIChatMessage `json:"messages,omitempty"`
 	MaxTokens   int                      `json:"max_tokens,omitempty"`
-	Temperature float64                  `json:"temperature,omitempty"`
+	Temperature *float64                 `json:"temperature,omitempty"`
+	TopP        *float64                 `json:"top_p,omitempty"`
+	TopK        *int                     `json:"top_k,omitempty"`
+	MinP        *float64                 `json:"min_p,omitempty"`
 	Stream      bool                     `json:"stream,omitempty"`
 }
 
@@ -1974,6 +1997,10 @@ func (s *AfmoeHTTPServer) handleGenerate(w http.ResponseWriter, r *http.Request)
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if err := req.SamplingParams.greedyErr(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	if req.SamplingParams.MaxNewTokens <= 0 {
 		req.SamplingParams.MaxNewTokens = s.defaultMaxTokens
 	}
@@ -2090,6 +2117,13 @@ func (s *AfmoeHTTPServer) handleOpenAICompletions(w http.ResponseWriter, r *http
 	params := AfmoeSamplingParams{
 		MaxNewTokens: maxTok,
 		Temperature:  req.Temperature,
+		TopP:         req.TopP,
+		TopK:         req.TopK,
+		MinP:         req.MinP,
+	}
+	if err := params.greedyErr(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
 	}
 
 	if req.Stream {
@@ -2186,6 +2220,13 @@ func (s *AfmoeHTTPServer) handleOpenAIChatCompletions(w http.ResponseWriter, r *
 	params := AfmoeSamplingParams{
 		MaxNewTokens: maxTok,
 		Temperature:  req.Temperature,
+		TopP:         req.TopP,
+		TopK:         req.TopK,
+		MinP:         req.MinP,
+	}
+	if err := params.greedyErr(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
 	}
 
 	if req.Stream {
@@ -2395,7 +2436,6 @@ func RunAfmoeConcurrencyBenchmark(ctx context.Context, serverURL string, concurr
 				InputIDs: prompt,
 				SamplingParams: AfmoeSamplingParams{
 					MaxNewTokens: maxNewTokens,
-					Temperature:  0,
 				},
 			}
 			raw, err := json.Marshal(reqBody)

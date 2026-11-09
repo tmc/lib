@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"runtime"
@@ -23,13 +24,20 @@ type ChatMessage struct {
 
 // ChatCompletionRequest is the incoming payload for /v1/chat/completions.
 type ChatCompletionRequest struct {
-	Model       string        `json:"model"`
-	Messages    []ChatMessage `json:"messages"`
-	Prompt      string        `json:"prompt,omitempty"`
-	User        string        `json:"user,omitempty"`
-	MaxTokens   int           `json:"max_tokens,omitempty"`
-	Temperature float32       `json:"temperature,omitempty"`
-	Stream      bool          `json:"stream,omitempty"`
+	Model     string        `json:"model"`
+	Messages  []ChatMessage `json:"messages"`
+	Prompt    string        `json:"prompt,omitempty"`
+	User      string        `json:"user,omitempty"`
+	MaxTokens int           `json:"max_tokens,omitempty"`
+	// Temperature, TopP, TopK, MinP and Seed are the sampling parameters.
+	// An absent or zero temperature selects the greedy argmax token; see
+	// SamplerConfig for the rest.
+	Temperature *float32 `json:"temperature,omitempty"`
+	TopP        *float32 `json:"top_p,omitempty"`
+	TopK        *int     `json:"top_k,omitempty"`
+	MinP        *float32 `json:"min_p,omitempty"`
+	Seed        *int64   `json:"seed,omitempty"`
+	Stream      bool     `json:"stream,omitempty"`
 	// StreamOptions.IncludeUsage adds a final chunk carrying usage.
 	StreamOptions *StreamOptions `json:"stream_options,omitempty"`
 	// Stop ends generation at the first occurrence of any of its strings,
@@ -358,6 +366,14 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	sampler, err := req.sampler()
+	if err == nil {
+		err = s.checkSampler(sampler, target)
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	if req.Stream && !target.Local {
 		http.Error(w, "streaming is unavailable for a remote execution node", http.StatusBadRequest)
 		return
@@ -431,7 +447,7 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 		}
 		stop := newStopFilter(req.Stop)
 		tokenCount := 0
-		err := s.generateLocal(reqCtx, reqID, prompt, promptTokenIDs, maxTokens, minTokens, trace, func(tok continuousbatch.Token) bool {
+		err := s.generateLocal(reqCtx, reqID, prompt, promptTokenIDs, maxTokens, minTokens, sampler, trace, func(tok continuousbatch.Token) bool {
 			if tok.StepID != 0 {
 				generationByStep[tok.StepID] = tok.SettingsGeneration
 			}
@@ -474,7 +490,7 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 	stopped := false
 	if target.Local {
 		stop := newStopFilter(req.Stop)
-		err := s.generateLocal(reqCtx, reqID, prompt, promptTokenIDs, maxTokens, minTokens, trace, func(tok continuousbatch.Token) bool {
+		err := s.generateLocal(reqCtx, reqID, prompt, promptTokenIDs, maxTokens, minTokens, sampler, trace, func(tok continuousbatch.Token) bool {
 			tokenCount++
 			trace.token(tok.ID, time.Now(), false)
 			tokenIDs = append(tokenIDs, tok.ID)
@@ -551,8 +567,11 @@ func (s *TelemetryServer) promptTokens(prompt string) (int, []int32) {
 // generateLocal generates a completion on this server, calling yield with
 // each token until it returns false or generation ends.
 // A non-nil trace traces the steps that serve the request.
-func (s *TelemetryServer) generateLocal(ctx context.Context, id, prompt string, promptTokenIDs []int32, maxTokens, minTokens int, trace *requestTrace, yield func(continuousbatch.Token) bool) error {
+func (s *TelemetryServer) generateLocal(ctx context.Context, id, prompt string, promptTokenIDs []int32, maxTokens, minTokens int, sampler any, trace *requestTrace, yield func(continuousbatch.Token) bool) error {
 	if s.continuous == nil {
+		if sampler != nil {
+			return errors.New("the engine path decodes greedily only")
+		}
 		if s.engine == nil {
 			return nil
 		}
@@ -560,7 +579,7 @@ func (s *TelemetryServer) generateLocal(ctx context.Context, id, prompt string, 
 			return yield(continuousbatch.Token{ID: id, Text: text})
 		})
 	}
-	req := continuousbatch.Request{ID: id, Prompt: prompt, PromptTokenIDs: promptTokenIDs, MaxTokens: maxTokens, MinTokens: minTokens}
+	req := continuousbatch.Request{ID: id, Prompt: prompt, PromptTokenIDs: promptTokenIDs, MaxTokens: maxTokens, MinTokens: minTokens, Sampler: sampler}
 	if trace != nil {
 		req.Trace = trace
 	}

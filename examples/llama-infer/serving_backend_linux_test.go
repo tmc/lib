@@ -702,6 +702,7 @@ func TestValidateCUDASampler(t *testing.T) {
 		{name: "default"},
 		{name: "argmax", sampler: SamplerConfig{Method: "argmax"}},
 		{name: "temperature", sampler: SamplerConfig{Method: "argmax", Temperature: 1}, wantErr: true},
+		{name: "sample", sampler: SamplerConfig{Method: "sample", Temperature: 0.7, TopP: 0.9}, wantErr: true},
 		{name: "unsupported method", sampler: SamplerConfig{Method: "top-p"}, wantErr: true},
 		{name: "unsupported type", sampler: struct{}{}, wantErr: true},
 	}

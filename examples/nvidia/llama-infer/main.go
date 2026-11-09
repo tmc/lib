@@ -212,6 +212,11 @@ func run() (rerr error) {
 		return fmt.Errorf("-engine-step-times requires CUDA: %w", devErr)
 	}
 	if devErr == nil {
+		if err := gpuSamplingErr(*tempFlag, *jsonSchemaFlag); err != nil {
+			return err
+		}
+	}
+	if devErr == nil {
 		defer func() {
 			// Work on an undrained stream may still use the context.
 			if errors.Is(rerr, errReleasesHeld) {
@@ -1050,6 +1055,19 @@ func findForwardCUPath() string {
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// gpuSamplingErr reports an error if temp or jsonSchema asks for anything
+// but the argmax token, which is all the GPU decoders produce: their step
+// ends in ArgmaxLogits. The CPU reference executor honors both.
+func gpuSamplingErr(temp float64, jsonSchema string) error {
+	if temp > 0 {
+		return fmt.Errorf("-temp %v: the GPU decoders take the argmax token only; use -temp 0, or run without a CUDA device for the CPU reference sampler", temp)
+	}
+	if jsonSchema != "" {
+		return errors.New("-json-schema: the GPU decoders take the argmax token only; run without a CUDA device for the CPU reference sampler")
+	}
+	return nil
 }
 
 func sampleArgmax(logits []float32) int32 {

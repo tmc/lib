@@ -40,11 +40,6 @@ func (*BatchedAttentionCache) ImportSequence(int, int, *SequenceKVCache) error {
 	return errors.New("import sequence requires darwin")
 }
 
-type SamplerConfig struct {
-	Method      string
-	Temperature float32
-}
-
 type BatchedModelTail struct{}
 
 type BatchedModelTailResult struct {

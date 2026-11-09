@@ -520,7 +520,7 @@ func validateCUDASampler(sampler any) error {
 	if cfg.Method != "" && cfg.Method != "argmax" {
 		return fmt.Errorf("cuda serving backend: sampler %q is unsupported", cfg.Method)
 	}
-	if cfg.Temperature != 0 {
+	if !cfg.Greedy() {
 		return errors.New("cuda serving backend: temperature is unsupported")
 	}
 	return nil

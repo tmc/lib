@@ -77,7 +77,6 @@ func TestAfmoeServeConcurrency4(t *testing.T) {
 				InputIDs: prompt,
 				SamplingParams: AfmoeSamplingParams{
 					MaxNewTokens: maxNewTokens,
-					Temperature:  0,
 				},
 			})
 			if err != nil {
@@ -268,7 +267,6 @@ func TestAfmoePrefixCache(t *testing.T) {
 			InputIDs: prompt,
 			SamplingParams: AfmoeSamplingParams{
 				MaxNewTokens: 6,
-				Temperature:  0,
 			},
 		})
 		resp, err := http.Post(ts.URL+"/generate", "application/json", bytes.NewReader(raw))
