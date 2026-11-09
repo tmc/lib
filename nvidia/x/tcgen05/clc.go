@@ -5,6 +5,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 // A Lambda is a scalar FP32 function of operands $0, $1, ..., written as an
@@ -168,9 +170,9 @@ func (n *lambdaNode) eval(args []float32) float32 {
 	case "sin":
 		return f(math.Sin)
 	case "bf16":
-		return BF16.Round(a)
+		return cudadtype.BF16.Round(a)
 	case "e4m3":
-		return E4M3.Round(a)
+		return cudadtype.E4M3.Round(a)
 	}
 	panic("unreachable: lambda operator " + n.op)
 }
@@ -353,7 +355,7 @@ type CLCPersistentTileGEMM struct {
 	BM, BN, BK int
 	ActiveCTAs int
 	Weight     WeightFormat // WeightBF16, WeightE4M3, WeightNVFP4
-	Out        DType
+	Out        cudadtype.DType
 	Epilogue   Lambda
 }
 
@@ -380,7 +382,7 @@ func (g CLCPersistentTileGEMM) norm() (CLCPersistentTileGEMM, error) {
 		g.Weight = WeightBF16
 	}
 	if g.Out == 0 {
-		g.Out = F32
+		g.Out = cudadtype.F32
 	}
 	if g.Epilogue.root == nil {
 		g.Epilogue = Identity
@@ -402,7 +404,7 @@ func (g CLCPersistentTileGEMM) norm() (CLCPersistentTileGEMM, error) {
 	if g.Weight != WeightBF16 && g.Weight != WeightE4M3 && g.Weight != WeightNVFP4 {
 		return g, fmt.Errorf("clc tile gemm %s: unsupported weight format %v", g.Name, g.Weight)
 	}
-	if g.Out != F32 && g.Out != BF16 && g.Out != E4M3 {
+	if g.Out != cudadtype.F32 && g.Out != cudadtype.BF16 && g.Out != cudadtype.E4M3 {
 		return g, fmt.Errorf("clc tile gemm %s: unsupported output dtype %v", g.Name, g.Out)
 	}
 	if g.Epilogue.Arity() > 1 {
@@ -445,7 +447,7 @@ func (g CLCPersistentTileGEMM) params() []string {
 	default:
 		p = append(p, "const uint16_t* __restrict__ w")
 	}
-	p = append(p, g.Out.cType()+"* __restrict__ out")
+	p = append(p, g.Out.CType()+"* __restrict__ out")
 	return p
 }
 
@@ -554,9 +556,9 @@ func (g CLCPersistentTileGEMM) CUDA() (string, error) {
 `)
 	fmt.Fprintf(&b, "                const float y = %s;\n", epilogueExpr)
 	switch g.Out {
-	case BF16:
+	case cudadtype.BF16:
 		b.WriteString("                out[(size_t)gm * N + gn] = eg_f32_to_bf16(y);\n")
-	case E4M3:
+	case cudadtype.E4M3:
 		b.WriteString("                out[(size_t)gm * N + gn] = (uint8_t)(eg_f32x2_to_e4m3x2(y, 0.0f) & 0xffu);\n")
 	default:
 		b.WriteString("                out[(size_t)gm * N + gn] = y;\n")

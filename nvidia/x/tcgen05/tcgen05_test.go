@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 )
 
@@ -91,21 +92,21 @@ func randNVFP4(r *rand.Rand, n, k int) GEMMWeights {
 	return w
 }
 
-func decode(d DType, b []byte) []float64 {
+func decode(d cudadtype.DType, b []byte) []float64 {
 	switch d {
-	case F32:
+	case cudadtype.F32:
 		out := make([]float64, len(b)/4)
 		for i := range out {
 			out[i] = float64(math.Float32frombits(binary.LittleEndian.Uint32(b[4*i:])))
 		}
 		return out
-	case BF16:
+	case cudadtype.BF16:
 		out := make([]float64, len(b)/2)
 		for i := range out {
 			out[i] = float64(FromBF16Bits(binary.LittleEndian.Uint16(b[2*i:])))
 		}
 		return out
-	case E4M3:
+	case cudadtype.E4M3:
 		out := make([]float64, len(b))
 		for i, v := range b {
 			out[i] = float64(FromE4M3Bits(v))
@@ -141,7 +142,7 @@ func relL2(got, want []float32) float64 {
 	return math.Sqrt(num / den)
 }
 
-func firstDiff(d DType, got, want []byte) string {
+func firstDiff(d cudadtype.DType, got, want []byte) string {
 	g, w := decode(d, got), decode(d, want)
 	for i := range min(len(g), len(w)) {
 		if g[i] != w[i] && !(math.IsNaN(g[i]) && math.IsNaN(w[i])) {
@@ -161,7 +162,7 @@ func TestTCGen05GEMMSourcePTXInstructions(t *testing.T) {
 			BN:       128,
 			BK:       64,
 			Weight:   wf,
-			Out:      F32,
+			Out:      cudadtype.F32,
 			Epilogue: TileLinear,
 		}
 		src, err := g.Source()
@@ -204,7 +205,7 @@ func TestTCGen05GEMMEmulated(t *testing.T) {
 				BN:       128,
 				BK:       64,
 				Weight:   WeightBF16,
-				Out:      F32,
+				Out:      cudadtype.F32,
 				Epilogue: TileLinear,
 			},
 			m: 100,
@@ -219,7 +220,7 @@ func TestTCGen05GEMMEmulated(t *testing.T) {
 				BN:       256,
 				BK:       64,
 				Weight:   WeightBF16,
-				Out:      BF16,
+				Out:      cudadtype.BF16,
 				Epilogue: TileSiLU,
 			},
 			m: 70,
@@ -234,7 +235,7 @@ func TestTCGen05GEMMEmulated(t *testing.T) {
 				BN:       128,
 				BK:       64,
 				Weight:   WeightBF16,
-				Out:      F32,
+				Out:      cudadtype.F32,
 				Epilogue: TileGLU,
 			},
 			m: 64,
@@ -249,7 +250,7 @@ func TestTCGen05GEMMEmulated(t *testing.T) {
 				BN:       128,
 				BK:       64,
 				Weight:   WeightE4M3,
-				Out:      F32,
+				Out:      cudadtype.F32,
 				Epilogue: TileLinear,
 			},
 			m: 96,
@@ -264,7 +265,7 @@ func TestTCGen05GEMMEmulated(t *testing.T) {
 				BN:       128,
 				BK:       64,
 				Weight:   WeightNVFP4,
-				Out:      F32,
+				Out:      cudadtype.F32,
 				Epilogue: TileLinear,
 			},
 			m: 90,
@@ -309,7 +310,7 @@ func TestTCGen05GEMMEmulated(t *testing.T) {
 				args = append(args,
 					cudahostemu.BufferArg("x", "uint16_t", u16Bytes(x)),
 					cudahostemu.BufferArg("w", "uint16_t", u16Bytes(w.BF16)),
-					cudahostemu.BufferArg("out", g.Out.cType(), outBytes),
+					cudahostemu.BufferArg("out", g.Out.CType(), outBytes),
 				)
 			case WeightE4M3:
 				xE4 := make([]uint8, tt.m*g.K)
@@ -330,7 +331,7 @@ func TestTCGen05GEMMEmulated(t *testing.T) {
 				args = append(args,
 					cudahostemu.BufferArg("x", "uint8_t", xE4),
 					cudahostemu.BufferArg("w", "uint8_t", w.E4M3),
-					cudahostemu.BufferArg("out", g.Out.cType(), outBytes),
+					cudahostemu.BufferArg("out", g.Out.CType(), outBytes),
 				)
 			case WeightNVFP4:
 				aFP4 := make([]uint8, tt.m*(g.K/2))
@@ -358,7 +359,7 @@ func TestTCGen05GEMMEmulated(t *testing.T) {
 					cudahostemu.BufferArg("a_scale", "uint8_t", aScale),
 					cudahostemu.BufferArg("b_fp4", "uint8_t", bFP4),
 					cudahostemu.BufferArg("b_scale", "uint8_t", bScale),
-					cudahostemu.BufferArg("out", g.Out.cType(), outBytes),
+					cudahostemu.BufferArg("out", g.Out.CType(), outBytes),
 				)
 			}
 
@@ -380,7 +381,7 @@ func TestTCGen05GEMMEmulated(t *testing.T) {
 				ms += float64(v) * float64(v)
 			}
 			rel, abs := 1e-5, max(1e-5, 1e-6*math.Sqrt(float64(g.K)*ms/float64(len(want))))
-			if g.Out == BF16 {
+			if g.Out == cudadtype.BF16 {
 				rel = 1.0 / 128
 				abs = max(abs, 1e-2)
 			}

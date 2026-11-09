@@ -5,6 +5,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 // Prelude is the self-contained device prelude every emitted tcgen05 or CLC
@@ -184,82 +186,6 @@ EG_DEV float eg_sigmoid(float x) { return 1.0f / (1.0f + expf(-x)); }
 EG_DEV float eg_silu(float x) { return x / (1.0f + expf(-x)); }
 #endif // EG_PRELUDE
 `
-
-// A DType is the element type of a tensor in memory.
-type DType uint8
-
-const (
-	F32  DType = iota + 1
-	BF16       // bfloat16, round to nearest even
-	E4M3       // float8_e4m3fn, saturating to ±448
-	E2M1       // float4_e2m1fn, two codes per byte, element 2i in the low nibble
-	U8
-	I32
-	I64
-)
-
-var dtypeNames = [...]string{F32: "f32", BF16: "bf16", E4M3: "e4m3", E2M1: "e2m1", U8: "u8", I32: "i32", I64: "i64"}
-
-func (d DType) String() string {
-	if int(d) < len(dtypeNames) && dtypeNames[d] != "" {
-		return dtypeNames[d]
-	}
-	return fmt.Sprintf("DType(%d)", uint8(d))
-}
-
-// ParseDType returns the DType named s, as printed by [DType.String].
-func ParseDType(s string) (DType, error) {
-	for d, name := range dtypeNames {
-		if name != "" && name == s {
-			return DType(d), nil
-		}
-	}
-	return 0, fmt.Errorf("unknown dtype %q", s)
-}
-
-// Bits reports the storage size of one element in bits.
-func (d DType) Bits() int {
-	switch d {
-	case F32, I32:
-		return 32
-	case BF16:
-		return 16
-	case E4M3, U8:
-		return 8
-	case E2M1:
-		return 4
-	case I64:
-		return 64
-	}
-	return 0
-}
-
-func (d DType) cType() string {
-	switch d {
-	case F32:
-		return "float"
-	case BF16:
-		return "uint16_t"
-	case E4M3, E2M1, U8:
-		return "uint8_t"
-	case I32:
-		return "int32_t"
-	case I64:
-		return "int64_t"
-	}
-	return ""
-}
-
-// Round returns f rounded to d, as the matching CUDA conversion does.
-func (d DType) Round(f float32) float32 {
-	switch d {
-	case BF16:
-		return FromBF16Bits(BF16Bits(f))
-	case E4M3:
-		return FromE4M3Bits(E4M3Bits(f))
-	}
-	return f
-}
 
 // BF16Bits returns the bfloat16 encoding of f, rounded to nearest even.
 func BF16Bits(f float32) uint16 {
@@ -446,7 +372,7 @@ type TCGen05GEMM struct {
 	BM, BN   int          // e.g., BM=128, BN=128 or 256 (accumulators live in TMEM, not registers!)
 	BK       int          // reduction tile step (default 64)
 	Weight   WeightFormat // WeightBF16, WeightE4M3, WeightNVFP4
-	Out      DType
+	Out      cudadtype.DType
 	Epilogue TileEpilogue // TileLinear, TileSiLU, TileGLU
 }
 
@@ -584,7 +510,7 @@ func (g TCGen05GEMM) norm() (TCGen05GEMM, error) {
 		g.BK = 64
 	}
 	if g.Out == 0 {
-		g.Out = F32
+		g.Out = cudadtype.F32
 	}
 	if g.BM != 64 && g.BM != 128 {
 		return g, fmt.Errorf("tcgen05 gemm %s: BM %d must be 64 or 128", g.Name, g.BM)
@@ -606,7 +532,7 @@ func (g TCGen05GEMM) norm() (TCGen05GEMM, error) {
 	default:
 		return g, fmt.Errorf("tcgen05 gemm %s: unsupported weight format %v", g.Name, g.Weight)
 	}
-	if g.Out != F32 && g.Out != BF16 {
+	if g.Out != cudadtype.F32 && g.Out != cudadtype.BF16 {
 		return g, fmt.Errorf("tcgen05 gemm %s: out must be F32 or BF16, got %v", g.Name, g.Out)
 	}
 	if !g.Epilogue.valid() {
@@ -653,21 +579,21 @@ func (g TCGen05GEMM) params() []string {
 			"const uint8_t* __restrict__ a_scale",
 			"const uint8_t* __restrict__ b_fp4",
 			"const uint8_t* __restrict__ b_scale",
-			g.Out.cType() + "* __restrict__ out",
+			g.Out.CType() + "* __restrict__ out",
 		}
 	case WeightE4M3:
 		return []string{
 			"int m_total",
 			"const uint8_t* __restrict__ x",
 			"const uint8_t* __restrict__ w",
-			g.Out.cType() + "* __restrict__ out",
+			g.Out.CType() + "* __restrict__ out",
 		}
 	default:
 		return []string{
 			"int m_total",
 			"const uint16_t* __restrict__ x",
 			"const uint16_t* __restrict__ w",
-			g.Out.cType() + "* __restrict__ out",
+			g.Out.CType() + "* __restrict__ out",
 		}
 	}
 }

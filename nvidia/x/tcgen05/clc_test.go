@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 )
 
@@ -21,7 +22,7 @@ func TestCLCPersistentTileGEMMSource(t *testing.T) {
 		BK:         32,
 		ActiveCTAs: 4,
 		Weight:     WeightBF16,
-		Out:        F32,
+		Out:        cudadtype.F32,
 	}
 	src, err := g.Source()
 	if err != nil {
@@ -61,7 +62,7 @@ func TestCLCPersistentTileGEMMEmulation(t *testing.T) {
 				BK:         32,
 				ActiveCTAs: 4,
 				Weight:     WeightBF16,
-				Out:        F32,
+				Out:        cudadtype.F32,
 			},
 		},
 		{
@@ -76,7 +77,7 @@ func TestCLCPersistentTileGEMMEmulation(t *testing.T) {
 				BK:         32,
 				ActiveCTAs: 4,
 				Weight:     WeightBF16,
-				Out:        BF16,
+				Out:        cudadtype.BF16,
 				Epilogue:   MustLambda("(max $0 0)"),
 			},
 		},
@@ -92,7 +93,7 @@ func TestCLCPersistentTileGEMMEmulation(t *testing.T) {
 				BK:         32,
 				ActiveCTAs: 4,
 				Weight:     WeightNVFP4,
-				Out:        F32,
+				Out:        cudadtype.F32,
 			},
 		},
 	}
@@ -166,7 +167,7 @@ func TestCLCPersistentTileGEMMEmulation(t *testing.T) {
 			}
 
 			outBytes := poison(tt.m * tt.g.N * tt.g.Out.Bits() / 8)
-			args = append(args, cudahostemu.BufferArg("out", tt.g.Out.cType(), outBytes))
+			args = append(args, cudahostemu.BufferArg("out", tt.g.Out.CType(), outBytes))
 
 			err = cudahostemu.RunWithCLC(
 				context.Background(),
@@ -186,7 +187,7 @@ func TestCLCPersistentTileGEMMEmulation(t *testing.T) {
 
 			var wantBytes []byte
 			switch tt.g.Out {
-			case BF16:
+			case cudadtype.BF16:
 				wantU16 := make([]uint16, len(ref))
 				for i, v := range ref {
 					wantU16[i] = BF16Bits(v)

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 	"github.com/tmc/lib/nvidia/x/cudatmem"
@@ -138,7 +139,7 @@ func TestTCGen05NativeClosedGateControl(t *testing.T) {
 		BN:     128,
 		BK:     64,
 		Weight: WeightBF16,
-		Out:    F32,
+		Out:    cudadtype.F32,
 	}
 	gemmSrc, err := gemm.Source()
 	if err != nil || !strings.Contains(gemmSrc, "tcgen05.mma.cta_group::1.kind::f16") {
@@ -284,7 +285,7 @@ func TestTCGen05NativeQualification(t *testing.T) {
 		BN:     128,
 		BK:     64,
 		Weight: WeightBF16,
-		Out:    F32,
+		Out:    cudadtype.F32,
 	}
 	gemmSrc, err := gemm.Source()
 	if err != nil {

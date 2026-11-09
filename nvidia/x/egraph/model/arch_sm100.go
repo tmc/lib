@@ -248,7 +248,7 @@ func EmitSM100TCGen05Suite(planName string, cfg ArchConfig, opts ExtendedArchOpt
 		BN:       128,
 		BK:       64,
 		Weight:   tcgen05.WeightFormat(cfg.WeightFormat()),
-		Out:      tcgen05.BF16,
+		Out:      cudadtype.BF16,
 		Epilogue: tcgen05.TileLinear,
 	}
 	g1Src, err := g1.CUDA()
@@ -326,7 +326,7 @@ func EmitLayerCLCKernels(planName string, tiles []CLCTileSpec, cfg ArchConfig) (
 			BK:         bk,
 			ActiveCTAs: 4,
 			Weight:     tcgen05.WeightFormat(t.Weight),
-			Out:        tcgen05.BF16,
+			Out:        cudadtype.BF16,
 		}
 		src, err := clc.Source()
 		if err != nil {
@@ -345,7 +345,7 @@ func EmitLayerCLCKernels(planName string, tiles []CLCTileSpec, cfg ArchConfig) (
 			BK:         64,
 			ActiveCTAs: 4,
 			Weight:     tcgen05.WeightFormat(cfg.WeightFormat()),
-			Out:        tcgen05.BF16,
+			Out:        cudadtype.BF16,
 		}
 		src, err := clc.Source()
 		if err != nil {
