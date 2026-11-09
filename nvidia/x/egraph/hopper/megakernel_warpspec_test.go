@@ -32,6 +32,7 @@ func TestWarpSpecializedConfigValidation(t *testing.T) {
 			name: "valid_4p_4c_40_168_4stage",
 			mega: &mega,
 			cfg: WarpSpecializedConfig{
+				Target:               "sm_100f",
 				ProducerWarps:        4,
 				ConsumerWarps:        4,
 				ProducerMaxRegs:      40,
@@ -41,6 +42,45 @@ func TestWarpSpecializedConfigValidation(t *testing.T) {
 				DynamicStageRegs:     false,
 			},
 			wantErr: false,
+		},
+		{
+			name: "unsupported_unsuffixed_target_sm_90",
+			mega: &mega,
+			cfg: WarpSpecializedConfig{
+				Target:           "sm_90",
+				ProducerWarps:    4,
+				ConsumerWarps:    4,
+				ProducerMaxRegs:  24,
+				ConsumerMaxRegs:  232,
+				RingBufferStages: 3,
+			},
+			wantErr: true,
+		},
+		{
+			name: "unsupported_pre_hopper_target_sm_89",
+			mega: &mega,
+			cfg: WarpSpecializedConfig{
+				Target:           "sm_89",
+				ProducerWarps:    4,
+				ConsumerWarps:    4,
+				ProducerMaxRegs:  24,
+				ConsumerMaxRegs:  232,
+				RingBufferStages: 3,
+			},
+			wantErr: true,
+		},
+		{
+			name: "unsupported_sm_90f_family_target",
+			mega: &mega,
+			cfg: WarpSpecializedConfig{
+				Target:           "sm_90f",
+				ProducerWarps:    4,
+				ConsumerWarps:    4,
+				ProducerMaxRegs:  24,
+				ConsumerMaxRegs:  232,
+				RingBufferStages: 3,
+			},
+			wantErr: true,
 		},
 		{
 			name:    "nil_megakernel",
@@ -172,6 +212,7 @@ func TestWarpSpecializedMegakernelCodegenAndPTX(t *testing.T) {
 	ptxSrc := wm.PTXPreview()
 
 	wantCUDASubstrings := []string{
+		`(defined(__CUDA_ARCH_FAMILY_SPECIFIC__) && (__CUDA_ARCH__ >= 900))`,
 		`asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(R));`,
 		`asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(R));`,
 		`eg_ws_producer_reg_handoff<24>();`,

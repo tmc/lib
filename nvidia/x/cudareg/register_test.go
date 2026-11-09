@@ -23,8 +23,10 @@ func fixture(t *testing.T) Schedule {
 }
 
 func TestRegisterTargetLegality(t *testing.T) {
-	if _, err := TargetFor("sm_100"); err == nil {
-		t.Fatal("accepted unsuffixed target")
+	for _, bad := range []string{"sm_70", "sm_80", "sm_80a", "sm_89a", "sm_90", "sm_90f", "sm_100", "sm_100x"} {
+		if _, err := TargetFor(bad); err == nil {
+			t.Fatalf("accepted unsupported target %q", bad)
+		}
 	}
 	s := fixture(t)
 	s.Groups["producer"] = Budget{Group: s.Groups["consumer"].Group, CompilerAllocated: 64, PeakLive: 32, Cap: 64, Dynamic: 41}

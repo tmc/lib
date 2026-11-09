@@ -350,6 +350,7 @@ func TestPackAOTArtifactRejects(t *testing.T) {
 		{name: "tmem on sm_121a", specs: func() []ArchLaunchSpec { s := clone(); s[5].TMEMColsUsed = 128; return s }, want: "has no tensor memory"},
 		{name: "smem", specs: func() []ArchLaunchSpec { s := clone(); s[4].DynamicSharedSize = 200 << 10; return s }, want: "exceed 101376"},
 		{name: "regs", specs: func() []ArchLaunchSpec { s := clone(); s[0].ConsumerRegs = 230; return s }, want: "setmaxnreg"},
+		{name: "regs unsuffixed arch", specs: func() []ArchLaunchSpec { s := clone(); s[0].Arch = "sm_90"; return s }, want: "setmaxnreg requires"},
 		{name: "unknown arch", specs: func() []ArchLaunchSpec { s := clone(); s[0].Arch = "sm_99a"; return s }, want: "unsupported target"},
 		{name: "box", tma: func() map[string]cudatma.Descriptor {
 			d := tma["w_tiles"]

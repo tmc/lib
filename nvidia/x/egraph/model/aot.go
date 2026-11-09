@@ -243,8 +243,13 @@ func (s ArchLaunchSpec) Validate() error {
 		return fmt.Errorf("%s: %d bytes of dynamic shared memory exceed %d", s.Arch, s.DynamicSharedSize, m)
 	}
 	for _, r := range []uint32{s.ProducerRegs, s.ConsumerRegs} {
-		if r != 0 && (r < 24 || r > 256 || r%8 != 0) {
-			return fmt.Errorf("%s: setmaxnreg count %d is not a multiple of 8 in 24..256", s.Arch, r)
+		if r != 0 {
+			if !strings.HasSuffix(s.Arch, "a") && !strings.HasSuffix(s.Arch, "f") {
+				return fmt.Errorf("%s: setmaxnreg requires an arch- or family-specific target (sm_90a/sm_100f+)", s.Arch)
+			}
+			if r < 24 || r > 256 || r%8 != 0 {
+				return fmt.Errorf("%s: setmaxnreg count %d is not a multiple of 8 in 24..256", s.Arch, r)
+			}
 		}
 	}
 	if c := s.TMEMColsUsed; c != 0 {

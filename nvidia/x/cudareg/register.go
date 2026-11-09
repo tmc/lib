@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/driver"
@@ -12,7 +13,7 @@ import (
 )
 
 // targetPattern matches an exact PTX target such as "sm_90a".
-var targetPattern = regexp.MustCompile(`^sm_[0-9]+[a-z]*$`)
+var targetPattern = regexp.MustCompile(`^sm_([0-9]+)([a-z]*)$`)
 
 // Action is a register ownership change.
 type Action uint8
@@ -59,8 +60,16 @@ const (
 // the only architecture this project has ever attached -- while ptxas accepts
 // setmaxnreg there.
 func TargetFor(name string) (Target, error) {
-	if !targetPattern.MatchString(strings.ToLower(strings.TrimSpace(name))) {
+	m := targetPattern.FindStringSubmatch(strings.ToLower(strings.TrimSpace(name)))
+	if m == nil {
 		return Target{}, fmt.Errorf("unsupported setmaxnreg target %q: want an exact target such as \"sm_90a\"", name)
+	}
+	sm, err := strconv.Atoi(m[1])
+	if err != nil || sm < 90 {
+		return Target{}, fmt.Errorf("unsupported setmaxnreg target %q: setmaxnreg requires sm_90a or later", name)
+	}
+	if m[2] != "" && m[2] != "a" && (m[2] != "f" || sm < 100) {
+		return Target{}, fmt.Errorf("unsupported setmaxnreg target %q: unrecognized target suffix %q", name, m[2])
 	}
 	// A target the table does not cover is admitted, not refused. setmaxnreg
 	// is an instruction: if a future part lacks it, ptxas says so at assembly

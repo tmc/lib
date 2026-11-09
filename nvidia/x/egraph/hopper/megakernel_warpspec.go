@@ -11,13 +11,44 @@ import (
 // mbarrier ring buffering, and Programmatic Dependent Launch (griddepcontrol)
 // for a persistent [Megakernel].
 type WarpSpecializedConfig struct {
-	ProducerWarps        int  // e.g. 2 (64 threads issuing TMA cp.async.bulk.tensor)
-	ConsumerWarps        int  // e.g. 6 (192 threads running wgmma / tcgen05 / MMA)
-	ProducerMaxRegs      int  // e.g. 24 (via setmaxnreg.dec.sync.aligned.u32)
-	ConsumerMaxRegs      int  // e.g. 232 (via setmaxnreg.inc.sync.aligned.u32)
-	RingBufferStages     int  // e.g. 3 (triple-buffered SMEM mbarrier ring)
-	EnableGridDepControl bool // PTX griddepcontrol.wait / griddepcontrol.launch_dependents
-	DynamicStageRegs     bool // Per-stage register reallocation hints
+	Target               string // Optional PTX target (e.g. "sm_90a", "sm_100a", "sm_100f", "sm_121a"); if set, Validate refuses targets without setmaxnreg
+	ProducerWarps        int    // e.g. 2 (64 threads issuing TMA cp.async.bulk.tensor)
+	ConsumerWarps        int    // e.g. 6 (192 threads running wgmma / tcgen05 / MMA)
+	ProducerMaxRegs      int    // e.g. 24 (via setmaxnreg.dec.sync.aligned.u32)
+	ConsumerMaxRegs      int    // e.g. 232 (via setmaxnreg.inc.sync.aligned.u32)
+	RingBufferStages     int    // e.g. 3 (triple-buffered SMEM mbarrier ring)
+	EnableGridDepControl bool   // PTX griddepcontrol.wait / griddepcontrol.launch_dependents
+	DynamicStageRegs     bool   // Per-stage dynamic register reallocation hints
+}
+
+// supportsSetMaxNRegTarget reports whether target is an architecture-specific
+// ("a") or family-specific ("f") target on sm_90 or later that supports
+// setmaxnreg.{inc,dec}.sync.aligned.u32. Unsuffixed targets (sm_90, sm_100,
+// sm_120, sm_121) and pre-Hopper targets (sm_80, sm_89) do not.
+func supportsSetMaxNRegTarget(target string) bool {
+	t := strings.ToLower(strings.TrimSpace(target))
+	if !strings.HasPrefix(t, "sm_") || len(t) < 5 {
+		return false
+	}
+	suf := t[len(t)-1]
+	if suf != 'a' && suf != 'f' {
+		return false
+	}
+	digits := t[3 : len(t)-1]
+	sm := 0
+	for i := 0; i < len(digits); i++ {
+		if digits[i] < '0' || digits[i] > '9' {
+			return false
+		}
+		sm = sm*10 + int(digits[i]-'0')
+	}
+	if sm < 90 {
+		return false
+	}
+	if suf == 'f' && sm < 100 {
+		return false
+	}
+	return true
 }
 
 // DefaultWarpSpecializedConfig returns the canonical Hopper/Blackwell 256-thread
@@ -41,6 +72,9 @@ func DefaultWarpSpecializedConfig() WarpSpecializedConfig {
 // 8-register setmaxnreg alignment granularity, 64K CTA register file budget,
 // and N-stage ring buffer depth constraints on Hopper/Blackwell (sm_90a+).
 func (cfg WarpSpecializedConfig) Validate() error {
+	if cfg.Target != "" && !supportsSetMaxNRegTarget(cfg.Target) {
+		return fmt.Errorf("warpspec megakernel: target %q does not support setmaxnreg (want sm_90a or sm_100a/f+)", cfg.Target)
+	}
 	if cfg.ProducerWarps <= 0 || cfg.ConsumerWarps <= 0 {
 		return fmt.Errorf("warpspec megakernel: ProducerWarps (%d) and ConsumerWarps (%d) must be positive",
 			cfg.ProducerWarps, cfg.ConsumerWarps)
@@ -422,14 +456,17 @@ func emitWarpSpecMegakernelPrelude(cfg WarpSpecializedConfig) string {
 	var b strings.Builder
 	b.WriteString("#ifndef EG_WARPSPEC_MEGAKERNEL_PRELUDE\n")
 	b.WriteString("#define EG_WARPSPEC_MEGAKERNEL_PRELUDE\n\n")
-	// setmaxnreg exists only in the arch-specific instruction sets (sm_90a,
-	// sm_100a, sm_103a, sm_110a, sm_120a, sm_121a). Since CUDA 13.0,
-	// nvcc -arch=sm_90a also assembles generic compute_90 PTX, where ptxas
-	// rejects setmaxnreg, so __CUDA_ARCH__ >= 900 is not a sufficient guard.
+	// setmaxnreg exists in the arch-specific instruction sets (sm_90a, sm_100a,
+	// sm_103a, sm_110a, sm_120a, sm_121a) and the Blackwell/Rubin family-specific
+	// targets (sm_100f, sm_103f, sm_110f, sm_120f, sm_121f, which define
+	// __CUDA_ARCH_FAMILY_SPECIFIC__). Since CUDA 13.0, nvcc -arch=sm_90a also
+	// assembles generic compute_90 PTX, where ptxas rejects setmaxnreg, so
+	// __CUDA_ARCH__ >= 900 alone is not a sufficient guard.
 	b.WriteString(`#if defined(__CUDA_ARCH__) && !defined(EG_HOST_EMU) && !defined(EG_EMU) && \
     (defined(__CUDA_ARCH_FEAT_SM90_ALL) || defined(__CUDA_ARCH_FEAT_SM100_ALL) || \
      defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || \
-     defined(__CUDA_ARCH_FEAT_SM120_ALL) || defined(__CUDA_ARCH_FEAT_SM121_ALL))
+     defined(__CUDA_ARCH_FEAT_SM120_ALL) || defined(__CUDA_ARCH_FEAT_SM121_ALL) || \
+     (defined(__CUDA_ARCH_FAMILY_SPECIFIC__) && (__CUDA_ARCH__ >= 900)))
 #define EG_WS_HAS_SETMAXNREG 1
 #else
 #define EG_WS_HAS_SETMAXNREG 0
