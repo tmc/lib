@@ -290,7 +290,6 @@ func TestReplayRefuses(t *testing.T) {
 	}{
 		{"empty", nil, nil},
 		{"no preamble", good[len(good)-100:], nil},
-		{"truncated", good[:len(good)-1], nil},
 		{"missing result", noResult.Bytes(), nil},
 		{"preamble check", good, func(Preamble) error { return errors.New("other model") }},
 	}
@@ -424,5 +423,190 @@ func TestReplayPartial(t *testing.T) {
 		if !s.Partial {
 			t.Errorf("sequence %d not marked partial", s.Seq)
 		}
+	}
+}
+
+// TestReplayTruncatedTail checks that a log cut inside its last step, as a
+// killed process leaves it, replays every step before the cut and reports
+// the cut, wherever in the step's records it falls.
+func TestReplayTruncatedTail(t *testing.T) {
+	buf, _, steps := record(t)
+	good := buf.Bytes()
+	recs := readAll(t, bytes.NewReader(good))
+	d, r := recs[len(recs)-2].Descriptor, recs[len(recs)-1].Result
+	var tail bytes.Buffer // the last step's two records
+	w, err := NewLogWriter(&tail, testPreamble)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Flush()
+	pre := tail.Len()
+	w.WriteDescriptor(d)
+	w.WriteResult(*r)
+	w.Flush()
+	last := tail.Len() - pre
+	if !bytes.HasSuffix(good, tail.Bytes()[pre:]) {
+		t.Fatal("the last step's records are not the log's tail")
+	}
+	full, err := Replay(context.Background(), NewLogReader(bytes.NewReader(good)), &fakeModel{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if full.Truncated || full.Steps != steps {
+		t.Fatalf("whole log: truncated %v, %d steps; want false, %d", full.Truncated, full.Steps, steps)
+	}
+	for n := 1; n < last; n++ {
+		rep, err := Replay(context.Background(), NewLogReader(bytes.NewReader(good[:len(good)-n])), &fakeModel{}, nil)
+		if err != nil {
+			t.Fatalf("cut %d bytes: %v", n, err)
+		}
+		if !rep.Truncated || rep.Steps != steps-1 || len(rep.Diverged()) != 0 {
+			t.Fatalf("cut %d bytes: truncated %v, %d steps, %d diverged; want true, %d, 0",
+				n, rep.Truncated, rep.Steps, len(rep.Diverged()), steps-1)
+		}
+	}
+	// A cut at a record boundary is a whole log.
+	rep, err := Replay(context.Background(), NewLogReader(bytes.NewReader(good[:len(good)-last])), &fakeModel{}, nil)
+	if err != nil || rep.Truncated || rep.Steps != steps-1 {
+		t.Fatalf("cut at the last step: %v, %+v", err, rep)
+	}
+}
+
+// rotated writes steps to a log at path that rotates after every step and
+// returns its files, oldest first.
+func rotated(t *testing.T, path string, p Preamble, steps, keep int) []string {
+	t.Helper()
+	l, err := OpenLog(path, p, 1, keep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := sample()
+	for i := range steps {
+		d.StepID = uint64(i + 1)
+		if err := l.WriteStep(d, Result{StepID: d.StepID, Tokens: []int32{1, 2}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	files := []string{path}
+	for i := 1; ; i++ {
+		name := fmt.Sprintf("%s.%d", path, i)
+		if _, err := os.Stat(name); err != nil {
+			break
+		}
+		files = append([]string{name}, files...)
+	}
+	return files
+}
+
+func concat(t *testing.T, files ...string) []byte {
+	t.Helper()
+	var b []byte
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b = append(b, data...)
+	}
+	return b
+}
+
+// TestLogClearsStaleRotations checks that a log opened on the path of an
+// earlier, rotated log removes the earlier run's files.
+func TestLogClearsStaleRotations(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "steps.log")
+	if files := rotated(t, path, testPreamble, 3, 4); len(files) != 4 {
+		t.Fatalf("first run left %d files, want 4", len(files))
+	}
+	other := testPreamble
+	other.ModelHash, other.StartUnixNano = "sha256:other", 2
+	if files := rotated(t, path, other, 0, 4); len(files) != 1 {
+		t.Fatalf("second run sees %d files, want 1: %v", len(files), files)
+	}
+}
+
+// TestReplayRotatedSegments checks that a replay of rotated files accepts
+// the segments of one run in order and refuses any other sequence.
+func TestReplayRotatedSegments(t *testing.T) {
+	dir := t.TempDir()
+	a := rotated(t, filepath.Join(dir, "a.log"), testPreamble, 3, 4)
+	other := testPreamble
+	other.StartUnixNano = 2
+	b := rotated(t, filepath.Join(dir, "b.log"), other, 3, 4)
+	model := testPreamble
+	model.ModelHash = "sha256:other"
+	c := rotated(t, filepath.Join(dir, "c.log"), model, 3, 4)
+	settings := testPreamble
+	settings.Settings = json.RawMessage(`{"eager":true}`)
+	e := rotated(t, filepath.Join(dir, "e.log"), settings, 3, 4)
+	replay := func(files ...string) (*Report, error) {
+		return Replay(context.Background(), NewLogReader(bytes.NewReader(concat(t, files...))), ExecutorFunc(func(context.Context, *Descriptor) ([]int32, error) {
+			return []int32{1, 2}, nil
+		}), nil)
+	}
+	if rep, err := replay(a...); err != nil || rep.Steps != 3 {
+		t.Fatalf("replay of one run's segments: %v, %+v", err, rep)
+	}
+	tests := []struct {
+		name  string
+		files []string
+	}{
+		{"another run", []string{a[0], a[1], b[2]}},
+		{"another model", []string{a[0], a[1], c[2]}},
+		{"other settings", []string{a[0], a[1], e[2]}},
+		{"skipped segment", []string{a[0], a[2]}},
+		{"out of order", []string{a[1], a[0]}},
+		{"repeated", []string{a[0], a[0]}},
+	}
+	for _, tt := range tests {
+		if _, err := replay(tt.files...); err == nil {
+			t.Errorf("%s: Replay accepted it", tt.name)
+		}
+	}
+}
+
+// TestLogFlushesSteps checks that each step is on disk once WriteStep
+// returns, before Close.
+func TestLogFlushesSteps(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "steps.log")
+	l, err := OpenLog(path, testPreamble, 1<<20, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	d := sample()
+	for i := range 3 {
+		d.StepID = uint64(i + 1)
+		if err := l.WriteStep(d, Result{StepID: d.StepID, Tokens: []int32{1, 2}}); err != nil {
+			t.Fatal(err)
+		}
+		rep, err := Replay(context.Background(), NewLogReader(bytes.NewReader(concat(t, path))), ExecutorFunc(func(context.Context, *Descriptor) ([]int32, error) {
+			return []int32{1, 2}, nil
+		}), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.Steps != i+1 || rep.Truncated {
+			t.Fatalf("after step %d the file holds %d steps (truncated %v)", i+1, rep.Steps, rep.Truncated)
+		}
+	}
+}
+
+// TestReplayCancel checks that Replay stops when its context is done.
+func TestReplayCancel(t *testing.T) {
+	buf, _, _ := record(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	n := 0
+	_, err := Replay(ctx, NewLogReader(buf), ExecutorFunc(func(context.Context, *Descriptor) ([]int32, error) {
+		if n++; n == 2 {
+			cancel()
+		}
+		return nil, errors.New("not run")
+	}), nil)
+	if !errors.Is(err, context.Canceled) || n != 2 {
+		t.Fatalf("Replay = %v after %d steps, want context.Canceled after 2", err, n)
 	}
 }

@@ -1,6 +1,8 @@
 package stepdesc
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -47,6 +49,9 @@ type Report struct {
 	Tokens int
 	// Seqs reports each sequence seen, ordered by Seq.
 	Seqs []SeqReport
+	// Truncated reports that the log ended inside a step's records, as
+	// the log of a process that died does. The cut step is not replayed.
+	Truncated bool
 }
 
 // Diverged returns the sequences that diverged.
@@ -65,6 +70,16 @@ func (r *Report) Diverged() []SeqReport {
 // preamble, and every descriptor must be followed by its result.
 // When check is not nil, Replay calls it with the preamble before the
 // first step, and stops if it returns an error.
+//
+// The log may be the files of a rotated [Log] read in order, oldest
+// first. Each later preamble must continue the first: the same model
+// hash, settings and start time, and the next segment. A log that ends
+// inside a record is replayed up to the cut and reported as
+// [Report.Truncated].
+//
+// The replay is teacher-forced: every step runs on its logged rows, not
+// on the tokens the replay produced. A changed row that outputs no token
+// shows up at the sequence's next output.
 func Replay(ctx context.Context, r *LogReader, x Executor, check func(Preamble) error) (*Report, error) {
 	rec, err := r.Next()
 	if err != nil {
@@ -77,6 +92,7 @@ func Replay(ctx context.Context, r *LogReader, x Executor, check func(Preamble) 
 		return nil, errors.New("stepdesc: replay: log does not start with a preamble")
 	}
 	rep := &Report{Preamble: *rec.Preamble}
+	last := rep.Preamble
 	if check != nil {
 		if err := check(rep.Preamble); err != nil {
 			return nil, fmt.Errorf("stepdesc: replay: %w", err)
@@ -96,16 +112,30 @@ func Replay(ctx context.Context, r *LogReader, x Executor, check func(Preamble) 
 			s.Diverged, s.FirstStep, s.FirstToken = true, step, s.Tokens
 		}
 	}
+	cut := func(err error) bool { return err == io.EOF || errors.Is(err, io.ErrUnexpectedEOF) }
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("stepdesc: replay: %w", err)
+		}
 		rec, err := r.Next()
 		if err == io.EOF {
+			break
+		}
+		if cut(err) {
+			rep.Truncated = true
 			break
 		}
 		if err != nil {
 			return nil, fmt.Errorf("stepdesc: replay: %w", err)
 		}
-		if rec.Preamble != nil {
+		if p := rec.Preamble; p != nil {
 			// A rotated log's next file; the steps continue.
+			if p.ModelHash != last.ModelHash || !bytes.Equal(p.Settings, last.Settings) ||
+				p.StartUnixNano != last.StartUnixNano || p.Segment != last.Segment+1 {
+				return nil, fmt.Errorf("stepdesc: replay: segment %d of the run started at %d does not follow segment %d of the run started at %d",
+					p.Segment, p.StartUnixNano, last.Segment, last.StartUnixNano)
+			}
+			last = *p
 			continue
 		}
 		d := rec.Descriptor
@@ -113,6 +143,10 @@ func Replay(ctx context.Context, r *LogReader, x Executor, check func(Preamble) 
 			return nil, errors.New("stepdesc: replay: result without a descriptor")
 		}
 		rec, err = r.Next()
+		if cut(err) {
+			rep.Truncated = true
+			break
+		}
 		if err != nil {
 			return nil, fmt.Errorf("stepdesc: replay: step %d result: %w", d.StepID, err)
 		}
@@ -149,6 +183,6 @@ func Replay(ctx context.Context, r *LogReader, x Executor, check func(Preamble) 
 	for _, s := range seqs {
 		rep.Seqs = append(rep.Seqs, *s)
 	}
-	slices.SortFunc(rep.Seqs, func(a, b SeqReport) int { return int(int64(a.Seq) - int64(b.Seq)) })
+	slices.SortFunc(rep.Seqs, func(a, b SeqReport) int { return cmp.Compare(a.Seq, b.Seq) })
 	return rep, nil
 }

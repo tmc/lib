@@ -247,6 +247,12 @@ type Log struct {
 // OpenLog creates the log file at path, keeping at most keep rotated files
 // besides it and rotating once a file exceeds maxBytes. A rotation happens
 // only between steps, so a file can exceed maxBytes by one step's records.
+// OpenLog removes the rotated files (path.1, path.2, ...) an earlier log at
+// path left, so a replay of path never reads another run's steps.
+//
+// WriteStep flushes each step to the file, so a process that dies loses
+// at most the step it was writing, which leaves a cut final record that
+// [Replay] reports as [Report.Truncated].
 func OpenLog(path string, p Preamble, maxBytes int64, keep int) (*Log, error) {
 	if maxBytes <= 0 {
 		return nil, errors.New("stepdesc: log size limit must be positive")
@@ -255,6 +261,18 @@ func OpenLog(path string, p Preamble, maxBytes int64, keep int) (*Log, error) {
 		return nil, errors.New("stepdesc: negative rotated file count")
 	}
 	l := &Log{path: path, maxBytes: maxBytes, keep: keep, pre: p}
+	for i := 1; ; i++ {
+		err := os.Remove(l.name(i))
+		if errors.Is(err, os.ErrNotExist) {
+			if i > keep {
+				break
+			}
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("stepdesc: open log: %w", err)
+		}
+	}
 	if err := l.open(); err != nil {
 		return nil, err
 	}
@@ -275,13 +293,16 @@ func (l *Log) open() error {
 	return nil
 }
 
-// WriteStep appends one step's descriptor and result, then rotates the
-// file if it has grown past the limit.
+// WriteStep appends one step's descriptor and result and flushes them to
+// the file, then rotates the file if it has grown past the limit.
 func (l *Log) WriteStep(d *Descriptor, r Result) error {
 	if err := l.w.WriteDescriptor(d); err != nil {
 		return err
 	}
 	if err := l.w.WriteResult(r); err != nil {
+		return err
+	}
+	if err := l.w.Flush(); err != nil {
 		return err
 	}
 	if l.w.Size() < l.maxBytes {
@@ -290,15 +311,17 @@ func (l *Log) WriteStep(d *Descriptor, r Result) error {
 	return l.rotate()
 }
 
+// name returns the name of the log's i'th file: path for 0, path.i after.
+func (l *Log) name(i int) string {
+	if i == 0 {
+		return l.path
+	}
+	return fmt.Sprintf("%s.%d", l.path, i)
+}
+
 func (l *Log) rotate() error {
 	if err := l.closeFile(); err != nil {
 		return err
-	}
-	name := func(i int) string {
-		if i == 0 {
-			return l.path
-		}
-		return fmt.Sprintf("%s.%d", l.path, i)
 	}
 	if l.keep == 0 {
 		if err := os.Remove(l.path); err != nil {
@@ -306,7 +329,7 @@ func (l *Log) rotate() error {
 		}
 	}
 	for i := l.keep - 1; i >= 0; i-- {
-		if err := os.Rename(name(i), name(i+1)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := os.Rename(l.name(i), l.name(i+1)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("stepdesc: rotate log: %w", err)
 		}
 	}
