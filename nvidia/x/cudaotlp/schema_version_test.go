@@ -1,0 +1,51 @@
+package cudaotlp
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"testing"
+)
+
+// vocabularyDigests records, for each SchemaVersion, the digest of the
+// registered vocabulary (see vocabularyDigest). A change to the span kinds,
+// kernel roles, attribute keys or float attribute keys must come with a new
+// SchemaVersion and a new entry here. Version 1.9.0 predates KernelRoles; its
+// digest hashes an empty kernel role list.
+var vocabularyDigests = map[string]string{
+	"1.9.0":  "1b7ffffe4c27272772a65495d099ccab9c739528425d65cbe90d77dbe753388c",
+	"1.10.0": "a4662e799fbd12784091bd26df8403b2fe0556ee394f13a2b40b443a7aae089b",
+}
+
+// vocabularyDigest returns the SHA-256 of the registered span kinds, kernel
+// roles, attribute keys and float attribute keys, each list in registration
+// order.
+func vocabularyDigest() string {
+	h := sha256.New()
+	for _, list := range []struct {
+		name string
+		keys []string
+	}{
+		{"span_kinds", SpanKinds()},
+		{"kernel_roles", KernelRoles()},
+		{"attribute_keys", AttributeKeys()},
+		{"float_attribute_keys", registeredFloatAttributeKeys},
+	} {
+		fmt.Fprintf(h, "%s %d\n", list.name, len(list.keys))
+		for _, k := range list.keys {
+			fmt.Fprintf(h, "%s\n", k)
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func TestSchemaVersionPinsVocabulary(t *testing.T) {
+	got := vocabularyDigest()
+	want, ok := vocabularyDigests[SchemaVersion]
+	if !ok {
+		t.Fatalf("SchemaVersion %s has no recorded vocabulary digest; record %q", SchemaVersion, got)
+	}
+	if got != want {
+		t.Fatalf("registered vocabulary changed without a SchemaVersion bump: digest %s, %s records %s", got, SchemaVersion, want)
+	}
+}
