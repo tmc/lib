@@ -17,6 +17,7 @@ func hostCapture() cudaotlp.HostAPICapture {
 		ThreadCoverage: "generation_verified_attachment_snapshot",
 		ThreadScope:    "attachment_snapshot_new_threads_unknown",
 		Threads:        []uint32{41, 42}, FutureThreads: "unobserved", BlindNs: 900,
+		ThreadSelection: "observed_calls", ProcessThreads: 40, ExcludedThreads: 38,
 		LossStatus: "measured", Submitted: 10, Dropped: 1, Delivered: 9, Undelivered: 0,
 		StopReason: "window elapsed",
 	}
@@ -110,6 +111,8 @@ func TestHostAPICaptureCoverageAndLoss(t *testing.T) {
 				"host.thread_coverage":  "generation_verified_attachment_snapshot",
 				"host.thread_scope":     "attachment_snapshot_new_threads_unknown",
 				"host.threads_observed": int64(2), "host.thread_ids": "41,42",
+				"host.thread_selection": "observed_calls",
+				"host.threads_total":    int64(40), "host.threads_excluded": int64(38),
 				"host.future_threads": "unobserved", "host.blind_interval_ns": int64(900),
 				"host.loss_status": "measured", "host.ring_status": "measured",
 				"host.ring_submitted": int64(10), "host.ring_dropped": int64(1),
@@ -125,9 +128,10 @@ func TestHostAPICaptureCoverageAndLoss(t *testing.T) {
 				"host.backend": "tracefs", "host.thread_coverage": "unknown",
 				"host.thread_scope": "unknown", "host.future_threads": "unobserved",
 				"host.threads_observed": int64(0), "host.loss_status": "unknown",
-				"host.ring_status": "unavailable", "capture_complete": false,
+				"host.thread_selection": "unknown",
+				"host.ring_status":      "unavailable", "capture_complete": false,
 			},
-			absent: []string{"host.ring_dropped", "host.ring_submitted", "host.thread_ids"},
+			absent: []string{"host.ring_dropped", "host.ring_submitted", "host.thread_ids", "host.threads_total", "host.threads_excluded"},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -144,7 +148,7 @@ func TestHostAPICaptureCoverageAndLoss(t *testing.T) {
 			}
 			for _, k := range tt.absent {
 				if _, ok := got[k]; ok {
-					t.Errorf("%s present for unmeasured loss: %#v", k, got[k])
+					t.Errorf("%s present when unknown: %#v", k, got[k])
 				}
 			}
 			if _, err := cudaotlp.InspectExport(spans); err != nil {

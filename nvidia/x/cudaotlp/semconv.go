@@ -280,7 +280,10 @@ host.stop_reason
 host.thread_coverage
 host.thread_ids
 host.thread_scope
+host.thread_selection
+host.threads_excluded
 host.threads_observed
+host.threads_total
 host.wall_duration_ns
 host_result_ms
 host_scheduler_ms

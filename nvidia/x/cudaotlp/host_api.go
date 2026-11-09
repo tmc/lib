@@ -50,6 +50,12 @@ type HostAPICapture struct {
 	// threads were probed; Threads lists the probed thread IDs.
 	ThreadCoverage, ThreadScope string
 	Threads                     []uint32
+	// ThreadSelection says how Threads were chosen from the process: "all",
+	// "explicit" or "observed_calls". ProcessThreads counts the process's
+	// threads at attachment and ExcludedThreads those left unprobed, whose
+	// calls are unobserved. A zero ProcessThreads means unknown.
+	ThreadSelection                 string
+	ProcessThreads, ExcludedThreads int
 	// FutureThreads says what happened to threads created after
 	// attachment, normally "unobserved".
 	FutureThreads string
@@ -317,7 +323,12 @@ func applyHostCapture(attrs map[string]any, c HostAPICapture) {
 	if c.StopReason != "" {
 		attrs["host.stop_reason"] = c.StopReason
 	}
+	set("host.thread_selection", c.ThreadSelection, "unknown")
 	attrs["host.threads_observed"] = int64(len(c.Threads))
+	if c.ProcessThreads > 0 {
+		attrs["host.threads_total"] = int64(c.ProcessThreads)
+		attrs["host.threads_excluded"] = int64(c.ExcludedThreads)
+	}
 	if len(c.Threads) > 0 {
 		ids := make([]string, len(c.Threads))
 		for i, t := range c.Threads {
