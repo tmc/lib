@@ -466,3 +466,38 @@ func FuzzMoEFiniteBinding(f *testing.F) {
 		}
 	})
 }
+
+// TestRunScheduleRefusesMoE checks that RunSchedule refuses a typed MoE
+// program, as cudamega refuses to place one, even given a well-framed
+// image: one tile per task on CTA 0, in program order.
+func TestRunScheduleRefusesMoE(t *testing.T) {
+	p := moeProgram(t, moeFixture(16, 32, 0).Config, 2, 4)
+	if _, err := (cudamega.PerSM{}).Place(p); err == nil {
+		t.Fatal("cudamega placed a MoE program")
+	}
+	steps := p.Steps()
+	consumed := make([]bool, len(steps))
+	for _, s := range steps {
+		for _, d := range s.Deps {
+			consumed[d] = true
+		}
+	}
+	s := &cudamega.Schedule{Lists: make([][]cudamega.Desc, p.Grid().CTAs)}
+	for i, st := range steps {
+		var d cudamega.Desc
+		d[cudamega.DescOp], d[cudamega.DescTask], d[cudamega.DescTile], d[cudamega.DescTiles] = cudamega.OpTile, int32(i), 0, 1
+		d[cudamega.DescQueue], d[cudamega.DescSignal] = -1, -1
+		if consumed[i] {
+			d[cudamega.DescSignal] = int32(i)
+		}
+		d[cudamega.DescWaits] = int32(len(st.Deps))
+		for k, dep := range st.Deps {
+			d[cudamega.DescWait+2*k], d[cudamega.DescWait+2*k+1] = int32(dep), 1
+		}
+		s.Lists[0] = append(s.Lists[0], d)
+	}
+	_, err := moeExecutor(t, 2, 4).RunSchedule(p, s.Bytes(), make([]uint32, 16), 1, 0)
+	if err == nil || !strings.Contains(err.Error(), "schedules carry no MoE operations") {
+		t.Errorf("RunSchedule = %v, want a MoE refusal", err)
+	}
+}

@@ -41,7 +41,11 @@ func (e *Executor) RunSchedule(p *cudamega.Program, image []byte, input []uint32
 	}
 	steps := p.Steps()
 	for _, s := range steps {
-		if s.Operation.Body == nil && s.Operation.Kind != cudamega.Add && s.Operation.Kind != cudamega.Multiply {
+		op := s.Operation
+		if _, typed := op.MoE(); typed || op.Kind == cudamega.MoEGateUp || op.Kind == cudamega.MoECombine {
+			return Result{}, fmt.Errorf("cudamegacpu: task %q: schedules carry no MoE operations; typed programs require RunMoE", s.Task.ID)
+		}
+		if op.Body == nil && op.Kind != cudamega.Add && op.Kind != cudamega.Multiply {
 			return Result{}, fmt.Errorf("cudamegacpu: task %q: schedules carry scalar operations only", s.Task.ID)
 		}
 	}
