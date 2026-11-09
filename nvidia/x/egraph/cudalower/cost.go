@@ -164,12 +164,20 @@ func CompileWithCost(e *egraph.Expr, name string, out DType, cfg CostConfig) (*P
 func (c CostConfig) isBlackwell() bool {
 	arch := strings.ToLower(strings.TrimSpace(c.Ceiling.Architecture))
 	dev := strings.ToLower(strings.TrimSpace(c.Device + " " + c.Ceiling.Device))
-	return strings.HasPrefix(arch, "sm_100") ||
-		strings.HasPrefix(arch, "sm_120") ||
-		strings.HasPrefix(arch, "sm_121") ||
-		strings.Contains(dev, "gb10") ||
+	for _, s := range []string{arch, dev} {
+		if strings.HasPrefix(s, "sm_100") ||
+			strings.HasPrefix(s, "sm_103") ||
+			strings.HasPrefix(s, "sm_110") ||
+			strings.HasPrefix(s, "sm_120") ||
+			strings.HasPrefix(s, "sm_121") {
+			return true
+		}
+	}
+	return strings.Contains(dev, "gb10") ||
 		strings.Contains(dev, "b200") ||
-		strings.Contains(dev, "b100")
+		strings.Contains(dev, "b100") ||
+		strings.Contains(dev, "b300") ||
+		strings.Contains(dev, "thor")
 }
 
 // SelectSchedules updates each kernel in p to the optimal schedule under cfg:

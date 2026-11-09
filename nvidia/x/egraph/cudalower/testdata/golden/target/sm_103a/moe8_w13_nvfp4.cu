@@ -426,6 +426,72 @@ EG_DEV float eg_sigmoid(float x) { return 1.0f / (1.0f + expf(-x)); }
 EG_DEV float eg_silu(float x) { return x / (1.0f + expf(-x)); }
 #endif // EG_PRELUDE
 
+// eg_e2m1x2_to_f16x2 widens the two E2M1 nibbles in the low byte of b to F16x2
+// (cvt.rn.f16x2.e2m1x2 on sm_100a / sm_120a / sm_121a Blackwell).
+EG_DEV uint32_t eg_e2m1x2_to_f16x2(uint32_t b) {
+#if defined(EG_HOST_EMU)
+    return eg_emu_e2m1x2_to_f16x2(b);
+#elif defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 1000 || __CUDA_ARCH__ == 1030 || (__CUDA_ARCH__ == 1200 && defined(__CUDA_ARCH_FEAT_SM120_ALL)))
+    uint32_t r;
+    asm("{\n.reg .b8 q;\ncvt.u8.u32 q, %1;\ncvt.rn.f16x2.e2m1x2 %0, q;\n}" : "=r"(r) : "r"(b));
+    return r;
+#else
+    uint32_t h[2];
+    eg_e2m1x4_to_bf16x4(b & 0xffu, h);
+    return eg_pack_f16x2(eg_bf16_to_f32(h[0]), eg_bf16_hi_to_f32(h[0]));
+#endif
+}
+
+// eg_e2m1x4_to_f16x4 widens four E2M1 nibbles in bits 0..15 of q to two F16x2 words.
+EG_DEV void eg_e2m1x4_to_f16x4(uint32_t q, uint32_t out[2]) {
+    out[0] = eg_e2m1x2_to_f16x2(q & 0xffu);
+    out[1] = eg_e2m1x2_to_f16x2((q >> 8) & 0xffu);
+}
+
+// eg_e2m1x8_to_bf16 widens eight E2M1 nibbles in q to four BF16x2 words, using
+// hardware cvt.rn.f16x2.e2m1x2 on Blackwell (__CUDA_ARCH__ >= 1000).
+EG_DEV void eg_e2m1x8_to_bf16(uint32_t q, uint32_t out[4]) {
+#if defined(EG_HOST_EMU) || (defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000)
+#pragma unroll
+    for (int i = 0; i < 4; ++i) {
+        const uint32_t f2 = eg_e2m1x2_to_f16x2((q >> (8 * i)) & 0xffu);
+        const uint32_t lo = f2 & 0xffffu, hi = f2 >> 16;
+        // E2M1 values in F16 have biased exponent 14..17 (or 0 for ±0), so
+        // shifting the 10-bit F16 mantissa >>3 and adding (127-15)<<7 = 0x3800
+        // converts non-zero F16 to BF16 in register without FP32 round-trip.
+        const uint32_t blo = (lo & 0x7fffu) ? (((lo & 0x7fffu) >> 3) + 0x3800u) | (lo & 0x8000u) : (lo & 0x8000u);
+        const uint32_t bhi = (hi & 0x7fffu) ? (((hi & 0x7fffu) >> 3) + 0x3800u) | (hi & 0x8000u) : (hi & 0x8000u);
+        out[i] = blo | (bhi << 16);
+    }
+#else
+    eg_e2m1x4_to_bf16x4(q & 0xffffu, out);
+    eg_e2m1x4_to_bf16x4(q >> 16, out + 2);
+#endif
+}
+
+// eg_dequant_nvfp4 widens four E2M1 nibbles in bits 0..15 of q with
+// cvt.rn.f16x2.e2m1x2 and multiplies by block scale byte s_e4m3 into two BF16x2 words.
+EG_DEV void eg_dequant_nvfp4(uint32_t q, uint32_t s_e4m3, uint32_t out[2]) {
+    uint32_t h[4];
+    eg_e2m1x8_to_bf16(q & 0xffffu, h);
+    const float sf = eg_e4m3_to_f32(s_e4m3);
+    out[0] = eg_pack_bf16x2(eg_bf16_to_f32(h[0]) * sf, eg_bf16_hi_to_f32(h[0]) * sf);
+    out[1] = eg_pack_bf16x2(eg_bf16_to_f32(h[1]) * sf, eg_bf16_hi_to_f32(h[1]) * sf);
+}
+
+// eg_mma_nvfp4_16864 issues Blackwell block-scaled mma.sync.aligned.m16n8k64
+// (kind::mxf4nvf4.block_scale.scale_vec::4X.f32.e2m1.e2m1.f32.ue4m3).
+EG_DEV void eg_mma_nvfp4_16864(float d[4], const uint32_t a[4], const uint32_t b[2], uint32_t sfa, uint32_t sfb) {
+#if defined(EG_HOST_EMU)
+    eg_emu_mma_nvfp4_16864(d, a, b, sfa, sfb);
+#else
+    asm volatile("mma.sync.aligned.m16n8k64.row.col.kind::mxf4nvf4.block_scale.scale_vec::4X.f32.e2m1.e2m1.f32.ue4m3 "
+                 "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3}, {%10}, {0, 0}, {%11}, {0, 0};"
+                 : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3])
+                 : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b[0]), "r"(b[1]), "r"(sfa), "r"(sfb));
+#endif
+}
+
 // moe8_w13_nvfp4_moe8_w13_nvfp4_out: out = (mul (silu $0) $1) over x[M, 4096] · W[8192, 4096]ᵀ (nvfp4), 64x128 tiles, 3 stages.
 __global__ void __launch_bounds__(256) moe8_w13_nvfp4_moe8_w13_nvfp4_out(
     int m_total,
@@ -441,12 +507,21 @@ __global__ void __launch_bounds__(256) moe8_w13_nvfp4_moe8_w13_nvfp4_out(
     constexpr int WM = BM / 2, WN = BN / 4, MT = WM / 16, NT = WN / 8, KT = K / BK;
     const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31, wm = warp / 4, wn = warp % 4;
     const int e = blockIdx.z, row0 = offsets[e], row1 = offsets[e + 1];
-    const int bm0 = row0 + blockIdx.y * BM, bn0 = blockIdx.x * BN;
+    constexpr int GROUP_M = 8, NUM_N = N / BN;
+    const int num_m = (row1 - row0 + BM - 1) / BM;
+    const int pid = blockIdx.y * gridDim.x + blockIdx.x;
+    if (pid >= num_m * NUM_N) return;
+    const int in_group = GROUP_M * NUM_N;
+    const int first_m = (pid / in_group) * GROUP_M;
+    const int gsz = min(num_m - first_m, GROUP_M);
+    const int tile_m = first_m + (pid % in_group) % gsz;
+    const int tile_n = (pid % in_group) / gsz;
+    const int bm0 = row0 + tile_m * BM, bn0 = tile_n * BN;
     if (bm0 >= row1) return;
     EG_DYNAMIC_SMEM(uint16_t, sa); // [STAGES][BM][LD], then the W ring
     // Tile row j: warp column j / WN holds WN/2 gate rows, then the matching up rows.
     auto wrow = [&](int j) {
-        const int o = j % WN, c = blockIdx.x * (BN / 2) + (j / WN) * (WN / 2) + o % (WN / 2);
+        const int o = j % WN, c = tile_n * (BN / 2) + (j / WN) * (WN / 2) + o % (WN / 2);
         return o < WN / 2 ? c : NOUT + c;
     };
     uint8_t* const sbq = reinterpret_cast<uint8_t*>(sa + STAGES * BM * LD); // [STAGES][BN][48]
@@ -489,13 +564,12 @@ __global__ void __launch_bounds__(256) moe8_w13_nvfp4_moe8_w13_nvfp4_out(
 #pragma unroll
             for (int nt = 0; nt < NT; ++nt) {
                 // b0 holds k = 2t, 2t+1 (byte t of the k16 step), b1 k + 8 (byte t + 4).
+                // sfb packs the 4 E4M3 block-16 scales for the k=64 slice in bytes 0..3.
                 const int r = st * BN + wn * WN + nt * 8 + lane / 4;
                 const uint8_t* const qb = &sbq[r * 48 + ks * 8 + lane % 4];
-                uint32_t h[2];
-                eg_e2m1x4_to_bf16x4(qb[0] | (uint32_t)qb[4] << 8, h);
-                const float sf = eg_e4m3_to_f32(sbs[r * 4 + ks]);
-                bf[nt][0] = eg_pack_bf16x2(eg_bf16_to_f32(h[0]) * sf, eg_bf16_hi_to_f32(h[0]) * sf);
-                bf[nt][1] = eg_pack_bf16x2(eg_bf16_to_f32(h[1]) * sf, eg_bf16_hi_to_f32(h[1]) * sf);
+                const uint32_t sfb = *reinterpret_cast<const uint32_t*>(&sbs[r * 4]);
+                const uint32_t s_e4m3 = (sfb >> (8 * ks)) & 0xffu;
+                eg_dequant_nvfp4(qb[0] | (uint32_t)qb[4] << 8, s_e4m3, bf[nt]);
             }
 #pragma unroll
             for (int mt = 0; mt < MT; ++mt)
@@ -512,7 +586,7 @@ __global__ void __launch_bounds__(256) moe8_w13_nvfp4_moe8_w13_nvfp4_out(
 #pragma unroll
             for (int i = 0; i < 4; ++i) {
                 const int m = bm0 + wm * WM + mt * 16 + lane / 4 + 8 * (i / 2);
-                const int n = blockIdx.x * (BN / 2) + wn * (WN / 2) + nt * 8 + 2 * (lane % 4) + (i & 1);
+                const int n = tile_n * (BN / 2) + wn * (WN / 2) + nt * 8 + 2 * (lane % 4) + (i & 1);
                 if (m >= row1) continue;
                 const float v = acc[mt][nt][i] * gs;
                 const float u = acc[mt][nt + NT / 2][i] * gs;

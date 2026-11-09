@@ -381,6 +381,67 @@ func TestSelectSchedulesTileWGMMATargets(t *testing.T) {
 	}
 }
 
+func TestIsBlackwellAndFP4Schedules(t *testing.T) {
+	parallelTest(t)
+	bTile := NewBuilder()
+	xTile := bTile.Input("x", BF16, 16, 4096)
+	wqTile := bTile.Input("wq", U8, 8, 8192, 2048)
+	wsfTile := bTile.Input("wsf", U8, 8, 8192, 256)
+	wgsTile := bTile.Input("wgs", F32, 8)
+	offsets := bTile.Input("offsets", I32, 9)
+	rows := bTile.Input("rows", I32, 128)
+	tileExpr, err := Optimize(bTile.G, bTile.SwiGLU(bTile.GroupedMatMul(xTile, bTile.NVFP4(wqTile, wsfTile, wgsTile), offsets, rows)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bSkinny := NewBuilder()
+	xSkinny := bSkinny.Input("x", BF16, 4, 2048)
+	wqSkinny := bSkinny.Input("wq", U8, 16, 1024)
+	wsfSkinny := bSkinny.Input("wsf", U8, 16, 128)
+	wgsSkinny := bSkinny.Input("wgs", F32, 1)
+	skinnyExpr, err := Optimize(bSkinny.G, bSkinny.MatMul(xSkinny, bSkinny.NVFP4(wqSkinny, wsfSkinny, wgsSkinny)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, target := range targetGoldenTargets {
+		wantBlackwell := target == "sm_100a" || target == "sm_103a" || target == "sm_110" || target == "sm_120" || target == "sm_121a"
+		cfg := targetCostConfig(target)
+		if got := cfg.isBlackwell(); got != wantBlackwell {
+			t.Errorf("%s isBlackwell() = %t, want %t", target, got, wantBlackwell)
+		}
+
+		tilePlan, err := CompileFor(tileExpr, "w13_nvfp4", BF16, target)
+		if err != nil {
+			t.Fatalf("%s tile CompileFor: %v", target, err)
+		}
+		if err := tilePlan.SelectSchedules(cfg); err != nil {
+			t.Fatalf("%s tile SelectSchedules: %v", target, err)
+		}
+		if got := tilePlan.Kernels[0].Tile.BlackwellFP4; got != wantBlackwell {
+			t.Errorf("%s TileGEMM.BlackwellFP4 = %t, want %t", target, got, wantBlackwell)
+		}
+
+		// Use generic Compile so sm_100a/sm_103a also test SkinnyGEMM schedule selection.
+		skinnyPlan, err := Compile(skinnyExpr, "skinny_nvfp4", F32)
+		if err != nil {
+			t.Fatalf("%s skinny Compile: %v", target, err)
+		}
+		if err := skinnyPlan.SelectSchedules(cfg); err != nil {
+			t.Fatalf("%s skinny SelectSchedules: %v", target, err)
+		}
+		if got := skinnyPlan.Kernels[0].GEMM.BlackwellFP4; got != wantBlackwell {
+			t.Errorf("%s SkinnyGEMM.BlackwellFP4 = %t, want %t", target, got, wantBlackwell)
+		}
+	}
+	for _, dev := range []string{"GB300", "B300", "Thor"} {
+		if !(CostConfig{Device: dev}).isBlackwell() {
+			t.Errorf("Device %q isBlackwell() = false, want true", dev)
+		}
+	}
+}
+
 func ExampleCompileWithCost() {
 	b := NewBuilder()
 	x := b.Input("x", BF16, 128, 256)
