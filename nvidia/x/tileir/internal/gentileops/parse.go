@@ -24,8 +24,6 @@ package main
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -260,11 +258,7 @@ var (
 )
 
 // parseOpcodes reads the opcode assignments from BytecodeOpcodes.td.
-func parseOpcodes(path string) (map[string]uint32, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
+func parseOpcodes(b []byte) (map[string]uint32, error) {
 	res := make(map[string]uint32)
 	for _, m := range opcodeRe.FindAllStringSubmatch(string(b), -1) {
 		v, err := strconv.ParseUint(strings.TrimPrefix(m[2], "0x"), 16, 32)
@@ -282,7 +276,7 @@ func parseOpcodes(path string) (map[string]uint32, error) {
 		res[m[1]] = uint32(v)
 	}
 	if len(res) == 0 {
-		return nil, fmt.Errorf("no opcodes found in %s", path)
+		return nil, fmt.Errorf("no opcodes found")
 	}
 	return res, nil
 }
@@ -430,11 +424,7 @@ func extractList(body, field, head string) (string, bool) {
 }
 
 // parseOps reads Ops.td and returns every operation definition in it.
-func parseOps(path string, opcodes map[string]uint32) ([]Op, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
+func parseOps(b []byte, opcodes map[string]uint32) ([]Op, error) {
 	src := string(b)
 	locs := defRe.FindAllStringSubmatchIndex(src, -1)
 	var ops []Op
@@ -495,19 +485,26 @@ func parseOps(path string, opcodes map[string]uint32) ([]Op, error) {
 		ops = append(ops, op)
 	}
 	if len(ops) == 0 {
-		return nil, fmt.Errorf("no operation definitions found in %s", path)
+		return nil, fmt.Errorf("no operation definitions found")
 	}
 	return ops, nil
 }
 
-// load parses both TableGen sources out of a cuda-tile checkout.
-func load(root string) ([]Op, error) {
-	dir := filepath.Join(root, "include", "cuda_tile", "Dialect", "CudaTile", "IR")
-	opcodes, err := parseOpcodes(filepath.Join(dir, "BytecodeOpcodes.td"))
+// load parses both TableGen sources, BytecodeOpcodes.td and Ops.td, which
+// read returns by name.
+func load(read func(name string) ([]byte, error)) ([]Op, error) {
+	b, err := read("BytecodeOpcodes.td")
+	if err != nil {
+		return nil, err
+	}
+	opcodes, err := parseOpcodes(b)
 	if err != nil {
 		return nil, fmt.Errorf("parsing opcodes: %w", err)
 	}
-	ops, err := parseOps(filepath.Join(dir, "Ops.td"), opcodes)
+	if b, err = read("Ops.td"); err != nil {
+		return nil, err
+	}
+	ops, err := parseOps(b, opcodes)
 	if err != nil {
 		return nil, fmt.Errorf("parsing ops: %w", err)
 	}

@@ -21,6 +21,11 @@ type attrSpec struct {
 	// payload is written only when that bit is set.
 	Optional bool
 
+	// Since is the bytecode version that introduced the attribute. A
+	// required attribute newer than its operation is written only in files
+	// of version Since or later (BytecodeGen.cpp:541-557).
+	Since BytecodeVersion
+
 	// Unit says the attribute is a UnitAttr, whose flags bit is its entire
 	// encoding: no payload follows, set or clear
 	// (BytecodeGen.cpp:445-447). A Unit attribute is always Optional.
@@ -49,6 +54,9 @@ type flagBit struct {
 // see internal/gentileops.
 type opSpec struct {
 	Opcode uint32
+
+	// Since is the bytecode version that introduced the operation.
+	Since BytecodeVersion
 
 	// NumResults is the count of results, and VariadicResults says whether a
 	// count varint precedes the result type indices.
@@ -95,4 +103,4 @@ func lookupOpSpec(mnemonic string) (opSpec, bool) {
 	return s, ok
 }
 
-//go:generate go run ./internal/gentileops -root ../../../../../NVIDIA/cuda-tile -out opspec_gen.go
+//go:generate go run ./internal/gentileops -root ../../../../../NVIDIA/cuda-tile -ref v13.5.0 -out opspec_gen.go
