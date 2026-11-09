@@ -235,7 +235,7 @@ func (s *ContentionTimelineScanner) SampleOnce(now time.Time) {
 			continue
 		}
 		pid, err := strconv.Atoi(entry.Name())
-		if err != nil || pid <= 0 || pid == s.cfg.SelfPID {
+		if err != nil || pid <= 0 || pid == s.cfg.SelfPID || descendsInProc(s.cfg.ProcRoot, pid, []int{s.cfg.SelfPID}) {
 			continue
 		}
 		if descendsInProc(s.cfg.ProcRoot, pid, s.cfg.EnginePIDs) {

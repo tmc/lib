@@ -816,3 +816,37 @@ func medianFloat64(xs []float64) float64 {
 	}
 	return 0.5 * (cp[mid-1] + cp[mid])
 }
+
+func TestContentionTimelineIgnoresSelfDescendants(t *testing.T) {
+	procRoot := filepath.Join(t.TempDir(), "proc")
+	selfPID := 20000
+	selfChildPID := 20001
+	foreignPID := 30000
+
+	writeFakeProcProcess(t, procRoot, selfPID, 1, "servebench", 10, 5, nil, nil)
+	writeFakeProcProcess(t, procRoot, selfChildPID, selfPID, "nvidia-smi", 5, 2,
+		[]string{"/dev/nvidia0", "/dev/nvidiactl"}, nil)
+
+	sc := NewContentionTimelineScanner(ContentionTimelineConfig{
+		ProcRoot:   procRoot,
+		GPUIndex:   0,
+		EnginePIDs: []int{10000},
+		SelfPID:    selfPID,
+		Interval:   10 * time.Millisecond,
+	})
+	now := time.Now()
+	sc.SampleOnce(now)
+	tl := sc.Timeline(now.Add(20 * time.Millisecond))
+	if len(tl.GPUIntervals) != 0 {
+		t.Fatalf("expected self-descendant nvidia-smi child to be ignored, got %+v", tl.GPUIntervals)
+	}
+
+	// Verify a non-descendant foreign process on the same GPU is still caught.
+	writeFakeProcProcess(t, procRoot, foreignPID, 1, "foreign-proc", 10, 2,
+		[]string{"/dev/nvidia0", "/dev/nvidiactl"}, nil)
+	sc.SampleOnce(now.Add(30 * time.Millisecond))
+	tl = sc.Timeline(now.Add(40 * time.Millisecond))
+	if len(tl.GPUIntervals) != 1 || tl.GPUIntervals[0].PID != foreignPID {
+		t.Fatalf("expected foreign PID %d to be recorded, got %+v", foreignPID, tl.GPUIntervals)
+	}
+}
