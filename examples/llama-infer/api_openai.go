@@ -24,11 +24,14 @@ type ChatMessage struct {
 
 // ChatCompletionRequest is the incoming payload for /v1/chat/completions.
 type ChatCompletionRequest struct {
-	Model     string        `json:"model"`
-	Messages  []ChatMessage `json:"messages"`
-	Prompt    string        `json:"prompt,omitempty"`
-	User      string        `json:"user,omitempty"`
-	MaxTokens int           `json:"max_tokens,omitempty"`
+	Model    string        `json:"model"`
+	Messages []ChatMessage `json:"messages"`
+	Prompt   string        `json:"prompt,omitempty"`
+	User     string        `json:"user,omitempty"`
+	// MaxCompletionTokens limits the completion length. It takes
+	// precedence over MaxTokens, the older spelling.
+	MaxCompletionTokens int `json:"max_completion_tokens,omitempty"`
+	MaxTokens           int `json:"max_tokens,omitempty"`
 	// Temperature, TopP, TopK, MinP and Seed are the sampling parameters.
 	// An absent or zero temperature selects the greedy argmax token; see
 	// SamplerConfig for the rest.
@@ -53,7 +56,7 @@ type ChatCompletionRequest struct {
 	// Stop ends generation at the first occurrence of any of its strings,
 	// which are not included in the output.
 	Stop StopList `json:"stop,omitempty"`
-	// IgnoreEOS generates exactly MaxTokens tokens.
+	// IgnoreEOS generates exactly the completion limit's tokens.
 	IgnoreEOS bool `json:"ignore_eos,omitempty"`
 	// MinTokens is the number of tokens generated before end of sequence
 	// is honored.
@@ -361,7 +364,12 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 		prompt = "The key to scalable AI architectures is"
 	}
 
-	maxTokens := s.requestMaxTokens(req.MaxTokens)
+	limit, err := req.completionLimit()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	maxTokens := s.requestMaxTokens(limit)
 	minTokens := req.MinTokens
 	if req.IgnoreEOS {
 		minTokens = maxTokens
@@ -555,6 +563,23 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// completionLimit returns the most tokens req asks to generate:
+// max_completion_tokens if set, else max_tokens, else 0 for the server's
+// default.
+func (req *ChatCompletionRequest) completionLimit() (int, error) {
+	switch {
+	case req.MaxCompletionTokens < 0:
+		return 0, fmt.Errorf("max_completion_tokens %d is negative", req.MaxCompletionTokens)
+	case req.MaxTokens < 0:
+		return 0, fmt.Errorf("max_tokens %d is negative", req.MaxTokens)
+	case req.MaxCompletionTokens > 0:
+		return req.MaxCompletionTokens, nil
+	case req.MaxTokens > 0:
+		return req.MaxTokens, nil
+	}
+	return 0, nil
 }
 
 func finishReason(stopped bool, tokens, maxTokens int) string {

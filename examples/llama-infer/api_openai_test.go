@@ -118,6 +118,35 @@ func TestOpenAIEndpoints(t *testing.T) {
 	}
 }
 
+func TestCompletionLimit(t *testing.T) {
+	tests := []struct {
+		name    string
+		body    string
+		want    int
+		wantErr bool
+	}{
+		{"default", `{}`, 0, false},
+		{"max_tokens", `{"max_tokens":7}`, 7, false},
+		{"max_completion_tokens", `{"max_completion_tokens":9}`, 9, false},
+		{"max_completion_tokens wins", `{"max_completion_tokens":9,"max_tokens":7}`, 9, false},
+		{"zero max_completion_tokens falls back", `{"max_completion_tokens":0,"max_tokens":7}`, 7, false},
+		{"negative max_completion_tokens", `{"max_completion_tokens":-1,"max_tokens":7}`, 0, true},
+		{"negative max_tokens", `{"max_tokens":-1}`, 0, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var req ChatCompletionRequest
+			if err := json.Unmarshal([]byte(tt.body), &req); err != nil {
+				t.Fatal(err)
+			}
+			got, err := req.completionLimit()
+			if (err != nil) != tt.wantErr || got != tt.want {
+				t.Errorf("completionLimit(%s) = %d, %v; want %d, error %v", tt.body, got, err, tt.want, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestRequestSlotScheduler(t *testing.T) {
 	srv := NewTelemetryServer(&ModelEngine{}, Config{})
 	firstRelease, err := srv.acquireRequestSlot(context.Background(), "first", "user-a", "chat_completion", false)

@@ -164,6 +164,12 @@ func TestCompletionsStream(t *testing.T) {
 			want:    streamResult{text: "abcdef", finish: "length", usage: &Usage{PromptTokens: 0, CompletionTokens: 6, TotalTokens: 6}, done: true},
 		},
 		{
+			name:    "max_completion_tokens over max_tokens",
+			backend: scriptBackend{text: "abcdefgh", eos: 3},
+			body:    `{"prompt":"p","max_completion_tokens":5,"max_tokens":2,"stream":true,"ignore_eos":true,"stream_options":{"include_usage":true}}`,
+			want:    streamResult{text: "abcde", finish: "length", usage: &Usage{PromptTokens: 0, CompletionTokens: 5, TotalTokens: 5}, done: true},
+		},
+		{
 			name:    "min tokens",
 			backend: scriptBackend{text: "abcdefgh", eos: 3},
 			body:    `{"prompt":"p","max_tokens":6,"stream":true,"min_tokens":6}`,
