@@ -129,3 +129,35 @@ func roundE2M1(f float32) float32 {
 	}
 	return float32(math.Copysign(a, float64(f)))
 }
+
+// E2M1bits returns the 4-bit float4_e2m1fn encoding of f in the low bits
+// of the result, rounded to nearest even and saturating finite values and
+// infinities to ±6, as cvt.rn.satfinite.e2m1x2.f32 does. Bit 3 is the
+// sign, which a value rounding to zero keeps. NaN encodes as +6 (0x7).
+func E2M1bits(f float32) uint8 {
+	r := roundE2M1(f)
+	var b uint8
+	if math.Signbit(float64(r)) {
+		b = 8
+		r = -r
+	}
+	switch r {
+	case 3:
+		return b | 5
+	case 4:
+		return b | 6
+	case 6:
+		return b | 7
+	}
+	return b | uint8(r*2) // 0, 0.5, 1, 1.5, 2
+}
+
+// E2M1frombits returns the value of the float4_e2m1fn encoding in the low
+// 4 bits of b. Every encoding is finite; 0x8 is -0.
+func E2M1frombits(b uint8) float32 {
+	v := [8]float32{0, 0.5, 1, 1.5, 2, 3, 4, 6}[b&7]
+	if b&8 != 0 {
+		return -v
+	}
+	return v
+}

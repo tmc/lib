@@ -328,3 +328,116 @@ func oldE4M3frombits(b uint8) float32 {
 	}
 	return v
 }
+
+func TestE2M1bits(t *testing.T) {
+	nan := float32(math.NaN())
+	tests := []struct {
+		name string
+		in   float32
+		want uint8
+	}{
+		{"+0", 0, 0x0},
+		{"-0", float32(math.Copysign(0, -1)), 0x8},
+		{"0.5", 0.5, 0x1},
+		{"1", 1, 0x2},
+		{"1.5", 1.5, 0x3},
+		{"2", 2, 0x4},
+		{"3", 3, 0x5},
+		{"4", 4, 0x6},
+		{"6", 6, 0x7},
+		{"-0.5", -0.5, 0x9},
+		{"-1", -1, 0xa},
+		{"-1.5", -1.5, 0xb},
+		{"-2", -2, 0xc},
+		{"-3", -3, 0xd},
+		{"-4", -4, 0xe},
+		{"-6", -6, 0xf},
+
+		// Ties between adjacent values go to the even code.
+		{"tie 0.25", 0.25, 0x0},
+		{"tie 0.75", 0.75, 0x2},
+		{"tie 1.25", 1.25, 0x2},
+		{"tie 1.75", 1.75, 0x4},
+		{"tie 2.5", 2.5, 0x4},
+		{"tie 3.5", 3.5, 0x6},
+		{"tie 5", 5, 0x6},
+		{"tie -0.25", -0.25, 0x8},
+		{"tie -0.75", -0.75, 0xa},
+		{"tie -1.25", -1.25, 0xa},
+		{"tie -1.75", -1.75, 0xc},
+		{"tie -2.5", -2.5, 0xc},
+		{"tie -3.5", -3.5, 0xe},
+		{"tie -5", -5, 0xe},
+
+		// Just off each tie.
+		{"above 0.25", 0.2500001, 0x1},
+		{"below 0.75", 0.7499999, 0x1},
+		{"above 1.25", 1.2500001, 0x3},
+		{"below 1.75", 1.7499999, 0x3},
+		{"above 2.5", 2.5000002, 0x5},
+		{"below 3.5", 3.4999998, 0x5},
+		{"above 5", 5.0000005, 0x7},
+
+		// The subnormal step: 0.5 is the only subnormal, and anything
+		// below 0.25 in magnitude, float32 subnormals included, is ±0.
+		{"0.1", 0.1, 0x0},
+		{"0.3", 0.3, 0x1},
+		{"-0.1", -0.1, 0x8},
+		{"-0.3", -0.3, 0x9},
+		{"min subnormal", math.Float32frombits(1), 0x0},
+		{"-min subnormal", -math.Float32frombits(1), 0x8},
+
+		// Finite overflow and infinities saturate to ±6.
+		{"6.5", 6.5, 0x7},
+		{"7", 7, 0x7},
+		{"-100", -100, 0xf},
+		{"max float32", math.MaxFloat32, 0x7},
+		{"-max float32", -math.MaxFloat32, 0xf},
+		{"+Inf", float32(math.Inf(1)), 0x7},
+		{"-Inf", float32(math.Inf(-1)), 0xf},
+
+		// NaN of either sign is +6.
+		{"NaN", nan, 0x7},
+		{"-NaN", -nan, 0x7},
+		{"NaN payload", math.Float32frombits(0xffc00001), 0x7},
+	}
+	for _, tt := range tests {
+		if got := E2M1bits(tt.in); got != tt.want {
+			t.Errorf("E2M1bits(%v) [%s] = %#x, want %#x", tt.in, tt.name, got, tt.want)
+		}
+	}
+}
+
+// TestE2M1bitsNearest checks E2M1bits against a nearest-grid search on the
+// codec inputs, and that it agrees with E2M1.Round and E2M1frombits.
+func TestE2M1bitsNearest(t *testing.T) {
+	for _, u := range codecInputs() {
+		f := math.Float32frombits(u)
+		if f != f {
+			continue
+		}
+		got := E2M1bits(f)
+		if v, want := E2M1frombits(got), e2m1Nearest(f); math.Float32bits(v) != math.Float32bits(want) {
+			t.Fatalf("E2M1frombits(E2M1bits(%v)) = %v, want %v", f, v, want)
+		}
+		if v, want := E2M1frombits(got), E2M1.Round(f); math.Float32bits(v) != math.Float32bits(want) {
+			t.Fatalf("E2M1frombits(E2M1bits(%v)) = %v, E2M1.Round = %v", f, v, want)
+		}
+	}
+}
+
+func TestE2M1frombits(t *testing.T) {
+	want := [16]float32{0, 0.5, 1, 1.5, 2, 3, 4, 6, 0, -0.5, -1, -1.5, -2, -3, -4, -6}
+	for b := range uint8(16) {
+		got := E2M1frombits(b)
+		if got != want[b] || math.Signbit(float64(got)) != (b&8 != 0) {
+			t.Errorf("E2M1frombits(%#x) = %v, want %v", b, got, want[b])
+		}
+		if back := E2M1bits(got); back != b {
+			t.Errorf("E2M1bits(E2M1frombits(%#x)) = %#x", b, back)
+		}
+		if E2M1frombits(b|0xf0) != got {
+			t.Errorf("E2M1frombits(%#x) reads the high nibble", b|0xf0)
+		}
+	}
+}

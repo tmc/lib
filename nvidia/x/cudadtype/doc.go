@@ -8,9 +8,10 @@
 // ([DType.Round]). A DType marshals as its name, so specs round-trip
 // through JSON.
 //
-// [BF16bits], [F16bits] and [E4M3bits] encode a float32 as the device does,
-// and [BF16frombits], [F16frombits] and [E4M3frombits] decode, in the style
-// of [math.Float32bits] and [math.Float32frombits].
+// [BF16bits], [F16bits], [E4M3bits] and [E2M1bits] encode a float32 as
+// the device does, and [BF16frombits], [F16frombits], [E4M3frombits] and
+// [E2M1frombits] decode, in the style of [math.Float32bits] and
+// [math.Float32frombits].
 //
 // The numeric values are stable: F32 is 1 and the zero DType means no type.
 //

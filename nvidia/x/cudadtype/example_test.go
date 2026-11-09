@@ -57,6 +57,16 @@ func ExampleE4M3frombits() {
 	// Output: 1 448 NaN
 }
 
+func ExampleE2M1bits() {
+	fmt.Printf("%#x %#x %#x\n", cudadtype.E2M1bits(1.75), cudadtype.E2M1bits(-0.75), cudadtype.E2M1bits(100))
+	// Output: 0x4 0xa 0x7
+}
+
+func ExampleE2M1frombits() {
+	fmt.Println(cudadtype.E2M1frombits(0x4), cudadtype.E2M1frombits(0xa), cudadtype.E2M1frombits(0x7))
+	// Output: 2 -1 6
+}
+
 func ExampleDType_Round() {
 	for _, d := range []cudadtype.DType{cudadtype.BF16, cudadtype.F16, cudadtype.E4M3, cudadtype.E2M1} {
 		fmt.Println(d, d.Round(0.3), d.Round(5))
