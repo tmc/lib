@@ -40,6 +40,7 @@ type serveBackend struct {
 	mu         sync.Mutex
 	free       []int
 	gen        []uint64 // generation of the sequence holding each slot; 0 if free
+	slotKV     *serveSlotKV
 	next       uint64
 	live       int // prefilled sequences not yet released
 	pending    []*servePrompt
@@ -64,6 +65,8 @@ type servePrompt struct {
 	tokens           []int32
 	next             int   // first position not yet computed
 	first            int32 // the token after the prompt, once done
+	slotMatched      int
+	prepareGen       uint64
 	prefixChecked    bool
 	queuedAt         time.Time
 	admissionStepID  uint64
@@ -137,7 +140,7 @@ func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend,
 		step.telemetry = openGPUMonitor(bus, busErr, os.Stderr)
 		step.telemetry.reportUnavailable()
 	}
-	b := &serveBackend{engine: engine, cfg: cudaServingConfig(engine, cfg), step: step, gen: make([]uint64, slots), syncDetok: snapshot.Prefill.SyncDetokenize}
+	b := &serveBackend{engine: engine, cfg: cudaServingConfig(engine, cfg), step: step, gen: make([]uint64, slots), slotKV: newServeSlotKV(slots), syncDetok: snapshot.Prefill.SyncDetokenize}
 	for i := slots - 1; i >= 0; i-- {
 		b.free = append(b.free, i)
 	}
@@ -169,19 +172,26 @@ func (b *serveBackend) samples() bool { return b.desc == nil && b.step.tp == nil
 func (b *serveBackend) tracesRequests() bool { return b.step.reqTrace != nil }
 
 func (b *serveBackend) acquire() (serveSequence, error) {
+	seq, _, err := b.acquireForPrompt(nil, false)
+	return seq, err
+}
+
+func (b *serveBackend) acquireForPrompt(tokens []int32, prefixCacheEnabled bool) (serveSequence, int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
-		return serveSequence{}, errors.New("backend closed")
+		return serveSequence{}, 0, errors.New("backend closed")
 	}
 	if len(b.free) == 0 {
-		return serveSequence{}, errors.New("no free KV slot")
+		return serveSequence{}, 0, errors.New("no free KV slot")
 	}
-	slot := b.free[len(b.free)-1]
-	b.free = b.free[:len(b.free)-1]
+	idx, matched := b.slotKV.selectFreeSlot(b.free, tokens, prefixCacheEnabled)
+	slot := b.free[idx]
+	b.free = append(b.free[:idx], b.free[idx+1:]...)
 	b.next++
 	b.gen[slot] = b.next
-	return serveSequence{slot: slot, gen: b.next}, nil
+	b.slotKV.onAcquire(slot, matched)
+	return serveSequence{slot: slot, gen: b.next}, matched, nil
 }
 
 // release frees seq's slot. It reports whether seq held it.
@@ -249,6 +259,7 @@ func (b *serveBackend) StartPrefill(requests []continuousbatch.PrefillRequest, r
 // failed with err.
 func (b *serveBackend) finishPrompt(p *servePrompt, err error) time.Duration {
 	if err != nil {
+		b.invalidateSlotKV(p.seq.slot)
 		b.release(p.seq)
 		p.report(continuousbatch.Result{Err: fmt.Errorf("cuda prefill: %w", err)})
 		return 0
@@ -260,6 +271,7 @@ func (b *serveBackend) finishPrompt(p *servePrompt, err error) time.Duration {
 		text, err = b.engine.tokenizer.Decode([]int32{p.first})
 		detokDur = time.Since(t0)
 		if err != nil {
+			b.invalidateSlotKV(p.seq.slot)
 			b.release(p.seq)
 			p.report(continuousbatch.Result{Err: fmt.Errorf("cuda prefill: decode token: %w", err)})
 			return detokDur
@@ -296,7 +308,7 @@ func (b *serveBackend) newPrompt(req continuousbatch.PrefillRequest) (*serveProm
 	if len(tokens) == 0 || len(tokens) >= b.step.cfg.MaxSeqLen {
 		return nil, fmt.Errorf("prompt of %d tokens does not fit %d positions", len(tokens), b.step.cfg.MaxSeqLen)
 	}
-	seq, err := b.acquire()
+	seq, matched, err := b.acquireForPrompt(tokens, b.prefixCacheEnabled())
 	if err != nil {
 		return nil, err
 	}
@@ -304,7 +316,7 @@ func (b *serveBackend) newPrompt(req continuousbatch.PrefillRequest) (*serveProm
 	if queuedAt.IsZero() {
 		queuedAt = time.Now()
 	}
-	return &servePrompt{seq: seq, state: req.State, tokens: tokens, queuedAt: queuedAt}, nil
+	return &servePrompt{seq: seq, state: req.State, tokens: tokens, slotMatched: matched, queuedAt: queuedAt}, nil
 }
 
 // drain runs prefill-only steps while prompts are pending and no sequence
@@ -394,6 +406,7 @@ func (b *serveBackend) runRowsLocked(ctx context.Context, decode []serveRow, dec
 		}
 		firstChunk := !p.prefixChecked
 		if firstChunk {
+			p.prepareGen = snapshot.Generation
 			b.preparePromptPrefixLocked(p, snapshot.Prefill.PrefixCache)
 		}
 		startPos := p.next
@@ -483,15 +496,29 @@ func (b *serveBackend) runRowsLocked(ctx context.Context, decode []serveRow, dec
 	default:
 		next, err = b.runStep(ctx, rows, outputs, plan)
 	}
+	if err != nil {
+		b.step.abortPrefixStep()
+	}
 	b.mu.Lock()
+	if err != nil {
+		for _, r := range decode {
+			b.slotKV.invalidateSlot(r.slot)
+		}
+	}
 	j := len(decode)
 	var done []*servePrompt
 	for _, pt := range parts {
 		switch {
 		case err != nil:
+			b.slotKV.invalidateSlot(pt.p.seq.slot)
 		case pt.last:
 			pt.p.first = next[j]
 			j++
+			if snapshot.Prefill.PrefixCache && snapshot.Generation == pt.p.prepareGen {
+				b.slotKV.commitPrompt(pt.p.seq.slot, pt.p.tokens)
+			} else {
+				b.slotKV.invalidateSlot(pt.p.seq.slot)
+			}
 		default:
 			continue
 		}

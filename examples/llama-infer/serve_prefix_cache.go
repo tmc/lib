@@ -48,19 +48,28 @@ func newServePrefixCacheState(capacity int, bytesPerBlock int64) *servePrefixCac
 	}
 }
 
-func (s *servePrefixCacheState) observePrompt(tokens []int32, enabled bool) cudakv.PrefixBlockMatch {
+// observePromptWithSlot evaluates both L1 in-place slot KV reuse
+// (slotCachedTokens) and the L2 16-token block pool for tokens, selects
+// whichever tier matches more tokens (preferring L1 on ties for zero-copy
+// reuse), and records the prompt's token and hit/miss counters once.
+func (s *servePrefixCacheState) observePromptWithSlot(tokens []int32, slotCachedTokens int, enabled bool) (cachedTokens int, usePool bool, l2Match cudakv.PrefixBlockMatch) {
 	if !enabled || s == nil || len(tokens) == 0 {
-		return cudakv.PrefixBlockMatch{}
+		return 0, false, cudakv.PrefixBlockMatch{}
 	}
-	match := s.cache.MatchPrompt(tokens)
+	l2Match = s.cache.MatchPrompt(tokens)
+	cachedTokens = slotCachedTokens
+	if l2Match.CachedTokens > slotCachedTokens && len(l2Match.Blocks) > 0 {
+		cachedTokens = l2Match.CachedTokens
+		usePool = true
+	}
 	s.totalTokens.Add(uint64(len(tokens)))
-	if match.CachedTokens > 0 {
-		s.hitsTokens.Add(uint64(match.CachedTokens))
+	if cachedTokens > 0 {
+		s.hitsTokens.Add(uint64(cachedTokens))
 		s.hitsPrompts.Add(1)
 	} else {
 		s.missPrompts.Add(1)
 	}
-	return match
+	return cachedTokens, usePool, l2Match
 }
 
 func (s *servePrefixCacheState) storeBlocks(tokens []int32, upToTokens int) []cudakv.PrefixBlockWrite {
@@ -82,6 +91,9 @@ func (s *servePrefixCacheState) counters() (hits, total uint64, rate float64) {
 	return hits, total, rate
 }
 
+// prefixCacheMetrics reports L2 block-pool occupancy (Entries and Bytes; L1
+// in-place slot KV reuse resides in existing sequence slots at zero extra pool
+// bytes) alongside unified L1+L2 prompt hit, miss, and saved-token counters.
 func (s *servePrefixCacheState) prefixCacheMetrics() PrefixCacheMetrics {
 	if s == nil {
 		return PrefixCacheMetrics{}
@@ -117,7 +129,7 @@ func (s *TelemetryServer) prefixCacheEnabled() bool {
 func (s *TelemetryServer) prefixCacheTelemetryReason() string {
 	if s != nil {
 		if _, ok := s.continuousEngine.(servingPrometheusPrefixMetrics); ok {
-			return "16-token content-addressed KV block pool copies matched prefixes into active sequence slots"
+			return "in-place slot KV reuse and 16-token content-addressed KV block pool serve matched prompt prefixes"
 		}
 	}
 	return "bounded snapshots are captured from and restored into active KV buffers"

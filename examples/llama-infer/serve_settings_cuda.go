@@ -167,6 +167,7 @@ func (b *serveBackend) transitionSettings(ctx context.Context, prev, next *serve
 	if prepared != nil {
 		b.step.commitStepLog(prepared)
 	}
+	b.resetSlotKV()
 	b.step.hostTiming = next.Tracing.HostTiming
 	b.step.tp.syncSettings(next)
 	activate()
@@ -255,6 +256,7 @@ func (b *serveBackend) warmSettings(ctx context.Context, next *servesettings.Sna
 	for _, g := range oldGraphs {
 		_ = g.Destroy()
 	}
+	b.resetSlotKV()
 	s.warmStats = stats
 	if stats.DeviceBytesDelta != nil {
 		log.Printf("serve graph warmup: graphs=%d duration_ms=%.3f device_bytes_delta=%d", stats.GraphCount, stats.DurationMS, *stats.DeviceBytesDelta)

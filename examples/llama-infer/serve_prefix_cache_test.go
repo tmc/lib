@@ -48,7 +48,7 @@ func TestServePrefixCacheCumulativeBlockHashingAndSuffixInvariant(t *testing.T) 
 
 	// 1. Exact 128-token prompt with all 8 blocks cached must match at most 7
 	// blocks (112 tokens) so 16 suffix tokens remain to prefill (16*B < L).
-	match128 := state.observePrompt(system, true)
+	_, _, match128 := state.observePromptWithSlot(system, 0, true)
 	if match128.CachedTokens != 112 || match128.SuffixStart != 112 || len(match128.Blocks) != 7 {
 		t.Fatalf("128-token match = %+v, want CachedTokens=112 SuffixStart=112 len(Blocks)=7", match128)
 	}
@@ -62,7 +62,7 @@ func TestServePrefixCacheCumulativeBlockHashingAndSuffixInvariant(t *testing.T) 
 	state.reset()
 	state.storeBlocks(system, len(system))
 	prompt160 := append(append([]int32(nil), system...), makeServePrefixTokens(32, 9000)...)
-	match160 := state.observePrompt(prompt160, true)
+	_, _, match160 := state.observePromptWithSlot(prompt160, 0, true)
 	if match160.CachedTokens != 128 || match160.SuffixStart != 128 || !reflect.DeepEqual(match160.Blocks, []int{0, 1, 2, 3, 4, 5, 6, 7}) {
 		t.Fatalf("160-token match = %+v, want 128 cached tokens across blocks 0..7", match160)
 	}
@@ -82,23 +82,23 @@ func TestServePrefixCacheMutationAndCorruptedHashInvalidation(t *testing.T) {
 	full := append(append([]int32(nil), system...), suffix...)
 	state.storeBlocks(system, len(system))
 
-	// With enabled=false (-serve-prefix-cache=false), observePrompt must be a
-	// pure no-op and must not increment any token or prompt counters.
-	disabledMatch := state.observePrompt(full, false)
+	// With enabled=false (-serve-prefix-cache=false), observePromptWithSlot must
+	// be a pure no-op and must not increment any token or prompt counters.
+	_, _, disabledMatch := state.observePromptWithSlot(full, 0, false)
 	if disabledMatch.CachedTokens != 0 || len(disabledMatch.Blocks) != 0 {
-		t.Fatalf("observePrompt(enabled=false) = %+v, want zero match", disabledMatch)
+		t.Fatalf("observePromptWithSlot(enabled=false) = %+v, want zero match", disabledMatch)
 	}
 	if h, tot, _ := state.counters(); h != 0 || tot != 0 {
-		t.Fatalf("counters after observePrompt(enabled=false) = (%d, %d), want (0, 0)", h, tot)
+		t.Fatalf("counters after observePromptWithSlot(enabled=false) = (%d, %d), want (0, 0)", h, tot)
 	}
 	if pm := state.prefixCacheMetrics(); pm.Hits != 0 || pm.Misses != 0 {
-		t.Fatalf("prefixCacheMetrics after observePrompt(enabled=false) = %+v, want 0 hits and 0 misses", pm)
+		t.Fatalf("prefixCacheMetrics after observePromptWithSlot(enabled=false) = %+v, want 0 hits and 0 misses", pm)
 	}
 
 	for k := 0; k < 8; k++ {
 		mut := append([]int32(nil), full...)
 		mut[k*16+7] ^= 0x3fff
-		got := state.observePrompt(mut, true)
+		_, _, got := state.observePromptWithSlot(mut, 0, true)
 		wantCached := k * 16
 		if got.CachedTokens != wantCached || len(got.Blocks) != k {
 			t.Fatalf("single-token mutation in block %d: CachedTokens=%d len(Blocks)=%d, want %d and %d",
@@ -141,7 +141,7 @@ func TestServePrefixCachePrometheusMetricsAndLiveSetting(t *testing.T) {
 	srv.prefixState.storeBlocks(system, len(system))
 	for i := 0; i < 4; i++ {
 		prompt := append(append([]int32(nil), system...), makeServePrefixTokens(32, int32(2000+i*100))...)
-		srv.prefixState.observePrompt(prompt, srv.settings.Snapshot().Prefill.PrefixCache)
+		srv.prefixState.observePromptWithSlot(prompt, 0, srv.settings.Snapshot().Prefill.PrefixCache)
 	}
 
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)

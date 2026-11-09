@@ -265,12 +265,24 @@ func (s *serveStep) launchPrefixTransfersAsync(transfers []servePrefixBlockTrans
 func (b *serveBackend) preparePromptPrefixLocked(p *servePrompt, enabled bool) {
 	p.prefixChecked = true
 	if !enabled || b.step == nil || b.step.prefixGPU == nil {
+		p.slotMatched = 0
+		b.slotKV.invalidateSlot(p.seq.slot)
 		return
 	}
-	match := b.step.prefixGPU.state.observePrompt(p.tokens, true)
-	if match.CachedTokens <= 0 || len(match.Blocks) == 0 {
+	slotCached := min(p.slotMatched, b.slotKV.matchedPrefix(p.seq.slot, p.tokens))
+	cachedTokens, usePool, match := b.step.prefixGPU.state.observePromptWithSlot(p.tokens, slotCached, true)
+	if cachedTokens <= 0 {
+		p.slotMatched = 0
+		b.slotKV.invalidateSlot(p.seq.slot)
 		return
 	}
+	if !usePool {
+		p.slotMatched = cachedTokens
+		p.next = cachedTokens
+		return
+	}
+	p.slotMatched = 0
+	b.slotKV.invalidateSlot(p.seq.slot)
 	pairs := make([]int32, 0, 2*len(match.Blocks))
 	for seqBlk, poolBlk := range match.Blocks {
 		if remap, ok := b.step.prefixGPU.remapRestoreSlot[seqBlk]; ok {
@@ -357,4 +369,56 @@ func (b *serveBackend) corruptPrefixPoolSlotKV(poolSlot int) error {
 		}
 		return pg.vPool.Slice(start, start+blockElems).CopyFromHost(garbage)
 	})
+}
+
+// corruptSlotKV overwrites the first 16-token block of slot's resident GPU KV
+// cache across all layers with non-zero garbage without updating the host
+// slotKV ledger, for positive-control parity testing.
+func (b *serveBackend) corruptSlotKV(slot int) error {
+	if b == nil || b.step == nil || b.step.prefixGPU == nil {
+		return fmt.Errorf("serve step unavailable")
+	}
+	pg := b.step.prefixGPU
+	if slot < 0 || slot >= b.step.slots {
+		return fmt.Errorf("slot %d out of range [0, %d)", slot, b.step.slots)
+	}
+	blockElems := servePrefixBlockTokens * pg.kvDim
+	garbage := make([]uint16, blockElems)
+	for i := range garbage {
+		if i%2 == 0 {
+			garbage[i] = 0x4200
+		} else {
+			garbage[i] = 0xc200
+		}
+	}
+	return b.step.dev.WithContext(func() error {
+		for layer := 0; layer < pg.layers; layer++ {
+			off := (slot*pg.layers + layer) * pg.maxSeq * pg.kvDim
+			if err := b.step.kCache.Slice(off, off+blockElems).CopyFromHost(garbage); err != nil {
+				return err
+			}
+			if err := b.step.vCache.Slice(off, off+blockElems).CopyFromHost(garbage); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (b *serveBackend) resetSlotKV() {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.slotKV.reset()
+	b.mu.Unlock()
+}
+
+func (b *serveBackend) invalidateSlotKV(slot int) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.slotKV.invalidateSlot(slot)
+	b.mu.Unlock()
 }

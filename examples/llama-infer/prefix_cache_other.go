@@ -8,7 +8,11 @@ import (
 	"time"
 )
 
-// PrefixCacheMetrics reports cache activity from actual KV snapshot restores.
+// PrefixCacheMetrics reports cache activity from KV prefix restores and
+// in-place slot KV reuse. On the continuous serving backend, Entries and Bytes
+// reflect the dedicated 16-token L2 block pool occupancy (in-place L1 slot
+// reuse occupies existing sequence KV slots and adds zero pool bytes), while
+// Hits, Misses, and SavedTokens aggregate both L1 slot reuse and L2 pool hits.
 type PrefixCacheMetrics struct {
 	Entries     int
 	Bytes       int64

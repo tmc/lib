@@ -3,14 +3,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -609,9 +612,11 @@ func TestServePrefixCacheExactParity(t *testing.T) {
 		}
 		backend.Release(st0)
 
-		// 1. Corrupted-hash GPU mutant: remap sequence block 0's restore to pool
+		// 1. Corrupted-hash GPU mutant: clear L1 slot ledger so the L2 pool
+		// restore path is forced, then remap sequence block 0's restore to pool
 		// slot 5 (simulating a hash collision / skipped token check that restores
 		// the wrong 16-token block's KV onto the GPU).
+		backend.resetSlotKV()
 		backend.step.prefixGPU.remapRestoreSlot = map[int]int{0: 5}
 		stHashMut := &continuousbatch.State{ID: "corrupt-hash-remap", PromptTokenIDs: prompts[1]}
 		if _, err := backend.Prefill(context.Background(), stHashMut); err != nil {
@@ -632,7 +637,8 @@ func TestServePrefixCacheExactParity(t *testing.T) {
 			t.Fatalf("corrupted-hash GPU mutant did not perturb prefill logits (maxDiff=%g <= 1e-4)", hashDiff)
 		}
 
-		// 2. Corrupted GPU KV pool slot negative control.
+		// 2. Corrupted GPU KV pool slot negative control (force L2 pool restore).
+		backend.resetSlotKV()
 		if err := backend.corruptPrefixPoolSlotKV(0); err != nil {
 			t.Fatalf("corruptPrefixPoolSlotKV(0): %v", err)
 		}
@@ -652,6 +658,343 @@ func TestServePrefixCacheExactParity(t *testing.T) {
 		t.Logf("negative control (corrupted pool slot 0 KV): max logit diff = %g", badDiff)
 		if badDiff <= 1e-4 {
 			t.Fatalf("corrupted GPU KV pool slot did not perturb prefill logits (maxDiff=%g <= 1e-4)", badDiff)
+		}
+	})
+}
+
+func sumStepLogPromptRowsForReq(t *testing.T, logPath, reqID string) int {
+	t.Helper()
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read step log %s: %v", logPath, err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	total := 0
+	for {
+		var rec serveStepRecord
+		if err := dec.Decode(&rec); err == io.EOF {
+			break
+		} else if err != nil {
+			t.Fatalf("decode step log %s: %v", logPath, err)
+		}
+		for _, pt := range rec.PromptParts {
+			if pt.ReqID == reqID {
+				total += pt.Rows
+			}
+		}
+	}
+	return total
+}
+
+// TestServeInPlaceSlotKVLongPrefixParity verifies Stage 1 in-place slot KV
+// reuse on prefixes exceeding the 4096-token L2 block pool cap:
+//  1. ChunkAlignedBitExactParity: Turn 1 prompt length (4608 = 9*512) and reuse
+//     point (4608) are multiples of ChunkRows (512); requires bit-exact logits
+//     (maxDiff == 0), bit-exact 32 greedy decode tokens, and step-log
+//     PromptRows == len(prompt) - matched (192).
+//  2. Misaligned16kMinus1NoiseEnvelopeParity: Turn 1 prompt length is 4623
+//     (289*16 - 1 > 4096) with Turn 1's emitted first token placed at index
+//     4623 of Turn 2 so a +1 residency error would flip the aligned match from
+//     4608 to 4624; measures the chunk-size noise envelope from no-reuse at
+//     ChunkRows=512 vs ChunkRows=256 and requires reuse logits to stay inside
+//     that envelope with 32/32 greedy tokens identical across 3 prompts.
+//  3. CorruptSlotKVPositiveAndNegativeControl: corruptSlotKV(0) between turns
+//     must cause the reuse arm to diverge and the no-reuse arm not to diverge.
+//  4. LRUTieBreakAndL2Precedence: verifies LRU free-slot tie-breaking preserves
+//     a warm slot across an unrelated request on slots=2, and L2 fallback when
+//     L1 is invalidated.
+func TestServeInPlaceSlotKVLongPrefixParity(t *testing.T) {
+	path := requirePrefixCacheNativeGate(t)
+
+	cfg := Llama3_2_1BConfig(path)
+	cfg.Precision = "bf16"
+	cfg.MaxSeqLen = 8192
+	eng, err := GetOrCompileEngine(cfg)
+	if err != nil {
+		t.Fatalf("GetOrCompileEngine: %v", err)
+	}
+	vocab := eng.mCfg.VocabSize
+
+	const genTokens = 32
+
+	makeLongTokens := func(n int, seed int) []int32 {
+		out := make([]int32, n)
+		out[0] = int32(eng.mCfg.BOSTokenID)
+		for i := 1; i < n; i++ {
+			out[i] = int32(250 + ((i*19 + seed*37) % 4000))
+		}
+		return out
+	}
+
+	newLongBackend := func(t *testing.T, slots int, enablePrefixCache bool, chunkRows int, stepLogPath string) (*serveBackend, *servesettings.Manager) {
+		t.Helper()
+		boot := map[string]any{
+			"serve.slots":                slots,
+			"serve.max_active":           slots,
+			"serve.prefix_cache":         enablePrefixCache,
+			"serve.chunk_rows":           chunkRows,
+			"serve.burst_prefill_tokens": chunkRows,
+			"serve.prefill_rows":         chunkRows,
+			"serve.prompt_rows_per_step": chunkRows,
+		}
+		if stepLogPath != "" {
+			boot["serve.step_log"] = stepLogPath
+		}
+		mgr, err := servesettings.New(servesettings.Options{Bootstrap: boot})
+		if err != nil {
+			t.Fatalf("servesettings.New: %v", err)
+		}
+		runCfg := cfg
+		runCfg.Settings = mgr
+		backend, err := newTestServeBackend(t, eng, runCfg, slots)
+		if err != nil {
+			t.Fatalf("newTestServeBackend: %v", err)
+		}
+		if err := backend.setSettings(mgr); err != nil {
+			backend.Close()
+			t.Fatalf("backend.setSettings: %v", err)
+		}
+		return backend, mgr
+	}
+
+	runPromptAndDecode := func(t *testing.T, b *serveBackend, reqID string, tokens []int32, decodeSteps int) ([]float32, []int32) {
+		t.Helper()
+		if b.step.fp8 {
+			if err := b.step.setScaleLogits(true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		st := &continuousbatch.State{
+			ID:             reqID,
+			PromptTokenIDs: tokens,
+		}
+		firstTok, err := b.Prefill(context.Background(), st)
+		if err != nil {
+			t.Fatalf("Prefill(%s): %v", reqID, err)
+		}
+		logits := make([]float32, vocab)
+		if err := b.step.dev.WithContext(func() error {
+			return b.step.logits.Slice(0, vocab).CopyToHost(logits)
+		}); err != nil {
+			t.Fatalf("CopyToHost logits(%s): %v", reqID, err)
+		}
+		seq := make([]int32, 0, max(1, decodeSteps))
+		seq = append(seq, firstTok.ID)
+		st.Current = firstTok.ID
+		st.Generated = 1
+		for step := 1; step < decodeSteps; step++ {
+			res := b.DecodeBatch(context.Background(), []*continuousbatch.State{st})
+			if len(res) != 1 || res[0].Err != nil {
+				t.Fatalf("DecodeBatch(%s, step=%d): %+v", reqID, step, res)
+			}
+			seq = append(seq, res[0].Token.ID)
+			st.Current = res[0].Token.ID
+			st.Generated++
+		}
+		b.Release(st)
+		return logits, seq
+	}
+
+	t.Run("ChunkAlignedBitExactParity", func(t *testing.T) {
+		// 4608 = 9 * 512 (multiple of ChunkRows=512, and > 4096 L2 pool cap).
+		const (
+			chunkRows = 512
+			turn1Len  = 9 * chunkRows // 4608
+			suffixLen = 192
+			turn2Len  = turn1Len + suffixLen // 4800
+		)
+		turn1 := makeLongTokens(turn1Len, 11)
+		suffix := makeServePrefixTokens(suffixLen, 1200)
+		turn2 := append(append([]int32(nil), turn1...), suffix...)
+
+		noReuseLog := filepath.Join(t.TempDir(), "no-reuse.jsonl")
+		bNoReuse, _ := newLongBackend(t, 2, false, chunkRows, noReuseLog)
+		defer bNoReuse.Close()
+		wantLogits, wantToks := runPromptAndDecode(t, bNoReuse, "aligned-t2-noreuse", turn2, genTokens)
+		if gotRows := sumStepLogPromptRowsForReq(t, noReuseLog, "aligned-t2-noreuse"); gotRows != turn2Len {
+			t.Fatalf("no-reuse step-log PromptRows = %d, want %d", gotRows, turn2Len)
+		}
+
+		reuseLog := filepath.Join(t.TempDir(), "reuse.jsonl")
+		bReuse, _ := newLongBackend(t, 2, true, chunkRows, reuseLog)
+		defer bReuse.Close()
+		_, _ = runPromptAndDecode(t, bReuse, "aligned-t1-warm", turn1, 16)
+		gotLogits, gotToks := runPromptAndDecode(t, bReuse, "aligned-t2-reuse", turn2, genTokens)
+
+		gotPromptRows := sumStepLogPromptRowsForReq(t, reuseLog, "aligned-t2-reuse")
+		wantPromptRows := turn2Len - turn1Len // 4800 - 4608 = 192
+		if gotPromptRows != wantPromptRows {
+			t.Fatalf("reuse step-log PromptRows = %d, want %d (len=%d - matched=%d)",
+				gotPromptRows, wantPromptRows, turn2Len, turn1Len)
+		}
+		hits, total, _ := bReuse.servePrefixTokenCounters()
+		if hits != turn1Len || total != turn1Len+turn2Len {
+			t.Fatalf("counters = (hits=%d, total=%d), want (%d, %d)", hits, total, turn1Len, turn1Len+turn2Len)
+		}
+
+		diff := maxAbsLogitDiff(wantLogits, gotLogits)
+		t.Logf("chunk-aligned (4608 -> 4800, ChunkRows=512): PromptRows=%d hits=%d logitMaxDiff=%g",
+			gotPromptRows, hits, diff)
+		if diff != 0 {
+			t.Fatalf("chunk-aligned prefill logits not bit-exact: maxAbsLogitDiff = %g, want 0", diff)
+		}
+		if !reflect.DeepEqual(wantToks, gotToks) {
+			t.Fatalf("chunk-aligned greedy tokens mismatch:\n  want: %v\n  got:  %v", wantToks, gotToks)
+		}
+	})
+
+	t.Run("Misaligned16kMinus1NoiseEnvelopeParity", func(t *testing.T) {
+		// Item 2 & Item 8b: Turn 1 has 4623 = 289*16 - 1 tokens (> 4096).
+		// True residency is 4623, so aligned match is 288*16 = 4608.
+		// Turn 2 places Turn 1's emitted first token at index 4623 so a +1
+		// residency bug would flip the aligned match to 4624.
+		const (
+			turn1Len    = 289*servePrefixBlockTokens - 1 // 4623
+			wantMatched = 288 * servePrefixBlockTokens   // 4608
+			turn2Len    = 4800
+		)
+		turn1 := makeLongTokens(turn1Len, 29)
+
+		// Run Turn 1 once on a reference backend to obtain its emitted first token.
+		bRef, _ := newLongBackend(t, 2, false, 512, "")
+		_, turn1Toks := runPromptAndDecode(t, bRef, "ref-t1", turn1, 16)
+		bRef.Close()
+		turn1FirstTok := turn1Toks[0]
+
+		for pIdx := 0; pIdx < 3; pIdx++ {
+			sfx := makeServePrefixTokens(turn2Len-turn1Len, int32(1800+pIdx*137))
+			sfx[0] = turn1FirstTok // index 4623 matches Turn 1's emitted token
+			turn2 := append(append([]int32(nil), turn1...), sfx...)
+
+			// 1. No-reuse at default chunk size (ChunkRows=512).
+			b512, _ := newLongBackend(t, 2, false, 512, "")
+			logits512, toks512 := runPromptAndDecode(t, b512, fmt.Sprintf("p%d-512", pIdx), turn2, genTokens)
+			b512.Close()
+
+			// 2. No-reuse at alternate chunk size (ChunkRows=256) to measure chunk-boundary noise envelope.
+			b256, _ := newLongBackend(t, 2, false, 256, "")
+			logits256, _ := runPromptAndDecode(t, b256, fmt.Sprintf("p%d-256", pIdx), turn2, 1)
+			b256.Close()
+			envelope := maxAbsLogitDiff(logits512, logits256)
+
+			// 3. In-place slot KV reuse after warming Turn 1 (4623 tokens + 16 decode steps).
+			stepLog := filepath.Join(t.TempDir(), fmt.Sprintf("misaligned-%d.jsonl", pIdx))
+			bReuse, _ := newLongBackend(t, 2, true, 512, stepLog)
+			_, _ = runPromptAndDecode(t, bReuse, fmt.Sprintf("p%d-t1", pIdx), turn1, 16)
+			if gotValid := bReuse.slotKV.validLen(0); gotValid != turn1Len {
+				bReuse.Close()
+				t.Fatalf("prompt %d: slot 0 validLen after Turn 1 = %d, want %d (prompt-only ledger)", pIdx, gotValid, turn1Len)
+			}
+			logitsReuse, toksReuse := runPromptAndDecode(t, bReuse, fmt.Sprintf("p%d-t2", pIdx), turn2, genTokens)
+			hits, _, _ := bReuse.servePrefixTokenCounters()
+			bReuse.Close()
+
+			if hits != wantMatched {
+				t.Fatalf("prompt %d: hits = %d, want %d (288*16; +1 off-by-one would give 4624)", pIdx, hits, wantMatched)
+			}
+			gotPromptRows := sumStepLogPromptRowsForReq(t, stepLog, fmt.Sprintf("p%d-t2", pIdx))
+			wantPromptRows := turn2Len - wantMatched // 4800 - 4608 = 192
+			if gotPromptRows != wantPromptRows {
+				t.Fatalf("prompt %d: step-log PromptRows = %d, want %d", pIdx, gotPromptRows, wantPromptRows)
+			}
+			diff := maxAbsLogitDiff(logits512, logitsReuse)
+			t.Logf("misaligned prompt %d (4623 -> 4800, matched=%d, PromptRows=%d): diff=%g <= chunkNoiseEnvelope=%g",
+				pIdx, hits, gotPromptRows, diff, envelope)
+			if diff > envelope {
+				t.Fatalf("prompt %d: reuse logit maxDiff = %g exceeds chunk-size noise envelope %g", pIdx, diff, envelope)
+			}
+			if !reflect.DeepEqual(toks512, toksReuse) {
+				t.Fatalf("prompt %d: 32-token greedy sequence mismatch:\n  no-reuse: %v\n  reuse:    %v", pIdx, toks512, toksReuse)
+			}
+		}
+	})
+
+	t.Run("CorruptSlotKVPositiveAndNegativeControl", func(t *testing.T) {
+		const (
+			turn1Len = 4608
+			turn2Len = 4800
+		)
+		turn1 := makeLongTokens(turn1Len, 71)
+		turn2 := append(append([]int32(nil), turn1...), makeServePrefixTokens(turn2Len-turn1Len, 2100)...)
+
+		// Clean no-reuse baseline.
+		bClean, _ := newLongBackend(t, 2, false, 512, "")
+		cleanLogits, cleanToks := runPromptAndDecode(t, bClean, "clean-t2", turn2, genTokens)
+		bClean.Close()
+
+		// 1. Reuse arm with corruptSlotKV(0) between Turn 1 and Turn 2 MUST diverge.
+		bReuseCorrupt, _ := newLongBackend(t, 2, true, 512, "")
+		_, _ = runPromptAndDecode(t, bReuseCorrupt, "reuse-corrupt-t1", turn1, 4)
+		if err := bReuseCorrupt.corruptSlotKV(0); err != nil {
+			bReuseCorrupt.Close()
+			t.Fatalf("bReuseCorrupt.corruptSlotKV(0): %v", err)
+		}
+		corruptReuseLogits, corruptReuseToks := runPromptAndDecode(t, bReuseCorrupt, "reuse-corrupt-t2", turn2, genTokens)
+		bReuseCorrupt.Close()
+
+		reuseDiff := maxAbsLogitDiff(cleanLogits, corruptReuseLogits)
+		t.Logf("positive control (corruptSlotKV(0) on reuse arm): maxAbsLogitDiff = %g", reuseDiff)
+		if reuseDiff <= 1e-2 {
+			t.Fatalf("corruptSlotKV(0) on reuse arm did not diverge: maxAbsLogitDiff = %g <= 1e-2", reuseDiff)
+		}
+		if reflect.DeepEqual(cleanToks, corruptReuseToks) {
+			t.Fatal("corruptSlotKV(0) on reuse arm produced identical 32 greedy tokens; expected divergence")
+		}
+
+		// 2. No-reuse arm with corruptSlotKV(0) between Turn 1 and Turn 2 MUST NOT diverge.
+		bNoReuseCorrupt, _ := newLongBackend(t, 2, false, 512, "")
+		_, _ = runPromptAndDecode(t, bNoReuseCorrupt, "noreuse-corrupt-t1", turn1, 4)
+		if err := bNoReuseCorrupt.corruptSlotKV(0); err != nil {
+			bNoReuseCorrupt.Close()
+			t.Fatalf("bNoReuseCorrupt.corruptSlotKV(0): %v", err)
+		}
+		corruptNoReuseLogits, corruptNoReuseToks := runPromptAndDecode(t, bNoReuseCorrupt, "noreuse-corrupt-t2", turn2, genTokens)
+		bNoReuseCorrupt.Close()
+
+		noReuseDiff := maxAbsLogitDiff(cleanLogits, corruptNoReuseLogits)
+		t.Logf("negative control (corruptSlotKV(0) on no-reuse arm): maxAbsLogitDiff = %g", noReuseDiff)
+		if noReuseDiff != 0 {
+			t.Fatalf("corruptSlotKV(0) on no-reuse arm diverged: maxAbsLogitDiff = %g, want 0", noReuseDiff)
+		}
+		if !reflect.DeepEqual(cleanToks, corruptNoReuseToks) {
+			t.Fatalf("corruptSlotKV(0) on no-reuse arm greedy tokens diverged:\n  clean:   %v\n  corrupt: %v", cleanToks, corruptNoReuseToks)
+		}
+	})
+
+	t.Run("LRUTieBreakAndL2Precedence", func(t *testing.T) {
+		const (
+			turn1Len = 4608
+			turn2Len = 4800
+		)
+		turn1 := makeLongTokens(turn1Len, 93)
+		turn2 := append(append([]int32(nil), turn1...), makeServePrefixTokens(turn2Len-turn1Len, 2500)...)
+		unrelated := makeServePrefixTokens(64, 3100)
+
+		stepLog := filepath.Join(t.TempDir(), "lru-l2.jsonl")
+		b, _ := newLongBackend(t, 2, true, 512, stepLog)
+		defer b.Close()
+
+		// 1. Turn 1 warms slot 0 (4608 tokens).
+		_, _ = runPromptAndDecode(t, b, "lru-t1", turn1, 4)
+		// 2. Unrelated 64-token request has matched=0 on both slots; LRU tie-break
+		// picks slot 1 (lastUsed=0 < slot 0's lastUsed), preserving slot 0!
+		_, _ = runPromptAndDecode(t, b, "lru-unrelated", unrelated, 4)
+		if got := b.slotKV.validLen(0); got != turn1Len {
+			t.Fatalf("slot 0 validLen after unrelated request = %d, want %d (LRU tie-break should pick slot 1)", got, turn1Len)
+		}
+		// 3. Turn 2 matches all 4608 tokens in slot 0 in place (PromptRows == 192).
+		_, _ = runPromptAndDecode(t, b, "lru-t2-slot", turn2, 4)
+		if gotRows := sumStepLogPromptRowsForReq(t, stepLog, "lru-t2-slot"); gotRows != turn2Len-turn1Len {
+			t.Fatalf("lru-t2-slot PromptRows = %d, want %d", gotRows, turn2Len-turn1Len)
+		}
+
+		// 4. Now invalidate all L1 slot ledgers; L2 pool still holds the first
+		// 256 blocks (4096 tokens) of turn1/turn2, so L2 > L1 (4096 > 0) and
+		// Turn 3 restores 4096 tokens from the pool and prefills 4800 - 4096 = 704 rows.
+		b.resetSlotKV()
+		_, _ = runPromptAndDecode(t, b, "lru-t3-pool", turn2, 4)
+		if gotRows := sumStepLogPromptRowsForReq(t, stepLog, "lru-t3-pool"); gotRows != turn2Len-4096 {
+			t.Fatalf("lru-t3-pool PromptRows = %d, want %d (4800 - 4096 from L2 pool)", gotRows, turn2Len-4096)
 		}
 	})
 }

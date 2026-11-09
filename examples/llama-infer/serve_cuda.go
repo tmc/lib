@@ -111,9 +111,12 @@ type serveStep struct {
 	rooflineCeiling *cudaotlp.RooflineCeiling
 	rooflineErrors  uint64
 	dev             *cuda.Device
-	stream          *cuda.Stream
-	mod             *cuda.Module
-	k               serveKernels
+	// runHook, if set, replaces device execution in runWith.
+	// Only tests set it.
+	runHook func(rows []serveRow, outputs []int) ([]int32, error)
+	stream  *cuda.Stream
+	mod     *cuda.Module
+	k       serveKernels
 	// attention is the attention kernel for the model's group size.
 	attention            *cuda.Kernel
 	cfg                  ModelConfig
@@ -1126,6 +1129,9 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 		}
 		plan = &immutable
 		job = s.reqTrace.plan(stepNum, sh, plan)
+	}
+	if s.runHook != nil {
+		return s.runHook(rows, outputs)
 	}
 	extID := cudaprof.DoID(ctx, cudaprof.Labels(labelPairs...), func(stepCtx context.Context) {
 		s.runCtx = stepCtx
