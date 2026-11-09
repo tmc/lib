@@ -16,7 +16,7 @@ import (
 )
 
 // TailConfig sets explicit retention, capture and healthy sampling bounds.
-// Thresholds compare strictly; zero disables the corresponding latency trigger.
+// Thresholds fire at or above their target; zero disables the corresponding latency trigger.
 type TailConfig struct {
 	// EncodeSnapshot optionally writes an offline spans JSONL artifact on selection.
 	// It must honor ctx; output and total preparation+capture time are bounded by
@@ -126,7 +126,7 @@ func (t *TailRecorder) Record(step TailStep) (bool, error) {
 	t.entries = append(t.entries, tailEntry{owned, len(raw)})
 	t.stats.RetainedBytes += len(raw)
 	t.stats.RetainedSteps = len(t.entries)
-	return t.cfg.StepThreshold > 0 && time.Duration(step.EndNs-step.StartNs) > t.cfg.StepThreshold, nil
+	return t.cfg.StepThreshold > 0 && time.Duration(step.EndNs-step.StartNs) >= t.cfg.StepThreshold, nil
 }
 
 // Complete selects a request at completion. ids names every participating step;
@@ -142,9 +142,9 @@ func (t *TailRecorder) Complete(ctx context.Context, id string, ids []uint64, tt
 	switch {
 	case failed:
 		d.Reason = "request_error"
-	case t.cfg.TTFTTarget > 0 && ttft > t.cfg.TTFTTarget:
+	case t.cfg.TTFTTarget > 0 && ttft >= t.cfg.TTFTTarget:
 		d.Reason = "request_ttft"
-	case t.cfg.ITLTarget > 0 && maxITL > t.cfg.ITLTarget:
+	case t.cfg.ITLTarget > 0 && maxITL >= t.cfg.ITLTarget:
 		d.Reason = "request_itl"
 	}
 	if d.Reason != "healthy" {

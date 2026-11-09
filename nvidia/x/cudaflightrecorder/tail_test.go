@@ -55,8 +55,8 @@ func recordTail(t testing.TB, r *fr.TailRecorder, id uint64, delay int64) bool {
 func TestTailPositiveNegativeAndPredecessors(t *testing.T) {
 	r, _, _ := newTailTest(t, tailConfig())
 	for i := uint64(1); i < 4; i++ {
-		if recordTail(t, r, i, 10) {
-			t.Fatal("threshold equality fired")
+		if !recordTail(t, r, i, 10) {
+			t.Fatal("threshold equality did not fire")
 		}
 	}
 	if !recordTail(t, r, 4, 11) {
@@ -89,7 +89,7 @@ func TestTailCompleteRules(t *testing.T) {
 		failed    bool
 		reason    string
 	}{
-		{"ttft", 101 * time.Millisecond, 0, false, "request_ttft"}, {"itl", 0, 21 * time.Millisecond, false, "request_itl"}, {"error", 0, 0, true, "request_error"},
+		{"ttft", 100 * time.Millisecond, 0, false, "request_ttft"}, {"itl", 0, 20 * time.Millisecond, false, "request_itl"}, {"error", 0, 0, true, "request_error"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, _, _ := newTailTest(t, tailConfig())
