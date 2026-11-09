@@ -255,6 +255,8 @@ func (o Op) VariadicResults() bool {
 var (
 	opcodeRe = regexp.MustCompile(`def\s*:\s*(?:Public|Internal)Opcode<\s*(\w+)\s*,\s*(0x[0-9A-Fa-f]+|\d+)\s*>`)
 	defRe    = regexp.MustCompile(`(?m)^def\s+(CudaTile_\w+)\s*\n?\s*:\s*(\w+)<`)
+	// regionsRe matches a region list, which may span lines.
+	regionsRe = regexp.MustCompile(`let regions = \(region\s+([^)]*)\)`)
 )
 
 // parseOpcodes reads the opcode assignments from BytecodeOpcodes.td.
@@ -479,8 +481,14 @@ func parseOps(b []byte, opcodes map[string]uint32) ([]Op, error) {
 		if body, ok := extractList(chunk, "results", "outs"); ok {
 			op.Results = parseArgs(body)
 		}
-		if m := regexp.MustCompile(`let regions = \(region ([^)]*)\)`).FindStringSubmatch(chunk); m != nil {
-			op.Regions = len(splitTopLevel(m[1]))
+		if strings.Contains(chunk, "let regions") {
+			// Ops.td spells the list on one line, as for's
+			// (Ops.td:2136), or across lines, as if's (Ops.td:2694-2696).
+			m := regionsRe.FindStringSubmatch(chunk)
+			if m == nil {
+				return nil, fmt.Errorf("%s: cannot parse its regions", def)
+			}
+			op.Regions = len(splitTopLevel(strings.TrimSpace(m[1])))
 		}
 		ops = append(ops, op)
 	}

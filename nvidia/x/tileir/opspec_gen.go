@@ -378,7 +378,7 @@ var opSpecs = map[string]opSpec{
 		Operands: []operandKind{operandPlain}, EncodeOperandCount: false, AttrSegments: false,
 		Attributes: nil,
 		Flags:      nil,
-		NumRegions: 0,
+		NumRegions: 2,
 	},
 	"cuda_tile.insert": {
 		Opcode: 0x76, Since: BytecodeVersion{Major: 13, Minor: 4},
