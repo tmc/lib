@@ -29,6 +29,8 @@ type serveBackend struct {
 	cfg       Config
 	step      *serveStep
 	syncDetok bool
+	// desc, when set, plans every step as a descriptor; see runStep.
+	desc *serveDescPlanner
 
 	// stepMu is held while a step runs.
 	stepMu      sync.Mutex
@@ -97,6 +99,10 @@ func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend,
 	b := &serveBackend{engine: engine, cfg: cudaServingConfig(engine, cfg), step: step, gen: make([]uint64, slots), syncDetok: snapshot.Prefill.SyncDetokenize}
 	for i := slots - 1; i >= 0; i-- {
 		b.free = append(b.free, i)
+	}
+	if err := b.initDescriptors(serveDescriptorOptionsFromFlags(), cfg.ModelPath); err != nil {
+		_ = step.close()
+		return nil, err
 	}
 	return b, nil
 }
@@ -398,7 +404,7 @@ func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow, decodeS
 			PromptLimit        int    `json:"prompt_limit"`
 		}{stepID, snapshot.Generation, reason, promptLimit})
 	}
-	next, err := b.step.runTraced(ctx, rows, outputs, plan)
+	next, err := b.runStep(ctx, rows, outputs, plan)
 	b.mu.Lock()
 	j := len(decode)
 	var done []*servePrompt
@@ -682,5 +688,6 @@ func (b *serveBackend) Close() {
 	b.mu.Unlock()
 	b.stepMu.Lock()
 	defer b.stepMu.Unlock()
+	_ = b.desc.close()
 	_ = b.step.close()
 }

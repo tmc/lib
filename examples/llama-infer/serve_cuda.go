@@ -188,6 +188,9 @@ type serveStep struct {
 	runCtx                                  context.Context
 	capturingGraph                          bool
 	runningStep                             bool
+	// correlating reports whether a step pushes profiler correlation
+	// ranges. runDescriptor replaces it for the step it runs.
+	correlating func() bool
 
 	stepLog        *serveStepLogger
 	evStart, evEnd *cuda.Event
@@ -414,6 +417,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 			err = errors.Join(err, s.close())
 		}
 	}()
+	s.correlating = serveLiveCorrelating
 	if s.stream, err = dev.NewStream(); err != nil {
 		return nil, fmt.Errorf("serve step: stream: %w", err)
 	}
@@ -908,18 +912,32 @@ func (s *serveStep) layout(rows []serveRow, outputs []int) (serveShape, error) {
 // each row listed in outputs, in order. With no outputs it only fills the
 // cache.
 func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]int32, error) {
-	return s.runTraced(ctx, rows, outputs, nil)
+	return s.runWith(ctx, rows, outputs, nil, nil)
 }
 
 // runTraced is run, tracing the step when plan names a traced request
 // and request tracing is enabled.
 func (s *serveStep) runTraced(ctx context.Context, rows []serveRow, outputs []int, plan *serveStepTrace) ([]int32, error) {
+	return s.runWith(ctx, rows, outputs, plan, nil)
+}
+
+// runWith runs one step. It traces the step when plan names a traced
+// request and request tracing is enabled, and takes the step's settings
+// from ctl when ctl is not nil and from s otherwise.
+func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int, plan *serveStepTrace, ctl *serveStepControl) ([]int32, error) {
 	n := len(rows)
 	if n == 0 || n > s.maxRows || len(outputs) > serveOutputRows {
 		return nil, fmt.Errorf("serve step: %d rows, %d outputs", n, len(outputs))
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	eager := s.eager
+	if ctl != nil {
+		eager = ctl.eager
+		live := s.correlating
+		s.correlating = ctl.correlating
+		defer func() { s.correlating = live }()
+	}
 	var (
 		ht          serveHostTiming
 		t0          time.Time
@@ -935,6 +953,11 @@ func (s *serveStep) runTraced(ctx context.Context, rows []serveRow, outputs []in
 	sh, err := s.layout(rows, outputs)
 	if err != nil {
 		return nil, err
+	}
+	if ctl != nil {
+		if err := ctl.checkShape(sh); err != nil {
+			return nil, err
+		}
 	}
 	if measureHost {
 		ht.pack = time.Since(t0)
@@ -986,7 +1009,7 @@ func (s *serveStep) runTraced(ctx context.Context, rows []serveRow, outputs []in
 			if measureHost {
 				t0 = time.Now()
 			}
-			exec, err := s.graph(sh)
+			exec, err := s.graphFor(sh, eager)
 			s.graphFallback = exec == nil
 			if err != nil {
 				return err
@@ -1022,7 +1045,7 @@ func (s *serveStep) runTraced(ctx context.Context, rows []serveRow, outputs []in
 			if measureHost {
 				t0 = time.Now()
 			}
-			if cudaprof.CorrelationDisposition() != cudaprof.CorrelationOff {
+			if s.correlating() {
 				cudaprof.DoOp(stepCtx, "io_h2d", func(context.Context) {
 					err = s.io.Slice(0, ioOut*R).CopyFromHostAsync(s.hostIO, s.stream)
 				})
@@ -1030,7 +1053,7 @@ func (s *serveStep) runTraced(ctx context.Context, rows []serveRow, outputs []in
 				err = s.io.Slice(0, ioOut*R).CopyFromHostAsync(s.hostIO, s.stream)
 			}
 			if err == nil && s.iket != nil && (s.runtimeSnapshot == nil || s.runtimeSnapshot.Tracing.IKETEnabled) {
-				if cudaprof.CorrelationDisposition() != cudaprof.CorrelationOff {
+				if s.correlating() {
 					cudaprof.DoOp(stepCtx, "iket_reset", func(context.Context) {
 						err = s.iket.resetAsync(s.stream)
 					})
@@ -1047,7 +1070,7 @@ func (s *serveStep) runTraced(ctx context.Context, rows []serveRow, outputs []in
 			}
 			if err == nil {
 				if exec != nil {
-					if cudaprof.CorrelationDisposition() != cudaprof.CorrelationOff {
+					if s.correlating() {
 						cudaprof.DoOp(stepCtx, "graph_launch", func(context.Context) {
 							err = exec.Launch(s.stream)
 						})
@@ -1067,7 +1090,9 @@ func (s *serveStep) runTraced(ctx context.Context, rows []serveRow, outputs []in
 				ht.launch = time.Since(t0)
 				t0 = time.Now()
 			}
-			if err == nil && job != nil {
+			// job is set only when s.reqTrace is; the test makes that
+			// visible to TestDescriptorStepBoundary.
+			if err == nil && s.reqTrace != nil && job != nil {
 				err = s.reqTrace.afterLaunch(s.stream, job)
 			}
 			if s.pageable && measureHost && err == nil {
@@ -1076,7 +1101,7 @@ func (s *serveStep) runTraced(ctx context.Context, rows []serveRow, outputs []in
 				t0 = time.Now()
 			}
 			if err == nil && sh.outputs > 0 {
-				if cudaprof.CorrelationDisposition() != cudaprof.CorrelationOff {
+				if s.correlating() {
 					cudaprof.DoOp(stepCtx, "io_d2h", func(context.Context) {
 						err = s.io.Slice(ioOut*R, ioOut*R+sh.outputs).CopyToHostAsync(s.out[:sh.outputs], s.stream)
 					})
@@ -1118,7 +1143,7 @@ func (s *serveStep) runTraced(ctx context.Context, rows []serveRow, outputs []in
 		extID = stepNum
 	}
 	s.lastExternalID = extID
-	if job != nil {
+	if s.reqTrace != nil && job != nil {
 		s.reqTrace.submit(job, err)
 	}
 	s.traceFailed = err != nil
@@ -1236,10 +1261,15 @@ func (s *serveStep) hostTimingSummary(decodeRows int) string {
 // graph returns the captured step of shape sh, capturing it on first use.
 // It returns nil when steps run eagerly.
 func (s *serveStep) graph(sh serveShape) (*cudagraph.Exec, error) {
+	return s.graphFor(sh, s.eager)
+}
+
+// graphFor is graph, returning nil when eager is set.
+func (s *serveStep) graphFor(sh serveShape, eager bool) (*cudagraph.Exec, error) {
 	// Sequence lengths change trace cost, not the captured launch geometry.
 	sh.sequenceTokens = 0
 
-	if s.eager {
+	if eager {
 		return nil, nil
 	}
 	if e := s.graphs[sh]; e != nil {
@@ -1270,7 +1300,7 @@ func (s *serveStep) graph(sh serveShape) (*cudagraph.Exec, error) {
 // launch enqueues the kernels of a step of shape sh. It reads the rows from
 // io and writes the output tokens there.
 func (s *serveStep) launch(sh serveShape) error {
-	correlating := cudaprof.CorrelationDisposition() != cudaprof.CorrelationOff
+	correlating := s.correlating()
 	baseCtx := s.runCtx
 	if baseCtx == nil {
 		baseCtx = context.Background()
@@ -1464,7 +1494,7 @@ func (s *serveStep) gemmAt(gemmIdx int, p *servePlan, x, w, d driver.DevicePtr) 
 		}
 	}
 	var err error
-	if s.runCtx != nil && cudaprof.CorrelationDisposition() != cudaprof.CorrelationOff {
+	if s.runCtx != nil && s.correlating() {
 		cudaprof.DoOp(s.runCtx, "cublaslt_gemm", func(context.Context) {
 			err = s.lt.Matmul(p.desc, cublaslt.Float32Scalar(1), w, p.w, x, p.x, beta, d, p.d, d, p.d,
 				&p.algo, s.workspace.Ptr(), p.workspace, s.stream.Raw())

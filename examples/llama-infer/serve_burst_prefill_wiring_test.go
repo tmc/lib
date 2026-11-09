@@ -40,7 +40,7 @@ func TestBurstPrefillCapacityWiring(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"newServeStepWithSettings", "layout", "runTraced", "ops"} {
+	for _, name := range []string{"newServeStepWithSettings", "layout", "runWith", "ops"} {
 		found := false
 		ast.Inspect(f, func(n ast.Node) bool {
 			fn, ok := n.(*ast.FuncDecl)

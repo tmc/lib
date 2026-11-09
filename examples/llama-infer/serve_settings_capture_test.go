@@ -64,8 +64,12 @@ func TestServeStepAllocRowsAndPlannedWarmShapes(t *testing.T) {
 //  1. newServeStepWithSettings sizes maxRows via serveStepAllocRows(snapshot),
 //  2. warmSettings plans graph capture via plannedWarmShapes and never calls
 //     settingsWarmShapes directly, and
-//  3. runTraced calls s.graph(sh) unconditionally on first use without any
-//     s.managed branch or enclosing if/switch statement.
+//  3. the step core, runWith, calls s.graphFor(sh, eager) on first use with
+//     no enclosing if/switch statement, no return before it and no later
+//     assignment to its result; eager is only ever s.eager or ctl.eager;
+//     run and runTraced only return s.runWith(...) with a nil control (and,
+//     for run, a nil plan); graph only returns s.graphFor(sh, s.eager); and
+//     none of these reference s.managed.
 func TestStepCapturesMissingShapeOnFirstUse(t *testing.T) {
 	if s := defaultServeSettingsSnapshot(); s.Prefill.PreCaptureGraphs {
 		t.Fatal("default PreCaptureGraphs = true, want false so startup does not pre-capture 1,718 graphs")
@@ -107,38 +111,34 @@ func TestStepCapturesMissingShapeOnFirstUse(t *testing.T) {
 			})
 			return false
 		}
-		if fn.Name.Name != "run" && fn.Name.Name != "runTraced" {
-			return true
+		switch fn.Name.Name {
+		case "run", "runTraced":
+			// run passes no plan and runTraced its own; neither passes a control.
+			nils := map[string]int{"run": 2, "runTraced": 1}[fn.Name.Name]
+			call := returnedCall(fn, "runWith")
+			if call == nil || len(call.Args) < nils {
+				t.Errorf("%s does more than return s.runWith(...)", fn.Name.Name)
+				break
+			}
+			for _, a := range call.Args[len(call.Args)-nils:] {
+				if id, ok := a.(*ast.Ident); !ok || id.Name != "nil" {
+					t.Errorf("%s passes s.runWith a non-nil plan or control", fn.Name.Name)
+				}
+			}
+		case "graph":
+			call := returnedCall(fn, "graphFor")
+			if call == nil || len(call.Args) != 2 || !isSelector(call.Args[1], "eager") {
+				t.Error("graph does more than return s.graphFor(sh, s.eager)")
+			}
+		case "graphFor":
+		case "runWith":
+			foundGraphCall = checkStepCapture(t, fn)
+		default:
+			return false
 		}
-		var stack []ast.Node
 		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			if n == nil {
-				stack = stack[:len(stack)-1]
-				return false
-			}
-			stack = append(stack, n)
-			if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "managed" {
+			if isSelector(n, "managed") {
 				t.Errorf("%s references s.managed", fn.Name.Name)
-			}
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || sel.Sel.Name != "graph" {
-				return true
-			}
-			foundGraphCall = true
-			// Inside the s.dev.WithContextfunc literal, s.graph(sh) must not be
-			// guarded by any enclosing IfStmt or SwitchStmt.
-			for i := len(stack) - 1; i >= 0; i-- {
-				if _, isFuncLit := stack[i].(*ast.FuncLit); isFuncLit {
-					break
-				}
-				switch stack[i].(type) {
-				case *ast.IfStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt:
-					t.Errorf("%s guards s.graph(sh) inside a conditional statement", fn.Name.Name)
-				}
 			}
 			return true
 		})
@@ -148,7 +148,7 @@ func TestStepCapturesMissingShapeOnFirstUse(t *testing.T) {
 		t.Fatal("newServeStepWithSettings does not assign maxRows := serveStepAllocRows(snapshot)")
 	}
 	if !foundGraphCall {
-		t.Fatal("runTraced does not call s.graph(sh) for first-use capture/replay")
+		t.Fatal("runWith does not call s.graphFor(sh, eager) for first-use capture/replay")
 	}
 
 	sf, err := parser.ParseFile(token.NewFileSet(), "serve_settings_cuda.go", nil, 0)
@@ -181,4 +181,108 @@ func TestStepCapturesMissingShapeOnFirstUse(t *testing.T) {
 	if !foundPlannedCall {
 		t.Fatal("warmSettings does not call plannedWarmShapes")
 	}
+}
+
+// returnedCall returns the call of method name when fn's body is a single
+// return of that call, and nil otherwise.
+func returnedCall(fn *ast.FuncDecl, name string) *ast.CallExpr {
+	if len(fn.Body.List) != 1 {
+		return nil
+	}
+	ret, ok := fn.Body.List[0].(*ast.ReturnStmt)
+	if !ok || len(ret.Results) != 1 {
+		return nil
+	}
+	call, ok := ret.Results[0].(*ast.CallExpr)
+	if !ok || !isSelector(call.Fun, name) {
+		return nil
+	}
+	return call
+}
+
+func isSelector(n ast.Node, name string) bool {
+	sel, ok := n.(*ast.SelectorExpr)
+	return ok && sel.Sel.Name == name
+}
+
+// checkStepCapture checks the s.graphFor call in runWith and reports
+// whether there is one.
+func checkStepCapture(t *testing.T, fn *ast.FuncDecl) bool {
+	t.Helper()
+	found := false
+	var stack []ast.Node
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return false
+		}
+		stack = append(stack, n)
+		if a, ok := n.(*ast.AssignStmt); ok {
+			for i, lhs := range a.Lhs {
+				if id, ok := lhs.(*ast.Ident); ok && id.Name == "eager" && (len(a.Rhs) != len(a.Lhs) || !isSelector(a.Rhs[i], "eager")) {
+					t.Error("runWith sets eager from something other than s.eager or ctl.eager")
+				}
+			}
+		}
+		call, ok := n.(*ast.CallExpr)
+		if !ok || !isSelector(call.Fun, "graphFor") {
+			return true
+		}
+		found = true
+		if len(call.Args) != 2 {
+			t.Error("runWith calls s.graphFor without (sh, eager)")
+		} else if id, ok := call.Args[1].(*ast.Ident); !ok || id.Name != "eager" {
+			t.Error("runWith calls s.graphFor with an eager argument other than eager")
+		}
+		var lit *ast.FuncLit
+		for i := len(stack) - 1; i >= 0 && lit == nil; i-- {
+			switch x := stack[i].(type) {
+			case *ast.FuncLit:
+				lit = x
+			case *ast.IfStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
+				t.Error("runWith guards s.graphFor inside a conditional statement")
+			}
+		}
+		if lit == nil {
+			t.Error("runWith calls s.graphFor outside the device context closure")
+			return true
+		}
+		def, ok := stack[len(stack)-2].(*ast.AssignStmt)
+		if !ok || def.Tok != token.DEFINE || len(def.Lhs) == 0 {
+			t.Error("runWith does not define the s.graphFor result in place")
+			return true
+		}
+		exec, ok := def.Lhs[0].(*ast.Ident)
+		if !ok {
+			return true
+		}
+		// Every path through the closure must reach the capture, and its
+		// result must be the step's graph from there on.
+		ast.Inspect(lit.Body, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.FuncLit:
+				return false
+			case *ast.ReturnStmt:
+				if x.Pos() < call.Pos() {
+					t.Error("runWith returns before calling s.graphFor")
+				}
+			case *ast.AssignStmt:
+				if x == def {
+					return true
+				}
+				for _, lhs := range x.Lhs {
+					if id, ok := lhs.(*ast.Ident); ok && id.Name == exec.Name {
+						t.Errorf("runWith reassigns %s after s.graphFor", exec.Name)
+					}
+				}
+			case *ast.UnaryExpr:
+				if id, ok := x.X.(*ast.Ident); ok && x.Op == token.AND && id.Name == exec.Name {
+					t.Errorf("runWith takes the address of %s", exec.Name)
+				}
+			}
+			return true
+		})
+		return true
+	})
+	return found
 }

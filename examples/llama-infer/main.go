@@ -288,6 +288,7 @@ func main() {
 	benchMode := flag.Bool("bench", false, "run benchstat-compatible benchmark suite")
 	benchCount := flag.Int("bench-count", 10, "number of benchmark iterations to run")
 	inferbenchSpec := flag.String("inferbench-spec", "", "collect one fail-closed inference benchmark arm from JSON")
+	replayDescriptors := flag.String("replay-descriptors", "", "replay a serving step descriptor log on the model and report divergence")
 	searchGraphs := flag.Int("search-graphs", 100, "number of search graphs / depth for compiler optimization search")
 	searchDepthsFlag := flag.String("search-depths", "", "comma-separated list of search depths to sweep (e.g. 0,10,50,100,200,500)")
 	traceRequests := flag.Bool("trace-requests", false, "honour X-Llama-Trace: iket (or iket=sub) request headers with a per-request IKET trace; compiles IKET into the bf16 serving kernels, which slows untraced steps by an amount not yet measured (TestServeRequestTraceCost measures it)")
@@ -395,6 +396,12 @@ func main() {
 
 	if *benchMode {
 		if err := RunBenchSuite(cfg, *benchCount); err != nil {
+			log.Fatalf("llama-infer: %v", err)
+		}
+		return
+	}
+	if *replayDescriptors != "" {
+		if err := runReplayDescriptors(context.Background(), cfg, *replayDescriptors); err != nil {
 			log.Fatalf("llama-infer: %v", err)
 		}
 		return
