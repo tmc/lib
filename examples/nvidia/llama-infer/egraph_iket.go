@@ -209,9 +209,11 @@ type egraphIKETKernel struct {
 
 // An egraphIKETBuffer is one IKET buffer: its device memory and its
 // initial contents, of which reset copies the first head bytes before each
-// step and zeroes the rest, all zero in init, on the device.
+// step and zeroes the rest, all zero in init, on the device; and the
+// page-locked host memory read copies it to after each step.
 type egraphIKETBuffer struct {
 	mem  cudamem.Slice[byte]
+	host cudamem.HostAllocation[byte]
 	init []byte
 	head int
 }
@@ -443,6 +445,14 @@ func (ik *egraphIKET) alloc(dev *cuda.Device, eg *egraphDecoder) error {
 		if b.mem, err = cudamem.Alloc[byte](dev, len(init)); err != nil {
 			return fmt.Errorf("alloc e-graph iket buffer: %w", err)
 		}
+		err = dev.WithContext(func() error {
+			var err error
+			b.host, err = cudamem.AllocHost[byte](len(init))
+			return err
+		})
+		if err != nil {
+			return fmt.Errorf("alloc e-graph iket host buffer: %w", err)
+		}
 	}
 	for i, b := range ik.megaBuf {
 		l := ik.launches[i]
@@ -513,11 +523,15 @@ func (ik *egraphIKET) reset() error {
 	return nil
 }
 
-// read returns every buffer's contents after a step.
+// read returns every buffer's contents after a step, in ik's page-locked
+// host buffers, which the next read overwrites. With -egraph-mega the
+// buffers are 121 MB a step for Llama-3.2-1B: a copy to pageable memory
+// is staged through the driver's pinned buffers, and a fresh slice each
+// step must also be zeroed and faulted in.
 func (ik *egraphIKET) read() ([][]byte, error) {
 	raws := make([][]byte, len(ik.bufs))
 	for i, b := range ik.bufs {
-		raws[i] = make([]byte, b.mem.Len())
+		raws[i] = b.host.Slice()
 		if err := b.mem.CopyToHost(raws[i]); err != nil {
 			return nil, fmt.Errorf("read e-graph iket buffer: %w", err)
 		}
@@ -530,6 +544,9 @@ func (ik *egraphIKET) close() error {
 	var errs []error
 	for i := range ik.bufs {
 		errs = append(errs, freeOwned(&ik.bufs[i].mem))
+		if b := &ik.bufs[i]; b.host.Ptr() != 0 {
+			errs = append(errs, ik.dev.WithContext(func() error { return freeOwned(&b.host) }))
+		}
 	}
 	ik.bufs = nil
 	errs = append(errs, freeOwned(&ik.stamps))
