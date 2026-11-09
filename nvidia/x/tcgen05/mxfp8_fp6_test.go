@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudatmem"
 )
 
@@ -237,4 +238,53 @@ func ExampleTCGen05MXFP8GEMM() {
 	// Output:
 	// 0x08a01400
 	// true e4m3 e2m1 ue8m0 1 1 true true
+}
+
+func TestEncodeE2M1(t *testing.T) {
+	inf := float32(math.Inf(1))
+	tests := []struct {
+		v    float32
+		want uint8
+	}{
+		{0, 0x0},
+		{float32(math.Copysign(0, -1)), 0x8},
+		{0.25, 0x0}, // ties go to the even code
+		{0.75, 0x2},
+		{1.25, 0x2},
+		{1.75, 0x4},
+		{2.5, 0x4},
+		{3.5, 0x6},
+		{5, 0x6},
+		{-3, 0xd},
+		{6, 0x7},
+		{7, 0x7}, // magnitudes above 6 saturate
+		{1e8, 0x7},
+		{math.MaxFloat32, 0x7},
+		{inf, 0x7},
+		{-inf, 0xf},
+		{-1e30, 0xf},
+		{float32(math.NaN()), 0x7}, // NaN becomes +6
+		{float32(-math.NaN()), 0x7},
+	}
+	for _, tt := range tests {
+		if got := EncodeE2M1(tt.v); got != tt.want {
+			t.Errorf("EncodeE2M1(%v) = %#x, want %#x", tt.v, got, tt.want)
+		}
+	}
+	// cudadtype.E2M1.Round is an independent implementation of the same rounding.
+	r := rand.New(rand.NewPCG(1, 2))
+	for range 1 << 20 {
+		v := math.Float32frombits(r.Uint32())
+		if v != v {
+			continue
+		}
+		if got, want := FromE2M1(EncodeE2M1(v)), cudadtype.E2M1.Round(v); got != want {
+			t.Fatalf("FromE2M1(EncodeE2M1(%v)) = %v, want %v", v, got, want)
+		}
+	}
+	for c := range uint8(16) {
+		if got := EncodeE2M1(FromE2M1(c)); got != c && !(c == 0x8 && got == 0x8) {
+			t.Errorf("EncodeE2M1(FromE2M1(%#x)) = %#x", c, got)
+		}
+	}
 }
