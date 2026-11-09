@@ -1,0 +1,149 @@
+//go:build !tpu
+
+package main
+
+import (
+	"sort"
+
+	"github.com/tmc/lib/examples/internal/servesettings"
+)
+
+// A serveShape names the padded matrix and attention grids of one step.
+// A zero output or singleton count omits that grid.
+type serveShape struct {
+	rows, outputs, singles int
+	tiles                  bool
+	sequenceTokens         uint64
+}
+
+func serveShapeForCounts(rows, outputs, singles int, tiles bool) serveShape {
+	sh := serveShape{rows: serveRows(rows), tiles: tiles}
+	if outputs > 0 {
+		sh.outputs = serveRows(outputs)
+	}
+	if singles > 0 {
+		sh.singles = serveRows(singles)
+	}
+	return sh
+}
+
+// settingsWarmShapes covers every mixed-step shape within the configured
+// prompt and cost budgets, plus opening prefill shapes across serveWidths.
+// The actual row layout still decides which of these shapes it uses.
+func settingsWarmShapes(next *servesettings.Snapshot, tiled bool, slots int) []serveShape {
+	slots = min(serveDecodeRows, max(1, slots))
+	seen := make(map[serveShape]bool)
+	add := func(rows, outputs, singles int, tiles bool) {
+		seen[serveShapeForCounts(rows, outputs, singles, tiles)] = true
+	}
+	policy := admissionPolicyFromSnapshot(next)
+	for decode := 1; decode <= slots; decode++ {
+		add(decode, decode, decode, false)
+		available := min(next.Prefill.PromptRowsPerStep, serveMixedRows-decode)
+		limit, _ := policy.promptRows(decode, available)
+		for prompt := 1; prompt <= limit; prompt++ {
+			rows := decode + prompt
+			maxOutputs := decode + min(slots-decode, prompt)
+			if !tiled {
+				for _, outputs := range shapeWidths(decode, maxOutputs) {
+					add(rows, outputs, rows, false)
+				}
+				continue
+			}
+			// A step without tiles has at most one prompt row per slot.
+			if prompt <= slots-decode {
+				for _, outputs := range shapeWidths(decode, maxOutputs) {
+					add(rows, outputs, rows, false)
+				}
+			}
+			if prompt < 2 {
+				continue
+			}
+			// At least two prompt rows belong to a tile. Remaining rows may
+			// be singleton tails; their exact count is bounded by slot count.
+			maxSingles := decode + min(slots-decode, prompt-2)
+			for _, outputs := range shapeWidths(decode, maxOutputs) {
+				for _, singles := range shapeWidths(decode, maxSingles) {
+					add(rows, outputs, singles, true)
+				}
+			}
+		}
+	}
+	// Opening prefills with no leftover singleton tail (singles == 0 when
+	// tiled) across all padded widths up to the chunk/burst frontier.
+	for _, rows := range serveWidths(max(next.Prefill.ChunkRows, next.Prefill.BurstPrefillTokens)) {
+		for _, outputs := range shapeWidths(0, min(slots, rows)) {
+			if !tiled {
+				add(rows, outputs, rows, false)
+				continue
+			}
+			if rows >= 2 {
+				add(rows, outputs, 0, true)
+			}
+		}
+	}
+	// Prepare the full chunk/burst widths with every padded output count and
+	// singleton-tail count; these are the wide burst frontier shapes.
+	for _, rows := range []int{next.Prefill.ChunkRows, next.Prefill.BurstPrefillTokens} {
+		for _, outputs := range shapeWidths(0, min(slots, rows)) {
+			if !tiled {
+				add(rows, outputs, rows, false)
+				continue
+			}
+			for _, singles := range shapeWidths(0, min(slots, rows-2)) {
+				add(rows, outputs, singles, true)
+			}
+		}
+	}
+	shapes := make([]serveShape, 0, len(seen))
+	for sh := range seen {
+		shapes = append(shapes, sh)
+	}
+	sort.Slice(shapes, func(i, j int) bool {
+		a, b := shapes[i], shapes[j]
+		if a.rows != b.rows {
+			return a.rows < b.rows
+		}
+		if a.outputs != b.outputs {
+			return a.outputs < b.outputs
+		}
+		if a.singles != b.singles {
+			return a.singles < b.singles
+		}
+		return !a.tiles && b.tiles
+	})
+	return shapes
+}
+
+// shapeWidths returns distinct padded widths represented by [lo, hi].
+func shapeWidths(lo, hi int) []int {
+	var widths []int
+	for n := lo; n <= hi; n++ {
+		w := 0
+		if n > 0 {
+			w = serveRows(n)
+		}
+		if len(widths) == 0 || widths[len(widths)-1] != w {
+			widths = append(widths, w)
+		}
+	}
+	return widths
+}
+
+// serveGraphSettingsChanged reports every setting that changes the warmed
+// shape set or a captured kernel topology. Cost-model changes matter even
+// when the absolute budget is unchanged, and disabling a budget widens it.
+func serveGraphSettingsChanged(prev, next *servesettings.Snapshot) bool {
+	if prev == nil {
+		return true
+	}
+	p, q := prev.Prefill, next.Prefill
+	if p.ChunkRows != q.ChunkRows || p.BurstPrefillTokens != q.BurstPrefillTokens || p.PromptRowsPerStep != q.PromptRowsPerStep || p.UntiledAttention != q.UntiledAttention || p.Eager != q.Eager || p.PreCaptureGraphs != q.PreCaptureGraphs {
+		return true
+	}
+	a, b := prev.Scheduler, next.Scheduler
+	if a.StepBudgetMS != b.StepBudgetMS || a.StepBudgetMult != b.StepBudgetMult || a.DecodeBaseMS != b.DecodeBaseMS || a.DecodeRowMS != b.DecodeRowMS || a.PromptRowMS != b.PromptRowMS {
+		return true
+	}
+	return prev.Tracing.IKETEnabled != next.Tracing.IKETEnabled || prev.Tracing.IKETSubStages != next.Tracing.IKETSubStages || prev.Tracing.IKETGEMMTimestamps != next.Tracing.IKETGEMMTimestamps
+}

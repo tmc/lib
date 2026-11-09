@@ -9,26 +9,6 @@ import (
 	"github.com/tmc/lib/examples/internal/servesettings"
 )
 
-const (
-	// servePrefillRows is the default per-step row budget, including decode rows.
-	servePrefillRows    = 512
-	serveMixedRows      = 512
-	serveMaxPrefillRows = 4096
-	serveDecodeRows     = 64
-)
-
-// serveStepRowBudget returns the row budget of a step with decodeRows decode
-// rows when prefill-only steps have budget prefillOnlyRows.
-func serveStepRowBudget(decodeRows, prefillOnlyRows int) int {
-	if decodeRows > 0 {
-		return serveMixedRows
-	}
-	if prefillOnlyRows <= 0 {
-		return servePrefillRows
-	}
-	return prefillOnlyRows
-}
-
 // serveAdmissionPolicy describes a user-supplied linear cost fit, not a
 // measured model. With both limits set, the tighter limit applies.
 type serveAdmissionPolicy struct {

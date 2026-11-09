@@ -35,12 +35,6 @@ const (
 	baselineServeCUSHA256 = "94af9d17a304b76c988ff10cf565c5b35ff88aeb5b9d667e29cb8441e451ae23"
 )
 
-type serveShape struct {
-	sequenceTokens         uint64
-	rows, outputs, singles int
-	tiles                  bool
-}
-
 type serveLayer struct{}
 
 type serveStep struct {

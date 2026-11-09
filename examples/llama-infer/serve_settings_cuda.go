@@ -152,16 +152,6 @@ func (b *serveBackend) transitionSettings(ctx context.Context, prev, next *serve
 	return nil
 }
 
-func serveGraphSettingsChanged(prev, next *servesettings.Snapshot) bool {
-	if prev == nil {
-		return true
-	}
-	p, q := prev.Prefill, next.Prefill
-	p.Version, q.Version = "", ""
-	s, t := prev.Scheduler, next.Scheduler
-	return p != q || s.StepBudgetMS != t.StepBudgetMS || s.StepBudgetMult != t.StepBudgetMult || s.DecodeBaseMS != t.DecodeBaseMS || s.DecodeRowMS != t.DecodeRowMS || s.PromptRowMS != t.PromptRowMS || prev.Tracing.IKETEnabled != next.Tracing.IKETEnabled || prev.Tracing.IKETSubStages != next.Tracing.IKETSubStages || prev.Tracing.IKETGEMMTimestamps != next.Tracing.IKETGEMMTimestamps
-}
-
 // warmSettings updates step kernel flags and, when serve.pre_capture_graphs is
 // enabled, pre-captures warm shapes. With default settings (pre_capture_graphs
 // false), 0 graphs are captured at startup or transition and missing shapes are
@@ -189,6 +179,14 @@ func (b *serveBackend) warmSettings(ctx context.Context, next *servesettings.Sna
 			var infoErr error
 			before, _, infoErr = driver.MemGetInfo()
 			measured = infoErr == nil
+			for _, sh := range settingsWarmShapes(next, s.tiled, s.slots) {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if _, captureErr := s.graph(sh); captureErr != nil {
+					return captureErr
+				}
+			}
 			if measured {
 				after, _, infoErr = driver.MemGetInfo()
 				measured = infoErr == nil

@@ -350,11 +350,19 @@ func newServeStepIKET(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWei
 	return newServeStepWithSettingsIKET(dev, tracker, w, cfg, slots, defaultServeSettingsSnapshot(), withIKET)
 }
 
-func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int, snapshot *servesettings.Snapshot) (*serveStep, error) {
-	return newServeStepWithSettingsIKET(dev, tracker, w, cfg, slots, snapshot, false)
+func newServeStepWithSettingsIKET(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int, snapshot *servesettings.Snapshot, withIKET bool) (*serveStep, error) {
+	if snapshot == nil {
+		snapshot = defaultServeSettingsSnapshot()
+	}
+	if withIKET && !snapshot.Tracing.RequestsEnabled {
+		bootstrap := *snapshot
+		bootstrap.Tracing.RequestsEnabled = true
+		snapshot = &bootstrap
+	}
+	return newServeStepWithSettings(dev, tracker, w, cfg, slots, snapshot)
 }
 
-func newServeStepWithSettingsIKET(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int, snapshot *servesettings.Snapshot, withIKET bool) (_ *serveStep, err error) {
+func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int, snapshot *servesettings.Snapshot) (_ *serveStep, err error) {
 	if snapshot == nil {
 		snapshot = defaultServeSettingsSnapshot()
 	}
@@ -391,7 +399,7 @@ func newServeStepWithSettingsIKET(dev *cuda.Device, tracker *cudamem.Tracker, w 
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
 	prefillRows := max(snapshot.Prefill.ChunkRows, snapshot.Prefill.BurstPrefillTokens)
-	maxRows := snapshot.Model.MaxAllocRows
+	maxRows := burstPrefillCapacity(snapshot.Model.MaxAllocRows)
 	h, inter, vocab := cfg.HiddenSize, cfg.IntermediateSize, cfg.VocabSize
 	qDim, kvDim := cfg.NumAttentionHeads*hd, cfg.NumKeyValueHeads*hd
 	qkvDim := qDim + 2*kvDim
@@ -414,7 +422,7 @@ func newServeStepWithSettingsIKET(dev *cuda.Device, tracker *cudamem.Tracker, w 
 	if s.stream, err = dev.NewStream(); err != nil {
 		return nil, fmt.Errorf("serve step: stream: %w", err)
 	}
-	compiled, err := compileServeKernels(dev, !withIKET && !snapshot.Tracing.RequestsEnabled && !snapshot.Tracing.IKETEnabled && snapshot.Tracing.IKETOTLPOut == "" && snapshot.Tracing.IKETPerfettoOut == "")
+	compiled, err := compileServeKernels(dev, !snapshot.Tracing.RequestsEnabled && !snapshot.Tracing.IKETEnabled && snapshot.Tracing.IKETOTLPOut == "" && snapshot.Tracing.IKETPerfettoOut == "")
 	if err != nil {
 		return nil, fmt.Errorf("serve step: compile kernels: %w", err)
 	}
@@ -833,16 +841,6 @@ type serveRow struct {
 	pos   int
 }
 
-// A serveShape is what a step launches: the padded widths of its rows, its
-// output rows, and its rows attended one at a time (0 when there are none),
-// and whether it has attention tiles. A step launches no attention grid
-// that would find nothing to attend.
-type serveShape struct {
-	sequenceTokens         uint64
-	rows, outputs, singles int
-	tiles                  bool
-}
-
 // layout writes a step's rows and outputs to hostIO and returns its shape.
 func (s *serveStep) layout(rows []serveRow, outputs []int) (serveShape, error) {
 	n := len(rows)
@@ -880,15 +878,12 @@ func (s *serveStep) layout(rows []serveRow, outputs []int) (serveShape, error) {
 		i = j
 	}
 	s.hostIO[ioTiles*R+R-1] = int32(nt)
-	sh := serveShape{rows: m, tiles: nt > 0, sequenceTokens: sequenceTokens}
-	if ns > 0 {
-		sh.singles = serveRows(ns)
-	}
+	sh := serveShapeForCounts(n, len(outputs), ns, nt > 0)
+	sh.sequenceTokens = sequenceTokens
 	for i := ns; i < sh.singles; i++ {
 		single[i] = -1
 	}
 	if len(outputs) > 0 {
-		sh.outputs = serveRows(len(outputs))
 		for i := range sh.outputs {
 			outIdx[i] = int32(outputs[min(i, len(outputs)-1)])
 			if outIdx[i] < 0 || int(outIdx[i]) >= n {
