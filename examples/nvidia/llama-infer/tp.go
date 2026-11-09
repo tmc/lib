@@ -6,6 +6,8 @@ import (
 	"math"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cudasample"
+
 	"github.com/tmc/lib/examples/internal/llamaegraph"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
@@ -674,7 +676,7 @@ func (d *tpDecoder) step(tok int32, pos int, maxSeq int) (int32, error) {
 		if err := d.launch(0, d.headLaunch, pos); err != nil {
 			return err
 		}
-		if err := g.Launch(0, d.sample, [3]uint32{1, 1, 1}, [3]uint32{256, 1, 1}, 0, d.logits, d.tokenOut.Ptr(), int32(d.vocab)); err != nil {
+		if err := g.Launch(0, d.sample, [3]uint32{cudasample.ArgmaxBlocks(d.vocab), 1, 1}, [3]uint32{cudasample.ArgmaxBlockDim, 1, 1}, 0, d.logits, d.tokenOut.Ptr(), int32(d.vocab)); err != nil {
 			return err
 		}
 		return g.Synchronize()

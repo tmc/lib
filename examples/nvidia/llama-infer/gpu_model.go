@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/tmc/lib/nvidia/x/cudasample"
+
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudaattn"
@@ -751,6 +753,6 @@ func emitForwardStep(
 	}
 
 	// 5. In-GPU Argmax Sampling
-	return emit(launcher(sampleFn).Grid(1, 1, 1).Block(256, 1, 1),
+	return emit(launcher(sampleFn).Grid(cudasample.ArgmaxBlocks(vocabSize), 1, 1).Block(cudasample.ArgmaxBlockDim, 1, 1),
 		sp.Logits, sp.TokenOut, int32(vocabSize))
 }

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cudasample"
+
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudaattn"
@@ -1297,6 +1299,6 @@ func (eg *egraphDecoder) emitStep(
 	if err := launch(eg.head); err != nil {
 		return err
 	}
-	return emit(cudalaunch.Kernel(sampleFn).Grid(1, 1, 1).Block(256, 1, 1),
+	return emit(cudalaunch.Kernel(sampleFn).Grid(cudasample.ArgmaxBlocks(cfg.VocabSize), 1, 1).Block(cudasample.ArgmaxBlockDim, 1, 1),
 		sp.Logits, sp.TokenOut, int32(cfg.VocabSize))
 }
