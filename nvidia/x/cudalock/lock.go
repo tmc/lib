@@ -585,12 +585,13 @@ func acquireGuarded(ctx context.Context, cfg config, g *namespaceGuard) (*Handle
 					}
 
 					// Safety check 2: Process liveness check.
-					// If process is alive, never reclaim regardless of age!
-					if isAlive(existingOwner.PID) {
+					// If the process or its recorded process group is alive,
+					// never reclaim regardless of age!
+					if holderAlive(existingOwner) {
 						return nil, nil
 					}
 
-					// Safety check 3: Process is confirmed dead on our host.
+					// Safety check 3: Process and group are confirmed dead on our host.
 					// Reclaim the abandoned lock directory atomically.
 					reclaimed, reclaimErr := reclaimChecked(cfg.dir, data, g.check)
 					if reclaimErr != nil {

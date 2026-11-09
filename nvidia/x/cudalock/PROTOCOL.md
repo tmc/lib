@@ -17,7 +17,8 @@ therefore select the same guard. The guard must be a regular file with one
 link. Creation does not truncate it. Clients never unlink, rotate or replace
 the guard, even after the last holder releases. Owner lines retain their
 existing pid/host/label/epoch/at representation; script tokens and queue fields
-are unchanged. The guard path is independent of owner-directory generations.
+are unchanged. The script appends `pgid=<n>`, the process group of its command,
+once the command starts. The guard path is independent of owner-directory generations.
 
 Keep the physical parent, its ancestors and guard namespace stable while any
 client runs. An administrator must stop all participants before moving or
@@ -36,8 +37,9 @@ are refused rather than reopened onto a second lock domain.
    acquisition wait observes MAXWAIT and refuses lock errors. OS process death
    releases flock, so a crashed guard holder cannot strand a permanent lock.
 3. Under the guard, recheck descriptor/path/parent identity. Inspect the current
-   owner. A live process (including permission-denied liveness probes) or a
-   foreign host is never a stale candidate. Unknown script liveness errors are
+   owner. A live process (including permission-denied liveness probes), a
+   recorded `pgid` group with any non-zombie member, or a foreign host is never
+   a stale candidate. Unknown script liveness errors are
    retained, not classified as death. Missing/malformed owners retain the
    existing grace policy. WithNoReclaim never retires contention.
 4. Retire an eligible stale directory and publish a complete replacement owner

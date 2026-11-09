@@ -23,8 +23,9 @@
 //
 // Default acquisition publishes a complete owner record by staging and rename.
 // Dead local owners are recovered automatically; live and foreign-host owners
-// are retained. Missing, empty or malformed owners have a 15-second grace
-// period. WithNoReclaim uses the same guard but retains every contended lock.
+// are retained. An owner line ending in pgid=<n> is dead only when its pid is
+// dead and process group n has no live members. Missing, empty or malformed
+// owners have a 15-second grace period. WithNoReclaim uses the same guard but retains every contended lock.
 // Reentrant and inherited references do not retire an ancestor's directory.
 // Inherited verifies without waiting and can return ErrNotInherited on a busy
 // guard or process state; that means unverified, not that no owner exists.

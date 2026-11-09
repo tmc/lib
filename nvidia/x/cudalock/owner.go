@@ -16,17 +16,25 @@ type Owner struct {
 	Label string
 	Epoch int64
 	At    time.Time
+	// PGID is the process group of the command run by the gpu-lock script.
+	// Zero means the owner line recorded no group.
+	PGID int
 }
 
 // String formats the owner line byte-compatibly with bash gpu-lock:
-// "pid=<pid> host=<host> label=<label> epoch=<epoch> at=<iso8601>\n"
+// "pid=<pid> host=<host> label=<label> epoch=<epoch> at=<iso8601>\n",
+// followed by " pgid=<pgid>" when PGID is set.
 func (o Owner) String() string {
 	atStr := o.At.Format(time.RFC3339)
 	if atStr == "" || o.At.IsZero() {
 		atStr = time.Now().Format(time.RFC3339)
 	}
-	return fmt.Sprintf("pid=%d host=%s label=%s epoch=%d at=%s\n",
+	s := fmt.Sprintf("pid=%d host=%s label=%s epoch=%d at=%s",
 		o.PID, o.Host, o.Label, o.Epoch, atStr)
+	if o.PGID > 0 {
+		s += fmt.Sprintf(" pgid=%d", o.PGID)
+	}
+	return s + "\n"
 }
 
 // ParseOwner parses an owner file line.
@@ -64,6 +72,12 @@ func ParseOwner(data []byte) (Owner, error) {
 			if err == nil {
 				o.At = t
 			}
+		case "pgid":
+			g, err := strconv.Atoi(v)
+			if err != nil || g <= 0 {
+				return Owner{}, fmt.Errorf("cudalock: invalid pgid %q", v)
+			}
+			o.PGID = g
 		}
 	}
 
@@ -95,6 +109,14 @@ func isAlive(pid int) bool {
 		return false // No such process
 	}
 	return false
+}
+
+// holderAlive reports whether the owner still holds the lock: its process
+// is alive, or it recorded a process group that still has live members.
+// The gpu-lock script runs its command in a separate process group that can
+// outlive a script killed without cleanup.
+func holderAlive(o Owner) bool {
+	return isAlive(o.PID) || (o.PGID > 0 && groupAlive(o.PGID))
 }
 
 // shortHostname returns the host's short name (up to first dot).

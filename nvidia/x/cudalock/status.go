@@ -80,7 +80,7 @@ func Status(dir string) (*StatusReport, error) {
 		if data, err := os.ReadFile(ownerFile); err == nil {
 			if o, err := ParseOwner(data); err == nil {
 				rep.Owner = &o
-				rep.OwnerAlive = isAlive(o.PID)
+				rep.OwnerAlive = holderAlive(o)
 				if !o.At.IsZero() {
 					rep.OwnerAge = time.Since(o.At)
 				} else if o.Epoch > 0 {
