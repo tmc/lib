@@ -504,3 +504,17 @@ func ExampleImportStableHLO() {
 	fmt.Println(res.Expr.Op, res.Expr.Children[0].Op, len(res.Plan.Kernels))
 	// Output: map fn:(mul $0 (sigmoid $0)) 1
 }
+
+// TestHFConfigMLPFingerprint pins the Llama-3.2-1B MLP sub-block term to
+// testdata/llama-3.2-1b-mlp.fingerprint, recorded from this importer, so a
+// replacement frontend can be held to the same term.
+func TestHFConfigMLPFingerprint(t *testing.T) {
+	_, res, err := ImportHFConfig(readTestdata(t, "layerref/Llama-3.2-1B-Instruct.config.json"), 1, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.TrimSpace(string(readTestdata(t, "llama-3.2-1b-mlp.fingerprint")))
+	if got := CanonicalFingerprint(res.Expr); got != want {
+		t.Errorf("Llama-3.2-1B MLP term changed:\n got %s\nwant %s", got, want)
+	}
+}
