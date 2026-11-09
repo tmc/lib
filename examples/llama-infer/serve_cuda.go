@@ -1069,7 +1069,7 @@ func (s *serveStep) hostTimingSummary(decodeRows int) string {
 // graph returns the captured step of shape sh, capturing it on first use.
 // It returns nil when steps run eagerly.
 func (s *serveStep) graph(sh serveShape) (*cudagraph.Exec, error) {
-	if s.eager || (s.fp8 && (sh.tiles || sh.rows != sh.outputs || sh.rows != sh.singles)) {
+	if s.eager {
 		return nil, nil
 	}
 	if e := s.graphs[sh]; e != nil {

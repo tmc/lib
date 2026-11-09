@@ -623,3 +623,86 @@ func TestServeArgmaxColumnScale(t *testing.T) {
 		t.Fatalf("step.run token with boosted headScale[%d] = %v, want [%d]", boostCol, toks, boostCol)
 	}
 }
+
+// TestServeFP8MixedStepGraph verifies that FP8 prefill and mixed (decode +
+// prefill) steps capture and replay CUDA graphs instead of falling back to
+// eager execution, and that replaying a captured mixed-step graph matches an
+// eager run of the same step. A mutant keeping the FP8 mixed-step eager guard
+// in s.graph leaves s.graphs empty on mixed shapes and fails this test.
+func TestServeFP8MixedStepGraph(t *testing.T) {
+	dev, tracker, weights, cfg, cleanup := loadOrBuildServeTestModel(t)
+	defer cleanup()
+	t.Setenv("LLAMA_SERVE_DTYPE", "fp8")
+	step, err := newServeStep(dev, tracker, weights, cfg, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer step.close()
+
+	// Seed slot 0 with a 16-token prefill step (sh.tiles=true, sh.rows=16, sh.outputs=1, sh.singles=0).
+	prefill := make([]serveRow, 16)
+	for i := range prefill {
+		prefill[i] = serveRow{token: int32((i + 1) % step.cfg.VocabSize), slot: 0, pos: i}
+	}
+	prefillSh, err := step.layout(prefill, []int{15})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := step.run(context.Background(), prefill, []int{15}); err != nil {
+		t.Fatal(err)
+	}
+	if step.graphs[prefillSh] == nil {
+		t.Fatalf("fp8 prefill step shape %+v was not captured in step.graphs", prefillSh)
+	}
+
+	// Build a mixed step: 2 decode rows (slots 0 and 1, attended singly) + 16 prompt rows on slot 2 (attended as a tile).
+	if _, err := step.run(context.Background(), []serveRow{{token: 2, slot: 1, pos: 0}}, []int{0}); err != nil {
+		t.Fatal(err)
+	}
+	mixed := []serveRow{
+		{token: 3, slot: 0, pos: 16},
+		{token: 4, slot: 1, pos: 1},
+	}
+	for i := range 16 {
+		mixed = append(mixed, serveRow{token: int32((10 + i) % step.cfg.VocabSize), slot: 2, pos: i})
+	}
+	mixedOuts := []int{0, 1, len(mixed) - 1}
+	mixedSh, err := step.layout(mixed, mixedOuts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !mixedSh.tiles || mixedSh.singles == 0 || mixedSh.rows == mixedSh.outputs {
+		t.Fatalf("unexpected mixed step shape %+v", mixedSh)
+	}
+
+	gotGraph1, err := step.run(context.Background(), mixed, mixedOuts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := step.graphs[mixedSh]
+	if exec == nil {
+		t.Fatalf("fp8 mixed step shape %+v did not capture a CUDA graph (eager fallback active)", mixedSh)
+	}
+	graphsBefore := len(step.graphs)
+
+	// Replay the same mixed shape a second time and verify the cached graph is reused and matches eager execution.
+	gotGraph2, err := step.run(context.Background(), mixed, mixedOuts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if step.graphs[mixedSh] != exec || len(step.graphs) != graphsBefore {
+		t.Fatalf("fp8 mixed step did not reuse captured graph: graphs=%d want %d", len(step.graphs), graphsBefore)
+	}
+
+	step.eager = true
+	gotEager, err := step.run(context.Background(), mixed, mixedOuts)
+	step.eager = false
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range mixedOuts {
+		if gotGraph1[i] != gotEager[i] || gotGraph2[i] != gotEager[i] {
+			t.Fatalf("fp8 mixed step output[%d]: graph1=%d graph2=%d eager=%d", i, gotGraph1[i], gotGraph2[i], gotEager[i])
+		}
+	}
+}
