@@ -55,14 +55,15 @@ func fromConfig(t *testing.T, cfg map[string]any) (*modelfacts.Model, error) {
 }
 
 // TestFromConfigCorpus runs every config in the reference corpus through
-// the adapter. None is accepted as it stands: each needs a fact modelir
-// v0.3.0 does not resolve, and the refusal must name it.
+// the adapter. Llama-3.2-1B is accepted (TestFromConfigLlama checks its
+// record); each other config needs a fact modelir v0.2.16 does not
+// resolve, and the refusal must name it.
 func TestFromConfigCorpus(t *testing.T) {
 	tests := []struct {
 		config string
-		want   string
+		want   string // "" means accepted
 	}{
-		{"Llama-3.2-1B-Instruct", `rope_scaling={`},
+		{"Llama-3.2-1B-Instruct", ""},
 		{"Qwen3-0.6B", "QK-norm"},
 		{"Qwen2.5-0.5B", "biases"},
 		{"gemma-3-1b-it", "(1 + w) norms"},
@@ -77,27 +78,28 @@ func TestFromConfigCorpus(t *testing.T) {
 	}
 	for _, tt := range tests {
 		m, err := fromConfig(t, readConfig(t, tt.config))
+		if tt.want == "" {
+			if err != nil {
+				t.Errorf("%s: FromConfig: %v", tt.config, err)
+			}
+			continue
+		}
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: FromConfig = %v, %v; want a refusal naming %q", tt.config, m != nil, err, tt.want)
 		}
 	}
 }
 
-// TestFromConfigLlama checks the record for the Llama-3.2-1B config with
-// rope_scaling removed equals the hand-derived Llama-3.2-1B facts with
-// their RoPE scaling removed: every other fact must come through modelir
-// unchanged. The record also lowers and compiles.
+// TestFromConfigLlama checks the record for the pinned Llama-3.2-1B config
+// equals the facts derived for it by hand from transformers, including
+// the llama3 RoPE scaling the adapter reads from the raw config. The
+// record also lowers and fills an ArchConfig.
 func TestFromConfigLlama(t *testing.T) {
-	cfg := readConfig(t, "Llama-3.2-1B-Instruct")
-	delete(cfg, "rope_scaling")
-	got, err := fromConfig(t, cfg)
+	got, err := fromConfig(t, readConfig(t, "Llama-3.2-1B-Instruct"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := readFacts(t, "Llama-3.2-1B-Instruct")
-	for i := range want.Layers {
-		want.Layers[i].RoPE.Scaling = nil
-	}
 	if !reflect.DeepEqual(got, want) {
 		var g, w bytes.Buffer
 		modelfacts.Encode(&g, got)
@@ -111,6 +113,50 @@ func TestFromConfigLlama(t *testing.T) {
 	}
 	if _, err := model.ArchConfigFromFacts(got); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestFromConfigRoPEScaling(t *testing.T) {
+	tests := []struct {
+		name    string
+		scaling any
+		want    *modelfacts.RoPEScaling
+		err     string
+	}{
+		{"null", nil, nil, ""},
+		{"linear", map[string]any{"rope_type": "linear", "factor": 4.0}, &modelfacts.RoPEScaling{Type: "linear", Factor: 4}, ""},
+		{"legacy type key", map[string]any{"type": "linear", "factor": 2.0}, &modelfacts.RoPEScaling{Type: "linear", Factor: 2}, ""},
+		{"llama3", map[string]any{"rope_type": "llama3", "factor": 8.0, "low_freq_factor": 1.0, "high_freq_factor": 4.0, "original_max_position_embeddings": 8192},
+			&modelfacts.RoPEScaling{Type: "llama3", Factor: 8, LowFreqFactor: 1, HighFreqFactor: 4, OriginalMaxPos: 8192}, ""},
+		{"yarn", map[string]any{"rope_type": "yarn", "factor": 4.0, "original_max_position_embeddings": 32768}, nil, `type "yarn" is not mapped`},
+		{"dynamic", map[string]any{"type": "dynamic", "factor": 2.0}, nil, `type "dynamic" is not mapped`},
+		{"no type", map[string]any{"factor": 2.0}, nil, `type "" is not mapped`},
+		{"extra key", map[string]any{"rope_type": "linear", "factor": 2.0, "attention_factor": 0.5}, nil, "attention_factor"},
+		{"missing key", map[string]any{"rope_type": "llama3", "factor": 8.0, "low_freq_factor": 1.0, "high_freq_factor": 4.0}, nil, "missing original_max_position_embeddings"},
+		{"types differ", map[string]any{"rope_type": "llama3", "type": "linear", "factor": 2.0}, nil, "differ"},
+		{"fractional position", map[string]any{"rope_type": "llama3", "factor": 8.0, "low_freq_factor": 1.0, "high_freq_factor": 4.0, "original_max_position_embeddings": 8192.5}, nil, "not a position count"},
+		{"not an object", "llama3", nil, "rope_scaling"},
+	}
+	for _, tt := range tests {
+		cfg := readConfig(t, "Llama-3.2-1B-Instruct")
+		cfg["rope_scaling"] = tt.scaling
+		m, err := fromConfig(t, cfg)
+		if tt.err != "" {
+			if err == nil || !strings.Contains(err.Error(), tt.err) {
+				t.Errorf("%s: FromConfig = %v, want an error containing %q", tt.name, err, tt.err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", tt.name, err)
+			continue
+		}
+		for i, l := range m.Layers {
+			if !reflect.DeepEqual(l.RoPE.Scaling, tt.want) {
+				t.Errorf("%s: layer %d scaling %+v, want %+v", tt.name, i, l.RoPE.Scaling, tt.want)
+				break
+			}
+		}
 	}
 }
 
@@ -136,7 +182,6 @@ func TestFromConfigRefuses(t *testing.T) {
 	}
 	for _, tt := range tests {
 		cfg := readConfig(t, "Llama-3.2-1B-Instruct")
-		delete(cfg, "rope_scaling")
 		tt.mutate(cfg)
 		if _, err := fromConfig(t, cfg); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: FromConfig = %v, want an error containing %q", tt.name, err, tt.want)

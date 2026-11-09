@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -47,5 +49,65 @@ func TestRun(t *testing.T) {
 	run([]string{qwen3}, &out, &errBuf)
 	if !strings.Contains(errBuf.String(), "QK-norm") {
 		t.Errorf("qwen3 refusal %q does not name QK-norm", errBuf.String())
+	}
+}
+
+// TestLlamaThroughEgcompile runs the pinned Llama-3.2-1B config through
+// egraph-facts and the facts into egcompile, the route that replaced
+// egcompile -config. On 2026-11-09 the CUDA and TVM-FFI output of this
+// route was byte-identical to egcompile -config on main 9972bb5e6.
+func TestLlamaThroughEgcompile(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds egcompile")
+	}
+	gocmd, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatalf("go command: %v", err)
+	}
+	dir := t.TempDir()
+	egcompile := filepath.Join(dir, "egcompile")
+	if out, err := exec.Command(gocmd, "build", "-o", egcompile, "github.com/tmc/lib/nvidia/x/egraph/cmd/egcompile").CombinedOutput(); err != nil {
+		t.Fatalf("go build egcompile: %v\n%s", err, out)
+	}
+
+	var facts, errBuf bytes.Buffer
+	config := filepath.Join("..", "..", "nvidia", "x", "egraph", "frontend", "testdata", "layerref", "Llama-3.2-1B-Instruct.config.json")
+	if code := run([]string{config}, &facts, &errBuf); code != 0 {
+		t.Fatalf("egraph-facts %s = %d: %s", config, code, errBuf.String())
+	}
+	factsPath := filepath.Join(dir, "facts.json")
+	if err := os.WriteFile(factsPath, facts.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := exec.Command(egcompile, "-facts", factsPath, "-format", "json", "-m", "1,16").Output()
+	if err != nil {
+		t.Fatalf("egcompile -facts: %v", err)
+	}
+	var plan struct {
+		Config struct {
+			Hidden  int `json:"hidden_size"`
+			Inter   int `json:"intermediate_size"`
+			Layers  int `json:"num_hidden_layers"`
+			Heads   int `json:"num_attention_heads"`
+			KVHeads int `json:"num_key_value_heads"`
+			HeadDim int `json:"head_dim"`
+		} `json:"config"`
+		Buckets    []int                      `json:"buckets"`
+		Layers     map[string]json.RawMessage `json:"layers"`
+		CUDASource string                     `json:"cuda_source"`
+	}
+	if err := json.Unmarshal(out, &plan); err != nil {
+		t.Fatalf("egcompile output: %v", err)
+	}
+	c := plan.Config
+	if c.Hidden != 2048 || c.Inter != 8192 || c.Layers != 16 || c.Heads != 32 || c.KVHeads != 8 || c.HeadDim != 64 {
+		t.Errorf("egcompile config %+v, want Llama-3.2-1B's", c)
+	}
+	if len(plan.Layers) != 2 || plan.Layers["1"] == nil || plan.Layers["16"] == nil {
+		t.Errorf("egcompile planned buckets %v, want 1 and 16", plan.Buckets)
+	}
+	if !strings.Contains(plan.CUDASource, "__global__") {
+		t.Errorf("egcompile emitted no CUDA kernels")
 	}
 }

@@ -6,9 +6,14 @@
 // It fails closed: a config is refused unless every key in it is either
 // carried by modelir's resolved view or known not to change a decoder
 // layer's computation, and unless its model type has no structure the
-// resolved view cannot express. modelir v0.3.0 resolves no RoPE scaling,
-// biases, QK-norm, norm offsets, post-norms or residual multipliers, so
-// configs that need them are refused with the facts they lack named.
+// resolved view cannot express. modelir v0.2.16 resolves no biases,
+// QK-norm, norm offsets, post-norms or residual multipliers, so configs
+// that need them are refused with the facts they lack named.
+//
+// modelir v0.2.16 also leaves RoPE scaling unresolved: its ResolvedRoPE has
+// the fields, but nothing fills them. FromConfig reads rope_scaling from
+// the raw config instead, accepting the linear and llama3 types with
+// exactly their keys, and refuses any other type or key.
 package egraphfacts
 
 import (
@@ -86,7 +91,79 @@ var inert = []string{
 var absentOr = map[string]string{
 	"attention_bias": "false",
 	"mlp_bias":       "false",
-	"rope_scaling":   "null",
+}
+
+// ropeScalingKeys lists, per rope_scaling type, the keys the type requires
+// besides the type itself. transformers reads the type from rope_type, or
+// from type in older configs.
+var ropeScalingKeys = map[string][]string{
+	modelfacts.ScalingLinear: {"factor"},
+	modelfacts.ScalingLlama3: {"factor", "high_freq_factor", "low_freq_factor", "original_max_position_embeddings"},
+}
+
+// ropeScaling decodes a rope_scaling value. It returns nil for null.
+func ropeScaling(v json.RawMessage) (*modelfacts.RoPEScaling, error) {
+	if v == nil || string(bytes.TrimSpace(v)) == "null" {
+		return nil, nil
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(v, &raw); err != nil {
+		return nil, fmt.Errorf("rope_scaling: %w", err)
+	}
+	var typ, typeKey string
+	for _, k := range []string{"rope_type", "type"} {
+		if t, ok := raw[k]; ok {
+			var s string
+			if err := json.Unmarshal(t, &s); err != nil {
+				return nil, fmt.Errorf("rope_scaling: %s: %w", k, err)
+			}
+			if typ != "" && s != typ {
+				return nil, fmt.Errorf("rope_scaling: rope_type %q and type %q differ", typ, s)
+			}
+			typ, typeKey = s, k
+		}
+	}
+	want, ok := ropeScalingKeys[typ]
+	if !ok {
+		return nil, fmt.Errorf("rope_scaling type %q is not mapped", typ)
+	}
+	nums := make(map[string]float64)
+	var bad []string
+	for k, v := range raw {
+		switch {
+		case k == "rope_type" || k == "type":
+		case slices.Contains(want, k):
+			var f float64
+			if err := json.Unmarshal(v, &f); err != nil {
+				return nil, fmt.Errorf("rope_scaling: %s: %w", k, err)
+			}
+			nums[k] = f
+		default:
+			bad = append(bad, k)
+		}
+	}
+	for _, k := range want {
+		if _, ok := nums[k]; !ok {
+			bad = append(bad, "missing "+k)
+		}
+	}
+	if len(bad) > 0 {
+		sort.Strings(bad)
+		return nil, fmt.Errorf("rope_scaling (%s %q): unaccounted keys %s", typeKey, typ, strings.Join(bad, ", "))
+	}
+	s := &modelfacts.RoPEScaling{
+		Type:           typ,
+		Factor:         nums["factor"],
+		LowFreqFactor:  nums["low_freq_factor"],
+		HighFreqFactor: nums["high_freq_factor"],
+	}
+	if p := nums["original_max_position_embeddings"]; p != 0 {
+		if p != math.Trunc(p) || p < 1 || p > math.MaxInt32 {
+			return nil, fmt.Errorf("rope_scaling: original_max_position_embeddings %v is not a position count", p)
+		}
+		s.OriginalMaxPos = int(p)
+	}
+	return s, nil
 }
 
 // dtypeKeys name the checkpoint storage type; transformers 5 renamed
@@ -115,6 +192,10 @@ func FromConfig(data []byte) (*modelfacts.Model, error) {
 	if err != nil {
 		return nil, err
 	}
+	scaling, err := ropeScaling(raw["rope_scaling"])
+	if err != nil {
+		return nil, fmt.Errorf("egraphfacts: %w", err)
+	}
 
 	_, ms, err := config.Parse(data)
 	if err != nil {
@@ -127,7 +208,7 @@ func FromConfig(data []byte) (*modelfacts.Model, error) {
 	if len(ds) > 0 {
 		return nil, fmt.Errorf("egraphfacts: %w", ds)
 	}
-	if err := checkResolved(r, raw); err != nil {
+	if err := checkResolved(r, raw, scaling); err != nil {
 		return nil, fmt.Errorf("egraphfacts: %w", err)
 	}
 
@@ -144,7 +225,7 @@ func FromConfig(data []byte) (*modelfacts.Model, error) {
 			K:         modelfacts.Projection{Weight: n.k},
 			V:         modelfacts.Projection{Weight: n.v},
 			O:         modelfacts.Projection{Weight: n.o},
-			RoPE:      modelfacts.RoPE{Theta: r.RoPE.Theta, RotaryDim: l.HeadDim},
+			RoPE:      modelfacts.RoPE{Theta: r.RoPE.Theta, RotaryDim: l.HeadDim, Scaling: scaling},
 			Attention: modelfacts.Attention{Scale: 1 / math.Sqrt(float64(l.HeadDim))},
 			Residual:  1,
 			MLP: modelfacts.MLP{
@@ -169,7 +250,7 @@ func accountKeys(raw map[string]json.RawMessage) (string, error) {
 	var bad []string
 	for k, v := range raw {
 		switch {
-		case slices.Contains(carried, k), slices.Contains(inert, k), slices.Contains(dtypeKeys, k):
+		case slices.Contains(carried, k), slices.Contains(inert, k), slices.Contains(dtypeKeys, k), k == "rope_scaling":
 		case absentOr[k] != "":
 			if string(bytes.TrimSpace(v)) != absentOr[k] {
 				bad = append(bad, fmt.Sprintf("%s=%s", k, bytes.TrimSpace(v)))
@@ -198,7 +279,7 @@ func accountKeys(raw map[string]json.RawMessage) (string, error) {
 
 // checkResolved refuses a resolved view whose structure the record
 // cannot hold, or which disagrees with the config it came from.
-func checkResolved(r *modelir.Resolved, raw map[string]json.RawMessage) error {
+func checkResolved(r *modelir.Resolved, raw map[string]json.RawMessage, scaling *modelfacts.RoPEScaling) error {
 	var act string
 	if v, ok := raw["hidden_act"]; ok {
 		if err := json.Unmarshal(v, &act); err != nil {
@@ -214,8 +295,9 @@ func checkResolved(r *modelir.Resolved, raw map[string]json.RawMessage) error {
 		return fmt.Errorf("activation %s (config %q) is not silu", r.Activation, act)
 	case r.RoPE.Traditional:
 		return fmt.Errorf("interleaved rope is not mapped")
-	case r.RoPE.ScalingType != "":
-		return fmt.Errorf("rope scaling %s is not mapped", r.RoPE.ScalingType)
+	case r.RoPE.ScalingType != "" && (scaling == nil || r.RoPE.ScalingType != scaling.Type || r.RoPE.Factor != scaling.Factor):
+		// A modelir that resolves rope_scaling must agree with the raw read.
+		return fmt.Errorf("modelir rope scaling %s×%v differs from the config's", r.RoPE.ScalingType, r.RoPE.Factor)
 	case r.MoE != nil:
 		return fmt.Errorf("routed experts are not mapped")
 	case len(r.Layers) != r.NumLayers || r.NumLayers == 0:

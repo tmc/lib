@@ -5,8 +5,12 @@
 // cross-layer persistent megakernel fusion (-cross-layer), and verified PGO
 // cache inspection (-pgo-cache-dir).
 //
-// egcompile does not read Hugging Face config.json files; the modelir
-// adapter in the examples module writes the facts record.
+// egcompile does not read Hugging Face config.json files. The
+// examples/egraph-facts command writes the facts record for one through
+// modelir:
+//
+//	egraph-facts config.json > facts.json
+//	egcompile -facts facts.json
 //
 // Usage:
 //
