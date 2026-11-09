@@ -31,6 +31,8 @@ type PrefixBlockWrite struct {
 	Hash       uint64
 }
 
+var hashTokenBlockMask = ^uint64(0)
+
 // HashTokenBlock returns the deterministic 64-bit cumulative hash
 // H_b = Hash(parent, tokens) for a single token block. A zero parent
 // represents the start of a sequence (block 0). The returned digest is
@@ -49,7 +51,7 @@ func HashTokenBlock(parent uint64, tokens []int32) uint64 {
 		binary.LittleEndian.PutUint32(buf[8+4*i:], uint32(tok))
 	}
 	sum := sha256.Sum256(buf)
-	h := binary.LittleEndian.Uint64(sum[:8])
+	h := binary.LittleEndian.Uint64(sum[:8]) & hashTokenBlockMask
 	if h == 0 {
 		return 1
 	}
@@ -94,6 +96,9 @@ type prefixSlotEntry struct {
 	valid      bool
 	hash       uint64
 	parentHash uint64
+	parentSlot int
+	parentGen  uint64
+	gen        uint64
 	tokens     []int32
 	lastUsed   uint64
 }
@@ -106,6 +111,7 @@ type PrefixBlockCache struct {
 	blockSize   int
 	capacity    int
 	clock       uint64
+	nextGen     uint64
 	slots       []prefixSlotEntry
 	byHash      map[uint64]int
 	hitsTokens  uint64
@@ -125,6 +131,7 @@ func NewPrefixBlockCache(blockSize, capacity int) (*PrefixBlockCache, error) {
 	}
 	slots := make([]prefixSlotEntry, capacity)
 	for i := range slots {
+		slots[i].parentSlot = -1
 		slots[i].tokens = make([]int32, blockSize)
 	}
 	return &PrefixBlockCache{
@@ -197,9 +204,10 @@ func (c *PrefixBlockCache) MatchPrompt(tokens []int32) PrefixBlockMatch {
 	}
 
 	var (
-		blocks []int
-		hashes []uint64
-		parent uint64
+		blocks   []int
+		hashes   []uint64
+		parent   uint64
+		prevSlot = -1
 	)
 	for b := 0; b < maxBlocks; b++ {
 		start := b * c.blockSize
@@ -213,11 +221,15 @@ func (c *PrefixBlockCache) MatchPrompt(tokens []int32) PrefixBlockMatch {
 		if !entry.valid || entry.hash != h || entry.parentHash != parent || !equalTokens(entry.tokens, blockTokens) {
 			break
 		}
+		if !c.validParentLineage(entry, prevSlot) {
+			break
+		}
 		c.clock++
 		entry.lastUsed = c.clock
 		blocks = append(blocks, slotIdx)
 		hashes = append(hashes, h)
 		parent = h
+		prevSlot = slotIdx
 	}
 
 	cachedTokens := len(blocks) * c.blockSize
@@ -257,8 +269,9 @@ func (c *PrefixBlockCache) StoreBlocks(tokens []int32, upToTokens int) []PrefixB
 
 	pinned := make(map[int]bool, min(numBlocks, c.capacity))
 	var (
-		writes []PrefixBlockWrite
-		parent uint64
+		writes   []PrefixBlockWrite
+		parent   uint64
+		prevSlot = -1
 	)
 	for b := 0; b < numBlocks; b++ {
 		start := b * c.blockSize
@@ -268,11 +281,14 @@ func (c *PrefixBlockCache) StoreBlocks(tokens []int32, upToTokens int) []PrefixB
 		if slotIdx, ok := c.byHash[h]; ok && slotIdx >= 0 && slotIdx < len(c.slots) {
 			entry := &c.slots[slotIdx]
 			if entry.valid && entry.hash == h && entry.parentHash == parent && equalTokens(entry.tokens, blockTokens) {
-				c.clock++
-				entry.lastUsed = c.clock
-				pinned[slotIdx] = true
-				parent = h
-				continue
+				if c.validParentLineage(entry, prevSlot) {
+					c.clock++
+					entry.lastUsed = c.clock
+					pinned[slotIdx] = true
+					prevSlot = slotIdx
+					parent = h
+					continue
+				}
 			}
 			delete(c.byHash, h)
 			entry.valid = false
@@ -282,14 +298,22 @@ func (c *PrefixBlockCache) StoreBlocks(tokens []int32, upToTokens int) []PrefixB
 		if slotIdx < 0 {
 			break
 		}
+		var parentGen uint64
+		if prevSlot >= 0 {
+			parentGen = c.slots[prevSlot].gen
+		}
 		entry := &c.slots[slotIdx]
 		if entry.valid {
 			delete(c.byHash, entry.hash)
 		}
 		c.clock++
+		c.nextGen++
 		entry.valid = true
 		entry.hash = h
 		entry.parentHash = parent
+		entry.parentSlot = prevSlot
+		entry.parentGen = parentGen
+		entry.gen = c.nextGen
 		copy(entry.tokens, blockTokens)
 		entry.lastUsed = c.clock
 		c.byHash[h] = slotIdx
@@ -300,8 +324,19 @@ func (c *PrefixBlockCache) StoreBlocks(tokens []int32, upToTokens int) []PrefixB
 			Hash:       h,
 		})
 		parent = h
+		prevSlot = slotIdx
 	}
 	return writes
+}
+
+func (c *PrefixBlockCache) validParentLineage(entry *prefixSlotEntry, prevSlot int) bool {
+	if prevSlot < 0 {
+		return entry.parentSlot == -1 && entry.parentGen == 0
+	}
+	if prevSlot >= len(c.slots) || !c.slots[prevSlot].valid {
+		return false
+	}
+	return entry.parentSlot == prevSlot && entry.parentGen == c.slots[prevSlot].gen
 }
 
 func (c *PrefixBlockCache) allocSlotLocked(pinned map[int]bool) int {
@@ -337,41 +372,6 @@ func (c *PrefixBlockCache) LookupBlock(hash uint64) (int, bool) {
 		return -1, false
 	}
 	return slotIdx, true
-}
-
-// CorruptSlotHash overwrites the stored hash of poolSlot without updating the
-// index so subsequent MatchPrompt lookups detect hash corruption and reject the
-// block and all descendants.
-func (c *PrefixBlockCache) CorruptSlotHash(poolSlot int, badHash uint64) bool {
-	if c == nil {
-		return false
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if poolSlot < 0 || poolSlot >= len(c.slots) || !c.slots[poolSlot].valid {
-		return false
-	}
-	c.slots[poolSlot].hash = badHash
-	return true
-}
-
-// CorruptSlotToken overwrites a single token inside poolSlot so subsequent
-// MatchPrompt lookups detect token mismatch and reject the block and all
-// descendants.
-func (c *PrefixBlockCache) CorruptSlotToken(poolSlot, tokenOffset int, badToken int32) bool {
-	if c == nil {
-		return false
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if poolSlot < 0 || poolSlot >= len(c.slots) || !c.slots[poolSlot].valid {
-		return false
-	}
-	if tokenOffset < 0 || tokenOffset >= len(c.slots[poolSlot].tokens) {
-		return false
-	}
-	c.slots[poolSlot].tokens[tokenOffset] = badToken
-	return true
 }
 
 // HitsTokens returns the total number of prompt tokens served from the prefix
@@ -428,10 +428,14 @@ func (c *PrefixBlockCache) Reset() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.clock = 0
+	c.nextGen = 0
 	for i := range c.slots {
 		c.slots[i].valid = false
 		c.slots[i].hash = 0
 		c.slots[i].parentHash = 0
+		c.slots[i].parentSlot = -1
+		c.slots[i].parentGen = 0
+		c.slots[i].gen = 0
 		c.slots[i].lastUsed = 0
 		clear(c.slots[i].tokens)
 	}
