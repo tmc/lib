@@ -302,10 +302,10 @@ func TestDescriptorOffPathIsLive(t *testing.T) {
 	if b := body("serveBackend.runStep"); len(b) < 2 || text(b[1]) != "if p == nil {\n\treturn b.step.runTraced(ctx, rows, outputs, plan)\n}" {
 		t.Errorf("runStep does not call runTraced when no planner is set")
 	}
-	if b := body("serveStep.run"); len(b) != 1 || text(b[0]) != "return s.runWith(ctx, rows, outputs, nil, nil)" {
-		t.Errorf("run is not runWith with a nil trace plan and control")
+	if b := body("serveStep.run"); len(b) != 1 || text(b[0]) != "return s.runWith(ctx, rows, outputs, nil, nil, nil)" {
+		t.Errorf("run is not runWith with a nil sampler, trace plan and control")
 	}
-	if b := body("serveStep.runTraced"); len(b) != 1 || text(b[0]) != "return s.runWith(ctx, rows, outputs, plan, nil)" {
+	if b := body("serveStep.runTraced"); len(b) != 1 || text(b[0]) != "return s.runWith(ctx, rows, outputs, nil, plan, nil)" {
 		t.Errorf("runTraced is not runWith with a nil control")
 	}
 	if b := body("serveStep.graph"); len(b) != 1 || text(b[0]) != "return s.graphFor(sh, s.eager)" {

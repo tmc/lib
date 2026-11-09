@@ -152,6 +152,12 @@ func (b *serveBackend) Detokenize(id int32) (string, error) {
 
 func (b *serveBackend) AsyncDetokenize() bool { return !b.syncDetok }
 
+// samples reports whether the serve step draws sampled requests' tokens
+// on the device: it does unless steps run as descriptors, which carry no
+// sampling parameters, or across tensor-parallel ranks, which take the
+// argmax on rank 0.
+func (b *serveBackend) samples() bool { return b.desc == nil && b.step.tp == nil }
+
 // tracesRequests reports whether the steps trace the requests that ask.
 func (b *serveBackend) tracesRequests() bool { return b.step.reqTrace != nil }
 
@@ -273,7 +279,7 @@ func (b *serveBackend) newPrompt(req continuousbatch.PrefillRequest) (*serveProm
 	if err := cudaContextErr(req.Context, "cuda prefill"); err != nil {
 		return nil, err
 	}
-	if err := validateCUDASampler(req.State.Sampler); err != nil {
+	if err := validateServeSampler(req.State.Sampler); err != nil {
 		return nil, err
 	}
 	tokens, err := prefillTokens(b.cfg, b.engine.tokenizer, req.State)
@@ -454,7 +460,25 @@ func (b *serveBackend) runRowsLocked(ctx context.Context, decode []serveRow, dec
 			PromptLimit        int    `json:"prompt_limit"`
 		}{stepID, snapshot.Generation, reason, promptLimit})
 	}
-	next, err := b.runStep(ctx, rows, outputs, plan)
+	var finished []*continuousbatch.State
+	for _, pt := range parts {
+		if pt.last {
+			finished = append(finished, pt.p.state)
+		}
+	}
+	var next []int32
+	var err error
+	if sample := stepSamplers(decodeStates, finished); sample != nil {
+		// Descriptors carry no sampling parameters; samples refuses
+		// sampled requests while they are on.
+		if b.desc != nil {
+			err = errors.New("serve backend: sampled steps cannot run with -serve-descriptors")
+		} else {
+			next, err = b.step.runSampled(ctx, rows, outputs, sample, plan)
+		}
+	} else {
+		next, err = b.runStep(ctx, rows, outputs, plan)
+	}
 	b.mu.Lock()
 	j := len(decode)
 	var done []*servePrompt

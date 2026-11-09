@@ -642,7 +642,7 @@ func setsCorrelateIn(src *stepSource, rd, rw *ast.FuncDecl) bool {
 		printer.Fprint(&b, src.fset, n)
 		return b.String()
 	}
-	if last := rd.Body.List[len(rd.Body.List)-1]; text(last) != "return s.runWith(ctx, rows, outputs, nil, serveStepControlOf(d))" {
+	if last := rd.Body.List[len(rd.Body.List)-1]; text(last) != "return s.runWith(ctx, rows, outputs, nil, nil, serveStepControlOf(d))" {
 		return false
 	}
 	for _, st := range rw.Body.List {

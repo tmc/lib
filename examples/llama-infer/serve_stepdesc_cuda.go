@@ -43,7 +43,7 @@ func (s *serveStep) runDescriptor(ctx context.Context, d *stepdesc.Descriptor) (
 	for i, o := range d.Outputs {
 		outputs[i] = int(o)
 	}
-	return s.runWith(ctx, rows, outputs, nil, serveStepControlOf(d))
+	return s.runWith(ctx, rows, outputs, nil, nil, serveStepControlOf(d))
 }
 
 // Errors for tracing that descriptor-driven steps cannot run with.

@@ -67,8 +67,8 @@ func TestServeStepAllocRowsAndPlannedWarmShapes(t *testing.T) {
 //  3. the step core, runWith, calls s.graphFor(sh, eager) on first use with
 //     no enclosing if/switch statement, no return before it and no later
 //     assignment to its result; eager is only ever s.eager or ctl.eager;
-//     run and runTraced only return s.runWith(...) with a nil control (and,
-//     for run, a nil plan); graph only returns s.graphFor(sh, s.eager); and
+//     run, runTraced and runSampled only return s.runWith(...) with a nil
+//     control (and, for run, a nil sampler and plan); graph only returns s.graphFor(sh, s.eager); and
 //     none of these reference s.managed.
 func TestStepCapturesMissingShapeOnFirstUse(t *testing.T) {
 	if s := defaultServeSettingsSnapshot(); s.Prefill.PreCaptureGraphs {
@@ -112,9 +112,10 @@ func TestStepCapturesMissingShapeOnFirstUse(t *testing.T) {
 			return false
 		}
 		switch fn.Name.Name {
-		case "run", "runTraced":
-			// run passes no plan and runTraced its own; neither passes a control.
-			nils := map[string]int{"run": 2, "runTraced": 1}[fn.Name.Name]
+		case "run", "runTraced", "runSampled":
+			// run passes no sampler and no plan, runTraced and runSampled
+			// their own; none passes a control.
+			nils := map[string]int{"run": 3, "runTraced": 1, "runSampled": 1}[fn.Name.Name]
 			call := returnedCall(fn, "runWith")
 			if call == nil || len(call.Args) < nils {
 				t.Errorf("%s does more than return s.runWith(...)", fn.Name.Name)

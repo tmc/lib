@@ -29,6 +29,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
 	"github.com/tmc/lib/nvidia/x/cudaprof"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/cudasample"
 )
 
 //go:embed serve.cu
@@ -201,6 +202,11 @@ type serveStep struct {
 	lastExec       *serveStepExecStats
 	prefixGPU      *servePrefixGPU
 	tp             *serveTPStep
+
+	// sampler is loaded by the first sampled step; sampleHost stages the
+	// output rows' sampling parameters.
+	sampler    *serveSampler
+	sampleHost []cudasample.SampleRowParams
 }
 
 type serveStepExecStats struct {
@@ -875,6 +881,8 @@ func (s *serveStep) close() error {
 		s.arena = nil
 	}
 	err = errors.Join(err, s.closePrefixCache())
+	err = errors.Join(err, s.sampler.close())
+	s.sampler = nil
 	if s.mod != nil {
 		err = errors.Join(err, s.mod.Close())
 		s.mod = nil
@@ -964,20 +972,34 @@ func (s *serveStep) layout(rows []serveRow, outputs []int) (serveShape, error) {
 // each row listed in outputs, in order. With no outputs it only fills the
 // cache.
 func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]int32, error) {
-	return s.runWith(ctx, rows, outputs, nil, nil)
+	return s.runWith(ctx, rows, outputs, nil, nil, nil)
 }
 
 // runTraced is run, tracing the step when plan names a traced request
 // and request tracing is enabled.
 func (s *serveStep) runTraced(ctx context.Context, rows []serveRow, outputs []int, plan *serveStepTrace) ([]int32, error) {
-	return s.runWith(ctx, rows, outputs, plan, nil)
+	return s.runWith(ctx, rows, outputs, nil, plan, nil)
 }
 
-// runWith runs one step. It traces the step when plan names a traced
-// request and request tracing is enabled, and takes the step's settings
-// from ctl when ctl is not nil and from s otherwise.
-func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int, plan *serveStepTrace, ctl *serveStepControl) ([]int32, error) {
+// runSampled is runTraced, drawing the token of output row i from
+// sample[i] when its temperature is above 0. Rows past len(sample) and
+// greedy rows take the argmax; with no sampled row the step is exactly
+// runTraced's.
+func (s *serveStep) runSampled(ctx context.Context, rows []serveRow, outputs []int, sample []cudasample.SampleRowParams, plan *serveStepTrace) ([]int32, error) {
+	return s.runWith(ctx, rows, outputs, sample, plan, nil)
+}
+
+// runWith runs one step. It draws output row i from sample[i] as
+// runSampled describes, traces the step when plan names a traced request
+// and request tracing is enabled, and takes the step's settings from ctl
+// when ctl is not nil and from s otherwise.
+func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int, sample []cudasample.SampleRowParams, plan *serveStepTrace, ctl *serveStepControl) ([]int32, error) {
 	if s.tp != nil {
+		// Tensor-parallel steps take the argmax on rank 0 and have no
+		// sampler; the backend refuses sampled requests before they get here.
+		if slices.ContainsFunc(sample, func(p cudasample.SampleRowParams) bool { return p.Temperature > 0 }) {
+			return nil, errors.New("serve step: sampled rows cannot run with tensor parallelism")
+		}
 		return s.tp.run(ctx, rows, outputs)
 	}
 	n := len(rows)
@@ -1033,6 +1055,17 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 		}
 	}
 
+	if len(sample) > 0 && sh.outputs > 0 {
+		if s.sampleHost == nil {
+			s.sampleHost = make([]cudasample.SampleRowParams, serveOutputRows)
+		}
+		sh.sampled = layoutSample(s.sampleHost[:sh.outputs], sample)
+	}
+	if sh.sampled {
+		if err := s.dev.WithContext(s.ensureSampler); err != nil {
+			return nil, err
+		}
+	}
 	if measureHost {
 		ht.pack = time.Since(t0)
 	}
@@ -1138,6 +1171,9 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 				})
 			} else {
 				err = s.io.Slice(0, ioOut*R).CopyFromHostAsync(s.hostIO, s.stream)
+			}
+			if err == nil && sh.sampled {
+				err = s.sampler.params.Slice(0, sh.outputs).CopyFromHostAsync(s.sampleHost[:sh.outputs], s.stream)
 			}
 			if err == nil && s.iket != nil && (s.runtimeSnapshot == nil || s.runtimeSnapshot.Tracing.IKETEnabled) {
 				if s.correlating() {
@@ -1561,7 +1597,7 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 	}
 	vocab := cfg.VocabSize
 	headGEMMIdx := len(s.layers) * 4
-	return append(ops,
+	ops = append(ops,
 		normOp("final-norm", mo, outIdx, s.qkv.Ptr(), lastDown, s.norm, 0, s.outScales),
 		serveOp{"lm-head", func() error {
 			if !s.fp8 {
@@ -1584,6 +1620,10 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 			return k(s.k.Argmax).Grid(uint32(mo), 1, 1).Block(1024, 1, 1).Launch(s.logits, wScale, outTokens, int32(vocab))
 		}},
 	)
+	if sh.sampled {
+		ops = append(ops, s.sampleOps(mo, outTokens)...)
+	}
+	return ops
 }
 
 func (s *serveStep) gemm(p *servePlan, x, w, d driver.DevicePtr) error {

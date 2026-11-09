@@ -9,10 +9,11 @@ import (
 )
 
 // A serveShape names the padded matrix and attention grids of one step.
-// A zero output or singleton count omits that grid.
+// A zero output or singleton count omits that grid. A sampled step runs
+// SampleRows after the argmax; a greedy step's graph is unchanged by it.
 type serveShape struct {
 	rows, outputs, singles int
-	tiles                  bool
+	tiles, sampled         bool
 	sequenceTokens         uint64
 }
 
