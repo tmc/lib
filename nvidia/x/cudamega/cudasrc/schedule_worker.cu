@@ -81,7 +81,7 @@ extern "C" __global__ void schedule_worker(const unsigned *input, unsigned *scra
       }
     }
     __syncthreads();
-    if (threadIdx.x == 0 && d[desc_signal] >= 0) atomicAdd(completed + d[desc_signal], 1u);
+    if (threadIdx.x == 0 && d[desc_signal] >= 0) { __threadfence(); atomicAdd(completed + d[desc_signal], 1u); }
     __syncthreads();
   }
 }
