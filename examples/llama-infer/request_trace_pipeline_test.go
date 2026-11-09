@@ -304,6 +304,9 @@ func TestRequestTraceExportQueueBound(t *testing.T) {
 	stepSpans := 0
 	for _, s := range spans {
 		if s.Attrs["span_kind"] == cudaotlp.SpanKindStep {
+			if got := fmt.Sprint(s.Attrs["step.index"]); got != fmt.Sprint(stepSpans) {
+				t.Errorf("step span %d has step.index %s; the queue must keep the oldest steps", stepSpans, got)
+			}
 			stepSpans++
 		}
 	}
