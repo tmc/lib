@@ -336,6 +336,7 @@ func TestSettingsMaxActiveFitsFreeMemory(t *testing.T) {
 		name       string
 		slots      int
 		settings   *servesettings.Manager
+		flags      map[string]string // command-line flags set
 		free       int64
 		wantActive int
 		wantErr    string
@@ -344,10 +345,21 @@ func TestSettingsMaxActiveFitsFreeMemory(t *testing.T) {
 		{name: "default fitted to free memory", free: twoSlots, wantActive: 2},
 		{name: "supplied max_active fits", settings: supplied(2), free: twoSlots, wantActive: 2},
 		{name: "supplied max_active past capacity", settings: supplied(4), free: twoSlots, wantErr: "serve.max_active 4 exceeds allocated slot capacity 2"},
+		{name: "flag max_active fits", flags: map[string]string{"serve-max-active": "2"}, free: twoSlots, wantActive: 2},
+		{name: "flag max_active past capacity", flags: map[string]string{"serve-max-active": "4"}, free: twoSlots, wantErr: "serve.max_active 4 exceeds allocated slot capacity 2"},
 		{name: "serve slots past capacity", slots: 4, free: twoSlots, wantErr: "-serve-slots 4"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			oldFlags := flag.CommandLine
+			flag.CommandLine = flag.NewFlagSet(tt.name, flag.ContinueOnError)
+			t.Cleanup(func() { flag.CommandLine = oldFlags })
+			registerServingSettingsFlags(flag.CommandLine)
+			for name, value := range tt.flags {
+				if err := flag.CommandLine.Set(name, value); err != nil {
+					t.Fatal(err)
+				}
+			}
 			cfg := Llama3_2_1BConfig("")
 			cfg.MaxSeqLen, cfg.ServeSlots, cfg.Settings = 131072, tt.slots, tt.settings
 			if tt.free != 0 {
