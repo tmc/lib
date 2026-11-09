@@ -1,9 +1,5 @@
 package cudaptx
 
-// PTX_ISA_HTML names a saved copy of the official PTX ISA 9.5 HTML.
-// The generator checks the pinned SHA256 before writing either text output.
-//go:generate go run ./internal/genptxaudit -html-env PTX_ISA_HTML
-
 import (
 	"fmt"
 	"regexp"

@@ -202,10 +202,10 @@ func (k *Kernel) AuditArchitecture(target string) error {
 		}
 		for _, d := range instructionRequirements(inst) {
 			if d.MinTarget == "" {
-				return fmt.Errorf("cudaptx: entity %s has no audited target", d.Name)
+				return fmt.Errorf("cudaptx: instruction %q (%s) has no audited target", inst.Opcode, d.Name)
 			}
 			if !architectureCompatible(target, d.MinTarget) {
-				return fmt.Errorf("cudaptx: kernel %q: entity %s requires %s, target is %s", k.Name, d.Name, d.MinTarget, target)
+				return fmt.Errorf("cudaptx: kernel %q: instruction %q (%s) requires %s, target is %s", k.Name, inst.Opcode, d.Name, d.MinTarget, target)
 			}
 		}
 		req := InstructionMinTarget(inst.Mnemonic)

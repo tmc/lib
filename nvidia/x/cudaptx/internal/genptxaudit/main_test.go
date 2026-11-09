@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -62,5 +63,39 @@ func TestOracleUsesExamples(t *testing.T) {
 	}
 	if !strings.Contains(oracle["add.future.s32"], "add") || len(oracle) != 2 {
 		t.Fatalf("missing independent examples: %v", oracle)
+	}
+}
+
+func TestVectorOperandsOnlySupplyMovWidths(t *testing.T) {
+	document := `<section id="vectors-as-operands"><pre>.reg .v4 .f32 V;
+mov.v4.f32 {a,b,c,d}, V;
+ld.global.v4.f32 {a,b,c,d}, [addr];
+V.x = V.r; V.y = V.g; V.z = V.b; V.w = V.a;
+</pre></section>`
+	vocab, _ := extract(document, map[string]bool{"mov": true, "ld": true})
+	if !vocab["mov"][".v2"] || !vocab["mov"][".v4"] {
+		t.Fatal("vector mov widths missing")
+	}
+	for name, qualifiers := range vocab {
+		for q := range qualifiers {
+			if name != "mov" || (q != ".v2" && q != ".v4") {
+				t.Errorf("vector operands leaked %s %s", name, q)
+			}
+		}
+	}
+}
+
+func TestGenerateOrder(t *testing.T) {
+	cmd := exec.Command("go", "generate", "-n", ".")
+	cmd.Dir = "../.."
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go generate -n: %v\n%s", err, output)
+	}
+	commands := string(output)
+	keywords := strings.Index(commands, "./internal/genptxtables ")
+	audit := strings.Index(commands, "./internal/genptxaudit ")
+	if keywords < 0 || audit < 0 || keywords >= audit {
+		t.Fatalf("keywords must generate before audit tables:\n%s", commands)
 	}
 }

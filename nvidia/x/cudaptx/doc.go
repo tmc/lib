@@ -34,3 +34,7 @@ package cudaptx
 // LIBGENDIR must name the libgen checkout with docs/ptx/9.5.
 // The expected-version guard refuses an older mirror before writing outputs.
 //go:generate go run ./internal/genptxtables -libgen-env LIBGENDIR -expect-version 9.5 -out tables.gen.go -docout ptx95doc.jsonl -docnames trace,trace.mark,.metadata_section,%locality_domain_id,%locality_domain_supplemental_sm,%perctamemoryoffset,%perctamemorysize,sin,cos,tensormap
+
+// PTX_ISA_HTML names a saved copy of the official PTX ISA 9.5 HTML.
+// The generator checks the pinned SHA256 before writing either text output.
+//go:generate go run ./internal/genptxaudit -html-env PTX_ISA_HTML

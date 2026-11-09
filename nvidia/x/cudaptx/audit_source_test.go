@@ -90,3 +90,20 @@ func TestAuditGrammarControls(t *testing.T) {
 		})
 	}
 }
+
+func TestAuditArchitectureOpcodeContext(t *testing.T) {
+	const opcode = "cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes"
+	m, err := cudaptx.ParseString(ptxModule("9.5", "sm_80", opcode+" [%rd1], [%rd2], 16, [%rd3];"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = m.AuditArchitecture("")
+	if err == nil {
+		t.Fatal("accepted bulk instruction on sm_80")
+	}
+	for _, context := range []string{opcode, "(cp.async.bulk)", "requires sm_90", "target is sm_80"} {
+		if !strings.Contains(err.Error(), context) {
+			t.Errorf("error %q lacks %q", err, context)
+		}
+	}
+}

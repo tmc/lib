@@ -128,13 +128,15 @@ func extract(document string, known map[string]bool) (map[string]map[string]bool
 			continue
 		}
 		syntax := strings.Join(rubric(section, "Syntax"), "\n")
-		// Section 6.4.3 describes vector mov outside an instruction Syntax
-		// rubric. Its operand examples precede, and are independent of, the
-		// instruction Examples blocks used by the oracle.
-		if id[1] == "vectors-as-operands" {
-			for _, pre := range pres.FindAllStringSubmatch(section, -1) {
-				syntax += "\n" + plain(pre[1])
+		// Section 6.4.3 supplies vector mov widths, not an instruction
+		// vocabulary: declarations and vector component suffixes there are
+		// operands and must not become ld or mov opcode qualifiers.
+		if id[1] == "vectors-as-operands" && known["mov"] {
+			if vocab["mov"] == nil {
+				vocab["mov"] = make(map[string]bool)
 			}
+			vocab["mov"][".v2"] = true
+			vocab["mov"][".v4"] = true
 		}
 		if syntax != "" {
 			names, qualifiers := syntaxVocabulary(syntax)
