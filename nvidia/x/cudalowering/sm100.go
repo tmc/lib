@@ -30,7 +30,8 @@ type SM100PTXSummary struct {
 	St               int // tcgen05.st
 	Elect            int // elect.sync
 	ClusterTryCancel int // clusterlaunchcontrol.try_cancel
-	TMALoad          int // cp.async.bulk.tensor
+	TMALoad          int // cp.async.bulk.tensor, global to shared
+	TMAStore         int // cp.async.bulk.tensor, shared to global
 	LocalLd          int // ld.local
 	LocalSt          int // st.local
 }
@@ -231,6 +232,11 @@ func CompareSM100PTXAndSASS(ptxSrc, sassSrc string) (*SM100LoweringReport, error
 		case hasPTXPrefix(op, "clusterlaunchcontrol.try_cancel"):
 			report.PTX.ClusterTryCancel++
 
+		case hasPTXPrefix(op, "cp.async.bulk.tensor") && strings.Contains(op, ".global.shared"):
+			report.PTX.TMAStore++
+			corr := correlateNextSASS(inst, cudasass.SM100UTMASTG, sassByKind, sassConsumed)
+			report.Correlations = append(report.Correlations, corr)
+
 		case hasPTXPrefix(op, "cp.async.bulk.tensor"):
 			report.PTX.TMALoad++
 			corr := correlateNextSASS(inst, cudasass.SM100UTMALDG, sassByKind, sassConsumed)
@@ -259,13 +265,13 @@ func CompareSM100PTXAndSASS(ptxSrc, sassSrc string) (*SM100LoweringReport, error
 	}
 	if report.PTX.MMACTAGroup1 != report.SASS.CTAGroup1 {
 		report.Divergences = append(report.Divergences, fmt.Sprintf(
-			"%s: PTX cta_group::1 MMA count (%d) != SASS CTA_GROUP_1 UTMMA count (%d)",
+			"%s: PTX cta_group::1 MMA count (%d) != SASS 1-CTA UTMMA count (%d)",
 			k.Name, report.PTX.MMACTAGroup1, report.SASS.CTAGroup1,
 		))
 	}
 	if report.PTX.MMACTAGroup2 != report.SASS.CTAGroup2 {
 		report.Divergences = append(report.Divergences, fmt.Sprintf(
-			"%s: PTX cta_group::2 MMA count (%d) != SASS CTA_GROUP_2 UTMMA count (%d)",
+			"%s: PTX cta_group::2 MMA count (%d) != SASS .2CTA UTMMA count (%d)",
 			k.Name, report.PTX.MMACTAGroup2, report.SASS.CTAGroup2,
 		))
 	}
@@ -300,28 +306,40 @@ func CompareSM100PTXAndSASS(ptxSrc, sassSrc string) (*SM100LoweringReport, error
 			k.Name, report.PTX.Commit, report.SASS.UTMACMDFLUSH,
 		))
 	}
-	if report.PTX.Ld != report.SASS.LDTM {
+	// ptxas unrolls loops around tcgen05.ld and tcgen05.st and inserts
+	// ELECT ahead of tcgen05 issue, so their SASS counts bound the PTX
+	// counts from above rather than equal them: on ptxas 13.4 and 13.5,
+	// 16 tcgen05.ld became 128 LDTM and one or two elect.sync became 4 to 13 ELECT
+	// in the cta_group::2 kernels of ../tcgen05. The MMA, copy, commit and
+	// TMA counts matched one for one there and are checked for equality.
+	if report.PTX.Ld > report.SASS.LDTM {
 		report.Divergences = append(report.Divergences, fmt.Sprintf(
-			"%s: PTX tcgen05.ld count (%d) != SASS LDTM count (%d)",
+			"%s: PTX tcgen05.ld count (%d) > SASS LDTM count (%d)",
 			k.Name, report.PTX.Ld, report.SASS.LDTM,
 		))
 	}
-	if report.PTX.St != report.SASS.STTM {
+	if report.PTX.St > report.SASS.STTM {
 		report.Divergences = append(report.Divergences, fmt.Sprintf(
-			"%s: PTX tcgen05.st count (%d) != SASS STTM count (%d)",
+			"%s: PTX tcgen05.st count (%d) > SASS STTM count (%d)",
 			k.Name, report.PTX.St, report.SASS.STTM,
 		))
 	}
-	if report.PTX.Elect != report.SASS.ELECT {
+	if report.PTX.Elect > report.SASS.ELECT {
 		report.Divergences = append(report.Divergences, fmt.Sprintf(
-			"%s: PTX elect.sync count (%d) != SASS ELECT count (%d)",
+			"%s: PTX elect.sync count (%d) > SASS ELECT count (%d)",
 			k.Name, report.PTX.Elect, report.SASS.ELECT,
 		))
 	}
 	if report.PTX.TMALoad > 0 && report.PTX.TMALoad != report.SASS.UTMALDG {
 		report.Divergences = append(report.Divergences, fmt.Sprintf(
-			"%s: PTX cp.async.bulk.tensor count (%d) != SASS UTMALDG count (%d)",
+			"%s: PTX cp.async.bulk.tensor load count (%d) != SASS UTMALDG count (%d)",
 			k.Name, report.PTX.TMALoad, report.SASS.UTMALDG,
+		))
+	}
+	if report.PTX.TMAStore > 0 && report.PTX.TMAStore != report.SASS.UTMASTG {
+		report.Divergences = append(report.Divergences, fmt.Sprintf(
+			"%s: PTX cp.async.bulk.tensor store count (%d) != SASS UTMASTG count (%d)",
+			k.Name, report.PTX.TMAStore, report.SASS.UTMASTG,
 		))
 	}
 
