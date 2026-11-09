@@ -33,6 +33,9 @@ type BpeTokenizer struct {
 	byteTokens   map[byte]string
 	special      map[string]int32
 	specialNames []string
+	// skip holds the special tokens IsSpecial reports. special also
+	// holds added tokens that are ordinary text.
+	skip map[int32]bool
 
 	// hf is set for a byte-level BPE tokenizer.json, such as Llama 3's
 	// or Qwen's. It replaces every other field.
@@ -48,6 +51,7 @@ type hfTokenizerSchema struct {
 	AddedTokens []struct {
 		ID      int32  `json:"id"`
 		Content string `json:"content"`
+		Special bool   `json:"special"`
 	} `json:"added_tokens"`
 }
 
@@ -93,10 +97,14 @@ func LoadHFTokenizer(path string) (*BpeTokenizer, error) {
 
 	// Add special/added tokens
 	special := make(map[string]int32, len(schema.AddedTokens))
+	skip := make(map[int32]bool)
 	for _, at := range schema.AddedTokens {
 		vocab[at.Content] = at.ID
 		invVocab[at.ID] = at.Content
 		special[at.Content] = at.ID
+		if at.Special {
+			skip[at.ID] = true
+		}
 	}
 	specialNames := make([]string, 0, len(special))
 	for s := range special {
@@ -134,6 +142,7 @@ func LoadHFTokenizer(path string) (*BpeTokenizer, error) {
 		byteTokens:   byteTokens,
 		special:      special,
 		specialNames: specialNames,
+		skip:         skip,
 	}, nil
 }
 
@@ -189,6 +198,7 @@ func parseSentencePieceModelProto(data []byte) (*BpeTokenizer, error) {
 	invVocab := make(map[int32]string)
 	scores := make(map[string]float32)
 	special := make(map[string]int32)
+	skip := make(map[int32]bool)
 	byteTokens := make(map[byte]string, 256)
 	for b := 0; b < 256; b++ {
 		byteTokens[byte(b)] = fmt.Sprintf("<0x%02X>", b)
@@ -239,6 +249,11 @@ func parseSentencePieceModelProto(data []byte) (*BpeTokenizer, error) {
 				if piece != "" && (ptype == 2 || ptype == 3 || ptype == 4) {
 					special[piece] = id
 				}
+				// Unknown and control pieces are the special tokens a
+				// response omits; user-defined pieces are text.
+				if ptype == 2 || ptype == 3 {
+					skip[id] = true
+				}
 				id++
 			}
 		case 5:
@@ -271,6 +286,7 @@ func parseSentencePieceModelProto(data []byte) (*BpeTokenizer, error) {
 		byteTokens:   byteTokens,
 		special:      special,
 		specialNames: specialNames,
+		skip:         skip,
 	}, nil
 }
 
@@ -587,20 +603,17 @@ func (tok *BpeTokenizer) decodeHF(tokens []int32) string {
 	return string(b)
 }
 
-// VocabSize returns the total vocabulary size.
-// IsSpecial reports whether id is a special token: for a byte-level file,
-// an added token marked special; otherwise any added token.
+// IsSpecial reports whether id is a special token, which a response
+// omits: an added token marked special in tokenizer.json, or a
+// SentencePiece control or unknown piece.
 func (tok *BpeTokenizer) IsSpecial(id int32) bool {
 	if tok.hf != nil {
 		return tok.hf.IsSpecial(id)
 	}
-	for _, v := range tok.special {
-		if v == id {
-			return true
-		}
-	}
-	return false
+	return tok.skip[id]
 }
+
+// VocabSize returns the total vocabulary size.
 
 func (tok *BpeTokenizer) VocabSize() int {
 	if tok.hf != nil {

@@ -357,7 +357,7 @@ func (*tokenBackend) Close()                         {}
 func TestCompletionsOmitSpecialTokens(t *testing.T) {
 	const header, eot = 300, 301
 	tok := NewByteTokenizer()
-	tok.special = map[string]int32{"<|start_header_id|>": header, "<|eot_id|>": eot}
+	tok.skip = map[int32]bool{header: true, eot: true}
 	backend := tokenBackend{tokens: []continuousbatch.Token{
 		{ID: 'H', Text: "H"},
 		{ID: 'i', Text: "i"},

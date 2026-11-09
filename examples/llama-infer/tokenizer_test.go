@@ -235,3 +235,48 @@ func TestModelTokenizerLlama32(t *testing.T) {
 		}
 	}
 }
+
+// TestTokenizerIsSpecial checks that only special tokens are special:
+// added tokens marked special:false and user-defined SentencePiece pieces
+// are text.
+func TestTokenizerIsSpecial(t *testing.T) {
+	jsonPath := filepath.Join(t.TempDir(), "tokenizer.json")
+	const file = `{"pre_tokenizer":null,"model":{"vocab":{"a":0,"b":1},"merges":[]},
+		"added_tokens":[{"id":2,"content":"<s>","special":true},{"id":3,"content":"<tool>","special":false}]}`
+	if err := os.WriteFile(jsonPath, []byte(file), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hf, err := LoadHFTokenizer(jsonPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sp, err := parseSentencePieceModelProto(buildTestSentencePieceModelProto([]struct {
+		piece string
+		score float32
+		ptype uint64
+	}{
+		{"<unk>", 0, 2}, {"<s>", 0, 3}, {"▁a", -1, 1}, {"<tool>", 0, 4},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name string
+		tok  *BpeTokenizer
+		id   int32
+		want bool
+	}{
+		{"json special", hf, 2, true},
+		{"json added text", hf, 3, false},
+		{"json vocabulary", hf, 0, false},
+		{"sentencepiece unknown", sp, 0, true},
+		{"sentencepiece control", sp, 1, true},
+		{"sentencepiece normal", sp, 2, false},
+		{"sentencepiece user-defined", sp, 3, false},
+	}
+	for _, tt := range tests {
+		if got := tt.tok.IsSpecial(tt.id); got != tt.want {
+			t.Errorf("%s: IsSpecial(%d) = %t, want %t", tt.name, tt.id, got, tt.want)
+		}
+	}
+}
