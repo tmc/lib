@@ -560,7 +560,7 @@ func wgmmaFunc(name string, n int) string {
 	fmt.Fprintf(&b, "EG_DEV void %s(float* d, uint64_t da, uint64_t db) {\n", name)
 	b.WriteString("#if defined(EG_HOST_EMU)\n")
 	fmt.Fprintf(&b, "    eg_emu_wgmma_bf16(d, da, db, %d);\n", n)
-	b.WriteString("#else\n")
+	b.WriteString("#elif defined(__CUDA_ARCH_FEAT_SM90_ALL)\n")
 	regs := make([]string, n/2)
 	outs := make([]string, n/2)
 	for i := range regs {
@@ -585,7 +585,7 @@ func wgmmaFunc(name string, n int) string {
 	}
 	fmt.Fprintf(&b, "        \"}, %%%d, %%%d, p, 1, 1, 0, 0;\\n}\\n\"\n", n/2, n/2+1)
 	fmt.Fprintf(&b, "        : %s\n", strings.Join(outLines, ",\n          "))
-	b.WriteString("        : \"l\"(da), \"l\"(db), \"r\"(1));\n#endif\n}\n\n")
+	b.WriteString("        : \"l\"(da), \"l\"(db), \"r\"(1));\n#elif defined(__CUDA_ARCH__) && (__CUDA_ARCH__ != 900)\n#error \"wgmma requires sm_90a\"\n#else\n    (void)d; (void)da; (void)db;\n    __trap();\n#endif\n}\n\n")
 	return b.String()
 }
 
@@ -597,7 +597,7 @@ func wgmmaE4M3Func(name string, n int) string {
 	fmt.Fprintf(&b, "EG_DEV void %s(float* d, uint64_t da, uint64_t db) {\n", name)
 	b.WriteString("#if defined(EG_HOST_EMU)\n")
 	fmt.Fprintf(&b, "    eg_emu_wgmma_e4m3(d, da, db, %d);\n", n)
-	b.WriteString("#else\n")
+	b.WriteString("#elif defined(__CUDA_ARCH_FEAT_SM90_ALL)\n")
 	regs := make([]string, n/2)
 	outs := make([]string, n/2)
 	for i := range regs {
@@ -620,6 +620,6 @@ func wgmmaE4M3Func(name string, n int) string {
 	}
 	fmt.Fprintf(&b, "        \"}, %%%d, %%%d, p, 1, 1;\\n}\\n\"\n", n/2, n/2+1)
 	fmt.Fprintf(&b, "        : %s\n", strings.Join(outLines, ",\n          "))
-	b.WriteString("        : \"l\"(da), \"l\"(db), \"r\"(1));\n#endif\n}\n\n")
+	b.WriteString("        : \"l\"(da), \"l\"(db), \"r\"(1));\n#elif defined(__CUDA_ARCH__) && (__CUDA_ARCH__ != 900)\n#error \"wgmma requires sm_90a\"\n#else\n    (void)d; (void)da; (void)db;\n    __trap();\n#endif\n}\n\n")
 	return b.String()
 }

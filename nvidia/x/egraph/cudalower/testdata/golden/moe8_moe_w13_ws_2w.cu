@@ -267,19 +267,29 @@ EG_DEV void eg_fence_proxy_async() {
 #endif
 }
 
+// eg_wgmma_fence, eg_wgmma_commit and eg_wgmma_wait emit wgmma PTX on sm_90a
+// (__CUDA_ARCH_FEAT_SM90_ALL) and whenever instantiated on a non-900 target so
+// ptxas rejects an accidental non-Hopper call, while uncalled static inline
+// definitions in Prelude elide on non-Hopper builds. The generic compute_90
+// pass under -arch=sm_90a (__CUDA_ARCH__ == 900 without FEAT_SM90_ALL) emits
+// __trap().
 EG_DEV void eg_wgmma_fence() {
 #if defined(EG_HOST_EMU)
     eg_emu_wgmma_fence();
-#else
+#elif defined(__CUDA_ARCH_FEAT_SM90_ALL) || (defined(__CUDA_ARCH__) && (__CUDA_ARCH__ != 900))
     asm volatile("wgmma.fence.sync.aligned;" ::: "memory");
+#else
+    __trap();
 #endif
 }
 
 EG_DEV void eg_wgmma_commit() {
 #if defined(EG_HOST_EMU)
     eg_emu_wgmma_commit();
-#else
+#elif defined(__CUDA_ARCH_FEAT_SM90_ALL) || (defined(__CUDA_ARCH__) && (__CUDA_ARCH__ != 900))
     asm volatile("wgmma.commit_group.sync.aligned;" ::: "memory");
+#else
+    __trap();
 #endif
 }
 
@@ -287,8 +297,10 @@ EG_DEV void eg_wgmma_commit() {
 template <int n> EG_DEV void eg_wgmma_wait() {
 #if defined(EG_HOST_EMU)
     eg_emu_wgmma_wait(n);
-#else
+#elif defined(__CUDA_ARCH_FEAT_SM90_ALL) || (defined(__CUDA_ARCH__) && (__CUDA_ARCH__ != 900))
     asm volatile("wgmma.wait_group.sync.aligned %0;" :: "n"(n) : "memory");
+#else
+    __trap();
 #endif
 }
 
@@ -580,13 +592,13 @@ EG_DEV unsigned char* eg_smem_align1024(unsigned char* p) {
 // eg_setmaxnreg_dec and eg_setmaxnreg_inc set the calling warpgroup's
 // registers per thread to R.
 template <int R> EG_DEV void eg_setmaxnreg_dec() {
-#if !defined(EG_HOST_EMU)
+#if !defined(EG_HOST_EMU) && (defined(__CUDA_ARCH_FEAT_SM90_ALL) || defined(__CUDA_ARCH_FEAT_SM100_ALL) || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || defined(__CUDA_ARCH_FEAT_SM120_ALL) || defined(__CUDA_ARCH_FEAT_SM121_ALL) || (defined(__CUDA_ARCH_FAMILY_SPECIFIC__) && (__CUDA_ARCH__ >= 900)))
     asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;" ::"n"(R));
 #endif
 }
 
 template <int R> EG_DEV void eg_setmaxnreg_inc() {
-#if !defined(EG_HOST_EMU)
+#if !defined(EG_HOST_EMU) && (defined(__CUDA_ARCH_FEAT_SM90_ALL) || defined(__CUDA_ARCH_FEAT_SM100_ALL) || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || defined(__CUDA_ARCH_FEAT_SM120_ALL) || defined(__CUDA_ARCH_FEAT_SM121_ALL) || (defined(__CUDA_ARCH_FAMILY_SPECIFIC__) && (__CUDA_ARCH__ >= 900)))
     asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;" ::"n"(R));
 #endif
 }
@@ -594,7 +606,7 @@ template <int R> EG_DEV void eg_setmaxnreg_inc() {
 EG_DEV void moe8_moe_w13_ws_2w_wgmma(float* d, const uint32_t a[4], uint64_t db) {
 #if defined(EG_HOST_EMU)
     eg_emu_wgmma_bf16(d, a, db, 128);
-#else
+#elif defined(__CUDA_ARCH_FEAT_SM90_ALL)
     asm volatile(
         "{\n.reg .pred p;\nsetp.ne.b32 p, %69, 0;\n"
         "wgmma.mma_async.sync.aligned.m64n128k16.f32.bf16.bf16 {"
@@ -608,6 +620,11 @@ EG_DEV void moe8_moe_w13_ws_2w_wgmma(float* d, const uint32_t a[4], uint64_t db)
           "+f"(d[32]), "+f"(d[33]), "+f"(d[34]), "+f"(d[35]), "+f"(d[36]), "+f"(d[37]), "+f"(d[38]), "+f"(d[39]), "+f"(d[40]), "+f"(d[41]), "+f"(d[42]), "+f"(d[43]), "+f"(d[44]), "+f"(d[45]), "+f"(d[46]), "+f"(d[47]),
           "+f"(d[48]), "+f"(d[49]), "+f"(d[50]), "+f"(d[51]), "+f"(d[52]), "+f"(d[53]), "+f"(d[54]), "+f"(d[55]), "+f"(d[56]), "+f"(d[57]), "+f"(d[58]), "+f"(d[59]), "+f"(d[60]), "+f"(d[61]), "+f"(d[62]), "+f"(d[63])
         : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "l"(db), "r"(1));
+#elif defined(__CUDA_ARCH__) && (__CUDA_ARCH__ != 900)
+#error "wgmma requires sm_90a"
+#else
+    (void)d; (void)a; (void)db;
+    __trap();
 #endif
 }
 

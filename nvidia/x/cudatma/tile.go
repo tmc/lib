@@ -84,7 +84,10 @@ func (s TMATileSpec) Validate() error {
 // For a load, %0 is the 32-bit shared destination, %1 the 64-bit tensor-map
 // address, %2 through %(rank+1) the s32 coordinates (innermost first), and
 // the next operand the 32-bit mbarrier address; then the 16-bit CTA mask when
-// Multicast is set, and the 64-bit cache policy when L2Policy is set.
+// Multicast is set, and the 64-bit cache policy when L2Policy is set. When
+// Multicast is false, the instruction uses .shared::cta, so both %0 and the
+// mbarrier must reside in the executing CTA's local shared memory (signaling a
+// remote cluster CTA's mbarrier requires .shared::cluster).
 //
 // For a store, %0 is the tensor-map address, %1 through %rank the
 // coordinates, the next operand the 32-bit shared source, and then the cache

@@ -81,13 +81,13 @@ EG_DEV unsigned char* eg_smem_align1024(unsigned char* p) {
 // eg_setmaxnreg_dec and eg_setmaxnreg_inc set the calling warpgroup's
 // registers per thread to R.
 template <int R> EG_DEV void eg_setmaxnreg_dec() {
-#if !defined(EG_HOST_EMU)
+#if !defined(EG_HOST_EMU) && (defined(__CUDA_ARCH_FEAT_SM90_ALL) || defined(__CUDA_ARCH_FEAT_SM100_ALL) || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || defined(__CUDA_ARCH_FEAT_SM120_ALL) || defined(__CUDA_ARCH_FEAT_SM121_ALL) || (defined(__CUDA_ARCH_FAMILY_SPECIFIC__) && (__CUDA_ARCH__ >= 900)))
     asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;" ::"n"(R));
 #endif
 }
 
 template <int R> EG_DEV void eg_setmaxnreg_inc() {
-#if !defined(EG_HOST_EMU)
+#if !defined(EG_HOST_EMU) && (defined(__CUDA_ARCH_FEAT_SM90_ALL) || defined(__CUDA_ARCH_FEAT_SM100_ALL) || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || defined(__CUDA_ARCH_FEAT_SM120_ALL) || defined(__CUDA_ARCH_FEAT_SM121_ALL) || (defined(__CUDA_ARCH_FAMILY_SPECIFIC__) && (__CUDA_ARCH__ >= 900)))
     asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;" ::"n"(R));
 #endif
 }
@@ -412,7 +412,7 @@ func wgmmaRSFunc(name string, n int) string {
 	fmt.Fprintf(&b, "EG_DEV void %s(float* d, const uint32_t a[4], uint64_t db) {\n", name)
 	b.WriteString("#if defined(EG_HOST_EMU)\n")
 	fmt.Fprintf(&b, "    eg_emu_wgmma_bf16(d, a, db, %d);\n", n)
-	b.WriteString("#else\n")
+	b.WriteString("#elif defined(__CUDA_ARCH_FEAT_SM90_ALL)\n")
 	var regLines, outLines []string
 	for i := 0; i < n/2; i += 16 {
 		var regs, outs []string
@@ -435,7 +435,7 @@ func wgmmaRSFunc(name string, n int) string {
 	}
 	fmt.Fprintf(&b, "        \"}, {%%%d, %%%d, %%%d, %%%d}, %%%d, p, 1, 1, 0;\\n}\\n\"\n", r, r+1, r+2, r+3, r+4)
 	fmt.Fprintf(&b, "        : %s\n", strings.Join(outLines, ",\n          "))
-	b.WriteString("        : \"r\"(a[0]), \"r\"(a[1]), \"r\"(a[2]), \"r\"(a[3]), \"l\"(db), \"r\"(1));\n#endif\n}\n\n")
+	b.WriteString("        : \"r\"(a[0]), \"r\"(a[1]), \"r\"(a[2]), \"r\"(a[3]), \"l\"(db), \"r\"(1));\n#elif defined(__CUDA_ARCH__) && (__CUDA_ARCH__ != 900)\n#error \"wgmma requires sm_90a\"\n#else\n    (void)d; (void)a; (void)db;\n    __trap();\n#endif\n}\n\n")
 	return b.String()
 }
 

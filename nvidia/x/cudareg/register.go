@@ -50,9 +50,10 @@ const (
 	registerCountStep = 8
 )
 
-// TargetFor returns the setmaxnreg capability for an exact target. Family
-// names are rejected, and so are unsuffixed targets that the table records a
-// rejection for: sm_90 is real silicon that ptxas refuses setmaxnreg on.
+// TargetFor returns the setmaxnreg capability for a target such as "sm_90a" or
+// "sm_100f". Unsuffixed targets (such as "sm_90" or "sm_100"), pre-Hopper
+// targets, and pre-Blackwell "f" family targets (such as "sm_90f") are
+// rejected: sm_90 is real silicon that ptxas refuses setmaxnreg on.
 //
 // Which targets those are is read from the probed feature table rather than
 // listed here. The list this replaced named sm_90a, sm_100a, sm_110a and

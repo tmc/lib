@@ -43,7 +43,9 @@ extern "C" __global__ void __launch_bounds__(384, 1) ws_reg_handoff(int producer
 		{"sm_90a", 2},
 		{"sm_100a", 2},
 		{"sm_100f", 2},
+		{"sm_120f", 2},
 		{"sm_121a", 2},
+		{"sm_121f", 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.target, func(t *testing.T) {

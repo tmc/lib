@@ -267,19 +267,29 @@ EG_DEV void eg_fence_proxy_async() {
 #endif
 }
 
+// eg_wgmma_fence, eg_wgmma_commit and eg_wgmma_wait emit wgmma PTX on sm_90a
+// (__CUDA_ARCH_FEAT_SM90_ALL) and whenever instantiated on a non-900 target so
+// ptxas rejects an accidental non-Hopper call, while uncalled static inline
+// definitions in Prelude elide on non-Hopper builds. The generic compute_90
+// pass under -arch=sm_90a (__CUDA_ARCH__ == 900 without FEAT_SM90_ALL) emits
+// __trap().
 EG_DEV void eg_wgmma_fence() {
 #if defined(EG_HOST_EMU)
     eg_emu_wgmma_fence();
-#else
+#elif defined(__CUDA_ARCH_FEAT_SM90_ALL) || (defined(__CUDA_ARCH__) && (__CUDA_ARCH__ != 900))
     asm volatile("wgmma.fence.sync.aligned;" ::: "memory");
+#else
+    __trap();
 #endif
 }
 
 EG_DEV void eg_wgmma_commit() {
 #if defined(EG_HOST_EMU)
     eg_emu_wgmma_commit();
-#else
+#elif defined(__CUDA_ARCH_FEAT_SM90_ALL) || (defined(__CUDA_ARCH__) && (__CUDA_ARCH__ != 900))
     asm volatile("wgmma.commit_group.sync.aligned;" ::: "memory");
+#else
+    __trap();
 #endif
 }
 
@@ -287,8 +297,10 @@ EG_DEV void eg_wgmma_commit() {
 template <int n> EG_DEV void eg_wgmma_wait() {
 #if defined(EG_HOST_EMU)
     eg_emu_wgmma_wait(n);
-#else
+#elif defined(__CUDA_ARCH_FEAT_SM90_ALL) || (defined(__CUDA_ARCH__) && (__CUDA_ARCH__ != 900))
     asm volatile("wgmma.wait_group.sync.aligned %0;" :: "n"(n) : "memory");
+#else
+    __trap();
 #endif
 }
 

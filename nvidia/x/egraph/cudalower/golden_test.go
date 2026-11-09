@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -73,11 +74,84 @@ func closeTo(got, want []float32, rel, abs float64) (int, bool) {
 //	CUDACOMPILECHECK_NVCC=/home/me.linux/venv/lib/python3.12/site-packages/nvidia/cu13/bin/nvcc \
 //	go test -run GoldensCompile
 //
-// Otherwise it runs nvcc from PATH, and skips if there is none.
+// Otherwise it runs nvcc from PATH (verified against CUDA 12.8 and CUDA 13.5,
+// where -arch=sm_90a also compiles a generic compute_90 pass that the
+// __CUDA_ARCH_FEAT_SM90_ALL guards keep free of arch-conditional wgmma and
+// setmaxnreg instructions), and skips if there is none.
 func TestGoldensCompile(t *testing.T) {
+	const (
+		wantPreludeWGMMA = `EG_DEV void eg_wgmma_fence() {
+#if defined(EG_HOST_EMU)
+    eg_emu_wgmma_fence();
+#elif defined(__CUDA_ARCH_FEAT_SM90_ALL) || (defined(__CUDA_ARCH__) && (__CUDA_ARCH__ != 900))
+    asm volatile("wgmma.fence.sync.aligned;" ::: "memory");
+#else
+    __trap();
+#endif
+}
+
+EG_DEV void eg_wgmma_commit() {
+#if defined(EG_HOST_EMU)
+    eg_emu_wgmma_commit();
+#elif defined(__CUDA_ARCH_FEAT_SM90_ALL) || (defined(__CUDA_ARCH__) && (__CUDA_ARCH__ != 900))
+    asm volatile("wgmma.commit_group.sync.aligned;" ::: "memory");
+#else
+    __trap();
+#endif
+}
+
+// eg_wgmma_wait waits until at most n wgmma groups are pending.
+template <int n> EG_DEV void eg_wgmma_wait() {
+#if defined(EG_HOST_EMU)
+    eg_emu_wgmma_wait(n);
+#elif defined(__CUDA_ARCH_FEAT_SM90_ALL) || (defined(__CUDA_ARCH__) && (__CUDA_ARCH__ != 900))
+    asm volatile("wgmma.wait_group.sync.aligned %0;" :: "n"(n) : "memory");
+#else
+    __trap();
+#endif
+}`
+		wantWGMMAGuard      = "#elif defined(__CUDA_ARCH_FEAT_SM90_ALL)\n    asm volatile(\n        \"{\\n.reg .pred p;\\nsetp.ne.b32 p,"
+		wantWGMMAError      = "#elif defined(__CUDA_ARCH__) && (__CUDA_ARCH__ != 900)\n#error \"wgmma requires sm_90a\"\n#else\n"
+		wantWGMMATrap       = "    __trap();\n#endif\n}"
+		wantSetMaxNRegGuard = "#if !defined(EG_HOST_EMU) && (defined(__CUDA_ARCH_FEAT_SM90_ALL) || defined(__CUDA_ARCH_FEAT_SM100_ALL) || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || defined(__CUDA_ARCH_FEAT_SM120_ALL) || defined(__CUDA_ARCH_FEAT_SM121_ALL) || (defined(__CUDA_ARCH_FAMILY_SPECIFIC__) && (__CUDA_ARCH__ >= 900)))\n    asm volatile(\"setmaxnreg."
+	)
+	checkGuards := func(name, src string, checkPrelude bool) {
+		if checkPrelude && !strings.Contains(src, wantPreludeWGMMA) {
+			t.Errorf("%s missing exact sm_90a/compute_90 guard on eg_wgmma_fence/commit/wait", name)
+		}
+		if n := strings.Count(src, "wgmma.mma_async."); n > 0 {
+			if got := strings.Count(src, wantWGMMAGuard); got != n {
+				t.Errorf("%s has %d wgmma.mma_async instructions but %d exact FEAT_SM90_ALL guards", name, n, got)
+			}
+			if got := strings.Count(src, wantWGMMAError); got != n {
+				t.Errorf("%s has %d wgmma.mma_async instructions but %d non-Hopper #error guards", name, n, got)
+			}
+			if got := strings.Count(src, wantWGMMATrap); got < n {
+				t.Errorf("%s has %d wgmma.mma_async instructions but %d compute_90 __trap() fallbacks", name, n, got)
+			}
+		}
+		if n := strings.Count(src, "setmaxnreg."); n > 0 {
+			if got := strings.Count(src, wantSetMaxNRegGuard); got != n {
+				t.Errorf("%s has %d setmaxnreg instructions but %d exact feature guards", name, n, got)
+			}
+		}
+	}
+	checkGuards("Prelude", Prelude, true)
+	checkGuards("wgmmaFunc", wgmmaFunc("test_wgmma", 64), false)
+	checkGuards("wgmmaE4M3Func", wgmmaE4M3Func("test_wgmma_e4m3", 64), false)
+	checkGuards("wgmmaRSFunc", wgmmaRSFunc("test_wgmma_rs", 64), false)
+	checkGuards("warpSpecHelpers", warpSpecHelpers, false)
+
 	files, err := filepath.Glob(filepath.Join("testdata", "golden", "*.cu"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkGuards(f, string(b), true)
 	}
 	if check := os.Getenv("CUDACOMPILECHECK"); check != "" {
 		args := []string{"-arch", "sm_90a", "-std", "c++20", "-flags", "-O3", "-json", "-no-spill", "-no-wgmma-serial"}
@@ -119,6 +193,9 @@ func TestGoldensCompile(t *testing.T) {
 	nvcc, err := exec.LookPath("nvcc")
 	if err != nil {
 		t.Skip("nvcc not on PATH and CUDACOMPILECHECK not set; goldens not compiled")
+	}
+	if ver, err := exec.Command(nvcc, "--version").CombinedOutput(); err == nil {
+		t.Logf("nvcc --version:\n%s", strings.TrimSpace(string(ver)))
 	}
 	for _, f := range files {
 		t.Run(filepath.Base(f), func(t *testing.T) {
