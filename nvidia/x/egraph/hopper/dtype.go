@@ -24,7 +24,7 @@ const (
 	NVFP4 = E2M1
 )
 
-var dtypeNames = [...]string{F32: "f32", BF16: "bf16", E4M3: "e4m3", E2M1: "e2m1", U8: "u8", I32: "i32", I64: "i64"}
+var dtypeNames = [...]string{F32: "f32", BF16: "bf16", E4M3: "e4m3", E2M1: "e2m1", U8: "u8", I32: "i32", I64: "i64", F16: "f16"}
 
 func (d DType) String() string {
 	if int(d) < len(dtypeNames) && dtypeNames[d] != "" {
@@ -48,7 +48,7 @@ func (d DType) Bits() int {
 	switch d {
 	case F32, I32:
 		return 32
-	case BF16:
+	case BF16, F16:
 		return 16
 	case E4M3, U8:
 		return 8

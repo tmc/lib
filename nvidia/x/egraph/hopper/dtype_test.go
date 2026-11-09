@@ -1,6 +1,7 @@
 package hopper
 
 import (
+	"fmt"
 	"math"
 	"testing"
 )
@@ -122,5 +123,42 @@ func TestDequantNVFP4(t *testing.T) {
 	}
 	if err := DequantNVFP4(make([]float32, 15), packed, scales, 1); err == nil {
 		t.Error("ragged row accepted")
+	}
+}
+
+func TestDTypeString(t *testing.T) {
+	tests := []struct {
+		d    DType
+		want string
+		bits int
+	}{
+		{F32, "f32", 32},
+		{BF16, "bf16", 16},
+		{E4M3, "e4m3", 8},
+		{E2M1, "e2m1", 4},
+		{U8, "u8", 8},
+		{I32, "i32", 32},
+		{I64, "i64", 64},
+		{F16, "f16", 16},
+	}
+	if len(tests) != len(dtypeNames)-1 {
+		t.Fatalf("table covers %d DTypes, dtypeNames has %d", len(tests), len(dtypeNames)-1)
+	}
+	for i, tt := range tests {
+		if tt.d != DType(i+1) {
+			t.Errorf("tests[%d] is DType(%d), want DType(%d)", i, uint8(tt.d), i+1)
+		}
+		if got := tt.d.String(); got != tt.want {
+			t.Errorf("DType(%d).String() = %q, want %q", uint8(tt.d), got, tt.want)
+		}
+		if got := tt.d.Bits(); got != tt.bits {
+			t.Errorf("%v.Bits() = %d, want %d", tt.d, got, tt.bits)
+		}
+		if got, err := ParseDType(tt.want); err != nil || got != tt.d {
+			t.Errorf("ParseDType(%q) = %v, %v, want %v", tt.want, got, err, tt.d)
+		}
+	}
+	if got := DType(len(tests) + 1).String(); got != fmt.Sprintf("DType(%d)", len(tests)+1) {
+		t.Errorf("DType(%d) has name %q but is not in the table", len(tests)+1, got)
 	}
 }
