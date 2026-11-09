@@ -68,6 +68,10 @@ func TestServeSpecNgramGreedyParity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if err := backend.setSettings(manager); err != nil {
+			backend.Close()
+			t.Fatal(err)
+		}
 		logPath := filepath.Join(t.TempDir(), "steps.jsonl")
 		if err := backend.step.setStepLog(logPath); err != nil {
 			backend.Close()
@@ -85,8 +89,9 @@ func TestServeSpecNgramGreedyParity(t *testing.T) {
 				backend.stepMu.Lock()
 				err := backend.warmSettings(context.Background(), manager.Snapshot())
 				backend.stepMu.Unlock()
-				shapes, _ := plannedWarmShapes(manager.Snapshot(), backend.step.fp8, backend.step.tiled, 1, false)
-				if err != nil || backend.step.warmStats.GraphCount != len(shapes) {
+				shapes, preserve := plannedWarmShapes(manager.Snapshot(), backend.step.fp8, backend.step.tiled, 1, false)
+				t.Logf("re-warm verification graphs: managed=%v planned_count=%d shapes=%+v preserve=%v actual_count=%d", backend.step.managed, len(shapes), shapes, preserve, backend.step.warmStats.GraphCount)
+				if err != nil || !backend.step.managed || preserve || backend.step.warmStats.GraphCount != len(shapes) {
 					scheduler.Close()
 					backend.Close()
 					t.Fatalf("re-warm verification graphs: count=%d err=%v", backend.step.warmStats.GraphCount, err)
