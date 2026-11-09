@@ -35,10 +35,10 @@ func syntheticServeTrace(step *serveStep, sh serveShape) *iket.Trace {
 
 func TestServeTraceParkingAndRates(t *testing.T) {
 	for _, tc := range []struct {
-		mode, sample   string
-		baseline, rate int
+		mode, sample          string
+		baseline, early, rate int
 	}{
-		{"iket-kernel", "every:4", 2, 8}, {"iket-stage", "all", 3, 3}, {"iket-warps", "every:2", 3, 6},
+		{"iket-kernel", "every:4", 2, 4, 8}, {"iket-stage", "all", 3, 1, 3}, {"iket-warps", "every:2", 3, 2, 6},
 	} {
 		t.Run(tc.mode+tc.sample, func(t *testing.T) {
 			out := filepath.Join(t.TempDir(), "trace.jsonl")
@@ -69,14 +69,14 @@ func TestServeTraceParkingAndRates(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if selected != (i%tc.rate == 0) {
+				if selected != (i%tc.early == 0) {
 					t.Fatalf("step%d selected=%v", i, selected)
 				}
 				if err := s.exportStepOTLP(context.Background(), sh, 1, false); err != nil {
 					t.Fatal(err)
 				}
 			}
-			want := (steps + tc.rate - 1) / tc.rate
+			want := (steps + tc.early - 1) / tc.early
 			if resets != want || drains != want || parks != steps-want {
 				t.Fatalf("reset=%d drain(sync)=%d park=%d want%d/%d/%d", resets, drains, parks, want, want, steps-want)
 			}
@@ -92,10 +92,17 @@ func TestServeTraceParkingAndRates(t *testing.T) {
 			if len(spans) == 0 {
 				t.Fatal("no spans")
 			}
+			exported := 0
 			for _, span := range spans {
+				if span.Attrs["span_kind"] == "step" {
+					exported++
+				}
 				if fmt.Sprint(span.Attrs["SampleRate"]) != fmt.Sprint(tc.rate) {
 					t.Fatalf("rate clobbered: %v", span.Attrs)
 				}
+			}
+			if exported != (steps+tc.rate-1)/tc.rate {
+				t.Fatalf("exported%d want%d", exported, (steps+tc.rate-1)/tc.rate)
 			}
 			if _, err := cudaotlp.InspectExport(spans); err != nil {
 				t.Fatal(err)
@@ -165,9 +172,14 @@ func TestServeTraceRequestModeBindsAdmission(t *testing.T) {
 	}
 }
 func TestServeTraceSamplingProductBounds(t *testing.T) {
-	_, err := servesettings.New(servesettings.Options{Bootstrap: map[string]any{"trace.mode": "iket-kernel", "trace.sample": "every:1000000000", "trace.baseline_sample_one_in_n": 1000000000, "trace.out": "trace"}})
-	if err == nil {
-		t.Fatal("accepted sampling product whose downstream rate can overflow")
+	m, err := servesettings.New(servesettings.Options{Bootstrap: map[string]any{"trace.mode": "iket-kernel", "trace.sample": "every:1000000000", "trace.baseline_sample_one_in_n": 1000000000, "trace.out": "trace"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &serveStep{iket: &serveIKET{selectionSet: true, earlyRate: 1000000000}}
+	keep, rate, _ := s.selectServeTraceStep(m.Snapshot(), 0, time.Unix(30, 0), 0, 0, 1)
+	if !keep || rate != 1000000000000000000 {
+		t.Fatalf("keep%v rate%d", keep, rate)
 	}
 }
 

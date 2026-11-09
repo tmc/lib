@@ -245,7 +245,6 @@ func (s *serveStep) tracingSettings() servesettings.Tracing {
 	if s != nil && s.runtimeSnapshot != nil {
 		t, err := effectiveServeTracingSettings(s.runtimeSnapshot)
 		if err == nil {
-			t.IKETEnabled = t.IKETEnabled || t.IKETOTLPOut != "" || t.IKETPerfettoOut != ""
 			return t
 		}
 	}
@@ -660,8 +659,8 @@ func (s *serveStep) validateTracingSettings(next *servesettings.Snapshot) error 
 	if err != nil {
 		return err
 	}
-	if s.iketNoSubStages && serveIKETSettingsSubStages(next) {
-		return errors.New("trace.iket_options requires substages compiled at startup")
+	if s.iketNoSubStages && serveIKETCompileSubStages(next) {
+		return errors.New("trace settings require substages compiled at startup")
 	}
 	defaults := defaultServeSettingsSnapshot().Tracing
 	if s.reqTrace == nil && (t.RequestsEnabled != defaults.RequestsEnabled || t.RequestsToken != defaults.RequestsToken || t.RequestsDir != defaults.RequestsDir || t.RequestsMaxConcurrent != defaults.RequestsMaxConcurrent || t.RequestsMaxStepsPerSec != defaults.RequestsMaxStepsPerSec) {

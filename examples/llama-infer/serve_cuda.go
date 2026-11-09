@@ -449,7 +449,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 	if s.stream, err = dev.NewStream(); err != nil {
 		return nil, fmt.Errorf("serve step: stream: %w", err)
 	}
-	s.iketNoSubStages = !serveIKETSettingsSubStages(snapshot)
+	s.iketNoSubStages = !serveIKETCompileSubStages(snapshot)
 	if s.mod, err = loadServeKernels(dev, !(len(withIKET) > 0 && withIKET[0]) && !t.RequestsEnabled && !t.IKETEnabled && t.IKETOTLPOut == "" && t.IKETPerfettoOut == "", s.iketNoSubStages); err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
 	}

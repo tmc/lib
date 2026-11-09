@@ -29,6 +29,13 @@ func serveIKETSettingsSubStages(snapshot *servesettings.Snapshot) bool {
 	return opts.SubStages && opts.Level != IKETLevelKernel && opts.Level != IKETLevelLayer && opts.Level != IKETLevelStep
 }
 
+// serveIKETCompileSubStages preserves request-header capabilities even when
+// the process export level is kernel-only.
+func serveIKETCompileSubStages(snapshot *servesettings.Snapshot) bool {
+	t, err := effectiveServeTracingSettings(snapshot)
+	return err == nil && (t.RequestsEnabled || serveIKETSettingsSubStages(snapshot))
+}
+
 func serveEarlySampleRate(snapshot *servesettings.Snapshot) (int, error) {
 	if snapshot == nil {
 		return 1, nil
@@ -41,11 +48,10 @@ func serveEarlySampleRate(snapshot *servesettings.Snapshot) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	n := max(1, t.BaselineSampleOneInN)
 	if sample.Kind == cudaotlp.SampleEvery {
-		n *= sample.N
+		return sample.N, nil
 	}
-	return n, nil
+	return 1, nil
 }
 
 // beginStep parks probes before unselected launches. It performs neither the
@@ -79,12 +85,12 @@ func (s *serveStep) selectServeTraceStep(snapshot *servesettings.Snapshot, step 
 		return false, 0, "invalid_settings"
 	}
 	rate := 1
-	if s.iket != nil && s.iket.selectionSet {
+	if s.iket != nil && s.iket.selectionSet && s.iket.earlyRate > 1 {
 		rate = max(1, s.iket.earlyRate)
 		step = s.iket.sampleIndex / uint64(rate)
-		// Baseline sampling was already applied before reset. The remaining
-		// continuous target samples among those selected steps.
-		t.BaselineSampleOneInN = 1
+		// Only explicit every:N samples early. Apply baseline and adaptive
+		// sampling conditionally among those selected steps. Without an early
+		// gate, retain main's traceStepID phase and forced-tail behavior.
 	}
 	keep, downstream, reason := s.traceBudget.selectStep(t, step, now, ttft, itl, s.traceFailed, events)
 	return keep, rate * downstream, reason
