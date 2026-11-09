@@ -231,8 +231,8 @@ EG_DEV void eg_tcgen05_commit_cta1(uint64_t* mbar) {
 EG_DEV void eg_tcgen05_commit_cta2(uint64_t* mbar) {
 #if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 1000) && !defined(EG_EMU)
     const uint32_t s = (uint32_t)__cvta_generic_to_shared(mbar);
-    asm volatile("tcgen05.commit.cta_group::2.mbarrier::arrive::one.shared::cluster.b64 [%0], 3;"
-                 :: "r"(s) : "memory");
+    asm volatile("tcgen05.commit.cta_group::2.mbarrier::arrive::one.shared::cluster.multicast::cluster.b64 [%0], %1;"
+                 :: "r"(s), "h"((uint16_t)0x3) : "memory");
 #else
     (void)mbar;
 #endif

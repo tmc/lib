@@ -34,7 +34,7 @@ func TestTCGen05Cluster2GEMM(t *testing.T) {
 		"__cluster_dims__(2, 1, 1)",
 		"tcgen05.alloc.cta_group::2.sync.aligned.shared::cta.b32",
 		"tcgen05.mma.cta_group::2.kind::tf32",
-		"tcgen05.commit.cta_group::2.mbarrier::arrive::one.shared::cluster.b64",
+		"tcgen05.commit.cta_group::2.mbarrier::arrive::one.shared::cluster.multicast::cluster.b64",
 		"tcgen05.ld.sync.aligned.32x32b.x1.b32",
 		"tcgen05.dealloc.cta_group::2.sync.aligned.b32",
 		"elect.sync",

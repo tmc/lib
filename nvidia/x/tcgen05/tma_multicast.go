@@ -56,7 +56,7 @@ EG_DEV void eg_tma_gather4_2d_f32(
         const uint32_t mbar_ptr = (uint32_t)__cvta_generic_to_shared(mbar);
         const int32_t c0 = 0;
         asm volatile(
-            "cp.async.bulk.tensor.2d.shared::cta.global.tile.gather4.mbarrier::complete_tx::bytes.L2::cache_hint "
+            "cp.async.bulk.tensor.2d.shared::cta.global.tile::gather4.mbarrier::complete_tx::bytes.L2::cache_hint "
             "[%0], [%1, {%2, %3, %4, %5, %6}], [%7], %8;"
             :: "r"(smem_ptr), "l"(src_global),
                "r"(c0), "r"(r0), "r"(r1), "r"(r2), "r"(r3),
@@ -86,7 +86,7 @@ EG_DEV void eg_tma_scatter4_2d_f32(
         const uint32_t smem_ptr = (uint32_t)__cvta_generic_to_shared(src_smem);
         const int32_t c0 = 0;
         asm volatile(
-            "cp.async.bulk.tensor.2d.global.shared::cta.tile.scatter4.L2::cache_hint "
+            "cp.async.bulk.tensor.2d.global.shared::cta.tile::scatter4.bulk_group.L2::cache_hint "
             "[%0, {%1, %2, %3, %4, %5}], [%6], %7;"
             :: "l"(dst_global),
                "r"(c0), "r"(r0), "r"(r1), "r"(r2), "r"(r3),
@@ -325,7 +325,7 @@ func (k TCGen05TMAMulticastGatherGEMM) CUDA() (string, error) {
     const uint64_t l2_act_policy = eg_tma_createpolicy_evict_first(0.25f);
     const uint64_t l2_weight_policy = eg_tma_createpolicy_evict_last(1.0f);
 
-    // 3. Each CTA gathers its 128 non-contiguous token rows in 32 batches of 4 rows via TMA .gather4.
+    // 3. Each CTA gathers its 128 non-contiguous token rows in 32 batches of 4 rows via TMA .tile::gather4.
     for (int batch = 0; batch < 32; ++batch) {
         const int base = rank * 128 + batch * 4;
         eg_tma_gather4_2d_f32(

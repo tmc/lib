@@ -49,7 +49,7 @@ func TestTCGen05TMAMulticastGatherGEMM(t *testing.T) {
 		"createpolicy.fractional.L2::evict_last",
 		"createpolicy.fractional.L2::evict_first",
 		"tcgen05.mma.cta_group::2.kind::tf32",
-		"tcgen05.commit.cta_group::2.mbarrier::arrive::one.shared::cluster.b64",
+		"tcgen05.commit.cta_group::2.mbarrier::arrive::one.shared::cluster.multicast::cluster.b64",
 		"tcgen05.ld.sync.aligned.32x32b.x1.b32",
 		"tcgen05.dealloc.cta_group::2.sync.aligned.b32",
 	} {
@@ -156,7 +156,7 @@ func ExampleTCGen05TMAMulticastGatherGEMM() {
 	fmt.Printf("grid=%v block=%v cta_group=%d mmas=%d loads=%d\n",
 		grid, block, sum.CTAGroup, sum.MMAs, sum.Loads)
 	fmt.Printf("has_gather4=%v has_multicast=%v has_evict_last=%v\n",
-		strings.Contains(src, ".gather4."),
+		strings.Contains(src, ".tile::gather4."),
 		strings.Contains(src, ".multicast::cluster."),
 		strings.Contains(src, "createpolicy.fractional.L2::evict_last"))
 	// Output:
