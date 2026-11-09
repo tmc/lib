@@ -1,0 +1,1451 @@
+package pdsim
+
+import (
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+	"time"
+)
+
+// SLOConfig defines the service-level objective thresholds used to compute
+// per-request SLO attainment and goodput.
+type SLOConfig struct {
+	// TTFTMax is the maximum acceptable time-to-first-token (default 1.0 s).
+	TTFTMax time.Duration
+	// TPOTMax is the maximum acceptable mean time-per-output-token (default 100 ms).
+	TPOTMax time.Duration
+	// ITLMax is the maximum acceptable p99 inter-token latency for a request
+	// under interactive decode SLOs (default 35 ms).
+	ITLMax time.Duration
+}
+
+// DefaultSLOConfig returns the standard campaign SLOs (TTFT <= 1.0 s,
+// TPOT <= 100 ms) plus an interactive tail-decode threshold (ITL <= 35 ms).
+func DefaultSLOConfig() SLOConfig {
+	return SLOConfig{
+		TTFTMax: 1000 * time.Millisecond,
+		TPOTMax: 100 * time.Millisecond,
+		ITLMax:  35 * time.Millisecond,
+	}
+}
+
+// SimConfig configures a simulation run.
+type SimConfig struct {
+	Model     *CostModel
+	Level     ActuatorLevel
+	NumGPUs   int
+	MaxBatch  int
+	SLO       SLOConfig
+	Predictor OutputLengthPredictor
+}
+
+// DefaultSimConfig returns a standard SimConfig for the given model, actuator
+// level, and GPU count.
+func DefaultSimConfig(model *CostModel, level ActuatorLevel, numGPUs int) SimConfig {
+	if model == nil {
+		model = DefaultL4Llama1BCostModel()
+	}
+	if numGPUs <= 0 {
+		switch level {
+		case LevelGPU:
+			numGPUs = 1
+		case LevelNode:
+			numGPUs = 2
+		case LevelFleet:
+			numGPUs = 4
+		default:
+			numGPUs = 1
+		}
+	}
+	return SimConfig{
+		Model:     model,
+		Level:     level,
+		NumGPUs:   numGPUs,
+		MaxBatch:  64,
+		SLO:       DefaultSLOConfig(),
+		Predictor: NewOraclePredictor(),
+	}
+}
+
+// SimMetrics summarizes a completed simulation run.
+type SimMetrics struct {
+	PolicyName          string        `json:"policy_name"`
+	Level               ActuatorLevel `json:"level"`
+	NumGPUs             int           `json:"num_gpus"`
+	WorkloadName        string        `json:"workload_name"`
+	Concurrency         int           `json:"concurrency"`
+	NumRequests         int           `json:"num_requests"`
+	DurationSec         float64       `json:"duration_sec"`
+	ThroughputTokPerSec float64       `json:"throughput_tok_per_sec"`
+	ReqPerSec           float64       `json:"req_per_sec"`
+
+	TTFTP50MS float64 `json:"ttft_p50_ms"`
+	TTFTP90MS float64 `json:"ttft_p90_ms"`
+	TTFTP95MS float64 `json:"ttft_p95_ms"`
+	TTFTP99MS float64 `json:"ttft_p99_ms"`
+
+	ITLP50MS float64 `json:"itl_p50_ms"`
+	ITLP90MS float64 `json:"itl_p90_ms"`
+	ITLP95MS float64 `json:"itl_p95_ms"`
+	ITLP99MS float64 `json:"itl_p99_ms"`
+
+	TPOTP50MS float64 `json:"tpot_p50_ms"`
+	TPOTP95MS float64 `json:"tpot_p95_ms"`
+	TPOTP99MS float64 `json:"tpot_p99_ms"`
+
+	// GoodFrac is the fraction of requests meeting TTFT <= TTFTMax and TPOT <= TPOTMax.
+	GoodFrac float64 `json:"good_frac"`
+	// StrictGoodFrac is the fraction of requests also meeting max(ITL) <= ITLMax.
+	StrictGoodFrac   float64 `json:"strict_good_frac"`
+	GoodputReqPerSec float64 `json:"goodput_req_per_sec"`
+	GoodputTokPerSec float64 `json:"goodput_tok_per_sec"`
+
+	ReconfigCount     int     `json:"reconfig_count"`
+	ReconfigStallMS   float64 `json:"reconfig_stall_ms"`
+	KVTransferTotalMS float64 `json:"kv_transfer_total_ms"`
+	PrefillSteps      int     `json:"prefill_steps"`
+	DecodeSteps       int     `json:"decode_steps"`
+}
+
+// Quantile returns the linear-interpolated q-quantile (0 <= q <= 1) of xs,
+// matching nvidia/x/cmd/servebench/stats.go.
+func Quantile(xs []float64, q float64) float64 {
+	if len(xs) == 0 {
+		return 0
+	}
+	sorted := append([]float64(nil), xs...)
+	sort.Float64s(sorted)
+	if q <= 0 {
+		return sorted[0]
+	}
+	if q >= 1 {
+		return sorted[len(sorted)-1]
+	}
+	pos := q * float64(len(sorted)-1)
+	i := int(pos)
+	f := pos - float64(i)
+	if i+1 >= len(sorted) {
+		return sorted[len(sorted)-1]
+	}
+	return sorted[i]*(1-f) + sorted[i+1]*f
+}
+
+type simReq struct {
+	spec       RequestSpec
+	worker     int
+	arrivalMS  float64
+	remPrompt  int
+	remDecode  int
+	generated  int
+	startedP   bool
+	firstTokMS float64
+	lastTokMS  float64
+	endMS      float64
+	ttftMS     float64
+	itlsMS     []float64
+	kvXferMS   float64
+}
+
+// RunClosedLoop simulates closed-loop execution with c concurrent client workers
+// over the given request set.
+func RunClosedLoop(cfg SimConfig, policy Policy, reqs []RequestSpec, concurrency int) SimMetrics {
+	if concurrency <= 0 {
+		concurrency = 1
+	}
+	if cfg.NumGPUs <= 1 && cfg.Level == LevelGPU {
+		return runSingleGPU(cfg, policy, reqs, concurrency, true)
+	}
+	return runMultiGPU(cfg, policy, reqs, concurrency, true)
+}
+
+// RunOpenLoop simulates open-loop execution where each request arrives at its
+// RequestSpec.ArrivalTime.
+func RunOpenLoop(cfg SimConfig, policy Policy, reqs []RequestSpec) SimMetrics {
+	if cfg.NumGPUs <= 1 && cfg.Level == LevelGPU {
+		return runSingleGPU(cfg, policy, reqs, 0, false)
+	}
+	return runMultiGPU(cfg, policy, reqs, 0, false)
+}
+
+func resolvePredictor(cfg SimConfig, policy Policy) OutputLengthPredictor {
+	if pp, ok := policy.(*PredictivePolicy); ok && pp.Predictor != nil {
+		return pp.Predictor
+	}
+	if cfg.Predictor != nil {
+		return cfg.Predictor
+	}
+	return NewFixedMeanPredictor(144)
+}
+
+func runSingleGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency int, closedLoop bool) SimMetrics {
+	m := cfg.Model
+	if m == nil {
+		m = DefaultL4Llama1BCostModel()
+	}
+	pred := resolvePredictor(cfg, policy)
+	n := len(specs)
+	if n == 0 {
+		return SimMetrics{PolicyName: policy.Name(), Level: cfg.Level, NumGPUs: 1}
+	}
+
+	var (
+		pending    []*simReq
+		live       []*simReq
+		completed  []*simReq
+		futureArrs []*simReq
+		nextIdx    int
+	)
+
+	newSimReq := func(sp RequestSpec, worker int, arrMS float64) *simReq {
+		sp.ArrivalTime = DurationFromMS(arrMS)
+		out := sp.OutputTokens
+		if out <= 0 {
+			out = 1
+		}
+		return &simReq{
+			spec:      sp,
+			worker:    worker,
+			arrivalMS: arrMS,
+			remPrompt: sp.PromptTokens,
+			remDecode: out - 1,
+			itlsMS:    make([]float64, 0, out),
+		}
+	}
+
+	if closedLoop {
+		initW := min(concurrency, n)
+		for w := range initW {
+			arr := 0.0
+			if w > 0 {
+				arr = m.WorkerDispatchStaggerMS * float64(w)
+			}
+			futureArrs = append(futureArrs, newSimReq(specs[w], w, arr))
+		}
+		nextIdx = initW
+	} else {
+		for i, sp := range specs {
+			arr := float64(sp.ArrivalTime) / float64(time.Millisecond)
+			futureArrs = append(futureArrs, newSimReq(sp, i, arr))
+		}
+		nextIdx = n
+	}
+
+	sortFuture := func() {
+		sort.SliceStable(futureArrs, func(i, j int) bool {
+			return futureArrs[i].arrivalMS < futureArrs[j].arrivalMS
+		})
+	}
+	sortFuture()
+
+	admitUpTo := func(tMS float64) {
+		for len(futureArrs) > 0 && futureArrs[0].arrivalMS <= tMS+1e-9 {
+			r := futureArrs[0]
+			futureArrs = futureArrs[1:]
+			pending = append(pending, r)
+		}
+	}
+
+	var (
+		tMS               float64
+		consecPrefill     int
+		curAlloc          = Allocation{UseGreenSplit: false, DecodeSMs: m.TotalSMs}
+		lastReconfigMS    = -1e9
+		reconfigCount     int
+		reconfigStallMS   float64
+		prefillSteps      int
+		decodeSteps       int
+		recentTTFTMiss    []float64
+		recentITLMiss     []float64
+		recentLastITLMS   float64
+		recentArrTimesMS  []float64
+		greenPrefillBusy  bool
+		greenPrefillEndMS float64
+		greenPrefillDone  []*simReq
+		greenPrefillRows  int
+	)
+
+	recordArrival := func(arrMS float64) {
+		recentArrTimesMS = append(recentArrTimesMS, arrMS)
+		cutoff := arrMS - 500.0
+		for len(recentArrTimesMS) > 0 && recentArrTimesMS[0] < cutoff {
+			recentArrTimesMS = recentArrTimesMS[1:]
+		}
+	}
+
+	meanSlice := func(xs []float64) float64 {
+		if len(xs) == 0 {
+			return 0
+		}
+		var s float64
+		for _, v := range xs {
+			s += v
+		}
+		return s / float64(len(xs))
+	}
+
+	forecastRates := func(nowMS float64) (arrRate, prefillTokRate, outTokRate float64) {
+		const horizonMS = 250.0
+		var count, pToks, oToks int
+		for _, r := range futureArrs {
+			if r.arrivalMS > nowMS+horizonMS {
+				break
+			}
+			if r.arrivalMS >= nowMS {
+				count++
+				pToks += r.spec.PromptTokens
+				oToks += pred.PredictOutputTokens(r.spec)
+			}
+		}
+		if closedLoop {
+			// Estimate imminent completions over next horizonMS (~20 decode steps).
+			steps := horizonMS / 12.0
+			for _, r := range live {
+				remPred := max(1, pred.PredictOutputTokens(r.spec)-r.generated)
+				if float64(remPred) <= steps && nextIdx+count < n {
+					sp := specs[nextIdx+count]
+					count++
+					pToks += sp.PromptTokens
+					oToks += pred.PredictOutputTokens(sp)
+				}
+			}
+		}
+		sec := horizonMS / 1000.0
+		return float64(count) / sec, float64(pToks) / sec, float64(oToks) / sec
+	}
+
+	finishDecodeToken := func(r *simReq, stepEndMS float64) bool {
+		itl := stepEndMS - r.lastTokMS
+		r.itlsMS = append(r.itlsMS, itl)
+		r.lastTokMS = stepEndMS
+		r.generated++
+		recentLastITLMS = itl
+		miss := 0.0
+		if cfg.SLO.ITLMax > 0 && itl > float64(cfg.SLO.ITLMax)/float64(time.Millisecond) {
+			miss = 1.0
+		}
+		recentITLMiss = append(recentITLMiss, miss)
+		if len(recentITLMiss) > 64 {
+			recentITLMiss = recentITLMiss[len(recentITLMiss)-64:]
+		}
+		r.remDecode--
+		if r.remDecode <= 0 {
+			r.endMS = stepEndMS
+			completed = append(completed, r)
+			if closedLoop && nextIdx < n {
+				sp := specs[nextIdx]
+				nextIdx++
+				arr := stepEndMS + m.ClientTurnaroundMS
+				futureArrs = append(futureArrs, newSimReq(sp, r.worker, arr))
+				sortFuture()
+			}
+			return true
+		}
+		return false
+	}
+
+	finishPrefillPrompt := func(r *simReq, stepEndMS float64) {
+		r.firstTokMS = stepEndMS
+		r.lastTokMS = stepEndMS
+		r.ttftMS = stepEndMS - r.arrivalMS
+		r.generated = 1
+		miss := 0.0
+		if cfg.SLO.TTFTMax > 0 && r.ttftMS > float64(cfg.SLO.TTFTMax)/float64(time.Millisecond) {
+			miss = 1.0
+		}
+		recentTTFTMiss = append(recentTTFTMiss, miss)
+		if len(recentTTFTMiss) > 32 {
+			recentTTFTMiss = recentTTFTMiss[len(recentTTFTMiss)-32:]
+		}
+		if r.remDecode <= 0 {
+			r.endMS = stepEndMS
+			completed = append(completed, r)
+			if closedLoop && nextIdx < n {
+				sp := specs[nextIdx]
+				nextIdx++
+				arr := stepEndMS + m.ClientTurnaroundMS
+				futureArrs = append(futureArrs, newSimReq(sp, r.worker, arr))
+				sortFuture()
+			}
+		} else {
+			live = append(live, r)
+		}
+	}
+
+	for len(completed) < n {
+		prevPending := len(pending)
+		admitUpTo(tMS)
+		if len(pending) > prevPending {
+			for _, r := range pending[prevPending:] {
+				recordArrival(r.arrivalMS)
+			}
+		}
+
+		// Complete any in-flight green-context prefill that finished at or before tMS.
+		if greenPrefillBusy && greenPrefillEndMS <= tMS+1e-9 {
+			for _, r := range greenPrefillDone {
+				finishPrefillPrompt(r, greenPrefillEndMS)
+			}
+			greenPrefillDone = nil
+			greenPrefillBusy = false
+			greenPrefillRows = 0
+			admitUpTo(tMS)
+		}
+
+		if len(live) == 0 && len(pending) == 0 && !greenPrefillBusy {
+			if len(futureArrs) == 0 {
+				break
+			}
+			tMS = futureArrs[0].arrivalMS
+			continue
+		}
+
+		// Build ClusterState and query policy.
+		var qTokens, qPredOut int
+		for _, r := range pending {
+			qTokens += r.remPrompt
+			qPredOut += pred.PredictOutputTokens(r.spec)
+		}
+		var remPredTotal int
+		for _, r := range live {
+			remPredTotal += max(1, pred.PredictOutputTokens(r.spec)-r.generated)
+		}
+		meanRem := 0.0
+		if len(live) > 0 {
+			meanRem = float64(remPredTotal) / float64(len(live))
+		}
+		fArr, fPTok, fOTok := forecastRates(tMS)
+		recRate := float64(len(recentArrTimesMS)) / 0.5
+
+		state := ClusterState{
+			Now:                         DurationFromMS(tMS),
+			Level:                       LevelGPU,
+			NumGPUs:                     1,
+			TotalSMs:                    m.TotalSMs,
+			SMGranularity:               m.SMGranularity,
+			MaxStepRows:                 m.MaxStepRows,
+			QueuedPrompts:               len(pending),
+			QueuedPromptTokens:          qTokens,
+			QueuedPredOutputTokens:      qPredOut,
+			ActiveDecodeSeqs:            len(live),
+			ActiveDecodeRemainingPred:   remPredTotal,
+			MeanActiveRemainingSteps:    meanRem,
+			RecentTTFTMissFrac:          meanSlice(recentTTFTMiss),
+			RecentITLMissFrac:           meanSlice(recentITLMiss),
+			RecentLastITLMS:             recentLastITLMS,
+			ITLTargetMS:                 float64(cfg.SLO.ITLMax) / float64(time.Millisecond),
+			TTFTTargetMS:                float64(cfg.SLO.TTFTMax) / float64(time.Millisecond),
+			RecentArrivalRate:           recRate,
+			ForecastArrivalRate:         fArr,
+			ForecastPrefillTokensPerSec: fPTok,
+			ForecastOutputTokensPerSec:  fOTok,
+			CurrentAllocation:           curAlloc,
+			LastReconfigTime:            DurationFromMS(lastReconfigMS),
+			MinReconfigWait:             DurationFromMS(m.ReconfigMinIntervalMS(LevelGPU)),
+		}
+
+		nextAlloc := policy.Decide(state)
+		if !greenPrefillBusy && !nextAlloc.EqualConfig(curAlloc, LevelGPU) {
+			if tMS == 0 {
+				curAlloc = nextAlloc
+			} else if tMS-lastReconfigMS >= m.ReconfigMinIntervalMS(LevelGPU)-1e-9 {
+				reconfigCount++
+				tMS += m.GreenSwitchCostMS
+				reconfigStallMS += m.GreenSwitchCostMS
+				lastReconfigMS = tMS
+				curAlloc = nextAlloc
+			}
+		} else {
+			curAlloc.MaxPrefillRowsPerStep = nextAlloc.MaxPrefillRowsPerStep
+			curAlloc.ReorderQueueByPredLength = nextAlloc.ReorderQueueByPredLength
+		}
+
+		if curAlloc.ReorderQueueByPredLength && len(pending) >= 2 {
+			SortPendingByPredictedWork(pending, DurationFromMS(tMS), cfg.SLO.TTFTMax, pred,
+				func(r *simReq) RequestSpec { return r.spec },
+				func(r *simReq) bool { return r.startedP },
+			)
+		}
+
+		D := min(len(live), cfg.MaxBatch)
+
+		// Branch 1: Green-Context SM split active on 1 GPU.
+		if curAlloc.UseGreenSplit && curAlloc.DecodeSMs > 0 && curAlloc.DecodeSMs < m.TotalSMs {
+			consecPrefill = 0
+			// Launch a new prefill batch on the prefill green context if idle and prompts are waiting.
+			if !greenPrefillBusy && len(pending) > 0 {
+				room := m.MaxStepRows
+				var pRows int
+				var finished []*simReq
+				for _, r := range pending {
+					if room == 0 {
+						break
+					}
+					k := min(room, r.remPrompt)
+					r.remPrompt -= k
+					r.startedP = true
+					room -= k
+					pRows += k
+					if r.remPrompt == 0 {
+						finished = append(finished, r)
+					}
+				}
+				if pRows > 0 {
+					// Remove finished prompts from pending; they remain in greenPrefillDone until greenPrefillEndMS.
+					if len(finished) > 0 {
+						finSet := make(map[*simReq]bool, len(finished))
+						for _, fr := range finished {
+							finSet[fr] = true
+						}
+						rem := pending[:0]
+						for _, r := range pending {
+							if !finSet[r] {
+								rem = append(rem, r)
+							}
+						}
+						pending = rem
+					}
+					_, prefillDur := m.GreenContextStepDurationMS(D, pRows, curAlloc.DecodeSMs)
+					greenPrefillBusy = true
+					greenPrefillEndMS = tMS + prefillDur
+					greenPrefillDone = finished
+					greenPrefillRows = pRows
+					prefillSteps++
+				}
+			}
+
+			if D > 0 {
+				activePrefill := 0
+				if greenPrefillBusy {
+					activePrefill = greenPrefillRows
+				}
+				decodeDur, _ := m.GreenContextStepDurationMS(D, activePrefill, curAlloc.DecodeSMs)
+				stepEnd := tMS + decodeDur
+				decodeSteps++
+				admitUpTo(stepEnd)
+
+				stillLive := make([]*simReq, 0, len(live))
+				for i, r := range live {
+					if i < D {
+						if !finishDecodeToken(r, stepEnd) {
+							stillLive = append(stillLive, r)
+						}
+					} else {
+						stillLive = append(stillLive, r)
+					}
+				}
+				live = stillLive
+
+				if greenPrefillBusy && greenPrefillEndMS <= stepEnd+1e-9 {
+					for _, r := range greenPrefillDone {
+						finishPrefillPrompt(r, greenPrefillEndMS)
+					}
+					greenPrefillDone = nil
+					greenPrefillBusy = false
+					greenPrefillRows = 0
+				}
+				tMS = stepEnd
+				continue
+			}
+
+			// No active decode sequences while green prefill is in flight: advance to prefill completion.
+			if greenPrefillBusy {
+				tMS = greenPrefillEndMS
+				for _, r := range greenPrefillDone {
+					finishPrefillPrompt(r, greenPrefillEndMS)
+				}
+				greenPrefillDone = nil
+				greenPrefillBusy = false
+				greenPrefillRows = 0
+				admitUpTo(tMS)
+				continue
+			}
+		}
+
+		// Branch 2: Unified single-stream step (decode + packed prefill rows up to MaxStepRows).
+		maxStepRows := m.MaxStepRows
+		if curAlloc.MaxPrefillRowsPerStep > 0 && D > 0 && curAlloc.MaxPrefillRowsPerStep+D < maxStepRows {
+			maxStepRows = curAlloc.MaxPrefillRowsPerStep + D
+		}
+		room := max(0, maxStepRows-D)
+		var P int
+		var finishedP []*simReq
+		for _, r := range pending {
+			if room == 0 {
+				break
+			}
+			k := min(room, r.remPrompt)
+			r.remPrompt -= k
+			r.startedP = true
+			room -= k
+			P += k
+			if r.remPrompt == 0 {
+				finishedP = append(finishedP, r)
+			}
+		}
+
+		if P > 0 {
+			consecPrefill++
+			prefillSteps++
+		} else {
+			consecPrefill = 0
+		}
+		if D > 0 {
+			decodeSteps++
+		}
+
+		durMS := m.StepDurationWithHistoryMS(D, P, consecPrefill)
+		stepEnd := tMS + durMS
+		admitUpTo(stepEnd)
+
+		if len(finishedP) > 0 {
+			finSet := make(map[*simReq]bool, len(finishedP))
+			for _, fr := range finishedP {
+				finSet[fr] = true
+			}
+			rem := pending[:0]
+			for _, r := range pending {
+				if !finSet[r] {
+					rem = append(rem, r)
+				}
+			}
+			pending = rem
+		}
+
+		stillLive := make([]*simReq, 0, len(live)+len(finishedP))
+		for i, r := range live {
+			if i < D {
+				if !finishDecodeToken(r, stepEnd) {
+					stillLive = append(stillLive, r)
+				}
+			} else {
+				stillLive = append(stillLive, r)
+			}
+		}
+		live = stillLive
+		for _, r := range finishedP {
+			finishPrefillPrompt(r, stepEnd)
+		}
+		tMS = stepEnd
+	}
+
+	return summarizeSimMetrics(cfg, policy.Name(), concurrency, completed, tMS, reconfigCount, reconfigStallMS, prefillSteps, decodeSteps)
+}
+
+func runMultiGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency int, closedLoop bool) SimMetrics {
+	m := cfg.Model
+	if m == nil {
+		m = DefaultL4Llama1BCostModel()
+	}
+	pred := resolvePredictor(cfg, policy)
+	numGPUs := max(1, cfg.NumGPUs)
+	n := len(specs)
+	if n == 0 {
+		return SimMetrics{PolicyName: policy.Name(), Level: cfg.Level, NumGPUs: numGPUs}
+	}
+
+	type kvXfer struct {
+		req     *simReq
+		readyMS float64
+		xferMS  float64
+	}
+
+	var (
+		pending    []*simReq
+		inXfer     []kvXfer
+		live       []*simReq
+		completed  []*simReq
+		futureArrs []*simReq
+		nextIdx    int
+	)
+
+	newSimReq := func(sp RequestSpec, worker int, arrMS float64) *simReq {
+		sp.ArrivalTime = DurationFromMS(arrMS)
+		out := sp.OutputTokens
+		if out <= 0 {
+			out = 1
+		}
+		return &simReq{
+			spec:      sp,
+			worker:    worker,
+			arrivalMS: arrMS,
+			remPrompt: sp.PromptTokens,
+			remDecode: out - 1,
+			itlsMS:    make([]float64, 0, out),
+		}
+	}
+
+	if closedLoop {
+		initW := min(concurrency, n)
+		for w := range initW {
+			arr := 0.0
+			if w > 0 {
+				arr = m.WorkerDispatchStaggerMS * float64(w)
+			}
+			futureArrs = append(futureArrs, newSimReq(specs[w], w, arr))
+		}
+		nextIdx = initW
+	} else {
+		for i, sp := range specs {
+			arr := float64(sp.ArrivalTime) / float64(time.Millisecond)
+			futureArrs = append(futureArrs, newSimReq(sp, i, arr))
+		}
+		nextIdx = n
+	}
+
+	sortFuture := func() {
+		sort.SliceStable(futureArrs, func(i, j int) bool {
+			return futureArrs[i].arrivalMS < futureArrs[j].arrivalMS
+		})
+	}
+	sortFuture()
+
+	admitUpTo := func(tMS float64) {
+		for len(futureArrs) > 0 && futureArrs[0].arrivalMS <= tMS+1e-9 {
+			r := futureArrs[0]
+			futureArrs = futureArrs[1:]
+			pending = append(pending, r)
+		}
+	}
+
+	var (
+		tMS              float64
+		curAlloc         Allocation
+		lastReconfigMS   = -1e9
+		reconfigCount    int
+		reconfigStallMS  float64
+		prefillSteps     int
+		decodeSteps      int
+		recentTTFTMiss   []float64
+		recentITLMiss    []float64
+		recentLastITLMS  float64
+		recentArrTimesMS []float64
+	)
+
+	meanSlice := func(xs []float64) float64 {
+		if len(xs) == 0 {
+			return 0
+		}
+		var s float64
+		for _, v := range xs {
+			s += v
+		}
+		return s / float64(len(xs))
+	}
+
+	finishPrefill := func(r *simReq, stepEndMS float64, needsKVTransfer bool) {
+		xferMS := 0.0
+		if needsKVTransfer {
+			xferMS = m.KVTransferDurationMS(r.spec.PromptTokens, cfg.Level)
+		}
+		if xferMS > 0 {
+			r.kvXferMS += xferMS
+			inXfer = append(inXfer, kvXfer{
+				req:     r,
+				readyMS: stepEndMS + xferMS,
+				xferMS:  xferMS,
+			})
+			return
+		}
+		r.firstTokMS = stepEndMS
+		r.lastTokMS = stepEndMS
+		r.ttftMS = stepEndMS - r.arrivalMS
+		r.generated = 1
+		miss := 0.0
+		if cfg.SLO.TTFTMax > 0 && r.ttftMS > float64(cfg.SLO.TTFTMax)/float64(time.Millisecond) {
+			miss = 1.0
+		}
+		recentTTFTMiss = append(recentTTFTMiss, miss)
+		if len(recentTTFTMiss) > 32 {
+			recentTTFTMiss = recentTTFTMiss[len(recentTTFTMiss)-32:]
+		}
+		if r.remDecode <= 0 {
+			r.endMS = stepEndMS
+			completed = append(completed, r)
+			if closedLoop && nextIdx < n {
+				sp := specs[nextIdx]
+				nextIdx++
+				arr := stepEndMS + m.ClientTurnaroundMS
+				futureArrs = append(futureArrs, newSimReq(sp, r.worker, arr))
+				sortFuture()
+			}
+		} else {
+			live = append(live, r)
+		}
+	}
+
+	admitTransfersUpTo := func(nowMS float64) {
+		if len(inXfer) == 0 {
+			return
+		}
+		rem := inXfer[:0]
+		for _, xf := range inXfer {
+			if xf.readyMS <= nowMS+1e-9 {
+				r := xf.req
+				r.firstTokMS = xf.readyMS
+				r.lastTokMS = xf.readyMS
+				r.ttftMS = xf.readyMS - r.arrivalMS
+				r.generated = 1
+				miss := 0.0
+				if cfg.SLO.TTFTMax > 0 && r.ttftMS > float64(cfg.SLO.TTFTMax)/float64(time.Millisecond) {
+					miss = 1.0
+				}
+				recentTTFTMiss = append(recentTTFTMiss, miss)
+				if len(recentTTFTMiss) > 32 {
+					recentTTFTMiss = recentTTFTMiss[len(recentTTFTMiss)-32:]
+				}
+				if r.remDecode <= 0 {
+					r.endMS = xf.readyMS
+					completed = append(completed, r)
+					if closedLoop && nextIdx < n {
+						sp := specs[nextIdx]
+						nextIdx++
+						arr := xf.readyMS + m.ClientTurnaroundMS
+						futureArrs = append(futureArrs, newSimReq(sp, r.worker, arr))
+						sortFuture()
+					}
+				} else {
+					live = append(live, r)
+				}
+			} else {
+				rem = append(rem, xf)
+			}
+		}
+		inXfer = rem
+	}
+
+	for len(completed) < n {
+		prevP := len(pending)
+		admitUpTo(tMS)
+		if len(pending) > prevP {
+			for _, r := range pending[prevP:] {
+				recentArrTimesMS = append(recentArrTimesMS, r.arrivalMS)
+			}
+			cutoff := tMS - 500.0
+			for len(recentArrTimesMS) > 0 && recentArrTimesMS[0] < cutoff {
+				recentArrTimesMS = recentArrTimesMS[1:]
+			}
+		}
+		admitTransfersUpTo(tMS)
+
+		if len(live) == 0 && len(pending) == 0 {
+			if len(inXfer) > 0 {
+				nextT := inXfer[0].readyMS
+				for _, xf := range inXfer[1:] {
+					if xf.readyMS < nextT {
+						nextT = xf.readyMS
+					}
+				}
+				if len(futureArrs) > 0 && futureArrs[0].arrivalMS < nextT {
+					nextT = futureArrs[0].arrivalMS
+				}
+				tMS = nextT
+				continue
+			}
+			if len(futureArrs) == 0 {
+				break
+			}
+			tMS = futureArrs[0].arrivalMS
+			continue
+		}
+
+		var qTokens, qPredOut int
+		for _, r := range pending {
+			qTokens += r.remPrompt
+			qPredOut += pred.PredictOutputTokens(r.spec)
+		}
+		var remPredTotal int
+		for _, r := range live {
+			remPredTotal += max(1, pred.PredictOutputTokens(r.spec)-r.generated)
+		}
+		meanRem := 0.0
+		if len(live) > 0 {
+			meanRem = float64(remPredTotal) / float64(len(live))
+		}
+
+		// Compute 500 ms lookahead forecast for node/fleet controller.
+		const horizonMS = 500.0
+		var fCount, fPToks, fOToks int
+		for _, r := range futureArrs {
+			if r.arrivalMS > tMS+horizonMS {
+				break
+			}
+			if r.arrivalMS >= tMS {
+				fCount++
+				fPToks += r.spec.PromptTokens
+				fOToks += pred.PredictOutputTokens(r.spec)
+			}
+		}
+		fSec := horizonMS / 1000.0
+
+		state := ClusterState{
+			Now:                         DurationFromMS(tMS),
+			Level:                       cfg.Level,
+			NumGPUs:                     numGPUs,
+			TotalSMs:                    m.TotalSMs,
+			SMGranularity:               m.SMGranularity,
+			MaxStepRows:                 m.MaxStepRows,
+			QueuedPrompts:               len(pending),
+			QueuedPromptTokens:          qTokens,
+			QueuedPredOutputTokens:      qPredOut,
+			ActiveDecodeSeqs:            len(live),
+			ActiveDecodeRemainingPred:   remPredTotal,
+			MeanActiveRemainingSteps:    meanRem,
+			RecentTTFTMissFrac:          meanSlice(recentTTFTMiss),
+			RecentITLMissFrac:           meanSlice(recentITLMiss),
+			RecentLastITLMS:             recentLastITLMS,
+			ITLTargetMS:                 float64(cfg.SLO.ITLMax) / float64(time.Millisecond),
+			TTFTTargetMS:                float64(cfg.SLO.TTFTMax) / float64(time.Millisecond),
+			RecentArrivalRate:           float64(len(recentArrTimesMS)) / 0.5,
+			ForecastArrivalRate:         float64(fCount) / fSec,
+			ForecastPrefillTokensPerSec: float64(fPToks) / fSec,
+			ForecastOutputTokensPerSec:  float64(fOToks) / fSec,
+			CurrentAllocation:           curAlloc,
+			LastReconfigTime:            DurationFromMS(lastReconfigMS),
+			MinReconfigWait:             DurationFromMS(m.ReconfigMinIntervalMS(cfg.Level)),
+		}
+
+		nextAlloc := policy.Decide(state)
+		if nextAlloc.PrefillGPUs+nextAlloc.DecodeGPUs+nextAlloc.MixedGPUs != numGPUs {
+			nextAlloc = Allocation{MixedGPUs: numGPUs}
+		}
+
+		if !nextAlloc.EqualConfig(curAlloc, cfg.Level) {
+			if tMS == 0 || curAlloc.PrefillGPUs+curAlloc.DecodeGPUs+curAlloc.MixedGPUs != numGPUs {
+				curAlloc = nextAlloc
+			} else if tMS-lastReconfigMS >= m.ReconfigMinIntervalMS(cfg.Level)-1e-9 {
+				reconfigCount++
+				// Role switch cost: if decode-capable GPUs shrink while sequences are live,
+				// active sequences on repurposed GPUs must migrate their KV cache or drain.
+				oldDecodeCap := curAlloc.DecodeGPUs + curAlloc.MixedGPUs
+				newDecodeCap := nextAlloc.DecodeGPUs + nextAlloc.MixedGPUs
+				var stall float64
+				if newDecodeCap < oldDecodeCap && len(live) > 0 {
+					migratedSeqs := max(1, len(live)*(oldDecodeCap-newDecodeCap)/max(1, oldDecodeCap))
+					for i := 0; i < migratedSeqs && i < len(live); i++ {
+						ctxTokens := live[i].spec.PromptTokens + live[i].generated
+						stall += m.KVTransferDurationMS(ctxTokens, cfg.Level)
+					}
+				} else {
+					// Control-plane handshake overhead when repurposing an idle/prefill GPU.
+					stall = m.KVTransferDurationMS(64, cfg.Level)
+				}
+				tMS += stall
+				reconfigStallMS += stall
+				lastReconfigMS = tMS
+				curAlloc = nextAlloc
+			}
+		} else {
+			curAlloc.ReorderQueueByPredLength = nextAlloc.ReorderQueueByPredLength
+		}
+
+		if curAlloc.ReorderQueueByPredLength && len(pending) >= 2 {
+			SortPendingByPredictedWork(pending, DurationFromMS(tMS), cfg.SLO.TTFTMax, pred,
+				func(r *simReq) RequestSpec { return r.spec },
+				func(r *simReq) bool { return r.startedP },
+			)
+		}
+
+		pGPUs := curAlloc.PrefillGPUs
+		dGPUs := curAlloc.DecodeGPUs
+		mGPUs := curAlloc.MixedGPUs
+
+		// Case A: All GPUs are mixed (or no dedicated P/D split).
+		if mGPUs == numGPUs || (pGPUs == 0 && dGPUs == 0) {
+			totalD := min(len(live), numGPUs*cfg.MaxBatch)
+			perGPUD := (totalD + numGPUs - 1) / numGPUs
+			totalRoom := max(0, numGPUs*m.MaxStepRows-totalD)
+			var totalP int
+			var finishedP []*simReq
+			for _, r := range pending {
+				if totalRoom == 0 {
+					break
+				}
+				k := min(totalRoom, r.remPrompt)
+				r.remPrompt -= k
+				r.startedP = true
+				totalRoom -= k
+				totalP += k
+				if r.remPrompt == 0 {
+					finishedP = append(finishedP, r)
+				}
+			}
+			perGPUP := (totalP + numGPUs - 1) / numGPUs
+			if totalP > 0 {
+				prefillSteps++
+			}
+			if totalD > 0 {
+				decodeSteps++
+			}
+			durMS := m.StepDurationMS(perGPUD, perGPUP)
+			stepEnd := tMS + durMS
+			admitUpTo(stepEnd)
+
+			if len(finishedP) > 0 {
+				finSet := make(map[*simReq]bool, len(finishedP))
+				for _, fr := range finishedP {
+					finSet[fr] = true
+				}
+				rem := pending[:0]
+				for _, r := range pending {
+					if !finSet[r] {
+						rem = append(rem, r)
+					}
+				}
+				pending = rem
+			}
+
+			stillLive := make([]*simReq, 0, len(live)+len(finishedP))
+			for i, r := range live {
+				if i < totalD {
+					itl := stepEnd - r.lastTokMS
+					r.itlsMS = append(r.itlsMS, itl)
+					r.lastTokMS = stepEnd
+					r.generated++
+					recentLastITLMS = itl
+					miss := 0.0
+					if cfg.SLO.ITLMax > 0 && itl > float64(cfg.SLO.ITLMax)/float64(time.Millisecond) {
+						miss = 1.0
+					}
+					recentITLMiss = append(recentITLMiss, miss)
+					if len(recentITLMiss) > 64 {
+						recentITLMiss = recentITLMiss[len(recentITLMiss)-64:]
+					}
+					r.remDecode--
+					if r.remDecode <= 0 {
+						r.endMS = stepEnd
+						completed = append(completed, r)
+						if closedLoop && nextIdx < n {
+							sp := specs[nextIdx]
+							nextIdx++
+							arr := stepEnd + m.ClientTurnaroundMS
+							futureArrs = append(futureArrs, newSimReq(sp, r.worker, arr))
+							sortFuture()
+						}
+					} else {
+						stillLive = append(stillLive, r)
+					}
+				} else {
+					stillLive = append(stillLive, r)
+				}
+			}
+			live = stillLive
+			for _, r := range finishedP {
+				finishPrefill(r, stepEnd, false)
+			}
+			tMS = stepEnd
+			continue
+		}
+
+		// Case B: Disaggregated Prefill GPUs and Decode/Mixed GPUs.
+		decodeCapGPUs := max(1, dGPUs+mGPUs)
+		totalD := min(len(live), decodeCapGPUs*cfg.MaxBatch)
+		perDecodeGPUD := (totalD + decodeCapGPUs - 1) / decodeCapGPUs
+
+		// Dedicated prefill GPUs take pending prompts first (with KV transfer required
+		// if dGPUs > 0). If mGPUs > 0 and pending prompts exceed pGPUs capacity,
+		// mGPUs can also take overflow prefill rows locally (with no KV transfer).
+		pRoom := pGPUs * m.MaxStepRows
+		var pRowsDedicated int
+		var finishedDedicated []*simReq
+		for _, r := range pending {
+			if pRoom == 0 {
+				break
+			}
+			k := min(pRoom, r.remPrompt)
+			r.remPrompt -= k
+			r.startedP = true
+			pRoom -= k
+			pRowsDedicated += k
+			if r.remPrompt == 0 {
+				finishedDedicated = append(finishedDedicated, r)
+			}
+		}
+		if len(finishedDedicated) > 0 {
+			finSet := make(map[*simReq]bool, len(finishedDedicated))
+			for _, fr := range finishedDedicated {
+				finSet[fr] = true
+			}
+			rem := pending[:0]
+			for _, r := range pending {
+				if !finSet[r] {
+					rem = append(rem, r)
+				}
+			}
+			pending = rem
+		}
+
+		var pRowsMixed int
+		var finishedMixed []*simReq
+		if mGPUs > 0 && len(pending) > 0 {
+			mRoom := max(0, mGPUs*(m.MaxStepRows-perDecodeGPUD))
+			for _, r := range pending {
+				if mRoom == 0 {
+					break
+				}
+				k := min(mRoom, r.remPrompt)
+				r.remPrompt -= k
+				r.startedP = true
+				mRoom -= k
+				pRowsMixed += k
+				if r.remPrompt == 0 {
+					finishedMixed = append(finishedMixed, r)
+				}
+			}
+			if len(finishedMixed) > 0 {
+				finSet := make(map[*simReq]bool, len(finishedMixed))
+				for _, fr := range finishedMixed {
+					finSet[fr] = true
+				}
+				rem := pending[:0]
+				for _, r := range pending {
+					if !finSet[r] {
+						rem = append(rem, r)
+					}
+				}
+				pending = rem
+			}
+		}
+
+		var prefillDurMS, decodeDurMS float64
+		if pRowsDedicated > 0 && pGPUs > 0 {
+			prefillSteps++
+			perPrefillGPUP := (pRowsDedicated + pGPUs - 1) / pGPUs
+			prefillDurMS = m.DedicatedPrefillDurationMS(perPrefillGPUP)
+		}
+		if totalD > 0 || pRowsMixed > 0 {
+			if totalD > 0 {
+				decodeSteps++
+			}
+			if pRowsMixed > 0 {
+				prefillSteps++
+			}
+			perMixedP := 0
+			if mGPUs > 0 {
+				perMixedP = (pRowsMixed + mGPUs - 1) / mGPUs
+			}
+			decodeDurMS = m.StepDurationMS(perDecodeGPUD, perMixedP)
+		}
+
+		// Advance simulation by the active step duration.
+		stepDur := decodeDurMS
+		if stepDur <= 0 || (prefillDurMS > 0 && totalD == 0) {
+			stepDur = prefillDurMS
+		}
+		if stepDur <= 0 {
+			stepDur = 10.0
+		}
+		stepEnd := tMS + stepDur
+		admitUpTo(stepEnd)
+
+		if totalD > 0 {
+			stillLive := make([]*simReq, 0, len(live))
+			for i, r := range live {
+				if i < totalD {
+					itl := stepEnd - r.lastTokMS
+					r.itlsMS = append(r.itlsMS, itl)
+					r.lastTokMS = stepEnd
+					r.generated++
+					recentLastITLMS = itl
+					miss := 0.0
+					if cfg.SLO.ITLMax > 0 && itl > float64(cfg.SLO.ITLMax)/float64(time.Millisecond) {
+						miss = 1.0
+					}
+					recentITLMiss = append(recentITLMiss, miss)
+					if len(recentITLMiss) > 64 {
+						recentITLMiss = recentITLMiss[len(recentITLMiss)-64:]
+					}
+					r.remDecode--
+					if r.remDecode <= 0 {
+						r.endMS = stepEnd
+						completed = append(completed, r)
+						if closedLoop && nextIdx < n {
+							sp := specs[nextIdx]
+							nextIdx++
+							arr := stepEnd + m.ClientTurnaroundMS
+							futureArrs = append(futureArrs, newSimReq(sp, r.worker, arr))
+							sortFuture()
+						}
+					} else {
+						stillLive = append(stillLive, r)
+					}
+				} else {
+					stillLive = append(stillLive, r)
+				}
+			}
+			live = stillLive
+		}
+
+		prefillDoneTime := tMS + prefillDurMS
+		if prefillDoneTime < stepEnd && totalD > 0 {
+			prefillDoneTime = tMS + prefillDurMS
+		} else {
+			prefillDoneTime = stepEnd
+		}
+		for _, r := range finishedDedicated {
+			finishPrefill(r, prefillDoneTime, true)
+		}
+		for _, r := range finishedMixed {
+			finishPrefill(r, stepEnd, false)
+		}
+		admitTransfersUpTo(stepEnd)
+		tMS = stepEnd
+	}
+
+	return summarizeSimMetrics(cfg, policy.Name(), concurrency, completed, tMS, reconfigCount, reconfigStallMS, prefillSteps, decodeSteps)
+}
+
+func summarizeSimMetrics(cfg SimConfig, policyName string, concurrency int, completed []*simReq, endMS float64, reconfigCount int, reconfigStallMS float64, prefillSteps, decodeSteps int) SimMetrics {
+	durSec := endMS / 1000.0
+	if durSec <= 0 {
+		durSec = 1e-6
+	}
+	var (
+		outTokens int
+		ttfts     = make([]float64, 0, len(completed))
+		tpots     = make([]float64, 0, len(completed))
+		itls      []float64
+		goodCount int
+		strictCnt int
+		goodToks  int
+		kvXferTot float64
+	)
+
+	ttftLimitMS := float64(cfg.SLO.TTFTMax) / float64(time.Millisecond)
+	tpotLimitMS := float64(cfg.SLO.TPOTMax) / float64(time.Millisecond)
+	itlLimitMS := float64(cfg.SLO.ITLMax) / float64(time.Millisecond)
+
+	for _, r := range completed {
+		outTokens += r.spec.OutputTokens
+		ttfts = append(ttfts, r.ttftMS)
+		kvXferTot += r.kvXferMS
+		var sumITL, maxITL float64
+		for _, x := range r.itlsMS {
+			itls = append(itls, x)
+			sumITL += x
+			if x > maxITL {
+				maxITL = x
+			}
+		}
+		tpot := 0.0
+		if len(r.itlsMS) > 0 {
+			tpot = sumITL / float64(len(r.itlsMS))
+			tpots = append(tpots, tpot)
+		}
+		ttftOK := ttftLimitMS <= 0 || r.ttftMS <= ttftLimitMS
+		tpotOK := tpotLimitMS <= 0 || tpot <= tpotLimitMS
+		itlOK := itlLimitMS <= 0 || maxITL <= itlLimitMS
+		if ttftOK && tpotOK {
+			goodCount++
+		}
+		if ttftOK && tpotOK && itlOK {
+			strictCnt++
+			goodToks += r.spec.OutputTokens
+		}
+	}
+
+	n := len(completed)
+	goodFrac := 0.0
+	strictFrac := 0.0
+	if n > 0 {
+		goodFrac = float64(goodCount) / float64(n)
+		strictFrac = float64(strictCnt) / float64(n)
+	}
+
+	return SimMetrics{
+		PolicyName:          policyName,
+		Level:               cfg.Level,
+		NumGPUs:             max(1, cfg.NumGPUs),
+		Concurrency:         concurrency,
+		NumRequests:         n,
+		DurationSec:         durSec,
+		ThroughputTokPerSec: float64(outTokens) / durSec,
+		ReqPerSec:           float64(n) / durSec,
+		TTFTP50MS:           Quantile(ttfts, 0.50),
+		TTFTP90MS:           Quantile(ttfts, 0.90),
+		TTFTP95MS:           Quantile(ttfts, 0.95),
+		TTFTP99MS:           Quantile(ttfts, 0.99),
+		ITLP50MS:            Quantile(itls, 0.50),
+		ITLP90MS:            Quantile(itls, 0.90),
+		ITLP95MS:            Quantile(itls, 0.95),
+		ITLP99MS:            Quantile(itls, 0.99),
+		TPOTP50MS:           Quantile(tpots, 0.50),
+		TPOTP95MS:           Quantile(tpots, 0.95),
+		TPOTP99MS:           Quantile(tpots, 0.99),
+		GoodFrac:            goodFrac,
+		StrictGoodFrac:      strictFrac,
+		GoodputReqPerSec:    float64(goodCount) / durSec,
+		GoodputTokPerSec:    float64(goodToks) / durSec,
+		ReconfigCount:       reconfigCount,
+		ReconfigStallMS:     reconfigStallMS,
+		KVTransferTotalMS:   kvXferTot,
+		PrefillSteps:        prefillSteps,
+		DecodeSteps:         decodeSteps,
+	}
+}
+
+// CalibrationPoint holds the measured L4 baseline metrics from commit 30701de16
+// (recorded in commit 33c9d1944 and 20261106-campaign/results/m6-{var,fixed}-s-1.json).
+type CalibrationPoint struct {
+	Workload            string
+	Concurrency         int
+	MeasuredTokPerSec   float64
+	MeasuredTTFTP50MS   float64
+	MeasuredTTFTP95MS   float64
+	MeasuredTTFTP99MS   float64
+	MeasuredITLP50MS    float64
+	MeasuredITLP95MS    float64
+	MeasuredITLP99MS    float64
+	Simulated           SimMetrics
+	MaxRelativeErrorPct float64
+}
+
+// MeasuredL4Baselines returns the six measured NVIDIA L4 baseline points from
+// 20261106-campaign/results/m6-{var,fixed}-s-1.json (commit 30701de16 / 33c9d1944).
+func MeasuredL4Baselines() []CalibrationPoint {
+	return []CalibrationPoint{
+		{
+			Workload:          "var",
+			Concurrency:       4,
+			MeasuredTokPerSec: 355.0,
+			MeasuredTTFTP50MS: 27.5,
+			MeasuredTTFTP95MS: 34.4,
+			MeasuredTTFTP99MS: 74.4,
+			MeasuredITLP50MS:  10.9,
+			MeasuredITLP95MS:  11.3,
+			MeasuredITLP99MS:  16.7,
+		},
+		{
+			Workload:          "var",
+			Concurrency:       16,
+			MeasuredTokPerSec: 1167.2,
+			MeasuredTTFTP50MS: 31.7,
+			MeasuredTTFTP95MS: 182.7,
+			MeasuredTTFTP99MS: 279.9,
+			MeasuredITLP50MS:  11.8,
+			MeasuredITLP95MS:  18.1,
+			MeasuredITLP99MS:  25.6,
+		},
+		{
+			Workload:          "var",
+			Concurrency:       64,
+			MeasuredTokPerSec: 2257.3,
+			MeasuredTTFTP50MS: 79.2,
+			MeasuredTTFTP95MS: 1132.7,
+			MeasuredTTFTP99MS: 1267.7,
+			MeasuredITLP50MS:  16.1,
+			MeasuredITLP95MS:  33.1,
+			MeasuredITLP99MS:  35.2,
+		},
+		{
+			Workload:          "fixed",
+			Concurrency:       4,
+			MeasuredTokPerSec: 352.6,
+			MeasuredTTFTP50MS: 38.2,
+			MeasuredTTFTP95MS: 54.1,
+			MeasuredTTFTP99MS: 75.0,
+			MeasuredITLP50MS:  10.9,
+			MeasuredITLP95MS:  11.3,
+			MeasuredITLP99MS:  19.4,
+		},
+		{
+			Workload:          "fixed",
+			Concurrency:       16,
+			MeasuredTokPerSec: 1191.2,
+			MeasuredTTFTP50MS: 61.7,
+			MeasuredTTFTP95MS: 159.9,
+			MeasuredTTFTP99MS: 240.9,
+			MeasuredITLP50MS:  11.7,
+			MeasuredITLP95MS:  24.2,
+			MeasuredITLP99MS:  32.2,
+		},
+		{
+			Workload:          "fixed",
+			Concurrency:       64,
+			MeasuredTokPerSec: 2737.2,
+			MeasuredTTFTP50MS: 158.9,
+			MeasuredTTFTP95MS: 1152.2,
+			MeasuredTTFTP99MS: 1251.7,
+			MeasuredITLP50MS:  15.6,
+			MeasuredITLP95MS:  34.2,
+			MeasuredITLP99MS:  36.3,
+		},
+	}
+}
+
+func relErrPct(sim, meas float64) float64 {
+	if meas == 0 {
+		return 0
+	}
+	return math.Abs(sim-meas) / meas * 100.0
+}
+
+// RunCalibration simulates all six measured L4 baseline points under the
+// StaticMixedPolicy and populates each point's Simulated metrics and
+// MaxRelativeErrorPct.
+func RunCalibration(model *CostModel) []CalibrationPoint {
+	if model == nil {
+		model = DefaultL4Llama1BCostModel()
+	}
+	pts := MeasuredL4Baselines()
+	cfg := DefaultSimConfig(model, LevelGPU, 1)
+	pol := NewStaticMixedPolicy()
+
+	for i := range pts {
+		pointIdx := 0
+		switch pts[i].Concurrency {
+		case 16:
+			pointIdx = 1
+		case 64:
+			pointIdx = 2
+		}
+		var reqs []RequestSpec
+		if pts[i].Workload == "fixed" {
+			reqs = FixedWorkloadPointSet(1, pointIdx)
+		} else {
+			reqs = VarWorkloadPointSet(1, pointIdx)
+		}
+		sim := RunClosedLoop(cfg, pol, reqs, pts[i].Concurrency)
+		sim.WorkloadName = pts[i].Workload
+		pts[i].Simulated = sim
+		errs := []float64{
+			relErrPct(sim.ThroughputTokPerSec, pts[i].MeasuredTokPerSec),
+			relErrPct(sim.TTFTP50MS, pts[i].MeasuredTTFTP50MS),
+			relErrPct(sim.TTFTP95MS, pts[i].MeasuredTTFTP95MS),
+			relErrPct(sim.TTFTP99MS, pts[i].MeasuredTTFTP99MS),
+			relErrPct(sim.ITLP50MS, pts[i].MeasuredITLP50MS),
+			relErrPct(sim.ITLP95MS, pts[i].MeasuredITLP95MS),
+			relErrPct(sim.ITLP99MS, pts[i].MeasuredITLP99MS),
+		}
+		var maxErr float64
+		for _, e := range errs {
+			if e > maxErr {
+				maxErr = e
+			}
+		}
+		pts[i].MaxRelativeErrorPct = maxErr
+	}
+	return pts
+}
+
+// FormatCalibrationTable formats the calibration results as a Markdown table.
+func FormatCalibrationTable(pts []CalibrationPoint) string {
+	var b strings.Builder
+	b.WriteString("| Workload | c | tok/s (sim / meas / err) | TTFT p50 ms (sim / meas / err) | TTFT p95 ms (sim / meas / err) | TTFT p99 ms (sim / meas / err) | ITL p50 ms (sim / meas / err) | ITL p95 ms (sim / meas / err) | ITL p99 ms (sim / meas / err) | Max Err |\n")
+	b.WriteString("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n")
+	for _, p := range pts {
+		s := p.Simulated
+		fmt.Fprintf(&b, "| `%s` | %d | %.1f / %.1f (%.1f%%) | %.1f / %.1f (%.1f%%) | %.1f / %.1f (%.1f%%) | %.1f / %.1f (%.1f%%) | %.1f / %.1f (%.1f%%) | %.1f / %.1f (%.1f%%) | %.1f / %.1f (%.1f%%) | %.1f%% |\n",
+			p.Workload, p.Concurrency,
+			s.ThroughputTokPerSec, p.MeasuredTokPerSec, relErrPct(s.ThroughputTokPerSec, p.MeasuredTokPerSec),
+			s.TTFTP50MS, p.MeasuredTTFTP50MS, relErrPct(s.TTFTP50MS, p.MeasuredTTFTP50MS),
+			s.TTFTP95MS, p.MeasuredTTFTP95MS, relErrPct(s.TTFTP95MS, p.MeasuredTTFTP95MS),
+			s.TTFTP99MS, p.MeasuredTTFTP99MS, relErrPct(s.TTFTP99MS, p.MeasuredTTFTP99MS),
+			s.ITLP50MS, p.MeasuredITLP50MS, relErrPct(s.ITLP50MS, p.MeasuredITLP50MS),
+			s.ITLP95MS, p.MeasuredITLP95MS, relErrPct(s.ITLP95MS, p.MeasuredITLP95MS),
+			s.ITLP99MS, p.MeasuredITLP99MS, relErrPct(s.ITLP99MS, p.MeasuredITLP99MS),
+			p.MaxRelativeErrorPct,
+		)
+	}
+	return b.String()
+}
