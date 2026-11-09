@@ -582,7 +582,7 @@ func bwdCType(d cudadtype.DType) (string, error) {
 	case cudadtype.F32:
 		return "float", nil
 	default:
-		return "", fmt.Errorf("unsupported dtype %v (want BF16, FP16, or FP32)", d)
+		return "", fmt.Errorf("unsupported dtype %v (want bf16, f16, or f32)", d)
 	}
 }
 
@@ -607,7 +607,7 @@ type RMSNormBackward struct {
 	Name    string
 	Cols    int
 	Eps     float32
-	DType   cudadtype.DType // BF16, FP16, FP32
+	DType   cudadtype.DType // BF16, F16, F32
 	Threads int
 }
 

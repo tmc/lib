@@ -89,7 +89,7 @@ type ArchConfig struct {
 	RMSNormEps          float32         `json:"rms_norm_eps,omitempty"`
 	QKNorm              bool            `json:"qk_norm,omitempty"`
 	AttentionGate       bool            `json:"attention_gate,omitempty"`
-	WeightDType         cudadtype.DType `json:"-"` // BF16, E4M3, NVFP4 (inferred from quantization_config or explicit)
+	WeightDType         cudadtype.DType `json:"-"` // BF16, E4M3, E2M1 (inferred from quantization_config or explicit)
 	KVDType             cudadtype.DType `json:"-"` // BF16 or E4M3
 }
 

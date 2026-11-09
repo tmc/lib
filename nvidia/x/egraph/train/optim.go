@@ -19,7 +19,7 @@ import (
 //	master_w[i] = w; param[i] = DType(w)
 type FusedAdamW struct {
 	Name    string
-	DType   cudadtype.DType // parameter dtype (BF16 or FP16, or FP32) alongside FP32 master weights & moments
+	DType   cudadtype.DType // parameter dtype (BF16, F16, or F32) alongside FP32 master weights & moments
 	Threads int
 }
 

@@ -612,7 +612,7 @@ EG_DEV void eg_bwd_tcgen05_ld_f32(float* reg_out, uint32_t tmem_addr, int row, i
 type DualAxisGradQuantizer struct {
 	Name  string
 	M, N  int             // rows (tokens/batch) and columns (out features); multiples of 16
-	DType cudadtype.DType // input dtype: FP32 (default), BF16, or FP16
+	DType cudadtype.DType // input dtype: F32 (default), BF16, or F16
 	Seed  uint32
 }
 
