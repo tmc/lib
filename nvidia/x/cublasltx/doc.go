@@ -15,10 +15,13 @@
 // transposed operands, and per-operation workspace override via [MatMulConfig].
 //
 // Callers that manage their own cuBLASLt descriptors can choose a kernel
-// deterministically: [Heuristic] lists the heuristic's candidates,
+// deterministically or empirically: [Heuristic] lists the heuristic's candidates,
 // [AlgoConfigOf] reads a candidate's [AlgoConfig], and [Pick] selects the
 // first candidate a predicate accepts, or else the first. [Version] reports
 // the loaded library version, against which such a predicate is usually tuned.
+// [MatmulPlan] wraps a persistent descriptor and layouts, queries top-N
+// candidates via [MatmulPlan.HeuristicCandidates], and empirically times them
+// on a CUDA stream via [MatmulPlan.Tune].
 //
 // An Engine serializes host submissions, but matrix multiplications do not wait for GPU
 // completion. When using the default shared workspace across multiple streams, host submission

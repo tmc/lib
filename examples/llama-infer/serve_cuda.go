@@ -18,6 +18,7 @@ import (
 	"github.com/tmc/lib/examples/internal/continuousbatch"
 	"github.com/tmc/lib/nvidia/cublaslt"
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/cublasltx"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudagraph"
 	"github.com/tmc/lib/nvidia/x/cudalaunch"
@@ -64,6 +65,11 @@ const (
 	serveWorkspaceBytes   = 32 << 20
 	// servePrefillTile is the most rows of an attention tile, PT in serve.cu.
 	servePrefillTile = 16
+	// serveHeuristicCandidates is the maximum number of cuBLASLt heuristic
+	// algorithms queried and considered during empirical plan autotuning.
+	serveHeuristicCandidates = 16
+	serveTuneWarmup          = 2
+	serveTuneReps            = 5
 )
 
 var (
@@ -90,29 +96,6 @@ const (
 	ioSingle // the rows attended one at a time, padded with -1
 	ioOut
 )
-
-// serveRows returns the row count a step of n rows runs at. Steps are
-// padded to a fixed set of widths so that a small set of matrix plans
-// covers them; padding rows store and attend nothing.
-func serveRows(n int) int {
-	for _, w := range [...]int{1, 2, 4, 8, 16, 24, 32, 48, 64} {
-		if n <= w {
-			return w
-		}
-	}
-	return (n + 31) / 32 * 32
-}
-
-// serveWidths returns every width serveRows can return for at most max rows.
-func serveWidths(max int) []int {
-	var ws []int
-	for n := 1; n <= max; n++ {
-		if w := serveRows(n); len(ws) == 0 || ws[len(ws)-1] != w {
-			ws = append(ws, w)
-		}
-	}
-	return ws
-}
 
 // A serveStep runs the bfloat16 forward pass for a batch of rows drawn from
 // any number of sequences, each held in one slot of a fixed KV pool.
@@ -217,13 +200,15 @@ type serveLayer struct {
 // the column-major product with W transposed: the layout cuBLAS kernels
 // for linear layers are tuned for.
 type servePlan struct {
+	m, n, k    int
+	fp8        bool
 	desc       cublaslt.MatmulDesc
 	w, x, d    cublaslt.MatrixLayout
 	algo       cublaslt.MatmulAlgo
 	workspace  uint
 	accumulate bool
 	// candidates are the usable algorithms the heuristic proposed, best
-	// first; the step uses the first.
+	// first; the step uses the first unless autotuning selects a faster one.
 	candidates []cublaslt.MatmulHeuristicResult
 }
 
@@ -238,7 +223,7 @@ func newServePlanFP8(h cublaslt.Handle, m, n, k int, accumulate, splitK bool, sc
 }
 
 func newServePlanDType(h cublaslt.Handle, m, n, k int, accumulate, splitK, fp8 bool, scale driver.DevicePtr) (_ *servePlan, err error) {
-	p := &servePlan{accumulate: accumulate}
+	p := &servePlan{m: m, n: n, k: k, fp8: fp8, accumulate: accumulate}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, p.close())
@@ -285,7 +270,7 @@ func newServePlanDType(h cublaslt.Handle, m, n, k int, accumulate, splitK, fp8 b
 			return nil, err
 		}
 	}
-	var results [8]cublaslt.MatmulHeuristicResult
+	var results [serveHeuristicCandidates]cublaslt.MatmulHeuristicResult
 	count, err := h.MatmulAlgoGetHeuristic(p.desc, p.w, p.x, p.d, p.d, pref, results[:])
 	if err != nil {
 		return nil, err
@@ -596,6 +581,11 @@ func newServeStep(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights
 			}
 			if err != nil {
 				return fmt.Errorf("plan %dx%dx%d: %w", m, vocab, h, err)
+			}
+		}
+		if os.Getenv("LLAMA_SERVE_AUTOTUNE") != "0" && os.Getenv("LLAMA_CUBLASLT_AUTOTUNE") != "0" {
+			if err := s.tunePlans(); err != nil {
+				return fmt.Errorf("autotune plans: %w", err)
 			}
 		}
 		return nil
@@ -1308,6 +1298,172 @@ func (s *serveStep) gemmAt(gemmIdx int, p *servePlan, x, w, d driver.DevicePtr) 
 	}
 	if recordTicks {
 		if err := s.iket.stampGEMMTick(s.stream, int32(2*gemmIdx+1)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// tunePlans empirically benchmarks up to serveHeuristicCandidates algorithms
+// for each unique (N, K, dtype) projection plan across serveWidths using CUDA
+// events (serveTuneWarmup untimed launches + serveTuneReps timed launches per
+// candidate), caching the winning algorithms on disk keyed by
+// (DeviceName, DriverVersion, CUDAVersion, Dtype, M, N, K, WorkspaceBytes).
+// The caller holds the device context.
+func (s *serveStep) tunePlans() error {
+	devName, _ := s.dev.Name()
+	drvVer, _ := driver.DriverGetVersion()
+	ltMaj, ltMin, ltPatch, _ := cublasltx.Version()
+	cudaVer := ltMaj*10000 + ltMin*100 + ltPatch
+	dtype := "bf16"
+	if s.fp8 {
+		dtype = "fp8"
+	}
+	cacheDir := serveTuneCacheDir()
+
+	start, err := s.dev.NewEvent()
+	if err != nil {
+		return err
+	}
+	defer start.Close()
+	end, err := s.dev.NewEvent()
+	if err != nil {
+		return err
+	}
+	defer end.Close()
+
+	normX, attn, act, resD := s.normX.Ptr(), s.attn.Ptr(), s.act.Ptr(), s.x.Ptr()
+	if s.fp8 {
+		normX, attn, act, resD = s.normXFP8.Ptr(), s.attnFP8.Ptr(), s.actFP8.Ptr(), s.qkv.Ptr()
+	}
+
+	tuneOne := func(p *servePlan, x, d driver.DevicePtr, weights []driver.DevicePtr) error {
+		if p == nil || len(p.candidates) <= 1 || len(weights) == 0 || weights[0] == 0 || x == 0 || d == 0 {
+			return nil
+		}
+		key := serveTuneCacheKey{
+			DeviceName:     devName,
+			DriverVersion:  drvVer,
+			CUDAVersion:    cudaVer,
+			Dtype:          dtype,
+			M:              p.m,
+			N:              p.n,
+			K:              p.k,
+			WorkspaceBytes: serveWorkspaceBytes,
+		}
+		if entry, ok := loadServeTuneCache(cacheDir, key); ok {
+			for _, c := range p.candidates {
+				if c.Algo.Data == entry.AlgoData && c.WorkspaceSize <= serveWorkspaceBytes {
+					p.algo, p.workspace = c.Algo, c.WorkspaceSize
+					return nil
+				}
+			}
+		}
+
+		// When tuning a per-layer projection across s.layers, each pass sweeps
+		// all layers so that every layer's weights stream from device memory
+		// rather than staying resident in L2 cache (48 MiB on L4).
+		warmupPasses, timedPasses := serveTuneWarmup, serveTuneReps
+		if len(weights) > 1 {
+			warmupPasses, timedPasses = 1, 2
+		}
+		launchPass := func() error {
+			for _, w := range weights {
+				if err := s.gemm(p, x, w, d); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+
+		bestAlgo, bestWS := p.candidates[0].Algo, p.candidates[0].WorkspaceSize
+		var bestDur, cand0Dur time.Duration
+		haveBest := false
+		for i, c := range p.candidates {
+			p.algo, p.workspace = c.Algo, c.WorkspaceSize
+			failed := false
+			for range warmupPasses {
+				if err := launchPass(); err != nil {
+					failed = true
+					break
+				}
+			}
+			if failed {
+				continue
+			}
+			if err := start.Record(s.stream); err != nil {
+				return err
+			}
+			for range timedPasses {
+				if err := launchPass(); err != nil {
+					failed = true
+					break
+				}
+			}
+			if failed {
+				_ = s.stream.Synchronize(context.Background())
+				continue
+			}
+			if err := end.Record(s.stream); err != nil {
+				return err
+			}
+			if err := s.stream.Synchronize(context.Background()); err != nil {
+				return err
+			}
+			dur, err := end.ElapsedSince(start)
+			if err != nil {
+				return err
+			}
+			perLaunch := dur / time.Duration(timedPasses*len(weights))
+			if i == 0 {
+				cand0Dur = perLaunch
+			}
+			// Require non-default candidates to beat candidates[0] by at least
+			// 2% so clock/launch jitter does not perturb the heuristic's choice.
+			if !haveBest || (perLaunch < bestDur && (i == 0 || cand0Dur == 0 || perLaunch*100 < cand0Dur*98)) {
+				bestAlgo, bestWS = c.Algo, c.WorkspaceSize
+				bestDur = perLaunch
+				haveBest = true
+			}
+		}
+		p.algo, p.workspace = bestAlgo, bestWS
+		if haveBest && cacheDir != "" {
+			_ = saveServeTuneCache(cacheDir, serveTuneCacheEntry{
+				Key:           key,
+				AlgoData:      bestAlgo.Data,
+				WorkspaceSize: bestWS,
+				DurationNs:    bestDur.Nanoseconds(),
+			})
+		}
+		return nil
+	}
+
+	if len(s.layers) > 0 {
+		qkvW := make([]driver.DevicePtr, len(s.layers))
+		oW := make([]driver.DevicePtr, len(s.layers))
+		guW := make([]driver.DevicePtr, len(s.layers))
+		downW := make([]driver.DevicePtr, len(s.layers))
+		for i, l := range s.layers {
+			qkvW[i], oW[i], guW[i], downW[i] = l.qkv, l.o, l.gateUp, l.down
+		}
+		for _, m := range serveWidths(servePrefillRows) {
+			if err := tuneOne(s.qkvP[m], normX, s.qkv.Ptr(), qkvW); err != nil {
+				return err
+			}
+			if err := tuneOne(s.oP[m], attn, resD, oW); err != nil {
+				return err
+			}
+			if err := tuneOne(s.guP[m], normX, s.gu.Ptr(), guW); err != nil {
+				return err
+			}
+			if err := tuneOne(s.downP[m], act, resD, downW); err != nil {
+				return err
+			}
+		}
+	}
+	headW := []driver.DevicePtr{s.lmHead}
+	for _, m := range serveWidths(serveOutputRows) {
+		if err := tuneOne(s.headP[m], normX, s.logits.Ptr(), headW); err != nil {
 			return err
 		}
 	}

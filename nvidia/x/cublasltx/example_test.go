@@ -84,3 +84,17 @@ func ExamplePick() {
 	algo := cands[i].Algo
 	_ = algo // pass &algo to h.Matmul
 }
+
+func ExampleNewMatmulPlan() {
+	plan, err := cublasltx.NewMatmulPlan(1, 2, 3, 4, 5, 5)
+	if err != nil {
+		log.Fatal(err)
+	}
+	plan.SetWorkspaceSize(32 << 20)
+	plan.SetReductionSchemeMask(cublaslt.ReductionSchemeNone)
+	_, ws := plan.Algo()
+	fmt.Println("initial workspace:", ws)
+
+	// Output:
+	// initial workspace: 0
+}

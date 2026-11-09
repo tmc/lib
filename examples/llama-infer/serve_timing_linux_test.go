@@ -145,6 +145,90 @@ func planTimes(t *testing.T, step *serveStep, m int) {
 	}
 }
 
+// TestServePlanTimes compares heuristic first-choice (candidates[0]) vs
+// top-16 tuned plan times across serveWidths in bf16 and fp8, and flags any
+// non-monotonic width transitions where a smaller width m is slower than the
+// next larger width. Run with LLAMA_SERVE_TIMING=1.
+func TestServePlanTimes(t *testing.T) {
+	path := os.Getenv("LLAMA_MODEL_PATH")
+	if path == "" || os.Getenv("LLAMA_SERVE_TIMING") == "" {
+		t.Skip("LLAMA_MODEL_PATH or LLAMA_SERVE_TIMING is empty")
+	}
+	for _, dtype := range []string{"bf16", "fp8"} {
+		t.Run(dtype, func(t *testing.T) {
+			t.Setenv("LLAMA_SERVE_DTYPE", dtype)
+			cfg := Llama3_2_1BConfig(path)
+			cfg.Precision = "bf16"
+			cfg.MaxSeqLen = 2048
+			eng, err := GetOrCompileEngine(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			step, err := newServeStep(eng.dev, eng.memory, eng.weights, eng.mCfg, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer step.close()
+
+			normX, attn, act, resD := step.normX.Ptr(), step.attn.Ptr(), step.act.Ptr(), step.x.Ptr()
+			if step.fp8 {
+				normX, attn, act, resD = step.normXFP8.Ptr(), step.attnFP8.Ptr(), step.actFP8.Ptr(), step.qkv.Ptr()
+			}
+			widths := serveWidths(serveDecodeRows)
+			err = step.dev.WithContext(func() error {
+				for _, g := range []struct {
+					name   string
+					plans  map[int]*servePlan
+					widths []int
+					scale  int
+					x, d   driver.DevicePtr
+					w      func(serveLayer) driver.DevicePtr
+				}{
+					{"qkv", step.qkvP, widths, 1, normX, step.qkv.Ptr(), func(l serveLayer) driver.DevicePtr { return l.qkv }},
+					{"o", step.oP, widths, 1, attn, resD, func(l serveLayer) driver.DevicePtr { return l.o }},
+					{"gate-up", step.guP, widths, 1, normX, step.gu.Ptr(), func(l serveLayer) driver.DevicePtr { return l.gateUp }},
+					{"down", step.downP, widths, 1, act, resD, func(l serveLayer) driver.DevicePtr { return l.down }},
+					{"lm-head", step.headP, serveWidths(serveOutputRows), max(1, len(step.layers)), normX, step.logits.Ptr(), func(serveLayer) driver.DevicePtr { return step.lmHead }},
+				} {
+					tunedByWidth := map[int]time.Duration{}
+					for _, m := range g.widths {
+						p := g.plans[m]
+						times, err := step.timePlan(p, g.x, g.d, g.w)
+						if err != nil {
+							return err
+						}
+						if len(times) == 0 {
+							continue
+						}
+						cand0 := times[0] / time.Duration(g.scale)
+						tuned := cand0
+						tunedIdx := 0
+						for i, c := range p.candidates {
+							if c.Algo == p.algo {
+								tuned = times[i] / time.Duration(g.scale)
+								tunedIdx = i
+								break
+							}
+						}
+						tunedByWidth[m] = tuned
+						t.Logf("dtype=%s op=%-8s m=%3d cands=%2d pick=%2d heuristic0=%.3fms tuned=%.3fms",
+							dtype, g.name, m, len(times), tunedIdx,
+							float64(cand0.Microseconds())/1000,
+							float64(tuned.Microseconds())/1000)
+					}
+					for _, v := range servePlanMonotonicViolations(g.name, g.widths, tunedByWidth) {
+						t.Logf("MONOTONICITY WARNING (%s): %s", dtype, v)
+					}
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 // opTimes runs one step over rows to set up its inputs, then reports the
 // device time of each op name: its launches, a pass over all layers at a
 // time so that as in a step each layer's weights come from memory rather
