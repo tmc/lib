@@ -14,13 +14,14 @@ import (
 // compiler, so the CUDA side of Verify did not run. When the CI
 // environment variable is set it fails t instead: a CI run that skipped
 // every Verify checked nothing.
-func skipNoCompiler(t *testing.T, err error) {
+func skipNoCompiler(t testing.TB, err error) {
 	t.Helper()
 	if !errors.Is(err, cudahostemu.ErrNoCompiler) {
 		return
 	}
 	if os.Getenv("CI") != "" {
 		t.Fatalf("CI is set and cudahostemu has no C++ compiler, so Verify cannot run: %v", err)
+		return
 	}
 	t.Skipf("cudahostemu has no C++ compiler; Verify did not run: %v", err)
 }
