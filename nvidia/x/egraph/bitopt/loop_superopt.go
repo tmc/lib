@@ -7,6 +7,8 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 // A DAGOp is the operation of one [DAGNode]. Every value is a 32-bit word;
@@ -136,35 +138,10 @@ func f32(x float32) uint32 {
 	return math.Float32bits(x)
 }
 
-// e2m1 returns the 4-bit E2M1 code nearest x, ties to even, saturating to
-// ±6. NaN, which E2M1 cannot represent, is modelled as +6; the hardware's
-// choice is not established here.
+// e2m1 returns the 4-bit E2M1 code of x as cvt.rn.satfinite.e2m1x2.f32
+// rounds it: nearest, ties to even, saturating to ±6, NaN to +6.
 func e2m1(x float32) uint32 {
-	if x != x {
-		return 0x7
-	}
-	sign := math.Float32bits(x) >> 31 << 3
-	a := math.Abs(float64(x))
-	var code uint32
-	switch {
-	case a <= 0.25:
-		code = 0
-	case a < 0.75:
-		code = 1
-	case a <= 1.25:
-		code = 2
-	case a < 1.75:
-		code = 3
-	case a <= 2.5:
-		code = 4
-	case a < 3.5:
-		code = 5
-	case a <= 5:
-		code = 6
-	default:
-		code = 7
-	}
-	return sign | code
+	return uint32(cudadtype.E2M1bits(x))
 }
 
 func eval1(op DAGOp, a, b, imm uint32) uint32 {

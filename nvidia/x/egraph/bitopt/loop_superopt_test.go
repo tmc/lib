@@ -65,6 +65,10 @@ func TestE2M1(t *testing.T) {
 		{1.5, 3}, {1.75, 4}, {2, 4}, {2.5, 4}, {3, 5}, {3.5, 6}, {4, 6}, {5, 6},
 		{5.0001, 7}, {6, 7}, {1e30, 7}, {float32(math.Inf(1)), 7},
 		{-1, 0xa}, {-6, 0xf}, {float32(math.Copysign(0, -1)), 0x8}, {-0.1, 0x8},
+		{-0.25, 0x8}, {-0.75, 0xa}, {-1.25, 0xa}, {-1.75, 0xc}, {-2.5, 0xc}, {-3.5, 0xe}, {-5, 0xe},
+		{0.1, 0}, {0.3, 1}, {-0.3, 0x9}, {math.Float32frombits(1), 0},
+		{7, 7}, {-7, 0xf}, {float32(math.Inf(-1)), 0xf},
+		{float32(math.NaN()), 7}, {float32(-math.NaN()), 7},
 	} {
 		if got := e2m1(tc.x); got != tc.want {
 			t.Errorf("e2m1(%v) = %#x, want %#x", tc.x, got, tc.want)
