@@ -254,3 +254,38 @@ func TestTailHealthyDoesNotStarveIncident(t *testing.T) {
 		t.Fatalf("tail after healthy: %+v %v", tail, err)
 	}
 }
+
+// TestTailHealthyNeverRefusesIncidents fills the healthy share of the
+// hourly maximum (DefaultBudgets: 30 per hour, healthy half of it) and then
+// sends 40 incidents in the same hour. Incidents keep the whole maximum.
+func TestTailHealthyNeverRefusesIncidents(t *testing.T) {
+	cfg := tailConfig()
+	cfg.SampleEvery = 1
+	cfg.SnapshotsPerMinute = 60
+	r, clock, _ := newTailTest(t, cfg)
+	var id uint64
+	capture := func(req string, failed bool) bool {
+		t.Helper()
+		id++
+		if _, err := r.Record(fr.TailStep{ID: id, StartNs: int64(id) * 100, EndNs: int64(id)*100 + 1, RequestIDs: []string{req}}); err != nil {
+			t.Fatal(err)
+		}
+		clock.Advance(6 * time.Second) // past both cooldowns
+		d, err := r.Complete(context.Background(), req, []uint64{id}, 0, 0, failed)
+		return err == nil && d.Incident != nil && d.Incident.Outcome == "captured"
+	}
+	healthy, incidents := 0, 0
+	for i := range 40 {
+		if capture(fmt.Sprint("h", i), false) {
+			healthy++
+		}
+	}
+	for i := range 40 {
+		if capture(fmt.Sprint("e", i), true) {
+			incidents++
+		}
+	}
+	if healthy != 15 || incidents != 30 {
+		t.Fatalf("captured %d healthy and %d of 40 incidents in one hour, want 15 and 30", healthy, incidents)
+	}
+}
