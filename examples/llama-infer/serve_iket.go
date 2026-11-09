@@ -168,6 +168,8 @@ type serveIKET struct {
 	stepSeq        int
 	cal            *iket.ClockCalibration
 	tsBracket      *serveTimestampBracket
+	lastGraphHit   bool
+	hasLastGraph   bool
 }
 
 const serveTimestampHelperCUDA = `
@@ -615,6 +617,9 @@ type ServeStepOTLPOptions struct {
 	StepIndex       int
 	Phase           string
 	BatchRows       int
+	GraphReplay     bool
+	LaunchMode      string
+	GridID          int64
 	GPUName         string
 	GPUArch         string
 	DriverVersion   string
@@ -765,12 +770,17 @@ func rangeGridID(r iket.Range) int64 {
 }
 
 func segmentTraceIntoExpectedOps(tr *iket.Trace, ops []*serveExpectedOp) error {
-	if tr == nil || len(tr.Launches) == 0 {
+	if tr == nil || (len(tr.Launches) == 0 && len(tr.GraphLaunches) == 0) {
 		return errors.New("serve iket: empty trace")
 	}
 	var allRanges []iket.Range
 	for _, l := range tr.Launches {
 		allRanges = append(allRanges, l.Ranges...)
+	}
+	for _, gls := range tr.GraphLaunches {
+		for _, l := range gls {
+			allRanges = append(allRanges, l.Ranges...)
+		}
 	}
 	if len(allRanges) == 0 {
 		return errors.New("serve iket: trace has no ranges")
@@ -1031,7 +1041,7 @@ func traceTickBounds(tr *iket.Trace) (minTick, maxTick uint64) {
 	if tr == nil {
 		return 0, 0
 	}
-	for _, l := range tr.Launches {
+	visit := func(l iket.Launch) {
 		for _, r := range l.Ranges {
 			if minTick == 0 || r.StartTs < minTick {
 				minTick = r.StartTs
@@ -1041,7 +1051,34 @@ func traceTickBounds(tr *iket.Trace) (minTick, maxTick uint64) {
 			}
 		}
 	}
+	for _, l := range tr.Launches {
+		visit(l)
+	}
+	for _, gls := range tr.GraphLaunches {
+		for _, l := range gls {
+			visit(l)
+		}
+	}
 	return minTick, maxTick
+}
+
+func traceGridID(tr *iket.Trace) int64 {
+	if tr == nil {
+		return 0
+	}
+	for _, l := range tr.Launches {
+		if l.GridID != 0 {
+			return int64(l.GridID)
+		}
+	}
+	for _, gls := range tr.GraphLaunches {
+		for _, l := range gls {
+			if l.GridID != 0 {
+				return int64(l.GridID)
+			}
+		}
+	}
+	return 0
 }
 
 func defaultStepCalibration(tr *iket.Trace) *iket.ClockCalibration {
@@ -1199,6 +1236,33 @@ func (s *serveStep) stepHierarchyToOTLP(
 		sessionSpanID = deriveServeHexID("session:"+traceID, 8)
 	}
 	stepSpanID := deriveServeHexID(fmt.Sprintf("step:%s:%d:%s:%d", traceID, stepIdx, phase, sh.rows), 8)
+
+	var (
+		graphReplay bool
+		launchMode  string
+	)
+	if opts != nil && (opts.GraphReplay || opts.LaunchMode != "") {
+		launchMode = opts.LaunchMode
+		graphReplay = opts.GraphReplay || launchMode == "graph"
+	} else if tr != nil && len(tr.GraphLaunches) > 0 {
+		graphReplay = true
+		launchMode = "graph"
+	} else if s.iket != nil && s.iket.hasLastGraph {
+		graphReplay = s.iket.lastGraphHit
+	} else if !s.eager && s.graphs[sh] != nil {
+		graphReplay = true
+	}
+	if launchMode == "" {
+		if graphReplay {
+			launchMode = "graph"
+		} else {
+			launchMode = "eager"
+		}
+	}
+	stepGridID := traceGridID(tr)
+	if opts != nil && opts.GridID != 0 {
+		stepGridID = opts.GridID
+	}
 
 	precision := s.precisionString()
 	gemmDtype := "bf16"
@@ -1365,6 +1429,9 @@ func (s *serveStep) stepHierarchyToOTLP(
 						"kernel.op":               op.opName,
 						"external_id":             int64(kernExtID),
 						"cupti.external_id":       int64(kernExtID),
+						"graph_replay":            graphReplay,
+						"launch_mode":             launchMode,
+						"grid_id":                 stepGridID,
 						"gemm.m":                  op.gemmM,
 						"gemm.n":                  op.gemmN,
 						"gemm.k":                  op.gemmK,
@@ -1393,6 +1460,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 				TimerResolutionNs: tr.TimerResolutionNs,
 				Launches: []iket.Launch{
 					{
+						GridID:     int(stepGridID),
 						KernelName: op.kernelName,
 						GridDimX:   op.grid[0],
 						GridDimY:   op.grid[1],
@@ -1475,6 +1543,9 @@ func (s *serveStep) stepHierarchyToOTLP(
 					"kernel.coarse_stage":   op.coarseStage,
 					"external_id":           int64(kernExtID),
 					"cupti.external_id":     int64(kernExtID),
+					"graph_replay":          graphReplay,
+					"launch_mode":           launchMode,
+					"grid_id":               stepGridID,
 					"grid_dim_x":            op.grid[0],
 					"grid_dim_y":            op.grid[1],
 					"grid_dim_z":            op.grid[2],
@@ -1567,6 +1638,9 @@ func (s *serveStep) stepHierarchyToOTLP(
 		"output_rows":                      sh.outputs,
 		"single_rows":                      sh.singles,
 		"tiled_prefill":                    sh.tiles,
+		"graph_replay":                     graphReplay,
+		"launch_mode":                      launchMode,
+		"grid_id":                          stepGridID,
 		"step.duration_ns":                 int64(stepDurNs),
 		"step.custom_kernel_ns":            int64(totalCustomNs),
 		"step.gemm_ns":                     int64(totalGEMMNs),
@@ -1666,7 +1740,7 @@ func (s *serveStep) writeStepOTLPTraces(
 	return spans, nil
 }
 
-func (s *serveStep) exportStepOTLP(sh serveShape, batchRows int) error {
+func (s *serveStep) exportStepOTLP(sh serveShape, batchRows int, graphHit bool) error {
 	if s == nil || s.iket == nil || s.iket.otlpOut == "" {
 		return nil
 	}
@@ -1681,6 +1755,10 @@ func (s *serveStep) exportStepOTLP(sh serveShape, batchRows int) error {
 	if sh.tiles || batchRows > 1 {
 		phase = "prefill"
 	}
+	launchMode := "eager"
+	if graphHit {
+		launchMode = "graph"
+	}
 	emitSession := !s.iket.sessionEmitted
 	opts := &ServeStepOTLPOptions{
 		TraceID:         s.iket.traceID,
@@ -1689,6 +1767,9 @@ func (s *serveStep) exportStepOTLP(sh serveShape, batchRows int) error {
 		StepIndex:       s.iket.stepSeq,
 		Phase:           phase,
 		BatchRows:       batchRows,
+		GraphReplay:     graphHit,
+		LaunchMode:      launchMode,
+		GridID:          traceGridID(tr),
 		Calibration:     s.iket.cal,
 		WaveID:          s.lastWave.ID,
 		WaveRequestIDs:  s.lastWave.RequestIDs,

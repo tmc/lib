@@ -783,6 +783,7 @@ func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]
 	}
 
 	var out []int32
+	var graphHit bool
 	extID := cudaprof.DoID(ctx, cudaprof.Labels(labelPairs...), func(stepCtx context.Context) {
 		s.runCtx = stepCtx
 		defer func() { s.runCtx = nil }()
@@ -790,6 +791,11 @@ func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]
 			exec, err := s.graph(sh)
 			if err != nil {
 				return err
+			}
+			graphHit = exec != nil
+			if s.iket != nil {
+				s.iket.lastGraphHit = graphHit
+				s.iket.hasLastGraph = true
 			}
 			s.lastHostStartNs, _ = iket.MonotonicNanos()
 			if cudaprof.CorrelationDisposition() != cudaprof.CorrelationOff {
@@ -849,7 +855,7 @@ func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
 	if s.iket != nil && s.iket.otlpOut != "" {
-		if err := s.exportStepOTLP(sh, len(rows)); err != nil {
+		if err := s.exportStepOTLP(sh, len(rows), graphHit); err != nil {
 			return nil, fmt.Errorf("serve step otlp: %w", err)
 		}
 	}
