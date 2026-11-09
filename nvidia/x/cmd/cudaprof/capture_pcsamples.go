@@ -116,7 +116,9 @@ func buildModuleCodes(modules []cudacapture.Module, samples []deviceCount, attac
 			continue
 		}
 		if !needed[m.DriverID] {
+			mu.Lock()
 			code[m.DriverID] = &moduleCode{name: m.ID}
+			mu.Unlock()
 			continue
 		}
 		m := m
