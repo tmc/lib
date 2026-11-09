@@ -16435,7 +16435,7 @@
           },
           {
             "path": "nvidia/nvvm/flags.gen.go",
-            "sha256": "dd197c2b6b440c601296a1dc72d8340d00abaebda7b10d0cebcc0674096a7053"
+            "sha256": "8c87a87a54246f39db37b6e03c98fcac528357ffb93255106e860e4bd574303f"
           },
           {
             "path": "nvidia/nvvm/funcs.gen.go",
@@ -16497,16 +16497,16 @@
             "outputs": [
               {
                 "path": "nvidia/nvvm/flags.gen.go",
-                "sha256": "dd197c2b6b440c601296a1dc72d8340d00abaebda7b10d0cebcc0674096a7053"
+                "sha256": "8c87a87a54246f39db37b6e03c98fcac528357ffb93255106e860e4bd574303f"
               }
             ],
             "purpose": "Generate the compiler flag constants and option tables from the canonical option metadata, without regenerating any binding.",
             "repository": {
-              "commit": "61a0ee9f42ac11dcd7c7d4dd8651fec883f71727",
-              "tree": "12b753cf179712b3633b1bae80bb5c0a4772051e",
-              "url": "ssh://gpu-host/home/user/go/src/github.com/tmc/lib"
+              "commit": "0c6211090bc890c53439c8610a5faca8b29695c6",
+              "tree": "2532f7287db239aaed114664d8bb34b4ea108d96",
+              "url": "https://github.com/tmc/lib.git"
             },
-            "verification": "Reproduced byte for byte at the recorded commit on 2026-09-18. That commit is where the reproduction was checked, not where the file was first generated; the original run is lib 2cd8e927. The recipe first recorded here ran with cwd ${OUTPUT_DIR} and a bare -out, which is how go:generate invokes it in place and which cannot run anywhere else: outside the module there is no go.mod for go run to resolve the package against. The cwd is now the module root and -out is absolute, so the recipe reproduces into a scratch directory; the digest is unchanged, verified for all three packages on 2026-09-18."
+            "verification": "Regenerated 2026-11-08 at lib 0c6211090, which adds -ptx-version-target and -nvvm-latest, into a scratch directory with the recipe above; byte-identical to the committed file. Earlier: Reproduced byte for byte at the recorded commit on 2026-09-18. That commit is where the reproduction was checked, not where the file was first generated; the original run is lib 2cd8e927. The recipe first recorded here ran with cwd ${OUTPUT_DIR} and a bare -out, which is how go:generate invokes it in place and which cannot run anywhere else: outside the module there is no go.mod for go run to resolve the package against. The cwd is now the module root and -out is absolute, so the recipe reproduces into a scratch directory; the digest is unchanged, verified for all three packages on 2026-09-18."
           }
         ],
         "toolchain": {

@@ -19,6 +19,8 @@ const (
 	FlagFma              = "-fma"
 	FlagJumpTableDensity = "-jump-table-density"
 	FlagGenLTO           = "-gen-lto"
+	FlagPTXVersionTarget = "-ptx-version-target"
+	FlagNVVMLatest       = "-nvvm-latest"
 )
 
 var optionArity = map[string]bool{ // true means a value (=value) is required
@@ -31,6 +33,8 @@ var optionArity = map[string]bool{ // true means a value (=value) is required
 	"-fma":                true,
 	"-jump-table-density": true,
 	"-gen-lto":            false,
+	"-ptx-version-target": true,
+	"-nvvm-latest":        false,
 }
 
 // ComputeArch returns the virtual compute architecture string for major.minor
@@ -88,6 +92,11 @@ func ValidateOption(flag string) error {
 		n, err := strconv.Atoi(value)
 		if err != nil || n < 0 || n > 101 {
 			return fmt.Errorf("nvvm: invalid value %q for %s (must be 0-101)", value, name)
+		}
+	case FlagPTXVersionTarget:
+		// The accepted range moves with each release, so leave it to libNVVM.
+		if n, err := strconv.Atoi(value); err != nil || n <= 0 {
+			return fmt.Errorf("nvvm: invalid value %q for %s (must be MAJOR*10+MINOR)", value, name)
 		}
 	}
 	return nil
