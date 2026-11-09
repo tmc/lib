@@ -111,38 +111,13 @@ func UnswizzleTCGen05Scales(swizzled []uint8, m, numKBlocks int) ([]uint8, error
 	return out, nil
 }
 
-// EncodeE2M1 quantizes f to a 4-bit float4_e2m1fn code: bits [2:0] select the
-// nearest magnitude in [0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0] (ties to lower
-// index, matching the device threshold cascade) and bit 3 holds the sign.
+// EncodeE2M1 quantizes f to a 4-bit float4_e2m1fn code as
+// cvt.rn.satfinite.e2m1x2.f32 does: bits [2:0] select the nearest magnitude
+// in [0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0], ties to even, and bit 3 holds the
+// sign. Finite overflow and ±Inf saturate to ±6.0, NaN encodes as +6.0, and a
+// value that rounds to zero keeps its sign. See [cudadtype.E2M1bits].
 func EncodeE2M1(f float32) uint8 {
-	var sign uint8
-	if math.Signbit(float64(f)) && f != 0 {
-		sign = 8
-		f = -f
-	} else if f < 0 {
-		sign = 8
-		f = -f
-	}
-	var mag uint8
-	switch {
-	case f > 5.0:
-		mag = 7
-	case f > 3.5:
-		mag = 6
-	case f > 2.5:
-		mag = 5
-	case f > 1.75:
-		mag = 4
-	case f > 1.25:
-		mag = 3
-	case f > 0.75:
-		mag = 2
-	case f > 0.25:
-		mag = 1
-	default:
-		mag = 0
-	}
-	return sign | mag
+	return cudadtype.E2M1bits(f)
 }
 
 // EncodeUE4M3 encodes a non-negative block scale s = amax / 6.0 into a positive
@@ -177,22 +152,23 @@ EG_DEV uint8_t eg_f32_to_ue4m3(float s) {
     return b;
 }
 
-// eg_f32_to_e2m1_code quantizes x to a 4-bit E2M1 nibble in [0..15]:
-// bits [2:0] index [0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0] and bit 3 is sign.
+// eg_f32_to_e2m1_code quantizes x to a 4-bit E2M1 nibble in [0..15] as
+// cvt.rn.satfinite.e2m1x2.f32 does: bits [2:0] index
+// [0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0] rounding to nearest, ties to even,
+// saturating to ±6 and NaN to +6; bit 3 is the sign, kept on a zero result.
 EG_DEV uint8_t eg_f32_to_e2m1_code(float x) {
-    uint8_t sign = 0u;
-    if (x < 0.0f) {
-        sign = 8u;
-        x = -x;
-    }
-    uint8_t mag = 0u;
-    if (x > 5.0f) mag = 7u;
-    else if (x > 3.5f) mag = 6u;
-    else if (x > 2.5f) mag = 5u;
-    else if (x > 1.75f) mag = 4u;
-    else if (x > 1.25f) mag = 3u;
-    else if (x > 0.75f) mag = 2u;
-    else if (x > 0.25f) mag = 1u;
+    if (!(x == x)) return 7u;
+    const uint8_t sign = (uint8_t)((__float_as_uint(x) >> 28) & 8u);
+    const float a = fabsf(x);
+    uint8_t mag;
+    if (a > 5.0f) mag = 7u;
+    else if (a >= 3.5f) mag = 6u;
+    else if (a > 2.5f) mag = 5u;
+    else if (a >= 1.75f) mag = 4u;
+    else if (a > 1.25f) mag = 3u;
+    else if (a >= 0.75f) mag = 2u;
+    else if (a > 0.25f) mag = 1u;
+    else mag = 0u;
     return sign | mag;
 }
 
