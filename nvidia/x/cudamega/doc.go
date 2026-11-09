@@ -5,6 +5,15 @@
 // worker and an ordinary-launch reference for the same tasks. Callers retain
 // the worker's buffers until stream completion.
 //
+// A [Placement] deals a program's tiles to one ordered descriptor list per
+// CTA: [Waves] writes the program's own owner ranges as lists, and [PerSM]
+// deals tiles round-robin in a chosen order, with claimer queues for
+// runtime-sized work. [Schedule.Verify] refuses a schedule that drops or
+// duplicates a tile, mis-targets a wait, or deadlocks under co-residency,
+// and [Program.ScheduleSource] emits the one worker that walks any schedule
+// of a program. That worker has been compiled with NVRTC and never launched;
+// schedules have run only on the host, in cudamegacpu.
+//
 // [PartitionedProgram] is a synthetic scheduling exercise: its regression loss
 // and hash-feature tokens test persistent queue and barrier plumbing across
 // Train, Serve and Sim SM partitions, not a real language model.
