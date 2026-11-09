@@ -12,7 +12,7 @@ const SchemaVersion = "1.9.0"
 
 // SpanKinds returns the registered profiling span kinds in sorted order.
 func SpanKinds() []string {
-	return strings.Fields("abba_jitter_comparison abba_region_jitter candidate capture collective delta_arm delta_comparison delta_gemm_shape delta_op gpu host iket_overhead_abba iket_stage kernel layer nvtx prefill rank_operation rank_step request step transfer")
+	return strings.Fields("abba_jitter_comparison abba_region_jitter candidate capture collective delta_arm delta_comparison delta_gemm_shape delta_op gpu host host.cuda_api host.cuda_capture host.cuda_step iket_overhead_abba iket_stage kernel layer nvtx prefill rank_operation rank_step request step transfer")
 }
 
 // KernelRoles returns the registered kernel.role values in sorted order.
@@ -81,6 +81,7 @@ ceiling_dram_gbps
 chunk_index
 chunk_size
 chunk_status
+clock.calibrated
 clock.calibration
 clock.device_base_ns
 clock.domain
@@ -90,6 +91,7 @@ clock.offset_ns
 clock.rank
 clock.samples
 clock.scale
+clock.target_domain
 clock.timer_tick_ns
 clock.uncertainty_ns
 clock.wall_offset_ns
@@ -131,6 +133,12 @@ cublaslt_version
 cuda.achieved_dram_gbps
 cuda.hierarchy_level
 cuda.roofline_bw_pct
+cuda_api.args
+cuda_api.class
+cuda_api.layer
+cuda_api.name
+cuda_api.return_code
+cuda_api.return_known
 cuda_runtime
 cuda_runtime_version
 cuda_toolkit_version
@@ -234,15 +242,45 @@ grid_dim_z
 grid_id
 grid_x
 host
+host.backend
+host.blind_interval_ns
+host.boot_id
 host.bytes
 host.calibrated_clock
+host.calls
+host.calls_outside_steps
 host.duration_ns
 host.end_ns
+host.future_threads
 host.includes
 host.launch_end_ns
+host.loss_status
 host.name
+host.ring_delivered
+host.ring_dropped
+host.ring_status
+host.ring_submitted
+host.ring_undelivered
 host.start_ns
 host.step
+host.step.api_ns
+host.step.calls
+host.step.copy_count
+host.step.copy_ns
+host.step.dominant
+host.step.gap_ns
+host.step.inter_step_gap_ns
+host.step.launch_count
+host.step.launch_ns
+host.step.poll_count
+host.step.sync_count
+host.step.sync_wait_ns
+host.step.window_ns
+host.stop_reason
+host.thread_coverage
+host.thread_ids
+host.thread_scope
+host.threads_observed
 host.wall_duration_ns
 host_result_ms
 host_scheduler_ms
@@ -530,6 +568,7 @@ prefill_rows
 prefill_steps
 prefill_tokens
 prefill_us_per_tok
+process.pid
 prologue_ns
 promoted
 rank
@@ -665,6 +704,7 @@ synthetic_timeline
 tail
 temperature_c
 tensor_pipe_pct
+thread.id
 threads
 throttled_pct
 tick_resolution_ns
