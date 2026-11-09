@@ -74,3 +74,18 @@ func TestGPUMonitorUnavailable(t *testing.T) {
 		t.Error("nil gpuMonitor did something")
 	}
 }
+
+func TestGPUMonitorUnavailableDiagnostic(t *testing.T) {
+	var out bytes.Buffer
+	g := openGPUMonitor("", errors.New("test PCI unavailable"), &out)
+	g.reportUnavailable()
+	g.step()
+	if err := g.close(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(out.String(), "\n") != 1 || !strings.Contains(out.String(), "gpu telemetry unavailable: pci bus id: test PCI unavailable") {
+		t.Fatalf("missing startup diagnostic: %q", out.String())
+	}
+	var off *gpuMonitor
+	off.reportUnavailable()
+}

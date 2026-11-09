@@ -118,3 +118,11 @@ func gpuTelemetryLine(attrs map[string]any) string {
 	}
 	return b.String()
 }
+
+// reportUnavailable records the startup diagnostic even when the mode emits no
+// session span. The backend calls it once after opening the monitor.
+func (t *gpuMonitor) reportUnavailable() {
+	if t != nil && t.reason != "" && t.out != nil {
+		fmt.Fprintf(t.out, "llama-infer: gpu telemetry unavailable: %s\n", t.reason)
+	}
+}
