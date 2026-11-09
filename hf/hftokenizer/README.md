@@ -14,7 +14,8 @@ word-boundary or stripping policies return errors.
 
 `Decode` omits added tokens marked special and performs lossy UTF-8 decoding.
 `DecodeBytes` returns the bytes before that conversion: a streaming caller must
-retain incomplete UTF-8 across token boundaries. Unknown IDs return errors.
+retain incomplete UTF-8 across token boundaries. `AppendToken` appends one
+token's bytes, including a special token's content. Unknown IDs return errors.
 `MaxTokenID` permits checking the tokenizer against an embedding table; it is
 not a count of contiguous vocabulary entries.
 

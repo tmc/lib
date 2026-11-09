@@ -136,6 +136,21 @@ func (t *Tokenizer) DecodeBytes(ids []int32) ([]byte, error) {
 	return out, nil
 }
 
+// AppendToken appends the bytes of the token id to dst and returns the
+// extended slice. Unlike DecodeBytes, it includes the content of an added
+// token marked special, as Hugging Face's skip_special_tokens=False does.
+// It reports false, with dst unchanged, for an unknown ID.
+func (t *Tokenizer) AppendToken(dst []byte, id int32) ([]byte, bool) {
+	if t == nil {
+		return dst, false
+	}
+	b, ok := t.tokens[id]
+	if !ok {
+		return dst, false
+	}
+	return append(dst, b...), true
+}
+
 // Decode returns decoded text, omitting added tokens marked special and replacing
 // each invalid UTF-8 subsequence with U+FFFD, as the ByteLevel decoder does.
 func (t *Tokenizer) Decode(ids []int32) (string, error) {

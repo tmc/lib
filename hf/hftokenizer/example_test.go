@@ -77,6 +77,24 @@ func ExampleTokenizer_DecodeBytes() {
 	// Output: [97 98 99]
 }
 
+func ExampleTokenizer_AppendToken() {
+	tok, err := exampleTokenizer()
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	var b []byte
+	for _, id := range []int32{264, 260} {
+		var ok bool
+		if b, ok = tok.AppendToken(b, id); !ok {
+			fmt.Println("unknown ID", id)
+		}
+	}
+	text, err := tok.Decode([]int32{264, 260})
+	fmt.Printf("%q %q %v\n", b, text, err)
+	// Output: "<BOS>abc" "abc" <nil>
+}
+
 func ExampleTokenizer_MaxTokenID() {
 	tok, err := exampleTokenizer()
 	if err != nil {
