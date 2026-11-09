@@ -455,12 +455,14 @@ func analyze(cap *cudacapture.Capture, source *cudaevidence.Source) (*Report, er
 
 	// 5. Under-subscribed Launch Audit (Single-Threaded & Sub-Warp-Per-SM Grids)
 	auditUnderSubscribedLaunches(cap, report)
+	auditLatencyBoundKernels(cap, report)
 
 	// 6. Uncoalesced Memory Access Audit (SASS & PC Sampling & Remarks)
 	auditUncoalescedMemory(cap, report, disasm)
 
 	// 7. Stream Kernel Sequences (CUDA Graph Candidates & Pointwise Fusion)
 	auditStreamKernelSequences(cap, report)
+	auditKernelChains(cap, report)
 	auditHostDispatchOverhead(cap, report)
 	auditHostAPICost(cap, report)
 
