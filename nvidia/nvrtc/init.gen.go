@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -250,7 +251,7 @@ func openLibrary(path string) error {
 		}
 		return admit(h, path)
 	}
-	names := libraryNames()
+	names := libraryCandidates()
 	var attempts []LibraryAttempt
 	for pass := 0; pass < 2; pass++ {
 		if pass == 1 {
@@ -350,7 +351,14 @@ func (e *LibraryError) Unwrap() []error {
 }
 
 func newLibraryError(path string, attempts []LibraryAttempt) *LibraryError {
-	return &LibraryError{Library: "libnvrtc", Env: "NVRTC_LIB_PATH", Path: path, Attempts: attempts, Hint: pkgConfigHint()}
+	hint := pkgConfigHint()
+	if th := toolkitSearchHint(); th != "" {
+		if hint != "" {
+			hint += "; "
+		}
+		hint += th
+	}
+	return &LibraryError{Library: "libnvrtc", Env: "NVRTC_LIB_PATH", Path: path, Attempts: attempts, Hint: hint}
 }
 
 var pkgConfigDiagnostic string
@@ -559,6 +567,99 @@ func pkgConfigPaths(names, dirs []string) []string {
 		}
 	}
 	return paths
+}
+
+// toolkitRoots returns CUDA toolkit roots to search: CUDA_HOME and
+// CUDA_PATH, then installed /usr/local/cuda-N.M directories newest first,
+// then /usr/local/cuda.
+func toolkitRoots() []string { return toolkitRootsIn("/usr/local") }
+
+func toolkitRootsIn(base string) []string {
+	var roots []string
+	seen := make(map[string]bool)
+	add := func(dir string) {
+		if dir != "" && !seen[dir] {
+			seen[dir] = true
+			roots = append(roots, dir)
+		}
+	}
+	add(os.Getenv("CUDA_HOME"))
+	add(os.Getenv("CUDA_PATH"))
+	dirs, _ := filepath.Glob(filepath.Join(base, "cuda-*"))
+	var versioned []string
+	for _, dir := range dirs {
+		if toolkitVersion(dir) != nil {
+			versioned = append(versioned, dir)
+		}
+	}
+	sort.Slice(versioned, func(i, j int) bool {
+		a, b := toolkitVersion(versioned[i]), toolkitVersion(versioned[j])
+		for k := 0; k < len(a) && k < len(b); k++ {
+			if a[k] != b[k] {
+				return a[k] > b[k]
+			}
+		}
+		return len(a) > len(b)
+	})
+	for _, dir := range versioned {
+		add(dir)
+	}
+	add(filepath.Join(base, "cuda"))
+	return roots
+}
+
+// toolkitVersion returns the numeric version in a cuda-N.M directory name,
+// or nil if the name has none.
+func toolkitVersion(dir string) []int {
+	var version []int
+	for _, part := range strings.Split(strings.TrimPrefix(filepath.Base(dir), "cuda-"), ".") {
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 0 || strings.Trim(part, "0123456789") != "" {
+			return nil
+		}
+		version = append(version, n)
+	}
+	return version
+}
+
+// libraryCandidates returns the system library names, then any copies
+// found under a toolkit root.
+func libraryCandidates() []string {
+	return append(libraryNames(), toolkitLibraryPaths()...)
+}
+
+func toolkitLibDirs() []string {
+	return []string{"lib64", "targets/x86_64-linux/lib", "targets/sbsa-linux/lib"}
+}
+
+// toolkitLibraryPaths returns existing files in toolkit library directories.
+func toolkitLibraryPaths() []string {
+	names := libraryNames()
+	var paths []string
+	for _, root := range toolkitRoots() {
+		for _, sub := range toolkitLibDirs() {
+			for _, name := range names {
+				path := filepath.Join(root, sub, name)
+				if info, err := os.Stat(path); err == nil && !info.IsDir() {
+					paths = append(paths, path)
+				}
+			}
+		}
+	}
+	return paths
+}
+
+func toolkitSearchHint() string {
+	var dirs []string
+	for _, root := range toolkitRoots() {
+		for _, sub := range toolkitLibDirs() {
+			dirs = append(dirs, filepath.Join(root, sub))
+		}
+	}
+	if len(dirs) == 0 {
+		return ""
+	}
+	return "libnvrtc is normally installed in " + strings.Join(dirs, ", ") + ", which the dynamic linker does not search; add the directory to LD_LIBRARY_PATH"
 }
 
 // libraryNames returns the platform-specific shared library names to try.

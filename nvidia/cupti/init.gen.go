@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -504,16 +505,9 @@ func openLibrary(path string) (uintptr, string, error) {
 		}
 		return 0, "", newLibraryError(path, []LibraryAttempt{{Name: path, Err: err}})
 	}
-	names := libraryNames()
+	names := libraryCandidates()
 	var attempts []LibraryAttempt
 	for _, name := range names {
-		h, err := openDynamicLibrary(name)
-		if err == nil {
-			return h, name, nil
-		}
-		attempts = append(attempts, LibraryAttempt{Name: name, Err: err})
-	}
-	for _, name := range toolkitLibraryPaths() {
 		h, err := openDynamicLibrary(name)
 		if err == nil {
 			return h, name, nil
@@ -808,18 +802,63 @@ func pkgConfigPaths(names, dirs []string) []string {
 	return paths
 }
 
-// toolkitRoots returns CUDA toolkit roots, most specific first.
-func toolkitRoots() []string {
+// toolkitRoots returns CUDA toolkit roots to search: CUDA_HOME and
+// CUDA_PATH, then installed /usr/local/cuda-N.M directories newest first,
+// then /usr/local/cuda.
+func toolkitRoots() []string { return toolkitRootsIn("/usr/local") }
+
+func toolkitRootsIn(base string) []string {
 	var roots []string
 	seen := make(map[string]bool)
-	for _, dir := range []string{os.Getenv("CUDA_HOME"), os.Getenv("CUDA_PATH"), "/usr/local/cuda"} {
-		if dir == "" || seen[dir] {
-			continue
+	add := func(dir string) {
+		if dir != "" && !seen[dir] {
+			seen[dir] = true
+			roots = append(roots, dir)
 		}
-		seen[dir] = true
-		roots = append(roots, dir)
 	}
+	add(os.Getenv("CUDA_HOME"))
+	add(os.Getenv("CUDA_PATH"))
+	dirs, _ := filepath.Glob(filepath.Join(base, "cuda-*"))
+	var versioned []string
+	for _, dir := range dirs {
+		if toolkitVersion(dir) != nil {
+			versioned = append(versioned, dir)
+		}
+	}
+	sort.Slice(versioned, func(i, j int) bool {
+		a, b := toolkitVersion(versioned[i]), toolkitVersion(versioned[j])
+		for k := 0; k < len(a) && k < len(b); k++ {
+			if a[k] != b[k] {
+				return a[k] > b[k]
+			}
+		}
+		return len(a) > len(b)
+	})
+	for _, dir := range versioned {
+		add(dir)
+	}
+	add(filepath.Join(base, "cuda"))
 	return roots
+}
+
+// toolkitVersion returns the numeric version in a cuda-N.M directory name,
+// or nil if the name has none.
+func toolkitVersion(dir string) []int {
+	var version []int
+	for _, part := range strings.Split(strings.TrimPrefix(filepath.Base(dir), "cuda-"), ".") {
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 0 || strings.Trim(part, "0123456789") != "" {
+			return nil
+		}
+		version = append(version, n)
+	}
+	return version
+}
+
+// libraryCandidates returns the system library names, then any copies
+// found under a toolkit root.
+func libraryCandidates() []string {
+	return append(libraryNames(), toolkitLibraryPaths()...)
 }
 
 func toolkitLibDirs() []string {
