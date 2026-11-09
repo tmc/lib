@@ -140,6 +140,7 @@ type serveStep struct {
 	partial            cudamem.Slice[float32] // split attention results
 	normX, attn, act   cudamem.Slice[uint16]
 	fp8                bool
+	scaleLogits        bool // run ServeScaleLogitsFP8 after lm-head for raw logit reads
 	normXFP8, attnFP8  cudamem.Slice[byte]
 	actFP8             cudamem.Slice[byte]
 	wScales, xScales   cudamem.Slice[float32]
@@ -621,6 +622,18 @@ func newServeStep(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights
 		}
 	}
 	return s, nil
+}
+
+// enableScaleLogits enables ServeScaleLogitsFP8 after the lm_head projection
+// for tests that read s.logits directly, and invalidates any pre-captured graphs.
+func (s *serveStep) enableScaleLogits() error {
+	s.scaleLogits = true
+	var err error
+	for sh, e := range s.graphs {
+		err = errors.Join(err, e.Destroy())
+		delete(s.graphs, sh)
+	}
+	return err
 }
 
 // persistGateUp asks the L2 cache to keep the gate and up projections,
@@ -1246,11 +1259,18 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 			if err := s.gemmAt(headGEMMIdx, s.headP[mo], s.normXFP8.Ptr(), s.lmHead, s.logits.Ptr()); err != nil {
 				return err
 			}
+			if !s.scaleLogits {
+				return nil
+			}
 			return k(s.k.ScaleLogitsFP8).Grid(uint32((vocab/4+255)/256), uint32(mo), 1).Block(256, 1, 1).
 				Launch(s.logits, s.outScales, s.headScale, int32(vocab))
 		}},
 		serveOp{"argmax", func() error {
-			return k(s.k.Argmax).Grid(uint32(mo), 1, 1).Block(1024, 1, 1).Launch(s.logits, outTokens, int32(vocab))
+			var wScale driver.DevicePtr
+			if s.fp8 && !s.scaleLogits {
+				wScale = s.headScale
+			}
+			return k(s.k.Argmax).Grid(uint32(mo), 1, 1).Block(1024, 1, 1).Launch(s.logits, wScale, outTokens, int32(vocab))
 		}},
 	)
 }

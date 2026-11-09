@@ -11,8 +11,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unsafe"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
+	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cudalaunch"
+	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 // serveReference is testdata/serve_parity_llama32_1b.json: greedy
@@ -200,6 +205,11 @@ func TestServeLogits(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer step.close()
+	if step.fp8 {
+		if err := step.enableScaleLogits(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	vocab := eng.mCfg.VocabSize
 	logits := make([]float32, vocab)
 	// run runs rows in steps of at most servePrefillRows and returns the
@@ -313,6 +323,11 @@ func TestServeFP8Perplexity(t *testing.T) {
 			return 0, err
 		}
 		defer step.close()
+		if fp8 {
+			if err := step.enableScaleLogits(); err != nil {
+				return 0, err
+			}
+		}
 
 		vocab := eng.mCfg.VocabSize
 		nPred := len(wt.IDs) - 1
@@ -434,6 +449,11 @@ func TestServeTiledPrefill(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer step.close()
+	if step.fp8 {
+		if err := step.enableScaleLogits(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if !step.tiled {
 		t.Fatal("step does not attend in tiles")
 	}
@@ -461,5 +481,145 @@ func TestServeTiledPrefill(t *testing.T) {
 	t.Logf("max logit difference %.4f", diff)
 	if diff > serveLogitTolerance {
 		t.Errorf("tiled and single-row prefill logits differ by %.4f, more than %.2f", diff, serveLogitTolerance)
+	}
+}
+
+// TestServeArgmaxColumnScale verifies that ServeArgmax multiplies each column
+// by w_scale[c] when w_scale is non-null, and that serveStep in FP8 mode folds
+// headScale into argmax without launching ServeScaleLogitsFP8. A mutant that
+// drops w_scale picks the unscaled winner instead.
+func TestServeArgmaxColumnScale(t *testing.T) {
+	dev, err := cuda.NewDevice(0)
+	if err != nil {
+		t.Skipf("CUDA device unavailable: %v", err)
+	}
+	defer dev.Close()
+
+	compiled, err := compileServeKernels(dev, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mod, err := loadCUDAProgram(dev, compiled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mod.Close()
+	var k serveKernels
+	if err := cudalaunch.BindOwned(mod, &k); err != nil {
+		t.Fatal(err)
+	}
+	stream, err := dev.NewStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+
+	const rows, vocab = 2, 256
+	hostLogits := make([]float32, rows*vocab)
+	for i := range hostLogits {
+		hostLogits[i] = -1000
+	}
+	hostWScale := make([]float32, vocab)
+	for i := range hostWScale {
+		hostWScale[i] = 1
+	}
+	// Row 0: index 5 has larger raw logit (10.0) than index 130 (4.0),
+	// but w_scale[5]=0.1 (scaled 1.0) while w_scale[130]=3.0 (scaled 12.0).
+	hostLogits[5] = 10.0
+	hostLogits[130] = 4.0
+	// Row 1: index 7 has raw logit 8.0 (scaled 8.0), index 200 has raw logit 9.0
+	// but w_scale[200]=0.5 (scaled 4.5).
+	hostLogits[vocab+7] = 8.0
+	hostLogits[vocab+200] = 9.0
+	hostWScale[5] = 0.1
+	hostWScale[130] = 3.0
+	hostWScale[200] = 0.5
+
+	err = dev.WithContext(func() error {
+		dLogits, err := cudamem.Alloc[float32](dev, len(hostLogits))
+		if err != nil {
+			return err
+		}
+		defer dLogits.Free()
+		dWScale, err := cudamem.Alloc[float32](dev, len(hostWScale))
+		if err != nil {
+			return err
+		}
+		defer dWScale.Free()
+		dOut, err := cudamem.Alloc[int32](dev, rows)
+		if err != nil {
+			return err
+		}
+		defer dOut.Free()
+		if err := dLogits.CopyFromHost(hostLogits); err != nil {
+			return err
+		}
+		if err := dWScale.CopyFromHost(hostWScale); err != nil {
+			return err
+		}
+		// With w_scale: winners are [130, 7].
+		if err := cudalaunch.OwnedKernel(k.Argmax).On(stream).Grid(rows, 1, 1).Block(1024, 1, 1).
+			Launch(dLogits, dWScale.Ptr(), dOut, int32(vocab)); err != nil {
+			return err
+		}
+		gotScaled := make([]int32, rows)
+		if err := dOut.CopyToHostAsync(gotScaled, stream); err != nil {
+			return err
+		}
+		if err := stream.Synchronize(context.Background()); err != nil {
+			return err
+		}
+		if gotScaled[0] != 130 || gotScaled[1] != 7 {
+			t.Fatalf("ServeArgmax with w_scale = %v, want [130 7]", gotScaled)
+		}
+
+		// Mutant control (null w_scale, dropping column scale): winners flip to [5, 200].
+		if err := cudalaunch.OwnedKernel(k.Argmax).On(stream).Grid(rows, 1, 1).Block(1024, 1, 1).
+			Launch(dLogits, driver.DevicePtr(0), dOut, int32(vocab)); err != nil {
+			return err
+		}
+		gotUnscaled := make([]int32, rows)
+		if err := dOut.CopyToHostAsync(gotUnscaled, stream); err != nil {
+			return err
+		}
+		if err := stream.Synchronize(context.Background()); err != nil {
+			return err
+		}
+		if gotUnscaled[0] != 5 || gotUnscaled[1] != 200 {
+			t.Fatalf("ServeArgmax without w_scale = %v, want [5 200]", gotUnscaled)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// End-to-end check on serveStep in FP8 mode: corrupting a single column's
+	// headScale changes the token returned by step.run without running ServeScaleLogitsFP8.
+	dev2, tracker, weights, cfg, cleanup := loadOrBuildServeTestModel(t)
+	defer cleanup()
+	t.Setenv("LLAMA_SERVE_DTYPE", "fp8")
+	step, err := newServeStep(dev2, tracker, weights, cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer step.close()
+	if step.scaleLogits {
+		t.Fatal("step.scaleLogits enabled by default; want false when only argmax consumes logits")
+	}
+	const boostCol = 42
+	boost := []float32{1e6}
+	if err := dev2.WithContext(func() error {
+		dst := driver.DevicePtr(uintptr(step.headScale) + uintptr(boostCol)*4)
+		return dst.CopyFromHostPtr(unsafe.Pointer(&boost[0]), 4)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	toks, err := step.run(context.Background(), []serveRow{{token: 1, slot: 0, pos: 0}}, []int{0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(toks) != 1 || toks[0] != boostCol {
+		t.Fatalf("step.run token with boosted headScale[%d] = %v, want [%d]", boostCol, toks, boostCol)
 	}
 }

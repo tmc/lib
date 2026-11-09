@@ -701,9 +701,9 @@ extern "C" __global__ void ServeSwiGLU(const float* __restrict__ gu, bf16* __res
 }
 
 // ServeArgmax writes the index of the largest logit of each row, the lowest
-// index on ties.
+// index on ties. When w_scale is non-null, column i is scaled by w_scale[i].
 // Grid: rows. Block: 1024.
-extern "C" __global__ void ServeArgmax(const float* __restrict__ logits, int* __restrict__ tokens, int vocab) { SERVE_IKET_BEGIN(SERVE_IKET_ARGMAX_REDUCE)
+extern "C" __global__ void ServeArgmax(const float* __restrict__ logits, const float* __restrict__ w_scale, int* __restrict__ tokens, int vocab) { SERVE_IKET_BEGIN(SERVE_IKET_ARGMAX_REDUCE)
     __shared__ float vals[WARP];
     __shared__ int idxs[WARP];
     int r = blockIdx.x;
@@ -712,6 +712,7 @@ extern "C" __global__ void ServeArgmax(const float* __restrict__ logits, int* __
     int index = 0x7fffffff; SERVE_IKET_SUB_BEGIN(SERVE_IKET_ARGMAX_VOCAB_SCAN)
     for (int i = threadIdx.x; i < vocab; i += blockDim.x) {
         float v = row[i];
+        if (w_scale) v *= w_scale[i];
         if (v > best) {
             best = v;
             index = i;

@@ -27,7 +27,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
-const baselineServeCUSHA256 = "04c96b2445eb6e3a786aa0e67e2a3646fafcf40a88258ed87768a2255356cf9e"
+const baselineServeCUSHA256 = "94af9d17a304b76c988ff10cf565c5b35ff88aeb5b9d667e29cb8441e451ae23"
 
 func uninstrumentedServeCU(src string) (string, error) {
 	const startMarker = "#if !defined(LLAMA_SERVE_IKET) && !defined(CUDAPROFILE_DISABLE)\n"
@@ -806,10 +806,13 @@ func TestServeIKETDrainAndOTLP(t *testing.T) {
 			t.Fatalf("fp8 drainIKET(decode): %v", err)
 		}
 		fp8DecodeCounts := countTraceStageRanges(fp8DecodeTrace)
-		for _, wantFP8Stage := range []string{"decode_attention", "quant_bf16_to_fp8", "scale_logits_fp8"} {
+		for _, wantFP8Stage := range []string{"decode_attention", "quant_bf16_to_fp8", "argmax_reduce"} {
 			if fp8DecodeCounts[wantFP8Stage] == 0 {
 				t.Fatalf("fp8 decode trace missing stage %q (counts=%v)", wantFP8Stage, fp8DecodeCounts)
 			}
+		}
+		if fp8DecodeCounts["scale_logits_fp8"] != 0 {
+			t.Fatalf("fp8 decode trace unexpectedly ran scale_logits_fp8: counts=%v", fp8DecodeCounts)
 		}
 		fp8DecodeSpans, _, err := fp8Step.stepHierarchyToOTLP(
 			fp8DecodeSh,
@@ -936,8 +939,9 @@ func cloneServeStepWithCompileMode(base *serveStep, disableIKET bool, enableRunt
 		normX:     base.normX,
 		attn:      base.attn,
 		act:       base.act,
-		fp8:       base.fp8,
-		normXFP8:  base.normXFP8,
+		fp8:         base.fp8,
+		scaleLogits: base.scaleLogits,
+		normXFP8:    base.normXFP8,
 		attnFP8:   base.attnFP8,
 		actFP8:    base.actFP8,
 		wScales:   base.wScales,

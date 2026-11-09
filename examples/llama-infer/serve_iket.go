@@ -978,7 +978,7 @@ func (s *serveStep) expectedStepOps(sh serveShape) []*serveExpectedOp {
 		sec := "llama_infer.lm_head"
 		addCustom(sec, "lm_head", lmIdx, "lm_head", rmsnormKernel, "final_norm", "rmsnorm", [3]int{mo, 1, 1}, [3]int{normThreads, 1, 1})
 		addGEMM(sec, "lm_head", lmIdx, "lm_head", "lm_head_gemm", mo, vocab, h)
-		if s.fp8 {
+		if s.fp8 && s.scaleLogits {
 			addCustom(sec, "lm_head", lmIdx, "lm_head", "ServeScaleLogitsFP8", "scale_logits_fp8", "scale_logits_fp8", [3]int{(vocab/4 + 255) / 256, mo, 1}, [3]int{256, 1, 1})
 		}
 		addCustom(sec, "lm_head", lmIdx, "lm_head", "ServeArgmax", "argmax", "argmax_reduce", [3]int{mo, 1, 1}, [3]int{1024, 1, 1})
