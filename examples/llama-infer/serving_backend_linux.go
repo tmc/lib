@@ -130,12 +130,14 @@ func servingDeviceMemory(engine *ModelEngine, cfg Config, snapshot *servesetting
 		}
 		return []deviceMemory{{Ordinal: engine.dev.Ordinal(), Free: free, PerSlot: perSlot}}, release, nil
 	}
-	free, err := deviceFree(engine.dev)
-	if err != nil {
-		return nil, release, err
-	}
+	// Each measurement reads free memory after it builds its probes, which
+	// leave loaded kernels and library state the serving step shares.
 	if snapshot.Model.TensorParallel != 2 {
 		step, err := measureServeStep(engine.dev, w, engine.mCfg, snapshot)
+		if err != nil {
+			return nil, release, err
+		}
+		free, err := deviceFree(engine.dev)
 		if err != nil {
 			return nil, release, err
 		}
@@ -147,6 +149,10 @@ func servingDeviceMemory(engine *ModelEngine, cfg Config, snapshot *servesetting
 		return nil, release, err
 	}
 	rank, err := measureServeStep(engine.dev, shardProbeWeights(w, sharded), sharded, snapshot)
+	if err != nil {
+		return nil, release, err
+	}
+	free, err := deviceFree(engine.dev)
 	if err != nil {
 		return nil, release, err
 	}
@@ -196,12 +202,14 @@ func tpSplitWeights(w *GPUModelWeights) tpWeightBytes {
 // besides KV cache, as serveStepBytes extrapolates it from one-slot steps
 // of one and two layers, servingProbeSeq positions each: a full probe step
 // would copy every layer's weights, which need not fit beside the model.
+// A first, unmeasured step loads what every step shares, so neither
+// measurement counts it.
 func measureServeStep(dev *cuda.Device, w *GPUModelWeights, cfg ModelConfig, snapshot *servesettings.Snapshot) (int64, error) {
 	probe := *snapshot
 	probe.Model.TensorParallel = 1
 	probe.Compiler.CUBLASLtAutotune = false
 	var bytes [2]int64
-	for i, layers := range []int{1, 2} {
+	for i, layers := range []int{1, 1, 2} {
 		pw := *w
 		pw.Layers = w.Layers[:layers]
 		pc := cfg
@@ -222,7 +230,9 @@ func measureServeStep(dev *cuda.Device, w *GPUModelWeights, cfg ModelConfig, sna
 		if err != nil {
 			return 0, err
 		}
-		bytes[i] = before - after - serveKVBytes(pc, 1)
+		if i > 0 {
+			bytes[i-1] = before - after - serveKVBytes(pc, 1)
+		}
 	}
 	return serveStepBytes(cfg, bytes[0], bytes[1]), nil
 }
