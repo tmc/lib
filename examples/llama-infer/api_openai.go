@@ -188,11 +188,21 @@ type ErrorResponse struct {
 
 // ErrorDetail describes an error. Type is "invalid_request_error" for a
 // request the server will never accept and "server_error" otherwise.
+// Param names the request field at fault and Code classifies the error;
+// as in OpenAI's responses, each is null when it does not apply.
 type ErrorDetail struct {
-	Message string `json:"message"`
-	Type    string `json:"type"`
-	Param   string `json:"param,omitempty"`
-	Code    string `json:"code,omitempty"`
+	Message string  `json:"message"`
+	Type    string  `json:"type"`
+	Param   *string `json:"param"`
+	Code    *string `json:"code"`
+}
+
+// nullable returns a pointer to s, or nil for the empty string.
+func nullable(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 // writeError writes an ErrorResponse with the given status.
@@ -206,7 +216,7 @@ func writeError(w http.ResponseWriter, status int, detail ErrorDetail) {
 
 // writeInvalidRequest writes a 400 invalid_request_error about param.
 func writeInvalidRequest(w http.ResponseWriter, param string, err error) {
-	writeError(w, http.StatusBadRequest, ErrorDetail{Message: err.Error(), Type: "invalid_request_error", Param: param})
+	writeError(w, http.StatusBadRequest, ErrorDetail{Message: err.Error(), Type: "invalid_request_error", Param: nullable(param)})
 }
 
 // writeGenerationError writes the status for a generation that failed
@@ -395,9 +405,9 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 		prompt = "The key to scalable AI architectures is"
 	}
 
-	limit, err := req.completionLimit()
+	limit, param, err := req.completionLimit()
 	if err != nil {
-		writeInvalidRequest(w, "max_completion_tokens", err)
+		writeInvalidRequest(w, param, err)
 		return
 	}
 	if req.MinTokens < 0 {
@@ -415,7 +425,11 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 	tokenEnd := time.Now()
 	if promptTokenIDs != nil {
 		if err := checkContextLength(promptTokens, maxTokens, s.cfg.MaxSeqLen); err != nil {
-			writeError(w, http.StatusBadRequest, ErrorDetail{Message: err.Error(), Type: "invalid_request_error", Param: "messages", Code: "context_length_exceeded"})
+			param := "messages"
+			if r.URL.Path == "/v1/completions" {
+				param = "prompt"
+			}
+			writeError(w, http.StatusBadRequest, ErrorDetail{Message: err.Error(), Type: "invalid_request_error", Param: &param, Code: nullable("context_length_exceeded")})
 			return
 		}
 	}
@@ -628,19 +642,19 @@ func checkContextLength(promptTokens, maxTokens, maxSeq int) error {
 
 // completionLimit returns the most tokens req asks to generate:
 // max_completion_tokens if set, else max_tokens, else 0 for the server's
-// default.
-func (req *ChatCompletionRequest) completionLimit() (int, error) {
+// default. With an error it also returns the field at fault.
+func (req *ChatCompletionRequest) completionLimit() (limit int, param string, err error) {
 	switch {
 	case req.MaxCompletionTokens < 0:
-		return 0, fmt.Errorf("max_completion_tokens %d is negative", req.MaxCompletionTokens)
+		return 0, "max_completion_tokens", fmt.Errorf("max_completion_tokens %d is negative", req.MaxCompletionTokens)
 	case req.MaxTokens < 0:
-		return 0, fmt.Errorf("max_tokens %d is negative", req.MaxTokens)
+		return 0, "max_tokens", fmt.Errorf("max_tokens %d is negative", req.MaxTokens)
 	case req.MaxCompletionTokens > 0:
-		return req.MaxCompletionTokens, nil
+		return req.MaxCompletionTokens, "", nil
 	case req.MaxTokens > 0:
-		return req.MaxTokens, nil
+		return req.MaxTokens, "", nil
 	}
-	return 0, nil
+	return 0, "", nil
 }
 
 func finishReason(stopped bool, tokens, maxTokens int) string {
