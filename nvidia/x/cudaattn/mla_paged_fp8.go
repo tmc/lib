@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 )
 
@@ -544,6 +545,9 @@ func quantizeFP8Blocks(src []float32, blockSize int) ([]uint8, []float32) {
 	return out, scales
 }
 
+// quantizeFP4Blocks scales each block so its maximum magnitude maps to 6 and
+// rounds the elements as cvt.rn.satfinite.e2m1x2.f32 does
+// ([cudadtype.E2M1bits]): to nearest, ties to even, NaN encoding as +6.
 func quantizeFP4Blocks(src []float32, blockSize int) ([]uint8, []float32) {
 	if blockSize <= 0 {
 		blockSize = 64
@@ -572,38 +576,15 @@ func quantizeFP4Blocks(src []float32, blockSize int) ([]uint8, []float32) {
 		}
 		scales[b] = scale
 		for i := start; i < end; i += 2 {
-			n0 := encodeFP4Nibble(src[i] / scale)
+			n0 := cudadtype.E2M1bits(src[i] / scale)
 			var n1 uint8
 			if i+1 < end {
-				n1 = encodeFP4Nibble(src[i+1] / scale)
+				n1 = cudadtype.E2M1bits(src[i+1] / scale)
 			}
 			out[i/2] = (n1 << 4) | (n0 & 0x0F)
 		}
 	}
 	return out, scales
-}
-
-func encodeFP4Nibble(v float32) uint8 {
-	var sign uint8
-	if v < 0 {
-		sign = 0x8
-		v = -v
-	}
-	// E2M1 positive grid: {0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0}
-	grid := [8]float32{0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0}
-	bestIdx := uint8(0)
-	bestDiff := float32(math.MaxFloat32)
-	for idx, g := range grid {
-		diff := float32(math.Abs(float64(v - g)))
-		if diff < bestDiff {
-			bestDiff = diff
-			bestIdx = uint8(idx)
-		}
-	}
-	if bestIdx == 0 {
-		return 0
-	}
-	return sign | bestIdx
 }
 
 // FusedNormRoPEHadamardCastStoreKVSource generates NVRTC-compilable CUDA C++ kernel source
