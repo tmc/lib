@@ -15,12 +15,12 @@
 //
 // [OnDevices] places one rank on each of several devices.
 //
-// Two [AllReducer]s sum float32 buffers: [DeviceAllReduce] launches, on
-// each rank's stream, a kernel that reads every rank's input through its
-// device address and sums in rank order, so every rank gets the same bits.
-// It needs every input addressable from every rank: one device, or peers
-// with P2P access. [NCCLAllReduce] calls ncclAllReduce on communicators made
-// by ncclCommInitAll, which needs one distinct GPU per rank.
+// Two [AllReducer]s sum float32 buffers: [DeviceAllReduce] uses a custom
+// NVRTC kernel over peer-mapped or same-device pointers when peer access is
+// available, summing in rank order so every rank gets the same bits, and
+// falls back to per-rank host staging otherwise. It also supports bfloat16
+// and fused residual reductions. [NCCLAllReduce] calls ncclAllReduce on
+// communicators made by ncclCommInitAll, which needs one distinct GPU per rank.
 //
 // The native tests run under CUDA_RANKGROUP_NATIVE=1 and an inherited GPU
 // lock. On one GB10 (DGX Spark, 48 SMs, driver 13.0, NCCL 2.31) on

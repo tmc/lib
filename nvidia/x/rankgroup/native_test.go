@@ -116,8 +116,226 @@ func TestNativeDeviceAllReduce(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer a.Close()
-				checkAllReduce(t, g, a, 4096+3)
+				for _, fallback := range []bool{false, true} {
+					a.SetForceHostFallback(fallback)
+					checkAllReduce(t, g, a, 4096+3)
+					checkAllReduceF32Residual(t, g, a, 4096+3)
+					checkAllReduceBF16AndResidual(t, g, a, 4096+3)
+				}
+				a.SetForceHostFallback(false)
 			})
+		}
+	}
+}
+
+func checkAllReduceF32Residual(t *testing.T, g *Group, a *DeviceAllReduce, n int) {
+	t.Helper()
+	ranks := g.Size()
+	var res, send, recv []cudamem.Slice[float32]
+	defer func() {
+		for _, s := range append(append(res, send...), recv...) {
+			s.Free()
+		}
+	}()
+	hostRes := make([][]float32, ranks)
+	hostSend := make([][]float32, ranks)
+	var resPtrs, sendPtrs, recvPtrs []driver.DevicePtr
+	for r := range ranks {
+		rs, err := cudamem.Alloc[float32](g.Device(r), n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res = append(res, rs)
+		s, err := cudamem.Alloc[float32](g.Device(r), n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		send = append(send, s)
+		d, err := cudamem.Alloc[float32](g.Device(r), n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		recv = append(recv, d)
+		hostRes[r] = make([]float32, n)
+		hostSend[r] = make([]float32, n)
+		for i := range n {
+			hostRes[r][i] = float32(100*(r+1)) + float32(i%5)*0.5
+			hostSend[r][i] = float32(r+1)*0.25 + float32(i%7)*0.125
+		}
+		if err := rs.CopyFromHost(hostRes[r]); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.CopyFromHost(hostSend[r]); err != nil {
+			t.Fatal(err)
+		}
+		resPtrs = append(resPtrs, rs.Ptr())
+		sendPtrs = append(sendPtrs, s.Ptr())
+		recvPtrs = append(recvPtrs, d.Ptr())
+	}
+	// Separate residual and recv buffers, with distinct per-rank residuals.
+	if err := g.Do(func() error {
+		if err := a.AllReduceResidual(resPtrs, sendPtrs, recvPtrs, n); err != nil {
+			return err
+		}
+		return g.Synchronize()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for r := range ranks {
+		got := make([]float32, n)
+		if err := recv[r].CopyToHost(got); err != nil {
+			t.Fatal(err)
+		}
+		for i := range n {
+			want := float32(100*(r+1)) + float32(i%5)*0.5
+			for q := range ranks {
+				want += float32(q+1)*0.25 + float32(i%7)*0.125
+			}
+			if got[i] != want {
+				t.Fatalf("rank %d AllReduceResidual[%d] = %g, want %g", r, i, got[i], want)
+			}
+		}
+	}
+	// In-place aliasing: residual[r] == recv[r].
+	if err := g.Do(func() error {
+		if err := a.AllReduceResidual(resPtrs, sendPtrs, resPtrs, n); err != nil {
+			return err
+		}
+		return g.Synchronize()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for r := range ranks {
+		got := make([]float32, n)
+		if err := res[r].CopyToHost(got); err != nil {
+			t.Fatal(err)
+		}
+		for i := range n {
+			want := float32(100*(r+1)) + float32(i%5)*0.5
+			for q := range ranks {
+				want += float32(q+1)*0.25 + float32(i%7)*0.125
+			}
+			if got[i] != want {
+				t.Fatalf("rank %d in-place AllReduceResidual[%d] = %g, want %g", r, i, got[i], want)
+			}
+		}
+	}
+}
+
+func checkAllReduceBF16AndResidual(t *testing.T, g *Group, a *DeviceAllReduce, n int) {
+	t.Helper()
+	ranks := g.Size()
+	var res, send, recv []cudamem.Slice[uint16]
+	defer func() {
+		for _, s := range append(append(res, send...), recv...) {
+			s.Free()
+		}
+	}()
+	hostRes := make([][]uint16, ranks)
+	hostSend := make([][]uint16, ranks)
+	var resPtrs, sendPtrs, recvPtrs []driver.DevicePtr
+	for r := range ranks {
+		rs, err := cudamem.Alloc[uint16](g.Device(r), n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res = append(res, rs)
+		s, err := cudamem.Alloc[uint16](g.Device(r), n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		send = append(send, s)
+		d, err := cudamem.Alloc[uint16](g.Device(r), n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		recv = append(recv, d)
+		hostRes[r] = make([]uint16, n)
+		hostSend[r] = make([]uint16, n)
+		for i := range n {
+			// Exact dyadic rationals representable in BF16 without rounding loss.
+			hostRes[r][i] = Float32ToBF16(float32(16*(r+1)) + float32(i%4)*0.5)
+			hostSend[r][i] = Float32ToBF16(float32(r+1)*0.25 + float32(i%4)*0.125)
+		}
+		if err := rs.CopyFromHost(hostRes[r]); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.CopyFromHost(hostSend[r]); err != nil {
+			t.Fatal(err)
+		}
+		resPtrs = append(resPtrs, rs.Ptr())
+		sendPtrs = append(sendPtrs, s.Ptr())
+		recvPtrs = append(recvPtrs, d.Ptr())
+	}
+	if err := g.Do(func() error {
+		if err := a.AllReduceBF16(sendPtrs, recvPtrs, n); err != nil {
+			return err
+		}
+		return g.Synchronize()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for r := range ranks {
+		got := make([]uint16, n)
+		if err := recv[r].CopyToHost(got); err != nil {
+			t.Fatal(err)
+		}
+		for i := range n {
+			var want float32
+			for q := range ranks {
+				want += float32(q+1)*0.25 + float32(i%4)*0.125
+			}
+			if gVal := BF16ToFloat32(got[i]); gVal != want {
+				t.Fatalf("rank %d AllReduceBF16[%d] = %g, want %g", r, i, gVal, want)
+			}
+		}
+	}
+	// Separate residual and recv buffers, with distinct per-rank residuals.
+	if err := g.Do(func() error {
+		if err := a.AllReduceBF16Residual(resPtrs, sendPtrs, recvPtrs, n); err != nil {
+			return err
+		}
+		return g.Synchronize()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for r := range ranks {
+		got := make([]uint16, n)
+		if err := recv[r].CopyToHost(got); err != nil {
+			t.Fatal(err)
+		}
+		for i := range n {
+			want := float32(16*(r+1)) + float32(i%4)*0.5
+			for q := range ranks {
+				want += float32(q+1)*0.25 + float32(i%4)*0.125
+			}
+			if gVal := BF16ToFloat32(got[i]); gVal != want {
+				t.Fatalf("rank %d AllReduceBF16Residual[%d] = %g, want %g", r, i, gVal, want)
+			}
+		}
+	}
+	// In-place aliasing: residual[r] == recv[r].
+	if err := g.Do(func() error {
+		if err := a.AllReduceBF16Residual(resPtrs, sendPtrs, resPtrs, n); err != nil {
+			return err
+		}
+		return g.Synchronize()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for r := range ranks {
+		got := make([]uint16, n)
+		if err := res[r].CopyToHost(got); err != nil {
+			t.Fatal(err)
+		}
+		for i := range n {
+			want := float32(16*(r+1)) + float32(i%4)*0.5
+			for q := range ranks {
+				want += float32(q+1)*0.25 + float32(i%4)*0.125
+			}
+			if gVal := BF16ToFloat32(got[i]); gVal != want {
+				t.Fatalf("rank %d in-place AllReduceBF16Residual[%d] = %g, want %g", r, i, gVal, want)
+			}
 		}
 	}
 }
