@@ -277,7 +277,8 @@ func TestServeReplayFiles(t *testing.T) {
 // are runWith with a nil control;
 // every use of the control in runWith is under ctl != nil; and the two
 // expressions the seam replaced are what main had: graph(sh) is
-// graphFor(sh, s.eager), and s.correlating is serveLiveCorrelating, which
+// graphFor(sh, s.eager), and s.correlating, with s.correlate nil as only
+// runWith's control branch changes it, is serveLiveCorrelating, which
 // returns main's expression. It checks source structure, not a GPU run;
 // the token-identity run on the L4 is in the lane 82 GPU plan.
 func TestDescriptorOffPathIsLive(t *testing.T) {
@@ -313,6 +314,9 @@ func TestDescriptorOffPathIsLive(t *testing.T) {
 	}
 	if b := body("serveStep.graph"); len(b) != 1 || text(b[0]) != "return s.graphFor(sh, s.eager)" {
 		t.Errorf("graph is not graphFor(sh, s.eager)")
+	}
+	if b := body("serveStep.correlating"); len(b) != 2 || text(b[0]) != "if s.correlate == nil {\n\treturn serveLiveCorrelating()\n}" {
+		t.Errorf("correlating is not serveLiveCorrelating when s.correlate is nil")
 	}
 	if b := body("serveLiveCorrelating"); len(b) != 1 || text(b[0]) != "return cudaprof.CorrelationDisposition() != cudaprof.CorrelationOff" {
 		t.Errorf("serveLiveCorrelating is not main's correlation test: %s", text(b[0]))
@@ -351,8 +355,7 @@ func TestDescriptorOffPathIsLive(t *testing.T) {
 		t.Error("runWith does not start eager from s.eager")
 	}
 
-	// s.correlating is set only by newServeStepWithSettings, to serveLiveCorrelating,
-	// and by runWith under ctl != nil.
+	// s.correlate is set only by runWith: under ctl != nil, and back to nil.
 	var sets []string
 	for _, f := range src.files {
 		ast.Inspect(f, func(n ast.Node) bool {
@@ -366,7 +369,7 @@ func TestDescriptorOffPathIsLive(t *testing.T) {
 					return true
 				}
 				for i, l := range as.Lhs {
-					if sel, ok := l.(*ast.SelectorExpr); ok && sel.Sel.Name == "correlating" && text(sel.X) == "s" {
+					if sel, ok := l.(*ast.SelectorExpr); ok && sel.Sel.Name == "correlate" && text(sel.X) == "s" {
 						sets = append(sets, fd.Name.Name+": "+text(l)+" = "+text(as.Rhs[i]))
 					}
 				}
@@ -376,8 +379,8 @@ func TestDescriptorOffPathIsLive(t *testing.T) {
 		})
 	}
 	slices.Sort(sets)
-	want := []string{"newServeStepWithSettings: s.correlating = serveLiveCorrelating", "runWith: s.correlating = ctl.correlating", "runWith: s.correlating = live"}
+	want := []string{"runWith: s.correlate = ctl.correlating", "runWith: s.correlate = nil"}
 	if !slices.Equal(sets, want) {
-		t.Errorf("assignments to correlating = %q, want %q", sets, want)
+		t.Errorf("assignments to correlate = %q, want %q", sets, want)
 	}
 }

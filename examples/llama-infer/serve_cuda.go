@@ -188,9 +188,10 @@ type serveStep struct {
 	runCtx                                  context.Context
 	capturingGraph                          bool
 	runningStep                             bool
-	// correlating reports whether a step pushes profiler correlation
-	// ranges. runDescriptor replaces it for the step it runs.
-	correlating func() bool
+	// correlate, when set, decides whether a step pushes profiler
+	// correlation ranges, in place of the profiler's state; see
+	// correlating. runWith sets it from a step control.
+	correlate func() bool
 
 	stepLog        *serveStepLogger
 	evStart, evEnd *cuda.Event
@@ -417,7 +418,6 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 			err = errors.Join(err, s.close())
 		}
 	}()
-	s.correlating = serveLiveCorrelating
 	if s.stream, err = dev.NewStream(); err != nil {
 		return nil, fmt.Errorf("serve step: stream: %w", err)
 	}
@@ -937,9 +937,8 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 	eager := s.eager
 	if ctl != nil {
 		eager = ctl.eager
-		live := s.correlating
-		s.correlating = ctl.correlating
-		defer func() { s.correlating = live }()
+		s.correlate = ctl.correlating
+		defer func() { s.correlate = nil }()
 	}
 	var (
 		ht          serveHostTiming
@@ -1259,6 +1258,15 @@ func (s *serveStep) hostTimingSummary(decodeRows int) string {
 			schedM, schedP, hostM, hostP)
 	}
 	return b.String()
+}
+
+// correlating reports whether a step pushes profiler correlation ranges:
+// what s.correlate says when it is set, and the profiler's state otherwise.
+func (s *serveStep) correlating() bool {
+	if s.correlate == nil {
+		return serveLiveCorrelating()
+	}
+	return s.correlate()
 }
 
 // graph returns the captured step of shape sh, capturing it on first use.

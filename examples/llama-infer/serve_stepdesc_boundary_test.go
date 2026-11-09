@@ -3,9 +3,11 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"go/ast"
 	"go/parser"
+	"go/printer"
 	"go/token"
 	"os"
 	"path/filepath"
@@ -135,11 +137,18 @@ func (p *stepSource) reach(entry string) (reached []string, reads []stepRead) {
 	return reached, reads
 }
 
+// A deadGuard is a comparison of a receiver field with nil, recv.field op
+// nil, that never holds on the walked path.
+type deadGuard struct {
+	field string
+	op    token.Token // token.NEQ or token.EQL
+}
+
 // reachFrom is reach, also returning for each reached function the one
 // whose body first reached it. The body of an if statement one of whose
-// conjuncts is recv.f != nil, for a method's receiver recv and f one of
-// deadFields, is taken as dead and not walked.
-func (p *stepSource) reachFrom(entry string, deadFields ...string) (reached []string, reads []stepRead, parent map[string]string) {
+// conjuncts is one of dead, for a method's receiver, is taken as dead and
+// not walked.
+func (p *stepSource) reachFrom(entry string, dead ...deadGuard) (reached []string, reads []stepRead, parent map[string]string) {
 	seen := map[*ast.FuncDecl]string{}
 	parent = map[string]string{}
 	var queue []*ast.FuncDecl
@@ -179,7 +188,7 @@ func (p *stepSource) reachFrom(entry string, deadFields ...string) (reached []st
 		visit = func(n ast.Node) bool {
 			switch n := n.(type) {
 			case *ast.IfStmt:
-				if recv != "" && slices.ContainsFunc(deadFields, func(f string) bool { return guardsNonNil(n.Cond, recv, f) }) {
+				if recv != "" && slices.ContainsFunc(dead, func(g deadGuard) bool { return guards(n.Cond, recv, g) }) {
 					for _, c := range []ast.Node{n.Init, n.Cond, n.Else} {
 						if c != nil && !reflect.ValueOf(c).IsNil() {
 							ast.Inspect(c, visit)
@@ -235,21 +244,21 @@ func (p *stepSource) reachFrom(entry string, deadFields ...string) (reached []st
 	return reached, reads, parent
 }
 
-// guardsNonNil reports whether cond is, or has as a top-level conjunct,
-// recv.field != nil.
-func guardsNonNil(cond ast.Expr, recv, field string) bool {
+// guards reports whether cond is, or has as a top-level conjunct,
+// recv.field g.op nil.
+func guards(cond ast.Expr, recv string, g deadGuard) bool {
 	switch e := cond.(type) {
 	case *ast.ParenExpr:
-		return guardsNonNil(e.X, recv, field)
+		return guards(e.X, recv, g)
 	case *ast.BinaryExpr:
 		if e.Op == token.LAND {
-			return guardsNonNil(e.X, recv, field) || guardsNonNil(e.Y, recv, field)
+			return guards(e.X, recv, g) || guards(e.Y, recv, g)
 		}
-		if e.Op != token.NEQ {
+		if e.Op != g.op {
 			return false
 		}
 		sel, ok := e.X.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != field {
+		if !ok || sel.Sel.Name != g.field {
 			return false
 		}
 		x, ok := sel.X.(*ast.Ident)
@@ -260,16 +269,20 @@ func guardsNonNil(cond ast.Expr, recv, field string) bool {
 }
 
 // refusesNonNil reports whether fn begins its work by returning when
-// recv.field != nil: one of its top-level statements is an if whose
-// condition is exactly that and whose body ends in a return.
-func refusesNonNil(fn *ast.FuncDecl, field string) bool {
+// recv.field != nil: one of its top-level statements, before any that
+// calls before, is an if whose condition is exactly that and whose body
+// ends in a return.
+func refusesNonNil(fn *ast.FuncDecl, field, before string) bool {
 	recv := fn.Recv.List[0].Names[0].Name
 	for _, st := range fn.Body.List {
+		if calls(st, before) {
+			return false
+		}
 		is, ok := st.(*ast.IfStmt)
 		if !ok || is.Init != nil || is.Else != nil || len(is.Body.List) == 0 {
 			continue
 		}
-		if b, ok := is.Cond.(*ast.BinaryExpr); !ok || b.Op != token.NEQ || !guardsNonNil(b, recv, field) {
+		if b, ok := is.Cond.(*ast.BinaryExpr); !ok || b.Op != token.NEQ || !guards(b, recv, deadGuard{field, token.NEQ}) {
 			continue
 		}
 		if _, ok := is.Body.List[len(is.Body.List)-1].(*ast.ReturnStmt); ok {
@@ -277,6 +290,23 @@ func refusesNonNil(fn *ast.FuncDecl, field string) bool {
 		}
 	}
 	return false
+}
+
+// calls reports whether n calls a function or method named name.
+func calls(n ast.Node, name string) bool {
+	found := false
+	ast.Inspect(n, func(m ast.Node) bool {
+		if c, ok := m.(*ast.CallExpr); ok {
+			switch f := c.Fun.(type) {
+			case *ast.Ident:
+				found = found || f.Name == name
+			case *ast.SelectorExpr:
+				found = found || f.Sel.Name == name
+			}
+		}
+		return !found
+	})
+	return found
 }
 
 // chain returns the call chain from the entry to fn.
@@ -371,6 +401,11 @@ func (p *stepSource) assigned(name string) []string {
 // with: the branches they guard do not run on a descriptor-driven step.
 var stepDeadFields = []string{"iket", "reqTrace"}
 
+// stepDeadGuards are the guards that never hold on a descriptor-driven
+// step: s.f != nil for the refused fields, and s.correlate == nil, since
+// runWith sets s.correlate from the descriptor's step control.
+var stepDeadGuards = []deadGuard{{"iket", token.NEQ}, {"reqTrace", token.NEQ}, {"correlate", token.EQL}}
+
 // stepSideChannels are the reads the descriptor-driven step must not
 // make: settings from the environment or a settings registry, and the
 // profiler's process-wide correlation state.
@@ -396,11 +431,14 @@ func stepSideChannel(r stepRead) bool {
 func TestDescriptorStepBoundary(t *testing.T) {
 	src := parseStepSource(t, ".", nil)
 	for _, f := range stepDeadFields {
-		if !refusesNonNil(src.funcs["serveStep.runDescriptor"], f) {
-			t.Fatalf("runDescriptor does not refuse an executor with s.%s set, so its branches are live", f)
+		if !refusesNonNil(src.funcs["serveStep.runDescriptor"], f, "runWith") {
+			t.Fatalf("runDescriptor does not refuse an executor with s.%s set before it runs the step, so its branches are live", f)
 		}
 	}
-	reached, reads, parent := src.reachFrom("serveStep.runDescriptor", stepDeadFields...)
+	if !setsCorrelate(src) {
+		t.Fatal("runDescriptor does not run the step with s.correlate set from its control, so s.correlate == nil branches are live")
+	}
+	reached, reads, parent := src.reachFrom("serveStep.runDescriptor", stepDeadGuards...)
 	// The walk must reach the step's work, or the gate checked nothing.
 	for _, want := range []string{"serveStep.runWith", "serveStep.layout", "serveStep.ops", "serveStep.launch", "serveStep.gemmAt", "serveStep.graphFor", "serveStepControl.checkShape"} {
 		if !slices.Contains(reached, want) {
@@ -430,11 +468,11 @@ func TestDescriptorStepBoundary(t *testing.T) {
 func TestLiveStepSideChannels(t *testing.T) {
 	src := parseStepSource(t, ".", nil)
 	has := func(entry, dead, name string) bool {
-		var fields []string
+		var guards []deadGuard
 		if dead != "" {
-			fields = []string{dead}
+			guards = []deadGuard{{dead, token.NEQ}}
 		}
-		_, reads, _ := src.reachFrom(entry, fields...)
+		_, reads, _ := src.reachFrom(entry, guards...)
 		for _, r := range reads {
 			if stepSideChannel(r) && strings.HasSuffix(r.name, name) {
 				return true
@@ -442,8 +480,8 @@ func TestLiveStepSideChannels(t *testing.T) {
 		}
 		return false
 	}
-	if has("serveStep.run", "", "CorrelationDisposition") {
-		t.Error("the live run reads the profiler state directly; runWith no longer goes through s.correlating")
+	if !has("serveStep.run", "", "CorrelationDisposition") {
+		t.Error("walk from the live run does not see the profiler read that s.correlating makes when s.correlate is nil")
 	}
 	if !has("serveLiveCorrelating", "", "CorrelationDisposition") {
 		t.Error("walk from serveLiveCorrelating does not see the profiler read")
@@ -452,18 +490,52 @@ func TestLiveStepSideChannels(t *testing.T) {
 	// registry; the rule still prunes the trace paths, which the walk
 	// reaches without it.
 	full, _, _ := src.reachFrom("serveStep.runDescriptor")
-	pruned, _, _ := src.reachFrom("serveStep.runDescriptor", stepDeadFields...)
+	pruned, _, _ := src.reachFrom("serveStep.runDescriptor", stepDeadGuards...)
 	if len(full) <= len(pruned) {
 		t.Errorf("the dead-branch rule prunes nothing: %d functions with it, %d without", len(pruned), len(full))
 	}
 	t.Logf("descriptor walk: %d functions, %d without the dead-branch rule", len(pruned), len(full))
+	_, reads, _ := src.reachFrom("serveStep.runDescriptor", stepDeadGuards[:2]...)
+	if !slices.ContainsFunc(reads, func(r stepRead) bool {
+		return stepSideChannel(r) && strings.HasSuffix(r.name, "CorrelationDisposition")
+	}) {
+		t.Error("without the s.correlate == nil rule the descriptor walk must see the profiler read; the rule is what removes it")
+	}
+}
+
+// setsCorrelate reports whether runDescriptor ends by running the step
+// with the control serveStepControlOf builds, and runWith, before it lays
+// out the rows, sets s.correlate from that control.
+func setsCorrelate(src *stepSource) bool {
+	rd, rw := src.funcs["serveStep.runDescriptor"], src.funcs["serveStep.runWith"]
+	if rd == nil || rw == nil {
+		return false
+	}
+	text := func(n ast.Node) string {
+		var b bytes.Buffer
+		printer.Fprint(&b, src.fset, n)
+		return b.String()
+	}
+	if last := rd.Body.List[len(rd.Body.List)-1]; text(last) != "return s.runWith(ctx, rows, outputs, nil, serveStepControlOf(d))" {
+		return false
+	}
+	for _, st := range rw.Body.List {
+		if calls(st, "layout") {
+			return false
+		}
+		if is, ok := st.(*ast.IfStmt); ok && text(is.Cond) == "ctl != nil" &&
+			slices.ContainsFunc(is.Body.List, func(b ast.Stmt) bool { return text(b) == "s.correlate = ctl.correlating" }) {
+			return true
+		}
+	}
+	return false
 }
 
 // TestStepSourceControls is the planted-defect control for the walker:
 // each planted side channel, reached directly, through a helper, through a
 // method of another type and through a closure, must be reported.
 func TestStepSourceControls(t *testing.T) {
-	const header = "package main\nimport (\n\"os\"\n\"github.com/tmc/lib/nvidia/x/cudaprof\"\n)\ntype serveStep struct{ n int; iket *int }\ntype other struct{}\nvar knob = 1\nfunc init() { knob = 2 }\n"
+	const header = "package main\nimport (\n\"os\"\n\"github.com/tmc/lib/nvidia/x/cudaprof\"\n)\ntype serveStep struct{ n int; iket *int; correlate func() bool }\ntype other struct{}\nvar knob = 1\nfunc init() { knob = 2 }\n"
 	tests := []struct {
 		name, body string
 		want       string
@@ -481,11 +553,13 @@ func TestStepSourceControls(t *testing.T) {
 		{"iket disjunction", "func (s *serveStep) runDescriptor() { if s.iket != nil || s.n > 0 { _ = os.Getenv(\"X\") } }", "os.Getenv"},
 		{"iket else", "func (s *serveStep) runDescriptor() { if s.iket != nil { s.n++ } else { _ = os.Getenv(\"X\") } }", "os.Getenv"},
 		{"other receiver", "func (s *serveStep) runDescriptor() { var o serveStep; if o.iket != nil { _ = os.Getenv(\"X\") } }", "os.Getenv"},
+		// It prunes only s.correlate == nil conjuncts, not s.correlate != nil.
+		{"correlate set branch", "func (s *serveStep) runDescriptor() { if s.correlate != nil { _ = os.Getenv(\"X\") } }", "os.Getenv"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			src := parseStepSource(t, "", map[string]string{"x.go": header + tt.body})
-			_, reads, _ := src.reachFrom("serveStep.runDescriptor", stepDeadFields...)
+			_, reads, _ := src.reachFrom("serveStep.runDescriptor", stepDeadGuards...)
 			for _, r := range reads {
 				if strings.HasSuffix(r.name, tt.want) && (stepSideChannel(r) || r.kind == "pkgvar" && len(src.assigned(r.name)) > 0) {
 					return
@@ -511,9 +585,9 @@ func TestStepPathInventory(t *testing.T) {
 	src := parseStepSource(t, dir, nil)
 	var b strings.Builder
 	for _, entry := range []string{"serveStep.run", "serveStep.runDescriptor"} {
-		var dead []string
+		var dead []deadGuard
 		if entry == "serveStep.runDescriptor" {
-			dead = stepDeadFields
+			dead = stepDeadGuards
 		}
 		reached, reads, parent := src.reachFrom(entry, dead...)
 		if reached == nil {
@@ -544,5 +618,26 @@ func TestStepPathInventory(t *testing.T) {
 	}
 	if err := os.WriteFile(out, []byte(b.String()), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestRefusalOrder is the control for refusesNonNil: a refusal after the
+// statement that runs the step does not count.
+func TestRefusalOrder(t *testing.T) {
+	const header = "package main\ntype serveStep struct{ iket *int }\nfunc (s *serveStep) runWith() error { return nil }\n"
+	tests := []struct {
+		name, body string
+		want       bool
+	}{
+		{"before", "func (s *serveStep) runDescriptor() error { if s.iket != nil { return nil }; return s.runWith() }", true},
+		{"after", "func (s *serveStep) runDescriptor() error { err := s.runWith(); if s.iket != nil { return nil }; return err }", false},
+		{"missing", "func (s *serveStep) runDescriptor() error { return s.runWith() }", false},
+		{"other field", "func (s *serveStep) runDescriptor() error { if s.n != nil { return nil }; return s.runWith() }", false},
+	}
+	for _, tt := range tests {
+		src := parseStepSource(t, "", map[string]string{"x.go": header + tt.body})
+		if got := refusesNonNil(src.funcs["serveStep.runDescriptor"], "iket", "runWith"); got != tt.want {
+			t.Errorf("%s: refusesNonNil = %v, want %v", tt.name, got, tt.want)
+		}
 	}
 }
