@@ -487,3 +487,59 @@ func TestServeTelemetryUnavailableFallback(t *testing.T) {
 		t.Fatalf("missing fallback notice: %s", data)
 	}
 }
+
+func TestServingSlots(t *testing.T) {
+	const gib = 1 << 30
+	llama1B := func(maxSeq, slots int) Config {
+		cfg := Llama3_2_1BConfig("")
+		cfg.MaxSeqLen, cfg.ServeSlots = maxSeq, slots
+		return cfg
+	}
+	llama8B := Llama3_8BConfig("")
+	llama8B.MaxSeqLen = 131072
+	tests := []struct {
+		name    string
+		cfg     Config
+		free    int64 // zero is unknown
+		want    int
+		wantErr string // a substring of the error
+	}{
+		{name: "short context takes every slot", cfg: llama1B(2048, 0), want: servingSequences},
+		{name: "128k default capped by 16 GiB", cfg: llama1B(131072, 0), want: 4},
+		{name: "128k default fits free memory", cfg: llama1B(131072, 0), free: 20 * gib, want: 4},
+		{name: "128k default shrinks to free memory", cfg: llama1B(131072, 0), free: 14 * gib, want: 3},
+		{name: "128k on a 24 GB card at the reserve edge", cfg: llama1B(131072, 0), free: 13*gib - 1, want: 2},
+		{name: "explicit slots that fit", cfg: llama1B(131072, 3), free: 14 * gib, want: 3},
+		{name: "explicit slots that do not fit", cfg: llama1B(131072, 8), free: 14 * gib, wantErr: "use -serve-slots 3"},
+		{name: "explicit slots, free unknown", cfg: llama1B(131072, 8), want: 8},
+		{name: "no slot fits", cfg: llama1B(131072, 0), free: 4 * gib, wantErr: "one serving slot needs 4.0 GiB"},
+		{name: "8B at 128k keeps one slot", cfg: llama8B, free: 80 * gib, want: 1},
+		{name: "slots out of range", cfg: llama1B(2048, servingSequences+1), wantErr: "out of range"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := effectiveServingSequences(tt.cfg)
+			if err == nil {
+				got, err = fitServingSlots(tt.cfg, got, tt.free)
+			}
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("slots = %d, %v; want an error containing %q", got, err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil || got != tt.want {
+				t.Fatalf("slots = %d, %v; want %d", got, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestKVBytesPerSlot(t *testing.T) {
+	cfg := Llama3_2_1BConfig("")
+	cfg.MaxSeqLen = 131072
+	// 16 layers, 8 key heads of 64, keys and values, 2 bytes each.
+	if got, want := kvBytesPerSlot(cfg), int64(4<<30); got != want {
+		t.Errorf("kvBytesPerSlot(Llama-3.2-1B at 131072) = %d, want %d", got, want)
+	}
+}

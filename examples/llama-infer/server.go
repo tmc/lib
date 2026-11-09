@@ -320,35 +320,75 @@ func (s *TelemetryServer) RecordGeneration(rec GenerationRecord) {
 // servingSequences is how many sequences the server generates at once.
 const servingSequences = 64
 
-func effectiveServingSequences(cfg Config) (int, error) {
-	override := cfg.ServeSlots
-	if cfg.Settings != nil && override == 0 {
-		override = cfg.Settings.Snapshot().Model.ServeSlots
+// maxDefaultKVBytes caps the KV cache of the default slot count.
+const maxDefaultKVBytes = 16 << 30
+
+// servingMemoryReserve is the device memory slot sizing leaves free for the
+// serving step's activations, logits, CUDA graphs and libraries.
+const servingMemoryReserve = 1 << 30
+
+// kvBytesPerSlot returns the bytes of bfloat16 keys and values one serving
+// slot of cfg.MaxSeqLen positions holds, or 0 if cfg has no model shape.
+func kvBytesPerSlot(cfg Config) int64 {
+	hd := cfg.HeadDim
+	if hd <= 0 && cfg.NumHeads > 0 {
+		hd = cfg.Dim / cfg.NumHeads
 	}
-	if override != 0 {
+	maxSeq := cfg.MaxSeqLen
+	if maxSeq <= 0 {
+		maxSeq = 2048
+	}
+	// Keys and values, two bytes each.
+	return 2 * int64(cfg.NumLayers) * int64(maxSeq) * int64(cfg.NumKVHeads*hd) * 2
+}
+
+// servingSlotOverride returns the configured slot count, from -serve-slots
+// or the serving settings, or 0 for the default.
+func servingSlotOverride(cfg Config) int {
+	if cfg.ServeSlots == 0 && cfg.Settings != nil {
+		return cfg.Settings.Snapshot().Model.ServeSlots
+	}
+	return cfg.ServeSlots
+}
+
+// effectiveServingSequences returns the configured slot count, or by
+// default as many slots as fit maxDefaultKVBytes, from 1 to
+// servingSequences.
+func effectiveServingSequences(cfg Config) (int, error) {
+	if override := servingSlotOverride(cfg); override != 0 {
 		if override < 1 || override > servingSequences {
 			return 0, fmt.Errorf("serve slots %d out of range [1, %d]", override, servingSequences)
 		}
 		return override, nil
 	}
 	slots := servingSequences
-	hd := cfg.HeadDim
-	if hd <= 0 && cfg.NumHeads > 0 {
-		hd = cfg.Dim / cfg.NumHeads
-	}
-	kvDim := cfg.NumKVHeads * hd
-	maxSeq := cfg.MaxSeqLen
-	if maxSeq <= 0 {
-		maxSeq = 2048
-	}
-	if cfg.NumLayers > 0 && kvDim > 0 {
-		perSlotBytes := int64(2) * int64(cfg.NumLayers) * int64(maxSeq) * int64(kvDim) * 2
-		const maxDefaultKVBytes = 16 << 30
-		if perSlotBytes > 0 && int64(slots)*perSlotBytes > maxDefaultKVBytes {
-			slots = max(8, int(maxDefaultKVBytes/perSlotBytes))
-		}
+	if per := kvBytesPerSlot(cfg); per > 0 {
+		slots = max(1, min(slots, int(maxDefaultKVBytes/per)))
 	}
 	return slots, nil
+}
+
+// fitServingSlots returns how many of slots fit free bytes of device
+// memory after servingMemoryReserve. A default slot count shrinks to fit;
+// an explicit -serve-slots that does not fit is an error. A free of zero
+// is unknown and fits anything.
+func fitServingSlots(cfg Config, slots int, free int64) (int, error) {
+	per := kvBytesPerSlot(cfg)
+	if free <= 0 || per <= 0 || int64(slots)*per <= free-servingMemoryReserve {
+		return slots, nil
+	}
+	fit := int(max(0, free-servingMemoryReserve) / per)
+	const gib = 1 << 30
+	avail := float64(free-servingMemoryReserve) / gib
+	if fit < 1 {
+		return 0, fmt.Errorf("one serving slot needs %.1f GiB of KV cache at -max-seq-len %d, but %.1f GiB of device memory is free beyond a 1 GiB reserve; lower -max-seq-len",
+			float64(per)/gib, cfg.MaxSeqLen, avail)
+	}
+	if servingSlotOverride(cfg) != 0 {
+		return 0, fmt.Errorf("-serve-slots %d needs %.1f GiB of KV cache at -max-seq-len %d, but %.1f GiB of device memory is free beyond a 1 GiB reserve; use -serve-slots %d or lower -max-seq-len",
+			slots, float64(int64(slots)*per)/gib, cfg.MaxSeqLen, avail, fit)
+	}
+	return fit, nil
 }
 
 // NewTelemetryServer initializes a new diagnostic HTTP server.
@@ -371,6 +411,9 @@ func NewTelemetryServer(engine *ModelEngine, cfg Config) *TelemetryServer {
 	}
 	s.candidateCtrl = NewCandidateController(s)
 	slots, slotErr := effectiveServingSequences(cfg)
+	if slotErr == nil && engine != nil {
+		slots, slotErr = fitServingSlots(cfg, slots, servingFreeMemory(engine))
+	}
 	if slotErr != nil && s.continuousInitErr == nil {
 		s.continuousInitErr = fmt.Errorf("configure serving slots: %w", slotErr)
 	}

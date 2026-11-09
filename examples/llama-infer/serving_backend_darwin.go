@@ -20,3 +20,7 @@ func newPlatformServingBackend(engine *ModelEngine, cfg Config, capacity int) (s
 	}
 	return newScheduledEngineAdapter(engine, cfg, capacity)
 }
+
+// servingFreeMemory returns zero: Metal shares memory with the host, and
+// slot sizing does not bound it.
+func servingFreeMemory(*ModelEngine) int64 { return 0 }

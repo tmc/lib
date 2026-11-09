@@ -10,6 +10,7 @@ import (
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
 	"github.com/tmc/lib/examples/internal/inferbench"
+	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cudakv"
 )
 
@@ -94,6 +95,25 @@ type cudaPrefixHold struct {
 // servingBatchWait is zero: the CUDA backends start a step as soon as it has
 // work, and waiting to gather more would only delay it.
 const servingBatchWait = 0
+
+// servingFreeMemory returns the engine device's free memory, or zero if it
+// is unknown. The engine's weights are already resident, so this is what
+// the serving slots and step can use.
+func servingFreeMemory(engine *ModelEngine) int64 {
+	if engine == nil || engine.dev == nil {
+		return 0
+	}
+	var free uint
+	err := engine.dev.WithContext(func() error {
+		var err error
+		free, _, err = driver.MemGetInfo()
+		return err
+	})
+	if err != nil {
+		return 0
+	}
+	return int64(free)
+}
 
 func newPlatformServingBackend(engine *ModelEngine, cfg Config, capacity int) (servingBackend, error) {
 	if err := engine.checkOpen(); err != nil {
