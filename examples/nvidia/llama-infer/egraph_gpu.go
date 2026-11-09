@@ -808,6 +808,7 @@ func (eg *egraphDecoder) source() (string, []string, error) {
 			return "", nil, err
 		}
 		src.WriteString(hopper.IKETScopePrelude(len(scopes)))
+		src.WriteString(egraphIKETStampCUDA)
 	}
 	var names []string
 	for _, p := range eg.planList() {
@@ -890,6 +891,7 @@ func (eg *egraphDecoder) source() (string, []string, error) {
 	if eg.ik == nil {
 		return src.String(), names, nil
 	}
+	names = append(names, egraphIKETStampName, egraphIKETTicksName)
 	cu, _, err := hopper.AddIKETScope(src.String(), scopes)
 	if err != nil {
 		return "", nil, err

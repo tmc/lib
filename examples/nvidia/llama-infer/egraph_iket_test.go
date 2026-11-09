@@ -235,7 +235,8 @@ func TestEgraphIKETSourceDisabled(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if on == off || !slices.Equal(onNames, offNames) {
+		// Instrumented, the module adds the timestamp kernels.
+		if on == off || !slices.Equal(onNames, append(offNames, egraphIKETStampName, egraphIKETTicksName)) {
 			t.Errorf("mega=%v: instrumented source identical, or its kernels differ: %v vs %v", mega, onNames, offNames)
 		}
 	}
@@ -272,6 +273,9 @@ func TestEgraphIKETSourceCompiles(t *testing.T) {
 				}
 				all := make(map[string]hopper.IKETScope)
 				for _, n := range names {
+					if n == egraphIKETStampName || n == egraphIKETTicksName {
+						continue // in the instrumented source only
+					}
 					if _, ok := eg.megas[planOf(eg, n)]; !ok {
 						all[baseName(n)] = hopper.IKETScope{Slot: len(all)}
 					}

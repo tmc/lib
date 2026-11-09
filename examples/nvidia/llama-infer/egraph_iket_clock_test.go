@@ -1,0 +1,74 @@
+package main
+
+import (
+	"testing"
+	"time"
+
+	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+)
+
+// TestEgraphIKETWallClock exports a step timed on a device clock 5 s behind
+// CLOCK_MONOTONIC, calibrated by bracketed samples, and checks that every
+// span lands at the wall-clock time it ran and that the session records the
+// capture's start; uncalibrated, the export keeps device time and says so.
+func TestEgraphIKETWallClock(t *testing.T) {
+	const (
+		deviceLag = 5_000_000_000             // device reads 5 s behind CLOCK_MONOTONIC
+		bootUnix  = 1_794_000_000_000_000_000 // Unix ns when CLOCK_MONOTONIC read 0
+	)
+	cfg := llama32_1B
+	newIK := func() *egraphIKET {
+		eg := newBoundIKETDecoder(t, &cfg, egraphOptions{Profile: mustProfile(t, "L4"), Attn: true, AttnSplits: -1, IKET: true})
+		ik := eg.ik
+		ik.traceID = egraphSpanID("test", "trace", 0)
+		ts, err := ik.timings(eg, fakeStepBuffers(t, eg, func(i int) uint64 { return 3000 }))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ik.keep(0, ik.spans(eg, 0, 9, ts)); err != nil {
+			t.Fatal(err)
+		}
+		return ik
+	}
+
+	ik := newIK()
+	var samples []iket.ClockSample
+	for i := range 32 {
+		h := uint64(deviceLag + 1_000_000 + i*10_000) // around the fake step, which starts at device 1 ms
+		samples = append(samples, iket.ClockSample{HostStartNs: h - 2000, DeviceTick: h - deviceLag, HostEndNs: h + 2000})
+	}
+	cal, err := iket.CalibrateFromSamples(samples, iket.CalibrationConfig{TimerTickNs: 1024})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ik.clock = egraphClock{cal: cal, samples: samples, tickNs: 1024, wallNs: bootUnix}
+	device := ik.steps[0].spans[0].Start
+	out, err := ik.export(&cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := out[0]
+	want := bootUnix + deviceLag + device
+	if d := int64(out[1].Start) - int64(want); d < -int64(cal.UncertaintyNs) || d > int64(cal.UncertaintyNs) {
+		t.Errorf("step starts at %d, want %d ± %d", out[1].Start, want, cal.UncertaintyNs)
+	}
+	if session.Attrs["clock.domain"] != "unix_wall" || session.Attrs["capture.start_unix_ns"] != int64(session.Start) || session.Attrs["clock.wall_offset_ns"] != int64(bootUnix) {
+		t.Errorf("session clock attributes %v %v %v, start %d", session.Attrs["clock.domain"], session.Attrs["capture.start_unix_ns"], session.Attrs["clock.wall_offset_ns"], session.Start)
+	}
+	year := time.Unix(0, int64(session.Start)).UTC().Year()
+	for _, s := range out {
+		if y := time.Unix(0, int64(s.Start)).UTC().Year(); y != year || year < 2026 || s.Start < session.Start || s.End > session.End {
+			t.Fatalf("%s at %d (%d), outside session [%d, %d] of %d", s.Name, s.Start, y, session.Start, session.End, year)
+		}
+	}
+
+	// The control: uncalibrated, spans keep the device's time, in 1970.
+	raw, err := newIK().export(&cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw[0].Attrs["clock.domain"] != "device_globaltimer" || raw[0].Attrs["capture.start_unix_ns"] != nil || raw[1].Start != device {
+		t.Errorf("uncalibrated: domain %v capture.start_unix_ns %v start %d, want device_globaltimer, none, %d",
+			raw[0].Attrs["clock.domain"], raw[0].Attrs["capture.start_unix_ns"], raw[1].Start, device)
+	}
+}

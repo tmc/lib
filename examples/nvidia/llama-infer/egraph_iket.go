@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -113,6 +114,11 @@ type egraphIKET struct {
 
 	dev     *cuda.Device
 	traceID string
+
+	// The timestamp kernels, their buffer, and the clock they calibrate.
+	stampFn, ticksFn driver.Function
+	stamps           cudamem.Slice[uint64]
+	clock            egraphClock
 
 	// The kept steps' spans, in step order. Every step whose index is a
 	// multiple of rate is kept, so each stands for rate steps.
@@ -374,6 +380,12 @@ func (ik *egraphIKET) alloc(dev *cuda.Device, eg *egraphDecoder) error {
 			return fmt.Errorf("e-graph iket: set eg_iket_prof: %w", err)
 		}
 	}
+	if err := ik.allocStamps(eg); err != nil {
+		return err
+	}
+	if err := ik.calibrate(); err != nil {
+		return err
+	}
 	return ik.reset()
 }
 
@@ -431,6 +443,7 @@ func (ik *egraphIKET) close() error {
 		errs = append(errs, freeOwned(&ik.bufs[i].mem))
 	}
 	ik.bufs = nil
+	errs = append(errs, freeOwned(&ik.stamps))
 	return errors.Join(errs...)
 }
 
@@ -866,7 +879,9 @@ func (ik *egraphIKET) attentionNs(eg *egraphDecoder, name string, pos int) (int6
 }
 
 // sessionSpan returns the span every step span is a child of, covering
-// the steps recorded so far.
+// the steps recorded so far, on ik.clock: in Unix nanoseconds once it is
+// calibrated, when capture.start_unix_ns records when the capture started
+// even if the trace is later rebased.
 func (ik *egraphIKET) sessionSpan(cfg *ModelConfig) cudaotlp.Span {
 	var start, end uint64
 	for i, st := range ik.steps {
@@ -876,7 +891,8 @@ func (ik *egraphIKET) sessionSpan(cfg *ModelConfig) cudaotlp.Span {
 		}
 		end = max(end, s.End)
 	}
-	return cudaotlp.Span{
+	start, end = ik.clock.device(start), ik.clock.device(end)
+	span := cudaotlp.Span{
 		TraceID: ik.traceID, SpanID: egraphSpanID(ik.traceID, "session", 0), Name: "llama_infer.session",
 		Start: start, End: max(end, start+1),
 		Attrs: map[string]any{
@@ -899,6 +915,11 @@ func (ik *egraphIKET) sessionSpan(cfg *ModelConfig) cudaotlp.Span {
 			"SampleRate":                1,
 		},
 	}
+	maps.Copy(span.Attrs, ik.clock.attrs())
+	if ik.clock.calibrated() {
+		span.Attrs["capture.start_unix_ns"] = int64(start)
+	}
+	return span
 }
 
 // egraphSection names layer layer's span, or the head's for -1.
@@ -979,6 +1000,7 @@ func (ik *egraphIKET) export(cfg *ModelConfig) ([]cudaotlp.Span, error) {
 	for _, st := range ik.steps {
 		for _, s := range st.spans {
 			s.Attrs["SampleRate"] = ik.rate
+			s.Start, s.End = ik.clock.device(s.Start), ik.clock.device(s.End)
 			spans = append(spans, s)
 		}
 	}
@@ -1019,6 +1041,10 @@ func (ik *egraphIKET) describe() string {
 
 // writeEgraphIKET writes ik's spans to the file named path.
 func writeEgraphIKET(path string, ik *egraphIKET, cfg *ModelConfig) (err error) {
+	// Calibrating again at the end fits the clocks' drift over the capture.
+	if err := ik.calibrate(); err != nil {
+		return err
+	}
 	f, err := os.Create(path)
 	if err != nil {
 		return err
