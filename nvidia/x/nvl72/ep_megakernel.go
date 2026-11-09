@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/egraph/expertparallel"
 )
 
@@ -23,23 +24,23 @@ func PlanRubinNVL144(cfg RubinPodEPConfig) (RubinPodEPEstimate, error) {
 // Two-Batch Overlap (TBO) Wide-EP megakernel across GB200 NVL72, GB300 NVL72,
 // Vera Rubin NVL144, or Rubin Ultra NVL576 systems.
 type RackEPMegakernelConfig struct {
-	Name            string        // C identifier prefix (defaults to "rack_ep_megakernel")
-	Generation      string        // "GB200", "GB300", "VeraRubin-NVL144", or "RubinUltra-NVL576"
-	RubinTier       RubinRackTier // optional explicit Rubin tier
-	NumRacks        int           // number of racks in the pod (defaults to 1)
-	RanksPerRack    int           // intra-rack EP ranks (defaults to 72 for GB200/GB300, 144 for NVL144, 576 for NVL576)
-	TokensPerRank   int           // tokens per GPU/die per microbatch (>= 1)
-	HiddenSize      int           // model hidden dimension (positive multiple of 2)
-	ExpertInter     int           // routed expert intermediate dimension (defaults to HiddenSize/2)
-	TopK            int           // routed experts per token (1..32)
-	TotalExperts    int           // total routed experts across the pod
-	TotalCTAs       int           // persistent CTAs per GPU/die (defaults to 148 on Blackwell, 160 on Rubin)
-	ThreadsPerCTA   int           // threads per CTA (defaults to 256)
-	Microbatches    int           // double-buffered TBO microbatches >= 2 (defaults to 2)
-	EnableC2CHybrid bool          // enable Grace/Vera NVLink-C2C cold-expert doorbell co-execution
-	ColdTokenCount  int           // representative token count for cold-expert placement (defaults to 1)
-	UseFP4Dispatch  bool          // quantize dispatch payloads to NVFP4
-	DType           DType         // F32 or BF16 (defaults to BF16)
+	Name            string          // C identifier prefix (defaults to "rack_ep_megakernel")
+	Generation      string          // "GB200", "GB300", "VeraRubin-NVL144", or "RubinUltra-NVL576"
+	RubinTier       RubinRackTier   // optional explicit Rubin tier
+	NumRacks        int             // number of racks in the pod (defaults to 1)
+	RanksPerRack    int             // intra-rack EP ranks (defaults to 72 for GB200/GB300, 144 for NVL144, 576 for NVL576)
+	TokensPerRank   int             // tokens per GPU/die per microbatch (>= 1)
+	HiddenSize      int             // model hidden dimension (positive multiple of 2)
+	ExpertInter     int             // routed expert intermediate dimension (defaults to HiddenSize/2)
+	TopK            int             // routed experts per token (1..32)
+	TotalExperts    int             // total routed experts across the pod
+	TotalCTAs       int             // persistent CTAs per GPU/die (defaults to 148 on Blackwell, 160 on Rubin)
+	ThreadsPerCTA   int             // threads per CTA (defaults to 256)
+	Microbatches    int             // double-buffered TBO microbatches >= 2 (defaults to 2)
+	EnableC2CHybrid bool            // enable Grace/Vera NVLink-C2C cold-expert doorbell co-execution
+	ColdTokenCount  int             // representative token count for cold-expert placement (defaults to 1)
+	UseFP4Dispatch  bool            // quantize dispatch payloads to NVFP4
+	DType           cudadtype.DType // F32 or BF16 (defaults to BF16)
 }
 
 // RackEPMegakernelPlan holds the modeled 4-tier rack/pod telemetry, TBO CTA
@@ -136,9 +137,9 @@ func CompileRackEPMegakernel(cfg RackEPMegakernelConfig) (*RackEPMegakernelPlan,
 		return nil, fmt.Errorf("nvl72: ColdTokenCount %d must be >= 1", cfg.ColdTokenCount)
 	}
 	if cfg.DType == 0 {
-		cfg.DType = BF16
+		cfg.DType = cudadtype.BF16
 	}
-	if cfg.DType != F32 && cfg.DType != BF16 {
+	if cfg.DType != cudadtype.F32 && cfg.DType != cudadtype.BF16 {
 		return nil, fmt.Errorf("nvl72: unsupported DType %v", cfg.DType)
 	}
 

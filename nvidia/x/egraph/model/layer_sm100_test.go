@@ -259,7 +259,7 @@ func TestCompileExtendedLayer(t *testing.T) {
 			Cols:    cols,
 			Ranks:   ranks,
 			Eps:     cfg.RMSNormEps,
-			DType:   nvl72.BF16,
+			DType:   cudadtype.BF16,
 			Threads: 64,
 		}
 		elemsPerRank := rows * cols
@@ -327,7 +327,7 @@ func TestCompileExtendedLayer(t *testing.T) {
 			Cols:    cols,
 			TopK:    topK,
 			Ranks:   ranks,
-			DType:   nvl72.BF16,
+			DType:   cudadtype.BF16,
 			Threads: 64,
 		}
 		totalExperts := ranks * expertsPerRank

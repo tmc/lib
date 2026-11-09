@@ -5,55 +5,9 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
-
-// A DType is the storage element type of a tensor in memory.
-// Values in registers are FP32; a DType specifies how elements are stored.
-type DType uint8
-
-const (
-	F32  DType = iota + 1 // 32-bit IEEE-754 float
-	BF16                  // 16-bit bfloat16, round to nearest even
-)
-
-func (d DType) String() string {
-	switch d {
-	case F32:
-		return "f32"
-	case BF16:
-		return "bf16"
-	}
-	return fmt.Sprintf("DType(%d)", uint8(d))
-}
-
-// Bits reports the storage width of one element in bits.
-func (d DType) Bits() int {
-	switch d {
-	case F32:
-		return 32
-	case BF16:
-		return 16
-	}
-	return 0
-}
-
-func (d DType) cType() string {
-	switch d {
-	case F32:
-		return "float"
-	case BF16:
-		return "uint16_t"
-	}
-	return ""
-}
-
-// Round returns f rounded to d using round-to-nearest-even (cvt.rn.bf16.f32).
-func (d DType) Round(f float32) float32 {
-	if d == BF16 {
-		return FromBF16Bits(BF16Bits(f))
-	}
-	return f
-}
 
 // BF16Bits returns the bfloat16 encoding of f, rounded to nearest even.
 func BF16Bits(f float32) uint16 {
@@ -258,7 +212,7 @@ type AllReduceResidualRMSNorm struct {
 	Cols    int
 	Ranks   int // e.g., 2, 4, 8, 72
 	Eps     float32
-	DType   DType // BF16 or F32
+	DType   cudadtype.DType // BF16 or F32
 	Threads int
 }
 
@@ -279,9 +233,9 @@ func (k AllReduceResidualRMSNorm) norm() (AllReduceResidualRMSNorm, error) {
 		k.Eps = 1e-6
 	}
 	if k.DType == 0 {
-		k.DType = F32
+		k.DType = cudadtype.F32
 	}
-	if k.DType != F32 && k.DType != BF16 {
+	if k.DType != cudadtype.F32 && k.DType != cudadtype.BF16 {
 		return k, fmt.Errorf("allreduce residual rmsnorm %s: dtype %v must be F32 or BF16", k.Name, k.DType)
 	}
 	if k.Threads == 0 {
@@ -294,7 +248,7 @@ func (k AllReduceResidualRMSNorm) norm() (AllReduceResidualRMSNorm, error) {
 }
 
 func (k AllReduceResidualRMSNorm) params() []string {
-	ct := k.DType.cType()
+	ct := k.DType.CType()
 	return []string{
 		"int rows",
 		"const " + ct + "* __restrict__ sym_in",
@@ -320,7 +274,7 @@ func (k AllReduceResidualRMSNorm) CUDA() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ct := k.DType.cType()
+	ct := k.DType.CType()
 	per := (k.Cols + k.Threads - 1) / k.Threads
 	var b strings.Builder
 	fmt.Fprintf(&b, "// %s: %d-rank NVLink multimem.ld_reduce + residual + RMSNorm over %d columns.\n",
@@ -349,7 +303,7 @@ func (k AllReduceResidualRMSNorm) CUDA() (string, error) {
         if (col < COLS) {
             const size_t idx = (size_t)row * COLS + col;
 `)
-	if k.DType == F32 {
+	if k.DType == cudadtype.F32 {
 		b.WriteString(`            const float ar = eg_multimem_ld_reduce_add_f32(sym_in, idx);
             const float res = local_res[idx];
             const float h = ar + res;
@@ -382,7 +336,7 @@ func (k AllReduceResidualRMSNorm) CUDA() (string, error) {
         if (col < COLS) {
             const size_t idx = (size_t)row * COLS + col;
 `)
-	if k.DType == F32 {
+	if k.DType == cudadtype.F32 {
 		b.WriteString(`            const float w = local_w[col];
             local_norm_out[idx] = h_reg[j] * inv_rms * w;
 `)
@@ -487,7 +441,7 @@ type NVLinkMoECombine struct {
 	Cols    int
 	TopK    int
 	Ranks   int
-	DType   DType
+	DType   cudadtype.DType
 	Threads int
 }
 
@@ -508,9 +462,9 @@ func (k NVLinkMoECombine) norm() (NVLinkMoECombine, error) {
 		return k, fmt.Errorf("nvlink moe combine %s: ranks %d must be >= 1", k.Name, k.Ranks)
 	}
 	if k.DType == 0 {
-		k.DType = F32
+		k.DType = cudadtype.F32
 	}
-	if k.DType != F32 && k.DType != BF16 {
+	if k.DType != cudadtype.F32 && k.DType != cudadtype.BF16 {
 		return k, fmt.Errorf("nvlink moe combine %s: dtype %v must be F32 or BF16", k.Name, k.DType)
 	}
 	if k.Threads == 0 {
@@ -523,7 +477,7 @@ func (k NVLinkMoECombine) norm() (NVLinkMoECombine, error) {
 }
 
 func (k NVLinkMoECombine) params() []string {
-	ct := k.DType.cType()
+	ct := k.DType.CType()
 	return []string{
 		"int tokens",
 		"int experts_per_rank",
@@ -549,7 +503,7 @@ func (k NVLinkMoECombine) CUDA() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ct := k.DType.cType()
+	ct := k.DType.CType()
 	var b strings.Builder
 	fmt.Fprintf(&b, "// %s: %d-rank NVLink Top-%d MoE combine over %d columns.\n",
 		k.Name, k.Ranks, k.TopK, k.Cols)
@@ -579,7 +533,7 @@ func (k NVLinkMoECombine) CUDA() (string, error) {
             const ` + ct + `* peer_slice = eg_nvlink_peer_ptr(sym_expert_out, expert_rank, my_rank, bytes_per_rank);
             const size_t elem_off = ((size_t)local_expert * (size_t)tokens + (size_t)m) * (size_t)COLS + (size_t)c;
 `)
-	if k.DType == F32 {
+	if k.DType == cudadtype.F32 {
 		b.WriteString(`            const float v = peer_slice[elem_off];
             acc += v * w;
 `)
@@ -590,7 +544,7 @@ func (k NVLinkMoECombine) CUDA() (string, error) {
 	}
 	b.WriteString(`        }
 `)
-	if k.DType == F32 {
+	if k.DType == cudadtype.F32 {
 		b.WriteString(`        local_out[(size_t)m * COLS + c] = acc;
 `)
 	} else {

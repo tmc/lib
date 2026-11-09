@@ -460,7 +460,7 @@ func emitSpecializedKernelsForTarget(cfg ArchConfig, opts ProductionCompileOptio
 			Cols:    cols,
 			Ranks:   tpRanks,
 			Eps:     cfg.RMSNormEps,
-			DType:   nvl72.BF16,
+			DType:   cudadtype.BF16,
 			Threads: 256,
 		}
 		colSrc, err := ar.Source()
@@ -538,7 +538,7 @@ func emitSpecializedKernelsForTarget(cfg ArchConfig, opts ProductionCompileOptio
 			Cols:    cols,
 			Ranks:   tpRanks,
 			Eps:     cfg.RMSNormEps,
-			DType:   nvl72.BF16,
+			DType:   cudadtype.BF16,
 			Threads: 256,
 		}
 		colSrc, err := ar.Source()
@@ -629,7 +629,7 @@ func emitSpecializedKernelsForTarget(cfg ArchConfig, opts ProductionCompileOptio
 			Cols:    cols,
 			Ranks:   tpRanks,
 			Eps:     cfg.RMSNormEps,
-			DType:   nvl72.BF16,
+			DType:   cudadtype.BF16,
 			Threads: 256,
 		}
 		colSrc, err := ar.Source()
@@ -790,7 +790,7 @@ func emitSpecializedKernelsForTarget(cfg ArchConfig, opts ProductionCompileOptio
 			Cols:    cols,
 			Ranks:   tpRanks,
 			Eps:     cfg.RMSNormEps,
-			DType:   nvl72.BF16,
+			DType:   cudadtype.BF16,
 			Threads: 256,
 		}
 		colSrc, err := ar.Source()

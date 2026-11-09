@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 // GB200 NVL72 rack topology and 3-tier bandwidth constants.
@@ -550,14 +552,14 @@ func (k NVL72WideEPPlan) Reference(topkIDs []int32) (tokensPerExpert, expertOffs
 // recv_weights [R, MaxSlots] = topk_weights[r, s, k].
 type NVL72WideEPDispatch struct {
 	Name          string
-	TokensPerRank int     // S: tokens per rank
-	HiddenSize    int     // H: hidden dimension
-	TopK          int     // K: routed experts per token
-	TotalExperts  int     // E: total experts across all R ranks
-	Ranks         int     // R: number of EP ranks (1..72)
-	DType         DType   // F32 or BF16
-	QuantizeScale float32 // fused scale applied on dispatch (0 defaults to 1.0)
-	Threads       int     // threads per CTA
+	TokensPerRank int             // S: tokens per rank
+	HiddenSize    int             // H: hidden dimension
+	TopK          int             // K: routed experts per token
+	TotalExperts  int             // E: total experts across all R ranks
+	Ranks         int             // R: number of EP ranks (1..72)
+	DType         cudadtype.DType // F32 or BF16
+	QuantizeScale float32         // fused scale applied on dispatch (0 defaults to 1.0)
+	Threads       int             // threads per CTA
 }
 
 func (k NVL72WideEPDispatch) norm() (NVL72WideEPDispatch, error) {
@@ -583,9 +585,9 @@ func (k NVL72WideEPDispatch) norm() (NVL72WideEPDispatch, error) {
 		return k, fmt.Errorf("nvl72 wide ep dispatch %s: totalExperts %d must be a positive multiple of ranks %d", k.Name, k.TotalExperts, k.Ranks)
 	}
 	if k.DType == 0 {
-		k.DType = F32
+		k.DType = cudadtype.F32
 	}
-	if k.DType != F32 && k.DType != BF16 {
+	if k.DType != cudadtype.F32 && k.DType != cudadtype.BF16 {
 		return k, fmt.Errorf("nvl72 wide ep dispatch %s: dtype %v must be F32 or BF16", k.Name, k.DType)
 	}
 	if k.QuantizeScale == 0 {
@@ -605,7 +607,7 @@ func (k NVL72WideEPDispatch) norm() (NVL72WideEPDispatch, error) {
 }
 
 func (k NVL72WideEPDispatch) params() []string {
-	ct := k.DType.cType()
+	ct := k.DType.CType()
 	return []string{
 		"const " + ct + "* __restrict__ x",
 		"const int32_t* __restrict__ topk_ids",
@@ -634,7 +636,7 @@ func (k NVL72WideEPDispatch) CUDA() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ct := k.DType.cType()
+	ct := k.DType.CType()
 	epn := k.TotalExperts / k.Ranks
 	maxSlots := k.Ranks * k.TokensPerRank * k.TopK
 	var b strings.Builder
@@ -662,7 +664,7 @@ func (k NVL72WideEPDispatch) CUDA() (string, error) {
             ` + ct + `* dst_row = sym_recv_x + dst_slot_idx * H;
             for (int c = tid; c < H; c += THREADS) {
 `)
-	if k.DType == F32 {
+	if k.DType == cudadtype.F32 {
 		b.WriteString(`                const float v = token_x[c] * QSCALE;
                 dst_row[c] = v;
 `)
@@ -782,7 +784,7 @@ type NVL72WideEPExpertScale struct {
 	TopK          int
 	TotalExperts  int
 	Ranks         int
-	DType         DType
+	DType         cudadtype.DType
 	Threads       int
 }
 
@@ -803,9 +805,9 @@ func (k NVL72WideEPExpertScale) norm() (NVL72WideEPExpertScale, error) {
 		return k, fmt.Errorf("nvl72 wide ep expert scale %s: E=%d must be divisible by R=%d", k.Name, k.TotalExperts, k.Ranks)
 	}
 	if k.DType == 0 {
-		k.DType = F32
+		k.DType = cudadtype.F32
 	}
-	if k.DType != F32 && k.DType != BF16 {
+	if k.DType != cudadtype.F32 && k.DType != cudadtype.BF16 {
 		return k, fmt.Errorf("nvl72 wide ep expert scale %s: dtype %v must be F32 or BF16", k.Name, k.DType)
 	}
 	if k.Threads == 0 {
@@ -822,7 +824,7 @@ func (k NVL72WideEPExpertScale) norm() (NVL72WideEPExpertScale, error) {
 }
 
 func (k NVL72WideEPExpertScale) params() []string {
-	ct := k.DType.cType()
+	ct := k.DType.CType()
 	return []string{
 		"const " + ct + "* __restrict__ sym_recv_x",
 		"const int32_t* __restrict__ expert_offsets",
@@ -841,7 +843,7 @@ func (k NVL72WideEPExpertScale) CUDA() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ct := k.DType.cType()
+	ct := k.DType.CType()
 	epn := k.TotalExperts / k.Ranks
 	maxSlots := k.Ranks * k.TokensPerRank * k.TopK
 	var b strings.Builder
@@ -865,7 +867,7 @@ func (k NVL72WideEPExpertScale) CUDA() (string, error) {
             ` + ct + `* out_row = (is_cold ? c2c_cold_expert_out : expert_out) + slot_idx * H;
             for (int c = tid; c < H; c += THREADS) {
 `)
-	if k.DType == F32 {
+	if k.DType == cudadtype.F32 {
 		b.WriteString(`                out_row[c] = in_row[c] * scale_row[c];
 `)
 	} else {
@@ -911,14 +913,14 @@ func (k NVL72WideEPExpertScale) Launcher() (string, error) {
 // norm_out[r, s, H].
 type NVL72WideEPCombine struct {
 	Name          string
-	TokensPerRank int     // S: tokens per rank
-	HiddenSize    int     // H: hidden dimension
-	TopK          int     // K: routed experts per token
-	TotalExperts  int     // E: total experts across all R ranks
-	Ranks         int     // R: number of EP ranks (1..72)
-	Eps           float32 // RMSNorm epsilon (0 defaults to 1e-5)
-	DType         DType   // F32 or BF16
-	Threads       int     // threads per CTA
+	TokensPerRank int             // S: tokens per rank
+	HiddenSize    int             // H: hidden dimension
+	TopK          int             // K: routed experts per token
+	TotalExperts  int             // E: total experts across all R ranks
+	Ranks         int             // R: number of EP ranks (1..72)
+	Eps           float32         // RMSNorm epsilon (0 defaults to 1e-5)
+	DType         cudadtype.DType // F32 or BF16
+	Threads       int             // threads per CTA
 }
 
 func (k NVL72WideEPCombine) norm() (NVL72WideEPCombine, error) {
@@ -947,9 +949,9 @@ func (k NVL72WideEPCombine) norm() (NVL72WideEPCombine, error) {
 		k.Eps = 1e-5
 	}
 	if k.DType == 0 {
-		k.DType = F32
+		k.DType = cudadtype.F32
 	}
-	if k.DType != F32 && k.DType != BF16 {
+	if k.DType != cudadtype.F32 && k.DType != cudadtype.BF16 {
 		return k, fmt.Errorf("nvl72 wide ep combine %s: dtype %v must be F32 or BF16", k.Name, k.DType)
 	}
 	if k.Threads == 0 {
@@ -966,7 +968,7 @@ func (k NVL72WideEPCombine) norm() (NVL72WideEPCombine, error) {
 }
 
 func (k NVL72WideEPCombine) params() []string {
-	ct := k.DType.cType()
+	ct := k.DType.CType()
 	return []string{
 		"const " + ct + "* __restrict__ expert_out",
 		"const " + ct + "* __restrict__ c2c_cold_expert_out",
@@ -998,7 +1000,7 @@ func (k NVL72WideEPCombine) CUDA() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ct := k.DType.cType()
+	ct := k.DType.CType()
 	epn := k.TotalExperts / k.Ranks
 	maxSlots := k.Ranks * k.TokensPerRank * k.TopK
 	per := (k.HiddenSize + k.Threads - 1) / k.Threads
@@ -1041,7 +1043,7 @@ func (k NVL72WideEPCombine) CUDA() (string, error) {
                     const ` + ct + `* src_buf = is_cold ? c2c_cold_expert_out : expert_out;
                     const size_t elem_off = ((size_t)dest_rank * MAX_SLOTS + (size_t)slot) * H + (size_t)c;
 `)
-	if k.DType == F32 {
+	if k.DType == cudadtype.F32 {
 		b.WriteString(`                    const float ev = src_buf[elem_off];
                     acc += ev * w;
 `)
@@ -1052,7 +1054,7 @@ func (k NVL72WideEPCombine) CUDA() (string, error) {
 	}
 	b.WriteString(`                }
 `)
-	if k.DType == F32 {
+	if k.DType == cudadtype.F32 {
 		b.WriteString(`                const float res_v = res_row[c];
                 const float h = acc + res_v;
                 res_out_row[c] = h;
@@ -1085,7 +1087,7 @@ func (k NVL72WideEPCombine) CUDA() (string, error) {
             const int c = tid + j * THREADS;
             if (c < H) {
 `)
-	if k.DType == F32 {
+	if k.DType == cudadtype.F32 {
 		b.WriteString(`                const float rw = rms_weight[c];
                 norm_out_row[c] = h_reg[j] * inv_rms * rw;
 `)
@@ -1232,7 +1234,7 @@ type NVL72WideEP struct {
 	TotalExperts  int
 	Ranks         int
 	Eps           float32
-	DType         DType
+	DType         cudadtype.DType
 	QuantizeScale float32
 	Threads       int
 }

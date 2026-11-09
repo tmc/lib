@@ -382,7 +382,7 @@ func EmitLayerCollectives(prelude string, cfg ArchConfig, tpRanks, epRanks int) 
 			Cols:    cols,
 			Ranks:   tpRanks,
 			Eps:     cfg.RMSNormEps,
-			DType:   nvl72.BF16,
+			DType:   cudadtype.BF16,
 			Threads: threads,
 		}
 		cuda, err := ar.CUDA()
@@ -409,7 +409,7 @@ func EmitLayerCollectives(prelude string, cfg ArchConfig, tpRanks, epRanks int) 
 			Cols:    cols,
 			TopK:    topK,
 			Ranks:   epRanks,
-			DType:   nvl72.BF16,
+			DType:   cudadtype.BF16,
 			Threads: threads,
 		}
 		cuda, err := ep.CUDA()

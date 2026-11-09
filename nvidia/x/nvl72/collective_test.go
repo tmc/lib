@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 )
 
@@ -83,7 +84,7 @@ func TestAllReduceResidualRMSNorm(t *testing.T) {
 		cols  = 128
 	)
 
-	for _, dtype := range []DType{F32, BF16} {
+	for _, dtype := range []cudadtype.DType{cudadtype.F32, cudadtype.BF16} {
 		t.Run(dtype.String(), func(t *testing.T) {
 			k := AllReduceResidualRMSNorm{
 				Name:    "allreduce_res_rmsnorm_" + dtype.String(),
@@ -137,7 +138,7 @@ func TestAllReduceResidualRMSNorm(t *testing.T) {
 			}
 
 			encode := func(vals []float64) []byte {
-				if dtype == F32 {
+				if dtype == cudadtype.F32 {
 					f32 := make([]float32, len(vals))
 					for i, v := range vals {
 						f32[i] = float32(v)
@@ -158,7 +159,7 @@ func TestAllReduceResidualRMSNorm(t *testing.T) {
 			resOutBytes := cudahostemu.Poison(ranks * elemsPerRank * elemBytes)
 			normOutBytes := cudahostemu.Poison(ranks * elemsPerRank * elemBytes)
 
-			ct := dtype.cType()
+			ct := dtype.CType()
 			grid, block := k.Grid(rows)
 			err = cudahostemu.RunMultiRank(context.Background(), src, ranks, cudahostemu.Launch{
 				Kernel: k.Name,
@@ -179,7 +180,7 @@ func TestAllReduceResidualRMSNorm(t *testing.T) {
 				t.Fatalf("RunMultiRank: %v", err)
 			}
 
-			if dtype == F32 {
+			if dtype == cudadtype.F32 {
 				gotRes := bytesF32(resOutBytes)
 				gotNorm := bytesF32(normOutBytes)
 				for i := range wantRes {
@@ -225,7 +226,7 @@ func TestNVLinkMoECombine(t *testing.T) {
 		cols           = 64
 	)
 
-	for _, dtype := range []DType{F32, BF16} {
+	for _, dtype := range []cudadtype.DType{cudadtype.F32, cudadtype.BF16} {
 		t.Run(dtype.String(), func(t *testing.T) {
 			k := NVLinkMoECombine{
 				Name:    "nvlink_moe_combine_" + dtype.String(),
@@ -279,7 +280,7 @@ func TestNVLinkMoECombine(t *testing.T) {
 			}
 
 			encode := func(vals []float64) []byte {
-				if dtype == F32 {
+				if dtype == cudadtype.F32 {
 					f32 := make([]float32, len(vals))
 					for i, v := range vals {
 						f32[i] = float32(v)
@@ -299,7 +300,7 @@ func TestNVLinkMoECombine(t *testing.T) {
 			weightsBytes := f32Bytes(routerWeightsF32)
 			outBytes := cudahostemu.Poison(ranks * tokens * cols * elemBytes)
 
-			ct := dtype.cType()
+			ct := dtype.CType()
 			grid, block := k.Grid(tokens)
 			err = cudahostemu.RunMultiRank(context.Background(), src, ranks, cudahostemu.Launch{
 				Kernel: k.Name,
@@ -320,7 +321,7 @@ func TestNVLinkMoECombine(t *testing.T) {
 				t.Fatalf("RunMultiRank: %v", err)
 			}
 
-			if dtype == F32 {
+			if dtype == cudadtype.F32 {
 				got := bytesF32(outBytes)
 				for i, w := range wantOut {
 					if got[i] != float32(w) {
@@ -347,7 +348,7 @@ func ExampleAllReduceResidualRMSNorm() {
 		Cols:    4096,
 		Ranks:   8,
 		Eps:     1e-5,
-		DType:   BF16,
+		DType:   cudadtype.BF16,
 		Threads: 256,
 	}
 	grid, block := k.Grid(64)

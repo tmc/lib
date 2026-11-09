@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 )
 
@@ -37,7 +38,7 @@ func TestNVL72WideEP(t *testing.T) {
 		topK    int
 		tokens  int
 		hidden  int
-		dtype   DType
+		dtype   cudadtype.DType
 		threads int
 	}{
 		{
@@ -47,7 +48,7 @@ func TestNVL72WideEP(t *testing.T) {
 			topK:    2,
 			tokens:  4,
 			hidden:  32,
-			dtype:   F32,
+			dtype:   cudadtype.F32,
 			threads: 64,
 		},
 		{
@@ -57,7 +58,7 @@ func TestNVL72WideEP(t *testing.T) {
 			topK:    2,
 			tokens:  4,
 			hidden:  32,
-			dtype:   BF16,
+			dtype:   cudadtype.BF16,
 			threads: 64,
 		},
 		{
@@ -67,7 +68,7 @@ func TestNVL72WideEP(t *testing.T) {
 			topK:    2,
 			tokens:  2,
 			hidden:  16,
-			dtype:   F32,
+			dtype:   cudadtype.F32,
 			threads: 32,
 		},
 		{
@@ -77,7 +78,7 @@ func TestNVL72WideEP(t *testing.T) {
 			topK:    2,
 			tokens:  2,
 			hidden:  16,
-			dtype:   BF16,
+			dtype:   cudadtype.BF16,
 			threads: 32,
 		},
 	}
@@ -172,7 +173,7 @@ func TestNVL72WideEP(t *testing.T) {
 			}
 
 			encodeVals := func(vals []float64) []byte {
-				if tc.dtype == F32 {
+				if tc.dtype == cudadtype.F32 {
 					f32 := make([]float32, len(vals))
 					for i, v := range vals {
 						f32[i] = float32(v)
@@ -187,7 +188,7 @@ func TestNVL72WideEP(t *testing.T) {
 			}
 
 			elemBytes := tc.dtype.Bits() / 8
-			ct := tc.dtype.cType()
+			ct := tc.dtype.CType()
 			initSrcInfo := make([]int32, tc.ranks*maxSlots)
 			for i := range initSrcInfo {
 				initSrcInfo[i] = -1
@@ -267,7 +268,7 @@ func TestNVL72WideEP(t *testing.T) {
 			}
 
 			// Verify Combine + Grace C2C fallback + Residual RMSNorm bit-accurately.
-			if tc.dtype == F32 {
+			if tc.dtype == cudadtype.F32 {
 				gotRes := bytesF32(res["residual_out"])
 				gotNorm := bytesF32(res["norm_out"])
 				for i := range wantResOut {

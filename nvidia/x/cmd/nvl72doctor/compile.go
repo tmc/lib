@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 	"github.com/tmc/lib/nvidia/x/internal/cudatool"
 	"github.com/tmc/lib/nvidia/x/nvl72"
@@ -64,8 +65,8 @@ func kernels() []kernel {
 	moe := hopper.TileGEMM{Name: "doctor_moe_w13_nvfp4", N: 8192, K: 4096, Weight: hopper.WeightNVFP4, Out: hopper.BF16,
 		Grouped: true, Gather: true, GLU: true, Epilogue: hopper.MustLambda("(mul (silu $0) $1)")}
 	fp4 := hopper.TileGEMM{Name: "doctor_tile_fp4_mma", N: 2304, K: 8192, Weight: hopper.WeightNVFP4, Out: hopper.BF16, BlackwellFP4: true}
-	ar := nvl72.AllReduceResidualRMSNorm{Name: "doctor_allreduce_rmsnorm", Cols: 8192, Ranks: 72, DType: nvl72.BF16}
-	combine := nvl72.NVLinkMoECombine{Name: "doctor_moe_combine", Cols: 8192, TopK: 8, Ranks: 72, DType: nvl72.BF16}
+	ar := nvl72.AllReduceResidualRMSNorm{Name: "doctor_allreduce_rmsnorm", Cols: 8192, Ranks: 72, DType: cudadtype.BF16}
+	combine := nvl72.NVLinkMoECombine{Name: "doctor_moe_combine", Cols: 8192, TopK: 8, Ranks: 72, DType: cudadtype.BF16}
 	return []kernel{
 		{"tile_bf16", tile(bf16, nil)},
 		{"moe_w13_nvfp4", tile(moe, nil)},
