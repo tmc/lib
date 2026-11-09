@@ -99,13 +99,31 @@ var defaultRuntimeSymbols = []string{
 // "runtime", or nil for another layer. Both sets include graph launch, so a
 // step replayed from a CUDA graph shows its submission.
 func DefaultSymbols(layer string) []string {
-	switch layer {
-	case "driver":
-		return slices.Clone(defaultDriverSymbols)
-	case "runtime":
-		return slices.Clone(defaultRuntimeSymbols)
-	}
-	return nil
+	return SymbolSet(layer, "serving")
+}
+
+// symbolSets are the named probe sets, smallest last. Each keeps graph launch
+// and the synchronizations a step waits in, so a smaller set still shows
+// where a step submits and waits.
+var symbolSets = map[string]map[string][]string{
+	"driver": {
+		"serving":     defaultDriverSymbols,
+		"launch-sync": {"cuLaunchKernel", "cuLaunchKernelEx", "cuGraphLaunch", "cuStreamSynchronize", "cuCtxSynchronize"},
+		"graph-sync":  {"cuGraphLaunch", "cuStreamSynchronize", "cuCtxSynchronize"},
+	},
+	"runtime": {
+		"serving":     defaultRuntimeSymbols,
+		"launch-sync": {"cudaLaunchKernel", "cudaGraphLaunch", "cudaStreamSynchronize", "cudaDeviceSynchronize"},
+		"graph-sync":  {"cudaGraphLaunch", "cudaStreamSynchronize", "cudaDeviceSynchronize"},
+	},
+}
+
+// SymbolSet returns the named probe set for layer, or nil if there is none.
+// The sets are "serving" (the default), "launch-sync" (kernel and graph
+// launch with synchronization) and "graph-sync" (graph launch and
+// synchronization only). A smaller set fits more threads; see [ThreadBudget].
+func SymbolSet(layer, name string) []string {
+	return slices.Clone(symbolSets[layer][name])
 }
 
 // maxAttachments is the BPF group's lifetime attachment bound.
@@ -113,8 +131,9 @@ const maxAttachments = 256
 
 // ThreadBudget returns the largest thread snapshot the BPF backend can attach
 // when probing symbols functions. Each function needs an entry and a return
-// probe on every thread, and a group holds at most 256 attachments, so
-// attachment to a process with more threads fails.
+// probe on every thread, and a group holds at most 256 attachments. Open
+// refuses a larger snapshot before attaching; select threads with
+// Config.Threads or Config.SelectWindow, or probe a smaller [SymbolSet].
 func ThreadBudget(symbols int) int {
 	if symbols < 1 {
 		return 0

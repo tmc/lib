@@ -33,6 +33,19 @@ type SnapshotCoverage struct {
 	Threads                                                                           []ThreadSnapshot
 	FutureThreads                                                                     string
 	BlindInterval                                                                     string
+	// ProcessThreads counts the target's threads at discovery. Selection says
+	// how Threads were chosen from them: [SelectAll], [SelectExplicit] or
+	// [SelectObserved]. Excluded lists the unprobed rest; their calls are
+	// unobserved. Empty Selection (legacy manifests) means unknown.
+	ProcessThreads int
+	Selection      string
+	Excluded       []ThreadSnapshot
+	// SelectionWindow and SelectionSymbols describe a SelectObserved pass:
+	// how long each snapshot thread was watched and which entries were probed.
+	// A thread that called none of them during the window is excluded even
+	// if it calls CUDA later, as a Go thread can once it runs another goroutine.
+	SelectionWindow  time.Duration
+	SelectionSymbols []string
 }
 
 func discoveredThreads(ids []int, generation func(int) (uint64, error), limit int) ([]ThreadSnapshot, error) {
@@ -86,23 +99,22 @@ func taskGeneration(pid, tid int) (uint64, error) {
 	return g, nil
 }
 
-func discoverCoverage(pid, probeCount int) (SnapshotCoverage, time.Time, error) {
+// discoverCoverage snapshots every thread of pid, at most maxTasks.
+// Selection and the attachment budget are applied by the caller.
+func discoverCoverage(pid int) (SnapshotCoverage, time.Time, error) {
 	start := time.Now()
-	c := SnapshotCoverage{Status: "unverified", Clock: "elapsed_since_discovery", FutureThreads: "unobserved", BlindInterval: "discovery_through_attachment"}
-	if probeCount < 1 || probeCount > 256 {
-		return c, start, fmt.Errorf("cudatracehost: invalid probe count for snapshot")
-	}
+	c := SnapshotCoverage{Status: "unverified", Clock: "elapsed_since_discovery", FutureThreads: "unobserved", BlindInterval: "discovery_through_attachment", Selection: SelectAll}
 	dir, err := os.Open(fmt.Sprintf("/proc/%d/task", pid))
 	if err != nil {
 		return c, start, err
 	}
 	defer dir.Close()
-	entries, err := dir.ReadDir(256/probeCount + 1)
+	entries, err := dir.ReadDir(maxTasks + 1)
 	if err != nil && err != io.EOF {
 		return c, start, err
 	}
-	if len(entries) > 256/probeCount {
-		return c, start, fmt.Errorf("cudatracehost: attachment snapshot exceeds 256 probes")
+	if len(entries) > maxTasks {
+		return c, start, fmt.Errorf("cudatracehost: target has more than %d threads", maxTasks)
 	}
 	ids := make([]int, len(entries))
 	for i, e := range entries {
@@ -111,7 +123,8 @@ func discoverCoverage(pid, probeCount int) (SnapshotCoverage, time.Time, error) 
 			return c, start, err
 		}
 	}
-	c.Threads, err = discoveredThreads(ids, func(tid int) (uint64, error) { return taskGeneration(pid, tid) }, 256/probeCount)
+	c.Threads, err = discoveredThreads(ids, func(tid int) (uint64, error) { return taskGeneration(pid, tid) }, maxTasks)
+	c.ProcessThreads = len(c.Threads)
 	c.DiscoveryEndNanos = time.Since(start).Nanoseconds()
 	return c, start, err
 }

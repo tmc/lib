@@ -25,3 +25,18 @@ func ExampleDefaultSymbols() {
 	// [cuLaunchKernel cuLaunchKernelEx cuGraphLaunch cuMemcpyHtoDAsync_v2 cuMemcpyDtoHAsync_v2 cuStreamSynchronize cuCtxSynchronize cuEventRecord]
 	// 16 threads
 }
+
+func ExampleCheckBudget() {
+	// A Go server with 40 threads cannot take the 8-symbol default set.
+	fmt.Println(cudatracehost.CheckBudget(40, 8))
+	fmt.Println(cudatracehost.CheckBudget(40, cudatracehost.SymbolBudget(40)))
+	// Output:
+	// cudatracehost: 40 threads x 8 symbols x 2 probes = 640 attachments exceeds 256; 16 threads fit 8 symbols, 3 symbols fit 40 threads; select threads or probe fewer symbols
+	// <nil>
+}
+
+func ExampleSymbolSet() {
+	syms := cudatracehost.SymbolSet("driver", "graph-sync")
+	fmt.Println(syms, cudatracehost.ThreadBudget(len(syms)), "threads")
+	// Output: [cuGraphLaunch cuStreamSynchronize cuCtxSynchronize] 42 threads
+}

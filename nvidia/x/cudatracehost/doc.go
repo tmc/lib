@@ -22,6 +22,16 @@
 // language stacks. Async allocation observations describe queued host calls and
 // do not establish allocation lifetime or GPU completion.
 //
+// BPF probes are per thread: each symbol costs an entry and a return
+// attachment on every probed thread, against a bound of 256, so the 8-symbol
+// default fits 16 threads. Open refuses a larger set before attaching and
+// reports what fits ([CheckBudget]). Config.Threads probes listed threads;
+// Config.SelectWindow probes only threads seen entering a selected symbol
+// during a bounded discovery pass. A smaller [SymbolSet] fits more threads.
+// The manifest records the process thread count, the selection and the
+// excluded threads, whose calls are unobserved. A Go thread excluded by
+// discovery can still call CUDA later when it runs another goroutine.
+//
 // Native arm64 privileged attachment remains unqualified.
 //
 // Historical pre-inheritance-fix CUDA safety failed. On driver 580.178.04, pre-initialization

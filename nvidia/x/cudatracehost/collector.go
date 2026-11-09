@@ -37,6 +37,13 @@ type Config struct {
 	MaxPending                         int
 	ThreadRescanInterval               time.Duration
 	MaxThreadRescans                   int
+	// Threads restricts BPF probes to these threads of PID. SelectWindow
+	// instead probes only the threads seen entering a selected symbol during
+	// a discovery pass of that length. Each symbol costs two attachments per
+	// probed thread against a bound of 256; see [CheckBudget]. Selection is
+	// BPF-only, takes one of the two, and excludes thread rescans.
+	Threads      []int
+	SelectWindow time.Duration
 }
 
 // Collector owns probe lifetime and bounded host-call correlation. It exposes
@@ -196,6 +203,9 @@ func Open(cfg Config) (*Collector, error) {
 	if err := validateRescan(cfg, backend); err != nil {
 		return nil, err
 	}
+	if err := validateSelection(cfg, backend); err != nil {
+		return nil, err
+	}
 	var trace *ebpfhost.Collector
 	var group *bpfprobe.Group
 	coverage := SnapshotCoverage{Status: "unavailable", FutureThreads: "unobserved", BlindInterval: "backend_snapshot_unverified"}
@@ -203,19 +213,18 @@ func Open(cfg Config) (*Collector, error) {
 	if backend == "tracefs" {
 		trace, err = ebpfhost.Open(ebpfhost.Config{PID: cfg.PID, TraceRoot: cfg.TraceRoot, Probes: probes, Scheduler: cfg.Scheduler, Lifecycle: true})
 	} else {
-		coverage, discoveryStart, err = discoverCoverage(cfg.PID, len(probes))
+		coverage, discoveryStart, err = discoverCoverage(cfg.PID)
 		if err != nil {
 			return nil, err
 		}
-		var configs []bpfprobe.Config
-		coverage.AttachmentStartNanos = time.Since(discoveryStart).Nanoseconds()
-		for _, tid := range coverage.Threads {
-			id := int(tid.TID)
-			for i, p := range probes {
-				configs = append(configs, bpfprobe.Config{Path: p.Path, Offset: p.Offset, PID: id, Tag: uint64(i), Return: p.Return, Capacity: 65536, OutputPointer: outputPointer(targets[i/2].Identity.Symbol), UserStack: cfg.UserStack, CorrelationTag: uint64(i/2 + 1), TGID: uint32(cfg.PID)})
-			}
+		if err = selectCoverage(&coverage, cfg, probes); err != nil {
+			return nil, err
 		}
-		group, err = bpfprobe.AttachGroup(configs)
+		coverage.AttachmentStartNanos = time.Since(discoveryStart).Nanoseconds()
+		group, err = attachProbes(coverage.Threads, len(probes), func(tid, i int) bpfprobe.Config {
+			p := probes[i]
+			return bpfprobe.Config{Path: p.Path, Offset: p.Offset, PID: tid, Tag: uint64(i), Return: p.Return, Capacity: 65536, OutputPointer: outputPointer(targets[i/2].Identity.Symbol), UserStack: cfg.UserStack, CorrelationTag: uint64(i/2 + 1), TGID: uint32(cfg.PID)}
+		}, bpfprobe.AttachGroup)
 		coverage.AttachmentEndNanos = time.Since(discoveryStart).Nanoseconds()
 		if err == nil {
 			trace, err = ebpfhost.Open(ebpfhost.Config{PID: cfg.PID, TraceRoot: cfg.TraceRoot, Scheduler: cfg.Scheduler, Lifecycle: true})
@@ -274,6 +283,9 @@ func Open(cfg Config) (*Collector, error) {
 	}
 	if backend == "bpf" {
 		m.ThreadScope = "attachment_snapshot_new_threads_unknown"
+		if len(coverage.Excluded) > 0 {
+			m.ThreadScope = "selected_threads_excluded_unobserved_new_threads_unknown"
+		}
 		m.KernelBTFHash = group.KernelBTFHash
 		m.TaskStartOffset = group.TaskStartOffset
 		m.TaskExecOffset = group.TaskExecOffset
@@ -298,7 +310,7 @@ func Open(cfg Config) (*Collector, error) {
 			}
 			return nil
 		}, discover: func() ([]ThreadSnapshot, error) {
-			v, _, e := discoverCoverage(cfg.PID, len(probes))
+			v, _, e := discoverCoverage(cfg.PID)
 			return v.Threads, e
 		}, attach: func(threads []ThreadSnapshot, verify func() error) error {
 			var configs []bpfprobe.Config
@@ -447,6 +459,8 @@ func (c *Collector) Manifest() Manifest {
 	}
 	m.Images = append([]ebpfhost.Image(nil), m.Images...)
 	m.ThreadCoverage.Threads = append([]ThreadSnapshot(nil), m.ThreadCoverage.Threads...)
+	m.ThreadCoverage.Excluded = append([]ThreadSnapshot(nil), m.ThreadCoverage.Excluded...)
+	m.ThreadCoverage.SelectionSymbols = append([]string(nil), m.ThreadCoverage.SelectionSymbols...)
 	return m
 }
 
