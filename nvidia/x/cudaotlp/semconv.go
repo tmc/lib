@@ -205,6 +205,7 @@ gpu.spec_peak_dram_gbps
 gpu.telemetry.coverage
 gpu.telemetry.period_ms
 gpu.telemetry.samples
+gpu.telemetry.steps
 gpu.telemetry.unavailable
 gpu.telemetry.unavailable_fields
 gpu.temperature_c.max
