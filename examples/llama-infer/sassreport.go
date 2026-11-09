@@ -26,7 +26,32 @@ type sassKernelStat struct {
 	Name         string
 	Instructions int
 	MinRegisters int            // lower bound: highest Rn mentioned, plus one
+	STL          int            // local-memory store count from cudasass.ProveDisassembly
+	LDL          int            // local-memory load count from cudasass.ProveDisassembly
+	Violations   []string       // constraint violations from cudasass.ProveDisassembly
 	Opcodes      map[string]int // base opcode to count, e.g. "LDG" to 12
+}
+
+// proveSASSCubin audits a compiled cubin with cudasass.ProveCubin using
+// ForbidSpills: true to fail if any kernel emits STL/LDL local-memory spills.
+func proveSASSCubin(cubin []byte, ptxasLog string) ([]cudasass.CubinAuditReport, error) {
+	return cudasass.ProveCubin(cubin, ptxasLog, cudasass.CubinConstraint{
+		ForbidSpills:      true,
+		MaxRedundantWaits: -1,
+	})
+}
+
+// proveSASSDisassembly parses nvdisasm output and audits every kernel with
+// cudasass.ProveDisassembly using ForbidSpills: true.
+func proveSASSDisassembly(disasm string) ([]cudasass.CubinAuditReport, error) {
+	d, err := cudasass.ParseString(disasm)
+	if err != nil {
+		return nil, fmt.Errorf("parse sass: %w", err)
+	}
+	return cudasass.ProveDisassembly(d, nil, cudasass.CubinConstraint{
+		ForbidSpills:      true,
+		MaxRedundantWaits: -1,
+	})
 }
 
 // sassKernelStats parses nvdisasm output and summarizes every function in it.
@@ -40,6 +65,15 @@ func sassKernelStats(disasm string) ([]sassKernelStat, error) {
 
 // summarizeSASS summarizes each function in a parsed disassembly.
 func summarizeSASS(d *cudasass.Disassembly) []sassKernelStat {
+	auditByFunc := make(map[string]cudasass.CubinAuditReport, len(d.Functions))
+	if reports, _ := cudasass.ProveDisassembly(d, nil, cudasass.CubinConstraint{
+		ForbidSpills:      true,
+		MaxRedundantWaits: -1,
+	}); len(reports) > 0 {
+		for _, r := range reports {
+			auditByFunc[r.Kernel] = r
+		}
+	}
 	stats := make([]sassKernelStat, 0, len(d.Functions))
 	for _, fn := range d.Functions {
 		s := sassKernelStat{Name: fn.Name, Instructions: len(fn.Instructions), Opcodes: map[string]int{}}
@@ -47,6 +81,14 @@ func summarizeSASS(d *cudasass.Disassembly) []sassKernelStat {
 			s.Opcodes[baseOpcode(inst.Opcode)]++
 			if n := maxRegisterIndex(inst.Operands); n+1 > s.MinRegisters {
 				s.MinRegisters = n + 1
+			}
+		}
+		if ar, ok := auditByFunc[fn.Name]; ok {
+			s.STL = ar.STL
+			s.LDL = ar.LDL
+			s.Violations = ar.Violations
+			if s.MinRegisters == 0 && ar.UsedGPRs > 0 {
+				s.MinRegisters = ar.UsedGPRs
 			}
 		}
 		stats = append(stats, s)

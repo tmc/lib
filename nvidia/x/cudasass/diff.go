@@ -388,12 +388,12 @@ func isBranchOpcode(opcode string) bool {
 
 func isLocalStore(opcode string) bool {
 	base := BaseOpcode(opcode)
-	return base == "STL"
+	return base == "STL" || base == "STLK" || (base == "ST" && strings.Contains(strings.ToUpper(opcode), ".LOCAL"))
 }
 
 func isLocalLoad(opcode string) bool {
 	base := BaseOpcode(opcode)
-	return base == "LDL"
+	return base == "LDL" || base == "LDLK" || (base == "LD" && strings.Contains(strings.ToUpper(opcode), ".LOCAL"))
 }
 
 // IsScalarArithmetic returns true if the opcode is a scalar arithmetic or logical operation.

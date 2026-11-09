@@ -6,11 +6,15 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudacapture"
 	"github.com/tmc/lib/nvidia/x/cudaprof/advise"
+	"github.com/tmc/lib/nvidia/x/cudaroofline"
+	"github.com/tmc/lib/nvidia/x/cudasass"
+	"github.com/tmc/lib/nvidia/x/internal/capturefiles"
 )
 
 // adviseSteadyWindow restricts step-based cost findings on a multi-step
@@ -129,6 +133,8 @@ func adviseAgainstBase(report *advise.Report, target *cudacapture.Capture, path 
 		baseRun, bErr := analyzeDeltaCapture("baseline", basePath, deltaRules, dOpts, "", nil, "")
 		targetRun, tErr := analyzeDeltaCapture("target", path, deltaRules, dOpts, "", nil, "")
 		if bErr == nil && tErr == nil && len(baseRun.steadyDecodeIndices) > 0 && len(targetRun.steadyDecodeIndices) > 0 {
+			enrichRunEvidenceFromCapture(baseRun, base, basePath)
+			enrichRunEvidenceFromCapture(targetRun, target, path)
 			adviseSteadyDeltaAgainstBase(report, baseRun, targetRun, deltaRules)
 			return nil
 		}
@@ -281,8 +287,9 @@ func buildOpDeltaFinding(op, phase string, targetMS, baseMS, deltaMS, stepWallMS
 	finding := fmt.Sprintf("%s %+.3f %s in %s (target %.3f vs baseline %.3f %s%s across %d %s steps); baseline runs %s; target %s",
 		op, deltaMS, unit, phase, targetMS, baseMS, unit, ratioStr, steps, phase, baseDesc, targetDesc)
 
+	remedy, evLoc := opSpecificRemedyWithLocation(op, phase, baseKernels, targetKernels)
 	rec := fmt.Sprintf("%s %+.3f %s: baseline runs %s; target %s. %s",
-		op, deltaMS, unit, baseDesc, targetDesc, opSpecificRemedy(op, phase, baseKernels, targetKernels))
+		op, deltaMS, unit, baseDesc, targetDesc, remedy)
 
 	totalDeltaNs := int64(math.Round(deltaMS*1e6)) * int64(max(1, steps))
 	boundNs := totalDeltaNs
@@ -306,11 +313,17 @@ func buildOpDeltaFinding(op, phase string, targetMS, baseMS, deltaMS, stepWallMS
 	if phase == "prefill" {
 		termName = "prefill op " + op
 	}
+	loc := advise.Location{
+		Kernel: primaryKernel,
+		File:   evLoc.File,
+		Line:   evLoc.Line,
+		PC:     evLoc.PC,
+	}
 	return advise.Item{
 		Severity:                 advise.SeverityCost,
 		Category:                 cat,
 		EvidenceLevel:            advise.EvidenceObserved,
-		Location:                 advise.Location{Kernel: primaryKernel},
+		Location:                 loc,
 		Finding:                  finding,
 		ActionableRecommendation: rec,
 		NextMeasurement:          fmt.Sprintf("cudaprof delta -kernels %q and ncu counter comparison on %s", primaryKernel, primaryKernel),
@@ -404,17 +417,446 @@ func summarizeOpKernels(details []DeltaOpKernelDetail, isTarget bool) string {
 }
 
 func opSpecificRemedy(op, phase string, baseKernels, targetKernels []DeltaOpKernelDetail) string {
+	remedy, _ := opSpecificRemedyWithLocation(op, phase, baseKernels, targetKernels)
+	return remedy
+}
+
+func opSpecificRemedyWithLocation(op, phase string, baseKernels, targetKernels []DeltaOpKernelDetail) (string, advise.Location) {
+	if rem, loc, ok := evidenceBackedOpRemedy(baseKernels, targetKernels); ok {
+		return rem, loc
+	}
 	switch op {
 	case "attention_decode":
-		return "Split the KV sequence dimension across CTAs (split-KV + combine, matching flash_fwd_splitkv_kernel) so decode attention saturates all SMs instead of launching 1 CTA per KV head."
+		return "Split the KV sequence dimension across CTAs (split-KV + combine, matching flash_fwd_splitkv_kernel) so decode attention saturates all SMs instead of launching 1 CTA per KV head.", advise.Location{}
 	case "rmsnorm":
-		return "Fuse residual addition into RMSNorm (matching fused_add_rms_norm_kernel) and widen vectorized loads per threadblock."
+		return "Fuse residual addition into RMSNorm (matching fused_add_rms_norm_kernel) and widen vectorized loads per threadblock.", advise.Location{}
 	case "attention_prefill":
-		return "Tile Q and KV blocks in shared memory with Tensor Core MMA (WMMA/WGMMA FlashAttention-2) instead of scalar/warp reductions."
+		return "Tile Q and KV blocks in shared memory with Tensor Core MMA (WMMA/WGMMA FlashAttention-2) instead of scalar/warp reductions.", advise.Location{}
 	case "gemm_gate_up", "gemm_down", "gemm_qkv", "gemm_o", "lm_head":
-		return fmt.Sprintf("Select a higher-throughput cuBLASLt/CUTLASS tile heuristic for %s (%s) matching the baseline kernel geometry.", op, phase)
+		return fmt.Sprintf("Select a higher-throughput cuBLASLt/CUTLASS tile heuristic for %s (%s) matching the baseline kernel geometry.", op, phase), advise.Location{}
 	default:
-		return fmt.Sprintf("Align %s kernel implementation and launch geometry with the baseline.", op)
+		return fmt.Sprintf("Align %s kernel implementation and launch geometry with the baseline.", op), advise.Location{}
+	}
+}
+
+func evidenceBackedOpRemedy(baseKernels, targetKernels []DeltaOpKernelDetail) (string, advise.Location, bool) {
+	if len(targetKernels) == 0 {
+		return "", advise.Location{}, false
+	}
+	var remedies []string
+	var firstLoc advise.Location
+
+	recordLoc := func(h *DeltaSASSHot) string {
+		if h == nil {
+			return ""
+		}
+		if firstLoc.PC == 0 && h.PCOffset != "" {
+			if pc, err := parseHexOrIntPC(h.PCOffset); err == nil {
+				firstLoc.PC = pc
+			}
+		}
+		if firstLoc.File == "" && h.SourceFile != "" {
+			firstLoc.File = h.SourceFile
+			firstLoc.Line = h.SourceLine
+		}
+		if h.SourceFile != "" && h.SourceLine > 0 {
+			return fmt.Sprintf(" (%s:%d)", h.SourceFile, h.SourceLine)
+		}
+		return ""
+	}
+
+	for _, tk := range targetKernels {
+		var bk DeltaOpKernelDetail
+		for _, cand := range baseKernels {
+			if cand.Name == tk.Name {
+				bk = cand
+				break
+			}
+		}
+		if bk.Name == "" && len(baseKernels) > 0 {
+			bk = baseKernels[0]
+		}
+
+		// 1. stall_long_scoreboard increase + hot PC is LDG.E / LDGSTS (RoleGlobalMem) + DRAMThroughputPct < 50%.
+		tLong := stallSharePct(tk.StallSharesPct, "long_scoreboard", "stall_long_scoreboard")
+		bLong := stallSharePct(bk.StallSharesPct, "long_scoreboard", "stall_long_scoreboard")
+		hotGlobal := findHotSASSByRole(tk.SASSHot, cudasass.RoleGlobalMem, "long_scoreboard", "stall_long_scoreboard")
+		dramPct := tk.DRAMThroughputPct
+		if dramPct == nil {
+			dramPct = tk.PctMemCeiling
+		}
+		if tLong > bLong && hotGlobal != nil && dramPct != nil && *dramPct < 50.0 {
+			srcLoc := recordLoc(hotGlobal)
+			remedies = append(remedies, fmt.Sprintf(
+				"Uncoalesced or L2-missing global load at SASS PC %s (%s)%s: stall_long_scoreboard increased %.1f%% -> %.1f%% while DRAM throughput is %.1f%% (< 50%% roofline ceiling); coalesce global loads (LDG.E.128 / LDGSTS) or stage tiles in L2/shared memory.",
+				hotGlobal.PCOffset, hotGlobal.SASS, srcLoc, bLong, tLong, *dramPct))
+		}
+
+		// 2. stall_short_scoreboard or stall_mio_throttle increase + hot PC is LDS / STS (RoleSharedMem).
+		tShort := stallSharePct(tk.StallSharesPct, "short_scoreboard", "stall_short_scoreboard")
+		bShort := stallSharePct(bk.StallSharesPct, "short_scoreboard", "stall_short_scoreboard")
+		tMIO := stallSharePct(tk.StallSharesPct, "mio_throttle", "stall_mio_throttle")
+		bMIO := stallSharePct(bk.StallSharesPct, "mio_throttle", "stall_mio_throttle")
+		hotShared := findHotSASSByRole(tk.SASSHot, cudasass.RoleSharedMem, "short_scoreboard", "stall_short_scoreboard", "mio_throttle", "stall_mio_throttle")
+		if (tShort > bShort || tMIO > bMIO) && hotShared != nil {
+			srcLoc := recordLoc(hotShared)
+			stallDesc := fmt.Sprintf("stall_short_scoreboard %.1f%% -> %.1f%%", bShort, tShort)
+			if tMIO > bMIO {
+				if tShort > bShort {
+					stallDesc += fmt.Sprintf(", stall_mio_throttle %.1f%% -> %.1f%%", bMIO, tMIO)
+				} else {
+					stallDesc = fmt.Sprintf("stall_mio_throttle %.1f%% -> %.1f%%", bMIO, tMIO)
+				}
+			}
+			remedies = append(remedies, fmt.Sprintf(
+				"Shared-memory bank conflict or MIO throttle at SASS PC %s (%s)%s: %s; pad or swizzle shared-memory tiles to eliminate bank conflicts.",
+				hotShared.PCOffset, hotShared.SASS, srcLoc, stallDesc))
+		}
+
+		// 3. stall_barrier increase + IKET WarpSkewNs increase.
+		tBar := stallSharePct(tk.StallSharesPct, "barrier", "stall_barrier")
+		bBar := stallSharePct(bk.StallSharesPct, "barrier", "stall_barrier")
+		if tBar > bBar && tk.WarpSkewNs > bk.WarpSkewNs {
+			hotBar := findHotSASSByRole(tk.SASSHot, cudasass.RoleBarrier, "barrier", "stall_barrier")
+			barLoc := ""
+			if hotBar != nil {
+				srcLoc := recordLoc(hotBar)
+				barLoc = fmt.Sprintf(" at SASS PC %s (%s)%s", hotBar.PCOffset, hotBar.SASS, srcLoc)
+			}
+			remedies = append(remedies, fmt.Sprintf(
+				"Intra-CTA warp load imbalance%s: stall_barrier increased %.1f%% -> %.1f%% with IKET WarpSkewNs %d -> %d ns (+%d ns); rebalance per-warp work across the CTA or replace CTA-wide BAR.SYNC with warp-level reductions.",
+				barLoc, bBar, tBar, bk.WarpSkewNs, tk.WarpSkewNs, tk.WarpSkewNs-bk.WarpSkewNs))
+		}
+
+		// 4. STL / LDL (RoleLocalMem) > 0 or peakGPR crossing an occupancy cliff (64/96/128).
+		hotLocal := findHotSASSByRole(tk.SASSHot, cudasass.RoleLocalMem)
+		spills := tk.LocalSpills
+		if spills == 0 && hotLocal != nil {
+			spills = max(1, hotLocal.Samples)
+		}
+		tGPR := tk.PeakGPR
+		if tGPR == 0 && tk.RegistersPerThread != nil {
+			tGPR = int(*tk.RegistersPerThread)
+		}
+		bGPR := bk.PeakGPR
+		if bGPR == 0 && bk.RegistersPerThread != nil {
+			bGPR = int(*bk.RegistersPerThread)
+		}
+		crossedCliff := 0
+		for _, cliff := range []int{64, 96, 128} {
+			if tGPR > cliff && tGPR > bGPR && (bGPR == 0 || bGPR <= cliff) {
+				crossedCliff = cliff
+			}
+		}
+		if (spills > bk.LocalSpills && spills > 0) || crossedCliff > 0 {
+			spillLoc := ""
+			if hotLocal != nil {
+				srcLoc := recordLoc(hotLocal)
+				spillLoc = fmt.Sprintf(" at SASS PC %s (%s)%s", hotLocal.PCOffset, hotLocal.SASS, srcLoc)
+			}
+			switch {
+			case spills > bk.LocalSpills && spills > 0 && crossedCliff > 0:
+				remedies = append(remedies, fmt.Sprintf(
+					"Register spill and occupancy cliff on %s%s: %d STL/LDL (RoleLocalMem) spill instructions and peakGPR %d -> %d crossed the %d-GPR occupancy cliff; bound register pressure <= %d GPRs via __launch_bounds__ or narrower accumulator tiles.",
+					tk.Name, spillLoc, spills, bGPR, tGPR, crossedCliff, crossedCliff))
+			case spills > bk.LocalSpills && spills > 0:
+				remedies = append(remedies, fmt.Sprintf(
+					"Register spill to local memory on %s%s: %d STL/LDL (RoleLocalMem) spill instructions detected; eliminate local-memory spills via __launch_bounds__ or narrower register tiles.",
+					tk.Name, spillLoc, spills))
+			case crossedCliff > 0:
+				remedies = append(remedies, fmt.Sprintf(
+					"Register occupancy cliff on %s: peakGPR increased %d -> %d across the %d-GPR occupancy cliff; cap register allocation <= %d GPRs via __launch_bounds__ to restore active warps per SM.",
+					tk.Name, bGPR, tGPR, crossedCliff, crossedCliff))
+			}
+		}
+	}
+
+	if len(remedies) == 0 {
+		return "", advise.Location{}, false
+	}
+	return strings.Join(remedies, " "), firstLoc, true
+}
+
+func stallSharePct(stalls map[string]float64, keys ...string) float64 {
+	if len(stalls) == 0 {
+		return 0
+	}
+	for _, k := range keys {
+		if v, ok := stalls[k]; ok && v > 0 {
+			return v
+		}
+	}
+	return 0
+}
+
+func findHotSASSByRole(hot []DeltaSASSHot, role cudasass.InstructionRole, preferredStalls ...string) *DeltaSASSHot {
+	var fallback *DeltaSASSHot
+	for i := range hot {
+		h := &hot[i]
+		if cudasass.ClassifyRole(h.SASS) != role {
+			continue
+		}
+		if fallback == nil {
+			fallback = h
+		}
+		for _, want := range preferredStalls {
+			if strings.EqualFold(h.StallReason, want) {
+				return h
+			}
+		}
+	}
+	return fallback
+}
+
+func parseHexOrIntPC(s string) (uint64, error) {
+	s = strings.TrimSpace(s)
+	s = strings.TrimPrefix(strings.ToLower(s), "0x")
+	if s == "" {
+		return 0, fmt.Errorf("empty pc")
+	}
+	var v uint64
+	_, err := fmt.Sscanf(s, "%x", &v)
+	return v, err
+}
+
+func enrichRunEvidenceFromCapture(run *DeltaCaptureRun, cap *cudacapture.Capture, capturePath string) {
+	if run == nil || cap == nil {
+		return
+	}
+
+	// 1. Parse SASS disassembly (if present in cap.SASS or cap.Files["*.sass"]) and run ProveDisassembly.
+	type sassKernelEvidence struct {
+		fn     *cudasass.Function
+		spills int
+		gpr    int
+	}
+	sassByKey := make(map[string]sassKernelEvidence)
+	var spillViolations []string
+
+	var sassTexts []string
+	if rawSASS, ok := capturefiles.SASS(cap); ok && len(rawSASS) > 0 {
+		sassTexts = append(sassTexts, string(rawSASS))
+	}
+	for name, data := range cap.Files {
+		if strings.HasSuffix(strings.ToLower(name), ".sass") && len(data) > 0 {
+			sassTexts = append(sassTexts, string(data))
+		}
+	}
+	for _, txt := range sassTexts {
+		d, err := cudasass.ParseString(txt)
+		if err != nil || d == nil {
+			continue
+		}
+		reports, _ := cudasass.ProveDisassembly(d, nil, cudasass.CubinConstraint{
+			ForbidSpills:      true,
+			MaxRedundantWaits: -1,
+		})
+		repByKernel := make(map[string]cudasass.CubinAuditReport, len(reports))
+		for _, r := range reports {
+			repByKernel[r.Kernel] = r
+			if r.STL > 0 || r.LDL > 0 {
+				spillViolations = append(spillViolations, fmt.Sprintf("%s: STL=%d LDL=%d", r.Kernel, r.STL, r.LDL))
+			}
+		}
+		for _, fn := range d.Functions {
+			ar := repByKernel[fn.Name]
+			gpr := max(ar.PeakLiveGPRs, ar.UsedGPRs)
+			ev := sassKernelEvidence{
+				fn:     fn,
+				spills: ar.STL + ar.LDL,
+				gpr:    gpr,
+			}
+			sassByKey[fn.Name] = ev
+			sassByKey[stepsKey(fn.Name)] = ev
+		}
+	}
+	if len(spillViolations) > 0 {
+		slices.Sort(spillViolations)
+		run.spillViolations = slices.Compact(spillViolations)
+	}
+
+	// 2. Extract IKET intra-CTA WarpSkewNs if an IKET trace is attached.
+	var maxTraceWarpSkewNs uint64
+	if trace, _, err := capturefiles.IKET(cap); err == nil && trace != nil {
+		for _, l := range trace.Launches {
+			byCTA := make(map[[3]int][2]uint64)
+			for _, wl := range l.WarpLifetimes {
+				if wl.EndTs == 0 || wl.LocIdx < 0 || wl.LocIdx >= len(trace.LocationTable) {
+					continue
+				}
+				cta := trace.LocationTable[wl.LocIdx].CTAID
+				if mm, ok := byCTA[cta]; !ok {
+					byCTA[cta] = [2]uint64{wl.EndTs, wl.EndTs}
+				} else {
+					byCTA[cta] = [2]uint64{min(mm[0], wl.EndTs), max(mm[1], wl.EndTs)}
+				}
+			}
+			for _, mm := range byCTA {
+				if mm[1] > mm[0] {
+					maxTraceWarpSkewNs = max(maxTraceWarpSkewNs, mm[1]-mm[0])
+				}
+			}
+		}
+	}
+
+	// 3. Join NCU CSV directory if adjacent or configured.
+	ncuByKernel := make(map[string]*DeltaNCURow)
+	if capturePath != "" {
+		candDirs := []string{
+			filepath.Dir(capturePath),
+			filepath.Join(filepath.Dir(capturePath), "ncu"),
+		}
+		for _, dir := range candDirs {
+			if rows, err := joinNCUDir(dir, run); err == nil && len(rows) > 0 {
+				for _, r := range rows {
+					ncuByKernel[r.KernelName] = r
+				}
+				break
+			}
+		}
+	}
+
+	// 4. Apply SASS, NCU, and IKET evidence onto opKernelDetails and prefillOpKernelDetails.
+	applyToMap := func(m map[string][]DeltaOpKernelDetail) {
+		for op, list := range m {
+			for i := range list {
+				kd := &list[i]
+				if ev, ok := sassByKey[kd.Name]; ok {
+					if kd.LocalSpills == 0 {
+						kd.LocalSpills = ev.spills
+					}
+					if kd.PeakGPR == 0 {
+						kd.PeakGPR = ev.gpr
+					}
+					if len(kd.SASSHot) == 0 && ev.fn != nil {
+						for _, inst := range ev.fn.Instructions {
+							role := inst.Role()
+							if role == cudasass.RoleLocalMem || role == cudasass.RoleGlobalMem || role == cudasass.RoleSharedMem || role == cudasass.RoleBarrier {
+								sassText := inst.Opcode
+								if inst.Operands != "" {
+									sassText += " " + inst.Operands
+								}
+								kd.SASSHot = append(kd.SASSHot, DeltaSASSHot{
+									PCOffset:   fmt.Sprintf("0x%x", inst.Address),
+									SASS:       sassText,
+									SourceFile: inst.SourceFile,
+									SourceLine: inst.SourceLine,
+									Samples:    1,
+								})
+							}
+						}
+					}
+				}
+				if kd.WarpSkewNs == 0 && maxTraceWarpSkewNs > 0 {
+					kd.WarpSkewNs = maxTraceWarpSkewNs
+				}
+				if nr, ok := ncuByKernel[kd.Name]; ok {
+					populateNCURooflineMetrics(nr, "")
+					if kd.DRAMThroughputPct == nil {
+						kd.DRAMThroughputPct = nr.DRAMThroughputPct
+					}
+					if kd.SMThroughputPct == nil {
+						kd.SMThroughputPct = nr.SMThroughputPct
+					}
+					if kd.L2HitRatePct == nil {
+						kd.L2HitRatePct = nr.L2HitRatePct
+					}
+					if kd.AchievedOccupancyPct == nil {
+						kd.AchievedOccupancyPct = nr.AchievedOccupancyPct
+					}
+					if kd.AchievedGBps == nil {
+						kd.AchievedGBps = nr.AchievedGBps
+					}
+					if kd.PctMemCeiling == nil {
+						kd.PctMemCeiling = nr.PctMemCeiling
+					}
+					if kd.Bound == "" {
+						kd.Bound = nr.Bound
+					}
+					if kd.RegistersPerThread == nil {
+						kd.RegistersPerThread = nr.RegistersPerThread
+					}
+					if kd.PeakGPR == 0 && nr.RegistersPerThread != nil {
+						kd.PeakGPR = int(*nr.RegistersPerThread)
+					}
+					if len(kd.StallSharesPct) == 0 && len(nr.StallSharesPct) > 0 {
+						kd.StallSharesPct = nr.StallSharesPct
+					}
+					if len(nr.SASSHot) > 0 {
+						kd.SASSHot = nr.SASSHot
+					}
+				}
+			}
+			m[op] = list
+		}
+	}
+	applyToMap(run.opKernelDetails)
+	applyToMap(run.prefillOpKernelDetails)
+}
+
+func populateNCURooflineMetrics(nr *DeltaNCURow, arch string) {
+	if nr == nil {
+		return
+	}
+	if arch == "" {
+		arch = "sm_121"
+	}
+	ceiling, err := cudaroofline.LookupCeiling(arch, cudaroofline.DeviceResident)
+	if err != nil {
+		ceiling, _ = cudaroofline.LookupCeiling("sm_121", cudaroofline.DeviceResident)
+	}
+	if nr.AchievedGBps == nil {
+		var totalBytes int64
+		if nr.DRAMReadBytes != nil {
+			totalBytes += *nr.DRAMReadBytes
+		}
+		if nr.DRAMWriteBytes != nil {
+			totalBytes += *nr.DRAMWriteBytes
+		}
+		durUS := nr.NCUDurationUS
+		if durUS == nil {
+			durUS = nr.TimingDurationUSP50
+		}
+		if totalBytes > 0 && durUS != nil && *durUS > 0 {
+			gbps := round2(float64(totalBytes) / (*durUS * 1e3))
+			nr.AchievedGBps = &gbps
+		} else if nr.DRAMThroughputPct != nil && ceiling.PeakMemoryGBps > 0 {
+			gbps := round2(*nr.DRAMThroughputPct / 100.0 * ceiling.PeakMemoryGBps)
+			nr.AchievedGBps = &gbps
+		}
+	}
+	if nr.PctMemCeiling == nil {
+		if nr.AchievedGBps != nil && ceiling.PeakMemoryGBps > 0 {
+			pct := round2(*nr.AchievedGBps / ceiling.PeakMemoryGBps * 100.0)
+			nr.PctMemCeiling = &pct
+		} else if nr.DRAMThroughputPct != nil {
+			pct := round2(*nr.DRAMThroughputPct)
+			nr.PctMemCeiling = &pct
+		}
+	}
+	if nr.Bound == "" {
+		dramPct := 0.0
+		if nr.DRAMThroughputPct != nil {
+			dramPct = *nr.DRAMThroughputPct
+		} else if nr.PctMemCeiling != nil {
+			dramPct = *nr.PctMemCeiling
+		}
+		smPct := 0.0
+		if nr.SMThroughputPct != nil {
+			smPct = *nr.SMThroughputPct
+		}
+		switch {
+		case dramPct >= 50.0 && dramPct >= smPct:
+			nr.Bound = cudaroofline.ClassMemoryBound
+		case smPct >= 50.0:
+			nr.Bound = cudaroofline.ClassComputeBound
+		case dramPct > 0 || smPct > 0:
+			if dramPct >= smPct {
+				nr.Bound = cudaroofline.ClassMemoryBound
+			} else {
+				nr.Bound = cudaroofline.ClassComputeBound
+			}
+		}
 	}
 }
 

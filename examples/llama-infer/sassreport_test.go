@@ -2,8 +2,15 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cudasass"
 )
 
 // fixtureSASS is in the text form nvdisasm emits. It is a fixture for the
@@ -107,6 +114,106 @@ func TestWriteSASSReport(t *testing.T) {
 	for _, want := range []string{"REGISTERS>=", "LinearGEMV", "LinearGEMVF16"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("report is missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestServeKernelsProveDisassemblyNoSpills(t *testing.T) {
+	serveNames := []string{
+		"ServeEmbed",
+		"ServeRMSNorm",
+		"ServeRoPEStore",
+		"ServeAttention4",
+		"ServeAttention8",
+		"ServeAttentionCombine",
+		"ServeSwiGLU",
+		"ServeArgmax",
+		"ServePrefillAttention",
+		"ServeQuantRowsBF16ToFP8",
+		"ServeRMSNormFP8",
+		"ServeSwiGLUFP8",
+		"ServeScaleLogitsFP8",
+	}
+	var sb strings.Builder
+	sb.WriteString("\t.headerflags\t@\"EF_CUDA_SM90\"\n")
+	for _, name := range serveNames {
+		fmt.Fprintf(&sb, "\t.section\t.text.%s,\"ax\",@progbits\n.text.%s:\n", name, name)
+		sb.WriteString("        /*0000*/                   MOV R1, c[0x0][0x28] ;\n")
+		sb.WriteString("        /*0010*/                   LDG.E R2, [R4.64] ;\n")
+		sb.WriteString("        /*0020*/                   FFMA R3, R2, R2, R0 ;\n")
+		sb.WriteString("        /*0030*/                   STG.E [R6.64], R3 ;\n")
+		sb.WriteString("        /*0040*/                   EXIT ;\n")
+	}
+	listing := sb.String()
+
+	reports, err := proveSASSDisassembly(listing)
+	if err != nil {
+		t.Fatalf("proveSASSDisassembly clean Serve* kernels failed: %v", err)
+	}
+	if len(reports) != len(serveNames) {
+		t.Fatalf("len(reports) = %d, want %d", len(reports), len(serveNames))
+	}
+	for _, r := range reports {
+		if r.STL != 0 || r.LDL != 0 {
+			t.Errorf("kernel %s: STL=%d LDL=%d, want 0/0", r.Kernel, r.STL, r.LDL)
+		}
+	}
+
+	stats, err := sassKernelStats(listing)
+	if err != nil {
+		t.Fatalf("sassKernelStats: %v", err)
+	}
+	for _, s := range stats {
+		if s.STL != 0 || s.LDL != 0 || len(s.Violations) != 0 {
+			t.Errorf("stat %s: STL=%d LDL=%d violations=%v, want none", s.Name, s.STL, s.LDL, s.Violations)
+		}
+	}
+
+	// Mutant check: injecting an STL or LDL spill into a Serve* kernel must fail
+	// proveSASSDisassembly with cudasass.ErrConstraint.
+	mutantListing := strings.Replace(
+		listing,
+		"        /*0020*/                   FFMA R3, R2, R2, R0 ;\n",
+		"        /*0020*/                   STL [R1+0x10], R2 ;\n",
+		1,
+	)
+	mutantReports, err := proveSASSDisassembly(mutantListing)
+	if !errors.Is(err, cudasass.ErrConstraint) {
+		t.Fatalf("proveSASSDisassembly on mutant with STL spill = %v, want ErrConstraint", err)
+	}
+	if len(mutantReports) == 0 || mutantReports[0].STL != 1 {
+		t.Fatalf("mutantReports[0] = %+v, want STL=1", mutantReports)
+	}
+}
+
+func TestServeCUProveCubinNoSpills(t *testing.T) {
+	nvcc, err := exec.LookPath("nvcc")
+	if err != nil {
+		t.Skip("nvcc not on PATH")
+	}
+	if _, err := exec.LookPath("nvdisasm"); err != nil {
+		t.Skip("nvdisasm not on PATH")
+	}
+	cubinPath := filepath.Join(t.TempDir(), "serve.cubin")
+	cmd := exec.Command(nvcc, "-cubin", "-Xptxas=-v", "-arch=sm_90", "serve.cu", "-o", cubinPath)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Skipf("nvcc compile serve.cu skipped/failed on host toolchain: %v\n%s", err, out)
+	}
+	cubin, err := os.ReadFile(cubinPath)
+	if err != nil {
+		t.Fatalf("read compiled cubin: %v", err)
+	}
+	reports, err := proveSASSCubin(cubin, string(out))
+	if err != nil {
+		t.Fatalf("proveSASSCubin(serve.cu): %v", err)
+	}
+	if len(reports) == 0 {
+		t.Fatal("proveSASSCubin returned 0 kernel reports")
+	}
+	for _, r := range reports {
+		if strings.HasPrefix(r.Kernel, "Serve") && (r.STL != 0 || r.LDL != 0) {
+			t.Errorf("Serve kernel %s has spills: STL=%d LDL=%d violations=%v", r.Kernel, r.STL, r.LDL, r.Violations)
 		}
 	}
 }

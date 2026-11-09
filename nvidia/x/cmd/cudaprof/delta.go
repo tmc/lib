@@ -25,11 +25,15 @@ import (
 
 	"github.com/ianlancetaylor/demangle"
 	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/cudagraph"
+	"github.com/tmc/lib/nvidia/x/cudaotlp"
 	"github.com/tmc/lib/nvidia/x/cudaprof/iteration"
 	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/cudasass"
 )
 
-const deltaUsage = "usage: cudaprof delta [-ops FILE] [-marker ENGINE=REGEX ...] [-prefill-index N] [-servebench FILE] [-uncaptured ARM=FILE ...] [-kernels REGEX] [-gaps] [-ncu DIR] [-otlp ENDPOINT] [-otlp-file FILE] [-allow-untrusted] [-json] A.pprof[,A2.pprof...] B.pprof[,B2.pprof...] [C.pprof[,C2.pprof...]...]"
+const deltaUsage = "usage: cudaprof delta [-ops FILE] [-marker ENGINE=REGEX ...] [-prefill-index N] [-servebench FILE] [-uncaptured ARM=FILE ...] [-kernels REGEX] [-gaps] [-ncu DIR] [-otlp ENDPOINT] [-otlp-file FILE] [-gate] [-allow-untrusted] [-json] A.pprof[,A2.pprof...] B.pprof[,B2.pprof...] [C.pprof[,C2.pprof...]...]"
 
 type deltaEngineRule struct {
 	Marker string
@@ -70,6 +74,7 @@ type deltaOptions struct {
 	ncuDir         string
 	otlpEndpoint   string
 	otlpFile       string
+	gate           bool
 	allowUntrusted bool
 	json           bool
 	maxRecords     int64
@@ -93,6 +98,34 @@ type DeltaReport struct {
 	NCUJoined         map[string][]*DeltaNCURow `json:"ncu_joined,omitempty"`
 	OTLPFile          string                    `json:"otlp_file,omitempty"`
 	OTLPSpans         int                       `json:"otlp_spans,omitempty"`
+	Gate              *DeltaGateResult          `json:"gate,omitempty"`
+}
+
+// DeltaGateResult summarizes the ABBA regression and register-spill gate
+// evaluated when "cudaprof delta -gate" is invoked.
+type DeltaGateResult struct {
+	Passed          bool                  `json:"passed"`
+	TargetArm       string                `json:"target_arm"`
+	BaselineArm     string                `json:"baseline_arm"`
+	Regressions     []DeltaGateRegression `json:"regressions,omitempty"`
+	SpillViolations []string              `json:"spill_violations,omitempty"`
+	Summary         string                `json:"summary"`
+}
+
+// DeltaGateRegression records a steady-decode category with >= 5% step share
+// that regressed with paired ABBA sign-test p < 0.05 beyond the measured A/A
+// noise floor.
+type DeltaGateRegression struct {
+	Metric         string  `json:"metric"`
+	TargetMS       float64 `json:"target_ms"`
+	BaselineMS     float64 `json:"baseline_ms"`
+	DeltaMS        float64 `json:"delta_ms"`
+	StepSharePct   float64 `json:"step_share_pct"`
+	AANoiseFloorMS float64 `json:"aa_noise_floor_ms"`
+	ABBASignTestP  float64 `json:"abba_sign_test_p"`
+	Pairs          int     `json:"pairs"`
+	PositiveDiffs  int     `json:"positive_diffs"`
+	NegativeDiffs  int     `json:"negative_diffs"`
 }
 
 type DeltaValidity struct {
@@ -202,15 +235,28 @@ type DeltaArm struct {
 }
 
 type DeltaOpKernelDetail struct {
-	Name     string  `json:"name"`
-	Op       string  `json:"op"`
-	Launches int     `json:"launches"`
-	PerStep  float64 `json:"per_step"`
-	TotalMS  float64 `json:"total_ms"`
-	MeanUS   float64 `json:"mean_us"`
-	Grid     string  `json:"grid,omitempty"`
-	Block    string  `json:"block,omitempty"`
-	CTAs     int     `json:"ctas,omitempty"`
+	Name                 string             `json:"name"`
+	Op                   string             `json:"op"`
+	Launches             int                `json:"launches"`
+	PerStep              float64            `json:"per_step"`
+	TotalMS              float64            `json:"total_ms"`
+	MeanUS               float64            `json:"mean_us"`
+	Grid                 string             `json:"grid,omitempty"`
+	Block                string             `json:"block,omitempty"`
+	CTAs                 int                `json:"ctas,omitempty"`
+	DRAMThroughputPct    *float64           `json:"dram_throughput_pct,omitempty"`
+	SMThroughputPct      *float64           `json:"sm_throughput_pct,omitempty"`
+	L2HitRatePct         *float64           `json:"l2_hit_rate_pct,omitempty"`
+	AchievedOccupancyPct *float64           `json:"achieved_occupancy_pct,omitempty"`
+	AchievedGBps         *float64           `json:"achieved_gbps,omitempty"`
+	PctMemCeiling        *float64           `json:"pct_mem_ceiling,omitempty"`
+	Bound                string             `json:"bound,omitempty"`
+	RegistersPerThread   *int64             `json:"registers_per_thread,omitempty"`
+	PeakGPR              int                `json:"peak_gpr,omitempty"`
+	LocalSpills          int                `json:"local_spills,omitempty"`
+	WarpSkewNs           uint64             `json:"warp_skew_ns,omitempty"`
+	StallSharesPct       map[string]float64 `json:"stall_shares_pct,omitempty"`
+	SASSHot              []DeltaSASSHot     `json:"sass_hot,omitempty"`
 }
 
 type DeltaStepCounts struct {
@@ -361,6 +407,9 @@ type DeltaNCURow struct {
 	RegistersPerThread   *int64             `json:"registers_per_thread,omitempty"`
 	StaticSharedBytes    *int64             `json:"static_shared_bytes,omitempty"`
 	DynamicSharedBytes   *int64             `json:"dynamic_shared_bytes,omitempty"`
+	AchievedGBps         *float64           `json:"achieved_gbps,omitempty"`
+	PctMemCeiling        *float64           `json:"pct_mem_ceiling,omitempty"`
+	Bound                string             `json:"bound,omitempty"`
 	Samples              int                `json:"samples,omitempty"`
 	StallSharesPct       map[string]float64 `json:"stall_shares_pct,omitempty"`
 	SASSHot              []DeltaSASSHot     `json:"sass_hot,omitempty"`
@@ -370,6 +419,8 @@ type DeltaSASSHot struct {
 	PCOffset       string  `json:"pc_offset"`
 	SASS           string  `json:"sass"`
 	StallReason    string  `json:"stall_reason,omitempty"`
+	SourceFile     string  `json:"source_file,omitempty"`
+	SourceLine     int     `json:"source_line,omitempty"`
 	Samples        int     `json:"samples"`
 	SampleSharePct float64 `json:"sample_share_pct"`
 }
@@ -403,6 +454,7 @@ type DeltaCaptureRun struct {
 	apiOverheadPerLaunchUS float64
 	opKernelDetails        map[string][]DeltaOpKernelDetail
 	prefillOpKernelDetails map[string][]DeltaOpKernelDetail
+	spillViolations        []string
 }
 
 type deltaActivity struct {
@@ -460,6 +512,12 @@ func runDeltaCommand(rawArgs []string, stdout, stderr io.Writer) error {
 			Err:  fmt.Errorf("delta: UNTRUSTED: %s", strings.Join(report.Validity.Failures, "; ")),
 		}
 	}
+	if opts.gate && report.Gate != nil && !report.Gate.Passed {
+		return &exitCodeError{
+			Code: 3,
+			Err:  fmt.Errorf("delta: GATE FAILED: %s", report.Gate.Summary),
+		}
+	}
 	return nil
 }
 
@@ -484,6 +542,7 @@ func parseDeltaArgs(rawArgs []string, stdout io.Writer) (deltaOptions, []string,
 	fs.StringVar(&opts.ncuDir, "ncu", "", "join Nsight Compute CSV exports from `DIR` onto steady-decode kernels")
 	fs.StringVar(&opts.otlpEndpoint, "otlp", "", "export OTLP span JSONL to `ENDPOINT` (HTTP URL or file path)")
 	fs.StringVar(&opts.otlpFile, "otlp-file", "", "write OTLP span JSONL to `FILE`")
+	fs.BoolVar(&opts.gate, "gate", false, "exit 3 if any steady-decode category with >= 5% step share regresses with ABBA sign-test p < 0.05 beyond the A/A noise floor or any kernel introduces STL/LDL spills")
 	fs.BoolVar(&opts.allowUntrusted, "allow-untrusted", false, "exit 0 even when the validity block marks the comparison UNTRUSTED")
 	fs.BoolVar(&opts.json, "json", false, "write the delta report as JSON")
 	fs.Int64Var(&opts.maxRecords, "max-records", 0, "maximum journal records to decode")
@@ -1384,6 +1443,7 @@ func analyzeDeltaCaptureIndexed(armName, rawPath string, rules opRules, opts del
 
 	// Build per-op kernel details in steady_decode steps (with grid/block/CTA summary for advise).
 	run.opKernelDetails = buildOpKernelDetails(decSteps, false)
+	enrichRunEvidenceFromCapture(run, cap, absPath)
 
 	// Estimate API launch overhead per kernel launch for profiler-asymmetry calculation.
 	run.apiOverheadPerLaunchUS = estimateAPIOverheadUS(records, decSteps)
@@ -2308,6 +2368,11 @@ func executeDelta(opts deltaOptions, armSpecs []string) (*DeltaReport, error) {
 		report.OTLPFile = outPath
 	}
 
+	// Optional -gate ABBA regression & spill gate.
+	if opts.gate {
+		report.Gate = evaluateDeltaGate(report)
+	}
+
 	return report, nil
 }
 
@@ -3104,6 +3169,7 @@ func joinNCUDir(dir string, run *DeltaCaptureRun) ([]*DeltaNCURow, error) {
 				})
 			}
 		}
+		populateNCURooflineMetrics(nr, "")
 		out = append(out, nr)
 	}
 	return out, nil
@@ -3121,24 +3187,29 @@ func otlpSpanID(n int, parts ...any) string {
 	return hex.EncodeToString(sum[:n])
 }
 
-type deltaOTLPSpan struct {
-	TraceID  string         `json:"trace_id"`
-	SpanID   string         `json:"span_id"`
-	ParentID string         `json:"parent_id"`
-	Name     string         `json:"name"`
-	StartNs  int64          `json:"start_ns"`
-	EndNs    int64          `json:"end_ns"`
-	Attrs    map[string]any `json:"attrs"`
-	Events   []any          `json:"events"`
-}
+type deltaOTLPSpan = cudaotlp.Span
 
 func emitDeltaOTLP(report *DeltaReport, opts deltaOptions) (int, string, error) {
 	const (
 		fullSteps = 50
 		keepEvery = 10
 	)
-	var allSpans []deltaOTLPSpan
+	var allSpans []cudaotlp.Span
 	for _, arm := range report.Arms {
+		type ncuKey struct {
+			name, grid, block string
+		}
+		ncuByExact := make(map[ncuKey]*DeltaNCURow)
+		ncuByName := make(map[string]*DeltaNCURow)
+		if report.NCUJoined != nil {
+			for _, nr := range report.NCUJoined[arm.Name] {
+				populateNCURooflineMetrics(nr, "")
+				ncuByExact[ncuKey{nr.KernelName, nr.Grid, nr.Block}] = nr
+				if _, exists := ncuByName[nr.KernelName]; !exists || nr.TimingJoined {
+					ncuByName[nr.KernelName] = nr
+				}
+			}
+		}
 		for _, run := range arm.RepeatRuns {
 			capID := run.Tag + "-timing"
 			traceID := otlpSpanID(16, capID)
@@ -3158,16 +3229,16 @@ func emitDeltaOTLP(report *DeltaReport, opts deltaOptions) (int, string, error) 
 					}
 				}
 			}
-			rootSpan := deltaOTLPSpan{
+			rootSpan := cudaotlp.Span{
 				TraceID:  traceID,
 				SpanID:   rootID,
 				ParentID: "",
 				Name:     fmt.Sprintf("capture %s c%d timing", run.Engine, concurrency),
-				StartNs:  t0 + off,
-				EndNs:    max(t1, t0) + off,
+				Start:    uint64(max(0, t0+off)),
+				End:      uint64(max(0, max(t1, t0)+off)),
 				Attrs: map[string]any{
-					"pass":              "timing",
-					"span_kind":         "capture",
+					"pass":              cudaotlp.PassTiming,
+					"span_kind":         cudaotlp.SpanKindCapture,
 					"engine":            run.Engine,
 					"concurrency":       concurrency,
 					"capture_id":        capID,
@@ -3180,23 +3251,23 @@ func emitDeltaOTLP(report *DeltaReport, opts deltaOptions) (int, string, error) 
 					"ops_sum_over_busy": run.DecodeStep.OpsSumOverBusy,
 					"unmatched_pct":     run.Validity.UnmatchedPctOfKernelTime,
 				},
-				Events: []any{},
+				Events: []cudaotlp.Event{},
 			}
 			allSpans = append(allSpans, rootSpan)
 
 			for i, s := range run.steps {
 				phase := "decode"
-				spanKind := "step"
+				spanKind := cudaotlp.SpanKindStep
 				spanName := "decode_step"
 				if s.Tokens > run.Window.DecodeTokenGrid {
 					phase = "prefill"
-					spanKind = "prefill"
+					spanKind = cudaotlp.SpanKindPrefill
 					spanName = "prefill"
 				}
 				keep := i < fullSteps || i%keepEvery == 0
 				stepID := otlpSpanID(8, capID, "step", i)
 				sAttrs := map[string]any{
-					"pass":            "timing",
+					"pass":            cudaotlp.PassTiming,
 					"span_kind":       spanKind,
 					"engine":          run.Engine,
 					"concurrency":     concurrency,
@@ -3215,15 +3286,15 @@ func emitDeltaOTLP(report *DeltaReport, opts deltaOptions) (int, string, error) 
 				for k, v := range s.PhaseOps {
 					sAttrs["op_"+k+"_ms"] = float64(v) / 1e6
 				}
-				allSpans = append(allSpans, deltaOTLPSpan{
+				allSpans = append(allSpans, cudaotlp.Span{
 					TraceID:  traceID,
 					SpanID:   stepID,
 					ParentID: rootID,
 					Name:     spanName,
-					StartNs:  s.Start + off,
-					EndNs:    max(s.End, s.Start) + off,
+					Start:    uint64(max(0, s.Start+off)),
+					End:      uint64(max(0, max(s.End, s.Start)+off)),
 					Attrs:    sAttrs,
-					Events:   []any{},
+					Events:   []cudaotlp.Event{},
 				})
 				if !keep {
 					continue
@@ -3246,27 +3317,89 @@ func emitDeltaOTLP(report *DeltaReport, opts deltaOptions) (int, string, error) 
 					if kName == "" {
 						kName = wr.act.Subtype
 					}
-					allSpans = append(allSpans, deltaOTLPSpan{
+					kStart := uint64(max(0, wr.act.Start+off))
+					kEnd := uint64(max(0, max(wr.act.End, wr.act.Start)+off))
+					kAttrs := map[string]any{
+						"pass":        cudaotlp.PassTiming,
+						"span_kind":   cudaotlp.SpanKindKernel,
+						"engine":      run.Engine,
+						"concurrency": concurrency,
+						"capture_id":  capID,
+						"kernel_name": kName,
+						"op":          role,
+						"duration_us": float64(wr.act.End-wr.act.Start) / 1e3,
+						"step_index":  i,
+						"phase":       phase,
+						"SampleRate":  sampleRate,
+					}
+					kEvents := []cudaotlp.Event{}
+					grid := fmt.Sprintf("%d,%d,%d", wr.act.Grid[0], wr.act.Grid[1], wr.act.Grid[2])
+					block := fmt.Sprintf("%d,%d,%d", wr.act.Block[0], wr.act.Block[1], wr.act.Block[2])
+					nr := ncuByExact[ncuKey{kName, grid, block}]
+					if nr == nil {
+						nr = ncuByName[kName]
+					}
+					if nr != nil {
+						kAttrs["counters_joined"] = true
+						if nr.AchievedGBps != nil {
+							kAttrs["achieved_gbps"] = *nr.AchievedGBps
+						}
+						if nr.PctMemCeiling != nil {
+							kAttrs["pct_mem_ceiling"] = *nr.PctMemCeiling
+						}
+						if nr.Bound != "" {
+							kAttrs["bound"] = nr.Bound
+						}
+						if len(nr.SASSHot) > 0 {
+							kAttrs["sass_hot"] = nr.SASSHot
+							for hIdx, hs := range nr.SASSHot {
+								kEvents = append(kEvents, cudaotlp.Event{
+									Time: kStart + uint64(hIdx),
+									Name: "sass_hot",
+									Attrs: map[string]any{
+										"pass":             cudaotlp.PassTiming,
+										"engine":           run.Engine,
+										"concurrency":      concurrency,
+										"capture_id":       capID,
+										"kernel_name":      kName,
+										"op":               role,
+										"pc_offset":        hs.PCOffset,
+										"sass":             hs.SASS,
+										"stall_reason":     hs.StallReason,
+										"samples":          hs.Samples,
+										"sample_share_pct": hs.SampleSharePct,
+									},
+								})
+							}
+						}
+						if nr.DRAMThroughputPct != nil {
+							kAttrs["dram_throughput_pct"] = *nr.DRAMThroughputPct
+						}
+						if nr.SMThroughputPct != nil {
+							kAttrs["sm_throughput_pct"] = *nr.SMThroughputPct
+						}
+						if nr.L2HitRatePct != nil {
+							kAttrs["l2_hit_rate_pct"] = *nr.L2HitRatePct
+						}
+						if nr.AchievedOccupancyPct != nil {
+							kAttrs["achieved_occupancy_pct"] = *nr.AchievedOccupancyPct
+						}
+						if nr.RegistersPerThread != nil {
+							kAttrs["registers_per_thread"] = *nr.RegistersPerThread
+						}
+						if len(nr.StallSharesPct) > 0 {
+							kAttrs["stall_shares_pct"] = nr.StallSharesPct
+						}
+					}
+					allSpans = append(allSpans, cudaotlp.Span{
 						TraceID:  traceID,
 						SpanID:   kID,
 						ParentID: stepID,
 						Name:     kName,
-						StartNs:  wr.act.Start + off,
-						EndNs:    max(wr.act.End, wr.act.Start) + off,
-						Attrs: map[string]any{
-							"pass":        "timing",
-							"span_kind":   "kernel",
-							"engine":      run.Engine,
-							"concurrency": concurrency,
-							"capture_id":  capID,
-							"kernel_name": kName,
-							"op":          role,
-							"duration_us": float64(wr.act.End-wr.act.Start) / 1e3,
-							"step_index":  i,
-							"phase":       phase,
-							"SampleRate":  sampleRate,
-						},
-						Events: []any{},
+						Start:    kStart,
+						End:      kEnd,
+						Attrs:    kAttrs,
+						Events:   kEvents,
 					})
 				}
 			}
@@ -3548,5 +3681,291 @@ func writeDeltaText(w io.Writer, r *DeltaReport, opts deltaOptions) error {
 		fmt.Fprintln(w)
 	}
 
+	if r.Gate != nil {
+		fmt.Fprintf(w, "\ngate: %s\n", r.Gate.Summary)
+		for _, reg := range r.Gate.Regressions {
+			fmt.Fprintf(w, "  regression: %s %+.4f ms/step (target %.4f vs baseline %.4f ms/step, share %.1f%%, A/A floor %.4f ms, ABBA sign-test p=%.4f over %d pairs [%d+/%d-])\n",
+				reg.Metric, reg.DeltaMS, reg.TargetMS, reg.BaselineMS, reg.StepSharePct, reg.AANoiseFloorMS, reg.ABBASignTestP, reg.Pairs, reg.PositiveDiffs, reg.NegativeDiffs)
+		}
+		for _, sp := range r.Gate.SpillViolations {
+			fmt.Fprintf(w, "  spill: %s\n", sp)
+		}
+	}
+
 	return nil
+}
+
+func isBaselineLabel(name string) bool {
+	l := strings.ToLower(strings.TrimSpace(name))
+	return l == "base" || l == "baseline" || strings.HasPrefix(l, "base-") || strings.HasPrefix(l, "baseline-") || strings.HasPrefix(l, "base_") || strings.HasPrefix(l, "baseline_")
+}
+
+func isTargetLabel(name string) bool {
+	l := strings.ToLower(strings.TrimSpace(name))
+	return l == "target" || l == "cand" || l == "candidate" || strings.HasPrefix(l, "target-") || strings.HasPrefix(l, "cand-") || strings.HasPrefix(l, "candidate-") || strings.HasPrefix(l, "target_") || strings.HasPrefix(l, "candidate_")
+}
+
+func evaluateDeltaGate(report *DeltaReport) *DeltaGateResult {
+	if report == nil || len(report.Arms) < 2 {
+		return &DeltaGateResult{
+			Passed:  true,
+			Summary: "PASS (fewer than 2 arms)",
+		}
+	}
+
+	a0, a1 := report.Arms[0], report.Arms[1]
+	targetArm, baseArm := a0, a1
+	if isBaselineLabel(a0.Name) && !isBaselineLabel(a1.Name) {
+		baseArm, targetArm = a0, a1
+	} else if isTargetLabel(a1.Name) && !isTargetLabel(a0.Name) {
+		baseArm, targetArm = a0, a1
+	} else if !isTargetLabel(a0.Name) && !isBaselineLabel(a1.Name) && a1.DecodeStep.WallMS > a0.DecodeStep.WallMS {
+		// When neither arm is explicitly labeled base/target, treat the slower wall-time arm as candidate.
+		baseArm, targetArm = a0, a1
+	}
+
+	res := &DeltaGateResult{
+		Passed:      true,
+		TargetArm:   targetArm.Name,
+		BaselineArm: baseArm.Name,
+	}
+
+	// 1. Collect STL/LDL (RoleLocalMem) spill violations across targetArm (and any arm with spills).
+	var spills []string
+	collectArmSpills := func(arm *DeltaArm) {
+		for _, run := range arm.RepeatRuns {
+			for _, v := range run.spillViolations {
+				spills = append(spills, fmt.Sprintf("%s/%s", arm.Name, v))
+			}
+			for _, list := range run.opKernelDetails {
+				for _, kd := range list {
+					if kd.LocalSpills > 0 {
+						spills = append(spills, fmt.Sprintf("%s/%s: %d STL/LDL spills", arm.Name, kd.Name, kd.LocalSpills))
+					}
+					for _, hot := range kd.SASSHot {
+						if cudasass.ClassifyRole(hot.SASS) == cudasass.RoleLocalMem {
+							spills = append(spills, fmt.Sprintf("%s/%s@%s: %s (RoleLocalMem)", arm.Name, kd.Name, hot.PCOffset, hot.SASS))
+						}
+					}
+				}
+			}
+		}
+		if report.NCUJoined != nil {
+			for _, nr := range report.NCUJoined[arm.Name] {
+				for _, hot := range nr.SASSHot {
+					if cudasass.ClassifyRole(hot.SASS) == cudasass.RoleLocalMem {
+						spills = append(spills, fmt.Sprintf("%s/%s@%s: %s (RoleLocalMem)", arm.Name, nr.KernelName, hot.PCOffset, hot.SASS))
+					}
+				}
+			}
+		}
+	}
+	collectArmSpills(targetArm)
+	if len(spills) == 0 {
+		collectArmSpills(baseArm)
+	}
+	if len(spills) > 0 {
+		slices.Sort(spills)
+		res.SpillViolations = slices.Compact(spills)
+	}
+
+	// 2. Collect steady-decode step samples for baseArm and targetArm and run
+	// cudagraph.CompareReplayJitterABBA.
+	metricSet := map[string]bool{
+		"wall":            true,
+		"busy":            true,
+		"idle":            true,
+		gemmAllFiveMetric: true,
+	}
+	for op := range baseArm.DecodeStep.Ops {
+		if op != "other" {
+			metricSet[op] = true
+		}
+	}
+	for op := range targetArm.DecodeStep.Ops {
+		if op != "other" {
+			metricSet[op] = true
+		}
+	}
+	metrics := make([]string, 0, len(metricSet))
+	for m := range metricSet {
+		metrics = append(metrics, m)
+	}
+	sort.Strings(metrics)
+
+	extractStepSamples := func(arm *DeltaArm) []map[string]uint64 {
+		var samples []map[string]uint64
+		for _, run := range arm.RepeatRuns {
+			for _, sIdx := range run.steadyDecodeIndices {
+				if sIdx < 0 || sIdx >= len(run.steps) {
+					continue
+				}
+				s := run.steps[sIdx]
+				samp := make(map[string]uint64, len(metrics))
+				samp["wall"] = uint64(max(1, s.Wall))
+				samp["busy"] = uint64(max(1, s.Busy))
+				samp["idle"] = uint64(max(1, s.Wall-s.Busy))
+				var gemmNs int64
+				for _, role := range gemmAllFiveRoles {
+					gemmNs += s.PhaseOps[role]
+				}
+				samp[gemmAllFiveMetric] = uint64(max(1, gemmNs))
+				for _, m := range metrics {
+					if _, fixed := samp[m]; fixed {
+						continue
+					}
+					samp[m] = uint64(max(1, s.PhaseOps[m]))
+				}
+				samples = append(samples, samp)
+			}
+		}
+		return samples
+	}
+
+	buildSampleTrace := func(samp map[string]uint64) *iket.Trace {
+		ranges := make([]iket.Range, 0, len(metrics))
+		var cursor uint64 = 1_000
+		for idx, m := range metrics {
+			dur := max(1, samp[m])
+			ranges = append(ranges, iket.Range{
+				RangeID:        idx,
+				RangeNameIdx:   idx,
+				RangeType:      iket.RangeStartEnd,
+				StartTs:        cursor,
+				EndTs:          cursor + dur,
+				InternalEvents: []iket.InternalEvent{},
+				WarpLocIdxs:    []int{0},
+			})
+			cursor += dur + 100
+		}
+		launch := iket.Launch{
+			ContextID:     1,
+			GridID:        1,
+			KernelName:    "steady_decode",
+			GridDimX:      1,
+			GridDimY:      1,
+			GridDimZ:      1,
+			BlockDimX:     128,
+			BlockDimY:     1,
+			BlockDimZ:     1,
+			Ranges:        ranges,
+			Markers:       []iket.Marker{},
+			WarpLifetimes: []iket.WarpLifetime{},
+		}
+		return &iket.Trace{
+			StringTable:   metrics,
+			LocationTable: []iket.Location{{CTAID: [3]int{0, 0, 0}, WarpID: 0}},
+			Launches:      []iket.Launch{launch},
+		}
+	}
+
+	baseSamples := extractStepSamples(baseArm)
+	targetSamples := extractStepSamples(targetArm)
+	nPairs := min(len(baseSamples), len(targetSamples))
+	nQuartets := nPairs / 2
+	if nQuartets >= 1 {
+		abbaSteps := make([]cudagraph.ABBAStep, 0, nQuartets*4)
+		for q := 0; q < nQuartets; q++ {
+			i0 := 2 * q
+			i1 := 2*q + 1
+			// Arm "A" is targetArm, Arm "B" is baseArm -> MedianDeltaNs = medA - medB = target - base.
+			abbaSteps = append(abbaSteps,
+				cudagraph.ABBAStep{Trial: 4*q + 0, Arm: "A", Trace: buildSampleTrace(targetSamples[i0])},
+				cudagraph.ABBAStep{Trial: 4*q + 1, Arm: "B", Trace: buildSampleTrace(baseSamples[i0])},
+				cudagraph.ABBAStep{Trial: 4*q + 2, Arm: "B", Trace: buildSampleTrace(baseSamples[i1])},
+				cudagraph.ABBAStep{Trial: 4*q + 3, Arm: "A", Trace: buildSampleTrace(targetSamples[i1])},
+			)
+		}
+
+		if abbaRep, err := cudagraph.CompareReplayJitterABBA(abbaSteps); err == nil {
+			armMetricMS := func(arm *DeltaArm, m string) float64 {
+				switch m {
+				case "wall":
+					return arm.DecodeStep.WallMS
+				case "busy":
+					return arm.DecodeStep.BusyMS
+				case "idle":
+					return arm.DecodeStep.IdleMS
+				case gemmAllFiveMetric:
+					return arm.DecodeStep.GemmAllFiveMS
+				default:
+					return arm.DecodeStep.Ops[m]
+				}
+			}
+
+			for _, reg := range abbaRep.Regions {
+				m := reg.Region
+				tMS := armMetricMS(targetArm, m)
+				bMS := armMetricMS(baseArm, m)
+				deltaMS := round4(tMS - bMS)
+				if deltaMS <= 0 || reg.MedianDeltaNs <= 0 {
+					continue
+				}
+				var tShare, bShare float64
+				if targetArm.DecodeStep.WallMS > 0 {
+					tShare = tMS / targetArm.DecodeStep.WallMS * 100.0
+				}
+				if baseArm.DecodeStep.WallMS > 0 {
+					bShare = bMS / baseArm.DecodeStep.WallMS * 100.0
+				}
+				sharePct := round2(max(tShare, bShare))
+				if sharePct < 5.0 {
+					continue
+				}
+
+				aaFloorMS := max(reg.IQRANs, reg.IQRBNs) / 1e6
+				if report.Repeats != nil {
+					if sp, ok := report.Repeats.AASpread[m]; ok && sp > aaFloorMS {
+						aaFloorMS = sp
+					}
+				}
+				aaFloorMS = round4(aaFloorMS)
+				medDeltaMS := reg.MedianDeltaNs / 1e6
+				if deltaMS <= aaFloorMS || medDeltaMS <= aaFloorMS {
+					continue
+				}
+				if reg.SignTestPValue >= 0.05 {
+					continue
+				}
+				res.Regressions = append(res.Regressions, DeltaGateRegression{
+					Metric:         m,
+					TargetMS:       tMS,
+					BaselineMS:     bMS,
+					DeltaMS:        deltaMS,
+					StepSharePct:   sharePct,
+					AANoiseFloorMS: aaFloorMS,
+					ABBASignTestP:  round4(reg.SignTestPValue),
+					Pairs:          abbaRep.Pairs,
+					PositiveDiffs:  reg.SignWinsB,
+					NegativeDiffs:  reg.SignWinsA,
+				})
+			}
+		}
+	}
+
+	sort.Slice(res.Regressions, func(i, j int) bool {
+		if res.Regressions[i].DeltaMS != res.Regressions[j].DeltaMS {
+			return res.Regressions[i].DeltaMS > res.Regressions[j].DeltaMS
+		}
+		return res.Regressions[i].Metric < res.Regressions[j].Metric
+	})
+
+	if len(res.Regressions) > 0 || len(res.SpillViolations) > 0 {
+		res.Passed = false
+		var reasons []string
+		if len(res.Regressions) > 0 {
+			top := res.Regressions[0]
+			reasons = append(reasons, fmt.Sprintf("%d steady_decode regressions (top: %s %+.4f ms/step, %.1f%% share, A/A floor %.4f ms, ABBA p=%.4f)",
+				len(res.Regressions), top.Metric, top.DeltaMS, top.StepSharePct, top.AANoiseFloorMS, top.ABBASignTestP))
+		}
+		if len(res.SpillViolations) > 0 {
+			reasons = append(reasons, fmt.Sprintf("%d STL/LDL local-memory spill violations (%s)",
+				len(res.SpillViolations), strings.Join(res.SpillViolations, "; ")))
+		}
+		res.Summary = "FAIL (" + strings.Join(reasons, "; ") + ")"
+	} else {
+		res.Summary = fmt.Sprintf("PASS (0 regressions with share >= 5%% and ABBA sign-test p < 0.05 beyond A/A noise floor; 0 STL/LDL spills across %s vs %s)",
+			targetArm.Name, baseArm.Name)
+	}
+	return res
 }

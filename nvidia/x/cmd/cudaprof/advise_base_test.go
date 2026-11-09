@@ -203,3 +203,180 @@ func TestParseAdviseArgs(t *testing.T) {
 		})
 	}
 }
+
+func TestAdviseBaseEvidenceBackedRemedies(t *testing.T) {
+	f64 := func(v float64) *float64 { return &v }
+
+	t.Run("long_scoreboard_global_load_low_dram_throughput", func(t *testing.T) {
+		baseK := []DeltaOpKernelDetail{{
+			Name:           "ServeAttention4",
+			Op:             "attention_decode",
+			CTAs:           8,
+			Grid:           "8x1x1",
+			Block:          "128x1x1",
+			PerStep:        32,
+			MeanUS:         8.0,
+			StallSharesPct: map[string]float64{"long_scoreboard": 12.0},
+		}}
+		targetK := []DeltaOpKernelDetail{{
+			Name:              "ServeAttention4",
+			Op:                "attention_decode",
+			CTAs:              8,
+			Grid:              "8x1x1",
+			Block:             "128x1x1",
+			PerStep:           32,
+			MeanUS:            18.5,
+			DRAMThroughputPct: f64(28.4),
+			StallSharesPct:    map[string]float64{"long_scoreboard": 46.2},
+			SASSHot: []DeltaSASSHot{{
+				PCOffset:    "0x0040",
+				SASS:        "LDG.E.128 R8, [R2.64]",
+				StallReason: "long_scoreboard",
+				SourceFile:  "serve.cu",
+				SourceLine:  614,
+				Samples:     240,
+			}},
+		}}
+
+		item := buildOpDeltaFinding("attention_decode", "steady_decode", 0.592, 0.256, 0.336, 4.0, 20, baseK, targetK)
+		for _, want := range []string{
+			"Uncoalesced or L2-missing global load at SASS PC 0x0040 (LDG.E.128 R8, [R2.64]) (serve.cu:614)",
+			"stall_long_scoreboard increased 12.0% -> 46.2%",
+			"DRAM throughput is 28.4% (< 50% roofline ceiling)",
+		} {
+			if !strings.Contains(item.ActionableRecommendation, want) {
+				t.Errorf("recommendation missing %q:\n%s", want, item.ActionableRecommendation)
+			}
+		}
+		if item.Location.PC != 0x40 || item.Location.File != "serve.cu" || item.Location.Line != 614 {
+			t.Errorf("Location = %+v, want PC=0x40 File=serve.cu Line=614", item.Location)
+		}
+	})
+
+	t.Run("short_scoreboard_and_mio_throttle_shared_mem", func(t *testing.T) {
+		baseK := []DeltaOpKernelDetail{{
+			Name:           "ServePrefillAttention",
+			Op:             "attention_prefill",
+			StallSharesPct: map[string]float64{"short_scoreboard": 5.0, "mio_throttle": 4.0},
+		}}
+		targetK := []DeltaOpKernelDetail{{
+			Name:           "ServePrefillAttention",
+			Op:             "attention_prefill",
+			StallSharesPct: map[string]float64{"short_scoreboard": 29.5, "mio_throttle": 18.0},
+			SASSHot: []DeltaSASSHot{{
+				PCOffset:    "0x0120",
+				SASS:        "LDS.U.128 R12, [R4+0x200]",
+				StallReason: "short_scoreboard",
+				SourceFile:  "serve.cu",
+				SourceLine:  812,
+				Samples:     180,
+			}},
+		}}
+
+		item := buildOpDeltaFinding("attention_prefill", "prefill", 1.80, 0.90, 0.90, 5.0, 10, baseK, targetK)
+		for _, want := range []string{
+			"Shared-memory bank conflict or MIO throttle at SASS PC 0x0120 (LDS.U.128 R12, [R4+0x200]) (serve.cu:812)",
+			"stall_short_scoreboard 5.0% -> 29.5%",
+			"stall_mio_throttle 4.0% -> 18.0%",
+		} {
+			if !strings.Contains(item.ActionableRecommendation, want) {
+				t.Errorf("recommendation missing %q:\n%s", want, item.ActionableRecommendation)
+			}
+		}
+	})
+
+	t.Run("barrier_stall_and_iket_warp_skew", func(t *testing.T) {
+		baseK := []DeltaOpKernelDetail{{
+			Name:           "ServeRMSNorm",
+			Op:             "rmsnorm",
+			WarpSkewNs:     120,
+			StallSharesPct: map[string]float64{"barrier": 6.0},
+		}}
+		targetK := []DeltaOpKernelDetail{{
+			Name:           "ServeRMSNorm",
+			Op:             "rmsnorm",
+			WarpSkewNs:     1920,
+			StallSharesPct: map[string]float64{"barrier": 31.4},
+			SASSHot: []DeltaSASSHot{{
+				PCOffset:    "0x00c0",
+				SASS:        "BAR.SYNC 0x0",
+				StallReason: "barrier",
+				SourceFile:  "serve.cu",
+				SourceLine:  388,
+			}},
+		}}
+
+		item := buildOpDeltaFinding("rmsnorm", "steady_decode", 0.180, 0.080, 0.100, 4.0, 20, baseK, targetK)
+		for _, want := range []string{
+			"Intra-CTA warp load imbalance at SASS PC 0x00c0 (BAR.SYNC 0x0) (serve.cu:388)",
+			"stall_barrier increased 6.0% -> 31.4%",
+			"IKET WarpSkewNs 120 -> 1920 ns (+1800 ns)",
+		} {
+			if !strings.Contains(item.ActionableRecommendation, want) {
+				t.Errorf("recommendation missing %q:\n%s", want, item.ActionableRecommendation)
+			}
+		}
+	})
+
+	t.Run("local_mem_spill_and_occupancy_cliff", func(t *testing.T) {
+		baseK := []DeltaOpKernelDetail{{
+			Name:    "ServeSwiGLU",
+			Op:      "swiglu_act",
+			PeakGPR: 58,
+		}}
+		targetK := []DeltaOpKernelDetail{{
+			Name:        "ServeSwiGLU",
+			Op:          "swiglu_act",
+			PeakGPR:     76, // crosses 64-GPR occupancy cliff
+			LocalSpills: 4,
+			SASSHot: []DeltaSASSHot{{
+				PCOffset:   "0x0080",
+				SASS:       "STL.E [R1+0x10], R24",
+				SourceFile: "serve.cu",
+				SourceLine: 660,
+				Samples:    4,
+			}},
+		}}
+
+		item := buildOpDeltaFinding("swiglu_act", "steady_decode", 0.140, 0.050, 0.090, 4.0, 20, baseK, targetK)
+		for _, want := range []string{
+			"Register spill and occupancy cliff on ServeSwiGLU at SASS PC 0x0080 (STL.E [R1+0x10], R24) (serve.cu:660)",
+			"4 STL/LDL (RoleLocalMem) spill instructions",
+			"peakGPR 58 -> 76 crossed the 64-GPR occupancy cliff",
+		} {
+			if !strings.Contains(item.ActionableRecommendation, want) {
+				t.Errorf("recommendation missing %q:\n%s", want, item.ActionableRecommendation)
+			}
+		}
+	})
+
+	t.Run("mutant_local_spill_not_misclassified_as_global_load", func(t *testing.T) {
+		// Mutant check: if the hot PC is STL/LDLK (RoleLocalMem), even when
+		// stall_long_scoreboard increases and DRAMThroughputPct < 50%, Rule 1
+		// must NOT fire (it is a register spill, not a global load).
+		baseK := []DeltaOpKernelDetail{{
+			Name:           "ServeAttention8",
+			Op:             "attention_decode",
+			StallSharesPct: map[string]float64{"long_scoreboard": 10.0},
+		}}
+		targetK := []DeltaOpKernelDetail{{
+			Name:              "ServeAttention8",
+			Op:                "attention_decode",
+			DRAMThroughputPct: f64(22.0),
+			StallSharesPct:    map[string]float64{"long_scoreboard": 40.0},
+			SASSHot: []DeltaSASSHot{{
+				PCOffset:    "0x0090",
+				SASS:        "LDLK R10, [R1+0x20]",
+				StallReason: "long_scoreboard",
+				Samples:     50,
+			}},
+		}}
+		rem := opSpecificRemedy("attention_decode", "steady_decode", baseK, targetK)
+		if strings.Contains(rem, "Uncoalesced or L2-missing global load") {
+			t.Fatalf("RoleLocalMem spill instruction LDLK misclassified as global load: %s", rem)
+		}
+		if !strings.Contains(rem, "Register spill to local memory") {
+			t.Fatalf("expected register spill remedy for LDLK, got: %s", rem)
+		}
+	})
+}

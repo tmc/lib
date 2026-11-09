@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1371,6 +1372,182 @@ func TestDeltaGapsOnFixture(t *testing.T) {
 		}
 		if !strings.Contains(iterOut.String(), gemmAllFiveMetric) {
 			t.Errorf("expected %q in iterations -ops output:\n%s", gemmAllFiveMetric, iterOut.String())
+		}
+	})
+}
+
+func TestDeltaOTLPIncludesNCUJoinedAttributes(t *testing.T) {
+	dir := t.TempDir()
+	oursC1 := writeSyntheticEngineCapture(t, dir, "ours-c1", "ours", 1, 594, 172, 287, 0)
+	vllmC1 := writeSyntheticEngineCapture(t, dir, "vllm-c1", "vllm", 1, 258, 81, 48, 0)
+
+	ncuDir := filepath.Join(dir, "ncu")
+	if err := os.MkdirAll(ncuDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	countersCSV := strings.Join([]string{
+		"ID,Kernel Name,Grid Size,Block Size,gpu__time_duration.sum,dram__bytes_read.sum,dram__bytes_write.sum,lts__t_sector_hit_rate.pct,sm__throughput.avg.pct_of_peak_sustained_elapsed,dram__throughput.avg.pct_of_peak_sustained_elapsed,sm__warps_active.avg.pct_of_peak_sustained_active,launch__registers_per_thread",
+		",,,usecond,Mbyte,Mbyte,%,%,%,%,register/thread",
+		"0,ServeAttention,\"(8, 1, 1)\",\"(256, 1, 1)\",20.0,1.2,0.2,34.5,18.2,29.8,42.5,56",
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(ncuDir, "ours-c1-counters.csv"), []byte(countersCSV), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	var gzBuf bytes.Buffer
+	gz := gzip.NewWriter(&gzBuf)
+	srcCSV := strings.Join([]string{
+		"Kernel Name,ServeAttention",
+		"Address,Source,Warp Stall Sampling (All Samples),Instructions Executed,# Samples,stall_long_sb,stall_short_sb",
+		"0x0000,MOV R1 c[0x0][0x28],2,100,2,0,0",
+		"0x0040,\"LDG.E.128 R8, [R2.64]\",48,100,48,42,6",
+	}, "\n") + "\n"
+	if _, err := gz.Write([]byte(srcCSV)); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ncuDir, "ours-c1-counters.source.csv.gz"), gzBuf.Bytes(), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	otlpPath := filepath.Join(dir, "ncu_spans.jsonl")
+	var out, stderr bytes.Buffer
+	if err := runDeltaCommand([]string{
+		"-json",
+		"-ncu", ncuDir,
+		"-otlp-file", otlpPath,
+		oursC1, vllmC1,
+	}, &out, &stderr); err != nil {
+		t.Fatalf("runDeltaCommand with -ncu -otlp-file failed: %v\nstderr: %s", err, stderr.String())
+	}
+
+	rawSpans, err := os.ReadFile(otlpPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", otlpPath, err)
+	}
+	var foundAttnSpan bool
+	for _, line := range strings.Split(strings.TrimSpace(string(rawSpans)), "\n") {
+		if line == "" {
+			continue
+		}
+		var sp deltaOTLPSpan
+		if err := json.Unmarshal([]byte(line), &sp); err != nil {
+			t.Fatalf("unmarshal span line: %v", err)
+		}
+		if sp.Name != "ServeAttention" {
+			continue
+		}
+		foundAttnSpan = true
+		for _, reqKey := range []string{"achieved_gbps", "pct_mem_ceiling", "bound", "sass_hot", "dram_throughput_pct", "sm_throughput_pct", "stall_shares_pct"} {
+			if _, ok := sp.Attrs[reqKey]; !ok {
+				t.Errorf("ServeAttention span missing NCUJoined attribute %q in %+v", reqKey, sp.Attrs)
+			}
+		}
+		break
+	}
+	if !foundAttnSpan {
+		t.Fatal("did not find ServeAttention kernel span in OTLP output")
+	}
+}
+
+func TestDeltaGateABBARegressionAndSpills(t *testing.T) {
+	dir := t.TempDir()
+
+	// 1. A/A noise-floor pair: identical / noise-floor captures must exit 0 under -gate.
+	t.Run("aa_noise_floor_passes_exit_0", func(t *testing.T) {
+		a1 := writeSyntheticEngineCapture(t, dir, "ours-a1", "ours", 1, 260, 80, 48, 0)
+		a2 := writeSyntheticEngineCapture(t, dir, "ours-a2", "ours", 1, 260, 80, 48, 0)
+		var out, stderr bytes.Buffer
+		if err := runDeltaCommand([]string{"-json", "-gate", "base=" + a1, "target=" + a2}, &out, &stderr); err != nil {
+			t.Fatalf("expected -gate to pass (exit 0) on A/A noise-floor pair, got: %v", err)
+		}
+		var rep DeltaReport
+		if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+			t.Fatal(err)
+		}
+		if rep.Gate == nil || !rep.Gate.Passed {
+			t.Fatalf("expected Gate.Passed=true on A/A pair, got %+v", rep.Gate)
+		}
+	})
+
+	// 2. Category with >= 5% step share regressing with ABBA sign-test p < 0.05 beyond A/A noise floor exits 3.
+	t.Run("category_ge_5pct_abba_regression_exits_3", func(t *testing.T) {
+		baseCap := writeSyntheticEngineCapture(t, dir, "ours-fast", "ours", 1, 258, 81, 48, 0)
+		regressedCap := writeSyntheticEngineCapture(t, dir, "ours-slow", "ours", 1, 594, 172, 48, 0)
+
+		var out, stderr bytes.Buffer
+		err := runDeltaCommand([]string{"-json", "-gate", "target=" + regressedCap, "base=" + baseCap}, &out, &stderr)
+		if err == nil {
+			t.Fatal("expected -gate to fail with exit code 3 on >= 5% share ABBA regression, got nil")
+		}
+		var ec *exitCodeError
+		if !errors.As(err, &ec) || ec.Code != 3 {
+			t.Fatalf("expected exitCodeError{Code: 3}, got %T: %v", err, err)
+		}
+		var rep DeltaReport
+		if uErr := json.Unmarshal(out.Bytes(), &rep); uErr != nil {
+			t.Fatalf("unmarshal report: %v", uErr)
+		}
+		if rep.Gate == nil || rep.Gate.Passed || len(rep.Gate.Regressions) == 0 {
+			t.Fatalf("expected Gate.Passed=false with regressions, got %+v", rep.Gate)
+		}
+		foundAttn := false
+		for _, r := range rep.Gate.Regressions {
+			if r.Metric == "attention_decode" {
+				foundAttn = true
+				if r.StepSharePct < 5.0 || r.ABBASignTestP >= 0.05 {
+					t.Errorf("unexpected regression stats for attention_decode: %+v", r)
+				}
+			}
+		}
+		if !foundAttn {
+			t.Errorf("expected attention_decode in Gate.Regressions, got %+v", rep.Gate.Regressions)
+		}
+	})
+
+	// 3. Kernel introducing STL / LDL (RoleLocalMem) spills exits 3 under -gate even without timing regression.
+	t.Run("stl_ldl_spill_exits_3", func(t *testing.T) {
+		cleanCap := writeSyntheticEngineCapture(t, dir, "ours-clean-sass", "ours", 1, 260, 80, 48, 0)
+		f, err := os.Open(cleanCap)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cap, err := cudacapture.Read(f)
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		spillSASS := []byte("\t.headerflags\t@\"EF_CUDA_SM90\"\n\t.section\t.text.ServeAttention4,\"ax\",@progbits\n.text.ServeAttention4:\n        /*0000*/                   MOV R1, c[0x0][0x28] ;\n        /*0010*/                   STL [R1+0x10], R2 ;\n        /*0020*/                   LDL R3, [R1+0x10] ;\n        /*0030*/                   EXIT ;\n")
+		cap.Files["kernels.sass"] = spillSASS
+		cap.Profile.Comments = nil
+		spillCap := filepath.Join(dir, "ours-spill-sass.pprof")
+		outF, err := os.Create(spillCap)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cudacapture.Write(outF, cap); err != nil {
+			outF.Close()
+			t.Fatal(err)
+		}
+		outF.Close()
+
+		var out, stderr bytes.Buffer
+		err = runDeltaCommand([]string{"-json", "-gate", "target=" + spillCap, "base=" + cleanCap}, &out, &stderr)
+		if err == nil {
+			t.Fatal("expected -gate to fail with exit code 3 on STL/LDL spill, got nil")
+		}
+		var ec *exitCodeError
+		if !errors.As(err, &ec) || ec.Code != 3 {
+			t.Fatalf("expected exitCodeError{Code: 3}, got %T: %v", err, err)
+		}
+		var rep DeltaReport
+		if uErr := json.Unmarshal(out.Bytes(), &rep); uErr != nil {
+			t.Fatalf("unmarshal report: %v", uErr)
+		}
+		if rep.Gate == nil || rep.Gate.Passed || len(rep.Gate.SpillViolations) == 0 {
+			t.Fatalf("expected Gate.Passed=false with SpillViolations, got %+v", rep.Gate)
 		}
 	})
 }

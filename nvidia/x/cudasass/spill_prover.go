@@ -222,9 +222,9 @@ func auditFunction(fn *Function, target string, rep *ptxasinfo.Report) CubinAudi
 	for _, inst := range fn.Instructions {
 		base := BaseOpcode(inst.Opcode)
 		switch {
-		case base == "STL":
+		case isLocalStore(inst.Opcode):
 			r.STL++
-		case base == "LDL":
+		case isLocalLoad(inst.Opcode):
 			r.LDL++
 		case tensorMMA(base):
 			r.TensorMMA++
