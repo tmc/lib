@@ -567,3 +567,59 @@ func TestPostProcessorSequence(t *testing.T) {
 		})
 	}
 }
+
+// TestLlama3PreTokenize checks the Llama 3 split against the pieces Hugging
+// Face's pre_tokenize_str returns. Besides the cases of
+// examples/llama-infer/testdata/tokenizer/cases.json, the file holds every
+// string of up to four runes over an alphabet of white space (space, tab,
+// newline, carriage return, U+0085, no-break space, U+2028, U+3000), letters,
+// a digit, a period and an apostrophe: the inputs on which the hand-written
+// \s+(?!\S) can differ from the real one. That directory's gen.py writes it.
+func TestLlama3PreTokenize(t *testing.T) {
+	data, err := os.ReadFile("testdata/llama3_pretokenize.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		PreTokenizer json.RawMessage `json:"pre_tokenizer"`
+		Cases        [][2]json.RawMessage
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
+		t.Fatal(err)
+	}
+	kind, prefix, err := parsePreTokenizer(file.PreTokenizer)
+	if err != nil || kind != splitLlama || prefix {
+		t.Fatalf("parsePreTokenizer = %v, %v, %v", kind, prefix, err)
+	}
+	if len(file.Cases) < 30000 {
+		t.Fatalf("%d cases, want at least 30000", len(file.Cases))
+	}
+	alphabet, _ := byteAlphabet()
+	failed := 0
+	for _, c := range file.Cases {
+		var text string
+		var want []string
+		if err := json.Unmarshal(c[0], &text); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(c[1], &want); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, p := range splitText(text, kind) {
+			var r []rune
+			for i := 0; i < len(p); i++ {
+				r = append(r, alphabet[p[i]])
+			}
+			got = append(got, string(r))
+		}
+		if !slices.Equal(got, want) && !(len(got) == 0 && len(want) == 0) {
+			if failed++; failed <= 10 {
+				t.Errorf("split %q = %q, want %q", text, got, want)
+			}
+		}
+	}
+	if failed > 0 {
+		t.Errorf("%d of %d cases differ from Hugging Face", failed, len(file.Cases))
+	}
+}

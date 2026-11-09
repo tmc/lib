@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/tmc/lib/hf/hftokenizer"
 )
 
 // Tokenizer represents an interface for encoding text and decoding token arrays.
@@ -30,19 +33,16 @@ type BpeTokenizer struct {
 	special      map[string]int32
 	specialNames []string
 
-	// byteLevel and ignoreMerges are set for a byte-level BPE
-	// tokenizer.json, such as Llama 3's.
-	byteLevel    *byteLevel
-	ignoreMerges bool
+	// hf is set for a byte-level BPE tokenizer.json, such as Llama 3's
+	// or Qwen's. It replaces every other field.
+	hf *hftokenizer.Tokenizer
 }
 
 type hfTokenizerSchema struct {
-	Normalizer   json.RawMessage `json:"normalizer"`
 	PreTokenizer json.RawMessage `json:"pre_tokenizer"`
 	Model        struct {
-		Vocab        map[string]int32 `json:"vocab"`
-		Merges       []any            `json:"merges"`
-		IgnoreMerges bool             `json:"ignore_merges"`
+		Vocab  map[string]int32 `json:"vocab"`
+		Merges []any            `json:"merges"`
 	} `json:"model"`
 	AddedTokens []struct {
 		ID      int32  `json:"id"`
@@ -52,6 +52,8 @@ type hfTokenizerSchema struct {
 
 // LoadHFTokenizer parses a Hugging Face tokenizer.json file, falling back to
 // a sibling SentencePiece tokenizer.model when tokenizer.json is absent.
+// A byte-level BPE file is loaded with hftokenizer, which returns an error
+// for a pipeline it does not support.
 func LoadHFTokenizer(path string) (*BpeTokenizer, error) {
 	if strings.HasSuffix(path, ".model") {
 		return LoadSentencePieceTokenizer(path)
@@ -71,12 +73,12 @@ func LoadHFTokenizer(path string) (*BpeTokenizer, error) {
 	if err := json.Unmarshal(data, &schema); err != nil {
 		return nil, fmt.Errorf("tokenizer: unmarshal json: %w", err)
 	}
-	bl, err := parseByteLevel(schema.PreTokenizer)
-	if err != nil {
-		return nil, fmt.Errorf("tokenizer: %w", err)
-	}
-	if bl != nil && len(schema.Normalizer) > 0 && string(schema.Normalizer) != "null" {
-		return nil, errors.New("tokenizer: byte-level tokenizer with a normalizer is not supported")
+	if hasByteLevel(schema.PreTokenizer) {
+		hf, err := hftokenizer.New(bytes.NewReader(data))
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		return &BpeTokenizer{hf: hf}, nil
 	}
 
 	vocab := schema.Model.Vocab
@@ -131,9 +133,28 @@ func LoadHFTokenizer(path string) (*BpeTokenizer, error) {
 		byteTokens:   byteTokens,
 		special:      special,
 		specialNames: specialNames,
-		byteLevel:    bl,
-		ignoreMerges: schema.Model.IgnoreMerges,
 	}, nil
+}
+
+// hasByteLevel reports whether a pre_tokenizer is ByteLevel or a
+// Sequence that contains it.
+func hasByteLevel(raw json.RawMessage) bool {
+	var pt struct {
+		Type          string            `json:"type"`
+		PreTokenizers []json.RawMessage `json:"pretokenizers"`
+	}
+	if json.Unmarshal(raw, &pt) != nil {
+		return false
+	}
+	if pt.Type == "ByteLevel" {
+		return true
+	}
+	for _, p := range pt.PreTokenizers {
+		if hasByteLevel(p) {
+			return true
+		}
+	}
+	return false
 }
 
 // LoadSentencePieceTokenizer parses a SentencePiece ModelProto file (tokenizer.model).
@@ -307,8 +328,13 @@ func NewByteTokenizer() *BpeTokenizer {
 	}
 }
 
-// Encode converts a string prompt into an array of token IDs.
+// Encode converts a string prompt into an array of token IDs. For a
+// byte-level tokenizer it matches Hugging Face's add_special_tokens=False:
+// callers add BOS.
 func (tok *BpeTokenizer) Encode(text string) ([]int32, error) {
+	if tok.hf != nil {
+		return tok.hf.EncodeRaw(text)
+	}
 	var tokens []int32
 	if len(tok.merges) > 0 || len(tok.scores) > 0 {
 		if bosID, ok := tok.vocab["<s>"]; ok {
@@ -368,10 +394,6 @@ func (tok *BpeTokenizer) encodeTextChunk(text string) ([]int32, error) {
 		}
 		return tokens, nil
 	}
-	if tok.byteLevel != nil {
-		return tok.encodeByteLevel(text)
-	}
-
 	var tokens []int32
 
 	// Check for SentencePiece prefix (\u2581) or GPT-2 prefix (Ġ)
@@ -410,27 +432,6 @@ func (tok *BpeTokenizer) encodeTextChunk(text string) ([]int32, error) {
 		}
 	}
 
-	return tokens, nil
-}
-
-// encodeByteLevel encodes text as Hugging Face does for a byte-level
-// BPE tokenizer.json: pre-tokenize, then encode each piece with BPE. With
-// ignore_merges, a piece that is itself in the vocabulary is one token.
-func (tok *BpeTokenizer) encodeByteLevel(text string) ([]int32, error) {
-	var tokens []int32
-	for _, p := range tok.byteLevel.preTokenize(text) {
-		if id, ok := tok.vocab[p]; ok && tok.ignoreMerges {
-			tokens = append(tokens, id)
-			continue
-		}
-		for _, s := range tok.bpe(p) {
-			id, ok := tok.vocab[s]
-			if !ok {
-				return nil, fmt.Errorf("tokenizer: no token for %q", s)
-			}
-			tokens = append(tokens, id)
-		}
-	}
 	return tokens, nil
 }
 
@@ -480,8 +481,8 @@ func (tok *BpeTokenizer) bpe(w string) []string {
 
 // Decode converts token IDs back into a reconstructed text string.
 func (tok *BpeTokenizer) Decode(tokens []int32) (string, error) {
-	if tok.byteLevel != nil {
-		return tok.decodeByteLevel(tokens), nil
+	if tok.hf != nil {
+		return tok.decodeHF(tokens), nil
 	}
 	var sb strings.Builder
 	for _, id := range tokens {
@@ -511,44 +512,26 @@ func (tok *BpeTokenizer) Decode(tokens []int32) (string, error) {
 	return sb.String(), nil
 }
 
-// decodeByteLevel maps the runes of each token back to the bytes they
-// stand for. Special tokens decode to their text. A token can end inside
-// a UTF-8 sequence, so decoding tokens one at a time can return invalid
-// UTF-8 that only their concatenation completes.
-func (tok *BpeTokenizer) decodeByteLevel(tokens []int32) string {
-	var sb strings.Builder
+// decodeHF returns the bytes of tokens. Special tokens decode to their
+// content and unknown IDs to <unk:N>. A token can end inside a UTF-8
+// sequence, so decoding tokens one at a time can return invalid UTF-8
+// that only their concatenation completes; stopFilter holds such a
+// suffix back from a stream.
+func (tok *BpeTokenizer) decodeHF(tokens []int32) string {
+	var b []byte
 	for _, id := range tokens {
-		s, ok := tok.invVocab[id]
-		if !ok {
-			fmt.Fprintf(&sb, "<unk:%d>", id)
-			continue
-		}
-		if _, ok := tok.special[s]; ok {
-			sb.WriteString(s)
-			continue
-		}
-		for _, r := range s {
-			if b, ok := runeBytes[r]; ok {
-				sb.WriteByte(b)
-			} else {
-				sb.WriteRune(r)
-			}
+		var ok bool
+		if b, ok = tok.hf.AppendToken(b, id); !ok {
+			b = fmt.Appendf(b, "<unk:%d>", id)
 		}
 	}
-	return sb.String()
+	return string(b)
 }
 
 // VocabSize returns the total vocabulary size.
 func (tok *BpeTokenizer) VocabSize() int {
-	return len(tok.vocab)
-}
-
-// SpecialTokens returns sorted special token IDs.
-func (tok *BpeTokenizer) SpecialTokens() []int32 {
-	var res []int32
-	for _, id := range tok.vocab {
-		res = append(res, id)
+	if tok.hf != nil {
+		return int(tok.hf.MaxTokenID()) + 1
 	}
-	sort.Slice(res, func(i, j int) bool { return res[i] < res[j] })
-	return res
+	return len(tok.vocab)
 }

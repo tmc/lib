@@ -6,8 +6,9 @@ implementation independent of llama-infer. Usage:
 	python gen.py LLAMA32_1B_TOKENIZER_JSON LLAMA3_8B_TOKENIZER_JSON
 
 The inputs are cases.json and the two tokenizer.json files. The outputs
-are hf_pretokenize.json (pre-tokenizer pieces of every case and of every
-string of up to 4 runes over a small alphabet) and hf_ids.json (token IDs).
+are hf_ids.json (token IDs) and, in hf/hftokenizer/testdata,
+llama3_pretokenize.json (pre-tokenizer pieces of every case and of every
+string of up to 4 runes over a small alphabet).
 """
 
 import hashlib
@@ -19,7 +20,7 @@ import sys
 import tokenizers
 from tokenizers import Tokenizer
 
-ALPHABET = [" ", "\n", "\r", "a", "s", "1", ".", "'", " "]
+ALPHABET = [" ", "\t", "\n", "\r", "\x85", "\u00a0", "\u2028", "\u3000", "a", "s", "1", ".", "'"]
 MAXLEN = 4
 BOS = 128000
 
@@ -49,7 +50,8 @@ def main():
         texts += ["".join(t) for t in itertools.product(ALPHABET, repeat=n)]
     pt = toks["llama-3.2-1b"].pre_tokenizer
     pieces = [[t, [p for p, _ in pt.pre_tokenize_str(t)]] for t in texts]
-    with open(os.path.join(here, "hf_pretokenize.json"), "w", encoding="utf-8") as f:
+    pretokenize = os.path.join(here, "../../../../hf/hftokenizer/testdata/llama3_pretokenize.json")
+    with open(pretokenize, "w", encoding="utf-8") as f:
         json.dump({"pre_tokenizer": pre, "cases": pieces}, f, ensure_ascii=False, separators=(",", ":"))
         f.write("\n")
 

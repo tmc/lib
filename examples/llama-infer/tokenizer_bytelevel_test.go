@@ -44,47 +44,6 @@ func readJSON(t *testing.T, name string, v any) {
 	}
 }
 
-// TestByteLevelPreTokenizeHF checks the Llama 3 pre-tokenizer, built from
-// the pre_tokenizer that tokenizer.json holds, against the pieces Hugging
-// Face's pre_tokenize_str returns. Besides the fixture cases, the file
-// holds every string of up to four runes over an alphabet of spaces,
-// newlines, carriage returns, no-break spaces, letters, digits, a period
-// and an apostrophe: the inputs on which the hand-written \s+(?!\S) can
-// differ from the real one.
-func TestByteLevelPreTokenizeHF(t *testing.T) {
-	var file struct {
-		PreTokenizer json.RawMessage `json:"pre_tokenizer"`
-		Cases        [][2]json.RawMessage
-	}
-	readJSON(t, "testdata/tokenizer/hf_pretokenize.json", &file)
-	bl, err := parseByteLevel(file.PreTokenizer)
-	if err != nil || bl == nil {
-		t.Fatalf("parseByteLevel = %v, %v", bl, err)
-	}
-	if len(file.Cases) < 7000 {
-		t.Fatalf("%d cases, want at least 7000", len(file.Cases))
-	}
-	failed := 0
-	for _, c := range file.Cases {
-		var text string
-		var want []string
-		if err := json.Unmarshal(c[0], &text); err != nil {
-			t.Fatal(err)
-		}
-		if err := json.Unmarshal(c[1], &want); err != nil {
-			t.Fatal(err)
-		}
-		if got := bl.preTokenize(text); !slices.Equal(got, want) && !(len(got) == 0 && len(want) == 0) {
-			if failed++; failed <= 10 {
-				t.Errorf("preTokenize(%q) = %q, want %q", text, got, want)
-			}
-		}
-	}
-	if failed > 0 {
-		t.Errorf("%d of %d cases differ from Hugging Face", failed, len(file.Cases))
-	}
-}
-
 // findTokenizerJSON returns a tokenizer.json in the Hugging Face cache
 // whose SHA-256 sum is sum, or "".
 func findTokenizerJSON(sum string) string {
@@ -180,7 +139,7 @@ func TestSentencePiecePinned(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tok.byteLevel != nil {
+			if tok.hf != nil {
 				t.Fatal("SentencePiece tokenizer loaded as byte-level")
 			}
 			if len(want) != len(texts) {
@@ -234,5 +193,38 @@ func TestSentencePieceJSONPinned(t *testing.T) {
 		if err != nil || !slices.Equal(got, tt.want) {
 			t.Errorf("Encode(%q) = %#v, %v, want %v", tt.text, got, err, tt.want)
 		}
+	}
+}
+
+// TestByteLevelDecodeEachToken checks that decoding a byte-level
+// tokenizer's tokens one at a time returns their raw bytes, not U+FFFD:
+// stopFilter can complete a split rune only from the bytes.
+func TestByteLevelDecodeEachToken(t *testing.T) {
+	tok, err := LoadHFTokenizer("../../hf/hftokenizer/testdata/llama.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tok.hf == nil {
+		t.Fatal("byte-level tokenizer not loaded with hftokenizer")
+	}
+	const text = "aé😀中 <tag>€"
+	ids, err := tok.Encode(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var each string
+	for _, id := range ids {
+		s, err := tok.Decode([]int32{id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		each += s
+	}
+	all, err := tok.Decode(ids)
+	if err != nil || all != text || each != text {
+		t.Fatalf("Decode = %q, %v; one at a time %q; want %q", all, err, each, text)
+	}
+	if got, _ := tok.Decode([]int32{-1}); got != "<unk:-1>" {
+		t.Fatalf("Decode(-1) = %q, want <unk:-1>", got)
 	}
 }
