@@ -2370,7 +2370,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 		launchMode = "graph"
 	} else if s.iket != nil && s.iket.hasLastGraph {
 		graphReplay = s.iket.lastGraphHit
-	} else if !s.eager && s.graphs[sh] != nil {
+	} else if !s.eager && s.graphs[sh.graphKey()] != nil {
 		graphReplay = true
 	}
 	if launchMode == "" {

@@ -6,8 +6,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -661,7 +663,7 @@ func TestServeFP8MixedStepGraph(t *testing.T) {
 	if _, err := step.run(context.Background(), prefill, []int{15}); err != nil {
 		t.Fatal(err)
 	}
-	if step.graphs[prefillSh] == nil {
+	if step.graphs[prefillSh.graphKey()] == nil {
 		t.Fatalf("fp8 prefill step shape %+v was not captured in step.graphs", prefillSh)
 	}
 
@@ -689,18 +691,22 @@ func TestServeFP8MixedStepGraph(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exec := step.graphs[mixedSh]
+	if mixedSh.sequenceTokens == 0 {
+		t.Fatalf("mixed step shape %+v has no sequence tokens; it cannot show that graphKey drops them", mixedSh)
+	}
+	exec := step.graphs[mixedSh.graphKey()]
 	if exec == nil {
-		t.Fatalf("fp8 mixed step shape %+v did not capture a CUDA graph (eager fallback active)", mixedSh)
+		t.Fatalf("fp8 mixed step shape %+v did not capture a CUDA graph (eager fallback active); captured keys: %v", mixedSh, slices.Collect(maps.Keys(step.graphs)))
 	}
 	graphsBefore := len(step.graphs)
+	t.Logf("mixed step %+v captured under key %+v; %d graphs captured", mixedSh, mixedSh.graphKey(), graphsBefore)
 
 	// Replay the same mixed shape a second time and verify the cached graph is reused and matches eager execution.
 	gotGraph2, err := step.run(context.Background(), mixed, mixedOuts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if step.graphs[mixedSh] != exec || len(step.graphs) != graphsBefore {
+	if step.graphs[mixedSh.graphKey()] != exec || len(step.graphs) != graphsBefore {
 		t.Fatalf("fp8 mixed step did not reuse captured graph: graphs=%d want %d", len(step.graphs), graphsBefore)
 	}
 

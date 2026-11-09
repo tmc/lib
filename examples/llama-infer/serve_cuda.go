@@ -1080,9 +1080,7 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 		s.runCtx = stepCtx
 		defer func() { s.runCtx = nil }()
 		err = s.dev.WithContext(func() error {
-			graphKey := sh
-			graphKey.sequenceTokens = 0
-			hadGraph := s.graphs[graphKey] != nil
+			hadGraph := s.graphs[sh.graphKey()] != nil
 			if measureHost {
 				t0 = time.Now()
 			}
@@ -1368,8 +1366,7 @@ func (s *serveStep) graph(sh serveShape) (*cudagraph.Exec, error) {
 
 // graphFor is graph, returning nil when eager is set.
 func (s *serveStep) graphFor(sh serveShape, eager bool) (*cudagraph.Exec, error) {
-	// Sequence lengths change trace cost, not the captured launch geometry.
-	sh.sequenceTokens = 0
+	sh = sh.graphKey()
 
 	if eager {
 		return nil, nil

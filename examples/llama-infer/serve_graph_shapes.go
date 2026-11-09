@@ -16,6 +16,14 @@ type serveShape struct {
 	sequenceTokens         uint64
 }
 
+// graphKey returns the key of sh's captured graph in serveStep.graphs.
+// Sequence lengths change trace cost, not the captured launch geometry,
+// so steps that differ only in sequenceTokens share a graph.
+func (sh serveShape) graphKey() serveShape {
+	sh.sequenceTokens = 0
+	return sh
+}
+
 func serveShapeForCounts(rows, outputs, singles int, tiles bool) serveShape {
 	sh := serveShape{rows: serveRows(rows), tiles: tiles}
 	if outputs > 0 {
