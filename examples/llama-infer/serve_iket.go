@@ -1282,7 +1282,7 @@ func (s *serveStep) expectedStepOps(sh serveShape) []*serveExpectedOp {
 }
 
 func rangeGridID(r iket.Range) int64 {
-	if (r.PayloadType == iket.PayloadI64 || r.PayloadType == iket.PayloadUI32 || r.PayloadType == iket.PayloadI32) && !r.PayloadVal.IsZero() {
+	if r.PayloadType == iket.PayloadI64 && !r.PayloadVal.IsZero() {
 		if gid, err := strconv.ParseInt(string(r.PayloadVal), 10, 64); err == nil && gid != 0 {
 			return gid
 		}
