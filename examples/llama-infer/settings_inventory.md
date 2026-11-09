@@ -6,7 +6,7 @@ All `llama-infer` serving settings, CLI flags, and bootstrap environment inputs 
 
 Non-graph live transitions (`live_next_step` with `graph_impact = none`, or `live_next_request`) validate and stage host resources (including step-log and trace output files) before acquiring `serveBackend.stepMu`, then swap the active snapshot pointer at the step boundary without capturing any CUDA graphs.
 
-With default settings (`serve.pre_capture_graphs = false`), `warmSettings` captures `0` CUDA graphs at startup or during live transitions, and missing shapes are captured on first use via `s.graph(sh)` (matching the `b9ede6838` baseline). When opt-in `serve.pre_capture_graphs = true` is enabled, `warmSettings` pre-captures the conservative shape set under `serveBackend.stepMu` because `serveStep` shares one device arena and CUDA stream; the resulting step-path stall duration is measured and recorded in `serveGraphWarmStats.DurationMS` and `Snapshot.WarmDurationMS`.
+With default settings (`serve.pre_capture_graphs = false`), `warmSettings` captures no bf16 CUDA graphs at startup or during live transitions; for fp8 it keeps the 9 decode graphs built at startup on the initial attach and re-captures those 9 shapes on a live transition. Other missing shapes are captured on first use via `s.graph(sh)` (matching the `b9ede6838` baseline). When opt-in `serve.pre_capture_graphs = true` is enabled, `warmSettings` pre-captures the conservative shape set under `serveBackend.stepMu` because `serveStep` shares one device arena and CUDA stream; the resulting step-path stall duration is measured and recorded in `serveGraphWarmStats.DurationMS` and `Snapshot.WarmDurationMS`.
 
 ## Registered Settings
 

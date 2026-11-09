@@ -62,8 +62,9 @@ func (b *serveBackend) setSettings(m *servesettings.Manager) error {
 // owns a single device arena and CUDA stream, opt-in live graph pre-capture
 // (serve.pre_capture_graphs=true) runs under stepMu and records the measured
 // step-path stall in warmStats.DurationMS and Snapshot.WarmDurationMS. With the
-// default serve.pre_capture_graphs=false, warmSettings captures 0 graphs on the
-// transition path and missing shapes are captured on first use.
+// default serve.pre_capture_graphs=false, warmSettings captures no bf16 graphs
+// on the transition path and re-captures only the 9 fp8 decode shapes; other
+// missing shapes are captured on first use.
 func (b *serveBackend) transitionSettings(ctx context.Context, prev, next *servesettings.Snapshot, activate func()) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -154,8 +155,9 @@ func (b *serveBackend) transitionSettings(ctx context.Context, prev, next *serve
 
 // warmSettings updates step kernel flags and, when serve.pre_capture_graphs is
 // enabled, pre-captures warm shapes. With default settings (pre_capture_graphs
-// false), 0 graphs are captured at startup or transition and missing shapes are
-// captured on first use via s.graph(sh).
+// false), the initial attach keeps the 9 fp8 decode graphs built at startup and
+// captures nothing new, a live transition re-captures only those 9 fp8 shapes,
+// and other missing shapes are captured on first use via s.graph(sh).
 func (b *serveBackend) warmSettings(ctx context.Context, next *servesettings.Snapshot) error {
 	s := b.step
 	if next.Prefill.BurstPrefillTokens > s.maxRows || next.Prefill.ChunkRows > s.maxRows {
