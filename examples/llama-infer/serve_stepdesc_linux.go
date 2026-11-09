@@ -118,6 +118,9 @@ func runReplayDescriptors(ctx context.Context, cfg Config, path string) error {
 	if err := enc.Encode(rep); err != nil {
 		return err
 	}
+	if rep.Truncated {
+		fmt.Fprintf(os.Stderr, "replay descriptors: the log ends inside step %d's records, as a killed server leaves it; replayed the %d steps before\n", rep.Steps+1, rep.Steps)
+	}
 	if d := rep.Diverged(); len(d) > 0 {
 		return fmt.Errorf("replay descriptors: %d of %d sequences diverged", len(d), len(rep.Seqs))
 	}
