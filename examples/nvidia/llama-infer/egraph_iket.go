@@ -711,6 +711,7 @@ func (ik *egraphIKET) spans(eg *egraphDecoder, step, pos int, ts []egraphTiming)
 		}
 		attrs["iket.stage.skew_ns"] = int64(t.durs[len(t.durs)-1] - t.durs[0])
 		attrs["iket.max_warp_skew_ns"] = int64(t.skew)
+		ik.tickAttrs(attrs, t.end-t.start)
 		body = append(body, cudaotlp.Span{TraceID: ik.traceID, SpanID: id, ParentID: g.id, Name: l.role.name(), Start: t.start, End: max(t.end, t.start+1), Attrs: attrs})
 		if mega {
 			for _, s := range t.stages {
@@ -735,6 +736,7 @@ func (ik *egraphIKET) spans(eg *egraphDecoder, step, pos int, ts []egraphTiming)
 				}
 				ik.planAttrs(sa, l.plan)
 				ik.kernelAttrs(sa, st.Kernel)
+				ik.tickAttrs(sa, s.end-s.start)
 				body = append(body, cudaotlp.Span{TraceID: ik.traceID, SpanID: egraphSpanID(ik.traceID, fmt.Sprintf("stage.%d.%d.%d", step, i, s.stage), step),
 					ParentID: id, Name: "egraph.stage." + strings.Join(l.stages[s.stage].ops, "+"), Start: s.start, End: max(s.end, s.start+1), Attrs: sa})
 			}
@@ -772,6 +774,22 @@ func (ik *egraphIKET) spans(eg *egraphDecoder, step, pos int, ts []egraphTiming)
 		})
 	}
 	return append(out, body...)
+}
+
+// tickAttrs sets attrs' description of a duration of ns measured on the
+// device timer, when its tick is known: iket.tick_ns, the duration in whole
+// ticks, and iket.below_tick when that is at most one. Both ends of a span
+// are rounded to a tick, so a span of one tick lasted anywhere from none to
+// two: L4's timer ticks every 1,024 ns, and its 1.02 and 2.05 us kernels
+// are readings of one and two ticks, not durations.
+func (ik *egraphIKET) tickAttrs(attrs map[string]any, ns uint64) {
+	tick := ik.clock.tickNs
+	if tick == 0 {
+		return
+	}
+	attrs["iket.tick_ns"] = int64(tick)
+	attrs["iket.duration_ticks"] = int64(ns / tick)
+	attrs["iket.below_tick"] = ns/tick <= 1
 }
 
 // planAttrs sets attrs' e-graph provenance of plan p: its name, signature

@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/cudaotlp"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
 )
 
@@ -70,5 +71,48 @@ func TestEgraphIKETWallClock(t *testing.T) {
 	if raw[0].Attrs["clock.domain"] != "device_globaltimer" || raw[0].Attrs["capture.start_unix_ns"] != nil || raw[1].Start != device {
 		t.Errorf("uncalibrated: domain %v capture.start_unix_ns %v start %d, want device_globaltimer, none, %d",
 			raw[0].Attrs["clock.domain"], raw[0].Attrs["capture.start_unix_ns"], raw[1].Start, device)
+	}
+}
+
+// TestEgraphIKETTickFloor checks that kernel and stage spans of at most one
+// tick of the device timer say so, and longer ones do not; with no
+// measured tick, no span claims a resolution.
+func TestEgraphIKETTickFloor(t *testing.T) {
+	cfg := llama32_1B
+	for _, mega := range []bool{false, true} {
+		eg := newBoundIKETDecoder(t, &cfg, egraphOptions{Profile: mustProfile(t, "GB10"), Attn: true, AttnSplits: -1, Mega: mega, IKET: true})
+		ik := eg.ik
+		ik.traceID = egraphSpanID("test", "trace", 0)
+		// Launch i lasts 1024 ns when i is even, 1024·5 ns when odd.
+		ts, err := ik.timings(eg, fakeStepBuffers(t, eg, func(i int) uint64 { return 1024 * uint64(1+4*(i%2)) }))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range ik.spans(eg, 0, 9, ts) {
+			if _, ok := s.Attrs["iket.tick_ns"]; ok {
+				t.Fatalf("%s: iket.tick_ns with no measured tick", s.Name)
+			}
+		}
+		ik.clock.tickNs = 1024
+		below, above := 0, 0
+		for _, s := range ik.spans(eg, 0, 9, ts) {
+			kind := s.Attrs["span_kind"]
+			if kind != cudaotlp.SpanKindKernel && kind != cudaotlp.SpanKindIKETStage {
+				continue
+			}
+			ns := s.Attrs["duration_ns"].(int64)
+			want := ns <= 1024+1023
+			if s.Attrs["iket.tick_ns"] != int64(1024) || s.Attrs["iket.duration_ticks"] != ns/1024 || s.Attrs["iket.below_tick"] != want {
+				t.Errorf("mega=%v %s of %d ns: tick %v ticks %v below %v", mega, s.Name, ns, s.Attrs["iket.tick_ns"], s.Attrs["iket.duration_ticks"], s.Attrs["iket.below_tick"])
+			}
+			if want {
+				below++
+			} else {
+				above++
+			}
+		}
+		if below == 0 || above == 0 {
+			t.Errorf("mega=%v: %d spans below a tick and %d above; the test needs both", mega, below, above)
+		}
 	}
 }
