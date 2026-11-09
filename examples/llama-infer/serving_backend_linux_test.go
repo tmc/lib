@@ -49,6 +49,7 @@ func TestRealCUDAContinuousServing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = closeCUDAEngine(cfg) })
 	prompts := [][]int32{{41, 42}, {43, 44}}
 	want := make([][]int32, len(prompts))
 	for i, prompt := range prompts {
@@ -119,6 +120,7 @@ func TestRealCUDAProductionServingStress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = closeCUDAEngine(cfg) })
 	// The backend's batched prefill uses scratch storage that lives as long
 	// as the engine and is made on first use. Make it before the baseline,
 	// so that the baseline holds only the backend's own storage, which
@@ -293,6 +295,10 @@ func TestRealCUDAProductionServingShutdown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = closeCUDAEngine(cfg) })
+	if err := engine.preparePrefillScratch(); err != nil {
+		t.Fatal(err)
+	}
 	baseline, _ := engine.memory.Snapshot()
 	backendValue, err := newPlatformServingBackend(engine, cfg, 1)
 	if err != nil {
@@ -399,11 +405,13 @@ func TestRealCUDAProductionDecodeUsesSharedWeightBatch(t *testing.T) {
 		t.Skip("LLAMA_MODEL_PATH is empty")
 	}
 	for _, fused := range []bool{false, true} {
+		fusedCfg := Llama3_2_1BConfig(path)
+		fusedCfg.MaxSeqLen = 8
+		fusedCfg.FuseEGraph = fused
+		t.Cleanup(func() { _ = closeCUDAEngine(fusedCfg) })
 		for _, width := range []int{1, 2, 4, 8} {
 			t.Run(fmt.Sprintf("fused=%t/B%d", fused, width), func(t *testing.T) {
-				cfg := Llama3_2_1BConfig(path)
-				cfg.MaxSeqLen = 8
-				cfg.FuseEGraph = fused
+				cfg := fusedCfg
 				engine, err := GetOrCompileEngine(cfg)
 				if err != nil {
 					t.Fatal(err)
@@ -492,6 +500,7 @@ func TestRealCUDAProductionDecodeUsesSharedWeightBatch(t *testing.T) {
 				t.Logf("receipt batch=%d weight_launches=%d independent_weight_launches=%d matrix_launches=%d observed_requests=%d observed_sha256=%s", width, launches.WeightLaunches, launches.IndependentWeightLaunches, launches.MatrixLaunches, len(observed), observed[0].FullLogitsSHA256)
 			})
 		}
+		_ = closeCUDAEngine(fusedCfg)
 	}
 }
 
@@ -500,6 +509,9 @@ func TestRealCUDABenchmarkControlLedger(t *testing.T) {
 	if path == "" {
 		t.Skip("LLAMA_MODEL_PATH is empty")
 	}
+	baseCfg := Llama3_2_1BConfig(path)
+	baseCfg.MaxSeqLen = 8
+	t.Cleanup(func() { _ = closeCUDAEngine(baseCfg) })
 	for _, test := range []struct {
 		arm       string
 		wantWaves int
@@ -509,8 +521,7 @@ func TestRealCUDABenchmarkControlLedger(t *testing.T) {
 		{"llama-infer-serial", 4, 1},
 	} {
 		t.Run(test.arm, func(t *testing.T) {
-			cfg := Llama3_2_1BConfig(path)
-			cfg.MaxSeqLen = 8
+			cfg := baseCfg
 			engine, err := GetOrCompileEngine(cfg)
 			if err != nil {
 				t.Fatal(err)

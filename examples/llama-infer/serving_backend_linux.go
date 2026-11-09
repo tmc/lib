@@ -96,6 +96,9 @@ type cudaPrefixHold struct {
 const servingBatchWait = 0
 
 func newPlatformServingBackend(engine *ModelEngine, cfg Config, capacity int) (servingBackend, error) {
+	if err := engine.checkOpen(); err != nil {
+		return nil, err
+	}
 	if engine == nil || engine.dev == nil || engine.weights == nil || engine.scratch == nil || engine.stream == nil {
 		return nil, fmt.Errorf("%w: incomplete CUDA engine", errServingBackendUnavailable)
 	}

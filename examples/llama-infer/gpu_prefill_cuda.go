@@ -12,6 +12,9 @@ import (
 const cudaPrefillRows = 32
 
 func (eng *ModelEngine) preparePrefillScratch() error {
+	if err := eng.checkOpen(); err != nil {
+		return err
+	}
 	if eng.prefillScratch != nil {
 		return nil
 	}
@@ -51,6 +54,9 @@ func (eng *ModelEngine) preparePrefillScratch() error {
 // Within attention, rows are stored and attended in increasing position order,
 // so a query can see its prefix and itself, but never a future prompt row.
 func gpuBatchedPrefillPassKVMeasured(eng *ModelEngine, skv *SequenceKVCache, tokens []int32, startPos int) (int32, uint64, error) {
+	if err := eng.checkOpen(); err != nil {
+		return 0, 0, err
+	}
 	if eng == nil || eng.dev == nil || eng.stream == nil || eng.weights == nil || eng.scratch == nil {
 		return 0, 0, errors.New("cuda prefill: incomplete engine")
 	}

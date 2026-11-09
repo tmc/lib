@@ -137,6 +137,8 @@ type ModelEngine struct {
 	// kernels and scratch, and the single-stream cache. Both nil otherwise.
 	fp8             *fp8KVRuntime
 	fp8Main         *cudakv.FP8Cache
+	attnMod         *cuda.Module
+	sampleMod       *cuda.Module
 	attnFn          *boundedKernel
 	sampleFn        *cuda.Kernel
 	mCfg            ModelConfig
@@ -153,6 +155,16 @@ type ModelEngine struct {
 	memory          *cudamem.Tracker
 	benchmarkSerial bool
 	tracer          *cudaTracer
+	closed          bool
+}
+
+var errCUDAEngineClosed = errors.New("cuda engine is closed")
+
+func (eng *ModelEngine) checkOpen() error {
+	if eng != nil && eng.closed {
+		return errCUDAEngineClosed
+	}
+	return nil
 }
 
 // CheckpointReceipt returns the validated tensor-consumption account.
@@ -229,6 +241,9 @@ func (eng *ModelEngine) prefixCacheAvailable() bool {
 
 // ReadLogits returns a copy of the final logits computed in the last forward pass.
 func (eng *ModelEngine) ReadLogits() ([]float32, error) {
+	if err := eng.checkOpen(); err != nil {
+		return nil, err
+	}
 	if eng == nil {
 		return nil, errors.New("read logits: nil engine")
 	}
@@ -256,6 +271,9 @@ func (eng *ModelEngine) ReadLogits() ([]float32, error) {
 
 // ResetKV zeroes out the entire KV cache buffer on device and resets position.
 func (eng *ModelEngine) ResetKV() error {
+	if err := eng.checkOpen(); err != nil {
+		return err
+	}
 	if eng == nil {
 		return nil
 	}
@@ -276,6 +294,9 @@ func (eng *ModelEngine) ResetKV() error {
 
 // MutateWeightForTest alters a single weight element in GPU memory and returns a restore function.
 func (eng *ModelEngine) MutateWeightForTest(layerIndex, elemIndex int, delta float32) (func(), error) {
+	if err := eng.checkOpen(); err != nil {
+		return nil, err
+	}
 	if eng == nil || eng.weights == nil {
 		return nil, errors.New("mutate weight: nil engine or weights")
 	}
@@ -320,18 +341,21 @@ func (eng *ModelEngine) MutateWeightForTest(layerIndex, elemIndex int, delta flo
 
 var (
 	cudaEngineCache = make(map[cudaEngineKey]*ModelEngine)
+	cudaEngineSeq   int
 	cudaEngineMu    sync.Mutex
 )
 
 type cudaEngineKey struct {
-	name       string
-	modelPath  string
-	dim        int
-	hiddenDim  int
-	vocabSize  int
-	maxSeqLen  int
-	precision  string
-	fuseEGraph bool
+	name         string
+	modelPath    string
+	dim          int
+	hiddenDim    int
+	vocabSize    int
+	maxSeqLen    int
+	weightDType  WeightDType
+	fp8Serve     bool
+	rawPrecision string
+	fuseEGraph   bool
 	// pagedKV is the environment switch at compile time, so a process that
 	// compiles one config both ways holds two engines rather than one.
 	pagedKV   bool
@@ -340,19 +364,111 @@ type cudaEngineKey struct {
 }
 
 func cudaEngineCacheKey(cfg Config) cudaEngineKey {
-	return cudaEngineKey{
-		name:       cfg.Name,
-		modelPath:  cfg.ModelPath,
-		dim:        cfg.Dim,
-		hiddenDim:  cfg.HiddenDim,
-		vocabSize:  cfg.VocabSize,
-		maxSeqLen:  cfg.MaxSeqLen,
-		precision:  cfg.Precision,
-		fuseEGraph: cfg.FuseEGraph,
-		pagedKV:    pagedKVEnabled(),
-		fp8KV:      fp8KVEnabled(),
-		cudaGraph:  cudaGraphEnabled(),
+	fp8Serve := cfg.Precision == "fp8" || cfg.Precision == "FP8"
+	precision := cfg.Precision
+	if fp8Serve {
+		precision = "bf16"
 	}
+	weightDType, err := ParseWeightDType(precision)
+	var rawPrecision string
+	if err != nil {
+		rawPrecision = cfg.Precision
+	}
+	return cudaEngineKey{
+		name:         cfg.Name,
+		modelPath:    cfg.ModelPath,
+		dim:          cfg.Dim,
+		hiddenDim:    cfg.HiddenDim,
+		vocabSize:    cfg.VocabSize,
+		maxSeqLen:    cfg.MaxSeqLen,
+		weightDType:  weightDType,
+		fp8Serve:     fp8Serve,
+		rawPrecision: rawPrecision,
+		fuseEGraph:   cfg.FuseEGraph,
+		pagedKV:      pagedKVEnabled(),
+		fp8KV:        fp8KVEnabled(),
+		cudaGraph:    cudaGraphEnabled(),
+	}
+}
+
+func (eng *ModelEngine) close() error {
+	if eng == nil || eng.closed {
+		return nil
+	}
+	eng.generateMu.Lock()
+	defer eng.generateMu.Unlock()
+	if eng.closed {
+		return nil
+	}
+	eng.closed = true
+	var errs []error
+	errs = append(errs, eng.closeTracer())
+	if eng.kvCache != nil {
+		errs = append(errs, eng.kvCache.Close())
+		eng.kvCache = nil
+	}
+	if eng.fp8Main != nil {
+		errs = append(errs, eng.fp8Main.Close())
+		eng.fp8Main = nil
+	}
+	if eng.fp8 != nil {
+		errs = append(errs, eng.fp8.Close())
+		eng.fp8 = nil
+	}
+	if eng.paged != nil {
+		errs = append(errs, eng.paged.Close())
+		eng.paged = nil
+	}
+	eng.pagedMain = nil
+	if eng.sampleMod != nil {
+		errs = append(errs, eng.sampleMod.Close())
+		eng.sampleMod = nil
+	}
+	if eng.attnMod != nil {
+		errs = append(errs, eng.attnMod.Close())
+		eng.attnMod = nil
+	}
+	eng.attnFn = nil
+	eng.sampleFn = nil
+	if eng.modules != nil {
+		errs = append(errs, eng.modules.Close())
+		eng.modules = nil
+	}
+	if eng.prefillScratch != nil {
+		eng.prefillScratch.Free()
+		eng.prefillScratch = nil
+	}
+	if eng.scratch != nil {
+		eng.scratch.Free()
+		eng.scratch = nil
+	}
+	if eng.weights != nil {
+		eng.weights.Free()
+		eng.weights = nil
+	}
+	if eng.stream != nil {
+		errs = append(errs, eng.stream.Close())
+		eng.stream = nil
+	}
+	if eng.dev != nil {
+		errs = append(errs, eng.dev.Close())
+		eng.dev = nil
+	}
+	return errors.Join(errs...)
+}
+
+func closeCUDAEngine(cfg Config) error {
+	cudaEngineMu.Lock()
+	key := cudaEngineCacheKey(cfg)
+	eng, ok := cudaEngineCache[key]
+	if ok {
+		delete(cudaEngineCache, key)
+	}
+	cudaEngineMu.Unlock()
+	if !ok {
+		return nil
+	}
+	return eng.close()
 }
 
 // GetOrCompileEngine is the universal entrypoint for obtaining the GPU engine.
@@ -361,14 +477,18 @@ func GetOrCompileEngine(cfg Config) (*ModelEngine, error) {
 }
 
 // GetOrCompileCudaEngine builds or reuses the compiled CUDA engine per model config.
-func GetOrCompileCudaEngine(cfg Config) (_ *ModelEngine, resultErr error) {
+func GetOrCompileCudaEngine(cfg Config) (*ModelEngine, error) {
 	cudaEngineMu.Lock()
 	defer cudaEngineMu.Unlock()
 
 	key := cudaEngineCacheKey(cfg)
-	if eng, ok := cudaEngineCache[key]; ok {
+	if eng, ok := cudaEngineCache[key]; ok && !eng.closed {
 		return eng, nil
 	}
+	return compileCudaEngineLocked(key, cfg)
+}
+
+func compileCudaEngineLocked(key cudaEngineKey, cfg Config) (_ *ModelEngine, resultErr error) {
 	if key.pagedKV && cudaGraphEnabled() {
 		return nil, errors.New("LLAMA_INFER_PAGED_KV=1 and LLAMA_INFER_CUDA_GRAPH=1 are exclusive: the paged step is not graph-captured")
 	}
@@ -552,7 +672,7 @@ func GetOrCompileCudaEngine(cfg Config) (_ *ModelEngine, resultErr error) {
 	// per config, so a second config in one process gets its own file rather
 	// than truncating the first. The lock is held, so the count is stable.
 	if *kernelReportPath != "" {
-		if err := writeKernelReport(engineOutputPath(*kernelReportPath, len(cudaEngineCache)), modules); err != nil {
+		if err := writeKernelReport(engineOutputPath(*kernelReportPath, cudaEngineSeq), modules); err != nil {
 			return nil, fmt.Errorf("kernel report: %w", err)
 		}
 	}
@@ -644,6 +764,8 @@ func GetOrCompileCudaEngine(cfg Config) (_ *ModelEngine, resultErr error) {
 		pagedMain:   pagedMain,
 		fp8:         fp8,
 		fp8Main:     fp8Main,
+		attnMod:     attnMod,
+		sampleMod:   sampleMod,
 		attnFn:      attnFn,
 		sampleFn:    sampleFn,
 		mCfg:        mCfg,
@@ -656,11 +778,12 @@ func GetOrCompileCudaEngine(cfg Config) (_ *ModelEngine, resultErr error) {
 		memory:      memory,
 	}
 
-	if eng.tracer, err = newCUDATracer(context.Background(), engineOutputPath(*cudaTracePath, len(cudaEngineCache)), stream); err != nil {
+	if eng.tracer, err = newCUDATracer(context.Background(), engineOutputPath(*cudaTracePath, cudaEngineSeq), stream); err != nil {
 		return nil, err
 	}
 
 	cudaEngineCache[key] = eng
+	cudaEngineSeq++
 	committed = true
 	return eng, nil
 }
@@ -685,6 +808,9 @@ func (skv *SequenceKVCache) usable() bool {
 
 // NewSequenceKV allocates an isolated KV-cache for a sequence on CUDA.
 func (eng *ModelEngine) NewSequenceKV(cfg Config) (*SequenceKVCache, error) {
+	if err := eng.checkOpen(); err != nil {
+		return nil, err
+	}
 	if eng == nil || eng.dev == nil {
 		return nil, errors.New("new sequence kv: nil engine or device")
 	}
@@ -798,6 +924,13 @@ func runPlatform(ctx context.Context, cfg Config) error {
 
 // GPUPrefillPassKV executes prompt prefill across promptTokens using an isolated SequenceKVCache.
 func GPUPrefillPassKV(eng *ModelEngine, cfg Config, skv *SequenceKVCache, promptTokens []int32) (int32, error) {
+	if err := eng.checkOpen(); err != nil {
+		return 0, err
+	}
+	if eng == nil {
+		_, _, err := gpuSerialPrefillPassKVMeasured(nil, cfg, skv, promptTokens)
+		return 0, err
+	}
 	var tok int32
 	err := eng.tracer.region(context.Background(), "prefill", "llama-infer", func() error {
 		var err error
@@ -812,6 +945,9 @@ func gpuPrefillPassKVMeasured(eng *ModelEngine, cfg Config, skv *SequenceKVCache
 }
 
 func gpuSerialPrefillPassKVMeasured(eng *ModelEngine, cfg Config, skv *SequenceKVCache, promptTokens []int32) (int32, uint64, error) {
+	if err := eng.checkOpen(); err != nil {
+		return 0, 0, err
+	}
 	if len(promptTokens) == 0 {
 		return 0, 0, nil
 	}
@@ -842,6 +978,9 @@ func gpuSerialPrefillPassKVMeasured(eng *ModelEngine, cfg Config, skv *SequenceK
 
 // GPUForwardPassKV executes a single decode step using an isolated SequenceKVCache.
 func GPUForwardPassKV(eng *ModelEngine, cfg Config, skv *SequenceKVCache, tokenID int32, pos int) (int32, error) {
+	if err := eng.checkOpen(); err != nil {
+		return 0, err
+	}
 	if eng == nil {
 		return 0, errors.New("forward pass: nil engine")
 	}
@@ -885,6 +1024,13 @@ func gpuEnginePrefill(eng *ModelEngine, cfg Config, promptTokens []int32) (int32
 // GPUBatchedPrefillPassKV processes prompt rows with matrix projections,
 // preserving cache positions before startPos. Callers must serialize engine use.
 func GPUBatchedPrefillPassKV(eng *ModelEngine, cfg Config, skv *SequenceKVCache, promptTokens []int32, startPos int) (int32, error) {
+	if err := eng.checkOpen(); err != nil {
+		return 0, err
+	}
+	if eng == nil {
+		_, _, err := gpuBatchedPrefillPassKVMeasured(nil, skv, promptTokens, startPos)
+		return 0, err
+	}
 	var tok int32
 	err := eng.tracer.region(context.Background(), "batched-prefill", "llama-infer", func() error {
 		var err error
@@ -950,11 +1096,17 @@ func (eng *ModelEngine) Generate(ctx context.Context, cfg Config, prompt string,
 	if maxTokens <= 0 {
 		maxTokens = 64
 	}
+	if err := eng.checkOpen(); err != nil {
+		return err
+	}
 	if eng == nil {
 		return errors.New("cuda engine: nil engine")
 	}
 	eng.generateMu.Lock()
 	defer eng.generateMu.Unlock()
+	if err := eng.checkOpen(); err != nil {
+		return err
+	}
 	if eng.dev == nil {
 		// Mock simulation fallback when initialized without GPU device (e.g. unit tests)
 		for step := 0; step < maxTokens; step++ {
