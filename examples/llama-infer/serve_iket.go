@@ -1100,6 +1100,8 @@ func serveIKETToOTLP(
 // ServeStepOTLPOptions configures the 6-level hierarchical OTel trace emission
 // for a serveStep execution.
 type ServeStepOTLPOptions struct {
+	requestSnapshot         *servesettings.Snapshot
+	requestOwned            bool
 	TraceID                 string
 	SessionSpanID           string
 	EmitSessionSpan         bool
@@ -2301,12 +2303,15 @@ func (s *serveStep) stepHierarchyToOTLP(
 		cal = s.iket.cal
 	}
 
-	traceOpts, err := traceOptionsFromSettings(s.runtimeSnapshot)
-	if err != nil {
-		return nil, nil, err
-	}
+	var traceOpts IKETTraceOptions
 	if opts != nil && opts.TraceOpts != nil {
 		traceOpts = *opts.TraceOpts
+	} else {
+		var err error
+		traceOpts, err = traceOptionsFromSettings(s.runtimeSnapshot)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 
 	traceID := "4bf92f3577b34da6a3ce929d0e0e4736"
@@ -2905,12 +2910,22 @@ func (s *serveStep) stepHierarchyToOTLP(
 	if traceOpts.MaxSpans > 0 && len(out) > traceOpts.MaxSpans {
 		out, _ = enforceSpanCap(out, traceOpts.MaxSpans)
 	}
-	if snap := s.runtimeSnapshot; snap != nil {
-		step := s.traceStepID
+	requestOwned := opts != nil && opts.requestOwned
+	var snap *servesettings.Snapshot
+	if requestOwned {
+		snap = opts.requestSnapshot
+	} else {
+		snap = s.runtimeSnapshot
+	}
+	if snap != nil {
+		step := uint64(0)
+		if !requestOwned {
+			step = s.traceStepID
+		}
 		if opts != nil {
 			step = uint64(opts.StepIndex)
 		}
-		if !s.traceSelectionValid || s.traceSelectionStep != step || s.traceSelectionGeneration != snap.Generation {
+		if !requestOwned && (!s.traceSelectionValid || s.traceSelectionStep != step || s.traceSelectionGeneration != snap.Generation) {
 			now := time.Now()
 			var ttft, itl time.Duration
 			if !s.traceTTFTStart.IsZero() {
@@ -2926,8 +2941,12 @@ func (s *serveStep) stepHierarchyToOTLP(
 			s.traceSelectionKeep, s.traceSampleRate, s.traceReason = s.traceBudget.selectStep(snap.Tracing, step, now, ttft, itl, s.traceFailed, events)
 			s.traceSelectionValid, s.traceSelectionStep, s.traceSelectionGeneration = true, step, snap.Generation
 		}
-		if !s.traceSelectionKeep {
+		if !requestOwned && !s.traceSelectionKeep {
 			return nil, allSummaries, nil
+		}
+		sampleRate, reason := 1, "request"
+		if !requestOwned {
+			sampleRate, reason = s.traceSampleRate, s.traceReason
 		}
 		for i := range out {
 			attrs := out[i].Attrs
@@ -2941,15 +2960,17 @@ func (s *serveStep) stepHierarchyToOTLP(
 			attrs["settings.scheduler_version"] = snap.Scheduler.Version
 			attrs["settings.prefill_version"] = snap.Prefill.Version
 			attrs["settings.tracing_version"] = snap.Tracing.Version
-			attrs["graph.eager_fallback"] = s.graphFallback
-			attrs["decode_rows"], attrs["prefill_rows"] = s.traceDecodeRows, s.tracePromptRows
+			if !requestOwned {
+				attrs["graph.eager_fallback"] = s.graphFallback
+				attrs["decode_rows"], attrs["prefill_rows"] = s.traceDecodeRows, s.tracePromptRows
+			}
 			attrs["step_id"] = step
-			attrs["SampleRate"], attrs["trace.selection_reason"] = s.traceSampleRate, s.traceReason
+			attrs["SampleRate"], attrs["trace.selection_reason"] = sampleRate, reason
 			for j := range out[i].Events {
 				if out[i].Events[j].Attrs == nil {
 					out[i].Events[j].Attrs = make(map[string]any)
 				}
-				out[i].Events[j].Attrs["SampleRate"] = s.traceSampleRate
+				out[i].Events[j].Attrs["SampleRate"] = sampleRate
 			}
 		}
 	}
@@ -3161,6 +3182,7 @@ type serveRequestTrace struct {
 
 // A serveTraceJob is one traced step on its way to export.
 type serveTraceJob struct {
+	snapshot    *servesettings.Snapshot
 	id          int64
 	slot        int
 	sub         bool
@@ -3260,7 +3282,7 @@ func (rt *serveRequestTrace) plan(id uint64, sh serveShape, p *serveStepTrace) *
 	frozen.bindings = append([]traceRowBinding(nil), p.bindings...)
 	frozen.outputs = append([]int(nil), p.outputs...)
 	frozen.singles = append([]int(nil), p.singles...)
-	job := &serveTraceJob{id: int64(id), slot: slot, sh: sh, plan: &frozen, members: members}
+	job := &serveTraceJob{snapshot: rt.step.runtimeSnapshot, id: int64(id), slot: slot, sh: sh, plan: &frozen, members: members}
 	for _, m := range members {
 		job.sub = job.sub || m.trace.SubStages
 	}
@@ -3428,13 +3450,15 @@ func (rt *serveRequestTrace) finishJob(d *decodedTraceJob) {
 		fullOpts.MaxSpans = 0
 		fullOpts.HasLayerFilter = false
 		exportOpts := &ServeStepOTLPOptions{
-			TraceID:       m.trace.TraceID,
-			SessionSpanID: m.trace.SpanID,
-			StepIndex:     int(job.id),
-			Phase:         phase,
-			BatchRows:     p.decodeRows + p.prefillRows,
-			Calibration:   &iket.ClockCalibration{HostBaseNs: job.hostStartNs, DeviceBaseNs: minTick, Scale: 1},
-			TraceOpts:     &fullOpts,
+			requestOwned:    true,
+			requestSnapshot: job.snapshot,
+			TraceID:         m.trace.TraceID,
+			SessionSpanID:   m.trace.SpanID,
+			StepIndex:       int(job.id),
+			Phase:           phase,
+			BatchRows:       p.decodeRows + p.prefillRows,
+			Calibration:     &iket.ClockCalibration{HostBaseNs: job.hostStartNs, DeviceBaseNs: minTick, Scale: 1},
+			TraceOpts:       &fullOpts,
 			StepAttrs: map[string]any{
 				"serve.decode_rows":         p.decodeRows,
 				"serve.prompt_rows":         p.prefillRows,
