@@ -38,3 +38,31 @@ kernel spanning all stages of one or more layers, but only the AOT bundle
 exporter calls it, and nothing outside tests calls the exporter. No command
 runs the whole decoder as one launch. No performance result for these paths
 is recorded here.
+
+### Clock-qualified holdout promotion
+
+`SelectMeasuredWithHoldout` accepts historical duration-only holdout evidence,
+whose `ABBASummary.ClocksChecked` remains false. Neither `Pass` on such a
+summary nor enabling run-level telemetry establishes clock qualification for
+those historical arms.
+
+A non-nil `HoldoutGateConfig.Telemetry` requests fresh measurements. Supply the
+measured GPU's `nvtelemetry.Monitor` and a `RunArm` callback that executes and
+synchronizes the baseline or candidate and returns TPOT. The gate executes
+A1/B1/B2/A2 for each existing holdout block and obtains each `Monitor.Window`
+from monitor timestamps immediately around that arm. It does not attach new
+telemetry to old durations. Missing monitors, callbacks, or windows, trial
+errors, and clock-gate failures reject promotion.
+
+Each arm must last long enough to obtain at least five total samples and five
+clock readings. Effective coverage must reach 80%: the monitor's time coverage
+(the fraction of the arm covered by retained sample periods) multiplied by the
+fraction of retained samples with an SM clock reading. Sparse or overwritten
+sample histories cannot qualify just because their remaining means agree. `nvtelemetry.Stable` rejects nonpositive/nonfinite clocks,
+unavailable or active clock-event reasons, and observed min/max SM clock
+spread exceeding 2%. Any nonzero clock-event mask refuses qualification,
+including power-cap, thermal/hardware slowdown, idle, application-clock-setting,
+and unknown bits. This conservative policy has no exemption for equally
+power-capped arms. The refusal names the reason bits or reports the sample and
+coverage floors. The receipt records `ClocksChecked` and `ClockDrift`;
+clock qualification requires `ClocksChecked=true` and a passing summary.

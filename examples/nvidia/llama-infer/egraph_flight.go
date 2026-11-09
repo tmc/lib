@@ -20,6 +20,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
 	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/qualify"
+	"github.com/tmc/lib/nvidia/x/nvtelemetry"
 	"github.com/tmc/lib/nvidia/x/pairedtiming"
 )
 
@@ -62,6 +63,10 @@ type HoldoutGateConfig struct {
 	ExpectedCandidateDigest [32]byte
 	RequireAANull           bool
 	PairTimeUnit            time.Duration
+
+	// Telemetry requests fresh arm measurements before promotion. Nil retains
+	// duration-only historical evidence, whose ClocksChecked remains false.
+	Telemetry *HoldoutTelemetry
 }
 
 // HoldoutReceipt records the outcome of [SelectMeasuredWithHoldout].
@@ -407,9 +412,14 @@ func VerifyTokenSequence(referenceTokens, candidateTokens []int, logitMaxAbs flo
 // HoldoutBlocksToABBAPairs unpacks each held-out [pairedtiming.Block]
 // (baseline A1, candidate B1, candidate B2, baseline A2) into its two paired
 // AB and BA [ABBAPair] trials suitable for [EvaluateABBAPairs] in bench_abba.go.
-func HoldoutBlocksToABBAPairs(blocks []pairedtiming.Block, unit time.Duration, tokensMatch bool) ([]ABBAPair, error) {
+// Optional GPU windows must come from the same measured arms, in A1/B1/B2/A2
+// order. Duration-only historical blocks carry no clock qualification.
+func HoldoutBlocksToABBAPairs(blocks []pairedtiming.Block, unit time.Duration, tokensMatch bool, gpu ...holdoutGPUBlock) ([]ABBAPair, error) {
 	if len(blocks) == 0 {
 		return nil, errors.New("holdout blocks to ABBA pairs: empty blocks")
+	}
+	if len(gpu) != 0 && len(gpu) != len(blocks) {
+		return nil, fmt.Errorf("holdout blocks to ABBA pairs: %d telemetry blocks for %d timing blocks", len(gpu), len(blocks))
 	}
 	if unit <= 0 {
 		unit = time.Microsecond
@@ -442,16 +452,22 @@ func HoldoutBlocksToABBAPairs(blocks []pairedtiming.Block, unit time.Duration, t
 		if err != nil {
 			return nil, fmt.Errorf("block %d A2: %w", i, err)
 		}
+		var a1GPU, b1GPU, b2GPU, a2GPU *nvtelemetry.SpanWindow
+		if len(gpu) > 0 {
+			a1GPU, b1GPU, b2GPU, a2GPU = &gpu[i][0], &gpu[i][1], &gpu[i][2], &gpu[i][3]
+		}
 		pairs = append(pairs,
 			ABBAPair{
-				Order:         "AB",
-				BaselineTPOT:  a1,
+				Order:        "AB",
+				BaselineTPOT: a1,
+				BaselineGPU:  a1GPU, CandidateGPU: b1GPU,
 				CandidateTPOT: b1,
 				TokensMatch:   tokensMatch,
 			},
 			ABBAPair{
-				Order:         "BA",
-				BaselineTPOT:  a2,
+				Order:        "BA",
+				BaselineTPOT: a2,
+				BaselineGPU:  a2GPU, CandidateGPU: b2GPU,
 				CandidateTPOT: b2,
 				TokensMatch:   tokensMatch,
 			},
@@ -506,6 +522,21 @@ func SelectMeasuredWithHoldout(cfg HoldoutGateConfig, ev qualify.HoldoutCandidat
 		return receipt, nil
 	}
 
+	rejectTelemetry := func(err error) (HoldoutReceipt, error) {
+		receipt.Promotion.Status = "REJECTED_GPU_TELEMETRY"
+		receipt.Promotion.Reason = err.Error()
+		receipt.Promotion.CandidateState = "MEASURED_NO_PROMOTION"
+		receipt.Promotion.Selected = &qualify.Variant{Name: ev.Screen.Reference}
+		return receipt, err
+	}
+	var gpu []holdoutGPUBlock
+	if cfg.Telemetry != nil {
+		var err error
+		ev.HoldoutBlocks, gpu, err = measureHoldoutArms(len(ev.HoldoutBlocks), cfg.PairTimeUnit, cfg.Telemetry)
+		if err != nil {
+			return rejectTelemetry(err)
+		}
+	}
 	res, err := qualify.SelectHoldoutPromoted(cfg.Identity, ev, verify)
 	receipt.Promotion = res
 	if err != nil {
@@ -513,11 +544,28 @@ func SelectMeasuredWithHoldout(cfg HoldoutGateConfig, ev qualify.HoldoutCandidat
 	}
 
 	if len(ev.HoldoutBlocks) >= 5 {
-		if pairs, perr := HoldoutBlocksToABBAPairs(ev.HoldoutBlocks, cfg.PairTimeUnit, res.TokensMatched); perr == nil {
-			if sum, serr := EvaluateABBAPairs(pairs); serr == nil {
-				receipt.ABBASummary = &sum
+		pairs, err := HoldoutBlocksToABBAPairs(ev.HoldoutBlocks, cfg.PairTimeUnit, res.TokensMatched, gpu...)
+		if err != nil {
+			if cfg.Telemetry != nil {
+				return rejectTelemetry(err)
 			}
+			return receipt, nil
 		}
+		sum, err := EvaluateABBAPairs(pairs)
+		if err != nil {
+			if cfg.Telemetry != nil {
+				return rejectTelemetry(err)
+			}
+			return receipt, nil
+		}
+		receipt.ABBASummary = &sum
+	}
+	if cfg.Telemetry != nil && (receipt.ABBASummary == nil || !receipt.ABBASummary.ClocksChecked || !receipt.ABBASummary.Pass) {
+		reason := "clock-qualified ABBA evaluation required"
+		if receipt.ABBASummary != nil && receipt.ABBASummary.ClockDrift != "" {
+			reason = receipt.ABBASummary.ClockDrift
+		}
+		return rejectTelemetry(errors.New(reason))
 	}
 	return receipt, nil
 }
