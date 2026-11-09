@@ -8,11 +8,11 @@ import (
 )
 
 // SchemaVersion identifies the cudaotlp profiling attribute vocabulary.
-const SchemaVersion = "1.2.0"
+const SchemaVersion = "1.3.0"
 
 // SpanKinds returns the registered profiling span kinds in sorted order.
 func SpanKinds() []string {
-	return strings.Fields("abba_jitter_comparison abba_region_jitter candidate capture gpu host iket_overhead_abba iket_stage kernel layer nvtx prefill step transfer")
+	return strings.Fields("abba_jitter_comparison abba_region_jitter candidate capture collective gpu host iket_overhead_abba iket_stage kernel layer nvtx prefill rank_operation rank_step step transfer")
 }
 
 // AttributeKeys returns a copy of the registered literal attribute keys.
@@ -59,7 +59,9 @@ capture_id
 capture_method
 ceiling_bf16_tflops
 ceiling_dram_gbps
+clock.calibration
 clock.device_base_ns
+clock.domain
 clock.host_base_ns
 clock.min_rtt_ns
 clock.offset_ns
@@ -72,6 +74,22 @@ clock_control
 clocks_event_reasons
 clocks_event_reasons_mask
 cluster_id
+collective.communicator
+collective.complete
+collective.epoch
+collective.hostname
+collective.job
+collective.last_rank
+collective.last_rank_unresolved
+collective.mechanism
+collective.observation_capture
+collective.operation
+collective.pid
+collective.sequence
+collective.timing_source
+collective.wait_for_last_rank_ns
+collective.wait_for_last_rank_unresolved
+collective.wait_uncertainty_ns
 concurrency
 contended
 control_pairs
@@ -95,6 +113,7 @@ cudaotlp.schema_version
 cudaotlp.span_counts
 cudaotlp.spans_emitted
 decode_steps
+device
 dram_bytes_counted
 dram_read_bytes
 dram_throughput_pct
@@ -399,6 +418,12 @@ power_w_mean
 precision
 prologue_ns
 promoted
+rank
+rank.lead_growth_operation
+rank.lead_ns
+rank.next
+rank.straggler
+rank.straggler_unresolved
 region_id
 region_name
 regions_count

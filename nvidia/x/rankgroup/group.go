@@ -3,6 +3,7 @@ package rankgroup
 import (
 	"errors"
 	"fmt"
+	"time"
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
@@ -48,14 +49,15 @@ func ParseMode(s string) (Mode, error) {
 // which binds a device context to the calling OS thread. A Group is not
 // safe for concurrent use.
 type Group struct {
-	mode    Mode
-	devs    []*cuda.Device
-	ctxs    []*cuda.Context // by rank; primary contexts
-	streams []driver.Stream
-	events  []driver.Event
-	owned   []driver.Stream // streams to destroy
-	green   *cudagreen.Partitions
-	sms     []int // by rank
+	observer func(Submission)
+	mode     Mode
+	devs     []*cuda.Device
+	ctxs     []*cuda.Context // by rank; primary contexts
+	streams  []driver.Stream
+	events   []driver.Event
+	owned    []driver.Stream // streams to destroy
+	green    *cudagreen.Partitions
+	sms      []int // by rank
 }
 
 // MaxRanks is the largest group size.
@@ -273,8 +275,14 @@ func (g *Group) Do(fn func() error) error { return g.ctxs[0].Run(fn) }
 
 // use makes rank r's device context current, if the ranks span devices.
 func (g *Group) use(r int) error {
+	if r < 0 || r >= g.Size() {
+		return fmt.Errorf("rankgroup: rank %d out of range", r)
+	}
 	if g.SingleDevice() {
 		return nil
+	}
+	if r >= len(g.ctxs) || g.ctxs[r] == nil {
+		return fmt.Errorf("rankgroup: rank %d context unavailable", r)
 	}
 	return g.ctxs[r].Raw().SetCurrent()
 }
@@ -282,7 +290,13 @@ func (g *Group) use(r int) error {
 // Launch enqueues fn on rank r's stream. Arguments may be
 // [driver.DevicePtr], int32, uint32, float32 or [Pointers]. It must run
 // inside [Group.Do].
-func (g *Group) Launch(r int, fn driver.Function, grid, block [3]uint32, smem uint32, args ...any) error {
+func (g *Group) Launch(r int, fn driver.Function, grid, block [3]uint32, smem uint32, args ...any) (err error) {
+	if g.observer != nil && r >= 0 && r < g.Size() {
+		start := time.Now()
+		defer func() {
+			g.observer(Submission{Rank: r, Device: g.Device(r).Ordinal(), Start: start, End: time.Now(), Err: err})
+		}()
+	}
 	if err := g.use(r); err != nil {
 		return err
 	}
@@ -303,7 +317,7 @@ func (g *Group) Launch(r int, fn driver.Function, grid, block [3]uint32, smem ui
 			return fmt.Errorf("rankgroup: launch argument %d has type %T", i, a)
 		}
 	}
-	err := fn.LaunchKernel(driver.Dim3{X: grid[0], Y: grid[1], Z: grid[2]}, driver.Dim3{X: block[0], Y: block[1], Z: block[2]}, smem, g.streams[r], params)
+	err = fn.LaunchKernel(driver.Dim3{X: grid[0], Y: grid[1], Z: grid[2]}, driver.Dim3{X: block[0], Y: block[1], Z: block[2]}, smem, g.streams[r], params)
 	if err != nil {
 		return fmt.Errorf("rankgroup: rank %d launch: %w", r, err)
 	}
