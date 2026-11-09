@@ -103,4 +103,34 @@ func TestPagedCacheAllocation(t *testing.T) {
 	if pc.NumFreeBlocks() != 64 {
 		t.Errorf("expected 64 free blocks after recycle, got %d", pc.NumFreeBlocks())
 	}
+
+	pool, err := pc.LayerPool(0)
+	if err != nil {
+		t.Fatalf("LayerPool(0) with all blocks free: %v", err)
+	}
+	if want := 64 * 16 * 4 * 64; pool.K.Len() != want || pool.V.Len() != want {
+		t.Fatalf("LayerPool(0) lengths = (%d, %d), want %d", pool.K.Len(), pool.V.Len(), want)
+	}
+	if _, err := pc.LayerPool(2); err == nil {
+		t.Fatal("LayerPool(2) accepted out-of-bounds layer")
+	}
+}
+
+func TestPagedCacheLayerPoolHostRefusal(t *testing.T) {
+	pc, err := cudakv.NewTestPagedCache(2, 4, 64, 16, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pc.LayerPool(0); err == nil {
+		t.Fatal("LayerPool succeeded on host-only test cache without native storage")
+	}
+	if _, err := pc.LayerPool(-1); err == nil {
+		t.Fatal("LayerPool accepted negative layer")
+	}
+	if err := pc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pc.LayerPool(0); err == nil {
+		t.Fatal("LayerPool succeeded after Close")
+	}
 }

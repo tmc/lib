@@ -165,21 +165,12 @@ func newPagedKVRuntime(dev *cuda.Device, tracker *cudamem.Tracker, cfg pagedKVCo
 }
 
 // layerPool returns whole-pool views of one layer's K and V storage.
-//
-// The kernels index the pool by physical slot, so they need its base and full
-// extent, and cudakv.PagedCache exports no accessor for that: Page returns a
-// single slot. Widening slot zero is sound rather than a trick, because
-// cudamem.Slice.Slice carries the parent allocation's capacity, so the widened
-// bounds are still checked against the real allocation and a mistake panics
-// rather than reading past it. An exported pool accessor in x/cudakv would say
-// this more directly.
 func (r *pagedKVRuntime) layerPool(layer int) (k, v cudamem.Slice[float32], err error) {
-	page, err := r.cache.Page(layer, 0)
+	pool, err := r.cache.LayerPool(layer)
 	if err != nil {
 		return k, v, fmt.Errorf("paged kv: layer %d pool: %w", layer, err)
 	}
-	elements := r.cfg.TotalBlocks * r.cfg.BlockSize * r.kvHeads * r.headDim
-	return page.K.Slice(0, elements), page.V.Slice(0, elements), nil
+	return pool.K, pool.V, nil
 }
 
 // Close releases the pool, the side tables and the module. It is safe on a

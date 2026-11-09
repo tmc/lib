@@ -508,6 +508,29 @@ func (pc *PagedCache) Page(layer, slot int) (Page, error) {
 	return pc.pageViewLocked(layer, slot)
 }
 
+// LayerPool returns the full K and V pool storage for layer across all
+// physical blocks. Kernels that index blocks through a device block table use
+// these views as base pointers without requiring any particular physical slot
+// to be allocated. The returned views are valid until Close and must not be
+// freed.
+func (pc *PagedCache) LayerPool(layer int) (Page, error) {
+	if pc == nil {
+		return Page{}, fmt.Errorf("cudakv: paged cache closed")
+	}
+	pc.mu.Lock()
+	defer pc.mu.Unlock()
+	if pc.closed {
+		return Page{}, fmt.Errorf("cudakv: paged cache closed")
+	}
+	if layer < 0 || layer >= pc.numLayers {
+		return Page{}, fmt.Errorf("cudakv: layer index %d out of bounds (total %d)", layer, pc.numLayers)
+	}
+	if len(pc.kBlocks) != pc.numLayers || len(pc.vBlocks) != pc.numLayers {
+		return Page{}, fmt.Errorf("cudakv: native page storage unavailable")
+	}
+	return Page{K: pc.kBlocks[layer], V: pc.vBlocks[layer]}, nil
+}
+
 // pageViewLocked is used only after an allocator owner has reserved slot.
 func (pc *PagedCache) pageViewLocked(layer, slot int) (Page, error) {
 	if layer < 0 || layer >= pc.numLayers || slot < 0 || slot >= pc.totalBlocks || len(pc.kBlocks) != pc.numLayers || len(pc.vBlocks) != pc.numLayers {
