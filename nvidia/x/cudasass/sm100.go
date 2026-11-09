@@ -13,6 +13,7 @@ const (
 	SM100None      SM100Kind = ""
 	SM100UTMMA     SM100Kind = "UTMMA"        // tcgen05.mma -> UTCHMMA (kind::f16), UTCOMMA (block-scaled kind::mxf4nvf4)
 	SM100UTMALDG   SM100Kind = "UTMALDG"      // TMA global -> TMEM / shared load
+	SM100UTMASTG   SM100Kind = "UTMASTG"      // TMA shared -> global store
 	SM100UTMACP    SM100Kind = "UTMACP"       // tcgen05.cp shared -> TMEM copy (e.g. block scales) -> UTCCP
 	SM100UTMAFlush SM100Kind = "UTMACMDFLUSH" // tcgen05.commit / fence -> UTCBAR
 	SM100LDTM      SM100Kind = "LDTM"         // tcgen05.ld TMEM -> register load
@@ -38,6 +39,7 @@ type SM100Summary struct {
 	Total        int
 	UTMMA        int
 	UTMALDG      int
+	UTMASTG      int
 	UTMACP       int
 	UTMACMDFLUSH int
 	LDTM         int
@@ -59,6 +61,8 @@ func (s SM100Summary) Count(kind SM100Kind) int {
 		return s.UTMMA
 	case SM100UTMALDG:
 		return s.UTMALDG
+	case SM100UTMASTG:
+		return s.UTMASTG
 	case SM100UTMACP:
 		return s.UTMACP
 	case SM100UTMAFlush:
@@ -125,12 +129,15 @@ func ClassifySM100Inst(inst Instruction) (SM100InstInfo, bool) {
 	switch base {
 	// ptxas 13.4 spells tcgen05.mma kind::f16 UTCHMMA, block-scaled
 	// kind::mxf4nvf4 UTCOMMA.4X on sm_100a and UTCOMMA.BLOCK16 on sm_103a,
-	// tcgen05.cp UTCCP and tcgen05.commit UTCBAR
-	// (testdata/sm100a-umma-13.4.sass, testdata/sm103a-umma-13.4.sass).
+	// tcgen05.cp UTCCP and tcgen05.commit UTCBAR, and marks cta_group::2
+	// with .2CTA: UTCHMMA.2CTA, UTCCP.T.S.2CTA.4x32dp128bit,
+	// UTCBAR.2CTA.MULTICAST (testdata/sm10*a-*-13.4.sass).
 	case "UTMMA", "UTCQMMA", "UTCHMMA", "UTCMMA", "UTCOMMA":
 		kind = SM100UTMMA
 	case "UTMALDG":
 		kind = SM100UTMALDG
+	case "UTMASTG":
+		kind = SM100UTMASTG
 	case "UTMACP", "UTCCP":
 		kind = SM100UTMACP
 	case "UTMACMDFLUSH", "UTCBAR":
@@ -192,7 +199,7 @@ func ClassifySM100Inst(inst Instruction) (SM100InstInfo, bool) {
 			info.CTAGroup = 2
 		case strings.Contains(upperOps, "CTA_GROUP::1") || strings.Contains(upperOps, "CTA_GROUP_1") || strings.Contains(upperOps, ".1CTA"):
 			info.CTAGroup = 1
-		case kind == SM100UTMMA || kind == SM100UTMACP || kind == SM100UTMAFlush || kind == SM100UTMALDG:
+		case kind == SM100UTMMA || kind == SM100UTMACP || kind == SM100UTMAFlush || kind == SM100UTMALDG || kind == SM100UTMASTG:
 			info.CTAGroup = 1
 		}
 	}
@@ -244,6 +251,11 @@ func hasTMEMOperandA(upperOps string) bool {
 	ops := splitOperands(upperOps)
 	if len(ops) == 0 {
 		return false
+	}
+	// ptxas writes the operands A, B, D, ...: A is tmem[URn] when it is in
+	// tensor memory and gdesc[URn] when it is a shared memory descriptor.
+	if strings.HasPrefix(ops[0], "TMEM[") {
+		return true
 	}
 	if len(ops) >= 3 {
 		// In 3+ operand UTMMA (D, A, B, ...), operand[0] is typically accumulator D
@@ -303,6 +315,8 @@ func SummarizeSM100Function(fn Function) SM100Summary {
 			}
 		case SM100UTMALDG:
 			s.UTMALDG++
+		case SM100UTMASTG:
+			s.UTMASTG++
 		case SM100UTMACP:
 			s.UTMACP++
 		case SM100UTMAFlush:

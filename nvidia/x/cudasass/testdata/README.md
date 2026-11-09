@@ -140,3 +140,14 @@ misclassifying BSSY as a branch does not change a backward-branch-derived
 InLoop result on any input we can produce. This fixture therefore discriminates
 only against an assertion made on the branch classification itself. An InLoop
 table alone cannot fail on it, and should not be claimed to cover it.
+
+# 2-CTA tcgen05 fixture
+
+sm100a-cta2-13.4.sass is a byte-for-byte copy of
+../../cudalowering/testdata/tcgen05.cta2.mxf4.sm_100a.sass: nvdisasm -c
+output for ../../cudalowering/testdata/tcgen05.cu built with
+-DCTA_GROUP=2 -DBLOCK_SCALE=2 by CUDA 13.4 (V13.4.59) ptxas for sm_100a, on
+the GB10 host on 2026-11-09 (gen-tcgen05.sh in that directory). It records
+the spellings ptxas uses for cta_group::2: UTCHMMA.2CTA, UTCOMMA.2CTA,
+UTCCP.T.S.2CTA.4x32dp128bit and UTCBAR.2CTA.MULTICAST, with tensor memory
+operands written tmem[URn] and operand A first.
