@@ -20,40 +20,22 @@ func (b *tileBuilder) ssa(prefix string) string {
 	return fmt.Sprintf("%%%s_%d", prefix, id)
 }
 
+// emit appends an operation built from its fields. Its text is printed
+// from the same fields ([tileir.Operation.String]), so text and bytecode
+// cannot disagree.
 func (b *tileBuilder) emit(results []string, opCode string, operands []string, attrStr string, ty tileir.Type) *tileir.Operation {
-	fullOp := opCode
-	if !strings.HasPrefix(fullOp, "cuda_tile.") {
-		fullOp = "cuda_tile." + fullOp
-	}
-	var allParts []string
-	allParts = append(allParts, operands...)
-	if attrStr != "" {
-		allParts = append(allParts, attrStr)
-	}
-	var raw strings.Builder
-	if len(results) > 0 {
-		raw.WriteString(strings.Join(results, ", "))
-		raw.WriteString(" = ")
-	}
-	raw.WriteString(fullOp)
-	if len(allParts) > 0 {
-		raw.WriteString(" ")
-		raw.WriteString(strings.Join(allParts, ", "))
-	}
-	var typeStr string
-	if ty != nil {
-		typeStr = ty.String()
-		raw.WriteString(" : ")
-		raw.WriteString(typeStr)
+	if !strings.HasPrefix(opCode, "cuda_tile.") {
+		opCode = "cuda_tile." + opCode
 	}
 	op := &tileir.Operation{
 		Results:    results,
-		OpCode:     fullOp,
+		OpCode:     opCode,
 		Operands:   operands,
 		Attributes: attrStr,
-		Type:       typeStr,
 		TypeVal:    ty,
-		Raw:        raw.String(),
+	}
+	if ty != nil {
+		op.Type = ty.String()
 	}
 	b.ops = append(b.ops, op)
 	return op
