@@ -10,13 +10,13 @@ import (
 	"math"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unsafe"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
+	"github.com/tmc/lib/examples/internal/servesettings"
 	"github.com/tmc/lib/nvidia/cublaslt"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cublasltx"
@@ -55,14 +55,13 @@ type serveKernels struct {
 
 const (
 	// servePrefillRows is the default row budget of a prefill-only step
-	// (with no decode rows), overridable via LLAMA_SERVE_PREFILL_ROWS.
+	// (with no decode rows).
 	servePrefillRows = 512
 	// serveMixedRows bounds the rows of a mixed step (carrying decode and
 	// prompt rows).
 	serveMixedRows = 512
-	// serveMaxPrefillRows is the largest prefill-only step row budget
-	// accepted from LLAMA_SERVE_PREFILL_ROWS.
-	serveMaxPrefillRows = 2048
+	// serveMaxPrefillRows is the largest prefill-only step row budget.
+	serveMaxPrefillRows = 4096
 	// serveDecodeRows is the most sequences one decode step carries.
 	serveDecodeRows = 64
 	// serveOutputRows is the most rows of one step that produce a token:
@@ -79,20 +78,6 @@ const (
 	serveTuneWarmup          = 2
 	serveTuneReps            = 5
 )
-
-// servePrefillOnlyRows returns the row budget for a step with no decode rows,
-// reading LLAMA_SERVE_PREFILL_ROWS and defaulting to servePrefillRows.
-func servePrefillOnlyRows() (int, error) {
-	s := strings.TrimSpace(os.Getenv("LLAMA_SERVE_PREFILL_ROWS"))
-	if s == "" {
-		return servePrefillRows, nil
-	}
-	n, err := strconv.Atoi(s)
-	if err != nil || n < servePrefillRows || n > serveMaxPrefillRows {
-		return 0, fmt.Errorf("LLAMA_SERVE_PREFILL_ROWS=%q: want %d to %d", s, servePrefillRows, serveMaxPrefillRows)
-	}
-	return n, nil
-}
 
 // serveStepRowBudget returns the row budget of a step with decodeRows decode
 // rows when prefill-only steps have budget prefillOnlyRows.
@@ -184,7 +169,7 @@ type serveStep struct {
 	hostTimings []serveHostTiming
 
 	// graphs holds the captured step for each shape. With eager set
-	// (LLAMA_SERVE_EAGER=1) steps are launched directly.
+	// Eager steps are launched directly.
 	graphs map[serveShape]*cudagraph.Exec
 	eager  bool
 	// tiled reports whether the attention shape suits ServePrefillAttention:
@@ -199,17 +184,32 @@ type serveStep struct {
 	// reqTrace traces the steps of traced requests; nil unless enabled.
 	reqTrace *serveRequestTrace
 
-	stepSeq             uint64
-	lastWave            continuousbatch.Wave
-	lastHasWave         bool
-	lastStepLabel       string
-	lastExternalID      uint64
-	lastHostStartNs     uint64
-	lastHostLaunchEndNs uint64
-	lastHostEndNs       uint64
-	runCtx              context.Context
-	capturingGraph      bool
-	runningStep         bool
+	runtimeSnapshot                         *servesettings.Snapshot
+	managed                                 bool
+	graphFallback                           bool
+	tracePhase                              string
+	traceStepID                             uint64
+	traceDecodeRows, tracePromptRows        int
+	traceTTFTStart, traceITLStart           time.Time
+	traceFailed                             bool
+	traceBudget                             serveTraceBudget
+	traceSelectionGeneration                uint64
+	traceSelectionStep                      uint64
+	traceSelectionValid, traceSelectionKeep bool
+	traceSampleRate                         int
+	traceReason                             string
+	warmStats                               serveGraphWarmStats
+	stepSeq                                 uint64
+	lastWave                                continuousbatch.Wave
+	lastHasWave                             bool
+	lastStepLabel                           string
+	lastExternalID                          uint64
+	lastHostStartNs                         uint64
+	lastHostLaunchEndNs                     uint64
+	lastHostEndNs                           uint64
+	runCtx                                  context.Context
+	capturingGraph                          bool
+	runningStep                             bool
 
 	stepLog        *serveStepLogger
 	evStart, evEnd *cuda.Event
@@ -227,7 +227,7 @@ type serveStepExecStats struct {
 }
 
 // A serveHostTiming records the host-side phases of one serving step when
-// LLAMA_SERVE_HOST_TIMING=1 or step logging is set.
+// host timing or step logging is enabled.
 type serveHostTiming struct {
 	rows       int
 	decode     int
@@ -365,15 +365,24 @@ func (p *servePlan) close() error {
 	return err
 }
 
-func serveFP8EnvEnabled() bool {
-	return strings.EqualFold(os.Getenv("LLAMA_SERVE_DTYPE"), "fp8")
-}
-
 // newServeStepIKET builds the step over the uploaded bfloat16 weights, with
 // a pool of slots sequences of up to cfg.MaxSeqLen positions. IKET is
-// compiled into the kernels if withIKET is set or the LLAMA_SERVE_IKET
-// variables ask for it.
-func newServeStepIKET(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int, withIKET bool) (_ *serveStep, err error) {
+// compiled into the kernels if withIKET is set.
+func newServeStepIKET(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int, withIKET bool) (*serveStep, error) {
+	return newServeStepWithSettingsIKET(dev, tracker, w, cfg, slots, defaultServeSettingsSnapshot(), withIKET)
+}
+
+func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int, snapshot *servesettings.Snapshot) (*serveStep, error) {
+	return newServeStepWithSettingsIKET(dev, tracker, w, cfg, slots, snapshot, false)
+}
+
+func newServeStepWithSettingsIKET(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int, snapshot *servesettings.Snapshot, withIKET bool) (_ *serveStep, err error) {
+	if snapshot == nil {
+		snapshot = defaultServeSettingsSnapshot()
+	}
+	if err := snapshot.Validate(); err != nil {
+		return nil, fmt.Errorf("serve step settings: %w", err)
+	}
 	if w == nil || w.DType() != WeightBF16 {
 		return nil, errors.New("serve step: needs bfloat16 weights")
 	}
@@ -403,21 +412,17 @@ func newServeStepIKET(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWei
 	if err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
-	prefillRows, err := servePrefillOnlyRows()
-	if err != nil {
-		return nil, fmt.Errorf("serve step: %w", err)
-	}
-	maxRows := max(serveMixedRows, prefillRows)
+	prefillRows := max(snapshot.Prefill.ChunkRows, snapshot.Prefill.BurstPrefillTokens)
+	maxRows := snapshot.Model.MaxAllocRows
 	h, inter, vocab := cfg.HiddenSize, cfg.IntermediateSize, cfg.VocabSize
 	qDim, kvDim := cfg.NumAttentionHeads*hd, cfg.NumKeyValueHeads*hd
 	qkvDim := qDim + 2*kvDim
 	s := &serveStep{dev: dev, cfg: cfg, slots: slots, prefillRows: prefillRows, maxRows: maxRows,
-		graphs:     map[serveShape]*cudagraph.Exec{},
-		eager:      os.Getenv("LLAMA_SERVE_EAGER") == "1",
-		tiled:      hd == 64 && group*servePrefillTile == 64 && os.Getenv("LLAMA_SERVE_UNTILED") != "1",
-		fp8:        w.fp8 || serveFP8EnvEnabled(),
-		pageable:   os.Getenv("LLAMA_SERVE_PAGEABLE_IO") == "1" || os.Getenv("LLAMA_SERVE_PAGEABLE") == "1",
-		hostTiming: os.Getenv("LLAMA_SERVE_HOST_TIMING") == "1"}
+		runtimeSnapshot: snapshot, graphs: map[serveShape]*cudagraph.Exec{},
+		eager:    snapshot.Prefill.Eager,
+		tiled:    hd == 64 && group*servePrefillTile == 64 && !snapshot.Prefill.UntiledAttention,
+		fp8:      w.fp8 || strings.EqualFold(snapshot.Model.WeightDType, "fp8"),
+		pageable: snapshot.Prefill.PageableIO, hostTiming: snapshot.Tracing.HostTiming}
 	if s.fp8 {
 		if inter%4 != 0 || inter > 16*1024 || qDim%4 != 0 || vocab%4 != 0 || qkvDim%4 != 0 {
 			return nil, fmt.Errorf("serve step: unsupported fp8 widths: hidden %d, intermediate %d, vocab %d", h, inter, vocab)
@@ -431,7 +436,7 @@ func newServeStepIKET(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWei
 	if s.stream, err = dev.NewStream(); err != nil {
 		return nil, fmt.Errorf("serve step: stream: %w", err)
 	}
-	compiled, err := compileServeKernels(dev, !withIKET && os.Getenv("LLAMA_SERVE_IKET") != "1" && serveOTLPOutEnv() == "")
+	compiled, err := compileServeKernels(dev, !withIKET && !snapshot.Tracing.RequestsEnabled && !snapshot.Tracing.IKETEnabled && snapshot.Tracing.IKETOTLPOut == "" && snapshot.Tracing.IKETPerfettoOut == "")
 	if err != nil {
 		return nil, fmt.Errorf("serve step: compile kernels: %w", err)
 	}
@@ -654,7 +659,7 @@ func newServeStepIKET(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWei
 				return fmt.Errorf("plan %dx%dx%d: %w", m, vocab, h, err)
 			}
 		}
-		if os.Getenv("LLAMA_SERVE_AUTOTUNE") != "0" && os.Getenv("LLAMA_CUBLASLT_AUTOTUNE") != "0" {
+		if snapshot.Compiler.CUBLASLtAutotune {
 			if err := s.tunePlans(); err != nil {
 				return fmt.Errorf("autotune plans: %w", err)
 			}
@@ -664,8 +669,12 @@ func newServeStepIKET(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWei
 	if err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
-	if os.Getenv("LLAMA_SERVE_IKET") == "1" || serveOTLPOutEnv() != "" {
-		if err := s.enableIKET(defaultServeIKETConfig()); err != nil {
+	if snapshot.Tracing.IKETEnabled || snapshot.Tracing.IKETOTLPOut != "" || snapshot.Tracing.IKETPerfettoOut != "" {
+		traceConfig, err := serveIKETConfig(snapshot)
+		if err != nil {
+			return nil, fmt.Errorf("serve step: trace settings: %w", err)
+		}
+		if err := s.enableIKET(traceConfig); err != nil {
 			return nil, fmt.Errorf("serve step: enable iket: %w", err)
 		}
 	}
@@ -756,35 +765,17 @@ func (s *serveStep) attentionSplits(m int) int {
 	return min(serveMaxSplits, max(1, serveSplitBlocks/(s.cfg.NumKeyValueHeads*m)))
 }
 
-// setStepLog configures per-step JSONL telemetry logging on s during backend initialization.
+// setStepLog configures telemetry during backend initialization. Runtime updates
+// use staged preparation under the backend step boundary.
 func (s *serveStep) setStepLog(path string) error {
-	stepLog, err := newServeStepLogger(path)
-	if err != nil || stepLog == nil {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, err := s.prepareStepLog(path)
+	if err != nil {
 		return err
 	}
-	if s.evStart == nil || s.evEnd == nil {
-		err := s.dev.WithContext(func() error {
-			var err error
-			if s.evStart == nil {
-				if s.evStart, err = s.dev.NewEvent(); err != nil {
-					return err
-				}
-			}
-			if s.evEnd == nil {
-				if s.evEnd, err = s.dev.NewEvent(); err != nil {
-					_ = s.evStart.Close()
-					s.evStart = nil
-					return err
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			_ = stepLog.close()
-			return fmt.Errorf("serve step: allocate timing events: %w", err)
-		}
-	}
-	s.stepLog = stepLog
+	defer p.close()
+	s.commitStepLog(p)
 	return nil
 }
 
@@ -980,6 +971,9 @@ func (s *serveStep) runTraced(ctx context.Context, rows []serveRow, outputs []in
 	if hasWave && wave.Phase != "" {
 		phase = wave.Phase
 	}
+	if s.tracePhase != "" {
+		phase = s.tracePhase
+	}
 	s.lastWave = wave
 	s.lastHasWave = hasWave
 	s.lastStepLabel = stepLabel
@@ -1003,11 +997,14 @@ func (s *serveStep) runTraced(ctx context.Context, rows []serveRow, outputs []in
 		s.runCtx = stepCtx
 		defer func() { s.runCtx = nil }()
 		err = s.dev.WithContext(func() error {
-			hadGraph := s.graphs[sh] != nil
+			graphKey := sh
+			graphKey.sequenceTokens = 0
+			hadGraph := s.graphs[graphKey] != nil
 			if measureHost {
 				t0 = time.Now()
 			}
 			exec, err := s.graph(sh)
+			s.graphFallback = exec == nil
 			if err != nil {
 				return err
 			}
@@ -1049,7 +1046,7 @@ func (s *serveStep) runTraced(ctx context.Context, rows []serveRow, outputs []in
 			} else {
 				err = s.io.Slice(0, ioOut*R).CopyFromHostAsync(s.hostIO, s.stream)
 			}
-			if err == nil && s.iket != nil {
+			if err == nil && s.iket != nil && (s.runtimeSnapshot == nil || s.runtimeSnapshot.Tracing.IKETEnabled) {
 				if cudaprof.CorrelationDisposition() != cudaprof.CorrelationOff {
 					cudaprof.DoOp(stepCtx, "iket_reset", func(context.Context) {
 						err = s.iket.resetAsync(s.stream)
@@ -1074,7 +1071,7 @@ func (s *serveStep) runTraced(ctx context.Context, rows []serveRow, outputs []in
 					} else {
 						err = exec.Launch(s.stream)
 					}
-					if err == nil && s.iket != nil {
+					if err == nil && s.iket != nil && (s.runtimeSnapshot == nil || s.runtimeSnapshot.Tracing.IKETEnabled) {
 						s.iket.noteGraphLaunch(sh, len(s.layers))
 					}
 				} else {
@@ -1141,7 +1138,11 @@ func (s *serveStep) runTraced(ctx context.Context, rows []serveRow, outputs []in
 	if job != nil {
 		s.reqTrace.submit(job, err)
 	}
+	s.traceFailed = err != nil
 	if err != nil {
+		if s.runtimeSnapshot != nil && s.runtimeSnapshot.Tracing.IKETEnabled && s.runtimeSnapshot.Tracing.TailKeepOnError {
+			s.exportFailedStep(ctx, sh, len(rows), err)
+		}
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
 	if s.hostTiming {
@@ -1158,7 +1159,7 @@ func (s *serveStep) runTraced(ctx context.Context, rows []serveRow, outputs []in
 			ht:           ht,
 		}
 	}
-	if s.iket != nil && (s.iket.otlpOut != "" || s.iket.perfettoOut != "") {
+	if s.iket != nil && (s.runtimeSnapshot == nil || s.runtimeSnapshot.Tracing.IKETEnabled) && (s.iket.otlpOut != "" || s.iket.perfettoOut != "") {
 		if err := s.exportStepOTLP(ctx, sh, len(rows), graphHit); err != nil {
 			return nil, fmt.Errorf("serve step otlp: %w", err)
 		}
@@ -1516,6 +1517,9 @@ func (s *serveStep) tunePlans() error {
 		dtype = "fp8"
 	}
 	cacheDir := serveTuneCacheDir()
+	if s.runtimeSnapshot != nil && s.runtimeSnapshot.Compiler.TuneCacheDir != "" {
+		cacheDir = s.runtimeSnapshot.Compiler.TuneCacheDir
+	}
 
 	start, err := s.dev.NewEvent()
 	if err != nil {

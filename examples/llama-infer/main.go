@@ -13,25 +13,31 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/tmc/lib/examples/internal/servesettings"
 )
 
 // Config defines hyperparameters for a LLaMA model.
 type Config struct {
-	Name       string
-	ModelPath  string
-	VocabSize  int
-	Dim        int
-	HiddenDim  int
-	NumLayers  int
-	NumHeads   int
-	NumKVHeads int
-	HeadDim    int
-	MaxSeqLen  int
-	Eps        float32
-	RopeTheta  float32
-	FuseEGraph bool
-	Precision  string // backend precision: "f32" (default), "f16", "bf16", or "fp8"
-	Prompt     string
+	// Settings supplies immutable live serving configuration.
+	Settings     *servesettings.Manager
+	AdminToken   string
+	SettingsFile string
+	Name         string
+	ModelPath    string
+	VocabSize    int
+	Dim          int
+	HiddenDim    int
+	NumLayers    int
+	NumHeads     int
+	NumKVHeads   int
+	HeadDim      int
+	MaxSeqLen    int
+	Eps          float32
+	RopeTheta    float32
+	FuseEGraph   bool
+	Precision    string // backend precision: "f32" (default), "f16", "bf16", or "fp8"
+	Prompt       string
 	// HTTPAddr sets the optional address for the live telemetry HTTP server.
 	HTTPAddr string
 	// PeerAddr sets an optional peer node to join into the P2P inference mesh.
@@ -48,6 +54,8 @@ type Config struct {
 	ServeSlots int
 	// ServeStepLogPath writes per-step JSONL telemetry records when non-empty.
 	ServeStepLogPath string
+	// ServeBurstPrefillTokens overrides the initial prefill-only budget.
+	ServeBurstPrefillTokens int
 	// BOSTokenID is prepended to the prompt when nonzero. LLaMA 3 conditions
 	// on a beginning-of-text token, and its absence skews the first generated
 	// token.
@@ -277,8 +285,6 @@ func main() {
 	serve := flag.Bool("serve", false, "run in continuous OpenAI-compatible serving mode")
 	serveSlots := flag.Int("serve-slots", 0, "override continuous serving slot count (1..64; 0 uses model-aware default)")
 	serveStepLog := flag.String("serve-step-log", "", "write per-step JSONL serving telemetry records to file")
-	flag.StringVar(&defaultIKETTraceOptionsFlag, "iket-options", "", "default IKET trace options (e.g. level=exemplar;layers=0-3;perfetto=1)")
-	flag.BoolVar(&defaultIKETAllWarpsFlag, "iket-all-warps", false, "emit all-warp IKET stage spans by default")
 	benchMode := flag.Bool("bench", false, "run benchstat-compatible benchmark suite")
 	benchCount := flag.Int("bench-count", 10, "number of benchmark iterations to run")
 	inferbenchSpec := flag.String("inferbench-spec", "", "collect one fail-closed inference benchmark arm from JSON")
@@ -289,6 +295,7 @@ func main() {
 	traceDir := flag.String("trace-requests-dir", "llama-traces", "with -trace-requests, directory for <trace-id>.jsonl traces")
 	traceMax := flag.Int("trace-requests-max", 1, "with -trace-requests, most requests traced at once")
 	traceStepRate := flag.Int("trace-requests-steps-per-sec", 20, "with -trace-requests, most traced steps per second")
+	registerServingSettingsFlags(flag.CommandLine)
 	flag.Parse()
 	if *precision == "" && *dtypeFlag != "" {
 		*precision = *dtypeFlag
@@ -401,6 +408,13 @@ func main() {
 
 	if *serve && cfg.HTTPAddr == "" {
 		cfg.HTTPAddr = ":8080"
+	}
+	if cfg.ServeMode || cfg.HTTPAddr != "" {
+		var err error
+		cfg.Settings, err = newRuntimeSettings(cfg)
+		if err != nil {
+			log.Fatalf("serving settings: %v", err)
+		}
 	}
 
 	fmt.Printf("=== Cross-Platform LLaMA Tensor Inference (%s on %s/%s) ===\n", cfg.Name, runtime.GOOS, runtime.GOARCH)

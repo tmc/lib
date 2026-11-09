@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
+	"github.com/tmc/lib/examples/internal/servesettings"
 )
 
 // itlSampleAttribution joins one inter-token latency sample (between token_idx
@@ -580,3 +582,46 @@ func (b *tokenSeqBackend) DecodeBatch(_ context.Context, states []*continuousbat
 
 func (*tokenSeqBackend) Release(*continuousbatch.State) {}
 func (*tokenSeqBackend) Close()                         {}
+
+// A staged replacement can name the live file through another spelling. A
+// rejected update must preserve both its last-good snapshot and existing data.
+func TestStepLogAliasFailedWarmingKeepsRecords(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "step.jsonl")
+	original := []byte("existing step record\n")
+	if err := os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := servesettings.New(servesettings.Options{Bootstrap: map[string]any{"serve.step_log_path": path}, Transition: func(ctx context.Context, prev, next *servesettings.Snapshot, activate func()) error {
+		staged, err := newServeStepLogger(next.Tracing.StepLogPath)
+		if err != nil {
+			return err
+		}
+		if staged != nil {
+			defer staged.close()
+		}
+		return errors.New("synthetic graph warming failure")
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := m.Snapshot()
+	for _, alias := range []string{" " + path + " ", filepath.Join(dir, "alias.jsonl")} {
+		if strings.TrimSpace(alias) != path {
+			if err := os.Symlink(path, alias); err != nil {
+				t.Fatal(err)
+			}
+		}
+		result := m.Apply(context.Background(), servesettings.Update{Layer: "admin", Version: "failed-alias", Values: map[string]any{"serve.step_log_path": alias}})
+		if result.ACK || m.Snapshot() != before {
+			t.Fatalf("rejected alias activated: %+v", result)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != string(original) {
+			t.Fatalf("failed preparation changed live records: %q", got)
+		}
+	}
+}

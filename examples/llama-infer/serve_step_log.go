@@ -50,26 +50,34 @@ type serveStepHostPhases struct {
 // post-step synchronous detokenization (if enabled) is recorded in
 // HostPhases.DetokUs.
 type serveStepRecord struct {
-	StepID           uint64                  `json:"step_id"`
-	WallStartUnixNs  int64                   `json:"wall_start_unix_ns"`
-	WallEndUnixNs    int64                   `json:"wall_end_unix_ns"`
-	WallMs           float64                 `json:"wall_ms"`
-	GPUMs            float64                 `json:"gpu_ms"`
-	DecodeRows       int                     `json:"decode_rows"`
-	PromptRows       int                     `json:"prompt_rows"`
-	PaddedRows       int                     `json:"padded_rows"`
-	OutputRows       int                     `json:"output_rows"`
-	SingleRows       int                     `json:"single_rows"`
-	HasTiles         bool                    `json:"has_tiles"`
-	PendingPrompts   int                     `json:"pending_prompts"`
-	PendingRowsAfter int                     `json:"pending_rows_after"`
-	DecodeReqIDs     []string                `json:"decode_req_ids,omitempty"`
-	PromptIDs        []string                `json:"prompt_ids,omitempty"`
-	PromptParts      []serveStepPromptPart   `json:"prompt_parts,omitempty"`
-	GraphOrEager     string                  `json:"graph_or_eager"`
-	LaunchCount      int                     `json:"launch_count"`
-	HostPhases       serveStepHostPhases     `json:"host_phases"`
-	EmittedTokens    []serveStepEmittedToken `json:"emitted_tokens,omitempty"`
+	SettingsGeneration        uint64                  `json:"settings_generation"`
+	ActivationGeneration      uint64                  `json:"activation_generation"`
+	WarmDurationMS            float64                 `json:"warm_duration_ms"`
+	AdmissionReason           string                  `json:"admission_reason"`
+	PromptLimit               int                     `json:"prompt_limit"`
+	WarmGraphCount            int                     `json:"warm_graph_count"`
+	WarmGraphDurationMS       float64                 `json:"warm_graph_duration_ms"`
+	WarmGraphDeviceBytesDelta *int64                  `json:"warm_graph_device_bytes_delta,omitempty"`
+	StepID                    uint64                  `json:"step_id"`
+	WallStartUnixNs           int64                   `json:"wall_start_unix_ns"`
+	WallEndUnixNs             int64                   `json:"wall_end_unix_ns"`
+	WallMs                    float64                 `json:"wall_ms"`
+	GPUMs                     float64                 `json:"gpu_ms"`
+	DecodeRows                int                     `json:"decode_rows"`
+	PromptRows                int                     `json:"prompt_rows"`
+	PaddedRows                int                     `json:"padded_rows"`
+	OutputRows                int                     `json:"output_rows"`
+	SingleRows                int                     `json:"single_rows"`
+	HasTiles                  bool                    `json:"has_tiles"`
+	PendingPrompts            int                     `json:"pending_prompts"`
+	PendingRowsAfter          int                     `json:"pending_rows_after"`
+	DecodeReqIDs              []string                `json:"decode_req_ids,omitempty"`
+	PromptIDs                 []string                `json:"prompt_ids,omitempty"`
+	PromptParts               []serveStepPromptPart   `json:"prompt_parts,omitempty"`
+	GraphOrEager              string                  `json:"graph_or_eager"`
+	LaunchCount               int                     `json:"launch_count"`
+	HostPhases                serveStepHostPhases     `json:"host_phases"`
+	EmittedTokens             []serveStepEmittedToken `json:"emitted_tokens,omitempty"`
 }
 
 // serveStepLogger writes buffered per-step JSONL telemetry records.
@@ -94,7 +102,7 @@ func newServeStepLogger(logPath string) (*serveStepLogger, error) {
 	if logPath == "" {
 		return nil, nil
 	}
-	f, err := os.Create(logPath)
+	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("open step log %s: %w", logPath, err)
 	}

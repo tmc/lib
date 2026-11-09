@@ -26,45 +26,48 @@ func runCmd(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var (
-		url           = fs.String("url", "", "server base `URL`, without /v1")
-		api           = fs.String("api", "completions", "endpoint: completions or chat")
-		engine        = fs.String("engine", "", "engine `name` (required)")
-		engVersion    = fs.String("engine-version", "", "engine version")
-		engCommit     = fs.String("engine-commit", "", "engine source commit")
-		engPIDs       = fs.String("engine-pid", "", "comma-separated `pids` of the engine; their descendants count as the engine")
-		model         = fs.String("model", "", "model `id`, such as a Hugging Face repo (required)")
-		revision      = fs.String("model-revision", "", "model revision")
-		dtype         = fs.String("dtype", "", "weight dtype served (required)")
-		served        = fs.String("served-model", "", "model name sent in requests (default -model)")
-		seed          = fs.Uint64("seed", 1, "workload seed")
-		repeat        = fs.Int("repeat", 0, "repeat `index`; each repeat draws its own prompts")
-		allowHits     = fs.Bool("allow-prefix-hits", false, "keep points whose prefix-cache hit rate exceeds 1% valid")
-		allowMiss     = fs.Bool("allow-missing-prefix-metrics", false, "keep vLLM and SGLang points valid without prefix-cache metrics")
-		n             = fs.Int("n", 100, "measured requests per load point")
-		warmup        = fs.Int("warmup", 4, "unmeasured requests before each load point")
-		plen          = fs.String("prompt-len", "uniform:200:400", "prompt length in words: N, uniform:LO:HI or normal:MEAN:SD")
-		olen          = fs.String("output-len", "128", "output length in tokens (max_tokens), same forms")
-		dataset       = fs.String("dataset", "", "JSON Lines `file` of {\"prompt\", \"max_tokens\"}; overrides -prompt-len, -output-len, -n")
-		temp          = fs.Float64("temperature", 0, "sampling temperature")
-		ignoreEOS     = fs.Bool("ignore-eos", true, "ask the server to generate exactly max_tokens")
-		conc          = fs.String("concurrency", "1", "comma-separated concurrency `levels`")
-		arrival       = fs.String("arrival", "closed", "request arrival mode: closed or poisson (open-loop)")
-		rate          = fs.Float64("rate", 0, "Poisson request rate per second, capped by concurrency (or uncapped with -arrival poisson); 0 for closed loop")
-		qps           = fs.Float64("qps", 0, "alias for -rate (requests/s)")
-		ratesFlag     = fs.String("rates", "", "comma-separated per-point Poisson request `rates` (req/s) for -arrival poisson")
-		sloTTFT       = fs.Duration("slo-ttft", time.Second, "goodput limit on time to first token")
-		sloTPOT       = fs.Duration("slo-tpot", 100*time.Millisecond, "goodput limit on time per output token")
-		timeout       = fs.Duration("timeout", 10*time.Minute, "per-request timeout")
-		gpuIndex      = fs.Int("gpu", 0, "measured GPU `index`")
-		smiPath       = fs.String("nvidia-smi", "nvidia-smi", "nvidia-smi `path`")
-		every         = fs.Duration("sample-every", 0, "in-window GPU process sampling interval (0 to sample only between points)")
-		procRoot      = fs.String("proc-root", "", "procfs `root` for mid-run contention timeline (defaults to /proc with default -nvidia-smi)")
-		timelineEvery = fs.Duration("timeline-every", 25*time.Millisecond, "mid-run /proc contention timeline interval (0 to disable)")
-		unifiedMem    = fs.Bool("unified-memory", false, "check host-CPU contention on unified-memory GPUs (enabled on GB10)")
-		recordProfile = fs.String("record-profile", "", "write privacy-preserving traffic profile JSON to `file`")
-		replayProfile = fs.String("replay-profile", "", "replay synthetic prompts from traffic profile `file` or preset")
-		out           = fs.String("o", "", "write the record to `file` (default stdout)")
-		dryRun        = fs.Bool("dry-run", false, "print the workload and first request body; send nothing")
+		url            = fs.String("url", "", "server base `URL`, without /v1")
+		api            = fs.String("api", "completions", "endpoint: completions or chat")
+		engine         = fs.String("engine", "", "engine `name` (required)")
+		engVersion     = fs.String("engine-version", "", "engine version")
+		engCommit      = fs.String("engine-commit", "", "engine source commit")
+		engPIDs        = fs.String("engine-pid", "", "comma-separated `pids` of the engine; their descendants count as the engine")
+		model          = fs.String("model", "", "model `id`, such as a Hugging Face repo (required)")
+		revision       = fs.String("model-revision", "", "model revision")
+		dtype          = fs.String("dtype", "", "weight dtype served (required)")
+		served         = fs.String("served-model", "", "model name sent in requests (default -model)")
+		seed           = fs.Uint64("seed", 1, "workload seed")
+		repeat         = fs.Int("repeat", 0, "repeat `index`; each repeat draws its own prompts")
+		allowHits      = fs.Bool("allow-prefix-hits", false, "keep points whose prefix-cache hit rate exceeds 1% valid")
+		allowMiss      = fs.Bool("allow-missing-prefix-metrics", false, "keep vLLM and SGLang points valid without prefix-cache metrics")
+		n              = fs.Int("n", 100, "measured requests per load point")
+		warmup         = fs.Int("warmup", 4, "unmeasured requests before each load point")
+		plen           = fs.String("prompt-len", "uniform:200:400", "prompt length in words: N, uniform:LO:HI or normal:MEAN:SD")
+		olen           = fs.String("output-len", "128", "output length in tokens (max_tokens), same forms")
+		dataset        = fs.String("dataset", "", "JSON Lines `file` of {\"prompt\", \"max_tokens\"}; overrides -prompt-len, -output-len, -n")
+		temp           = fs.Float64("temperature", 0, "sampling temperature")
+		ignoreEOS      = fs.Bool("ignore-eos", true, "ask the server to generate exactly max_tokens")
+		conc           = fs.String("concurrency", "1", "comma-separated concurrency `levels`")
+		arrival        = fs.String("arrival", "closed", "request arrival mode: closed or poisson (open-loop)")
+		rate           = fs.Float64("rate", 0, "Poisson request rate per second, capped by concurrency (or uncapped with -arrival poisson); 0 for closed loop")
+		qps            = fs.Float64("qps", 0, "alias for -rate (requests/s)")
+		ratesFlag      = fs.String("rates", "", "comma-separated per-point Poisson request `rates` (req/s) for -arrival poisson")
+		sloTTFT        = fs.Duration("slo-ttft", time.Second, "goodput limit on time to first token")
+		sloTPOT        = fs.Duration("slo-tpot", 100*time.Millisecond, "goodput limit on time per output token")
+		timeout        = fs.Duration("timeout", 10*time.Minute, "per-request timeout")
+		gpuIndex       = fs.Int("gpu", 0, "measured GPU `index`")
+		smiPath        = fs.String("nvidia-smi", "nvidia-smi", "nvidia-smi `path`")
+		every          = fs.Duration("sample-every", 0, "in-window GPU process sampling interval (0 to sample only between points)")
+		procRoot       = fs.String("proc-root", "", "procfs `root` for mid-run contention timeline (defaults to /proc with default -nvidia-smi)")
+		timelineEvery  = fs.Duration("timeline-every", 25*time.Millisecond, "mid-run /proc contention timeline interval (0 to disable)")
+		unifiedMem     = fs.Bool("unified-memory", false, "check host-CPU contention on unified-memory GPUs (enabled on GB10)")
+		recordProfile  = fs.String("record-profile", "", "write privacy-preserving traffic profile JSON to `file`")
+		replayProfile  = fs.String("replay-profile", "", "replay synthetic prompts from traffic profile `file` or preset")
+		out            = fs.String("o", "", "write the record to `file` (default stdout)")
+		settings       = fs.String("settings", "", "runtime settings JSON object or @file; PATCH before the arm")
+		settingsSettle = fs.Duration("settings-settle", 2*time.Second, "settle duration after runtime settings ACK")
+		adminToken     = fs.String("admin-token", "", "runtime settings admin token (never recorded)")
+		dryRun         = fs.Bool("dry-run", false, "print the workload and first request body; send nothing")
 	)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -83,6 +86,16 @@ func runCmd(args []string, stdout, stderr io.Writer) error {
 	}
 	if *api != "chat" && *api != "completions" {
 		return fmt.Errorf("run: bad -api %q", *api)
+	}
+	patch, err := parseSettings(*settings)
+	if err != nil {
+		return fmt.Errorf("run: %w", err)
+	}
+	if *settingsSettle < 0 {
+		return errors.New("run: -settings-settle must be nonnegative")
+	}
+	if patch != nil && *adminToken == "" {
+		return errors.New("run: -settings requires -admin-token")
 	}
 	if *arrival != "closed" && *arrival != "poisson" {
 		return fmt.Errorf("run: bad -arrival %q: want closed or poisson", *arrival)
@@ -241,6 +254,16 @@ func runCmd(args []string, stdout, stderr io.Writer) error {
 		DisableCompression:  true,
 	}}
 
+	var activeSettings *settingsState
+	if patch != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+		activeSettings, err = applySettings(ctx, client, base, *adminToken, patch, *settingsSettle)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("run: %w", err)
+		}
+	}
+
 	s := smi{path: *smiPath}
 	gpu := s.gpu(*gpuIndex)
 	s.unified = gpu.unified()
@@ -260,6 +283,11 @@ func runCmd(args []string, stdout, stderr io.Writer) error {
 
 		AllowPrefixHits:           *allowHits,
 		AllowMissingPrefixMetrics: *allowMiss,
+	}
+	if activeSettings != nil {
+		rec.SettingsGeneration = activeSettings.Generation
+		rec.SettingsResourceVersions = activeSettings.Versions
+		rec.SettingsSettleSeconds = settingsSettle.Seconds()
 	}
 	rec.Workload = *w
 
@@ -321,6 +349,15 @@ func runCmd(args []string, stdout, stderr io.Writer) error {
 		p := runPoint(ctx, client, endpoint, w, *served, set.measured, c, ptRate, useOpenLoop, *seed, *repeat, k, *timeout)
 		after, errAfter := scrapeMetrics(client, base)
 		sample("after")
+		if activeSettings != nil {
+			p.SettingsGeneration = activeSettings.Generation
+			checkCtx, cancel := context.WithTimeout(ctx, *timeout)
+			err := checkSettings(checkCtx, client, base, *adminToken, activeSettings)
+			cancel()
+			if err != nil {
+				p.Valid, p.Summary, p.Invalid = false, nil, err.Error()
+			}
+		}
 		p.PromptSet = w.setHash(set.measured)
 		for _, pr := range set.measured {
 			p.PromptWords += pr.words
@@ -481,7 +518,7 @@ func printDryRun(stdout io.Writer, w *Workload, endpoint, model string, sets []p
 // probe records what the server says about itself.
 func probe(client *http.Client, base string) map[string]json.RawMessage {
 	m := map[string]json.RawMessage{}
-	for _, path := range []string{"/version", "/v1/models"} {
+	for _, path := range []string{"/version", "/v1/models", "/api/runtime/scheduling"} {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		req, _ := http.NewRequestWithContext(ctx, "GET", base+path, nil)
 		resp, err := client.Do(req)

@@ -9,6 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/tmc/lib/examples/internal/servesettings"
 )
 
 // Wave identifies one scheduler prefill or decode step wave and the request IDs
@@ -46,10 +48,11 @@ var (
 )
 
 type Token struct {
-	ID              int32
-	Text            string
-	StepID          uint64
-	AdmissionStepID uint64
+	ID                 int32
+	Text               string
+	StepID             uint64
+	AdmissionStepID    uint64
+	SettingsGeneration uint64
 }
 
 // State is the per-request state owned by the scheduler and passed to Backend.
@@ -57,6 +60,12 @@ type Token struct {
 type State struct {
 	ID     string
 	Prompt string
+	// SubmittedAt is fixed at submission. LastTokenAt records when the
+	// scheduler queued the preceding token for delivery; asynchronous
+	// detokenization may finish later. Backends must not retain a pointer
+	// to these fields past a synchronous decode.
+	SubmittedAt time.Time
+	LastTokenAt time.Time
 	// PromptTokenIDs bypasses tokenization when non-empty. The slice is copied
 	// at submission so callers may reuse their input after Submit returns.
 	PromptTokenIDs []int32
@@ -81,6 +90,14 @@ type Backend interface {
 	Prefill(context.Context, *State) (Token, error)
 	DecodeBatch(context.Context, []*State) []Result
 	Release(*State)
+}
+
+// SettingsStepBackend optionally pins a settings snapshot at the backend's
+// step boundary before the scheduler selects a decode batch. It calls run
+// synchronously exactly once, retaining that boundary until run returns. The
+// supplied context is preserved when adding wave metadata for DecodeBatch.
+type SettingsStepBackend interface {
+	WithSettingsStep(context.Context, func(context.Context, *servesettings.Snapshot))
 }
 
 // PrefillRequest binds one request context to its mutable scheduler state.
@@ -142,6 +159,9 @@ type Response struct {
 func (r *Response) Cancel() { r.cancel() }
 
 type Config struct {
+	// Settings supplies immutable runtime values for each scheduler step.
+	// A nil manager uses the fixed fields below.
+	Settings  *servesettings.Manager
 	MaxActive int
 	MaxQueue  int
 	MaxBatch  int
@@ -150,6 +170,35 @@ type Config struct {
 	BatchWait      time.Duration
 	TokenBuffer    int
 	PrefillWorkers int
+}
+
+// schedulerSettings pins one immutable settings generation for a scheduler
+// decision. The fixed config is retained for callers without a manager.
+type schedulerSettings struct {
+	snapshot *servesettings.Snapshot
+	config   Config
+}
+
+func (s *Scheduler) stepSettings() schedulerSettings {
+	step := schedulerSettings{config: s.cfg}
+	if s.cfg.Settings != nil {
+		step.snapshot = s.cfg.Settings.Snapshot()
+	}
+	return step
+}
+
+func (step schedulerSettings) batchWait() time.Duration {
+	if step.snapshot != nil {
+		return time.Duration(step.snapshot.Scheduler.BatchWaitMS * float64(time.Millisecond))
+	}
+	return step.config.BatchWait
+}
+
+func (step schedulerSettings) maxActive() int {
+	if step.snapshot != nil {
+		return min(step.config.MaxActive, step.snapshot.Admission.MaxActive)
+	}
+	return step.config.MaxActive
 }
 
 type Metrics struct {
@@ -312,6 +361,7 @@ func (s *Scheduler) Submit(ctx context.Context, req Request) (*Response, error) 
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	seq := &sequence{state: State{ID: req.ID, Prompt: req.Prompt, PromptTokenIDs: append([]int32(nil), req.PromptTokenIDs...), Limit: req.MaxTokens, MinTokens: req.MinTokens, Sampler: req.Sampler, Trace: req.Trace}, ctx: ctx, cancel: cancel, tokens: make(chan Token, s.cfg.TokenBuffer), done: make(chan error, 1), queuedAt: time.Now()}
+	seq.state.SubmittedAt = seq.queuedAt
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -365,10 +415,11 @@ func (s *Scheduler) run() {
 				break take
 			}
 		}
-		queued, inflight = s.dispatch(queued, len(active), inflight)
+		step := s.stepSettings()
+		queued, inflight = s.dispatchStep(queued, len(active), inflight, step)
 		s.setCounts(len(active), len(queued)+len(s.submit))
 		if len(active) > 0 {
-			decodeAt = keepDecodeDeadline(decodeAt, time.Now(), s.cfg.BatchWait)
+			decodeAt = keepDecodeDeadline(decodeAt, time.Now(), step.batchWait())
 			if wait := time.Until(decodeAt); wait > 0 {
 				timer := time.NewTimer(wait)
 				select {
@@ -387,7 +438,7 @@ func (s *Scheduler) run() {
 				continue
 			}
 			decodeAt = time.Time{}
-			active = s.decode(active)
+			active = s.decodeStep(active, step)
 			continue
 		}
 		decodeAt = time.Time{}
@@ -422,11 +473,20 @@ func (s *Scheduler) stopRun(active []*sequence, inflight int) {
 	}
 }
 
-// dispatch starts prefilling queued sequences while the active and
+// dispatchStep starts prefilling queued sequences while the active and
 // prefilling sequences leave room, and returns the rest of queued and the
 // new count of prefilling sequences.
-func (s *Scheduler) dispatch(queued []*sequence, active, inflight int) ([]*sequence, int) {
-	n := min(len(queued), s.cfg.MaxActive-active-inflight)
+func (s *Scheduler) dispatchStep(queued []*sequence, active, inflight int, step schedulerSettings) ([]*sequence, int) {
+	live := queued[:0]
+	for _, seq := range queued {
+		if err := seq.ctx.Err(); err != nil {
+			s.finish(seq, err)
+		} else {
+			live = append(live, seq)
+		}
+	}
+	queued = live
+	n := min(len(queued), step.maxActive()-active-inflight)
 	if n <= 0 {
 		return queued, inflight
 	}
@@ -524,6 +584,7 @@ func (s *Scheduler) prefillLoop() {
 			seq.state.Generated = 1
 			now := time.Now()
 			seq.firstAt, seq.lastAt = now, now
+			seq.state.LastTokenAt = now
 			s.recordTTFT(now.Sub(seq.queuedAt))
 			if !s.emit(seq, tok) {
 				s.prefilled <- prefillResult{seq: seq}
@@ -550,8 +611,9 @@ func (s *Scheduler) prefillBatchLoop(backend BatchPrefiller) {
 		case <-s.stop:
 			return
 		}
+		step := s.stepSettings()
 		batch := []*sequence{first}
-		timer := time.NewTimer(s.cfg.BatchWait)
+		timer := time.NewTimer(step.batchWait())
 	collect:
 		for len(batch) < s.cfg.MaxBatch {
 			select {
@@ -629,6 +691,7 @@ func (s *Scheduler) completePrefill(seq *sequence, result Result) {
 	seq.state.Generated = 1
 	now := time.Now()
 	seq.firstAt, seq.lastAt = now, now
+	seq.state.LastTokenAt = now
 	s.recordTTFT(now.Sub(seq.queuedAt))
 	if !s.emit(seq, result.Token) {
 		s.prefilled <- prefillResult{seq: seq}
@@ -643,36 +706,52 @@ func (s *Scheduler) completePrefill(seq *sequence, result Result) {
 	s.signal()
 }
 
-func (s *Scheduler) decode(active []*sequence) []*sequence {
-	batch := make([]*sequence, 0, s.cfg.MaxBatch)
+func (s *Scheduler) decodeStep(active []*sequence, step schedulerSettings) []*sequence {
+	var batch, canceled []*sequence
 	rest := active[:0]
-	for _, seq := range active {
-		if err := seq.ctx.Err(); err != nil {
-			s.finish(seq, err)
-			continue
+	var results []Result
+	run := func(ctx context.Context, _ *servesettings.Snapshot) {
+		batchLimit := s.cfg.MaxBatch
+		batch = make([]*sequence, 0, batchLimit)
+		for _, seq := range active {
+			if seq.ctx.Err() != nil {
+				canceled = append(canceled, seq)
+			} else if len(batch) < batchLimit {
+				batch = append(batch, seq)
+			} else {
+				rest = append(rest, seq)
+			}
 		}
-		if len(batch) < s.cfg.MaxBatch {
-			batch = append(batch, seq)
-		} else {
-			rest = append(rest, seq)
+		if len(batch) == 0 {
+			return
 		}
+		states := make([]*State, len(batch))
+		reqIDs := make([]string, len(batch))
+		for i := range batch {
+			states[i] = &batch[i].state
+			reqIDs[i] = batch[i].state.ID
+		}
+		wave := Wave{
+			ID:         s.waveSeq.Add(1),
+			Phase:      "decode",
+			RequestIDs: reqIDs,
+			StartedAt:  time.Now(),
+		}
+		results = s.backend.DecodeBatch(WithWave(ctx, wave), states)
+	}
+	if backend, ok := s.backend.(SettingsStepBackend); ok {
+		backend.WithSettingsStep(s.workCtx, run)
+	} else {
+		run(s.workCtx, step.snapshot)
+	}
+	// Release may take the same device lock as WithSettingsStep. Process all
+	// completions, including cancellation, after leaving the step boundary.
+	for _, seq := range canceled {
+		s.finish(seq, seq.ctx.Err())
 	}
 	if len(batch) == 0 {
 		return rest
 	}
-	states := make([]*State, len(batch))
-	reqIDs := make([]string, len(batch))
-	for i := range batch {
-		states[i] = &batch[i].state
-		reqIDs[i] = batch[i].state.ID
-	}
-	wave := Wave{
-		ID:         s.waveSeq.Add(1),
-		Phase:      "decode",
-		RequestIDs: reqIDs,
-		StartedAt:  time.Now(),
-	}
-	results := s.backend.DecodeBatch(WithWave(s.workCtx, wave), states)
 	s.mu.Lock()
 	s.metrics.DecodeBatches++
 	s.metrics.DecodeDispatch++
@@ -698,6 +777,7 @@ func (s *Scheduler) decode(active []*sequence) []*sequence {
 		now := time.Now()
 		s.recordTPOT(now.Sub(seq.lastAt))
 		seq.lastAt = now
+		seq.state.LastTokenAt = now
 		seq.state.Current = result.Token.ID
 		seq.state.Position++
 		seq.state.Generated++
@@ -849,8 +929,6 @@ func (s *Scheduler) finish(seq *sequence, err error) {
 
 func (s *Scheduler) finishChannels(seq *sequence, err error) {
 	close(seq.tokens)
-	seq.done <- err
-	close(seq.done)
 	s.mu.Lock()
 	delete(s.live, seq)
 	<-s.admission
@@ -862,7 +940,14 @@ func (s *Scheduler) finishChannels(seq *sequence, err error) {
 	default:
 		s.metrics.Completed++
 	}
+	if len(s.live) == 0 {
+		s.metrics.Active, s.metrics.Queued = 0, 0
+	}
 	s.mu.Unlock()
+	// Publish completion after terminal accounting, so callers that drained
+	// every response can immediately read completed metrics.
+	seq.done <- err
+	close(seq.done)
 }
 
 func (s *Scheduler) abortAll(err error) {

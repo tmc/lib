@@ -100,7 +100,7 @@ func TestServeGreedyParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	backend, err := newServeBackend(eng, cfg, len(ref.Prompts))
+	backend, err := newTestServeBackend(t, eng, cfg, len(ref.Prompts))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +200,7 @@ func TestServeLogits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	step, err := newServeStep(eng.dev, eng.memory, eng.weights, eng.mCfg, 1)
+	step, err := newTestServeStep(t, eng.dev, eng.memory, eng.weights, eng.mCfg, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +318,7 @@ func TestServeFP8Perplexity(t *testing.T) {
 			serveFP8SmoothMinW = origMinW
 			os.Setenv("LLAMA_SERVE_DTYPE", origEnv)
 		}()
-		step, err := newServeStep(eng.dev, eng.memory, eng.weights, eng.mCfg, 1)
+		step, err := newTestServeStep(t, eng.dev, eng.memory, eng.weights, eng.mCfg, 1)
 		if err != nil {
 			return 0, err
 		}
@@ -444,7 +444,7 @@ func TestServeTiledPrefill(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	step, err := newServeStep(eng.dev, eng.memory, eng.weights, eng.mCfg, 1)
+	step, err := newTestServeStep(t, eng.dev, eng.memory, eng.weights, eng.mCfg, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -599,7 +599,7 @@ func TestServeArgmaxColumnScale(t *testing.T) {
 	dev2, tracker, weights, cfg, cleanup := loadOrBuildServeTestModel(t)
 	defer cleanup()
 	t.Setenv("LLAMA_SERVE_DTYPE", "fp8")
-	step, err := newServeStep(dev2, tracker, weights, cfg, 1)
+	step, err := newTestServeStep(t, dev2, tracker, weights, cfg, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -633,7 +633,7 @@ func TestServeFP8MixedStepGraph(t *testing.T) {
 	dev, tracker, weights, cfg, cleanup := loadOrBuildServeTestModel(t)
 	defer cleanup()
 	t.Setenv("LLAMA_SERVE_DTYPE", "fp8")
-	step, err := newServeStep(dev, tracker, weights, cfg, 4)
+	step, err := newTestServeStep(t, dev, tracker, weights, cfg, 4)
 	if err != nil {
 		t.Fatal(err)
 	}

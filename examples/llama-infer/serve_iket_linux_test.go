@@ -519,16 +519,20 @@ func countTraceStageRanges(tr *iket.Trace) map[string]int {
 }
 
 func TestServeIKETDrainAndOTLP(t *testing.T) {
-	t.Setenv("LLAMA_SERVE_IKET", "1")
-	t.Setenv("LLAMA_SERVE_IKET_SUBSTAGES", "1")
+	settings := *defaultServeSettingsSnapshot()
+	settings.Tracing.IKETEnabled = true
+	settings.Tracing.IKETSubStages = true
 	dev, tracker, weights, cfg, cleanup := loadOrBuildServeTestModel(t)
 	defer cleanup()
 
-	step, err := newServeStep(dev, tracker, weights, cfg, 4)
+	step, err := newServeStepWithSettings(dev, tracker, weights, cfg, 4, &settings)
 	if err != nil {
 		t.Fatalf("newServeStep: %v", err)
 	}
 	defer step.close()
+	if step.iket == nil || !step.iket.subStages {
+		t.Fatal("fixture did not enable IKET substages")
+	}
 
 	tsBracket, err := newServeTimestampBracket(dev, step.arena)
 	if err != nil {
@@ -757,12 +761,16 @@ func TestServeIKETDrainAndOTLP(t *testing.T) {
 		t.Logf("wrote BF16 6-level OTel JSONL trace (%d spans, %d bytes) to %s", len(batchSpans), jsonlBuf.Len(), bf16Path)
 
 		// Also run FP8 prefill + decode and export llama_3_2_1b_fp8_iket.jsonl.
-		t.Setenv("LLAMA_SERVE_DTYPE", "fp8")
-		fp8Step, err := newServeStep(dev, tracker, weights, cfg, 4)
+		fp8Settings := settings
+		fp8Settings.Model.WeightDType = "fp8"
+		fp8Step, err := newServeStepWithSettings(dev, tracker, weights, cfg, 4, &fp8Settings)
 		if err != nil {
 			t.Fatalf("newServeStep(fp8): %v", err)
 		}
 		defer fp8Step.close()
+		if !fp8Step.fp8 || fp8Step.iket == nil || !fp8Step.iket.subStages {
+			t.Fatal("fixture did not enable FP8 and IKET substages")
+		}
 
 		fp8TraceID := deriveServeHexID(fmt.Sprintf("llama-infer-fp8-1b:%d", time.Now().UnixNano()), 16)
 		fp8SessionID := deriveServeHexID("session:"+fp8TraceID, 8)
@@ -1236,50 +1244,58 @@ func cloneServeStepWithCompileMode(base *serveStep, disableIKET bool, enableRunt
 	if err != nil {
 		return nil, err
 	}
+	snapshot := *defaultServeSettingsSnapshot()
+	if base.runtimeSnapshot != nil {
+		snapshot = *base.runtimeSnapshot
+	}
+	snapshot.Tracing.IKETEnabled = enableRuntimeIKET
 	s := &serveStep{
-		dev:         base.dev,
-		stream:      base.stream,
-		mod:         mod,
-		cfg:         base.cfg,
-		slots:       base.slots,
-		arena:       base.arena,
-		embed:       base.embed,
-		lmHead:      base.lmHead,
-		norm:        base.norm,
-		layers:      base.layers,
-		invFreq:     base.invFreq,
-		kCache:      base.kCache,
-		vCache:      base.vCache,
-		x:           base.x,
-		qkv:         base.qkv,
-		gu:          base.gu,
-		logits:      base.logits,
-		partial:     base.partial,
-		normX:       base.normX,
-		attn:        base.attn,
-		act:         base.act,
-		fp8:         base.fp8,
-		scaleLogits: base.scaleLogits,
-		normXFP8:    base.normXFP8,
-		attnFP8:     base.attnFP8,
-		actFP8:      base.actFP8,
-		wScales:     base.wScales,
-		xScales:     base.xScales,
-		outScales:   base.outScales,
-		headScale:   base.headScale,
-		io:          base.io,
-		hostIO:      base.hostIO,
-		out:         base.out,
-		graphs:      map[serveShape]*cudagraph.Exec{},
-		eager:       base.eager,
-		tiled:       base.tiled,
-		lt:          base.lt,
-		workspace:   base.workspace,
-		qkvP:        base.qkvP,
-		oP:          base.oP,
-		guP:         base.guP,
-		downP:       base.downP,
-		headP:       base.headP,
+		runtimeSnapshot: &snapshot,
+		prefillRows:     base.prefillRows,
+		maxRows:         base.maxRows,
+		dev:             base.dev,
+		stream:          base.stream,
+		mod:             mod,
+		cfg:             base.cfg,
+		slots:           base.slots,
+		arena:           base.arena,
+		embed:           base.embed,
+		lmHead:          base.lmHead,
+		norm:            base.norm,
+		layers:          base.layers,
+		invFreq:         base.invFreq,
+		kCache:          base.kCache,
+		vCache:          base.vCache,
+		x:               base.x,
+		qkv:             base.qkv,
+		gu:              base.gu,
+		logits:          base.logits,
+		partial:         base.partial,
+		normX:           base.normX,
+		attn:            base.attn,
+		act:             base.act,
+		fp8:             base.fp8,
+		scaleLogits:     base.scaleLogits,
+		normXFP8:        base.normXFP8,
+		attnFP8:         base.attnFP8,
+		actFP8:          base.actFP8,
+		wScales:         base.wScales,
+		xScales:         base.xScales,
+		outScales:       base.outScales,
+		headScale:       base.headScale,
+		io:              base.io,
+		hostIO:          base.hostIO,
+		out:             base.out,
+		graphs:          map[serveShape]*cudagraph.Exec{},
+		eager:           base.eager,
+		tiled:           base.tiled,
+		lt:              base.lt,
+		workspace:       base.workspace,
+		qkvP:            base.qkvP,
+		oP:              base.oP,
+		guP:             base.guP,
+		downP:           base.downP,
+		headP:           base.headP,
 	}
 	if err := cudalaunch.BindOwned(s.mod, &s.k); err != nil {
 		mod.Close()
@@ -1742,8 +1758,9 @@ extern "C" __global__ void ServeSpinGlobaltimer(unsigned long long wait_ns, unsi
 `
 
 func TestServeIKETGraphReplayGEMMTimestampsGPU(t *testing.T) {
-	t.Setenv("LLAMA_SERVE_IKET", "1")
-	t.Setenv("LLAMA_SERVE_IKET_SUBSTAGES", "1")
+	settings := *defaultServeSettingsSnapshot()
+	settings.Tracing.IKETEnabled = true
+	settings.Tracing.IKETSubStages = true
 	dev, tracker, weights, cfg, cleanup := loadOrBuildServeTestModel(t)
 	defer cleanup()
 
@@ -1758,11 +1775,14 @@ func TestServeIKETGraphReplayGEMMTimestampsGPU(t *testing.T) {
 		}
 	}
 
-	step, err := newServeStep(dev, tracker, weights, cfg, 4)
+	step, err := newServeStepWithSettings(dev, tracker, weights, cfg, 4, &settings)
 	if err != nil {
 		t.Fatalf("newServeStep: %v", err)
 	}
 	defer step.close()
+	if step.iket == nil || !step.iket.subStages {
+		t.Fatal("fixture did not enable IKET substages")
+	}
 
 	tsBracket, err := newServeTimestampBracket(dev, step.arena)
 	if err != nil {

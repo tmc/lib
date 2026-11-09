@@ -93,7 +93,12 @@ type Record struct {
 	// (-allow-missing-prefix-metrics).
 	AllowMissingPrefixMetrics bool `json:"allow_missing_prefix_metrics,omitempty"`
 
-	Points []Point `json:"points"`
+	// Settings identify the acknowledged runtime configuration for this arm.
+	// Resource values and the admin credential are deliberately not recorded.
+	SettingsGeneration       uint64            `json:"settings_generation,omitempty"`
+	SettingsResourceVersions map[string]string `json:"settings_resource_versions,omitempty"`
+	SettingsSettleSeconds    float64           `json:"settings_settle_seconds,omitempty"`
+	Points                   []Point           `json:"points"`
 }
 
 // An Engine identifies the server under test.
@@ -107,7 +112,7 @@ type Engine struct {
 	// engine process (/proc/<pid>/maps).
 	LoadedLibraries []string `json:"loaded_libraries,omitempty"`
 	// Reported is what the server said about itself: the body of
-	// GET /version and the model list from GET /v1/models, if any.
+	// GET /version, /v1/models and /api/runtime/scheduling, if available.
 	Reported map[string]json.RawMessage `json:"reported,omitempty"`
 }
 
@@ -168,8 +173,9 @@ type GPUApp struct {
 
 // A Point is the result at one load level.
 type Point struct {
-	Concurrency int     `json:"concurrency"`
-	Rate        float64 `json:"rate,omitempty"` // requests/s; 0 means closed loop
+	SettingsGeneration uint64  `json:"settings_generation,omitempty"`
+	Concurrency        int     `json:"concurrency"`
+	Rate               float64 `json:"rate,omitempty"` // requests/s; 0 means closed loop
 	// EffectiveConcurrency is the actual number of client worker goroutines
 	// spawned for the point (equal to Concurrency in closed-loop or rate-capped
 	// mode, and max(Concurrency, len(Requests)) in uncapped open-loop Poisson mode).

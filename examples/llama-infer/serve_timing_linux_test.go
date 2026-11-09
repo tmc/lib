@@ -38,7 +38,7 @@ func TestServeStepTiming(t *testing.T) {
 		t.Fatal(err)
 	}
 	const slots, ctxLen = 64, 300
-	step, err := newServeStep(eng.dev, eng.memory, eng.weights, eng.mCfg, slots)
+	step, err := newTestServeStep(t, eng.dev, eng.memory, eng.weights, eng.mCfg, slots)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestServePlanTimes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			step, err := newServeStep(eng.dev, eng.memory, eng.weights, eng.mCfg, 1)
+			step, err := newTestServeStep(t, eng.dev, eng.memory, eng.weights, eng.mCfg, 1)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -378,7 +378,7 @@ func TestServeDecodeIdle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := newServeBackend(eng, cfg, servingSequences)
+	b, err := newTestServeBackend(t, eng, cfg, servingSequences)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -581,7 +581,7 @@ func TestServeHostTimingBreakdown(t *testing.T) {
 	for _, arm := range arms {
 		t.Setenv("LLAMA_SERVE_PAGEABLE_IO", arm.pageable)
 		t.Setenv("LLAMA_SERVE_SYNC_DETOKENIZE", arm.syncDet)
-		b, err := newServeBackend(eng, cfg, servingSequences)
+		b, err := newTestServeBackend(t, eng, cfg, servingSequences)
 		if err != nil {
 			t.Fatal(err)
 		}

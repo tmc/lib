@@ -20,6 +20,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/tmc/lib/examples/internal/servesettings"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudalaunch"
@@ -230,13 +231,6 @@ func isServeCoarseStageName(name string) bool {
 	}
 }
 
-func serveOTLPOutEnv() string {
-	if v := strings.TrimSpace(os.Getenv("LLAMA_SERVE_IKET_OTLP_OUT")); v != "" {
-		return v
-	}
-	return strings.TrimSpace(os.Getenv("LLAMA_SERVE_OTLP_OUT"))
-}
-
 func serveSwiGLUFP8Threads(inter int) uint32 {
 	if inter > 16*512 {
 		return 1024
@@ -244,26 +238,32 @@ func serveSwiGLUFP8Threads(inter int) uint32 {
 	return 512
 }
 
-func servePerfettoOutEnv() string {
-	if v := strings.TrimSpace(os.Getenv("LLAMA_SERVE_PERFETTO_OUT")); v != "" {
-		return v
+func (s *serveStep) tracingSettings() servesettings.Tracing {
+	if s != nil && s.runtimeSnapshot != nil {
+		return s.runtimeSnapshot.Tracing
 	}
-	return strings.TrimSpace(os.Getenv("LLAMA_SERVE_IKET_PERFETTO_OUT"))
+	return defaultServeSettingsSnapshot().Tracing
 }
 
 func defaultServeIKETConfig() iket.Config {
+	cfg, _ := serveIKETConfig(defaultServeSettingsSnapshot())
+	return cfg
+}
+
+func serveIKETConfig(snapshot *servesettings.Snapshot) (iket.Config, error) {
+	t, err := effectiveServeTracingSettings(snapshot)
+	if err != nil {
+		return iket.Config{}, err
+	}
 	maxEvents := 512
 	var flags uint32
-	if os.Getenv("LLAMA_SERVE_IKET_SUBSTAGES") == "1" || serveOTLPOutEnv() != "" || servePerfettoOutEnv() != "" {
+	if t.IKETSubStages || t.IKETOTLPOut != "" || t.IKETPerfettoOut != "" {
 		maxEvents = 2048
+	}
+	if t.IKETSubStages {
 		flags |= iket.FlagSubStages
 	}
-	return iket.Config{
-		Grid:             [3]int{4, 2, 1},
-		Block:            [3]int{1024, 1, 1},
-		MaxEventsPerWarp: maxEvents,
-		Flags:            flags,
-	}
+	return iket.Config{Grid: [3]int{4, 2, 1}, Block: [3]int{1024, 1, 1}, MaxEventsPerWarp: maxEvents, Flags: flags}, nil
 }
 
 func defaultServeIKETDeepConfig() iket.Config {
@@ -601,25 +601,107 @@ func setServeIKETProfGlobal(mod *cuda.Module, prof driver.DevicePtr) error {
 }
 
 func defaultServeIKETRingSize() int {
-	if s := strings.TrimSpace(os.Getenv("LLAMA_SERVE_IKET_RING")); s != "" {
-		if n, err := strconv.Atoi(s); err == nil && n > 0 {
-			return n
-		}
+	return defaultServeSettingsSnapshot().Compiler.IKETRingSlots
+}
+
+func (s *serveStep) iketRingSize() int {
+	if s != nil && s.runtimeSnapshot != nil {
+		return s.runtimeSnapshot.Compiler.IKETRingSlots
 	}
-	return 1
+	return defaultServeIKETRingSize()
 }
 
 func (s *serveStep) enableIKET(cfg iket.Config) error {
-	subStages := os.Getenv("LLAMA_SERVE_IKET_SUBSTAGES") == "1" || serveOTLPOutEnv() != "" || servePerfettoOutEnv() != ""
-	return s.enableIKETRing(cfg, subStages, defaultServeIKETRingSize())
+	t, err := effectiveServeTracingSettings(s.runtimeSnapshot)
+	if err != nil {
+		return err
+	}
+	return s.enableIKETRing(cfg, t.IKETSubStages, s.iketRingSize())
 }
 
 func (s *serveStep) enableIKETSubStages(cfg iket.Config) error {
-	return s.enableIKETRing(cfg, true, defaultServeIKETRingSize())
+	return s.enableIKETRing(cfg, true, s.iketRingSize())
 }
 
 func (s *serveStep) enableIKETWithOptions(cfg iket.Config, subStages bool) error {
-	return s.enableIKETRing(cfg, subStages, defaultServeIKETRingSize())
+	return s.enableIKETRing(cfg, subStages, s.iketRingSize())
+}
+
+// validateTracingSettings checks preparation requirements before graph warming.
+func (s *serveStep) validateTracingSettings(next *servesettings.Snapshot) error {
+	if next == nil {
+		return errors.New("trace settings snapshot is nil")
+	}
+	t, err := effectiveServeTracingSettings(next)
+	if err != nil {
+		return err
+	}
+	defaults := defaultServeSettingsSnapshot().Tracing
+	if s.reqTrace == nil && (t.RequestsEnabled != defaults.RequestsEnabled || t.RequestsToken != defaults.RequestsToken || t.RequestsDir != defaults.RequestsDir || t.RequestsMaxConcurrent != defaults.RequestsMaxConcurrent || t.RequestsMaxStepsPerSec != defaults.RequestsMaxStepsPerSec) {
+		return errors.New("trace.requests_enabled and request tracing defaults require the request tracing backend")
+	}
+	if s.iket == nil {
+		if t.IKETEnabled || t.IKETOTLPOut != "" || t.IKETPerfettoOut != "" {
+			return errors.New("trace.iket_enabled requires instrumentation enabled at startup")
+		}
+		return nil
+	}
+	if t.IKETSubStages {
+		minEvents := 2048
+		if s.cfg.NumHiddenLayers > 20 {
+			minEvents = 4096
+		}
+		if s.iket.cfg.MaxEventsPerWarp < minEvents {
+			return errors.New("trace.iket_substages requires substage capacity enabled at startup")
+		}
+	}
+	if t.IKETEnabled && t.IKETGEMMTimestamps && (s.iket.gemmTSKernel == nil || s.iket.devGEMMTicks.Len() == 0) {
+		return errors.New("trace.iket_gemm_timestamps requires timestamp resources enabled at startup")
+	}
+	return nil
+}
+
+// applyTracingSettings stages host metadata without destroying captured graphs.
+// The caller holds the step boundary and restores prev with this method if graph
+// warming fails. No device allocation occurs here.
+func (s *serveStep) applyTracingSettings(next *servesettings.Snapshot) error {
+	if err := s.validateTracingSettings(next); err != nil {
+		return err
+	}
+	if s.iket == nil {
+		return nil
+	}
+	t, err := effectiveServeTracingSettings(next)
+	if err != nil {
+		return err
+	}
+	cfg := s.iket.cfg
+	cfg.Flags &^= iket.FlagSubStages
+	if t.IKETSubStages {
+		cfg.Flags |= iket.FlagSubStages
+	}
+	raw, err := iket.NewBuffer(cfg)
+	if err != nil {
+		return fmt.Errorf("prepare trace.iket_substages: %w", err)
+	}
+	if len(raw) != len(s.iket.hostInit) {
+		return errors.New("trace settings change buffer capacity")
+	}
+	if s.mod != nil {
+		var prof driver.DevicePtr
+		if t.IKETEnabled {
+			prof = s.iket.devBuf.Ptr()
+		}
+		if err := setServeIKETProfGlobal(s.mod, prof); err != nil {
+			return fmt.Errorf("prepare trace.iket_enabled: %w", err)
+		}
+	}
+	s.iket.cfg = cfg
+	s.iket.hostInit = raw
+	s.iket.subStages = t.IKETSubStages
+	s.iket.gemmTimestamps = t.IKETEnabled && t.IKETGEMMTimestamps
+	s.iket.otlpOut, s.iket.perfettoOut = t.IKETOTLPOut, t.IKETPerfettoOut
+	return nil
 }
 
 func (s *serveStep) enableIKETRing(cfg iket.Config, subStages bool, ringSize int) error {
@@ -689,7 +771,7 @@ func (s *serveStep) enableIKETRing(cfg iket.Config, subStages bool, ringSize int
 		return fmt.Errorf("serve iket set global: %w", err)
 	}
 
-	gemmTimestamps := os.Getenv("LLAMA_SERVE_IKET_GEMM_TIMESTAMPS") != "0"
+	gemmTimestamps := s.tracingSettings().IKETGEMMTimestamps
 	maxGEMMs := max(4*len(s.layers)+1, 64)
 	var (
 		gemmTSMod          *cuda.Module
@@ -762,8 +844,8 @@ func (s *serveStep) enableIKETRing(cfg iket.Config, subStages bool, ringSize int
 		devGEMMTicks:       devGEMMTicks,
 		hostGEMMTicksInit:  hostGEMMTicksInit,
 		hostGEMMTicksDrain: hostGEMMTicksDrain,
-		otlpOut:            serveOTLPOutEnv(),
-		perfettoOut:        servePerfettoOutEnv(),
+		otlpOut:            s.tracingSettings().IKETOTLPOut,
+		perfettoOut:        s.tracingSettings().IKETPerfettoOut,
 		traceID:            traceID,
 		sessionSpanID:      sessionID,
 		cal:                cal,
@@ -1746,7 +1828,7 @@ func (s *serveStep) buildSessionSpan(traceID, sessionSpanID string, startNs, end
 	sessionKind := "iket_capture"
 	sessionSteps := "prefill(P=32)+decode(M=1)"
 	sessionIsReqLatency := false
-	traceOpts, _ := DefaultIKETTraceOptionsFromFlags()
+	traceOpts := DefaultIKETTraceOptions()
 	if opts != nil {
 		if opts.SessionKind != "" {
 			sessionKind = opts.SessionKind
@@ -2219,7 +2301,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 		cal = s.iket.cal
 	}
 
-	traceOpts, err := DefaultIKETTraceOptionsFromFlags()
+	traceOpts, err := traceOptionsFromSettings(s.runtimeSnapshot)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -2802,7 +2884,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 	if opts == nil || opts.EmitSessionSpan {
 		sessionOpts := opts
 		if sessionOpts == nil {
-			sessionOpts = &ServeStepOTLPOptions{Calibration: cal, TotalWarpsTraced: stepTotalWarpsTraced}
+			sessionOpts = &ServeStepOTLPOptions{Calibration: cal, TotalWarpsTraced: stepTotalWarpsTraced, TraceOpts: &traceOpts}
 		} else if sessionOpts.Calibration == nil || sessionOpts.TotalWarpsTraced == 0 {
 			cp := *sessionOpts
 			if cp.Calibration == nil {
@@ -2821,6 +2903,55 @@ func (s *serveStep) stepHierarchyToOTLP(
 	if traceOpts.MaxSpans > 0 && len(out) > traceOpts.MaxSpans {
 		out, _ = enforceSpanCap(out, traceOpts.MaxSpans)
 	}
+	if snap := s.runtimeSnapshot; snap != nil {
+		step := s.traceStepID
+		if opts != nil {
+			step = uint64(opts.StepIndex)
+		}
+		if !s.traceSelectionValid || s.traceSelectionStep != step || s.traceSelectionGeneration != snap.Generation {
+			now := time.Now()
+			var ttft, itl time.Duration
+			if !s.traceTTFTStart.IsZero() {
+				ttft = now.Sub(s.traceTTFTStart)
+			}
+			if !s.traceITLStart.IsZero() {
+				itl = now.Sub(s.traceITLStart)
+			}
+			events := len(out)
+			for _, span := range out {
+				events += len(span.Events)
+			}
+			s.traceSelectionKeep, s.traceSampleRate, s.traceReason = s.traceBudget.selectStep(snap.Tracing, step, now, ttft, itl, s.traceFailed, events)
+			s.traceSelectionValid, s.traceSelectionStep, s.traceSelectionGeneration = true, step, snap.Generation
+		}
+		if !s.traceSelectionKeep {
+			return nil, allSummaries, nil
+		}
+		for i := range out {
+			attrs := out[i].Attrs
+			if attrs == nil {
+				attrs = make(map[string]any)
+				out[i].Attrs = attrs
+			}
+			attrs["settings.generation"] = snap.Generation
+			attrs["settings.activation_generation"] = snap.ActivationGeneration
+			attrs["settings.warm_duration_ms"] = snap.WarmDurationMS
+			attrs["settings.scheduler_version"] = snap.Scheduler.Version
+			attrs["settings.prefill_version"] = snap.Prefill.Version
+			attrs["settings.tracing_version"] = snap.Tracing.Version
+			attrs["graph.eager_fallback"] = s.graphFallback
+			attrs["decode_rows"], attrs["prefill_rows"] = s.traceDecodeRows, s.tracePromptRows
+			attrs["step_id"] = step
+			attrs["SampleRate"], attrs["trace.selection_reason"] = s.traceSampleRate, s.traceReason
+			for j := range out[i].Events {
+				if out[i].Events[j].Attrs == nil {
+					out[i].Events[j].Attrs = make(map[string]any)
+				}
+				out[i].Events[j].Attrs["SampleRate"] = s.traceSampleRate
+			}
+		}
+	}
+
 	return out, allSummaries, nil
 }
 
@@ -2833,6 +2964,9 @@ func (s *serveStep) writeStepOTLPJSONL(
 	spans, _, err := s.stepHierarchyToOTLP(sh, tr, opts)
 	if err != nil {
 		return nil, err
+	}
+	if len(spans) == 0 {
+		return nil, nil
 	}
 	if err := cudaotlp.WriteSpansJSONL(w, spans); err != nil {
 		return nil, err
@@ -2849,6 +2983,9 @@ func (s *serveStep) writeStepPerfetto(
 	spans, _, err := s.stepHierarchyToOTLP(sh, tr, opts)
 	if err != nil {
 		return nil, err
+	}
+	if len(spans) == 0 {
+		return nil, nil
 	}
 	if err := cudaotlp.WritePerfetto(w, spans); err != nil {
 		return nil, err
@@ -2867,6 +3004,9 @@ func (s *serveStep) writeStepOTLPTraces(
 	if err != nil {
 		return nil, err
 	}
+	if len(spans) == 0 {
+		return nil, nil
+	}
 	if err := cudaotlp.WriteTraces(w, spans, encOpts); err != nil {
 		return nil, err
 	}
@@ -2877,13 +3017,9 @@ func (s *serveStep) exportStepOTLP(ctx context.Context, sh serveShape, batchRows
 	if s == nil || s.iket == nil {
 		return nil
 	}
-	otlpOut := s.iket.otlpOut
-	if otlpOut == "" {
-		otlpOut = serveOTLPOutEnv()
-	}
-	perfettoOut := s.iket.perfettoOut
-	if perfettoOut == "" {
-		perfettoOut = servePerfettoOutEnv()
+	otlpOut, perfettoOut := s.iket.otlpOut, s.iket.perfettoOut
+	if s.runtimeSnapshot != nil {
+		otlpOut, perfettoOut = s.runtimeSnapshot.Tracing.IKETOTLPOut, s.runtimeSnapshot.Tracing.IKETPerfettoOut
 	}
 	if otlpOut == "" && perfettoOut == "" {
 		return nil
@@ -2895,15 +3031,21 @@ func (s *serveStep) exportStepOTLP(ctx context.Context, sh serveShape, batchRows
 	if s.iket.cal == nil {
 		s.iket.cal = defaultStepCalibration(tr)
 	}
-	phase := "decode"
-	if sh.tiles || batchRows > 1 {
-		phase = "prefill"
+	phase := s.tracePhase
+	if phase == "" {
+		phase = "decode"
+		if sh.tiles || sh.rows != sh.outputs || sh.rows != sh.singles {
+			phase = "prefill"
+		}
 	}
 	launchMode := "eager"
 	if graphHit {
 		launchMode = "graph"
 	}
-	traceOpts, _ := DefaultIKETTraceOptionsFromFlags()
+	traceOpts, err := traceOptionsFromSettings(s.runtimeSnapshot)
+	if err != nil {
+		return err
+	}
 	if reqOpts, ok := IKETTraceOptionsFromContext(ctx); ok {
 		traceOpts = reqOpts
 	}
@@ -2921,7 +3063,7 @@ func (s *serveStep) exportStepOTLP(ctx context.Context, sh serveShape, batchRows
 		TraceID:           s.iket.traceID,
 		SessionSpanID:     s.iket.sessionSpanID,
 		EmitSessionSpan:   emitSession,
-		StepIndex:         s.iket.stepSeq,
+		StepIndex:         int(s.traceStepID),
 		Phase:             phase,
 		BatchRows:         batchRows,
 		GraphReplay:       graphHit,
@@ -2939,11 +3081,13 @@ func (s *serveStep) exportStepOTLP(ctx context.Context, sh serveShape, batchRows
 		HostEndNs:         s.lastHostEndNs,
 	}
 	s.iket.stepSeq++
-	s.iket.sessionEmitted = true
 
 	spans, _, err := s.stepHierarchyToOTLP(sh, tr, opts)
 	if err != nil {
 		return err
+	}
+	if len(spans) == 0 {
+		return nil
 	}
 	if otlpOut != "" {
 		f, err := os.OpenFile(otlpOut, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
@@ -2981,6 +3125,7 @@ func (s *serveStep) exportStepOTLP(ctx context.Context, sh serveShape, batchRows
 			return closeErr
 		}
 	}
+	s.iket.sessionEmitted = true
 	return nil
 }
 
@@ -3319,4 +3464,85 @@ func (rt *serveRequestTrace) freeHost() error {
 		err = errors.Join(err, h.Free())
 	}
 	return errors.Join(err, rt.words.Free(), rt.one.Free())
+}
+
+// exportFailedStep keeps an error record even when a failed device operation
+// prevents draining IKET. It must never replace the original device error.
+func (s *serveStep) exportFailedStep(_ context.Context, sh serveShape, batchRows int, deviceErr error) {
+	if deviceErr == nil || s == nil {
+		return
+	}
+	t := s.tracingSettings()
+	if !t.TailKeepOnError {
+		return
+	}
+	traceID, sessionID := "", ""
+	if s.iket != nil {
+		if s.runtimeSnapshot == nil {
+			t.IKETOTLPOut, t.IKETPerfettoOut = s.iket.otlpOut, s.iket.perfettoOut
+		}
+		traceID = s.iket.traceID
+		if s.iket.sessionEmitted {
+			sessionID = s.iket.sessionSpanID
+		}
+	}
+	now, clockErr := iket.MonotonicNanos()
+	if clockErr != nil {
+		log.Printf("serve error trace clock: %v", clockErr)
+		return
+	}
+	if traceID == "" {
+		traceID = deriveServeHexID(fmt.Sprintf("failed-serve:%d:%d", os.Getpid(), now), 16)
+	}
+	start := s.lastHostStartNs
+	if start == 0 || start > now {
+		start = now
+	}
+	phase := s.tracePhase
+	if phase == "" {
+		phase = "decode"
+	}
+	attrs := map[string]any{
+		"engine": "llama-infer", "engine.path": "handwritten", "span_kind": cudaotlp.SpanKindStep,
+		"phase": phase, "step_id": s.traceStepID, "step.index": s.traceStepID,
+		"batch_rows": batchRows, "padded_rows": sh.rows,
+		"decode_rows": s.traceDecodeRows, "prefill_rows": s.tracePromptRows,
+		"error": true, "SampleRate": 1, "trace.selection_reason": "error",
+	}
+	if snap := s.runtimeSnapshot; snap != nil {
+		attrs["settings.generation"] = snap.Generation
+		attrs["settings.activation_generation"] = snap.ActivationGeneration
+		attrs["settings.warm_duration_ms"] = snap.WarmDurationMS
+		attrs["settings.scheduler_version"] = snap.Scheduler.Version
+		attrs["settings.prefill_version"] = snap.Prefill.Version
+		attrs["settings.tracing_version"] = snap.Tracing.Version
+	}
+	span := cudaotlp.Span{TraceID: traceID, SpanID: deriveServeHexID(fmt.Sprintf("failed-step:%s:%d", traceID, s.traceStepID), 8), ParentID: sessionID, Name: "llama_infer.step." + phase, Start: start, End: max(start+1, now), Attrs: attrs, Status: 2, Message: deviceErr.Error()}
+	if t.IKETOTLPOut != "" {
+		if err := writeFailedStepJSONL(t.IKETOTLPOut, span); err != nil {
+			log.Printf("serve error trace: %v", err)
+		}
+	}
+	if t.IKETPerfettoOut != "" {
+		spans := []cudaotlp.Span{span}
+		if s.iket != nil {
+			s.iket.perfettoSpans = append(s.iket.perfettoSpans, span)
+			spans = s.iket.perfettoSpans
+		}
+		f, err := os.OpenFile(t.IKETPerfettoOut, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+		if err == nil {
+			err = errors.Join(cudaotlp.WritePerfetto(f, spans), f.Close())
+		}
+		if err != nil {
+			log.Printf("serve error trace: %v", err)
+		}
+	}
+}
+
+func writeFailedStepJSONL(path string, span cudaotlp.Span) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	if err != nil {
+		return err
+	}
+	return errors.Join(cudaotlp.WriteSpansJSONL(f, []cudaotlp.Span{span}), f.Close())
 }

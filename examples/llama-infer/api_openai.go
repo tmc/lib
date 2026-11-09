@@ -141,19 +141,21 @@ type ChatCompletionChunkChoice struct {
 
 // ChatCompletionChunk is the SSE stream chunk format.
 type ChatCompletionChunk struct {
-	ID                  string                      `json:"id"`
-	Object              string                      `json:"object"`
-	Created             int64                       `json:"created"`
-	Model               string                      `json:"model"`
-	Choices             []ChatCompletionChunkChoice `json:"choices"`
-	Usage               *Usage                      `json:"usage,omitempty"`
-	Execution           *ExecutionTarget            `json:"execution_target,omitempty"`
-	NodeRouting         *NodeRouting                `json:"node_routing,omitempty"`
-	CandidateGeneration uint64                      `json:"candidate_generation"`
-	CandidateLabel      string                      `json:"candidate_label,omitempty"`
-	StepID              uint64                      `json:"step_id,omitempty"`
-	TokenStepIDs        []uint64                    `json:"token_step_ids,omitempty"`
-	AdmissionStepID     uint64                      `json:"admission_step_id,omitempty"`
+	ID                       string                      `json:"id"`
+	Object                   string                      `json:"object"`
+	Created                  int64                       `json:"created"`
+	Model                    string                      `json:"model"`
+	Choices                  []ChatCompletionChunkChoice `json:"choices"`
+	Usage                    *Usage                      `json:"usage,omitempty"`
+	Execution                *ExecutionTarget            `json:"execution_target,omitempty"`
+	NodeRouting              *NodeRouting                `json:"node_routing,omitempty"`
+	CandidateGeneration      uint64                      `json:"candidate_generation"`
+	CandidateLabel           string                      `json:"candidate_label,omitempty"`
+	StepID                   uint64                      `json:"step_id,omitempty"`
+	TokenStepIDs             []uint64                    `json:"token_step_ids,omitempty"`
+	SettingsGeneration       uint64                      `json:"settings_generation,omitempty"`
+	TokenSettingsGenerations []uint64                    `json:"token_settings_generations,omitempty"`
+	AdmissionStepID          uint64                      `json:"admission_step_id,omitempty"`
 }
 
 // StreamError is the event a stream sends when generation fails after the
@@ -295,7 +297,16 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 		return
 	}
 	reqCtx := r.Context()
-	if traceOpts, present, err := ParseIKETTraceOptionsFromHeaders(r.Header); err == nil && present {
+	traceSnapshot := defaultServeSettingsSnapshot()
+	if s.settings != nil {
+		traceSnapshot = s.settings.Snapshot()
+	}
+	traceDefaults, err := traceOptionsFromSettings(traceSnapshot)
+	if err != nil {
+		http.Error(w, "invalid tracing defaults", http.StatusInternalServerError)
+		return
+	}
+	if traceOpts, present, err := IKETTraceOptionsFromHeadersWithDefaults(r.Header, traceDefaults); err == nil && present {
 		reqCtx = WithIKETTraceOptions(reqCtx, traceOpts)
 	}
 
@@ -330,10 +341,7 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 		prompt = "The key to scalable AI architectures is"
 	}
 
-	maxTokens := req.MaxTokens
-	if maxTokens <= 0 {
-		maxTokens = 64
-	}
+	maxTokens := s.requestMaxTokens(req.MaxTokens)
 	minTokens := req.MinTokens
 	if req.IgnoreEOS {
 		minTokens = maxTokens
@@ -386,6 +394,7 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 			fmt.Fprintf(w, "data: %s\n\n", b)
 			flusher.Flush()
 		}
+		generationByStep := make(map[uint64]uint64)
 		chunk := func(text string, finish *string, stepIDs []uint64, admissionStepID uint64) ChatCompletionChunk {
 			choice := ChatCompletionChunkChoice{FinishReason: finish}
 			if completions {
@@ -397,12 +406,30 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 			if len(stepIDs) > 0 {
 				stepID = stepIDs[len(stepIDs)-1]
 			}
+			generations := make([]uint64, len(stepIDs))
+			var known bool
+			for i, id := range stepIDs {
+				generations[i] = generationByStep[id]
+				known = known || generations[i] != 0
+			}
+			for _, id := range stepIDs {
+				delete(generationByStep, id)
+			}
+			var generation uint64
+			if known {
+				generation = generations[len(generations)-1]
+			} else {
+				generations = nil
+			}
 			candGen, candLabel := s.CandidateStamp()
-			return ChatCompletionChunk{ID: reqID, Object: object, Created: created, Model: s.cfg.Name, Execution: &target, CandidateGeneration: candGen, CandidateLabel: candLabel, StepID: stepID, TokenStepIDs: stepIDs, AdmissionStepID: admissionStepID, Choices: []ChatCompletionChunkChoice{choice}}
+			return ChatCompletionChunk{ID: reqID, Object: object, Created: created, Model: s.cfg.Name, Execution: &target, CandidateGeneration: candGen, CandidateLabel: candLabel, StepID: stepID, TokenStepIDs: stepIDs, SettingsGeneration: generation, TokenSettingsGenerations: generations, AdmissionStepID: admissionStepID, Choices: []ChatCompletionChunkChoice{choice}}
 		}
 		stop := newStopFilter(req.Stop)
 		tokenCount := 0
 		err := s.generateLocal(reqCtx, reqID, prompt, promptTokenIDs, maxTokens, minTokens, trace, func(tok continuousbatch.Token) bool {
+			if tok.StepID != 0 {
+				generationByStep[tok.StepID] = tok.SettingsGeneration
+			}
 			tokenCount++
 			out, stepIDs, admissionStepID, stopped := stop.writeToken(tok)
 			if out != "" {

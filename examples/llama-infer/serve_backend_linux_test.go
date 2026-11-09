@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
+	"github.com/tmc/lib/examples/internal/servesettings"
 )
 
 // TestServeOrphanedPromptsFinish releases the last decoding sequence while
@@ -72,7 +73,7 @@ func newDecodingServeBackend(t *testing.T) (*serveBackend, *continuousbatch.Stat
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := newServeBackend(eng, cfg, 3)
+	b, err := newTestServeBackend(t, eng, cfg, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +188,7 @@ func TestServePinnedStagingAndMutants(t *testing.T) {
 	t.Setenv("LLAMA_SERVE_PAGEABLE_IO", "")
 	t.Setenv("LLAMA_SERVE_SYNC_DETOKENIZE", "")
 	t.Setenv("LLAMA_SERVE_HOST_TIMING", "1")
-	b, err := newServeBackend(eng, cfg, 4)
+	b, err := newTestServeBackend(t, eng, cfg, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +211,7 @@ func TestServePinnedStagingAndMutants(t *testing.T) {
 
 	t.Setenv("LLAMA_SERVE_PAGEABLE_IO", "1")
 	t.Setenv("LLAMA_SERVE_SYNC_DETOKENIZE", "1")
-	mb, err := newServeBackend(eng, cfg, 4)
+	mb, err := newTestServeBackend(t, eng, cfg, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,42 +227,32 @@ func TestServePinnedStagingAndMutants(t *testing.T) {
 	}
 }
 
-// TestServePrefillOnlyBudget checks that LLAMA_SERVE_PREFILL_ROWS raises the
-// row budget of prefill-only steps while leaving mixed steps capped at
-// serveMixedRows.
+// TestServePrefillOnlyBudget checks explicit prefill-only settings while
+// mixed steps retain the independent serveMixedRows ceiling.
 func TestServePrefillOnlyBudget(t *testing.T) {
 	for _, tt := range []struct {
-		env     string
-		want    int
-		wantErr bool
-	}{
-		{"", servePrefillRows, false},
-		{"512", 512, false},
-		{"1024", 1024, false},
-		{"2048", 2048, false},
-		{"256", 0, true},
-		{"4096", 0, true},
-		{"bad", 0, true},
-	} {
-		t.Setenv("LLAMA_SERVE_PREFILL_ROWS", tt.env)
-		got, err := servePrefillOnlyRows()
-		if (err != nil) != tt.wantErr || got != tt.want {
-			t.Fatalf("LLAMA_SERVE_PREFILL_ROWS=%q: got (%d, %v), want (%d, err=%v)", tt.env, got, err, tt.want, tt.wantErr)
+		rows    int
+		invalid bool
+	}{{64, false}, {256, false}, {512, false}, {1024, false}, {2048, false}, {4096, false}, {0, true}, {4097, true}} {
+		m, err := servesettings.New(servesettings.Options{Bootstrap: map[string]any{"serve.max_alloc_rows": 4096, "serve.prefill_rows": tt.rows, "serve.burst_prefill_tokens": max(512, tt.rows)}})
+		if (err != nil) != tt.invalid {
+			t.Fatalf("prefill rows%d: %v", tt.rows, err)
 		}
-		if !tt.wantErr {
-			if b := serveStepRowBudget(0, got); b != tt.want {
-				t.Fatalf("serveStepRowBudget(0, %d) = %d, want %d", got, b, tt.want)
+		if err == nil {
+			budget := max(m.Snapshot().Prefill.ChunkRows, m.Snapshot().Prefill.BurstPrefillTokens)
+			if got := serveStepRowBudget(0, budget); got != budget {
+				t.Fatalf("opening budget%d want%d", got, budget)
 			}
-			if b := serveStepRowBudget(1, got); b != serveMixedRows {
-				t.Fatalf("serveStepRowBudget(1, %d) = %d, want %d", got, b, serveMixedRows)
+			if got := serveStepRowBudget(1, budget); got != serveMixedRows {
+				t.Fatalf("mixed budget%d want%d", got, serveMixedRows)
 			}
 		}
 	}
 
 	t.Setenv("LLAMA_SERVE_PREFILL_ROWS", "2048")
 	b, live := newDecodingServeBackend(t)
-	if b.step.prefillRows != 2048 || b.step.maxRows != 2048 {
-		t.Fatalf("step prefillRows=%d maxRows=%d, want 2048", b.step.prefillRows, b.step.maxRows)
+	if b.step.prefillRows != 2048 || b.step.maxRows < 2048 {
+		t.Fatalf("step prefillRows=%d maxRows=%d, want budget2048 and capacity>=2048", b.step.prefillRows, b.step.maxRows)
 	}
 	p0, p1 := testPrompt(800), testPrompt(1500)
 	reported := startPrefill(t, b, p0, p1)

@@ -1,0 +1,274 @@
+package servesettings
+
+import (
+	"fmt"
+	"math"
+	"time"
+)
+
+type Scheduler struct {
+	Version         string  `json:"version"`
+	BatchWaitMS     float64 `json:"batch_wait_ms"`
+	BurstCoalesceMS float64 `json:"burst_coalesce_ms"`
+	StepBudgetMS    float64 `json:"step_budget_ms"`
+	StepBudgetMult  float64 `json:"step_budget_mult"`
+	DecodeBaseMS    float64 `json:"decode_base_ms"`
+	DecodeRowMS     float64 `json:"decode_row_ms"`
+	PromptRowMS     float64 `json:"prompt_row_ms"`
+	AdmissionLog    bool    `json:"admission_log"`
+}
+
+func finiteRange(key string, v, lo, hi float64) error {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < lo || v > hi {
+		return fmt.Errorf("%s outside finite range %g..%g", key, lo, hi)
+	}
+	return nil
+}
+func (s Scheduler) Validate() error {
+	for _, v := range []struct {
+		key        string
+		value, max float64
+	}{
+		{"serve.batch_wait_ms", s.BatchWaitMS, 500}, {"serve.burst_coalesce_ms", s.BurstCoalesceMS, 500}, {"serve.step_budget_ms", s.StepBudgetMS, 500}, {"serve.step_budget_mult", s.StepBudgetMult, 10}, {"serve.cost_decode_base_ms", s.DecodeBaseMS, 500}, {"serve.cost_decode_row_ms", s.DecodeRowMS, 50}, {"serve.cost_prompt_row_ms", s.PromptRowMS, 50},
+	} {
+		if err := finiteRange(v.key, v.value, 0, v.max); err != nil {
+			return err
+		}
+	}
+	if s.StepBudgetMult > 0 && s.StepBudgetMult < 1.05 {
+		return fmt.Errorf("serve.step_budget_mult must be zero or 1.05..10")
+	}
+	if (s.StepBudgetMS > 0 || s.StepBudgetMult > 0) && (s.DecodeBaseMS <= 0 || s.PromptRowMS <= 0) {
+		return fmt.Errorf("serve.step_budget_ms requires positive serve.cost_decode_base_ms and serve.cost_prompt_row_ms")
+	}
+	return nil
+}
+
+type Prefill struct {
+	Version   string `json:"version"`
+	ChunkRows int    `json:"chunk_rows"`
+	// PromptRowsPerStep caps prompt rows within the mixed step's row capacity.
+	PromptRowsPerStep  int  `json:"prompt_rows_per_step"`
+	BurstPrefillTokens int  `json:"burst_prefill_tokens"`
+	UntiledAttention   bool `json:"untiled_attention"`
+	Eager              bool `json:"eager"`
+	PreCaptureGraphs   bool `json:"pre_capture_graphs"`
+	PageableIO         bool `json:"pageable_io"`
+	SyncDetokenize     bool `json:"sync_detokenize"`
+}
+
+func (p Prefill) Validate() error {
+	if p.PromptRowsPerStep < 1 || p.PromptRowsPerStep > 512 {
+		return fmt.Errorf("serve.prompt_rows_per_step outside 1..512")
+	}
+	if p.ChunkRows < 64 || p.ChunkRows > 4096 {
+		return fmt.Errorf("serve.prefill_rows outside 64..4096")
+	}
+	if p.BurstPrefillTokens < 512 || p.BurstPrefillTokens > 4096 {
+		return fmt.Errorf("serve.burst_prefill_tokens outside 512..4096")
+	}
+	return nil
+}
+
+type Admission struct {
+	Version string `json:"version"`
+	// MaxActive is a logical admission limit within the 64 preallocated slots.
+	MaxActive        int `json:"max_active"`
+	DefaultMaxTokens int `json:"default_max_tokens"`
+}
+
+func (a Admission) Validate() error {
+	if a.MaxActive < 1 || a.MaxActive > 64 {
+		return fmt.Errorf("serve.max_active outside 1..64")
+	}
+	if a.DefaultMaxTokens < 1 {
+		return fmt.Errorf("serve.default_max_tokens must be positive")
+	}
+	return nil
+}
+
+type Tracing struct {
+	IKETAllWarps              bool    `json:"iket_all_warps"`
+	IKETOptions               string  `json:"iket_options"`
+	HostTiming                bool    `json:"host_timing"`
+	StepLogPath               string  `json:"step_log_path"`
+	Version                   string  `json:"version"`
+	RequestsEnabled           bool    `json:"requests_enabled"`
+	RequestsToken             string  `json:"requests_token"`
+	RequestsDir               string  `json:"requests_dir"`
+	RequestsMaxConcurrent     int     `json:"requests_max_concurrent"`
+	RequestsMaxStepsPerSec    int     `json:"requests_max_steps_per_sec"`
+	IKETEnabled               bool    `json:"iket_enabled"`
+	IKETSubStages             bool    `json:"iket_substages"`
+	IKETGEMMTimestamps        bool    `json:"iket_gemm_timestamps"`
+	IKETOTLPOut               string  `json:"iket_otlp_out"`
+	IKETPerfettoOut           string  `json:"iket_perfetto_out"`
+	TailKeepOnError           bool    `json:"tail_keep_on_error"`
+	TailTTFTThresholdMS       float64 `json:"tail_ttft_threshold_ms"`
+	TailITLThresholdMS        float64 `json:"tail_itl_threshold_ms"`
+	BaselineSampleOneInN      int     `json:"baseline_sample_one_in_n"`
+	ContinuousEventsPerMinute int     `json:"continuous_events_per_minute"`
+}
+
+func (t Tracing) Validate() error {
+	for _, v := range []struct {
+		key   string
+		value float64
+	}{{"trace.tail_ttft_threshold_ms", t.TailTTFTThresholdMS}, {"trace.tail_itl_threshold_ms", t.TailITLThresholdMS}} {
+		if err := finiteRange(v.key, v.value, 0, 1e9); err != nil {
+			return err
+		}
+	}
+	for _, v := range []struct {
+		key             string
+		value, min, max int
+	}{{"trace.requests_max_concurrent", t.RequestsMaxConcurrent, 1, 64}, {"trace.requests_max_steps_per_sec", t.RequestsMaxStepsPerSec, 1, 1000}, {"trace.baseline_sample_one_in_n", t.BaselineSampleOneInN, 1, 1e9}, {"trace.continuous_events_per_minute", t.ContinuousEventsPerMinute, 0, 1e9}} {
+		if v.value < v.min || v.value > v.max {
+			return fmt.Errorf("%s outside %d..%d", v.key, v.min, v.max)
+		}
+	}
+	return nil
+}
+
+type Sampling struct {
+	Version            string  `json:"version"`
+	DefaultTemperature float64 `json:"default_temperature"`
+	DefaultTopK        int     `json:"default_top_k"`
+	DefaultSeed        int64   `json:"default_seed"`
+}
+
+func (s Sampling) Validate() error {
+	if err := finiteRange("sampling.default_temperature", s.DefaultTemperature, 0, 100); err != nil {
+		return err
+	}
+	if s.DefaultTopK < 0 || s.DefaultTopK > 1e9 {
+		return fmt.Errorf("sampling.default_top_k outside 0..1e9")
+	}
+	return nil
+}
+
+type Model struct {
+	ServeSlots   int     `json:"serve_slots"`
+	Version      string  `json:"version"`
+	Preset       string  `json:"preset"`
+	Path         string  `json:"path"`
+	Precision    string  `json:"precision"`
+	DType        string  `json:"dtype"`
+	MaxSeqLen    int     `json:"max_seq_len"`
+	MaxAllocRows int     `json:"max_alloc_rows"`
+	FP8KV        bool    `json:"fp8_kv"`
+	FP8KVScale   float64 `json:"fp8_kv_scale"`
+	PagedKV      bool    `json:"paged_kv"`
+	PagedMaxSeqs int     `json:"paged_max_seqs"`
+	PagedPrefix  bool    `json:"paged_prefix"`
+	WeightDType  string  `json:"weight_dtype"`
+	MXFP4        bool    `json:"mxfp4"`
+}
+
+func (m Model) Validate() error {
+	if m.ServeSlots < 0 || m.ServeSlots > 64 {
+		return fmt.Errorf("serve.slots outside 0..64")
+	}
+	if m.MaxSeqLen < 32 || m.MaxSeqLen > 131072 {
+		return fmt.Errorf("model.max_seq_len outside 32..131072")
+	}
+	if m.MaxAllocRows < 512 || m.MaxAllocRows > 4096 || m.MaxAllocRows%32 != 0 {
+		return fmt.Errorf("serve.max_alloc_rows must be a multiple of 32 in 512..4096")
+	}
+	if math.IsNaN(m.FP8KVScale) || math.IsInf(m.FP8KVScale, 0) || m.FP8KVScale <= 0 {
+		return fmt.Errorf("kv.fp8_scale must be finite and positive")
+	}
+	if m.PagedMaxSeqs < 1 || m.PagedMaxSeqs > 256 {
+		return fmt.Errorf("kv.paged_max_seqs outside 1..256")
+	}
+	for _, v := range []struct{ key, value string }{{"model.precision", m.Precision}, {"model.dtype", m.DType}} {
+		switch v.value {
+		case "", "f32", "f16", "bf16", "fp8":
+		default:
+			return fmt.Errorf("%s invalid dtype", v.key)
+		}
+	}
+	if m.WeightDType != "bf16" && m.WeightDType != "fp8" {
+		return fmt.Errorf("serve.weight_dtype must be bf16 or fp8")
+	}
+	return nil
+}
+
+type Server struct {
+	Version        string `json:"version"`
+	HTTPAddr       string `json:"http_addr"`
+	AdminToken     string `json:"admin_token"`
+	SettingsFile   string `json:"settings_file"`
+	ServeMode      bool   `json:"serve_mode"`
+	PeerAddr       string `json:"peer_addr"`
+	NodeKeyPath    string `json:"node_key_path"`
+	PeerStatePath  string `json:"peer_state_path"`
+	Prompt         string `json:"prompt"`
+	BenchMode      bool   `json:"bench_mode"`
+	BenchCount     int    `json:"bench_count"`
+	InferbenchSpec string `json:"inferbench_spec"`
+	HomeDir        string `json:"home_dir"`
+}
+
+func (s Server) Validate() error {
+	if s.BenchCount < 1 || s.BenchCount > 10000 {
+		return fmt.Errorf("cli.bench_count outside 1..10000")
+	}
+	return nil
+}
+
+type Compiler struct {
+	Version          string `json:"version"`
+	FuseEGraph       bool   `json:"fuse_egraph"`
+	SearchGraphs     int    `json:"search_graphs"`
+	SearchDepths     string `json:"search_depths"`
+	CUDATracePath    string `json:"cuda_trace_path"`
+	KernelReportPath string `json:"kernel_report_path"`
+	CUDAGraph        bool   `json:"cuda_graph"`
+	CUDALayer        bool   `json:"cuda_layer"`
+	ModelIRCheck     bool   `json:"modelir_check"`
+	IKETRingSlots    int    `json:"iket_ring_slots"`
+	CUBLASLtAutotune bool   `json:"cublaslt_autotune"`
+	TuneCacheDir     string `json:"tune_cache_dir"`
+}
+
+func (c Compiler) Validate() error {
+	if c.SearchGraphs < 0 || c.SearchGraphs > 10000 {
+		return fmt.Errorf("compiler.search_graphs outside 0..10000")
+	}
+	if c.IKETRingSlots < 1 || c.IKETRingSlots > 16 {
+		return fmt.Errorf("trace.iket_ring_slots outside 1..16")
+	}
+	return nil
+}
+
+type Snapshot struct {
+	Generation           uint64            `json:"generation"`
+	Scheduler            Scheduler         `json:"scheduler"`
+	Prefill              Prefill           `json:"prefill"`
+	Admission            Admission         `json:"admission"`
+	Tracing              Tracing           `json:"tracing"`
+	Sampling             Sampling          `json:"sampling"`
+	Model                Model             `json:"model"`
+	Server               Server            `json:"server"`
+	Compiler             Compiler          `json:"compiler"`
+	Sources              map[string]string `json:"sources"`
+	UpdatedAt            time.Time         `json:"updated_at"`
+	WarmDurationMS       float64           `json:"warm_duration_ms"`
+	ActivationGeneration uint64            `json:"activation_generation"`
+}
+
+func (s Snapshot) Validate() error {
+	for _, err := range []error{s.Scheduler.Validate(), s.Prefill.Validate(), s.Admission.Validate(), s.Tracing.Validate(), s.Sampling.Validate(), s.Model.Validate(), s.Server.Validate(), s.Compiler.Validate()} {
+		if err != nil {
+			return err
+		}
+	}
+	if s.Prefill.ChunkRows > s.Prefill.BurstPrefillTokens || s.Prefill.BurstPrefillTokens > s.Model.MaxAllocRows {
+		return fmt.Errorf("serve.burst_prefill_tokens must cover chunk rows within model.max_alloc_rows")
+	}
+	if s.Admission.DefaultMaxTokens > s.Model.MaxSeqLen {
+		return fmt.Errorf("serve.default_max_tokens exceeds model.max_seq_len")
+	}
+	return nil
+}

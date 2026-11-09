@@ -1,0 +1,91 @@
+# Serving Settings Inventory
+
+All `llama-infer` serving settings, CLI flags, and bootstrap environment inputs are registered in `examples/internal/servesettings`. Every `LLAMA_SERVE_*` runtime environment variable read has been removed from production code and replaced with a typed setting and CLI flag.
+
+## Live Re-Warm and Step-Lock Behavior
+
+Non-graph live transitions (`live_next_step` with `graph_impact = none`, or `live_next_request`) validate and stage host resources (including step-log and trace output files) before acquiring `serveBackend.stepMu`, then swap the active snapshot pointer at the step boundary without capturing any CUDA graphs.
+
+With default settings (`serve.pre_capture_graphs = false`), `warmSettings` captures `0` CUDA graphs at startup or during live transitions, and missing shapes are captured on first use via `s.graph(sh)` (matching the `b9ede6838` baseline). When opt-in `serve.pre_capture_graphs = true` is enabled, `warmSettings` pre-captures the conservative shape set under `serveBackend.stepMu` because `serveStep` shares one device arena and CUDA stream; the resulting step-path stall duration is measured and recorded in `serveGraphWarmStats.DurationMS` and `Snapshot.WarmDurationMS`.
+
+## Registered Settings
+
+| Key | Resource.Field | Flag | Env | Type | Default | Range | Mutability | Graph Impact | Notes / Replaced Env |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `serve.slots` | `model.ServeSlots` | `-serve-slots` | — | `int` | `0` | `0 auto; 1..64` | `restart_only` | `startup` | Sizes startup KV slot pool |
+| `serve.batch_wait_ms` | `scheduler.BatchWaitMS` | `-serve-batch-wait-ms` | — | `float64` | `0` | `0..500` | `live_next_step` | `none` | Scheduler gather window (ms) |
+| `serve.burst_coalesce_ms` | `scheduler.BurstCoalesceMS` | `-serve-burst-coalesce-ms` | — | `float64` | `0` | `0..500` | `live_next_step` | `none` | Replaces `LLAMA_SERVE_BURST_COALESCE_MS` |
+| `serve.step_budget_ms` | `scheduler.StepBudgetMS` | `-serve-step-budget-ms` | — | `float64` | `0` | `0..500` | `live_next_step` | `none` | Replaces `LLAMA_SERVE_STEP_BUDGET_MS` |
+| `serve.step_budget_mult` | `scheduler.StepBudgetMult` | `-serve-step-budget-mult` | — | `float64` | `0` | `0 or 1.05..10` | `live_next_step` | `none` | Replaces `LLAMA_SERVE_STEP_BUDGET_MULT` |
+| `serve.cost_decode_base_ms` | `scheduler.DecodeBaseMS` | `-serve-decode-base-ms` | — | `float64` | `0` | `0..500; positive when budget enabled` | `live_next_step` | `none` | Replaces `LLAMA_SERVE_DECODE_BASE_MS` |
+| `serve.cost_decode_row_ms` | `scheduler.DecodeRowMS` | `-serve-decode-row-ms` | — | `float64` | `0` | `0..50` | `live_next_step` | `none` | Replaces `LLAMA_SERVE_DECODE_ROW_MS` |
+| `serve.cost_prompt_row_ms` | `scheduler.PromptRowMS` | `-serve-prompt-row-ms` | — | `float64` | `0` | `0..50; positive when budget enabled` | `live_next_step` | `none` | Replaces `LLAMA_SERVE_PROMPT_ROW_MS` |
+| `serve.admission_log` | `scheduler.AdmissionLog` | `-serve-admission-log` | — | `bool` | `false` | `false\|true` | `live_next_step` | `none` | Replaces `LLAMA_SERVE_ADMISSION_LOG` |
+| `serve.step_log_path` | `tracing.StepLogPath` | `-serve-step-log` | — | `string` | `""` | `path` | `live_next_step` | `none` | Replaces `LLAMA_SERVE_STEP_LOG` |
+| `serve.prompt_rows_per_step` | `prefill.PromptRowsPerStep` | `-serve-prompt-rows-per-step` | — | `int` | `512` | `1..512; prompt rows within serveMixedRows total capacity` | `live_next_step` | `warm_before_activation` | Mixed-step prompt row cap |
+| `serve.prefill_rows` | `prefill.ChunkRows` | `-serve-prefill-rows` | — | `int` | `512` | `64..4096` | `live_next_step` | `warm_before_activation` | Replaces `LLAMA_SERVE_PREFILL_ROWS` |
+| `serve.burst_prefill_tokens` | `prefill.BurstPrefillTokens` | `-serve-burst-prefill-tokens` | — | `int` | `512` | `512..4096` | `live_next_step` | `warm_before_activation` | Replaces `LLAMA_SERVE_BURST_PREFILL_TOKENS` |
+| `serve.untiled_prefill_attn` | `prefill.UntiledAttention` | `-serve-untiled` | — | `bool` | `false` | `false\|true` | `live_next_step` | `warm_before_activation` | Replaces `LLAMA_SERVE_UNTILED` |
+| `serve.eager` | `prefill.Eager` | `-serve-eager` | — | `bool` | `false` | `false\|true` | `live_next_step` | `warm_before_activation` | Replaces `LLAMA_SERVE_EAGER` |
+| `serve.pre_capture_graphs` | `prefill.PreCaptureGraphs` | `-serve-pre-capture-graphs` | — | `bool` | `false` | `false\|true` | `live_next_step` | `warm_before_activation` | Opt-in startup/transition graph pre-capture |
+| `serve.pageable_io` | `prefill.PageableIO` | `-serve-pageable-io` | — | `bool` | `false` | `false\|true` | `restart_only` | `startup` | Replaces `LLAMA_SERVE_PAGEABLE_IO`, `LLAMA_SERVE_PAGEABLE` |
+| `serve.sync_detokenize` | `prefill.SyncDetokenize` | `-serve-sync-detokenize` | — | `bool` | `false` | `false\|true` | `restart_only` | `startup` | Replaces `LLAMA_SERVE_SYNC_DETOKENIZE`, `LLAMA_SERVE_SYNC_DETOK` |
+| `serve.host_timing` | `tracing.HostTiming` | `-serve-host-timing` | — | `bool` | `false` | `false\|true` | `live_next_step` | `none` | Replaces `LLAMA_SERVE_HOST_TIMING` |
+| `serve.max_active` | `admission.MaxActive` | `-serve-max-active` | — | `int` | `64` | `1..64; logical cap within preallocated slots` | `live_next_request` | `none` | Logical active request limit |
+| `serve.default_max_tokens` | `admission.DefaultMaxTokens` | `-gen-tokens` | — | `int` | `64` | `1..model.max_seq_len` | `live_next_request` | `none` | Default max generated tokens |
+| `trace.requests_enabled` | `tracing.RequestsEnabled` | `-trace-requests` | — | `bool` | `false` | `false\|true` | `live_next_request` | `requires_compiled_tracing` | Per-request tracing gate |
+| `trace.requests_token` | `tracing.RequestsToken` | `-trace-requests-token` | — | `string` | `""` | `any` | `live_next_request` | `none` | Secret request-tracing token |
+| `trace.requests_dir` | `tracing.RequestsDir` | `-trace-requests-dir` | — | `string` | `"llama-traces"` | `path` | `live_next_request` | `none` | Request trace output directory |
+| `trace.requests_max_concurrent` | `tracing.RequestsMaxConcurrent` | `-trace-requests-max` | — | `int` | `1` | `1..64` | `live_next_request` | `none` | Max concurrent traced requests |
+| `trace.requests_max_steps_per_sec` | `tracing.RequestsMaxStepsPerSec` | `-trace-requests-steps-per-sec` | — | `int` | `20` | `1..1000` | `live_next_step` | `none` | Max traced steps per second |
+| `trace.iket_all_warps` | `tracing.IKETAllWarps` | `-iket-all-warps` | — | `bool` | `false` | `false\|true` | `live_next_step` | `none` | Replaces `LLAMA_SERVE_IKET_ALL_WARPS` |
+| `trace.iket_options` | `tracing.IKETOptions` | `-iket-options` | — | `string` | `""` | `trace options` | `live_next_step` | `none` | Replaces `LLAMA_SERVE_IKET_OPTIONS` |
+| `trace.iket_enabled` | `tracing.IKETEnabled` | `-serve-iket` | — | `bool` | `false` | `false\|true` | `live_next_step` | `requires_compiled_tracing` | Replaces `LLAMA_SERVE_IKET` |
+| `trace.iket_substages` | `tracing.IKETSubStages` | `-serve-iket-substages` | — | `bool` | `false` | `false\|true` | `live_next_step` | `requires_compiled_tracing` | Replaces `LLAMA_SERVE_IKET_SUBSTAGES` |
+| `trace.iket_gemm_timestamps` | `tracing.IKETGEMMTimestamps` | `-serve-iket-gemm-timestamps` | — | `bool` | `true` | `false\|true` | `live_next_step` | `requires_compiled_tracing` | Replaces `LLAMA_SERVE_IKET_GEMM_TIMESTAMPS` |
+| `trace.iket_otlp_out` | `tracing.IKETOTLPOut` | `-serve-iket-otlp-out` | — | `string` | `""` | `path` | `live_next_step` | `requires_compiled_tracing` | Replaces `LLAMA_SERVE_IKET_OTLP_OUT`, `LLAMA_SERVE_OTLP_OUT` |
+| `trace.iket_perfetto_out` | `tracing.IKETPerfettoOut` | `-serve-iket-perfetto-out` | — | `string` | `""` | `path` | `live_next_step` | `requires_compiled_tracing` | Replaces `LLAMA_SERVE_PERFETTO_OUT`, `LLAMA_SERVE_IKET_PERFETTO_OUT` |
+| `trace.tail_keep_on_error` | `tracing.TailKeepOnError` | `-trace-tail-keep-on-error` | — | `bool` | `true` | `false\|true` | `live_next_step` | `none` | Force trace retention on device error |
+| `trace.tail_ttft_threshold_ms` | `tracing.TailTTFTThresholdMS` | `-trace-tail-ttft-threshold-ms` | — | `float64` | `0` | `0..1e9` | `live_next_step` | `none` | Tail TTFT threshold (ms) |
+| `trace.tail_itl_threshold_ms` | `tracing.TailITLThresholdMS` | `-trace-tail-itl-threshold-ms` | — | `float64` | `0` | `0..1e9` | `live_next_step` | `none` | Tail ITL threshold (ms) |
+| `trace.baseline_sample_one_in_n` | `tracing.BaselineSampleOneInN` | `-trace-baseline-sample-one-in-n` | — | `int` | `1` | `1..1e9` | `live_next_request` | `none` | Deterministic 1-in-N step sampling |
+| `trace.continuous_events_per_minute` | `tracing.ContinuousEventsPerMinute` | `-trace-continuous-events-per-minute` | — | `int` | `0` | `0..1e9` | `live_next_step` | `none` | Target continuous trace event rate |
+| `sampling.default_temperature` | `sampling.DefaultTemperature` | `-sampling-default-temperature` | — | `float64` | `0` | `0..100` | `live_next_request` | `none` | Default sampling temperature |
+| `sampling.default_top_k` | `sampling.DefaultTopK` | `-sampling-default-top-k` | — | `int` | `0` | `0..1e9` | `live_next_request` | `none` | Default top-k sampling limit |
+| `sampling.default_seed` | `sampling.DefaultSeed` | `-sampling-default-seed` | — | `int64` | `0` | `integer` | `live_next_request` | `none` | Default RNG seed |
+| `model.preset` | `model.Preset` | `-model` | — | `string` | `"llama3.2-1b"` | `preset` | `restart_only` | `startup` | Model preset |
+| `model.path` | `model.Path` | `-path` | — | `string` | `""` | `path` | `restart_only` | `startup` | Checkpoint path |
+| `model.precision` | `model.Precision` | `-precision` | — | `string` | `""` | `empty\|f32\|f16\|bf16\|fp8` | `restart_only` | `startup` | Model precision |
+| `model.dtype` | `model.DType` | `-dtype` | — | `string` | `""` | `empty\|f32\|f16\|bf16\|fp8` | `restart_only` | `startup` | Precision alias |
+| `model.max_seq_len` | `model.MaxSeqLen` | `-max-seq-len` | — | `int` | `2048` | `32..131072` | `restart_only` | `startup` | Max sequence length |
+| `kv.fp8_enabled` | `model.FP8KV` | — | `LLAMA_INFER_FP8_KV` | `bool` | `false` | `false\|true` | `restart_only` | `startup` | CLI FP8 KV cache |
+| `kv.fp8_scale` | `model.FP8KVScale` | — | `LLAMA_INFER_FP8_KV_SCALE` | `float64` | `1` | `>0` | `restart_only` | `startup` | CLI FP8 KV scale |
+| `kv.paged_enabled` | `model.PagedKV` | — | `LLAMA_INFER_PAGED_KV` | `bool` | `false` | `false\|true` | `restart_only` | `startup` | CLI paged KV cache |
+| `kv.paged_max_seqs` | `model.PagedMaxSeqs` | — | `LLAMA_INFER_PAGED_KV_SEQS` | `int` | `4` | `1..256` | `restart_only` | `startup` | CLI paged KV sequence count |
+| `kv.paged_prefix_cache` | `model.PagedPrefix` | — | `LLAMA_INFER_PAGED_PREFIX` | `bool` | `false` | `false\|true` | `restart_only` | `startup` | CLI paged prefix cache |
+| `cli.mxfp4_enabled` | `model.MXFP4` | — | `LLAMA_INFER_MXFP4` | `bool` | `false` | `false\|true` | `restart_only` | `startup` | CLI MXFP4 weights |
+| `server.http_addr` | `server.HTTPAddr` | `-http` | — | `string` | `""` | `listen address` | `restart_only` | `startup` | HTTP listen address |
+| `server.admin_token` | `server.AdminToken` | `-admin-token` | — | `string` | `""` | `any` | `restart_only` | `none` | Secret control-plane token |
+| `server.settings_file` | `server.SettingsFile` | `-settings-file` | — | `string` | `""` | `path` | `restart_only` | `startup` | Polled JSON settings file |
+| `server.serve_mode` | `server.ServeMode` | `-serve` | — | `bool` | `false` | `false\|true` | `restart_only` | `startup` | Continuous serving mode |
+| `mesh.peer_addr` | `server.PeerAddr` | `-peer` | — | `string` | `""` | `address` | `restart_only` | `startup` | Mesh peer address |
+| `mesh.node_key_path` | `server.NodeKeyPath` | `-node-key` | — | `string` | `""` | `path` | `restart_only` | `startup` | Mesh node key path |
+| `mesh.peer_state_path` | `server.PeerStatePath` | `-peer-state` | — | `string` | `""` | `path` | `restart_only` | `startup` | Mesh peer state path |
+| `cli.prompt` | `server.Prompt` | `-prompt` | — | `string` | `"The key to scalable AI architectures is"` | `any` | `restart_only` | `startup` | One-shot CLI prompt |
+| `cli.bench_mode` | `server.BenchMode` | `-bench` | — | `bool` | `false` | `false\|true` | `restart_only` | `startup` | One-shot benchmark mode |
+| `cli.bench_count` | `server.BenchCount` | `-bench-count` | — | `int` | `10` | `1..10000` | `restart_only` | `startup` | Benchmark iteration count |
+| `cli.inferbench_spec` | `server.InferbenchSpec` | `-inferbench-spec` | — | `string` | `""` | `path` | `restart_only` | `startup` | Inferbench spec path |
+| `sys.home_dir` | `server.HomeDir` | — | `HOME` | `string` | `""` | `path` | `restart_only` | `startup` | Default checkpoint lookup root |
+| `compiler.fuse_egraph` | `compiler.FuseEGraph` | `-fuse-egraph` | — | `bool` | `false` | `false\|true` | `restart_only` | `startup` | E-graph fusion toggle |
+| `compiler.search_graphs` | `compiler.SearchGraphs` | `-search-graphs` | — | `int` | `100` | `0..10000` | `restart_only` | `startup` | E-graph search breadth |
+| `compiler.search_depths` | `compiler.SearchDepths` | `-search-depths` | — | `string` | `""` | `CSV integers` | `restart_only` | `startup` | E-graph search depth sweep |
+| `compiler.kernel_report_path` | `compiler.KernelReportPath` | `-kernel-report` | — | `string` | `""` | `path or -` | `restart_only` | `startup` | Kernel compilation report |
+| `trace.cuda_perfetto_path` | `compiler.CUDATracePath` | `-cuda-trace` | — | `string` | `""` | `path` | `restart_only` | `startup` | Engine-lifetime CUDA trace |
+| `cli.cuda_graph` | `compiler.CUDAGraph` | — | `LLAMA_INFER_CUDA_GRAPH` | `bool` | `false` | `false\|true` | `restart_only` | `startup` | CLI CUDA graph toggle |
+| `cli.cudalayer` | `compiler.CUDALayer` | — | `LLAMA_INFER_CUDALAYER` | `bool` | `false` | `false\|true` | `restart_only` | `startup` | CLI cudalayer toggle |
+| `compiler.modelir_check` | `compiler.ModelIRCheck` | — | `LLAMA_INFER_MODELIR` | `bool` | `false` | `false\|true` | `restart_only` | `startup` | ModelIR validation check |
+| `serve.weight_dtype` | `model.WeightDType` | `-serve-weight-dtype` | — | `string` | `"bf16"` | `bf16\|fp8` | `restart_only` | `startup` | Replaces `LLAMA_SERVE_DTYPE` |
+| `trace.iket_ring_slots` | `compiler.IKETRingSlots` | `-serve-iket-ring` | — | `int` | `1` | `1..16` | `restart_only` | `startup` | Replaces `LLAMA_SERVE_IKET_RING` |
+| `serve.cublaslt_autotune` | `compiler.CUBLASLtAutotune` | `-serve-autotune` | — | `bool` | `true` | `false\|true` | `restart_only` | `startup` | Replaces `LLAMA_SERVE_AUTOTUNE`, `LLAMA_CUBLASLT_AUTOTUNE` |
+| `serve.tune_cache_dir` | `compiler.TuneCacheDir` | `-serve-tune-cache-dir` | — | `string` | `""` | `path` | `restart_only` | `startup` | Replaces `LLAMA_SERVE_TUNE_CACHE_DIR` |
+| `serve.max_alloc_rows` | `model.MaxAllocRows` | `-serve-max-alloc-rows` | — | `int` | `512` | `512..4096` | `restart_only` | `startup` | Sizes step activation & IO buffers and GEMM plan widths |

@@ -26,7 +26,7 @@ func TestServePrefillTiming(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	step, err := newServeStep(eng.dev, eng.memory, eng.weights, eng.mCfg, 1)
+	step, err := newTestServeStep(t, eng.dev, eng.memory, eng.weights, eng.mCfg, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

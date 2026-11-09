@@ -6,12 +6,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
+	"github.com/tmc/lib/examples/internal/servesettings"
 )
 
 // serveBackend runs the continuous scheduler on the bfloat16 serving step.
@@ -34,14 +34,16 @@ type serveBackend struct {
 	stepMu      sync.Mutex
 	lastStepEnd time.Time
 
-	mu      sync.Mutex
-	free    []int
-	gen     []uint64 // generation of the sequence holding each slot; 0 if free
-	next    uint64
-	live    int // prefilled sequences not yet released
-	pending []*servePrompt
-	closed  bool
-	waveSeq atomic.Uint64
+	mu         sync.Mutex
+	free       []int
+	gen        []uint64 // generation of the sequence holding each slot; 0 if free
+	next       uint64
+	live       int // prefilled sequences not yet released
+	pending    []*servePrompt
+	closed     bool
+	waveSeq    atomic.Uint64
+	settings   *servesettings.Manager
+	nextStepID uint64
 }
 
 // serveSequence is the scheduler state of a sequence on serveBackend.
@@ -65,8 +67,19 @@ type servePrompt struct {
 }
 
 func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend, error) {
-	traced := cfg.TraceRequests.Enabled
-	step, err := newServeStepIKET(engine.dev, engine.memory, engine.weights, engine.mCfg, slots, traced)
+	snapshot := defaultServeSettingsSnapshot()
+	if cfg.Settings != nil {
+		snapshot = cfg.Settings.Snapshot()
+	} else if cfg.ServeStepLogPath != "" {
+		bootstrap := *snapshot
+		bootstrap.Tracing.StepLogPath = cfg.ServeStepLogPath
+		snapshot = &bootstrap
+	}
+	if engine.weights.fp8 && snapshot.Model.WeightDType != "fp8" {
+		return nil, fmt.Errorf("serve.weight_dtype bf16 contradicts prequantized fp8 weights")
+	}
+	traced := cfg.TraceRequests.Enabled || snapshot.Tracing.RequestsEnabled
+	step, err := newServeStepWithSettingsIKET(engine.dev, engine.memory, engine.weights, engine.mCfg, slots, snapshot, traced)
 	if err != nil {
 		return nil, err
 	}
@@ -75,19 +88,13 @@ func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend,
 			return nil, errors.Join(err, step.close())
 		}
 	}
-	if cfg.ServeStepLogPath != "" {
-		if err := step.setStepLog(cfg.ServeStepLogPath); err != nil {
+	if snapshot.Tracing.StepLogPath != "" {
+		if err := step.setStepLog(snapshot.Tracing.StepLogPath); err != nil {
 			_ = step.close()
 			return nil, err
 		}
 	}
-	b := &serveBackend{
-		engine:    engine,
-		cfg:       cudaServingConfig(engine, cfg),
-		step:      step,
-		gen:       make([]uint64, slots),
-		syncDetok: os.Getenv("LLAMA_SERVE_SYNC_DETOKENIZE") == "1" || os.Getenv("LLAMA_SERVE_SYNC_DETOK") == "1",
-	}
+	b := &serveBackend{engine: engine, cfg: cudaServingConfig(engine, cfg), step: step, gen: make([]uint64, slots), syncDetok: snapshot.Prefill.SyncDetokenize}
 	for i := slots - 1; i >= 0; i-- {
 		b.free = append(b.free, i)
 	}
@@ -212,10 +219,9 @@ func (b *serveBackend) finishPrompt(p *servePrompt, err error) time.Duration {
 	p.state.KV = p.seq
 	p.state.Position = len(p.tokens)
 	tok := continuousbatch.Token{ID: p.first, Text: text}
-	if b.step.stepLog != nil {
-		tok.StepID = p.firstTokenStepID
-		tok.AdmissionStepID = p.admissionStepID
-	}
+	tok.StepID = p.firstTokenStepID
+	tok.AdmissionStepID = p.admissionStepID
+	tok.SettingsGeneration = b.step.runtimeSnapshot.Generation
 	p.report(continuousbatch.Result{Token: tok, Done: b.cfg.IsEOS(p.first)})
 	return detokDur
 }
@@ -238,7 +244,11 @@ func (b *serveBackend) newPrompt(req continuousbatch.PrefillRequest) (*serveProm
 	if err != nil {
 		return nil, err
 	}
-	return &servePrompt{seq: seq, state: req.State, tokens: tokens, queuedAt: time.Now()}, nil
+	queuedAt := req.State.SubmittedAt
+	if queuedAt.IsZero() {
+		queuedAt = time.Now()
+	}
+	return &servePrompt{seq: seq, state: req.State, tokens: tokens, queuedAt: queuedAt}, nil
 }
 
 // drain runs prefill-only steps while prompts are pending and no sequence
@@ -293,17 +303,36 @@ func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow, decodeS
 		pendingBefore    int
 		pendingRowsAfter int
 	)
+	snapshot := b.stepSnapshot(ctx)
+	if snapshot == nil {
+		snapshot = b.step.runtimeSnapshot
+	}
+	b.step.runtimeSnapshot = snapshot
+	b.step.hostTiming = snapshot.Tracing.HostTiming
+	b.step.traceTTFTStart = time.Time{}
+	if len(decode) == 0 {
+		b.step.traceITLStart = time.Time{}
+	}
 	logging := b.step.stepLog != nil
-	limit := serveStepRowBudget(len(decode), b.step.prefillRows)
+	stepBudget := serveStepRowBudget(len(decode), max(snapshot.Prefill.ChunkRows, snapshot.Prefill.BurstPrefillTokens))
+	promptLimit := stepBudget
+	if len(decode) > 0 {
+		promptLimit = min(max(0, stepBudget-len(decode)), snapshot.Prefill.PromptRowsPerStep)
+	}
+	reason := "capacity"
+	limit := len(decode) + promptLimit
+	if len(decode) == 0 {
+		limit = promptLimit
+	}
+	b.nextStepID++
+	stepID = b.nextStepID
+	b.step.traceStepID = stepID
 	b.mu.Lock()
 	pendingBefore = len(b.pending)
 	for _, p := range b.pending {
 		room := limit - len(rows)
 		if room == 0 || len(outputs) == cap(outputs) {
 			break
-		}
-		if logging && stepID == 0 {
-			stepID = b.step.stepLog.nextStepID()
 		}
 		startPos := p.next
 		firstChunk := startPos == 0
@@ -316,20 +345,18 @@ func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow, decodeS
 		p.next += k
 		last := p.next == len(p.tokens)
 		if last {
+			if !p.state.SubmittedAt.IsZero() && (b.step.traceTTFTStart.IsZero() || p.state.SubmittedAt.Before(b.step.traceTTFTStart)) {
+				b.step.traceTTFTStart = p.state.SubmittedAt
+			}
 			outputs = append(outputs, len(rows)-1)
 		}
-		if logging {
-			if firstChunk {
-				p.admissionStepID = stepID
-			}
-			if last {
-				p.firstTokenStepID = stepID
-			}
+		if firstChunk {
+			p.admissionStepID = stepID
+		}
+		if last {
+			p.firstTokenStepID = stepID
 		}
 		parts = append(parts, part{p: p, startPos: startPos, rows: k, firstChunk: firstChunk, last: last})
-	}
-	if logging && len(rows) > 0 && stepID == 0 {
-		stepID = b.step.stepLog.nextStepID()
 	}
 	b.mu.Unlock()
 	if len(rows) == 0 {
@@ -361,6 +388,13 @@ func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow, decodeS
 		prePack = time.Since(enter)
 	}
 	plan.outputs = outputs
+	b.step.traceDecodeRows, b.step.tracePromptRows = len(decode), len(rows)-len(decode)
+	b.step.tracePhase = "mixed"
+	if len(decode) == 0 {
+		b.step.tracePhase = "prefill"
+	} else if len(rows) == len(decode) {
+		b.step.tracePhase = "decode"
+	}
 	next, err := b.step.runTraced(ctx, rows, outputs, plan)
 	b.mu.Lock()
 	j := len(decode)
@@ -408,21 +442,29 @@ func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow, decodeS
 		wallEnd := ex.wallEnd
 		us := func(d time.Duration) float64 { return float64(max(0, d).Nanoseconds()) / 1e3 }
 		rec = &serveStepRecord{
-			StepID:           stepID,
-			WallStartUnixNs:  ex.wallStart.UnixNano(),
-			WallEndUnixNs:    wallEnd.UnixNano(),
-			WallMs:           float64(wallEnd.Sub(ex.wallStart).Nanoseconds()) / 1e6,
-			GPUMs:            ex.gpuMs,
-			DecodeRows:       len(decode),
-			PromptRows:       len(rows) - len(decode),
-			PaddedRows:       ex.shape.rows,
-			OutputRows:       ex.shape.outputs,
-			SingleRows:       ex.shape.singles,
-			HasTiles:         ex.shape.tiles,
-			PendingPrompts:   pendingBefore,
-			PendingRowsAfter: pendingRowsAfter,
-			GraphOrEager:     ex.graphOrEager,
-			LaunchCount:      ex.launchCount,
+			StepID:                    stepID,
+			SettingsGeneration:        snapshot.Generation,
+			ActivationGeneration:      snapshot.ActivationGeneration,
+			WarmDurationMS:            snapshot.WarmDurationMS,
+			AdmissionReason:           reason,
+			PromptLimit:               promptLimit,
+			WarmGraphCount:            b.step.warmStats.GraphCount,
+			WarmGraphDurationMS:       b.step.warmStats.DurationMS,
+			WarmGraphDeviceBytesDelta: b.step.warmStats.DeviceBytesDelta,
+			WallStartUnixNs:           ex.wallStart.UnixNano(),
+			WallEndUnixNs:             wallEnd.UnixNano(),
+			WallMs:                    float64(wallEnd.Sub(ex.wallStart).Nanoseconds()) / 1e6,
+			GPUMs:                     ex.gpuMs,
+			DecodeRows:                len(decode),
+			PromptRows:                len(rows) - len(decode),
+			PaddedRows:                ex.shape.rows,
+			OutputRows:                ex.shape.outputs,
+			SingleRows:                ex.shape.singles,
+			HasTiles:                  ex.shape.tiles,
+			PendingPrompts:            pendingBefore,
+			PendingRowsAfter:          pendingRowsAfter,
+			GraphOrEager:              ex.graphOrEager,
+			LaunchCount:               ex.launchCount,
 			HostPhases: serveStepHostPhases{
 				SchedulerUs:    us(schedGap),
 				PackUs:         us(ex.ht.pack + prePack),
@@ -483,11 +525,7 @@ func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow, decodeS
 }
 
 func (b *serveBackend) DecodeBatch(ctx context.Context, states []*continuousbatch.State) []continuousbatch.Result {
-	logging := b.step.stepLog != nil
-	var enter time.Time
-	if b.step.hostTiming || logging {
-		enter = time.Now()
-	}
+	enter := time.Now()
 	results := make([]continuousbatch.Result, len(states))
 	if err := cudaContextErr(ctx, "cuda decode"); err != nil {
 		return batchError(results, err)
@@ -527,14 +565,37 @@ func (b *serveBackend) DecodeBatch(ctx context.Context, states []*continuousbatc
 		}
 	}
 	ctx = continuousbatch.WithWave(ctx, wave)
-	b.stepMu.Lock()
+	boundary, inside := ctx.Value(serveSettingsStepKey{}).(serveSettingsStep)
+	owned := inside && boundary.backend == b
+	if !owned {
+		b.stepMu.Lock()
+	}
+	b.mu.Lock()
+	closed := b.closed
+	b.mu.Unlock()
+	if closed {
+		if !owned {
+			b.stepMu.Unlock()
+		}
+		return batchError(results, errors.New("cuda decode: serving backend closed"))
+	}
+	logging := b.step.stepLog != nil
+	b.step.traceITLStart = time.Time{}
+	for _, i := range owners {
+		at := states[i].LastTokenAt
+		if !at.IsZero() && (b.step.traceITLStart.IsZero() || at.Before(b.step.traceITLStart)) {
+			b.step.traceITLStart = at
+		}
+	}
 	var schedGap time.Duration
 	if (b.step.hostTiming || logging) && !b.lastStepEnd.IsZero() {
 		schedGap = enter.Sub(b.lastStepEnd)
 	}
 	next, rec, err := b.runLocked(ctx, rows, decodeStates, enter, schedGap)
 	if err != nil {
-		b.stepMu.Unlock()
+		if !owned {
+			b.stepMu.Unlock()
+		}
 		for _, i := range owners {
 			results[i].Err = fmt.Errorf("cuda decode: %w", err)
 		}
@@ -550,8 +611,11 @@ func (b *serveBackend) DecodeBatch(ctx context.Context, states []*continuousbatc
 			detokDur += time.Since(t0)
 		}
 		tok := continuousbatch.Token{ID: next[j], Text: text}
+		tok.SettingsGeneration = b.step.runtimeSnapshot.Generation
+		tok.StepID = b.nextStepID
+		seq, _ := states[i].KV.(serveSequence)
+		tok.AdmissionStepID = seq.admissionStepID
 		if rec != nil {
-			seq, _ := states[i].KV.(serveSequence)
 			tok.StepID = rec.StepID
 			tok.AdmissionStepID = seq.admissionStepID
 			rec.EmittedTokens = append(rec.EmittedTokens, serveStepEmittedToken{
@@ -579,7 +643,9 @@ func (b *serveBackend) DecodeBatch(ctx context.Context, states []*continuousbatc
 	if b.step.hostTiming || logging {
 		b.lastStepEnd = time.Now()
 	}
-	b.stepMu.Unlock()
+	if !owned {
+		b.stepMu.Unlock()
+	}
 	return results
 }
 

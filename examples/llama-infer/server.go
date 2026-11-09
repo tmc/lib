@@ -23,6 +23,7 @@ import (
 	"github.com/tmc/lib/apple/x/metal/egraph"
 	"github.com/tmc/lib/apple/x/metal/metalprof"
 	"github.com/tmc/lib/examples/internal/continuousbatch"
+	"github.com/tmc/lib/examples/internal/servesettings"
 )
 
 // embeddedDashboardJS is the dashboard script used when no development copy is available.
@@ -141,10 +142,14 @@ func formatEGraphSaturations(count *int) string {
 // RuntimeSchedulingTelemetry supplies live service scheduling state and the
 // boundary of speculative runtime evidence.
 type RuntimeSchedulingTelemetry struct {
-	ServingMode  string                `json:"serving_mode"`
-	ServingError string                `json:"serving_error,omitempty"`
-	RequestQueue RequestQueueTelemetry `json:"request_queue"`
-	Speculation  SpeculationTelemetry  `json:"speculation"`
+	SettingsGeneration uint64                `json:"settings_generation"`
+	ResourceVersions   map[string]string     `json:"resource_versions,omitempty"`
+	BurstPrefillTokens int                   `json:"serve_burst_prefill_tokens"`
+	BurstPrefillError  string                `json:"serve_burst_prefill_error,omitempty"`
+	ServingMode        string                `json:"serving_mode"`
+	ServingError       string                `json:"serving_error,omitempty"`
+	RequestQueue       RequestQueueTelemetry `json:"request_queue"`
+	Speculation        SpeculationTelemetry  `json:"speculation"`
 }
 
 // SpeculationTelemetry reports only comparisons completed by a paired draft
@@ -286,6 +291,9 @@ type TelemetryServer struct {
 	continuousInitErr error
 	candidateCtrl     *CandidateController
 	tracer            *requestTracer
+	settings          *servesettings.Manager
+	settingsCancel    context.CancelFunc
+	settingsDone      chan struct{}
 }
 
 // RecordGeneration appends a completed generation event with node routing attribution.
@@ -308,11 +316,15 @@ func (s *TelemetryServer) RecordGeneration(rec GenerationRecord) {
 const servingSequences = 64
 
 func effectiveServingSequences(cfg Config) (int, error) {
-	if cfg.ServeSlots != 0 {
-		if cfg.ServeSlots < 1 || cfg.ServeSlots > servingSequences {
-			return 0, fmt.Errorf("serve slots %d out of range [1, %d]", cfg.ServeSlots, servingSequences)
+	override := cfg.ServeSlots
+	if cfg.Settings != nil && override == 0 {
+		override = cfg.Settings.Snapshot().Model.ServeSlots
+	}
+	if override != 0 {
+		if override < 1 || override > servingSequences {
+			return 0, fmt.Errorf("serve slots %d out of range [1, %d]", override, servingSequences)
 		}
-		return cfg.ServeSlots, nil
+		return override, nil
 	}
 	slots := servingSequences
 	hd := cfg.HeadDim
@@ -343,16 +355,35 @@ func NewTelemetryServer(engine *ModelEngine, cfg Config) *TelemetryServer {
 		syncJobs:         make(map[string]*SyncJobStatus),
 		requestScheduler: newRequestSlotScheduler(1),
 	}
+	s.settings, s.continuousInitErr = newRuntimeSettings(cfg)
+	if s.settings != nil {
+		cfg.Settings = s.settings
+		s.cfg.Settings = s.settings
+	}
 	s.candidateCtrl = NewCandidateController(s)
 	slots, slotErr := effectiveServingSequences(cfg)
-	if slotErr != nil {
+	if slotErr != nil && s.continuousInitErr == nil {
 		s.continuousInitErr = fmt.Errorf("configure serving slots: %w", slotErr)
-	} else if engine != nil {
+	}
+	if s.settings != nil && slotErr == nil {
+		s.settings.SetTransition(hostSettingsTransitionForCapacity(slots))
+	}
+	if engine != nil && s.continuousInitErr == nil {
 		backend, err := newPlatformServingBackend(engine, cfg, slots)
 		if err != nil {
 			s.continuousInitErr = fmt.Errorf("initialize continuous serving backend: %w", err)
 		} else {
-			scheduler, err := newServingScheduler(backend, continuousbatch.Config{MaxActive: slots, MaxQueue: 4 * slots, MaxBatch: slots, BatchWait: servingBatchWait, TokenBuffer: 1024, PrefillWorkers: 4})
+			if configurable, ok := backend.(interface {
+				setSettings(*servesettings.Manager) error
+			}); ok {
+				if err := configurable.setSettings(s.settings); err != nil {
+					s.continuousInitErr = fmt.Errorf("initialize serving settings: %w", err)
+					backend.Close()
+					s.routes()
+					return s
+				}
+			}
+			scheduler, err := newServingScheduler(backend, continuousbatch.Config{Settings: s.settings, MaxActive: slots, MaxQueue: 4 * slots, MaxBatch: slots, BatchWait: servingBatchWait, TokenBuffer: 1024, PrefillWorkers: 4})
 			if err != nil {
 				s.continuousInitErr = fmt.Errorf("initialize continuous serving scheduler: %w", err)
 				if backend != nil {
@@ -366,6 +397,7 @@ func NewTelemetryServer(engine *ModelEngine, cfg Config) *TelemetryServer {
 	}
 	tb, ok := s.continuousEngine.(requestTraceBackend)
 	s.tracer = newRequestTracer(cfg.TraceRequests, ok && tb.tracesRequests())
+	s.startSettingsSource()
 	s.routes()
 	return s
 }
@@ -374,6 +406,10 @@ func NewTelemetryServer(engine *ModelEngine, cfg Config) *TelemetryServer {
 // and then releases the serving backend and its device memory. Requests that
 // reach the scheduler after Close fail.
 func (s *TelemetryServer) Close() error {
+	if s.settingsCancel != nil {
+		s.settingsCancel()
+		<-s.settingsDone
+	}
 	var err error
 	if s.continuous != nil {
 		if cerr := s.continuous.Close(); cerr != nil {
@@ -577,6 +613,9 @@ func (scheduler *requestSlotScheduler) snapshot() RequestQueueTelemetry {
 }
 
 func (s *TelemetryServer) routes() {
+	for _, path := range []string{"/debug/settings", "/debug/runtime", "/debug/config_dump"} {
+		s.mux.Handle(path, http.HandlerFunc(s.handleSettings))
+	}
 	s.mux.HandleFunc("/", s.handleDashboard)
 	s.mux.HandleFunc("/dashboard.js", s.handleDashboardJS)
 	s.mux.HandleFunc("/api/telemetry", s.handleAPITelemetry)
@@ -1198,7 +1237,17 @@ func (s *TelemetryServer) runtimeSchedulingTelemetry() RuntimeSchedulingTelemetr
 	if s.continuousInitErr != nil {
 		initError = s.continuousInitErr.Error()
 	}
-	return RuntimeSchedulingTelemetry{RequestQueue: queue, Speculation: speculation, ServingMode: mode, ServingError: initError}
+	burstTokens := defaultServeSettingsSnapshot().Prefill.BurstPrefillTokens
+	var burstError string
+	var generation uint64
+	var versions map[string]string
+	if s.settings != nil {
+		snap := s.settings.Snapshot()
+		generation = snap.Generation
+		burstTokens, burstError = snap.Prefill.BurstPrefillTokens, ""
+		versions = map[string]string{"scheduler": snap.Scheduler.Version, "prefill": snap.Prefill.Version, "admission": snap.Admission.Version, "tracing": snap.Tracing.Version, "sampling": snap.Sampling.Version, "model": snap.Model.Version, "server": snap.Server.Version, "compiler": snap.Compiler.Version}
+	}
+	return RuntimeSchedulingTelemetry{SettingsGeneration: generation, ResourceVersions: versions, BurstPrefillTokens: burstTokens, BurstPrefillError: burstError, RequestQueue: queue, Speculation: speculation, ServingMode: mode, ServingError: initError}
 }
 
 func (s *TelemetryServer) memoryTelemetry() MemoryTelemetryResponse {

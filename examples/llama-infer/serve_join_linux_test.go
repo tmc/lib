@@ -64,7 +64,7 @@ func TestServeC64(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sb, err := newServeBackend(eng, cfg, servingSequences)
+	sb, err := newTestServeBackend(t, eng, cfg, servingSequences)
 	if err != nil {
 		t.Fatal(err)
 	}

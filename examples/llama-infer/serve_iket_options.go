@@ -12,12 +12,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tmc/lib/examples/internal/servesettings"
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
-)
-
-var (
-	defaultIKETTraceOptionsFlag string
-	defaultIKETAllWarpsFlag     bool
 )
 
 // grpcMetadataTraceHeader is X-Llama-Trace (traceHeader in request_trace.go)
@@ -86,24 +82,67 @@ func DefaultIKETTraceOptions() IKETTraceOptions {
 	}
 }
 
-// DefaultIKETTraceOptionsFromFlags returns DefaultIKETTraceOptions with
-// overrides from the -iket-all-warps and -iket-options command-line flags,
-// returning a non-nil error if -iket-options is malformed.
-func DefaultIKETTraceOptionsFromFlags() (IKETTraceOptions, error) {
+// traceOptionsFromSettings returns the registered process defaults. Request
+// headers may override these defaults without changing the process snapshot.
+func traceOptionsFromSettings(snapshot *servesettings.Snapshot) (IKETTraceOptions, error) {
 	opts := DefaultIKETTraceOptions()
-	if defaultIKETAllWarpsFlag {
-		opts.Level = IKETLevelAllWarps
-		opts.SourceHeader = "flag:-iket-all-warps"
+	if snapshot == nil {
+		return opts, nil
 	}
-	if raw := strings.TrimSpace(defaultIKETTraceOptionsFlag); raw != "" {
-		parsed, err := parseIKETTraceOptionsInto(opts, raw)
-		if err != nil {
-			return opts, fmt.Errorf("parse -iket-options %q: %w", raw, err)
+	t := snapshot.Tracing
+	// The historical per-request default includes substages even when the
+	// process did not enable substage instrumentation. Only an explicit field
+	// override changes that request default.
+	if snapshot.Sources["trace.iket_substages"] != "default" {
+		opts.SubStages = t.IKETSubStages
+	}
+	if t.IKETAllWarps {
+		opts.Level = IKETLevelAllWarps
+		opts.SourceHeader = "settings:trace.iket_all_warps"
+		if snapshot.Sources["trace.iket_all_warps"] == "bootstrap_flag" {
+			opts.SourceHeader = "flag:-iket-all-warps"
 		}
-		parsed.SourceHeader = "flag:-iket-options"
-		return parsed, nil
+	}
+	if t.IKETOptions != "" {
+		parsed, err := parseIKETTraceOptionsInto(opts, t.IKETOptions)
+		if err != nil {
+			return opts, fmt.Errorf("trace.iket_options: %w", err)
+		}
+		opts = parsed
+		opts.SourceHeader = "settings:trace.iket_options"
+		if snapshot.Sources["trace.iket_options"] == "bootstrap_flag" {
+			opts.SourceHeader = "flag:-iket-options"
+		}
 	}
 	return opts, nil
+}
+
+// effectiveServeTracingSettings resolves the trace option shorthand before
+// preparing the instrumentation buffer. Unspecified process defaults stay
+// coarse; explicit option strings and all-warp mode must match what we emit.
+func effectiveServeTracingSettings(snapshot *servesettings.Snapshot) (servesettings.Tracing, error) {
+	if snapshot == nil {
+		snapshot = defaultServeSettingsSnapshot()
+	}
+	t := snapshot.Tracing
+	opts, err := traceOptionsFromSettings(snapshot)
+	if err != nil {
+		return t, err
+	}
+	if t.IKETAllWarps || t.IKETOptions != "" {
+		t.IKETSubStages = opts.SubStages
+	}
+	return t, nil
+}
+
+// DefaultIKETTraceOptionsFromFlags validates registered bootstrap flags and
+// returns their trace defaults. Runtime callers use their pinned snapshot.
+func DefaultIKETTraceOptionsFromFlags() (IKETTraceOptions, error) {
+	manager, err := newRuntimeSettings(Config{})
+	if err != nil {
+		return DefaultIKETTraceOptions(), err
+	}
+	return traceOptionsFromSettings(manager.Snapshot())
 }
 
 // ParseIKETTraceOptions parses an X-Llama-Trace or W3C tracestate iket vendor
@@ -302,6 +341,11 @@ func ParseIKETTraceOptionsFromHeaders(h http.Header) (opts IKETTraceOptions, pre
 	if err != nil {
 		return base, false, err
 	}
+	return IKETTraceOptionsFromHeadersWithDefaults(h, base)
+}
+
+// IKETTraceOptionsFromHeadersWithDefaults parses request overrides over base.
+func IKETTraceOptionsFromHeadersWithDefaults(h http.Header, base IKETTraceOptions) (opts IKETTraceOptions, present bool, err error) {
 	if h == nil {
 		return base, false, nil
 	}

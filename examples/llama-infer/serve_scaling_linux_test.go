@@ -606,9 +606,9 @@ func TestServeModelScaling(t *testing.T) {
 					beforeCur, _ := eng.memory.Snapshot()
 					beforeBytes := int64(beforeCur)
 					tS0 := time.Now()
-					step, err := newServeStep(eng.dev, eng.memory, eng.weights, eng.mCfg, sp.slots)
+					step, err := newTestServeStep(t, eng.dev, eng.memory, eng.weights, eng.mCfg, sp.slots)
 					if err != nil {
-						t.Fatalf("newServeStep(%s, %s): %v", sp.key, dtype, err)
+						t.Fatalf("newTestServeStep(t, %s, %s): %v", sp.key, dtype, err)
 					}
 					setupSec = time.Since(tS0).Seconds()
 					afterCur, _ := eng.memory.Snapshot()
@@ -840,7 +840,7 @@ func TestServeModelScaling(t *testing.T) {
 				t.Setenv("LLAMA_SERVE_IKET", "1")
 				t.Setenv("LLAMA_SERVE_IKET_SUBSTAGES", "1")
 				t.Setenv("LLAMA_SERVE_EAGER", "1")
-				iketStep, err := newServeStep(eng.dev, eng.memory, eng.weights, eng.mCfg, 4)
+				iketStep, err := newTestServeStep(t, eng.dev, eng.memory, eng.weights, eng.mCfg, 4)
 				if err != nil {
 					t.Fatalf("newServeStep IKET (%s, %s): %v", sp.key, dtype, err)
 				}
@@ -923,9 +923,9 @@ func TestServeModelScaling(t *testing.T) {
 					t.Fatalf("iket decode M=1 trace: %v", err)
 				}
 
-				traceOpts, err := DefaultIKETTraceOptionsFromFlags()
+				traceOpts, err := traceOptionsFromSettings(testServeSettings(t, 4).Snapshot())
 				if err != nil {
-					t.Fatalf("DefaultIKETTraceOptionsFromFlags: %v", err)
+					t.Fatal(err)
 				}
 				var pfFile string
 				var pfBaseName string
@@ -1125,12 +1125,12 @@ func TestServeModelScaling(t *testing.T) {
 				t.Setenv("LLAMA_SERVE_EAGER", "")
 
 				t.Setenv("LLAMA_SERVE_DTYPE", "bf16")
-				bf16Step, err := newServeStep(eng.dev, eng.memory, eng.weights, eng.mCfg, 4)
+				bf16Step, err := newTestServeStep(t, eng.dev, eng.memory, eng.weights, eng.mCfg, 4)
 				if err != nil {
 					t.Fatalf("newServeStep ABBA bf16 (%s): %v", sp.key, err)
 				}
 				t.Setenv("LLAMA_SERVE_DTYPE", "fp8")
-				fp8Step, err := newServeStep(eng.dev, eng.memory, eng.weights, eng.mCfg, 4)
+				fp8Step, err := newTestServeStep(t, eng.dev, eng.memory, eng.weights, eng.mCfg, 4)
 				if err != nil {
 					bf16Step.close()
 					t.Fatalf("newServeStep ABBA fp8 (%s): %v", sp.key, err)

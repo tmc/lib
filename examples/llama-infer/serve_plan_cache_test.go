@@ -123,12 +123,14 @@ func TestServeTuneCacheRoundTrip(t *testing.T) {
 		t.Error("expected cache miss when entry WorkspaceSize exceeds key WorkspaceBytes")
 	}
 
-	// Verify LLAMA_SERVE_TUNE_CACHE_DIR override.
-	customDir := filepath.Join(dir, "custom")
-	t.Setenv("LLAMA_SERVE_TUNE_CACHE_DIR", customDir)
-	if gotDir := serveTuneCacheDir(); gotDir != customDir {
-		t.Errorf("serveTuneCacheDir() = %q, want %q", gotDir, customDir)
+	// The default cache path is independent of the removed environment knob.
+	base, err := os.UserCacheDir()
+	if err == nil && base != "" {
+		if got := serveTuneCacheDir(); got != filepath.Join(base, "llama-infer", "cublaslt-tune") {
+			t.Fatalf("default tune cache directory %q", got)
+		}
 	}
+
 }
 
 func TestServePlanMonotonicViolations(t *testing.T) {

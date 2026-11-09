@@ -59,9 +59,6 @@ type serveTuneCacheEntry struct {
 }
 
 func serveTuneCacheDir() string {
-	if dir := os.Getenv("LLAMA_SERVE_TUNE_CACHE_DIR"); dir != "" {
-		return dir
-	}
 	base, err := os.UserCacheDir()
 	if err != nil || base == "" {
 		return ""

@@ -3,14 +3,19 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
+	"github.com/tmc/lib/examples/internal/servesettings"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudagraph"
 	"github.com/tmc/lib/nvidia/x/cudamem"
@@ -39,28 +44,40 @@ type serveShape struct {
 type serveLayer struct{}
 
 type serveStep struct {
-	kernelResources     map[string]serveKernelResource
-	rooflineCeiling     *cudaotlp.RooflineCeiling
-	rooflineErrors      uint64
-	dev                 *cuda.Device
-	stream              *cuda.Stream
-	mod                 *cuda.Module
-	arena               *cudamem.Arena
-	cfg                 ModelConfig
-	layers              []serveLayer
-	fp8                 bool
-	scaleLogits         bool
-	eager               bool
-	graphs              map[serveShape]*cudagraph.Exec
-	iket                *serveIKET
-	reqTrace            *serveRequestTrace
-	lastWave            continuousbatch.Wave
-	lastHasWave         bool
-	lastStepLabel       string
-	lastExternalID      uint64
-	lastHostStartNs     uint64
-	lastHostLaunchEndNs uint64
-	lastHostEndNs       uint64
+	runtimeSnapshot                              *servesettings.Snapshot
+	graphFallback                                bool
+	tracePhase                                   string
+	traceStepID                                  uint64
+	traceDecodeRows, tracePromptRows             int
+	traceTTFTStart, traceITLStart                time.Time
+	traceFailed                                  bool
+	traceBudget                                  serveTraceBudget
+	traceSelectionGeneration, traceSelectionStep uint64
+	traceSelectionValid, traceSelectionKeep      bool
+	traceSampleRate                              int
+	traceReason                                  string
+	kernelResources                              map[string]serveKernelResource
+	rooflineCeiling                              *cudaotlp.RooflineCeiling
+	rooflineErrors                               uint64
+	dev                                          *cuda.Device
+	stream                                       *cuda.Stream
+	mod                                          *cuda.Module
+	arena                                        *cudamem.Arena
+	cfg                                          ModelConfig
+	layers                                       []serveLayer
+	fp8                                          bool
+	scaleLogits                                  bool
+	eager                                        bool
+	graphs                                       map[serveShape]*cudagraph.Exec
+	iket                                         *serveIKET
+	reqTrace                                     *serveRequestTrace
+	lastWave                                     continuousbatch.Wave
+	lastHasWave                                  bool
+	lastStepLabel                                string
+	lastExternalID                               uint64
+	lastHostStartNs                              uint64
+	lastHostLaunchEndNs                          uint64
+	lastHostEndNs                                uint64
 }
 
 func (s *serveStep) attentionSplits(m int) int {
@@ -308,6 +325,46 @@ func TestServeIKETGEMMTimestampAttributionControls(t *testing.T) {
 	if got := stepSpan.Attrs["iket.graph_launches_timed"]; got != int64(2) {
 		t.Fatalf("step iket.graph_launches_timed = %v, want 2", got)
 	}
+
+	t.Run("runtime sample weights", func(t *testing.T) {
+		snapshot := *defaultServeSettingsSnapshot()
+		snapshot.Generation = 9
+		snapshot.Tracing.BaselineSampleOneInN = 4
+		step.runtimeSnapshot = &snapshot
+		step.traceDecodeRows = 1
+		weighted, selected := 0, 0
+		opts := &ServeStepOTLPOptions{TraceID: "4bf92f3577b34da6a3ce929d0e0e4736", SessionSpanID: "00f067aa0ba90200", EmitSessionSpan: true, Phase: "decode", BatchRows: 1, Calibration: cal}
+		for i := 0; i < 8; i++ {
+			step.traceStepID = uint64(i)
+			opts.StepIndex = i
+			var buf bytes.Buffer
+			written, err := step.writeStepOTLPJSONL(&buf, sh, tr, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(written) == 0 {
+				continue
+			}
+			decoded, err := cudaotlp.ReadSpansJSONL(&buf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			selected += len(decoded)
+			for _, span := range decoded {
+				rate, err := strconv.Atoi(fmt.Sprint(span.Attrs["SampleRate"]))
+				if err != nil || rate != 4 {
+					t.Fatalf("sampled export rate=%v, %v", span.Attrs["SampleRate"], err)
+				}
+				if fmt.Sprint(span.Attrs["settings.generation"]) != "9" || fmt.Sprint(span.Attrs["step_id"]) != fmt.Sprint(i) {
+					t.Fatalf("export mixed generations or step IDs: %+v", span.Attrs)
+				}
+				weighted += rate
+			}
+		}
+		if selected != 2*len(spans) || weighted != 8*len(spans) {
+			t.Fatalf("selected=%d weighted=%d; want%d and%d", selected, weighted, 2*len(spans), 8*len(spans))
+		}
+	})
 }
 
 func TestServingRooflineEnrichment(t *testing.T) {

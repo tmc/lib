@@ -29,7 +29,7 @@ func TestServeGateUpUnsplit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	step, err := newServeStep(eng.dev, eng.memory, eng.weights, eng.mCfg, 1)
+	step, err := newTestServeStep(t, eng.dev, eng.memory, eng.weights, eng.mCfg, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestServeGateUpPersistent(t *testing.T) {
 	if max == 0 {
 		t.Skip("device has no persisting L2")
 	}
-	step, err := newServeStep(eng.dev, eng.memory, eng.weights, eng.mCfg, 1)
+	step, err := newTestServeStep(t, eng.dev, eng.memory, eng.weights, eng.mCfg, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
