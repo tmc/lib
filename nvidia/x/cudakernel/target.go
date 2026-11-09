@@ -69,7 +69,7 @@ func profileTarget(arch string) (TargetInfo, error) {
 	if err != nil {
 		return TargetInfo{}, err
 	}
-	p, err := cudadevicetable.LookupProfile(fmt.Sprintf("sm_%d%da", major, minor))
+	p, err := cudadevicetable.LookupProfile(cudadevicetable.TargetName(major, minor))
 	if err != nil {
 		return TargetInfo{}, err
 	}

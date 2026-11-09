@@ -19,6 +19,7 @@ import (
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/cudadevicetable"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 	"github.com/tmc/lib/nvidia/x/cudaplan"
 	"github.com/tmc/lib/nvidia/x/cudatest"
@@ -257,28 +258,6 @@ func ResolveToolkitNVCC() (string, error) {
 
 func resolveToolkitNVCC() (string, error) {
 	return ResolveToolkitNVCC()
-}
-
-// FormatSearchSMArch maps a CUDA device's (major, minor) compute capability
-// to its canonical target architecture flag (including accelerated-feature
-// 'a' suffixes for Hopper and Blackwell families).
-func FormatSearchSMArch(major, minor int) string {
-	switch {
-	case major == 12 && minor == 1:
-		return "sm_121a"
-	case major == 10 && minor == 3:
-		return "sm_103a"
-	case major == 10 && minor == 0:
-		return "sm_100a"
-	case major == 9 && minor == 0:
-		return "sm_90a"
-	default:
-		return fmt.Sprintf("sm_%d%d", major, minor)
-	}
-}
-
-func formatSearchSMArch(major, minor int) string {
-	return FormatSearchSMArch(major, minor)
 }
 
 // ParseSMArchMajorMinor extracts (major, minor) compute capability integers from
@@ -2155,7 +2134,7 @@ func OpenNativeExecutionSession(requireLock bool) (*NativeExecutionSession, erro
 		DeviceName: name,
 		Major:      maj,
 		Minor:      min,
-		TargetArch: FormatSearchSMArch(maj, min),
+		TargetArch: cudadevicetable.TargetName(maj, min),
 	}, nil
 }
 

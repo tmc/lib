@@ -22,8 +22,41 @@ func TestTargetMemoryGBps(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := targetMemoryGBps(spec); got != tt.want {
-			t.Errorf("targetMemoryGBps(%s) = %v, want %v", tt.target, got, tt.want)
+		got, err := targetMemoryGBps(spec)
+		if err != nil || got != tt.want {
+			t.Errorf("targetMemoryGBps(%s) = %v, %v, want %v", tt.target, got, err, tt.want)
+		}
+	}
+}
+
+// TestTargetMemoryGBpsProduct checks that the bandwidth is the named
+// product's, that a compute capability whose products differ needs one
+// named, and that one without a profile is an error, not a guess.
+func TestTargetMemoryGBpsProduct(t *testing.T) {
+	tests := []struct {
+		major, minor int
+		product      string
+		want         float64 // 0 for an error
+	}{
+		{8, 9, "L4", 300},
+		{8, 9, "L40S", 864},
+		{8, 9, "", 0}, // L4, L40S and RTX 4090 differ
+		{8, 9, "H200", 0},
+		{9, 0, "H100", 3350},
+		{9, 0, "", 0}, // H100 and H200 differ
+		{10, 0, "", 8000},
+		{7, 0, "", 0},
+	}
+	for _, tt := range tests {
+		got, err := targetMemoryGBps(ArchTargetSpec{ComputeMajor: tt.major, ComputeMinor: tt.minor, Product: tt.product})
+		if tt.want == 0 {
+			if err == nil {
+				t.Errorf("targetMemoryGBps(%d.%d %q) = %v, want an error", tt.major, tt.minor, tt.product, got)
+			}
+			continue
+		}
+		if err != nil || got != tt.want {
+			t.Errorf("targetMemoryGBps(%d.%d %q) = %v, %v, want %v", tt.major, tt.minor, tt.product, got, err, tt.want)
 		}
 	}
 }

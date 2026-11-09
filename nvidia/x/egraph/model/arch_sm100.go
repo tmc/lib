@@ -144,12 +144,15 @@ func IsHopperOrBlackwellDevice(device string) bool {
 // SM100ACostCeiling returns the default roofline ceiling for a datacenter
 // Blackwell sm_100a device.
 func SM100ACostCeiling(dev string) cudaroofline.Ceiling {
+	// cudadevicetable lists sm_100a, so the lookup cannot fail;
+	// TestSM100ACostCeilingBandwidth pins its value.
+	bw, _ := targetMemoryGBps(ArchTargetSpec{ComputeMajor: 10, ComputeMinor: 0})
 	return cudaroofline.Ceiling{
 		Architecture:      "sm_100a",
 		Residency:         cudaroofline.DeviceResident,
 		Device:            dev,
 		PeakTFLOPS:        90.0,
-		PeakMemoryGBps:    targetMemoryGBps(ArchTargetSpec{ComputeMajor: 10, ComputeMinor: 0}),
+		PeakMemoryGBps:    bw,
 		ComputeProvenance: cudaroofline.Unverified,
 		MemoryProvenance:  cudaroofline.Unverified,
 	}

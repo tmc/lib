@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cudadevicetable"
 	"github.com/tmc/lib/nvidia/x/cudamoe"
 	"github.com/tmc/lib/nvidia/x/cudaplan"
 	"github.com/tmc/lib/nvidia/x/cudaquant"
@@ -1107,7 +1108,7 @@ func ProbeNativeEnvironment() (targetArch string, retErr error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: query compute capability: %v", ErrNativeUnavailable, err)
 	}
-	return FormatSearchSMArch(maj, min), nil
+	return cudadevicetable.TargetName(maj, min), nil
 }
 
 // ExecuteCandidateNativeGPU executes the live step's projection, owned activation quantization,
@@ -1153,7 +1154,7 @@ func ExecuteCandidateNativeGPU(
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("%w: candidate %s compute capability: %v", ErrNativeUnavailable, entry.CandidateID, err)
 	}
-	target := FormatSearchSMArch(maj, min)
+	target := cudadevicetable.TargetName(maj, min)
 	if target == "" {
 		target = entry.Arch
 	}

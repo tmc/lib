@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cudadevicetable"
 	"github.com/tmc/lib/nvidia/x/cudamoe"
 )
 
@@ -1589,7 +1590,7 @@ func verifySpeculativeDraftStep(seq *activeSequence, draftK, vocabSize int, nati
 		if err != nil {
 			return 0, fmt.Errorf("%w: speculative verify compute capability: %v", ErrNativeUnavailable, err)
 		}
-		target := FormatSearchSMArch(maj, min)
+		target := cudadevicetable.TargetName(maj, min)
 		switch target {
 		case "sm_121":
 			target = "sm_121a"

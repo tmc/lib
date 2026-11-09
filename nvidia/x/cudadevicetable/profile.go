@@ -100,6 +100,66 @@ func LookupProfile(name string) (Profile, error) {
 	return Profile{}, fmt.Errorf("cudadevicetable: no profile for %q (have %s)", name, strings.Join(ProfileNames(), ", "))
 }
 
+// TargetName returns the PTX target [LookupProfile] lists a device of
+// compute capability major.minor under: the arch-specific sm_XYa from
+// sm_90 on, and the plain sm_XY before it, where no sm_XYa exists.
+// For example, 8.9 is "sm_89" and 12.1 is "sm_121a".
+//
+// An sm_XYa target accepts every instruction its architecture has, such
+// as wgmma at sm_90a, and its code runs on that architecture only.
+func TargetName(major, minor int) string {
+	if major >= 9 {
+		return fmt.Sprintf("sm_%d%da", major, minor)
+	}
+	return fmt.Sprintf("sm_%d%d", major, minor)
+}
+
+// LookupDevice returns the profile of a device of compute capability
+// major.minor that reports its name as name, such as "NVIDIA L4": the
+// profile of the product name names ([LookupProfile]), or else of the one
+// product of the device's target ([TargetName]) whose name is a word of
+// name, as "H100" is of "NVIDIA H100 80GB HBM3". A device whose name
+// names no listed product, or an empty name, gets its target's first
+// profile only when the target's products agree in memory and NVLink
+// bandwidth, the values a device does not report and a cost model divides
+// by; otherwise LookupDevice returns an error rather than another product's
+// numbers. An sm_89 device not named L4, L40S or RTX 4090 is an error.
+func LookupDevice(name string, major, minor int) (Profile, error) {
+	target := TargetName(major, minor)
+	ps := TargetProfiles(target)
+	if len(ps) == 0 {
+		return Profile{}, fmt.Errorf("cudadevicetable: no profile for compute capability %d.%d (%s)", major, minor, target)
+	}
+	if name != "" {
+		if p, err := LookupProfile(name); err == nil {
+			if p.Target != target {
+				return Profile{}, fmt.Errorf("cudadevicetable: %s is %s, not compute capability %d.%d", name, p.Target, major, minor)
+			}
+			return p, nil
+		}
+		words := " " + strings.Join(strings.Fields(strings.ToLower(name)), " ") + " "
+		var named []Profile
+		for _, p := range ps {
+			if strings.Contains(words, " "+strings.ToLower(p.Product)+" ") {
+				named = append(named, p)
+			}
+		}
+		if len(named) == 1 {
+			return named[0], nil
+		}
+	}
+	for _, p := range ps[1:] {
+		if p.MemoryGBps.Value != ps[0].MemoryGBps.Value || p.NVLinkGBps.Value != ps[0].NVLinkGBps.Value {
+			var products []string
+			for _, p := range ps {
+				products = append(products, p.Product)
+			}
+			return Profile{}, fmt.Errorf("cudadevicetable: device %q is not one %s product: %s differ in bandwidth", name, target, strings.Join(products, ", "))
+		}
+	}
+	return ps[0], nil
+}
+
 // ProfileNames returns the targets and products [LookupProfile] accepts,
 // sorted.
 func ProfileNames() []string {

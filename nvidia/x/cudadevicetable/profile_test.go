@@ -1,6 +1,7 @@
 package cudadevicetable
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -115,6 +116,81 @@ func TestProbeOverlaysOnlyItsProduct(t *testing.T) {
 	for _, p := range TargetProfiles("sm_120a") {
 		if p.SMs.Source == Probed {
 			t.Errorf("%s: SM count %+v came from another product's probe", p.Product, p.SMs)
+		}
+	}
+}
+
+func TestTargetName(t *testing.T) {
+	tests := []struct {
+		major, minor int
+		want         string
+	}{
+		{7, 5, "sm_75"},
+		{8, 0, "sm_80"},
+		{8, 6, "sm_86"},
+		{8, 7, "sm_87"},
+		{8, 9, "sm_89"},
+		{9, 0, "sm_90a"},
+		{10, 0, "sm_100a"},
+		{10, 3, "sm_103a"},
+		{11, 0, "sm_110a"},
+		{12, 0, "sm_120a"},
+		{12, 1, "sm_121a"},
+	}
+	for _, tt := range tests {
+		if got := TargetName(tt.major, tt.minor); got != tt.want {
+			t.Errorf("TargetName(%d, %d) = %s, want %s", tt.major, tt.minor, got, tt.want)
+		}
+	}
+}
+
+// TestTargetNameProfiles checks TargetName against every listed profile,
+// so a device of any listed product finds its target's profile.
+func TestTargetNameProfiles(t *testing.T) {
+	for _, p := range datasheet {
+		digits := strings.TrimSuffix(strings.TrimPrefix(p.Target, "sm_"), "a")
+		cc, err := strconv.Atoi(digits)
+		if err != nil || len(digits) < 2 {
+			t.Fatalf("%s: target %s has no compute capability", p.Product, p.Target)
+		}
+		major, minor := cc/10, cc%10
+		if got := TargetName(major, minor); got != p.Target {
+			t.Errorf("%s: TargetName(%d, %d) = %s, want the profile's %s", p.Product, major, minor, got, p.Target)
+		}
+	}
+}
+
+func TestLookupDevice(t *testing.T) {
+	tests := []struct {
+		name         string
+		major, minor int
+		want         string // product, or "" for an error
+		gbps         int64
+	}{
+		{"NVIDIA L4", 8, 9, "L4", 300},
+		{"NVIDIA L40S", 8, 9, "L40S", 864},
+		{"L4", 8, 9, "L4", 300},
+		{"NVIDIA GeForce RTX 4090", 8, 9, "RTX 4090", 1008},
+		{"", 8, 9, "", 0},           // L4, L40S and RTX 4090 differ
+		{"NVIDIA L20", 8, 9, "", 0}, // an unlisted sm_89 part
+		{"NVIDIA L4", 9, 0, "", 0},  // L4 is not 9.0
+		{"NVIDIA H100 80GB HBM3", 9, 0, "H100", 3350},
+		{"NVIDIA H200", 9, 0, "H200", 4800},
+		{"NVIDIA H800", 9, 0, "", 0}, // H100 and H200 differ
+		{"", 10, 0, "B200", 8000},    // B200 and GB200 agree
+		{"NVIDIA GB10", 12, 1, "GB10", 273},
+		{"", 7, 0, "", 0}, // no 7.0 profile
+	}
+	for _, tt := range tests {
+		p, err := LookupDevice(tt.name, tt.major, tt.minor)
+		if tt.want == "" {
+			if err == nil {
+				t.Errorf("LookupDevice(%q, %d, %d) = %s, want an error", tt.name, tt.major, tt.minor, p.Product)
+			}
+			continue
+		}
+		if err != nil || p.Product != tt.want || p.MemoryGBps.Value != tt.gbps {
+			t.Errorf("LookupDevice(%q, %d, %d) = %s at %d GB/s, %v, want %s at %d", tt.name, tt.major, tt.minor, p.Product, p.MemoryGBps.Value, err, tt.want, tt.gbps)
 		}
 	}
 }

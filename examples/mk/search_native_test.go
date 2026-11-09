@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/cudadevicetable"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 	"github.com/tmc/lib/nvidia/x/cudatest"
 )
@@ -224,7 +225,7 @@ func TestSearchNativeEndToEndMilestone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("driver.DriverGetVersion: %v", err)
 	}
-	smArch := formatSearchSMArch(major, minor)
+	smArch := cudadevicetable.TargetName(major, minor)
 	t.Logf("GPU provenance: device=%q arch=%s (sm_%d%d) driver=%d cuda=%s workDir=%s",
 		gpuName, smArch, major, minor, drvVersion, cudaVer, workDir)
 

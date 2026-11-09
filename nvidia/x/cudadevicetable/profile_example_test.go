@@ -18,3 +18,33 @@ func ExampleLookupProfile() {
 	// GB300 160 unverified
 	// 232448 true
 }
+
+func ExampleTargetName() {
+	for _, cc := range [][2]int{{8, 9}, {9, 0}, {12, 1}} {
+		target := cudadevicetable.TargetName(cc[0], cc[1])
+		p, err := cudadevicetable.LookupProfile(target)
+		if err != nil {
+			panic(err)
+		}
+		fmt.Println(target, p.Product)
+	}
+	// Output:
+	// sm_89 L40S
+	// sm_90a H200
+	// sm_121a GB10
+}
+
+func ExampleLookupDevice() {
+	for _, name := range []string{"NVIDIA L4", "NVIDIA L40S", ""} {
+		p, err := cudadevicetable.LookupDevice(name, 8, 9)
+		if err != nil {
+			fmt.Println(err)
+			continue
+		}
+		fmt.Println(p.Product, p.MemoryGBps.Value)
+	}
+	// Output:
+	// L4 300
+	// L40S 864
+	// cudadevicetable: device "" is not one sm_89 product: L40S, L4, RTX 4090 differ in bandwidth
+}

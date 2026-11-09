@@ -65,6 +65,12 @@ type ArchTargetSpec struct {
 	HasScaleVec4X         bool
 	HasWarpBlockScaledMMA bool
 	MMAInstruction        string
+
+	// Product names the product a latency estimate prices, such as
+	// "H200" or "L4". Empty, the target's products must agree in memory
+	// bandwidth ([cudadevicetable.LookupDevice]); an sm_90a spec prices
+	// the H200, as the layer cost does.
+	Product string
 }
 
 // ClassifyComputeCapability returns the [ArchTargetSpec] for a GPU compute
@@ -113,6 +119,7 @@ func handSpec(major, minor int) (ArchTargetSpec, error) {
 			FamilyTarget:   "sm_90a",
 			Family:         FamilyHopperSM90,
 			MMAInstruction: "wgmma.mma_async",
+			Product:        "H200",
 		}, nil
 	case major == 10 && minor == 0:
 		return ArchTargetSpec{
@@ -258,7 +265,7 @@ func (b *MultiArchBundle) NVCCFlags() [][]string {
 	return flags
 }
 
-func estimateTargetLatencyUs(cfg ArchConfig, spec ArchTargetSpec) float64 {
+func estimateTargetLatencyUs(cfg ArchConfig, spec ArchTargetSpec) (float64, error) {
 	var peakTFLOPS float64
 	switch spec.Family {
 	case FamilyRubin_SM107:
@@ -278,32 +285,36 @@ func estimateTargetLatencyUs(cfg ArchConfig, spec ArchTargetSpec) float64 {
 	default:
 		peakTFLOPS = 989.0
 	}
-	bwGBps := targetMemoryGBps(spec)
+	bwGBps, err := targetMemoryGBps(spec)
+	if err != nil {
+		return 0, err
+	}
 	breakdown, err := EstimateLayerCost(cfg, 1, 1024, "NVIDIA H200")
 	if err != nil || breakdown.TotalBytes == 0 {
-		return 10.0
+		return 10.0, nil
 	}
 	memUs := float64(breakdown.TotalBytes) / (bwGBps * 1e3)
 	compUs := float64(breakdown.TotalFLOPs) / (peakTFLOPS * 1e6)
 	if compUs > memUs {
-		return compUs + 2.0
+		return compUs + 2.0, nil
 	}
-	return memUs + 2.0
+	return memUs + 2.0, nil
 }
 
-// targetMemoryGBps returns the device memory bandwidth of the first product
-// cudadevicetable lists for spec's architecture, such as the H200 for
-// sm_90a. Rubin has no profile, and an unknown architecture is costed as
-// an H200.
-func targetMemoryGBps(spec ArchTargetSpec) float64 {
+// targetMemoryGBps returns the device memory bandwidth of spec's product,
+// or of its architecture's products when they agree, as cudadevicetable
+// lists it. Rubin has no profile and is costed at 22000 GB/s; any other
+// architecture without one, or whose products differ with no product
+// named, such as sm_89's L4 and L40S, is an error.
+func targetMemoryGBps(spec ArchTargetSpec) (float64, error) {
 	if spec.Family == FamilyRubin_SM107 {
-		return 22000.0
+		return 22000.0, nil
 	}
-	p, err := cudadevicetable.LookupProfile(fmt.Sprintf("sm_%d%da", spec.ComputeMajor, spec.ComputeMinor))
+	p, err := cudadevicetable.LookupDevice(spec.Product, spec.ComputeMajor, spec.ComputeMinor)
 	if err != nil {
-		return 4800.0
+		return 0, fmt.Errorf("target memory bandwidth: %w", err)
 	}
-	return float64(p.MemoryGBps.Value)
+	return float64(p.MemoryGBps.Value), nil
 }
 
 func emitTargetUnitCUDA(layerName string, cfg ArchConfig, spec ArchTargetSpec) (entry string, src string) {
@@ -441,12 +452,16 @@ func BuildMultiArchBundle(layerName string, cfg ArchConfig, targets []string) (*
 			continue
 		}
 		seen[spec.Target] = true
+		latency, err := estimateTargetLatencyUs(cfg, spec)
+		if err != nil {
+			return nil, fmt.Errorf("build multi-arch bundle: %w", err)
+		}
 		entry, cudaSrc := emitTargetUnitCUDA(cleanName, cfg, spec)
 		u := MultiArchTargetUnit{
 			Spec:               spec,
 			EntrySymbol:        entry,
 			CUDASource:         cudaSrc,
-			EstimatedLatencyUs: estimateTargetLatencyUs(cfg, spec),
+			EstimatedLatencyUs: latency,
 		}
 		units = append(units, u)
 		launcher := fmt.Sprintf("launch_%s_%s", cleanName, spec.Target)
