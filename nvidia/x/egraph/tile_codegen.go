@@ -500,8 +500,9 @@ func GenerateTileIR(node *Node, opts ...CodegenOptions) (string, error) {
 // ToTileIR lowers an extracted AST Expr into an intermediate Tile IR Module (tileir.Module).
 //
 // The resulting Module can be rendered as Tile IR text with Module.String.
-// Normalized projections use the supported straight-line bytecode subset.
-// Other lowerings may require operation or region encoding not yet supported.
+// Only normalized projections pass [tileir.Module.CheckOpTable]; the other
+// lowerings emit operations or attributes outside the Tile IR op table, so
+// their output is not Tile IR and nothing checks what it computes.
 func ToTileIR(expr *Expr, opts CodegenOptions) (*tileir.Module, error) {
 	return NewLowerer(opts).Lower(expr)
 }

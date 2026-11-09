@@ -173,6 +173,12 @@ func TestGenerateTileIR_AllPatterns(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Lowerer.Lower(%s): %v", tt.op, err)
 			}
+			// Only the normalized projections use operations in the Tile IR
+			// op table. The other patterns emit forms the table lacks, such
+			// as "<f32: 0.0>" constants, so their text is not Tile IR.
+			if err := mod.CheckOpTable(); (err == nil) != normalized {
+				t.Errorf("CheckOpTable(%s) = %v, want error: %v", tt.op, err, !normalized)
+			}
 
 			textIR, err := egraph.GenerateTileIR(node, opts)
 			if err != nil {
