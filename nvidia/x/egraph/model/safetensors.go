@@ -319,10 +319,10 @@ func UnpackNVFP4Scales(repacked []byte, n, k int) ([]byte, error) {
 	return out, nil
 }
 
-var e2m1Grid = [8]float32{0, 0.5, 1, 1.5, 2, 3, 4, 6}
-
 // QuantizeTensorNVFP4 quantizes an [n, k] float32 matrix into packed E2M1 bytes
-// [n, k/2] and E4M3 block scales [n, k/16].
+// [n, k/2] and E4M3 block scales [n, k/16]. Elements round as
+// cvt.rn.satfinite.e2m1x2.f32 does ([cudadtype.E2M1bits]): to nearest, ties
+// to even, saturating to ±6, with NaN encoding as +6.
 func QuantizeTensorNVFP4(vals []float32, n, k int) (packed, scales []byte, err error) {
 	if n <= 0 || k <= 0 || k%16 != 0 || len(vals) != n*k {
 		return nil, nil, fmt.Errorf("quantize nvfp4: invalid shape [%d, %d] for %d values", n, k, len(vals))
@@ -344,21 +344,7 @@ func QuantizeTensorNVFP4(vals []float32, n, k int) (packed, scales []byte, err e
 		scales[blk] = sb
 		sc := cudadtype.E4M3frombits(sb)
 		for i := range 16 {
-			v := vals[base+i] / sc
-			var sign uint8
-			if v < 0 {
-				sign = 8
-				v = -v
-			}
-			bestIdx := uint8(0)
-			bestDiff := float32(math.Inf(1))
-			for idx, g := range e2m1Grid {
-				if d := float32(math.Abs(float64(v - g))); d < bestDiff {
-					bestDiff = d
-					bestIdx = uint8(idx)
-				}
-			}
-			code := sign | bestIdx
+			code := cudadtype.E2M1bits(vals[base+i] / sc)
 			pos := base + i
 			packed[pos/2] |= code << (4 * (pos & 1))
 		}
@@ -378,11 +364,7 @@ func DequantizeTensorNVFP4(packed, scales []byte, n, k int, globalScale float32)
 	out := make([]float32, n*k)
 	for i := range out {
 		code := (packed[i/2] >> (4 * (i & 1))) & 15
-		v := e2m1Grid[code&7]
-		if code&8 != 0 {
-			v = -v
-		}
-		out[i] = v * (cudadtype.E4M3frombits(scales[i/16]) * globalScale)
+		out[i] = cudadtype.E2M1frombits(code) * (cudadtype.E4M3frombits(scales[i/16]) * globalScale)
 	}
 	return out, nil
 }

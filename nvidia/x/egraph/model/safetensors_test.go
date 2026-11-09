@@ -3,6 +3,7 @@ package model
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"slices"
 	"testing"
@@ -215,4 +216,52 @@ func ExampleRepackNVFP4Weights() {
 	fmt.Println(len(repacked), slices.Equal(packed, unpacked))
 	// Output:
 	// 128 true
+}
+
+// TestQuantizeTensorNVFP4Rounding checks that QuantizeTensorNVFP4 rounds
+// elements as cvt.rn.satfinite.e2m1x2.f32 does: to nearest, ties to even, a
+// value rounding to zero keeping its sign, finite overflow and ±Inf
+// saturating to ±6, and NaN of either sign encoding as +6. The block holds 6
+// so that its E4M3 scale is exactly 1 and element 1 reaches the rounding
+// unscaled. An infinity sets the scale to 448 and still reaches the rounding
+// as an infinity; 6.25/6 rounds to scale 1 in E4M3, so 6.25 overflows.
+func TestQuantizeTensorNVFP4Rounding(t *testing.T) {
+	tests := []struct {
+		name string
+		in   float32
+		want uint8
+	}{
+		{"tie 0.25 to 0", 0.25, 0x0},
+		{"tie 0.75 to 1", 0.75, 0x2},
+		{"tie 1.25 to 1", 1.25, 0x2},
+		{"tie 1.75 to 2", 1.75, 0x4},
+		{"tie 2.5 to 2", 2.5, 0x4},
+		{"tie 3.5 to 4", 3.5, 0x6},
+		{"tie 5 to 4", 5, 0x6},
+		{"tie -0.25 to -0", -0.25, 0x8},
+		{"tie -0.75 to -1", -0.75, 0xa},
+		{"tie -1.75 to -2", -1.75, 0xc},
+		{"tie -3.5 to -4", -3.5, 0xe},
+		{"tie -5 to -4", -5, 0xe},
+		{"+0", 0, 0x0},
+		{"-0", float32(math.Copysign(0, -1)), 0x8},
+		{"-0.1 to -0", -0.1, 0x8},
+		{"overflow", 6.25, 0x7},
+		{"negative overflow", -6.25, 0xf},
+		{"+Inf", float32(math.Inf(1)), 0x7},
+		{"-Inf", float32(math.Inf(-1)), 0xf},
+		{"NaN", float32(math.NaN()), 0x7},
+		{"-NaN", math.Float32frombits(0xffc00000), 0x7},
+	}
+	for _, tt := range tests {
+		vals := make([]float32, 16)
+		vals[0], vals[1] = 6, tt.in
+		packed, _, err := QuantizeTensorNVFP4(vals, 1, 16)
+		if err != nil {
+			t.Fatalf("QuantizeTensorNVFP4(%v): %v", tt.in, err)
+		}
+		if got := packed[0] >> 4; got != tt.want {
+			t.Errorf("%s: code(%v) = %#x, want %#x", tt.name, tt.in, got, tt.want)
+		}
+	}
 }
