@@ -75,6 +75,8 @@ type Config struct {
 	TestMode bool
 	// TraceRequests configures tracing of the requests that ask for it.
 	TraceRequests requestTraceOptions
+	// FlightRecorder configures opt-in bounded tail recording.
+	FlightRecorder serveFlightOptions
 }
 
 // IsEOS reports whether tokenID is one of the configured end-of-sequence tokens.
@@ -291,6 +293,10 @@ func main() {
 	replayDescriptors := flag.String("replay-descriptors", "", "replay a serving step descriptor log on the model and report divergence")
 	searchGraphs := flag.Int("search-graphs", 100, "number of search graphs / depth for compiler optimization search")
 	searchDepthsFlag := flag.String("search-depths", "", "comma-separated list of search depths to sweep (e.g. 0,10,50,100,200,500)")
+	flightDelayStep := flag.Uint64("flight-test-delay-step", 0, "step number for the flight recorder spin-kernel positive control")
+	flightDelay := flag.Duration("flight-test-delay", 0, "device delay for the flight recorder positive control (maximum 1s)")
+	flightDir := flag.String("flight-dir", "", "write tail-triggered IKET bundles to this directory (CUDA serving)")
+	flightRing := flag.Int("flight-ring", 4, "device buffers retained by flight recording")
 	traceRequests := flag.Bool("trace-requests", false, "honour X-Llama-Trace: iket (or iket=sub) request headers with a per-request IKET trace; compiles IKET into the bf16 serving kernels, which slows untraced steps by an amount not yet measured (TestServeRequestTraceCost measures it)")
 	traceToken := flag.String("trace-requests-token", "", "with -trace-requests, trace only requests whose X-Llama-Trace-Token matches")
 	traceDir := flag.String("trace-requests-dir", "llama-traces", "with -trace-requests, directory for <trace-id>.jsonl traces")
@@ -378,6 +384,7 @@ func main() {
 	cfg.ServeMode = *serve
 	cfg.ServeSlots = *serveSlots
 	cfg.ServeStepLogPath = *serveStepLog
+	cfg.FlightRecorder = serveFlightOptions{Dir: *flightDir, Ring: *flightRing, TestDelayStep: *flightDelayStep, TestDelay: *flightDelay}
 	cfg.TraceRequests = requestTraceOptions{Enabled: *traceRequests, Token: *traceToken, Dir: *traceDir, MaxConcurrent: *traceMax, MaxStepsPerSecond: *traceStepRate}
 	cfg.SearchGraphs = *searchGraphs
 

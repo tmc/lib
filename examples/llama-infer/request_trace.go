@@ -594,6 +594,7 @@ type stepTraceMember struct {
 // A serveStepTrace names the traced requests among a step's rows and the
 // step's composition.
 type serveStepTrace struct {
+	requestIDs  []string
 	members     []stepTraceMember
 	decodeRows  int
 	prefillRows int

@@ -158,6 +158,19 @@ type Response struct {
 
 func (r *Response) Cancel() { r.cancel() }
 
+// RequestObservation reports one finished request's scheduler token latencies.
+// FirstToken distinguishes an unobserved TTFT from a measured zero duration.
+// Observers may run concurrently and must return promptly. Err includes delivery
+// and cancellation failures; TTFT and MaxITL measure scheduler token readiness.
+type RequestObservation struct {
+	ID         string
+	Trace      any
+	FirstToken bool
+	TTFT       time.Duration
+	MaxITL     time.Duration
+	Err        error
+}
+
 type Config struct {
 	// Settings supplies immutable runtime values for each scheduler step.
 	// A nil manager uses the fixed fields below.
@@ -165,6 +178,8 @@ type Config struct {
 	MaxActive int
 	MaxQueue  int
 	MaxBatch  int
+	// ObserveRequest receives each request once after channel completion.
+	ObserveRequest func(RequestObservation)
 	// BatchWait is how long a decode step or prefill batch waits for more
 	// work to join it. Zero starts each one as soon as it has work.
 	BatchWait time.Duration
@@ -219,6 +234,7 @@ type sequence struct {
 	queuedAt    time.Time
 	firstAt     time.Time
 	lastAt      time.Time
+	maxITL      time.Duration
 	finish      sync.Once
 	detokMu     sync.Mutex
 	inFlight    int
@@ -773,7 +789,9 @@ func (s *Scheduler) decodeStep(active []*sequence, step schedulerSettings) []*se
 			continue
 		}
 		now := time.Now()
-		s.recordTPOT(now.Sub(seq.lastAt))
+		itl := now.Sub(seq.lastAt)
+		s.recordTPOT(itl)
+		seq.maxITL = max(seq.maxITL, itl)
 		seq.lastAt = now
 		seq.state.LastTokenAt = now
 		seq.state.Current = result.Token.ID
@@ -946,6 +964,13 @@ func (s *Scheduler) finishChannels(seq *sequence, err error) {
 	// every response can immediately read completed metrics.
 	seq.done <- err
 	close(seq.done)
+	if observe := s.cfg.ObserveRequest; observe != nil {
+		var ttft time.Duration
+		if !seq.firstAt.IsZero() {
+			ttft = seq.firstAt.Sub(seq.queuedAt)
+		}
+		observe(RequestObservation{ID: seq.state.ID, Trace: seq.state.Trace, FirstToken: !seq.firstAt.IsZero(), TTFT: ttft, MaxITL: seq.maxITL, Err: err})
+	}
 }
 
 func (s *Scheduler) abortAll(err error) {

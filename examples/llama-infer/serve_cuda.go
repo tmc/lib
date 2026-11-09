@@ -1019,6 +1019,21 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 	)
 	var job *serveTraceJob
 	if s.reqTrace != nil {
+		if plan == nil {
+			plan = &serveStepTrace{}
+		}
+		immutable := *plan
+		immutable.requestIDs = nil
+		ids := make(map[string]bool)
+		for _, group := range [][]string{plan.requestIDs, wave.RequestIDs} {
+			for _, id := range group {
+				if !ids[id] {
+					immutable.requestIDs = append(immutable.requestIDs, id)
+					ids[id] = true
+				}
+			}
+		}
+		plan = &immutable
 		job = s.reqTrace.plan(stepNum, sh, plan)
 	}
 	extID := cudaprof.DoID(ctx, cudaprof.Labels(labelPairs...), func(stepCtx context.Context) {
@@ -1112,6 +1127,9 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 				ht.launch = time.Since(t0)
 				t0 = time.Now()
 			}
+			if err == nil && s.reqTrace != nil && job != nil && s.reqTrace.flight != nil && s.reqTrace.flight.delay != nil && s.reqTrace.flight.delay.step == uint64(job.id) {
+				err = s.reqTrace.flight.delay.launch(s.stream)
+			}
 			// job is set only when s.reqTrace is; the test makes that
 			// visible to TestDescriptorStepBoundary.
 			if err == nil && s.reqTrace != nil && job != nil {
@@ -1166,6 +1184,12 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 	}
 	s.lastExternalID = extID
 	if s.reqTrace != nil && job != nil {
+		job.hostEndNs = uint64(time.Now().UnixNano())
+		job.flightStartNs = int64(s.lastHostStartNs)
+		job.flightEndNs = int64(s.lastHostEndNs)
+		if f := s.reqTrace.flight; f != nil && f.delay != nil && f.delay.step == uint64(job.id) {
+			copy(job.testDelayTicks[:], f.delay.host.Slice())
+		}
 		s.reqTrace.submit(job, err)
 	}
 	s.traceFailed = err != nil

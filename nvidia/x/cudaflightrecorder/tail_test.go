@@ -1,0 +1,239 @@
+package cudaflightrecorder_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"reflect"
+	"testing"
+	"time"
+
+	fr "github.com/tmc/lib/nvidia/x/cudaflightrecorder"
+	"github.com/tmc/lib/nvidia/x/cudaotlp"
+)
+
+func newTailTest(t testing.TB, cfg fr.TailConfig) (*fr.TailRecorder, *fr.FakeClock, *fr.EscalationCoordinator) {
+	t.Helper()
+	rec, err := fr.New(fr.Config{Capacity: 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rec.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rec.Stop() })
+	clock := fr.NewFakeClock(time.Unix(1, 0))
+	budgets := fr.DefaultBudgets()
+	budgets.HysteresisCount = 1
+	coord, err := fr.NewEscalationCoordinator(rec, budgets, fr.WithClock(clock), fr.WithResourceSampler(&fr.FakeResourceSampler{}), fr.WithCUPTINegotiator(&fr.FakeCUPTINegotiator{}), fr.WithIncidentCapture(exampleWorkloadCapture{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { coord.Stop() })
+	if err := coord.Arm(); err != nil {
+		t.Fatal(err)
+	}
+	tail, err := fr.NewTailRecorder(rec, coord, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tail, clock, coord
+}
+func tailConfig() fr.TailConfig {
+	return fr.TailConfig{MaxSteps: 4, MaxBytes: 4096, Predecessors: 2, SnapshotsPerMinute: 2, StepThreshold: 10 * time.Nanosecond, TTFTTarget: 100 * time.Millisecond, ITLTarget: 20 * time.Millisecond, SampleEvery: 100, TenantID: "test"}
+}
+func recordTail(t testing.TB, r *fr.TailRecorder, id uint64, delay int64) bool {
+	t.Helper()
+	fired, err := r.Record(fr.TailStep{ID: id, StartNs: int64(id) * 100, EndNs: int64(id)*100 + delay, RequestIDs: []string{"r"}, IKET: []byte{byte(id)}, Calibration: json.RawMessage(`{"measured":true}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fired
+}
+func TestTailPositiveNegativeAndPredecessors(t *testing.T) {
+	r, _, _ := newTailTest(t, tailConfig())
+	for i := uint64(1); i < 4; i++ {
+		if recordTail(t, r, i, 10) {
+			t.Fatal("threshold equality fired")
+		}
+	}
+	if !recordTail(t, r, 4, 11) {
+		t.Fatal("injected delay did not fire")
+	}
+	d, err := r.Trigger(context.Background(), "step_latency", []uint64{4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []uint64
+	for _, s := range d.Steps {
+		ids = append(ids, s.ID)
+	}
+	if !reflect.DeepEqual(ids, []uint64{2, 3, 4}) || d.SampleRate != 1 || d.Incident.Outcome != "captured" {
+		t.Fatalf("decision: %+v", d)
+	}
+	d.Steps[0].IKET[0] = 99
+	_, err = r.Trigger(context.Background(), "manual", []uint64{4})
+	if !errors.Is(err, fr.ErrEscalationRefused) {
+		t.Fatal("cooldown not enforced", err)
+	}
+	if r.Stats().Suppressed != 1 {
+		t.Fatal(r.Stats())
+	}
+}
+func TestTailCompleteRules(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		ttft, itl time.Duration
+		failed    bool
+		reason    string
+	}{
+		{"ttft", 101 * time.Millisecond, 0, false, "request_ttft"}, {"itl", 0, 21 * time.Millisecond, false, "request_itl"}, {"error", 0, 0, true, "request_error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _, _ := newTailTest(t, tailConfig())
+			recordTail(t, r, 1, 1)
+			d, err := r.Complete(context.Background(), "r", []uint64{1}, tc.ttft, tc.itl, tc.failed)
+			if err != nil || !d.Keep || d.SampleRate != 1 || d.Reason != tc.reason {
+				t.Fatalf("%+v %v", d, err)
+			}
+		})
+	}
+}
+func TestTailRateLossAndOwnership(t *testing.T) {
+	cfg := tailConfig()
+	cfg.SampleEvery = 1
+	cfg.SnapshotsPerMinute = 1
+	r, clock, _ := newTailTest(t, cfg)
+	s := fr.TailStep{ID: 1, StartNs: 1, EndNs: 2, RequestIDs: []string{"r"}, IKET: []byte{1}, RequestLinks: []cudaotlp.SpanLink{{TraceID: "4bf92f3577b34da6a3ce929d0e0e4736", SpanID: "00f067aa0ba902b7", Attrs: map[string]any{"request.id": "r"}}}}
+	if _, err := r.Record(s); err != nil {
+		t.Fatal(err)
+	}
+	s.RequestIDs[0] = "wrong"
+	s.IKET[0] = 9
+	s.RequestLinks[0].TraceID = "mutated"
+	s.RequestLinks[0].Attrs["request.id"] = "mutated"
+	d, err := r.Complete(context.Background(), "r", []uint64{1, 99}, 0, 0, false)
+	if err != nil || !d.Incomplete || d.Steps[0].IKET[0] != 1 || d.Steps[0].RequestLinks[0].TraceID != "4bf92f3577b34da6a3ce929d0e0e4736" || d.Steps[0].RequestLinks[0].Attrs["request.id"] != "r" {
+		t.Fatalf("%+v %v", d, err)
+	}
+	clock.Advance(6 * time.Second)
+	if _, err := r.Trigger(context.Background(), "manual", []uint64{1}); !errors.Is(err, fr.ErrEscalationRefused) {
+		t.Fatal(err)
+	}
+	clock.Advance(time.Minute)
+	if _, err := r.Trigger(context.Background(), "manual", []uint64{1}); err != nil {
+		t.Fatal(err)
+	}
+	for i := uint64(2); i < 8; i++ {
+		recordTail(t, r, i, 1)
+	}
+	if r.Stats().Evicted != 3 || r.Stats().RetainedSteps != 4 {
+		t.Fatal(r.Stats())
+	}
+	d, err = r.Complete(context.Background(), "r", []uint64{1}, time.Second, 0, false)
+	if err == nil || !d.Incomplete {
+		t.Fatal("lost step hidden", d, err)
+	}
+}
+func TestTailHealthySamplingAndBytes(t *testing.T) {
+	r, _, coord := newTailTest(t, tailConfig())
+	recordTail(t, r, 1, 1)
+	discarded := false
+	for i := 0; i < 100; i++ {
+		d, err := r.Complete(context.Background(), fmt.Sprint(i), nil, 0, 0, false)
+		if !d.Keep {
+			if err != nil || d.SampleRate != 100 {
+				t.Fatal(d, err)
+			}
+			discarded = true
+			break
+		}
+	}
+	if !discarded || len(coord.History()) != 0 {
+		t.Fatal("healthy negative control captured")
+	}
+	if _, err := r.Record(fr.TailStep{ID: 2, IKET: make([]byte, 5000)}); err == nil {
+		t.Fatal("oversize accepted")
+	}
+	if st := r.Stats(); st.RetainedBytes != 0 || st.Oversized != 1 {
+		t.Fatal(st)
+	}
+	if _, err := r.Record(fr.TailStep{ID: 1}); err == nil {
+		t.Fatal("nonmonotone accepted")
+	}
+}
+
+func ExampleTailRecorder_Record() {
+	// Drain completion must precede Record; no GPU operation occurs in this example.
+	rec, _ := fr.New(fr.Config{Capacity: 8})
+	defer rec.Stop()
+	coord, _ := fr.NewEscalationCoordinator(rec, fr.DefaultBudgets())
+	defer coord.Stop()
+	tail, _ := fr.NewTailRecorder(rec, coord, fr.TailConfig{MaxSteps: 4, MaxBytes: 4096, Predecessors: 1, SnapshotsPerMinute: 1, SampleEvery: 100, TenantID: "example", StepThreshold: time.Millisecond})
+	fired, err := tail.Record(fr.TailStep{ID: 1, StartNs: 1, EndNs: 2})
+	fmt.Println(fired, err, tail.Stats().RetainedSteps)
+	// Output: false <nil> 1
+}
+
+func TestTailEncodingDoesNotBlockRetention(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	cfg := tailConfig()
+	cfg.EncodeSnapshot = func(ctx context.Context, w io.Writer, d fr.TailDecision) error {
+		close(started)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-release:
+			_, err := io.WriteString(w, "{}\n")
+			return err
+		}
+	}
+	r, _, _ := newTailTest(t, cfg)
+	recordTail(t, r, 1, 1)
+	done := make(chan error, 1)
+	go func() { _, err := r.Trigger(context.Background(), "manual", []uint64{1}); done <- err }()
+	<-started
+	recorded := make(chan struct{})
+	go func() { recordTail(t, r, 2, 1); close(recorded) }()
+	select {
+	case <-recorded:
+	case <-time.After(time.Second):
+		close(release)
+		t.Fatal("snapshot blocked retention")
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func ExampleNewTailRecorder() {
+	rec, _ := fr.New(fr.Config{Capacity: 8})
+	defer rec.Stop()
+	coord, _ := fr.NewEscalationCoordinator(rec, fr.DefaultBudgets())
+	defer coord.Stop()
+	tail, err := fr.NewTailRecorder(rec, coord, fr.TailConfig{MaxSteps: 4, MaxBytes: 4096, Predecessors: 1, SnapshotsPerMinute: 1, SampleEvery: 100, TenantID: "example"})
+	fmt.Println(tail != nil, err)
+	// Output: true <nil>
+}
+
+func TestTailGapNeverSubstitutesOlderPredecessor(t *testing.T) {
+	r, _, _ := newTailTest(t, tailConfig())
+	recordTail(t, r, 1, 1)
+	recordTail(t, r, 2, 1)
+	recordTail(t, r, 4, 11)
+	d, err := r.Trigger(context.Background(), "step_latency", []uint64{4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []uint64
+	for _, s := range d.Steps {
+		ids = append(ids, s.ID)
+	}
+	if !d.Incomplete || !reflect.DeepEqual(ids, []uint64{2, 4}) {
+		t.Fatalf("missing step 3 hidden or replaced: %+v", d)
+	}
+}

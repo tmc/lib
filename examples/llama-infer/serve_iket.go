@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +24,7 @@ import (
 	"github.com/tmc/lib/examples/internal/servesettings"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cudaflightrecorder"
 	"github.com/tmc/lib/nvidia/x/cudalaunch"
 	"github.com/tmc/lib/nvidia/x/cudamem"
 	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
@@ -3161,12 +3163,15 @@ func (s *serveStep) exportStepOTLP(ctx context.Context, sh serveShape, batchRows
 // is null. A CUDA graph captures kernel parameters, not the value of the
 // global, so replays need no re-capture.
 type serveRequestTrace struct {
-	step     *serveStep
-	cfg      iket.Config
-	ring     *traceRing
-	bufs     []cudamem.Slice[byte]
-	hosts    []cudamem.HostAllocation[byte]
-	template cudamem.Slice[byte]
+	flight            *serveFlightRecorder
+	flightSlots       chan int
+	flightCalibration json.RawMessage
+	step              *serveStep
+	cfg               iket.Config
+	ring              *traceRing
+	bufs              []cudamem.Slice[byte]
+	hosts             []cudamem.HostAllocation[byte]
+	template          cudamem.Slice[byte]
 	// words holds 0 and then the address of each buffer; one holds the
 	// sub-stage flag. Steps copy from them asynchronously, so they never
 	// change.
@@ -3182,14 +3187,19 @@ type serveRequestTrace struct {
 
 // A serveTraceJob is one traced step on its way to export.
 type serveTraceJob struct {
-	snapshot    *servesettings.Snapshot
-	id          int64
-	slot        int
-	sub         bool
-	sh          serveShape
-	plan        *serveStepTrace
-	members     []stepTraceMember
-	hostStartNs uint64
+	snapshot       *servesettings.Snapshot
+	id             int64
+	slot           int
+	sub            bool
+	sh             serveShape
+	plan           *serveStepTrace
+	members        []stepTraceMember
+	hostStartNs    uint64
+	flightStartNs  int64
+	flightEndNs    int64
+	hostEndNs      uint64
+	flightTracked  bool
+	testDelayTicks [2]uint64
 }
 
 // enableRequestTrace allocates ring device buffers in the IKET buffer
@@ -3266,27 +3276,78 @@ func (s *serveStep) enableRequestTrace(ring int) error {
 	return nil
 }
 
-// plan returns the job of step id, the step's stepSeq (cudaprof's step_N
-// label), if a traced request has rows in it and a buffer and the step
-// budget are free. The caller holds the step's mutex.
+// plan uses the serving stepSeq, shared with cudaprof step_N. Flight mode
+// considers every step while request-header export keeps its own budgets.
 func (rt *serveRequestTrace) plan(id uint64, sh serveShape, p *serveStepTrace) *serveTraceJob {
-	if p == nil || len(p.members) == 0 {
-		return nil
+	if p == nil {
+		p = &serveStepTrace{}
 	}
-	slot, members := planTracedStep(int64(id), p.members, rt.ring, time.Now())
-	if slot < 0 {
-		return nil
+	immutable := *p
+	immutable.members = append([]stepTraceMember(nil), p.members...)
+	immutable.requestIDs = append([]string(nil), p.requestIDs...)
+	immutable.bindings = append([]traceRowBinding(nil), p.bindings...)
+	immutable.outputs = append([]int(nil), p.outputs...)
+	immutable.singles = append([]int(nil), p.singles...)
+	p = &immutable
+	var slot int
+	var members []stepTraceMember
+	tracked := false
+	if rt.flight != nil {
+		if err := rt.flight.plan(id, p.requestIDs); err != nil {
+			rt.flight.report(err)
+		} else {
+			tracked = true
+		}
+		select {
+		case slot = <-rt.flightSlots:
+		default:
+			if tracked {
+				rt.flight.abandon(p.requestIDs)
+			}
+			rt.flight.mu.Lock()
+			rt.flight.suppressed++
+			rt.flight.mu.Unlock()
+			for _, m := range p.members {
+				if m.trace.joinStepForPhase(int64(id), m.phase) {
+					m.trace.suppressStep(traceSuppressRingFull)
+				}
+			}
+			return nil
+		}
+		for _, m := range p.members {
+			if m.trace.joinStepForPhase(int64(id), m.phase) {
+				members = append(members, m)
+			}
+		}
+		if len(members) > 0 && !members[0].trace.tracer.allowStep(time.Now()) {
+			for _, m := range members {
+				m.trace.suppressStep(traceSuppressStepRate)
+			}
+			members = nil
+		}
+	} else {
+		if len(p.members) == 0 {
+			return nil
+		}
+		slot, members = planTracedStep(int64(id), p.members, rt.ring, time.Now())
+		if slot < 0 {
+			return nil
+		}
 	}
-	frozen := *p
-	frozen.members = append([]stepTraceMember(nil), p.members...)
-	frozen.bindings = append([]traceRowBinding(nil), p.bindings...)
-	frozen.outputs = append([]int(nil), p.outputs...)
-	frozen.singles = append([]int(nil), p.singles...)
-	job := &serveTraceJob{snapshot: rt.step.runtimeSnapshot, id: int64(id), slot: slot, sh: sh, plan: &frozen, members: members}
+	job := &serveTraceJob{snapshot: rt.step.runtimeSnapshot, id: int64(id), slot: slot, sh: sh, plan: p, members: members, sub: rt.flight != nil, flightTracked: tracked}
+
 	for _, m := range members {
 		job.sub = job.sub || m.trace.SubStages
 	}
 	return job
+}
+
+func (rt *serveRequestTrace) releaseSlot(slot int) {
+	if rt.flight != nil {
+		rt.flightSlots <- slot
+	} else {
+		rt.ring.release(slot)
+	}
 }
 
 // beforeLaunch resets the job's buffer and points serve_iket_prof at it,
@@ -3334,7 +3395,10 @@ func (rt *serveRequestTrace) afterLaunch(stream *cuda.Stream, job *serveTraceJob
 // The channel holds as many jobs as there are buffers, so it never blocks.
 func (rt *serveRequestTrace) submit(job *serveTraceJob, err error) {
 	if err != nil {
-		rt.ring.release(job.slot)
+		if rt.flight != nil && job.flightTracked {
+			rt.flight.abandon(job.plan.requestIDs)
+		}
+		rt.releaseSlot(job.slot)
 		rt.finishJob(&decodedTraceJob{job: job, err: fmt.Errorf("step %d: %w", job.id, err)})
 		return
 	}
@@ -3356,12 +3420,36 @@ func (rt *serveRequestTrace) decodeLoop() {
 	defer rt.queue.close()
 	for job := range rt.jobs {
 		start := time.Now()
+		if rt.flight != nil {
+			if err := rt.flight.record(context.Background(), cudaflightrecorder.TailStep{ID: uint64(job.id), StartNs: job.flightStartNs, EndNs: job.flightEndNs, RequestIDs: job.plan.requestIDs, RequestLinks: flightRequestLinks(job.plan.bindings), IKET: rt.hosts[job.slot].Slice(), Calibration: rt.flightCalibration, TestDelayTicks: job.testDelayTicks}, job.flightTracked); err != nil {
+				rt.flight.report(err)
+			}
+		}
+
+		if rt.flight != nil && len(job.members) == 0 {
+			rt.releaseSlot(job.slot)
+			continue
+		}
 		tr, err := rt.decode(job)
 		if err != nil {
 			err = fmt.Errorf("step %d: %w", job.id, err)
 		}
-		rt.ring.release(job.slot)
-		rt.queue.put(&decodedTraceJob{job: job, tr: tr, err: err, decodeNs: time.Since(start).Nanoseconds()})
+		rt.releaseSlot(job.slot)
+		rt.enqueueDecoded(&decodedTraceJob{job: job, tr: tr, err: err, decodeNs: time.Since(start).Nanoseconds()})
+	}
+}
+
+// enqueueDecoded follows slot release. Header export overload is independent of
+// the retained flight snapshot, and every refused header reservation is closed.
+func (rt *serveRequestTrace) enqueueDecoded(d *decodedTraceJob) {
+	if rt.queue.put(d) {
+		return
+	}
+	for _, m := range d.job.members {
+		m.trace.suppressStep("flight_export_queue")
+	}
+	if rt.flight != nil {
+		rt.flight.report(errors.New("serve flight recorder: header export queue capacity exceeded"))
 	}
 }
 
@@ -3376,20 +3464,25 @@ func (rt *serveRequestTrace) exportLoop() {
 	}
 }
 
-// A decodedTraceQueue is an unbounded FIFO, so decodeLoop never waits for
-// exportLoop. The step budget bounds how fast it grows.
+// A decodedTraceQueue never waits for exportLoop. Flight recording supplies a
+// positive capacity; legacy request-only tracing retains its existing policy.
 type decodedTraceQueue struct {
+	limit  int
 	mu     sync.Mutex
 	cond   *sync.Cond
 	q      []*decodedTraceJob
 	closed bool
 }
 
-func (q *decodedTraceQueue) put(d *decodedTraceJob) {
+func (q *decodedTraceQueue) put(d *decodedTraceJob) bool {
 	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.closed || q.limit > 0 && len(q.q) >= q.limit {
+		return false
+	}
 	q.q = append(q.q, d)
 	q.cond.Signal()
-	q.mu.Unlock()
+	return true
 }
 
 func (q *decodedTraceQueue) close() {
@@ -3410,6 +3503,7 @@ func (q *decodedTraceQueue) get() (*decodedTraceJob, bool) {
 		return nil, false
 	}
 	d := q.q[0]
+	q.q[0] = nil
 	q.q = q.q[1:]
 	return d, true
 }
@@ -3509,7 +3603,11 @@ func (rt *serveRequestTrace) finishJob(d *decodedTraceJob) {
 func (rt *serveRequestTrace) close() error {
 	close(rt.jobs)
 	<-rt.done
-	return rt.freeHost()
+	var err error
+	if rt.flight != nil {
+		err = rt.flight.close()
+	}
+	return errors.Join(err, rt.freeHost())
 }
 
 func (rt *serveRequestTrace) freeHost() error {

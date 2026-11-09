@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -69,6 +70,13 @@ type servePrompt struct {
 }
 
 func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend, error) {
+	opts := cfg.FlightRecorder.withDefaults()
+	flight := opts.Dir != ""
+	if flight {
+		if err := opts.validate(); err != nil {
+			return nil, err
+		}
+	}
 	snapshot := defaultServeSettingsSnapshot()
 	if cfg.Settings != nil {
 		snapshot = cfg.Settings.Snapshot()
@@ -80,13 +88,22 @@ func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend,
 	if engine.weights.fp8 && snapshot.Model.WeightDType != "fp8" {
 		return nil, fmt.Errorf("serve.weight_dtype bf16 contradicts prequantized fp8 weights")
 	}
-	traced := cfg.TraceRequests.Enabled || snapshot.Tracing.RequestsEnabled
+	traced := cfg.TraceRequests.Enabled || snapshot.Tracing.RequestsEnabled || flight
 	step, err := newServeStepWithSettingsIKET(engine.dev, engine.memory, engine.weights, engine.mCfg, slots, snapshot, traced)
 	if err != nil {
 		return nil, err
 	}
 	if traced && step.iket == nil {
-		if err := step.enableRequestTrace(cfg.TraceRequests.withDefaults().Ring); err != nil {
+		ring := cfg.TraceRequests.withDefaults().Ring
+		if flight {
+			ring = opts.Ring
+		}
+		if err := step.enableRequestTrace(ring); err != nil {
+			return nil, errors.Join(err, step.close())
+		}
+	}
+	if flight {
+		if err := step.enableFlightRecorder(slots, opts); err != nil {
 			return nil, errors.Join(err, step.close())
 		}
 	}
@@ -689,5 +706,13 @@ func (b *serveBackend) Close() {
 	b.stepMu.Lock()
 	defer b.stepMu.Unlock()
 	_ = b.desc.close()
-	_ = b.step.close()
+	if err := b.step.close(); err != nil {
+		fmt.Fprintln(os.Stderr, "serve backend close:", err)
+	}
+}
+
+func (b *serveBackend) observeRequest(o continuousbatch.RequestObservation) {
+	if b.step.reqTrace != nil && b.step.reqTrace.flight != nil {
+		b.step.reqTrace.flight.observe(o)
+	}
 }

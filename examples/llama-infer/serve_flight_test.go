@@ -1,0 +1,342 @@
+//go:build !tpu
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/tmc/lib/examples/internal/continuousbatch"
+	fr "github.com/tmc/lib/nvidia/x/cudaflightrecorder"
+)
+
+func newFlightTest(t *testing.T) (*serveFlightRecorder, *fr.TailRecorder, chan error) {
+	t.Helper()
+	rec, err := fr.New(fr.Config{Capacity: 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rec.Stop() })
+	// Remain disarmed: tests exercise host coordination without native acquisition.
+	coord, err := fr.NewEscalationCoordinator(rec, fr.DefaultBudgets())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { coord.Stop() })
+	tail, err := fr.NewTailRecorder(rec, coord, fr.TailConfig{MaxSteps: 4, MaxBytes: 4096, Predecessors: 1, SnapshotsPerMinute: 2, TTFTTarget: time.Millisecond, SampleEvery: 100, TenantID: "host-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reports := make(chan error, 4)
+	f, err := newServeFlightRecorder(tail, 2, 4, func(err error) { reports <- err })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f, tail, reports
+}
+
+func TestFlightWaitsForDrain(t *testing.T) {
+	f, tail, reports := newFlightTest(t)
+	if err := f.plan(1, []string{"r"}); err != nil {
+		t.Fatal(err)
+	}
+	f.observe(continuousbatch.RequestObservation{ID: "r", FirstToken: true, TTFT: time.Second})
+	if tail.Stats().Suppressed != 0 {
+		t.Fatal("completion preceded drain")
+	}
+	if err := f.record(context.Background(), fr.TailStep{ID: 1, StartNs: 1, EndNs: 2, RequestIDs: []string{"r"}, IKET: []byte{1}}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.close(); err != nil {
+		t.Fatal(err)
+	}
+	if tail.Stats().Suppressed != 1 {
+		t.Fatal(tail.Stats())
+	}
+	if err := <-reports; !errors.Is(err, fr.ErrEscalationRefused) {
+		t.Fatal("missing disarmed receipt", err)
+	}
+}
+func TestFlightMetadataAndAbandonedStep(t *testing.T) {
+	f, tail, reports := newFlightTest(t)
+	if err := f.plan(1, []string{"a", "a"}); err == nil {
+		t.Fatal("duplicate batch membership accepted")
+	}
+	if err := f.plan(1, []string{"a", "b", "c"}); err == nil {
+		t.Fatal("request bound ignored")
+	}
+	if err := f.plan(1, []string{"a"}); err != nil {
+		t.Fatal(err)
+	}
+	f.observe(continuousbatch.RequestObservation{ID: "a", Err: errors.New("failed kernel")})
+	f.abandon([]string{"a"})
+	if err := f.close(); err != nil {
+		t.Fatal(err)
+	}
+	if tail.Stats().Suppressed != 1 {
+		t.Fatal("missing capture not counted", tail.Stats())
+	}
+	if err := <-reports; err == nil {
+		t.Fatal("missing abandoned-step receipt")
+	}
+}
+
+func TestFlightAlwaysPlansAndReportsSaturation(t *testing.T) {
+	f, _, reports := newFlightTest(t)
+	rt := &serveRequestTrace{flight: f, flightSlots: make(chan int, 1)}
+	rt.flightSlots <- 0
+	p := &serveStepTrace{requestIDs: []string{"r"}, decodeRows: 1, bindings: []traceRowBinding{{Row: 0, Slot: 5, Pos: 7, RequestID: "r", TraceID: "4bf92f3577b34da6a3ce929d0e0e4736", SpanID: "00f067aa0ba902b7", TraceState: "v=opaque"}}, outputs: []int{0}, singles: []int{0}}
+	job := rt.plan(1, serveShape{}, p)
+	if job == nil || !job.flightTracked || len(job.members) != 0 {
+		t.Fatal("untraced request was not recorded")
+	}
+	p.requestIDs[0] = "mutated"
+	p.bindings[0].TraceID = "mutated"
+	p.outputs[0] = 99
+	p.singles[0] = 99
+	links := flightRequestLinks(job.plan.bindings)
+	if len(links) != 1 || links[0].TraceID != "4bf92f3577b34da6a3ce929d0e0e4736" || job.plan.outputs[0] != 0 || job.plan.singles[0] != 0 {
+		t.Fatal("mutable row plan escaped")
+	}
+	if len(flightRequestLinks([]traceRowBinding{{RequestID: "unknown"}})) != 0 {
+		t.Fatal("invented unknown context")
+	}
+	if job.plan.requestIDs[0] != "r" {
+		t.Fatal("mutable plan escaped")
+	}
+	if next := rt.plan(2, serveShape{}, &serveStepTrace{requestIDs: []string{"r"}}); next != nil {
+		t.Fatal("saturation allocated a busy slot")
+	}
+	if f.suppressed != 1 {
+		t.Fatal("saturation not counted")
+	}
+	f.observe(continuousbatch.RequestObservation{ID: "r", Err: errors.New("test")})
+	f.abandon(job.plan.requestIDs)
+	rt.releaseSlot(job.slot)
+	if err := f.close(); err != nil {
+		t.Fatal(err)
+	}
+	if len(reports) < 2 {
+		t.Fatal("missing capture/saturation receipts")
+	}
+}
+func TestFlightSpanSampleRatesAndBudget(t *testing.T) {
+	cfg := iket.Config{Grid: [3]int{1, 1, 1}, Block: [3]int{32, 1, 1}, MaxEventsPerWarp: 4}
+	raw, err := iket.NewBuffer(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One sealed range and warp lifetime provide a real offline decode control.
+	le := binary.LittleEndian
+	seg := raw[64:136]
+	le.PutUint32(seg[0:], 2)
+	le.PutUint32(seg[8:], 1)
+	le.PutUint64(seg[48:], 1)
+	le.PutUint64(seg[56:], 10)
+	le.PutUint64(seg[64:], 90)
+	for i, ts := range []uint64{20, 80} {
+		ev := raw[136+i*24:]
+		le.PutUint64(ev, ts)
+		id := uint16(serveIKETRMSNorm)
+		pos := iket.EventPosStart
+		if i == 1 {
+			id = iket.EventPop
+			pos = iket.EventPosEnd
+		}
+		le.PutUint16(ev[8:], id)
+		ev[10] = uint8(pos)
+		le.PutUint32(ev[12:], 0x4c414500|uint32(iket.RangePushPop))
+	}
+	cal, _ := json.Marshal(iket.ClockCalibration{Scale: 1, HostBaseNs: 1, DeviceBaseNs: 1, TimerTickNs: 32, Samples: 1})
+	for _, tc := range []struct {
+		rate  uint64
+		known bool
+	}{{1, true}, {100, true}, {1, false}, {100, false}} {
+		rate := tc.rate
+		e := &flightSpanEncoder{cfg: cfg}
+		link := cudaotlp.SpanLink{TraceID: "4bf92f3577b34da6a3ce929d0e0e4736", SpanID: "00f067aa0ba902b7", TraceState: "vendor=opaque", Attrs: map[string]any{"request.id": "known", "batch.row": 0, "slot_id": 1, "seq.pos": 7}}
+		d := fr.TailDecision{RequestID: "unknown", Keep: true, SampleRate: rate, Reason: "test", Steps: []fr.TailStep{{ID: 1, StartNs: 1, EndNs: 100, RequestIDs: []string{"known", "unknown"}, RequestLinks: []cudaotlp.SpanLink{link}, IKET: raw, Calibration: cal, TestDelayTicks: [2]uint64{30, 70}}}}
+		status, unknownCount, linkCount := "partial", "1", 1
+		if !tc.known {
+			d.Steps[0].RequestLinks = nil
+			status, unknownCount, linkCount = "unknown", "2", 0
+		}
+		var out bytes.Buffer
+		if err := e.encode(context.Background(), &out, d); err != nil {
+			t.Fatal(err)
+		}
+		spans, err := cudaotlp.ReadSpansJSONL(&out)
+		if err != nil || len(spans) == 0 {
+			t.Fatal(err)
+		}
+		if _, err := cudaotlp.InspectExport(spans); err != nil {
+			t.Fatal(err)
+		}
+		delaySeen := false
+		for _, s := range spans {
+			if _, exists := s.Attrs["request.id"]; exists {
+				t.Fatal("focused batch falsely assigned every warp", s.Attrs)
+			}
+			if s.Attrs["flight.request_id"] != "unknown" || s.Attrs["flight.request_context"] != status || fmt.Sprint(s.Attrs["flight.unknown_requests"]) != unknownCount {
+				t.Fatalf("unknown context hidden: %+v", s)
+			}
+			if len(s.Links) != linkCount || linkCount > 0 && (s.Links[0].TraceID != link.TraceID || s.Links[0].SpanID != link.SpanID || s.Links[0].TraceState != "vendor=opaque") {
+				t.Fatalf("W3C context lost: %+v", s.Links)
+			}
+			for _, parent := range []string{link.SpanID} {
+				if s.ParentID == parent {
+					t.Fatal("invented original-request parent")
+				}
+			}
+			if s.Name == "flight_test_delay" {
+				delaySeen = true
+				if s.End-s.Start != 40 {
+					t.Fatal("delay in wrong clock interval", s)
+				}
+			}
+			if fmt.Sprint(s.Attrs["SampleRate"]) != fmt.Sprint(rate) {
+				t.Fatalf("sample rate: %#v", s.Attrs)
+			}
+		}
+		if !delaySeen {
+			t.Fatal("injected device delay span missing")
+		}
+		e.used = 30000
+		if err := e.encode(context.Background(), &out, d); !errors.Is(err, fr.ErrEscalationRefused) {
+			t.Fatal("volume budget bypassed", err)
+		}
+	}
+}
+
+func TestFlightSuppressionReleasesHeaderReservations(t *testing.T) {
+	for _, reason := range []string{"ring", "rate"} {
+		t.Run(reason, func(t *testing.T) {
+			f, _, _ := newFlightTest(t)
+			tracer := newRequestTracer(requestTraceOptions{Enabled: true, Dir: t.TempDir(), MaxStepsPerSecond: 1}, true)
+			tr, why := tracer.admit(traceHeaders(traceHeader, "iket"), "r", true)
+			if tr == nil {
+				t.Fatal(why)
+			}
+			rt := &serveRequestTrace{flight: f, flightSlots: make(chan int, 1)}
+			if reason == "rate" {
+				rt.flightSlots <- 0
+				if !tracer.allowStep(time.Now()) {
+					t.Fatal("failed to fill rate budget")
+				}
+			}
+			p := &serveStepTrace{requestIDs: []string{"r"}, members: []stepTraceMember{{trace: tr, rows: 1, phase: "decode"}}}
+			job := rt.plan(1, serveShape{}, p)
+			if reason == "ring" && job != nil {
+				t.Fatal("busy ring accepted job")
+			}
+			if reason == "rate" {
+				if job == nil || len(job.members) != 0 {
+					t.Fatal("header rate bypassed")
+				}
+				f.abandon(job.plan.requestIDs)
+				rt.releaseSlot(job.slot)
+			}
+			tr.mu.Lock()
+			pending := tr.pending
+			tr.mu.Unlock()
+			if pending != 0 {
+				t.Fatal("header reservation leaked", pending)
+			}
+			tr.finish()
+			select {
+			case <-tr.done:
+			case <-time.After(time.Second):
+				t.Fatal("suppressed request never finished")
+			}
+			f.observe(continuousbatch.RequestObservation{ID: "r", Err: errors.New("test")})
+			if err := f.close(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestFlightHeaderQueueClosesSuppressedReservation(t *testing.T) {
+	f, _, _ := newFlightTest(t)
+	tracer := newRequestTracer(requestTraceOptions{Enabled: true, Dir: t.TempDir()}, true)
+	tr, why := tracer.admit(traceHeaders(traceHeader, "iket"), "r", true)
+	if tr == nil {
+		t.Fatal(why)
+	}
+	if !tr.joinStepForPhase(1, "decode") {
+		t.Fatal("reservation rejected")
+	}
+	q := &decodedTraceQueue{limit: 1}
+	q.cond = sync.NewCond(&q.mu)
+	first := &decodedTraceJob{}
+	if !q.put(first) {
+		t.Fatal("first job rejected")
+	}
+	rt := &serveRequestTrace{flight: f, queue: q}
+	rt.enqueueDecoded(&decodedTraceJob{job: &serveTraceJob{members: []stepTraceMember{{trace: tr}}}})
+	tr.mu.Lock()
+	pending, count := tr.pending, tr.suppressed["flight_export_queue"]
+	tr.mu.Unlock()
+	if pending != 0 || count != 1 {
+		t.Fatal("header queue did not close suppressed reservation", pending, count)
+	}
+	if len(q.q) != 1 {
+		t.Fatal("header queue exceeded bound")
+	}
+	tr.finish()
+	select {
+	case <-tr.done:
+	case <-time.After(time.Second):
+		t.Fatal("suppressed header did not finish")
+	}
+	raw, err := os.ReadFile(tr.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spans, err := cudaotlp.ReadSpansJSONL(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cudaotlp.InspectExport(spans); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(spans[0].Attrs["request.suppressed_steps.flight_export_queue"]) != "1" {
+		t.Fatal("header suppression counter missing")
+	}
+	q.close()
+	if _, ok := q.get(); !ok {
+		t.Fatal("queued header lost during close")
+	}
+	if _, ok := q.get(); ok {
+		t.Fatal("closed queue not drained")
+	}
+	if err := f.close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFlightUsesServingStepNumber(t *testing.T) {
+	f, _, _ := newFlightTest(t)
+	rt := &serveRequestTrace{flight: f, flightSlots: make(chan int, 1)}
+	rt.flightSlots <- 0
+	job := rt.plan(91, serveShape{}, &serveStepTrace{requestIDs: []string{"r"}})
+	if job == nil || job.id != 91 || f.latest != 91 {
+		t.Fatal("flight step diverged from serving step_N")
+	}
+	f.abandon(job.plan.requestIDs)
+	rt.releaseSlot(job.slot)
+	f.observe(continuousbatch.RequestObservation{ID: "r", Err: errors.New("test")})
+	if err := f.close(); err != nil {
+		t.Fatal(err)
+	}
+}

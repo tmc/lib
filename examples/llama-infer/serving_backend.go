@@ -29,5 +29,16 @@ func newServingScheduler(backend servingBackend, cfg continuousbatch.Config) (*c
 	if backend == nil {
 		return nil, errServingBackendUnavailable
 	}
+	if observer, ok := backend.(interface {
+		observeRequest(continuousbatch.RequestObservation)
+	}); ok {
+		previous := cfg.ObserveRequest
+		cfg.ObserveRequest = func(o continuousbatch.RequestObservation) {
+			observer.observeRequest(o)
+			if previous != nil {
+				previous(o)
+			}
+		}
+	}
 	return continuousbatch.New(backend, cfg)
 }
