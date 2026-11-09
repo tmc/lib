@@ -56,7 +56,8 @@ func stripComments(mod *tileir.Module) (*tileir.Module, error) {
 // the decoded operations. It therefore sees exactly the operations tileiras
 // would be given, and nothing else: no comment, value name or Go-side
 // description of the kernel. bufs maps parameter names, without the leading
-// %, to FP32 buffers; stores write into them.
+// %, to FP32 buffers; stores write into them. A scalar f32 parameter takes
+// its value from a one-element buffer.
 //
 // The interpreter is a debugging aid and a check of the module against an
 // independent reference. It is not itself a reference.
@@ -101,12 +102,20 @@ func evalModule(mod *tileir.Module, grid [3]int, bufs map[string][]float32) erro
 		}
 		tt, ok := sig.Inputs[i].(*tileir.TileType)
 		if !ok || len(tt.Shape) != 0 {
-			return fmt.Errorf("tilebridge: parameter %s is not a scalar pointer", p.Name)
-		}
-		if pt, ok := tt.ElementType.(*tileir.PointerType); !ok || pt.Pointee.Kind() != tileir.KindFloat32 {
-			return fmt.Errorf("tilebridge: parameter %s is not a pointer to f32", p.Name)
+			return fmt.Errorf("tilebridge: parameter %s is not a scalar", p.Name)
 		}
 		bufList = append(bufList, buf)
+		if tt.ElementType.Kind() == tileir.KindFloat32 {
+			// A scalar f32 parameter takes its value from a one-element buffer.
+			if len(buf) != 1 {
+				return fmt.Errorf("tilebridge: scalar parameter %s needs a one-element buffer, got %d", p.Name, len(buf))
+			}
+			in.params = append(in.params, &value{typ: tt, f: []float64{float64(buf[0])}})
+			continue
+		}
+		if pt, ok := tt.ElementType.(*tileir.PointerType); !ok || pt.Pointee.Kind() != tileir.KindFloat32 {
+			return fmt.Errorf("tilebridge: parameter %s is not a pointer to f32 or an f32", p.Name)
+		}
 		in.params = append(in.params, &value{typ: tt, ptr: []ptrRef{{buf: i}}})
 	}
 	in.bufs = bufList
@@ -359,6 +368,23 @@ func (in *interp) step(op *tileir.Operation, args []*value, types []tileir.Type,
 				return nil, fmt.Errorf("signed overflow in %s: %d", name, r)
 			}
 			v.i[i] = w
+		}
+		return []*value{v}, nil
+	case "andi", "ori", "xori":
+		v := newValue(rt)
+		bits := intBits(rt.ElementType.Kind())
+		for i := range v.i {
+			a, b := unsigned(args[0].i[i], bits), unsigned(args[1].i[i], bits)
+			var r uint64
+			switch name {
+			case "andi":
+				r = a & b
+			case "ori":
+				r = a | b
+			case "xori":
+				r = a ^ b
+			}
+			v.i[i] = int64(r)
 		}
 		return []*value{v}, nil
 	case "cmpi":

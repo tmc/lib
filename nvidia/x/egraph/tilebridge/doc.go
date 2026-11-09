@@ -1,6 +1,8 @@
-// Package tilebridge lowers FP32 row kernel specifications into NVIDIA CUDA
+// Package tilebridge lowers FP32 row kernel specifications and egraph
+// normalized projections ([NormalizedProjectionToTileIR]) into NVIDIA CUDA
 // Tile IR modules, formats and parses textual Tile IR, encodes Tile IR
-// bytecode, and interprets the decoded bytecode.
+// bytecode, and interprets the decoded bytecode. It is the only Tile IR
+// lowering in egraph and its subpackages.
 //
 // [VerifyDualTargetAgreement] checks a row kernel's CUDA C++ (under
 // cudahostemu) and its Tile IR module (comments stripped, encoded, decoded
