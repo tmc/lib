@@ -114,6 +114,9 @@ func TestVerifiedBlockAmortizedTPOT(t *testing.T) {
 	if len(summary.TPOT) != 20 {
 		t.Fatalf("TPOT samples=%d want20steps", len(summary.TPOT))
 	}
+	if summary.TPOTP50 >= 3*time.Millisecond {
+		t.Fatalf("TPOT=%v does not amortize 4ms over 3 tokens", summary.TPOTP50)
+	}
 	if summary.TPOTP50 < time.Millisecond {
 		t.Fatalf("TPOT=%v understates 4ms/3tokens", summary.TPOTP50)
 	}

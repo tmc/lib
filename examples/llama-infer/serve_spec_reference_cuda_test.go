@@ -171,6 +171,9 @@ func TestServeSpecReferenceRows(t *testing.T) {
 				bad[0] = (got[0] + 1) % int32(vocab)
 				rows[1].token = bad[0]
 				rejected := run(rows, outputs, true)
+				if rejected[0] != got[0] {
+					t.Fatalf("causal leak prompt=%d K=%d: row 0 changed from %d to %d", pi, k, got[0], rejected[0])
+				}
 				ids, accepted, err := verifyServeDraft(rejected, bad)
 				if err != nil || accepted != 0 || len(ids) != 1 || ids[0] != rejected[0] {
 					t.Errorf("forced rejection prompt=%d K=%d: ids=%v accepted=%d err=%v", pi, k, ids, accepted, err)
@@ -193,6 +196,9 @@ func TestServeSpecReferenceRows(t *testing.T) {
 				forced++
 			}
 		}
+	}
+	if recoveries == 0 {
+		t.Error("no post-rejection recovery rows checked")
 	}
 	if forcedEOS == 0 {
 		t.Error("no eligible forced EOS-inside-block control")
