@@ -44,7 +44,7 @@ func TestRealCUDAContinuousServing(t *testing.T) {
 		t.Skip("LLAMA_MODEL_PATH is empty")
 	}
 	cfg := Llama3_2_1BConfig(path)
-	cfg.MaxSeqLen = 8
+	cfg.MaxSeqLen = 32
 	engine, err := GetOrCompileEngine(cfg)
 	if err != nil {
 		t.Fatal(err)
