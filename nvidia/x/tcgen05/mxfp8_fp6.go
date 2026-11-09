@@ -104,29 +104,9 @@ func DequantizeMXFP8E4M3(codes []uint8, scales []uint8) []float32 {
 // EncodeE2M1 encodes v into a 4-bit OCP E2M1 code in [0..15] (bit 3 is sign,
 // bits 2..0 select from {0, 0.5, 1, 1.5, 2, 3, 4, 6} by round-to-nearest-even).
 // Like cvt.rn.satfinite.e2m1x2.f32, it saturates magnitudes above 6,
-// infinities included, to ±6 and encodes NaN as +6.
+// infinities included, to ±6 and encodes NaN as +6. See [cudadtype.E2M1bits].
 func EncodeE2M1(v float32) uint8 {
-	if v != v {
-		return 7
-	}
-	var sign uint8
-	if math.Signbit(float64(v)) {
-		sign = 0x8
-		v = -v
-	}
-	if v > 6 {
-		return sign | 7
-	}
-	best := uint8(0)
-	bestDist := float32(math.Abs(float64(v - e2m1Grid[0])))
-	for i := uint8(1); i < 8; i++ {
-		d := float32(math.Abs(float64(v - e2m1Grid[i])))
-		if d < bestDist || (d == bestDist && (i&1) == 0) {
-			bestDist = d
-			best = i
-		}
-	}
-	return sign | best
+	return cudadtype.E2M1bits(v)
 }
 
 // QuantizeMXFP4E2M1 quantizes a slice of float32 values (length a multiple of 32)
