@@ -21,7 +21,7 @@ func TestRunSExpr(t *testing.T) {
     (mlp (kind "swiglu") (act "silu"))
   )
   (module "LlamaDecoderLayer"
-    (roles "decoder_block")
+    (roles "transformer_block")
   )
   (module "LlamaForCausalLM")
 ))
@@ -87,7 +87,7 @@ func TestRunUnifiedProgram(t *testing.T) {
 entry: Double
 
 -- module Double --
-roles: decoder_block
+roles: transformer_block
 
 -- Double.forward --
 input x : fp32 [2]
