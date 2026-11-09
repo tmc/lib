@@ -675,3 +675,25 @@ func TestTileGEMMBlackwellNVFP4(t *testing.T) {
 		t.Error("mutant corrupt_blackwell_fp4_sfb_shift survived")
 	}
 }
+
+func TestBlackwellFP4CvtE2M1Guard(t *testing.T) {
+	g := TileGEMM{
+		Name:         "test_tile_blackwell_fp4_guard",
+		N:            128,
+		K:            128,
+		Weight:       WeightNVFP4,
+		Out:          F32,
+		BlackwellFP4: true,
+		BM:           64,
+		BN:           64,
+		Stages:       2,
+	}
+	src, err := g.CUDA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const wantGuard = "#elif defined(__CUDA_ARCH_FEAT_SM100_ALL) || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || defined(__CUDA_ARCH_FEAT_SM120_ALL) || defined(__CUDA_ARCH_FEAT_SM121_ALL) || (defined(__CUDA_ARCH_FAMILY_SPECIFIC__) && (__CUDA_ARCH__ >= 1000))"
+	if !strings.Contains(src, wantGuard) {
+		t.Fatalf("BlackwellFP4 cvt.rn.f16x2.e2m1x2 guard missing %q", wantGuard)
+	}
+}

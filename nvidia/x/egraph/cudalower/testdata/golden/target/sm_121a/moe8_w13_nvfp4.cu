@@ -427,11 +427,11 @@ EG_DEV float eg_silu(float x) { return x / (1.0f + expf(-x)); }
 #endif // EG_PRELUDE
 
 // eg_e2m1x2_to_f16x2 widens the two E2M1 nibbles in the low byte of b to F16x2
-// (cvt.rn.f16x2.e2m1x2 on sm_100a / sm_120a / sm_121a Blackwell).
+// (cvt.rn.f16x2.e2m1x2 on sm_100a / sm_103a / sm_110a / sm_120a / sm_121a and sm_100f..sm_121f).
 EG_DEV uint32_t eg_e2m1x2_to_f16x2(uint32_t b) {
 #if defined(EG_HOST_EMU)
     return eg_emu_e2m1x2_to_f16x2(b);
-#elif defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 1000 || __CUDA_ARCH__ == 1030 || (__CUDA_ARCH__ == 1200 && defined(__CUDA_ARCH_FEAT_SM120_ALL)))
+#elif defined(__CUDA_ARCH_FEAT_SM100_ALL) || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || defined(__CUDA_ARCH_FEAT_SM120_ALL) || defined(__CUDA_ARCH_FEAT_SM121_ALL) || (defined(__CUDA_ARCH_FAMILY_SPECIFIC__) && (__CUDA_ARCH__ >= 1000))
     uint32_t r;
     asm("{\n.reg .b8 q;\ncvt.u8.u32 q, %1;\ncvt.rn.f16x2.e2m1x2 %0, q;\n}" : "=r"(r) : "r"(b));
     return r;
