@@ -38,6 +38,14 @@
 //     [AppendCandidateLineage]) record e-graph and serving candidate
 //     evaluations (candidate_id, parent_candidate_id, generation, eclass_id,
 //     enode, abba_delta_pct, aa_noise_pct, gate_status, promoted).
+//   - Host CUDA API spans ([HostAPISpans]) carry span_kind="host.cuda_api",
+//     one per host library call recorded by a uprobe collector, named after
+//     the API, under a host.cuda_capture span holding thread coverage and
+//     loss counters. Their clock is host CLOCK_MONOTONIC (clock.domain
+//     host_mono), and clock.calibrated is false unless a [HostClock] built
+//     from the serving IKET calibration maps them into the step spans'
+//     domain, where they nest under step spans with a host.cuda_step
+//     summary ([SummarizeHostSteps]).
 //
 // # Continuous Export Budget
 //
