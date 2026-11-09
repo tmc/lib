@@ -1,0 +1,21 @@
+// Package stepdesc defines the step descriptor: the one record a planner
+// hands an executor for each serving step, and the log that keeps those
+// records so a run can be replayed.
+//
+// A [Descriptor] is a fixed-size [Header] followed by variable-size
+// per-row records ([Row]: token, position, KV slot and sequence) and the
+// indices of the rows that produce a token. The header carries the
+// membership epoch, step id, deadline, active-ranks mask, per-rank token
+// counts, graph key, abort word and the step's [Flags]. An executor driven
+// by descriptors reads no other per-step state.
+//
+// [Descriptor.MarshalBinary] and [Decode] use a little-endian layout with
+// an explicit [Version] and a CRC-32C trailer. Decoding refuses a record
+// that is truncated, oversized, of another version, or fails its checksum;
+// it never panics on malformed input.
+//
+// The layout is provisional. Lane 69 (the rack control plane) owns it and
+// may amend it before it is frozen; until then [Version] is 1 and readers
+// refuse every other version. The package has no cgo and no CUDA
+// dependency, so host code and cudahostemu can import it.
+package stepdesc
