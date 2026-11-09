@@ -344,7 +344,12 @@ func TestFileWatcherReplacement(t *testing.T) {
 	if !m.Apply(ctx, u).ACK {
 		t.Fatal("initial file rejected")
 	}
-	os.WriteFile(path, []byte(`{}`), 0600)
+	if err := os.WriteFile(path+".new", []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".new", path); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case u = <-ch:
 		if !m.Apply(ctx, u).ACK || m.Snapshot().Scheduler.BurstCoalesceMS != 0 {
