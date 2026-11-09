@@ -854,7 +854,7 @@ func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]
 	if err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
-	if s.iket != nil && s.iket.otlpOut != "" {
+	if s.iket != nil && (s.iket.otlpOut != "" || s.iket.perfettoOut != "") {
 		if err := s.exportStepOTLP(sh, len(rows), graphHit); err != nil {
 			return nil, fmt.Errorf("serve step otlp: %w", err)
 		}

@@ -110,10 +110,24 @@ func isServeCoarseStageName(name string) bool {
 	}
 }
 
+func serveOTLPOutEnv() string {
+	if v := strings.TrimSpace(os.Getenv("LLAMA_SERVE_IKET_OTLP_OUT")); v != "" {
+		return v
+	}
+	return strings.TrimSpace(os.Getenv("LLAMA_SERVE_OTLP_OUT"))
+}
+
+func servePerfettoOutEnv() string {
+	if v := strings.TrimSpace(os.Getenv("LLAMA_SERVE_PERFETTO_OUT")); v != "" {
+		return v
+	}
+	return strings.TrimSpace(os.Getenv("LLAMA_SERVE_IKET_PERFETTO_OUT"))
+}
+
 func defaultServeIKETConfig() iket.Config {
 	maxEvents := 512
 	var flags uint32
-	if os.Getenv("LLAMA_SERVE_IKET_SUBSTAGES") == "1" || os.Getenv("LLAMA_SERVE_IKET_OTLP_OUT") != "" {
+	if os.Getenv("LLAMA_SERVE_IKET_SUBSTAGES") == "1" || serveOTLPOutEnv() != "" || servePerfettoOutEnv() != "" {
 		maxEvents = 2048
 		flags |= iket.FlagSubStages
 	}
@@ -162,6 +176,8 @@ type serveIKET struct {
 	hostRing       [][]byte
 	liveConsumers  []*iket.LiveConsumer
 	otlpOut        string
+	perfettoOut    string
+	perfettoSpans  []cudaotlp.Span
 	traceID        string
 	sessionSpanID  string
 	sessionEmitted bool
@@ -365,7 +381,7 @@ func defaultServeIKETRingSize() int {
 }
 
 func (s *serveStep) enableIKET(cfg iket.Config) error {
-	subStages := os.Getenv("LLAMA_SERVE_IKET_SUBSTAGES") == "1" || os.Getenv("LLAMA_SERVE_IKET_OTLP_OUT") != ""
+	subStages := os.Getenv("LLAMA_SERVE_IKET_SUBSTAGES") == "1" || serveOTLPOutEnv() != "" || servePerfettoOutEnv() != ""
 	return s.enableIKETRing(cfg, subStages, defaultServeIKETRingSize())
 }
 
@@ -464,7 +480,8 @@ func (s *serveStep) enableIKETRing(cfg iket.Config, subStages bool, ringSize int
 		hostDrain:     hostRing[0],
 		hostRing:      hostRing,
 		liveConsumers: liveConsumers,
-		otlpOut:       strings.TrimSpace(os.Getenv("LLAMA_SERVE_IKET_OTLP_OUT")),
+		otlpOut:       serveOTLPOutEnv(),
+		perfettoOut:   servePerfettoOutEnv(),
 		traceID:       traceID,
 		sessionSpanID: sessionID,
 		cal:           cal,
@@ -1723,6 +1740,22 @@ func (s *serveStep) writeStepOTLPJSONL(
 	return spans, nil
 }
 
+func (s *serveStep) writeStepPerfetto(
+	w io.Writer,
+	sh serveShape,
+	tr *iket.Trace,
+	opts *ServeStepOTLPOptions,
+) ([]cudaotlp.Span, error) {
+	spans, _, err := s.stepHierarchyToOTLP(sh, tr, opts)
+	if err != nil {
+		return nil, err
+	}
+	if err := cudaotlp.WritePerfetto(w, spans); err != nil {
+		return nil, err
+	}
+	return spans, nil
+}
+
 func (s *serveStep) writeStepOTLPTraces(
 	w io.Writer,
 	sh serveShape,
@@ -1741,7 +1774,18 @@ func (s *serveStep) writeStepOTLPTraces(
 }
 
 func (s *serveStep) exportStepOTLP(sh serveShape, batchRows int, graphHit bool) error {
-	if s == nil || s.iket == nil || s.iket.otlpOut == "" {
+	if s == nil || s.iket == nil {
+		return nil
+	}
+	otlpOut := s.iket.otlpOut
+	if otlpOut == "" {
+		otlpOut = serveOTLPOutEnv()
+	}
+	perfettoOut := s.iket.perfettoOut
+	if perfettoOut == "" {
+		perfettoOut = servePerfettoOutEnv()
+	}
+	if otlpOut == "" && perfettoOut == "" {
 		return nil
 	}
 	tr, err := s.drainIKET("llama_serve_step")
@@ -1781,11 +1825,45 @@ func (s *serveStep) exportStepOTLP(sh serveShape, batchRows int, graphHit bool) 
 	s.iket.stepSeq++
 	s.iket.sessionEmitted = true
 
-	f, err := os.OpenFile(s.iket.otlpOut, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	spans, _, err := s.stepHierarchyToOTLP(sh, tr, opts)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	_, err = s.writeStepOTLPJSONL(f, sh, tr, opts)
-	return err
+	if otlpOut != "" {
+		f, err := os.OpenFile(otlpOut, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		if err != nil {
+			return err
+		}
+		err = cudaotlp.WriteSpansJSONL(f, spans)
+		closeErr := f.Close()
+		if err != nil {
+			return err
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+	}
+	if perfettoOut != "" {
+		s.iket.perfettoSpans = append(s.iket.perfettoSpans, spans...)
+		if len(s.iket.perfettoSpans) > 0 && s.iket.perfettoSpans[0].ParentID == "" {
+			for i := range spans {
+				if spans[i].End > s.iket.perfettoSpans[0].End {
+					s.iket.perfettoSpans[0].End = spans[i].End
+				}
+			}
+		}
+		pf, err := os.OpenFile(perfettoOut, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+		if err != nil {
+			return err
+		}
+		err = cudaotlp.WritePerfetto(pf, s.iket.perfettoSpans)
+		closeErr := pf.Close()
+		if err != nil {
+			return err
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+	}
+	return nil
 }
