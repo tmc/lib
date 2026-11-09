@@ -54,7 +54,7 @@ var iketEmuConfig = ModelConfig{
 // newBoundIKETDecoder returns a decoder for cfg with opt's plans and IKET,
 // bound to synthetic device addresses, with its trace launches recorded.
 // It needs no device.
-func newBoundIKETDecoder(t *testing.T, cfg *ModelConfig, opt egraphOptions) *egraphDecoder {
+func newBoundIKETDecoder(t testing.TB, cfg *ModelConfig, opt egraphOptions) *egraphDecoder {
 	t.Helper()
 	plans, err := buildEgraphPlans(cfg, false, opt)
 	if err != nil {
