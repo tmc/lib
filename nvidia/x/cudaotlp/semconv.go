@@ -8,7 +8,7 @@ import (
 )
 
 // SchemaVersion identifies the cudaotlp profiling attribute vocabulary.
-const SchemaVersion = "1.8.0"
+const SchemaVersion = "1.9.0"
 
 // SpanKinds returns the registered profiling span kinds in sorted order.
 func SpanKinds() []string {
