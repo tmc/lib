@@ -164,9 +164,9 @@ func (b *serveBackend) AsyncDetokenize() bool { return !b.syncDetok }
 
 // samples reports whether the serve step draws sampled requests' tokens
 // on the device: it does unless steps run as descriptors, which carry no
-// sampling parameters, or across tensor-parallel ranks, which take the
-// argmax on rank 0.
-func (b *serveBackend) samples() bool { return b.desc == nil && b.step.tp == nil }
+// sampling parameters. Tensor-parallel steps sample full-vocabulary logits
+// on rank 0 with the same request parameters as single-rank steps.
+func (b *serveBackend) samples() bool { return b.desc == nil }
 
 // tracesRequests reports whether the steps trace the requests that ask.
 func (b *serveBackend) tracesRequests() bool { return b.step.reqTrace != nil }

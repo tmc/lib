@@ -14,7 +14,7 @@ import (
 
 // TestBackendsSample checks which CUDA backends the HTTP layer lets
 // sampled requests through to: the serve step samples on the device
-// unless step descriptors are on or the step is tensor-parallel, and
+// unless step descriptors are on, and
 // cudaServingBackend decodes greedily only.
 func TestBackendsSample(t *testing.T) {
 	var b continuousbatch.Backend = &serveBackend{step: &serveStep{}}
@@ -26,8 +26,8 @@ func TestBackendsSample(t *testing.T) {
 		t.Error("serveBackend reports device sampling with -serve-descriptors, whose steps carry no sampling parameters")
 	}
 	b = &serveBackend{step: &serveStep{tp: &serveTPStep{}}}
-	if b.(samplingBackend).samples() {
-		t.Error("tensor-parallel serveBackend reports device sampling, but it takes the argmax on rank 0")
+	if !b.(samplingBackend).samples() {
+		t.Error("tensor-parallel serveBackend does not report rank-zero device sampling")
 	}
 	b = &cudaServingBackend{}
 	if sb, ok := b.(samplingBackend); ok && sb.samples() {
@@ -35,16 +35,14 @@ func TestBackendsSample(t *testing.T) {
 	}
 }
 
-// TestServeTPStepRefusesSampled checks that a tensor-parallel step, which
-// takes the argmax on rank 0, refuses a sampled row instead of decoding
-// it greedily. It refuses before touching a device.
-func TestServeTPStepRefusesSampled(t *testing.T) {
-	s := &serveStep{tp: &serveTPStep{}}
-	rows := []serveRow{{}}
+// TestServeTPStepSampledValidatesRows checks that sampled requests reach
+// the TP step's row validation instead of a blanket sampling refusal.
+func TestServeTPStepSampledValidatesRows(t *testing.T) {
+	s := &serveStep{tp: &serveTPStep{ranks: [2]*serveStep{{maxRows: 1}, {}}}}
 	sample := []cudasample.SampleRowParams{{Seed: 1, Temperature: 0.7}}
-	_, err := s.runWith(t.Context(), rows, []int{0}, sample, nil, nil)
-	if err == nil || !strings.Contains(err.Error(), "tensor parallelism") {
-		t.Fatalf("runWith(sampled row) on a tensor-parallel step = %v, want a tensor parallelism refusal", err)
+	_, err := s.runWith(t.Context(), nil, nil, sample, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "0 rows") {
+		t.Fatalf("runWith invalid rows = %v, want TP row validation", err)
 	}
 }
 

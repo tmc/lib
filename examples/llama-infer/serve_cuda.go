@@ -1004,12 +1004,7 @@ func (s *serveStep) runSampled(ctx context.Context, rows []serveRow, outputs []i
 // when ctl is not nil and from s otherwise.
 func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int, sample []cudasample.SampleRowParams, plan *serveStepTrace, ctl *serveStepControl) ([]int32, error) {
 	if s.tp != nil {
-		// Tensor-parallel steps take the argmax on rank 0 and have no
-		// sampler; the backend refuses sampled requests before they get here.
-		if slices.ContainsFunc(sample, func(p cudasample.SampleRowParams) bool { return p.Temperature > 0 }) {
-			return nil, errors.New("serve step: sampled rows cannot run with tensor parallelism")
-		}
-		return s.tp.run(ctx, rows, outputs)
+		return s.tp.run(ctx, rows, outputs, sample)
 	}
 	n := len(rows)
 	if n == 0 || n > s.maxRows || len(outputs) > serveOutputRows {

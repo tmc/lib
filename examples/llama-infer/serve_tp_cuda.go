@@ -14,6 +14,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudalaunch"
 	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cudasample"
 	"github.com/tmc/lib/nvidia/x/rankgroup"
 )
 
@@ -547,7 +548,7 @@ func (tp *serveTPStep) setScaleLogits(on bool) error {
 	return nil
 }
 
-func (tp *serveTPStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]int32, error) {
+func (tp *serveTPStep) run(ctx context.Context, rows []serveRow, outputs []int, sample []cudasample.SampleRowParams) ([]int32, error) {
 	r0, r1 := tp.ranks[0], tp.ranks[1]
 	n := len(rows)
 	if n == 0 || n > r0.maxRows || len(outputs) > serveOutputRows {
@@ -579,6 +580,20 @@ func (tp *serveTPStep) run(ctx context.Context, rows []serveRow, outputs []int) 
 	}
 	if sh != sh1 {
 		return nil, fmt.Errorf("serve tp=2 step: rank layout mismatch %+v != %+v", sh, sh1)
+	}
+	// Rank 0 owns the replicated full-vocabulary head. Sampling consumes
+	// the request seed and generation offset unchanged; ranks do not have
+	// independent random streams.
+	if len(sample) > 0 && sh.outputs > 0 {
+		if r0.sampleHost == nil {
+			r0.sampleHost = make([]cudasample.SampleRowParams, serveOutputRows)
+		}
+		sh.sampled = layoutSample(r0.sampleHost[:sh.outputs], sample)
+		if sh.sampled {
+			if err := r0.dev.WithContext(r0.ensureSampler); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if measureHost {
 		ht.pack = time.Since(t0)
@@ -647,6 +662,13 @@ func (tp *serveTPStep) run(ctx context.Context, rows []serveRow, outputs []int) 
 		for _, sr := range tp.ranks {
 			if err := sr.dev.WithContext(func() error {
 				return sr.io.Slice(0, ioOut*R).CopyFromHostAsync(sr.hostIO, sr.stream)
+			}); err != nil {
+				return err
+			}
+		}
+		if sh.sampled {
+			if err := r0.dev.WithContext(func() error {
+				return r0.sampler.params.Slice(0, mo).CopyFromHostAsync(r0.sampleHost[:mo], r0.stream)
 			}); err != nil {
 				return err
 			}
@@ -756,6 +778,13 @@ func (tp *serveTPStep) run(ctx context.Context, rows []serveRow, outputs []int) 
 				if err := k(r0.k.Argmax).Grid(uint32(mo), 1, 1).Block(1024, 1, 1).
 					Launch(r0.logits, noScale, outTokens, int32(vocab)); err != nil {
 					return err
+				}
+				if sh.sampled {
+					for _, op := range r0.sampleOps(mo, outTokens) {
+						if err := op.run(); err != nil {
+							return fmt.Errorf("%s: %w", op.name, err)
+						}
+					}
 				}
 				return r0.io.Slice(ioOut*R, ioOut*R+mo).CopyToHostAsync(r0.out[:mo], r0.stream)
 			}); err != nil {
