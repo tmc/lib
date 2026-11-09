@@ -3255,7 +3255,12 @@ func (rt *serveRequestTrace) plan(id uint64, sh serveShape, p *serveStepTrace) *
 	if slot < 0 {
 		return nil
 	}
-	job := &serveTraceJob{id: int64(id), slot: slot, sh: sh, plan: p, members: members}
+	frozen := *p
+	frozen.members = append([]stepTraceMember(nil), p.members...)
+	frozen.bindings = append([]traceRowBinding(nil), p.bindings...)
+	frozen.outputs = append([]int(nil), p.outputs...)
+	frozen.singles = append([]int(nil), p.singles...)
+	job := &serveTraceJob{id: int64(id), slot: slot, sh: sh, plan: &frozen, members: members}
 	for _, m := range members {
 		job.sub = job.sub || m.trace.SubStages
 	}
@@ -3418,15 +3423,18 @@ func (rt *serveRequestTrace) finishJob(d *decodedTraceJob) {
 			continue
 		}
 		minTick, _ := traceTickBounds(tr)
-		opts := m.trace.opts
-		spans, _, serr := rt.step.stepHierarchyToOTLP(job.sh, tr, &ServeStepOTLPOptions{
+		fullOpts := m.trace.opts
+		fullOpts.Level = IKETLevelFull
+		fullOpts.MaxSpans = 0
+		fullOpts.HasLayerFilter = false
+		exportOpts := &ServeStepOTLPOptions{
 			TraceID:       m.trace.TraceID,
 			SessionSpanID: m.trace.SpanID,
 			StepIndex:     int(job.id),
 			Phase:         phase,
 			BatchRows:     p.decodeRows + p.prefillRows,
 			Calibration:   &iket.ClockCalibration{HostBaseNs: job.hostStartNs, DeviceBaseNs: minTick, Scale: 1},
-			TraceOpts:     &opts,
+			TraceOpts:     &fullOpts,
 			StepAttrs: map[string]any{
 				"serve.decode_rows":         p.decodeRows,
 				"serve.prompt_rows":         p.prefillRows,
@@ -3442,13 +3450,33 @@ func (rt *serveRequestTrace) finishJob(d *decodedTraceJob) {
 				"serve.trace_decode_ns":     d.decodeNs,
 				"serve.trace_export_lag_ns": start.UnixNano() - int64(job.hostStartNs),
 			},
-		})
+		}
+		spans, _, serr := rt.step.stepHierarchyToOTLP(job.sh, tr, exportOpts)
+		annotate := func(spans []cudaotlp.Span) error {
+			tagWarpRows(spans, p.decodeRows+p.prefillRows, p.outputs, m)
+			for i := range spans {
+				if spans[i].Attrs["span_kind"] == "step" || spans[i].Attrs["span_kind"] == "prefill" {
+					spans[i].Links = requestRowLinks(p.bindings)
+				}
+			}
+			return nil
+		}
+		if serr == nil {
+			serr = annotate(spans)
+		}
+		var full []cudaotlp.Span
+		if serr == nil {
+			if m.trace.opts.Perfetto {
+				full = spans
+			}
+			spans, serr = filterRequestTrace(spans, m.trace.opts)
+		}
+
 		if serr != nil {
 			serr = fmt.Errorf("step %d: %w", job.id, serr)
-		} else {
-			tagWarpRows(spans, p.decodeRows+p.prefillRows, p.outputs, m)
+
 		}
-		m.trace.endStep(spans, serr)
+		m.trace.endStepFull(spans, full, serr)
 	}
 }
 

@@ -75,6 +75,7 @@ type Span struct {
 	End      uint64         `json:"end_ns"`
 	Attrs    map[string]any `json:"attrs"`
 	Events   []Event        `json:"events"`
+	Links    []SpanLink     `json:"links,omitempty"`
 	Status   int            `json:"status,omitempty"`
 	Message  string         `json:"message,omitempty"`
 }
@@ -231,6 +232,9 @@ func ReadSpansJSONLLimit(r io.Reader, limit int) ([]Span, error) {
 		if s.End < s.Start {
 			return nil, fmt.Errorf("%w: span %q (line %d) end %d < start %d", ErrInvertedStageSpan, s.Name, n, s.End, s.Start)
 		}
+		if err := validateLinks(s.Links); err != nil {
+			return nil, fmt.Errorf("line %d: %w", n, err)
+		}
 		spans = append(spans, s)
 	}
 	if err := sc.Err(); err != nil {
@@ -268,6 +272,9 @@ func WriteSpansJSONL(w io.Writer, spans []Span) error {
 	for i := range spans {
 		if spans[i].End < spans[i].Start {
 			return fmt.Errorf("%w: span %q end %d < start %d", ErrInvertedStageSpan, spans[i].Name, spans[i].End, spans[i].Start)
+		}
+		if err := validateLinks(spans[i].Links); err != nil {
+			return err
 		}
 		span := spans[i]
 		if i == 0 {
@@ -1292,6 +1299,7 @@ const (
 	fieldSpanEnd      = 8
 	fieldSpanAttrs    = 9
 	fieldSpanEvents   = 11
+	fieldSpanLinks    = 13
 	fieldSpanStatus   = 15
 
 	fieldEventTime  = 1 // Span.Event
@@ -1405,6 +1413,19 @@ func MarshalTracesJSON(spans []Span, opts *EncodeOptions) ([]byte, error) {
 		}
 		if s.ParentID != "" {
 			m["parentSpanId"] = strings.ToLower(s.ParentID)
+		}
+		if err := validateLinks(s.Links); err != nil {
+			return nil, err
+		}
+		if len(s.Links) > 0 {
+			links := make([]map[string]any, len(s.Links))
+			for j, l := range s.Links {
+				links[j] = map[string]any{"traceId": strings.ToLower(l.TraceID), "spanId": strings.ToLower(l.SpanID), "attributes": jsonAttrs(l.Attrs)}
+				if l.TraceState != "" {
+					links[j]["traceState"] = l.TraceState
+				}
+			}
+			m["links"] = links
 		}
 		if len(s.Events) > 0 {
 			evs := make([]map[string]any, len(s.Events))
@@ -1609,7 +1630,22 @@ func encodeSpan(e *encoder, s *Span) error {
 	if err := checkAttrs(s.Attrs); err != nil {
 		return fmt.Errorf("span %q: %w", s.Name, err)
 	}
+	if err := validateLinks(s.Links); err != nil {
+		return err
+	}
 	encodeAttrs(e, fieldSpanAttrs, s.Attrs)
+	for _, l := range s.Links {
+		tid, _ := decodeID(l.TraceID, 16)
+		sid, _ := decodeID(l.SpanID, 8)
+		e.message(fieldSpanLinks, func(e *encoder) {
+			e.bytes(1, tid)
+			e.bytes(2, sid)
+			if l.TraceState != "" {
+				e.string(3, l.TraceState)
+			}
+			encodeAttrs(e, 4, l.Attrs)
+		})
+	}
 	for i := range s.Events {
 		ev := &s.Events[i]
 		if err := checkAttrs(ev.Attrs); err != nil {

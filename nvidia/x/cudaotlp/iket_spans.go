@@ -224,11 +224,14 @@ type IKETWarpLifetime struct {
 
 // IKETLocation identifies the hardware execution coordinates of an IKET track.
 type IKETLocation struct {
-	Cluster int `json:"cluster"`
-	Block   int `json:"block"`
-	SM      int `json:"sm"`
-	Warp    int `json:"warp"`
-	Rank    int `json:"rank,omitempty"`
+	Cluster       int  `json:"cluster"`
+	Block         int  `json:"block"`
+	BlockY        int  `json:"block_y,omitempty"`
+	BlockZ        int  `json:"block_z,omitempty"`
+	Coordinates3D bool `json:"coordinates_3d,omitempty"`
+	SM            int  `json:"sm"`
+	Warp          int  `json:"warp"`
+	Rank          int  `json:"rank,omitempty"`
 }
 
 // IKETMarker represents an instantaneous marker event in an IKET trace.
@@ -405,9 +408,9 @@ func decodeIKETJSON(raw []byte) (*IKETTrace, error) {
 		var ct struct {
 			StringTable   []string `json:"stringTable"`
 			LocationTable []struct {
-				SMID   int    `json:"smId"`
-				CTAID  [3]int `json:"ctaId"`
-				WarpID int    `json:"warpId"`
+				SMID   int     `json:"smId"`
+				CTAID  *[3]int `json:"ctaId"`
+				WarpID int     `json:"warpId"`
 			} `json:"locationTable"`
 			Launches      []cutlassLaunch            `json:"launches"`
 			GraphLaunches map[string][]cutlassLaunch `json:"graphLaunches"`
@@ -432,9 +435,17 @@ func decodeIKETJSON(raw []byte) (*IKETTrace, error) {
 		}
 		for i, loc := range ct.LocationTable {
 			t.LocationTable[i] = IKETLocation{
-				Block: loc.CTAID[0],
+				Block: 0,
 				SM:    loc.SMID,
 				Warp:  loc.WarpID,
+			}
+			if loc.CTAID != nil {
+				v := t.LocationTable[i]
+				v.Block = loc.CTAID[0]
+				v.BlockY = loc.CTAID[1]
+				v.BlockZ = loc.CTAID[2]
+				v.Coordinates3D = true
+				t.LocationTable[i] = v
 			}
 		}
 		rawPayloadStr := func(rm json.RawMessage) string {
@@ -580,6 +591,11 @@ func coerceCUTLASSTraceReflect(rv reflect.Value) (*IKETTrace, bool, error) {
 		}
 		if f := lv.FieldByName("CTAID"); f.IsValid() && f.Kind() == reflect.Array && f.Len() > 0 {
 			loc.Block = int(f.Index(0).Int())
+			if f.Len() >= 3 {
+				loc.BlockY = int(f.Index(1).Int())
+				loc.BlockZ = int(f.Index(2).Int())
+				loc.Coordinates3D = true
+			}
 		}
 		if f := lv.FieldByName("ClusterID"); f.IsValid() && f.Kind() == reflect.Array && f.Len() > 0 {
 			loc.Cluster = int(f.Index(0).Int())
@@ -1351,6 +1367,7 @@ func buildLaunchIKETChildSpans(
 					"tick_resolution_ns": int64(tickRes),
 					"unresolved":         tickRes > 0 && proDur < UnresolvedStageMultiplier*tickRes,
 				}
+				addCTACoordinates(proAttrs, proLoc)
 				if launch.KernelName != "" {
 					proAttrs["kernel_name"] = launch.KernelName
 				}
@@ -1463,6 +1480,7 @@ func buildLaunchIKETChildSpans(
 			"is_straggler_warp":     isStraggler,
 			"stage_ranges":          sum.Ranges,
 		}
+		addCTACoordinates(attrs, loc)
 		if r.Cycles > 0 && durNs > 0 {
 			cyclesP50 := sum.CyclesP50
 			if cyclesP50 == 0 {
@@ -1560,6 +1578,7 @@ func buildLaunchIKETChildSpans(
 			"warp_id":        mLoc.Warp,
 			"block_id":       mLoc.Block,
 		}
+		addCTACoordinates(mAttrs, mLoc)
 		if m.PayloadType != 0 {
 			mAttrs["payload_type"] = m.PayloadType
 		}
@@ -1885,4 +1904,12 @@ func AppendIKETChildSpans(spans []Span, parentKernelSpanID string, trace any, ca
 	}
 
 	return append(outSpans, children...), summaries, nil
+}
+
+func addCTACoordinates(attrs map[string]any, loc IKETLocation) {
+	attrs["cta_x"] = loc.Block
+	if loc.Coordinates3D {
+		attrs["cta_y"] = loc.BlockY
+		attrs["cta_z"] = loc.BlockZ
+	}
 }

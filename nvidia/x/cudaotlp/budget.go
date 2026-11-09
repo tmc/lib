@@ -51,6 +51,12 @@ func PrepareExport(spans []Span, opts ExportOptions) ([]Span, ExportStats, error
 	for i, span := range spans {
 		out[i] = span
 		out[i].Attrs = maps.Clone(span.Attrs)
+		if span.Links != nil {
+			out[i].Links = append([]SpanLink(nil), span.Links...)
+			for j, link := range span.Links {
+				out[i].Links[j].Attrs = maps.Clone(link.Attrs)
+			}
+		}
 		if span.Events != nil {
 			out[i].Events = make([]Event, len(span.Events))
 		}

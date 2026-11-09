@@ -38,6 +38,8 @@ const (
 //	X-Llama-Trace: iket=sub;level=all_warps;layers=0-3;max_spans=32000
 //	tracestate: iket=level:all_warps;layers:0-3;sub_stages:1
 type IKETTraceOptions struct {
+	StepPhase      string `json:"step_phase,omitempty"`
+	DecodeSteps    int    `json:"decode_steps,omitempty"`
 	Level          string `json:"level"`
 	SubStages      bool   `json:"sub_stages"`
 	Payloads       bool   `json:"payloads"`
@@ -242,6 +244,19 @@ func parseIKETTraceOptionsInto(base IKETTraceOptions, spec string) (IKETTraceOpt
 				return opts, fmt.Errorf("iket trace options: invalid perfetto %q: %w", v, err)
 			}
 			opts.Perfetto = b
+		case "steps":
+			phase, n, hasN := strings.Cut(v, ":")
+			if phase == "prefill" && !hasN {
+				opts.StepPhase = phase
+				opts.DecodeSteps = 0
+				continue
+			}
+			count, err := strconv.Atoi(n)
+			if phase != "decode" || !hasN || err != nil || count < 1 {
+				return opts, fmt.Errorf("iket trace options: invalid steps %q", v)
+			}
+			opts.StepPhase = phase
+			opts.DecodeSteps = count
 		case "max_spans", "maxspans":
 			if strings.EqualFold(v, "unlimited") || strings.EqualFold(v, "none") || strings.EqualFold(v, "inf") {
 				opts.MaxSpans = 0

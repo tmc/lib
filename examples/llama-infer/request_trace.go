@@ -9,8 +9,8 @@ package main
 //
 // followed by the IKETTraceOptions of ParseIKETTraceOptions, as in
 // "iket=sub;level=kernel;layers=0-3". A request trace emits every recorded
-// warp (level all_warps) unless the header says otherwise; it never writes
-// a Perfetto sidecar. A traceparent's sampled flag or a tracestate iket
+// warp (level all_warps) unless the header says otherwise. A Perfetto
+// sidecar is written only when explicitly requested. A traceparent's sampled flag or a tracestate iket
 // member alone does not turn tracing on.
 //
 // The server honours it only when started with -trace-requests, and then
@@ -39,6 +39,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -126,6 +127,7 @@ type requestTracer struct {
 	opts      requestTraceOptions
 	supported bool
 
+	writeMu     sync.Mutex
 	mu          sync.Mutex
 	active      int
 	m           requestTraceMetrics
@@ -145,18 +147,27 @@ func newRequestTracer(opts requestTraceOptions, supported bool) *requestTracer {
 // trace, or nil and the reason the request goes untraced; the reason is
 // empty when the request did not ask.
 func (t *requestTracer) admit(h http.Header, requestID string, local bool) (*requestTrace, string) {
+	incomingTrace, incomingParent, _, parentErr := cudaotlp.ParseTraceparent(h.Get("traceparent"))
+	if len(h.Values("traceparent")) > 1 {
+		parentErr = fmt.Errorf("multiple traceparent headers")
+	}
 	v := strings.TrimSpace(h.Get(traceHeader))
 	if v == "" {
 		return nil, ""
 	}
+	traceOpts, ok := parseRequestTraceOptions(v)
+	var parseErr error
+	if !ok {
+		parseErr = fmt.Errorf("invalid request trace options")
+	}
 	if t == nil {
 		return nil, traceSuppressDisabled
 	}
-	opts, ok := parseRequestTraceOptions(v)
 	reason := ""
-	if !ok {
+	if parseErr != nil {
 		reason = traceSuppressInvalid
 	}
+	sub := traceOpts.SubStages
 	switch {
 	case reason != "":
 	case !t.opts.Enabled:
@@ -180,23 +191,25 @@ func (t *requestTracer) admit(h http.Header, requestID string, local bool) (*req
 	tr := &requestTrace{
 		tracer:    t,
 		RequestID: requestID,
-		SubStages: opts.SubStages,
-		opts:      opts,
+		SubStages: sub,
+		opts:      traceOpts,
 		SpanID:    randomHexID(8),
 		start:     time.Now(),
 		done:      make(chan struct{}),
 	}
 	tr.cond = sync.NewCond(&tr.mu)
-	if id, parent, ok := parseTraceparent(h.Get("traceparent")); ok {
-		tr.TraceID, tr.ParentSpanID = id, parent
+	if parentErr == nil {
+		tr.TraceID, tr.ParentSpanID = incomingTrace, incomingParent
+		state := strings.Join(h.Values("Tracestate"), ",")
+		if _, err := cudaotlp.TraceStateValue(state, ""); err == nil {
+			tr.TraceState = state
+		}
 	} else {
 		tr.TraceID = randomHexID(16)
 	}
 	return tr, ""
 }
 
-// parseRequestTraceOptions parses an X-Llama-Trace value. It reports false
-// unless the value starts with iket or iket=sub and its options parse.
 func parseRequestTraceOptions(v string) (IKETTraceOptions, bool) {
 	first, _, _ := strings.Cut(v, ";")
 	first, _, _ = strings.Cut(first, ",")
@@ -220,12 +233,9 @@ func parseRequestTraceOptions(v string) (IKETTraceOptions, bool) {
 func setTraceHeaders(h http.Header, tr *requestTrace, reason string) {
 	switch {
 	case tr != nil:
-		mode := "iket"
-		if tr.SubStages {
-			mode = "iket=sub"
-		}
-		h.Set(traceHeader, mode)
+		h.Set(traceHeader, tr.opts.headerValue())
 		h.Set(traceIDHeader, tr.TraceID)
+		h.Set("X-Trace-Id", tr.TraceID)
 		h.Set("traceresponse", "00-"+tr.TraceID+"-"+tr.SpanID+"-01")
 	case reason != "":
 		h.Set(traceHeader, "suppressed;reason="+reason)
@@ -272,19 +282,25 @@ func (t *requestTracer) handleMetrics(w http.ResponseWriter, r *http.Request) {
 
 // A requestTrace collects the step spans of one traced request.
 type requestTrace struct {
-	tracer       *requestTracer
-	TraceID      string
-	SpanID       string // the request span
-	ParentSpanID string // from traceparent, or empty
-	RequestID    string
-	SubStages    bool
-	opts         IKETTraceOptions // how the request's steps become spans
-	start        time.Time
+	tracer                                                 *requestTracer
+	TraceID                                                string
+	SpanID                                                 string // the request span
+	ParentSpanID                                           string // from traceparent, or empty
+	RequestID                                              string
+	SubStages                                              bool
+	opts                                                   IKETTraceOptions
+	TraceState                                             string
+	decodeSteps                                            int
+	queuedAt, admittedAt, prefillAt, firstToken, lastToken time.Time
+	method, route                                          string
+	tokenStart, tokenEnd                                   time.Time
+	tokenEvents                                            []cudaotlp.Event
+	fullSpans                                              []cudaotlp.Span
+	start                                                  time.Time
 
-	mu     sync.Mutex
-	cond   *sync.Cond
-	closed bool
-	// pending counts the steps joined but not yet ended or suppressed.
+	mu      sync.Mutex
+	cond    *sync.Cond
+	closed  bool
 	pending int
 	// steps lists every step the request took part in, as the backend
 	// scheduled them, traced or not.
@@ -298,11 +314,21 @@ type requestTrace struct {
 	err  error
 }
 
-// joinStep records that the request takes part in step id and holds the
-// trace open until the step is ended by endStep or suppressStep. It reports
-// false once the request has finished. Recording the step and holding the
-// trace open are one operation, so finish cannot write the trace between
-// them and lose the step's spans.
+// joinStepForPhase extends the landed atomic join with a phase selector.
+// A rejected selector releases its reservation before returning.
+func (tr *requestTrace) joinStepForPhase(id int64, phase string) bool {
+	if !tr.joinStep(id) {
+		return false
+	}
+	tr.mu.Lock()
+	selected := tr.selectStepLocked(phase)
+	if !selected {
+		tr.pending--
+		tr.cond.Broadcast()
+	}
+	tr.mu.Unlock()
+	return selected
+}
 func (tr *requestTrace) joinStep(id int64) bool {
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
@@ -314,10 +340,27 @@ func (tr *requestTrace) joinStep(id int64) bool {
 	return true
 }
 
-// endStep ends a joined step with its spans, or the error that lost them.
-func (tr *requestTrace) endStep(spans []cudaotlp.Span, err error) {
+// endStep adds a traced step's spans, or the error that lost them.
+func (tr *requestTrace) endStep(spans []cudaotlp.Span, err error) { tr.endStepFull(spans, nil, err) }
+func (tr *requestTrace) endStepFull(spans, full []cudaotlp.Span, err error) {
 	tr.mu.Lock()
-	tr.spans = append(tr.spans, spans...)
+	if cap := tr.opts.MaxSpans; cap > 0 && len(tr.spans)+len(spans)+8 > cap {
+		if tr.suppressed == nil {
+			tr.suppressed = map[string]int{}
+		}
+		tr.suppressed["span_budget"]++
+		spans = nil
+	} else {
+		tr.spans = append(tr.spans, spans...)
+	}
+	if cap := tr.opts.MaxSpans; cap > 0 && len(tr.fullSpans)+len(full)+1 > cap {
+		if tr.suppressed == nil {
+			tr.suppressed = map[string]int{}
+		}
+		tr.suppressed["perfetto_budget"]++
+	} else {
+		tr.fullSpans = append(tr.fullSpans, full...)
+	}
 	if err != nil {
 		tr.errs = append(tr.errs, err.Error())
 	}
@@ -326,7 +369,7 @@ func (tr *requestTrace) endStep(spans []cudaotlp.Span, err error) {
 	tr.mu.Unlock()
 }
 
-// suppressStep ends a joined step that ran untraced for reason.
+// suppressStep records that a step of the request ran untraced.
 func (tr *requestTrace) suppressStep(reason string) {
 	tr.mu.Lock()
 	if tr.suppressed == nil {
@@ -365,6 +408,11 @@ func (tr *requestTrace) finish() {
 		}
 		tr.mu.Unlock()
 		tr.path, tr.err = tr.write(end)
+		tr.mu.Lock()
+		tr.spans = nil
+		tr.fullSpans = nil
+		tr.tokenEvents = nil
+		tr.mu.Unlock()
 		t.mu.Lock()
 		if tr.err != nil {
 			t.m.WriteErrors++
@@ -381,9 +429,12 @@ func (tr *requestTrace) finish() {
 func (tr *requestTrace) write(end time.Time) (string, error) {
 	tr.mu.Lock()
 	attrs := map[string]any{
-		"span_kind":               cudaotlp.SpanKindRequest,
+		"span_kind":               "request",
 		"engine":                  "llama-infer",
 		"request.id":              tr.RequestID,
+		"http.request.method":     tr.method,
+		"url.path":                tr.route,
+		"iket.trace_level":        tr.opts.Level,
 		"iket.sub_stages_enabled": tr.SubStages,
 		"request.steps":           len(tr.steps),
 		"request.traced_steps":    countStepSpans(tr.spans),
@@ -391,11 +442,8 @@ func (tr *requestTrace) write(end time.Time) (string, error) {
 		"request.batch_caveat":    "steps serve the whole batch; gemm spans are batch cost, not this request's",
 		"request.export_errors":   len(tr.errs),
 	}
-	if n := tr.suppressed[traceSuppressRingFull]; n > 0 {
-		attrs["request.suppressed_steps.ring_full"] = n
-	}
-	if n := tr.suppressed[traceSuppressStepRate]; n > 0 {
-		attrs["request.suppressed_steps.step_rate"] = n
+	for reason, n := range tr.suppressed {
+		attrs["request.suppressed_steps."+reason] = n
 	}
 	if len(tr.errs) > 0 {
 		attrs["request.first_error"] = tr.errs[0]
@@ -405,23 +453,52 @@ func (tr *requestTrace) write(end time.Time) (string, error) {
 		TraceID:  tr.TraceID,
 		SpanID:   tr.SpanID,
 		ParentID: tr.ParentSpanID,
-		Name:     "llama_infer.request",
+		Name:     tr.rootName(),
 		Start:    uint64(tr.start.UnixNano()),
 		End:      uint64(max(end.UnixNano(), tr.start.UnixNano()+1)),
 		Attrs:    attrs,
+		Events:   append([]cudaotlp.Event(nil), tr.tokenEvents...),
 	})
+	phases := tr.phaseSpans(end)
+	if cap := tr.opts.MaxSpans; cap > 0 && len(phases)+1 > cap {
+		attrs["request.suppressed_steps.phase_budget"] = len(phases) - (cap - 1)
+		phases = phases[:cap-1]
+	}
+	spans = append(spans, phases...)
 	spans = append(spans, tr.spans...)
+	full := append([]cudaotlp.Span(nil), tr.fullSpans...)
 	tr.mu.Unlock()
 
 	var buf bytes.Buffer
 	if err := cudaotlp.WriteSpansJSONL(&buf, spans); err != nil {
 		return "", fmt.Errorf("encode trace: %w", err)
 	}
+	tr.tracer.writeMu.Lock()
+	defer tr.tracer.writeMu.Unlock()
 	dir := tr.tracer.opts.Dir
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("write trace: %w", err)
 	}
 	path := filepath.Join(dir, tr.TraceID+".jsonl")
+	if limit := tr.opts.MaxSpans; limit > 0 {
+		existing, err := os.Open(path)
+		if err == nil {
+			old, readErr := cudaotlp.ReadSpansJSONLLimit(existing, max(1, limit-len(spans)+1))
+			closeErr := existing.Close()
+			if readErr != nil && !errors.Is(readErr, cudaotlp.ErrEmptyOTLPBatch) {
+				return path, fmt.Errorf("read existing trace: %w", readErr)
+			}
+			if closeErr != nil {
+				return path, closeErr
+			}
+			if len(old)+len(spans) > limit {
+				tr.tracer.count("span_budget")
+				return path, fmt.Errorf("write trace: shared trace span budget %d exceeded", limit)
+			}
+		} else if !os.IsNotExist(err) {
+			return path, fmt.Errorf("read existing trace: %w", err)
+		}
+	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return "", fmt.Errorf("write trace: %w", err)
@@ -432,6 +509,21 @@ func (tr *requestTrace) write(end time.Time) (string, error) {
 	}
 	if err != nil {
 		return "", fmt.Errorf("write trace: %w", err)
+	}
+	if tr.opts.Perfetto && len(full) > 0 {
+		full = append([]cudaotlp.Span{spans[0]}, full...)
+		pf, err := os.Create(filepath.Join(dir, tr.TraceID+"-"+tr.SpanID+".pftrace"))
+		if err != nil {
+			return path, fmt.Errorf("write perfetto: %w", err)
+		}
+		writeErr := cudaotlp.WritePerfetto(pf, full)
+		closeErr := pf.Close()
+		if writeErr != nil {
+			return path, writeErr
+		}
+		if closeErr != nil {
+			return path, closeErr
+		}
 	}
 	return path, nil
 }
@@ -449,31 +541,8 @@ func countStepSpans(spans []cudaotlp.Span) int {
 // parseTraceparent returns the trace and parent span IDs of a W3C
 // traceparent header value.
 func parseTraceparent(v string) (traceID, parentID string, ok bool) {
-	parts := strings.Split(strings.TrimSpace(v), "-")
-	if len(parts) < 4 || len(parts[0]) != 2 || parts[0] == "ff" || len(parts[1]) != 32 || len(parts[2]) != 16 || len(parts[3]) != 2 {
-		return "", "", false
-	}
-	if parts[0] == "00" && len(parts) != 4 {
-		return "", "", false
-	}
-	for _, p := range parts[:4] {
-		if !isLowerHex(p) {
-			return "", "", false
-		}
-	}
-	if strings.Trim(parts[1], "0") == "" || strings.Trim(parts[2], "0") == "" {
-		return "", "", false
-	}
-	return parts[1], parts[2], true
-}
-
-func isLowerHex(s string) bool {
-	for _, c := range s {
-		if !('0' <= c && c <= '9' || 'a' <= c && c <= 'f') {
-			return false
-		}
-	}
-	return true
+	traceID, parentID, _, err := cudaotlp.ParseTraceparent(v)
+	return traceID, parentID, err == nil
 }
 
 func randomHexID(n int) string {
@@ -530,6 +599,8 @@ type serveStepTrace struct {
 	prefillRows int
 	prompts     int   // prompts with rows in the step
 	outputs     []int // the row of each output, in order
+	bindings    []traceRowBinding
+	singles     []int
 }
 
 // newServeStepTrace starts the plan of a step whose first decodeRows rows
@@ -628,17 +699,22 @@ func tagWarpRows(spans []cudaotlp.Span, rows int, outputs []int, m stepTraceMemb
 // planTracedStep records step id in each member's trace and decides
 // whether the step is traced. It returns the ring buffer for the step and
 // the members whose traces take it, or -1 and nil when the step runs
-// untraced. Each returned member's trace waits for endStep. It never
-// blocks: with no free buffer or no step budget the step runs untraced and
-// each member counts the suppression.
+// untraced. It never blocks: with no free buffer or no step budget the step
+// runs untraced and each member counts the suppression.
 func planTracedStep(id int64, members []stepTraceMember, ring *traceRing, now time.Time) (int, []stepTraceMember) {
 	var live []stepTraceMember
 	for _, m := range members {
-		if m.trace.joinStep(id) {
+		if m.trace.joinStepForPhase(id, m.phase) {
 			live = append(live, m)
 		}
 	}
 	if len(live) == 0 {
+		return -1, nil
+	}
+	if ring == nil {
+		for _, m := range live {
+			m.trace.suppressStep(traceSuppressRingFull)
+		}
 		return -1, nil
 	}
 	slot, ok := ring.acquire()

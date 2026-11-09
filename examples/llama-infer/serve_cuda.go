@@ -961,6 +961,26 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 			return nil, err
 		}
 	}
+	if plan != nil {
+		plan.bindings = nil
+		plan.outputs = append([]int(nil), outputs...)
+		plan.singles = make([]int, sh.singles)
+		for i := range plan.singles {
+			plan.singles[i] = int(s.hostIO[ioSingle*s.maxRows+i])
+		}
+		for _, member := range plan.members {
+			for i := 0; i < member.rows; i++ {
+				r := member.firstRow + i
+				if r < 0 || r >= len(rows) {
+					return nil, fmt.Errorf("request trace: row %d out of bounds", r)
+				}
+				row := rows[r]
+				tr := member.trace
+				plan.bindings = append(plan.bindings, traceRowBinding{Row: r, Slot: row.slot, Pos: row.pos, RequestID: tr.RequestID, TraceID: tr.TraceID, SpanID: tr.SpanID, TraceState: tr.TraceState})
+			}
+		}
+	}
+
 	if measureHost {
 		ht.pack = time.Since(t0)
 	}

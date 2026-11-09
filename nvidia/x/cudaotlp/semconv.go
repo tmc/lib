@@ -968,6 +968,14 @@ func InspectExport(spans []Span) (ExportStats, error) {
 		if err := visit(span.Attrs); err != nil {
 			return stats, err
 		}
+		if err := validateLinks(span.Links); err != nil {
+			return stats, err
+		}
+		for _, link := range span.Links {
+			if err := visit(link.Attrs); err != nil {
+				return stats, err
+			}
+		}
 		for _, event := range span.Events {
 			stats.Events++
 			if err := visit(event.Attrs); err != nil {

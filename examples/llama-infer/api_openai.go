@@ -286,8 +286,10 @@ func (s *TelemetryServer) handleV1Models(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http.Request) {
+	requestStarted := time.Now()
 	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Llama-Trace, X-Llama-Trace-Token, Grpc-Metadata-X-Llama-Trace, Tracestate")
+	w.Header().Set("Access-Control-Expose-Headers", "Traceresponse, X-Trace-Id, X-Llama-Trace-Id, X-Llama-Trace")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Traceparent, Tracestate, X-Llama-Trace, X-Llama-Trace-Token, Grpc-Metadata-X-Llama-Trace")
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusOK)
 		return
@@ -347,7 +349,9 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 		minTokens = maxTokens
 	}
 
+	tokenStart := time.Now()
 	promptTokens, promptTokenIDs := s.promptTokens(prompt)
+	tokenEnd := time.Now()
 
 	target, err := s.resolveExecutionTarget(req.ExecutionNodeID)
 	if err != nil {
@@ -372,6 +376,7 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 	defer releaseSlot()
 
 	trace, traceReason := s.tracer.admit(r.Header, reqID, target.Local && s.continuous != nil)
+	trace.httpTiming(r.Method, r.URL.Path, requestStarted, tokenStart, tokenEnd)
 	defer trace.finish()
 	setTraceHeaders(w.Header(), trace, traceReason)
 
@@ -434,6 +439,7 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 			out, stepIDs, admissionStepID, stopped := stop.writeToken(tok)
 			if out != "" {
 				send(chunk(out, nil, stepIDs, admissionStepID))
+				trace.token(tok.ID, time.Now(), true)
 			}
 			return !stopped
 		})
@@ -470,6 +476,7 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 		stop := newStopFilter(req.Stop)
 		err := s.generateLocal(reqCtx, reqID, prompt, promptTokenIDs, maxTokens, minTokens, trace, func(tok continuousbatch.Token) bool {
 			tokenCount++
+			trace.token(tok.ID, time.Now(), false)
 			tokenIDs = append(tokenIDs, tok.ID)
 			out, done := stop.write(tok.Text)
 			fullText.WriteString(out)
@@ -557,6 +564,7 @@ func (s *TelemetryServer) generateLocal(ctx context.Context, id, prompt string, 
 	if trace != nil {
 		req.Trace = trace
 	}
+	trace.queued()
 	response, err := s.continuous.Submit(ctx, req)
 	if err != nil {
 		return err
