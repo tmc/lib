@@ -639,3 +639,50 @@ func TestQuantOutputsUnchanged(t *testing.T) {
 		})
 	}
 }
+
+// TestPackMXFP4Rounding checks that PackMXFP4 rounds elements as
+// cvt.rn.satfinite.e2m1x2.f32 does: to nearest, ties to even, a value
+// rounding to zero keeping its sign, and NaN of either sign encoding as +6.
+// The group holds 6 so that its scale is exactly 1 and element 1 reaches the
+// rounding unscaled. A finite overflow or an infinity sets the group scale
+// instead, so neither reaches the rounding unscaled and neither has a row.
+func TestPackMXFP4Rounding(t *testing.T) {
+	tests := []struct {
+		name string
+		in   float32
+		want uint8
+	}{
+		{"tie 0.25 to 0", 0.25, 0x0},
+		{"tie 0.75 to 1", 0.75, 0x2},
+		{"tie 1.25 to 1", 1.25, 0x2},
+		{"tie 1.75 to 2", 1.75, 0x4},
+		{"tie 2.5 to 2", 2.5, 0x4},
+		{"tie 3.5 to 4", 3.5, 0x6},
+		{"tie 5 to 4", 5, 0x6},
+		{"tie -0.25 to -0", -0.25, 0x8},
+		{"tie -0.75 to -1", -0.75, 0xa},
+		{"tie -1.25 to -1", -1.25, 0xa},
+		{"tie -1.75 to -2", -1.75, 0xc},
+		{"tie -2.5 to -2", -2.5, 0xc},
+		{"tie -3.5 to -4", -3.5, 0xe},
+		{"tie -5 to -4", -5, 0xe},
+		{"+0", 0, 0x0},
+		{"-0", float32(math.Copysign(0, -1)), 0x8},
+		{"-0.1 to -0", -0.1, 0x8},
+		{"6", 6, 0x7},
+		{"-6", -6, 0xf},
+		{"NaN", float32(math.NaN()), 0x7},
+		{"-NaN", math.Float32frombits(0xffc00000), 0x7},
+	}
+	for _, tt := range tests {
+		src := make([]float32, 32)
+		src[0], src[1] = 6, tt.in
+		p, err := PackMXFP4(src, 1, 32, 32)
+		if err != nil {
+			t.Fatalf("PackMXFP4(%v): %v", tt.in, err)
+		}
+		if got := p.Payload[0] >> 4; got != tt.want {
+			t.Errorf("%s: code(%v) = %#x (%v), want %#x (%v)", tt.name, tt.in, got, e2m1Table[got], tt.want, e2m1Table[tt.want])
+		}
+	}
+}

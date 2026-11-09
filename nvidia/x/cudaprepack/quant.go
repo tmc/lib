@@ -6,6 +6,8 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 // OCP Microscaling FP4 (E2M1) lookup table.
@@ -194,43 +196,10 @@ func E5M2ToFloat32(b byte) float32 {
 	return sign * float32(math.Pow(2, float64(int(exp)-15))) * (1.0 + float32(mant)/4.0)
 }
 
-func quantizeE2M1(v float32) byte {
-	if v >= 5.0 {
-		return 7 // 6.0
-	} else if v >= 3.5 {
-		return 6 // 4.0
-	} else if v >= 2.5 {
-		return 5 // 3.0
-	} else if v >= 1.75 {
-		return 4 // 2.0
-	} else if v >= 1.25 {
-		return 3 // 1.5
-	} else if v >= 0.75 {
-		return 2 // 1.0
-	} else if v >= 0.25 {
-		return 1 // 0.5
-	} else if v >= 0.0 {
-		return 0 // 0.0
-	} else if v >= -0.25 {
-		return 8 // -0.0
-	} else if v >= -0.75 {
-		return 9 // -0.5
-	} else if v >= -1.25 {
-		return 10 // -1.0
-	} else if v >= -1.75 {
-		return 11 // -1.5
-	} else if v >= -2.5 {
-		return 12 // -2.0
-	} else if v >= -3.5 {
-		return 13 // -3.0
-	} else if v >= -5.0 {
-		return 14 // -4.0
-	}
-	return 15 // -6.0
-}
-
 // PackMXFP4 quantizes float32 values into 16-byte-aligned row-major MXFP4 payload
-// bytes, float16 group scales, and up to 128-byte box metadata.
+// bytes, float16 group scales, and up to 128-byte box metadata. Elements
+// round as cvt.rn.satfinite.e2m1x2.f32 does ([cudadtype.E2M1bits]): to
+// nearest, ties to even, saturating to ±6, with NaN encoding as +6.
 func PackMXFP4(src []float32, rows, cols int, groupSize int) (*PrepackedTensor, error) {
 	if groupSize <= 0 || groupSize%32 != 0 {
 		return nil, fmt.Errorf("cudaprepack: groupSize must be a multiple of 32, got %d", groupSize)
@@ -295,8 +264,8 @@ func PackMXFP4(src []float32, rows, cols int, groupSize int) (*PrepackedTensor, 
 
 			dstStart := r*paddedRowStride + g*bytesPerGroup
 			for i := 0; i < groupSize; i += 2 {
-				n0 := quantizeE2M1(group[i] * invScale)
-				n1 := quantizeE2M1(group[i+1] * invScale)
+				n0 := cudadtype.E2M1bits(group[i] * invScale)
+				n1 := cudadtype.E2M1bits(group[i+1] * invScale)
 				payload[dstStart+i/2] = n0 | (n1 << 4)
 			}
 		}
