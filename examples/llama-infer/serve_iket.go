@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -3193,6 +3194,8 @@ type serveRequestTrace struct {
 	jobs  chan *serveTraceJob
 	queue *decodedTraceQueue
 	done  chan struct{}
+
+	stepExports atomic.Int64 // span hierarchies built by finishJob
 }
 
 // A serveTraceJob is one traced step on its way to export.
@@ -3534,7 +3537,11 @@ func (rt *serveRequestTrace) decode(job *serveTraceJob) (*iket.Trace, error) {
 }
 
 // finishJob gives each member the step's spans, or the error that lost
-// them.
+// them. The step's device trace is the same for every member, so it builds
+// the span hierarchy once for each distinct set of trace options and
+// gives each member a copy in its own trace (see memberStepSpans).
+// Building it per member made the export cost of a step grow with its
+// members: a step of 16 traced requests took 11 s to export on an L4 host.
 func (rt *serveRequestTrace) finishJob(d *decodedTraceJob) {
 	job, tr, err := d.job, d.tr, d.err
 	start := time.Now()
@@ -3546,69 +3553,116 @@ func (rt *serveRequestTrace) finishJob(d *decodedTraceJob) {
 	case p.decodeRows == 0:
 		phase = "prefill"
 	}
+	type stepExport struct {
+		spans, full []cudaotlp.Span
+		err         error
+	}
+	exports := map[IKETTraceOptions]*stepExport{}
+	// The template trace stands in for each member's until memberStepSpans
+	// moves the spans into it.
+	traceID := deriveServeHexID(fmt.Sprintf("request-step:%d", job.id), 16)
+	parentID := deriveServeHexID("session:"+traceID, 8)
 	for _, m := range job.members {
 		if err != nil {
 			m.trace.endStep(nil, err)
 			continue
 		}
-		minTick, _ := traceTickBounds(tr)
-		fullOpts := m.trace.opts
-		fullOpts.Level = IKETLevelFull
-		fullOpts.MaxSpans = 0
-		fullOpts.HasLayerFilter = false
-		exportOpts := &ServeStepOTLPOptions{
-			requestOwned:    true,
-			requestSnapshot: job.snapshot,
-			TraceID:         m.trace.TraceID,
-			SessionSpanID:   m.trace.SpanID,
-			StepIndex:       int(job.id),
-			Phase:           phase,
-			BatchRows:       p.decodeRows + p.prefillRows,
-			Calibration:     &iket.ClockCalibration{HostBaseNs: job.hostStartNs, DeviceBaseNs: minTick, Scale: 1},
-			TraceOpts:       &fullOpts,
-			StepAttrs: map[string]any{
-				"serve.decode_rows":         p.decodeRows,
-				"serve.prompt_rows":         p.prefillRows,
-				"serve.prompts":             p.prompts,
-				"serve.traced_requests":     len(job.members),
-				"batch.row":                 m.firstRow,
-				"request.id":                m.trace.RequestID,
-				"request.rows":              m.rows,
-				"request.phase":             m.phase,
-				"iket.sub_stages_enabled":   job.sub,
-				"iket.recorded_grid":        fmt.Sprintf("%dx%dx%d", rt.cfg.Grid[0], rt.cfg.Grid[1], rt.cfg.Grid[2]),
-				"host.calibrated_clock":     false,
-				"serve.trace_decode_ns":     d.decodeNs,
-				"serve.trace_export_lag_ns": start.UnixNano() - int64(job.hostStartNs),
-			},
-		}
-		spans, _, serr := rt.step.stepHierarchyToOTLP(job.sh, tr, exportOpts)
-		annotate := func(spans []cudaotlp.Span) error {
-			tagWarpRows(spans, p.decodeRows+p.prefillRows, p.outputs, m)
-			for i := range spans {
-				if spans[i].Attrs["span_kind"] == "step" || spans[i].Attrs["span_kind"] == "prefill" {
-					spans[i].Links = requestRowLinks(p.bindings)
+		e := exports[m.trace.opts]
+		if e == nil {
+			e = new(stepExport)
+			exports[m.trace.opts] = e
+			rt.stepExports.Add(1)
+			minTick, _ := traceTickBounds(tr)
+			fullOpts := m.trace.opts
+			fullOpts.Level = IKETLevelFull
+			fullOpts.MaxSpans = 0
+			fullOpts.HasLayerFilter = false
+			exportOpts := &ServeStepOTLPOptions{
+				requestOwned:    true,
+				requestSnapshot: job.snapshot,
+				TraceID:         traceID,
+				SessionSpanID:   parentID,
+				StepIndex:       int(job.id),
+				Phase:           phase,
+				BatchRows:       p.decodeRows + p.prefillRows,
+				Calibration:     &iket.ClockCalibration{HostBaseNs: job.hostStartNs, DeviceBaseNs: minTick, Scale: 1},
+				TraceOpts:       &fullOpts,
+				StepAttrs: map[string]any{
+					"serve.decode_rows":         p.decodeRows,
+					"serve.prompt_rows":         p.prefillRows,
+					"serve.prompts":             p.prompts,
+					"serve.traced_requests":     len(job.members),
+					"iket.sub_stages_enabled":   job.sub,
+					"iket.recorded_grid":        fmt.Sprintf("%dx%dx%d", rt.cfg.Grid[0], rt.cfg.Grid[1], rt.cfg.Grid[2]),
+					"host.calibrated_clock":     false,
+					"serve.trace_decode_ns":     d.decodeNs,
+					"serve.trace_export_lag_ns": start.UnixNano() - int64(job.hostStartNs),
+				},
+			}
+			spans, _, serr := rt.step.stepHierarchyToOTLP(job.sh, tr, exportOpts)
+			if serr == nil {
+				// Tag batch.row only; memberStepSpans adds request.id.
+				tagWarpRows(spans, p.decodeRows+p.prefillRows, p.outputs, stepTraceMember{})
+				for i := range spans {
+					if spans[i].Attrs["span_kind"] == "step" || spans[i].Attrs["span_kind"] == "prefill" {
+						spans[i].Links = requestRowLinks(p.bindings)
+					}
 				}
+				if m.trace.opts.Perfetto {
+					e.full = spans
+				}
+				e.spans, serr = filterRequestTrace(spans, m.trace.opts)
 			}
-			return nil
-		}
-		if serr == nil {
-			serr = annotate(spans)
-		}
-		var full []cudaotlp.Span
-		if serr == nil {
-			if m.trace.opts.Perfetto {
-				full = spans
+			if serr != nil {
+				e.err = fmt.Errorf("step %d: %w", job.id, serr)
 			}
-			spans, serr = filterRequestTrace(spans, m.trace.opts)
 		}
-
-		if serr != nil {
-			serr = fmt.Errorf("step %d: %w", job.id, serr)
-
+		if e.err != nil {
+			m.trace.endStep(nil, e.err)
+			continue
 		}
-		m.trace.endStepFull(spans, full, serr)
+		m.trace.endStepFull(memberStepSpans(e.spans, parentID, m), memberStepSpans(e.full, parentID, m), nil)
 	}
+}
+
+// memberStepSpans returns a copy of a traced step's spans, built in a
+// template trace whose step span has parent parentID, moved into member
+// m's trace: the copies take m's trace ID, span IDs derived from the
+// template's and m's request span ID, and m's request span as the step
+// span's parent. The step span gets m's row, request.id and phase, and
+// the warp spans on m's rows get its request.id. The template spans are
+// not changed.
+func memberStepSpans(template []cudaotlp.Span, parentID string, m stepTraceMember) []cudaotlp.Span {
+	if template == nil {
+		return nil
+	}
+	ids := make(map[string]string, len(template)+1)
+	ids[parentID] = m.trace.SpanID
+	for _, s := range template {
+		ids[s.SpanID] = deriveServeHexID(s.SpanID+":"+m.trace.TraceID+":"+m.trace.SpanID, 8)
+	}
+	out := make([]cudaotlp.Span, len(template))
+	for i, s := range template {
+		s.TraceID = m.trace.TraceID
+		s.SpanID = ids[s.SpanID]
+		if id, ok := ids[s.ParentID]; ok {
+			s.ParentID = id
+		}
+		s.Attrs = maps.Clone(s.Attrs)
+		switch s.Attrs["span_kind"] {
+		case "step", "prefill":
+			s.Attrs["batch.row"] = m.firstRow
+			s.Attrs["request.id"] = m.trace.RequestID
+			s.Attrs["request.rows"] = m.rows
+			s.Attrs["request.phase"] = m.phase
+		case cudaotlp.SpanKindIKETStage:
+			if row, ok := s.Attrs["batch.row"].(int); ok && m.firstRow <= row && row < m.firstRow+m.rows {
+				s.Attrs["request.id"] = m.trace.RequestID
+			}
+		}
+		out[i] = s
+	}
+	return out
 }
 
 // close stops the goroutines after they export the queued steps, and frees
