@@ -64,6 +64,9 @@ EG_DEV void eg_tmem_dealloc_group(uint32_t taddr, uint32_t cols) {
 }
 
 // eg_tmem_commit_group commits prior asynchronous tcgen05.mma / tcgen05.cp operations.
+// The CTA_GROUP == 2 branch assumes a 2-CTA cluster (__cluster_dims__(2, 1, 1))
+// and hard-codes the pair CTA mask 0x3; larger clusters must derive the
+// 2-CTA pair mask from %cluster_ctarank (0x3u << (rank & ~1u)).
 template <int CTA_GROUP>
 EG_DEV void eg_tmem_commit_group(uint64_t* mbar) {
 #ifdef __CUDA_ARCH__
@@ -71,6 +74,8 @@ EG_DEV void eg_tmem_commit_group(uint64_t* mbar) {
     if constexpr (CTA_GROUP == 2) {
         // The CTA mask is an operand only with .multicast::cluster: ptxas
         // rejects "... .shared::cluster.b64 [bar], 3" with "Arguments mismatch".
+        // Mask 0x3 assumes a 2-CTA cluster (__cluster_dims__(2, 1, 1)); larger
+        // clusters must shift 0x3 by (cluster_ctarank & ~1).
         asm volatile("tcgen05.commit.cta_group::2.mbarrier::arrive::one.shared::cluster.multicast::cluster.b64 [%0], %1;"
                      :: "r"(s), "h"((uint16_t)0x3) : "memory");
     } else {
