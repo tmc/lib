@@ -665,6 +665,8 @@ total_delta_ns
 total_median_a_ns
 total_median_b_ns
 trace.level
+trace.mode
+trace.sample
 trace.selection_reason
 traced_faster
 traced_slower
