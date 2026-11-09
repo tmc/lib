@@ -154,11 +154,14 @@ func newEgraphIKETBuffer(init []byte) egraphIKETBuffer {
 }
 
 // An egraphStepLaunch is a generated launch of the decode step, in launch
-// order, with the layer it belongs to (-1 for the head).
+// order, with the layer it belongs to (-1 for the head), its role and,
+// for a megakernel, its stages' roles.
 type egraphStepLaunch struct {
 	egraphLaunch
-	name  string
-	layer int
+	name   string
+	layer  int
+	role   egraphRole
+	stages []egraphRole
 }
 
 func newEgraphIKET(p cudadevicetable.Profile, delay egraphIKETDelay) *egraphIKET {
@@ -261,14 +264,19 @@ func (eg *egraphDecoder) stepLaunches() []egraphStepLaunch {
 	return out
 }
 
-// bindLaunches records the step's launches, counts each kernel's launches
-// and sizes its buffer, and gives every megakernel launch its own buffer
-// in its last argument. It needs no device.
+// bindLaunches records the step's launches and their roles, counts each
+// kernel's launches and sizes its buffer, and gives every megakernel launch
+// its own buffer in its last argument. It needs no device.
 func (ik *egraphIKET) bindLaunches(eg *egraphDecoder) error {
 	ik.launches = eg.stepLaunches()
 	ik.megaBuf = make(map[int]int)
 	nmega := 0
-	for i, l := range ik.launches {
+	for i := range ik.launches {
+		l := &ik.launches[i]
+		var err error
+		if l.role, l.stages, err = eg.launchRoles(*l); err != nil {
+			return fmt.Errorf("e-graph iket: %w", err)
+		}
 		if _, ok := ik.sigs[l.plan]; l.plan != nil && !ok {
 			var mp *hopper.Megakernel
 			if m, ok := eg.megas[l.plan]; ok {
@@ -654,6 +662,7 @@ func (ik *egraphIKET) spans(eg *egraphDecoder, step, pos int, ts []egraphTiming)
 			"phase":             "decode",
 			"kernel.category":   "egraph_generated",
 			"kernel.name":       baseName(l.name),
+			"kernel.role":       l.role.role,
 			"layer.index":       l.layer,
 			"layer.section":     egraphSection(l.layer),
 			"duration_ns":       int64(t.end - t.start),
@@ -689,7 +698,7 @@ func (ik *egraphIKET) spans(eg *egraphDecoder, step, pos int, ts []egraphTiming)
 		}
 		attrs["iket.stage.skew_ns"] = int64(t.durs[len(t.durs)-1] - t.durs[0])
 		attrs["iket.max_warp_skew_ns"] = int64(t.skew)
-		body = append(body, cudaotlp.Span{TraceID: ik.traceID, SpanID: id, ParentID: g.id, Name: "cuda.kernel." + baseName(l.name), Start: t.start, End: max(t.end, t.start+1), Attrs: attrs})
+		body = append(body, cudaotlp.Span{TraceID: ik.traceID, SpanID: id, ParentID: g.id, Name: l.role.name(), Start: t.start, End: max(t.end, t.start+1), Attrs: attrs})
 		if mega {
 			for _, s := range t.stages {
 				if len(s.durs) == 0 {
@@ -702,6 +711,7 @@ func (ik *egraphIKET) spans(eg *egraphDecoder, step, pos int, ts []egraphTiming)
 					"iket.stage.name":   st.RegionName(),
 					"stage_name":        st.RegionName(),
 					"kernel.name":       m.Name,
+					"kernel.role":       l.stages[s.stage].role,
 					"layer.index":       l.layer,
 					"duration_ns":       int64(s.end - s.start),
 					"SampleRate":        1,
@@ -713,7 +723,7 @@ func (ik *egraphIKET) spans(eg *egraphDecoder, step, pos int, ts []egraphTiming)
 				ik.planAttrs(sa, l.plan)
 				ik.kernelAttrs(sa, st.Kernel)
 				body = append(body, cudaotlp.Span{TraceID: ik.traceID, SpanID: egraphSpanID(ik.traceID, fmt.Sprintf("stage.%d.%d.%d", step, i, s.stage), step),
-					ParentID: id, Name: "egraph.stage." + st.Name, Start: s.start, End: max(s.end, s.start+1), Attrs: sa})
+					ParentID: id, Name: "egraph.stage." + strings.Join(l.stages[s.stage].ops, "+"), Start: s.start, End: max(s.end, s.start+1), Attrs: sa})
 			}
 		}
 	}
