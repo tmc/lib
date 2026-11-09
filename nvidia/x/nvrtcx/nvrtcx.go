@@ -407,11 +407,25 @@ func WithStrictNVRTC() Option {
 	}
 }
 
+// NativeTarget returns the machine code target for a device of compute
+// capability major.minor: sm_XYa from compute capability 9.0 on, since
+// architecture-specific instructions such as wgmma and tcgen05 need the a
+// suffix, and sm_XY before it. Code for an sm_XYa target runs only on
+// devices of exactly that compute capability.
+func NativeTarget(major, minor int) string {
+	target := nvrtc.SmArch(major, minor)
+	if major >= 9 {
+		target += "a"
+	}
+	return target
+}
+
 // WithDeviceArch queries dev's compute capability and targets its physical GPU
-// architecture. When compiled with default OutputAuto, this generates native CUBIN
-// machine code while retaining PTX for inspection. Load automatically loads the CUBIN
-// onto the device, avoiding driver-side JIT compilation and preventing PTX version
-// incompatibilities.
+// architecture, as named by [NativeTarget]. When compiled with default OutputAuto,
+// this generates native CUBIN machine code while retaining PTX for inspection.
+// From compute capability 9.0 the PTX targets sm_XYa, so no other device can
+// JIT-compile it. Load automatically loads the CUBIN onto the device, avoiding
+// driver-side JIT compilation and preventing PTX version incompatibilities.
 func WithDeviceArch(dev *cuda.Device) Option {
 	if dev == nil {
 		return func(o *options) {
@@ -424,7 +438,14 @@ func WithDeviceArch(dev *cuda.Device) Option {
 			o.err = fmt.Errorf("nvrtcx: query device compute capability: %w", err)
 		}
 	}
-	return WithPhysicalArch(major, minor)
+	return deviceArch(major, minor)
+}
+
+func deviceArch(major, minor int) Option {
+	if major <= 0 || minor < 0 {
+		return WithPhysicalArch(major, minor)
+	}
+	return WithPhysicalArchTarget(NativeTarget(major, minor))
 }
 
 // WithFlag adds a compiler flag to the NVRTC compilation.

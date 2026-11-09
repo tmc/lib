@@ -130,7 +130,7 @@ func TestDS4IncludePrecedenceNative(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				physical := fmt.Sprintf("--gpu-architecture=sm_%d%d", major, minor)
+				physical := "--gpu-architecture=" + nvrtcx.NativeTarget(major, minor)
 				if !ds4HeaderHasFlag(flags, physical) {
 					t.Fatalf("actual device flags %v lack %s", flags, physical)
 				}

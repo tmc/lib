@@ -105,3 +105,13 @@ func ExampleWithContext() {
 	fmt.Println(opt != nil)
 	// Output: true
 }
+
+func ExampleNativeTarget() {
+	fmt.Println(nvrtcx.NativeTarget(8, 9))
+	fmt.Println(nvrtcx.NativeTarget(9, 0))
+	fmt.Println(nvrtcx.NativeTarget(12, 1))
+	// Output:
+	// sm_89
+	// sm_90a
+	// sm_121a
+}
