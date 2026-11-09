@@ -13,8 +13,8 @@ import (
 type WarpSpecializedConfig struct {
 	ProducerWarps        int  // e.g. 2 (64 threads issuing TMA cp.async.bulk.tensor)
 	ConsumerWarps        int  // e.g. 6 (192 threads running wgmma / tcgen05 / MMA)
-	ProducerMaxRegs      int  // e.g. 24 (via setmaxnreg.dec.sync.aligned)
-	ConsumerMaxRegs      int  // e.g. 232 (via setmaxnreg.inc.sync.aligned)
+	ProducerMaxRegs      int  // e.g. 24 (via setmaxnreg.dec.sync.aligned.u32)
+	ConsumerMaxRegs      int  // e.g. 232 (via setmaxnreg.inc.sync.aligned.u32)
 	RingBufferStages     int  // e.g. 3 (triple-buffered SMEM mbarrier ring)
 	EnableGridDepControl bool // PTX griddepcontrol.wait / griddepcontrol.launch_dependents
 	DynamicStageRegs     bool // Per-stage register reallocation hints
@@ -422,27 +422,39 @@ func emitWarpSpecMegakernelPrelude(cfg WarpSpecializedConfig) string {
 	var b strings.Builder
 	b.WriteString("#ifndef EG_WARPSPEC_MEGAKERNEL_PRELUDE\n")
 	b.WriteString("#define EG_WARPSPEC_MEGAKERNEL_PRELUDE\n\n")
+	// setmaxnreg exists only in the arch-specific instruction sets (sm_90a,
+	// sm_100a, sm_103a, sm_110a, sm_120a, sm_121a). Since CUDA 13.0,
+	// nvcc -arch=sm_90a also assembles generic compute_90 PTX, where ptxas
+	// rejects setmaxnreg, so __CUDA_ARCH__ >= 900 is not a sufficient guard.
+	b.WriteString(`#if defined(__CUDA_ARCH__) && !defined(EG_HOST_EMU) && !defined(EG_EMU) && \
+    (defined(__CUDA_ARCH_FEAT_SM90_ALL) || defined(__CUDA_ARCH_FEAT_SM100_ALL) || \
+     defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || \
+     defined(__CUDA_ARCH_FEAT_SM120_ALL) || defined(__CUDA_ARCH_FEAT_SM121_ALL))
+#define EG_WS_HAS_SETMAXNREG 1
+#else
+#define EG_WS_HAS_SETMAXNREG 0
+#endif
+
+`)
 	fmt.Fprintf(&b, `// Dynamic register handoff between TMA DMA producer warps (%d warps, %d regs)
 // and Tensor Core consumer warps (%d warps, %d regs).
 template <int R>
 EG_DEV void eg_ws_producer_reg_handoff() {
-#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 900) && !defined(EG_HOST_EMU) && !defined(EG_EMU)
-    asm volatile("setmaxnreg.dec.sync.aligned %%d;\n" :: "n"(%d));
+#if EG_WS_HAS_SETMAXNREG
     asm volatile("setmaxnreg.dec.sync.aligned.u32 %%0;\n" :: "n"(R));
 #endif
 }
 
 template <int R>
 EG_DEV void eg_ws_consumer_reg_handoff() {
-#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 900) && !defined(EG_HOST_EMU) && !defined(EG_EMU)
-    asm volatile("setmaxnreg.inc.sync.aligned %%d;\n" :: "n"(%d));
+#if EG_WS_HAS_SETMAXNREG
     asm volatile("setmaxnreg.inc.sync.aligned.u32 %%0;\n" :: "n"(R));
 #endif
 }
 
 template <int PROD_R, int CONS_R>
 EG_DEV void eg_ws_stage_reg_hint(bool is_producer) {
-#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 900) && !defined(EG_HOST_EMU) && !defined(EG_EMU)
+#if EG_WS_HAS_SETMAXNREG
     if (is_producer) {
         asm volatile("setmaxnreg.dec.sync.aligned.u32 %%0;\n" :: "n"(PROD_R));
     } else {
@@ -530,7 +542,7 @@ EG_DEV void eg_ws_ring_step(unsigned long long* full_bar, unsigned long long* em
 }
 
 #endif // EG_WARPSPEC_MEGAKERNEL_PRELUDE
-`, cfg.ProducerWarps, cfg.ProducerMaxRegs, cfg.ConsumerWarps, cfg.ConsumerMaxRegs, cfg.ProducerMaxRegs, cfg.ConsumerMaxRegs)
+`, cfg.ProducerWarps, cfg.ProducerMaxRegs, cfg.ConsumerWarps, cfg.ConsumerMaxRegs)
 	return b.String()
 }
 
@@ -554,8 +566,8 @@ func (wm *WarpSpecializedMegakernel) buildPTXPreview() string {
 	b.WriteString("    fence.mbarrier_init.release.cluster;\n    bar.sync 0;\n\n")
 	fmt.Fprintf(&b, "    // Warp-specialized dynamic register handoff (producer warps 0..%d vs consumer warps %d..7)\n",
 		cfg.ProducerWarps-1, cfg.ProducerWarps)
-	fmt.Fprintf(&b, "    setmaxnreg.dec.sync.aligned %d;\n", cfg.ProducerMaxRegs)
-	fmt.Fprintf(&b, "    setmaxnreg.inc.sync.aligned %d;\n\n", cfg.ConsumerMaxRegs)
+	fmt.Fprintf(&b, "    setmaxnreg.dec.sync.aligned.u32 %d;\n", cfg.ProducerMaxRegs)
+	fmt.Fprintf(&b, "    setmaxnreg.inc.sync.aligned.u32 %d;\n\n", cfg.ConsumerMaxRegs)
 
 	for i, st := range wm.Stages {
 		hint := wm.StageHints[i]

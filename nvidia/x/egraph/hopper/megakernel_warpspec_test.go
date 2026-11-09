@@ -172,8 +172,10 @@ func TestWarpSpecializedMegakernelCodegenAndPTX(t *testing.T) {
 	ptxSrc := wm.PTXPreview()
 
 	wantCUDASubstrings := []string{
-		`asm volatile("setmaxnreg.dec.sync.aligned %d;\n" :: "n"(24));`,
-		`asm volatile("setmaxnreg.inc.sync.aligned %d;\n" :: "n"(232));`,
+		`asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(R));`,
+		`asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(R));`,
+		`eg_ws_producer_reg_handoff<24>();`,
+		`eg_ws_consumer_reg_handoff<232>();`,
 		`griddepcontrol.wait;`,
 		`griddepcontrol.launch_dependents;`,
 		`mbarrier.init.shared.b64`,
@@ -192,8 +194,8 @@ func TestWarpSpecializedMegakernelCodegenAndPTX(t *testing.T) {
 	wantPTXSubstrings := []string{
 		`griddepcontrol.wait;`,
 		`griddepcontrol.launch_dependents;`,
-		`setmaxnreg.dec.sync.aligned 24;`,
-		`setmaxnreg.inc.sync.aligned 232;`,
+		`setmaxnreg.dec.sync.aligned.u32 24;`,
+		`setmaxnreg.inc.sync.aligned.u32 232;`,
 		`mbarrier.init.shared.b64`,
 		`cp.async.bulk.tensor.2d.shared::cluster.global.mbarrier::complete_tx::bytes`,
 		`mbarrier.try_wait.parity.shared.b64`,
