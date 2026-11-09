@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -430,5 +431,64 @@ func checkErrorBody(t *testing.T, body []byte, param, code, message string) {
 	}
 	if msg, _ := resp.Error["message"].(string); !strings.Contains(msg, message) {
 		t.Errorf("error message %q, want it to contain %q", msg, message)
+	}
+}
+
+// noFlushRecorder is a ResponseWriter that cannot stream.
+type noFlushRecorder struct{ w *httptest.ResponseRecorder }
+
+func (r noFlushRecorder) Header() http.Header         { return r.w.Header() }
+func (r noFlushRecorder) Write(b []byte) (int, error) { return r.w.Write(b) }
+func (r noFlushRecorder) WriteHeader(code int)        { r.w.WriteHeader(code) }
+
+// TestCompletionsErrorBodies checks that failures outside request
+// validation also answer with an OpenAI error body.
+func TestCompletionsErrorBodies(t *testing.T) {
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	tests := []struct {
+		name       string
+		method     string
+		ctx        context.Context
+		noFlush    bool
+		continuous bool
+		status     int
+		code       string
+		message    string
+	}{
+		{name: "method", method: http.MethodGet, status: http.StatusMethodNotAllowed, message: "method GET not allowed"},
+		{name: "canceled waiting for a slot", ctx: canceled, status: http.StatusRequestTimeout, code: "timeout", message: "waiting for inference slot"},
+		{name: "streaming unsupported", noFlush: true, continuous: true, status: http.StatusInternalServerError, message: "streaming is unsupported"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := NewTelemetryServer(&ModelEngine{}, Config{Name: "test"})
+			if tt.continuous {
+				sched, err := continuousbatch.New(&scriptBackend{text: "abc"}, continuousbatch.Config{MaxActive: 1, MaxQueue: 1, MaxBatch: 1, TokenBuffer: 16})
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = sched.Close() })
+				srv.continuous = sched
+			}
+			method := cmp.Or(tt.method, http.MethodPost)
+			req := httptest.NewRequest(method, "/v1/chat/completions", strings.NewReader(`{"prompt":"p","max_tokens":2,"stream":true}`))
+			if tt.ctx != nil {
+				req = req.WithContext(tt.ctx)
+			}
+			rec := httptest.NewRecorder()
+			var w http.ResponseWriter = rec
+			if tt.noFlush {
+				w = noFlushRecorder{rec}
+			}
+			srv.ServeHTTP(w, req)
+			if rec.Code != tt.status {
+				t.Fatalf("status %d, want %d: %s", rec.Code, tt.status, rec.Body)
+			}
+			if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+				t.Errorf("Content-Type = %q, want application/json", ct)
+			}
+			checkErrorBody(t, rec.Body.Bytes(), "", tt.code, tt.message)
+		})
 	}
 }

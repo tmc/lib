@@ -357,7 +357,8 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 		return
 	}
 	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		w.Header().Set("Allow", "POST, OPTIONS")
+		writeError(w, http.StatusMethodNotAllowed, ErrorDetail{Message: fmt.Sprintf("method %s not allowed; use POST", r.Method), Type: "invalid_request_error"})
 		return
 	}
 	reqCtx := r.Context()
@@ -367,7 +368,7 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 	}
 	traceDefaults, err := traceOptionsFromSettings(traceSnapshot)
 	if err != nil {
-		http.Error(w, "invalid tracing defaults", http.StatusInternalServerError)
+		writeError(w, http.StatusInternalServerError, ErrorDetail{Message: fmt.Sprintf("invalid tracing defaults: %v", err), Type: "server_error"})
 		return
 	}
 	if traceOpts, present, err := IKETTraceOptionsFromHeadersWithDefaults(r.Header, traceDefaults); err == nil && present {
@@ -462,7 +463,7 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 	if !target.Local || s.continuous == nil {
 		releaseSlot, err = s.acquireRequestSlot(r.Context(), reqID, strings.TrimSpace(req.User), "chat_completion", req.Stream)
 		if err != nil {
-			http.Error(w, "request canceled while waiting for inference slot", http.StatusRequestTimeout)
+			writeError(w, http.StatusRequestTimeout, ErrorDetail{Message: fmt.Sprintf("request canceled while waiting for inference slot: %v", err), Type: "server_error", Code: nullable("timeout")})
 			return
 		}
 	}
@@ -477,7 +478,7 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 	if req.Stream {
 		flusher, ok := w.(http.Flusher)
 		if !ok {
-			http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+			writeError(w, http.StatusInternalServerError, ErrorDetail{Message: "streaming is unsupported by this connection", Type: "server_error"})
 			return
 		}
 		object := "chat.completion.chunk"
