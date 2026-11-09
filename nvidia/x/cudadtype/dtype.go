@@ -91,11 +91,11 @@ func (d DType) CType() string {
 func (d DType) Round(f float32) float32 {
 	switch d {
 	case BF16:
-		return fromBF16(toBF16(f))
+		return BF16frombits(BF16bits(f))
 	case F16:
-		return fromF16(toF16(f))
+		return F16frombits(F16bits(f))
 	case E4M3:
-		return fromE4M3(toE4M3(f))
+		return E4M3frombits(E4M3bits(f))
 	}
 	return f
 }

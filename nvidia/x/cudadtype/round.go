@@ -2,9 +2,9 @@ package cudadtype
 
 import "math"
 
-// toBF16 returns the bfloat16 encoding of f, rounded to nearest even.
-// NaN becomes 0x7fc0 with f's sign.
-func toBF16(f float32) uint16 {
+// BF16bits returns the bfloat16 encoding of f, rounded to nearest even
+// as cvt.rn.bf16.f32 does. NaN encodes as 0x7fc0 with f's sign.
+func BF16bits(f float32) uint16 {
 	u := math.Float32bits(f)
 	if u&0x7fffffff > 0x7f800000 {
 		return 0x7fc0 | uint16(u>>16)&0x8000
@@ -13,10 +13,14 @@ func toBF16(f float32) uint16 {
 	return uint16(u >> 16)
 }
 
-func fromBF16(b uint16) float32 { return math.Float32frombits(uint32(b) << 16) }
+// BF16frombits returns the value of the bfloat16 encoding b.
+// It is exact, and a NaN keeps its payload.
+func BF16frombits(b uint16) float32 { return math.Float32frombits(uint32(b) << 16) }
 
-// toF16 returns the IEEE binary16 encoding of f, rounded to nearest even.
-func toF16(f float32) uint16 {
+// F16bits returns the IEEE binary16 encoding of f, rounded to nearest even
+// as cvt.rn.f16.f32 does. Finite values that round past 65504 encode as
+// infinity. NaN encodes as 0x7e00 with f's sign.
+func F16bits(f float32) uint16 {
 	u := math.Float32bits(f)
 	s, a := uint16(u>>16)&0x8000, u&0x7fffffff
 	switch {
@@ -34,7 +38,9 @@ func toF16(f float32) uint16 {
 	return s | uint16(r)
 }
 
-func fromF16(h uint16) float32 {
+// F16frombits returns the value of the IEEE binary16 encoding h.
+// It is exact, and a NaN keeps its payload.
+func F16frombits(h uint16) float32 {
 	s := uint32(h&0x8000) << 16
 	e := uint32(h>>10) & 31
 	m := uint32(h & 0x3ff)
@@ -51,9 +57,12 @@ func fromF16(h uint16) float32 {
 	return math.Float32frombits(s | (e+112)<<23 | m<<13)
 }
 
-// toE4M3 encodes f as float8_e4m3fn, rounding to nearest even and
-// saturating finite overflow to ±448. NaN encodes as 0x7f with f's sign.
-func toE4M3(f float32) uint8 {
+// E4M3bits returns the float8_e4m3fn encoding of f, rounded to nearest even
+// and saturating finite values and infinities to ±448, as
+// cvt.rn.satfinite.e4m3x2.f32 does. NaN encodes as 0x7f with f's sign.
+// PyTorch's .to(torch.float8_e4m3fn) differs only above 464 in magnitude,
+// where it returns NaN.
+func E4M3bits(f float32) uint8 {
 	bits := math.Float32bits(f)
 	sign := uint8(bits>>24) & 0x80
 	a := bits & 0x7fffffff
@@ -83,8 +92,9 @@ func toE4M3(f float32) uint8 {
 	return sign | uint8(e<<3) | uint8(m)
 }
 
-// fromE4M3 decodes a float8_e4m3fn encoding. 0x7f and 0xff are NaN.
-func fromE4M3(b uint8) float32 {
+// E4M3frombits returns the value of the float8_e4m3fn encoding b.
+// 0x7f and 0xff are NaN; every other encoding is finite.
+func E4M3frombits(b uint8) float32 {
 	e, m := int(b>>3)&15, int(b&7)
 	var v float32
 	switch {

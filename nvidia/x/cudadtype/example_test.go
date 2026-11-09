@@ -17,3 +17,52 @@ func Example() {
 	// bf16 16 uint16_t 1
 	// e2m1 4
 }
+
+func ExampleBF16bits() {
+	fmt.Printf("%#04x %#04x\n", cudadtype.BF16bits(1), cudadtype.BF16bits(-2.5))
+	fmt.Printf("%#04x\n", cudadtype.BF16bits(1+1.0/256)) // a tie rounds to even
+	// Output:
+	// 0x3f80 0xc020
+	// 0x3f80
+}
+
+func ExampleBF16frombits() {
+	fmt.Println(cudadtype.BF16frombits(0x3f80), cudadtype.BF16frombits(0xc020))
+	// Output: 1 -2.5
+}
+
+func ExampleF16bits() {
+	fmt.Printf("%#04x %#04x\n", cudadtype.F16bits(1), cudadtype.F16bits(65504))
+	fmt.Printf("%#04x\n", cudadtype.F16bits(65520)) // rounds past the largest finite value
+	// Output:
+	// 0x3c00 0x7bff
+	// 0x7c00
+}
+
+func ExampleF16frombits() {
+	fmt.Println(cudadtype.F16frombits(0x3c00), cudadtype.F16frombits(0x0001))
+	// Output: 1 5.9604645e-08
+}
+
+func ExampleE4M3bits() {
+	fmt.Printf("%#02x %#02x\n", cudadtype.E4M3bits(1), cudadtype.E4M3bits(-1.5))
+	fmt.Printf("%#02x\n", cudadtype.E4M3bits(1000)) // saturates to 448
+	// Output:
+	// 0x38 0xbc
+	// 0x7e
+}
+
+func ExampleE4M3frombits() {
+	fmt.Println(cudadtype.E4M3frombits(0x38), cudadtype.E4M3frombits(0x7e), cudadtype.E4M3frombits(0x7f))
+	// Output: 1 448 NaN
+}
+
+func ExampleDType_Round() {
+	for _, d := range []cudadtype.DType{cudadtype.BF16, cudadtype.F16, cudadtype.E4M3} {
+		fmt.Println(d, d.Round(0.3), d.Round(5))
+	}
+	// Output:
+	// bf16 0.30078125 5
+	// f16 0.30004883 5
+	// e4m3 0.3125 5
+}

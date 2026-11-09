@@ -134,16 +134,16 @@ func TestRound(t *testing.T) {
 // rounds back to itself.
 func TestRoundIdempotent(t *testing.T) {
 	for b := range 1 << 16 {
-		if f := fromBF16(uint16(b)); f == f && toBF16(f) != uint16(b) {
-			t.Fatalf("bf16 %#04x -> %v -> %#04x", b, f, toBF16(f))
+		if f := BF16frombits(uint16(b)); f == f && BF16bits(f) != uint16(b) {
+			t.Fatalf("bf16 %#04x -> %v -> %#04x", b, f, BF16bits(f))
 		}
-		if f := fromF16(uint16(b)); f == f && toF16(f) != uint16(b) {
-			t.Fatalf("f16 %#04x -> %v -> %#04x", b, f, toF16(f))
+		if f := F16frombits(uint16(b)); f == f && F16bits(f) != uint16(b) {
+			t.Fatalf("f16 %#04x -> %v -> %#04x", b, f, F16bits(f))
 		}
 	}
 	for b := range 1 << 8 {
-		if f := fromE4M3(uint8(b)); f == f && toE4M3(f) != uint8(b) {
-			t.Fatalf("e4m3 %#02x -> %v -> %#02x", b, f, toE4M3(f))
+		if f := E4M3frombits(uint8(b)); f == f && E4M3bits(f) != uint8(b) {
+			t.Fatalf("e4m3 %#02x -> %v -> %#02x", b, f, E4M3bits(f))
 		}
 	}
 }
