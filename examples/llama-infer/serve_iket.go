@@ -3215,6 +3215,13 @@ type serveTraceJob struct {
 	testDelayTicks [2]uint64
 }
 
+// newServeRequestTrace returns the host side of request tracing for step s:
+// a ring of ring buffer indexes, the job channel and the bounded export
+// queue. enableRequestTrace adds the device buffers.
+func newServeRequestTrace(s *serveStep, cfg iket.Config, ring int) *serveRequestTrace {
+	return &serveRequestTrace{step: s, cfg: cfg, ring: newTraceRing(ring), jobs: make(chan *serveTraceJob, ring), queue: newDecodedTraceQueue(requestTraceExportQueue), done: make(chan struct{})}
+}
+
 // enableRequestTrace allocates ring device buffers in the IKET buffer
 // layout and starts the export goroutine. The kernels must be compiled
 // with IKET.
@@ -3233,8 +3240,7 @@ func (s *serveStep) enableRequestTrace(ring int) error {
 	if err != nil {
 		return fmt.Errorf("serve request trace: %w", err)
 	}
-	rt := &serveRequestTrace{step: s, cfg: cfg, ring: newTraceRing(ring), jobs: make(chan *serveTraceJob, ring), queue: &decodedTraceQueue{}, done: make(chan struct{})}
-	rt.queue.cond = sync.NewCond(&rt.queue.mu)
+	rt := newServeRequestTrace(s, cfg, ring)
 	rt.template = cudamem.AllocIn[byte](s.arena, "serve-trace-template", len(raw))
 	for i := range ring {
 		rt.bufs = append(rt.bufs, cudamem.AllocIn[byte](s.arena, fmt.Sprintf("serve-trace-buffer-%d", i), len(raw)))
@@ -3457,12 +3463,18 @@ func (rt *serveRequestTrace) decodeLoop() {
 
 // enqueueDecoded follows slot release. Header export overload is independent of
 // the retained flight snapshot, and every refused header reservation is closed.
+// It never blocks: a step that finds the queue full goes unexported, and each
+// of its requests counts the suppression.
 func (rt *serveRequestTrace) enqueueDecoded(d *decodedTraceJob) {
 	if rt.queue.put(d) {
 		return
 	}
+	reason := traceSuppressExportQueue
+	if rt.flight != nil {
+		reason = "flight_export_queue"
+	}
 	for _, m := range d.job.members {
-		m.trace.suppressStep("flight_export_queue")
+		m.trace.suppressStep(reason)
 	}
 	if rt.flight != nil {
 		rt.flight.report(errors.New("serve flight recorder: header export queue capacity exceeded"))
@@ -3480,8 +3492,22 @@ func (rt *serveRequestTrace) exportLoop() {
 	}
 }
 
-// A decodedTraceQueue never waits for exportLoop. Flight recording supplies a
-// positive capacity; legacy request-only tracing retains its existing policy.
+// requestTraceExportQueue is the capacity of the request-only export queue.
+// Each queued step holds a decoded IKET trace, and the queue drains only as
+// fast as exportLoop builds spans, so a full queue means export is that many
+// steps behind and admitting steps faster than it writes them; a deeper queue
+// would hold more memory and write traces later without exporting more. 32 is
+// 1.6 s of the default budget of 20 traced steps a second, and about 20 s of
+// export on an L4 host, where a step of Llama-3.2-1B with sub-stages takes
+// about 0.6 s to export.
+//
+// A full queue refuses the newest step, as ring_full and step_rate do, rather
+// than revoking a step it has accepted: the oldest is the next one exportLoop
+// takes, and its requests have been waiting on it longest.
+const requestTraceExportQueue = 32
+
+// A decodedTraceQueue never waits for exportLoop. It holds at most limit
+// jobs; zero means no limit.
 type decodedTraceQueue struct {
 	limit  int
 	mu     sync.Mutex
@@ -3490,6 +3516,13 @@ type decodedTraceQueue struct {
 	closed bool
 }
 
+func newDecodedTraceQueue(limit int) *decodedTraceQueue {
+	q := &decodedTraceQueue{limit: limit}
+	q.cond = sync.NewCond(&q.mu)
+	return q
+}
+
+// put adds d unless the queue is closed or full, and reports whether it did.
 func (q *decodedTraceQueue) put(d *decodedTraceJob) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()

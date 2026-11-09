@@ -112,17 +112,12 @@ func TestRequestTracePinnedSettings(t *testing.T) {
 	}
 }
 
-// TestRequestTraceStepExportShared exports one traced decode step of 16
-// requests, as the export goroutine does. It must build the step's span
-// hierarchy once, not once per request, and give each request a complete
-// copy in its own trace: its trace ID, span IDs no other trace uses, its
-// request span as the step span's parent, its row on the step span, and
-// request.id on the warp spans of its row only. IKET records CTAs 0-3, so
-// only the first four requests have warp spans of their own.
-func TestRequestTraceStepExportShared(t *testing.T) {
-	const c = 16
+// syntheticDecodeStep returns a serving step of one layer, the shape of a
+// decode step of the given rows, and a decoded IKET trace of it in which
+// every non-GEMM stage ran in CTAs 0-3, one warp each.
+func syntheticDecodeStep(rows int) (*serveStep, serveShape, *iket.Trace) {
 	step := &serveStep{cfg: ModelConfig{HiddenSize: 512, IntermediateSize: 1024, NumHiddenLayers: 1, NumAttentionHeads: 8, NumKeyValueHeads: 2, VocabSize: 256, MaxSeqLen: 256}, layers: make([]serveLayer, 1)}
-	sh := serveShape{rows: c, outputs: c, singles: c}
+	sh := serveShape{rows: rows, outputs: rows, singles: rows}
 	tr := &iket.Trace{}
 	for cta := range 4 {
 		tr.LocationTable = append(tr.LocationTable, iket.Location{SMID: cta, CTAID: [3]int{cta, 0, 0}})
@@ -140,6 +135,19 @@ func TestRequestTraceStepExportShared(t *testing.T) {
 		}
 	}
 	tr.Launches = []iket.Launch{{KernelName: "llama_serve_step", GridDimX: 4, GridDimY: 2, GridDimZ: 1, BlockDimX: 1024, BlockDimY: 1, BlockDimZ: 1, Ranges: ranges}}
+	return step, sh, tr
+}
+
+// TestRequestTraceStepExportShared exports one traced decode step of 16
+// requests, as the export goroutine does. It must build the step's span
+// hierarchy once, not once per request, and give each request a complete
+// copy in its own trace: its trace ID, span IDs no other trace uses, its
+// request span as the step span's parent, its row on the step span, and
+// request.id on the warp spans of its row only. IKET records CTAs 0-3, so
+// only the first four requests have warp spans of their own.
+func TestRequestTraceStepExportShared(t *testing.T) {
+	const c = 16
+	step, sh, tr := syntheticDecodeStep(c)
 
 	tracer := newRequestTracer(requestTraceOptions{Enabled: true, MaxConcurrent: c, Dir: t.TempDir()}, true)
 	traces := make([]*requestTrace, c)
@@ -217,5 +225,76 @@ func TestRequestTraceStepExportShared(t *testing.T) {
 		if (tagged > 0) != (i < 4) {
 			t.Errorf("trace %d has %d warp spans with its request.id", i, tagged)
 		}
+	}
+}
+
+// TestRequestTraceExportQueueBound decodes ten times more traced steps of
+// one request than the export queue holds, with nothing exporting them. The
+// queue must never hold more than requestTraceExportQueue steps, refuse the
+// rest without blocking, and count each refusal; once exported, the trace
+// must be well-formed, hold the steps the queue kept and record the ones it
+// refused.
+func TestRequestTraceExportQueueBound(t *testing.T) {
+	const steps = 10 * requestTraceExportQueue
+	step, sh, tr := syntheticDecodeStep(1)
+	tracer := newRequestTracer(requestTraceOptions{Enabled: true, Dir: t.TempDir(), MaxStepsPerSecond: steps}, true)
+	rtr, why := tracer.admit(traceHeaders(traceHeader, "iket"), "req", true)
+	if rtr == nil {
+		t.Fatal(why)
+	}
+	rt := newServeRequestTrace(step, defaultServeIKETDeepConfig(), 1)
+	ring := rt.ring
+	for id := range steps {
+		plan := newServeStepTrace(1, []*requestTrace{rtr})
+		plan.outputs = []int{0}
+		slot, members := planTracedStep(int64(id), plan.members, ring, time.Now())
+		if slot < 0 {
+			t.Fatalf("step %d was not traced: %+v", id, tracer.metrics())
+		}
+		ring.release(slot)
+		rt.enqueueDecoded(&decodedTraceJob{job: &serveTraceJob{id: int64(id), slot: slot, sh: sh, plan: plan, members: members, hostStartNs: 1_000_000_000}, tr: tr})
+		if n := len(rt.queue.q); n > requestTraceExportQueue {
+			t.Fatalf("after step %d the export queue holds %d steps, want at most %d", id, n, requestTraceExportQueue)
+		}
+	}
+	const dropped = steps - requestTraceExportQueue
+	if n := tracer.metrics().Suppressed[traceSuppressExportQueue]; n != dropped {
+		t.Errorf("/debug/traces counts %d %s suppressions, want %d", n, traceSuppressExportQueue, dropped)
+	}
+	go rt.exportLoop()
+	rt.queue.close()
+	<-rt.done
+	rtr.finish()
+	waitDone(t, rtr)
+	if rtr.err != nil {
+		t.Fatal(rtr.err)
+	}
+	data, err := os.ReadFile(rtr.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spans, err := cudaotlp.ReadSpansJSONL(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inspectTrace(t, spans)
+	stepSpans := 0
+	for _, s := range spans {
+		if s.Attrs["span_kind"] == cudaotlp.SpanKindStep {
+			stepSpans++
+		}
+	}
+	root := spans[0].Attrs
+	for k, want := range map[string]int{
+		"request.steps":                         steps,
+		"request.traced_steps":                  requestTraceExportQueue,
+		"request.suppressed_steps.export_queue": dropped,
+	} {
+		if got := fmt.Sprint(root[k]); got != fmt.Sprint(want) {
+			t.Errorf("request span %s = %s, want %d", k, got, want)
+		}
+	}
+	if stepSpans != requestTraceExportQueue {
+		t.Errorf("trace holds %d step spans, want %d", stepSpans, requestTraceExportQueue)
 	}
 }

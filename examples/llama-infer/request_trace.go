@@ -60,13 +60,14 @@ const (
 
 // Reasons a request or a step goes untraced.
 const (
-	traceSuppressDisabled    = "disabled"    // -trace-requests is unset
-	traceSuppressInvalid     = "invalid"     // the header value is unknown
-	traceSuppressToken       = "token"       // the token is missing or wrong
-	traceSuppressUnsupported = "unsupported" // the backend cannot trace
-	traceSuppressBudget      = "budget"      // too many traced requests
-	traceSuppressStepRate    = "step_rate"   // too many traced steps this second
-	traceSuppressRingFull    = "ring_full"   // no free device buffer
+	traceSuppressDisabled    = "disabled"     // -trace-requests is unset
+	traceSuppressInvalid     = "invalid"      // the header value is unknown
+	traceSuppressToken       = "token"        // the token is missing or wrong
+	traceSuppressUnsupported = "unsupported"  // the backend cannot trace
+	traceSuppressBudget      = "budget"       // too many traced requests
+	traceSuppressStepRate    = "step_rate"    // too many traced steps this second
+	traceSuppressRingFull    = "ring_full"    // no free device buffer
+	traceSuppressExportQueue = "export_queue" // the export queue is full
 )
 
 // requestTraceOptions configures per-request tracing.
