@@ -211,8 +211,10 @@ func TestRoundE2M1(t *testing.T) {
 	if got := E2M1.Round(-0.1); got != 0 || !math.Signbit(float64(got)) {
 		t.Errorf("E2M1.Round(-0.1) = %v, want -0", got)
 	}
-	if got := E2M1.Round(float32(math.NaN())); got == got {
-		t.Errorf("E2M1.Round(NaN) = %v, want NaN", got)
+	for _, nan := range []float32{float32(math.NaN()), float32(-math.NaN())} {
+		if got := E2M1.Round(nan); got != 6 {
+			t.Errorf("E2M1.Round(%v) = %v, want 6", nan, got)
+		}
 	}
 	for _, u := range codecInputs() {
 		f := math.Float32frombits(u)
