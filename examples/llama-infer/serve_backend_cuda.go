@@ -314,12 +314,7 @@ func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow, decodeS
 		b.step.traceITLStart = time.Time{}
 	}
 	logging := b.step.stepLog != nil
-	stepBudget := serveStepRowBudget(len(decode), max(snapshot.Prefill.ChunkRows, snapshot.Prefill.BurstPrefillTokens))
-	promptLimit := stepBudget
-	if len(decode) > 0 {
-		promptLimit = min(max(0, stepBudget-len(decode)), snapshot.Prefill.PromptRowsPerStep)
-	}
-	reason := "capacity"
+	promptLimit, reason := servePromptRowLimit(snapshot, len(decode))
 	limit := len(decode) + promptLimit
 	if len(decode) == 0 {
 		limit = promptLimit
@@ -394,6 +389,14 @@ func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow, decodeS
 		b.step.tracePhase = "prefill"
 	} else if len(rows) == len(decode) {
 		b.step.tracePhase = "decode"
+	}
+	if snapshot.Scheduler.AdmissionLog {
+		writeServeAdmissionLog(struct {
+			StepID             uint64 `json:"step_id"`
+			SettingsGeneration uint64 `json:"settings_generation"`
+			Reason             string `json:"reason"`
+			PromptLimit        int    `json:"prompt_limit"`
+		}{stepID, snapshot.Generation, reason, promptLimit})
 	}
 	next, err := b.step.runTraced(ctx, rows, outputs, plan)
 	b.mu.Lock()

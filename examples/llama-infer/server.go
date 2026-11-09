@@ -146,6 +146,7 @@ type RuntimeSchedulingTelemetry struct {
 	ResourceVersions   map[string]string     `json:"resource_versions,omitempty"`
 	BurstPrefillTokens int                   `json:"serve_burst_prefill_tokens"`
 	BurstPrefillError  string                `json:"serve_burst_prefill_error,omitempty"`
+	AdmissionPolicy    serveAdmissionPolicy  `json:"admission_policy"`
 	ServingMode        string                `json:"serving_mode"`
 	ServingError       string                `json:"serving_error,omitempty"`
 	RequestQueue       RequestQueueTelemetry `json:"request_queue"`
@@ -383,7 +384,7 @@ func NewTelemetryServer(engine *ModelEngine, cfg Config) *TelemetryServer {
 					return s
 				}
 			}
-			scheduler, err := newServingScheduler(backend, continuousbatch.Config{Settings: s.settings, MaxActive: slots, MaxQueue: 4 * slots, MaxBatch: slots, BatchWait: servingBatchWait, TokenBuffer: 1024, PrefillWorkers: 4})
+			scheduler, err := newServingScheduler(backend, continuousbatch.Config{Settings: s.settings, MaxActive: slots, MaxQueue: 4 * slots, MaxBatch: slots, BatchWait: servingBatchWait, ObserveAdmission: serveSchedulerAdmission, TokenBuffer: 1024, PrefillWorkers: 4})
 			if err != nil {
 				s.continuousInitErr = fmt.Errorf("initialize continuous serving scheduler: %w", err)
 				if backend != nil {
@@ -1239,15 +1240,18 @@ func (s *TelemetryServer) runtimeSchedulingTelemetry() RuntimeSchedulingTelemetr
 	}
 	burstTokens := defaultServeSettingsSnapshot().Prefill.BurstPrefillTokens
 	var burstError string
+	policy := admissionPolicyFromSnapshot(defaultServeSettingsSnapshot())
 	var generation uint64
 	var versions map[string]string
 	if s.settings != nil {
 		snap := s.settings.Snapshot()
 		generation = snap.Generation
 		burstTokens, burstError = snap.Prefill.BurstPrefillTokens, ""
+		p := snap.Scheduler
+		policy = serveAdmissionPolicy{BurstCoalesceMS: p.BurstCoalesceMS, StepBudgetMS: p.StepBudgetMS, StepBudgetMult: p.StepBudgetMult, DecodeBaseMS: p.DecodeBaseMS, DecodeRowMS: p.DecodeRowMS, PromptRowMS: p.PromptRowMS}
 		versions = map[string]string{"scheduler": snap.Scheduler.Version, "prefill": snap.Prefill.Version, "admission": snap.Admission.Version, "tracing": snap.Tracing.Version, "sampling": snap.Sampling.Version, "model": snap.Model.Version, "server": snap.Server.Version, "compiler": snap.Compiler.Version}
 	}
-	return RuntimeSchedulingTelemetry{SettingsGeneration: generation, ResourceVersions: versions, BurstPrefillTokens: burstTokens, BurstPrefillError: burstError, RequestQueue: queue, Speculation: speculation, ServingMode: mode, ServingError: initError}
+	return RuntimeSchedulingTelemetry{SettingsGeneration: generation, ResourceVersions: versions, BurstPrefillTokens: burstTokens, BurstPrefillError: burstError, AdmissionPolicy: policy, RequestQueue: queue, Speculation: speculation, ServingMode: mode, ServingError: initError}
 }
 
 func (s *TelemetryServer) memoryTelemetry() MemoryTelemetryResponse {

@@ -54,16 +54,6 @@ type serveKernels struct {
 }
 
 const (
-	// servePrefillRows is the default row budget of a prefill-only step
-	// (with no decode rows).
-	servePrefillRows = 512
-	// serveMixedRows bounds the rows of a mixed step (carrying decode and
-	// prompt rows).
-	serveMixedRows = 512
-	// serveMaxPrefillRows is the largest prefill-only step row budget.
-	serveMaxPrefillRows = 4096
-	// serveDecodeRows is the most sequences one decode step carries.
-	serveDecodeRows = 64
 	// serveOutputRows is the most rows of one step that produce a token:
 	// every decoding sequence and the prompts whose prefill ends there.
 	serveOutputRows = 2 * serveDecodeRows
@@ -78,18 +68,6 @@ const (
 	serveTuneWarmup          = 2
 	serveTuneReps            = 5
 )
-
-// serveStepRowBudget returns the row budget of a step with decodeRows decode
-// rows when prefill-only steps have budget prefillOnlyRows.
-func serveStepRowBudget(decodeRows, prefillOnlyRows int) int {
-	if decodeRows > 0 {
-		return serveMixedRows
-	}
-	if prefillOnlyRows <= 0 {
-		return servePrefillRows
-	}
-	return prefillOnlyRows
-}
 
 var (
 	// serveFP8SmoothMinW is the SmoothQuant clamp floor for RMSNorm channel

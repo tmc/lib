@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -206,11 +207,15 @@ func TestSlowConsumerAndQueuePressure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(10 * time.Millisecond)
-	for range slow.Tokens {
+	select {
+	case err := <-slow.Done:
+		if !errors.Is(err, ErrSlowConsumer) {
+			t.Fatalf("slow consumer error = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("slow consumer did not finish")
 	}
-	if err := <-slow.Done; !errors.Is(err, ErrSlowConsumer) {
-		t.Fatalf("slow consumer error = %v", err)
+	for range slow.Tokens {
 	}
 
 	blocker, _ := s.Submit(context.Background(), Request{ID: "blocker", MaxTokens: 20})
@@ -251,26 +256,103 @@ func TestCanceledSubmitDoesNotConsumeQueueCapacity(t *testing.T) {
 	}
 }
 
+type sharedHTTPBatchBackend struct {
+	fakeBackend
+	prefillCount  int
+	allPrefills   chan struct{}
+	firstDecode   chan int
+	releaseDecode chan struct{}
+	decodeOnce    sync.Once
+}
+
+func (b *sharedHTTPBatchBackend) Prefill(ctx context.Context, state *State) (Token, error) {
+	b.mu.Lock()
+	b.prefillCount++
+	if b.prefillCount == 4 {
+		close(b.allPrefills)
+	}
+	b.mu.Unlock()
+	select {
+	case <-b.allPrefills:
+		state.KV = new(int)
+		return Token{ID: 1, Text: "1"}, nil
+	case <-ctx.Done():
+		return Token{}, ctx.Err()
+	}
+}
+
+func (b *sharedHTTPBatchBackend) DecodeBatch(ctx context.Context, states []*State) []Result {
+	b.decodeOnce.Do(func() {
+		b.firstDecode <- len(states)
+		select {
+		case <-b.releaseDecode:
+		case <-ctx.Done():
+		}
+	})
+	return b.fakeBackend.DecodeBatch(ctx, states)
+}
+
 func TestHTTPRequestsReachSharedDecodeBatch(t *testing.T) {
-	backend := &fakeBackend{prefill: 2 * time.Millisecond, decode: time.Millisecond}
-	s := newTestScheduler(t, backend, Config{MaxActive: 8, MaxQueue: 16, MaxBatch: 8, BatchWait: 5 * time.Millisecond, TokenBuffer: 16, PrefillWorkers: 4})
+	backend := &sharedHTTPBatchBackend{
+		allPrefills: make(chan struct{}), firstDecode: make(chan int, 1), releaseDecode: make(chan struct{}),
+	}
+	s := newTestScheduler(t, backend, Config{MaxActive: 8, MaxQueue: 16, MaxBatch: 8, TokenBuffer: 16, PrefillWorkers: 4})
 	server := httptest.NewServer(&Handler{Scheduler: s, Model: "fake"})
 	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(backend.releaseDecode) }) }
+	defer release()
 	start := make(chan struct{})
 	errCh := make(chan error, 4)
 	for i := 0; i < 4; i++ {
 		go func() {
 			<-start
 			body, _ := json.Marshal(map[string]any{"prompt": "hello", "max_tokens": 6, "stream": true})
-			resp, err := http.Post(server.URL, "application/json", bytes.NewReader(body))
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL, bytes.NewReader(body))
 			if err == nil {
-				_, err = io.Copy(io.Discard, resp.Body)
-				resp.Body.Close()
+				req.Header.Set("Content-Type", "application/json")
+				var resp *http.Response
+				resp, err = http.DefaultClient.Do(req)
+				if err == nil {
+					if resp.StatusCode != http.StatusOK {
+						err = fmt.Errorf("HTTP status %s", resp.Status)
+					} else {
+						_, err = io.Copy(io.Discard, resp.Body)
+					}
+					resp.Body.Close()
+				}
 			}
 			errCh <- err
 		}()
 	}
 	close(start)
+	var firstWidth int
+	select {
+	case firstWidth = <-backend.firstDecode:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	// All four prefills have started before any can complete. While the first
+	// decode is blocked, wait for each remaining prefill result and put it
+	// back. The next scheduler iteration must admit them before decoding.
+	ready := make([]prefillResult, 0, 4-firstWidth)
+	for len(ready) < cap(ready) {
+		select {
+		case result := <-s.prefilled:
+			if !result.active {
+				t.Fatal("HTTP request did not finish prefill")
+			}
+			ready = append(ready, result)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	for _, result := range ready {
+		s.prefilled <- result
+	}
+	release()
 	for i := 0; i < 4; i++ {
 		if err := <-errCh; err != nil {
 			t.Fatal(err)
@@ -278,14 +360,8 @@ func TestHTTPRequestsReachSharedDecodeBatch(t *testing.T) {
 	}
 	backend.mu.Lock()
 	defer backend.mu.Unlock()
-	shared := false
-	for _, n := range backend.batches {
-		if n >= 4 {
-			shared = true
-		}
-	}
-	if !shared {
-		t.Fatalf("HTTP requests did not share a four-way decode batch: %v", backend.batches)
+	if len(backend.batches) < 2 || backend.batches[1] != 4 {
+		t.Fatalf("decode batches = %v, want second batch width 4", backend.batches)
 	}
 }
 

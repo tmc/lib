@@ -21,6 +21,44 @@ func newSettingsManager(t *testing.T) *servesettings.Manager {
 	return m
 }
 
+// A step keeps its pointer even when an admin update becomes active between
+// its admission check and the emitted decision. Reloading a live field inside
+// coalesceWaitStep is the direct-read mutant for this test.
+func TestSettingsSnapshotConsistency(t *testing.T) {
+	m := newSettingsManager(t)
+	s := &Scheduler{cfg: Config{Settings: m, MaxActive: 8}}
+	step := s.stepSettings()
+	generation := step.snapshot.Generation
+	now := time.Unix(100, 0)
+	queued := []*sequence{{queuedAt: now}}
+	if got := s.coalesceWaitStep(queued, now, step); got != 10*time.Millisecond {
+		t.Fatalf("initial wait %v", got)
+	}
+	result := m.Apply(context.Background(), servesettings.Update{Layer: "admin", Version: "later", Values: map[string]any{"serve.batch_wait_ms": 20.0, "serve.burst_coalesce_ms": 100.0}})
+	if !result.ACK {
+		t.Fatalf("apply: %+v", result)
+	}
+	if m.Snapshot().Generation == generation {
+		t.Fatal("update did not advance generation")
+	}
+	if got := s.coalesceWaitStep(queued, now, step); got != 10*time.Millisecond {
+		t.Fatalf("step mixed generations: wait %v, want 10ms", got)
+	}
+	if got := step.batchWait(); got != 2*time.Millisecond {
+		t.Fatalf("step mixed generations: batch wait %v", got)
+	}
+	var decision AdmissionDecision
+	s.cfg.ObserveAdmission = func(d AdmissionDecision) { decision = d }
+	s.observeAdmissionStep(queued, "burst_coalesce", step)
+	if decision.SettingsGeneration != generation || !decision.Deadline.Equal(now.Add(10*time.Millisecond)) {
+		t.Fatalf("decision mixed generations: %+v", decision)
+	}
+	next := s.stepSettings()
+	if got := s.coalesceWaitStep(queued, now, next); got != 100*time.Millisecond {
+		t.Fatalf("next step did not see update: %v", got)
+	}
+}
+
 func TestSettingsAdmissionSlots(t *testing.T) {
 	m := newSettingsManager(t)
 	s := &Scheduler{cfg: Config{Settings: m, MaxActive: 8}}

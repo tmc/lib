@@ -167,38 +167,15 @@ type Config struct {
 	MaxBatch  int
 	// BatchWait is how long a decode step or prefill batch waits for more
 	// work to join it. Zero starts each one as soon as it has work.
-	BatchWait      time.Duration
-	TokenBuffer    int
-	PrefillWorkers int
-}
-
-// schedulerSettings pins one immutable settings generation for a scheduler
-// decision. The fixed config is retained for callers without a manager.
-type schedulerSettings struct {
-	snapshot *servesettings.Snapshot
-	config   Config
-}
-
-func (s *Scheduler) stepSettings() schedulerSettings {
-	step := schedulerSettings{config: s.cfg}
-	if s.cfg.Settings != nil {
-		step.snapshot = s.cfg.Settings.Snapshot()
-	}
-	return step
-}
-
-func (step schedulerSettings) batchWait() time.Duration {
-	if step.snapshot != nil {
-		return time.Duration(step.snapshot.Scheduler.BatchWaitMS * float64(time.Millisecond))
-	}
-	return step.config.BatchWait
-}
-
-func (step schedulerSettings) maxActive() int {
-	if step.snapshot != nil {
-		return min(step.config.MaxActive, step.snapshot.Admission.MaxActive)
-	}
-	return step.config.MaxActive
+	BatchWait time.Duration
+	// BurstCoalesce holds queued prompts until the oldest prompt reaches this
+	// age. It does not delay decode steps. Zero disables the hold.
+	BurstCoalesce time.Duration
+	// ObserveAdmission receives admission decisions on the scheduler goroutine.
+	// The callback must not block or call scheduler methods.
+	ObserveAdmission func(AdmissionDecision)
+	TokenBuffer      int
+	PrefillWorkers   int
 }
 
 type Metrics struct {
@@ -304,6 +281,9 @@ func New(backend Backend, cfg Config) (*Scheduler, error) {
 	}
 	if cfg.MaxBatch <= 0 || cfg.MaxBatch > cfg.MaxActive {
 		cfg.MaxBatch = cfg.MaxActive
+	}
+	if cfg.BurstCoalesce < 0 {
+		return nil, errors.New("negative burst coalesce duration")
 	}
 	if cfg.BatchWait < 0 {
 		cfg.BatchWait = 0
@@ -442,15 +422,28 @@ func (s *Scheduler) run() {
 			continue
 		}
 		decodeAt = time.Time{}
+		var admissionTimer *time.Timer
+		var admissionReady <-chan time.Time
+		if wait := s.coalesceWaitStep(queued, time.Now(), step); wait > 0 {
+			admissionTimer = time.NewTimer(wait)
+			admissionReady = admissionTimer.C
+		}
 		select {
 		case seq := <-s.submit:
 			queued = append(queued, seq)
 		case result := <-s.prefilled:
 			admit(result)
 		case <-s.wake:
+		case <-admissionReady:
 		case <-s.stop:
 			s.stopRun(active, inflight)
+			if admissionTimer != nil {
+				admissionTimer.Stop()
+			}
 			return
+		}
+		if admissionTimer != nil {
+			admissionTimer.Stop()
 		}
 	}
 }
@@ -486,10 +479,15 @@ func (s *Scheduler) dispatchStep(queued []*sequence, active, inflight int, step 
 		}
 	}
 	queued = live
+	if len(queued) > 0 && s.coalesceWaitStep(queued, time.Now(), step) > 0 {
+		s.observeAdmissionStep(queued, "burst_coalesce", step)
+		return queued, inflight
+	}
 	n := min(len(queued), step.maxActive()-active-inflight)
 	if n <= 0 {
 		return queued, inflight
 	}
+	s.observeAdmissionStep(queued[:n], "admit", step)
 	if s.streamer == nil {
 		for range n {
 			select {

@@ -54,3 +54,12 @@ func TestServeTraceTargetRate(t *testing.T) {
 		t.Fatal("forced error tail was sampled")
 	}
 }
+
+func TestRuntimeServeRowBudget(t *testing.T) {
+	if got := runtimeServeRowBudget(512, 2048, 0); got != 2048 {
+		t.Fatalf("idle row budget = %d, want 2048", got)
+	}
+	if got := runtimeServeRowBudget(512, 2048, 1); got != 512 {
+		t.Fatalf("mixed row budget = %d, want 512", got)
+	}
+}
