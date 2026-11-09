@@ -75,6 +75,12 @@ func (c *cudaSource) Begin(p *Program) error {
 		}
 	}
 	c.defs.WriteString("static_assert(task_count >= 1, \"the generated worker has at least one task\");\n")
+	return p.writeOps(&c.defs)
+}
+
+// writeOps writes op_i, the device function for step i's element, for every
+// step. Both workers call the same definitions.
+func (p *Program) writeOps(b *strings.Builder) error {
 	for i, s := range p.steps {
 		if s.Operation.Body != nil {
 			names := make([]string, len(p.inputSources(i)))
@@ -87,14 +93,14 @@ func (c *cudaSource) Begin(p *Program) error {
 			if err != nil {
 				return fmt.Errorf("task %q body: %w", s.Task.ID, err)
 			}
-			fmt.Fprintf(&c.defs, "__device__ unsigned op_%d(%s) { unsigned result; %s\nreturn result; }\n", i, strings.Join(params, ", "), body)
+			fmt.Fprintf(b, "__device__ unsigned op_%d(%s) { unsigned result; %s\nreturn result; }\n", i, strings.Join(params, ", "), body)
 			continue
 		}
 		operator := "+"
 		if s.Operation.Kind == Multiply {
 			operator = "*"
 		}
-		fmt.Fprintf(&c.defs, "__device__ unsigned op_%d(unsigned x) { return x %s %du; }\n", i, operator, s.Operation.Scalar)
+		fmt.Fprintf(b, "__device__ unsigned op_%d(unsigned x) { return x %s %du; }\n", i, operator, s.Operation.Scalar)
 	}
 	return nil
 }
@@ -112,15 +118,31 @@ func (c *cudaSource) Begin(p *Program) error {
 func (c *cudaSource) Entry() error {
 	// The appended words are separate from the task tickets. Every completion
 	// slot is checked once before the release of this all-worker entry barrier.
-	fmt.Fprintf(&c.body, `
+	c.body.WriteString(entryProtocol("start_order+1+(unsigned long long)task_count*grid_ctas",
+		staleCheck("completed", "task_count"), c.p.grid.spinLimit()))
+	return nil
+}
+
+// staleCheck is the entry's check that words[0:count) are zero, strided over
+// the grid so that each word is read once.
+func staleCheck(words, count string) string {
+	return fmt.Sprintf(`    for (unsigned long long i=blockIdx.x; i<%s; i+=grid_ctas)
+      if (atomicAdd(%s+i,0u)!=0) atomicCAS((unsigned*)abort_code,0u,%du);
+`, count, words, AbortStaleCompletion)
+}
+
+// entryProtocol is the all-worker entry barrier: checks, then one arrival
+// per CTA at the word arrivals names, then a bounded wait for the release.
+// A CTA that is not co-resident never arrives, and the wait ends in
+// AbortSpinExhausted rather than a hang.
+func entryProtocol(arrivals, checks string, spinLimit uint64) string {
+	return fmt.Sprintf(`
   // entry protocol begin
   __shared__ unsigned entry_abort;
   if (threadIdx.x==0) {
-    unsigned long long *arrivals=start_order+1+(unsigned long long)task_count*grid_ctas;
+    unsigned long long *arrivals=%s;
     unsigned long long *released=arrivals+1;
-    for (unsigned long long i=blockIdx.x; i<task_count; i+=grid_ctas)
-      if (atomicAdd(completed+i,0u)!=0) atomicCAS((unsigned*)abort_code,0u,%du);
-    asm volatile("fence.sc.gpu;" ::: "memory");
+%s    asm volatile("fence.sc.gpu;" ::: "memory");
     unsigned long long arrival=atomicAdd(arrivals,1ull);
     if (arrival>=grid_ctas) atomicCAS((unsigned*)abort_code,0u,%du);
     if (arrival==grid_ctas-1) {
@@ -137,8 +159,7 @@ func (c *cudaSource) Entry() error {
   __syncthreads();
   if (entry_abort) return;
   // entry protocol end
-`, AbortStaleCompletion, AbortStaleCompletion, c.p.grid.spinLimit(), AbortSpinExhausted)
-	return nil
+`, arrivals, checks, AbortStaleCompletion, spinLimit, AbortSpinExhausted)
 }
 
 func (c *cudaSource) BeginSelection() error {
