@@ -12,8 +12,8 @@ import (
 // for a persistent [Megakernel].
 type WarpSpecializedConfig struct {
 	Target               string // Optional PTX target (e.g. "sm_90a", "sm_100a", "sm_100f", "sm_121a"); if set, Validate refuses targets without setmaxnreg
-	ProducerWarps        int    // e.g. 2 (64 threads issuing TMA cp.async.bulk.tensor)
-	ConsumerWarps        int    // e.g. 6 (192 threads running wgmma / tcgen05 / MMA)
+	ProducerWarps        int    // e.g. 4 (128-thread warpgroup issuing TMA cp.async.bulk.tensor)
+	ConsumerWarps        int    // e.g. 4 (128-thread warpgroup running wgmma / tcgen05 / MMA)
 	ProducerMaxRegs      int    // e.g. 24 (via setmaxnreg.dec.sync.aligned.u32)
 	ConsumerMaxRegs      int    // e.g. 232 (via setmaxnreg.inc.sync.aligned.u32)
 	RingBufferStages     int    // e.g. 3 (triple-buffered SMEM mbarrier ring)
@@ -52,14 +52,14 @@ func supportsSetMaxNRegTarget(target string) bool {
 }
 
 // DefaultWarpSpecializedConfig returns the canonical Hopper/Blackwell 256-thread
-// warp-specialized configuration: 2 TMA producer warps (24 regs/thread),
-// 6 Tensor Core consumer warps (232 regs/thread), a 3-stage mbarrier ring
+// warp-specialized configuration: 4 TMA producer warps (1 warpgroup, 24 regs/thread),
+// 4 Tensor Core consumer warps (1 warpgroup, 232 regs/thread), a 3-stage mbarrier ring
 // buffer, Programmatic Dependent Launch enabled, and per-stage dynamic register
 // hints enabled.
 func DefaultWarpSpecializedConfig() WarpSpecializedConfig {
 	return WarpSpecializedConfig{
-		ProducerWarps:        2,
-		ConsumerWarps:        6,
+		ProducerWarps:        4,
+		ConsumerWarps:        4,
 		ProducerMaxRegs:      24,
 		ConsumerMaxRegs:      232,
 		RingBufferStages:     3,
@@ -68,9 +68,10 @@ func DefaultWarpSpecializedConfig() WarpSpecializedConfig {
 	}
 }
 
-// Validate checks that cfg satisfies the 256-thread CTA warp partition,
-// 8-register setmaxnreg alignment granularity, 64K CTA register file budget,
-// and N-stage ring buffer depth constraints on Hopper/Blackwell (sm_90a+).
+// Validate checks that cfg satisfies the 256-thread CTA warpgroup partition
+// (4-warp granularity required by setmaxnreg), 8-register setmaxnreg alignment
+// granularity, 64K CTA register file budget, and N-stage ring buffer depth
+// constraints on Hopper/Blackwell (sm_90a+).
 func (cfg WarpSpecializedConfig) Validate() error {
 	if cfg.Target != "" && !supportsSetMaxNRegTarget(cfg.Target) {
 		return fmt.Errorf("warpspec megakernel: target %q does not support setmaxnreg (want sm_90a or sm_100a/f+)", cfg.Target)
@@ -82,6 +83,10 @@ func (cfg WarpSpecializedConfig) Validate() error {
 	if cfg.ProducerWarps+cfg.ConsumerWarps != 8 {
 		return fmt.Errorf("warpspec megakernel: ProducerWarps (%d) + ConsumerWarps (%d) = %d, want 8 (256-thread CTA)",
 			cfg.ProducerWarps, cfg.ConsumerWarps, cfg.ProducerWarps+cfg.ConsumerWarps)
+	}
+	if cfg.ProducerWarps%4 != 0 || cfg.ConsumerWarps%4 != 0 {
+		return fmt.Errorf("warpspec megakernel: ProducerWarps (%d) and ConsumerWarps (%d) must be multiples of 4 (setmaxnreg operates on 4-warp warpgroups)",
+			cfg.ProducerWarps, cfg.ConsumerWarps)
 	}
 	if cfg.ProducerMaxRegs < 24 || cfg.ProducerMaxRegs > 240 || cfg.ProducerMaxRegs%8 != 0 {
 		return fmt.Errorf("warpspec megakernel: ProducerMaxRegs (%d) must be in [24, 240] and aligned to 8-register granularity",

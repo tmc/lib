@@ -154,7 +154,7 @@ func ExampleBuildWarpSpecializedMegakernel() {
 		wm.Config.ConsumerWarps, wm.Config.ConsumerMaxRegs,
 		wm.Config.RingBufferStages, wm.Config.EnableGridDepControl,
 		len(wm.StageHints))
-	// Output: prod=2w*24regs cons=6w*232regs ring=3 pdl=true hints=9
+	// Output: prod=4w*24regs cons=4w*232regs ring=3 pdl=true hints=9
 }
 
 func ExamplePlanL2Persistence() {

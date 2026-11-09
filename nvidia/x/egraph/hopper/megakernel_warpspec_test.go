@@ -23,7 +23,7 @@ func TestWarpSpecializedConfigValidation(t *testing.T) {
 		wantErr bool
 	}{
 		{
-			name:    "default_2p_6c_24_232_3stage",
+			name:    "default_4p_4c_24_232_3stage",
 			mega:    &mega,
 			cfg:     DefaultWarpSpecializedConfig(),
 			wantErr: false,
@@ -113,11 +113,23 @@ func TestWarpSpecializedConfigValidation(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name: "unaligned_producer_regs",
+			name: "unaligned_warp_split_2p_6c",
 			mega: &mega,
 			cfg: WarpSpecializedConfig{
 				ProducerWarps:    2,
 				ConsumerWarps:    6,
+				ProducerMaxRegs:  24,
+				ConsumerMaxRegs:  232,
+				RingBufferStages: 3,
+			},
+			wantErr: true,
+		},
+		{
+			name: "unaligned_producer_regs",
+			mega: &mega,
+			cfg: WarpSpecializedConfig{
+				ProducerWarps:    4,
+				ConsumerWarps:    4,
 				ProducerMaxRegs:  28,
 				ConsumerMaxRegs:  232,
 				RingBufferStages: 3,
@@ -128,8 +140,8 @@ func TestWarpSpecializedConfigValidation(t *testing.T) {
 			name: "unaligned_consumer_regs",
 			mega: &mega,
 			cfg: WarpSpecializedConfig{
-				ProducerWarps:    2,
-				ConsumerWarps:    6,
+				ProducerWarps:    4,
+				ConsumerWarps:    4,
 				ProducerMaxRegs:  24,
 				ConsumerMaxRegs:  230,
 				RingBufferStages: 3,
@@ -152,8 +164,8 @@ func TestWarpSpecializedConfigValidation(t *testing.T) {
 			name: "ring_buffer_stages_too_small",
 			mega: &mega,
 			cfg: WarpSpecializedConfig{
-				ProducerWarps:    2,
-				ConsumerWarps:    6,
+				ProducerWarps:    4,
+				ConsumerWarps:    4,
 				ProducerMaxRegs:  24,
 				ConsumerMaxRegs:  232,
 				RingBufferStages: 1,
