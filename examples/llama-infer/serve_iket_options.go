@@ -4,11 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -496,155 +493,16 @@ func buildInterstepHostSpans(
 	return drainSpan, layoutSpan
 }
 
-func hostWallDurationAttrNs(attrs map[string]any) (uint64, bool) {
-	if attrs == nil {
-		return 0, false
-	}
-	raw, ok := attrs["host.wall_duration_ns"]
-	if !ok {
-		return 0, false
-	}
-	switch v := raw.(type) {
-	case int64:
-		if v <= 0 {
-			return 0, false
-		}
-		return uint64(v), true
-	case int:
-		if v <= 0 {
-			return 0, false
-		}
-		return uint64(v), true
-	case uint64:
-		if v == 0 {
-			return 0, false
-		}
-		return v, true
-	case float64:
-		if v <= 0 {
-			return 0, false
-		}
-		return uint64(v), true
-	case json.Number:
-		if n, err := v.Int64(); err == nil && n > 0 {
-			return uint64(n), true
-		}
-		if f, err := v.Float64(); err == nil && f > 0 {
-			return uint64(f), true
-		}
-		return 0, false
-	default:
-		return 0, false
-	}
-}
-
-type spanInterval struct {
-	start, end uint64
-}
-
-func unionIntervalsDurationNs(intervals []spanInterval) uint64 {
-	if len(intervals) == 0 {
-		return 0
-	}
-	sorted := make([]spanInterval, len(intervals))
-	copy(sorted, intervals)
-	sort.Slice(sorted, func(i, j int) bool {
-		if sorted[i].start != sorted[j].start {
-			return sorted[i].start < sorted[j].start
-		}
-		return sorted[i].end < sorted[j].end
-	})
-	cur := sorted[0]
-	var total uint64
-	for _, next := range sorted[1:] {
-		if next.start <= cur.end {
-			if next.end > cur.end {
-				cur.end = next.end
-			}
-			continue
-		}
-		total += cur.end - cur.start
-		cur = next
-	}
-	total += cur.end - cur.start
-	return total
-}
-
 // validateSessionSpanCoverage verifies in the multi-step session capture gate
 // that direct children of the root llama_infer.session span account for at
-// least minCoverage (e.g. 0.95) of the session duration using
-// (union(gpu_step_intervals_ns) + sum(host.wall_duration_ns)) / session_duration_ns.
-// Non-host child intervals are merged via interval union (clamped to the
-// session window) so overlapping children cannot inflate coverage above 1.0,
-// and any host span whose [Start, End] bounds were stretched past its measured
-// host.wall_duration_ns after buildInterstepHostSpans is rejected.
+// least minCoverage (e.g. 0.95) of the session duration, as
+// [cudaotlp.CheckSessionCoverage] measures it: the union of the non-host
+// children plus the host children's measured host.wall_duration_ns. A host
+// span stretched past its measured duration is rejected.
 func validateSessionSpanCoverage(spans []cudaotlp.Span, minCoverage float64) (coverage float64, sessionDurNs uint64, coveredDurNs uint64, err error) {
-	var session *cudaotlp.Span
-	for i := range spans {
-		if spans[i].ParentID == "" || spans[i].Name == "llama_infer.session" {
-			session = &spans[i]
-			break
-		}
+	c, err := cudaotlp.CheckSessionCoverage(spans, minCoverage)
+	if err != nil {
+		err = fmt.Errorf("validate session span coverage: %w", err)
 	}
-	if session == nil {
-		return 0, 0, 0, errors.New("validate session span coverage: missing root llama_infer.session span")
-	}
-	if session.End <= session.Start {
-		return 0, 0, 0, fmt.Errorf("validate session span coverage: invalid session span bounds [%d, %d]", session.Start, session.End)
-	}
-	sessionDurNs = session.End - session.Start
-	var gpuIntervals []spanInterval
-	var hostWallNs uint64
-	for i := range spans {
-		sp := &spans[i]
-		if sp.ParentID != session.SpanID {
-			continue
-		}
-		if sp.End <= sp.Start {
-			return 0, sessionDurNs, 0, fmt.Errorf("validate session span coverage: invalid child span %q bounds [%d, %d]", sp.Name, sp.Start, sp.End)
-		}
-		spanDur := sp.End - sp.Start
-		hl, _ := sp.Attrs["cuda.hierarchy_level"].(string)
-		kind, _ := sp.Attrs["span_kind"].(string)
-		if hl == "host" || kind == "host" || strings.HasPrefix(sp.Name, "llama_infer.host.") {
-			wallNs, ok := hostWallDurationAttrNs(sp.Attrs)
-			if !ok {
-				return 0, sessionDurNs, 0, fmt.Errorf("validate session span coverage: host span %q missing positive host.wall_duration_ns attribute", sp.Name)
-			}
-			if spanDur > wallNs {
-				return 0, sessionDurNs, 0, fmt.Errorf(
-					"validate session span coverage: host span %q duration (%d ns) exceeds measured host.wall_duration_ns (%d ns)",
-					sp.Name, spanDur, wallNs,
-				)
-			}
-			hostWallNs += wallNs
-		} else {
-			start := max(sp.Start, session.Start)
-			end := min(sp.End, session.End)
-			if end > start {
-				gpuIntervals = append(gpuIntervals, spanInterval{start: start, end: end})
-			}
-		}
-	}
-	gpuStepNs := unionIntervalsDurationNs(gpuIntervals)
-	coveredDurNs = min(gpuStepNs+hostWallNs, sessionDurNs)
-	coverage = float64(coveredDurNs) / float64(sessionDurNs)
-	var uncoveredNs uint64
-	if sessionDurNs > coveredDurNs {
-		uncoveredNs = sessionDurNs - coveredDurNs
-	}
-	if session.Attrs != nil {
-		session.Attrs["session.child_coverage"] = coverage
-		session.Attrs["session.child_coverage_pct"] = coverage * 100.0
-		session.Attrs["session.gpu_step_ns"] = int64(gpuStepNs)
-		session.Attrs["session.host_wall_ns"] = int64(hostWallNs)
-		session.Attrs["session.uncovered_ns"] = int64(uncoveredNs)
-	}
-	if coverage < minCoverage {
-		return coverage, sessionDurNs, coveredDurNs, fmt.Errorf(
-			"validate session span coverage: session child span coverage %.4f ((gpu=%d ns + host_wall=%d ns) / session=%d ns) is below minimum %.4f",
-			coverage, gpuStepNs, hostWallNs, sessionDurNs, minCoverage,
-		)
-	}
-	return coverage, sessionDurNs, coveredDurNs, nil
+	return c.Ratio, c.SessionNs, c.SessionNs - c.UncoveredNs, err
 }

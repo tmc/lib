@@ -109,3 +109,15 @@ func ExamplePrepareExport() {
 	fmt.Println(len(compact), stats.Events, err)
 	// Output: 1 1 <nil>
 }
+
+func ExampleCheckSessionCoverage() {
+	spans := []cudaotlp.Span{
+		{SpanID: "s", Name: "llama_infer.session", Start: 0, End: 100},
+		{SpanID: "a", ParentID: "s", Name: "step", Start: 0, End: 90},
+		{SpanID: "h", ParentID: "s", Name: "host.readback", Start: 90, End: 98,
+			Attrs: map[string]any{"span_kind": "host", "host.wall_duration_ns": 8}},
+	}
+	c, err := cudaotlp.CheckSessionCoverage(spans, 0.95)
+	fmt.Println(c.Ratio, c.UncoveredNs, err)
+	// Output: 0.98 2 <nil>
+}
