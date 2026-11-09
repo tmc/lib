@@ -150,6 +150,25 @@ func OpenMonitor(index uint32, cfg MonitorConfig) (*Monitor, error) {
 	return m, nil
 }
 
+// OpenMonitorPCI is OpenMonitor for the device at PCI bus ID busID, as
+// CUDA's cuDeviceGetPCIBusId and NVML both spell it ("0000:00:04.0"). A
+// bus ID names the same GPU to CUDA and NVML, while a CUDA ordinal and an
+// NVML index can differ: under CUDA_VISIBLE_DEVICES=1, CUDA device 0 is
+// NVML device 1.
+func OpenMonitorPCI(busID string, cfg MonitorConfig) (*Monitor, error) {
+	if err := nvml.Init(); err != nil {
+		return nil, fmt.Errorf("nvml init: %w", err)
+	}
+	dev, err := nvml.NewDeviceByPciBusId(busID)
+	if err != nil {
+		nvml.Shutdown()
+		return nil, fmt.Errorf("nvml device %s: %w", busID, err)
+	}
+	m := newMonitor(dev, cfg, newTimeTicker)
+	m.release = nvml.Shutdown
+	return m, nil
+}
+
 // NewMonitor starts a Monitor for dev. It takes the first sample before
 // returning, which absorbs NVML's slow first reads. The caller keeps
 // ownership of NVML; Close does not shut it down.

@@ -325,6 +325,27 @@ func TestMonitorNative(t *testing.T) {
 		t.Errorf("SM clock = %+v, want a reading", s.SMClockMHz)
 	}
 	t.Logf("window attrs %v", m.Window(start, end).Attrs())
+
+	if err := nvml.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer nvml.Shutdown()
+	dev, err := nvml.NewDeviceByIndex(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pci, err := dev.PciInfo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	busID := strings.TrimRight(string(pci.BusId[:]), "\x00")
+	mp, err := OpenMonitorPCI(busID, MonitorConfig{})
+	if err != nil {
+		t.Fatalf("OpenMonitorPCI(%q): %v", busID, err)
+	}
+	if err := mp.Close(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestWindowEmpty(t *testing.T) {
@@ -526,5 +547,15 @@ func BenchmarkMonitorSample(b *testing.B) {
 	defer m.Close()
 	for b.Loop() {
 		m.sampleOnce()
+	}
+}
+
+// TestOpenMonitorPCIAbsent checks that a bus ID no GPU has, or a host
+// without NVML, is an error and not a Monitor of some other device.
+func TestOpenMonitorPCIAbsent(t *testing.T) {
+	m, err := OpenMonitorPCI("ffff:ff:1f.7", MonitorConfig{})
+	if err == nil {
+		m.Close()
+		t.Fatal("OpenMonitorPCI opened a monitor for a bus ID no GPU has")
 	}
 }
