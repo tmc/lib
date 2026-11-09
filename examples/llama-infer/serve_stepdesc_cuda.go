@@ -48,7 +48,7 @@ func (s *serveStep) runDescriptor(ctx context.Context, d *stepdesc.Descriptor) (
 
 // Errors for tracing that descriptor-driven steps cannot run with.
 var (
-	errDescIKET         = errors.New("-serve-descriptors cannot run with in-kernel tracing, which LLAMA_SERVE_IKET=1, LLAMA_SERVE_IKET_OTLP_OUT or LLAMA_SERVE_OTLP_OUT turns on: unset them or drop -serve-descriptors")
+	errDescIKET         = errors.New("-serve-descriptors cannot run with in-kernel tracing, which -serve-iket, -serve-iket-otlp-out or -serve-iket-perfetto-out (trace.iket_enabled, trace.iket_otlp_out, trace.iket_perfetto_out) turns on: unset them or drop -serve-descriptors")
 	errDescRequestTrace = errors.New("-serve-descriptors cannot run with request tracing, which -trace-requests turns on: drop one of the two flags")
 )
 

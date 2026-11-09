@@ -25,7 +25,7 @@ func TestDescriptorTracingRefused(t *testing.T) {
 		want  error
 		names []string
 	}{
-		{"iket", &serveStep{iket: &serveIKET{}}, errDescIKET, []string{"LLAMA_SERVE_IKET=1", "LLAMA_SERVE_OTLP_OUT", "-serve-descriptors"}},
+		{"iket", &serveStep{iket: &serveIKET{}}, errDescIKET, []string{"-serve-iket", "-serve-iket-otlp-out", "-serve-iket-perfetto-out", "-serve-descriptors"}},
 		{"request trace", &serveStep{reqTrace: &serveRequestTrace{}}, errDescRequestTrace, []string{"-trace-requests", "-serve-descriptors"}},
 	}
 	for _, tt := range tests {
