@@ -32,14 +32,17 @@ func run() (err error) {
 	flag.StringVar(&cfg.Library, "library", "", "absolute mapped CUDA library path")
 	flag.StringVar(&cfg.Version, "version", "", "caller-reported CUDA library version")
 	flag.StringVar(&cfg.Layer, "layer", "driver", "driver or runtime; exactly one layer")
-	flag.StringVar(&symbols, "symbols", "cuLaunchKernel,cuMemcpyHtoD_v2,cuMemcpyDtoH_v2,cuCtxSynchronize,cuMemAlloc_v2,cuMemFree_v2", "comma-separated exact symbols")
+	flag.StringVar(&symbols, "symbols", "", "comma-separated exact symbols (default: the layer's serving set, including graph launch)")
 	flag.StringVar(&cfg.TraceRoot, "tracefs", "/sys/kernel/tracing", "tracefs mount")
 	flag.BoolVar(&cfg.Scheduler, "scheduler", true, "capture scheduler evidence for current target threads")
 	flag.BoolVar(&cfg.UserStack, "user-stack", false, "capture bounded frame-pointer user stacks (bpf only)")
 	flag.DurationVar(&cfg.ThreadRescanInterval, "thread-rescan-interval", 0, "opt-in bounded CUDA thread rescan interval (bpf only)")
 	flag.IntVar(&cfg.MaxThreadRescans, "max-thread-rescans", 32, "maximum rescan attempts, 1 to 128")
 	flag.Parse()
-	cfg.Symbols = strings.Split(symbols, ",")
+	cfg.Symbols = cudatracehost.DefaultSymbols(cfg.Layer)
+	if symbols != "" {
+		cfg.Symbols = strings.Split(symbols, ",")
+	}
 	cfg.Interposition = declarations
 	c, err := cudatracehost.Open(cfg)
 	if err != nil {

@@ -162,7 +162,7 @@ func Open(cfg Config) (*Collector, error) {
 			return nil, fmt.Errorf("cudatracehost: duplicate symbol %s", symbol)
 		}
 		seenSymbols[symbol] = true
-		n, layer, ok := signature(symbol)
+		n, layer, ok := Arguments(symbol)
 		if !ok || layer != cfg.Layer {
 			return nil, fmt.Errorf("cudatracehost: unsupported %s symbol %s", cfg.Layer, symbol)
 		}
@@ -177,16 +177,7 @@ func Open(cfg Config) (*Collector, error) {
 		name := fmt.Sprintf("cuda%d", i)
 		id := probeIdentity(cfg, generation, symbol, image.BuildID, declarations[symbol])
 		targets = append(targets, Target{Name: name, Identity: id, Arguments: n})
-		var fetch []string
-		regs, stackOffset := captureRegisters()
-		for j := 0; j < n; j++ {
-			arg := fmt.Sprintf("+%d(%%sp)", stackOffset+(j-len(regs))*8)
-			if j < len(regs) {
-				arg = regs[j]
-			}
-			fetch = append(fetch, fmt.Sprintf("a%d=%s:u64", j, arg))
-		}
-		probes = append(probes, ebpfhost.Probe{Path: path, Offset: image.Offset, Name: name + "_in", FetchArgs: strings.Join(fetch, " ")}, ebpfhost.Probe{Path: path, Offset: image.Offset, Name: name + "_out", Return: true, FetchArgs: "ret=$retval:u64"})
+		probes = append(probes, ebpfhost.Probe{Path: path, Offset: image.Offset, Name: name + "_in", FetchArgs: fetchArgs(n, runtime.GOARCH)}, ebpfhost.Probe{Path: path, Offset: image.Offset, Name: name + "_out", Return: true, FetchArgs: "ret=$retval:u64"})
 	}
 	calls, err := NewCorrelator(targets, cfg.MaxPending)
 	if err != nil {
@@ -325,16 +316,6 @@ func Open(cfg Config) (*Collector, error) {
 	}
 	releaseHeld = false
 	return c, nil
-}
-
-func signature(s string) (int, string, bool) {
-	driver := map[string]int{"cuMemAllocAsync": 3, "cuMemFreeAsync": 2, "cuCtxCreate_v2": 3, "cuCtxGetCurrent": 1, "cuCtxSetCurrent": 1, "cuCtxDestroy_v2": 1, "cuStreamCreate": 2, "cuStreamDestroy_v2": 1, "cuLaunchKernel": 11, "cuMemAlloc_v2": 2, "cuMemFree_v2": 1, "cuMemcpyHtoD_v2": 3, "cuMemcpyDtoH_v2": 3, "cuMemcpyDtoD_v2": 3, "cuMemcpyHtoDAsync_v2": 4, "cuMemcpyDtoHAsync_v2": 4, "cuMemcpyDtoDAsync_v2": 4, "cuCtxSynchronize": 0, "cuStreamSynchronize": 1, "cuGraphLaunch": 2}
-	if n, ok := driver[s]; ok {
-		return n, "driver", true
-	}
-	rt := map[string]int{"cudaMallocAsync": 3, "cudaFreeAsync": 2, "cudaStreamCreate": 1, "cudaStreamDestroy": 1, "cudaLaunchKernel": 8, "cudaMalloc": 2, "cudaFree": 1, "cudaMemcpy": 4, "cudaMemcpyAsync": 5, "cudaDeviceSynchronize": 0, "cudaStreamSynchronize": 1, "cudaGraphLaunch": 2}
-	n, ok := rt[s]
-	return n, "runtime", ok
 }
 
 func outputPointer(symbol string) bool {
@@ -725,11 +706,29 @@ func captureABI() string {
 	}
 	return "linux-amd64-sysv-v1"
 }
-func captureRegisters() ([]string, int) {
-	if runtime.GOARCH == "arm64" {
+
+// captureRegisters returns the integer argument registers for arch and the
+// entry stack offset of the first stack argument: SysV places the return
+// address at 0(%sp), AAPCS64 keeps it in x30.
+func captureRegisters(arch string) ([]string, int) {
+	if arch == "arm64" {
 		return []string{"%x0", "%x1", "%x2", "%x3", "%x4", "%x5", "%x6", "%x7"}, 0
 	}
 	return []string{"%di", "%si", "%dx", "%cx", "%r8", "%r9"}, 8
+}
+
+// fetchArgs returns the uprobe fetch arguments for n 8-byte slots on arch.
+func fetchArgs(n int, arch string) string {
+	regs, stackOffset := captureRegisters(arch)
+	var fetch []string
+	for j := 0; j < n; j++ {
+		arg := fmt.Sprintf("+%d(%%sp)", stackOffset+(j-len(regs))*8)
+		if j < len(regs) {
+			arg = regs[j]
+		}
+		fetch = append(fetch, fmt.Sprintf("a%d=%s:u64", j, arg))
+	}
+	return strings.Join(fetch, " ")
 }
 
 func validateImageABI(class elf.Class, data elf.Data, machine elf.Machine, arch string) error {

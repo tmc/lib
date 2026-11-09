@@ -16,3 +16,12 @@ func ExampleParseScheduler() {
 	fmt.Println(e.Kind, e.WakeTID, e.CPU, e.Clock, err)
 	// Output: sched_wakeup 42 3 linux_monotonic <nil>
 }
+
+func ExampleDefaultSymbols() {
+	syms := cudatracehost.DefaultSymbols("driver")
+	fmt.Println(syms)
+	fmt.Println(cudatracehost.ThreadBudget(len(syms)), "threads")
+	// Output:
+	// [cuLaunchKernel cuLaunchKernelEx cuGraphLaunch cuMemcpyHtoDAsync_v2 cuMemcpyDtoHAsync_v2 cuStreamSynchronize cuCtxSynchronize cuEventRecord]
+	// 16 threads
+}
