@@ -86,9 +86,11 @@ func onKernel(loc, kernel string) bool {
 }
 
 // A RuleScore is one rule's scorecard row. Every rate is a count over a
-// stated denominator; a rate with a zero denominator is NaN.
+// stated denominator; a rate with a zero denominator is NaN. Cases whose
+// label is circular for the rule count only in Circular.
 type RuleScore struct {
 	Rule           string
+	Circular       int // cases excluded as CIRCULAR; see Label.Circular
 	TP, FP, FN     int
 	RankFirst      int // positives where the rule fired ranked first
 	KnobZero       int // cases with setting 0 whose label names the rule
@@ -116,7 +118,9 @@ func ratio(n, d int) float64 {
 type Scorecard struct {
 	Cases int
 	Rules []RuleScore // rules the labels name or the reports fire, by id
-	// Micro totals over every (case, rule) pair of Rules.
+	// Circular counts the (case, rule) pairs excluded as CIRCULAR.
+	Circular int
+	// Micro totals over every other (case, rule) pair of Rules.
 	TP, FP, FN int
 	// PrecisionLo and PrecisionHi bound micro precision, and RecallLo and
 	// RecallHi micro recall, by a case bootstrap (95%).
@@ -129,7 +133,8 @@ type Scorecard struct {
 	// BaseRate is the fraction of (case, rule) pairs labeled positive.
 	BaseRate float64
 	// Planted and Plantable count the table's rules with a planted case in
-	// the labels, and the rules the table says can be planted.
+	// the labels that is not circular for them, and the rules the table says
+	// can be planted.
 	Planted, Plantable int
 }
 
@@ -143,7 +148,10 @@ func (s *Scorecard) Recall() float64 { return ratio(s.TP, s.TP+s.FN) }
 const bootstrapN = 2000
 
 // Score scores reports against labels. Every label must have a report, and
-// every rule a report fires must be in rules. seed fixes the bootstrap.
+// every rule a report fires must be in rules. A (case, rule) pair whose
+// label is circular for the rule (see Label.Circular) is counted as
+// CIRCULAR and excluded from every rate, interval and dose-response series.
+// seed fixes the bootstrap.
 func Score(rules []Rule, labels *Labels, reports map[string]*advise.Report, seed uint64) (*Scorecard, error) {
 	table := make(map[string]Rule)
 	for _, r := range rules {
@@ -176,24 +184,25 @@ func Score(rules []Rule, labels *Labels, reports map[string]*advise.Report, seed
 	}
 	ids := sortedKeys(scored)
 	n := len(labels.Cases)
-	// fired[i][j] and truth[i][j] are case i, rule ids[j].
+	// fired[i][j], truth[i][j] and circular[i][j] are case i, rule ids[j].
 	fired := make([][]Firing, n)
 	truth := make([][]bool, n)
+	circular := make([][]bool, n)
+	planted := make(map[string]bool)
 	for i, l := range labels.Cases {
 		fired[i] = make([]Firing, len(ids))
 		truth[i] = make([]bool, len(ids))
+		circular[i] = make([]bool, len(ids))
 		for j, id := range ids {
 			fired[i][j] = fire(reports[l.Case], id, l.Kernel)
 			truth[i][j] = l.Positive(id)
+			circular[i][j] = l.Circular(table[id])
+			if !circular[i][j] && contains(l.Expect, id) {
+				planted[id] = true
+			}
 		}
 	}
 	sc := &Scorecard{Cases: n}
-	planted := make(map[string]bool)
-	for _, l := range labels.Cases {
-		for _, id := range l.Expect {
-			planted[id] = true
-		}
-	}
 	for _, r := range rules {
 		if r.Output == OutputAggregate {
 			continue
@@ -206,11 +215,16 @@ func Score(rules []Rule, labels *Labels, reports map[string]*advise.Report, seed
 		}
 	}
 	rng := rand.New(rand.NewPCG(seed, 0x61647669736563))
-	var positives, firedTotal, chanceTP float64
+	var positives, firedTotal, chanceTP, pairs float64
 	for j, id := range ids {
 		s := RuleScore{Rule: id, SeverityMonoOK: true}
-		var nf, nt int
+		var nf, nt, nc int
 		for i, l := range labels.Cases {
+			if circular[i][j] {
+				s.Circular++
+				continue
+			}
+			nc++
 			f, t := fired[i][j], truth[i][j]
 			switch {
 			case f.Fired && t:
@@ -238,19 +252,23 @@ func Score(rules []Rule, labels *Labels, reports map[string]*advise.Report, seed
 		}
 		positives += float64(nt)
 		firedTotal += float64(nf)
-		chanceTP += float64(nf) * float64(nt) / float64(n)
-		s.Tau, s.TauLo, s.TauHi, s.TauN, s.SeverityMonoOK = doseResponse(labels.Cases, fired, j, id, rng)
+		pairs += float64(nc)
+		if nc > 0 {
+			chanceTP += float64(nf) * float64(nt) / float64(nc)
+		}
+		s.Tau, s.TauLo, s.TauHi, s.TauN, s.SeverityMonoOK = doseResponse(labels.Cases, fired, circular, j, id, rng)
+		sc.Circular += s.Circular
 		sc.TP += s.TP
 		sc.FP += s.FP
 		sc.FN += s.FN
 		sc.Rules = append(sc.Rules, s)
 	}
-	sc.BaseRate = positives / float64(n*len(ids))
+	sc.BaseRate = positives / pairs
 	sc.Chance = chanceTP / firedTotal
 	if firedTotal == 0 {
 		sc.Chance = math.NaN()
 	}
-	sc.PrecisionLo, sc.PrecisionHi, sc.RecallLo, sc.RecallHi = bootstrapMicro(fired, truth, rng)
+	sc.PrecisionLo, sc.PrecisionHi, sc.RecallLo, sc.RecallHi = bootstrapMicro(fired, truth, circular, rng)
 	return sc, nil
 }
 
@@ -271,9 +289,10 @@ func contains(s []string, v string) bool {
 }
 
 // doseResponse returns Kendall's tau-b between the knob setting and rule
-// j's dose, over the cases whose label names the rule, with a bootstrap
-// interval, and whether severity never falls as the knob rises.
-func doseResponse(cases []Label, fired [][]Firing, j int, id string, rng *rand.Rand) (tau, lo, hi float64, n int, mono bool) {
+// j's dose, over the cases whose label names the rule and is not circular
+// for it, with a bootstrap interval, and whether severity never falls as
+// the knob rises.
+func doseResponse(cases []Label, fired [][]Firing, circular [][]bool, j int, id string, rng *rand.Rand) (tau, lo, hi float64, n int, mono bool) {
 	var x, y []float64
 	type point struct {
 		setting float64
@@ -281,7 +300,7 @@ func doseResponse(cases []Label, fired [][]Firing, j int, id string, rng *rand.R
 	}
 	var pts []point
 	for i, l := range cases {
-		if !contains(l.Expect, id) {
+		if !contains(l.Expect, id) || circular[i][j] {
 			continue
 		}
 		f := fired[i][j]
@@ -369,7 +388,7 @@ func sign(v float64) int {
 	return 0
 }
 
-func bootstrapMicro(fired [][]Firing, truth [][]bool, rng *rand.Rand) (plo, phi, rlo, rhi float64) {
+func bootstrapMicro(fired [][]Firing, truth, circular [][]bool, rng *rand.Rand) (plo, phi, rlo, rhi float64) {
 	n := len(fired)
 	if n == 0 {
 		return math.NaN(), math.NaN(), math.NaN(), math.NaN()
@@ -380,6 +399,9 @@ func bootstrapMicro(fired [][]Firing, truth [][]bool, rng *rand.Rand) (plo, phi,
 		for range n {
 			i := rng.IntN(n)
 			for j := range fired[i] {
+				if circular[i][j] {
+					continue
+				}
 				f, t := fired[i][j].Fired, truth[i][j]
 				switch {
 				case f && t:
@@ -431,14 +453,14 @@ func (s *Scorecard) WriteText(w io.Writer) error {
 		return fmt.Sprintf("%.3f", v)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "cases %d; rules planted %d of %d plantable\n", s.Cases, s.Planted, s.Plantable)
+	fmt.Fprintf(&b, "cases %d; rules planted %d of %d plantable; CIRCULAR (case, rule) pairs excluded %d\n", s.Cases, s.Planted, s.Plantable, s.Circular)
 	fmt.Fprintf(&b, "micro precision %s [%s, %s] (%d/%d); chance %s; base rate %s\n",
 		f(s.Precision()), f(s.PrecisionLo), f(s.PrecisionHi), s.TP, s.TP+s.FP, f(s.Chance), f(s.BaseRate))
 	fmt.Fprintf(&b, "micro recall %s [%s, %s] (%d/%d)\n", f(s.Recall()), f(s.RecallLo), f(s.RecallHi), s.TP, s.TP+s.FN)
-	fmt.Fprintf(&b, "rule\tprecision\trecall\trank1\tknob0-fired\ttau [95%%] (n)\tseverity-monotone\n")
+	fmt.Fprintf(&b, "rule\tcircular\tprecision\trecall\trank1\tknob0-fired\ttau [95%%] (n)\tseverity-monotone\n")
 	for _, r := range s.Rules {
-		fmt.Fprintf(&b, "%s\t%s (%d/%d)\t%s (%d/%d)\t%d/%d\t%d/%d\t%s [%s, %s] (%d)\t%v\n",
-			r.Rule, f(r.Precision()), r.TP, r.TP+r.FP, f(r.Recall()), r.TP, r.TP+r.FN,
+		fmt.Fprintf(&b, "%s\t%d/%d\t%s (%d/%d)\t%s (%d/%d)\t%d/%d\t%d/%d\t%s [%s, %s] (%d)\t%v\n",
+			r.Rule, r.Circular, s.Cases, f(r.Precision()), r.TP, r.TP+r.FP, f(r.Recall()), r.TP, r.TP+r.FN,
 			r.RankFirst, r.TP, r.KnobZeroFired, r.KnobZero, f(r.Tau), f(r.TauLo), f(r.TauHi), r.TauN, r.SeverityMonoOK)
 	}
 	_, err := io.WriteString(w, b.String())

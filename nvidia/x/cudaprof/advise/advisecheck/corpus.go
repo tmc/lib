@@ -59,8 +59,55 @@ type Label struct {
 	// and that must stay silent when Setting == 0.
 	Expect []string `json:"expect"`
 	// Confirm names the independent counter that showed the cause moved,
-	// read on a separate pass and not an input of the rules in Expect.
+	// read on a separate pass and not an input of the rules in Expect. A
+	// case without one is CIRCULAR for every rule; see Circular.
 	Confirm string `json:"confirm,omitempty"`
+}
+
+// Circular reports whether l's ground truth is circular for r: no counter
+// confirms the cause, or the confirming counter is one of r's inputs, so
+// that agreement with r would be r agreeing with itself. A circular case
+// is excluded from r's score.
+//
+// The counter is matched against r.Inputs by name, ignoring case: it is
+// circular when its words appear in order in r.Inputs (Confirm "SASS" for
+// a rule reading "SASS (LDL/STL/.LOCAL)"), or when one of its words is a
+// metric that r.Inputs names, a word holding "_" such as stall_barrier, or
+// matches one ending in "*" such as launch__occupancy_limit_*. A counter
+// that names one of r's inputs in other words is not caught.
+func (l Label) Circular(r Rule) bool {
+	if strings.TrimSpace(l.Confirm) == "" {
+		return true
+	}
+	confirm, inputs := inputTerms(l.Confirm), inputTerms(r.Inputs)
+	if strings.Contains(" "+strings.Join(inputs, " ")+" ", " "+strings.Join(confirm, " ")+" ") {
+		return true
+	}
+	for _, in := range inputs {
+		if !strings.Contains(in, "_") {
+			continue
+		}
+		for _, c := range confirm {
+			if c == in || strings.HasSuffix(in, "*") && strings.HasPrefix(c, strings.TrimSuffix(in, "*")) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+var inputTerm = regexp.MustCompile(`[a-z0-9_.*]+`)
+
+// inputTerms returns the lower-case words of s, keeping the "_", "." and
+// "*" of metric names and dropping a word's trailing dots.
+func inputTerms(s string) []string {
+	var terms []string
+	for _, t := range inputTerm.FindAllString(strings.ToLower(s), -1) {
+		if t = strings.TrimRight(t, "."); t != "" {
+			terms = append(terms, t)
+		}
+	}
+	return terms
 }
 
 // Positive reports whether the label says rule should fire.

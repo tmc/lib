@@ -18,15 +18,16 @@ import (
 )
 
 // synthCauses is the synthetic corpus: four causes, each on its own neutral
-// kernel name, each expected to fire the listed rules.
+// kernel name, each expected to fire the listed rules and confirmed by a
+// counter none of them reads.
 var synthCauses = []struct {
-	cause, knob, kernel string
-	expect              []string
+	cause, knob, kernel, confirm string
+	expect                       []string
 }{
-	{"latency-tiny-grid", "ctas", "k01", []string{"latency-bound"}},
-	{"launch-overhead", "kernels-per-step", "k02", []string{"chain-fusion", "short-sequence"}},
-	{"register-spill", "maxrregcount", "k03", []string{"spill"}},
-	{"barrier-stall", "syncs-per-iter", "k04", []string{"stall-wait"}},
+	{"latency-tiny-grid", "ctas", "k01", "sm__cycles_active.avg", []string{"latency-bound"}},
+	{"launch-overhead", "kernels-per-step", "k02", "host-clock step time", []string{"chain-fusion", "short-sequence"}},
+	{"register-spill", "maxrregcount", "k03", "l1tex__t_sectors_pipe_lsu_mem_local_op_st.sum", []string{"spill"}},
+	{"barrier-stall", "syncs-per-iter", "k04", "IKET warp skew", []string{"stall-wait"}},
 }
 
 // synthLabels returns 4 causes x 5 settings (0-4) x 3 repeats.
@@ -42,6 +43,7 @@ func synthLabels() *Labels {
 					Setting: float64(setting),
 					Kernel:  c.kernel,
 					Expect:  c.expect,
+					Confirm: c.confirm,
 				})
 			}
 		}
@@ -232,6 +234,108 @@ func TestScorerControls(t *testing.T) {
 			t.Fatal("scored a corpus with a case missing its report")
 		}
 	})
+}
+
+func TestLabelCircular(t *testing.T) {
+	rules := make(map[string]Rule)
+	for _, r := range mustRules(t) {
+		rules[r.ID] = r
+	}
+	tests := []struct {
+		name, rule, confirm string
+		want                bool
+	}{
+		{"no counter", "spill", "", true},
+		{"blank counter", "spill", "  ", true},
+		{"input source", "spill", "SASS", true},
+		{"input source, other case", "stall-mem", "pc samples", true},
+		{"input metric", "stall-wait", "pc samples stall_barrier on a separate pass", true},
+		{"input metric glob", "counter-joint-limit", "launch__occupancy_limit_registers", true},
+		{"input file", "capture-lossy", "capture-status.json", true},
+		{"independent counter", "spill", "l1tex__t_sectors_pipe_lsu_mem_local_op_st.sum", false},
+		{"independent host clock", "chain-fusion", "host-clock step time", false},
+		{"part of a word", "spill", "ass", false},
+		{"longer metric", "stall-wait", "stall_barrier_ratio", false},
+		{"other rule's input", "latency-bound", "stall_barrier", false},
+	}
+	for _, tt := range tests {
+		r, ok := rules[tt.rule]
+		if !ok {
+			t.Fatalf("%s: no rule %s", tt.name, tt.rule)
+		}
+		l := Label{Case: "a", Cause: "c", Knob: "k", Setting: 1, Expect: []string{tt.rule}, Confirm: tt.confirm}
+		if got := l.Circular(r); got != tt.want {
+			t.Errorf("%s: Label{Confirm: %q}.Circular(%s reading %q) = %v, want %v", tt.name, tt.confirm, r.ID, r.Inputs, got, tt.want)
+		}
+	}
+}
+
+// TestScoreExcludesCircular checks that a case with no confirming counter,
+// or one confirmed by an input of the rule under test, is counted CIRCULAR
+// for that rule and moves none of its rates. advise here misses the cause
+// on every nonzero setting of one kernel and fires on its knob-0 cases, so
+// a scorer that kept a circular case would score FN 12 and FP 3.
+func TestScoreExcludesCircular(t *testing.T) {
+	tests := []struct {
+		name, kernel, rule, confirm string
+		circular                    bool
+		total                       int // circular (case, rule) pairs over all 5 rules
+		// baseRate and chance are over the pairs left: 60 positives less
+		// the 12 a circular planted rule loses, over 300 pairs less total.
+		// Chance sums each rule's fired x positive / its own pairs left.
+		baseRate, chance float64
+	}{
+		{"independent", "k03", "spill", "l1tex__t_sectors_pipe_lsu_mem_local_op_st.sum", false, 0, 60.0 / 300, (4*144.0/60 + 3*12.0/60) / 51},
+		{"unconfirmed", "k03", "spill", "", true, 15 * 5, 48.0 / 225, 4 * 144.0 / 45 / 48},
+		{"rule input", "k03", "spill", "SASS", true, 15, 48.0 / 285, 4 * 144.0 / 60 / 48},
+		{"rule input metric", "k04", "stall-wait", "pc samples stall_barrier", true, 15, 48.0 / 285, 4 * 144.0 / 60 / 48},
+		{"other rule's input", "k04", "stall-wait", "SASS", false, 15, 60.0 / 285, (144.0/45 + 3*144.0/60 + 3*12.0/60) / 51},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			labels := synthLabels()
+			for i, l := range labels.Cases {
+				if l.Kernel == tt.kernel {
+					labels.Cases[i].Confirm = tt.confirm
+				}
+			}
+			reports := reportsFor(labels, func(l Label) *advise.Report {
+				if l.Kernel != tt.kernel {
+					return oracleReport(l)
+				}
+				r := &advise.Report{}
+				if l.Setting == 0 {
+					r.Items = []advise.Item{{Rule: tt.rule, Severity: advise.SeverityCost, Location: advise.Location{Kernel: l.Kernel}}}
+				}
+				return r
+			})
+			sc := score(t, labels, reports)
+			r := ruleRow(t, sc, tt.rule)
+			if tt.circular {
+				if r.Circular != 15 || r.TP+r.FP+r.FN != 0 || r.KnobZero != 0 || r.TauN != 0 {
+					t.Errorf("%s: circular %d TP %d FP %d FN %d knob-0 %d tau n %d, want 15 circular and nothing scored", r.Rule, r.Circular, r.TP, r.FP, r.FN, r.KnobZero, r.TauN)
+				}
+				if sc.Planted != 4 || !math.IsNaN(r.Recall()) {
+					t.Errorf("planted %d, %s recall %v; want 4 and NaN", sc.Planted, r.Rule, r.Recall())
+				}
+			} else if r.Circular != 0 || r.FN != 12 || r.FP != 3 || r.KnobZeroFired != 3 {
+				t.Errorf("%s: circular %d FN %d FP %d knob-0 fired %d, want 0, 12, 3 and 3", r.Rule, r.Circular, r.FN, r.FP, r.KnobZeroFired)
+			}
+			if sc.Circular != tt.total || sc.Cases != 60 {
+				t.Errorf("scorecard circular %d over %d cases, want %d over 60", sc.Circular, sc.Cases, tt.total)
+			}
+			if math.Abs(sc.BaseRate-tt.baseRate) > 1e-12 || math.Abs(sc.Chance-tt.chance) > 1e-12 {
+				t.Errorf("base rate %.6f chance %.6f, want %.6f and %.6f", sc.BaseRate, sc.Chance, tt.baseRate, tt.chance)
+			}
+			// Every case left is the oracle's, so precision and recall, and
+			// every bootstrap resample of them, are 1 once the planted
+			// rule's cases are excluded.
+			if tt.circular && (sc.Precision() != 1 || sc.Recall() != 1 || sc.PrecisionLo != 1 || sc.RecallLo != 1) {
+				t.Errorf("precision %v [%v, %v] recall %v [%v, %v] with the missed cases excluded, want 1",
+					sc.Precision(), sc.PrecisionLo, sc.PrecisionHi, sc.Recall(), sc.RecallLo, sc.RecallHi)
+			}
+		})
+	}
 }
 
 // TestScoreFindsGroupedAndPairFindings checks that a firing inside a

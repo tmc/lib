@@ -12,7 +12,10 @@
 // and only the labels' truth. It returns per-rule precision, recall,
 // rank-first counts, knob-0 silence and Kendall tau of dose against the
 // knob, each with its denominator, plus the precision a report independent
-// of the labels would score (the chance level).
+// of the labels would score (the chance level). A case is CIRCULAR for a
+// rule, and excluded from its score, when no counter confirms its cause or
+// the confirming counter is one of the rule's inputs; advise agreeing with
+// its own input is not evidence.
 //
 // Rules returns the frozen rule table, rules.tsv. A rule id in a report
 // that is not in the table fails scoring.

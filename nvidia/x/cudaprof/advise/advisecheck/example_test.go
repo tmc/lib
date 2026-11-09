@@ -13,8 +13,8 @@ func Example() {
 		panic(err)
 	}
 	labels := &advisecheck.Labels{Schema: advisecheck.LabelsSchema, Cases: []advisecheck.Label{
-		{Case: "a", Cause: "register-spill", Knob: "maxrregcount", Setting: 1, Kernel: "k03", Expect: []string{"spill"}},
-		{Case: "b", Cause: "register-spill", Knob: "maxrregcount", Setting: 0, Kernel: "k03", Expect: []string{"spill"}},
+		{Case: "a", Cause: "register-spill", Knob: "maxrregcount", Setting: 1, Kernel: "k03", Expect: []string{"spill"}, Confirm: "l1tex__t_sectors_pipe_lsu_mem_local_op_st.sum"},
+		{Case: "b", Cause: "register-spill", Knob: "maxrregcount", Setting: 0, Kernel: "k03", Expect: []string{"spill"}, Confirm: "l1tex__t_sectors_pipe_lsu_mem_local_op_st.sum"},
 	}}
 	spill := advise.Item{Rule: "spill", Severity: advise.SeverityCost, Location: advise.Location{Kernel: "k03"}}
 	reports := map[string]*advise.Report{
