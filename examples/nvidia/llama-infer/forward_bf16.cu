@@ -18,6 +18,22 @@ extern "C" __global__ void WeightConvertProbeBF16(
     if (i < n) out[i] = bf16_to_f32(in[i]);
 }
 
+// ldg_stream_bf16x4 loads four bfloat16 weights that are read once per step.
+// A decode step streams about ten times the L2's size of weights. With plain
+// loads they evict the small outputs the next kernel reads: on an L4, 9% of
+// the logits were still in L2 when the argmax read them. With no_allocate
+// loads (SASS LDG.E.NA, as egraph's kernels use) 100% are. The qualifier
+// changes cache placement only, not the values loaded. Loading four u16
+// lanes, as w_row4[i] did, keeps the compiler contracting the dot product
+// the way it does in LinearGEMV; a v2.u32 load changed the FMA order and
+// broke TestLinearGEMVBF16BitExact.
+__device__ __forceinline__ ushort4 ldg_stream_bf16x4(const ushort4* p) {
+    ushort4 v;
+    asm("ld.global.nc.L1::no_allocate.v4.u16 {%0,%1,%2,%3}, [%4];"
+        : "=h"(v.x), "=h"(v.y), "=h"(v.z), "=h"(v.w) : "l"(p));
+    return v;
+}
+
 // LinearGEMVBF16 is LinearGEMV with bfloat16 weights. It keeps LinearGEMV's
 // thread partition, vector-path gate and expression order, so that on widened
 // weights the two can be compared bit for bit. A row of in_dim % 4 == 0
@@ -46,7 +62,7 @@ extern "C" __global__ void LinearGEMVBF16(
     float sum = 0.0f;
     for (int i = tid; i < in_dim4; i += blockDim.x) {
         float4 xv = x4[i];
-        ushort4 wb = w_row4[i];
+        ushort4 wb = ldg_stream_bf16x4(&w_row4[i]);
         float4 wv = make_float4(bf16_to_f32(wb.x), bf16_to_f32(wb.y), bf16_to_f32(wb.z), bf16_to_f32(wb.w));
         sum += xv.x * wv.x + xv.y * wv.y + xv.z * wv.z + xv.w * wv.w;
     }
