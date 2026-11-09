@@ -294,11 +294,7 @@ func TestDescriptorOffPathIsLive(t *testing.T) {
 		return b.String()
 	}
 	body := func(fn string) []ast.Stmt {
-		d := src.funcs[fn]
-		if d == nil {
-			t.Fatalf("no function %s", fn)
-		}
-		return d.Body.List
+		return src.only(t, fn).Body.List
 	}
 	if b := body("serveBackend.initDescriptors"); text(b[0]) != "if !opts.enabled {\n\treturn nil\n}" {
 		t.Errorf("initDescriptors does not start by returning when disabled: %s", text(b[0]))
@@ -324,7 +320,7 @@ func TestDescriptorOffPathIsLive(t *testing.T) {
 
 	// Every use of ctl in runWith is in the condition or body of an
 	// if ctl != nil.
-	rw := src.funcs["serveStep.runWith"]
+	rw := src.only(t, "serveStep.runWith")
 	guarded := map[*ast.Ident]bool{}
 	ast.Inspect(rw.Body, func(n ast.Node) bool {
 		if is, ok := n.(*ast.IfStmt); ok && text(is.Cond) == "ctl != nil" {

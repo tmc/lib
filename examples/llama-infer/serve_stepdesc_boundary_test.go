@@ -9,6 +9,7 @@ import (
 	"go/parser"
 	"go/printer"
 	"go/token"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -20,11 +21,13 @@ import (
 )
 
 // A stepSource is the package's non-test Go source, parsed without regard
-// to build constraints, indexed for a syntactic call graph.
+// to build constraints, indexed for a syntactic call graph. A function
+// defined in several build variants has every variant in funcs, in file
+// name order, and the walk follows all of them.
 type stepSource struct {
 	fset    *token.FileSet
 	files   map[string]*ast.File
-	funcs   map[string]*ast.FuncDecl   // "Name" or "Recv.Name"
+	funcs   map[string][]*ast.FuncDecl // "Name" or "Recv.Name" -> every variant
 	methods map[string][]*ast.FuncDecl // method name -> every receiver's
 	vars    map[string]token.Pos       // package-level variables
 	imports map[*ast.File]map[string]string
@@ -35,7 +38,7 @@ func parseStepSource(t testing.TB, dir string, src map[string]string) *stepSourc
 	p := &stepSource{
 		fset:    token.NewFileSet(),
 		files:   map[string]*ast.File{},
-		funcs:   map[string]*ast.FuncDecl{},
+		funcs:   map[string][]*ast.FuncDecl{},
 		methods: map[string][]*ast.FuncDecl{},
 		vars:    map[string]token.Pos{},
 		imports: map[*ast.File]map[string]string{},
@@ -57,7 +60,8 @@ func parseStepSource(t testing.TB, dir string, src map[string]string) *stepSourc
 			src[filepath.Base(name)] = string(b)
 		}
 	}
-	for name, text := range src {
+	for _, name := range slices.Sorted(maps.Keys(src)) {
+		text := src[name]
 		f, err := parser.ParseFile(p.fset, name, text, parser.SkipObjectResolution)
 		if err != nil {
 			t.Fatal(err)
@@ -81,7 +85,7 @@ func parseStepSource(t testing.TB, dir string, src map[string]string) *stepSourc
 					key = recvType(d) + "." + key
 					p.methods[d.Name.Name] = append(p.methods[d.Name.Name], d)
 				}
-				p.funcs[key] = d
+				p.funcs[key] = append(p.funcs[key], d)
 			case *ast.GenDecl:
 				if d.Tok != token.VAR {
 					continue
@@ -95,6 +99,17 @@ func parseStepSource(t testing.TB, dir string, src map[string]string) *stepSourc
 		}
 	}
 	return p
+}
+
+// only returns the one definition of the function key, failing the test
+// if it has none or is defined in more than one build variant.
+func (p *stepSource) only(t testing.TB, key string) *ast.FuncDecl {
+	t.Helper()
+	ds := p.funcs[key]
+	if len(ds) != 1 {
+		t.Fatalf("%s has %d definitions, want 1", key, len(ds))
+	}
+	return ds[0]
 }
 
 func recvType(d *ast.FuncDecl) string {
@@ -145,26 +160,41 @@ type deadGuard struct {
 }
 
 // reachFrom is reach, also returning for each reached function the one
-// whose body first reached it. The body of an if statement one of whose
-// conjuncts is one of dead, for a method's receiver, is taken as dead and
-// not walked.
+// whose body first reached it. Reaching a name reaches every build variant
+// of it; reached lists each name once. The body of an if statement one of
+// whose conjuncts is one of dead, for a method's receiver, is taken as
+// dead and not walked.
 func (p *stepSource) reachFrom(entry string, dead ...deadGuard) (reached []string, reads []stepRead, parent map[string]string) {
-	seen := map[*ast.FuncDecl]string{}
+	seen, reads, parent := p.walk(entry, dead...)
+	for _, k := range seen {
+		reached = append(reached, k)
+	}
+	sort.Strings(reached)
+	return slices.Compact(reached), reads, parent
+}
+
+// walk is reachFrom, returning each walked declaration with its name.
+func (p *stepSource) walk(entry string, dead ...deadGuard) (seen map[*ast.FuncDecl]string, reads []stepRead, parent map[string]string) {
+	seen = map[*ast.FuncDecl]string{}
 	parent = map[string]string{}
 	var queue []*ast.FuncDecl
 	cur := ""
-	push := func(key string, d *ast.FuncDecl) {
-		if _, ok := seen[d]; !ok {
+	push := func(key string, ds []*ast.FuncDecl) {
+		for _, d := range ds {
+			if _, ok := seen[d]; ok {
+				continue
+			}
 			seen[d] = key
-			parent[key] = cur
+			if _, ok := parent[key]; !ok {
+				parent[key] = cur
+			}
 			queue = append(queue, d)
 		}
 	}
-	d := p.funcs[entry]
-	if d == nil {
-		return nil, nil, nil
+	if p.funcs[entry] == nil {
+		return seen, nil, parent
 	}
-	push(entry, d)
+	push(entry, p.funcs[entry])
 	for len(queue) > 0 {
 		d := queue[0]
 		queue = queue[1:]
@@ -185,15 +215,57 @@ func (p *stepSource) reachFrom(entry string, dead ...deadGuard) (reached []strin
 		}
 		fieldOnly := map[*ast.SelectorExpr]bool{}
 		var visit func(n ast.Node) bool
+		inspect := func(ns ...ast.Node) {
+			for _, c := range ns {
+				if c != nil && !reflect.ValueOf(c).IsNil() {
+					ast.Inspect(c, visit)
+				}
+			}
+		}
 		visit = func(n ast.Node) bool {
+			// A type is not a read: skip the type of a declaration, a
+			// function literal, a composite literal, a type assertion, the
+			// type argument of new and make, and a conversion to a pointer
+			// type. A conversion pkg.T(x) is syntactically a call and is
+			// still counted.
+			switch n := n.(type) {
+			case *ast.ArrayType, *ast.MapType, *ast.ChanType, *ast.FuncType, *ast.InterfaceType, *ast.StructType, *ast.TypeSpec:
+				return false
+			case *ast.ValueSpec:
+				for _, v := range n.Values {
+					inspect(v)
+				}
+				return false
+			case *ast.FuncLit:
+				inspect(n.Body)
+				return false
+			case *ast.CompositeLit:
+				for _, e := range n.Elts {
+					inspect(e)
+				}
+				return false
+			case *ast.TypeAssertExpr:
+				inspect(n.X)
+				return false
+			case *ast.CallExpr:
+				fun := ast.Unparen(n.Fun)
+				if _, ok := fun.(*ast.StarExpr); ok && fun != n.Fun {
+					for _, a := range n.Args {
+						inspect(a)
+					}
+					return false
+				}
+				if id, ok := fun.(*ast.Ident); ok && (id.Name == "new" || id.Name == "make") && !locals[id.Name] && p.funcs[id.Name] == nil && len(n.Args) > 0 {
+					for _, a := range n.Args[1:] {
+						inspect(a)
+					}
+					return false
+				}
+			}
 			switch n := n.(type) {
 			case *ast.IfStmt:
 				if recv != "" && slices.ContainsFunc(dead, func(g deadGuard) bool { return guards(n.Cond, recv, g) }) {
-					for _, c := range []ast.Node{n.Init, n.Cond, n.Else} {
-						if c != nil && !reflect.ValueOf(c).IsNil() {
-							ast.Inspect(c, visit)
-						}
-					}
+					inspect(n.Init, n.Cond, n.Else)
 					return false
 				}
 			case *ast.SelectorExpr:
@@ -220,7 +292,7 @@ func (p *stepSource) reachFrom(entry string, dead ...deadGuard) (reached []strin
 					return true
 				}
 				for _, m := range p.methods[n.Sel.Name] {
-					push(recvType(m)+"."+n.Sel.Name, m)
+					push(recvType(m)+"."+n.Sel.Name, []*ast.FuncDecl{m})
 				}
 			case *ast.Ident:
 				if locals[n.Name] || n.Name == "_" {
@@ -237,11 +309,25 @@ func (p *stepSource) reachFrom(entry string, dead ...deadGuard) (reached []strin
 		}
 		ast.Inspect(d.Body, visit)
 	}
-	for _, k := range seen {
-		reached = append(reached, k)
+	return seen, reads, parent
+}
+
+// definitions counts the declarations of each function name in files,
+// independently of the index the walk uses.
+func definitions(files map[string]*ast.File) map[string]int {
+	n := map[string]int{}
+	for _, f := range files {
+		for _, decl := range f.Decls {
+			if d, ok := decl.(*ast.FuncDecl); ok {
+				key := d.Name.Name
+				if d.Recv != nil {
+					key = recvType(d) + "." + key
+				}
+				n[key]++
+			}
+		}
 	}
-	sort.Strings(reached)
-	return reached, reads, parent
+	return n
 }
 
 // guards reports whether cond is, or has as a top-level conjunct,
@@ -430,15 +516,43 @@ func stepSideChannel(r stepRead) bool {
 // before relying on them.
 func TestDescriptorStepBoundary(t *testing.T) {
 	src := parseStepSource(t, ".", nil)
+	rds := src.funcs["serveStep.runDescriptor"]
+	if len(rds) == 0 {
+		t.Fatal("no serveStep.runDescriptor")
+	}
 	for _, f := range stepDeadFields {
-		if !refusesNonNil(src.funcs["serveStep.runDescriptor"], f, "runWith") {
-			t.Fatalf("runDescriptor does not refuse an executor with s.%s set before it runs the step, so its branches are live", f)
+		for _, rd := range rds {
+			if !refusesNonNil(rd, f, "runWith") {
+				t.Fatalf("runDescriptor at %s does not refuse an executor with s.%s set before it runs the step, so its branches are live", src.fset.Position(rd.Pos()), f)
+			}
 		}
 	}
 	if !setsCorrelate(src) {
 		t.Fatal("runDescriptor does not run the step with s.correlate set from its control, so s.correlate == nil branches are live")
 	}
 	reached, reads, parent := src.reachFrom("serveStep.runDescriptor", stepDeadGuards...)
+	// The walk follows every build variant in a fixed order, so it reaches
+	// the same functions every time; a walk that depends on map order
+	// checks a different subset on each run.
+	if again, _, _ := src.reachFrom("serveStep.runDescriptor", stepDeadGuards...); !slices.Equal(again, reached) {
+		t.Fatalf("walk from runDescriptor is not deterministic: %d functions, then %d", len(reached), len(again))
+	}
+	if again, _, _ := parseStepSource(t, ".", nil).reachFrom("serveStep.runDescriptor", stepDeadGuards...); !slices.Equal(again, reached) {
+		t.Fatalf("walk from runDescriptor over a fresh parse is not deterministic: %d functions, then %d", len(reached), len(again))
+	}
+	// Every build variant of every reached function is walked: a walk
+	// that keeps one variant per name passes a read in the others.
+	seen, _, _ := src.walk("serveStep.runDescriptor", stepDeadGuards...)
+	walked := map[string]int{}
+	for _, k := range seen {
+		walked[k]++
+	}
+	defs := definitions(src.files)
+	for _, k := range reached {
+		if walked[k] != defs[k] {
+			t.Errorf("walk from runDescriptor walked %d of the %d definitions of %s", walked[k], defs[k], k)
+		}
+	}
 	// The walk must reach the step's work, or the gate checked nothing.
 	for _, want := range []string{"serveStep.runWith", "serveStep.layout", "serveStep.ops", "serveStep.launch", "serveStep.gemmAt", "serveStep.graphFor", "serveStepControl.checkShape"} {
 		if !slices.Contains(reached, want) {
@@ -459,7 +573,7 @@ func TestDescriptorStepBoundary(t *testing.T) {
 			t.Errorf("descriptor step reads package variable %s, which non-test code assigns at %v", v, at)
 		}
 	}
-	t.Logf("denominator: %d functions reached, %d reads checked, %d package variables read (each assigned only by tests or never)", len(reached), len(reads), len(pkgvars))
+	t.Logf("denominator: %d functions reached (%d definitions), %d reads checked, %d package variables read (each assigned only by tests or never)", len(reached), len(seen), len(reads), len(pkgvars))
 }
 
 // TestLiveStepSideChannels shows the walker sees the side channels the
@@ -503,14 +617,26 @@ func TestLiveStepSideChannels(t *testing.T) {
 	}
 }
 
-// setsCorrelate reports whether runDescriptor ends by running the step
-// with the control serveStepControlOf builds, and runWith, before it lays
-// out the rows, sets s.correlate from that control.
+// setsCorrelate reports whether every variant of runDescriptor ends by
+// running the step with the control serveStepControlOf builds, and every
+// variant of runWith, before it lays out the rows, sets s.correlate from
+// that control.
 func setsCorrelate(src *stepSource) bool {
-	rd, rw := src.funcs["serveStep.runDescriptor"], src.funcs["serveStep.runWith"]
-	if rd == nil || rw == nil {
+	rds, rws := src.funcs["serveStep.runDescriptor"], src.funcs["serveStep.runWith"]
+	if len(rds) == 0 || len(rws) == 0 {
 		return false
 	}
+	for _, rd := range rds {
+		for _, rw := range rws {
+			if !setsCorrelateIn(src, rd, rw) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func setsCorrelateIn(src *stepSource, rd, rw *ast.FuncDecl) bool {
 	text := func(n ast.Node) string {
 		var b bytes.Buffer
 		printer.Fprint(&b, src.fset, n)
@@ -567,6 +693,38 @@ func TestStepSourceControls(t *testing.T) {
 			}
 			t.Errorf("planted %s not reported; reads %+v", tt.want, reads)
 		})
+	}
+}
+
+// TestStepSourceTypes is the control for the type rule: naming another
+// package's type reads nothing, and a value of that package in the same
+// position is still a read.
+func TestStepSourceTypes(t *testing.T) {
+	const header = "package main\nimport \"github.com/tmc/lib/examples/internal/servesettings\"\ntype serveStep struct{}\n"
+	tests := []struct {
+		name, body string
+		read       bool
+	}{
+		{"var type", "var x *servesettings.Snapshot; _ = x", false},
+		{"composite literal", "_ = servesettings.Tracing{}", false},
+		{"slice conversion", "_ = []servesettings.Spec(nil)", false},
+		{"pointer conversion", "_ = (*servesettings.Snapshot)(nil)", false},
+		{"new", "_ = new(servesettings.Snapshot)", false},
+		{"type assertion", "var v any; _, _ = v.(servesettings.Tracing)", false},
+		{"closure parameter", "_ = func(*servesettings.Snapshot) {}", false},
+		{"local struct field", "type t struct{ s *servesettings.Snapshot }; _ = t{}", false},
+		{"call", "_ = servesettings.Specs()", true},
+		{"var value", "var x = servesettings.Specs(); _ = x", true},
+		{"composite literal element", "_ = []any{servesettings.Specs()}", true},
+		{"conversion argument", "_ = []servesettings.Spec(servesettings.Specs())", true},
+		{"new in closure", "_ = func() { _ = new(servesettings.Snapshot); _ = servesettings.Specs() }", true},
+	}
+	for _, tt := range tests {
+		src := parseStepSource(t, "", map[string]string{"x.go": header + "func (s *serveStep) runDescriptor() { " + tt.body + " }"})
+		_, reads, _ := src.reachFrom("serveStep.runDescriptor")
+		if got := slices.ContainsFunc(reads, stepSideChannel); got != tt.read {
+			t.Errorf("%s: read reported = %v, want %v; reads %+v", tt.name, got, tt.read, reads)
+		}
 	}
 }
 
@@ -636,7 +794,7 @@ func TestRefusalOrder(t *testing.T) {
 	}
 	for _, tt := range tests {
 		src := parseStepSource(t, "", map[string]string{"x.go": header + tt.body})
-		if got := refusesNonNil(src.funcs["serveStep.runDescriptor"], "iket", "runWith"); got != tt.want {
+		if got := refusesNonNil(src.funcs["serveStep.runDescriptor"][0], "iket", "runWith"); got != tt.want {
 			t.Errorf("%s: refusesNonNil = %v, want %v", tt.name, got, tt.want)
 		}
 	}
