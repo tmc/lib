@@ -29,12 +29,20 @@ type BpeTokenizer struct {
 	byteTokens   map[byte]string
 	special      map[string]int32
 	specialNames []string
+
+	// byteLevel and ignoreMerges are set for a byte-level BPE
+	// tokenizer.json, such as Llama 3's.
+	byteLevel    *byteLevel
+	ignoreMerges bool
 }
 
 type hfTokenizerSchema struct {
-	Model struct {
-		Vocab  map[string]int32 `json:"vocab"`
-		Merges []any            `json:"merges"`
+	Normalizer   json.RawMessage `json:"normalizer"`
+	PreTokenizer json.RawMessage `json:"pre_tokenizer"`
+	Model        struct {
+		Vocab        map[string]int32 `json:"vocab"`
+		Merges       []any            `json:"merges"`
+		IgnoreMerges bool             `json:"ignore_merges"`
 	} `json:"model"`
 	AddedTokens []struct {
 		ID      int32  `json:"id"`
@@ -62,6 +70,13 @@ func LoadHFTokenizer(path string) (*BpeTokenizer, error) {
 	var schema hfTokenizerSchema
 	if err := json.Unmarshal(data, &schema); err != nil {
 		return nil, fmt.Errorf("tokenizer: unmarshal json: %w", err)
+	}
+	bl, err := parseByteLevel(schema.PreTokenizer)
+	if err != nil {
+		return nil, fmt.Errorf("tokenizer: %w", err)
+	}
+	if bl != nil && len(schema.Normalizer) > 0 && string(schema.Normalizer) != "null" {
+		return nil, errors.New("tokenizer: byte-level tokenizer with a normalizer is not supported")
 	}
 
 	vocab := schema.Model.Vocab
@@ -116,6 +131,8 @@ func LoadHFTokenizer(path string) (*BpeTokenizer, error) {
 		byteTokens:   byteTokens,
 		special:      special,
 		specialNames: specialNames,
+		byteLevel:    bl,
+		ignoreMerges: schema.Model.IgnoreMerges,
 	}, nil
 }
 
@@ -351,6 +368,9 @@ func (tok *BpeTokenizer) encodeTextChunk(text string) ([]int32, error) {
 		}
 		return tokens, nil
 	}
+	if tok.byteLevel != nil {
+		return tok.encodeByteLevel(text)
+	}
 
 	var tokens []int32
 
@@ -372,44 +392,7 @@ func (tok *BpeTokenizer) encodeTextChunk(text string) ([]int32, error) {
 			w = " " + w
 		}
 
-		// Initial character pieces
-		runes := []rune(w)
-		pieces := make([]string, len(runes))
-		for j, r := range runes {
-			pieces[j] = string(r)
-		}
-
-		// Iteratively merge BPE pairs with lowest rank (or highest SentencePiece score)
-		for len(pieces) > 1 {
-			bestRank := 1 << 30
-			bestScore := float32(math.Inf(-1))
-			bestIdx := -1
-
-			for j := 0; j < len(pieces)-1; j++ {
-				if len(tok.merges) > 0 {
-					pair := pieces[j] + " " + pieces[j+1]
-					if rank, exists := tok.merges[pair]; exists && rank < bestRank {
-						bestRank = rank
-						bestIdx = j
-					}
-				} else if score, exists := tok.scores[pieces[j]+pieces[j+1]]; exists && score > bestScore {
-					bestScore = score
-					bestIdx = j
-				}
-			}
-
-			if bestIdx == -1 {
-				break
-			}
-
-			// Merge best pair
-			newPieces := make([]string, 0, len(pieces)-1)
-			newPieces = append(newPieces, pieces[:bestIdx]...)
-			newPieces = append(newPieces, pieces[bestIdx]+pieces[bestIdx+1])
-			newPieces = append(newPieces, pieces[bestIdx+2:]...)
-			pieces = newPieces
-		}
-
+		pieces := tok.bpe(w)
 		for _, p := range pieces {
 			if id, ok := tok.vocab[p]; ok {
 				tokens = append(tokens, id)
@@ -428,6 +411,71 @@ func (tok *BpeTokenizer) encodeTextChunk(text string) ([]int32, error) {
 	}
 
 	return tokens, nil
+}
+
+// encodeByteLevel encodes text as Hugging Face does for a byte-level
+// BPE tokenizer.json: pre-tokenize, then encode each piece with BPE. With
+// ignore_merges, a piece that is itself in the vocabulary is one token.
+func (tok *BpeTokenizer) encodeByteLevel(text string) ([]int32, error) {
+	var tokens []int32
+	for _, p := range tok.byteLevel.preTokenize(text) {
+		if id, ok := tok.vocab[p]; ok && tok.ignoreMerges {
+			tokens = append(tokens, id)
+			continue
+		}
+		for _, s := range tok.bpe(p) {
+			id, ok := tok.vocab[s]
+			if !ok {
+				return nil, fmt.Errorf("tokenizer: no token for %q", s)
+			}
+			tokens = append(tokens, id)
+		}
+	}
+	return tokens, nil
+}
+
+// bpe splits w into runes and merges adjacent pieces, lowest merge rank
+// (or highest SentencePiece score) first, until no merge applies.
+func (tok *BpeTokenizer) bpe(w string) []string {
+	// Initial character pieces
+	runes := []rune(w)
+	pieces := make([]string, len(runes))
+	for j, r := range runes {
+		pieces[j] = string(r)
+	}
+
+	// Iteratively merge BPE pairs with lowest rank (or highest SentencePiece score)
+	for len(pieces) > 1 {
+		bestRank := 1 << 30
+		bestScore := float32(math.Inf(-1))
+		bestIdx := -1
+
+		for j := 0; j < len(pieces)-1; j++ {
+			if len(tok.merges) > 0 {
+				pair := pieces[j] + " " + pieces[j+1]
+				if rank, exists := tok.merges[pair]; exists && rank < bestRank {
+					bestRank = rank
+					bestIdx = j
+				}
+			} else if score, exists := tok.scores[pieces[j]+pieces[j+1]]; exists && score > bestScore {
+				bestScore = score
+				bestIdx = j
+			}
+		}
+
+		if bestIdx == -1 {
+			break
+		}
+
+		// Merge best pair
+		newPieces := make([]string, 0, len(pieces)-1)
+		newPieces = append(newPieces, pieces[:bestIdx]...)
+		newPieces = append(newPieces, pieces[bestIdx]+pieces[bestIdx+1])
+		newPieces = append(newPieces, pieces[bestIdx+2:]...)
+		pieces = newPieces
+	}
+
+	return pieces
 }
 
 // Decode converts token IDs back into a reconstructed text string.
