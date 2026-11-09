@@ -101,8 +101,8 @@ type RoPE struct {
 
 // RoPEScaling is a rescaling of the RoPE inverse frequencies.
 type RoPEScaling struct {
-	// Type is "linear" (every frequency divided by Factor) or "llama3"
-	// (wavelengths above OriginalMaxPos/LowFreqFactor divided by Factor,
+	// Type is ScalingLinear (every frequency divided by Factor) or
+	// ScalingLlama3 (wavelengths above OriginalMaxPos/LowFreqFactor divided by Factor,
 	// those below OriginalMaxPos/HighFreqFactor kept, and a smooth blend
 	// between).
 	Type           string  `json:"type"`
@@ -111,6 +111,13 @@ type RoPEScaling struct {
 	HighFreqFactor float64 `json:"high_freq_factor,omitempty"`
 	OriginalMaxPos int     `json:"original_max_position,omitempty"`
 }
+
+// The RoPE scaling types. ScalingLlama3 names the method, which models
+// other than Llama use too.
+const (
+	ScalingLinear = "linear"
+	ScalingLlama3 = "llama3"
+)
 
 // Attention holds the facts of the attention core.
 type Attention struct {
@@ -130,7 +137,7 @@ type Attention struct {
 //
 // or, when Experts is set, a routed mixture of such blocks.
 type MLP struct {
-	// Activation is "silu" or "gelu_tanh".
+	// Activation is one of [Activations].
 	Activation   string     `json:"activation"`
 	Intermediate int        `json:"intermediate"`
 	Gate         Projection `json:"gate"`
@@ -149,8 +156,15 @@ type Experts struct {
 	Router       string `json:"router"`
 }
 
+// The MLP activations. ActivationGELUTanh is the tanh approximation of
+// GELU.
+const (
+	ActivationSiLU     = "silu"
+	ActivationGELUTanh = "gelu_tanh"
+)
+
 // Activations lists the MLP activations a Layer may name.
-var Activations = []string{"silu", "gelu_tanh"}
+var Activations = []string{ActivationSiLU, ActivationGELUTanh}
 
 // Formats lists the storage formats Model.Weights and Model.KVCache may name.
 var Formats = []string{"bf16", "e4m3", "nvfp4"}
@@ -245,11 +259,11 @@ func (l *Layer) validate() error {
 	}
 	if s := r.Scaling; s != nil {
 		switch {
-		case s.Type != "linear" && s.Type != "llama3":
+		case s.Type != ScalingLinear && s.Type != ScalingLlama3:
 			return fmt.Errorf("rope scaling type %q is not linear or llama3", s.Type)
 		case !(s.Factor > 0):
 			return fmt.Errorf("rope scaling factor %v must be positive", s.Factor)
-		case s.Type == "llama3" && !(s.LowFreqFactor > 0 && s.HighFreqFactor > s.LowFreqFactor && s.OriginalMaxPos > 0):
+		case s.Type == ScalingLlama3 && !(s.LowFreqFactor > 0 && s.HighFreqFactor > s.LowFreqFactor && s.OriginalMaxPos > 0):
 			return errors.New("llama3 rope scaling needs 0 < low_freq_factor < high_freq_factor and original_max_position")
 		}
 	}

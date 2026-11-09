@@ -360,7 +360,8 @@ func (b *layerBuilder) experts() error {
 }
 
 // mlp lowers the feed-forward block and the second residual. For a dense
-// layer the term is the one [ImportHFConfig] built for the MLP sub-block.
+// layer the term is the MLP sub-block term the deleted config importer
+// built (see testdata/llama-3.2-1b-mlp.fingerprint).
 func (b *layerBuilder) mlp() error {
 	f := b.facts
 	b.l = newLowerer()
@@ -428,9 +429,9 @@ func (b *layerBuilder) activation(g value, act string) (value, error) {
 	var z value
 	var err error
 	switch act {
-	case "silu":
+	case modelfacts.ActivationSiLU:
 		z = g
-	case "gelu_tanh":
+	case modelfacts.ActivationGELUTanh:
 		var g3 value
 		if g3, err = l.binary("mul", g, g); err == nil {
 			g3, err = l.binary("mul", g3, g)
@@ -495,11 +496,11 @@ func InverseFrequencies(r modelfacts.RoPE) []float64 {
 		return inv
 	}
 	switch s.Type {
-	case "linear":
+	case modelfacts.ScalingLinear:
 		for i := range inv {
 			inv[i] /= s.Factor
 		}
-	case "llama3":
+	case modelfacts.ScalingLlama3:
 		orig := float64(s.OriginalMaxPos)
 		lowWave, highWave := orig/s.LowFreqFactor, orig/s.HighFreqFactor
 		for i, f := range inv {
