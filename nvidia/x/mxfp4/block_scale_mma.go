@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 )
 
@@ -69,8 +70,8 @@ func QuantizeConformantBlock32(vals [32]float32) ConformantBlock32 {
 	}
 
 	for i := 0; i < 32; i += 2 {
-		n0 := quantizeE2M1(vals[i] * invScale)
-		n1 := quantizeE2M1(vals[i+1] * invScale)
+		n0 := cudadtype.E2M1bits(vals[i] * invScale)
+		n1 := cudadtype.E2M1bits(vals[i+1] * invScale)
 		b.PackedE2M1[i/2] = byte(n0 | (n1 << 4))
 	}
 	return b

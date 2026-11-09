@@ -13,6 +13,9 @@
 // costs 20 bytes rather than 17. Float32 and E8M0 scales define different
 // quantization grids; accuracy depends on the input and must be measured.
 //
+// Elements round as cvt.rn.satfinite.e2m1x2.f32 does: to nearest, ties to
+// even, saturating to ±6 (see [cudadtype.E2M1bits]).
+//
 // The CUDA engine is experimental and has no production consumer in this
 // repository. Its numerical tests and opt-in hardware benchmark do not establish
 // model-level accuracy or performance; adoption requires a matched

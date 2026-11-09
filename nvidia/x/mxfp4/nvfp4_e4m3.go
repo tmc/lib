@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math"
 	"sort"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 const (
@@ -108,8 +110,8 @@ func PackE2M1WithE4M3Scale(src []float32) (packedData []byte, e4m3Scales []uint8
 
 		packedStart := b * NVFP4PackedBytes
 		for i := 0; i < NVFP4BlockElements; i += 2 {
-			n0 := quantizeE2M1(block[i] * invScale)
-			n1 := quantizeE2M1(block[i+1] * invScale)
+			n0 := cudadtype.E2M1bits(block[i] * invScale)
+			n1 := cudadtype.E2M1bits(block[i+1] * invScale)
 			packedData[packedStart+i/2] = byte(n0 | (n1 << 4))
 		}
 	}

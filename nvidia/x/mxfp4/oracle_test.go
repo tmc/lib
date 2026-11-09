@@ -156,31 +156,85 @@ func TestDequantizeRejectsNonFiniteScale(t *testing.T) {
 	}
 }
 
-// TestQuantizeE2M1TieBreak pins the rounding rule against an independently
-// computed table. quantizeE2M1 uses a strict "dist < bestDist" comparison, so
-// every midpoint rounds toward the lower code, i.e. toward zero -- not
-// round-half-to-even. The two rules disagree at 0.75, 1.75 and 3.5, where RNE
-// rounds up to the value with an even significand.
-func TestQuantizeE2M1TieBreak(t *testing.T) {
-	for _, tt := range []struct {
-		in      float32
-		want    uint8 // ties toward zero, as implemented
-		wantRNE uint8 // round-half-to-even, for contrast
+// TestQuantizeE2M1Rounding checks that every encoder rounds elements as
+// cvt.rn.satfinite.e2m1x2.f32 does: to nearest, ties to even, saturating to
+// ±6, keeping the sign of a value that rounds to zero. Each block holds 6 so
+// that its scale is exactly 1 and element 1 reaches the rounding unscaled.
+// NaN and ±Inf are rejected before rounding, so they have no row here.
+func TestQuantizeE2M1Rounding(t *testing.T) {
+	encoders := []struct {
+		name     string
+		overflow bool // the block scale stays 1 when element 1 exceeds 6
+		code     func(v float32) (uint8, error)
 	}{
-		{0.25, 0, 0},
-		{0.75, 1, 2},
-		{1.25, 2, 2},
-		{1.75, 3, 4},
-		{2.5, 4, 4},
-		{3.5, 5, 6},
-		{5.0, 6, 6},
-	} {
-		got := quantizeE2M1(tt.in)
-		if got != tt.want {
-			t.Errorf("quantizeE2M1(%v) = %d (%v), want %d (%v)", tt.in, got, E2M1Table[got], tt.want, E2M1Table[tt.want])
-		}
-		if tt.want != tt.wantRNE && got == tt.wantRNE {
-			t.Errorf("quantizeE2M1(%v) now rounds half to even; update this test", tt.in)
+		{"Quantize", false, func(v float32) (uint8, error) {
+			packed, _, err := Quantize([]float32{6, v}, 2)
+			if err != nil {
+				return 0, err
+			}
+			return packed[0] >> 4, nil
+		}},
+		{"PackOCPBlocks", false, func(v float32) (uint8, error) {
+			src := make([]float32, 32)
+			src[0], src[1] = 6, v
+			out, err := PackOCPBlocks(src)
+			if err != nil {
+				return 0, err
+			}
+			return out[0] >> 4, nil
+		}},
+		{"QuantizeConformantBlock32", false, func(v float32) (uint8, error) {
+			var src [32]float32
+			src[0], src[1] = 6, v
+			return QuantizeConformantBlock32(src).PackedE2M1[0] >> 4, nil
+		}},
+		{"PackE2M1WithE4M3Scale", true, func(v float32) (uint8, error) {
+			src := make([]float32, 16)
+			src[0], src[1] = 6, v
+			packed, _, err := PackE2M1WithE4M3Scale(src)
+			if err != nil {
+				return 0, err
+			}
+			return packed[0] >> 4, nil
+		}},
+	}
+	tests := []struct {
+		name string
+		in   float32
+		want uint8
+	}{
+		{"tie 0.25 to 0", 0.25, 0x0},
+		{"tie 0.75 to 1", 0.75, 0x2},
+		{"tie 1.25 to 1", 1.25, 0x2},
+		{"tie 1.75 to 2", 1.75, 0x4},
+		{"tie 2.5 to 2", 2.5, 0x4},
+		{"tie 3.5 to 4", 3.5, 0x6},
+		{"tie 5 to 4", 5, 0x6},
+		{"tie -0.25 to -0", -0.25, 0x8},
+		{"tie -0.75 to -1", -0.75, 0xa},
+		{"tie -1.75 to -2", -1.75, 0xc},
+		{"tie -3.5 to -4", -3.5, 0xe},
+		{"tie -5 to -4", -5, 0xe},
+		{"+0", 0, 0x0},
+		{"-0", float32(math.Copysign(0, -1)), 0x8},
+		{"-0.1 to -0", -0.1, 0x8},
+		{"above tie", 0.7500001, 0x2},
+		{"below tie", 1.7499999, 0x3},
+		{"overflow", 6.25, 0x7},
+		{"negative overflow", -6.25, 0xf},
+	}
+	for _, enc := range encoders {
+		for _, tt := range tests {
+			if math.Abs(float64(tt.in)) > 6 && !enc.overflow {
+				continue
+			}
+			got, err := enc.code(tt.in)
+			if err != nil {
+				t.Fatalf("%s(%v): %v", enc.name, tt.in, err)
+			}
+			if got != tt.want {
+				t.Errorf("%s: %s: code(%v) = %#x (%v), want %#x (%v)", enc.name, tt.name, tt.in, got, E2M1Table[got], tt.want, E2M1Table[tt.want])
+			}
 		}
 	}
 }

@@ -3,6 +3,8 @@ package mxfp4
 import (
 	"fmt"
 	"math"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 // DefaultGroupSize is the standard OCP MXFP4 block size.
@@ -72,8 +74,8 @@ func Quantize(src []float32, groupSize int) ([]byte, []float32, error) {
 			v0 := group[i] * invScale
 			v1 := group[i+1] * invScale
 
-			n0 := quantizeE2M1(v0)
-			n1 := quantizeE2M1(v1)
+			n0 := cudadtype.E2M1bits(v0)
+			n1 := cudadtype.E2M1bits(v1)
 
 			packed[packedStart+i/2] = byte(n0 | (n1 << 4))
 		}
@@ -117,31 +119,6 @@ func Dequantize(packed []byte, scales []float32, groupSize int, dst []float32) e
 	}
 
 	return nil
-}
-
-// quantizeE2M1 finds the nearest 4-bit nibble code for a normalized value.
-func quantizeE2M1(val float32) uint8 {
-	isNeg := false
-	if math.Signbit(float64(val)) {
-		isNeg = true
-		val = -val
-	}
-
-	// Find closest value in positive half (indices 0..7)
-	bestIdx := 0
-	bestDist := float32(math.Abs(float64(val - E2M1Table[0])))
-	for i := 1; i < 8; i++ {
-		dist := float32(math.Abs(float64(val - E2M1Table[i])))
-		if dist < bestDist {
-			bestDist = dist
-			bestIdx = i
-		}
-	}
-
-	if isNeg {
-		bestIdx += 8
-	}
-	return uint8(bestIdx)
 }
 
 // QuantizeMatrix quantizes a 2D row-major float32 matrix.

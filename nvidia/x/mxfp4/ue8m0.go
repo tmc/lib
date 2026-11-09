@@ -5,6 +5,8 @@ package mxfp4
 import (
 	"fmt"
 	"math"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 // UE8M0 represents an OCP Microscaling unsigned 8-bit biased power-of-two
@@ -88,8 +90,8 @@ func PackOCPBlocks(src []float32) ([]byte, error) {
 
 		blockOffset := b * OCPBlockBytes
 		for i := 0; i < DefaultGroupSize; i += 2 {
-			n0 := quantizeE2M1(group[i] * invScale)
-			n1 := quantizeE2M1(group[i+1] * invScale)
+			n0 := cudadtype.E2M1bits(group[i] * invScale)
+			n1 := cudadtype.E2M1bits(group[i+1] * invScale)
 			out[blockOffset+i/2] = byte(n0 | (n1 << 4))
 		}
 		out[blockOffset+16] = byte(scaleExp)
