@@ -90,6 +90,13 @@ func TestEgraphDecoderTCGen05Emulated(t *testing.T) {
 
 	run := func(t *testing.T, stale bool) (logits [][]float32, tokens []int32, encodes int) {
 		e := newEmuDecoder(t, &cfg, w, "sm_100a", stale)
+		for _, p := range []*hopper.Plan{e.eg.plans.attnIn, e.eg.plans.post, e.eg.plans.head} {
+			for _, k := range p.Kernels {
+				if k.GEMM != nil || k.Tile != nil {
+					t.Fatalf("%s: gemm not lowered to tcgen05 for sm_100a", p.Name)
+				}
+			}
+		}
 		logits, tokens = e.run(t, first, steps)
 		return logits, tokens, e.encodes
 	}
@@ -153,13 +160,6 @@ func newEmuDecoder(t *testing.T, cfg *ModelConfig, w *ModelWeights, target strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []*hopper.Plan{plans.attnIn, plans.post, plans.head} {
-		for _, k := range p.Kernels {
-			if k.GEMM != nil || k.Tile != nil {
-				t.Fatalf("%s: gemm not lowered to tcgen05 for %s", p.Name, target)
-			}
-		}
-	}
 	e := &emuDecoder{
 		cfg:   cfg,
 		names: make(map[driver.Function]string),
@@ -201,13 +201,23 @@ func newEmuDecoder(t *testing.T, cfg *ModelConfig, w *ModelWeights, target strin
 
 	h, hd := cfg.HiddenSize, cfg.HeadDim()
 	qDim, kvDim := cfg.NumAttentionHeads*hd, cfg.NumKeyValueHeads*hd
+	// Temporaries start poisoned, so an element no kernel writes reads NaN,
+	// except the gemm-tail counters, which start zero as on the device.
 	for _, p := range e.eg.planList() {
+		counters, err := egraphTailCounters(p)
+		if err != nil {
+			t.Fatal(err)
+		}
 		for _, tmp := range p.Temps {
 			n := tmp.DType.Bits() / 8
 			for _, d := range tmp.Shape {
 				n *= d
 			}
-			e.eg.tempPtr[tmp.Name] = e.alloc(tmp.Name, cudahostemu.Poison(n))
+			init := cudahostemu.Poison(n)
+			if counters[tmp.Name] {
+				init = make([]byte, n)
+			}
+			e.eg.tempPtr[tmp.Name] = e.alloc(tmp.Name, init)
 		}
 	}
 	pages := make([]int32, plans.sdpa.MaxPages)

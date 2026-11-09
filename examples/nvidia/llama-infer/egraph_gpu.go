@@ -295,6 +295,10 @@ func newEgraphDecoder(dev *cuda.Device, cfg *ModelConfig, gpuW *GPUModelWeights,
 		return nil, fmt.Errorf("alloc normalized residual: %w", err)
 	}
 	for _, p := range eg.planList() {
+		counters, err := egraphTailCounters(p)
+		if err != nil {
+			return nil, err
+		}
 		for _, t := range p.Temps {
 			if _, ok := eg.tempPtr[t.Name]; ok {
 				continue
@@ -320,12 +324,13 @@ func newEgraphDecoder(dev *cuda.Device, cfg *ModelConfig, gpuW *GPUModelWeights,
 				}
 				eg.tempPtr[t.Name] = eg.temps8[t.Name].Ptr()
 			case hopper.I32:
-				// A gemm tail's counter: zero before the first launch.
 				if eg.tempsI32[t.Name], err = cudamem.Alloc[int32](dev, n); err != nil {
 					return nil, fmt.Errorf("alloc %s: %w", t.Name, err)
 				}
-				if err := eg.tempsI32[t.Name].CopyFromHost(make([]int32, n)); err != nil {
-					return nil, fmt.Errorf("zero %s: %w", t.Name, err)
+				if counters[t.Name] {
+					if err := eg.tempsI32[t.Name].CopyFromHost(make([]int32, n)); err != nil {
+						return nil, fmt.Errorf("zero %s: %w", t.Name, err)
+					}
 				}
 				eg.tempPtr[t.Name] = eg.tempsI32[t.Name].Ptr()
 			default:
@@ -683,6 +688,31 @@ func (eg *egraphDecoder) bindDecode(cfg *ModelConfig, b egraphBuffers) error {
 		}}
 	}
 	return nil
+}
+
+// egraphTailCounters returns the names of p's gemm-tail counters, the
+// temporaries that must be zero before p's first launch. A skinny gemm
+// with a fused Tail ([hopper.SkinnyGEMM.Tail]) takes tail_count as its last
+// parameter: an int32 that the block finishing last uses to elect itself
+// to run the tail, and that the kernel leaves zero. Any other temporary,
+// int32 or not, is written before it is read and needs no initial value.
+func egraphTailCounters(p *hopper.Plan) (map[string]bool, error) {
+	temps := make(map[string]hopper.Tensor, len(p.Temps))
+	for _, t := range p.Temps {
+		temps[t.Name] = t
+	}
+	counters := make(map[string]bool)
+	for _, k := range p.Kernels {
+		if k.GEMM == nil || k.GEMM.Tail == nil {
+			continue
+		}
+		name := k.Args[len(k.Args)-1]
+		if t, ok := temps[name]; !ok || t.DType != hopper.I32 {
+			return nil, fmt.Errorf("%s: gemm %s: tail counter %s is not an int32 temporary", p.Name, k.GEMM.Name, name)
+		}
+		counters[name] = true
+	}
+	return counters, nil
 }
 
 // layerLaunches returns layer i's generated launches in order, with
