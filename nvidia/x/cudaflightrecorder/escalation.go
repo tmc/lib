@@ -608,7 +608,8 @@ func (ec *EscalationCoordinator) classStateLocked(healthy bool) (State, time.Dur
 	return StateArmed, 0
 }
 
-// Arm transitions the coordinator from StateIdle or StateCooldown into StateArmed.
+// Arm moves the coordinator into StateArmed. It does not clear a pending
+// cooldown: State reports StateCooldown until that cooldown elapses.
 func (ec *EscalationCoordinator) Arm() error {
 	ec.mu.Lock()
 	defer ec.mu.Unlock()
@@ -817,15 +818,15 @@ func (ec *EscalationCoordinator) trigger(ctx context.Context, req TriggerRequest
 		if ec.activeTenants[req.TenantID] == 0 {
 			delete(ec.activeTenants, req.TenantID)
 		}
+		if healthy {
+			ec.healthyCooldownUntil = ec.clock.Now().Add(ec.budgets.CooldownDuration)
+		} else {
+			ec.cooldownUntil = ec.clock.Now().Add(ec.budgets.CooldownDuration)
+		}
 		if ec.closed {
 			ec.state = StateStopped
 		} else if ec.activeCaptures == 0 {
 			ec.state = StateArmed
-			if healthy {
-				ec.healthyCooldownUntil = ec.clock.Now().Add(ec.budgets.CooldownDuration)
-			} else {
-				ec.cooldownUntil = ec.clock.Now().Add(ec.budgets.CooldownDuration)
-			}
 		}
 	}()
 

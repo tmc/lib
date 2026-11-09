@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // ErrEscalationQueueFull indicates that no bounded pending-job slot is available.
@@ -96,6 +97,11 @@ func (ec *EscalationCoordinator) Wait(ctx context.Context) error {
 func copyTriggerRequest(req TriggerRequest) (TriggerRequest, error) {
 	if len(req.TenantID) > 1024 || len(req.Reason) > 1024 || len(req.MetricName) > 1024 || len(req.Details) > 64 {
 		return TriggerRequest{}, errors.New("cudaflightrecorder: trigger metadata exceeds bounds")
+	}
+	// Healthy baseline state is keyed by TenantID+"\x00healthy"; a NUL in a
+	// tenant ID could name another tenant's healthy class.
+	if strings.IndexByte(req.TenantID, 0) >= 0 {
+		return TriggerRequest{}, errors.New("cudaflightrecorder: tenant id contains NUL")
 	}
 	details := make(map[string]string, len(req.Details))
 	for key, value := range req.Details {

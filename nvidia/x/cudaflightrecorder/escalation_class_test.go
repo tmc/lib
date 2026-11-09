@@ -84,3 +84,16 @@ func TestEscalationClassesKeepSeparateState(t *testing.T) {
 		t.Fatalf("incident class after cooldown: %s %v, want armed 0s", st, rem)
 	}
 }
+
+// TestEscalationRejectsNULTenant checks that a tenant ID cannot name another
+// tenant's healthy class through the NUL-separated budget key.
+func TestEscalationRejectsNULTenant(t *testing.T) {
+	ec, _ := newClassTestCoordinator(t)
+	req := TriggerRequest{TenantID: "t\x00healthy", Reason: "request_error", MetricName: "tail_capture", MetricValue: 1}
+	if _, err := ec.Trigger(context.Background(), req); err == nil || errors.Is(err, ErrEscalationRefused) {
+		t.Fatalf("Trigger with NUL tenant: %v, want a validation error", err)
+	}
+	if _, err := ec.TriggerAsync(context.Background(), req); err == nil {
+		t.Fatal("TriggerAsync accepted a NUL tenant")
+	}
+}
