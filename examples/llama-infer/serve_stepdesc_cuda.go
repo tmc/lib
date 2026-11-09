@@ -46,6 +46,17 @@ func (s *serveStep) runDescriptor(ctx context.Context, d *stepdesc.Descriptor) (
 	return s.runWith(ctx, rows, outputs, nil, serveStepControlOf(d))
 }
 
+// serveDescRows returns rows as descriptor rows. Each row's Seq is the
+// sequence generation captured when the row was packed, so a slot released
+// or reused while the step waits does not change whom the row is blamed on.
+func serveDescRows(rows []serveRow) []stepdesc.Row {
+	d := make([]stepdesc.Row, len(rows))
+	for i, r := range rows {
+		d[i] = stepdesc.Row{Token: r.token, Pos: int32(r.pos), Slot: int32(r.slot), Seq: uint32(r.seq)}
+	}
+	return d
+}
+
 // checkShape reports whether sh, the geometry the executor laid the rows
 // out in, is the one the descriptor's graph key names.
 func (c *serveStepControl) checkShape(sh serveShape) error {

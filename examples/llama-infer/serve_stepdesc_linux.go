@@ -55,13 +55,7 @@ func (b *serveBackend) runStep(ctx context.Context, rows []serveRow, outputs []i
 	if p == nil {
 		return b.step.runTraced(ctx, rows, outputs, plan)
 	}
-	drows := make([]stepdesc.Row, len(rows))
-	b.mu.Lock()
-	for i, r := range rows {
-		drows[i] = stepdesc.Row{Token: r.token, Pos: int32(r.pos), Slot: int32(r.slot), Seq: uint32(b.gen[r.slot])}
-	}
-	b.mu.Unlock()
-	d, err := p.plan(drows, outputs)
+	d, err := p.plan(serveDescRows(rows), outputs)
 	if err != nil {
 		return nil, err
 	}

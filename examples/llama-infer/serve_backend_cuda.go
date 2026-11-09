@@ -341,7 +341,7 @@ func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow, decodeS
 		tr, _ := p.state.Trace.(*requestTrace)
 		plan.addPrompt(tr, len(rows), k)
 		for j := range k {
-			rows = append(rows, serveRow{token: p.tokens[p.next+j], slot: p.seq.slot, pos: p.next + j})
+			rows = append(rows, serveRow{token: p.tokens[p.next+j], slot: p.seq.slot, pos: p.next + j, seq: p.seq.gen})
 		}
 		p.next += k
 		last := p.next == len(p.tokens)
@@ -553,7 +553,7 @@ func (b *serveBackend) DecodeBatch(ctx context.Context, states []*continuousbatc
 			results[i].Err = fmt.Errorf("cuda decode: more than %d sequences", serveDecodeRows)
 		default:
 			owners = append(owners, i)
-			rows = append(rows, serveRow{token: state.Current, slot: seq.slot, pos: state.Position})
+			rows = append(rows, serveRow{token: state.Current, slot: seq.slot, pos: state.Position, seq: seq.gen})
 			decodeStates = append(decodeStates, state)
 		}
 	}

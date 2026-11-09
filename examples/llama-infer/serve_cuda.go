@@ -853,6 +853,9 @@ type serveRow struct {
 	token int32
 	slot  int
 	pos   int
+	// seq is the generation of the sequence on slot when the row was
+	// packed; descriptor-driven steps log it to attribute the row.
+	seq uint64
 }
 
 // layout writes a step's rows and outputs to hostIO and returns its shape.
