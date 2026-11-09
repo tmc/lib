@@ -8,7 +8,7 @@ import (
 )
 
 // SchemaVersion identifies the cudaotlp profiling attribute vocabulary.
-const SchemaVersion = "1.10.0"
+const SchemaVersion = "1.11.0"
 
 // SpanKinds returns the registered profiling span kinds in sorted order.
 func SpanKinds() []string {
@@ -129,6 +129,9 @@ cpu_end_ns
 cpu_start_ns
 critical_path_share
 cta_id
+cta_x
+cta_y
+cta_z
 cublaslt_version
 cuda.achieved_dram_gbps
 cuda.hierarchy_level
@@ -290,6 +293,7 @@ host_scheduler_ms
 host_to_device_gap_ns
 host_to_device_gap_uncertainty_ns
 host_to_device_gap_unresolved
+http.request.method
 idle_ms
 idle_ms_per_step
 iket.all_warps
@@ -475,6 +479,7 @@ iqr_a_ns
 iqr_b_ns
 iqr_ratio
 is_straggler_warp
+itl_ms
 kernel.category
 kernel.coarse_stage
 kernel.name
@@ -591,7 +596,11 @@ request.id
 request.phase
 request.rows
 request.steps
+request.suppressed_steps.perfetto_budget
+request.suppressed_steps.phase_budget
 request.suppressed_steps.ring_full
+request.suppressed_steps.span_budget
+request.suppressed_steps.step_filter
 request.suppressed_steps.step_rate
 request.traced_steps
 request_id
@@ -615,6 +624,7 @@ samples
 sass
 sass_available
 schema_version
+seq.pos
 serve.context_tokens
 serve.decode_rows
 serve.host_overhead_ms
@@ -648,6 +658,7 @@ sign_ties
 sign_wins_a
 sign_wins_b
 single_rows
+slot_id
 sm_arch
 sm_clock_mhz
 sm_clock_mhz_mean
@@ -716,6 +727,7 @@ tiled_prefill
 timestamp_tick
 timing_status
 token_count
+token_id
 token_index
 tokens
 total_delta_ns
@@ -739,11 +751,13 @@ transfer.source_device
 transfer.status
 trials
 trusted
+ttft_ms
 uncaptured_ms_per_step
 uncertainty_ns
 unmatched_kernels
 unmatched_pct
 unresolved
+url.path
 valid
 waiting_queue_size
 wall_check_pct
@@ -798,6 +812,7 @@ iket.effective_sm_clock_ghz
 iket.gemm_node_coverage
 iket.graph_launch_coverage
 iqr_ratio
+itl_ms
 kernels_per_step
 kernels_per_step_mean
 l2_hit_rate_pct
@@ -849,6 +864,7 @@ step_idle_ms_mean
 step_wall_ms_mean
 tensor_pipe_pct
 throttled_pct
+ttft_ms
 uncaptured_ms_per_step
 unmatched_pct
 wall_check_pct
