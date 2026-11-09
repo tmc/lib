@@ -52,3 +52,8 @@ func ExampleModule_SourceHash() {
 	fmt.Println(a == b)
 	// Output: false
 }
+
+func ExampleImageSum() {
+	fmt.Println(cudaprecompiled.ImageSum([]byte("image")))
+	// Output: sha256:6105d6cc76af400325e94d588ce511be5bfdbb73b437dc51eca43917d7a43e3d
+}

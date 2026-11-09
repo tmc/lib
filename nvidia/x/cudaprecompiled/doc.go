@@ -10,7 +10,12 @@
 //
 // An image is stale when the embedded sources or options differ from the
 // ones it was built from, such as after editing a kernel without rerunning
-// go generate. Load never uses a stale image.
+// go generate. Load never uses a stale image, nor one whose bytes do not
+// match the digest recorded when it was built. With [Module.Exact], Load
+// also uses the image only if it holds machine code for exactly the
+// device's target, read from the image itself, so the code that runs is
+// the code a compile for the device would produce. [Module.LoadImage]
+// loads the image without the compile fallback and says why it could not.
 //
 // cudaprecompile writes the Module declaration:
 //

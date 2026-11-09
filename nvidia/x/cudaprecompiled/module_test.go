@@ -1,7 +1,7 @@
 package cudaprecompiled
 
 import (
-	"fmt"
+	"errors"
 	"os"
 	"testing"
 	"testing/fstest"
@@ -9,6 +9,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 const scaleCU = `#include "factor.cuh"
@@ -41,7 +42,7 @@ func build(t *testing.T, m *Module, built fstest.MapFS, native []string, portabl
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Image, m.Sum = image, sum
+	m.Image, m.Sum, m.ImageSum = image, sum, ImageSum(image)
 	return m
 }
 
@@ -99,30 +100,41 @@ func TestLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	native := fmt.Sprintf("sm_%d%d", major, minor)
+	native := nvrtcx.NativeTarget(major, minor)
 	tests := []struct {
 		name   string
 		module func(*testing.T) *Module
 		stale  bool
+		image  int // 1 if LoadImage succeeds, 0 if not, -1 if the driver decides
 		want   float32
 	}{
-		{"no image", func(*testing.T) *Module { return module(files("2")) }, false, 2},
+		{"no image", func(*testing.T) *Module { return module(files("2")) }, false, 0, 2},
 		{"native", func(t *testing.T) *Module {
 			return build(t, module(files("2")), files("2"), []string{native}, "")
-		}, false, 2},
+		}, false, 1, 2},
 		{"portable", func(t *testing.T) *Module {
 			return build(t, module(files("2")), files("2"), nil, "compute_80")
-		}, false, 2},
+		}, false, 1, 2},
 		{"stale", func(t *testing.T) *Module {
 			return build(t, module(files("3")), files("2"), []string{native}, "")
-		}, true, 3},
+		}, true, 0, 3},
+		{"exact", func(t *testing.T) *Module {
+			m := build(t, module(files("2")), files("2"), []string{native}, "")
+			m.Exact = true
+			return m
+		}, false, 1, 2},
+		{"exact without native code", func(t *testing.T) *Module {
+			m := build(t, module(files("3")), files("3"), nil, "compute_80")
+			m.Exact = true
+			return m
+		}, false, 0, 3},
 		{"no code for device", func(t *testing.T) *Module {
 			other := "sm_80"
 			if native == other {
 				other = "sm_90"
 			}
 			return build(t, module(files("2")), files("2"), []string{other}, "")
-		}, false, 2},
+		}, false, -1, 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -130,6 +142,16 @@ func TestLoad(t *testing.T) {
 			stale, err := m.Stale()
 			if err != nil || stale != tt.stale {
 				t.Fatalf("Stale() = %v, %v, want %v", stale, err, tt.stale)
+			}
+			mod, err := m.LoadImage(dev)
+			if mod != nil {
+				mod.Close()
+			}
+			if err != nil && !errors.Is(err, ErrUnusable) {
+				t.Fatalf("LoadImage: %v", err)
+			}
+			if tt.image >= 0 && (err == nil) != (tt.image == 1) {
+				t.Fatalf("LoadImage = %v, want image used %v", err, tt.image == 1)
 			}
 			got := scale(t, dev, m)
 			for i, v := range got {
