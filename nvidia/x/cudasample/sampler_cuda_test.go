@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"math/rand/v2"
+	"regexp"
 	"slices"
 	"testing"
 
@@ -18,10 +19,22 @@ import (
 
 // TestSamplerCompiles runs SamplerKernelSource through NVRTC, so that a
 // syntax or type error is reported without a device.
+//
+// It also counts the device-scope fences in the PTX. SampleRows needs two:
+// one before a block counts itself arrived, so that its histogram and best
+// atomics are visible to the last block, and one in the last block before
+// it reads them. Without either the kernel still produces right answers
+// almost always, so no output comparison or compute-sanitizer tool (racecheck
+// sees shared memory only) can catch a dropped fence; this count can.
 func TestSamplerCompiles(t *testing.T) {
 	major, minor := cudatest.RequireNVRTC(t)
-	if _, err := cudasample.CompileSampler(major, minor); err != nil {
+	mod, err := cudasample.CompileSampler(major, minor)
+	if err != nil {
 		t.Fatal(err)
+	}
+	fences := regexp.MustCompile(`(?m)^\s*(membar\.gl|fence\.(sc|acq_rel)\.gpu);`).FindAllString(mod.PTX(), -1)
+	if len(fences) != 2 {
+		t.Errorf("SampleRows PTX has %d device-scope fences %q, want 2", len(fences), fences)
 	}
 }
 
