@@ -339,3 +339,63 @@ func ExampleTCGen05LinearBackward() {
 	// Output:
 	// err=<nil> has_tcgen05=true has_cvt_rs=true
 }
+
+// stochasticSatTests are the inputs whose stochastic rounding does not
+// depend on the random bits: grid endpoints, finite overflow and ±Inf
+// saturate to ±6, and NaN of either sign encodes as +6, as .satfinite
+// specifies for E2M1 destinations in the PTX ISA cvt section.
+var stochasticSatTests = []struct {
+	name string
+	in   float32
+	want uint8
+}{
+	{"+0", 0, 0x0},
+	{"6", 6, 0x7},
+	{"-6", -6, 0xf},
+	{"overflow", 6.5, 0x7},
+	{"negative overflow", -1e30, 0xf},
+	{"+Inf", float32(math.Inf(1)), 0x7},
+	{"-Inf", float32(math.Inf(-1)), 0xf},
+	{"NaN", float32(math.NaN()), 0x7},
+	{"-NaN", math.Float32frombits(0xffc00000), 0x7},
+}
+
+var stochasticSatBits = []uint16{0, 0x8000, 0xffff}
+
+func TestStochasticRoundE2M1Saturation(t *testing.T) {
+	for _, tt := range stochasticSatTests {
+		for _, r := range stochasticSatBits {
+			if got := StochasticRoundE2M1(tt.in, r); got != tt.want {
+				t.Errorf("%s: StochasticRoundE2M1(%v, %#x) = %#x, want %#x", tt.name, tt.in, r, got, tt.want)
+			}
+		}
+	}
+}
+
+// TestStochasticRoundE2M1SaturationEmulated runs eg_stochastic_round_e2m1,
+// the host-emulation path of eg_cvt_rs_e2m1x2_f32, on the same cases.
+func TestStochasticRoundE2M1SaturationEmulated(t *testing.T) {
+	var in []float32
+	var bits []byte
+	for _, tt := range stochasticSatTests {
+		for _, r := range stochasticSatBits {
+			in = append(in, tt.in)
+			bits = append(bits, byte(r), byte(r>>8))
+		}
+	}
+	launch := fmt.Sprintf("for (int i = 0; i < %d; ++i) out[i] = eg_stochastic_round_e2m1(in[i], r[i]);", len(in))
+	res := runEmu(t, blackwellBwdPrelude, launch,
+		emuBuf{"out", "uint8_t", poison(len(in))},
+		emuBuf{"in", "float", f32Bytes(in)},
+		emuBuf{"r", "uint16_t", bits},
+	)
+	i := 0
+	for _, tt := range stochasticSatTests {
+		for _, r := range stochasticSatBits {
+			if got := res["out"][i]; got != tt.want {
+				t.Errorf("%s: eg_stochastic_round_e2m1(%v, %#x) = %#x, want %#x", tt.name, tt.in, r, got, tt.want)
+			}
+			i++
+		}
+	}
+}

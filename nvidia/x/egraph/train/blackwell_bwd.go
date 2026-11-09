@@ -36,10 +36,11 @@ func EncodeE2M1(val float32) uint8 {
 // For a magnitude |val| in [q_lo, q_hi], StochasticRoundE2M1 rounds up to q_hi
 // with probability p = (|val| - q_lo) / (q_hi - q_lo) and down to q_lo with
 // probability 1 - p, so E[DecodeE2M1(StochasticRoundE2M1(val, r))] = val for all
-// val in [-6, 6]. Values outside [-6, 6] saturate to ±6.0.
+// val in [-6, 6]. Values outside [-6, 6] saturate to ±6.0, and NaN of either
+// sign encodes as +6.0, as .satfinite specifies for an E2M1 destination.
 func StochasticRoundE2M1(val float32, randBits uint16) uint8 {
 	if math.IsNaN(float64(val)) {
-		return 0
+		return 7
 	}
 	var sign uint8
 	a := val
@@ -288,7 +289,7 @@ EG_DEV uint8_t eg_f32_to_e2m1_rn(float x) {
 }
 
 EG_DEV uint8_t eg_stochastic_round_e2m1(float val, uint16_t rand_bits) {
-    if (!(val == val)) return 0u;
+    if (!(val == val)) return 7u;
     uint8_t sign = 0u;
     float a = val;
     if (a < 0.0f) {
