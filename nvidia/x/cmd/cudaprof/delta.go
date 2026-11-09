@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -21,7 +20,6 @@ import (
 	"strconv"
 	"strings"
 	"text/tabwriter"
-	"time"
 
 	"github.com/ianlancetaylor/demangle"
 	"github.com/tmc/lib/nvidia/x/cudacapture"
@@ -33,7 +31,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudasass"
 )
 
-const deltaUsage = "usage: cudaprof delta [-ops FILE|default|ds4] [-marker [ENGINE=]REGEX ...] [-token-kernel [ENGINE=]REGEX ...] [-digest ARM=DIGEST ...] [-position-start [ARM=]N ...] [-census] [-prefill-index N] [-servebench FILE] [-uncaptured ARM=FILE ...] [-kernels REGEX] [-gaps] [-ncu DIR] [-otlp ENDPOINT] [-otlp-file FILE] [-gate] [-allow-untrusted] [-json] A.pprof[,A2.pprof...] B.pprof[,B2.pprof...] [C.pprof[,C2.pprof...]...]"
+const deltaUsage = "usage: cudaprof delta [-ops FILE|default|ds4] [-marker [ENGINE=]REGEX ...] [-token-kernel [ENGINE=]REGEX ...] [-digest ARM=DIGEST ...] [-position-start [ARM=]N ...] [-census] [-prefill-index N] [-servebench FILE] [-uncaptured ARM=FILE ...] [-kernels REGEX] [-gaps] [-ncu DIR] [-otlp FILE] [-otlp-file FILE] [-gate] [-allow-untrusted] [-json] A.pprof[,A2.pprof...] B.pprof[,B2.pprof...] [C.pprof[,C2.pprof...]...]"
 
 // A deltaEngineRule is what cudaprof delta assumes about one engine's
 // captures by default.
@@ -119,7 +117,15 @@ type deltaOptions struct {
 }
 
 // DeltaReport is the JSON and structured output of "cudaprof delta".
+// DeltaOTLPExport records one offline JSONL export.
+type DeltaOTLPExport struct {
+	Kind  string `json:"kind"`
+	Path  string `json:"path"`
+	Spans int    `json:"spans"`
+}
+
 type DeltaReport struct {
+	OTLPExports []DeltaOTLPExport `json:"otlp_exports,omitempty"`
 	// Trusted qualifies capture completeness and timing attribution only; it does
 	// not establish computation equivalence. Inspect Computation for that verdict.
 	Trusted           bool                      `json:"trusted"`
@@ -602,8 +608,8 @@ func parseDeltaArgs(rawArgs []string, stdout io.Writer) (deltaOptions, []string,
 	fs.StringVar(&opts.kernelsRegex, "kernels", "", "report per-launch duration stats for steady-decode kernels matching `REGEX`")
 	fs.BoolVar(&opts.gaps, "gaps", false, "report intra-step (prev_kernel -> next_kernel) idle gaps in steady decode steps")
 	fs.StringVar(&opts.ncuDir, "ncu", "", "join Nsight Compute CSV exports from `DIR` onto steady-decode kernels")
-	fs.StringVar(&opts.otlpEndpoint, "otlp", "", "export OTLP span JSONL to `ENDPOINT` (HTTP URL or file path)")
-	fs.StringVar(&opts.otlpFile, "otlp-file", "", "write OTLP span JSONL to `FILE`")
+	fs.StringVar(&opts.otlpEndpoint, "otlp", "", "write comparison OTLP span JSONL to `FILE`")
+	fs.StringVar(&opts.otlpFile, "otlp-file", "", "write capture-step OTLP span JSONL to `FILE`")
 	fs.BoolVar(&opts.gate, "gate", false, "exit 3 if any steady-decode category with >= 5% step share regresses with ABBA sign-test p < 0.05 beyond the A/A noise floor or any kernel introduces STL/LDL spills")
 	fs.BoolVar(&opts.allowUntrusted, "allow-untrusted", false, "exit 0 even when the validity block marks the comparison UNTRUSTED")
 	fs.BoolVar(&opts.json, "json", false, "write the delta report as JSON")
@@ -3325,6 +3331,87 @@ func joinNCUDir(dir string, run *DeltaCaptureRun) ([]*DeltaNCURow, error) {
 	return out, nil
 }
 
+func deltaConcurrency(engine string, grid int) int {
+	concurrency := max(1, grid)
+	if engine == "sglang" && concurrency >= 2 {
+		concurrency /= 2
+	}
+	return concurrency
+}
+
+func emitDeltaOTLP(report *DeltaReport, opts deltaOptions) (int, string, error) {
+	if opts.otlpEndpoint == "" {
+		return emitDeltaCaptureOTLP(report, opts)
+	}
+	path := opts.otlpEndpoint
+	if strings.Contains(path, "://") {
+		return 0, "", fmt.Errorf("otlp output must be a local file path")
+	}
+	comparison := cudaotlp.DeltaComparison{Trusted: report.Trusted}
+	for _, arm := range report.Arms {
+		d := arm.DecodeStep
+		a := cudaotlp.DeltaArm{Name: arm.Name, Engine: arm.Engine, Concurrency: deltaConcurrency(arm.Engine, arm.Window.DecodeTokenGrid), SteadyDecodeSteps: arm.StepCounts.SteadyDecode, PrefillSteps: arm.StepCounts.Prefill, KernelsPerStep: d.Kernels, WallMS: d.WallMS, BusyMS: d.BusyMS, IdleMS: d.IdleMS, GemmMS: d.GemmAllFiveMS, Ops: map[string]float64{}, Valid: true}
+		for _, capture := range report.Validity.Captures {
+			if capture.Arm == arm.Name && !capture.Valid {
+				a.Valid = false
+			}
+		}
+		for op, ms := range d.Ops {
+			category := "other"
+			switch {
+			case strings.HasPrefix(op, "gemm"), op == "lm_head", op == "matmul_q8", op == "matmul_f16", op == "mmq", op == "cublas", op == "moe":
+				category = "gemm"
+			case strings.HasPrefix(op, "attention"), op == "indexed_attention":
+				category = "attention"
+			case op == "rmsnorm":
+				category = "rmsnorm"
+			case op == "rope", op == "kv_write", op == "kv_cache":
+				category = "rope_kv"
+			case op == "swiglu_act":
+				category = "swiglu"
+			case op == "sampling":
+				category = "logits"
+			case op == "embedding":
+				category = "embed"
+			}
+			a.Ops[category] += ms
+		}
+		if d.Servebench != nil {
+			a.TPOTP50MS = d.Servebench.TPOTP50MS
+		}
+		if arm.Uncaptured != nil {
+			a.UncapturedMS = arm.Uncaptured.CaptureCostWallMS
+		}
+		if arm.Prefill != nil {
+			a.PrefillUSToken = arm.Prefill.USToken
+		}
+		comparison.Arms = append(comparison.Arms, a)
+	}
+	spans, err := cudaotlp.DeltaSpans(comparison)
+	if err != nil {
+		return 0, path, err
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		return 0, path, err
+	}
+	err = cudaotlp.WriteSpansJSONL(f, spans)
+	closeErr := f.Close()
+	if err != nil {
+		return 0, path, err
+	}
+	if closeErr != nil {
+		return 0, path, closeErr
+	}
+	report.OTLPExports = append(report.OTLPExports, DeltaOTLPExport{Kind: "comparison", Path: path, Spans: len(spans)})
+	if opts.otlpFile != "" {
+		if _, _, err := emitDeltaCaptureOTLP(report, deltaOptions{otlpFile: opts.otlpFile}); err != nil {
+			return 0, path, err
+		}
+	}
+	return len(spans), path, nil
+}
+
 func otlpSpanID(n int, parts ...any) string {
 	var s strings.Builder
 	for i, p := range parts {
@@ -3339,7 +3426,7 @@ func otlpSpanID(n int, parts ...any) string {
 
 type deltaOTLPSpan = cudaotlp.Span
 
-func emitDeltaOTLP(report *DeltaReport, opts deltaOptions) (int, string, error) {
+func emitDeltaCaptureOTLP(report *DeltaReport, opts deltaOptions) (int, string, error) {
 	const (
 		fullSteps = 50
 		keepEvery = 10
@@ -3365,10 +3452,7 @@ func emitDeltaOTLP(report *DeltaReport, opts deltaOptions) (int, string, error) 
 			traceID := otlpSpanID(16, capID)
 			rootID := otlpSpanID(8, capID, "root")
 			off := run.wallClockOffset
-			concurrency := max(1, run.Window.DecodeTokenGrid)
-			if run.Engine == "sglang" && concurrency >= 2 {
-				concurrency /= 2
-			}
+			concurrency := deltaConcurrency(run.Engine, run.Window.DecodeTokenGrid)
 			var t0, t1 int64
 			if len(run.activities) > 0 {
 				t0 = run.activities[0].Start
@@ -3565,30 +3649,12 @@ func emitDeltaOTLP(report *DeltaReport, opts deltaOptions) (int, string, error) 
 	}
 
 	outFile := opts.otlpFile
-	if outFile == "" && opts.otlpEndpoint != "" && !strings.HasPrefix(opts.otlpEndpoint, "http://") && !strings.HasPrefix(opts.otlpEndpoint, "https://") {
-		outFile = opts.otlpEndpoint
-	}
 	if outFile != "" {
 		if err := os.WriteFile(outFile, buf.Bytes(), 0644); err != nil {
 			return 0, "", err
 		}
 	}
-	if strings.HasPrefix(opts.otlpEndpoint, "http://") || strings.HasPrefix(opts.otlpEndpoint, "https://") {
-		client := &http.Client{Timeout: 10 * time.Second}
-		req, err := http.NewRequest(http.MethodPost, opts.otlpEndpoint, bytes.NewReader(buf.Bytes()))
-		if err != nil {
-			return 0, outFile, err
-		}
-		req.Header.Set("Content-Type", "application/x-ndjson")
-		resp, err := client.Do(req)
-		if err != nil {
-			return 0, outFile, err
-		}
-		resp.Body.Close()
-		if resp.StatusCode >= 300 {
-			return 0, outFile, fmt.Errorf("OTLP endpoint %s returned HTTP %d", opts.otlpEndpoint, resp.StatusCode)
-		}
-	}
+	report.OTLPExports = append(report.OTLPExports, DeltaOTLPExport{Kind: "capture", Path: outFile, Spans: len(allSpans)})
 	return len(allSpans), outFile, nil
 }
 
@@ -3835,12 +3901,8 @@ func writeDeltaText(w io.Writer, r *DeltaReport, opts deltaOptions) error {
 		return err
 	}
 
-	if r.OTLPSpans > 0 {
-		fmt.Fprintf(w, "\notlp: exported %d spans", r.OTLPSpans)
-		if r.OTLPFile != "" {
-			fmt.Fprintf(w, " to %s", r.OTLPFile)
-		}
-		fmt.Fprintln(w)
+	for _, export := range r.OTLPExports {
+		fmt.Fprintf(w, "\notlp %s: exported %d spans to %s\n", export.Kind, export.Spans, export.Path)
 	}
 
 	if r.Gate != nil {

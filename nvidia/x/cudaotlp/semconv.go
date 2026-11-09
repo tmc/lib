@@ -8,11 +8,11 @@ import (
 )
 
 // SchemaVersion identifies the cudaotlp profiling attribute vocabulary.
-const SchemaVersion = "1.4.0"
+const SchemaVersion = "1.5.0"
 
 // SpanKinds returns the registered profiling span kinds in sorted order.
 func SpanKinds() []string {
-	return strings.Fields("abba_jitter_comparison abba_region_jitter candidate capture collective gpu host iket_overhead_abba iket_stage kernel layer nvtx prefill rank_operation rank_step step transfer")
+	return strings.Fields("abba_jitter_comparison abba_region_jitter candidate capture collective delta_arm delta_comparison delta_gemm_shape delta_op gpu host iket_overhead_abba iket_stage kernel layer nvtx prefill rank_operation rank_step step transfer")
 }
 
 // AttributeKeys returns a copy of the registered literal attribute keys.
@@ -38,6 +38,9 @@ achieved_gbps
 achieved_occupancy_pct
 achieved_tflops
 arith_intensity
+arm
+arm_count
+baseline_arm
 batch
 batch_rows
 block
@@ -50,13 +53,16 @@ build_binary_sha256
 build_commit
 build_sha256
 busy_ms
+busy_ms_per_step
 bytes
 bytes_source
 cache_control
+calls_per_step
 candidate_id
 capture_complete
 capture_id
 capture_method
+category
 ceiling_bf16_tflops
 ceiling_dram_gbps
 clock.calibration
@@ -150,6 +156,7 @@ gemm.k
 gemm.m
 gemm.n
 gemm.timing_source
+gemm_sum_ms_per_step
 generation
 gpu
 gpu.arch
@@ -186,6 +193,7 @@ host_to_device_gap_ns
 host_to_device_gap_uncertainty_ns
 host_to_device_gap_unresolved
 idle_ms
+idle_ms_per_step
 iket.all_warps
 iket.all_warps_enabled
 iket.argmax.vocab_scan.max_ns
@@ -356,6 +364,7 @@ iket.writeback.min_ns
 iket.writeback.p50_ns
 iket.writeback.p99_ns
 iket_depth
+in_window
 iqr_a_ns
 iqr_b_ns
 iqr_ratio
@@ -367,6 +376,7 @@ kernel.op
 kernel_name
 kernel_spans
 kernels
+kernels_per_step
 kernels_per_step_mean
 kernels_per_step_min
 kernels_sampled
@@ -409,6 +419,7 @@ model.max_seq_len
 model.num_attention_heads
 model.num_kv_heads
 model.vocab_size
+ms_per_step
 name_mangled
 ncu_duration_us
 ncu_id
@@ -419,8 +430,10 @@ nvtx_domain
 offset_ns
 op
 op_gemm_ms
+op_memcpy/memset_ms
 ops_sum_check_pct
 ops_sum_ms
+ops_sum_over_busy
 output_rows
 overhead_pct
 padded_rows
@@ -439,6 +452,8 @@ phase
 power_w
 power_w_mean
 precision
+prefill_steps
+prefill_us_per_tok
 prologue_ns
 promoted
 rank
@@ -460,6 +475,7 @@ serve.context_tokens
 serve.decode_rows
 serve.host_overhead_ms
 serve.prompt_rows
+servebench_tpot_p50_ms
 service.name
 session.child_coverage
 session.child_coverage_pct
@@ -499,6 +515,7 @@ stall_reason
 start_tick
 static_shared_bytes
 statistically_significant
+steady_decode_steps
 step.achieved_tflops
 step.custom_kernel_count
 step.custom_kernel_ns
@@ -525,6 +542,7 @@ step_wall_ms_mean
 steps_total
 stream
 subsystem
+synthetic_timeline
 temperature_c
 tensor_pipe_pct
 threads
@@ -533,6 +551,7 @@ tick_resolution_ns
 ties
 tiled_prefill
 timestamp_tick
+tokens
 total_delta_ns
 total_median_a_ns
 total_median_b_ns
@@ -549,6 +568,8 @@ transfer.report
 transfer.source_device
 transfer.status
 trials
+trusted
+uncaptured_ms_per_step
 uncertainty_ns
 unmatched_kernels
 unmatched_pct
@@ -556,6 +577,7 @@ unresolved
 valid
 wall_check_pct
 wall_ms
+wall_ms_per_step
 warp_id
 warp_skew_from_min_ns
 warp_skew_ns
@@ -575,6 +597,8 @@ achieved_occupancy_pct
 achieved_tflops
 arith_intensity
 busy_ms
+busy_ms_per_step
+calls_per_step
 ceiling_bf16_tflops
 ceiling_dram_gbps
 clock.scale
@@ -588,15 +612,18 @@ duration_us
 external_correlation_coverage
 gemm.achieved_dram_gbps
 gemm.achieved_tflops
+gemm_sum_ms_per_step
 gpu.measured_ceiling_dram_gbps
 gpu.peak_dram_gbps
 gpu.spec_peak_dram_gbps
 gpu_util_pct
 idle_ms
+idle_ms_per_step
 iket.effective_sm_clock_ghz
 iket.gemm_node_coverage
 iket.graph_launch_coverage
 iqr_ratio
+kernels_per_step
 kernels_per_step_mean
 l2_hit_rate_pct
 layer.achieved_tflops
@@ -604,19 +631,24 @@ layer.custom_kernel_share
 layer.gemm_share
 llama.model.params_b
 mem_util_pct
+ms_per_step
 ncu_duration_us
 noise_floor_pct
 op_gemm_ms
+op_memcpy/memset_ms
 ops_sum_check_pct
 ops_sum_ms
+ops_sum_over_busy
 overhead_pct
 pct_compute_ceiling
 pct_mem_ceiling
 power_w
 power_w_mean
+prefill_us_per_tok
 sample_period_ms
 sample_share_pct
 serve.host_overhead_ms
+servebench_tpot_p50_ms
 session.child_coverage
 session.child_coverage_pct
 session.gpu_step_coverage
@@ -635,9 +667,11 @@ step_idle_ms_mean
 step_wall_ms_mean
 tensor_pipe_pct
 throttled_pct
+uncaptured_ms_per_step
 unmatched_pct
 wall_check_pct
 wall_ms
+wall_ms_per_step
 warps_active_avg
 `
 
