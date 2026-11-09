@@ -175,6 +175,7 @@ func TestLookupDevice(t *testing.T) {
 		{"", 8, 9, "", 0},           // L4, L40S and RTX 4090 differ
 		{"NVIDIA L20", 8, 9, "", 0}, // an unlisted sm_89 part
 		{"NVIDIA L4", 9, 0, "", 0},  // L4 is not 9.0
+		{"NVIDIA L40", 8, 9, "", 0}, // not the L40S, and L4 is not a word of it
 		{"NVIDIA H100 80GB HBM3", 9, 0, "H100 SXM", 3350},
 		{"NVIDIA H100 PCIe", 9, 0, "H100 PCIe", 2000},
 		{"NVIDIA H100 NVL", 9, 0, "H100 NVL", 3900},
