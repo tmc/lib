@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 func TestRubinSpecs(t *testing.T) {
@@ -98,7 +100,7 @@ func TestQuantize3BitLUTBAndLUTDecompressGEMM(t *testing.T) {
 		kk := i / N
 		n := i % N
 		kb := kk / 32
-		wantDeq := FromE4M3Bits(bLUTE4M3[(n/8)*8+int(idx)]) * FromUE8M0Bits(bScales[n*(K/32)+kb])
+		wantDeq := cudadtype.E4M3frombits(bLUTE4M3[(n/8)*8+int(idx)]) * FromUE8M0Bits(bScales[n*(K/32)+kb])
 		if deqB[i] != wantDeq {
 			t.Fatalf("deqB[%d] = %g, want %g", i, deqB[i], wantDeq)
 		}
@@ -171,7 +173,7 @@ func TestQuantize3BitLUTBAndLUTDecompressGEMM(t *testing.T) {
 	// decompressed GEMM output and be detected against the uncorrupted reference.
 	corruptedLUT := slices.Clone(bLUTE4M3)
 	for i := range 8 {
-		corruptedLUT[i] = E4M3Bits(FromE4M3Bits(corruptedLUT[i]) + 16.0)
+		corruptedLUT[i] = cudadtype.E4M3bits(cudadtype.E4M3frombits(corruptedLUT[i]) + 16.0)
 	}
 	resMutant := runEmu(t, src, launch,
 		emuBuf{"a_e4m3", "uint8_t", aE4M3},

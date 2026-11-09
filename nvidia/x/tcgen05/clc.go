@@ -633,11 +633,11 @@ func (g CLCPersistentTileGEMM) Reference(m int, x []uint16, w GEMMWeights) ([]fl
 		switch g.Weight {
 		case WeightBF16:
 			for j := range row {
-				row[j] = float64(FromBF16Bits(w.BF16[c*g.K+j]))
+				row[j] = float64(cudadtype.BF16frombits(w.BF16[c*g.K+j]))
 			}
 		case WeightBF16HiLo:
 			for j := range row {
-				row[j] = float64(FromBF16Bits(w.BF16[c*g.K+j])) + float64(FromBF16Bits(w.Lo[c*g.K+j]))
+				row[j] = float64(cudadtype.BF16frombits(w.BF16[c*g.K+j])) + float64(cudadtype.BF16frombits(w.Lo[c*g.K+j]))
 			}
 		case WeightNVFP4:
 			if err := DequantNVFP4(vals, w.Packed[c*g.K/2:(c+1)*g.K/2], w.Scales[c*g.K/16:(c+1)*g.K/16], w.GlobalScal); err != nil {
@@ -651,16 +651,16 @@ func (g CLCPersistentTileGEMM) Reference(m int, x []uint16, w GEMMWeights) ([]fl
 				return nil, fmt.Errorf("clc tile gemm %s reference: e4m3 %dx%d needs %d weight bytes, have %d", g.Name, g.N, g.K, g.N*g.K, len(w.E4M3))
 			}
 			for j := range row {
-				row[j] = float64(FromE4M3Bits(w.E4M3[c*g.K+j]))
+				row[j] = float64(cudadtype.E4M3frombits(w.E4M3[c*g.K+j]))
 			}
 		}
 		for i := 0; i < m; i++ {
 			var s float64
 			for j, xv := range x[i*g.K : (i+1)*g.K] {
 				if g.Weight == WeightE4M3 {
-					s += float64(FromE4M3Bits(uint8(xv))) * row[j]
+					s += float64(cudadtype.E4M3frombits(uint8(xv))) * row[j]
 				} else {
-					s += float64(FromBF16Bits(xv)) * row[j]
+					s += float64(cudadtype.BF16frombits(xv)) * row[j]
 				}
 			}
 			out[i*g.N+c] = g.Out.Round(g.Epilogue.Eval(float32(s)))

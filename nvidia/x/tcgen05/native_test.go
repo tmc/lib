@@ -689,7 +689,7 @@ func buildTCGen05Wave12And13Fixtures(t *testing.T) tcgen05Wave12And13Fixtures {
 	}
 	lutBLUTMut := slices.Clone(lutBLUT)
 	for i := range lutBLUTMut {
-		lutBLUTMut[i] = E4M3Bits(FromE4M3Bits(lutBLUTMut[i]) + 8.0)
+		lutBLUTMut[i] = cudadtype.E4M3bits(cudadtype.E4M3frombits(lutBLUTMut[i]) + 8.0)
 	}
 	lutMutWant, err := lutK.Reference(lutAE4M3, lutAScales, lutBIdx, lutBLUTMut, lutBScales)
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudatmem"
 )
 
@@ -129,10 +130,10 @@ func TestTCGen05BlockScaledGEMM(t *testing.T) {
 	}
 	scaleChoices := []float32{0.25, 0.5, 1.0, 1.5, 2.0}
 	for i := range aScales {
-		aScales[i] = E4M3Bits(scaleChoices[rng.IntN(len(scaleChoices))])
+		aScales[i] = cudadtype.E4M3bits(scaleChoices[rng.IntN(len(scaleChoices))])
 	}
 	for i := range bScales {
-		bScales[i] = E4M3Bits(scaleChoices[rng.IntN(len(scaleChoices))])
+		bScales[i] = cudadtype.E4M3bits(scaleChoices[rng.IntN(len(scaleChoices))])
 	}
 
 	grid, block := k.Grid()
@@ -151,8 +152,8 @@ func TestTCGen05BlockScaledGEMM(t *testing.T) {
 		for c := range k.N {
 			var want float64
 			for kb := range kBlocks {
-				sa := float64(FromE4M3Bits(aScales[r*kBlocks+kb]))
-				sb := float64(FromE4M3Bits(bScales[c*kBlocks+kb]))
+				sa := float64(cudadtype.E4M3frombits(aScales[r*kBlocks+kb]))
+				sb := float64(cudadtype.E4M3frombits(bScales[c*kBlocks+kb]))
 				var blockDot float64
 				for j := range 8 {
 					ba := aPacked[r*kBytes+kb*8+j]

@@ -72,7 +72,7 @@ func u16Bytes(v []uint16) []byte {
 func randBF16(r *rand.Rand, n int, scale float64) []uint16 {
 	out := make([]uint16, n)
 	for i := range out {
-		out[i] = BF16Bits(float32(r.NormFloat64() * scale))
+		out[i] = cudadtype.BF16bits(float32(r.NormFloat64() * scale))
 	}
 	return out
 }
@@ -87,7 +87,7 @@ func randNVFP4(r *rand.Rand, n, k int) GEMMWeights {
 		w.Packed[i] = uint8(r.IntN(256))
 	}
 	for i := range w.Scales {
-		w.Scales[i] = E4M3Bits(float32(0.125 + r.Float64()*0.5))
+		w.Scales[i] = cudadtype.E4M3bits(float32(0.125 + r.Float64()*0.5))
 	}
 	return w
 }
@@ -103,13 +103,13 @@ func decode(d cudadtype.DType, b []byte) []float64 {
 	case cudadtype.BF16:
 		out := make([]float64, len(b)/2)
 		for i := range out {
-			out[i] = float64(FromBF16Bits(binary.LittleEndian.Uint16(b[2*i:])))
+			out[i] = float64(cudadtype.BF16frombits(binary.LittleEndian.Uint16(b[2*i:])))
 		}
 		return out
 	case cudadtype.E4M3:
 		out := make([]float64, len(b))
 		for i, v := range b {
-			out[i] = float64(FromE4M3Bits(v))
+			out[i] = float64(cudadtype.E4M3frombits(v))
 		}
 		return out
 	}
@@ -316,13 +316,13 @@ func TestTCGen05GEMMEmulated(t *testing.T) {
 				xE4 := make([]uint8, tt.m*g.K)
 				xU16 := make([]uint16, tt.m*g.K)
 				for i := range xE4 {
-					b := E4M3Bits(float32(r.NormFloat64() * 0.5))
+					b := cudadtype.E4M3bits(float32(r.NormFloat64() * 0.5))
 					xE4[i] = b
 					xU16[i] = uint16(b)
 				}
 				w := GEMMWeights{E4M3: make([]uint8, g.N*g.K)}
 				for i := range w.E4M3 {
-					w.E4M3[i] = E4M3Bits(float32(r.NormFloat64() * 0.25))
+					w.E4M3[i] = cudadtype.E4M3bits(float32(r.NormFloat64() * 0.25))
 				}
 				want, err = g.Reference(tt.m, xU16, w)
 				if err != nil {
@@ -342,13 +342,13 @@ func TestTCGen05GEMMEmulated(t *testing.T) {
 					aFP4[i] = uint8(r.IntN(256))
 				}
 				for i := range aScale {
-					aScale[i] = E4M3Bits(float32(0.125 + r.Float64()*0.5))
+					aScale[i] = cudadtype.E4M3bits(float32(0.125 + r.Float64()*0.5))
 				}
 				for i := range bFP4 {
 					bFP4[i] = uint8(r.IntN(256))
 				}
 				for i := range bScale {
-					bScale[i] = E4M3Bits(float32(0.125 + r.Float64()*0.25))
+					bScale[i] = cudadtype.E4M3bits(float32(0.125 + r.Float64()*0.25))
 				}
 				want, err = g.ReferenceNVFP4(tt.m, aFP4, aScale, bFP4, bScale)
 				if err != nil {

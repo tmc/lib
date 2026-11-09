@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudatmem"
 )
 
@@ -83,7 +84,7 @@ func QuantizeMXFP8E4M3(src []float32) (codes []uint8, scales []uint8) {
 		scales[b] = sc
 		scale := DecodeUE8M0(sc)
 		for i, x := range block {
-			codes[start+i] = E4M3Bits(x / scale)
+			codes[start+i] = cudadtype.E4M3bits(x / scale)
 		}
 	}
 	return codes, scales
@@ -95,7 +96,7 @@ func DequantizeMXFP8E4M3(codes []uint8, scales []uint8) []float32 {
 	dst := make([]float32, len(codes))
 	for i, c := range codes {
 		scale := DecodeUE8M0(scales[i/MXBlock])
-		dst[i] = FromE4M3Bits(c) * scale
+		dst[i] = cudadtype.E4M3frombits(c) * scale
 	}
 	return dst
 }
@@ -636,16 +637,16 @@ func (k TCGen05MXFP8GEMM) Reference(aData, aScales, bData, bScales []uint8) ([]f
 				if k.MixedW4A8 {
 					for j := 0; j < 16; j++ {
 						bb := bData[n*bRowBytes+kb*16+j]
-						a0 := FromE4M3Bits(aData[r*k.K+kb*32+2*j+0])
-						a1 := FromE4M3Bits(aData[r*k.K+kb*32+2*j+1])
+						a0 := cudadtype.E4M3frombits(aData[r*k.K+kb*32+2*j+0])
+						a1 := cudadtype.E4M3frombits(aData[r*k.K+kb*32+2*j+1])
 						b0 := FromE2M1(bb & 0xf)
 						b1 := FromE2M1((bb >> 4) & 0xf)
 						blockDot += a0*b0 + a1*b1
 					}
 				} else {
 					for j := 0; j < 32; j++ {
-						av := FromE4M3Bits(aData[r*k.K+kb*32+j])
-						bv := FromE4M3Bits(bData[n*bRowBytes+kb*32+j])
+						av := cudadtype.E4M3frombits(aData[r*k.K+kb*32+j])
+						bv := cudadtype.E4M3frombits(bData[n*bRowBytes+kb*32+j])
 						blockDot += av * bv
 					}
 				}

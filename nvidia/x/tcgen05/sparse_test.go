@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudatmem"
 )
 
@@ -94,7 +95,7 @@ func TestPruneAndUnpack2To4(t *testing.T) {
 		aPacked[i] = (c0 & 0xf) | ((c1 & 0xf) << 4)
 	}
 	for i := range aScales {
-		aScales[i] = E4M3Bits(0.5)
+		aScales[i] = cudadtype.E4M3bits(0.5)
 	}
 	compPacked, compScales, nvfp4Meta, err := Prune2To4NVFP4(aPacked, aScales, M, K)
 	if err != nil {

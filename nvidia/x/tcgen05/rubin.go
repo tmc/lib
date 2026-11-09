@@ -5,6 +5,8 @@ import (
 	"math"
 	"slices"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 // RubinSpec describes the hardware capabilities of an NVIDIA Vera Rubin R100 or
@@ -100,7 +102,7 @@ func UE8M0Bits(scale float32) uint8 {
 //     each 8-column slice n0..n0+7 (indexed at (n/8)*8 + idx),
 //   - indices [K * N] holds the 3-bit centroid index in [0..7] for each B[k, n], and
 //   - dequantized [K * N] holds the reconstructed float32 weights
-//     FromE4M3Bits(lut[idx]) * FromUE8M0Bits(scale).
+//     cudadtype.E4M3frombits(lut[idx]) * FromUE8M0Bits(scale).
 func Quantize3BitLUTB(b []float32, K, N int) (indices []uint8, lutE4M3 []uint8, bScales []uint8, dequantized []float32, err error) {
 	if K <= 0 || K%MXBlock != 0 {
 		return nil, nil, nil, nil, fmt.Errorf("quantize 3-bit lut b: K=%d must be a positive multiple of 32", K)
@@ -163,7 +165,7 @@ func Quantize3BitLUTB(b []float32, K, N int) (indices []uint8, lutE4M3 []uint8, 
 		// Collect unique E4M3-quantized values in sorted order.
 		var uniq []uint8
 		for _, v := range sorted {
-			eb := E4M3Bits(v)
+			eb := cudadtype.E4M3bits(v)
 			if len(uniq) == 0 || uniq[len(uniq)-1] != eb {
 				uniq = append(uniq, eb)
 			}
@@ -183,16 +185,16 @@ func Quantize3BitLUTB(b []float32, K, N int) (indices []uint8, lutE4M3 []uint8, 
 			// followed by 4 deterministic Lloyd-Max refinement steps in E4M3 space.
 			for m := 0; m < 8; m++ {
 				qPos := (m*(len(sorted)-1) + 3) / 7
-				centroids[m] = E4M3Bits(sorted[qPos])
+				centroids[m] = cudadtype.E4M3bits(sorted[qPos])
 			}
 			for range 4 {
 				var sums [8]float64
 				var counts [8]int
 				for _, v := range sliceVals {
 					bestM := 0
-					bestDist := math.Abs(float64(v - FromE4M3Bits(centroids[0])))
+					bestDist := math.Abs(float64(v - cudadtype.E4M3frombits(centroids[0])))
 					for m := 1; m < 8; m++ {
-						d := math.Abs(float64(v - FromE4M3Bits(centroids[m])))
+						d := math.Abs(float64(v - cudadtype.E4M3frombits(centroids[m])))
 						if d < bestDist {
 							bestDist = d
 							bestM = m
@@ -203,7 +205,7 @@ func Quantize3BitLUTB(b []float32, K, N int) (indices []uint8, lutE4M3 []uint8, 
 				}
 				for m := 0; m < 8; m++ {
 					if counts[m] > 0 {
-						centroids[m] = E4M3Bits(float32(sums[m] / float64(counts[m])))
+						centroids[m] = cudadtype.E4M3bits(float32(sums[m] / float64(counts[m])))
 					}
 				}
 			}
@@ -219,9 +221,9 @@ func Quantize3BitLUTB(b []float32, K, N int) (indices []uint8, lutE4M3 []uint8, 
 				n := n0 + c
 				v := normVals[k*N+n]
 				bestM := uint8(0)
-				bestDist := math.Abs(float64(v - FromE4M3Bits(centroids[0])))
+				bestDist := math.Abs(float64(v - cudadtype.E4M3frombits(centroids[0])))
 				for m := uint8(1); m < 8; m++ {
-					d := math.Abs(float64(v - FromE4M3Bits(centroids[m])))
+					d := math.Abs(float64(v - cudadtype.E4M3frombits(centroids[m])))
 					if d < bestDist {
 						bestDist = d
 						bestM = m
@@ -229,7 +231,7 @@ func Quantize3BitLUTB(b []float32, K, N int) (indices []uint8, lutE4M3 []uint8, 
 				}
 				indices[k*N+n] = bestM
 				scale := FromUE8M0Bits(bScales[n*kBlocks+kb])
-				dequantized[k*N+n] = FromE4M3Bits(centroids[bestM]) * scale
+				dequantized[k*N+n] = cudadtype.E4M3frombits(centroids[bestM]) * scale
 			}
 		}
 	}
@@ -554,9 +556,9 @@ func (k TCGen05LUTDecompressGEMM) Reference(aE4M3, aScales, bIndices, bLUTE4M3, 
 				var blockDot float32
 				for j := 0; j < MXBlock; j++ {
 					kk := kb*MXBlock + j
-					av := FromE4M3Bits(aE4M3[r*k.K+kk])
+					av := cudadtype.E4M3frombits(aE4M3[r*k.K+kk])
 					idx := bIndices[kk*k.N+n] & 0x7
-					bv := FromE4M3Bits(bLUTE4M3[g*8+int(idx)])
+					bv := cudadtype.E4M3frombits(bLUTE4M3[g*8+int(idx)])
 					blockDot += av * bv
 				}
 				acc += blockDot * (sa * sb)

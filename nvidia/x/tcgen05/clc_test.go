@@ -113,9 +113,9 @@ func TestCLCPersistentTileGEMMEmulation(t *testing.T) {
 			x := make([]uint16, tt.m*tt.g.K)
 			for i := range x {
 				if tt.g.Weight == WeightE4M3 {
-					x[i] = uint16(E4M3Bits(float32(r.NormFloat64() * 0.5)))
+					x[i] = uint16(cudadtype.E4M3bits(float32(r.NormFloat64() * 0.5)))
 				} else {
-					x[i] = BF16Bits(float32(r.NormFloat64()))
+					x[i] = cudadtype.BF16bits(float32(r.NormFloat64()))
 				}
 			}
 
@@ -127,12 +127,12 @@ func TestCLCPersistentTileGEMMEmulation(t *testing.T) {
 			case WeightE4M3:
 				w.E4M3 = make([]uint8, tt.g.N*tt.g.K)
 				for i := range w.E4M3 {
-					w.E4M3[i] = E4M3Bits(float32(r.NormFloat64() * 0.25))
+					w.E4M3[i] = cudadtype.E4M3bits(float32(r.NormFloat64() * 0.25))
 				}
 			default:
 				w.BF16 = make([]uint16, tt.g.N*tt.g.K)
 				for i := range w.BF16 {
-					w.BF16[i] = BF16Bits(float32(r.NormFloat64() * 0.25))
+					w.BF16[i] = cudadtype.BF16bits(float32(r.NormFloat64() * 0.25))
 				}
 			}
 
@@ -190,7 +190,7 @@ func TestCLCPersistentTileGEMMEmulation(t *testing.T) {
 			case cudadtype.BF16:
 				wantU16 := make([]uint16, len(ref))
 				for i, v := range ref {
-					wantU16[i] = BF16Bits(v)
+					wantU16[i] = cudadtype.BF16bits(v)
 				}
 				wantBytes = u16Bytes(wantU16)
 			default:

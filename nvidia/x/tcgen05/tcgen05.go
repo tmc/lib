@@ -187,73 +187,11 @@ EG_DEV float eg_silu(float x) { return x / (1.0f + expf(-x)); }
 #endif // EG_PRELUDE
 `
 
-// BF16Bits returns the bfloat16 encoding of f, rounded to nearest even.
-func BF16Bits(f float32) uint16 {
-	u := math.Float32bits(f)
-	if u&0x7fffffff > 0x7f800000 {
-		return 0x7fc0 | uint16(u>>16)&0x8000
-	}
-	u += 0x7fff + (u>>16)&1
-	return uint16(u >> 16)
-}
-
-// FromBF16Bits decodes a bfloat16 encoding.
-func FromBF16Bits(b uint16) float32 { return math.Float32frombits(uint32(b) << 16) }
-
 // SplitBF16 splits f into hi + lo, both bfloat16, with hi = bf16(f) and lo = bf16(f - hi).
 func SplitBF16(f float32) (hi, lo uint16) {
-	hi = BF16Bits(f)
-	lo = BF16Bits(f - FromBF16Bits(hi))
+	hi = cudadtype.BF16bits(f)
+	lo = cudadtype.BF16bits(f - cudadtype.BF16frombits(hi))
 	return hi, lo
-}
-
-// E4M3Bits encodes f as float8_e4m3fn, rounding to nearest even and saturating finite overflow to ±448.
-func E4M3Bits(f float32) uint8 {
-	bits := math.Float32bits(f)
-	sign := uint8(bits>>24) & 0x80
-	a := bits & 0x7fffffff
-	if a > 0x7f800000 {
-		return sign | 0x7f
-	}
-	if a >= 0x43e00000 {
-		return sign | 0x7e
-	}
-	if a < 0x3c800000 {
-		m := uint8(math.RoundToEven(float64(math.Float32frombits(a)) * 512))
-		return sign | m
-	}
-	e := int(a>>23) - 127 + 7
-	m := (a >> 20) & 7
-	rem := a & 0xfffff
-	if rem > 0x80000 || rem == 0x80000 && m&1 == 1 {
-		m++
-		if m == 8 {
-			m = 0
-			e++
-		}
-	}
-	if e > 15 || e == 15 && m == 7 {
-		return sign | 0x7e
-	}
-	return sign | uint8(e<<3) | uint8(m)
-}
-
-// FromE4M3Bits decodes a float8_e4m3fn encoding.
-func FromE4M3Bits(b uint8) float32 {
-	e, m := int(b>>3)&15, int(b&7)
-	var v float32
-	switch {
-	case e == 15 && m == 7:
-		v = float32(math.NaN())
-	case e == 0:
-		v = float32(m) / 512
-	default:
-		v = float32(math.Ldexp(1+float64(m)/8, e-7))
-	}
-	if b&0x80 != 0 {
-		return -v
-	}
-	return v
 }
 
 var e2m1Grid = [8]float32{0, 0.5, 1, 1.5, 2, 3, 4, 6}
@@ -279,7 +217,7 @@ func DequantNVFP4(dst []float32, packed, scales []uint8, global float32) error {
 	}
 	for i := range dst {
 		code := packed[i/2] >> (4 * (i & 1)) & 15
-		dst[i] = FromE2M1(code) * (FromE4M3Bits(scales[i/NVFP4Block]) * global)
+		dst[i] = FromE2M1(code) * (cudadtype.E4M3frombits(scales[i/NVFP4Block]) * global)
 	}
 	return nil
 }
@@ -847,11 +785,11 @@ func (g TCGen05GEMM) Reference(m int, x []uint16, w GEMMWeights) ([]float32, err
 				var av, bv float64
 				switch g.Weight {
 				case WeightBF16:
-					av = float64(FromBF16Bits(x[r*g.K+k]))
-					bv = float64(FromBF16Bits(w.BF16[n*g.K+k]))
+					av = float64(cudadtype.BF16frombits(x[r*g.K+k]))
+					bv = float64(cudadtype.BF16frombits(w.BF16[n*g.K+k]))
 				case WeightE4M3:
-					av = float64(FromE4M3Bits(uint8(x[r*g.K+k])))
-					bv = float64(FromE4M3Bits(w.E4M3[n*g.K+k]))
+					av = float64(cudadtype.E4M3frombits(uint8(x[r*g.K+k])))
+					bv = float64(cudadtype.E4M3frombits(w.E4M3[n*g.K+k]))
 				default:
 					return nil, fmt.Errorf("tcgen05 gemm %s reference: use ReferenceNVFP4 for WeightNVFP4", g.Name)
 				}
@@ -903,8 +841,8 @@ func (g TCGen05GEMM) ReferenceNVFP4(m int, aFP4, aScale, bFP4, bScale []uint8) (
 				bb := bFP4[n*kFP4+k/2]
 				ac := (ab >> (4 * (k & 1))) & 0xf
 				bc := (bb >> (4 * (k & 1))) & 0xf
-				asf := FromE4M3Bits(aScale[r*kSF+k/16])
-				bsf := FromE4M3Bits(bScale[n*kSF+k/16])
+				asf := cudadtype.E4M3frombits(aScale[r*kSF+k/16])
+				bsf := cudadtype.E4M3frombits(bScale[n*kSF+k/16])
 				av := float64(FromE2M1(ac) * asf)
 				bv := float64(FromE2M1(bc) * bsf)
 				sum += av * bv

@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudatmem"
 )
 
@@ -17,43 +18,6 @@ func sqnrDB(w, wHat []float32) float64 {
 		e += d * d
 	}
 	return 10 * math.Log10(s/e)
-}
-
-func TestE4M3GridRoundTrip(t *testing.T) {
-	finite := 0
-	for c := range 256 {
-		code := uint8(c)
-		if code&0x7f == 0x7f {
-			if v := FromE4M3Bits(code); !math.IsNaN(float64(v)) {
-				t.Fatalf("FromE4M3Bits(%#02x) = %v, want NaN", code, v)
-			}
-			continue
-		}
-		finite++
-		v := FromE4M3Bits(code)
-		if got := E4M3Bits(v); got != code && !(v == 0 && got&0x7f == 0) {
-			t.Fatalf("E4M3Bits(FromE4M3Bits(%#02x)=%v) = %#02x", code, v, got)
-		}
-	}
-	if finite != 254 {
-		t.Fatalf("finite E4M3 codes = %d, want 254", finite)
-	}
-	tests := []struct {
-		v    float32
-		want uint8
-	}{
-		{448, 0x7e},
-		{1000, 0x7e},
-		{-448, 0xfe},
-		{1.0 / 512, 0x01}, // smallest subnormal
-		{1.0 / 64, 0x08},  // smallest normal
-		{1, 0x38},
-	}
-	for _, tt := range tests {
-		if got := E4M3Bits(tt.v); got != tt.want {
-			t.Errorf("E4M3Bits(%v) = %#02x, want %#02x", tt.v, got, tt.want)
-		}
-	}
 }
 
 func lutTestBlocks() []struct {
@@ -139,11 +103,11 @@ func TestFitBlock32LearnedLUTRepresentable(t *testing.T) {
 		got := b.Dequantize()
 		var mse float64
 		for i, v := range got {
-			c := FromE4M3Bits(b.Codebook[b.Indices[i]])
+			c := cudadtype.E4M3frombits(b.Codebook[b.Indices[i]])
 			if v != c*s {
 				t.Fatalf("%s: wHat[%d] = %v, want %v * %v", tt.name, i, v, c, s)
 			}
-			if q := v / s; FromE4M3Bits(E4M3Bits(q)) != q {
+			if q := v / s; cudadtype.E4M3frombits(cudadtype.E4M3bits(q)) != q {
 				t.Fatalf("%s: wHat[%d]/scale = %v is not on the E4M3 grid", tt.name, i, q)
 			}
 			d := float64(tt.w[i] - v)

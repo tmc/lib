@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudatmem"
 )
 
@@ -92,7 +93,7 @@ func TestTCGen05ScaleVec4XGEMMHostEmuAndSM103ATrace(t *testing.T) {
 
 	for r := range M {
 		for kb := range kBlocks {
-			aScales[r*kBlocks+kb] = E4M3Bits(scaleChoices[(r*5+kb)%len(scaleChoices)])
+			aScales[r*kBlocks+kb] = cudadtype.E4M3bits(scaleChoices[(r*5+kb)%len(scaleChoices)])
 			for j := range 8 {
 				lo := uint8((r*7 + kb*3 + j) & 0x7)
 				hi := uint8(((r*11 + kb*5 + j) & 0x7) | (((r + kb + j) & 1) << 3))
@@ -102,7 +103,7 @@ func TestTCGen05ScaleVec4XGEMMHostEmuAndSM103ATrace(t *testing.T) {
 	}
 	for n := range N {
 		for kb := range kBlocks {
-			bScales[n*kBlocks+kb] = E4M3Bits(scaleChoices[(n*3+kb+1)%len(scaleChoices)])
+			bScales[n*kBlocks+kb] = cudadtype.E4M3bits(scaleChoices[(n*3+kb+1)%len(scaleChoices)])
 			for j := range 8 {
 				lo := uint8((n*5 + kb*7 + j + 1) & 0x7)
 				hi := uint8(((n*9 + kb*3 + j) & 0x7) | (((n + j) & 1) << 3))
@@ -116,8 +117,8 @@ func TestTCGen05ScaleVec4XGEMMHostEmuAndSM103ATrace(t *testing.T) {
 		for n := range N {
 			var acc float64
 			for kb := range kBlocks {
-				sa := float64(FromE4M3Bits(aScales[r*kBlocks+kb]))
-				sb := float64(FromE4M3Bits(bScales[n*kBlocks+kb]))
+				sa := float64(cudadtype.E4M3frombits(aScales[r*kBlocks+kb]))
+				sb := float64(cudadtype.E4M3frombits(bScales[n*kBlocks+kb]))
 				var blockDot float64
 				for j := range 8 {
 					ba := aPacked[r*kBytes+kb*8+j]

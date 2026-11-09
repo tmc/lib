@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"math"
 	"slices"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 // LearnedLUTBlock is one 32-element weight block quantized to 3-bit indices
 // into its own 8-entry E4M3 codebook with a UE8M0 block scale, the operand
 // form of PTX ISA 9.4 tcgen05.mma ... .decompress::lut::b.block32. Weight i
-// decodes as FromE4M3Bits(Codebook[Indices[i]]) * DecodeUE8M0(ScaleUE8M0).
+// decodes as cudadtype.E4M3frombits(Codebook[Indices[i]]) * DecodeUE8M0(ScaleUE8M0).
 type LearnedLUTBlock struct {
 	ScaleUE8M0 uint8
 	Codebook   [8]uint8  // E4M3 centroid codes
@@ -25,7 +27,7 @@ func (b LearnedLUTBlock) Dequantize() [32]float32 {
 	var out [32]float32
 	s := DecodeUE8M0(b.ScaleUE8M0)
 	for i, q := range b.Indices {
-		out[i] = FromE4M3Bits(b.Codebook[q&7]) * s
+		out[i] = cudadtype.E4M3frombits(b.Codebook[q&7]) * s
 	}
 	return out
 }
@@ -159,12 +161,12 @@ func fitLUT8(vals, wts []float64, maxIters int) lutFit {
 	for _, i := range order {
 		cum += wts[i]
 		for k < 8 && cum >= (float64(k)+0.5)/8*wsum {
-			cb[k] = E4M3Bits(float32(vals[i]))
+			cb[k] = cudadtype.E4M3bits(float32(vals[i]))
 			k++
 		}
 	}
 	for ; k < 8; k++ {
-		cb[k] = E4M3Bits(float32(vals[order[n-1]]))
+		cb[k] = cudadtype.E4M3bits(float32(vals[order[n-1]]))
 	}
 	top := 0
 	for i := range vals {
@@ -173,9 +175,9 @@ func fitLUT8(vals, wts []float64, maxIters int) lutFit {
 		}
 	}
 	if vals[top] >= 0 {
-		cb[7] = E4M3Bits(float32(vals[top]))
+		cb[7] = cudadtype.E4M3bits(float32(vals[top]))
 	} else {
-		cb[0] = E4M3Bits(float32(vals[top]))
+		cb[0] = cudadtype.E4M3bits(float32(vals[top]))
 	}
 
 	idx := make([]uint8, n)
@@ -183,7 +185,7 @@ func fitLUT8(vals, wts []float64, maxIters int) lutFit {
 		for i, v := range vals {
 			best, bestD := uint8(0), math.Inf(1)
 			for c := range uint8(8) {
-				if d := math.Abs(v - float64(FromE4M3Bits(cb[c]))); d < bestD {
+				if d := math.Abs(v - float64(cudadtype.E4M3frombits(cb[c]))); d < bestD {
 					best, bestD = c, d
 				}
 			}
@@ -197,7 +199,7 @@ func fitLUT8(vals, wts []float64, maxIters int) lutFit {
 	objective := func() float64 {
 		var e float64
 		for i, v := range vals {
-			d := v - float64(FromE4M3Bits(cb[idx[i]]))
+			d := v - float64(cudadtype.E4M3frombits(cb[idx[i]]))
 			e += wts[i] * d * d
 		}
 		return e / wsum
@@ -214,19 +216,19 @@ func fitLUT8(vals, wts []float64, maxIters int) lutFit {
 		}
 		for c := range 8 {
 			if den[c] > 0 {
-				cb[c] = E4M3Bits(float32(num[c] / den[c]))
+				cb[c] = cudadtype.E4M3bits(float32(num[c] / den[c]))
 				continue
 			}
 			// Re-seed an empty centroid at the worst-served element.
 			worst, worstE := -1, 0.0
 			for i, v := range vals {
-				d := v - float64(FromE4M3Bits(cb[idx[i]]))
+				d := v - float64(cudadtype.E4M3frombits(cb[idx[i]]))
 				if e := wts[i] * d * d; e > worstE {
 					worst, worstE = i, e
 				}
 			}
 			if worst >= 0 {
-				cb[c] = E4M3Bits(float32(vals[worst]))
+				cb[c] = cudadtype.E4M3bits(float32(vals[worst]))
 			}
 		}
 		changed := assign()
@@ -257,13 +259,13 @@ func UniformLUTBlock32(w [32]float32) LearnedLUTBlock {
 	}
 	s := DecodeUE8M0(b.ScaleUE8M0)
 	for c := range 8 {
-		b.Codebook[c] = E4M3Bits(amax / s * float32(2*c-7) / 7)
+		b.Codebook[c] = cudadtype.E4M3bits(amax / s * float32(2*c-7) / 7)
 	}
 	var mse float64
 	for i, v := range w {
 		best, bestD := uint8(0), math.Inf(1)
 		for c := range uint8(8) {
-			if d := math.Abs(float64(v - FromE4M3Bits(b.Codebook[c])*s)); d < bestD {
+			if d := math.Abs(float64(v - cudadtype.E4M3frombits(b.Codebook[c])*s)); d < bestD {
 				best, bestD = c, d
 			}
 		}
@@ -345,7 +347,7 @@ func QuantizeLearnedLUTB(b, hessianDiag []float32, K, N, maxIters int) (indices,
 				n := 8*g + c
 				q := fit.indices[k*8+c]
 				indices[k*N+n] = q
-				dequantized[k*N+n] = FromE4M3Bits(fit.codebook[q]) * FromUE8M0Bits(bScales[n*kBlocks+k/MXBlock])
+				dequantized[k*N+n] = cudadtype.E4M3frombits(fit.codebook[q]) * FromUE8M0Bits(bScales[n*kBlocks+k/MXBlock])
 			}
 		}
 	}

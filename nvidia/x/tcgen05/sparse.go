@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudatmem"
 )
 
@@ -126,7 +127,7 @@ func Prune2To4NVFP4(aPacked []uint8, aScales []uint8, M, K int) (compPacked []ui
 				b1 & 0xf,
 				(b1 >> 4) & 0xf,
 			}
-			scale := math.Abs(float64(FromE4M3Bits(rowScales[(4*g)/16])))
+			scale := math.Abs(float64(cudadtype.E4M3frombits(rowScales[(4*g)/16])))
 			var mag, rawMag [4]float64
 			for i := 0; i < 4; i++ {
 				rawMag[i] = math.Abs(float64(FromE2M1(codes[i])))

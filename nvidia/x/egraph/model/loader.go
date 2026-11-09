@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudatma"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 	"github.com/tmc/lib/nvidia/x/safetensors"
@@ -555,7 +556,7 @@ func unpack(b PackedTensorBundle) ([]float32, error) {
 			row := payload[n*b.RowBytes : (n+1)*b.RowBytes]
 			for k := range cols {
 				code := b.LUTBytes[(n/8)*8+int(get3(row, k))]
-				out[n*cols+k] = tcgen05.FromE4M3Bits(code) * tcgen05.FromUE8M0Bits(b.ScaleBytes[n*kb+k/32])
+				out[n*cols+k] = cudadtype.E4M3frombits(code) * tcgen05.FromUE8M0Bits(b.ScaleBytes[n*kb+k/32])
 			}
 		}
 	default:
