@@ -3,10 +3,15 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -411,3 +416,74 @@ func TestEGraphSaturationProvenance(t *testing.T) {
 }
 
 func newIntForTelemetryTest(n int) *int { return &n }
+
+func TestServeTelemetryInitializationError(t *testing.T) {
+	want := errors.New("incompatible serving settings")
+	srv := &TelemetryServer{continuousInitErr: want}
+	// An invalid address proves refusal happens before opening a listener.
+	err := serveTelemetry(context.Background(), "invalid address", srv)
+	if !errors.Is(err, want) {
+		t.Fatalf("serveTelemetry() = %v, want %v", err, want)
+	}
+}
+
+func TestServeTelemetryUnavailableFallback(t *testing.T) {
+	srv := NewTelemetryServer(&ModelEngine{}, Config{Name: "fallback"})
+	// ModelEngine has no continuous backend on Linux. Inject the wrapped
+	// sentinel on other platforms to exercise the same startup decision.
+	if srv.continuous != nil {
+		srv.continuous.Close()
+		srv.continuous = nil
+	}
+	srv.continuousInitErr = fmt.Errorf("initialize backend: %w", errServingBackendUnavailable)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+	saved := os.Stderr
+	notice, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer notice.Close()
+	os.Stderr = notice
+	defer func() { os.Stderr = saved }()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- serveTelemetry(ctx, addr, srv) }()
+	client := &http.Client{Timeout: time.Second}
+	var response *http.Response
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		response, err = client.Post("http://"+addr+"/v1/chat/completions", "application/json", strings.NewReader(`{"prompt":"hello","max_tokens":1}`))
+		if err == nil {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	if serveErr := <-done; serveErr != nil {
+		t.Fatalf("serveTelemetry: %v", serveErr)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("serial response: %s: %s", response.Status, body)
+	}
+	data, err := os.ReadFile(notice.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "using serial serving") {
+		t.Fatalf("missing fallback notice: %s", data)
+	}
+}

@@ -434,6 +434,12 @@ func (s *TelemetryServer) Close() error {
 // serveTelemetry listens on addr and serves srv until ctx is done, then
 // closes srv so its scheduler and serving backend release device state.
 func serveTelemetry(ctx context.Context, addr string, srv *TelemetryServer) error {
+	if err := srv.continuousInitErr; err != nil {
+		if !errors.Is(err, errServingBackendUnavailable) {
+			return errors.Join(err, srv.Close())
+		}
+		fmt.Fprintf(os.Stderr, "continuous serving unavailable; using serial serving: %v\n", err)
+	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return errors.Join(fmt.Errorf("listen: %w", err), srv.Close())
