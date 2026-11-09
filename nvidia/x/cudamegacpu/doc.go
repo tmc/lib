@@ -20,6 +20,11 @@
 // the same result sequentially from the graph and does not use the driver,
 // the primitives or any thread.
 //
+// RunSchedule executes a [cudamega.Schedule] image, word for word, the way
+// the worker [cudamega.Program.ScheduleSource] emits walks it. Its agreement
+// with [Reference] is evidence about the schedule and this executor, not
+// about the emitted CUDA, which has not run on a GPU.
+//
 // RunMoE executes the real typed E4M3FN expert graph through those same
 // primitives. Its standing numerical test compiles Program.MoEOrdinarySource
 // as ordinary host C++, with explicit FP32 roundings and contraction disabled;
