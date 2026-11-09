@@ -206,6 +206,44 @@ func (r *Result) TensorCoreFailures() []Remark {
 	return res
 }
 
+// BytecodeVersions returns the Tile IR bytecode versions read by the tileiras
+// that Assemble would run with opts, as tileiras --list-versions lists them
+// ("13.4"). Only WithPath among the options matters.
+func BytecodeVersions(ctx context.Context, opts ...Option) ([]string, error) {
+	var cfg config
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	bin := findTileiras(cfg.tileirasPath)
+	if bin == "" {
+		return nil, ErrNotFound
+	}
+	out, err := exec.CommandContext(ctx, bin, "--list-versions").Output()
+	if err != nil {
+		return nil, fmt.Errorf("tileiras: listing versions: %w", err)
+	}
+	versions := strings.Fields(string(out))
+	for _, v := range versions {
+		major, minor, ok := strings.Cut(v, ".")
+		if !ok || !decimal(major) || !decimal(minor) {
+			return nil, fmt.Errorf("tileiras: listing versions: unexpected entry %q", v)
+		}
+	}
+	if len(versions) == 0 {
+		return nil, errors.New("tileiras: listing versions: none listed")
+	}
+	return versions, nil
+}
+
+func decimal(s string) bool {
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return s != ""
+}
+
 // Assemble compiles Tile IR input into executable device code.
 func Assemble(ctx context.Context, input []byte, opts ...Option) (*Result, error) {
 	if len(input) == 0 {

@@ -3,6 +3,9 @@ package tileiras_test
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/tileiras"
@@ -107,5 +110,39 @@ func TestAssembleGPUNameSuffix(t *testing.T) {
 				t.Errorf("Assemble(%q) err = %v, errors.Is(ErrArchSuffix) = %v, want %v", tt.gpuName, err, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestBytecodeVersions(t *testing.T) {
+	dir := t.TempDir()
+	for _, tt := range []struct {
+		name, output string
+		want         []string
+	}{
+		{"cuda13.4", "13.1\n13.2\n13.3\n13.4\n", []string{"13.1", "13.2", "13.3", "13.4"}},
+		{"cuda13.5", "13.1\n13.2\n13.3\n13.4\n13.5\n", []string{"13.1", "13.2", "13.3", "13.4", "13.5"}},
+		{"empty", "", nil},
+		{"prose", "Supported versions: 13.4\n", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tool := filepath.Join(dir, tt.name)
+			script := "#!/bin/sh\n[ \"$1\" = --list-versions ] || exit 2\nprintf '" + tt.output + "'\n"
+			if err := os.WriteFile(tool, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			got, err := tileiras.BytecodeVersions(context.Background(), tileiras.WithPath(tool))
+			if tt.want == nil {
+				if err == nil {
+					t.Fatalf("BytecodeVersions = %q, want error", got)
+				}
+				return
+			}
+			if err != nil || !slices.Equal(got, tt.want) {
+				t.Fatalf("BytecodeVersions = %q, %v; want %q", got, err, tt.want)
+			}
+		})
+	}
+	if _, err := tileiras.BytecodeVersions(context.Background(), tileiras.WithPath("/nonexistent/path/to/tileiras")); !errors.Is(err, tileiras.ErrNotFound) {
+		t.Fatalf("missing tool: %v, want ErrNotFound", err)
 	}
 }
