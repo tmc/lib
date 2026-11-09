@@ -728,32 +728,12 @@ func runGPUInference(
 		}
 	}
 
-	if gm.eg != nil && gm.eg.ik != nil {
-		// The prefill's host bracket becomes the trace's prefill span.
-		ik, inner := gm.eg.ik, prefill
-		prefill = func(tokID int32, pos int) (int32, error) {
-			if pos == 0 {
-				ik.prefillBegin()
-			}
-			tok, err := inner(tokID, pos)
-			if pos == len(promptTokens)-1 {
-				ik.prefillEnd(len(promptTokens))
-			}
-			return tok, err
-		}
-	}
-
 	show := func(tok int32) error {
 		return printToken(tokenizer, tok)
 	}
-	plain := func(step int, nextTokID int32, curPos int) (int32, error) {
+	decode := func(step int, nextTokID int32, curPos int) (int32, error) {
 		var tok int32
 		var err error
-		if gm.eg != nil && gm.eg.ik != nil {
-			if err := gm.eg.iketBegin(); err != nil {
-				return 0, err
-			}
-		}
 		labels := cudaprof.Labels("phase", "decode", "step", fmt.Sprintf("%d", step+1), "pos", fmt.Sprintf("%d", curPos), "token_id", fmt.Sprintf("%d", nextTokID))
 		cudaprof.Do(context.Background(), labels, func(stepCtx context.Context) {
 			if tpd != nil {
@@ -784,32 +764,32 @@ func runGPUInference(
 		if err != nil {
 			return 0, fmt.Errorf("gpu decode step %d: %w", step, err)
 		}
-		if gm.eg != nil && gm.eg.ik != nil {
-			if err := gm.eg.iketEnd(cfg, step, curPos); err != nil {
-				return 0, err
-			}
-		}
 		return tok, nil
 	}
 
-	if *engineStepTimesFlag {
-		reset := func() error { kvCache.Reset(); return nil }
-		ids, werr := warmupEngineSteps(promptTokens, *stepsFlag, cfg.MaxSeqLen, reset, driver.CtxSynchronize, prefill, plain, time.Now)
-		if werr != nil {
-			return werr
-		}
-		fmt.Printf("ENGINE_WARMUP requests=1 prompt_tokens=%d generated_tokens=%d kv_reset=position_rewind stale_rows=masked_or_overwritten\nWARMUP_GEN_IDS: %v\n", len(promptTokens), len(ids), ids)
-	} else if *warmUpFlag && gm.eg != nil && gm.eg.pf != nil && dg != nil {
+	// The tracer brackets the measured run only: the prefill's host
+	// bracket becomes the trace's prefill span, and each decode step is
+	// reset, run and read back.
+	var steps stepTracer
+	if gm.eg != nil && gm.eg.ik != nil {
+		steps = egraphIKETTracer{eg: gm.eg, cfg: cfg}
+	}
+	ready := func() { fmt.Printf("Ready Time   : %v after startup\n", time.Since(processStart)) }
+	if !*engineStepTimesFlag && *warmUpFlag && gm.eg != nil && gm.eg.pf != nil && dg != nil {
 		if err := warmUp(gm.eg, dg, gpuWeights, cfg, scratch, sampleFn); err != nil {
 			return err
 		}
 	}
-	fmt.Printf("Ready Time   : %v after startup\n", time.Since(processStart))
 	var prefillDuration, genDuration time.Duration
 	if *engineStepTimesFlag {
 		emit := func(tok int32) error { st.emit(tok); return show(tok) }
+		reset := func() error { kvCache.Reset(); return nil }
+		warmed := func(ids []int32) {
+			fmt.Printf("ENGINE_WARMUP requests=1 prompt_tokens=%d generated_tokens=%d kv_reset=position_rewind stale_rows=masked_or_overwritten\nWARMUP_GEN_IDS: %v\n", len(promptTokens), len(ids), ids)
+			ready()
+		}
 		var packets []engineStep
-		packets, err = generateEngineSteps(promptTokens, *stepsFlag, cfg.MaxSeqLen, driver.CtxSynchronize, prefill, plain, emit, time.Now)
+		packets, err = runEngineSteps(promptTokens, *stepsFlag, cfg.MaxSeqLen, reset, driver.CtxSynchronize, prefill, decode, steps, warmed, emit, time.Now)
 		if err == nil {
 			prefillDuration = time.Duration(packets[0].WallNS)
 			for _, p := range packets[1:] {
@@ -819,6 +799,11 @@ func runGPUInference(
 			err = writeEngineSteps(os.Stdout, packets)
 		}
 	} else {
+		ready()
+		plain := decode
+		if steps != nil {
+			prefill, plain = traceSteps(steps, len(promptTokens), prefill, decode)
+		}
 		prefillDuration, genDuration, err = generate(st, promptTokens, prefill, forward, plain, show, cfg.MaxSeqLen, *stepsFlag, *specDraftFlag)
 	}
 	if err != nil {
