@@ -810,3 +810,100 @@ func TestEgraphIKETAttentionNs(t *testing.T) {
 		t.Error("attentionNs priced llama_norm")
 	}
 }
+
+// TestEgraphIKETEventName checks that a kernel name over the IKET limit is
+// shortened to the limit and that names sharing a prefix stay distinct.
+func TestEgraphIKETEventName(t *testing.T) {
+	at := strings.Repeat("k", iket.MaxEventNameLen)
+	tests := []struct {
+		name string
+		in   string
+		want string // "" for a shortened name
+	}{
+		{"short", "llama_attn_in", "llama_attn_in"},
+		{"at the limit", at, at},
+		{"cross-layer", "l1_llama_attn_in_llama_attn_in_out", ""},
+		{"cross-layer other layer", "l2_llama_attn_in_llama_attn_in_out", ""},
+	}
+	seen := make(map[string]string)
+	for _, tt := range tests {
+		got := iketEventName(tt.in)
+		if tt.want != "" && got != tt.want {
+			t.Errorf("%s: iketEventName(%q) = %q, want %q", tt.name, tt.in, got, tt.want)
+		}
+		if tt.want == "" && (len(got) != iket.MaxEventNameLen || !strings.HasPrefix(tt.in, got[:iket.MaxEventNameLen-9])) {
+			t.Errorf("%s: iketEventName(%q) = %q (%d bytes), want a %d-byte prefix and hash", tt.name, tt.in, got, len(got), iket.MaxEventNameLen)
+		}
+		if prev, ok := seen[got]; ok {
+			t.Errorf("iketEventName(%q) = iketEventName(%q) = %q", tt.in, prev, got)
+		}
+		seen[got] = tt.in
+	}
+}
+
+// TestEgraphIKETCrossLayerNames builds the cross-layer decoder's kernels,
+// whose fused names run over iket.MaxEventNameLen bytes, and checks that
+// every event name the decoder decodes with is within the limit and
+// distinct, and that a step decodes into kernel spans that keep the full
+// kernel name and a role. -egraph-iket -egraph-cross-layer failed at
+// decode on l1_llama_attn_in_llama_attn_in_out, 34 bytes.
+func TestEgraphIKETCrossLayerNames(t *testing.T) {
+	for _, target := range []string{"GB10", "L4"} {
+		for _, mega := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/mega=%v", target, mega), func(t *testing.T) {
+				cfg := llama32_1B
+				eg := newBoundIKETDecoder(t, &cfg, egraphOptions{Profile: mustProfile(t, target), Attn: true, AttnSplits: -1, Mega: mega, CrossLayer: true, IKET: true})
+				ik := eg.ik
+				ik.traceID = egraphSpanID("test", "trace", 0)
+				events := make(map[string]string)
+				var long []string
+				for _, k := range ik.kernels {
+					base := baseName(k.name)
+					ev := iketEventName(base)
+					if len(ev) > iket.MaxEventNameLen {
+						t.Errorf("%s: event name %q is %d bytes, over %d", base, ev, len(ev), iket.MaxEventNameLen)
+					}
+					if prev, ok := events[ev]; ok {
+						t.Errorf("%s and %s share the event name %q", prev, base, ev)
+					}
+					events[ev] = base
+					if len(base) > iket.MaxEventNameLen {
+						long = append(long, base)
+					}
+				}
+				for _, m := range eg.megas {
+					for _, st := range m.Stages {
+						if n := st.RegionName(); len(n) > iket.MaxEventNameLen {
+							t.Errorf("megakernel %s stage %s: region name %q is %d bytes", m.Name, st.Name, n, len(n))
+						}
+					}
+				}
+				if !mega && len(long) == 0 {
+					t.Fatal("no cross-layer kernel name is over the limit; the test no longer covers shortening")
+				}
+				raws := fakeStepBuffers(t, eg, func(i int) uint64 { return 3000 + uint64(i)*10 })
+				ts, err := ik.timings(eg, raws)
+				if err != nil {
+					t.Fatalf("decode a cross-layer step: %v", err)
+				}
+				named := make(map[string]bool)
+				for _, s := range ik.spans(eg, 0, 9, ts) {
+					if s.Attrs["span_kind"] != cudaotlp.SpanKindKernel {
+						continue
+					}
+					if r, _ := s.Attrs["kernel.role"].(string); r == "" {
+						t.Errorf("%s: no kernel.role", s.Name)
+					}
+					if n, _ := s.Attrs["kernel.name"].(string); n != "" {
+						named[n] = true
+					}
+				}
+				for _, n := range long {
+					if !named[n] {
+						t.Errorf("no kernel span has kernel.name %s", n)
+					}
+				}
+			})
+		}
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"maps"
 	"os"
@@ -203,6 +204,23 @@ func newEgraphIKET(p cudadevicetable.Profile, delay egraphIKETDelay) *egraphIKET
 		}
 	}
 	return ik
+}
+
+// iketEventName returns the IKET event name of the kernel named base: base
+// itself if it fits in [iket.MaxEventNameLen] bytes, and otherwise its
+// first bytes followed by a hash of all of it, which keeps the name within
+// the limit and distinct from the decoder's other kernels'. Cross-layer
+// fusion names kernels such as l1_llama_attn_in_llama_attn_in_out, 34
+// bytes. The name only labels the decoded ranges; spans carry the full
+// name in kernel.name.
+func iketEventName(base string) string {
+	if len(base) <= iket.MaxEventNameLen {
+		return base
+	}
+	h := fnv.New32a()
+	h.Write([]byte(base))
+	suffix := fmt.Sprintf("_%08x", h.Sum32())
+	return base[:iket.MaxEventNameLen-len(suffix)] + suffix
 }
 
 // baseName returns kernel name expression n without template arguments.
@@ -544,9 +562,10 @@ func checkLaunchOrder(ik *egraphIKET, ts []egraphTiming) error {
 // timing of each of its launches.
 func decodeKernelBuffer(raw []byte, slot int, k egraphIKETKernel) ([]egraphTiming, error) {
 	grid := [3]int{int(k.grid[0]), int(k.grid[1]), int(k.grid[2])}
+	event := iketEventName(baseName(k.name))
 	tr, err := iket.Decode(raw, iket.LaunchInfo{
 		KernelName: baseName(k.name), Grid: grid, Block: [3]int{int(k.block[0]), int(k.block[1]), int(k.block[2])},
-		Names: map[uint16]string{hopper.IKETScopeEvent: baseName(k.name)},
+		Names: map[uint16]string{hopper.IKETScopeEvent: event},
 	})
 	if err != nil {
 		return nil, err
@@ -557,8 +576,8 @@ func decodeKernelBuffer(raw []byte, slot int, k egraphIKETKernel) ([]egraphTimin
 	ctas := grid[0] * grid[1] * grid[2]
 	byCTA := make(map[[3]int][]iket.Range, ctas)
 	for _, r := range tr.Launches[0].Ranges {
-		if name := tr.StringTable[r.RangeNameIdx]; name != baseName(k.name) {
-			return nil, fmt.Errorf("range %q, want %s", name, baseName(k.name))
+		if name := tr.StringTable[r.RangeNameIdx]; name != event {
+			return nil, fmt.Errorf("range %q, want %s", name, event)
 		}
 		pt, pv := r.EffectivePayload()
 		if v, err := pv.Uint(); pt != iket.PayloadUI32 || err != nil || v != uint64(slot) {
