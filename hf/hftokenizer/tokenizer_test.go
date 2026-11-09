@@ -521,7 +521,11 @@ func TestIgnoreMerges(t *testing.T) {
 // Sequence of ByteLevel, which changes only offsets, and TemplateProcessing.
 func TestPostProcessorSequence(t *testing.T) {
 	plain := readTokenizer(t, "testdata/llama.json")
-	want, err := plain.Encode("abc <tag> é")
+	withTemplate, err := plain.Encode("abc <tag> é")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := plain.EncodeRaw("abc <tag> é")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -558,8 +562,9 @@ func TestPostProcessorSequence(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			want := withTemplate
 			if tt.name == "empty" {
-				want, _ = plain.EncodeRaw("abc <tag> é")
+				want = raw
 			}
 			if !slices.Equal(got, want) {
 				t.Fatalf("Encode = %v, want %v", got, want)
@@ -576,17 +581,7 @@ func TestPostProcessorSequence(t *testing.T) {
 // a digit, a period and an apostrophe: the inputs on which the hand-written
 // \s+(?!\S) can differ from the real one. That directory's gen.py writes it.
 func TestLlama3PreTokenize(t *testing.T) {
-	data, err := os.ReadFile("testdata/llama3_pretokenize.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var file struct {
-		PreTokenizer json.RawMessage `json:"pre_tokenizer"`
-		Cases        [][2]json.RawMessage
-	}
-	if err := json.Unmarshal(data, &file); err != nil {
-		t.Fatal(err)
-	}
+	file := readLlama3PreTokenize(t)
 	kind, prefix, err := parsePreTokenizer(file.PreTokenizer)
 	if err != nil || kind != splitLlama || prefix {
 		t.Fatalf("parsePreTokenizer = %v, %v, %v", kind, prefix, err)
@@ -622,4 +617,154 @@ func TestLlama3PreTokenize(t *testing.T) {
 	if failed > 0 {
 		t.Errorf("%d of %d cases differ from Hugging Face", failed, len(file.Cases))
 	}
+}
+
+// TestPipelineStrict checks that a malformed or unknown normalizer,
+// pre-tokenizer or post-processor, or member of a Sequence of them, is an
+// error rather than skipped. Each case edits the Llama fixture, whose
+// pre-tokenizer is Sequence[Split, ByteLevel] as in Llama 3.
+func TestPipelineStrict(t *testing.T) {
+	split := func(s map[string]any) map[string]any {
+		return s["pre_tokenizer"].(map[string]any)["pretokenizers"].([]any)[0].(map[string]any)
+	}
+	byteLevel := func(s map[string]any) map[string]any {
+		return s["pre_tokenizer"].(map[string]any)["pretokenizers"].([]any)[1].(map[string]any)
+	}
+	members := func(s map[string]any) []any {
+		return s["pre_tokenizer"].(map[string]any)["pretokenizers"].([]any)
+	}
+	setMembers := func(s map[string]any, m ...any) {
+		s["pre_tokenizer"].(map[string]any)["pretokenizers"] = m
+	}
+	bl := map[string]any{"type": "ByteLevel", "add_prefix_space": true, "trim_offsets": false, "use_regex": true}
+	postSeq := func(s map[string]any, procs ...any) {
+		s["post_processor"] = map[string]any{"type": "Sequence", "processors": procs}
+	}
+	tmpl := func(s map[string]any) any { return s["post_processor"] }
+	for _, tt := range []struct {
+		name   string
+		change func(map[string]any)
+		want   string
+	}{
+		// Normalizers.
+		{"normalizer unknown", func(s map[string]any) { s["normalizer"] = map[string]any{"type": "NFKC"} }, `unsupported normalizer "NFKC"`},
+		{"normalizer no type", func(s map[string]any) { s["normalizer"] = map[string]any{} }, "invalid normalizer: missing type"},
+		{"normalizer not object", func(s map[string]any) { s["normalizer"] = []any{} }, "invalid normalizer"},
+		{"normalizer type not string", func(s map[string]any) { s["normalizer"] = map[string]any{"type": 1} }, "invalid normalizer"},
+		{"normalizer unknown field", func(s map[string]any) { s["normalizer"] = map[string]any{"type": "NFC", "x": 1} }, "NFC normalizer"},
+		{"normalizer sequence", func(s map[string]any) {
+			s["normalizer"] = map[string]any{"type": "Sequence", "normalizers": []any{map[string]any{"type": "NFC"}}}
+		}, `unsupported normalizer "Sequence"`},
+		{"normalizer empty sequence", func(s map[string]any) {
+			s["normalizer"] = map[string]any{"type": "Sequence", "normalizers": []any{}}
+		}, `unsupported normalizer "Sequence"`},
+
+		// Pre-tokenizers.
+		{"pre-tokenizer missing", func(s map[string]any) { delete(s, "pre_tokenizer") }, "invalid pre-tokenizer"},
+		{"pre-tokenizer null", func(s map[string]any) { s["pre_tokenizer"] = nil }, "invalid pre-tokenizer: missing type"},
+		{"pre-tokenizer unknown", func(s map[string]any) { s["pre_tokenizer"] = map[string]any{"type": "Whitespace"} }, `unsupported pre-tokenizer "Whitespace"`},
+		{"pre-tokenizer no type", func(s map[string]any) { delete(s["pre_tokenizer"].(map[string]any), "type") }, "invalid pre-tokenizer: missing type"},
+		{"sequence unknown field", func(s map[string]any) { s["pre_tokenizer"].(map[string]any)["x"] = 1 }, `unknown field "x"`},
+		{"sequence no members key", func(s map[string]any) { delete(s["pre_tokenizer"].(map[string]any), "pretokenizers") }, "missing pretokenizers"},
+		{"sequence members null", func(s map[string]any) { s["pre_tokenizer"].(map[string]any)["pretokenizers"] = nil }, "missing pretokenizers"},
+		{"sequence empty", func(s map[string]any) { s["pre_tokenizer"].(map[string]any)["pretokenizers"] = []any{} }, "unsupported members"},
+		{"sequence split only", func(s map[string]any) { setMembers(s, members(s)[0]) }, "unsupported members"},
+		{"sequence reversed", func(s map[string]any) { m := members(s); setMembers(s, m[1], m[0]) }, "unsupported members"},
+		{"sequence extra member", func(s map[string]any) {
+			m := members(s)
+			setMembers(s, m[0], m[1], map[string]any{"type": "Digits", "individual_digits": true})
+		}, `unsupported members ["Split" "ByteLevel" "Digits"]`},
+		{"sequence nested", func(s map[string]any) {
+			m := members(s)
+			setMembers(s, m[0], map[string]any{"type": "Sequence", "pretokenizers": []any{m[1]}})
+		}, "unsupported members"},
+		{"sequence member no type", func(s map[string]any) { delete(byteLevel(s), "type") }, "member 1: missing type"},
+		{"sequence member null", func(s map[string]any) { m := members(s); setMembers(s, m[0], nil) }, "member 1: missing type"},
+		{"sequence member not object", func(s map[string]any) { m := members(s); setMembers(s, m[0], "ByteLevel") }, "member 1"},
+		{"split unknown field", func(s map[string]any) { split(s)["x"] = 1 }, `member 0: json: unknown field "x"`},
+		{"split no pattern", func(s map[string]any) { delete(split(s), "pattern") }, "member 0: missing Regex pattern"},
+		{"split string pattern", func(s map[string]any) { split(s)["pattern"] = map[string]any{"String": " "} }, `member 0: json: unknown field "String"`},
+		{"split empty pattern", func(s map[string]any) { split(s)["pattern"] = map[string]any{} }, "member 0: missing Regex pattern"},
+		{"split unknown regex", func(s map[string]any) { split(s)["pattern"] = map[string]any{"Regex": "\\w+"} }, "member 0: unsupported split pattern"},
+		{"split behavior", func(s map[string]any) { split(s)["behavior"] = "Removed" }, `member 0: unsupported split behavior "Removed"`},
+		{"split no behavior", func(s map[string]any) { delete(split(s), "behavior") }, `member 0: unsupported split behavior ""`},
+		{"split invert", func(s map[string]any) { split(s)["invert"] = true }, "member 0: unsupported inverted split"},
+		{"byte-level unknown field", func(s map[string]any) { byteLevel(s)["x"] = 1 }, `member 1: json: unknown field "x"`},
+		{"byte-level no prefix", func(s map[string]any) { delete(byteLevel(s), "add_prefix_space") }, "member 1: missing add_prefix_space"},
+		{"byte-level no regex", func(s map[string]any) { delete(byteLevel(s), "use_regex") }, "member 1: missing add_prefix_space or use_regex"},
+		{"byte-level prefix", func(s map[string]any) { byteLevel(s)["add_prefix_space"] = true }, "member 1: unsupported byte-level options"},
+		{"byte-level regex", func(s map[string]any) { byteLevel(s)["use_regex"] = true }, "member 1: unsupported byte-level options"},
+		{"single byte-level unknown field", func(s map[string]any) {
+			s["pre_tokenizer"] = map[string]any{"type": "ByteLevel", "add_prefix_space": false, "use_regex": true, "x": 1}
+		}, `byte-level pre-tokenizer: json: unknown field "x"`},
+		{"single byte-level no prefix", func(s map[string]any) {
+			s["pre_tokenizer"] = map[string]any{"type": "ByteLevel", "use_regex": true}
+		}, "missing add_prefix_space"},
+
+		// Post-processors.
+		{"post-processor unknown", func(s map[string]any) { s["post_processor"] = map[string]any{"type": "BertProcessing"} }, `post-processor: unsupported type "BertProcessing"`},
+		{"post-processor no type", func(s map[string]any) { delete(s["post_processor"].(map[string]any), "type") }, "invalid post-processor: missing type"},
+		{"post-processor not object", func(s map[string]any) { s["post_processor"] = []any{} }, "invalid post-processor"},
+		{"post sequence no processors key", func(s map[string]any) { s["post_processor"] = map[string]any{"type": "Sequence"} }, "missing processors"},
+		{"post sequence unknown field", func(s map[string]any) {
+			s["post_processor"] = map[string]any{"type": "Sequence", "processors": []any{}, "x": 1}
+		}, `unknown field "x"`},
+		{"post sequence member no type", func(s map[string]any) { postSeq(s, bl, map[string]any{}, tmpl(s)) }, "member 1: missing type"},
+		{"post sequence first member no type", func(s map[string]any) { postSeq(s, map[string]any{}, tmpl(s)) }, "member 0: missing type"},
+		{"post sequence member null", func(s map[string]any) { postSeq(s, tmpl(s), nil) }, "member 1: missing type"},
+		{"post sequence member unknown", func(s map[string]any) {
+			postSeq(s, map[string]any{"type": "RobertaProcessing"}, tmpl(s))
+		}, `member 0: unsupported type "RobertaProcessing"`},
+		{"post sequence nested", func(s map[string]any) {
+			postSeq(s, map[string]any{"type": "Sequence", "processors": []any{}})
+		}, `member 0: unsupported type "Sequence"`},
+		{"post sequence two templates", func(s map[string]any) { postSeq(s, tmpl(s), tmpl(s)) }, "more than one TemplateProcessing"},
+		{"post sequence byte-level unknown field", func(s map[string]any) {
+			postSeq(s, map[string]any{"type": "ByteLevel", "x": 1}, tmpl(s))
+		}, `member 0: ByteLevel: json: unknown field "x"`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := newMutated(t, "testdata/llama.json", tt.change)
+			if err == nil {
+				t.Fatalf("accepted; want error containing %q", tt.want)
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error %q, want it to contain %q", err, tt.want)
+			}
+		})
+	}
+}
+
+// TestPipelineFixturesParse checks that the strict pipeline parsers accept
+// every fixture tokenizer.json and the real Llama 3 pre-tokenizer.
+func TestPipelineFixturesParse(t *testing.T) {
+	for _, name := range []string{"gpt2", "gpt2-prefix", "llama", "llama-multi", "qwen", "raw"} {
+		t.Run(name, func(t *testing.T) {
+			readTokenizer(t, filepath.Join("testdata", name+".json"))
+		})
+	}
+	t.Run("llama3", func(t *testing.T) {
+		kind, prefix, err := parsePreTokenizer(readLlama3PreTokenize(t).PreTokenizer)
+		if err != nil || kind != splitLlama || prefix {
+			t.Fatalf("parsePreTokenizer = %v, %v, %v", kind, prefix, err)
+		}
+	})
+}
+
+type llama3PreTokenize struct {
+	PreTokenizer json.RawMessage `json:"pre_tokenizer"`
+	Cases        [][2]json.RawMessage
+}
+
+func readLlama3PreTokenize(t *testing.T) *llama3PreTokenize {
+	t.Helper()
+	data, err := os.ReadFile("testdata/llama3_pretokenize.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file llama3PreTokenize
+	if err := json.Unmarshal(data, &file); err != nil {
+		t.Fatal(err)
+	}
+	return &file
 }

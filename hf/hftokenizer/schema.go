@@ -81,11 +81,8 @@ func parse(data []byte) (*Tokenizer, error) {
 	}
 	var err error
 	if present(s.Normalizer) {
-		var n struct {
-			Type string `json:"type"`
-		}
-		if err := strictJSON(s.Normalizer, &n); err != nil || n.Type != "NFC" {
-			return nil, fmt.Errorf("tokenizer: unsupported normalizer")
+		if err := parseNormalizer(s.Normalizer); err != nil {
+			return nil, err
 		}
 		t.nfc = true
 	}
@@ -196,58 +193,134 @@ type byteLevel struct {
 	UseRegex       *bool  `json:"use_regex"`
 }
 
-func parsePreTokenizer(raw json.RawMessage) (splitKind, bool, error) {
-	var kind struct {
+// componentType returns the type of a normalizer, pre-tokenizer or
+// post-processor, which must be a JSON object with a string "type".
+func componentType(raw json.RawMessage) (string, error) {
+	var c struct {
+		Type *string `json:"type"`
+	}
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return "", err
+	}
+	if c.Type == nil {
+		return "", fmt.Errorf("missing type")
+	}
+	return *c.Type, nil
+}
+
+// parseNormalizer accepts only NFC. Other normalizers, including any
+// Sequence, are refused rather than skipped.
+func parseNormalizer(raw json.RawMessage) error {
+	kind, err := componentType(raw)
+	if err != nil {
+		return fmt.Errorf("tokenizer: invalid normalizer: %w", err)
+	}
+	if kind != "NFC" {
+		return fmt.Errorf("tokenizer: unsupported normalizer %q", kind)
+	}
+	var n struct {
 		Type string `json:"type"`
 	}
-	if err := json.Unmarshal(raw, &kind); err != nil {
+	if err := strictJSON(raw, &n); err != nil {
+		return fmt.Errorf("tokenizer: NFC normalizer: %w", err)
+	}
+	return nil
+}
+
+func parsePreTokenizer(raw json.RawMessage) (splitKind, bool, error) {
+	kind, err := componentType(raw)
+	if err != nil {
 		return 0, false, fmt.Errorf("tokenizer: invalid pre-tokenizer: %w", err)
 	}
-	if kind.Type == "ByteLevel" {
+	switch kind {
+	case "ByteLevel":
 		var b byteLevel
 		if err := strictJSON(raw, &b); err != nil {
 			return 0, false, fmt.Errorf("tokenizer: byte-level pre-tokenizer: %w", err)
 		}
 		if b.AddPrefixSpace == nil {
-			return 0, false, fmt.Errorf("tokenizer: missing add_prefix_space")
+			return 0, false, fmt.Errorf("tokenizer: byte-level pre-tokenizer: missing add_prefix_space")
 		}
 		k := splitGPT2
 		if b.UseRegex != nil && !*b.UseRegex {
 			k = splitNone
 		}
 		return k, *b.AddPrefixSpace, nil
+	case "Sequence":
+		k, err := parsePreTokenizerSequence(raw)
+		if err != nil {
+			return 0, false, fmt.Errorf("tokenizer: pre-tokenizer sequence: %w", err)
+		}
+		return k, false, nil
+	default:
+		return 0, false, fmt.Errorf("tokenizer: unsupported pre-tokenizer %q", kind)
 	}
+}
+
+// parsePreTokenizerSequence accepts exactly Split then ByteLevel, the form
+// Qwen2 and Llama 3 use. Every member must be a known, well-formed type.
+func parsePreTokenizerSequence(raw json.RawMessage) (splitKind, error) {
 	var seq struct {
-		Type  string            `json:"type"`
-		Parts []json.RawMessage `json:"pretokenizers"`
+		Type  string             `json:"type"`
+		Parts *[]json.RawMessage `json:"pretokenizers"`
 	}
-	if err := strictJSON(raw, &seq); err != nil || seq.Type != "Sequence" || len(seq.Parts) != 2 {
-		return 0, false, fmt.Errorf("tokenizer: unsupported pre-tokenizer")
+	if err := strictJSON(raw, &seq); err != nil {
+		return 0, err
+	}
+	if seq.Parts == nil {
+		return 0, fmt.Errorf("missing pretokenizers")
+	}
+	parts := *seq.Parts
+	kinds := make([]string, len(parts))
+	for i, p := range parts {
+		k, err := componentType(p)
+		if err != nil {
+			return 0, fmt.Errorf("member %d: %w", i, err)
+		}
+		kinds[i] = k
+	}
+	if len(kinds) != 2 || kinds[0] != "Split" || kinds[1] != "ByteLevel" {
+		return 0, fmt.Errorf("unsupported members %q, want [Split ByteLevel]", kinds)
 	}
 	var split struct {
 		Type    string `json:"type"`
-		Pattern struct {
-			Regex string `json:"Regex"`
+		Pattern *struct {
+			Regex *string `json:"Regex"`
 		} `json:"pattern"`
 		Behavior string `json:"behavior"`
 		Invert   bool   `json:"invert"`
 	}
-	if err := strictJSON(seq.Parts[0], &split); err != nil || split.Type != "Split" || split.Behavior != "Isolated" || split.Invert {
-		return 0, false, fmt.Errorf("tokenizer: unsupported split operation")
+	if err := strictJSON(parts[0], &split); err != nil {
+		return 0, fmt.Errorf("member 0: %w", err)
+	}
+	if split.Pattern == nil || split.Pattern.Regex == nil {
+		return 0, fmt.Errorf("member 0: missing Regex pattern")
+	}
+	if split.Behavior != "Isolated" {
+		return 0, fmt.Errorf("member 0: unsupported split behavior %q", split.Behavior)
+	}
+	if split.Invert {
+		return 0, fmt.Errorf("member 0: unsupported inverted split")
 	}
 	var b byteLevel
-	if err := strictJSON(seq.Parts[1], &b); err != nil || b.Type != "ByteLevel" || b.AddPrefixSpace == nil || *b.AddPrefixSpace || b.UseRegex == nil || *b.UseRegex {
-		return 0, false, fmt.Errorf("tokenizer: unsupported byte-level split conversion")
+	if err := strictJSON(parts[1], &b); err != nil {
+		return 0, fmt.Errorf("member 1: %w", err)
 	}
-	switch split.Pattern.Regex {
+	if b.AddPrefixSpace == nil || b.UseRegex == nil {
+		return 0, fmt.Errorf("member 1: missing add_prefix_space or use_regex")
+	}
+	if *b.AddPrefixSpace || *b.UseRegex {
+		return 0, fmt.Errorf("member 1: unsupported byte-level options after a split")
+	}
+	switch *split.Pattern.Regex {
 	case qwenPattern:
-		return splitQwen, false, nil
+		return splitQwen, nil
 	case llamaPattern:
-		return splitLlama, false, nil
+		return splitLlama, nil
 	case gpt2Pattern:
-		return splitGPT2, false, nil
+		return splitGPT2, nil
 	default:
-		return 0, false, fmt.Errorf("tokenizer: unsupported split pattern %q", split.Pattern.Regex)
+		return 0, fmt.Errorf("member 0: unsupported split pattern %q", *split.Pattern.Regex)
 	}
 }
 
@@ -255,50 +328,57 @@ func (t *Tokenizer) parsePostProcessor(raw json.RawMessage, names map[int32]stri
 	if !present(raw) {
 		return nil
 	}
-	var kind struct {
-		Type string `json:"type"`
-	}
-	if err := json.Unmarshal(raw, &kind); err != nil {
+	kind, err := componentType(raw)
+	if err != nil {
 		return fmt.Errorf("tokenizer: invalid post-processor: %w", err)
 	}
-	if kind.Type != "Sequence" {
-		return t.parseProcessor(raw, kind.Type, names)
+	if kind != "Sequence" {
+		if err := t.parseProcessor(raw, kind, names); err != nil {
+			return fmt.Errorf("tokenizer: post-processor: %w", err)
+		}
+		return nil
 	}
 	// A Sequence applies each processor in turn. ByteLevel changes only
 	// offsets, so at most one TemplateProcessing determines the IDs.
 	var seq struct {
-		Type       string            `json:"type"`
-		Processors []json.RawMessage `json:"processors"`
+		Type       string             `json:"type"`
+		Processors *[]json.RawMessage `json:"processors"`
 	}
 	if err := strictJSON(raw, &seq); err != nil {
 		return fmt.Errorf("tokenizer: post-processor sequence: %w", err)
 	}
+	if seq.Processors == nil {
+		return fmt.Errorf("tokenizer: post-processor sequence: missing processors")
+	}
 	templates := 0
-	for _, p := range seq.Processors {
-		if err := json.Unmarshal(p, &kind); err != nil {
-			return fmt.Errorf("tokenizer: invalid post-processor: %w", err)
+	for i, p := range *seq.Processors {
+		kind, err := componentType(p)
+		if err != nil {
+			return fmt.Errorf("tokenizer: post-processor sequence: member %d: %w", i, err)
 		}
-		if kind.Type == "TemplateProcessing" {
+		if kind == "TemplateProcessing" {
 			if templates++; templates > 1 {
-				return fmt.Errorf("tokenizer: unsupported post-processor sequence")
+				return fmt.Errorf("tokenizer: post-processor sequence: more than one TemplateProcessing")
 			}
-		} else if kind.Type != "ByteLevel" {
-			return fmt.Errorf("tokenizer: unsupported post-processor %q in sequence", kind.Type)
 		}
-		if err := t.parseProcessor(p, kind.Type, names); err != nil {
-			return err
+		if err := t.parseProcessor(p, kind, names); err != nil {
+			return fmt.Errorf("tokenizer: post-processor sequence: member %d: %w", i, err)
 		}
 	}
 	return nil
 }
 
 func (t *Tokenizer) parseProcessor(raw json.RawMessage, kind string, names map[int32]string) error {
-	if kind == "ByteLevel" {
+	switch kind {
+	case "ByteLevel":
 		var b byteLevel
 		if err := strictJSON(raw, &b); err != nil {
-			return fmt.Errorf("tokenizer: byte-level post-processor: %w", err)
+			return fmt.Errorf("ByteLevel: %w", err)
 		}
 		return nil
+	case "TemplateProcessing":
+	default:
+		return fmt.Errorf("unsupported type %q", kind)
 	}
 	var p struct {
 		Type    string                       `json:"type"`
@@ -310,13 +390,13 @@ func (t *Tokenizer) parseProcessor(raw json.RawMessage, kind string, names map[i
 			Tokens []string `json:"tokens"`
 		} `json:"special_tokens"`
 	}
-	if err := strictJSON(raw, &p); err != nil || p.Type != "TemplateProcessing" {
-		return fmt.Errorf("tokenizer: unsupported post-processor")
+	if err := strictJSON(raw, &p); err != nil {
+		return fmt.Errorf("TemplateProcessing: %w", err)
 	}
 	seen := false
 	for _, part := range p.Single {
 		if len(part) != 1 {
-			return fmt.Errorf("tokenizer: invalid template element")
+			return fmt.Errorf("TemplateProcessing: invalid template element")
 		}
 		for kind, raw := range part {
 			var value struct {
@@ -324,22 +404,22 @@ func (t *Tokenizer) parseProcessor(raw json.RawMessage, kind string, names map[i
 				TypeID int    `json:"type_id"`
 			}
 			if err := strictJSON(raw, &value); err != nil {
-				return fmt.Errorf("tokenizer: template element: %w", err)
+				return fmt.Errorf("TemplateProcessing: template element: %w", err)
 			}
 			switch kind {
 			case "Sequence":
 				if value.ID != "A" || seen {
-					return fmt.Errorf("tokenizer: template must contain one input A")
+					return fmt.Errorf("TemplateProcessing: template must contain one input A")
 				}
 				seen = true
 			case "SpecialToken":
 				token, ok := p.Special[value.ID]
 				if !ok || len(token.IDs) == 0 || len(token.IDs) != len(token.Tokens) || token.ID != value.ID {
-					return fmt.Errorf("tokenizer: invalid template special token %q", value.ID)
+					return fmt.Errorf("TemplateProcessing: invalid template special token %q", value.ID)
 				}
 				for i, id := range token.IDs {
 					if name, ok := names[id]; !ok || name != token.Tokens[i] {
-						return fmt.Errorf("tokenizer: template token ID %d does not match vocabulary", id)
+						return fmt.Errorf("TemplateProcessing: template token ID %d does not match vocabulary", id)
 					}
 				}
 				if seen {
@@ -348,12 +428,12 @@ func (t *Tokenizer) parseProcessor(raw json.RawMessage, kind string, names map[i
 					t.prefix = append(t.prefix, token.IDs...)
 				}
 			default:
-				return fmt.Errorf("tokenizer: unsupported template element %q", kind)
+				return fmt.Errorf("TemplateProcessing: unsupported template element %q", kind)
 			}
 		}
 	}
 	if !seen {
-		return fmt.Errorf("tokenizer: template has no input A")
+		return fmt.Errorf("TemplateProcessing: template has no input A")
 	}
 	return nil
 }
