@@ -630,6 +630,13 @@ func TestServeModelScaling(t *testing.T) {
 					}
 
 					// 1. First-step logits & greedy 32-token generation on promptTokens.
+					// The FP8 step leaves s.logits unscaled unless asked, so turn
+					// scaling on for the read and off again for the benchmarks.
+					if err := step.setScaleLogits(true); err != nil {
+						benchTS.close()
+						step.close()
+						t.Fatalf("setScaleLogits(true) (%s, %s): %v", sp.key, dtype, err)
+					}
 					pRows := make([]serveRow, len(promptTokens))
 					for i, tok := range promptTokens {
 						pRows[i] = serveRow{token: tok, slot: 0, pos: i}
@@ -647,6 +654,11 @@ func TestServeModelScaling(t *testing.T) {
 						benchTS.close()
 						step.close()
 						t.Fatalf("copy logits (%s, %s): %v", sp.key, dtype, err)
+					}
+					if err := step.setScaleLogits(false); err != nil {
+						benchTS.close()
+						step.close()
+						t.Fatalf("setScaleLogits(false) (%s, %s): %v", sp.key, dtype, err)
 					}
 					if dtype == "bf16" {
 						bf16FirstLogits = logitsHost

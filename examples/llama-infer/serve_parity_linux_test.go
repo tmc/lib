@@ -206,7 +206,7 @@ func TestServeLogits(t *testing.T) {
 	}
 	defer step.close()
 	if step.fp8 {
-		if err := step.enableScaleLogits(); err != nil {
+		if err := step.setScaleLogits(true); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -324,7 +324,7 @@ func TestServeFP8Perplexity(t *testing.T) {
 		}
 		defer step.close()
 		if fp8 {
-			if err := step.enableScaleLogits(); err != nil {
+			if err := step.setScaleLogits(true); err != nil {
 				return 0, err
 			}
 		}
@@ -450,7 +450,7 @@ func TestServeTiledPrefill(t *testing.T) {
 	}
 	defer step.close()
 	if step.fp8 {
-		if err := step.enableScaleLogits(); err != nil {
+		if err := step.setScaleLogits(true); err != nil {
 			t.Fatal(err)
 		}
 	}

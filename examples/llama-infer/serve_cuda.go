@@ -680,10 +680,15 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 	return s, nil
 }
 
-// enableScaleLogits enables ServeScaleLogitsFP8 after the lm_head projection
-// for tests that read s.logits directly, and invalidates any pre-captured graphs.
-func (s *serveStep) enableScaleLogits() error {
-	s.scaleLogits = true
+// setScaleLogits sets whether ServeScaleLogitsFP8 runs after the lm_head
+// projection. In FP8 mode s.logits holds x_scale[r]*w_scale[c]-scaled logits
+// only while it is on, so code that reads s.logits must turn it on first.
+// Changing it invalidates any captured graphs.
+func (s *serveStep) setScaleLogits(on bool) error {
+	if s.scaleLogits == on {
+		return nil
+	}
+	s.scaleLogits = on
 	var err error
 	for sh, e := range s.graphs {
 		err = errors.Join(err, e.Destroy())
