@@ -1155,6 +1155,10 @@ var DefaultBytecodeVersion = BytecodeVersion{Major: 13, Minor: 4}
 // constructs outside this subset, including nested regions, attention, globals,
 // debug locations and unknown attributes. Module names, comments and SSA spelling
 // are not wire identities.
+//
+// It first checks m with [Module.CheckOpTableVersion]; a module that fails
+// that check is refused with an error matching both ErrUnsupportedASTEncoding
+// and [ErrOpTable].
 func (m *Module) ToBytecode() (*BytecodeModule, error) {
 	return astModule(m, DefaultBytecodeVersion)
 }

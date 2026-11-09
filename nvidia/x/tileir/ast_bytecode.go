@@ -170,6 +170,11 @@ func astModule(m *Module, version BytecodeVersion) (*BytecodeModule, error) {
 	if !astVersion(version) {
 		return nil, astUnsupported("bytecode version %s", version)
 	}
+	// The operation table is checked here, where every producer's module
+	// passes on its way to tileiras, rather than by each producer.
+	if err := m.CheckOpTableVersion(version); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrUnsupportedASTEncoding, err)
+	}
 	if len(m.Globals) != 0 || len(m.Locations) != 0 {
 		return nil, astUnsupported("global or debug sections")
 	}

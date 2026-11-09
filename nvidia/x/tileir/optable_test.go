@@ -86,3 +86,36 @@ func TestCheckOpTableDefaultVersion(t *testing.T) {
 		t.Fatalf("CheckOpTable() = %v, CheckOpTableVersion(%s) = %v", got, DefaultBytecodeVersion, want)
 	}
 }
+
+// TestEncoderChecksOpTable checks that the encoder refuses a module that
+// fails CheckOpTable with the op-table error itself. The encoder's own
+// shape checks would refuse some of these modules too, with a different
+// error, so the test fails if the encoder stops calling CheckOpTable.
+func TestEncoderChecksOpTable(t *testing.T) {
+	f32 := NewTile(nil, Float32)
+	module := func(ops ...*Operation) *Module {
+		ops = append(ops, &Operation{OpCode: "cuda_tile.return"})
+		return &Module{Name: "m", Functions: []*Function{{
+			Name: "k", Entry: true, Operations: ops,
+		}}}
+	}
+	c := func(attrs string) *Operation {
+		return &Operation{OpCode: "cuda_tile.constant", Results: []string{"%c"}, Attributes: attrs, Type: f32.String(), TypeVal: f32}
+	}
+	add := func(operands ...string) *Operation {
+		return &Operation{OpCode: "cuda_tile.addf", Results: []string{"%s"}, Operands: operands, Attributes: "{rounding_mode = nearest_even}", Type: f32.String(), TypeVal: f32}
+	}
+	if _, err := module(c("{value = 1.0}"), add("%c", "%c")).EncodeBytecode(); err != nil {
+		t.Fatalf("valid module: %v", err)
+	}
+	for name, m := range map[string]*Module{
+		"missing value":  module(c("")),
+		"three operands": module(c("{value = 1.0}"), add("%c", "%c", "%c")),
+		"unknown op":     module(c("{value = 1.0}"), &Operation{OpCode: "cuda_tile.reduce_sum", Results: []string{"%s"}, Operands: []string{"%c"}, Type: f32.String(), TypeVal: f32}),
+	} {
+		_, err := m.EncodeBytecode()
+		if !errors.Is(err, ErrOpTable) || !errors.Is(err, ErrUnsupportedASTEncoding) {
+			t.Errorf("%s: EncodeBytecode = %v, want ErrOpTable and ErrUnsupportedASTEncoding", name, err)
+		}
+	}
+}
