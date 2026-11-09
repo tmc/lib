@@ -35,6 +35,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [cudadiag](cudadiag/) | Package cudadiag provides evidence-admitted diagnostic mechanisms for CUDA workloads. |
 | [cudadiagdemo](cudadiagdemo/) | Package cudadiagdemo exercises GPU diagnosis and regression APIs with a synthetic concurrent Go service fixture. |
 | [cudadiageval](cudadiageval/) | Package cudadiageval exercises workload attribution, diagnosis, and replay using synthetic host fixtures. |
+| [cudadtype](cudadtype/) | Package cudadtype defines DType, the element types that lib/nvidia kernel generators store in device memory. |
 | [cudaerrors](cudaerrors/) | Package cudaerrors holds the sentinels that more than one package must agree on. |
 | [cudaevidence](cudaevidence/) | Package cudaevidence classifies CUDA observations and the conclusions drawn from them. |
 | [cudafabric](cudafabric/) | Package cudafabric manages CUDA logical endpoints and emits PTX 9.5 fabric operations. |
