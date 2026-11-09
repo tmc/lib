@@ -22,6 +22,8 @@ func generateNVVMFlags(outFile, pkg string) {
 	fmt.Fprintf(&b, "\tFlagFma              = \"-fma\"\n")
 	fmt.Fprintf(&b, "\tFlagJumpTableDensity = \"-jump-table-density\"\n")
 	fmt.Fprintf(&b, "\tFlagGenLTO           = \"-gen-lto\"\n")
+	fmt.Fprintf(&b, "\tFlagPTXVersionTarget = \"-ptx-version-target\"\n")
+	fmt.Fprintf(&b, "\tFlagNVVMLatest       = \"-nvvm-latest\"\n")
 	fmt.Fprintln(&b, ")")
 	fmt.Fprintln(&b, "")
 	fmt.Fprintln(&b, "var optionArity = map[string]bool{ // true means a value (=value) is required")
@@ -34,6 +36,8 @@ func generateNVVMFlags(outFile, pkg string) {
 	fmt.Fprintf(&b, "\t\"-fma\":                true,\n")
 	fmt.Fprintf(&b, "\t\"-jump-table-density\": true,\n")
 	fmt.Fprintf(&b, "\t\"-gen-lto\":            false,\n")
+	fmt.Fprintf(&b, "\t\"-ptx-version-target\": true,\n")
+	fmt.Fprintf(&b, "\t\"-nvvm-latest\":        false,\n")
 	fmt.Fprintln(&b, "}")
 	fmt.Fprintln(&b, "")
 	fmt.Fprintf(&b, "// ComputeArch returns the virtual compute architecture string for major.minor\n")
@@ -90,6 +94,11 @@ func ValidateOption(flag string) error {
 		n, err := strconv.Atoi(value)
 		if err != nil || n < 0 || n > 101 {
 			return fmt.Errorf("nvvm: invalid value %q for %s (must be 0-101)", value, name)
+		}
+	case FlagPTXVersionTarget:
+		// The accepted range moves with each release, so leave it to libNVVM.
+		if n, err := strconv.Atoi(value); err != nil || n <= 0 {
+			return fmt.Errorf("nvvm: invalid value %q for %s (must be MAJOR*10+MINOR)", value, name)
 		}
 	}
 	return nil
