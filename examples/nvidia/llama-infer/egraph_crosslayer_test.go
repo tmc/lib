@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/examples/internal/llamaegraph"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/cudamem"
@@ -274,13 +275,13 @@ func TestCrossLayerDecodeMegakernel(t *testing.T) {
 	}
 
 	// Build sequential reference plans for layer 0 post and layer 1 attnIn.
-	_, post0, err := buildLayerPlans(&cfg, true, false, "l0", 1, hopper.F32, "sm_121a", true)
+	_, post0, err := llamaegraph.Layer(egraphDims(&cfg, true), llamaegraph.LayerOptions{Prefix: "l0", Rows: 1, AttnDType: hopper.F32, Target: "sm_121a", Chain: true})
 	if err != nil {
-		t.Fatalf("buildLayerPlans l0: %v", err)
+		t.Fatalf("llamaegraph.Layer l0: %v", err)
 	}
-	attnIn1, _, err := buildLayerPlans(&cfg, true, false, "l1", 1, hopper.F32, "sm_121a", true)
+	attnIn1, _, err := llamaegraph.Layer(egraphDims(&cfg, true), llamaegraph.LayerOptions{Prefix: "l1", Rows: 1, AttnDType: hopper.F32, Target: "sm_121a", Chain: true})
 	if err != nil {
-		t.Fatalf("buildLayerPlans l1: %v", err)
+		t.Fatalf("llamaegraph.Layer l1: %v", err)
 	}
 	for _, pl := range []*hopper.Plan{post0, attnIn1} {
 		for i := range pl.Kernels {

@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmc/lib/examples/internal/llamaegraph"
 	"github.com/tmc/lib/lm/speculative"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
@@ -538,7 +539,7 @@ func runGPUInference(
 		if !*egraphAttnFlag {
 			splits = 0
 		} else if splits < 0 {
-			splits = attnSplits(prof, cfg.NumKeyValueHeads)
+			splits = llamaegraph.AttnSplits(int(prof.SMs.Value), cfg.NumKeyValueHeads)
 			fmt.Printf("[E-Graph] decode attention: %d SMs / %d KV heads = %d splits per KV head\n", prof.SMs.Value, cfg.NumKeyValueHeads, splits)
 		}
 		// Programmatic dependent launch needs sm_90; the generated

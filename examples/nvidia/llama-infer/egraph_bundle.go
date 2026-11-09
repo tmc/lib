@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmc/lib/examples/internal/llamaegraph"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 	"github.com/tmc/lib/nvidia/x/egraph/qualify"
@@ -396,11 +397,11 @@ func buildLlamaBucketBuilder(modelCfg *ModelConfig, qkvBias bool, layerL, layerN
 
 		prefixL := fmt.Sprintf("l%d", layerL)
 		prefixNext := fmt.Sprintf("l%d", layerNext)
-		_, postL, err := buildLayerPlans(modelCfg, qkvBias, false, prefixL, bucketM, hopper.F32, arch, true)
+		_, postL, err := llamaegraph.Layer(egraphDims(modelCfg, qkvBias), llamaegraph.LayerOptions{Prefix: prefixL, Rows: bucketM, AttnDType: hopper.F32, Target: arch, Chain: true})
 		if err != nil {
 			return nil, hopper.Megakernel{}, fmt.Errorf("llama bundle layer %d post M=%d: %w", layerL, bucketM, err)
 		}
-		attnInNext, _, err := buildLayerPlans(modelCfg, qkvBias, false, prefixNext, bucketM, hopper.F32, arch, true)
+		attnInNext, _, err := llamaegraph.Layer(egraphDims(modelCfg, qkvBias), llamaegraph.LayerOptions{Prefix: prefixNext, Rows: bucketM, AttnDType: hopper.F32, Target: arch, Chain: true})
 		if err != nil {
 			return nil, hopper.Megakernel{}, fmt.Errorf("llama bundle layer %d attnIn M=%d: %w", layerNext, bucketM, err)
 		}

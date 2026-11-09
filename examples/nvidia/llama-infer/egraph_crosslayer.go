@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/tmc/lib/examples/internal/llamaegraph"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 )
 
@@ -36,11 +37,11 @@ func buildCrossLayerDecodeMegakernel(cfg *ModelConfig, qkvBias bool, layerL, lay
 	prefixL := fmt.Sprintf("l%d", layerL)
 	prefixNext := fmt.Sprintf("l%d", layerNext)
 
-	_, postL, err := buildLayerPlans(cfg, qkvBias, false, prefixL, m, hopper.F32, target, true)
+	_, postL, err := llamaegraph.Layer(egraphDims(cfg, qkvBias), llamaegraph.LayerOptions{Prefix: prefixL, Rows: m, AttnDType: hopper.F32, Target: target, Chain: true})
 	if err != nil {
 		return nil, hopper.Megakernel{}, fmt.Errorf("cross-layer decode megakernel layer %d post: %w", layerL, err)
 	}
-	attnInNext, _, err := buildLayerPlans(cfg, qkvBias, false, prefixNext, m, hopper.F32, target, true)
+	attnInNext, _, err := llamaegraph.Layer(egraphDims(cfg, qkvBias), llamaegraph.LayerOptions{Prefix: prefixNext, Rows: m, AttnDType: hopper.F32, Target: target, Chain: true})
 	if err != nil {
 		return nil, hopper.Megakernel{}, fmt.Errorf("cross-layer decode megakernel layer %d attnIn: %w", layerNext, err)
 	}

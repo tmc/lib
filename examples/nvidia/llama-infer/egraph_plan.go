@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"os/exec"
 
+	"github.com/tmc/lib/examples/internal/llamaegraph"
 	"github.com/tmc/lib/nvidia/x/cudadevicetable"
-	"github.com/tmc/lib/nvidia/x/egraph"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 	"github.com/tmc/lib/nvidia/x/egraph/qualify"
 )
@@ -96,10 +96,6 @@ type egraphOptions struct {
 	SMs int
 }
 
-// egraphPageSize is the attention page size. The cache is contiguous: page
-// i holds positions [16i, 16i+16).
-const egraphPageSize = 16
-
 // ops returns the ops the generator emits and the ops llama-infer's kernels
 // still run.
 func (p *egraphPlans) ops() (generated, fallback []string) {
@@ -168,14 +164,12 @@ func buildEgraphPlans(cfg *ModelConfig, qkvBias bool, opt egraphOptions) (*egrap
 		return nil, fmt.Errorf("e-graph plans need a target profile with SMs and shared memory limits, have %+v", prof)
 	}
 	attn, prefillRows := opt.Attn, opt.PrefillRows
-	p := egraphPlans{attn: attn}
-	var err error
-	if p.attnIn, p.post, err = buildLayerPlans(cfg, qkvBias, attn, "llama", 1, hopper.F32, prof.Target, true); err != nil {
+	dims := egraphDims(cfg, qkvBias)
+	dec, err := llamaegraph.Decode(dims, llamaegraph.Options{Prefix: "llama", Rows: 1, Target: prof.Target, Attn: attn})
+	if err != nil {
 		return nil, err
 	}
-	if p.postRes, err = normInput(p.post); err != nil {
-		return nil, err
-	}
+	p := egraphPlans{norm: dec.Norm, attnIn: dec.AttnIn, post: dec.Post, head: dec.Head, postRes: dec.PostRes, attn: attn}
 	if (opt.CrossLayer || opt.Autonomous) && cfg.NumHiddenLayers > 1 {
 		p.cross, err = hopper.FuseCrossLayerPlans(p.post, p.attnIn, hopper.CrossLayerGlue{
 			Name:               "llama_cross",
@@ -220,51 +214,19 @@ func buildEgraphPlans(cfg *ModelConfig, qkvBias bool, opt egraphOptions) (*egrap
 			}
 		}
 	}
-	h := cfg.HiddenSize
-	b := hopper.NewBuilder()
-	x := b.Input("x", hopper.F32, 1, h)
-	norm := b.Cast(hopper.BF16, b.RMSNorm(x, b.Input("norm", hopper.F32, h), h, cfg.RmsNormEps))
-	if p.norm, err = compilePlan("llama_norm", b, norm, hopper.BF16, prof.Target); err != nil {
-		return nil, err
-	}
-	b = hopper.NewBuilder()
-	logits := b.MatMul(b.Input("xn", hopper.BF16, 1, h), b.Input("lm_head", hopper.BF16, cfg.VocabSize, h))
-	if p.head, err = compilePlan("llama_head", b, logits, hopper.F32, prof.Target); err != nil {
-		return nil, err
-	}
 	if !attn {
 		return &p, nil
 	}
 
 	hd := cfg.HeadDim()
-	p.rope = hopper.QKNormRoPEKVAppend{
-		Name:     "llama_rope_kv",
-		NumHeads: cfg.NumAttentionHeads,
-		KVHeads:  cfg.NumKeyValueHeads,
-		HeadDim:  hd,
-		// The decoder offsets the cache pointers to the token's row, so
-		// the kernel always writes slot 0 of page 0.
-		PageSize: 1,
-		MaxPages: 1,
-		DType:    hopper.BF16,
+	// The decoder offsets the cache pointers to the token's row, so the
+	// rotary kernel always writes slot 0 of page 0.
+	p.rope = llamaegraph.Rope(dims, "llama_rope_kv", 1, 1)
+	splits := opt.AttnSplits
+	if splits < 0 {
+		splits = llamaegraph.AttnSplits(int(prof.SMs.Value), cfg.NumKeyValueHeads)
 	}
-	maxPages := (cfg.MaxSeqLen + egraphPageSize - 1) / egraphPageSize
-	p.sdpa = hopper.SM120PagedAttention{
-		Name:       "llama_sdpa",
-		NumQHeads:  cfg.NumAttentionHeads,
-		NumKVHeads: cfg.NumKeyValueHeads,
-		HeadDim:    hd,
-		PageSize:   egraphPageSize,
-		MaxPages:   maxPages,
-		SeqLen:     cfg.MaxSeqLen,
-		Target:     prof.Target,
-		KVFormat:   hopper.WeightBF16,
-		Splits:     opt.AttnSplits,
-		Q:          hopper.BF16,
-	}
-	if p.sdpa.Splits < 0 {
-		p.sdpa.Splits = attnSplits(prof, cfg.NumKeyValueHeads)
-	}
+	p.sdpa = llamaegraph.Attention(dims, "llama_sdpa", prof.Target, splits)
 	if prefillRows == 0 {
 		return &p, nil
 	}
@@ -280,7 +242,8 @@ func buildEgraphPlans(cfg *ModelConfig, qkvBias bool, opt egraphOptions) (*egrap
 	fits := false
 	for _, tile := range prefillTiles {
 		pf.rows = (prefillRows + tile.bm - 1) / tile.bm * tile.bm
-		if pf.attnIn, pf.post, err = buildLayerPlans(cfg, qkvBias, attn, "llama_pf", pf.rows, hopper.BF16, prof.Target, false); err != nil {
+		pf.attnIn, pf.post, err = llamaegraph.Layer(dims, llamaegraph.LayerOptions{Prefix: "llama_pf", Rows: pf.rows, Attn: attn, AttnDType: hopper.BF16, Target: prof.Target})
+		if err != nil {
 			return nil, err
 		}
 		fits = true
@@ -307,17 +270,17 @@ func buildEgraphPlans(cfg *ModelConfig, qkvBias bool, opt egraphOptions) (*egrap
 	}
 	// A last group of fewer than qtok rows still covers qtok positions;
 	// pad the cache so they exist.
-	pf.cacheSlots = (cfg.MaxSeqLen + pf.qtok - 1 + egraphPageSize - 1) / egraphPageSize * egraphPageSize
+	pf.cacheSlots = (cfg.MaxSeqLen + pf.qtok - 1 + llamaegraph.PageSize - 1) / llamaegraph.PageSize * llamaegraph.PageSize
 	pf.rope = p.rope
 	pf.rope.Name = "llama_pf_rope_kv"
-	pf.rope.PageSize, pf.rope.MaxPages = egraphPageSize, pf.cacheSlots/egraphPageSize
+	pf.rope.PageSize, pf.rope.MaxPages = llamaegraph.PageSize, pf.cacheSlots/llamaegraph.PageSize
 	pf.attn = hopper.MTPPagedAttention{
 		Name:          "llama_pf_attn",
 		NumHeads:      cfg.NumAttentionHeads,
 		KVHeads:       cfg.NumKeyValueHeads,
 		HeadDim:       hd,
-		PageSize:      egraphPageSize,
-		MaxPages:      pf.cacheSlots / egraphPageSize,
+		PageSize:      llamaegraph.PageSize,
+		MaxPages:      pf.cacheSlots / llamaegraph.PageSize,
 		QTokensPerSeq: pf.qtok,
 	}
 	if hd == 64 || hd == 128 {
@@ -326,8 +289,8 @@ func buildEgraphPlans(cfg *ModelConfig, qkvBias bool, opt egraphOptions) (*egrap
 			NumHeads: cfg.NumAttentionHeads,
 			KVHeads:  cfg.NumKeyValueHeads,
 			HeadDim:  hd,
-			PageSize: egraphPageSize,
-			MaxPages: pf.cacheSlots / egraphPageSize,
+			PageSize: llamaegraph.PageSize,
+			MaxPages: pf.cacheSlots / llamaegraph.PageSize,
 		}
 	}
 	if err := pf.planNarrow(cfg, qkvBias, opt.SMs, opt.StageWeights); err != nil {
@@ -356,101 +319,17 @@ var prefillTiles = []struct {
 	{64, 2, false},
 }
 
-// attnSplits returns the decode attention splits per KV head that make
-// kvHeads × splits CTAs cover p's SMs once.
-func attnSplits(p cudadevicetable.Profile, kvHeads int) int {
-	return max(1, int(p.SMs.Value)/kvHeads)
-}
-
-// compilePlan optimizes and lowers root, running single-CTA row kernels as
-// the tails of the gemms before them ([hopper.Plan.FuseTails]).
-func compilePlan(name string, b *hopper.Builder, root egraph.Id, out hopper.DType, target string) (*hopper.Plan, error) {
-	e, err := hopper.Optimize(b.G, root)
-	if err != nil {
-		return nil, fmt.Errorf("optimize %s: %w", name, err)
+// egraphDims returns the dimensions of cfg the plans depend on.
+func egraphDims(cfg *ModelConfig, qkvBias bool) llamaegraph.Dims {
+	return llamaegraph.Dims{
+		Hidden:       cfg.HiddenSize,
+		Intermediate: cfg.IntermediateSize,
+		Heads:        cfg.NumAttentionHeads,
+		KVHeads:      cfg.NumKeyValueHeads,
+		HeadDim:      cfg.HeadDim(),
+		Vocab:        cfg.VocabSize,
+		MaxSeqLen:    cfg.MaxSeqLen,
+		Eps:          cfg.RmsNormEps,
+		QKVBias:      qkvBias,
 	}
-	p, err := hopper.CompileFor(e, name, out, target)
-	if err != nil {
-		return nil, err
-	}
-	p.FuseTails()
-	return p, nil
-}
-
-// buildLayerPlans builds a decoder layer's attnIn and post plans over m
-// rows, named prefix_attn_in and prefix_post. The post plan reads the
-// attention output in attnDType. With chain, attnIn reads the normalized
-// input xn and post writes the next layer's xn (see [egraphPlans]);
-// otherwise attnIn normalizes x and post writes the residual. The gemms
-// are lowered for target, an nvcc -arch value or "".
-func buildLayerPlans(cfg *ModelConfig, qkvBias, attn bool, prefix string, m int, attnDType hopper.DType, target string, chain bool) (attnIn, post *hopper.Plan, err error) {
-	h := cfg.HiddenSize
-	qDim := cfg.NumAttentionHeads * cfg.HeadDim()
-	kvDim := cfg.NumKeyValueHeads * cfg.HeadDim()
-	inter := cfg.IntermediateSize
-	eps := cfg.RmsNormEps
-
-	qkvOut := hopper.F32
-	if attn {
-		// The rotary kernel reads the QKV projection and writes q and the
-		// cache in one dtype, and the attention kernel reads a BF16 cache.
-		qkvOut = hopper.BF16
-	}
-	b := hopper.NewBuilder()
-	var norm egraph.Id
-	if chain {
-		norm = b.Input("xn", hopper.BF16, m, h)
-	} else {
-		x := b.Input("x", hopper.F32, m, h)
-		norm = b.Cast(hopper.BF16, b.RMSNorm(x, b.Input("attn_norm", hopper.F32, h), h, eps))
-	}
-	qkv := b.MatMul(norm, b.Input("w_qkv", hopper.BF16, qDim+2*kvDim, h))
-	if qkvBias {
-		qkv = b.Map(hopper.MustLambda("(add $0 $1)"), qkv, b.Input("b_qkv", hopper.F32, qDim+2*kvDim))
-	}
-	if attnIn, err = compilePlan(prefix+"_attn_in", b, qkv, qkvOut, target); err != nil {
-		return nil, nil, err
-	}
-
-	b = hopper.NewBuilder()
-	ao := b.Input("attn", attnDType, m, qDim)
-	if attnDType != hopper.BF16 {
-		ao = b.Cast(hopper.BF16, ao)
-	}
-	x := b.Input("x", hopper.F32, m, h)
-	hid := b.Map(hopper.MustLambda("(add $0 $1)"), b.MatMul(ao, b.Input("w_o", hopper.BF16, h, qDim)), x)
-	norm = b.Cast(hopper.BF16, b.RMSNorm(hid, b.Input("ffn_norm", hopper.F32, h), h, eps))
-	act := b.SwiGLU(b.MatMul(norm, b.Input("w_gu", hopper.BF16, 2*inter, h)))
-	out := b.Map(hopper.MustLambda("(add $0 $1)"), b.MatMul(act, b.Input("w_down", hopper.BF16, h, inter)), hid)
-	outDType := hopper.F32
-	if chain {
-		out = b.Cast(hopper.BF16, b.RMSNorm(out, b.Input("next_norm", hopper.F32, h), h, eps))
-		outDType = hopper.BF16
-	}
-	if post, err = compilePlan(prefix+"_post", b, out, outDType, target); err != nil {
-		return nil, nil, err
-	}
-	return attnIn, post, nil
-}
-
-// normInput returns the temporary that p's output RMSNorm reads: the row
-// kernel writing p's output, or the gemm whose tail it is, reads it.
-func normInput(p *hopper.Plan) (string, error) {
-	for _, k := range p.Kernels {
-		r := k.Row
-		if k.GEMM != nil {
-			r = k.GEMM.Tail
-		}
-		if r == nil || len(r.Outputs) != 1 || r.Outputs[0].Name != p.Output.Name {
-			continue
-		}
-		for _, in := range r.Inputs {
-			for _, t := range p.Temps {
-				if in.Buffer == t.Name || in.Name == t.Name {
-					return t.Name, nil
-				}
-			}
-		}
-	}
-	return "", fmt.Errorf("%s: no row kernel normalizes a temporary into %s", p.Name, p.Output.Name)
 }

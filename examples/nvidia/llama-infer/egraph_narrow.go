@@ -3,6 +3,7 @@ package main
 import (
 	"slices"
 
+	"github.com/tmc/lib/examples/internal/llamaegraph"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 )
 
@@ -22,7 +23,7 @@ const prefillNarrowRows = 32
 func (pf *egraphPrefillPlans) planNarrow(cfg *ModelConfig, qkvBias bool, sms int, stageWeights bool) error {
 	var err error
 	pf.narrow = prefillNarrowRows
-	if pf.narrowIn, pf.narrowPost, err = buildLayerPlans(cfg, qkvBias, true, "llama_pfn", pf.narrow, hopper.BF16, "", false); err != nil {
+	if pf.narrowIn, pf.narrowPost, err = llamaegraph.Layer(egraphDims(cfg, qkvBias), llamaegraph.LayerOptions{Prefix: "llama_pfn", Rows: pf.narrow, Attn: true, AttnDType: hopper.BF16}); err != nil {
 		return err
 	}
 	pf.narrowIn.UseSkinnyMMA(sms)

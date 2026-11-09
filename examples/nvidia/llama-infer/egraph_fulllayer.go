@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/tmc/lib/examples/internal/llamaegraph"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 )
 
@@ -62,7 +63,7 @@ func (cfg FullLayerMegakernelConfig) LayerSpecs() ([]hopper.FullDecoderLayerSpec
 	eps := cfg.RMSEps
 	pageSize := cfg.PageSize
 	if pageSize == 0 {
-		pageSize = egraphPageSize
+		pageSize = llamaegraph.PageSize
 	}
 	maxPages := cfg.MaxPages
 	numLayers := cfg.NumLayers

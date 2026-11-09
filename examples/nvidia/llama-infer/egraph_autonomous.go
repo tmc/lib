@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmc/lib/examples/internal/llamaegraph"
 	"github.com/tmc/lib/nvidia/x/cudahotswap"
 	"github.com/tmc/lib/nvidia/x/egraph"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
@@ -131,11 +132,11 @@ func NewAutonomousDecodeEngine(cfg AutonomousDecodeConfig) (*AutonomousDecodeEng
 
 	prefixL := fmt.Sprintf("l%d", cfg.LayerL)
 	prefixNext := fmt.Sprintf("l%d", cfg.LayerNext)
-	_, postL, err := buildLayerPlans(cfg.Model, cfg.QKVBias, false, prefixL, cfg.BatchM, hopper.F32, target, true)
+	_, postL, err := llamaegraph.Layer(egraphDims(cfg.Model, cfg.QKVBias), llamaegraph.LayerOptions{Prefix: prefixL, Rows: cfg.BatchM, AttnDType: hopper.F32, Target: target, Chain: true})
 	if err != nil {
 		return nil, fmt.Errorf("autonomous decode engine post plan: %w", err)
 	}
-	attnInNext, _, err := buildLayerPlans(cfg.Model, cfg.QKVBias, false, prefixNext, cfg.BatchM, hopper.F32, target, true)
+	attnInNext, _, err := llamaegraph.Layer(egraphDims(cfg.Model, cfg.QKVBias), llamaegraph.LayerOptions{Prefix: prefixNext, Rows: cfg.BatchM, AttnDType: hopper.F32, Target: target, Chain: true})
 	if err != nil {
 		return nil, fmt.Errorf("autonomous decode engine next attnIn plan: %w", err)
 	}
