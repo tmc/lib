@@ -25,22 +25,24 @@ import (
 // the repeats of one ABBA run share it. The prompts a run actually sent
 // are identified per point by Point.PromptSet.
 type Workload struct {
-	API         string  `json:"api"` // "chat" or "completions"
-	Seed        uint64  `json:"seed"`
-	Repeat      int     `json:"repeat"`
-	N           int     `json:"n"`      // measured requests per point
-	Warmup      int     `json:"warmup"` // unmeasured requests before each point
-	PromptLen   string  `json:"prompt_len"`
-	OutputLen   string  `json:"output_len"`
-	Dataset     string  `json:"dataset,omitempty"`
-	DatasetHash string  `json:"dataset_sha256,omitempty"`
-	Temperature float64 `json:"temperature"`
-	IgnoreEOS   bool    `json:"ignore_eos"`
-	Concurrency []int   `json:"concurrency"`
-	Rate        float64 `json:"rate,omitempty"`
-	SLOTTFT     float64 `json:"slo_ttft_s"`
-	SLOTPOT     float64 `json:"slo_tpot_s"`
-	Hash        string  `json:"sha256"`
+	API         string    `json:"api"` // "chat" or "completions"
+	Seed        uint64    `json:"seed"`
+	Repeat      int       `json:"repeat"`
+	N           int       `json:"n"`      // measured requests per point
+	Warmup      int       `json:"warmup"` // unmeasured requests before each point
+	PromptLen   string    `json:"prompt_len"`
+	OutputLen   string    `json:"output_len"`
+	Dataset     string    `json:"dataset,omitempty"`
+	DatasetHash string    `json:"dataset_sha256,omitempty"`
+	Temperature float64   `json:"temperature"`
+	IgnoreEOS   bool      `json:"ignore_eos"`
+	Concurrency []int     `json:"concurrency"`
+	Arrival     string    `json:"arrival,omitempty"` // "closed" (default) or "poisson" (open-loop)
+	Rate        float64   `json:"rate,omitempty"`
+	Rates       []float64 `json:"rates,omitempty"` // per-point open-loop request rates (req/s)
+	SLOTTFT     float64   `json:"slo_ttft_s"`
+	SLOTPOT     float64   `json:"slo_tpot_s"`
+	Hash        string    `json:"sha256"`
 }
 
 // A prompt is one request of the workload.

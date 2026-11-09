@@ -71,6 +71,9 @@ func compareCmd(args []string, stdout, stderr io.Writer) error {
 		if ref.Points[k].Rate > 0 {
 			fmt.Fprintf(stdout, " rate %g/s", ref.Points[k].Rate)
 		}
+		if ref.Points[k].OfferedLoadBound {
+			fmt.Fprintf(stdout, " (offered-load-bound)")
+		}
 		fmt.Fprintln(stdout)
 		tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', tabwriter.AlignRight)
 		fmt.Fprintln(tw, "metric\tA\tB\tB/A\t")
@@ -252,7 +255,9 @@ func sameTraffic(a, b *Record) error {
 		{"n", wa.N, wb.N},
 		{"warmup", wa.Warmup, wb.Warmup},
 		{"concurrency", fmt.Sprint(wa.Concurrency), fmt.Sprint(wb.Concurrency)},
+		{"arrival", wa.Arrival, wb.Arrival},
 		{"rate", wa.Rate, wb.Rate},
+		{"rates", fmt.Sprint(wa.Rates), fmt.Sprint(wb.Rates)},
 		{"SLO", [2]float64{wa.SLOTTFT, wa.SLOTPOT}, [2]float64{wb.SLOTTFT, wb.SLOTPOT}},
 		{"points", len(a.Points), len(b.Points)},
 		{"workload hash", wa.Hash, wb.Hash},

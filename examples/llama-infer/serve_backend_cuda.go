@@ -46,24 +46,34 @@ type serveBackend struct {
 
 // serveSequence is the scheduler state of a sequence on serveBackend.
 type serveSequence struct {
-	slot int
-	gen  uint64
+	slot            int
+	gen             uint64
+	admissionStepID uint64
 }
 
 // A servePrompt is a prompt being prefilled.
 type servePrompt struct {
-	seq    serveSequence
-	state  *continuousbatch.State
-	tokens []int32
-	next   int   // first position not yet computed
-	first  int32 // the token after the prompt, once done
-	report func(continuousbatch.Result)
+	seq              serveSequence
+	state            *continuousbatch.State
+	tokens           []int32
+	next             int   // first position not yet computed
+	first            int32 // the token after the prompt, once done
+	queuedAt         time.Time
+	admissionStepID  uint64
+	firstTokenStepID uint64
+	report           func(continuousbatch.Result)
 }
 
 func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend, error) {
 	step, err := newServeStep(engine.dev, engine.memory, engine.weights, engine.mCfg, slots)
 	if err != nil {
 		return nil, err
+	}
+	if cfg.ServeStepLogPath != "" {
+		if err := step.setStepLog(cfg.ServeStepLogPath); err != nil {
+			_ = step.close()
+			return nil, err
+		}
 	}
 	b := &serveBackend{
 		engine:    engine,
@@ -189,9 +199,15 @@ func (b *serveBackend) finishPrompt(p *servePrompt, err error) time.Duration {
 	b.mu.Lock()
 	b.live++
 	b.mu.Unlock()
+	p.seq.admissionStepID = p.admissionStepID
 	p.state.KV = p.seq
 	p.state.Position = len(p.tokens)
-	p.report(continuousbatch.Result{Token: continuousbatch.Token{ID: p.first, Text: text}, Done: b.cfg.IsEOS(p.first)})
+	tok := continuousbatch.Token{ID: p.first, Text: text}
+	if b.step.stepLog != nil {
+		tok.StepID = p.firstTokenStepID
+		tok.AdmissionStepID = p.admissionStepID
+	}
+	p.report(continuousbatch.Result{Token: tok, Done: b.cfg.IsEOS(p.first)})
 	return detokDur
 }
 
@@ -213,7 +229,7 @@ func (b *serveBackend) newPrompt(req continuousbatch.PrefillRequest) (*serveProm
 	if err != nil {
 		return nil, err
 	}
-	return &servePrompt{seq: seq, state: req.State, tokens: tokens}, nil
+	return &servePrompt{seq: seq, state: req.State, tokens: tokens, queuedAt: time.Now()}, nil
 }
 
 // drain runs prefill-only steps while prompts are pending and no sequence
@@ -230,11 +246,14 @@ func (b *serveBackend) drain() {
 		}
 		var schedGap time.Duration
 		enter := time.Now()
-		if b.step.hostTiming && !b.lastStepEnd.IsZero() {
+		if (b.step.hostTiming || b.step.stepLog != nil) && !b.lastStepEnd.IsZero() {
 			schedGap = enter.Sub(b.lastStepEnd)
 		}
-		_, _ = b.runLocked(context.Background(), nil, enter, schedGap)
-		if b.step.hostTiming {
+		_, rec, _ := b.runLocked(context.Background(), nil, nil, enter, schedGap)
+		if rec != nil {
+			b.step.stepLog.finishStep(rec)
+		}
+		if b.step.hostTiming || b.step.stepLog != nil {
 			b.lastStepEnd = time.Now()
 		}
 	}
@@ -243,24 +262,39 @@ func (b *serveBackend) drain() {
 // runLocked runs one step: the decode rows, then as many pending prompt rows
 // as fit. It reports the prompts the step finishes and returns the next
 // token of each decode row. The caller holds stepMu.
-func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow, enter time.Time, schedGap time.Duration) ([]int32, error) {
+func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow, decodeStates []*continuousbatch.State, enter time.Time, schedGap time.Duration) ([]int32, *serveStepRecord, error) {
 	rows := decode
 	outputs := make([]int, len(decode), serveOutputRows)
 	for i := range outputs {
 		outputs[i] = i
 	}
 	type part struct {
-		p    *servePrompt
-		last bool
+		p          *servePrompt
+		startPos   int
+		rows       int
+		firstChunk bool
+		last       bool
 	}
-	var parts []part
+	var (
+		parts            []part
+		stepID           uint64
+		pendingBefore    int
+		pendingRowsAfter int
+	)
+	logging := b.step.stepLog != nil
 	limit := serveStepRowBudget(len(decode), b.step.prefillRows)
 	b.mu.Lock()
+	pendingBefore = len(b.pending)
 	for _, p := range b.pending {
 		room := limit - len(rows)
 		if room == 0 || len(outputs) == cap(outputs) {
 			break
 		}
+		if logging && stepID == 0 {
+			stepID = b.step.stepLog.nextStepID()
+		}
+		startPos := p.next
+		firstChunk := startPos == 0
 		k := min(room, len(p.tokens)-p.next)
 		for j := range k {
 			rows = append(rows, serveRow{token: p.tokens[p.next+j], slot: p.seq.slot, pos: p.next + j})
@@ -270,11 +304,22 @@ func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow, enter t
 		if last {
 			outputs = append(outputs, len(rows)-1)
 		}
-		parts = append(parts, part{p, last})
+		if logging {
+			if firstChunk {
+				p.admissionStepID = stepID
+			}
+			if last {
+				p.firstTokenStepID = stepID
+			}
+		}
+		parts = append(parts, part{p: p, startPos: startPos, rows: k, firstChunk: firstChunk, last: last})
+	}
+	if logging && len(rows) > 0 && stepID == 0 {
+		stepID = b.step.stepLog.nextStepID()
 	}
 	b.mu.Unlock()
 	if len(rows) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	wave, hasWave := continuousbatch.WaveFromContext(ctx)
 	if !hasWave || wave.ID == 0 {
@@ -298,7 +343,7 @@ func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow, enter t
 	}
 	ctx = continuousbatch.WithWave(ctx, wave)
 	var prePack time.Duration
-	if b.step.hostTiming && !enter.IsZero() {
+	if (b.step.hostTiming || logging) && !enter.IsZero() {
 		prePack = time.Since(enter)
 	}
 	next, err := b.step.run(ctx, rows, outputs)
@@ -318,13 +363,18 @@ func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow, enter t
 	}
 	// Finished prompts lead the queue, in the order they were taken.
 	b.pending = b.pending[len(done):]
+	if logging {
+		for _, rem := range b.pending {
+			pendingRowsAfter += len(rem.tokens) - rem.next
+		}
+	}
 	b.mu.Unlock()
 	var detokDur time.Duration
 	for _, p := range done {
 		detokDur += b.finishPrompt(p, err)
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if b.step.hostTiming {
 		b.step.mu.Lock()
@@ -337,12 +387,90 @@ func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow, enter t
 		}
 		b.step.mu.Unlock()
 	}
-	return next[:len(decode)], nil
+	var rec *serveStepRecord
+	if logging && b.step.lastExec != nil {
+		ex := b.step.lastExec
+		wallEnd := ex.wallEnd
+		us := func(d time.Duration) float64 { return float64(max(0, d).Nanoseconds()) / 1e3 }
+		rec = &serveStepRecord{
+			StepID:           stepID,
+			WallStartUnixNs:  ex.wallStart.UnixNano(),
+			WallEndUnixNs:    wallEnd.UnixNano(),
+			WallMs:           float64(wallEnd.Sub(ex.wallStart).Nanoseconds()) / 1e6,
+			GPUMs:            ex.gpuMs,
+			DecodeRows:       len(decode),
+			PromptRows:       len(rows) - len(decode),
+			PaddedRows:       ex.shape.rows,
+			OutputRows:       ex.shape.outputs,
+			SingleRows:       ex.shape.singles,
+			HasTiles:         ex.shape.tiles,
+			PendingPrompts:   pendingBefore,
+			PendingRowsAfter: pendingRowsAfter,
+			GraphOrEager:     ex.graphOrEager,
+			LaunchCount:      ex.launchCount,
+			HostPhases: serveStepHostPhases{
+				SchedulerUs:    us(schedGap),
+				PackUs:         us(ex.ht.pack + prePack),
+				GraphCaptureUs: us(ex.ht.capture),
+				H2DUs:          us(ex.ht.h2d),
+				LaunchUs:       us(ex.ht.launch),
+				SyncWaitUs:     us(ex.ht.syncWait),
+				D2HUs:          us(ex.ht.d2h),
+				DetokUs:        us(detokDur),
+			},
+		}
+		if len(decodeStates) > 0 {
+			rec.DecodeReqIDs = make([]string, 0, len(decodeStates))
+			for _, st := range decodeStates {
+				if st != nil {
+					rec.DecodeReqIDs = append(rec.DecodeReqIDs, st.ID)
+				}
+			}
+		}
+		if len(parts) > 0 {
+			rec.PromptIDs = make([]string, 0, len(parts))
+			rec.PromptParts = make([]serveStepPromptPart, 0, len(parts))
+			for _, pt := range parts {
+				reqID := ""
+				if pt.p.state != nil {
+					reqID = pt.p.state.ID
+				}
+				rec.PromptIDs = append(rec.PromptIDs, reqID)
+				var qWaitUs float64
+				if pt.firstChunk && !pt.p.queuedAt.IsZero() && !ex.wallStart.IsZero() {
+					qWaitUs = float64(max(0, ex.wallStart.Sub(pt.p.queuedAt)).Nanoseconds()) / 1e3
+				}
+				rec.PromptParts = append(rec.PromptParts, serveStepPromptPart{
+					ReqID:        reqID,
+					PromptLen:    len(pt.p.tokens),
+					StartPos:     pt.startPos,
+					Rows:         pt.rows,
+					FirstChunk:   pt.firstChunk,
+					Finished:     pt.last,
+					QueuedWaitUs: qWaitUs,
+				})
+			}
+		}
+		for _, p := range done {
+			reqID := ""
+			if p.state != nil {
+				reqID = p.state.ID
+			}
+			rec.EmittedTokens = append(rec.EmittedTokens, serveStepEmittedToken{
+				ReqID:           reqID,
+				TokenIdx:        0,
+				TokenID:         p.first,
+				AdmissionStepID: p.admissionStepID,
+			})
+		}
+	}
+	return next[:len(decode)], rec, nil
 }
 
 func (b *serveBackend) DecodeBatch(ctx context.Context, states []*continuousbatch.State) []continuousbatch.Result {
+	logging := b.step.stepLog != nil
 	var enter time.Time
-	if b.step.hostTiming {
+	if b.step.hostTiming || logging {
 		enter = time.Now()
 	}
 	results := make([]continuousbatch.Result, len(states))
@@ -351,6 +479,7 @@ func (b *serveBackend) DecodeBatch(ctx context.Context, states []*continuousbatc
 	}
 	var rows []serveRow
 	var owners []int
+	var decodeStates []*continuousbatch.State
 	for i, state := range states {
 		seq, ok := state.KV.(serveSequence)
 		switch {
@@ -363,6 +492,9 @@ func (b *serveBackend) DecodeBatch(ctx context.Context, states []*continuousbatc
 		default:
 			owners = append(owners, i)
 			rows = append(rows, serveRow{token: state.Current, slot: seq.slot, pos: state.Position})
+			if logging {
+				decodeStates = append(decodeStates, state)
+			}
 		}
 	}
 	if len(rows) == 0 {
@@ -384,10 +516,10 @@ func (b *serveBackend) DecodeBatch(ctx context.Context, states []*continuousbatc
 	ctx = continuousbatch.WithWave(ctx, wave)
 	b.stepMu.Lock()
 	var schedGap time.Duration
-	if b.step.hostTiming && !b.lastStepEnd.IsZero() {
+	if (b.step.hostTiming || logging) && !b.lastStepEnd.IsZero() {
 		schedGap = enter.Sub(b.lastStepEnd)
 	}
-	next, err := b.runLocked(ctx, rows, enter, schedGap)
+	next, rec, err := b.runLocked(ctx, rows, decodeStates, enter, schedGap)
 	if err != nil {
 		b.stepMu.Unlock()
 		for _, i := range owners {
@@ -404,7 +536,19 @@ func (b *serveBackend) DecodeBatch(ctx context.Context, states []*continuousbatc
 			text, derr = b.engine.tokenizer.Decode([]int32{next[j]})
 			detokDur += time.Since(t0)
 		}
-		results[i] = continuousbatch.Result{Token: continuousbatch.Token{ID: next[j], Text: text}, Done: b.cfg.IsEOS(next[j]), Err: derr}
+		tok := continuousbatch.Token{ID: next[j], Text: text}
+		if rec != nil {
+			seq, _ := states[i].KV.(serveSequence)
+			tok.StepID = rec.StepID
+			tok.AdmissionStepID = seq.admissionStepID
+			rec.EmittedTokens = append(rec.EmittedTokens, serveStepEmittedToken{
+				ReqID:           states[i].ID,
+				TokenIdx:        states[i].Generated,
+				TokenID:         next[j],
+				AdmissionStepID: seq.admissionStepID,
+			})
+		}
+		results[i] = continuousbatch.Result{Token: tok, Done: b.cfg.IsEOS(next[j]), Err: derr}
 	}
 	if b.step.hostTiming {
 		if detokDur > 0 {
@@ -414,6 +558,12 @@ func (b *serveBackend) DecodeBatch(ctx context.Context, states []*continuousbatc
 			}
 			b.step.mu.Unlock()
 		}
+	}
+	if rec != nil {
+		rec.HostPhases.DetokUs += float64(detokDur.Nanoseconds()) / 1e3
+		b.step.stepLog.finishStep(rec)
+	}
+	if b.step.hostTiming || logging {
 		b.lastStepEnd = time.Now()
 	}
 	b.stepMu.Unlock()

@@ -15,14 +15,15 @@ type Summary struct {
 	Short    int     `json:"short"` // output_tokens < max_tokens under ignore_eos
 	Duration float64 `json:"duration_s"`
 
-	OutputTokens   int     `json:"output_tokens"`
-	PromptTokens   int     `json:"prompt_tokens"`  // -1 if the server reported no usage
-	UsageMismatch  int     `json:"usage_mismatch"` // requests whose usage count != stream chunks
-	RequestRate    float64 `json:"request_throughput"`
-	OutputRate     float64 `json:"output_throughput"`
-	TotalTokenRate float64 `json:"total_token_throughput,omitempty"`
-	Goodput        float64 `json:"goodput"`   // requests/s that met the SLO
-	GoodFrac       float64 `json:"good_frac"` // fraction of requests that met the SLO
+	OutputTokens     int     `json:"output_tokens"`
+	PromptTokens     int     `json:"prompt_tokens"`  // -1 if the server reported no usage
+	UsageMismatch    int     `json:"usage_mismatch"` // requests whose usage count != stream chunks
+	RequestRate      float64 `json:"request_throughput"`
+	OutputRate       float64 `json:"output_throughput"`
+	TotalTokenRate   float64 `json:"total_token_throughput,omitempty"`
+	OfferedLoadBound bool    `json:"offered_load_bound,omitempty"` // true when throughput is bounded by open-loop arrival rate
+	Goodput          float64 `json:"goodput"`                      // requests/s that met the SLO
+	GoodFrac         float64 `json:"good_frac"`                    // fraction of requests that met the SLO
 
 	TTFT Dist `json:"ttft"`
 	TPOT Dist `json:"tpot"`

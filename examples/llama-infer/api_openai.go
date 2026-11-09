@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
 )
@@ -150,6 +151,9 @@ type ChatCompletionChunk struct {
 	NodeRouting         *NodeRouting                `json:"node_routing,omitempty"`
 	CandidateGeneration uint64                      `json:"candidate_generation"`
 	CandidateLabel      string                      `json:"candidate_label,omitempty"`
+	StepID              uint64                      `json:"step_id,omitempty"`
+	TokenStepIDs        []uint64                    `json:"token_step_ids,omitempty"`
+	AdmissionStepID     uint64                      `json:"admission_step_id,omitempty"`
 }
 
 // StreamError is the event a stream sends when generation fails after the
@@ -378,23 +382,27 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 			fmt.Fprintf(w, "data: %s\n\n", b)
 			flusher.Flush()
 		}
-		chunk := func(text string, finish *string) ChatCompletionChunk {
+		chunk := func(text string, finish *string, stepIDs []uint64, admissionStepID uint64) ChatCompletionChunk {
 			choice := ChatCompletionChunkChoice{FinishReason: finish}
 			if completions {
 				choice.Text = &text
 			} else {
 				choice.Delta = &ChatMessage{Role: "assistant", Content: text}
 			}
+			var stepID uint64
+			if len(stepIDs) > 0 {
+				stepID = stepIDs[len(stepIDs)-1]
+			}
 			candGen, candLabel := s.CandidateStamp()
-			return ChatCompletionChunk{ID: reqID, Object: object, Created: created, Model: s.cfg.Name, Execution: &target, CandidateGeneration: candGen, CandidateLabel: candLabel, Choices: []ChatCompletionChunkChoice{choice}}
+			return ChatCompletionChunk{ID: reqID, Object: object, Created: created, Model: s.cfg.Name, Execution: &target, CandidateGeneration: candGen, CandidateLabel: candLabel, StepID: stepID, TokenStepIDs: stepIDs, AdmissionStepID: admissionStepID, Choices: []ChatCompletionChunkChoice{choice}}
 		}
 		stop := newStopFilter(req.Stop)
 		tokenCount := 0
 		err := s.generateLocal(reqCtx, reqID, prompt, promptTokenIDs, maxTokens, minTokens, func(tok continuousbatch.Token) bool {
 			tokenCount++
-			out, stopped := stop.write(tok.Text)
+			out, stepIDs, admissionStepID, stopped := stop.writeToken(tok)
 			if out != "" {
-				send(chunk(out, nil))
+				send(chunk(out, nil, stepIDs, admissionStepID))
 			}
 			return !stopped
 		})
@@ -407,11 +415,11 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 			flusher.Flush()
 			return
 		}
-		if out := stop.flush(); out != "" {
-			send(chunk(out, nil))
+		if out, stepIDs, admissionStepID := stop.flushTokens(); out != "" {
+			send(chunk(out, nil, stepIDs, admissionStepID))
 		}
 		finish := finishReason(stop.stopped, tokenCount, maxTokens)
-		send(chunk("", &finish))
+		send(chunk("", &finish, nil, 0))
 		if req.StreamOptions != nil && req.StreamOptions.IncludeUsage {
 			usage := Usage{PromptTokens: promptTokens, CompletionTokens: tokenCount, TotalTokens: promptTokens + tokenCount}
 			candGen, candLabel := s.CandidateStamp()
@@ -530,11 +538,15 @@ func (s *TelemetryServer) generateLocal(ctx context.Context, id, prompt string, 
 }
 
 // A stopFilter passes generated text through until it contains a stop
-// string. It holds back any suffix that could begin one.
+// string. It holds back any suffix that could begin one or that ends in an
+// incomplete multi-byte UTF-8 rune, carrying each held token's step ID
+// until its bytes are emitted.
 type stopFilter struct {
-	stops   []string
-	held    string
-	stopped bool
+	stops              []string
+	held               string
+	stopped            bool
+	unemittedSteps     []uint64
+	unemittedAdmission uint64
 }
 
 func newStopFilter(stops []string) *stopFilter {
@@ -545,6 +557,34 @@ func newStopFilter(stops []string) *stopFilter {
 		}
 	}
 	return f
+}
+
+// writeToken adds tok to the filter and returns any emitted text along with
+// the producer step IDs (in token order) of all tokens whose text was held
+// until this emission.
+func (f *stopFilter) writeToken(tok continuousbatch.Token) (string, []uint64, uint64, bool) {
+	if f.stopped {
+		return "", nil, 0, true
+	}
+	if tok.StepID != 0 {
+		f.unemittedSteps = append(f.unemittedSteps, tok.StepID)
+	}
+	if tok.AdmissionStepID != 0 && f.unemittedAdmission == 0 {
+		f.unemittedAdmission = tok.AdmissionStepID
+	}
+	out, stopped := f.write(tok.Text)
+	if out == "" {
+		if stopped {
+			f.unemittedSteps = nil
+			f.unemittedAdmission = 0
+		}
+		return "", nil, 0, stopped
+	}
+	steps := f.unemittedSteps
+	f.unemittedSteps = nil
+	adm := f.unemittedAdmission
+	f.unemittedAdmission = 0
+	return out, steps, adm, stopped
 }
 
 // write adds text and returns what may be emitted, and whether a stop string
@@ -564,7 +604,7 @@ func (f *stopFilter) write(text string) (string, bool) {
 		f.held, f.stopped = "", true
 		return buf[:cut], true
 	}
-	keep := 0
+	keep := incompleteUTF8Suffix(buf)
 	for _, s := range f.stops {
 		for n := min(len(s)-1, len(buf)); n > keep; n-- {
 			if strings.HasSuffix(buf, s[:n]) {
@@ -582,4 +622,39 @@ func (f *stopFilter) flush() string {
 	out := f.held
 	f.held = ""
 	return out
+}
+
+// flushTokens returns any held text and unemitted token step IDs at the end of
+// generation.
+func (f *stopFilter) flushTokens() (string, []uint64, uint64) {
+	out := f.flush()
+	if out == "" {
+		f.unemittedSteps = nil
+		f.unemittedAdmission = 0
+		return "", nil, 0
+	}
+	steps := f.unemittedSteps
+	f.unemittedSteps = nil
+	adm := f.unemittedAdmission
+	f.unemittedAdmission = 0
+	return out, steps, adm
+}
+
+// incompleteUTF8Suffix returns the number of trailing bytes in s (0 to 3) that
+// form an incomplete prefix of a multi-byte UTF-8 rune.
+func incompleteUTF8Suffix(s string) int {
+	n := len(s)
+	for k := 1; k < utf8.UTFMax && k <= n; k++ {
+		b := s[n-k]
+		if b < 0x80 {
+			return 0
+		}
+		if utf8.RuneStart(b) {
+			if b >= 0xc2 && b <= 0xf4 && !utf8.FullRuneInString(s[n-k:]) {
+				return k
+			}
+			return 0
+		}
+	}
+	return 0
 }

@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"math/rand/v2"
 	"net/http"
 	"os"
@@ -45,7 +48,10 @@ func runCmd(args []string, stdout, stderr io.Writer) error {
 		temp          = fs.Float64("temperature", 0, "sampling temperature")
 		ignoreEOS     = fs.Bool("ignore-eos", true, "ask the server to generate exactly max_tokens")
 		conc          = fs.String("concurrency", "1", "comma-separated concurrency `levels`")
-		rate          = fs.Float64("rate", 0, "Poisson request rate per second, capped by concurrency; 0 for closed loop")
+		arrival       = fs.String("arrival", "closed", "request arrival mode: closed or poisson (open-loop)")
+		rate          = fs.Float64("rate", 0, "Poisson request rate per second, capped by concurrency (or uncapped with -arrival poisson); 0 for closed loop")
+		qps           = fs.Float64("qps", 0, "alias for -rate (requests/s)")
+		ratesFlag     = fs.String("rates", "", "comma-separated per-point Poisson request `rates` (req/s) for -arrival poisson")
 		sloTTFT       = fs.Duration("slo-ttft", time.Second, "goodput limit on time to first token")
 		sloTPOT       = fs.Duration("slo-tpot", 100*time.Millisecond, "goodput limit on time per output token")
 		timeout       = fs.Duration("timeout", 10*time.Minute, "per-request timeout")
@@ -78,9 +84,45 @@ func runCmd(args []string, stdout, stderr io.Writer) error {
 	if *api != "chat" && *api != "completions" {
 		return fmt.Errorf("run: bad -api %q", *api)
 	}
+	if *arrival != "closed" && *arrival != "poisson" {
+		return fmt.Errorf("run: bad -arrival %q: want closed or poisson", *arrival)
+	}
+	if flagPassed(fs, "qps") && (flagPassed(fs, "rate") || flagPassed(fs, "rates")) {
+		return errors.New("run: -qps cannot be combined with -rate or -rates")
+	}
+	if flagPassed(fs, "rate") && flagPassed(fs, "rates") {
+		return errors.New("run: -rate cannot be combined with -rates")
+	}
+	if *rate < 0 || *qps < 0 {
+		return errors.New("run: request rate must be non-negative")
+	}
+	if *rate == 0 && *qps > 0 {
+		*rate = *qps
+	}
 	levels, err := parseInts(*conc)
 	if err != nil {
 		return fmt.Errorf("run: -concurrency: %w", err)
+	}
+	var pointRates []float64
+	if *ratesFlag != "" {
+		if *arrival != "poisson" {
+			return errors.New("run: -rates requires -arrival poisson")
+		}
+		pointRates, err = parseFloats(*ratesFlag)
+		if err != nil {
+			return fmt.Errorf("run: -rates: %w", err)
+		}
+		if !flagPassed(fs, "concurrency") {
+			levels = make([]int, len(pointRates))
+			for i := range levels {
+				levels[i] = 1
+			}
+		} else if len(pointRates) != len(levels) {
+			return fmt.Errorf("run: -rates has %d values, want %d to match -concurrency", len(pointRates), len(levels))
+		}
+	}
+	if *arrival == "poisson" && *rate <= 0 && len(pointRates) == 0 {
+		return errors.New("run: -arrival poisson requires -rate, -qps, or -rates")
 	}
 	pids, err := parseInts(*engPIDs)
 	if err != nil && *engPIDs != "" {
@@ -90,9 +132,13 @@ func runCmd(args []string, stdout, stderr io.Writer) error {
 		*served = *model
 	}
 
+	arrivalMode := ""
+	if *arrival == "poisson" {
+		arrivalMode = "poisson"
+	}
 	w := &Workload{
 		API: *api, Seed: *seed, Repeat: *repeat, N: *n, Warmup: *warmup, PromptLen: *plen, OutputLen: *olen,
-		Temperature: *temp, IgnoreEOS: *ignoreEOS, Concurrency: levels, Rate: *rate,
+		Temperature: *temp, IgnoreEOS: *ignoreEOS, Concurrency: levels, Arrival: arrivalMode, Rate: *rate, Rates: pointRates,
 		SLOTTFT: sloTTFT.Seconds(), SLOTPOT: sloTPOT.Seconds(),
 	}
 	var sets, sets0 []promptSet
@@ -184,6 +230,11 @@ func runCmd(args []string, stdout, stderr io.Writer) error {
 	for _, c := range levels {
 		maxConc = max(maxConc, c)
 	}
+	if *arrival == "poisson" || *rate > 0 || len(pointRates) > 0 {
+		for _, s := range sets {
+			maxConc = max(maxConc, len(s.measured))
+		}
+	}
 	client := &http.Client{Transport: &http.Transport{
 		MaxIdleConns:        maxConc,
 		MaxIdleConnsPerHost: maxConc,
@@ -255,14 +306,19 @@ func runCmd(args []string, stdout, stderr io.Writer) error {
 	}
 
 	ctx := context.Background()
+	useOpenLoop := *arrival == "poisson"
 	for k, c := range levels {
 		set := sets[k]
+		ptRate := *rate
+		if k < len(pointRates) {
+			ptRate = pointRates[k]
+		}
 		if len(set.warm) > 0 {
-			runPoint(ctx, client, endpoint, w, *served, set.warm, c, 0, *seed, *timeout)
+			runPoint(ctx, client, endpoint, w, *served, set.warm, c, 0, false, *seed, *repeat, k, *timeout)
 		}
 		sample("before")
 		before, errBefore := scrapeMetrics(client, base)
-		p := runPoint(ctx, client, endpoint, w, *served, set.measured, c, *rate, *seed, *timeout)
+		p := runPoint(ctx, client, endpoint, w, *served, set.measured, c, ptRate, useOpenLoop, *seed, *repeat, k, *timeout)
 		after, errAfter := scrapeMetrics(client, base)
 		sample("after")
 		p.PromptSet = w.setHash(set.measured)
@@ -321,15 +377,46 @@ func runCmd(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// runPoint sends prompts with at most conc in flight. With rate > 0,
-// request i is not sent before the i'th arrival of a seeded Poisson
-// process; otherwise each worker sends its next request as soon as its
-// previous one ends.
-func runPoint(ctx context.Context, client *http.Client, endpoint string, w *Workload, model string, prompts []prompt, conc int, rate float64, seed uint64, timeout time.Duration) *Point {
-	p := &Point{Concurrency: conc, Rate: rate, Requests: make([]Request, len(prompts))}
+// arrivalStreamID returns the 64-bit PCG stream ID for a point's arrival
+// schedule. Outside open-loop Poisson mode (-arrival poisson), it returns the
+// legacy constant 0xa441a1 so existing -rate schedules remain byte-identical.
+// In open-loop Poisson mode, it returns a deterministic per-stream hash of
+// (seed, repeat, pointIdx, rate) using SHA-256 so each point and repeat gets
+// its own arrival stream.
+func arrivalStreamID(openLoop bool, seed uint64, repeat, pointIdx int, rate float64) uint64 {
+	if !openLoop {
+		return 0xa441a1
+	}
+	var buf [32]byte
+	binary.LittleEndian.PutUint64(buf[0:8], seed)
+	binary.LittleEndian.PutUint64(buf[8:16], uint64(repeat))
+	binary.LittleEndian.PutUint64(buf[16:24], uint64(pointIdx))
+	binary.LittleEndian.PutUint64(buf[24:32], math.Float64bits(rate))
+	sum := sha256.Sum256(buf[:])
+	return binary.LittleEndian.Uint64(sum[:8])
+}
+
+// runPoint sends prompts with at most conc in flight (or uncapped in-flight
+// when openLoop is true). With rate > 0, request i is not sent before the
+// i'th arrival of a seeded Poisson process; otherwise each worker sends its
+// next request as soon as its previous one ends.
+func runPoint(ctx context.Context, client *http.Client, endpoint string, w *Workload, model string, prompts []prompt, conc int, rate float64, openLoop bool, seed uint64, repeat int, pointIdx int, timeout time.Duration) *Point {
+	workers := conc
+	if openLoop && rate > 0 {
+		workers = max(conc, len(prompts))
+	}
+	p := &Point{
+		Concurrency:          conc,
+		EffectiveConcurrency: workers,
+		Rate:                 rate,
+		OfferedLoadBound:     openLoop && rate > 0,
+		Requests:             make([]Request, len(prompts)),
+	}
 	arrivals := make([]time.Duration, len(prompts))
 	if rate > 0 {
-		r := rand.New(rand.NewPCG(seed, 0xa441a1))
+		streamID := arrivalStreamID(openLoop, seed, repeat, pointIdx, rate)
+		p.ArrivalStreamID = streamID
+		r := rand.New(rand.NewPCG(seed, streamID))
 		var t float64
 		for i := range arrivals {
 			arrivals[i] = time.Duration(t * float64(time.Second))
@@ -339,7 +426,7 @@ func runPoint(ctx context.Context, client *http.Client, endpoint string, w *Work
 	next := make(chan int)
 	var wg sync.WaitGroup
 	p.Start = time.Now()
-	for range conc {
+	for range workers {
 		wg.Go(func() {
 			for i := range next {
 				if d := time.Until(p.Start.Add(arrivals[i])); d > 0 {
@@ -348,6 +435,11 @@ func runPoint(ctx context.Context, client *http.Client, endpoint string, w *Work
 				r := &p.Requests[i]
 				r.Index, r.PromptWords, r.MaxTokens = i, prompts[i].words, prompts[i].MaxTokens
 				r.StartOffset = time.Since(p.Start).Seconds()
+				if rate > 0 {
+					r.ArrivalOffsetMs = float64(arrivals[i].Nanoseconds()) / 1e6
+				} else {
+					r.ArrivalOffsetMs = r.StartOffset * 1e3
+				}
 				rctx, cancel := context.WithTimeout(ctx, timeout)
 				do(rctx, client, endpoint, w.body(model, prompts[i]), r)
 				cancel()
@@ -362,6 +454,9 @@ func runPoint(ctx context.Context, client *http.Client, endpoint string, w *Work
 	p.End = time.Now()
 	// UTC strips the monotonic reading, so take the duration first.
 	p.Summary, p.Invalid = summarize(p.Requests, p.End.Sub(p.Start).Seconds(), w)
+	if p.Summary != nil {
+		p.Summary.OfferedLoadBound = p.OfferedLoadBound
+	}
 	p.Valid = p.Summary != nil
 	p.Start, p.End = p.Start.UTC(), p.End.UTC()
 	return p
@@ -420,6 +515,18 @@ func parseInts(s string) ([]int, error) {
 	var xs []int
 	for f := range strings.SplitSeq(s, ",") {
 		x, err := strconv.Atoi(strings.TrimSpace(f))
+		if err != nil || x <= 0 {
+			return nil, fmt.Errorf("bad value %q", f)
+		}
+		xs = append(xs, x)
+	}
+	return xs, nil
+}
+
+func parseFloats(s string) ([]float64, error) {
+	var xs []float64
+	for f := range strings.SplitSeq(s, ",") {
+		x, err := strconv.ParseFloat(strings.TrimSpace(f), 64)
 		if err != nil || x <= 0 {
 			return nil, fmt.Errorf("bad value %q", f)
 		}

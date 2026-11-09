@@ -10,7 +10,9 @@
 //
 // Run sends streaming requests to URL/v1/chat/completions (or
 // URL/v1/completions with -api completions) at each concurrency level in
-// -concurrency, or at a Poisson request rate with -rate. Prompts are built
+// -concurrency, or at a Poisson request rate with -rate (and uncapped
+// open-loop Poisson arrivals with -arrival poisson -rate/-qps/-rates, marked
+// offered_load_bound in the summary). Prompts are built
 // from a seeded word list (-prompt-len, -output-len take "N",
 // "uniform:LO:HI" or "normal:MEAN:SD") or read from a JSON Lines file
 // (-dataset, one {"prompt": ..., "max_tokens": N} per line).

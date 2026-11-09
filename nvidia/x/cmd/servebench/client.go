@@ -15,7 +15,11 @@ import (
 // A chunk is the part of an OpenAI streaming event servebench reads. It
 // covers both chat (delta.content) and completions (text) events.
 type chunk struct {
-	Choices []struct {
+	ID              string   `json:"id"`
+	StepID          uint64   `json:"step_id"`
+	TokenStepIDs    []uint64 `json:"token_step_ids"`
+	AdmissionStepID uint64   `json:"admission_step_id"`
+	Choices         []struct {
 		Text  string `json:"text"`
 		Delta struct {
 			Content          string `json:"content"`
@@ -98,15 +102,47 @@ func do(ctx context.Context, client *http.Client, url string, body []byte, r *Re
 			r.UsagePrompt = c.Usage.PromptTokens
 			r.UsageOutput = c.Usage.CompletionTokens
 		}
+		if r.ServerReqID == "" && c.ID != "" {
+			r.ServerReqID = c.ID
+		}
+		if r.AdmissionStepID == 0 && c.AdmissionStepID != 0 {
+			r.AdmissionStepID = c.AdmissionStepID
+		}
 		hasText := c.text() != ""
 		if ttft == 0 && hasText {
 			ttft = now.Sub(start)
+			if len(c.TokenStepIDs) > 0 {
+				r.FirstTokenStepID = c.TokenStepIDs[0]
+			} else if c.StepID != 0 {
+				r.FirstTokenStepID = c.StepID
+			}
+			if r.AdmissionStepID == 0 {
+				r.AdmissionStepID = r.FirstTokenStepID
+			}
 		}
 		if !hasText {
 			continue
 		}
 		if r.Chunks > 0 {
 			r.ITL = append(r.ITL, now.Sub(last).Seconds())
+		}
+		nTok := 1
+		if len(c.TokenStepIDs) > 0 || c.StepID != 0 {
+			for len(r.TokenStepIDs) < len(r.TokenArrivalUnixNs) {
+				r.TokenStepIDs = append(r.TokenStepIDs, 0)
+			}
+			if len(c.TokenStepIDs) > 0 {
+				r.TokenStepIDs = append(r.TokenStepIDs, c.TokenStepIDs...)
+				nTok = len(c.TokenStepIDs)
+			} else {
+				r.TokenStepIDs = append(r.TokenStepIDs, c.StepID)
+			}
+		} else if len(r.TokenStepIDs) > 0 {
+			r.TokenStepIDs = append(r.TokenStepIDs, 0)
+		}
+		arrivalNs := now.UnixNano()
+		for range nTok {
+			r.TokenArrivalUnixNs = append(r.TokenArrivalUnixNs, arrivalNs)
 		}
 		last = now
 		r.Chunks++

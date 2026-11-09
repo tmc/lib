@@ -204,15 +204,30 @@ type serveStep struct {
 	runCtx              context.Context
 	capturingGraph      bool
 	runningStep         bool
+
+	stepLog        *serveStepLogger
+	evStart, evEnd *cuda.Event
+	lastExec       *serveStepExecStats
+}
+
+type serveStepExecStats struct {
+	wallStart    time.Time
+	wallEnd      time.Time
+	gpuMs        float64
+	shape        serveShape
+	graphOrEager string
+	launchCount  int
+	ht           serveHostTiming
 }
 
 // A serveHostTiming records the host-side phases of one serving step when
-// LLAMA_SERVE_HOST_TIMING=1 is set.
+// LLAMA_SERVE_HOST_TIMING=1 or step logging is set.
 type serveHostTiming struct {
 	rows       int
 	decode     int
 	outputs    int
 	pack       time.Duration
+	capture    time.Duration
 	h2d        time.Duration
 	launch     time.Duration
 	syncWait   time.Duration
@@ -730,6 +745,38 @@ func (s *serveStep) attentionSplits(m int) int {
 	return min(serveMaxSplits, max(1, serveSplitBlocks/(s.cfg.NumKeyValueHeads*m)))
 }
 
+// setStepLog configures per-step JSONL telemetry logging on s during backend initialization.
+func (s *serveStep) setStepLog(path string) error {
+	stepLog, err := newServeStepLogger(path)
+	if err != nil || stepLog == nil {
+		return err
+	}
+	if s.evStart == nil || s.evEnd == nil {
+		err := s.dev.WithContext(func() error {
+			var err error
+			if s.evStart == nil {
+				if s.evStart, err = s.dev.NewEvent(); err != nil {
+					return err
+				}
+			}
+			if s.evEnd == nil {
+				if s.evEnd, err = s.dev.NewEvent(); err != nil {
+					_ = s.evStart.Close()
+					s.evStart = nil
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			_ = stepLog.close()
+			return fmt.Errorf("serve step: allocate timing events: %w", err)
+		}
+	}
+	s.stepLog = stepLog
+	return nil
+}
+
 func (s *serveStep) close() error {
 	if s == nil {
 		return nil
@@ -740,6 +787,18 @@ func (s *serveStep) close() error {
 		}
 	}
 	var err error
+	if s.stepLog != nil {
+		err = errors.Join(err, s.stepLog.close())
+		s.stepLog = nil
+	}
+	if s.evStart != nil {
+		err = errors.Join(err, s.evStart.Close())
+		s.evStart = nil
+	}
+	if s.evEnd != nil {
+		err = errors.Join(err, s.evEnd.Close())
+		s.evEnd = nil
+	}
 	if s.iket != nil {
 		err = errors.Join(err, s.iket.close())
 		s.iket = nil
@@ -863,18 +922,23 @@ func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var ht serveHostTiming
-	var t0 time.Time
-	if s.hostTiming {
+	var (
+		ht          serveHostTiming
+		t0          time.Time
+		wallStart   time.Time
+		measureHost = s.hostTiming || s.stepLog != nil
+	)
+	if measureHost {
 		ht.rows = n
 		ht.outputs = len(outputs)
 		t0 = time.Now()
+		wallStart = t0
 	}
 	sh, err := s.layout(rows, outputs)
 	if err != nil {
 		return nil, err
 	}
-	if s.hostTiming {
+	if measureHost {
 		ht.pack = time.Since(t0)
 	}
 	if err := ctx.Err(); err != nil {
@@ -900,23 +964,54 @@ func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]
 	if hasWave && wave.ID > 0 {
 		labelPairs = append(labelPairs, "wave", fmt.Sprintf("%d", wave.ID))
 	}
-	var out []int32
-	var graphHit bool
+	var (
+		out          []int32
+		graphHit     bool
+		graphOrEager string
+		launchCount  int
+		gpuMs        float64
+	)
 	extID := cudaprof.DoID(ctx, cudaprof.Labels(labelPairs...), func(stepCtx context.Context) {
 		s.runCtx = stepCtx
 		defer func() { s.runCtx = nil }()
 		err = s.dev.WithContext(func() error {
+			hadGraph := s.graphs[sh] != nil
+			if measureHost {
+				t0 = time.Now()
+			}
 			exec, err := s.graph(sh)
 			if err != nil {
 				return err
+			}
+			if measureHost && !hadGraph && exec != nil {
+				ht.capture = time.Since(t0)
 			}
 			graphHit = exec != nil
 			if s.iket != nil {
 				s.iket.lastGraphHit = graphHit
 				s.iket.hasLastGraph = true
 			}
+			if s.stepLog != nil {
+				switch {
+				case hadGraph && exec != nil:
+					graphOrEager = "graph_hit"
+					launchCount = 1
+				case exec != nil:
+					graphOrEager = "graph_capture"
+					launchCount = len(s.ops(sh))
+				default:
+					graphOrEager = "eager"
+					launchCount = len(s.ops(sh))
+				}
+				if s.evStart != nil {
+					err = s.evStart.Record(s.stream)
+					if err != nil {
+						return err
+					}
+				}
+			}
 			s.lastHostStartNs, _ = iket.MonotonicNanos()
-			if s.hostTiming {
+			if measureHost {
 				t0 = time.Now()
 			}
 			if cudaprof.CorrelationDisposition() != cudaprof.CorrelationOff {
@@ -935,7 +1030,7 @@ func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]
 					err = s.iket.resetAsync(s.stream)
 				}
 			}
-			if s.hostTiming {
+			if measureHost {
 				ht.h2d = time.Since(t0)
 				t0 = time.Now()
 			}
@@ -957,11 +1052,11 @@ func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]
 					s.runningStep = false
 				}
 			}
-			if s.hostTiming {
+			if measureHost {
 				ht.launch = time.Since(t0)
 				t0 = time.Now()
 			}
-			if s.pageable && s.hostTiming && err == nil {
+			if s.pageable && measureHost && err == nil {
 				err = s.stream.Synchronize(context.Background())
 				ht.syncWait = time.Since(t0)
 				t0 = time.Now()
@@ -975,9 +1070,12 @@ func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]
 					err = s.io.Slice(ioOut*R, ioOut*R+sh.outputs).CopyToHostAsync(s.out[:sh.outputs], s.stream)
 				}
 			}
-			if s.hostTiming && !s.pageable {
+			if measureHost && !s.pageable {
 				ht.d2h = time.Since(t0)
 				t0 = time.Now()
+			}
+			if err == nil && s.stepLog != nil && s.evEnd != nil {
+				err = s.evEnd.Record(s.stream)
 			}
 			s.lastHostLaunchEndNs, _ = iket.MonotonicNanos()
 			// A cancellable context makes Synchronize poll with a backoff that
@@ -986,12 +1084,17 @@ func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]
 			syncErr := s.stream.Synchronize(context.Background())
 			s.lastHostEndNs, _ = iket.MonotonicNanos()
 			err = errors.Join(err, syncErr)
-			if s.hostTiming && !s.pageable {
+			if measureHost && !s.pageable {
 				ht.syncWait = time.Since(t0)
 				t0 = time.Now()
 			}
+			if err == nil && s.stepLog != nil && s.evStart != nil && s.evEnd != nil {
+				if d, evErr := s.evEnd.ElapsedSince(s.evStart); evErr == nil {
+					gpuMs = float64(d.Nanoseconds()) / 1e6
+				}
+			}
 			out = append([]int32(nil), s.out[:len(outputs)]...)
-			if s.hostTiming {
+			if measureHost {
 				ht.d2h += time.Since(t0)
 			}
 			return err
@@ -1006,6 +1109,17 @@ func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]
 	}
 	if s.hostTiming {
 		s.hostTimings = append(s.hostTimings, ht)
+	}
+	if s.stepLog != nil {
+		s.lastExec = &serveStepExecStats{
+			wallStart:    wallStart,
+			wallEnd:      time.Now(),
+			gpuMs:        gpuMs,
+			shape:        sh,
+			graphOrEager: graphOrEager,
+			launchCount:  launchCount,
+			ht:           ht,
+		}
 	}
 	if s.iket != nil && (s.iket.otlpOut != "" || s.iket.perfettoOut != "") {
 		if err := s.exportStepOTLP(ctx, sh, len(rows), graphHit); err != nil {

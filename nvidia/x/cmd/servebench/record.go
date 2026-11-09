@@ -168,10 +168,21 @@ type GPUApp struct {
 
 // A Point is the result at one load level.
 type Point struct {
-	Concurrency int       `json:"concurrency"`
-	Rate        float64   `json:"rate,omitempty"` // requests/s; 0 means closed loop
-	Start       time.Time `json:"start"`
-	End         time.Time `json:"end"`
+	Concurrency int     `json:"concurrency"`
+	Rate        float64 `json:"rate,omitempty"` // requests/s; 0 means closed loop
+	// EffectiveConcurrency is the actual number of client worker goroutines
+	// spawned for the point (equal to Concurrency in closed-loop or rate-capped
+	// mode, and max(Concurrency, len(Requests)) in uncapped open-loop Poisson mode).
+	EffectiveConcurrency int `json:"effective_concurrency,omitempty"`
+	// ArrivalStreamID is the 64-bit PCG stream ID used to generate the
+	// Poisson arrival schedule when Rate > 0.
+	ArrivalStreamID uint64 `json:"arrival_stream_id,omitempty"`
+	// OfferedLoadBound is true when the point ran in open-loop Poisson mode
+	// (-arrival poisson with Rate > 0), where request throughput is bounded
+	// by the offered arrival rate rather than server saturation.
+	OfferedLoadBound bool      `json:"offered_load_bound,omitempty"`
+	Start            time.Time `json:"start"`
+	End              time.Time `json:"end"`
 	// PromptSet is the SHA-256 of the measured request bodies, with an
 	// empty model name; PromptWords and MaxTokens are their totals.
 	PromptSet   string `json:"prompt_set_sha256"`
@@ -190,18 +201,24 @@ type Point struct {
 
 // A Request is the measurement of one request.
 type Request struct {
-	Index        int       `json:"index"`
-	PromptWords  int       `json:"prompt_words"`
-	MaxTokens    int       `json:"max_tokens"`
-	StartOffset  float64   `json:"start_s"` // seconds since the point started
-	TTFT         float64   `json:"ttft_s"`
-	E2E          float64   `json:"e2e_s"`
-	ITL          []float64 `json:"itl_s"`                   // gaps between text-bearing chunks
-	Chunks       int       `json:"chunks"`                  // text-bearing chunks
-	UsageOutput  int       `json:"usage_completion_tokens"` // -1 if not reported
-	UsagePrompt  int       `json:"usage_prompt_tokens"`     // -1 if not reported
-	OutputTokens int       `json:"output_tokens"`
-	Error        string    `json:"error,omitempty"`
+	Index              int       `json:"index"`
+	ServerReqID        string    `json:"server_req_id,omitempty"` // id from SSE chunk (e.g. chatcmpl-12)
+	PromptWords        int       `json:"prompt_words"`
+	MaxTokens          int       `json:"max_tokens"`
+	StartOffset        float64   `json:"start_s"`           // seconds since the point started
+	ArrivalOffsetMs    float64   `json:"arrival_offset_ms"` // scheduled arrival offset in ms since point start (or StartOffset*1e3 in closed loop)
+	AdmissionStepID    uint64    `json:"admission_step_id,omitempty"`
+	FirstTokenStepID   uint64    `json:"first_token_step_id,omitempty"`
+	TokenStepIDs       []uint64  `json:"token_step_ids,omitempty"`        // server step_id per emitted token
+	TokenArrivalUnixNs []int64   `json:"token_arrival_unix_ns,omitempty"` // client arrival timestamp (unix ns) per emitted token
+	TTFT               float64   `json:"ttft_s"`
+	E2E                float64   `json:"e2e_s"`
+	ITL                []float64 `json:"itl_s"`                   // gaps between text-bearing chunks
+	Chunks             int       `json:"chunks"`                  // text-bearing chunks
+	UsageOutput        int       `json:"usage_completion_tokens"` // -1 if not reported
+	UsagePrompt        int       `json:"usage_prompt_tokens"`     // -1 if not reported
+	OutputTokens       int       `json:"output_tokens"`
+	Error              string    `json:"error,omitempty"`
 }
 
 // TPOT returns the time per output token after the first, or 0 if the

@@ -46,6 +46,8 @@ type Config struct {
 	ServeMode bool
 	// ServeSlots overrides the continuous serving slot count when nonzero.
 	ServeSlots int
+	// ServeStepLogPath writes per-step JSONL telemetry records when non-empty.
+	ServeStepLogPath string
 	// BOSTokenID is prepended to the prompt when nonzero. LLaMA 3 conditions
 	// on a beginning-of-text token, and its absence skews the first generated
 	// token.
@@ -272,6 +274,7 @@ func main() {
 	peerStatePath := flag.String("peer-state", defaultPeerStatePath(), "path to persistent mesh peer registrations")
 	serve := flag.Bool("serve", false, "run in continuous OpenAI-compatible serving mode")
 	serveSlots := flag.Int("serve-slots", 0, "override continuous serving slot count (1..64; 0 uses model-aware default)")
+	serveStepLog := flag.String("serve-step-log", "", "write per-step JSONL serving telemetry records to file")
 	flag.StringVar(&defaultIKETTraceOptionsFlag, "iket-options", "", "default IKET trace options (e.g. level=exemplar;layers=0-3;perfetto=1)")
 	flag.BoolVar(&defaultIKETAllWarpsFlag, "iket-all-warps", false, "emit all-warp IKET stage spans by default")
 	benchMode := flag.Bool("bench", false, "run benchstat-compatible benchmark suite")
@@ -359,6 +362,7 @@ func main() {
 	cfg.PeerStatePath = *peerStatePath
 	cfg.ServeMode = *serve
 	cfg.ServeSlots = *serveSlots
+	cfg.ServeStepLogPath = *serveStepLog
 	cfg.SearchGraphs = *searchGraphs
 
 	if *searchDepthsFlag != "" {

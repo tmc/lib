@@ -78,7 +78,14 @@ func pointLine(p *Point) string {
 	if pc := p.PrefixCache; pc != nil && pc.Available {
 		hit = fmt.Sprintf("%.1f%%", pc.HitRate*100)
 	}
-	return fmt.Sprintf("c=%d ok=%d/%d out_tok/s=%.1f req/s=%.3f goodput=%.3f ttft_p50_ms=%.1f ttft_p99_ms=%.1f tpot_p50_ms=%.2f itl_p50_ms=%.2f e2e_p50_ms=%.1f prefix_hit=%s",
+	bound := ""
+	if p.EffectiveConcurrency > p.Concurrency {
+		bound += fmt.Sprintf(" effective_c=%d", p.EffectiveConcurrency)
+	}
+	if p.OfferedLoadBound {
+		bound += " offered_load_bound=true"
+	}
+	return fmt.Sprintf("c=%d ok=%d/%d out_tok/s=%.1f req/s=%.3f goodput=%.3f ttft_p50_ms=%.1f ttft_p99_ms=%.1f tpot_p50_ms=%.2f itl_p50_ms=%.2f e2e_p50_ms=%.1f prefix_hit=%s%s",
 		p.Concurrency, s.Requests-s.Failed, s.Requests, s.OutputRate, s.RequestRate, s.Goodput,
-		s.TTFT.Median*1e3, s.TTFT.P99*1e3, s.TPOT.Median*1e3, s.ITL.Median*1e3, s.E2E.Median*1e3, hit)
+		s.TTFT.Median*1e3, s.TTFT.P99*1e3, s.TPOT.Median*1e3, s.ITL.Median*1e3, s.E2E.Median*1e3, hit, bound)
 }

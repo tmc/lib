@@ -46,8 +46,10 @@ var (
 )
 
 type Token struct {
-	ID   int32
-	Text string
+	ID              int32
+	Text            string
+	StepID          uint64
+	AdmissionStepID uint64
 }
 
 // State is the per-request state owned by the scheduler and passed to Backend.
