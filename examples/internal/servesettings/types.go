@@ -53,6 +53,7 @@ type Prefill struct {
 	UntiledAttention   bool `json:"untiled_attention"`
 	Eager              bool `json:"eager"`
 	PreCaptureGraphs   bool `json:"pre_capture_graphs"`
+	PrefixCache        bool `json:"prefix_cache"`
 	PageableIO         bool `json:"pageable_io"`
 	SyncDetokenize     bool `json:"sync_detokenize"`
 }

@@ -196,6 +196,7 @@ type serveStep struct {
 	stepLog        *serveStepLogger
 	evStart, evEnd *cuda.Event
 	lastExec       *serveStepExecStats
+	prefixGPU      *servePrefixGPU
 }
 
 type serveStepExecStats struct {
@@ -434,6 +435,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 	if group <= 4 {
 		s.attention = s.k.Attention4
 	}
+	s.initPrefixCache(tracker)
 
 	R := s.maxRows
 	cacheLen := slots * cfg.NumHiddenLayers * cfg.MaxSeqLen * kvDim
@@ -832,6 +834,7 @@ func (s *serveStep) close() error {
 		err = errors.Join(err, s.arena.Free())
 		s.arena = nil
 	}
+	err = errors.Join(err, s.closePrefixCache())
 	if s.mod != nil {
 		err = errors.Join(err, s.mod.Close())
 		s.mod = nil
@@ -1097,6 +1100,9 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 			if err == nil && s.reqTrace != nil {
 				err = s.reqTrace.beforeLaunch(s.stream, job)
 			}
+			if err == nil {
+				err = s.flushPrefixRestoresAsync()
+			}
 			if measureHost {
 				ht.h2d = time.Since(t0)
 				t0 = time.Now()
@@ -1118,6 +1124,9 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 					err = s.launch(sh)
 					s.runningStep = false
 				}
+			}
+			if err == nil {
+				err = s.flushPrefixStoresAsync()
 			}
 			if measureHost {
 				ht.launch = time.Since(t0)
@@ -1190,6 +1199,7 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 	}
 	s.traceFailed = err != nil
 	if err != nil {
+		s.abortPrefixStep()
 		if s.runtimeSnapshot != nil && s.runtimeSnapshot.Tracing.IKETEnabled && s.runtimeSnapshot.Tracing.TailKeepOnError {
 			s.exportFailedStep(ctx, sh, len(rows), err)
 		}

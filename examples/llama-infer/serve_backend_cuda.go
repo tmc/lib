@@ -63,6 +63,7 @@ type servePrompt struct {
 	tokens           []int32
 	next             int   // first position not yet computed
 	first            int32 // the token after the prompt, once done
+	prefixChecked    bool
 	queuedAt         time.Time
 	admissionStepID  uint64
 	firstTokenStepID uint64
@@ -359,8 +360,11 @@ func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow, decodeS
 		if room == 0 || len(outputs) == cap(outputs) {
 			break
 		}
+		firstChunk := !p.prefixChecked
+		if firstChunk {
+			b.preparePromptPrefixLocked(p, snapshot.Prefill.PrefixCache)
+		}
 		startPos := p.next
-		firstChunk := startPos == 0
 		k := min(room, len(p.tokens)-p.next)
 		tr, _ := p.state.Trace.(*requestTrace)
 		plan.addPrompt(tr, len(rows), k)
@@ -386,6 +390,9 @@ func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow, decodeS
 	b.mu.Unlock()
 	if len(rows) == 0 {
 		return nil, nil, nil
+	}
+	for _, pt := range parts {
+		b.queuePromptPrefixStores(pt.p, snapshot.Prefill.PrefixCache)
 	}
 	wave, hasWave := continuousbatch.WaveFromContext(ctx)
 	if !hasWave || wave.ID == 0 {

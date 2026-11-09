@@ -293,6 +293,7 @@ func TestDefaultServeSettingsMatchBaseline(t *testing.T) {
 		{"serve.untiled_prefill_attn", s.Prefill.UntiledAttention, false},
 		{"serve.eager", s.Prefill.Eager, false},
 		{"serve.pre_capture_graphs", s.Prefill.PreCaptureGraphs, false},
+		{"serve.prefix_cache", s.Prefill.PrefixCache, false},
 		{"serve.pageable_io", s.Prefill.PageableIO, false},
 		{"serve.sync_detokenize", s.Prefill.SyncDetokenize, false},
 		{"serve.batch_wait_ms", s.Scheduler.BatchWaitMS, float64(0)},

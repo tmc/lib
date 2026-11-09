@@ -513,6 +513,7 @@ func TestRegistryDefaultsMatchBaseline(t *testing.T) {
 		{"serve.untiled_prefill_attn", false},
 		{"serve.eager", false},
 		{"serve.pre_capture_graphs", false},
+		{"serve.prefix_cache", false},
 		{"serve.pageable_io", false},
 		{"serve.sync_detokenize", false},
 		{"serve.host_timing", false},

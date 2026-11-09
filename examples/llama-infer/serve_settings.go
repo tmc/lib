@@ -150,6 +150,7 @@ func hostSettingsTransition(ctx context.Context, prev, next *servesettings.Snaps
 	}
 	p, n := prev.Prefill, next.Prefill
 	p.Version, n.Version = "", ""
+	p.PrefixCache = n.PrefixCache
 	if p != n {
 		return errors.New("prefill settings require a configurable CUDA backend")
 	}

@@ -30,6 +30,7 @@ When flight recording starts, it snapshots `trace.tail_keep_on_error`, `trace.ta
 | `serve.untiled_prefill_attn` | `prefill.UntiledAttention` | `-serve-untiled` | — | `bool` | `false` | `false\|true` | `live_next_step` | `warm_before_activation` | Replaces `LLAMA_SERVE_UNTILED` |
 | `serve.eager` | `prefill.Eager` | `-serve-eager` | — | `bool` | `false` | `false\|true` | `live_next_step` | `warm_before_activation` | Replaces `LLAMA_SERVE_EAGER` |
 | `serve.pre_capture_graphs` | `prefill.PreCaptureGraphs` | `-serve-pre-capture-graphs` | — | `bool` | `false` | `false\|true` | `live_next_step` | `warm_before_activation` | Opt-in startup/transition graph pre-capture |
+| `serve.prefix_cache` | `prefill.PrefixCache` | `-serve-prefix-cache` | — | `bool` | `false` | `false\|true` | `live_next_step` | `none` | Content-addressed 16-token block KV prefix cache |
 | `serve.pageable_io` | `prefill.PageableIO` | `-serve-pageable-io` | — | `bool` | `false` | `false\|true` | `restart_only` | `startup` | Replaces `LLAMA_SERVE_PAGEABLE_IO`, `LLAMA_SERVE_PAGEABLE` |
 | `serve.sync_detokenize` | `prefill.SyncDetokenize` | `-serve-sync-detokenize` | — | `bool` | `false` | `false\|true` | `restart_only` | `startup` | Replaces `LLAMA_SERVE_SYNC_DETOKENIZE`, `LLAMA_SERVE_SYNC_DETOK` |
 | `serve.host_timing` | `tracing.HostTiming` | `-serve-host-timing` | — | `bool` | `false` | `false\|true` | `live_next_step` | `none` | Replaces `LLAMA_SERVE_HOST_TIMING` |

@@ -1,0 +1,360 @@
+//go:build !darwin && !tpu
+
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cudalaunch"
+	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/nvrtcx"
+)
+
+const serveCopyKVBlocksCUDA = `
+typedef unsigned short bf16;
+
+extern "C" __global__ void ServeCopyKVBlocks(bf16* __restrict__ k_cache,
+    bf16* __restrict__ v_cache, bf16* __restrict__ k_pool,
+    bf16* __restrict__ v_pool, const int2* __restrict__ block_pairs,
+    int slot, int layers, int max_seq, int kv_dim, int to_pool) {
+    int2 pair = block_pairs[blockIdx.x];
+    int seq_blk = pair.x, pool_blk = pair.y, layer = blockIdx.y;
+    long long slot_off = (((long long)slot * layers + layer) * max_seq + (long long)seq_blk * 16) * kv_dim;
+    long long pool_off = (((long long)pool_blk * layers + layer) * 16) * kv_dim;
+    int n8 = (16 * kv_dim) / 8;
+    if (to_pool) {
+        const uint4* ks = reinterpret_cast<const uint4*>(k_cache + slot_off);
+        const uint4* vs = reinterpret_cast<const uint4*>(v_cache + slot_off);
+        uint4* kd = reinterpret_cast<uint4*>(k_pool + pool_off);
+        uint4* vd = reinterpret_cast<uint4*>(v_pool + pool_off);
+        for (int i = threadIdx.x; i < n8; i += blockDim.x) {
+            kd[i] = ks[i];
+            vd[i] = vs[i];
+        }
+    } else {
+        const uint4* ks = reinterpret_cast<const uint4*>(k_pool + pool_off);
+        const uint4* vs = reinterpret_cast<const uint4*>(v_pool + pool_off);
+        uint4* kd = reinterpret_cast<uint4*>(k_cache + slot_off);
+        uint4* vd = reinterpret_cast<uint4*>(v_cache + slot_off);
+        for (int i = threadIdx.x; i < n8; i += blockDim.x) {
+            kd[i] = ks[i];
+            vd[i] = vs[i];
+        }
+    }
+}
+`
+
+type servePrefixBlockTransfer struct {
+	slot  int
+	off   int
+	count int
+	pairs []int32
+}
+
+// servePrefixGPU manages the device-resident 16-token KV block pool and the
+// per-step restore/store transfer queues for serveStep.
+//
+// Stream-ordering invariant:
+// Both preparePromptPrefixLocked (which records pendingRestores) and
+// queuePromptPrefixStores (which records pendingStores and may evict LRU pool
+// slots in state.storeBlocks) run on the host before any GPU kernel for the
+// step is launched. Within a single step, queuePromptPrefixStores can assign a
+// newly stored block to the same poolSlot that an earlier prompt in the same
+// step is restoring from, or overwrite a poolSlot after its previous occupant
+// was matched. This is safe if and only if:
+//  1. flushPrefixRestoresAsync launches all pool->slot ServeCopyKVBlocks
+//     kernels on s.stream BEFORE the prefill attention kernels run;
+//  2. flushPrefixStoresAsync launches all slot->pool ServeCopyKVBlocks
+//     kernels on that SAME s.stream AFTER the prefill attention kernels have
+//     populated s.kCache and s.vCache; and
+//  3. pendingRestores and pendingStores use disjoint halves of pg.pairs /
+//     pg.hostPairs ([0, 2*maxPairsPerHalf) for restores and
+//     [2*maxPairsPerHalf, 4*maxPairsPerHalf) for stores) so the host->device
+//     pair copies on s.stream never alias within a step.
+//
+// Do not move restores and stores onto separate CUDA streams or reorder
+// flushPrefixRestoresAsync / flushPrefixStoresAsync relative to the layer loop
+// without adding explicit cross-stream event synchronization.
+type servePrefixGPU struct {
+	state            *servePrefixCacheState
+	tracker          *cudamem.Tracker
+	arena            *cudamem.Arena
+	mod              *cuda.Module
+	copyKernel       *cuda.Kernel
+	poolBlocks       int
+	layers           int
+	maxSeq           int
+	kvDim            int
+	maxPairsPerHalf  int
+	allocated        bool
+	remapRestoreSlot map[int]int
+
+	kPool     cudamem.Slice[uint16]
+	vPool     cudamem.Slice[uint16]
+	pairs     cudamem.Slice[int32]
+	hostPairs []int32
+
+	pendingRestores []servePrefixBlockTransfer
+	pendingStores   []servePrefixBlockTransfer
+}
+
+func (s *serveStep) initPrefixCache(tracker *cudamem.Tracker) {
+	hd := s.cfg.HeadDim()
+	kvDim := s.cfg.NumKeyValueHeads * hd
+	bytesPerBlock := int64(2) * int64(s.cfg.NumHiddenLayers) * int64(servePrefixBlockTokens) * int64(kvDim) * 2
+	maxBlocksPerSeq := max(1, s.cfg.MaxSeqLen/servePrefixBlockTokens)
+	maxPairsPerHalf := max(servePrefixPoolBlocks, s.slots*maxBlocksPerSeq)
+	s.prefixGPU = &servePrefixGPU{
+		state:           newServePrefixCacheState(servePrefixPoolBlocks, bytesPerBlock),
+		tracker:         tracker,
+		poolBlocks:      servePrefixPoolBlocks,
+		layers:          s.cfg.NumHiddenLayers,
+		maxSeq:          s.cfg.MaxSeqLen,
+		kvDim:           kvDim,
+		maxPairsPerHalf: maxPairsPerHalf,
+	}
+}
+
+func (s *serveStep) ensurePrefixPool() error {
+	pg := s.prefixGPU
+	if pg == nil || pg.allocated {
+		return nil
+	}
+	compiled, err := nvrtcx.Compile(
+		serveCopyKVBlocksCUDA,
+		nvrtcx.WithName("serve_prefix_copy.cu"),
+		nvrtcx.WithDeviceArch(s.dev),
+	)
+	if err != nil {
+		return fmt.Errorf("compile prefix copy kernel: %w", err)
+	}
+	mod, err := loadCUDAProgram(s.dev, compiled)
+	if err != nil {
+		return fmt.Errorf("load prefix copy module: %w", err)
+	}
+	fn, err := mod.Function("ServeCopyKVBlocks")
+	if err != nil {
+		_ = mod.Close()
+		return fmt.Errorf("lookup ServeCopyKVBlocks: %w", err)
+	}
+	a := cudamem.NewTrackedArena(s.dev, pg.tracker)
+	poolElems := pg.poolBlocks * pg.layers * servePrefixBlockTokens * pg.kvDim
+	totalPairInts := 4 * pg.maxPairsPerHalf
+	pg.kPool = cudamem.AllocIn[uint16](a, "serve-k-prefix-pool", poolElems)
+	pg.vPool = cudamem.AllocIn[uint16](a, "serve-v-prefix-pool", poolElems)
+	pg.pairs = cudamem.AllocIn[int32](a, "serve-prefix-pairs", totalPairInts)
+	if err := a.Err(); err != nil {
+		_ = a.Free()
+		_ = mod.Close()
+		return fmt.Errorf("allocate prefix cache pool: %w", err)
+	}
+	pg.mod = mod
+	pg.copyKernel = fn
+	pg.arena = a
+	pg.hostPairs = make([]int32, totalPairInts)
+	pg.allocated = true
+	return nil
+}
+
+func (s *serveStep) closePrefixCache() error {
+	if s == nil || s.prefixGPU == nil {
+		return nil
+	}
+	var err error
+	if s.prefixGPU.arena != nil {
+		err = errors.Join(err, s.prefixGPU.arena.Free())
+		s.prefixGPU.arena = nil
+	}
+	if s.prefixGPU.mod != nil {
+		err = errors.Join(err, s.prefixGPU.mod.Close())
+		s.prefixGPU.mod = nil
+		s.prefixGPU.copyKernel = nil
+	}
+	s.prefixGPU.allocated = false
+	return err
+}
+
+func (s *serveStep) abortPrefixStep() {
+	if s == nil || s.prefixGPU == nil {
+		return
+	}
+	s.prefixGPU.pendingRestores = s.prefixGPU.pendingRestores[:0]
+	if len(s.prefixGPU.pendingStores) > 0 {
+		s.prefixGPU.pendingStores = s.prefixGPU.pendingStores[:0]
+		s.prefixGPU.state.reset()
+	}
+}
+
+// flushPrefixRestoresAsync copies matched prefix KV blocks from the device
+// pool into active sequence slots on s.stream before prefill attention runs.
+// See the servePrefixGPU doc comment for the one-stream restore-before-store
+// ordering invariant.
+func (s *serveStep) flushPrefixRestoresAsync() error {
+	pg := s.prefixGPU
+	if pg == nil || len(pg.pendingRestores) == 0 {
+		return nil
+	}
+	defer func() { pg.pendingRestores = pg.pendingRestores[:0] }()
+	if err := s.ensurePrefixPool(); err != nil {
+		return err
+	}
+	return s.launchPrefixTransfersAsync(pg.pendingRestores, 0, 0)
+}
+
+// flushPrefixStoresAsync copies newly computed complete 16-token KV blocks
+// from active sequence slots into the device pool on s.stream after all layer
+// attention kernels complete. See the servePrefixGPU doc comment for the
+// one-stream restore-before-store ordering invariant.
+func (s *serveStep) flushPrefixStoresAsync() error {
+	pg := s.prefixGPU
+	if pg == nil || len(pg.pendingStores) == 0 {
+		return nil
+	}
+	defer func() { pg.pendingStores = pg.pendingStores[:0] }()
+	if err := s.ensurePrefixPool(); err != nil {
+		return err
+	}
+	halfOffset := 2 * pg.maxPairsPerHalf
+	return s.launchPrefixTransfersAsync(pg.pendingStores, halfOffset, 1)
+}
+
+func (s *serveStep) launchPrefixTransfersAsync(transfers []servePrefixBlockTransfer, baseIntOffset int, toPool int32) error {
+	pg := s.prefixGPU
+	offset := 0
+	for i := range transfers {
+		tr := &transfers[i]
+		if offset+len(tr.pairs) > 2*pg.maxPairsPerHalf {
+			return fmt.Errorf("prefix transfer pairs %d exceed buffer capacity %d", (offset+len(tr.pairs))/2, pg.maxPairsPerHalf)
+		}
+		tr.off = baseIntOffset + offset
+		tr.count = len(tr.pairs) / 2
+		copy(pg.hostPairs[tr.off:tr.off+len(tr.pairs)], tr.pairs)
+		offset += len(tr.pairs)
+	}
+	if offset == 0 {
+		return nil
+	}
+	if err := pg.pairs.Slice(baseIntOffset, baseIntOffset+offset).CopyFromHostAsync(pg.hostPairs[baseIntOffset:baseIntOffset+offset], s.stream); err != nil {
+		return fmt.Errorf("copy prefix block pairs: %w", err)
+	}
+	for i := range transfers {
+		tr := transfers[i]
+		if tr.count == 0 {
+			continue
+		}
+		pairSlice := pg.pairs.Slice(tr.off, tr.off+2*tr.count)
+		err := cudalaunch.OwnedKernel(pg.copyKernel).On(s.stream).
+			Grid(uint32(tr.count), uint32(pg.layers), 1).
+			Block(256, 1, 1).
+			Launch(
+				s.kCache, s.vCache,
+				pg.kPool, pg.vPool,
+				pairSlice,
+				int32(tr.slot), int32(pg.layers), int32(pg.maxSeq), int32(pg.kvDim), toPool,
+			)
+		if err != nil {
+			return fmt.Errorf("launch ServeCopyKVBlocks(toPool=%d): %w", toPool, err)
+		}
+	}
+	return nil
+}
+
+func (b *serveBackend) preparePromptPrefixLocked(p *servePrompt, enabled bool) {
+	p.prefixChecked = true
+	if !enabled || b.step == nil || b.step.prefixGPU == nil {
+		return
+	}
+	match := b.step.prefixGPU.state.observePrompt(p.tokens, true)
+	if match.CachedTokens <= 0 || len(match.Blocks) == 0 {
+		return
+	}
+	pairs := make([]int32, 0, 2*len(match.Blocks))
+	for seqBlk, poolBlk := range match.Blocks {
+		if remap, ok := b.step.prefixGPU.remapRestoreSlot[seqBlk]; ok {
+			poolBlk = remap
+		}
+		pairs = append(pairs, int32(seqBlk), int32(poolBlk))
+	}
+	b.step.prefixGPU.pendingRestores = append(b.step.prefixGPU.pendingRestores, servePrefixBlockTransfer{
+		slot:  p.seq.slot,
+		pairs: pairs,
+	})
+	p.next = match.SuffixStart
+}
+
+func (b *serveBackend) queuePromptPrefixStores(p *servePrompt, enabled bool) {
+	if !enabled || b.step == nil || b.step.prefixGPU == nil {
+		return
+	}
+	writes := b.step.prefixGPU.state.storeBlocks(p.tokens, p.next)
+	if len(writes) == 0 {
+		return
+	}
+	pairs := make([]int32, 0, 2*len(writes))
+	for _, w := range writes {
+		pairs = append(pairs, int32(w.BlockIndex), int32(w.PoolSlot))
+	}
+	b.step.prefixGPU.pendingStores = append(b.step.prefixGPU.pendingStores, servePrefixBlockTransfer{
+		slot:  p.seq.slot,
+		pairs: pairs,
+	})
+}
+
+func (b *serveBackend) prefixCacheEnabled() bool {
+	if b == nil {
+		return false
+	}
+	if snap := b.stepSnapshot(context.Background()); snap != nil {
+		return snap.Prefill.PrefixCache
+	}
+	if b.step != nil && b.step.runtimeSnapshot != nil {
+		return b.step.runtimeSnapshot.Prefill.PrefixCache
+	}
+	return false
+}
+
+func (b *serveBackend) prefixCacheMetrics() (PrefixCacheMetrics, bool) {
+	if b == nil || b.step == nil || b.step.prefixGPU == nil || !b.prefixCacheEnabled() {
+		return PrefixCacheMetrics{}, false
+	}
+	return b.step.prefixGPU.state.prefixCacheMetrics(), true
+}
+
+func (b *serveBackend) servePrefixTokenCounters() (hitsTokens, totalTokens uint64, hitRate float64) {
+	if b == nil || b.step == nil || b.step.prefixGPU == nil {
+		return 0, 0, 0
+	}
+	return b.step.prefixGPU.state.counters()
+}
+
+// corruptPrefixPoolSlotKV overwrites the GPU KV data stored in poolSlot with
+// non-zero garbage without updating the host hash index, for negative-control
+// parity testing.
+func (b *serveBackend) corruptPrefixPoolSlotKV(poolSlot int) error {
+	if b == nil || b.step == nil || b.step.prefixGPU == nil {
+		return fmt.Errorf("prefix cache unavailable")
+	}
+	pg := b.step.prefixGPU
+	if !pg.allocated || poolSlot < 0 || poolSlot >= pg.poolBlocks {
+		return fmt.Errorf("pool slot %d not allocated", poolSlot)
+	}
+	blockElems := pg.layers * servePrefixBlockTokens * pg.kvDim
+	start := poolSlot * blockElems
+	garbage := make([]uint16, blockElems)
+	for i := range garbage {
+		if i%2 == 0 {
+			garbage[i] = 0x4200
+		} else {
+			garbage[i] = 0xc200
+		}
+	}
+	return b.step.dev.WithContext(func() error {
+		if err := pg.kPool.Slice(start, start+blockElems).CopyFromHost(garbage); err != nil {
+			return err
+		}
+		return pg.vPool.Slice(start, start+blockElems).CopyFromHost(garbage)
+	})
+}

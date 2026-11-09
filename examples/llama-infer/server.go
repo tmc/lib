@@ -208,13 +208,16 @@ type PrecisionTelemetry struct {
 
 // CapabilityTelemetry makes an unsupported runtime measurement explicit.
 type CapabilityTelemetry struct {
-	State       string `json:"state"`
-	Reason      string `json:"reason"`
-	Entries     int    `json:"entries,omitempty"`
-	Bytes       int64  `json:"bytes,omitempty"`
-	Hits        int64  `json:"hits,omitempty"`
-	Misses      int64  `json:"misses,omitempty"`
-	SavedTokens int64  `json:"saved_tokens,omitempty"`
+	State       string  `json:"state"`
+	Reason      string  `json:"reason"`
+	Entries     int     `json:"entries,omitempty"`
+	Bytes       int64   `json:"bytes,omitempty"`
+	Hits        int64   `json:"hits,omitempty"`
+	Misses      int64   `json:"misses,omitempty"`
+	SavedTokens int64   `json:"saved_tokens,omitempty"`
+	HitsTokens  uint64  `json:"prefix_cache_hits_tokens,omitempty"`
+	TotalTokens uint64  `json:"prefix_cache_total_tokens,omitempty"`
+	HitRate     float64 `json:"prefix_cache_hit_rate,omitempty"`
 }
 
 // RooflineTelemetry describes nominal hardware ceilings and workload points.
@@ -295,6 +298,7 @@ type TelemetryServer struct {
 	settings          *servesettings.Manager
 	settingsCancel    context.CancelFunc
 	settingsDone      chan struct{}
+	prefixState       *servePrefixCacheState
 }
 
 // RecordGeneration appends a completed generation event with node routing attribution.
@@ -355,6 +359,7 @@ func NewTelemetryServer(engine *ModelEngine, cfg Config) *TelemetryServer {
 		mux:              http.NewServeMux(),
 		syncJobs:         make(map[string]*SyncJobStatus),
 		requestScheduler: newRequestSlotScheduler(1),
+		prefixState:      newServePrefixCacheState(servePrefixPoolBlocks, 0),
 	}
 	s.settings, s.continuousInitErr = newRuntimeSettings(cfg)
 	if s.settings != nil {
@@ -649,6 +654,7 @@ func (s *TelemetryServer) routes() {
 	// GPU hardware FlightRecorder profile endpoint
 	s.mux.HandleFunc("/debug/pprof/gpu", s.handlePprof)
 	s.mux.HandleFunc("/debug/traces", s.tracer.handleMetrics)
+	s.mux.HandleFunc("/metrics", s.handlePrometheusMetrics)
 }
 
 // GraphPlan describes the small E-Graph expression used to select the active
@@ -1314,14 +1320,18 @@ func (s *TelemetryServer) memoryTelemetry() MemoryTelemetryResponse {
 		}
 	}
 	if prefixAvailable {
+		hitsToks, totalToks, hitRate := s.prefixTokenCounters()
 		response.PrefixCache = CapabilityTelemetry{
 			State:       "observed",
-			Reason:      "bounded snapshots are captured from and restored into active KV buffers",
+			Reason:      s.prefixCacheTelemetryReason(),
 			Entries:     prefix.Entries,
 			Bytes:       prefix.Bytes,
 			Hits:        prefix.Hits,
 			Misses:      prefix.Misses,
 			SavedTokens: prefix.SavedTokens,
+			HitsTokens:  hitsToks,
+			TotalTokens: totalToks,
+			HitRate:     hitRate,
 		}
 	}
 	if dtypes := s.engine.precisionTelemetry(); len(dtypes) > 0 {

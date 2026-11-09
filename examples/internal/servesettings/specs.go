@@ -56,6 +56,7 @@ var settingSpecs = []Spec{
 	live("serve.untiled_prefill_attn", "prefill", "UntiledAttention", "serve-untiled", "bool", false, "false|true", "", "live_next_step", "warm_before_activation"),
 	live("serve.eager", "prefill", "Eager", "serve-eager", "bool", false, "false|true", "", "live_next_step", "warm_before_activation"),
 	live("serve.pre_capture_graphs", "prefill", "PreCaptureGraphs", "serve-pre-capture-graphs", "bool", false, "false|true", "", "live_next_step", "warm_before_activation"),
+	live("serve.prefix_cache", "prefill", "PrefixCache", "serve-prefix-cache", "bool", false, "false|true", "", "live_next_step", "none"),
 	restart("serve.pageable_io", "prefill", "PageableIO", "serve-pageable-io", "bool", false, "false|true", "selects host staging allocations at startup"),
 	restart("serve.sync_detokenize", "prefill", "SyncDetokenize", "serve-sync-detokenize", "bool", false, "false|true", "selects the scheduler detokenizer worker for its lifetime"),
 	live("serve.host_timing", "tracing", "HostTiming", "serve-host-timing", "bool", false, "false|true", "", "live_next_step", "none"),
