@@ -19,6 +19,13 @@
 // position to verify intra-step handoffs and circular slot (step % N) reuse
 // against [PipelineIKETDAG].
 //
+// The mbarrier and async-copy emitters cover the synchronization Triton Gluon
+// kernels use: [EmitMBarrierArrive] and [EmitMBarrierExpectTx] (local or, for a
+// shared::cluster address, remote), [EmitArriveExpectTxRemote],
+// [EmitMBarrierInvalidate], [EmitFenceProxyAsync], [EmitClusterBarrier], and
+// for Ampere-style copies [CPAsyncSpec] (with zero-fill), cp.async group
+// commit and wait, and [EmitCPAsyncMBarrierArrive].
+//
 // # Hardware Grounding
 //
 // Grounded in sm_100 and sm_121a (Blackwell) where TMA (cp.async.bulk.tensor.2d),
