@@ -65,12 +65,6 @@ func runEngineSteps(prompt []int32, steps, maxSeq int, reset, drain func() error
 	return generateEngineSteps(prompt, steps, maxSeq, drain, prefill, decode, emit, now)
 }
 
-// egraphIKETTracer traces eg's decode steps with IKET, those sample keeps.
-// An untraced step skips the IKET reset, synchronization and drain; its
-// host time joins the gap of untraced steps the next traced step reports.
-//
-// With telemetry, a traced step that closes a telemetry step group
-// carries the group's window on its step span.
 // egraphIKETStepIO is the device boundary: begin resets and synchronizes
 // IKET buffers; end drains their records. Sampling stays in the tracer.
 type egraphIKETStepIO interface {
@@ -78,6 +72,12 @@ type egraphIKETStepIO interface {
 	iketEnd(*ModelConfig, int, int) error
 }
 
+// egraphIKETTracer traces the decode steps selected by sample with IKET.
+// An untraced step skips the IKET reset, synchronization and drain; its
+// host time joins the gap of untraced steps the next traced step reports.
+//
+// With telemetry, a traced step that closes a telemetry step group
+// carries the group's window on its step span.
 type egraphIKETTracer struct {
 	stepIO egraphIKETStepIO // nil uses eg
 

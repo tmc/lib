@@ -54,6 +54,14 @@ from monitor timestamps immediately around that arm. It does not attach new
 telemetry to old durations. Missing monitors, callbacks, or windows, trial
 errors, and clock-gate failures reject promotion.
 
+This is an integration seam, not a production qualification result. No in-tree
+production caller currently sets `HoldoutGateConfig.Telemetry`; its callers
+that supply fresh telemetry are tests. `RunArm` receives only the arm choice,
+and the gate does not bind the code executed by that callback to
+`ExpectedCandidateDigest`. Connecting a production arm runner and binding its
+executable/source identity to that digest remain follow-ups. A passing fixture
+or an independently enabled monitor does not close either gap.
+
 Each arm must last long enough to obtain at least five total samples and five
 clock readings. Effective coverage must reach 80%: the monitor's time coverage
 (the fraction of the arm covered by retained sample periods) multiplied by the
