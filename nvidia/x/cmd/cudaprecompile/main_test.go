@@ -167,7 +167,6 @@ func TestErrors(t *testing.T) {
 		{"var", []string{"-pkg=p", "-var=a-b", "a.cu"}, "invalid -var"},
 		{"exact with ptx", []string{"-pkg=p", "-exact", "-ptx=compute_89", "a.cu"}, "-exact never uses -ptx code"},
 		{"noimage without tag", []string{"-pkg=p", "-noimage", "a.cu"}, "-noimage needs -tag"},
-		{"noimage with check", []string{"-pkg=p", "-noimage", "-check", "-tag=x", "a.cu"}, "exclusive"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

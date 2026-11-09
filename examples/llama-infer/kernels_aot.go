@@ -24,7 +24,8 @@ import "github.com/tmc/lib/nvidia/x/nvrtcx"
 // no PTX, which an exact image never uses. A host whose NVRTC lacks a target can run the command
 // with a shorter -arch; devices it omits then compile at startup. That
 // rewrites the committed binding, which records -arch, so don't commit it.
-// cudaprecompile -check reports whether the files are current.
+// cudaprecompile -check reports whether the files are current, and
+// -check -noimage, which needs no CUDA, whether the bindings are.
 // cudaprecompile -noimage rewrites only the committed bindings
 // (serve_aot.go, serve_iket_aot.go, forward_aot.go) and needs no CUDA.
 //

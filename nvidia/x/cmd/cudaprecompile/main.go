@@ -89,9 +89,6 @@ func parse(args []string, stderr io.Writer) (*config, error) {
 	if c.tagBind && c.tag == "" {
 		return nil, fmt.Errorf("-tagbinding needs -tag")
 	}
-	if c.noImage && c.check {
-		return nil, fmt.Errorf("-noimage and -check are exclusive")
-	}
 	if c.out == "" {
 		c.out = strings.TrimSuffix(c.sources[0], path.Ext(c.sources[0])) + "_precompiled.go"
 	}
@@ -308,6 +305,7 @@ func (c *config) prepare(dir string) (*generated, error) {
 		Tag:        c.tag,
 		Exact:      c.exact,
 		TagBinding: c.tagBind,
+		NoImage:    c.noImage,
 		Image:      path.Base(stem) + ".bin",
 		Out:        out,
 		Stem:       stem,
@@ -400,6 +398,9 @@ func check(dir, out, imageFile string, g *generated, stdout io.Writer) error {
 		if !bytes.Equal(old, src) {
 			return stale(out)
 		}
+		if g.NoImage {
+			return nil
+		}
 
 		old, err = os.ReadFile(filepath.Join(dir, imageFile))
 		if err != nil || !bytes.Contains(old, []byte(g.header())) {
@@ -430,6 +431,7 @@ type generated struct {
 	ImageSum                                         string // digest of the image bytes
 	Out, Stem                                        string // paths of the binding and, less .go, its image
 	TagBinding                                       bool
+	NoImage                                          bool // with -check, check only the binding
 	Exact                                            bool
 	Config                                           *precompile.Config
 	Names                                            map[string]string

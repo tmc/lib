@@ -37,6 +37,10 @@ func TestNoImage(t *testing.T) {
 	}
 	goVet(t, dir)
 
+	// Without CUDA, -check -noimage confirms the binding alone.
+	if err := run(append([]string{"-check", "-noimage"}, args...), dir, io.Discard, io.Discard); err != nil {
+		t.Fatalf("-check -noimage after -noimage = %v", err)
+	}
 	var out bytes.Buffer
 	if err := run(append([]string{"-check"}, args...), dir, &out, io.Discard); err != errStale || !strings.Contains(out.String(), "scale_precompiled_image.go is out of date") {
 		t.Fatalf("-check without image = %v, %q; want the image file out of date", err, out.String())
@@ -102,7 +106,16 @@ func TestNoImage(t *testing.T) {
 		t.Fatalf("-check after header edit = %v, %q; want the image file out of date", err, out.String())
 	}
 
-	// A flag change rewrites the binding.
+	// -check -noimage ignores the image; the full -check does not.
+	if err := run(append([]string{"-check", "-noimage"}, args...), dir, io.Discard, io.Discard); err != nil {
+		t.Fatalf("-check -noimage with a stale image = %v", err)
+	}
+
+	// A flag change rewrites the binding, which -check -noimage sees.
+	out.Reset()
+	if err := run([]string{"-check", "-noimage", "-pkg=p", "-arch=sm_89", "-DFACTOR=2.0f", "-tag=aot && !noaot", "-exact", "scale.cu"}, dir, &out, io.Discard); err != errStale || !strings.Contains(out.String(), "scale_precompiled.go is out of date") {
+		t.Fatalf("-check -noimage with other flags = %v, %q; want the binding out of date", err, out.String())
+	}
 	out.Reset()
 	if err := run([]string{"-check", "-pkg=p", "-arch=sm_89", "-DFACTOR=2.0f", "-tag=aot && !noaot", "-exact", "scale.cu"}, dir, &out, io.Discard); err != errStale || !strings.Contains(out.String(), "scale_precompiled.go is out of date") {
 		t.Fatalf("-check with other flags = %v, %q; want the binding out of date", err, out.String())

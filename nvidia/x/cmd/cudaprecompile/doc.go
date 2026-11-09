@@ -79,7 +79,8 @@
 //	-noimage
 //		With -tag, write only the binding. It needs no CUDA libraries,
 //		so a host without them can write the binding and a CUDA host
-//		can build the image later.
+//		can build the image later. With -check, it checks only the
+//		binding, so CI without CUDA can confirm the binding is current.
 //	-check
 //		Report whether the generated files are out of date, without
 //		writing them. Exits 1 if they are. It compares the inputs
