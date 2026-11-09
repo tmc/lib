@@ -28,4 +28,11 @@
 // source authenticity, native/backend qualification or physical-time correlation.
 // The legacy scalar window APIs return scalar summaries only; mixed histogram
 // boundaries reduce scalar coverage and carry a reason. Replay is unchanged.
+//
+// A Monitor samples one GPU's clocks, temperature, power, utilization, memory
+// and clocks event reasons on its own goroutine into a bounded ring. Its
+// Window summarizes the samples within a trace span, Attrs turns the summary
+// into cudaotlp span attributes, and Stable flags A/B arms whose SM clocks
+// differ. Sample times are NVML query times on the host monotonic clock, not
+// sensor times.
 package nvtelemetry
