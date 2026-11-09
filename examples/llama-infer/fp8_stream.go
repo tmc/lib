@@ -7,6 +7,7 @@ import (
 	"math"
 	"slices"
 
+	"github.com/tmc/lib/nvidia/x/cudamem"
 	"github.com/tmc/lib/nvidia/x/safetensors"
 )
 
@@ -184,6 +185,37 @@ type fp8Device interface {
 	putFP8(op fp8Op, r0 int, q []byte) error
 	// putScales copies scales into the scale buffer from index off.
 	putScales(off int, s []float32) error
+}
+
+// fp8Weights holds the serving step's fp8 projections and their scales in
+// the layout newServeStep reads, loaded by streamFP8Weights.
+type fp8Weights struct {
+	layout fp8Layout
+	mats   [fp8Matrices]cudamem.Slice[byte]
+	scales cudamem.Slice[float32]
+	minW   []fp8LayerMinW
+}
+
+// bytes returns the device memory the projections and scales occupy.
+func (w *fp8Weights) bytes() int {
+	if w == nil {
+		return 0
+	}
+	return w.layout.weightBytes()
+}
+
+// stepScales returns the weight scale buffer of a serving step over w, or
+// over own, the buffer of a step that quantizes the weights itself, when w
+// is nil. Scale 0 is the unit scale the cuBLASLt plans read: streamFP8Weights
+// wrote it into w's buffer, and stepScales writes it into own.
+func (w *fp8Weights) stepScales(own cudamem.Slice[float32]) (cudamem.Slice[float32], error) {
+	if w != nil {
+		return w.scales, nil
+	}
+	if err := own.Slice(0, 1).CopyFromHost([]float32{1}); err != nil {
+		return cudamem.Slice[float32]{}, fmt.Errorf("write unit scale: %w", err)
+	}
+	return own, nil
 }
 
 // An fp8Source is the part of a safetensors checkpoint the loader reads.

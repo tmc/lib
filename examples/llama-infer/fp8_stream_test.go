@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudamem"
 	"github.com/tmc/lib/nvidia/x/safetensors"
 )
 
@@ -555,6 +556,19 @@ func TestStreamFP8Rejects(t *testing.T) {
 				t.Fatalf("load = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// TestFP8StepScalesLoaded checks that a serving step over weights from
+// loadFP8Weights takes their scale buffer and writes nothing into its own,
+// which it never allocates: -precision fp8 once panicked at startup writing
+// the unit scale into that empty buffer. TestStreamFP8PreQuantized checks
+// that the loaded buffer holds the unit scale.
+func TestFP8StepScalesLoaded(t *testing.T) {
+	cfg := fp8TinyConfig
+	w := &fp8Weights{layout: newFP8Layout(&cfg)}
+	if _, err := w.stepScales(cudamem.Slice[float32]{}); err != nil {
+		t.Fatalf("stepScales: %v", err)
 	}
 }
 

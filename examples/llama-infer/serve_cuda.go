@@ -508,7 +508,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
 	if s.fp8 {
-		if err := s.wScales.Slice(0, 1).CopyFromHost([]float32{1}); err != nil {
+		if s.wScales, err = w.fp8w.stepScales(s.wScales); err != nil {
 			return nil, fmt.Errorf("serve step: %w", err)
 		}
 	}

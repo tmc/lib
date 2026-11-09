@@ -14,23 +14,6 @@ import (
 	"github.com/tmc/lib/nvidia/x/safetensors"
 )
 
-// fp8Weights holds the serving step's fp8 projections and their scales in
-// the layout newServeStep reads, loaded by streamFP8Weights.
-type fp8Weights struct {
-	layout fp8Layout
-	mats   [fp8Matrices]cudamem.Slice[byte]
-	scales cudamem.Slice[float32]
-	minW   []fp8LayerMinW
-}
-
-// bytes returns the device memory the projections and scales occupy.
-func (w *fp8Weights) bytes() int {
-	if w == nil {
-		return 0
-	}
-	return w.layout.weightBytes()
-}
-
 // loadFP8Weights loads the checkpoint in dir for the fp8 serving step. The
 // embedding table and norms are uploaded in bfloat16 and the projections
 // in float8_e4m3fn, one tensor at a time, so that the device never holds
@@ -235,7 +218,6 @@ func (s *serveStep) adoptFP8(w *GPUModelWeights) error {
 	if len(f.minW) != len(w.Layers) {
 		return fmt.Errorf("fp8 weights hold %d layers, model has %d", len(f.minW), len(w.Layers))
 	}
-	s.wScales = f.scales
 	l := f.layout
 	at := func(m fp8Matrix, i int) driver.DevicePtr {
 		n := l.rows(m) * l.cols(m)
