@@ -405,7 +405,17 @@ func NewTelemetryServer(engine *ModelEngine, cfg Config) *TelemetryServer {
 		}
 	}
 	tb, ok := s.continuousEngine.(requestTraceBackend)
-	s.tracer = newRequestTracer(cfg.TraceRequests, ok && tb.tracesRequests())
+	traceRequests := cfg.TraceRequests
+	if s.settings != nil {
+		if t, err := effectiveServeTracingSettings(s.settings.Snapshot()); err == nil {
+			traceRequests.Enabled = t.RequestsEnabled
+			traceRequests.Dir = t.RequestsDir
+			traceRequests.Token = t.RequestsToken
+			traceRequests.MaxConcurrent = t.RequestsMaxConcurrent
+			traceRequests.MaxStepsPerSecond = t.RequestsMaxStepsPerSec
+		}
+	}
+	s.tracer = newRequestTracer(traceRequests, ok && tb.tracesRequests())
 	s.startSettingsSource()
 	s.routes()
 	return s

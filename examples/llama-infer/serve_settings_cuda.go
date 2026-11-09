@@ -43,7 +43,12 @@ func (b *serveBackend) setSettings(m *servesettings.Manager) error {
 	if err := b.step.tp.validateSettings(next); err != nil {
 		return err
 	}
-	prepared, err := b.step.prepareStepLog(next.Tracing.StepLogPath)
+	tracing, err := effectiveServeTracingSettings(next)
+	if err != nil {
+		return err
+	}
+	prepared, err := b.step.prepareStepLog(tracing.StepLogPath)
+
 	if err != nil {
 		return err
 	}
@@ -85,7 +90,15 @@ func (b *serveBackend) transitionSettings(ctx context.Context, prev, next *serve
 	if prev.Prefill.PageableIO != next.Prefill.PageableIO {
 		return fmt.Errorf("serve.pageable_io requires restart: changes host staging allocation")
 	}
-	for _, path := range []string{next.Tracing.IKETOTLPOut, next.Tracing.IKETPerfettoOut} {
+	nextTrace, err := effectiveServeTracingSettings(next)
+	if err != nil {
+		return err
+	}
+	prevTrace, err := effectiveServeTracingSettings(prev)
+	if err != nil {
+		return err
+	}
+	for _, path := range []string{nextTrace.IKETOTLPOut, nextTrace.IKETPerfettoOut} {
 		if path == "" {
 			continue
 		}
@@ -98,9 +111,9 @@ func (b *serveBackend) transitionSettings(ctx context.Context, prev, next *serve
 		}
 	}
 	var openedLogger *serveStepLogger
-	if prev.Tracing.StepLogPath != next.Tracing.StepLogPath && next.Tracing.StepLogPath != "" {
+	if prevTrace.StepLogPath != nextTrace.StepLogPath && nextTrace.StepLogPath != "" {
 		var err error
-		openedLogger, err = newServeStepLogger(next.Tracing.StepLogPath)
+		openedLogger, err = newServeStepLogger(nextTrace.StepLogPath)
 		if err != nil {
 			return err
 		}
@@ -128,8 +141,7 @@ func (b *serveBackend) transitionSettings(ctx context.Context, prev, next *serve
 		return err
 	}
 	var prepared *serveStepLogPreparation
-	var err error
-	if prev.Tracing.StepLogPath != next.Tracing.StepLogPath {
+	if prevTrace.StepLogPath != nextTrace.StepLogPath {
 		prepared, err = b.step.prepareStepLogWithLogger(openedLogger)
 		if err != nil {
 			return err

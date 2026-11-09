@@ -104,6 +104,8 @@ const (
 // The output and down projections accumulate into the float32 residual
 // stream (beta = 1), so the residual adds cost nothing.
 type serveStep struct {
+	iketNoSubStages bool
+	telemetry       *gpuMonitor
 	verifying       bool // consecutive speculative rows use the single-row causal attention path
 	kernelResources map[string]serveKernelResource
 	rooflineCeiling *cudaotlp.RooflineCeiling
@@ -388,20 +390,19 @@ func newServeStepWithSettingsIKET(dev *cuda.Device, tracker *cudamem.Tracker, w 
 	if snapshot == nil {
 		snapshot = defaultServeSettingsSnapshot()
 	}
-	if withIKET && !snapshot.Tracing.RequestsEnabled {
-		bootstrap := *snapshot
-		bootstrap.Tracing.RequestsEnabled = true
-		snapshot = &bootstrap
-	}
-	return newServeStepWithSettings(dev, tracker, w, cfg, slots, snapshot)
+	return newServeStepWithSettings(dev, tracker, w, cfg, slots, snapshot, withIKET)
 }
 
-func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int, snapshot *servesettings.Snapshot) (_ *serveStep, err error) {
+func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int, snapshot *servesettings.Snapshot, withIKET ...bool) (_ *serveStep, err error) {
 	if snapshot == nil {
 		snapshot = defaultServeSettingsSnapshot()
 	}
 	if err := snapshot.Validate(); err != nil {
 		return nil, fmt.Errorf("serve step settings: %w", err)
+	}
+	t, err := effectiveServeTracingSettings(snapshot)
+	if err != nil {
+		return nil, err
 	}
 	if w == nil || w.DType() != WeightBF16 {
 		return nil, errors.New("serve step: needs bfloat16 weights")
@@ -448,7 +449,8 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 	if s.stream, err = dev.NewStream(); err != nil {
 		return nil, fmt.Errorf("serve step: stream: %w", err)
 	}
-	if s.mod, err = loadServeKernels(dev, !snapshot.Tracing.RequestsEnabled && !snapshot.Tracing.IKETEnabled && snapshot.Tracing.IKETOTLPOut == "" && snapshot.Tracing.IKETPerfettoOut == ""); err != nil {
+	s.iketNoSubStages = !serveIKETSettingsSubStages(snapshot)
+	if s.mod, err = loadServeKernels(dev, !(len(withIKET) > 0 && withIKET[0]) && !t.RequestsEnabled && !t.IKETEnabled && t.IKETOTLPOut == "" && t.IKETPerfettoOut == "", s.iketNoSubStages); err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
 	if err := cudalaunch.BindOwned(s.mod, &s.k); err != nil {
@@ -688,7 +690,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 	if err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
-	if snapshot.Tracing.IKETEnabled || snapshot.Tracing.IKETOTLPOut != "" || snapshot.Tracing.IKETPerfettoOut != "" {
+	if !t.RequestsEnabled && (t.IKETEnabled || t.IKETOTLPOut != "" || t.IKETPerfettoOut != "") {
 		traceConfig, err := serveIKETConfig(snapshot)
 		if err != nil {
 			return nil, fmt.Errorf("serve step: trace settings: %w", err)
@@ -836,6 +838,10 @@ func (s *serveStep) close() error {
 	if s.reqTrace != nil {
 		err = errors.Join(err, s.reqTrace.close())
 		s.reqTrace = nil
+	}
+	if s.telemetry != nil {
+		s.telemetry.close()
+		s.telemetry = nil
 	}
 	if s.stepLog != nil {
 		err = errors.Join(err, s.stepLog.close())
@@ -1175,13 +1181,14 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 			if err == nil && sh.sampled {
 				err = s.sampler.params.Slice(0, sh.outputs).CopyFromHostAsync(s.sampleHost[:sh.outputs], s.stream)
 			}
-			if err == nil && s.iket != nil && (s.runtimeSnapshot == nil || s.runtimeSnapshot.Tracing.IKETEnabled) {
+			if err == nil && s.iket != nil && (s.runtimeSnapshot == nil || s.tracingSettings().IKETEnabled) {
+
 				if s.correlating() {
 					cudaprof.DoOp(stepCtx, "iket_reset", func(context.Context) {
-						err = s.iket.resetAsync(s.stream)
+						_, err = s.iket.beginStep(s.runtimeSnapshot, s.traceStepID, s.stream)
 					})
 				} else {
-					err = s.iket.resetAsync(s.stream)
+					_, err = s.iket.beginStep(s.runtimeSnapshot, s.traceStepID, s.stream)
 				}
 			}
 			if err == nil && s.reqTrace != nil {
@@ -1203,7 +1210,7 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 					} else {
 						err = exec.Launch(s.stream)
 					}
-					if err == nil && s.iket != nil && (s.runtimeSnapshot == nil || s.runtimeSnapshot.Tracing.IKETEnabled) {
+					if err == nil && s.iket != nil && (s.runtimeSnapshot == nil || s.tracingSettings().IKETEnabled) {
 						s.iket.noteGraphLaunch(sh, len(s.layers))
 					}
 				} else {
@@ -1292,6 +1299,9 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 		}
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
+	if s.telemetry != nil {
+		s.telemetry.step()
+	}
 	if s.hostTiming {
 		s.hostTimings = append(s.hostTimings, ht)
 	}
@@ -1306,7 +1316,7 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 			ht:           ht,
 		}
 	}
-	if s.iket != nil && (s.runtimeSnapshot == nil || s.runtimeSnapshot.Tracing.IKETEnabled) && (s.iket.otlpOut != "" || s.iket.perfettoOut != "") {
+	if s.iket != nil && (s.runtimeSnapshot == nil || s.tracingSettings().IKETEnabled) && (s.iket.otlpOut != "" || s.iket.perfettoOut != "") {
 		if err := s.exportStepOTLP(ctx, sh, len(rows), graphHit); err != nil {
 			return nil, fmt.Errorf("serve step otlp: %w", err)
 		}

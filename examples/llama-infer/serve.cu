@@ -331,8 +331,13 @@ __device__ __forceinline__ void serve_iket_sub_end() {
 
 #define SERVE_IKET_BEGIN(id) serve_iket_begin(id);
 #define SERVE_IKET_END() serve_iket_end();
+#if defined(SERVE_IKET_NO_SUBSTAGES)
+#define SERVE_IKET_SUB_BEGIN(id)
+#define SERVE_IKET_SUB_END()
+#else
 #define SERVE_IKET_SUB_BEGIN(id) serve_iket_sub_begin(id);
 #define SERVE_IKET_SUB_END() serve_iket_sub_end();
+#endif
 #endif
 #line 19
 #define WARP 32

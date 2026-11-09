@@ -243,7 +243,11 @@ func serveSwiGLUFP8Threads(inter int) uint32 {
 
 func (s *serveStep) tracingSettings() servesettings.Tracing {
 	if s != nil && s.runtimeSnapshot != nil {
-		return s.runtimeSnapshot.Tracing
+		t, err := effectiveServeTracingSettings(s.runtimeSnapshot)
+		if err == nil {
+			t.IKETEnabled = t.IKETEnabled || t.IKETOTLPOut != "" || t.IKETPerfettoOut != ""
+			return t
+		}
 	}
 	return defaultServeSettingsSnapshot().Tracing
 }
@@ -278,14 +282,14 @@ func defaultServeIKETDeepConfig() iket.Config {
 	}
 }
 
-func compileServeKernels(dev *cuda.Device, disableIKET bool) (*nvrtcx.CompiledModule, error) {
-	return nvrtcx.Compile(serveKernelsCUDA, serveKernelOptions(nvrtcx.WithDeviceArch(dev), disableIKET)...)
+func compileServeKernels(dev *cuda.Device, disableIKET bool, noSub ...bool) (*nvrtcx.CompiledModule, error) {
+	return nvrtcx.Compile(serveKernelsCUDA, serveKernelOptions(nvrtcx.WithDeviceArch(dev), disableIKET, noSub...)...)
 }
 
 // serveKernelOptions returns the NVRTC options for serve.cu, with arch
 // selecting the target. The precompiled images in serve_aot.go and
 // serve_iket_aot.go must use the same defines.
-func serveKernelOptions(arch nvrtcx.Option, disableIKET bool) []nvrtcx.Option {
+func serveKernelOptions(arch nvrtcx.Option, disableIKET bool, noSub ...bool) []nvrtcx.Option {
 	opts := []nvrtcx.Option{
 		nvrtcx.WithName("llama_serve.cu"),
 		arch,
@@ -294,6 +298,9 @@ func serveKernelOptions(arch nvrtcx.Option, disableIKET bool) []nvrtcx.Option {
 		opts = append(opts, nvrtcx.WithDefines("CUDAPROFILE_DISABLE=1"))
 	} else {
 		opts = append(opts, nvrtcx.WithDefines("LLAMA_SERVE_IKET=1"))
+	}
+	if !disableIKET && len(noSub) > 0 && noSub[0] {
+		opts = append(opts, nvrtcx.WithDefines("SERVE_IKET_NO_SUBSTAGES=1"))
 	}
 	return opts
 }
@@ -312,43 +319,47 @@ extern "C" __global__ void ServeGEMMTimestampTick(unsigned long long* out, int s
 `
 
 type serveIKET struct {
-	mod                *cuda.Module
-	cfg                iket.Config
-	subStages          bool
-	gemmTimestamps     bool
-	ringSize           int
-	ringHead           int
-	ringCount          int
-	lastSlot           int
-	devBuf             cudamem.Slice[byte]
-	devRing            []cudamem.Slice[byte]
-	hostInit           []byte
-	hostDrain          []byte
-	hostRing           [][]byte
-	liveConsumers      []*iket.LiveConsumer
-	gemmTSMod          *cuda.Module
-	gemmTSKernel       *cuda.Kernel
-	devGEMMTicks       cudamem.Slice[uint64]
-	hostGEMMTicksInit  []uint64
-	hostGEMMTicksDrain []uint64
-	lastGEMMTicks      [][2]uint64
-	graphLaunchesSeen  uint64
-	graphLaunchesTimed uint64
-	gemmNodesSeen      uint64
-	gemmNodesTimed     uint64
-	pendingLaunchSeen  bool
-	pendingGEMMsSeen   uint64
-	otlpOut            string
-	perfettoOut        string
-	perfettoSpans      []cudaotlp.Span
-	traceID            string
-	sessionSpanID      string
-	sessionEmitted     bool
-	stepSeq            int
-	cal                *iket.ClockCalibration
-	tsBracket          *serveTimestampBracket
-	lastGraphHit       bool
-	hasLastGraph       bool
+	probes                         *serveProbeOps
+	selectionSet, selected, parked bool
+	earlyRate                      int
+	sampleIndex, stepsSeen         uint64
+	mod                            *cuda.Module
+	cfg                            iket.Config
+	subStages                      bool
+	gemmTimestamps                 bool
+	ringSize                       int
+	ringHead                       int
+	ringCount                      int
+	lastSlot                       int
+	devBuf                         cudamem.Slice[byte]
+	devRing                        []cudamem.Slice[byte]
+	hostInit                       []byte
+	hostDrain                      []byte
+	hostRing                       [][]byte
+	liveConsumers                  []*iket.LiveConsumer
+	gemmTSMod                      *cuda.Module
+	gemmTSKernel                   *cuda.Kernel
+	devGEMMTicks                   cudamem.Slice[uint64]
+	hostGEMMTicksInit              []uint64
+	hostGEMMTicksDrain             []uint64
+	lastGEMMTicks                  [][2]uint64
+	graphLaunchesSeen              uint64
+	graphLaunchesTimed             uint64
+	gemmNodesSeen                  uint64
+	gemmNodesTimed                 uint64
+	pendingLaunchSeen              bool
+	pendingGEMMsSeen               uint64
+	otlpOut                        string
+	perfettoOut                    string
+	perfettoSpans                  []cudaotlp.Span
+	traceID                        string
+	sessionSpanID                  string
+	sessionEmitted                 bool
+	stepSeq                        int
+	cal                            *iket.ClockCalibration
+	tsBracket                      *serveTimestampBracket
+	lastGraphHit                   bool
+	hasLastGraph                   bool
 }
 
 const serveTimestampHelperCUDA = `
@@ -626,7 +637,7 @@ func (s *serveStep) enableIKET(cfg iket.Config) error {
 	if err != nil {
 		return err
 	}
-	return s.enableIKETRing(cfg, t.IKETSubStages, s.iketRingSize())
+	return s.enableIKETRing(cfg, t.IKETSubStages && !s.iketNoSubStages, s.iketRingSize())
 }
 
 func (s *serveStep) enableIKETSubStages(cfg iket.Config) error {
@@ -648,6 +659,9 @@ func (s *serveStep) validateTracingSettings(next *servesettings.Snapshot) error 
 	t, err := effectiveServeTracingSettings(next)
 	if err != nil {
 		return err
+	}
+	if s.iketNoSubStages && serveIKETSettingsSubStages(next) {
+		return errors.New("trace.iket_options requires substages compiled at startup")
 	}
 	defaults := defaultServeSettingsSnapshot().Tracing
 	if s.reqTrace == nil && (t.RequestsEnabled != defaults.RequestsEnabled || t.RequestsToken != defaults.RequestsToken || t.RequestsDir != defaults.RequestsDir || t.RequestsMaxConcurrent != defaults.RequestsMaxConcurrent || t.RequestsMaxStepsPerSec != defaults.RequestsMaxStepsPerSec) {
@@ -919,7 +933,8 @@ func (ik *serveIKET) resetAsync(stream *cuda.Stream) error {
 			return err
 		}
 	}
-	if ik.ringSize > 1 && ik.mod != nil {
+	if (ik.ringSize > 1 || ik.parked) && ik.mod != nil {
+		ik.parked = false
 		return setServeIKETProfGlobal(ik.mod, ik.devBuf.Ptr())
 	}
 	return nil
@@ -1918,6 +1933,18 @@ func (s *serveStep) buildSessionSpan(traceID, sessionSpanID string, startNs, end
 	if cal != nil {
 		cal.ApplyToSessionAttrs(attrs)
 	}
+
+	if s.telemetry != nil {
+		for k, v := range s.telemetry.sessionAttrs() {
+			attrs[k] = v
+		}
+	}
+	if tracing, err := serveTracingFromSettings(s.runtimeSnapshot); err == nil {
+		attrs["trace.mode"] = tracing.Mode.String()
+		attrs["trace.sample"] = tracing.Sample.String()
+	}
+	attrs["iket.sub_stages_compiled"] = !s.iketNoSubStages
+	attrs["trace.level"] = traceOpts.Level
 	return cudaotlp.Span{
 		TraceID:  traceID,
 		SpanID:   sessionSpanID,
@@ -2951,7 +2978,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 			for _, span := range out {
 				events += len(span.Events)
 			}
-			s.traceSelectionKeep, s.traceSampleRate, s.traceReason = s.traceBudget.selectStep(snap.Tracing, step, now, ttft, itl, s.traceFailed, events)
+			s.traceSelectionKeep, s.traceSampleRate, s.traceReason = s.selectServeTraceStep(snap, step, now, ttft, itl, events)
 			s.traceSelectionValid, s.traceSelectionStep, s.traceSelectionGeneration = true, step, snap.Generation
 		}
 		if !requestOwned && !s.traceSelectionKeep {
@@ -2979,6 +3006,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 			}
 			attrs["step_id"] = step
 			attrs["SampleRate"], attrs["trace.selection_reason"] = sampleRate, reason
+			attrs["iket.sub_stages_compiled"] = !s.iketNoSubStages
 			for j := range out[i].Events {
 				if out[i].Events[j].Attrs == nil {
 					out[i].Events[j].Attrs = make(map[string]any)
@@ -3050,17 +3078,21 @@ func (s *serveStep) writeStepOTLPTraces(
 }
 
 func (s *serveStep) exportStepOTLP(ctx context.Context, sh serveShape, batchRows int, graphHit bool) error {
-	if s == nil || s.iket == nil {
+	if s == nil || s.iket == nil || s.iket.selectionSet && !s.iket.selected {
 		return nil
 	}
 	otlpOut, perfettoOut := s.iket.otlpOut, s.iket.perfettoOut
 	if s.runtimeSnapshot != nil {
-		otlpOut, perfettoOut = s.runtimeSnapshot.Tracing.IKETOTLPOut, s.runtimeSnapshot.Tracing.IKETPerfettoOut
+		t, err := effectiveServeTracingSettings(s.runtimeSnapshot)
+		if err != nil {
+			return err
+		}
+		otlpOut, perfettoOut = t.IKETOTLPOut, t.IKETPerfettoOut
 	}
 	if otlpOut == "" && perfettoOut == "" {
 		return nil
 	}
-	tr, err := s.drainIKET("llama_serve_step")
+	tr, err := s.drainSelectedIKET("llama_serve_step")
 	if err != nil {
 		return err
 	}
@@ -3122,6 +3154,17 @@ func (s *serveStep) exportStepOTLP(ctx context.Context, sh serveShape, batchRows
 	if err != nil {
 		return err
 	}
+	if s.telemetry != nil {
+		attrs, _ := s.telemetry.spanWindow()
+		for i := range spans {
+			if spans[i].Attrs["span_kind"] == "step" {
+				for k, v := range attrs {
+					spans[i].Attrs[k] = v
+				}
+			}
+		}
+	}
+
 	if len(spans) == 0 {
 		return nil
 	}

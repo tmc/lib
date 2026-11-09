@@ -80,6 +80,10 @@ func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend,
 		bootstrap.Tracing.StepLogPath = cfg.ServeStepLogPath
 		snapshot = &bootstrap
 	}
+	t, err := effectiveServeTracingSettings(snapshot)
+	if err != nil {
+		return nil, err
+	}
 	opts := cfg.FlightRecorder.withDefaults()
 	if cfg.Settings != nil {
 		var err error
@@ -97,16 +101,16 @@ func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend,
 	if engine.weights.fp8 && snapshot.Model.WeightDType != "fp8" {
 		return nil, fmt.Errorf("serve.weight_dtype bf16 contradicts prequantized fp8 weights")
 	}
-	traced := cfg.TraceRequests.Enabled || snapshot.Tracing.RequestsEnabled || flight
+	traced := cfg.TraceRequests.Enabled || t.RequestsEnabled || flight
 	var (
 		step *serveStep
-		err  error
 	)
 	if snapshot.Model.TensorParallel == 2 {
 		step, err = newServeTPStepWithSettingsIKET(engine.dev, engine.memory, engine.weights, engine.mCfg, slots, snapshot, traced)
 	} else {
 		step, err = newServeStepWithSettingsIKET(engine.dev, engine.memory, engine.weights, engine.mCfg, slots, snapshot, traced)
 	}
+
 	if err != nil {
 		return nil, err
 	}
@@ -124,11 +128,15 @@ func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend,
 			return nil, errors.Join(err, step.close())
 		}
 	}
-	if snapshot.Tracing.StepLogPath != "" {
-		if err := step.setStepLog(snapshot.Tracing.StepLogPath); err != nil {
+	if t.StepLogPath != "" {
+		if err := step.setStepLog(t.StepLogPath); err != nil {
 			_ = step.close()
 			return nil, err
 		}
+	}
+	if t.Telemetry {
+		bus, busErr := engine.dev.Raw().PCIBusId()
+		step.telemetry = openGPUMonitor(bus, busErr, os.Stderr)
 	}
 	b := &serveBackend{engine: engine, cfg: cudaServingConfig(engine, cfg), step: step, gen: make([]uint64, slots), syncDetok: snapshot.Prefill.SyncDetokenize}
 	for i := slots - 1; i >= 0; i-- {

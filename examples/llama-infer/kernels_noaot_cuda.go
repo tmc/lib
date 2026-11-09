@@ -12,8 +12,8 @@ import (
 // loadServeKernels compiles serve.cu for dev, with or without IKET
 // instrumentation, and loads it. A build with the llamaaot tag loads a
 // precompiled image instead, when it has one for dev.
-func loadServeKernels(dev *cuda.Device, disableIKET bool) (*cuda.Module, error) {
-	compiled, err := compileServeKernels(dev, disableIKET)
+func loadServeKernels(dev *cuda.Device, disableIKET bool, noSub ...bool) (*cuda.Module, error) {
+	compiled, err := compileServeKernels(dev, disableIKET, noSub...)
 	if err != nil {
 		return nil, fmt.Errorf("compile kernels: %w", err)
 	}

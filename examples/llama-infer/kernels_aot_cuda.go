@@ -47,13 +47,17 @@ func loadKernels(dev *cuda.Device, what string, aot *cudaprecompiled.Module, ski
 
 // loadServeKernels loads serve.cu for dev, with or without IKET
 // instrumentation.
-func loadServeKernels(dev *cuda.Device, disableIKET bool) (*cuda.Module, error) {
+func loadServeKernels(dev *cuda.Device, disableIKET bool, noSub ...bool) (*cuda.Module, error) {
 	what := "serve (IKET)"
 	if disableIKET {
 		what = "serve"
 	}
-	mod, _, err := loadKernels(dev, what, serveImage(disableIKET), "", func() (*nvrtcx.CompiledModule, error) {
-		cm, err := compileServeKernels(dev, disableIKET)
+	skip := ""
+	if len(noSub) > 0 && noSub[0] {
+		skip = "kernel-level trace needs substages compiled out"
+	}
+	mod, _, err := loadKernels(dev, what, serveImage(disableIKET), skip, func() (*nvrtcx.CompiledModule, error) {
+		cm, err := compileServeKernels(dev, disableIKET, noSub...)
 		if err != nil {
 			return nil, fmt.Errorf("compile kernels: %w", err)
 		}

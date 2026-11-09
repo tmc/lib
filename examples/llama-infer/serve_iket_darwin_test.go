@@ -38,6 +38,8 @@ const (
 type serveLayer struct{}
 
 type serveStep struct {
+	iketNoSubStages                              bool
+	telemetry                                    *gpuMonitor
 	runtimeSnapshot                              *servesettings.Snapshot
 	graphFallback                                bool
 	tracePhase                                   string

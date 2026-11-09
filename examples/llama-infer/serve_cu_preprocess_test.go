@@ -1,0 +1,89 @@
+//go:build !tpu
+
+package main
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"os/exec"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func preprocessServeCU(t *testing.T, defines ...string) string {
+	t.Helper()
+	cc, err := exec.LookPath("cc")
+	if err != nil {
+		t.Skipf("no C preprocessor: %v", err)
+	}
+	args := []string{"-E", "-P", "-x", "c"}
+	for _, d := range defines {
+		args = append(args, "-D"+d)
+	}
+	cmd := exec.Command(cc, append(args, "-")...)
+	cmd.Stdin = strings.NewReader(serveKernelsCUDA)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("C preprocessing: %v\n%s", err, out)
+	}
+	return string(out)
+}
+
+// The pinned body is the whitespace-normalized C preprocessing output from
+// exact base16b45ff5352fface4300e9b7c8120221c101099f. This is a source control,
+// not a CUDA compilation or native execution result.
+func TestServeCUDefaultOffBody(t *testing.T) {
+	const want = "cf6434e967f3084cc48cd5517594d47cf59a5c00b518a289bf29f60832f901d5"
+	for _, defines := range [][]string{nil, {"CUDAPROFILE_DISABLE=1"}, {"CUDAPROFILE_DISABLE=1", "SERVE_IKET_NO_SUBSTAGES=1"}} {
+		body := preprocessServeCU(t, defines...)
+		got := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(strings.Fields(body), " "))))
+		if got != want {
+			t.Fatalf("defines%v changed default/off preprocessed body: %s", defines, got)
+		}
+		if strings.Contains(body, "serve_iket_") {
+			t.Fatal("off body retains profiling code")
+		}
+	}
+}
+
+func TestServeCUNoSubStagesBody(t *testing.T) {
+	stage := preprocessServeCU(t, "LLAMA_SERVE_IKET=1")
+	kernel := preprocessServeCU(t, "LLAMA_SERVE_IKET=1", "SERVE_IKET_NO_SUBSTAGES=1")
+	sites := func(pattern string) int {
+		re := regexp.MustCompile(pattern)
+		n := 0
+		for _, line := range strings.Split(serveKernelsCUDA, "\n") {
+			if !strings.HasPrefix(strings.TrimSpace(line), "#") {
+				n += len(re.FindAllString(line, -1))
+			}
+		}
+		return n
+	}
+	subBegins := sites(`SERVE_IKET_SUB_BEGIN\(SERVE_IKET_\w+\)`)
+	subEnds := sites(`SERVE_IKET_SUB_END\(\)`)
+	begins := sites(`SERVE_IKET_BEGIN\(SERVE_IKET_\w+\)`)
+	ends := sites(`SERVE_IKET_END\(\)`)
+	if subBegins == 0 || subEnds == 0 || begins == 0 || ends == 0 {
+		t.Fatal("missing macro control sites")
+	}
+	count := func(pattern, src string) int { return len(regexp.MustCompile(pattern).FindAllString(src, -1)) }
+	for _, tc := range []struct {
+		name, src          string
+		subBegins, subEnds int
+	}{{"stage", stage, subBegins, subEnds}, {"kernel", kernel, 0, 0}} {
+		for _, check := range []struct {
+			pattern string
+			want    int
+		}{{`serve_iket_sub_begin\(\d+u\);`, tc.subBegins}, {`serve_iket_sub_end\(\);`, tc.subEnds}, {`serve_iket_begin\(\d+u\);`, begins}, {`serve_iket_end\(\);`, ends + 1}} {
+			if got := count(check.pattern, tc.src); got != check.want {
+				t.Errorf("%s %s calls%d want%d", tc.name, check.pattern, got, check.want)
+			}
+		}
+	}
+	subCall := regexp.MustCompile(`serve_iket_sub_(begin\(\d+u\)|end\(\));`)
+	norm := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	if norm(subCall.ReplaceAllString(stage, "")) != norm(kernel) {
+		t.Fatal("no-substage build changed more than substage calls")
+	}
+}
