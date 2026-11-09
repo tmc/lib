@@ -634,6 +634,9 @@ func (s *serveStep) validateTracingSettings(next *servesettings.Snapshot) error 
 	if next == nil {
 		return errors.New("trace settings snapshot is nil")
 	}
+	if err := validateFlightTracingUpdate(s.runtimeSnapshot, next, s.reqTrace != nil && s.reqTrace.flight != nil); err != nil {
+		return err
+	}
 	t, err := effectiveServeTracingSettings(next)
 	if err != nil {
 		return err

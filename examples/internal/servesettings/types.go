@@ -231,21 +231,40 @@ func (s Server) Validate() error {
 }
 
 type Compiler struct {
-	Version          string `json:"version"`
-	FuseEGraph       bool   `json:"fuse_egraph"`
-	SearchGraphs     int    `json:"search_graphs"`
-	SearchDepths     string `json:"search_depths"`
-	CUDATracePath    string `json:"cuda_trace_path"`
-	KernelReportPath string `json:"kernel_report_path"`
-	CUDAGraph        bool   `json:"cuda_graph"`
-	CUDALayer        bool   `json:"cuda_layer"`
-	ModelIRCheck     bool   `json:"modelir_check"`
-	IKETRingSlots    int    `json:"iket_ring_slots"`
-	CUBLASLtAutotune bool   `json:"cublaslt_autotune"`
-	TuneCacheDir     string `json:"tune_cache_dir"`
+	FlightDir           string `json:"flight_dir"`
+	FlightRingSlots     int    `json:"flight_ring_slots"`
+	FlightTestDelayStep int64  `json:"flight_test_delay_step"`
+	FlightTestDelayNS   int64  `json:"flight_test_delay_ns"`
+	Version             string `json:"version"`
+	FuseEGraph          bool   `json:"fuse_egraph"`
+	SearchGraphs        int    `json:"search_graphs"`
+	SearchDepths        string `json:"search_depths"`
+	CUDATracePath       string `json:"cuda_trace_path"`
+	KernelReportPath    string `json:"kernel_report_path"`
+	CUDAGraph           bool   `json:"cuda_graph"`
+	CUDALayer           bool   `json:"cuda_layer"`
+	ModelIRCheck        bool   `json:"modelir_check"`
+	IKETRingSlots       int    `json:"iket_ring_slots"`
+	CUBLASLtAutotune    bool   `json:"cublaslt_autotune"`
+	TuneCacheDir        string `json:"tune_cache_dir"`
 }
 
 func (c Compiler) Validate() error {
+	if c.FlightRingSlots < 2 || c.FlightRingSlots > 64 {
+		return fmt.Errorf("trace.flight_ring_slots outside 2..64")
+	}
+	if c.FlightTestDelayStep < 0 {
+		return fmt.Errorf("trace.flight_test_delay_step must be nonnegative")
+	}
+	if c.FlightTestDelayNS < 0 || c.FlightTestDelayNS > int64(time.Second) {
+		return fmt.Errorf("trace.flight_test_delay_ns outside 0..1000000000")
+	}
+	if (c.FlightTestDelayStep == 0) != (c.FlightTestDelayNS == 0) {
+		return fmt.Errorf("trace.flight_test_delay_step and trace.flight_test_delay_ns must both be zero or positive")
+	}
+	if c.FlightTestDelayStep > 0 && c.FlightDir == "" {
+		return fmt.Errorf("trace.flight_test_delay_step requires trace.flight_dir")
+	}
 	if c.SearchGraphs < 0 || c.SearchGraphs > 10000 {
 		return fmt.Errorf("compiler.search_graphs outside 0..10000")
 	}

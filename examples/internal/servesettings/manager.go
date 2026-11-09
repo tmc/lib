@@ -383,7 +383,19 @@ func BootstrapValues(flags map[string]string, lookup func(string) (string, bool)
 		case "int":
 			v, err = strconv.Atoi(raw)
 		case "int64":
-			v, err = strconv.ParseInt(raw, 10, 64)
+			if sp.Key == "trace.flight_test_delay_ns" {
+				// flag.Duration formats explicit CLI values with units. The snapshot
+				// retains primitive nanoseconds; numeric bootstrap values also use ns.
+				var duration time.Duration
+				duration, err = time.ParseDuration(raw)
+				if err == nil {
+					v = int64(duration)
+				} else {
+					v, err = strconv.ParseInt(raw, 10, 64)
+				}
+			} else {
+				v, err = strconv.ParseInt(raw, 10, 64)
+			}
 		case "float64", "float32":
 			v, err = strconv.ParseFloat(raw, 64)
 		default:

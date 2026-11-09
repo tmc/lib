@@ -111,6 +111,9 @@ func newPlatformServingBackend(engine *ModelEngine, cfg Config, capacity int) (s
 		}
 		return newServeBackend(engine, cfg, capacity)
 	}
+	if cfg.FlightRecorder.Dir != "" || cfg.Settings != nil && cfg.Settings.Snapshot().Compiler.FlightDir != "" {
+		return nil, errors.New("flight recording requires the CUDA bfloat16 serving backend")
+	}
 	var prefixes *pagedPrefixCache
 	if pagedPrefixEnabled() {
 		if engine.paged == nil {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"strconv"
@@ -21,7 +22,20 @@ func newRuntimeSettings(cfg Config) (*servesettings.Manager, error) {
 	if err != nil {
 		return nil, fmt.Errorf("configure serving slots: %w", err)
 	}
+	flightValues, err := flightBootstrapValues(cfg.FlightRecorder)
+	if err != nil {
+		return nil, err
+	}
 	if cfg.Settings != nil {
+		// An existing manager owns its immutable startup fields. Contradictory
+		// programmatic options require a new manager rather than being ignored.
+		snap := cfg.Settings.Snapshot()
+		current := map[string]any{"trace.flight_dir": snap.Compiler.FlightDir, "trace.flight_ring_slots": snap.Compiler.FlightRingSlots, "trace.flight_test_delay_step": snap.Compiler.FlightTestDelayStep, "trace.flight_test_delay_ns": snap.Compiler.FlightTestDelayNS}
+		for key, value := range flightValues {
+			if current[key] != value {
+				return nil, fmt.Errorf("%s contradicts settings startup snapshot", key)
+			}
+		}
 		if cfg.Settings.Snapshot().Admission.MaxActive > slots {
 			return nil, fmt.Errorf("serve.max_active exceeds allocated slot capacity %d", slots)
 		}
@@ -35,6 +49,9 @@ func newRuntimeSettings(cfg Config) (*servesettings.Manager, error) {
 	}
 	set := func(key string, value any) {
 		values[key], sources[key] = value, "bootstrap_flag"
+	}
+	for key, value := range flightValues {
+		set(key, value)
 	}
 	if cfg.ServeSlots != 0 {
 		set("serve.slots", cfg.ServeSlots)
@@ -219,7 +236,13 @@ func (v *servingSettingsFlag) Set(raw string) error {
 	case "int":
 		value, err = strconv.Atoi(raw)
 	case "int64":
-		value, err = strconv.ParseInt(raw, 10, 64)
+		if v.spec.Key == "trace.flight_test_delay_ns" {
+			var parsed map[string]any
+			parsed, _, err = servesettings.BootstrapValues(map[string]string{v.spec.Flag: raw}, nil)
+			value = parsed[v.spec.Key]
+		} else {
+			value, err = strconv.ParseInt(raw, 10, 64)
+		}
 	case "float64", "float32":
 		value, err = strconv.ParseFloat(raw, 64)
 	case "string":
@@ -241,3 +264,68 @@ var defaultServeSettingsSnapshot = sync.OnceValue(func() *servesettings.Snapshot
 	}
 	return manager.Snapshot()
 })
+
+// flightBootstrapValues supplies only explicit startup options. Live tail policy
+// remains owned by Tracing and is not changed by this compiler bootstrap seam.
+func flightBootstrapValues(o serveFlightOptions) (map[string]any, error) {
+	if o.TestDelayStep > math.MaxInt64 {
+		return nil, fmt.Errorf("trace.flight_test_delay_step exceeds int64")
+	}
+	values := make(map[string]any)
+	if o.Dir != "" {
+		values["trace.flight_dir"] = o.Dir
+	}
+	if o.Ring != 0 {
+		values["trace.flight_ring_slots"] = o.Ring
+	}
+	if o.TestDelayStep != 0 {
+		values["trace.flight_test_delay_step"] = int64(o.TestDelayStep)
+	}
+	if o.TestDelay != 0 {
+		values["trace.flight_test_delay_ns"] = int64(o.TestDelay)
+	}
+	return values, nil
+}
+
+// flightOptionsFromSettings activates the validated compiler startup snapshot.
+// Non-registry recorder options keep their caller-owned defaults and values.
+func flightOptionsFromSettings(snapshot *servesettings.Snapshot, base serveFlightOptions) (serveFlightOptions, error) {
+	if snapshot == nil {
+		return base, fmt.Errorf("flight recorder settings snapshot is nil")
+	}
+	if err := snapshot.Compiler.Validate(); err != nil {
+		return base, err
+	}
+	base = base.withDefaults()
+	c := snapshot.Compiler
+	base.Dir, base.Ring = c.FlightDir, c.FlightRingSlots
+	base.TestDelayStep, base.TestDelay = uint64(c.FlightTestDelayStep), time.Duration(c.FlightTestDelayNS)
+	return base, nil
+}
+
+// validateFlightTracingUpdate refuses changes to a running recorder's immutable
+// tail policy. Other tracing controls retain their own activation boundaries.
+func validateFlightTracingUpdate(current, next *servesettings.Snapshot, enabled bool) error {
+	if !enabled {
+		return nil
+	}
+	if current == nil || next == nil {
+		return fmt.Errorf("flight recorder tracing snapshot is nil")
+	}
+	before, after := current.Tracing, next.Tracing
+	for _, change := range []struct {
+		key     string
+		changed bool
+	}{
+		{"trace.tail_keep_on_error", before.TailKeepOnError != after.TailKeepOnError},
+		{"trace.tail_ttft_threshold_ms", before.TailTTFTThresholdMS != after.TailTTFTThresholdMS},
+		{"trace.tail_itl_threshold_ms", before.TailITLThresholdMS != after.TailITLThresholdMS},
+		{"trace.baseline_sample_one_in_n", before.BaselineSampleOneInN != after.BaselineSampleOneInN},
+		{"trace.continuous_events_per_minute", before.ContinuousEventsPerMinute != after.ContinuousEventsPerMinute},
+	} {
+		if change.changed {
+			return fmt.Errorf("%s requires restart while flight recording is active", change.key)
+		}
+	}
+	return nil
+}

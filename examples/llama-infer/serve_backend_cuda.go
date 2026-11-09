@@ -70,13 +70,6 @@ type servePrompt struct {
 }
 
 func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend, error) {
-	opts := cfg.FlightRecorder.withDefaults()
-	flight := opts.Dir != ""
-	if flight {
-		if err := opts.validate(); err != nil {
-			return nil, err
-		}
-	}
 	snapshot := defaultServeSettingsSnapshot()
 	if cfg.Settings != nil {
 		snapshot = cfg.Settings.Snapshot()
@@ -84,6 +77,20 @@ func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend,
 		bootstrap := *snapshot
 		bootstrap.Tracing.StepLogPath = cfg.ServeStepLogPath
 		snapshot = &bootstrap
+	}
+	opts := cfg.FlightRecorder.withDefaults()
+	if cfg.Settings != nil {
+		var err error
+		opts, err = flightOptionsFromSettings(snapshot, opts)
+		if err != nil {
+			return nil, err
+		}
+	}
+	flight := opts.Dir != ""
+	if flight {
+		if err := opts.validate(); err != nil {
+			return nil, err
+		}
 	}
 	if engine.weights.fp8 && snapshot.Model.WeightDType != "fp8" {
 		return nil, fmt.Errorf("serve.weight_dtype bf16 contradicts prequantized fp8 weights")
