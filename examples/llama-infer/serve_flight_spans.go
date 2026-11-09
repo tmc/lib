@@ -19,12 +19,17 @@ import (
 // flightSpanEncoder converts only selected snapshots. Its half of the shared
 // lane44/50 budget is 30000 spans plus events per minute; this is an admission
 // bound, not a measured overhead or export-volume claim.
+//
+// The total never exceeds the budget. Half of it is reserved for incident
+// (tail) captures: healthy baseline captures may spend only from the other
+// half, so incidents always have at least half the budget per minute and
+// all of it while healthy capture is idle. See admitLocked.
 type flightSpanEncoder struct {
 	budget      int
 	mu          sync.Mutex
 	minute      time.Time
-	used        int
-	healthyUsed int
+	used        int // incident spans and events this minute
+	healthyUsed int // healthy spans and events this minute
 	cfg         iket.Config
 }
 
@@ -102,16 +107,8 @@ func (e *flightSpanEncoder) encode(ctx context.Context, w io.Writer, d fr.TailDe
 		if _, err := cudaotlp.InspectExport(spans); err != nil {
 			return fmt.Errorf("serve flight recorder: span schema: %w", err)
 		}
-		budget := e.budget
-		if budget == 0 {
-			budget = 30000
-		}
-		// Reserve half of the bounded export allowance for tail incidents.
-		if d.Reason == "healthy" && e.healthyUsed+count > budget/2 {
-			return fmt.Errorf("%w: healthy flight export reservation", fr.ErrEscalationRefused)
-		}
-		if e.used+count > budget {
-			return fmt.Errorf("%w: flight spans and events per minute", fr.ErrEscalationRefused)
+		if err := e.admitLocked(d.Reason == "healthy", count); err != nil {
+			return err
 		}
 		if err := cudaotlp.WriteSpansJSONL(w, spans); err != nil {
 			return err
@@ -120,11 +117,36 @@ func (e *flightSpanEncoder) encode(ctx context.Context, w io.Writer, d fr.TailDe
 	if count == 0 {
 		return errors.New("serve flight recorder: empty span snapshot")
 	}
-	e.used += count
-	if d.Reason == "healthy" {
-		e.healthyUsed += count
+	e.chargeLocked(d.Reason == "healthy", count)
+	return nil
+}
+
+// admitLocked reports whether count more spans and events fit this
+// minute's budget. Any capture must keep the total within the budget. A
+// healthy capture must also keep healthy usage within budget/2, the
+// unreserved half: healthy usage can then never leave incidents less than
+// budget-budget/2, the reserved half.
+func (e *flightSpanEncoder) admitLocked(healthy bool, count int) error {
+	budget := e.budget
+	if budget == 0 {
+		budget = 30000
+	}
+	if e.used+e.healthyUsed+count > budget {
+		return fmt.Errorf("%w: flight spans and events per minute", fr.ErrEscalationRefused)
+	}
+	if healthy && e.healthyUsed+count > budget/2 {
+		return fmt.Errorf("%w: flight spans and events per minute reserved for incidents", fr.ErrEscalationRefused)
 	}
 	return nil
+}
+
+// chargeLocked records count admitted spans and events.
+func (e *flightSpanEncoder) chargeLocked(healthy bool, count int) {
+	if healthy {
+		e.healthyUsed += count
+	} else {
+		e.used += count
+	}
 }
 
 // Request IDs are retained as a JSON string because the export schema accepts

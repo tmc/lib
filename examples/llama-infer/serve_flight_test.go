@@ -12,6 +12,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
 	"io"
+	"math/rand/v2"
 	"os"
 	"sync"
 	"testing"
@@ -217,16 +218,26 @@ func TestFlightSpanSampleRatesAndBudget(t *testing.T) {
 			t.Fatal("injected device delay span missing")
 		}
 
+		// Healthy captures have their own half of the per-minute budget;
+		// incidents keep all of it, whatever healthy captures have used.
 		e.used, e.healthyUsed = 15000, 15000
 		d.Reason = "healthy"
 		if err := e.encode(context.Background(), &out, d); !errors.Is(err, fr.ErrEscalationRefused) {
-			t.Fatal("healthy used tail reservation", err)
+			t.Fatal("healthy capture exceeded its half of the budget", err)
+		}
+		e.used, e.healthyUsed = 0, 0
+		if err := e.encode(context.Background(), &out, d); err != nil {
+			t.Fatal("healthy capture refused below its half", err)
+		}
+		if e.used != 0 || e.healthyUsed == 0 {
+			t.Fatalf("healthy capture counted as incident=%d healthy=%d, want 0 and >0", e.used, e.healthyUsed)
 		}
 		d.Reason = "request_ttft"
+		e.used, e.healthyUsed = 14000, 15000
 		if err := e.encode(context.Background(), &out, d); err != nil {
-			t.Fatal("tail reservation unavailable", err)
+			t.Fatal("incident refused with the total under the budget", err)
 		}
-		e.used = 30000
+		e.used, e.healthyUsed = 15000, 15000
 		if err := e.encode(context.Background(), &out, d); !errors.Is(err, fr.ErrEscalationRefused) {
 			t.Fatal("volume budget bypassed", err)
 		}
@@ -473,5 +484,43 @@ func TestFlightDefaultTailAfterHealthy(t *testing.T) {
 	}
 	if err != nil || !d.Keep || d.Reason != "request_error" || d.Incident == nil || d.Incident.Outcome != "captured" {
 		t.Fatalf("tail capture 1s after healthy completions: reason=%s keep=%v incident=%v err=%v", d.Reason, d.Keep, d.Incident != nil, err)
+	}
+}
+
+// TestFlightSpanBudgetReserve drives the span budget with a fixed-seed random
+// interleaving of healthy and incident captures. The total must never exceed
+// the budget, healthy usage must never exceed the unreserved half, and an
+// incident that fits the reserved half must always be admitted.
+func TestFlightSpanBudgetReserve(t *testing.T) {
+	const budget = 30000
+	rng := rand.New(rand.NewPCG(1, 2))
+	for round := range 200 {
+		e := &flightSpanEncoder{budget: budget}
+		for range 100 {
+			healthy := rng.IntN(2) == 0
+			count := 1 + rng.IntN(3000)
+			before := e.used + e.healthyUsed
+			reserveLeft := budget - budget/2 - e.used
+			err := e.admitLocked(healthy, count)
+			if err == nil {
+				e.chargeLocked(healthy, count)
+			}
+			if total := e.used + e.healthyUsed; total > budget {
+				t.Fatalf("round %d: total %d exceeds budget %d", round, total, budget)
+			}
+			if e.healthyUsed > budget/2 {
+				t.Fatalf("round %d: healthy %d spent the incident reserve", round, e.healthyUsed)
+			}
+			if !healthy && err != nil && count <= reserveLeft {
+				t.Fatalf("round %d: incident of %d refused with %d of the reserve left (total was %d)", round, count, reserveLeft, before)
+			}
+		}
+	}
+	e := &flightSpanEncoder{budget: budget, healthyUsed: 14000}
+	if err := e.admitLocked(true, 1001); err == nil {
+		t.Fatal("healthy capture admitted into the incident reserve")
+	}
+	if err := e.admitLocked(true, 1000); err != nil {
+		t.Fatalf("healthy capture refused within its half: %v", err)
 	}
 }
