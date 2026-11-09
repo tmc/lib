@@ -12,7 +12,7 @@ import (
 
 var (
 	moduleRegex  = regexp.MustCompile(`cuda_tile\.module\s+@([a-zA-Z0-9_]+)`)
-	funcHeaderRe = regexp.MustCompile(`^(?:cuda_tile\.)?(entry|func)\s+@([a-zA-Z0-9_]+)\s*\((.*?)\)(?:\s*->\s*(.*?))?\s*(?:loc\(.*?\))?\s*\{?`)
+	funcHeaderRe = regexp.MustCompile(`^(?:cuda_tile\.)?(entry|func)\s+@([a-zA-Z0-9_]+)\s*\((.*?)\)(?:\s*->\s*([^{]*?))?\s*(?:loc\(.*?\))?\s*(?:\{|$)`)
 	locDefRe     = regexp.MustCompile(`^#([a-zA-Z0-9_]+)\s*=\s*(.*)`)
 	locRefRe     = regexp.MustCompile(`loc\(#([a-zA-Z0-9_]+)\)`)
 	inlineLocRe  = regexp.MustCompile(`loc\("([^"]+)"(?::(\d+)(?::(\d+))?)?\)`)

@@ -358,3 +358,23 @@ func firstDiff(got, want []byte) string {
 	}
 	return fmt.Sprintf("length got %d, want %d", len(got), len(want))
 }
+
+func TestParseFunctionReturns(t *testing.T) {
+	tests := []struct {
+		header string
+		want   []string
+	}{
+		{"cuda_tile.func @k(%x: tile<f32>) -> (tile<f32>) {", []string{"tile<f32>"}},
+		{"cuda_tile.func @k(%x: tile<f32>) -> (tile<f32>, tile<i32>) loc(#l) {", []string{"tile<f32>", "tile<i32>"}},
+		{"cuda_tile.entry @k(%x: tile<f32>) {", nil},
+	}
+	for _, tt := range tests {
+		m, err := tileir.ParseString("cuda_tile.module @m {\n  " + tt.header + "\n    cuda_tile.return\n  }\n}\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := m.Functions[0].Returns; strings.Join(got, ";") != strings.Join(tt.want, ";") {
+			t.Errorf("%s: Returns = %q, want %q", tt.header, got, tt.want)
+		}
+	}
+}
