@@ -196,25 +196,42 @@ func (k *Kernel) AuditArchitecture(target string) error {
 func architectureCompatible(target, req string) bool {
 	target = strings.ToLower(strings.TrimSpace(target))
 	req = strings.ToLower(strings.TrimSpace(req))
-	if req == "" || req == "all" || target == req {
+	if req == "" || req == "all" {
 		return true
 	}
-	parseSM := func(s string) int {
-		s = strings.TrimPrefix(s, "sm_")
-		var num int
-		for _, ch := range s {
-			if ch >= '0' && ch <= '9' {
-				num = num*10 + int(ch-'0')
-			} else {
-				break
-			}
+	parse := func(s string) (int, string, bool) {
+		if !strings.HasPrefix(s, "sm_") {
+			return 0, "", false
 		}
-		return num
+		s = strings.TrimPrefix(s, "sm_")
+		suffix := ""
+		if strings.HasSuffix(s, "a") || strings.HasSuffix(s, "f") {
+			suffix = s[len(s)-1:]
+			s = s[:len(s)-1]
+		}
+		if s == "" {
+			return 0, "", false
+		}
+		n := 0
+		for _, c := range s {
+			if c < '0' || c > '9' {
+				return 0, "", false
+			}
+			n = n*10 + int(c-'0')
+		}
+		return n, suffix, n > 0
 	}
-	targetVal := parseSM(target)
-	reqVal := parseSM(req)
-	if targetVal > 0 && reqVal > 0 {
-		return targetVal >= reqVal
+	tn, ts, tok := parse(target)
+	rn, rs, rok := parse(req)
+	if !tok || !rok {
+		return false
 	}
-	return target >= req
+	switch rs {
+	case "a":
+		return tn == rn && ts == "a"
+	case "f":
+		return tn/10 == rn/10 && tn >= rn && (ts == "a" || ts == "f")
+	default:
+		return tn >= rn
+	}
 }

@@ -457,11 +457,8 @@ func TestAuditArchitecture(t *testing.T) {
 	} else if !strings.Contains(err.Error(), "requires sm_100") {
 		t.Errorf("expected error containing 'requires sm_100', got %v", err)
 	}
-	// A .target may carry extensions after the architecture. These cases
-	// characterize that: architectureCompatible reads the leading digits and
-	// stops at the comma, so an extension never changed a compatibility
-	// verdict. They are here to keep it that way, not to cover a past defect.
-	mBad.Target = "sm_100, debug"
+	// Target extensions do not relax the architecture-specific requirement.
+	mBad.Target = "sm_100a, debug"
 	if err := mBad.AuditArchitecture("k_blackwell"); err != nil {
 		t.Errorf("AuditArchitecture on %q = %v, want nil", mBad.Target, err)
 	}

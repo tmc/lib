@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 	"sync"
@@ -14,6 +15,9 @@ import (
 
 //go:embed ptxdoc.jsonl.gz
 var ptxDocJSONLGz []byte
+
+//go:embed ptx95doc.jsonl
+var ptx95DocJSONL string
 
 // DocKind describes the kind of PTX entity documented.
 type DocKind string
@@ -50,23 +54,22 @@ var getDocDatabase = sync.OnceValues(func() (map[string]*Doc, error) {
 	defer gr.Close()
 
 	db := make(map[string]*Doc)
-	scanner := bufio.NewScanner(gr)
-	buf := make([]byte, 64*1024)
-	scanner.Buffer(buf, 1024*1024)
-
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if len(line) == 0 {
-			continue
+	for _, reader := range []io.Reader{gr, strings.NewReader(ptx95DocJSONL)} {
+		scanner := bufio.NewScanner(reader)
+		scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+		for scanner.Scan() {
+			if len(scanner.Bytes()) == 0 {
+				continue
+			}
+			var d Doc
+			if err := json.Unmarshal(scanner.Bytes(), &d); err != nil {
+				return nil, fmt.Errorf("decode doc line: %w", err)
+			}
+			db[strings.ToLower(d.Name)] = &d
 		}
-		var d Doc
-		if err := json.Unmarshal(line, &d); err != nil {
-			return nil, fmt.Errorf("decode doc line: %w", err)
+		if err := scanner.Err(); err != nil {
+			return nil, fmt.Errorf("scan ptx documentation: %w", err)
 		}
-		db[strings.ToLower(d.Name)] = &d
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("scan ptxdoc.jsonl.gz: %w", err)
 	}
 	return db, nil
 })

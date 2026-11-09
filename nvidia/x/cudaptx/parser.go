@@ -80,6 +80,10 @@ func Parse(r io.Reader) (*Module, error) {
 		curIntermediateLoc Location
 		curInlinedAt       []Location
 		inBlockComment     bool
+		metadata           bool
+		metadataDepth      int
+		metadataString     bool
+		metadataEscape     bool
 		inSection          bool // inside .nv_intermediate_source_section
 		sectionDepth       int  // brace depth within it; it ends when this returns to 0
 		sectionOpened      bool // its "{" has been seen; before that depth 0 is not the end
@@ -242,9 +246,55 @@ func Parse(r io.Reader) (*Module, error) {
 			continue
 		}
 
-		line, stillInComment := stripComments(scanner.Text(), inBlockComment, inString)
+		line, stillInComment := stripComments(scanner.Text(), inBlockComment, inString || metadataString)
 		inBlockComment = stillInComment
 		trimmed := strings.TrimSpace(line)
+		if !metadata && !inString && curKernel == nil && len(stmt) == 0 && strings.HasPrefix(trimmed, ".metadata_section") {
+			rest := trimmed[len(".metadata_section"):]
+			if rest == "" || strings.ContainsAny(rest[:1], " {\t") {
+				metadata = true
+				line = rest
+			}
+		}
+		if metadata {
+			end := -1
+			for i := 0; i < len(line); i++ {
+				c := line[i]
+				if metadataString {
+					if metadataEscape {
+						metadataEscape = false
+					} else if c == '\\' {
+						metadataEscape = true
+					} else if c == '"' {
+						metadataString = false
+					}
+					continue
+				}
+				if c == '"' {
+					metadataString = true
+					continue
+				}
+				if c == '{' {
+					metadataDepth++
+				}
+				if c == '}' {
+					metadataDepth--
+					if metadataDepth == 0 {
+						end = i + 1
+						metadata = false
+						break
+					}
+					if metadataDepth < 0 {
+						return nil, fmt.Errorf("cudaptx: line %d: unexpected metadata closing brace", lineNum)
+					}
+				}
+			}
+			if end < 0 {
+				continue
+			}
+			line = line[end:]
+			trimmed = strings.TrimSpace(line)
+		}
 		if trimmed == "" {
 			continue
 		}
@@ -374,6 +424,9 @@ func Parse(r io.Reader) (*Module, error) {
 			processDirective(flush(), newlineDirective, stmtLine)
 			newlineDirective = ""
 		}
+	}
+	if metadata {
+		return nil, fmt.Errorf("cudaptx: unterminated metadata section")
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("cudaptx: read: %w", err)

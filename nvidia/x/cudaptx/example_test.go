@@ -82,7 +82,7 @@ func ExampleOpcodeSummary_CategoryCount() {
 
 func ExampleModule_AuditArchitecture() {
 	ptxText := `.version 9.0
-.target sm_90
+.target sm_90a
 .address_size 64
 
 .visible .entry kernel() {

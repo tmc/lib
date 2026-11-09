@@ -510,3 +510,10 @@ func CompileFlags(opts ...Option) ([]string, error) {
 	}
 	return append([]string(nil), cfg.flags...), nil
 }
+
+// WithFamilyArch configures a physical family-specific GPU target, such as
+// sm_100f or sm_121f. The compiler determines whether that family exists.
+// Like WithPhysicalArch, default OutputAuto produces CUBIN and retains PTX.
+func WithFamilyArch(major, minor int) Option {
+	return WithPhysicalArch(major, minor, "f")
+}

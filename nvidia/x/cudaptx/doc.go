@@ -21,7 +21,7 @@
 // documentation; see IsInstructionKeyword, InstructionCategory, IsDataType,
 // IsSpecialRegister, LookupDoc, Explain, HoverInfo, and PTXISAVersion.
 //
-// Reference: PTX ISA 9.4. The keyword table is deliberately newer than the
+// Reference: PTX ISA 9.5. The keyword table is deliberately newer than the
 // fixtures in testdata, which nvcc from CUDA 13.0 emits as PTX ISA 9.0: the
 // table is a superset used to audit parser output, so generating it from newer
 // documentation is safe, and neither version number should be changed to match
@@ -31,4 +31,6 @@
 // github.com/tmc/lib/nvidia. Its API may change or be removed in patch releases.
 package cudaptx
 
-//go:generate go run ./internal/genptxtables -docs ../../../../libgen/docs/ptx -out tables.gen.go -docout ptxdoc.jsonl.gz
+// LIBGENDIR must name the libgen checkout with docs/ptx/9.5.
+// The expected-version guard refuses an older mirror before writing outputs.
+//go:generate go run ./internal/genptxtables -libgen-env LIBGENDIR -expect-version 9.5 -out tables.gen.go -docout ptx95doc.jsonl -docnames trace,trace.mark,.metadata_section,%locality_domain_id,%locality_domain_supplemental_sm,%perctamemoryoffset,%perctamemorysize,sin,cos,tensormap
