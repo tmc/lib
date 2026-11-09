@@ -18,6 +18,8 @@ void cudaprof_test_graph_updates(void);
 void cudaprof_test_graph_runtime_replay(void);
 void cudaprof_test_dependencies(void);
 void cudaprof_test_graph_child(void);
+int cudaprof_test_graph_replay_attribution(unsigned mode);
+unsigned cudaprof_test_hw_trace_synced_before_flush(void);
 void cudaprof_test_set_native_dropped(size_t dropped);
 int cudaprof_test_offer(unsigned kernels, unsigned memcpys, unsigned apis, unsigned externals);
 int cudaprof_test_offer_markers(unsigned kernels, unsigned memcpys, unsigned apis, unsigned externals, unsigned markers);

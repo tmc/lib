@@ -1043,13 +1043,16 @@ static uint32_t launch_module(uint32_t correlation) {
 }
 
 /* Graph replay correlations name cuGraphLaunch, not a CUfunction. Retain
-   the CUPTI node identity when an explicit kernel node is added, and copy it
-   when instantiation clones the node. Never infer an image from a symbol.
-   Updates invalidate this bounded table: delayed activity may describe either
-   version, so resolving it with the latest function would be incorrect. */
+   the CUPTI node identity when an explicit or stream-captured kernel node is
+   added, and copy it when instantiation clones the node. Never infer an image
+   from a symbol. Node-targeted parameter updates rebind only the affected
+   node (and its clones); whole-graph executable updates refresh cloned node
+   bindings from their template nodes without wiping unaffected nodes. */
 #define GRAPH_MODULE_SLOTS 4096
-static struct { uint64_t node; uint32_t module; } graph_modules[GRAPH_MODULE_SLOTS];
+static struct { uint64_t node; uint64_t original; uint32_t module; } graph_modules[GRAPH_MODULE_SLOTS];
 static unsigned graph_module_count;
+static _Thread_local uint32_t active_launch_module;
+static _Thread_local CUgraphNode active_captured_node;
 
 static uint32_t graph_module(uint64_t node) {
 	uint32_t module = 0;
@@ -1061,12 +1064,13 @@ static uint32_t graph_module(uint64_t node) {
 	return module;
 }
 
-static void bind_graph_module(CUgraphNode node, uint32_t module) {
+static void bind_graph_module_origin(CUgraphNode node, uint64_t original, uint32_t module) {
 	uint64_t id = 0;
 	if (module == 0 || node == NULL || cuptiGetGraphNodeId(node, &id) != CUPTI_SUCCESS || id == 0) return;
 	pthread_mutex_lock(&handle_mu);
 	for (unsigned i = 0; i < graph_module_count; i++) {
 		if (graph_modules[i].node == id) {
+			if (original != 0) graph_modules[i].original = original;
 			if (graph_modules[i].module != module) graph_modules[i].module = 0;
 			pthread_mutex_unlock(&handle_mu);
 			return;
@@ -1074,27 +1078,136 @@ static void bind_graph_module(CUgraphNode node, uint32_t module) {
 	}
 	if (graph_module_count < GRAPH_MODULE_SLOTS) {
 		graph_modules[graph_module_count].node = id;
+		graph_modules[graph_module_count].original = original;
 		graph_modules[graph_module_count++].module = module;
 	}
 	pthread_mutex_unlock(&handle_mu);
 }
 
-static void note_graph_function(CUgraphNode node, CUfunction fn) {
-	uint32_t module = 0;
-	pthread_mutex_lock(&handle_mu);
-	for (int i = 0; i < function_handle_count; i++) {
-		if (function_handles[i].handle == fn) { module = function_handles[i].id; break; }
-	}
-	pthread_mutex_unlock(&handle_mu);
-	bind_graph_module(node, module);
+static void bind_graph_module(CUgraphNode node, uint32_t module) {
+	bind_graph_module_origin(node, 0, module);
 }
 
-static int invalidate_runtime_graph(CUpti_CallbackDomain domain, CUpti_CallbackId cbid) {
+static void note_graph_function(CUgraphNode node, const void *fn) {
+	bind_graph_module(node, function_module(fn));
+}
+
+static void rebind_graph_node_function(CUgraphNode node, const void *fn) {
+	uint64_t id = 0;
+	if (node == NULL || cuptiGetGraphNodeId(node, &id) != CUPTI_SUCCESS || id == 0) {
+		pthread_mutex_lock(&handle_mu);
+		graph_module_count = 0;
+		pthread_mutex_unlock(&handle_mu);
+		return;
+	}
+	uint32_t module = fn != NULL ? function_module(fn) : 0;
+	pthread_mutex_lock(&handle_mu);
+	int found = 0;
+	for (unsigned i = 0; i < graph_module_count; i++) {
+		if (graph_modules[i].node == id || graph_modules[i].original == id) {
+			graph_modules[i].module = module;
+			if (graph_modules[i].node == id) found = 1;
+		}
+	}
+	if (!found && module != 0 && graph_module_count < GRAPH_MODULE_SLOTS) {
+		graph_modules[graph_module_count].node = id;
+		graph_modules[graph_module_count].original = 0;
+		graph_modules[graph_module_count++].module = module;
+	}
+	pthread_mutex_unlock(&handle_mu);
+}
+
+static void sync_graph_exec_modules(void) {
+	pthread_mutex_lock(&handle_mu);
+	for (unsigned i = 0; i < graph_module_count; i++) {
+		uint64_t orig = graph_modules[i].original;
+		if (orig == 0) continue;
+		for (unsigned j = 0; j < graph_module_count; j++) {
+			if (graph_modules[j].node == orig) {
+				graph_modules[i].module = graph_modules[j].module;
+				break;
+			}
+		}
+	}
+	pthread_mutex_unlock(&handle_mu);
+}
+
+struct cudaprof_kernel_node_params_prefix {
+	const void *func;
+};
+
+struct cudaprof_rt_add_kernel_node_params {
+	CUgraphNode *pGraphNode;
+	CUgraph graph;
+	const CUgraphNode *pDependencies;
+	size_t numDependencies;
+	const struct cudaprof_kernel_node_params_prefix *pNodeParams;
+};
+
+struct cudaprof_rt_kernel_node_set_params {
+	CUgraphNode node;
+	const struct cudaprof_kernel_node_params_prefix *pNodeParams;
+};
+
+struct cudaprof_rt_exec_kernel_node_set_params {
+	CUgraphExec hGraphExec;
+	CUgraphNode node;
+	const struct cudaprof_kernel_node_params_prefix *pNodeParams;
+};
+
+struct cudaprof_graph_exec_update_prefix {
+	CUgraphExec hGraphExec;
+	CUgraph hGraph;
+};
+
+static int invalidate_runtime_graph(CUpti_CallbackDomain domain, CUpti_CallbackId cbid, const CUpti_CallbackData *data) {
 	if (domain != CUPTI_CB_DOMAIN_RUNTIME_API) return 0;
 	switch (cbid) {
-	case CUPTI_RUNTIME_TRACE_CBID_cudaGraphKernelNodeSetParams_v10000:
-	case CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecKernelNodeSetParams_v10010:
-	case CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecUpdate_v10020:
+	case CUPTI_RUNTIME_TRACE_CBID_cudaGraphAddKernelNode_v10000: {
+		if (data == NULL || data->callbackSite != CUPTI_API_EXIT || data->functionParams == NULL || data->functionReturnValue == NULL || *(const int *)data->functionReturnValue != 0) return 1;
+		const struct cudaprof_rt_add_kernel_node_params *p = (const struct cudaprof_rt_add_kernel_node_params *)data->functionParams;
+		if (p->pGraphNode != NULL && p->pNodeParams != NULL) note_graph_function(*p->pGraphNode, p->pNodeParams->func);
+		return 1;
+	}
+	case CUPTI_RUNTIME_TRACE_CBID_cudaGraphKernelNodeSetParams_v10000: {
+		if (data != NULL && data->functionParams != NULL) {
+			const struct cudaprof_rt_kernel_node_set_params *p = (const struct cudaprof_rt_kernel_node_set_params *)data->functionParams;
+			if (p->node != NULL && p->pNodeParams != NULL) {
+				rebind_graph_node_function(p->node, p->pNodeParams->func);
+				return 1;
+			}
+		}
+		pthread_mutex_lock(&handle_mu);
+		graph_module_count = 0;
+		pthread_mutex_unlock(&handle_mu);
+		return 1;
+	}
+	case CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecKernelNodeSetParams_v10010: {
+		if (data != NULL && data->functionParams != NULL) {
+			const struct cudaprof_rt_exec_kernel_node_set_params *p = (const struct cudaprof_rt_exec_kernel_node_set_params *)data->functionParams;
+			if (p->hGraphExec != NULL && p->node != NULL && p->pNodeParams != NULL) {
+				rebind_graph_node_function(p->node, p->pNodeParams->func);
+				return 1;
+			}
+		}
+		pthread_mutex_lock(&handle_mu);
+		graph_module_count = 0;
+		pthread_mutex_unlock(&handle_mu);
+		return 1;
+	}
+	case CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecUpdate_v10020: {
+		if (data != NULL && data->functionParams != NULL) {
+			const struct cudaprof_graph_exec_update_prefix *p = (const struct cudaprof_graph_exec_update_prefix *)data->functionParams;
+			if (p->hGraphExec != NULL && p->hGraph != NULL) {
+				sync_graph_exec_modules();
+				return 1;
+			}
+		}
+		pthread_mutex_lock(&handle_mu);
+		graph_module_count = 0;
+		pthread_mutex_unlock(&handle_mu);
+		return 1;
+	}
 	case CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecChildGraphNodeSetParams_v11010:
 	case CUPTI_RUNTIME_TRACE_CBID_cudaGraphNodeSetParams_v12020:
 	case CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecNodeSetParams_v12020:
@@ -1139,7 +1252,7 @@ static int append_activity(const char *kind, const char *name, uint64_t start, u
 		if (*p < 0x20) { const char *failure = "{\"state\":\"producer_failure\",\"error\":\"activity name contains control byte\"}"; (void)queue_pending(KIND_FAILURE, now_ns(), failure, strlen(failure)); return -1; }
 		payload[n++] = (char)*p;
 	}
-	int valid = start != CUPTI_TIMESTAMP_UNKNOWN && end != CUPTI_TIMESTAMP_UNKNOWN && end >= start;
+	int valid = start != 0 && end != 0 && start != ~(uint64_t)0 && end != ~(uint64_t)0 && start != CUPTI_TIMESTAMP_UNKNOWN && end != CUPTI_TIMESTAMP_UNKNOWN && end >= start;
 	n += snprintf(payload + n, sizeof(payload) - (size_t)n,
 		"\",\"valid\":%s,\"start\":%" PRIu64 ",\"end\":%" PRIu64 ",\"bytes\":%" PRIu64 ",\"queued\":%" PRIu64 ",\"submitted\":%" PRIu64 ",\"copy_kind\":%u,\"value\":%u,\"runtime_correlation\":%u,\"device\":%u,\"context\":%u,\"stream\":%u,\"correlation\":%u,\"grid\":[%u,%u,%u],\"block\":[%u,%u,%u],\"grid_x\":%u,\"grid_y\":%u,\"grid_z\":%u,\"block_x\":%u,\"block_y\":%u,\"block_z\":%u,\"registers_per_thread\":%u,\"dynamic_shared_memory\":%u,\"static_shared_bytes\":%u,\"graph_id\":%u,\"graph_node_id\":%" PRIu64 ",\"module_id\":%u}",
 		valid ? "true" : "false", start, end, bytes, queued, submitted, copy_kind, memset_value, runtime_correlation, device, context, stream, correlation,
@@ -1219,7 +1332,7 @@ static int graph_trace_requested(void) {
    Unlike an overhead or a synchronization, a graph trace does carry a device
    id, so nothing downstream has to resolve one for it. */
 static int append_graph_trace(const CUpti_ActivityGraphTrace *g) {
-	int valid = g->start != CUPTI_TIMESTAMP_UNKNOWN && g->end != CUPTI_TIMESTAMP_UNKNOWN && g->end >= g->start;
+	int valid = g->start != 0 && g->end != 0 && g->start != ~(uint64_t)0 && g->end != ~(uint64_t)0 && g->start != CUPTI_TIMESTAMP_UNKNOWN && g->end != CUPTI_TIMESTAMP_UNKNOWN && g->end >= g->start;
 	char payload[MAX_PAYLOAD];
 	int n = snprintf(payload, sizeof(payload),
 		"{\"kind\":\"activity\",\"subtype\":\"graph_trace\",\"name\":\"\",\"valid\":%s,\"start\":%" PRIu64 ",\"end\":%" PRIu64 ",\"device\":%u,\"context\":%u,\"stream\":%u,\"correlation\":%u,\"graph_id\":%u}",
@@ -2745,6 +2858,13 @@ static int track_module_callback(CUpti_CallbackDomain domain, CUpti_CallbackId c
 	if (domain == CUPTI_CB_DOMAIN_RUNTIME_API) {
 		const void *func;
 		switch (cbid) {
+		case CUPTI_RUNTIME_TRACE_CBID_cudaGraphAddKernelNode_v10000: {
+			if (data->callbackSite != CUPTI_API_EXIT || data->functionParams == NULL) return 1;
+			if (data->functionReturnValue != NULL && *(int *)data->functionReturnValue != 0) return 1;
+			const cudaGraphAddKernelNode_v10000_params *p = (const cudaGraphAddKernelNode_v10000_params *)data->functionParams;
+			if (p->pGraphNode != NULL && p->pNodeParams != NULL) note_graph_function(*p->pGraphNode, p->pNodeParams->func);
+			return 1;
+		}
 		case CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000:
 		case CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_ptsz_v7000:
 		case CUPTI_RUNTIME_TRACE_CBID_cudaLaunchCooperativeKernel_v9000:
@@ -2763,6 +2883,8 @@ static int track_module_callback(CUpti_CallbackDomain domain, CUpti_CallbackId c
 		}
 		if (data->callbackSite == CUPTI_API_ENTER) {
 			loading_module_id = 0;
+			active_captured_node = 0;
+			active_launch_module = function_module(func);
 			note_launch_module(func, data->correlationId);
 			return 1;
 		}
@@ -2771,6 +2893,12 @@ static int track_module_callback(CUpti_CallbackDomain domain, CUpti_CallbackId c
 			bind_function_handle(func, NULL, loaded);
 			note_launch_module(func, data->correlationId);
 		}
+		if (active_captured_node != 0) {
+			uint32_t mod = function_module(func);
+			if (mod != 0) bind_graph_module_origin(active_captured_node, 0, mod);
+		}
+		active_launch_module = 0;
+		active_captured_node = 0;
 		return 1;
 	}
 	if (domain != CUPTI_CB_DOMAIN_DRIVER_API) return 0;
@@ -2789,13 +2917,45 @@ static int track_module_callback(CUpti_CallbackDomain domain, CUpti_CallbackId c
 	}
 	case CUPTI_DRIVER_TRACE_CBID_cuGraphKernelNodeSetParams:
 	case CUPTI_DRIVER_TRACE_CBID_cuGraphKernelNodeSetParams_v2:
+		if (data != NULL && data->functionParams != NULL) {
+			if (data->callbackSite == CUPTI_API_EXIT && (data->functionReturnValue == NULL || *(CUresult *)data->functionReturnValue == CUDA_SUCCESS)) {
+				const cuGraphKernelNodeSetParams_params *p = (const cuGraphKernelNodeSetParams_params *)data->functionParams;
+				rebind_graph_node_function(p->hNode, p->nodeParams != NULL ? p->nodeParams->func : NULL);
+			}
+			return 1;
+		}
+		pthread_mutex_lock(&handle_mu);
+		graph_module_count = 0;
+		pthread_mutex_unlock(&handle_mu);
+		return 1;
 	case CUPTI_DRIVER_TRACE_CBID_cuGraphExecKernelNodeSetParams:
 	case CUPTI_DRIVER_TRACE_CBID_cuGraphExecKernelNodeSetParams_v2:
+		if (data != NULL && data->functionParams != NULL) {
+			if (data->callbackSite == CUPTI_API_EXIT && (data->functionReturnValue == NULL || *(CUresult *)data->functionReturnValue == CUDA_SUCCESS)) {
+				const cuGraphExecKernelNodeSetParams_params *p = (const cuGraphExecKernelNodeSetParams_params *)data->functionParams;
+				rebind_graph_node_function(p->hNode, p->nodeParams != NULL ? p->nodeParams->func : NULL);
+			}
+			return 1;
+		}
+		pthread_mutex_lock(&handle_mu);
+		graph_module_count = 0;
+		pthread_mutex_unlock(&handle_mu);
+		return 1;
+	case CUPTI_DRIVER_TRACE_CBID_cuGraphExecUpdate:
+	case CUPTI_DRIVER_TRACE_CBID_cuGraphExecUpdate_v2:
+		if (data != NULL && data->functionParams != NULL) {
+			if (data->callbackSite == CUPTI_API_EXIT && (data->functionReturnValue == NULL || *(CUresult *)data->functionReturnValue == CUDA_SUCCESS)) {
+				sync_graph_exec_modules();
+			}
+			return 1;
+		}
+		pthread_mutex_lock(&handle_mu);
+		graph_module_count = 0;
+		pthread_mutex_unlock(&handle_mu);
+		return 1;
 	case CUPTI_DRIVER_TRACE_CBID_cuGraphNodeSetParams:
 	case CUPTI_DRIVER_TRACE_CBID_cuGraphExecNodeSetParams:
 	case CUPTI_DRIVER_TRACE_CBID_cuGraphExecChildGraphNodeSetParams:
-	case CUPTI_DRIVER_TRACE_CBID_cuGraphExecUpdate:
-	case CUPTI_DRIVER_TRACE_CBID_cuGraphExecUpdate_v2:
 		pthread_mutex_lock(&handle_mu);
 		graph_module_count = 0;
 		pthread_mutex_unlock(&handle_mu);
@@ -2866,6 +3026,8 @@ static int track_module_callback(CUpti_CallbackDomain domain, CUpti_CallbackId c
 			: (const void *)((const cuLaunchKernel_params *)data->functionParams)->f;
 		if (data->callbackSite == CUPTI_API_ENTER) {
 			loading_module_id = 0;
+			active_captured_node = 0;
+			active_launch_module = function_module(f);
 			note_launch_module(f, data->correlationId);
 			return 1;
 		}
@@ -2876,6 +3038,12 @@ static int track_module_callback(CUpti_CallbackDomain domain, CUpti_CallbackId c
 			bind_function_handle(f, NULL, loaded);
 			note_launch_module(f, data->correlationId);
 		}
+		if (active_captured_node != 0) {
+			uint32_t mod = function_module(f);
+			if (mod != 0) bind_graph_module_origin(active_captured_node, 0, mod);
+		}
+		active_launch_module = 0;
+		active_captured_node = 0;
 		return 1;
 	}
 	default:
@@ -3919,31 +4087,50 @@ static void hw_trace_state_callback(CUpti_CallbackId cbid, const void *cbdata) {
 
 static void hw_trace_drain_before_forced_flush(void) {
 	if (!hw_trace_requested || !atomic_load(&hw_trace_active)) return;
-	/* When finalization runs on a background thread (e.g., exit_watcher under
-	   --finalize exit-group or terminator_thread under SIGTERM), that thread
-	   has no CUDA context bound unless it retains and binds the primary
-	   context before flushing CUPTI. */
+	/* Synchronize active device contexts before nanosleep and cuptiActivityFlushAll(0)
+	   so in-flight graph replays finish on the GPU before the HES worker thread
+	   drains its hardware event buffer. When finalization runs on a background
+	   thread (e.g., exit_watcher under --finalize exit-group or terminator_thread
+	   under SIGTERM), that thread has no CUDA context bound unless it retains and
+	   binds the primary context before synchronizing and flushing CUPTI. */
 	const char *bind_ctx_env = getenv("CUDAPROF_HW_TRACE_BIND_CTX_ON_DRAIN");
-	if (bind_ctx_env != NULL && strcmp(bind_ctx_env, "1") == 0) {
-		typedef int (*pfn_cu_device_get)(int *, int);
-		typedef int (*pfn_cu_primary_ctx_retain)(void **, int);
-		typedef int (*pfn_cu_ctx_set_current)(void *);
-		typedef int (*pfn_cu_ctx_sync)(void);
-		pfn_cu_device_get fn_dev_get = NULL;
-		pfn_cu_primary_ctx_retain fn_ctx_retain = NULL;
-		pfn_cu_ctx_set_current fn_ctx_set = NULL;
-		pfn_cu_ctx_sync fn_ctx_sync = NULL;
-		*(void **)(&fn_dev_get) = dlsym(RTLD_DEFAULT, "cuDeviceGet");
-		*(void **)(&fn_ctx_retain) = dlsym(RTLD_DEFAULT, "cuDevicePrimaryCtxRetain");
-		*(void **)(&fn_ctx_set) = dlsym(RTLD_DEFAULT, "cuCtxSetCurrent");
-		*(void **)(&fn_ctx_sync) = dlsym(RTLD_DEFAULT, "cuCtxSynchronize");
+	int allow_bind = bind_ctx_env == NULL || strcmp(bind_ctx_env, "0") != 0;
+	typedef int (*pfn_cu_ctx_get_current)(void **);
+	typedef int (*pfn_cu_device_get)(int *, int);
+	typedef int (*pfn_cu_primary_ctx_retain)(void **, int);
+	typedef int (*pfn_cu_ctx_set_current)(void *);
+	typedef int (*pfn_cu_ctx_sync)(void);
+	typedef int (*pfn_cuda_dev_sync)(void);
+	pfn_cu_ctx_get_current fn_ctx_get = NULL;
+	pfn_cu_device_get fn_dev_get = NULL;
+	pfn_cu_primary_ctx_retain fn_ctx_retain = NULL;
+	pfn_cu_ctx_set_current fn_ctx_set = NULL;
+	pfn_cu_ctx_sync fn_ctx_sync = NULL;
+	pfn_cuda_dev_sync fn_cuda_sync = NULL;
+	*(void **)(&fn_ctx_get) = dlsym(RTLD_DEFAULT, "cuCtxGetCurrent");
+	*(void **)(&fn_dev_get) = dlsym(RTLD_DEFAULT, "cuDeviceGet");
+	*(void **)(&fn_ctx_retain) = dlsym(RTLD_DEFAULT, "cuDevicePrimaryCtxRetain");
+	*(void **)(&fn_ctx_set) = dlsym(RTLD_DEFAULT, "cuCtxSetCurrent");
+	*(void **)(&fn_ctx_sync) = dlsym(RTLD_DEFAULT, "cuCtxSynchronize");
+	*(void **)(&fn_cuda_sync) = dlsym(RTLD_DEFAULT, "cudaDeviceSynchronize");
+	int synced = 0;
+	void *cur_ctx = NULL;
+	if (fn_ctx_get != NULL && fn_ctx_get(&cur_ctx) == 0 && cur_ctx != NULL && fn_ctx_sync != NULL) {
+		if (fn_ctx_sync() == 0) synced = 1;
+	}
+	if (!synced && allow_bind) {
 		int dev = 0;
 		void *ctx = NULL;
 		if (fn_dev_get != NULL && fn_ctx_retain != NULL && fn_ctx_set != NULL &&
 		    fn_dev_get(&dev, 0) == 0 && fn_ctx_retain(&ctx, dev) == 0 && ctx != NULL) {
 			(void)fn_ctx_set(ctx);
-			if (fn_ctx_sync != NULL) (void)fn_ctx_sync();
+			if (fn_ctx_sync != NULL && fn_ctx_sync() == 0) synced = 1;
+		} else if (fn_ctx_sync != NULL && fn_ctx_sync() == 0) {
+			synced = 1;
 		}
+	}
+	if (!synced && allow_bind && fn_cuda_sync != NULL) {
+		(void)fn_cuda_sync();
 	}
 	/* Under HES, CUPTI's background HES worker thread triggers the GPU hardware
 	   HES buffer DMA flush after poll() during a flush request (sem_request).
@@ -4038,12 +4225,22 @@ static void CUPTIAPI range_callback(void *userdata, CUpti_CallbackDomain domain,
 		/* A module load is often the first callback after the target
 		   loads libcublasLt, and so the first chance to find it. */
 		if (gemms_requested && !atomic_load(&gemm_hooked)) gemm_probe();
+		if (cbid == CUPTI_CBID_RESOURCE_GRAPHNODE_CREATED && modules_enabled) {
+			const CUpti_ResourceData *res = cbdata;
+			const CUpti_GraphData *g = res->resourceDescriptor;
+			if (g == NULL || g->node == NULL) return;
+			active_captured_node = g->node;
+			if (active_launch_module != 0) bind_graph_module_origin(g->node, 0, active_launch_module);
+			return;
+		}
 		if (cbid == CUPTI_CBID_RESOURCE_GRAPHNODE_CLONED && modules_enabled) {
 			const CUpti_ResourceData *res = cbdata;
 			const CUpti_GraphData *g = res->resourceDescriptor;
 			if (g == NULL) return;
 			uint64_t original = 0;
-			if (cuptiGetGraphNodeId(g->originalNode, &original) == CUPTI_SUCCESS) bind_graph_module(g->node, graph_module(original));
+			if (cuptiGetGraphNodeId(g->originalNode, &original) == CUPTI_SUCCESS) {
+				bind_graph_module_origin(g->node, original, graph_module(original));
+			}
 			return;
 		}
 		if (cbid != CUPTI_CBID_RESOURCE_MODULE_LOADED || !modules_enabled) return;
@@ -4070,8 +4267,8 @@ static void CUPTIAPI range_callback(void *userdata, CUpti_CallbackDomain domain,
 		if (!atomic_load(&shutdown_started)) dependency_callback(domain, cbid, cbdata);
 		atomic_fetch_sub(&callback_active, 1);
 	}
-	if (modules_enabled && invalidate_runtime_graph(domain, cbid)) return;
 	const CUpti_CallbackData *data = (const CUpti_CallbackData *)cbdata;
+	if (modules_enabled && invalidate_runtime_graph(domain, cbid, data)) return;
 	if (memory_policy_enabled) {
 		atomic_fetch_add(&callback_active, 1);
 		if (!atomic_load(&shutdown_started)) memory_policy_callback(domain, cbid, data);
@@ -4744,6 +4941,7 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 			   no module. */
 			if (modules_enabled) {
 				static const CUpti_CallbackId runtime_graph_updates[] = {
+					CUPTI_RUNTIME_TRACE_CBID_cudaGraphAddKernelNode_v10000,
 					CUPTI_RUNTIME_TRACE_CBID_cudaGraphKernelNodeSetParams_v10000,
 					CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecKernelNodeSetParams_v10010,
 					CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecUpdate_v10020,
@@ -4755,6 +4953,8 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 					CUptiResult r = cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_RUNTIME_API, runtime_graph_updates[i]);
 					if (r != CUPTI_SUCCESS) record_cupti_failure("cuptiEnableCallback(graph update)", r);
 				}
+				CUptiResult gcr = cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_GRAPHNODE_CREATED);
+				if (gcr != CUPTI_SUCCESS) record_cupti_failure("cuptiEnableCallback(graph node create)", gcr);
 				CUptiResult gr = cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_GRAPHNODE_CLONED);
 				if (gr != CUPTI_SUCCESS) record_cupti_failure("cuptiEnableCallback(graph node clone)", gr);
 				static const struct { CUpti_CallbackDomain domain; CUpti_CallbackId cbid; } module_trace[] = {

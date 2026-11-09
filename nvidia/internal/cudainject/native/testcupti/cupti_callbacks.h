@@ -33,6 +33,7 @@ typedef enum {
    cuProfilerStart/Stop directly, which the runtime pair never sees. */
 typedef enum {
 	CUPTI_RUNTIME_TRACE_CBID_cudaGraphKernelNodeSetParams_v10000 = 288,
+	CUPTI_RUNTIME_TRACE_CBID_cudaGraphAddKernelNode_v10000 = 289,
 	CUPTI_RUNTIME_TRACE_CBID_cudaGraphLaunch_v10000 = 311,
 	CUPTI_RUNTIME_TRACE_CBID_cudaGraphLaunch_ptsz_v10000 = 312,
 	CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecKernelNodeSetParams_v10010 = 326,
@@ -110,8 +111,11 @@ typedef enum {
 typedef enum {
 	CUPTI_CBID_RESOURCE_CONTEXT_CREATED = 1,
 	CUPTI_CBID_RESOURCE_CU_INIT_FINISHED = 5,
+	CUPTI_CBID_RESOURCE_MODULE_LOADED = 6,
+	CUPTI_CBID_RESOURCE_GRAPHNODE_CREATED = 13,
 	CUPTI_CBID_RESOURCE_GRAPHNODE_CLONED = 20,
-	CUPTI_CBID_RESOURCE_MODULE_LOADED = 6
+	CUPTI_CBID_RESOURCE_GRAPH_NODE_UPDATED = 22,
+	CUPTI_CBID_RESOURCE_GRAPH_NODE_SET_PARAMS = 23
 } CUpti_CallbackIdResource;
 
 typedef enum {
@@ -319,8 +323,16 @@ typedef struct { CUgraphExec hGraphExec; CUgraph hGraph; CUgraphNode *hErrorNode
 typedef struct { CUgraphExec hGraphExec; CUgraph hGraph; CUgraphExecUpdateResultInfo *resultInfo; } cuGraphExecUpdate_v2_params;
 typedef struct { CUgraphExec hGraphExec; CUgraphNode hNode; const test_kernel_node_params *nodeParams; } cuGraphExecKernelNodeSetParams_params;
 typedef cuGraphExecKernelNodeSetParams_params cuGraphExecKernelNodeSetParams_v2_params;
+typedef struct { CUgraphNode hNode; const test_kernel_node_params *nodeParams; } cuGraphKernelNodeSetParams_params;
+typedef cuGraphKernelNodeSetParams_params cuGraphKernelNodeSetParams_v2_params;
 typedef CUgraphExec cudaGraphExec_t;
+typedef CUgraph cudaGraph_t;
+typedef CUgraphNode cudaGraphNode_t;
 typedef CUstream cudaStream_t;
+typedef struct { cudaGraphNode_t *pGraphNode; cudaGraph_t graph; const cudaGraphNode_t *pDependencies; size_t numDependencies; const test_kernel_node_params *pNodeParams; } cudaGraphAddKernelNode_v10000_params;
+typedef struct { cudaGraphNode_t node; const test_kernel_node_params *pNodeParams; } cudaGraphKernelNodeSetParams_v10000_params;
+typedef struct { cudaGraphExec_t hGraphExec; cudaGraphNode_t node; const test_kernel_node_params *pNodeParams; } cudaGraphExecKernelNodeSetParams_v10010_params;
+typedef struct { cudaGraphExec_t hGraphExec; cudaGraph_t hGraph; cudaGraphNode_t *hErrorNode_out; CUgraphExecUpdateResult *updateResult_out; } cudaGraphExecUpdate_v10020_params;
 typedef struct { cudaGraphExec_t graphExec; cudaStream_t stream; } cudaGraphLaunch_v10000_params;
 typedef cudaGraphLaunch_v10000_params cudaGraphLaunch_ptsz_v10000_params;
 CUptiResult cuptiGetGraphNodeId(CUgraphNode node, uint64_t *id);

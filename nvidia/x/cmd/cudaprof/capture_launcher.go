@@ -495,6 +495,9 @@ type captureResult struct {
 	// HWTrace reports the outcome of --hw-trace (CUPTI Hardware Event System
 	// kernel timestamp tracing) when requested.
 	HWTrace *HWTraceSummary `json:"hw_trace,omitempty"`
+	// GraphReplayAttribution summarizes per-graph and per-node durations alongside
+	// launch-vs-timed coverage and attribution source ("kernel" vs "graph_trace").
+	GraphReplayAttribution *GraphReplayAttribution `json:"graph_replay_attribution,omitempty"`
 	// RecoveredGenerations and RecoveredActivityRecords count only what came
 	// from unfinalized generations, so a reader can subtract the recovered
 	// contribution from the totals above. They are zero unless recovery was

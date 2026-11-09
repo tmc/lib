@@ -1222,3 +1222,571 @@ func TestServeIKETOverheadABBA(t *testing.T) {
 	stampJSON, _ := json.Marshal(preStamp)
 	t.Logf("CONTENTION_STAMP %s", string(stampJSON))
 }
+
+func TestServeIKETGEMMTimestampAttributionControls(t *testing.T) {
+	step := &serveStep{
+		cfg: ModelConfig{
+			HiddenSize:        512,
+			IntermediateSize:  1024,
+			NumHiddenLayers:   1,
+			NumAttentionHeads: 8,
+			NumKeyValueHeads:  2,
+			VocabSize:         256,
+			MaxSeqLen:         256,
+		},
+		layers: make([]serveLayer, 1),
+	}
+	sh := serveShape{rows: 1, outputs: 1, singles: 1}
+
+	// 1. Negative control: feature off -> coverage reports 0 and "off", never missing or "complete".
+	offCov := step.iketGraphAttributionCoverage(nil, nil)
+	if offCov.Enabled || offCov.GraphLaunchesSeen != 0 || offCov.GraphLaunchesTimed != 0 || offCov.GEMMNodesSeen != 0 || offCov.GEMMNodesTimed != 0 || offCov.Completeness != "off" {
+		t.Fatalf("off coverage = %+v, want enabled=false counts=0 completeness=off", offCov)
+	}
+	offSession := step.buildSessionSpan("4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba90200", 1000, 2000, nil)
+	if got := offSession.Attrs["iket.graph_launches_seen"]; got != int64(0) {
+		t.Fatalf("off session iket.graph_launches_seen = %v, want 0", got)
+	}
+	if got := offSession.Attrs["iket.graph_launches_timed"]; got != int64(0) {
+		t.Fatalf("off session iket.graph_launches_timed = %v, want 0", got)
+	}
+	if got := offSession.Attrs["iket.graph_attribution_completeness"]; got != "off" {
+		t.Fatalf("off session iket.graph_attribution_completeness = %v, want off", got)
+	}
+
+	// 2. Negative control: feature enabled, nothing recorded -> completeness is "unrecorded", never "complete".
+	step.iket = &serveIKET{
+		gemmTimestamps:    true,
+		graphLaunchesSeen: 3,
+		gemmNodesSeen:     15,
+	}
+	unrecCov := step.iketGraphAttributionCoverage(nil, nil)
+	if unrecCov.Completeness != "unrecorded" || unrecCov.GraphLaunchesTimed != 0 || unrecCov.GEMMNodesTimed != 0 {
+		t.Fatalf("unrecorded coverage = %+v, want completeness=unrecorded timed=0", unrecCov)
+	}
+
+	// Build a synthetic 1-layer decode trace with 8 custom kernels and 5 sandwiched GEMMs.
+	stageNames := []string{
+		"embed_lookup",
+		"rmsnorm",
+		"rope_kv_store",
+		"decode_attention",
+		"decode_attn_combine",
+		"swiglu",
+		"argmax_reduce",
+	}
+	customSchedule := []struct {
+		stageIdx int
+		start    uint64
+		end      uint64
+	}{
+		{0, 1000, 1200}, // ServeEmbed
+		{1, 1300, 1500}, // ServeRMSNorm (input_norm) -> followed by qkv_gemm
+		{2, 2600, 2800}, // ServeRoPEStore
+		{3, 2900, 3400}, // ServeAttention8
+		{4, 3500, 3700}, // ServeAttentionCombine -> followed by o_gemm
+		{1, 4800, 5000}, // ServeRMSNorm (post_attention_norm) -> followed by gate_up_gemm
+		{5, 6500, 6800}, // ServeSwiGLU -> followed by down_gemm
+		{1, 8000, 8200}, // ServeRMSNorm (final_norm) -> followed by lm_head_gemm
+		{6, 9500, 9800}, // ServeArgmax
+	}
+	var ranges []iket.Range
+	for _, sc := range customSchedule {
+		ranges = append(ranges, iket.Range{
+			RangeNameIdx: sc.stageIdx,
+			RangeScope:   iket.ScopeIntraWarp,
+			RangeType:    iket.RangePushPop,
+			StartTs:      sc.start,
+			EndTs:        sc.end,
+			WarpLocIdxs:  []int{0},
+		})
+	}
+	tr := &iket.Trace{
+		StringTable:   stageNames,
+		LocationTable: []iket.Location{{SMID: 0, CTAID: [3]int{0, 0, 0}, WarpID: 0}},
+		Launches: []iket.Launch{
+			{
+				KernelName: "llama_serve_decode_step",
+				GridDimX:   4,
+				GridDimY:   2,
+				GridDimZ:   1,
+				BlockDimX:  1024,
+				BlockDimY:  1,
+				BlockDimZ:  1,
+				Ranges:     ranges,
+			},
+		},
+	}
+
+	// 3. Negative control: inverted direct GEMM timestamp pair must fail with ErrInvertedStageSpan.
+	opsInverted := step.expectedStepOps(sh)
+	err := segmentTraceIntoExpectedOpsWithGEMMTicks(tr, opsInverted, [][2]uint64{
+		{1600, 1550},
+	})
+	if !errors.Is(err, cudaotlp.ErrInvertedStageSpan) {
+		t.Fatalf("segmentTraceIntoExpectedOpsWithGEMMTicks(inverted) err = %v, want ErrInvertedStageSpan", err)
+	}
+
+	// 4. Positive control: direct 1-thread %globaltimer GEMM ticks give exact per-GEMM durations
+	// (excluding stream launch slack around each GEMM) and report completeness="complete".
+	directGEMMTicks := [][2]uint64{
+		{1600, 2500}, // qkv_gemm: 900 ns (vs 1100 ns bracketed 1500..2600)
+		{3800, 4700}, // o_gemm: 900 ns (vs 1100 ns bracketed 3700..4800)
+		{5100, 6400}, // gate_up_gemm: 1300 ns (vs 1500 ns bracketed 5000..6500)
+		{6900, 7900}, // down_gemm: 1000 ns (vs 1200 ns bracketed 6800..8000)
+		{8300, 9400}, // lm_head_gemm: 1100 ns (vs 1300 ns bracketed 8200..9500)
+	}
+	wantGEMMDurNs := []int64{900, 900, 1300, 1000, 1100}
+	step.iket = &serveIKET{
+		gemmTimestamps:     true,
+		lastGEMMTicks:      directGEMMTicks,
+		graphLaunchesSeen:  2,
+		graphLaunchesTimed: 2,
+		gemmNodesSeen:      10,
+		gemmNodesTimed:     10,
+	}
+	cal := &iket.ClockCalibration{
+		HostBaseNs:   1_000_000_000,
+		DeviceBaseNs: 1000,
+		Scale:        1.0,
+	}
+	spans, _, err := step.stepHierarchyToOTLP(sh, tr, &ServeStepOTLPOptions{
+		TraceID:         "4bf92f3577b34da6a3ce929d0e0e4736",
+		SessionSpanID:   "00f067aa0ba90200",
+		EmitSessionSpan: true,
+		StepIndex:       0,
+		Phase:           "decode",
+		BatchRows:       1,
+		Calibration:     cal,
+	})
+	if err != nil {
+		t.Fatalf("stepHierarchyToOTLP: %v", err)
+	}
+
+	var gotGEMMDurNs []int64
+	var stepSpan *cudaotlp.Span
+	for i := range spans {
+		sp := &spans[i]
+		if sp.Attrs["span_kind"] == cudaotlp.SpanKindStep {
+			stepSpan = sp
+		}
+		if sp.Attrs["kernel.category"] == "cublaslt_gemm" {
+			if src := sp.Attrs["gemm.timing_source"]; src != "globaltimer_node" {
+				t.Fatalf("gemm span %s timing_source = %v, want globaltimer_node", sp.Name, src)
+			}
+			dur, _ := sp.Attrs["gemm.duration_ns"].(int64)
+			gotGEMMDurNs = append(gotGEMMDurNs, dur)
+		}
+	}
+	if len(gotGEMMDurNs) != len(wantGEMMDurNs) {
+		t.Fatalf("gemm span count = %d, want %d", len(gotGEMMDurNs), len(wantGEMMDurNs))
+	}
+	for i := range wantGEMMDurNs {
+		if gotGEMMDurNs[i] != wantGEMMDurNs[i] {
+			t.Fatalf("gemm[%d] duration_ns = %d, want %d", i, gotGEMMDurNs[i], wantGEMMDurNs[i])
+		}
+	}
+	if stepSpan == nil {
+		t.Fatal("missing step span")
+	}
+	if got := stepSpan.Attrs["iket.graph_attribution_completeness"]; got != "complete" {
+		t.Fatalf("step iket.graph_attribution_completeness = %v, want complete", got)
+	}
+	if got := stepSpan.Attrs["iket.gemm_timing_source"]; got != "globaltimer_node" {
+		t.Fatalf("step iket.gemm_timing_source = %v, want globaltimer_node", got)
+	}
+	if got := stepSpan.Attrs["iket.graph_launches_seen"]; got != int64(2) {
+		t.Fatalf("step iket.graph_launches_seen = %v, want 2", got)
+	}
+	if got := stepSpan.Attrs["iket.graph_launches_timed"]; got != int64(2) {
+		t.Fatalf("step iket.graph_launches_timed = %v, want 2", got)
+	}
+}
+
+const serveSpinHelperCUDA = `
+extern "C" __global__ void ServeSpinGlobaltimer(unsigned long long wait_ns, unsigned long long* sink) {
+    if (threadIdx.x == 0 && blockIdx.x == 0) {
+        unsigned long long t0, t1;
+        asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t0));
+        do {
+            asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t1));
+        } while ((t1 - t0) < wait_ns);
+        if (sink != 0) {
+            *sink = t1 - t0;
+        }
+    }
+}
+`
+
+func TestServeIKETGraphReplayGEMMTimestampsGPU(t *testing.T) {
+	t.Setenv("LLAMA_SERVE_IKET", "1")
+	t.Setenv("LLAMA_SERVE_IKET_SUBSTAGES", "1")
+	dev, tracker, weights, cfg, cleanup := loadOrBuildServeTestModel(t)
+	defer cleanup()
+
+	// Upgrade synthetic test model to 16 layers when LLAMA_MODEL_PATH is unset so
+	// we qualify a full 16-layer decode step (65 cuBLASLt GEMM nodes) under replay.
+	if os.Getenv("LLAMA_MODEL_PATH") == "" && cfg.NumHiddenLayers < 16 {
+		cfg.NumHiddenLayers = 16
+		baseLayer := weights.Layers[0]
+		weights.Layers = make([]GPULayerWeights, 16)
+		for i := range weights.Layers {
+			weights.Layers[i] = baseLayer
+		}
+	}
+
+	step, err := newServeStep(dev, tracker, weights, cfg, 4)
+	if err != nil {
+		t.Fatalf("newServeStep: %v", err)
+	}
+	defer step.close()
+
+	tsBracket, err := newServeTimestampBracket(dev, step.arena)
+	if err != nil {
+		t.Fatalf("newServeTimestampBracket: %v", err)
+	}
+	defer tsBracket.close()
+
+	// 1. Positive control: 3 spin kernels of known fixed durations (50 us, 100 us, 150 us)
+	// timed eagerly vs under CUDA Graph replay using the 1-thread %globaltimer timestamp kernel.
+	spinCompiled, err := nvrtcx.Compile(
+		serveSpinHelperCUDA,
+		nvrtcx.WithName("serve_spin_helper.cu"),
+		nvrtcx.WithDeviceArch(dev),
+	)
+	if err != nil {
+		t.Fatalf("compile ServeSpinGlobaltimer: %v", err)
+	}
+	spinMod, err := loadCUDAProgram(dev, spinCompiled)
+	if err != nil {
+		t.Fatalf("load ServeSpinGlobaltimer: %v", err)
+	}
+	defer spinMod.Close()
+	spinFn, err := spinMod.Function("ServeSpinGlobaltimer")
+	if err != nil {
+		t.Fatalf("bind ServeSpinGlobaltimer: %v", err)
+	}
+	spinSink := cudamem.AllocIn[uint64](step.arena, "serve-spin-sink", 1)
+	if err := step.arena.Err(); err != nil {
+		t.Fatalf("alloc spinSink: %v", err)
+	}
+	targetDurs := []uint64{50_000, 100_000, 150_000}
+	eagerDurs := make([]uint64, len(targetDurs))
+	replayDurs := make([]uint64, len(targetDurs))
+
+	err = dev.WithContext(func() error {
+		if err := step.iket.resetAsync(step.stream); err != nil {
+			return err
+		}
+		for i, waitNs := range targetDurs {
+			if err := step.iket.stampGEMMTick(step.stream, int32(2*i)); err != nil {
+				return err
+			}
+			if err := cudalaunch.OwnedKernel(spinFn).On(step.stream).Grid(1, 1, 1).Block(1, 1, 1).Launch(waitNs, spinSink); err != nil {
+				return err
+			}
+			if err := step.iket.stampGEMMTick(step.stream, int32(2*i+1)); err != nil {
+				return err
+			}
+		}
+		if err := step.stream.Synchronize(context.Background()); err != nil {
+			return err
+		}
+		if err := step.iket.devGEMMTicks.CopyToHost(step.iket.hostGEMMTicksDrain); err != nil {
+			return err
+		}
+		for i := range targetDurs {
+			eagerDurs[i] = step.iket.hostGEMMTicksDrain[2*i+1] - step.iket.hostGEMMTicksDrain[2*i]
+		}
+
+		var capErr error
+		g, cerr := cudagraph.CaptureWithMode(step.stream, 1 /* StreamCaptureModeThreadLocal */, func() {
+			for i, waitNs := range targetDurs {
+				if err := step.iket.stampGEMMTick(step.stream, int32(2*i)); err != nil {
+					capErr = err
+					return
+				}
+				if err := cudalaunch.OwnedKernel(spinFn).On(step.stream).Grid(1, 1, 1).Block(1, 1, 1).Launch(waitNs, spinSink); err != nil {
+					capErr = err
+					return
+				}
+				if err := step.iket.stampGEMMTick(step.stream, int32(2*i+1)); err != nil {
+					capErr = err
+					return
+				}
+			}
+		})
+		if g != nil {
+			defer g.Destroy()
+		}
+		if err := errors.Join(capErr, cerr); err != nil {
+			return err
+		}
+		exec, err := g.Instantiate()
+		if err != nil {
+			return err
+		}
+		defer exec.Destroy()
+
+		for rep := range 3 {
+			if err := step.iket.resetAsync(step.stream); err != nil {
+				return err
+			}
+			if err := exec.Launch(step.stream); err != nil {
+				return fmt.Errorf("spin replay %d: %w", rep, err)
+			}
+		}
+		if err := step.stream.Synchronize(context.Background()); err != nil {
+			return err
+		}
+		if err := step.iket.devGEMMTicks.CopyToHost(step.iket.hostGEMMTicksDrain); err != nil {
+			return err
+		}
+		for i := range targetDurs {
+			replayDurs[i] = step.iket.hostGEMMTicksDrain[2*i+1] - step.iket.hostGEMMTicksDrain[2*i]
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("spin positive control: %v", err)
+	}
+	for i, want := range targetDurs {
+		relDiff := math.Abs(float64(replayDurs[i])-float64(eagerDurs[i])) / float64(eagerDurs[i])
+		t.Logf("SPIN_POSITIVE_CONTROL node=%d target_ns=%d eager_ns=%d replay_ns=%d rel_diff=%.4f",
+			i, want, eagerDurs[i], replayDurs[i], relDiff)
+		if relDiff > 0.15 {
+			t.Fatalf("spin node %d replay_ns=%d differs from eager_ns=%d by %.2f%% (> 15%%)",
+				i, replayDurs[i], eagerDurs[i], relDiff*100)
+		}
+	}
+
+	// 2. Negative control: disable IKET and verify coverage reports 0 and "off".
+	if err := step.disableIKET(); err != nil {
+		t.Fatalf("disableIKET: %v", err)
+	}
+	offCov := step.iketGraphAttributionCoverage(nil, nil)
+	if offCov.Enabled || offCov.GraphLaunchesSeen != 0 || offCov.GraphLaunchesTimed != 0 || offCov.Completeness != "off" {
+		t.Fatalf("disabled coverage = %+v, want 0 and off", offCov)
+	}
+	if err := step.enableIKETSubStages(defaultServeIKETDeepConfig()); err != nil {
+		t.Fatalf("re-enableIKETSubStages: %v", err)
+	}
+
+	cal, err := calibrateDeviceGlobaltimer(dev, step.stream, tsBracket)
+	if err != nil {
+		t.Fatalf("calibrateDeviceGlobaltimer: %v", err)
+	}
+
+	// 3. 16-layer decode step under CUDA Graph replay.
+	prefillRows := make([]serveRow, 16)
+	for i := range prefillRows {
+		prefillRows[i] = serveRow{token: int32(10 + i), slot: 0, pos: i}
+	}
+	if _, err := step.run(context.Background(), prefillRows, []int{15}); err != nil {
+		t.Fatalf("prefill run: %v", err)
+	}
+	decodeRows := []serveRow{{token: 42, slot: 0, pos: 16}}
+	decodeSh, err := step.layout(decodeRows, []int{0})
+	if err != nil {
+		t.Fatalf("decode layout: %v", err)
+	}
+	// Run twice so the second launch is a pure CUDA Graph replay.
+	for rep := range 2 {
+		decodeRows[0].pos = 16 + rep
+		if _, err := step.run(context.Background(), decodeRows, []int{0}); err != nil {
+			t.Fatalf("decode run %d: %v", rep, err)
+		}
+	}
+	tr, err := step.drainIKET("llama_serve_decode_replay")
+	if err != nil {
+		t.Fatalf("drainIKET: %v", err)
+	}
+	spans, _, err := step.stepHierarchyToOTLP(decodeSh, tr, &ServeStepOTLPOptions{
+		TraceID:         "4bf92f3577b34da6a3ce929d0e0e4736",
+		SessionSpanID:   "00f067aa0ba90200",
+		EmitSessionSpan: true,
+		StepIndex:       2,
+		Phase:           "decode",
+		BatchRows:       1,
+		Calibration:     cal,
+	})
+	if err != nil {
+		t.Fatalf("stepHierarchyToOTLP: %v", err)
+	}
+
+	wantGEMMs := 4*len(step.layers) + 1
+	gotDirectGEMMs := 0
+	var stepDurNs, customNs, gemmNs int64
+	for _, sp := range spans {
+		if sp.Attrs["span_kind"] == cudaotlp.SpanKindStep {
+			stepDurNs, _ = sp.Attrs["step.duration_ns"].(int64)
+			customNs, _ = sp.Attrs["step.custom_kernel_ns"].(int64)
+			gemmNs, _ = sp.Attrs["step.gemm_ns"].(int64)
+			if got := sp.Attrs["iket.graph_attribution_completeness"]; got != "complete" {
+				t.Fatalf("step iket.graph_attribution_completeness = %v, want complete", got)
+			}
+		}
+		if sp.Attrs["kernel.category"] == "cublaslt_gemm" {
+			if src := sp.Attrs["gemm.timing_source"]; src != "globaltimer_node" {
+				t.Fatalf("gemm span %s timing_source = %v, want globaltimer_node", sp.Name, src)
+			}
+			gotDirectGEMMs++
+		}
+	}
+	if gotDirectGEMMs != wantGEMMs {
+		t.Fatalf("direct globaltimer GEMM spans = %d, want %d", gotDirectGEMMs, wantGEMMs)
+	}
+	accountedShare := float64(customNs+gemmNs) / float64(max(stepDurNs, 1))
+	t.Logf("GRAPH_REPLAY_ATTRIBUTION layers=%d gemms=%d step_dur_ns=%d custom_ns=%d gemm_ns=%d accounted_share=%.4f residual_ns=%d",
+		len(step.layers), gotDirectGEMMs, stepDurNs, customNs, gemmNs, accountedShare, stepDurNs-(customNs+gemmNs))
+	if accountedShare < 0.50 || accountedShare > 1.15 {
+		t.Fatalf("accountedShare (custom+gemm)/step = %.4f, want within [0.50, 1.15]", accountedShare)
+	}
+
+	// 4. ABBA overhead of the 1-thread %globaltimer GEMM timestamp nodes under CUDA Graph replay.
+	measureGraphReplaySpan := func(withGEMMTimestamps bool) (uint64, error) {
+		step.setIKETGEMMTimestamps(withGEMMTimestamps)
+		var dur uint64
+		err := step.dev.WithContext(func() error {
+			exec, err := step.graph(decodeSh)
+			if err != nil {
+				return err
+			}
+			if err := step.iket.resetAsync(step.stream); err != nil {
+				return err
+			}
+			if err := tsBracket.stamp(step.stream, 0); err != nil {
+				return err
+			}
+			if err := exec.Launch(step.stream); err != nil {
+				return err
+			}
+			if err := tsBracket.stamp(step.stream, 1); err != nil {
+				return err
+			}
+			if err := step.stream.Synchronize(context.Background()); err != nil {
+				return err
+			}
+			s0, s1, err := tsBracket.readSpan(step.dev)
+			if err != nil {
+				return err
+			}
+			if s1 <= s0 {
+				return fmt.Errorf("non-positive replay span %d..%d", s0, s1)
+			}
+			dur = s1 - s0
+			return nil
+		})
+		return dur, err
+	}
+
+	// Capture both graphs once outside the timed loop so we measure pure graph replay overhead.
+	var execOff, execOn *cudagraph.Exec
+	err = step.dev.WithContext(func() error {
+		step.setIKETGEMMTimestamps(false)
+		var err error
+		execOff, err = step.graph(decodeSh)
+		if err != nil {
+			return err
+		}
+		delete(step.graphs, decodeSh)
+		step.iket.gemmTimestamps = true
+		execOn, err = step.graph(decodeSh)
+		if err != nil {
+			execOff.Destroy()
+			return err
+		}
+		delete(step.graphs, decodeSh)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("capture ABBA graphs: %v", err)
+	}
+	defer execOff.Destroy()
+	defer execOn.Destroy()
+	_ = measureGraphReplaySpan
+
+	launchCaptured := func(exec *cudagraph.Exec) (uint64, error) {
+		var dur uint64
+		err := step.dev.WithContext(func() error {
+			if err := step.iket.resetAsync(step.stream); err != nil {
+				return err
+			}
+			if err := tsBracket.stamp(step.stream, 0); err != nil {
+				return err
+			}
+			if err := exec.Launch(step.stream); err != nil {
+				return err
+			}
+			if err := tsBracket.stamp(step.stream, 1); err != nil {
+				return err
+			}
+			if err := step.stream.Synchronize(context.Background()); err != nil {
+				return err
+			}
+			s0, s1, err := tsBracket.readSpan(step.dev)
+			if err != nil {
+				return err
+			}
+			dur = s1 - s0
+			return nil
+		})
+		return dur, err
+	}
+
+	for range 5 {
+		if _, err := launchCaptured(execOff); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := launchCaptured(execOn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const pairs = 20
+	abba := make([]iket.ABBASpanBlock, pairs)
+	aa := make([]iket.ABBASpanBlock, pairs)
+	for i := range pairs {
+		a1, err := launchCaptured(execOff)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b1, err := launchCaptured(execOn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b2, err := launchCaptured(execOn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a2, err := launchCaptured(execOff)
+		if err != nil {
+			t.Fatal(err)
+		}
+		abba[i] = iket.ABBASpanBlock{Untraced1: a1, Traced1: b1, Traced2: b2, Untraced2: a2}
+
+		c1, err := launchCaptured(execOff)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c2, err := launchCaptured(execOff)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c3, err := launchCaptured(execOff)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c4, err := launchCaptured(execOff)
+		if err != nil {
+			t.Fatal(err)
+		}
+		aa[i] = iket.ABBASpanBlock{Untraced1: c1, Traced1: c2, Traced2: c3, Untraced2: c4}
+	}
+	rep, err := iket.MeasureIKETInstrumentationOverhead(abba, aa)
+	if err != nil {
+		t.Fatalf("MeasureIKETInstrumentationOverhead: %v", err)
+	}
+	t.Logf("ABBA_GEMM_TIMESTAMP_NODES pairs=%d gemm_nodes=%d ts_nodes=%d median_off_ns=%.1f median_on_ns=%.1f delta_ns=%+.1f overhead_pct=%+.3f%% slower=%d faster=%d sign_p=%.4f aa_noise_delta_ns=%+.1f aa_noise_pct=%+.3f%%",
+		rep.Pairs, wantGEMMs, 2*wantGEMMs, rep.MedianUntracedNs, rep.MedianTracedNs, rep.MedianDeltaNs, rep.OverheadPct,
+		rep.TracedSlower, rep.TracedFaster, rep.SignPValue, rep.NoiseFloorDeltaNs, rep.NoiseFloorPct)
+}

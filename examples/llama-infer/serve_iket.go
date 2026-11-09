@@ -1,4 +1,4 @@
-//go:build !darwin && !tpu
+//go:build !tpu
 
 package main
 
@@ -161,31 +161,57 @@ func compileServeKernels(dev *cuda.Device, disableIKET bool) (*nvrtcx.CompiledMo
 	return nvrtcx.Compile(serveKernelsCUDA, opts...)
 }
 
+const serveGEMMTimestampCUDA = `
+extern "C" __global__ void ServeGEMMTimestampTick(unsigned long long* out, int slot, int counter_slot) {
+    if (threadIdx.x == 0 && blockIdx.x == 0) {
+        unsigned long long t;
+        asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t));
+        out[slot] = t;
+        if (slot == 0 && counter_slot >= 0 && t != 0) {
+            atomicAdd(&out[counter_slot], 1ULL);
+        }
+    }
+}
+`
+
 type serveIKET struct {
-	mod            *cuda.Module
-	cfg            iket.Config
-	subStages      bool
-	ringSize       int
-	ringHead       int
-	ringCount      int
-	lastSlot       int
-	devBuf         cudamem.Slice[byte]
-	devRing        []cudamem.Slice[byte]
-	hostInit       []byte
-	hostDrain      []byte
-	hostRing       [][]byte
-	liveConsumers  []*iket.LiveConsumer
-	otlpOut        string
-	perfettoOut    string
-	perfettoSpans  []cudaotlp.Span
-	traceID        string
-	sessionSpanID  string
-	sessionEmitted bool
-	stepSeq        int
-	cal            *iket.ClockCalibration
-	tsBracket      *serveTimestampBracket
-	lastGraphHit   bool
-	hasLastGraph   bool
+	mod                *cuda.Module
+	cfg                iket.Config
+	subStages          bool
+	gemmTimestamps     bool
+	ringSize           int
+	ringHead           int
+	ringCount          int
+	lastSlot           int
+	devBuf             cudamem.Slice[byte]
+	devRing            []cudamem.Slice[byte]
+	hostInit           []byte
+	hostDrain          []byte
+	hostRing           [][]byte
+	liveConsumers      []*iket.LiveConsumer
+	gemmTSMod          *cuda.Module
+	gemmTSKernel       *cuda.Kernel
+	devGEMMTicks       cudamem.Slice[uint64]
+	hostGEMMTicksInit  []uint64
+	hostGEMMTicksDrain []uint64
+	lastGEMMTicks      [][2]uint64
+	graphLaunchesSeen  uint64
+	graphLaunchesTimed uint64
+	gemmNodesSeen      uint64
+	gemmNodesTimed     uint64
+	pendingLaunchSeen  bool
+	pendingGEMMsSeen   uint64
+	otlpOut            string
+	perfettoOut        string
+	perfettoSpans      []cudaotlp.Span
+	traceID            string
+	sessionSpanID      string
+	sessionEmitted     bool
+	stepSeq            int
+	cal                *iket.ClockCalibration
+	tsBracket          *serveTimestampBracket
+	lastGraphHit       bool
+	hasLastGraph       bool
 }
 
 const serveTimestampHelperCUDA = `
@@ -361,6 +387,72 @@ func calibrateDeviceGlobaltimerSamples(dev *cuda.Device, stream *cuda.Stream, ts
 	return &cal, nil
 }
 
+// ServeIKETGraphAttributionCoverage reports kernel-level timing coverage across
+// CUDA graph launches for a serveStep.
+type ServeIKETGraphAttributionCoverage struct {
+	Enabled            bool    `json:"enabled"`
+	GraphLaunchesSeen  uint64  `json:"graph_launches_seen"`
+	GraphLaunchesTimed uint64  `json:"graph_launches_timed"`
+	GEMMNodesSeen      uint64  `json:"gemm_nodes_seen"`
+	GEMMNodesTimed     uint64  `json:"gemm_nodes_timed"`
+	LaunchCoverage     float64 `json:"launch_coverage"`
+	GEMMNodeCoverage   float64 `json:"gemm_node_coverage"`
+	TimingSource       string  `json:"timing_source"`
+	Completeness       string  `json:"completeness"`
+}
+
+func (ik *serveIKET) gemmTimestampsEnabled() bool {
+	return ik != nil && ik.gemmTimestamps && ik.gemmTSKernel != nil && ik.devGEMMTicks.Len() > 0
+}
+
+func (ik *serveIKET) stampGEMMTick(stream *cuda.Stream, slot int32) error {
+	if !ik.gemmTimestampsEnabled() {
+		return nil
+	}
+	counterSlot := int32(ik.devGEMMTicks.Len() - 1)
+	if int(slot) < 0 || slot >= counterSlot {
+		return fmt.Errorf("serve iket gemm tick slot %d out of range [0,%d)", slot, counterSlot)
+	}
+	return cudalaunch.OwnedKernel(ik.gemmTSKernel).On(stream).Grid(1, 1, 1).Block(1, 1, 1).Launch(ik.devGEMMTicks, slot, counterSlot)
+}
+
+func (ik *serveIKET) noteGraphLaunch(sh serveShape, numLayers int) {
+	if ik == nil {
+		return
+	}
+	ik.graphLaunchesSeen++
+	gemms := uint64(4 * numLayers)
+	if sh.outputs > 0 {
+		gemms++
+	}
+	ik.gemmNodesSeen += gemms
+	ik.pendingLaunchSeen = true
+	ik.pendingGEMMsSeen = gemms
+}
+
+func (s *serveStep) resetCapturedGraphs() {
+	if s == nil {
+		return
+	}
+	for sh, e := range s.graphs {
+		if e != nil {
+			_ = e.Destroy()
+		}
+		delete(s.graphs, sh)
+	}
+}
+
+func (s *serveStep) setIKETGEMMTimestamps(enabled bool) {
+	if s == nil || s.iket == nil {
+		return
+	}
+	if s.iket.gemmTimestamps == enabled {
+		return
+	}
+	s.iket.gemmTimestamps = enabled
+	s.resetCapturedGraphs()
+}
+
 func setServeIKETProfGlobal(mod *cuda.Module, prof driver.DevicePtr) error {
 	addr := uint64(prof)
 	return mod.WithGlobal("serve_iket_prof", func(d driver.DevicePtr, n uint) error {
@@ -456,6 +548,50 @@ func (s *serveStep) enableIKETRing(cfg iket.Config, subStages bool, ringSize int
 	if err := setServeIKETProfGlobal(s.mod, devRing[0].Ptr()); err != nil {
 		return fmt.Errorf("serve iket set global: %w", err)
 	}
+
+	gemmTimestamps := os.Getenv("LLAMA_SERVE_IKET_GEMM_TIMESTAMPS") != "0"
+	maxGEMMs := max(4*len(s.layers)+1, 64)
+	var (
+		gemmTSMod          *cuda.Module
+		gemmTSKernel       *cuda.Kernel
+		devGEMMTicks       cudamem.Slice[uint64]
+		hostGEMMTicksInit  []uint64
+		hostGEMMTicksDrain []uint64
+	)
+	if s.dev != nil {
+		compiled, err := nvrtcx.Compile(
+			serveGEMMTimestampCUDA,
+			nvrtcx.WithName("serve_gemm_ts_tick.cu"),
+			nvrtcx.WithDeviceArch(s.dev),
+		)
+		if err != nil {
+			return fmt.Errorf("serve iket compile gemm timestamp kernel: %w", err)
+		}
+		gemmTSMod, err = loadCUDAProgram(s.dev, compiled)
+		if err != nil {
+			return fmt.Errorf("serve iket load gemm timestamp kernel: %w", err)
+		}
+		gemmTSKernel, err = gemmTSMod.Function("ServeGEMMTimestampTick")
+		if err != nil {
+			_ = gemmTSMod.Close()
+			return fmt.Errorf("serve iket bind gemm timestamp kernel: %w", err)
+		}
+		devGEMMTicks = cudamem.AllocIn[uint64](s.arena, "serve-iket-gemm-ticks", 2*maxGEMMs+1)
+		if err := s.arena.Err(); err != nil {
+			_ = gemmTSMod.Close()
+			return fmt.Errorf("serve iket gemm ticks alloc: %w", err)
+		}
+		hostGEMMTicksInit = make([]uint64, 2*maxGEMMs)
+		hostGEMMTicksDrain = make([]uint64, 2*maxGEMMs+1)
+		if err := devGEMMTicks.CopyFromHost(hostGEMMTicksDrain); err != nil {
+			_ = gemmTSMod.Close()
+			return fmt.Errorf("serve iket gemm ticks init: %w", err)
+		}
+	}
+
+	if s.iket != nil {
+		_ = s.iket.close()
+	}
 	nowNano := time.Now().UnixNano()
 	traceID := deriveServeHexID(fmt.Sprintf("llama-infer-trace:%d:%d", os.Getpid(), nowNano), 16)
 	sessionID := deriveServeHexID(fmt.Sprintf("llama-infer-session:%s", traceID), 8)
@@ -470,32 +606,47 @@ func (s *serveStep) enableIKETRing(cfg iket.Config, subStages bool, ringSize int
 		}
 	}
 	s.iket = &serveIKET{
-		mod:           s.mod,
-		cfg:           cfg,
-		subStages:     subStages,
-		ringSize:      ringSize,
-		devBuf:        devRing[0],
-		devRing:       devRing,
-		hostInit:      hostInit,
-		hostDrain:     hostRing[0],
-		hostRing:      hostRing,
-		liveConsumers: liveConsumers,
-		otlpOut:       serveOTLPOutEnv(),
-		perfettoOut:   servePerfettoOutEnv(),
-		traceID:       traceID,
-		sessionSpanID: sessionID,
-		cal:           cal,
-		tsBracket:     tsBracket,
+		mod:                s.mod,
+		cfg:                cfg,
+		subStages:          subStages,
+		gemmTimestamps:     gemmTimestamps,
+		ringSize:           ringSize,
+		devBuf:             devRing[0],
+		devRing:            devRing,
+		hostInit:           hostInit,
+		hostDrain:          hostRing[0],
+		hostRing:           hostRing,
+		liveConsumers:      liveConsumers,
+		gemmTSMod:          gemmTSMod,
+		gemmTSKernel:       gemmTSKernel,
+		devGEMMTicks:       devGEMMTicks,
+		hostGEMMTicksInit:  hostGEMMTicksInit,
+		hostGEMMTicksDrain: hostGEMMTicksDrain,
+		otlpOut:            serveOTLPOutEnv(),
+		perfettoOut:        servePerfettoOutEnv(),
+		traceID:            traceID,
+		sessionSpanID:      sessionID,
+		cal:                cal,
+		tsBracket:          tsBracket,
 	}
+	s.resetCapturedGraphs()
 	return nil
 }
 
 func (ik *serveIKET) close() error {
-	if ik == nil || ik.tsBracket == nil {
+	if ik == nil {
 		return nil
 	}
-	err := ik.tsBracket.close()
-	ik.tsBracket = nil
+	var err error
+	if ik.gemmTSMod != nil {
+		err = errors.Join(err, ik.gemmTSMod.Close())
+		ik.gemmTSMod = nil
+		ik.gemmTSKernel = nil
+	}
+	if ik.tsBracket != nil {
+		err = errors.Join(err, ik.tsBracket.close())
+		ik.tsBracket = nil
+	}
 	return err
 }
 
@@ -508,6 +659,7 @@ func (s *serveStep) disableIKET() error {
 		closeErr = s.iket.close()
 	}
 	s.iket = nil
+	s.resetCapturedGraphs()
 	return errors.Join(closeErr, setServeIKETProfGlobal(s.mod, 0))
 }
 
@@ -526,6 +678,11 @@ func (ik *serveIKET) resetAsync(stream *cuda.Stream) error {
 	ik.hostDrain = ik.hostRing[slot]
 	if err := ik.devBuf.CopyFromHostAsync(ik.hostInit, stream); err != nil {
 		return err
+	}
+	if ik.devGEMMTicks.Len() > 1 && len(ik.hostGEMMTicksInit) == ik.devGEMMTicks.Len()-1 {
+		if err := ik.devGEMMTicks.Slice(0, len(ik.hostGEMMTicksInit)).CopyFromHostAsync(ik.hostGEMMTicksInit, stream); err != nil {
+			return err
+		}
 	}
 	if ik.ringSize > 1 && ik.mod != nil {
 		return setServeIKETProfGlobal(ik.mod, ik.devBuf.Ptr())
@@ -551,7 +708,15 @@ func (s *serveStep) drainIKETSlot(slot int, kernelName string) (*iket.Trace, err
 	devBuf := s.iket.devRing[slot]
 	hostDrain := s.iket.hostRing[slot]
 	err := s.dev.WithContext(func() error {
-		return devBuf.CopyToHost(hostDrain)
+		if err := devBuf.CopyToHost(hostDrain); err != nil {
+			return err
+		}
+		if s.iket.devGEMMTicks.Len() > 0 && len(s.iket.hostGEMMTicksDrain) == s.iket.devGEMMTicks.Len() {
+			if err := s.iket.devGEMMTicks.CopyToHost(s.iket.hostGEMMTicksDrain); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("serve iket copy to host: %w", err)
@@ -571,6 +736,46 @@ func (s *serveStep) drainIKETSlot(slot int, kernelName string) (*iket.Trace, err
 		return nil, err
 	}
 	tr.ResolveTimerResolutionNs()
+	pairs := len(s.iket.hostGEMMTicksInit) / 2
+	s.iket.lastGEMMTicks = make([][2]uint64, pairs)
+	var timedGEMMs uint64
+	for i := 0; i < pairs; i++ {
+		t0 := s.iket.hostGEMMTicksDrain[2*i]
+		t1 := s.iket.hostGEMMTicksDrain[2*i+1]
+		s.iket.lastGEMMTicks[i] = [2]uint64{t0, t1}
+		if t0 > 0 && t1 >= t0 {
+			timedGEMMs++
+		}
+	}
+	var devLaunchesTimed uint64
+	if len(s.iket.hostGEMMTicksDrain) > 2*pairs {
+		devLaunchesTimed = s.iket.hostGEMMTicksDrain[2*pairs]
+	}
+	if s.iket.pendingLaunchSeen {
+		hasCustomRanges := false
+		for _, l := range tr.Launches {
+			if len(l.Ranges) > 0 {
+				hasCustomRanges = true
+				break
+			}
+		}
+		if hasCustomRanges && timedGEMMs > 0 {
+			if devLaunchesTimed > 0 {
+				s.iket.graphLaunchesTimed = min(devLaunchesTimed, s.iket.graphLaunchesSeen)
+			} else {
+				s.iket.graphLaunchesTimed++
+			}
+			if s.iket.pendingGEMMsSeen > 0 && timedGEMMs >= s.iket.pendingGEMMsSeen && s.iket.graphLaunchesTimed == s.iket.graphLaunchesSeen {
+				s.iket.gemmNodesTimed = s.iket.gemmNodesSeen
+			} else {
+				s.iket.gemmNodesTimed += min(timedGEMMs, s.iket.pendingGEMMsSeen)
+			}
+		} else if hasCustomRanges && !s.iket.gemmTimestampsEnabled() {
+			s.iket.graphLaunchesTimed++
+		}
+		s.iket.pendingLaunchSeen = false
+		s.iket.pendingGEMMsSeen = 0
+	}
 	return tr, nil
 }
 
@@ -628,48 +833,52 @@ func serveIKETToOTLP(
 // ServeStepOTLPOptions configures the 6-level hierarchical OTel trace emission
 // for a serveStep execution.
 type ServeStepOTLPOptions struct {
-	TraceID         string
-	SessionSpanID   string
-	EmitSessionSpan bool
-	StepIndex       int
-	Phase           string
-	BatchRows       int
-	GraphReplay     bool
-	LaunchMode      string
-	GridID          int64
-	GPUName         string
-	GPUArch         string
-	DriverVersion   string
-	HostName        string
-	Calibration     *iket.ClockCalibration
-	WaveID          uint64
-	WaveRequestIDs  []string
-	StepExternalID  uint64
-	HostStartNs     uint64
-	HostLaunchEndNs uint64
-	HostEndNs       uint64
-	StepSummary     *cudaprof.StepSummary
+	TraceID            string
+	SessionSpanID      string
+	EmitSessionSpan    bool
+	StepIndex          int
+	Phase              string
+	BatchRows          int
+	GraphReplay        bool
+	LaunchMode         string
+	GridID             int64
+	GPUName            string
+	GPUArch            string
+	DriverVersion      string
+	HostName           string
+	Calibration        *iket.ClockCalibration
+	GEMMTicks          [][2]uint64
+	GraphLaunchesSeen  uint64
+	GraphLaunchesTimed uint64
+	WaveID             uint64
+	WaveRequestIDs     []string
+	StepExternalID     uint64
+	HostStartNs        uint64
+	HostLaunchEndNs    uint64
+	HostEndNs          uint64
+	StepSummary        *cudaprof.StepSummary
 }
 
 type serveExpectedOp struct {
-	layerSection string
-	layerType    string
-	layerIndex   int
-	subsys       string // "embedding", "attn", "mlp", "lm_head"
-	isGEMM       bool
-	spanName     string
-	kernelName   string
-	opName       string
-	coarseStage  string
-	groupIdx     int
-	grid         [3]int
-	block        [3]int
-	gemmM        int
-	gemmN        int
-	gemmK        int
-	ranges       []iket.Range
-	minStartTick uint64
-	maxEndTick   uint64
+	layerSection     string
+	layerType        string
+	layerIndex       int
+	subsys           string // "embedding", "attn", "mlp", "lm_head"
+	isGEMM           bool
+	spanName         string
+	kernelName       string
+	opName           string
+	coarseStage      string
+	groupIdx         int
+	grid             [3]int
+	block            [3]int
+	gemmM            int
+	gemmN            int
+	gemmK            int
+	ranges           []iket.Range
+	minStartTick     uint64
+	maxEndTick       uint64
+	gemmTimingSource string
 }
 
 func (s *serveStep) expectedStepOps(sh serveShape) []*serveExpectedOp {
@@ -787,6 +996,10 @@ func rangeGridID(r iket.Range) int64 {
 }
 
 func segmentTraceIntoExpectedOps(tr *iket.Trace, ops []*serveExpectedOp) error {
+	return segmentTraceIntoExpectedOpsWithGEMMTicks(tr, ops, nil)
+}
+
+func segmentTraceIntoExpectedOpsWithGEMMTicks(tr *iket.Trace, ops []*serveExpectedOp, gemmTicks [][2]uint64) error {
 	if tr == nil || (len(tr.Launches) == 0 && len(tr.GraphLaunches) == 0) {
 		return errors.New("serve iket: empty trace")
 	}
@@ -1011,11 +1224,26 @@ func segmentTraceIntoExpectedOps(tr *iket.Trace, ops []*serveExpectedOp) error {
 		}
 	}
 
-	// Bracket every sandwiched cuBLASLt GEMM op using the preceding custom kernel's maxEndTick
-	// and the following custom kernel's minStartTick on the same stream.
+	// Attribute every cuBLASLt GEMM op using direct 1-thread %globaltimer graph
+	// timestamp nodes when available, falling back to adjacent custom-kernel bracketing.
+	gemmOrd := 0
 	for i, op := range ops {
 		if !op.isGEMM {
 			continue
+		}
+		idx := gemmOrd
+		gemmOrd++
+		if idx < len(gemmTicks) {
+			t0, t1 := gemmTicks[idx][0], gemmTicks[idx][1]
+			if t0 > 0 || t1 > 0 {
+				if t0 == 0 || t1 == 0 || t1 < t0 {
+					return fmt.Errorf("%w: gemm %d (%s) start=%d end=%d", cudaotlp.ErrInvertedStageSpan, idx, op.opName, t0, t1)
+				}
+				op.minStartTick = t0
+				op.maxEndTick = max(t1, t0+1)
+				op.gemmTimingSource = "globaltimer_node"
+				continue
+			}
 		}
 		var prevEnd, nextStart uint64
 		for p := i - 1; p >= 0; p-- {
@@ -1045,8 +1273,116 @@ func segmentTraceIntoExpectedOps(tr *iket.Trace, ops []*serveExpectedOp) error {
 		}
 		op.minStartTick = prevEnd
 		op.maxEndTick = max(nextStart, prevEnd+1)
+		op.gemmTimingSource = "custom_kernel_bracket"
 	}
 	return nil
+}
+
+func (s *serveStep) iketGraphAttributionCoverage(expected []*serveExpectedOp, opts *ServeStepOTLPOptions) ServeIKETGraphAttributionCoverage {
+	enabled := s != nil && s.iket != nil
+	if !enabled && (opts == nil || (len(opts.GEMMTicks) == 0 && opts.GraphLaunchesSeen == 0 && opts.GraphLaunchesTimed == 0)) {
+		return ServeIKETGraphAttributionCoverage{
+			Enabled:            false,
+			GraphLaunchesSeen:  0,
+			GraphLaunchesTimed: 0,
+			GEMMNodesSeen:      0,
+			GEMMNodesTimed:     0,
+			LaunchCoverage:     0,
+			GEMMNodeCoverage:   0,
+			TimingSource:       "none",
+			Completeness:       "off",
+		}
+	}
+
+	var (
+		launchesSeen  uint64
+		launchesTimed uint64
+		gemmSeen      uint64
+		gemmTimed     uint64
+		bracketedGEMM uint64
+	)
+	if s != nil && s.iket != nil {
+		launchesSeen = s.iket.graphLaunchesSeen
+		launchesTimed = s.iket.graphLaunchesTimed
+		gemmSeen = s.iket.gemmNodesSeen
+		gemmTimed = s.iket.gemmNodesTimed
+	}
+	if opts != nil {
+		if opts.GraphLaunchesSeen > 0 {
+			launchesSeen = opts.GraphLaunchesSeen
+		}
+		if opts.GraphLaunchesTimed > 0 {
+			launchesTimed = opts.GraphLaunchesTimed
+		}
+	}
+
+	var expectedGEMMSeen, expectedGEMMTimed uint64
+	for _, op := range expected {
+		if !op.isGEMM {
+			continue
+		}
+		expectedGEMMSeen++
+		switch op.gemmTimingSource {
+		case "globaltimer_node":
+			expectedGEMMTimed++
+		case "custom_kernel_bracket":
+			bracketedGEMM++
+		}
+	}
+	if expectedGEMMSeen > 0 {
+		if (opts != nil && len(opts.GEMMTicks) > 0) || gemmSeen == 0 || (gemmTimed == 0 && expectedGEMMTimed > 0) {
+			gemmSeen = expectedGEMMSeen
+			gemmTimed = expectedGEMMTimed
+		}
+		if launchesSeen == 0 && (expectedGEMMTimed > 0 || bracketedGEMM > 0) {
+			launchesSeen = 1
+			if expectedGEMMTimed > 0 {
+				launchesTimed = 1
+			}
+		}
+	}
+	if launchesTimed > launchesSeen {
+		launchesSeen = launchesTimed
+	}
+	if gemmTimed > gemmSeen {
+		gemmSeen = gemmTimed
+	}
+
+	var launchCov, gemmCov float64
+	if launchesSeen > 0 {
+		launchCov = float64(launchesTimed) / float64(launchesSeen)
+	}
+	if gemmSeen > 0 {
+		gemmCov = float64(gemmTimed) / float64(gemmSeen)
+	}
+
+	timingSource := "none"
+	if gemmTimed > 0 && bracketedGEMM > 0 {
+		timingSource = "mixed"
+	} else if gemmTimed > 0 {
+		timingSource = "globaltimer_node"
+	} else if bracketedGEMM > 0 {
+		timingSource = "custom_kernel_bracket"
+	}
+
+	completeness := "unrecorded"
+	if launchesSeen > 0 && launchesTimed == launchesSeen && gemmSeen > 0 && gemmTimed == gemmSeen {
+		completeness = "complete"
+	} else if launchesTimed > 0 || gemmTimed > 0 || bracketedGEMM > 0 {
+		completeness = "partial"
+	}
+
+	return ServeIKETGraphAttributionCoverage{
+		Enabled:            true,
+		GraphLaunchesSeen:  launchesSeen,
+		GraphLaunchesTimed: launchesTimed,
+		GEMMNodesSeen:      gemmSeen,
+		GEMMNodesTimed:     gemmTimed,
+		LaunchCoverage:     launchCov,
+		GEMMNodeCoverage:   gemmCov,
+		TimingSource:       timingSource,
+		Completeness:       completeness,
+	}
 }
 
 func deriveServeHexID(seed string, nBytes int) string {
@@ -1155,24 +1491,33 @@ func (s *serveStep) buildSessionSpan(traceID, sessionSpanID string, startNs, end
 	if cal == nil && s != nil && s.iket != nil {
 		cal = s.iket.cal
 	}
+	cov := s.iketGraphAttributionCoverage(nil, opts)
 	attrs := map[string]any{
-		"span_kind":                 cudaotlp.SpanKindCapture,
-		"engine":                    "llama-infer",
-		"precision":                 s.precisionString(),
-		"model.family":              "llama3",
-		"model.layers":              s.cfg.NumHiddenLayers,
-		"model.hidden_size":         s.cfg.HiddenSize,
-		"model.intermediate_size":   s.cfg.IntermediateSize,
-		"model.num_attention_heads": s.cfg.NumAttentionHeads,
-		"model.num_kv_heads":        s.cfg.NumKeyValueHeads,
-		"model.head_dim":            s.cfg.HeadDim(),
-		"model.vocab_size":          s.cfg.VocabSize,
-		"model.max_seq_len":         s.cfg.MaxSeqLen,
-		"gpu.name":                  gpuName,
-		"gpu.arch":                  gpuArch,
-		"host.name":                 host,
-		"iket.sub_stages_enabled":   s.iket != nil && s.iket.subStages,
-		"iket.max_events_per_warp":  0,
+		"span_kind":                         cudaotlp.SpanKindCapture,
+		"engine":                            "llama-infer",
+		"precision":                         s.precisionString(),
+		"model.family":                      "llama3",
+		"model.layers":                      s.cfg.NumHiddenLayers,
+		"model.hidden_size":                 s.cfg.HiddenSize,
+		"model.intermediate_size":           s.cfg.IntermediateSize,
+		"model.num_attention_heads":         s.cfg.NumAttentionHeads,
+		"model.num_kv_heads":                s.cfg.NumKeyValueHeads,
+		"model.head_dim":                    s.cfg.HeadDim(),
+		"model.vocab_size":                  s.cfg.VocabSize,
+		"model.max_seq_len":                 s.cfg.MaxSeqLen,
+		"gpu.name":                          gpuName,
+		"gpu.arch":                          gpuArch,
+		"host.name":                         host,
+		"iket.sub_stages_enabled":           s.iket != nil && s.iket.subStages,
+		"iket.max_events_per_warp":          0,
+		"iket.graph_launches_seen":          int64(cov.GraphLaunchesSeen),
+		"iket.graph_launches_timed":         int64(cov.GraphLaunchesTimed),
+		"iket.gemm_nodes_seen":              int64(cov.GEMMNodesSeen),
+		"iket.gemm_nodes_timed":             int64(cov.GEMMNodesTimed),
+		"iket.graph_launch_coverage":        cov.LaunchCoverage,
+		"iket.gemm_node_coverage":           cov.GEMMNodeCoverage,
+		"iket.gemm_timing_source":           cov.TimingSource,
+		"iket.graph_attribution_completeness": cov.Completeness,
 	}
 	if s.iket != nil {
 		attrs["iket.max_events_per_warp"] = s.iket.cfg.MaxEventsPerWarp
@@ -1211,9 +1556,16 @@ func (s *serveStep) stepHierarchyToOTLP(
 		return nil, nil, errors.New("serve step: nil step")
 	}
 	expected := s.expectedStepOps(sh)
-	if err := segmentTraceIntoExpectedOps(tr, expected); err != nil {
+	var gemmTicks [][2]uint64
+	if opts != nil && len(opts.GEMMTicks) > 0 {
+		gemmTicks = opts.GEMMTicks
+	} else if s.iket != nil && len(s.iket.lastGEMMTicks) > 0 {
+		gemmTicks = s.iket.lastGEMMTicks
+	}
+	if err := segmentTraceIntoExpectedOpsWithGEMMTicks(tr, expected, gemmTicks); err != nil {
 		return nil, nil, err
 	}
+	cov := s.iketGraphAttributionCoverage(expected, opts)
 
 	cal := defaultStepCalibration(tr)
 	if opts != nil && opts.Calibration != nil {
@@ -1458,6 +1810,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 						"gemm.duration_ns":        int64(opDurNs),
 						"gemm.achieved_tflops":    tflops,
 						"gemm.achieved_dram_gbps": dramGBps,
+						"gemm.timing_source":      op.gemmTimingSource,
 						"start_tick":              int64(op.minStartTick),
 						"end_tick":                int64(op.maxEndTick),
 					},
@@ -1696,6 +2049,14 @@ func (s *serveStep) stepHierarchyToOTLP(
 		stitch.DeviceToHostGap.ApplyAttrs(stepAttrs, "device_to_host_gap")
 		stitch.DeviceToHostGap.ApplyAttrs(stepAttrs, "step.device_to_host_gap")
 	}
+	stepAttrs["iket.graph_launches_seen"] = int64(cov.GraphLaunchesSeen)
+	stepAttrs["iket.graph_launches_timed"] = int64(cov.GraphLaunchesTimed)
+	stepAttrs["iket.gemm_nodes_seen"] = int64(cov.GEMMNodesSeen)
+	stepAttrs["iket.gemm_nodes_timed"] = int64(cov.GEMMNodesTimed)
+	stepAttrs["iket.graph_launch_coverage"] = cov.LaunchCoverage
+	stepAttrs["iket.gemm_node_coverage"] = cov.GEMMNodeCoverage
+	stepAttrs["iket.gemm_timing_source"] = cov.TimingSource
+	stepAttrs["iket.graph_attribution_completeness"] = cov.Completeness
 
 	stepSpan := cudaotlp.Span{
 		TraceID:  traceID,

@@ -176,6 +176,8 @@ type serveStep struct {
 	lastHostLaunchEndNs uint64
 	lastHostEndNs       uint64
 	runCtx              context.Context
+	capturingGraph      bool
+	runningStep         bool
 }
 
 type serveLayer struct {
@@ -642,6 +644,10 @@ func (s *serveStep) close() error {
 		return nil
 	}
 	var err error
+	if s.iket != nil {
+		err = errors.Join(err, s.iket.close())
+		s.iket = nil
+	}
 	for _, e := range s.graphs {
 		err = errors.Join(err, e.Destroy())
 	}
@@ -823,8 +829,13 @@ func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]
 					} else {
 						err = exec.Launch(s.stream)
 					}
+					if err == nil && s.iket != nil {
+						s.iket.noteGraphLaunch(sh, len(s.layers))
+					}
 				} else {
+					s.runningStep = true
 					err = s.launch(sh)
+					s.runningStep = false
 				}
 			}
 			if err == nil && sh.outputs > 0 {
@@ -873,7 +884,9 @@ func (s *serveStep) graph(sh serveShape) (*cudagraph.Exec, error) {
 	}
 	m := sh.rows
 	var err error
+	s.capturingGraph = true
 	g, cerr := cudagraph.CaptureWithMode(s.stream, driver.StreamCaptureModeThreadLocal, func() { err = s.launch(sh) })
+	s.capturingGraph = false
 	if g != nil {
 		defer g.Destroy()
 	}
@@ -969,9 +982,9 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 			normOp("norm", m, noRows, inRes, inResW, l.inNorm, serveFP8SmoothMinW, s.xScales),
 			serveOp{"qkv", func() error {
 				if s.fp8 {
-					return s.gemm(s.qkvP[m], s.normXFP8.Ptr(), l.qkv, s.qkv.Ptr())
+					return s.gemmAt(i*4+0, s.qkvP[m], s.normXFP8.Ptr(), l.qkv, s.qkv.Ptr())
 				}
-				return s.gemm(s.qkvP[m], s.normX.Ptr(), l.qkv, s.qkv.Ptr())
+				return s.gemmAt(i*4+0, s.qkvP[m], s.normX.Ptr(), l.qkv, s.qkv.Ptr())
 			}},
 			serveOp{"rope-store", func() error {
 				var xScale, wScale driver.DevicePtr
@@ -1009,16 +1022,16 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 		ops = append(ops,
 			serveOp{"o", func() error {
 				if s.fp8 {
-					return s.gemm(s.oP[m], s.attnFP8.Ptr(), l.o, s.qkv.Ptr())
+					return s.gemmAt(i*4+1, s.oP[m], s.attnFP8.Ptr(), l.o, s.qkv.Ptr())
 				}
-				return s.gemm(s.oP[m], s.attn.Ptr(), l.o, s.x.Ptr())
+				return s.gemmAt(i*4+1, s.oP[m], s.attn.Ptr(), l.o, s.x.Ptr())
 			}},
 			normOp("norm", m, noRows, postRes, postResW, l.postNorm, serveFP8SmoothMinW, s.xScales),
 			serveOp{"gate-up", func() error {
 				if s.fp8 {
-					return s.gemm(s.guP[m], s.normXFP8.Ptr(), l.gateUp, s.gu.Ptr())
+					return s.gemmAt(i*4+2, s.guP[m], s.normXFP8.Ptr(), l.gateUp, s.gu.Ptr())
 				}
-				return s.gemm(s.guP[m], s.normX.Ptr(), l.gateUp, s.gu.Ptr())
+				return s.gemmAt(i*4+2, s.guP[m], s.normX.Ptr(), l.gateUp, s.gu.Ptr())
 			}},
 			serveOp{"swiglu", func() error {
 				if !s.fp8 {
@@ -1029,9 +1042,9 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 			}},
 			serveOp{"down", func() error {
 				if s.fp8 {
-					return s.gemm(s.downP[m], s.actFP8.Ptr(), l.down, s.qkv.Ptr())
+					return s.gemmAt(i*4+3, s.downP[m], s.actFP8.Ptr(), l.down, s.qkv.Ptr())
 				}
-				return s.gemm(s.downP[m], s.act.Ptr(), l.down, s.x.Ptr())
+				return s.gemmAt(i*4+3, s.downP[m], s.act.Ptr(), l.down, s.x.Ptr())
 			}},
 		)
 	}
@@ -1043,13 +1056,14 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 		lastDown = s.layers[len(s.layers)-1].downScale
 	}
 	vocab := cfg.VocabSize
+	headGEMMIdx := len(s.layers) * 4
 	return append(ops,
 		normOp("final-norm", mo, outIdx, s.qkv.Ptr(), lastDown, s.norm, 0, s.outScales),
 		serveOp{"lm-head", func() error {
 			if !s.fp8 {
-				return s.gemm(s.headP[mo], s.normX.Ptr(), s.lmHead, s.logits.Ptr())
+				return s.gemmAt(headGEMMIdx, s.headP[mo], s.normX.Ptr(), s.lmHead, s.logits.Ptr())
 			}
-			if err := s.gemm(s.headP[mo], s.normXFP8.Ptr(), s.lmHead, s.logits.Ptr()); err != nil {
+			if err := s.gemmAt(headGEMMIdx, s.headP[mo], s.normXFP8.Ptr(), s.lmHead, s.logits.Ptr()); err != nil {
 				return err
 			}
 			return k(s.k.ScaleLogitsFP8).Grid(uint32((vocab/4+255)/256), uint32(mo), 1).Block(256, 1, 1).
@@ -1062,6 +1076,10 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 }
 
 func (s *serveStep) gemm(p *servePlan, x, w, d driver.DevicePtr) error {
+	return s.gemmAt(-1, p, x, w, d)
+}
+
+func (s *serveStep) gemmAt(gemmIdx int, p *servePlan, x, w, d driver.DevicePtr) error {
 	if p == nil {
 		return errors.New("missing matrix plan")
 	}
@@ -1069,6 +1087,29 @@ func (s *serveStep) gemm(p *servePlan, x, w, d driver.DevicePtr) error {
 	if p.accumulate {
 		beta = cublaslt.Float32Scalar(1)
 	}
-	return s.lt.Matmul(p.desc, cublaslt.Float32Scalar(1), w, p.w, x, p.x, beta, d, p.d, d, p.d,
-		&p.algo, s.workspace.Ptr(), p.workspace, s.stream.Raw())
+	recordTicks := gemmIdx >= 0 && s.iket != nil && s.iket.gemmTimestampsEnabled() && (s.capturingGraph || s.runningStep)
+	if recordTicks {
+		if err := s.iket.stampGEMMTick(s.stream, int32(2*gemmIdx)); err != nil {
+			return err
+		}
+	}
+	var err error
+	if s.runCtx != nil && cudaprof.CorrelationDisposition() != cudaprof.CorrelationOff {
+		cudaprof.DoOp(s.runCtx, "cublaslt_gemm", func(context.Context) {
+			err = s.lt.Matmul(p.desc, cublaslt.Float32Scalar(1), w, p.w, x, p.x, beta, d, p.d, d, p.d,
+				&p.algo, s.workspace.Ptr(), p.workspace, s.stream.Raw())
+		})
+	} else {
+		err = s.lt.Matmul(p.desc, cublaslt.Float32Scalar(1), w, p.w, x, p.x, beta, d, p.d, d, p.d,
+			&p.algo, s.workspace.Ptr(), p.workspace, s.stream.Raw())
+	}
+	if err != nil {
+		return err
+	}
+	if recordTicks {
+		if err := s.iket.stampGEMMTick(s.stream, int32(2*gemmIdx+1)); err != nil {
+			return err
+		}
+	}
+	return nil
 }

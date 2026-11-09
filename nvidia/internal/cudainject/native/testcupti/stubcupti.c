@@ -316,6 +316,8 @@ unsigned cudaprof_test_enabled_kind_count(void) {
 static _Atomic unsigned flush_calls;
 static _Atomic unsigned flush_delivered;
 static _Atomic unsigned staged_kernels, staged_memcpys, staged_apis;
+static _Atomic unsigned hw_trace_sync_calls;
+static _Atomic unsigned hw_trace_synced_before_flush;
 
 void cudaprof_test_stage_for_flush(unsigned kernels, unsigned memcpys, unsigned apis) {
 	atomic_store(&staged_kernels, kernels);
@@ -325,8 +327,48 @@ void cudaprof_test_stage_for_flush(unsigned kernels, unsigned memcpys, unsigned 
 
 unsigned cudaprof_test_flush_count(void) { return atomic_load(&flush_calls); }
 unsigned cudaprof_test_flush_delivered(void) { return atomic_load(&flush_delivered); }
+unsigned cudaprof_test_hw_trace_synced_before_flush(void) { return atomic_load(&hw_trace_synced_before_flush); }
+
+int cuDeviceGet(int *device, int ordinal) {
+	if (device == NULL || ordinal < 0) return 1;
+	*device = ordinal;
+	return 0;
+}
+
+int cuDevicePrimaryCtxRetain(void **pctx, int dev) {
+	(void)dev;
+	if (pctx == NULL) return 1;
+	*pctx = (void *)(uintptr_t)0x9001;
+	return 0;
+}
+
+static void *stub_current_ctx;
+
+int cuCtxSetCurrent(void *ctx) {
+	stub_current_ctx = ctx;
+	return 0;
+}
+
+int cuCtxGetCurrent(void **pctx) {
+	if (pctx == NULL) return 1;
+	*pctx = stub_current_ctx;
+	return 0;
+}
+
+int cuCtxSynchronize(void) {
+	atomic_fetch_add(&hw_trace_sync_calls, 1);
+	return 0;
+}
+
+CUptiResult cuptiActivityEnableHWTrace(uint8_t enable) {
+	(void)enable;
+	return CUPTI_SUCCESS;
+}
 
 CUptiResult cuptiActivityFlushAll(uint32_t flag) {
+	if (atomic_load(&flush_calls) == 0 && atomic_load(&hw_trace_sync_calls) > 0) {
+		atomic_store(&hw_trace_synced_before_flush, 1);
+	}
 	atomic_fetch_add(&flush_calls, 1);
 	/* A real flush costs time in proportion to the records it delivers. A
 	   delay on the non-forced flush, the one a range stop issues, lets a test
@@ -1180,4 +1222,181 @@ void cudaprof_test_graph_child(void) {
  cuGraphDestroy_params destroy={child};graph_call(517,"cuGraphDestroy",&destroy,5);create.phGraph=&child;graph_call(501,"cuGraphCreate",&create,6);
  cuGraphClone_params copied={&clone,parent};graph_call(523,"cuGraphClone",&copied,7);
  cuGraphLaunch_params launch={exec,0};graph_call(514,"cuGraphLaunch",&launch,8);
+}
+
+int cudaprof_test_graph_replay_attribution(unsigned mode) {
+	if (request_cb == NULL || complete_cb == NULL) return -1;
+	if (mode == 5) {
+		if (subscriber_live && subscriber_cb && cudaprof_test_callback_enabled(CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_CU_INIT_FINISHED)) {
+			CUpti_ResourceData res = {0};
+			subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_CU_INIT_FINISHED, &res);
+		}
+		uint8_t *buffer = NULL;
+		size_t size = 0, max_records = 0;
+		request_cb(&buffer, &size, &max_records);
+		if (buffer == NULL || size == 0) return 0;
+		size_t offset = 0;
+		int placed = 0;
+		if (kind_enabled(CUPTI_ACTIVITY_KIND_GRAPH_TRACE)) {
+			size_t n = record_size(CUPTI_ACTIVITY_KIND_GRAPH_TRACE);
+			if (offset + 2 * n <= size) {
+				CUpti_ActivityGraphTrace *g0 = (CUpti_ActivityGraphTrace *)(buffer + offset);
+				memset(g0, 0, n);
+				g0->kind = CUPTI_ACTIVITY_KIND_GRAPH_TRACE;
+				g0->correlationId = 1;
+				g0->start = 0;
+				g0->end = 0;
+				g0->graphId = 5;
+				g0->contextId = 1;
+				g0->streamId = 7;
+				offset += n;
+				placed++;
+				CUpti_ActivityGraphTrace *g1 = (CUpti_ActivityGraphTrace *)(buffer + offset);
+				memset(g1, 0, n);
+				g1->kind = CUPTI_ACTIVITY_KIND_GRAPH_TRACE;
+				g1->correlationId = 2;
+				g1->start = 30000;
+				g1->end = 30090;
+				g1->graphId = 5;
+				g1->contextId = 1;
+				g1->streamId = 7;
+				offset += n;
+				placed++;
+			}
+		} else if (kind_enabled(CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL)) {
+			size_t n = record_size(CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL);
+			uint64_t starts[3] = {0, ~(uint64_t)0, 25000};
+			uint64_t ends[3] = {0, ~(uint64_t)0, 25080};
+			for (unsigned i = 0; i < 3; i++) {
+				if (offset + n > size) break;
+				TEST_KERNEL_TYPE *k = (TEST_KERNEL_TYPE *)(buffer + offset);
+				memset(k, 0, n);
+				k->kind = CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL;
+				k->name = "cudaprof_graph_node";
+				k->start = starts[i];
+				k->end = ends[i];
+				k->contextId = 1;
+				k->streamId = 7;
+				k->correlationId = i + 1;
+				k->gridX = k->gridY = k->gridZ = 1;
+				k->blockX = 32;
+				k->blockY = k->blockZ = 1;
+				k->graphId = 5;
+				k->graphNodeId = (uint64_t)i + 1;
+				offset += n;
+				placed++;
+			}
+		}
+		complete_cb(NULL, 7, buffer, size, offset);
+		return placed;
+	}
+
+	CUresult success = CUDA_SUCCESS;
+	int rt_success = 0;
+	for (uintptr_t i = 1; i <= 3; i++) {
+		CUmodule module = (CUmodule)(100 + i);
+		CUfunction fn = (CUfunction)(200 + i);
+		CUpti_ModuleResourceData image = {(uint32_t)(20 + i), 0, NULL};
+		CUpti_ResourceData resource = {0};
+		resource.resourceDescriptor = &image;
+		subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_MODULE_LOADED, &resource);
+		cuModuleLoad_params load = {&module, NULL};
+		CUpti_CallbackData call = {0};
+		call.callbackSite = CUPTI_API_EXIT;
+		call.functionReturnValue = &success;
+		call.functionParams = &load;
+		subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuModuleLoad, &call);
+		cuModuleGetFunction_params function = {&fn, module, "same"};
+		call.functionParams = &function;
+		subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuModuleGetFunction, &call);
+	}
+
+	if (mode == 4) {
+		for (uintptr_t i = 1; i <= 2; i++) {
+			CUfunction fn = (CUfunction)(200 + i);
+			CUgraphNode tmpl = (CUgraphNode)(300 + i);
+			cuLaunchKernel_params launch = {0};
+			launch.f = fn;
+			CUpti_CallbackData call = {0};
+			call.callbackSite = CUPTI_API_ENTER;
+			call.functionParams = &launch;
+			call.correlationId = (uint32_t)(50 + i);
+			subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, &call);
+			CUpti_GraphData created = {0};
+			created.node = tmpl;
+			CUpti_ResourceData resource = {0};
+			resource.resourceDescriptor = &created;
+			subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_GRAPHNODE_CREATED, &resource);
+			call.callbackSite = CUPTI_API_EXIT;
+			call.functionReturnValue = &success;
+			subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, &call);
+			CUpti_GraphData clone = {0};
+			clone.node = (CUgraphNode)i;
+			clone.originalNode = tmpl;
+			resource.resourceDescriptor = &clone;
+			subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_GRAPHNODE_CLONED, &resource);
+		}
+		return cudaprof_test_offer_graph_replays(2, 1);
+	}
+
+	for (uintptr_t i = 1; i <= 2; i++) {
+		CUfunction fn = (CUfunction)(200 + i);
+		CUgraphNode node = (CUgraphNode)(300 + i);
+		test_kernel_node_params params = {fn};
+		cuGraphAddKernelNode_params add = {&node, NULL, NULL, 0, &params};
+		CUpti_CallbackData call = {0};
+		call.callbackSite = CUPTI_API_EXIT;
+		call.functionReturnValue = &success;
+		call.functionParams = &add;
+		subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphAddKernelNode, &call);
+		CUpti_GraphData clone = {0};
+		clone.node = (CUgraphNode)i;
+		clone.originalNode = node;
+		CUpti_ResourceData resource = {0};
+		resource.resourceDescriptor = &clone;
+		subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_GRAPHNODE_CLONED, &resource);
+	}
+
+	CUfunction fn3 = (CUfunction)(uintptr_t)203;
+	test_kernel_node_params new_params = {fn3};
+	CUgraphExec exec = (CUgraphExec)(uintptr_t)0x401;
+	CUgraph graph = (CUgraph)(uintptr_t)0x402;
+	if (mode == 0) {
+		cuGraphExecKernelNodeSetParams_params setp = {exec, (CUgraphNode)(uintptr_t)1, &new_params};
+		CUpti_CallbackData call = {0};
+		call.callbackSite = CUPTI_API_EXIT;
+		call.functionReturnValue = &success;
+		call.functionParams = &setp;
+		subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphExecKernelNodeSetParams, &call);
+	} else if (mode == 1) {
+		cudaGraphExecKernelNodeSetParams_v10010_params setp = {exec, (CUgraphNode)(uintptr_t)1, &new_params};
+		CUpti_CallbackData call = {0};
+		call.callbackSite = CUPTI_API_EXIT;
+		call.functionReturnValue = &rt_success;
+		call.functionParams = &setp;
+		subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecKernelNodeSetParams_v10010, &call);
+	} else if (mode == 2) {
+		cuGraphKernelNodeSetParams_params setp = {(CUgraphNode)(uintptr_t)301, &new_params};
+		CUpti_CallbackData call = {0};
+		call.callbackSite = CUPTI_API_EXIT;
+		call.functionReturnValue = &success;
+		call.functionParams = &setp;
+		subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphKernelNodeSetParams, &call);
+		CUgraphExecUpdateResult upd_res = 0;
+		cuGraphExecUpdate_params upd = {exec, graph, NULL, &upd_res};
+		call.functionParams = &upd;
+		subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphExecUpdate, &call);
+	} else if (mode == 3) {
+		cudaGraphKernelNodeSetParams_v10000_params setp = {(CUgraphNode)(uintptr_t)301, &new_params};
+		CUpti_CallbackData call = {0};
+		call.callbackSite = CUPTI_API_EXIT;
+		call.functionReturnValue = &rt_success;
+		call.functionParams = &setp;
+		subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphKernelNodeSetParams_v10000, &call);
+		CUgraphExecUpdateResult upd_res = 0;
+		cudaGraphExecUpdate_v10020_params upd = {exec, graph, NULL, &upd_res};
+		call.functionParams = &upd;
+		subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecUpdate_v10020, &call);
+	}
+	return cudaprof_test_offer_graph_replays(2, 1);
 }

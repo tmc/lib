@@ -3170,6 +3170,9 @@ type graphTraceRecord struct {
 type graphNodeKernel struct {
 	ModuleID    uint32 `json:"module_id"`
 	Name        string `json:"name"`
+	Valid       bool   `json:"valid"`
+	Start       uint64 `json:"start"`
+	End         uint64 `json:"end"`
 	Correlation uint32 `json:"correlation"`
 	GraphID     uint32 `json:"graph_id"`
 	GraphNodeID uint64 `json:"graph_node_id"`
@@ -4133,6 +4136,83 @@ func TestPCSamplingDeferredContextAndZeroReasonControls(t *testing.T) {
 		summary := c.pcSamples[len(c.pcSamples)-1]
 		if summary.Kind != "pcsampling" || summary.Distinct != 4 || summary.Written != 4 || summary.Folded != 4*7 || summary.Total != 12*7 || summary.Dropped != 8*7 || summary.Unkeyed != 8*7 {
 			t.Fatalf("summary=%+v", summary)
+		}
+	})
+}
+
+func TestGraphReplayAttributionFixes(t *testing.T) {
+	bin := controlBinary(t, cuda13Build...)
+	for _, tc := range []struct {
+		name      string
+		mode      string
+		wantNode1 uint32
+		wantNode2 uint32
+	}{
+		{"driver cuGraphExecKernelNodeSetParams preserves unaffected nodes", "0", 23, 22},
+		{"runtime cudaGraphExecKernelNodeSetParams preserves unaffected nodes", "1", 23, 22},
+		{"driver cuGraphKernelNodeSetParams + cuGraphExecUpdate syncs cloned nodes", "2", 23, 22},
+		{"runtime cudaGraphKernelNodeSetParams + cudaGraphExecUpdate syncs cloned nodes", "3", 23, 22},
+		{"stream-captured GRAPHNODE_CREATED + GRAPHNODE_CLONED attributes nodes", "4", 21, 22},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, status, captures := runBuilt(t, bin, []string{"CUDAPROF_MODULES=1"}, "graph-replay-attribution", tc.mode)
+			c := only(t, captures)
+			if !status.Exited() || status.ExitStatus() != 0 {
+				t.Fatalf("status=%v", status)
+			}
+			if len(c.graphNodes) != 2 {
+				t.Fatalf("len(graphNodes)=%d, want 2", len(c.graphNodes))
+			}
+			got := map[uint64]uint32{}
+			for _, k := range c.graphNodes {
+				if !k.Valid {
+					t.Errorf("node %d valid=false, want true", k.GraphNodeID)
+				}
+				got[k.GraphNodeID] = k.ModuleID
+			}
+			if got[1] != tc.wantNode1 || got[2] != tc.wantNode2 {
+				t.Fatalf("got node modules=%v, want node1=%d node2=%d", got, tc.wantNode1, tc.wantNode2)
+			}
+		})
+	}
+
+	t.Run("zero and sentinel timestamps mark kernel activity invalid and hw_trace syncs before flush", func(t *testing.T) {
+		res, status, captures := runBuilt(t, bin, []string{"CUDAPROF_HW_TRACE=1"}, "graph-replay-attribution", "5")
+		c := only(t, captures)
+		if !status.Exited() || status.ExitStatus() != 0 {
+			t.Fatalf("status=%v", status)
+		}
+		if res.Fired != 1 {
+			t.Fatalf("hw_trace_synced_before_flush=%d, want 1 (cuCtxSynchronize must run before cuptiActivityFlushAll)", res.Fired)
+		}
+		if len(c.graphNodes) != 3 {
+			t.Fatalf("len(graphNodes)=%d, want 3", len(c.graphNodes))
+		}
+		if c.graphNodes[0].Valid {
+			t.Errorf("node 1 (start=0, end=0) marked valid=true, want false")
+		}
+		if c.graphNodes[1].Valid {
+			t.Errorf("node 2 (start=~0, end=~0) marked valid=true, want false")
+		}
+		if !c.graphNodes[2].Valid || c.graphNodes[2].End-c.graphNodes[2].Start != 80 {
+			t.Errorf("node 3 (start=25000, end=25080) = %+v, want valid=true with 80ns duration", c.graphNodes[2])
+		}
+	})
+
+	t.Run("zero timestamps mark graph_trace activity invalid", func(t *testing.T) {
+		_, status, captures := runBuilt(t, bin, []string{"CUDAPROF_GRAPH_TRACE=graph"}, "graph-replay-attribution", "5")
+		c := only(t, captures)
+		if !status.Exited() || status.ExitStatus() != 0 {
+			t.Fatalf("status=%v", status)
+		}
+		if len(c.graphs) != 2 {
+			t.Fatalf("len(graphs)=%d, want 2", len(c.graphs))
+		}
+		if c.graphs[0].Valid {
+			t.Errorf("graph_trace 0 (start=0, end=0) marked valid=true, want false")
+		}
+		if !c.graphs[1].Valid || c.graphs[1].End-c.graphs[1].Start != 90 {
+			t.Errorf("graph_trace 1 (start=30000, end=30090) = %+v, want valid=true with 90ns duration", c.graphs[1])
 		}
 	})
 }

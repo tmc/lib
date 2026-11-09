@@ -309,6 +309,17 @@ int main(int argc, char **argv) {
 		printf("{\"scenario\":\"graph-modules\",\"offered\":%d}\n", offered);
 		return 0;
 	}
+	if (strcmp(scenario, "graph-replay-attribution") == 0) {
+		unsigned mode = arg_uint(argc, argv, 2, 0);
+		int offered = cudaprof_test_graph_replay_attribution(mode);
+		if (mode == 5) {
+			(void)cudaprof_finalize();
+		}
+		printf("{\"scenario\":\"graph-replay-attribution\",\"offered\":%d,\"fired\":%u}\n",
+			offered, cudaprof_test_hw_trace_synced_before_flush());
+		fflush(stdout);
+		return 0;
+	}
 	if (strcmp(scenario,"graph-runtime-replay") == 0) {
         cudaprof_test_graph_runtime_replay();
         printf("{\"scenario\":\"graph-runtime-replay\",\"offered\":4}\n");

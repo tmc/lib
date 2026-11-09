@@ -192,6 +192,9 @@ func withRunCompleteness(result captureResult) captureResult {
 	result.UnqualifiedGenerations = unqualifiedGenerations(result.WorkerGenerations)
 	result.UnfinalizedChildPIDs = unfinalizedChildPIDs(result.TargetPID, result.WorkerGenerations)
 	result.RunCompleteness = runCompletenessOf(result.TransportReady, result.CollectorFinalized, result.UnqualifiedGenerations, result.DroppedRecords, result.ActivityRecords)
+	if len(result.Capability) > 0 || len(result.Activities) > 0 || len(result.APIRecords) > 0 {
+		result.GraphReplayAttribution = summarizeGraphReplayAttribution(result.Capability, result.Activities, result.APIRecords)
+	}
 	if len(result.UnfinalizedChildPIDs) > 0 {
 		result.CaptureSuccess = false
 		if result.Outcome == "" || result.Outcome == captureOutcomeCollected || result.Outcome == captureOutcomeObserved {
@@ -1220,7 +1223,7 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 	activities := make([]captureActivity, 0)
 	apis := make([]captureAPI, 0)
 	workers := make(map[[2]uint64]*captureWorker)
-	var activity, validActivity, generation, targetRecordCount uint64
+	var activity, validActivity, validGraphTrace, generation, targetRecordCount uint64
 	var terminal bool
 	for _, record := range recovered.Records {
 		state.records++
@@ -1278,7 +1281,7 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 			state, metrics = journalState{}, journalMetrics{}
 			state.generation = generation
 			activities, apis = activities[:0], apis[:0]
-			activity, validActivity, targetRecordCount, terminal = 0, 0, 0, false
+			activity, validActivity, validGraphTrace, targetRecordCount, terminal = 0, 0, 0, 0, false
 		}
 		targetRecordCount++
 		var payload captureRecordPayload
@@ -1376,9 +1379,13 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 			// spans the kernel records of the nodes it replayed -- counting
 			// that one would charge the same device time twice.
 			if payload.Subtype == "unified_memory" || payload.Subtype == "overhead" || payload.Subtype == "graph_trace" || payload.Subtype == "sync" {
+				valid := payload.Valid && payload.Start != 0 && payload.End >= payload.Start && payload.End-payload.Start <= math.MaxInt64
+				if payload.Subtype == "graph_trace" && valid {
+					validGraphTrace++
+				}
 				activities = append(activities, captureActivity{
 					Subtype:      payload.Subtype,
-					Valid:        payload.Valid && payload.Start != 0 && payload.End >= payload.Start && payload.End-payload.Start <= math.MaxInt64,
+					Valid:        valid,
 					Start:        payload.Start,
 					End:          payload.End,
 					Device:       payload.Device,
@@ -1638,7 +1645,7 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 			case "initialized_no_activity":
 				state.initializedNoActivity = true
 			case "collected":
-				if validActivity == 0 {
+				if validActivity == 0 && validGraphTrace == 0 {
 					return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("collected finalization without valid activity")
 				}
 			case "producer_failure":
