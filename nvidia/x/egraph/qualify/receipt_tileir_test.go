@@ -6,7 +6,7 @@ import (
 )
 
 // TestPassedTileIRTolerance checks that a receipt claiming Tile IR
-// agreement passes only within hoppertileir.Verify's per-element
+// agreement passes only within tileirlower.Verify's per-element
 // tolerance. The old rule accepted any max |diff| below 2e-2.
 func TestPassedTileIRTolerance(t *testing.T) {
 	base := QualificationReceipt{Name: "k", CUDAValid: true, HazardsChecked: true}

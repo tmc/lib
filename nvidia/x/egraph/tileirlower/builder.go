@@ -1,4 +1,4 @@
-package hoppertileir
+package tileirlower
 
 import (
 	"fmt"
@@ -236,7 +236,7 @@ func (b *tileBuilder) emitLambda(l lambda, args []string, shape []int64) (string
 		switch n.op {
 		case "$":
 			if n.arg < 0 || n.arg >= len(args) {
-				return "", fmt.Errorf("hoppertileir: lambda arg $%d out of range (have %d)", n.arg, len(args))
+				return "", fmt.Errorf("tileirlower: lambda arg $%d out of range (have %d)", n.arg, len(args))
 			}
 			return args[n.arg], nil
 		case "#":
@@ -282,7 +282,7 @@ func (b *tileBuilder) emitLambda(l lambda, args []string, shape []int64) (string
 		case "silu":
 			return b.emitSiLU(kids[0], shape), nil
 		default:
-			return "", fmt.Errorf("hoppertileir: unsupported lambda op %q in TileIR lowering", n.op)
+			return "", fmt.Errorf("tileirlower: unsupported lambda op %q in TileIR lowering", n.op)
 		}
 	}
 	return walk(l.root)

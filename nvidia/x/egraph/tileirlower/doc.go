@@ -1,4 +1,4 @@
-// Package hoppertileir lowers cudalower kernels to NVIDIA CUDA Tile IR modules
+// Package tileirlower lowers cudalower kernels to NVIDIA CUDA Tile IR modules
 // and checks the modules against an independent reference. It is the only
 // Tile IR lowering in egraph and its subpackages.
 //
@@ -22,7 +22,7 @@
 //
 // Basic usage:
 //
-//	mod, err := hoppertileir.Lower(cudalower.PlanKernel{Row: &k})
+//	mod, err := tileirlower.Lower(cudalower.PlanKernel{Row: &k})
 //	bc, err := mod.EncodeBytecode()
-//	rep, err := hoppertileir.Verify(ctx, cudalower.PlanKernel{Row: &k, Rows: 4})
-package hoppertileir
+//	rep, err := tileirlower.Verify(ctx, cudalower.PlanKernel{Row: &k, Rows: 4})
+package tileirlower

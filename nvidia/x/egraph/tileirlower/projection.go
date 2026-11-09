@@ -1,4 +1,4 @@
-package hoppertileir
+package tileirlower
 
 import (
 	"fmt"
@@ -20,7 +20,7 @@ import (
 // visit all K positions in order in FP32.
 func LowerNormalizedProjection(e *egraph.Expr, name string) (*tileir.Module, error) {
 	if e == nil {
-		return nil, fmt.Errorf("hoppertileir: nil normalized projection")
+		return nil, fmt.Errorf("tileirlower: nil normalized projection")
 	}
 	var weights []string
 	switch e.Op {
@@ -35,28 +35,28 @@ func LowerNormalizedProjection(e *egraph.Expr, name string) (*tileir.Module, err
 	}
 	s, ok := e.Data.(egraph.TileNormalizedProjection)
 	if !ok {
-		return nil, fmt.Errorf("hoppertileir: %s requires TileNormalizedProjection shape metadata in Expr.Data", e.Op)
+		return nil, fmt.Errorf("tileirlower: %s requires TileNormalizedProjection shape metadata in Expr.Data", e.Op)
 	}
 	if _, err := s.Grid(); err != nil {
-		return nil, fmt.Errorf("hoppertileir: %w", err)
+		return nil, fmt.Errorf("tileirlower: %w", err)
 	}
 	if len(e.Children) != 3+len(weights) {
-		return nil, fmt.Errorf("hoppertileir: %s requires X, W_norm, eps and %d projection leaves", e.Op, len(weights))
+		return nil, fmt.Errorf("tileirlower: %s requires X, W_norm, eps and %d projection leaves", e.Op, len(weights))
 	}
 	for _, child := range e.Children {
 		if child == nil || child.Op == "" || len(child.Children) != 0 || child.Data != nil && child.Data != child.Op {
-			return nil, fmt.Errorf("hoppertileir: normalized projection operands must be symbolic leaves; materialize composite or literal operands before lowering")
+			return nil, fmt.Errorf("tileirlower: normalized projection operands must be symbolic leaves; materialize composite or literal operands before lowering")
 		}
 	}
 	if name == "" {
 		name = "NormalizedProjection"
 	}
 	if len(name) > 128 {
-		return nil, fmt.Errorf("hoppertileir: normalized projection kernel identifier too long")
+		return nil, fmt.Errorf("tileirlower: normalized projection kernel identifier too long")
 	}
 	for i, c := range name {
 		if !(c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || i > 0 && c >= '0' && c <= '9') {
-			return nil, fmt.Errorf("hoppertileir: invalid normalized projection kernel identifier %q", name)
+			return nil, fmt.Errorf("tileirlower: invalid normalized projection kernel identifier %q", name)
 		}
 	}
 
@@ -159,11 +159,11 @@ func LowerNormalizedProjection(e *egraph.Expr, name string) (*tileir.Module, err
 	emit("store_ptr_tko", tileir.Token, []string{address("Out", offset), out, valid, token}, weak)
 	fn.Operations = append(fn.Operations, &tileir.Operation{OpCode: "cuda_tile.return"})
 	if len(fn.Operations) > maxRowOps {
-		return nil, fmt.Errorf("hoppertileir: normalized projection exceeds %d operations", maxRowOps)
+		return nil, fmt.Errorf("tileirlower: normalized projection exceeds %d operations", maxRowOps)
 	}
 	mod := &tileir.Module{Name: "kernels", Producer: "hoppertileir_normalized_projection", Functions: []*tileir.Function{fn}}
 	if err := mod.CheckOpTable(); err != nil {
-		return nil, fmt.Errorf("hoppertileir: %s: %w", e.Op, err)
+		return nil, fmt.Errorf("tileirlower: %s: %w", e.Op, err)
 	}
 	return mod, nil
 }

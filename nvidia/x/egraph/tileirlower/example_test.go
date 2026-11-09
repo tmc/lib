@@ -1,11 +1,11 @@
-package hoppertileir_test
+package tileirlower_test
 
 import (
 	"fmt"
 	"math"
 
 	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower/hoppertileir"
+	"github.com/tmc/lib/nvidia/x/egraph/tileirlower"
 )
 
 func ExampleLower() {
@@ -17,14 +17,14 @@ func ExampleLower() {
 		Outputs: []cudalower.RowTensor{{Name: "out", DType: cudalower.F32, Kind: cudalower.RowData, Value: "y"}},
 	}
 	pk := cudalower.PlanKernel{Row: &k, Rows: 1}
-	mod, err := hoppertileir.Lower(pk)
+	mod, err := tileirlower.Lower(pk)
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
 	out := []float32{float32(math.NaN()), 0, 0, 0}
 	bufs := map[string][]float32{"x": {1, 2, 3, 4}, "out": out}
-	if err := hoppertileir.Eval(mod, pk, bufs); err != nil {
+	if err := tileirlower.Eval(mod, pk, bufs); err != nil {
 		fmt.Println(err)
 		return
 	}

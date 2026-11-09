@@ -1,4 +1,4 @@
-package hoppertileir
+package tileirlower
 
 import (
 	"errors"
@@ -31,7 +31,7 @@ func Lower(k cudalower.PlanKernel) (*tileir.Module, error) {
 // per refused kernel.
 func LowerPlan(p *cudalower.Plan) ([]*tileir.Module, error) {
 	if p == nil {
-		return nil, errors.New("hoppertileir: nil plan")
+		return nil, errors.New("tileirlower: nil plan")
 	}
 	mods := make([]*tileir.Module, len(p.Kernels))
 	var errs []error
@@ -56,14 +56,14 @@ func LowerPlan(p *cudalower.Plan) ([]*tileir.Module, error) {
 // nothing checks.
 func LowerMegakernel(m *cudalower.Megakernel) (*tileir.Module, error) {
 	if m == nil {
-		return nil, errors.New("hoppertileir: nil megakernel")
+		return nil, errors.New("tileirlower: nil megakernel")
 	}
 	if strings.TrimSpace(m.Name) == "" {
-		return nil, errors.New("hoppertileir: megakernel Name must not be empty")
+		return nil, errors.New("tileirlower: megakernel Name must not be empty")
 	}
 	switch len(m.Stages) {
 	case 0:
-		return nil, fmt.Errorf("hoppertileir: megakernel %s has no stages", m.Name)
+		return nil, fmt.Errorf("tileirlower: megakernel %s has no stages", m.Name)
 	case 1:
 	default:
 		return nil, unsupported(m.Name, "Megakernel.Stages", "%d stages; inter-stage barriers have no Tile IR operations", len(m.Stages))
@@ -101,7 +101,7 @@ func refuseKind(k cudalower.PlanKernel) error {
 	case k.ExpertSum != nil:
 		return unsupported(k.ExpertSum.Name, "PlanKernel.ExpertSum", "expert sum")
 	}
-	return errors.New("hoppertileir: plan kernel sets no kernel")
+	return errors.New("tileirlower: plan kernel sets no kernel")
 }
 
 // checkRow refuses the row kernels lowerRow cannot express, rather than
@@ -112,11 +112,11 @@ func refuseKind(k cudalower.PlanKernel) error {
 func checkRow(k cudalower.RowKernel) error {
 	switch {
 	case k.Name == "":
-		return errors.New("hoppertileir: row kernel Name must not be empty")
+		return errors.New("tileirlower: row kernel Name must not be empty")
 	case k.D < 1:
-		return fmt.Errorf("hoppertileir: row kernel %s: unsupported width %d", k.Name, k.D)
+		return fmt.Errorf("tileirlower: row kernel %s: unsupported width %d", k.Name, k.D)
 	case len(k.Outputs) == 0:
-		return fmt.Errorf("hoppertileir: row kernel %s: no outputs", k.Name)
+		return fmt.Errorf("tileirlower: row kernel %s: no outputs", k.Name)
 	case k.Cluster:
 		return unsupported(k.Name, "RowKernel.Cluster", "cluster kernels")
 	case k.Slots > 0:

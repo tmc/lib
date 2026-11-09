@@ -1,4 +1,4 @@
-package hoppertileir
+package tileirlower
 
 import (
 	"context"
@@ -71,7 +71,7 @@ func VerifyModule(ctx context.Context, k cudalower.PlanKernel, mod *tileir.Modul
 	}
 	M := k.Rows
 	if M <= 0 {
-		return nil, fmt.Errorf("hoppertileir: %d rows", M)
+		return nil, fmt.Errorf("tileirlower: %d rows", M)
 	}
 	rk := *k.Row
 	if err := checkRow(rk); err != nil {
@@ -83,7 +83,7 @@ func VerifyModule(ctx context.Context, k cudalower.PlanKernel, mod *tileir.Modul
 	}
 	bc, err := stripped.EncodeBytecode()
 	if err != nil {
-		return nil, fmt.Errorf("hoppertileir: encode %s: %w", rk.Name, err)
+		return nil, fmt.Errorf("tileirlower: encode %s: %w", rk.Name, err)
 	}
 
 	rng := rand.New(rand.NewPCG(42, 43))
@@ -116,7 +116,7 @@ func VerifyModule(ctx context.Context, k cudalower.PlanKernel, mod *tileir.Modul
 	}
 	cudas, err := runRowKernelHostEmu(ctx, rk, inputs, M)
 	if err != nil {
-		return nil, fmt.Errorf("hoppertileir: cudahostemu %s: %w", rk.Name, err)
+		return nil, fmt.Errorf("tileirlower: cudahostemu %s: %w", rk.Name, err)
 	}
 	bufs := make(map[string][]float32, len(inputs)+len(rk.Outputs))
 	for name, b := range inputs {
@@ -130,7 +130,7 @@ func VerifyModule(ctx context.Context, k cudalower.PlanKernel, mod *tileir.Modul
 		bufs[o.Name] = out
 	}
 	if err := evalModule(stripped, [3]int{M, 1, 1}, bufs); err != nil {
-		return nil, fmt.Errorf("hoppertileir: interpret %s: %w", rk.Name, err)
+		return nil, fmt.Errorf("tileirlower: interpret %s: %w", rk.Name, err)
 	}
 	// Every output is compared, concatenated in declaration order.
 	var ref []float64
@@ -156,7 +156,7 @@ func VerifyModule(ctx context.Context, k cudalower.PlanKernel, mod *tileir.Modul
 		rep.MaxAbsDiff = math.Max(rep.MaxAbsDiff, math.Abs(float64(cuda[i])-float64(tile[i])))
 	}
 	if cudaErr != nil || tileErr != nil {
-		return rep, fmt.Errorf("hoppertileir: %s disagrees with its float64 reference: %w", rk.Name,
+		return rep, fmt.Errorf("tileirlower: %s disagrees with its float64 reference: %w", rk.Name,
 			errors.Join(wrapNonNil("cuda", cudaErr), wrapNonNil("tile ir", tileErr)))
 	}
 	rep.Elements = len(ref)

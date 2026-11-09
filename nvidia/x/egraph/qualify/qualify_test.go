@@ -8,7 +8,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower/hoppertileir"
+	"github.com/tmc/lib/nvidia/x/egraph/tileirlower"
 )
 
 func TestQualifySM100Kernels(t *testing.T) {
@@ -124,7 +124,7 @@ extern "C" __global__ void qualify_rmsnorm_f32(int M, const float* __restrict__ 
 	bad := rk
 	bad.Values = slices.Clone(rk.Values)
 	bad.Values[0] = cudalower.RowValue{Name: bad.Values[0].Name, Body: cudalower.MustLambda("(add (mul $0 $0) 0)"), Args: []string{"x"}}
-	mutant, err := hoppertileir.Lower(cudalower.PlanKernel{Row: &bad})
+	mutant, err := tileirlower.Lower(cudalower.PlanKernel{Row: &bad})
 	if err != nil {
 		t.Fatal(err)
 	}

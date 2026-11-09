@@ -1,4 +1,4 @@
-package hoppertileir
+package tileirlower
 
 import (
 	"context"
@@ -94,7 +94,7 @@ func runRowKernelHostEmu(ctx context.Context, k cudalower.RowKernel, inputs map[
 	launch := fmt.Sprintf("eg_emu_launch(dim3(%d, %d, %d), dim3(%d, %d, %d), 0, %s, %d, %s)",
 		grid[0], grid[1], grid[2], block[0], block[1], block[2], k.Name, rows, strings.Join(argNames, ", "))
 
-	dir, err := os.MkdirTemp("", "hoppertileir-emu-*")
+	dir, err := os.MkdirTemp("", "tileirlower-emu-*")
 	if err != nil {
 		return nil, err
 	}

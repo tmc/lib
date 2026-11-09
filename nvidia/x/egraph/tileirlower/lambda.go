@@ -1,4 +1,4 @@
-package hoppertileir
+package tileirlower
 
 import (
 	"fmt"

@@ -1,10 +1,10 @@
-package hoppertileir_test
+package tileirlower_test
 
 import (
 	"fmt"
 
 	"github.com/tmc/lib/nvidia/x/egraph"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower/hoppertileir"
+	"github.com/tmc/lib/nvidia/x/egraph/tileirlower"
 )
 
 func ExampleLowerNormalizedProjection() {
@@ -12,7 +12,7 @@ func ExampleLowerNormalizedProjection() {
 	expr := &egraph.Expr{Op: "tile_rmsnorm_proj", Data: shape, Children: []*egraph.Expr{
 		egraph.NewLeafNode("x"), egraph.NewLeafNode("norm"), egraph.NewLeafNode("eps"), egraph.NewLeafNode("projection"),
 	}}
-	mod, err := hoppertileir.LowerNormalizedProjection(expr, "")
+	mod, err := tileirlower.LowerNormalizedProjection(expr, "")
 	if err != nil {
 		panic(err)
 	}

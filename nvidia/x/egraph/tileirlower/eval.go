@@ -1,4 +1,4 @@
-package hoppertileir
+package tileirlower
 
 import (
 	"encoding/binary"
@@ -19,12 +19,12 @@ import (
 // carry meaning into a verdict.
 func stripComments(mod *tileir.Module) (*tileir.Module, error) {
 	if mod == nil {
-		return nil, errors.New("hoppertileir: nil tileir module")
+		return nil, errors.New("tileirlower: nil tileir module")
 	}
 	out := &tileir.Module{Name: mod.Name, Producer: mod.Producer}
 	for _, fn := range mod.Functions {
 		if fn == nil {
-			return nil, errors.New("hoppertileir: nil function")
+			return nil, errors.New("tileirlower: nil function")
 		}
 		c := &tileir.Function{Name: fn.Name, Entry: fn.Entry, Returns: slices.Clone(fn.Returns)}
 		for _, p := range fn.Params {
@@ -33,7 +33,7 @@ func stripComments(mod *tileir.Module) (*tileir.Module, error) {
 		}
 		for _, op := range fn.Operations {
 			if op == nil {
-				return nil, errors.New("hoppertileir: nil operation")
+				return nil, errors.New("tileirlower: nil operation")
 			}
 			c.Operations = append(c.Operations, &tileir.Operation{
 				Results:    slices.Clone(op.Results),
@@ -67,27 +67,27 @@ func evalModule(mod *tileir.Module, grid [3]int, bufs map[string][]float32) erro
 		return err
 	}
 	if len(stripped.Functions) == 0 {
-		return errors.New("hoppertileir: module has no functions")
+		return errors.New("tileirlower: module has no functions")
 	}
 	params := stripped.Functions[0].Params
 	data, err := stripped.EncodeBytecode()
 	if err != nil {
-		return fmt.Errorf("hoppertileir: encode: %w", err)
+		return fmt.Errorf("tileirlower: encode: %w", err)
 	}
 	bm, err := tileir.DecodeBytecodeBytes(data)
 	if err != nil {
-		return fmt.Errorf("hoppertileir: decode: %w", err)
+		return fmt.Errorf("tileirlower: decode: %w", err)
 	}
 	if len(bm.Functions) == 0 {
-		return errors.New("hoppertileir: decoded module has no functions")
+		return errors.New("tileirlower: decoded module has no functions")
 	}
 	fn := bm.Functions[0]
 	if fn.BodyDecodeError != nil {
-		return fmt.Errorf("hoppertileir: decode body: %w", fn.BodyDecodeError)
+		return fmt.Errorf("tileirlower: decode body: %w", fn.BodyDecodeError)
 	}
 	sig, ok := fn.Signature.(*tileir.FunctionType)
 	if !ok || len(sig.Inputs) != len(params) {
-		return errors.New("hoppertileir: decoded signature disagrees with parameters")
+		return errors.New("tileirlower: decoded signature disagrees with parameters")
 	}
 	var bufList [][]float32
 	in := &interp{}
@@ -95,23 +95,23 @@ func evalModule(mod *tileir.Module, grid [3]int, bufs map[string][]float32) erro
 		name := strings.TrimPrefix(p.Name, "%")
 		buf, ok := bufs[name]
 		if !ok {
-			return fmt.Errorf("hoppertileir: no buffer for parameter %s", p.Name)
+			return fmt.Errorf("tileirlower: no buffer for parameter %s", p.Name)
 		}
 		tt, ok := sig.Inputs[i].(*tileir.TileType)
 		if !ok || len(tt.Shape) != 0 {
-			return fmt.Errorf("hoppertileir: parameter %s is not a scalar", p.Name)
+			return fmt.Errorf("tileirlower: parameter %s is not a scalar", p.Name)
 		}
 		bufList = append(bufList, buf)
 		if tt.ElementType.Kind() == tileir.KindFloat32 {
 			// A scalar f32 parameter takes its value from a one-element buffer.
 			if len(buf) != 1 {
-				return fmt.Errorf("hoppertileir: scalar parameter %s needs a one-element buffer, got %d", p.Name, len(buf))
+				return fmt.Errorf("tileirlower: scalar parameter %s needs a one-element buffer, got %d", p.Name, len(buf))
 			}
 			in.params = append(in.params, &value{typ: tt, f: []float64{float64(buf[0])}})
 			continue
 		}
 		if pt, ok := tt.ElementType.(*tileir.PointerType); !ok || pt.Pointee.Kind() != tileir.KindFloat32 {
-			return fmt.Errorf("hoppertileir: parameter %s is not a pointer to f32 or an f32", p.Name)
+			return fmt.Errorf("tileirlower: parameter %s is not a pointer to f32 or an f32", p.Name)
 		}
 		in.params = append(in.params, &value{typ: tt, ptr: []ptrRef{{buf: i}}})
 	}
@@ -120,7 +120,7 @@ func evalModule(mod *tileir.Module, grid [3]int, bufs map[string][]float32) erro
 		for y := 0; y < grid[1]; y++ {
 			for x := 0; x < grid[0]; x++ {
 				if err := in.run(fn.Operations, [3]int{x, y, z}); err != nil {
-					return fmt.Errorf("hoppertileir: block (%d,%d,%d): %w", x, y, z, err)
+					return fmt.Errorf("tileirlower: block (%d,%d,%d): %w", x, y, z, err)
 				}
 			}
 		}

@@ -10,7 +10,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower/hoppertileir"
+	"github.com/tmc/lib/nvidia/x/egraph/tileirlower"
 )
 
 // QualifyStep runs the unified host-side static and dynamic qualification gate
@@ -112,12 +112,12 @@ func buildQualifyStepSpec(step Step, M, N, K int) (KernelStepSpec, *Qualificatio
 			ParamDecls:      rk.Params()[1:],
 			DefaultBufBytes: max(hazRows*rk.D*8, 65536),
 		}
-		// A row kernel hoppertileir refuses gets no dual-target check; any
+		// A row kernel tileirlower refuses gets no dual-target check; any
 		// other lowering failure is a failure.
 		dual := cudalower.PlanKernel{Row: &rk, Rows: min(max(rows, 1), 4)}
-		_, err = hoppertileir.Lower(dual)
+		_, err = tileirlower.Lower(dual)
 		switch {
-		case errors.Is(err, hoppertileir.ErrUnsupported):
+		case errors.Is(err, tileirlower.ErrUnsupported):
 		case err != nil:
 			return KernelStepSpec{}, receipt, fmt.Errorf("row kernel %s TileIR: %w", rk.Name, err)
 		default:

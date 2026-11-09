@@ -11,7 +11,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudatmem"
 	"github.com/tmc/lib/nvidia/x/egraph/bitopt"
 	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower/hoppertileir"
+	"github.com/tmc/lib/nvidia/x/egraph/tileirlower"
 	"github.com/tmc/lib/nvidia/x/sassequiv"
 	"github.com/tmc/lib/nvidia/x/tcgen05"
 	"github.com/tmc/lib/nvidia/x/tileir"
@@ -40,7 +40,7 @@ type QualifyOptions struct {
 	TMEMArch       cudatmem.Target
 	TMEMEvents     []cudatmem.TraceEvent
 	// TileIRKernel, when non-nil, is a row kernel whose Tile IR module is
-	// checked with [hoppertileir.VerifyModule] on TileIRKernel.Rows rows.
+	// checked with [tileirlower.VerifyModule] on TileIRKernel.Rows rows.
 	TileIRKernel *cudalower.PlanKernel
 	TileIRModule *tileir.Module // when non-nil, checked in place of TileIRKernel's lowering
 }
@@ -77,7 +77,7 @@ type QualificationReceipt struct {
 	// both matched a float64 reference of the kernel description at every
 	// one of TileIRElements elements. TileIRMaxAbsDiff is the larger of
 	// the two maximum differences from that reference, and
-	// TileIRToleranceUsed is [hoppertileir.Report.ToleranceUsed]: the
+	// TileIRToleranceUsed is [tileirlower.Report.ToleranceUsed]: the
 	// largest difference as a fraction of the element's tolerance, at most
 	// 1 when every element agrees. This is proof level (b), our encoder
 	// and decoder only: no tileiras, no GPU.
@@ -103,7 +103,7 @@ func (r QualificationReceipt) Passed() bool {
 		return false
 	}
 	if r.TileIRAgreement {
-		// The tolerance hoppertileir.Verify applies, per element. A
+		// The tolerance tileirlower.Verify applies, per element. A
 		// ToleranceUsed of zero with a nonzero difference was never
 		// computed: a hand-built receipt, or JSON from before the field.
 		d, u := r.TileIRMaxAbsDiff, r.TileIRToleranceUsed
@@ -241,7 +241,7 @@ func QualifySource(ctx context.Context, name, src string, launch cudahostemu.Lau
 //     [VerifyDequantProgramsSASS] and [ProveScaleConversionSASS].
 //  4. When spec.TileIRBytecode is non-nil, lowers it with
 //     [VerifyStepTileIRBytecode]. When spec.TileIRDualTarget is non-nil,
-//     checks it, or spec.TileIRModule if set, with [hoppertileir.VerifyModule]:
+//     checks it, or spec.TileIRModule if set, with [tileirlower.VerifyModule]:
 //     the CUDA C++ under cudahostemu and the Tile IR module must both match
 //     a float64 reference of the kernel description.
 func QualifyStepSpec(ctx context.Context, spec KernelStepSpec) (*QualificationReceipt, error) {
@@ -571,30 +571,30 @@ func scaleE4M3ToBF16(b uint8) uint16 {
 }
 
 // verifyDualTarget checks mod, or k's own lowering when mod is nil, with
-// [hoppertileir.VerifyModule].
-func verifyDualTarget(ctx context.Context, k cudalower.PlanKernel, mod *tileir.Module) (*hoppertileir.Report, error) {
+// [tileirlower.VerifyModule].
+func verifyDualTarget(ctx context.Context, k cudalower.PlanKernel, mod *tileir.Module) (*tileirlower.Report, error) {
 	if mod == nil {
 		var err error
-		if mod, err = hoppertileir.Lower(k); err != nil {
+		if mod, err = tileirlower.Lower(k); err != nil {
 			return nil, err
 		}
 	}
-	return hoppertileir.VerifyModule(ctx, k, mod)
+	return tileirlower.VerifyModule(ctx, k, mod)
 }
 
-func recordDualTarget(r *QualificationReceipt, rep *hoppertileir.Report) {
+func recordDualTarget(r *QualificationReceipt, rep *tileirlower.Report) {
 	r.TileIRAgreement = rep.Elements > 0
 	r.TileIRMaxAbsDiff = max(rep.CUDAMaxAbsDiff, rep.TileIRMaxAbsDiff)
 	r.TileIRToleranceUsed = rep.ToleranceUsed
 	r.TileIRElements = rep.Elements
 }
 
-// VerifyStepTileIRBytecode lowers k with [hoppertileir.Lower], checks that
+// VerifyStepTileIRBytecode lowers k with [tileirlower.Lower], checks that
 // every operation is in the Tile IR op table, prints and reparses the
 // module, and verifies that it encodes to valid \x7fTileIR\x00 bytecode.
 // It says nothing about what the module computes.
 func VerifyStepTileIRBytecode(k cudalower.PlanKernel) error {
-	mod, err := hoppertileir.Lower(k)
+	mod, err := tileirlower.Lower(k)
 	if err != nil {
 		return err
 	}

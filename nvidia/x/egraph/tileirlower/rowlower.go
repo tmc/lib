@@ -1,4 +1,4 @@
-package hoppertileir
+package tileirlower
 
 import (
 	"fmt"
@@ -48,7 +48,7 @@ func lowerRow(k cudalower.RowKernel) (*tileir.Module, error) {
 		lw.w <<= 1
 	}
 	if err := lw.lower(); err != nil {
-		return nil, fmt.Errorf("hoppertileir: row kernel %s: %w", k.Name, err)
+		return nil, fmt.Errorf("tileirlower: row kernel %s: %w", k.Name, err)
 	}
 	mod := &tileir.Module{
 		Name: k.Name + "_module",
@@ -60,7 +60,7 @@ func lowerRow(k cudalower.RowKernel) (*tileir.Module, error) {
 		}},
 	}
 	if err := mod.CheckOpTable(); err != nil {
-		return nil, fmt.Errorf("hoppertileir: row kernel %s: %w", k.Name, err)
+		return nil, fmt.Errorf("tileirlower: row kernel %s: %w", k.Name, err)
 	}
 	return mod, nil
 }
