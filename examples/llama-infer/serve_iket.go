@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unsafe"
@@ -1037,6 +1039,8 @@ type ServeStepOTLPOptions struct {
 	HostLaunchEndNs         uint64
 	HostEndNs               uint64
 	StepSummary             *cudaprof.StepSummary
+	// StepAttrs are added to the step span's attributes.
+	StepAttrs map[string]any
 }
 
 type serveExpectedOp struct {
@@ -2770,6 +2774,11 @@ func (s *serveStep) stepHierarchyToOTLP(
 		End:      max(stepEndNs, stepStartNs+1),
 		Attrs:    stepAttrs,
 	}
+	if opts != nil {
+		for k, v := range opts.StepAttrs {
+			stepSpan.Attrs[k] = v
+		}
+	}
 
 	out := make([]cudaotlp.Span, 0, len(bodySpans)+2)
 	if opts == nil || opts.EmitSessionSpan {
@@ -2955,4 +2964,341 @@ func (s *serveStep) exportStepOTLP(ctx context.Context, sh serveShape, batchRows
 		}
 	}
 	return nil
+}
+
+// serveRequestTrace is the device side of per-request tracing: a ring of
+// trace buffers, the pinned words a step writes to serve_iket_prof, and a
+// goroutine that decodes and exports traced steps. A traced step points
+// serve_iket_prof at a ring buffer with an 8-byte copy on the step stream
+// before launch; an untraced step points it at nothing. Every IKET macro in
+// serve.cu returns early through serve_iket_active_prof() when the pointer
+// is null. A CUDA graph captures kernel parameters, not the value of the
+// global, so replays need no re-capture.
+type serveRequestTrace struct {
+	step     *serveStep
+	cfg      iket.Config
+	ring     *traceRing
+	bufs     []cudamem.Slice[byte]
+	hosts    []cudamem.HostAllocation[byte]
+	template cudamem.Slice[byte]
+	// words holds 0 and then the address of each buffer; one holds the
+	// sub-stage flag. Steps copy from them asynchronously, so they never
+	// change.
+	words    cudamem.HostAllocation[uint64]
+	one      cudamem.HostAllocation[uint32]
+	profAddr driver.DevicePtr
+	cur      uint64 // the value last written to serve_iket_prof
+
+	jobs  chan *serveTraceJob
+	queue *decodedTraceQueue
+	done  chan struct{}
+}
+
+// A serveTraceJob is one traced step on its way to export.
+type serveTraceJob struct {
+	id          int64
+	slot        int
+	sub         bool
+	sh          serveShape
+	plan        *serveStepTrace
+	members     []stepTraceMember
+	hostStartNs uint64
+}
+
+// enableRequestTrace allocates ring device buffers in the IKET buffer
+// layout and starts the export goroutine. The kernels must be compiled
+// with IKET.
+func (s *serveStep) enableRequestTrace(ring int) error {
+	if s == nil || s.mod == nil || s.arena == nil {
+		return errors.New("serve step: uninitialized step")
+	}
+	if s.iket != nil {
+		return errors.New("serve step: request tracing conflicts with LLAMA_SERVE_IKET tracing")
+	}
+	if ring <= 0 {
+		ring = 2
+	}
+	cfg := defaultServeIKETDeepConfig()
+	raw, err := iket.NewBuffer(cfg)
+	if err != nil {
+		return fmt.Errorf("serve request trace: %w", err)
+	}
+	rt := &serveRequestTrace{step: s, cfg: cfg, ring: newTraceRing(ring), jobs: make(chan *serveTraceJob, ring), queue: &decodedTraceQueue{}, done: make(chan struct{})}
+	rt.queue.cond = sync.NewCond(&rt.queue.mu)
+	rt.template = cudamem.AllocIn[byte](s.arena, "serve-trace-template", len(raw))
+	for i := range ring {
+		rt.bufs = append(rt.bufs, cudamem.AllocIn[byte](s.arena, fmt.Sprintf("serve-trace-buffer-%d", i), len(raw)))
+	}
+	if err := s.arena.Err(); err != nil {
+		return fmt.Errorf("serve request trace: allocate: %w", err)
+	}
+	err = s.dev.WithContext(func() error {
+		var err error
+		if rt.words, err = cudamem.AllocHost[uint64](1 + ring); err != nil {
+			return err
+		}
+		if rt.one, err = cudamem.AllocHost[uint32](1); err != nil {
+			return err
+		}
+		for range ring {
+			h, err := cudamem.AllocHost[byte](len(raw))
+			if err != nil {
+				return err
+			}
+			rt.hosts = append(rt.hosts, h)
+		}
+		return nil
+	})
+	if err == nil {
+		words := rt.words.Slice()
+		words[0] = 0
+		for i, b := range rt.bufs {
+			words[1+i] = uint64(b.Ptr())
+		}
+		rt.one.Slice()[0] = 1
+		err = rt.template.CopyFromHost(raw)
+	}
+	if err == nil {
+		err = s.mod.WithGlobal("serve_iket_prof", func(d driver.DevicePtr, n uint) error {
+			if n != 8 {
+				return fmt.Errorf("serve_iket_prof is %d bytes, want 8", n)
+			}
+			rt.profAddr = d
+			return nil
+		})
+	}
+	if err == nil {
+		err = setServeIKETProfGlobal(s.mod, 0)
+	}
+	if err != nil {
+		return errors.Join(fmt.Errorf("serve request trace: %w", err), rt.freeHost())
+	}
+	go rt.decodeLoop()
+	go rt.exportLoop()
+	s.reqTrace = rt
+	return nil
+}
+
+// plan returns the job of step id, the step's stepSeq (cudaprof's step_N
+// label), if a traced request has rows in it and a buffer and the step
+// budget are free. The caller holds the step's mutex.
+func (rt *serveRequestTrace) plan(id uint64, sh serveShape, p *serveStepTrace) *serveTraceJob {
+	if p == nil || len(p.members) == 0 {
+		return nil
+	}
+	slot, members := planTracedStep(int64(id), p.members, rt.ring, time.Now())
+	if slot < 0 {
+		return nil
+	}
+	job := &serveTraceJob{id: int64(id), slot: slot, sh: sh, plan: p, members: members}
+	for _, m := range members {
+		job.sub = job.sub || m.trace.SubStages
+	}
+	return job
+}
+
+// beforeLaunch resets the job's buffer and points serve_iket_prof at it,
+// or, for an untraced step, at nothing. The caller holds the device
+// context.
+func (rt *serveRequestTrace) beforeLaunch(stream *cuda.Stream, job *serveTraceJob) error {
+	raw := stream.Raw()
+	want := 0
+	if job != nil {
+		buf := rt.bufs[job.slot]
+		if err := buf.Ptr().CopyFromDeviceAsync(rt.template.Ptr(), uint(buf.Len()), raw); err != nil {
+			return fmt.Errorf("reset trace buffer: %w", err)
+		}
+		if job.sub {
+			// Header byte offset 60 is the sub-stage flag read by serve_iket_sub_begin() in serve.cu.
+			if err := (buf.Ptr() + 60).CopyFromHostAsyncPtr(unsafe.Pointer(&rt.one.Slice()[0]), 4, raw); err != nil {
+				return fmt.Errorf("set sub-stage flag: %w", err)
+			}
+		}
+		want = 1 + job.slot
+		job.hostStartNs = uint64(time.Now().UnixNano())
+	}
+	words := rt.words.Slice()
+	if words[want] == rt.cur {
+		return nil
+	}
+	if err := rt.profAddr.CopyFromHostAsyncPtr(unsafe.Pointer(&words[want]), 8, raw); err != nil {
+		return fmt.Errorf("set serve_iket_prof: %w", err)
+	}
+	rt.cur = words[want]
+	return nil
+}
+
+// afterLaunch copies the job's buffer to pinned host memory on the step
+// stream. The caller holds the device context.
+func (rt *serveRequestTrace) afterLaunch(stream *cuda.Stream, job *serveTraceJob) error {
+	buf, host := rt.bufs[job.slot], rt.hosts[job.slot].Slice()
+	if err := buf.Ptr().CopyToHostAsyncPtr(unsafe.Pointer(&host[0]), uint(buf.Len()), stream.Raw()); err != nil {
+		return fmt.Errorf("drain trace buffer: %w", err)
+	}
+	return nil
+}
+
+// submit hands the job of a synchronized step to the decode goroutine.
+// The channel holds as many jobs as there are buffers, so it never blocks.
+func (rt *serveRequestTrace) submit(job *serveTraceJob, err error) {
+	if err != nil {
+		rt.ring.release(job.slot)
+		rt.finishJob(&decodedTraceJob{job: job, err: fmt.Errorf("step %d: %w", job.id, err)})
+		return
+	}
+	rt.jobs <- job
+}
+
+// A decodedTraceJob is a traced step whose buffer has been decoded and
+// released.
+type decodedTraceJob struct {
+	job      *serveTraceJob
+	tr       *iket.Trace
+	err      error
+	decodeNs int64
+}
+
+// decodeLoop decodes each traced step's buffer and frees it for the next
+// traced step at once, leaving the slower span building to exportLoop.
+func (rt *serveRequestTrace) decodeLoop() {
+	defer rt.queue.close()
+	for job := range rt.jobs {
+		start := time.Now()
+		tr, err := rt.decode(job)
+		if err != nil {
+			err = fmt.Errorf("step %d: %w", job.id, err)
+		}
+		rt.ring.release(job.slot)
+		rt.queue.put(&decodedTraceJob{job: job, tr: tr, err: err, decodeNs: time.Since(start).Nanoseconds()})
+	}
+}
+
+func (rt *serveRequestTrace) exportLoop() {
+	defer close(rt.done)
+	for {
+		d, ok := rt.queue.get()
+		if !ok {
+			return
+		}
+		rt.finishJob(d)
+	}
+}
+
+// A decodedTraceQueue is an unbounded FIFO, so decodeLoop never waits for
+// exportLoop. The step budget bounds how fast it grows.
+type decodedTraceQueue struct {
+	mu     sync.Mutex
+	cond   *sync.Cond
+	q      []*decodedTraceJob
+	closed bool
+}
+
+func (q *decodedTraceQueue) put(d *decodedTraceJob) {
+	q.mu.Lock()
+	q.q = append(q.q, d)
+	q.cond.Signal()
+	q.mu.Unlock()
+}
+
+func (q *decodedTraceQueue) close() {
+	q.mu.Lock()
+	q.closed = true
+	q.cond.Signal()
+	q.mu.Unlock()
+}
+
+// get returns the next job, or false once the queue is closed and empty.
+func (q *decodedTraceQueue) get() (*decodedTraceJob, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for len(q.q) == 0 && !q.closed {
+		q.cond.Wait()
+	}
+	if len(q.q) == 0 {
+		return nil, false
+	}
+	d := q.q[0]
+	q.q = q.q[1:]
+	return d, true
+}
+
+func (rt *serveRequestTrace) decode(job *serveTraceJob) (*iket.Trace, error) {
+	host := rt.hosts[job.slot].Slice()
+	// Clear the sub-stage flag before iket.Decode validates header reserved == 0.
+	binary.LittleEndian.PutUint32(host[60:64], 0)
+	return iket.Decode(host, iket.LaunchInfo{
+		KernelName: "llama_serve_step",
+		Grid:       rt.cfg.Grid,
+		Block:      rt.cfg.Block,
+		Names:      serveIKETStageNames(),
+	})
+}
+
+// finishJob gives each member the step's spans, or the error that lost
+// them.
+func (rt *serveRequestTrace) finishJob(d *decodedTraceJob) {
+	job, tr, err := d.job, d.tr, d.err
+	start := time.Now()
+	p := job.plan
+	phase := "mixed"
+	switch {
+	case p.prefillRows == 0:
+		phase = "decode"
+	case p.decodeRows == 0:
+		phase = "prefill"
+	}
+	for _, m := range job.members {
+		if err != nil {
+			m.trace.endStep(nil, err)
+			continue
+		}
+		minTick, _ := traceTickBounds(tr)
+		opts := m.trace.opts
+		spans, _, serr := rt.step.stepHierarchyToOTLP(job.sh, tr, &ServeStepOTLPOptions{
+			TraceID:       m.trace.TraceID,
+			SessionSpanID: m.trace.SpanID,
+			StepIndex:     int(job.id),
+			Phase:         phase,
+			BatchRows:     p.decodeRows + p.prefillRows,
+			Calibration:   &iket.ClockCalibration{HostBaseNs: job.hostStartNs, DeviceBaseNs: minTick, Scale: 1},
+			TraceOpts:     &opts,
+			StepAttrs: map[string]any{
+				"serve.decode_rows":         p.decodeRows,
+				"serve.prompt_rows":         p.prefillRows,
+				"serve.prompts":             p.prompts,
+				"serve.traced_requests":     len(job.members),
+				"batch.row":                 m.firstRow,
+				"request.id":                m.trace.RequestID,
+				"request.rows":              m.rows,
+				"request.phase":             m.phase,
+				"iket.sub_stages_enabled":   job.sub,
+				"iket.recorded_grid":        fmt.Sprintf("%dx%dx%d", rt.cfg.Grid[0], rt.cfg.Grid[1], rt.cfg.Grid[2]),
+				"host.calibrated_clock":     false,
+				"serve.trace_decode_ns":     d.decodeNs,
+				"serve.trace_export_lag_ns": start.UnixNano() - int64(job.hostStartNs),
+			},
+		})
+		if serr != nil {
+			serr = fmt.Errorf("step %d: %w", job.id, serr)
+		} else {
+			tagWarpRows(spans, p.decodeRows+p.prefillRows, p.outputs, m)
+		}
+		m.trace.endStep(spans, serr)
+	}
+}
+
+// close stops the goroutines after they export the queued steps, and frees
+// host memory. No step may be running.
+func (rt *serveRequestTrace) close() error {
+	close(rt.jobs)
+	<-rt.done
+	return rt.freeHost()
+}
+
+func (rt *serveRequestTrace) freeHost() error {
+	var err error
+	for _, h := range rt.hosts {
+		err = errors.Join(err, h.Free())
+	}
+	return errors.Join(err, rt.words.Free(), rt.one.Free())
 }

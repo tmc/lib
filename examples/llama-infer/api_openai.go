@@ -363,6 +363,10 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 	}
 	defer releaseSlot()
 
+	trace, traceReason := s.tracer.admit(r.Header, reqID, target.Local && s.continuous != nil)
+	defer trace.finish()
+	setTraceHeaders(w.Header(), trace, traceReason)
+
 	completions := r.URL.Path == "/v1/completions"
 	if req.Stream {
 		flusher, ok := w.(http.Flusher)
@@ -398,7 +402,7 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 		}
 		stop := newStopFilter(req.Stop)
 		tokenCount := 0
-		err := s.generateLocal(reqCtx, reqID, prompt, promptTokenIDs, maxTokens, minTokens, func(tok continuousbatch.Token) bool {
+		err := s.generateLocal(reqCtx, reqID, prompt, promptTokenIDs, maxTokens, minTokens, trace, func(tok continuousbatch.Token) bool {
 			tokenCount++
 			out, stepIDs, admissionStepID, stopped := stop.writeToken(tok)
 			if out != "" {
@@ -437,7 +441,7 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 	stopped := false
 	if target.Local {
 		stop := newStopFilter(req.Stop)
-		err := s.generateLocal(reqCtx, reqID, prompt, promptTokenIDs, maxTokens, minTokens, func(tok continuousbatch.Token) bool {
+		err := s.generateLocal(reqCtx, reqID, prompt, promptTokenIDs, maxTokens, minTokens, trace, func(tok continuousbatch.Token) bool {
 			tokenCount++
 			tokenIDs = append(tokenIDs, tok.ID)
 			out, done := stop.write(tok.Text)
@@ -512,7 +516,8 @@ func (s *TelemetryServer) promptTokens(prompt string) (int, []int32) {
 
 // generateLocal generates a completion on this server, calling yield with
 // each token until it returns false or generation ends.
-func (s *TelemetryServer) generateLocal(ctx context.Context, id, prompt string, promptTokenIDs []int32, maxTokens, minTokens int, yield func(continuousbatch.Token) bool) error {
+// A non-nil trace traces the steps that serve the request.
+func (s *TelemetryServer) generateLocal(ctx context.Context, id, prompt string, promptTokenIDs []int32, maxTokens, minTokens int, trace *requestTrace, yield func(continuousbatch.Token) bool) error {
 	if s.continuous == nil {
 		if s.engine == nil {
 			return nil
@@ -521,7 +526,11 @@ func (s *TelemetryServer) generateLocal(ctx context.Context, id, prompt string, 
 			return yield(continuousbatch.Token{ID: id, Text: text})
 		})
 	}
-	response, err := s.continuous.Submit(ctx, continuousbatch.Request{ID: id, Prompt: prompt, PromptTokenIDs: promptTokenIDs, MaxTokens: maxTokens, MinTokens: minTokens})
+	req := continuousbatch.Request{ID: id, Prompt: prompt, PromptTokenIDs: promptTokenIDs, MaxTokens: maxTokens, MinTokens: minTokens}
+	if trace != nil {
+		req.Trace = trace
+	}
+	response, err := s.continuous.Submit(ctx, req)
 	if err != nil {
 		return err
 	}

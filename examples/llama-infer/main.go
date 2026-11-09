@@ -65,6 +65,8 @@ type Config struct {
 	SearchDepths []int
 	// TestMode explicitly permits synthetic deterministic test weights for unit testing.
 	TestMode bool
+	// TraceRequests configures tracing of the requests that ask for it.
+	TraceRequests requestTraceOptions
 }
 
 // IsEOS reports whether tokenID is one of the configured end-of-sequence tokens.
@@ -282,6 +284,11 @@ func main() {
 	inferbenchSpec := flag.String("inferbench-spec", "", "collect one fail-closed inference benchmark arm from JSON")
 	searchGraphs := flag.Int("search-graphs", 100, "number of search graphs / depth for compiler optimization search")
 	searchDepthsFlag := flag.String("search-depths", "", "comma-separated list of search depths to sweep (e.g. 0,10,50,100,200,500)")
+	traceRequests := flag.Bool("trace-requests", false, "honour X-Llama-Trace: iket (or iket=sub) request headers with a per-request IKET trace; compiles IKET into the bf16 serving kernels, which slows untraced steps by an amount not yet measured (TestServeRequestTraceCost measures it)")
+	traceToken := flag.String("trace-requests-token", "", "with -trace-requests, trace only requests whose X-Llama-Trace-Token matches")
+	traceDir := flag.String("trace-requests-dir", "llama-traces", "with -trace-requests, directory for <trace-id>.jsonl traces")
+	traceMax := flag.Int("trace-requests-max", 1, "with -trace-requests, most requests traced at once")
+	traceStepRate := flag.Int("trace-requests-steps-per-sec", 20, "with -trace-requests, most traced steps per second")
 	flag.Parse()
 	if *precision == "" && *dtypeFlag != "" {
 		*precision = *dtypeFlag
@@ -363,6 +370,7 @@ func main() {
 	cfg.ServeMode = *serve
 	cfg.ServeSlots = *serveSlots
 	cfg.ServeStepLogPath = *serveStepLog
+	cfg.TraceRequests = requestTraceOptions{Enabled: *traceRequests, Token: *traceToken, Dir: *traceDir, MaxConcurrent: *traceMax, MaxStepsPerSecond: *traceStepRate}
 	cfg.SearchGraphs = *searchGraphs
 
 	if *searchDepthsFlag != "" {

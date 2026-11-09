@@ -285,6 +285,7 @@ type TelemetryServer struct {
 	continuousEngine  servingBackend
 	continuousInitErr error
 	candidateCtrl     *CandidateController
+	tracer            *requestTracer
 }
 
 // RecordGeneration appends a completed generation event with node routing attribution.
@@ -363,6 +364,8 @@ func NewTelemetryServer(engine *ModelEngine, cfg Config) *TelemetryServer {
 			}
 		}
 	}
+	tb, ok := s.continuousEngine.(requestTraceBackend)
+	s.tracer = newRequestTracer(cfg.TraceRequests, ok && tb.tracesRequests())
 	s.routes()
 	return s
 }
@@ -605,6 +608,7 @@ func (s *TelemetryServer) routes() {
 
 	// GPU hardware FlightRecorder profile endpoint
 	s.mux.HandleFunc("/debug/pprof/gpu", s.handlePprof)
+	s.mux.HandleFunc("/debug/traces", s.tracer.handleMetrics)
 }
 
 // GraphPlan describes the small E-Graph expression used to select the active

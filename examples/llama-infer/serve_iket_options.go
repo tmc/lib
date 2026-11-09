@@ -20,12 +20,10 @@ var (
 	defaultIKETAllWarpsFlag     bool
 )
 
-// Request header names aligned with Lane 60 (request_trace.go).
+// grpcMetadataTraceHeader is X-Llama-Trace (traceHeader in request_trace.go)
+// as gRPC-gateway forwards it.
 const (
-	llamaTraceHeader         = "X-Llama-Trace"
 	grpcMetadataTraceHeader  = "Grpc-Metadata-X-Llama-Trace"
-	llamaTraceIDHeader       = "X-Llama-Trace-Id"
-	llamaTraceTokenHeader    = "X-Llama-Trace-Token"
 	DefaultHoneycombMaxSpans = 32000
 )
 
@@ -307,7 +305,7 @@ func ParseIKETTraceOptionsFromHeaders(h http.Header) (opts IKETTraceOptions, pre
 	if h == nil {
 		return base, false, nil
 	}
-	for _, hdr := range []string{llamaTraceHeader, grpcMetadataTraceHeader} {
+	for _, hdr := range []string{traceHeader, grpcMetadataTraceHeader} {
 		if raw := strings.TrimSpace(h.Get(hdr)); raw != "" {
 			parsed, err := parseIKETTraceOptionsInto(base, raw)
 			if err != nil {

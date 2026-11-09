@@ -65,9 +65,15 @@ type servePrompt struct {
 }
 
 func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend, error) {
-	step, err := newServeStep(engine.dev, engine.memory, engine.weights, engine.mCfg, slots)
+	traced := cfg.TraceRequests.Enabled
+	step, err := newServeStepIKET(engine.dev, engine.memory, engine.weights, engine.mCfg, slots, traced)
 	if err != nil {
 		return nil, err
+	}
+	if traced && step.iket == nil {
+		if err := step.enableRequestTrace(cfg.TraceRequests.withDefaults().Ring); err != nil {
+			return nil, errors.Join(err, step.close())
+		}
 	}
 	if cfg.ServeStepLogPath != "" {
 		if err := step.setStepLog(cfg.ServeStepLogPath); err != nil {
@@ -98,6 +104,9 @@ func (b *serveBackend) Detokenize(id int32) (string, error) {
 }
 
 func (b *serveBackend) AsyncDetokenize() bool { return !b.syncDetok }
+
+// tracesRequests reports whether the steps trace the requests that ask.
+func (b *serveBackend) tracesRequests() bool { return b.step.reqTrace != nil }
 
 func (b *serveBackend) acquire() (serveSequence, error) {
 	b.mu.Lock()
@@ -261,9 +270,12 @@ func (b *serveBackend) drain() {
 
 // runLocked runs one step: the decode rows, then as many pending prompt rows
 // as fit. It reports the prompts the step finishes and returns the next
-// token of each decode row. The caller holds stepMu.
+// token of each decode row. decodeStates holds the state of each decode
+// row; a state whose Trace is a *requestTrace traces the step. The caller
+// holds stepMu.
 func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow, decodeStates []*continuousbatch.State, enter time.Time, schedGap time.Duration) ([]int32, *serveStepRecord, error) {
 	rows := decode
+	plan := newServeStepTrace(len(decode), stateTraces(decodeStates))
 	outputs := make([]int, len(decode), serveOutputRows)
 	for i := range outputs {
 		outputs[i] = i
@@ -296,6 +308,8 @@ func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow, decodeS
 		startPos := p.next
 		firstChunk := startPos == 0
 		k := min(room, len(p.tokens)-p.next)
+		tr, _ := p.state.Trace.(*requestTrace)
+		plan.addPrompt(tr, len(rows), k)
 		for j := range k {
 			rows = append(rows, serveRow{token: p.tokens[p.next+j], slot: p.seq.slot, pos: p.next + j})
 		}
@@ -346,7 +360,8 @@ func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow, decodeS
 	if (b.step.hostTiming || logging) && !enter.IsZero() {
 		prePack = time.Since(enter)
 	}
-	next, err := b.step.run(ctx, rows, outputs)
+	plan.outputs = outputs
+	next, err := b.step.runTraced(ctx, rows, outputs, plan)
 	b.mu.Lock()
 	j := len(decode)
 	var done []*servePrompt
@@ -492,9 +507,7 @@ func (b *serveBackend) DecodeBatch(ctx context.Context, states []*continuousbatc
 		default:
 			owners = append(owners, i)
 			rows = append(rows, serveRow{token: state.Current, slot: seq.slot, pos: state.Position})
-			if logging {
-				decodeStates = append(decodeStates, state)
-			}
+			decodeStates = append(decodeStates, state)
 		}
 	}
 	if len(rows) == 0 {

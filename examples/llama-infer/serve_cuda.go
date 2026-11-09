@@ -196,6 +196,8 @@ type serveStep struct {
 	workspace                   cudamem.Slice[byte]
 	qkvP, oP, guP, downP, headP map[int]*servePlan
 	iket                        *serveIKET
+	// reqTrace traces the steps of traced requests; nil unless enabled.
+	reqTrace *serveRequestTrace
 
 	stepSeq             uint64
 	lastWave            continuousbatch.Wave
@@ -367,9 +369,11 @@ func serveFP8EnvEnabled() bool {
 	return strings.EqualFold(os.Getenv("LLAMA_SERVE_DTYPE"), "fp8")
 }
 
-// newServeStep builds the step over the uploaded bfloat16 weights, with a
-// pool of slots sequences of up to cfg.MaxSeqLen positions.
-func newServeStep(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int) (_ *serveStep, err error) {
+// newServeStepIKET builds the step over the uploaded bfloat16 weights, with
+// a pool of slots sequences of up to cfg.MaxSeqLen positions. IKET is
+// compiled into the kernels if withIKET is set or the LLAMA_SERVE_IKET
+// variables ask for it.
+func newServeStepIKET(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int, withIKET bool) (_ *serveStep, err error) {
 	if w == nil || w.DType() != WeightBF16 {
 		return nil, errors.New("serve step: needs bfloat16 weights")
 	}
@@ -427,7 +431,7 @@ func newServeStep(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights
 	if s.stream, err = dev.NewStream(); err != nil {
 		return nil, fmt.Errorf("serve step: stream: %w", err)
 	}
-	compiled, err := compileServeKernels(dev, os.Getenv("LLAMA_SERVE_IKET") != "1" && serveOTLPOutEnv() == "")
+	compiled, err := compileServeKernels(dev, !withIKET && os.Getenv("LLAMA_SERVE_IKET") != "1" && serveOTLPOutEnv() == "")
 	if err != nil {
 		return nil, fmt.Errorf("serve step: compile kernels: %w", err)
 	}
@@ -794,6 +798,10 @@ func (s *serveStep) close() error {
 		}
 	}
 	var err error
+	if s.reqTrace != nil {
+		err = errors.Join(err, s.reqTrace.close())
+		s.reqTrace = nil
+	}
 	if s.stepLog != nil {
 		err = errors.Join(err, s.stepLog.close())
 		s.stepLog = nil
@@ -926,6 +934,12 @@ func (s *serveStep) layout(rows []serveRow, outputs []int) (serveShape, error) {
 // each row listed in outputs, in order. With no outputs it only fills the
 // cache.
 func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]int32, error) {
+	return s.runTraced(ctx, rows, outputs, nil)
+}
+
+// runTraced is run, tracing the step when plan names a traced request
+// and request tracing is enabled.
+func (s *serveStep) runTraced(ctx context.Context, rows []serveRow, outputs []int, plan *serveStepTrace) ([]int32, error) {
 	n := len(rows)
 	if n == 0 || n > s.maxRows || len(outputs) > serveOutputRows {
 		return nil, fmt.Errorf("serve step: %d rows, %d outputs", n, len(outputs))
@@ -981,6 +995,10 @@ func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]
 		launchCount  int
 		gpuMs        float64
 	)
+	var job *serveTraceJob
+	if s.reqTrace != nil {
+		job = s.reqTrace.plan(stepNum, sh, plan)
+	}
 	extID := cudaprof.DoID(ctx, cudaprof.Labels(labelPairs...), func(stepCtx context.Context) {
 		s.runCtx = stepCtx
 		defer func() { s.runCtx = nil }()
@@ -1040,6 +1058,9 @@ func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]
 					err = s.iket.resetAsync(s.stream)
 				}
 			}
+			if err == nil && s.reqTrace != nil {
+				err = s.reqTrace.beforeLaunch(s.stream, job)
+			}
 			if measureHost {
 				ht.h2d = time.Since(t0)
 				t0 = time.Now()
@@ -1065,6 +1086,9 @@ func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]
 			if measureHost {
 				ht.launch = time.Since(t0)
 				t0 = time.Now()
+			}
+			if err == nil && job != nil {
+				err = s.reqTrace.afterLaunch(s.stream, job)
 			}
 			if s.pageable && measureHost && err == nil {
 				err = s.stream.Synchronize(context.Background())
@@ -1114,6 +1138,9 @@ func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]
 		extID = stepNum
 	}
 	s.lastExternalID = extID
+	if job != nil {
+		s.reqTrace.submit(job, err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
 	}

@@ -53,6 +53,7 @@ type serveStep struct {
 	eager               bool
 	graphs              map[serveShape]*cudagraph.Exec
 	iket                *serveIKET
+	reqTrace            *serveRequestTrace
 	lastWave            continuousbatch.Wave
 	lastHasWave         bool
 	lastStepLabel       string
