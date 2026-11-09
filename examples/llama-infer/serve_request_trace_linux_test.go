@@ -435,35 +435,64 @@ func TestServeRequestTraceCost(t *testing.T) {
 	}
 }
 
-// TestServeRequestTraceW3C16 verifies concurrent adopted contexts and step
-// links. It is a native gate and is not exercised by host vet or fixture tests.
+// TestServeRequestTraceW3C16 sends 16 concurrent traced requests, each with
+// its own incoming traceparent and tracestate. Each request's trace must
+// adopt its trace ID and parent span, and every step span must link the
+// request traces batched in that step, each link carrying the adopting
+// request's root span (as reported by traceresponse), its tracestate and
+// its frozen row, slot and position. Every step links its own request, and
+// at least one step links more than one. It is a native gate and is not
+// exercised by host vet or fixture tests.
 func TestServeRequestTraceW3C16(t *testing.T) {
 	srv, _ := requestTraceServer(t)
-	srv.tracer.opts.MaxConcurrent = 16
 	const c = 16
+	srv.tracer.opts.MaxConcurrent = c
+	type client struct{ traceID, parentID, state string }
+	clients := make([]client, c)
+	for i := range clients {
+		name := fmt.Sprintf("native-client-%d", i)
+		clients[i] = client{cudaotlp.DeterministicTraceID(name), cudaotlp.DeterministicSpanID(name), fmt.Sprintf("native=c%d", i)}
+	}
 	replies := make([]traceReply, c)
 	start := make(chan struct{})
 	var wg sync.WaitGroup
-	for i := range c {
+	for i, cl := range clients {
 		wg.Add(1)
-		go func(i int) {
+		go func() {
 			defer wg.Done()
 			<-start
-			tid := cudaotlp.DeterministicTraceID(fmt.Sprintf("native-client-%d", i))
-			parent := cudaotlp.DeterministicSpanID(fmt.Sprintf("native-client-%d", i))
-			replies[i] = postCompletion(t, srv, fmt.Sprintf("Request %d asks why kernel attribution matters.", i), 8, traceHeaders(traceHeader, "iket=sub;level=exemplar;max_spans=32000", "traceparent", cudaotlp.FormatTraceparent(tid, parent, true)))
-		}(i)
+			h := traceHeaders(traceHeader, "iket=sub;level=exemplar;max_spans=32000",
+				"traceparent", cudaotlp.FormatTraceparent(cl.traceID, cl.parentID, true),
+				"tracestate", cl.state)
+			replies[i] = postCompletion(t, srv, fmt.Sprintf("Request %d asks why kernel attribution matters.", i), 8, h)
+		}()
 	}
 	close(start)
 	wg.Wait()
-	waitTraces(t, srv.tracer, c)
-	shared := false
+
+	// root maps each adopted trace ID to its client and the server's
+	// request span ID, as reported by traceresponse.
+	type adopted struct {
+		client
+		rootSpan string
+	}
+	root := map[string]adopted{}
 	for i, r := range replies {
-		tid := cudaotlp.DeterministicTraceID(fmt.Sprintf("native-client-%d", i))
-		if r.header.Get(traceIDHeader) != tid {
-			t.Fatalf("request %d trace id %q want %s", i, r.header.Get(traceIDHeader), tid)
+		cl := clients[i]
+		if got := r.header.Get(traceIDHeader); got != cl.traceID {
+			t.Fatalf("request %d: %s = %q, want adopted %s", i, traceIDHeader, got, cl.traceID)
 		}
-		data, err := os.ReadFile(filepath.Join(srv.tracer.opts.Dir, tid+".jsonl"))
+		tid, sid, _, err := cudaotlp.ParseTraceparent(r.header.Get("traceresponse"))
+		if err != nil || tid != cl.traceID {
+			t.Fatalf("request %d: traceresponse %q: trace %s, %v", i, r.header.Get("traceresponse"), tid, err)
+		}
+		root[tid] = adopted{cl, sid}
+	}
+	waitTraces(t, srv.tracer, c)
+
+	shared, steps := 0, 0
+	for _, cl := range clients {
+		data, err := os.ReadFile(filepath.Join(srv.tracer.opts.Dir, cl.traceID+".jsonl"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -474,36 +503,61 @@ func TestServeRequestTraceW3C16(t *testing.T) {
 		if _, err = cudaotlp.InspectExport(spans); err != nil {
 			t.Fatal(err)
 		}
-		wantParent := cudaotlp.DeterministicSpanID(fmt.Sprintf("native-client-%d", i))
-		adopted := false
-		for _, span := range spans {
-			if span.Attrs["span_kind"] == cudaotlp.SpanKindRequest {
-				if span.TraceID != tid || span.ParentID != wantParent {
-					t.Fatalf("HTTP parent was not adopted: %+v", span)
+		var request *cudaotlp.Span
+		for i := range spans {
+			if spans[i].TraceID != cl.traceID {
+				t.Fatalf("trace %s holds span %s of trace %s", cl.traceID, spans[i].Name, spans[i].TraceID)
+			}
+			if spans[i].Attrs["span_kind"] == cudaotlp.SpanKindRequest {
+				if request != nil {
+					t.Fatalf("trace %s has two request spans", cl.traceID)
 				}
-				adopted = true
+				request = &spans[i]
 			}
 		}
-		if !adopted {
-			t.Fatal("missing request root")
+		if request == nil {
+			t.Fatalf("trace %s has no request span", cl.traceID)
 		}
+		if request.ParentID != cl.parentID || request.SpanID != root[cl.traceID].rootSpan {
+			t.Fatalf("trace %s: request span %s parent %s, want %s parent %s (the incoming traceparent)",
+				cl.traceID, request.SpanID, request.ParentID, root[cl.traceID].rootSpan, cl.parentID)
+		}
+		own := 0
 		for _, s := range spans {
 			if s.Attrs["span_kind"] != "step" && s.Attrs["span_kind"] != "prefill" {
 				continue
 			}
-			requests := map[string]bool{}
+			own++
+			steps++
+			traces := map[string]bool{}
 			for _, l := range s.Links {
-				requests[l.TraceID] = true
-				if l.Attrs["batch.row"] == nil || l.Attrs["slot_id"] == nil || l.Attrs["seq.pos"] == nil {
-					t.Fatal("step link lacks row identity")
+				a, ok := root[l.TraceID]
+				if !ok {
+					t.Fatalf("step %s links unknown trace %s", s.Name, l.TraceID)
 				}
+				if l.SpanID != a.rootSpan || l.TraceState != a.state {
+					t.Fatalf("step %s link to %s: span %s state %q, want %s %q", s.Name, l.TraceID, l.SpanID, l.TraceState, a.rootSpan, a.state)
+				}
+				for _, k := range []string{"batch.row", "slot_id", "seq.pos"} {
+					if _, ok := traceCoordinate(l.Attrs, k); !ok {
+						t.Fatalf("step %s link to %s: %s = %v, want an integer", s.Name, l.TraceID, k, l.Attrs[k])
+					}
+				}
+				traces[l.TraceID] = true
 			}
-			if len(requests) > 1 {
-				shared = true
+			if !traces[cl.traceID] {
+				t.Fatalf("step %s in trace %s does not link its own request", s.Name, cl.traceID)
+			}
+			if len(traces) > 1 {
+				shared++
 			}
 		}
+		if own == 0 {
+			t.Fatalf("trace %s has no step spans", cl.traceID)
+		}
 	}
-	if !shared {
-		t.Fatal("no concurrently batched step linked multiple incoming request traces")
+	t.Logf("%d step spans across %d traces, %d link several request traces", steps, c, shared)
+	if shared == 0 {
+		t.Fatal("no batched step linked more than one incoming request trace")
 	}
 }
