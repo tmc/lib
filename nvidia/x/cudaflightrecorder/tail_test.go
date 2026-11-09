@@ -119,7 +119,7 @@ func TestTailRateLossAndOwnership(t *testing.T) {
 		t.Fatalf("%+v %v", d, err)
 	}
 	clock.Advance(6 * time.Second)
-	if _, err := r.Trigger(context.Background(), "manual", []uint64{1}); !errors.Is(err, fr.ErrEscalationRefused) {
+	if _, err := r.Complete(context.Background(), "r", []uint64{1}, 0, 0, false); !errors.Is(err, fr.ErrEscalationRefused) {
 		t.Fatal(err)
 	}
 	clock.Advance(time.Minute)
@@ -235,5 +235,22 @@ func TestTailGapNeverSubstitutesOlderPredecessor(t *testing.T) {
 	}
 	if !d.Incomplete || !reflect.DeepEqual(ids, []uint64{2, 4}) {
 		t.Fatalf("missing step 3 hidden or replaced: %+v", d)
+	}
+}
+
+func TestTailHealthyDoesNotStarveIncident(t *testing.T) {
+	cfg := tailConfig()
+	cfg.SampleEvery = 1
+	cfg.SnapshotsPerMinute = 1
+	r, clock, _ := newTailTest(t, cfg)
+	recordTail(t, r, 1, 1)
+	healthy, err := r.Complete(context.Background(), "r", []uint64{1}, 0, 0, false)
+	if err != nil || healthy.Incident == nil {
+		t.Fatalf("healthy: %+v %v", healthy, err)
+	}
+	clock.Advance(time.Second)
+	tail, err := r.Complete(context.Background(), "r", []uint64{1}, cfg.TTFTTarget, 0, false)
+	if err != nil || tail.Incident == nil || tail.Incident.Outcome != "captured" {
+		t.Fatalf("tail after healthy: %+v %v", tail, err)
 	}
 }

@@ -481,7 +481,8 @@ type EscalationCoordinator struct {
 
 	state State
 
-	cooldownUntil time.Time
+	cooldownUntil        time.Time
+	healthyCooldownUntil time.Time
 
 	// Hysteresis tracking: metric name -> list of trigger timestamps
 	triggerHistory map[string][]time.Time
@@ -635,7 +636,13 @@ func (ec *EscalationCoordinator) CooldownRemaining() time.Duration {
 // If admitted, it snapshots the recorder, enforces byte and concurrency limits,
 // and records the receipt. It does not start a new acquisition session.
 // If refused, it records the refusal reason and trigger evidence, returning ErrEscalationRefused.
-func (ec *EscalationCoordinator) Trigger(ctx context.Context, req TriggerRequest) (receipt *IncidentReceipt, err error) {
+func (ec *EscalationCoordinator) Trigger(ctx context.Context, req TriggerRequest) (*IncidentReceipt, error) {
+	return ec.trigger(ctx, req, false)
+}
+
+// Healthy baseline captures have independent rate and cooldown reservations so
+// they cannot consume incident admission. Concurrency and resource limits stay shared.
+func (ec *EscalationCoordinator) trigger(ctx context.Context, req TriggerRequest, healthy bool) (receipt *IncidentReceipt, err error) {
 	if ctx == nil {
 		return nil, errors.New("cudaflightrecorder: nil trigger context")
 	}
@@ -652,6 +659,10 @@ func (ec *EscalationCoordinator) Trigger(ctx context.Context, req TriggerRequest
 		req.TenantID = "default"
 	}
 
+	budgetTenant := req.TenantID
+	if healthy {
+		budgetTenant += "\x00healthy"
+	}
 	now := ec.clock.Now()
 	nowMono := ec.clock.NowMonotonic()
 	nowUnix := ec.clock.NowUnix()
@@ -682,9 +693,13 @@ func (ec *EscalationCoordinator) Trigger(ctx context.Context, req TriggerRequest
 	}
 
 	// Cooldown remains binding even after Disarm and Arm.
-	if now.Before(ec.cooldownUntil) {
+	cooldown := ec.cooldownUntil
+	if healthy {
+		cooldown = ec.healthyCooldownUntil
+	}
+	if now.Before(cooldown) {
 		receipt := ec.recordRefusalLocked(incidentID, now, req, RefusalCooldownActive,
-			fmt.Sprintf("cooldown active (%v remaining)", ec.cooldownUntil.Sub(now)))
+			fmt.Sprintf("cooldown active (%v remaining)", cooldown.Sub(now)))
 		ec.mu.Unlock()
 		return receipt, fmt.Errorf("%w: cooldown active", ErrEscalationRefused)
 	}
@@ -719,7 +734,7 @@ func (ec *EscalationCoordinator) Trigger(ctx context.Context, req TriggerRequest
 			delete(ec.triggerHistory, key)
 		}
 	}
-	if _, exists := ec.tenantHourlyCaptures[req.TenantID]; !exists && len(ec.tenantHourlyCaptures) >= 1024 {
+	if _, exists := ec.tenantHourlyCaptures[budgetTenant]; !exists && len(ec.tenantHourlyCaptures) >= 1024 {
 		receipt := ec.recordRefusalLocked(incidentID, now, req, "tracking_capacity", "tenant tracking capacity reached")
 		ec.mu.Unlock()
 		return receipt, fmt.Errorf("%w: tenant tracking capacity reached", ErrEscalationRefused)
@@ -728,13 +743,23 @@ func (ec *EscalationCoordinator) Trigger(ctx context.Context, req TriggerRequest
 	// 7. Tenant hourly rate limit check
 	hourlyCutoff := now.Add(-1 * time.Hour)
 	var filteredHourly []time.Time
-	for _, t := range ec.tenantHourlyCaptures[req.TenantID] {
+	for _, t := range ec.tenantHourlyCaptures[budgetTenant] {
 		if t.After(hourlyCutoff) {
 			filteredHourly = append(filteredHourly, t)
 		}
 	}
-	ec.tenantHourlyCaptures[req.TenantID] = filteredHourly
-	if len(filteredHourly) >= ec.budgets.MaxTenantCapturesPerHour {
+	ec.tenantHourlyCaptures[budgetTenant] = filteredHourly
+	// Healthy work may use at most half the tenant rate allowance; both
+	// classes together still obey the declared hourly maximum.
+	totalHourly := 0
+	for _, key := range []string{req.TenantID, req.TenantID + "\x00healthy"} {
+		for _, stamp := range ec.tenantHourlyCaptures[key] {
+			if stamp.After(hourlyCutoff) {
+				totalHourly++
+			}
+		}
+	}
+	if totalHourly >= ec.budgets.MaxTenantCapturesPerHour || healthy && len(filteredHourly) >= ec.budgets.MaxTenantCapturesPerHour/2 {
 		receipt := ec.recordRefusalLocked(incidentID, now, req, RefusalTenantRate,
 			fmt.Sprintf("tenant %s hourly captures %d reached limit %d", req.TenantID, len(filteredHourly), ec.budgets.MaxTenantCapturesPerHour))
 		ec.mu.Unlock()
@@ -787,7 +812,11 @@ func (ec *EscalationCoordinator) Trigger(ctx context.Context, req TriggerRequest
 			ec.state = StateStopped
 		} else if ec.activeCaptures == 0 {
 			ec.state = StateCooldown
-			ec.cooldownUntil = ec.clock.Now().Add(ec.budgets.CooldownDuration)
+			if healthy {
+				ec.healthyCooldownUntil = ec.clock.Now().Add(ec.budgets.CooldownDuration)
+			} else {
+				ec.cooldownUntil = ec.clock.Now().Add(ec.budgets.CooldownDuration)
+			}
 		}
 	}()
 
@@ -848,7 +877,7 @@ func (ec *EscalationCoordinator) Trigger(ctx context.Context, req TriggerRequest
 
 	// 12. Enter StateCapturing
 	ec.mu.Lock()
-	ec.tenantHourlyCaptures[req.TenantID] = append(ec.tenantHourlyCaptures[req.TenantID], now)
+	ec.tenantHourlyCaptures[budgetTenant] = append(ec.tenantHourlyCaptures[budgetTenant], now)
 	if ec.closed {
 		receipt := ec.recordRefusalLocked(incidentID, now, req, RefusalStopped, "stopped during admission")
 		ec.mu.Unlock()

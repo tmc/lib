@@ -100,3 +100,5 @@ When flight recording starts, it snapshots `trace.tail_keep_on_error`, `trace.ta
 | `serve.cublaslt_autotune` | `compiler.CUBLASLtAutotune` | `-serve-autotune` | — | `bool` | `true` | `false\|true` | `restart_only` | `startup` | Replaces `LLAMA_SERVE_AUTOTUNE`, `LLAMA_CUBLASLT_AUTOTUNE` |
 | `serve.tune_cache_dir` | `compiler.TuneCacheDir` | `-serve-tune-cache-dir` | — | `string` | `""` | `path` | `restart_only` | `startup` | Replaces `LLAMA_SERVE_TUNE_CACHE_DIR` |
 | `serve.max_alloc_rows` | `model.MaxAllocRows` | `-serve-max-alloc-rows` | — | `int` | `512` | `512..4096` | `restart_only` | `startup` | Sizes step activation & IO buffers and GEMM plan widths |
+
+Flight healthy samples and incident captures have separate snapshot-rate and cooldown reservations. Both share concurrency, resource, byte, duration, and total tenant hourly limits. Healthy captures can use at most half of the hourly allowance and half of the flight spans-plus-events allowance, leaving capacity for tail incidents. Accepted baseline sampling settings still select healthy requests; admission may suppress selected captures within these bounds.

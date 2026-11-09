@@ -20,11 +20,12 @@ import (
 // lane44/50 budget is 30000 spans plus events per minute; this is an admission
 // bound, not a measured overhead or export-volume claim.
 type flightSpanEncoder struct {
-	budget int
-	mu     sync.Mutex
-	minute time.Time
-	used   int
-	cfg    iket.Config
+	budget      int
+	mu          sync.Mutex
+	minute      time.Time
+	used        int
+	healthyUsed int
+	cfg         iket.Config
 }
 
 func (e *flightSpanEncoder) encode(ctx context.Context, w io.Writer, d fr.TailDecision) error {
@@ -34,6 +35,7 @@ func (e *flightSpanEncoder) encode(ctx context.Context, w io.Writer, d fr.TailDe
 	if e.minute.IsZero() || now.Sub(e.minute) >= time.Minute {
 		e.minute = now
 		e.used = 0
+		e.healthyUsed = 0
 	}
 	traceID := deriveServeHexID(fmt.Sprintf("flight:%s:%s:%d", d.RequestID, d.Reason, now.UnixNano()), 16)
 	var count int
@@ -104,6 +106,10 @@ func (e *flightSpanEncoder) encode(ctx context.Context, w io.Writer, d fr.TailDe
 		if budget == 0 {
 			budget = 30000
 		}
+		// Reserve half of the bounded export allowance for tail incidents.
+		if d.Reason == "healthy" && e.healthyUsed+count > budget/2 {
+			return fmt.Errorf("%w: healthy flight export reservation", fr.ErrEscalationRefused)
+		}
 		if e.used+count > budget {
 			return fmt.Errorf("%w: flight spans and events per minute", fr.ErrEscalationRefused)
 		}
@@ -115,6 +121,9 @@ func (e *flightSpanEncoder) encode(ctx context.Context, w io.Writer, d fr.TailDe
 		return errors.New("serve flight recorder: empty span snapshot")
 	}
 	e.used += count
+	if d.Reason == "healthy" {
+		e.healthyUsed += count
+	}
 	return nil
 }
 

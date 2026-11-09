@@ -16,6 +16,8 @@ import (
 )
 
 // TailConfig sets explicit retention, capture and healthy sampling bounds.
+// Healthy samples and incidents each have SnapshotsPerMinute reservations;
+// healthy work cannot consume the incident cooldown or rate reservation.
 // Thresholds fire at or above their target; zero disables the corresponding latency trigger.
 type TailConfig struct {
 	// EncodeSnapshot optionally writes an offline spans JSONL artifact on selection.
@@ -73,17 +75,18 @@ type tailEntry struct {
 // Capture calls are serialized without blocking retention. Use one
 // instance per Recorder; the caller arms the supplied EscalationCoordinator.
 type TailRecorder struct {
-	captureMu   sync.Mutex
-	mu          sync.Mutex
-	cfg         TailConfig
-	rec         *Recorder
-	coordinator *EscalationCoordinator
-	entries     []tailEntry
-	stats       TailStats
-	lastID      uint64
-	haveID      bool
-	minute      time.Time
-	attempts    int
+	captureMu       sync.Mutex
+	mu              sync.Mutex
+	cfg             TailConfig
+	rec             *Recorder
+	coordinator     *EscalationCoordinator
+	entries         []tailEntry
+	stats           TailStats
+	lastID          uint64
+	haveID          bool
+	minute          time.Time
+	attempts        int
+	healthyAttempts int
 }
 
 // NewTailRecorder creates a bounded host recorder backed by rec's coordinator.
@@ -231,12 +234,17 @@ func (t *TailRecorder) capture(ctx context.Context, d TailDecision, id string, i
 	if t.minute.IsZero() || now.Sub(t.minute) >= time.Minute {
 		t.minute = now
 		t.attempts = 0
+		t.healthyAttempts = 0
 	}
-	if t.attempts >= t.cfg.SnapshotsPerMinute {
+	attempts := &t.attempts
+	if d.Reason == "healthy" {
+		attempts = &t.healthyAttempts
+	}
+	if *attempts >= t.cfg.SnapshotsPerMinute {
 		t.stats.Suppressed++
 		return d, fmt.Errorf("%w: tail snapshots per minute", ErrEscalationRefused)
 	}
-	t.attempts++
+	*attempts++
 	// Selection owns its bytes; release retention while the snapshot is encoded.
 	// A separate lock serializes transient Recorder attachments across captures.
 	t.mu.Unlock()
@@ -266,7 +274,7 @@ func (t *TailRecorder) capture(ctx context.Context, d TailDecision, id string, i
 	}
 	t.rec.AttachFile("tail_steps.json", raw)
 	defer t.rec.DetachFile("tail_steps.json")
-	d.Incident, err = t.coordinator.Trigger(ctx, TriggerRequest{TenantID: t.cfg.TenantID, Reason: d.Reason, MetricName: "tail_capture", MetricValue: 1, Details: map[string]string{"request_id": id, "sample_rate": fmt.Sprint(d.SampleRate), "incomplete": fmt.Sprint(d.Incomplete)}})
+	d.Incident, err = t.coordinator.trigger(ctx, TriggerRequest{TenantID: t.cfg.TenantID, Reason: d.Reason, MetricName: "tail_capture", MetricValue: 1, Details: map[string]string{"request_id": id, "sample_rate": fmt.Sprint(d.SampleRate), "incomplete": fmt.Sprint(d.Incomplete)}}, d.Reason == "healthy")
 	if err != nil {
 		t.mu.Lock()
 		if errors.Is(err, ErrEscalationRefused) {
