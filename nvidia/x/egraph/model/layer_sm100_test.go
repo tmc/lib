@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/cudatmem"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
@@ -25,8 +26,8 @@ func TestCompileExtendedLayer(t *testing.T) {
 			NumKeyValueHeads:  2,
 			HeadDim:           16,
 			RMSNormEps:        1e-5,
-			WeightDType:       BF16,
-			KVDType:           BF16,
+			WeightDType:       cudadtype.BF16,
+			KVDType:           cudadtype.BF16,
 		}
 		bundle, err := CompileExtendedLayer(cfg, ExtendedArchOptions{
 			Device: "NVIDIA H200",
@@ -92,8 +93,8 @@ func TestCompileExtendedLayer(t *testing.T) {
 			HeadDim:           64,
 			RMSNormEps:        1e-5,
 			AttentionGate:     true,
-			WeightDType:       E4M3,
-			KVDType:           E4M3,
+			WeightDType:       cudadtype.E4M3,
+			KVDType:           cudadtype.E4M3,
 		}
 		bundle, err := CompileExtendedLayer(cfg, ExtendedArchOptions{
 			Device:        "NVIDIA H200",
@@ -135,8 +136,8 @@ func TestCompileExtendedLayer(t *testing.T) {
 			NumKeyValueHeads:  2,
 			HeadDim:           64,
 			RMSNormEps:        1e-5,
-			WeightDType:       NVFP4,
-			KVDType:           E4M3,
+			WeightDType:       cudadtype.E2M1,
+			KVDType:           cudadtype.E4M3,
 		}
 		bundle, err := CompileExtendedLayer(cfg, ExtendedArchOptions{
 			Device:    "NVIDIA B200",
@@ -225,8 +226,8 @@ func TestCompileExtendedLayer(t *testing.T) {
 			NumExperts:          ranks * expertsPerRank,
 			NumExpertsPerTok:    topK,
 			RMSNormEps:          1e-5,
-			WeightDType:         BF16,
-			KVDType:             BF16,
+			WeightDType:         cudadtype.BF16,
+			KVDType:             cudadtype.BF16,
 		}
 		bundle, err := CompileExtendedLayer(cfg, ExtendedArchOptions{
 			Device:  "NVIDIA H200",
@@ -390,8 +391,8 @@ func ExampleCompileExtendedLayer() {
 		NumAttentionHeads: 8,
 		NumKeyValueHeads:  2,
 		HeadDim:           64,
-		WeightDType:       NVFP4,
-		KVDType:           E4M3,
+		WeightDType:       cudadtype.E2M1,
+		KVDType:           cudadtype.E4M3,
 	}
 	bundle, err := CompileExtendedLayer(cfg, ExtendedArchOptions{
 		Device:    "NVIDIA B200",

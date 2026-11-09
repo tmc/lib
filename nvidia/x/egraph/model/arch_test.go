@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/egraph/modelfacts"
 )
 
@@ -62,7 +63,7 @@ func TestArchConfigFromFacts(t *testing.T) {
 	if cfg.IsMoE() || cfg.AttentionKind() != AttentionGQA || cfg.FFNKind() != FFNSwiGLU {
 		t.Errorf("kinds = (moe %v, %v, %v), want dense gqa swiglu", cfg.IsMoE(), cfg.AttentionKind(), cfg.FFNKind())
 	}
-	if cfg.WeightDType != BF16 || cfg.KVDType != BF16 || cfg.WeightFormat() != WeightBF16 {
+	if cfg.WeightDType != cudadtype.BF16 || cfg.KVDType != cudadtype.BF16 || cfg.WeightFormat() != WeightBF16 {
 		t.Errorf("dtypes = (w=%v, kv=%v, wf=%v), want bf16", cfg.WeightDType, cfg.KVDType, cfg.WeightFormat())
 	}
 
@@ -76,7 +77,7 @@ func TestArchConfigFromFacts(t *testing.T) {
 	if cfg.NumExperts != 64 || cfg.NumLocalExperts != 64 || cfg.NumExpertsPerTok != 8 || cfg.MoEIntermediateSize != 2048 {
 		t.Errorf("experts = (%d/%d top-%d, %d), want (64/64 top-8, 2048)", cfg.NumLocalExperts, cfg.NumExperts, cfg.NumExpertsPerTok, cfg.MoEIntermediateSize)
 	}
-	if cfg.WeightFormat() != WeightNVFP4 || cfg.KVDType != E4M3 {
+	if cfg.WeightFormat() != WeightNVFP4 || cfg.KVDType != cudadtype.E4M3 {
 		t.Errorf("formats = (%v, %v), want nvfp4, e4m3", cfg.WeightFormat(), cfg.KVDType)
 	}
 	if cfg, err = ArchConfigFromFacts(moeFacts("e4m3", "e4m3")); err != nil || cfg.WeightFormat() != WeightE4M3 {
@@ -118,8 +119,8 @@ func TestBuildLayerProgramAndCost(t *testing.T) {
 		NumKeyValueHeads:  8,
 		HeadDim:           128,
 		RMSNormEps:        1e-5,
-		WeightDType:       NVFP4,
-		KVDType:           E4M3,
+		WeightDType:       cudadtype.E2M1,
+		KVDType:           cudadtype.E4M3,
 	}
 	prog, err := BuildLayerProgram(cfg, 4, 1024)
 	if err != nil {

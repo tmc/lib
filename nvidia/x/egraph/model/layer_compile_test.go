@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 )
@@ -28,8 +29,8 @@ func TestCompileLayerSchedules(t *testing.T) {
 		NumExpertsPerTok:    4,
 		RMSNormEps:          1e-5,
 		AttentionGate:       true,
-		WeightDType:         NVFP4,
-		KVDType:             E4M3,
+		WeightDType:         cudadtype.E2M1,
+		KVDType:             cudadtype.E4M3,
 	}
 
 	t.Run("h200_hopper_schedules", func(t *testing.T) {
@@ -190,8 +191,8 @@ func TestCompileLayerDenseEmulated(t *testing.T) {
 		NumKeyValueHeads:  KVH,
 		HeadDim:           D,
 		RMSNormEps:        eps,
-		WeightDType:       BF16,
-		KVDType:           BF16,
+		WeightDType:       cudadtype.BF16,
+		KVDType:           cudadtype.BF16,
 	}
 
 	prog, err := BuildLayerProgram(cfg, M, seqLen)
@@ -426,8 +427,8 @@ func TestCompileLayerMoEEmulated(t *testing.T) {
 		NumExpertsPerTok:    2,
 		RMSNormEps:          eps,
 		AttentionGate:       true,
-		WeightDType:         BF16,
-		KVDType:             BF16,
+		WeightDType:         cudadtype.BF16,
+		KVDType:             cudadtype.BF16,
 	}
 
 	prog, err := BuildLayerProgram(cfg, M, seqLen)

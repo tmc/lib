@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 	"github.com/tmc/lib/nvidia/x/safetensors"
 )
@@ -28,8 +29,8 @@ func TestLoadLayerSafetensors(t *testing.T) {
 			NumKeyValueHeads:  KVH,
 			HeadDim:           D,
 			RMSNormEps:        1e-5,
-			WeightDType:       BF16,
-			KVDType:           BF16,
+			WeightDType:       cudadtype.BF16,
+			KVDType:           cudadtype.BF16,
 		}
 
 		r := rand.New(rand.NewPCG(101, 202))
@@ -111,8 +112,8 @@ func TestLoadLayerSafetensors(t *testing.T) {
 			NumKeyValueHeads:  KVH,
 			HeadDim:           D,
 			RMSNormEps:        1e-5,
-			WeightDType:       NVFP4,
-			KVDType:           E4M3,
+			WeightDType:       cudadtype.E2M1,
+			KVDType:           cudadtype.E4M3,
 		}
 
 		r := rand.New(rand.NewPCG(303, 404))

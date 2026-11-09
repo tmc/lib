@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/tmc/lib/nvidia/x/cudadevicetable"
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudatmem"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 )
@@ -41,8 +42,8 @@ func CompileExtendedLayer(cfg ArchConfig, opts ExtendedArchOptions) (*ExtendedLa
 	dev := opts.Device
 	seqLen := opts.SeqLen
 	baseCfg := cfg
-	if baseCfg.WeightDType == E4M3 && baseCfg.KVDType == E4M3 {
-		baseCfg.WeightDType = BF16
+	if baseCfg.WeightDType == cudadtype.E4M3 && baseCfg.KVDType == cudadtype.E4M3 {
+		baseCfg.WeightDType = cudadtype.BF16
 	}
 	base, err := CompileLayer(baseCfg, opts.BatchM, seqLen, dev)
 	if err != nil && sm100a {
@@ -105,7 +106,7 @@ func CompileExtendedLayer(cfg ArchConfig, opts ExtendedArchOptions) (*ExtendedLa
 		const pageSize = 16
 		maxPages := max((seqLen+pageSize-1)/pageSize, 1)
 		g := cfg.NumAttentionHeads / cfg.NumKeyValueHeads
-		wgmma := cfg.KVDType == E4M3 && headDim%32 == 0 && g*opts.QTokensPerSeq >= 8
+		wgmma := cfg.KVDType == cudadtype.E4M3 && headDim%32 == 0 && g*opts.QTokensPerSeq >= 8
 		mtp := hopper.MTPPagedAttention{
 			Name:          base.Plan.Name + "_mtp_paged_attn",
 			NumHeads:      cfg.NumAttentionHeads,
@@ -114,7 +115,7 @@ func CompileExtendedLayer(cfg ArchConfig, opts ExtendedArchOptions) (*ExtendedLa
 			PageSize:      pageSize,
 			MaxPages:      maxPages,
 			QTokensPerSeq: opts.QTokensPerSeq,
-			KVFP8:         cfg.KVDType == E4M3,
+			KVFP8:         cfg.KVDType == cudadtype.E4M3,
 			Gate:          cfg.AttentionGate,
 			Swizzle:       true,
 			WGMMA:         wgmma,

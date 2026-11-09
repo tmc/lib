@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudatmem"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
 )
@@ -18,8 +19,8 @@ func TestCompileProductionModelAllTargets(t *testing.T) {
 		NumKeyValueHeads:  2,
 		HeadDim:           64,
 		RMSNormEps:        1e-5,
-		WeightDType:       NVFP4,
-		KVDType:           E4M3,
+		WeightDType:       cudadtype.E2M1,
+		KVDType:           cudadtype.E4M3,
 	}
 
 	tests := []struct {
@@ -385,8 +386,8 @@ func ExampleCompileProductionModel() {
 		NumAttentionHeads: 8,
 		NumKeyValueHeads:  2,
 		HeadDim:           64,
-		WeightDType:       NVFP4,
-		KVDType:           E4M3,
+		WeightDType:       cudadtype.E2M1,
+		KVDType:           cudadtype.E4M3,
 	}
 	plan, err := CompileProductionModel(cfg, ProductionCompileOptions{
 		Target:          "sm_107f",

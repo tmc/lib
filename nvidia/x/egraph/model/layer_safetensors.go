@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 )
@@ -43,7 +44,7 @@ func RunCompiledDenseLayer(
 	toPlanSpec := func(t hopper.Tensor) PlanTensorSpec {
 		return PlanTensorSpec{
 			Name:  t.Name,
-			DType: DType(t.DType),
+			DType: cudadtype.DType(t.DType),
 			Shape: t.Shape,
 		}
 	}
@@ -159,5 +160,5 @@ func RunCompiledDenseLayer(
 		return nil, fmt.Errorf("run compiled dense layer: %w", err)
 	}
 
-	return DecodeOutputF32(DType(p.Output.DType), res[p.Output.Name]), nil
+	return DecodeOutputF32(cudadtype.DType(p.Output.DType), res[p.Output.Name]), nil
 }

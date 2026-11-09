@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudatmem"
 )
 
@@ -17,8 +18,8 @@ func TestExtendedArchSM100(t *testing.T) {
 		NumKeyValueHeads:  2,
 		HeadDim:           64,
 		RMSNormEps:        1e-5,
-		WeightDType:       NVFP4,
-		KVDType:           E4M3,
+		WeightDType:       cudadtype.E2M1,
+		KVDType:           cudadtype.E4M3,
 	}
 
 	opts := ExtendedArchOptions{
@@ -86,8 +87,8 @@ func ExampleEmitSM100TCGen05Suite() {
 		NumAttentionHeads: 8,
 		NumKeyValueHeads:  2,
 		HeadDim:           64,
-		WeightDType:       NVFP4,
-		KVDType:           E4M3,
+		WeightDType:       cudadtype.E2M1,
+		KVDType:           cudadtype.E4M3,
 	}
 	kernels, traces, ctaGroup, err := EmitSM100TCGen05Suite("layer", cfg, ExtendedArchOptions{
 		Device: "NVIDIA B200",

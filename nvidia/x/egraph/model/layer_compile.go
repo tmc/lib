@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/egraph"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 )
@@ -18,7 +19,7 @@ type TermProgram struct {
 	Config  ArchConfig      `json:"config"`
 	BatchM  int             `json:"batch_m"`
 	SeqLen  int             `json:"seq_len"`
-	OutType DType           `json:"out_type"`
+	OutType cudadtype.DType `json:"out_type"`
 	Ops     []LayerOp       `json:"ops,omitempty"`
 }
 
@@ -60,7 +61,7 @@ func BuildLayerProgram(cfg ArchConfig, batchM, seqLen int) (*TermProgram, error)
 	hkv := cfg.NumKeyValueHeads
 	qDim := hq * hopper.HeadDim
 	eps := cfg.RMSNormEps
-	useNVFP4 := cfg.WeightDType == NVFP4 && H >= 64 && H%16 == 0
+	useNVFP4 := cfg.WeightDType == cudadtype.E2M1 && H >= 64 && H%16 == 0
 
 	b := hopper.NewBuilder()
 	addWeight2D := func(name string, n, k int) egraph.Id {
@@ -86,7 +87,7 @@ func BuildLayerProgram(cfg ArchConfig, batchM, seqLen int) (*TermProgram, error)
 		qProj = b.RMSNorm(qProj, b.Input("qk_norm_w", hopper.BF16, qDim), qDim, eps)
 	}
 	qDType := hopper.BF16
-	if cfg.KVDType == E4M3 && cfg.WeightDType == E4M3 {
+	if cfg.KVDType == cudadtype.E4M3 && cfg.WeightDType == cudadtype.E4M3 {
 		qDType = hopper.E4M3
 	}
 	q := b.Cast(qDType, qProj)
@@ -148,7 +149,7 @@ func BuildLayerProgram(cfg ArchConfig, batchM, seqLen int) (*TermProgram, error)
 		Config:  cfg,
 		BatchM:  batchM,
 		SeqLen:  seqLen,
-		OutType: BF16,
+		OutType: cudadtype.BF16,
 		Ops:     buildLayerOps(cfg, batchM, seqLen),
 	}, nil
 }

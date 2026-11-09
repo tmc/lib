@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudaroofline"
 	"github.com/tmc/lib/nvidia/x/cudatmem"
 	"github.com/tmc/lib/nvidia/x/nvl72"
@@ -222,7 +223,7 @@ func EmitSM100TCGen05Suite(planName string, cfg ArchConfig, opts ExtendedArchOpt
 		traces = append(traces, c2.TraceEvents())
 	}
 
-	if cfg.WeightDType == NVFP4 {
+	if cfg.WeightDType == cudadtype.E2M1 {
 		bs := tcgen05.TCGen05BlockScaledGEMM{
 			Name: planName + "_tcgen05_block_scaled_gemm",
 			M:    128,

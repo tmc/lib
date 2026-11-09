@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 	"github.com/tmc/lib/nvidia/x/safetensors"
@@ -30,8 +31,8 @@ func TestSafetensorsLayerRoundTrip(t *testing.T) {
 			NumKeyValueHeads:  KVH,
 			HeadDim:           D,
 			RMSNormEps:        1e-5,
-			WeightDType:       NVFP4,
-			KVDType:           E4M3,
+			WeightDType:       cudadtype.E2M1,
+			KVDType:           cudadtype.E4M3,
 		}
 
 		r := rand.New(rand.NewPCG(303, 404))
@@ -215,8 +216,8 @@ func TestSafetensorsRunCompiledDenseLayer(t *testing.T) {
 		NumKeyValueHeads:  KVH,
 		HeadDim:           D,
 		RMSNormEps:        eps,
-		WeightDType:       BF16,
-		KVDType:           BF16,
+		WeightDType:       cudadtype.BF16,
+		KVDType:           cudadtype.BF16,
 	}
 
 	r := rand.New(rand.NewPCG(701, 702))
@@ -344,8 +345,8 @@ func TestSafetensorsRunCompiledDenseLayer(t *testing.T) {
 
 	t.Run("nvfp4_repacked_end_to_end", func(t *testing.T) {
 		nvCfg := cfg
-		nvCfg.WeightDType = NVFP4
-		nvCfg.KVDType = E4M3
+		nvCfg.WeightDType = cudadtype.E2M1
+		nvCfg.KVDType = cudadtype.E4M3
 
 		randNVFP4Tensor := func(rows, cols int) (packed, scales []byte) {
 			packed = make([]byte, rows*cols/2)

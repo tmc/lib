@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/egraph/bitopt"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
@@ -39,7 +40,7 @@ type LayerWeightMap = LayerSafetensorsSpec
 // buffers for a single transformer decoder layer loaded from a safetensors archive.
 type PackedLayerWeights struct {
 	Prefix        string
-	WeightDType   DType
+	WeightDType   cudadtype.DType
 	RepackedNVFP4 bool
 	InputNorm     []uint16 // BF16 [HiddenSize]
 	QKVWeight     []byte   // BF16, E4M3, or repacked NVFP4 [QKV_N, HiddenSize]
@@ -473,7 +474,7 @@ func LoadLayerSafetensors(stData []byte, cfg ArchConfig, layerPrefix string, rep
 		if len(tQKV.Shape) >= 1 && tQKV.Shape[0] > 0 {
 			qkvRows = tQKV.Shape[0]
 		}
-		if cfg.WeightDType == NVFP4 {
+		if cfg.WeightDType == cudadtype.E2M1 {
 			tScale, okS, err := findTensor(
 				"self_attn.qkv_proj.weight_scale", "self_attn.qkv_proj.scale",
 				"attn.qkv_proj.weight_scale", "qkv_proj.weight_scale", "qkv_proj.scale", "wq_sf",
@@ -520,7 +521,7 @@ func LoadLayerSafetensors(stData []byte, cfg ArchConfig, layerPrefix string, rep
 		}
 		qkvWeight = slices.Concat(tQ.Data, tK.Data, tV.Data)
 		qkvRows = qkvDim
-		if cfg.WeightDType == NVFP4 {
+		if cfg.WeightDType == cudadtype.E2M1 {
 			sQ, okSQ, err := findTensor("self_attn.q_proj.weight_scale", "self_attn.q_proj.scale", "q_proj.weight_scale", "q_proj.scale")
 			if err != nil {
 				return nil, err
@@ -555,7 +556,7 @@ func LoadLayerSafetensors(stData []byte, cfg ArchConfig, layerPrefix string, rep
 	}
 	oWeight := slices.Clone(tO.Data)
 	var oScale []byte
-	if cfg.WeightDType == NVFP4 {
+	if cfg.WeightDType == cudadtype.E2M1 {
 		sO, okSO, err := findTensor("self_attn.o_proj.weight_scale", "self_attn.o_proj.scale", "o_proj.weight_scale", "o_proj.scale", "wo_sf")
 		if err != nil {
 			return nil, err
@@ -573,7 +574,7 @@ func LoadLayerSafetensors(stData []byte, cfg ArchConfig, layerPrefix string, rep
 		return nil, err
 	} else if okGU {
 		gateUpWeight = slices.Clone(tGU.Data)
-		if cfg.WeightDType == NVFP4 {
+		if cfg.WeightDType == cudadtype.E2M1 {
 			sGU, okSGU, err := findTensor(
 				"mlp.gate_up_proj.weight_scale", "mlp.gate_up_proj.scale",
 				"gate_up_proj.weight_scale", "gate_up_proj.scale", "w_gate_up_sf",
@@ -605,7 +606,7 @@ func LoadLayerSafetensors(stData []byte, cfg ArchConfig, layerPrefix string, rep
 			return nil, err
 		}
 		gateUpWeight = slices.Concat(tGate.Data, tUp.Data)
-		if cfg.WeightDType == NVFP4 {
+		if cfg.WeightDType == cudadtype.E2M1 {
 			sG, okSG, err := findTensor("mlp.gate_proj.weight_scale", "mlp.gate_proj.scale", "gate_proj.weight_scale", "gate_proj.scale")
 			if err != nil {
 				return nil, err
@@ -636,7 +637,7 @@ func LoadLayerSafetensors(stData []byte, cfg ArchConfig, layerPrefix string, rep
 	}
 	downWeight := slices.Clone(tDown.Data)
 	var downScale []byte
-	if cfg.WeightDType == NVFP4 {
+	if cfg.WeightDType == cudadtype.E2M1 {
 		sD, okSD, err := findTensor("mlp.down_proj.weight_scale", "mlp.down_proj.scale", "down_proj.weight_scale", "down_proj.scale", "w_down_sf")
 		if err != nil {
 			return nil, err
@@ -648,7 +649,7 @@ func LoadLayerSafetensors(stData []byte, cfg ArchConfig, layerPrefix string, rep
 	}
 
 	repacked := false
-	if cfg.WeightDType == NVFP4 {
+	if cfg.WeightDType == cudadtype.E2M1 {
 		switch {
 		case repackForWGMMA && !alreadyRepacked:
 			if qkvWeight, err = RepackNVFP4Weights(qkvWeight, qkvRows, H); err != nil {
@@ -784,7 +785,7 @@ func EncodeLayerSafetensors(w *PackedLayerWeights, cfg ArchConfig) ([]byte, erro
 			return err
 		}
 		switch dtype {
-		case NVFP4:
+		case cudadtype.E2M1:
 			tensors = append(tensors, safetensors.Tensor{
 				Name:  fullName(base + ".weight"),
 				Dtype: safetensors.U8,
@@ -800,7 +801,7 @@ func EncodeLayerSafetensors(w *PackedLayerWeights, cfg ArchConfig) ([]byte, erro
 				Shape: []int{n, len(scale) / n},
 				Data:  scale,
 			})
-		case E4M3:
+		case cudadtype.E4M3:
 			tensors = append(tensors, safetensors.Tensor{
 				Name:  fullName(base + ".weight"),
 				Dtype: safetensors.F8E4M3,
@@ -851,7 +852,7 @@ func EncodeLayerSafetensors(w *PackedLayerWeights, cfg ArchConfig) ([]byte, erro
 // PlanTensorSpec describes a tensor input, temporary, or output in a compiled plan.
 type PlanTensorSpec struct {
 	Name  string
-	DType DType
+	DType cudadtype.DType
 	Shape []int
 }
 
@@ -901,7 +902,7 @@ func BuildDenseLayerBuffers(
 
 	resolveWeight := func(name string, wBytes, sBytes []byte, fullN, targetN, k int) (qBuf, sfBuf []byte, qCType string, err error) {
 		switch wDType {
-		case NVFP4:
+		case cudadtype.E2M1:
 			rawQ, rawSF := wBytes, sBytes
 			if weights.RepackedNVFP4 {
 				rawQ, err = UnpackNVFP4Weights(wBytes, fullN, k)
@@ -928,7 +929,7 @@ func BuildDenseLayerBuffers(
 			}
 			return rawQ, rawSF, "uint8_t", nil
 
-		case E4M3:
+		case cudadtype.E4M3:
 			sliced := wBytes[:targetN*k]
 			bf := make([]byte, 2*len(sliced))
 			for i, b := range sliced {
@@ -1054,7 +1055,7 @@ func decodeNormBF16(t safetensors.Tensor, wantLen int) ([]uint16, error) {
 	return out, nil
 }
 
-func checkWeightBytes(name string, data []byte, n, k int, dtype DType) error {
+func checkWeightBytes(name string, data []byte, n, k int, dtype cudadtype.DType) error {
 	want := (n * k * dtype.Bits()) / 8
 	if len(data) != want {
 		return fmt.Errorf("%s: have %d bytes, want %d for %v [%d, %d]", name, len(data), want, dtype, n, k)
@@ -1099,21 +1100,21 @@ func EncodeI32LE(v []int32) []byte {
 }
 
 // DecodeOutputF32 decodes raw output bytes of dtype dt into float32 values.
-func DecodeOutputF32(dt DType, b []byte) []float32 {
+func DecodeOutputF32(dt cudadtype.DType, b []byte) []float32 {
 	switch dt {
-	case BF16:
+	case cudadtype.BF16:
 		out := make([]float32, len(b)/2)
 		for i := range out {
 			out[i] = hopper.FromBF16Bits(binary.LittleEndian.Uint16(b[2*i:]))
 		}
 		return out
-	case F32:
+	case cudadtype.F32:
 		out := make([]float32, len(b)/4)
 		for i := range out {
 			out[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[4*i:]))
 		}
 		return out
-	case E4M3:
+	case cudadtype.E4M3:
 		out := make([]float32, len(b))
 		for i, x := range b {
 			out[i] = hopper.FromE4M3Bits(x)

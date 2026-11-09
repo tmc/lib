@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudatmem"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
 	"github.com/tmc/lib/nvidia/x/egraph/discover"
@@ -477,7 +478,7 @@ func emitSpecializedKernelsForTarget(cfg ArchConfig, opts ProductionCompileOptio
 				K:                kDim,
 				Target:           "sm_100a",
 				CTAGroup:         1,
-				BlockScaledNVFP4: cfg.WeightDType == NVFP4,
+				BlockScaledNVFP4: cfg.WeightDType == cudadtype.E2M1,
 			}
 			gemmSrc, err := sp.CUDA()
 			if err != nil {

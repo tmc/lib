@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 )
 
@@ -200,8 +201,8 @@ func TestBuildMultiArchBundleAndDispatch(t *testing.T) {
 		NumKeyValueHeads:  2,
 		HeadDim:           64,
 		RMSNormEps:        1e-5,
-		WeightDType:       NVFP4,
-		KVDType:           E4M3,
+		WeightDType:       cudadtype.E2M1,
+		KVDType:           cudadtype.E4M3,
 	}
 	targets := []string{"sm_90a", "sm_100a", "sm_103a", "sm_107a", "sm_120a", "sm_121a"}
 	bundle, err := BuildMultiArchBundle("decoder_layer", cfg, targets)
@@ -356,8 +357,8 @@ func ExampleBuildMultiArchBundle() {
 		NumAttentionHeads: 8,
 		NumKeyValueHeads:  2,
 		HeadDim:           64,
-		WeightDType:       NVFP4,
-		KVDType:           E4M3,
+		WeightDType:       cudadtype.E2M1,
+		KVDType:           cudadtype.E4M3,
 	}
 	bundle, err := BuildMultiArchBundle("layer", cfg, []string{"sm_90a", "sm_100a", "sm_103a", "sm_120a", "sm_121a"})
 	if err != nil {

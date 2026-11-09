@@ -6,68 +6,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudaroofline"
 	"github.com/tmc/lib/nvidia/x/egraph/modelfacts"
 )
-
-// A DType is the storage element type of a model tensor.
-type DType uint8
-
-const (
-	F32  DType = iota + 1
-	BF16       // bfloat16, round to nearest even
-	E4M3       // float8_e4m3fn, saturating to ±448
-	E2M1       // float4_e2m1fn, two codes per byte
-	U8
-	I32
-	I64
-)
-
-// NVFP4 is the DType alias for 4-bit E2M1 block-scaled weights.
-const NVFP4 = E2M1
-
-var dtypeNames = [...]string{F32: "f32", BF16: "bf16", E4M3: "e4m3", E2M1: "e2m1", U8: "u8", I32: "i32", I64: "i64"}
-
-func (d DType) String() string {
-	if int(d) < len(dtypeNames) && dtypeNames[d] != "" {
-		return dtypeNames[d]
-	}
-	return fmt.Sprintf("DType(%d)", uint8(d))
-}
-
-// Bits reports the storage size of one element in bits.
-func (d DType) Bits() int {
-	switch d {
-	case F32, I32:
-		return 32
-	case BF16:
-		return 16
-	case E4M3, U8:
-		return 8
-	case E2M1:
-		return 4
-	case I64:
-		return 64
-	}
-	return 0
-}
-
-// CType returns the C element type used in generated kernel signatures.
-func (d DType) CType() string {
-	switch d {
-	case F32:
-		return "float"
-	case BF16:
-		return "uint16_t"
-	case E4M3, E2M1, U8:
-		return "uint8_t"
-	case I32:
-		return "int32_t"
-	case I64:
-		return "int64_t"
-	}
-	return ""
-}
 
 // A WeightFormat says how a weight matrix W [N, K] is stored in memory.
 type WeightFormat uint8
@@ -134,21 +76,21 @@ const (
 // for layer compilation and cost estimation. [ArchConfigFromFacts] fills it
 // from a [modelfacts.Model]; it carries no RoPE facts.
 type ArchConfig struct {
-	HiddenSize          int     `json:"hidden_size"`
-	IntermediateSize    int     `json:"intermediate_size"`
-	MoEIntermediateSize int     `json:"moe_intermediate_size,omitempty"`
-	NumHiddenLayers     int     `json:"num_hidden_layers"`
-	NumAttentionHeads   int     `json:"num_attention_heads"`
-	NumKeyValueHeads    int     `json:"num_key_value_heads"`
-	HeadDim             int     `json:"head_dim,omitempty"`
-	NumLocalExperts     int     `json:"num_local_experts,omitempty"`
-	NumExperts          int     `json:"num_experts,omitempty"`
-	NumExpertsPerTok    int     `json:"num_experts_per_tok,omitempty"`
-	RMSNormEps          float32 `json:"rms_norm_eps,omitempty"`
-	QKNorm              bool    `json:"qk_norm,omitempty"`
-	AttentionGate       bool    `json:"attention_gate,omitempty"`
-	WeightDType         DType   `json:"-"` // BF16, E4M3, NVFP4 (inferred from quantization_config or explicit)
-	KVDType             DType   `json:"-"` // BF16 or E4M3
+	HiddenSize          int             `json:"hidden_size"`
+	IntermediateSize    int             `json:"intermediate_size"`
+	MoEIntermediateSize int             `json:"moe_intermediate_size,omitempty"`
+	NumHiddenLayers     int             `json:"num_hidden_layers"`
+	NumAttentionHeads   int             `json:"num_attention_heads"`
+	NumKeyValueHeads    int             `json:"num_key_value_heads"`
+	HeadDim             int             `json:"head_dim,omitempty"`
+	NumLocalExperts     int             `json:"num_local_experts,omitempty"`
+	NumExperts          int             `json:"num_experts,omitempty"`
+	NumExpertsPerTok    int             `json:"num_experts_per_tok,omitempty"`
+	RMSNormEps          float32         `json:"rms_norm_eps,omitempty"`
+	QKNorm              bool            `json:"qk_norm,omitempty"`
+	AttentionGate       bool            `json:"attention_gate,omitempty"`
+	WeightDType         cudadtype.DType `json:"-"` // BF16, E4M3, NVFP4 (inferred from quantization_config or explicit)
+	KVDType             cudadtype.DType `json:"-"` // BF16 or E4M3
 }
 
 // ArchConfigFromFacts summarizes m as an [ArchConfig]. Every layer must
@@ -184,7 +126,7 @@ func ArchConfigFromFacts(m *modelfacts.Model) (ArchConfig, error) {
 	return ValidateArchConfig(c)
 }
 
-var formatDType = map[string]DType{"bf16": BF16, "e4m3": E4M3, "nvfp4": NVFP4}
+var formatDType = map[string]cudadtype.DType{"bf16": cudadtype.BF16, "e4m3": cudadtype.E4M3, "nvfp4": cudadtype.E2M1}
 
 // archLayerFits reports how l differs from c or needs a fact c cannot hold.
 func archLayerFits(l *modelfacts.Layer, c *ArchConfig) error {
@@ -239,9 +181,9 @@ func (c ArchConfig) FFNKind() FFNType {
 // WeightFormat returns the [WeightFormat] corresponding to c.WeightDType.
 func (c ArchConfig) WeightFormat() WeightFormat {
 	switch c.WeightDType {
-	case NVFP4:
+	case cudadtype.E2M1:
 		return WeightNVFP4
-	case E4M3:
+	case cudadtype.E4M3:
 		return WeightE4M3
 	default:
 		return WeightBF16
@@ -294,13 +236,13 @@ func ValidateArchConfig(c ArchConfig) (ArchConfig, error) {
 		return c, fmt.Errorf("arch config: intermediate_size %d must be positive", c.IntermediateSize)
 	}
 	if c.WeightDType == 0 {
-		c.WeightDType = BF16
+		c.WeightDType = cudadtype.BF16
 	}
 	if c.KVDType == 0 {
-		if c.WeightDType == E4M3 || c.WeightDType == NVFP4 {
-			c.KVDType = E4M3
+		if c.WeightDType == cudadtype.E4M3 || c.WeightDType == cudadtype.E2M1 {
+			c.KVDType = cudadtype.E4M3
 		} else {
-			c.KVDType = BF16
+			c.KVDType = cudadtype.BF16
 		}
 	}
 	return c, nil
