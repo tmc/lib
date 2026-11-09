@@ -26,9 +26,11 @@ type Rule struct {
 	Output   string // OutputFlag, OutputBound, OutputPrediction or OutputAggregate
 	Severity string // severities the emit site sets, joined by "|"
 	Inputs   string // capture data the rule reads
-	// Thresholds lists name=value[S] with S the source of the value:
-	// H hardware specification, M a measured case cited in the code,
-	// R follows from a definition, U unexplained.
+	// Thresholds lists name=value[S] file:line, separated by "; ", with S
+	// the source of the value: H hardware specification, M a measured case
+	// cited in the code, R follows from a definition, U unexplained. A
+	// threshold with no named constant quotes its code in backquotes. The
+	// cited line holds the quoted code, or the constant's name or value.
 	Thresholds string
 	// Plant is the planted cause that should fire the rule, or
 	// "NOT_PLANTABLE: reason".
