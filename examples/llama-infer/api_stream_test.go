@@ -60,6 +60,7 @@ type scriptBackend struct {
 	text   string
 	eos    int
 	failAt int
+	gate   chan struct{} // if set, prefill waits for it to close
 }
 
 func (b *scriptBackend) result(state *continuousbatch.State) continuousbatch.Result {
@@ -73,11 +74,13 @@ func (b *scriptBackend) result(state *continuousbatch.State) continuousbatch.Res
 }
 
 func (b *scriptBackend) Prefill(_ context.Context, state *continuousbatch.State) (continuousbatch.Token, error) {
+	b.wait()
 	r := b.result(state)
 	return r.Token, r.Err
 }
 
 func (b *scriptBackend) PrefillBatch(requests []continuousbatch.PrefillRequest) []continuousbatch.Result {
+	b.wait()
 	results := make([]continuousbatch.Result, len(requests))
 	for i, r := range requests {
 		results[i] = b.result(r.State)
@@ -91,6 +94,12 @@ func (b *scriptBackend) DecodeBatch(_ context.Context, states []*continuousbatch
 		results[i] = b.result(state)
 	}
 	return results
+}
+
+func (b *scriptBackend) wait() {
+	if b.gate != nil {
+		<-b.gate
+	}
 }
 
 func (*scriptBackend) Release(*continuousbatch.State) {}
@@ -322,6 +331,32 @@ func TestCompletionsRejectBeforeStream(t *testing.T) {
 			checkErrorBody(t, w.Body.Bytes(), tt.param, tt.code, tt.message)
 		})
 	}
+}
+
+// TestCompletionsQueueFull checks that a request the scheduler cannot
+// admit is answered 503 with an OpenAI error, before any stream begins.
+func TestCompletionsQueueFull(t *testing.T) {
+	backend := &scriptBackend{text: "xyz", gate: make(chan struct{})}
+	srv := NewTelemetryServer(&ModelEngine{tokenizer: NewByteTokenizer()}, Config{Name: "test", MaxSeqLen: 10})
+	sched, err := continuousbatch.New(backend, continuousbatch.Config{MaxActive: 1, MaxQueue: 1, MaxBatch: 1, TokenBuffer: 16})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sched.Close() })
+	t.Cleanup(func() { close(backend.gate) })
+	srv.continuous = sched
+	// One request prefills, held at the gate, and one waits in the queue.
+	for i := range 2 {
+		if _, err := sched.Submit(t.Context(), continuousbatch.Request{ID: fmt.Sprint(i), PromptTokenIDs: []int32{1}, MaxTokens: 1}); err != nil {
+			t.Fatalf("submit %d: %v", i, err)
+		}
+	}
+	w := &firstWriteRecorder{ResponseRecorder: httptest.NewRecorder()}
+	srv.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/completions", strings.NewReader(`{"prompt":"abcd","max_tokens":2,"stream":true}`)))
+	if w.firstWrite != http.StatusServiceUnavailable {
+		t.Fatalf("status when the body began = %d, want %d; body %s", w.firstWrite, http.StatusServiceUnavailable, w.Body)
+	}
+	checkErrorBody(t, w.Body.Bytes(), "", "", "queue")
 }
 
 // tokenBackend generates its tokens in order and reports end of sequence on
