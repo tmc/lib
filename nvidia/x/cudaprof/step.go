@@ -205,14 +205,14 @@ type KernelSummary struct {
 // StepSummary holds the attributed per-op and per-kernel device breakdown for
 // one or more profiled steps.
 type StepSummary struct {
-	Ops                    []OpSummary            `json:"ops"`
-	Kernels                []KernelSummary        `json:"kernels"`
-	Records                []StepDeviceRecord     `json:"records"`
-	RawRecords             []cuptiactivity.Record `json:"raw_records,omitempty"`
-	KernelSpanNs           uint64                 `json:"kernel_span_ns"`
-	StepSpanNs             uint64                 `json:"step_span_ns"`
-	UnionSpanNs            uint64                 `json:"union_span_ns"`
-	WallSpanNs             uint64                 `json:"wall_span_ns"`
+	Ops                         []OpSummary            `json:"ops"`
+	Kernels                     []KernelSummary        `json:"kernels"`
+	Records                     []StepDeviceRecord     `json:"records"`
+	RawRecords                  []cuptiactivity.Record `json:"raw_records,omitempty"`
+	KernelSpanNs                uint64                 `json:"kernel_span_ns"`
+	StepSpanNs                  uint64                 `json:"step_span_ns"`
+	UnionSpanNs                 uint64                 `json:"union_span_ns"`
+	WallSpanNs                  uint64                 `json:"wall_span_ns"`
 	AttributedDurationNs        uint64                 `json:"attributed_duration_ns"`
 	UnattributedDurationNs      uint64                 `json:"unattributed_duration_ns"`
 	AttributedLaunches          int                    `json:"attributed_launches"`
@@ -220,11 +220,11 @@ type StepSummary struct {
 	ExternalCorrelationCoverage float64                `json:"external_correlation_coverage"`
 	UnmatchedKernels            []string               `json:"unmatched_kernels,omitempty"`
 	Dropped                     uint64                 `json:"dropped"`
-	TotalDriverAPIs        uint64                 `json:"total_driver_apis,omitempty"`
-	KeptDriverAPIs         uint64                 `json:"kept_driver_apis,omitempty"`
-	DroppedDriverAPIs      uint64                 `json:"dropped_driver_apis,omitempty"`
-	CallbackNanos          uint64                 `json:"callback_nanos,omitempty"`
-	FinalizedBySIGTERM     bool                   `json:"finalized_by_sigterm,omitempty"`
+	TotalDriverAPIs             uint64                 `json:"total_driver_apis,omitempty"`
+	KeptDriverAPIs              uint64                 `json:"kept_driver_apis,omitempty"`
+	DroppedDriverAPIs           uint64                 `json:"dropped_driver_apis,omitempty"`
+	CallbackNanos               uint64                 `json:"callback_nanos,omitempty"`
+	FinalizedBySIGTERM          bool                   `json:"finalized_by_sigterm,omitempty"`
 }
 
 // StepReport is an alias for [StepSummary].

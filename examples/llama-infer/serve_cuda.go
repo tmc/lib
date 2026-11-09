@@ -9,11 +9,8 @@ import (
 	"fmt"
 	"math"
 	"os"
-<<<<<<< HEAD
 	"slices"
-=======
 	"strconv"
->>>>>>> 96c06ec59 (examples/llama-infer,examples/mk: split prefill-only step row budget)
 	"strings"
 	"sync"
 	"time"

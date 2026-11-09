@@ -53,15 +53,21 @@ var (
 // is not fit over a multi-second window). Any derived host-device gap smaller
 // than UncertaintyNs must be treated as unresolved via [ClockCalibration.ResolveGapNs].
 type ClockCalibration struct {
-	Rank           int     `json:"rank"`
-	HostBaseNs     uint64  `json:"host_base_ns"`
-	DeviceBaseNs   uint64  `json:"device_base_ns"`
-	OffsetNs       int64   `json:"offset_ns"`
-	UncertaintyNs  uint64  `json:"uncertainty_ns"`
-	Scale          float64 `json:"scale"`
-	TimerTickNs    uint64  `json:"timer_tick_ns,omitempty"`
-	MinRoundTripNs uint64  `json:"min_round_trip_ns,omitempty"`
-	Samples        int     `json:"samples,omitempty"`
+	Rank                int     `json:"rank"`
+	HostBaseNs          uint64  `json:"host_base_ns"`
+	DeviceBaseNs        uint64  `json:"device_base_ns"`
+	OffsetNs            int64   `json:"offset_ns"`
+	UncertaintyNs       uint64  `json:"uncertainty_ns"`
+	Scale               float64 `json:"scale"`
+	TimerTickNs         uint64  `json:"timer_tick_ns,omitempty"`
+	MinRoundTripNs      uint64  `json:"min_round_trip_ns,omitempty"`
+	Samples             int     `json:"samples,omitempty"`
+	SpanNs              uint64  `json:"span_ns,omitempty"`
+	DriftFitted         bool    `json:"drift_fitted,omitempty"`
+	FittedScale         float64 `json:"fitted_scale,omitempty"`
+	FittedDriftPPM      float64 `json:"fitted_drift_ppm,omitempty"`
+	DriftUncertaintyPPM float64 `json:"drift_uncertainty_ppm,omitempty"`
+	DriftUnresolved     bool    `json:"drift_unresolved,omitempty"`
 }
 
 // Validate checks that c has a non-negative rank and a finite, non-negative scale.
@@ -380,7 +386,7 @@ func (cfg CalibrationConfig) withDefaults() CalibrationConfig {
 	if cfg.Samples <= 0 {
 		cfg.Samples = DefaultCalibrationSamples
 	}
-	if cfg.MinFitSpanNs == 0 {
+	if cfg.MinFitSpanNs < DefaultMinFitSpanNs {
 		cfg.MinFitSpanNs = DefaultMinFitSpanNs
 	}
 	if cfg.MaxDriftPpm <= 0 {
@@ -392,9 +398,14 @@ func (cfg CalibrationConfig) withDefaults() CalibrationConfig {
 // CalibrateFromSamples computes a ClockCalibration from K host-bracketed
 // %globaltimer samples. It selects the minimum-round-trip sample for the base
 // offset, computes uncertainty_ns as half the best round trip plus 1 timer
-// tick, and estimates scale from a linear fit over the low-RTT samples when
-// the sample window spans at least cfg.MinFitSpanNs (otherwise setting scale
-// to 1.0 and folding clock drift over the window into uncertainty_ns).
+// tick, and estimates scale from a linear fit over the low-RTT samples only
+// when the sample window spans at least cfg.MinFitSpanNs (>= 2 seconds). When
+// the window is shorter than MinFitSpanNs (e.g., a 32 ms window), DriftFitted
+// is false, DriftUnresolved is true, Scale is fixed to 1.0, and bounded clock
+// drift is folded into uncertainty_ns. When the window is >= MinFitSpanNs, the
+// fitted slope's endpoint confidence interval (+/-DriftUncertaintyPPM) is
+// computed; if that interval contains 0 ppm, DriftUnresolved is true and Scale
+// remains 1.0.
 func CalibrateFromSamples(samples []ClockSample, cfg CalibrationConfig) (ClockCalibration, error) {
 	cfg = cfg.withDefaults()
 	if cfg.Rank < 0 {
@@ -449,17 +460,34 @@ func CalibrateFromSamples(samples []ClockSample, cfg CalibrationConfig) (ClockCa
 	deviceBaseNs := best.DeviceTick
 	offsetNs := int64(hostBaseNs) - int64(deviceBaseNs)
 
-	// uncertainty_ns = ceil(minRTT / 2) + 1 timer tick.
+	// Base endpoint uncertainty_ns = ceil(minRTT / 2) + 1 timer tick.
 	halfBestRTT := (minRTT + 1) / 2
-	uncertaintyNs := halfBestRTT + cfg.TimerTickNs
+	baseUncertaintyNs := halfBestRTT + cfg.TimerTickNs
+	uncertaintyNs := baseUncertaintyNs
 
 	spanNs := maxMidHost - minMidHost
 	scale := 1.0
+	var (
+		driftFitted         bool
+		fittedScale         float64
+		fittedDriftPPM      float64
+		driftUncertaintyPPM float64
+		driftUnresolved     = true
+	)
+	if spanNs > 0 {
+		driftUncertaintyPPM = 2.0 * float64(baseUncertaintyNs) * 1e6 / float64(spanNs)
+	}
 
 	if len(samples) >= 2 && spanNs >= cfg.MinFitSpanNs {
 		fitScale, ok := fitLowRTTSamples(samples, minRTT)
 		if ok {
-			scale = fitScale
+			driftFitted = true
+			fittedScale = fitScale
+			fittedDriftPPM = (fitScale - 1.0) * 1e6
+			if math.Abs(fittedDriftPPM) > driftUncertaintyPPM {
+				driftUnresolved = false
+				scale = fitScale
+			}
 		} else {
 			driftNs := uint64(math.Ceil(float64(spanNs) * cfg.MaxDriftPpm / 1e6))
 			uncertaintyNs += driftNs
@@ -470,15 +498,21 @@ func CalibrateFromSamples(samples []ClockSample, cfg CalibrationConfig) (ClockCa
 	}
 
 	cal := ClockCalibration{
-		Rank:           cfg.Rank,
-		HostBaseNs:     hostBaseNs,
-		DeviceBaseNs:   deviceBaseNs,
-		OffsetNs:       offsetNs,
-		UncertaintyNs:  uncertaintyNs,
-		Scale:          scale,
-		TimerTickNs:    cfg.TimerTickNs,
-		MinRoundTripNs: minRTT,
-		Samples:        len(samples),
+		Rank:                cfg.Rank,
+		HostBaseNs:          hostBaseNs,
+		DeviceBaseNs:        deviceBaseNs,
+		OffsetNs:            offsetNs,
+		UncertaintyNs:       uncertaintyNs,
+		Scale:               scale,
+		TimerTickNs:         cfg.TimerTickNs,
+		MinRoundTripNs:      minRTT,
+		Samples:             len(samples),
+		SpanNs:              spanNs,
+		DriftFitted:         driftFitted,
+		FittedScale:         fittedScale,
+		FittedDriftPPM:      fittedDriftPPM,
+		DriftUncertaintyPPM: driftUncertaintyPPM,
+		DriftUnresolved:     driftUnresolved,
 	}
 	if err := cal.Validate(); err != nil {
 		return ClockCalibration{}, err

@@ -47,11 +47,11 @@ const (
 	PayloadPTR    PayloadType = 15
 
 	// Aliases for pointer, integer, and floating-point payload types.
-	PayloadPointer       PayloadType = PayloadPTR
-	PayloadInt64         PayloadType = PayloadI64
-	PayloadUint64        PayloadType = PayloadUI32
-	PayloadFloat64       PayloadType = PayloadFP64
-	IKET_PAYLOAD_CYCLES  PayloadType = PayloadCycles
+	PayloadPointer      PayloadType = PayloadPTR
+	PayloadInt64        PayloadType = PayloadI64
+	PayloadUint64       PayloadType = PayloadUI32
+	PayloadFloat64      PayloadType = PayloadFP64
+	IKET_PAYLOAD_CYCLES PayloadType = PayloadCycles
 )
 
 // Payload is a JSON-number-backed payload value carried on a [Range]

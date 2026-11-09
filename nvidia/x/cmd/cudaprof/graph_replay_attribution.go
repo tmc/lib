@@ -6,18 +6,18 @@ import (
 )
 
 const (
-	driverCBIDCuGraphLaunch         = 514
-	driverCBIDCuGraphLaunchPTSZ     = 515
-	runtimeCBIDCudaGraphLaunch      = 311
-	runtimeCBIDCudaGraphLaunchPTSZ  = 312
-	graphCompletenessOff            = "off"
-	graphCompletenessUnrecorded     = "unrecorded"
-	graphCompletenessPartial        = "partial"
-	graphCompletenessComplete       = "complete"
-	graphAttributionSourceNone      = "none"
-	graphAttributionSourceKernel    = "kernel"
-	graphAttributionSourceGraph     = "graph_trace"
-	graphAttributionSourceBoth      = "both"
+	driverCBIDCuGraphLaunch        = 514
+	driverCBIDCuGraphLaunchPTSZ    = 515
+	runtimeCBIDCudaGraphLaunch     = 311
+	runtimeCBIDCudaGraphLaunchPTSZ = 312
+	graphCompletenessOff           = "off"
+	graphCompletenessUnrecorded    = "unrecorded"
+	graphCompletenessPartial       = "partial"
+	graphCompletenessComplete      = "complete"
+	graphAttributionSourceNone     = "none"
+	graphAttributionSourceKernel   = "kernel"
+	graphAttributionSourceGraph    = "graph_trace"
+	graphAttributionSourceBoth     = "both"
 )
 
 // GraphReplayAttribution summarizes per-graph and per-node durations from

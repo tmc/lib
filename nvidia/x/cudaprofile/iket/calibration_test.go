@@ -97,6 +97,79 @@ func TestCalibrateFromSamplesAndLinearFit(t *testing.T) {
 		}
 	})
 
+	t.Run("window_32ms_must_come_back_unfitted", func(t *testing.T) {
+		// 32 samples spaced 1 ms apart (~31 ms window < DefaultMinFitSpanNs = 2 s)
+		// must come back unfitted even if the caller passes a small MinFitSpanNs.
+		const (
+			baseHostNs uint64 = 5_000_000_000_000
+			baseDevNs  uint64 = 1_000_000_000_000
+		)
+		samples := make([]iket.ClockSample, 32)
+		for i := range samples {
+			dtDev := uint64(i) * 1_000_000 // 1 ms step -> 31 ms total span
+			devTick := baseDevNs + dtDev
+			midHost := baseHostNs + uint64(math.Round(float64(dtDev)*1.000300))
+			rtt := uint64(5800)
+			samples[i] = iket.ClockSample{
+				HostBeforeNs: midHost - rtt/2,
+				DeviceTick:   devTick,
+				HostAfterNs:  midHost + rtt/2,
+			}
+		}
+		cal, err := iket.CalibrateFromSamples(samples, iket.CalibrationConfig{
+			TimerTickNs:  32,
+			MinFitSpanNs: 10_000_000, // clamped up to DefaultMinFitSpanNs (2 s)
+		})
+		if err != nil {
+			t.Fatalf("CalibrateFromSamples(32ms): %v", err)
+		}
+		if cal.DriftFitted {
+			t.Fatalf("32ms window DriftFitted = true, want false (span=%d ns < 2s)", cal.SpanNs)
+		}
+		if !cal.DriftUnresolved {
+			t.Fatalf("32ms window DriftUnresolved = false, want true")
+		}
+		if cal.Scale != 1.0 {
+			t.Fatalf("32ms window Scale = %v, want 1.0 (unfitted)", cal.Scale)
+		}
+	})
+
+	t.Run("long_span_2s_confidence_interval_contains_zero_unresolved", func(t *testing.T) {
+		// 16 samples spanning 3.0 s with a 0.1 ppm apparent slope inside the
+		// +/-0.4 ppm endpoint uncertainty interval must be marked DriftUnresolved=true
+		// with Scale=1.0.
+		const (
+			baseHostNs uint64  = 5_000_000_000_000
+			baseDevNs  uint64  = 1_000_000_000_000
+			trueScale  float64 = 1.0000001 // +0.1 ppm
+		)
+		samples := make([]iket.ClockSample, 16)
+		for i := range samples {
+			dtDev := uint64(i) * 200_000_000 // 200 ms step -> 3.0 s total span
+			devTick := baseDevNs + dtDev
+			midHost := baseHostNs + uint64(math.Round(float64(dtDev)*trueScale))
+			rtt := uint64(1200) // baseUncertainty = 601 ns -> 2*601e6 / 3e9 = 0.4007 ppm
+			samples[i] = iket.ClockSample{
+				HostBeforeNs: midHost - rtt/2,
+				DeviceTick:   devTick,
+				HostAfterNs:  midHost + rtt/2,
+			}
+		}
+		cal, err := iket.CalibrateFromSamples(samples, iket.CalibrationConfig{TimerTickNs: 1})
+		if err != nil {
+			t.Fatalf("CalibrateFromSamples(long_span_sub_ci): %v", err)
+		}
+		if !cal.DriftFitted {
+			t.Fatalf("DriftFitted = false, want true")
+		}
+		if !cal.DriftUnresolved {
+			t.Fatalf("DriftUnresolved = false, want true (|%.3f ppm| <= %.3f ppm)", cal.FittedDriftPPM, cal.DriftUncertaintyPPM)
+		}
+		if cal.Scale != 1.0 {
+			t.Fatalf("Scale = %.8f, want 1.0 when CI contains 0", cal.Scale)
+		}
+	})
+
 	t.Run("long_span_linear_fit_scale", func(t *testing.T) {
 		// Simulate 16 samples spanning 3.0 seconds with a 50 ppm clock rate difference (scale = 1.00005).
 		const (
@@ -119,6 +192,9 @@ func TestCalibrateFromSamplesAndLinearFit(t *testing.T) {
 		cal, err := iket.CalibrateFromSamples(samples, iket.CalibrationConfig{TimerTickNs: 1})
 		if err != nil {
 			t.Fatalf("CalibrateFromSamples(long_span): %v", err)
+		}
+		if !cal.DriftFitted || cal.DriftUnresolved {
+			t.Fatalf("DriftFitted=%v DriftUnresolved=%v, want true and false", cal.DriftFitted, cal.DriftUnresolved)
 		}
 		if math.Abs(cal.Scale-trueScale) > 1e-6 {
 			t.Fatalf("Scale = %.8f, want %.8f (±1e-6)", cal.Scale, trueScale)
@@ -515,12 +591,85 @@ extern "C" __global__ void iket_globaltimer_sample_ticks(unsigned long long* out
 			return err
 		}
 
-		// Second 32-sample pass spaced over ~32ms (>= DefaultMinFitSpanNs = 10ms)
-		// to measure live host CLOCK_MONOTONIC <-> GPU %globaltimer scale and drift_ppm.
-		driftCal, err = iket.MeasureClockCalibration(
+		// Second 32-sample pass spaced over ~32ms (< DefaultMinFitSpanNs = 2s):
+		// verify that a 32ms window comes back unfitted (DriftFitted=false, DriftUnresolved=true, Scale=1.0).
+		unfitted32msCal, err := iket.MeasureClockCalibration(
 			iket.CalibrationConfig{Samples: 32, TimerTickNs: measuredTickNs, MinFitSpanNs: 10_000_000},
 			func() (iket.ClockSample, error) {
 				time.Sleep(1 * time.Millisecond)
+				if err := launchAndSync(0); err != nil {
+					return iket.ClockSample{}, err
+				}
+				h0, err := iket.MonotonicNanos()
+				if err != nil {
+					return iket.ClockSample{}, err
+				}
+				if err := launchAndSync(0); err != nil {
+					return iket.ClockSample{}, err
+				}
+				h1, err := iket.MonotonicNanos()
+				if err != nil {
+					return iket.ClockSample{}, err
+				}
+				t0, _, err := readStamps()
+				if err != nil {
+					return iket.ClockSample{}, err
+				}
+				return iket.ClockSample{
+					HostStartNs: h0,
+					DeviceTick:  t0,
+					HostEndNs:   h1,
+				}, nil
+			},
+		)
+		if err != nil {
+			return err
+		}
+		if unfitted32msCal.DriftFitted || !unfitted32msCal.DriftUnresolved || unfitted32msCal.Scale != 1.0 {
+			return fmt.Errorf("32ms window must come back unfitted: got DriftFitted=%v DriftUnresolved=%v Scale=%v",
+				unfitted32msCal.DriftFitted, unfitted32msCal.DriftUnresolved, unfitted32msCal.Scale)
+		}
+
+		// Third 32-sample pass spaced over ~2.2s (>= DefaultMinFitSpanNs = 2s)
+		// to measure live host CLOCK_MONOTONIC <-> GPU %globaltimer slope with its confidence interval.
+		driftCal, err = iket.MeasureClockCalibration(
+			iket.CalibrationConfig{Samples: 32, TimerTickNs: measuredTickNs},
+			func() (iket.ClockSample, error) {
+				time.Sleep(70 * time.Millisecond)
+				if err := launchAndSync(0); err != nil {
+					return iket.ClockSample{}, err
+				}
+				h0, err := iket.MonotonicNanos()
+				if err != nil {
+					return iket.ClockSample{}, err
+				}
+				if err := launchAndSync(0); err != nil {
+					return iket.ClockSample{}, err
+				}
+				h1, err := iket.MonotonicNanos()
+				if err != nil {
+					return iket.ClockSample{}, err
+				}
+				t0, _, err := readStamps()
+				if err != nil {
+					return iket.ClockSample{}, err
+				}
+				return iket.ClockSample{
+					HostStartNs: h0,
+					DeviceTick:  t0,
+					HostEndNs:   h1,
+				}, nil
+			},
+		)
+		if err != nil {
+			return err
+		}
+
+		// Re-run burst calibration immediately before liveStepStitch and sleep
+		// brackets so the burst offset is fresh (not 2.2s old).
+		cal, err = iket.MeasureClockCalibration(
+			iket.CalibrationConfig{Samples: 32, TimerTickNs: measuredTickNs},
+			func() (iket.ClockSample, error) {
 				h0, err := iket.MonotonicNanos()
 				if err != nil {
 					return iket.ClockSample{}, err
@@ -613,10 +762,11 @@ extern "C" __global__ void iket_globaltimer_sample_ticks(unsigned long long* out
 		t.Fatalf("MeasureClockCalibration: %v", err)
 	}
 	driftPpm := (driftCal.Scale - 1.0) * 1e6
-	t.Logf("measured_calibration (burst): samples=%d offset_ns=%d uncertainty_ns=%d min_rtt_ns=%d timer_tick_ns=%d",
-		cal.Samples, cal.OffsetNs, cal.UncertaintyNs, cal.MinRoundTripNs, cal.TimerTickNs)
-	t.Logf("measured_calibration (32ms drift window): samples=%d offset_ns=%d uncertainty_ns=%d min_rtt_ns=%d scale=%.9f drift_ppm=%+.3f",
-		driftCal.Samples, driftCal.OffsetNs, driftCal.UncertaintyNs, driftCal.MinRoundTripNs, driftCal.Scale, driftPpm)
+	t.Logf("measured_calibration (burst): samples=%d offset_ns=%d uncertainty_ns=%d min_rtt_ns=%d timer_tick_ns=%d drift_fitted=%v drift_unresolved=%v",
+		cal.Samples, cal.OffsetNs, cal.UncertaintyNs, cal.MinRoundTripNs, cal.TimerTickNs, cal.DriftFitted, cal.DriftUnresolved)
+	t.Logf("measured_calibration (2.2s drift window): samples=%d span_ns=%d offset_ns=%d uncertainty_ns=%d min_rtt_ns=%d drift_fitted=%v fitted_scale=%.9f fitted_drift_ppm=%+.3f drift_uncertainty_ppm=±%.3f drift_unresolved=%v scale=%.9f effective_drift_ppm=%+.3f",
+		driftCal.Samples, driftCal.SpanNs, driftCal.OffsetNs, driftCal.UncertaintyNs, driftCal.MinRoundTripNs,
+		driftCal.DriftFitted, driftCal.FittedScale, driftCal.FittedDriftPPM, driftCal.DriftUncertaintyPPM, driftCal.DriftUnresolved, driftCal.Scale, driftPpm)
 
 	if err := liveStepStitch.Validate(); err != nil {
 		t.Fatalf("liveStepStitch.Validate: %v", err)
@@ -691,4 +841,3 @@ extern "C" __global__ void iket_globaltimer_sample_ticks(unsigned long long* out
 		}
 	}
 }
-

@@ -145,7 +145,7 @@ func TestPrintSASSDisassembly(t *testing.T) {
 		},
 		{
 			name:     "instruction outside section",
-			sass:     " /*0000*/ NOP ;\n",
+			sass:     " /*0000*/ NOP ;\n\t.section\t.text.k,\"ax\",@progbits\n",
 			kernel:   "all",
 			wantText: "parse SASS disassembly: cudasass: instruction at 0x0000 outside section",
 		},

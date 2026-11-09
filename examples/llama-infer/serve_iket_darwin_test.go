@@ -3,13 +3,14 @@
 package main
 
 import (
-	_ "embed"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"errors"
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/examples/internal/continuousbatch"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudagraph"
 	"github.com/tmc/lib/nvidia/x/cudamem"
@@ -25,7 +26,7 @@ const (
 	serveAttentionThreads = 128
 	serveSplitBlocks      = 512
 	serveMaxSplits        = 16
-	baselineServeCUSHA256 = "04c96b2445eb6e3a786aa0e67e2a3646fafcf40a88258ed87768a2255356cf9e"
+	baselineServeCUSHA256 = "94af9d17a304b76c988ff10cf565c5b35ff88aeb5b9d667e29cb8441e451ae23"
 )
 
 type serveShape struct {
@@ -36,14 +37,24 @@ type serveShape struct {
 type serveLayer struct{}
 
 type serveStep struct {
-	dev    *cuda.Device
-	mod    *cuda.Module
-	arena  *cudamem.Arena
-	cfg    ModelConfig
-	layers []serveLayer
-	fp8    bool
-	graphs map[serveShape]*cudagraph.Exec
-	iket   *serveIKET
+	dev                 *cuda.Device
+	stream              *cuda.Stream
+	mod                 *cuda.Module
+	arena               *cudamem.Arena
+	cfg                 ModelConfig
+	layers              []serveLayer
+	fp8                 bool
+	scaleLogits         bool
+	eager               bool
+	graphs              map[serveShape]*cudagraph.Exec
+	iket                *serveIKET
+	lastWave            continuousbatch.Wave
+	lastHasWave         bool
+	lastStepLabel       string
+	lastExternalID      uint64
+	lastHostStartNs     uint64
+	lastHostLaunchEndNs uint64
+	lastHostEndNs       uint64
 }
 
 func (s *serveStep) attentionSplits(m int) int {

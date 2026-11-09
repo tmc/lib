@@ -397,8 +397,8 @@ func TestWaveFromContext(t *testing.T) {
 }
 
 type asyncDetokBackend struct {
-	mu          sync.Mutex
-	decodeCalls int
+	mu           sync.Mutex
+	decodeCalls  int
 	step2Entered chan struct{}
 	step1Detok   chan struct{}
 	failTokenID  int32

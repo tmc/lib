@@ -375,14 +375,14 @@ type StepDeviceRecord struct {
 // either *StepSummary, *cudaprof.StepSummary, or raw JSON bytes to
 // [StepSummarySpans].
 type StepSummary struct {
-	Records                []StepDeviceRecord     `json:"records"`
-	RawRecords             []cuptiactivity.Record `json:"raw_records,omitempty"`
-	KernelSpanNs           uint64                 `json:"kernel_span_ns"`
-	StepSpanNs             uint64                 `json:"step_span_ns"`
-	UnionSpanNs            uint64                 `json:"union_span_ns"`
-	WallSpanNs             uint64                 `json:"wall_span_ns"`
-	AttributedDurationNs   uint64                 `json:"attributed_duration_ns"`
-	UnattributedDurationNs uint64                 `json:"unattributed_duration_ns"`
+	Records                     []StepDeviceRecord     `json:"records"`
+	RawRecords                  []cuptiactivity.Record `json:"raw_records,omitempty"`
+	KernelSpanNs                uint64                 `json:"kernel_span_ns"`
+	StepSpanNs                  uint64                 `json:"step_span_ns"`
+	UnionSpanNs                 uint64                 `json:"union_span_ns"`
+	WallSpanNs                  uint64                 `json:"wall_span_ns"`
+	AttributedDurationNs        uint64                 `json:"attributed_duration_ns"`
+	UnattributedDurationNs      uint64                 `json:"unattributed_duration_ns"`
 	AttributedLaunches          int                    `json:"attributed_launches"`
 	UnattributedLaunches        int                    `json:"unattributed_launches"`
 	ExternalCorrelationCoverage float64                `json:"external_correlation_coverage,omitempty"`

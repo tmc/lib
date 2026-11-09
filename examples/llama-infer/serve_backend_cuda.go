@@ -276,7 +276,6 @@ func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow, enter t
 	if len(rows) == 0 {
 		return nil, nil
 	}
-<<<<<<< HEAD
 	wave, hasWave := continuousbatch.WaveFromContext(ctx)
 	if !hasWave || wave.ID == 0 {
 		wave.ID = b.waveSeq.Add(1)
@@ -298,12 +297,10 @@ func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow, enter t
 		}
 	}
 	ctx = continuousbatch.WithWave(ctx, wave)
-=======
 	var prePack time.Duration
 	if b.step.hostTiming && !enter.IsZero() {
 		prePack = time.Since(enter)
 	}
->>>>>>> 0aa2588e1 (examples/llama-infer: use pinned staging buffers and async detokenization)
 	next, err := b.step.run(ctx, rows, outputs)
 	b.mu.Lock()
 	j := len(decode)

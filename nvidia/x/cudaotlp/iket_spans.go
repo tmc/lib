@@ -1613,24 +1613,6 @@ func buildLaunchIKETChildSpans(
 	return out, unattachedMarkers, nil
 }
 
-func attrInt(attrs map[string]any, key string) (int, bool) {
-	if attrs == nil {
-		return 0, false
-	}
-	switch v := attrs[key].(type) {
-	case int:
-		return v, true
-	case int64:
-		return int(v), true
-	case uint64:
-		return int(v), true
-	case float64:
-		return int(v), true
-	default:
-		return 0, false
-	}
-}
-
 func kernelSpanMatchesName(s Span, name string) bool {
 	if name == "" {
 		return false
