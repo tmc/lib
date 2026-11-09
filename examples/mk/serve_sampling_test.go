@@ -11,8 +11,9 @@ import (
 )
 
 // TestServerRefusesSampling checks that /generate and /v1/completions
-// answer 400 to a request asking for sampling, which BatchEngine would
-// otherwise decode greedily, and serve requests that are greedy.
+// answer 400 to a request with a nonzero temperature, which BatchEngine
+// would otherwise decode greedily, and serve greedy requests, whatever
+// filters they carry.
 func TestServerRefusesSampling(t *testing.T) {
 	topo, err := PresetTopology("small")
 	if err != nil {
@@ -42,12 +43,12 @@ func TestServerRefusesSampling(t *testing.T) {
 	}{
 		{"absent", ``, http.StatusOK},
 		{"temperature 0", `, "temperature": 0`, http.StatusOK},
-		{"no-op filters", `, "top_p": 1, "top_k": 1, "min_p": 0`, http.StatusOK},
-		{"top_k off", `, "top_k": -1`, http.StatusOK},
+		// With temperature 0 or absent, filters select nothing: greedy.
+		{"filters", `, "top_p": 0.9, "top_k": 40, "min_p": 0.05`, http.StatusOK},
+		{"filters temperature 0", `, "temperature": 0, "top_p": 0.5, "top_k": 2`, http.StatusOK},
 		{"temperature", `, "temperature": 0.7`, http.StatusBadRequest},
-		{"top_p", `, "top_p": 0.9`, http.StatusBadRequest},
-		{"top_k", `, "top_k": 40`, http.StatusBadRequest},
-		{"min_p", `, "min_p": 0.05`, http.StatusBadRequest},
+		{"temperature with filters", `, "temperature": 0.7, "top_p": 0.9`, http.StatusBadRequest},
+		{"negative temperature", `, "temperature": -1`, http.StatusBadRequest},
 		{"stream temperature", `, "temperature": 1, "stream": true`, http.StatusBadRequest},
 	}
 	for _, path := range []string{"/generate", "/v1/completions"} {

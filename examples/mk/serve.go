@@ -629,9 +629,6 @@ type GenerateRequest struct {
 	MinTokens    int                                 `json:"min_tokens,omitempty"`
 	IgnoreEOS    bool                                `json:"ignore_eos,omitempty"`
 	Temperature  float32                             `json:"temperature"`
-	TopP         *float32                            `json:"top_p,omitempty"`
-	TopK         *int                                `json:"top_k,omitempty"`
-	MinP         *float32                            `json:"min_p,omitempty"`
 	SpecDraftK   int                                 `json:"spec_draft_k"`
 	InjectFault  bool                                `json:"inject_fault,omitempty"`
 	Stream       bool                                `json:"stream"`
@@ -639,18 +636,12 @@ type GenerateRequest struct {
 }
 
 // greedyErr reports an error unless req asks for greedy decoding, the only
-// decoding BatchEngine does: temperature 0 and no top_p, top_k or min_p
-// filter. A filter that keeps every token, such as top_p 1, is greedy.
+// decoding BatchEngine does. A request is greedy when its temperature is 0
+// or absent; its top_p, top_k and min_p then select nothing and are
+// accepted, as other OpenAI-compatible servers accept them.
 func (req *GenerateRequest) greedyErr() error {
-	switch {
-	case req.Temperature != 0:
+	if req.Temperature != 0 {
 		return fmt.Errorf("temperature %v: this server decodes greedily only; send temperature 0 or omit it", req.Temperature)
-	case req.TopP != nil && *req.TopP != 1:
-		return fmt.Errorf("top_p %v: this server decodes greedily only; omit top_p", *req.TopP)
-	case req.TopK != nil && *req.TopK > 1:
-		return fmt.Errorf("top_k %d: this server decodes greedily only; omit top_k", *req.TopK)
-	case req.MinP != nil && *req.MinP != 0:
-		return fmt.Errorf("min_p %v: this server decodes greedily only; omit min_p", *req.MinP)
 	}
 	return nil
 }
