@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"math"
 	"reflect"
 	"strings"
@@ -19,6 +20,7 @@ func TestParseTraceparent(t *testing.T) {
 	}{
 		{"sampled", testTraceparent, true, true},
 		{"not_sampled", strings.TrimSuffix(testTraceparent, "01") + "00", true, false},
+		{"unsampled_other_flag", strings.TrimSuffix(testTraceparent, "01") + "02", true, false},
 		{"other_flags", strings.TrimSuffix(testTraceparent, "01") + "03", true, true},
 		{"unknown_version", "01" + testTraceparent[2:] + "-opaque", true, true},
 		{"v00_extension", testTraceparent + "-opaque", false, false},
@@ -191,5 +193,24 @@ func TestLinkedExportLimitsAndCopy(t *testing.T) {
 	s[0].Links[0].Attrs["unregistered.link.key"] = true
 	if _, err := InspectExport(s); err == nil {
 		t.Fatal("link attributes bypassed registry")
+	}
+}
+
+func TestTraceStateBoundaries(t *testing.T) {
+	for _, n := range []int{32, 33} {
+		members := make([]string, n)
+		for i := range members {
+			members[i] = fmt.Sprintf("vendor%d=value", i)
+		}
+		_, err := TraceStateValue(strings.Join(members, ","), "")
+		if (err != nil) != (n > 32) {
+			t.Fatalf("%d members: %v", n, err)
+		}
+	}
+	for _, n := range []int{14, 15} {
+		_, err := TraceStateValue("tenant@"+strings.Repeat("s", n)+"=value", "")
+		if (err != nil) != (n > 14) {
+			t.Fatalf("system ID length%d: %v", n, err)
+		}
 	}
 }

@@ -434,3 +434,76 @@ func TestServeRequestTraceCost(t *testing.T) {
 			width, steps, a[0], a[1], b[0], b[1])
 	}
 }
+
+// TestServeRequestTraceW3C16 verifies concurrent adopted contexts and step
+// links. It is a native gate and is not exercised by host vet or fixture tests.
+func TestServeRequestTraceW3C16(t *testing.T) {
+	srv, _ := requestTraceServer(t)
+	srv.tracer.opts.MaxConcurrent = 16
+	const c = 16
+	replies := make([]traceReply, c)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range c {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			tid := cudaotlp.DeterministicTraceID(fmt.Sprintf("native-client-%d", i))
+			parent := cudaotlp.DeterministicSpanID(fmt.Sprintf("native-client-%d", i))
+			replies[i] = postCompletion(t, srv, fmt.Sprintf("Request %d asks why kernel attribution matters.", i), 8, traceHeaders(traceHeader, "iket=sub;level=exemplar;max_spans=32000", "traceparent", cudaotlp.FormatTraceparent(tid, parent, true)))
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	waitTraces(t, srv.tracer, c)
+	shared := false
+	for i, r := range replies {
+		tid := cudaotlp.DeterministicTraceID(fmt.Sprintf("native-client-%d", i))
+		if r.header.Get(traceIDHeader) != tid {
+			t.Fatalf("request %d trace id %q want %s", i, r.header.Get(traceIDHeader), tid)
+		}
+		data, err := os.ReadFile(filepath.Join(srv.tracer.opts.Dir, tid+".jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		spans, err := cudaotlp.ReadSpansJSONL(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = cudaotlp.InspectExport(spans); err != nil {
+			t.Fatal(err)
+		}
+		wantParent := cudaotlp.DeterministicSpanID(fmt.Sprintf("native-client-%d", i))
+		adopted := false
+		for _, span := range spans {
+			if span.Attrs["span_kind"] == cudaotlp.SpanKindRequest {
+				if span.TraceID != tid || span.ParentID != wantParent {
+					t.Fatalf("HTTP parent was not adopted: %+v", span)
+				}
+				adopted = true
+			}
+		}
+		if !adopted {
+			t.Fatal("missing request root")
+		}
+		for _, s := range spans {
+			if s.Attrs["span_kind"] != "step" && s.Attrs["span_kind"] != "prefill" {
+				continue
+			}
+			requests := map[string]bool{}
+			for _, l := range s.Links {
+				requests[l.TraceID] = true
+				if l.Attrs["batch.row"] == nil || l.Attrs["slot_id"] == nil || l.Attrs["seq.pos"] == nil {
+					t.Fatal("step link lacks row identity")
+				}
+			}
+			if len(requests) > 1 {
+				shared = true
+			}
+		}
+	}
+	if !shared {
+		t.Fatal("no concurrently batched step linked multiple incoming request traces")
+	}
+}
