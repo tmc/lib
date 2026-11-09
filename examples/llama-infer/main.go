@@ -423,6 +423,9 @@ func main() {
 	if *serve && cfg.HTTPAddr == "" {
 		cfg.HTTPAddr = ":8080"
 	}
+	if err := validateServeTPFlag(flag.CommandLine, cfg.ServeMode, cfg.HTTPAddr); err != nil {
+		log.Fatalf("llama-infer: %v", err)
+	}
 	if cfg.ServeMode || cfg.HTTPAddr != "" {
 		var err error
 		cfg.Settings, err = newRuntimeSettings(cfg)

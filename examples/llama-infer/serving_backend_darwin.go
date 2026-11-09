@@ -15,5 +15,8 @@ func newPlatformServingBackend(engine *ModelEngine, cfg Config, capacity int) (s
 	if cfg.FlightRecorder.Dir != "" || cfg.Settings != nil && cfg.Settings.Snapshot().Compiler.FlightDir != "" {
 		return nil, errors.New("flight recording requires the CUDA bfloat16 serving backend")
 	}
+	if cfg.Settings != nil && cfg.Settings.Snapshot().Model.TensorParallel > 1 {
+		return nil, errors.New("serve.tensor_parallel > 1 requires CUDA serving backend")
+	}
 	return newScheduledEngineAdapter(engine, cfg, capacity)
 }

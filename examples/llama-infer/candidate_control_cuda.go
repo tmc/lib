@@ -25,7 +25,7 @@ type cudaCandidatePlatformState struct {
 
 func computePlatformWeightsDigest(eng *ModelEngine, cfg Config) string {
 	h := sha256.New()
-	if eng != nil && eng.weights != nil {
+	if eng != nil && eng.weights != nil && !eng.weights.tpSharded {
 		var buf [8]byte
 		writePtr := func(p driver.DevicePtr) {
 			binary.LittleEndian.PutUint64(buf[:], uint64(p))

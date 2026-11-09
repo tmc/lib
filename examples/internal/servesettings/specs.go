@@ -124,6 +124,7 @@ var settingSpecs = []Spec{
 	restart("trace.flight_ring_slots", "compiler", "FlightRingSlots", "flight-ring", "int", 4, "2..64", "sizes flight device buffers and bounded export queues at startup"),
 	restart("trace.flight_test_delay_step", "compiler", "FlightTestDelayStep", "flight-test-delay-step", "int64", int64(0), "0 disabled; 1..9223372036854775807", "selects the one-step spin-kernel positive control at startup"),
 	restart("trace.flight_test_delay_ns", "compiler", "FlightTestDelayNS", "flight-test-delay", "int64", int64(0), "0..1000000000 ns; duration flag", "compiles and configures the spin-kernel positive control at startup"),
+	{Key: "serve.tensor_parallel", Resource: "model", Field: "TensorParallel", Flag: "serve-tp", Default: 1, Type: "int", Range: "1|2", Unit: "ranks", Mutability: "restart_only", GraphImpact: "startup", RestartReason: "shards model weights across tensor-parallel ranks at startup"},
 	restart("trace.iket_ring_slots", "compiler", "IKETRingSlots", "serve-iket-ring", "int", 1, "1..16", "sizes device tracing ring allocation"),
 	restart("serve.cublaslt_autotune", "compiler", "CUBLASLtAutotune", "serve-autotune", "bool", true, "false|true", "runs algorithm search during matrix-plan construction"),
 	restart("serve.tune_cache_dir", "compiler", "TuneCacheDir", "serve-tune-cache-dir", "string", "", "path", "initializes matrix-plan cache"),

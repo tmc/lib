@@ -149,27 +149,31 @@ func (s Sampling) Validate() error {
 }
 
 type Model struct {
-	SpecNgram    int     `json:"spec_ngram"`
-	ServeSlots   int     `json:"serve_slots"`
-	Version      string  `json:"version"`
-	Preset       string  `json:"preset"`
-	Path         string  `json:"path"`
-	Precision    string  `json:"precision"`
-	DType        string  `json:"dtype"`
-	MaxSeqLen    int     `json:"max_seq_len"`
-	MaxAllocRows int     `json:"max_alloc_rows"`
-	FP8KV        bool    `json:"fp8_kv"`
-	FP8KVScale   float64 `json:"fp8_kv_scale"`
-	PagedKV      bool    `json:"paged_kv"`
-	PagedMaxSeqs int     `json:"paged_max_seqs"`
-	PagedPrefix  bool    `json:"paged_prefix"`
-	WeightDType  string  `json:"weight_dtype"`
-	MXFP4        bool    `json:"mxfp4"`
+	SpecNgram      int     `json:"spec_ngram"`
+	ServeSlots     int     `json:"serve_slots"`
+	Version        string  `json:"version"`
+	Preset         string  `json:"preset"`
+	Path           string  `json:"path"`
+	Precision      string  `json:"precision"`
+	DType          string  `json:"dtype"`
+	MaxSeqLen      int     `json:"max_seq_len"`
+	MaxAllocRows   int     `json:"max_alloc_rows"`
+	FP8KV          bool    `json:"fp8_kv"`
+	FP8KVScale     float64 `json:"fp8_kv_scale"`
+	PagedKV        bool    `json:"paged_kv"`
+	PagedMaxSeqs   int     `json:"paged_max_seqs"`
+	PagedPrefix    bool    `json:"paged_prefix"`
+	WeightDType    string  `json:"weight_dtype"`
+	TensorParallel int     `json:"tensor_parallel"`
+	MXFP4          bool    `json:"mxfp4"`
 }
 
 func (m Model) Validate() error {
 	if m.SpecNgram < 0 || m.SpecNgram > 3 {
 		return fmt.Errorf("serve.spec_ngram outside 0..3")
+	}
+	if m.TensorParallel != 0 && m.TensorParallel != 1 && m.TensorParallel != 2 {
+		return fmt.Errorf("serve.tensor_parallel must be 1 or 2")
 	}
 	if m.ServeSlots < 0 || m.ServeSlots > 64 {
 		return fmt.Errorf("serve.slots outside 0..64")

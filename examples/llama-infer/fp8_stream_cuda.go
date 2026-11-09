@@ -256,10 +256,20 @@ func (s *serveStep) allocFP8Activations(a *cudamem.Arena, R, h, qDim, inter int)
 // projections only in the fp8 serving step's layout.
 var errFP8ServeOnly = errors.New("fp8 weights serve only through the serving step; the forward pass needs -precision bf16")
 
+// errTPServeOnly reports a forward pass over weights that were sharded into
+// the TP=2 serving step and freed from the single-GPU engine.
+var errTPServeOnly = errors.New("tensor-parallel weights serve only through the TP=2 serving step")
+
 // checkForward reports whether the forward-pass kernels can read w.
 func (w *GPUModelWeights) checkForward() error {
-	if w != nil && w.fp8w != nil {
+	if w == nil {
+		return errors.New("forward pass: nil weights")
+	}
+	if w.fp8w != nil {
 		return errFP8ServeOnly
+	}
+	if w.tpSharded {
+		return errTPServeOnly
 	}
 	return nil
 }

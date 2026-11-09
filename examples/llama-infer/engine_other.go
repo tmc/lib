@@ -279,6 +279,9 @@ func (eng *ModelEngine) MutateWeightForTest(layerIndex, elemIndex int, delta flo
 	if eng == nil || eng.weights == nil {
 		return nil, errors.New("mutate weight: nil engine or weights")
 	}
+	if err := eng.weights.checkForward(); err != nil {
+		return nil, fmt.Errorf("mutate weight: %w", err)
+	}
 	var targetBuf WeightSlice
 	if layerIndex < 0 {
 		targetBuf = eng.weights.EmbedTokens

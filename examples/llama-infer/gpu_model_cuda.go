@@ -46,6 +46,9 @@ type GPUModelWeights struct {
 	// fp8w holds the projections in E4M3 when they were loaded by
 	// loadFP8Weights, which leaves the bfloat16 projections above empty.
 	fp8w *fp8Weights
+	// tpSharded marks weights whose unsharded GPU arena was released into the
+	// TP=2 serving step, so direct single-GPU engine forward calls refuse cleanly.
+	tpSharded bool
 }
 
 // Free releases all model parameter storage. It is safe to call more than once.

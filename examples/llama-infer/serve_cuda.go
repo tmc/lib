@@ -200,6 +200,7 @@ type serveStep struct {
 	evStart, evEnd *cuda.Event
 	lastExec       *serveStepExecStats
 	prefixGPU      *servePrefixGPU
+	tp             *serveTPStep
 }
 
 type serveStepExecStats struct {
@@ -723,6 +724,9 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 // only while it is on, so code that reads s.logits must turn it on first.
 // Changing it invalidates any captured graphs.
 func (s *serveStep) setScaleLogits(on bool) error {
+	if s.tp != nil {
+		return s.tp.setScaleLogits(on)
+	}
 	if s.scaleLogits == on {
 		return nil
 	}
@@ -818,6 +822,11 @@ func (s *serveStep) close() error {
 		}
 	}
 	var err error
+	if s.tp != nil {
+		tp := s.tp
+		s.tp = nil
+		err = errors.Join(err, tp.closePeer())
+	}
 	if s.reqTrace != nil {
 		err = errors.Join(err, s.reqTrace.close())
 		s.reqTrace = nil
@@ -968,6 +977,9 @@ func (s *serveStep) runTraced(ctx context.Context, rows []serveRow, outputs []in
 // request and request tracing is enabled, and takes the step's settings
 // from ctl when ctl is not nil and from s otherwise.
 func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int, plan *serveStepTrace, ctl *serveStepControl) ([]int32, error) {
+	if s.tp != nil {
+		return s.tp.run(ctx, rows, outputs)
+	}
 	n := len(rows)
 	if n == 0 || n > s.maxRows || len(outputs) > serveOutputRows {
 		return nil, fmt.Errorf("serve step: %d rows, %d outputs", n, len(outputs))

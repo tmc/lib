@@ -100,6 +100,7 @@ Opt-in `-spec-ngram=1..3` prepares the singleton verification graph widths up to
 | `trace.flight_ring_slots` | `compiler.FlightRingSlots` | `-flight-ring` | — | `int` | `4` | `2..64` | `restart_only` | `startup` | Sizes device buffers and bounded export queues at startup |
 | `trace.flight_test_delay_step` | `compiler.FlightTestDelayStep` | `-flight-test-delay-step` | — | `int64` | `0` | `0 disabled; 1..9223372036854775807` | `restart_only` | `startup` | Selects one-step spin-kernel control; requires a flight directory and positive delay |
 | `trace.flight_test_delay_ns` | `compiler.FlightTestDelayNS` | `-flight-test-delay` | — | `int64` | `0` | `0..1000000000 ns` | `restart_only` | `startup` | Stores nanoseconds; CLI accepts Go duration syntax; nonzero delay requires a positive control step |
+| `serve.tensor_parallel` | `model.TensorParallel` | `-serve-tp` | — | `int` | `1` | `1\|2` | `restart_only` | `startup` | Shards model weights across tensor-parallel ranks at startup |
 | `trace.iket_ring_slots` | `compiler.IKETRingSlots` | `-serve-iket-ring` | — | `int` | `1` | `1..16` | `restart_only` | `startup` | Replaces `LLAMA_SERVE_IKET_RING` |
 | `serve.cublaslt_autotune` | `compiler.CUBLASLtAutotune` | `-serve-autotune` | — | `bool` | `true` | `false\|true` | `restart_only` | `startup` | Replaces `LLAMA_SERVE_AUTOTUNE`, `LLAMA_CUBLASLT_AUTOTUNE` |
 | `serve.tune_cache_dir` | `compiler.TuneCacheDir` | `-serve-tune-cache-dir` | — | `string` | `""` | `path` | `restart_only` | `startup` | Replaces `LLAMA_SERVE_TUNE_CACHE_DIR` |

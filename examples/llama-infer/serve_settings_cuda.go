@@ -40,6 +40,9 @@ func (b *serveBackend) setSettings(m *servesettings.Manager) error {
 	if err := b.step.validateTracingSettings(next); err != nil {
 		return err
 	}
+	if err := b.step.tp.validateSettings(next); err != nil {
+		return err
+	}
 	prepared, err := b.step.prepareStepLog(next.Tracing.StepLogPath)
 	if err != nil {
 		return err
@@ -50,6 +53,7 @@ func (b *serveBackend) setSettings(m *servesettings.Manager) error {
 	}
 	b.step.commitStepLog(prepared)
 	b.step.hostTiming = next.Tracing.HostTiming
+	b.step.tp.syncSettings(next)
 	b.syncDetok = next.Prefill.SyncDetokenize
 	b.settings = m
 	b.step.managed = true
@@ -120,6 +124,9 @@ func (b *serveBackend) transitionSettings(ctx context.Context, prev, next *serve
 	if err := b.step.validateTracingSettings(next); err != nil {
 		return err
 	}
+	if err := b.step.tp.validateSettings(next); err != nil {
+		return err
+	}
 	var prepared *serveStepLogPreparation
 	var err error
 	if prev.Tracing.StepLogPath != next.Tracing.StepLogPath {
@@ -149,6 +156,7 @@ func (b *serveBackend) transitionSettings(ctx context.Context, prev, next *serve
 		b.step.commitStepLog(prepared)
 	}
 	b.step.hostTiming = next.Tracing.HostTiming
+	b.step.tp.syncSettings(next)
 	activate()
 	return nil
 }
@@ -169,8 +177,14 @@ func (b *serveBackend) warmSettings(ctx context.Context, next *servesettings.Sna
 	oldGraphs, oldTiled, oldEager := s.graphs, s.tiled, s.eager
 	group := s.cfg.NumAttentionHeads / s.cfg.NumKeyValueHeads
 	s.tiled = s.cfg.HeadDim() == 64 && group*servePrefillTile == 64 && !next.Prefill.UntiledAttention
-	s.eager = next.Prefill.Eager
-	shapes, preserveExisting := plannedWarmShapes(next, s.fp8, s.tiled, s.slots, !s.managed && s.tiled == oldTiled && s.eager == oldEager)
+	s.eager = next.Prefill.Eager || s.tp != nil
+	var shapes []serveShape
+	var preserveExisting bool
+	if s.tp == nil {
+		shapes, preserveExisting = plannedWarmShapes(next, s.fp8, s.tiled, s.slots, !s.managed && s.tiled == oldTiled && s.eager == oldEager)
+	} else {
+		preserveExisting = true
+	}
 	if preserveExisting {
 		oldGraphs = nil
 	} else {

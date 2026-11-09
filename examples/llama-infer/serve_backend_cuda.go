@@ -98,7 +98,15 @@ func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend,
 		return nil, fmt.Errorf("serve.weight_dtype bf16 contradicts prequantized fp8 weights")
 	}
 	traced := cfg.TraceRequests.Enabled || snapshot.Tracing.RequestsEnabled || flight
-	step, err := newServeStepWithSettingsIKET(engine.dev, engine.memory, engine.weights, engine.mCfg, slots, snapshot, traced)
+	var (
+		step *serveStep
+		err  error
+	)
+	if snapshot.Model.TensorParallel == 2 {
+		step, err = newServeTPStepWithSettingsIKET(engine.dev, engine.memory, engine.weights, engine.mCfg, slots, snapshot, traced)
+	} else {
+		step, err = newServeStepWithSettingsIKET(engine.dev, engine.memory, engine.weights, engine.mCfg, slots, snapshot, traced)
+	}
 	if err != nil {
 		return nil, err
 	}

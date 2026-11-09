@@ -586,6 +586,7 @@ func TestRegistryDefaultsMatchBaseline(t *testing.T) {
 		{"trace.flight_ring_slots", 4},
 		{"trace.flight_test_delay_step", int64(0)},
 		{"trace.flight_test_delay_ns", int64(0)},
+		{"serve.tensor_parallel", 1},
 		{"trace.iket_ring_slots", 1},
 		{"serve.cublaslt_autotune", true},
 		{"serve.tune_cache_dir", ""},

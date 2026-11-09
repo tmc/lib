@@ -303,6 +303,7 @@ func TestDefaultServeSettingsMatchBaseline(t *testing.T) {
 		{"serve.max_active", s.Admission.MaxActive, 64},
 		{"serve.default_max_tokens", s.Admission.DefaultMaxTokens, 64},
 		{"serve.weight_dtype", s.Model.WeightDType, "bf16"},
+		{"serve.tensor_parallel", s.Model.TensorParallel, 1},
 		{"serve.cublaslt_autotune", s.Compiler.CUBLASLtAutotune, true},
 		{"serve.host_timing", s.Tracing.HostTiming, false},
 		{"trace.iket_enabled", s.Tracing.IKETEnabled, false},
