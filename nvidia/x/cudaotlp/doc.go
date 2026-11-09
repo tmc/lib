@@ -41,8 +41,8 @@
 //
 // # Continuous Export Budget
 //
-// [SchemaVersion], [SpanKinds], [AttributeKeys], and [ValidAttributeKey]
-// define the profiling vocabulary. [InspectExport] rejects unknown span kinds
+// [SchemaVersion], [SpanKinds], [KernelRoles], [AttributeKeys], and
+// [ValidAttributeKey] define the profiling vocabulary. [InspectExport] rejects unknown span kinds
 // and span/event attribute keys and reports per-kind counts and observed
 // cardinality. Legacy unprefixed keys remain registered for existing consumers;
 // new aggregation keys use the iket. prefix. General writers still accept

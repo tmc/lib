@@ -15,6 +15,17 @@ func SpanKinds() []string {
 	return strings.Fields("abba_jitter_comparison abba_region_jitter candidate capture collective delta_arm delta_comparison delta_gemm_shape delta_op gpu host iket_overhead_abba iket_stage kernel layer nvtx prefill rank_operation rank_step request step transfer")
 }
 
+// KernelRoles returns the registered kernel.role values in sorted order.
+// A role names the transformer operation a kernel span performs the same
+// way for every engine, so one query can group engines by it. A fused
+// kernel's role is its primary operation, the projection of a GEMM with an
+// epilogue; cast is a dtype conversion, quantization included; megakernel
+// is a persistent kernel that runs several roles as stages, each of whose
+// stage spans carries its own role.
+func KernelRoles() []string {
+	return strings.Fields("argmax attention attn_combine cast down embed gate_up lm_head megakernel norm o_proj qkv rope swiglu")
+}
+
 // AttributeKeys returns a copy of the registered literal attribute keys.
 // Legacy unprefixed names are retained for existing profiling consumers.
 // Dynamic op_<name>_ms, stall_<reason>_pct, and iket.<stage> percentile
@@ -60,6 +71,7 @@ bytes_source
 cache_control
 calls_per_step
 candidate_id
+capture.start_unix_ns
 capture_complete
 capture_id
 capture_method
@@ -80,6 +92,7 @@ clock.samples
 clock.scale
 clock.timer_tick_ns
 clock.uncertainty_ns
+clock.wall_offset_ns
 clock_control
 clocks_event_reasons
 clocks_event_reasons_mask
@@ -238,6 +251,7 @@ iket.argmax_reduce.max_ns
 iket.argmax_reduce.min_ns
 iket.argmax_reduce.p50_ns
 iket.argmax_reduce.p99_ns
+iket.below_tick
 iket.compute.max_ns
 iket.compute.min_ns
 iket.compute.p50_ns
@@ -264,6 +278,7 @@ iket.decode_attn_combine.max_ns
 iket.decode_attn_combine.min_ns
 iket.decode_attn_combine.p50_ns
 iket.decode_attn_combine.p99_ns
+iket.duration_ticks
 iket.effective_sm_clock_ghz
 iket.embed_lookup.max_ns
 iket.embed_lookup.min_ns
@@ -386,6 +401,7 @@ iket.swiglu.silu_compute.max_ns
 iket.swiglu.silu_compute.min_ns
 iket.swiglu.silu_compute.p50_ns
 iket.swiglu.silu_compute.p99_ns
+iket.tick_ns
 iket.total_warps_traced
 iket.trace_level
 iket.warp_count
@@ -407,6 +423,8 @@ kernel.category
 kernel.coarse_stage
 kernel.name
 kernel.op
+kernel.role
+kernel.timing_source
 kernel_name
 kernel_spans
 kernels

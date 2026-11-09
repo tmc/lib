@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,6 +20,11 @@ func TestSchemaInventory(t *testing.T) {
 	for i := 1; i < len(keys); i++ {
 		if keys[i] == keys[i-1] {
 			t.Fatalf("duplicate key %q", keys[i])
+		}
+	}
+	for _, list := range [][]string{SpanKinds(), KernelRoles()} {
+		if !sort.StringsAreSorted(list) || len(slices.Compact(slices.Clone(list))) != len(list) {
+			t.Fatalf("vocabulary %v is not sorted and unique", list)
 		}
 	}
 	if !sort.StringsAreSorted(registeredFloatAttributeKeys) {

@@ -65,6 +65,11 @@ func ExampleSpanKinds() {
 	// Output: abba_jitter_comparison
 }
 
+func ExampleKernelRoles() {
+	fmt.Println(cudaotlp.KernelRoles()[:3])
+	// Output: [argmax attention attn_combine]
+}
+
 func ExampleAttributeKeys() {
 	keys := cudaotlp.AttributeKeys()
 	fmt.Println(keys[0])
