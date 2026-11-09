@@ -1656,23 +1656,36 @@ func (s *serveStep) tunePlans() error {
 	defer end.Close()
 
 	normX, attn, act, resD := s.normX.Ptr(), s.attn.Ptr(), s.act.Ptr(), s.x
-	r := rand.New(rand.NewPCG(1, 2))
 	if s.fp8 {
 		normX, attn, act, resD = s.normXFP8.Ptr(), s.attnFP8.Ptr(), s.actFP8.Ptr(), s.qkv
-		for _, b := range []cudamem.Slice[byte]{s.normXFP8, s.attnFP8, s.actFP8} {
-			if err := b.CopyFromHostAsync(serveTuneInputFP8(b.Len(), r), s.stream); err != nil {
-				return fmt.Errorf("write tuning input: %w", err)
-			}
-		}
-	} else {
-		for _, b := range []cudamem.Slice[uint16]{s.normX, s.attn, s.act} {
-			if err := b.CopyFromHostAsync(serveTuneInputBF16(b.Len(), r), s.stream); err != nil {
-				return fmt.Errorf("write tuning input: %w", err)
-			}
-		}
 	}
-	if err := s.stream.Synchronize(context.Background()); err != nil {
-		return err
+	// writeInput writes the input candidates are compared on, the first
+	// time a comparison needs it. Timing does not depend on it, so a step
+	// whose cached choices are all defaults never generates it.
+	wroteInput := false
+	writeInput := func() error {
+		if wroteInput {
+			return nil
+		}
+		r := rand.New(rand.NewPCG(1, 2))
+		if s.fp8 {
+			for _, b := range []cudamem.Slice[byte]{s.normXFP8, s.attnFP8, s.actFP8} {
+				if err := b.CopyFromHostAsync(serveTuneInputFP8(b.Len(), r), s.stream); err != nil {
+					return fmt.Errorf("write tuning input: %w", err)
+				}
+			}
+		} else {
+			for _, b := range []cudamem.Slice[uint16]{s.normX, s.attn, s.act} {
+				if err := b.CopyFromHostAsync(serveTuneInputBF16(b.Len(), r), s.stream); err != nil {
+					return fmt.Errorf("write tuning input: %w", err)
+				}
+			}
+		}
+		if err := s.stream.Synchronize(context.Background()); err != nil {
+			return err
+		}
+		wroteInput = true
+		return nil
 	}
 
 	// output runs p with algorithm c on x and w into d and copies D into
@@ -1705,6 +1718,9 @@ func (s *serveStep) tunePlans() error {
 			ref = slices.Grow(ref[:0], p.m*p.n)[:p.m*p.n]
 			got = slices.Grow(got[:0], p.m*p.n)[:p.m*p.n]
 			if !haveRef {
+				if err := writeInput(); err != nil {
+					return false, err
+				}
 				ok, err := output(p, def, x, weights[0], d, ref)
 				if err != nil {
 					return false, err
