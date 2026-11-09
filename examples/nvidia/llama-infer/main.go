@@ -114,6 +114,14 @@ func main() {
 }
 
 func run() (rerr error) {
+	var err error
+	if tracing, err = resolveEgraphTracing(egraphFlagTraceInputs()); err != nil {
+		return err
+	}
+	tracing.apply()
+	if tracing.ModeSet {
+		fmt.Printf("Tracing: %s\n", tracing.describe())
+	}
 	if routed, err := routeAfmoeFromFlags(); routed || err != nil {
 		return err
 	}
@@ -597,6 +605,9 @@ func runGPUInference(
 			return fmt.Errorf("e-graph decoder: %w", err)
 		}
 		gm.eg = eg
+		if eg.ik != nil {
+			eg.ik.tracing = tracing
+		}
 		gen, fallback := eg.plans.ops()
 		fmt.Printf("[E-Graph] %d generated launches per step: %s; llama-infer kernels: %s\n",
 			eg.Kernels(), strings.Join(gen, ", "), strings.Join(fallback, ", "))
@@ -772,7 +783,7 @@ func runGPUInference(
 	// reset, run and read back.
 	var steps stepTracer
 	if gm.eg != nil && gm.eg.ik != nil {
-		steps = egraphIKETTracer{eg: gm.eg, cfg: cfg}
+		steps = egraphIKETTracer{eg: gm.eg, cfg: cfg, sample: tracing.Sample}
 	}
 	ready := func() { fmt.Printf("Ready Time   : %v after startup\n", time.Since(processStart)) }
 	if !*engineStepTimesFlag && *warmUpFlag && gm.eg != nil && gm.eg.pf != nil && dg != nil {

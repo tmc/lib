@@ -907,3 +907,99 @@ func TestEgraphIKETCrossLayerNames(t *testing.T) {
 		}
 	}
 }
+
+// TestEgraphIKETSampleEvery traces 11 decode steps under every:4 as
+// egraphIKETTracer does, keeping steps 0, 4 and 8 and bracketing the
+// rest as untraced, and checks the export: step spans for the traced
+// steps only, SampleRate 4 on each of their spans, the untraced steps as
+// host spans of 3, 3 and 2 steps with SampleRate 1, and trace.sample on
+// the session span.
+func TestEgraphIKETSampleEvery(t *testing.T) {
+	cfg := llama32_1B
+	eg := newBoundIKETDecoder(t, &cfg, egraphOptions{Profile: mustProfile(t, "L4"), Attn: true, AttnSplits: -1, IKET: true})
+	ik := eg.ik
+	ik.traceID = egraphSpanID("test", "trace", 0)
+	every, err := cudaotlp.ParseTraceSample("every:4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ik.tracing = egraphTracing{Mode: cudaotlp.TraceModeIKETKernel, ModeSet: true, Sample: every}
+	for step := range 11 {
+		if !every.Keep(step) {
+			ik.untracedBegin()
+			ik.untracedEnd()
+			continue
+		}
+		raws := fakeStepBuffers(t, eg, func(i int) uint64 { return 3000 })
+		ts, err := ik.timings(eg, raws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spans := ik.spans(eg, step, 9+step, ts)
+		if err := ik.keep(step, spans[:1], spans[1:], egraphStepTimes{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spans, _, err := ik.export(&cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var steps []int
+	var gaps []int
+	for _, s := range spans {
+		switch {
+		case s.ParentID == "":
+			if s.Attrs["trace.sample"] != "every:4" || s.Attrs["trace.mode"] != "iket-kernel" {
+				t.Errorf("session trace.sample %v trace.mode %v", s.Attrs["trace.sample"], s.Attrs["trace.mode"])
+			}
+		case s.Name == "llama_infer.host.untraced_steps":
+			gaps = append(gaps, s.Attrs["decode_steps"].(int))
+			if s.Attrs["SampleRate"] != 1 {
+				t.Errorf("untraced span SampleRate %v, want 1", s.Attrs["SampleRate"])
+			}
+		default:
+			if s.Name == "llama_infer.step.decode" {
+				steps = append(steps, s.Attrs["step.index"].(int))
+			}
+			if s.Attrs["SampleRate"] != 4 {
+				t.Errorf("%s: SampleRate %v, want 4", s.Name, s.Attrs["SampleRate"])
+			}
+		}
+	}
+	if !slices.Equal(steps, []int{0, 4, 8}) {
+		t.Errorf("traced steps %v, want [0 4 8]", steps)
+	}
+	if !slices.Equal(gaps, []int{3, 3, 2}) {
+		t.Errorf("untraced spans cover %v steps, want [3 3 2]", gaps)
+	}
+}
+
+// TestEgraphIKETKernelLevelDropsStages checks that a megakernel decoder
+// traced at iket-kernel exports the same kernel spans as at iket-stage
+// and no stage spans.
+func TestEgraphIKETKernelLevelDropsStages(t *testing.T) {
+	cfg := llama32_1B
+	count := func(stages bool) (kernels, stageSpans int) {
+		eg := newBoundIKETDecoder(t, &cfg, egraphOptions{Profile: mustProfile(t, "GB10"), Attn: true, AttnSplits: -1, Mega: true, IKET: true})
+		eg.ik.traceID = egraphSpanID("test", "trace", 0)
+		eg.ik.tracing.Stages = stages
+		ts, err := eg.ik.timings(eg, fakeStepBuffers(t, eg, func(i int) uint64 { return 3000 }))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range eg.ik.spans(eg, 0, 9, ts) {
+			switch s.Attrs["span_kind"] {
+			case cudaotlp.SpanKindKernel:
+				kernels++
+			case cudaotlp.SpanKindIKETStage:
+				stageSpans++
+			}
+		}
+		return kernels, stageSpans
+	}
+	sk, ss := count(true)
+	kk, ks := count(false)
+	if ss == 0 || ks != 0 || sk != kk {
+		t.Errorf("iket-stage: %d kernel and %d stage spans; iket-kernel: %d and %d; want equal kernels and no stages at iket-kernel", sk, ss, kk, ks)
+	}
+}

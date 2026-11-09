@@ -1,6 +1,10 @@
 package main
 
-import "time"
+import (
+	"time"
+
+	"github.com/tmc/lib/nvidia/x/cudaotlp"
+)
 
 // A stepTracer brackets the prefill and the decode steps of the run it
 // traces. Warmup steps never reach it ([runEngineSteps]), so a trace and
@@ -61,15 +65,30 @@ func runEngineSteps(prompt []int32, steps, maxSeq int, reset, drain func() error
 	return generateEngineSteps(prompt, steps, maxSeq, drain, prefill, decode, emit, now)
 }
 
-// egraphIKETTracer traces eg's decode steps with IKET.
+// egraphIKETTracer traces eg's decode steps with IKET, those sample keeps.
+// An untraced step skips the IKET reset, synchronization and drain; its
+// host time joins the gap of untraced steps the next traced step reports.
 type egraphIKETTracer struct {
-	eg  *egraphDecoder
-	cfg *ModelConfig
+	eg     *egraphDecoder
+	cfg    *ModelConfig
+	sample cudaotlp.TraceSample
 }
 
 func (t egraphIKETTracer) prefillBegin()         { t.eg.ik.prefillBegin() }
 func (t egraphIKETTracer) prefillEnd(tokens int) { t.eg.ik.prefillEnd(tokens) }
-func (t egraphIKETTracer) beginStep(int) error   { return t.eg.iketBegin() }
+
+func (t egraphIKETTracer) beginStep(step int) error {
+	if !t.sample.Keep(step) {
+		t.eg.ik.untracedBegin()
+		return nil
+	}
+	return t.eg.iketBegin()
+}
+
 func (t egraphIKETTracer) endStep(step, pos int) error {
+	if !t.sample.Keep(step) {
+		t.eg.ik.untracedEnd()
+		return nil
+	}
 	return t.eg.iketEnd(t.cfg, step, pos)
 }

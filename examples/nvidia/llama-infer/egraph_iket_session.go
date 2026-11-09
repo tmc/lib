@@ -117,6 +117,35 @@ func (ik *egraphIKET) glueSpans(step int, s *cudaotlp.Span, ts []egraphTiming, s
 	return out, nil
 }
 
+// gapSpan returns the host span of the untraced decode steps g, a child
+// of the session span session, which come before traced step before, or
+// after the last traced step if before is -1. Its SampleRate is 1: it
+// measures every untraced step, not a sample of them.
+func (ik *egraphIKET) gapSpan(g egraphIKETGap, before int, session string) cudaotlp.Span {
+	ns := max(int64(g.end)-int64(g.begin), 1)
+	start := ik.clock.host(g.begin)
+	return cudaotlp.Span{
+		TraceID: ik.traceID, SpanID: egraphSpanID(ik.traceID, "host.untraced", before), ParentID: session,
+		Name: "llama_infer.host.untraced_steps", Start: start, End: start + uint64(ns),
+		Attrs: map[string]any{
+			"span_kind":             "host",
+			"cuda.hierarchy_level":  "host",
+			"engine":                "llama-infer",
+			"engine.path":           "egraph",
+			"phase":                 "decode",
+			"host.step":             "decode",
+			"host.name":             "untraced_steps",
+			"host.includes":         "untraced_decode_steps",
+			"host.calibrated_clock": ik.clock.calibrated(),
+			"host.duration_ns":      ns,
+			"host.wall_duration_ns": ns,
+			"decode_steps":          g.steps,
+			"trace.sample":          ik.tracing.Sample.String(),
+			"SampleRate":            1,
+		},
+	}
+}
+
 // hostSpans returns the host spans of st, children of the session span
 // session, each sized from what the host measured, host.wall_duration_ns,
 // and timed on the session clock:
@@ -134,13 +163,17 @@ func (ik *egraphIKET) glueSpans(step int, s *cudaotlp.Span, ts []egraphTiming, s
 // one step's span_build and the next step's iket_reset, the decode loop's
 // own work, has no span, so a stall there lowers the session's coverage.
 func (ik *egraphIKET) hostSpans(st egraphIKETStep, session string) []cudaotlp.Span {
+	var out []cudaotlp.Span
+	if st.gap.steps > 0 {
+		out = append(out, ik.gapSpan(st.gap, st.index, session))
+	}
 	t := st.times
 	if t.begin == 0 {
-		return nil
+		return out
 	}
+	rate := max(1, ik.tracing.Sample.SampleRate())
 	// The device clock on CLOCK_MONOTONIC.
 	devStart, devEnd := ik.clock.cal.MapTimestamp(t.stamps[stampEmbedStart]), ik.clock.cal.MapTimestamp(t.stamps[stampArgmaxEnd])
-	var out []cudaotlp.Span
 	for _, h := range []struct {
 		name, includes string
 		start, end     uint64
@@ -172,7 +205,7 @@ func (ik *egraphIKET) hostSpans(st egraphIKETStep, session string) []cudaotlp.Sp
 				"host.calibrated_clock": ik.clock.calibrated(),
 				"host.duration_ns":      int64(ns),
 				"host.wall_duration_ns": int64(ns),
-				"SampleRate":            1,
+				"SampleRate":            rate,
 			},
 		})
 	}

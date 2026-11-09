@@ -136,16 +136,25 @@ type egraphIKET struct {
 
 	cur     egraphStepTimes // the step in progress
 	prefill egraphIKETPrefill
+
+	// tracing is the run's tracing configuration: its sample chooses
+	// the traced steps, and its Stages exports megakernel stage spans.
+	// gap gathers the untraced steps since the last traced one.
+	tracing egraphTracing
+	gap     egraphIKETGap
 }
 
 // An egraphIKETStep is one traced decode step: its step and glue spans,
 // its layer, kernel and stage spans unless sampled away, all on the
-// device clock, and the host readings its host spans come from.
+// device clock, the host readings its host spans come from, and the
+// untraced steps that ran since the traced step before it.
 type egraphIKETStep struct {
 	index int
+	n     int // the step's place among the traced steps
 	head  []cudaotlp.Span
 	body  []cudaotlp.Span
 	times egraphStepTimes
+	gap   egraphIKETGap
 }
 
 // count returns the spans st exports, host spans at their most.
@@ -154,7 +163,30 @@ func (st *egraphIKETStep) count() int {
 	if st.times.begin != 0 {
 		n += egraphIKETHostSpans
 	}
+	if st.gap.steps > 0 {
+		n++
+	}
 	return n
+}
+
+// An egraphIKETGap is a run of decode steps -trace-sample left untraced:
+// the host's bracket of them, on CLOCK_MONOTONIC, and their number.
+type egraphIKETGap struct {
+	begin, end uint64
+	steps      int
+}
+
+// untracedBegin and untracedEnd bracket a decode step -trace-sample does
+// not trace.
+func (ik *egraphIKET) untracedBegin() {
+	if ik.gap.steps == 0 {
+		ik.gap.begin = monotonic()
+	}
+}
+
+func (ik *egraphIKET) untracedEnd() {
+	ik.gap.end = monotonic()
+	ik.gap.steps++
 }
 
 // An egraphIKETKernel is a decode kernel definition AddIKETScope times.
@@ -194,7 +226,8 @@ type egraphStepLaunch struct {
 }
 
 func newEgraphIKET(p cudadevicetable.Profile, delay egraphIKETDelay) *egraphIKET {
-	ik := &egraphIKET{delay: delay, profile: p, slots: make(map[string]int), sigs: make(map[*hopper.Plan]string), rate: 1}
+	ik := &egraphIKET{delay: delay, profile: p, slots: make(map[string]int), sigs: make(map[*hopper.Plan]string), rate: 1,
+		tracing: egraphTracing{Mode: cudaotlp.TraceModeIKETStage, Stages: true}}
 	for _, dev := range []string{p.Product, "NVIDIA " + p.Product} {
 		ceil, err := cudaroofline.LookupDeviceCeiling(dev, cudaroofline.DeviceResident)
 		if err == nil {
@@ -760,7 +793,7 @@ func (ik *egraphIKET) spans(eg *egraphDecoder, step, pos int, ts []egraphTiming)
 		attrs["iket.max_warp_skew_ns"] = int64(t.skew)
 		ik.tickAttrs(attrs, t.end-t.start)
 		body = append(body, cudaotlp.Span{TraceID: ik.traceID, SpanID: id, ParentID: g.id, Name: l.role.name(), Start: t.start, End: max(t.end, t.start+1), Attrs: attrs})
-		if mega {
+		if mega && ik.tracing.Stages {
 			for _, s := range t.stages {
 				if len(s.durs) == 0 {
 					continue
@@ -964,6 +997,12 @@ func (ik *egraphIKET) sessionSpan(cfg *ModelConfig) cudaotlp.Span {
 		} else {
 			add(ik.clock.device(st.head[0].Start), ik.clock.device(st.head[0].End))
 		}
+		if g := st.gap; g.steps > 0 {
+			add(ik.clock.host(g.begin), ik.clock.host(g.end))
+		}
+	}
+	if g := ik.gap; g.steps > 0 && !ik.truncated {
+		add(ik.clock.host(g.begin), ik.clock.host(g.end))
 	}
 	if p := ik.prefill; p.end != 0 {
 		add(ik.clock.host(p.begin), ik.clock.host(p.end))
@@ -996,6 +1035,9 @@ func (ik *egraphIKET) sessionSpan(cfg *ModelConfig) cudaotlp.Span {
 			"session.max_spans_truncated": ik.truncated,
 			"decode_steps":                ik.decoded,
 			"SampleRate":                  1,
+			"trace.mode":                  ik.tracing.Mode.String(),
+			"trace.sample":                ik.tracing.Sample.String(),
+			"trace.level":                 ik.tracing.traceLevel(),
 		},
 	}
 	maps.Copy(span.Attrs, ik.clock.attrs())
@@ -1069,7 +1111,7 @@ func (eg *egraphDecoder) iketEnd(cfg *ModelConfig, step, pos int) error {
 // multiples of it. When only heads are left to drop, it drops the step and
 // keeps no more.
 func (ik *egraphIKET) keep(step int, head, body []cudaotlp.Span, times egraphStepTimes) error {
-	st := egraphIKETStep{index: step, head: head, body: body, times: times}
+	st := egraphIKETStep{index: step, n: ik.decoded, head: head, body: body, times: times, gap: ik.gap}
 	if n := st.count(); n > egraphIKETStepSpanBudget {
 		return fmt.Errorf("e-graph iket: decode step %d has %d spans, over the budget of %d", step, n, egraphIKETStepSpanBudget)
 	}
@@ -1077,7 +1119,8 @@ func (ik *egraphIKET) keep(step int, head, body []cudaotlp.Span, times egraphSte
 	if ik.truncated {
 		return nil
 	}
-	if step%ik.rate != 0 {
+	ik.gap = egraphIKETGap{}
+	if st.n%ik.rate != 0 {
 		st.body = nil
 	}
 	ik.steps = append(ik.steps, st)
@@ -1088,7 +1131,7 @@ func (ik *egraphIKET) keep(step int, head, body []cudaotlp.Span, times egraphSte
 		ik.rate *= 2
 		ik.nspans = 0
 		for i := range ik.steps {
-			if ik.steps[i].index%ik.rate != 0 {
+			if ik.steps[i].n%ik.rate != 0 {
 				ik.steps[i].body = nil
 			}
 			ik.nspans += ik.steps[i].count()
@@ -1104,7 +1147,8 @@ func (ik *egraphIKET) keep(step int, head, body []cudaotlp.Span, times egraphSte
 }
 
 // export returns the session span, the prefill's, and the traced steps'
-// spans on ik.clock, each body span stamped with SampleRate ik.rate,
+// spans on ik.clock, each stamped with the SampleRate of -trace-sample,
+// N under every:N, and each body span with N times ik.rate,
 // prepared by [cudaotlp.PrepareExport] within egraphIKETMaxSpans spans and
 // egraphIKETMaxCardinality values of each provenance attribute, and the
 // session's coverage by its children, which the session span records.
@@ -1123,14 +1167,18 @@ func (ik *egraphIKET) export(cfg *ModelConfig) ([]cudaotlp.Span, cudaotlp.Sessio
 		s.Start, s.End = ik.clock.device(s.Start), ik.clock.device(s.End)
 		return s
 	}
+	rate := max(1, ik.tracing.Sample.SampleRate())
 	for _, st := range ik.steps {
 		for _, s := range st.head {
-			spans = append(spans, device(s, 1))
+			spans = append(spans, device(s, rate))
 		}
 		for _, s := range st.body {
-			spans = append(spans, device(s, ik.rate))
+			spans = append(spans, device(s, rate*ik.rate))
 		}
 		spans = append(spans, ik.hostSpans(st, session.SpanID)...)
+	}
+	if ik.gap.steps > 0 && !ik.truncated {
+		spans = append(spans, ik.gapSpan(ik.gap, -1, session.SpanID))
 	}
 	cov, err := cudaotlp.CheckSessionCoverage(spans, 0)
 	if err != nil {
