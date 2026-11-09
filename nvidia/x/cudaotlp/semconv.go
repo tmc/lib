@@ -8,11 +8,11 @@ import (
 )
 
 // SchemaVersion identifies the cudaotlp profiling attribute vocabulary.
-const SchemaVersion = "1.1.0"
+const SchemaVersion = "1.2.0"
 
 // SpanKinds returns the registered profiling span kinds in sorted order.
 func SpanKinds() []string {
-	return strings.Fields("abba_jitter_comparison abba_region_jitter candidate capture gpu host iket_overhead_abba iket_stage kernel layer nvtx prefill step")
+	return strings.Fields("abba_jitter_comparison abba_region_jitter candidate capture gpu host iket_overhead_abba iket_stage kernel layer nvtx prefill step transfer")
 }
 
 // AttributeKeys returns a copy of the registered literal attribute keys.
@@ -479,6 +479,16 @@ total_median_a_ns
 total_median_b_ns
 traced_faster
 traced_slower
+transfer.backend
+transfer.clock
+transfer.commit_group
+transfer.destination_device
+transfer.endpoint
+transfer.host_gbps
+transfer.operation
+transfer.report
+transfer.source_device
+transfer.status
 trials
 uncertainty_ns
 unmatched_kernels

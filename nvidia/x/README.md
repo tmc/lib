@@ -37,6 +37,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [cudadiageval](cudadiageval/) | Package cudadiageval exercises workload attribution, diagnosis, and replay using synthetic host fixtures. |
 | [cudaerrors](cudaerrors/) | Package cudaerrors holds the sentinels that more than one package must agree on. |
 | [cudaevidence](cudaevidence/) | Package cudaevidence classifies CUDA observations and the conclusions drawn from them. |
+| [cudafabric](cudafabric/) | Package cudafabric manages CUDA logical endpoints and emits PTX 9.5 fabric operations. |
 | [cudaflightrecorder](cudaflightrecorder/) | Package cudaflightrecorder coordinates continuous in-memory flight recording across host Go execution traces and GPU device observations, and escalates anomalous incidents within declared resource budgets. |
 | [cudafuse](cudafuse/) | Package cudafuse compiles sub-graphs of elementwise and reduction operations into single fused CUDA mega-kernels. |
 | [cudagradcheck](cudagradcheck/) | Package cudagradcheck checks gradients computed by hand-written GPU kernels against float64 host oracles. |
