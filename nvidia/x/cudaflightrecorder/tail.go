@@ -19,6 +19,7 @@ import (
 // Healthy samples and incidents each have SnapshotsPerMinute reservations;
 // healthy work cannot consume the incident cooldown or rate reservation.
 // Thresholds fire at or above their target; zero disables the corresponding latency trigger.
+// SampleEvery keeps one healthy request in SampleEvery; zero keeps none.
 type TailConfig struct {
 	// EncodeSnapshot optionally writes an offline spans JSONL artifact on selection.
 	// It must honor ctx; output and total preparation+capture time are bounded by
@@ -91,7 +92,7 @@ type TailRecorder struct {
 
 // NewTailRecorder creates a bounded host recorder backed by rec's coordinator.
 func NewTailRecorder(rec *Recorder, coordinator *EscalationCoordinator, cfg TailConfig) (*TailRecorder, error) {
-	if rec == nil || coordinator == nil || coordinator.recorder != rec || cfg.MaxSteps <= 0 || cfg.MaxBytes <= 0 || cfg.Predecessors < 0 || cfg.Predecessors >= cfg.MaxSteps || cfg.SnapshotsPerMinute <= 0 || cfg.SampleEvery == 0 || cfg.TenantID == "" || len(cfg.TenantID) > 256 || cfg.StepThreshold < 0 || cfg.TTFTTarget < 0 || cfg.ITLTarget < 0 {
+	if rec == nil || coordinator == nil || coordinator.recorder != rec || cfg.MaxSteps <= 0 || cfg.MaxBytes <= 0 || cfg.Predecessors < 0 || cfg.Predecessors >= cfg.MaxSteps || cfg.SnapshotsPerMinute <= 0 || cfg.TenantID == "" || len(cfg.TenantID) > 256 || cfg.StepThreshold < 0 || cfg.TTFTTarget < 0 || cfg.ITLTarget < 0 {
 		return nil, errors.New("cudaflightrecorder: invalid tail recorder configuration")
 	}
 	return &TailRecorder{rec: rec, coordinator: coordinator, cfg: cfg}, nil
@@ -153,7 +154,7 @@ func (t *TailRecorder) Complete(ctx context.Context, id string, ids []uint64, tt
 	if d.Reason != "healthy" {
 		d.Keep = true
 		d.SampleRate = 1
-	} else {
+	} else if t.cfg.SampleEvery > 0 {
 		h := sha256.Sum256([]byte(id))
 		d.Keep = binary.BigEndian.Uint64(h[:8])%t.cfg.SampleEvery == 0
 	}

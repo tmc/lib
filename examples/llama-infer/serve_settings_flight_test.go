@@ -68,7 +68,7 @@ func TestFlightSettingsSnapshotActivation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Dir != "snapshot" || got.Ring != 8 || got.TestDelayStep != 9 || got.TestDelay != 125*time.Millisecond || got.SampleEvery != 1 || got.MaxBytes != 1<<20 || snapshot.Compiler != before {
+	if got.Dir != "snapshot" || got.Ring != 8 || got.TestDelayStep != 9 || got.TestDelay != 125*time.Millisecond || got.SampleEvery != 7 || got.MaxBytes != 1<<20 || snapshot.Compiler != before {
 		t.Fatalf("snapshot activation: %+v", got)
 	}
 	off, err := servesettings.New(servesettings.Options{})
@@ -94,7 +94,6 @@ func TestFlightSettingsTailUpdates(t *testing.T) {
 		{"trace.tail_keep_on_error", func(s *servesettings.Snapshot) { s.Tracing.TailKeepOnError = !s.Tracing.TailKeepOnError }},
 		{"trace.tail_ttft_threshold_ms", func(s *servesettings.Snapshot) { s.Tracing.TailTTFTThresholdMS = 25 }},
 		{"trace.tail_itl_threshold_ms", func(s *servesettings.Snapshot) { s.Tracing.TailITLThresholdMS = 5 }},
-		{"trace.baseline_sample_one_in_n", func(s *servesettings.Snapshot) { s.Tracing.BaselineSampleOneInN = 7 }},
 		{"trace.continuous_events_per_minute", func(s *servesettings.Snapshot) { s.Tracing.ContinuousEventsPerMinute = 1000 }},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
@@ -117,6 +116,7 @@ func TestFlightSettingsTailUpdates(t *testing.T) {
 	unrelated.Tracing.RequestsMaxConcurrent = 2
 	unrelated.Tracing.RequestsMaxStepsPerSec = 30
 	unrelated.Tracing.IKETOptions = "level=kernel"
+	unrelated.Tracing.BaselineSampleOneInN = 7
 	if err := validateFlightTracingUpdate(current, &unrelated, true); err != nil {
 		t.Fatalf("unrelated tracing controls refused: %v", err)
 	}
@@ -131,9 +131,9 @@ func TestFlightSettingsInitialTailPolicy(t *testing.T) {
 		ignoreErrors bool
 		budget       int
 	}{
-		{name: "defaults and zero targets", sample: 1, budget: 30000},
-		{name: "configured policy", bootstrap: map[string]any{"trace.tail_keep_on_error": false, "trace.tail_ttft_threshold_ms": 12.5, "trace.tail_itl_threshold_ms": 7.25, "trace.baseline_sample_one_in_n": 7, "trace.continuous_events_per_minute": 1000}, sample: 7, ttft: 12500 * time.Microsecond, itl: 7250 * time.Microsecond, ignoreErrors: true, budget: 1000},
-		{name: "upstream target above hard cap", bootstrap: map[string]any{"trace.continuous_events_per_minute": 60000}, sample: 1, budget: 30000},
+		{name: "defaults and zero targets", sample: 0, budget: 30000},
+		{name: "configured policy", bootstrap: map[string]any{"trace.tail_keep_on_error": false, "trace.tail_ttft_threshold_ms": 12.5, "trace.tail_itl_threshold_ms": 7.25, "trace.baseline_sample_one_in_n": 7, "trace.continuous_events_per_minute": 1000}, sample: 0, ttft: 12500 * time.Microsecond, itl: 7250 * time.Microsecond, ignoreErrors: true, budget: 1000},
+		{name: "upstream target above hard cap", bootstrap: map[string]any{"trace.continuous_events_per_minute": 60000}, sample: 0, budget: 30000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			manager, err := servesettings.New(servesettings.Options{Bootstrap: tc.bootstrap})
@@ -142,7 +142,7 @@ func TestFlightSettingsInitialTailPolicy(t *testing.T) {
 			}
 			before := manager.Snapshot().Tracing
 			// Nonzero legacy defaults must not override explicit zero snapshot targets.
-			base := serveFlightOptions{SampleEvery: 100, TTFTTarget: 500 * time.Millisecond, ITLTarget: 50 * time.Millisecond}
+			base := serveFlightOptions{TTFTTarget: 500 * time.Millisecond, ITLTarget: 50 * time.Millisecond}
 			got, err := flightOptionsFromSettings(manager.Snapshot(), base)
 			if err != nil {
 				t.Fatal(err)

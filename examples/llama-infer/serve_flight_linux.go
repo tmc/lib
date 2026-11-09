@@ -18,7 +18,7 @@ func (s *serveStep) enableFlightRecorder(slots int, opts serveFlightOptions) err
 	if err := opts.validate(); err != nil {
 		return err
 	}
-	maxBytes, rate, sample := opts.MaxBytes, opts.PerMinute, opts.SampleEvery
+	maxBytes := opts.MaxBytes
 	rt := s.reqTrace
 	if rt == nil {
 		return errors.New("serve flight recorder: requires request trace device ring and conflicts with legacy IKET mode")
@@ -31,11 +31,7 @@ func (s *serveStep) enableFlightRecorder(slots int, opts serveFlightOptions) err
 	if err := rec.Start(); err != nil {
 		return fail(err)
 	}
-	budgets := fr.DefaultBudgets()
-	budgets.HysteresisCount = 1
-	budgets.MaxRetainedBytes = int64(maxBytes) + 2<<20
-	budgets.MaxTenantCapturesPerHour = rate * 60
-	coord, err := fr.NewEscalationCoordinator(rec, budgets, fr.WithCaptureWriterFactory(fr.NewDirectoryWriterFactory(opts.Dir)))
+	coord, err := fr.NewEscalationCoordinator(rec, opts.budgets(), fr.WithCaptureWriterFactory(fr.NewDirectoryWriterFactory(opts.Dir)))
 	if err != nil {
 		return fail(err)
 	}
@@ -43,7 +39,9 @@ func (s *serveStep) enableFlightRecorder(slots int, opts serveFlightOptions) err
 	if err := coord.Arm(); err != nil {
 		return errors.Join(err, cleanup())
 	}
-	tail, err := fr.NewTailRecorder(rec, coord, fr.TailConfig{EncodeSnapshot: (&flightSpanEncoder{cfg: rt.cfg, budget: opts.eventBudget}).encode, MaxSteps: len(rt.bufs) + 1, MaxBytes: maxBytes, Predecessors: len(rt.bufs), SnapshotsPerMinute: rate, StepThreshold: opts.StepThreshold, TTFTTarget: opts.TTFTTarget, ITLTarget: opts.ITLTarget, SampleEvery: uint64(sample), TenantID: "llama-serve"})
+	tcfg := opts.tailConfig(len(rt.bufs))
+	tcfg.EncodeSnapshot = (&flightSpanEncoder{cfg: rt.cfg, budget: opts.eventBudget}).encode
+	tail, err := fr.NewTailRecorder(rec, coord, tcfg)
 	if err != nil {
 		return errors.Join(err, cleanup())
 	}

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
+	"github.com/tmc/lib/examples/internal/servesettings"
 	fr "github.com/tmc/lib/nvidia/x/cudaflightrecorder"
 )
 
@@ -406,5 +407,71 @@ func TestFlightWaitsForEveryDrain(t *testing.T) {
 	f.drained([]string{"r"})
 	if len(f.ready) != 1 || len(f.requests) != 0 {
 		t.Fatalf("queued=%d remaining=%d", len(f.ready), len(f.requests))
+	}
+}
+
+type hostFlightCapture struct{}
+
+func (hostFlightCapture) Capture(context.Context, *fr.Recorder, fr.TriggerRequest, func()) (fr.CaptureReport, error) {
+	return fr.CaptureReport{Provider: "host_fake", Closed: true}, nil
+}
+
+// TestFlightDefaultTailAfterHealthy checks that under the serve-path default
+// settings a healthy completion takes no capture, so a tail capture one
+// second later is admitted rather than refused by the cooldown.
+func TestFlightDefaultTailAfterHealthy(t *testing.T) {
+	settings, err := servesettings.New(servesettings.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts, err := flightOptionsFromSettings(settings.Snapshot(), serveFlightOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := fr.New(fr.Config{Capacity: 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rec.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rec.Stop() })
+	clock := fr.NewFakeClock(time.Unix(1, 0))
+	coord, err := fr.NewEscalationCoordinator(rec, opts.budgets(), fr.WithClock(clock), fr.WithResourceSampler(&fr.FakeResourceSampler{}), fr.WithCUPTINegotiator(&fr.FakeCUPTINegotiator{}), fr.WithIncidentCapture(hostFlightCapture{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { coord.Stop() })
+	if err := coord.Arm(); err != nil {
+		t.Fatal(err)
+	}
+	tail, err := fr.NewTailRecorder(rec, coord, opts.tailConfig(opts.Ring))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Every healthy request ID must go uncaptured, not just one lucky hash.
+	healthy := make([]string, 1000)
+	for i := range healthy {
+		healthy[i] = fmt.Sprint("healthy-", i)
+	}
+	for i, members := range [][]string{healthy, {"slow"}} {
+		id := uint64(i + 1)
+		if _, err := tail.Record(fr.TailStep{ID: id, StartNs: int64(id) * 1000, EndNs: int64(id)*1000 + 1, RequestIDs: members}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kept := 0
+	for _, id := range healthy {
+		if d, _ := tail.Complete(context.Background(), id, []uint64{1}, 0, 0, false); d.Keep {
+			kept++
+		}
+	}
+	clock.Advance(time.Second)
+	d, err := tail.Complete(context.Background(), "slow", []uint64{2}, 0, 0, true)
+	if kept != 0 {
+		t.Errorf("default settings kept %d of %d healthy requests", kept, len(healthy))
+	}
+	if err != nil || !d.Keep || d.Reason != "request_error" || d.Incident == nil || d.Incident.Outcome != "captured" {
+		t.Fatalf("tail capture 1s after healthy completions: reason=%s keep=%v incident=%v err=%v", d.Reason, d.Keep, d.Incident != nil, err)
 	}
 }

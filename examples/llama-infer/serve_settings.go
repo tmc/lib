@@ -301,8 +301,10 @@ func flightOptionsFromSettings(snapshot *servesettings.Snapshot, base serveFligh
 	base.Dir, base.Ring = c.FlightDir, c.FlightRingSlots
 	base.TestDelayStep, base.TestDelay = uint64(c.FlightTestDelayStep), time.Duration(c.FlightTestDelayNS)
 
+	// trace.baseline_sample_one_in_n samples step span export, which is
+	// cheap, and defaults to every step. It does not set SampleEvery: a
+	// healthy flight capture writes a bundle to the flight directory.
 	t := snapshot.Tracing
-	base.SampleEvery = uint64(t.BaselineSampleOneInN)
 	base.TTFTTarget = time.Duration(t.TailTTFTThresholdMS * float64(time.Millisecond))
 	base.ITLTarget = time.Duration(t.TailITLThresholdMS * float64(time.Millisecond))
 	base.ignoreErrors = !t.TailKeepOnError
@@ -331,7 +333,6 @@ func validateFlightTracingUpdate(current, next *servesettings.Snapshot, enabled 
 		{"trace.tail_keep_on_error", before.TailKeepOnError != after.TailKeepOnError},
 		{"trace.tail_ttft_threshold_ms", before.TailTTFTThresholdMS != after.TailTTFTThresholdMS},
 		{"trace.tail_itl_threshold_ms", before.TailITLThresholdMS != after.TailITLThresholdMS},
-		{"trace.baseline_sample_one_in_n", before.BaselineSampleOneInN != after.BaselineSampleOneInN},
 		{"trace.continuous_events_per_minute", before.ContinuousEventsPerMinute != after.ContinuousEventsPerMinute},
 	} {
 		if change.changed {

@@ -289,3 +289,22 @@ func TestTailHealthyNeverRefusesIncidents(t *testing.T) {
 		t.Fatalf("captured %d healthy and %d of 40 incidents in one hour, want 15 and 30", healthy, incidents)
 	}
 }
+
+func TestTailHealthySampleZeroKeepsNone(t *testing.T) {
+	cfg := tailConfig()
+	cfg.SampleEvery = 0
+	r, _, coord := newTailTest(t, cfg)
+	recordTail(t, r, 1, 1)
+	for i := range 1000 {
+		d, err := r.Complete(context.Background(), fmt.Sprint(i), []uint64{1}, 0, 0, false)
+		if err != nil || d.Keep || d.Reason != "healthy" {
+			t.Fatalf("request %d: %+v %v", i, d, err)
+		}
+	}
+	if len(coord.History()) != 0 {
+		t.Fatal("SampleEvery 0 captured a healthy request")
+	}
+	if d, err := r.Complete(context.Background(), "r", []uint64{1}, 100*time.Millisecond, 0, false); err != nil || !d.Keep || d.Reason != "request_ttft" {
+		t.Fatalf("tail with SampleEvery 0: %+v %v", d, err)
+	}
+}
