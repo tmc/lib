@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -118,6 +119,9 @@ func TestSamplingRefused(t *testing.T) {
 		{name: "temperature stream", continuous: true, body: `{"prompt":"p","max_tokens":2,"temperature":0.7,"stream":true}`, wantCode: 400, wantErr: "decodes greedily only"},
 		{name: "top_p alone", continuous: true, body: `{"prompt":"p","max_tokens":2,"top_p":0.9}`, wantCode: 400, wantErr: "need temperature > 0"},
 		{name: "engine path", body: `{"prompt":"p","max_tokens":2,"temperature":0.7}`, wantCode: 400, wantErr: "decodes greedily only"},
+		{name: "no-op extras", continuous: true, body: `{"prompt":"p","max_tokens":2,"presence_penalty":0,"repetition_penalty":1,"n":1,"logprobs":false,"logit_bias":{}}`, wantCode: 200, wantSeen: []any{nil}},
+		{name: "logit_bias", continuous: true, body: `{"prompt":"p","max_tokens":2,"logit_bias":{"5":-100}}`, wantCode: 400, wantErr: "logit_bias is not supported"},
+		{name: "logprobs stream", continuous: true, body: `{"prompt":"p","max_tokens":2,"logprobs":3,"stream":true}`, wantCode: 400, wantErr: "logprobs is not supported"},
 		{
 			name: "sampling backend", sampling: true, continuous: true,
 			body:     `{"prompt":"p","max_tokens":2,"temperature":0.7,"top_k":5,"seed":11}`,
@@ -162,5 +166,42 @@ func TestCheckSamplerRemote(t *testing.T) {
 	}
 	if err := srv.checkSampler(nil, ExecutionTarget{NodeID: "peer"}); err != nil {
 		t.Fatalf("greedy remote request refused: %v", err)
+	}
+}
+
+func TestRequestUnsupported(t *testing.T) {
+	tests := []struct {
+		body string
+		bad  string // "" if accepted
+	}{
+		{`{}`, ""},
+		{`{"presence_penalty":0,"frequency_penalty":0,"repetition_penalty":1,"logit_bias":{},"n":1,"logprobs":null,"top_logprobs":0}`, ""},
+		{`{"logprobs":false}`, ""},
+		{`{"logprobs":0}`, ""},
+		{`{"presence_penalty":0.5}`, "presence_penalty"},
+		{`{"frequency_penalty":-1}`, "frequency_penalty"},
+		{`{"repetition_penalty":1.1}`, "repetition_penalty"},
+		{`{"repetition_penalty":0}`, "repetition_penalty"},
+		{`{"logit_bias":{"42":5}}`, "logit_bias"},
+		{`{"n":2}`, "n"},
+		{`{"n":0}`, "n"},
+		{`{"logprobs":true}`, "logprobs"},
+		{`{"logprobs":5}`, "logprobs"},
+		{`{"top_logprobs":2}`, "top_logprobs"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.body, func(t *testing.T) {
+			var req ChatCompletionRequest
+			if err := json.Unmarshal([]byte(tt.body), &req); err != nil {
+				t.Fatal(err)
+			}
+			err := req.unsupported()
+			switch {
+			case tt.bad == "" && err != nil:
+				t.Fatalf("unsupported() = %v, want nil", err)
+			case tt.bad != "" && (err == nil || !strings.HasPrefix(err.Error(), tt.bad+" ")):
+				t.Fatalf("unsupported() = %v, want an error naming %s", err, tt.bad)
+			}
+		})
 	}
 }

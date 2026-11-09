@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"math"
@@ -13,6 +14,38 @@ import (
 // SamplerConfigs. Backends that do not implement it decode greedily only.
 type samplingBackend interface {
 	samples() bool
+}
+
+// unsupported reports an error if the request sets a parameter the server
+// would otherwise ignore: a penalty, logit_bias, more than one choice, or
+// logprobs. Values that change nothing, such as presence_penalty 0,
+// repetition_penalty 1, n 1 or logprobs false, are accepted.
+func (r *ChatCompletionRequest) unsupported() error {
+	var bad string
+	switch {
+	case r.PresencePenalty != nil && *r.PresencePenalty != 0:
+		bad = "presence_penalty"
+	case r.FrequencyPenalty != nil && *r.FrequencyPenalty != 0:
+		bad = "frequency_penalty"
+	case r.RepetitionPenalty != nil && *r.RepetitionPenalty != 1:
+		bad = "repetition_penalty"
+	case len(r.LogitBias) > 0:
+		bad = "logit_bias"
+	case r.N != nil && *r.N != 1:
+		bad = "n"
+	case r.TopLogprobs != nil && *r.TopLogprobs != 0:
+		bad = "top_logprobs"
+	default:
+		switch string(bytes.TrimSpace(r.Logprobs)) {
+		case "", "null", "false", "0":
+		default:
+			bad = "logprobs"
+		}
+	}
+	if bad != "" {
+		return fmt.Errorf("%s is not supported by this server; omit it", bad)
+	}
+	return nil
 }
 
 // sampler validates the request's sampling parameters and returns its

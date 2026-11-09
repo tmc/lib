@@ -37,7 +37,17 @@ type ChatCompletionRequest struct {
 	TopK        *int     `json:"top_k,omitempty"`
 	MinP        *float32 `json:"min_p,omitempty"`
 	Seed        *int64   `json:"seed,omitempty"`
-	Stream      bool     `json:"stream,omitempty"`
+	// PresencePenalty through TopLogprobs are decoded only so that a
+	// request using them is refused; see unsupported.
+	PresencePenalty   *float32           `json:"presence_penalty,omitempty"`
+	FrequencyPenalty  *float32           `json:"frequency_penalty,omitempty"`
+	RepetitionPenalty *float32           `json:"repetition_penalty,omitempty"`
+	LogitBias         map[string]float32 `json:"logit_bias,omitempty"`
+	N                 *int               `json:"n,omitempty"`
+	// Logprobs is a bool for chat completions and an int for completions.
+	Logprobs    json.RawMessage `json:"logprobs,omitempty"`
+	TopLogprobs *int            `json:"top_logprobs,omitempty"`
+	Stream      bool            `json:"stream,omitempty"`
 	// StreamOptions.IncludeUsage adds a final chunk carrying usage.
 	StreamOptions *StreamOptions `json:"stream_options,omitempty"`
 	// Stop ends generation at the first occurrence of any of its strings,
@@ -366,7 +376,11 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	sampler, err := req.sampler()
+	err = req.unsupported()
+	var sampler any
+	if err == nil {
+		sampler, err = req.sampler()
+	}
 	if err == nil {
 		err = s.checkSampler(sampler, target)
 	}
