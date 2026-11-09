@@ -120,6 +120,8 @@ type deltaOptions struct {
 
 // DeltaReport is the JSON and structured output of "cudaprof delta".
 type DeltaReport struct {
+	// Trusted qualifies capture completeness and timing attribution only; it does
+	// not establish computation equivalence. Inspect Computation for that verdict.
 	Trusted           bool                      `json:"trusted"`
 	Validity          DeltaValidity             `json:"validity"`
 	Arms              []*DeltaArm               `json:"arms"`
@@ -836,18 +838,6 @@ func journalPIDKey(journalName string) string {
 }
 
 func inferEngineName(armName, path string, kernelKeys []string) string {
-	for _, s := range []string{strings.ToLower(armName), strings.ToLower(filepath.Base(path)), strings.ToLower(path)} {
-		switch {
-		case strings.Contains(s, "ds4"):
-			return "ds4"
-		case strings.Contains(s, "vllm"):
-			return "vllm"
-		case strings.Contains(s, "sglang"):
-			return "sglang"
-		case strings.Contains(s, "ours") || strings.Contains(s, "llama-infer"):
-			return "ours"
-		}
-	}
 	for _, k := range kernelKeys {
 		switch {
 		case k == "ServeEmbed" || k == "ServeRMSNorm" || k == "ServeAttention":
@@ -858,6 +848,18 @@ func inferEngineName(armName, path string, kernelKeys []string) string {
 			return "vllm"
 		case strings.Contains(k, "store_kvcache") || strings.HasPrefix(k, "flashinfer::") || strings.HasPrefix(k, "sglang::"):
 			return "sglang"
+		}
+	}
+	for _, s := range []string{strings.ToLower(armName), strings.ToLower(filepath.Base(path)), strings.ToLower(path)} {
+		switch {
+		case strings.Contains(s, "ds4"):
+			return "ds4"
+		case strings.Contains(s, "vllm"):
+			return "vllm"
+		case strings.Contains(s, "sglang"):
+			return "sglang"
+		case strings.Contains(s, "ours") || strings.Contains(s, "llama-infer"):
+			return "ours"
 		}
 	}
 	return "ours"
@@ -3873,6 +3875,11 @@ func evaluateDeltaGate(report *DeltaReport) *DeltaGateResult {
 		}
 	}
 
+	for _, computation := range report.Computation {
+		if computation.Verdict == computationDifferent {
+			return &DeltaGateResult{Passed: false, Summary: "HOLD (different computation)"}
+		}
+	}
 	a0, a1 := report.Arms[0], report.Arms[1]
 	targetArm, baseArm := a0, a1
 	if isBaselineLabel(a0.Name) && !isBaselineLabel(a1.Name) {

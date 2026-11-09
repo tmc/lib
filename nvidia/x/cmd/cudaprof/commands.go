@@ -84,7 +84,9 @@ To decompose why target took longer than base, per op or stage, in exact nanosec
   cudaprof compare [-phase i] [-warmup-until=RE | -warmup-ms=N] [-ops ops.txt [-ops-check]] [-stages stages.txt [-stage-entries]] [-by phase|range|module] [-templates] [-allow-unresolved] [-max-records=N] [-json] base.pprof target.pprof
 
 To compare per-step decode and prefill op waterfalls across two or more engines or runs:
-  cudaprof delta [-ops FILE] [-marker ENGINE=REGEX ...] [-prefill-index N] [-servebench FILE] [-kernels REGEX] [-gaps] [-ncu DIR] [-otlp ENDPOINT] [-json] A.pprof B.pprof [C.pprof...]
+  cudaprof delta [-ops FILE|default|ds4] [-marker [ENGINE=]REGEX ...] [-token-kernel [ENGINE=]REGEX ...] [-digest ARM=DIGEST ...] [-position-start [ARM=]N ...] [-census] [-prefill-index N] [-servebench FILE] [-kernels REGEX] [-gaps] [-ncu DIR] [-otlp FILE] [-otlp-file FILE] [-json] A.pprof B.pprof [C.pprof...]
+  Trusted qualifies timing capture validity; computation equivalence is reported separately in computation.
+  The regression gate rejects known different computations.
 
 To measure each iteration between launches of a marker kernel, with a gate and advice:
   cudaprof iterations -iteration-marker=RE [-nvtx] [-skip-iterations=1] [-expect-markers=N] [-ops ops.txt] [-json] capture.pprof
