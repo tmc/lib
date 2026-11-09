@@ -7,50 +7,114 @@ import (
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
-// ArgmaxKernelTemplate is the embedded CUDA C++ kernel finding the maximum logit index across vocabulary on GPU.
+// ArgmaxBlockDim is the number of threads per block ArgmaxLogits is tuned
+// for. Any multiple of 32 up to 1024 is correct.
+const ArgmaxBlockDim = 256
+
+// argmaxTile is the number of logits one ArgmaxLogits block reads per tile:
+// two float4 loads for each of ArgmaxBlockDim threads.
+const argmaxTile = ArgmaxBlockDim * 8
+
+// ArgmaxBlocks returns the grid size for ArgmaxLogits over vocabSize logits:
+// one block per tile of 2048 logits, and at least one block. Any grid size is
+// correct; this one gives each thread two float4 loads.
+func ArgmaxBlocks(vocabSize int) uint32 {
+	return uint32(max(1, (vocabSize+argmaxTile-1)/argmaxTile))
+}
+
+// ArgmaxKernelTemplate is the CUDA C++ source of ArgmaxLogits, the greedy
+// argmax over a float32 logit vector.
+//
+// Each block reduces tiles of 2048 logits, packs its best (value, index) into
+// a 64-bit key whose unsigned order is the argmax order, and folds it into a
+// module-scope key with atomicMax. The last block to finish, found by
+// atomicInc on a module-scope counter, writes the token and resets the key;
+// atomicInc wraps the counter back to zero. The scratch is zero at module
+// load and after every launch, so the kernel is one graph node and needs no
+// memset. Launches of one loaded module must not overlap in time.
 const ArgmaxKernelTemplate = `
-extern "C" __global__ void ArgmaxLogits(
+#define ARGMAX_TILE 2048
+
+__device__ unsigned long long argmax_best;
+__device__ unsigned int argmax_done;
+
+// argmax_key orders (v, i) as the argmax does: larger v first, then lower i.
+// -0 and +0 compare equal, so -0 is keyed as +0. The key of any value above
+// -inf is nonzero, so zero means no candidate.
+__device__ __forceinline__ unsigned long long argmax_key(float v, int i) {
+    unsigned u = __float_as_uint(v == 0.0f ? 0.0f : v);
+    u = (u & 0x80000000u) ? ~u : (u | 0x80000000u);
+    return ((unsigned long long)u << 32) | (0xffffffffu - (unsigned)i);
+}
+
+__device__ __forceinline__ void argmax_take(float v, int i, float* best, int* idx) {
+    if (v > *best) {
+        *best = v;
+        *idx = i;
+    }
+}
+
+// ArgmaxLogits writes to *out_token the index of the largest of
+// logits[0:vocab_size], ignoring NaNs and breaking ties toward the lower
+// index, or -1 if no logit exceeds -inf. Launch any grid of blocks whose size
+// is a multiple of 32; cudasample.ArgmaxBlocks gives the tuned grid.
+extern "C" __global__ void __launch_bounds__(1024) ArgmaxLogits(
     const float* __restrict__ logits,
     int* __restrict__ out_token,
     int vocab_size
 ) {
-    __shared__ float s_max_val[256];
-    __shared__ int s_max_idx[256];
-
-    int tid = threadIdx.x;
-    float my_max = -__int_as_float(0x7f800000);
-    int my_idx = -1;
-
-    for (int i = tid; i < vocab_size; i += blockDim.x) {
-        float val = logits[i];
-        if (val > my_max) {
-            my_max = val;
-            my_idx = i;
-        }
-    }
-
-    s_max_val[tid] = my_max;
-    s_max_idx[tid] = my_idx;
-    __syncthreads();
-
-    // Reduction in shared memory
-    for (int stride = blockDim.x / 2; stride > 0; stride >>= 1) {
-        if (tid < stride) {
-            float other_val = s_max_val[tid + stride];
-            int other_idx = s_max_idx[tid + stride];
-            if (other_val > s_max_val[tid] ||
-                (other_val == s_max_val[tid] && other_idx >= 0 &&
-                 (s_max_idx[tid] < 0 || other_idx < s_max_idx[tid]))) {
-                s_max_val[tid] = s_max_val[tid + stride];
-                s_max_idx[tid] = other_idx;
+    __shared__ unsigned long long warp_key[32];
+    __shared__ bool last;
+    float best = -__int_as_float(0x7f800000);
+    int idx = -1;
+    int ntiles = (vocab_size + ARGMAX_TILE - 1) / ARGMAX_TILE;
+    bool aligned = ((unsigned long long)logits & 15) == 0;
+    // Each thread visits its indices in increasing order, so the strict >
+    // in argmax_take keeps the lowest index among its equal maxima.
+    for (int t = blockIdx.x; t < ntiles; t += gridDim.x) {
+        int base = t * ARGMAX_TILE;
+        for (int q = threadIdx.x; q < ARGMAX_TILE / 4; q += blockDim.x) {
+            int j = base + 4 * q;
+            if (j >= vocab_size) break;
+            if (aligned && j + 3 < vocab_size) {
+                float4 v = __ldg((const float4*)(logits + j));
+                argmax_take(v.x, j, &best, &idx);
+                argmax_take(v.y, j + 1, &best, &idx);
+                argmax_take(v.z, j + 2, &best, &idx);
+                argmax_take(v.w, j + 3, &best, &idx);
+            } else {
+                for (int e = 0; e < 4 && j + e < vocab_size; ++e)
+                    argmax_take(__ldg(logits + j + e), j + e, &best, &idx);
             }
         }
-        __syncthreads();
     }
-
-    if (tid == 0) {
-        *out_token = s_max_idx[0];
+    unsigned long long key = idx < 0 ? 0ull : argmax_key(best, idx);
+    #pragma unroll
+    for (int o = 16; o > 0; o >>= 1) {
+        unsigned long long other = __shfl_xor_sync(0xffffffffu, key, o);
+        key = other > key ? other : key;
     }
+    int lane = threadIdx.x & 31, warp = threadIdx.x >> 5, warps = blockDim.x >> 5;
+    if (lane == 0) warp_key[warp] = key;
+    __syncthreads();
+    if (warp == 0) {
+        key = lane < warps ? warp_key[lane] : 0ull;
+        #pragma unroll
+        for (int o = 16; o > 0; o >>= 1) {
+            unsigned long long other = __shfl_xor_sync(0xffffffffu, key, o);
+            key = other > key ? other : key;
+        }
+        if (lane == 0) {
+            if (key != 0ull) atomicMax(&argmax_best, key);
+            __threadfence();
+            last = atomicInc(&argmax_done, gridDim.x - 1) == gridDim.x - 1;
+        }
+    }
+    __syncthreads();
+    if (!last || threadIdx.x != 0) return;
+    __threadfence();
+    unsigned long long k = atomicExch(&argmax_best, 0ull);
+    *out_token = k == 0ull ? -1 : (int)(0xffffffffu - (unsigned)k);
 }
 `
 
