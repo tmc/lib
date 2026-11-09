@@ -247,6 +247,9 @@ func astModule(m *Module, version BytecodeVersion) (*BytecodeModule, error) {
 				return nil, astUnsupported("nil operation or debug location")
 			}
 			name := strings.TrimPrefix(op.OpCode, "cuda_tile.")
+			if spec, ok := opSpecs[op.OpCode]; ok && spec.NumRegions > 0 {
+				return nil, fmt.Errorf("%w: %w: %s has %d regions", ErrUnsupportedASTEncoding, ErrRegions, op.OpCode, spec.NumRegions)
+			}
 			if !astBodyOps[name] || op.OpCode != "cuda_tile."+name {
 				return nil, astUnsupported("operation %q", op.OpCode)
 			}

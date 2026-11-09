@@ -119,3 +119,22 @@ func TestEncoderChecksOpTable(t *testing.T) {
 		}
 	}
 }
+
+// TestEncoderRefusesRegions checks that an operation with regions is
+// refused as such, not as an unknown operation.
+func TestEncoderRefusesRegions(t *testing.T) {
+	f32 := NewTile([]int64{4}, Float32)
+	s := NewTile(nil, Float32)
+	m := &Module{Name: "m", Functions: []*Function{{Name: "k", Entry: true, Operations: []*Operation{
+		{OpCode: "cuda_tile.constant", Results: []string{"%c"}, Attributes: "{value = 1.0}", Type: f32.String(), TypeVal: f32},
+		{OpCode: "cuda_tile.reduce", Results: []string{"%r"}, Operands: []string{"%c"}, Attributes: "{dim = 0, identities = [0.0]}", Type: s.String(), TypeVal: s},
+		{OpCode: "cuda_tile.return"},
+	}}}}
+	if err := m.CheckOpTable(); err != nil {
+		t.Fatalf("CheckOpTable: %v", err)
+	}
+	_, err := m.EncodeBytecode()
+	if !errors.Is(err, ErrRegions) || !errors.Is(err, ErrUnsupportedASTEncoding) {
+		t.Fatalf("EncodeBytecode = %v, want ErrRegions and ErrUnsupportedASTEncoding", err)
+	}
+}

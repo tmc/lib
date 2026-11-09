@@ -1144,6 +1144,13 @@ func registerString(pool *[]string, s string) int {
 // operation encoding needed to assemble an executable module.
 var ErrUnsupportedASTEncoding = errors.New("tileir: AST bytecode encoding is unsupported")
 
+// ErrRegions reports an operation that has regions, such as
+// cuda_tile.reduce, cuda_tile.for or cuda_tile.if. [Operation] has no field
+// for a region's body, so the AST encoder cannot write one and refuses the
+// operation rather than encode it empty. Errors matching ErrRegions also
+// match ErrUnsupportedASTEncoding.
+var ErrRegions = errors.New("tileir: operations with regions are not encoded from the AST")
+
 // DefaultBytecodeVersion is the version Module.ToBytecode and
 // Module.EncodeBytecode write: 13.4, which both the CUDA 13.4 and 13.5
 // tileiras read. A 13.4 tileiras refuses a 13.5 file.
