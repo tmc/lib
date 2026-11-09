@@ -275,7 +275,7 @@ func main() {
 	precision := flag.String("precision", "", "numeric precision (f32, f16, bf16, fp8; default: model preset)")
 	dtypeFlag := flag.String("dtype", "", "alias for -precision")
 	prompt := flag.String("prompt", "The key to scalable AI architectures is", "prompt text for inference")
-	genTokens := flag.Int("gen-tokens", 10, "number of tokens to generate during autoregressive decode")
+	genTokens := flag.Int("gen-tokens", 10, "tokens to generate in one-shot CLI mode; when explicitly passed, also sets HTTP serving serve.default_max_tokens (HTTP default is 64 when omitted)")
 	maxSeqLenFlag := flag.Int("max-seq-len", 2048, "maximum sequence length / KV cache context limit")
 	fuseEGraph := flag.Bool("fuse-egraph", false, "enable E-Graph equality saturation (f16 uses discrete kernels)")
 	httpAddr := flag.String("http", "", "HTTP address to serve live telemetry dashboard (e.g. :8080)")

@@ -165,21 +165,26 @@ func (b *serveBackend) warmSettings(ctx context.Context, next *servesettings.Sna
 	defer s.mu.Unlock()
 	prev := s.runtimeSnapshot
 	oldGraphs, oldTiled, oldEager := s.graphs, s.tiled, s.eager
-	s.graphs = make(map[serveShape]*cudagraph.Exec)
 	group := s.cfg.NumAttentionHeads / s.cfg.NumKeyValueHeads
 	s.tiled = s.cfg.HeadDim() == 64 && group*servePrefillTile == 64 && !next.Prefill.UntiledAttention
 	s.eager = next.Prefill.Eager
+	shapes, preserveExisting := plannedWarmShapes(next, s.fp8, s.tiled, s.slots, !s.managed && s.tiled == oldTiled && s.eager == oldEager)
+	if preserveExisting {
+		oldGraphs = nil
+	} else {
+		s.graphs = make(map[serveShape]*cudagraph.Exec)
+	}
 	started := time.Now()
 	var before, after uint
 	var measured bool
 	s.runtimeSnapshot = next
 	err := s.applyTracingSettings(next)
-	if err == nil && next.Prefill.PreCaptureGraphs && !next.Prefill.Eager {
+	if err == nil && len(shapes) > 0 {
 		err = s.dev.WithContext(func() error {
 			var infoErr error
 			before, _, infoErr = driver.MemGetInfo()
 			measured = infoErr == nil
-			for _, sh := range settingsWarmShapes(next, s.tiled, s.slots) {
+			for _, sh := range shapes {
 				if err := ctx.Err(); err != nil {
 					return err
 				}
@@ -198,10 +203,13 @@ func (b *serveBackend) warmSettings(ctx context.Context, next *servesettings.Sna
 		err = ctx.Err()
 	}
 	if err != nil {
-		for _, g := range s.graphs {
-			_ = g.Destroy()
+		if !preserveExisting {
+			for _, g := range s.graphs {
+				_ = g.Destroy()
+			}
+			s.graphs = oldGraphs
 		}
-		s.graphs, s.tiled, s.eager = oldGraphs, oldTiled, oldEager
+		s.tiled, s.eager = oldTiled, oldEager
 		s.runtimeSnapshot = prev
 		if prev != nil {
 			_ = s.applyTracingSettings(prev)

@@ -862,6 +862,17 @@ func InspectExport(spans []Span) (ExportStats, error) {
 	}
 	kinds := SpanKinds()
 	for _, span := range spans {
+		if _, err := decodeID(span.TraceID, 16); err != nil {
+			return stats, fmt.Errorf("cudaotlp: span %q trace_id: %w", span.Name, err)
+		}
+		if _, err := decodeID(span.SpanID, 8); err != nil {
+			return stats, fmt.Errorf("cudaotlp: span %q span_id: %w", span.Name, err)
+		}
+		if span.ParentID != "" {
+			if _, err := decodeID(span.ParentID, 8); err != nil {
+				return stats, fmt.Errorf("cudaotlp: span %q parent_id: %w", span.Name, err)
+			}
+		}
 		kind, _ := span.Attrs["span_kind"].(string)
 		i := sort.SearchStrings(kinds, kind)
 		if i == len(kinds) || kinds[i] != kind {

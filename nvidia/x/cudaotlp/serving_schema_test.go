@@ -44,4 +44,9 @@ func TestSGLangUsesRegisteredVocabulary(t *testing.T) {
 	if _, err := InspectExport(sglangFixture()); err != nil {
 		t.Fatal(err)
 	}
+	bad := sglangFixture()
+	bad[1].SpanID = "8899aabbccddeeff0"
+	if _, err := InspectExport(bad); err == nil {
+		t.Fatal("InspectExport accepted 17-hex-char SpanID")
+	}
 }

@@ -27,6 +27,44 @@ func serveShapeForCounts(rows, outputs, singles int, tiles bool) serveShape {
 	return sh
 }
 
+// fp8DecodeWarmShapes returns the power-of-two decode graph shapes captured
+// for FP8 serving steps when eager mode is disabled.
+func fp8DecodeWarmShapes() []serveShape {
+	widths := serveWidths(serveDecodeRows)
+	shapes := make([]serveShape, len(widths))
+	for i, m := range widths {
+		shapes[i] = serveShape{rows: m, outputs: m, singles: m}
+	}
+	return shapes
+}
+
+// shouldPreCaptureGraphs reports whether warmSettings should pre-capture the
+// full warm shape set before activating next.
+func shouldPreCaptureGraphs(next *servesettings.Snapshot) bool {
+	return next != nil && next.Prefill.PreCaptureGraphs && !next.Prefill.Eager
+}
+
+// plannedWarmShapes returns the CUDA graph shapes that warmSettings should
+// capture when transitioning to next. When initialAttach is true and
+// pre-capture is disabled, newServeStepWithSettings has already captured any
+// startup FP8 decode graphs, so warmSettings preserves existing graphs and
+// captures nothing new.
+func plannedWarmShapes(next *servesettings.Snapshot, fp8, tiled bool, slots int, initialAttach bool) (shapes []serveShape, preserveExisting bool) {
+	if next == nil || next.Prefill.Eager {
+		return nil, false
+	}
+	if shouldPreCaptureGraphs(next) {
+		return settingsWarmShapes(next, tiled, slots), false
+	}
+	if initialAttach {
+		return nil, true
+	}
+	if fp8 {
+		return fp8DecodeWarmShapes(), false
+	}
+	return nil, false
+}
+
 // settingsWarmShapes covers every mixed-step shape within the configured
 // prompt and cost budgets, plus opening prefill shapes across serveWidths.
 // The actual row layout still decides which of these shapes it uses.

@@ -81,17 +81,23 @@ func ExampleValidAttributeKey() {
 
 func ExampleInspectExport() {
 	stats, err := cudaotlp.InspectExport([]cudaotlp.Span{
-		{Attrs: map[string]any{"span_kind": cudaotlp.SpanKindKernel}},
+		{
+			TraceID: cudaotlp.DeterministicTraceID("example"),
+			SpanID:  cudaotlp.DeterministicSpanID("kernel"),
+			Attrs:   map[string]any{"span_kind": cudaotlp.SpanKindKernel},
+		},
 	})
 	fmt.Println(stats.ByKind["kernel"], err)
 	// Output: 1 <nil>
 }
 
 func ExamplePrepareExport() {
+	traceID := cudaotlp.DeterministicTraceID("trace")
+	kernelID := cudaotlp.DeterministicSpanID("kernel")
 	spans := []cudaotlp.Span{
-		{TraceID: "trace", SpanID: "kernel", Start: 100, End: 200,
+		{TraceID: traceID, SpanID: kernelID, Start: 100, End: 200,
 			Attrs: map[string]any{"span_kind": cudaotlp.SpanKindKernel}},
-		{TraceID: "trace", SpanID: "warp", ParentID: "kernel", Start: 110, End: 150,
+		{TraceID: traceID, SpanID: cudaotlp.DeterministicSpanID("warp"), ParentID: kernelID, Start: 110, End: 150,
 			Attrs: map[string]any{"span_kind": cudaotlp.SpanKindIKETStage, "stage_name": "load"}},
 	}
 	compact, stats, err := cudaotlp.PrepareExport(spans, cudaotlp.ExportOptions{})

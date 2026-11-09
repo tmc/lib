@@ -11,7 +11,7 @@ import (
 func sglangFixture() []Span {
 	return []Span{
 		{TraceID: "00112233445566778899aabbccddeeff", SpanID: "0011223344556677", Name: "step", Start: 100, End: 6_000_100, Attrs: map[string]any{"engine": "sglang", "span_kind": "step", "step_id": "100", "SampleRate": 1, "injected_sleep_ms": 5}},
-		{TraceID: "00112233445566778899aabbccddeeff", SpanID: "8899aabbccddeeff0", Name: "request", Start: 50, End: 7_000_100, Attrs: map[string]any{"engine": "sglang", "span_kind": "request", "request_id": "r1", "SampleRate": 1}, Events: []Event{
+		{TraceID: "00112233445566778899aabbccddeeff", SpanID: "8899aabbccddeeff", Name: "request", Start: 50, End: 7_000_100, Attrs: map[string]any{"engine": "sglang", "span_kind": "request", "request_id": "r1", "SampleRate": 1}, Events: []Event{
 			{Name: "token", Time: 500, Attrs: map[string]any{"step_id": 100, "token_index": 0, "SampleRate": 1}},
 			{Name: "token", Time: 6_000_500, Attrs: map[string]any{"step_id": "100", "token_index": 1, "SampleRate": 1, "tail": true}},
 		}},
@@ -89,6 +89,8 @@ func TestSGLangInvalid(t *testing.T) {
 		{"inverted step", "ends before", func(s []Span) []Span { s[0].End = 0; return s }},
 		{"out of order", "timestamps", func(s []Span) []Span { s[1].Events[1].Time = 10; return s }},
 		{"no tokens", "no token", func(s []Span) []Span { s[1].Events = nil; return s }},
+		{"bad span id", "span_id", func(s []Span) []Span { s[1].SpanID = "8899aabbccddeeff0"; return s }},
+		{"bad trace id", "trace_id", func(s []Span) []Span { s[0].TraceID = "0011223344556677"; return s }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := AttributeSGLang(tt.mutate(sglangFixture()))

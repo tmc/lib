@@ -70,6 +70,17 @@ func AttributeSGLang(spans []Span) (SGLangAttribution, error) {
 	type producerKey struct{ traceID, stepID string }
 	steps := make(map[producerKey]Span)
 	for i, s := range spans {
+		if _, err := decodeID(s.TraceID, 16); err != nil {
+			return out, fmt.Errorf("sglang span %d trace_id: %w", i, err)
+		}
+		if _, err := decodeID(s.SpanID, 8); err != nil {
+			return out, fmt.Errorf("sglang span %d span_id: %w", i, err)
+		}
+		if s.ParentID != "" {
+			if _, err := decodeID(s.ParentID, 8); err != nil {
+				return out, fmt.Errorf("sglang span %d parent_id: %w", i, err)
+			}
+		}
 		if s.Attrs["engine"] != "sglang" {
 			return out, fmt.Errorf("sglang span %d: engine must be sglang", i)
 		}

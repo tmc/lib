@@ -396,7 +396,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
 	prefillRows := max(snapshot.Prefill.ChunkRows, snapshot.Prefill.BurstPrefillTokens)
-	maxRows := burstPrefillCapacity(snapshot.Model.MaxAllocRows)
+	maxRows := serveStepAllocRows(snapshot)
 	h, inter, vocab := cfg.HiddenSize, cfg.IntermediateSize, cfg.VocabSize
 	qDim, kvDim := cfg.NumAttentionHeads*hd, cfg.NumKeyValueHeads*hd
 	qkvDim := qDim + 2*kvDim
@@ -671,8 +671,8 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 	}
 	if s.fp8 && !s.eager {
 		err := dev.WithContext(func() error {
-			for _, m := range serveWidths(serveDecodeRows) {
-				if _, err := s.graph(serveShape{rows: m, outputs: m, singles: m}); err != nil {
+			for _, sh := range fp8DecodeWarmShapes() {
+				if _, err := s.graph(sh); err != nil {
 					return err
 				}
 			}

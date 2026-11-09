@@ -32,7 +32,7 @@ With default settings (`serve.pre_capture_graphs = false`), `warmSettings` captu
 | `serve.sync_detokenize` | `prefill.SyncDetokenize` | `-serve-sync-detokenize` | — | `bool` | `false` | `false\|true` | `restart_only` | `startup` | Replaces `LLAMA_SERVE_SYNC_DETOKENIZE`, `LLAMA_SERVE_SYNC_DETOK` |
 | `serve.host_timing` | `tracing.HostTiming` | `-serve-host-timing` | — | `bool` | `false` | `false\|true` | `live_next_step` | `none` | Replaces `LLAMA_SERVE_HOST_TIMING` |
 | `serve.max_active` | `admission.MaxActive` | `-serve-max-active` | — | `int` | `64` | `1..64; logical cap within preallocated slots` | `live_next_request` | `none` | Logical active request limit |
-| `serve.default_max_tokens` | `admission.DefaultMaxTokens` | `-gen-tokens` | — | `int` | `64` | `1..model.max_seq_len` | `live_next_request` | `none` | Default max generated tokens |
+| `serve.default_max_tokens` | `admission.DefaultMaxTokens` | `-gen-tokens` | — | `int` | `64` | `1..model.max_seq_len` | `live_next_request` | `none` | Default max generated tokens (HTTP default 64; CLI one-shot `-gen-tokens` default 10) |
 | `trace.requests_enabled` | `tracing.RequestsEnabled` | `-trace-requests` | — | `bool` | `false` | `false\|true` | `live_next_request` | `requires_compiled_tracing` | Per-request tracing gate |
 | `trace.requests_token` | `tracing.RequestsToken` | `-trace-requests-token` | — | `string` | `""` | `any` | `live_next_request` | `none` | Secret request-tracing token |
 | `trace.requests_dir` | `tracing.RequestsDir` | `-trace-requests-dir` | — | `string` | `"llama-traces"` | `path` | `live_next_request` | `none` | Request trace output directory |
