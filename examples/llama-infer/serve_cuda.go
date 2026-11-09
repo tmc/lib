@@ -1677,6 +1677,28 @@ func (s *serveStep) gemmAt(gemmIdx int, p *servePlan, x, w, d driver.DevicePtr) 
 	return nil
 }
 
+// tuneHost returns the device and library part of the step's tuning
+// cache keys.
+func (s *serveStep) tuneHost() serveTuneHost {
+	devName, _ := s.dev.Name()
+	drvVer, _ := driver.DriverGetVersion()
+	ltMaj, ltMin, ltPatch, _ := cublasltx.Version()
+	return serveTuneHost{
+		DeviceName:     devName,
+		DriverVersion:  drvVer,
+		CUDAVersion:    ltMaj*10000 + ltMin*100 + ltPatch,
+		WorkspaceBytes: serveWorkspaceBytes,
+	}
+}
+
+// tuneCacheDir returns the directory tunePlans reads and writes.
+func (s *serveStep) tuneCacheDir() string {
+	if s.runtimeSnapshot != nil && s.runtimeSnapshot.Compiler.TuneCacheDir != "" {
+		return s.runtimeSnapshot.Compiler.TuneCacheDir
+	}
+	return serveTuneCacheDir()
+}
+
 // tunePlans empirically benchmarks up to serveHeuristicCandidates algorithms
 // for each projection plan across serveWidths using CUDA events
 // (serveTuneWarmup untimed launches + serveTuneReps timed launches per
@@ -1690,20 +1712,9 @@ func (s *serveStep) gemmAt(gemmIdx int, p *servePlan, x, w, d driver.DevicePtr) 
 // splits k at one row count makes a sequence's tokens depend on what it is
 // batched with. The caller holds the device context.
 func (s *serveStep) tunePlans() error {
-	devName, _ := s.dev.Name()
-	drvVer, _ := driver.DriverGetVersion()
-	ltMaj, ltMin, ltPatch, _ := cublasltx.Version()
-	host := serveTuneHost{
-		DeviceName:     devName,
-		DriverVersion:  drvVer,
-		CUDAVersion:    ltMaj*10000 + ltMin*100 + ltPatch,
-		WorkspaceBytes: serveWorkspaceBytes,
-	}
+	host := s.tuneHost()
 	tol := serveTuneTolerance(s.fp8)
-	cacheDir := serveTuneCacheDir()
-	if s.runtimeSnapshot != nil && s.runtimeSnapshot.Compiler.TuneCacheDir != "" {
-		cacheDir = s.runtimeSnapshot.Compiler.TuneCacheDir
-	}
+	cacheDir := s.tuneCacheDir()
 
 	start, err := s.dev.NewEvent()
 	if err != nil {
