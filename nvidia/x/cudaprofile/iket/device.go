@@ -343,6 +343,131 @@ func NewBuffer(c Config) ([]byte, error) {
 // decoded trace and a [*DropError]. If nothing was recorded or dropped, it
 // returns nil and [ErrNoEvents].
 func Decode(b []byte, info LaunchInfo) (*Trace, error) {
+	r, err := newRawBuffer(b, info)
+	if err != nil {
+		return nil, err
+	}
+	launch := Launch{
+		ContextID:     info.ContextID,
+		GridID:        info.GridID,
+		KernelName:    info.KernelName,
+		GridDimX:      r.grid[0],
+		GridDimY:      r.grid[1],
+		GridDimZ:      r.grid[2],
+		BlockDimX:     r.block[0],
+		BlockDimY:     r.block[1],
+		BlockDimZ:     r.block[2],
+		Ranges:        []Range{},
+		Markers:       []Marker{},
+		WarpLifetimes: []WarpLifetime{},
+	}
+	locTable := []Location{}
+	locIdxMap := make(map[Location]int)
+	locIdx := 0
+	seenGridID := false
+	dropped, err := r.walk(rawVisitor{
+		segment: func(loc Location, gridID int) {
+			if !seenGridID && launch.GridID == 0 && gridID != 0 {
+				launch.GridID = gridID
+				seenGridID = true
+			}
+			idx, ok := locIdxMap[loc]
+			if !ok {
+				idx = len(locTable)
+				locTable = append(locTable, loc)
+				locIdxMap[loc] = idx
+			}
+			locIdx = idx
+		},
+		marker: func(m Marker) {
+			m.LocIdx = locIdx
+			launch.Markers = append(launch.Markers, m)
+		},
+		rng: func(rg Range, _ string) error {
+			rg.WarpLocIdxs = []int{locIdx}
+			launch.Ranges = append(launch.Ranges, rg)
+			return nil
+		},
+		lifetime: func(w WarpLifetime) {
+			w.LocIdx = locIdx
+			launch.WarpLifetimes = append(launch.WarpLifetimes, w)
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	it := &Trace{
+		StringTable:   r.strings,
+		LocationTable: locTable,
+		Launches:      []Launch{launch},
+		Flags:         r.flags,
+	}
+	if r.flags != 0 {
+		it.XLib = &LibExt{Flags: r.flags}
+	}
+	if dropped > 0 {
+		return it, &DropError{Dropped: dropped}
+	}
+	if len(launch.Ranges) == 0 && len(launch.Markers) == 0 && len(launch.WarpLifetimes) == 0 {
+		return nil, ErrNoEvents
+	}
+	return it, nil
+}
+
+// Ranges decodes b as [Decode] does, with the same checks and errors, but
+// builds no [Trace]: it calls fn with each range in the order Decode
+// returns them, with the range's name and the location of the warp that
+// recorded it. The range's RangeNameIdx and WarpLocIdxs index nothing.
+// Markers and warp lifetimes are checked but not reported.
+//
+// Ranges is for buffers too large to hold as a Trace, such as one per warp
+// of a grid-wide megakernel: its cost per warp does not grow with the
+// warps before it.
+//
+// If fn returns an error, Ranges stops and returns it. Otherwise, if any
+// warp segment overflowed, Ranges returns a [*DropError] after reporting
+// every range, and if nothing was recorded or dropped, [ErrNoEvents].
+func Ranges(b []byte, info LaunchInfo, fn func(r Range, name string, loc Location) error) error {
+	r, err := newRawBuffer(b, info)
+	if err != nil {
+		return err
+	}
+	var loc Location
+	events := 0
+	dropped, err := r.walk(rawVisitor{
+		segment: func(l Location, _ int) { loc = l },
+		marker:  func(Marker) { events++ },
+		rng: func(rg Range, name string) error {
+			events++
+			return fn(rg, name, loc)
+		},
+		lifetime: func(WarpLifetime) { events++ },
+	})
+	if err != nil {
+		return err
+	}
+	if dropped > 0 {
+		return &DropError{Dropped: dropped}
+	}
+	if events == 0 {
+		return ErrNoEvents
+	}
+	return nil
+}
+
+// A rawBuffer is a raw per-warp event buffer whose header has been checked.
+type rawBuffer struct {
+	b                      []byte
+	info                   LaunchInfo
+	grid, block            [3]int
+	flags                  uint32
+	numSegments, maxEvents int
+	strings                []string // event names, by first use
+	stringIdx              map[string]int
+}
+
+// newRawBuffer checks b's header against info.
+func newRawBuffer(b []byte, info LaunchInfo) (*rawBuffer, error) {
 	if len(b) < iketBufferHeaderSize {
 		return nil, fmt.Errorf("iket: buffer of %d bytes is shorter than its %d-byte header", len(b), iketBufferHeaderSize)
 	}
@@ -391,72 +516,70 @@ func Decode(b []byte, info LaunchInfo) (*Trace, error) {
 	if block[0] <= 0 || block[1] <= 0 || block[2] <= 0 {
 		return nil, fmt.Errorf("iket: invalid block dimensions %v", block)
 	}
+	return &rawBuffer{
+		b: b, info: info, grid: grid, block: block, flags: flags,
+		numSegments: numSegments, maxEvents: maxEvents,
+		strings: []string{}, stringIdx: make(map[string]int),
+	}, nil
+}
 
-	var stringTable []string
-	stringIdx := make(map[string]int)
-	internString := func(s string) (int, error) {
-		if idx, ok := stringIdx[s]; ok {
-			return idx, nil
-		}
-		if err := validateName("event", s); err != nil {
-			return 0, err
-		}
-		idx := len(stringTable)
-		stringTable = append(stringTable, s)
-		stringIdx[s] = idx
+// name returns the string table index of eventID's name, adding it.
+func (r *rawBuffer) name(eventID uint16) (int, error) {
+	s := r.info.Names[eventID]
+	if s == "" {
+		s = "id_" + strconv.Itoa(int(eventID))
+	}
+	if idx, ok := r.stringIdx[s]; ok {
 		return idx, nil
 	}
-	resolveName := func(eventID uint16) (int, error) {
-		name := info.Names[eventID]
-		if name == "" {
-			name = "id_" + strconv.Itoa(int(eventID))
-		}
-		return internString(name)
+	if err := validateName("event", s); err != nil {
+		return 0, err
 	}
+	idx := len(r.strings)
+	r.strings = append(r.strings, s)
+	r.stringIdx[s] = idx
+	return idx, nil
+}
 
-	var locTable []Location
-	locIdxMap := make(map[Location]int)
-	internLoc := func(loc Location) int {
-		if idx, ok := locIdxMap[loc]; ok {
-			return idx
-		}
-		idx := len(locTable)
-		locTable = append(locTable, loc)
-		locIdxMap[loc] = idx
-		return idx
-	}
+// A rawVisitor receives what [rawBuffer.walk] decodes. For each recorded
+// warp segment, walk calls segment, then marker and rng for the segment's
+// events in order, then lifetime at most once.
+type rawVisitor struct {
+	segment  func(loc Location, gridID int)
+	marker   func(m Marker)
+	rng      func(r Range, name string) error
+	lifetime func(w WarpLifetime)
+}
 
-	launch := Launch{
-		ContextID:     info.ContextID,
-		GridID:        info.GridID,
-		KernelName:    info.KernelName,
-		GridDimX:      grid[0],
-		GridDimY:      grid[1],
-		GridDimZ:      grid[2],
-		BlockDimX:     block[0],
-		BlockDimY:     block[1],
-		BlockDimZ:     block[2],
-		Ranges:        []Range{},
-		Markers:       []Marker{},
-		WarpLifetimes: []WarpLifetime{},
-	}
+// An openRange is a range whose start or push walk has read and whose end
+// or pop it has not.
+type openRange struct {
+	eventID        uint16
+	eventIdx       int
+	nameIdx        int
+	rangeType      RangeType
+	startTs        uint64
+	payloadType    PayloadType
+	payloadVal     Payload
+	internalEvents []InternalEvent
+	closed         bool
+}
 
-	type openRange struct {
-		eventID        uint16
-		eventIdx       int
-		nameIdx        int
-		rangeType      RangeType
-		startTs        uint64
-		payloadType    PayloadType
-		payloadVal     Payload
-		internalEvents []InternalEvent
-		closed         bool
-	}
-
+// walk decodes r's warp segments for v and returns the number of events
+// dropped by segments that overflowed. It reuses its per-segment state, so
+// its allocations do not grow with the number of segments.
+func (r *rawBuffer) walk(v rawVisitor) (uint64, error) {
+	b, numSegments, maxEvents := r.b, r.numSegments, r.maxEvents
+	le := binary.LittleEndian
 	eventsBaseOff := iketBufferHeaderSize + numSegments*iketWarpSegmentSize
 	var totalDropped uint64
 	nextRangeID := 0
-	seenGridID := false
+
+	// Per-segment state: open ranges by index into opens, which every
+	// segment starts empty.
+	var opens []openRange
+	var pushStack, openOrder []int
+	startEndOpen := make(map[uint16][]int)
 
 	for s := range numSegments {
 		segOff := iketBufferHeaderSize + s*iketWarpSegmentSize
@@ -483,11 +606,6 @@ func Decode(b []byte, info LaunchInfo) (*Trace, error) {
 		if smIDPlus1 > 0 {
 			smID = int(smIDPlus1 - 1)
 		}
-		if !seenGridID && launch.GridID == 0 && gridID != 0 {
-			launch.GridID = gridID
-			seenGridID = true
-		}
-
 		loc := Location{
 			SMID:   smID,
 			TPCID:  tpcID,
@@ -495,7 +613,7 @@ func Decode(b []byte, info LaunchInfo) (*Trace, error) {
 			CTAID:  [3]int{ctaX, ctaY, ctaZ},
 			WarpID: warpID,
 		}
-		locIdx := internLoc(loc)
+		v.segment(loc, gridID)
 
 		used := min(int(usedAttempted), maxEvents)
 		dropped := uint64(overflow)
@@ -506,13 +624,11 @@ func Decode(b []byte, info LaunchInfo) (*Trace, error) {
 		}
 		totalDropped += dropped
 
-		var pushStack []*openRange
-		startEndOpen := make(map[uint16][]*openRange)
-		var openOrder []*openRange
-
+		opens, pushStack, openOrder = opens[:0], pushStack[:0], openOrder[:0]
+		clear(startEndOpen)
 		currentInnermost := func() *openRange {
 			for len(openOrder) > 0 {
-				top := openOrder[len(openOrder)-1]
+				top := &opens[openOrder[len(openOrder)-1]]
 				if !top.closed {
 					return top
 				}
@@ -529,7 +645,7 @@ func Decode(b []byte, info LaunchInfo) (*Trace, error) {
 			ev := b[evOff : evOff+iketRawEventSize]
 			if i >= used {
 				if !zero(ev) {
-					return nil, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) slot %d past used=%d is not zero", s, loc.CTAID, warpID, i, used)
+					return 0, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) slot %d past used=%d is not zero", s, loc.CTAID, warpID, i, used)
 				}
 				continue
 			}
@@ -542,13 +658,13 @@ func Decode(b []byte, info LaunchInfo) (*Trace, error) {
 			payloadBits := le.Uint64(ev[16:])
 
 			if (sealed & 0xffffff00) != iketEventSealMask {
-				return nil, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d is unsealed (%#x)", s, loc.CTAID, warpID, i, sealed)
+				return 0, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d is unsealed (%#x)", s, loc.CTAID, warpID, i, sealed)
 			}
 			rangeType := RangeType(sealed & 0xff)
 
 			pType, pVal, err := decodeRawPayload(rawPType, payloadBits)
 			if err != nil {
-				return nil, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d: %w", s, loc.CTAID, warpID, i, err)
+				return 0, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d: %w", s, loc.CTAID, warpID, i, err)
 			}
 
 			if !hasEvTs {
@@ -561,15 +677,14 @@ func Decode(b []byte, info LaunchInfo) (*Trace, error) {
 
 			switch pos {
 			case EventPosNone:
-				nameIdx, err := resolveName(eventID)
+				nameIdx, err := r.name(eventID)
 				if err != nil {
-					return nil, err
+					return 0, err
 				}
-				launch.Markers = append(launch.Markers, Marker{
+				v.marker(Marker{
 					MarkerNameIdx: nameIdx,
 					Timestamp:     ts,
 					Color:         0,
-					LocIdx:        locIdx,
 					PayloadType:   pType,
 					PayloadVal:    pVal,
 				})
@@ -577,7 +692,7 @@ func Decode(b []byte, info LaunchInfo) (*Trace, error) {
 			case EventPosInternal:
 				active := currentInnermost()
 				if active == nil {
-					return nil, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d: internal event %d outside any open range", s, loc.CTAID, warpID, i, eventID)
+					return 0, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d: internal event %d outside any open range", s, loc.CTAID, warpID, i, eventID)
 				}
 				active.internalEvents = append(active.internalEvents, InternalEvent{
 					Timestamp: ts,
@@ -586,17 +701,17 @@ func Decode(b []byte, info LaunchInfo) (*Trace, error) {
 
 			case EventPosStart:
 				if eventID == EventPop {
-					return nil, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d: reserved pop event id %d used in range start/push", s, loc.CTAID, warpID, i, eventID)
+					return 0, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d: reserved pop event id %d used in range start/push", s, loc.CTAID, warpID, i, eventID)
 				}
-				nameIdx, err := resolveName(eventID)
+				nameIdx, err := r.name(eventID)
 				if err != nil {
-					return nil, err
+					return 0, err
 				}
 				rt := rangeType
 				if rt == RangeInvalid {
 					rt = RangeStartEnd
 				}
-				or := &openRange{
+				opens = append(opens, openRange{
 					eventID:        eventID,
 					eventIdx:       i,
 					nameIdx:        nameIdx,
@@ -605,12 +720,13 @@ func Decode(b []byte, info LaunchInfo) (*Trace, error) {
 					payloadType:    pType,
 					payloadVal:     pVal,
 					internalEvents: []InternalEvent{},
-				}
-				openOrder = append(openOrder, or)
+				})
+				idx := len(opens) - 1
+				openOrder = append(openOrder, idx)
 				if rt == RangePushPop {
-					pushStack = append(pushStack, or)
+					pushStack = append(pushStack, idx)
 				} else {
-					startEndOpen[eventID] = append(startEndOpen[eventID], or)
+					startEndOpen[eventID] = append(startEndOpen[eventID], idx)
 				}
 
 			case EventPosEnd:
@@ -618,37 +734,25 @@ func Decode(b []byte, info LaunchInfo) (*Trace, error) {
 				if rawPType == PayloadCycles {
 					cycles = payloadBits
 				}
+				var or *openRange
+				rt := RangeStartEnd
 				if eventID == EventPop || rangeType == RangePushPop {
 					if len(pushStack) == 0 {
-						return nil, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d: unbalanced range_pop with empty stack", s, loc.CTAID, warpID, i)
+						return 0, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d: unbalanced range_pop with empty stack", s, loc.CTAID, warpID, i)
 					}
-					or := pushStack[len(pushStack)-1]
+					or = &opens[pushStack[len(pushStack)-1]]
 					pushStack = pushStack[:len(pushStack)-1]
 					or.closed = true
 					if ts < or.startTs {
-						return nil, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d: range_pop timestamp %d < push timestamp %d", s, loc.CTAID, warpID, i, ts, or.startTs)
+						return 0, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d: range_pop timestamp %d < push timestamp %d", s, loc.CTAID, warpID, i, ts, or.startTs)
 					}
-					launch.Ranges = append(launch.Ranges, Range{
-						RangeID:        nextRangeID,
-						RangeNameIdx:   or.nameIdx,
-						RangeColor:     0,
-						RangeScope:     ScopeIntraWarp,
-						RangeType:      RangePushPop,
-						StartTs:        or.startTs,
-						EndTs:          ts,
-						Cycles:         cycles,
-						InternalEvents: or.internalEvents,
-						WarpLocIdxs:    []int{locIdx},
-						PayloadType:    or.payloadType,
-						PayloadVal:     or.payloadVal,
-					})
-					nextRangeID++
+					rt = RangePushPop
 				} else {
 					q := startEndOpen[eventID]
 					if len(q) == 0 {
-						return nil, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d: unmatched range_end for event id %d", s, loc.CTAID, warpID, i, eventID)
+						return 0, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d: unmatched range_end for event id %d", s, loc.CTAID, warpID, i, eventID)
 					}
-					or := q[0]
+					or = &opens[q[0]]
 					if len(q) == 1 {
 						delete(startEndOpen, eventID)
 					} else {
@@ -656,39 +760,41 @@ func Decode(b []byte, info LaunchInfo) (*Trace, error) {
 					}
 					or.closed = true
 					if rawPType != PayloadCycles && or.payloadType != pType {
-						return nil, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d: range_end for event id %d has payloadType %d, want %d from range_start",
+						return 0, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d: range_end for event id %d has payloadType %d, want %d from range_start",
 							s, loc.CTAID, warpID, i, eventID, pType, or.payloadType)
 					}
 					if ts < or.startTs {
-						return nil, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d: range_end timestamp %d < start timestamp %d", s, loc.CTAID, warpID, i, ts, or.startTs)
+						return 0, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d: range_end timestamp %d < start timestamp %d", s, loc.CTAID, warpID, i, ts, or.startTs)
 					}
-					launch.Ranges = append(launch.Ranges, Range{
-						RangeID:        nextRangeID,
-						RangeNameIdx:   or.nameIdx,
-						RangeColor:     0,
-						RangeScope:     ScopeIntraWarp,
-						RangeType:      RangeStartEnd,
-						StartTs:        or.startTs,
-						EndTs:          ts,
-						Cycles:         cycles,
-						InternalEvents: or.internalEvents,
-						WarpLocIdxs:    []int{locIdx},
-						PayloadType:    or.payloadType,
-						PayloadVal:     or.payloadVal,
-					})
-					nextRangeID++
 				}
+				err := v.rng(Range{
+					RangeID:        nextRangeID,
+					RangeNameIdx:   or.nameIdx,
+					RangeColor:     0,
+					RangeScope:     ScopeIntraWarp,
+					RangeType:      rt,
+					StartTs:        or.startTs,
+					EndTs:          ts,
+					Cycles:         cycles,
+					InternalEvents: or.internalEvents,
+					PayloadType:    or.payloadType,
+					PayloadVal:     or.payloadVal,
+				}, r.strings[or.nameIdx])
+				if err != nil {
+					return 0, err
+				}
+				nextRangeID++
 
 			case EventPosStartEnd:
-				nameIdx, err := resolveName(eventID)
+				nameIdx, err := r.name(eventID)
 				if err != nil {
-					return nil, err
+					return 0, err
 				}
 				rt := rangeType
 				if rt == RangeInvalid {
 					rt = RangeStartEnd
 				}
-				launch.Ranges = append(launch.Ranges, Range{
+				err = v.rng(Range{
 					RangeID:        nextRangeID,
 					RangeNameIdx:   nameIdx,
 					RangeColor:     0,
@@ -697,20 +803,22 @@ func Decode(b []byte, info LaunchInfo) (*Trace, error) {
 					StartTs:        ts,
 					EndTs:          ts,
 					InternalEvents: []InternalEvent{},
-					WarpLocIdxs:    []int{locIdx},
 					PayloadType:    pType,
 					PayloadVal:     pVal,
-				})
+				}, r.strings[nameIdx])
+				if err != nil {
+					return 0, err
+				}
 				nextRangeID++
 
 			default:
-				return nil, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d: invalid EventPos %d", s, loc.CTAID, warpID, i, pos)
+				return 0, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d: invalid EventPos %d", s, loc.CTAID, warpID, i, pos)
 			}
 		}
 
 		if len(pushStack) > 0 {
-			top := pushStack[len(pushStack)-1]
-			return nil, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d: unclosed range_push for event id %d (%d open on stack)",
+			top := opens[pushStack[len(pushStack)-1]]
+			return 0, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d: unclosed range_push for event id %d (%d open on stack)",
 				s, loc.CTAID, warpID, top.eventIdx, top.eventID, len(pushStack))
 		}
 		if len(startEndOpen) > 0 {
@@ -719,8 +827,8 @@ func Decode(b []byte, info LaunchInfo) (*Trace, error) {
 				ids = append(ids, id)
 			}
 			slices.Sort(ids)
-			first := startEndOpen[ids[0]][0]
-			return nil, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d: unclosed range_start for event id %d",
+			first := opens[startEndOpen[ids[0]][0]]
+			return 0, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d: unclosed range_start for event id %d",
 				s, loc.CTAID, warpID, first.eventIdx, first.eventID)
 		}
 
@@ -735,40 +843,13 @@ func Decode(b []byte, info LaunchInfo) (*Trace, error) {
 			}
 		}
 		if wlEnd < wlStart {
-			return nil, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d): warpEndTs %d < warpStartTs %d", s, loc.CTAID, warpID, wlEnd, wlStart)
+			return 0, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d): warpEndTs %d < warpStartTs %d", s, loc.CTAID, warpID, wlEnd, wlStart)
 		}
 		if wlStart > 0 || wlEnd > 0 || hasEvTs {
-			launch.WarpLifetimes = append(launch.WarpLifetimes, WarpLifetime{
-				StartTs: wlStart,
-				EndTs:   wlEnd,
-				LocIdx:  locIdx,
-			})
+			v.lifetime(WarpLifetime{StartTs: wlStart, EndTs: wlEnd})
 		}
 	}
-
-	if stringTable == nil {
-		stringTable = []string{}
-	}
-	if locTable == nil {
-		locTable = []Location{}
-	}
-	it := &Trace{
-		StringTable:   stringTable,
-		LocationTable: locTable,
-		Launches:      []Launch{launch},
-		Flags:         flags,
-	}
-	if flags != 0 {
-		it.XLib = &LibExt{Flags: flags}
-	}
-
-	if totalDropped > 0 {
-		return it, &DropError{Dropped: totalDropped}
-	}
-	if len(launch.Ranges) == 0 && len(launch.Markers) == 0 && len(launch.WarpLifetimes) == 0 {
-		return nil, ErrNoEvents
-	}
-	return it, nil
+	return totalDropped, nil
 }
 
 func decodeRawPayload(pt PayloadType, bits uint64) (PayloadType, Payload, error) {
