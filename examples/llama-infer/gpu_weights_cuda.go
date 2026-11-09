@@ -110,7 +110,7 @@ func (w *GPUModelWeights) WeightBytes() int {
 	if w == nil {
 		return 0
 	}
-	n := w.EmbedTokens.Bytes() + w.Norm.Bytes()
+	n := w.EmbedTokens.Bytes() + w.Norm.Bytes() + w.fp8w.bytes()
 	if w.LMHead.Ptr() != w.EmbedTokens.Ptr() {
 		n += w.LMHead.Bytes()
 	}

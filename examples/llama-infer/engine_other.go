@@ -472,8 +472,18 @@ func GetOrCompileCudaEngine(cfg Config) (_ *ModelEngine, resultErr error) {
 	var weights *ModelWeights
 	var retained *RetainedModel
 	var tokenizer Tokenizer
+	// An fp8 checkpoint load streams into the serving step's layout (see
+	// loadFP8Weights) rather than holding the model in host memory.
+	fp8Serve := cfg.Precision == "fp8" || cfg.Precision == "FP8"
 	if cfg.ModelPath != "" {
-		loadedW, loadedCfg, err := LoadRetainedModel(cfg.ModelPath)
+		var loadedW *RetainedModel
+		var loadedCfg *ModelConfig
+		var err error
+		if fp8Serve {
+			loadedCfg, err = LoadModelConfig(cfg.ModelPath)
+		} else if loadedW, loadedCfg, err = LoadRetainedModel(cfg.ModelPath); err != nil && fp8CheckpointError(err) {
+			err = fmt.Errorf("%w; serve an fp8 checkpoint with -precision fp8", err)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("load model %q: %w", cfg.ModelPath, err)
 		}
@@ -497,7 +507,6 @@ func GetOrCompileCudaEngine(cfg Config) (_ *ModelEngine, resultErr error) {
 	// The device weight dtype is selected explicitly and never inferred. A
 	// checkpoint stored in half precision still uploads as float32 unless the
 	// caller asked for a half mode, so no run silently changes precision.
-	fp8Serve := cfg.Precision == "fp8" || cfg.Precision == "FP8"
 	precision := cfg.Precision
 	if fp8Serve {
 		precision = "bf16"
@@ -509,7 +518,9 @@ func GetOrCompileCudaEngine(cfg Config) (_ *ModelEngine, resultErr error) {
 
 	var consumption CheckpointReceipt
 	memory := new(cudamem.Tracker)
-	if retained != nil {
+	if fp8Serve && cfg.ModelPath != "" {
+		gpuWeights, consumption, err = loadFP8Weights(dev, memory, cfg.ModelPath, &mCfg)
+	} else if retained != nil {
 		consumption = retained.Consumption
 		gpuWeights, err = UploadRetainedModelToGPUAs(dev, memory, retained, &mCfg, weightDType)
 		retained = nil

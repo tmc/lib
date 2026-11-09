@@ -167,6 +167,9 @@ func gpuForwardBatchKV(ctx context.Context, eng *ModelEngine, sp *GPUBatchScratc
 	if ctx == nil || eng == nil || sp == nil || len(tokens) == 0 || len(tokens) != len(caches) || len(tokens) != len(positions) || len(tokens) > sp.capacity {
 		return nil, stats, errors.New("cuda batch decode: invalid batch")
 	}
+	if err := eng.weights.checkForward(); err != nil {
+		return nil, stats, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, stats, err
 	}

@@ -224,6 +224,9 @@ type serveLayer struct {
 	inNorm, postNorm                         driver.DevicePtr
 	qkv, o, gateUp, down                     driver.DevicePtr
 	qkvScale, oScale, gateUpScale, downScale driver.DevicePtr
+	// inMinW and postMinW are the smoothing floors of the two fp8
+	// RMSNorms: 0 when the projections after them carry no norm gains.
+	inMinW, postMinW float32
 }
 
 // A servePlan is one cuBLASLt bfloat16 multiply D[m,n] = X[m,k] W[n,k]^T
@@ -454,7 +457,9 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 		qkvFP8, oFP8, guFP8 cudamem.Slice[byte]
 		downFP8, headFP8    cudamem.Slice[byte]
 	)
-	if s.fp8 {
+	if s.fp8 && w.fp8w != nil {
+		s.allocFP8Activations(a, R, h, qDim, inter)
+	} else if s.fp8 {
 		numW := 4 + cfg.NumHiddenLayers*(qkvDim+2*h+2*inter) + vocab
 		s.normXFP8 = cudamem.AllocIn[byte](a, "serve-norm-x-fp8", R*h)
 		s.attnFP8 = cudamem.AllocIn[byte](a, "serve-attn-fp8", R*qDim)
@@ -522,7 +527,14 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 		}
 		return scale.Ptr(), nil
 	}
-	for i, l := range w.Layers {
+	layers := w.Layers
+	if s.fp8 && w.fp8w != nil {
+		if err := s.adoptFP8(w); err != nil {
+			return nil, fmt.Errorf("serve step: %w", err)
+		}
+		layers = nil
+	}
+	for i, l := range layers {
 		q := qkvW
 		if !s.fp8 {
 			q = qkvW.Slice(i*qkvDim*h, (i+1)*qkvDim*h)
@@ -557,6 +569,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 		}
 		var sl serveLayer
 		sl.inNorm, sl.postNorm = l.InputNorm.Ptr(), l.PostNorm.Ptr()
+		sl.inMinW, sl.postMinW = serveFP8SmoothMinW, serveFP8SmoothMinW
 		err := dev.WithContext(func() error {
 			qDst := qkvFP8.Slice(i*qkvDim*h, (i+1)*qkvDim*h)
 			oDst := oFP8.Slice(i*h*qDim, (i+1)*h*qDim)
@@ -583,7 +596,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 		}
 		s.layers = append(s.layers, sl)
 	}
-	if s.fp8 {
+	if s.fp8 && w.fp8w == nil {
 		err := dev.WithContext(func() error {
 			var err error
 			if s.headScale, err = quantW(w.LMHead.half, 0, 0, headFP8, vocab, h); err != nil {
@@ -1329,7 +1342,7 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 			postResW = l.oScale
 		}
 		ops = append(ops,
-			normOp("norm", m, noRows, inRes, inResW, l.inNorm, serveFP8SmoothMinW, s.xScales),
+			normOp("norm", m, noRows, inRes, inResW, l.inNorm, l.inMinW, s.xScales),
 			serveOp{"qkv", func() error {
 				if s.fp8 {
 					return s.gemmAt(i*4+0, s.qkvP[m], s.normXFP8.Ptr(), l.qkv, s.qkv.Ptr())
@@ -1376,7 +1389,7 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 				}
 				return s.gemmAt(i*4+1, s.oP[m], s.attn.Ptr(), l.o, s.x.Ptr())
 			}},
-			normOp("norm", m, noRows, postRes, postResW, l.postNorm, serveFP8SmoothMinW, s.xScales),
+			normOp("norm", m, noRows, postRes, postResW, l.postNorm, l.postMinW, s.xScales),
 			serveOp{"gate-up", func() error {
 				if s.fp8 {
 					return s.gemmAt(i*4+2, s.guP[m], s.normXFP8.Ptr(), l.gateUp, s.gu.Ptr())

@@ -43,6 +43,9 @@ type GPUModelWeights struct {
 	mx *mxfp4Weights
 	// fp8 selects E4M3 projections in serveStep when Precision is "fp8".
 	fp8 bool
+	// fp8w holds the projections in E4M3 when they were loaded by
+	// loadFP8Weights, which leaves the bfloat16 projections above empty.
+	fp8w *fp8Weights
 }
 
 // Free releases all model parameter storage. It is safe to call more than once.
@@ -336,6 +339,9 @@ func gpuForwardPassBody(
 	stream *cuda.Stream,
 	counter *cudalaunch.Counter,
 ) error {
+	if err := gpuW.checkForward(); err != nil {
+		return err
+	}
 	headDim := cfg.HeadDim()
 	qHeads := cfg.NumAttentionHeads
 	kvHeads := cfg.NumKeyValueHeads
