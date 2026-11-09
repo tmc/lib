@@ -142,7 +142,7 @@ func TestReductionBytecodeFloatConversion(t *testing.T) {
 		}
 		bad := bytes.Clone(body)
 		bad[5] = 1 // rounding_mode = zero
-		if ops, err := decodeASTBody(bad, bm.Types, bm.Constants, bm.Functions[0].Signature); ops != nil || err == nil {
+		if ops, err := decodeASTBody(bad, bm.Types, bm.Constants, bm.Functions[0].Signature, bm.Version); ops != nil || err == nil {
 			t.Fatal("decoded ftof with a directed rounding mode")
 		}
 	}

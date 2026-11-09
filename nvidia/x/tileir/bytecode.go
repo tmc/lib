@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 )
 
 // Magic header bytes for CUDA Tile IR bytecode files.
@@ -46,6 +47,20 @@ const (
 	FuncKindKernel        uint8 = 0x02
 	FuncHasOptHints       uint8 = 0x04
 )
+
+// From version 13.5 a function table entry has the form layout
+// (cuda-tile v13.5.0 lib/Bytecode/Writer/BytecodeWriter.cpp:1550-1640):
+// flags bits 3:2 are a form, which reclaims FuncHasOptHints; a kernel always
+// carries its optimization hints and every function its argument attributes,
+// each as a self-contained attribute after the location index. The encoder
+// writes only the empty values. Tags are from BytecodeAttrOpcodes.td:48-53.
+var (
+	funcFormVersion = BytecodeVersion{Major: 13, Minor: 5}
+	emptyOptHints   = []byte{11, 0} // OptimizationHints tag, empty dictionary
+	emptyArgAttrs   = []byte{6, 0}  // Array tag, no elements
+)
+
+const funcFormMask uint8 = 0x0c
 
 // OpcodeNumbers maps known Tile IR operation mnemonics to their numeric opcodes.
 var OpcodeNumbers = func() map[string]uint32 {
@@ -605,7 +620,9 @@ func parseFunctionSection(payload []byte, strTable []string, typeTable []Type, c
 		}
 		flags := payload[c.off]
 		c.off++
-		if flags & ^uint8(FuncVisibilityPrivate|FuncKindKernel|FuncHasOptHints) != 0 {
+		form := versionAtLeast(version, funcFormVersion)
+		if flags & ^uint8(FuncVisibilityPrivate|FuncKindKernel|FuncHasOptHints|funcFormMask) != 0 ||
+			!form && flags&funcFormMask&^FuncHasOptHints != 0 {
 			return nil, errors.New("invalid function flags")
 		}
 		if flags&FuncKindKernel != 0 && len(sig.Results) != 0 {
@@ -615,7 +632,21 @@ func parseFunctionSection(payload []byte, strTable []string, typeTable []Type, c
 		if err != nil || location > uint64(int(^uint(0)>>1)) {
 			return nil, errors.New("invalid function location index")
 		}
-		if flags&FuncHasOptHints != 0 {
+		if form {
+			if flags&funcFormMask != 0 {
+				return nil, astUnsupported("function form 0x%x", flags&funcFormMask)
+			}
+			if flags&FuncKindKernel != 0 {
+				if !bytes.HasPrefix(payload[c.off:], emptyOptHints) {
+					return nil, astUnsupported("function optimization hints")
+				}
+				c.off += len(emptyOptHints)
+			}
+			if !bytes.HasPrefix(payload[c.off:], emptyArgAttrs) {
+				return nil, astUnsupported("function argument attributes")
+			}
+			c.off += len(emptyArgAttrs)
+		} else if flags&FuncHasOptHints != 0 {
 			return nil, astUnsupported("function optimization hints")
 		}
 		length, err := c.uint()
@@ -630,12 +661,12 @@ func parseFunctionSection(payload []byte, strTable []string, typeTable []Type, c
 			IsPrivate: flags&FuncVisibilityPrivate != 0,
 			LocIndex:  int(location), BodyBytes: body,
 		}
-		if version.Major != 13 || version.Minor != 4 || version.Tag != 0 {
+		if !astVersion(version) {
 			bfn.BodyDecodeError = astUnsupported("body version %s", version)
 		} else if bfn.IsPrivate || location != 0 {
 			bfn.BodyDecodeError = astUnsupported("private function or debug location")
 		} else {
-			bfn.Operations, bfn.BodyDecodeError = decodeASTBody(body, typeTable, constants, sig)
+			bfn.Operations, bfn.BodyDecodeError = decodeASTBody(body, typeTable, constants, sig, version)
 			if bfn.BodyDecodeError == nil && hasMemoryOps(bfn.Operations) && !bfn.IsEntry {
 				return nil, astUnsupported("memory route requires kernel entry")
 			}
@@ -732,7 +763,7 @@ func EncodeBytecode(bm *BytecodeModule) ([]byte, error) {
 
 	// 3. Function section (SectionFunc = 0x02)
 	if len(bm.Functions) > 0 {
-		funcPayload, err := encodeFunctionSection(bm.Functions, bm.Strings, bm.Types)
+		funcPayload, err := encodeFunctionSection(bm.Functions, bm.Strings, bm.Types, fileVersion)
 		if err != nil {
 			return nil, err
 		}
@@ -1015,7 +1046,7 @@ func typeEqual(a, b Type) bool {
 	return a.String() == b.String()
 }
 
-func encodeFunctionSection(fns []*BytecodeFunction, strTable []string, typeTable []Type) ([]byte, error) {
+func encodeFunctionSection(fns []*BytecodeFunction, strTable []string, typeTable []Type, version BytecodeVersion) ([]byte, error) {
 	payload := appendVarInt(nil, uint64(len(fns)))
 	for _, fn := range fns {
 		if fn == nil {
@@ -1045,6 +1076,12 @@ func encodeFunctionSection(fns []*BytecodeFunction, strTable []string, typeTable
 		payload = appendVarInt(payload, uint64(fn.SignatureIndex))
 		payload = append(payload, fn.EntryFlag)
 		payload = appendVarInt(payload, uint64(fn.LocIndex))
+		if versionAtLeast(version, funcFormVersion) {
+			if fn.EntryFlag&FuncKindKernel != 0 {
+				payload = append(payload, emptyOptHints...)
+			}
+			payload = append(payload, emptyArgAttrs...)
+		}
 
 		bodyBytes := fn.BodyBytes
 		if len(bodyBytes) == 0 {
@@ -1107,22 +1144,58 @@ func registerString(pool *[]string, s string) int {
 // operation encoding needed to assemble an executable module.
 var ErrUnsupportedASTEncoding = errors.New("tileir: AST bytecode encoding is unsupported")
 
+// DefaultBytecodeVersion is the version Module.ToBytecode and
+// Module.EncodeBytecode write: 13.4, which both the CUDA 13.4 and 13.5
+// tileiras read. A 13.4 tileiras refuses a 13.5 file.
+var DefaultBytecodeVersion = BytecodeVersion{Major: 13, Minor: 4}
+
 // ToBytecode serializes the supported straight-line numeric, token, vector and
-// pointer-memory subset at bytecode version 13.4. It preserves typed SSA operands,
+// pointer-memory subset at DefaultBytecodeVersion. It preserves typed SSA operands,
 // constant bits, supported attributes and function return types. It refuses
 // constructs outside this subset, including nested regions, attention, globals,
 // debug locations and unknown attributes. Module names, comments and SSA spelling
 // are not wire identities.
 func (m *Module) ToBytecode() (*BytecodeModule, error) {
-	return astModule(m)
+	return astModule(m, DefaultBytecodeVersion)
+}
+
+// ToBytecodeVersion is like ToBytecode but writes bytecode version v, which
+// must be one of ASTBytecodeVersions. It refuses an operation or attribute
+// that v does not contain.
+func (m *Module) ToBytecodeVersion(v BytecodeVersion) (*BytecodeModule, error) {
+	return astModule(m, v)
 }
 
 // EncodeBytecode encodes the complete supported AST subset, or returns no bytes
 // and an error. The package function separately preserves decoded raw bodies.
 func (m *Module) EncodeBytecode() ([]byte, error) {
-	bm, err := m.ToBytecode()
+	return m.EncodeBytecodeVersion(DefaultBytecodeVersion)
+}
+
+// EncodeBytecodeVersion is like EncodeBytecode but writes bytecode version v.
+// ChooseBytecodeVersion picks v for a given tileiras.
+func (m *Module) EncodeBytecodeVersion(v BytecodeVersion) ([]byte, error) {
+	bm, err := astModule(m, v)
 	if err != nil {
 		return nil, err
 	}
 	return EncodeBytecode(bm)
+}
+
+// ASTBytecodeVersions returns the bytecode versions Module.EncodeBytecodeVersion
+// writes, oldest first.
+func ASTBytecodeVersions() []BytecodeVersion {
+	return slices.Clone(astVersions)
+}
+
+// ChooseBytecodeVersion returns the newest version in ASTBytecodeVersions that
+// a reader lists in readable, such as the output of tileiras
+// --list-versions ("13.4", "13.5").
+func ChooseBytecodeVersion(readable []string) (BytecodeVersion, error) {
+	for _, v := range slices.Backward(astVersions) {
+		if slices.Contains(readable, v.String()) {
+			return v, nil
+		}
+	}
+	return BytecodeVersion{}, fmt.Errorf("tileir: no common bytecode version: reader has %q, encoder writes %v", readable, astVersions)
 }

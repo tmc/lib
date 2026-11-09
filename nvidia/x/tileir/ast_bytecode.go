@@ -148,14 +148,32 @@ func astResultType(op *Operation) (Type, error) {
 	return t, nil
 }
 
-func astModule(m *Module) (*BytecodeModule, error) {
+// astVersions are the bytecode versions the AST encoder writes, oldest
+// first. Function bodies in its subset are the same bytes in both; the
+// function table entry differs (see funcFormVersion), and a file's version
+// decides which operations and attributes it may contain.
+var astVersions = []BytecodeVersion{{Major: 13, Minor: 4}, {Major: 13, Minor: 5}}
+
+func astVersion(v BytecodeVersion) bool {
+	for _, w := range astVersions {
+		if v == w {
+			return true
+		}
+	}
+	return false
+}
+
+func astModule(m *Module, version BytecodeVersion) (*BytecodeModule, error) {
 	if m == nil {
 		return nil, fmt.Errorf("tileir: nil module")
+	}
+	if !astVersion(version) {
+		return nil, astUnsupported("bytecode version %s", version)
 	}
 	if len(m.Globals) != 0 || len(m.Locations) != 0 {
 		return nil, astUnsupported("global or debug sections")
 	}
-	bm := &BytecodeModule{Version: BytecodeVersion{Major: 13, Minor: 4}, Producer: m.Producer}
+	bm := &BytecodeModule{Version: version, Producer: m.Producer}
 	if m.Producer != "" {
 		registerString(&bm.Strings, m.Producer)
 	}
@@ -231,6 +249,9 @@ func astModule(m *Module) (*BytecodeModule, error) {
 			if !ok || spec.NumRegions != 0 || (spec.AttrSegments && !memoryOp(op.OpCode)) {
 				return nil, astUnsupported("encoding shape for %q", op.OpCode)
 			}
+			if !versionAtLeast(version, spec.Since) {
+				return nil, astUnsupported("%s requires bytecode version %s, writing %s", op.OpCode, spec.Since, version)
+			}
 			if len(op.Results) != spec.NumResults || (name == "return") != (i == len(fn.Operations)-1) {
 				return nil, astUnsupported("result arity or misplaced return in %s", op.OpCode)
 			}
@@ -260,7 +281,7 @@ func astModule(m *Module) (*BytecodeModule, error) {
 			if memoryOp(op.OpCode) {
 				bfn.BodyBytes, err = encodeMemoryAttrs(bfn.BodyBytes, op, attrs, values, valueTypes)
 			} else {
-				bfn.BodyBytes, err = encodeASTAttrs(bfn.BodyBytes, spec, attrs, result, bm)
+				bfn.BodyBytes, err = encodeASTAttrs(bfn.BodyBytes, spec, attrs, result, bm, version)
 			}
 			if err != nil {
 				return nil, fmt.Errorf("function %s op %d: %w", fn.Name, i, err)
@@ -302,7 +323,7 @@ func astModule(m *Module) (*BytecodeModule, error) {
 				return nil, astUnsupported("token %s must have exactly one consumer", name)
 			}
 		}
-		bfn.Operations, err = decodeASTBody(bfn.BodyBytes, bm.Types, bm.Constants, sig)
+		bfn.Operations, err = decodeASTBody(bfn.BodyBytes, bm.Types, bm.Constants, sig, version)
 		if err != nil {
 			return nil, err
 		}
@@ -487,11 +508,16 @@ func astResultCountField(spec opSpec) bool {
 	return false
 }
 
-func encodeASTAttrs(body []byte, spec opSpec, attrs map[string]string, result Type, bm *BytecodeModule) ([]byte, error) {
+func encodeASTAttrs(body []byte, spec opSpec, attrs map[string]string, result Type, bm *BytecodeModule, version BytecodeVersion) ([]byte, error) {
 	for name := range attrs {
 		found := false
 		for _, a := range spec.Attributes {
-			found = found || a.Name == name
+			if a.Name == name {
+				found = true
+				if !versionAtLeast(version, a.Since) {
+					return nil, astUnsupported("attribute %s requires bytecode version %s, writing %s", name, a.Since, version)
+				}
+			}
 		}
 		if !found {
 			return nil, astUnsupported("unknown attribute %q", name)
@@ -512,7 +538,7 @@ func encodeASTAttrs(body []byte, spec opSpec, attrs map[string]string, result Ty
 	}
 	for _, a := range spec.Attributes {
 		value, present := attrs[a.Name]
-		if a.Unit || (a.Optional && !present) {
+		if a.Unit || (a.Optional && !present) || !versionAtLeast(version, a.Since) {
 			continue
 		}
 		if !present {
@@ -728,7 +754,10 @@ func (c *astCursor) uint() (uint64, error) {
 	return value, nil
 }
 
-func decodeASTBody(body []byte, types []Type, constants [][]byte, signature Type) ([]*Operation, error) {
+func decodeASTBody(body []byte, types []Type, constants [][]byte, signature Type, version BytecodeVersion) ([]*Operation, error) {
+	if !astVersion(version) {
+		return nil, astUnsupported("body version %s", version)
+	}
 	sig, ok := signature.(*FunctionType)
 	if !ok || sig == nil {
 		return nil, astUnsupported("function signature type")
@@ -757,6 +786,9 @@ func decodeASTBody(body []byte, types []Type, constants [][]byte, signature Type
 			return nil, astUnsupported("body opcode 0x%x at offset %d", code, c.off)
 		}
 		spec, _ := astOpSpec(name)
+		if !versionAtLeast(version, spec.Since) {
+			return nil, astUnsupported("%s in a version %s body", name, version)
+		}
 		if astResultCountField(spec) {
 			count, err := c.uint()
 			if err != nil || count != uint64(spec.NumResults) {
@@ -794,7 +826,7 @@ func decodeASTBody(body []byte, types []Type, constants [][]byte, signature Type
 		}
 		var attrs []string
 		for i, a := range spec.Attributes {
-			if a.Optional && !a.Unit && memoryOp(name) {
+			if a.Optional && !a.Unit && memoryOp(name) || !versionAtLeast(version, a.Since) {
 				continue
 			}
 			if a.Unit {
