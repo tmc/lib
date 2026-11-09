@@ -205,6 +205,8 @@ func TestMultiArchMegakernelAllPlatforms(t *testing.T) {
 			"wgmma.mma_async.sync.aligned",
 			"dsmem.cluster.allreduce",
 			"eg_e2m1x4_to_bf16x4",
+			"#elif defined(__CUDA_ARCH_FEAT_SM90_ALL)",
+			"#elif defined(__CUDA_ARCH__) && (__CUDA_ARCH__ != 900)\n#error \"wgmma requires sm_90a\"\n#elif defined(__CUDA_ARCH__)\n    __trap();\n#endif",
 		},
 		TargetSM100A: {
 			"tcgen05.mma.cta_group::1.kind::mxf4nvf4.block_scale.scale_vec::2X",

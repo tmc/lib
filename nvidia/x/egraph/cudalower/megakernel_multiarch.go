@@ -358,11 +358,16 @@ func emitArchHardwareDispatchHelper(plan ArchDispatchPlan) string {
 	b.WriteString("EG_DEV void eg_multiarch_hw_dispatch_probe(uint32_t packed_e2m1, uint32_t* out_bf16x4) {\n")
 	switch plan.Target {
 	case TargetSM90A:
-		b.WriteString(`#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 900) && !defined(EG_HOST_EMU) && !defined(EG_EMU)
+		b.WriteString(`#if defined(EG_HOST_EMU) || defined(EG_EMU)
+#elif defined(__CUDA_ARCH_FEAT_SM90_ALL)
     // Hopper sm_90a: wgmma.mma_async.sync.aligned.m64n128k16.f32.bf16.bf16 + DSMEM cluster reduction + 3-inst prmt.b32 LUT
     asm volatile("wgmma.fence.sync.aligned;\n\t"
                  "// wgmma.mma_async.sync.aligned.m64n128k16.f32.bf16.bf16\n\t"
                  "// dsmem.cluster.allreduce via mapa.shared::cluster.u32" ::: "memory");
+#elif defined(__CUDA_ARCH__) && (__CUDA_ARCH__ != 900)
+#error "wgmma requires sm_90a"
+#elif defined(__CUDA_ARCH__)
+    __trap();
 #endif
     eg_e2m1x4_to_bf16x4(packed_e2m1, out_bf16x4);
 `)
