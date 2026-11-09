@@ -7,7 +7,6 @@ import (
 	"fmt"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 // ForwardKernelsCUDA is the embedded CUDA C++ source defining all transformer layer primitives.
@@ -56,14 +55,16 @@ func (gm *GPUModules) WeightDType() WeightDType { return gm.dtype }
 // KernelReport names the bound entry points and the selected dtype.
 func (gm *GPUModules) KernelReport() string { return weightKernelReport(gm.dtype) }
 
-// PTX returns the exact JIT-compiled PTX assembly string.
+// PTX returns the exact JIT-compiled PTX assembly string, or "" when the
+// kernels were loaded from a precompiled image.
 func (gm *GPUModules) PTX() string {
 	return gm.ptx
 }
 
 // CUBIN returns the native image NVRTC produced, or nil when the compiler
-// returned PTX only. It is the artifact that was loaded when it is present:
-// loadCUDAProgram prefers it.
+// returned PTX only or the kernels were loaded from a precompiled image. It
+// is the artifact that was loaded when it is present: loadCUDAProgram
+// prefers it.
 func (gm *GPUModules) CUBIN() []byte {
 	return gm.cubin
 }
@@ -85,21 +86,15 @@ func CompileGPUModulesAs(dev *cuda.Device, d WeightDType) (*GPUModules, error) {
 	if err := d.check(); err != nil {
 		return nil, err
 	}
-	opts := []nvrtcx.Option{
-		nvrtcx.WithName("llama_forward.cu"),
-		nvrtcx.WithDeviceArch(dev),
-	}
-	mod, err := nvrtcx.Compile(ForwardKernelsCUDA, opts...)
+	loaded, compiled, err := loadForwardKernels(dev)
 	if err != nil {
-		return nil, fmt.Errorf("compile forward kernels: %w", err)
+		return nil, err
 	}
 
-	loaded, err := loadCUDAProgram(dev, mod)
-	if err != nil {
-		return nil, fmt.Errorf("load module: %w", err)
+	gm := &GPUModules{mod: loaded, dtype: d}
+	if compiled != nil {
+		gm.ptx, gm.cubin = compiled.PTX(), compiled.CUBIN()
 	}
-
-	gm := &GPUModules{mod: loaded, ptx: mod.PTX(), cubin: mod.CUBIN(), dtype: d}
 	if err := bindWeightKernels(loaded, d, &gm.Kernels); err != nil {
 		return nil, finishCUDAInit(fmt.Errorf("bind forward kernels: %w", err), loaded.Close)
 	}

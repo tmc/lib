@@ -421,11 +421,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 	if s.stream, err = dev.NewStream(); err != nil {
 		return nil, fmt.Errorf("serve step: stream: %w", err)
 	}
-	compiled, err := compileServeKernels(dev, !snapshot.Tracing.RequestsEnabled && !snapshot.Tracing.IKETEnabled && snapshot.Tracing.IKETOTLPOut == "" && snapshot.Tracing.IKETPerfettoOut == "")
-	if err != nil {
-		return nil, fmt.Errorf("serve step: compile kernels: %w", err)
-	}
-	if s.mod, err = loadCUDAProgram(dev, compiled); err != nil {
+	if s.mod, err = loadServeKernels(dev, !snapshot.Tracing.RequestsEnabled && !snapshot.Tracing.IKETEnabled && snapshot.Tracing.IKETOTLPOut == "" && snapshot.Tracing.IKETPerfettoOut == ""); err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
 	if err := cudalaunch.BindOwned(s.mod, &s.k); err != nil {
