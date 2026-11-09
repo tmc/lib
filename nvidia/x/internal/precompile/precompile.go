@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/tmc/lib/nvidia/nvfatbin"
 	"github.com/tmc/lib/nvidia/nvjitlink"
 	"github.com/tmc/lib/nvidia/nvrtc"
 	"github.com/tmc/lib/nvidia/x/nvfatbinx"
@@ -60,6 +61,30 @@ func (c *Config) Sum() (string, error) {
 		}
 	}
 	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// Compiler identifies the libraries that [Config.Image] builds with: NVRTC,
+// nvJitLink when there are several sources, and nvFatbin, as in
+// "nvrtc 13.0 nvjitlink 13.0 nvfatbin 13.0". Sum excludes it, since it
+// describes the build host rather than the sources.
+func (c *Config) Compiler() (string, error) {
+	rmaj, rmin, err := nvrtc.Version()
+	if err != nil {
+		return "", fmt.Errorf("nvrtc version: %w", err)
+	}
+	s := fmt.Sprintf("nvrtc %d.%d", rmaj, rmin)
+	if len(c.Sources) > 1 {
+		lmaj, lmin, err := nvjitlink.Version()
+		if err != nil {
+			return "", fmt.Errorf("nvjitlink version: %w", err)
+		}
+		s += fmt.Sprintf(" nvjitlink %d.%d", lmaj, lmin)
+	}
+	fmaj, fmin, err := nvfatbin.Version()
+	if err != nil {
+		return "", fmt.Errorf("nvfatbin version: %w", err)
+	}
+	return s + fmt.Sprintf(" nvfatbin %d.%d", fmaj, fmin), nil
 }
 
 func (c *Config) check() error {

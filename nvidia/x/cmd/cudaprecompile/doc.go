@@ -14,7 +14,9 @@
 // for the device, or compiles the PTX for a newer device. If the image is
 // stale or unusable, the module compiles the sources with NVRTC instead, so
 // precompiling is an optimization, never a requirement. (The image is a
-// fatbin, the format nvcc produces with -fatbin.)
+// fatbin, the format nvcc produces with -fatbin.) The fallback compiles
+// for the device's native target, which carries the a suffix from compute
+// capability 9.0, as [nvrtcx.NativeTarget] describes.
 //
 // Sources and headers must be in the package directory or below it. The
 // headers embedded are the .h, .cuh, .hpp and .inl files in the directories
@@ -53,11 +55,36 @@
 //		"scale<float>". Repeatable. Needs a single source.
 //	-nolto
 //		Link several sources without link-time optimization.
+//	-exact
+//		Use the image only on devices it has machine code for exactly,
+//		such as sm_90a for compute capability 9.0, and compile for
+//		other devices. Given the same compiler, the code that runs then
+//		does not depend on whether the image was used. An image built
+//		by one NVRTC and a fallback compiled by another may differ. See
+//		[cudaprecompiled.Module.Exact]. The image has no PTX, which
+//		Exact never uses, so -ptx other than none is an error.
 //	-tag tag
-//		Embed the image only in builds with this build tag, in a second
-//		file ending in _image.go. Other builds compile at run time, and
-//		the image need not be committed.
+//		Embed the image only in builds with this build tag, or build
+//		constraint expression, in a second file ending in _image.go.
+//		That file also records the image's SHA-256 and the inputs and
+//		compiler it was built from, so the image, its digests and its
+//		compiler always travel together; the binding names only the sources and
+//		options, and does not depend on the image. Other builds
+//		compile at run time, and neither the image nor the _image.go
+//		file need be committed.
+//	-tagbinding
+//		With -tag, constrain the binding to the tag as well, so other
+//		builds have no Module and embed nothing; their code must not
+//		refer to it.
+//	-noimage
+//		With -tag, write only the binding. It needs no CUDA libraries,
+//		so a host without them can write the binding and a CUDA host
+//		can build the image later.
 //	-check
-//		Report whether the generated file is out of date, without
-//		writing it. Exits 1 if it is.
+//		Report whether the generated files are out of date, without
+//		writing them. Exits 1 if they are. It compares the inputs
+//		(sources, headers and flags) and the image's SHA-256, which the
+//		generated Module records as ImageSum and Load checks too. It
+//		does not compare compiler versions, which the generated Module
+//		records as Compiler.
 package main

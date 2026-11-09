@@ -16,6 +16,7 @@ import (
 	"strings"
 	"text/template"
 
+	"github.com/tmc/lib/nvidia/x/cudaprecompiled"
 	"github.com/tmc/lib/nvidia/x/internal/cudatool"
 	"github.com/tmc/lib/nvidia/x/internal/precompile"
 )
@@ -41,7 +42,7 @@ func (l *listFlag) Set(s string) error { *l = append(*l, s); return nil }
 type config struct {
 	out, varName, pkg, arch, ptx, std, tag string
 	include, defines, names                listFlag
-	noLTO, check                           bool
+	noLTO, check, exact, noImage, tagBind  bool
 	sources                                []string
 }
 
@@ -64,6 +65,9 @@ func parse(args []string, stderr io.Writer) (*config, error) {
 	fs.Var(&c.names, "name", "name `expression`")
 	fs.BoolVar(&c.noLTO, "nolto", false, "link without link-time optimization")
 	fs.StringVar(&c.tag, "tag", "", "embed the image only with build `tag`")
+	fs.BoolVar(&c.exact, "exact", false, "use the image only for devices it has machine code for")
+	fs.BoolVar(&c.noImage, "noimage", false, "with -tag, write only the Go binding, not the image")
+	fs.BoolVar(&c.tagBind, "tagbinding", false, "with -tag, build the binding only with the tag too")
 	fs.BoolVar(&c.check, "check", false, "report whether the output is out of date")
 	if err := fs.Parse(splitJoined(args)); err != nil {
 		return nil, err
@@ -78,6 +82,15 @@ func parse(args []string, stderr io.Writer) (*config, error) {
 	}
 	if !token(c.varName) {
 		return nil, fmt.Errorf("invalid -var %q", c.varName)
+	}
+	if c.noImage && c.tag == "" {
+		return nil, fmt.Errorf("-noimage needs -tag")
+	}
+	if c.tagBind && c.tag == "" {
+		return nil, fmt.Errorf("-tagbinding needs -tag")
+	}
+	if c.noImage && c.check {
+		return nil, fmt.Errorf("-noimage and -check are exclusive")
 	}
 	if c.out == "" {
 		c.out = strings.TrimSuffix(c.sources[0], path.Ext(c.sources[0])) + "_precompiled.go"
@@ -124,8 +137,14 @@ func (c *config) command() string {
 	if c.noLTO {
 		args = append(args, "-nolto")
 	}
+	if c.exact {
+		args = append(args, "-exact")
+	}
 	if c.tag != "" {
 		args = append(args, "-tag="+c.tag)
+	}
+	if c.tagBind {
+		args = append(args, "-tagbinding")
 	}
 	if c.varName != "precompiled" {
 		args = append(args, "-var="+c.varName)
@@ -148,9 +167,12 @@ func (c *config) targets() (native []string, portable string, err error) {
 		}
 		native = append(native, a)
 	}
-	switch c.ptx {
-	case "none":
-	case "":
+	if c.exact && c.ptx != "" && c.ptx != "none" {
+		return nil, "", fmt.Errorf("-exact never uses -ptx code: drop -ptx %s", c.ptx)
+	}
+	switch {
+	case c.ptx == "none", c.exact:
+	case c.ptx == "":
 		low := 0
 		for _, a := range native {
 			n, err := strconv.Atoi(strings.TrimPrefix(a, "sm_"))
@@ -246,6 +268,54 @@ func headers(fsys fs.FS, sources, include []string) ([]string, error) {
 	return list, nil
 }
 
+// prepare resolves c's sources, headers and output paths in dir.
+func (c *config) prepare(dir string) (*generated, error) {
+	fsys := os.DirFS(dir)
+	pc := &precompile.Config{Files: fsys, Options: c.options(), NoLTO: c.noLTO}
+	for _, s := range c.sources {
+		p, err := local(s)
+		if err != nil {
+			return nil, err
+		}
+		pc.Sources = append(pc.Sources, p)
+	}
+	for _, i := range c.include {
+		p, err := local(i)
+		if err != nil {
+			return nil, err
+		}
+		pc.Include = append(pc.Include, p)
+	}
+	pc.Names = slices.Sorted(slices.Values(c.names))
+	pc.Names = slices.Compact(pc.Names)
+	var err error
+	if pc.Headers, err = headers(fsys, pc.Sources, pc.Include); err != nil {
+		return nil, err
+	}
+	sum, err := pc.Sum()
+	if err != nil {
+		return nil, err
+	}
+	out, err := local(c.out)
+	if err != nil {
+		return nil, err
+	}
+	stem := strings.TrimSuffix(out, ".go")
+	return &generated{
+		Command:    c.command(),
+		Package:    c.pkg,
+		Var:        c.varName,
+		Tag:        c.tag,
+		Exact:      c.exact,
+		TagBinding: c.tagBind,
+		Image:      path.Base(stem) + ".bin",
+		Out:        out,
+		Stem:       stem,
+		Config:     pc,
+		Sum:        sum,
+	}, nil
+}
+
 func run(args []string, dir string, stdout, stderr io.Writer) error {
 	c, err := parse(args, stderr)
 	if err != nil {
@@ -255,58 +325,32 @@ func run(args []string, dir string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	fsys := os.DirFS(dir)
-	pc := &precompile.Config{Files: fsys, Options: c.options(), NoLTO: c.noLTO}
-	for _, s := range c.sources {
-		p, err := local(s)
-		if err != nil {
-			return err
-		}
-		pc.Sources = append(pc.Sources, p)
-	}
-	for _, i := range c.include {
-		p, err := local(i)
-		if err != nil {
-			return err
-		}
-		pc.Include = append(pc.Include, p)
-	}
-	pc.Names = slices.Sorted(slices.Values(c.names))
-	pc.Names = slices.Compact(pc.Names)
-	if pc.Headers, err = headers(fsys, pc.Sources, pc.Include); err != nil {
-		return err
-	}
-	sum, err := pc.Sum()
+	g, err := c.prepare(dir)
 	if err != nil {
 		return err
 	}
-	out, err := local(c.out)
-	if err != nil {
-		return err
-	}
-	stem := strings.TrimSuffix(out, ".go")
-	g := &generated{
-		Command: c.command(),
-		Package: c.pkg,
-		Var:     c.varName,
-		Tag:     c.tag,
-		Image:   path.Base(stem) + ".bin",
-		Config:  pc,
-		Sum:     sum,
-	}
+	pc := g.Config
+	out, imageFile := g.Out, g.Stem+"_image.go"
+	stem := g.Stem
 	if c.check {
-		old, err := os.ReadFile(filepath.Join(dir, out))
-		if err != nil || !bytes.Contains(old, []byte(g.header())) {
-			fmt.Fprintf(stdout, "%s is out of date\n", out)
-			return errStale
+		return check(dir, out, imageFile, g, stdout)
+	}
+	if c.noImage {
+		src, err := g.source(mainTemplate)
+		if err != nil {
+			return err
 		}
-		return nil
+		return os.WriteFile(filepath.Join(dir, out), src, 0o666)
+	}
+	if g.Compiler, err = pc.Compiler(); err != nil {
+		return err
 	}
 	image, names, err := pc.Image(native, portable)
 	if err != nil {
 		return err
 	}
 	g.Names = names
+	g.ImageSum = cudaprecompiled.ImageSum(image)
 	src, err := g.source(mainTemplate)
 	if err != nil {
 		return err
@@ -317,9 +361,8 @@ func run(args []string, dir string, stdout, stderr io.Writer) error {
 	if err := os.WriteFile(filepath.Join(dir, out), src, 0o666); err != nil {
 		return err
 	}
-	imageFile := filepath.Join(dir, stem+"_image.go")
 	if c.tag == "" {
-		if err := os.Remove(imageFile); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(filepath.Join(dir, imageFile)); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 		return nil
@@ -328,7 +371,47 @@ func run(args []string, dir string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(imageFile, src, 0o666)
+	return os.WriteFile(filepath.Join(dir, imageFile), src, 0o666)
+}
+
+// check reports whether the generated files are out of date. Without a
+// tag, the binding's header records the inputs. With a tag, the binding
+// does not depend on the image and must match exactly, and the image
+// file's header records the inputs the image was built from.
+func check(dir, out, imageFile string, g *generated, stdout io.Writer) error {
+	stale := func(name string) error {
+		fmt.Fprintf(stdout, "%s is out of date\n", name)
+		return errStale
+	}
+	old, err := os.ReadFile(filepath.Join(dir, out))
+	if err != nil {
+		return stale(out)
+	}
+
+	if g.Tag == "" {
+		if !bytes.Contains(old, []byte(g.header())) {
+			return stale(out)
+		}
+	} else {
+		src, err := g.source(mainTemplate)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(old, src) {
+			return stale(out)
+		}
+
+		old, err = os.ReadFile(filepath.Join(dir, imageFile))
+		if err != nil || !bytes.Contains(old, []byte(g.header())) {
+			return stale(imageFile)
+		}
+	}
+	// The file that holds the image's digest must name the image on disk.
+	image, err := os.ReadFile(filepath.Join(dir, g.Stem+".bin"))
+	if err != nil || !bytes.Contains(old, []byte(strconv.Quote(cudaprecompiled.ImageSum(image)))) {
+		return stale(g.Stem + ".bin")
+	}
+	return nil
 }
 
 func quote(args []string) []string {
@@ -343,17 +426,32 @@ func quote(args []string) []string {
 }
 
 type generated struct {
-	Command, Package, Var, Tag, Image, Sum string
-	Config                                 *precompile.Config
-	Names                                  map[string]string
+	Command, Package, Var, Tag, Image, Sum, Compiler string
+	ImageSum                                         string // digest of the image bytes
+	Out, Stem                                        string // paths of the binding and, less .go, its image
+	TagBinding                                       bool
+	Exact                                            bool
+	Config                                           *precompile.Config
+	Names                                            map[string]string
 }
 
-// header identifies the inputs of a generated file. -check compares it.
+// header identifies the inputs of the file that holds the image. -check
+// compares it.
 func (g *generated) header() string {
 	return fmt.Sprintf("// %s\n// %s\n", g.Command, g.Sum)
 }
 
-func (g *generated) Header() string { return g.header() }
+// Header is the header of the binding: the inputs, or with a tag, which
+// moves the inputs to the image file, only the command.
+func (g *generated) Header() string {
+	if g.Tag != "" {
+		return fmt.Sprintf("// %s\n", g.Command)
+	}
+	return g.header()
+}
+
+// ImageHeader is the header of the image file.
+func (g *generated) ImageHeader() string { return g.header() }
 
 // Embed lists the files to embed, which go:embed requires to be unquoted
 // unless they contain spaces.
@@ -378,7 +476,9 @@ var funcs = template.FuncMap{"quote": strconv.Quote}
 
 var mainTemplate = template.Must(template.New("main").Funcs(funcs).Parse(`// Code generated by cudaprecompile. DO NOT EDIT.
 
-{{.Header}}
+{{if .TagBinding}}//go:build {{.Tag}}
+
+{{end}}{{.Header}}
 package {{.Package}}
 
 import (
@@ -396,8 +496,13 @@ var {{.Var}}Image []byte
 var {{.Var}} = &cudaprecompiled.Module{
 	{{- if not .Tag}}
 	Image: {{.Var}}Image,
-	{{- end}}
 	Sum: {{quote .Sum}},
+	ImageSum: {{quote .ImageSum}},
+	Compiler: {{quote .Compiler}},
+	{{- end}}
+	{{- if .Exact}}
+	Exact: true,
+	{{- end}}
 	Files: {{.Var}}Files,
 	Sources: []string{ {{- range .Config.Sources}}{{quote .}}, {{end -}} },
 	{{- with .Config.Headers}}
@@ -412,20 +517,23 @@ var {{.Var}} = &cudaprecompiled.Module{
 	{{- if .Config.NoLTO}}
 	NoLTO: true,
 	{{- end}}
+	{{- if not .Tag}}
 	{{- with .Names}}
-	Names: map[string]string{
+	Names: {{template "names" .}},
+	{{- end}}
+	{{- end}}
+}
+{{define "names"}}map[string]string{
 		{{- range $k, $v := .}}
 		{{quote $k}}: {{quote $v}},
 		{{- end}}
-	},
-	{{- end}}
-}
-`))
+	}{{end}}`))
 
-var imageTemplate = template.Must(template.New("image").Funcs(funcs).Parse(`// Code generated by cudaprecompile. DO NOT EDIT.
+var imageTemplate = template.Must(mainTemplate.New("image").Parse(`// Code generated by cudaprecompile. DO NOT EDIT.
 
 //go:build {{.Tag}}
 
+{{.ImageHeader}}
 package {{.Package}}
 
 import _ "embed"
@@ -433,5 +541,13 @@ import _ "embed"
 //go:embed {{.Image}}
 var {{.Var}}Image []byte
 
-func init() { {{.Var}}.Image = {{.Var}}Image }
+func init() {
+	{{.Var}}.Image = {{.Var}}Image
+	{{.Var}}.Sum = {{quote .Sum}}
+	{{.Var}}.ImageSum = {{quote .ImageSum}}
+	{{.Var}}.Compiler = {{quote .Compiler}}
+	{{- with .Names}}
+	{{$.Var}}.Names = {{template "names" .}}
+	{{- end}}
+}
 `))
