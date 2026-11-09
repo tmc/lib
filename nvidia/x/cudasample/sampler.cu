@@ -217,7 +217,13 @@ __global__ void __launch_bounds__(SAMPLE_THREADS) SampleRows(
                     float x = (v - vmax) / T;
                     if (m_on && expf(x) < P.min_p) continue;
                     float u = ((float)(w[lane] >> 9) + 0.5f) * (1.0f / 8388608.0f);
+#ifdef SAMPLE_TEST_NO_NOISE
+                    // Test hook: no noise, so equal logits tie exactly and
+                    // the index tie-break decides.
+                    float s = x + 0.0f * u;
+#else
                     float s = x + -logf(-logf(u));
+#endif
                     if (s == 0.0f) s = 0.0f;
                     unsigned long long packed = ((unsigned long long)sample_key(s) << 32) | (0xffffffffu - (unsigned int)i);
                     best = packed > best ? packed : best;

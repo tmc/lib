@@ -14,6 +14,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudamem"
 	"github.com/tmc/lib/nvidia/x/cudasample"
 	"github.com/tmc/lib/nvidia/x/cudatest"
+	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 // TestSamplerCompiles runs SamplerKernelSource through NVRTC, so that a
@@ -44,14 +45,26 @@ type gpuSampler struct {
 	fn     driver.Function
 }
 
-func newGPUSampler(t *testing.T) *gpuSampler {
+func newGPUSampler(t *testing.T) *gpuSampler { return newGPUSamplerDefines(t) }
+
+// newGPUSamplerDefines is newGPUSampler with sampler.cu compiled with the
+// given macros defined, such as the SAMPLE_TEST_NO_NOISE test hook.
+func newGPUSamplerDefines(t *testing.T, defines ...string) *gpuSampler {
 	dev := cudatest.Require(t)
 	t.Cleanup(func() { dev.Close() })
 	major, minor, err := dev.ComputeCapability()
 	if err != nil {
 		t.Fatal(err)
 	}
-	compiled, err := cudasample.CompileSampler(major, minor)
+	var compiled *nvrtcx.CompiledModule
+	if len(defines) == 0 {
+		compiled, err = cudasample.CompileSampler(major, minor)
+	} else {
+		compiled, err = nvrtcx.Compile(cudasample.SamplerKernelSource,
+			nvrtcx.WithName("cudasample_sampler_test.cu"),
+			nvrtcx.WithPhysicalArch(major, minor),
+			nvrtcx.WithDefines(defines...))
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,5 +408,53 @@ func TestSampleRowsCUDADistribution(t *testing.T) {
 		if crit := chiSquareCritical(df, 3.719); x2 > crit {
 			t.Errorf("%+v: chi-square %.1f > %.1f (df %d)", p, x2, crit, df)
 		}
+	}
+}
+
+// TestSampleRowsCUDATieBreak checks that an exact score tie goes to the
+// lowest token index, as SampleSeededCPU breaks it. With per-token noise
+// exact ties essentially never happen, so the SAMPLE_TEST_NO_NOISE hook
+// removes the noise: three equal top logits, one in each of three blocks,
+// then tie exactly and the index alone decides. The noisy kernel, drawing
+// the same rows, must spread over all three, or the rows cannot tell.
+func TestSampleRowsCUDATieBreak(t *testing.T) {
+	const rows = 64
+	vocab := 3 * cudasample.SampleTile
+	tied := []int32{5, int32(cudasample.SampleTile + 7), int32(2*cudasample.SampleTile + 9)}
+	logits := make([]float32, rows*vocab)
+	params := make([]cudasample.SampleRowParams, rows)
+	for r := range rows {
+		row := logits[r*vocab : (r+1)*vocab]
+		for i := range row {
+			// Far below the tie, so the tied tokens hold all but about
+			// 1e-12 of the mass and every noisy draw is one of them.
+			row[i] = -float32(i%97)/10 - 30
+		}
+		for _, i := range tied {
+			row[i] = 3
+		}
+		params[r] = cudasample.SampleRowParams{Seed: uint64(r) + 1, Temperature: 1}
+		if r%2 == 1 {
+			params[r].TopK = 2 // the tie group is kept whole
+		}
+	}
+
+	g := newGPUSamplerDefines(t, "SAMPLE_TEST_NO_NOISE")
+	for r, tok := range g.run(g.alloc(rows, vocab, false), logits, nil, nil, params, nil) {
+		if tok != tied[0] {
+			t.Errorf("row %d %+v: tie went to %d, want the lowest index %d", r, params[r], tok, tied[0])
+		}
+	}
+
+	g = newGPUSampler(t)
+	seen := map[int32]int{}
+	for r, tok := range g.run(g.alloc(rows, vocab, false), logits, nil, nil, params, nil) {
+		if !slices.Contains(tied, tok) {
+			t.Fatalf("row %d: noisy kernel drew %d, outside the tied tokens %v", r, tok, tied)
+		}
+		seen[tok]++
+	}
+	if len(seen) != len(tied) {
+		t.Errorf("noisy kernel drew %v over %d rows; want every tied token, or the rows cannot tell the tie-break apart", seen, rows)
 	}
 }
