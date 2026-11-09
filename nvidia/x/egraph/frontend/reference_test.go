@@ -79,8 +79,14 @@ var refCases = []refCase{
 // Hugging Face transformers on random weights that layer_ref.py generates.
 // Each case's mutants drop one fact and must fail the comparison.
 //
-// It needs python3 with torch, transformers and safetensors; set
-// LAYERREF_PYTHON to choose the interpreter.
+// It needs python3 with torch, transformers and safetensors, and takes
+// about two minutes under -race, so it is opt-in:
+//
+//	EGRAPH_LAYERREF=1 go test ./x/egraph/frontend -run TestLoweredLayerReference -v
+//
+// LAYERREF_PYTHON chooses the interpreter. With EGRAPH_LAYERREF_REQUIRED=1
+// the test runs, and fails instead of skipping when the interpreter or its
+// packages are missing.
 func TestLoweredLayerReference(t *testing.T) {
 	python := pythonForReference(t)
 	for _, tc := range refCases {
@@ -124,15 +130,36 @@ func TestLoweredLayerReference(t *testing.T) {
 	}
 }
 
+const (
+	layerRefEnv         = "EGRAPH_LAYERREF"
+	layerRefRequiredEnv = "EGRAPH_LAYERREF_REQUIRED"
+)
+
+// pythonForReference returns the interpreter that runs layer_ref.py. It
+// skips the test unless EGRAPH_LAYERREF=1, and fails instead of skipping
+// when EGRAPH_LAYERREF_REQUIRED=1.
 func pythonForReference(t *testing.T) string {
 	t.Helper()
+	required := os.Getenv(layerRefRequiredEnv) == "1"
+	skip := func(format string, args ...any) {
+		t.Helper()
+		if required {
+			t.Fatalf(format+" (%s=1)", append(args, layerRefRequiredEnv)...)
+		}
+		t.Skipf(format, args...)
+	}
+	if !required && os.Getenv(layerRefEnv) != "1" {
+		skip("set %s=1 to compare lowered layers with transformers", layerRefEnv)
+	}
 	python := os.Getenv("LAYERREF_PYTHON")
 	if python == "" {
 		python = "python3"
 	}
-	if err := exec.Command(python, "-c", "import torch, transformers, safetensors").Run(); err != nil {
-		t.Skipf("%s lacks torch, transformers or safetensors: %v", python, err)
+	out, err := exec.Command(python, "-c", "import torch, transformers, safetensors; print(transformers.__version__, torch.__version__)").CombinedOutput()
+	if err != nil {
+		skip("%s lacks torch, transformers or safetensors: %v\n%s", python, err, out)
 	}
+	t.Logf("%s: transformers, torch %s", python, strings.TrimSpace(string(out)))
 	return python
 }
 
