@@ -75,6 +75,18 @@ func serveDescRows(rows []serveRow) []stepdesc.Row {
 	return d
 }
 
+// checkStep reports whether s still runs the steps p plans: a settings
+// change that switches s between eager and graph launches, or between
+// tiled and untiled attention, is refused while descriptors are on, as the
+// descriptor log's preamble and graph keys assume the settings it started
+// with. A nil p accepts any settings.
+func (p *serveDescPlanner) checkStep(s *serveStep) error {
+	if p == nil || s.eager == p.eager && s.tiled == p.tiled {
+		return nil
+	}
+	return fmt.Errorf("serve descriptors: serve.eager and serve.untiled_prefill_attn cannot change while -serve-descriptors is on (eager %v to %v, tiled attention %v to %v): restart with the new settings", p.eager, s.eager, p.tiled, s.tiled)
+}
+
 // checkShape reports whether sh, the geometry the executor laid the rows
 // out in, is the one the descriptor's graph key names.
 func (c *serveStepControl) checkShape(sh serveShape) error {

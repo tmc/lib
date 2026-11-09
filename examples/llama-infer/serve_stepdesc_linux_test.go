@@ -65,3 +65,30 @@ func TestServeDescRows(t *testing.T) {
 		t.Errorf("serveDescRows = %+v, want %+v", got, want)
 	}
 }
+
+// TestDescriptorSettingsChange checks that a live settings change that
+// alters how steps launch is refused while descriptors are on, and
+// accepted when they are off or when it leaves the launch alone.
+func TestDescriptorSettingsChange(t *testing.T) {
+	p := &serveDescPlanner{eager: false, tiled: true}
+	tests := []struct {
+		name string
+		p    *serveDescPlanner
+		step *serveStep
+		ok   bool
+	}{
+		{"unchanged", p, &serveStep{eager: false, tiled: true}, true},
+		{"eager", p, &serveStep{eager: true, tiled: true}, false},
+		{"untiled", p, &serveStep{eager: false, tiled: false}, false},
+		{"descriptors off", nil, &serveStep{eager: true, tiled: false}, true},
+	}
+	for _, tt := range tests {
+		err := tt.p.checkStep(tt.step)
+		if (err == nil) != tt.ok {
+			t.Errorf("%s: checkStep = %v, want ok %v", tt.name, err, tt.ok)
+		}
+		if err != nil && !strings.Contains(err.Error(), "-serve-descriptors") {
+			t.Errorf("%s: error %q does not name -serve-descriptors", tt.name, err)
+		}
+	}
+}

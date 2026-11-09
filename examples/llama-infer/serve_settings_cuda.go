@@ -180,7 +180,10 @@ func (b *serveBackend) warmSettings(ctx context.Context, next *servesettings.Sna
 	var before, after uint
 	var measured bool
 	s.runtimeSnapshot = next
-	err := s.applyTracingSettings(next)
+	err := b.desc.checkStep(s)
+	if err == nil {
+		err = s.applyTracingSettings(next)
+	}
 	if err == nil && len(shapes) > 0 {
 		err = s.dev.WithContext(func() error {
 			var infoErr error
