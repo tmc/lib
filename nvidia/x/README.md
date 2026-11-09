@@ -96,7 +96,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [cudarepro](cudarepro/) | Package cudarepro reduces recorded GPU failures without editing kernel source. |
 | [cudaroofline](cudaroofline/) | Package cudaroofline models kernel arithmetic intensity (FLOPs/byte) and evaluates a launch against device ceilings. |
 | [cudasafetensors](cudasafetensors/) | Package cudasafetensors copies tensors from safetensors files into CUDA device memory. |
-| [cudasample](cudasample/) | Package cudasample provides a CUDA greedy-argmax kernel and its CPU reference. |
+| [cudasample](cudasample/) | Package cudasample provides CUDA kernels that pick the next token from logits, and their CPU references. |
 | [cudasanitizer](cudasanitizer/) | Package cudasanitizer runs a program under the NVIDIA compute-sanitizer command-line tool and classifies what happened. |
 | [cudasass](cudasass/) | Package cudasass parses and inspects NVIDIA Streaming Multiprocessor (SASS) machine assembly. |
 | [cudaschedule](cudaschedule/) | Package cudaschedule implements deterministic schedule-perturbation campaigns for PTX assembly. |

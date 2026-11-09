@@ -1692,6 +1692,7 @@ var (
 		"cudaattn.CompilePaged",
 		"cudaattn.LoadIndexedAttention",
 		"cudasample.Compile",
+		"cudasample.CompileSampler",
 		"nvrtcx.(*CompiledModule).Bind",
 		"nvrtcx.(*CompiledModule).Load",
 		"nvrtcx.(*CompiledModule).LoadModule",

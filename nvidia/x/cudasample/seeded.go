@@ -3,8 +3,10 @@
 package cudasample
 
 import (
+	"cmp"
 	"fmt"
 	"math"
+	"slices"
 )
 
 // SequenceSampleParams holds per-sequence deterministic sampling hyperparameters
@@ -17,19 +19,6 @@ type SequenceSampleParams struct {
 	TopP           float32
 	MinP           float32
 	AllowedBitmask []uint32
-}
-
-// SeededSampleConfig configures NVRTC kernel generation for batch-invariant
-// per-sequence Philox seeded sampling.
-type SeededSampleConfig struct {
-	VocabSize         int
-	BlockThreads      int
-	EnableGrammarMask bool
-}
-
-// KernelSource emits the NVRTC CUDA C++ source for c.
-func (c SeededSampleConfig) KernelSource() (string, error) {
-	return SeededSampleKernelSource(c.VocabSize)
 }
 
 const (
@@ -70,50 +59,31 @@ func Philox4x32_10(seed uint64, offset uint64, subseq uint64) [4]uint32 {
 }
 
 // PhiloxUniformFloat32 maps (seed, offset, vocabIdx) to a deterministic uniform
-// float32 strictly inside the open interval (0, 1) using [Philox4x32_10].
+// float32 strictly inside the open interval (0, 1) using [Philox4x32_10]:
+// word vocabIdx%4 of the block at subsequence vocabIdx/4.
 func PhiloxUniformFloat32(seed uint64, offset uint64, vocabIdx int) float32 {
 	uIdx := uint64(uint32(vocabIdx))
-	subseq := uIdx >> 2
-	lane := uIdx & 3
-	words := Philox4x32_10(seed, offset, subseq)
-	u24 := words[lane] >> 8
-	return (float32(u24) + 0.5) * (1.0 / 16777216.0)
+	words := Philox4x32_10(seed, offset, uIdx>>2)
+	return philoxUniform(words[uIdx&3])
 }
 
-// SumSmallerProbsCPU computes for each token v the cumulative probability mass
-// of all tokens u with strictly smaller probability (p_u < p_v, or
-// p_u == p_v && u > v for deterministic tie-breaking). This matches DeepInfer's
-// sorting-free top-p mass kernel where 1 - sumSmaller[v] is the inclusive
-// cumulative probability of v in descending probability order.
-func SumSmallerProbsCPU(probs []float32) ([]float32, error) {
-	if len(probs) == 0 {
-		return nil, fmt.Errorf("cudasample: empty probabilities slice")
-	}
-	for i, p := range probs {
-		if math.IsNaN(float64(p)) || math.IsInf(float64(p), 0) || p < 0 {
-			return nil, fmt.Errorf("cudasample: invalid probability at index %d: %v", i, p)
-		}
-	}
-
-	out := make([]float32, len(probs))
-	for v, pv := range probs {
-		var sum float64
-		for u, pu := range probs {
-			if pu < pv || (pu == pv && u > v) {
-				sum += float64(pu)
-			}
-		}
-		out[v] = float32(sum)
-	}
-	return out, nil
+// philoxUniform maps the top 23 bits of w to the centre of one of 2^23
+// equal intervals of (0, 1). With 24 bits the top interval's centre,
+// 1 - 2^-25, would round to 1 in float32.
+func philoxUniform(w uint32) float32 {
+	return (float32(w>>9) + 0.5) * (1.0 / 8388608.0)
 }
 
-// SampleSeededCPU performs deterministic per-sequence sampling keyed strictly
-// by (params.SeqSeed, params.StepOffset). It applies params.AllowedBitmask
-// (if non-nil), takes the greedy argmax when params.Temperature <= 0, and
-// otherwise applies temperature scaling, softmax, TopK + TopP (via
-// [SumSmallerProbsCPU]) + MinP filtering, renormalization, and inverse-CDF
-// sampling using [PhiloxUniformFloat32].
+// SampleSeededCPU draws one token from logits with the rules of the
+// SampleRows kernel (see the package documentation), keyed by
+// (params.SeqSeed, params.StepOffset). It is the reference the kernel is
+// tested against.
+//
+// Tokens masked by params.AllowedBitmask (when non-nil), NaN logits and
+// negative infinities are excluded. With params.Temperature <= 0 it
+// returns the lowest-index largest logit. filteredProbs holds the
+// probabilities, renormalized over the tokens that pass the filters, that
+// the token was drawn from.
 func SampleSeededCPU(logits []float32, params SequenceSampleParams) (tokenID int32, filteredProbs []float32, err error) {
 	vocabSize := len(logits)
 	if vocabSize == 0 {
@@ -128,142 +98,119 @@ func SampleSeededCPU(logits []float32, params SequenceSampleParams) (tokenID int
 	if math.IsNaN(float64(params.MinP)) || params.MinP < 0 || params.MinP > 1 {
 		return -1, nil, fmt.Errorf("cudasample: min_p %v out of [0, 1]", params.MinP)
 	}
-
-	needWords := (vocabSize + 31) / 32
-	if params.AllowedBitmask != nil && len(params.AllowedBitmask) < needWords {
+	if params.AllowedBitmask != nil && len(params.AllowedBitmask) < (vocabSize+31)/32 {
 		return -1, nil, fmt.Errorf("cudasample: allowed bitmask length %d < required %d words for vocab size %d",
-			len(params.AllowedBitmask), needWords, vocabSize)
+			len(params.AllowedBitmask), (vocabSize+31)/32, vocabSize)
 	}
 
-	negInf := float32(math.Inf(-1))
-	work := make([]float32, vocabSize)
-	maxLogit := negInf
-	maxIdx := -1
-
+	// cand holds the candidate tokens, by index.
+	var cand []int
+	v := make([]float32, vocabSize)
+	vmax := float32(math.Inf(-1))
 	for i, l := range logits {
-		if math.IsNaN(float64(l)) {
-			return -1, nil, fmt.Errorf("cudasample: NaN logit at index %d", i)
-		}
-		if params.AllowedBitmask != nil {
-			word := params.AllowedBitmask[i/32]
-			if (word & (1 << uint(i%32))) == 0 {
-				l = negInf
-			}
-		}
-		work[i] = l
-		if l > maxLogit {
-			maxLogit = l
-			maxIdx = i
-		}
-	}
-
-	if maxIdx < 0 || math.IsInf(float64(maxLogit), -1) {
-		return -1, nil, fmt.Errorf("cudasample: all tokens masked or -inf")
-	}
-
-	filteredProbs = make([]float32, vocabSize)
-	if params.Temperature <= 0 {
-		filteredProbs[maxIdx] = 1.0
-		return int32(maxIdx), filteredProbs, nil
-	}
-
-	invTemp := 1.0 / float64(params.Temperature)
-	scaledMax := float64(maxLogit) * invTemp
-	probs := make([]float32, vocabSize)
-	var sumExp float64
-	for i, l := range work {
-		if math.IsInf(float64(l), -1) {
+		if params.AllowedBitmask != nil && params.AllowedBitmask[i/32]&(1<<uint(i%32)) == 0 {
 			continue
 		}
-		e := math.Exp(float64(l)*invTemp - scaledMax)
-		probs[i] = float32(e)
-		sumExp += e
+		if !(l > float32(math.Inf(-1))) {
+			continue // NaN or -inf
+		}
+		if l == 0 {
+			l = 0 // -0 is +0
+		}
+		v[i] = l
+		cand = append(cand, i)
+		vmax = max(vmax, l)
 	}
-	if sumExp <= 0 || math.IsNaN(sumExp) {
-		filteredProbs[maxIdx] = 1.0
-		return int32(maxIdx), filteredProbs, nil
+	if len(cand) == 0 {
+		return -1, nil, fmt.Errorf("cudasample: all tokens masked, NaN or -inf")
 	}
-
-	var maxProb float32
-	for i := range probs {
-		probs[i] = float32(float64(probs[i]) / sumExp)
-		if probs[i] > maxProb {
-			maxProb = probs[i]
+	filteredProbs = make([]float32, vocabSize)
+	if params.Temperature <= 0 || math.IsInf(float64(vmax), 1) {
+		for _, i := range cand {
+			if v[i] == vmax {
+				filteredProbs[i] = 1
+				return int32(i), filteredProbs, nil
+			}
 		}
 	}
 
-	sumSmaller, err := SumSmallerProbsCPU(probs)
-	if err != nil {
-		return -1, nil, err
+	t := params.Temperature
+	x := make([]float32, vocabSize) // (v - vmax) / t
+	q := make([]float32, vocabSize) // exp(x), 1 at vmax
+	for _, i := range cand {
+		x[i] = (v[i] - vmax) / t
+		q[i] = expf(x[i])
 	}
 
+	// Each filter keeps the tokens of value at least a threshold, so ties
+	// are kept or dropped together. Walk the distinct values downward.
+	byValue := slices.Clone(cand)
+	slices.SortStableFunc(byValue, func(a, b int) int { return cmp.Compare(v[b], v[a]) })
+	threshold := float32(math.Inf(-1))
 	topK := params.TopK
-	topP := params.TopP
-	if topP == 0 {
-		topP = 1.0
+	kOn := topK > 0 && topK < vocabSize
+	pOn := params.TopP > 0 && params.TopP < 1
+	var limit uint64
+	if pOn {
+		var z uint64
+		for _, i := range cand {
+			z += massFixed(q[i])
+		}
+		limit = uint64(float64(params.TopP) * float64(z))
 	}
-	minP := params.MinP
+	var count int
+	var mass uint64
+	for g := 0; g < len(byValue); {
+		val := v[byValue[g]]
+		if kOn && count > topK-1 || pOn && mass > limit {
+			break
+		}
+		threshold = val
+		for ; g < len(byValue) && v[byValue[g]] == val; g++ {
+			count++
+			mass += massFixed(q[byValue[g]])
+		}
+	}
 
 	var keptSum float64
-	for v, pv := range probs {
-		if pv <= 0 {
+	best, bestScore := -1, float32(0)
+	for _, i := range cand {
+		if v[i] < threshold || params.MinP > 0 && q[i] < params.MinP {
 			continue
 		}
-		if v == maxIdx {
-			filteredProbs[v] = pv
-			keptSum += float64(pv)
-			continue
+		filteredProbs[i] = q[i]
+		keptSum += float64(q[i])
+		s := x[i] + gumbel(params.SeqSeed, params.StepOffset, i)
+		if s == 0 {
+			s = 0
 		}
-		if topK > 0 && topK < vocabSize {
-			greaterCount := 0
-			for u, pu := range probs {
-				if pu > pv || (pu == pv && u < v) {
-					greaterCount++
-				}
-			}
-			if greaterCount >= topK {
-				continue
-			}
+		if best < 0 || s > bestScore {
+			best, bestScore = i, s
 		}
-		if topP < 1.0 {
-			inclusiveMass := 1.0 - sumSmaller[v]
-			if inclusiveMass > topP+1e-6 {
-				continue
-			}
-		}
-		if minP > 0 {
-			if pv < minP*maxProb {
-				continue
-			}
-		}
-		filteredProbs[v] = pv
-		keptSum += float64(pv)
 	}
+	for i, p := range filteredProbs {
+		filteredProbs[i] = float32(float64(p) / keptSum)
+	}
+	return int32(best), filteredProbs, nil
+}
 
-	if keptSum <= 0 {
-		filteredProbs[maxIdx] = 1.0
-		return int32(maxIdx), filteredProbs, nil
-	}
-	for v := range filteredProbs {
-		if filteredProbs[v] > 0 {
-			filteredProbs[v] = float32(float64(filteredProbs[v]) / keptSum)
-		}
-	}
+// expf is the float32 exponential, rounded once from float64.
+func expf(x float32) float32 { return float32(math.Exp(float64(x))) }
 
-	u := float64(PhiloxUniformFloat32(params.SeqSeed, params.StepOffset, 0))
-	var cdf float64
-	lastValid := int32(maxIdx)
-	for v, pv := range filteredProbs {
-		if pv <= 0 {
-			continue
-		}
-		lastValid = int32(v)
-		cdf += float64(pv)
-		if u <= cdf {
-			return int32(v), filteredProbs, nil
-		}
-	}
-	return lastValid, filteredProbs, nil
+// massFixed is q in units of 2^-40, rounded toward zero. Integer masses sum
+// to the same total in any order, which keeps the kernel's top-p cutoff
+// independent of how its blocks are scheduled.
+func massFixed(q float32) uint64 { return uint64(q * (1 << 40)) }
+
+// gumbel is the Gumbel noise -log(-log(u)) for token i at (seed, step),
+// with u from [PhiloxUniformFloat32] and each log rounded to float32.
+func gumbel(seed, step uint64, i int) float32 {
+	return gumbelOf(PhiloxUniformFloat32(seed, step, i))
+}
+
+func gumbelOf(u float32) float32 {
+	l := float32(math.Log(float64(u)))
+	return -float32(math.Log(float64(-l)))
 }
 
 // SampleBatchSeededCPU evaluates a batch of sequences with [SampleSeededCPU].
@@ -420,136 +367,4 @@ func sampleFromNormalizedProbs(probs []float32, sum float64, u float32) (int32, 
 		return -1, fmt.Errorf("cudasample: no positive probability entry")
 	}
 	return lastPositive, nil
-}
-
-// SeededSampleKernelSource generates NVRTC CUDA C++ source for
-// seeded_batch_invariant_sample_kernel using counter-based Philox-4x32-10
-// keyed by (seq_seed[b], step_offset[b]).
-func SeededSampleKernelSource(vocabSize int) (string, error) {
-	if vocabSize <= 0 {
-		return "", fmt.Errorf("cudasample: vocab size must be positive, got %d", vocabSize)
-	}
-	src := fmt.Sprintf(`// Generated by cudasample.SeededSampleKernelSource(vocabSize=%d)
-extern "C" {
-
-struct uint4_philox {
-    unsigned int x, y, z, w;
-};
-
-__device__ __forceinline__ uint4_philox philox4x32_10(
-    unsigned long long seed,
-    unsigned long long offset,
-    unsigned long long subseq
-) {
-    unsigned int c0 = (unsigned int)(offset);
-    unsigned int c1 = (unsigned int)(offset >> 32);
-    unsigned int c2 = (unsigned int)(subseq);
-    unsigned int c3 = (unsigned int)(subseq >> 32);
-    unsigned int k0 = (unsigned int)(seed);
-    unsigned int k1 = (unsigned int)(seed >> 32);
-
-    #pragma unroll
-    for (int r = 0; r < 10; ++r) {
-        unsigned long long p0 = 0xD2511F53ull * (unsigned long long)c0;
-        unsigned long long p1 = 0xCD9E8D57ull * (unsigned long long)c2;
-        unsigned int hi0 = (unsigned int)(p0 >> 32);
-        unsigned int lo0 = (unsigned int)(p0);
-        unsigned int hi1 = (unsigned int)(p1 >> 32);
-        unsigned int lo1 = (unsigned int)(p1);
-
-        c0 = hi1 ^ c1 ^ k0;
-        c1 = lo1;
-        c2 = hi0 ^ c3 ^ k1;
-        c3 = lo0;
-
-        k0 += 0x9E3779B9u;
-        k1 += 0xBB67AE85u;
-    }
-    uint4_philox out = {c0, c1, c2, c3};
-    return out;
-}
-
-__device__ __forceinline__ float philox_uniform_f32(
-    unsigned long long seed,
-    unsigned long long offset,
-    int vocab_idx
-) {
-    unsigned long long u = (unsigned int)vocab_idx;
-    uint4_philox w = philox4x32_10(seed, offset, u >> 2);
-    unsigned int lane = (unsigned int)(u & 3ull);
-    unsigned int word = (lane == 0u) ? w.x : ((lane == 1u) ? w.y : ((lane == 2u) ? w.z : w.w));
-    return ((float)(word >> 8) + 0.5f) * (1.0f / 16777216.0f);
-}
-
-__global__ void seeded_batch_invariant_sample_kernel(
-    const float* __restrict__ logits,
-    const unsigned int* __restrict__ allowed_bitmask,
-    const unsigned long long* __restrict__ seq_seed,
-    const unsigned long long* __restrict__ step_offset,
-    const float* __restrict__ temperatures,
-    const float* __restrict__ top_ps,
-    const float* __restrict__ min_ps,
-    int* __restrict__ out_tokens,
-    int batch_size,
-    int vocab_size
-) {
-    const int kConfiguredVocabSize = %d;
-    int V = (vocab_size > 0) ? vocab_size : kConfiguredVocabSize;
-    int b = blockIdx.x;
-    if (b >= batch_size || threadIdx.x != 0) {
-        return;
-    }
-
-    const float* row_logits = logits + (long long)b * V;
-    int mask_words = (V + 31) / 32;
-    const unsigned int* row_mask = (allowed_bitmask != 0) ? (allowed_bitmask + (long long)b * mask_words) : 0;
-
-    float temp = temperatures[b];
-    float max_val = -__int_as_float(0x7f800000);
-    int max_idx = -1;
-    for (int i = 0; i < V; ++i) {
-        if (row_mask != 0 && ((row_mask[i / 32] & (1u << (i & 31))) == 0u)) {
-            continue;
-        }
-        float v = row_logits[i];
-        if (v > max_val) {
-            max_val = v;
-            max_idx = i;
-        }
-    }
-    if (max_idx < 0 || temp <= 0.0f) {
-        out_tokens[b] = max_idx;
-        return;
-    }
-
-    float inv_temp = 1.0f / temp;
-    float sum_exp = 0.0f;
-    for (int i = 0; i < V; ++i) {
-        if (row_mask != 0 && ((row_mask[i / 32] & (1u << (i & 31))) == 0u)) {
-            continue;
-        }
-        sum_exp += __expf((row_logits[i] - max_val) * inv_temp);
-    }
-
-    float u = philox_uniform_f32(seq_seed[b], step_offset[b], 0);
-    float target = u * sum_exp;
-    float cdf = 0.0f;
-    int chosen = max_idx;
-    for (int i = 0; i < V; ++i) {
-        if (row_mask != 0 && ((row_mask[i / 32] & (1u << (i & 31))) == 0u)) {
-            continue;
-        }
-        float p = __expf((row_logits[i] - max_val) * inv_temp);
-        chosen = i;
-        cdf += p;
-        if (target <= cdf) {
-            break;
-        }
-    }
-    out_tokens[b] = chosen;
-}
-
-} // extern "C"
-`, vocabSize, vocabSize)
-	return src, nil
 }
