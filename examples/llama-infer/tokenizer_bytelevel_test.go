@@ -44,15 +44,28 @@ func readJSON(t *testing.T, name string, v any) {
 	}
 }
 
-// findTokenizerJSON returns a tokenizer.json in the Hugging Face cache
-// whose SHA-256 sum is sum, or "".
-func findTokenizerJSON(sum string) string {
+// tokenizerRequired reports whether a test must fail, not skip, when the
+// Hugging Face cache lacks a tokenizer file it checks.
+func tokenizerRequired() bool { return os.Getenv("LLAMA_INFER_TOKENIZER_REQUIRED") == "1" }
+
+// skipMissing skips t, or fails it when LLAMA_INFER_TOKENIZER_REQUIRED=1.
+func skipMissing(t *testing.T, format string, args ...any) {
+	t.Helper()
+	if tokenizerRequired() {
+		t.Fatalf(format+" (LLAMA_INFER_TOKENIZER_REQUIRED=1)", args...)
+	}
+	t.Skipf(format, args...)
+}
+
+// findTokenizerFile returns a file named name in a Hugging Face cache
+// snapshot whose SHA-256 sum is sum, or "".
+func findTokenizerFile(name, sum string) string {
 	home, _ := os.UserHomeDir()
 	hub := filepath.Join(home, ".cache/huggingface/hub")
 	if dir := os.Getenv("HF_HUB_CACHE"); dir != "" {
 		hub = dir
 	}
-	matches, _ := filepath.Glob(filepath.Join(hub, "models--*/snapshots/*/tokenizer.json"))
+	matches, _ := filepath.Glob(filepath.Join(hub, "models--*/snapshots/*", name))
 	for _, m := range matches {
 		data, err := os.ReadFile(m)
 		if err != nil {
@@ -88,9 +101,9 @@ func TestLlama3EncodeHF(t *testing.T) {
 	}
 	for name, src := range file.Tokenizers {
 		t.Run(name, func(t *testing.T) {
-			path := findTokenizerJSON(src.SHA256)
+			path := findTokenizerFile("tokenizer.json", src.SHA256)
 			if path == "" {
-				t.Skipf("no tokenizer.json with SHA-256 %s in the Hugging Face cache", src.SHA256)
+				skipMissing(t, "no tokenizer.json with SHA-256 %s in the Hugging Face cache", src.SHA256)
 			}
 			tok, err := LoadHFTokenizer(path)
 			if err != nil {
@@ -119,6 +132,13 @@ func TestLlama3EncodeHF(t *testing.T) {
 	}
 }
 
+// sentencePiecePinFiles are the SHA-256 sums of the TinyLlama-1.1B-Chat-v1.0
+// files that sentencepiece_pin.json was recorded from.
+var sentencePiecePinFiles = map[string]string{
+	"tokenizer.json":  "bcd04f0eadf90287bd26e1a183ac487d8a141b09b06aecb7725bbdd343640f2e",
+	"tokenizer.model": "9e556afd44213b6bd1be2b850ebbbd98f5481437a8021afaf58ee7fb1818d347",
+}
+
 // TestSentencePiecePinned pins the SentencePiece encodings of the
 // fixture cases, for the TinyLlama tokenizer.json and tokenizer.model.
 // sentencepiece_pin.json was recorded from this package at 5fbdbe545,
@@ -128,14 +148,20 @@ func TestSentencePiecePinned(t *testing.T) {
 	texts := readTokenizerCases(t)
 	var pin map[string]map[string][]int32
 	readJSON(t, "testdata/tokenizer/sentencepiece_pin.json", &pin)
-	home, _ := os.UserHomeDir()
-	dirs, _ := filepath.Glob(filepath.Join(home, ".cache/huggingface/hub/models--TinyLlama--TinyLlama-1.1B-Chat-v1.0/snapshots/*"))
+	if len(pin) != len(sentencePiecePinFiles) {
+		t.Fatalf("pin has %d files, want %d", len(pin), len(sentencePiecePinFiles))
+	}
 	for file, want := range pin {
 		t.Run(file, func(t *testing.T) {
-			if len(dirs) == 0 {
-				t.Skip("no cached TinyLlama tokenizer")
+			sum, ok := sentencePiecePinFiles[file]
+			if !ok {
+				t.Fatalf("no SHA-256 for %s", file)
 			}
-			tok, err := LoadHFTokenizer(filepath.Join(dirs[0], file))
+			path := findTokenizerFile(file, sum)
+			if path == "" {
+				skipMissing(t, "no %s with SHA-256 %s in the Hugging Face cache", file, sum)
+			}
+			tok, err := LoadHFTokenizer(path)
 			if err != nil {
 				t.Fatal(err)
 			}
