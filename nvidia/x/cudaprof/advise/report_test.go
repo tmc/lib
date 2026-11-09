@@ -18,6 +18,7 @@ func TestAdvice_MarkdownAndJSON(t *testing.T) {
 					File:   "gemm.cu",
 					Line:   42,
 				},
+				Rule:                     "spill",
 				Finding:                  "Register spill point detected at PC 0x0040 (STL)",
 				ActionableRecommendation: "Reduce live variable ranges to eliminate local memory spills.",
 			},
@@ -29,6 +30,7 @@ func TestAdvice_MarkdownAndJSON(t *testing.T) {
 					File:   "matrix.cu",
 					Line:   14,
 				},
+				Rule:                     "tma-remark",
 				Finding:                  "TMA instruction selection failed: non-contiguous stride",
 				ActionableRecommendation: "Ensure innermost tensor dimension is contiguous.",
 			},
@@ -72,6 +74,7 @@ func TestAdvice_EvidenceLevels(t *testing.T) {
 				Severity:                 SeverityReadFirst,
 				Category:                 CategoryArchitecture,
 				EvidenceLevel:            EvidenceObserved,
+				Rule:                     "ptx-arch",
 				Finding:                  "Observed hardware violation",
 				ActionableRecommendation: "Fix code",
 				NextMeasurement:          "Verify with hardware timer",
@@ -80,6 +83,7 @@ func TestAdvice_EvidenceLevels(t *testing.T) {
 				Severity:                 SeverityCost,
 				Category:                 CategoryMemory,
 				EvidenceLevel:            EvidenceSuspected,
+				Rule:                     "stall-mem",
 				Finding:                  "Suspected memory stall",
 				ActionableRecommendation: "Check access pattern",
 				NextMeasurement:          "l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum or gld_transactions",
@@ -88,6 +92,7 @@ func TestAdvice_EvidenceLevels(t *testing.T) {
 				Severity:                 SeverityContext,
 				Category:                 CategoryArchitecture,
 				EvidenceLevel:            EvidenceUnmeasured,
+				Rule:                     "geometry-unlabeled",
 				Finding:                  "Unmeasured launch telemetry",
 				ActionableRecommendation: "Enable metrics",
 				NextMeasurement:          "Capture with CUPTI activity records enabled",
@@ -157,5 +162,33 @@ func TestCostHeaderStatesBothDenominators(t *testing.T) {
 	}
 	if strings.Contains(noSpan, "captured span") {
 		t.Errorf("header claimed a span share with no span measured: %s", noSpan)
+	}
+}
+
+func TestItemRequiresRule(t *testing.T) {
+	ok := Item{Rule: "spill", Severity: SeverityCost, Finding: "spill"}
+	tests := []struct {
+		name string
+		item Item
+	}{
+		{"top level", Item{Severity: SeverityCost, Finding: "no rule"}},
+		{"pattern", Item{Rule: "kernel-patterns", Patterns: []Item{ok, {Finding: "no rule"}}}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.item.ValidateEvidence(); err == nil || !strings.Contains(err.Error(), "empty rule id") {
+				t.Errorf("ValidateEvidence err = %v, want empty rule id", err)
+			}
+			if _, err := json.Marshal(tc.item); err == nil {
+				t.Error("json.Marshal accepted an item without a rule")
+			}
+		})
+	}
+	var got Item
+	if err := json.Unmarshal([]byte(`{"finding":"no rule"}`), &got); err == nil {
+		t.Error("json.Unmarshal accepted an item without a rule")
+	}
+	if _, err := json.Marshal(ok); err != nil {
+		t.Errorf("json.Marshal(%q): %v", ok.Rule, err)
 	}
 }

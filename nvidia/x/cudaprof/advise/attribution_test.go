@@ -96,7 +96,7 @@ func TestElectedBulkCompletePopulationStillNoAttribution(t *testing.T) {
 
 func TestNoAttributionEvidenceAndJSONCannotReacquireNumbers(t *testing.T) {
 	source := evidenceSource()
-	original := Item{NoRuntimeAttribution: true, EvidenceLevel: EvidenceSuspected, Location: Location{Kernel: source.Identity.Entry},
+	original := Item{Rule: "host-cost", NoRuntimeAttribution: true, EvidenceLevel: EvidenceSuspected, Location: Location{Kernel: source.Identity.Entry},
 		DeviceTimeNanos: 1_000_000, HostTimeNanos: 2_000_000, ShareOfProfile: 100, Gap: &GapBound{BoundNanos: 3_000_000}, terms: []string{"idle"}, magnitude: "stale cost"}
 	got, err := original.WithShareEvidence(source, true, "a complete supplied population")
 	if err != nil {

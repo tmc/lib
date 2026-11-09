@@ -59,9 +59,12 @@ func (r *Report) ValidateEvidence() error {
 	return nil
 }
 
-// ValidateEvidence checks that item and its nested patterns carry only
-// admissible classified evidence.
+// ValidateEvidence checks that item and its nested patterns name the rule
+// that produced them and carry only admissible classified evidence.
 func (item Item) ValidateEvidence() error {
+	if item.Rule == "" {
+		return fmt.Errorf("advise item %q: empty rule id", item.Finding)
+	}
 	if item.ClassifiedShare != nil {
 		r := item.ClassifiedShare.Record()
 		if _, err := cudaevidence.New(r); err != nil {

@@ -27,7 +27,7 @@ func TestProfileBottleneckRemainsClassified(t *testing.T) {
 		{"missing", EvidenceObserved, false, cudaevidence.Unread},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			original := Item{Location: Location{Kernel: "kernel"}, EvidenceLevel: tc.level, ShareOfProfile: 0}
+			original := Item{Rule: "occupancy", Location: Location{Kernel: "kernel"}, EvidenceLevel: tc.level, ShareOfProfile: 0}
 			got, err := original.WithShareEvidence(source, tc.known, "retained device-time numerator divided by profile denominator")
 			if err != nil {
 				t.Fatal(err)

@@ -104,7 +104,7 @@ func ExampleAnalyze() {
 }
 
 func ExampleMatch() {
-	report := &advise.Report{Items: []advise.Item{{Finding: "producer issue loop", ActionableRecommendation: "A/B schedule", Location: advise.Location{Kernel: "w13"}, EvidenceLevel: advise.EvidenceSuspected}}}
+	report := &advise.Report{Items: []advise.Item{{Rule: "elected-bulk-copy", Finding: "producer issue loop", ActionableRecommendation: "A/B schedule", Location: advise.Location{Kernel: "w13"}, EvidenceLevel: advise.EvidenceSuspected}}}
 	indices, err := advisecorpus.Match(report, "producer issue loop", "A/B schedule", "w13")
 	fmt.Println(indices, err)
 	// Output: [0] <nil>

@@ -56,7 +56,7 @@ func newFixture(t *testing.T) *fixture {
 	f.link.ToolSourceSHA256 = f.link.ToolSourceReceipt.SHA256
 	f.link.ToolBinary = f.file(t, "tool-not-an-executable", []byte("CPU mock tool bytes; not native execution"))
 	f.link.InputCapture = f.file(t, "capture.json", []byte(`{"CPU_MOCK_ONLY":true}`))
-	f.link.AdviseReport = f.object(t, "advice.json", advise.Report{Items: []advise.Item{{Finding: "elected producer copy loop", ActionableRecommendation: "compare producer issue schedule", Location: advise.Location{Kernel: "cpu_fixture"}, EvidenceLevel: advise.EvidenceSuspected, NoRuntimeAttribution: true}}})
+	f.link.AdviseReport = f.object(t, "advice.json", advise.Report{Items: []advise.Item{{Rule: "elected-bulk-copy", Finding: "elected producer copy loop", ActionableRecommendation: "compare producer issue schedule", Location: advise.Location{Kernel: "cpu_fixture"}, EvidenceLevel: advise.EvidenceSuspected, NoRuntimeAttribution: true}}})
 	f.decision = map[string]any{"record_id": f.link.RecordID, "source_pair": f.link.SourcePair, "mechanism": f.link.Mechanism, "advice_report_sha256": f.link.AdviseReport.SHA256, "outcome": f.link.Outcome, "advice_sequence": 1, "decision_sequence": 2}
 	f.link.DecisionReceipt = f.object(t, "decision.json", f.decision)
 	return f
@@ -267,7 +267,7 @@ func TestPythonCanonicalIdentity(t *testing.T) {
 	}
 }
 func TestExactMechanismMatcher(t *testing.T) {
-	r := &advise.Report{Items: []advise.Item{{Finding: "producer loop", ActionableRecommendation: "A/B publication schedule", Location: advise.Location{Kernel: "same_kernel"}, EvidenceLevel: advise.EvidenceSuspected}}}
+	r := &advise.Report{Items: []advise.Item{{Rule: "elected-bulk-copy", Finding: "producer loop", ActionableRecommendation: "A/B publication schedule", Location: advise.Location{Kernel: "same_kernel"}, EvidenceLevel: advise.EvidenceSuspected}}}
 	ids, err := Match(r, "producer loop", "A/B publication schedule", "same_kernel")
 	if err != nil || len(ids) != 1 {
 		t.Fatalf("%v %v", ids, err)

@@ -82,7 +82,7 @@ func TestOccupancyAndPressureRemainClassified(t *testing.T) {
 	if *pressure.Record().Number != 7 {
 		t.Fatal("pressure did not use parsed exact entry")
 	}
-	item := advise.Item{Location: advise.Location{Kernel: "kernel"}, EvidenceLevel: advise.EvidenceSuspected, ShareOfProfile: 25}
+	item := advise.Item{Rule: "occupancy", Location: advise.Location{Kernel: "kernel"}, EvidenceLevel: advise.EvidenceSuspected, ShareOfProfile: 25}
 	item, err = item.WithShareEvidence(source, true, "supplied device duration divided by supplied profile total")
 	if err != nil {
 		t.Fatal(err)
