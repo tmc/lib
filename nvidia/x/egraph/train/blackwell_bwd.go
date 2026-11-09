@@ -108,56 +108,6 @@ func StochasticRoundE2M1(val float32, randBits uint16) uint8 {
 	return sign | mag
 }
 
-// E4M3Bits encodes f as float8_e4m3fn, rounding to nearest even and saturating
-// finite overflow to ±448.
-func E4M3Bits(f float32) uint8 {
-	bits := math.Float32bits(f)
-	sign := uint8(bits>>24) & 0x80
-	a := bits & 0x7fffffff
-	if a > 0x7f800000 {
-		return sign | 0x7f
-	}
-	if a >= 0x43e00000 {
-		return sign | 0x7e
-	}
-	if a < 0x3c800000 {
-		m := uint8(math.RoundToEven(float64(math.Float32frombits(a)) * 512))
-		return sign | m
-	}
-	e := int(a>>23) - 127 + 7
-	m := (a >> 20) & 7
-	rem := a & 0xfffff
-	if rem > 0x80000 || rem == 0x80000 && m&1 == 1 {
-		m++
-		if m == 8 {
-			m = 0
-			e++
-		}
-	}
-	if e > 15 || e == 15 && m == 7 {
-		return sign | 0x7e
-	}
-	return sign | uint8(e<<3) | uint8(m)
-}
-
-// FromE4M3Bits decodes a float8_e4m3fn byte to float32.
-func FromE4M3Bits(b uint8) float32 {
-	e, m := int(b>>3)&15, int(b&7)
-	var v float32
-	switch {
-	case e == 15 && m == 7:
-		v = float32(math.NaN())
-	case e == 0:
-		v = float32(m) / 512
-	default:
-		v = float32(math.Ldexp(1+float64(m)/8, e-7))
-	}
-	if b&0x80 != 0 {
-		return -v
-	}
-	return v
-}
-
 // EncodeUE4M3 encodes a non-negative NVFP4 block scale s = amax / 6.0 into a
 // positive unsigned-E4M3 byte, clamping underflow/zero to 0x01 (2^-9 = 1/512)
 // so downstream division by the decoded scale never divides by zero.
@@ -165,7 +115,7 @@ func EncodeUE4M3(s float32) uint8 {
 	if !(s > 0) {
 		return 1
 	}
-	b := E4M3Bits(s) & 0x7f
+	b := cudadtype.E4M3bits(s) & 0x7f
 	if b == 0 {
 		return 1
 	}
@@ -177,7 +127,7 @@ func EncodeUE4M3(s float32) uint8 {
 
 // DecodeUE4M3 decodes an unsigned-E4M3 block scale byte to a positive float32.
 func DecodeUE4M3(b uint8) float32 {
-	s := FromE4M3Bits(b & 0x7f)
+	s := cudadtype.E4M3frombits(b & 0x7f)
 	if !(s > 0) {
 		return 1.0 / 512.0
 	}
@@ -248,9 +198,9 @@ func quantizeGradDualAxisNVFP4DType(dY []float32, M, N int, dt cudadtype.DType, 
 	roundIn := func(v float32) float32 {
 		switch dt {
 		case cudadtype.BF16:
-			return FromBF16Bits(BF16Bits(v))
+			return cudadtype.BF16frombits(cudadtype.BF16bits(v))
 		case cudadtype.F16:
-			return FromF16Bits(F16Bits(v))
+			return cudadtype.F16frombits(cudadtype.F16bits(v))
 		default:
 			return v
 		}

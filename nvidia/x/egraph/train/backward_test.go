@@ -105,9 +105,9 @@ func roundDType(d cudadtype.DType, v float64) float64 {
 	f := float32(v)
 	switch d {
 	case cudadtype.BF16:
-		return float64(FromBF16Bits(BF16Bits(f)))
+		return float64(cudadtype.BF16frombits(cudadtype.BF16bits(f)))
 	case cudadtype.F16:
-		return float64(FromF16Bits(F16Bits(f)))
+		return float64(cudadtype.F16frombits(cudadtype.F16bits(f)))
 	default:
 		return float64(f)
 	}
@@ -118,13 +118,13 @@ func encodeBwdBuf(d cudadtype.DType, vals []float64) (ctype string, data []byte)
 	case cudadtype.BF16:
 		u := make([]uint16, len(vals))
 		for i, v := range vals {
-			u[i] = BF16Bits(float32(v))
+			u[i] = cudadtype.BF16bits(float32(v))
 		}
 		return "__nv_bfloat16", u16Bytes(u)
 	case cudadtype.F16:
 		u := make([]uint16, len(vals))
 		for i, v := range vals {
-			u[i] = F16Bits(float32(v))
+			u[i] = cudadtype.F16bits(float32(v))
 		}
 		return "__half", u16Bytes(u)
 	default:
@@ -142,14 +142,14 @@ func decodeBwdBuf(d cudadtype.DType, raw []byte) []float64 {
 		u := bytesU16(raw)
 		out := make([]float64, len(u))
 		for i, b := range u {
-			out[i] = float64(FromBF16Bits(b))
+			out[i] = float64(cudadtype.BF16frombits(b))
 		}
 		return out
 	case cudadtype.F16:
 		u := bytesU16(raw)
 		out := make([]float64, len(u))
 		for i, b := range u {
-			out[i] = float64(FromF16Bits(b))
+			out[i] = float64(cudadtype.F16frombits(b))
 		}
 		return out
 	default:

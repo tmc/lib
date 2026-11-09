@@ -2,62 +2,11 @@ package train
 
 import (
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
-
-// BF16Bits returns the bfloat16 encoding of f, rounded to nearest even.
-func BF16Bits(f float32) uint16 {
-	u := math.Float32bits(f)
-	if u&0x7fffffff > 0x7f800000 {
-		return 0x7fc0 | uint16(u>>16)&0x8000
-	}
-	u += 0x7fff + (u>>16)&1
-	return uint16(u >> 16)
-}
-
-// FromBF16Bits decodes a bfloat16 encoding.
-func FromBF16Bits(b uint16) float32 { return math.Float32frombits(uint32(b) << 16) }
-
-// F16Bits rounds f to IEEE binary16 bits, nearest even.
-func F16Bits(f float32) uint16 {
-	u := math.Float32bits(f)
-	s, a := uint16(u>>16)&0x8000, u&0x7fffffff
-	switch {
-	case a > 0x7f800000:
-		return s | 0x7e00
-	case a >= 0x477ff000:
-		return s | 0x7c00
-	case a < 0x38800000:
-		return s | uint16(math.RoundToEven(float64(math.Float32frombits(a))*(1<<24)))
-	}
-	r := ((a>>23)-112)<<10 | (a>>13)&0x3ff
-	if rem := a & 0x1fff; rem > 0x1000 || rem == 0x1000 && r&1 == 1 {
-		r++
-	}
-	return s | uint16(r)
-}
-
-// FromF16Bits decodes an IEEE binary16 encoding.
-func FromF16Bits(h uint16) float32 {
-	s := uint32(h&0x8000) << 16
-	e := uint32(h>>10) & 31
-	m := uint32(h & 0x3ff)
-	if e == 0 {
-		v := float32(m) * (1.0 / 16777216.0)
-		if s != 0 {
-			return -v
-		}
-		return v
-	}
-	if e == 31 {
-		return math.Float32frombits(s | 0x7f800000 | (m << 13))
-	}
-	return math.Float32frombits(s | ((e + 112) << 23) | (m << 13))
-}
 
 // Prelude is the device prelude every emitted kernel starts with.
 const Prelude = `#ifndef EG_PRELUDE
