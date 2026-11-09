@@ -108,9 +108,8 @@ const servingProbeSeq = 512
 // besides KV cache. See measureServeStep for how it sizes the step.
 //
 // A tensor_parallel=2 step frees the unsharded weights on the engine's
-// device and uploads a half to each rank's device. The measurement counts
-// the freed weights as free on the engine's device and charges each rank's
-// half to its device's step. release keeps the peer device's context,
+// device and uploads each rank's share to its device; tpDeviceMemory does
+// the accounting. release keeps the peer device's context,
 // which the measurement counts, until the serving backend holds it; call
 // release after building the backend.
 //
@@ -122,14 +121,18 @@ func servingDeviceMemory(engine *ModelEngine, cfg Config, snapshot *servesetting
 		return nil, release, nil
 	}
 	perSlot := kvBytesPerSlot(cfg)
-	free, err := deviceFree(engine.dev)
-	if err != nil {
-		return nil, release, err
-	}
 	w := engine.weights
 	if w == nil || w.DType() != WeightBF16 {
 		// The fp8 batch backend does not use the serve step.
+		free, err := deviceFree(engine.dev)
+		if err != nil {
+			return nil, release, err
+		}
 		return []deviceMemory{{Ordinal: engine.dev.Ordinal(), Free: free, PerSlot: perSlot}}, release, nil
+	}
+	free, err := deviceFree(engine.dev)
+	if err != nil {
+		return nil, release, err
 	}
 	if snapshot.Model.TensorParallel != 2 {
 		step, err := measureServeStep(engine.dev, w, engine.mCfg, snapshot)
@@ -147,15 +150,12 @@ func servingDeviceMemory(engine *ModelEngine, cfg Config, snapshot *servesetting
 	if err != nil {
 		return nil, release, err
 	}
-	half := int64(w.WeightBytes()) / 2
-	free += 2 * half
 	count, err := cuda.DeviceCount()
 	if err != nil {
 		return nil, release, fmt.Errorf("device count: %w", err)
 	}
 	if count < 2 {
-		// Both ranks share the engine's device.
-		return []deviceMemory{{Ordinal: engine.dev.Ordinal(), Free: free, Step: 2 * (rank + half), PerSlot: perSlot}}, release, nil
+		return tpDeviceMemory(engine.dev.Ordinal(), free, nil, rank, tpSplitWeights(w), perSlot), release, nil
 	}
 	// The ordinal newServeTPStep picks for rank 1.
 	peerOrd := 1
@@ -171,19 +171,31 @@ func servingDeviceMemory(engine *ModelEngine, cfg Config, snapshot *servesetting
 		_ = peer.Close()
 		return nil, release, err
 	}
-	// Each rank holds half the key and value heads.
-	return []deviceMemory{
-		{Ordinal: engine.dev.Ordinal(), Free: free, Step: rank + half, PerSlot: perSlot / 2},
-		{Ordinal: peerOrd, Free: peerFree, Step: rank + half, PerSlot: perSlot / 2},
-	}, func() { _ = peer.Close() }, nil
+	mem = tpDeviceMemory(engine.dev.Ordinal(), free, &deviceMemory{Ordinal: peerOrd, Free: peerFree}, rank, tpSplitWeights(w), perSlot)
+	return mem, func() { _ = peer.Close() }, nil
+}
+
+// tpSplitWeights divides w as tpUploadHostShard copies it to each rank.
+func tpSplitWeights(w *GPUModelWeights) tpWeightBytes {
+	var b tpWeightBytes
+	b.Replicated = int64(w.EmbedTokens.Bytes() + w.Norm.Bytes())
+	if w.LMHead.Ptr() != w.EmbedTokens.Ptr() {
+		b.Replicated += int64(w.LMHead.Bytes())
+	}
+	for i := range w.Layers {
+		l := &w.Layers[i]
+		b.Replicated += int64(l.InputNorm.Bytes() + l.PostNorm.Bytes())
+		for _, s := range []WeightSlice{l.WQ, l.WK, l.WV, l.QBias, l.KBias, l.VBias, l.WO, l.WGate, l.WUp, l.WDown} {
+			b.Sharded += int64(s.Bytes())
+		}
+	}
+	return b
 }
 
 // measureServeStep returns what a serve step of cfg allocates on dev
-// besides KV cache, including its lazily allocated prefix-cache pool.
-// A full probe step would copy every layer's weights, which need not fit
-// beside the model, so it builds one-slot steps of one and two layers,
-// servingProbeSeq positions each, and extrapolates: the step's
-// allocations are either per layer or fixed.
+// besides KV cache, as serveStepBytes extrapolates it from one-slot steps
+// of one and two layers, servingProbeSeq positions each: a full probe step
+// would copy every layer's weights, which need not fit beside the model.
 func measureServeStep(dev *cuda.Device, w *GPUModelWeights, cfg ModelConfig, snapshot *servesettings.Snapshot) (int64, error) {
 	probe := *snapshot
 	probe.Model.TensorParallel = 1
@@ -212,22 +224,7 @@ func measureServeStep(dev *cuda.Device, w *GPUModelWeights, cfg ModelConfig, sna
 		}
 		bytes[i] = before - after - serveKVBytes(pc, 1)
 	}
-	perLayer := max(0, bytes[1]-bytes[0])
-	step := bytes[0] + int64(cfg.NumHiddenLayers-1)*perLayer
-	// The prefix-cache pool holds servePrefixPoolBlocks blocks of every
-	// layer's keys and values.
-	block := cfg
-	block.MaxSeqLen = servePrefixBlockTokens
-	pool := int64(servePrefixPoolBlocks) * serveKVBytes(block, 1)
-	return max(0, step) + pool, nil
-}
-
-// serveKVBytes returns the bytes of keys and values a serve step of cfg
-// allocates for slots sequences.
-func serveKVBytes(cfg ModelConfig, slots int) int64 {
-	kvDim := cfg.NumKeyValueHeads * cfg.HeadDim()
-	// Keys and values, two bytes each.
-	return 2 * int64(slots) * int64(cfg.NumHiddenLayers) * int64(cfg.MaxSeqLen) * int64(kvDim) * 2
+	return serveStepBytes(cfg, bytes[0], bytes[1]), nil
 }
 
 // shardProbeWeights returns a view of w shaped like one rank of a
@@ -260,10 +257,7 @@ func deviceFree(d *cuda.Device) (int64, error) {
 		free, _, err = driver.MemGetInfo()
 		return err
 	})
-	if err != nil {
-		return 0, fmt.Errorf("device %d free memory: %w", d.Ordinal(), err)
-	}
-	return int64(free), nil
+	return checkedFree(d.Ordinal(), free, err)
 }
 
 func newPlatformServingBackend(engine *ModelEngine, cfg Config, capacity int) (servingBackend, error) {
