@@ -33,11 +33,22 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudasass"
 )
 
-const deltaUsage = "usage: cudaprof delta [-ops FILE] [-marker ENGINE=REGEX ...] [-prefill-index N] [-servebench FILE] [-uncaptured ARM=FILE ...] [-kernels REGEX] [-gaps] [-ncu DIR] [-otlp ENDPOINT] [-otlp-file FILE] [-gate] [-allow-untrusted] [-json] A.pprof[,A2.pprof...] B.pprof[,B2.pprof...] [C.pprof[,C2.pprof...]...]"
+const deltaUsage = "usage: cudaprof delta [-ops FILE|default|ds4] [-marker [ENGINE=]REGEX ...] [-token-kernel [ENGINE=]REGEX ...] [-digest ARM=DIGEST ...] [-position-start [ARM=]N ...] [-census] [-prefill-index N] [-servebench FILE] [-uncaptured ARM=FILE ...] [-kernels REGEX] [-gaps] [-ncu DIR] [-otlp ENDPOINT] [-otlp-file FILE] [-gate] [-allow-untrusted] [-json] A.pprof[,A2.pprof...] B.pprof[,B2.pprof...] [C.pprof[,C2.pprof...]...]"
 
+// A deltaEngineRule is what cudaprof delta assumes about one engine's
+// captures by default.
 type deltaEngineRule struct {
+	// Marker matches the kernel that opens each step.
 	Marker string
+	// Tokens matches the kernel whose grid x is the step's token count.
 	Tokens string
+	// Ops names the built-in op rules for the engine when -ops is not
+	// given; empty means ops_default.txt.
+	Ops string
+	// Bench marks a benchmark workload rather than a server: one prompt
+	// prefilled, then decode. Its first steps are not server warm-up, and a
+	// prefill-only capture is valid, gated on its prefill steps.
+	Bench bool
 }
 
 var defaultDeltaEngines = map[string]deltaEngineRule{
@@ -53,6 +64,27 @@ var defaultDeltaEngines = map[string]deltaEngineRule{
 		Marker: `indexSelectSmallIndex|vectorized_gather_kernel`,
 		Tokens: `store_kvcache`,
 	},
+	// ds4 (the C engine, DeepSeek V4 Flash): embed_token_hc_kernel opens
+	// each decode token and embed_tokens_hc_kernel each prefill chunk, in
+	// 11e8cad and b3f50180 alike. fp8_kv_quantize_kernel's grid x is the
+	// rows whose KV it quantizes, which is the step's tokens for the batch
+	// KV and 1 for a compressed row; the first launch in a step is the
+	// batch one. Both choices come from the source, not from a capture:
+	// check them against a pilot capture's launch histogram.
+	"ds4": {
+		Marker: `^embed_tokens?_hc_kernel$`,
+		Tokens: `^fp8_kv_quantize_kernel$`,
+		Ops:    ds4Ops,
+		Bench:  true,
+	},
+}
+
+// deltaEngine returns the defaults for engine, or those of "ours".
+func deltaEngine(engine string) deltaEngineRule {
+	if rule, ok := defaultDeltaEngines[engine]; ok {
+		return rule
+	}
+	return defaultDeltaEngines["ours"]
 }
 
 type multiStringFlag []string
@@ -66,6 +98,10 @@ func (m *multiStringFlag) Set(v string) error {
 type deltaOptions struct {
 	opsPath        string
 	markers        multiStringFlag
+	tokenKernels   multiStringFlag
+	digests        multiStringFlag
+	positionStarts multiStringFlag
+	census         bool
 	prefillIndex   int
 	servebench     multiStringFlag
 	uncaptured     multiStringFlag
@@ -99,6 +135,15 @@ type DeltaReport struct {
 	OTLPFile          string                    `json:"otlp_file,omitempty"`
 	OTLPSpans         int                       `json:"otlp_spans,omitempty"`
 	Gate              *DeltaGateResult          `json:"gate,omitempty"`
+	// Computation says, for each arm after the first, whether it ran the
+	// same computation as the first, by output digest. It is empty when no
+	// arm has a digest.
+	Computation []DeltaComputation `json:"computation,omitempty"`
+	// Census is the launches per step by kernel, with -census.
+	Census *DeltaCensus `json:"census,omitempty"`
+	// Positions holds each arm's position axis and the matched-position
+	// comparison, with -position-start.
+	Positions *DeltaPositionReport `json:"positions,omitempty"`
 }
 
 // DeltaGateResult summarizes the ABBA regression and register-spill gate
@@ -152,6 +197,7 @@ type DeltaCaptureValidity struct {
 	Servebench               *DeltaServebench  `json:"servebench,omitempty"`
 	PrefixCache              *DeltaPrefixCache `json:"prefix_cache,omitempty"`
 	PCSamplingUncoveredHot   []string          `json:"pc_sampling_uncovered_hot_kernels,omitempty"`
+	GateSteps                string            `json:"gate_steps,omitempty"` // benchmark engines only: steady_decode, or prefill without decode
 	Checks                   map[string]bool   `json:"checks"`
 	Failures                 []string          `json:"failures,omitempty"`
 }
@@ -232,6 +278,9 @@ type DeltaArm struct {
 	OpKernelDetails          map[string][]DeltaOpKernelDetail `json:"op_kernel_details,omitempty"`
 	PrefillOpKernelDetails   map[string][]DeltaOpKernelDetail `json:"prefill_op_kernel_details,omitempty"`
 	RepeatRuns               []*DeltaCaptureRun               `json:"repeat_runs,omitempty"`
+	// OutputDigest is the digest every capture of the arm recorded, or
+	// gave with -digest; empty when unknown.
+	OutputDigest string `json:"output_digest,omitempty"`
 }
 
 type DeltaOpKernelDetail struct {
@@ -444,6 +493,9 @@ type DeltaCaptureRun struct {
 	PrefillMean  float64              `json:"prefill_wall_mean_ms,omitempty"`
 	PrefillP50   float64              `json:"prefill_wall_p50_ms,omitempty"`
 	PrefillSteps int                  `json:"prefill_steps_total,omitempty"`
+	OutputDigest string               `json:"output_digest,omitempty"`
+	// OutputDigestError says why a requested digest was not recorded.
+	OutputDigestError string `json:"output_digest_error,omitempty"`
 
 	// Internal step and activity slices for drill-downs (-kernels, -gaps, -ncu, -otlp, advise).
 	steps                  []deltaStep
@@ -455,6 +507,10 @@ type DeltaCaptureRun struct {
 	opKernelDetails        map[string][]DeltaOpKernelDetail
 	prefillOpKernelDetails map[string][]DeltaOpKernelDetail
 	spillViolations        []string
+	// gate holds the steps the validity gates ran on, and gateName says
+	// which they are; the census counts launches over them.
+	gate     []deltaStep
+	gateName string
 }
 
 type deltaActivity struct {
@@ -533,7 +589,11 @@ func parseDeltaArgs(rawArgs []string, stdout io.Writer) (deltaOptions, []string,
 	fs := flag.NewFlagSet("delta", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&opts.opsPath, "ops", "", "file of `regex op` lines mapping kernel names to ops (default: built-in why-slower rules)")
-	fs.Var(&opts.markers, "marker", "override step marker regex (`ENGINE=REGEX` or `REGEX`)")
+	fs.Var(&opts.markers, "marker", "override the step kernel regex (`ENGINE=REGEX`, ARM=REGEX or REGEX)")
+	fs.Var(&opts.tokenKernels, "token-kernel", "override the regex of the kernel whose grid x is a step's token count (`ENGINE=REGEX`, ARM=REGEX or REGEX)")
+	fs.Var(&opts.digests, "digest", "output digest of an arm's captures (`ARM=DIGEST`), for captures that did not record one")
+	fs.Var(&opts.positionStarts, "position-start", "token position of the first step's first token (`ARM=N` or N); turns on the position axis")
+	fs.BoolVar(&opts.census, "census", false, "report launches per step by kernel and their change between arms")
 	fs.IntVar(&opts.prefillIndex, "prefill-index", -1, "select the `N`-th prefill step in the measured window")
 	fs.Var(&opts.servebench, "servebench", "join servebench JSON (`FILE`, `DIR`, or `ARM=FILE`) and check decode step wall against ITL p50 within 1%")
 	fs.Var(&opts.uncaptured, "uncaptured", "join uncaptured servebench JSON (`FILE`, `DIR`, or `ARM=FILE`) and report measured capture cost")
@@ -562,7 +622,7 @@ func parseDeltaArgs(rawArgs []string, stdout io.Writer) (deltaOptions, []string,
 			continue
 		}
 		switch name {
-		case "ops", "marker", "prefill-index", "servebench", "uncaptured", "kernels", "ncu", "otlp", "otlp-file", "max-records", "journal-bytes":
+		case "ops", "marker", "token-kernel", "digest", "position-start", "prefill-index", "servebench", "uncaptured", "kernels", "ncu", "otlp", "otlp-file", "max-records", "journal-bytes":
 			if i+1 < len(args) {
 				i++
 				flagArgs = append(flagArgs, args[i])
@@ -585,11 +645,15 @@ func parseDeltaArgs(rawArgs []string, stdout io.Writer) (deltaOptions, []string,
 	return opts, posArgs, nil
 }
 
-// loadDeltaOpRules loads the op rules from path, or the built-in ops_default.txt
-// when path is empty or "default".
+// loadDeltaOpRules loads the op rules from path, the built-in ops_default.txt
+// when path is empty or "default", or the built-in ops_ds4.txt for "ds4".
 func loadDeltaOpRules(path string) (opRules, error) {
-	if path == "" || path == defaultOps {
+	switch path {
+	case "", defaultOps:
 		rules, _, err := parseOpsFile(strings.NewReader(defaultDeltaOpsText))
+		return rules, err
+	case ds4Ops:
+		rules, _, err := parseOpsFile(strings.NewReader(ds4DeltaOpsText))
 		return rules, err
 	}
 	rules, _, err := readOpsFile(path)
@@ -774,6 +838,8 @@ func journalPIDKey(journalName string) string {
 func inferEngineName(armName, path string, kernelKeys []string) string {
 	for _, s := range []string{strings.ToLower(armName), strings.ToLower(filepath.Base(path)), strings.ToLower(path)} {
 		switch {
+		case strings.Contains(s, "ds4"):
+			return "ds4"
 		case strings.Contains(s, "vllm"):
 			return "vllm"
 		case strings.Contains(s, "sglang"):
@@ -786,6 +852,8 @@ func inferEngineName(armName, path string, kernelKeys []string) string {
 		switch {
 		case k == "ServeEmbed" || k == "ServeRMSNorm" || k == "ServeAttention":
 			return "ours"
+		case k == "embed_token_hc_kernel" || k == "embed_tokens_hc_kernel" || strings.HasPrefix(k, "hc_split_") || strings.HasPrefix(k, "indexer_score"):
+			return "ds4"
 		case strings.HasPrefix(k, "triton_red_fused__to_copy_embedding_rms_norm") || strings.HasPrefix(k, "vllm::"):
 			return "vllm"
 		case strings.Contains(k, "store_kvcache") || strings.HasPrefix(k, "flashinfer::") || strings.HasPrefix(k, "sglang::"):
@@ -814,23 +882,27 @@ func parseMarkerOverrides(markers []string) (global string, byKey map[string]str
 	return global, byKey
 }
 
-func resolveMarkerAndTokens(armName, engine, globalMarker string, markerMap map[string]string) (markerStr, tokensStr string) {
-	rule, ok := defaultDeltaEngines[engine]
-	if !ok {
-		rule = defaultDeltaEngines["ours"]
+func resolveMarkerAndTokens(armName, engine, globalMarker string, markerMap map[string]string, tokenOverrides []string) (markerStr, tokensStr string) {
+	rule := deltaEngine(engine)
+	globalTokens, tokenMap := parseMarkerOverrides(tokenOverrides)
+	return resolveOverride(armName, engine, rule.Marker, globalMarker, markerMap),
+		resolveOverride(armName, engine, rule.Tokens, globalTokens, tokenMap)
+}
+
+// resolveOverride returns def overridden by a global value, then by the
+// value byKey holds for engine, then by the one it holds for armName.
+func resolveOverride(armName, engine, def, global string, byKey map[string]string) string {
+	v := def
+	if global != "" {
+		v = global
 	}
-	markerStr = rule.Marker
-	tokensStr = rule.Tokens
-	if globalMarker != "" {
-		markerStr = globalMarker
+	if o, ok := byKey[strings.ToLower(engine)]; ok {
+		v = o
 	}
-	if v, ok := markerMap[strings.ToLower(engine)]; ok {
-		markerStr = v
+	if o, ok := byKey[strings.ToLower(armName)]; ok {
+		v = o
 	}
-	if v, ok := markerMap[strings.ToLower(armName)]; ok {
-		markerStr = v
-	}
-	return markerStr, tokensStr
+	return v
 }
 
 func round4(x float64) float64 {
@@ -1045,7 +1117,14 @@ func analyzeDeltaCaptureIndexed(armName, rawPath string, rules opRules, opts del
 	sort.Strings(kernelKeys)
 
 	run.Engine = inferEngineName(armName, rawPath, kernelKeys)
-	run.Marker, run.TokenKernel = resolveMarkerAndTokens(armName, run.Engine, globalMarker, markerMap)
+	run.OutputDigest, run.OutputDigestError = status.OutputDigest, status.OutputDigestError
+	eng := deltaEngine(run.Engine)
+	run.Marker, run.TokenKernel = resolveMarkerAndTokens(armName, run.Engine, globalMarker, markerMap, opts.tokenKernels)
+	if opts.opsPath == "" && eng.Ops != "" {
+		if rules, err = loadDeltaOpRules(eng.Ops); err != nil {
+			return nil, err
+		}
+	}
 
 	markerRx, err := regexp.Compile(run.Marker)
 	if err != nil {
@@ -1200,8 +1279,9 @@ func analyzeDeltaCaptureIndexed(armName, rawPath string, rules opRules, opts del
 	// Warm-up skip rule from analyze.sh + summarize.py:
 	// At concurrency 1 (mode <= 2), skip = 4 (begins at pre[4] when len(pre) > 4, else 0).
 	// At higher concurrency (mode > 2, e.g. c=16), skip = -1 (begins after the last sub-batch step before first full-batch decode step).
+	// A benchmark has no server warm-up: its first steps are the prompt.
 	firstStep := 0
-	if len(steps) > 0 {
+	if len(steps) > 0 && !eng.Bench {
 		if mode <= 2 {
 			const skip = 4
 			if len(preIndices) > skip {
@@ -1351,7 +1431,7 @@ func analyzeDeltaCaptureIndexed(armName, rawPath string, rules opRules, opts del
 	if len(wpreSteps) > 0 {
 		var p deltaStep
 		pidx := opts.prefillIndex
-		if pidx < 0 && mode <= 2 && len(wpreSteps) > 10 {
+		if pidx < 0 && !eng.Bench && mode <= 2 && len(wpreSteps) > 10 {
 			// analyze.sh passes pidx=10 at c=1.
 			pidx = 10
 		}
@@ -1448,8 +1528,21 @@ func analyzeDeltaCaptureIndexed(armName, rawPath string, rules opRules, opts del
 	// Estimate API launch overhead per kernel launch for profiler-asymmetry calculation.
 	run.apiOverheadPerLaunchUS = estimateAPIOverheadUS(records, decSteps)
 
+	// The validity gates run on the steady decode steps. A benchmark capture
+	// holding no decode, such as a prefill-only run, is gated on its prefill
+	// steps instead: for a server that is a broken capture, for a benchmark
+	// it is the workload.
+	gate, gateName := decSteps, "steady_decode"
+	opsSumOverBusy := run.DecodeStep.OpsSumOverBusy
+	wallBusyIdleDiff := math.Abs(run.DecodeStep.WallMS - (run.DecodeStep.BusyMS + run.DecodeStep.IdleMS))
+	if len(decSteps) == 0 && eng.Bench && len(wpreSteps) > 0 {
+		gate, gateName = wpreSteps, "prefill"
+		opsSumOverBusy, wallBusyIdleDiff = stepsIdentity(wpreSteps)
+	}
+	run.gate, run.gateName = gate, gateName
+
 	// Crosscheck against cudaprof iterations (crosscheck.py parity).
-	xc := crosscheckWithIterations(records, markerRx, decSteps, uniqueNames)
+	xc := crosscheckWithIterations(records, markerRx, gate, uniqueNames)
 	run.DecodeStep.Crosscheck = &xc
 
 	// Join servebench if provided.
@@ -1484,16 +1577,15 @@ func analyzeDeltaCaptureIndexed(armName, rawPath string, rules opRules, opts del
 	// Populate validity checks.
 	iso := captureIsolation(cap)
 	contended := iso.State == "contended" || (sb != nil && sb.Contended) || (run.DecodeStep.Uncaptured != nil && run.DecodeStep.Uncaptured.Contended)
-	wallBusyIdleDiff := math.Abs(run.DecodeStep.WallMS - (run.DecodeStep.BusyMS + run.DecodeStep.IdleMS))
-	kernelFieldsOK, kernelFieldsErr := checkStepKernelFields(decSteps)
+	kernelFieldsOK, kernelFieldsErr := checkStepKernelFields(gate)
 	checks := map[string]bool{
 		"capture_complete":      len(statusFailures) == 0 && status.DroppedRecords == 0,
 		"hw_trace":              status.HWTrace == nil || !status.HWTrace.Requested || status.HWTrace.Active,
-		"kernels_present":       len(decSteps) > 0 && run.DecodeStep.Kernels > 0,
+		"kernels_present":       len(gate) > 0 && (gateName != "steady_decode" || run.DecodeStep.Kernels > 0),
 		"kernel_fields_present": kernelFieldsOK,
-		"wall_crosscheck":       len(decSteps) > 0 && xc.Matched == len(decSteps) && xc.Unmatched == 0 && xc.MaxWallDiffNs == 0 && xc.MaxBusyDiffNs == 0,
-		"ops_sum":               len(decSteps) > 0 && math.Abs(run.DecodeStep.OpsSumOverBusy-1.0) <= 0.02 && run.DecodeStep.OpsSumOverBusy >= 0.995,
-		"wall_identity":         len(decSteps) > 0 && wallBusyIdleDiff <= 0.001,
+		"wall_crosscheck":       len(gate) > 0 && xc.Matched == len(gate) && xc.Unmatched == 0 && xc.MaxWallDiffNs == 0 && xc.MaxBusyDiffNs == 0,
+		"ops_sum":               len(gate) > 0 && math.Abs(opsSumOverBusy-1.0) <= 0.02 && opsSumOverBusy >= 0.995,
+		"wall_identity":         len(gate) > 0 && wallBusyIdleDiff <= 0.001,
 		"ops_unmatched":         run.Validity.UnmatchedCorePct <= 0.5 && run.Validity.UnmatchedPctOfKernelTime <= 2.0,
 		"uncontended":           !contended,
 	}
@@ -1508,16 +1600,20 @@ func analyzeDeltaCaptureIndexed(armName, rawPath string, rules opRules, opts del
 	var failures []string
 	failures = append(failures, statusFailures...)
 	if !checks["kernels_present"] {
-		failures = append(failures, fmt.Sprintf("0 steady_decode steps matched marker %q", run.Marker))
+		what := "steady_decode"
+		if eng.Bench {
+			what = "steady_decode or prefill"
+		}
+		failures = append(failures, fmt.Sprintf("0 %s steps matched marker %q", what, run.Marker))
 	} else if !checks["kernel_fields_present"] {
 		failures = append(failures, fmt.Sprintf("kernel_fields_present failed: %s", kernelFieldsErr))
 	}
 	if !checks["wall_crosscheck"] {
 		failures = append(failures, fmt.Sprintf("iterations crosscheck failed (matched=%d/%d, unmatched=%d, max_wall_diff_ns=%d, max_busy_diff_ns=%d)",
-			xc.Matched, len(decSteps), xc.Unmatched, xc.MaxWallDiffNs, xc.MaxBusyDiffNs))
+			xc.Matched, len(gate), xc.Unmatched, xc.MaxWallDiffNs, xc.MaxBusyDiffNs))
 	}
 	if !checks["ops_sum"] {
-		failures = append(failures, fmt.Sprintf("ops_sum_over_busy=%.4f outside [0.995, 1.02]", run.DecodeStep.OpsSumOverBusy))
+		failures = append(failures, fmt.Sprintf("ops_sum_over_busy=%.4f outside [0.995, 1.02]", opsSumOverBusy))
 	}
 	if !checks["wall_identity"] {
 		failures = append(failures, fmt.Sprintf("busy+idle != wall (diff %.4f ms)", wallBusyIdleDiff))
@@ -1568,7 +1664,7 @@ func analyzeDeltaCaptureIndexed(armName, rawPath string, rules opRules, opts del
 		DroppedRecords:           status.DroppedRecords,
 		UnmatchedPctOfKernelTime: run.Validity.UnmatchedPctOfKernelTime,
 		UnmatchedCorePct:         run.Validity.UnmatchedCorePct,
-		OpsSumOverBusy:           run.DecodeStep.OpsSumOverBusy,
+		OpsSumOverBusy:           opsSumOverBusy,
 		WallBusyIdleDiffMS:       round4(wallBusyIdleDiff),
 		CrosscheckIterations:     xc,
 		Contended:                contended,
@@ -1576,10 +1672,40 @@ func analyzeDeltaCaptureIndexed(armName, rawPath string, rules opRules, opts del
 		Servebench:               sb,
 		PCSamplingUncoveredHot:   uncoveredHot,
 		Checks:                   checks,
+		GateSteps:                benchGate(eng, gateName),
 		Failures:                 failures,
 	}
 
 	return run, nil
+}
+
+// benchGate returns gateName for a benchmark engine and "" otherwise, so a
+// server's validity block reads as it did before benchmarks were gated.
+func benchGate(eng deltaEngineRule, gateName string) string {
+	if eng.Bench {
+		return gateName
+	}
+	return ""
+}
+
+// stepsIdentity returns the ops-over-busy ratio of steps and the residual
+// |wall - (busy + idle)| of their means, in ms, as the decode summary
+// computes them.
+func stepsIdentity(steps []deltaStep) (opsSumOverBusy, wallBusyIdleDiff float64) {
+	var wall, busy, ops float64
+	for _, s := range steps {
+		wall += float64(s.Wall)
+		busy += float64(s.Busy)
+		for _, v := range s.PhaseOps {
+			ops += float64(v)
+		}
+	}
+	n := float64(len(steps))
+	wallMS, busyMS, idleMS := round4(wall/n*1e-6), round4(busy/n*1e-6), round4((wall-busy)/n*1e-6)
+	if busy > 0 {
+		opsSumOverBusy = round4(ops / busy)
+	}
+	return opsSumOverBusy, math.Abs(wallMS - (busyMS + idleMS))
 }
 
 func checkStepKernelFields(steps []deltaStep) (bool, string) {
@@ -2148,6 +2274,14 @@ func executeDelta(opts deltaOptions, armSpecs []string) (*DeltaReport, error) {
 		return nil, err
 	}
 	globalMarker, markerMap := parseMarkerOverrides(opts.markers)
+	digests, err := parseArmValues("-digest", opts.digests)
+	if err != nil {
+		return nil, err
+	}
+	positionStarts, err := parsePositionStarts(opts.positionStarts)
+	if err != nil {
+		return nil, err
+	}
 
 	report := &DeltaReport{
 		Trusted: true,
@@ -2251,6 +2385,12 @@ func executeDelta(opts deltaOptions, armSpecs []string) (*DeltaReport, error) {
 			PrefillOpKernelDetails:   primary.prefillOpKernelDetails,
 			RepeatRuns:               runs,
 		}
+		digest, err := armDigest(arm, digests)
+		if err != nil {
+			report.Trusted = false
+			allValFailures = append(allValFailures, err.Error())
+		}
+		arm.OutputDigest = digest
 		report.Arms = append(report.Arms, arm)
 	}
 
@@ -2270,6 +2410,14 @@ func executeDelta(opts deltaOptions, armSpecs []string) (*DeltaReport, error) {
 		Summary:  fmt.Sprintf("%s (%d/%d captures passed all validity checks)", statusWord, passedCount, len(allValCaptures)),
 		Captures: allValCaptures,
 		Failures: allValFailures,
+	}
+
+	report.Computation = buildComputation(report.Arms)
+	if opts.census {
+		report.Census = buildCensus(report.Arms)
+	}
+	if len(positionStarts) > 0 {
+		report.Positions = buildPositions(report.Arms, positionStarts)
 	}
 
 	// Compute repeats & A/A spread if any arm has multiple captures.
@@ -3479,6 +3627,7 @@ func writeDeltaText(w io.Writer, r *DeltaReport, opts deltaOptions) error {
 			xc.Matched, xc.Matched+xc.Unmatched, max(xc.MaxWallDiffNs, xc.MaxBusyDiffNs),
 			vc.OpsSumOverBusy, vc.UnmatchedPctOfKernelTime, sbNote)
 	}
+	writeDeltaComputation(w, r)
 
 	// 3. Steady Decode Waterfall & Delta Table.
 	fmt.Fprintln(w)
@@ -3489,7 +3638,11 @@ func writeDeltaText(w io.Writer, r *DeltaReport, opts deltaOptions) error {
 	}
 	a0 := r.Arms[0]
 	for _, a := range r.Arms[1:] {
-		fmt.Fprintf(tw, "Δ(%s-%s)\t", a0.Name, a.Name)
+		tag := ""
+		if computationVerdict(r, a.Name) == computationDifferent {
+			tag = " [different computation]"
+		}
+		fmt.Fprintf(tw, "Δ(%s-%s)%s\t", a0.Name, a.Name, tag)
 	}
 	fmt.Fprintln(tw)
 
@@ -3671,6 +3824,13 @@ func writeDeltaText(w io.Writer, r *DeltaReport, opts deltaOptions) error {
 		if err := tw.Flush(); err != nil {
 			return err
 		}
+	}
+
+	if err := writeDeltaCensus(w, r); err != nil {
+		return err
+	}
+	if err := writeDeltaPositions(w, r); err != nil {
+		return err
 	}
 
 	if r.OTLPSpans > 0 {

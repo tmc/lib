@@ -371,6 +371,12 @@ type captureOptions struct {
 	// done at parse time: parsing arguments must not delete a file, and the
 	// command does it once, before the target runs.
 	ReplaceEmptyOutput bool
+
+	// OutputDigestFile names a file the target writes a digest of its
+	// output to, such as a hash of its logits (--output-digest-file, or
+	// CUDAPROF_OUTPUT_DIGEST_FILE). It is read after the target exits and
+	// recorded as output_digest.
+	OutputDigestFile string
 }
 
 func (o captureOptions) producerIdentity() producerIdentity {
@@ -498,6 +504,13 @@ type captureResult struct {
 	// GraphReplayAttribution summarizes per-graph and per-node durations alongside
 	// launch-vs-timed coverage and attribution source ("kernel" vs "graph_trace").
 	GraphReplayAttribution *GraphReplayAttribution `json:"graph_replay_attribution,omitempty"`
+	// OutputDigest is the digest of the target's output read from
+	// --output-digest-file after the target exited. Two captures whose
+	// digests differ ran different computations, and cudaprof delta does not
+	// score their difference as a speedup. Empty when no file was given.
+	OutputDigest string `json:"output_digest,omitempty"`
+	// OutputDigestError says why the digest file could not be read.
+	OutputDigestError string `json:"output_digest_error,omitempty"`
 	// RecoveredGenerations and RecoveredActivityRecords count only what came
 	// from unfinalized generations, so a reader can subtract the recovered
 	// contribution from the totals above. They are zero unless recovery was
@@ -879,6 +892,13 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 			}
 			i = next
 			o.Output = v
+		case "--output-digest-file":
+			v, next, err := captureValue(args, i, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			i = next
+			o.OutputDigestFile = v
 		case "--inject":
 			v, next, err := captureValue(args, i, value, hasValue)
 			if err != nil {
@@ -982,6 +1002,9 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return o, fmt.Errorf("check capture output: %w", err)
 		}
+	}
+	if o.OutputDigestFile == "" {
+		o.OutputDigestFile = os.Getenv("CUDAPROF_OUTPUT_DIGEST_FILE")
 	}
 	if o.Inject == "" && !o.NoInject {
 		if env := os.Getenv("CUDAPROF_INJECT"); env != "" {

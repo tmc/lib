@@ -1,0 +1,49 @@
+# regex op -- first match wins, matched against cudaprof's kernel key
+# (demangled, no parameters, no template arguments).
+#
+# The kernels of the ds4 C engine (DeepSeek V4 Flash): ds4_cuda.cu and
+# cuda/mmq/*.cu at revisions 11e8cad and b3f50180. cudaprof delta reads this
+# file for a capture it recognizes as ds4, or with -ops ds4. The GLM, V4.1 and
+# Qwen kernels the same sources define are not mapped: they do not run on the
+# V4 Flash path.
+#
+# Ops are named by kernel family, not by layer position: one Q8 GEMV kernel
+# serves every projection, so cudaprof delta does not split these into
+# gemm_qkv and the rest. indexed_attention is not an attention_ op, so it is
+# reported apart from dense decode and prefill attention.
+
+^embed_tokens?_hc(_q8_0)?_kernel$                                   embedding
+
+# hyper-connections: pre-mix, split, expand, weighted sum, output weights
+^(hc_|repeat_hc|output_hc_weights_kernel$)                          hc
+
+^(rope_tail|head_rms_norm_rope_tail|dsv4_qkv_rms_norm_rows_kv_rope|kv_rope_fp8_store)   rope
+^(rms_norm_|head_rms_norm_kernel$|dsv4_qkv_rms_norm_rows)          rmsnorm
+^(fp8_kv_|store_raw_kv|comp_pair_store_fused)                       kv_cache
+^compressor_                                                        compressor
+
+# indexer: top-k selection is its own op, not sampling
+^(indexer_top|indexed_topk_sort|(mark_)?topk_mask_kernel$|count_topk_flips)   indexer_topk
+^indexer_                                                           indexer_score
+
+^(attention_indexed_|attention_decode_indexed_)                     indexed_attention
+^(attention_prefill_|attention_noncausal|attention_tokentile_)      attention_prefill
+^attention_                                                         attention_decode
+
+# routed and shared experts, the router, and their quantize/pack steps
+^(router_|moe_|ds4_mmq_moe_|iq2_xxs_aligned_moe|iq2_aligned_moe|q2_k_aligned_moe|(ref_)?mul_mat_vec_q_moe$|mm_ids_helper|mxfp4_prepare_owned|v[12]_(pair_)?soa_moe|gateup_iq2_|down_q2k_d2r|d2r_build_worklist|shared_gate_up_swiglu|shared_mid_q8_0)   moe
+
+^(matmul_q8_0_|grouped_q8_0_|q8_0_aligned_dense|q8_aligned_dense|ds4_mmq_q8_0_|dense_q8_d2r|q8_partial_sum8|grouped_aligned|grouped_base|pair_aligned|pair_base)   matmul_q8
+^(matmul_f16_|matmul_f32_kernel$|f16_pair_chunks_pack)             matmul_f16
+^(mul_mat_q|mul_mat_vec_q$|ds4_mmq_q4_K_dense)                      mmq
+cutlass|cublas|gemv|splitKreduce|nvjet|xmma|ampere_|[Gg]emm         cublas
+
+^(quantize_|ref_quantize_|q8_K_|dequant_|q8_0_dequant|f32_to_f16_kernel$)   quantize
+^(swiglu_kernel$|ds4_swiglu_weighted)                               swiglu_act
+^(dspark_markov_argmax|argmax_kernel$|directional_steering)         sampling
+^(copy_spans|pack_slot_rows|zero_kernel$|fill_|add3?_kernel$|ds4_mmq_sanitize|repack_|iq2_xxs_aligned_derepack|q2_k_aligned_derepack|boundary_scan)   copy
+^deepseek4_vision_                                                  vision
+^(check_|compare_)                                                  selftest
+
+# No catch-all: cudaprof delta reports what is left as op other, and the
+# ops_unmatched gate fails a capture that spends time there.

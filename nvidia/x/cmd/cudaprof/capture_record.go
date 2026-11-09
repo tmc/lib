@@ -65,7 +65,10 @@ func runCaptureCommand(args []string) error {
 	if opts.Inject == "" && !opts.NoInject {
 		fmt.Fprintln(os.Stderr, "cudaprof: error: no injection library specified (--inject /path/to/agent.so, CUDAPROF_INJECT, or CUDAPROF_AGENT); target will not run")
 	}
+	digestPath := outputDigestPath(opts)
+	digestBefore := statOutputDigest(digestPath)
 	result, runErr := runCaptureWithPlan(context.Background(), opts, runCapture)
+	stampOutputDigest(&result, digestPath, digestBefore)
 	stampCaptureIKETRequest(&result, iketSpec, iketFromFlag)
 	attachCaptureIsolation(&result, opts.IsolationReceipt)
 	if opts.LaunchManifest {
@@ -1128,6 +1131,11 @@ Options:
                                 the capture without restating them
   --allow-incomplete            admit a partial capture when an explicitly requested mode
                                 such as --hw-trace fell back (outcome partial-hw-trace)
+  --output-digest-file FILE     after the target exits, record the first line of FILE
+                                (a digest of the target's output, such as a logits hash)
+                                as output_digest in capture-status.json; also
+                                CUDAPROF_OUTPUT_DIGEST_FILE. cudaprof delta labels two
+                                captures with different digests "different computation"
   --hw-trace[=false]            request hardware event system (HES) kernel timestamps via
                                 CUPTI_ACTIVITY_ATTR_ENABLE_HES / cuptiActivityEnableHWTrace
                                 inside CUPTI_CBID_RESOURCE_CU_INIT_FINISHED (sets
@@ -1245,4 +1253,72 @@ type deviceProvenance struct {
 	SMCount           int    `json:"sm_count,omitempty"`
 	MaxWarpsPerSM     int    `json:"max_warps_per_sm,omitempty"`
 	MaxBlocksPerSM    int    `json:"max_blocks_per_sm,omitempty"`
+}
+
+// maxOutputDigestBytes bounds the digest line read from --output-digest-file.
+const maxOutputDigestBytes = 1024
+
+// outputDigestPath returns opts.OutputDigestFile, resolved against the
+// target's working directory, which is where a relative name the target
+// writes lands.
+func outputDigestPath(opts captureOptions) string {
+	p := opts.OutputDigestFile
+	if p == "" || filepath.IsAbs(p) || opts.Dir == "" {
+		return p
+	}
+	return filepath.Join(opts.Dir, p)
+}
+
+// statOutputDigest returns the modification time of the digest file before
+// the target runs, or the zero time when there is none.
+func statOutputDigest(path string) time.Time {
+	if path == "" {
+		return time.Time{}
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return time.Time{}
+	}
+	return fi.ModTime()
+}
+
+// stampOutputDigest records the first line of the file the target wrote its
+// output digest to. A missing, unreadable or unrewritten file is recorded as
+// an error, not a digest: an absent digest must not read as a matching one,
+// and a file the run did not write holds an earlier run's digest.
+func stampOutputDigest(result *captureResult, path string, before time.Time) {
+	if path == "" {
+		return
+	}
+	if !before.IsZero() && !statOutputDigest(path).After(before) {
+		result.OutputDigestError = fmt.Sprintf("read output digest: %s: not rewritten by this run (modified %s)", path, before.Format(time.RFC3339Nano))
+		return
+	}
+	digest, err := readOutputDigest(path)
+	if err != nil {
+		result.OutputDigestError = err.Error()
+		return
+	}
+	result.OutputDigest = digest
+}
+
+func readOutputDigest(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", fmt.Errorf("read output digest: %w", err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxOutputDigestBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("read output digest: %w", err)
+	}
+	line, _, _ := strings.Cut(string(data), "\n")
+	line = strings.TrimSpace(line)
+	switch {
+	case len(line) > maxOutputDigestBytes:
+		return "", fmt.Errorf("read output digest: %s: first line longer than %d bytes", path, maxOutputDigestBytes)
+	case line == "":
+		return "", fmt.Errorf("read output digest: %s: empty", path)
+	}
+	return line, nil
 }
