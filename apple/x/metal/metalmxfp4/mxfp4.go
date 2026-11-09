@@ -111,6 +111,9 @@ kernel void MXFP4LinearGEMV(
 `
 
 // Quantize compresses a float32 slice into packed MXFP4 nibbles and scales.
+// Each group's scale maps its maximum magnitude to 6, and elements round as
+// NVIDIA's cvt.rn.satfinite.e2m1x2.f32 does: to nearest, ties to even,
+// saturating to ±6, with NaN encoding as +6.
 func Quantize(src []float32, groupSize int) ([]byte, []float32, error) {
 	if groupSize <= 0 || groupSize%2 != 0 {
 		return nil, nil, fmt.Errorf("metalmxfp4: groupSize must be positive even integer, got %d", groupSize)
@@ -147,8 +150,8 @@ func Quantize(src []float32, groupSize int) ([]byte, []float32, error) {
 			v0 := group[i] * invScale
 			v1 := group[i+1] * invScale
 
-			n0 := quantizeE2M1(v0)
-			n1 := quantizeE2M1(v1)
+			n0 := e2m1bits(v0)
+			n1 := e2m1bits(v1)
 
 			packed[packedStart+i/2] = byte(n0 | (n1 << 4))
 		}
@@ -188,25 +191,29 @@ func Dequantize(packed []byte, scales []float32, groupSize int, dst []float32) e
 	return nil
 }
 
-func quantizeE2M1(val float32) uint8 {
-	isNeg := false
-	if math.Signbit(float64(val)) {
-		isNeg = true
-		val = -val
+// e2m1bits returns the 4-bit float4_e2m1fn code of f as the NVIDIA PTX
+// instruction cvt.rn.satfinite.e2m1x2.f32 rounds it: to nearest, ties to
+// even, saturating finite overflow and ±Inf to ±6. NaN of either sign
+// encodes as +6 (0x7), and a value rounding to zero keeps its sign (0x8).
+func e2m1bits(f float32) uint8 {
+	if f != f {
+		return 0x7
 	}
-
-	bestIdx := 0
-	bestDist := float32(math.Abs(float64(val - E2M1Table[0])))
-	for i := 1; i < 8; i++ {
-		dist := float32(math.Abs(float64(val - E2M1Table[i])))
-		if dist < bestDist {
-			bestDist = dist
-			bestIdx = i
-		}
+	var sign uint8
+	if math.Signbit(float64(f)) {
+		sign = 0x8
 	}
-
-	if isNeg {
-		bestIdx += 8
+	// Codes 0-4 step by 0.5 up to 2, codes 4-6 by 1 up to 4, and codes
+	// 6-7 by 2 up to 6, so an even code is an even multiple of the step.
+	a := math.Abs(float64(f))
+	var code float64
+	switch {
+	case a < 2:
+		code = math.RoundToEven(a * 2)
+	case a < 4:
+		code = math.RoundToEven(a) + 2
+	default:
+		code = min(math.RoundToEven(a/2), 3) + 4
 	}
-	return uint8(bestIdx)
+	return sign | uint8(code)
 }
