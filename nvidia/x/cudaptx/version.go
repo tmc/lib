@@ -11,8 +11,7 @@ import (
 // [PTXISAVersion], the ISA version the generated tables describe. The
 // instruction tables record the version each instruction was introduced in, so
 // they can place a lower bound on a module they cover and can say nothing about
-// one they do not: a mnemonic added after [PTXISAVersion] is absent from the
-// table, and an absent mnemonic is indistinguishable from an unconstrained one.
+// one they do not. Unknown mnemonics and qualifiers fail the audit.
 //
 // [Module.AuditVersion] returns an error wrapping ErrVersionUnaudited rather
 // than reporting success, so that a module the tables cannot cover is an
@@ -98,7 +97,10 @@ func isTargetSuffix(s string) bool {
 }
 
 // AuditVersion checks the module header and the PTX ISA version its
-// instructions require. If kernelName is empty it checks every kernel.
+// instructions and special registers require. Unknown instruction and qualifier
+// vocabulary fails the audit. If kernelName is empty it checks every kernel.
+// Parsing remains permissive for callers that need to preserve raw PTX.
+// This is not an assembler or an operand and qualifier combination validator.
 //
 // It reports three kinds of defect, all of them decidable from the module text:
 // a missing or malformed .version or .target directive; a .version newer than
@@ -143,7 +145,7 @@ func (m *Module) AuditVersion(kernelName string) error {
 		kernels = []*Kernel{k}
 	}
 	for _, k := range kernels {
-		if err := k.auditVersion(version); err != nil {
+		if err := k.auditVersion(version, m.Target); err != nil {
 			return err
 		}
 	}
@@ -151,14 +153,34 @@ func (m *Module) AuditVersion(kernelName string) error {
 }
 
 // auditVersion checks that every instruction in the kernel was introduced no
-// later than version. A mnemonic the tables do not record is skipped: it
-// carries no lower bound, the same treatment [Kernel.AuditArchitecture] gives
-// an instruction with no recorded minimum target.
-func (k *Kernel) auditVersion(version isaVersion) error {
+// later than version, and rejects instructions or qualifiers outside the tables.
+func (k *Kernel) auditVersion(version isaVersion, target string) error {
+	target, _ = targetArchitecture(target)
 	if k == nil {
 		return nil
 	}
 	for _, inst := range k.Instructions {
+		if err := auditInstruction(inst); err != nil {
+			return fmt.Errorf("cudaptx: kernel %q: %w", k.Name, err)
+		}
+		if min := tensormapMinPTX(inst, target); min != "" {
+			req, err := parseISAVersion(min)
+			if err != nil {
+				return fmt.Errorf("cudaptx: instruction %q has malformed minimum PTX version: %w", inst.Opcode, err)
+			}
+			if version.less(req) {
+				return fmt.Errorf("cudaptx: kernel %q: instruction %q on %s requires PTX ISA %s, module declares %s", k.Name, inst.Opcode, target, req, version)
+			}
+		}
+		for _, d := range append(instructionRegisters(inst), instructionRequirements(inst)...) {
+			req, err := parseISAVersion(d.MinPTX)
+			if err != nil {
+				return fmt.Errorf("cudaptx: entity %s has no audited PTX version", d.Name)
+			}
+			if version.less(req) {
+				return fmt.Errorf("cudaptx: kernel %q: entity %s requires PTX ISA %s, module declares %s", k.Name, d.Name, req, version)
+			}
+		}
 		min := InstructionMinPTX(inst.Mnemonic)
 		if min == "" {
 			continue

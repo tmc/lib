@@ -205,5 +205,6 @@ func TestSeedCorpusCoversEveryRecordedFixture(t *testing.T) {
 	for _, f := range []string{"gen.sh", "README", "lexer.cu", "minimal.cu", "vector.cu"} {
 		excluded[filepath.Join("testdata", f)] = "the generator and CUDA sources of the .ptx fixtures, not PTX"
 	}
+	excluded[filepath.Join("testdata", "ptx95-examples.txt")] = "generated opcode oracle with section anchors, not a PTX module"
 	cudatest.CheckSeedCoverage(t, "testdata", seeded, excluded)
 }

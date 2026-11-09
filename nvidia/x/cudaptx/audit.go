@@ -145,14 +145,17 @@ func (m *Module) AssertOpcodes(kernelName string, require, forbid []string) erro
 }
 
 // AuditArchitecture checks that instructions in kernelName are supported on the
-// module's target architecture. If kernelName is empty, it checks all kernels.
+// module's target architecture. It rejects unknown instruction and qualifier
+// vocabulary and checks documented special register and compound instruction
+// requirements. If kernelName is empty, it checks all kernels.
+// This is not an assembler or an operand and qualifier combination validator.
 func (m *Module) AuditArchitecture(kernelName string) error {
 	if m == nil {
 		return fmt.Errorf("cudaptx: nil module")
 	}
 	target := m.Target
 	if target == "" {
-		return nil
+		return fmt.Errorf("cudaptx: module has no .target directive")
 	}
 	arch, ok := targetArchitecture(target)
 	if !ok {
@@ -180,13 +183,37 @@ func (k *Kernel) AuditArchitecture(target string) error {
 		return nil
 	}
 	for _, inst := range k.Instructions {
+		if err := auditInstruction(inst); err != nil {
+			return fmt.Errorf("cudaptx: kernel %q: %w", k.Name, err)
+		}
+		for _, d := range instructionRegisters(inst) {
+			if d.MinTarget == "" {
+				return fmt.Errorf("cudaptx: entity %s has no audited target", d.Name)
+			}
+			if !architectureCompatible(target, d.MinTarget) {
+				return fmt.Errorf("cudaptx: kernel %q: entity %s requires %s, target is %s", k.Name, d.Name, d.MinTarget, target)
+			}
+		}
+		if targets := instructionTargets(inst); targets != nil {
+			if !architectureSetCompatible(target, targets) {
+				return fmt.Errorf("cudaptx: kernel %q: instruction %q requires one of %s, target is %s", k.Name, inst.Opcode, strings.Join(targets, ", "), target)
+			}
+			continue
+		}
+		for _, d := range instructionRequirements(inst) {
+			if d.MinTarget == "" {
+				return fmt.Errorf("cudaptx: entity %s has no audited target", d.Name)
+			}
+			if !architectureCompatible(target, d.MinTarget) {
+				return fmt.Errorf("cudaptx: kernel %q: entity %s requires %s, target is %s", k.Name, d.Name, d.MinTarget, target)
+			}
+		}
 		req := InstructionMinTarget(inst.Mnemonic)
 		if req == "" || req == "all" {
 			continue
 		}
 		if !architectureCompatible(target, req) {
-			return fmt.Errorf("cudaptx: kernel %q: instruction %q (%s) requires %s, target is %s",
-				k.Name, inst.Opcode, inst.Mnemonic, req, target)
+			return fmt.Errorf("cudaptx: kernel %q: instruction %q (%s) requires %s, target is %s", k.Name, inst.Opcode, inst.Mnemonic, req, target)
 		}
 	}
 	return nil
