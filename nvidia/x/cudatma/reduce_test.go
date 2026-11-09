@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudasass"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
 )
 
@@ -124,11 +125,29 @@ extern "C" __global__ void tma_reduce(const __grid_constant__ CUtensorMap tmap) 
 }
 
 // TestCompileTMAReduceFixture requires ptxas to accept every form FormatPTX
-// emits. The string tests above pin the text; only the assembler can say the
-// text is an instruction.
+// emits across sm_90a, sm_100a and sm_121a and lower each to UTMAREDG. The
+// string tests above pin the text; only the assembler can say the text is an
+// instruction.
 func TestCompileTMAReduceFixture(t *testing.T) {
-	nvcc := nvccOrSkip(t)
-	target := tmaTarget()
-	cudatest.SkipUnlessTarget(t, nvcc, target)
-	compileFixture(t, nvcc, target, tmaReduceFixture(t, target), "-c")
+	for _, target := range []string{TargetSM90a, TargetSM100a, TargetSM121a} {
+		t.Run(target, func(t *testing.T) {
+			src := tmaReduceFixture(t, target)
+			nvcc := nvccOrSkip(t)
+			cudatest.SkipUnlessTarget(t, nvcc, target)
+			compileFixture(t, nvcc, target, src, "-c")
+			cubin := compileFixture(t, nvcc, target, src, "-cubin")
+			d, err := cudasass.DisassembleCUBIN([]byte(cubin))
+			if err != nil {
+				t.Skipf("nvdisasm: %v", err)
+			}
+			var got int
+			for _, f := range d.Functions {
+				got += f.Summary().Count("UTMAREDG")
+			}
+			const want = 8 * MaxRank * 2
+			if got != want {
+				t.Errorf("%s: %d UTMAREDG, want %d", target, got, want)
+			}
+		})
+	}
 }

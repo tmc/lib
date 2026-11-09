@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudasass"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
 )
 
@@ -18,12 +19,12 @@ func TestTMATileSpecFormatPTX(t *testing.T) {
 		{
 			name: "1d load",
 			spec: TMATileSpec{Target: TargetSM90a, Rank: 1, Direction: GlobalToShared},
-			want: "cp.async.bulk.tensor.1d.shared::cluster.global.tile.mbarrier::complete_tx::bytes [%0], [%1, {%2}], [%3];",
+			want: "cp.async.bulk.tensor.1d.shared::cta.global.tile.mbarrier::complete_tx::bytes [%0], [%1, {%2}], [%3];",
 		},
 		{
 			name: "3d load with cache hint",
 			spec: TMATileSpec{Target: TargetSM121a, Rank: 3, Direction: GlobalToShared, L2Policy: hint},
-			want: "cp.async.bulk.tensor.3d.shared::cluster.global.tile.mbarrier::complete_tx::bytes.L2::cache_hint [%0], [%1, {%2, %3, %4}], [%5], %6;",
+			want: "cp.async.bulk.tensor.3d.shared::cta.global.tile.mbarrier::complete_tx::bytes.L2::cache_hint [%0], [%1, {%2, %3, %4}], [%5], %6;",
 		},
 		{
 			name: "5d multicast load with cache hint",
@@ -152,6 +153,15 @@ extern "C" __global__ void tma_tile(const __grid_constant__ CUtensorMap tmap) {
 						}
 					}
 					if dir == GlobalToShared {
+						if mc {
+							if !strings.Contains(asm, ".shared::cluster.global.tile.") || !strings.Contains(asm, ".multicast::cluster") {
+								t.Fatalf("multicast load missing .shared::cluster/.multicast::cluster: %s", asm)
+							}
+						} else {
+							if !strings.Contains(asm, ".shared::cta.global.tile.") || strings.Contains(asm, ".shared::cluster") || strings.Contains(asm, ".multicast::cluster") {
+								t.Fatalf("unicast load must use .shared::cta without multicast: %s", asm)
+							}
+						}
 						ops = append(ops, `"r"(smem)`, `"l"(&tmap)`)
 						coords()
 						ops = append(ops, `"r"(mbar)`)
@@ -184,10 +194,79 @@ extern "C" __global__ void tma_tile(const __grid_constant__ CUtensorMap tmap) {
 }
 
 // TestCompileTMATileFixture requires ptxas to accept every load and store
-// form FormatPTX emits, at every rank.
+// form FormatPTX emits, at every rank, across sm_90a, sm_100a and sm_121a,
+// and checks that they lower to UTMALDG and UTMASTG without a syscall fallback.
+// It also checks that raw .multicast::cluster on sm_121a still lowers to a
+// CALL instruction so the Validate refusal is re-evaluated if a future ptxas
+// adds hardware multicast lowering for sm_121a.
 func TestCompileTMATileFixture(t *testing.T) {
-	nvcc := nvccOrSkip(t)
-	target := tmaTarget()
-	cudatest.SkipUnlessTarget(t, nvcc, target)
-	compileFixture(t, nvcc, target, tmaTileFixture(t, target), "-c")
+	targets := []struct {
+		target    string
+		wantLoads int
+		wantStore int
+	}{
+		{TargetSM90a, 20, 10},
+		{TargetSM100a, 20, 10},
+		{TargetSM121a, 10, 10},
+	}
+	for _, tt := range targets {
+		t.Run(tt.target, func(t *testing.T) {
+			src := tmaTileFixture(t, tt.target)
+			nvcc := nvccOrSkip(t)
+			cudatest.SkipUnlessTarget(t, nvcc, tt.target)
+			compileFixture(t, nvcc, tt.target, src, "-c")
+			cubin := compileFixture(t, nvcc, tt.target, src, "-cubin")
+			d, err := cudasass.DisassembleCUBIN([]byte(cubin))
+			if err != nil {
+				t.Skipf("nvdisasm: %v", err)
+			}
+			var loads, stores, calls int
+			for _, f := range d.Functions {
+				s := f.Summary()
+				loads += s.Count("UTMALDG")
+				stores += s.Count("UTMASTG")
+				calls += s.Count("CALL")
+			}
+			if loads != tt.wantLoads {
+				t.Errorf("%s: %d UTMALDG, want %d", tt.target, loads, tt.wantLoads)
+			}
+			if stores != tt.wantStore {
+				t.Errorf("%s: %d UTMASTG, want %d", tt.target, stores, tt.wantStore)
+			}
+			if calls != 0 {
+				t.Errorf("%s: %d CALL instructions in tile fixture, want 0 (no syscall fallback)", tt.target, calls)
+			}
+		})
+	}
+	t.Run("sm_121a_multicast_syscall", func(t *testing.T) {
+		nvcc := nvccOrSkip(t)
+		cudatest.SkipUnlessTarget(t, nvcc, TargetSM121a)
+		const mcSrc = `#include <cuda.h>
+#include <cstdint>
+extern "C" __global__ void tma_mc_probe(const __grid_constant__ CUtensorMap tmap) {
+  __shared__ alignas(128) unsigned char tile[1024];
+  __shared__ alignas(8) uint64_t bar;
+  uint32_t smem = static_cast<uint32_t>(__cvta_generic_to_shared(tile));
+  uint32_t mbar = static_cast<uint32_t>(__cvta_generic_to_shared(&bar));
+  uint16_t mask = 0x3;
+  int c = threadIdx.x;
+  asm volatile("cp.async.bulk.tensor.2d.shared::cluster.global.tile.mbarrier::complete_tx::bytes.multicast::cluster [%0], [%1, {%2, %3}], [%4], %5;"
+    :: "r"(smem), "l"(&tmap), "r"(c), "r"(c), "r"(mbar), "h"(mask) : "memory");
+}
+`
+		cubin := compileFixture(t, nvcc, TargetSM121a, mcSrc, "-cubin")
+		d, err := cudasass.DisassembleCUBIN([]byte(cubin))
+		if err != nil {
+			t.Skipf("nvdisasm: %v", err)
+		}
+		var loads, calls int
+		for _, f := range d.Functions {
+			s := f.Summary()
+			loads += s.Count("UTMALDG")
+			calls += s.Count("CALL")
+		}
+		if calls == 0 || loads != 0 {
+			t.Errorf("sm_121a multicast lowered to %d UTMALDG and %d CALL, want 0 UTMALDG and >=1 CALL", loads, calls)
+		}
+	})
 }

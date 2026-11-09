@@ -8,15 +8,22 @@ import (
 // TMATileSpec describes a tiled TMA transfer of rank one through five between
 // global memory and shared memory.
 //
-// A GlobalToShared load completes on an mbarrier with complete_tx byte
-// accounting:
+// A non-multicast GlobalToShared load targets shared::cta and completes on an
+// mbarrier with complete_tx byte accounting:
 //
-//	cp.async.bulk.tensor.<rank>d.shared::cluster.global.tile.mbarrier::complete_tx::bytes [smem], [tmap, {c0, ...}], [mbar];
+//	cp.async.bulk.tensor.<rank>d.shared::cta.global.tile.mbarrier::complete_tx::bytes [smem], [tmap, {c0, ...}], [mbar];
 //
-// With Multicast set the load writes the same tile into every CTA of the
-// cluster selected by a 16-bit CTA mask and signals each CTA's barrier at the
-// same shared offset. A SharedToGlobal store completes through the bulk
-// async-group:
+// The shared::cta destination form (PTX 8.6) lowers to a bare UTMALDG on
+// sm_90a, sm_100a and sm_121a, whereas shared::cluster on sm_121a emits a
+// runtime non-local destination check and syscall branch ahead of UTMALDG.
+//
+// With Multicast set the load uses shared::cluster with .multicast::cluster,
+// writing the same tile into every CTA of the cluster selected by a 16-bit CTA
+// mask and signaling each CTA's barrier at the same shared offset:
+//
+//	cp.async.bulk.tensor.<rank>d.shared::cluster.global.tile.mbarrier::complete_tx::bytes.multicast::cluster [smem], [tmap, {c0, ...}], [mbar], ctaMask;
+//
+// A SharedToGlobal store completes through the bulk async-group:
 //
 //	cp.async.bulk.tensor.<rank>d.global.shared::cta.tile.bulk_group [tmap, {c0, ...}], [smem];
 //
@@ -101,9 +108,10 @@ func (s TMATileSpec) FormatPTX() (string, error) {
 	}
 	var b strings.Builder
 	if s.Direction == GlobalToShared {
-		fmt.Fprintf(&b, "cp.async.bulk.tensor.%dd.shared::cluster.global.tile.mbarrier::complete_tx::bytes", s.Rank)
 		if s.Multicast {
-			b.WriteString(".multicast::cluster")
+			fmt.Fprintf(&b, "cp.async.bulk.tensor.%dd.shared::cluster.global.tile.mbarrier::complete_tx::bytes.multicast::cluster", s.Rank)
+		} else {
+			fmt.Fprintf(&b, "cp.async.bulk.tensor.%dd.shared::cta.global.tile.mbarrier::complete_tx::bytes", s.Rank)
 		}
 		if s.L2Policy != nil {
 			b.WriteString(".L2::cache_hint")
@@ -137,6 +145,11 @@ func (s TMATileSpec) FormatPTX() (string, error) {
 // reading their shared-memory sources (the .read modifier), which is enough
 // to reuse a TMA store's staging buffer but does not make the writes visible
 // in global memory. This is Gluon's tma.store_wait(pending, read_only).
+//
+// Pending counts above 63 are refused by policy rather than by a PTX syntax
+// limit: ptxas saturates constants above 63 to DEPBAR.LE SB0, 0x3f (which
+// conservatively waits for more groups), so refusing pending > 63 avoids
+// silently clamping the caller's bound.
 func BulkWaitGroup(pending int, read bool) (string, error) {
 	if pending < 0 || pending > maxWaitGroupPending {
 		return "", fmt.Errorf("cudatma: wait_group pending count %d out of range [0, %d]", pending, maxWaitGroupPending)

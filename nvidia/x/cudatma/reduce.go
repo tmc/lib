@@ -76,13 +76,18 @@ type TMAReduceSpec struct {
 }
 
 // validTMAReduceTarget reports whether target supports
-// cp.reduce.async.bulk.tensor, which requires sm_90 or later.
+// cp.reduce.async.bulk.tensor within this package's arch-conditional TMA
+// target set (sm_90a, sm_100a/f, sm_103a/f, sm_107a/f, sm_120a, sm_121a).
+// ptxas also accepts sm_110a and unsuffixed sm_120, which this package omits.
 func validTMAReduceTarget(target string) bool {
 	return target == TargetSM90a || target == TargetSM120a || isAdmittedTMATarget(target)
 }
 
 // Validate checks the target, the rank, and the reduction and element type
-// against the PTX table of valid combinations.
+// against the PTX ISA 9.5 table of valid combinations. Because
+// cp.reduce.async.bulk.tensor takes its element type from the tensor map
+// rather than the PTX instruction text, Type is checked against the ISA table
+// here only; ptxas does not see it.
 func (s TMAReduceSpec) Validate() error {
 	if !validTMAReduceTarget(s.Target) {
 		return fmt.Errorf("unsupported tma reduce target %q", s.Target)
