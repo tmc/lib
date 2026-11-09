@@ -113,3 +113,5 @@ Opt-in `-spec-ngram=1..3` prepares the singleton verification graph widths up to
 The flight recorder takes no healthy baseline captures by default; `trace.baseline_sample_one_in_n` does not select them. A caller that sets `serveFlightOptions.SampleEvery` opts in. Healthy and incident captures then have separate snapshot-rate, cooldown, hysteresis and hourly counters: healthy captures may use at most half of the hourly allowance and half of the flight spans-plus-events allowance, and incidents keep the full hourly allowance. Both share the concurrency, resource, per-bundle byte and duration limits.
 
 The mode, sample, mode output, and telemetry fields are restart-only. Kernel-only tracing compiles sub-stage probes out; a live option change requiring those probes is refused when the startup module lacks them.
+
+For continuous IKET, the product of `trace.sample=every:N` and `trace.baseline_sample_one_in_n` must not exceed 1,000,000,000. The exported SampleRate multiplies this early interval by the downstream continuous-target interval; validation keeps that product within a signed 64-bit integer.

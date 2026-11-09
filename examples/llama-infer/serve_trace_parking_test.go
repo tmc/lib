@@ -150,3 +150,22 @@ func TestServeTraceRegistryTransitionRefusesMissingCode(t *testing.T) {
 		}
 	}
 }
+
+func TestServeTraceRequestModeBindsAdmission(t *testing.T) {
+	out := t.TempDir()
+	m, err := servesettings.New(servesettings.Options{Bootstrap: map[string]any{"trace.mode": "iket-kernel", "trace.sample": "request", "trace.out": out}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := NewTelemetryServer(nil, Config{Settings: m})
+	defer server.Close()
+	if !server.tracer.opts.Enabled || server.tracer.opts.Dir != out {
+		t.Fatalf("request mode did not bind actual admission: %+v", server.tracer.opts)
+	}
+}
+func TestServeTraceSamplingProductBounds(t *testing.T) {
+	_, err := servesettings.New(servesettings.Options{Bootstrap: map[string]any{"trace.mode": "iket-kernel", "trace.sample": "every:1000000000", "trace.baseline_sample_one_in_n": 1000000000, "trace.out": "trace"}})
+	if err == nil {
+		t.Fatal("accepted sampling product whose downstream rate can overflow")
+	}
+}

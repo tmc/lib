@@ -3169,9 +3169,6 @@ func (s *serveStep) exportStepOTLP(ctx context.Context, sh serveShape, batchRows
 		}
 	}
 
-	if len(spans) == 0 {
-		return nil
-	}
 	if otlpOut != "" {
 		f, err := os.OpenFile(otlpOut, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 		if err != nil {
