@@ -3662,7 +3662,8 @@ func (rt *serveRequestTrace) finishJob(d *decodedTraceJob) {
 // template trace whose step span has parent parentID, moved into member
 // m's trace: the copies take m's trace ID, span IDs derived from the
 // template's and m's request span ID, and m's request span as the step
-// span's parent. The step span gets m's row, request.id and phase, and
+// span's parent; a capture_id naming a template span names its copy. The
+// step span gets m's row, request.id and phase, and
 // the warp spans on m's rows get its request.id. The template spans are
 // not changed.
 func memberStepSpans(template []cudaotlp.Span, parentID string, m stepTraceMember) []cudaotlp.Span {
@@ -3682,6 +3683,11 @@ func memberStepSpans(template []cudaotlp.Span, parentID string, m stepTraceMembe
 			s.ParentID = id
 		}
 		s.Attrs = maps.Clone(s.Attrs)
+		if v, ok := s.Attrs["capture_id"].(string); ok {
+			if id, ok := ids[v]; ok {
+				s.Attrs["capture_id"] = id
+			}
+		}
 		switch s.Attrs["span_kind"] {
 		case "step", "prefill":
 			s.Attrs["batch.row"] = m.firstRow

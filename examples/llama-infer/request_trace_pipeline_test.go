@@ -143,8 +143,12 @@ func syntheticDecodeStep(rows int) (*serveStep, serveShape, *iket.Trace) {
 // hierarchy once, not once per request, and give each request a complete
 // copy in its own trace: its trace ID, span IDs no other trace uses, its
 // request span as the step span's parent, its row on the step span, and
-// request.id on the warp spans of its row only. IKET records CTAs 0-3, so
-// only the first four requests have warp spans of their own.
+// request.id on the warp spans of its row only, and capture_id naming a
+// span of its own trace. IKET records CTAs 0-3, so only the first four
+// requests have warp spans of their own. The last request asks for the
+// same level with a layer range that holds no layer, so the step must be
+// built twice, once per set of options, and the last request's copy hold
+// only its step span.
 func TestRequestTraceStepExportShared(t *testing.T) {
 	const c = 16
 	step, sh, tr := syntheticDecodeStep(c)
@@ -152,10 +156,17 @@ func TestRequestTraceStepExportShared(t *testing.T) {
 	tracer := newRequestTracer(requestTraceOptions{Enabled: true, MaxConcurrent: c, Dir: t.TempDir()}, true)
 	traces := make([]*requestTrace, c)
 	for i := range traces {
-		traces[i], _ = tracer.admit(traceHeaders(traceHeader, "iket"), fmt.Sprintf("req-%d", i), true)
+		h := "iket"
+		if i == c-1 {
+			h = "iket;layers=5-5"
+		}
+		traces[i], _ = tracer.admit(traceHeaders(traceHeader, h), fmt.Sprintf("req-%d", i), true)
 		if traces[i] == nil {
 			t.Fatalf("request %d was not traced", i)
 		}
+	}
+	if a, b := traces[0].opts, traces[c-1].opts; a.Level != b.Level || a == b {
+		t.Fatalf("test setup: options %+v and %+v must differ beyond Level", a, b)
 	}
 	plan := newServeStepTrace(c, traces)
 	for i := range c {
@@ -168,8 +179,8 @@ func TestRequestTraceStepExportShared(t *testing.T) {
 	rt := &serveRequestTrace{step: step, cfg: defaultServeIKETDeepConfig()}
 	job := &serveTraceJob{id: 9, slot: slot, sh: sh, plan: plan, members: members, hostStartNs: 1_000_000_000}
 	rt.finishJob(&decodedTraceJob{job: job, tr: tr, decodeNs: 5})
-	if n := rt.stepExports.Load(); n != 1 {
-		t.Errorf("finishJob built %d span hierarchies for %d requests, want 1", n, c)
+	if n := rt.stepExports.Load(); n != 2 {
+		t.Errorf("finishJob built %d span hierarchies for %d requests with 2 sets of options, want 2", n, c)
 	}
 
 	owner := map[string]string{} // span ID -> trace ID
@@ -188,8 +199,15 @@ func TestRequestTraceStepExportShared(t *testing.T) {
 			t.Fatal(err)
 		}
 		inspectTrace(t, spans)
-		steps, tagged := 0, 0
+		own := map[string]bool{}
 		for _, s := range spans {
+			own[s.SpanID] = true
+		}
+		steps, tagged, layers := 0, 0, 0
+		for _, s := range spans {
+			if id, ok := s.Attrs["capture_id"].(string); ok && !own[id] {
+				t.Fatalf("trace %d span %s has capture_id %s, which is not in its trace", i, s.Name, id)
+			}
 			if s.TraceID != rtr.TraceID {
 				t.Fatalf("trace %d holds span %s of trace %s", i, s.Name, s.TraceID)
 			}
@@ -208,6 +226,8 @@ func TestRequestTraceStepExportShared(t *testing.T) {
 						t.Errorf("trace %d: step span %s = %s, want %s", i, k, got, want)
 					}
 				}
+			case cudaotlp.SpanKindLayer:
+				layers++
 			case cudaotlp.SpanKindIKETStage:
 				id, ok := s.Attrs["request.id"]
 				if !ok {
@@ -224,6 +244,9 @@ func TestRequestTraceStepExportShared(t *testing.T) {
 		}
 		if (tagged > 0) != (i < 4) {
 			t.Errorf("trace %d has %d warp spans with its request.id", i, tagged)
+		}
+		if (layers == 0) != (i == c-1) {
+			t.Errorf("trace %d (%s) has %d layer spans", i, rtr.opts.headerValue(), layers)
 		}
 	}
 }
