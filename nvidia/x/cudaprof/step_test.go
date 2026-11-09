@@ -849,3 +849,54 @@ func TestStepProfilerFinalizesOnSIGTERM(t *testing.T) {
 		t.Fatalf("DisableSIGTERMFinalize control: summary.json exists (%v), want not exist", err)
 	}
 }
+
+func TestExternalCorrelationCoverageAndUnmatchedKernels(t *testing.T) {
+	withFakeCorrelation(t, func(cupti.ExternalCorrelationKind, uint64) error { return nil })
+	ResetExternalLabels()
+	t.Cleanup(ResetExternalLabels)
+
+	stepExt := DoID(context.Background(), Labels("step", "step_1", "op", "attention_decode"), func(context.Context) {})
+	records := []cuptiactivity.Record{
+		{
+			Kind:          cupti.ActivityKindExternalCorrelation,
+			CorrelationID: 201,
+			ExternalKind:  cupti.ExternalCorrelationKindCustom0,
+			ExternalID:    stepExt,
+		},
+		{
+			Kind:          cupti.ActivityKindConcurrentKernel,
+			CorrelationID: 201,
+			Start:         10_000,
+			End:           15_000,
+			Name:          "ServeAttention8",
+		},
+		{
+			Kind:          cupti.ActivityKindConcurrentKernel,
+			CorrelationID: 202, // No ExternalCorrelation record -> unmatched!
+			Start:         16_000,
+			End:           19_000,
+			Name:          " stray_helper_kernel",
+		},
+	}
+
+	report, err := AnalyzeStepRecordsWithConfig(records, nil, nil, StepConfig{
+		RequireMatchedOps:    true,
+		DisallowUnattributed: false,
+	})
+	if err != nil {
+		t.Fatalf("AnalyzeStepRecordsWithConfig: %v", err)
+	}
+	if report.ExternalCorrelationCoverage != 0.5 {
+		t.Fatalf("ExternalCorrelationCoverage = %v, want 0.5", report.ExternalCorrelationCoverage)
+	}
+	if len(report.UnmatchedKernels) != 1 || report.UnmatchedKernels[0] != " stray_helper_kernel" {
+		t.Fatalf("UnmatchedKernels = %v, want [\" stray_helper_kernel\"]", report.UnmatchedKernels)
+	}
+	var table bytes.Buffer
+	if err := report.WriteTable(&table); err != nil {
+		t.Fatalf("WriteTable: %v", err)
+	}
+	if !bytes.Contains(table.Bytes(), []byte("external_correlation_coverage=50.00%")) {
+		t.Fatalf("WriteTable output missing external_correlation_coverage=50.00%%:\n%s", table.String())
+	}
+}

@@ -298,6 +298,7 @@ type CaptureOptions struct {
 	Concurrency   int    // defaults to 1 when <= 0
 	CaptureMethod string
 	WallClockOff  int64 // added to device timestamps to align to Unix wall clock
+	Calibration   any   // optional iket.ClockCalibration recorded on session span
 	SystemInfo    SystemInfo
 	Counters      map[string]KernelCounters // keyed by kernel_name or kernel_name+"|"+grid
 	SASSHotspots  map[string][]SASSHotspot  // keyed by kernel_name
@@ -382,10 +383,12 @@ type StepSummary struct {
 	WallSpanNs             uint64                 `json:"wall_span_ns"`
 	AttributedDurationNs   uint64                 `json:"attributed_duration_ns"`
 	UnattributedDurationNs uint64                 `json:"unattributed_duration_ns"`
-	AttributedLaunches     int                    `json:"attributed_launches"`
-	UnattributedLaunches   int                    `json:"unattributed_launches"`
-	Dropped                uint64                 `json:"dropped"`
-	Valid                  *bool                  `json:"-"`
+	AttributedLaunches          int                    `json:"attributed_launches"`
+	UnattributedLaunches        int                    `json:"unattributed_launches"`
+	ExternalCorrelationCoverage float64                `json:"external_correlation_coverage,omitempty"`
+	UnmatchedKernels            []string               `json:"unmatched_kernels,omitempty"`
+	Dropped                     uint64                 `json:"dropped"`
+	Valid                       *bool                  `json:"-"`
 }
 
 // CheckAccounting verifies that the step summary is non-empty, suffered no
@@ -561,12 +564,19 @@ func StepSummarySpans(summary any, opts CaptureOptions) ([]Span, error) {
 	var spans []Span
 	var stepWallSumMs, stepBusySumMs, stepIdleSumMs, opsSumMs float64
 	var decodeSteps, minKernelsPerStep, keptKernelSpans, countersJoined int
+	var matchedKernelsTotal int
+	var unmatchedKernelNames []string
+
+	cal, hasCal, calErr := coerceClockCalibration(opts.Calibration)
+	if calErr != nil {
+		return nil, calErr
+	}
 
 	for idx, sg := range steps {
 		var sStart, sEnd uint64
 		var ivs []timeInterval
 		opNs := make(map[string]uint64)
-		var stepKernels int
+		var stepKernels, stepMatchedKernels int
 		var graphReplay bool
 
 		for _, rec := range sg.records {
@@ -587,6 +597,12 @@ func StepSummarySpans(summary any, opts CaptureOptions) ([]Span, error) {
 			}
 			if rec.Record.Kind == cupti.ActivityKindConcurrentKernel || rec.Record.Kind == cupti.ActivityKindKernel {
 				stepKernels++
+				if rec.ExternalID != 0 && (rec.Step != "" || rec.Op != "") {
+					stepMatchedKernels++
+					matchedKernelsTotal++
+				} else {
+					unmatchedKernelNames = append(unmatchedKernelNames, stepRecordName(rec.Record))
+				}
 				if rec.Record.GraphID != 0 || rec.Record.GraphNodeID != 0 {
 					graphReplay = true
 				}
@@ -634,6 +650,13 @@ func StepSummarySpans(summary any, opts CaptureOptions) ([]Span, error) {
 		sAttrs["busy_ms"] = busyMs
 		sAttrs["idle_ms"] = idleMs
 		sAttrs["kernels"] = stepKernels
+		if stepKernels > 0 {
+			sAttrs["external_correlation_coverage"] = float64(stepMatchedKernels) / float64(stepKernels)
+		}
+		if hasCal {
+			sAttrs["uncertainty_ns"] = int64(cal.UncertaintyNs)
+			sAttrs["clock.offset_ns"] = cal.effectiveOffsetNs()
+		}
 		sAttrs["batch"] = concurrency
 		sAttrs["graph_replay"] = graphReplay
 		sAttrs["SampleRate"] = 1
@@ -759,6 +782,23 @@ func StepSummarySpans(summary any, opts CaptureOptions) ([]Span, error) {
 	}
 	if coerced.StepSpanNs > 0 {
 		rootAttrs["unmatched_pct"] = 100 * float64(coerced.UnattributedDurationNs) / float64(coerced.StepSpanNs)
+	}
+	if totalKernels > 0 {
+		cov := float64(matchedKernelsTotal) / float64(totalKernels)
+		if coerced.ExternalCorrelationCoverage > 0 {
+			cov = coerced.ExternalCorrelationCoverage
+		}
+		rootAttrs["external_correlation_coverage"] = cov
+	}
+	unmatched := coerced.UnmatchedKernels
+	if len(unmatched) == 0 {
+		unmatched = unmatchedKernelNames
+	}
+	if len(unmatched) > 0 {
+		rootAttrs["unmatched_kernels"] = strings.Join(unmatched, ",")
+	}
+	if hasCal {
+		cal.applyToAttrs(rootAttrs)
 	}
 	rootAttrs["kernel_spans"] = keptKernelSpans
 	rootAttrs["counters_joined_spans"] = countersJoined
@@ -902,6 +942,9 @@ func buildKernelSpan(
 	ka["graph_node_id"] = int64(r.GraphNodeID)
 	ka["launch_mode"] = launchMode
 	ka["correlation_id"] = int(r.CorrelationID)
+	if rec.ExternalID != 0 {
+		ka["external_id"] = int64(rec.ExternalID)
+	}
 	ka["SampleRate"] = sampleRate
 	ka["step_index"] = stepIdx
 	ka["phase"] = phase

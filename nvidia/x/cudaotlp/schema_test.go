@@ -232,11 +232,14 @@ func TestOTLPSchemaAndIKETChildSpans(t *testing.T) {
 			},
 		},
 	}
-	cal := ClockCalibration{
-		Rank:         0,
-		HostBaseNs:   attnKernelSpan.Start,
-		DeviceBaseNs: 1_000,
-		Scale:        1.0,
+	cal := clockCalibration{
+		Rank:          0,
+		HostBaseNs:    attnKernelSpan.Start,
+		DeviceBaseNs:  1_000,
+		OffsetNs:      int64(attnKernelSpan.Start) - 1_000,
+		UncertaintyNs: 1_532,
+		Scale:         1.0,
+		TimerTickNs:   32,
 	}
 
 	var summaries []StageSummary

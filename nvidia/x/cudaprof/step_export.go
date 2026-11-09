@@ -87,15 +87,21 @@ func (r *StepSummary) WriteTable(w io.Writer) error {
 	}
 	if _, err := fmt.Fprintf(
 		tw,
-		"\nTOTAL\tstep_span_ns=%d\tkernel_span_ns=%d\tattributed_ns=%d\tunattributed_ns=%d\tattributed_pct=%.2f%%\tlaunches=%d\n",
+		"\nTOTAL\tstep_span_ns=%d\tkernel_span_ns=%d\tattributed_ns=%d\tunattributed_ns=%d\tattributed_pct=%.2f%%\texternal_correlation_coverage=%.2f%%\tlaunches=%d\n",
 		r.StepSpanNs,
 		r.KernelSpanNs,
 		r.AttributedDurationNs,
 		r.UnattributedDurationNs,
 		attrPct,
+		r.ExternalCorrelationCoverage*100,
 		len(r.Records),
 	); err != nil {
 		return err
+	}
+	if len(r.UnmatchedKernels) > 0 {
+		if _, err := fmt.Fprintf(tw, "UNMATCHED_KERNELS\t%s\n", strings.Join(r.UnmatchedKernels, ",")); err != nil {
+			return err
+		}
 	}
 	return tw.Flush()
 }

@@ -7,8 +7,37 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
+
+// Wave identifies one scheduler prefill or decode step wave and the request IDs
+// participating in that wave, for host-device causal stitching.
+type Wave struct {
+	ID         uint64
+	Phase      string // "prefill" or "decode"
+	RequestIDs []string
+	StartedAt  time.Time
+}
+
+type waveContextKey struct{}
+
+// WithWave returns a copy of ctx carrying wave metadata.
+func WithWave(ctx context.Context, w Wave) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, waveContextKey{}, w)
+}
+
+// WaveFromContext extracts the scheduler Wave attached to ctx, if any.
+func WaveFromContext(ctx context.Context) (Wave, bool) {
+	if ctx == nil {
+		return Wave{}, false
+	}
+	w, ok := ctx.Value(waveContextKey{}).(Wave)
+	return w, ok
+}
 
 var (
 	ErrClosed       = errors.New("scheduler closed")
@@ -172,6 +201,7 @@ type Scheduler struct {
 	closed  bool
 	live    map[*sequence]struct{}
 	metrics Metrics
+	waveSeq atomic.Uint64
 }
 
 type prefillResult struct {
@@ -384,6 +414,15 @@ func (s *Scheduler) dispatch(queued []*sequence, active, inflight int) ([]*seque
 		return queued, inflight
 	}
 	now := time.Now()
+	waveID := s.waveSeq.Add(1)
+	reqIDs := make([]string, len(ready))
+	for i, seq := range ready {
+		reqIDs[i] = seq.state.ID
+	}
+	wave := Wave{ID: waveID, Phase: "prefill", RequestIDs: reqIDs, StartedAt: now}
+	for i := range requests {
+		requests[i].Context = WithWave(requests[i].Context, wave)
+	}
 	s.mu.Lock()
 	for _, seq := range ready {
 		s.metrics.Prefills++
@@ -422,7 +461,13 @@ func (s *Scheduler) prefillLoop() {
 				continue
 			}
 			queueTime := time.Since(seq.queuedAt)
-			tok, err := s.backend.Prefill(seq.ctx, &seq.state)
+			wave := Wave{
+				ID:         s.waveSeq.Add(1),
+				Phase:      "prefill",
+				RequestIDs: []string{seq.state.ID},
+				StartedAt:  time.Now(),
+			}
+			tok, err := s.backend.Prefill(WithWave(seq.ctx, wave), &seq.state)
 			s.mu.Lock()
 			s.metrics.Prefills++
 			s.metrics.QueueTime += queueTime
@@ -503,6 +548,15 @@ func (s *Scheduler) prefillBatchLoop(backend BatchPrefiller) {
 			continue
 		}
 		started := time.Now()
+		waveID := s.waveSeq.Add(1)
+		reqIDs := make([]string, len(ready))
+		for i, seq := range ready {
+			reqIDs[i] = seq.state.ID
+		}
+		wave := Wave{ID: waveID, Phase: "prefill", RequestIDs: reqIDs, StartedAt: started}
+		for i := range requests {
+			requests[i].Context = WithWave(requests[i].Context, wave)
+		}
 		results := backend.PrefillBatch(requests)
 		if len(results) != len(ready) {
 			err := fmt.Errorf("prefill batch returned %d results for %d states", len(results), len(ready))
@@ -564,10 +618,18 @@ func (s *Scheduler) decode(active []*sequence) []*sequence {
 		return rest
 	}
 	states := make([]*State, len(batch))
+	reqIDs := make([]string, len(batch))
 	for i := range batch {
 		states[i] = &batch[i].state
+		reqIDs[i] = batch[i].state.ID
 	}
-	results := s.backend.DecodeBatch(s.workCtx, states)
+	wave := Wave{
+		ID:         s.waveSeq.Add(1),
+		Phase:      "decode",
+		RequestIDs: reqIDs,
+		StartedAt:  time.Now(),
+	}
+	results := s.backend.DecodeBatch(WithWave(s.workCtx, wave), states)
 	s.mu.Lock()
 	s.metrics.DecodeBatches++
 	s.metrics.DecodeDispatch++

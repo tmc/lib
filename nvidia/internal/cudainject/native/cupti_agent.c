@@ -5064,11 +5064,13 @@ int InitializeInjection(void) {
 
 /* Thin opt-in wrappers for Python/operator instrumentation. The caller must
    push, dispatch synchronously, and pop on the same OS thread. */
+__attribute__((visibility("default"))) CUptiResult cudaprof_push_external(uint32_t external_kind, uint64_t external_id);
 CUptiResult cudaprof_push_external(uint32_t external_kind, uint64_t external_id) {
 	if (!external_enabled || atomic_load(&shutdown_started)) return CUPTI_ERROR_NOT_SUPPORTED;
 	return cuptiActivityPushExternalCorrelationId((CUpti_ExternalCorrelationKind)external_kind, external_id);
 }
 
+__attribute__((visibility("default"))) CUptiResult cudaprof_pop_external(uint32_t external_kind, uint64_t *external_id);
 CUptiResult cudaprof_pop_external(uint32_t external_kind, uint64_t *external_id) {
 	if (!external_enabled || external_id == NULL || atomic_load(&shutdown_started)) return CUPTI_ERROR_NOT_SUPPORTED;
 	return cuptiActivityPopExternalCorrelationId((CUpti_ExternalCorrelationKind)external_kind, external_id);

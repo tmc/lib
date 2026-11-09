@@ -21,22 +21,21 @@ const DefaultGlobaltimerResolutionNs uint64 = 32
 // at 32 ns resolution).
 const UnresolvedStageMultiplier uint64 = 4
 
-// ClockCalibration maps device %globaltimer timestamps to host monotonic
-// nanoseconds:
-//
-//	hostNs = HostBaseNs + (deviceTs - DeviceBaseNs) * Scale
-//
-// Its field layout matches nvidia/x/cudaprofile/iket.ClockCalibration so either
-// type can be passed to [IKETChildSpans] and [AppendIKETChildSpans].
-type ClockCalibration struct {
-	Rank         int     `json:"rank"`
-	HostBaseNs   uint64  `json:"host_base_ns"`
-	DeviceBaseNs uint64  `json:"device_base_ns"`
-	Scale        float64 `json:"scale"`
+// clockCalibration is the internal representation of
+// nvidia/x/cudaprofile/iket.ClockCalibration extracted by coerceClockCalibration.
+type clockCalibration struct {
+	Rank           int
+	HostBaseNs     uint64
+	DeviceBaseNs   uint64
+	OffsetNs       int64
+	UncertaintyNs  uint64
+	Scale          float64
+	TimerTickNs    uint64
+	MinRoundTripNs uint64
+	Samples        int
 }
 
-// Validate checks that c has a non-negative rank and a finite, non-negative scale.
-func (c ClockCalibration) Validate() error {
+func (c clockCalibration) Validate() error {
 	if c.Rank < 0 {
 		return fmt.Errorf("cudaotlp: negative calibration rank %d", c.Rank)
 	}
@@ -46,24 +45,51 @@ func (c ClockCalibration) Validate() error {
 	return nil
 }
 
-// MapTimestamp converts a device timestamp into calibrated host nanoseconds.
-// If c has Scale == 0 and both base timestamps are zero, deviceTs is returned
-// unchanged. When Scale == 0 and a base timestamp is non-zero, Scale defaults
-// to 1.0 (matching iket.ClockCalibration).
-func (c ClockCalibration) MapTimestamp(deviceTs uint64) uint64 {
-	if c.Scale == 0 && c.HostBaseNs == 0 && c.DeviceBaseNs == 0 {
+func (c clockCalibration) effectiveScale() float64 {
+	if c.Scale == 0 || math.IsNaN(c.Scale) || math.IsInf(c.Scale, 0) {
+		return 1.0
+	}
+	return c.Scale
+}
+
+func (c clockCalibration) effectiveOffsetNs() int64 {
+	if c.OffsetNs != 0 {
+		return c.OffsetNs
+	}
+	return int64(c.HostBaseNs) - int64(c.DeviceBaseNs)
+}
+
+func (c clockCalibration) effectiveHostBaseNs() (uint64, int64) {
+	if c.OffsetNs != 0 {
+		baseSigned := int64(c.DeviceBaseNs) + c.OffsetNs
+		if baseSigned < 0 {
+			return 0, baseSigned
+		}
+		return uint64(baseSigned), baseSigned
+	}
+	return c.HostBaseNs, int64(c.HostBaseNs)
+}
+
+func (c clockCalibration) MapTimestamp(deviceTs uint64) uint64 {
+	if c.Scale == 0 && c.HostBaseNs == 0 && c.DeviceBaseNs == 0 && c.OffsetNs == 0 {
 		return deviceTs
 	}
-	scale := c.Scale
-	if scale == 0 || math.IsNaN(scale) || math.IsInf(scale, 0) {
-		scale = 1.0
+	scale := c.effectiveScale()
+	hostBaseU, hostBaseSigned := c.effectiveHostBaseNs()
+	if c.OffsetNs != 0 && hostBaseSigned < 0 {
+		delta := float64(int64(deviceTs)-int64(c.DeviceBaseNs)) * scale
+		mapped := float64(hostBaseSigned) + delta
+		if mapped <= 0 {
+			return 0
+		}
+		return uint64(math.Round(mapped))
 	}
 	if deviceTs >= c.DeviceBaseNs {
 		diff := deviceTs - c.DeviceBaseNs
 		if scale == 1.0 {
-			return c.HostBaseNs + diff
+			return hostBaseU + diff
 		}
-		return c.HostBaseNs + uint64(math.Round(float64(diff)*scale))
+		return hostBaseU + uint64(math.Round(float64(diff)*scale))
 	}
 	diff := c.DeviceBaseNs - deviceTs
 	var scaled uint64
@@ -72,10 +98,34 @@ func (c ClockCalibration) MapTimestamp(deviceTs uint64) uint64 {
 	} else {
 		scaled = uint64(math.Round(float64(diff) * scale))
 	}
-	if scaled >= c.HostBaseNs {
+	if scaled >= hostBaseU {
 		return 0
 	}
-	return c.HostBaseNs - scaled
+	return hostBaseU - scaled
+}
+
+func (c clockCalibration) applyToAttrs(dst map[string]any) {
+	if dst == nil {
+		return
+	}
+	hostBase, _ := c.effectiveHostBaseNs()
+	dst["clock.rank"] = c.Rank
+	dst["clock.offset_ns"] = c.effectiveOffsetNs()
+	dst["clock.uncertainty_ns"] = int64(c.UncertaintyNs)
+	dst["clock.scale"] = c.effectiveScale()
+	dst["clock.host_base_ns"] = int64(hostBase)
+	dst["clock.device_base_ns"] = int64(c.DeviceBaseNs)
+	dst["offset_ns"] = c.effectiveOffsetNs()
+	dst["uncertainty_ns"] = int64(c.UncertaintyNs)
+	if c.TimerTickNs > 0 {
+		dst["clock.timer_tick_ns"] = int64(c.TimerTickNs)
+	}
+	if c.MinRoundTripNs > 0 {
+		dst["clock.min_rtt_ns"] = int64(c.MinRoundTripNs)
+	}
+	if c.Samples > 0 {
+		dst["clock.samples"] = c.Samples
+	}
 }
 
 // StageSpan describes a single Intra-Kernel Execution Telemetry (IKET) stage
@@ -806,28 +856,28 @@ func resolveInternalEventName(t *IKETTrace, ie IKETInternalEvent) string {
 	}
 }
 
-func coerceClockCalibration(cal any) (ClockCalibration, bool, error) {
+func coerceClockCalibration(cal any) (clockCalibration, bool, error) {
 	if cal == nil {
-		return ClockCalibration{}, false, nil
+		return clockCalibration{}, false, nil
 	}
 	switch v := cal.(type) {
-	case ClockCalibration:
-		if v.Scale == 0 && v.HostBaseNs == 0 && v.DeviceBaseNs == 0 {
+	case clockCalibration:
+		if v.Scale == 0 && v.HostBaseNs == 0 && v.DeviceBaseNs == 0 && v.OffsetNs == 0 {
 			return v, false, nil
 		}
 		if err := v.Validate(); err != nil {
-			return ClockCalibration{}, false, err
+			return clockCalibration{}, false, err
 		}
 		return v, true, nil
-	case *ClockCalibration:
+	case *clockCalibration:
 		if v == nil {
-			return ClockCalibration{}, false, nil
+			return clockCalibration{}, false, nil
 		}
-		if v.Scale == 0 && v.HostBaseNs == 0 && v.DeviceBaseNs == 0 {
+		if v.Scale == 0 && v.HostBaseNs == 0 && v.DeviceBaseNs == 0 && v.OffsetNs == 0 {
 			return *v, false, nil
 		}
 		if err := v.Validate(); err != nil {
-			return ClockCalibration{}, false, err
+			return clockCalibration{}, false, err
 		}
 		return *v, true, nil
 	}
@@ -835,14 +885,14 @@ func coerceClockCalibration(cal any) (ClockCalibration, bool, error) {
 	rv := reflect.ValueOf(cal)
 	if rv.Kind() == reflect.Pointer {
 		if rv.IsNil() {
-			return ClockCalibration{}, false, nil
+			return clockCalibration{}, false, nil
 		}
 		rv = rv.Elem()
 	}
 	if rv.Kind() != reflect.Struct {
-		return ClockCalibration{}, false, fmt.Errorf("cudaotlp: unsupported clock calibration type %T", cal)
+		return clockCalibration{}, false, fmt.Errorf("cudaotlp: unsupported clock calibration type %T", cal)
 	}
-	var out ClockCalibration
+	var out clockCalibration
 	if f := rv.FieldByName("Rank"); f.IsValid() && f.CanInt() {
 		out.Rank = int(f.Int())
 	}
@@ -852,14 +902,29 @@ func coerceClockCalibration(cal any) (ClockCalibration, bool, error) {
 	if f := rv.FieldByName("DeviceBaseNs"); f.IsValid() && f.CanUint() {
 		out.DeviceBaseNs = f.Uint()
 	}
+	if f := rv.FieldByName("OffsetNs"); f.IsValid() && f.CanInt() {
+		out.OffsetNs = f.Int()
+	}
+	if f := rv.FieldByName("UncertaintyNs"); f.IsValid() && f.CanUint() {
+		out.UncertaintyNs = f.Uint()
+	}
 	if f := rv.FieldByName("Scale"); f.IsValid() && f.CanFloat() {
 		out.Scale = f.Float()
 	}
-	if out.Scale == 0 && out.HostBaseNs == 0 && out.DeviceBaseNs == 0 {
+	if f := rv.FieldByName("TimerTickNs"); f.IsValid() && f.CanUint() {
+		out.TimerTickNs = f.Uint()
+	}
+	if f := rv.FieldByName("MinRoundTripNs"); f.IsValid() && f.CanUint() {
+		out.MinRoundTripNs = f.Uint()
+	}
+	if f := rv.FieldByName("Samples"); f.IsValid() && f.CanInt() {
+		out.Samples = int(f.Int())
+	}
+	if out.Scale == 0 && out.HostBaseNs == 0 && out.DeviceBaseNs == 0 && out.OffsetNs == 0 {
 		return out, false, nil
 	}
 	if err := out.Validate(); err != nil {
-		return ClockCalibration{}, false, err
+		return clockCalibration{}, false, err
 	}
 	return out, true, nil
 }
@@ -875,7 +940,7 @@ func SummarizeIKETStages(trace any, opts *IKETOptions) ([]StageSummary, error) {
 	if err != nil {
 		return nil, err
 	}
-	return summarizeCoercedIKET(t, ClockCalibration{}, false, opts)
+	return summarizeCoercedIKET(t, clockCalibration{}, false, opts)
 }
 
 // resolveLaunchHierarchy identifies nested sub-stage ranges within each warp
@@ -969,7 +1034,7 @@ func resolveLaunchHierarchy(t *IKETTrace, launch IKETLaunch) (parentIdx []int, d
 	return parentIdx, depths
 }
 
-func summarizeCoercedIKET(t *IKETTrace, cal ClockCalibration, hasCal bool, opts *IKETOptions) ([]StageSummary, error) {
+func summarizeCoercedIKET(t *IKETTrace, cal clockCalibration, hasCal bool, opts *IKETOptions) ([]StageSummary, error) {
 	tickRes := t.TimerResolutionNs
 	if opts != nil && opts.TickResolutionNs > 0 {
 		tickRes = opts.TickResolutionNs
@@ -1197,7 +1262,7 @@ func buildLaunchIKETChildSpans(
 	lk string,
 	launch IKETLaunch,
 	traceID, parentKernelSpanID string,
-	calibration ClockCalibration,
+	calibration clockCalibration,
 	hasCal bool,
 	summaryByRegion map[int]StageSummary,
 	tickRes uint64,
@@ -1357,6 +1422,11 @@ func buildLaunchIKETChildSpans(
 		}
 		if launch.KernelName != "" {
 			attrs["kernel_name"] = launch.KernelName
+		}
+		if hasCal {
+			attrs["clock.offset_ns"] = launchCal.effectiveOffsetNs()
+			attrs["clock.uncertainty_ns"] = int64(launchCal.UncertaintyNs)
+			attrs["uncertainty_ns"] = int64(launchCal.UncertaintyNs)
 		}
 		if launch.GridID != 0 {
 			attrs["grid_id"] = launch.GridID
@@ -1617,13 +1687,26 @@ func AppendIKETChildSpans(spans []Span, parentKernelSpanID string, trace any, ca
 		concurrency = effOpts.Concurrency
 	}
 
+	outSpans := make([]Span, len(spans))
+	copy(outSpans, spans)
+	if hasCal {
+		for i := range outSpans {
+			if outSpans[i].ParentID == "" || outSpans[i].Attrs["span_kind"] == SpanKindCapture {
+				if outSpans[i].Attrs == nil {
+					outSpans[i].Attrs = make(map[string]any)
+				}
+				calibration.applyToAttrs(outSpans[i].Attrs)
+			}
+		}
+	}
+
 	launchKeys := sortedIKETLaunchKeys(t)
 	if len(launchKeys) <= 1 && matchedParentIdx >= 0 {
 		children, summaries, err := IKETChildSpans(traceID, parentKernelSpanID, t, cal, &effOpts)
 		if err != nil {
 			return nil, nil, err
 		}
-		return append(spans, children...), summaries, nil
+		return append(outSpans, children...), summaries, nil
 	}
 
 	usedKernel := make(map[int]bool, len(kernelIdxs))
@@ -1676,8 +1759,6 @@ func AppendIKETChildSpans(spans []Span, parentKernelSpanID string, trace any, ca
 		return matchedParentIdx
 	}
 
-	outSpans := make([]Span, len(spans))
-	copy(outSpans, spans)
 	var children []Span
 
 	for ord, lk := range launchKeys {
@@ -1727,7 +1808,7 @@ func AppendIKETChildSpans(spans []Span, parentKernelSpanID string, trace any, ca
 				if devSpan > 0 && hostSpan > 0 && uint64(math.Round(float64(devSpan)*scale)) > hostSpan {
 					scale = float64(hostSpan) / float64(devSpan)
 				}
-				launchCal = ClockCalibration{
+				launchCal = clockCalibration{
 					Rank:         launchCal.Rank,
 					HostBaseNs:   kSpan.Start,
 					DeviceBaseNs: devBase,

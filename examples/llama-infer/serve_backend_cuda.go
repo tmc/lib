@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
 )
@@ -36,6 +38,7 @@ type serveBackend struct {
 	live    int // prefilled sequences not yet released
 	pending []*servePrompt
 	closed  bool
+	waveSeq atomic.Uint64
 }
 
 // serveSequence is the scheduler state of a sequence on serveBackend.
@@ -234,6 +237,27 @@ func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow) ([]int3
 	if len(rows) == 0 {
 		return nil, nil
 	}
+	wave, hasWave := continuousbatch.WaveFromContext(ctx)
+	if !hasWave || wave.ID == 0 {
+		wave.ID = b.waveSeq.Add(1)
+		wave.StartedAt = time.Now()
+	}
+	for _, pt := range parts {
+		if pt.p != nil && pt.p.state != nil && pt.p.state.ID != "" {
+			wave.RequestIDs = append(wave.RequestIDs, pt.p.state.ID)
+		}
+	}
+	if wave.Phase == "" {
+		switch {
+		case len(decode) > 0 && len(parts) > 0:
+			wave.Phase = "mixed"
+		case len(decode) > 0:
+			wave.Phase = "decode"
+		default:
+			wave.Phase = "prefill"
+		}
+	}
+	ctx = continuousbatch.WithWave(ctx, wave)
 	next, err := b.step.run(ctx, rows, outputs)
 	b.mu.Lock()
 	j := len(decode)
@@ -285,6 +309,20 @@ func (b *serveBackend) DecodeBatch(ctx context.Context, states []*continuousbatc
 	if len(rows) == 0 {
 		return results
 	}
+	wave, hasWave := continuousbatch.WaveFromContext(ctx)
+	if !hasWave || wave.ID == 0 {
+		wave.ID = b.waveSeq.Add(1)
+		wave.Phase = "decode"
+		wave.StartedAt = time.Now()
+	}
+	if len(wave.RequestIDs) == 0 {
+		for _, idx := range owners {
+			if st := states[idx]; st != nil && st.ID != "" {
+				wave.RequestIDs = append(wave.RequestIDs, st.ID)
+			}
+		}
+	}
+	ctx = continuousbatch.WithWave(ctx, wave)
 	b.stepMu.Lock()
 	next, err := b.runLocked(ctx, rows)
 	b.stepMu.Unlock()

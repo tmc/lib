@@ -273,92 +273,160 @@ func TestServeIKETSegmentTraceByGridIDAndHeaderFlags(t *testing.T) {
 	}
 }
 
-const serveTimestampHelperCUDA = `
-extern "C" __global__ void ServeTimestampStamp(unsigned long long* out, int slot) {
-    if (threadIdx.x == 0 && blockIdx.x == 0) {
-        unsigned long long t;
-        asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t));
-        out[slot] = t;
-    }
-}
-`
-
-type serveTimestampBracket struct {
-	mod    *cuda.Module
-	kernel *cuda.Kernel
-	devBuf cudamem.Slice[uint64]
-	host   []uint64
-}
-
-func newServeTimestampBracket(dev *cuda.Device, arena *cudamem.Arena) (*serveTimestampBracket, error) {
-	compiled, err := nvrtcx.Compile(
-		serveTimestampHelperCUDA,
-		nvrtcx.WithName("serve_ts_stamp.cu"),
-		nvrtcx.WithDeviceArch(dev),
+func TestServeCausalStitchAndClockCalibration(t *testing.T) {
+	// 1. Host-deterministic positive control (sleep bracket recovery within uncertainty_ns)
+	// and mutant verification (perturbing offset_ns by 10 us fails the stitch test).
+	const (
+		trueOffsetNs int64  = 500_000_000_000
+		bestRTTNs    uint64 = 1200 // -> uncertainty_ns = 600 + 1 = 601 ns
 	)
+	samples := make([]iket.ClockSample, 32)
+	for i := range samples {
+		devTick := uint64(1_000_000_000 + i*100_000)
+		rtt := uint64(2400 + (i%5)*200)
+		if i == 11 {
+			rtt = bestRTTNs
+		}
+		midHost := uint64(int64(devTick) + trueOffsetNs)
+		samples[i] = iket.ClockSample{
+			HostBeforeNs: midHost - rtt/2,
+			DeviceTick:   devTick,
+			HostAfterNs:  midHost + rtt/2,
+		}
+	}
+	cal, err := iket.CalibrateFromSamples(samples, iket.CalibrationConfig{TimerTickNs: 1, MaxDriftPpm: 0.001})
 	if err != nil {
-		return nil, err
+		t.Fatalf("CalibrateFromSamples: %v", err)
 	}
-	mod, err := loadCUDAProgram(dev, compiled)
+	if cal.UncertaintyNs != 601 {
+		t.Fatalf("cal.UncertaintyNs = %d, want 601", cal.UncertaintyNs)
+	}
+
+	// Positive control: known host sleep (500 us) between two device timestamp kernels
+	// is recovered within uncertainty_ns.
+	const (
+		hostSleepStartNs uint64 = 501_005_000_000
+		hostSleepEndNs   uint64 = 501_005_500_000 // 500 us sleep
+	)
+	devTickBeforeSleep := uint64(int64(hostSleepStartNs) - trueOffsetNs - 200)
+	devTickAfterSleep := uint64(int64(hostSleepEndNs) - trueOffsetNs + 200)
+	bracketRes, err := cal.VerifySleepBracket(hostSleepStartNs, hostSleepEndNs, devTickBeforeSleep, devTickAfterSleep)
 	if err != nil {
-		return nil, err
+		t.Fatalf("VerifySleepBracket positive control failed: %v", err)
 	}
-	fn, err := mod.Function("ServeTimestampStamp")
+	t.Logf("positive control sleep bracket: host_sleep=%d ns device_gap=%d ns residual=%d ns uncertainty=%d ns",
+		bracketRes.HostSleepNs, bracketRes.DeviceSpanNs, bracketRes.ResidualNs, bracketRes.UncertaintyNs)
+
+	// Unresolved gap check: a 350 ns launch gap (< 601 ns uncertainty) must be marked unresolved.
+	gap := cal.ResolveHostToDeviceGap(hostSleepStartNs, hostSleepStartNs+350)
+	if !gap.Unresolved || gap.DurationNs != 0 {
+		t.Fatalf("expected 350 ns gap (< %d ns uncertainty) to be unresolved, got %+v", cal.UncertaintyNs, gap)
+	}
+
+	// Mutant control: perturb offset_ns by -10 us and +10 us and verify the causal stitch fails.
+	for _, deltaNs := range []int64{-10_000, +10_000} {
+		perturbed := cal.WithOffsetPerturbation(deltaNs)
+		if _, err := perturbed.VerifySleepBracket(hostSleepStartNs, hostSleepEndNs, devTickBeforeSleep, devTickAfterSleep); !errors.Is(err, iket.ErrCausalStitchViolation) {
+			t.Fatalf("VerifySleepBracket with offset_ns perturbed by %d ns = %v, want ErrCausalStitchViolation", deltaNs, err)
+		}
+		stitch := &iket.CausalStepStitch{
+			WaveID:          7,
+			RequestIDs:      []string{"req-1"},
+			StepExternalID:  42,
+			HostStartNs:     hostSleepStartNs,
+			HostLaunchEndNs: hostSleepStartNs + 1500,
+			HostEndNs:       hostSleepStartNs + 8000,
+			Calibration:     perturbed,
+			Kernels: []iket.StitchedKernel{
+				{
+					Name:          "ServeRMSNorm",
+					Op:            "input_norm",
+					ExternalID:    42,
+					DeviceStartNs: perturbed.MapTimestamp(uint64(int64(hostSleepStartNs+2000) - trueOffsetNs)),
+					DeviceEndNs:   perturbed.MapTimestamp(uint64(int64(hostSleepStartNs+6000) - trueOffsetNs)),
+					StageCount:    1,
+					MinStageStart: perturbed.MapTimestamp(uint64(int64(hostSleepStartNs+2100) - trueOffsetNs)),
+					MaxStageEnd:   perturbed.MapTimestamp(uint64(int64(hostSleepStartNs+5900) - trueOffsetNs)),
+				},
+			},
+		}
+		if err := stitch.Validate(); !errors.Is(err, iket.ErrCausalStitchViolation) {
+			t.Fatalf("CausalStepStitch.Validate with offset_ns perturbed by %d ns = %v, want ErrCausalStitchViolation", deltaNs, err)
+		}
+	}
+
+	// 2. When a CUDA device is available, run the live GPU sleep bracket positive control and mutant check.
+	dev, err := cuda.NewDevice(0)
 	if err != nil {
-		mod.Close()
-		return nil, err
+		t.Logf("skipping live GPU sleep bracket portion (CUDA unavailable: %v)", err)
+		return
 	}
-	devBuf := cudamem.AllocIn[uint64](arena, "serve-ts-stamp", 2)
-	if err := arena.Err(); err != nil {
-		mod.Close()
-		return nil, err
+	defer dev.Close()
+	stream, err := dev.NewStream()
+	if err != nil {
+		t.Fatalf("dev.NewStream: %v", err)
 	}
-	return &serveTimestampBracket{
-		mod:    mod,
-		kernel: fn,
-		devBuf: devBuf,
-		host:   make([]uint64, 2),
-	}, nil
-}
+	defer stream.Close()
+	tracker := &cudamem.Tracker{}
+	arena := cudamem.NewTrackedArena(dev, tracker)
+	defer arena.Free()
 
-func (b *serveTimestampBracket) close() error {
-	if b == nil || b.mod == nil {
-		return nil
+	tsBracket, err := newServeTimestampBracket(dev, arena)
+	if err != nil {
+		t.Fatalf("newServeTimestampBracket: %v", err)
 	}
-	return b.mod.Close()
-}
+	defer tsBracket.close()
 
-func (b *serveTimestampBracket) stamp(stream *cuda.Stream, slot int32) error {
-	return cudalaunch.OwnedKernel(b.kernel).On(stream).Grid(1, 1, 1).Block(1, 1, 1).Launch(b.devBuf, slot)
-}
+	liveCal, err := calibrateDeviceGlobaltimer(dev, stream, tsBracket)
+	if err != nil {
+		t.Fatalf("calibrateDeviceGlobaltimer: %v", err)
+	}
+	if liveCal.UncertaintyNs == 0 || liveCal.Samples < 32 {
+		t.Fatalf("unexpected live calibration: %+v", liveCal)
+	}
 
-func (b *serveTimestampBracket) readSpan(dev *cuda.Device) (startTick, endTick uint64, err error) {
+	var devBefore, devAfter, hostBeforeSleep, hostAfterSleep uint64
 	err = dev.WithContext(func() error {
-		return b.devBuf.CopyToHost(b.host)
+		if err := tsBracket.stamp(stream, 0); err != nil {
+			return err
+		}
+		if err := stream.Synchronize(context.Background()); err != nil {
+			return err
+		}
+		var err error
+		hostBeforeSleep, err = iket.MonotonicNanos()
+		if err != nil {
+			return err
+		}
+		time.Sleep(500 * time.Microsecond)
+		hostAfterSleep, err = iket.MonotonicNanos()
+		if err != nil {
+			return err
+		}
+		if err := tsBracket.stamp(stream, 1); err != nil {
+			return err
+		}
+		if err := stream.Synchronize(context.Background()); err != nil {
+			return err
+		}
+		devBefore, devAfter, err = tsBracket.readSpan(dev)
+		return err
 	})
 	if err != nil {
-		return 0, 0, err
+		t.Fatalf("live sleep bracket execution: %v", err)
 	}
-	return b.host[0], b.host[1], nil
-}
-
-func calibrateDeviceGlobaltimer(dev *cuda.Device, stream *cuda.Stream, ts *serveTimestampBracket) (*iket.ClockCalibration, error) {
-	if err := ts.stamp(stream, 0); err != nil {
-		return nil, err
-	}
-	if err := stream.Synchronize(context.Background()); err != nil {
-		return nil, err
-	}
-	hostNow := uint64(time.Now().UnixNano())
-	devTick, _, err := ts.readSpan(dev)
+	liveRes, err := liveCal.VerifySleepBracket(hostBeforeSleep, hostAfterSleep, devBefore, devAfter)
 	if err != nil {
-		return nil, err
+		t.Fatalf("live VerifySleepBracket failed: %v", err)
 	}
-	return &iket.ClockCalibration{
-		HostBaseNs:   hostNow,
-		DeviceBaseNs: devTick,
-		Scale:        1.0,
-	}, nil
+	t.Logf("live GPU sleep bracket: cal_offset=%d ns cal_uncertainty=%d ns min_rtt=%d ns host_sleep=%d ns device_span=%d ns",
+		liveCal.OffsetNs, liveCal.UncertaintyNs, liveCal.MinRoundTripNs, liveRes.HostSleepNs, liveRes.DeviceSpanNs)
+
+	// Perturb live calibration by -50 us so the second timestamp kernel appears to start before hostAfterSleep.
+	perturbedLive := liveCal.WithOffsetPerturbation(-50_000)
+	if _, err := perturbedLive.VerifySleepBracket(hostBeforeSleep, hostAfterSleep, devBefore, devAfter); !errors.Is(err, iket.ErrCausalStitchViolation) {
+		t.Fatalf("perturbed live VerifySleepBracket = %v, want ErrCausalStitchViolation", err)
+	}
 }
 
 func loadOrBuildServeTestModel(t *testing.T) (*cuda.Device, *cudamem.Tracker, *GPUModelWeights, ModelConfig, func()) {

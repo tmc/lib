@@ -348,3 +348,50 @@ func TestMinTokensDefersEOS(t *testing.T) {
 		})
 	}
 }
+
+type waveCapturingBackend struct {
+	fakeBackend
+	mu    sync.Mutex
+	waves []Wave
+}
+
+func (b *waveCapturingBackend) Prefill(ctx context.Context, state *State) (Token, error) {
+	if w, ok := WaveFromContext(ctx); ok {
+		b.mu.Lock()
+		b.waves = append(b.waves, w)
+		b.mu.Unlock()
+	}
+	return b.fakeBackend.Prefill(ctx, state)
+}
+
+func (b *waveCapturingBackend) DecodeBatch(ctx context.Context, states []*State) []Result {
+	if w, ok := WaveFromContext(ctx); ok {
+		b.mu.Lock()
+		b.waves = append(b.waves, w)
+		b.mu.Unlock()
+	}
+	return b.fakeBackend.DecodeBatch(ctx, states)
+}
+
+func TestWaveFromContext(t *testing.T) {
+	backend := &waveCapturingBackend{}
+	s := newTestScheduler(t, backend, Config{MaxActive: 2, MaxQueue: 2, MaxBatch: 2, TokenBuffer: 8})
+	resp, err := s.Submit(context.Background(), Request{ID: "req-wave-1", MaxTokens: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := collect(t, resp); err != nil {
+		t.Fatal(err)
+	}
+	backend.mu.Lock()
+	defer backend.mu.Unlock()
+	if len(backend.waves) < 3 {
+		t.Fatalf("captured %d waves, want >= 3", len(backend.waves))
+	}
+	if backend.waves[0].Phase != "prefill" || len(backend.waves[0].RequestIDs) != 1 || backend.waves[0].RequestIDs[0] != "req-wave-1" {
+		t.Fatalf("first wave = %+v, want prefill for req-wave-1", backend.waves[0])
+	}
+	if backend.waves[1].Phase != "decode" || backend.waves[1].ID <= backend.waves[0].ID {
+		t.Fatalf("second wave = %+v, want decode with increasing ID", backend.waves[1])
+	}
+}

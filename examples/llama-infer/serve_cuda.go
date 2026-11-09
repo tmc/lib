@@ -13,12 +13,15 @@ import (
 	"sync"
 	"unsafe"
 
+	"github.com/tmc/lib/examples/internal/continuousbatch"
 	"github.com/tmc/lib/nvidia/cublaslt"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudagraph"
 	"github.com/tmc/lib/nvidia/x/cudalaunch"
 	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cudaprof"
+	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
 )
 
 //go:embed serve.cu
@@ -163,6 +166,16 @@ type serveStep struct {
 	workspace                   cudamem.Slice[byte]
 	qkvP, oP, guP, downP, headP map[int]*servePlan
 	iket                        *serveIKET
+
+	stepSeq             uint64
+	lastWave            continuousbatch.Wave
+	lastHasWave         bool
+	lastStepLabel       string
+	lastExternalID      uint64
+	lastHostStartNs     uint64
+	lastHostLaunchEndNs uint64
+	lastHostEndNs       uint64
+	runCtx              context.Context
 }
 
 type serveLayer struct {
@@ -641,6 +654,10 @@ func (s *serveStep) close() error {
 		err = errors.Join(err, s.dev.WithContext(s.lt.Close))
 		s.lt = 0
 	}
+	if s.iket != nil {
+		err = errors.Join(err, s.iket.close())
+		s.iket = nil
+	}
 	if s.arena != nil {
 		err = errors.Join(err, s.arena.Free())
 		s.arena = nil
@@ -745,33 +762,89 @@ func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]
 		return nil, err
 	}
 	R := servePrefillRows
+	s.stepSeq++
+	stepNum := s.stepSeq
+	stepLabel := fmt.Sprintf("step_%d", stepNum)
+	phase := "decode"
+	if sh.tiles || len(rows) > 1 {
+		phase = "prefill"
+	}
+	wave, hasWave := continuousbatch.WaveFromContext(ctx)
+	if hasWave && wave.Phase != "" {
+		phase = wave.Phase
+	}
+	s.lastWave = wave
+	s.lastHasWave = hasWave
+	s.lastStepLabel = stepLabel
+
+	labelPairs := []string{"step", stepLabel, "phase", phase}
+	if hasWave && wave.ID > 0 {
+		labelPairs = append(labelPairs, "wave", fmt.Sprintf("%d", wave.ID))
+	}
+
 	var out []int32
-	err = s.dev.WithContext(func() error {
-		exec, err := s.graph(sh)
-		if err != nil {
-			return err
-		}
-		err = s.io.Slice(0, ioOut*R).CopyFromHostAsync(s.hostIO, s.stream)
-		if err == nil && s.iket != nil {
-			err = s.iket.resetAsync(s.stream)
-		}
-		if err == nil {
-			if exec != nil {
-				err = exec.Launch(s.stream)
-			} else {
-				err = s.launch(sh)
+	extID := cudaprof.DoID(ctx, cudaprof.Labels(labelPairs...), func(stepCtx context.Context) {
+		s.runCtx = stepCtx
+		defer func() { s.runCtx = nil }()
+		err = s.dev.WithContext(func() error {
+			exec, err := s.graph(sh)
+			if err != nil {
+				return err
 			}
-		}
-		if err == nil && sh.outputs > 0 {
-			err = s.io.Slice(ioOut*R, ioOut*R+sh.outputs).CopyToHostAsync(s.out[:sh.outputs], s.stream)
-		}
-		// A cancellable context makes Synchronize poll with a backoff that
-		// reaches milliseconds, a step's worth of latency. Submitted work
-		// cannot be cancelled anyway, so wait for it directly.
-		err = errors.Join(err, s.stream.Synchronize(context.Background()))
-		out = append([]int32(nil), s.out[:len(outputs)]...)
-		return err
+			s.lastHostStartNs, _ = iket.MonotonicNanos()
+			if cudaprof.CorrelationDisposition() != cudaprof.CorrelationOff {
+				cudaprof.DoOp(stepCtx, "io_h2d", func(context.Context) {
+					err = s.io.Slice(0, ioOut*R).CopyFromHostAsync(s.hostIO, s.stream)
+				})
+			} else {
+				err = s.io.Slice(0, ioOut*R).CopyFromHostAsync(s.hostIO, s.stream)
+			}
+			if err == nil && s.iket != nil {
+				if cudaprof.CorrelationDisposition() != cudaprof.CorrelationOff {
+					cudaprof.DoOp(stepCtx, "iket_reset", func(context.Context) {
+						err = s.iket.resetAsync(s.stream)
+					})
+				} else {
+					err = s.iket.resetAsync(s.stream)
+				}
+			}
+			if err == nil {
+				if exec != nil {
+					if cudaprof.CorrelationDisposition() != cudaprof.CorrelationOff {
+						cudaprof.DoOp(stepCtx, "graph_launch", func(context.Context) {
+							err = exec.Launch(s.stream)
+						})
+					} else {
+						err = exec.Launch(s.stream)
+					}
+				} else {
+					err = s.launch(sh)
+				}
+			}
+			if err == nil && sh.outputs > 0 {
+				if cudaprof.CorrelationDisposition() != cudaprof.CorrelationOff {
+					cudaprof.DoOp(stepCtx, "io_d2h", func(context.Context) {
+						err = s.io.Slice(ioOut*R, ioOut*R+sh.outputs).CopyToHostAsync(s.out[:sh.outputs], s.stream)
+					})
+				} else {
+					err = s.io.Slice(ioOut*R, ioOut*R+sh.outputs).CopyToHostAsync(s.out[:sh.outputs], s.stream)
+				}
+			}
+			s.lastHostLaunchEndNs, _ = iket.MonotonicNanos()
+			// A cancellable context makes Synchronize poll with a backoff that
+			// reaches milliseconds, a step's worth of latency. Submitted work
+			// cannot be cancelled anyway, so wait for it directly.
+			syncErr := s.stream.Synchronize(context.Background())
+			s.lastHostEndNs, _ = iket.MonotonicNanos()
+			err = errors.Join(err, syncErr)
+			out = append([]int32(nil), s.out[:len(outputs)]...)
+			return err
+		})
 	})
+	if extID == 0 {
+		extID = stepNum
+	}
+	s.lastExternalID = extID
 	if err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
@@ -815,8 +888,21 @@ func (s *serveStep) graph(sh serveShape) (*cudagraph.Exec, error) {
 // launch enqueues the kernels of a step of shape sh. It reads the rows from
 // io and writes the output tokens there.
 func (s *serveStep) launch(sh serveShape) error {
+	correlating := cudaprof.CorrelationDisposition() != cudaprof.CorrelationOff
+	baseCtx := s.runCtx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
 	for _, op := range s.ops(sh) {
-		if err := op.run(); err != nil {
+		var err error
+		if correlating {
+			cudaprof.DoOp(baseCtx, op.name, func(context.Context) {
+				err = op.run()
+			})
+		} else {
+			err = op.run()
+		}
+		if err != nil {
 			return fmt.Errorf("%s: %w", op.name, err)
 		}
 	}

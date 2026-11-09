@@ -28,8 +28,9 @@
 //     metrics, and optional hardware counter or warp-stall attributes.
 //   - IKET stage spans ([IKETChildSpans], [AppendIKETChildSpans]) nest under
 //     their parent kernel span with span_kind="iket_stage", calibrated
-//     wall-clock start and end timestamps ([ClockCalibration]), stage and
-//     stage_name, sm_id, warp_id, block_id, duration_ns, duration_us,
+//     wall-clock start and end timestamps
+//     ([github.com/tmc/lib/nvidia/x/cudaprofile/iket.ClockCalibration]), stage
+//     and stage_name, sm_id, warp_id, block_id, duration_ns, duration_us,
 //     tick_resolution_ns, unresolved (< 4 timer ticks), and per-stage
 //     summary statistics ([StageSummary]: stage_p50_ns, stage_p99_ns,
 //     critical_path_share).

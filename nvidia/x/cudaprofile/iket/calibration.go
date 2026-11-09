@@ -8,17 +8,60 @@ import (
 	"io"
 	"math"
 	"slices"
+	"sort"
 )
 
-// ClockCalibration maps device %globaltimer timestamps to a reference host or
-// cluster-wide nanosecond timeline:
+const (
+	// DefaultCalibrationSamples is the default number of bracketed host-device
+	// clock readings K collected by MeasureClockCalibration and MeasureDeviceClock.
+	DefaultCalibrationSamples = 32
+
+	// DefaultMinFitSpanNs is the minimum host time span (2 seconds) required
+	// across calibration samples to estimate Scale via linear regression rather
+	// than fixing Scale=1.0 and folding clock drift into UncertaintyNs.
+	DefaultMinFitSpanNs uint64 = 2_000_000_000
+
+	// DefaultMaxDriftPpm is the conservative clock frequency drift bound
+	// (100 ppm) folded into UncertaintyNs when calibration samples span less
+	// than MinFitSpanNs.
+	DefaultMaxDriftPpm = 100.0
+)
+
+var (
+	// ErrCausalStitchViolation reports that a calibrated device kernel or IKET
+	// stage violates host-device causal ordering beyond calibration uncertainty
+	// (for example, a host launch span ends after the kernel it launched starts,
+	// or a device kernel ends after host stream synchronization returns).
+	ErrCausalStitchViolation = errors.New("iket: host-device causal stitch violation")
+
+	// ErrUnresolvedGap reports that a derived host-device gap is smaller than
+	// the calibration uncertainty_ns and therefore cannot be reported as a
+	// resolved duration.
+	ErrUnresolvedGap = errors.New("iket: host-device gap smaller than calibration uncertainty")
+)
+
+// ClockCalibration maps device %globaltimer timestamps to host CLOCK_MONOTONIC
+// nanoseconds:
 //
-//	calibratedNs = HostBaseNs + uint64(float64(deviceTs - DeviceBaseNs) * Scale)
+//	hostNs = BaseHostNs + (deviceTs - DeviceBaseNs) * Scale
+//
+// where BaseHostNs is DeviceBaseNs + OffsetNs when OffsetNs != 0, and
+// HostBaseNs otherwise.
+//
+// UncertaintyNs bounds the calibration error (half the minimum host-device-host
+// round trip plus one device %globaltimer tick, plus bounded drift when Scale
+// is not fit over a multi-second window). Any derived host-device gap smaller
+// than UncertaintyNs must be treated as unresolved via [ClockCalibration.ResolveGapNs].
 type ClockCalibration struct {
-	Rank         int
-	HostBaseNs   uint64
-	DeviceBaseNs uint64
-	Scale        float64 // defaults to 1.0 when 0
+	Rank           int     `json:"rank"`
+	HostBaseNs     uint64  `json:"host_base_ns"`
+	DeviceBaseNs   uint64  `json:"device_base_ns"`
+	OffsetNs       int64   `json:"offset_ns"`
+	UncertaintyNs  uint64  `json:"uncertainty_ns"`
+	Scale          float64 `json:"scale"`
+	TimerTickNs    uint64  `json:"timer_tick_ns,omitempty"`
+	MinRoundTripNs uint64  `json:"min_round_trip_ns,omitempty"`
+	Samples        int     `json:"samples,omitempty"`
 }
 
 // Validate checks that c has a non-negative rank and a finite, non-negative scale.
@@ -27,36 +70,815 @@ func (c ClockCalibration) Validate() error {
 		return fmt.Errorf("iket: negative calibration rank %d", c.Rank)
 	}
 	if math.IsNaN(c.Scale) || math.IsInf(c.Scale, 0) || c.Scale < 0 {
-		return fmt.Errorf("iket: invalid calibration scale %v", c.Scale)
+		return fmt.Errorf("iket: invalid clock calibration scale %v", c.Scale)
 	}
 	return nil
 }
 
-// MapTimestamp applies the affine clock calibration to deviceTs, clamping to 0
-// if deviceTs < c.DeviceBaseNs and c.HostBaseNs would underflow.
+// EffectiveScale returns c.Scale, or 1.0 when c.Scale == 0.
+func (c ClockCalibration) EffectiveScale() float64 {
+	if c.Scale == 0 || math.IsNaN(c.Scale) || math.IsInf(c.Scale, 0) {
+		return 1.0
+	}
+	return c.Scale
+}
+
+// EffectiveOffsetNs returns the signed host-minus-device offset in nanoseconds
+// at DeviceBaseNs. When OffsetNs is explicitly set, it takes precedence so
+// callers and perturbation tests can adjust OffsetNs directly; otherwise it is
+// derived as int64(HostBaseNs) - int64(DeviceBaseNs).
+func (c ClockCalibration) EffectiveOffsetNs() int64 {
+	if c.OffsetNs != 0 {
+		return c.OffsetNs
+	}
+	return int64(c.HostBaseNs) - int64(c.DeviceBaseNs)
+}
+
+func (c ClockCalibration) effectiveHostBaseNs() (uint64, int64) {
+	if c.OffsetNs != 0 {
+		baseSigned := int64(c.DeviceBaseNs) + c.OffsetNs
+		if baseSigned < 0 {
+			return 0, baseSigned
+		}
+		return uint64(baseSigned), baseSigned
+	}
+	return c.HostBaseNs, int64(c.HostBaseNs)
+}
+
+// MapTimestamp converts a device %globaltimer timestamp into calibrated host
+// CLOCK_MONOTONIC nanoseconds. When Scale == 0 and all base/offset fields are
+// zero, deviceTs is returned unchanged.
 func (c ClockCalibration) MapTimestamp(deviceTs uint64) uint64 {
-	scale := c.Scale
-	if scale == 0 {
-		scale = 1.0
+	if c.Scale == 0 && c.HostBaseNs == 0 && c.DeviceBaseNs == 0 && c.OffsetNs == 0 {
+		return deviceTs
+	}
+	scale := c.EffectiveScale()
+	hostBaseU, hostBaseSigned := c.effectiveHostBaseNs()
+	if c.OffsetNs != 0 && hostBaseSigned < 0 {
+		delta := float64(int64(deviceTs)-int64(c.DeviceBaseNs)) * scale
+		mapped := float64(hostBaseSigned) + delta
+		if mapped <= 0 {
+			return 0
+		}
+		return uint64(math.Round(mapped))
 	}
 	if deviceTs >= c.DeviceBaseNs {
 		diff := deviceTs - c.DeviceBaseNs
 		if scale == 1.0 {
-			return c.HostBaseNs + diff
+			return hostBaseU + diff
 		}
-		return c.HostBaseNs + uint64(float64(diff)*scale)
+		return hostBaseU + uint64(math.Round(float64(diff)*scale))
 	}
 	diff := c.DeviceBaseNs - deviceTs
 	var scaled uint64
 	if scale == 1.0 {
 		scaled = diff
 	} else {
-		scaled = uint64(float64(diff) * scale)
+		scaled = uint64(math.Round(float64(diff) * scale))
 	}
-	if scaled >= c.HostBaseNs {
+	if scaled >= hostBaseU {
 		return 0
 	}
-	return c.HostBaseNs - scaled
+	return hostBaseU - scaled
+}
+
+// SessionSpanAttrs returns the canonical session-span attribute key/value pairs
+// describing this clock calibration and its uncertainty_ns.
+func (c ClockCalibration) SessionSpanAttrs() map[string]any {
+	hostBase, _ := c.effectiveHostBaseNs()
+	attrs := map[string]any{
+		"clock.rank":           c.Rank,
+		"clock.offset_ns":      c.EffectiveOffsetNs(),
+		"clock.uncertainty_ns": int64(c.UncertaintyNs),
+		"clock.scale":          c.EffectiveScale(),
+		"clock.host_base_ns":   int64(hostBase),
+		"clock.device_base_ns": int64(c.DeviceBaseNs),
+		"offset_ns":            c.EffectiveOffsetNs(),
+		"uncertainty_ns":       int64(c.UncertaintyNs),
+	}
+	if c.TimerTickNs > 0 {
+		attrs["clock.timer_tick_ns"] = int64(c.TimerTickNs)
+	}
+	if c.MinRoundTripNs > 0 {
+		attrs["clock.min_rtt_ns"] = int64(c.MinRoundTripNs)
+	}
+	if c.Samples > 0 {
+		attrs["clock.samples"] = c.Samples
+	}
+	return attrs
+}
+
+// ApplyToSessionAttrs copies c.SessionSpanAttrs() onto dst.
+func (c ClockCalibration) ApplyToSessionAttrs(dst map[string]any) {
+	if dst == nil {
+		return
+	}
+	for k, v := range c.SessionSpanAttrs() {
+		dst[k] = v
+	}
+}
+
+// WithOffsetPerturbation returns a copy of c with OffsetNs shifted by deltaNs.
+func (c ClockCalibration) WithOffsetPerturbation(deltaNs int64) ClockCalibration {
+	out := c
+	out.OffsetNs = c.EffectiveOffsetNs() + deltaNs
+	return out
+}
+
+// HostDeviceGap represents a derived time gap between a host CLOCK_MONOTONIC
+// timestamp and a calibrated device %globaltimer timestamp.
+//
+// Any gap smaller than UncertaintyNs (or with UncertaintyNs == 0) is marked
+// Unresolved = true with DurationNs = 0 so sub-uncertainty gaps are never
+// reported as resolved numbers.
+type HostDeviceGap struct {
+	RawGapNs      int64  `json:"-"`
+	DurationNs    uint64 `json:"duration_ns,omitempty"`
+	UncertaintyNs uint64 `json:"uncertainty_ns"`
+	Unresolved    bool   `json:"unresolved"`
+}
+
+// Value returns the resolved gap duration in nanoseconds, or ErrUnresolvedGap
+// if the gap is smaller than calibration uncertainty_ns.
+func (g HostDeviceGap) Value() (uint64, error) {
+	if g.Unresolved {
+		return 0, fmt.Errorf("%w: raw gap %d ns < uncertainty %d ns", ErrUnresolvedGap, g.RawGapNs, g.UncertaintyNs)
+	}
+	return g.DurationNs, nil
+}
+
+// ApplyAttrs writes the gap's resolution status and uncertainty onto attrs
+// under prefix. When Unresolved is true, prefix+"_ns" is omitted so an
+// unresolved host-device gap is never reported as a number.
+func (g HostDeviceGap) ApplyAttrs(attrs map[string]any, prefix string) {
+	if attrs == nil || prefix == "" {
+		return
+	}
+	attrs[prefix+"_unresolved"] = g.Unresolved
+	attrs[prefix+"_uncertainty_ns"] = int64(g.UncertaintyNs)
+	if !g.Unresolved {
+		attrs[prefix+"_ns"] = int64(g.DurationNs)
+	} else {
+		delete(attrs, prefix+"_ns")
+	}
+}
+
+// ResolveGapNs classifies a signed host-device gap against c.UncertaintyNs.
+// If gapNs < 0, c.UncertaintyNs == 0, or uint64(gapNs) < c.UncertaintyNs, the
+// returned HostDeviceGap has Unresolved = true and DurationNs = 0.
+func (c ClockCalibration) ResolveGapNs(gapNs int64) HostDeviceGap {
+	if c.UncertaintyNs == 0 || gapNs < 0 || uint64(gapNs) < c.UncertaintyNs {
+		return HostDeviceGap{
+			RawGapNs:      gapNs,
+			DurationNs:    0,
+			UncertaintyNs: c.UncertaintyNs,
+			Unresolved:    true,
+		}
+	}
+	return HostDeviceGap{
+		RawGapNs:      gapNs,
+		DurationNs:    uint64(gapNs),
+		UncertaintyNs: c.UncertaintyNs,
+		Unresolved:    false,
+	}
+}
+
+// ResolveHostToDeviceGap computes the gap from hostNs to calibratedDeviceNs
+// (or maps deviceTick if calibratedDeviceNs is in the uncalibrated device domain)
+// and marks it unresolved when smaller than c.UncertaintyNs.
+func (c ClockCalibration) ResolveHostToDeviceGap(hostNs, calibratedDeviceNs uint64) HostDeviceGap {
+	devHostNs := calibratedDeviceNs
+	if c.EffectiveOffsetNs() > 0 && calibratedDeviceNs < hostNs/2 {
+		devHostNs = c.MapTimestamp(calibratedDeviceNs)
+	}
+	return c.ResolveGapNs(int64(devHostNs) - int64(hostNs))
+}
+
+// ResolveDeviceToHostGap computes the gap from calibratedDeviceNs to hostNs
+// (or maps deviceTick if calibratedDeviceNs is in the uncalibrated device domain)
+// and marks it unresolved when smaller than c.UncertaintyNs.
+func (c ClockCalibration) ResolveDeviceToHostGap(calibratedDeviceNs, hostNs uint64) HostDeviceGap {
+	devHostNs := calibratedDeviceNs
+	if c.EffectiveOffsetNs() > 0 && calibratedDeviceNs < hostNs/2 {
+		devHostNs = c.MapTimestamp(calibratedDeviceNs)
+	}
+	return c.ResolveGapNs(int64(hostNs) - int64(devHostNs))
+}
+
+// ClockSample is one host-bracketed device %globaltimer reading.
+// HostStartNs (or HostBeforeNs) and HostEndNs (or HostAfterNs) are host
+// CLOCK_MONOTONIC readings taken immediately before launching and immediately
+// after synchronizing a tiny kernel that writes %globaltimer to DeviceTick.
+type ClockSample struct {
+	HostStartNs  uint64 `json:"host_start_ns"`
+	HostBeforeNs uint64 `json:"-"`
+	DeviceTick   uint64 `json:"device_tick"`
+	HostEndNs    uint64 `json:"host_end_ns"`
+	HostAfterNs  uint64 `json:"-"`
+}
+
+func (s ClockSample) startNs() uint64 {
+	if s.HostStartNs != 0 {
+		return s.HostStartNs
+	}
+	return s.HostBeforeNs
+}
+
+func (s ClockSample) endNs() uint64 {
+	if s.HostEndNs != 0 {
+		return s.HostEndNs
+	}
+	return s.HostAfterNs
+}
+
+// RoundTripNs returns the host bracket duration HostEndNs - HostStartNs.
+func (s ClockSample) RoundTripNs() uint64 {
+	start, end := s.startNs(), s.endNs()
+	if end <= start {
+		return 0
+	}
+	return end - start
+}
+
+// MidHostNs returns the midpoint of the host bracket [HostStartNs, HostEndNs].
+func (s ClockSample) MidHostNs() uint64 {
+	return s.startNs() + s.RoundTripNs()/2
+}
+
+// CalibrationConfig configures MeasureClockCalibration, MeasureDeviceClock,
+// and CalibrateFromSamples.
+type CalibrationConfig struct {
+	// Rank is the GPU rank or device ordinal.
+	Rank int
+	// Samples is the number of bracketed readings K to collect. When <= 0,
+	// DefaultCalibrationSamples (32) is used.
+	Samples int
+	// TimerTickNs is the device %globaltimer tick resolution in nanoseconds
+	// (32 ns on Hopper/Blackwell, 1024 ns on Ada/L4). When 0,
+	// DefaultGlobalTimerToleranceNs (1000 ns) is used.
+	TimerTickNs uint64
+	// MinFitSpanNs is the minimum host time span across samples required to
+	// fit Scale via linear regression. When 0, DefaultMinFitSpanNs (2s) is used.
+	MinFitSpanNs uint64
+	// MaxDriftPpm is the clock drift bound in parts per million folded into
+	// UncertaintyNs when the sample span is shorter than MinFitSpanNs.
+	// When <= 0, DefaultMaxDriftPpm (100 ppm) is used.
+	MaxDriftPpm float64
+}
+
+func calGCDU64(a, b uint64) uint64 {
+	for b != 0 {
+		a, b = b, a%b
+	}
+	return a
+}
+
+// ResolveTickQuantumFromTimestamps derives the hardware %globaltimer tick
+// quantum (such as 32 ns on Hopper/Blackwell/GB10 or 1,024 ns on Ada/L4) from a
+// sequence of raw single-SM device timestamps via [SummarizeGlobalTimerDeltas].
+// It returns 0 if timestamps does not contain enough non-zero deltas.
+func ResolveTickQuantumFromTimestamps(timestamps []uint64) uint64 {
+	minD, p50D, _, _, hist := SummarizeGlobalTimerDeltas(timestamps)
+	if minD == 0 || len(hist) == 0 {
+		return 0
+	}
+	var gcd uint64
+	for d := range hist {
+		if d <= 16384 {
+			gcd = calGCDU64(gcd, d)
+		}
+	}
+	if gcd == 0 {
+		for d := range hist {
+			gcd = calGCDU64(gcd, d)
+		}
+	}
+	isPow2Tick := func(q uint64) bool {
+		return q >= 1 && q <= 4096 && (q&(q-1)) == 0
+	}
+	if isPow2Tick(gcd) && minD <= 4*gcd {
+		return gcd
+	}
+	if isPow2Tick(minD) {
+		return minD
+	}
+	if isPow2Tick(p50D) {
+		return p50D
+	}
+	for q := uint64(32); q <= 4096; q <<= 1 {
+		if absDiffU64(minD, q)*16 <= q {
+			return q
+		}
+	}
+	if gcd > 0 {
+		return gcd
+	}
+	return minD
+}
+
+func (cfg CalibrationConfig) withDefaults() CalibrationConfig {
+	if cfg.Samples <= 0 {
+		cfg.Samples = DefaultCalibrationSamples
+	}
+	if cfg.MinFitSpanNs == 0 {
+		cfg.MinFitSpanNs = DefaultMinFitSpanNs
+	}
+	if cfg.MaxDriftPpm <= 0 {
+		cfg.MaxDriftPpm = DefaultMaxDriftPpm
+	}
+	return cfg
+}
+
+// CalibrateFromSamples computes a ClockCalibration from K host-bracketed
+// %globaltimer samples. It selects the minimum-round-trip sample for the base
+// offset, computes uncertainty_ns as half the best round trip plus 1 timer
+// tick, and estimates scale from a linear fit over the low-RTT samples when
+// the sample window spans at least cfg.MinFitSpanNs (otherwise setting scale
+// to 1.0 and folding clock drift over the window into uncertainty_ns).
+func CalibrateFromSamples(samples []ClockSample, cfg CalibrationConfig) (ClockCalibration, error) {
+	cfg = cfg.withDefaults()
+	if cfg.Rank < 0 {
+		return ClockCalibration{}, fmt.Errorf("iket: negative calibration rank %d", cfg.Rank)
+	}
+	if len(samples) == 0 {
+		return ClockCalibration{}, errors.New("iket: clock calibration requires at least one sample")
+	}
+	if cfg.TimerTickNs == 0 {
+		ticks := make([]uint64, len(samples))
+		for i, s := range samples {
+			ticks[i] = s.DeviceTick
+		}
+		if q := ResolveTickQuantumFromTimestamps(ticks); q >= 1 && q <= 4096 && (q&(q-1)) == 0 {
+			cfg.TimerTickNs = q
+		} else {
+			cfg.TimerTickNs = DefaultGlobalTimerToleranceNs
+		}
+	}
+
+	bestIdx := 0
+	var minRTT uint64
+	var minMidHost, maxMidHost uint64
+
+	for i, s := range samples {
+		start, end := s.startNs(), s.endNs()
+		if start == 0 || end == 0 {
+			return ClockCalibration{}, fmt.Errorf("iket: sample[%d] has zero host timestamp (%d..%d)", i, start, end)
+		}
+		if end < start {
+			return ClockCalibration{}, fmt.Errorf("iket: sample[%d] inverted host bracket end %d < start %d", i, end, start)
+		}
+		if s.DeviceTick == 0 {
+			return ClockCalibration{}, fmt.Errorf("iket: sample[%d] has zero device %s tick", i, "%globaltimer")
+		}
+		rtt := s.RoundTripNs()
+		mid := s.MidHostNs()
+		if i == 0 || rtt < minRTT {
+			bestIdx = i
+			minRTT = rtt
+		}
+		if i == 0 || mid < minMidHost {
+			minMidHost = mid
+		}
+		if i == 0 || mid > maxMidHost {
+			maxMidHost = mid
+		}
+	}
+
+	best := samples[bestIdx]
+	hostBaseNs := best.MidHostNs()
+	deviceBaseNs := best.DeviceTick
+	offsetNs := int64(hostBaseNs) - int64(deviceBaseNs)
+
+	// uncertainty_ns = ceil(minRTT / 2) + 1 timer tick.
+	halfBestRTT := (minRTT + 1) / 2
+	uncertaintyNs := halfBestRTT + cfg.TimerTickNs
+
+	spanNs := maxMidHost - minMidHost
+	scale := 1.0
+
+	if len(samples) >= 2 && spanNs >= cfg.MinFitSpanNs {
+		fitScale, ok := fitLowRTTSamples(samples, minRTT)
+		if ok {
+			scale = fitScale
+		} else {
+			driftNs := uint64(math.Ceil(float64(spanNs) * cfg.MaxDriftPpm / 1e6))
+			uncertaintyNs += driftNs
+		}
+	} else if spanNs > 0 {
+		driftNs := uint64(math.Ceil(float64(spanNs) * cfg.MaxDriftPpm / 1e6))
+		uncertaintyNs += driftNs
+	}
+
+	cal := ClockCalibration{
+		Rank:           cfg.Rank,
+		HostBaseNs:     hostBaseNs,
+		DeviceBaseNs:   deviceBaseNs,
+		OffsetNs:       offsetNs,
+		UncertaintyNs:  uncertaintyNs,
+		Scale:          scale,
+		TimerTickNs:    cfg.TimerTickNs,
+		MinRoundTripNs: minRTT,
+		Samples:        len(samples),
+	}
+	if err := cal.Validate(); err != nil {
+		return ClockCalibration{}, err
+	}
+	return cal, nil
+}
+
+func fitLowRTTSamples(samples []ClockSample, minRTT uint64) (float64, bool) {
+	// Retain samples whose round-trip time is within 2x of minRTT (or at least
+	// the lower half of samples sorted by RTT) so scheduling spikes do not skew
+	// the slope estimate.
+	rtts := make([]uint64, len(samples))
+	for i, s := range samples {
+		rtts[i] = s.RoundTripNs()
+	}
+	sortedRTTs := append([]uint64(nil), rtts...)
+	sort.Slice(sortedRTTs, func(i, j int) bool { return sortedRTTs[i] < sortedRTTs[j] })
+	medianRTT := sortedRTTs[len(sortedRTTs)/2]
+	threshold := max(minRTT*2, medianRTT)
+	if minRTT == 0 {
+		threshold = medianRTT
+	}
+
+	var kept []ClockSample
+	for _, s := range samples {
+		if s.RoundTripNs() <= threshold {
+			kept = append(kept, s)
+		}
+	}
+	if len(kept) < 2 {
+		kept = samples
+	}
+
+	var meanDev, meanHost float64
+	invN := 1.0 / float64(len(kept))
+	for _, s := range kept {
+		meanDev += float64(s.DeviceTick) * invN
+		meanHost += float64(s.MidHostNs()) * invN
+	}
+	var num, den float64
+	for _, s := range kept {
+		dx := float64(s.DeviceTick) - meanDev
+		dy := float64(s.MidHostNs()) - meanHost
+		num += dx * dy
+		den += dx * dx
+	}
+	if den <= 0 {
+		return 1.0, false
+	}
+	slope := num / den
+	if math.IsNaN(slope) || math.IsInf(slope, 0) || slope <= 0 {
+		return 1.0, false
+	}
+	return slope, true
+}
+
+// MeasureClockCalibration invokes sampleFn K times (cfg.Samples, default 32)
+// and computes a ClockCalibration from the collected host-bracketed samples.
+func MeasureClockCalibration(cfg CalibrationConfig, sampleFn func() (ClockSample, error)) (ClockCalibration, error) {
+	cfg = cfg.withDefaults()
+	if sampleFn == nil {
+		return ClockCalibration{}, errors.New("iket: nil clock sample function")
+	}
+	samples := make([]ClockSample, 0, cfg.Samples)
+	for i := 0; i < cfg.Samples; i++ {
+		s, err := sampleFn()
+		if err != nil {
+			return ClockCalibration{}, fmt.Errorf("iket: clock calibration sample %d: %w", i, err)
+		}
+		samples = append(samples, s)
+	}
+	return CalibrateFromSamples(samples, cfg)
+}
+
+// MeasureDeviceClock brackets K invocations of readDeviceTick with host
+// CLOCK_MONOTONIC reads (via [MonotonicNanos]) and returns the resulting
+// ClockCalibration.
+func MeasureDeviceClock(cfg CalibrationConfig, readDeviceTick func() (uint64, error)) (ClockCalibration, error) {
+	if readDeviceTick == nil {
+		return ClockCalibration{}, errors.New("iket: nil device tick reader")
+	}
+	return MeasureClockCalibration(cfg, func() (ClockSample, error) {
+		h0, err := MonotonicNanos()
+		if err != nil {
+			return ClockSample{}, err
+		}
+		devTick, err := readDeviceTick()
+		if err != nil {
+			return ClockSample{}, err
+		}
+		h1, err := MonotonicNanos()
+		if err != nil {
+			return ClockSample{}, err
+		}
+		return ClockSample{
+			HostStartNs: h0,
+			DeviceTick:  devTick,
+			HostEndNs:   h1,
+		}, nil
+	})
+}
+
+// SleepBracketResult reports the recovery of a known host sleep inserted
+// between two device timestamp kernels on a calibrated timeline.
+type SleepBracketResult struct {
+	HostSleepNs         uint64 `json:"host_sleep_ns"`
+	CalibratedFirstNs   uint64 `json:"calibrated_first_ns"`
+	CalibratedSecondNs  uint64 `json:"calibrated_second_ns"`
+	DeviceSpanNs        uint64 `json:"device_span_ns"`
+	RecoveredSleepNs    uint64 `json:"recovered_sleep_ns"`
+	ResidualNs          uint64 `json:"residual_ns"`
+	FirstEndpointErrNs  uint64 `json:"first_endpoint_err_ns"`
+	SecondEndpointErrNs uint64 `json:"second_endpoint_err_ns"`
+	SleepRecoveryErrNs  uint64 `json:"sleep_recovery_err_ns"`
+	UncertaintyNs       uint64 `json:"uncertainty_ns"`
+}
+
+// VerifySleepBracket verifies that a known host sleep [hostSleepStartNs, hostSleepEndNs]
+// bracketed by two device timestamp kernel executions (devTickBeforeSleep before
+// the sleep, devTickAfterSleep after the sleep):
+//  1. Satisfies causal ordering (first kernel precedes sleep start within
+//     c.UncertaintyNs, and sleep end precedes second kernel start within
+//     c.UncertaintyNs).
+//  2. Recovers the sleep duration within 2*c.UncertaintyNs (plus launch overhead).
+func (c ClockCalibration) VerifySleepBracket(
+	hostSleepStartNs, hostSleepEndNs uint64,
+	devTickBeforeSleep, devTickAfterSleep uint64,
+) (SleepBracketResult, error) {
+	if err := c.Validate(); err != nil {
+		return SleepBracketResult{}, err
+	}
+	if hostSleepEndNs <= hostSleepStartNs {
+		return SleepBracketResult{}, fmt.Errorf("iket: non-positive host sleep bracket %d..%d", hostSleepStartNs, hostSleepEndNs)
+	}
+	if devTickAfterSleep <= devTickBeforeSleep {
+		return SleepBracketResult{}, fmt.Errorf("iket: non-positive device tick bracket %d..%d", devTickBeforeSleep, devTickAfterSleep)
+	}
+
+	calFirst := c.MapTimestamp(devTickBeforeSleep)
+	calSecond := c.MapTimestamp(devTickAfterSleep)
+	if calSecond <= calFirst {
+		return SleepBracketResult{}, fmt.Errorf("%w: second calibrated timestamp %d <= first %d", ErrCausalStitchViolation, calSecond, calFirst)
+	}
+
+	u := c.UncertaintyNs
+	if u == 0 {
+		u = 1000
+	}
+
+	// 1. First kernel ran BEFORE the host sleep began: calFirst <= hostSleepStartNs + u.
+	if calFirst > hostSleepStartNs+u {
+		return SleepBracketResult{}, fmt.Errorf(
+			"%w: pre-sleep kernel calibrated timestamp %d ns (uncertainty %d ns) ends after host sleep starts at %d ns",
+			ErrCausalStitchViolation, calFirst, u, hostSleepStartNs,
+		)
+	}
+	// And first kernel should not precede hostSleepStartNs by more than launch/sync overhead + 2*u.
+	maxLaunchTurnaround := max(4*u, 40_000)
+	if calFirst+maxLaunchTurnaround < hostSleepStartNs {
+		return SleepBracketResult{}, fmt.Errorf(
+			"%w: pre-sleep kernel calibrated timestamp %d ns precedes host sleep start %d ns by %d ns (> %d ns)",
+			ErrCausalStitchViolation, calFirst, hostSleepStartNs, hostSleepStartNs-calFirst, maxLaunchTurnaround,
+		)
+	}
+
+	// 2. Second kernel was launched AFTER the host sleep ended: calSecond + u >= hostSleepEndNs.
+	if calSecond+u < hostSleepEndNs {
+		return SleepBracketResult{}, fmt.Errorf(
+			"%w: post-sleep kernel calibrated start %d ns (uncertainty %d ns) precedes host sleep end %d ns",
+			ErrCausalStitchViolation, calSecond, u, hostSleepEndNs,
+		)
+	}
+	if calSecond > hostSleepEndNs+maxLaunchTurnaround {
+		return SleepBracketResult{}, fmt.Errorf(
+			"%w: post-sleep kernel calibrated start %d ns exceeds host sleep end %d ns by %d ns (> %d ns)",
+			ErrCausalStitchViolation, calSecond, hostSleepEndNs, calSecond-hostSleepEndNs, maxLaunchTurnaround,
+		)
+	}
+
+	hostSleep := hostSleepEndNs - hostSleepStartNs
+	devSpan := calSecond - calFirst
+	if devSpan+2*u < hostSleep {
+		return SleepBracketResult{}, fmt.Errorf(
+			"%w: device span %d ns + 2*uncertainty (%d ns) < host sleep %d ns",
+			ErrCausalStitchViolation, devSpan, 2*u, hostSleep,
+		)
+	}
+	residual := absDiffU64(devSpan, hostSleep)
+	firstErr := absDiffU64(hostSleepStartNs, calFirst)
+	secondErr := absDiffU64(calSecond, hostSleepEndNs)
+
+	return SleepBracketResult{
+		HostSleepNs:         hostSleep,
+		CalibratedFirstNs:   calFirst,
+		CalibratedSecondNs:  calSecond,
+		DeviceSpanNs:        devSpan,
+		RecoveredSleepNs:    devSpan,
+		ResidualNs:          residual,
+		FirstEndpointErrNs:  firstErr,
+		SecondEndpointErrNs: secondErr,
+		SleepRecoveryErrNs:  residual,
+		UncertaintyNs:       u,
+	}, nil
+}
+
+func absDiffU64(a, b uint64) uint64 {
+	if a >= b {
+		return a - b
+	}
+	return b - a
+}
+
+// StitchedKernel is one device kernel execution joined to a scheduler step via
+// CUPTI external correlation, together with its calibrated host timestamps and
+// child IKET stage spans.
+type StitchedKernel struct {
+	Name            string        `json:"name"`
+	Op              string        `json:"op,omitempty"`
+	CorrelationID   uint32        `json:"correlation_id,omitempty"`
+	ExternalID      uint64        `json:"external_id,omitempty"`
+	HostLaunchStart uint64        `json:"host_launch_start_ns,omitempty"`
+	HostLaunchEnd   uint64        `json:"host_launch_end_ns,omitempty"`
+	DeviceStartTick uint64        `json:"device_start_tick,omitempty"`
+	DeviceEndTick   uint64        `json:"device_end_tick,omitempty"`
+	DeviceStartNs   uint64        `json:"device_start_ns,omitempty"`
+	DeviceEndNs     uint64        `json:"device_end_ns,omitempty"`
+	CalibratedStart uint64        `json:"calibrated_start_ns"`
+	CalibratedEnd   uint64        `json:"calibrated_end_ns"`
+	StageCount      int           `json:"stage_count,omitempty"`
+	MinStageStart   uint64        `json:"min_stage_start_ns,omitempty"`
+	MaxStageEnd     uint64        `json:"max_stage_end_ns,omitempty"`
+	LaunchGap       HostDeviceGap `json:"launch_gap"`
+	Stages          []StageSpan   `json:"stages,omitempty"`
+}
+
+// CausalStepStitch joins one scheduler step (wave) -> CUPTI external
+// correlation ID -> device kernel records -> intra-kernel IKET stages onto a
+// calibrated host CLOCK_MONOTONIC timeline.
+type CausalStepStitch struct {
+	StepID                      string           `json:"step_id"`
+	WaveID                      uint64           `json:"wave_id,omitempty"`
+	RequestIDs                  []string         `json:"request_ids,omitempty"`
+	ExternalCorrelationID       uint64           `json:"external_correlation_id"`
+	StepExternalID              uint64           `json:"step_external_id,omitempty"`
+	HostStartNs                 uint64           `json:"host_start_ns"`
+	HostLaunchEndNs             uint64           `json:"host_launch_end_ns,omitempty"`
+	HostEndNs                   uint64           `json:"host_end_ns"`
+	Calibration                 ClockCalibration `json:"calibration"`
+	Kernels                     []StitchedKernel `json:"kernels"`
+	ExternalCorrelationCoverage float64          `json:"external_correlation_coverage"`
+	UnmatchedKernels            []string         `json:"unmatched_kernels,omitempty"`
+	HostToDeviceGap             HostDeviceGap    `json:"host_to_device_gap"`
+	DeviceToHostGap             HostDeviceGap    `json:"device_to_host_gap"`
+}
+
+// Validate populates calibrated kernel timestamps, host-device gaps, and
+// external correlation coverage on s, and verifies causal stitch invariants:
+//   - Every kernel's calibrated start is not preceded by the end of the host
+//     launch span that dispatched it (beyond Calibration.UncertaintyNs).
+//   - Every kernel's calibrated end does not exceed the host step completion
+//     timestamp (beyond Calibration.UncertaintyNs).
+//   - Every child IKET stage span lies within its parent kernel's calibrated
+//     interval (within Calibration.UncertaintyNs).
+func (s *CausalStepStitch) Validate() error {
+	if s == nil {
+		return errors.New("iket: nil causal step stitch")
+	}
+	if err := s.Calibration.Validate(); err != nil {
+		return err
+	}
+	if s.ExternalCorrelationID == 0 && s.StepExternalID != 0 {
+		s.ExternalCorrelationID = s.StepExternalID
+	}
+	if s.StepExternalID == 0 && s.ExternalCorrelationID != 0 {
+		s.StepExternalID = s.ExternalCorrelationID
+	}
+	if s.HostEndNs > 0 && s.HostStartNs > 0 && s.HostEndNs < s.HostStartNs {
+		return fmt.Errorf("%w: step %q host end %d < host start %d", ErrCausalStitchViolation, s.StepID, s.HostEndNs, s.HostStartNs)
+	}
+	if s.HostLaunchEndNs > 0 {
+		if s.HostStartNs > 0 && s.HostLaunchEndNs < s.HostStartNs {
+			return fmt.Errorf("%w: step %q host launch end %d < host start %d", ErrCausalStitchViolation, s.StepID, s.HostLaunchEndNs, s.HostStartNs)
+		}
+		if s.HostEndNs > 0 && s.HostLaunchEndNs > s.HostEndNs {
+			return fmt.Errorf("%w: step %q host launch end %d > host end %d", ErrCausalStitchViolation, s.StepID, s.HostLaunchEndNs, s.HostEndNs)
+		}
+	}
+
+	u := s.Calibration.UncertaintyNs
+	var matched int
+	s.UnmatchedKernels = nil
+	var minCalStart, maxCalEnd uint64
+
+	for i := range s.Kernels {
+		k := &s.Kernels[i]
+		if k.DeviceStartTick != 0 || k.DeviceEndTick != 0 {
+			if k.DeviceEndTick < k.DeviceStartTick {
+				return fmt.Errorf("%w: kernel %q device end tick %d < start tick %d", ErrCausalStitchViolation, k.Name, k.DeviceEndTick, k.DeviceStartTick)
+			}
+			k.CalibratedStart = s.Calibration.MapTimestamp(k.DeviceStartTick)
+			k.CalibratedEnd = s.Calibration.MapTimestamp(k.DeviceEndTick)
+		} else if k.CalibratedStart == 0 && k.CalibratedEnd == 0 {
+			k.CalibratedStart = k.DeviceStartNs
+			k.CalibratedEnd = k.DeviceEndNs
+		}
+		if k.DeviceStartNs == 0 {
+			k.DeviceStartNs = k.CalibratedStart
+		}
+		if k.DeviceEndNs == 0 {
+			k.DeviceEndNs = k.CalibratedEnd
+		}
+		if k.CalibratedEnd < k.CalibratedStart {
+			return fmt.Errorf("%w: kernel %q calibrated end %d < start %d", ErrCausalStitchViolation, k.Name, k.CalibratedEnd, k.CalibratedStart)
+		}
+
+		if i == 0 || k.CalibratedStart < minCalStart {
+			minCalStart = k.CalibratedStart
+		}
+		if i == 0 || k.CalibratedEnd > maxCalEnd {
+			maxCalEnd = k.CalibratedEnd
+		}
+
+		if k.ExternalID != 0 {
+			matched++
+		} else {
+			s.UnmatchedKernels = append(s.UnmatchedKernels, k.Name)
+		}
+
+		launchRef := k.HostLaunchEnd
+		if launchRef == 0 {
+			launchRef = k.HostLaunchStart
+		}
+		if launchRef == 0 && len(s.Kernels) == 1 && s.HostLaunchEndNs > 0 {
+			launchRef = s.HostLaunchEndNs
+		}
+		if launchRef == 0 {
+			launchRef = s.HostStartNs
+		}
+		if launchRef > 0 {
+			k.LaunchGap = s.Calibration.ResolveHostToDeviceGap(launchRef, k.CalibratedStart)
+			if k.CalibratedStart+u < launchRef {
+				return fmt.Errorf(
+					"%w: step %q kernel %q calibrated start %d ns (uncertainty %d ns) precedes host launch %d ns (host span ends after launched kernel starts)",
+					ErrCausalStitchViolation, s.StepID, k.Name, k.CalibratedStart, u, launchRef,
+				)
+			}
+		}
+		if s.HostEndNs > 0 && k.CalibratedEnd > s.HostEndNs+u {
+			return fmt.Errorf(
+				"%w: step %q kernel %q calibrated end %d ns (uncertainty %d ns) exceeds host step end %d ns",
+				ErrCausalStitchViolation, s.StepID, k.Name, k.CalibratedEnd, u, s.HostEndNs,
+			)
+		}
+
+		if k.StageCount > 0 && k.MinStageStart > 0 && k.MaxStageEnd > 0 {
+			if k.MaxStageEnd < k.MinStageStart {
+				return fmt.Errorf("%w: kernel %q stage bounds %d..%d inverted", ErrCausalStitchViolation, k.Name, k.MinStageStart, k.MaxStageEnd)
+			}
+			if k.MinStageStart+u < k.CalibratedStart || k.MaxStageEnd > k.CalibratedEnd+u {
+				return fmt.Errorf(
+					"%w: kernel %q stage bounds [%d, %d] lie outside parent kernel [%d, %d] (uncertainty %d ns)",
+					ErrCausalStitchViolation, k.Name, k.MinStageStart, k.MaxStageEnd, k.CalibratedStart, k.CalibratedEnd, u,
+				)
+			}
+		}
+
+		for j := range k.Stages {
+			st := &k.Stages[j]
+			if st.StartNs == 0 && st.StartTick != 0 {
+				st.StartNs = s.Calibration.MapTimestamp(st.StartTick)
+			}
+			if st.EndNs == 0 && st.EndTick != 0 {
+				st.EndNs = s.Calibration.MapTimestamp(st.EndTick)
+			}
+			if st.EndNs < st.StartNs {
+				return fmt.Errorf("%w: kernel %q stage %q end %d < start %d", ErrCausalStitchViolation, k.Name, st.StageName, st.EndNs, st.StartNs)
+			}
+			if st.StartNs+u < k.CalibratedStart || st.EndNs > k.CalibratedEnd+u {
+				return fmt.Errorf(
+					"%w: kernel %q stage %q [%d, %d] lies outside parent kernel [%d, %d] (uncertainty %d ns)",
+					ErrCausalStitchViolation, k.Name, st.StageName, st.StartNs, st.EndNs, k.CalibratedStart, k.CalibratedEnd, u,
+				)
+			}
+		}
+	}
+
+	if len(s.Kernels) > 0 {
+		s.ExternalCorrelationCoverage = float64(matched) / float64(len(s.Kernels))
+		launchStartRef := s.HostStartNs
+		if len(s.Kernels) == 1 && s.HostLaunchEndNs > 0 {
+			launchStartRef = s.HostLaunchEndNs
+		}
+		if launchStartRef > 0 {
+			s.HostToDeviceGap = s.Calibration.ResolveHostToDeviceGap(launchStartRef, minCalStart)
+		}
+		if s.HostEndNs > 0 {
+			s.DeviceToHostGap = s.Calibration.ResolveDeviceToHostGap(maxCalEnd, s.HostEndNs)
+		}
+	}
+	return nil
 }
 
 // CalibrateTrace validates trace and cal, deep-copies trace, and maps all

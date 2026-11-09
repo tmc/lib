@@ -213,11 +213,13 @@ type StepSummary struct {
 	StepSpanNs             uint64                 `json:"step_span_ns"`
 	UnionSpanNs            uint64                 `json:"union_span_ns"`
 	WallSpanNs             uint64                 `json:"wall_span_ns"`
-	AttributedDurationNs   uint64                 `json:"attributed_duration_ns"`
-	UnattributedDurationNs uint64                 `json:"unattributed_duration_ns"`
-	AttributedLaunches     int                    `json:"attributed_launches"`
-	UnattributedLaunches   int                    `json:"unattributed_launches"`
-	Dropped                uint64                 `json:"dropped"`
+	AttributedDurationNs        uint64                 `json:"attributed_duration_ns"`
+	UnattributedDurationNs      uint64                 `json:"unattributed_duration_ns"`
+	AttributedLaunches          int                    `json:"attributed_launches"`
+	UnattributedLaunches        int                    `json:"unattributed_launches"`
+	ExternalCorrelationCoverage float64                `json:"external_correlation_coverage"`
+	UnmatchedKernels            []string               `json:"unmatched_kernels,omitempty"`
+	Dropped                     uint64                 `json:"dropped"`
 	TotalDriverAPIs        uint64                 `json:"total_driver_apis,omitempty"`
 	KeptDriverAPIs         uint64                 `json:"kept_driver_apis,omitempty"`
 	DroppedDriverAPIs      uint64                 `json:"dropped_driver_apis,omitempty"`
@@ -680,6 +682,7 @@ func AnalyzeStepRecordsWithConfig(
 
 	var unattributedGraphNodes int
 	graphLaunchNodeCounts := make(map[uint32]int)
+	var totalKernelLaunches, matchedKernelLaunches int
 
 	for _, r := range records {
 		if !isStepDeviceActivity(r.Kind) {
@@ -737,6 +740,14 @@ func AnalyzeStepRecordsWithConfig(
 		}
 
 		kName := stepActivityName(r)
+		if isKernel {
+			totalKernelLaunches++
+			if extID != 0 && (opName != "" || stepName != "") {
+				matchedKernelLaunches++
+			} else {
+				report.UnmatchedKernels = append(report.UnmatchedKernels, kName)
+			}
+		}
 
 		if opName != "" {
 			report.AttributedDurationNs += dur
@@ -799,6 +810,11 @@ func AnalyzeStepRecordsWithConfig(
 	}
 	if len(report.Records) == 0 {
 		return nil, ErrEmptyStepCapture
+	}
+	if totalKernelLaunches > 0 {
+		report.ExternalCorrelationCoverage = float64(matchedKernelLaunches) / float64(totalKernelLaunches)
+	} else {
+		report.ExternalCorrelationCoverage = float64(report.AttributedLaunches) / float64(len(report.Records))
 	}
 
 	if maxEnd > minStart {

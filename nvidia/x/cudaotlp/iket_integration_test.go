@@ -39,10 +39,15 @@ func TestIKETTraceIntegration(t *testing.T) {
 	}
 
 	cal := iket.ClockCalibration{
-		Rank:         0,
-		HostBaseNs:   1_700_000_000_010_000,
-		DeviceBaseNs: 10_000,
-		Scale:        1.0,
+		Rank:           0,
+		HostBaseNs:     1_700_000_000_010_000,
+		DeviceBaseNs:   10_000,
+		OffsetNs:       1_700_000_000_000_000,
+		UncertaintyNs:  650,
+		TimerTickNs:    1,
+		MinRoundTripNs: 1298,
+		Samples:        32,
+		Scale:          1.0,
 	}
 
 	spans, summaries, err := cudaotlp.IKETChildSpans(traceID, parentID, rawTrace, cal, &cudaotlp.IKETOptions{
@@ -123,14 +128,26 @@ func TestIKETTraceIntegration(t *testing.T) {
 		AttributedLaunches:   1,
 	}
 	stepSpans, err := cudaotlp.StepSummarySpans(summary, cudaotlp.CaptureOptions{
-		TraceID:   traceID,
-		CaptureID: "cap_step_summary",
-		Engine:    "cu",
+		TraceID:     traceID,
+		CaptureID:   "cap_step_summary",
+		Engine:      "cu",
+		Calibration: cal,
 	})
 	if err != nil {
 		t.Fatalf("StepSummarySpans(*cudaprof.StepSummary): %v", err)
 	}
 	if len(stepSpans) < 3 {
 		t.Fatalf("len(stepSpans) = %d, want >= 3", len(stepSpans))
+	}
+	captureSpan := stepSpans[0]
+	if captureSpan.Attrs["clock.offset_ns"] != int64(1_700_000_000_000_000) || captureSpan.Attrs["offset_ns"] != int64(1_700_000_000_000_000) {
+		t.Errorf("captureSpan offset_ns attrs = %v / %v, want 1700000000000000", captureSpan.Attrs["clock.offset_ns"], captureSpan.Attrs["offset_ns"])
+	}
+	if captureSpan.Attrs["clock.uncertainty_ns"] != int64(650) || captureSpan.Attrs["uncertainty_ns"] != int64(650) {
+		t.Errorf("captureSpan uncertainty_ns attrs = %v / %v, want 650", captureSpan.Attrs["clock.uncertainty_ns"], captureSpan.Attrs["uncertainty_ns"])
+	}
+	stepSpan := stepSpans[1]
+	if stepSpan.Attrs["external_correlation_coverage"] != 1.0 {
+		t.Errorf("stepSpan external_correlation_coverage = %v, want 1.0", stepSpan.Attrs["external_correlation_coverage"])
 	}
 }

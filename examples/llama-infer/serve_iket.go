@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -18,8 +19,10 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cudalaunch"
 	"github.com/tmc/lib/nvidia/x/cudamem"
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/cudaprof"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
@@ -164,6 +167,180 @@ type serveIKET struct {
 	sessionEmitted bool
 	stepSeq        int
 	cal            *iket.ClockCalibration
+	tsBracket      *serveTimestampBracket
+}
+
+const serveTimestampHelperCUDA = `
+extern "C" __global__ void ServeTimestampStamp(unsigned long long* out, int slot) {
+    if (threadIdx.x == 0 && blockIdx.x == 0) {
+        unsigned long long t;
+        asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t));
+        out[slot] = t;
+    }
+}
+
+extern "C" __global__ void ServeTimestampSampleTicks(unsigned long long* out, int count) {
+    if (threadIdx.x == 0 && blockIdx.x == 0) {
+        for (int i = 0; i < count; i++) {
+            unsigned long long c0 = clock64();
+            unsigned long long wait = (unsigned long long)((i & 7) * 8);
+            while (clock64() - c0 < wait) {
+            }
+            unsigned long long t;
+            asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t));
+            out[i] = t;
+        }
+    }
+}
+`
+
+const serveTickSampleCount = 512
+
+type serveTimestampBracket struct {
+	mod         *cuda.Module
+	kernel      *cuda.Kernel
+	ticksKernel *cuda.Kernel
+	devBuf      cudamem.Slice[uint64]
+	host        []uint64
+}
+
+func newServeTimestampBracket(dev *cuda.Device, arena *cudamem.Arena) (*serveTimestampBracket, error) {
+	compiled, err := nvrtcx.Compile(
+		serveTimestampHelperCUDA,
+		nvrtcx.WithName("serve_ts_stamp.cu"),
+		nvrtcx.WithDeviceArch(dev),
+	)
+	if err != nil {
+		return nil, err
+	}
+	mod, err := loadCUDAProgram(dev, compiled)
+	if err != nil {
+		return nil, err
+	}
+	fn, err := mod.Function("ServeTimestampStamp")
+	if err != nil {
+		mod.Close()
+		return nil, err
+	}
+	ticksFn, err := mod.Function("ServeTimestampSampleTicks")
+	if err != nil {
+		mod.Close()
+		return nil, err
+	}
+	devBuf := cudamem.AllocIn[uint64](arena, "serve-ts-stamp", serveTickSampleCount)
+	if err := arena.Err(); err != nil {
+		mod.Close()
+		return nil, err
+	}
+	return &serveTimestampBracket{
+		mod:         mod,
+		kernel:      fn,
+		ticksKernel: ticksFn,
+		devBuf:      devBuf,
+		host:        make([]uint64, serveTickSampleCount),
+	}, nil
+}
+
+func (b *serveTimestampBracket) close() error {
+	if b == nil || b.mod == nil {
+		return nil
+	}
+	err := b.mod.Close()
+	b.mod = nil
+	return err
+}
+
+func (b *serveTimestampBracket) stamp(stream *cuda.Stream, slot int32) error {
+	return cudalaunch.OwnedKernel(b.kernel).On(stream).Grid(1, 1, 1).Block(1, 1, 1).Launch(b.devBuf, slot)
+}
+
+func (b *serveTimestampBracket) measureTimerTickNs(stream *cuda.Stream) (uint64, error) {
+	if err := cudalaunch.OwnedKernel(b.ticksKernel).On(stream).Grid(1, 1, 1).Block(32, 1, 1).Launch(b.devBuf, int32(serveTickSampleCount)); err != nil {
+		return 0, err
+	}
+	if err := stream.Synchronize(context.Background()); err != nil {
+		return 0, err
+	}
+	if err := b.devBuf.CopyToHost(b.host); err != nil {
+		return 0, err
+	}
+	tick := iket.ResolveTickQuantumFromTimestamps(b.host)
+	if tick == 0 {
+		tick = iket.DefaultGlobalTimerToleranceNs
+	}
+	return tick, nil
+}
+
+func (b *serveTimestampBracket) readSpan(dev *cuda.Device) (startTick, endTick uint64, err error) {
+	err = dev.WithContext(func() error {
+		return b.devBuf.CopyToHost(b.host[:2])
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	return b.host[0], b.host[1], nil
+}
+
+// calibrateDeviceGlobaltimer measures the host CLOCK_MONOTONIC to device %globaltimer
+// clock calibration across 32 minimum-round-trip bracketed samples.
+func calibrateDeviceGlobaltimer(dev *cuda.Device, stream *cuda.Stream, ts *serveTimestampBracket) (*iket.ClockCalibration, error) {
+	return calibrateDeviceGlobaltimerSamples(dev, stream, ts, 32)
+}
+
+func calibrateDeviceGlobaltimerSamples(dev *cuda.Device, stream *cuda.Stream, ts *serveTimestampBracket, samples int) (*iket.ClockCalibration, error) {
+	if dev == nil || stream == nil || ts == nil {
+		return nil, errors.New("serve clock calibration: nil device, stream, or timestamp bracket")
+	}
+	if samples <= 0 {
+		samples = 32
+	}
+	var cal iket.ClockCalibration
+	err := dev.WithContext(func() error {
+		// Measure per-device %globaltimer tick resolution (32 ns on GB10, 1024 ns on L4).
+		tickNs, err := ts.measureTimerTickNs(stream)
+		if err != nil {
+			return err
+		}
+		// Warm up once so the first sample does not include module/launch setup.
+		if err := ts.stamp(stream, 0); err != nil {
+			return err
+		}
+		if err := stream.Synchronize(context.Background()); err != nil {
+			return err
+		}
+		cal, err = iket.MeasureClockCalibration(iket.CalibrationConfig{
+			Samples:     samples,
+			TimerTickNs: tickNs,
+		}, func() (iket.ClockSample, error) {
+			h0, err := iket.MonotonicNanos()
+			if err != nil {
+				return iket.ClockSample{}, err
+			}
+			if err := ts.stamp(stream, 0); err != nil {
+				return iket.ClockSample{}, err
+			}
+			if err := stream.Synchronize(context.Background()); err != nil {
+				return iket.ClockSample{}, err
+			}
+			h1, err := iket.MonotonicNanos()
+			if err != nil {
+				return iket.ClockSample{}, err
+			}
+			if err := ts.devBuf.CopyToHost(ts.host[:2]); err != nil {
+				return iket.ClockSample{}, err
+			}
+			return iket.ClockSample{
+				HostBeforeNs: h0,
+				DeviceTick:   ts.host[0],
+				HostAfterNs:  h1,
+			}, nil
+		})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &cal, nil
 }
 
 func setServeIKETProfGlobal(mod *cuda.Module, prof driver.DevicePtr) error {
@@ -264,6 +441,16 @@ func (s *serveStep) enableIKETRing(cfg iket.Config, subStages bool, ringSize int
 	nowNano := time.Now().UnixNano()
 	traceID := deriveServeHexID(fmt.Sprintf("llama-infer-trace:%d:%d", os.Getpid(), nowNano), 16)
 	sessionID := deriveServeHexID(fmt.Sprintf("llama-infer-session:%s", traceID), 8)
+	var tsBracket *serveTimestampBracket
+	var cal *iket.ClockCalibration
+	if s.dev != nil && s.stream != nil {
+		if b, bErr := newServeTimestampBracket(s.dev, s.arena); bErr == nil {
+			tsBracket = b
+			if c, cErr := calibrateDeviceGlobaltimer(s.dev, s.stream, tsBracket); cErr == nil {
+				cal = c
+			}
+		}
+	}
 	s.iket = &serveIKET{
 		mod:           s.mod,
 		cfg:           cfg,
@@ -278,16 +465,31 @@ func (s *serveStep) enableIKETRing(cfg iket.Config, subStages bool, ringSize int
 		otlpOut:       strings.TrimSpace(os.Getenv("LLAMA_SERVE_IKET_OTLP_OUT")),
 		traceID:       traceID,
 		sessionSpanID: sessionID,
+		cal:           cal,
+		tsBracket:     tsBracket,
 	}
 	return nil
+}
+
+func (ik *serveIKET) close() error {
+	if ik == nil || ik.tsBracket == nil {
+		return nil
+	}
+	err := ik.tsBracket.close()
+	ik.tsBracket = nil
+	return err
 }
 
 func (s *serveStep) disableIKET() error {
 	if s == nil || s.mod == nil {
 		return nil
 	}
+	var closeErr error
+	if s.iket != nil {
+		closeErr = s.iket.close()
+	}
 	s.iket = nil
-	return setServeIKETProfGlobal(s.mod, 0)
+	return errors.Join(closeErr, setServeIKETProfGlobal(s.mod, 0))
 }
 
 func (ik *serveIKET) resetAsync(stream *cuda.Stream) error {
@@ -418,6 +620,13 @@ type ServeStepOTLPOptions struct {
 	DriverVersion   string
 	HostName        string
 	Calibration     *iket.ClockCalibration
+	WaveID          uint64
+	WaveRequestIDs  []string
+	StepExternalID  uint64
+	HostStartNs     uint64
+	HostLaunchEndNs uint64
+	HostEndNs       uint64
+	StepSummary     *cudaprof.StepSummary
 }
 
 type serveExpectedOp struct {
@@ -837,16 +1046,22 @@ func traceTickBounds(tr *iket.Trace) (minTick, maxTick uint64) {
 
 func defaultStepCalibration(tr *iket.Trace) *iket.ClockCalibration {
 	minTick, maxTick := traceTickBounds(tr)
-	nowNs := uint64(time.Now().UnixNano())
+	nowNs, err := iket.MonotonicNanos()
+	if err != nil || nowNs == 0 {
+		nowNs = uint64(time.Now().UnixNano())
+	}
 	spanTicks := maxTick - minTick
 	hostBase := nowNs
 	if nowNs > spanTicks {
 		hostBase = nowNs - spanTicks
 	}
 	return &iket.ClockCalibration{
-		HostBaseNs:   hostBase,
-		DeviceBaseNs: minTick,
-		Scale:        1.0,
+		HostBaseNs:    hostBase,
+		DeviceBaseNs:  minTick,
+		OffsetNs:      int64(hostBase) - int64(minTick),
+		UncertaintyNs: 1,
+		Scale:         1.0,
+		TimerTickNs:   1,
 	}
 }
 
@@ -870,6 +1085,7 @@ func (s *serveStep) buildSessionSpan(traceID, sessionSpanID string, startNs, end
 	gpuName := "NVIDIA L4"
 	gpuArch := "sm_89"
 	driverVer := ""
+	var cal *iket.ClockCalibration
 	if opts != nil {
 		if opts.GPUName != "" {
 			gpuName = opts.GPUName
@@ -880,6 +1096,10 @@ func (s *serveStep) buildSessionSpan(traceID, sessionSpanID string, startNs, end
 		if opts.DriverVersion != "" {
 			driverVer = opts.DriverVersion
 		}
+		cal = opts.Calibration
+	}
+	if cal == nil && s != nil && s.iket != nil {
+		cal = s.iket.cal
 	}
 	attrs := map[string]any{
 		"span_kind":                 cudaotlp.SpanKindCapture,
@@ -905,6 +1125,9 @@ func (s *serveStep) buildSessionSpan(traceID, sessionSpanID string, startNs, end
 	}
 	if driverVer != "" {
 		attrs["gpu.driver_version"] = driverVer
+	}
+	if cal != nil {
+		cal.ApplyToSessionAttrs(attrs)
 	}
 	return cudaotlp.Span{
 		TraceID:  traceID,
@@ -1016,7 +1239,37 @@ func (s *serveStep) stepHierarchyToOTLP(
 		stepMaxWarpSkewNs int64
 		allSummaries      []iket.OTLPStageSummary
 		bodySpans         []cudaotlp.Span
+		stitchedKernels   []iket.StitchedKernel
 	)
+
+	stepExtID := s.lastExternalID
+	if opts != nil && opts.StepExternalID != 0 {
+		stepExtID = opts.StepExternalID
+	}
+	if stepExtID == 0 {
+		stepExtID = uint64(stepIdx + 1)
+	}
+	waveID := s.lastWave.ID
+	waveReqs := s.lastWave.RequestIDs
+	if opts != nil {
+		if opts.WaveID != 0 {
+			waveID = opts.WaveID
+		}
+		if len(opts.WaveRequestIDs) > 0 {
+			waveReqs = opts.WaveRequestIDs
+		}
+	}
+
+	// Build a lookup from op name -> external ID if a cudaprof.StepSummary is provided.
+	opExtIDs := make(map[string]uint64)
+	hasStepSummary := opts != nil && opts.StepSummary != nil
+	if hasStepSummary {
+		for _, rec := range opts.StepSummary.Records {
+			if rec.ExternalID != 0 && rec.Op != "" {
+				opExtIDs[rec.Op] = rec.ExternalID
+			}
+		}
+	}
 
 	for lOrd, lg := range layers {
 		layerSpanID := deriveServeHexID(fmt.Sprintf("layer:%s:%s:%d:%s", traceID, stepSpanID, lOrd, lg.section), 8)
@@ -1060,6 +1313,17 @@ func (s *serveStep) stepHierarchyToOTLP(
 				layerMLPNs += opDurNs
 			}
 
+			kernExtID := stepExtID
+			if hasStepSummary {
+				if id, ok := opExtIDs[op.opName]; ok {
+					kernExtID = id
+				} else if id, ok := opExtIDs[op.kernelName]; ok {
+					kernExtID = id
+				} else if len(opExtIDs) > 0 {
+					kernExtID = 0
+				}
+			}
+
 			kernelSpanID := deriveServeHexID(fmt.Sprintf("kernel:%s:%s:%d:%s", traceID, layerSpanID, opOrd, op.opName), 8)
 			if op.isGEMM {
 				gemmCount++
@@ -1072,6 +1336,14 @@ func (s *serveStep) stepHierarchyToOTLP(
 					int64(outBytes)*int64(op.gemmM)*int64(op.gemmN)
 				tflops := float64(flops) / float64(opDurNs) / 1e3
 				dramGBps := float64(gemmBytes) / float64(opDurNs)
+
+				stitchedKernels = append(stitchedKernels, iket.StitchedKernel{
+					Name:          op.kernelName,
+					Op:            op.opName,
+					ExternalID:    kernExtID,
+					DeviceStartNs: opStartNs,
+					DeviceEndNs:   opEndNs,
+				})
 
 				layerChildSpans = append(layerChildSpans, cudaotlp.Span{
 					TraceID:  traceID,
@@ -1091,6 +1363,8 @@ func (s *serveStep) stepHierarchyToOTLP(
 						"kernel.category":         "cublaslt_gemm",
 						"kernel.name":             op.kernelName,
 						"kernel.op":               op.opName,
+						"external_id":             int64(kernExtID),
+						"cupti.external_id":       int64(kernExtID),
 						"gemm.m":                  op.gemmM,
 						"gemm.n":                  op.gemmN,
 						"gemm.k":                  op.gemmK,
@@ -1146,6 +1420,26 @@ func (s *serveStep) stepHierarchyToOTLP(
 			}
 			allSummaries = append(allSummaries, summaries...)
 
+			var minStageStartNs, maxStageEndNs uint64
+			for _, sp := range iketSpans {
+				if minStageStartNs == 0 || sp.Start < minStageStartNs {
+					minStageStartNs = sp.Start
+				}
+				if sp.End > maxStageEndNs {
+					maxStageEndNs = sp.End
+				}
+			}
+			stitchedKernels = append(stitchedKernels, iket.StitchedKernel{
+				Name:          op.kernelName,
+				Op:            op.opName,
+				ExternalID:    kernExtID,
+				DeviceStartNs: opStartNs,
+				DeviceEndNs:   opEndNs,
+				StageCount:    len(iketSpans),
+				MinStageStart: minStageStartNs,
+				MaxStageEnd:   maxStageEndNs,
+			})
+
 			var kernelMaxSkew int64
 			for _, sum := range summaries {
 				skew := int64(sum.WarpSkewNs)
@@ -1179,6 +1473,8 @@ func (s *serveStep) stepHierarchyToOTLP(
 					"kernel.name":           op.kernelName,
 					"kernel.op":             op.opName,
 					"kernel.coarse_stage":   op.coarseStage,
+					"external_id":           int64(kernExtID),
+					"cupti.external_id":     int64(kernExtID),
 					"grid_dim_x":            op.grid[0],
 					"grid_dim_y":            op.grid[1],
 					"grid_dim_z":            op.grid[2],
@@ -1226,6 +1522,33 @@ func (s *serveStep) stepHierarchyToOTLP(
 		bodySpans = append(bodySpans, layerChildSpans...)
 	}
 
+	var hostStartNs, hostLaunchEndNs, hostEndNs uint64
+	if opts != nil {
+		hostStartNs = opts.HostStartNs
+		hostLaunchEndNs = opts.HostLaunchEndNs
+		hostEndNs = opts.HostEndNs
+	}
+	stitch := &iket.CausalStepStitch{
+		WaveID:          waveID,
+		RequestIDs:      waveReqs,
+		StepExternalID:  stepExtID,
+		HostStartNs:     hostStartNs,
+		HostLaunchEndNs: hostLaunchEndNs,
+		HostEndNs:       hostEndNs,
+		Calibration:     *cal,
+		Kernels:         stitchedKernels,
+	}
+	if err := stitch.Validate(); err != nil {
+		return nil, nil, err
+	}
+
+	extCoverage := stitch.ExternalCorrelationCoverage
+	unmatchedKernels := stitch.UnmatchedKernels
+	if hasStepSummary {
+		extCoverage = opts.StepSummary.ExternalCorrelationCoverage
+		unmatchedKernels = opts.StepSummary.UnmatchedKernels
+	}
+
 	stepDurNs := max(stepEndNs-stepStartNs, 1)
 	stepSpanKind := cudaotlp.SpanKindStep
 	stepSpanName := "llama_infer.step.decode"
@@ -1233,6 +1556,56 @@ func (s *serveStep) stepHierarchyToOTLP(
 		stepSpanKind = cudaotlp.SpanKindPrefill
 		stepSpanName = "llama_infer.step.prefill"
 	}
+	stepAttrs := map[string]any{
+		"span_kind":                        stepSpanKind,
+		"engine":                           "llama-infer",
+		"phase":                            phase,
+		"precision":                        precision,
+		"step.index":                       stepIdx,
+		"batch_rows":                       batchRows,
+		"padded_rows":                      sh.rows,
+		"output_rows":                      sh.outputs,
+		"single_rows":                      sh.singles,
+		"tiled_prefill":                    sh.tiles,
+		"step.duration_ns":                 int64(stepDurNs),
+		"step.custom_kernel_ns":            int64(totalCustomNs),
+		"step.gemm_ns":                     int64(totalGEMMNs),
+		"step.custom_kernel_share":         float64(totalCustomNs) / float64(stepDurNs),
+		"step.gemm_share":                  float64(totalGEMMNs) / float64(stepDurNs),
+		"step.gemm_flops":                  totalGEMMFlops,
+		"step.achieved_tflops":             float64(totalGEMMFlops) / float64(stepDurNs) / 1e3,
+		"step.custom_kernel_count":         customKernelCount,
+		"step.gemm_count":                  gemmCount,
+		"step.max_warp_skew_ns":            stepMaxWarpSkewNs,
+		"iket.locations":                   len(tr.LocationTable),
+		"external_id":                      int64(stepExtID),
+		"cupti.external_id":                int64(stepExtID),
+		"external_correlation_coverage":    extCoverage,
+		"step.external_correlation_coverage": extCoverage,
+	}
+	if waveID > 0 {
+		stepAttrs["wave.id"] = int64(waveID)
+	}
+	if len(waveReqs) > 0 {
+		stepAttrs["wave.request_ids"] = strings.Join(waveReqs, ",")
+	}
+	if len(unmatchedKernels) > 0 {
+		stepAttrs["unmatched_kernels"] = strings.Join(unmatchedKernels, ",")
+	}
+	if hostStartNs > 0 && stepStartNs > 0 {
+		stepAttrs["host.start_ns"] = int64(hostStartNs)
+		stitch.HostToDeviceGap.ApplyAttrs(stepAttrs, "host_to_device_gap")
+		stitch.HostToDeviceGap.ApplyAttrs(stepAttrs, "step.host_to_device_gap")
+	}
+	if hostLaunchEndNs > 0 {
+		stepAttrs["host.launch_end_ns"] = int64(hostLaunchEndNs)
+	}
+	if hostEndNs > 0 && stepEndNs > 0 {
+		stepAttrs["host.end_ns"] = int64(hostEndNs)
+		stitch.DeviceToHostGap.ApplyAttrs(stepAttrs, "device_to_host_gap")
+		stitch.DeviceToHostGap.ApplyAttrs(stepAttrs, "step.device_to_host_gap")
+	}
+
 	stepSpan := cudaotlp.Span{
 		TraceID:  traceID,
 		SpanID:   stepSpanID,
@@ -1240,34 +1613,20 @@ func (s *serveStep) stepHierarchyToOTLP(
 		Name:     stepSpanName,
 		Start:    stepStartNs,
 		End:      max(stepEndNs, stepStartNs+1),
-		Attrs: map[string]any{
-			"span_kind":                stepSpanKind,
-			"engine":                   "llama-infer",
-			"phase":                    phase,
-			"precision":                precision,
-			"step.index":               stepIdx,
-			"batch_rows":               batchRows,
-			"padded_rows":              sh.rows,
-			"output_rows":              sh.outputs,
-			"single_rows":              sh.singles,
-			"tiled_prefill":            sh.tiles,
-			"step.duration_ns":         int64(stepDurNs),
-			"step.custom_kernel_ns":    int64(totalCustomNs),
-			"step.gemm_ns":             int64(totalGEMMNs),
-			"step.custom_kernel_share": float64(totalCustomNs) / float64(stepDurNs),
-			"step.gemm_share":          float64(totalGEMMNs) / float64(stepDurNs),
-			"step.gemm_flops":          totalGEMMFlops,
-			"step.achieved_tflops":     float64(totalGEMMFlops) / float64(stepDurNs) / 1e3,
-			"step.custom_kernel_count": customKernelCount,
-			"step.gemm_count":          gemmCount,
-			"step.max_warp_skew_ns":    stepMaxWarpSkewNs,
-			"iket.locations":           len(tr.LocationTable),
-		},
+		Attrs:    stepAttrs,
 	}
 
 	out := make([]cudaotlp.Span, 0, len(bodySpans)+2)
 	if opts == nil || opts.EmitSessionSpan {
-		out = append(out, s.buildSessionSpan(traceID, sessionSpanID, stepStartNs, stepEndNs, opts))
+		sessionOpts := opts
+		if sessionOpts == nil {
+			sessionOpts = &ServeStepOTLPOptions{Calibration: cal}
+		} else if sessionOpts.Calibration == nil {
+			cp := *sessionOpts
+			cp.Calibration = cal
+			sessionOpts = &cp
+		}
+		out = append(out, s.buildSessionSpan(traceID, sessionSpanID, stepStartNs, stepEndNs, sessionOpts))
 	}
 	out = append(out, stepSpan)
 	out = append(out, bodySpans...)
@@ -1331,6 +1690,12 @@ func (s *serveStep) exportStepOTLP(sh serveShape, batchRows int) error {
 		Phase:           phase,
 		BatchRows:       batchRows,
 		Calibration:     s.iket.cal,
+		WaveID:          s.lastWave.ID,
+		WaveRequestIDs:  s.lastWave.RequestIDs,
+		StepExternalID:  s.lastExternalID,
+		HostStartNs:     s.lastHostStartNs,
+		HostLaunchEndNs: s.lastHostLaunchEndNs,
+		HostEndNs:       s.lastHostEndNs,
 	}
 	s.iket.stepSeq++
 	s.iket.sessionEmitted = true
