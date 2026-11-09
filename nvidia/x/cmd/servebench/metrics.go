@@ -58,6 +58,7 @@ type counterPair struct {
 var cacheCounters = []counterPair{
 	{hits: "vllm:prefix_cache_hits", queries: "vllm:prefix_cache_queries"},
 	{hits: "sglang:cached_tokens", queries: "sglang:prompt_tokens", lazyHits: true},
+	{hits: "prefix_cache_hits_tokens", queries: "prefix_cache_total_tokens"},
 }
 
 // cacheGauge is SGLang's recent prefix-cache hit rate, read only when no

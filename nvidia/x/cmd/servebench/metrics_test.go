@@ -152,7 +152,11 @@ func TestPrefixCache(t *testing.T) {
 	vllm := func(h, q string) *exposition {
 		return expo("vllm:prefix_cache_hits_total " + h + "\nvllm:prefix_cache_queries_total " + q + "\n")
 	}
+	llama := func(h, q, r string) *exposition {
+		return expo("# TYPE prefix_cache_hits_tokens counter\nprefix_cache_hits_tokens " + h + "\n# TYPE prefix_cache_total_tokens counter\nprefix_cache_total_tokens " + q + "\n# TYPE prefix_cache_hit_rate gauge\nprefix_cache_hit_rate " + r + "\n")
+	}
 	const vm = "vllm:prefix_cache_hits/vllm:prefix_cache_queries"
+	const lm = "prefix_cache_hits_tokens/prefix_cache_total_tokens"
 	tests := []struct {
 		name          string
 		before, after *exposition
@@ -163,6 +167,10 @@ func TestPrefixCache(t *testing.T) {
 			PrefixCache{Available: true, Metric: vm, Queries: 1000}},
 		{"hits", vllm("100", "1000"), vllm("690", "2000"), nil,
 			PrefixCache{Available: true, Metric: vm, Hits: 590, Queries: 1000, HitRate: 0.59}},
+		{"llama-prefix-cache-hits", llama("0", "160", "0"), llama("128", "320", "0.4"), nil,
+			PrefixCache{Available: true, Metric: lm, Hits: 128, Queries: 160, HitRate: 0.8}},
+		{"llama-prefix-cache-off", llama("0", "0", "0"), llama("0", "320", "0"), nil,
+			PrefixCache{Available: true, Metric: lm, Hits: 0, Queries: 320, HitRate: 0}},
 		{"vllm-hits-missing", expo("vllm:prefix_cache_queries_total 1\n"), expo("vllm:prefix_cache_queries_total 9\n"), nil,
 			PrefixCache{Reason: "no prefix cache metric in /metrics"}},
 		{"counter-reset", vllm("50", "500"), vllm("0", "10"), nil,
