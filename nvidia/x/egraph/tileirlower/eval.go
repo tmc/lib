@@ -32,17 +32,11 @@ func stripComments(mod *tileir.Module) (*tileir.Module, error) {
 			c.Params = append(c.Params, &cp)
 		}
 		for _, op := range fn.Operations {
-			if op == nil {
-				return nil, errors.New("tileirlower: nil operation")
+			sop, err := stripOp(op)
+			if err != nil {
+				return nil, err
 			}
-			c.Operations = append(c.Operations, &tileir.Operation{
-				Results:    slices.Clone(op.Results),
-				OpCode:     op.OpCode,
-				Operands:   slices.Clone(op.Operands),
-				Type:       op.Type,
-				TypeVal:    op.TypeVal,
-				Attributes: op.Attributes,
-			})
+			c.Operations = append(c.Operations, sop)
 		}
 		out.Functions = append(out.Functions, c)
 	}
@@ -249,7 +243,7 @@ func (in *interp) run(ops []*tileir.Operation, block [3]int) error {
 			args[i] = v
 		}
 		types := resultTypes(op)
-		results, err := in.step(op, args, types, block)
+		results, err := in.apply(op, args, types, env, block)
 		if err != nil {
 			return fmt.Errorf("op %d %s: %w", idx, op.OpCode, err)
 		}
