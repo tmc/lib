@@ -89,6 +89,12 @@ func isIgnoredCheckpointTensor(name string) bool {
 }
 
 func auditCheckpoint(cfg *ModelConfig, found map[string]checkpointTensor, targetType string) (CheckpointReceipt, error) {
+	return auditCheckpointFor(cfg, found, targetType, false)
+}
+
+// auditCheckpointFor is auditCheckpoint. With fp8 set it audits for the fp8
+// serving step instead (see auditFP8Checkpoint).
+func auditCheckpointFor(cfg *ModelConfig, found map[string]checkpointTensor, targetType string, fp8 bool) (CheckpointReceipt, error) {
 	receipt := CheckpointReceipt{SchemaVersion: 1, ModelType: cfg.ModelType, TargetType: targetType}
 	want := expectedCheckpointTensors(cfg)
 	expected := make(map[string]expectedTensor, len(want))
@@ -112,6 +118,10 @@ func auditCheckpoint(cfg *ModelConfig, found map[string]checkpointTensor, target
 			entry.Action = "wrong_shape"
 			entry.Reason = fmt.Sprintf("want %v", tensor.shape)
 			problems = append(problems, fmt.Sprintf("%s: shape %v, want %v", tensor.name, got.Shape, tensor.shape))
+		} else if fp8 {
+			if p := auditFP8Tensor(&entry, found); p != "" {
+				problems = append(problems, tensor.name+": "+p)
+			}
 		} else if got.DType != "F16" && got.DType != "BF16" && got.DType != "F32" {
 			entry.Action = "wrong_dtype"
 			entry.Reason = "want F16, BF16, or F32"
@@ -128,6 +138,16 @@ func auditCheckpoint(cfg *ModelConfig, found map[string]checkpointTensor, target
 		if isIgnoredCheckpointTensor(name) {
 			receipt.Tensors = append(receipt.Tensors, TensorConsumption{Name: name, DType: got.DType, Shape: append([]int(nil), got.Shape...), Shard: got.Shard, Action: "ignored", Reason: "computed from rope_theta"})
 			continue
+		}
+		if fp8 {
+			entry := TensorConsumption{Name: name, DType: got.DType, Shape: append([]int(nil), got.Shape...), Shard: got.Shard}
+			if ok, p := auditFP8ScaleTensor(&entry, found); ok {
+				if p != "" {
+					problems = append(problems, name+": "+p)
+				}
+				receipt.Tensors = append(receipt.Tensors, entry)
+				continue
+			}
 		}
 		receipt.Tensors = append(receipt.Tensors, TensorConsumption{Name: name, DType: got.DType, Shape: append([]int(nil), got.Shape...), Shard: got.Shard, Action: "unused", Reason: "not consumed by the configured model"})
 		problems = append(problems, name+": unused")
