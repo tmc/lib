@@ -228,3 +228,60 @@ func TestByteLevelDecodeEachToken(t *testing.T) {
 		t.Fatalf("Decode(-1) = %q, want <unk:-1>", got)
 	}
 }
+
+// TestLoadModelTokenizer checks the tokenizer the engines load from a model
+// directory: the byte tokenizer only when it has no tokenizer file, and an
+// error, not a silent fallback, for a file that does not load.
+func TestLoadModelTokenizer(t *testing.T) {
+	fixture, err := os.ReadFile("../../hf/hftokenizer/testdata/qwen.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var digits map[string]any
+	if err := json.Unmarshal(fixture, &digits); err != nil {
+		t.Fatal(err)
+	}
+	// SmolLM's pre-tokenizer, which hftokenizer does not support.
+	digits["pre_tokenizer"] = map[string]any{"type": "Sequence", "pretokenizers": []any{
+		map[string]any{"type": "Digits", "individual_digits": true},
+		map[string]any{"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": true, "use_regex": true},
+	}}
+	unsupported, err := json.Marshal(digits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name    string
+		file    []byte // tokenizer.json, or nil for none
+		wantErr bool
+		wantHF  bool
+	}{
+		{"no tokenizer", nil, false, false},
+		{"byte-level with NFC", fixture, false, true},
+		{"unsupported pre-tokenizer", unsupported, true, false},
+		{"invalid JSON", []byte("{"), true, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tt.file != nil {
+				if err := os.WriteFile(filepath.Join(dir, "tokenizer.json"), tt.file, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tok, err := loadModelTokenizer(dir)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("loadModelTokenizer: %v, want error %v", err, tt.wantErr)
+			}
+			if err != nil {
+				return
+			}
+			if (tok.hf != nil) != tt.wantHF {
+				t.Fatalf("byte-level = %v, want %v", tok.hf != nil, tt.wantHF)
+			}
+			if !tt.wantHF && tok.VocabSize() != 256 {
+				t.Fatalf("VocabSize = %d, want the byte tokenizer's 256", tok.VocabSize())
+			}
+		})
+	}
+}

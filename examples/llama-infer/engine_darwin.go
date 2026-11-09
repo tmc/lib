@@ -1839,10 +1839,11 @@ func getOrCompileDarwinEngine(cfg Config) (*ModelEngine, error) {
 	gpuLayersF16 := make([]GPULayerWeightsF16, cfg.NumLayers)
 
 	if cfg.ModelPath != "" {
-		tokJsonPath := filepath.Join(cfg.ModelPath, "tokenizer.json")
-		if t, err := LoadHFTokenizer(tokJsonPath); err == nil {
-			tok = t
+		t, err := loadModelTokenizer(cfg.ModelPath)
+		if err != nil {
+			return nil, err
 		}
+		tok = t
 		safetensorsPath := filepath.Join(cfg.ModelPath, "model.safetensors")
 		w, err := metalsafetensors.Open(safetensorsPath)
 		if err != nil {

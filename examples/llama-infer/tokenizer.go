@@ -157,6 +157,23 @@ func hasByteLevel(raw json.RawMessage) bool {
 	return false
 }
 
+// loadModelTokenizer loads the tokenizer.json, or else the tokenizer.model,
+// of the model directory dir. With no dir, or a dir that has neither file,
+// it returns the byte tokenizer; any other failure is an error.
+func loadModelTokenizer(dir string) (*BpeTokenizer, error) {
+	if dir == "" {
+		return NewByteTokenizer(), nil
+	}
+	tok, err := LoadHFTokenizer(filepath.Join(dir, "tokenizer.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return NewByteTokenizer(), nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load tokenizer: %w", err)
+	}
+	return tok, nil
+}
+
 // LoadSentencePieceTokenizer parses a SentencePiece ModelProto file (tokenizer.model).
 func LoadSentencePieceTokenizer(path string) (*BpeTokenizer, error) {
 	data, err := os.ReadFile(path)

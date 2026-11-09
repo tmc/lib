@@ -972,15 +972,11 @@ func (eng *ModelEngine) Generate(ctx context.Context, cfg Config, prompt string,
 		return nil
 	}
 	if eng.tokenizer == nil {
-		if cfg.ModelPath != "" {
-			tokPath := filepath.Join(cfg.ModelPath, "tokenizer.json")
-			if t, err := LoadHFTokenizer(tokPath); err == nil {
-				eng.tokenizer = t
-			}
+		t, err := loadModelTokenizer(cfg.ModelPath)
+		if err != nil {
+			return fmt.Errorf("cuda engine: %w", err)
 		}
-		if eng.tokenizer == nil {
-			eng.tokenizer = NewByteTokenizer()
-		}
+		eng.tokenizer = t
 	}
 
 	promptTokens, err := eng.tokenizer.Encode(prompt)
@@ -1074,15 +1070,11 @@ func RunBenchSuite(cfg Config, count int) error {
 	}
 
 	if eng.tokenizer == nil {
-		if cfg.ModelPath != "" {
-			tokPath := filepath.Join(cfg.ModelPath, "tokenizer.json")
-			if t, err := LoadHFTokenizer(tokPath); err == nil {
-				eng.tokenizer = t
-			}
+		t, err := loadModelTokenizer(cfg.ModelPath)
+		if err != nil {
+			return fmt.Errorf("cuda engine: %w", err)
 		}
-		if eng.tokenizer == nil {
-			eng.tokenizer = NewByteTokenizer()
-		}
+		eng.tokenizer = t
 	}
 
 	prompt := cfg.Prompt
