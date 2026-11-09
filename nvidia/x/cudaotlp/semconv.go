@@ -1,0 +1,598 @@
+package cudaotlp
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// SchemaVersion identifies the cudaotlp profiling attribute vocabulary.
+const SchemaVersion = "1.0.0"
+
+// SpanKinds returns the registered profiling span kinds in sorted order.
+func SpanKinds() []string {
+	return strings.Fields("abba_jitter_comparison abba_region_jitter candidate capture gpu host iket_overhead_abba iket_stage kernel layer nvtx prefill step")
+}
+
+// AttributeKeys returns a copy of the registered literal attribute keys.
+// Legacy unprefixed names are retained for existing profiling consumers.
+// Dynamic op_<name>_ms, stall_<reason>_pct, and iket.<stage> percentile
+// families are described by ValidAttributeKey.
+func AttributeKeys() []string { return append([]string(nil), registeredAttributeKeys...) }
+
+const attributeKeys = `
+CUDARuntimeVersion
+CUDAToolkitVersion
+CuBLASLtVersion
+DriverVersion
+GPUName
+Host
+NVRTCVersion
+SMArch
+SMCount
+SampleRate
+aa_noise_pct
+abba_delta_pct
+achieved_gbps
+achieved_occupancy_pct
+achieved_tflops
+arith_intensity
+batch
+batch_rows
+block
+block_dim_x
+block_dim_y
+block_dim_z
+block_id
+bound
+build_binary_sha256
+build_commit
+build_sha256
+busy_ms
+bytes
+bytes_source
+cache_control
+candidate_id
+capture_complete
+capture_id
+capture_method
+ceiling_bf16_tflops
+ceiling_dram_gbps
+clock.device_base_ns
+clock.host_base_ns
+clock.min_rtt_ns
+clock.offset_ns
+clock.rank
+clock.samples
+clock.scale
+clock.timer_tick_ns
+clock.uncertainty_ns
+clock_control
+clocks_event_reasons
+clocks_event_reasons_mask
+cluster_id
+concurrency
+contended
+control_pairs
+control_sign_p_value
+correlation_id
+count_a
+count_b
+counters_join
+counters_joined
+counters_joined_spans
+critical_path_share
+cta_id
+cublaslt_version
+cuda.achieved_dram_gbps
+cuda.hierarchy_level
+cuda.roofline_bw_pct
+cuda_runtime
+cuda_runtime_version
+cuda_toolkit_version
+cudaotlp.schema_version
+cudaotlp.span_counts
+cudaotlp.spans_emitted
+decode_steps
+dram_bytes_counted
+dram_read_bytes
+dram_throughput_pct
+dram_write_bytes
+drift_slope_ns_per_trial
+driver
+driver_version
+dropped_records
+duration_ns
+duration_us
+dynamic_shared_bytes
+eclass_id
+end_tick
+engine
+engine_version
+enode
+event_id
+event_kind
+external_correlation_coverage
+external_id
+flops
+gate_status
+gemm.achieved_dram_gbps
+gemm.achieved_tflops
+gemm.bytes
+gemm.dtype
+gemm.duration_ns
+gemm.flops
+gemm.k
+gemm.m
+gemm.n
+generation
+gpu
+gpu.arch
+gpu.driver_version
+gpu.measured_ceiling_dram_gbps
+gpu.name
+gpu.peak_dram_gbps
+gpu.spec_peak_dram_gbps
+gpu_arch
+gpu_name
+gpu_util_pct
+graph_id
+graph_node_id
+graph_replay
+graph_trace_mode
+grid
+grid_dim_x
+grid_dim_y
+grid_dim_z
+grid_id
+grid_x
+host
+host.bytes
+host.calibrated_clock
+host.duration_ns
+host.includes
+host.name
+host.step
+host.wall_duration_ns
+idle_ms
+iket.all_warps
+iket.all_warps_enabled
+iket.argmax.vocab_scan.max_ns
+iket.argmax.vocab_scan.min_ns
+iket.argmax.vocab_scan.p50_ns
+iket.argmax.vocab_scan.p99_ns
+iket.argmax.warp_block_reduce.max_ns
+iket.argmax.warp_block_reduce.min_ns
+iket.argmax.warp_block_reduce.p50_ns
+iket.argmax.warp_block_reduce.p99_ns
+iket.argmax_reduce.max_ns
+iket.argmax_reduce.min_ns
+iket.argmax_reduce.p50_ns
+iket.argmax_reduce.p99_ns
+iket.compute.max_ns
+iket.compute.min_ns
+iket.compute.p50_ns
+iket.compute.p99_ns
+iket.cycles_max
+iket.cycles_p50
+iket.decode_attention.max_ns
+iket.decode_attention.min_ns
+iket.decode_attention.p50_ns
+iket.decode_attention.p99_ns
+iket.decode_attn.kv_loop_softmax.max_ns
+iket.decode_attn.kv_loop_softmax.min_ns
+iket.decode_attn.kv_loop_softmax.p50_ns
+iket.decode_attn.kv_loop_softmax.p99_ns
+iket.decode_attn.merge_write.max_ns
+iket.decode_attn.merge_write.min_ns
+iket.decode_attn.merge_write.p50_ns
+iket.decode_attn.merge_write.p99_ns
+iket.decode_attn.q_setup.max_ns
+iket.decode_attn.q_setup.min_ns
+iket.decode_attn.q_setup.p50_ns
+iket.decode_attn.q_setup.p99_ns
+iket.decode_attn_combine.max_ns
+iket.decode_attn_combine.min_ns
+iket.decode_attn_combine.p50_ns
+iket.decode_attn_combine.p99_ns
+iket.effective_sm_clock_ghz
+iket.embed_lookup.max_ns
+iket.embed_lookup.min_ns
+iket.embed_lookup.p50_ns
+iket.embed_lookup.p99_ns
+iket.emitted_warps
+iket.events_omitted
+iket.exemplar
+iket.kernel_total.max_ns
+iket.kernel_total.min_ns
+iket.kernel_total.p50_ns
+iket.kernel_total.p99_ns
+iket.load_gather.max_ns
+iket.load_gather.min_ns
+iket.load_gather.p50_ns
+iket.load_gather.p99_ns
+iket.locations
+iket.max_events_per_warp
+iket.max_spans_limit
+iket.max_warp_skew_ns
+iket.perfetto_trace
+iket.prefill_attention.max_ns
+iket.prefill_attention.min_ns
+iket.prefill_attention.p50_ns
+iket.prefill_attention.p99_ns
+iket.prefill_attn.epilogue_store.max_ns
+iket.prefill_attn.epilogue_store.min_ns
+iket.prefill_attn.epilogue_store.p50_ns
+iket.prefill_attn.epilogue_store.p99_ns
+iket.prefill_attn.kv_cp_async_mma.max_ns
+iket.prefill_attn.kv_cp_async_mma.min_ns
+iket.prefill_attn.kv_cp_async_mma.p50_ns
+iket.prefill_attn.kv_cp_async_mma.p99_ns
+iket.prefill_attn.q_frag_setup.max_ns
+iket.prefill_attn.q_frag_setup.min_ns
+iket.prefill_attn.q_frag_setup.p50_ns
+iket.prefill_attn.q_frag_setup.p99_ns
+iket.quant_bf16_to_fp8.max_ns
+iket.quant_bf16_to_fp8.min_ns
+iket.quant_bf16_to_fp8.p50_ns
+iket.quant_bf16_to_fp8.p99_ns
+iket.quant_fp8.amax_reduce.max_ns
+iket.quant_fp8.amax_reduce.min_ns
+iket.quant_fp8.amax_reduce.p50_ns
+iket.quant_fp8.amax_reduce.p99_ns
+iket.quant_fp8.pack_store.max_ns
+iket.quant_fp8.pack_store.min_ns
+iket.quant_fp8.pack_store.p50_ns
+iket.quant_fp8.pack_store.p99_ns
+iket.reduce_sync.max_ns
+iket.reduce_sync.min_ns
+iket.reduce_sync.p50_ns
+iket.reduce_sync.p99_ns
+iket.rmsnorm.block_reduce.max_ns
+iket.rmsnorm.block_reduce.min_ns
+iket.rmsnorm.block_reduce.p50_ns
+iket.rmsnorm.block_reduce.p99_ns
+iket.rmsnorm.load_sum_sq.max_ns
+iket.rmsnorm.load_sum_sq.min_ns
+iket.rmsnorm.load_sum_sq.p50_ns
+iket.rmsnorm.load_sum_sq.p99_ns
+iket.rmsnorm.max_ns
+iket.rmsnorm.min_ns
+iket.rmsnorm.p50_ns
+iket.rmsnorm.p99_ns
+iket.rmsnorm.scale_pack_store.max_ns
+iket.rmsnorm.scale_pack_store.min_ns
+iket.rmsnorm.scale_pack_store.p50_ns
+iket.rmsnorm.scale_pack_store.p99_ns
+iket.rope.qk_rotate_store.max_ns
+iket.rope.qk_rotate_store.min_ns
+iket.rope.qk_rotate_store.p50_ns
+iket.rope.qk_rotate_store.p99_ns
+iket.rope.v_cache_store.max_ns
+iket.rope.v_cache_store.min_ns
+iket.rope.v_cache_store.p50_ns
+iket.rope.v_cache_store.p99_ns
+iket.rope_kv_store.max_ns
+iket.rope_kv_store.min_ns
+iket.rope_kv_store.p50_ns
+iket.rope_kv_store.p99_ns
+iket.scale_logits_fp8.max_ns
+iket.scale_logits_fp8.min_ns
+iket.scale_logits_fp8.p50_ns
+iket.scale_logits_fp8.p99_ns
+iket.stage.count
+iket.stage.max_ns
+iket.stage.min_ns
+iket.stage.name
+iket.stage.p50_ns
+iket.stage.p99_ns
+iket.stage.skew_ns
+iket.stage.straggler_block
+iket.stage.straggler_sm
+iket.stage.straggler_warp
+iket.stage.total_ns
+iket.sub_stages_enabled
+iket.swiglu.max_ns
+iket.swiglu.min_ns
+iket.swiglu.p50_ns
+iket.swiglu.p99_ns
+iket.swiglu.pack_store.max_ns
+iket.swiglu.pack_store.min_ns
+iket.swiglu.pack_store.p50_ns
+iket.swiglu.pack_store.p99_ns
+iket.swiglu.silu_compute.max_ns
+iket.swiglu.silu_compute.min_ns
+iket.swiglu.silu_compute.p50_ns
+iket.swiglu.silu_compute.p99_ns
+iket.total_warps_traced
+iket.trace_level
+iket.warp_count
+iket.warp_ranges
+iket.writeback.max_ns
+iket.writeback.min_ns
+iket.writeback.p50_ns
+iket.writeback.p99_ns
+iket_depth
+iqr_a_ns
+iqr_b_ns
+iqr_ratio
+is_straggler_warp
+kernel.category
+kernel.coarse_stage
+kernel.name
+kernel.op
+kernel_name
+kernel_spans
+kernels
+kernels_per_step_mean
+kernels_per_step_min
+kernels_sampled
+kernels_total
+l2_hit_rate_pct
+label_a
+label_b
+launch_mode
+layer.achieved_tflops
+layer.attn_ns
+layer.custom_kernel_ns
+layer.custom_kernel_share
+layer.duration_ns
+layer.gemm_bytes
+layer.gemm_flops
+layer.gemm_ns
+layer.gemm_share
+layer.index
+layer.max_warp_skew_ns
+layer.mlp_ns
+layer.section
+layer.type
+llama.model.params_b
+llama.model.weight_bytes
+lm_head
+marker_name
+median_a_ns
+median_b_ns
+median_delta_ns
+median_traced_ns
+median_untraced_ns
+mem_clock_mhz
+mem_util_pct
+model.family
+model.head_dim
+model.hidden_size
+model.intermediate_size
+model.layers
+model.max_seq_len
+model.num_attention_heads
+model.num_kv_heads
+model.vocab_size
+name_mangled
+ncu_duration_us
+ncu_id
+noise_floor_delta_ns
+noise_floor_pct
+nvrtc_version
+nvtx_domain
+offset_ns
+op
+op_gemm_ms
+ops_sum_check_pct
+ops_sum_ms
+output_rows
+overhead_pct
+padded_rows
+pairs
+parent_candidate_id
+parent_stage
+pass
+payload_type
+payload_val
+pc_offset
+pc_sampling
+pc_sampling_source
+pct_compute_ceiling
+pct_mem_ceiling
+phase
+power_w
+power_w_mean
+precision
+prologue_ns
+promoted
+region_id
+region_name
+regions_count
+registers_per_thread
+sample_period_ms
+sample_share_pct
+samples
+sass
+sass_available
+service.name
+session.child_coverage
+session.gpu_step_coverage
+session.gpu_step_ns
+session.host_interstep_ns
+session.is_request_latency
+session.kind
+session.steps
+sign_p_value
+sign_test_p_value
+sign_ties
+sign_wins_a
+sign_wins_b
+single_rows
+sm_arch
+sm_clock_mhz
+sm_clock_mhz_mean
+sm_clock_mhz_min
+sm_count
+sm_id
+sm_throughput_pct
+span_kind
+stage
+stage_max_ns
+stage_min_ns
+stage_name
+stage_p50_ns
+stage_p50_us
+stage_p99_ns
+stage_p99_us
+stage_ranges
+stall_reason
+start_tick
+static_shared_bytes
+statistically_significant
+step.achieved_tflops
+step.custom_kernel_count
+step.custom_kernel_ns
+step.custom_kernel_share
+step.duration_ns
+step.gemm_bytes
+step.gemm_count
+step.gemm_flops
+step.gemm_ns
+step.gemm_share
+step.index
+step.max_warp_skew_ns
+step_busy_ms_mean
+step_idle_ms_mean
+step_index
+step_wall_ms_mean
+steps_total
+stream
+subsystem
+temperature_c
+tensor_pipe_pct
+threads
+throttled_pct
+tick_resolution_ns
+ties
+tiled_prefill
+timestamp_tick
+total_delta_ns
+total_median_a_ns
+total_median_b_ns
+traced_faster
+traced_slower
+trials
+uncertainty_ns
+unmatched_kernels
+unmatched_pct
+unresolved
+valid
+wall_check_pct
+wall_ms
+warp_id
+warp_skew_from_min_ns
+warp_skew_ns
+warps_active_avg
+`
+
+var registeredAttributeKeys = strings.Fields(attributeKeys)
+
+// ValidAttributeKey reports whether key belongs to the versioned vocabulary.
+// Dynamic names must contain a nonempty ASCII identifier; arbitrary iket.*
+// keys are not accepted.
+func ValidAttributeKey(key string) bool {
+	keys := registeredAttributeKeys
+	i := sort.SearchStrings(keys, key)
+	if i < len(keys) && keys[i] == key {
+		return true
+	}
+	identifier := func(s string) bool {
+		if s == "" {
+			return false
+		}
+		for _, c := range s {
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_') {
+				return false
+			}
+		}
+		return true
+	}
+	for _, family := range [][2]string{{"op_", "_ms"}, {"stall_", "_pct"}, {"iket.", ".p50_ns"}, {"iket.", ".p99_ns"}, {"iket.", ".max_ns"}} {
+		if strings.HasPrefix(key, family[0]) && strings.HasSuffix(key, family[1]) {
+			middle := strings.TrimSuffix(strings.TrimPrefix(key, family[0]), family[1])
+			if identifier(middle) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ExportStats describes spans and distinct attribute values in one export.
+// Event attributes are included in Cardinality. Counts never stand for drops.
+type ExportStats struct {
+	Spans       int
+	Events      int
+	ByKind      map[string]int
+	Cardinality map[string]int
+}
+
+// InspectExport inventories spans and validates the registered vocabulary.
+// It rejects missing or unknown span kinds and unregistered span/event keys.
+// Custom attributes can still be encoded by the general OTLP writers.
+func InspectExport(spans []Span) (ExportStats, error) {
+	stats := ExportStats{Spans: len(spans), ByKind: make(map[string]int), Cardinality: make(map[string]int)}
+	values := make(map[string]map[string]bool)
+	visit := func(attrs map[string]any) error {
+		if err := checkAttrs(attrs); err != nil {
+			return err
+		}
+		for key, value := range attrs {
+			if !ValidAttributeKey(key) {
+				return fmt.Errorf("cudaotlp: unregistered attribute %q", key)
+			}
+			data, err := json.Marshal(value)
+			if err != nil {
+				return fmt.Errorf("cudaotlp: attribute %q: %w", key, err)
+			}
+			if values[key] == nil {
+				values[key] = make(map[string]bool)
+			}
+			values[key][string(data)] = true
+		}
+		return nil
+	}
+	kinds := SpanKinds()
+	for _, span := range spans {
+		kind, _ := span.Attrs["span_kind"].(string)
+		i := sort.SearchStrings(kinds, kind)
+		if i == len(kinds) || kinds[i] != kind {
+			return stats, fmt.Errorf("cudaotlp: unregistered span kind %q", kind)
+		}
+		if span.End < span.Start {
+			return stats, ErrInvertedStageSpan
+		}
+		stats.ByKind[kind]++
+		if err := visit(span.Attrs); err != nil {
+			return stats, err
+		}
+		for _, event := range span.Events {
+			stats.Events++
+			if err := visit(event.Attrs); err != nil {
+				return stats, err
+			}
+		}
+	}
+	for key, distinct := range values {
+		stats.Cardinality[key] = len(distinct)
+	}
+	return stats, nil
+}
+
+// General writers also accept spans from other producers.
+func exportMetadata(spans []Span) map[string]any {
+	counts := make(map[string]int)
+	for _, span := range spans {
+		kind, _ := span.Attrs["span_kind"].(string)
+		if kind == "" {
+			kind = "<missing>"
+		}
+		counts[kind]++
+	}
+	data, _ := json.Marshal(counts)
+	return map[string]any{"cudaotlp.schema_version": SchemaVersion, "cudaotlp.spans_emitted": len(spans), "cudaotlp.span_counts": string(data)}
+}

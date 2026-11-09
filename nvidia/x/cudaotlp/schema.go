@@ -252,7 +252,8 @@ func ReadSpansFile(path string, limit int) ([]Span, error) {
 }
 
 // WriteSpansJSONL writes spans as newline-delimited JSON to w after validating
-// that the batch is non-empty and no span is inverted.
+// that the batch is non-empty and no span is inverted. The first span carries
+// cudaotlp schema and per-kind batch counts; the input is not modified.
 func WriteSpansJSONL(w io.Writer, spans []Span) error {
 	if w == nil {
 		return errors.New("cudaotlp: nil writer")
@@ -267,7 +268,17 @@ func WriteSpansJSONL(w io.Writer, spans []Span) error {
 		if spans[i].End < spans[i].Start {
 			return fmt.Errorf("%w: span %q end %d < start %d", ErrInvertedStageSpan, spans[i].Name, spans[i].End, spans[i].Start)
 		}
-		if err := enc.Encode(spans[i]); err != nil {
+		span := spans[i]
+		if i == 0 {
+			span.Attrs = make(map[string]any, len(spans[i].Attrs)+3)
+			for key, value := range spans[i].Attrs {
+				span.Attrs[key] = value
+			}
+			for key, value := range exportMetadata(spans) {
+				span.Attrs[key] = value
+			}
+		}
+		if err := enc.Encode(span); err != nil {
 			return fmt.Errorf("cudaotlp: encode span %q: %w", spans[i].Name, err)
 		}
 	}
@@ -1324,6 +1335,9 @@ func MarshalTraces(spans []Span, opts *EncodeOptions) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	for key, value := range exportMetadata(spans) {
+		resAttrs[key] = value
+	}
 	var e encoder
 	var encErr error
 	e.message(fieldResourceSpans, func(e *encoder) {
@@ -1355,6 +1369,9 @@ func MarshalTracesJSON(spans []Span, opts *EncodeOptions) ([]byte, error) {
 	resAttrs, scopeName, err := resolveEncodeOptions(opts)
 	if err != nil {
 		return nil, err
+	}
+	for key, value := range exportMetadata(spans) {
+		resAttrs[key] = value
 	}
 	jSpans := make([]map[string]any, len(spans))
 	for i := range spans {
@@ -1554,6 +1571,9 @@ func resolveEncodeOptions(opts *EncodeOptions) (map[string]any, string, error) {
 	if _, ok := res["service.name"]; !ok {
 		res["service.name"] = service
 	}
+	// Reserved resource fields describe this encoder and this batch; callers
+	// cannot override them through ResourceAttrs.
+	res["cudaotlp.schema_version"] = SchemaVersion
 	if err := checkAttrs(res); err != nil {
 		return nil, "", fmt.Errorf("cudaotlp: resource: %w", err)
 	}

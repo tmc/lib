@@ -59,3 +59,42 @@ func ExampleCandidateLineageSpan() {
 	// Output:
 	// kind=candidate promoted=true err=<nil>
 }
+
+func ExampleSpanKinds() {
+	fmt.Println(cudaotlp.SpanKinds()[0])
+	// Output: abba_jitter_comparison
+}
+
+func ExampleAttributeKeys() {
+	keys := cudaotlp.AttributeKeys()
+	fmt.Println(keys[0])
+	// Output: CUDARuntimeVersion
+}
+
+func ExampleValidAttributeKey() {
+	fmt.Println(cudaotlp.ValidAttributeKey("iket.bogus"))
+	fmt.Println(cudaotlp.ValidAttributeKey("iket.load.p99_ns"))
+	// Output:
+	// false
+	// true
+}
+
+func ExampleInspectExport() {
+	stats, err := cudaotlp.InspectExport([]cudaotlp.Span{
+		{Attrs: map[string]any{"span_kind": cudaotlp.SpanKindKernel}},
+	})
+	fmt.Println(stats.ByKind["kernel"], err)
+	// Output: 1 <nil>
+}
+
+func ExamplePrepareExport() {
+	spans := []cudaotlp.Span{
+		{TraceID: "trace", SpanID: "kernel", Start: 100, End: 200,
+			Attrs: map[string]any{"span_kind": cudaotlp.SpanKindKernel}},
+		{TraceID: "trace", SpanID: "warp", ParentID: "kernel", Start: 110, End: 150,
+			Attrs: map[string]any{"span_kind": cudaotlp.SpanKindIKETStage, "stage_name": "load"}},
+	}
+	compact, stats, err := cudaotlp.PrepareExport(spans, cudaotlp.ExportOptions{})
+	fmt.Println(len(compact), stats.Events, err)
+	// Output: 1 1 <nil>
+}

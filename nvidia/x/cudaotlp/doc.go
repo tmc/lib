@@ -39,6 +39,35 @@
 //     evaluations (candidate_id, parent_candidate_id, generation, eclass_id,
 //     enode, abba_delta_pct, aa_noise_pct, gate_status, promoted).
 //
+// # Continuous Export Budget
+//
+// [SchemaVersion], [SpanKinds], [AttributeKeys], and [ValidAttributeKey]
+// define the profiling vocabulary. [InspectExport] rejects unknown span kinds
+// and span/event attribute keys and reports per-kind counts and observed
+// cardinality. Legacy unprefixed keys remain registered for existing consumers;
+// new aggregation keys use the iket. prefix. General writers still accept
+// custom producer attributes without applying the profiling vocabulary.
+//
+// [PrepareExport] defaults to per-kernel, per-stage summary events instead of
+// individual warp spans. It retains exact device-duration totals, nearest-rank
+// min/p50/p99/max, skew, and straggler coordinates. Detailed stage events are
+// counted as iket.events_omitted; FullDetail retains them and every warp span.
+// Step, layer, and kernel spans are retained. The default cap is 32000 spans;
+// optional per-key cardinality limits reject the entire export on overflow.
+// Summary events count separately in [ExportStats], so span reduction does not
+// imply the same reduction in backend events or bytes.
+//
+// [ContinuousEventsPerMinute] proposes a shared target of 60000 events per
+// minute at both c=16 and c=64, with 30000 each for continuous sampling and the
+// flight recorder. These are planning allocations, not measured serving rates.
+// Export preparation does not meter wall-clock rate; continuous callers must
+// count spans plus events and enforce their share over time.
+//
+// OTLP resources carry cudaotlp.schema_version, cudaotlp.spans_emitted, and
+// cudaotlp.span_counts (a JSON object of per-kind counts). JSONL has no resource
+// envelope, so [WriteSpansJSONL] puts these batch fields on its first span.
+// Writers compute counts for the exported batch without changing the input.
+//
 // # Controls
 //
 // Any span or IKET stage range whose end timestamp precedes its start
