@@ -665,68 +665,93 @@ func decodeKernelBuffer(raw []byte, slot int, k egraphIKETKernel) ([]egraphTimin
 
 // decodeMegaBuffer decodes the buffer of one launch of m into its timing
 // and its stages'. Every CTA of every stage must record a range.
+//
+// A megakernel's buffer holds a range per warp of its grid, a million for
+// Llama-3.2-1B's head, so decodeMegaBuffer folds each into its stage's
+// timing as [iket.Ranges] reports it instead of decoding a [iket.Trace].
 func decodeMegaBuffer(raw []byte, m hopper.Megakernel) (egraphTiming, error) {
 	info, err := m.IKETLaunchInfo()
 	if err != nil {
 		return egraphTiming{}, err
 	}
+	grid, block := m.Grid()
+	warps := int(block[0] * block[1] * block[2] / 32)
 	stage := make(map[string]int, len(m.Stages))
+	t := egraphTiming{ctas: grid[0], stages: make([]egraphStageTiming, len(m.Stages))}
 	for i, st := range m.Stages {
 		if _, dup := stage[st.RegionName()]; dup {
 			return egraphTiming{}, fmt.Errorf("stages share the region name %s", st.RegionName())
 		}
 		stage[st.RegionName()] = i
+		t.stages[i] = egraphStageTiming{stage: i, durs: make([]uint64, 0, st.Blocks*warps)}
 	}
-	tr, err := iket.Decode(raw, info)
-	if err != nil {
-		return egraphTiming{}, err
-	}
-	if len(tr.Launches) != 1 {
-		return egraphTiming{}, fmt.Errorf("%d decoded launches, want 1", len(tr.Launches))
-	}
-	t := egraphTiming{stages: make([]egraphStageTiming, len(m.Stages))}
-	seen := make(map[int]bool)
-	for i := range t.stages {
-		t.stages[i].stage = i
-	}
-	for _, r := range tr.Launches[0].Ranges {
-		i, ok := stage[tr.StringTable[r.RangeNameIdx]]
+	seen := make([]bool, grid[0])
+	nseen, ranges := 0, 0
+	err = iket.Ranges(raw, info, func(r iket.Range, name string, loc iket.Location) error {
+		i, ok := stage[name]
 		if !ok {
-			return egraphTiming{}, fmt.Errorf("range %q names no stage", tr.StringTable[r.RangeNameIdx])
+			return fmt.Errorf("range %q names no stage", name)
 		}
-		cta := tr.LocationTable[r.PrimaryLocIdx()].CTAID[0]
-		if st := m.Stages[i]; cta < st.BlockBase || cta >= st.BlockBase+st.Blocks {
-			return egraphTiming{}, fmt.Errorf("stage %s range on cta %d outside its blocks", st.Name, cta)
+		cta := loc.CTAID[0]
+		if st := m.Stages[i]; cta < st.BlockBase || cta >= st.BlockBase+st.Blocks || cta >= len(seen) {
+			return fmt.Errorf("stage %s range on cta %d outside its blocks", st.Name, cta)
 		}
-		seen[cta] = true
+		if !seen[cta] {
+			seen[cta] = true
+			nseen++
+		}
 		s := &t.stages[i]
 		if len(s.durs) == 0 || r.StartTs < s.start {
 			s.start = r.StartTs
 		}
 		s.end = max(s.end, r.EndTs)
 		s.durs = append(s.durs, r.EndTs-r.StartTs)
-		if len(t.durs) == 0 || r.StartTs < t.start {
+		if ranges == 0 || r.StartTs < t.start {
 			t.start = r.StartTs
 		}
+		ranges++
 		t.end = max(t.end, r.EndTs)
 		t.skew = max(t.skew, r.StartTs) // the latest start, until below
-		t.durs = append(t.durs, r.EndTs-r.StartTs)
+		return nil
+	})
+	if err != nil {
+		return egraphTiming{}, err
 	}
 	t.skew -= t.start
-	grid, block := m.Grid()
-	t.ctas = grid[0]
-	if len(seen) != t.ctas {
-		return egraphTiming{}, fmt.Errorf("%d of %d ctas recorded", len(seen), t.ctas)
+	if nseen != t.ctas {
+		return egraphTiming{}, fmt.Errorf("%d of %d ctas recorded", nseen, t.ctas)
 	}
-	warps := int(block[0] * block[1] * block[2] / 32)
 	for i := range t.stages {
 		if n, want := len(t.stages[i].durs), m.Stages[i].Blocks*warps; n != want {
 			return egraphTiming{}, fmt.Errorf("stage %s: %d ranges, want one per warp of %d", m.Stages[i].Name, n, want)
 		}
 		slices.Sort(t.stages[i].durs)
 	}
-	slices.Sort(t.durs)
+	t.durs = make([]uint64, 0, grid[0]*warps)
+	for _, s := range t.stages {
+		t.durs = mergeSorted(t.durs, s.durs)
+	}
 	return t, nil
+}
+
+// mergeSorted returns the sorted merge of sorted slices a and b, reusing
+// a's array when it has room for both.
+func mergeSorted(a, b []uint64) []uint64 {
+	n := len(a)
+	a = slices.Grow(a, len(b))[:n+len(b)]
+	// Merge from the back, so that a's elements move only into slots the
+	// merge has already passed.
+	i, j := n-1, len(b)-1
+	for k := len(a) - 1; j >= 0; k-- {
+		if i >= 0 && a[i] > b[j] {
+			a[k] = a[i]
+			i--
+		} else {
+			a[k] = b[j]
+			j--
+		}
+	}
+	return a
 }
 
 // spans returns the spans of decode step step at position pos: a step span,
