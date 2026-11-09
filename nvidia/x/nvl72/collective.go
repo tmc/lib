@@ -9,21 +9,6 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
-// BF16Bits returns the bfloat16 encoding of f, rounded to nearest even.
-func BF16Bits(f float32) uint16 {
-	u := math.Float32bits(f)
-	if u&0x7fffffff > 0x7f800000 {
-		return 0x7fc0 | uint16(u>>16)&0x8000
-	}
-	u += 0x7fff + (u>>16)&1
-	return uint16(u >> 16)
-}
-
-// FromBF16Bits decodes a 16-bit bfloat16 bit pattern to float32.
-func FromBF16Bits(b uint16) float32 {
-	return math.Float32frombits(uint32(b) << 16)
-}
-
 // Prelude is the standalone device prelude required by emitted NVL72 and
 // NVLink collective translation units.
 const Prelude = `#ifndef EG_PRELUDE

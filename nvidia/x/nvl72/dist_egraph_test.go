@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/egraph"
 )
@@ -246,14 +247,14 @@ func multimemRMSNormRef(sym [][]uint16, res, w []uint16, rows, cols int, eps flo
 				idx := i*cols + j
 				var s float32
 				for q := range sym {
-					s += FromBF16Bits(sym[q][idx])
+					s += cudadtype.BF16frombits(sym[q][idx])
 				}
-				h[j] = float64(FromBF16Bits(BF16Bits(s))) + float64(FromBF16Bits(res[r*rows*cols+idx]))
+				h[j] = float64(cudadtype.BF16frombits(cudadtype.BF16bits(s))) + float64(cudadtype.BF16frombits(res[r*rows*cols+idx]))
 				sq += h[j] * h[j]
 			}
 			inv := 1 / math.Sqrt(sq/float64(cols)+float64(eps))
 			for j := range cols {
-				out[r][i*cols+j] = h[j] * inv * float64(FromBF16Bits(w[r*cols+j]))
+				out[r][i*cols+j] = h[j] * inv * float64(cudadtype.BF16frombits(w[r*cols+j]))
 			}
 		}
 	}
@@ -271,7 +272,7 @@ func TestMultimemRMSNormKernelHostEmu(t *testing.T) {
 	bf := func(n int) []uint16 {
 		v := make([]uint16, n)
 		for i := range v {
-			v[i] = BF16Bits(float32(rng.NormFloat64()))
+			v[i] = cudadtype.BF16bits(float32(rng.NormFloat64()))
 		}
 		return v
 	}

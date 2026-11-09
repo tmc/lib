@@ -182,7 +182,7 @@ func TestNVL72WideEP(t *testing.T) {
 				}
 				u16 := make([]uint16, len(vals))
 				for i, v := range vals {
-					u16[i] = BF16Bits(float32(v))
+					u16[i] = cudadtype.BF16bits(float32(v))
 				}
 				return u16Bytes(u16)
 			}
@@ -289,15 +289,15 @@ func TestNVL72WideEP(t *testing.T) {
 				gotRes := bytesU16(res["residual_out"])
 				gotNorm := bytesU16(res["norm_out"])
 				for i := range wantResOut {
-					wResBits := BF16Bits(float32(wantResOut[i]))
+					wResBits := cudadtype.BF16bits(float32(wantResOut[i]))
 					if gotRes[i] != wResBits {
 						t.Fatalf("residual_out[%d] = %#04x (%v), want %#04x (%v)",
-							i, gotRes[i], FromBF16Bits(gotRes[i]), wResBits, float32(wantResOut[i]))
+							i, gotRes[i], cudadtype.BF16frombits(gotRes[i]), wResBits, float32(wantResOut[i]))
 					}
-					wNormBits := BF16Bits(float32(wantNormOut[i]))
+					wNormBits := cudadtype.BF16bits(float32(wantNormOut[i]))
 					if gotNorm[i] != wNormBits {
 						t.Fatalf("norm_out[%d] = %#04x (%v), want %#04x (%v)",
-							i, gotNorm[i], FromBF16Bits(gotNorm[i]), wNormBits, float32(wantNormOut[i]))
+							i, gotNorm[i], cudadtype.BF16frombits(gotNorm[i]), wNormBits, float32(wantNormOut[i]))
 					}
 				}
 			}

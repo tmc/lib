@@ -147,7 +147,7 @@ func TestAllReduceResidualRMSNorm(t *testing.T) {
 				}
 				u16 := make([]uint16, len(vals))
 				for i, v := range vals {
-					u16[i] = BF16Bits(float32(v))
+					u16[i] = cudadtype.BF16bits(float32(v))
 				}
 				return u16Bytes(u16)
 			}
@@ -201,15 +201,15 @@ func TestAllReduceResidualRMSNorm(t *testing.T) {
 				gotRes := bytesU16(resOutBytes)
 				gotNorm := bytesU16(normOutBytes)
 				for i := range wantRes {
-					wResBits := BF16Bits(float32(wantRes[i]))
+					wResBits := cudadtype.BF16bits(float32(wantRes[i]))
 					if gotRes[i] != wResBits {
 						t.Fatalf("residual_out[%d] = %#04x (%v), want %#04x (%v)",
-							i, gotRes[i], FromBF16Bits(gotRes[i]), wResBits, float32(wantRes[i]))
+							i, gotRes[i], cudadtype.BF16frombits(gotRes[i]), wResBits, float32(wantRes[i]))
 					}
-					wNormBits := BF16Bits(float32(wantNorm[i]))
+					wNormBits := cudadtype.BF16bits(float32(wantNorm[i]))
 					if gotNorm[i] != wNormBits {
 						t.Fatalf("norm_out[%d] = %#04x (%v), want %#04x (%v)",
-							i, gotNorm[i], FromBF16Bits(gotNorm[i]), wNormBits, float32(wantNorm[i]))
+							i, gotNorm[i], cudadtype.BF16frombits(gotNorm[i]), wNormBits, float32(wantNorm[i]))
 					}
 				}
 			}
@@ -289,7 +289,7 @@ func TestNVLinkMoECombine(t *testing.T) {
 				}
 				u16 := make([]uint16, len(vals))
 				for i, v := range vals {
-					u16[i] = BF16Bits(float32(v))
+					u16[i] = cudadtype.BF16bits(float32(v))
 				}
 				return u16Bytes(u16)
 			}
@@ -331,10 +331,10 @@ func TestNVLinkMoECombine(t *testing.T) {
 			} else {
 				got := bytesU16(outBytes)
 				for i, w := range wantOut {
-					wantBits := BF16Bits(float32(w))
+					wantBits := cudadtype.BF16bits(float32(w))
 					if got[i] != wantBits {
 						t.Fatalf("out[%d] = %#04x (%v), want %#04x (%v)",
-							i, got[i], FromBF16Bits(got[i]), wantBits, float32(w))
+							i, got[i], cudadtype.BF16frombits(got[i]), wantBits, float32(w))
 					}
 				}
 			}
