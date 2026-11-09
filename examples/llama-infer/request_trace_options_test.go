@@ -234,3 +234,16 @@ func TestRequestTraceSharedFileBudget(t *testing.T) {
 		t.Fatal("shared budget suppression lost")
 	}
 }
+
+func TestRequestTraceHeaderReflectsLandedDefault(t *testing.T) {
+	for _, header := range []string{"iket", "iket;level=exemplar", "iket=sub;level=kernel"} {
+		opts, ok := parseRequestTraceOptions(header)
+		if !ok {
+			t.Fatal(header)
+		}
+		roundTrip, ok := parseRequestTraceOptions(opts.headerValue())
+		if !ok || roundTrip.Level != opts.Level || roundTrip.SubStages != opts.SubStages {
+			t.Fatalf("header %q changed options: %+v -> %+v", header, opts, roundTrip)
+		}
+	}
+}

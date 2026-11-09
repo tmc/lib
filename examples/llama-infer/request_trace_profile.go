@@ -89,7 +89,7 @@ func filterRequestTrace(input []cudaotlp.Span, o IKETTraceOptions) ([]cudaotlp.S
 		}
 		scoped = append(scoped, s)
 	}
-	if o.Level != "exemplar" {
+	if o.Level != IKETLevelExemplar {
 		return scoped, nil
 	}
 	aggregated, _, err := cudaotlp.PrepareExport(scoped, cudaotlp.ExportOptions{MaxSpans: len(scoped) + 1})
@@ -178,7 +178,7 @@ func (o IKETTraceOptions) headerValue() string {
 	if o.SubStages {
 		value = "iket=sub"
 	}
-	if o.Level != "exemplar" {
+	if o.Level != IKETLevelAllWarps {
 		value += ";level=" + o.Level
 	}
 	if o.HasLayerFilter {

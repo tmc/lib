@@ -38,6 +38,7 @@ const (
 //	X-Llama-Trace: iket=sub;level=all_warps;layers=0-3;max_spans=32000
 //	tracestate: iket=level:all_warps;layers:0-3;sub_stages:1
 type IKETTraceOptions struct {
+	// StepPhase and DecodeSteps select runtime request steps; an empty phase keeps all.
 	StepPhase      string `json:"step_phase,omitempty"`
 	DecodeSteps    int    `json:"decode_steps,omitempty"`
 	Level          string `json:"level"`
