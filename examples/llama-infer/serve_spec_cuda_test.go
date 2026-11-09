@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 	"time"
 
@@ -57,6 +56,7 @@ func TestServeSpecNgramGreedyParity(t *testing.T) {
 		"User: Say OK and end your answer.\nAssistant: OK",
 	}
 	var reference [][]int32
+	var referenceRanks []map[int]specTokenRanking
 	for _, k := range []int{0, 3} {
 		manager, err := servesettings.New(servesettings.Options{Bootstrap: map[string]any{"serve.spec_ngram": k, "serve.cublaslt_autotune": false, "serve.max_active": 1, "serve.weight_dtype": cfg.Precision}})
 		if err != nil {
@@ -68,6 +68,10 @@ func TestServeSpecNgramGreedyParity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if err := backend.step.setScaleLogits(true); err != nil {
+			backend.Close()
+			t.Fatal(err)
+		}
 		if err := backend.setSettings(manager); err != nil {
 			backend.Close()
 			t.Fatal(err)
@@ -77,7 +81,8 @@ func TestServeSpecNgramGreedyParity(t *testing.T) {
 			backend.Close()
 			t.Fatal(err)
 		}
-		scheduler, err := continuousbatch.New(backend, continuousbatch.Config{MaxActive: 1, MaxQueue: 4, MaxBatch: 1, TokenBuffer: 256, PrefillWorkers: 1})
+		observed := &specParityBackend{serveBackend: backend}
+		scheduler, err := continuousbatch.New(observed, continuousbatch.Config{MaxActive: 1, MaxQueue: 4, MaxBatch: 1, TokenBuffer: 256, PrefillWorkers: 1})
 		if err != nil {
 			backend.Close()
 			t.Fatal(err)
@@ -123,10 +128,22 @@ func TestServeSpecNgramGreedyParity(t *testing.T) {
 			if minimum == 0 {
 				t.Logf("EOS arm K=%d min_tokens=0 generated=%d eos_observed=%v", k, len(ids), len(ids) > 0 && backend.cfg.IsEOS(ids[len(ids)-1]))
 			}
+			observed.mu.Lock()
+			ranks := observed.rankings[prompt[:8]]
+			observed.mu.Unlock()
 			if k == 0 {
 				reference = append(reference, ids)
-			} else if !slices.Equal(ids, reference[i]) {
-				t.Errorf("prompt %d: speculative IDs %v differ from serial greedy %v", i, ids, reference[i])
+				referenceRanks = append(referenceRanks, ranks)
+			} else {
+				first, compareErr := specFirstDivergence(reference[i], ids, referenceRanks[i], ranks)
+				if compareErr != nil {
+					scheduler.Close()
+					backend.Close()
+					t.Fatalf("prompt %d parity: %v", i, compareErr)
+				}
+				if first >= 0 {
+					t.Logf("prompt %d first_divergence=%d serial=%+v speculative=%+v; near-tie, suffix not compared", i, first, referenceRanks[i][first], ranks[first])
+				}
 			}
 		}
 		if err := scheduler.Close(); err != nil {
