@@ -6,11 +6,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
 	"github.com/tmc/lib/examples/internal/inferbench"
+	"github.com/tmc/lib/examples/internal/servesettings"
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudakv"
 )
 
@@ -96,23 +99,171 @@ type cudaPrefixHold struct {
 // work, and waiting to gather more would only delay it.
 const servingBatchWait = 0
 
-// servingFreeMemory returns the engine device's free memory, or zero if it
-// is unknown. The engine's weights are already resident, so this is what
-// the serving slots and step can use.
-func servingFreeMemory(engine *ModelEngine) int64 {
+// servingProbeSeq is the context length of the serve steps
+// servingDeviceMemory builds to measure the step's own allocations.
+const servingProbeSeq = 512
+
+// servingDeviceMemory measures each device the serve step will use: the
+// free memory with the weights resident, and what the step allocates there
+// besides KV cache. See measureServeStep for how it sizes the step.
+//
+// A tensor_parallel=2 step frees the unsharded weights on the engine's
+// device and uploads a half to each rank's device. The measurement counts
+// the freed weights as free on the engine's device and charges each rank's
+// half to its device's step. release keeps the peer device's context,
+// which the measurement counts, until the serving backend holds it; call
+// release after building the backend.
+//
+// An engine without a CUDA device reports no devices. A failure to read
+// free memory or to build a step is an error, not an unbounded size.
+func servingDeviceMemory(engine *ModelEngine, cfg Config, snapshot *servesettings.Snapshot) (mem []deviceMemory, release func(), err error) {
+	release = func() {}
 	if engine == nil || engine.dev == nil {
-		return 0
+		return nil, release, nil
 	}
+	perSlot := kvBytesPerSlot(cfg)
+	free, err := deviceFree(engine.dev)
+	if err != nil {
+		return nil, release, err
+	}
+	w := engine.weights
+	if w == nil || w.DType() != WeightBF16 {
+		// The fp8 batch backend does not use the serve step.
+		return []deviceMemory{{Ordinal: engine.dev.Ordinal(), Free: free, PerSlot: perSlot}}, release, nil
+	}
+	if snapshot.Model.TensorParallel != 2 {
+		step, err := measureServeStep(engine.dev, w, engine.mCfg, snapshot)
+		if err != nil {
+			return nil, release, err
+		}
+		return []deviceMemory{{Ordinal: engine.dev.Ordinal(), Free: free, Step: step, PerSlot: perSlot}}, release, nil
+	}
+
+	sharded, err := tpShardModelConfig(engine.mCfg, 2)
+	if err != nil {
+		return nil, release, err
+	}
+	rank, err := measureServeStep(engine.dev, shardProbeWeights(w, sharded), sharded, snapshot)
+	if err != nil {
+		return nil, release, err
+	}
+	half := int64(w.WeightBytes()) / 2
+	free += 2 * half
+	count, err := cuda.DeviceCount()
+	if err != nil {
+		return nil, release, fmt.Errorf("device count: %w", err)
+	}
+	if count < 2 {
+		// Both ranks share the engine's device.
+		return []deviceMemory{{Ordinal: engine.dev.Ordinal(), Free: free, Step: 2 * (rank + half), PerSlot: perSlot}}, release, nil
+	}
+	// The ordinal newServeTPStep picks for rank 1.
+	peerOrd := 1
+	if engine.dev.Ordinal() == 1 {
+		peerOrd = 0
+	}
+	peer, err := cuda.NewDevice(peerOrd)
+	if err != nil {
+		return nil, release, fmt.Errorf("open peer device %d: %w", peerOrd, err)
+	}
+	peerFree, err := deviceFree(peer)
+	if err != nil {
+		_ = peer.Close()
+		return nil, release, err
+	}
+	// Each rank holds half the key and value heads.
+	return []deviceMemory{
+		{Ordinal: engine.dev.Ordinal(), Free: free, Step: rank + half, PerSlot: perSlot / 2},
+		{Ordinal: peerOrd, Free: peerFree, Step: rank + half, PerSlot: perSlot / 2},
+	}, func() { _ = peer.Close() }, nil
+}
+
+// measureServeStep returns what a serve step of cfg allocates on dev
+// besides KV cache, including its lazily allocated prefix-cache pool.
+// A full probe step would copy every layer's weights, which need not fit
+// beside the model, so it builds one-slot steps of one and two layers,
+// servingProbeSeq positions each, and extrapolates: the step's
+// allocations are either per layer or fixed.
+func measureServeStep(dev *cuda.Device, w *GPUModelWeights, cfg ModelConfig, snapshot *servesettings.Snapshot) (int64, error) {
+	probe := *snapshot
+	probe.Model.TensorParallel = 1
+	probe.Compiler.CUBLASLtAutotune = false
+	var bytes [2]int64
+	for i, layers := range []int{1, 2} {
+		pw := *w
+		pw.Layers = w.Layers[:layers]
+		pc := cfg
+		pc.NumHiddenLayers = layers
+		pc.MaxSeqLen = min(cfg.MaxSeqLen, servingProbeSeq)
+		before, err := deviceFree(dev)
+		if err != nil {
+			return 0, err
+		}
+		step, err := newServeStepWithSettings(dev, nil, &pw, pc, 1, &probe)
+		if err != nil {
+			return 0, fmt.Errorf("build a %d-layer measurement serve step with %.2f GiB free: %w", layers, float64(before)/(1<<30), err)
+		}
+		after, err := deviceFree(dev)
+		if cerr := step.close(); err == nil && cerr != nil {
+			err = fmt.Errorf("close the measurement serve step: %w", cerr)
+		}
+		if err != nil {
+			return 0, err
+		}
+		bytes[i] = before - after - serveKVBytes(pc, 1)
+	}
+	perLayer := max(0, bytes[1]-bytes[0])
+	step := bytes[0] + int64(cfg.NumHiddenLayers-1)*perLayer
+	// The prefix-cache pool holds servePrefixPoolBlocks blocks of every
+	// layer's keys and values.
+	block := cfg
+	block.MaxSeqLen = servePrefixBlockTokens
+	pool := int64(servePrefixPoolBlocks) * serveKVBytes(block, 1)
+	return max(0, step) + pool, nil
+}
+
+// serveKVBytes returns the bytes of keys and values a serve step of cfg
+// allocates for slots sequences.
+func serveKVBytes(cfg ModelConfig, slots int) int64 {
+	kvDim := cfg.NumKeyValueHeads * cfg.HeadDim()
+	// Keys and values, two bytes each.
+	return 2 * int64(slots) * int64(cfg.NumHiddenLayers) * int64(cfg.MaxSeqLen) * int64(kvDim) * 2
+}
+
+// shardProbeWeights returns a view of w shaped like one rank of a
+// tensor_parallel=2 shard with config sharded, for measureServeStep: its
+// sharded projections are prefixes of w's, not the rank's rows. It
+// allocates nothing and must not be freed.
+func shardProbeWeights(w *GPUModelWeights, sharded ModelConfig) *GPUModelWeights {
+	h, hd, inter := sharded.HiddenSize, sharded.HeadDim(), sharded.IntermediateSize
+	qDim, kvDim := sharded.NumAttentionHeads*hd, sharded.NumKeyValueHeads*hd
+	prefix := func(s WeightSlice, n int) WeightSlice {
+		s.half, s.elems = s.half.Slice(0, n), n
+		return s
+	}
+	v := *w
+	v.arena = nil
+	v.Layers = slices.Clone(w.Layers)
+	for i := range v.Layers {
+		l := &v.Layers[i]
+		l.WQ, l.WK, l.WV = prefix(l.WQ, qDim*h), prefix(l.WK, kvDim*h), prefix(l.WV, kvDim*h)
+		l.WGate, l.WUp = prefix(l.WGate, inter*h), prefix(l.WUp, inter*h)
+	}
+	return &v
+}
+
+// deviceFree returns d's free memory.
+func deviceFree(d *cuda.Device) (int64, error) {
 	var free uint
-	err := engine.dev.WithContext(func() error {
+	err := d.WithContext(func() error {
 		var err error
 		free, _, err = driver.MemGetInfo()
 		return err
 	})
 	if err != nil {
-		return 0
+		return 0, fmt.Errorf("device %d free memory: %w", d.Ordinal(), err)
 	}
-	return int64(free)
+	return int64(free), nil
 }
 
 func newPlatformServingBackend(engine *ModelEngine, cfg Config, capacity int) (servingBackend, error) {

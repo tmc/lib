@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"log"
 	"net"
 	"net/http"
 	"net/http/pprof"
@@ -323,9 +324,30 @@ const servingSequences = 64
 // maxDefaultKVBytes caps the KV cache of the default slot count.
 const maxDefaultKVBytes = 16 << 30
 
-// servingMemoryReserve is the device memory slot sizing leaves free for the
-// serving step's activations, logits, CUDA graphs and libraries.
+// servingMemoryReserve is the device memory slot sizing leaves free on
+// each device beyond the serve step, for what the server allocates after
+// building it: CUDA graphs, cuBLASLt workspaces and request-trace rings.
 const servingMemoryReserve = 1 << 30
+
+// A deviceMemory is the memory serving slots can use on one device.
+type deviceMemory struct {
+	Ordinal int
+	// Free is the device's free memory with the weights resident, plus
+	// any weights the serve step frees when it shards them.
+	Free    int64
+	Step    int64 // what the serve step allocates besides KV cache
+	PerSlot int64 // the KV cache of one slot
+}
+
+// measureServingMemory is servingDeviceMemory; tests replace it.
+var measureServingMemory = servingDeviceMemory
+
+// String describes m for the startup log.
+func (m deviceMemory) String() string {
+	const gib = 1 << 30
+	return fmt.Sprintf("device %d: %.2f GiB free, serve step %.2f GiB, %.2f GiB KV per slot",
+		m.Ordinal, float64(m.Free)/gib, float64(m.Step)/gib, float64(m.PerSlot)/gib)
+}
 
 // kvBytesPerSlot returns the bytes of bfloat16 keys and values one serving
 // slot of cfg.MaxSeqLen positions holds, or 0 if cfg has no model shape.
@@ -369,34 +391,44 @@ func effectiveServingSequences(cfg Config) (int, error) {
 }
 
 // servingSlots returns the serving slot count for cfg: the configured
-// count, or the default fitted to cfg.freeMemory.
+// count, or the default fitted to cfg.deviceMemory.
 func servingSlots(cfg Config) (int, error) {
 	slots, err := effectiveServingSequences(cfg)
 	if err != nil {
 		return 0, err
 	}
-	return fitServingSlots(cfg, slots, cfg.freeMemory)
+	return fitServingSlots(cfg, slots, cfg.deviceMemory)
 }
 
-// fitServingSlots returns how many of slots fit free bytes of device
-// memory after servingMemoryReserve. A default slot count shrinks to fit;
-// an explicit -serve-slots that does not fit is an error. A free of zero
-// is unknown and fits anything.
-func fitServingSlots(cfg Config, slots int, free int64) (int, error) {
-	per := kvBytesPerSlot(cfg)
-	if free <= 0 || per <= 0 || int64(slots)*per <= free-servingMemoryReserve {
+// fitServingSlots returns how many of slots fit every device in mem, after
+// the serve step and servingMemoryReserve. A default slot count shrinks to
+// fit; an explicit -serve-slots that does not fit is an error. No devices
+// means the memory is unknown, as with Metal's shared memory, and fits
+// anything.
+func fitServingSlots(cfg Config, slots int, mem []deviceMemory) (int, error) {
+	fit := slots
+	var tight deviceMemory
+	for _, m := range mem {
+		if m.PerSlot <= 0 {
+			continue
+		}
+		if n := int(max(0, m.Free-m.Step-servingMemoryReserve) / m.PerSlot); n < fit {
+			fit, tight = n, m
+		}
+	}
+	if fit == slots {
 		return slots, nil
 	}
-	fit := int(max(0, free-servingMemoryReserve) / per)
 	const gib = 1 << 30
-	avail := float64(free-servingMemoryReserve) / gib
+	where := fmt.Sprintf("device %d has %.1f GiB free and needs %.1f GiB of it for the serve step and 1 GiB in reserve",
+		tight.Ordinal, float64(tight.Free)/gib, float64(tight.Step)/gib)
 	if fit < 1 {
-		return 0, fmt.Errorf("one serving slot needs %.1f GiB of KV cache at -max-seq-len %d, but %.1f GiB of device memory is free beyond a 1 GiB reserve; lower -max-seq-len",
-			float64(per)/gib, cfg.MaxSeqLen, avail)
+		return 0, fmt.Errorf("one serving slot needs %.1f GiB of KV cache at -max-seq-len %d, but %s; lower -max-seq-len",
+			float64(tight.PerSlot)/gib, cfg.MaxSeqLen, where)
 	}
 	if servingSlotOverride(cfg) != 0 {
-		return 0, fmt.Errorf("-serve-slots %d needs %.1f GiB of KV cache at -max-seq-len %d, but %.1f GiB of device memory is free beyond a 1 GiB reserve; use -serve-slots %d or lower -max-seq-len",
-			slots, float64(int64(slots)*per)/gib, cfg.MaxSeqLen, avail, fit)
+		return 0, fmt.Errorf("-serve-slots %d needs %.1f GiB of KV cache at -max-seq-len %d, but %s; use -serve-slots %d or lower -max-seq-len",
+			slots, float64(int64(slots)*tight.PerSlot)/gib, cfg.MaxSeqLen, where, fit)
 	}
 	return fit, nil
 }
@@ -411,11 +443,28 @@ func NewTelemetryServer(engine *ModelEngine, cfg Config) *TelemetryServer {
 		requestScheduler: newRequestSlotScheduler(1),
 		prefixState:      newServePrefixCacheState(servePrefixPoolBlocks, 0),
 	}
+	// Slot sizing measures the devices the serve step will use, and which
+	// those are depends on the settings, so measure with provisional ones.
+	var release func()
 	if engine != nil {
-		cfg.freeMemory = servingFreeMemory(engine)
-		s.cfg.freeMemory = cfg.freeMemory
+		var provisional *servesettings.Manager
+		provisional, s.continuousInitErr = newRuntimeSettings(cfg)
+		if s.continuousInitErr == nil {
+			var mem []deviceMemory
+			mem, release, s.continuousInitErr = measureServingMemory(engine, cfg, provisional.Snapshot())
+			if s.continuousInitErr != nil {
+				s.continuousInitErr = fmt.Errorf("measure serving memory: %w", s.continuousInitErr)
+			}
+			cfg.deviceMemory, s.cfg.deviceMemory = mem, mem
+		}
 	}
-	s.settings, s.continuousInitErr = newRuntimeSettings(cfg)
+	if release != nil {
+		// Peer devices stay open until the serving backend holds them.
+		defer release()
+	}
+	if s.continuousInitErr == nil {
+		s.settings, s.continuousInitErr = newRuntimeSettings(cfg)
+	}
 	if s.continuousInitErr == nil && s.settings.Snapshot().Model.SpecNgram > 0 && runtime.GOOS != "linux" {
 		s.continuousInitErr = fmt.Errorf("spec-ngram requires CUDA serving on linux")
 	}
@@ -427,6 +476,9 @@ func NewTelemetryServer(engine *ModelEngine, cfg Config) *TelemetryServer {
 	slots, slotErr := servingSlots(cfg)
 	if slotErr != nil && s.continuousInitErr == nil {
 		s.continuousInitErr = fmt.Errorf("configure serving slots: %w", slotErr)
+	}
+	if slotErr == nil && len(cfg.deviceMemory) > 0 {
+		log.Printf("serving slots: %d at -max-seq-len %d; %v", slots, cfg.MaxSeqLen, cfg.deviceMemory)
 	}
 	if s.settings != nil && slotErr == nil {
 		s.settings.SetTransition(hostSettingsTransitionForCapacity(slots))

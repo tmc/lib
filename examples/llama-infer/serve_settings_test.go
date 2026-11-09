@@ -349,7 +349,10 @@ func TestSettingsMaxActiveFitsFreeMemory(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := Llama3_2_1BConfig("")
-			cfg.MaxSeqLen, cfg.ServeSlots, cfg.Settings, cfg.freeMemory = 131072, tt.slots, tt.settings, tt.free
+			cfg.MaxSeqLen, cfg.ServeSlots, cfg.Settings = 131072, tt.slots, tt.settings
+			if tt.free != 0 {
+				cfg.deviceMemory = []deviceMemory{{Free: tt.free, PerSlot: kvBytesPerSlot(cfg)}}
+			}
 			m, err := newRuntimeSettings(cfg)
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {

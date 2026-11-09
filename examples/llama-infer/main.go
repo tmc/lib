@@ -53,10 +53,10 @@ type Config struct {
 	ServeMode bool
 	// ServeSlots overrides the continuous serving slot count when nonzero.
 	ServeSlots int
-	// freeMemory is the device memory free after the weights load, or 0
-	// if unknown. The default slot count, and with it the default
+	// deviceMemory is the memory serving slots can use on each device,
+	// or nil if unknown. The default slot count, and with it the default
 	// serve.max_active, shrinks to fit it.
-	freeMemory int64
+	deviceMemory []deviceMemory
 	// ServeStepLogPath writes per-step JSONL telemetry records when non-empty.
 	ServeStepLogPath string
 	// ServeBurstPrefillTokens overrides the initial prefill-only budget.

@@ -18,6 +18,7 @@ import (
 
 	"github.com/tmc/lib/apple/x/metal/egraph"
 	"github.com/tmc/lib/apple/x/metal/metalprof"
+	"github.com/tmc/lib/examples/internal/servesettings"
 )
 
 func TestLoadDashboardJS(t *testing.T) {
@@ -497,30 +498,40 @@ func TestServingSlots(t *testing.T) {
 	}
 	llama8B := Llama3_8BConfig("")
 	llama8B.MaxSeqLen = 131072
+	// device describes one device with free bytes and a serve step of
+	// step bytes, holding perSlot bytes of KV per slot.
+	device := func(ordinal int, free, step, perSlot int64) deviceMemory {
+		return deviceMemory{Ordinal: ordinal, Free: free, Step: step, PerSlot: perSlot}
+	}
+	const kv1B = 4 * gib // Llama-3.2-1B at 131072
 	tests := []struct {
 		name    string
 		cfg     Config
-		free    int64 // zero is unknown
+		mem     []deviceMemory // nil is unknown
 		want    int
 		wantErr string // a substring of the error
 	}{
 		{name: "short context takes every slot", cfg: llama1B(2048, 0), want: servingSequences},
 		{name: "128k default capped by 16 GiB", cfg: llama1B(131072, 0), want: 4},
-		{name: "128k default fits free memory", cfg: llama1B(131072, 0), free: 20 * gib, want: 4},
-		{name: "128k default shrinks to free memory", cfg: llama1B(131072, 0), free: 14 * gib, want: 3},
-		{name: "128k on a 24 GB card at the reserve edge", cfg: llama1B(131072, 0), free: 13*gib - 1, want: 2},
-		{name: "explicit slots that fit", cfg: llama1B(131072, 3), free: 14 * gib, want: 3},
-		{name: "explicit slots that do not fit", cfg: llama1B(131072, 8), free: 14 * gib, wantErr: "use -serve-slots 3"},
-		{name: "explicit slots, free unknown", cfg: llama1B(131072, 8), want: 8},
-		{name: "no slot fits", cfg: llama1B(131072, 0), free: 4 * gib, wantErr: "one serving slot needs 4.0 GiB"},
-		{name: "8B at 128k keeps one slot", cfg: llama8B, free: 80 * gib, want: 1},
+		{name: "128k default fits free memory", cfg: llama1B(131072, 0), mem: []deviceMemory{device(0, 20*gib, 0, kv1B)}, want: 4},
+		{name: "128k default shrinks to free memory", cfg: llama1B(131072, 0), mem: []deviceMemory{device(0, 14*gib, 0, kv1B)}, want: 3},
+		{name: "128k on a 24 GB card at the reserve edge", cfg: llama1B(131072, 0), mem: []deviceMemory{device(0, 13*gib-1, 0, kv1B)}, want: 2},
+		{name: "serve step counts", cfg: llama1B(131072, 0), mem: []deviceMemory{device(0, 14*gib, 2*gib, kv1B)}, want: 2},
+		{name: "explicit slots that fit", cfg: llama1B(131072, 3), mem: []deviceMemory{device(0, 14*gib, 0, kv1B)}, want: 3},
+		{name: "explicit slots that do not fit", cfg: llama1B(131072, 8), mem: []deviceMemory{device(0, 14*gib, 0, kv1B)}, wantErr: "use -serve-slots 3"},
+		{name: "explicit slots, memory unknown", cfg: llama1B(131072, 8), want: 8},
+		{name: "no slot fits", cfg: llama1B(131072, 0), mem: []deviceMemory{device(0, 4*gib, 0, kv1B)}, wantErr: "one serving slot needs 4.0 GiB"},
+		{name: "no slot fits beside the step", cfg: llama1B(131072, 0), mem: []deviceMemory{device(0, 6*gib, 2*gib, kv1B)}, wantErr: "needs 2.0 GiB of it for the serve step"},
+		{name: "8B at 128k keeps one slot", cfg: llama8B, mem: []deviceMemory{device(0, 80*gib, 0, 16*gib)}, want: 1},
+		{name: "tensor parallel takes the tighter device", cfg: llama1B(131072, 0), mem: []deviceMemory{device(0, 9*gib, 2*gib, kv1B/2), device(1, 20*gib, 2*gib, kv1B/2)}, want: 3},
+		{name: "tensor parallel names the tighter device", cfg: llama1B(131072, 8), mem: []deviceMemory{device(0, 20*gib, 2*gib, kv1B/2), device(1, 5*gib, 2*gib, kv1B/2)}, wantErr: "device 1 has 5.0 GiB free"},
 		{name: "slots out of range", cfg: llama1B(2048, servingSequences+1), wantErr: "out of range"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := effectiveServingSequences(tt.cfg)
 			if err == nil {
-				got, err = fitServingSlots(tt.cfg, got, tt.free)
+				got, err = fitServingSlots(tt.cfg, got, tt.mem)
 			}
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
@@ -541,5 +552,51 @@ func TestKVBytesPerSlot(t *testing.T) {
 	// 16 layers, 8 key heads of 64, keys and values, 2 bytes each.
 	if got, want := kvBytesPerSlot(cfg), int64(4<<30); got != want {
 		t.Errorf("kvBytesPerSlot(Llama-3.2-1B at 131072) = %d, want %d", got, want)
+	}
+}
+
+// TestNewTelemetryServerFitsMeasuredMemory checks that the server sizes
+// its slots, and the default serve.max_active, to the measured device
+// memory, and refuses to serve when the measurement fails.
+func TestNewTelemetryServerFitsMeasuredMemory(t *testing.T) {
+	const gib = 1 << 30
+	tests := []struct {
+		name       string
+		mem        []deviceMemory
+		err        error
+		wantActive int
+		wantErr    string
+	}{
+		{name: "two slots fit", mem: []deviceMemory{{Free: 12 * gib, Step: 2 * gib, PerSlot: 4 * gib}}, wantActive: 2},
+		{name: "measurement fails", err: errors.New("device 0 free memory: injected"), wantErr: "measure serving memory: device 0 free memory: injected"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			old := measureServingMemory
+			t.Cleanup(func() { measureServingMemory = old })
+			released := false
+			measureServingMemory = func(*ModelEngine, Config, *servesettings.Snapshot) ([]deviceMemory, func(), error) {
+				return tt.mem, func() { released = true }, tt.err
+			}
+			cfg := Llama3_2_1BConfig("")
+			cfg.MaxSeqLen = 131072
+			srv := NewTelemetryServer(&ModelEngine{}, cfg)
+			t.Cleanup(func() { srv.Close() })
+			if tt.wantErr != "" {
+				if srv.continuousInitErr == nil || !strings.Contains(srv.continuousInitErr.Error(), tt.wantErr) {
+					t.Fatalf("init error = %v, want %q", srv.continuousInitErr, tt.wantErr)
+				}
+				return
+			}
+			if !released {
+				t.Error("the measurement's release was not called")
+			}
+			if srv.settings == nil {
+				t.Fatalf("no settings; init error %v", srv.continuousInitErr)
+			}
+			if got := srv.settings.Snapshot().Admission.MaxActive; got != tt.wantActive {
+				t.Errorf("serve.max_active = %d, want %d", got, tt.wantActive)
+			}
+		})
 	}
 }

@@ -5,6 +5,8 @@ package main
 import (
 	"errors"
 	"time"
+
+	"github.com/tmc/lib/examples/internal/servesettings"
 )
 
 // servingBatchWait gathers concurrent requests into shared Metal prefill and
@@ -21,6 +23,8 @@ func newPlatformServingBackend(engine *ModelEngine, cfg Config, capacity int) (s
 	return newScheduledEngineAdapter(engine, cfg, capacity)
 }
 
-// servingFreeMemory returns zero: Metal shares memory with the host, and
-// slot sizing does not bound it.
-func servingFreeMemory(*ModelEngine) int64 { return 0 }
+// servingDeviceMemory reports no devices: Metal shares memory with the
+// host, and slot sizing does not bound it.
+func servingDeviceMemory(*ModelEngine, Config, *servesettings.Snapshot) ([]deviceMemory, func(), error) {
+	return nil, func() {}, nil
+}
