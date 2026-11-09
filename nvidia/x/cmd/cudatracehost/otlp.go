@@ -135,6 +135,10 @@ func hostCapture(m cudatracehost.Manifest, stats cudatracehost.StopStats, startN
 	for _, t := range cov.Threads {
 		c.Threads = append(c.Threads, t.TID)
 	}
+	c.ThreadSelection = cov.Selection
+	if cov.ProcessThreads > 0 {
+		c.ProcessThreads, c.ExcludedThreads = cov.ProcessThreads, len(cov.Excluded)
+	}
 	if cov.VerificationEndNanos > 0 {
 		c.BlindNs = cov.VerificationEndNanos
 	}

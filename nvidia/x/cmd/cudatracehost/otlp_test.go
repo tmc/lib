@@ -164,9 +164,27 @@ func TestHostCapture(t *testing.T) {
 	if c.LossStatus != "measured" || c.Dropped != 2 || c.Submitted != 8 || len(c.Threads) != 2 || c.Threads[1] != 41 || c.BlindNs != 700 || c.BootID != "boot" || c.PID != 40 {
 		t.Fatalf("bpf capture %+v", c)
 	}
+	if c.ProcessThreads != 0 || c.ExcludedThreads != 0 {
+		t.Fatalf("legacy coverage claims a thread count: %+v", c)
+	}
 	c = hostCapture(cudatracehost.Manifest{Backend: "tracefs", Process: cudaprobe.Process{PID: 40}}, cudatracehost.StopStats{RingStatus: "unavailable"}, 10, 20, "signalled")
-	if c.LossStatus != "unknown" || c.Dropped != 0 || c.Threads != nil {
+	if c.LossStatus != "unknown" || c.Dropped != 0 || c.Threads != nil || c.ThreadSelection != "" {
 		t.Fatalf("tracefs capture %+v", c)
+	}
+	m.ThreadCoverage.Selection = cudatracehost.SelectObserved
+	m.ThreadCoverage.ProcessThreads = 5
+	m.ThreadCoverage.Excluded = []cudatracehost.ThreadSnapshot{{TID: 42, Generation: 3}, {TID: 43, Generation: 4}, {TID: 44, Generation: 5}}
+	c = hostCapture(m, cudatracehost.StopStats{RingStatus: "measured"}, 10, 20, "window elapsed")
+	if c.ThreadSelection != "observed_calls" || c.ProcessThreads != 5 || c.ExcludedThreads != 3 || len(c.Threads) != 2 {
+		t.Fatalf("selected capture %+v", c)
+	}
+	spans, err := cudaotlp.HostAPISpans(nil, c, cudaotlp.HostAPIOptions{TraceID: "0123456789abcdef0123456789abcdef"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := spans[0].Attrs
+	if a["host.threads_total"] != int64(5) || a["host.threads_excluded"] != int64(3) || a["host.threads_observed"] != int64(2) || a["host.thread_selection"] != "observed_calls" {
+		t.Fatalf("capture span coverage %v", a)
 	}
 }
 

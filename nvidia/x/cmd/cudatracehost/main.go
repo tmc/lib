@@ -5,7 +5,18 @@
 // Usage:
 //
 //	cudatracehost -pid P -library /abs/libcuda.so.1 -version V [-duration 30s] [-otlp host.jsonl]
+//	    [-symbols serving|launch-sync|graph-sync|sym,sym...] [-tids T,T... | -select-threads 2s]
 //	    [-steps serve-otlp.jsonl [-calibration cal.json] [-clock-target host_mono|device_globaltimer]]
+//
+// BPF probes are per thread: each symbol costs two of 256 attachments on
+// every probed thread, so the default 8-symbol serving set fits 16 threads.
+// A larger set is refused before anything is attached, with the counts that
+// fit. For a Go server with more threads, -select-threads probes only the
+// threads seen calling a selected symbol during a discovery window, -tids
+// lists threads, and -symbols graph-sync (3 symbols, 42 threads) or
+// launch-sync (5 symbols, 25 threads) probes fewer symbols. Excluded threads
+// are unobserved; the capture span records host.thread_selection,
+// host.threads_total and host.threads_excluded.
 //
 // Collection runs until -duration elapses or the command is interrupted.
 // With -otlp it writes span JSONL for why-slower/otlpsend (or an OTLP/JSON
@@ -30,6 +41,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -49,7 +61,7 @@ func main() {
 
 func run() (err error) {
 	var cfg cudatracehost.Config
-	var symbols string
+	var symbols, tids string
 	var declarations interpositionFlags
 	var (
 		duration   time.Duration
@@ -67,7 +79,9 @@ func run() (err error) {
 	flag.StringVar(&cfg.Library, "library", "", "absolute mapped CUDA library path")
 	flag.StringVar(&cfg.Version, "version", "", "caller-reported CUDA library version")
 	flag.StringVar(&cfg.Layer, "layer", "driver", "driver or runtime; exactly one layer")
-	flag.StringVar(&symbols, "symbols", "", "comma-separated exact symbols (default: the layer's serving set, including graph launch)")
+	flag.StringVar(&symbols, "symbols", "serving", "symbol set (serving, launch-sync or graph-sync) or comma-separated exact symbols")
+	flag.StringVar(&tids, "tids", "", "comma-separated thread IDs to probe (bpf only)")
+	flag.DurationVar(&cfg.SelectWindow, "select-threads", 0, "probe only threads seen calling a selected symbol during this discovery window (bpf only)")
 	flag.StringVar(&cfg.TraceRoot, "tracefs", "/sys/kernel/tracing", "tracefs mount")
 	flag.BoolVar(&cfg.Scheduler, "scheduler", true, "capture scheduler evidence for current target threads")
 	flag.BoolVar(&cfg.UserStack, "user-stack", false, "capture bounded frame-pointer user stacks (bpf only)")
@@ -85,9 +99,11 @@ func run() (err error) {
 	flag.BoolVar(&raw, "raw", true, "write raw observations as JSON lines to stdout")
 	flag.BoolVar(&allowARM64, "allow-unqualified-arm64", false, "collect on linux/arm64, whose privileged attachment is unqualified")
 	flag.Parse()
-	cfg.Symbols = cudatracehost.DefaultSymbols(cfg.Layer)
-	if symbols != "" {
-		cfg.Symbols = strings.Split(symbols, ",")
+	if cfg.Symbols, err = parseSymbols(cfg.Layer, symbols); err != nil {
+		return err
+	}
+	if cfg.Threads, err = parseTIDs(tids); err != nil {
+		return err
 	}
 	cfg.Interposition = declarations
 
@@ -120,7 +136,7 @@ func run() (err error) {
 
 	c, err := cudatracehost.Open(cfg)
 	if err != nil {
-		return privileged(err)
+		return budgetHint(privileged(err))
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -231,4 +247,47 @@ func (v *interpositionFlags) Set(value string) error {
 	}
 	*v = append(*v, d)
 	return nil
+}
+
+// parseSymbols returns the named symbol set for layer, or the exact symbols
+// of a comma-separated list.
+func parseSymbols(layer, value string) ([]string, error) {
+	if set := cudatracehost.SymbolSet(layer, value); set != nil {
+		return set, nil
+	}
+	if value == "" {
+		return nil, errors.New("cudatracehost: empty -symbols")
+	}
+	syms := strings.Split(value, ",")
+	for _, s := range syms {
+		if _, l, ok := cudatracehost.Arguments(s); !ok || l != layer {
+			return nil, fmt.Errorf("cudatracehost: -symbols %q is neither a %s symbol set nor a %s symbol", s, layer, layer)
+		}
+	}
+	return syms, nil
+}
+
+// parseTIDs parses the -tids list; empty means every thread.
+func parseTIDs(value string) ([]int, error) {
+	if value == "" {
+		return nil, nil
+	}
+	var out []int
+	for _, f := range strings.Split(value, ",") {
+		tid, err := strconv.Atoi(strings.TrimSpace(f))
+		if err != nil || tid <= 0 {
+			return nil, fmt.Errorf("cudatracehost: -tids: invalid thread ID %q", f)
+		}
+		out = append(out, tid)
+	}
+	return out, nil
+}
+
+// budgetHint names the flags that fit an over-budget probe set.
+func budgetHint(err error) error {
+	var be *cudatracehost.BudgetError
+	if !errors.As(err, &be) {
+		return err
+	}
+	return fmt.Errorf("%w (pass -select-threads 2s, -tids, or -symbols graph-sync)", err)
 }
