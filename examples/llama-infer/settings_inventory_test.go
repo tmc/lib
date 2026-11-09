@@ -87,20 +87,42 @@ func settingsInputs(fset *token.FileSet, f *ast.File) ([]settingsInput, []error)
 		}
 		return true
 	})
+	// A captured reader hides the environment name at its eventual call site.
+	// Direct calls remain checkable, including parenthesized callees.
+	callee := make(map[*ast.SelectorExpr]bool)
+	unparen := func(e ast.Expr) ast.Expr { return ast.Unparen(e) }
+	osReader := func(sel *ast.SelectorExpr) bool {
+		id, ok := sel.X.(*ast.Ident)
+		return ok && id.Obj == nil && imports[id.Name] == "os" && (sel.Sel.Name == "Getenv" || sel.Sel.Name == "LookupEnv")
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			if sel, ok := unparen(call.Fun).(*ast.SelectorExpr); ok {
+				callee[sel] = true
+			}
+		}
+		return true
+	})
+	ast.Inspect(f, func(n ast.Node) bool {
+		if sel, ok := n.(*ast.SelectorExpr); ok && osReader(sel) && !callee[sel] {
+			errors = append(errors, fmt.Errorf("%s: environment reader value cannot be checked against settings registry", fset.Position(sel.Pos())))
+		}
+		return true
+	})
 	var inputs []settingsInput
 	ast.Inspect(f, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
 			return true
 		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
+		sel, ok := unparen(call.Fun).(*ast.SelectorExpr)
 		if !ok {
 			return true
 		}
 		kind, arg := "", 0
 		if id, ok := sel.X.(*ast.Ident); ok {
 			switch {
-			case imports[id.Name] == "os" && (sel.Sel.Name == "Getenv" || sel.Sel.Name == "LookupEnv"):
+			case osReader(sel):
 				kind = "env"
 			case imports[id.Name] == "os" && sel.Sel.Name == "ExpandEnv":
 				if len(call.Args) == 1 {
