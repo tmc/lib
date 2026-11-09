@@ -145,6 +145,39 @@ func TestRangesMatchesDecode(t *testing.T) {
 	}
 }
 
+// TestDecodeMatchesOriginal checks that Decode returns the same trace and
+// error as the Decode of 5e50a675a, frozen in decode_oracle_test.go, on
+// random buffers. Decode and Ranges share rawBuffer.walk, so
+// TestRangesMatchesDecode cannot see a fault in the walk; this test can.
+func TestDecodeMatchesOriginal(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 4))
+	info := iket.LaunchInfo{KernelName: "k", Names: map[uint16]string{1: "a", 2: "b", 3: "c"}}
+	n := 100000
+	if testing.Short() {
+		n = 10000
+	}
+	kinds := make(map[string]int)
+	for i := range n {
+		b := randomIKETBuffer(r)
+		got, gerr := iket.Decode(b, info)
+		want, werr := iket.OriginalDecode(b, info)
+		if fmt.Sprint(gerr) != fmt.Sprint(werr) {
+			t.Fatalf("buffer %d: Decode error %v, original %v", i, gerr, werr)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("buffer %d: Decode returned\n%+v\noriginal returned\n%+v", i, got, want)
+		}
+		if got != nil {
+			kinds["trace"]++
+		} else {
+			kinds["nil"]++
+		}
+	}
+	if kinds["trace"] < n/10 || kinds["nil"] < n/10 {
+		t.Errorf("outcomes %v, want at least %d of each", kinds, n/10)
+	}
+}
+
 // TestRangesStops checks that Ranges stops at fn's first error and returns it.
 func TestRangesStops(t *testing.T) {
 	b, err := iket.NewBuffer(iket.Config{Warps: 3, MaxEventsPerWarp: 2})
