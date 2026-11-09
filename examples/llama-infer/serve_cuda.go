@@ -840,7 +840,7 @@ func (s *serveStep) close() error {
 		s.reqTrace = nil
 	}
 	if s.telemetry != nil {
-		s.telemetry.close()
+		err = errors.Join(err, s.telemetry.close())
 		s.telemetry = nil
 	}
 	if s.stepLog != nil {
