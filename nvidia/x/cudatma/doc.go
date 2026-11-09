@@ -27,6 +27,11 @@
 // async proxy (PTX ISA 9.5 Section 9.7.10.28.6.2), and [EmitPrefetchTile2DL2]
 // emits 2D L2 tile prefetches with an .L2::cache_hint eviction policy hint.
 //
+// [TMATileSpec] emits tiled cp.async.bulk.tensor loads (optionally cluster
+// multicast) and bulk-group stores at ranks one through five, and
+// [BulkWaitGroup] emits the cp.async.bulk.wait_group (or .read) that retires
+// them.
+//
 // [TMAReduceSpec] emits cp.reduce.async.bulk.tensor reduce stores (add, min,
 // max, inc, dec, and, or, xor) at ranks one through five, refusing element
 // types the PTX reduction table does not define for the operation.
