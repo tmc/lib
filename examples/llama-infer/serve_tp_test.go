@@ -700,6 +700,7 @@ func TestValidateTPSettings(t *testing.T) {
 	}
 	badIKET := base
 	badIKET.Tracing.IKETEnabled = true
+	badIKET.Tracing.IKETOTLPOut = "trace.jsonl"
 	if err := validateTPSettings(&badIKET); err == nil {
 		t.Fatal("validateTPSettings accepted IKETEnabled=true")
 	}
