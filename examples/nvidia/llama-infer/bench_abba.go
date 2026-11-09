@@ -6,6 +6,8 @@ import (
 	"math"
 	"slices"
 	"time"
+
+	"github.com/tmc/lib/nvidia/x/nvtelemetry"
 )
 
 // ABBAPair records one paired trial comparing candidate (A) against baseline (B)
@@ -17,6 +19,10 @@ type ABBAPair struct {
 	CandidateFallback int           // fallback count for A (must be 0)
 	BaselineFallback  int           // fallback count for B (must be 0)
 	TokensMatch       bool          // whether greedy token sequences or parity check matched
+
+	// CandidateGPU and BaselineGPU are the arms' GPU telemetry windows
+	// (-telemetry), or nil if the pair was run without it.
+	CandidateGPU, BaselineGPU *nvtelemetry.SpanWindow
 }
 
 // ABBASummary holds the statistical evaluation of a set of paired ABBA trials.
@@ -31,7 +37,12 @@ type ABBASummary struct {
 	OneSidedPValue      float64 // exact binomial P(X >= CandidateWins | n = Pairs, p = 0.5)
 	ZeroFallback        bool
 	AllTokensMatch      bool
-	Pass                bool
+	// ClocksChecked reports that every arm carried GPU telemetry, and
+	// ClockDrift is nvtelemetry.Stable's verdict on their mean SM clocks:
+	// empty when they agree within DefaultClockTolerance.
+	ClocksChecked bool
+	ClockDrift    string
+	Pass          bool
 }
 
 // SummarizeStepDurations summarizes per-step decode durations for a single
@@ -71,13 +82,16 @@ func SummarizeStepDurations(steps []time.Duration) (min, median, mean, max time.
 // preregistered retain criteria: at least 10 pairs, >= 9/10 pair wins for the
 // candidate (one-sided sign test p <= 11/1024 < 0.05 at n=10), >= 5% median
 // TPOT improvement, zero fallbacks in either arm, and matching tokens across
-// all pairs.
+// all pairs. When the pairs carry GPU telemetry, the arms' mean SM clocks
+// must also agree ([nvtelemetry.Stable]): arms whose clocks differ differ
+// by clocks before code. Telemetry on some arms and not others is an error.
 func EvaluateABBAPairs(pairs []ABBAPair) (ABBASummary, error) {
 	if len(pairs) == 0 {
 		return ABBASummary{}, errors.New("empty ABBA pairs")
 	}
 	cand := make([]time.Duration, len(pairs))
 	base := make([]time.Duration, len(pairs))
+	var windows []nvtelemetry.SpanWindow
 	summary := ABBASummary{
 		Pairs:          len(pairs),
 		ZeroFallback:   true,
@@ -112,6 +126,21 @@ func EvaluateABBAPairs(pairs []ABBAPair) (ABBASummary, error) {
 		if !p.TokensMatch {
 			summary.AllTokensMatch = false
 		}
+		if (p.CandidateGPU == nil) != (p.BaselineGPU == nil) {
+			return ABBASummary{}, fmt.Errorf("pair %d: GPU telemetry on one arm only", i)
+		}
+		if p.CandidateGPU != nil {
+			windows = append(windows, *p.CandidateGPU, *p.BaselineGPU)
+		}
+	}
+	if len(windows) != 0 && len(windows) != 2*len(pairs) {
+		return ABBASummary{}, fmt.Errorf("GPU telemetry on %d of %d pairs", len(windows)/2, len(pairs))
+	}
+	if len(windows) > 0 {
+		summary.ClocksChecked = true
+		if err := nvtelemetry.Stable(windows, 0); err != nil {
+			summary.ClockDrift = err.Error()
+		}
 	}
 
 	slices.Sort(cand)
@@ -126,7 +155,8 @@ func EvaluateABBAPairs(pairs []ABBAPair) (ABBASummary, error) {
 		summary.OneSidedPValue <= 11.0/1024.0 &&
 		summary.MedianImprovement >= 0.05 &&
 		summary.ZeroFallback &&
-		summary.AllTokensMatch
+		summary.AllTokensMatch &&
+		summary.ClockDrift == ""
 	return summary, nil
 }
 

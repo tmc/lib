@@ -657,6 +657,18 @@ func runGPUInference(
 
 	forwardCU := findForwardCUPath()
 
+	// GPU telemetry samples NVML on its own goroutine and uses no CUDA
+	// stream, so its release runs whether or not the timer's drained.
+	var tele *gpuTelemetry
+	if tracing.Telemetry {
+		tele = openGPUTelemetry(dev)
+		defer func() {
+			if cerr := tele.close(); cerr != nil {
+				td.add(fmt.Errorf("close gpu telemetry: %w", cerr))
+			}
+		}()
+	}
+
 	var timer *stepTimer
 	if prof != nil || tracer != nil || *stepTimesFlag {
 		// newStepTimer can return a timer it could not release along with
@@ -782,8 +794,11 @@ func runGPUInference(
 	// bracket becomes the trace's prefill span, and each decode step is
 	// reset, run and read back.
 	var steps stepTracer
-	if gm.eg != nil && gm.eg.ik != nil {
-		steps = egraphIKETTracer{eg: gm.eg, cfg: cfg, sample: tracing.Sample}
+	switch {
+	case gm.eg != nil && gm.eg.ik != nil:
+		steps = egraphIKETTracer{eg: gm.eg, cfg: cfg, sample: tracing.Sample, tele: tele}
+	case tele != nil:
+		steps = telemetryTracer{tele}
 	}
 	ready := func() { fmt.Printf("Ready Time   : %v after startup\n", time.Since(processStart)) }
 	if !*engineStepTimesFlag && *warmUpFlag && gm.eg != nil && gm.eg.pf != nil && dg != nil {
@@ -822,6 +837,13 @@ func runGPUInference(
 	}
 
 	fmt.Printf("\nGEN_IDS: %v\n", st.generated)
+	if tele != nil {
+		attrs := tele.session()
+		fmt.Println(telemetryLine(attrs))
+		if gm.eg != nil && gm.eg.ik != nil {
+			gm.eg.ik.sessionAttrs = attrs
+		}
+	}
 	if gm.eg != nil && gm.eg.ik != nil {
 		if err := writeEgraphIKET(*egraphIKETFlag, gm.eg.ik, cfg); err != nil {
 			return err

@@ -15,7 +15,7 @@ import (
 //
 //	-trace-mode=       mechanism
 //	off                no IKET code in the generated kernels; no step timer
-//	telemetry          as off, plus the GPU telemetry monitor
+//	telemetry          as off, plus GPU telemetry (-telemetry)
 //	step               the step timer (-step-times); -trace-out writes its
 //	                   Perfetto timeline (-trace)
 //	host               nothing in process: run cudatracehost against this command
@@ -41,6 +41,15 @@ import (
 // once full. Its time becomes a host span, llama_infer.host.untraced_steps,
 // so the session stays covered. request and tail are refused: this
 // command serves no requests, and tail needs the lane 50 flight recorder.
+//
+// Every mode but off turns on GPU telemetry, and -telemetry adds it to
+// any mode, off included: an nvtelemetry.Monitor, opened by the device's
+// PCI bus ID, samples the SM clock, temperature and clocks-event reasons
+// every 20 ms on its own goroutine. The measured run's window goes on a
+// GPU_TELEMETRY line and the IKET session span, and each group of decode
+// steps long enough to hold samples on the step span that closes it, with
+// gpu.telemetry.steps. Without NVML, as on macOS, the line and the session
+// span say gpu.telemetry.unavailable, and the run goes on.
 //
 // The old switches stay as overrides. -step-times and -trace add the step
 // timer to any mode but off, and -egraph-iket under an IKET mode must
@@ -100,6 +109,7 @@ type egraphTraceInputs struct {
 	Trace      string // -trace
 	StepTimes  bool   // -step-times
 	Mega       bool   // -egraph-mega
+	Telemetry  bool   // -telemetry
 }
 
 // egraphTracing is the resolved tracing configuration.
@@ -115,6 +125,9 @@ type egraphTracing struct {
 	Stages    bool
 	Trace     string // -trace
 	StepTimes bool   // -step-times
+	// Telemetry samples the GPU through NVML: every mode but off, or
+	// -telemetry, which adds it to any mode.
+	Telemetry bool
 }
 
 // egraphFlagTraceInputs returns the tracing switches from the flags.
@@ -128,6 +141,7 @@ func egraphFlagTraceInputs() egraphTraceInputs {
 		Trace:      *tracePath,
 		StepTimes:  *stepTimesFlag,
 		Mega:       *egraphMegaFlag,
+		Telemetry:  *telemetryFlag,
 	}
 }
 
@@ -149,7 +163,7 @@ func resolveEgraphTracing(in egraphTraceInputs) (egraphTracing, error) {
 		if traceOut != "" {
 			return egraphTracing{}, errors.New("-trace-out needs a -trace-mode")
 		}
-		t := egraphTracing{Sample: in.Sample, IKETOut: iketOut, Stages: in.Mega, Trace: trace, StepTimes: in.StepTimes}
+		t := egraphTracing{Sample: in.Sample, IKETOut: iketOut, Stages: in.Mega, Trace: trace, StepTimes: in.StepTimes, Telemetry: in.Telemetry}
 		switch {
 		case iketOut != "" && in.Mega:
 			t.Mode = cudaotlp.TraceModeIKETStage
@@ -165,7 +179,7 @@ func resolveEgraphTracing(in egraphTraceInputs) (egraphTracing, error) {
 	}
 
 	mode := in.Mode
-	t := egraphTracing{Mode: mode, ModeSet: true, Sample: in.Sample, Trace: trace, StepTimes: in.StepTimes}
+	t := egraphTracing{Mode: mode, ModeSet: true, Sample: in.Sample, Trace: trace, StepTimes: in.StepTimes, Telemetry: mode.Telemetry() || in.Telemetry}
 	if mode == cudaotlp.TraceModeOff && (trace != "" || in.StepTimes) {
 		return egraphTracing{}, errors.New("-trace-mode=off contradicts -trace and -step-times")
 	}
@@ -239,6 +253,9 @@ func (t egraphTracing) describe() string {
 	}
 	if t.Trace != "" {
 		fmt.Fprintf(&b, " perfetto=%s", t.Trace)
+	}
+	if t.Telemetry {
+		b.WriteString(" telemetry")
 	}
 	switch t.Mode {
 	case cudaotlp.TraceModeKernelTimestamps:

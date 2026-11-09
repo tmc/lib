@@ -5,6 +5,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/x/nvtelemetry"
 )
 
 func TestSummarizeStepDurations(t *testing.T) {
@@ -329,6 +331,54 @@ func TestEvaluateABBAPairs(t *testing.T) {
 			}
 			if got.Pass != tt.wantPass {
 				t.Errorf("Pass = %v, want %v (summary: %+v)", got.Pass, tt.wantPass, got)
+			}
+		})
+	}
+}
+
+// TestEvaluateABBAPairsClocks checks that pairs carrying GPU telemetry
+// pass only when the arms' mean SM clocks agree within 2%, and that
+// telemetry on some arms only is an error.
+func TestEvaluateABBAPairsClocks(t *testing.T) {
+	window := func(mhz float64) *nvtelemetry.SpanWindow {
+		return &nvtelemetry.SpanWindow{Samples: 5, SMClockMHz: nvtelemetry.FieldSummary{Samples: 5, Min: uint64(mhz), Max: uint64(mhz), Mean: mhz}}
+	}
+	with := func(cand, base float64) []ABBAPair {
+		pairs := makeTenPairs(10, 80*time.Millisecond, 100*time.Millisecond)
+		for i := range pairs {
+			pairs[i].CandidateGPU, pairs[i].BaselineGPU = window(cand), window(base)
+		}
+		return pairs
+	}
+	tests := []struct {
+		name     string
+		pairs    []ABBAPair
+		wantPass bool
+		drift    bool
+		wantErr  bool
+	}{
+		{"no telemetry", makeTenPairs(10, 80*time.Millisecond, 100*time.Millisecond), true, false, false},
+		{"stable clocks", with(1893, 1890), true, false, false},
+		// L4 under its 72 W cap: the hand-written arm ran at 1852 MHz, the
+		// e-graph arm at 1935 MHz (4.5%).
+		{"power-capped clocks", with(1935, 1852), false, true, false},
+		{"one arm", func() []ABBAPair { p := with(1890, 1890); p[3].BaselineGPU = nil; return p }(), false, false, true},
+		{"some pairs", func() []ABBAPair { p := with(1890, 1890); p[3].CandidateGPU, p[3].BaselineGPU = nil, nil; return p }(), false, false, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := EvaluateABBAPairs(tt.pairs)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("EvaluateABBAPairs: %v, want error %v", err, tt.wantErr)
+			}
+			if err != nil {
+				return
+			}
+			if got.Pass != tt.wantPass || (got.ClockDrift != "") != tt.drift {
+				t.Errorf("Pass = %v, ClockDrift = %q; want Pass %v, drift %v", got.Pass, got.ClockDrift, tt.wantPass, tt.drift)
+			}
+			if got.ClocksChecked != (tt.pairs[0].CandidateGPU != nil) {
+				t.Errorf("ClocksChecked = %v", got.ClocksChecked)
 			}
 		})
 	}

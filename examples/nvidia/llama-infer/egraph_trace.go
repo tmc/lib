@@ -68,16 +68,29 @@ func runEngineSteps(prompt []int32, steps, maxSeq int, reset, drain func() error
 // egraphIKETTracer traces eg's decode steps with IKET, those sample keeps.
 // An untraced step skips the IKET reset, synchronization and drain; its
 // host time joins the gap of untraced steps the next traced step reports.
+//
+// With telemetry, a traced step that closes a telemetry step group
+// carries the group's window on its step span.
 type egraphIKETTracer struct {
 	eg     *egraphDecoder
 	cfg    *ModelConfig
 	sample cudaotlp.TraceSample
+	tele   *gpuTelemetry // nil without telemetry
 }
 
-func (t egraphIKETTracer) prefillBegin()         { t.eg.ik.prefillBegin() }
+func (t egraphIKETTracer) prefillBegin() {
+	if t.tele != nil {
+		t.tele.begin()
+	}
+	t.eg.ik.prefillBegin()
+}
+
 func (t egraphIKETTracer) prefillEnd(tokens int) { t.eg.ik.prefillEnd(tokens) }
 
 func (t egraphIKETTracer) beginStep(step int) error {
+	if t.tele != nil {
+		t.tele.begin()
+	}
 	if !t.sample.Keep(step) {
 		t.eg.ik.untracedBegin()
 		return nil
@@ -88,7 +101,19 @@ func (t egraphIKETTracer) beginStep(step int) error {
 func (t egraphIKETTracer) endStep(step, pos int) error {
 	if !t.sample.Keep(step) {
 		t.eg.ik.untracedEnd()
+		if t.tele != nil {
+			t.tele.step()
+		}
 		return nil
 	}
-	return t.eg.iketEnd(t.cfg, step, pos)
+	if err := t.eg.iketEnd(t.cfg, step, pos); err != nil {
+		return err
+	}
+	if t.tele != nil {
+		t.tele.step()
+		if attrs, ok := t.tele.window(); ok {
+			t.eg.ik.annotateStep(step, attrs)
+		}
+	}
+	return nil
 }

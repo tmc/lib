@@ -142,6 +142,17 @@ type egraphIKET struct {
 	// gap gathers the untraced steps since the last traced one.
 	tracing egraphTracing
 	gap     egraphIKETGap
+	// sessionAttrs are added to the session span: GPU telemetry.
+	sessionAttrs map[string]any
+}
+
+// annotateStep adds attrs to the step span of decode step step, if it is
+// the last step kept.
+func (ik *egraphIKET) annotateStep(step int, attrs map[string]any) {
+	if len(ik.steps) == 0 || ik.steps[len(ik.steps)-1].index != step {
+		return
+	}
+	maps.Copy(ik.steps[len(ik.steps)-1].head[0].Attrs, attrs)
 }
 
 // An egraphIKETStep is one traced decode step: its step and glue spans,
@@ -1041,6 +1052,7 @@ func (ik *egraphIKET) sessionSpan(cfg *ModelConfig) cudaotlp.Span {
 		},
 	}
 	maps.Copy(span.Attrs, ik.clock.attrs())
+	maps.Copy(span.Attrs, ik.sessionAttrs)
 	if ik.clock.calibrated() {
 		span.Attrs["capture.start_unix_ns"] = int64(start)
 	}
