@@ -388,6 +388,7 @@ iket.stage.straggler_block
 iket.stage.straggler_sm
 iket.stage.straggler_warp
 iket.stage.total_ns
+iket.sub_stages_compiled
 iket.sub_stages_enabled
 iket.swiglu.max_ns
 iket.swiglu.min_ns
@@ -663,6 +664,7 @@ tokens
 total_delta_ns
 total_median_a_ns
 total_median_b_ns
+trace.level
 trace.selection_reason
 traced_faster
 traced_slower
