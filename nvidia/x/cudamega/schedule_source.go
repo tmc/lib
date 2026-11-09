@@ -25,9 +25,10 @@ var scheduleWorker string
 // joins every CTA at entry, so a CTA that is not co-resident ends the launch
 // with [AbortSpinExhausted] instead of a hang. Each wait polls at most
 // Grid.SpinLimit times, and a counter above its target is
-// [AbortBadCompletion]. A descriptor whose words are out of range is
-// refused on the device with [AbortBadLaunch]; [Schedule.Verify] is the
-// full check and belongs on the host.
+// [AbortBadCompletion]. A descriptor whose words are out of range, or that
+// signals its counter after claiming from a queue of no tiles, is refused on
+// the device with [AbortBadLaunch]; [Schedule.Verify] is the full check and
+// belongs on the host.
 //
 // CTA-scope ordering here is __syncthreads and a block fence, not the
 // mbarrier [Program.Source] uses.
@@ -44,7 +45,7 @@ func (p *Program) ScheduleSource() (string, error) {
 	fmt.Fprintf(&b, "constexpr unsigned grid_ctas = %d;\n", p.grid.CTAs)
 	fmt.Fprintf(&b, "constexpr unsigned grid_threads = %d;\n", p.grid.ThreadsPerCTA)
 	fmt.Fprintf(&b, "constexpr unsigned long long spin_limit = %dull;\n", p.grid.spinLimit())
-	fmt.Fprintf(&b, "constexpr int schedule_magic = %#x, schedule_header = %d;\n", ScheduleMagic, scheduleHeader)
+	fmt.Fprintf(&b, "constexpr int schedule_magic = %#x, schedule_header = %d;\n", ScheduleMagic, ScheduleHeader)
 	fmt.Fprintf(&b, "constexpr int desc_words = %d, desc_op = %d, desc_task = %d, desc_tile = %d, desc_tiles = %d;\n",
 		DescWords, DescOp, DescTask, DescTile, DescTiles)
 	fmt.Fprintf(&b, "constexpr int desc_signal = %d, desc_queue = %d, desc_waits = %d, desc_wait = %d, max_waits = %d;\n",

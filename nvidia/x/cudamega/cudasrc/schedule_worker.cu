@@ -41,7 +41,8 @@ extern "C" __global__ void schedule_worker(const unsigned *input, unsigned *scra
       if (task < 0 || task >= (int)task_count || waits < 0 || waits > max_waits ||
           signal < -1 || signal >= (int)task_count ||
           (op == op_tile && (d[desc_tiles] < 1 || d[desc_tile] < 0 || d[desc_tile] >= d[desc_tiles])) ||
-          (op == op_claim && (queue < 0 || queue >= queues || queue_words[2*queue + 1] < 0)) ||
+          (op == op_claim && (queue < 0 || queue >= queues || queue_words[2*queue + 1] < 0 ||
+                              (signal >= 0 && queue_words[2*queue + 1] == 0))) ||
           (op != op_tile && op != op_claim)) {
         atomicCAS((unsigned *)abort_code, 0u, %[1]du);
         stop = 1u;

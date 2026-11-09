@@ -153,7 +153,7 @@ type scheduleCTA struct {
 // decode frames the image the way schedule_worker's prologue does. It is
 // stricter only where the device would read out of bounds.
 func (r *scheduleRun) decode(image []byte) error {
-	const header = 4
+	const header = cudamega.ScheduleHeader
 	if len(image)%4 != 0 || len(image) < 4*(header+1) {
 		return fmt.Errorf("schedule image of %d bytes", len(image))
 	}
@@ -299,7 +299,7 @@ func (r *scheduleRun) admit(g int, c *scheduleCTA) {
 	case cudamega.OpTile:
 		bad = bad || d[cudamega.DescTiles] < 1 || d[cudamega.DescTile] < 0 || d[cudamega.DescTile] >= d[cudamega.DescTiles]
 	case cudamega.OpClaim:
-		bad = bad || queue < 0 || queue >= nq || r.queues[2*queue+1] < 0
+		bad = bad || queue < 0 || queue >= nq || r.queues[2*queue+1] < 0 || signal >= 0 && r.queues[2*queue+1] == 0
 	default:
 		bad = true
 	}

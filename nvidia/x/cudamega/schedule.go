@@ -6,14 +6,14 @@ import (
 	"strings"
 )
 
-// A Placement deals a program's task tiles to worker CTAs as one ordered
-// descriptor list per CTA.
+// A Placement deals a program's task tiles to the CTAs of its grid as one
+// ordered descriptor list per CTA.
 //
 // [Waves] and [PerSM] are the two placements. Both produce a [Schedule], and
 // one worker, [Program.ScheduleSource], walks either: which placement is
 // faster for a program is a measurement, not something this package decides.
 type Placement interface {
-	Place(p *Program, ctas int) (*Schedule, error)
+	Place(p *Program) (*Schedule, error)
 }
 
 // Waves is the program's own task-to-CTA mapping written as lists: CTA c's
@@ -21,14 +21,12 @@ type Placement interface {
 // contains c, and that tile is c's position in the owner range. It is the
 // mapping [Program.Source] emits, so under the default [WavePolicy] every
 // CTA performs a share of every task.
-//
-// Waves places for the program's grid only; ctas must equal its CTA count.
 var Waves Placement = waves{}
 
 type waves struct{}
 
-// PerSM deals tiles round-robin over CTAs: the kth tile dealt, counted
-// across every task in Order, goes to CTA k mod ctas. Each CTA's list is
+// PerSM deals tiles round-robin over the grid's CTAs: the kth tile dealt,
+// counted across every task in Order, goes to CTA k mod the CTA count. Each CTA's list is
 // therefore in Order, and Order is refused unless it is a topological order
 // of the program.
 //
@@ -39,7 +37,8 @@ type waves struct{}
 type PerSM struct {
 	// Order lists every task ID once. Empty means program order.
 	Order []string
-	// Tiles is how many tiles each task is cut into. Zero means ctas.
+	// Tiles is how many tiles each task is cut into. Zero means the grid's
+	// CTA count.
 	Tiles int
 	// Claim maps a task ID to its number of claimer descriptors, at least
 	// one each.
@@ -60,7 +59,8 @@ type Schedule struct {
 // A Queue is a claimer queue: task Task's tiles 0 through Tiles-1, claimed in
 // order by whichever claimer gets there first. The host may rewrite Tiles
 // before each launch without re-placing; that is what makes it the place
-// for runtime-sized work.
+// for runtime-sized work. Zero tiles is no work, which [Schedule.Verify]
+// refuses for a task that other tasks consume.
 type Queue struct {
 	Task  int32
 	Tiles int32
@@ -99,8 +99,9 @@ const (
 // ScheduleMagic is the first word of a schedule image.
 const ScheduleMagic = 0x3147454d // "MEG1"
 
-// scheduleHeader is the number of fixed words before the list offsets.
-const scheduleHeader = 4
+// ScheduleHeader is the number of fixed words before the list offsets of a
+// schedule image.
+const ScheduleHeader = 4
 
 // Bytes returns the schedule's image as little-endian int32 words:
 //
@@ -117,7 +118,7 @@ func (s *Schedule) Bytes() []byte {
 	for _, l := range s.Lists {
 		total += len(l)
 	}
-	w := make([]int32, 0, scheduleHeader+len(s.Lists)+1+2*len(s.Queues)+total*DescWords)
+	w := make([]int32, 0, ScheduleHeader+len(s.Lists)+1+2*len(s.Queues)+total*DescWords)
 	w = append(w, ScheduleMagic, int32(len(s.Lists)), int32(len(s.Queues)), int32(total), 0)
 	at := 0
 	for _, l := range s.Lists {
@@ -142,7 +143,7 @@ func (s *Schedule) Bytes() []byte {
 // ParseSchedule decodes an image [Schedule.Bytes] produced. It checks the
 // framing only; [Schedule.Verify] checks the contents.
 func ParseSchedule(b []byte) (*Schedule, error) {
-	if len(b)%4 != 0 || len(b) < 4*(scheduleHeader+1) {
+	if len(b)%4 != 0 || len(b) < 4*(ScheduleHeader+1) {
 		return nil, fmt.Errorf("schedule image of %d bytes is not a whole header of words", len(b))
 	}
 	w := make([]int32, len(b)/4)
@@ -156,15 +157,15 @@ func ParseSchedule(b []byte) (*Schedule, error) {
 	if lists < 1 || queues < 0 || total < 0 {
 		return nil, fmt.Errorf("schedule image has %d lists, %d queues, %d descriptors", lists, queues, total)
 	}
-	if want := scheduleHeader + lists + 1 + 2*queues + total*DescWords; want != int64(len(w)) {
+	if want := ScheduleHeader + lists + 1 + 2*queues + total*DescWords; want != int64(len(w)) {
 		return nil, fmt.Errorf("schedule image has %d words, its header implies %d", len(w), want)
 	}
-	off := w[scheduleHeader : scheduleHeader+lists+1]
+	off := w[ScheduleHeader : ScheduleHeader+lists+1]
 	if off[0] != 0 || int64(off[lists]) != total {
 		return nil, fmt.Errorf("schedule list offsets span [%d,%d), not [0,%d)", off[0], off[lists], total)
 	}
 	s := &Schedule{Lists: make([][]Desc, lists)}
-	qw := w[scheduleHeader+lists+1:]
+	qw := w[ScheduleHeader+lists+1:]
 	for i := range queues {
 		s.Queues = append(s.Queues, Queue{Task: qw[2*i], Tiles: qw[2*i+1]})
 	}
@@ -192,7 +193,8 @@ func ParseSchedule(b []byte) (*Schedule, error) {
 //   - a malformed descriptor: unknown opcode or task, a tile outside its
 //     count, a nonzero reserved word;
 //   - a tile placed twice or dropped, a task placed nowhere, a task mixing
-//     tiles and claims, a queue no claimer drains, two queues for one task;
+//     tiles and claims, a queue no claimer drains, two queues for one task,
+//     a queue of no tiles for a task other tasks consume;
 //   - a descriptor of a waited-on task that signals nothing, and a signal
 //     no descriptor waits on;
 //   - waits that are not exactly the task's program dependencies;
@@ -216,6 +218,7 @@ func (s *Schedule) Verify(p *Program) error {
 	if len(s.Lists) != int(p.grid.CTAs) {
 		return fmt.Errorf("schedule has %d lists, program admits %d co-resident CTAs", len(s.Lists), p.grid.CTAs)
 	}
+	consumed := p.consumed()
 	queued := map[int32]bool{}
 	for q, e := range s.Queues {
 		if e.Task < 0 || int(e.Task) >= len(steps) || e.Tiles < 0 {
@@ -225,6 +228,9 @@ func (s *Schedule) Verify(p *Program) error {
 			return fmt.Errorf("queue %d is a second queue for task %q", q, steps[e.Task].Task.ID)
 		}
 		queued[e.Task] = true
+		if e.Tiles == 0 && consumed[e.Task] {
+			return fmt.Errorf("queue %d holds no tiles of task %q, which other tasks consume", q, steps[e.Task].Task.ID)
+		}
 	}
 	var (
 		kind     = make([]int32, len(steps))
@@ -403,13 +409,11 @@ func (s *Schedule) deadlock(steps []Step) error {
 }
 
 // Place returns p's owner ranges as lists. See [Waves].
-func (waves) Place(p *Program, ctas int) (*Schedule, error) {
+func (waves) Place(p *Program) (*Schedule, error) {
 	if err := p.schedulable(); err != nil {
 		return nil, err
 	}
-	if ctas != int(p.grid.CTAs) {
-		return nil, fmt.Errorf("waves places the program's own %d-CTA grid, not %d CTAs", p.grid.CTAs, ctas)
-	}
+	ctas := int(p.grid.CTAs)
 	producers := make([]int32, len(p.steps))
 	for i, st := range p.steps {
 		producers[i] = int32(st.Owner.Count())
@@ -431,14 +435,12 @@ func (waves) Place(p *Program, ctas int) (*Schedule, error) {
 	return s, nil
 }
 
-// Place deals p's tiles over ctas lists. See [PerSM].
-func (o PerSM) Place(p *Program, ctas int) (*Schedule, error) {
+// Place deals p's tiles over the lists of its grid's CTAs. See [PerSM].
+func (o PerSM) Place(p *Program) (*Schedule, error) {
 	if err := p.schedulable(); err != nil {
 		return nil, err
 	}
-	if ctas < 1 || ctas > 1<<16 {
-		return nil, fmt.Errorf("cannot place on %d CTAs", ctas)
-	}
+	ctas := int(p.grid.CTAs)
 	tiles := o.Tiles
 	if tiles == 0 {
 		tiles = ctas

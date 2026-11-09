@@ -29,7 +29,7 @@ func ExamplePerSM() {
 	}
 	ids := []string{"a", "b"}
 	for _, place := range []cudamega.Placement{cudamega.Waves, cudamega.PerSM{Tiles: 3}} {
-		s, err := place.Place(p, 2)
+		s, err := place.Place(p)
 		if err != nil {
 			log.Fatal(err)
 		}

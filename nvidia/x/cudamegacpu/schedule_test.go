@@ -148,7 +148,7 @@ func TestScheduleMatchesReference(t *testing.T) {
 			}
 			for _, place := range placements {
 				name := fmt.Sprintf("dag %d %dx%d %+v", dag, a.ctas, a.threads, place)
-				s, err := place.Place(p, int(a.ctas))
+				s, err := place.Place(p)
 				if err != nil {
 					t.Fatalf("%s: %v", name, err)
 				}
@@ -183,9 +183,9 @@ func TestScheduleMatchesReference(t *testing.T) {
 	t.Logf("%d schedule runs, %d scratch words compared with Reference", runs, words)
 }
 
-// chain is a -> b -> c on 2 CTAs, with a small spin limit so that a wait
+// chain is a -> b -> c on ctas CTAs, with a small spin limit so that a wait
 // that cannot end ends quickly.
-func chain(t *testing.T) *cudamega.Program {
+func chain(t *testing.T, ctas uint32) *cudamega.Program {
 	t.Helper()
 	g, err := cudataskgraph.New([]cudataskgraph.Task{
 		{ID: "a", Rank: 0, Scope: cudataskgraph.ScopeDevice},
@@ -199,7 +199,7 @@ func chain(t *testing.T) *cudamega.Program {
 		"a": {Kind: cudamega.Add, Scalar: 1},
 		"b": {Kind: cudamega.Multiply, Scalar: 3},
 		"c": {Kind: cudamega.Add, Scalar: 5},
-	}, cudamega.Grid{CTAs: 2, ThreadsPerCTA: 4, MaxElements: 1 << 10, SpinLimit: 1 << 12}, cudamega.SM80)
+	}, cudamega.Grid{CTAs: ctas, ThreadsPerCTA: 4, MaxElements: 1 << 10, SpinLimit: 1 << 12}, cudamega.SM80)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func chain(t *testing.T) *cudamega.Program {
 // word returns the image index of word k of the descriptor of task with tile.
 func word(t *testing.T, s *cudamega.Schedule, task, tile int32, k int) int {
 	t.Helper()
-	at := 4 + len(s.Lists) + 1 + 2*len(s.Queues)
+	at := cudamega.ScheduleHeader + len(s.Lists) + 1 + 2*len(s.Queues)
 	for _, l := range s.Lists {
 		for _, d := range l {
 			if d[cudamega.DescTask] == task && d[cudamega.DescTile] == tile {
@@ -246,9 +246,9 @@ func changed(a, b []byte) []int {
 // Verify and RunSchedule. Each must be rejected by at least one, and the
 // table states which.
 func TestScheduleMutants(t *testing.T) {
-	p := chain(t)
+	p := chain(t, 2)
 	const a, b = 0, 1
-	s, err := cudamega.PerSM{Tiles: 3}.Place(p, 2)
+	s, err := cudamega.PerSM{Tiles: 3}.Place(p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +287,7 @@ func TestScheduleMutants(t *testing.T) {
 		}
 	}
 	wide := func() ([]byte, []int) {
-		s4, err := cudamega.PerSM{Tiles: 3}.Place(p, 4)
+		s4, err := cudamega.PerSM{Tiles: 3}.Place(chain(t, 4))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -345,11 +345,38 @@ func TestScheduleMutants(t *testing.T) {
 	}
 }
 
+// TestScheduleZeroTileQueue runs a schedule whose queue for b, which c
+// consumes, holds no tiles. Verify refuses it, and the run aborts with
+// AbortBadLaunch before c can read b's unwritten output.
+func TestScheduleZeroTileQueue(t *testing.T) {
+	p := chain(t, 2)
+	s, err := cudamega.PerSM{Tiles: 3, Claim: map[string]int{"b": 2}}.Place(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := cudamegacpu.New(cudamega.Admission{ResidentCTAs: 2, WorkerThreads: 4, SharedBytes: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := randomInput(rand.New(rand.NewPCG(5, 6)), 100)
+	if res, err := e.RunSchedule(p, s.Bytes(), input, 1, 0); err != nil || res.Abort != cudamega.AbortNone {
+		t.Fatalf("unmutated run: %v, abort %d", err, res.Abort)
+	}
+	s.Queues[0].Tiles = 0
+	if err := s.Verify(p); err == nil || !strings.Contains(err.Error(), "holds no tiles") {
+		t.Errorf("Verify = %v, want a zero-tile refusal", err)
+	}
+	res, err := e.RunSchedule(p, s.Bytes(), input, 1, 0)
+	if err != nil || res.Abort != cudamega.AbortBadLaunch {
+		t.Errorf("RunSchedule: %v, abort %d, want %d", err, res.Abort, cudamega.AbortBadLaunch)
+	}
+}
+
 // TestScheduleRunRefusals covers the launch-time refusals RunSchedule
 // shares with the emitted worker.
 func TestScheduleRunRefusals(t *testing.T) {
-	p := chain(t)
-	s, err := cudamega.Waves.Place(p, 2)
+	p := chain(t, 2)
+	s, err := cudamega.Waves.Place(p)
 	if err != nil {
 		t.Fatal(err)
 	}

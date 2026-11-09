@@ -82,7 +82,7 @@ func changedWords(a, b []byte) []int {
 func TestScheduleBytesRoundTrip(t *testing.T) {
 	p := chainProgram(t, 3, cudamega.WavePolicy)
 	for _, place := range []cudamega.Placement{cudamega.Waves, cudamega.PerSM{Tiles: 5, Claim: map[string]int{"b": 2}}} {
-		s, err := place.Place(p, 3)
+		s, err := place.Place(p)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -111,7 +111,7 @@ func TestScheduleBytesRoundTrip(t *testing.T) {
 func TestWavesIsOwnerRanges(t *testing.T) {
 	for _, policy := range []cudamega.Policy{cudamega.WavePolicy, cudamega.CountedPolicy} {
 		p := chainProgram(t, 5, policy)
-		s, err := cudamega.Waves.Place(p, 5)
+		s, err := cudamega.Waves.Place(p)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -139,9 +139,6 @@ func TestWavesIsOwnerRanges(t *testing.T) {
 		if rows == 0 {
 			t.Fatalf("%s: no descriptors compared", policy)
 		}
-		if _, err := cudamega.Waves.Place(p, 4); err == nil {
-			t.Errorf("%s: Waves placed a 5-CTA program on 4 CTAs", policy)
-		}
 	}
 }
 
@@ -156,7 +153,7 @@ func TestPerSMRefuses(t *testing.T) {
 		{Claim: map[string]int{"x": 1}},
 		{Claim: map[string]int{"a": 0}},
 	} {
-		if _, err := o.Place(p, 2); err == nil {
+		if _, err := o.Place(p); err == nil {
 			t.Errorf("%+v placed", o)
 		}
 	}
@@ -173,7 +170,7 @@ type mutant struct {
 
 // descWord is the image word index of word k of descriptor j of list c.
 func descWord(s *cudamega.Schedule, c, j, k int) int {
-	at := 4 + len(s.Lists) + 1 + 2*len(s.Queues)
+	at := cudamega.ScheduleHeader + len(s.Lists) + 1 + 2*len(s.Queues)
 	for _, l := range s.Lists[:c] {
 		at += len(l) * cudamega.DescWords
 	}
@@ -191,7 +188,7 @@ func setWord(b []byte, w int, v int32) []byte {
 func perSM(t *testing.T) (*cudamega.Program, *cudamega.Schedule) {
 	t.Helper()
 	p := chainProgram(t, 2, cudamega.WavePolicy)
-	s, err := cudamega.PerSM{Tiles: 3}.Place(p, 2)
+	s, err := cudamega.PerSM{Tiles: 3}.Place(p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,6 +205,63 @@ func singleWord(field int, task string, tile int32, delta int32) func(t *testing
 		w := descWord(s, c, j, field)
 		good := s.Bytes()
 		return p, good, setWord(good, w, s.Lists[c][j][field]+delta), []int{w}
+	}
+}
+
+// perSMClaim is perSM with b drained by two claimers from one queue.
+func perSMClaim(t *testing.T) (*cudamega.Program, *cudamega.Schedule) {
+	t.Helper()
+	p := chainProgram(t, 2, cudamega.WavePolicy)
+	s, err := cudamega.PerSM{Tiles: 3, Claim: map[string]int{"b": 2}}.Place(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Verify(p); err != nil {
+		t.Fatal(err)
+	}
+	return p, s
+}
+
+type fixture func(t *testing.T) (*cudamega.Program, *cudamega.Schedule)
+
+// descSet sets word field of the descriptor of task with tile to v. A claim
+// descriptor's tile is -1, and find returns the first.
+func descSet(fix fixture, task string, tile int32, field int, v int32) func(t *testing.T) (*cudamega.Program, []byte, []byte, []int) {
+	return func(t *testing.T) (*cudamega.Program, []byte, []byte, []int) {
+		p, s := fix(t)
+		c, j := find(t, s, stepIndex(t, p, task), tile)
+		w := descWord(s, c, j, field)
+		good := s.Bytes()
+		return p, good, setWord(good, w, v), []int{w}
+	}
+}
+
+// queueSet sets word k (0 the task, 1 the tiles) of queue q to v.
+func queueSet(fix fixture, q, k int, v int32) func(t *testing.T) (*cudamega.Program, []byte, []byte, []int) {
+	return func(t *testing.T) (*cudamega.Program, []byte, []byte, []int) {
+		p, s := fix(t)
+		w := cudamega.ScheduleHeader + len(s.Lists) + 1 + 2*q + k
+		good := s.Bytes()
+		return p, good, setWord(good, w, v), []int{w}
+	}
+}
+
+// edit rewrites the schedule itself, changing the image's length.
+func edit(fix fixture, f func(p *cudamega.Program, s *cudamega.Schedule)) func(t *testing.T) (*cudamega.Program, []byte, []byte, []int) {
+	return func(t *testing.T) (*cudamega.Program, []byte, []byte, []int) {
+		p, s := fix(t)
+		good := s.Bytes()
+		f(p, s)
+		return p, good, s.Bytes(), []int{-1}
+	}
+}
+
+// dropDescs removes the descriptors of task id for which drop reports true.
+func dropDescs(p *cudamega.Program, s *cudamega.Schedule, id string, drop func(d cudamega.Desc) bool) {
+	for c, l := range s.Lists {
+		s.Lists[c] = slices.DeleteFunc(l, func(d cudamega.Desc) bool {
+			return p.Steps()[d[cudamega.DescTask]].Task.ID == id && drop(d)
+		})
 	}
 }
 
@@ -304,7 +358,7 @@ var mutants = []mutant{
 		name: "two CTAs per SM on one",
 		build: func(t *testing.T) (*cudamega.Program, []byte, []byte, []int) {
 			p, s := perSM(t)
-			wide, err := cudamega.PerSM{Tiles: 3}.Place(p, 4)
+			wide, err := cudamega.PerSM{Tiles: 3}.Place(chainProgram(t, 4, cudamega.WavePolicy))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -316,6 +370,58 @@ var mutants = []mutant{
 		},
 		want: "schedule has 4 lists, program admits 2 co-resident CTAs",
 	},
+
+	// Queues. In perSMClaim, queue 0 is b's (task 2), of 3 tiles.
+	{name: "queue of no task", build: queueSet(perSMClaim, 0, 0, 99), want: "queue 0 names task 99 with 3 tiles"},
+	{name: "queue of negative tiles", build: queueSet(perSMClaim, 0, 1, -1), want: "queue 0 names task 2 with -1 tiles"},
+	{
+		name: "second queue for a task",
+		build: func(t *testing.T) (*cudamega.Program, []byte, []byte, []int) {
+			p := chainProgram(t, 2, cudamega.WavePolicy)
+			s, err := cudamega.PerSM{Tiles: 3, Claim: map[string]int{"a": 1, "b": 2}}.Place(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Verify(p); err != nil {
+				t.Fatal(err)
+			}
+			w := cudamega.ScheduleHeader + len(s.Lists) + 1 + 2*1 // queue 1's task
+			good := s.Bytes()
+			return p, good, setWord(good, w, s.Queues[0].Task), []int{w}
+		},
+		want: `queue 1 is a second queue for task "a"`,
+	},
+	// No claimer has work, b never runs, and c reads its unwritten output.
+	{name: "zero-tile queue for a consumed task", build: queueSet(perSMClaim, 0, 1, 0), want: `queue 0 holds no tiles of task "b", which other tasks consume`},
+	{name: "undrained queue", build: edit(perSMClaim, func(p *cudamega.Program, s *cudamega.Schedule) {
+		s.Queues = append(s.Queues, cudamega.Queue{Task: 1, Tiles: 3}) // d keeps its tiles
+	}), want: `queue 1 (task "d") is drained by no claimer`},
+
+	// Descriptor framing.
+	{name: "task past the program", build: descSet(perSM, "a", 0, cudamega.DescTask, 99), want: "cta 0 descriptor 0: task 99 is not a program step"},
+	{name: "negative task", build: descSet(perSM, "a", 0, cudamega.DescTask, -1), want: "cta 0 descriptor 0: task -1 is not a program step"},
+	{name: "reserved word", build: descSet(perSM, "a", 0, cudamega.DescWords-1, 1), want: "reserved word is 1"},
+	{name: "unknown opcode", build: descSet(perSM, "a", 0, cudamega.DescOp, 3), want: "opcode 3"},
+	{name: "tile among claims", build: descSet(perSMClaim, "a", 2, cudamega.DescOp, cudamega.OpClaim), want: `(task "a"): task mixes tile and claim descriptors`},
+	{name: "tile past its count", build: descSet(perSM, "a", 2, cudamega.DescTile, 3), want: "tile 3 of 3 with queue -1"},
+	{name: "tile with a queue", build: descSet(perSM, "a", 0, cudamega.DescQueue, 0), want: "tile 0 of 3 with queue 0"},
+	{name: "inconsistent tile count", build: descSet(perSM, "a", 2, cudamega.DescTiles, 4), want: "tile count 4, another descriptor says 3"},
+	{name: "claim with tile words", build: descSet(perSMClaim, "b", -1, cudamega.DescTile, 0), want: "claim of queue 0 with tile words 0, -1"},
+	{name: "claim of no queue", build: descSet(perSMClaim, "b", -1, cudamega.DescQueue, 5), want: "claim of queue 5 with tile words -1, -1"},
+	{name: "signal of another counter", build: descSet(perSM, "a", 0, cudamega.DescSignal, 3), want: "signals counter 3, not its own task's"},
+	{name: "negative wait count", build: descSet(perSM, "a", 0, cudamega.DescWaits, -1), want: `(task "a"): -1 waits`},
+	{name: "unused wait word", build: descSet(perSM, "a", 0, cudamega.DescWords-2, 1), want: "unused wait word 30 is 1"},
+	// c waits on b (2) and a (0); its second wait names b again.
+	{name: "wait on a counter twice", build: descSet(perSM, "c", 0, cudamega.DescWait+2, 2), want: "waits on counter 2 twice"},
+	{name: "wait on a non-dependency", build: descSet(perSM, "b", 0, cudamega.DescWait, 1), want: "waits on counter 1, which is not a dependency"},
+
+	// Coverage.
+	{name: "task placed nowhere", build: edit(perSM, func(p *cudamega.Program, s *cudamega.Schedule) {
+		dropDescs(p, s, "d", func(cudamega.Desc) bool { return true })
+	}), want: `task "d" is placed nowhere`},
+	{name: "tile dropped", build: edit(perSM, func(p *cudamega.Program, s *cudamega.Schedule) {
+		dropDescs(p, s, "d", func(d cudamega.Desc) bool { return d[cudamega.DescTile] == 1 })
+	}), want: `task "d" tile 1 of 3 is dropped`},
 }
 
 // TestVerifyRefusesMutants writes each defect into a verified image, checks
@@ -341,6 +447,31 @@ func TestVerifyRefusesMutants(t *testing.T) {
 	}
 }
 
+// TestVerifyNil checks that Verify refuses a nil schedule or program.
+func TestVerifyNil(t *testing.T) {
+	p, s := perSM(t)
+	if err := (*cudamega.Schedule)(nil).Verify(p); err == nil {
+		t.Error("nil schedule verified")
+	}
+	if err := s.Verify(nil); err == nil {
+		t.Error("schedule verified against a nil program")
+	}
+}
+
+// TestVerifyZeroTileSink checks that a queue of no tiles verifies for a task
+// nothing consumes: the host may size a sink's work down to none.
+func TestVerifyZeroTileSink(t *testing.T) {
+	p := chainProgram(t, 2, cudamega.WavePolicy)
+	s, err := cudamega.PerSM{Tiles: 3, Claim: map[string]int{"d": 1}}.Place(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Queues[0].Tiles = 0
+	if err := s.Verify(p); err != nil {
+		t.Errorf("zero-tile queue for sink d: %v", err)
+	}
+}
+
 func TestScheduleSourceContract(t *testing.T) {
 	p := chainProgram(t, 3, cudamega.WavePolicy)
 	src, err := p.ScheduleSource()
@@ -358,6 +489,7 @@ func TestScheduleSourceContract(t *testing.T) {
 		fmt.Sprintf("atomicCAS((unsigned *)abort_code, 0u, %du)", cudamega.AbortSpinExhausted),
 		fmt.Sprintf("atomicCAS((unsigned*)abort_code,0u,%du)", cudamega.AbortStaleCompletion),
 		"if (atomicAdd(queue_head+i,0u)!=0)",
+		"(signal >= 0 && queue_words[2*queue + 1] == 0)", // a consumed task's empty queue
 		"ld.acquire.sys.u32", // c releases at system scope
 		"fence.sc.sys;",
 		fmt.Sprintf("constexpr int schedule_magic = %#x", cudamega.ScheduleMagic),
