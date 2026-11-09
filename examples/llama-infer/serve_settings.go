@@ -18,7 +18,7 @@ import (
 )
 
 func newRuntimeSettings(cfg Config) (*servesettings.Manager, error) {
-	slots, err := effectiveServingSequences(cfg)
+	slots, err := servingSlots(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("configure serving slots: %w", err)
 	}
@@ -36,8 +36,8 @@ func newRuntimeSettings(cfg Config) (*servesettings.Manager, error) {
 				return nil, fmt.Errorf("%s contradicts settings startup snapshot", key)
 			}
 		}
-		if cfg.Settings.Snapshot().Admission.MaxActive > slots {
-			return nil, fmt.Errorf("serve.max_active exceeds allocated slot capacity %d", slots)
+		if active := cfg.Settings.Snapshot().Admission.MaxActive; active > slots {
+			return nil, fmt.Errorf("serve.max_active %d exceeds allocated slot capacity %d", active, slots)
 		}
 		return cfg.Settings, nil
 	}
@@ -58,7 +58,7 @@ func newRuntimeSettings(cfg Config) (*servesettings.Manager, error) {
 	}
 	if override, ok := values["serve.slots"].(int); ok {
 		cfg.ServeSlots = override
-		slots, err = effectiveServingSequences(cfg)
+		slots, err = servingSlots(cfg)
 		if err != nil {
 			return nil, fmt.Errorf("configure serving slots: %w", err)
 		}
@@ -126,8 +126,8 @@ func newRuntimeSettings(cfg Config) (*servesettings.Manager, error) {
 	if err != nil {
 		return nil, err
 	}
-	if manager.Snapshot().Admission.MaxActive > slots {
-		return nil, fmt.Errorf("serve.max_active exceeds allocated slot capacity %d", slots)
+	if active := manager.Snapshot().Admission.MaxActive; active > slots {
+		return nil, fmt.Errorf("serve.max_active %d exceeds allocated slot capacity %d", active, slots)
 	}
 	return manager, nil
 }
@@ -135,7 +135,7 @@ func newRuntimeSettings(cfg Config) (*servesettings.Manager, error) {
 func hostSettingsTransitionForCapacity(slots int) servesettings.Transition {
 	return func(ctx context.Context, prev, next *servesettings.Snapshot, activate func()) error {
 		if next.Admission.MaxActive > slots {
-			return fmt.Errorf("serve.max_active exceeds allocated slot capacity %d", slots)
+			return fmt.Errorf("serve.max_active %d exceeds allocated slot capacity %d", next.Admission.MaxActive, slots)
 		}
 		return hostSettingsTransition(ctx, prev, next, activate)
 	}

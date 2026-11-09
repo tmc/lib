@@ -368,6 +368,16 @@ func effectiveServingSequences(cfg Config) (int, error) {
 	return slots, nil
 }
 
+// servingSlots returns the serving slot count for cfg: the configured
+// count, or the default fitted to cfg.freeMemory.
+func servingSlots(cfg Config) (int, error) {
+	slots, err := effectiveServingSequences(cfg)
+	if err != nil {
+		return 0, err
+	}
+	return fitServingSlots(cfg, slots, cfg.freeMemory)
+}
+
 // fitServingSlots returns how many of slots fit free bytes of device
 // memory after servingMemoryReserve. A default slot count shrinks to fit;
 // an explicit -serve-slots that does not fit is an error. A free of zero
@@ -401,6 +411,10 @@ func NewTelemetryServer(engine *ModelEngine, cfg Config) *TelemetryServer {
 		requestScheduler: newRequestSlotScheduler(1),
 		prefixState:      newServePrefixCacheState(servePrefixPoolBlocks, 0),
 	}
+	if engine != nil {
+		cfg.freeMemory = servingFreeMemory(engine)
+		s.cfg.freeMemory = cfg.freeMemory
+	}
 	s.settings, s.continuousInitErr = newRuntimeSettings(cfg)
 	if s.continuousInitErr == nil && s.settings.Snapshot().Model.SpecNgram > 0 && runtime.GOOS != "linux" {
 		s.continuousInitErr = fmt.Errorf("spec-ngram requires CUDA serving on linux")
@@ -410,10 +424,7 @@ func NewTelemetryServer(engine *ModelEngine, cfg Config) *TelemetryServer {
 		s.cfg.Settings = s.settings
 	}
 	s.candidateCtrl = NewCandidateController(s)
-	slots, slotErr := effectiveServingSequences(cfg)
-	if slotErr == nil && engine != nil {
-		slots, slotErr = fitServingSlots(cfg, slots, servingFreeMemory(engine))
-	}
+	slots, slotErr := servingSlots(cfg)
 	if slotErr != nil && s.continuousInitErr == nil {
 		s.continuousInitErr = fmt.Errorf("configure serving slots: %w", slotErr)
 	}

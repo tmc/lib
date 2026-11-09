@@ -53,6 +53,10 @@ type Config struct {
 	ServeMode bool
 	// ServeSlots overrides the continuous serving slot count when nonzero.
 	ServeSlots int
+	// freeMemory is the device memory free after the weights load, or 0
+	// if unknown. The default slot count, and with it the default
+	// serve.max_active, shrinks to fit it.
+	freeMemory int64
 	// ServeStepLogPath writes per-step JSONL telemetry records when non-empty.
 	ServeStepLogPath string
 	// ServeBurstPrefillTokens overrides the initial prefill-only budget.
@@ -465,9 +469,9 @@ func main() {
 		log.Fatalf("llama-infer: %v", err)
 	}
 	if cfg.ServeMode || cfg.HTTPAddr != "" {
-		var err error
-		cfg.Settings, err = newRuntimeSettings(cfg)
-		if err != nil {
+		// Check the settings before loading weights. The server builds
+		// its own once free device memory is known.
+		if _, err := newRuntimeSettings(cfg); err != nil {
 			log.Fatalf("serving settings: %v", err)
 		}
 	}

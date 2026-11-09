@@ -318,3 +318,54 @@ func TestDefaultServeSettingsMatchBaseline(t *testing.T) {
 		})
 	}
 }
+
+// TestSettingsMaxActiveFitsFreeMemory checks that a defaulted
+// serve.max_active follows the slot count fitted to free memory, and that
+// configured values past that count are refused.
+func TestSettingsMaxActiveFitsFreeMemory(t *testing.T) {
+	const gib = 1 << 30
+	twoSlots := int64(2*4*gib + servingMemoryReserve + gib/2) // 4 GiB per slot at 131072
+	supplied := func(active int) *servesettings.Manager {
+		m, err := servesettings.New(servesettings.Options{Bootstrap: map[string]any{"serve.max_active": active}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	tests := []struct {
+		name       string
+		slots      int
+		settings   *servesettings.Manager
+		free       int64
+		wantActive int
+		wantErr    string
+	}{
+		{name: "default, memory unknown", wantActive: 4},
+		{name: "default fitted to free memory", free: twoSlots, wantActive: 2},
+		{name: "supplied max_active fits", settings: supplied(2), free: twoSlots, wantActive: 2},
+		{name: "supplied max_active past capacity", settings: supplied(4), free: twoSlots, wantErr: "serve.max_active 4 exceeds allocated slot capacity 2"},
+		{name: "serve slots past capacity", slots: 4, free: twoSlots, wantErr: "-serve-slots 4"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := Llama3_2_1BConfig("")
+			cfg.MaxSeqLen, cfg.ServeSlots, cfg.Settings, cfg.freeMemory = 131072, tt.slots, tt.settings, tt.free
+			m, err := newRuntimeSettings(cfg)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("newRuntimeSettings error = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := m.Snapshot().Admission.MaxActive; got != tt.wantActive {
+				t.Errorf("serve.max_active = %d, want %d", got, tt.wantActive)
+			}
+			if got, err := servingSlots(cfg); err != nil || got < tt.wantActive {
+				t.Errorf("servingSlots = %d, %v; want at least %d", got, err, tt.wantActive)
+			}
+		})
+	}
+}
