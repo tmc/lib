@@ -69,6 +69,10 @@ type State struct {
 	MinTokens int
 	KV        any
 	Sampler   any
+	// Trace is the request's trace state, or nil when the request is not
+	// traced. The scheduler only carries it; a backend that traces steps
+	// traces every step that carries a state with a non-nil Trace.
+	Trace any
 }
 
 // Backend performs model work. DecodeBatch must isolate per-state failures by
@@ -125,6 +129,8 @@ type Request struct {
 	// generated. Setting it to MaxTokens generates exactly MaxTokens.
 	MinTokens int
 	Sampler   any
+	// Trace becomes State.Trace.
+	Trace any
 }
 
 type Response struct {
@@ -305,7 +311,7 @@ func (s *Scheduler) Submit(ctx context.Context, req Request) (*Response, error) 
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	seq := &sequence{state: State{ID: req.ID, Prompt: req.Prompt, PromptTokenIDs: append([]int32(nil), req.PromptTokenIDs...), Limit: req.MaxTokens, MinTokens: req.MinTokens, Sampler: req.Sampler}, ctx: ctx, cancel: cancel, tokens: make(chan Token, s.cfg.TokenBuffer), done: make(chan error, 1), queuedAt: time.Now()}
+	seq := &sequence{state: State{ID: req.ID, Prompt: req.Prompt, PromptTokenIDs: append([]int32(nil), req.PromptTokenIDs...), Limit: req.MaxTokens, MinTokens: req.MinTokens, Sampler: req.Sampler, Trace: req.Trace}, ctx: ctx, cancel: cancel, tokens: make(chan Token, s.cfg.TokenBuffer), done: make(chan error, 1), queuedAt: time.Now()}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
