@@ -20,6 +20,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 	"github.com/tmc/lib/nvidia/x/cudagraph"
 	"github.com/tmc/lib/nvidia/x/cudahotswap"
@@ -1203,7 +1204,7 @@ func buildAutonomousFourLayerNativeHarness(t *testing.T, stack *hopper.CrossLaye
 		}
 		nextAttnBF16 := make([]uint16, m*d)
 		for i, v := range rowBufs[xnName] {
-			nextAttnBF16[i] = hopper.BF16Bits(float32(v))
+			nextAttnBF16[i] = cudadtype.BF16bits(float32(v))
 		}
 
 		g2, err := plan.Kernels[2].GEMM.Norm()
@@ -1606,7 +1607,7 @@ func randAutonomousBF16(rng *rand.Rand, n int, scale float32) []uint16 {
 	out := make([]uint16, n)
 	for i := range out {
 		v := float32(rng.NormFloat64()) * scale
-		out[i] = hopper.BF16Bits(v)
+		out[i] = cudadtype.BF16bits(v)
 	}
 	return out
 }

@@ -7,6 +7,8 @@ import (
 	"math/rand/v2"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 func TestTileGEMMEmulated(t *testing.T) {
@@ -127,7 +129,7 @@ func TestTileGEMMEmulated(t *testing.T) {
 			xE4 = make([]uint8, xrows*k)
 			x = make([]uint16, xrows*k)
 			for i := range xE4 {
-				b := E4M3Bits(float32(r.NormFloat64() * 0.5))
+				b := cudadtype.E4M3bits(float32(r.NormFloat64() * 0.5))
 				xE4[i] = b
 				x[i] = uint16(b)
 			}
@@ -187,7 +189,7 @@ func TestTileGEMMEmulated(t *testing.T) {
 			case WeightE4M3:
 				w.E4M3 = make([]uint8, n*k)
 				for i := range w.E4M3 {
-					w.E4M3[i] = E4M3Bits(float32(r.NormFloat64() * 0.125))
+					w.E4M3[i] = cudadtype.E4M3bits(float32(r.NormFloat64() * 0.125))
 				}
 				all.E4M3 = append(all.E4M3, w.E4M3...)
 			default:
@@ -547,13 +549,13 @@ func TestTileGEMMSwizzleGroupMAndE4M3Mutations(t *testing.T) {
 		xE4 := make([]uint8, m*g.K)
 		x := make([]uint16, m*g.K)
 		for i := range xE4 {
-			b := E4M3Bits(float32(r.NormFloat64() * 0.5))
+			b := cudadtype.E4M3bits(float32(r.NormFloat64() * 0.5))
 			xE4[i] = b
 			x[i] = uint16(b)
 		}
 		w := GEMMWeights{E4M3: make([]uint8, g.N*g.K)}
 		for i := range w.E4M3 {
-			w.E4M3[i] = E4M3Bits(float32(r.NormFloat64() * 0.125))
+			w.E4M3[i] = cudadtype.E4M3bits(float32(r.NormFloat64() * 0.125))
 		}
 		want, err := g.Reference(m, x, nil, nil, []GEMMWeights{w}, nil)
 		if err != nil {

@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 // streamKTests are Stream-K TileGEMMs whose total_tiles × KT iterations
@@ -68,13 +70,13 @@ func newTileInputs(r *rand.Rand, g TileGEMM, m, tokens int, exact bool) tileInpu
 	for i := range in.x {
 		switch {
 		case g.Weight == WeightE4M3 && exact:
-			in.x[i] = uint16(E4M3Bits(small()))
+			in.x[i] = uint16(cudadtype.E4M3bits(small()))
 		case g.Weight == WeightE4M3:
-			in.x[i] = uint16(E4M3Bits(float32(r.NormFloat64() * 0.5)))
+			in.x[i] = uint16(cudadtype.E4M3bits(float32(r.NormFloat64() * 0.5)))
 		case exact:
-			in.x[i] = BF16Bits(small())
+			in.x[i] = cudadtype.BF16bits(small())
 		default:
-			in.x[i] = BF16Bits(float32(r.NormFloat64()))
+			in.x[i] = cudadtype.BF16bits(float32(r.NormFloat64()))
 		}
 	}
 	switch g.Weight {
@@ -85,18 +87,18 @@ func newTileInputs(r *rand.Rand, g TileGEMM, m, tokens int, exact bool) tileInpu
 		in.w.E4M3 = make([]uint8, g.N*g.K)
 		for i := range in.w.E4M3 {
 			if exact {
-				in.w.E4M3[i] = E4M3Bits(small())
+				in.w.E4M3[i] = cudadtype.E4M3bits(small())
 			} else {
-				in.w.E4M3[i] = E4M3Bits(float32(r.NormFloat64() * 0.125))
+				in.w.E4M3[i] = cudadtype.E4M3bits(float32(r.NormFloat64() * 0.125))
 			}
 		}
 	default:
 		in.w.BF16 = make([]uint16, g.N*g.K)
 		for i := range in.w.BF16 {
 			if exact {
-				in.w.BF16[i] = BF16Bits(small())
+				in.w.BF16[i] = cudadtype.BF16bits(small())
 			} else {
-				in.w.BF16[i] = BF16Bits(float32(r.NormFloat64() * 0.05))
+				in.w.BF16[i] = cudadtype.BF16bits(float32(r.NormFloat64() * 0.05))
 			}
 		}
 	}

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 )
 
@@ -87,8 +88,8 @@ func buildMTPTestCase(r *rand.Rand, a MTPPagedAttention, seqlens []int32, draftM
 		for i := range kvElems {
 			c.KFP8[i], c.VFP8[i] = 0x7f, 0x7f
 			if live[i/(a.KVHeads*a.HeadDim)] {
-				c.KFP8[i] = E4M3Bits(float32(r.NormFloat64()*0.5) / kvScale)
-				c.VFP8[i] = E4M3Bits(float32(r.NormFloat64()*0.5) / kvScale)
+				c.KFP8[i] = cudadtype.E4M3bits(float32(r.NormFloat64()*0.5) / kvScale)
+				c.VFP8[i] = cudadtype.E4M3bits(float32(r.NormFloat64()*0.5) / kvScale)
 			}
 		}
 	} else {
@@ -97,8 +98,8 @@ func buildMTPTestCase(r *rand.Rand, a MTPPagedAttention, seqlens []int32, draftM
 		for i := range kvElems {
 			c.KBF16[i], c.VBF16[i] = 0x7fc0, 0x7fc0
 			if live[i/(a.KVHeads*a.HeadDim)] {
-				c.KBF16[i] = BF16Bits(float32(r.NormFloat64() * 0.5))
-				c.VBF16[i] = BF16Bits(float32(r.NormFloat64() * 0.5))
+				c.KBF16[i] = cudadtype.BF16bits(float32(r.NormFloat64() * 0.5))
+				c.VBF16[i] = cudadtype.BF16bits(float32(r.NormFloat64() * 0.5))
 			}
 		}
 	}
@@ -107,14 +108,14 @@ func buildMTPTestCase(r *rand.Rand, a MTPPagedAttention, seqlens []int32, draftM
 	for i := range q {
 		v := float32(r.NormFloat64() * 0.5)
 		if a.WGMMA {
-			v = FromE4M3Bits(E4M3Bits(v))
+			v = cudadtype.E4M3frombits(cudadtype.E4M3bits(v))
 		}
-		q[i] = BF16Bits(v)
+		q[i] = cudadtype.BF16bits(v)
 	}
 	if a.Gate {
 		c.Gate = make([]uint16, qElems)
 		for i := range c.Gate {
-			c.Gate[i] = BF16Bits(float32(r.NormFloat64()))
+			c.Gate[i] = cudadtype.BF16bits(float32(r.NormFloat64()))
 		}
 	}
 	return q, c

@@ -145,6 +145,37 @@ func TestDecodeNaNPayload(t *testing.T) {
 	}
 }
 
+// TestE4M3Midpoints checks every encoding round-trips and every midpoint
+// between neighbours rounds to the one with an even mantissa.
+func TestE4M3Midpoints(t *testing.T) {
+	for b := 0; b < 0x7e; b++ {
+		lo, hi := E4M3frombits(uint8(b)), E4M3frombits(uint8(b+1))
+		if got := E4M3bits(lo); got != uint8(b) {
+			t.Fatalf("round trip %#x: got %#x", b, got)
+		}
+		if got := E4M3bits(-lo); lo != 0 && got != uint8(b)|0x80 {
+			t.Fatalf("negative round trip %#x: got %#x", b, got)
+		}
+		mid := float32((float64(lo) + float64(hi)) / 2)
+		want := uint8(b)
+		if b&1 == 1 {
+			want = uint8(b + 1)
+		}
+		if got := E4M3bits(mid); got != want {
+			t.Fatalf("midpoint %g of %#x,%#x: got %#x want %#x", mid, b, b+1, got, want)
+		}
+		if got := E4M3bits(math.Nextafter32(mid, 0)); got != uint8(b) {
+			t.Fatalf("below midpoint of %#x: got %#x", b, got)
+		}
+		if got := E4M3bits(math.Nextafter32(mid, 1000)); got != uint8(b+1) {
+			t.Fatalf("above midpoint of %#x: got %#x", b, got)
+		}
+	}
+	if !math.IsNaN(float64(E4M3frombits(0x7f))) || !math.IsNaN(float64(E4M3frombits(0xff))) {
+		t.Fatal("0x7f and 0xff must decode to NaN")
+	}
+}
+
 // e2m1Nearest is a brute-force oracle for E2M1 rounding: the grid value
 // nearest |f|, ties to the even code, saturating at 6.
 func e2m1Nearest(f float32) float32 {

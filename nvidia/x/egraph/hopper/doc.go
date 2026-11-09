@@ -4,8 +4,9 @@
 // PTX ISA 9.4 support.
 //
 // Tensors are stored as F32, BF16, E4M3 (float8_e4m3fn), E2M1 (NVFP4 codes)
-// or integers; values in registers are FP32. The Go codecs ([BF16Bits],
-// [E4M3Bits], [FromE2M1], [DequantNVFP4]) round exactly as the device
+// or integers; values in registers are FP32. The Go codecs ([FromE2M1],
+// [DequantNVFP4], and the BF16 and E4M3 codecs in
+// [github.com/tmc/lib/nvidia/x/cudadtype]) round exactly as the device
 // conversions do, so CPU references and kernels agree bit for bit where the
 // arithmetic order allows.
 //

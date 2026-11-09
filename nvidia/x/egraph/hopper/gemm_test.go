@@ -5,12 +5,14 @@ import (
 	"math/rand/v2"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 func randBF16(r *rand.Rand, n int, scale float64) []uint16 {
 	v := make([]uint16, n)
 	for i := range v {
-		v[i] = BF16Bits(float32(r.NormFloat64() * scale))
+		v[i] = cudadtype.BF16bits(float32(r.NormFloat64() * scale))
 	}
 	return v
 }
@@ -21,7 +23,7 @@ func randNVFP4(r *rand.Rand, n, k int) GEMMWeights {
 		w.Packed[i] = uint8(r.IntN(256))
 	}
 	for i := range w.Scales {
-		w.Scales[i] = E4M3Bits(float32(8 + r.Float64()*400))
+		w.Scales[i] = cudadtype.E4M3bits(float32(8 + r.Float64()*400))
 	}
 	return w
 }
@@ -74,7 +76,7 @@ func TestSkinnyGEMMEmulated(t *testing.T) {
 			xf := make([]float32, m*k)
 			for i := range xf {
 				xf[i] = float32(r.NormFloat64())
-				x[i] = BF16Bits(xf[i])
+				x[i] = cudadtype.BF16bits(xf[i])
 			}
 			bufs[0] = emuBuf{"x", "float", f32Bytes(xf)}
 		}
@@ -115,7 +117,7 @@ func TestSkinnyGEMMEmulated(t *testing.T) {
 			if e.DType == BF16 {
 				b := make([]uint16, size)
 				for i, f := range v {
-					b[i] = BF16Bits(f)
+					b[i] = cudadtype.BF16bits(f)
 				}
 				bufs = append(bufs, emuBuf{e.Name, "uint16_t", u16Bytes(b)})
 			} else {
@@ -148,7 +150,7 @@ func TestSkinnyGEMMEmulated(t *testing.T) {
 			var got []float32
 			if g.Out == BF16 {
 				for _, b := range bytesU16(res["out"]) {
-					got = append(got, FromBF16Bits(b))
+					got = append(got, cudadtype.BF16frombits(b))
 				}
 			} else {
 				got = bytesF32(res["out"])

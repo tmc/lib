@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 // SubBytePackType identifies a PTX ISA 9.4 (§9.7.6) 4-wide quad-packed
@@ -37,7 +39,7 @@ func encodeE4M3SatFinite(f float32) uint8 {
 	if bits&0x7fffffff > 0x7f800000 {
 		return 0x7f
 	}
-	return E4M3Bits(f)
+	return cudadtype.E4M3bits(f)
 }
 
 // encodeE2M1SatFinite encodes f into a 4-bit E2M1 code (bit 3 sign, bits 2..0
@@ -199,10 +201,10 @@ func PackE4M3x4(v [4]float32) uint32 {
 // UnpackE4M3x4 decodes a 32-bit .e4m3x4 word into 4 float32 values.
 func UnpackE4M3x4(u uint32) [4]float32 {
 	return [4]float32{
-		FromE4M3Bits(uint8(u & 0xff)),
-		FromE4M3Bits(uint8((u >> 8) & 0xff)),
-		FromE4M3Bits(uint8((u >> 16) & 0xff)),
-		FromE4M3Bits(uint8((u >> 24) & 0xff)),
+		cudadtype.E4M3frombits(uint8(u & 0xff)),
+		cudadtype.E4M3frombits(uint8((u >> 8) & 0xff)),
+		cudadtype.E4M3frombits(uint8((u >> 16) & 0xff)),
+		cudadtype.E4M3frombits(uint8((u >> 24) & 0xff)),
 	}
 }
 

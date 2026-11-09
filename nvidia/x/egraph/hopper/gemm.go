@@ -3,6 +3,8 @@ package hopper
 import (
 	"fmt"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 // A WeightFormat is how a GEMM's weight matrix W [N, K] is stored.
@@ -796,11 +798,11 @@ func gemmRows(n, k int, f WeightFormat, w GEMMWeights, xRow func(int) []uint16, 
 		switch f {
 		case WeightBF16:
 			for j := range row {
-				row[j] = float64(FromBF16Bits(w.BF16[c*k+j]))
+				row[j] = float64(cudadtype.BF16frombits(w.BF16[c*k+j]))
 			}
 		case WeightBF16HiLo:
 			for j := range row {
-				row[j] = float64(FromBF16Bits(w.BF16[c*k+j])) + float64(FromBF16Bits(w.Lo[c*k+j]))
+				row[j] = float64(cudadtype.BF16frombits(w.BF16[c*k+j])) + float64(cudadtype.BF16frombits(w.Lo[c*k+j]))
 			}
 		case WeightNVFP4:
 			if err := DequantNVFP4(vals, w.Packed[c*k/2:(c+1)*k/2], w.Scales[c*k/16:(c+1)*k/16], w.GlobalScal); err != nil {
@@ -814,16 +816,16 @@ func gemmRows(n, k int, f WeightFormat, w GEMMWeights, xRow func(int) []uint16, 
 				return fmt.Errorf("gemm e4m3: %dx%d needs %d weight bytes, have %d", n, k, n*k, len(w.E4M3))
 			}
 			for j := range row {
-				row[j] = float64(FromE4M3Bits(w.E4M3[c*k+j]))
+				row[j] = float64(cudadtype.E4M3frombits(w.E4M3[c*k+j]))
 			}
 		}
 		for _, i := range rows {
 			var s float64
 			for j, xv := range xRow(i) {
 				if f == WeightE4M3 {
-					s += float64(FromE4M3Bits(uint8(xv))) * row[j]
+					s += float64(cudadtype.E4M3frombits(uint8(xv))) * row[j]
 				} else {
-					s += float64(FromBF16Bits(xv)) * row[j]
+					s += float64(cudadtype.BF16frombits(xv)) * row[j]
 				}
 			}
 			args := []float32{float32(s)}

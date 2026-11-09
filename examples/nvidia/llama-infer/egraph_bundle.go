@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/examples/internal/llamaegraph"
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 	"github.com/tmc/lib/nvidia/x/egraph/qualify"
@@ -210,7 +211,7 @@ func defaultLlamaBundleWeightSpecs(cfg *ModelConfig, mw *ModelWeights, layerL, l
 	encodeBF16 := func(vals []float32) []byte {
 		buf := make([]byte, 2*len(vals))
 		for i, v := range vals {
-			binary.LittleEndian.PutUint16(buf[2*i:], hopper.BF16Bits(v))
+			binary.LittleEndian.PutUint16(buf[2*i:], cudadtype.BF16bits(v))
 		}
 		return buf
 	}

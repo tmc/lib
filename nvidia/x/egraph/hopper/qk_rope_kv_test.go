@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 )
 
@@ -277,8 +278,8 @@ func TestQKNormRoPEKVAppend(t *testing.T) {
 		initK := make([]float64, cacheElems)
 		initV := make([]float64, cacheElems)
 		for i := range cacheElems {
-			initK[i] = float64(FromE4M3Bits(E4M3Bits(float32(r.NormFloat64() * 0.25))))
-			initV[i] = float64(FromE4M3Bits(E4M3Bits(float32(r.NormFloat64() * 0.25))))
+			initK[i] = float64(cudadtype.E4M3frombits(cudadtype.E4M3bits(float32(r.NormFloat64() * 0.25))))
+			initV[i] = float64(cudadtype.E4M3frombits(cudadtype.E4M3bits(float32(r.NormFloat64() * 0.25))))
 		}
 
 		// Two tokens per sequence using explicit SeqIDs and KVPositions.
@@ -417,7 +418,7 @@ func TestQKNormRoPEKVAppend(t *testing.T) {
 		wantQBF16 := make([]uint16, len(wantQ64))
 		for i, v := range wantQ64 {
 			wantQ32[i] = float32(v)
-			wantQBF16[i] = BF16Bits(float32(v))
+			wantQBF16[i] = cudadtype.BF16bits(float32(v))
 		}
 		wantAttn, err := pa.Reference(wantQ32, refCache)
 		if err != nil {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/egraph"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
@@ -57,7 +58,7 @@ func testEnv(cfg Config, seed uint64) map[string]hopper.Value {
 			}
 		case strings.HasSuffix(t.Name, "_sf"):
 			for i := range v {
-				v[i] = float64(hopper.E4M3Bits(float32(8 + r.Float64()*400)))
+				v[i] = float64(cudadtype.E4M3bits(float32(8 + r.Float64()*400)))
 			}
 		case strings.HasSuffix(t.Name, "_gs"):
 			for i := range v {

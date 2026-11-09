@@ -6,6 +6,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/cudatmem"
 	"github.com/tmc/lib/nvidia/x/egraph/bitopt"
@@ -565,8 +566,8 @@ func scaleE4M3ToBF16(b uint8) uint16 {
 	if b&0x7f == 0x7f {
 		return 0x7fc0
 	}
-	v := math.Ldexp(float64(hopper.FromE4M3Bits(b)), 118)
-	return hopper.BF16Bits(float32(v))
+	v := math.Ldexp(float64(cudadtype.E4M3frombits(b)), 118)
+	return cudadtype.BF16bits(float32(v))
 }
 
 // verifyDualTarget checks mod, or k's own lowering when mod is nil, with

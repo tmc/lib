@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 	"github.com/tmc/lib/nvidia/x/pairedtiming"
@@ -102,7 +103,7 @@ func poison(n int) []byte { return bytes.Repeat([]byte{0xff}, n) }
 func randBF16(r *rand.Rand, n int, scale float64) []uint16 {
 	v := make([]uint16, n)
 	for i := range v {
-		v[i] = hopper.BF16Bits(float32(r.NormFloat64() * scale))
+		v[i] = cudadtype.BF16bits(float32(r.NormFloat64() * scale))
 	}
 	return v
 }
@@ -113,7 +114,7 @@ func randNVFP4(r *rand.Rand, n, k int) hopper.GEMMWeights {
 		w.Packed[i] = uint8(r.IntN(256))
 	}
 	for i := range w.Scales {
-		w.Scales[i] = hopper.E4M3Bits(float32(8 + r.Float64()*400))
+		w.Scales[i] = cudadtype.E4M3bits(float32(8 + r.Float64()*400))
 	}
 	return w
 }

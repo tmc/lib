@@ -12,6 +12,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cudadevicetable"
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
@@ -470,7 +471,7 @@ func randomBF16Weights(cfg *ModelConfig, r *rand.Rand) *ModelWeights {
 func bf16le(v []float32) []byte {
 	b := make([]byte, 2*len(v))
 	for i, f := range v {
-		binary.LittleEndian.PutUint16(b[2*i:], hopper.BF16Bits(f))
+		binary.LittleEndian.PutUint16(b[2*i:], cudadtype.BF16bits(f))
 	}
 	return b
 }

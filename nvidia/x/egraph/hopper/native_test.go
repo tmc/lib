@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
@@ -348,14 +349,14 @@ func buildHopperNativeHarness(t *testing.T) string {
 	qkvBF16 := make([]uint16, qkStride)
 	for i := range qkStride {
 		v := float32(0.1 * float64((i%7)-3))
-		qkvBF16[i] = BF16Bits(v)
-		qkvIn[i] = float64(FromBF16Bits(qkvBF16[i]))
+		qkvBF16[i] = cudadtype.BF16bits(v)
+		qkvIn[i] = float64(cudadtype.BF16frombits(qkvBF16[i]))
 	}
 	normW := make([]float64, 16)
 	normWBF16 := make([]uint16, 16)
 	cosSin := make([]float32, 32)
 	for i := range 16 {
-		normWBF16[i] = BF16Bits(1.0)
+		normWBF16[i] = cudadtype.BF16bits(1.0)
 		normW[i] = 1.0
 	}
 	for i := range 32 {
@@ -403,13 +404,13 @@ func buildHopperNativeHarness(t *testing.T) string {
 	}
 	mtpQ := make([]uint16, 2*2*16)
 	for i := range mtpQ {
-		mtpQ[i] = BF16Bits(float32(0.15 * float64((i%5)-2)))
+		mtpQ[i] = cudadtype.BF16bits(float32(0.15 * float64((i%5)-2)))
 	}
 	mtpK := make([]uint16, 8*16)
 	mtpV := make([]uint16, 8*16)
 	for i := range mtpK {
-		mtpK[i] = BF16Bits(float32(0.12 * float64((i%9)-4)))
-		mtpV[i] = BF16Bits(float32(0.2 * float64((i%6)-2)))
+		mtpK[i] = cudadtype.BF16bits(float32(0.12 * float64((i%9)-4)))
+		mtpV[i] = cudadtype.BF16bits(float32(0.2 * float64((i%6)-2)))
 	}
 	mtpCache := MTPPagedCache{
 		KBF16:     mtpK,
@@ -443,14 +444,14 @@ func buildHopperNativeHarness(t *testing.T) string {
 	mlaQNope := make([]uint16, 2*16)
 	mlaQPe := make([]uint16, 2*16)
 	for i := range mlaQNope {
-		mlaQNope[i] = BF16Bits(float32(0.1 * float64((i%5)-2)))
-		mlaQPe[i] = BF16Bits(float32(0.08 * float64((i%7)-3)))
+		mlaQNope[i] = cudadtype.BF16bits(float32(0.1 * float64((i%5)-2)))
+		mlaQPe[i] = cudadtype.BF16bits(float32(0.08 * float64((i%7)-3)))
 	}
 	mlaCKV := make([]uint16, 8*16)
 	mlaKPE := make([]uint16, 8*16)
 	for i := range mlaCKV {
-		mlaCKV[i] = BF16Bits(float32(0.14 * float64((i%5)-1)))
-		mlaKPE[i] = BF16Bits(float32(0.09 * float64((i%6)-2)))
+		mlaCKV[i] = cudadtype.BF16bits(float32(0.14 * float64((i%5)-1)))
+		mlaKPE[i] = cudadtype.BF16bits(float32(0.09 * float64((i%6)-2)))
 	}
 	mlaCache := MLAPagedCache{
 		CKVBF16:   mlaCKV,
@@ -557,8 +558,8 @@ func buildHopperNativeHarness(t *testing.T) string {
 	sm120KScales := make([]uint8, 16)
 	sm120VScales := make([]uint8, 16)
 	for i := range 16 {
-		sm120KScales[i] = E4M3Bits(0.25)
-		sm120VScales[i] = E4M3Bits(0.5)
+		sm120KScales[i] = cudadtype.E4M3bits(0.25)
+		sm120VScales[i] = cudadtype.E4M3bits(0.5)
 	}
 	sm120PageTable := []int32{1, 0}
 	sm120Ref, err := sm120Attn.Reference(sm120Q, sm120KPages, sm120VPages, sm120KScales, sm120VScales, sm120PageTable, 6)

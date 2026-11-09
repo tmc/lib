@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 func u32Bytes(v []uint32) []byte {
@@ -79,7 +81,7 @@ func TestScaleE4M3ToBF16Exhaustive(t *testing.T) {
 					if err := DequantNVFP4(ref[:], pk[:], []uint8{scaleByte}, 1.0/256); err != nil {
 						t.Fatal(err)
 					}
-					want := BF16Bits(ref[0])
+					want := cudadtype.BF16bits(ref[0])
 					if want&0x7fff > 0x7f80 {
 						if got&0x7fff <= 0x7f80 {
 							t.Fatalf("slow reg %d code %#x scale %#02x: got %#04x, want NaN (%#04x)", r, code, sb, got, want)
@@ -246,7 +248,7 @@ func TestRepackNVFP4Dequant9RoundTrip(t *testing.T) {
 				t.Fatal(err)
 			}
 			for col, v := range rowVals {
-				want := BF16Bits(v)
+				want := cudadtype.BF16bits(v)
 				got := gotBF16[row*k+col]
 				if want&0x7fff > 0x7f80 {
 					if got&0x7fff <= 0x7f80 {
@@ -326,7 +328,7 @@ func TestRepackNVFP4WGMMARoundTrip(t *testing.T) {
 				t.Fatal(err)
 			}
 			for col, v := range rowVals {
-				want := BF16Bits(v)
+				want := cudadtype.BF16bits(v)
 				got := gotBF16[row*k+col]
 				if want&0x7fff > 0x7f80 {
 					if got&0x7fff <= 0x7f80 {
@@ -645,7 +647,7 @@ func TestRepackNVFP4Dequant2WordRoundTrip(t *testing.T) {
 				t.Fatal(err)
 			}
 			for col, v := range rowVals {
-				want := BF16Bits(v)
+				want := cudadtype.BF16bits(v)
 				got := gotBF16[row*k+col]
 				if want&0x7fff > 0x7f80 {
 					if got&0x7fff <= 0x7f80 {

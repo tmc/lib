@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 )
@@ -19,7 +20,7 @@ func encodeFullLayerTestTensor(dt hopper.DType, vals []float32) []byte {
 	case hopper.BF16:
 		b := make([]byte, 2*len(vals))
 		for i, v := range vals {
-			binary.LittleEndian.PutUint16(b[2*i:], hopper.BF16Bits(v))
+			binary.LittleEndian.PutUint16(b[2*i:], cudadtype.BF16bits(v))
 		}
 		return b
 	case hopper.F32:
@@ -37,7 +38,7 @@ func encodeFullLayerTestTensor(dt hopper.DType, vals []float32) []byte {
 	default:
 		b := make([]byte, len(vals))
 		for i, v := range vals {
-			b[i] = hopper.E4M3Bits(v)
+			b[i] = cudadtype.E4M3bits(v)
 		}
 		return b
 	}

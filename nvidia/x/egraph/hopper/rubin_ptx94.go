@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 // MaxNormalUE5M3 is the maximum finite value representable in PTX ISA 9.4's
@@ -178,8 +180,8 @@ func CvtScaledN1UE8M0ToUE5M3x2(a, b float32, ue8m0Scale uint8) uint16 {
 func CvtScaledN2UE8M0FromUE5M3x2(packed uint16, ue8m0Pair uint16) (lo, hi float32) {
 	vLo := FromUE5M3Bits(uint8(packed&0xff)) * FromUE8M0(uint8(ue8m0Pair&0xff))
 	vHi := FromUE5M3Bits(uint8(packed>>8)) * FromUE8M0(uint8(ue8m0Pair>>8))
-	lo = FromBF16Bits(BF16Bits(vLo))
-	hi = FromBF16Bits(BF16Bits(vHi))
+	lo = cudadtype.BF16frombits(cudadtype.BF16bits(vLo))
+	hi = cudadtype.BF16frombits(cudadtype.BF16bits(vHi))
 	return lo, hi
 }
 

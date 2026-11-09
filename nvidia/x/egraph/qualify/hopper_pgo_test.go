@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 	"github.com/tmc/lib/nvidia/x/ptxasinfo"
@@ -26,13 +27,13 @@ func (b hopperTyped) bytes() []byte {
 	case hopper.BF16:
 		v := make([]uint16, len(b.vals))
 		for i, f := range b.vals {
-			v[i] = hopper.BF16Bits(float32(f))
+			v[i] = cudadtype.BF16bits(float32(f))
 		}
 		return u16Bytes(v)
 	case hopper.E4M3:
 		v := make([]byte, len(b.vals))
 		for i, f := range b.vals {
-			v[i] = hopper.E4M3Bits(float32(f))
+			v[i] = cudadtype.E4M3bits(float32(f))
 		}
 		return v
 	case hopper.U8:
@@ -66,11 +67,11 @@ func hopperDecode(d hopper.DType, raw []byte) []float64 {
 	switch d {
 	case hopper.BF16:
 		for _, b := range bytesU16(raw) {
-			out = append(out, float64(hopper.FromBF16Bits(b)))
+			out = append(out, float64(cudadtype.BF16frombits(b)))
 		}
 	case hopper.E4M3:
 		for _, b := range raw {
-			out = append(out, float64(hopper.FromE4M3Bits(b)))
+			out = append(out, float64(cudadtype.E4M3frombits(b)))
 		}
 	default:
 		for _, f := range bytesF32(raw) {
@@ -206,13 +207,13 @@ func newTileInputs(r *rand.Rand, g hopper.TileGEMM, m, tokens int, exact bool) t
 	for i := range in.x {
 		switch {
 		case g.Weight == hopper.WeightE4M3 && exact:
-			in.x[i] = uint16(hopper.E4M3Bits(small()))
+			in.x[i] = uint16(cudadtype.E4M3bits(small()))
 		case g.Weight == hopper.WeightE4M3:
-			in.x[i] = uint16(hopper.E4M3Bits(float32(r.NormFloat64() * 0.5)))
+			in.x[i] = uint16(cudadtype.E4M3bits(float32(r.NormFloat64() * 0.5)))
 		case exact:
-			in.x[i] = hopper.BF16Bits(small())
+			in.x[i] = cudadtype.BF16bits(small())
 		default:
-			in.x[i] = hopper.BF16Bits(float32(r.NormFloat64()))
+			in.x[i] = cudadtype.BF16bits(float32(r.NormFloat64()))
 		}
 	}
 	switch g.Weight {
@@ -223,18 +224,18 @@ func newTileInputs(r *rand.Rand, g hopper.TileGEMM, m, tokens int, exact bool) t
 		in.w.E4M3 = make([]uint8, g.N*g.K)
 		for i := range in.w.E4M3 {
 			if exact {
-				in.w.E4M3[i] = hopper.E4M3Bits(small())
+				in.w.E4M3[i] = cudadtype.E4M3bits(small())
 			} else {
-				in.w.E4M3[i] = hopper.E4M3Bits(float32(r.NormFloat64() * 0.125))
+				in.w.E4M3[i] = cudadtype.E4M3bits(float32(r.NormFloat64() * 0.125))
 			}
 		}
 	default:
 		in.w.BF16 = make([]uint16, g.N*g.K)
 		for i := range in.w.BF16 {
 			if exact {
-				in.w.BF16[i] = hopper.BF16Bits(small())
+				in.w.BF16[i] = cudadtype.BF16bits(small())
 			} else {
-				in.w.BF16[i] = hopper.BF16Bits(float32(r.NormFloat64() * 0.05))
+				in.w.BF16[i] = cudadtype.BF16bits(float32(r.NormFloat64() * 0.05))
 			}
 		}
 	}
@@ -372,8 +373,8 @@ func pagedCase(r *rand.Rand, a hopper.PagedAttention, seqlens []int32, kvScale f
 	for i := range c.K {
 		c.K[i], c.V[i] = 0x7f, 0x7f
 		if live[i/(a.Hkv*hopper.HeadDim)] {
-			c.K[i] = hopper.E4M3Bits(float32(r.NormFloat64()) / kvScale)
-			c.V[i] = hopper.E4M3Bits(float32(r.NormFloat64()) / kvScale)
+			c.K[i] = cudadtype.E4M3bits(float32(r.NormFloat64()) / kvScale)
+			c.V[i] = cudadtype.E4M3bits(float32(r.NormFloat64()) / kvScale)
 		}
 	}
 	q := make([]float32, len(seqlens)*a.QLen*a.Hq*hopper.HeadDim)

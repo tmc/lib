@@ -14,6 +14,7 @@ import (
 
 	"github.com/tmc/lib/examples/internal/llamaegraph"
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/cudamem"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
@@ -32,7 +33,7 @@ func encodeCrossLayerTensor(dt hopper.DType, vals []float32) []byte {
 	case hopper.BF16:
 		b := make([]byte, 2*len(vals))
 		for i, v := range vals {
-			binary.LittleEndian.PutUint16(b[2*i:], hopper.BF16Bits(v))
+			binary.LittleEndian.PutUint16(b[2*i:], cudadtype.BF16bits(v))
 		}
 		return b
 	case hopper.F32:
@@ -51,7 +52,7 @@ func decodeCrossLayerTensor(dt hopper.DType, raw []byte) []float32 {
 	case hopper.BF16:
 		out := make([]float32, len(raw)/2)
 		for i := range out {
-			out[i] = hopper.FromBF16Bits(binary.LittleEndian.Uint16(raw[2*i:]))
+			out[i] = cudadtype.BF16frombits(binary.LittleEndian.Uint16(raw[2*i:]))
 		}
 		return out
 	case hopper.F32:

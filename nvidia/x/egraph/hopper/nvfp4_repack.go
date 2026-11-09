@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/egraph/bitopt"
 )
 
@@ -26,7 +27,7 @@ func AllPositiveNormalE4M3(scales []uint8) bool {
 	return true
 }
 
-// ScaleE4M3ToBF16Fast returns the bfloat16 bits of FromE4M3Bits(b) * 2^118 for
+// ScaleE4M3ToBF16Fast returns the bfloat16 bits of cudadtype.E4M3frombits(b) * 2^118 for
 // a positive normal E4M3 byte b, computed by shifting b's exponent and
 // mantissa into bfloat16's fields and rebiasing by 118 + 127 - 7 = 238
 // (0x7700). Multiplication of an unscaled E2M1 subnormal (code * 2^-126) by
@@ -35,7 +36,7 @@ func ScaleE4M3ToBF16Fast(b uint8) uint16 {
 	return uint16(b)*16 + 0x7700
 }
 
-// ScaleE4M3ToBF16 returns the bfloat16 bits of FromE4M3Bits(b) * 2^118 for any
+// ScaleE4M3ToBF16 returns the bfloat16 bits of cudadtype.E4M3frombits(b) * 2^118 for any
 // E4M3 byte b, including ±0, subnormals, negatives, and 0x7f/0xff NaN (which
 // map to canonical bfloat16 NaN 0x7fc0). On positive normal E4M3 bytes it
 // equals [ScaleE4M3ToBF16Fast].
@@ -43,8 +44,8 @@ func ScaleE4M3ToBF16(b uint8) uint16 {
 	if b&0x7f == 0x7f {
 		return 0x7fc0
 	}
-	v := math.Ldexp(float64(FromE4M3Bits(b)), 118)
-	return BF16Bits(float32(v))
+	v := math.Ldexp(float64(cudadtype.E4M3frombits(b)), 118)
+	return cudadtype.BF16bits(float32(v))
 }
 
 // ScaleE4M3ToBF16x2 packs [ScaleE4M3ToBF16](b) into both halves of a uint32.
@@ -153,8 +154,8 @@ func DecodeWGMMAWord(q uint32, j int) uint32 {
 // MulBF16x2 multiplies the two bfloat16 halves of a and b with round-to-nearest-even,
 // matching PTX mul.rn.bf16x2.
 func MulBF16x2(a, b uint32) uint32 {
-	lo := BF16Bits(FromBF16Bits(uint16(a)) * FromBF16Bits(uint16(b)))
-	hi := BF16Bits(FromBF16Bits(uint16(a>>16)) * FromBF16Bits(uint16(b>>16)))
+	lo := cudadtype.BF16bits(cudadtype.BF16frombits(uint16(a)) * cudadtype.BF16frombits(uint16(b)))
+	hi := cudadtype.BF16bits(cudadtype.BF16frombits(uint16(a>>16)) * cudadtype.BF16frombits(uint16(b>>16)))
 	return uint32(lo) | uint32(hi)<<16
 }
 

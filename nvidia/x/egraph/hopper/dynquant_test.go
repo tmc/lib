@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/tcgen05"
 )
 
@@ -64,7 +65,7 @@ func exactSwiGLUF32(gate, up []float32, M, K int) []float32 {
 func toBF16Buf(vals []float32) []byte {
 	u16 := make([]uint16, len(vals))
 	for i, v := range vals {
-		u16[i] = BF16Bits(v)
+		u16[i] = cudadtype.BF16bits(v)
 	}
 	return u16Bytes(u16)
 }
@@ -72,7 +73,7 @@ func toBF16Buf(vals []float32) []byte {
 func fromBF16Slice(vals []float32) []float32 {
 	out := make([]float32, len(vals))
 	for i, v := range vals {
-		out[i] = FromBF16Bits(BF16Bits(v))
+		out[i] = cudadtype.BF16frombits(cudadtype.BF16bits(v))
 	}
 	return out
 }
@@ -237,7 +238,7 @@ func TestRMSNormDynamicNVFP4Quant(t *testing.T) {
 					u16 := bytesU16(res["h_out"])
 					gotH = make([]float32, len(u16))
 					for i, b := range u16 {
-						gotH[i] = FromBF16Bits(b)
+						gotH[i] = cudadtype.BF16frombits(b)
 					}
 				} else {
 					gotH = bytesF32(res["h_out"])
@@ -455,7 +456,7 @@ func TestDynamicQuantEndToEndGEMM(t *testing.T) {
 			}
 			sb := EncodeUE4M3(amax / 6.0)
 			bScale[n*numKBlocks+kb] = sb
-			s := FromE4M3Bits(sb)
+			s := cudadtype.E4M3frombits(sb)
 			var invS float32
 			if s > 0 {
 				invS = 1.0 / s

@@ -6,6 +6,8 @@ import (
 	"math"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 func TestNVFP4TMASourceOrigin(t *testing.T) {
@@ -182,7 +184,7 @@ func TestNVFP4TMAReference(t *testing.T) {
 	w := nvfp4TMAConstantWeights(g.N, g.K)
 	x := make([]uint16, 2*g.BM*g.K)
 	for i := range x {
-		x[i] = BF16Bits(1)
+		x[i] = cudadtype.BF16bits(1)
 	}
 	weights := []GEMMWeights{w, w}
 	weights[1].GlobalScal *= 2

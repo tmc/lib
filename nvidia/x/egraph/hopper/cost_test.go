@@ -5,6 +5,7 @@ import (
 	"math/rand/v2"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/egraph"
 )
 
@@ -253,7 +254,7 @@ func TestCompileWithCostSchedules(t *testing.T) {
 			}
 			scales := make([]float64, len(w.Scales))
 			for i := range w.Scales {
-				scales[i] = float64(E4M3Bits(float32(0.25 + r.Float64()*2.0)))
+				scales[i] = float64(cudadtype.E4M3bits(float32(0.25 + r.Float64()*2.0)))
 			}
 			env["wq"] = Value{Shape: []int{n, k / 2}, Data: packed}
 			env["wsf"] = Value{Shape: []int{n, k / 16}, Data: scales}

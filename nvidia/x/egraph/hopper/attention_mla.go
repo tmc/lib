@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 // MLAPagedAttention configures a Multi-head Latent Attention (MLA) kernel with
@@ -658,30 +660,30 @@ func (a MLAPagedAttention) Reference(qNope, qPe []uint16, c MLAPagedCache) ([]fl
 				for d := range a.LatentDim {
 					var qf float64
 					if a.WGMMA {
-						qf = float64(FromE4M3Bits(E4M3Bits(FromBF16Bits(qn[d]))))
+						qf = float64(cudadtype.E4M3frombits(cudadtype.E4M3bits(cudadtype.BF16frombits(qn[d]))))
 					} else {
-						qf = float64(FromBF16Bits(qn[d]))
+						qf = float64(cudadtype.BF16frombits(qn[d]))
 					}
 					var cf float64
 					if a.KVFP8 {
-						cf = float64(FromE4M3Bits(c.CKVFP8[cOff+d])) * float64(cs)
+						cf = float64(cudadtype.E4M3frombits(c.CKVFP8[cOff+d])) * float64(cs)
 					} else {
-						cf = float64(FromBF16Bits(c.CKVBF16[cOff+d]))
+						cf = float64(cudadtype.BF16frombits(c.CKVBF16[cOff+d]))
 					}
 					dotNope += qf * cf
 				}
 				for d := range a.RopeDim {
 					var qf float64
 					if a.WGMMA {
-						qf = float64(FromE4M3Bits(E4M3Bits(FromBF16Bits(qr[d]))))
+						qf = float64(cudadtype.E4M3frombits(cudadtype.E4M3bits(cudadtype.BF16frombits(qr[d]))))
 					} else {
-						qf = float64(FromBF16Bits(qr[d]))
+						qf = float64(cudadtype.BF16frombits(qr[d]))
 					}
 					var kf float64
 					if a.KVFP8 {
-						kf = float64(FromE4M3Bits(c.KPEFP8[rOff+d])) * float64(kpes)
+						kf = float64(cudadtype.E4M3frombits(c.KPEFP8[rOff+d])) * float64(kpes)
 					} else {
-						kf = float64(FromBF16Bits(c.KPEBF16[rOff+d]))
+						kf = float64(cudadtype.BF16frombits(c.KPEBF16[rOff+d]))
 					}
 					dotPe += qf * kf
 				}
@@ -708,16 +710,16 @@ func (a MLAPagedAttention) Reference(qNope, qPe []uint16, c MLAPagedCache) ([]fl
 					for d := range a.LatentDim {
 						var cf float64
 						if a.KVFP8 {
-							cf = float64(FromE4M3Bits(c.CKVFP8[cOff+d])) * float64(cs)
+							cf = float64(cudadtype.E4M3frombits(c.CKVFP8[cOff+d])) * float64(cs)
 						} else {
-							cf = float64(FromBF16Bits(c.CKVBF16[cOff+d]))
+							cf = float64(cudadtype.BF16frombits(c.CKVBF16[cOff+d]))
 						}
 						oSlice[d] += w * cf
 					}
 				}
 			}
 			for d := range a.LatentDim {
-				oSlice[d] = float64(FromBF16Bits(BF16Bits(float32(oSlice[d]))))
+				oSlice[d] = float64(cudadtype.BF16frombits(cudadtype.BF16bits(float32(oSlice[d]))))
 			}
 		}
 	}

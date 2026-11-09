@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 )
@@ -153,7 +154,7 @@ type treeToyModel struct {
 func newTreeToyModel(r *rand.Rand, vocab, dim int) *treeToyModel {
 	m := &treeToyModel{vocab: vocab, dim: dim, emb: make([]uint16, vocab*dim), head: make([]float64, vocab*dim)}
 	for i := range m.emb {
-		m.emb[i] = hopper.BF16Bits(float32(r.NormFloat64()))
+		m.emb[i] = cudadtype.BF16bits(float32(r.NormFloat64()))
 		m.head[i] = r.NormFloat64()
 	}
 	return m

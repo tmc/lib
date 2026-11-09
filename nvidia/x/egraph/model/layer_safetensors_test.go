@@ -46,15 +46,15 @@ func TestSafetensorsLayerRoundTrip(t *testing.T) {
 		randScales := func(n int) []byte {
 			b := make([]byte, n)
 			for i := range b {
-				b[i] = hopper.E4M3Bits(float32(0.125 + 0.5*r.Float64()))
+				b[i] = cudadtype.E4M3bits(float32(0.125 + 0.5*r.Float64()))
 			}
 			return b
 		}
 		inNorm := make([]uint16, H)
 		postNorm := make([]uint16, H)
 		for i := range H {
-			inNorm[i] = hopper.BF16Bits(1.0)
-			postNorm[i] = hopper.BF16Bits(1.0)
+			inNorm[i] = cudadtype.BF16bits(1.0)
+			postNorm[i] = cudadtype.BF16bits(1.0)
 		}
 
 		qDim := G * D
@@ -226,7 +226,7 @@ func TestSafetensorsRunCompiledDenseLayer(t *testing.T) {
 		f := make([]float64, n)
 		for i := range n {
 			v := hopper.BF16.Round(float32(r.NormFloat64()) * scale)
-			u[i] = hopper.BF16Bits(v)
+			u[i] = cudadtype.BF16bits(v)
 			f[i] = float64(v)
 		}
 		return u, f
@@ -292,8 +292,8 @@ func TestSafetensorsRunCompiledDenseLayer(t *testing.T) {
 		vv := hopper.E4M3.Round(float32(r.NormFloat64() * 0.25))
 		kCache[i] = kv
 		vCache[i] = vv
-		kCacheF64[i] = float64(hopper.E4M3Bits(kv))
-		vCacheF64[i] = float64(hopper.E4M3Bits(vv))
+		kCacheF64[i] = float64(cudadtype.E4M3bits(kv))
+		vCacheF64[i] = float64(cudadtype.E4M3bits(vv))
 	}
 
 	pageTable := make([]int32, batchM*maxPages)
@@ -355,7 +355,7 @@ func TestSafetensorsRunCompiledDenseLayer(t *testing.T) {
 				packed[i] = byte(r.IntN(256))
 			}
 			for i := range scales {
-				scales[i] = hopper.E4M3Bits(float32(0.0625 + 0.125*r.Float64()))
+				scales[i] = cudadtype.E4M3bits(float32(0.0625 + 0.125*r.Float64()))
 			}
 			return packed, scales
 		}

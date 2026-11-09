@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
@@ -756,7 +757,7 @@ func buildQualifyPipelineNativeHarness(t *testing.T) (fullHarness, unfusedUnit, 
 	}
 	xnBF16 := make([]uint16, m*d)
 	for i, v := range rowBufs["l0_post_out"] {
-		xnBF16[i] = hopper.BF16Bits(float32(v))
+		xnBF16[i] = cudadtype.BF16bits(float32(v))
 	}
 
 	g2, err := fusedPlan.Kernels[2].GEMM.Norm()

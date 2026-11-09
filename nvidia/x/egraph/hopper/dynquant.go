@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 // ScaleLayout selects the memory layout of UE4M3 block scales produced by
@@ -151,7 +153,7 @@ func EncodeUE4M3(s float32) uint8 {
 	if !(s > 0) {
 		return 1
 	}
-	b := E4M3Bits(s) & 0x7f
+	b := cudadtype.E4M3bits(s) & 0x7f
 	if b == 0 {
 		return 1
 	}
@@ -517,7 +519,7 @@ func (k RMSNormDynamicNVFP4Quant) Reference(x, residual, weight []float32, m int
 			}
 			sb := EncodeUE4M3(amax * (1.0 / 6.0))
 			rowScales[r*kBlocks+kb] = sb
-			sRep := FromE4M3Bits(sb)
+			sRep := cudadtype.E4M3frombits(sb)
 			if !(sRep > 0) {
 				sRep = 1.0 / 512.0
 			}
@@ -745,7 +747,7 @@ func (k SwiGLUDynamicNVFP4Quant) Reference(gate, up []float32, m int) (packedFP4
 			}
 			sb := EncodeUE4M3(amax * (1.0 / 6.0))
 			rowScales[r*kBlocks+kb] = sb
-			sRep := FromE4M3Bits(sb)
+			sRep := cudadtype.E4M3frombits(sb)
 			if !(sRep > 0) {
 				sRep = 1.0 / 512.0
 			}

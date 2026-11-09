@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 )
 
@@ -172,10 +173,10 @@ func TestSM120BlockScaledGEMM(t *testing.T) {
 				bPacked[i] = (c0 & 0xf) | ((c1 & 0xf) << 4)
 			}
 			for i := range aScales {
-				aScales[i] = E4M3Bits(scaleChoices[rng.IntN(len(scaleChoices))])
+				aScales[i] = cudadtype.E4M3bits(scaleChoices[rng.IntN(len(scaleChoices))])
 			}
 			for i := range bScales {
-				bScales[i] = E4M3Bits(scaleChoices[rng.IntN(len(scaleChoices))])
+				bScales[i] = cudadtype.E4M3bits(scaleChoices[rng.IntN(len(scaleChoices))])
 			}
 
 			want, err := tt.g.Reference(aPacked, aScales, bPacked, bScales, tt.g.M)
@@ -425,8 +426,8 @@ func TestSM120PagedAttention(t *testing.T) {
 			if tt.a.Q == BF16 {
 				qb := make([]uint16, len(q))
 				for i := range q {
-					qb[i] = BF16Bits(q[i])
-					q[i] = FromBF16Bits(qb[i])
+					qb[i] = cudadtype.BF16bits(q[i])
+					q[i] = cudadtype.BF16frombits(qb[i])
 				}
 				qBuf = cudahostemu.Buffer{Name: "q", CType: "uint16_t", Data: u16Bytes(qb)}
 			}
@@ -463,8 +464,8 @@ func TestSM120PagedAttention(t *testing.T) {
 				for i := range kU16 {
 					slot := i / (tt.a.NumKVHeads * tt.a.HeadDim)
 					if liveSlot[slot] {
-						kU16[i] = BF16Bits(float32(rng.NormFloat64() * 0.5))
-						vU16[i] = BF16Bits(float32(rng.NormFloat64() * 0.5))
+						kU16[i] = cudadtype.BF16bits(float32(rng.NormFloat64() * 0.5))
+						vU16[i] = cudadtype.BF16bits(float32(rng.NormFloat64() * 0.5))
 					} else {
 						// Poison unreferenced pages with NaN to verify non-contiguous page addressing.
 						kU16[i] = 0x7fc0
@@ -490,8 +491,8 @@ func TestSM120PagedAttention(t *testing.T) {
 					}
 					for j := range dSF {
 						if liveSlot[slot] {
-							kScales[row*dSF+j] = E4M3Bits(scaleChoices[rng.IntN(len(scaleChoices))])
-							vScales[row*dSF+j] = E4M3Bits(scaleChoices[rng.IntN(len(scaleChoices))])
+							kScales[row*dSF+j] = cudadtype.E4M3bits(scaleChoices[rng.IntN(len(scaleChoices))])
+							vScales[row*dSF+j] = cudadtype.E4M3bits(scaleChoices[rng.IntN(len(scaleChoices))])
 						} else {
 							// Poison unreferenced pages with E4M3 NaN (0x7f).
 							kScales[row*dSF+j] = 0x7f

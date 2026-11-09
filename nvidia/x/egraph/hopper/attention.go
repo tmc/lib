@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 // HeadDim is the attention head width PagedAttention supports.
@@ -1508,7 +1510,7 @@ func (a PagedAttention) Reference(q []float32, c PagedCache) ([]float64, error) 
 					}
 					var dot float64
 					for d, kq := range c.K[(r*a.Hkv+kvh)*HeadDim:][:HeadDim] {
-						dot += float64(qv[d]) * float64(a.QScale) * float64(FromE4M3Bits(kq)) * float64(c.KScale)
+						dot += float64(qv[d]) * float64(a.QScale) * float64(cudadtype.E4M3frombits(kq)) * float64(c.KScale)
 					}
 					logits[t-start] = dot * float64(a.SMScale)
 					mx = math.Max(mx, logits[t-start])
@@ -1523,7 +1525,7 @@ func (a PagedAttention) Reference(q []float32, c PagedCache) ([]float64, error) 
 					r, _ := row(b, t)
 					w := logits[t-start] / sum
 					for d, vq := range c.V[(r*a.Hkv+kvh)*HeadDim:][:HeadDim] {
-						o[d] += w * float64(FromE4M3Bits(vq)) * float64(c.VScale)
+						o[d] += w * float64(cudadtype.E4M3frombits(vq)) * float64(c.VScale)
 					}
 				}
 				if a.Gate {

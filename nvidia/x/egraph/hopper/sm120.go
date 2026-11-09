@@ -6,6 +6,8 @@ import (
 	"math"
 	"regexp"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 // sm120Prelude provides workstation/edge Blackwell (sm_120a / sm_121a / sm_120f)
@@ -637,8 +639,8 @@ func (g SM120BlockScaledGEMM) Reference(aPacked, aScales, bPacked, bScales []uin
 				bb := bPacked[n*kFP4+k/2]
 				ac := (ab >> (4 * (k & 1))) & 0xf
 				bc := (bb >> (4 * (k & 1))) & 0xf
-				asf := FromE4M3Bits(aScales[r*kSF+k/16])
-				bsf := FromE4M3Bits(bScales[n*kSF+k/16])
+				asf := cudadtype.E4M3frombits(aScales[r*kSF+k/16])
+				bsf := cudadtype.E4M3frombits(bScales[n*kSF+k/16])
 				av := FromE2M1(ac) * asf
 				bv := FromE2M1(bc) * bsf
 				acc += av * bv
@@ -1190,7 +1192,7 @@ func (a SM120PagedAttention) Reference(q []float32, kPages, vPages []uint8, kSca
 				return 0, fmt.Errorf("sm120 paged attention %s reference: bf16 page offset %d out of bounds (len=%d)", a.Name, off, len(pages))
 			}
 			u16 := binary.LittleEndian.Uint16(pages[off : off+2])
-			return float64(FromBF16Bits(u16)), nil
+			return float64(cudadtype.BF16frombits(u16)), nil
 		case WeightNVFP4:
 			bOff := row*dFP4 + d/2
 			sOff := row*dSF + d/16
@@ -1198,7 +1200,7 @@ func (a SM120PagedAttention) Reference(q []float32, kPages, vPages []uint8, kSca
 				return 0, fmt.Errorf("sm120 paged attention %s reference: nvfp4 offset (%d, %d) out of bounds", a.Name, bOff, sOff)
 			}
 			nibble := (pages[bOff] >> (4 * (d & 1))) & 0xf
-			sf := FromE4M3Bits(scales[sOff])
+			sf := cudadtype.E4M3frombits(scales[sOff])
 			return float64(FromE2M1(nibble) * sf), nil
 		default:
 			return 0, fmt.Errorf("sm120 paged attention %s reference: unsupported KVFormat %v", a.Name, a.KVFormat)

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/egraph"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 )
@@ -205,7 +206,7 @@ func Compress2To4QuantizedWeights(
 			scales[sg] = s
 			invS := 1.0 / s
 			for i := start; i < end; i++ {
-				packedNonZeros[i] = hopper.E4M3Bits(nonZeros[i] * invS)
+				packedNonZeros[i] = cudadtype.E4M3bits(nonZeros[i] * invS)
 			}
 		}
 	}
@@ -258,7 +259,7 @@ func Decompress2To4QuantizedWeights(
 			return nil, fmt.Errorf("decompress 2:4 quantized weights: len(packedNonZeros)=%d, want %d", len(packedNonZeros), totalNonZeros)
 		}
 		for i := range totalNonZeros {
-			nonZeros[i] = hopper.FromE4M3Bits(packedNonZeros[i]) * scales[i/scaleGroup]
+			nonZeros[i] = cudadtype.E4M3frombits(packedNonZeros[i]) * scales[i/scaleGroup]
 		}
 	default:
 		return nil, fmt.Errorf("decompress 2:4 quantized weights: unsupported QuantFormat %v", qfmt)

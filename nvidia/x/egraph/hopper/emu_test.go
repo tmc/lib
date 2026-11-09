@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 )
 
@@ -2273,7 +2274,7 @@ __global__ void conv(const float* in, uint16_t* bf, uint8_t* e4, float* e4dec, u
 `
 	var in []float32
 	for b := 0; b < 0x7f; b++ {
-		v := FromE4M3Bits(uint8(b))
+		v := cudadtype.E4M3frombits(uint8(b))
 		in = append(in, v, math.Nextafter32(v, 1000), v*1.0625)
 	}
 	in = append(in, 1e6, 1+1.0/256, 1+3.0/256, -0.3333, 3e-39)
@@ -2287,25 +2288,25 @@ __global__ void conv(const float* in, uint16_t* bf, uint8_t* e4, float* e4dec, u
 	)
 	bf := bytesU16(res["bf"])
 	for i, f := range in {
-		if want := BF16Bits(f); bf[i] != want {
+		if want := cudadtype.BF16bits(f); bf[i] != want {
 			t.Errorf("bf16(%g) = %#x, want %#x", f, bf[i], want)
 		}
-		if got, want := res["e4"][2*i], E4M3Bits(f); got != want {
+		if got, want := res["e4"][2*i], cudadtype.E4M3bits(f); got != want {
 			t.Errorf("e4m3(%g) = %#x, want %#x", f, got, want)
 		}
-		if got, want := res["e4"][2*i+1], E4M3Bits(-f); got != want {
+		if got, want := res["e4"][2*i+1], cudadtype.E4M3bits(-f); got != want {
 			t.Errorf("e4m3(%g) = %#x, want %#x", -f, got, want)
 		}
 	}
 	for i, got := range bytesF32(res["e4dec"]) {
-		want := FromE4M3Bits(uint8(i))
+		want := cudadtype.E4M3frombits(uint8(i))
 		if got != want && !(math.IsNaN(float64(got)) && math.IsNaN(float64(want))) {
 			t.Errorf("decode e4m3 %#x = %g, want %g", i, got, want)
 		}
 	}
 	for i, got := range bytesU16(res["e2"]) {
-		if want := FromE2M1(uint8(i % 16)); FromBF16Bits(got) != want {
-			t.Errorf("decode e2m1 %d = %g, want %g", i%16, FromBF16Bits(got), want)
+		if want := FromE2M1(uint8(i % 16)); cudadtype.BF16frombits(got) != want {
+			t.Errorf("decode e2m1 %d = %g, want %g", i%16, cudadtype.BF16frombits(got), want)
 		}
 	}
 }
@@ -2338,10 +2339,10 @@ __global__ void mma(const uint16_t* a, const uint16_t* bt, float* d) {
 	a := make([]uint16, 256)
 	bt := make([]uint16, 128)
 	for i := range a {
-		a[i] = BF16Bits(float32(i%7) - 3)
+		a[i] = cudadtype.BF16bits(float32(i%7) - 3)
 	}
 	for i := range bt {
-		bt[i] = BF16Bits(float32(i%5)*0.5 - 1)
+		bt[i] = cudadtype.BF16bits(float32(i%5)*0.5 - 1)
 	}
 	res := runEmu(t, kernel, "eg_emu_launch(dim3(1), dim3(32), 0, mma, a, bt, d)",
 		emuBuf{"a", "uint16_t", u16Bytes(a)},
@@ -2353,7 +2354,7 @@ __global__ void mma(const uint16_t* a, const uint16_t* bt, float* d) {
 		for n := 0; n < 8; n++ {
 			var want float32
 			for k := 0; k < 16; k++ {
-				want += FromBF16Bits(a[m*16+k]) * FromBF16Bits(bt[n*16+k])
+				want += cudadtype.BF16frombits(a[m*16+k]) * cudadtype.BF16frombits(bt[n*16+k])
 			}
 			if d[m*8+n] != want {
 				t.Fatalf("d[%d][%d] = %g, want %g", m, n, d[m*8+n], want)
@@ -2390,10 +2391,10 @@ __global__ void mma8(const uint8_t* a, const uint8_t* bt, float* d) {
 	a := make([]uint8, 16*32)
 	bt := make([]uint8, 8*32)
 	for i := range a {
-		a[i] = E4M3Bits(float32(i%7) - 3.5)
+		a[i] = cudadtype.E4M3bits(float32(i%7) - 3.5)
 	}
 	for i := range bt {
-		bt[i] = E4M3Bits(float32(i%11)*0.25 - 1)
+		bt[i] = cudadtype.E4M3bits(float32(i%11)*0.25 - 1)
 	}
 	res := runEmu(t, kernel, "eg_emu_launch(dim3(1), dim3(32), 0, mma8, a, bt, d)",
 		emuBuf{"a", "uint8_t", a},
@@ -2405,7 +2406,7 @@ __global__ void mma8(const uint8_t* a, const uint8_t* bt, float* d) {
 		for n := 0; n < 8; n++ {
 			var want float64
 			for k := 0; k < 32; k++ {
-				want += float64(FromE4M3Bits(a[m*32+k])) * float64(FromE4M3Bits(bt[n*32+k]))
+				want += float64(cudadtype.E4M3frombits(a[m*32+k])) * float64(cudadtype.E4M3frombits(bt[n*32+k]))
 			}
 			if float64(d[m*8+n]) != want {
 				t.Fatalf("d[%d][%d] = %g, want %g", m, n, d[m*8+n], want)
@@ -2417,25 +2418,6 @@ __global__ void mma8(const uint8_t* a, const uint8_t* bt, float* d) {
 // poison returns n bytes of 0xff (NaN in every float format the kernels
 // use), standing in for a fresh device allocation a kernel must overwrite.
 func poison(n int) []byte { return bytes.Repeat([]byte{0xff}, n) }
-
-// f16Bits rounds f to IEEE binary16 bits, nearest even.
-func f16Bits(f float32) uint16 {
-	u := math.Float32bits(f)
-	s, a := uint16(u>>16)&0x8000, u&0x7fffffff
-	switch {
-	case a > 0x7f800000:
-		return s | 0x7e00
-	case a >= 0x477ff000:
-		return s | 0x7c00
-	case a < 0x38800000:
-		return s | uint16(math.RoundToEven(float64(math.Float32frombits(a))*(1<<24)))
-	}
-	r := ((a>>23)-112)<<10 | (a>>13)&0x3ff
-	if rem := a & 0x1fff; rem > 0x1000 || rem == 0x1000 && r&1 == 1 {
-		r++
-	}
-	return s | uint16(r)
-}
 
 // TestPreludeF16 widens every E4M3 pair to F16 and rounds FP32 values,
 // halfway cases and subnormals included, to F16.
@@ -2460,8 +2442,8 @@ __global__ void f16(const float* x, uint32_t* wide, uint32_t* packed) {
 		emuBuf{"packed", "uint32_t", poison(4 * 64)})
 	wide, packed := i32s(res["wide"]), i32s(res["packed"])
 	for i := range 256 {
-		lo, hi := FromE4M3Bits(uint8(i)), FromE4M3Bits(uint8(255-i))
-		want := uint32(f16Bits(lo)) | uint32(f16Bits(hi))<<16
+		lo, hi := cudadtype.E4M3frombits(uint8(i)), cudadtype.E4M3frombits(uint8(255-i))
+		want := uint32(cudadtype.F16bits(lo)) | uint32(cudadtype.F16bits(hi))<<16
 		if i == 0x7f || i == 0xff || 255-i == 0x7f || 255-i == 0xff {
 			continue // NaN payloads are not specified
 		}
@@ -2470,7 +2452,7 @@ __global__ void f16(const float* x, uint32_t* wide, uint32_t* packed) {
 		}
 	}
 	for i := range 64 {
-		want := uint32(f16Bits(x[2*i])) | uint32(f16Bits(x[2*i+1]))<<16
+		want := uint32(cudadtype.F16bits(x[2*i])) | uint32(cudadtype.F16bits(x[2*i+1]))<<16
 		if uint32(packed[i]) != want {
 			t.Fatalf("pack_f16x2(%g, %g) = %#08x, want %#08x", x[2*i], x[2*i+1], uint32(packed[i]), want)
 		}
@@ -2538,8 +2520,8 @@ func TestF16Bits(t *testing.T) {
 		{0xc0000000, 0xc000}, // -2
 	}
 	for _, tt := range tests {
-		if got := f16Bits(math.Float32frombits(tt.in)); got != tt.want {
-			t.Errorf("f16Bits(%#x) = %#04x, want %#04x", tt.in, got, tt.want)
+		if got := cudadtype.F16bits(math.Float32frombits(tt.in)); got != tt.want {
+			t.Errorf("cudadtype.F16bits(%#x) = %#04x, want %#04x", tt.in, got, tt.want)
 		}
 	}
 }

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 // QKNormRoPEKVAppend fuses 5 post-QKV operations into a single kernel launch
@@ -430,13 +432,13 @@ func (k QKNormRoPEKVAppend) Reference(m int, in *QKNormRoPEKVInputs) ([]float64,
 	}
 	roundK := func(v float64) float64 {
 		if k.KVFP8 {
-			return float64(FromE4M3Bits(E4M3Bits(float32(v) / ks)))
+			return float64(cudadtype.E4M3frombits(cudadtype.E4M3bits(float32(v) / ks)))
 		}
 		return float64(k.DType.Round(float32(v)))
 	}
 	roundV := func(v float64) float64 {
 		if k.KVFP8 {
-			return float64(FromE4M3Bits(E4M3Bits(float32(v) / vs)))
+			return float64(cudadtype.E4M3frombits(cudadtype.E4M3bits(float32(v) / vs)))
 		}
 		return float64(k.DType.Round(float32(v)))
 	}

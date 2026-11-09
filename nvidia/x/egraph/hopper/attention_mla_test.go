@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 )
 
@@ -47,13 +48,13 @@ func buildMLATestCase(r *rand.Rand, a MLAPagedAttention, seqlens []int32, cScale
 		for i := range cElems {
 			c.CKVFP8[i] = 0x7f
 			if live[i/a.LatentDim] {
-				c.CKVFP8[i] = E4M3Bits(float32(r.NormFloat64()*0.5) / cScale)
+				c.CKVFP8[i] = cudadtype.E4M3bits(float32(r.NormFloat64()*0.5) / cScale)
 			}
 		}
 		for i := range rElems {
 			c.KPEFP8[i] = 0x7f
 			if live[i/a.RopeDim] {
-				c.KPEFP8[i] = E4M3Bits(float32(r.NormFloat64()*0.5) / kpeScale)
+				c.KPEFP8[i] = cudadtype.E4M3bits(float32(r.NormFloat64()*0.5) / kpeScale)
 			}
 		}
 	} else {
@@ -62,13 +63,13 @@ func buildMLATestCase(r *rand.Rand, a MLAPagedAttention, seqlens []int32, cScale
 		for i := range cElems {
 			c.CKVBF16[i] = 0x7fc0
 			if live[i/a.LatentDim] {
-				c.CKVBF16[i] = BF16Bits(float32(r.NormFloat64() * 0.5))
+				c.CKVBF16[i] = cudadtype.BF16bits(float32(r.NormFloat64() * 0.5))
 			}
 		}
 		for i := range rElems {
 			c.KPEBF16[i] = 0x7fc0
 			if live[i/a.RopeDim] {
-				c.KPEBF16[i] = BF16Bits(float32(r.NormFloat64() * 0.5))
+				c.KPEBF16[i] = cudadtype.BF16bits(float32(r.NormFloat64() * 0.5))
 			}
 		}
 	}
@@ -76,17 +77,17 @@ func buildMLATestCase(r *rand.Rand, a MLAPagedAttention, seqlens []int32, cScale
 	for i := range qNope {
 		v := float32(r.NormFloat64() * 0.5)
 		if a.WGMMA {
-			v = FromE4M3Bits(E4M3Bits(v))
+			v = cudadtype.E4M3frombits(cudadtype.E4M3bits(v))
 		}
-		qNope[i] = BF16Bits(v)
+		qNope[i] = cudadtype.BF16bits(v)
 	}
 	qPe = make([]uint16, batch*a.NumHeads*a.RopeDim)
 	for i := range qPe {
 		v := float32(r.NormFloat64() * 0.5)
 		if a.WGMMA {
-			v = FromE4M3Bits(E4M3Bits(v))
+			v = cudadtype.E4M3frombits(cudadtype.E4M3bits(v))
 		}
-		qPe[i] = BF16Bits(v)
+		qPe[i] = cudadtype.BF16bits(v)
 	}
 	return qNope, qPe, c
 }

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 // MTPPagedAttention configures a multi-token / speculative tree-verification
@@ -689,15 +691,15 @@ func (a MTPPagedAttention) Reference(q []uint16, c MTPPagedCache) ([]float64, er
 					for d := range a.HeadDim {
 						var qf float64
 						if a.WGMMA {
-							qf = float64(FromE4M3Bits(E4M3Bits(FromBF16Bits(qv[d]))))
+							qf = float64(cudadtype.E4M3frombits(cudadtype.E4M3bits(cudadtype.BF16frombits(qv[d]))))
 						} else {
-							qf = float64(FromBF16Bits(qv[d]))
+							qf = float64(cudadtype.BF16frombits(qv[d]))
 						}
 						var kf float64
 						if a.KVFP8 {
-							kf = float64(FromE4M3Bits(c.KFP8[kvOff+d])) * float64(ks)
+							kf = float64(cudadtype.E4M3frombits(c.KFP8[kvOff+d])) * float64(ks)
 						} else {
-							kf = float64(FromBF16Bits(c.KBF16[kvOff+d]))
+							kf = float64(cudadtype.BF16frombits(c.KBF16[kvOff+d]))
 						}
 						dot += qf * kf
 					}
@@ -734,9 +736,9 @@ func (a MTPPagedAttention) Reference(q []uint16, c MTPPagedCache) ([]float64, er
 						for d := range a.HeadDim {
 							var vf float64
 							if a.KVFP8 {
-								vf = float64(FromE4M3Bits(c.VFP8[kvOff+d])) * float64(vs)
+								vf = float64(cudadtype.E4M3frombits(c.VFP8[kvOff+d])) * float64(vs)
 							} else {
-								vf = float64(FromBF16Bits(c.VBF16[kvOff+d]))
+								vf = float64(cudadtype.BF16frombits(c.VBF16[kvOff+d]))
 							}
 							oSlice[d] += w * vf
 						}
@@ -744,13 +746,13 @@ func (a MTPPagedAttention) Reference(q []uint16, c MTPPagedCache) ([]float64, er
 				}
 				if a.Gate {
 					for d := range a.HeadDim {
-						gf := float64(FromBF16Bits(c.Gate[qOff+d]))
+						gf := float64(cudadtype.BF16frombits(c.Gate[qOff+d]))
 						sig := 1.0 / (1.0 + math.Exp(-gf))
 						oSlice[d] *= sig
 					}
 				}
 				for d := range a.HeadDim {
-					oSlice[d] = float64(FromBF16Bits(BF16Bits(float32(oSlice[d]))))
+					oSlice[d] = float64(cudadtype.BF16frombits(cudadtype.BF16bits(float32(oSlice[d]))))
 				}
 			}
 		}

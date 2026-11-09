@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 )
@@ -17,13 +18,13 @@ func encodeTypedBytes(dt hopper.DType, vals []float32) []byte {
 	case hopper.BF16:
 		b := make([]byte, 2*len(vals))
 		for i, v := range vals {
-			binary.LittleEndian.PutUint16(b[2*i:], hopper.BF16Bits(v))
+			binary.LittleEndian.PutUint16(b[2*i:], cudadtype.BF16bits(v))
 		}
 		return b
 	case hopper.E4M3:
 		b := make([]byte, len(vals))
 		for i, v := range vals {
-			b[i] = hopper.E4M3Bits(v)
+			b[i] = cudadtype.E4M3bits(v)
 		}
 		return b
 	default:
@@ -40,13 +41,13 @@ func decodeTypedBytes(dt hopper.DType, raw []byte) []float32 {
 	case hopper.BF16:
 		out := make([]float32, len(raw)/2)
 		for i := range out {
-			out[i] = hopper.FromBF16Bits(binary.LittleEndian.Uint16(raw[2*i:]))
+			out[i] = cudadtype.BF16frombits(binary.LittleEndian.Uint16(raw[2*i:]))
 		}
 		return out
 	case hopper.E4M3:
 		out := make([]float32, len(raw))
 		for i, b := range raw {
-			out[i] = hopper.FromE4M3Bits(b)
+			out[i] = cudadtype.E4M3frombits(b)
 		}
 		return out
 	default:

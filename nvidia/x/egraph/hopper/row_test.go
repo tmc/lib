@@ -6,6 +6,8 @@ import (
 	"math/rand/v2"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 const (
@@ -115,13 +117,13 @@ func (b typed) bytes() []byte {
 	case BF16:
 		v := make([]uint16, len(b.vals))
 		for i, f := range b.vals {
-			v[i] = BF16Bits(float32(f))
+			v[i] = cudadtype.BF16bits(float32(f))
 		}
 		return u16Bytes(v)
 	case E4M3:
 		v := make([]byte, len(b.vals))
 		for i, f := range b.vals {
-			v[i] = E4M3Bits(float32(f))
+			v[i] = cudadtype.E4M3bits(float32(f))
 		}
 		return v
 	case U8:
@@ -155,11 +157,11 @@ func decode(d DType, raw []byte) []float64 {
 	switch d {
 	case BF16:
 		for _, b := range bytesU16(raw) {
-			out = append(out, float64(FromBF16Bits(b)))
+			out = append(out, float64(cudadtype.BF16frombits(b)))
 		}
 	case E4M3:
 		for _, b := range raw {
-			out = append(out, float64(FromE4M3Bits(b)))
+			out = append(out, float64(cudadtype.E4M3frombits(b)))
 		}
 	default:
 		for _, f := range bytesF32(raw) {

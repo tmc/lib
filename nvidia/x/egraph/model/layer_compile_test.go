@@ -219,7 +219,7 @@ func TestCompileLayerDenseEmulated(t *testing.T) {
 			data := make([]float64, tensorSize(in.Shape))
 			for i := range data {
 				v := float32(r.NormFloat64() * 0.25)
-				data[i] = float64(hopper.E4M3Bits(v))
+				data[i] = float64(cudadtype.E4M3bits(v))
 			}
 			env[in.Name] = hopper.Value{Shape: in.Shape, Data: data}
 		case "page_table":
@@ -448,7 +448,7 @@ func TestCompileLayerMoEEmulated(t *testing.T) {
 			data := make([]float64, tensorSize(in.Shape))
 			for i := range data {
 				v := float32(r.NormFloat64() * 0.25)
-				data[i] = float64(hopper.E4M3Bits(v))
+				data[i] = float64(cudadtype.E4M3bits(v))
 			}
 			env[in.Name] = hopper.Value{Shape: in.Shape, Data: data}
 		case "page_table":
@@ -574,13 +574,13 @@ func encodeTyped(dt hopper.DType, vals []float64) []byte {
 	case hopper.BF16:
 		v := make([]uint16, len(vals))
 		for i, f := range vals {
-			v[i] = hopper.BF16Bits(float32(f))
+			v[i] = cudadtype.BF16bits(float32(f))
 		}
 		return u16Bytes(v)
 	case hopper.E4M3:
 		v := make([]byte, len(vals))
 		for i, f := range vals {
-			v[i] = hopper.E4M3Bits(float32(f))
+			v[i] = cudadtype.E4M3bits(float32(f))
 		}
 		return v
 	case hopper.U8:
@@ -615,11 +615,11 @@ func decodeTyped(dt hopper.DType, raw []byte) []float64 {
 	switch dt {
 	case hopper.BF16:
 		for _, b := range bytesU16(raw) {
-			out = append(out, float64(hopper.FromBF16Bits(b)))
+			out = append(out, float64(cudadtype.BF16frombits(b)))
 		}
 	case hopper.E4M3:
 		for _, b := range raw {
-			out = append(out, float64(hopper.FromE4M3Bits(b)))
+			out = append(out, float64(cudadtype.E4M3frombits(b)))
 		}
 	default:
 		for _, f := range bytesF32(raw) {

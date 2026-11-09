@@ -285,7 +285,7 @@ func TestCompileExtendedLayer(t *testing.T) {
 		encodeBF16 := func(vals []float64) []byte {
 			u16 := make([]uint16, len(vals))
 			for i, v := range vals {
-				u16[i] = hopper.BF16Bits(float32(v))
+				u16[i] = cudadtype.BF16bits(float32(v))
 			}
 			return u16Bytes(u16)
 		}
@@ -313,11 +313,11 @@ func TestCompileExtendedLayer(t *testing.T) {
 		gotRes := bytesU16(resOutBytes)
 		gotNorm := bytesU16(normOutBytes)
 		for i := range wantRes {
-			if gotRes[i] != hopper.BF16Bits(float32(wantRes[i])) {
-				t.Fatalf("residual_out[%d] = %#04x, want %#04x", i, gotRes[i], hopper.BF16Bits(float32(wantRes[i])))
+			if gotRes[i] != cudadtype.BF16bits(float32(wantRes[i])) {
+				t.Fatalf("residual_out[%d] = %#04x, want %#04x", i, gotRes[i], cudadtype.BF16bits(float32(wantRes[i])))
 			}
-			if gotNorm[i] != hopper.BF16Bits(float32(wantNorm[i])) {
-				t.Fatalf("norm_out[%d] = %#04x, want %#04x", i, gotNorm[i], hopper.BF16Bits(float32(wantNorm[i])))
+			if gotNorm[i] != cudadtype.BF16bits(float32(wantNorm[i])) {
+				t.Fatalf("norm_out[%d] = %#04x, want %#04x", i, gotNorm[i], cudadtype.BF16bits(float32(wantNorm[i])))
 			}
 		}
 
@@ -377,8 +377,8 @@ func TestCompileExtendedLayer(t *testing.T) {
 		}
 		gotEP := bytesU16(epOutBytes)
 		for i, w := range wantEP {
-			if gotEP[i] != hopper.BF16Bits(float32(w)) {
-				t.Fatalf("ep out[%d] = %#04x, want %#04x", i, gotEP[i], hopper.BF16Bits(float32(w)))
+			if gotEP[i] != cudadtype.BF16bits(float32(w)) {
+				t.Fatalf("ep out[%d] = %#04x, want %#04x", i, gotEP[i], cudadtype.BF16bits(float32(w)))
 			}
 		}
 	})
@@ -539,8 +539,8 @@ func buildMTPTestCase(r *rand.Rand, a hopper.MTPPagedAttention, seqlens []int32,
 		for i := range kvElems {
 			c.KFP8[i], c.VFP8[i] = 0x7f, 0x7f
 			if live[i/(a.KVHeads*a.HeadDim)] {
-				c.KFP8[i] = hopper.E4M3Bits(float32(r.NormFloat64()*0.5) / kvScale)
-				c.VFP8[i] = hopper.E4M3Bits(float32(r.NormFloat64()*0.5) / kvScale)
+				c.KFP8[i] = cudadtype.E4M3bits(float32(r.NormFloat64()*0.5) / kvScale)
+				c.VFP8[i] = cudadtype.E4M3bits(float32(r.NormFloat64()*0.5) / kvScale)
 			}
 		}
 	} else {
@@ -549,8 +549,8 @@ func buildMTPTestCase(r *rand.Rand, a hopper.MTPPagedAttention, seqlens []int32,
 		for i := range kvElems {
 			c.KBF16[i], c.VBF16[i] = 0x7fc0, 0x7fc0
 			if live[i/(a.KVHeads*a.HeadDim)] {
-				c.KBF16[i] = hopper.BF16Bits(float32(r.NormFloat64() * 0.5))
-				c.VBF16[i] = hopper.BF16Bits(float32(r.NormFloat64() * 0.5))
+				c.KBF16[i] = cudadtype.BF16bits(float32(r.NormFloat64() * 0.5))
+				c.VBF16[i] = cudadtype.BF16bits(float32(r.NormFloat64() * 0.5))
 			}
 		}
 	}
@@ -559,14 +559,14 @@ func buildMTPTestCase(r *rand.Rand, a hopper.MTPPagedAttention, seqlens []int32,
 	for i := range q {
 		v := float32(r.NormFloat64() * 0.5)
 		if a.WGMMA {
-			v = hopper.FromE4M3Bits(hopper.E4M3Bits(v))
+			v = cudadtype.E4M3frombits(cudadtype.E4M3bits(v))
 		}
-		q[i] = hopper.BF16Bits(v)
+		q[i] = cudadtype.BF16bits(v)
 	}
 	if a.Gate {
 		c.Gate = make([]uint16, qElems)
 		for i := range c.Gate {
-			c.Gate[i] = hopper.BF16Bits(float32(r.NormFloat64()))
+			c.Gate[i] = cudadtype.BF16bits(float32(r.NormFloat64()))
 		}
 	}
 	return q, c

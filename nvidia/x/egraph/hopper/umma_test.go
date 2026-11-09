@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/egraph"
 )
 
@@ -58,7 +59,7 @@ func TestUMMAGEMMEmulated(t *testing.T) {
 				if e.DType == BF16 {
 					u := make([]uint16, cnt)
 					for l := range u {
-						u[l] = BF16Bits(v[l])
+						u[l] = cudadtype.BF16bits(v[l])
 					}
 					bufs = append(bufs, emuBuf{e.Name, "uint16_t", u16Bytes(u)})
 				} else {
@@ -119,10 +120,10 @@ func TestUMMAGEMMEmulated(t *testing.T) {
 			} else {
 				w := randBF16(r, n*k, 1)
 				for l, b := range x {
-					xv[l] = float64(FromBF16Bits(b))
+					xv[l] = float64(cudadtype.BF16frombits(b))
 				}
 				for l, b := range w {
-					wv[l] = float64(FromBF16Bits(b))
+					wv[l] = float64(cudadtype.BF16frombits(b))
 				}
 				bufs = append(bufs, emuBuf{"x", "uint16_t", u16Bytes(x)}, emuBuf{"w", "uint16_t", u16Bytes(w)})
 				args = []string{"x", "w"}
@@ -145,7 +146,7 @@ func TestUMMAGEMMEmulated(t *testing.T) {
 			var outs []float32
 			if g.Out == BF16 {
 				for l := 0; l < m*n; l++ {
-					outs = append(outs, FromBF16Bits(uint16(got["out"][2*l])|uint16(got["out"][2*l+1])<<8))
+					outs = append(outs, cudadtype.BF16frombits(uint16(got["out"][2*l])|uint16(got["out"][2*l+1])<<8))
 				}
 			} else {
 				outs = bytesF32(got["out"])
@@ -210,7 +211,7 @@ func TestUMMAGEMMEmulatedMutations(t *testing.T) {
 	for i := range m {
 		for j := range g.N {
 			for c := range g.K {
-				want[i*g.N+j] += float64(FromBF16Bits(x[i*g.K+c])) * float64(FromBF16Bits(w[j*g.K+c]))
+				want[i*g.N+j] += float64(cudadtype.BF16frombits(x[i*g.K+c])) * float64(cudadtype.BF16frombits(w[j*g.K+c]))
 			}
 		}
 	}
@@ -353,7 +354,7 @@ func randBytes(r *rand.Rand, n int) []byte {
 func e4m3Bytes(r *rand.Rand, n int) []byte {
 	b := make([]byte, n)
 	for i := range b {
-		b[i] = E4M3Bits(float32(0.5 + r.Float64()))
+		b[i] = cudadtype.E4M3bits(float32(0.5 + r.Float64()))
 	}
 	return b
 }

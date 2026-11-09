@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 // ummaHelpers are the device and host helpers of [UMMAGEMM]: mbarriers, 2D
@@ -861,11 +863,11 @@ func (q NVFP4Quant) Reference(m int, x []uint16) (xq, xsf []uint8, err error) {
 		var v [16]float32
 		var amax float32
 		for j := range v {
-			v[j] = FromBF16Bits(x[i*16+j])
+			v[j] = cudadtype.BF16frombits(x[i*16+j])
 			amax = max(amax, float32(math.Abs(float64(v[j]))))
 		}
-		xsf[i] = E4M3Bits(amax / 6)
-		s := FromE4M3Bits(xsf[i])
+		xsf[i] = cudadtype.E4M3bits(amax / 6)
+		s := cudadtype.E4M3frombits(xsf[i])
 		for j := 0; j < 16; j += 2 {
 			var lo, hi uint8
 			if s > 0 {

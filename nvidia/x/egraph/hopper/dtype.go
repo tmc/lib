@@ -2,7 +2,8 @@ package hopper
 
 import (
 	"fmt"
-	"math"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 // A DType is the element type of a tensor in memory.
@@ -83,87 +84,21 @@ func (d DType) cType() string {
 func (d DType) Round(f float32) float32 {
 	switch d {
 	case BF16:
-		return FromBF16Bits(BF16Bits(f))
+		return cudadtype.BF16frombits(cudadtype.BF16bits(f))
 	case E4M3:
-		return FromE4M3Bits(E4M3Bits(f))
+		return cudadtype.E4M3frombits(cudadtype.E4M3bits(f))
 	}
 	return f
 }
-
-// BF16Bits returns the bfloat16 encoding of f, rounded to nearest even, as
-// cvt.rn.bf16.f32 and torch's .to(torch.bfloat16) do. NaN becomes 0x7fc0.
-func BF16Bits(f float32) uint16 {
-	u := math.Float32bits(f)
-	if u&0x7fffffff > 0x7f800000 {
-		return 0x7fc0 | uint16(u>>16)&0x8000
-	}
-	u += 0x7fff + (u>>16)&1
-	return uint16(u >> 16)
-}
-
-// FromBF16Bits decodes a bfloat16 encoding.
-func FromBF16Bits(b uint16) float32 { return math.Float32frombits(uint32(b) << 16) }
 
 // SplitBF16 splits f into hi + lo, both bfloat16, with hi = bf16(f) and
 // lo = bf16(f - hi). The pair carries 16 significant bits, so
 // x·hi + x·lo with FP32 accumulation reproduces an FP32 weight to about
 // 2^-17 relative error (moe8_bf16_proj/reference.py:28-29).
 func SplitBF16(f float32) (hi, lo uint16) {
-	hi = BF16Bits(f)
-	lo = BF16Bits(f - FromBF16Bits(hi))
+	hi = cudadtype.BF16bits(f)
+	lo = cudadtype.BF16bits(f - cudadtype.BF16frombits(hi))
 	return hi, lo
-}
-
-// E4M3Bits encodes f as float8_e4m3fn, rounding to nearest even and
-// saturating finite overflow to ±448, as cvt.rn.satfinite.e4m3x2.f32 does.
-// NaN encodes as 0x7f with f's sign. torch's .to(float8_e4m3fn) differs only
-// above 464 in magnitude, where it returns NaN.
-func E4M3Bits(f float32) uint8 {
-	bits := math.Float32bits(f)
-	sign := uint8(bits>>24) & 0x80
-	a := bits & 0x7fffffff
-	if a > 0x7f800000 {
-		return sign | 0x7f
-	}
-	if a >= 0x43e00000 { // 448
-		return sign | 0x7e
-	}
-	if a < 0x3c800000 { // below 2^-6: subnormal, step 2^-9
-		m := uint8(math.RoundToEven(float64(math.Float32frombits(a)) * 512))
-		return sign | m // m == 8 is 2^-6, the smallest normal
-	}
-	e := int(a>>23) - 127 + 7
-	m := (a >> 20) & 7
-	rem := a & 0xfffff
-	if rem > 0x80000 || rem == 0x80000 && m&1 == 1 {
-		m++
-		if m == 8 {
-			m = 0
-			e++
-		}
-	}
-	if e > 15 || e == 15 && m == 7 {
-		return sign | 0x7e
-	}
-	return sign | uint8(e<<3) | uint8(m)
-}
-
-// FromE4M3Bits decodes a float8_e4m3fn encoding. 0x7f and 0xff are NaN.
-func FromE4M3Bits(b uint8) float32 {
-	e, m := int(b>>3)&15, int(b&7)
-	var v float32
-	switch {
-	case e == 15 && m == 7:
-		v = float32(math.NaN())
-	case e == 0:
-		v = float32(m) / 512
-	default:
-		v = float32(math.Ldexp(1+float64(m)/8, e-7))
-	}
-	if b&0x80 != 0 {
-		return -v
-	}
-	return v
 }
 
 // e2m1 magnitudes by 3-bit code (moe8_moe_w4a16/nvfp4.py:24).
@@ -194,7 +129,7 @@ func DequantNVFP4(dst []float32, packed, scales []uint8, global float32) error {
 	}
 	for i := range dst {
 		code := packed[i/2] >> (4 * (i & 1)) & 15
-		dst[i] = FromE2M1(code) * (FromE4M3Bits(scales[i/NVFP4Block]) * global)
+		dst[i] = FromE2M1(code) * (cudadtype.E4M3frombits(scales[i/NVFP4Block]) * global)
 	}
 	return nil
 }

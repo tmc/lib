@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudagrammar"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
@@ -353,7 +354,7 @@ func encodePlanTensorData(dt hopper.DType, vals []float32) []byte {
 	case hopper.BF16:
 		u16 := make([]uint16, len(vals))
 		for i, v := range vals {
-			u16[i] = hopper.BF16Bits(v)
+			u16[i] = cudadtype.BF16bits(v)
 		}
 		return u16Bytes(u16)
 	default:

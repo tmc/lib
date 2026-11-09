@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 )
@@ -55,7 +56,7 @@ func TestPrefillAttentionCausal(t *testing.T) {
 	bf := func(n int) []uint16 {
 		v := make([]uint16, n)
 		for i := range v {
-			v[i] = hopper.BF16Bits(float32(r.NormFloat64()))
+			v[i] = cudadtype.BF16bits(float32(r.NormFloat64()))
 		}
 		return v
 	}
@@ -97,12 +98,12 @@ func TestPrefillAttentionCausal(t *testing.T) {
 		for h := range hq {
 			qv := make([]float64, d)
 			for e := range qv {
-				qv[e] = float64(hopper.FromBF16Bits(q[(row*hq+h)*d+e]))
+				qv[e] = float64(cudadtype.BF16frombits(q[(row*hq+h)*d+e]))
 			}
 			want := causalAttention(qv, k, v, hkv, h/(hq/hkv), pos+1, func(p int) int { return p })
 			for e := range d {
 				i := (row*hq+h)*d + e
-				got := float64(hopper.FromBF16Bits(binary.LittleEndian.Uint16(out[2*i:])))
+				got := float64(cudadtype.BF16frombits(binary.LittleEndian.Uint16(out[2*i:])))
 				if math.Abs(got-want[e]) > 0.02+0.01*math.Abs(want[e]) {
 					t.Fatalf("row %d (position %d) head %d dim %d = %g, want %g", row, pos, h, e, got, want[e])
 				}
@@ -121,7 +122,7 @@ func causalAttention(q []float64, k, v []uint16, hkv, kvh, n int, slot func(int)
 	for j := range s {
 		row := (slot(j)*hkv + kvh) * d
 		for e := range d {
-			s[j] += q[e] * float64(hopper.FromBF16Bits(k[row+e]))
+			s[j] += q[e] * float64(cudadtype.BF16frombits(k[row+e]))
 		}
 		s[j] /= math.Sqrt(float64(d))
 		mx = max(mx, s[j])
@@ -135,7 +136,7 @@ func causalAttention(q []float64, k, v []uint16, hkv, kvh, n int, slot func(int)
 	for j := range s {
 		row := (slot(j)*hkv + kvh) * d
 		for e := range d {
-			out[e] += s[j] * float64(hopper.FromBF16Bits(v[row+e])) / sum
+			out[e] += s[j] * float64(cudadtype.BF16frombits(v[row+e])) / sum
 		}
 	}
 	return out
@@ -170,8 +171,8 @@ func TestDecodeAttentionSplits(t *testing.T) {
 	k := make([]uint16, maxPages*page*hkv*d)
 	v := make([]uint16, len(k))
 	for i := range k {
-		k[i] = hopper.BF16Bits(float32(r.NormFloat64()))
-		v[i] = hopper.BF16Bits(float32(r.NormFloat64()))
+		k[i] = cudadtype.BF16bits(float32(r.NormFloat64()))
+		v[i] = cudadtype.BF16bits(float32(r.NormFloat64()))
 	}
 	q := make([]float32, hq*d)
 	for i := range q {

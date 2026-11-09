@@ -7,6 +7,8 @@ import (
 	"math/rand/v2"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 // pagedCase builds a scattered paged cache for seqlens and random queries.
@@ -44,8 +46,8 @@ func pagedCase(r *rand.Rand, a PagedAttention, seqlens []int32, kvScale float32)
 	for i := range c.K {
 		c.K[i], c.V[i] = 0x7f, 0x7f
 		if live[i/(a.Hkv*HeadDim)] {
-			c.K[i] = E4M3Bits(float32(r.NormFloat64()) / kvScale)
-			c.V[i] = E4M3Bits(float32(r.NormFloat64()) / kvScale)
+			c.K[i] = cudadtype.E4M3bits(float32(r.NormFloat64()) / kvScale)
+			c.V[i] = cudadtype.E4M3bits(float32(r.NormFloat64()) / kvScale)
 		}
 	}
 	q := make([]float32, len(seqlens)*a.QLen*a.Hq*HeadDim)
@@ -295,7 +297,7 @@ func TestPagedAttentionFormula(t *testing.T) {
 	for i, pos := range []int{3, 4, 5} {
 		row := int(c.PageTable[pos/2])*2 + pos%2
 		for d := range 64 {
-			logits[i] += float64(q[(j*4+h)*64+d]) * 2 * float64(FromE4M3Bits(c.K[(row*2+kvh)*64+d])) * 0.5 / 8
+			logits[i] += float64(q[(j*4+h)*64+d]) * 2 * float64(cudadtype.E4M3frombits(c.K[(row*2+kvh)*64+d])) * 0.5 / 8
 		}
 		mx = math.Max(mx, logits[i])
 	}
@@ -308,7 +310,7 @@ func TestPagedAttentionFormula(t *testing.T) {
 		var want float64
 		for i, pos := range []int{3, 4, 5} {
 			row := int(c.PageTable[pos/2])*2 + pos%2
-			want += logits[i] / sum * float64(FromE4M3Bits(c.V[(row*2+kvh)*64+d])) * 0.5
+			want += logits[i] / sum * float64(cudadtype.E4M3frombits(c.V[(row*2+kvh)*64+d])) * 0.5
 		}
 		if g := got[(j*4+h)*64+d]; math.Abs(g-want) > 1e-12 {
 			t.Fatalf("out[%d] = %g, want %g", d, g, want)

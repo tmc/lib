@@ -5,6 +5,8 @@ import (
 	"math"
 	"math/rand/v2"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 func TestPrefillAttentionEmulated(t *testing.T) {
@@ -30,7 +32,7 @@ func TestPrefillAttentionEmulated(t *testing.T) {
 			rnd := func(n int) []float32 {
 				v := make([]float32, n)
 				for i := range v {
-					v[i] = FromBF16Bits(BF16Bits(float32(rng.NormFloat64())))
+					v[i] = cudadtype.BF16frombits(cudadtype.BF16bits(float32(rng.NormFloat64())))
 				}
 				return v
 			}
@@ -85,7 +87,7 @@ func TestPrefillAttentionEmulated(t *testing.T) {
 						for p := range s {
 							want += s[p] / sum * float64(vc[(slot(p)*tt.hkv+kvh)*tt.d+d])
 						}
-						e := math.Abs(float64(FromBF16Bits(got[(i*tt.hq+h)*tt.d+d])) - want)
+						e := math.Abs(float64(cudadtype.BF16frombits(got[(i*tt.hq+h)*tt.d+d])) - want)
 						maxErr = max(maxErr, e)
 					}
 				}
