@@ -135,6 +135,9 @@ func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend,
 	if t.Telemetry {
 		bus, busErr := engine.dev.Raw().PCIBusId()
 		step.telemetry = openGPUMonitor(bus, busErr, os.Stderr)
+		if step.telemetry.reason != "" {
+			fmt.Fprintf(os.Stderr, "llama-infer: gpu telemetry unavailable: %s\n", step.telemetry.reason)
+		}
 	}
 	b := &serveBackend{engine: engine, cfg: cudaServingConfig(engine, cfg), step: step, gen: make([]uint64, slots), syncDetok: snapshot.Prefill.SyncDetokenize}
 	for i := slots - 1; i >= 0; i-- {
