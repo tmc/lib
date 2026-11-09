@@ -579,7 +579,8 @@ func TestPostProcessorSequence(t *testing.T) {
 // string of up to four runes over an alphabet of white space (space, tab,
 // newline, carriage return, U+0085, no-break space, U+2028, U+3000), letters,
 // a digit, a period and an apostrophe: the inputs on which the hand-written
-// \s+(?!\S) can differ from the real one. That directory's gen.py writes it.
+// \s+(?!\S) can differ from the real one. testdata/gen_llama3_pretokenize.py
+// writes it.
 func TestLlama3PreTokenize(t *testing.T) {
 	file := readLlama3PreTokenize(t)
 	kind, prefix, err := parsePreTokenizer(file.PreTokenizer)

@@ -1,18 +1,16 @@
 """Write the Llama 3 tokenizer expectations in this directory.
 
-The expected pieces and token IDs come from Hugging Face tokenizers, an
+The expected token IDs come from Hugging Face tokenizers, an
 implementation independent of llama-infer. Usage:
 
 	python gen.py LLAMA32_1B_TOKENIZER_JSON LLAMA3_8B_TOKENIZER_JSON
 
-The inputs are cases.json and the two tokenizer.json files. The outputs
-are hf_ids.json (token IDs) and, in hf/hftokenizer/testdata,
-llama3_pretokenize.json (pre-tokenizer pieces of every case and of every
-string of up to 4 runes over a small alphabet).
+The inputs are cases.json and the two tokenizer.json files. The output
+is hf_ids.json (token IDs). The pre-tokenizer pieces of the same cases are
+in hf/hftokenizer/testdata, written by gen_llama3_pretokenize.py there.
 """
 
 import hashlib
-import itertools
 import json
 import os
 import sys
@@ -20,8 +18,6 @@ import sys
 import tokenizers
 from tokenizers import Tokenizer
 
-ALPHABET = [" ", "\t", "\n", "\r", "\x85", "\u00a0", "\u2028", "\u3000", "a", "s", "1", ".", "'"]
-MAXLEN = 4
 BOS = 128000
 
 
@@ -37,24 +33,6 @@ def main():
         cases = json.load(f)
 
     toks = {name: Tokenizer.from_file(p) for name, p in paths.items()}
-    pre = None
-    for p in paths.values():
-        with open(p, encoding="utf-8") as f:
-            cfg = json.load(f)["pre_tokenizer"]
-        if pre is not None and cfg != pre:
-            sys.exit("pre_tokenizer differs between tokenizer files")
-        pre = cfg
-
-    texts = [c["text"] for c in cases]
-    for n in range(1, MAXLEN + 1):
-        texts += ["".join(t) for t in itertools.product(ALPHABET, repeat=n)]
-    pt = toks["llama-3.2-1b"].pre_tokenizer
-    pieces = [[t, [p for p, _ in pt.pre_tokenize_str(t)]] for t in texts]
-    pretokenize = os.path.join(here, "../../../../hf/hftokenizer/testdata/llama3_pretokenize.json")
-    with open(pretokenize, "w", encoding="utf-8") as f:
-        json.dump({"pre_tokenizer": pre, "cases": pieces}, f, ensure_ascii=False, separators=(",", ":"))
-        f.write("\n")
-
     out = {
         "generator": "tokenizers " + tokenizers.__version__,
         "tokenizers": {name: {"sha256": sha256(p)} for name, p in paths.items()},

@@ -32,8 +32,8 @@ Their generator and provenance are in `testdata`. Optional reference tests use
 `HF_NORMALIZATION_REFERENCE_DIR`, and `HF_NORMALIZATION_TEST` for larger local
 corpora. A pinned Qwen2.5-0.5B tokenizer has been checked with the first test;
 the GPT-2 and Llama3 pipeline tests use synthetic vocabularies.
-`testdata/llama3_pretokenize.json` holds the pieces `tokenizers` 0.23.3 splits
-about 31,000 strings into with the Llama 3 pattern; its generator is
-`examples/llama-infer/testdata/tokenizer/gen.py`. This package
+`testdata/llama3_pretokenize.json` holds the pieces `tokenizers` 0.23.3
+splits about 31,000 strings into with the Llama 3 pattern; its generator is
+`testdata/gen_llama3_pretokenize.py`. This package
 does not render chat templates or provide pair encodings, offsets, padding,
 truncation or SentencePiece tokenization.
