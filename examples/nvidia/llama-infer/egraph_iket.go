@@ -11,9 +11,11 @@ import (
 	"io"
 	"maps"
 	"os"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -586,14 +588,27 @@ func (ik *egraphIKET) timings(eg *egraphDecoder, raws [][]byte) ([]egraphTiming,
 		}
 		perKernel[slot] = ts
 	}
-	next := make([]int, len(ik.kernels))
+	// Each megakernel launch has its own buffer, with a range per warp:
+	// decode them concurrently.
+	errs := make([]error, len(ik.launches))
+	sem := make(chan struct{}, runtime.GOMAXPROCS(0))
+	var wg sync.WaitGroup
 	for i, l := range ik.launches {
 		if b, ok := ik.megaBuf[i]; ok {
-			t, err := decodeMegaBuffer(raws[b], eg.megas[l.plan])
-			if err != nil {
-				return nil, fmt.Errorf("e-graph iket: launch %d (%s): %w", i, l.name, err)
+			wg.Go(func() {
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				out[i], errs[i] = decodeMegaBuffer(raws[b], eg.megas[l.plan])
+			})
+		}
+	}
+	wg.Wait()
+	next := make([]int, len(ik.kernels))
+	for i, l := range ik.launches {
+		if _, ok := ik.megaBuf[i]; ok {
+			if errs[i] != nil {
+				return nil, fmt.Errorf("e-graph iket: launch %d (%s): %w", i, l.name, errs[i])
 			}
-			out[i] = t
 			continue
 		}
 		slot := ik.slots[baseName(l.name)]
@@ -704,10 +719,14 @@ func decodeMegaBuffer(raw []byte, m hopper.Megakernel) (egraphTiming, error) {
 	}
 	seen := make([]bool, grid[0])
 	nseen, ranges := 0, 0
+	last, i := "", 0 // the last range's name and stage: a stage's warps run together
 	err = iket.Ranges(raw, info, func(r iket.Range, name string, loc iket.Location) error {
-		i, ok := stage[name]
-		if !ok {
-			return fmt.Errorf("range %q names no stage", name)
+		if ranges == 0 || name != last {
+			var ok bool
+			if i, ok = stage[name]; !ok {
+				return fmt.Errorf("range %q names no stage", name)
+			}
+			last = name
 		}
 		cta := loc.CTAID[0]
 		if st := m.Stages[i]; cta < st.BlockBase || cta >= st.BlockBase+st.Blocks || cta >= len(seen) {
