@@ -58,6 +58,7 @@ func parseLines(lines []string) (*Module, error) {
 
 	var curFn *Function
 	var curBlock *Block
+	var regions regionParser
 	depth := 0
 
 	for lineIdx, rawLine := range lines {
@@ -133,6 +134,10 @@ func parseLines(lines []string) (*Module, error) {
 				}
 				continue
 			}
+		}
+
+		if curFn != nil && regions.line(curFn, curBlock, trimmed, rawLine, lineNum) {
+			continue
 		}
 
 		// Block labels

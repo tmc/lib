@@ -64,7 +64,7 @@ func (m *Module) WriteTo(w io.Writer) (int64, error) {
 		}
 
 		for _, op := range fn.Operations {
-			line := "    " + op.String() + "\n"
+			line := "    " + strings.ReplaceAll(op.String(), "\n", "\n    ") + "\n"
 			if err := writeStr(line); err != nil {
 				return total, err
 			}

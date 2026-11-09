@@ -140,6 +140,7 @@ type Operation struct {
 	LocRef     string            // raw location symbol, e.g. "#loc10"
 	Raw        string            // full raw text of the operation line
 	Remarks    []tileiras.Remark // compiler remarks attached to this operation
+	Regions    []*Region         // nested regions, e.g. the body of cuda_tile.for
 }
 
 // IsTMA reports whether this operation represents an asynchronous TMA memory transfer.
@@ -179,13 +180,25 @@ func (op *Operation) IsConstant() bool {
 // encoder reads. Text and bytecode therefore never describe different
 // operations, and an operation read by the parser and left alone prints as
 // it was read.
+//
+// An operation with regions prints on several lines, from its fields and
+// never from Raw: the fields, " {", each region's blocks, and "}".
 func (op *Operation) String() string {
 	if op == nil {
 		return ""
 	}
+	if len(op.Regions) > 0 {
+		return op.regionString()
+	}
 	if op.Raw != "" && op.rawAgrees() {
 		return strings.TrimSpace(op.Raw)
 	}
+	return op.fields()
+}
+
+// fields prints op's results, opcode, operands, attributes, type and
+// location reference on one line.
+func (op *Operation) fields() string {
 	var b strings.Builder
 	if len(op.Results) > 0 {
 		b.WriteString(strings.Join(op.Results, ", "))

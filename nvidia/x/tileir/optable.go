@@ -28,10 +28,20 @@ func (m *Module) CheckOpTable() error {
 // operands and its plain plus optional operands (with no upper bound for a
 // variadic operand). Every parameter and result type must parse.
 //
-// CheckOpTableVersion checks the table only. It does not check regions,
-// attribute values, operand types or SSA dominance, and passing it does
-// not mean the module encodes or computes anything in particular. Every
-// error matches [ErrOpTable].
+// An operation's regions, if it has any, must number the table's count,
+// and each must hold one nonempty block that ends in a terminator and has
+// no other; the operations inside are checked like any other. For
+// cuda_tile.for, the results, the iteration block arguments after the
+// induction variable and the cuda_tile.continue operands must each number
+// the init values. For cuda_tile.reduce, the results and the
+// cuda_tile.yield operands must each number the operands, and the block
+// arguments twice that. An operation written without its regions is
+// checked as before; the encoder refuses it.
+//
+// CheckOpTableVersion checks the table only. It does not check attribute
+// values, operand types or SSA dominance, and passing it does not mean the
+// module encodes or computes anything in particular. Every error matches
+// [ErrOpTable].
 func (m *Module) CheckOpTableVersion(v BytecodeVersion) error {
 	if m == nil {
 		return fmt.Errorf("%w: nil module", ErrOpTable)
@@ -121,7 +131,7 @@ func checkOpTable(op *Operation, v BytecodeVersion) error {
 	case !variadic && (n < lo || n > hi):
 		return fmt.Errorf("%s has %d operands, want %d to %d", op.OpCode, n, lo, hi)
 	}
-	return nil
+	return checkRegions(op, spec, v)
 }
 
 func attrIndex(spec opSpec, name string) int {
