@@ -13,6 +13,14 @@ import (
 // trySpeculate runs under stepMu. It handles one request only, so prefills
 // and wider batches retain their normal scheduling and tracing paths.
 func (b *serveBackend) trySpeculate(ctx context.Context, state *continuousbatch.State, result *continuousbatch.Result, enter time.Time, gap time.Duration) bool {
+	// Verification accepts a greedy draft prefix. Sampled requests must
+	// use ordinary decoding so each token gets its own sampling step.
+	if state.Sampler != nil {
+		sampler, ok := state.Sampler.(SamplerConfig)
+		if !ok || !sampler.Greedy() {
+			return false
+		}
+	}
 	seq, ok := state.KV.(serveSequence)
 	if !ok || seq.spec == nil || b.step.runtimeSnapshot.Model.SpecNgram == 0 || state.Trace != nil {
 		return false
