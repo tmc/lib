@@ -108,7 +108,8 @@ func findTokenizerJSON(sum string) string {
 }
 
 // TestLlama3EncodeHF checks Encode against the token IDs Hugging Face
-// tokenizers produces without special tokens. Callers add BOS; hf_ids.json
+// tokenizers produces without special tokens, and Decode of those IDs
+// against the text. Callers add BOS; hf_ids.json
 // was produced only after checking that Hugging Face's encoding with
 // special tokens is BOS followed by these IDs.
 func TestLlama3EncodeHF(t *testing.T) {
@@ -149,6 +150,10 @@ func TestLlama3EncodeHF(t *testing.T) {
 				}
 				if !slices.Equal(got, want) && !(len(got) == 0 && len(want) == 0) {
 					t.Errorf("%s: Encode(%.40q) = %v, want %v", c.Name, text, got, want)
+				}
+				// gen.py checked that Hugging Face decodes want to text.
+				if dec, err := tok.Decode(want); err != nil || dec != text {
+					t.Errorf("%s: Decode = %.40q, %v, want %.40q", c.Name, dec, err, text)
 				}
 			}
 		})

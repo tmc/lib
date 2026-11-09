@@ -480,6 +480,9 @@ func (tok *BpeTokenizer) bpe(w string) []string {
 
 // Decode converts token IDs back into a reconstructed text string.
 func (tok *BpeTokenizer) Decode(tokens []int32) (string, error) {
+	if tok.byteLevel != nil {
+		return tok.decodeByteLevel(tokens), nil
+	}
 	var sb strings.Builder
 	for _, id := range tokens {
 		if s, ok := tok.invVocab[id]; ok {
@@ -506,6 +509,33 @@ func (tok *BpeTokenizer) Decode(tokens []int32) (string, error) {
 		}
 	}
 	return sb.String(), nil
+}
+
+// decodeByteLevel maps the runes of each token back to the bytes they
+// stand for. Special tokens decode to their text. A token can end inside
+// a UTF-8 sequence, so decoding tokens one at a time can return invalid
+// UTF-8 that only their concatenation completes.
+func (tok *BpeTokenizer) decodeByteLevel(tokens []int32) string {
+	var sb strings.Builder
+	for _, id := range tokens {
+		s, ok := tok.invVocab[id]
+		if !ok {
+			fmt.Fprintf(&sb, "<unk:%d>", id)
+			continue
+		}
+		if _, ok := tok.special[s]; ok {
+			sb.WriteString(s)
+			continue
+		}
+		for _, r := range s {
+			if b, ok := runeBytes[r]; ok {
+				sb.WriteByte(b)
+			} else {
+				sb.WriteRune(r)
+			}
+		}
+	}
+	return sb.String()
 }
 
 // VocabSize returns the total vocabulary size.
