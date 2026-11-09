@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"net/http"
 	"os"
@@ -371,5 +372,34 @@ func TestLane57ArtifactJSONLInspectExport(t *testing.T) {
 		if _, _, _, err := validateSessionSpanCoverage(spans, 0.95); err != nil {
 			t.Fatalf("validateSessionSpanCoverage(%s): %v", filepath.Base(p), err)
 		}
+	}
+}
+
+// hostTicks stands in for a cudamem.Slice[uint64] in copyHead: like it,
+// CopyToHost refuses a destination shorter than the source.
+type hostTicks []uint64
+
+func (h hostTicks) Slice(low, high int) hostTicks { return h[low:high] }
+
+func (h hostTicks) CopyToHost(dst []uint64) error {
+	if len(dst) < len(h) {
+		return fmt.Errorf("cudamem: destination length %d is smaller than source length %d", len(dst), len(h))
+	}
+	copy(dst, h)
+	return nil
+}
+
+// TestCopyHead reads the two stamps from a bracket buffer of
+// serveTickSampleCount ticks into a two-element destination, as the clock
+// calibration and readSpan do.
+func TestCopyHead(t *testing.T) {
+	src := make(hostTicks, serveTickSampleCount)
+	src[0], src[1], src[2] = 100, 250, 999
+	dst := make([]uint64, serveTickSampleCount)
+	if err := copyHead(src, dst[:2]); err != nil {
+		t.Fatal(err)
+	}
+	if dst[0] != 100 || dst[1] != 250 || dst[2] != 0 {
+		t.Errorf("copied %v, want [100 250] and nothing past them", dst[:3])
 	}
 }

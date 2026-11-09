@@ -412,6 +412,16 @@ func newServeTimestampBracket(dev *cuda.Device, arena *cudamem.Arena) (*serveTim
 	}, nil
 }
 
+// copyHead copies the first len(dst) elements of src to dst. Copying a
+// whole cudamem.Slice into a shorter dst is an error, so reading the two
+// stamps of the serveTickSampleCount-long bracket buffer needs the slice.
+func copyHead[S interface {
+	Slice(low, high int) S
+	CopyToHost([]uint64) error
+}](src S, dst []uint64) error {
+	return src.Slice(0, len(dst)).CopyToHost(dst)
+}
+
 func (b *serveTimestampBracket) close() error {
 	if b == nil || b.mod == nil {
 		return nil
@@ -444,7 +454,7 @@ func (b *serveTimestampBracket) measureTimerTickNs(stream *cuda.Stream) (uint64,
 
 func (b *serveTimestampBracket) readSpan(dev *cuda.Device) (startTick, endTick uint64, err error) {
 	err = dev.WithContext(func() error {
-		return b.devBuf.CopyToHost(b.host[:2])
+		return copyHead(b.devBuf, b.host[:2])
 	})
 	if err != nil {
 		return 0, 0, err
@@ -497,7 +507,7 @@ func calibrateDeviceGlobaltimerSamples(dev *cuda.Device, stream *cuda.Stream, ts
 			if err != nil {
 				return iket.ClockSample{}, err
 			}
-			if err := ts.devBuf.CopyToHost(ts.host[:2]); err != nil {
+			if err := copyHead(ts.devBuf, ts.host[:2]); err != nil {
 				return iket.ClockSample{}, err
 			}
 			return iket.ClockSample{
@@ -1754,6 +1764,7 @@ func (s *serveStep) buildSessionSpan(traceID, sessionSpanID string, startNs, end
 		"span_kind":                           cudaotlp.SpanKindCapture,
 		"cuda.hierarchy_level":                "session",
 		"engine":                              "llama-infer",
+		"engine.path":                         "handwritten",
 		"precision":                           s.precisionString(),
 		"session.kind":                        sessionKind,
 		"session.steps":                       sessionSteps,
@@ -2443,6 +2454,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 							"span_kind":               cudaotlp.SpanKindKernel,
 							"cuda.hierarchy_level":    "kernel",
 							"engine":                  "llama-infer",
+							"engine.path":             "handwritten",
 							"phase":                   phase,
 							"precision":               precision,
 							"layer.index":             lg.layerIndex,
@@ -2512,6 +2524,9 @@ func (s *serveStep) stepHierarchyToOTLP(
 			if err != nil {
 				return nil, nil, err
 			}
+			for _, sp := range iketSpans {
+				sp.Attrs["engine.path"] = "handwritten"
+			}
 			allSummaries = append(allSummaries, summaries...)
 
 			var minStageStartNs, maxStageEndNs uint64
@@ -2558,6 +2573,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 					"span_kind":             cudaotlp.SpanKindKernel,
 					"cuda.hierarchy_level":  "kernel",
 					"engine":                "llama-infer",
+					"engine.path":           "handwritten",
 					"phase":                 phase,
 					"precision":             precision,
 					"layer.index":           lg.layerIndex,
@@ -2635,6 +2651,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 					"span_kind":                 cudaotlp.SpanKindLayer,
 					"cuda.hierarchy_level":      "layer",
 					"engine":                    "llama-infer",
+					"engine.path":               "handwritten",
 					"phase":                     phase,
 					"precision":                 precision,
 					"llama.model.params_b":      paramsB,
@@ -2701,6 +2718,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 		"span_kind":                          stepSpanKind,
 		"cuda.hierarchy_level":               "step",
 		"engine":                             "llama-infer",
+		"engine.path":                        "handwritten",
 		"phase":                              phase,
 		"precision":                          precision,
 		"llama.model.params_b":               paramsB,

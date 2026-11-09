@@ -353,3 +353,49 @@ func TestServingRooflineEnrichment(t *testing.T) {
 		t.Fatal("enrichment failure was not counted")
 	}
 }
+
+// TestServeIKETEnginePath checks that every span the hand-written serve
+// path builds, session, host, step, layer, kernel and stage, says so with
+// engine.path, so its spans can be told from the e-graph decoder's.
+func TestServeIKETEnginePath(t *testing.T) {
+	step := &serveStep{
+		cfg:    ModelConfig{HiddenSize: 512, IntermediateSize: 1024, NumHiddenLayers: 1, NumAttentionHeads: 8, NumKeyValueHeads: 2, VocabSize: 256, MaxSeqLen: 256},
+		layers: make([]serveLayer, 1),
+		iket:   &serveIKET{gemmTimestamps: true, lastGEMMTicks: [][2]uint64{{1600, 2500}, {3800, 4700}, {5100, 6400}, {6900, 7900}, {8300, 9400}}},
+	}
+	names := []string{"embed_lookup", "rmsnorm", "rope_kv_store", "decode_attention", "decode_attn_combine", "swiglu", "argmax_reduce"}
+	var ranges []iket.Range
+	for _, r := range [][3]uint64{{0, 1000, 1200}, {1, 1300, 1500}, {2, 2600, 2800}, {3, 2900, 3400}, {4, 3500, 3700}, {1, 4800, 5000}, {5, 6500, 6800}, {1, 8000, 8200}, {6, 9500, 9800}} {
+		ranges = append(ranges, iket.Range{RangeNameIdx: int(r[0]), RangeScope: iket.ScopeIntraWarp, RangeType: iket.RangePushPop, StartTs: r[1], EndTs: r[2], WarpLocIdxs: []int{0}})
+	}
+	tr := &iket.Trace{
+		StringTable:   names,
+		LocationTable: []iket.Location{{CTAID: [3]int{0, 0, 0}}},
+		Launches:      []iket.Launch{{KernelName: "llama_serve_decode_step", GridDimX: 4, GridDimY: 2, GridDimZ: 1, BlockDimX: 1024, BlockDimY: 1, BlockDimZ: 1, Ranges: ranges}},
+	}
+	const traceID, sessionID = "4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba90200"
+	spans, _, err := step.stepHierarchyToOTLP(serveShape{rows: 1, outputs: 1, singles: 1}, tr, &ServeStepOTLPOptions{
+		TraceID: traceID, SessionSpanID: sessionID, EmitSessionSpan: true, Phase: "decode", BatchRows: 1,
+		Calibration: &iket.ClockCalibration{HostBaseNs: 1_000_000_000, DeviceBaseNs: 1000, Scale: 1},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spans = append(spans, step.buildSessionSpan(traceID, sessionID, 1000, 2000, nil), buildHostSessionSpan(traceID, sessionID, "llama_infer.host.drain", "decode", 1000, 2000, nil))
+	kinds := make(map[string]int)
+	for _, s := range spans {
+		kind, _ := s.Attrs["span_kind"].(string)
+		kinds[kind]++
+		if got := s.Attrs["engine.path"]; got != "handwritten" {
+			t.Errorf("%s (%s): engine.path %v, want handwritten", s.Name, kind, got)
+		}
+	}
+	for _, kind := range []string{cudaotlp.SpanKindCapture, "host", cudaotlp.SpanKindStep, cudaotlp.SpanKindLayer, cudaotlp.SpanKindKernel, cudaotlp.SpanKindIKETStage} {
+		if kinds[kind] == 0 {
+			t.Errorf("no %s span checked (checked %v)", kind, kinds)
+		}
+	}
+	if _, err := cudaotlp.InspectExport(spans); err != nil {
+		t.Error(err)
+	}
+}

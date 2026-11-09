@@ -394,6 +394,7 @@ func buildHostSessionSpan(
 		"span_kind":             "host",
 		"cuda.hierarchy_level":  "host",
 		"engine":                "llama-infer",
+		"engine.path":           "handwritten",
 		"phase":                 phase,
 		"host.duration_ns":      int64(durNs),
 		"host.calibrated_clock": true,
