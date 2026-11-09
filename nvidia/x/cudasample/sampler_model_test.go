@@ -3,6 +3,8 @@ package cudasample_test
 import (
 	"math"
 	"math/rand/v2"
+	"regexp"
+	"strconv"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudasample"
@@ -22,8 +24,93 @@ const (
 	srPPrefix = 1033
 	srKAbove  = 1034
 	srFlags   = 1035
-	srState   = 1024
+	// The draw pass zeroes srState through srState+srStateWords-1.
+	srState      = 1024
+	srStateWords = 64
 )
+
+// srOffsets names each constant above by the #define of sampler.cu it
+// copies.
+var srOffsets = map[string]int{
+	"SR_PMASS":       srPMass,
+	"SR_PCOUNT":      srPCount,
+	"SR_KCOUNT":      srKCount,
+	"SR_BEST":        srBest,
+	"SR_PABOVE":      srPAbove,
+	"SR_PLIMIT":      srPLimit,
+	"SR_ARRIVED":     srArrived,
+	"SR_VMAX":        srVMax,
+	"SR_KPREFIX":     srKPrefix,
+	"SR_PPREFIX":     srPPrefix,
+	"SR_KABOVE":      srKAbove,
+	"SR_FLAGS":       srFlags,
+	"SR_STATE":       srState,
+	"SR_STATE_WORDS": srStateWords,
+}
+
+// TestSamplerModelScratchLayout checks that the model's scratch offsets are
+// sampler.cu's, define for define, and that the layout fits: the histograms
+// end where the state begins, 64-bit fields are 8-byte aligned, no two
+// fields overlap, and the state the draw pass zeroes ends the row.
+func TestSamplerModelScratchLayout(t *testing.T) {
+	defines := map[string]int{}
+	for _, m := range regexp.MustCompile(`(?m)^#define (SR_[A-Z_]+) (\d+)`).FindAllStringSubmatch(cudasample.SamplerKernelSource, -1) {
+		v, _ := strconv.Atoi(m[2])
+		defines[m[1]] = v
+	}
+	if len(defines) == 0 {
+		t.Fatal("sampler.cu defines no SR_ offsets")
+	}
+	for name, v := range defines {
+		got, ok := srOffsets[name]
+		switch {
+		case !ok:
+			t.Errorf("sampler.cu defines %s %d, which the model does not copy", name, v)
+		case got != v:
+			t.Errorf("%s = %d in sampler.cu, %d in the model", name, v, got)
+		}
+	}
+	for name := range srOffsets {
+		if _, ok := defines[name]; !ok {
+			t.Errorf("the model copies %s, which sampler.cu does not define", name)
+		}
+	}
+
+	type field struct {
+		name        string
+		start, size int // in 32-bit words
+	}
+	fields := []field{
+		{"pmass", srPMass, 512}, {"pcount", srPCount, 256}, {"kcount", srKCount, 256},
+		{"best", srBest, 2}, {"pabove", srPAbove, 2}, {"plimit", srPLimit, 2},
+		{"arrived", srArrived, 1}, {"vmax", srVMax, 1}, {"kprefix", srKPrefix, 1},
+		{"pprefix", srPPrefix, 1}, {"kabove", srKAbove, 1}, {"flags", srFlags, 1},
+	}
+	used := make([]string, cudasample.SampleScratchWords)
+	for _, f := range fields {
+		if f.size == 2 && f.start%2 != 0 {
+			t.Errorf("u64 %s at word %d is not 8-byte aligned", f.name, f.start)
+		}
+		for w := f.start; w < f.start+f.size; w++ {
+			if w >= len(used) {
+				t.Fatalf("%s ends past the %d-word row", f.name, len(used))
+			}
+			if used[w] != "" {
+				t.Errorf("%s and %s share word %d", used[w], f.name, w)
+			}
+			used[w] = f.name
+		}
+		if f.start >= srState && f.start+f.size > srState+srStateWords {
+			t.Errorf("%s ends past the state the draw pass zeroes", f.name)
+		}
+	}
+	if srPCount+256 > srState || srKCount+256 > srState {
+		t.Error("a histogram overlaps the state")
+	}
+	if srState+srStateWords != cudasample.SampleScratchWords {
+		t.Errorf("state ends at word %d, row at %d", srState+srStateWords, cudasample.SampleScratchWords)
+	}
+}
 
 func get64(st []uint32, w int) uint64    { return uint64(st[w]) | uint64(st[w+1])<<32 }
 func set64(st []uint32, w int, v uint64) { st[w], st[w+1] = uint32(v), uint32(v>>32) }
@@ -223,7 +310,7 @@ func modelBlock(logits, xScale, wScale []float32, p cudasample.SampleRowParams, 
 		if packed := get64(st, srBest); !degenerate && packed != 0 {
 			tokens[r] = int32(0xffffffff - uint32(packed))
 		}
-		clear(st[srState:])
+		clear(st[srState : srState+srStateWords])
 	}
 }
 
