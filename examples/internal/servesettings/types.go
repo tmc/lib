@@ -149,6 +149,7 @@ func (s Sampling) Validate() error {
 }
 
 type Model struct {
+	SpecNgram    int     `json:"spec_ngram"`
 	ServeSlots   int     `json:"serve_slots"`
 	Version      string  `json:"version"`
 	Preset       string  `json:"preset"`
@@ -167,6 +168,9 @@ type Model struct {
 }
 
 func (m Model) Validate() error {
+	if m.SpecNgram < 0 || m.SpecNgram > 3 {
+		return fmt.Errorf("serve.spec_ngram outside 0..3")
+	}
 	if m.ServeSlots < 0 || m.ServeSlots > 64 {
 		return fmt.Errorf("serve.slots outside 0..64")
 	}
@@ -292,6 +296,9 @@ type Snapshot struct {
 }
 
 func (s Snapshot) Validate() error {
+	if s.Model.SpecNgram > 0 && s.Prefill.Eager {
+		return fmt.Errorf("serve.spec_ngram requires graph execution")
+	}
 	for _, err := range []error{s.Scheduler.Validate(), s.Prefill.Validate(), s.Admission.Validate(), s.Tracing.Validate(), s.Sampling.Validate(), s.Model.Validate(), s.Server.Validate(), s.Compiler.Validate()} {
 		if err != nil {
 			return err

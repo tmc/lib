@@ -50,6 +50,7 @@ type serveStepHostPhases struct {
 // post-step synchronous detokenization (if enabled) is recorded in
 // HostPhases.DetokUs.
 type serveStepRecord struct {
+	Speculation               *serveSpecStats         `json:"speculation,omitempty"`
 	SettingsGeneration        uint64                  `json:"settings_generation"`
 	ActivationGeneration      uint64                  `json:"activation_generation"`
 	WarmDurationMS            float64                 `json:"warm_duration_ms"`

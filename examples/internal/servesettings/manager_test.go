@@ -498,6 +498,7 @@ func TestRegistryDefaultsMatchBaseline(t *testing.T) {
 		want any
 	}{
 		{"serve.slots", 0},
+		{"serve.spec_ngram", 0},
 		{"serve.batch_wait_ms", float64(0)},
 		{"serve.burst_coalesce_ms", float64(0)},
 		{"serve.step_budget_ms", float64(0)},

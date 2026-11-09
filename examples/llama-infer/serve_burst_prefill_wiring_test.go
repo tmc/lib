@@ -17,7 +17,7 @@ func TestBurstPrefillBackendWiring(t *testing.T) {
 	found := false
 	ast.Inspect(f, func(n ast.Node) bool {
 		fn, ok := n.(*ast.FuncDecl)
-		if !ok || fn.Name.Name != "runLocked" {
+		if !ok || fn.Name.Name != "runRowsLocked" {
 			return true
 		}
 		ast.Inspect(fn.Body, func(n ast.Node) bool {
@@ -31,7 +31,7 @@ func TestBurstPrefillBackendWiring(t *testing.T) {
 		return false
 	})
 	if !found {
-		t.Fatal("runLocked does not use the burst prefill budget for prompt room")
+		t.Fatal("runRowsLocked does not use the burst prefill budget for prompt room")
 	}
 }
 

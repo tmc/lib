@@ -10,10 +10,13 @@ With default settings (`serve.pre_capture_graphs = false`), `warmSettings` captu
 
 When flight recording starts, it snapshots `trace.tail_keep_on_error`, `trace.tail_ttft_threshold_ms`, `trace.tail_itl_threshold_ms`, and `trace.continuous_events_per_minute`. Changing those values while flight recording is active is NACKed and requires restart; their registry mutability remains live for other modes. Zero TTFT and ITL thresholds disable their respective flight triggers. A zero continuous-event target sets no configured continuous target, while flight recording retains its hard limit of 30,000 spans plus events per minute.
 
+Opt-in `-spec-ngram=1..3` prepares the singleton verification graph widths up to `K+1` at startup and after graph-affecting transitions, independently of `serve.pre_capture_graphs`. It speculates only for one active, untraced request with no pending prefill; other steps use ordinary decode. Step logs record drafted and accepted proposal counts, acceptance rate, and emitted tokens per speculative step. Metal rejects this flag because verification requires CUDA serving on Linux. Scheduler TPOT samples amortize each decode step over its emitted tokens; timing qualification reports mean TPOT per request, not intra-block delivery gaps. Native token parity and speedup require qualification.
+
 ## Registered Settings
 
 | Key | Resource.Field | Flag | Env | Type | Default | Range | Mutability | Graph Impact | Notes / Replaced Env |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `serve.spec_ngram` | `model.SpecNgram` | `-spec-ngram` | — | `int` | `0` | `0 off; 1..3 draft tokens` | `restart_only` | `startup` | Prepares causal verification graphs |
 | `serve.slots` | `model.ServeSlots` | `-serve-slots` | — | `int` | `0` | `0 auto; 1..64` | `restart_only` | `startup` | Sizes startup KV slot pool |
 | `serve.batch_wait_ms` | `scheduler.BatchWaitMS` | `-serve-batch-wait-ms` | — | `float64` | `0` | `0..500` | `live_next_step` | `none` | Scheduler gather window (ms) |
 | `serve.burst_coalesce_ms` | `scheduler.BurstCoalesceMS` | `-serve-burst-coalesce-ms` | — | `float64` | `0` | `0..500` | `live_next_step` | `none` | Replaces `LLAMA_SERVE_BURST_COALESCE_MS` |

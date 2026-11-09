@@ -20,8 +20,9 @@ func NewNgramDrafter(n int) *NgramDrafter {
 
 // Feed updates the internal n-gram index with new token observations.
 func (d *NgramDrafter) Feed(tokens []int32) {
+	start := max(0, len(d.history)-d.n)
 	d.history = append(d.history, tokens...)
-	for i := 0; i <= len(d.history)-d.n-1; i++ {
+	for i := start; i <= len(d.history)-d.n-1; i++ {
 		key := d.hashNgram(d.history[i : i+d.n])
 		nextTok := d.history[i+d.n]
 		d.table[key] = append(d.table[key], nextTok)
@@ -35,8 +36,8 @@ func (d *NgramDrafter) Draft(context []int32, maxDraft int) []int32 {
 	}
 
 	draft := make([]int32, 0, maxDraft)
-	currContext := make([]int32, len(context))
-	copy(currContext, context)
+	currContext := make([]int32, d.n, d.n+maxDraft)
+	copy(currContext, context[len(context)-d.n:])
 
 	for len(draft) < maxDraft {
 		if len(currContext) < d.n {

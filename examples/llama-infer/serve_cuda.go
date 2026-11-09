@@ -101,6 +101,7 @@ const (
 // The output and down projections accumulate into the float32 residual
 // stream (beta = 1), so the residual adds cost nothing.
 type serveStep struct {
+	verifying       bool // consecutive speculative rows use the single-row causal attention path
 	kernelResources map[string]serveKernelResource
 	rooflineCeiling *cudaotlp.RooflineCeiling
 	rooflineErrors  uint64
@@ -684,6 +685,18 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 			return nil, fmt.Errorf("serve step: %w", err)
 		}
 	}
+	if snapshot.Model.SpecNgram > 0 && !s.eager {
+		if err := dev.WithContext(func() error {
+			for _, sh := range specVerifyShapes(snapshot.Model.SpecNgram) {
+				if _, err := s.graph(sh); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			return nil, fmt.Errorf("serve step: prepare ngram verification: %w", err)
+		}
+	}
 	return s, nil
 }
 
@@ -860,6 +873,16 @@ type serveRow struct {
 // layout writes a step's rows and outputs to hostIO and returns its shape.
 func (s *serveStep) layout(rows []serveRow, outputs []int) (serveShape, error) {
 	n := len(rows)
+	if s.verifying {
+		if n < 1 || n > 4 || len(outputs) != n {
+			return serveShape{}, fmt.Errorf("serve verify: invalid row/output counts %d/%d", n, len(outputs))
+		}
+		for i, row := range rows {
+			if outputs[i] != i || row.slot != rows[0].slot || row.pos != rows[0].pos+i {
+				return serveShape{}, fmt.Errorf("serve verify: row %d is not a consecutive causal position", i)
+			}
+		}
+	}
 	R := s.maxRows
 	m := serveRows(n)
 	io := func(i int) []int32 { return s.hostIO[i*R : (i+1)*R] }
@@ -880,7 +903,7 @@ func (s *serveStep) layout(rows []serveRow, outputs []int) (serveShape, error) {
 	var sequenceTokens uint64
 	for i := 0; i < n; {
 		j := i + 1
-		for j < n && j-i < servePrefillTile && s.tiled && rows[j].slot == rows[i].slot && rows[j].pos == rows[j-1].pos+1 {
+		for j < n && j-i < servePrefillTile && s.tiled && !s.verifying && rows[j].slot == rows[i].slot && rows[j].pos == rows[j-1].pos+1 {
 			j++
 		}
 		if j-i > 1 {

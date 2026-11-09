@@ -54,6 +54,7 @@ type serveSequence struct {
 	slot            int
 	gen             uint64
 	admissionStepID uint64
+	spec            *serveSpecHistory
 }
 
 // A servePrompt is a prompt being prefilled.
@@ -247,6 +248,9 @@ func (b *serveBackend) finishPrompt(p *servePrompt, err error) time.Duration {
 	b.live++
 	b.mu.Unlock()
 	p.seq.admissionStepID = p.admissionStepID
+	if b.step.runtimeSnapshot.Model.SpecNgram > 0 {
+		p.seq.spec = newServeSpecHistory(p.tokens, p.first)
+	}
 	p.state.KV = p.seq
 	p.state.Position = len(p.tokens)
 	tok := continuousbatch.Token{ID: p.first, Text: text}
@@ -315,6 +319,10 @@ func (b *serveBackend) drain() {
 // row; a state whose Trace is a *requestTrace traces the step. The caller
 // holds stepMu.
 func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow, decodeStates []*continuousbatch.State, enter time.Time, schedGap time.Duration) ([]int32, *serveStepRecord, error) {
+	return b.runRowsLocked(ctx, decode, decodeStates, enter, schedGap, true)
+}
+
+func (b *serveBackend) runRowsLocked(ctx context.Context, decode []serveRow, decodeStates []*continuousbatch.State, enter time.Time, schedGap time.Duration, prefill bool) ([]int32, *serveStepRecord, error) {
 	rows := decode
 	plan := newServeStepTrace(len(decode), stateTraces(decodeStates))
 	outputs := make([]int, len(decode), serveOutputRows)
@@ -356,6 +364,9 @@ func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow, decodeS
 	b.mu.Lock()
 	pendingBefore = len(b.pending)
 	for _, p := range b.pending {
+		if !prefill {
+			break
+		}
 		room := limit - len(rows)
 		if room == 0 || len(outputs) == cap(outputs) {
 			break
@@ -631,6 +642,12 @@ func (b *serveBackend) DecodeBatch(ctx context.Context, states []*continuousbatc
 	if (b.step.hostTiming || logging) && !b.lastStepEnd.IsZero() {
 		schedGap = enter.Sub(b.lastStepEnd)
 	}
+	if len(owners) == 1 && b.trySpeculate(ctx, decodeStates[0], &results[owners[0]], enter, schedGap) {
+		if !owned {
+			b.stepMu.Unlock()
+		}
+		return results
+	}
 	next, rec, err := b.runLocked(ctx, rows, decodeStates, enter, schedGap)
 	if err != nil {
 		if !owned {
@@ -666,6 +683,9 @@ func (b *serveBackend) DecodeBatch(ctx context.Context, states []*continuousbatc
 			})
 		}
 		results[i] = continuousbatch.Result{Token: tok, Done: b.cfg.IsEOS(next[j]), Err: derr}
+		if seq.spec != nil && derr == nil {
+			seq.spec.feed([]int32{next[j]})
+		}
 	}
 	if b.step.hostTiming {
 		if detokDur > 0 {

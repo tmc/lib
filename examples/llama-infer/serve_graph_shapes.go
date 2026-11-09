@@ -27,6 +27,19 @@ func serveShapeForCounts(rows, outputs, singles int, tiles bool) serveShape {
 	return sh
 }
 
+// specVerifyShapes is the small startup graph set needed by n-gram
+// verification, independent of the optional mixed-prefill graph frontier.
+func specVerifyShapes(k int) []serveShape {
+	if k <= 0 {
+		return nil
+	}
+	var shapes []serveShape
+	for _, rows := range serveWidths(k + 1) {
+		shapes = append(shapes, serveShape{rows: rows, outputs: rows, singles: rows})
+	}
+	return shapes
+}
+
 // fp8DecodeWarmShapes returns the power-of-two decode graph shapes captured
 // for FP8 serving steps when eager mode is disabled.
 func fp8DecodeWarmShapes() []serveShape {
@@ -62,7 +75,7 @@ func plannedWarmShapes(next *servesettings.Snapshot, fp8, tiled bool, slots int,
 	if fp8 {
 		return fp8DecodeWarmShapes(), false
 	}
-	return nil, false
+	return specVerifyShapes(next.Model.SpecNgram), false
 }
 
 // settingsWarmShapes covers every mixed-step shape within the configured
@@ -73,6 +86,9 @@ func settingsWarmShapes(next *servesettings.Snapshot, tiled bool, slots int) []s
 	seen := make(map[serveShape]bool)
 	add := func(rows, outputs, singles int, tiles bool) {
 		seen[serveShapeForCounts(rows, outputs, singles, tiles)] = true
+	}
+	for _, sh := range specVerifyShapes(next.Model.SpecNgram) {
+		seen[sh] = true
 	}
 	policy := admissionPolicyFromSnapshot(next)
 	for decode := 1; decode <= slots; decode++ {

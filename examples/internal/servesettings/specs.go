@@ -40,6 +40,7 @@ func restart(key, resource, field, flag, typ string, value any, bounds, reason s
 }
 
 var settingSpecs = []Spec{
+	restart("serve.spec_ngram", "model", "SpecNgram", "spec-ngram", "int", 0, "0 off; 1..3 draft tokens", "prepares causal verification graphs at startup"),
 	restart("serve.slots", "model", "ServeSlots", "serve-slots", "int", 0, "0 auto; 1..64", "sizes the startup KV slot pool"),
 	live("serve.batch_wait_ms", "scheduler", "BatchWaitMS", "serve-batch-wait-ms", "float64", float64(0), "0..500", "ms", "live_next_step", "none"),
 	live("serve.burst_coalesce_ms", "scheduler", "BurstCoalesceMS", "serve-burst-coalesce-ms", "float64", float64(0), "0..500", "ms", "live_next_step", "none"),

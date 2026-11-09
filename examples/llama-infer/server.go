@@ -362,6 +362,9 @@ func NewTelemetryServer(engine *ModelEngine, cfg Config) *TelemetryServer {
 		prefixState:      newServePrefixCacheState(servePrefixPoolBlocks, 0),
 	}
 	s.settings, s.continuousInitErr = newRuntimeSettings(cfg)
+	if s.continuousInitErr == nil && s.settings.Snapshot().Model.SpecNgram > 0 && runtime.GOOS != "linux" {
+		s.continuousInitErr = fmt.Errorf("spec-ngram requires CUDA serving on linux")
+	}
 	if s.settings != nil {
 		cfg.Settings = s.settings
 		s.cfg.Settings = s.settings

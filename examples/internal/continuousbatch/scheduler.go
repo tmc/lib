@@ -132,9 +132,13 @@ type Detokenizer interface {
 }
 
 type Result struct {
-	Token Token
-	Done  bool
-	Err   error
+	// Tokens, when non-empty, replaces Token with an ordered verified block.
+	// Done applies only to its final token. The scheduler enforces Limit
+	// and cancellation between tokens, including asynchronous detokenization.
+	Tokens []Token
+	Token  Token
+	Done   bool
+	Err    error
 }
 
 type Request struct {
@@ -206,9 +210,10 @@ type Metrics struct {
 	BatchSizes     map[int]uint64
 	QueueTime      time.Duration
 	TTFT           []time.Duration
-	TPOT           []time.Duration
-	Active         int
-	Queued         int
+	// TPOT has one amortized elapsed/tokens sample per request decode step.
+	TPOT   []time.Duration
+	Active int
+	Queued int
 }
 
 type Summary struct {
@@ -788,20 +793,50 @@ func (s *Scheduler) decodeStep(active []*sequence, step schedulerSettings) []*se
 			s.finish(seq, fmt.Errorf("decode: %w", result.Err))
 			continue
 		}
-		now := time.Now()
-		itl := now.Sub(seq.lastAt)
-		s.recordTPOT(itl)
-		seq.maxITL = max(seq.maxITL, itl)
-		seq.lastAt = now
-		seq.state.LastTokenAt = now
-		seq.state.Current = result.Token.ID
-		seq.state.Position++
-		seq.state.Generated++
-		if !s.emit(seq, result.Token) {
+		tokens := result.Tokens
+		if len(tokens) == 0 {
+			tokens = []Token{result.Token}
+		}
+		tokens = tokens[:min(len(tokens), max(0, seq.state.Limit-seq.state.Generated))]
+		if len(tokens) == 0 {
+			s.finish(seq, nil)
 			continue
 		}
-		if seq.state.done(result.Done) {
+		stepAt := time.Now()
+		elapsed := stepAt.Sub(seq.lastAt)
+		seq.maxITL = max(seq.maxITL, elapsed)
+		seq.lastAt = stepAt
+		seq.state.LastTokenAt = stepAt
+		emitted := 0
+		finished := false
+		complete := false
+		for j, tok := range tokens {
+			if err := seq.ctx.Err(); err != nil {
+				s.finish(seq, err)
+				finished = true
+				break
+			}
+			seq.state.Current = tok.ID
+			seq.state.Position++
+			seq.state.Generated++
+			if !s.emit(seq, tok) {
+				finished = true
+				break
+			}
+			emitted++
+			if seq.state.done(result.Done && j == len(tokens)-1) {
+				complete = true
+				finished = true
+				break
+			}
+		}
+		if emitted > 0 {
+			s.recordTPOT(elapsed / time.Duration(emitted))
+		}
+		if complete {
 			s.finish(seq, nil)
+		}
+		if finished {
 			continue
 		}
 		rest = append(rest, seq)

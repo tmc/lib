@@ -1,0 +1,84 @@
+//go:build !tpu
+
+package main
+
+import (
+	"fmt"
+
+	"github.com/tmc/lib/nvidia/x/cudaspec"
+)
+
+// serveSpecHistory contains only the prompt and committed target tokens.
+// Drafts are never fed back until target verification accepts them.
+type serveSpecHistory struct {
+	tokens []int32
+	three  *cudaspec.NgramDrafter
+	two    *cudaspec.NgramDrafter
+}
+
+func newServeSpecHistory(prompt []int32, first int32) *serveSpecHistory {
+	h := &serveSpecHistory{three: cudaspec.NewNgramDrafter(3), two: cudaspec.NewNgramDrafter(2)}
+	h.feed(prompt)
+	h.feed([]int32{first})
+	return h
+}
+
+func (h *serveSpecHistory) feed(tokens []int32) {
+	h.tokens = append(h.tokens, tokens...)
+	h.three.Feed(tokens)
+	h.two.Feed(tokens)
+}
+
+func (h *serveSpecHistory) draft(k, position, capacity, remaining int) []int32 {
+	// Every candidate needs a verification row, plus one for Current.
+	k = min(k, capacity-position-1, remaining-1)
+	if k <= 0 {
+		return nil
+	}
+	if draft := h.three.Draft(h.tokens, k); len(draft) > 0 {
+		return draft
+	}
+	return h.two.Draft(h.tokens, k)
+}
+
+func verifyServeDraft(target, draft []int32) ([]int32, int, error) {
+	if len(target) != len(draft)+1 {
+		return nil, 0, fmt.Errorf("ngram verify: %d target outputs for %d drafts", len(target), len(draft))
+	}
+	r := cudaspec.VerifyGreedy(target, draft)
+	tokens := append(r.AcceptedTokens, r.BonusToken)
+	return tokens, r.AcceptedCount, nil
+}
+
+// Per-step counts distinguish accepted proposals from the correction/bonus.
+type serveSpecStats struct {
+	DraftedTokens  int     `json:"drafted_tokens"`
+	AcceptedTokens int     `json:"accepted_tokens"`
+	AcceptanceRate float64 `json:"acceptance_rate"`
+	TokensPerStep  int     `json:"tokens_per_step"`
+}
+
+// finishServeDraft commits the verified prefix and target correction/bonus.
+// It has no device dependency so EOS, minimum length and history bookkeeping
+// execute in ordinary host tests as well as the native backend.
+func finishServeDraft(h *serveSpecHistory, target, draft []int32, generated, minimum int, isEOS func(int32) bool) ([]int32, serveSpecStats, bool, error) {
+	ids, accepted, err := verifyServeDraft(target, draft)
+	if err != nil {
+		return nil, serveSpecStats{}, false, err
+	}
+	done := false
+	for i, id := range ids {
+		if isEOS(id) && generated+i+1 >= minimum {
+			ids = ids[:i+1]
+			done = true
+			break
+		}
+	}
+	accepted = min(accepted, len(ids))
+	stats := serveSpecStats{DraftedTokens: len(draft), AcceptedTokens: accepted, TokensPerStep: len(ids)}
+	if len(draft) > 0 {
+		stats.AcceptanceRate = float64(accepted) / float64(len(draft))
+	}
+	h.feed(ids)
+	return ids, stats, done, nil
+}
