@@ -71,7 +71,16 @@ func runEngineSteps(prompt []int32, steps, maxSeq int, reset, drain func() error
 //
 // With telemetry, a traced step that closes a telemetry step group
 // carries the group's window on its step span.
+// egraphIKETStepIO is the device boundary: begin resets and synchronizes
+// IKET buffers; end drains their records. Sampling stays in the tracer.
+type egraphIKETStepIO interface {
+	iketBegin() error
+	iketEnd(*ModelConfig, int, int) error
+}
+
 type egraphIKETTracer struct {
+	stepIO egraphIKETStepIO // nil uses eg
+
 	eg     *egraphDecoder
 	cfg    *ModelConfig
 	sample cudaotlp.TraceSample
@@ -95,7 +104,7 @@ func (t egraphIKETTracer) beginStep(step int) error {
 		t.eg.ik.untracedBegin()
 		return nil
 	}
-	return t.eg.iketBegin()
+	return t.stepDriver().iketBegin()
 }
 
 func (t egraphIKETTracer) endStep(step, pos int) error {
@@ -106,7 +115,7 @@ func (t egraphIKETTracer) endStep(step, pos int) error {
 		}
 		return nil
 	}
-	if err := t.eg.iketEnd(t.cfg, step, pos); err != nil {
+	if err := t.stepDriver().iketEnd(t.cfg, step, pos); err != nil {
 		return err
 	}
 	if t.tele != nil {
@@ -116,4 +125,11 @@ func (t egraphIKETTracer) endStep(step, pos int) error {
 		}
 	}
 	return nil
+}
+
+func (t egraphIKETTracer) stepDriver() egraphIKETStepIO {
+	if t.stepIO != nil {
+		return t.stepIO
+	}
+	return t.eg
 }
