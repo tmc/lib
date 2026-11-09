@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -198,6 +199,39 @@ func TinyLlama_1_1BConfig() Config {
 	}
 }
 
+// contextLength returns the positions a run holds per sequence: requested,
+// or the model's modelMax if requested is zero. A request beyond modelMax
+// is an error if the user asked for it explicitly and is clamped if it is
+// the flag's default.
+func contextLength(requested, modelMax int, explicit bool) (int, error) {
+	switch {
+	case requested < 0:
+		return 0, fmt.Errorf("-max-seq-len %d is negative", requested)
+	case requested == 0 && modelMax <= 0:
+		return 0, errors.New("-max-seq-len 0 needs a model whose context is known")
+	case requested == 0:
+		return modelMax, nil
+	}
+	if modelMax > 0 && requested > modelMax {
+		if explicit {
+			return 0, fmt.Errorf("-max-seq-len %d exceeds the model's %d positions", requested, modelMax)
+		}
+		return modelMax, nil
+	}
+	return requested, nil
+}
+
+// modelContext returns the context of cfg's model: its checkpoint's
+// max_position_embeddings when the checkpoint has one, else the preset's.
+func modelContext(cfg Config) int {
+	if cfg.ModelPath != "" {
+		if loaded, err := LoadModelConfig(cfg.ModelPath); err == nil && loaded.MaxSeqLen > 0 {
+			return loaded.MaxSeqLen
+		}
+	}
+	return cfg.MaxSeqLen
+}
+
 func findDefaultLlama3_2_1BPath() string {
 	candidates := []string{
 		"../../models/Llama-3.2-1B-Instruct",
@@ -278,7 +312,7 @@ func main() {
 	dtypeFlag := flag.String("dtype", "", "alias for -precision")
 	prompt := flag.String("prompt", "The key to scalable AI architectures is", "prompt text for inference")
 	genTokens := flag.Int("gen-tokens", 10, "tokens to generate in one-shot CLI mode; when explicitly passed, also sets HTTP serving serve.default_max_tokens (HTTP default is 64 when omitted)")
-	maxSeqLenFlag := flag.Int("max-seq-len", 2048, "maximum sequence length / KV cache context limit")
+	maxSeqLenFlag := flag.Int("max-seq-len", 2048, "maximum sequence length / KV cache context limit, up to the model's max_position_embeddings (0 uses all of it)")
 	fuseEGraph := flag.Bool("fuse-egraph", false, "enable E-Graph equality saturation (f16 uses discrete kernels)")
 	httpAddr := flag.String("http", "", "HTTP address to serve live telemetry dashboard (e.g. :8080)")
 	peerAddr := flag.String("peer", "", "peer HTTP address to join into P2P inference mesh (e.g. gpu-host:8080)")
@@ -304,6 +338,8 @@ func main() {
 	traceStepRate := flag.Int("trace-requests-steps-per-sec", 20, "with -trace-requests, most traced steps per second")
 	registerServingSettingsFlags(flag.CommandLine)
 	flag.Parse()
+	maxSeqLenSet := false
+	flag.Visit(func(f *flag.Flag) { maxSeqLenSet = maxSeqLenSet || f.Name == "max-seq-len" })
 	if *precision == "" && *dtypeFlag != "" {
 		*precision = *dtypeFlag
 	}
@@ -328,9 +364,9 @@ func main() {
 			case "13b", "llama2-13b":
 				name = "LLaMA-2-13B-hf"
 			}
-			maxSeq := loadedCfg.MaxSeqLen
-			if maxSeq <= 0 || (maxSeq > *maxSeqLenFlag && *maxSeqLenFlag > 0) {
-				maxSeq = *maxSeqLenFlag
+			maxSeq, err := contextLength(*maxSeqLenFlag, loadedCfg.MaxSeqLen, maxSeqLenSet)
+			if err != nil {
+				log.Fatalf("llama-infer: %v", err)
 			}
 			cfg = Config{
 				Name:        name,
@@ -367,9 +403,11 @@ func main() {
 		default:
 			cfg = DefaultTinyLlamaConfig()
 		}
-		if *maxSeqLenFlag > 0 && cfg.MaxSeqLen > *maxSeqLenFlag {
-			cfg.MaxSeqLen = *maxSeqLenFlag
+		maxSeq, err := contextLength(*maxSeqLenFlag, modelContext(cfg), maxSeqLenSet)
+		if err != nil {
+			log.Fatalf("llama-infer: %v", err)
 		}
+		cfg.MaxSeqLen = maxSeq
 	}
 	if *precision != "" {
 		cfg.Precision = *precision
