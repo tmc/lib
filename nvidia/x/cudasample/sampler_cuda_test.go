@@ -4,7 +4,6 @@ import (
 	"errors"
 	"math"
 	"math/rand/v2"
-	"regexp"
 	"slices"
 	"testing"
 
@@ -32,8 +31,7 @@ func TestSamplerCompiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fences := regexp.MustCompile(`(?m)^\s*(membar\.gl|fence\.(sc|acq_rel)\.gpu);`).FindAllString(mod.PTX(), -1)
-	if len(fences) != 2 {
+	if fences := deviceFences(mod.PTX()); len(fences) != 2 {
 		t.Errorf("SampleRows PTX has %d device-scope fences %q, want 2", len(fences), fences)
 	}
 }

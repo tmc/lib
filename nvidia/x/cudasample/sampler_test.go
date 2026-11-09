@@ -334,3 +334,38 @@ func ExampleSampleSeededCPU_topK() {
 	fmt.Println(kept(probs))
 	// Output: [0 1 2]
 }
+
+// deviceFence matches a PTX instruction that orders global memory for
+// the whole device, with or without a predicate guard.
+var deviceFence = regexp.MustCompile(`(?m)^\s*(?:@!?%p\d+\s+)?(?:membar\.gl|fence\.(?:sc|acq_rel)\.gpu);`)
+
+// deviceFences returns the device-scope fence instructions in ptx.
+func deviceFences(ptx string) []string { return deviceFence.FindAllString(ptx, -1) }
+
+func TestDeviceFences(t *testing.T) {
+	tests := []struct {
+		line string
+		want bool
+	}{
+		{"\tmembar.gl;", true},
+		{"\tfence.sc.gpu;", true},
+		{"\tfence.acq_rel.gpu;", true},
+		{"\t@%p1 membar.gl;", true},
+		{"\t@!%p2 fence.sc.gpu;", true},
+		{"\tmembar.gl; // c", true},
+		{"\tmembar.cta;", false},
+		{"\tmembar.sys;", false},
+		{"\tfence.sc.cta;", false},
+		{"\tfence.proxy.async;", false},
+		{"\t// membar.gl;", false},
+	}
+	for _, tt := range tests {
+		if got := len(deviceFences(tt.line)) == 1; got != tt.want {
+			t.Errorf("deviceFences(%q) found a fence: %v, want %v", tt.line, got, tt.want)
+		}
+	}
+	ptx := "\tld.global.u32 %r1, [%rd1];\n\t@%p3 membar.gl;\n\tatom.global.add.u32 %r2, [%rd2], 1;\n\tmembar.gl;\n"
+	if got := deviceFences(ptx); len(got) != 2 {
+		t.Errorf("deviceFences found %q in a two-fence listing", got)
+	}
+}
