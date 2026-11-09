@@ -203,7 +203,7 @@ func (f *serveFlightRecorder) run() {
 		}
 		ids := r.ids
 		if r.lost != 0 {
-			ids = append(append([]uint64(nil), ids...), r.lost)
+			ids = append(append([]uint64(nil), ids...), r.lost, 0)
 		}
 		o := r.observation
 		_, err := f.tail.Complete(context.Background(), r.id, ids, o.TTFT, o.MaxITL, o.Err != nil && !f.ignoreErrors)

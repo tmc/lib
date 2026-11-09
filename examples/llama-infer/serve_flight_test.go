@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"io"
 	"os"
 	"sync"
 	"testing"
@@ -21,6 +22,9 @@ import (
 )
 
 func newFlightTest(t *testing.T) (*serveFlightRecorder, *fr.TailRecorder, chan error) {
+	return newFlightTestWithEncode(t, nil)
+}
+func newFlightTestWithEncode(t *testing.T, encode func(context.Context, io.Writer, fr.TailDecision) error) (*serveFlightRecorder, *fr.TailRecorder, chan error) {
 	t.Helper()
 	rec, err := fr.New(fr.Config{Capacity: 8})
 	if err != nil {
@@ -33,7 +37,7 @@ func newFlightTest(t *testing.T) (*serveFlightRecorder, *fr.TailRecorder, chan e
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { coord.Stop() })
-	tail, err := fr.NewTailRecorder(rec, coord, fr.TailConfig{MaxSteps: 4, MaxBytes: 4096, Predecessors: 1, SnapshotsPerMinute: 2, TTFTTarget: time.Millisecond, SampleEvery: 100, TenantID: "host-test"})
+	tail, err := fr.NewTailRecorder(rec, coord, fr.TailConfig{EncodeSnapshot: encode, MaxSteps: 4, MaxBytes: 4096, Predecessors: 1, SnapshotsPerMinute: 2, TTFTTarget: time.Millisecond, SampleEvery: 100, TenantID: "host-test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,6 +215,16 @@ func TestFlightSpanSampleRatesAndBudget(t *testing.T) {
 		if !delaySeen {
 			t.Fatal("injected device delay span missing")
 		}
+
+		e.used, e.healthyUsed = 15000, 15000
+		d.Reason = "healthy"
+		if err := e.encode(context.Background(), &out, d); !errors.Is(err, fr.ErrEscalationRefused) {
+			t.Fatal("healthy used tail reservation", err)
+		}
+		d.Reason = "request_ttft"
+		if err := e.encode(context.Background(), &out, d); err != nil {
+			t.Fatal("tail reservation unavailable", err)
+		}
 		e.used = 30000
 		if err := e.encode(context.Background(), &out, d); !errors.Is(err, fr.ErrEscalationRefused) {
 			t.Fatal("volume budget bypassed", err)
@@ -338,5 +352,59 @@ func TestFlightUsesServingStepNumber(t *testing.T) {
 	f.observe(continuousbatch.RequestObservation{ID: "r", Err: errors.New("test")})
 	if err := f.close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestFlightOverflowMarksIncomplete(t *testing.T) {
+	decisions := make(chan fr.TailDecision, 1)
+	f, _, _ := newFlightTestWithEncode(t, func(_ context.Context, _ io.Writer, d fr.TailDecision) error { decisions <- d; return nil })
+	f.maxSteps = 1
+	for id := uint64(1); id <= 2; id++ {
+		if err := f.plan(id, []string{"r"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.record(context.Background(), fr.TailStep{ID: id, StartNs: 1, EndNs: 2, RequestIDs: []string{"r"}}, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.observe(continuousbatch.RequestObservation{ID: "r", TTFT: time.Second})
+	if err := f.close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case d := <-decisions:
+		if !d.Incomplete {
+			t.Fatal("overflow hidden", d)
+		}
+	default:
+		t.Fatal("no capture decision")
+	}
+}
+func TestFlightCaptureQueueSuppression(t *testing.T) {
+	var reports int
+	f := &serveFlightRecorder{ready: make(chan *serveFlightRequest, 1), report: func(error) { reports++ }}
+	f.enqueueLocked(&serveFlightRequest{})
+	f.enqueueLocked(&serveFlightRequest{})
+	if f.captureSuppressed != 1 || reports != 1 || len(f.ready) != 1 {
+		t.Fatalf("suppression=%d reports=%d queued=%d", f.captureSuppressed, reports, len(f.ready))
+	}
+}
+func TestFlightWaitsForEveryDrain(t *testing.T) {
+	f := &serveFlightRecorder{requests: make(map[string]*serveFlightRequest), ready: make(chan *serveFlightRequest, 2), maxRequests: 1, maxSteps: 3, report: func(error) {}}
+	for id := uint64(1); id <= 3; id++ {
+		if err := f.plan(id, []string{"r"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.observe(continuousbatch.RequestObservation{ID: "r", TTFT: time.Second})
+	for i := 0; i < 2; i++ {
+		f.drained([]string{"r"})
+		if len(f.ready) != 0 {
+			t.Fatalf("queued after %d of3 drains", i+1)
+		}
+	}
+	f.drained([]string{"r"})
+	if len(f.ready) != 1 || len(f.requests) != 0 {
+		t.Fatalf("queued=%d remaining=%d", len(f.ready), len(f.requests))
 	}
 }
