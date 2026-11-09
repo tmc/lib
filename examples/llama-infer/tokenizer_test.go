@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -175,5 +176,31 @@ func TestSentencePieceKnownIDsRealModel(t *testing.T) {
 		if !reflect.DeepEqual(got, tc.want) {
 			t.Fatalf("Encode(%q) = %v, want %v", tc.prompt, got, tc.want)
 		}
+	}
+}
+
+// TestBPETies checks that of several equal merges BPE applies the
+// leftmost first, for merge ranks and SentencePiece scores alike.
+func TestBPETies(t *testing.T) {
+	tests := []struct {
+		name string
+		tok  *BpeTokenizer
+		want []string
+	}{
+		{"rank", &BpeTokenizer{merges: map[string]int{"x x": 0}}, []string{"▁", "xx", "x"}},
+		{"score", &BpeTokenizer{merges: map[string]int{}, scores: map[string]float32{"xx": -1}}, []string{"▁", "xx", "x"}},
+		{"rank chain", &BpeTokenizer{merges: map[string]int{"x x": 0, "xx x": 1}}, []string{"▁", "xx", "xxx"}},
+		{"score chain", &BpeTokenizer{merges: map[string]int{}, scores: map[string]float32{"xx": -1, "xxx": -2}}, []string{"▁", "xx", "xxx"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := "▁xxx"
+			if strings.HasSuffix(tt.name, "chain") {
+				w = "▁xxxxx"
+			}
+			if got := tt.tok.bpe(w); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("bpe(%q) = %q, want %q", w, got, tt.want)
+			}
+		})
 	}
 }

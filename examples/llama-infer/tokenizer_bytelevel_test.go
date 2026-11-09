@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -307,6 +308,59 @@ func TestLoadModelTokenizer(t *testing.T) {
 			}
 			if !tt.wantHF && tok.VocabSize() != 256 {
 				t.Fatalf("VocabSize = %d, want the byte tokenizer's 256", tok.VocabSize())
+			}
+		})
+	}
+}
+
+// BenchmarkLlama3EncodeRun encodes long runs that Llama 3 pre-tokenizes
+// into one piece each. BPE on such a piece must not be quadratic.
+func BenchmarkLlama3EncodeRun(b *testing.B) {
+	path := findTokenizerFile("tokenizer.json", "6b9e4e7fb171f92fd137b777cc2714bf87d11576700a1dcd7a399e7bbe39537b")
+	if path == "" {
+		b.Skip("no Llama 3.2 1B tokenizer.json in the Hugging Face cache")
+	}
+	tok, err := LoadHFTokenizer(path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, tt := range []struct{ name, text string }{
+		{"x", strings.Repeat("x", 20000)},
+		{"space", strings.Repeat(" ", 20000)},
+		{"ab", strings.Repeat("ab", 10000)},
+	} {
+		b.Run(tt.name, func(b *testing.B) {
+			b.SetBytes(int64(len(tt.text)))
+			for b.Loop() {
+				if _, err := tok.Encode(tt.text); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+// BenchmarkSentencePieceEncodeRun is BenchmarkLlama3EncodeRun for the
+// TinyLlama SentencePiece tokenizer.model.
+func BenchmarkSentencePieceEncodeRun(b *testing.B) {
+	path := findTokenizerFile("tokenizer.model", sentencePiecePinFiles["tokenizer.model"])
+	if path == "" {
+		b.Skip("no TinyLlama tokenizer.model in the Hugging Face cache")
+	}
+	tok, err := LoadHFTokenizer(path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, tt := range []struct{ name, text string }{
+		{"x", strings.Repeat("x", 20000)},
+		{"ab", strings.Repeat("ab", 10000)},
+	} {
+		b.Run(tt.name, func(b *testing.B) {
+			b.SetBytes(int64(len(tt.text)))
+			for b.Loop() {
+				if _, err := tok.Encode(tt.text); err != nil {
+					b.Fatal(err)
+				}
 			}
 		})
 	}

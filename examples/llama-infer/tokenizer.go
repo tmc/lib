@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"container/heap"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -453,47 +454,88 @@ func (tok *BpeTokenizer) encodeTextChunk(text string) ([]int32, error) {
 }
 
 // bpe splits w into runes and merges adjacent pieces, lowest merge rank
-// (or highest SentencePiece score) first, until no merge applies.
+// (or highest SentencePiece score) first, leftmost on a tie, until no
+// merge applies. A heap of candidate pairs keeps it O(n log n) in the
+// runes of w.
 func (tok *BpeTokenizer) bpe(w string) []string {
-	// Initial character pieces
-	runes := []rune(w)
-	pieces := make([]string, len(runes))
-	for j, r := range runes {
-		pieces[j] = string(r)
+	var nodes []bpeNode
+	for _, r := range w {
+		nodes = append(nodes, bpeNode{s: string(r), prev: len(nodes) - 1, next: len(nodes) + 1})
 	}
-
-	// Iteratively merge BPE pairs with lowest rank (or highest SentencePiece score)
-	for len(pieces) > 1 {
-		bestRank := 1 << 30
-		bestScore := float32(math.Inf(-1))
-		bestIdx := -1
-
-		for j := 0; j < len(pieces)-1; j++ {
-			if len(tok.merges) > 0 {
-				pair := pieces[j] + " " + pieces[j+1]
-				if rank, exists := tok.merges[pair]; exists && rank < bestRank {
-					bestRank = rank
-					bestIdx = j
-				}
-			} else if score, exists := tok.scores[pieces[j]+pieces[j+1]]; exists && score > bestScore {
-				bestScore = score
-				bestIdx = j
+	if len(nodes) == 0 {
+		return nil
+	}
+	nodes[len(nodes)-1].next = -1
+	var q bpeQueue
+	add := func(l, r int) {
+		if l < 0 || r < 0 {
+			return
+		}
+		c := bpeCandidate{left: l, right: r, ls: nodes[l].s, rs: nodes[r].s}
+		if len(tok.merges) > 0 {
+			rank, ok := tok.merges[c.ls+" "+c.rs]
+			if !ok {
+				return
 			}
+			c.priority = float64(rank)
+		} else {
+			score, ok := tok.scores[c.ls+c.rs]
+			if !ok || !(score > float32(math.Inf(-1))) {
+				return
+			}
+			c.priority = -float64(score)
 		}
-
-		if bestIdx == -1 {
-			break
-		}
-
-		// Merge best pair
-		newPieces := make([]string, 0, len(pieces)-1)
-		newPieces = append(newPieces, pieces[:bestIdx]...)
-		newPieces = append(newPieces, pieces[bestIdx]+pieces[bestIdx+1])
-		newPieces = append(newPieces, pieces[bestIdx+2:]...)
-		pieces = newPieces
+		heap.Push(&q, c)
 	}
-
+	for i := 0; i+1 < len(nodes); i++ {
+		add(i, i+1)
+	}
+	for q.Len() > 0 {
+		c := heap.Pop(&q).(bpeCandidate)
+		l, r := &nodes[c.left], &nodes[c.right]
+		if l.next != c.right || l.s != c.ls || r.s != c.rs {
+			continue // stale: a neighbor merged first
+		}
+		l.s += r.s
+		l.next = r.next
+		r.s = ""
+		if l.next >= 0 {
+			nodes[l.next].prev = c.left
+		}
+		add(l.prev, c.left)
+		add(c.left, l.next)
+	}
+	var pieces []string
+	for i := 0; i >= 0; i = nodes[i].next {
+		pieces = append(pieces, nodes[i].s)
+	}
 	return pieces
+}
+
+type bpeNode struct {
+	s          string
+	prev, next int
+}
+
+type bpeCandidate struct {
+	priority    float64 // merge rank, or negated score
+	left, right int
+	ls, rs      string
+}
+
+type bpeQueue []bpeCandidate
+
+func (q bpeQueue) Len() int { return len(q) }
+func (q bpeQueue) Less(i, j int) bool {
+	return q[i].priority < q[j].priority || q[i].priority == q[j].priority && q[i].left < q[j].left
+}
+func (q bpeQueue) Swap(i, j int) { q[i], q[j] = q[j], q[i] }
+func (q *bpeQueue) Push(v any)   { *q = append(*q, v.(bpeCandidate)) }
+func (q *bpeQueue) Pop() any {
+	old := *q
+	v := old[len(old)-1]
+	*q = old[:len(old)-1]
+	return v
 }
 
 // Decode converts token IDs back into a reconstructed text string.
