@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -202,5 +203,35 @@ func TestBPETies(t *testing.T) {
 				t.Errorf("bpe(%q) = %q, want %q", w, got, tt.want)
 			}
 		})
+	}
+}
+
+// TestModelTokenizerLlama32 compares the Llama-3.2 tokenizer with
+// IDs from Hugging Face tokenizers 0.22.2 (add_special_tokens=False).
+func TestModelTokenizerLlama32(t *testing.T) {
+	path := os.Getenv("LLAMA_MODEL_PATH")
+	if path == "" {
+		t.Skip("LLAMA_MODEL_PATH is empty")
+	}
+	tok, err := loadModelTokenizer(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		text string
+		want []int32
+	}{
+		{"<|start_header_id|>user<|end_header_id|>\n\nWhat is the capital of France?<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n",
+			[]int32{128006, 882, 128007, 271, 3923, 374, 279, 6864, 315, 9822, 30, 128009, 128006, 78191, 128007, 271}},
+		{"The code for item 00007 is 7376. The code for item 00008 is 4078.",
+			[]int32{791, 2082, 369, 1537, 220, 931, 2589, 374, 220, 22039, 21, 13, 578, 2082, 369, 1537, 220, 931, 2318, 374, 220, 18501, 23, 13}},
+		{"a\n\nb\nc", []int32{64, 271, 65, 198, 66}},
+		{"hello world", []int32{15339, 1917}},
+	}
+	for _, tt := range tests {
+		got, err := tok.Encode(tt.text)
+		if err != nil || !slices.Equal(got, tt.want) {
+			t.Errorf("Encode(%q) = %v, %v; want %v", tt.text, got, err, tt.want)
+		}
 	}
 }
