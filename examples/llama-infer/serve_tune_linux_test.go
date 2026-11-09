@@ -4,19 +4,29 @@ package main
 
 import (
 	"context"
+	"errors"
 	"math/rand/v2"
 	"os"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"github.com/tmc/lib/nvidia/cublaslt"
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/cublasltx"
 	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
+// tunedPlansTolerance is the largest difference from a plan's default
+// algorithm, relative to the default output's largest magnitude, that
+// TestServeTunedPlansAgree accepts in a tuned one. It is fixed here
+// rather than read from serveTuneTolerance so that loosening the tuner
+// does not loosen the test.
+var tunedPlansTolerance = map[bool]float64{true: 0, false: 1e-3}
+
 // TestServeTunedPlansAgree checks that every plan autotuning chose
 // computes what the plan's default algorithm does, to within
-// serveTuneTolerance, on an input and weights other than the ones the
+// tunedPlansTolerance, on an input and weights other than the ones the
 // tuner checked: the last layer's, and a different pseudo-random input.
 func TestServeTunedPlansAgree(t *testing.T) {
 	path := os.Getenv("LLAMA_MODEL_PATH")
@@ -41,7 +51,7 @@ func TestServeTunedPlansAgree(t *testing.T) {
 	if !step.runtimeSnapshot.Compiler.CUBLASLtAutotune {
 		t.Skip("autotuning is off")
 	}
-	tol := serveTuneTolerance(step.fp8)
+	tol := tunedPlansTolerance[step.fp8]
 	r := rand.New(rand.NewPCG(3, 4))
 	normX, attn, act, resD := step.normX.Ptr(), step.attn.Ptr(), step.act.Ptr(), step.x
 	err = step.dev.WithContext(func() error {
@@ -130,4 +140,98 @@ func TestServeTunedPlansAgree(t *testing.T) {
 		t.Fatal("no plans checked")
 	}
 	t.Logf("%d of %d plans chose a non-default algorithm", tuned, checked)
+}
+
+// TestServeTuneCheckFlagsSplitK checks that the comparison
+// TestServeTunedPlansAgree makes can fail: an fp8 down projection at 512
+// rows run with a split-k algorithm, which fp8 plans exclude, must
+// disagree with the plan's default.
+func TestServeTuneCheckFlagsSplitK(t *testing.T) {
+	path := os.Getenv("LLAMA_MODEL_PATH")
+	if path == "" {
+		t.Skip("LLAMA_MODEL_PATH is empty")
+	}
+	t.Setenv("LLAMA_SERVE_DTYPE", "fp8")
+	cfg := Llama3_2_1BConfig(path)
+	cfg.Precision = "fp8"
+	cfg.MaxSeqLen = 2048
+	eng, err := GetOrCompileEngine(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step, err := newTestServeStep(t, eng.dev, eng.memory, eng.weights, eng.mCfg, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer step.close()
+	const m = 512
+	p := step.downP[m]
+	if !step.fp8 || p == nil {
+		t.Fatalf("fp8=%v, no %d-row down plan=%v", step.fp8, m, p == nil)
+	}
+	saved, savedWS := p.algo, p.workspace
+	defer func() { p.algo, p.workspace = saved, savedWS }()
+	r := rand.New(rand.NewPCG(5, 6))
+	d := step.qkv.Slice(0, p.m*p.n)
+	run := func(c cublaslt.MatmulHeuristicResult) ([]float32, error) {
+		p.algo, p.workspace = c.Algo, c.WorkspaceSize
+		if err := d.MemsetAsync(0, step.stream); err != nil {
+			return nil, err
+		}
+		if err := step.gemm(p, step.actFP8.Ptr(), step.layers[0].down, d.Ptr()); err != nil {
+			return nil, err
+		}
+		if err := step.stream.Synchronize(context.Background()); err != nil {
+			return nil, err
+		}
+		out := make([]float32, p.m*p.n)
+		return out, d.CopyToHost(out)
+	}
+	var ref, got []float32
+	var split cublasltx.AlgoConfig
+	err = step.dev.WithContext(func() error {
+		if err := step.actFP8.CopyFromHostAsync(serveTuneInputFP8(step.actFP8.Len(), r), step.stream); err != nil {
+			return err
+		}
+		// Ask the heuristic for the candidates the plan excludes.
+		pref, err := cublaslt.NewMatmulPreference()
+		if err != nil {
+			return err
+		}
+		defer pref.Close()
+		ws := uint64(serveWorkspaceBytes)
+		if err := pref.SetAttribute(cublaslt.MatmulPrefMaxWorkspaceBytes, unsafe.Pointer(&ws), uint(unsafe.Sizeof(ws))); err != nil {
+			return err
+		}
+		var results [serveHeuristicCandidates]cublaslt.MatmulHeuristicResult
+		n, err := step.lt.MatmulAlgoGetHeuristic(p.desc, p.w, p.x, p.d, p.d, pref, results[:])
+		if err != nil {
+			return err
+		}
+		var cand *cublaslt.MatmulHeuristicResult
+		for i := range results[:n] {
+			c, err := cublasltx.AlgoConfigOf(&results[i].Algo)
+			if err == nil && results[i].State == cublaslt.Success && c.SplitK > 1 && uint64(results[i].WorkspaceSize) <= ws {
+				cand, split = &results[i], c
+				break
+			}
+		}
+		if cand == nil {
+			return errors.New("the heuristic offers no split-k candidate to test with")
+		}
+		if ref, err = run(p.candidates[0]); err != nil {
+			return err
+		}
+		got, err = run(*cand)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if serveTuneAgrees(ref, got, tunedPlansTolerance[true]) {
+		t.Errorf("split-k candidate %+v agrees with the default at fp8 tolerance %g", split, tunedPlansTolerance[true])
+	}
+	if !serveTuneAgrees(ref, ref, tunedPlansTolerance[true]) {
+		t.Error("the default disagrees with itself")
+	}
 }
