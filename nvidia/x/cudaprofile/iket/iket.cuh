@@ -21,6 +21,10 @@
 // under cudahostemu (CUDAHOSTEMU), host clock and active-mask hooks are
 // provided for deterministic unit tests.
 #pragma once
+// The guard also covers sources that paste this header in more than once,
+// where #pragma once has no file to key on.
+#ifndef IKET_CUH
+#define IKET_CUH
 
 typedef unsigned long long iket_u64;
 typedef long long          iket_i64;
@@ -770,3 +774,5 @@ IKET_DEV void iket_range_end(void* prof, iket_range_token tok, T payload) {
 IKET_DEV void iket_internal_event(void* prof, iket_u16 event_id) {
     iket_emit_raw(prof, event_id, IKET_POS_INTERNAL, IKET_RANGE_INVALID, IKET_PAYLOAD_NONE, 0ull);
 }
+
+#endif // IKET_CUH
