@@ -3,7 +3,6 @@ package advise
 import (
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -79,47 +78,14 @@ func (c smCount) describe() string {
 	return fmt.Sprintf("%d SMs per %s, not recorded in this capture", c.n, c.source)
 }
 
-// productProfile returns the datasheet profile of the product name names,
-// such as "NVIDIA GB300" or "NVIDIA H100 80GB HBM3". The longest product
-// name that appears as a word wins, so "GB200" is not read as "B200".
-//
-// A PCIe or NVL part is refused: the datasheet lists the SXM parts, and the
-// PCIe parts of the same name enable fewer SMs.
+// productProfile returns the datasheet profile of the one product name
+// names, such as "NVIDIA GB300", "NVIDIA H100 PCIe" or the H100 SXM's
+// "NVIDIA H100 80GB HBM3" (see [cudadevicetable.LookupDeviceName]). A name
+// that names no one product, such as "NVIDIA H100", whose SXM and PCIe
+// parts enable different SM counts, has none.
 func productProfile(name string) (cudadevicetable.Profile, bool) {
-	s := strings.ToLower(name)
-	if s == "" || strings.Contains(s, "pcie") || strings.Contains(s, " nvl") {
-		return cudadevicetable.Profile{}, false
-	}
-	names := cudadevicetable.ProfileNames()
-	slices.SortFunc(names, func(a, b string) int { return len(b) - len(a) })
-	for _, n := range names {
-		if strings.HasPrefix(n, "sm_") || !containsWord(s, strings.ToLower(n)) {
-			continue
-		}
-		p, err := cudadevicetable.LookupProfile(n)
-		if err == nil && strings.EqualFold(p.Product, n) {
-			return p, true
-		}
-	}
-	return cudadevicetable.Profile{}, false
-}
-
-func containsWord(s, word string) bool {
-	for i := 0; ; {
-		j := strings.Index(s[i:], word)
-		if j < 0 {
-			return false
-		}
-		start, end := i+j, i+j+len(word)
-		if (start == 0 || !isAlnum(s[start-1])) && (end == len(s) || !isAlnum(s[end])) {
-			return true
-		}
-		i = start + 1
-	}
-}
-
-func isAlnum(b byte) bool {
-	return b >= 'a' && b <= 'z' || b >= '0' && b <= '9'
+	p, err := cudadevicetable.LookupDeviceName(name)
+	return p, err == nil
 }
 
 // soleProbedProfile returns the profile of arch's only listed product, when

@@ -147,17 +147,7 @@ func LookupDevice(name string, major, minor int) (Profile, error) {
 			}
 			return p, nil
 		}
-		words := map[string]bool{}
-		for _, w := range nameWords(name) {
-			words[w] = true
-		}
-		var named []Profile
-		for _, p := range ps {
-			if hasWords(words, p.Product) {
-				named = append(named, p)
-			}
-		}
-		if len(named) == 1 {
+		if named := namedProducts(name, ps); len(named) == 1 {
 			return named[0], nil
 		}
 	}
@@ -171,6 +161,62 @@ func LookupDevice(name string, major, minor int) (Profile, error) {
 		}
 	}
 	return ps[0], nil
+}
+
+// LookupDeviceName returns the profile of the device that reports its
+// name as name when the name alone says which listed product it is: the
+// one product of any target every word of whose name is a word of name,
+// matched as by [LookupDevice], or the product a name such as the H100
+// SXM's "NVIDIA H100 80GB HBM3" stands for.
+//
+// A name that names no listed product or more than one is an error. So
+// is "NVIDIA H100", which names none of the H100 SXM, PCIe and NVL parts,
+// and so is a PTX target such as "sm_90a", which names an instruction set
+// and not a product. Where the device's compute capability is known, use
+// [LookupDevice].
+func LookupDeviceName(name string) (Profile, error) {
+	ps := make([]Profile, len(datasheet))
+	for i, p := range datasheet {
+		ps[i] = withProbe(p)
+	}
+	named := namedProducts(name, ps)
+	switch len(named) {
+	case 1:
+		return named[0], nil
+	case 0:
+		return Profile{}, fmt.Errorf("cudadevicetable: device %q names no listed product", name)
+	}
+	var products []string
+	for _, p := range named {
+		products = append(products, p.Product)
+	}
+	return Profile{}, fmt.Errorf("cudadevicetable: device %q names more than one product: %s", name, strings.Join(products, ", "))
+}
+
+// namedProducts returns the profiles in ps whose product name names: the
+// product [deviceNames] maps it to, if any, and otherwise each product
+// every word of whose name is a word of name.
+func namedProducts(name string, ps []Profile) []Profile {
+	words := nameWords(name)
+	if product, ok := deviceNames[strings.Join(words, " ")]; ok {
+		for _, p := range ps {
+			if strings.EqualFold(p.Product, product) {
+				return []Profile{p}
+			}
+		}
+		return nil
+	}
+	set := map[string]bool{}
+	for _, w := range words {
+		set[w] = true
+	}
+	var named []Profile
+	for _, p := range ps {
+		if hasWords(set, p.Product) {
+			named = append(named, p)
+		}
+	}
+	return named
 }
 
 // nameWords returns the words of a device or product name, lower-cased

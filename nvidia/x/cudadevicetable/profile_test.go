@@ -205,3 +205,51 @@ func TestLookupDevice(t *testing.T) {
 		}
 	}
 }
+
+func TestLookupDeviceName(t *testing.T) {
+	tests := []struct {
+		name string
+		want string // product, or "" for an error
+		sms  int64
+	}{
+		{"NVIDIA H100 80GB HBM3", "H100 SXM", 132},
+		{"NVIDIA H100 PCIe", "H100 PCIe", 114},
+		{"NVIDIA H100 NVL", "H100 NVL", 132},
+		{"NVIDIA H100", "", 0}, // SXM, PCIe and NVL differ
+		{"NVIDIA H200", "H200", 132},
+		{"NVIDIA A100-SXM4-80GB", "A100 SXM4 80GB", 108},
+		{"NVIDIA A100-SXM4-40GB", "A100 SXM4 40GB", 108},
+		{"NVIDIA A100 80GB PCIe", "A100 PCIe 80GB", 108},
+		{"NVIDIA A100", "", 0},
+		{"A100 SXM4 40GB 80GB", "", 0}, // names two products
+		{"NVIDIA A10", "A10", 72},      // not A100
+		{"NVIDIA GB200", "GB200", 148}, // not B200
+		{"NVIDIA B200", "B200", 148},
+		{"NVIDIA L4", "L4", 58}, // not L40S
+		{"NVIDIA L40", "", 0},   // L4 is not a word of it
+		{"NVIDIA GeForce RTX 4090", "RTX 4090", 128},
+		{"NVIDIA RTX PRO 6000 Blackwell Server Edition", "RTX PRO 6000", 188},
+		{"Tesla T4", "T4", 40},
+		{"NVIDIA GB10", "GB10", 48},
+		{"GB10", "GB10", 48},
+		{"sm_90a", "", 0}, // a target, not a product
+		{"", "", 0},
+	}
+	for _, tt := range tests {
+		p, err := LookupDeviceName(tt.name)
+		if tt.want == "" {
+			if err == nil {
+				t.Errorf("LookupDeviceName(%q) = %s, want an error", tt.name, p.Product)
+			}
+			continue
+		}
+		if err != nil || p.Product != tt.want || p.SMs.Value != tt.sms {
+			t.Errorf("LookupDeviceName(%q) = %s with %d SMs, %v, want %s with %d", tt.name, p.Product, p.SMs.Value, err, tt.want, tt.sms)
+		}
+	}
+	// The probed GB10 has the datasheet's SM count; only the source tells
+	// whether the probe replaced it.
+	if p, err := LookupDeviceName("NVIDIA GB10"); err != nil || p.SMs.Source != Probed {
+		t.Errorf("LookupDeviceName(%q) SMs source = %q, %v, want %q", "NVIDIA GB10", p.SMs.Source, err, Probed)
+	}
+}

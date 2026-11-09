@@ -48,3 +48,18 @@ func ExampleLookupDevice() {
 	// L40S 864
 	// cudadevicetable: device "" is not one sm_89 product: L40S, L4, RTX 4090 differ in bandwidth
 }
+
+func ExampleLookupDeviceName() {
+	for _, name := range []string{"NVIDIA H100 80GB HBM3", "NVIDIA A100-SXM4-40GB", "NVIDIA H100"} {
+		p, err := cudadevicetable.LookupDeviceName(name)
+		if err != nil {
+			fmt.Println(err)
+			continue
+		}
+		fmt.Println(p.Product, p.SMs.Value)
+	}
+	// Output:
+	// H100 SXM 132
+	// A100 SXM4 40GB 108
+	// cudadevicetable: device "NVIDIA H100" names no listed product
+}
