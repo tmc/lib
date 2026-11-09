@@ -675,9 +675,14 @@ func (r *rawBuffer) walk(v rawVisitor) (uint64, error) {
 			}
 			rangeType := RangeType(sealed & 0xff)
 
-			pType, pVal, err := decodeRawPayload(rawPType, payloadBits)
-			if err != nil {
-				return 0, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d: %w", s, loc.CTAID, warpID, i, err)
+			// A range end's cycle count becomes its range's Cycles, and
+			// its payload value is unused: do not format it.
+			pType, pVal := PayloadCycles, Payload("")
+			if pos != EventPosEnd || rawPType != PayloadCycles {
+				var err error
+				if pType, pVal, err = decodeRawPayload(rawPType, payloadBits); err != nil {
+					return 0, fmt.Errorf("iket: warp segment %d (cta=%v, warp=%d) event %d: %w", s, loc.CTAID, warpID, i, err)
+				}
 			}
 
 			if !hasEvTs {
