@@ -121,3 +121,27 @@ func ExampleCheckSessionCoverage() {
 	fmt.Println(c.Ratio, c.UncoveredNs, err)
 	// Output: 0.98 2 <nil>
 }
+
+func ExampleParseTraceMode() {
+	mode, err := cudaotlp.ParseTraceMode("iket-kernel")
+	if err != nil {
+		fmt.Println("error:", err)
+		return
+	}
+	sample, err := cudaotlp.ParseTraceSample("every:4")
+	if err != nil {
+		fmt.Println("error:", err)
+		return
+	}
+	fmt.Println(mode, mode.IKET(), mode > cudaotlp.TraceModeKernelTimestamps)
+	for step := range 9 {
+		if sample.Keep(step) {
+			fmt.Printf("trace step %d, SampleRate=%d\n", step, sample.SampleRate())
+		}
+	}
+	// Output:
+	// iket-kernel true true
+	// trace step 0, SampleRate=4
+	// trace step 4, SampleRate=4
+	// trace step 8, SampleRate=4
+}

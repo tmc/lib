@@ -68,6 +68,14 @@
 // envelope, so [WriteSpansJSONL] puts these batch fields on its first span.
 // Writers compute counts for the exported batch without changing the input.
 //
+// # Trace Modes
+//
+// [TraceMode] names the serving trace tiers, cheapest first, from off
+// through telemetry, step, host and kernel-timestamps to the IKET tiers that
+// add probes to the device code. [TraceSample] selects which steps an IKET
+// tier traces. Serving paths record both on their session span as
+// trace.mode and trace.sample.
+//
 // # Controls
 //
 // Any span or IKET stage range whose end timestamp precedes its start
