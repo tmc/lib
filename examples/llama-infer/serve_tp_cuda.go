@@ -798,6 +798,7 @@ func (tp *serveTPStep) run(ctx context.Context, rows []serveRow, outputs []int) 
 	if err != nil {
 		return nil, fmt.Errorf("serve tp=2 step: %w", err)
 	}
+	r0.finishServeTraceStep(ctx, sh, len(rows), nil)
 	if r0.hostTiming {
 		r0.hostTimings = append(r0.hostTimings, ht)
 	}

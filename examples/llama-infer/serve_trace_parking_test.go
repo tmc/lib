@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -178,5 +179,40 @@ func TestServeTraceCaptureOwnershipContradictions(t *testing.T) {
 		if _, err := servesettings.New(servesettings.Options{Bootstrap: values}); err == nil {
 			t.Fatal("accepted shared continuous/request buffer ownership", values)
 		}
+	}
+}
+
+func TestServeTraceTPRestrictions(t *testing.T) {
+	for _, values := range []map[string]any{
+		{"trace.mode": "iket-kernel", "trace.out": "trace"},
+		{"trace.mode": "iket-stage", "trace.sample": "request", "trace.out": "requests"},
+		{"trace.mode": "iket-stage", "trace.sample": "tail:1ms", "trace.flight_dir": "flight"},
+	} {
+		m, err := servesettings.New(servesettings.Options{Bootstrap: values})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := validateTPSettings(m.Snapshot()); err == nil {
+			t.Fatalf("TP accepted unsupported resolved capture: %v", values)
+		}
+	}
+}
+
+func TestServeTraceModeFailureExport(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "failed.jsonl")
+	m, err := servesettings.New(servesettings.Options{Bootstrap: map[string]any{"trace.mode": "iket-kernel", "trace.out": out}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &serveStep{runtimeSnapshot: m.Snapshot()}
+	s.finishServeTraceStep(context.Background(), serveShape{rows: 1, outputs: 1, singles: 1}, 1, errors.New("launch failed"))
+	f, err := os.Open(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	spans, err := cudaotlp.ReadSpansJSONL(f)
+	if err != nil || len(spans) != 1 || spans[0].Status != 2 {
+		t.Fatalf("missing resolved error trace: %+v %v", spans, err)
 	}
 }

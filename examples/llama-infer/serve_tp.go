@@ -34,7 +34,11 @@ func validateTPSettings(next *servesettings.Snapshot) error {
 	if next == nil {
 		return nil
 	}
-	if next.Tracing.IKETEnabled || next.Tracing.IKETOTLPOut != "" || next.Tracing.IKETPerfettoOut != "" || next.Tracing.RequestsEnabled {
+	t, err := next.Tracing.Resolve()
+	if err != nil {
+		return err
+	}
+	if t.IKETEnabled || t.IKETOTLPOut != "" || t.IKETPerfettoOut != "" || t.RequestsEnabled || next.Compiler.FlightDir != "" {
 		return errors.New("serve tp=2: IKET and request tracing are not supported with tensor_parallel=2")
 	}
 	if next.Server.ServeDescriptors {

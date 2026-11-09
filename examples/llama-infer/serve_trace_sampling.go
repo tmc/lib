@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"time"
 
 	"github.com/tmc/lib/examples/internal/servesettings"
@@ -94,4 +95,19 @@ func (s *serveStep) drainSelectedIKET(name string) (*iket.Trace, error) {
 		return s.iket.probes.drain(name)
 	}
 	return s.drainIKET(name)
+}
+
+// finishServeTraceStep is shared by single-rank and tensor-parallel completion.
+// TP telemetry describes rank0's physical GPU only; it cannot qualify both GPUs.
+func (s *serveStep) finishServeTraceStep(ctx context.Context, sh serveShape, rows int, err error) {
+	if err != nil {
+		t := s.tracingSettings()
+		if t.IKETEnabled && t.TailKeepOnError {
+			s.exportFailedStep(ctx, sh, rows, err)
+		}
+		return
+	}
+	if s.telemetry != nil {
+		s.telemetry.step()
+	}
 }

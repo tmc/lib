@@ -1294,14 +1294,10 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 	s.traceFailed = err != nil
 	if err != nil {
 		s.abortPrefixStep()
-		if s.runtimeSnapshot != nil && s.runtimeSnapshot.Tracing.IKETEnabled && s.runtimeSnapshot.Tracing.TailKeepOnError {
-			s.exportFailedStep(ctx, sh, len(rows), err)
-		}
+		s.finishServeTraceStep(ctx, sh, len(rows), err)
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
-	if s.telemetry != nil {
-		s.telemetry.step()
-	}
+	s.finishServeTraceStep(ctx, sh, len(rows), nil)
 	if s.hostTiming {
 		s.hostTimings = append(s.hostTimings, ht)
 	}

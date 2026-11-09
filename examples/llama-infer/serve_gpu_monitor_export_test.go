@@ -40,7 +40,7 @@ func TestServeTelemetryExportIncludesUntracedSteps(t *testing.T) {
 			t.Fatal(err)
 		}
 		clock.Advance(10 * time.Millisecond)
-		s.telemetry.step()
+		s.finishServeTraceStep(context.Background(), sh, 1, nil)
 		if err := s.exportStepOTLP(context.Background(), sh, 1, false); err != nil {
 			t.Fatal(err)
 		}
