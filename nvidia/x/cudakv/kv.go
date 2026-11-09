@@ -309,16 +309,17 @@ type PagedCache struct {
 	residencies      int
 	compactionOwners int
 
-	dev         *cuda.Device
-	tracker     *cudamem.Tracker
-	numLayers   int
-	numKVHeads  int
-	headDim     int
-	blockSize   int
-	totalBlocks int
-	blocks      *BlockAllocator
-	kBlocks     []cudamem.Slice[float32]
-	vBlocks     []cudamem.Slice[float32]
+	dev              *cuda.Device
+	tracker          *cudamem.Tracker
+	numLayers        int
+	numKVHeads       int
+	headDim          int
+	blockSize        int
+	totalBlocks      int
+	layerBufferBytes uint64
+	blocks           *BlockAllocator
+	kBlocks          []cudamem.Slice[float32]
+	vBlocks          []cudamem.Slice[float32]
 
 	hostK [][]float32
 	hostV [][]float32
@@ -351,9 +352,10 @@ func NewPagedCacheTracked(dev *cuda.Device, tracker *cudamem.Tracker, numLayers,
 }
 
 func newPagedCache(dev *cuda.Device, tracker *cudamem.Tracker, numLayers, numKVHeads, headDim, blockSize, totalBlocks int, allocate func(int) (cudamem.Slice[float32], error)) (*PagedCache, error) {
-	pc := &PagedCache{dev: dev, tracker: tracker, numLayers: numLayers, numKVHeads: numKVHeads, headDim: headDim, blockSize: blockSize, totalBlocks: totalBlocks,
-		blocks: NewBlockAllocator(blockSize, totalBlocks), kBlocks: make([]cudamem.Slice[float32], numLayers), vBlocks: make([]cudamem.Slice[float32], numLayers)}
 	elements := totalBlocks * blockSize * numKVHeads * headDim
+	pc := &PagedCache{dev: dev, tracker: tracker, numLayers: numLayers, numKVHeads: numKVHeads, headDim: headDim, blockSize: blockSize, totalBlocks: totalBlocks,
+		layerBufferBytes: uint64(elements) * 4,
+		blocks:           NewBlockAllocator(blockSize, totalBlocks), kBlocks: make([]cudamem.Slice[float32], numLayers), vBlocks: make([]cudamem.Slice[float32], numLayers)}
 	for i := 0; i < numLayers; i++ {
 		for _, buffer := range []struct {
 			name string
@@ -566,14 +568,15 @@ func NewTestPagedCache(numLayers, numKVHeads, headDim, blockSize, totalBlocks in
 		hostV[i] = make([]float32, elementsPerLayer)
 	}
 	return &PagedCache{
-		numLayers:   numLayers,
-		numKVHeads:  numKVHeads,
-		headDim:     headDim,
-		blockSize:   blockSize,
-		totalBlocks: totalBlocks,
-		blocks:      NewBlockAllocator(blockSize, totalBlocks),
-		hostK:       hostK,
-		hostV:       hostV,
+		numLayers:        numLayers,
+		numKVHeads:       numKVHeads,
+		headDim:          headDim,
+		blockSize:        blockSize,
+		totalBlocks:      totalBlocks,
+		layerBufferBytes: uint64(elementsPerLayer) * 4,
+		blocks:           NewBlockAllocator(blockSize, totalBlocks),
+		hostK:            hostK,
+		hostV:            hostV,
 	}, nil
 }
 

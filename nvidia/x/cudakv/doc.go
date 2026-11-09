@@ -35,4 +35,17 @@
 // CUDA graph; [CompactionGraph.ApplyToCache] applies the remapping after the
 // graph completes. Kernels already launched with the old block tables are
 // not redirected: the caller must order compaction after them.
+//
+// # In-Kernel TMA Block Retargeting (PTX 9.5)
+//
+// When a paged KV kernel retargets a shared-memory TMA descriptor across block
+// addresses via tensormap.replace.tile.global_address, omitting the PTX 9.5
+// .alloc_class qualifier resets the descriptor's allocation class to Small
+// (PTX ISA 9.5 Section 9.7.10.29). [EmitTMABlockRetarget] emits the replacement
+// with [cudatma.AllocSame] to preserve the descriptor's encoded allocation
+// class, while [EmitTMABlockRetargetForPool] and
+// [PagedCache.EmitTMABlockRetarget] promote a single contiguous K or V buffer
+// allocation ([PagedCache.LayerBufferBytes]) exceeding the derived 4 GiB
+// (32-bit byte-offset) threshold [LargeAllocationThresholdBytes] to
+// [cudatma.AllocLarge].
 package cudakv

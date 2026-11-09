@@ -41,6 +41,14 @@
 // [RecommendRoleSplitIKET] and [AutotunePartitionedRoleSplitIKET] rebalance SM
 // partitions across roles from captured IKET traces against [RoleSplitTarget].
 //
+// For PTX 9.5 (CUDA 13.5+) on sm_100+ and sm_120+ targets,
+// [EmitLocalityDomainID], [EmitLocalityDomainSupplementalSM], and
+// [LocalityDomainSource] expose the %locality_domain_id and
+// %locality_domain_supplemental_sm special registers for locality-aware CTA
+// partitioning and work-stealing, and [EmitAsyncProxyBulkWait] emits
+// cp.async.bulk.wait_group.sync_restrict::proxy::async N so TMA bulk waits do
+// not serialize generic-proxy traffic.
+//
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia. Its API may change or be removed in patch releases.
 package cudamega

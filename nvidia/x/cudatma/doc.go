@@ -16,6 +16,17 @@
 // refuse cluster multicast can still stage multi-dimensional tiles through
 // hardware TMA descriptors and mbarrier byte-count completion.
 //
+// For PTX 9.5 (CUDA 13.5+), [EmitReplaceGlobalAddress] and
+// [EmitReplaceGlobalAddressGlobal] emit tensormap.replace.tile.global_address
+// with an explicit [AllocClass] qualifier ([AllocSmall], [AllocLarge], or
+// [AllocSame]) so in-kernel descriptor retargeting does not silently reset the
+// tensor allocation class to Small (PTX ISA 9.5 Section 9.7.10.29; the 4 GiB
+// Small/Large boundary is a derived 32-bit byte-offset threshold).
+// [EmitQueryAllocClassLarge] queries the descriptor's allocation class,
+// [EmitWaitGroupAsyncProxy] emits cp.async.bulk.wait_group restricted to the
+// async proxy (PTX ISA 9.5 Section 9.7.10.28.6.2), and [EmitPrefetchTile2DL2]
+// emits 2D L2 tile prefetches with an .L2::cache_hint eviction policy hint.
+//
 // Source emission and host controls do not establish compiler or native
 // qualification. Launches require actual device cluster/shared-resource
 // admission. Tensor-map, allocation and output ownership lasts through physical
