@@ -279,7 +279,7 @@ func TestServeCausalStitchAndClockCalibration(t *testing.T) {
 	// and mutant verification (perturbing offset_ns by 10 us fails the stitch test).
 	const (
 		trueOffsetNs int64  = 500_000_000_000
-		bestRTTNs    uint64 = 1200 // -> uncertainty_ns = 600 + 1 = 601 ns
+		bestRTTNs    uint64 = 1200 // -> uncertainty_ns = 600 (half RTT) + 1 (tick) + 1 (3.1 ms < DefaultMinFitSpanNs drift bound) = 602 ns
 	)
 	samples := make([]iket.ClockSample, 32)
 	for i := range samples {
@@ -299,8 +299,8 @@ func TestServeCausalStitchAndClockCalibration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CalibrateFromSamples: %v", err)
 	}
-	if cal.UncertaintyNs != 601 {
-		t.Fatalf("cal.UncertaintyNs = %d, want 601", cal.UncertaintyNs)
+	if cal.UncertaintyNs != 602 {
+		t.Fatalf("cal.UncertaintyNs = %d, want 602", cal.UncertaintyNs)
 	}
 
 	// Positive control: known host sleep (500 us) between two device timestamp kernels
