@@ -24,6 +24,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudagraph"
 	"github.com/tmc/lib/nvidia/x/cudalaunch"
 	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cudaotlp"
 	"github.com/tmc/lib/nvidia/x/cudaprof"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
 )
@@ -137,10 +138,13 @@ const (
 // The output and down projections accumulate into the float32 residual
 // stream (beta = 1), so the residual adds cost nothing.
 type serveStep struct {
-	dev    *cuda.Device
-	stream *cuda.Stream
-	mod    *cuda.Module
-	k      serveKernels
+	kernelResources map[string]serveKernelResource
+	rooflineCeiling *cudaotlp.RooflineCeiling
+	rooflineErrors  uint64
+	dev             *cuda.Device
+	stream          *cuda.Stream
+	mod             *cuda.Module
+	k               serveKernels
 	// attention is the attention kernel for the model's group size.
 	attention            *cuda.Kernel
 	cfg                  ModelConfig
@@ -432,6 +436,9 @@ func newServeStep(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights
 	}
 	if err := cudalaunch.BindOwned(s.mod, &s.k); err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
+	}
+	if err := s.inspectKernelResources(); err != nil {
+		s.recordRooflineError(err)
 	}
 	s.attention = s.k.Attention8
 	if group <= 4 {
@@ -854,6 +861,7 @@ type serveRow struct {
 // and whether it has attention tiles. A step launches no attention grid
 // that would find nothing to attend.
 type serveShape struct {
+	sequenceTokens         uint64
 	rows, outputs, singles int
 	tiles                  bool
 }
@@ -878,6 +886,7 @@ func (s *serveStep) layout(rows []serveRow, outputs []int) (serveShape, error) {
 	// Runs of rows of one sequence at consecutive positions are attended a
 	// tile at a time; the rest, one row at a time.
 	nt, ns := 0, 0
+	var sequenceTokens uint64
 	for i := 0; i < n; {
 		j := i + 1
 		for j < n && j-i < servePrefillTile && s.tiled && rows[j].slot == rows[i].slot && rows[j].pos == rows[j-1].pos+1 {
@@ -887,13 +896,14 @@ func (s *serveStep) layout(rows []serveRow, outputs []int) (serveShape, error) {
 			tiles[nt] = int32(i | (j-i)<<16)
 			nt++
 		} else {
+			sequenceTokens += uint64(rows[i].pos + 1)
 			single[ns] = int32(i)
 			ns++
 		}
 		i = j
 	}
 	s.hostIO[ioTiles*R+R-1] = int32(nt)
-	sh := serveShape{rows: m, tiles: nt > 0}
+	sh := serveShape{rows: m, tiles: nt > 0, sequenceTokens: sequenceTokens}
 	if ns > 0 {
 		sh.singles = serveRows(ns)
 	}
@@ -1215,6 +1225,9 @@ func (s *serveStep) hostTimingSummary(decodeRows int) string {
 // graph returns the captured step of shape sh, capturing it on first use.
 // It returns nil when steps run eagerly.
 func (s *serveStep) graph(sh serveShape) (*cudagraph.Exec, error) {
+	// Sequence lengths change trace cost, not the captured launch geometry.
+	sh.sequenceTokens = 0
+
 	if s.eager {
 		return nil, nil
 	}

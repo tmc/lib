@@ -14,6 +14,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudagraph"
 	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
@@ -30,6 +31,7 @@ const (
 )
 
 type serveShape struct {
+	sequenceTokens         uint64
 	rows, outputs, singles int
 	tiles                  bool
 }
@@ -37,6 +39,9 @@ type serveShape struct {
 type serveLayer struct{}
 
 type serveStep struct {
+	kernelResources     map[string]serveKernelResource
+	rooflineCeiling     *cudaotlp.RooflineCeiling
+	rooflineErrors      uint64
 	dev                 *cuda.Device
 	stream              *cuda.Stream
 	mod                 *cuda.Module
@@ -301,5 +306,49 @@ func TestServeIKETGEMMTimestampAttributionControls(t *testing.T) {
 	}
 	if got := stepSpan.Attrs["iket.graph_launches_timed"]; got != int64(2) {
 		t.Fatalf("step iket.graph_launches_timed = %v, want 2", got)
+	}
+}
+
+func TestServingRooflineEnrichment(t *testing.T) {
+	s := &serveStep{cfg: ModelConfig{HiddenSize: 8, NumAttentionHeads: 2, NumKeyValueHeads: 1, IntermediateSize: 16, VocabSize: 32}, rooflineCeiling: &cudaotlp.RooflineCeiling{Architecture: "sm_89", Residency: "device", PeakMemoryGBps: 300, PeakTFLOPS: 30, MemoryProvenance: "unverified", ComputeProvenance: "unverified"}, kernelResources: map[string]serveKernelResource{"ServeEmbed": {resource: cudaoccupancy.KernelResource{Registers: 32}, maxThreads: 256}}}
+	spans := []cudaotlp.Span{
+		{SpanID: "step", Start: 1, End: 10001, Attrs: map[string]any{"span_kind": cudaotlp.SpanKindStep}},
+		{SpanID: "layer", ParentID: "step", Start: 1, End: 10001, Attrs: map[string]any{"span_kind": cudaotlp.SpanKindLayer}},
+		{SpanID: "custom", ParentID: "layer", Start: 1, End: 5001, Attrs: map[string]any{"span_kind": cudaotlp.SpanKindKernel, "kernel.name": "ServeEmbed", "block_dim_x": 256, "block_dim_y": 1, "block_dim_z": 1}},
+		{SpanID: "gemm", ParentID: "layer", Start: 5001, End: 10001, Attrs: map[string]any{"span_kind": cudaotlp.SpanKindKernel, "kernel.name": "cublaslt.qkv_gemm", "kernel.category": "cublaslt_gemm", "gemm.bytes": int64(128), "gemm.flops": int64(256)}},
+	}
+	if err := s.enrichServingSpans(spans, serveShape{rows: 2, singles: 2, sequenceTokens: 12}); err != nil {
+		t.Fatal(err)
+	}
+	if spans[2].Attrs["roofline.bytes"] != uint64(32) || spans[3].Attrs["roofline.bytes"] != uint64(128) {
+		t.Fatalf("missing custom or GEMM enrichment: %v", spans)
+	}
+	if spans[2].Attrs["occupancy.registers_per_thread"] != 32 {
+		t.Fatal("custom resources missing")
+	}
+	if spans[3].Attrs["roofline.bound"] != "unclassified" || spans[3].Attrs["occupancy.available"] != false {
+		t.Fatal("invented GEMM resource/compute evidence")
+	}
+	for _, i := range []int{0, 1} {
+		if spans[i].Attrs["step.dram_bytes"] != uint64(160) {
+			t.Fatalf("wrong rollup: %v", spans[i])
+		}
+	}
+	attention := []cudaotlp.Span{{SpanID: "attention", Start: 1, End: 10001, Attrs: map[string]any{"span_kind": cudaotlp.SpanKindKernel, "kernel.name": "ServeAttention4"}}}
+	if err := s.enrichServingSpans(attention, serveShape{rows: 2, singles: 2, sequenceTokens: 12}); err != nil {
+		t.Fatal(err)
+	}
+	first := attention[0].Attrs["roofline.bytes"].(uint64)
+	if err := s.enrichServingSpans(attention, serveShape{rows: 2, singles: 2, sequenceTokens: 24}); err != nil {
+		t.Fatal(err)
+	}
+	if attention[0].Attrs["roofline.bytes"].(uint64)-first != 192 {
+		t.Fatal("sequence cost did not follow the supplied shape")
+	}
+	// Bad enrichment data increments the counter and leaves the trace available.
+	spans[3].SpanID = "custom"
+	s.enrichServingSpansBestEffort(spans, serveShape{rows: 2, singles: 2, sequenceTokens: 12})
+	if s.rooflineErrors != 1 || spans[0].Attrs["roofline.enrichment_errors"] != uint64(1) {
+		t.Fatal("enrichment failure was not counted")
 	}
 }

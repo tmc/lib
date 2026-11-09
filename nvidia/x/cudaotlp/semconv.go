@@ -8,7 +8,7 @@ import (
 )
 
 // SchemaVersion identifies the cudaotlp profiling attribute vocabulary.
-const SchemaVersion = "1.5.0"
+const SchemaVersion = "1.6.0"
 
 // SpanKinds returns the registered profiling span kinds in sorted order.
 func SpanKinds() []string {
@@ -427,6 +427,13 @@ noise_floor_delta_ns
 noise_floor_pct
 nvrtc_version
 nvtx_domain
+occupancy.available
+occupancy.dynamic_smem_bytes
+occupancy.evidence
+occupancy.registers_per_thread
+occupancy.static_smem_bytes
+occupancy.theoretical_pct
+occupancy.theoretical_warps_per_sm
 offset_ns
 op
 op_gemm_ms
@@ -466,6 +473,19 @@ region_id
 region_name
 regions_count
 registers_per_thread
+roofline.achieved_dram_gbps
+roofline.arithmetic_intensity
+roofline.bound
+roofline.bytes
+roofline.compute_ceiling_provenance
+roofline.compute_utilization_available
+roofline.compute_utilization_pct
+roofline.dram_bw_utilization_pct
+roofline.enrichment_errors
+roofline.flops
+roofline.memory_ceiling_provenance
+roofline.memory_residency
+roofline.model
 sample_period_ms
 sample_share_pct
 samples
@@ -516,13 +536,18 @@ start_tick
 static_shared_bytes
 statistically_significant
 steady_decode_steps
+step.achieved_dram_gbps
 step.achieved_tflops
 step.custom_kernel_count
 step.custom_kernel_ns
 step.custom_kernel_share
+step.device_to_host_gap
 step.device_to_host_gap_ns
 step.device_to_host_gap_uncertainty_ns
 step.device_to_host_gap_unresolved
+step.dram_bw_utilization_pct
+step.dram_bytes
+step.dram_bytes_model
 step.duration_ns
 step.external_correlation_coverage
 step.gemm_bytes
@@ -530,6 +555,7 @@ step.gemm_count
 step.gemm_flops
 step.gemm_ns
 step.gemm_share
+step.host_to_device_gap
 step.host_to_device_gap_ns
 step.host_to_device_gap_uncertainty_ns
 step.host_to_device_gap_unresolved
@@ -634,6 +660,7 @@ mem_util_pct
 ms_per_step
 ncu_duration_us
 noise_floor_pct
+occupancy.theoretical_pct
 op_gemm_ms
 op_memcpy/memset_ms
 ops_sum_check_pct
@@ -645,6 +672,10 @@ pct_mem_ceiling
 power_w
 power_w_mean
 prefill_us_per_tok
+roofline.achieved_dram_gbps
+roofline.arithmetic_intensity
+roofline.compute_utilization_pct
+roofline.dram_bw_utilization_pct
 sample_period_ms
 sample_share_pct
 serve.host_overhead_ms
@@ -658,8 +689,10 @@ sm_clock_mhz_mean
 sm_throughput_pct
 stage_p50_us
 stage_p99_us
+step.achieved_dram_gbps
 step.achieved_tflops
 step.custom_kernel_share
+step.dram_bw_utilization_pct
 step.external_correlation_coverage
 step.gemm_share
 step_busy_ms_mean

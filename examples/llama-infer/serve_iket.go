@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -20,11 +22,128 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudalaunch"
 	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
 	"github.com/tmc/lib/nvidia/x/cudaprof"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/cudaroofline"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
+
+type serveKernelResource struct {
+	resource   cudaoccupancy.KernelResource
+	maxThreads int
+}
+
+// inspectKernelResources runs once after binding the loaded module. Function
+// attributes describe the actual compiled kernels, including IKET overhead.
+func (s *serveStep) inspectKernelResources() error {
+	major, minor, err := s.dev.ComputeCapability()
+	if err != nil {
+		return fmt.Errorf("serve resource device: %w", err)
+	}
+	arch := fmt.Sprintf("sm_%d%d", major, minor)
+	c, err := cudaroofline.LookupCeiling(arch, cudaroofline.DeviceResident)
+	if err == nil {
+		s.rooflineCeiling = &cudaotlp.RooflineCeiling{Architecture: arch, Residency: string(c.Residency), PeakMemoryGBps: c.PeakMemoryGBps, PeakTFLOPS: c.PeakTFLOPS, MemoryProvenance: string(c.MemoryProvenance), ComputeProvenance: string(c.ComputeProvenance)}
+	}
+	s.kernelResources = map[string]serveKernelResource{}
+	for _, name := range []string{"ServeEmbed", "ServeRMSNorm", "ServeRMSNormFP8", "ServeRoPEStore", "ServeAttention4", "ServeAttention8", "ServeAttentionCombine", "ServePrefillAttention", "ServeSwiGLU", "ServeSwiGLUFP8", "ServeArgmax", "ServeQuantRowsBF16ToFP8", "ServeScaleLogitsFP8"} {
+		k, err := s.mod.Function(name)
+		if err != nil {
+			return fmt.Errorf("serve resource %s: %w", name, err)
+		}
+		regs, err := k.Attribute(driver.FuncAttributeNumRegs)
+		if err != nil {
+			return fmt.Errorf("serve registers %s: %w", name, err)
+		}
+		shared, err := k.Attribute(driver.FuncAttributeSharedSizeBytes)
+		if err != nil {
+			return fmt.Errorf("serve shared memory %s: %w", name, err)
+		}
+		threads, err := k.Attribute(driver.FuncAttributeMaxThreadsPerBlock)
+		if err != nil {
+			return fmt.Errorf("serve max threads %s: %w", name, err)
+		}
+		s.kernelResources[name] = serveKernelResource{resource: cudaoccupancy.KernelResource{Name: name, Registers: regs, StaticSharedMem: shared}, maxThreads: threads}
+	}
+	return nil
+}
+
+func (s *serveStep) recordRooflineError(err error) {
+	atomic.AddUint64(&s.rooflineErrors, 1)
+	log.Printf("serve roofline enrichment: %v", err)
+}
+
+func (s *serveStep) enrichServingSpansBestEffort(spans []cudaotlp.Span, sh serveShape) {
+	if err := s.enrichServingSpans(spans, sh); err != nil {
+		s.recordRooflineError(err)
+	}
+	count := atomic.LoadUint64(&s.rooflineErrors)
+	if count > 0 {
+		for i := range spans {
+			if spans[i].Attrs["span_kind"] == cudaotlp.SpanKindStep {
+				spans[i].Attrs["roofline.enrichment_errors"] = count
+			}
+		}
+	}
+}
+
+func (s *serveStep) enrichServingSpans(spans []cudaotlp.Span, sh serveShape) error {
+	if s.rooflineCeiling == nil {
+		return nil
+	}
+	cfg := s.cfg
+	shape := cudaotlp.ServeShape{Rows: uint64(sh.rows), Hidden: uint64(cfg.HiddenSize), QueryDim: uint64(cfg.NumAttentionHeads * cfg.HeadDim()), KVDim: uint64(cfg.NumKeyValueHeads * cfg.HeadDim()), Intermediate: uint64(cfg.IntermediateSize), Vocab: uint64(cfg.VocabSize), Splits: uint64(s.attentionSplits(sh.rows)), SequenceTokens: sh.sequenceTokens}
+	for i := range spans {
+		sp := &spans[i]
+		if sp.Attrs["span_kind"] != cudaotlp.SpanKindKernel {
+			continue
+		}
+		name, _ := sp.Attrs["kernel.name"].(string)
+		launch := shape
+		if op, _ := sp.Attrs["kernel.op"].(string); op == "final_norm" || op == "argmax" || op == "scale_logits_fp8" || op == "lm_head_gemm" {
+			launch.Rows = uint64(sh.outputs)
+		}
+		if name == "ServeAttention4" || name == "ServeAttention8" || name == "ServeAttentionCombine" {
+			launch.Rows = uint64(sh.singles)
+		}
+		cost, ok := cudaotlp.ServeKernelCost(name, launch)
+		if !ok {
+			// cuBLASLt publishes its own analytically derived work. Its internal
+			// compiled resources are not exposed by the custom module.
+			f, fok := sp.Attrs["gemm.flops"].(int64)
+			b, bok := sp.Attrs["gemm.bytes"].(int64)
+			if !fok || !bok || b <= 0 {
+				continue
+			}
+			cost = cudaotlp.KernelCost{Bytes: uint64(b), FLOPs: uint64(f)}
+		}
+		if r, ok := s.kernelResources[name]; ok {
+			x, _ := sp.Attrs["block_dim_x"].(int)
+			y, _ := sp.Attrs["block_dim_y"].(int)
+			z, _ := sp.Attrs["block_dim_z"].(int)
+			threads := x * y * z
+			if threads > 0 && threads <= r.maxThreads {
+				cost.Resource = &r.resource
+				cost.ThreadsPerBlock = threads
+			}
+		}
+		if cost.Bytes == 0 || sp.End <= sp.Start {
+			continue
+		}
+		if err := cudaotlp.EnrichKernelSpan(sp, cost, *s.rooflineCeiling); err != nil {
+			return err
+		}
+		if sp.Attrs["kernel.category"] == "cublaslt_gemm" {
+			// The scalar ceiling does not describe Tensor Core GEMMs.
+			delete(sp.Attrs, "roofline.compute_utilization_pct")
+			sp.Attrs["roofline.bound"] = "unclassified"
+			sp.Attrs["roofline.compute_utilization_available"] = false
+		}
+	}
+	return cudaotlp.RollupKernelBytes(spans, s.rooflineCeiling.PeakMemoryGBps)
+}
 
 // Coarse in-kernel event IDs (1..10) and fine intra-kernel sub-stage IDs (11..27)
 // matching SERVE_IKET_* in serve.cu.
@@ -2671,6 +2790,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 	}
 	out = append(out, stepSpan)
 	out = append(out, bodySpans...)
+	s.enrichServingSpansBestEffort(out, sh)
 	if traceOpts.MaxSpans > 0 && len(out) > traceOpts.MaxSpans {
 		out, _ = enforceSpanCap(out, traceOpts.MaxSpans)
 	}
