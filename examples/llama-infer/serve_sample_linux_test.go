@@ -13,16 +13,21 @@ import (
 )
 
 // TestBackendsSample checks which CUDA backends the HTTP layer lets
-// sampled requests through to: the serve step samples on the device, and
-// a tensor-parallel serve step and cudaServingBackend decode greedily only.
+// sampled requests through to: the serve step samples on the device
+// unless step descriptors are on or the step is tensor-parallel, and
+// cudaServingBackend decodes greedily only.
 func TestBackendsSample(t *testing.T) {
 	var b continuousbatch.Backend = &serveBackend{step: &serveStep{}}
 	if sb, ok := b.(samplingBackend); !ok || !sb.samples() {
 		t.Error("serveBackend does not report device sampling")
 	}
+	b = &serveBackend{step: &serveStep{}, desc: &serveDescPlanner{}}
+	if b.(samplingBackend).samples() {
+		t.Error("serveBackend reports device sampling with -serve-descriptors, whose steps carry no sampling parameters")
+	}
 	b = &serveBackend{step: &serveStep{tp: &serveTPStep{}}}
-	if sb, ok := b.(samplingBackend); ok && sb.samples() {
-		t.Error("tensor-parallel serveBackend reports sampling it does not do")
+	if b.(samplingBackend).samples() {
+		t.Error("tensor-parallel serveBackend reports device sampling, but it takes the argmax on rank 0")
 	}
 	b = &cudaServingBackend{}
 	if sb, ok := b.(samplingBackend); ok && sb.samples() {

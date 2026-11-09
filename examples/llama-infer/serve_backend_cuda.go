@@ -468,15 +468,12 @@ func (b *serveBackend) runRowsLocked(ctx context.Context, decode []serveRow, dec
 	}
 	var next []int32
 	var err error
-	if sample := stepSamplers(decodeStates, finished); sample != nil {
-		// Descriptors carry no sampling parameters; samples refuses
-		// sampled requests while they are on.
-		if b.desc != nil {
-			err = errors.New("serve backend: sampled steps cannot run with -serve-descriptors")
-		} else {
-			next, err = b.step.runSampled(ctx, rows, outputs, sample, plan)
-		}
-	} else {
+	sample := stepSamplers(decodeStates, finished)
+	switch err = checkSampledStep(sample, b.desc != nil); {
+	case err != nil:
+	case sample != nil:
+		next, err = b.step.runSampled(ctx, rows, outputs, sample, plan)
+	default:
 		next, err = b.runStep(ctx, rows, outputs, plan)
 	}
 	b.mu.Lock()
