@@ -64,35 +64,7 @@ func (m *Module) WriteTo(w io.Writer) (int64, error) {
 		}
 
 		for _, op := range fn.Operations {
-			var line string
-			if op.Raw != "" {
-				line = "    " + op.Raw + "\n"
-			} else {
-				var b strings.Builder
-				b.WriteString("    ")
-				if len(op.Results) > 0 {
-					b.WriteString(strings.Join(op.Results, ", "))
-					b.WriteString(" = ")
-				}
-				b.WriteString(op.OpCode)
-				if op.Attributes != "" {
-					b.WriteString(" ")
-					b.WriteString(op.Attributes)
-				}
-				if len(op.Operands) > 0 {
-					b.WriteString(" ")
-					b.WriteString(strings.Join(op.Operands, ", "))
-				}
-				if op.Type != "" {
-					b.WriteString(" : ")
-					b.WriteString(op.Type)
-				}
-				if op.LocRef != "" {
-					b.WriteString(" loc(#" + strings.TrimPrefix(op.LocRef, "#") + ")")
-				}
-				b.WriteString("\n")
-				line = b.String()
-			}
+			line := "    " + op.String() + "\n"
 			if err := writeStr(line); err != nil {
 				return total, err
 			}

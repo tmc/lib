@@ -2,6 +2,7 @@ package tileir
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/tileiras"
@@ -172,12 +173,18 @@ func (op *Operation) IsConstant() bool {
 	return strings.Contains(op.OpCode, "constant")
 }
 
+// String returns op as one line of Tile IR text. It returns op.Raw, trimmed,
+// only when Raw parses to op's results, opcode, operands, attributes, type
+// and location reference; otherwise it prints those fields, which are what the
+// encoder reads. Text and bytecode therefore never describe different
+// operations, and an operation read by the parser and left alone prints as
+// it was read.
 func (op *Operation) String() string {
 	if op == nil {
 		return ""
 	}
-	if op.Raw != "" {
-		return op.Raw
+	if op.Raw != "" && op.rawAgrees() {
+		return strings.TrimSpace(op.Raw)
 	}
 	var b strings.Builder
 	if len(op.Results) > 0 {
@@ -185,17 +192,31 @@ func (op *Operation) String() string {
 		b.WriteString(" = ")
 	}
 	b.WriteString(op.OpCode)
+	args := slices.Clone(op.Operands)
 	if op.Attributes != "" {
-		b.WriteString(" ")
-		b.WriteString(op.Attributes)
+		args = append(args, op.Attributes)
 	}
-	if len(op.Operands) > 0 {
+	if len(args) > 0 {
 		b.WriteString(" ")
-		b.WriteString(strings.Join(op.Operands, ", "))
+		b.WriteString(strings.Join(args, ", "))
 	}
 	if op.Type != "" {
 		b.WriteString(" : ")
 		b.WriteString(op.Type)
 	}
+	if op.LocRef != "" {
+		b.WriteString(" loc(#" + strings.TrimPrefix(op.LocRef, "#") + ")")
+	}
 	return b.String()
+}
+
+// rawAgrees reports whether op.Raw parses to op's fields.
+func (op *Operation) rawAgrees() bool {
+	p := parseOperation(strings.TrimSpace(op.Raw), op.Line)
+	if op.TypeVal != nil && (p.TypeVal == nil || p.TypeVal.String() != op.TypeVal.String()) {
+		return false
+	}
+	return slices.Equal(p.Results, op.Results) && p.OpCode == op.OpCode &&
+		slices.Equal(p.Operands, op.Operands) && p.Attributes == op.Attributes &&
+		p.Type == op.Type && p.LocRef == op.LocRef
 }
