@@ -38,7 +38,7 @@ func (b *serveBackend) trySpeculate(ctx context.Context, state *continuousbatch.
 		if i > 0 {
 			token = draft[i-1]
 		}
-		rows[i] = serveRow{token: token, slot: seq.slot, pos: state.Position + i}
+		rows[i] = serveRow{token: token, slot: seq.slot, pos: state.Position + i, seq: seq.gen}
 		states[i] = state
 	}
 	// RoPEStore writes distinct (slot, position) cells. The next kernel in

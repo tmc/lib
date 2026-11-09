@@ -166,3 +166,17 @@ func TestServeSpecNgramGreedyParity(t *testing.T) {
 		}
 	}
 }
+
+func TestServeSpecRejectsDescriptorStartup(t *testing.T) {
+	manager, err := servesettings.New(servesettings.Options{Bootstrap: map[string]any{"serve.spec_ngram": 3}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &serveBackend{step: &serveStep{runtimeSnapshot: manager.Snapshot()}}
+	if err := b.initDescriptors(serveDescriptorOptions{enabled: true}, ""); err == nil {
+		t.Fatal("started speculative descriptor replay without acceptance metadata")
+	}
+	if b.desc != nil {
+		t.Fatal("installed refused descriptor planner")
+	}
+}

@@ -296,6 +296,9 @@ type Snapshot struct {
 }
 
 func (s Snapshot) Validate() error {
+	if s.Model.SpecNgram > 0 && (s.Server.ServeDescriptors || s.Server.ServeDescriptorLog != "") {
+		return fmt.Errorf("serve.spec_ngram (-spec-ngram) cannot be combined with -serve-descriptors or -serve-descriptor-log")
+	}
 	if s.Model.SpecNgram > 0 && s.Prefill.Eager {
 		return fmt.Errorf("serve.spec_ngram requires graph execution")
 	}

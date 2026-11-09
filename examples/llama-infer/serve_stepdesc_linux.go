@@ -19,6 +19,13 @@ func (b *serveBackend) initDescriptors(opts serveDescriptorOptions, modelPath st
 	if !opts.enabled {
 		return nil
 	}
+	if snapshot := b.step.runtimeSnapshot; snapshot != nil && snapshot.Model.SpecNgram > 0 {
+		combined := *snapshot
+		combined.Server.ServeDescriptors = true
+		if err := combined.Validate(); err != nil {
+			return fmt.Errorf("serve descriptors: %w", err)
+		}
+	}
 	if err := b.step.descTracing(); err != nil {
 		return fmt.Errorf("serve descriptors: %w", err)
 	}

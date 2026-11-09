@@ -167,3 +167,12 @@ func TestServeSpecPlannedWarmShapes(t *testing.T) {
 		}
 	}
 }
+
+func TestServeSpecRejectsDescriptorExecution(t *testing.T) {
+	for _, option := range []map[string]any{{"serve.descriptors": true}, {"serve.descriptor_log_path": "steps.jsonl"}} {
+		option["serve.spec_ngram"] = 3
+		if _, err := servesettings.New(servesettings.Options{Bootstrap: option}); err == nil || !strings.Contains(err.Error(), "descriptor") {
+			t.Fatalf("combined settings error=%v", err)
+		}
+	}
+}
