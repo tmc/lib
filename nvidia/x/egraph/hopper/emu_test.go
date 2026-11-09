@@ -2,6 +2,7 @@ package hopper
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 )
@@ -2024,18 +2026,21 @@ func runProgram(t *testing.T, p cudahostemu.Program) (map[string][]byte, error) 
 			return nil, err
 		}
 	}
-	cmd := exec.CommandContext(t.Context(), binPath)
-	cmd.Dir = runDir
+	var env []string
 	if syncMbar || syncWGMMA {
-		cmd.Env = os.Environ()
+		env = os.Environ()
 		if syncMbar {
-			cmd.Env = append(cmd.Env, "EG_EMU_SYNC_MBAR=1")
+			env = append(env, "EG_EMU_SYNC_MBAR=1")
 		}
 		if syncWGMMA {
-			cmd.Env = append(cmd.Env, "EG_EMU_SYNC_WGMMA=1")
+			env = append(env, "EG_EMU_SYNC_WGMMA=1")
 		}
 	}
-	if out, err := cmd.CombinedOutput(); err != nil {
+	timeout, err := emuRunTimeout()
+	if err != nil {
+		return nil, err
+	}
+	if out, err := runEmuBinary(t.Context(), binPath, runDir, env, timeout); err != nil {
 		return nil, fmt.Errorf("run emulated kernel: %w\n%s", err, out)
 	}
 	res := make(map[string][]byte, len(p.Buffers))
@@ -2050,6 +2055,87 @@ func runProgram(t *testing.T, p cudahostemu.Program) (map[string][]byte, error) 
 		return res, fmt.Errorf("cudahostemu: PDL ordering violation: %s", strings.TrimSpace(string(vdata)))
 	}
 	return res, nil
+}
+
+// emuRunTimeout returns how long one run of an emulated kernel may take:
+// 5 minutes, or $EG_EMU_TIMEOUT as a Go duration. A livelocked kernel, such
+// as a mutant whose wait never ends, then fails its test instead of
+// hanging the package until go test's own timeout.
+func emuRunTimeout() (time.Duration, error) {
+	s := os.Getenv("EG_EMU_TIMEOUT")
+	if s == "" {
+		return 5 * time.Minute, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("EG_EMU_TIMEOUT=%q is not a positive duration", s)
+	}
+	return d, nil
+}
+
+// runEmuBinary runs bin in dir with env (nil for the test's environment)
+// and returns its combined output. It kills bin after timeout, and stops
+// waiting for its output a second later, should a child of bin hold it open.
+func runEmuBinary(ctx context.Context, bin, dir string, env []string, timeout time.Duration) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin)
+	cmd.Dir, cmd.Env = dir, env
+	cmd.WaitDelay = time.Second
+	out, err := cmd.CombinedOutput()
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return out, fmt.Errorf("killed after %v (set EG_EMU_TIMEOUT to change): %w", timeout, err)
+	}
+	return out, err
+}
+
+// TestRunEmuBinaryTimeout runs a stub that hangs, through a shell that
+// keeps its output open in a child, and requires runEmuBinary to kill it
+// and return promptly.
+func TestRunEmuBinaryTimeout(t *testing.T) {
+	dir := t.TempDir()
+	stub := filepath.Join(dir, "hang")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\nsleep 20\necho finished\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	out, err := runEmuBinary(t.Context(), stub, dir, nil, 200*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "killed after 200ms") {
+		t.Errorf("runEmuBinary = %v, %q; want killed after 200ms", err, out)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("runEmuBinary returned after %v, want under 5s", d)
+	}
+	// The control: with time to finish, the stub succeeds.
+	if testing.Short() {
+		return
+	}
+	quick := filepath.Join(dir, "quick")
+	if err := os.WriteFile(quick, []byte("#!/bin/sh\necho finished\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runEmuBinary(t.Context(), quick, dir, nil, time.Minute); err != nil || string(out) != "finished\n" {
+		t.Errorf("quick stub: %v, %q", err, out)
+	}
+}
+
+func TestEmuRunTimeout(t *testing.T) {
+	for _, tt := range []struct {
+		env  string
+		want time.Duration
+		ok   bool
+	}{
+		{"", 5 * time.Minute, true},
+		{"90s", 90 * time.Second, true},
+		{"0s", 0, false},
+		{"soon", 0, false},
+	} {
+		t.Setenv("EG_EMU_TIMEOUT", tt.env)
+		got, err := emuRunTimeout()
+		if got != tt.want || (err == nil) != tt.ok {
+			t.Errorf("EG_EMU_TIMEOUT=%q: %v, %v; want %v, ok %v", tt.env, got, err, tt.want, tt.ok)
+		}
+	}
 }
 
 // An emuBuf is one kernel buffer for runEmu. Every buffer is read back after
