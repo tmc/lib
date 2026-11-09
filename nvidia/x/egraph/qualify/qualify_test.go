@@ -2,7 +2,6 @@ package qualify
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -94,9 +93,7 @@ extern "C" __global__ void qualify_rmsnorm_f32(int M, const float* __restrict__ 
 	}
 
 	receipt, err := QualifyStepSpec(ctx, spec)
-	if errors.Is(err, cudahostemu.ErrNoCompiler) {
-		t.Skip("no host C++ compiler; skipping qualification check")
-	}
+	skipNoCompiler(t, err)
 	if err != nil {
 		t.Fatalf("QualifyStepSpec failed: %v", err)
 	}

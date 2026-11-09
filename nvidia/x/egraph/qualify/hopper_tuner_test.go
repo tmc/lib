@@ -3,7 +3,6 @@ package qualify
 import (
 	"bytes"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -35,9 +34,7 @@ func runHopperEmu(t *testing.T, src, launch string, bufs ...hopperEmuBuf) map[st
 		Buffers: cbufs,
 		Flags:   strings.Fields(os.Getenv("EG_EMU_FLAGS")),
 	})
-	if errors.Is(err, cudahostemu.ErrNoCompiler) {
-		t.Skip("no host C++ compiler; emulated kernel not run")
-	}
+	skipNoCompiler(t, err)
 	if err != nil {
 		t.Fatalf("emulated kernel: %v", err)
 	}

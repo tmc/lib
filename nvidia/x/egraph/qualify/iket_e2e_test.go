@@ -3,7 +3,6 @@ package qualify
 import (
 	"context"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -100,9 +99,7 @@ func runInstrumentedMegakernelHostEmu(t *testing.T, mega hopper.Megakernel, plan
 		Launch:  launch,
 		Buffers: cbufs,
 	})
-	if errors.Is(err, cudahostemu.ErrNoCompiler) {
-		t.Skip(err)
-	}
+	skipNoCompiler(t, err)
 	if err != nil {
 		t.Fatalf("cudahostemu.Run(%s): %v", mega.Name, err)
 	}

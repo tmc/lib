@@ -2,7 +2,6 @@ package qualify
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -172,9 +171,7 @@ func (c wsCase) run(t *testing.T, src string, flags ...string) (bool, error) {
 	res, err := cudahostemu.Run(t.Context(), t.TempDir(), cudahostemu.Program{
 		Source: hopper.Prelude + src, Launch: c.launch, Buffers: c.bufs, Flags: flags,
 	})
-	if errors.Is(err, cudahostemu.ErrNoCompiler) {
-		t.Skip("no host C++ compiler; emulated kernel not run")
-	}
+	skipNoCompiler(t, err)
 	if err != nil {
 		return false, err
 	}
@@ -492,9 +489,7 @@ func runMegakernelEpochs(t *testing.T, m hopper.Megakernel, envs []map[string]ho
 		Buffers: cbufs,
 		Flags:   flags,
 	})
-	if errors.Is(err, cudahostemu.ErrNoCompiler) {
-		t.Skip("no host C++ compiler; emulated kernel not run")
-	}
+	skipNoCompiler(t, err)
 	if err != nil {
 		return nil, nil, err
 	}

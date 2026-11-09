@@ -2,11 +2,9 @@ package qualify
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 )
 
@@ -98,9 +96,7 @@ func TestQualifyStep(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			receipt, err := QualifyStep(ctx, tc.step, tc.M, tc.N, tc.K)
-			if errors.Is(err, cudahostemu.ErrNoCompiler) {
-				t.Skip("no host C++ compiler; skipping qualification check")
-			}
+			skipNoCompiler(t, err)
 			if err != nil {
 				t.Fatalf("QualifyStep(%s) failed: %v", tc.name, err)
 			}
@@ -150,9 +146,7 @@ func TestQualifyPlan(t *testing.T) {
 	}
 
 	receipts, err := QualifyPlan(ctx, plan, 4, 64, 256)
-	if errors.Is(err, cudahostemu.ErrNoCompiler) {
-		t.Skip("no host C++ compiler; skipping plan qualification check")
-	}
+	skipNoCompiler(t, err)
 	if err != nil {
 		t.Fatalf("QualifyPlan failed: %v", err)
 	}
