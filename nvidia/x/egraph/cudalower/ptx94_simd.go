@@ -42,44 +42,6 @@ func encodeE4M3SatFinite(f float32) uint8 {
 	return cudadtype.E4M3bits(f)
 }
 
-// encodeE2M1SatFinite encodes f into a 4-bit E2M1 code (bit 3 sign, bits 2..0
-// magnitude in {0, 0.5, 1, 1.5, 2, 3, 4, 6}) using round-to-nearest-even (.rn)
-// and .satfinite saturation to ±6.0.
-func encodeE2M1SatFinite(f float32) uint8 {
-	bits := math.Float32bits(f)
-	if bits&0x7fffffff > 0x7f800000 {
-		return 0x00
-	}
-	var sign uint8
-	if bits&0x80000000 != 0 {
-		sign = 0x08
-		f = -f
-	}
-	var mag uint8
-	switch {
-	case f > 5.0:
-		mag = 7
-	case f >= 3.5:
-		mag = 6
-	case f > 2.5:
-		mag = 5
-	case f >= 1.75:
-		mag = 4
-	case f > 1.25:
-		mag = 3
-	case f >= 0.75:
-		mag = 2
-	case f > 0.25:
-		mag = 1
-	default:
-		mag = 0
-	}
-	if mag == 0 {
-		return 0x00
-	}
-	return sign | mag
-}
-
 // encodeE5M2SatFinite encodes f into FP8 E5M2 (1 sign, 5 exp bias 15, 2 mantissa)
 // with .rn.satfinite saturation to ±57344.0 (sign | 0x7b).
 func encodeE5M2SatFinite(f float32) uint8 {
@@ -210,12 +172,14 @@ func UnpackE4M3x4(u uint32) [4]float32 {
 
 // PackE2M1x4 quantizes 4 float32 values into a 32-bit .e2m1p4x4 / .e2m1x4
 // container (1 byte per lane with 4-bit padding in bits 4..7: byte i holds the
-// 4-bit E2M1 code in bits 0..3, saturating to ±6.0).
+// 4-bit E2M1 code in bits 0..3). Each lane rounds as
+// cvt.rn.satfinite.e2m1x2.f32 does: to nearest even, saturating to ±6.0,
+// with NaN as +6.0 (see [cudadtype.E2M1bits]).
 func PackE2M1x4(v [4]float32) uint32 {
-	return uint32(encodeE2M1SatFinite(v[0])) |
-		(uint32(encodeE2M1SatFinite(v[1])) << 8) |
-		(uint32(encodeE2M1SatFinite(v[2])) << 16) |
-		(uint32(encodeE2M1SatFinite(v[3])) << 24)
+	return uint32(cudadtype.E2M1bits(v[0])) |
+		(uint32(cudadtype.E2M1bits(v[1])) << 8) |
+		(uint32(cudadtype.E2M1bits(v[2])) << 16) |
+		(uint32(cudadtype.E2M1bits(v[3])) << 24)
 }
 
 // UnpackE2M1x4 decodes a 32-bit packed E2M1x4 / E2M1P4x4 word into 4 float32

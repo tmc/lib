@@ -224,3 +224,63 @@ func ExampleRubinQuadSubByteSIMDEpilogue() {
 	// Output:
 	// target=sm_107f fma0=7.0 add0=5.0 f32_0=35.0
 }
+
+// TestPackE2M1x4Rounding checks each lane against the rounding of
+// cvt.rn.satfinite.e2m1x2.f32: nearest even, ±6 on overflow, +6 for NaN.
+func TestPackE2M1x4Rounding(t *testing.T) {
+	negZero := float32(math.Copysign(0, -1))
+	nan := float32(math.NaN())
+	tests := []struct {
+		name string
+		in   float32
+		want uint8
+	}{
+		{"+0", 0, 0x0},
+		{"-0", negZero, 0x8},
+		{"0.5", 0.5, 0x1},
+		{"1", 1, 0x2},
+		{"1.5", 1.5, 0x3},
+		{"2", 2, 0x4},
+		{"3", 3, 0x5},
+		{"4", 4, 0x6},
+		{"6", 6, 0x7},
+		{"-0.5", -0.5, 0x9},
+		{"-3", -3, 0xd},
+		{"-6", -6, 0xf},
+		{"tie 0.25", 0.25, 0x0},
+		{"tie 0.75", 0.75, 0x2},
+		{"tie 1.25", 1.25, 0x2},
+		{"tie 1.75", 1.75, 0x4},
+		{"tie 2.5", 2.5, 0x4},
+		{"tie 3.5", 3.5, 0x6},
+		{"tie 5", 5, 0x6},
+		{"tie -0.25", -0.25, 0x8},
+		{"tie -0.75", -0.75, 0xa},
+		{"tie -1.25", -1.25, 0xa},
+		{"tie -1.75", -1.75, 0xc},
+		{"tie -2.5", -2.5, 0xc},
+		{"tie -3.5", -3.5, 0xe},
+		{"tie -5", -5, 0xe},
+		{"subnormal 0.1", 0.1, 0x0},
+		{"subnormal 0.3", 0.3, 0x1},
+		{"subnormal -0.1", -0.1, 0x8},
+		{"float32 subnormal", math.Float32frombits(1), 0x0},
+		{"overflow 7", 7, 0x7},
+		{"overflow -1e30", -1e30, 0xf},
+		{"+Inf", float32(math.Inf(1)), 0x7},
+		{"-Inf", float32(math.Inf(-1)), 0xf},
+		{"NaN", nan, 0x7},
+		{"-NaN", -nan, 0x7},
+	}
+	for _, tt := range tests {
+		for lane := range 4 {
+			var v [4]float32
+			v[lane] = tt.in
+			p := PackE2M1x4(v)
+			want := uint32(tt.want) << (8 * lane)
+			if p != want {
+				t.Errorf("PackE2M1x4(%s in lane %d) = %#08x, want %#08x", tt.name, lane, p, want)
+			}
+		}
+	}
+}
