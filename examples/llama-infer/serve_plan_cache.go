@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"sort"
@@ -36,17 +38,117 @@ func serveWidths(max int) []int {
 	return ws
 }
 
-// serveTuneCacheKey uniquely identifies a cuBLASLt matrix multiply plan for
-// disk caching of empirical autotuning results.
+// serveTuneCacheKey identifies a cuBLASLt matrix multiply plan for disk
+// caching of empirical autotuning results. It holds every input to the
+// heuristic's candidate list and to the choice among them: the device and
+// libraries, the operand types, the shape, whether the plan accumulates
+// into D, whether it may split k, the workspace limit, and the tolerance
+// a candidate must meet against the plan's default algorithm.
 type serveTuneCacheKey struct {
-	DeviceName     string `json:"device_name"`
-	DriverVersion  int    `json:"driver_version"`
-	CUDAVersion    int    `json:"cuda_version"`
-	Dtype          string `json:"dtype"`
-	M              int    `json:"m"`
-	N              int    `json:"n"`
-	K              int    `json:"k"`
-	WorkspaceBytes uint64 `json:"workspace_bytes"`
+	DeviceName     string  `json:"device_name"`
+	DriverVersion  int     `json:"driver_version"`
+	CUDAVersion    int     `json:"cuda_version"`
+	Dtype          string  `json:"dtype"`
+	M              int     `json:"m"`
+	N              int     `json:"n"`
+	K              int     `json:"k"`
+	Accumulate     bool    `json:"accumulate"`
+	SplitK         bool    `json:"split_k"`
+	WorkspaceBytes uint64  `json:"workspace_bytes"`
+	Tolerance      float64 `json:"tolerance"`
+}
+
+// serveTuneHost is the part of a tuning cache key that the device, the
+// libraries and the step's workspace determine.
+type serveTuneHost struct {
+	DeviceName     string
+	DriverVersion  int
+	CUDAVersion    int
+	WorkspaceBytes uint64
+}
+
+// key returns the cache key of an m×n×k plan with fp8 or bfloat16
+// operands.
+func (h serveTuneHost) key(m, n, k int, fp8, accumulate, splitK bool) serveTuneCacheKey {
+	dtype := "bf16"
+	if fp8 {
+		dtype = "fp8"
+	}
+	return serveTuneCacheKey{
+		DeviceName:     h.DeviceName,
+		DriverVersion:  h.DriverVersion,
+		CUDAVersion:    h.CUDAVersion,
+		Dtype:          dtype,
+		M:              m,
+		N:              n,
+		K:              k,
+		Accumulate:     accumulate,
+		SplitK:         splitK,
+		WorkspaceBytes: h.WorkspaceBytes,
+		Tolerance:      serveTuneTolerance(fp8),
+	}
+}
+
+// serveTuneTolerance returns the largest difference from the default
+// algorithm's output, relative to that output's largest magnitude, that
+// autotuning accepts in a candidate.
+//
+// For fp8 it is zero: a candidate must reproduce the default bit for bit.
+// The fp8 defaults never split k, and on an L4 every unsplit candidate
+// matches the default exactly while every split-k one differs by up to
+// 4.4e-4. A split-k pick at one row count but not another makes a
+// sequence's tokens depend on the rows batched with it, because each fp8
+// layer requantizes its inputs and so amplifies the difference.
+//
+// The bfloat16 defaults already differ across row counts, so for bfloat16
+// the tolerance only rejects a wrong product: candidates there differ
+// from the default by at most 1.7e-5.
+func serveTuneTolerance(fp8 bool) float64 {
+	if fp8 {
+		return 0
+	}
+	return 1e-3
+}
+
+// serveTuneAgrees reports whether got differs from ref by at most tol
+// times the largest magnitude in ref. A NaN in either never agrees, and
+// a zero tol requires got to equal ref element by element.
+func serveTuneAgrees(ref, got []float32, tol float64) bool {
+	if len(ref) != len(got) {
+		return false
+	}
+	var scale float64
+	for _, v := range ref {
+		scale = max(scale, math.Abs(float64(v)))
+	}
+	bound := tol * scale
+	for i, v := range ref {
+		d := math.Abs(float64(got[i]) - float64(v))
+		if !(d <= bound) {
+			return false
+		}
+	}
+	return true
+}
+
+// serveTuneInputFP8 returns n pseudo-random finite E4M3 codes of either
+// sign, the input autotuning compares candidates on.
+func serveTuneInputFP8(n int, r *rand.Rand) []byte {
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = byte(r.IntN(0x7f)) | byte(r.IntN(2))<<7 // 0x7f and 0xff are NaN
+	}
+	return b
+}
+
+// serveTuneInputBF16 returns n pseudo-random normally distributed
+// bfloat16 values.
+func serveTuneInputBF16(n int, r *rand.Rand) []uint16 {
+	b := make([]uint16, n)
+	for i := range b {
+		b[i] = uint16(math.Float32bits(float32(r.NormFloat64())) >> 16)
+	}
+	return b
 }
 
 // serveTuneCacheEntry stores the winning algorithm descriptor and workspace

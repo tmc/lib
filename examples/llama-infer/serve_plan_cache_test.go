@@ -3,8 +3,11 @@
 package main
 
 import (
+	"math"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -62,6 +65,7 @@ func TestServeTuneCacheRoundTrip(t *testing.T) {
 		M:              68,
 		N:              128256,
 		K:              2048,
+		SplitK:         true,
 		WorkspaceBytes: 32 << 20,
 	}
 	if _, ok := loadServeTuneCache(dir, key); ok {
@@ -85,19 +89,26 @@ func TestServeTuneCacheRoundTrip(t *testing.T) {
 	}
 
 	// Changing any key field must miss the cache.
-	otherKeys := []serveTuneCacheKey{
-		{DeviceName: "NVIDIA GB10", DriverVersion: 12080, CUDAVersion: 12080, Dtype: "fp8", M: 68, N: 128256, K: 2048, WorkspaceBytes: 32 << 20},
-		{DeviceName: "NVIDIA L4", DriverVersion: 12090, CUDAVersion: 12080, Dtype: "fp8", M: 68, N: 128256, K: 2048, WorkspaceBytes: 32 << 20},
-		{DeviceName: "NVIDIA L4", DriverVersion: 12080, CUDAVersion: 12090, Dtype: "fp8", M: 68, N: 128256, K: 2048, WorkspaceBytes: 32 << 20},
-		{DeviceName: "NVIDIA L4", DriverVersion: 12080, CUDAVersion: 12080, Dtype: "bf16", M: 68, N: 128256, K: 2048, WorkspaceBytes: 32 << 20},
-		{DeviceName: "NVIDIA L4", DriverVersion: 12080, CUDAVersion: 12080, Dtype: "fp8", M: 72, N: 128256, K: 2048, WorkspaceBytes: 32 << 20},
-		{DeviceName: "NVIDIA L4", DriverVersion: 12080, CUDAVersion: 12080, Dtype: "fp8", M: 68, N: 4096, K: 2048, WorkspaceBytes: 32 << 20},
-		{DeviceName: "NVIDIA L4", DriverVersion: 12080, CUDAVersion: 12080, Dtype: "fp8", M: 68, N: 128256, K: 4096, WorkspaceBytes: 32 << 20},
-		{DeviceName: "NVIDIA L4", DriverVersion: 12080, CUDAVersion: 12080, Dtype: "fp8", M: 68, N: 128256, K: 2048, WorkspaceBytes: 16 << 20},
-	}
-	for i, k := range otherKeys {
-		if _, ok := loadServeTuneCache(dir, k); ok {
-			t.Errorf("otherKeys[%d] unexpectedly hit cache", i)
+	v := reflect.ValueOf(key)
+	for i := range v.NumField() {
+		other := key
+		f := reflect.ValueOf(&other).Elem().Field(i)
+		switch f.Kind() {
+		case reflect.String:
+			f.SetString(f.String() + "x")
+		case reflect.Int:
+			f.SetInt(f.Int() + 1)
+		case reflect.Uint64:
+			f.SetUint(f.Uint() + 1)
+		case reflect.Bool:
+			f.SetBool(!f.Bool())
+		case reflect.Float64:
+			f.SetFloat(f.Float() + 1)
+		default:
+			t.Fatalf("key field %s has unhandled kind %v", v.Type().Field(i).Name, f.Kind())
+		}
+		if _, ok := loadServeTuneCache(dir, other); ok {
+			t.Errorf("key with %s changed hit the cache", v.Type().Field(i).Name)
 		}
 	}
 
@@ -131,6 +142,132 @@ func TestServeTuneCacheRoundTrip(t *testing.T) {
 		}
 	}
 
+}
+
+// TestServeTuneKeyComplete checks that every input of a plan's candidate
+// list and of the choice among them reaches the cache key, so that no plan
+// reads a choice made for another.
+func TestServeTuneKeyComplete(t *testing.T) {
+	host := serveTuneHost{DeviceName: "NVIDIA L4", DriverVersion: 13000, CUDAVersion: 120900, WorkspaceBytes: 32 << 20}
+	type plan struct {
+		host                   serveTuneHost
+		m, n, k                int
+		fp8, accumulate, split bool
+	}
+	base := plan{host, 16, 2048, 8192, true, false, true}
+	tests := []struct {
+		name   string
+		change func(*plan)
+	}{
+		{"device", func(p *plan) { p.host.DeviceName = "NVIDIA GB10" }},
+		{"driver", func(p *plan) { p.host.DriverVersion++ }},
+		{"cuBLASLt", func(p *plan) { p.host.CUDAVersion++ }},
+		{"workspace", func(p *plan) { p.host.WorkspaceBytes /= 2 }},
+		{"rows", func(p *plan) { p.m = 512 }},
+		{"columns", func(p *plan) { p.n = 3072 }},
+		{"depth", func(p *plan) { p.k = 2048 }},
+		{"dtype", func(p *plan) { p.fp8 = false }},
+		{"accumulate", func(p *plan) { p.accumulate = true }},
+		{"split k", func(p *plan) { p.split = false }},
+	}
+	key := func(p plan) serveTuneCacheKey { return p.host.key(p.m, p.n, p.k, p.fp8, p.accumulate, p.split) }
+	path := func(p plan) string {
+		s, err := serveTuneCachePath("dir", key(p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	want := path(base)
+	if got := path(base); got != want {
+		t.Fatalf("same plan, paths %s and %s", want, got)
+	}
+	for _, tt := range tests {
+		p := base
+		tt.change(&p)
+		if path(p) == want {
+			t.Errorf("changing %s keeps the cache path", tt.name)
+		}
+	}
+	if key(base).Tolerance != serveTuneTolerance(true) {
+		t.Errorf("fp8 key tolerance %g, want %g", key(base).Tolerance, serveTuneTolerance(true))
+	}
+}
+
+// TestServeTuneCacheRowCounts checks that a choice cached for one row count
+// is never read for another: batched and serial steps run at different
+// widths, and a plan for one may differ numerically from a plan for another.
+func TestServeTuneCacheRowCounts(t *testing.T) {
+	dir := t.TempDir()
+	host := serveTuneHost{DeviceName: "NVIDIA L4", DriverVersion: 13000, CUDAVersion: 120900, WorkspaceBytes: 32 << 20}
+	widths := serveWidths(512)
+	for i, m := range widths {
+		e := serveTuneCacheEntry{Key: host.key(m, 2048, 8192, true, false, true), AlgoData: [8]uint64{uint64(m)}}
+		if err := saveServeTuneCache(dir, e); err != nil {
+			t.Fatal(err)
+		}
+		for _, other := range widths[:i] {
+			got, ok := loadServeTuneCache(dir, host.key(other, 2048, 8192, true, false, true))
+			if !ok || got.AlgoData[0] != uint64(other) || got.Key.M != other {
+				t.Fatalf("load at %d rows after saving %d rows: %+v, %v", other, m, got, ok)
+			}
+		}
+	}
+	if _, ok := loadServeTuneCache(dir, host.key(3, 2048, 8192, true, false, true)); ok {
+		t.Error("loaded a choice for 3 rows, a width nothing saved")
+	}
+}
+
+func TestServeTuneAgrees(t *testing.T) {
+	ref := []float32{1, -2, 4, 0}
+	nan := float32(math.NaN())
+	tests := []struct {
+		name string
+		got  []float32
+		tol  float64
+		want bool
+	}{
+		{"equal", []float32{1, -2, 4, 0}, 0, true},
+		{"one ulp, exact", []float32{1, -2, math.Nextafter32(4, 5), 0}, 0, false},
+		{"one ulp, loose", []float32{1, -2, math.Nextafter32(4, 5), 0}, 1e-3, true},
+		{"within tolerance", []float32{1.003, -2, 4, 0}, 1e-3, true},
+		{"beyond tolerance", []float32{1.005, -2, 4, 0}, 1e-3, false},
+		{"NaN", []float32{1, -2, 4, nan}, 1, false},
+		{"short", []float32{1, -2, 4}, 1, false},
+	}
+	for _, tt := range tests {
+		if got := serveTuneAgrees(ref, tt.got, tt.tol); got != tt.want {
+			t.Errorf("%s: serveTuneAgrees = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+	if serveTuneAgrees([]float32{1, nan}, []float32{1, nan}, 1) {
+		t.Error("NaN in the reference agrees")
+	}
+	if serveTuneTolerance(true) != 0 {
+		t.Errorf("fp8 tolerance %g, want 0", serveTuneTolerance(true))
+	}
+}
+
+func TestServeTuneInput(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	codes := serveTuneInputFP8(1<<16, r)
+	var signs [2]int
+	for i, c := range codes {
+		v := fp8E4M3Value(c)
+		if math.IsNaN(float64(v)) {
+			t.Fatalf("code %d is %#x, a NaN", i, c)
+		}
+		signs[c>>7]++
+	}
+	if signs[0] == 0 || signs[1] == 0 {
+		t.Errorf("fp8 input signs %v, want both", signs)
+	}
+	for i, b := range serveTuneInputBF16(1<<16, r) {
+		v := math.Float32frombits(uint32(b) << 16)
+		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+			t.Fatalf("bf16 input %d is %v", i, v)
+		}
+	}
 }
 
 func TestServePlanMonotonicViolations(t *testing.T) {

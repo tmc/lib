@@ -3,11 +3,13 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
 	"errors"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"os"
 	"slices"
 	"strings"
@@ -249,8 +251,10 @@ type servePlan struct {
 	algo       cublaslt.MatmulAlgo
 	workspace  uint
 	accumulate bool
+	splitK     bool
 	// candidates are the usable algorithms the heuristic proposed, best
-	// first; the step uses the first unless autotuning selects a faster one.
+	// first; the step uses the first unless autotuning selects a faster one
+	// whose output agrees with the first's (see serveTuneTolerance).
 	candidates []cublaslt.MatmulHeuristicResult
 }
 
@@ -265,7 +269,7 @@ func newServePlanFP8(h cublaslt.Handle, m, n, k int, accumulate, splitK bool, sc
 }
 
 func newServePlanDType(h cublaslt.Handle, m, n, k int, accumulate, splitK, fp8 bool, scale driver.DevicePtr) (_ *servePlan, err error) {
-	p := &servePlan{m: m, n: n, k: k, fp8: fp8, accumulate: accumulate}
+	p := &servePlan{m: m, n: n, k: k, fp8: fp8, accumulate: accumulate, splitK: splitK}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, p.close())
@@ -1599,20 +1603,28 @@ func (s *serveStep) gemmAt(gemmIdx int, p *servePlan, x, w, d driver.DevicePtr) 
 }
 
 // tunePlans empirically benchmarks up to serveHeuristicCandidates algorithms
-// for each unique (N, K, dtype) projection plan across serveWidths using CUDA
-// events (serveTuneWarmup untimed launches + serveTuneReps timed launches per
+// for each projection plan across serveWidths using CUDA events
+// (serveTuneWarmup untimed launches + serveTuneReps timed launches per
 // candidate), caching the winning algorithms on disk keyed by
-// (DeviceName, DriverVersion, CUDAVersion, Dtype, M, N, K, WorkspaceBytes).
-// The caller holds the device context.
+// serveTuneCacheKey.
+//
+// A faster candidate is chosen, and a cached choice is used, only if on a
+// fixed pseudo-random input and the first layer's weights its output
+// agrees with the plan's default algorithm to within serveTuneTolerance.
+// Speed alone must not change what the step computes: an fp8 pick that
+// splits k at one row count makes a sequence's tokens depend on what it is
+// batched with. The caller holds the device context.
 func (s *serveStep) tunePlans() error {
 	devName, _ := s.dev.Name()
 	drvVer, _ := driver.DriverGetVersion()
 	ltMaj, ltMin, ltPatch, _ := cublasltx.Version()
-	cudaVer := ltMaj*10000 + ltMin*100 + ltPatch
-	dtype := "bf16"
-	if s.fp8 {
-		dtype = "fp8"
+	host := serveTuneHost{
+		DeviceName:     devName,
+		DriverVersion:  drvVer,
+		CUDAVersion:    ltMaj*10000 + ltMin*100 + ltPatch,
+		WorkspaceBytes: serveWorkspaceBytes,
 	}
+	tol := serveTuneTolerance(s.fp8)
 	cacheDir := serveTuneCacheDir()
 	if s.runtimeSnapshot != nil && s.runtimeSnapshot.Compiler.TuneCacheDir != "" {
 		cacheDir = s.runtimeSnapshot.Compiler.TuneCacheDir
@@ -1629,29 +1641,81 @@ func (s *serveStep) tunePlans() error {
 	}
 	defer end.Close()
 
-	normX, attn, act, resD := s.normX.Ptr(), s.attn.Ptr(), s.act.Ptr(), s.x.Ptr()
+	normX, attn, act, resD := s.normX.Ptr(), s.attn.Ptr(), s.act.Ptr(), s.x
+	r := rand.New(rand.NewPCG(1, 2))
 	if s.fp8 {
-		normX, attn, act, resD = s.normXFP8.Ptr(), s.attnFP8.Ptr(), s.actFP8.Ptr(), s.qkv.Ptr()
+		normX, attn, act, resD = s.normXFP8.Ptr(), s.attnFP8.Ptr(), s.actFP8.Ptr(), s.qkv
+		for _, b := range []cudamem.Slice[byte]{s.normXFP8, s.attnFP8, s.actFP8} {
+			if err := b.CopyFromHostAsync(serveTuneInputFP8(b.Len(), r), s.stream); err != nil {
+				return fmt.Errorf("write tuning input: %w", err)
+			}
+		}
+	} else {
+		for _, b := range []cudamem.Slice[uint16]{s.normX, s.attn, s.act} {
+			if err := b.CopyFromHostAsync(serveTuneInputBF16(b.Len(), r), s.stream); err != nil {
+				return fmt.Errorf("write tuning input: %w", err)
+			}
+		}
+	}
+	if err := s.stream.Synchronize(context.Background()); err != nil {
+		return err
 	}
 
-	tuneOne := func(p *servePlan, x, d driver.DevicePtr, weights []driver.DevicePtr) error {
-		if p == nil || len(p.candidates) <= 1 || len(weights) == 0 || weights[0] == 0 || x == 0 || d == 0 {
+	// output runs p with algorithm c on x and w into d and copies D into
+	// dst. It reports false if the multiply does not launch.
+	output := func(p *servePlan, c cublaslt.MatmulHeuristicResult, x, w driver.DevicePtr, d cudamem.Slice[float32], dst []float32) (bool, error) {
+		p.algo, p.workspace = c.Algo, c.WorkspaceSize
+		d = d.Slice(0, p.m*p.n)
+		if err := d.MemsetAsync(0, s.stream); err != nil {
+			return false, err
+		}
+		launched := s.gemm(p, x, w, d.Ptr()) == nil
+		if err := s.stream.Synchronize(context.Background()); err != nil {
+			return false, err
+		}
+		if !launched {
+			return false, nil
+		}
+		return true, d.CopyToHost(dst)
+	}
+
+	var ref, got []float32
+	tuneOne := func(p *servePlan, x driver.DevicePtr, d cudamem.Slice[float32], weights []driver.DevicePtr) error {
+		if p == nil || len(p.candidates) <= 1 || len(weights) == 0 || weights[0] == 0 || x == 0 || d.Ptr() == 0 {
 			return nil
 		}
-		key := serveTuneCacheKey{
-			DeviceName:     devName,
-			DriverVersion:  drvVer,
-			CUDAVersion:    cudaVer,
-			Dtype:          dtype,
-			M:              p.m,
-			N:              p.n,
-			K:              p.k,
-			WorkspaceBytes: serveWorkspaceBytes,
+		def := p.candidates[0]
+		haveRef := false
+		// agrees reports whether c computes what the default does.
+		agrees := func(c cublaslt.MatmulHeuristicResult) (bool, error) {
+			ref = slices.Grow(ref[:0], p.m*p.n)[:p.m*p.n]
+			got = slices.Grow(got[:0], p.m*p.n)[:p.m*p.n]
+			if !haveRef {
+				ok, err := output(p, def, x, weights[0], d, ref)
+				if err != nil {
+					return false, err
+				}
+				if !ok {
+					return false, fmt.Errorf("plan %dx%dx%d: default algorithm does not launch", p.m, p.n, p.k)
+				}
+				haveRef = true
+			}
+			ok, err := output(p, c, x, weights[0], d, got)
+			return ok && serveTuneAgrees(ref, got, tol), err
 		}
+		use := func(c cublaslt.MatmulHeuristicResult) { p.algo, p.workspace = c.Algo, c.WorkspaceSize }
+
+		key := host.key(p.m, p.n, p.k, p.fp8, p.accumulate, p.splitK)
 		if entry, ok := loadServeTuneCache(cacheDir, key); ok {
-			for _, c := range p.candidates {
-				if c.Algo.Data == entry.AlgoData && c.WorkspaceSize <= serveWorkspaceBytes {
-					p.algo, p.workspace = c.Algo, c.WorkspaceSize
+			if i := slices.IndexFunc(p.candidates, func(c cublaslt.MatmulHeuristicResult) bool { return c.Algo.Data == entry.AlgoData }); i >= 0 {
+				ok := i == 0
+				if !ok {
+					if ok, err = agrees(p.candidates[i]); err != nil {
+						return err
+					}
+				}
+				if ok {
+					use(p.candidates[i])
 					return nil
 				}
 			}
@@ -1666,18 +1730,16 @@ func (s *serveStep) tunePlans() error {
 		}
 		launchPass := func() error {
 			for _, w := range weights {
-				if err := s.gemm(p, x, w, d); err != nil {
+				if err := s.gemm(p, x, w, d.Ptr()); err != nil {
 					return err
 				}
 			}
 			return nil
 		}
-
-		bestAlgo, bestWS := p.candidates[0].Algo, p.candidates[0].WorkspaceSize
-		var bestDur, cand0Dur time.Duration
-		haveBest := false
+		// times[i] is candidate i's time per launch, or 0 if it failed.
+		times := make([]time.Duration, len(p.candidates))
 		for i, c := range p.candidates {
-			p.algo, p.workspace = c.Algo, c.WorkspaceSize
+			use(c)
 			failed := false
 			for range warmupPasses {
 				if err := launchPass(); err != nil {
@@ -1711,25 +1773,38 @@ func (s *serveStep) tunePlans() error {
 			if err != nil {
 				return err
 			}
-			perLaunch := dur / time.Duration(timedPasses*len(weights))
-			if i == 0 {
-				cand0Dur = perLaunch
-			}
-			// Require non-default candidates to beat candidates[0] by at least
-			// 2% so clock/launch jitter does not perturb the heuristic's choice.
-			if !haveBest || (perLaunch < bestDur && (i == 0 || cand0Dur == 0 || perLaunch*100 < cand0Dur*98)) {
-				bestAlgo, bestWS = c.Algo, c.WorkspaceSize
-				bestDur = perLaunch
-				haveBest = true
+			times[i] = max(dur/time.Duration(timedPasses*len(weights)), 1)
+		}
+
+		// Consider, fastest first, the candidates that beat the default by
+		// at least 2%, so that clock and launch jitter do not perturb the
+		// heuristic's choice, and take the first that computes what the
+		// default does.
+		var faster []int
+		for i := 1; i < len(times); i++ {
+			if times[i] > 0 && (times[0] == 0 || times[i]*100 < times[0]*98) {
+				faster = append(faster, i)
 			}
 		}
-		p.algo, p.workspace = bestAlgo, bestWS
-		if haveBest && cacheDir != "" {
+		slices.SortStableFunc(faster, func(a, b int) int { return cmp.Compare(times[a], times[b]) })
+		pick := 0
+		for _, i := range faster {
+			ok, err := agrees(p.candidates[i])
+			if err != nil {
+				return err
+			}
+			if ok {
+				pick = i
+				break
+			}
+		}
+		use(p.candidates[pick])
+		if cacheDir != "" {
 			_ = saveServeTuneCache(cacheDir, serveTuneCacheEntry{
 				Key:           key,
-				AlgoData:      bestAlgo.Data,
-				WorkspaceSize: bestWS,
-				DurationNs:    bestDur.Nanoseconds(),
+				AlgoData:      p.algo.Data,
+				WorkspaceSize: p.workspace,
+				DurationNs:    times[pick].Nanoseconds(),
 			})
 		}
 		return nil
@@ -1744,13 +1819,13 @@ func (s *serveStep) tunePlans() error {
 			qkvW[i], oW[i], guW[i], downW[i] = l.qkv, l.o, l.gateUp, l.down
 		}
 		for _, m := range serveWidths(servePrefillRows) {
-			if err := tuneOne(s.qkvP[m], normX, s.qkv.Ptr(), qkvW); err != nil {
+			if err := tuneOne(s.qkvP[m], normX, s.qkv, qkvW); err != nil {
 				return err
 			}
 			if err := tuneOne(s.oP[m], attn, resD, oW); err != nil {
 				return err
 			}
-			if err := tuneOne(s.guP[m], normX, s.gu.Ptr(), guW); err != nil {
+			if err := tuneOne(s.guP[m], normX, s.gu, guW); err != nil {
 				return err
 			}
 			if err := tuneOne(s.downP[m], act, resD, downW); err != nil {
@@ -1760,7 +1835,7 @@ func (s *serveStep) tunePlans() error {
 	}
 	headW := []driver.DevicePtr{s.lmHead}
 	for _, m := range serveWidths(serveOutputRows) {
-		if err := tuneOne(s.headP[m], normX, s.logits.Ptr(), headW); err != nil {
+		if err := tuneOne(s.headP[m], normX, s.logits, headW); err != nil {
 			return err
 		}
 	}
