@@ -14,6 +14,12 @@
 // that is truncated, oversized, of another version, or fails its checksum;
 // it never panics on malformed input.
 //
+// A [LogWriter] appends a [Preamble] (model hash and settings snapshot)
+// and then one descriptor and one [Result] per step. [OpenLog] bounds the
+// log on disk by rotating files. [Replay] runs a logged step sequence
+// through an [Executor] and reports, per sequence, the first step whose
+// tokens differ from the recorded ones.
+//
 // The layout is provisional. Lane 69 (the rack control plane) owns it and
 // may amend it before it is frozen; until then [Version] is 1 and readers
 // refuse every other version. The package has no cgo and no CUDA
