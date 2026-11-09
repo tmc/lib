@@ -8,7 +8,7 @@ import (
 )
 
 // SchemaVersion identifies the cudaotlp profiling attribute vocabulary.
-const SchemaVersion = "1.11.0"
+const SchemaVersion = "1.12.0"
 
 // SpanKinds returns the registered profiling span kinds in sorted order.
 func SpanKinds() []string {
@@ -186,6 +186,16 @@ event_kind
 exec_mode
 external_correlation_coverage
 external_id
+flight.batch_request_ids
+flight.clock_domain
+flight.incomplete
+flight.kernel_attribution
+flight.reason
+flight.request_context
+flight.request_id
+flight.test_control
+flight.timing_source
+flight.unknown_requests
 flops
 forward_mode
 gate_status
@@ -596,6 +606,7 @@ request.id
 request.phase
 request.rows
 request.steps
+request.suppressed_steps.flight_export_queue
 request.suppressed_steps.perfetto_budget
 request.suppressed_steps.phase_budget
 request.suppressed_steps.ring_full
