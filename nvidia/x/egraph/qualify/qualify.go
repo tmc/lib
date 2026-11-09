@@ -102,8 +102,18 @@ func (r QualificationReceipt) Passed() bool {
 		return false
 	}
 	if r.TileIRAgreement {
-		// The tolerance hoppertileir.Verify applies, per element.
-		if r.TileIRElements <= 0 || math.IsNaN(r.TileIRToleranceUsed) || r.TileIRToleranceUsed > 1 {
+		// The tolerance hoppertileir.Verify applies, per element. A
+		// ToleranceUsed of zero with a nonzero difference was never
+		// computed: a hand-built receipt, or JSON from before the field.
+		d, u := r.TileIRMaxAbsDiff, r.TileIRToleranceUsed
+		switch {
+		case r.TileIRElements <= 0:
+			return false
+		case math.IsNaN(d) || math.IsInf(d, 0) || d < 0:
+			return false
+		case math.IsNaN(u) || u < 0 || u > 1:
+			return false
+		case u == 0 && d > 0:
 			return false
 		}
 	}

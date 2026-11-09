@@ -24,6 +24,16 @@ func TestPassedTileIRTolerance(t *testing.T) {
 		{"NaN", math.NaN(), math.NaN(), 256, false},
 		{"Inf", math.Inf(1), math.Inf(1), 256, false},
 		{"no elements", 0, 0, 0, false},
+		{"exact", 0, 0, 256, true},
+
+		// ToleranceUsed left zero, as in a hand-built receipt or JSON
+		// written before the field existed: the difference decides.
+		{"unset, 1.0 off", 1.0, 0, 256, false},
+		{"unset, 5e299 off", 0.5e300, 0, 256, false},
+		{"unset, 1e-7 off", 1e-7, 0, 256, false},
+		{"diff NaN, used fine", math.NaN(), 0.5, 256, false},
+		{"diff Inf, used fine", math.Inf(1), 0.5, 256, false},
+		{"negative used", 1e-7, -1, 256, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
