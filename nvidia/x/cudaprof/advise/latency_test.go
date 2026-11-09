@@ -68,7 +68,7 @@ func TestLatencyBoundKernels(t *testing.T) {
 			}
 			var items []Item
 			for _, item := range report.Items {
-				if item.rule == "latency-bound" {
+				if item.Rule == "latency-bound" {
 					items = append(items, item)
 				}
 			}

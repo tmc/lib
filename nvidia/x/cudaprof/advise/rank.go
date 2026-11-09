@@ -161,20 +161,20 @@ var ruleNames = map[string]string{
 func groupRules(items []Item) []Item {
 	count := make(map[string]int)
 	for _, item := range items {
-		if !item.NoRuntimeAttribution && ruleNames[item.rule] != "" {
-			count[item.rule]++
+		if !item.NoRuntimeAttribution && ruleNames[item.Rule] != "" {
+			count[item.Rule]++
 		}
 	}
 	held := make(map[string][]Item)
 	for _, item := range items {
-		if !item.NoRuntimeAttribution && count[item.rule] > 1 {
-			held[item.rule] = append(held[item.rule], item)
+		if !item.NoRuntimeAttribution && count[item.Rule] > 1 {
+			held[item.Rule] = append(held[item.Rule], item)
 		}
 	}
 	var out []Item
 	done := make(map[string]bool)
 	for _, item := range items {
-		r := item.rule
+		r := item.Rule
 		if item.NoRuntimeAttribution || count[r] <= 1 {
 			out = append(out, item)
 			continue
@@ -200,7 +200,7 @@ func groupItem(r string, held []Item) Item {
 		EvidenceLevel:            first.EvidenceLevel,
 		ActionableRecommendation: first.ActionableRecommendation,
 		NextMeasurement:          first.NextMeasurement,
-		rule:                     r,
+		Rule:                     r,
 		grouped:                  true,
 		Patterns:                 held,
 	}
@@ -282,7 +282,7 @@ func foldKernelPatterns(items []Item) []Item {
 		kernel := Item{
 			Severity: SeverityContext,
 			Category: CategoryKernel,
-			rule:     "kernel-patterns",
+			Rule:     "kernel-patterns",
 			Location: Location{Kernel: item.Location.Kernel, Module: item.Location.Module},
 			Finding:  fmt.Sprintf("%d patterns in kernel %q; the kernel's time is counted once", len(patterns), item.Location.Kernel),
 			Patterns: patterns,

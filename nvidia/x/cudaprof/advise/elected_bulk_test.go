@@ -101,7 +101,7 @@ func TestElectedBulkAdvicePublicEnvelope(t *testing.T) {
 			}
 			var found []Item
 			for _, item := range report.Items {
-				if item.rule == "elected-bulk-copy" {
+				if item.Rule == "elected-bulk-copy" {
 					found = append(found, item)
 				}
 			}

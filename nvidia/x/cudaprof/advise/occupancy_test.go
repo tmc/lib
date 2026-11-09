@@ -222,7 +222,7 @@ func TestOccupancyJointLimitsAndUnknownInputs(t *testing.T) {
 			auditCUBINResourceOccupancy(&cudacapture.Capture{Metadata: []byte(`{"architecture":"sm_90"}`)}, &report, []kernelResource{k}, launches, nil, nil)
 			var item *Item
 			for i := range report.Items {
-				if report.Items[i].rule == "occupancy" {
+				if report.Items[i].Rule == "occupancy" {
 					item = &report.Items[i]
 				}
 			}

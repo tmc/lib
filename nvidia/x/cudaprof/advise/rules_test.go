@@ -8,7 +8,7 @@ import (
 
 func TestGroupRules(t *testing.T) {
 	item := func(rule, kernel string, ms int64) Item {
-		return Item{Severity: SeverityCost, Category: CategoryArchitecture, rule: rule, DeviceTimeNanos: ms * 1e6,
+		return Item{Severity: SeverityCost, Category: CategoryArchitecture, Rule: rule, DeviceTimeNanos: ms * 1e6,
 			Location: Location{Kernel: kernel}, Finding: fmt.Sprintf("%s %s", rule, kernel)}
 	}
 	tests := []struct {
@@ -52,7 +52,7 @@ func TestGroupRules(t *testing.T) {
 func TestMarkdownGroupedOnce(t *testing.T) {
 	var items []Item
 	for i := range 4 {
-		items = append(items, Item{Severity: SeverityCost, Category: CategoryArchitecture, rule: "single-warp",
+		items = append(items, Item{Severity: SeverityCost, Category: CategoryArchitecture, Rule: "single-warp",
 			Location: Location{Kernel: fmt.Sprintf("triton_per_%d", i)}, DeviceTimeNanos: int64(i+1) * 1e6,
 			Finding: fmt.Sprintf("Single-warp thread blocks limit occupancy in triton_per_%d", i), ActionableRecommendation: "Restructure thread block geometry."})
 	}

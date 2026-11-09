@@ -66,6 +66,9 @@ func TestAdviseEvidenceAnalyzeJSONRoundTrip(t *testing.T) {
 			if err := json.Unmarshal([]byte(encoded), &decoded); err != nil {
 				t.Fatal(err)
 			}
+			if len(report.Items) > 0 && !strings.Contains(encoded, `"rule":`) {
+				t.Fatal("advise JSON carries no rule ids")
+			}
 			reencoded, err := decoded.JSON()
 			if err != nil {
 				t.Fatal(err)
@@ -80,6 +83,9 @@ func TestAdviseEvidenceAnalyzeJSONRoundTrip(t *testing.T) {
 				}
 				for i := range before {
 					a, b := before[i], after[i]
+					if a.Rule == "" || a.Rule != b.Rule {
+						t.Fatalf("rule id %q decoded as %q, want a non-empty id that survives JSON", a.Rule, b.Rule)
+					}
 					if a.Location != b.Location || a.EvidenceLevel != b.EvidenceLevel || !reflect.DeepEqual(a.ClassifiedShare.Record(), b.ClassifiedShare.Record()) {
 						t.Fatal("JSON changed source-bound evidence")
 					}

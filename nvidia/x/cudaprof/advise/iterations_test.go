@@ -46,7 +46,7 @@ func TestAddIterations(t *testing.T) {
 				{Severity: SeverityCost, Finding: "existing"},
 			}}
 			if tt.name == "capture idle" {
-				r.Items = append([]Item{{Severity: SeverityReadFirst, Finding: "idle.", rule: "capture-idle", severityByKind: true}}, r.Items...)
+				r.Items = append([]Item{{Severity: SeverityReadFirst, Finding: "idle.", Rule: "capture-idle", severityByKind: true}}, r.Items...)
 			}
 			r.AddIterations(iterationReport(t, 5, tt.uneven))
 			if len(r.Items) != len(tt.want) {

@@ -87,6 +87,7 @@ func auditHostDispatchOverhead(cap *cudacapture.Capture, report *Report) {
 		rec = fmt.Sprintf("Batch fine-grained launches or capture the dispatch loop in a CUDA Graph and compare end-to-end wall-clock time: the capture attributes %.1f%% of its idle to driver submission, which is the part batching divides. The measured gap is host/driver span, not device kernel time.", share)
 	}
 	report.Items = append(report.Items, Item{
+		Rule:          "host-dispatch",
 		Severity:      SeverityReadFirst,
 		Category:      CategoryArchitectureDispatch,
 		EvidenceLevel: EvidenceObserved,

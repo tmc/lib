@@ -17,6 +17,7 @@ func (r *Report) AddIterations(it *iteration.Report) {
 	var items []Item
 	if !it.Gate.Pass {
 		items = append(items, Item{
+			Rule:                     "iteration-gate",
 			Severity:                 SeverityReadFirst,
 			Category:                 CategoryDispatch,
 			EvidenceLevel:            EvidenceObserved,
@@ -28,6 +29,7 @@ func (r *Report) AddIterations(it *iteration.Report) {
 	n := int64(it.Steady.Iterations)
 	for _, f := range it.Advise() {
 		item := Item{
+			Rule:                     "iteration-" + f.Rule,
 			Severity:                 SeverityCost,
 			Category:                 CategoryDispatch,
 			EvidenceLevel:            EvidenceObserved,
@@ -52,7 +54,7 @@ func (r *Report) AddIterations(it *iteration.Report) {
 	demoted := false
 	for i := range r.Items {
 		item := &r.Items[i]
-		if item.rule != "capture-idle" {
+		if item.Rule != "capture-idle" {
 			continue
 		}
 		item.Severity = SeverityContext

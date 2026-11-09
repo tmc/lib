@@ -35,7 +35,7 @@ func auditCUBINResourceOccupancy(cap *cudacapture.Capture, report *Report, infos
 		// 1. Stack frame size (EIATTR_FRAME_SIZE)
 		if k.FrameSizeBytes > 0 {
 			report.Items = append(report.Items, Item{
-				rule:                 "frame-size",
+				Rule:                 "frame-size",
 				Severity:             SeverityContext,
 				Category:             CategoryRegisterPressure,
 				EvidenceLevel:        EvidenceObserved,
@@ -51,7 +51,7 @@ func auditCUBINResourceOccupancy(cap *cudacapture.Capture, report *Report, infos
 		// 2. Compiler register limit (EIATTR_MAXREG_COUNT)
 		if k.MaxRegCount > 0 && k.Registers >= k.MaxRegCount {
 			report.Items = append(report.Items, Item{
-				rule:          "maxreg",
+				Rule:          "maxreg",
 				Severity:      SeverityCost,
 				Category:      CategoryRegisterPressure,
 				EvidenceLevel: EvidenceObserved,
@@ -135,7 +135,7 @@ func auditCUBINResourceOccupancy(cap *cudacapture.Capture, report *Report, infos
 			}
 
 			report.Items = append(report.Items, Item{
-				rule:                     "occupancy",
+				Rule:                     "occupancy",
 				Severity:                 severity,
 				Category:                 CategoryRegisterPressure,
 				EvidenceLevel:            EvidenceSuspected,

@@ -150,7 +150,7 @@ func auditTensorPath(arch string, disasm *cudasass.Disassembly, modules map[*cud
 				rec += fmt.Sprintf(" These instructions need the architecture-specific target %sa; a build for %s cannot use them.", base, base)
 			}
 			report.Items = append(report.Items, Item{
-				rule:                     rule,
+				Rule:                     rule,
 				Severity:                 SeverityCost,
 				Category:                 CategoryArchitectureCompute,
 				EvidenceLevel:            EvidenceSuspected,
@@ -176,7 +176,7 @@ func auditTensorPath(arch string, disasm *cudasass.Disassembly, modules map[*cud
 				"Emit wgmma.mma_async (HGMMA/QGMMA) over a warpgroup with shared-memory operand descriptors, fed by TMA, so the MMA does not wait on register operand loads.")
 		}
 		report.Items = append(report.Items, Item{
-			rule:                     "tensor-path",
+			Rule:                     "tensor-path",
 			Severity:                 SeverityContext,
 			Category:                 CategoryArchitectureCompute,
 			EvidenceLevel:            EvidenceObserved,

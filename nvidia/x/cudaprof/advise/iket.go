@@ -604,7 +604,7 @@ func emitIKETBufferOverflowAdvisories(trace *iket.Trace, defaultLoc Location, ex
 	}
 
 	rep.Items = append(rep.Items, Item{
-		rule:           "iket-buffer-overflow",
+		Rule:           "iket-buffer-overflow",
 		Severity:       SeverityReadFirst,
 		severityByKind: true,
 		Category:       CategoryArchitecture,
@@ -735,7 +735,7 @@ func emitIKETStageAdvisories(trace *iket.Trace, defaultLoc Location, rep *Report
 			sharePct := stageShare * 100.0
 			straggler := st.stragglerLoc
 			rep.Items = append(rep.Items, Item{
-				rule:            "iket-warp-skew",
+				Rule:            "iket-warp-skew",
 				Severity:        SeverityCost,
 				severityByKind:  true,
 				Category:        CategoryCompute,
@@ -770,7 +770,7 @@ func emitIKETStageAdvisories(trace *iket.Trace, defaultLoc Location, rep *Report
 			}
 			minResolvedNs := cudaotlp.UnresolvedStageMultiplier * s.TickResolutionNs
 			rep.Items = append(rep.Items, Item{
-				rule:            "iket-unresolved-substage",
+				Rule:            "iket-unresolved-substage",
 				Severity:        SeverityCost,
 				severityByKind:  true,
 				Category:        CategoryArchitecture,
@@ -964,7 +964,7 @@ func emitIKETSMWaveImbalanceAdvisories(trace *iket.Trace, defaultLoc Location, r
 			loc.Kernel = launch.KernelName
 		}
 		rep.Items = append(rep.Items, Item{
-			rule:            "iket-sm-wave-imbalance",
+			Rule:            "iket-sm-wave-imbalance",
 			Severity:        SeverityCost,
 			severityByKind:  true,
 			Category:        CategoryArchitectureDispatch,
@@ -1050,7 +1050,7 @@ func emitIKETDAGAdvisories(trace *iket.Trace, dag *iket.DAG, loc Location, rep *
 		}
 
 		rep.Items = append(rep.Items, Item{
-			rule:                     "iket-dag-violation",
+			Rule:                     "iket-dag-violation",
 			Severity:                 SeverityReadFirst,
 			severityByKind:           true,
 			Category:                 CategoryArchitecture,
@@ -1072,7 +1072,7 @@ func emitIKETDAGAdvisories(trace *iket.Trace, dag *iket.DAG, loc Location, rep *
 		}
 		sharePct := float64(bottleneckDurNs) / float64(cp.MakespanNs) * 100.0
 		rep.Items = append(rep.Items, Item{
-			rule:            "iket-critical-path",
+			Rule:            "iket-critical-path",
 			Severity:        SeverityCost,
 			severityByKind:  true,
 			Category:        CategoryCompute,

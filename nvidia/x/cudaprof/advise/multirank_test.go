@@ -71,7 +71,7 @@ func TestAnalyzeRanks(t *testing.T) {
 			var skew *Item
 			exposed := 0
 			for i := range report.Items {
-				switch report.Items[i].rule {
+				switch report.Items[i].Rule {
 				case "rank-skew":
 					skew = &report.Items[i]
 				case "exposed-comm":

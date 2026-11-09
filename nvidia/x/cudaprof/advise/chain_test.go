@@ -67,11 +67,11 @@ func hcPreSteps(steps, sites int, between *timedKernel) []timedKernel {
 func chainItems(r *Report) []Item {
 	var out []Item
 	for _, item := range r.Items {
-		if item.rule == "chain-fusion" {
+		if item.Rule == "chain-fusion" {
 			out = append(out, item)
 		}
 		for _, p := range item.Patterns {
-			if p.rule == "chain-fusion" {
+			if p.Rule == "chain-fusion" {
 				out = append(out, p)
 			}
 		}

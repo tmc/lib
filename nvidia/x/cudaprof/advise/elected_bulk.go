@@ -107,7 +107,7 @@ func auditElectedBulkCopies(report *Report, disasm *cudasass.Disassembly, module
 		}
 		first := loops[0]
 		report.Items = append(report.Items, Item{
-			rule:                     "elected-bulk-copy",
+			Rule:                     "elected-bulk-copy",
 			NoRuntimeAttribution:     true,
 			Severity:                 SeverityContext,
 			Category:                 CategoryArchitecture,

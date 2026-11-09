@@ -405,6 +405,7 @@ func hostCostItem(g *hostCostGroup, launches int, window int64) Item {
 		magnitude += fmt.Sprintf(", %.2f%% of the host API window", share)
 	}
 	item := Item{
+		Rule:          "host-cost",
 		Severity:      SeverityCost,
 		Category:      CategoryDispatch,
 		EvidenceLevel: EvidenceObserved,

@@ -265,17 +265,17 @@ func AnalyzeCounters(actions []CounterAction) (*CounterReport, error) {
 				values[d.Name] = counterValue{d, o.Value, n}
 			}
 		}
-		add := func(level EvidenceLevel, finding, next string, metricNames []string, refs ...CounterReference) {
+		add := func(rule string, level EvidenceLevel, finding, next string, metricNames []string, refs ...CounterReference) {
 			metricIDs := make([]string, 0, len(metricNames))
 			for _, name := range metricNames {
 				metricIDs = append(metricIDs, values[name].descriptor.ID)
 			}
-			r.Findings = append(r.Findings, CounterFinding{ActionID: a.ID, MetricIDs: metricIDs, SourceRefs: refs, Item: Item{Severity: SeverityContext, Category: CategoryArchitecture, EvidenceLevel: level, Location: Location{Kernel: a.Kernel}, Finding: finding, NextMeasurement: next, NoRuntimeAttribution: true}})
+			r.Findings = append(r.Findings, CounterFinding{ActionID: a.ID, MetricIDs: metricIDs, SourceRefs: refs, Item: Item{Rule: rule, Severity: SeverityContext, Category: CategoryArchitecture, EvidenceLevel: level, Location: Location{Kernel: a.Kernel}, Finding: finding, NextMeasurement: next, NoRuntimeAttribution: true}})
 		}
 		// Stable descriptor order, never value or estimated-cost ranking.
 		for _, d := range a.Descriptors {
 			if v, ok := values[d.Name]; ok {
-				add(EvidenceObserved, fmt.Sprintf("%s = %s %s; domain %s; denominator %s; aggregation %s", d.Name, v.raw, d.Unit, d.Scope, d.Denominator, d.Aggregation), "", []string{d.Name})
+				add("counter-value", EvidenceObserved, fmt.Sprintf("%s = %s %s; domain %s; denominator %s; aggregation %s", d.Name, v.raw, d.Unit, d.Scope, d.Denominator, d.Aggregation), "", []string{d.Name})
 			}
 		}
 		limits := []string{"launch__occupancy_limit_registers", "launch__occupancy_limit_shared_mem", "launch__occupancy_limit_barriers", "launch__occupancy_limit_warps", "launch__occupancy_limit_blocks"}
@@ -295,7 +295,7 @@ func AnalyzeCounters(actions []CounterAction) (*CounterReport, error) {
 			reg := values[limits[0]].number
 			shared := values[limits[1]].number
 			if reg.Cmp(minimum) == 0 && shared.Cmp(minimum) == 0 {
-				add(EvidenceSuspected, fmt.Sprintf("Registers and shared memory jointly limit reported capacity to %s blocks/SM; this is not achieved residency. A register-only remedy is unsupported.", minimum.RatString()), "Measure a variant that clears both resource constraints while retaining exact source/case and numerical checks.", limits)
+				add("counter-joint-limit", EvidenceSuspected, fmt.Sprintf("Registers and shared memory jointly limit reported capacity to %s blocks/SM; this is not achieved residency. A register-only remedy is unsupported.", minimum.RatString()), "Measure a variant that clears both resource constraints while retaining exact source/case and numerical checks.", limits)
 			}
 			if a.Launch != nil && a.SMCount != nil {
 				grid := big.NewInt(1)
@@ -307,7 +307,7 @@ func AnalyzeCounters(actions []CounterAction) (*CounterReport, error) {
 				if grid.Cmp(slots) < 0 {
 					relation = "fewer than"
 				}
-				add(EvidenceObserved, fmt.Sprintf("Grid %s CTAs is %s %s nominal capacity slots (%s blocks/SM × %d sourced SMs); geometry alone does not establish residency, waves, idle time or a performance limit.", grid, relation, slots, minimum.RatString(), a.SMCount.Count), "", limits, a.Launch.Source, a.SMCount.Source)
+				add("counter-grid-capacity", EvidenceObserved, fmt.Sprintf("Grid %s CTAs is %s %s nominal capacity slots (%s blocks/SM × %d sourced SMs); geometry alone does not establish residency, waves, idle time or a performance limit.", grid, relation, slots, minimum.RatString(), a.SMCount.Count), "", limits, a.Launch.Source, a.SMCount.Source)
 			}
 		}
 		read, rok := values["dram__bytes_read.sum"]
@@ -316,7 +316,7 @@ func AnalyzeCounters(actions []CounterAction) (*CounterReport, error) {
 		if rok && wok && dok && duration.number.Sign() > 0 {
 			total := new(big.Rat).Add(read.number, write.number)
 			rate := new(big.Rat).Quo(total, duration.number)
-			add(EvidenceObserved, fmt.Sprintf("Same-action DRAM traffic is %s bytes over %s ns; %s decimal GB/s (rounded to 12 decimal places). Total action traffic is not weight-only traffic, a peak fraction or a critical-path rate.", total.RatString(), duration.number.RatString(), rate.FloatString(12)), "", []string{"dram__bytes_read.sum", "dram__bytes_write.sum", "gpu__time_duration.sum"})
+			add("counter-dram-rate", EvidenceObserved, fmt.Sprintf("Same-action DRAM traffic is %s bytes over %s ns; %s decimal GB/s (rounded to 12 decimal places). Total action traffic is not weight-only traffic, a peak fraction or a critical-path rate.", total.RatString(), duration.number.RatString(), rate.FloatString(12)), "", []string{"dram__bytes_read.sum", "dram__bytes_write.sum", "gpu__time_duration.sum"})
 		}
 	}
 	return r, nil

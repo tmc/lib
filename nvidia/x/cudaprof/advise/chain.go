@@ -218,7 +218,7 @@ func chainItem(stream uint32, c *kernelChain, names []string, save uint64, pct f
 	chain := strings.Join(parts, " -> ")
 	removed := k * (n - 1)
 	return Item{
-		rule:          "chain-fusion",
+		Rule:          "chain-fusion",
 		Severity:      SeverityCost,
 		Category:      CategoryArchitectureDispatch,
 		EvidenceLevel: EvidenceSuspected,

@@ -194,7 +194,7 @@ func (r *Report) ProjectTo(cap *cudacapture.Capture, target string) error {
 	}
 	const caveat = " This is a model: it assumes bandwidth-bound kernels and this device's launch gaps, and needs a capture on the target to confirm."
 	r.Items = append(r.Items, Item{
-		rule:                     "target-projection",
+		Rule:                     "target-projection",
 		Severity:                 severity,
 		Category:                 CategoryArchitectureDispatch,
 		EvidenceLevel:            EvidenceModeled,
@@ -206,7 +206,7 @@ func (r *Report) ProjectTo(cap *cudacapture.Capture, target string) error {
 
 	if shortShare := share(p.ShortNanos); shortShare >= 5 {
 		r.Items = append(r.Items, Item{
-			rule:          "short-kernels",
+			Rule:          "short-kernels",
 			Severity:      SeverityCost,
 			Category:      CategoryArchitectureDispatch,
 			EvidenceLevel: EvidenceModeled,

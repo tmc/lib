@@ -166,7 +166,7 @@ func auditStreamKernelSequences(cap *cudacapture.Capture, report *Report) {
 						if !seenDutyUnmeasured[streamID] {
 							seenDutyUnmeasured[streamID] = true
 							report.Items = append(report.Items, Item{
-								rule:          "unmeasured-sequence",
+								Rule:          "unmeasured-sequence",
 								Severity:      SeverityContext,
 								Category:      CategoryArchitectureDispatch,
 								EvidenceLevel: EvidenceUnmeasured,
@@ -202,7 +202,7 @@ func auditStreamKernelSequences(cap *cudacapture.Capture, report *Report) {
 							rec = "Idle device time here is not explained by host launch submission; look for stream dependencies, synchronization, or concurrent work on other streams."
 						}
 						report.Items = append(report.Items, Item{
-							rule:          "short-sequence",
+							Rule:          "short-sequence",
 							Severity:      sev,
 							Category:      CategoryArchitectureDispatch,
 							EvidenceLevel: evLevel,
@@ -264,7 +264,7 @@ func auditStreamKernelSequences(cap *cudacapture.Capture, report *Report) {
 
 		if maxConsecutive >= 50 && maxKernel != "" {
 			report.Items = append(report.Items, Item{
-				rule:          "host-loop",
+				Rule:          "host-loop",
 				Severity:      SeverityCost,
 				Category:      CategoryArchitectureDispatch,
 				EvidenceLevel: EvidenceObserved,
@@ -329,7 +329,7 @@ func auditStreamKernelSequences(cap *cudacapture.Capture, report *Report) {
 				rec := fmt.Sprintf("Check the intermediate tensor's bytes and measured DRAM bandwidth before estimating a gain; if material, fuse %s + %s.", cleanName1, cleanName2)
 
 				report.Items = append(report.Items, Item{
-					rule:          "round-trip",
+					Rule:          "round-trip",
 					Severity:      SeverityContext,
 					Category:      CategoryMemoryCompute,
 					EvidenceLevel: EvidenceUnmeasured,
@@ -353,6 +353,7 @@ func auditStreamKernelSequences(cap *cudacapture.Capture, report *Report) {
 							known = b
 						}
 						report.Items = append(report.Items, Item{
+							Rule:     "dtype-untyped",
 							Severity: SeverityContext, Category: CategoryMemoryCompute, EvidenceLevel: EvidenceObserved,
 							Location:                 Location{Kernel: fmt.Sprintf("%s -> %s", ev1.Name, ev2.Name)},
 							Finding:                  fmt.Sprintf("Adjacent elementwise pair contains an explicitly typed %s kernel and an untyped kernel", known),
@@ -361,6 +362,7 @@ func auditStreamKernelSequences(cap *cudacapture.Capture, report *Report) {
 						})
 					} else if a != b {
 						report.Items = append(report.Items, Item{
+							Rule:     "dtype-mismatch",
 							Severity: SeverityContext, Category: CategoryMemoryCompute, EvidenceLevel: EvidenceObserved,
 							Location:                 Location{Kernel: fmt.Sprintf("%s -> %s", ev1.Name, ev2.Name)},
 							Finding:                  fmt.Sprintf("Adjacent elementwise kernels use different explicit dtypes (%s then %s)", a, b),
@@ -385,7 +387,7 @@ func auditStreamKernelSequences(cap *cudacapture.Capture, report *Report) {
 				rec := fmt.Sprintf("Measure the normalized tensor bytes and achieved DRAM bandwidth first; if material, fuse %s + %s to avoid the intermediate write and read.", cleanName1, cleanName2)
 
 				report.Items = append(report.Items, Item{
-					rule:          "round-trip",
+					Rule:          "round-trip",
 					Severity:      SeverityContext,
 					Category:      CategoryMemoryCompute,
 					EvidenceLevel: EvidenceUnmeasured,
@@ -426,7 +428,7 @@ func auditStreamKernelSequences(cap *cudacapture.Capture, report *Report) {
 					rec := fmt.Sprintf("Fuse into a paired dual-GEMV dispatch (e.g. fused %s + %s) that loads the activation vector into shared memory once and accumulates dual projection outputs.", cleanName1, cleanName2)
 
 					report.Items = append(report.Items, Item{
-						rule:          "shared-activation",
+						Rule:          "shared-activation",
 						Severity:      SeverityContext,
 						Category:      CategoryMemoryCompute,
 						EvidenceLevel: EvidenceSuspected,

@@ -76,11 +76,11 @@ func TestCompileOnly(t *testing.T) {
 			occupancy := ""
 			var paths int
 			walk(report.Items, func(it Item) {
-				got[it.rule] = true
-				if it.rule == "tensor-path" {
+				got[it.Rule] = true
+				if it.Rule == "tensor-path" {
 					paths++
 				}
-				if it.rule == "occupancy" {
+				if it.Rule == "occupancy" {
 					occupancy = it.Finding
 					if !strings.Contains(it.Finding, "on "+strings.TrimSuffix(tt.arch, "a")) || cap.Code.PTX == "" && !strings.Contains(it.Finding, "128 threads assumed") {
 						t.Errorf("occupancy finding names another architecture: %s", it.Finding)

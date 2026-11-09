@@ -268,7 +268,7 @@ func AnalyzeRanks(ranks []Rank, align Alignment) (*Report, error) {
 			finding += fmt.Sprintf(" %d collectives appeared on some ranks and not others and were not matched.", tl.Unmatched)
 		}
 		report.Items = append(report.Items, Item{
-			rule:                     "rank-skew",
+			Rule:                     "rank-skew",
 			Severity:                 SeverityCost,
 			Category:                 CategoryCommunication,
 			EvidenceLevel:            evidence,
@@ -295,7 +295,7 @@ func AnalyzeRanks(ranks []Rank, align Alignment) (*Report, error) {
 			severity = SeverityContext
 		}
 		report.Items = append(report.Items, Item{
-			rule:                     "exposed-comm",
+			Rule:                     "exposed-comm",
 			Severity:                 severity,
 			Category:                 CategoryCommunication,
 			EvidenceLevel:            EvidenceObserved,

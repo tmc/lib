@@ -120,7 +120,7 @@ func TestProjectToShortKernels(t *testing.T) {
 	}
 	var short *Item
 	for i := range r.Items {
-		if r.Items[i].rule == "short-kernels" {
+		if r.Items[i].Rule == "short-kernels" {
 			short = &r.Items[i]
 		}
 	}

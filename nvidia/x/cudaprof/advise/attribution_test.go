@@ -11,7 +11,7 @@ import (
 
 func findElectedBulk(items []Item) *Item {
 	for i := range items {
-		if items[i].rule == "elected-bulk-copy" {
+		if items[i].Rule == "elected-bulk-copy" {
 			return &items[i]
 		}
 		if found := findElectedBulk(items[i].Patterns); found != nil {
@@ -85,7 +85,7 @@ func TestElectedBulkCompletePopulationStillNoAttribution(t *testing.T) {
 	assertNoRuntimeAttribution(t, *item)
 	var admittedControl bool
 	for _, other := range findings(r) {
-		if other.rule != "elected-bulk-copy" && other.ClassifiedShare != nil && other.ClassifiedShare.Record().Class == cudaevidence.Derived {
+		if other.Rule != "elected-bulk-copy" && other.ClassifiedShare != nil && other.ClassifiedShare.Record().Class == cudaevidence.Derived {
 			admittedControl = true
 		}
 	}
@@ -126,9 +126,9 @@ func TestNoAttributionEvidenceAndJSONCannotReacquireNumbers(t *testing.T) {
 }
 
 func TestNoAttributionDoesNotFoldOrGroupWithMeasuredPatterns(t *testing.T) {
-	static := Item{NoRuntimeAttribution: true, rule: "imad-wide", Severity: SeverityContext, Category: CategoryArchitecture, Location: Location{Kernel: "k"}, Finding: "static"}
-	a := Item{rule: "imad-wide", Severity: SeverityContext, Category: CategoryArchitecture, Location: Location{Kernel: "k"}, Finding: "normal k"}
-	b := Item{rule: "imad-wide", Severity: SeverityContext, Category: CategoryArchitecture, Location: Location{Kernel: "other"}, Finding: "normal other"}
+	static := Item{NoRuntimeAttribution: true, Rule: "imad-wide", Severity: SeverityContext, Category: CategoryArchitecture, Location: Location{Kernel: "k"}, Finding: "static"}
+	a := Item{Rule: "imad-wide", Severity: SeverityContext, Category: CategoryArchitecture, Location: Location{Kernel: "k"}, Finding: "normal k"}
+	b := Item{Rule: "imad-wide", Severity: SeverityContext, Category: CategoryArchitecture, Location: Location{Kernel: "other"}, Finding: "normal other"}
 	r := &Report{Items: []Item{static, a, b}}
 	finalizeAndRankFindingsWithTiming(r, map[string]int64{"k": 1000, "other": 2000}, 3000, true)
 	if len(r.Items) != 2 {

@@ -150,6 +150,7 @@ func auditKernelFamilyDominance(cap *cudacapture.Capture, report *Report, kernel
 			deviceNanos = 0
 		}
 		report.Items = append(report.Items, Item{
+			Rule:            "family-dominance",
 			Severity:        SeverityReadFirst,
 			Category:        CategoryArchitecture,
 			EvidenceLevel:   EvidenceObserved,
@@ -352,6 +353,7 @@ func auditOpaqueDutyCeiling(streams map[uint32][]timeline.Event, pct float64, sp
 		return
 	}
 	report.Items = append(report.Items, Item{
+		Rule: "opaque-duty",
 		// Read first by kind: this finding's whole content is that the
 		// ordering below it ranks a quantity the capture cannot establish.
 		// Ranked by cost it would sort last, having no device time of its
@@ -422,7 +424,7 @@ func auditDeviceDutyCycle(cap *cudacapture.Capture, report *Report) {
 	// enter it. Neither is a stall this rank's launches explain.
 	comm, _ := summarizeCommunication(streams)
 	report.Items = append(report.Items, Item{
-		rule:            "capture-idle",
+		Rule:            "capture-idle",
 		Severity:        SeverityReadFirst,
 		Category:        CategoryArchitectureDispatch,
 		EvidenceLevel:   EvidenceObserved,
@@ -660,7 +662,7 @@ func reportDominantIdleGap(attr idleAttribution, report *Report) bool {
 	}
 	finding += " Idle this concentrated was spent once, so it is not a per-launch cost: batching launches, submitting further ahead and replaying the sequence as a CUDA graph all divide a cost that was not paid per launch, and none of them recovers this time."
 	report.Items = append(report.Items, Item{
-		rule:           "capture-idle",
+		Rule:           "capture-idle",
 		Severity:       severity,
 		Category:       CategoryArchitectureDispatch,
 		EvidenceLevel:  EvidenceObserved,
@@ -767,7 +769,7 @@ func auditIdleAttribution(cap *cudacapture.Capture, report *Report) bool {
 		remedy = "Most of this idle is one gap -- see the single-stall finding, which holds the majority of it. Settle that first: until the stall is excluded or explained, this split describes the remainder and its share of the total is not the quantity to act on. Once it is excluded, the remaining idle admits this arm's remedy: " + top.remedy
 	}
 	report.Items = append(report.Items, Item{
-		rule:           "capture-idle",
+		Rule:           "capture-idle",
 		Severity:       SeverityReadFirst,
 		Category:       CategoryArchitectureDispatch,
 		EvidenceLevel:  EvidenceObserved,

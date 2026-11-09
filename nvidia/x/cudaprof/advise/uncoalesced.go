@@ -317,6 +317,7 @@ func auditUncoalescedMemory(cap *cudacapture.Capture, report *Report, disasm *cu
 				locKey := fmt.Sprintf("%s:0x%x", kName, c.pc)
 				reportedLocations[locKey] = true
 				report.Items = append(report.Items, Item{
+					Rule:          "stall-mem",
 					Severity:      c.sev,
 					Category:      CategoryMemory,
 					EvidenceLevel: EvidenceSuspected,
@@ -348,6 +349,7 @@ func auditUncoalescedMemory(cap *cudacapture.Capture, report *Report, disasm *cu
 					}
 				}
 				report.Items = append(report.Items, Item{
+					Rule:          "stall-mem-region",
 					Severity:      SeverityCost,
 					Category:      CategoryMemory,
 					EvidenceLevel: EvidenceSuspected,
@@ -378,6 +380,7 @@ func auditUncoalescedMemory(cap *cudacapture.Capture, report *Report, disasm *cu
 					distance = fmt.Sprintf("; %s loaded at PC 0x%04x is first consumed at PC 0x%04x (%d instructions later)", c.defRegister, c.defPC, c.usePC, c.defUseDistance)
 				}
 				report.Items = append(report.Items, Item{
+					Rule:          "stall-scoreboard",
 					Severity:      c.sev,
 					Category:      CategoryMemoryCompute,
 					EvidenceLevel: EvidenceSuspected,
@@ -409,6 +412,7 @@ func auditUncoalescedMemory(cap *cudacapture.Capture, report *Report, disasm *cu
 					}
 				}
 				report.Items = append(report.Items, Item{
+					Rule:                     "stall-scoreboard-region",
 					Severity:                 SeverityCost,
 					Category:                 CategoryMemoryCompute,
 					EvidenceLevel:            EvidenceSuspected,
@@ -439,6 +443,7 @@ func auditUncoalescedMemory(cap *cudacapture.Capture, report *Report, disasm *cu
 					attribution = fmt.Sprintf("created by preceding %s at PC 0x%04x; sampled at %s at PC 0x%04x, which is awaiting warp reconvergence", c.branchOpcode, c.branchPC, c.opcode, c.pc)
 				}
 				report.Items = append(report.Items, Item{
+					Rule:          "stall-branch",
 					Severity:      c.sev,
 					Category:      CategoryArchitectureCompute,
 					EvidenceLevel: EvidenceSuspected,
@@ -470,6 +475,7 @@ func auditUncoalescedMemory(cap *cudacapture.Capture, report *Report, disasm *cu
 					}
 				}
 				report.Items = append(report.Items, Item{
+					Rule:                     "stall-branch-region",
 					Severity:                 SeverityCost,
 					Category:                 CategoryArchitectureCompute,
 					EvidenceLevel:            EvidenceSuspected,
@@ -494,6 +500,7 @@ func auditUncoalescedMemory(cap *cudacapture.Capture, report *Report, disasm *cu
 			}
 			for _, c := range wtCands[:wtLimit] {
 				report.Items = append(report.Items, Item{
+					Rule:          "stall-wait",
 					Severity:      c.sev,
 					Category:      CategoryArchitectureDispatch,
 					EvidenceLevel: EvidenceSuspected,
@@ -528,6 +535,7 @@ func auditUncoalescedMemory(cap *cudacapture.Capture, report *Report, disasm *cu
 					finding += fmt.Sprintf(" (reason: %s)", rmk.Reason)
 				}
 				report.Items = append(report.Items, Item{
+					Rule:          "uncoalesced-remark",
 					Severity:      SeverityCost,
 					Category:      CategoryMemory,
 					EvidenceLevel: EvidenceSuspected,
@@ -569,6 +577,7 @@ func auditUncoalescedMemory(cap *cudacapture.Capture, report *Report, disasm *cu
 						finding = fmt.Sprintf("Threads within the warp generate strided or disparate 128-byte cache line requests, generating up to 32 cache transactions per instruction (stride %s in kernel %q)", strideVal, kName)
 					}
 					report.Items = append(report.Items, Item{
+						Rule:          "uncoalesced-label",
 						Severity:      SeverityCost,
 						Category:      CategoryMemory,
 						EvidenceLevel: EvidenceSuspected,

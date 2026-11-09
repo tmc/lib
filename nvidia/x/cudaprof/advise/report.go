@@ -147,6 +147,12 @@ func (l Location) kernelKey() string {
 
 // Item represents a single diagnosis or performance recommendation.
 type Item struct {
+	// Rule is the stable id of the audit rule that produced the item. Scoring
+	// and golden reports match findings by it, never by their prose. Findings
+	// of a rule named in ruleNames that fire more than once are grouped; see
+	// groupRules.
+	Rule string `json:"rule"`
+
 	// ClassifiedShare preserves the evidence class and denominator basis when
 	// WithShareEvidence admits a source-bound profile share. Analyze supplies
 	// explicit Unread when identity or population evidence is missing. Nil
@@ -192,10 +198,6 @@ type Item struct {
 	// as though the idle were work a kernel did. An item whose numbers mean
 	// something else says what they mean here.
 	magnitude string
-
-	// rule names the audit rule that produced the item, when that rule can
-	// fire once per kernel or kernel pair; see groupRules. Not serialized.
-	rule string
 
 	// grouped reports that Patterns are the findings of one rule, which
 	// Markdown lists by location instead of repeating each paragraph.
@@ -428,7 +430,7 @@ func groupedLine(p Item) string {
 	if len(p.Patterns) > 0 {
 		var names []string
 		for _, q := range p.Patterns {
-			if n := ruleNames[q.rule]; n != "" {
+			if n := ruleNames[q.Rule]; n != "" {
 				names = append(names, n)
 			}
 		}

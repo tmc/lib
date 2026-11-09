@@ -36,11 +36,11 @@ func filterItemsByRule(rep *Report, rule string) []Item {
 		return nil
 	}
 	for _, item := range rep.Items {
-		if item.rule == rule {
+		if item.Rule == rule {
 			out = append(out, item)
 		}
 		for _, p := range item.Patterns {
-			if p.rule == rule {
+			if p.Rule == rule {
 				out = append(out, p)
 			}
 		}

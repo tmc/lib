@@ -17,6 +17,7 @@ func auditCaptureStatus(cap *cudacapture.Capture, report *Report) {
 	}
 	if errMsg, failed := capturefiles.Failure(cap); failed {
 		report.Items = append(report.Items, Item{
+			Rule:                     "capture-incomplete",
 			Severity:                 SeverityReadFirst,
 			Category:                 CategoryArchitecture,
 			EvidenceLevel:            EvidenceObserved,
@@ -27,6 +28,7 @@ func auditCaptureStatus(cap *cudacapture.Capture, report *Report) {
 	}
 	if dropped, ok := status["dropped_records"].(float64); ok && uint64(dropped) > 0 {
 		report.Items = append(report.Items, Item{
+			Rule:                     "capture-lossy",
 			Severity:                 SeverityCost,
 			Category:                 CategoryArchitecture,
 			EvidenceLevel:            EvidenceObserved,

@@ -257,7 +257,7 @@ func auditCommunication(cap *cudacapture.Capture, report *Report) {
 		severity = SeverityContext
 	}
 	report.Items = append(report.Items, Item{
-		rule:            "exposed-comm",
+		Rule:            "exposed-comm",
 		Severity:        severity,
 		Category:        CategoryCommunication,
 		EvidenceLevel:   EvidenceObserved,

@@ -112,7 +112,7 @@ func auditLatencyBoundKernels(cap *cudacapture.Capture, report *Report) {
 			continue
 		}
 		report.Items = append(report.Items, Item{
-			rule:            "latency-bound",
+			Rule:            "latency-bound",
 			Severity:        SeverityCost,
 			Category:        CategoryArchitectureCompute,
 			EvidenceLevel:   EvidenceSuspected,

@@ -313,6 +313,10 @@ func buildOpDeltaFinding(op, phase string, targetMS, baseMS, deltaMS, stepWallMS
 	if phase == "prefill" {
 		termName = "prefill op " + op
 	}
+	rule := "op-base"
+	if phase == "prefill" {
+		rule = "op-prefill-base"
+	}
 	loc := advise.Location{
 		Kernel: primaryKernel,
 		File:   evLoc.File,
@@ -320,6 +324,7 @@ func buildOpDeltaFinding(op, phase string, targetMS, baseMS, deltaMS, stepWallMS
 		PC:     evLoc.PC,
 	}
 	return advise.Item{
+		Rule:                     rule,
 		Severity:                 advise.SeverityCost,
 		Category:                 cat,
 		EvidenceLevel:            advise.EvidenceObserved,
@@ -371,6 +376,7 @@ func buildIdleDeltaFinding(baseRun, targetRun *DeltaCaptureRun, idleTarget, idle
 		share = idleTarget / targetRun.DecodeStep.WallMS * 100.0
 	}
 	return advise.Item{
+		Rule:                     "idle-base",
 		Severity:                 advise.SeverityCost,
 		Category:                 advise.CategoryArchitectureDispatch,
 		EvidenceLevel:            advise.EvidenceObserved,

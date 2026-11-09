@@ -12,7 +12,7 @@ import (
 func addressFindings(items []Item) []Item {
 	var found []Item
 	for _, item := range items {
-		if item.rule == "imad-wide" || item.rule == "ptx-mad-wide" || strings.HasPrefix(item.Finding, "Wide address arithmetic") || strings.HasPrefix(item.Finding, "Scalar address arithmetic fallback") {
+		if item.Rule == "imad-wide" || item.Rule == "ptx-mad-wide" || strings.HasPrefix(item.Finding, "Wide address arithmetic") || strings.HasPrefix(item.Finding, "Scalar address arithmetic fallback") {
 			found = append(found, item)
 		}
 		found = append(found, addressFindings(item.Patterns)...)

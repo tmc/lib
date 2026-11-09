@@ -83,6 +83,7 @@ func analyze(cap *cudacapture.Capture, source *cudaevidence.Source) (*Report, er
 			}
 
 			report.Items = append(report.Items, Item{
+				Rule:          "tma-remark",
 				Severity:      SeverityCost,
 				Category:      CategoryMemory,
 				EvidenceLevel: EvidenceObserved,
@@ -110,6 +111,7 @@ func analyze(cap *cudacapture.Capture, source *cudaevidence.Source) (*Report, er
 			}
 
 			report.Items = append(report.Items, Item{
+				Rule:          "mma-remark",
 				Severity:      SeverityCost,
 				Category:      CategoryCompute,
 				EvidenceLevel: EvidenceObserved,
@@ -196,7 +198,7 @@ func analyze(cap *cudacapture.Capture, source *cudaevidence.Source) (*Report, er
 			if len(imadWides) > 0 {
 				first := imadWides[0]
 				report.Items = append(report.Items, Item{
-					rule:                 "imad-wide",
+					Rule:                 "imad-wide",
 					Severity:             SeverityContext,
 					NoRuntimeAttribution: true,
 					Category:             CategoryArchitecture,
@@ -221,7 +223,7 @@ func analyze(cap *cudacapture.Capture, source *cudaevidence.Source) (*Report, er
 					rec += fastMathLead
 				}
 				report.Items = append(report.Items, Item{
-					rule:          "spill",
+					Rule:          "spill",
 					Severity:      SeverityReadFirst,
 					Category:      CategoryRegisterPressure,
 					EvidenceLevel: EvidenceObserved,
@@ -254,7 +256,7 @@ func analyze(cap *cudacapture.Capture, source *cudaevidence.Source) (*Report, er
 
 			if peakGPR > 255 {
 				report.Items = append(report.Items, Item{
-					rule:                     "gpr-limit",
+					Rule:                     "gpr-limit",
 					Severity:                 SeverityReadFirst,
 					Category:                 CategoryRegisterPressure,
 					EvidenceLevel:            EvidenceObserved,
@@ -270,7 +272,7 @@ func analyze(cap *cudacapture.Capture, source *cudaevidence.Source) (*Report, er
 						peakGPR, fn.Name, occRes.Architecture, occRes.TheoreticalWarps, occRes.MaxWarps, occRes.Occupancy*100, occRes.ActiveBlocks, occRes.LimitingFactor)
 				}
 				report.Items = append(report.Items, Item{
-					rule:                     "gpr-cliff",
+					Rule:                     "gpr-cliff",
 					Severity:                 SeverityCost,
 					Category:                 CategoryRegisterPressure,
 					EvidenceLevel:            EvidenceSuspected,
@@ -286,7 +288,7 @@ func analyze(cap *cudacapture.Capture, source *cudaevidence.Source) (*Report, er
 						peakGPR, fn.Name, occRes.Architecture, occRes.TheoreticalWarps, occRes.MaxWarps, occRes.Occupancy*100, occRes.ActiveBlocks, occRes.LimitingFactor)
 				}
 				report.Items = append(report.Items, Item{
-					rule:                     "gpr-cliff",
+					Rule:                     "gpr-cliff",
 					Severity:                 SeverityCost,
 					Category:                 CategoryRegisterPressure,
 					EvidenceLevel:            EvidenceSuspected,
@@ -300,7 +302,7 @@ func analyze(cap *cudacapture.Capture, source *cudaevidence.Source) (*Report, er
 			// Peak UGPR
 			if peakUGPR > 63 {
 				report.Items = append(report.Items, Item{
-					rule:          "ugpr",
+					Rule:          "ugpr",
 					Severity:      SeverityCost,
 					Category:      CategoryRegisterPressure,
 					EvidenceLevel: EvidenceObserved,
@@ -339,6 +341,7 @@ func analyze(cap *cudacapture.Capture, source *cudaevidence.Source) (*Report, er
 						loc.Line = inst.Line
 					}
 					report.Items = append(report.Items, Item{
+						Rule:                     "ptx-arch",
 						Severity:                 SeverityReadFirst,
 						Category:                 CategoryArchitecture,
 						EvidenceLevel:            EvidenceObserved,
@@ -380,7 +383,7 @@ func analyze(cap *cudacapture.Capture, source *cudaevidence.Source) (*Report, er
 				for i, sLoad := range scalarLoads {
 					if i >= 3 {
 						report.Items = append(report.Items, Item{
-							rule:          "ptx-scalar-load",
+							Rule:          "ptx-scalar-load",
 							Severity:      SeverityCost,
 							Category:      CategoryArchitecture,
 							EvidenceLevel: EvidenceSuspected,
@@ -403,7 +406,7 @@ func analyze(cap *cudacapture.Capture, source *cudaevidence.Source) (*Report, er
 						loc.Line = sLoad.Line
 					}
 					report.Items = append(report.Items, Item{
-						rule:                     "ptx-scalar-load",
+						Rule:                     "ptx-scalar-load",
 						Severity:                 SeverityCost,
 						Category:                 CategoryArchitecture,
 						EvidenceLevel:            EvidenceSuspected,
@@ -429,7 +432,7 @@ func analyze(cap *cudacapture.Capture, source *cudaevidence.Source) (*Report, er
 						loc.Line = mad.Line
 					}
 					report.Items = append(report.Items, Item{
-						rule:                     "ptx-mad-wide",
+						Rule:                     "ptx-mad-wide",
 						Severity:                 SeverityContext,
 						NoRuntimeAttribution:     true,
 						Category:                 CategoryArchitecture,
@@ -540,6 +543,7 @@ func auditMissingModuleCode(cap *cudacapture.Capture, report *Report, kernelTime
 		}
 	}
 	item := Item{
+		Rule:     "missing-module-code",
 		Severity: SeverityReadFirst, severityByKind: true, Category: CategoryKernel, EvidenceLevel: EvidenceObserved,
 		ActionableRecommendation: "Raise CUDAPROF_MODULE_FILE_BYTES, --capture-file-bytes or --capture-total-bytes on the capture that loads these modules; code-based findings are incomplete for them.",
 		NextMeasurement:          "rerun cudaprof advise after capturing the omitted module images",

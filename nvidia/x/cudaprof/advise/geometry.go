@@ -17,6 +17,7 @@ func auditLaunchGeometry(cap *cudacapture.Capture, report *Report) {
 
 	if cap.Profile != nil && len(cap.Profile.Sample) > 0 && len(launches) == 0 {
 		report.Items = append(report.Items, Item{
+			Rule:                     "geometry-unlabeled",
 			Severity:                 SeverityContext,
 			Category:                 CategoryArchitecture,
 			EvidenceLevel:            EvidenceUnmeasured,
@@ -82,7 +83,7 @@ func auditLaunchGeometry(cap *cudacapture.Capture, report *Report) {
 					launch.Kernel, launch.BlockThreads, occupancyPct, residentWarpsPerSM, maxWarpsPerSM, blocksPerSM)
 
 				report.Items = append(report.Items, Item{
-					rule:                     "single-warp",
+					Rule:                     "single-warp",
 					Severity:                 SeverityCost,
 					Category:                 CategoryArchitectureCompute,
 					EvidenceLevel:            EvidenceSuspected,
@@ -106,6 +107,7 @@ func auditLaunchGeometry(cap *cudacapture.Capture, report *Report) {
 				}
 				seenChunkReduction[launch.Kernel] = true
 				report.Items = append(report.Items, Item{
+					Rule:                     "reduction-block",
 					Severity:                 SeverityCost,
 					Category:                 CategoryArchitectureCompute,
 					EvidenceLevel:            EvidenceSuspected,
@@ -179,6 +181,7 @@ func auditLaunchGeometry(cap *cudacapture.Capture, report *Report) {
 				evidence = EvidenceSuspected
 			}
 			report.Items = append(report.Items, Item{
+				Rule:          "grid-starvation",
 				Severity:      SeverityContext,
 				Category:      CategoryArchitecture,
 				EvidenceLevel: evidence,
@@ -206,6 +209,7 @@ func unknownArchReason(arch string) string {
 // capture lacks the device fact it needs.
 func skippedAuditItem(finding, fact string) Item {
 	return Item{
+		Rule:                     "skipped-audit",
 		Severity:                 SeverityContext,
 		Category:                 CategoryArchitecture,
 		EvidenceLevel:            EvidenceUnmeasured,
@@ -346,6 +350,7 @@ func auditUnderSubscribedLaunches(cap *cudacapture.Capture, report *Report) {
 		}
 		kernel, _ := worstKernel(single)
 		report.Items = append(report.Items, Item{
+			Rule:            "single-thread",
 			Severity:        SeverityReadFirst,
 			Category:        CategoryArchitectureCompute,
 			EvidenceLevel:   EvidenceObserved,
@@ -362,6 +367,7 @@ func auditUnderSubscribedLaunches(cap *cudacapture.Capture, report *Report) {
 	if subWarpCount > 0 {
 		kernel, _ := worstKernel(subWarp)
 		report.Items = append(report.Items, Item{
+			Rule:            "sub-warp-grid",
 			Severity:        SeverityCost,
 			Category:        CategoryArchitectureCompute,
 			EvidenceLevel:   EvidenceSuspected,
