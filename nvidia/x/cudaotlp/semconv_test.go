@@ -105,6 +105,7 @@ func TestValidAttributeKey(t *testing.T) {
 		{"iket.bogus", false}, {"op_gemm_ms", true}, {"op__ms", false},
 		{"stall_memory_dependency_pct", true}, {"iket.matmul.p99_ns", true},
 		{"iket.a.b.p99_ns", false}, {"iket..max_ns", false},
+		{"request.id", true}, {"batch.row", true}, {"trace.step_id", false},
 	} {
 		if got := ValidAttributeKey(tc.key); got != tc.want {
 			t.Errorf("%q=%v want %v", tc.key, got, tc.want)

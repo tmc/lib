@@ -8,11 +8,11 @@ import (
 )
 
 // SchemaVersion identifies the cudaotlp profiling attribute vocabulary.
-const SchemaVersion = "1.6.0"
+const SchemaVersion = "1.7.0"
 
 // SpanKinds returns the registered profiling span kinds in sorted order.
 func SpanKinds() []string {
-	return strings.Fields("abba_jitter_comparison abba_region_jitter candidate capture collective delta_arm delta_comparison delta_gemm_shape delta_op gpu host iket_overhead_abba iket_stage kernel layer nvtx prefill rank_operation rank_step step transfer")
+	return strings.Fields("abba_jitter_comparison abba_region_jitter candidate capture collective delta_arm delta_comparison delta_gemm_shape delta_op gpu host iket_overhead_abba iket_stage kernel layer nvtx prefill rank_operation rank_step request step transfer")
 }
 
 // AttributeKeys returns a copy of the registered literal attribute keys.
@@ -42,6 +42,7 @@ arm
 arm_count
 baseline_arm
 batch
+batch.row
 batch_rows
 block
 block_dim_x
@@ -294,6 +295,7 @@ iket.quant_fp8.pack_store.max_ns
 iket.quant_fp8.pack_store.min_ns
 iket.quant_fp8.pack_store.p50_ns
 iket.quant_fp8.pack_store.p99_ns
+iket.recorded_grid
 iket.reduce_sync.max_ns
 iket.reduce_sync.min_ns
 iket.reduce_sync.p50_ns
@@ -473,6 +475,16 @@ region_id
 region_name
 regions_count
 registers_per_thread
+request.batch_caveat
+request.export_errors
+request.first_error
+request.id
+request.phase
+request.rows
+request.steps
+request.suppressed_steps.ring_full
+request.suppressed_steps.step_rate
+request.traced_steps
 roofline.achieved_dram_gbps
 roofline.arithmetic_intensity
 roofline.bound
@@ -495,6 +507,10 @@ serve.context_tokens
 serve.decode_rows
 serve.host_overhead_ms
 serve.prompt_rows
+serve.prompts
+serve.trace_decode_ns
+serve.trace_export_lag_ns
+serve.traced_requests
 servebench_tpot_p50_ms
 service.name
 session.child_coverage

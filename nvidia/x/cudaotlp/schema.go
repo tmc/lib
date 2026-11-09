@@ -42,6 +42,7 @@ const (
 	SpanKindGPU       = "gpu"
 	SpanKindCandidate = "candidate"
 	SpanKindNVTX      = "nvtx"
+	SpanKindRequest   = "request"
 )
 
 // Pass values used in the "pass" attribute across the schema.
