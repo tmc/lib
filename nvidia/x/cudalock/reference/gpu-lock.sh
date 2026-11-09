@@ -175,7 +175,11 @@ if [ -n "$EXPECT" ]; then declared="$declared expect=$EXPECT"; fi
 if [ -n "$LIMIT" ]; then declared="$declared limit=$LIMIT limit_src=$LIMIT_SRC"; fi
 HOST=$(hostname -s)
 
-[ "${1:-}" = "--" ] && shift
+case ${1:-} in
+-h|--help) sed -n '2,/^set -euo/{/^#/s/^# \{0,1\}//p}' "$0"; exit 0 ;;
+--) shift ;;
+-*) echo "gpu-lock: unknown option $1 (use -- before a command that starts with -)" >&2; exit 2 ;;
+esac
 if [ "$#" -eq 0 ]; then echo "gpu-lock: no command given" >&2; exit 2; fi
 
 # Protocol v2 is Linux-only: util-linux flock uses the same flock(2) locks as
@@ -246,7 +250,7 @@ guard_lock() { # guard_lock [WAIT_LIMIT]; 0 means wait indefinitely for retireme
     if flock -x -n -E 75 9; then
       if ! guard_check; then flock -u 9 || true; exit 70; fi
       check_wait "$limit"
-      return
+      return 0
     else
       status=$?
       if [ "$status" -ne 75 ]; then
@@ -318,7 +322,7 @@ release() {
     rm -rf "$aside"
     echo "gpu-lock: released (label=$LABEL, rc=${rc:-interrupted})" >&2
     guard_unlock
-    return
+    return 0
   fi
   owner=$(cat "$LOCKDIR/owner" 2>/dev/null || echo "no owner file")
   echo "gpu-lock: not releasing '$LOCKDIR': no longer ours ($owner)" >&2
@@ -353,6 +357,11 @@ reclaim() { # reclaim DEAD_OWNER
     exit 70
   fi
   return 0
+}
+
+group_members() { # group_members PGID — live pids in that process group
+  ps -eo pid=,pgid=,stat= 2>/dev/null |
+    awk -v g="$1" '$2 == g && $3 !~ /^Z/ { print $1 }'
 }
 
 # A ticket is a directory with an owner file, named by arrival time so that
@@ -488,8 +497,8 @@ while true; do
     # Verify the token as defense against unsupported uncoordinated clients.
     check_wait "$MAXWAIT"
     if [ ! -e "$LOCKDIR" ] && mv "$staging" "$LOCKDIR" 2>/dev/null && [ "$(field token "$LOCKDIR")" = "$TOKEN" ]; then
-      trap cleanup EXIT INT TERM
-      trap - HUP
+      trap cleanup EXIT INT TERM HUP
+      trap '' PIPE
       rm -rf "$TICKET"
       guard_unlock
       break 2
@@ -510,8 +519,12 @@ while true; do
         mtime=$(stat -c %Y "$LOCKDIR/owner")
         if [ $((now - mtime)) -gt 15 ]; then reclaim "$held_owner"; continue; fi
       fi
+      held_pgid=$(field pgid "$LOCKDIR")
+      # The wrapper can die without cleanup (SIGKILL, OOM); its command runs on
+      # in its own process group. The lock stays held while that group lives.
       if { [ -z "$held_host" ] || [ "$held_host" = "$HOST" ]; } &&
-         dead_pid "$held_pid"; then
+         dead_pid "$held_pid" &&
+         { [ -z "$held_pgid" ] || [ -z "$(group_members "$held_pgid")" ]; }; then
         reclaim "$held_owner"
         continue
       fi
@@ -551,11 +564,6 @@ while true; do
   sleep "$POLL"; waited=$((waited + POLL))
 done
 
-group_members() { # group_members PGID — live pids in that process group
-  ps -eo pid=,pgid=,stat= 2>/dev/null |
-    awk -v g="$1" '$2 == g && $3 !~ /^Z/ { print $1 }'
-}
-
 # stop_group signals the command's process group and prints the pids that
 # outlive it. Empty output means the group is verifiably gone; anything else is
 # a survivor that the lock was guarding and that the next holder would collide
@@ -587,19 +595,19 @@ stop_group() { # stop_group PGID
 cleaned=0
 cleanup() {
   local survivors keep
-  if [ "$cleaned" -eq 1 ]; then return; fi
+  if [ "$cleaned" -eq 1 ]; then return 0; fi
   cleaned=1
   if [ -n "${watchdog:-}" ]; then kill "$watchdog" 2>/dev/null || true; fi
   survivors=$(stop_group "${child:-0}")
   if [ -z "$survivors" ]; then
     release
-    return
+    return 0
   fi
   # The pids go in the message itself. A detail line from ps is a nicety that
   # may come back empty; what must never be missing is which pids are still up.
-  echo "gpu-lock: NOT RELEASED (label=$LABEL): survived TERM and KILL:$(echo "$survivors" | tr '\n' ' ' | sed 's/ *$//;s/^/ /')" >&2
+  echo "gpu-lock: NOT RELEASED (label=$LABEL): survived TERM and KILL:$(echo "$survivors" | tr '\n' ' ' | sed 's/ *$//;s/^/ /')" >&2 || true
   ps -o pid=,pgid=,stat=,etime=,args= -p "$(echo "$survivors" | tr '\n' ',' | sed 's/,$//')" 2>/dev/null |
-    sed 's/^/  /' >&2
+    sed 's/^/  /' >&2 || true
   # Hand the lock to a survivor instead of freeing it. Reclaim is gated on
   # liveness, so the lock now stays held exactly as long as the orphan runs and
   # frees itself when the last one is gone.
@@ -625,7 +633,13 @@ set -m
 "$@" 9>&- &
 child=$!
 set +m
-trap cleanup EXIT INT TERM
+guard_lock
+if [ "$(field token "$LOCKDIR")" = "$TOKEN" ]; then
+  printf '%s pgid=%s\n' "$(cat "$LOCKDIR/owner")" "$child" >"$LOCKDIR/owner.new" &&
+    mv "$LOCKDIR/owner.new" "$LOCKDIR/owner"
+fi
+guard_unlock
+trap cleanup EXIT INT TERM HUP
 if [ -z "$LIMIT" ]; then
   wait "$child"
   rc=$?
@@ -643,7 +657,7 @@ rc=$?
 if [ "$finished" = "$watchdog" ]; then
   watchdog=
   rc=124
-  echo "gpu-lock: killed at its declared limit: held ${LIMIT}s (limit_src=$LIMIT_SRC, label=$LABEL) — $*" >&2
+  echo "gpu-lock: killed at its declared limit: held ${LIMIT}s (limit_src=$LIMIT_SRC, label=$LABEL) — $*" >&2 || true
 fi
 set -e
 exit $rc

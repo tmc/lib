@@ -39,7 +39,10 @@ func TestRecordedGuardScriptPin(t *testing.T) {
 
 func TestRecordedGuardScriptOwner(t *testing.T) {
 	label := "work token=label-value epoch=2 pid=900 host=label-host"
-	body := recordedScriptFixture(42, "dgx", label, "dgx-42-1-0012", "lane=short expect=3 limit=11 limit_src=explicit")
+	body := recordedScriptFixture(42, "dgx", label, "dgx-42-1-0012", "lane=short expect=3 limit=11 limit_src=explicit pgid=4242")
+	withPGID := func(pgid string) []byte {
+		return recordedScriptFixture(42, "dgx", label, "dgx-42-1-0012", "lane=short expect=3 limit=11 limit_src=explicit pgid="+pgid)
+	}
 	for _, tc := range []struct {
 		name, host, label string
 		pid               int
@@ -60,6 +63,12 @@ func TestRecordedGuardScriptOwner(t *testing.T) {
 		{"orphan before permit", "dgx", label, 42, recordedScriptFixture(42, "dgx", label, "dgx-42-1-12", "orphan-of=42"), false},
 		{"duplicate lane", "dgx", label, 42, append(append([]byte(nil), body[:len(body)-1]...), []byte(" lane=batch\n")...), false},
 		{"unknown metadata", "dgx", label, 42, append(append([]byte(nil), body[:len(body)-1]...), []byte(" future=1\n")...), false},
+		{"before pgid published", "dgx", label, 42, recordedScriptFixture(42, "dgx", label, "dgx-42-1-0012", "lane=short expect=3 limit=11 limit_src=explicit"), true},
+		{"zero pgid", "dgx", label, 42, withPGID("0"), false},
+		{"negative pgid", "dgx", label, 42, withPGID("-4242"), false},
+		{"padded pgid", "dgx", label, 42, withPGID("04242"), false},
+		{"text pgid", "dgx", label, 42, withPGID("abc"), false},
+		{"duplicate pgid", "dgx", label, 42, append(append([]byte(nil), body[:len(body)-1]...), []byte(" pgid=4243\n")...), false},
 		{"multiple lines", "dgx", label, 42, append(append([]byte(nil), body...), []byte("pid=50\n")...), false},
 		{"empty owner", "dgx", label, 42, nil, false},
 		{"oversized owner", "dgx", label, 42, []byte(strings.Repeat("x", 8193)), false},
@@ -69,7 +78,8 @@ func TestRecordedGuardScriptOwner(t *testing.T) {
 			if (err == nil) != tc.want {
 				t.Fatalf("owner=%+v error=%v accepted=%v want=%v", owner, err, err == nil, tc.want)
 			}
-			if err == nil && (owner.token != "dgx-42-1-0012" || owner.label != label || owner.pid != 42) {
+			if err == nil && (owner.token != "dgx-42-1-0012" || owner.label != label || owner.pid != 42 ||
+				(owner.pgid != 4242 && strings.Contains(string(tc.body), "pgid="))) {
 				t.Fatalf("label text supplied metadata: %+v", owner)
 			}
 		})
@@ -118,6 +128,8 @@ func TestRecordedGuardLeaseRetirement(t *testing.T) {
 		{"survivor", recordedScriptFixture(50, "dgx", "work", token, "orphan-of=42"), false},
 		{"orphan without observed token", recordedScriptFixture(50, "dgx", "work", "dgx-42-1-99", "orphan-of=42"), false},
 		{"new shell owner", recordedScriptFixture(50, "dgx", "other", "dgx-50-1-12", "lane=batch"), true},
+		{"own holder with pgid", recordedScriptFixture(42, "dgx", "work", token, "lane=short pgid=43"), false},
+		{"new shell owner with pgid", recordedScriptFixture(50, "dgx", "other", "dgx-50-1-12", "lane=batch pgid=51"), true},
 		{"new Go owner", []byte("pid=50 host=dgx label=other epoch=1 at=2026-10-15T00:00:00Z\n"), true},
 		{"Go label contains old token", []byte("pid=50 host=dgx label=other token=" + token + " orphan-of=42 epoch=1 at=2026-10-15T00:00:00Z\n"), true},
 		{"foreign newer owner", []byte("pid=50 host=other label=unrelated epoch=1 at=2026-10-15T00:00:00Z\n"), true},

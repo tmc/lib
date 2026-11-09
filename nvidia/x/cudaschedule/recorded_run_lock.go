@@ -16,7 +16,7 @@ import (
 
 // This pin selects the reviewed permanent-guard script, not an equivalent
 // command name. Historical scripts and receipts keep their original pins.
-const recordedLockDigest = "8d5631e77079fbbc94ef71c567257316c0568e6933c9dd4e2c1d81d7474c8276"
+const recordedLockDigest = "3eee4b878c5473ff72815371241cb1d48659e60448c84e57a110f9fbf2c9ab7c"
 
 type recordedLeaseOwner struct {
 	pid         int
@@ -24,6 +24,7 @@ type recordedLeaseOwner struct {
 	label       string
 	token       string
 	orphanOf    int
+	pgid        int
 	expected    int64
 	limit       int64
 	limitSource string
@@ -109,6 +110,11 @@ func recordedOwner(body []byte) (recordedLeaseOwner, error) {
 				return owner, fmt.Errorf("recorded helper: invalid owner limit source")
 			}
 			owner.limitSource = value
+		case "pgid":
+			owner.pgid, err = strconv.Atoi(value)
+			if err != nil || owner.pgid <= 0 || strconv.Itoa(owner.pgid) != value {
+				return owner, fmt.Errorf("recorded helper: invalid owner pgid")
+			}
 		case "orphan-of":
 			owner.orphanOf, err = strconv.Atoi(value)
 			if err != nil || owner.orphanOf <= 1 {

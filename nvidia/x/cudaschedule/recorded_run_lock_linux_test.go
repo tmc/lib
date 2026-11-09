@@ -26,7 +26,7 @@ func TestRecordedGuardLinuxOwnerReader(t *testing.T) {
 	config.LockDirectory = t.TempDir()
 	config.Label = "actual process token=label-text"
 	token := short + "-" + strconv.Itoa(holder.PID) + "-1-12"
-	body := recordedScriptFixture(holder.PID, short, config.Label, token, "lane=short expect=1 limit=3 limit_src=explicit")
+	body := recordedScriptFixture(holder.PID, short, config.Label, token, "lane=short expect=1 limit=3 limit_src=explicit pgid="+strconv.Itoa(holder.PID))
 	path := filepath.Join(config.LockDirectory, "owner")
 	if err := os.WriteFile(path, body, 0600); err != nil {
 		t.Fatal(err)
