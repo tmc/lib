@@ -68,9 +68,24 @@ func TestServeSpecNgramGreedyParity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := backend.step.setScaleLogits(true); err != nil {
-			backend.Close()
-			t.Fatal(err)
+		if backend.step.fp8 {
+			if err := backend.step.setScaleLogits(true); err != nil {
+				backend.Close()
+				t.Fatal(err)
+			}
+			// Scaling changes the captured FP8 epilogue, so restore the
+			// startup decode frontier before asserting graph replay.
+			if err := backend.step.dev.WithContext(func() error {
+				for _, shape := range fp8DecodeWarmShapes() {
+					if _, err := backend.step.graph(shape); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				backend.Close()
+				t.Fatal(err)
+			}
 		}
 		if err := backend.setSettings(manager); err != nil {
 			backend.Close()

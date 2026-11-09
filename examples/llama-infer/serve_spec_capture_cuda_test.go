@@ -31,13 +31,15 @@ func (b *specParityBackend) DecodeBatch(ctx context.Context, states []*continuou
 	logits := make([]float32, count*vocab)
 	// The test enables scaling before generation; this call is a no-op and
 	// also keeps FP8 diagnostic reads on the same scale as device argmax.
-	if !b.step.scaleLogits {
-		result.Err = fmt.Errorf("parity logit scaling was not enabled before generation")
-		return results
-	}
-	if err := b.step.setScaleLogits(true); err != nil {
-		result.Err = err
-		return results
+	if b.step.fp8 {
+		if !b.step.scaleLogits {
+			result.Err = fmt.Errorf("parity logit scaling was not enabled before generation")
+			return results
+		}
+		if err := b.step.setScaleLogits(true); err != nil {
+			result.Err = err
+			return results
+		}
 	}
 	if err := b.step.dev.WithContext(func() error { return b.step.logits.Slice(0, len(logits)).CopyToHost(logits) }); err != nil {
 		result.Err = err
