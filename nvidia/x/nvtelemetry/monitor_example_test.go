@@ -61,9 +61,8 @@ func ExampleMonitor_Window() {
 
 func ExampleStable() {
 	arm := func(sm uint32) nvtelemetry.SpanWindow {
-		m := nvtelemetry.NewMonitor(l4{sm: sm}, nvtelemetry.MonitorConfig{Clock: nvtelemetry.NewFakeClock(0, 0), Period: time.Minute})
-		defer m.Close()
-		return m.Window(0, 1)
+		// These summaries stand for measured arm windows with five readings.
+		return nvtelemetry.SpanWindow{Samples: 5, Coverage: 1, SMClockMHz: nvtelemetry.FieldSummary{Samples: 5, Min: uint64(sm), Max: uint64(sm), Mean: float64(sm)}}
 	}
 	// ABBA: arm B ran 3% slower clocks than arm A.
 	a, b := arm(2040), arm(1980)

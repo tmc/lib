@@ -38,7 +38,7 @@ type ABBASummary struct {
 	ZeroFallback        bool
 	AllTokensMatch      bool
 	// ClocksChecked reports that every arm carried GPU telemetry, and
-	// ClockDrift is nvtelemetry.Stable's verdict on their mean SM clocks:
+	// ClockDrift is nvtelemetry.Stable's verdict on their clock evidence:
 	// empty when they agree within DefaultClockTolerance.
 	ClocksChecked bool
 	ClockDrift    string
@@ -82,9 +82,9 @@ func SummarizeStepDurations(steps []time.Duration) (min, median, mean, max time.
 // preregistered retain criteria: at least 10 pairs, >= 9/10 pair wins for the
 // candidate (one-sided sign test p <= 11/1024 < 0.05 at n=10), >= 5% median
 // TPOT improvement, zero fallbacks in either arm, and matching tokens across
-// all pairs. When the pairs carry GPU telemetry, the arms' mean SM clocks
-// must also agree ([nvtelemetry.Stable]): arms whose clocks differ differ
-// by clocks before code. Telemetry on some arms and not others is an error.
+// all pairs. When the pairs carry GPU telemetry, every arm must meet the
+// evidence floors and observed SM clock extrema must agree ([nvtelemetry.Stable]).
+// Telemetry on some arms and not others is an error.
 func EvaluateABBAPairs(pairs []ABBAPair) (ABBASummary, error) {
 	if len(pairs) == 0 {
 		return ABBASummary{}, errors.New("empty ABBA pairs")

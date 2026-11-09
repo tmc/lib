@@ -555,61 +555,80 @@ func ClocksEventReasonNames(mask uint64) []string {
 // default.
 const DefaultClockTolerance = 0.02
 
-// A ClockDriftError reports windows whose mean SM clocks differ by more
-// than the tolerance, or a window with no SM clock to compare.
+// A ClockDriftError reports insufficient clock evidence, limiting clock
+// event reasons, or observed SM clock extrema outside the tolerance.
 type ClockDriftError struct {
-	Low, High       int // indexes of the windows with the lowest and highest mean
+	Low, High       int // indexes of the windows with the lowest minimum and highest maximum
 	LowMHz, HighMHz float64
 	Spread          float64 // (HighMHz - LowMHz) / LowMHz
 	Tolerance       float64
 
 	// Unavailable is set, with Low the window's index, when a window has
-	// no SM clock reading.
+	// missing or unqualified clock evidence.
 	Unavailable string
 }
 
 func (e *ClockDriftError) Error() string {
 	if e.Unavailable != "" {
-		return fmt.Sprintf("window %d has no sm clock: %s", e.Low, e.Unavailable)
+		return fmt.Sprintf("window %d has unusable clock evidence: %s", e.Low, e.Unavailable)
 	}
 	return fmt.Sprintf("sm clock spread %.2f%% exceeds %.2f%%: window %d at %.0f MHz, window %d at %.0f MHz",
 		100*e.Spread, 100*e.Tolerance, e.Low, e.LowMHz, e.High, e.HighMHz)
 }
 
-// Stable reports whether the windows' mean SM clocks agree within
-// tolerance, a fraction of the lowest mean. A tolerance of zero means
-// DefaultClockTolerance. Use it in A/B harnesses: two arms whose clocks
-// differ by more than the tolerance differ by clocks before code. It
-// returns a *ClockDriftError when they do not agree or a window has no
-// SM clock.
+// Stable reports whether observed SM clock extrema agree within tolerance,
+// a fraction of the lowest reading. Zero tolerance means DefaultClockTolerance.
+// Each window needs at least five samples and five finite positive SM readings,
+// at least 80% effective coverage (window Coverage times the fraction of samples
+// holding SM readings), and available clock event reasons with no active bits.
+// All nonzero masks, including idle, application-clock settings and unknown
+// bits, are conservatively refused. Missing, sparse, idle or throttled evidence does
+// not establish a clock-qualified A/B comparison. A failure is a *ClockDriftError.
 func Stable(windows []SpanWindow, tolerance float64) error {
 	if tolerance == 0 {
 		tolerance = DefaultClockTolerance
 	}
+	missing := func(i int, reason string) error {
+		return &ClockDriftError{Low: i, Tolerance: tolerance, Unavailable: reason}
+	}
+	if math.IsNaN(tolerance) || math.IsInf(tolerance, 0) || tolerance < 0 {
+		return missing(0, "invalid_clock_tolerance")
+	}
+	if len(windows) == 0 {
+		return missing(0, ReasonNoSamples)
+	}
 	e := &ClockDriftError{Tolerance: tolerance, LowMHz: math.Inf(1), HighMHz: math.Inf(-1)}
 	for i, w := range windows {
 		c := w.SMClockMHz
-		if w.Unavailable != "" || c.Samples == 0 {
-			reason := w.Unavailable
-			if reason == "" {
-				reason = c.Unavailable
-			}
-			return &ClockDriftError{Low: i, Tolerance: tolerance, Unavailable: reason}
+		if w.Unavailable != "" {
+			return missing(i, w.Unavailable)
 		}
-		if c.Mean < e.LowMHz {
-			e.Low, e.LowMHz = i, c.Mean
+		if c.Samples == 0 {
+			return missing(i, "no_sm_clock_samples")
 		}
-		if c.Mean > e.HighMHz {
-			e.High, e.HighMHz = i, c.Mean
+		if w.Samples < 5 || c.Samples < 5 || c.Samples > w.Samples {
+			return missing(i, fmt.Sprintf("insufficient_clock_samples: window=%d sm=%d minimum=5", w.Samples, c.Samples))
 		}
-	}
-	if len(windows) < 2 {
-		return nil
+		if math.IsNaN(w.Coverage) || math.IsInf(w.Coverage, 0) || w.Coverage > 1 || w.Coverage*float64(c.Samples)/float64(w.Samples) < 0.8 {
+			return missing(i, fmt.Sprintf("insufficient_clock_coverage: window=%g sm_fraction=%g effective=%g minimum=0.8", w.Coverage, float64(c.Samples)/float64(w.Samples), w.Coverage*float64(c.Samples)/float64(w.Samples)))
+		}
+		if c.Unavailable != "" || math.IsNaN(c.Mean) || math.IsInf(c.Mean, 0) || c.Mean <= 0 || c.Min == 0 || c.Min > c.Max || c.Mean < float64(c.Min) || c.Mean > float64(c.Max) {
+			return missing(i, "invalid_sm_clock_reading")
+		}
+		if !w.ClocksEventReasons.OK() {
+			return missing(i, "clock_event_reasons_unavailable: "+w.ClocksEventReasons.Unavailable)
+		}
+		if w.ClocksEventReasons.Value != 0 {
+			return missing(i, "clock_event_reasons: "+strings.Join(ClocksEventReasonNames(w.ClocksEventReasons.Value), ","))
+		}
+		if float64(c.Min) < e.LowMHz {
+			e.Low, e.LowMHz = i, float64(c.Min)
+		}
+		if float64(c.Max) > e.HighMHz {
+			e.High, e.HighMHz = i, float64(c.Max)
+		}
 	}
 	e.Spread = (e.HighMHz - e.LowMHz) / e.LowMHz
-	if e.LowMHz == 0 && e.HighMHz == 0 {
-		e.Spread = 0
-	}
 	if e.Spread > tolerance {
 		return e
 	}

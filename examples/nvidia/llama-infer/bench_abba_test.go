@@ -341,7 +341,7 @@ func TestEvaluateABBAPairs(t *testing.T) {
 // telemetry on some arms only is an error.
 func TestEvaluateABBAPairsClocks(t *testing.T) {
 	window := func(mhz float64) *nvtelemetry.SpanWindow {
-		return &nvtelemetry.SpanWindow{Samples: 5, SMClockMHz: nvtelemetry.FieldSummary{Samples: 5, Min: uint64(mhz), Max: uint64(mhz), Mean: mhz}}
+		return &nvtelemetry.SpanWindow{Samples: 5, Coverage: 1, SMClockMHz: nvtelemetry.FieldSummary{Samples: 5, Min: uint64(mhz), Max: uint64(mhz), Mean: mhz}}
 	}
 	with := func(cand, base float64) []ABBAPair {
 		pairs := makeTenPairs(10, 80*time.Millisecond, 100*time.Millisecond)

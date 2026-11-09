@@ -462,7 +462,7 @@ func TestClocksEventReasonNames(t *testing.T) {
 }
 
 func clockWindow(mean float64) SpanWindow {
-	return SpanWindow{Samples: 1, SMClockMHz: FieldSummary{Samples: 1, Mean: mean}}
+	return SpanWindow{Samples: 5, Coverage: 1, SMClockMHz: FieldSummary{Samples: 5, Min: uint64(mean), Max: uint64(mean), Mean: mean}}
 }
 
 func TestStable(t *testing.T) {
