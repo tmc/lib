@@ -137,8 +137,16 @@ duration_ns
 duration_us
 dynamic_shared_bytes
 eclass_id
+egraph.fused_count
+egraph.fused_members
+egraph.plan_name
+egraph.plan_signature
+egraph.predicted_ns
+egraph.rewrite_count
+egraph.rewrites
 end_tick
 engine
+engine.path
 engine_version
 enode
 event_id
