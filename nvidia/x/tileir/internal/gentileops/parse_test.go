@@ -55,3 +55,40 @@ def CudaTile_OddOp : CudaTileCoreOpDef<"odd", "13.1", []> {
 		t.Fatalf("parseOps = %v, want an error naming CudaTile_OddOp", err)
 	}
 }
+
+// The trailing attributes in cuda-tile v13.5.0 Ops.td:2133,2350 have
+// commas in their descriptions. Those commas are not template separators.
+func TestParseTrailingArgumentVersion(t *testing.T) {
+	const src = `
+def CudaTile_ForOp : CudaTileControlFlowOpDef<"for", "13.1", []> {
+ let arguments = (ins
+  CudaTileArg<AnyType, "The step.", "13.1">:$step,
+  CudaTileArg<UnitAttr, "If present, use unsigned integer comparison for loop termination.", "13.2">:$unsignedCmp
+ );
+}
+def CudaTile_FToIOp : CudaTileArithOpDef<"ftoi", "13.1", []> {
+ let arguments = (ins
+  CudaTileArg<AnyType, "The input.", "13.1">:$from,
+  CudaTileArg<UnitAttr, "If present, use saturating conversion (clamp out-of-range values).", "13.4">:$saturating);
+}
+`
+	ops, err := parseOps([]byte(src), map[string]uint32{"CudaTile_ForOp": 0x29, "CudaTile_FToIOp": 0x2b})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		index         int
+		name, version string
+	}{{0, "unsignedCmp", "13.2"}, {1, "saturating", "13.4"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := ops[tc.index].Args
+			if len(args) != 2 {
+				t.Fatalf("arguments=%+v, want two", args)
+			}
+			got := args[len(args)-1]
+			if got.Name != tc.name || got.Version != tc.version || got.Kind != ArgUnitAttribute {
+				t.Fatalf("last argument=%+v, want %s UnitAttr since %s", got, tc.name, tc.version)
+			}
+		})
+	}
+}

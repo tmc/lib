@@ -177,3 +177,29 @@ func TestAuditNamesExist(t *testing.T) {
 		t.Fatal("checked no names; the test is vacuous")
 	}
 }
+
+func TestOpSpecTrailingArgumentVersions(t *testing.T) {
+	for _, tc := range []struct {
+		op, attribute string
+		since         BytecodeVersion
+	}{
+		{"cuda_tile.for", "unsignedCmp", BytecodeVersion{Major: 13, Minor: 2}},
+		{"cuda_tile.ftoi", "saturating", BytecodeVersion{Major: 13, Minor: 4}},
+	} {
+		t.Run(tc.op, func(t *testing.T) {
+			spec, ok := lookupOpSpec(tc.op)
+			if !ok {
+				t.Fatal("missing operation")
+			}
+			for _, attribute := range spec.Attributes {
+				if attribute.Name == tc.attribute {
+					if attribute.Since != tc.since {
+						t.Fatalf("%s since=%v, want %v", tc.attribute, attribute.Since, tc.since)
+					}
+					return
+				}
+			}
+			t.Fatalf("missing attribute %s", tc.attribute)
+		})
+	}
+}

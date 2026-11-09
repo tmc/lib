@@ -289,7 +289,23 @@ func splitTopLevel(s string) []string {
 	var res []string
 	depth := 0
 	start := 0
+	quoted, escaped := false, false
 	for i, r := range s {
+		if quoted {
+			switch {
+			case escaped:
+				escaped = false
+			case r == '\\':
+				escaped = true
+			case r == '"':
+				quoted = false
+			}
+			continue
+		}
+		if r == '"' {
+			quoted = true
+			continue
+		}
 		switch r {
 		case '<', '(', '[', '{':
 			depth++
