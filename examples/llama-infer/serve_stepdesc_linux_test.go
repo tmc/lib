@@ -3,11 +3,57 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
+
+// TestDescriptorTracingRefused checks that descriptor-driven serving refuses
+// a step built with in-kernel or request tracing, at startup and per step,
+// with an error that names the setting and what to change. Both refusals
+// come before any CUDA call, so the test needs no GPU.
+func TestDescriptorTracingRefused(t *testing.T) {
+	d := &stepdesc.Descriptor{Rows: []stepdesc.Row{{Token: 1}}, Outputs: []uint32{0}}
+	d.SetActive(0, 1)
+	tests := []struct {
+		name  string
+		step  *serveStep
+		want  error
+		names []string
+	}{
+		{"iket", &serveStep{iket: &serveIKET{}}, errDescIKET, []string{"LLAMA_SERVE_IKET=1", "LLAMA_SERVE_OTLP_OUT", "-serve-descriptors"}},
+		{"request trace", &serveStep{reqTrace: &serveRequestTrace{}}, errDescRequestTrace, []string{"-trace-requests", "-serve-descriptors"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b := &serveBackend{step: tt.step}
+			err := b.initDescriptors(serveDescriptorOptions{enabled: true}, "")
+			if !errors.Is(err, tt.want) {
+				t.Fatalf("initDescriptors = %v, want %v", err, tt.want)
+			}
+			if b.desc != nil {
+				t.Error("initDescriptors installed a planner although it refused")
+			}
+			for _, n := range tt.names {
+				if !strings.Contains(err.Error(), n) {
+					t.Errorf("startup error %q does not name %s", err, n)
+				}
+			}
+			if _, err := tt.step.runDescriptor(context.Background(), d); !errors.Is(err, tt.want) {
+				t.Errorf("runDescriptor = %v, want %v", err, tt.want)
+			}
+			// With descriptors off the same step starts as it did before.
+			off := &serveBackend{step: tt.step}
+			if err := off.initDescriptors(serveDescriptorOptions{}, ""); err != nil || off.desc != nil {
+				t.Errorf("initDescriptors with descriptors off = %v, planner %v", err, off.desc)
+			}
+		})
+	}
+}
 
 // TestServeDescRows checks that descriptor rows carry each row's packed
 // sequence, not one looked up by slot: rows 0 and 2 share slot 3 across a

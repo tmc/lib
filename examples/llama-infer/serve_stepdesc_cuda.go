@@ -15,19 +15,19 @@ import (
 // the executor reads neither the environment nor the profiler's state, and
 // it checks that d's graph key matches the rows' launch geometry.
 func (s *serveStep) runDescriptor(ctx context.Context, d *stepdesc.Descriptor) ([]int32, error) {
-	if d.Abort != 0 {
-		return nil, fmt.Errorf("serve step %d: aborted with cause %d", d.StepID, d.Abort)
-	}
 	// In-kernel tracing is compiled into the step's kernels and captured
-	// graphs, and its export reads the environment each step, so a
-	// descriptor-driven executor is built without it, and without request
-	// tracing. Every s.iket != nil and s.reqTrace != nil branch is then
-	// dead, which TestDescriptorStepBoundary relies on.
+	// graphs, and its export reads flags and the environment each step,
+	// so a descriptor-driven executor is built without it, and without
+	// request tracing. Every s.iket != nil and s.reqTrace != nil branch is
+	// then dead, which TestDescriptorStepBoundary relies on.
 	if s.iket != nil {
-		return nil, errors.New("serve step: descriptor-driven steps do not support in-kernel tracing")
+		return nil, fmt.Errorf("serve step: %w", errDescIKET)
 	}
 	if s.reqTrace != nil {
-		return nil, errors.New("serve step: descriptor-driven steps do not support request tracing")
+		return nil, fmt.Errorf("serve step: %w", errDescRequestTrace)
+	}
+	if d.Abort != 0 {
+		return nil, fmt.Errorf("serve step %d: aborted with cause %d", d.StepID, d.Abort)
 	}
 	if d.Flags&stepdesc.Trace != 0 {
 		return nil, fmt.Errorf("serve step %d: descriptor asks for in-kernel tracing", d.StepID)
@@ -44,6 +44,24 @@ func (s *serveStep) runDescriptor(ctx context.Context, d *stepdesc.Descriptor) (
 		outputs[i] = int(o)
 	}
 	return s.runWith(ctx, rows, outputs, nil, serveStepControlOf(d))
+}
+
+// Errors for tracing that descriptor-driven steps cannot run with.
+var (
+	errDescIKET         = errors.New("-serve-descriptors cannot run with in-kernel tracing, which LLAMA_SERVE_IKET=1, LLAMA_SERVE_IKET_OTLP_OUT or LLAMA_SERVE_OTLP_OUT turns on: unset them or drop -serve-descriptors")
+	errDescRequestTrace = errors.New("-serve-descriptors cannot run with request tracing, which -trace-requests turns on: drop one of the two flags")
+)
+
+// descTracing returns an error naming the tracing s was built with that
+// descriptor-driven steps cannot run with, or nil if there is none.
+func (s *serveStep) descTracing() error {
+	switch {
+	case s.iket != nil:
+		return errDescIKET
+	case s.reqTrace != nil:
+		return errDescRequestTrace
+	}
+	return nil
 }
 
 // serveDescRows returns rows as descriptor rows. Each row's Seq is the

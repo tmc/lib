@@ -19,8 +19,8 @@ func (b *serveBackend) initDescriptors(opts serveDescriptorOptions, modelPath st
 	if !opts.enabled {
 		return nil
 	}
-	if b.step.iket != nil || b.step.reqTrace != nil {
-		return errors.New("serve descriptors: in-kernel and request tracing are not supported with descriptor-driven steps")
+	if err := b.step.descTracing(); err != nil {
+		return fmt.Errorf("serve descriptors: %w", err)
 	}
 	p := &serveDescPlanner{
 		eager: b.step.eager, trace: b.step.iket != nil,
