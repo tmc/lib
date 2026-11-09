@@ -20,8 +20,11 @@ import (
 //     triggerMode (60 bytes).
 //   - All other ten parameter structs are byte-identical across all versions.
 //
-// 130200 retains its historical generated-header witness.
-var qualified = []uint32{24, 26, 28, 130001, 130101, 130200, 130202, 130301, 130400}
+// 130200 retains its historical generated-header witness. 130500's witness is
+// the CUDA 13.5.0 redistributable header (cuda_cupti 13.5.25, pinned in
+// cuda-headers), not a host install: cupti_pmsampling.h is byte-identical to
+// 130400's.
+var qualified = []uint32{24, 26, 28, 130001, 130101, 130200, 130202, 130301, 130400, 130500}
 
 // Admission is exact. Runtime 130401 retains historical source admission
 // with layout 130400; this is not fresh physical qualification.

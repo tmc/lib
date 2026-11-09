@@ -17,6 +17,9 @@ import "fmt"
 // graph allocation identity, forward and reversed graph kernel association,
 // host pass budget) passed against CUPTI 130400 as they do against 130202.
 //
+// 130500 qualifies its layout on header identity only; kernel replay has no
+// runtime evidence for it and stays refused.
+//
 // Admission is exact. Runtime 130401 retains historical source admission
 // with layout 130400; this is not fresh physical qualification.
 func ReplayModeSupport(version uint32, mode ReplayMode) error {

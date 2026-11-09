@@ -26,6 +26,7 @@ func TestLayoutShapes(t *testing.T) {
 		{version: 130202, qualified: true, singlePass: true, scoped: true},
 		{version: 130301, qualified: true, singlePass: true, scoped: true},
 		{version: 130400, qualified: true, singlePass: true, scoped: true},
+		{version: 130500, qualified: true, singlePass: true, scoped: true},
 		{version: 0},
 		{version: 20},
 		{version: 25},
@@ -38,7 +39,7 @@ func TestLayoutShapes(t *testing.T) {
 		{version: 130201},
 		{version: 130300},
 		{version: 130401, qualified: true, singlePass: true, scoped: true},
-		{version: 130500},
+		{version: 130600},
 		{version: 140000},
 	} {
 		if got := qualifiedLayout(tt.version); got != tt.qualified {

@@ -10,7 +10,10 @@ import "github.com/tmc/lib/nvidia/internal/cuptiversion"
 // 130400: cupti_pcsampling.h is byte-identical in all eight, the same 32144
 // bytes with md5 ea3daa87f34f. Identical bytes mean identical structures, which
 // is a stronger witness than a field-by-field comparison. 130200 retains
-// its historical generated-header witness.
+// its historical generated-header witness. 130500's witness is the CUDA 13.5.0
+// redistributable header (cuda_cupti 13.5.25, pinned in cuda-headers), not a
+// host install: the same
+// bytes and md5.
 //
 // That md5 is a witness for cupti_pcsampling.h and for nothing else. The
 // sibling header next door is the counterexample: cupti_profiler_host.h, in the
@@ -20,7 +23,7 @@ import "github.com/tmc/lib/nvidia/internal/cuptiversion"
 // Admission is exact. Runtime 130401 retains historical source admission
 // with layout 130400; this is not fresh physical qualification.
 func qualifiedSamplingVersion(v uint32) bool {
-	_, ok := cuptiversion.AdmittedLayout(v, 130001, 130101, 130200, 130202, 130301, 130400)
+	_, ok := cuptiversion.AdmittedLayout(v, 130001, 130101, 130200, 130202, 130301, 130400, 130500)
 	return ok
 }
 
@@ -38,6 +41,6 @@ func qualifiedSamplingVersion(v uint32) bool {
 // through the sampling path. Admitting one means measuring a run, not reading
 // the header again.
 func qualifiedQueryVersion(v uint32) bool {
-	_, ok := cuptiversion.AdmittedLayout(v, 24, 26, 28, 130001, 130101, 130200, 130202, 130301, 130400)
+	_, ok := cuptiversion.AdmittedLayout(v, 24, 26, 28, 130001, 130101, 130200, 130202, 130301, 130400, 130500)
 	return ok
 }

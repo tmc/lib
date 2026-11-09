@@ -156,7 +156,7 @@ func TestSamplingControlVersionGate(t *testing.T) {
 }
 
 func TestEnableRejectsUnadmittedVersion(t *testing.T) {
-	for _, v := range []uint32{0, 28, 130002, 130003, 130100, 130201, 130402, 130500, 139999, 140000} {
+	for _, v := range []uint32{0, 28, 130002, 130003, 130100, 130201, 130402, 130600, 139999, 140000} {
 		api := samplingControlAPI{
 			version: func() (uint32, error) { return v, nil },
 			device:  func(driver.Context) (uint32, error) { t.Fatal("device before admission"); return 0, nil },

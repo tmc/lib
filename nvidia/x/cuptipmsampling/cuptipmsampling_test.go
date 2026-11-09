@@ -21,12 +21,13 @@ func TestVersionQualification(t *testing.T) {
 		{name: "CUDA 13.2 runtime version", version: 130202, want: true},
 		{name: "CUDA 13.3 API version", version: 130301, want: true},
 		{name: "CUDA 13.4 API version", version: 130400, want: true},
+		{name: "CUDA 13.5 API version", version: 130500, want: true},
 		{name: "zero version", version: 0, want: false},
 		{name: "CUDA 12.2 API version", version: 20, want: false},
 		{name: "CUDA 13.4 L4 runtime version", version: 130401, want: true},
 		{name: "unmeasured 130100 uses an earlier layout", version: 130100, want: false},
 		{name: "unmeasured 130201 uses an earlier layout", version: 130201, want: false},
-		{name: "unmeasured 130500 uses an earlier layout", version: 130500, want: false},
+		{name: "unmeasured 130600 uses an earlier layout", version: 130600, want: false},
 		{name: "unmeasured CUDA 14", version: 140000, want: false},
 	}
 

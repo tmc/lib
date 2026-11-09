@@ -23,6 +23,7 @@ func TestQualifiedVersions(t *testing.T) {
 		{130301, true, true},
 		{130200, true, true},
 		{130400, true, true},
+		{130500, true, true},
 		{0, false, false},
 		{20, false, false},
 		{120901, false, false},
@@ -37,7 +38,7 @@ func TestQualifiedVersions(t *testing.T) {
 		{130201, false, false},
 		{130300, false, false},
 		{130401, true, true},
-		{130500, false, false},
+		{130600, false, false},
 		{139999, false, false},
 	} {
 		if got := qualifiedSamplingVersion(tt.version); got != tt.sampling {
@@ -51,7 +52,7 @@ func TestQualifiedVersions(t *testing.T) {
 
 // An unwitnessed version must be refused before any native configuration call.
 func TestPublicStartRejectsUnwitnessedVersions(t *testing.T) {
-	for _, version := range []uint32{0, 27, 28, 120901, 130000, 130002, 130100, 130201, 130500, 139999, 140000} {
+	for _, version := range []uint32{0, 27, 28, 120901, 130000, 130002, 130100, 130201, 130600, 139999, 140000} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			api := samplingControlAPI{
 				device:  func(driver.Context) (uint32, error) { return 0, nil },
