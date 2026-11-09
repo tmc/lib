@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/tensorparallel"
 )
 
@@ -120,7 +120,7 @@ func TestTPMegakernelLlama8BMultiLayer(t *testing.T) {
 			TP:          tp,
 			Fusion:      tensorparallel.FuseMultimem,
 			Target:      "sm_90a",
-			BarrierMode: hopper.SysBarrierMultimem,
+			BarrierMode: cudalower.SysBarrierMultimem,
 		})
 		if err != nil {
 			t.Fatalf("TP=%d newTPMegakernelGroup: %v", tp, err)

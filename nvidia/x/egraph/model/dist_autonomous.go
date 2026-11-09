@@ -19,7 +19,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
 	"github.com/tmc/lib/nvidia/x/egraph"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/qualify"
 	"github.com/tmc/lib/nvidia/x/nvl72"
 )
@@ -45,8 +45,8 @@ type TopologyBeamConfig struct {
 	ComputeRoot  egraph.Id
 	DistGraph    *egraph.EGraph
 	DistRoot     egraph.Id
-	OutDType     hopper.DType
-	CostConfig   hopper.CostConfig
+	OutDType     cudalower.DType
+	CostConfig   cudalower.CostConfig
 	DistParams   nvl72.DistFusionCostParams
 	BeamWidth    int
 	EvalEnv      map[string][]nvl72.DistMatrix
@@ -155,7 +155,7 @@ func SearchTopologyAwareBeam(cfg TopologyBeamConfig) ([]TopologyBeamCandidate, e
 	}
 	outDType := cfg.OutDType
 	if outDType == 0 {
-		outDType = hopper.BF16
+		outDType = cudalower.BF16
 	}
 
 	// Resolve or synthesize the distributed collective e-graph.
@@ -310,7 +310,7 @@ func SearchTopologyAwareBeam(cfg TopologyBeamConfig) ([]TopologyBeamCandidate, e
 	}
 
 	// Extract structural compute candidates when ComputeGraph is provided and
-	// contains hopper operators.
+	// contains cudalower operators.
 	var computeBeam []qualify.StructuralBeamCandidate
 	if cfg.ComputeGraph != nil && !graphHasDistOps(cfg.ComputeGraph) {
 		normCostCfg, cErr := cfg.CostConfig.Norm()
@@ -836,7 +836,7 @@ type DistAutonomousRequest struct {
 	ComputeRoot  egraph.Id
 	DistGraph    *egraph.EGraph
 	DistRoot     egraph.Id
-	OutDType     hopper.DType
+	OutDType     cudalower.DType
 
 	EvalEnv    map[string][]nvl72.DistMatrix
 	EvalConfig nvl72.DistEvalConfig
@@ -971,7 +971,7 @@ func RunDistAutonomousPipeline(
 	}
 
 	// Step 2: Topology-Aware Joint Compute+Collective Beam Search.
-	costCfg := hopper.CostConfig{
+	costCfg := cudalower.CostConfig{
 		Device: cfg.Device,
 		SMs:    cfg.DeviceSMs,
 	}

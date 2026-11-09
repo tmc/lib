@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudatmem"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // Blackwell Tensor Memory (TMEM) hardware capacity constants per SM.
@@ -662,11 +662,11 @@ func (p *TMEMMegakernelPlan) PTXPreview() string {
 	return b.String()
 }
 
-// ToHopperMegakernel lowers p into a persistent multi-stage [*hopper.Megakernel]
+// ToHopperMegakernel lowers p into a persistent multi-stage [*cudalower.Megakernel]
 // fusing layer L's post-attention FFN (o_proj, residual RMSNorm, gate/up
 // SwiGLU, down_proj, inter-layer bridge RMSNorm) with layer (L+1)'s QKV
 // projection across the cross-layer boundary.
-func (p *TMEMMegakernelPlan) ToHopperMegakernel() (*hopper.Megakernel, error) {
+func (p *TMEMMegakernelPlan) ToHopperMegakernel() (*cudalower.Megakernel, error) {
 	if p == nil {
 		return nil, fmt.Errorf("tcgen05 tmem megakernel: nil plan")
 	}
@@ -682,39 +682,39 @@ func (p *TMEMMegakernelPlan) ToHopperMegakernel() (*hopper.Megakernel, error) {
 	inter := max((p.Spec.IntermediateDim+255)/256*256, 256)
 	const eps = 1e-5
 
-	bPost := hopper.NewBuilder()
-	attn := bPost.Input("attn", hopper.BF16, m, qDim)
-	x := bPost.Input("x", hopper.F32, m, h)
-	wo := bPost.Input("w_o", hopper.BF16, h, qDim)
-	hid := bPost.Map(hopper.MustLambda("(add $0 $1)"), bPost.MatMul(attn, wo), x)
-	ffnNorm := bPost.Cast(hopper.BF16, bPost.RMSNorm(hid, bPost.Input("ffn_norm", hopper.F32, h), h, eps))
-	act := bPost.SwiGLU(bPost.MatMul(ffnNorm, bPost.Input("w_gu", hopper.BF16, 2*inter, h)))
-	down := bPost.Map(hopper.MustLambda("(add $0 $1)"), bPost.MatMul(act, bPost.Input("w_down", hopper.BF16, h, inter)), hid)
-	xnOut := bPost.Cast(hopper.BF16, bPost.RMSNorm(down, bPost.Input("next_norm", hopper.F32, h), h, eps))
+	bPost := cudalower.NewBuilder()
+	attn := bPost.Input("attn", cudalower.BF16, m, qDim)
+	x := bPost.Input("x", cudalower.F32, m, h)
+	wo := bPost.Input("w_o", cudalower.BF16, h, qDim)
+	hid := bPost.Map(cudalower.MustLambda("(add $0 $1)"), bPost.MatMul(attn, wo), x)
+	ffnNorm := bPost.Cast(cudalower.BF16, bPost.RMSNorm(hid, bPost.Input("ffn_norm", cudalower.F32, h), h, eps))
+	act := bPost.SwiGLU(bPost.MatMul(ffnNorm, bPost.Input("w_gu", cudalower.BF16, 2*inter, h)))
+	down := bPost.Map(cudalower.MustLambda("(add $0 $1)"), bPost.MatMul(act, bPost.Input("w_down", cudalower.BF16, h, inter)), hid)
+	xnOut := bPost.Cast(cudalower.BF16, bPost.RMSNorm(down, bPost.Input("next_norm", cudalower.F32, h), h, eps))
 
-	postExpr, err := hopper.Optimize(bPost.G, xnOut)
+	postExpr, err := cudalower.Optimize(bPost.G, xnOut)
 	if err != nil {
 		return nil, fmt.Errorf("tcgen05 tmem megakernel %s: optimize post: %w", p.Name, err)
 	}
-	postPlan, err := hopper.Compile(postExpr, "l0_tmem_post", hopper.BF16)
+	postPlan, err := cudalower.Compile(postExpr, "l0_tmem_post", cudalower.BF16)
 	if err != nil {
 		return nil, fmt.Errorf("tcgen05 tmem megakernel %s: compile post: %w", p.Name, err)
 	}
 
-	bAttn := hopper.NewBuilder()
-	xnIn := bAttn.Input("xn", hopper.BF16, m, h)
-	wqkv := bAttn.Input("w_qkv", hopper.BF16, qDim+2*kvDim, h)
+	bAttn := cudalower.NewBuilder()
+	xnIn := bAttn.Input("xn", cudalower.BF16, m, h)
+	wqkv := bAttn.Input("w_qkv", cudalower.BF16, qDim+2*kvDim, h)
 	qkv := bAttn.MatMul(xnIn, wqkv)
-	attnExpr, err := hopper.Optimize(bAttn.G, qkv)
+	attnExpr, err := cudalower.Optimize(bAttn.G, qkv)
 	if err != nil {
 		return nil, fmt.Errorf("tcgen05 tmem megakernel %s: optimize next qkv: %w", p.Name, err)
 	}
-	nextAttnIn, err := hopper.Compile(attnExpr, "l1_tmem_qkv", hopper.F32)
+	nextAttnIn, err := cudalower.Compile(attnExpr, "l1_tmem_qkv", cudalower.F32)
 	if err != nil {
 		return nil, fmt.Errorf("tcgen05 tmem megakernel %s: compile next qkv: %w", p.Name, err)
 	}
 
-	_, mega, err := hopper.BuildCrossLayerMegakernel(postPlan, nextAttnIn, hopper.CrossLayerGlue{
+	_, mega, err := cudalower.BuildCrossLayerMegakernel(postPlan, nextAttnIn, cudalower.CrossLayerGlue{
 		Name:               p.Name,
 		LayerLPrefix:       "l0_",
 		LayerNextPrefix:    "l1_",
@@ -722,7 +722,7 @@ func (p *TMEMMegakernelPlan) ToHopperMegakernel() (*hopper.Megakernel, error) {
 		RetainBridgeOutput: true,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("tcgen05 tmem megakernel %s: build hopper megakernel: %w", p.Name, err)
+		return nil, fmt.Errorf("tcgen05 tmem megakernel %s: build cudalower megakernel: %w", p.Name, err)
 	}
 	return &mega, nil
 }

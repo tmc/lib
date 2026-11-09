@@ -26,7 +26,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
 	"github.com/tmc/lib/nvidia/x/cudaroofline"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/qualify"
 )
 
@@ -80,8 +80,8 @@ const egraphIKETMaxSpans = 32000
 const egraphIKETMaxCardinality = 64
 
 // egraphIKETLaunchNs is the per-launch overhead the e-graph cost model adds
-// to every kernel: hopper.CostConfig's default of 2000 ns
-// (nvidia/x/egraph/hopper/cost.go), an assumed figure, not a measurement.
+// to every kernel: cudalower.CostConfig's default of 2000 ns
+// (nvidia/x/egraph/cudalower/cost.go), an assumed figure, not a measurement.
 // predictedNs takes it back out, since IKET times a kernel from its first
 // CTA's entry and sees no launch overhead.
 const egraphIKETLaunchNs = 2000
@@ -94,9 +94,9 @@ const egraphIKETOrderSlackNs = 2 * iket.DefaultGlobalTimerToleranceNs
 // An egraphIKET times every generated launch of the decode step with IKET
 // (-egraph-iket): one range per CTA, from thread 0's entry to the CTA's
 // last thread's exit. A kernel launched on its own records into the buffer
-// of its definition, eg_iket_prof[slot] ([hopper.AddIKETScope]); a
+// of its definition, eg_iket_prof[slot] ([cudalower.AddIKETScope]); a
 // megakernel records per-warp stage ranges into the buffer it takes as its
-// last argument ([hopper.Megakernel.TracedCUDA]).
+// last argument ([cudalower.Megakernel.TracedCUDA]).
 //
 // Each decode step is reset, run, and read back, then becomes a step span
 // with one layer span per layer and one kernel span per launch, and stage
@@ -110,9 +110,9 @@ type egraphIKET struct {
 	kernels []egraphIKETKernel // by slot, in source order
 	slots   map[string]int     // kernel name, without template arguments -> slot
 
-	cost    hopper.CostConfig
+	cost    cudalower.CostConfig
 	hasCost bool
-	sigs    map[*hopper.Plan]string
+	sigs    map[*cudalower.Plan]string
 
 	// Set by alloc.
 	launches []egraphStepLaunch
@@ -241,12 +241,12 @@ type egraphStepLaunch struct {
 }
 
 func newEgraphIKET(p cudadevicetable.Profile, delay egraphIKETDelay) *egraphIKET {
-	ik := &egraphIKET{delay: delay, profile: p, slots: make(map[string]int), sigs: make(map[*hopper.Plan]string), rate: 1,
+	ik := &egraphIKET{delay: delay, profile: p, slots: make(map[string]int), sigs: make(map[*cudalower.Plan]string), rate: 1,
 		tracing: egraphTracing{Mode: cudaotlp.TraceModeIKETStage, Stages: true}}
 	for _, dev := range []string{p.Product, "NVIDIA " + p.Product} {
 		ceil, err := cudaroofline.LookupDeviceCeiling(dev, cudaroofline.DeviceResident)
 		if err == nil {
-			ik.cost = hopper.CostConfig{Device: dev, Ceiling: ceil, SMs: int(p.SMs.Value), LaunchNs: egraphIKETLaunchNs}
+			ik.cost = cudalower.CostConfig{Device: dev, Ceiling: ceil, SMs: int(p.SMs.Value), LaunchNs: egraphIKETLaunchNs}
 			ik.hasCost = true
 			break
 		}
@@ -308,7 +308,7 @@ func (eg *egraphDecoder) decodeKernels() ([]string, error) {
 
 // assign gives each of eg's decode kernels a slot and returns the scopes
 // AddIKETScope instruments them with.
-func (ik *egraphIKET) assign(eg *egraphDecoder) (map[string]hopper.IKETScope, error) {
+func (ik *egraphIKET) assign(eg *egraphDecoder) (map[string]cudalower.IKETScope, error) {
 	names, err := eg.decodeKernels()
 	if err != nil {
 		return nil, err
@@ -320,7 +320,7 @@ func (ik *egraphIKET) assign(eg *egraphDecoder) (map[string]hopper.IKETScope, er
 	old := ik.kernels
 	ik.kernels = nil
 	clear(ik.slots)
-	scopes := make(map[string]hopper.IKETScope, len(names))
+	scopes := make(map[string]cudalower.IKETScope, len(names))
 	for i, n := range names {
 		k := egraphIKETKernel{name: n}
 		if i < len(old) && old[i].name == n {
@@ -328,7 +328,7 @@ func (ik *egraphIKET) assign(eg *egraphDecoder) (map[string]hopper.IKETScope, er
 		}
 		ik.kernels = append(ik.kernels, k)
 		ik.slots[baseName(n)] = i
-		sc := hopper.IKETScope{Slot: i}
+		sc := cudalower.IKETScope{Slot: i}
 		if ik.delay.Ns > 0 && ik.delay.Kernel == i {
 			sc.DelayNs = ik.delay.Ns
 		}
@@ -372,7 +372,7 @@ func (ik *egraphIKET) bindLaunches(eg *egraphDecoder) error {
 			return fmt.Errorf("e-graph iket: %w", err)
 		}
 		if _, ok := ik.sigs[l.plan]; l.plan != nil && !ok {
-			var mp *hopper.Megakernel
+			var mp *cudalower.Megakernel
 			if m, ok := eg.megas[l.plan]; ok {
 				mp = &m
 			}
@@ -641,7 +641,7 @@ func decodeKernelBuffer(raw []byte, slot int, k egraphIKETKernel) ([]egraphTimin
 	event := iketEventName(baseName(k.name))
 	tr, err := iket.Decode(raw, iket.LaunchInfo{
 		KernelName: baseName(k.name), Grid: grid, Block: [3]int{int(k.block[0]), int(k.block[1]), int(k.block[2])},
-		Names: map[uint16]string{hopper.IKETScopeEvent: event},
+		Names: map[uint16]string{cudalower.IKETScopeEvent: event},
 	})
 	if err != nil {
 		return nil, err
@@ -701,7 +701,7 @@ func decodeKernelBuffer(raw []byte, slot int, k egraphIKETKernel) ([]egraphTimin
 // A megakernel's buffer holds a range per warp of its grid, a million for
 // Llama-3.2-1B's head, so decodeMegaBuffer folds each into its stage's
 // timing as [iket.Ranges] reports it instead of decoding a [iket.Trace].
-func decodeMegaBuffer(raw []byte, m hopper.Megakernel) (egraphTiming, error) {
+func decodeMegaBuffer(raw []byte, m cudalower.Megakernel) (egraphTiming, error) {
 	info, err := m.IKETLaunchInfo()
 	if err != nil {
 		return egraphTiming{}, err
@@ -947,7 +947,7 @@ func (ik *egraphIKET) tickAttrs(attrs map[string]any, ns uint64) {
 
 // planAttrs sets attrs' e-graph provenance of plan p: its name, signature
 // and the rewrites that shaped it.
-func (ik *egraphIKET) planAttrs(attrs map[string]any, p *hopper.Plan) {
+func (ik *egraphIKET) planAttrs(attrs map[string]any, p *cudalower.Plan) {
 	attrs["egraph.plan_name"] = p.Name
 	attrs["egraph.plan_signature"] = ik.sigs[p]
 	rewrites := p.Rewrites
@@ -961,7 +961,7 @@ func (ik *egraphIKET) planAttrs(attrs map[string]any, p *hopper.Plan) {
 // kernelAttrs sets attrs' e-graph provenance of k: its e-class, e-node,
 // absorbed members and, when the device's ceiling is known, the cost
 // model's in-kernel time.
-func (ik *egraphIKET) kernelAttrs(attrs map[string]any, k hopper.PlanKernel) {
+func (ik *egraphIKET) kernelAttrs(attrs map[string]any, k cudalower.PlanKernel) {
 	attrs["eclass_id"] = int64(k.EClass)
 	attrs["enode"] = k.ChosenENode
 	members := k.FusedMembers
@@ -978,11 +978,11 @@ func (ik *egraphIKET) kernelAttrs(attrs map[string]any, k hopper.PlanKernel) {
 // predictedNs returns the cost model's time for k on ik's device without
 // its per-launch overhead, which IKET does not see, or false when the
 // device has no measured ceiling.
-func (ik *egraphIKET) predictedNs(k hopper.PlanKernel) (int64, bool) {
+func (ik *egraphIKET) predictedNs(k cudalower.PlanKernel) (int64, bool) {
 	if !ik.hasCost {
 		return 0, false
 	}
-	p := &hopper.Plan{Kernels: []hopper.PlanKernel{k}}
+	p := &cudalower.Plan{Kernels: []cudalower.PlanKernel{k}}
 	ns := p.EstimateNs(ik.cost) - ik.cost.LaunchNs
 	if ns <= 0 {
 		return 0, false
@@ -993,7 +993,7 @@ func (ik *egraphIKET) predictedNs(k hopper.PlanKernel) (int64, bool) {
 // megaNs returns the cost model's time for megakernel m: its stages' times
 // summed, as if they ran one after another, or false when the device has
 // no measured ceiling.
-func (ik *egraphIKET) megaNs(m hopper.Megakernel) (int64, bool) {
+func (ik *egraphIKET) megaNs(m cudalower.Megakernel) (int64, bool) {
 	var total int64
 	for _, st := range m.Stages {
 		ns, ok := ik.predictedNs(st.Kernel)

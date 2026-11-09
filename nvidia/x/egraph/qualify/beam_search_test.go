@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/egraph"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/pairedtiming"
 	"github.com/tmc/lib/nvidia/x/ptxasinfo"
 )
@@ -18,19 +18,19 @@ import (
 //	norm = RMSNorm(x, rms_w, K)
 //	h1   = Map(relu_bias, MatMul(Cast(BF16, norm), w1), b1)
 //	h2   = Map(residual_add, MatMul(Cast(BF16, h1), w2), x)
-func buildTransformerFFNGraph(m, k, n int) (*hopper.Builder, egraph.Id) {
-	b := hopper.NewBuilder()
-	x := b.Input("x", hopper.F32, m, k)
-	rmsW := b.Input("rms_w", hopper.F32, k)
-	w1 := b.Input("w1", hopper.BF16, n, k)
-	b1 := b.Input("b1", hopper.F32, n)
-	w2 := b.Input("w2", hopper.BF16, k, n)
+func buildTransformerFFNGraph(m, k, n int) (*cudalower.Builder, egraph.Id) {
+	b := cudalower.NewBuilder()
+	x := b.Input("x", cudalower.F32, m, k)
+	rmsW := b.Input("rms_w", cudalower.F32, k)
+	w1 := b.Input("w1", cudalower.BF16, n, k)
+	b1 := b.Input("b1", cudalower.F32, n)
+	w2 := b.Input("w2", cudalower.BF16, k, n)
 
 	norm := b.RMSNorm(x, rmsW, k, 1e-5)
-	mm1 := b.MatMul(b.Cast(hopper.BF16, norm), w1)
-	act := b.Map(hopper.MustLambda("(max (add $0 $1) 0)"), mm1, b1)
-	mm2 := b.MatMul(b.Cast(hopper.BF16, act), w2)
-	out := b.Map(hopper.MustLambda("(add $0 $1)"), mm2, x)
+	mm1 := b.MatMul(b.Cast(cudalower.BF16, norm), w1)
+	act := b.Map(cudalower.MustLambda("(max (add $0 $1) 0)"), mm1, b1)
+	mm2 := b.MatMul(b.Cast(cudalower.BF16, act), w2)
+	out := b.Map(cudalower.MustLambda("(add $0 $1)"), mm2, x)
 	return b, out
 }
 
@@ -46,9 +46,9 @@ func TestStructuralBeamExtraction(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b, root := buildTransformerFFNGraph(tc.m, tc.k, tc.n)
-			cfg := hopper.CostConfig{Device: "NVIDIA H200"}
+			cfg := cudalower.CostConfig{Device: "NVIDIA H200"}
 
-			beam, err := ExtractStructuralPlanBeam(b.G, root, "ffn_"+tc.name, hopper.F32, cfg, 8)
+			beam, err := ExtractStructuralPlanBeam(b.G, root, "ffn_"+tc.name, cudalower.F32, cfg, 8)
 			if err != nil {
 				t.Fatalf("ExtractStructuralPlanBeam: %v", err)
 			}
@@ -135,9 +135,9 @@ func TestStructuralBeamExtraction(t *testing.T) {
 
 func TestStructuralBeamProfileExpansionAndPTXASPruning(t *testing.T) {
 	b, root := buildTransformerFFNGraph(64, 128, 128)
-	cfg := hopper.CostConfig{Device: "NVIDIA H200"}
+	cfg := cudalower.CostConfig{Device: "NVIDIA H200"}
 
-	beam, err := ExtractStructuralPlanBeam(b.G, root, "ffn_pgo", hopper.F32, cfg, 4)
+	beam, err := ExtractStructuralPlanBeam(b.G, root, "ffn_pgo", cudalower.F32, cfg, 4)
 	if err != nil {
 		t.Fatalf("ExtractStructuralPlanBeam: %v", err)
 	}
@@ -261,9 +261,9 @@ func TestStructuralBeamProfileExpansionAndPTXASPruning(t *testing.T) {
 
 func TestStructuralBeamHoldoutTournamentSelection(t *testing.T) {
 	b, root := buildTransformerFFNGraph(4, 256, 256)
-	cfg := hopper.CostConfig{Device: "NVIDIA H200"}
+	cfg := cudalower.CostConfig{Device: "NVIDIA H200"}
 
-	beam, err := ExtractStructuralPlanBeam(b.G, root, "ffn_holdout", hopper.F32, cfg, 5)
+	beam, err := ExtractStructuralPlanBeam(b.G, root, "ffn_holdout", cudalower.F32, cfg, 5)
 	if err != nil {
 		t.Fatalf("ExtractStructuralPlanBeam: %v", err)
 	}

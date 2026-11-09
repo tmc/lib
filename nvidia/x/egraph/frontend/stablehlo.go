@@ -7,13 +7,13 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // A tensorType is a StableHLO ranked tensor type.
 type tensorType struct {
 	shape []int
-	dtype hopper.DType
+	dtype cudalower.DType
 }
 
 func (t tensorType) String() string {
@@ -22,7 +22,7 @@ func (t tensorType) String() string {
 	for _, d := range t.shape {
 		fmt.Fprintf(&b, "%dx", d)
 	}
-	b.WriteString(map[hopper.DType]string{hopper.F32: "f32", hopper.BF16: "bf16"}[t.dtype] + ">")
+	b.WriteString(map[cudalower.DType]string{cudalower.F32: "f32", cudalower.BF16: "bf16"}[t.dtype] + ">")
 	return b.String()
 }
 
@@ -36,9 +36,9 @@ func parseTensorType(s string) (tensorType, error) {
 	var t tensorType
 	switch parts[len(parts)-1] {
 	case "f32":
-		t.dtype = hopper.F32
+		t.dtype = cudalower.F32
 	case "bf16":
-		t.dtype = hopper.BF16
+		t.dtype = cudalower.BF16
 	default:
 		return t, fmt.Errorf("unsupported element type in %q", s)
 	}
@@ -115,14 +115,14 @@ func parseInts(s string) ([]int, error) {
 
 // parseFloatLiteral parses an MLIR float literal, including hexadecimal
 // bit patterns such as 0xFF800000.
-func parseFloatLiteral(s string, d hopper.DType) (float32, error) {
+func parseFloatLiteral(s string, d cudalower.DType) (float32, error) {
 	s = strings.TrimSpace(s)
 	if h, ok := strings.CutPrefix(strings.ToLower(s), "0x"); ok {
 		bits, err := strconv.ParseUint(h, 16, 32)
 		if err != nil {
 			return 0, fmt.Errorf("bad float literal %q", s)
 		}
-		if d == hopper.BF16 {
+		if d == cudalower.BF16 {
 			bits <<= 16
 		}
 		return math.Float32frombits(uint32(bits)), nil
@@ -496,8 +496,8 @@ func shloDot(l *lowerer, operands []shloVal, attrs []string, out tensorType) (va
 	if err != nil {
 		return value{}, err
 	}
-	if out.dtype == hopper.BF16 {
-		return l.convert(v, hopper.BF16)
+	if out.dtype == cudalower.BF16 {
+		return l.convert(v, cudalower.BF16)
 	}
 	return v, nil
 }

@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // TestEgraphIKETDecodeMegaStrict checks that decodeMegaBuffer refuses a
@@ -16,14 +16,14 @@ import (
 func TestEgraphIKETDecodeMegaStrict(t *testing.T) {
 	// Stage a (ID 1) runs on CTAs 0-1 and b (ID 2) on CTAs 2-3, of 8 warps
 	// each.
-	good := hopper.Megakernel{Name: "mk", Stages: []hopper.MegaStage{
+	good := cudalower.Megakernel{Name: "mk", Stages: []cudalower.MegaStage{
 		{Name: "a", BlockBase: 0, Blocks: 2},
 		{Name: "b", BlockBase: 2, Blocks: 2},
 	}}
 	const ctas, warps = 4, 8
 	// build returns m's buffer with a range of stage id(cta) on every warp,
 	// each CTA recording itself as CTA at(cta).
-	build := func(m hopper.Megakernel, id func(cta int) uint16, at func(cta int) int) []byte {
+	build := func(m cudalower.Megakernel, id func(cta int) uint16, at func(cta int) int) []byte {
 		b, err := iket.NewBuffer(m.IKETBufferConfig())
 		if err != nil {
 			t.Fatal(err)
@@ -49,13 +49,13 @@ func TestEgraphIKETDecodeMegaStrict(t *testing.T) {
 	}
 
 	// beyond's stage b claims CTAs 3 and 4, past its 4-CTA grid.
-	beyond := hopper.Megakernel{Name: "mk", Stages: []hopper.MegaStage{
+	beyond := cudalower.Megakernel{Name: "mk", Stages: []cudalower.MegaStage{
 		{Name: "a", BlockBase: 0, Blocks: 2},
 		{Name: "b", BlockBase: 3, Blocks: 2},
 	}}
 	tests := []struct {
 		name string
-		m    hopper.Megakernel
+		m    cudalower.Megakernel
 		raw  []byte
 		want string
 	}{

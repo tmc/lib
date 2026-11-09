@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/ptxasinfo"
 )
 
@@ -36,28 +36,28 @@ func (m *mockPTXASCompiler) CompilePTXAS(_ context.Context, cudaSource, arch str
 
 func TestRefinePlanByPTXASLoop(t *testing.T) {
 	t.Run("MultiIterationConvergence", func(t *testing.T) {
-		plan := &hopper.Plan{
+		plan := &cudalower.Plan{
 			Name: "loop_converge",
-			Inputs: []hopper.Tensor{
-				{Name: "x", DType: hopper.BF16, Shape: []int{256, 128}},
-				{Name: "w0", DType: hopper.BF16, Shape: []int{5120, 128}},
-				{Name: "w1", DType: hopper.BF16, Shape: []int{128, 128}},
-				{Name: "sx", DType: hopper.BF16, Shape: []int{2, 2048}},
-				{Name: "sw", DType: hopper.BF16, Shape: []int{4, 2048}},
+			Inputs: []cudalower.Tensor{
+				{Name: "x", DType: cudalower.BF16, Shape: []int{256, 128}},
+				{Name: "w0", DType: cudalower.BF16, Shape: []int{5120, 128}},
+				{Name: "w1", DType: cudalower.BF16, Shape: []int{128, 128}},
+				{Name: "sx", DType: cudalower.BF16, Shape: []int{2, 2048}},
+				{Name: "sw", DType: cudalower.BF16, Shape: []int{4, 2048}},
 			},
-			Temps: []hopper.Tensor{
-				{Name: "t0", DType: hopper.F32, Shape: []int{256, 5120}},
-				{Name: "t1", DType: hopper.F32, Shape: []int{256, 128}},
+			Temps: []cudalower.Tensor{
+				{Name: "t0", DType: cudalower.F32, Shape: []int{256, 5120}},
+				{Name: "t1", DType: cudalower.F32, Shape: []int{256, 128}},
 			},
-			Output: hopper.Tensor{Name: "out", DType: hopper.F32, Shape: []int{2, 4}},
-			Kernels: []hopper.PlanKernel{
+			Output: cudalower.Tensor{Name: "out", DType: cudalower.F32, Shape: []int{2, 4}},
+			Kernels: []cudalower.PlanKernel{
 				{
-					Tile: &hopper.TileGEMM{
+					Tile: &cudalower.TileGEMM{
 						Name:        "tile_proj",
 						N:           5120,
 						K:           128,
-						Weight:      hopper.WeightBF16,
-						Out:         hopper.F32,
+						Weight:      cudalower.WeightBF16,
+						Out:         cudalower.F32,
 						BM:          128,
 						BN:          128,
 						Stages:      3,
@@ -68,12 +68,12 @@ func TestRefinePlanByPTXASLoop(t *testing.T) {
 					Args: []string{"x", "w0", "t0"},
 				},
 				{
-					Tile: &hopper.TileGEMM{
+					Tile: &cudalower.TileGEMM{
 						Name:   "tile_ffn",
 						N:      128,
 						K:      128,
-						Weight: hopper.WeightBF16,
-						Out:    hopper.F32,
+						Weight: cudalower.WeightBF16,
+						Out:    cudalower.F32,
 						BM:     128,
 						BN:     64,
 						Stages: 2,
@@ -83,13 +83,13 @@ func TestRefinePlanByPTXASLoop(t *testing.T) {
 					Args: []string{"x", "w1", "t1"},
 				},
 				{
-					GEMM: &hopper.SkinnyGEMM{
+					GEMM: &cudalower.SkinnyGEMM{
 						Name:         "skinny_head",
 						N:            4,
 						K:            2048,
 						MaxM:         2,
-						Weight:       hopper.WeightBF16,
-						Out:          hopper.F32,
+						Weight:       cudalower.WeightBF16,
+						Out:          cudalower.F32,
 						RowsPerBlock: 2,
 						Warps:        4,
 						Unroll:       4,
@@ -247,21 +247,21 @@ ptxas info    : Used 64 registers, 256 bytes smem, 384 bytes cmem[0]
 	})
 
 	t.Run("AlreadyCleanFixedPointOnIteration1", func(t *testing.T) {
-		plan := &hopper.Plan{
+		plan := &cudalower.Plan{
 			Name: "clean_plan",
-			Inputs: []hopper.Tensor{
-				{Name: "x", DType: hopper.BF16, Shape: []int{256, 128}},
-				{Name: "w", DType: hopper.BF16, Shape: []int{256, 128}},
+			Inputs: []cudalower.Tensor{
+				{Name: "x", DType: cudalower.BF16, Shape: []int{256, 128}},
+				{Name: "w", DType: cudalower.BF16, Shape: []int{256, 128}},
 			},
-			Output: hopper.Tensor{Name: "out", DType: hopper.F32, Shape: []int{256, 256}},
-			Kernels: []hopper.PlanKernel{
+			Output: cudalower.Tensor{Name: "out", DType: cudalower.F32, Shape: []int{256, 256}},
+			Kernels: []cudalower.PlanKernel{
 				{
-					Tile: &hopper.TileGEMM{
+					Tile: &cudalower.TileGEMM{
 						Name:        "clean_tile",
 						N:           256,
 						K:           128,
-						Weight:      hopper.WeightBF16,
-						Out:         hopper.F32,
+						Weight:      cudalower.WeightBF16,
+						Out:         cudalower.F32,
 						BM:          128,
 						BN:          128,
 						Stages:      2,
@@ -310,21 +310,21 @@ ptxas info    : Used 112 registers, 1024 bytes smem, 384 bytes cmem[0]
 	})
 
 	t.Run("BoundedTerminationWhenUnsatisfiable", func(t *testing.T) {
-		plan := &hopper.Plan{
+		plan := &cudalower.Plan{
 			Name: "unsat_plan",
-			Inputs: []hopper.Tensor{
-				{Name: "x", DType: hopper.BF16, Shape: []int{128, 128}},
-				{Name: "w", DType: hopper.BF16, Shape: []int{128, 128}},
+			Inputs: []cudalower.Tensor{
+				{Name: "x", DType: cudalower.BF16, Shape: []int{128, 128}},
+				{Name: "w", DType: cudalower.BF16, Shape: []int{128, 128}},
 			},
-			Output: hopper.Tensor{Name: "out", DType: hopper.F32, Shape: []int{128, 128}},
-			Kernels: []hopper.PlanKernel{
+			Output: cudalower.Tensor{Name: "out", DType: cudalower.F32, Shape: []int{128, 128}},
+			Kernels: []cudalower.PlanKernel{
 				{
-					Tile: &hopper.TileGEMM{
+					Tile: &cudalower.TileGEMM{
 						Name:        "unsat_tile",
 						N:           128,
 						K:           128,
-						Weight:      hopper.WeightBF16,
-						Out:         hopper.F32,
+						Weight:      cudalower.WeightBF16,
+						Out:         cudalower.F32,
 						BM:          128,
 						BN:          128,
 						Stages:      3,

@@ -18,7 +18,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudamem"
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
@@ -62,13 +62,13 @@ func newBoundIKETDecoder(t testing.TB, cfg *ModelConfig, opt egraphOptions) *egr
 	}
 	eg := &egraphDecoder{
 		plans:   plans,
-		megas:   make(map[*hopper.Plan]hopper.Megakernel),
+		megas:   make(map[*cudalower.Plan]cudalower.Megakernel),
 		fns:     make(map[string]driver.Function),
-		ready:   make(map[*hopper.Plan]cudamem.Slice[uint64]),
+		ready:   make(map[*cudalower.Plan]cudamem.Slice[uint64]),
 		tempPtr: make(map[string]driver.DevicePtr),
 		posKind: make(map[driver.Function]string),
 		posArgs: make(map[driver.Function][]egraphPosArg),
-		encode: func(hopper.TensorMap2D, driver.DevicePtr) (*driver.TensorMap, error) {
+		encode: func(cudalower.TensorMap2D, driver.DevicePtr) (*driver.TensorMap, error) {
 			return new(driver.TensorMap), nil
 		},
 		ik: newEgraphIKET(opt.Profile, opt.IKETDelay),
@@ -189,7 +189,7 @@ func fakeStepBuffers(t *testing.T, eg *egraphDecoder, dur func(i int) uint64) []
 				for y := range gy {
 					for x := range gx {
 						c := (z*gy+y)*gx + x
-						iketWriter(raws[slot]).pushPop([3]int{x, y, z}, gx, gy, 0, hopper.IKETScopeEvent, uint8(iket.PayloadUI32), uint64(slot)|1<<40, ts+uint64(c%7), ts+d)
+						iketWriter(raws[slot]).pushPop([3]int{x, y, z}, gx, gy, 0, cudalower.IKETScopeEvent, uint8(iket.PayloadUI32), uint64(slot)|1<<40, ts+uint64(c%7), ts+d)
 					}
 				}
 			}
@@ -209,7 +209,7 @@ func TestEgraphIKETSourceDisabled(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		eg := &egraphDecoder{plans: plans, megas: make(map[*hopper.Plan]hopper.Megakernel)}
+		eg := &egraphDecoder{plans: plans, megas: make(map[*cudalower.Plan]cudalower.Megakernel)}
 		if mega {
 			for _, p := range eg.decodePlans() {
 				if eg.megas[p], err = p.Megakernel(""); err != nil {
@@ -226,7 +226,7 @@ func TestEgraphIKETSourceDisabled(t *testing.T) {
 				t.Errorf("mega=%v: source without -egraph-iket contains %q", mega, s)
 			}
 		}
-		same, _, err := hopper.AddIKETScope(off, nil)
+		same, _, err := cudalower.AddIKETScope(off, nil)
 		if err != nil || same != off {
 			t.Errorf("mega=%v: AddIKETScope with no scopes changed the source (%v)", mega, err)
 		}
@@ -267,20 +267,20 @@ func TestEgraphIKETSourceCompiles(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				head := hopper.Prelude + hopper.PDLHelpers()
+				head := cudalower.Prelude + cudalower.PDLHelpers()
 				if !strings.HasPrefix(plain, head) {
 					t.Fatal("source does not start with the prelude")
 				}
-				all := make(map[string]hopper.IKETScope)
+				all := make(map[string]cudalower.IKETScope)
 				for _, n := range names {
 					if n == egraphIKETStampName || n == egraphIKETTicksName {
 						continue // in the instrumented source only
 					}
 					if _, ok := eg.megas[planOf(eg, n)]; !ok {
-						all[baseName(n)] = hopper.IKETScope{Slot: len(all)}
+						all[baseName(n)] = cudalower.IKETScope{Slot: len(all)}
 					}
 				}
-				every, rewrote, err := hopper.AddIKETScope(head+hopper.IKETScopePrelude(len(all))+plain[len(head):], all)
+				every, rewrote, err := cudalower.AddIKETScope(head+cudalower.IKETScopePrelude(len(all))+plain[len(head):], all)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -315,7 +315,7 @@ func TestEgraphIKETSourceCompiles(t *testing.T) {
 }
 
 // planOf returns the plan whose megakernel is named n, or nil.
-func planOf(eg *egraphDecoder, n string) *hopper.Plan {
+func planOf(eg *egraphDecoder, n string) *cudalower.Plan {
 	for p, m := range eg.megas {
 		if m.Name == n {
 			return p
@@ -348,7 +348,7 @@ func TestEgraphIKETDecodeStrict(t *testing.T) {
 		for y := range 2 {
 			for x := range 3 {
 				base := uint64(1000 + 10000*l)
-				good = append(good, rng{[3]int{x, y, 0}, hopper.IKETScopeEvent, slot, base + uint64(x+3*y), base + 5000 + uint64(100*x)})
+				good = append(good, rng{[3]int{x, y, 0}, cudalower.IKETScopeEvent, slot, base + uint64(x+3*y), base + 5000 + uint64(100*x)})
 			}
 		}
 	}
@@ -391,7 +391,7 @@ func TestEgraphIKETDecodeStrict(t *testing.T) {
 		{"missing cta", edit(func(rs []rng) []rng {
 			return slices.DeleteFunc(rs, func(r rng) bool { return r.cta == [3]int{2, 1, 0} })
 		})},
-		{"extra launch", build(append(slices.Clone(good), rng{[3]int{0, 0, 0}, hopper.IKETScopeEvent, slot, 30000, 31000}), 6)},
+		{"extra launch", build(append(slices.Clone(good), rng{[3]int{0, 0, 0}, cudalower.IKETScopeEvent, slot, 30000, 31000}), 6)},
 		{"launches out of order", edit(func(rs []rng) []rng {
 			rs[6].start, rs[6].end = 500, 900 // cta (0,0): second launch before the first
 			return rs
@@ -505,7 +505,7 @@ func TestEgraphIKETDelaySource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	eg := &egraphDecoder{plans: plans, megas: make(map[*hopper.Plan]hopper.Megakernel)}
+	eg := &egraphDecoder{plans: plans, megas: make(map[*cudalower.Plan]cudalower.Megakernel)}
 	names, err := eg.decodeKernels()
 	if err != nil {
 		t.Fatal(err)

@@ -18,7 +18,7 @@ import (
 	"github.com/tmc/lib/examples/internal/llamaegraph"
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/qualify"
 	"github.com/tmc/lib/nvidia/x/egraph/specdecode"
 )
@@ -81,7 +81,7 @@ type LlamaAOTBucketArtifact struct {
 	CUDASource       string                       `json:"cuda_source"`
 	LineInfoSource   string                       `json:"line_info_source"`
 	PTX              string                       `json:"ptx,omitempty"`
-	StageSpans       []hopper.StageLineSpan       `json:"stage_spans"`
+	StageSpans       []cudalower.StageLineSpan    `json:"stage_spans"`
 	BarrierReport    *qualify.FormalBarrierReport `json:"barrier_report"`
 	SourceSHA256     string                       `json:"source_sha256"`
 	LineSourceSHA256 string                       `json:"line_source_sha256"`
@@ -376,7 +376,7 @@ func buildLlamaMultiBucketController(buckets []int) (*specdecode.AdaptiveBucketC
 }
 
 func buildLlamaBucketBuilder(modelCfg *ModelConfig, qkvBias bool, layerL, layerNext int, fullLayer bool, arch string) specdecode.BucketPlanBuilder {
-	return func(bucketM int, regime specdecode.BucketRegime) (*hopper.Plan, hopper.Megakernel, error) {
+	return func(bucketM int, regime specdecode.BucketRegime) (*cudalower.Plan, cudalower.Megakernel, error) {
 		if fullLayer {
 			plan, mega, err := BuildLlamaFullLayerMegakernel(FullLayerMegakernelConfig{
 				Name:       fmt.Sprintf("llama_full_l%d_l%d_m%d", layerL, layerNext, bucketM),
@@ -384,31 +384,31 @@ func buildLlamaBucketBuilder(modelCfg *ModelConfig, qkvBias bool, layerL, layerN
 				StartLayer: layerL,
 				NumLayers:  max(1, layerNext-layerL+1),
 				BatchM:     bucketM,
-				Arch:       hopper.Arch(arch),
+				Arch:       cudalower.Arch(arch),
 				Target:     arch,
 			})
 			if err != nil {
-				return nil, hopper.Megakernel{}, err
+				return nil, cudalower.Megakernel{}, err
 			}
 			if mega == nil {
-				return nil, hopper.Megakernel{}, errors.New("llama bundle: nil full-layer megakernel")
+				return nil, cudalower.Megakernel{}, errors.New("llama bundle: nil full-layer megakernel")
 			}
 			return plan, *mega, nil
 		}
 
 		prefixL := fmt.Sprintf("l%d", layerL)
 		prefixNext := fmt.Sprintf("l%d", layerNext)
-		_, postL, err := llamaegraph.Layer(egraphDims(modelCfg, qkvBias), llamaegraph.LayerOptions{Prefix: prefixL, Rows: bucketM, AttnDType: hopper.F32, Target: arch, Chain: true})
+		_, postL, err := llamaegraph.Layer(egraphDims(modelCfg, qkvBias), llamaegraph.LayerOptions{Prefix: prefixL, Rows: bucketM, AttnDType: cudalower.F32, Target: arch, Chain: true})
 		if err != nil {
-			return nil, hopper.Megakernel{}, fmt.Errorf("llama bundle layer %d post M=%d: %w", layerL, bucketM, err)
+			return nil, cudalower.Megakernel{}, fmt.Errorf("llama bundle layer %d post M=%d: %w", layerL, bucketM, err)
 		}
-		attnInNext, _, err := llamaegraph.Layer(egraphDims(modelCfg, qkvBias), llamaegraph.LayerOptions{Prefix: prefixNext, Rows: bucketM, AttnDType: hopper.F32, Target: arch, Chain: true})
+		attnInNext, _, err := llamaegraph.Layer(egraphDims(modelCfg, qkvBias), llamaegraph.LayerOptions{Prefix: prefixNext, Rows: bucketM, AttnDType: cudalower.F32, Target: arch, Chain: true})
 		if err != nil {
-			return nil, hopper.Megakernel{}, fmt.Errorf("llama bundle layer %d attnIn M=%d: %w", layerNext, bucketM, err)
+			return nil, cudalower.Megakernel{}, fmt.Errorf("llama bundle layer %d attnIn M=%d: %w", layerNext, bucketM, err)
 		}
 
 		// Ensure RowsPerBlock * bucketM <= 256 so every SkinnyGEMM stage fits in the 256-thread persistent CTA.
-		for _, pl := range []*hopper.Plan{postL, attnInNext} {
+		for _, pl := range []*cudalower.Plan{postL, attnInNext} {
 			for i := range pl.Kernels {
 				if g := pl.Kernels[i].GEMM; g != nil {
 					for _, r := range []int{32, 16, 8, 4, 2, 1} {
@@ -428,14 +428,14 @@ func buildLlamaBucketBuilder(modelCfg *ModelConfig, qkvBias bool, layerL, layerN
 		if regime == specdecode.RegimeTensorCoreTile || regime == specdecode.RegimeTilePrefill || bucketM >= 4 {
 			regimeSuffix = "tc_verify"
 		}
-		glue := hopper.CrossLayerGlue{
+		glue := cudalower.CrossLayerGlue{
 			Name:               fmt.Sprintf("llama_cross_l%d_l%d_%s_m%d", layerL, layerNext, regimeSuffix, bucketM),
 			LayerLPrefix:       prefixL + "_",
 			LayerNextPrefix:    prefixNext + "_",
 			BridgeInput:        "xn",
 			RetainBridgeOutput: true,
 		}
-		return hopper.BuildCrossLayerMegakernel(postL, attnInNext, glue)
+		return cudalower.BuildCrossLayerMegakernel(postL, attnInNext, glue)
 	}
 }
 

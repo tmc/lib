@@ -10,7 +10,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/safetensors"
 )
 
@@ -225,15 +225,15 @@ func TestSafetensorsRunCompiledDenseLayer(t *testing.T) {
 		u := make([]uint16, n)
 		f := make([]float64, n)
 		for i := range n {
-			v := hopper.BF16.Round(float32(r.NormFloat64()) * scale)
+			v := cudalower.BF16.Round(float32(r.NormFloat64()) * scale)
 			u[i] = cudadtype.BF16bits(v)
 			f[i] = float64(v)
 		}
 		return u, f
 	}
 
-	qDim := G * hopper.HeadDim
-	kvDim := KVH * hopper.HeadDim
+	qDim := G * cudalower.HeadDim
+	kvDim := KVH * cudalower.HeadDim
 
 	inNormU16, inNormF64 := randBF16Slice(H, 0.2)
 	postNormU16, postNormF64 := randBF16Slice(H, 0.2)
@@ -275,21 +275,21 @@ func TestSafetensorsRunCompiledDenseLayer(t *testing.T) {
 	hiddenIn := make([]float32, batchM*H)
 	hiddenF64 := make([]float64, batchM*H)
 	for i := range hiddenIn {
-		v := hopper.BF16.Round(float32(r.NormFloat64() * 0.2))
+		v := cudalower.BF16.Round(float32(r.NormFloat64() * 0.2))
 		hiddenIn[i] = v
 		hiddenF64[i] = float64(v)
 	}
 
 	const pageSize = 16
 	maxPages := max((seqLen+pageSize-1)/pageSize, 1)
-	cacheElems := batchM * maxPages * pageSize * KVH * hopper.HeadDim
+	cacheElems := batchM * maxPages * pageSize * KVH * cudalower.HeadDim
 	kCache := make([]float32, cacheElems)
 	vCache := make([]float32, cacheElems)
 	kCacheF64 := make([]float64, cacheElems)
 	vCacheF64 := make([]float64, cacheElems)
 	for i := range cacheElems {
-		kv := hopper.E4M3.Round(float32(r.NormFloat64() * 0.25))
-		vv := hopper.E4M3.Round(float32(r.NormFloat64() * 0.25))
+		kv := cudalower.E4M3.Round(float32(r.NormFloat64() * 0.25))
+		vv := cudalower.E4M3.Round(float32(r.NormFloat64() * 0.25))
 		kCache[i] = kv
 		vCache[i] = vv
 		kCacheF64[i] = float64(cudadtype.E4M3bits(kv))
@@ -313,12 +313,12 @@ func TestSafetensorsRunCompiledDenseLayer(t *testing.T) {
 		t.Fatalf("len(got) = %d, want %d", len(got), batchM*H)
 	}
 
-	env := map[string]hopper.Value{
+	env := map[string]cudalower.Value{
 		"x":           {Shape: []int{batchM, H}, Data: hiddenF64},
 		"attn_norm_w": {Shape: []int{H}, Data: inNormF64},
 		"wq":          {Shape: []int{qDim, H}, Data: wqF64},
-		"k_cache":     {Shape: []int{batchM * maxPages * pageSize, KVH, hopper.HeadDim}, Data: kCacheF64},
-		"v_cache":     {Shape: []int{batchM * maxPages * pageSize, KVH, hopper.HeadDim}, Data: vCacheF64},
+		"k_cache":     {Shape: []int{batchM * maxPages * pageSize, KVH, cudalower.HeadDim}, Data: kCacheF64},
+		"v_cache":     {Shape: []int{batchM * maxPages * pageSize, KVH, cudalower.HeadDim}, Data: vCacheF64},
 		"page_table":  {Shape: []int{batchM, maxPages}, Data: pageTableF64},
 		"seqlens":     {Shape: []int{batchM}, Data: seqLensF64},
 		"k_scale":     {Shape: []int{1}, Data: []float64{1.0}},
@@ -409,21 +409,21 @@ func TestSafetensorsRunCompiledDenseLayer(t *testing.T) {
 			for row := range rows {
 				pRow := packed[row*(cols/2) : (row+1)*(cols/2)]
 				sRow := scales[row*(cols/16) : (row+1)*(cols/16)]
-				if err := hopper.DequantNVFP4(rowDst, pRow, sRow, 1.0); err != nil {
+				if err := cudalower.DequantNVFP4(rowDst, pRow, sRow, 1.0); err != nil {
 					t.Fatal(err)
 				}
 				for col, v := range rowDst {
-					out[row*cols+col] = float64(hopper.BF16.Round(v))
+					out[row*cols+col] = float64(cudalower.BF16.Round(v))
 				}
 			}
 			return out
 		}
-		nvEnv := map[string]hopper.Value{
+		nvEnv := map[string]cudalower.Value{
 			"x":           {Shape: []int{batchM, H}, Data: hiddenF64},
 			"attn_norm_w": {Shape: []int{H}, Data: inNormF64},
 			"wq":          {Shape: []int{qDim, H}, Data: dequantMat(qP, qS, qDim, H)},
-			"k_cache":     {Shape: []int{batchM * maxPages * pageSize, KVH, hopper.HeadDim}, Data: kCacheF64},
-			"v_cache":     {Shape: []int{batchM * maxPages * pageSize, KVH, hopper.HeadDim}, Data: vCacheF64},
+			"k_cache":     {Shape: []int{batchM * maxPages * pageSize, KVH, cudalower.HeadDim}, Data: kCacheF64},
+			"v_cache":     {Shape: []int{batchM * maxPages * pageSize, KVH, cudalower.HeadDim}, Data: vCacheF64},
 			"page_table":  {Shape: []int{batchM, maxPages}, Data: pageTableF64},
 			"seqlens":     {Shape: []int{batchM}, Data: seqLensF64},
 			"k_scale":     {Shape: []int{1}, Data: []float64{1.0}},

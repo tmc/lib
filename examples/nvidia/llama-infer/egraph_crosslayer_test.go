@@ -17,7 +17,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 func crossLayerTensorSize(shape []int) int {
@@ -28,15 +28,15 @@ func crossLayerTensorSize(shape []int) int {
 	return n
 }
 
-func encodeCrossLayerTensor(dt hopper.DType, vals []float32) []byte {
+func encodeCrossLayerTensor(dt cudalower.DType, vals []float32) []byte {
 	switch dt {
-	case hopper.BF16:
+	case cudalower.BF16:
 		b := make([]byte, 2*len(vals))
 		for i, v := range vals {
 			binary.LittleEndian.PutUint16(b[2*i:], cudadtype.BF16bits(v))
 		}
 		return b
-	case hopper.F32:
+	case cudalower.F32:
 		b := make([]byte, 4*len(vals))
 		for i, v := range vals {
 			binary.LittleEndian.PutUint32(b[4*i:], math.Float32bits(v))
@@ -47,15 +47,15 @@ func encodeCrossLayerTensor(dt hopper.DType, vals []float32) []byte {
 	}
 }
 
-func decodeCrossLayerTensor(dt hopper.DType, raw []byte) []float32 {
+func decodeCrossLayerTensor(dt cudalower.DType, raw []byte) []float32 {
 	switch dt {
-	case hopper.BF16:
+	case cudalower.BF16:
 		out := make([]float32, len(raw)/2)
 		for i := range out {
 			out[i] = cudadtype.BF16frombits(binary.LittleEndian.Uint16(raw[2*i:]))
 		}
 		return out
-	case hopper.F32:
+	case cudalower.F32:
 		out := make([]float32, len(raw)/4)
 		for i := range out {
 			out[i] = math.Float32frombits(binary.LittleEndian.Uint32(raw[4*i:]))
@@ -66,20 +66,20 @@ func decodeCrossLayerTensor(dt hopper.DType, raw []byte) []float32 {
 	}
 }
 
-func crossLayerCType(dt hopper.DType) string {
+func crossLayerCType(dt cudalower.DType) string {
 	switch dt {
-	case hopper.BF16:
+	case cudalower.BF16:
 		return "uint16_t"
-	case hopper.F32:
+	case cudalower.F32:
 		return "float"
-	case hopper.I32:
+	case cudalower.I32:
 		return "int32_t"
 	default:
 		return "uint8_t"
 	}
 }
 
-func runPlanEmulated(t *testing.T, p *hopper.Plan, env map[string][]float32) []float32 {
+func runPlanEmulated(t *testing.T, p *cudalower.Plan, env map[string][]float32) []float32 {
 	t.Helper()
 	src, err := p.Source()
 	if err != nil {
@@ -102,7 +102,7 @@ func runPlanEmulated(t *testing.T, p *hopper.Plan, env map[string][]float32) []f
 	for _, tmp := range p.Temps {
 		nbytes := crossLayerTensorSize(tmp.Shape) * tmp.DType.Bits() / 8
 		raw := cudahostemu.Poison(nbytes)
-		if tmp.DType == hopper.I32 && strings.HasSuffix(tmp.Name, "_count") {
+		if tmp.DType == cudalower.I32 && strings.HasSuffix(tmp.Name, "_count") {
 			clear(raw)
 		}
 		bufs = append(bufs, cudahostemu.Buffer{
@@ -135,7 +135,7 @@ func runPlanEmulated(t *testing.T, p *hopper.Plan, env map[string][]float32) []f
 	return decodeCrossLayerTensor(p.Output.DType, res[p.Output.Name])
 }
 
-func runMegakernelEmulatedEpochs(t *testing.T, m hopper.Megakernel, src string, envs []map[string][]float32) ([][]float32, []uint64) {
+func runMegakernelEmulatedEpochs(t *testing.T, m cudalower.Megakernel, src string, envs []map[string][]float32) ([][]float32, []uint64) {
 	t.Helper()
 	var bufs []cudahostemu.Buffer
 	var launches []string
@@ -243,7 +243,7 @@ func TestCrossLayerDecodeMegakernel(t *testing.T) {
 		t.Fatalf("stage 5 (%s) WaitSlots = %v, want to wait on stage 4", mega.Stages[5].Name, mega.Stages[5].WaitSlots)
 	}
 
-	// Verify #line-attributed CUDA C++ source and both hopper and flight-loop StageAttributionMap.
+	// Verify #line-attributed CUDA C++ source and both cudalower and flight-loop StageAttributionMap.
 	lineSrc, spans, err := mega.LineInfoSource()
 	if err != nil {
 		t.Fatalf("LineInfoSource: %v", err)
@@ -276,15 +276,15 @@ func TestCrossLayerDecodeMegakernel(t *testing.T) {
 	}
 
 	// Build sequential reference plans for layer 0 post and layer 1 attnIn.
-	_, post0, err := llamaegraph.Layer(egraphDims(&cfg, true), llamaegraph.LayerOptions{Prefix: "l0", Rows: 1, AttnDType: hopper.F32, Target: "sm_121a", Chain: true})
+	_, post0, err := llamaegraph.Layer(egraphDims(&cfg, true), llamaegraph.LayerOptions{Prefix: "l0", Rows: 1, AttnDType: cudalower.F32, Target: "sm_121a", Chain: true})
 	if err != nil {
 		t.Fatalf("llamaegraph.Layer l0: %v", err)
 	}
-	attnIn1, _, err := llamaegraph.Layer(egraphDims(&cfg, true), llamaegraph.LayerOptions{Prefix: "l1", Rows: 1, AttnDType: hopper.F32, Target: "sm_121a", Chain: true})
+	attnIn1, _, err := llamaegraph.Layer(egraphDims(&cfg, true), llamaegraph.LayerOptions{Prefix: "l1", Rows: 1, AttnDType: cudalower.F32, Target: "sm_121a", Chain: true})
 	if err != nil {
 		t.Fatalf("llamaegraph.Layer l1: %v", err)
 	}
-	for _, pl := range []*hopper.Plan{post0, attnIn1} {
+	for _, pl := range []*cudalower.Plan{post0, attnIn1} {
 		for i := range pl.Kernels {
 			if pl.Kernels[i].GEMM != nil {
 				pl.Kernels[i].GEMM.RowsPerBlock = 32
@@ -329,7 +329,7 @@ func TestCrossLayerDecodeMegakernel(t *testing.T) {
 		}
 	}
 	for i := 0; i < len(mega.Stages)-1; i++ {
-		wantWord := hopper.PackReadyWord(uint32(len(envs)), uint32(mega.Stages[i].Blocks))
+		wantWord := cudalower.PackReadyWord(uint32(len(envs)), uint32(mega.Stages[i].Blocks))
 		if readyWords[i] != wantWord {
 			t.Fatalf("ready[%d] = %#x, want %#x", i, readyWords[i], wantWord)
 		}
@@ -424,9 +424,9 @@ func TestEgraphPlansAndDecoderCrossLayer(t *testing.T) {
 		t.Helper()
 		eg := &egraphDecoder{
 			plans:   plans,
-			megas:   make(map[*hopper.Plan]hopper.Megakernel),
+			megas:   make(map[*cudalower.Plan]cudalower.Megakernel),
 			fns:     make(map[string]driver.Function),
-			ready:   make(map[*hopper.Plan]cudamem.Slice[uint64]),
+			ready:   make(map[*cudalower.Plan]cudamem.Slice[uint64]),
 			tempPtr: make(map[string]driver.DevicePtr),
 			posKind: make(map[driver.Function]string),
 			posArgs: make(map[driver.Function][]egraphPosArg),

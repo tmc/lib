@@ -12,17 +12,17 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudashape"
 	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/qualify"
 )
 
-// StageAttributionMap binds a lowered persistent [hopper.Megakernel] and its
+// StageAttributionMap binds a lowered persistent [cudalower.Megakernel] and its
 // #line stage spans to non-overlapping SASS PC intervals for hardware stall
 // attribution.
 type StageAttributionMap struct {
 	Kernel string
 	Source string
-	Spans  []hopper.StageLineSpan
+	Spans  []cudalower.StageLineSpan
 	Ranges []autotune.PCRange
 }
 
@@ -31,9 +31,9 @@ type StageAttributionMap struct {
 type StageProfile struct {
 	StageIndex int
 	StageName  string
-	Kernel     hopper.PlanKernel
-	MegaStage  hopper.MegaStage
-	Span       hopper.StageLineSpan
+	Kernel     cudalower.PlanKernel
+	MegaStage  cudalower.MegaStage
+	Span       cudalower.StageLineSpan
 	PCRanges   []autotune.PCRange
 	Histogram  autotune.StallHistogram
 	Stalls     qualify.StallSample
@@ -41,17 +41,17 @@ type StageProfile struct {
 }
 
 // StageRewriteCandidate is a lowered, megakernel-verified schedule rewrite for
-// one attributed stage of a [hopper.Plan], packaged with 3D launch geometry and
+// one attributed stage of a [cudalower.Plan], packaged with 3D launch geometry and
 // a [cudahotswap.Source] ready for holdout-gated hot-swap.
 type StageRewriteCandidate struct {
 	Name        string
 	StageIndex  int
 	StageName   string
 	Proposal    qualify.CandidateStepProposal
-	Plan        *hopper.Plan
-	Megakernel  hopper.Megakernel
+	Plan        *cudalower.Plan
+	Megakernel  cudalower.Megakernel
 	Source      string
-	Spans       []hopper.StageLineSpan
+	Spans       []cudalower.StageLineSpan
 	Grid        [3]int
 	Block       [3]int
 	SharedBytes int
@@ -335,11 +335,11 @@ func StallSampleFromHistogram(h autotune.StallHistogram) qualify.StallSample {
 	}
 }
 
-// StageLinePCMap maps a persistent [hopper.Megakernel]'s `#line` stage spans
+// StageLinePCMap maps a persistent [cudalower.Megakernel]'s `#line` stage spans
 // `[StartLine, EndLine]` through lineToPC into validated, non-overlapping
 // hardware `[StartPC, EndPC)` ranges with Label set to each stage's name and
 // Kernel set to mega.Name.
-func StageLinePCMap(mega hopper.Megakernel, lineToPC map[int][2]uint64) (*StageAttributionMap, error) {
+func StageLinePCMap(mega cudalower.Megakernel, lineToPC map[int][2]uint64) (*StageAttributionMap, error) {
 	if len(lineToPC) == 0 {
 		return nil, errors.New("stage line pc map: empty lineToPC map")
 	}
@@ -399,12 +399,12 @@ func StageLinePCMap(mega hopper.Megakernel, lineToPC map[int][2]uint64) (*StageA
 
 // AttributeMegakernelBatch attributes a CUPTI PC-sampling batch across the
 // stages of mega using amap, converts each stage's [autotune.StallHistogram] to
-// a [qualify.StallSample], attaches the stage's [hopper.PlanKernel] and
-// [hopper.StageLineSpan], and sorts stages by descending issued stall sample
+// a [qualify.StallSample], attaches the stage's [cudalower.PlanKernel] and
+// [cudalower.StageLineSpan], and sorts stages by descending issued stall sample
 // count (WHERE to optimize).
 func AttributeMegakernelBatch(
-	plan *hopper.Plan,
-	mega hopper.Megakernel,
+	plan *cudalower.Plan,
+	mega cudalower.Megakernel,
 	amap *StageAttributionMap,
 	batch cuptipcsampling.Batch,
 	inv ...cuptipcsampling.ReasonInventory,
@@ -435,7 +435,7 @@ func AttributeMegakernelBatch(
 		return nil, fmt.Errorf("attribute megakernel batch: %w", err)
 	}
 
-	spanByStage := make(map[string]hopper.StageLineSpan, len(amap.Spans))
+	spanByStage := make(map[string]cudalower.StageLineSpan, len(amap.Spans))
 	for _, s := range amap.Spans {
 		spanByStage[s.StageName] = s
 	}
@@ -474,10 +474,10 @@ func AttributeMegakernelBatch(
 // stall hotness order, invokes [qualify.ProposeStepCandidates] to generate
 // legal schedule rewrites (WHAT to try) without mutating NodeCost or
 // conflating stall ratios with causal hardware counters, substitutes each
-// candidate step into a cloned [hopper.Plan], and verifies that the resulting
-// plan lowers cleanly to a persistent [hopper.Megakernel].
+// candidate step into a cloned [cudalower.Plan], and verifies that the resulting
+// plan lowers cleanly to a persistent [cudalower.Megakernel].
 func ProposeMegakernelStageRewrites(
-	plan *hopper.Plan,
+	plan *cudalower.Plan,
 	profiles []StageProfile,
 	causal map[string]qualify.KernelObservation,
 ) ([]StageRewriteCandidate, error) {
@@ -690,11 +690,11 @@ func EvaluateAndHotSwapStageRewrite(ctx context.Context, req StageHotSwapRequest
 }
 
 func substituteMegakernelStage(
-	plan *hopper.Plan,
+	plan *cudalower.Plan,
 	stageIdx int,
-	baseStep hopper.PlanKernel,
-	candStep hopper.PlanKernel,
-) (*hopper.Plan, hopper.PlanKernel, bool) {
+	baseStep cudalower.PlanKernel,
+	candStep cudalower.PlanKernel,
+) (*cudalower.Plan, cudalower.PlanKernel, bool) {
 	cloned := cloneHopperPlan(plan)
 	step := clonePlanKernel(candStep)
 	if len(step.Args) == 0 {
@@ -724,7 +724,7 @@ func substituteMegakernelStage(
 		}
 	}
 	if sameKernelSchedule(baseStep, step) {
-		return nil, hopper.PlanKernel{}, false
+		return nil, cudalower.PlanKernel{}, false
 	}
 
 	prevStreamK := baseStep.Tile != nil && baseStep.Tile.StreamK > 0
@@ -734,9 +734,9 @@ func substituteMegakernelStage(
 			if cloned.Name == "" {
 				wsName = fmt.Sprintf("plan_sk_ws%d", stageIdx+1)
 			}
-			cloned.Temps = append(cloned.Temps, hopper.Tensor{
+			cloned.Temps = append(cloned.Temps, cudalower.Tensor{
 				Name:  wsName,
-				DType: hopper.F32,
+				DType: cudalower.F32,
 				Shape: []int{(wsBytes + 3) / 4},
 			})
 			step.Args = append(slices.Clone(baseStep.Args), wsName)
@@ -764,7 +764,7 @@ func substituteMegakernelStage(
 	return cloned, step, true
 }
 
-func sameKernelSchedule(a, b hopper.PlanKernel) bool {
+func sameKernelSchedule(a, b cudalower.PlanKernel) bool {
 	switch {
 	case a.Tile != nil && b.Tile != nil:
 		ta, tb := *a.Tile, *b.Tile
@@ -805,7 +805,7 @@ func sameKernelSchedule(a, b hopper.PlanKernel) bool {
 	}
 }
 
-func clonePlanKernel(k hopper.PlanKernel) hopper.PlanKernel {
+func clonePlanKernel(k cudalower.PlanKernel) cudalower.PlanKernel {
 	out := k
 	out.Args = slices.Clone(k.Args)
 	if k.GEMM != nil {
@@ -825,7 +825,7 @@ func clonePlanKernel(k hopper.PlanKernel) hopper.PlanKernel {
 	if k.Row != nil {
 		r := *k.Row
 		r.Inputs = slices.Clone(k.Row.Inputs)
-		r.Values = make([]hopper.RowValue, len(k.Row.Values))
+		r.Values = make([]cudalower.RowValue, len(k.Row.Values))
 		for i, v := range k.Row.Values {
 			v.Args = slices.Clone(v.Args)
 			r.Values[i] = v
@@ -848,22 +848,22 @@ func clonePlanKernel(k hopper.PlanKernel) hopper.PlanKernel {
 	return out
 }
 
-func cloneHopperPlan(p *hopper.Plan) *hopper.Plan {
+func cloneHopperPlan(p *cudalower.Plan) *cudalower.Plan {
 	if p == nil {
 		return nil
 	}
-	out := &hopper.Plan{
+	out := &cudalower.Plan{
 		Name:    p.Name,
-		Inputs:  make([]hopper.Tensor, len(p.Inputs)),
-		Temps:   make([]hopper.Tensor, len(p.Temps)),
-		Output:  hopper.Tensor{Name: p.Output.Name, DType: p.Output.DType, Shape: slices.Clone(p.Output.Shape)},
-		Kernels: make([]hopper.PlanKernel, len(p.Kernels)),
+		Inputs:  make([]cudalower.Tensor, len(p.Inputs)),
+		Temps:   make([]cudalower.Tensor, len(p.Temps)),
+		Output:  cudalower.Tensor{Name: p.Output.Name, DType: p.Output.DType, Shape: slices.Clone(p.Output.Shape)},
+		Kernels: make([]cudalower.PlanKernel, len(p.Kernels)),
 	}
 	for i, t := range p.Inputs {
-		out.Inputs[i] = hopper.Tensor{Name: t.Name, DType: t.DType, Shape: slices.Clone(t.Shape)}
+		out.Inputs[i] = cudalower.Tensor{Name: t.Name, DType: t.DType, Shape: slices.Clone(t.Shape)}
 	}
 	for i, t := range p.Temps {
-		out.Temps[i] = hopper.Tensor{Name: t.Name, DType: t.DType, Shape: slices.Clone(t.Shape)}
+		out.Temps[i] = cudalower.Tensor{Name: t.Name, DType: t.DType, Shape: slices.Clone(t.Shape)}
 	}
 	for i, k := range p.Kernels {
 		out.Kernels[i] = clonePlanKernel(k)

@@ -16,7 +16,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
 	"github.com/tmc/lib/nvidia/x/egraph"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/qualify"
 	"github.com/tmc/lib/nvidia/x/egraph/specdecode"
 	"github.com/tmc/lib/nvidia/x/pairedtiming"
@@ -83,39 +83,39 @@ func (c *autonomousTestPTXASCompiler) CompilePTXAS(_ context.Context, cudaSource
 	}, nil
 }
 
-func buildAutonomousTestGraph(t *testing.T) (*egraph.EGraph, egraph.Id, *hopper.Plan, *hopper.Plan) {
+func buildAutonomousTestGraph(t *testing.T) (*egraph.EGraph, egraph.Id, *cudalower.Plan, *cudalower.Plan) {
 	t.Helper()
-	b := hopper.NewBuilder()
-	xn := b.Input("xn", hopper.BF16, 1, 256)
-	wO := b.Input("w_o", hopper.BF16, 256, 256)
-	x := b.Input("x", hopper.F32, 1, 256)
-	hid := b.Map(hopper.MustLambda("(add $0 $1)"), b.MatMul(xn, wO), x)
-	ffnNorm := b.Cast(hopper.BF16, b.RMSNorm(hid, b.Input("ffn_norm", hopper.F32, 256), 256, 1e-5))
-	act := b.SwiGLU(b.MatMul(ffnNorm, b.Input("w_gu", hopper.BF16, 512, 256)))
-	down := b.Map(hopper.MustLambda("(add $0 $1)"), b.MatMul(act, b.Input("w_down", hopper.BF16, 256, 256)), hid)
-	root := b.Cast(hopper.BF16, b.RMSNorm(down, b.Input("next_norm", hopper.F32, 256), 256, 1e-5))
+	b := cudalower.NewBuilder()
+	xn := b.Input("xn", cudalower.BF16, 1, 256)
+	wO := b.Input("w_o", cudalower.BF16, 256, 256)
+	x := b.Input("x", cudalower.F32, 1, 256)
+	hid := b.Map(cudalower.MustLambda("(add $0 $1)"), b.MatMul(xn, wO), x)
+	ffnNorm := b.Cast(cudalower.BF16, b.RMSNorm(hid, b.Input("ffn_norm", cudalower.F32, 256), 256, 1e-5))
+	act := b.SwiGLU(b.MatMul(ffnNorm, b.Input("w_gu", cudalower.BF16, 512, 256)))
+	down := b.Map(cudalower.MustLambda("(add $0 $1)"), b.MatMul(act, b.Input("w_down", cudalower.BF16, 256, 256)), hid)
+	root := b.Cast(cudalower.BF16, b.RMSNorm(down, b.Input("next_norm", cudalower.F32, 256), 256, 1e-5))
 
-	exprPost, err := hopper.Optimize(b.G.Clone(), root)
+	exprPost, err := cudalower.Optimize(b.G.Clone(), root)
 	if err != nil {
-		t.Fatalf("hopper.Optimize post: %v", err)
+		t.Fatalf("cudalower.Optimize post: %v", err)
 	}
-	postPlan, err := hopper.CompileFor(exprPost, "l0_post", hopper.BF16, "sm_90a")
+	postPlan, err := cudalower.CompileFor(exprPost, "l0_post", cudalower.BF16, "sm_90a")
 	if err != nil {
-		t.Fatalf("hopper.CompileFor post: %v", err)
+		t.Fatalf("cudalower.CompileFor post: %v", err)
 	}
 
-	bNext := hopper.NewBuilder()
-	xnNext := bNext.Input("xn", hopper.BF16, 1, 256)
-	wQKV := bNext.Input("w_qkv", hopper.BF16, 384, 256)
-	bQKV := bNext.Input("b_qkv", hopper.F32, 384)
-	qkv := bNext.Map(hopper.MustLambda("(add $0 $1)"), bNext.MatMul(xnNext, wQKV), bQKV)
-	exprNext, err := hopper.Optimize(bNext.G, qkv)
+	bNext := cudalower.NewBuilder()
+	xnNext := bNext.Input("xn", cudalower.BF16, 1, 256)
+	wQKV := bNext.Input("w_qkv", cudalower.BF16, 384, 256)
+	bQKV := bNext.Input("b_qkv", cudalower.F32, 384)
+	qkv := bNext.Map(cudalower.MustLambda("(add $0 $1)"), bNext.MatMul(xnNext, wQKV), bQKV)
+	exprNext, err := cudalower.Optimize(bNext.G, qkv)
 	if err != nil {
-		t.Fatalf("hopper.Optimize nextAttnIn: %v", err)
+		t.Fatalf("cudalower.Optimize nextAttnIn: %v", err)
 	}
-	nextAttnInPlan, err := hopper.CompileFor(exprNext, "l1_attn_in", hopper.F32, "sm_90a")
+	nextAttnInPlan, err := cudalower.CompileFor(exprNext, "l1_attn_in", cudalower.F32, "sm_90a")
 	if err != nil {
-		t.Fatalf("hopper.CompileFor nextAttnIn: %v", err)
+		t.Fatalf("cudalower.CompileFor nextAttnIn: %v", err)
 	}
 
 	return b.G, root, postPlan, nextAttnInPlan
@@ -157,14 +157,14 @@ func TestAutonomousFlightPipelineColdAndWarmStart(t *testing.T) {
 
 	g, root, postPlan, nextAttnInPlan := buildAutonomousTestGraph(t)
 
-	glue := hopper.CrossLayerGlue{
+	glue := cudalower.CrossLayerGlue{
 		Name:               "llama_cross_l0_l1",
 		LayerLPrefix:       "l0_",
 		LayerNextPrefix:    "l1_",
 		BridgeInput:        "xn",
 		RetainBridgeOutput: true,
 	}
-	_, crossMega, err := hopper.BuildCrossLayerMegakernel(postPlan, nextAttnInPlan, glue)
+	_, crossMega, err := cudalower.BuildCrossLayerMegakernel(postPlan, nextAttnInPlan, glue)
 	if err != nil {
 		t.Fatalf("BuildCrossLayerMegakernel: %v", err)
 	}
@@ -251,7 +251,7 @@ func TestAutonomousFlightPipelineColdAndWarmStart(t *testing.T) {
 
 	// 1. Cold-start execution: Cache Miss -> Beam -> PTXAS spill cure -> PC Attribution ->
 	// Holdout tournament -> HotSwapService push -> BucketController update -> VerifiedPGOCache.Store.
-	coldRes, err := RunAutonomousFlightPipeline(ctx, g, root, "llama_decode", hopper.BF16, cfg, AutonomousEvalRequest{
+	coldRes, err := RunAutonomousFlightPipeline(ctx, g, root, "llama_decode", cudalower.BF16, cfg, AutonomousEvalRequest{
 		CrossLayerPost:       postPlan,
 		CrossLayerNextAttnIn: nextAttnInPlan,
 		CrossLayerGlue:       glue,
@@ -330,7 +330,7 @@ func TestAutonomousFlightPipelineColdAndWarmStart(t *testing.T) {
 	warmCfg.PTXASCompiler = nil
 
 	t0 := time.Now()
-	warmRes, err := RunAutonomousFlightPipeline(ctx, nil, 0, "llama_decode", hopper.BF16, warmCfg, AutonomousEvalRequest{})
+	warmRes, err := RunAutonomousFlightPipeline(ctx, nil, 0, "llama_decode", cudalower.BF16, warmCfg, AutonomousEvalRequest{})
 	warmElapsed := time.Since(t0)
 	if err != nil {
 		t.Fatalf("RunAutonomousFlightPipeline (warm start): %v", err)
@@ -362,7 +362,7 @@ func TestAutonomousFlightPipelineCrossLayerAndRollback(t *testing.T) {
 	ctx := context.Background()
 
 	g, root, postPlan, nextAttnInPlan := buildAutonomousTestGraph(t)
-	glue := hopper.CrossLayerGlue{
+	glue := cudalower.CrossLayerGlue{
 		Name:               "llama_cross_l0_l1",
 		LayerLPrefix:       "l0_",
 		LayerNextPrefix:    "l1_",
@@ -396,7 +396,7 @@ func TestAutonomousFlightPipelineCrossLayerAndRollback(t *testing.T) {
 	crossEv := testWinningHoldoutEvidence(id)
 
 	// 1. Promote the cross-layer candidate (v1 baseline -> v2 cross-layer megakernel).
-	resV2, err := RunAutonomousFlightPipeline(ctx, g, root, "llama_cross_kernel", hopper.BF16, cfg, AutonomousEvalRequest{
+	resV2, err := RunAutonomousFlightPipeline(ctx, g, root, "llama_cross_kernel", cudalower.BF16, cfg, AutonomousEvalRequest{
 		CrossLayerPost:       postPlan,
 		CrossLayerNextAttnIn: nextAttnInPlan,
 		CrossLayerGlue:       glue,
@@ -421,7 +421,7 @@ func TestAutonomousFlightPipelineCrossLayerAndRollback(t *testing.T) {
 	// 2. Attempt a subsequent promotion on top of v2 whose PostSwapCheck fails;
 	// verify cudahotswap rolls back to immediate prior version v2 (not v1).
 	checkErr := errors.New("post-promotion latency guard failed")
-	resFailed, err := RunAutonomousFlightPipeline(ctx, g, root, "llama_cross_kernel", hopper.BF16, cfg, AutonomousEvalRequest{
+	resFailed, err := RunAutonomousFlightPipeline(ctx, g, root, "llama_cross_kernel", cudalower.BF16, cfg, AutonomousEvalRequest{
 		Identity:        id,
 		DefaultEvidence: &crossEv,
 		PostSwapCheck: func(context.Context, cudahotswap.State) error {
@@ -459,13 +459,13 @@ func TestRunAutonomousStackPipeline(t *testing.T) {
 
 	_, _, postPlan, nextAttnInPlan := buildAutonomousTestGraph(t)
 	const numLayers = 4
-	layers := make([]hopper.DecoderLayerPlans, numLayers)
+	layers := make([]cudalower.DecoderLayerPlans, numLayers)
 	for i := 0; i < numLayers; i++ {
 		attnIn := cloneHopperPlan(nextAttnInPlan)
 		attnIn.Name = "l" + string(rune('0'+i)) + "_attn_in"
 		post := cloneHopperPlan(postPlan)
 		post.Name = "l" + string(rune('0'+i)) + "_post"
-		layers[i] = hopper.DecoderLayerPlans{
+		layers[i] = cudalower.DecoderLayerPlans{
 			LayerIndex: i,
 			AttnIn:     attnIn,
 			Post:       post,
@@ -494,7 +494,7 @@ func TestRunAutonomousStackPipeline(t *testing.T) {
 		HotSwapService: svc,
 		KernelName:     "llama_stack_cross",
 	}
-	stackCfg := hopper.CrossLayerStackConfig{
+	stackCfg := cudalower.CrossLayerStackConfig{
 		NamePrefix:         "llama_cross",
 		BridgeInput:        "xn",
 		RetainBridgeOutput: true,
@@ -581,14 +581,14 @@ func TestAutonomousFlightPipelineIntegratedWaveBD(t *testing.T) {
 	ctx := context.Background()
 
 	g, root, postPlan, nextAttnInPlan := buildAutonomousTestGraph(t)
-	glue := hopper.CrossLayerGlue{
+	glue := cudalower.CrossLayerGlue{
 		Name:               "llama_cross_l0_l1",
 		LayerLPrefix:       "l0_",
 		LayerNextPrefix:    "l1_",
 		BridgeInput:        "xn",
 		RetainBridgeOutput: true,
 	}
-	_, crossMega, err := hopper.BuildCrossLayerMegakernel(postPlan, nextAttnInPlan, glue)
+	_, crossMega, err := cudalower.BuildCrossLayerMegakernel(postPlan, nextAttnInPlan, glue)
 	if err != nil {
 		t.Fatalf("BuildCrossLayerMegakernel: %v", err)
 	}
@@ -653,7 +653,7 @@ func TestAutonomousFlightPipelineIntegratedWaveBD(t *testing.T) {
 	calibrator := qualify.NewCalibratedCostModel(nil)
 	surrogate := autotune.NewFleetThroughputSurrogate(0.05)
 	sassAnalyzer := &autonomousTestSASSAnalyzer{}
-	wsCfg := hopper.DefaultWarpSpecializedConfig()
+	wsCfg := cudalower.DefaultWarpSpecializedConfig()
 	telemetry := autotune.NewFlightTelemetryRecorder()
 
 	loader := &flightTestLoader{}
@@ -707,7 +707,7 @@ func TestAutonomousFlightPipelineIntegratedWaveBD(t *testing.T) {
 	ev := testWinningHoldoutEvidence(id)
 	winningCubin := []byte("ELF-CUBIN-WAVEBD-SM90A-VERIFIED")
 
-	res, err := RunAutonomousFlightPipeline(ctx, g, root, "llama_wave_bd", hopper.BF16, cfg, AutonomousEvalRequest{
+	res, err := RunAutonomousFlightPipeline(ctx, g, root, "llama_wave_bd", cudalower.BF16, cfg, AutonomousEvalRequest{
 		CrossLayerPost:       postPlan,
 		CrossLayerNextAttnIn: nextAttnInPlan,
 		CrossLayerGlue:       glue,
@@ -763,7 +763,7 @@ func TestAutonomousFlightPipelineIntegratedWaveBD(t *testing.T) {
 	if res.L2Persistence.PersistedWindowBytes <= 0 {
 		t.Fatalf("L2Persistence.PersistedWindowBytes = %d, want > 0", res.L2Persistence.PersistedWindowBytes)
 	}
-	if pol, ok := res.L2Persistence.ByName["eg_arena_even"]; !ok || pol.Policy != hopper.L2PolicyEvictLast {
+	if pol, ok := res.L2Persistence.ByName["eg_arena_even"]; !ok || pol.Policy != cudalower.L2PolicyEvictLast {
 		t.Fatalf("eg_arena_even policy = %+v (ok=%v), want evict_last", pol, ok)
 	}
 	if res.WarpSpecialized == nil {
@@ -801,7 +801,7 @@ func TestAutonomousFlightPipelineIntegratedWaveBD(t *testing.T) {
 	// 6. Negative test: confirm a candidate with a corrupted megakernel barrier is blocked from promotion.
 	corruptedMega := crossMega
 	corruptedMega.Name = "corrupted_raw_barrier_mega"
-	corruptedMega.Stages = append([]hopper.MegaStage(nil), crossMega.Stages...)
+	corruptedMega.Stages = append([]cudalower.MegaStage(nil), crossMega.Stages...)
 	// Corrupt the final stage's WaitSlots and SignalSlot so it violates formal barrier safety.
 	lastIdx := len(corruptedMega.Stages) - 1
 	corruptedMega.Stages[lastIdx].WaitSlots = nil
@@ -822,7 +822,7 @@ func TestAutonomousFlightPipelineIntegratedWaveBD(t *testing.T) {
 
 	negCfg := cfg
 	negCfg.Cache = nil // bypass warm-start cache so candidate goes through barrier check
-	badRes, badErr := RunAutonomousFlightPipeline(ctx, nil, 0, "llama_wave_bd", hopper.BF16, negCfg, AutonomousEvalRequest{
+	badRes, badErr := RunAutonomousFlightPipeline(ctx, nil, 0, "llama_wave_bd", cudalower.BF16, negCfg, AutonomousEvalRequest{
 		Candidates:      []qualify.StructuralBeamCandidate{corruptedCand},
 		Identity:        id,
 		DefaultEvidence: &ev,

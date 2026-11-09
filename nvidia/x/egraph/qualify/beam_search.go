@@ -12,26 +12,26 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/egraph"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/pairedtiming"
 	"github.com/tmc/lib/nvidia/x/ptxasinfo"
 )
 
 // A StructuralBeamCandidate is a whole-graph lowering candidate in a structural
 // e-graph beam search. It binds the extracted e-graph expression, the lowered
-// multi-launch [hopper.Plan], an optional persistent [hopper.Megakernel]
+// multi-launch [cudalower.Plan], an optional persistent [cudalower.Megakernel]
 // lowering, the canonical SHA-256 structural signature over the kernel sequence
 // and schedules, the analytical roofline latency estimate in nanoseconds, and
 // any profile-guided step schedule proposals.
 type StructuralBeamCandidate struct {
 	Name          string                  `json:"name"`
 	Expr          *egraph.Expr            `json:"-"`
-	Plan          *hopper.Plan            `json:"-"`
-	Megakernel    *hopper.Megakernel      `json:"-"`
+	Plan          *cudalower.Plan         `json:"-"`
+	Megakernel    *cudalower.Megakernel   `json:"-"`
 	PlanSignature string                  `json:"plan_signature"`
 	EstimatedNs   float64                 `json:"estimated_ns"`
 	StepProposals []CandidateStepProposal `json:"step_proposals,omitempty"`
-	CostConfig    hopper.CostConfig       `json:"-"`
+	CostConfig    cudalower.CostConfig    `json:"-"`
 }
 
 // Handle returns a stable identifier for c suitable for timing pairs and
@@ -119,29 +119,29 @@ type StructuralBeamWinner struct {
 // ComputePlanSignature computes a deterministic SHA-256 hex digest of plan's
 // kernel sequence, step schedules, argument bindings, tail fusions, and
 // optional persistent megakernel stage topology.
-func ComputePlanSignature(plan *hopper.Plan, mega *hopper.Megakernel) string {
+func ComputePlanSignature(plan *cudalower.Plan, mega *cudalower.Megakernel) string {
 	type stepSig struct {
-		Index     int                    `json:"index"`
-		Op        string                 `json:"op"`
-		M         int                    `json:"m,omitempty"`
-		MaxRows   int                    `json:"max_rows,omitempty"`
-		Experts   int                    `json:"experts,omitempty"`
-		Batch     int                    `json:"batch,omitempty"`
-		MaxKeys   int                    `json:"max_keys,omitempty"`
-		MaxPages  int                    `json:"max_pages,omitempty"`
-		Rows      int                    `json:"rows,omitempty"`
-		Args      []string               `json:"args,omitempty"`
-		GEMM      *hopper.SkinnyGEMM     `json:"gemm,omitempty"`
-		Tile      *hopper.TileGEMM       `json:"tile,omitempty"`
-		MMA       *hopper.SkinnyMMA      `json:"mma,omitempty"`
-		UMMA      *hopper.UMMAGEMM       `json:"umma,omitempty"`
-		Quant     *hopper.NVFP4Quant     `json:"quant,omitempty"`
-		Row       *hopper.RowKernel      `json:"row,omitempty"`
-		Attention *hopper.PagedAttention `json:"attention,omitempty"`
-		TopK      *hopper.RowTopK        `json:"topk,omitempty"`
-		Align     *hopper.ExpertAlign    `json:"align,omitempty"`
-		ExpertSum *hopper.ExpertSum      `json:"expert_sum,omitempty"`
-		Tail      *hopper.RowKernel      `json:"tail,omitempty"`
+		Index     int                       `json:"index"`
+		Op        string                    `json:"op"`
+		M         int                       `json:"m,omitempty"`
+		MaxRows   int                       `json:"max_rows,omitempty"`
+		Experts   int                       `json:"experts,omitempty"`
+		Batch     int                       `json:"batch,omitempty"`
+		MaxKeys   int                       `json:"max_keys,omitempty"`
+		MaxPages  int                       `json:"max_pages,omitempty"`
+		Rows      int                       `json:"rows,omitempty"`
+		Args      []string                  `json:"args,omitempty"`
+		GEMM      *cudalower.SkinnyGEMM     `json:"gemm,omitempty"`
+		Tile      *cudalower.TileGEMM       `json:"tile,omitempty"`
+		MMA       *cudalower.SkinnyMMA      `json:"mma,omitempty"`
+		UMMA      *cudalower.UMMAGEMM       `json:"umma,omitempty"`
+		Quant     *cudalower.NVFP4Quant     `json:"quant,omitempty"`
+		Row       *cudalower.RowKernel      `json:"row,omitempty"`
+		Attention *cudalower.PagedAttention `json:"attention,omitempty"`
+		TopK      *cudalower.RowTopK        `json:"topk,omitempty"`
+		Align     *cudalower.ExpertAlign    `json:"align,omitempty"`
+		ExpertSum *cudalower.ExpertSum      `json:"expert_sum,omitempty"`
+		Tail      *cudalower.RowKernel      `json:"tail,omitempty"`
 	}
 	type megaStageSig struct {
 		Index      int    `json:"index"`
@@ -287,9 +287,9 @@ func (m diversifiedCostModel) NodeCost(n egraph.ENode, children []float64) float
 		sum += c
 	}
 	switch n.Op {
-	case hopper.OpMatMul:
+	case cudalower.OpMatMul:
 		return sum + 1e12
-	case hopper.OpGEMM:
+	case cudalower.OpGEMM:
 		cost := sum + 2000
 		if len(n.Children) > 3 {
 			cost += float64(len(n.Children)-3) * m.epilogueArityPenalty
@@ -298,35 +298,35 @@ func (m diversifiedCostModel) NodeCost(n egraph.ENode, children []float64) float
 			cost += m.nonIdentityPenalty
 		}
 		return cost
-	case hopper.OpGroupedMatMul:
+	case cudalower.OpGroupedMatMul:
 		return sum + 2500 + m.modelFusedBonus
-	case hopper.OpGroupedGEMM, hopper.OpGroupedGEMMGLU, hopper.OpGroupedGEMMSumSq:
+	case cudalower.OpGroupedGEMM, cudalower.OpGroupedGEMMGLU, cudalower.OpGroupedGEMMSumSq:
 		return sum + max(2000-m.modelFusedBonus, 100)
-	case hopper.OpPagedAttn:
+	case cudalower.OpPagedAttn:
 		return sum + 2000 + m.modelFusedBonus
-	case hopper.OpPagedAttnGated:
+	case cudalower.OpPagedAttnGated:
 		return sum + max(2000-m.modelFusedBonus, 100)
-	case hopper.OpRMSNormGate:
+	case cudalower.OpRMSNormGate:
 		return sum + m.mapCost
-	case hopper.OpRowTopK, hopper.OpExpertAlign, hopper.OpSwiGLU, hopper.OpPostExpertNorm, hopper.OpWeightedTopKSum:
+	case cudalower.OpRowTopK, cudalower.OpExpertAlign, cudalower.OpSwiGLU, cudalower.OpPostExpertNorm, cudalower.OpWeightedTopKSum:
 		return sum + m.mapCost
-	case hopper.OpExpertSum:
+	case cudalower.OpExpertSum:
 		return sum + max(1500-m.modelFusedBonus, 100)
-	case hopper.OpMap:
+	case cudalower.OpMap:
 		return sum + m.mapCost
-	case hopper.OpReduceSum, hopper.OpReduceMax:
+	case cudalower.OpReduceSum, cudalower.OpReduceMax:
 		return sum + m.reduceCost
 	}
 	return sum
 }
 
 // ExtractStructuralPlanBeam runs equality saturation snapshots across rounds
-// (before and after [hopper.FuseEpilogues], combined with top-K and
+// (before and after [cudalower.FuseEpilogues], combined with top-K and
 // cost-diversified extractions plus multi-launch, tail-fused, and persistent
 // megakernel lowerings) to produce up to beamWidth structurally distinct,
 // valid [StructuralBeamCandidate] plans, deduplicated by [ComputePlanSignature]
 // and sorted by analytical EstimatedNs.
-func ExtractStructuralPlanBeam(g *egraph.EGraph, root egraph.Id, name string, out hopper.DType, cfg hopper.CostConfig, beamWidth int) ([]StructuralBeamCandidate, error) {
+func ExtractStructuralPlanBeam(g *egraph.EGraph, root egraph.Id, name string, out cudalower.DType, cfg cudalower.CostConfig, beamWidth int) ([]StructuralBeamCandidate, error) {
 	if g == nil {
 		return nil, errors.New("extract structural plan beam: nil e-graph")
 	}
@@ -342,7 +342,7 @@ func ExtractStructuralPlanBeam(g *egraph.EGraph, root egraph.Id, name string, ou
 	}
 
 	models := []egraph.CostModel{
-		hopper.Cost{},
+		cudalower.Cost{},
 		// Prefer unfused GEMM + separate RowKernel trees over epilogue fusion.
 		diversifiedCostModel{
 			epilogueArityPenalty: 6000,
@@ -405,13 +405,13 @@ func ExtractStructuralPlanBeam(g *egraph.EGraph, root egraph.Id, name string, ou
 	harvestSnapshot(work)
 
 	for range 8 {
-		if _, err := egraph.SaturateChecked(work, hopper.Rules(), egraph.SaturationOptions{MaxIterations: 16}); err != nil {
+		if _, err := egraph.SaturateChecked(work, cudalower.Rules(), egraph.SaturationOptions{MaxIterations: 16}); err != nil {
 			return nil, fmt.Errorf("extract structural plan beam: saturate: %w", err)
 		}
 		// Snapshot after algebraic/model rewrites before epilogue folding.
 		harvestSnapshot(work)
 
-		n, err := hopper.FuseEpilogues(work)
+		n, err := cudalower.FuseEpilogues(work)
 		if err != nil {
 			return nil, fmt.Errorf("extract structural plan beam: fuse epilogues: %w", err)
 		}
@@ -425,7 +425,7 @@ func ExtractStructuralPlanBeam(g *egraph.EGraph, root egraph.Id, name string, ou
 		candidates []StructuralBeamCandidate
 		seenSig    = make(map[string]bool)
 	)
-	addCandidate := func(expr *egraph.Expr, p *hopper.Plan, mega *hopper.Megakernel, tag string) {
+	addCandidate := func(expr *egraph.Expr, p *cudalower.Plan, mega *cudalower.Megakernel, tag string) {
 		if p == nil || len(p.Kernels) == 0 {
 			return
 		}
@@ -444,7 +444,7 @@ func ExtractStructuralPlanBeam(g *egraph.EGraph, root egraph.Id, name string, ou
 		seenSig[sig] = true
 		candName := fmt.Sprintf("%s_%s_%d", name, tag, len(candidates)+1)
 		renamed := renamePlanForCandidate(p, candName)
-		var megaCopy *hopper.Megakernel
+		var megaCopy *cudalower.Megakernel
 		if mega != nil {
 			if m, err := renamed.Megakernel(candName + "_mega"); err == nil {
 				megaCopy = &m
@@ -468,7 +468,7 @@ func ExtractStructuralPlanBeam(g *egraph.EGraph, root egraph.Id, name string, ou
 
 	for _, expr := range exprs {
 		// 1. Hardware-scheduled plan under cfg.
-		if scheduled, err := hopper.CompileWithCost(expr, name, out, normCfg); err == nil {
+		if scheduled, err := cudalower.CompileWithCost(expr, name, out, normCfg); err == nil {
 			addCandidate(expr, scheduled, nil, "sched")
 
 			// 2. Persistent megakernel promotion when multi-stage compatible.
@@ -488,7 +488,7 @@ func ExtractStructuralPlanBeam(g *egraph.EGraph, root egraph.Id, name string, ou
 		}
 
 		// 4. Unscheduled / conservative baseline lowering (Compile without SelectSchedules).
-		if basePlan, err := hopper.Compile(expr, name, out); err == nil {
+		if basePlan, err := cudalower.Compile(expr, name, out); err == nil {
 			addCandidate(expr, basePlan, nil, "base")
 			if len(basePlan.Kernels) >= 2 {
 				if compat, mega, ok := promotePlanToMegakernel(basePlan, name+"_base_mega"); ok {
@@ -519,7 +519,7 @@ func compareBeamCandidates(a, b StructuralBeamCandidate) int {
 	return strings.Compare(a.PlanSignature, b.PlanSignature)
 }
 
-func estimateCandidateNs(plan *hopper.Plan, mega *hopper.Megakernel, cfg hopper.CostConfig) float64 {
+func estimateCandidateNs(plan *cudalower.Plan, mega *cudalower.Megakernel, cfg cudalower.CostConfig) float64 {
 	if plan == nil {
 		return math.Inf(1)
 	}
@@ -542,9 +542,9 @@ func estimateCandidateNs(plan *hopper.Plan, mega *hopper.Megakernel, cfg hopper.
 	return est
 }
 
-func promotePlanToMegakernel(plan *hopper.Plan, megaName string) (*hopper.Plan, hopper.Megakernel, bool) {
+func promotePlanToMegakernel(plan *cudalower.Plan, megaName string) (*cudalower.Plan, cudalower.Megakernel, bool) {
 	if plan == nil || len(plan.Kernels) < 2 {
-		return nil, hopper.Megakernel{}, false
+		return nil, cudalower.Megakernel{}, false
 	}
 	if mega, err := plan.Megakernel(megaName); err == nil {
 		return clonePlan(plan), mega, true
@@ -568,12 +568,12 @@ func promotePlanToMegakernel(plan *hopper.Plan, megaName string) (*hopper.Plan, 
 	}
 	mega, err := compat.Megakernel(megaName)
 	if err != nil {
-		return nil, hopper.Megakernel{}, false
+		return nil, cudalower.Megakernel{}, false
 	}
 	return compat, mega, true
 }
 
-func renamePlanForCandidate(plan *hopper.Plan, candName string) *hopper.Plan {
+func renamePlanForCandidate(plan *cudalower.Plan, candName string) *cudalower.Plan {
 	cp := clonePlan(plan)
 	if cp == nil || candName == "" {
 		return cp
@@ -687,7 +687,7 @@ func ExpandBeamWithProfile(beam []StructuralBeamCandidate, causal map[string]Ker
 				variantName := fmt.Sprintf("%s_s%dp%d", baseCopy.Handle(), i+1, pIdx+1)
 				modPlan = renamePlanForCandidate(modPlan, variantName)
 
-				var modMega *hopper.Megakernel
+				var modMega *cudalower.Megakernel
 				if baseCopy.Megakernel != nil {
 					if compat, mega, ok := promotePlanToMegakernel(modPlan, variantName+"_mega"); ok {
 						modPlan = compat
@@ -724,7 +724,7 @@ func ExpandBeamWithProfile(beam []StructuralBeamCandidate, causal map[string]Ker
 		if stepsChanged >= 2 {
 			combName := baseCopy.Handle() + "_combined"
 			combPlan = renamePlanForCandidate(combPlan, combName)
-			var combMega *hopper.Megakernel
+			var combMega *cudalower.Megakernel
 			if baseCopy.Megakernel != nil {
 				if compat, mega, ok := promotePlanToMegakernel(combPlan, combName+"_mega"); ok {
 					combPlan = compat
@@ -772,7 +772,7 @@ func ExpandBeamWithProfile(beam []StructuralBeamCandidate, causal map[string]Ker
 	return expanded
 }
 
-func applyStepProposalToPlan(plan *hopper.Plan, idx int, newStep Step) {
+func applyStepProposalToPlan(plan *cudalower.Plan, idx int, newStep Step) {
 	if plan == nil || idx < 0 || idx >= len(plan.Kernels) {
 		return
 	}
@@ -806,9 +806,9 @@ func applyStepProposalToPlan(plan *hopper.Plan, idx int, newStep Step) {
 	if step.Tile != nil && step.Tile.StreamK > 0 && !prevStreamK {
 		if wsBytes := step.Tile.WorkspaceBytes(); wsBytes > 0 {
 			wsName := fmt.Sprintf("%s_sk_ws%d", plan.Name, idx+1)
-			plan.Temps = append(plan.Temps, hopper.Tensor{
+			plan.Temps = append(plan.Temps, cudalower.Tensor{
 				Name:  wsName,
-				DType: hopper.F32,
+				DType: cudalower.F32,
 				Shape: []int{(wsBytes + 3) / 4},
 			})
 			plan.Kernels[idx].Args = append(slices.Clone(plan.Kernels[idx].Args), wsName)
@@ -816,7 +816,7 @@ func applyStepProposalToPlan(plan *hopper.Plan, idx int, newStep Step) {
 	}
 }
 
-func setStepKernelName(k *hopper.PlanKernel, name string) {
+func setStepKernelName(k *cudalower.PlanKernel, name string) {
 	switch {
 	case k.GEMM != nil:
 		k.GEMM.Name = name
@@ -841,7 +841,7 @@ func setStepKernelName(k *hopper.PlanKernel, name string) {
 	}
 }
 
-func stepOpKind(k hopper.PlanKernel) string {
+func stepOpKind(k cudalower.PlanKernel) string {
 	switch {
 	case k.GEMM != nil:
 		return "skinny_gemm"
@@ -930,10 +930,10 @@ func lookupStepStalls(cand StructuralBeamCandidate, step Step, stepIdx int, stal
 	return StallSample{}
 }
 
-// Variants returns the [hopper.Variant] descriptors for every kernel step (and
+// Variants returns the [cudalower.Variant] descriptors for every kernel step (and
 // optional persistent megakernel entry) in c.
-func (c StructuralBeamCandidate) Variants() []hopper.Variant {
-	var out []hopper.Variant
+func (c StructuralBeamCandidate) Variants() []cudalower.Variant {
+	var out []cudalower.Variant
 	if c.Plan != nil {
 		for _, k := range c.Plan.Kernels {
 			if v, ok := stepToHopperVariant(k); ok {
@@ -946,11 +946,11 @@ func (c StructuralBeamCandidate) Variants() []hopper.Variant {
 		for _, st := range c.Megakernel.Stages {
 			maxShared = max(maxShared, st.Shared)
 		}
-		out = append(out, hopper.Variant{
+		out = append(out, cudalower.Variant{
 			Name:  c.Megakernel.Name,
 			Op:    "megakernel",
 			Entry: c.Megakernel.Name + "_launch",
-			Launch: hopper.Launch{
+			Launch: cudalower.Launch{
 				Block:       256,
 				Warps:       8,
 				SharedBytes: maxShared,
@@ -960,7 +960,7 @@ func (c StructuralBeamCandidate) Variants() []hopper.Variant {
 	return out
 }
 
-func stepToHopperVariant(k hopper.PlanKernel) (hopper.Variant, bool) {
+func stepToHopperVariant(k cudalower.PlanKernel) (cudalower.Variant, bool) {
 	switch {
 	case k.GEMM != nil:
 		if v, err := k.GEMM.Variant(); err == nil {
@@ -968,11 +968,11 @@ func stepToHopperVariant(k hopper.PlanKernel) (hopper.Variant, bool) {
 		}
 		g := *k.GEMM
 		warps := max(g.Warps, 8)
-		return hopper.Variant{
+		return cudalower.Variant{
 			Name:  g.Name,
 			Op:    "skinny_gemm",
 			Entry: g.Name + "_launch",
-			Launch: hopper.Launch{
+			Launch: cudalower.Launch{
 				Block:        32 * warps,
 				Warps:        warps,
 				SplitK:       g.SplitK,
@@ -994,11 +994,11 @@ func stepToHopperVariant(k hopper.PlanKernel) (hopper.Variant, bool) {
 		if t.WGMMA {
 			mma = "wgmma"
 		}
-		return hopper.Variant{
+		return cudalower.Variant{
 			Name:  t.Name,
 			Op:    "tile_gemm",
 			Entry: t.Name + "_launch",
-			Launch: hopper.Launch{
+			Launch: cudalower.Launch{
 				Block:           block,
 				Warps:           warps,
 				Stages:          t.Stages,
@@ -1017,11 +1017,11 @@ func stepToHopperVariant(k hopper.PlanKernel) (hopper.Variant, bool) {
 			return v, true
 		}
 		a := *k.Attention
-		return hopper.Variant{
+		return cudalower.Variant{
 			Name:  a.Name,
 			Op:    "paged_attention",
 			Entry: a.Name + "_launch",
-			Launch: hopper.Launch{
+			Launch: cudalower.Launch{
 				Block:          128,
 				Warps:          4,
 				Stages:         a.Stages,
@@ -1037,11 +1037,11 @@ func stepToHopperVariant(k hopper.PlanKernel) (hopper.Variant, bool) {
 	case k.Row != nil:
 		_, block := k.Row.Grid(max(k.Rows, 1))
 		threads := max(block[0], 256)
-		return hopper.Variant{
+		return cudalower.Variant{
 			Name:  k.Row.Name,
 			Op:    "row_kernel",
 			Entry: k.Row.Name + "_launch",
-			Launch: hopper.Launch{
+			Launch: cudalower.Launch{
 				Block: threads,
 				Warps: (threads + 31) / 32,
 			},
@@ -1049,22 +1049,22 @@ func stepToHopperVariant(k hopper.PlanKernel) (hopper.Variant, bool) {
 	case k.TopK != nil:
 		_, block := k.TopK.Grid(max(k.Rows, 1))
 		threads := max(block[0], 256)
-		return hopper.Variant{
+		return cudalower.Variant{
 			Name:  k.TopK.Name,
 			Op:    "row_topk",
 			Entry: k.TopK.Name + "_launch",
-			Launch: hopper.Launch{
+			Launch: cudalower.Launch{
 				Block: threads,
 				Warps: (threads + 31) / 32,
 			},
 		}, k.TopK.Name != ""
 	case k.Align != nil:
 		threads := max(k.Align.Warps, 4) * 32
-		return hopper.Variant{
+		return cudalower.Variant{
 			Name:  k.Align.Name,
 			Op:    "expert_align",
 			Entry: k.Align.Name + "_launch",
-			Launch: hopper.Launch{
+			Launch: cudalower.Launch{
 				Block: threads,
 				Warps: (threads + 31) / 32,
 			},
@@ -1072,11 +1072,11 @@ func stepToHopperVariant(k hopper.PlanKernel) (hopper.Variant, bool) {
 	case k.ExpertSum != nil:
 		_, block := k.ExpertSum.Grid(max(k.Rows, 1))
 		threads := max(block[0], 256)
-		return hopper.Variant{
+		return cudalower.Variant{
 			Name:  k.ExpertSum.Name,
 			Op:    "expert_sum",
 			Entry: k.ExpertSum.Name + "_launch",
-			Launch: hopper.Launch{
+			Launch: cudalower.Launch{
 				Block: threads,
 				Warps: (threads + 31) / 32,
 			},
@@ -1084,13 +1084,13 @@ func stepToHopperVariant(k hopper.PlanKernel) (hopper.Variant, bool) {
 	default:
 		name := stepKernelName(k)
 		if name == "" {
-			return hopper.Variant{}, false
+			return cudalower.Variant{}, false
 		}
-		return hopper.Variant{
+		return cudalower.Variant{
 			Name:   name,
 			Op:     stepOpKind(k),
 			Entry:  name + "_launch",
-			Launch: hopper.Launch{Block: 256, Warps: 8},
+			Launch: cudalower.Launch{Block: 256, Warps: 8},
 		}, true
 	}
 }
@@ -1128,7 +1128,7 @@ func FilterStructuralBeamByPTXAS(beam []StructuralBeamCandidate, reports map[str
 	return kept, rejected
 }
 
-func resolveCandidatePTXASReport(cand StructuralBeamCandidate, variants []hopper.Variant, reports map[string]ptxasinfo.Report) ptxasinfo.Report {
+func resolveCandidatePTXASReport(cand StructuralBeamCandidate, variants []cudalower.Variant, reports map[string]ptxasinfo.Report) ptxasinfo.Report {
 	if len(reports) == 0 {
 		return ptxasinfo.Report{}
 	}

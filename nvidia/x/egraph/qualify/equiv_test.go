@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 func TestVerifyAllTargetISAs(t *testing.T) {
@@ -193,10 +193,10 @@ func TestMaxAccumULPBoundHolds(t *testing.T) {
 	x := make([]float32, m*k) // A, row-major
 	w := make([]float32, n*k) // B transposed: w[n][k]
 	for i := range x {
-		x[i] = hopper.BF16.Round(float32(r.NormFloat64()))
+		x[i] = cudalower.BF16.Round(float32(r.NormFloat64()))
 	}
 	for i := range w {
-		w[i] = hopper.BF16.Round(float32(r.NormFloat64()))
+		w[i] = cudalower.BF16.Round(float32(r.NormFloat64()))
 	}
 	chunked := func(i, j, width int) float32 {
 		var acc float32

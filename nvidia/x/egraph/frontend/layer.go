@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/modelfacts"
 )
 
@@ -26,7 +26,7 @@ type Layer struct {
 	WeightMap map[string][]int
 }
 
-// A Stage is a lowered part of a layer. Its Plan is nil: [hopper.Compile]
+// A Stage is a lowered part of a layer. Its Plan is nil: [cudalower.Compile]
 // does not yet cover every width a model uses (a skinny GEMM needs K a
 // multiple of 256, a row kernel a supported width), so callers compile
 // the Expr for the shapes they serve.
@@ -34,7 +34,7 @@ type Stage struct {
 	// Name is the stage's name and the leaf name of its output.
 	Name string
 	// Out is the dtype the output is stored in.
-	Out hopper.DType
+	Out cudalower.DType
 	ImportResult
 }
 
@@ -46,7 +46,7 @@ type Hole struct {
 	// Inputs name the stage outputs the hole reads.
 	Inputs []string
 	// Out and Shape are the stored dtype and shape of the output.
-	Out   hopper.DType
+	Out   cudalower.DType
 	Shape []int
 	// Attention is set for the attention core. Its q and k inputs are
 	// [tokens, heads·HeadDim] in the column order of [Weight.Interleave].
@@ -136,7 +136,7 @@ type layerBuilder struct {
 
 func (b *layerBuilder) weight(name string, shape ...int) value {
 	b.out.WeightMap[name] = shape
-	return b.l.weight(name, hopper.BF16, shape)
+	return b.l.weight(name, cudalower.BF16, shape)
 }
 
 // rotatedWeight is a weight whose rows feed RoPE, reordered to the
@@ -150,9 +150,9 @@ func (b *layerBuilder) rotatedWeight(name string, shape ...int) value {
 }
 
 // finish ends the stage whose root is v, storing it as d.
-func (b *layerBuilder) finish(name string, v value, d hopper.DType) error {
+func (b *layerBuilder) finish(name string, v value, d cudalower.DType) error {
 	var err error
-	if d == hopper.BF16 {
+	if d == cudalower.BF16 {
 		if v, err = b.l.convert(v, d); err != nil {
 			return err
 		}
@@ -168,12 +168,12 @@ func (b *layerBuilder) finish(name string, v value, d hopper.DType) error {
 
 func (b *layerBuilder) attnNorm() error {
 	b.l = newLowerer()
-	h := b.l.input("layer_in", hopper.BF16, []int{b.tokens, b.hidden})
+	h := b.l.input("layer_in", cudalower.BF16, []int{b.tokens, b.hidden})
 	x, err := b.norm(h, b.facts.AttnNorm, b.hidden)
 	if err != nil {
 		return err
 	}
-	return b.finish("attn_norm", x, hopper.BF16)
+	return b.finish("attn_norm", x, cudalower.BF16)
 }
 
 // norm is an RMSNorm of x over its last axis of width d.
@@ -182,12 +182,12 @@ func (b *layerBuilder) norm(x value, n modelfacts.Norm, d int) (value, error) {
 }
 
 func (b *layerBuilder) normWeight(x value, n modelfacts.Norm, w value) (value, error) {
-	g, err := b.l.convert(w, hopper.F32)
+	g, err := b.l.convert(w, cudalower.F32)
 	if err != nil {
 		return value{}, err
 	}
 	if n.Offset != 0 {
-		if g, err = b.l.binary("add", g, b.l.constant(float32(n.Offset), hopper.F32)); err != nil {
+		if g, err = b.l.binary("add", g, b.l.constant(float32(n.Offset), cudalower.F32)); err != nil {
 			return value{}, err
 		}
 	}
@@ -205,7 +205,7 @@ func (b *layerBuilder) projectWith(x value, p modelfacts.Projection, out, in int
 	if err != nil || p.Bias == "" {
 		return y, err
 	}
-	bias, err := b.l.convert(weight(p.Bias, out), hopper.F32)
+	bias, err := b.l.convert(weight(p.Bias, out), cudalower.F32)
 	if err != nil {
 		return value{}, err
 	}
@@ -232,7 +232,7 @@ func (b *layerBuilder) key() error {
 func (b *layerBuilder) rotated(name string, p modelfacts.Projection, heads int, n *modelfacts.Norm) error {
 	f := b.facts
 	b.l = newLowerer()
-	x := b.l.input("attn_norm", hopper.BF16, []int{b.tokens, b.hidden})
+	x := b.l.input("attn_norm", cudalower.BF16, []int{b.tokens, b.hidden})
 	y, err := b.projectWith(x, p, heads*f.HeadDim, b.hidden, b.rotatedWeight)
 	if err != nil {
 		return err
@@ -247,8 +247,8 @@ func (b *layerBuilder) rotated(name string, p modelfacts.Projection, heads int, 
 		}
 	}
 	// Interleaved pairs rotate as y·cos + pair(y)·sgn·sin.
-	cos := b.l.input("rope_cos_"+name, hopper.F32, rows)
-	sin := b.l.input("rope_sin_"+name, hopper.F32, rows)
+	cos := b.l.input("rope_cos_"+name, cudalower.F32, rows)
+	sin := b.l.input("rope_sin_"+name, cudalower.F32, rows)
 	sw, err := b.l.pair(y)
 	if err != nil {
 		return err
@@ -273,18 +273,18 @@ func (b *layerBuilder) rotated(name string, p modelfacts.Projection, heads int, 
 	if err != nil {
 		return err
 	}
-	return b.finish(name, a, hopper.F32)
+	return b.finish(name, a, cudalower.F32)
 }
 
 func (b *layerBuilder) value() error {
 	f := b.facts
 	b.l = newLowerer()
-	x := b.l.input("attn_norm", hopper.BF16, []int{b.tokens, b.hidden})
+	x := b.l.input("attn_norm", cudalower.BF16, []int{b.tokens, b.hidden})
 	y, err := b.project(x, f.V, f.KVHeads*f.HeadDim, b.hidden)
 	if err != nil {
 		return err
 	}
-	return b.finish("v", y, hopper.F32)
+	return b.finish("v", y, cudalower.F32)
 }
 
 func (b *layerBuilder) attention() error {
@@ -292,7 +292,7 @@ func (b *layerBuilder) attention() error {
 	b.out.Holes = append(b.out.Holes, Hole{
 		Name:      "attention",
 		Inputs:    []string{"q", "k", "v"},
-		Out:       hopper.BF16,
+		Out:       cudalower.BF16,
 		Shape:     []int{b.tokens, f.Heads * f.HeadDim},
 		Attention: &AttentionHole{Heads: f.Heads, KVHeads: f.KVHeads, HeadDim: f.HeadDim, Attention: f.Attention},
 	})
@@ -309,11 +309,11 @@ func (b *layerBuilder) residual(h, y value, post *modelfacts.Norm) (value, error
 		}
 	}
 	if r := b.facts.Residual; r != 1 {
-		if y, err = b.l.binary("mul", y, b.l.constant(float32(r), hopper.F32)); err != nil {
+		if y, err = b.l.binary("mul", y, b.l.constant(float32(r), cudalower.F32)); err != nil {
 			return value{}, err
 		}
 	}
-	h32, err := b.l.convert(h, hopper.F32)
+	h32, err := b.l.convert(h, cudalower.F32)
 	if err != nil {
 		return value{}, err
 	}
@@ -323,8 +323,8 @@ func (b *layerBuilder) residual(h, y value, post *modelfacts.Norm) (value, error
 func (b *layerBuilder) attnOut() error {
 	f := b.facts
 	b.l = newLowerer()
-	a := b.l.input("attention", hopper.BF16, []int{b.tokens, f.Heads * f.HeadDim})
-	h := b.l.input("layer_in", hopper.BF16, []int{b.tokens, b.hidden})
+	a := b.l.input("attention", cudalower.BF16, []int{b.tokens, f.Heads * f.HeadDim})
+	h := b.l.input("layer_in", cudalower.BF16, []int{b.tokens, b.hidden})
 	y, err := b.project(a, f.O, b.hidden, f.Heads*f.HeadDim)
 	if err == nil {
 		y, err = b.residual(h, y, f.PostAttnNorm)
@@ -332,17 +332,17 @@ func (b *layerBuilder) attnOut() error {
 	if err != nil {
 		return err
 	}
-	return b.finish("attn_out", y, hopper.BF16)
+	return b.finish("attn_out", y, cudalower.BF16)
 }
 
 func (b *layerBuilder) mlpNorm() error {
 	b.l = newLowerer()
-	h := b.l.input("attn_out", hopper.BF16, []int{b.tokens, b.hidden})
+	h := b.l.input("attn_out", cudalower.BF16, []int{b.tokens, b.hidden})
 	n, err := b.norm(h, b.facts.MLPNorm, b.hidden)
 	if err != nil {
 		return err
 	}
-	return b.finish("mlp_norm", n, hopper.BF16)
+	return b.finish("mlp_norm", n, cudalower.BF16)
 }
 
 func (b *layerBuilder) experts() error {
@@ -351,7 +351,7 @@ func (b *layerBuilder) experts() error {
 	b.out.Holes = append(b.out.Holes, Hole{
 		Name:    "experts",
 		Inputs:  []string{"mlp_norm"},
-		Out:     hopper.F32,
+		Out:     cudalower.F32,
 		Shape:   []int{b.tokens, b.hidden},
 		Experts: e,
 	})
@@ -365,21 +365,21 @@ func (b *layerBuilder) experts() error {
 func (b *layerBuilder) mlp() error {
 	f := b.facts
 	b.l = newLowerer()
-	h := b.l.input("attn_out", hopper.BF16, []int{b.tokens, b.hidden})
+	h := b.l.input("attn_out", cudalower.BF16, []int{b.tokens, b.hidden})
 	var y value
 	var err error
 	if f.MLP.Experts == nil {
 		var n value
 		if n, err = b.norm(h, f.MLPNorm, b.hidden); err == nil {
-			n, err = b.l.convert(n, hopper.BF16)
+			n, err = b.l.convert(n, cudalower.BF16)
 		}
 		if err == nil {
 			y, err = b.gated(n)
 		}
 	} else {
-		y = b.l.input("experts", hopper.F32, []int{b.tokens, b.hidden})
+		y = b.l.input("experts", cudalower.F32, []int{b.tokens, b.hidden})
 		if f.MLP.Gate.Weight != "" {
-			n := b.l.input("mlp_norm", hopper.BF16, []int{b.tokens, b.hidden})
+			n := b.l.input("mlp_norm", cudalower.BF16, []int{b.tokens, b.hidden})
 			var shared value
 			if shared, err = b.gated(n); err == nil {
 				y, err = b.l.binary("add", shared, y)
@@ -392,7 +392,7 @@ func (b *layerBuilder) mlp() error {
 	if err != nil {
 		return err
 	}
-	return b.finish("mlp", y, hopper.F32)
+	return b.finish("mlp", y, cudalower.F32)
 }
 
 // gated is Down(act(Gate·n) ⊙ Up·n) for BF16 n.
@@ -412,7 +412,7 @@ func (b *layerBuilder) gated(n value) (value, error) {
 		a, err = b.l.binary("mul", a, u)
 	}
 	if err == nil {
-		a, err = b.l.convert(a, hopper.BF16)
+		a, err = b.l.convert(a, cudalower.BF16)
 	}
 	if err != nil {
 		return value{}, err
@@ -437,13 +437,13 @@ func (b *layerBuilder) activation(g value, act string) (value, error) {
 			g3, err = l.binary("mul", g3, g)
 		}
 		if err == nil {
-			g3, err = l.binary("mul", g3, l.constant(0.044715, hopper.F32))
+			g3, err = l.binary("mul", g3, l.constant(0.044715, cudalower.F32))
 		}
 		if err == nil {
 			z, err = l.binary("add", g, g3)
 		}
 		if err == nil {
-			z, err = l.binary("mul", z, l.constant(geluTanhScale, hopper.F32))
+			z, err = l.binary("mul", z, l.constant(geluTanhScale, cudalower.F32))
 		}
 	default:
 		return value{}, fmt.Errorf("activation %q is not lowered", act)
@@ -462,12 +462,12 @@ func (b *layerBuilder) activation(g value, act string) (value, error) {
 // reads, for heads heads at the given token positions: [len(positions)·heads,
 // HeadDim] in the interleaved column order, with cos 1 and sin 0 past the
 // rotary columns.
-func RoPETables(f *modelfacts.Layer, heads int, positions []int) (cos, sin hopper.Value) {
+func RoPETables(f *modelfacts.Layer, heads int, positions []int) (cos, sin cudalower.Value) {
 	inv := InverseFrequencies(f.RoPE)
 	d := f.HeadDim
 	shape := []int{len(positions) * heads, d}
-	cos = hopper.Value{Shape: shape, Data: make([]float64, shape[0]*d)}
-	sin = hopper.Value{Shape: shape, Data: make([]float64, shape[0]*d)}
+	cos = cudalower.Value{Shape: shape, Data: make([]float64, shape[0]*d)}
+	sin = cudalower.Value{Shape: shape, Data: make([]float64, shape[0]*d)}
 	for t, pos := range positions {
 		for h := range heads {
 			row := (t*heads + h) * d

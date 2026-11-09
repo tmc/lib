@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/model"
 	"github.com/tmc/lib/nvidia/x/egraph/modelfacts"
 )
@@ -109,8 +109,8 @@ func TestEGCompileCLI(t *testing.T) {
 			}
 		}
 		for i, line := range strings.Split(s, "\n") {
-			if len(line) > hopper.MaxFFILineLen {
-				t.Fatalf("line %d exceeds %d chars (%d)", i+1, hopper.MaxFFILineLen, len(line))
+			if len(line) > cudalower.MaxFFILineLen {
+				t.Fatalf("line %d exceeds %d chars (%d)", i+1, cudalower.MaxFFILineLen, len(line))
 			}
 		}
 	})

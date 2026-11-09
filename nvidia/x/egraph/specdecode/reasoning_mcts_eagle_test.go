@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 func TestReasoningMCTSPruneBranchesAndPrefixReuse(t *testing.T) {
@@ -78,18 +78,18 @@ func TestReasoningMCTSFusedEAGLE3TargetDraftMegakernel(t *testing.T) {
 	)
 
 	// Construct a representative target verification post-attention plan ending in BF16 hidden state.
-	bTarget := hopper.NewBuilder()
-	xIn := bTarget.Input("x_in", hopper.BF16, m, targetHidden)
-	wTarget := bTarget.Input("w_target", hopper.BF16, targetHidden, targetHidden)
+	bTarget := cudalower.NewBuilder()
+	xIn := bTarget.Input("x_in", cudalower.BF16, m, targetHidden)
+	wTarget := bTarget.Input("w_target", cudalower.BF16, targetHidden, targetHidden)
 	proj := bTarget.MatMul(xIn, wTarget)
-	normW := bTarget.Input("target_norm", hopper.F32, targetHidden)
-	targetOut := bTarget.Cast(hopper.BF16, bTarget.RMSNorm(proj, normW, targetHidden, eps))
+	normW := bTarget.Input("target_norm", cudalower.F32, targetHidden)
+	targetOut := bTarget.Cast(cudalower.BF16, bTarget.RMSNorm(proj, normW, targetHidden, eps))
 
-	targetExpr, err := hopper.Optimize(bTarget.G, targetOut)
+	targetExpr, err := cudalower.Optimize(bTarget.G, targetOut)
 	if err != nil {
 		t.Fatalf("Optimize target: %v", err)
 	}
-	targetPlan, err := hopper.Compile(targetExpr, "target_verify", hopper.BF16)
+	targetPlan, err := cudalower.Compile(targetExpr, "target_verify", cudalower.BF16)
 	if err != nil {
 		t.Fatalf("Compile target: %v", err)
 	}

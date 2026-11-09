@@ -8,7 +8,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudadevicetable"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // llama3_8B is Meta-Llama-3-8B's shape.
@@ -29,7 +29,7 @@ func TestBuildEgraphPlans(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	count := func(p *hopper.Plan) (skinny, tile, mma, row int) {
+	count := func(p *cudalower.Plan) (skinny, tile, mma, row int) {
 		for _, k := range p.Kernels {
 			switch {
 			case k.GEMM != nil:
@@ -50,7 +50,7 @@ func TestBuildEgraphPlans(t *testing.T) {
 		return
 	}
 	tests := []struct {
-		plan                   *hopper.Plan
+		plan                   *cudalower.Plan
 		skinny, tile, mma, row int
 	}{
 		// The first layer's rmsnorm row; the others' run in post.
@@ -78,7 +78,7 @@ func TestBuildEgraphPlans(t *testing.T) {
 	if p.pf.narrow != 32 {
 		t.Errorf("narrow prefill chunks = %d rows, want 32", p.pf.narrow)
 	}
-	for _, pl := range []*hopper.Plan{p.pf.attnIn, p.pf.post} {
+	for _, pl := range []*cudalower.Plan{p.pf.attnIn, p.pf.post} {
 		for _, k := range pl.Kernels {
 			if k.Tile != nil && k.Tile.SharedBytes() > 99*1024 {
 				t.Errorf("%s: %d bytes of shared memory, more than sm_121's 99 KiB", k.Tile.Name, k.Tile.SharedBytes())
@@ -132,7 +132,7 @@ func TestEgraphPlansTarget(t *testing.T) {
 			if _, err := p.sdpa.CUDA(); err != nil {
 				t.Error(err)
 			}
-			for _, pl := range []*hopper.Plan{p.pf.attnIn, p.pf.post} {
+			for _, pl := range []*cudalower.Plan{p.pf.attnIn, p.pf.post} {
 				for _, k := range pl.Kernels {
 					if k.Tile == nil {
 						continue

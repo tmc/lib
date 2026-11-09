@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // TPMegakernelConfig configures cross-layer tensor-parallel megakernel
@@ -21,7 +21,7 @@ type TPMegakernelConfig struct {
 
 	// Fusion selects the in-GEMM epilogue reduction mode (FuseReduceAdd or
 	// FuseMultimem). When FuseNone (0), it defaults to FuseReduceAdd (or
-	// FuseMultimem when BarrierMode == hopper.SysBarrierMultimem).
+	// FuseMultimem when BarrierMode == cudalower.SysBarrierMultimem).
 	Fusion Fusion
 
 	// Target is the SM target architecture (e.g. "sm_90a", "sm_100a", "sm_121a").
@@ -31,7 +31,7 @@ type TPMegakernelConfig struct {
 	// BarrierMode selects the system-scope (.sys) ready-counter synchronization
 	// mode across ranks (SysBarrierPeerAtomic or SysBarrierMultimem). When
 	// Fusion == FuseMultimem, BarrierMode automatically uses SysBarrierMultimem.
-	BarrierMode hopper.SysBarrierMode
+	BarrierMode cudalower.SysBarrierMode
 }
 
 func (c TPMegakernelConfig) norm() (TPMegakernelConfig, error) {
@@ -42,11 +42,11 @@ func (c TPMegakernelConfig) norm() (TPMegakernelConfig, error) {
 	if c.Prefix == "" {
 		c.Prefix = "tp_mega"
 	}
-	if c.BarrierMode > hopper.SysBarrierMultimem {
+	if c.BarrierMode > cudalower.SysBarrierMultimem {
 		return c, fmt.Errorf("tensorparallel megakernel: bad barrier mode %v", c.BarrierMode)
 	}
 	if c.Fusion == FuseNone {
-		if c.BarrierMode == hopper.SysBarrierMultimem {
+		if c.BarrierMode == cudalower.SysBarrierMultimem {
 			c.Fusion = FuseMultimem
 		} else {
 			c.Fusion = FuseReduceAdd
@@ -56,7 +56,7 @@ func (c TPMegakernelConfig) norm() (TPMegakernelConfig, error) {
 		return c, fmt.Errorf("tensorparallel megakernel: unsupported fusion %v (want FuseReduceAdd or FuseMultimem)", c.Fusion)
 	}
 	if c.Fusion == FuseMultimem {
-		c.BarrierMode = hopper.SysBarrierMultimem
+		c.BarrierMode = cudalower.SysBarrierMultimem
 		if strings.TrimSpace(c.Target) == "" {
 			c.Target = "sm_90a"
 		}
@@ -69,13 +69,13 @@ func (c TPMegakernelConfig) norm() (TPMegakernelConfig, error) {
 type TPCrossLayerBoundary struct {
 	LayerL              int
 	LayerNext           int
-	PostPlan            *hopper.Plan
-	FusedPlan           *hopper.Plan
-	Megakernel          hopper.Megakernel
+	PostPlan            *cudalower.Plan
+	FusedPlan           *cudalower.Plan
+	Megakernel          cudalower.Megakernel
 	OProjBarrierSlot    int
 	DownProjBarrierSlot int
 	SysBarrierSlots     []int
-	SysBarriers         []hopper.SysEpochBarrierConfig
+	SysBarriers         []cudalower.SysEpochBarrierConfig
 }
 
 // A TPMegakernelPlan holds one tensor-parallel rank's sharded plans, fused
@@ -86,7 +86,7 @@ type TPMegakernelPlan struct {
 	Prefix        string
 	Fusion        Fusion
 	Target        string
-	BarrierMode   hopper.SysBarrierMode
+	BarrierMode   cudalower.SysBarrierMode
 	ShardL        *Plan
 	ShardNext     *Plan
 	RankShardL    RankPlan
@@ -94,18 +94,18 @@ type TPMegakernelPlan struct {
 
 	// FirstAttnIn is rank r's pre-attention QKV projection plan for the first
 	// layer in the stack.
-	FirstAttnIn *hopper.Plan
+	FirstAttnIn *cudalower.Plan
 
 	// PostPlan is rank r's fused Layer[L].OProj + Layer[L].FFN plan before
 	// cross-layer fusion with Layer[L+1].AttnIn.
-	PostPlan *hopper.Plan
+	PostPlan *cudalower.Plan
 
 	// FusedPlan is rank r's fused cross-layer plan
 	// (Layer[L].OProj + Layer[L].FFN + Layer[L+1].AttnIn).
-	FusedPlan *hopper.Plan
+	FusedPlan *cudalower.Plan
 
 	// Megakernel is the persistent megakernel lowered from FusedPlan.
-	Megakernel hopper.Megakernel
+	Megakernel cudalower.Megakernel
 
 	// OProjBarrierSlot and DownProjBarrierSlot are the ready counter indices in
 	// Megakernel that synchronize across all WorldSize ranks at system scope
@@ -113,14 +113,14 @@ type TPMegakernelPlan struct {
 	OProjBarrierSlot    int
 	DownProjBarrierSlot int
 	SysBarrierSlots     []int
-	SysBarriers         []hopper.SysEpochBarrierConfig
+	SysBarriers         []cudalower.SysEpochBarrierConfig
 
 	// Boundaries holds all adjacent cross-layer boundaries when built from a
 	// multi-layer stack via BuildTPMegakernel.
 	Boundaries []TPCrossLayerBoundary
 
 	// FinalPost is rank r's fused OProj + FFN plan for the final layer in the stack.
-	FinalPost *hopper.Plan
+	FinalPost *cudalower.Plan
 
 	// BaseReadyWords is the per-rank ready counter stride, and TotalReadyWords
 	// is WorldSize * BaseReadyWords for a shared multi-rank ready buffer.
@@ -245,25 +245,25 @@ func buildRankCrossLayerBoundary(cfg TPMegakernelConfig, rank, l0Idx, l1Idx int,
 	renameHopperPlanTensors(nextAttnIn, renameMap)
 
 	megaName := fmt.Sprintf("%s_r%d_l%d_l%d_mega", cfg.Prefix, rank, l0Idx, l1Idx)
-	glue := hopper.CrossLayerGlue{
+	glue := cudalower.CrossLayerGlue{
 		Name:               megaName,
 		LayerLPrefix:       l0Prefix,
 		LayerNextPrefix:    l1Prefix,
 		BridgeInput:        "x",
 		RetainBridgeOutput: true,
 	}
-	fusedPlan, mega, err := hopper.BuildCrossLayerMegakernel(postPlan, nextAttnIn, glue)
+	fusedPlan, mega, err := cudalower.BuildCrossLayerMegakernel(postPlan, nextAttnIn, glue)
 	if err != nil {
 		return TPCrossLayerBoundary{}, err
 	}
 
 	var sysSlots []int
-	var sysBarriers []hopper.SysEpochBarrierConfig
+	var sysBarriers []cudalower.SysEpochBarrierConfig
 	oSlot := -1
 	downSlot := -1
 
 	for i, st := range mega.Stages {
-		if st.Kernel.GEMM != nil && (st.Kernel.GEMM.Store == hopper.StoreReduceAdd || st.Kernel.GEMM.Store == hopper.StoreMultimemReduceAdd) {
+		if st.Kernel.GEMM != nil && (st.Kernel.GEMM.Store == cudalower.StoreReduceAdd || st.Kernel.GEMM.Store == cudalower.StoreMultimemReduceAdd) {
 			if st.SignalSlot < 0 {
 				return TPCrossLayerBoundary{}, fmt.Errorf("stage %d (%s) has reducing store %v but no signal slot", i, st.Name, st.Kernel.GEMM.Store)
 			}
@@ -274,7 +274,7 @@ func buildRankCrossLayerBoundary(cfg TPMegakernelConfig, rank, l0Idx, l1Idx int,
 			} else {
 				downSlot = slot
 			}
-			sysBarriers = append(sysBarriers, hopper.SysEpochBarrierConfig{
+			sysBarriers = append(sysBarriers, cudalower.SysEpochBarrierConfig{
 				Name:          fmt.Sprintf("%s_slot%d_barrier", mega.Name, slot),
 				WorldSize:     cfg.TP,
 				BlocksPerRank: st.Blocks,
@@ -302,7 +302,7 @@ func buildRankCrossLayerBoundary(cfg TPMegakernelConfig, rank, l0Idx, l1Idx int,
 
 // fuseRankOProjAndFFN fuses one rank's OProj and FFN plans across the reduced
 // intermediate hidden buffer (prefix+"h").
-func fuseRankOProjAndFFN(rp RankPlan, name, prefix string) (*hopper.Plan, error) {
+func fuseRankOProjAndFFN(rp RankPlan, name, prefix string) (*cudalower.Plan, error) {
 	if rp.OProj == nil || len(rp.OProj.Kernels) == 0 {
 		return nil, errors.New("empty OProj plan")
 	}
@@ -354,7 +354,7 @@ func fuseRankOProjAndFFN(rp RankPlan, name, prefix string) (*hopper.Plan, error)
 		setHopperKernelName(&ffn.Kernels[2], prefix+"down_proj")
 	}
 
-	var inputs []hopper.Tensor
+	var inputs []cudalower.Tensor
 	seenIn := make(map[string]bool)
 	for _, in := range oproj.Inputs {
 		seenIn[in.Name] = true
@@ -368,16 +368,16 @@ func fuseRankOProjAndFFN(rp RankPlan, name, prefix string) (*hopper.Plan, error)
 		inputs = append(inputs, in)
 	}
 
-	var temps []hopper.Tensor
+	var temps []cudalower.Tensor
 	temps = append(temps, oproj.Temps...)
 	temps = append(temps, oproj.Output)
 	temps = append(temps, ffn.Temps...)
 
-	kernels := make([]hopper.PlanKernel, 0, len(oproj.Kernels)+len(ffn.Kernels))
+	kernels := make([]cudalower.PlanKernel, 0, len(oproj.Kernels)+len(ffn.Kernels))
 	kernels = append(kernels, oproj.Kernels...)
 	kernels = append(kernels, ffn.Kernels...)
 
-	return &hopper.Plan{
+	return &cudalower.Plan{
 		Name:    name,
 		Inputs:  inputs,
 		Temps:   temps,
@@ -398,7 +398,7 @@ func (p *TPMegakernelPlan) ReadySlot(stageSlot int) int {
 }
 
 // CUDA emits the rank's persistent cross-layer megakernel device source with
-// [hopper.ReadySysPrelude] and system-scope (.sys) barriers
+// [cudalower.ReadySysPrelude] and system-scope (.sys) barriers
 // (eg_ready_signal_sys / eg_ready_wait_sys across WorldSize * Blocks) at the
 // o_proj -> ffn and down_proj -> next_attn_in boundaries.
 func (p *TPMegakernelPlan) CUDA() (string, error) {
@@ -421,8 +421,8 @@ func (p *TPMegakernelPlan) Launcher() (string, error) {
 	return p.Megakernel.Launcher()
 }
 
-// Source emits the complete CUDA translation unit ([hopper.Prelude],
-// [hopper.ReadySysPrelude], stage device functions, persistent cross-layer
+// Source emits the complete CUDA translation unit ([cudalower.Prelude],
+// [cudalower.ReadySysPrelude], stage device functions, persistent cross-layer
 // megakernel with .sys barriers, and host launchers).
 func (p *TPMegakernelPlan) Source() (string, error) {
 	if p == nil {
@@ -436,12 +436,12 @@ func (p *TPMegakernelPlan) Source() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return hopper.Prelude + "\n" + cu + "\n" + l, nil
+	return cudalower.Prelude + "\n" + cu + "\n" + l, nil
 }
 
 func (p *TPMegakernelPlan) rewriteSysBarriers(src string) string {
 	// Replace single-GPU ReadyPrelude with ReadySysPrelude(p.BarrierMode).
-	src = strings.Replace(src, hopper.ReadyPrelude, hopper.ReadySysPrelude(p.BarrierMode), 1)
+	src = strings.Replace(src, cudalower.ReadyPrelude, cudalower.ReadySysPrelude(p.BarrierMode), 1)
 
 	// Rewrite cross-rank .sys barrier slots (o_proj and down_proj) to use
 	// eg_ready_signal_sys and eg_ready_wait_sys with WorldSize * st.Blocks.
@@ -499,22 +499,22 @@ func (p *TPMegakernelPlan) rewriteSysBarriers(src string) string {
 	return src
 }
 
-func cloneHopperPlan(p *hopper.Plan) *hopper.Plan {
+func cloneHopperPlan(p *cudalower.Plan) *cudalower.Plan {
 	if p == nil {
 		return nil
 	}
-	out := &hopper.Plan{
+	out := &cudalower.Plan{
 		Name:    p.Name,
-		Inputs:  make([]hopper.Tensor, len(p.Inputs)),
-		Temps:   make([]hopper.Tensor, len(p.Temps)),
-		Output:  hopper.Tensor{Name: p.Output.Name, DType: p.Output.DType, Shape: slices.Clone(p.Output.Shape)},
-		Kernels: make([]hopper.PlanKernel, len(p.Kernels)),
+		Inputs:  make([]cudalower.Tensor, len(p.Inputs)),
+		Temps:   make([]cudalower.Tensor, len(p.Temps)),
+		Output:  cudalower.Tensor{Name: p.Output.Name, DType: p.Output.DType, Shape: slices.Clone(p.Output.Shape)},
+		Kernels: make([]cudalower.PlanKernel, len(p.Kernels)),
 	}
 	for i, in := range p.Inputs {
-		out.Inputs[i] = hopper.Tensor{Name: in.Name, DType: in.DType, Shape: slices.Clone(in.Shape)}
+		out.Inputs[i] = cudalower.Tensor{Name: in.Name, DType: in.DType, Shape: slices.Clone(in.Shape)}
 	}
 	for i, t := range p.Temps {
-		out.Temps[i] = hopper.Tensor{Name: t.Name, DType: t.DType, Shape: slices.Clone(t.Shape)}
+		out.Temps[i] = cudalower.Tensor{Name: t.Name, DType: t.DType, Shape: slices.Clone(t.Shape)}
 	}
 	for i, k := range p.Kernels {
 		ck := k
@@ -534,7 +534,7 @@ func cloneHopperPlan(p *hopper.Plan) *hopper.Plan {
 		if k.Row != nil {
 			r := *k.Row
 			r.Inputs = slices.Clone(k.Row.Inputs)
-			r.Values = make([]hopper.RowValue, len(k.Row.Values))
+			r.Values = make([]cudalower.RowValue, len(k.Row.Values))
 			for j, v := range k.Row.Values {
 				v.Args = slices.Clone(v.Args)
 				r.Values[j] = v
@@ -547,7 +547,7 @@ func cloneHopperPlan(p *hopper.Plan) *hopper.Plan {
 	return out
 }
 
-func setHopperKernelName(k *hopper.PlanKernel, name string) {
+func setHopperKernelName(k *cudalower.PlanKernel, name string) {
 	switch {
 	case k.GEMM != nil:
 		k.GEMM.Name = name
@@ -558,7 +558,7 @@ func setHopperKernelName(k *hopper.PlanKernel, name string) {
 	}
 }
 
-func renameHopperPlanTensors(p *hopper.Plan, rename map[string]string) {
+func renameHopperPlanTensors(p *cudalower.Plan, rename map[string]string) {
 	mapName := func(s string) string {
 		if r, ok := rename[s]; ok && r != "" {
 			return r

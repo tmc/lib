@@ -13,7 +13,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudalock"
 	"github.com/tmc/lib/nvidia/x/egraph"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
 )
 
@@ -34,7 +34,7 @@ func genBF16(i, seed uint32, scale float32) uint16 {
 }
 
 // buildFrontendNativeHarness returns a CUDA program that runs res's plan on
-// generated inputs and compares the output with hopper.Eval of the
+// generated inputs and compares the output with cudalower.Eval of the
 // optimized term. It prints FRONTEND_NATIVE_OK and mutant_rejected=1.
 func buildFrontendNativeHarness(t *testing.T, res ImportResult) string {
 	t.Helper()
@@ -42,7 +42,7 @@ func buildFrontendNativeHarness(t *testing.T, res ImportResult) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := make(map[string]hopper.Value)
+	env := make(map[string]cudalower.Value)
 	var b strings.Builder
 	b.WriteString("#include <cstdio>\n#include <cstdint>\n#include <cmath>\n#include <cstring>\n#include <vector>\n")
 	b.WriteString(src)
@@ -62,7 +62,7 @@ int main() {
 `)
 	var args []string
 	for i, in := range res.Plan.Inputs {
-		if in.DType != hopper.BF16 {
+		if in.DType != cudalower.BF16 {
 			t.Fatalf("input %s is %v, harness generates BF16", in.Name, in.DType)
 		}
 		n := size(in.Shape)
@@ -74,27 +74,27 @@ int main() {
 		for j := range v {
 			v[j] = float64(math.Float32frombits(uint32(genBF16(uint32(j), uint32(i+1), scale)) << 16))
 		}
-		env[in.Name] = hopper.Value{Shape: in.Shape, Data: v}
+		env[in.Name] = cudalower.Value{Shape: in.Shape, Data: v}
 		fmt.Fprintf(&b, "\tstd::vector<uint16_t> h_%s(%d);\n\tfor (int j = 0; j < %d; j++) h_%s[j] = gen_bf16(j, %d, %#gf);\n", in.Name, n, n, in.Name, i+1, scale)
 		fmt.Fprintf(&b, "\tuint16_t* %s; CK(cudaMalloc(&%s, %d)); CK(cudaMemcpy(%s, h_%s.data(), %d, cudaMemcpyHostToDevice));\n", in.Name, in.Name, 2*n, in.Name, in.Name, 2*n)
 		args = append(args, in.Name)
 	}
-	for _, tmp := range append(append([]hopper.Tensor(nil), res.Plan.Temps...), res.Plan.Output) {
+	for _, tmp := range append(append([]cudalower.Tensor(nil), res.Plan.Temps...), res.Plan.Output) {
 		ct := cType(tmp.DType)
 		fmt.Fprintf(&b, "\t%s* %s; CK(cudaMalloc(&%s, %d));\n", ct, tmp.Name, tmp.Name, size(tmp.Shape)*tmp.DType.Bits()/8)
 		args = append(args, tmp.Name)
 	}
-	want, err := hopper.Eval(res.Expr, env)
+	want, err := cudalower.Eval(res.Expr, env)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The mutant is the root gemm without its residual epilogue.
 	mut := *res.Expr
-	if mut.Op != hopper.OpGEMM {
+	if mut.Op != cudalower.OpGEMM {
 		t.Fatalf("root is %s, want gemm", mut.Op)
 	}
 	mut.Children = append([]*egraph.Expr{{Op: "fn:$0"}}, res.Expr.Children[1:3]...)
-	mutant, err := hopper.Eval(&mut, env)
+	mutant, err := cudalower.Eval(&mut, env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestFrontendNativeHarnessStructure(t *testing.T) {
 }
 
 // TestFrontendNative compiles each frontend's plan with nvcc and runs it on
-// the device against hopper.Eval. Run it with
+// the device against cudalower.Eval. Run it with
 //
 //	CUDA_EGRAPH_FRONTEND_NATIVE=1 gpu-lock go test ./x/egraph/frontend -run TestFrontendNative -v
 func TestFrontendNative(t *testing.T) {

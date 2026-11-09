@@ -228,7 +228,7 @@ func TestRoundE2M1(t *testing.T) {
 }
 
 // The old* functions are the codecs as tcgen05, nvl72, egraph/train and
-// egraph/hopper each carried them, kept to pin the exported ones bit for bit.
+// egraph/cudalower each carried them, kept to pin the exported ones bit for bit.
 
 // oldBF16bits returns the bfloat16 encoding of f, rounded to nearest even.
 // NaN becomes 0x7fc0 with f's sign.

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 var testTPLayer = Layer{
@@ -19,8 +19,8 @@ var testTPLayer = Layer{
 	Intermediate: 2048,
 	Eps:          1e-5,
 	QKVBias:      true,
-	QKVOut:       hopper.BF16,
-	AttnDType:    hopper.F32,
+	QKVOut:       cudalower.BF16,
+	AttnDType:    cudalower.F32,
 }
 
 // crossLayerForward runs Layer[L].OProj + Layer[L].FFN + Layer[L+1].AttnIn
@@ -80,16 +80,16 @@ func TestTPMegakernelCrossLayer(t *testing.T) {
 			name        string
 			fusion      Fusion
 			target      string
-			barrier     hopper.SysBarrierMode
-			wantStore   hopper.GEMMStore
+			barrier     cudalower.SysBarrierMode
+			wantStore   cudalower.GEMMStore
 			wantCUDASub []string
 		}{
 			{
 				name:      "peer_atomic",
 				fusion:    FuseReduceAdd,
 				target:    "sm_90a",
-				barrier:   hopper.SysBarrierPeerAtomic,
-				wantStore: hopper.StoreReduceAdd,
+				barrier:   cudalower.SysBarrierPeerAtomic,
+				wantStore: cudalower.StoreReduceAdd,
 				wantCUDASub: []string{
 					"eg_ready_signal_sys",
 					"eg_ready_wait_sys",
@@ -103,8 +103,8 @@ func TestTPMegakernelCrossLayer(t *testing.T) {
 				name:      "multimem",
 				fusion:    FuseMultimem,
 				target:    "sm_100a",
-				barrier:   hopper.SysBarrierMultimem,
-				wantStore: hopper.StoreMultimemReduceAdd,
+				barrier:   cudalower.SysBarrierMultimem,
+				wantStore: cudalower.StoreMultimemReduceAdd,
 				wantCUDASub: []string{
 					"eg_ready_signal_sys",
 					"eg_ready_wait_sys",
@@ -289,7 +289,7 @@ func TestTPMegakernelErrors(t *testing.T) {
 		},
 		{
 			name:   "invalid_barrier_mode",
-			cfg:    TPMegakernelConfig{TP: 2, BarrierMode: hopper.SysBarrierMode(99)},
+			cfg:    TPMegakernelConfig{TP: 2, BarrierMode: cudalower.SysBarrierMode(99)},
 			layers: []Layer{testTPLayer, testTPLayer},
 		},
 		{

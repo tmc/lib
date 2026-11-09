@@ -27,7 +27,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/model"
 	"github.com/tmc/lib/nvidia/x/egraph/qualify"
 	"github.com/tmc/lib/nvidia/x/egraph/specdecode"
@@ -287,7 +287,7 @@ func NewEGServer(cfg ServerConfig) (*EGServer, error) {
 	}
 
 	builderTarget := cfg.Arch
-	if hopper.UMMATarget(builderTarget) {
+	if cudalower.UMMATarget(builderTarget) {
 		builderTarget = "sm_90a"
 	}
 	builder := specdecode.DefaultCrossLayerBucketBuilder(cfg.HiddenDim, cfg.IntermDim, cfg.HiddenDim, builderTarget)

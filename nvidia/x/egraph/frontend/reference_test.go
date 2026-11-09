@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/modelfacts"
 	"github.com/tmc/lib/nvidia/x/safetensors"
 )
@@ -75,7 +75,7 @@ var refCases = []refCase{
 
 // TestLoweredLayerReference lowers one layer of each model from its facts,
 // fills the attention hole with a float64 reference, evaluates the stages
-// with [hopper.Eval], and compares the result with the same layer run by
+// with [cudalower.Eval], and compares the result with the same layer run by
 // Hugging Face transformers on random weights that layer_ref.py generates.
 // Each case's mutants drop one fact and must fail the comparison.
 //
@@ -178,14 +178,14 @@ func readFacts(t *testing.T, name string) *modelfacts.Model {
 }
 
 // readReference returns every tensor of a layer_ref.py output as float64.
-func readReference(t *testing.T, path string) map[string]hopper.Value {
+func readReference(t *testing.T, path string) map[string]cudalower.Value {
 	t.Helper()
 	f, err := safetensors.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	vals := make(map[string]hopper.Value)
+	vals := make(map[string]cudalower.Value)
 	for _, info := range f.Tensors {
 		tensor, err := f.Tensor(info.Name)
 		if err != nil {
@@ -195,7 +195,7 @@ func readReference(t *testing.T, path string) map[string]hopper.Value {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v := hopper.Value{Shape: tensor.Shape, Data: make([]float64, len(data))}
+		v := cudalower.Value{Shape: tensor.Shape, Data: make([]float64, len(data))}
 		for i, x := range data {
 			v.Data[i] = float64(x)
 		}
@@ -207,7 +207,7 @@ func readReference(t *testing.T, path string) map[string]hopper.Value {
 // compareLayer lowers layer i of m for the reference's tokens, evaluates
 // it on the reference's input and weights, and returns the largest output
 // difference relative to the largest reference output.
-func compareLayer(m *modelfacts.Model, i int, ref map[string]hopper.Value) (float64, error) {
+func compareLayer(m *modelfacts.Model, i int, ref map[string]cudalower.Value) (float64, error) {
 	in, want := ref["layer_in"], ref["layer_out"]
 	tokens := in.Shape[0]
 	lay, err := ImportLayer(m, i, tokens)
@@ -228,12 +228,12 @@ func compareLayer(m *modelfacts.Model, i int, ref map[string]hopper.Value) (floa
 
 // evalLayer runs the stages of lay in order, filling the attention hole
 // with [refAttention] and each weight leaf from weights.
-func evalLayer(lay Layer, f *modelfacts.Layer, in hopper.Value, weights map[string]hopper.Value, positions []int) (hopper.Value, error) {
+func evalLayer(lay Layer, f *modelfacts.Layer, in cudalower.Value, weights map[string]cudalower.Value, positions []int) (cudalower.Value, error) {
 	tokens := in.Shape[0]
-	vals := map[string]hopper.Value{"layer_in": in}
+	vals := map[string]cudalower.Value{"layer_in": in}
 	vals["rope_cos_q"], vals["rope_sin_q"] = RoPETables(f, f.Heads, positions)
 	vals["rope_cos_k"], vals["rope_sin_k"] = RoPETables(f, f.KVHeads, positions)
-	var out hopper.Value
+	var out cudalower.Value
 	holes := lay.Holes
 	for _, s := range lay.Stages {
 		// A hole runs once every input it reads exists.
@@ -245,7 +245,7 @@ func evalLayer(lay Layer, f *modelfacts.Layer, in hopper.Value, weights map[stri
 			}
 			vals[h.Name] = round(refAttention(h.Attention, tokens, vals["q"], vals["k"], vals["v"]), h.Out)
 		}
-		env := make(map[string]hopper.Value)
+		env := make(map[string]cudalower.Value)
 		for _, x := range s.Inputs {
 			v, ok := vals[x.Name]
 			if !ok {
@@ -263,7 +263,7 @@ func evalLayer(lay Layer, f *modelfacts.Layer, in hopper.Value, weights map[stri
 			}
 			env[w.Leaf] = interleaveRows(v, w.Interleave)
 		}
-		v, err := hopper.Eval(s.Expr, env)
+		v, err := cudalower.Eval(s.Expr, env)
 		if err != nil {
 			return out, fmt.Errorf("stage %s: %w", s.Name, err)
 		}
@@ -273,7 +273,7 @@ func evalLayer(lay Layer, f *modelfacts.Layer, in hopper.Value, weights map[stri
 	return out, nil
 }
 
-func allPresent(vals map[string]hopper.Value, names []string) bool {
+func allPresent(vals map[string]cudalower.Value, names []string) bool {
 	for _, n := range names {
 		if _, ok := vals[n]; !ok {
 			return false
@@ -282,20 +282,20 @@ func allPresent(vals map[string]hopper.Value, names []string) bool {
 	return true
 }
 
-func round(v hopper.Value, d hopper.DType) hopper.Value {
-	if d != hopper.BF16 {
+func round(v cudalower.Value, d cudalower.DType) cudalower.Value {
+	if d != cudalower.BF16 {
 		return v
 	}
-	out := hopper.Value{Shape: v.Shape, Data: make([]float64, len(v.Data))}
+	out := cudalower.Value{Shape: v.Shape, Data: make([]float64, len(v.Data))}
 	for i, x := range v.Data {
-		out.Data[i] = float64(hopper.BF16.Round(float32(x)))
+		out.Data[i] = float64(cudalower.BF16.Round(float32(x)))
 	}
 	return out
 }
 
 // interleaveRows applies p to the rows of v, or to its elements when v is
 // a vector.
-func interleaveRows(v hopper.Value, p Interleave) hopper.Value {
+func interleaveRows(v cudalower.Value, p Interleave) cudalower.Value {
 	if p.RotaryDim == 0 {
 		return v
 	}
@@ -303,7 +303,7 @@ func interleaveRows(v hopper.Value, p Interleave) hopper.Value {
 	if len(v.Shape) == 2 {
 		cols = v.Shape[1]
 	}
-	out := hopper.Value{Shape: v.Shape, Data: make([]float64, len(v.Data))}
+	out := cudalower.Value{Shape: v.Shape, Data: make([]float64, len(v.Data))}
 	for r := range v.Shape[0] {
 		src := p.Source(r)
 		copy(out.Data[r*cols:(r+1)*cols], v.Data[src*cols:(src+1)*cols])
@@ -313,9 +313,9 @@ func interleaveRows(v hopper.Value, p Interleave) hopper.Value {
 
 // refAttention is causal grouped-query attention in float64 over tokens in
 // order, with the hole's scale and sliding window.
-func refAttention(a *AttentionHole, tokens int, q, k, v hopper.Value) hopper.Value {
+func refAttention(a *AttentionHole, tokens int, q, k, v cudalower.Value) cudalower.Value {
 	hd, group := a.HeadDim, a.Heads/a.KVHeads
-	out := hopper.Value{Shape: []int{tokens, a.Heads * hd}, Data: make([]float64, tokens*a.Heads*hd)}
+	out := cudalower.Value{Shape: []int{tokens, a.Heads * hd}, Data: make([]float64, tokens*a.Heads*hd)}
 	scores := make([]float64, tokens)
 	for h := range a.Heads {
 		kh := h / group

@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 func TestMultiBucketMegakernelTablePreWarm(t *testing.T) {
@@ -214,7 +214,7 @@ func TestMultiBucketMegakernelTablePersistAndWarmStart(t *testing.T) {
 	builder := DefaultCrossLayerBucketBuilder(256, 512, 256, "sm_121a")
 
 	buildCallsCold := make(map[int]int)
-	coldBuilder := func(bucketM int, regime BucketRegime) (*hopper.Plan, hopper.Megakernel, error) {
+	coldBuilder := func(bucketM int, regime BucketRegime) (*cudalower.Plan, cudalower.Megakernel, error) {
 		buildCallsCold[bucketM]++
 		return builder(bucketM, regime)
 	}
@@ -273,7 +273,7 @@ func TestMultiBucketMegakernelTablePersistAndWarmStart(t *testing.T) {
 	// warmBuilder must not be invoked.
 	buildCallsWarm := 0
 	warmCfg := baseCfg
-	warmCfg.Builder = func(bucketM int, regime BucketRegime) (*hopper.Plan, hopper.Megakernel, error) {
+	warmCfg.Builder = func(bucketM int, regime BucketRegime) (*cudalower.Plan, cudalower.Megakernel, error) {
 		buildCallsWarm++
 		return builder(bucketM, regime)
 	}

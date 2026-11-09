@@ -4,15 +4,15 @@ import (
 	"fmt"
 	"log"
 
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/expertparallel"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 )
 
 func Example() {
 	cfg := expertparallel.Config{
 		Ranks: 4, Tokens: 64, Hidden: 256, Inter: 128,
 		Experts: 32, TopK: 8, SharedInter: 128,
-		Route: hopper.RowTopK{Normalize: true},
+		Route: cudalower.RowTopK{Normalize: true},
 	}
 	p, err := expertparallel.New(cfg, "moe")
 	if err != nil {

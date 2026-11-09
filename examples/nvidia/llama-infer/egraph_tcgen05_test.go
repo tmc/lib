@@ -15,7 +15,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 func TestCheckEgraphTarget(t *testing.T) {
@@ -92,7 +92,7 @@ func TestEgraphDecoderTCGen05Emulated(t *testing.T) {
 
 	run := func(t *testing.T, stale bool) (logits [][]float32, tokens []int32, encodes int) {
 		e := newEmuDecoder(t, &cfg, w, egraphOptions{Profile: targetProfile(t, "sm_100a"), Attn: true, AttnSplits: 2}, stale)
-		for _, p := range []*hopper.Plan{e.eg.plans.attnIn, e.eg.plans.post, e.eg.plans.head} {
+		for _, p := range []*cudalower.Plan{e.eg.plans.attnIn, e.eg.plans.post, e.eg.plans.head} {
 			for _, k := range p.Kernels {
 				if k.GEMM != nil || k.Tile != nil {
 					t.Fatalf("%s: gemm not lowered to tcgen05 for sm_100a", p.Name)
@@ -173,7 +173,7 @@ func newEmuDecoder(t *testing.T, cfg *ModelConfig, w *ModelWeights, opt egraphOp
 	}
 	e.eg = &egraphDecoder{
 		plans:   plans,
-		megas:   make(map[*hopper.Plan]hopper.Megakernel),
+		megas:   make(map[*cudalower.Plan]cudalower.Megakernel),
 		fns:     make(map[string]driver.Function),
 		tempPtr: make(map[string]driver.DevicePtr),
 		posKind: make(map[driver.Function]string),
@@ -192,9 +192,9 @@ func newEmuDecoder(t *testing.T, cfg *ModelConfig, w *ModelWeights, opt egraphOp
 		e.names[fn] = n
 	}
 	// The first buffer of each map shape, for the stale control.
-	firstOf := make(map[hopper.TensorMap2D]driver.DevicePtr)
+	firstOf := make(map[cudalower.TensorMap2D]driver.DevicePtr)
 	weights := make(map[driver.DevicePtr]bool)
-	e.eg.encode = func(tm hopper.TensorMap2D, base driver.DevicePtr) (*driver.TensorMap, error) {
+	e.eg.encode = func(tm cudalower.TensorMap2D, base driver.DevicePtr) (*driver.TensorMap, error) {
 		e.encodes++
 		if b, ok := firstOf[tm]; !ok {
 			firstOf[tm] = base
@@ -446,7 +446,7 @@ func randomBF16Weights(cfg *ModelConfig, r *rand.Rand) *ModelWeights {
 		v := make([]float32, out*in)
 		s := 1 / math.Sqrt(float64(in))
 		for i := range v {
-			v[i] = hopper.BF16.Round(float32(r.NormFloat64() * s))
+			v[i] = cudalower.BF16.Round(float32(r.NormFloat64() * s))
 		}
 		return v
 	}

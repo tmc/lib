@@ -23,7 +23,7 @@ func TestAuditMissingTarget(t *testing.T) {
 
 func TestAuditCLCActualSource(t *testing.T) {
 	instruction := regexp.MustCompile(`clusterlaunchcontrol\.query_cancel\.get_first_ctaid::[a-z]+\.b32\.b128 [^;]+;`)
-	for _, path := range []string{"../tcgen05/clc.go", "../egraph/hopper/sm120.go"} {
+	for _, path := range []string{"../tcgen05/clc.go", "../egraph/cudalower/sm120.go"} {
 		t.Run(path, func(t *testing.T) {
 			data, err := os.ReadFile(path)
 			if err != nil {

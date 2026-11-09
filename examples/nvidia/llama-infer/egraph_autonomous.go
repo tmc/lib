@@ -12,7 +12,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudahotswap"
 	"github.com/tmc/lib/nvidia/x/egraph"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/model"
 	"github.com/tmc/lib/nvidia/x/egraph/qualify"
 	"github.com/tmc/lib/nvidia/x/egraph/specdecode"
@@ -56,13 +56,13 @@ type AutonomousDecodeEngine struct {
 	HotSwapService       *cudahotswap.Service
 	PostGraph            *egraph.EGraph
 	PostRoot             egraph.Id
-	LayerLPostPlan       *hopper.Plan
-	LayerNextAttnInPlan  *hopper.Plan
-	CrossLayerPlan       *hopper.Plan
-	CrossLayerMegakernel hopper.Megakernel
-	BucketPlans          map[int]*hopper.Plan
-	BucketMegakernels    map[int]hopper.Megakernel
-	Glue                 hopper.CrossLayerGlue
+	LayerLPostPlan       *cudalower.Plan
+	LayerNextAttnInPlan  *cudalower.Plan
+	CrossLayerPlan       *cudalower.Plan
+	CrossLayerMegakernel cudalower.Megakernel
+	BucketPlans          map[int]*cudalower.Plan
+	BucketMegakernels    map[int]cudalower.Megakernel
+	Glue                 cudalower.CrossLayerGlue
 	KernelName           string
 }
 
@@ -107,10 +107,10 @@ func NewAutonomousDecodeEngine(cfg AutonomousDecodeConfig) (*AutonomousDecodeEng
 		return nil, fmt.Errorf("autonomous decode engine: %w", err)
 	}
 
-	bucketPlans := map[int]*hopper.Plan{
+	bucketPlans := map[int]*cudalower.Plan{
 		cfg.BatchM: crossPlan,
 	}
-	bucketMegas := map[int]hopper.Megakernel{
+	bucketMegas := map[int]cudalower.Megakernel{
 		cfg.BatchM: crossMega,
 	}
 	for _, m := range cfg.Buckets {
@@ -132,16 +132,16 @@ func NewAutonomousDecodeEngine(cfg AutonomousDecodeConfig) (*AutonomousDecodeEng
 
 	prefixL := fmt.Sprintf("l%d", cfg.LayerL)
 	prefixNext := fmt.Sprintf("l%d", cfg.LayerNext)
-	_, postL, err := llamaegraph.Layer(egraphDims(cfg.Model, cfg.QKVBias), llamaegraph.LayerOptions{Prefix: prefixL, Rows: cfg.BatchM, AttnDType: hopper.F32, Target: target, Chain: true})
+	_, postL, err := llamaegraph.Layer(egraphDims(cfg.Model, cfg.QKVBias), llamaegraph.LayerOptions{Prefix: prefixL, Rows: cfg.BatchM, AttnDType: cudalower.F32, Target: target, Chain: true})
 	if err != nil {
 		return nil, fmt.Errorf("autonomous decode engine post plan: %w", err)
 	}
-	attnInNext, _, err := llamaegraph.Layer(egraphDims(cfg.Model, cfg.QKVBias), llamaegraph.LayerOptions{Prefix: prefixNext, Rows: cfg.BatchM, AttnDType: hopper.F32, Target: target, Chain: true})
+	attnInNext, _, err := llamaegraph.Layer(egraphDims(cfg.Model, cfg.QKVBias), llamaegraph.LayerOptions{Prefix: prefixNext, Rows: cfg.BatchM, AttnDType: cudalower.F32, Target: target, Chain: true})
 	if err != nil {
 		return nil, fmt.Errorf("autonomous decode engine next attnIn plan: %w", err)
 	}
 
-	postGraph, postRoot := buildLayerPostEGraph(cfg.Model, cfg.BatchM, hopper.F32, true)
+	postGraph, postRoot := buildLayerPostEGraph(cfg.Model, cfg.BatchM, cudalower.F32, true)
 
 	cache := cfg.Cache
 	if cache == nil && strings.TrimSpace(cfg.CacheDir) != "" {
@@ -165,7 +165,7 @@ func NewAutonomousDecodeEngine(cfg AutonomousDecodeConfig) (*AutonomousDecodeEng
 		}
 	}
 
-	glue := hopper.CrossLayerGlue{
+	glue := cudalower.CrossLayerGlue{
 		Name:               crossMega.Name,
 		LayerLPrefix:       prefixL + "_",
 		LayerNextPrefix:    prefixNext + "_",
@@ -195,24 +195,24 @@ func NewAutonomousDecodeEngine(cfg AutonomousDecodeConfig) (*AutonomousDecodeEng
 	}, nil
 }
 
-func buildLayerPostEGraph(cfg *ModelConfig, m int, attnDType hopper.DType, chain bool) (*egraph.EGraph, egraph.Id) {
+func buildLayerPostEGraph(cfg *ModelConfig, m int, attnDType cudalower.DType, chain bool) (*egraph.EGraph, egraph.Id) {
 	h := cfg.HiddenSize
 	qDim := cfg.NumAttentionHeads * cfg.HeadDim()
 	inter := cfg.IntermediateSize
 	eps := cfg.RmsNormEps
 
-	b := hopper.NewBuilder()
+	b := cudalower.NewBuilder()
 	ao := b.Input("attn", attnDType, m, qDim)
-	if attnDType != hopper.BF16 {
-		ao = b.Cast(hopper.BF16, ao)
+	if attnDType != cudalower.BF16 {
+		ao = b.Cast(cudalower.BF16, ao)
 	}
-	x := b.Input("x", hopper.F32, m, h)
-	hid := b.Map(hopper.MustLambda("(add $0 $1)"), b.MatMul(ao, b.Input("w_o", hopper.BF16, h, qDim)), x)
-	norm := b.Cast(hopper.BF16, b.RMSNorm(hid, b.Input("ffn_norm", hopper.F32, h), h, eps))
-	act := b.SwiGLU(b.MatMul(norm, b.Input("w_gu", hopper.BF16, 2*inter, h)))
-	out := b.Map(hopper.MustLambda("(add $0 $1)"), b.MatMul(act, b.Input("w_down", hopper.BF16, h, inter)), hid)
+	x := b.Input("x", cudalower.F32, m, h)
+	hid := b.Map(cudalower.MustLambda("(add $0 $1)"), b.MatMul(ao, b.Input("w_o", cudalower.BF16, h, qDim)), x)
+	norm := b.Cast(cudalower.BF16, b.RMSNorm(hid, b.Input("ffn_norm", cudalower.F32, h), h, eps))
+	act := b.SwiGLU(b.MatMul(norm, b.Input("w_gu", cudalower.BF16, 2*inter, h)))
+	out := b.Map(cudalower.MustLambda("(add $0 $1)"), b.MatMul(act, b.Input("w_down", cudalower.BF16, h, inter)), hid)
 	if chain {
-		out = b.Cast(hopper.BF16, b.RMSNorm(out, b.Input("next_norm", hopper.F32, h), h, eps))
+		out = b.Cast(cudalower.BF16, b.RMSNorm(out, b.Input("next_norm", cudalower.F32, h), h, eps))
 	}
 	return b.G, out
 }
@@ -253,7 +253,7 @@ func (e *AutonomousDecodeEngine) Run(ctx context.Context, req model.AutonomousEv
 	if req.CrossLayerNextAttnIn == nil {
 		req.CrossLayerNextAttnIn = e.LayerNextAttnInPlan
 	}
-	if req.CrossLayerGlue == (hopper.CrossLayerGlue{}) {
+	if req.CrossLayerGlue == (cudalower.CrossLayerGlue{}) {
 		req.CrossLayerGlue = e.Glue
 	}
 	if req.KernelName == "" {
@@ -279,7 +279,7 @@ func (e *AutonomousDecodeEngine) Run(ctx context.Context, req model.AutonomousEv
 		KernelName:       e.KernelName,
 	}
 	return model.RunAutonomousFlightPipeline(
-		ctx, e.PostGraph, e.PostRoot, e.KernelName, hopper.BF16, pCfg, req,
+		ctx, e.PostGraph, e.PostRoot, e.KernelName, cudalower.BF16, pCfg, req,
 	)
 }
 
@@ -389,26 +389,26 @@ func (e *AutonomousDecodeEngine) availableBuckets() []int {
 
 // SelectBucketMegakernel observes a decode or speculative verification step
 // with draftTokens proposed draft tokens and acceptanceRate, selects the
-// active bucket M, and returns the bucket's cross-layer [*hopper.Plan] and
-// [hopper.Megakernel].
-func (e *AutonomousDecodeEngine) SelectBucketMegakernel(draftTokens int, acceptanceRate float64) (int, *hopper.Plan, hopper.Megakernel, specdecode.BucketTransition, error) {
+// active bucket M, and returns the bucket's cross-layer [*cudalower.Plan] and
+// [cudalower.Megakernel].
+func (e *AutonomousDecodeEngine) SelectBucketMegakernel(draftTokens int, acceptanceRate float64) (int, *cudalower.Plan, cudalower.Megakernel, specdecode.BucketTransition, error) {
 	if e == nil {
-		return 0, nil, hopper.Megakernel{}, specdecode.BucketTransition{}, errors.New("autonomous decode engine: nil engine")
+		return 0, nil, cudalower.Megakernel{}, specdecode.BucketTransition{}, errors.New("autonomous decode engine: nil engine")
 	}
 	activeTokens := max(1, 1+draftTokens)
 	trans, err := e.ObserveStep(activeTokens, acceptanceRate)
 	if err != nil {
-		return 0, nil, hopper.Megakernel{}, trans, err
+		return 0, nil, cudalower.Megakernel{}, trans, err
 	}
 	bucketM := trans.NewBucket.BucketM
 	if bucketM <= 0 {
 		bucketM = max(1, e.Config.BatchM)
 	}
 	if e.BucketPlans == nil {
-		e.BucketPlans = make(map[int]*hopper.Plan)
+		e.BucketPlans = make(map[int]*cudalower.Plan)
 	}
 	if e.BucketMegakernels == nil {
-		e.BucketMegakernels = make(map[int]hopper.Megakernel)
+		e.BucketMegakernels = make(map[int]cudalower.Megakernel)
 	}
 	plan, okP := e.BucketPlans[bucketM]
 	mega, okM := e.BucketMegakernels[bucketM]
@@ -418,7 +418,7 @@ func (e *AutonomousDecodeEngine) SelectBucketMegakernel(draftTokens int, accepta
 			e.Config.Model, e.Config.QKVBias, e.Config.LayerL, e.Config.LayerNext, bucketM, e.Config.Target,
 		)
 		if bErr != nil {
-			return 0, nil, hopper.Megakernel{}, trans, bErr
+			return 0, nil, cudalower.Megakernel{}, trans, bErr
 		}
 		e.BucketPlans[bucketM] = plan
 		e.BucketMegakernels[bucketM] = mega
@@ -429,7 +429,7 @@ func (e *AutonomousDecodeEngine) SelectBucketMegakernel(draftTokens int, accepta
 }
 
 // ObserveAndSelectBucket is an alias for [AutonomousDecodeEngine.SelectBucketMegakernel].
-func (e *AutonomousDecodeEngine) ObserveAndSelectBucket(draftTokens int, acceptanceRate float64) (int, *hopper.Plan, hopper.Megakernel, specdecode.BucketTransition, error) {
+func (e *AutonomousDecodeEngine) ObserveAndSelectBucket(draftTokens int, acceptanceRate float64) (int, *cudalower.Plan, cudalower.Megakernel, specdecode.BucketTransition, error) {
 	return e.SelectBucketMegakernel(draftTokens, acceptanceRate)
 }
 

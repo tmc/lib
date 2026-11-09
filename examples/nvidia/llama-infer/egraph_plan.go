@@ -8,12 +8,12 @@ import (
 
 	"github.com/tmc/lib/examples/internal/llamaegraph"
 	"github.com/tmc/lib/nvidia/x/cudadevicetable"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/qualify"
 )
 
 // egraphPlans are the decode-step kernels the e-graph generator
-// (nvidia/x/egraph/hopper) builds for one token of a dense LLaMA model.
+// (nvidia/x/egraph/cudalower) builds for one token of a dense LLaMA model.
 // Every layer shares the same plans; only the bound buffers change.
 //
 //	norm:   xn = cast_bf16(rmsnorm(x, norm))
@@ -32,22 +32,22 @@ import (
 // The embedding lookup and argmax are not expressed as terms; llama-infer's
 // own kernels run them. Without attn, neither are RoPE, the KV-cache store
 // and attention. With attn, the generator's direct emitters run them on a
-// BF16 KV cache: [hopper.QKNormRoPEKVAppend] rotates q and k and appends k
-// and v, and [hopper.SM120PagedAttention] attends, reading q in BF16.
+// BF16 KV cache: [cudalower.QKNormRoPEKVAppend] rotates q and k and appends k
+// and v, and [cudalower.SM120PagedAttention] attends, reading q in BF16.
 // Those two kernels are emitted directly, not lowered from terms; the
 // generator has no term for them.
 //
 // On targets without tcgen05 every decode kernel but norm is a skinny
 // gemm: the casts of attn and of the SwiGLU product fold into the gemms
-// that read them ([hopper.SkinnyGEMM] X and GLU), and post's two RMSNorms
-// run as the o_proj and down_proj gemms' tails ([hopper.Plan.FuseTails]).
+// that read them ([cudalower.SkinnyGEMM] X and GLU), and post's two RMSNorms
+// run as the o_proj and down_proj gemms' tails ([cudalower.Plan.FuseTails]).
 type egraphPlans struct {
-	norm, attnIn, post, cross, head *hopper.Plan
+	norm, attnIn, post, cross, head *cudalower.Plan
 	postRes                         string
 
 	attn bool
-	rope hopper.QKNormRoPEKVAppend
-	sdpa hopper.SM120PagedAttention
+	rope cudalower.QKNormRoPEKVAppend
+	sdpa cudalower.SM120PagedAttention
 
 	pf *egraphPrefillPlans // with prefill
 }
@@ -97,7 +97,7 @@ type egraphOptions struct {
 	AttnSplits int
 
 	// SMs is the device's multiprocessor count, which the prefill skinny
-	// mmas split K to fill; 0 means hopper's default.
+	// mmas split K to fill; 0 means cudalower's default.
 	SMs int
 }
 
@@ -121,30 +121,30 @@ func (p *egraphPlans) ops() (generated, fallback []string) {
 
 // egraphPrefillPlans are the plans of a batched prefill over up to rows
 // prompt tokens. With more than 16 rows the generator lowers every
-// projection to an mma.sync [hopper.TileGEMM]. A chunk of at most narrow
+// projection to an mma.sync [cudalower.TileGEMM]. A chunk of at most narrow
 // rows runs narrowIn and narrowPost instead, whose projections are
-// [hopper.SkinnyMMA]s: with so few rows a projection costs what streaming
+// [cudalower.SkinnyMMA]s: with so few rows a projection costs what streaming
 // its weights costs, and a skinny mma streams them as the decode GEMV
 // does, where a 64-row tile gemm does not. The rotary kernel indexes
 // the cache through the attention page table, so it writes each token's
 // row without pointer offsets. Attention is one launch per chunk: with a
-// head dim of 64 or 128, flash, a [hopper.PrefillAttention] on tensor
-// cores; otherwise attn, a [hopper.MTPPagedAttention] whose CTAs each serve
+// head dim of 64 or 128, flash, a [cudalower.PrefillAttention] on tensor
+// cores; otherwise attn, a [cudalower.MTPPagedAttention] whose CTAs each serve
 // qtok consecutive rows of one KV head, attending the cache before its
 // first row and, causally, its own rows. A narrow chunk's attention,
 // narrowAttn, serves narrowQTok rows per CTA.
 type egraphPrefillPlans struct {
 	rows       int
-	attnIn     *hopper.Plan
-	post       *hopper.Plan
+	attnIn     *cudalower.Plan
+	post       *cudalower.Plan
 	narrow     int
-	narrowIn   *hopper.Plan
-	narrowPost *hopper.Plan
-	rope       hopper.QKNormRoPEKVAppend
-	attn       hopper.MTPPagedAttention
-	flash      *hopper.PrefillAttention // nil: attn serves wide chunks
+	narrowIn   *cudalower.Plan
+	narrowPost *cudalower.Plan
+	rope       cudalower.QKNormRoPEKVAppend
+	attn       cudalower.MTPPagedAttention
+	flash      *cudalower.PrefillAttention // nil: attn serves wide chunks
 	qtok       int
-	narrowAttn hopper.MTPPagedAttention
+	narrowAttn cudalower.MTPPagedAttention
 	narrowQTok int
 	cacheSlots int // KV cache rows, MaxSeqLen padded for a last partial group
 }
@@ -176,7 +176,7 @@ func buildEgraphPlans(cfg *ModelConfig, qkvBias bool, opt egraphOptions) (*egrap
 	}
 	p := egraphPlans{norm: dec.Norm, attnIn: dec.AttnIn, post: dec.Post, head: dec.Head, postRes: dec.PostRes, attn: attn}
 	if (opt.CrossLayer || opt.Autonomous) && cfg.NumHiddenLayers > 1 {
-		p.cross, err = hopper.FuseCrossLayerPlans(p.post, p.attnIn, hopper.CrossLayerGlue{
+		p.cross, err = cudalower.FuseCrossLayerPlans(p.post, p.attnIn, cudalower.CrossLayerGlue{
 			Name:               "llama_cross",
 			LayerLPrefix:       "l0_",
 			LayerNextPrefix:    "l1_",
@@ -203,7 +203,7 @@ func buildEgraphPlans(cfg *ModelConfig, qkvBias bool, opt egraphOptions) (*egrap
 				MinCTAsPerSM: 1,
 			},
 		}
-		for _, pl := range []**hopper.Plan{&p.attnIn, &p.post, &p.cross} {
+		for _, pl := range []**cudalower.Plan{&p.attnIn, &p.post, &p.cross} {
 			if *pl == nil {
 				continue
 			}
@@ -247,12 +247,12 @@ func buildEgraphPlans(cfg *ModelConfig, qkvBias bool, opt egraphOptions) (*egrap
 	fits := false
 	for _, tile := range prefillTiles {
 		pf.rows = (prefillRows + tile.bm - 1) / tile.bm * tile.bm
-		pf.attnIn, pf.post, err = llamaegraph.Layer(dims, llamaegraph.LayerOptions{Prefix: "llama_pf", Rows: pf.rows, Attn: attn, AttnDType: hopper.BF16, Target: prof.Target})
+		pf.attnIn, pf.post, err = llamaegraph.Layer(dims, llamaegraph.LayerOptions{Prefix: "llama_pf", Rows: pf.rows, Attn: attn, AttnDType: cudalower.BF16, Target: prof.Target})
 		if err != nil {
 			return nil, err
 		}
 		fits = true
-		for _, pl := range []*hopper.Plan{pf.attnIn, pf.post} {
+		for _, pl := range []*cudalower.Plan{pf.attnIn, pf.post} {
 			for _, k := range pl.Kernels {
 				if k.Tile != nil {
 					k.Tile.BM, k.Tile.Stages = tile.bm, tile.stages
@@ -279,7 +279,7 @@ func buildEgraphPlans(cfg *ModelConfig, qkvBias bool, opt egraphOptions) (*egrap
 	pf.rope = p.rope
 	pf.rope.Name = "llama_pf_rope_kv"
 	pf.rope.PageSize, pf.rope.MaxPages = llamaegraph.PageSize, pf.cacheSlots/llamaegraph.PageSize
-	pf.attn = hopper.MTPPagedAttention{
+	pf.attn = cudalower.MTPPagedAttention{
 		Name:          "llama_pf_attn",
 		NumHeads:      cfg.NumAttentionHeads,
 		KVHeads:       cfg.NumKeyValueHeads,
@@ -289,7 +289,7 @@ func buildEgraphPlans(cfg *ModelConfig, qkvBias bool, opt egraphOptions) (*egrap
 		QTokensPerSeq: pf.qtok,
 	}
 	if hd == 64 || hd == 128 {
-		pf.flash = &hopper.PrefillAttention{
+		pf.flash = &cudalower.PrefillAttention{
 			Name:     "llama_pf_flash",
 			NumHeads: cfg.NumAttentionHeads,
 			KVHeads:  cfg.NumKeyValueHeads,
@@ -306,10 +306,10 @@ func buildEgraphPlans(cfg *ModelConfig, qkvBias bool, opt egraphOptions) (*egrap
 }
 
 // prefillTiles are the prefill tile heights, pipeline depths and shared
-// memory layouts, in order of preference. Stages 3 is [hopper.TileGEMM]'s
+// memory layouts, in order of preference. Stages 3 is [cudalower.TileGEMM]'s
 // default. On GB10, whose 99 KB of shared memory per block holds no padded
 // 3-stage 128-row tile, the unpadded swizzled layout
-// ([hopper.TileGEMM.Swizzle128B]) holds one. A 128-row tile at 2 stages
+// ([cudalower.TileGEMM.Swizzle128B]) holds one. A 128-row tile at 2 stages
 // comes before a 64-row one at 3: it cuts Llama-3-8B prefill by a third
 // (128 to 1980 tokens), reading the weights once per 128 rows instead of
 // per 64, with twice the mma per ldmatrix.

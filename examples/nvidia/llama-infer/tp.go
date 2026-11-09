@@ -12,7 +12,7 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/tensorparallel"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 	"github.com/tmc/lib/nvidia/x/rankgroup"
@@ -37,10 +37,10 @@ type tpDecoder struct {
 	g      *rankgroup.Group
 	ar     rankgroup.AllReducer // nil when fused
 	plan   *tensorparallel.Plan
-	head   *hopper.Plan
-	rope   hopper.QKNormRoPEKVAppend
-	qcast  *hopper.Plan
-	sdpa   hopper.SM120PagedAttention
+	head   *cudalower.Plan
+	rope   cudalower.QKNormRoPEKVAppend
+	qcast  *cudalower.Plan
+	sdpa   cudalower.SM120PagedAttention
 	fuse   bool
 	hidden int
 	vocab  int
@@ -124,30 +124,30 @@ func newTPDecoder(dev *cuda.Device, w *ModelWeights, cfg *ModelConfig, gpuW *GPU
 	if d.plan, err = tensorparallel.Shard(tensorparallel.Layer{
 		Hidden: cfg.HiddenSize, Heads: cfg.NumAttentionHeads, KVHeads: cfg.NumKeyValueHeads, HeadDim: hd,
 		Intermediate: cfg.IntermediateSize, Eps: cfg.RmsNormEps, QKVBias: bias,
-		QKVOut: hopper.BF16, AttnDType: hopper.F32,
+		QKVOut: cudalower.BF16, AttnDType: cudalower.F32,
 	}, tensorparallel.Options{TP: opt.TP, Fusion: fusion}); err != nil {
 		return nil, err
 	}
-	b := hopper.NewBuilder()
-	x := b.Input("x", hopper.F32, 1, cfg.HiddenSize)
-	norm := b.Cast(hopper.BF16, b.RMSNorm(x, b.Input("norm", hopper.F32, cfg.HiddenSize), cfg.HiddenSize, cfg.RmsNormEps))
-	if d.head, err = llamaegraph.Compile("tp_head", b, b.MatMul(norm, b.Input("lm_head", hopper.BF16, cfg.VocabSize, cfg.HiddenSize)), hopper.F32, ""); err != nil {
+	b := cudalower.NewBuilder()
+	x := b.Input("x", cudalower.F32, 1, cfg.HiddenSize)
+	norm := b.Cast(cudalower.BF16, b.RMSNorm(x, b.Input("norm", cudalower.F32, cfg.HiddenSize), cfg.HiddenSize, cfg.RmsNormEps))
+	if d.head, err = llamaegraph.Compile("tp_head", b, b.MatMul(norm, b.Input("lm_head", cudalower.BF16, cfg.VocabSize, cfg.HiddenSize)), cudalower.F32, ""); err != nil {
 		return nil, err
 	}
 	local := d.plan.Local
-	b = hopper.NewBuilder()
-	if d.qcast, err = llamaegraph.Compile("tp_qcast", b, b.Cast(hopper.F32, b.Input("q", hopper.BF16, 1, local.Heads*hd)), hopper.F32, ""); err != nil {
+	b = cudalower.NewBuilder()
+	if d.qcast, err = llamaegraph.Compile("tp_qcast", b, b.Cast(cudalower.F32, b.Input("q", cudalower.BF16, 1, local.Heads*hd)), cudalower.F32, ""); err != nil {
 		return nil, err
 	}
 	prof, err := deviceProfile(dev)
 	if err != nil {
 		return nil, err
 	}
-	d.rope = hopper.QKNormRoPEKVAppend{Name: "tp_rope_kv", NumHeads: local.Heads, KVHeads: local.KVHeads, HeadDim: hd, PageSize: 1, MaxPages: 1, DType: hopper.BF16}
-	d.sdpa = hopper.SM120PagedAttention{
+	d.rope = cudalower.QKNormRoPEKVAppend{Name: "tp_rope_kv", NumHeads: local.Heads, KVHeads: local.KVHeads, HeadDim: hd, PageSize: 1, MaxPages: 1, DType: cudalower.BF16}
+	d.sdpa = cudalower.SM120PagedAttention{
 		Name: "tp_sdpa", NumQHeads: local.Heads, NumKVHeads: local.KVHeads, HeadDim: hd,
 		PageSize: llamaegraph.PageSize, MaxPages: (cfg.MaxSeqLen + llamaegraph.PageSize - 1) / llamaegraph.PageSize, SeqLen: cfg.MaxSeqLen,
-		Target: prof.Target, KVFormat: hopper.WeightBF16, Splits: opt.Splits,
+		Target: prof.Target, KVFormat: cudalower.WeightBF16, Splits: opt.Splits,
 	}
 	err = d.g.Do(func() error {
 		if err := d.compile(); err != nil {
@@ -196,8 +196,8 @@ func tpDevices(dev *cuda.Device, tp int) ([]*cuda.Device, error) {
 }
 
 // plans returns the decoder's distinct plans.
-func (d *tpDecoder) plans() []*hopper.Plan {
-	ps := []*hopper.Plan{d.plan.Ranks[0].AttnIn, d.plan.Ranks[0].OProj, d.plan.Ranks[0].FFN, d.qcast, d.head}
+func (d *tpDecoder) plans() []*cudalower.Plan {
+	ps := []*cudalower.Plan{d.plan.Ranks[0].AttnIn, d.plan.Ranks[0].OProj, d.plan.Ranks[0].FFN, d.qcast, d.head}
 	if d.plan.TP > 1 {
 		ps = append(ps, d.plan.Ranks[1].OProj, d.plan.Ranks[1].FFN)
 	}
@@ -207,7 +207,7 @@ func (d *tpDecoder) plans() []*hopper.Plan {
 // compile compiles every kernel once per device. It runs inside g.Do.
 func (d *tpDecoder) compile() error {
 	var src strings.Builder
-	src.WriteString(hopper.Prelude)
+	src.WriteString(cudalower.Prelude)
 	var names []string
 	for _, p := range d.plans() {
 		for _, k := range p.Kernels {
@@ -524,7 +524,7 @@ func (d *tpDecoder) bind(dev0 *cuda.Device, w *ModelWeights, cfg *ModelConfig, g
 }
 
 // temps allocates the temporaries of plans on dev.
-func (d *tpDecoder) temps(dev *cuda.Device, plans ...*hopper.Plan) (map[string]driver.DevicePtr, error) {
+func (d *tpDecoder) temps(dev *cuda.Device, plans ...*cudalower.Plan) (map[string]driver.DevicePtr, error) {
 	temps := make(map[string]driver.DevicePtr)
 	for _, pl := range plans {
 		for _, t := range pl.Temps {
@@ -534,12 +534,12 @@ func (d *tpDecoder) temps(dev *cuda.Device, plans ...*hopper.Plan) (map[string]d
 			}
 			var ptr driver.DevicePtr
 			switch t.DType {
-			case hopper.F32:
+			case cudalower.F32:
 				var err error
 				if ptr, err = tpAlloc[float32](d, dev, n, nil); err != nil {
 					return nil, err
 				}
-			case hopper.BF16:
+			case cudalower.BF16:
 				var err error
 				if ptr, err = tpAlloc[uint16](d, dev, n, nil); err != nil {
 					return nil, err
@@ -554,7 +554,7 @@ func (d *tpDecoder) temps(dev *cuda.Device, plans ...*hopper.Plan) (map[string]d
 }
 
 // bindPlan binds p's launches for rank r.
-func (d *tpDecoder) bindPlan(r int, p *hopper.Plan, temps, bufs map[string]driver.DevicePtr) ([]egraphLaunch, error) {
+func (d *tpDecoder) bindPlan(r int, p *cudalower.Plan, temps, bufs map[string]driver.DevicePtr) ([]egraphLaunch, error) {
 	var out []egraphLaunch
 	for i := range p.Kernels {
 		k := &p.Kernels[i]

@@ -117,7 +117,7 @@
 //   - TestNativeIKETEndToEndMegakernel in package
 //     [github.com/tmc/lib/nvidia/x/egraph/qualify] (measured 2026-11-07 over
 //     N=32 ABBA-ordered pairs of an L1-instrumented 3-stage persistent
-//     [github.com/tmc/lib/nvidia/x/egraph/hopper.Megakernel]
+//     [github.com/tmc/lib/nvidia/x/egraph/cudalower.Megakernel]
 //     rmsnorm_quant -> skinny_gemm -> swiglu_quant across 17 CTAs x 8 warps =
 //     136 stage ranges + 136 warp-lifetime ranges vs. -DCUDAPROFILE_DISABLE):
 //     on NVIDIA GB10 (sm_121a, driver 580.173.02, CUDA 13.4) recorded median

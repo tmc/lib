@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // egraphWeightRoles maps the projection weights the decode terms read
@@ -41,7 +41,7 @@ var egraphNormWeights = []string{"norm", "ffn_norm", "next_norm"}
 // rsqrt or reads a norm weight, and a cast if it computes nothing: a
 // cross-layer plan's row kernels list no members, and the BF16 copy of
 // the attention output a tcgen05 o_proj reads is a member "t:attn".
-func planKernelRole(k hopper.PlanKernel) (egraphRole, error) {
+func planKernelRole(k cudalower.PlanKernel) (egraphRole, error) {
 	var r egraphRole
 	add := func(op string) {
 		if !slices.Contains(r.ops, op) {

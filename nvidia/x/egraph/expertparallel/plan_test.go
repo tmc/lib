@@ -12,7 +12,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/egraph"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // testConfig is a small DeepSeek-style layer: sigmoid scores with a
@@ -21,10 +21,10 @@ func testConfig(ranks, tokens, hidden, inter, shared int) Config {
 	return Config{
 		Ranks: ranks, Tokens: tokens, Hidden: hidden, Inter: inter,
 		Experts: 32, TopK: 8, SharedInter: shared,
-		Route: hopper.RowTopK{
-			Bias:      hopper.F32,
-			Score:     hopper.MustLambda("(sigmoid (mul $0 0.1767766952966369))"),
-			Key:       hopper.MustLambda("(add $0 $1)"),
+		Route: cudalower.RowTopK{
+			Bias:      cudalower.F32,
+			Score:     cudalower.MustLambda("(sigmoid (mul $0 0.1767766952966369))"),
+			Key:       cudalower.MustLambda("(add $0 $1)"),
 			Normalize: true, Eps: 1e-15, Scale: 1,
 		},
 	}
@@ -33,9 +33,9 @@ func testConfig(ranks, tokens, hidden, inter, shared int) Config {
 // testEnv returns random values for cfg's inputs: BF16 activations,
 // NVFP4 weights with E4M3 block scales, and logits that skew some tokens
 // toward one rank's experts so ranks receive unequal loads.
-func testEnv(cfg Config, seed uint64) map[string]hopper.Value {
+func testEnv(cfg Config, seed uint64) map[string]cudalower.Value {
 	r := rand.New(rand.NewPCG(seed, seed+1))
-	env := make(map[string]hopper.Value)
+	env := make(map[string]cudalower.Value)
 	for _, t := range cfg.Inputs() {
 		v := make([]float64, size(t.Shape))
 		switch {
@@ -66,14 +66,14 @@ func testEnv(cfg Config, seed uint64) map[string]hopper.Value {
 			}
 		case t.Name == "post_w":
 			for i := range v {
-				v[i] = float64(hopper.BF16.Round(float32(r.NormFloat64() * 0.1)))
+				v[i] = float64(cudalower.BF16.Round(float32(r.NormFloat64() * 0.1)))
 			}
 		default:
 			for i := range v {
-				v[i] = float64(hopper.BF16.Round(float32(r.NormFloat64())))
+				v[i] = float64(cudalower.BF16.Round(float32(r.NormFloat64())))
 			}
 		}
-		env[t.Name] = hopper.Value{Shape: t.Shape, Data: v}
+		env[t.Name] = cudalower.Value{Shape: t.Shape, Data: v}
 	}
 	return env
 }
@@ -107,7 +107,7 @@ func TestNewErrors(t *testing.T) {
 		{"tokens", testConfig(3, 8, 128, 64, 0)},
 		{"experts per rank", func() Config { c := testConfig(1, 8, 128, 64, 0); c.Experts = 64; return c }()},
 		{"hidden", testConfig(1, 8, 100, 64, 0)},
-		{"bias dtype", func() Config { c := testConfig(1, 8, 128, 64, 0); c.Route.Bias = hopper.BF16; return c }()},
+		{"bias dtype", func() Config { c := testConfig(1, 8, 128, 64, 0); c.Route.Bias = cudalower.BF16; return c }()},
 	}
 	for _, tt := range tests {
 		if _, err := New(tt.cfg, "ep"); err == nil {
@@ -185,13 +185,13 @@ func TestReferenceRankInvariant(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		e, err := hopper.Optimize(b.G, root)
+		e, err := cudalower.Optimize(b.G, root)
 		if err != nil {
 			t.Fatal(err)
 		}
 		env := testEnv(cfg, 7)
-		env["local_start"] = hopper.Value{Shape: []int{1}, Data: []float64{0}}
-		dense, err := hopper.Eval(e, env)
+		env["local_start"] = cudalower.Value{Shape: []int{1}, Data: []float64{0}}
+		dense, err := cudalower.Eval(e, env)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -236,7 +236,7 @@ func TestEmulated(t *testing.T) {
 	}
 }
 
-func runEmulated(t *testing.T, p *Plan, env map[string]hopper.Value) []float32 {
+func runEmulated(t *testing.T, p *Plan, env map[string]cudalower.Value) []float32 {
 	t.Helper()
 	src, err := p.Source()
 	if err != nil {
@@ -267,15 +267,15 @@ func runEmulated(t *testing.T, p *Plan, env map[string]hopper.Value) []float32 {
 
 // encode returns v in d's storage: integer codes for U8 and I32, values
 // for F32 and BF16.
-func encode(d hopper.DType, v []float64) []byte {
+func encode(d cudalower.DType, v []float64) []byte {
 	var b []byte
 	for _, f := range v {
 		switch d {
-		case hopper.F32:
+		case cudalower.F32:
 			b = binary.LittleEndian.AppendUint32(b, math.Float32bits(float32(f)))
-		case hopper.BF16:
-			b = binary.LittleEndian.AppendUint16(b, uint16(math.Float32bits(hopper.BF16.Round(float32(f)))>>16))
-		case hopper.I32:
+		case cudalower.BF16:
+			b = binary.LittleEndian.AppendUint16(b, uint16(math.Float32bits(cudalower.BF16.Round(float32(f)))>>16))
+		case cudalower.I32:
 			b = binary.LittleEndian.AppendUint32(b, uint32(int32(f)))
 		default:
 			b = append(b, uint8(f))
@@ -295,7 +295,7 @@ func decodeBF16(b []byte) []float32 {
 func roundBF16(v []float64) []float32 {
 	out := make([]float32, len(v))
 	for i, f := range v {
-		out[i] = hopper.BF16.Round(float32(f))
+		out[i] = cudalower.BF16.Round(float32(f))
 	}
 	return out
 }

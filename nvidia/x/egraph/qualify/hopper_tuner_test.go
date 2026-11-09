@@ -12,7 +12,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/pairedtiming"
 	"github.com/tmc/lib/nvidia/x/ptxasinfo"
 )
@@ -30,7 +30,7 @@ func runHopperEmu(t *testing.T, src, launch string, bufs ...hopperEmuBuf) map[st
 		cbufs[i] = cudahostemu.Buffer{Name: b.name, CType: b.ctype, Data: b.data}
 	}
 	res, err := cudahostemu.Run(t.Context(), t.TempDir(), cudahostemu.Program{
-		Source:  hopper.Prelude + src,
+		Source:  cudalower.Prelude + src,
 		Launch:  launch,
 		Buffers: cbufs,
 		Flags:   strings.Fields(os.Getenv("EG_EMU_FLAGS")),
@@ -108,8 +108,8 @@ func randBF16(r *rand.Rand, n int, scale float64) []uint16 {
 	return v
 }
 
-func randNVFP4(r *rand.Rand, n, k int) hopper.GEMMWeights {
-	w := hopper.GEMMWeights{Packed: make([]uint8, n*k/2), Scales: make([]uint8, n*k/16), GlobalScal: 0.0123}
+func randNVFP4(r *rand.Rand, n, k int) cudalower.GEMMWeights {
+	w := cudalower.GEMMWeights{Packed: make([]uint8, n*k/2), Scales: make([]uint8, n*k/16), GlobalScal: 0.0123}
 	for i := range w.Packed {
 		w.Packed[i] = uint8(r.IntN(256))
 	}
@@ -133,11 +133,11 @@ func closeTo(got, want []float32, rel, abs float64) (int, bool) {
 }
 
 func TestFilterHopperVariantsByPTXAS(t *testing.T) {
-	swept, err := hopper.SweepTileGEMM(hopper.TileGEMM{Name: "proj", N: 256, K: 256, Weight: hopper.WeightBF16, Out: hopper.BF16})
+	swept, err := cudalower.SweepTileGEMM(cudalower.TileGEMM{Name: "proj", N: 256, K: 256, Weight: cudalower.WeightBF16, Out: cudalower.BF16})
 	if err != nil {
 		t.Fatal(err)
 	}
-	byName := make(map[string]hopper.Variant, len(swept))
+	byName := make(map[string]cudalower.Variant, len(swept))
 	for _, v := range swept {
 		byName[v.Name] = v
 	}
@@ -176,7 +176,7 @@ ptxas info    : Used 120 registers, 1024 bytes smem, 384 bytes cmem[0]
 		t.Fatal(err)
 	}
 
-	candidates := []hopper.Variant{vClean, vSpill, vSerial, vHighReg, vLowOccSmem}
+	candidates := []cudalower.Variant{vClean, vSpill, vSerial, vHighReg, vLowOccSmem}
 
 	tests := []struct {
 		name         string
@@ -237,15 +237,15 @@ ptxas info    : Used 120 registers, 1024 bytes smem, 384 bytes cmem[0]
 }
 
 func TestRankHopperVariantsWaveQuantized(t *testing.T) {
-	cfg := hopper.CostConfig{Device: "NVIDIA H200"} // 132 SMs
+	cfg := cudalower.CostConfig{Device: "NVIDIA H200"} // 132 SMs
 
 	t.Run("paged_attention_c320_1wave_beats_c256_1_19wave_tail", func(t *testing.T) {
-		base := hopper.PagedAttention{
+		base := cudalower.PagedAttention{
 			Name: "attn", Hq: 16, Hkv: 2, QLen: 1, Page: 1,
-			Q: hopper.E4M3, Out: hopper.BF16, QKFP8: true, Swizzle: true,
+			Q: cudalower.E4M3, Out: cudalower.BF16, QKFP8: true, Swizzle: true,
 			Gate: true, GateStride: 2304, GateOffset: 1280,
 		}
-		vs, err := hopper.SweepPagedAttention(base)
+		vs, err := cudalower.SweepPagedAttention(base)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -278,22 +278,22 @@ func TestRankHopperVariantsWaveQuantized(t *testing.T) {
 	})
 
 	t.Run("tile_gemm_streamk_beats_1_19wave_data_parallel_tail", func(t *testing.T) {
-		dp, err := hopper.TileGEMM{
-			Name: "gemm_dp", N: 1792, K: 2048, Weight: hopper.WeightBF16, Out: hopper.BF16,
+		dp, err := cudalower.TileGEMM{
+			Name: "gemm_dp", N: 1792, K: 2048, Weight: cudalower.WeightBF16, Out: cudalower.BF16,
 			BM: 128, BN: 128, Stages: 4, WGMMA: true, Swizzle128B: true,
 		}.Variant()
 		if err != nil {
 			t.Fatal(err)
 		}
-		sk, err := hopper.TileGEMM{
-			Name: "gemm_sk", N: 1792, K: 2048, Weight: hopper.WeightBF16, Out: hopper.BF16,
+		sk, err := cudalower.TileGEMM{
+			Name: "gemm_sk", N: 1792, K: 2048, Weight: cudalower.WeightBF16, Out: cudalower.BF16,
 			BM: 128, BN: 128, Stages: 4, WGMMA: true, Swizzle128B: true, StreamK: 132,
 		}.Variant()
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		ranked := RankHopperVariants([]hopper.Variant{dp, sk}, TuningShape{M: 1408}, cfg)
+		ranked := RankHopperVariants([]cudalower.Variant{dp, sk}, TuningShape{M: 1408}, cfg)
 		if ranked[0].Variant.Name != "gemm_sk" {
 			t.Fatalf("winner = %s (%.1f ns), want gemm_sk over gemm_dp (%.1f ns)",
 				ranked[0].Variant.Name, ranked[0].EstimatedNs, ranked[1].EstimatedNs)
@@ -307,21 +307,21 @@ func TestRankHopperVariantsWaveQuantized(t *testing.T) {
 	})
 
 	t.Run("cluster_combine_reduces_combine_traffic", func(t *testing.T) {
-		noCluster, err := hopper.PagedAttention{
+		noCluster, err := cudalower.PagedAttention{
 			Name: "attn_global", Hq: 16, Hkv: 2, QLen: 1, Page: 1,
-			Q: hopper.E4M3, Out: hopper.BF16, Chunk: 256, Swizzle: true,
+			Q: cudalower.E4M3, Out: cudalower.BF16, Chunk: 256, Swizzle: true,
 		}.Variant()
 		if err != nil {
 			t.Fatal(err)
 		}
-		cluster, err := hopper.PagedAttention{
+		cluster, err := cudalower.PagedAttention{
 			Name: "attn_cluster", Hq: 16, Hkv: 2, QLen: 1, Page: 1,
-			Q: hopper.E4M3, Out: hopper.BF16, Chunk: 256, Swizzle: true, ClusterCombine: true,
+			Q: cudalower.E4M3, Out: cudalower.BF16, Chunk: 256, Swizzle: true, ClusterCombine: true,
 		}.Variant()
 		if err != nil {
 			t.Fatal(err)
 		}
-		ranked := RankHopperVariants([]hopper.Variant{noCluster, cluster}, TuningShape{Batch: 2, MaxKeys: 4096}, cfg)
+		ranked := RankHopperVariants([]cudalower.Variant{noCluster, cluster}, TuningShape{Batch: 2, MaxKeys: 4096}, cfg)
 		if ranked[0].Variant.Name != "attn_cluster" {
 			t.Errorf("winner = %s, want attn_cluster", ranked[0].Variant.Name)
 		}
@@ -332,16 +332,16 @@ func TestRankHopperVariantsWaveQuantized(t *testing.T) {
 }
 
 func TestHopperTunerSelectByPairedTiming(t *testing.T) {
-	vBase := hopper.Variant{Name: "v_base"}
-	vSub := hopper.Variant{Name: "v_sub_threshold"}
-	vNoisy := hopper.Variant{Name: "v_noisy"}
-	vBad := hopper.Variant{Name: "v_below_intercept"}
-	vFast := hopper.Variant{Name: "v_fast"}
-	vFaster := hopper.Variant{Name: "v_faster"}
+	vBase := cudalower.Variant{Name: "v_base"}
+	vSub := cudalower.Variant{Name: "v_sub_threshold"}
+	vNoisy := cudalower.Variant{Name: "v_noisy"}
+	vBad := cudalower.Variant{Name: "v_below_intercept"}
+	vFast := cudalower.Variant{Name: "v_fast"}
+	vFaster := cudalower.Variant{Name: "v_faster"}
 
 	tests := []struct {
 		name      string
-		variants  []hopper.Variant
+		variants  []cudalower.Variant
 		timings   map[string][]pairedtiming.Block
 		intercept float64
 		wantName  string
@@ -349,7 +349,7 @@ func TestHopperTunerSelectByPairedTiming(t *testing.T) {
 	}{
 		{
 			name:      "promotes_clean_winner_rejects_noisy_and_subthreshold",
-			variants:  []hopper.Variant{vBase, vSub, vNoisy, vBad, vFast, vFaster},
+			variants:  []cudalower.Variant{vBase, vSub, vNoisy, vBad, vFast, vFaster},
 			intercept: 2.0,
 			timings: map[string][]pairedtiming.Block{
 				"v_sub_threshold": {
@@ -380,7 +380,7 @@ func TestHopperTunerSelectByPairedTiming(t *testing.T) {
 		},
 		{
 			name:      "keeps_baseline_when_all_candidates_subthreshold",
-			variants:  []hopper.Variant{vBase, vSub},
+			variants:  []cudalower.Variant{vBase, vSub},
 			intercept: 2.0,
 			timings: map[string][]pairedtiming.Block{
 				"v_sub_threshold": {
@@ -392,7 +392,7 @@ func TestHopperTunerSelectByPairedTiming(t *testing.T) {
 		},
 		{
 			name:      "errors_when_no_baseline_and_subthreshold",
-			variants:  []hopper.Variant{vSub},
+			variants:  []cudalower.Variant{vSub},
 			intercept: 2.0,
 			timings: map[string][]pairedtiming.Block{
 				"v_sub_threshold": {
@@ -421,22 +421,22 @@ func TestHopperTunerSelectByPairedTiming(t *testing.T) {
 
 func TestBuildHopperShapeDispatcherEmulated(t *testing.T) {
 	const n, k = 64, 512
-	vM1, err := hopper.SkinnyGEMM{
-		Name: "proj_m1", N: n, K: k, MaxM: 4, Weight: hopper.WeightBF16, Out: hopper.F32,
+	vM1, err := cudalower.SkinnyGEMM{
+		Name: "proj_m1", N: n, K: k, MaxM: 4, Weight: cudalower.WeightBF16, Out: cudalower.F32,
 		RowsPerBlock: 1, Warps: 4, SplitK: 1, Prefetch: 2,
 	}.Variant()
 	if err != nil {
 		t.Fatal(err)
 	}
-	vM4, err := hopper.SkinnyGEMM{
-		Name: "proj_m4", N: n, K: k, MaxM: 8, Weight: hopper.WeightBF16, Out: hopper.F32,
+	vM4, err := cudalower.SkinnyGEMM{
+		Name: "proj_m4", N: n, K: k, MaxM: 8, Weight: cudalower.WeightBF16, Out: cudalower.F32,
 		RowsPerBlock: 2, Warps: 8, SplitK: 2,
 	}.Variant()
 	if err != nil {
 		t.Fatal(err)
 	}
-	vM16, err := hopper.TileGEMM{
-		Name: "proj_m16", N: n, K: k, Weight: hopper.WeightBF16, Out: hopper.F32,
+	vM16, err := cudalower.TileGEMM{
+		Name: "proj_m16", N: n, K: k, Weight: cudalower.WeightBF16, Out: cudalower.F32,
 		BM: 64, BN: 64, Stages: 2,
 	}.Variant()
 	if err != nil {
@@ -444,7 +444,7 @@ func TestBuildHopperShapeDispatcherEmulated(t *testing.T) {
 	}
 
 	shapes := []int{16, 1, 4} // intentionally unsorted to test bucket sorting
-	winners := map[int]hopper.Variant{
+	winners := map[int]cudalower.Variant{
 		1:  vM1,
 		4:  vM4,
 		16: vM16,
@@ -464,9 +464,9 @@ func TestBuildHopperShapeDispatcherEmulated(t *testing.T) {
 	}
 
 	r := rand.New(rand.NewPCG(701, 702))
-	w := hopper.GEMMWeights{BF16: randBF16(r, n*k, 0.05)}
-	wsBytes := hopper.SkinnyGEMM{
-		Name: "s", N: n, K: k, MaxM: 8, Weight: hopper.WeightBF16, Out: hopper.F32,
+	w := cudalower.GEMMWeights{BF16: randBF16(r, n*k, 0.05)}
+	wsBytes := cudalower.SkinnyGEMM{
+		Name: "s", N: n, K: k, MaxM: 8, Weight: cudalower.WeightBF16, Out: cudalower.F32,
 		RowsPerBlock: 2, Warps: 8, SplitK: 2,
 	}.WorkspaceBytes()
 
@@ -478,9 +478,9 @@ func TestBuildHopperShapeDispatcherEmulated(t *testing.T) {
 				hopperEmuBuf{"w", "uint16_t", u16Bytes(w.BF16)},
 				hopperEmuBuf{"out", "float", poison(4 * m * n)},
 				hopperEmuBuf{"ws", "float", make([]byte, wsBytes)})
-			want, err := hopper.TileGEMM{
-				Name: "ref", N: n, K: k, Weight: hopper.WeightBF16, Out: hopper.F32, BN: 64,
-			}.Reference(m, x, nil, nil, []hopper.GEMMWeights{w}, nil)
+			want, err := cudalower.TileGEMM{
+				Name: "ref", N: n, K: k, Weight: cudalower.WeightBF16, Out: cudalower.F32, BN: 64,
+			}.Reference(m, x, nil, nil, []cudalower.GEMMWeights{w}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -493,11 +493,11 @@ func TestBuildHopperShapeDispatcherEmulated(t *testing.T) {
 }
 
 func TestHopperTunerClosedLoop(t *testing.T) {
-	skinny, err := hopper.SweepSkinnyGEMM(hopper.SkinnyGEMM{Name: "proj_skinny", N: 256, K: 512, MaxM: 8, Weight: hopper.WeightBF16, Out: hopper.BF16, Prefetch: 1})
+	skinny, err := cudalower.SweepSkinnyGEMM(cudalower.SkinnyGEMM{Name: "proj_skinny", N: 256, K: 512, MaxM: 8, Weight: cudalower.WeightBF16, Out: cudalower.BF16, Prefetch: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	tile, err := hopper.SweepTileGEMM(hopper.TileGEMM{Name: "proj_tile", N: 256, K: 512, Weight: hopper.WeightBF16, Out: hopper.BF16})
+	tile, err := cudalower.SweepTileGEMM(cudalower.TileGEMM{Name: "proj_tile", N: 256, K: 512, Weight: cudalower.WeightBF16, Out: cudalower.BF16})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -529,7 +529,7 @@ ptxas info    : Used 128 registers, 1024 bytes smem, 384 bytes cmem[0]
 	tuner := HopperTuner{
 		Arch:      "sm_90a",
 		Gate:      StaticGate{NoSpills: true, MaxRegisters: 255, MinCTAsPerSM: 1},
-		Cost:      hopper.CostConfig{Device: "NVIDIA H200"},
+		Cost:      cudalower.CostConfig{Device: "NVIDIA H200"},
 		MinGain:   DefaultMinGain,
 		Intercept: 1.0,
 	}
@@ -553,7 +553,7 @@ ptxas info    : Used 128 registers, 1024 bytes smem, 384 bytes cmem[0]
 }
 
 func ExampleFilterHopperVariantsByPTXAS() {
-	vs, _ := hopper.SweepTileGEMM(hopper.TileGEMM{Name: "proj", N: 256, K: 256, Weight: hopper.WeightBF16, Out: hopper.BF16})
+	vs, _ := cudalower.SweepTileGEMM(cudalower.TileGEMM{Name: "proj", N: 256, K: 256, Weight: cudalower.WeightBF16, Out: cudalower.BF16})
 	const log = `
 ptxas info    : 0 bytes gmem
 ptxas info    : Compiling entry function '_Z13proj_wg_n64s2iPKtS0_Pt' for 'sm_90a'
@@ -572,11 +572,11 @@ ptxas info    : Used 128 registers, 1024 bytes smem, 384 bytes cmem[0]
 }
 
 func ExampleRankHopperVariants() {
-	vs, _ := hopper.SweepPagedAttention(hopper.PagedAttention{
+	vs, _ := cudalower.SweepPagedAttention(cudalower.PagedAttention{
 		Name: "attn", Hq: 16, Hkv: 2, QLen: 1, Page: 1,
-		Q: hopper.E4M3, Out: hopper.BF16, QKFP8: true, Swizzle: true,
+		Q: cudalower.E4M3, Out: cudalower.BF16, QKFP8: true, Swizzle: true,
 	})
-	ranked := RankHopperVariants(vs, TuningShape{Batch: 1, MaxKeys: 80000}, hopper.CostConfig{Device: "NVIDIA H200"})
+	ranked := RankHopperVariants(vs, TuningShape{Batch: 1, MaxKeys: 80000}, cudalower.CostConfig{Device: "NVIDIA H200"})
 	fmt.Println(ranked[0].Variant.Name, ranked[0].Waves, ranked[0].NumCTAs)
 	// Output: attn_kv320 1 500
 }

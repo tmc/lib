@@ -11,7 +11,7 @@
 //   - [BuildLayerProgram], [CompileLayer], [CompileMultiBucketLayer],
 //     [CompileExtendedLayer], and [RunCompiledDenseLayer] construct e-graph
 //     [TermProgram]s for dense GQA and routed MoE transformer decoder layers
-//     and lower them to [github.com/tmc/lib/nvidia/x/egraph/hopper] [hopper.Plan]s,
+//     and lower them to [github.com/tmc/lib/nvidia/x/egraph/cudalower] [cudalower.Plan]s,
 //     persistent megakernels, PDL chains, Blackwell sm_100a tcgen05/CLC suites,
 //     and NVLink TP/EP collectives.
 //   - [CompileProductionModel] compiles a parsed [ModelConfig] and target SM

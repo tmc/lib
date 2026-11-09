@@ -1,15 +1,15 @@
 // Package frontend imports model graphs from model facts, StableHLO MLIR
-// text and ONNX protobuf files into the hopper term language of
-// [github.com/tmc/lib/nvidia/x/egraph/hopper].
+// text and ONNX protobuf files into the cudalower term language of
+// [github.com/tmc/lib/nvidia/x/egraph/cudalower].
 //
 // Each importer lowers its input to the same small set of term operators:
 // elementwise maps with FP32 lambdas, last-axis reductions, reshapes,
 // column pairing and x·wᵀ matmuls with weight leaves. Composite operators
 // are expanded to one canonical decomposition (RMSNorm as x·rsqrt(Σx²/D+ε)·γ,
 // SiLU as x·sigmoid(x)) and splat constants are folded into lambdas.
-// [Optimize] then saturates the e-graph with the hopper rules plus
+// [Optimize] then saturates the e-graph with the cudalower rules plus
 // [FuseMaps], which composes chains of maps and merges duplicate operands,
-// and extracts the cheapest term under [hopper.Cost]. When two inputs
+// and extracts the cheapest term under [cudalower.Cost]. When two inputs
 // describe the same computation in the same FP32 operation order, the
 // optimized terms are equal up to the names of their tensor leaves
 // ([CanonicalFingerprint]).

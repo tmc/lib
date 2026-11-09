@@ -13,29 +13,29 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudagrammar"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
-func buildTestFinalPostAndHeadPlans(t *testing.T, m, h, qDim, inter, vocab int, fuseTails bool) (finalPost, head *hopper.Plan) {
+func buildTestFinalPostAndHeadPlans(t *testing.T, m, h, qDim, inter, vocab int, fuseTails bool) (finalPost, head *cudalower.Plan) {
 	t.Helper()
 	const eps = 1e-5
 
 	// Final decoder layer post: o_proj -> rmsnorm -> gate_up -> swiglu -> down_proj -> final_rmsnorm.
-	bPost := hopper.NewBuilder()
-	attn := bPost.Input("attn", hopper.BF16, m, qDim)
-	x := bPost.Input("x", hopper.F32, m, h)
-	wo := bPost.Input("w_o", hopper.BF16, h, qDim)
-	hid := bPost.Map(hopper.MustLambda("(add $0 $1)"), bPost.MatMul(attn, wo), x)
-	ffnNorm := bPost.Cast(hopper.BF16, bPost.RMSNorm(hid, bPost.Input("ffn_norm", hopper.F32, h), h, eps))
-	act := bPost.SwiGLU(bPost.MatMul(ffnNorm, bPost.Input("w_gu", hopper.BF16, 2*inter, h)))
-	down := bPost.Map(hopper.MustLambda("(add $0 $1)"), bPost.MatMul(act, bPost.Input("w_down", hopper.BF16, h, inter)), hid)
-	xnOut := bPost.Cast(hopper.BF16, bPost.RMSNorm(down, bPost.Input("final_norm", hopper.F32, h), h, eps))
+	bPost := cudalower.NewBuilder()
+	attn := bPost.Input("attn", cudalower.BF16, m, qDim)
+	x := bPost.Input("x", cudalower.F32, m, h)
+	wo := bPost.Input("w_o", cudalower.BF16, h, qDim)
+	hid := bPost.Map(cudalower.MustLambda("(add $0 $1)"), bPost.MatMul(attn, wo), x)
+	ffnNorm := bPost.Cast(cudalower.BF16, bPost.RMSNorm(hid, bPost.Input("ffn_norm", cudalower.F32, h), h, eps))
+	act := bPost.SwiGLU(bPost.MatMul(ffnNorm, bPost.Input("w_gu", cudalower.BF16, 2*inter, h)))
+	down := bPost.Map(cudalower.MustLambda("(add $0 $1)"), bPost.MatMul(act, bPost.Input("w_down", cudalower.BF16, h, inter)), hid)
+	xnOut := bPost.Cast(cudalower.BF16, bPost.RMSNorm(down, bPost.Input("final_norm", cudalower.F32, h), h, eps))
 
-	postExpr, err := hopper.Optimize(bPost.G, xnOut)
+	postExpr, err := cudalower.Optimize(bPost.G, xnOut)
 	if err != nil {
 		t.Fatalf("optimize finalPost: %v", err)
 	}
-	finalPost, err = hopper.Compile(postExpr, "final_post", hopper.BF16)
+	finalPost, err = cudalower.Compile(postExpr, "final_post", cudalower.BF16)
 	if err != nil {
 		t.Fatalf("compile finalPost: %v", err)
 	}
@@ -66,15 +66,15 @@ func buildTestFinalPostAndHeadPlans(t *testing.T, m, h, qDim, inter, vocab int, 
 	}
 
 	// lm_head projection: xn [M, H] * w_head [V, H] -> logits [M, V].
-	bHead := hopper.NewBuilder()
-	xnIn := bHead.Input("xn", hopper.BF16, m, h)
-	wHead := bHead.Input("w_head", hopper.BF16, vocab, h)
+	bHead := cudalower.NewBuilder()
+	xnIn := bHead.Input("xn", cudalower.BF16, m, h)
+	wHead := bHead.Input("w_head", cudalower.BF16, vocab, h)
 	logits := bHead.MatMul(xnIn, wHead)
-	headExpr, err := hopper.Optimize(bHead.G, logits)
+	headExpr, err := cudalower.Optimize(bHead.G, logits)
 	if err != nil {
 		t.Fatalf("optimize head: %v", err)
 	}
-	head, err = hopper.Compile(headExpr, "lm_head", hopper.F32)
+	head, err = cudalower.Compile(headExpr, "lm_head", cudalower.F32)
 	if err != nil {
 		t.Fatalf("compile head: %v", err)
 	}
@@ -347,11 +347,11 @@ func TestFinalHeadVerifySampleCPUReference(t *testing.T) {
 	})
 }
 
-func encodePlanTensorData(dt hopper.DType, vals []float32) []byte {
+func encodePlanTensorData(dt cudalower.DType, vals []float32) []byte {
 	switch dt {
-	case hopper.F32:
+	case cudalower.F32:
 		return f32Bytes(vals)
-	case hopper.BF16:
+	case cudalower.BF16:
 		u16 := make([]uint16, len(vals))
 		for i, v := range vals {
 			u16[i] = cudadtype.BF16bits(v)
@@ -381,15 +381,15 @@ func TestFinalHeadVerifySampleEmulatedMegakernel(t *testing.T) {
 		vocab  = 32
 		eps    = 1e-5
 	)
-	bPost := hopper.NewBuilder()
-	xIn := bPost.Input("x", hopper.F32, mNodes, h)
-	wNorm := bPost.Input("final_norm", hopper.F32, h)
-	xnOut := bPost.Cast(hopper.BF16, bPost.RMSNorm(xIn, wNorm, h, eps))
-	postExpr, err := hopper.Optimize(bPost.G, xnOut)
+	bPost := cudalower.NewBuilder()
+	xIn := bPost.Input("x", cudalower.F32, mNodes, h)
+	wNorm := bPost.Input("final_norm", cudalower.F32, h)
+	xnOut := bPost.Cast(cudalower.BF16, bPost.RMSNorm(xIn, wNorm, h, eps))
+	postExpr, err := cudalower.Optimize(bPost.G, xnOut)
 	if err != nil {
 		t.Fatalf("optimize finalPost: %v", err)
 	}
-	finalPost, err := hopper.Compile(postExpr, "final_post", hopper.BF16)
+	finalPost, err := cudalower.Compile(postExpr, "final_post", cudalower.BF16)
 	if err != nil {
 		t.Fatalf("compile finalPost: %v", err)
 	}
@@ -397,15 +397,15 @@ func TestFinalHeadVerifySampleEmulatedMegakernel(t *testing.T) {
 		finalPost.Kernels[0].Row.Name = "final_rmsnorm"
 	}
 
-	bHead := hopper.NewBuilder()
-	xnIn := bHead.Input("xn", hopper.BF16, mNodes, h)
-	wHead := bHead.Input("w_head", hopper.BF16, vocab, h)
+	bHead := cudalower.NewBuilder()
+	xnIn := bHead.Input("xn", cudalower.BF16, mNodes, h)
+	wHead := bHead.Input("w_head", cudalower.BF16, vocab, h)
 	logits := bHead.MatMul(xnIn, wHead)
-	headExpr, err := hopper.Optimize(bHead.G, logits)
+	headExpr, err := cudalower.Optimize(bHead.G, logits)
 	if err != nil {
 		t.Fatalf("optimize head: %v", err)
 	}
-	head, err := hopper.Compile(headExpr, "lm_head", hopper.F32)
+	head, err := cudalower.Compile(headExpr, "lm_head", cudalower.F32)
 	if err != nil {
 		t.Fatalf("compile head: %v", err)
 	}
@@ -543,8 +543,8 @@ func TestFinalHeadVerifySampleEmulatedMegakernel(t *testing.T) {
 	}
 
 	// Execute both epochs in a single program without resetting ready between launches.
-	// Note: mega.LineInfoSource() already starts with hopper.Prelude, so pass src[len(hopper.Prelude):] to runEmu.
-	trimmedSrc := strings.TrimPrefix(src, hopper.Prelude)
+	// Note: mega.LineInfoSource() already starts with cudalower.Prelude, so pass src[len(cudalower.Prelude):] to runEmu.
+	trimmedSrc := strings.TrimPrefix(src, cudalower.Prelude)
 	res := runEmu(t, trimmedSrc, strings.Join(launches, ";\n    "), bufs...)
 
 	for epIdx, ep := range epochs {
@@ -606,7 +606,7 @@ func TestFinalHeadVerifySampleEmulatedMegakernel(t *testing.T) {
 	readyBytes := res["ready"]
 	for i := 0; i < len(mega.Stages)-1; i++ {
 		gotWord := binary.LittleEndian.Uint64(readyBytes[8*i : 8*(i+1)])
-		wantWord := hopper.PackReadyWord(uint32(len(epochs)), uint32(mega.Stages[i].Blocks))
+		wantWord := cudalower.PackReadyWord(uint32(len(epochs)), uint32(mega.Stages[i].Blocks))
 		if gotWord != wantWord {
 			t.Fatalf("ready[%d] = %#x, want %#x", i, gotWord, wantWord)
 		}

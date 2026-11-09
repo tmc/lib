@@ -15,7 +15,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
 	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/model"
 	"github.com/tmc/lib/nvidia/x/egraph/qualify"
 )
@@ -203,19 +203,19 @@ func normalizeBucketM(raw string) int {
 	}
 }
 
-func (s *EGServer) resolveModePlanAndMega(mode string, bucketM int) (*hopper.Plan, hopper.Megakernel, *qualify.FormalBarrierReport, error) {
+func (s *EGServer) resolveModePlanAndMega(mode string, bucketM int) (*cudalower.Plan, cudalower.Megakernel, *qualify.FormalBarrierReport, error) {
 	mode = normalizeStreamMode(mode)
 	if mode == "full_layer" {
 		builderTarget := s.cfg.Arch
-		if hopper.UMMATarget(builderTarget) {
+		if cudalower.UMMATarget(builderTarget) {
 			builderTarget = "sm_90a"
 		}
 		hidden := max(s.cfg.HiddenDim, 256)
 		interm := max(s.cfg.IntermDim, 512)
 		numFullLayers := 2 // 2 full decoder layers * 9 stages/layer = 18-stage monolithic megakernel
-		specs := make([]hopper.FullDecoderLayerSpec, numFullLayers)
+		specs := make([]cudalower.FullDecoderLayerSpec, numFullLayers)
 		for i := range numFullLayers {
-			specs[i] = hopper.FullDecoderLayerSpec{
+			specs[i] = cudalower.FullDecoderLayerSpec{
 				LayerIndex: i,
 				BatchM:     bucketM,
 				HiddenDim:  hidden,
@@ -225,25 +225,25 @@ func (s *EGServer) resolveModePlanAndMega(mode string, bucketM int) (*hopper.Pla
 				HeadDim:    64,
 				PageSize:   16,
 				MaxPages:   4,
-				Arch:       hopper.Arch(builderTarget),
+				Arch:       cudalower.Arch(builderTarget),
 			}
 		}
 		name := fmt.Sprintf("full_layer_2L_m%d_mega", bucketM)
-		plan, mega, err := hopper.BuildFullLayerMegakernel(name, specs)
+		plan, mega, err := cudalower.BuildFullLayerMegakernel(name, specs)
 		if err != nil {
-			return nil, hopper.Megakernel{}, nil, err
+			return nil, cudalower.Megakernel{}, nil, err
 		}
 		rep, err := qualify.VerifyMegakernelBarrierSafety(mega)
 		if err != nil {
-			return nil, hopper.Megakernel{}, rep, err
+			return nil, cudalower.Megakernel{}, rep, err
 		}
 		return plan, *mega, rep, nil
 	}
 
 	// Default: cross_layer bucket table entry.
 	entries := s.table.Entries()
-	var chosen *hopper.Plan
-	var chosenMega hopper.Megakernel
+	var chosen *cudalower.Plan
+	var chosenMega cudalower.Megakernel
 	var found bool
 	for _, e := range entries {
 		if e.Spec.BucketM == bucketM {
@@ -258,7 +258,7 @@ func (s *EGServer) resolveModePlanAndMega(mode string, bucketM int) (*hopper.Pla
 		chosenMega = entries[0].Megakernel
 	}
 	if chosen == nil || len(chosenMega.Stages) == 0 {
-		return nil, hopper.Megakernel{}, nil, fmt.Errorf("egserve: no megakernel entry for bucket M=%d", bucketM)
+		return nil, cudalower.Megakernel{}, nil, fmt.Errorf("egserve: no megakernel entry for bucket M=%d", bucketM)
 	}
 	rep := s.barrierReports[bucketM]
 	if rep == nil {
@@ -318,12 +318,12 @@ func (s *EGServer) BuildKernelStreamIterations(mode string, bucketM int) ([]Kern
 		return nil, fmt.Errorf("stage line pc map: %w", err)
 	}
 
-	l2Plan, err := hopper.PlanL2PersistenceForPlan(plan, 32*1024*1024)
+	l2Plan, err := cudalower.PlanL2PersistenceForPlan(plan, 32*1024*1024)
 	if err != nil {
 		return nil, fmt.Errorf("plan l2 persistence: %w", err)
 	}
 
-	costCfg, _ := (hopper.CostConfig{}).Norm()
+	costCfg, _ := (cudalower.CostConfig{}).Norm()
 
 	iterations := make([]KernelStreamIteration, len(canonicalFlightPhases))
 	for iterIdx, phase := range canonicalFlightPhases {
@@ -355,14 +355,14 @@ func (s *EGServer) buildSingleKernelIteration(
 	phase string,
 	mode string,
 	bucketM int,
-	plan *hopper.Plan,
-	mega hopper.Megakernel,
+	plan *cudalower.Plan,
+	mega cudalower.Megakernel,
 	baseCUDALines []string,
-	spans []hopper.StageLineSpan,
+	spans []cudalower.StageLineSpan,
 	amap *model.StageAttributionMap,
-	l2Plan *hopper.L2PersistencePlan,
+	l2Plan *cudalower.L2PersistencePlan,
 	barrierRep *qualify.FormalBarrierReport,
-	costCfg hopper.CostConfig,
+	costCfg cudalower.CostConfig,
 ) (KernelStreamIteration, error) {
 	cudaLines := mutateCUDALinesForIteration(baseCUDALines, spans, mega.Stages, iterIdx)
 	// 1. Calibrate cost model for this iteration's empirical state.
@@ -426,12 +426,12 @@ func (s *EGServer) buildSingleKernelIteration(
 		insts := stageSASSInsts[i]
 		cat := classifyStageCategory(st)
 
-		singlePlan := &hopper.Plan{
+		singlePlan := &cudalower.Plan{
 			Name:    st.Name,
 			Inputs:  plan.Inputs,
 			Temps:   plan.Temps,
 			Output:  plan.Output,
-			Kernels: []hopper.PlanKernel{st.Kernel},
+			Kernels: []cudalower.PlanKernel{st.Kernel},
 		}
 		analyticNs := max(singlePlan.EstimateNs(costCfg), 450.0+float64(i*120))
 		mult := cal.Multiplier(stageOpName(st), stageScheduleKey(st, iterIdx))
@@ -1277,8 +1277,8 @@ func (s *EGServer) buildSimpleKernelStreamIterations(bucketM int) []KernelStream
 // 3: cupti_holdout_promoted) while preserving 1-based line numbers and spans.
 func mutateCUDALinesForIteration(
 	baseLines []string,
-	spans []hopper.StageLineSpan,
-	stages []hopper.MegaStage,
+	spans []cudalower.StageLineSpan,
+	stages []cudalower.MegaStage,
 	iterIdx int,
 ) []string {
 	out := slices.Clone(baseLines)
@@ -1369,7 +1369,7 @@ func mutateCUDALinesForIteration(
 
 func annotateStageHotspotLines(
 	cudaLines []string,
-	sp hopper.StageLineSpan,
+	sp cudalower.StageLineSpan,
 	summary AnnotatedStageSummary,
 	insts []AnnotatedSASSInst,
 	ptxSnippet string,
@@ -1452,7 +1452,7 @@ func annotateStageHotspotLines(
 
 func annotateMegakernelDispatchLines(
 	cudaLines []string,
-	spans []hopper.StageLineSpan,
+	spans []cudalower.StageLineSpan,
 	stages []AnnotatedStageSummary,
 	barrierRep *qualify.FormalBarrierReport,
 	out map[int]InlineLineAnnotation,
@@ -1538,7 +1538,7 @@ func filterSASSByMnemonic(insts []AnnotatedSASSInst, prefixes ...string) []Annot
 	return out
 }
 
-func renderInlineAnnotatedText(iter KernelStreamIteration, barrierRep *qualify.FormalBarrierReport, l2Plan *hopper.L2PersistencePlan) string {
+func renderInlineAnnotatedText(iter KernelStreamIteration, barrierRep *qualify.FormalBarrierReport, l2Plan *cudalower.L2PersistencePlan) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "// ============================================================================\n")
 	fmt.Fprintf(&b, "// E-GRAPH PERSISTENT MEGAKERNEL INLINE HARDWARE PROFILE & COST LISTING\n")
@@ -1645,12 +1645,12 @@ func renderInlineAnnotatedText(iter KernelStreamIteration, barrierRep *qualify.F
 func buildIterationCUPTIBatch(
 	kernelName string,
 	amap *model.StageAttributionMap,
-	stages []hopper.MegaStage,
+	stages []cudalower.MegaStage,
 	iterIdx int,
 ) cuptipcsampling.Batch {
 	var pcs []cuptipcsampling.PC
 	for i, r := range amap.Ranges {
-		var st hopper.MegaStage
+		var st cudalower.MegaStage
 		if i < len(stages) {
 			st = stages[i]
 		}
@@ -1669,7 +1669,7 @@ func buildIterationCUPTIBatch(
 	return cuptipcsampling.Batch{PCs: pcs}
 }
 
-func stageIterationStallCounts(st hopper.MegaStage, iterIdx int) (longScoreboard, barrier, mio, math uint32) {
+func stageIterationStallCounts(st cudalower.MegaStage, iterIdx int) (longScoreboard, barrier, mio, math uint32) {
 	cat := classifyStageCategory(st)
 	switch clampInt(iterIdx, 0, 3) {
 	case 0: // baseline_unfused: heavy HBM long_scoreboard + bank conflict MIO stalls
@@ -1720,8 +1720,8 @@ func stageIterationStallCounts(st hopper.MegaStage, iterIdx int) (longScoreboard
 }
 
 func buildIterationSASSTextAndInsts(
-	stages []hopper.MegaStage,
-	spans []hopper.StageLineSpan,
+	stages []cudalower.MegaStage,
+	spans []cudalower.StageLineSpan,
 	pcRanges []autotune.PCRange,
 	iterIdx int,
 ) (string, [][]AnnotatedSASSInst) {
@@ -1825,7 +1825,7 @@ func buildIterationSASSTextAndInsts(
 	return b.String(), allInsts
 }
 
-func buildStagePTXSnippet(st hopper.MegaStage, iterIdx int, l2Policy string) string {
+func buildStagePTXSnippet(st cudalower.MegaStage, iterIdx int, l2Policy string) string {
 	cat := classifyStageCategory(st)
 	threads := st.Threads
 	if threads <= 0 {
@@ -1875,7 +1875,7 @@ func buildStagePTXSnippet(st hopper.MegaStage, iterIdx int, l2Policy string) str
 	}
 }
 
-func classifyStageCategory(st hopper.MegaStage) string {
+func classifyStageCategory(st cudalower.MegaStage) string {
 	k := st.Kernel
 	switch {
 	case k.RoPE != nil:
@@ -1895,11 +1895,11 @@ func classifyStageCategory(st hopper.MegaStage) string {
 	}
 }
 
-func stageOpName(st hopper.MegaStage) string {
+func stageOpName(st cudalower.MegaStage) string {
 	k := st.Kernel
 	switch {
 	case k.GEMM != nil, k.Tile != nil, k.MMA != nil:
-		return hopper.OpGEMM
+		return cudalower.OpGEMM
 	case k.Row != nil:
 		return "reduce_sum"
 	default:
@@ -1907,7 +1907,7 @@ func stageOpName(st hopper.MegaStage) string {
 	}
 }
 
-func stageScheduleKey(st hopper.MegaStage, iterIdx int) string {
+func stageScheduleKey(st cudalower.MegaStage, iterIdx int) string {
 	switch clampInt(iterIdx, 0, 3) {
 	case 0:
 		return st.Name + "_unfused_spill"
@@ -1920,7 +1920,7 @@ func stageScheduleKey(st hopper.MegaStage, iterIdx int) string {
 	}
 }
 
-func stagePTXASResources(st hopper.MegaStage, iterIdx int) (regs, spillStores, spillLoads, occupancy int) {
+func stagePTXASResources(st cudalower.MegaStage, iterIdx int) (regs, spillStores, spillLoads, occupancy int) {
 	cat := classifyStageCategory(st)
 	switch clampInt(iterIdx, 0, 3) {
 	case 0:
@@ -1946,7 +1946,7 @@ func stagePTXASResources(st hopper.MegaStage, iterIdx int) (regs, spillStores, s
 	}
 }
 
-func stageDefaultSharedBytes(st hopper.MegaStage) int {
+func stageDefaultSharedBytes(st cudalower.MegaStage) int {
 	switch classifyStageCategory(st) {
 	case "gemm":
 		return 16384
@@ -1959,23 +1959,23 @@ func stageDefaultSharedBytes(st hopper.MegaStage) int {
 	}
 }
 
-func stageL2PolicySummary(st hopper.MegaStage, l2Plan *hopper.L2PersistencePlan) string {
+func stageL2PolicySummary(st cudalower.MegaStage, l2Plan *cudalower.L2PersistencePlan) string {
 	if l2Plan == nil {
-		return string(hopper.L2PolicyEvictLast)
+		return string(cudalower.L2PolicyEvictLast)
 	}
 	var hasEvictLast, hasEvictFirst bool
 	for _, arg := range st.Kernel.Args {
 		if pol, ok := l2Plan.ByName[arg]; ok {
 			switch pol.Policy {
-			case hopper.L2PolicyEvictLast:
+			case cudalower.L2PolicyEvictLast:
 				hasEvictLast = true
-			case hopper.L2PolicyEvictFirst:
+			case cudalower.L2PolicyEvictFirst:
 				hasEvictFirst = true
 			}
 		}
 	}
 	for _, out := range st.Outputs {
-		if pol, ok := l2Plan.ByName[out.Name]; ok && pol.Policy == hopper.L2PolicyEvictLast {
+		if pol, ok := l2Plan.ByName[out.Name]; ok && pol.Policy == cudalower.L2PolicyEvictLast {
 			hasEvictLast = true
 		}
 	}
@@ -1983,13 +1983,13 @@ func stageL2PolicySummary(st hopper.MegaStage, l2Plan *hopper.L2PersistencePlan)
 	case hasEvictLast && hasEvictFirst:
 		return "evict_last+evict_first"
 	case hasEvictFirst:
-		return string(hopper.L2PolicyEvictFirst)
+		return string(cudalower.L2PolicyEvictFirst)
 	default:
-		return string(hopper.L2PolicyEvictLast)
+		return string(cudalower.L2PolicyEvictLast)
 	}
 }
 
-func stageRooflineBound(st hopper.MegaStage, bucketM int) string {
+func stageRooflineBound(st cudalower.MegaStage, bucketM int) string {
 	cat := classifyStageCategory(st)
 	if (cat == "gemm" || cat == "attention") && bucketM >= 4 {
 		return "Compute-bound"
@@ -2018,7 +2018,7 @@ func shortStallName(full string) string {
 	return strings.TrimPrefix(full, "smsp__pcsamp_warps_issue_stalled_")
 }
 
-func recommendedStageRewrite(st hopper.MegaStage, iterIdx int, domReason string, bankConflict bool, spills int) string {
+func recommendedStageRewrite(st cudalower.MegaStage, iterIdx int, domReason string, bankConflict bool, spills int) string {
 	switch {
 	case spills > 0:
 		return "step_down_pipeline_stages_cap_regs_88"
@@ -2034,7 +2034,7 @@ func recommendedStageRewrite(st hopper.MegaStage, iterIdx int, domReason string,
 	}
 }
 
-func formatStageBarrierProof(st hopper.MegaStage, threads int, rawOK, arenaOK, uniformOK bool) string {
+func formatStageBarrierProof(st cudalower.MegaStage, threads int, rawOK, arenaOK, uniformOK bool) string {
 	barKind := "__syncthreads(256)"
 	if threads < 256 {
 		barKind = fmt.Sprintf("bar.sync 1, %d", threads)
@@ -4564,7 +4564,7 @@ func LookupL3TracingOverhead(arch string, tickResNs uint64) *IKETTracingOverhead
 		MegakernelNsPerRangePerWarp:  36.9,
 		TickResolutionNs:             32,
 		MinResolvedDurationNs:        128,
-		Summary:                      "GB10 (sm_121a) L3 overhead: +6,512.0 ns (+12.67%, 51,536.0 -> 57,952.0 ns, A/A -176.0 ns / -0.34%, 407.0 ns/range/CTA, 101.8 ns/range/warp on 16-range; +5,016.0 ns / +56.05%, 9,160.0 -> 14,184.0 ns, A/A +192.0 ns / +2.24%, 1,672.0 ns/stage, 209.0 ns/crit-warp-range, 36.9 ns/range/warp on 3-stage hopper.Megakernel), 32 ns tick (4 ticks = 128 ns)",
+		Summary:                      "GB10 (sm_121a) L3 overhead: +6,512.0 ns (+12.67%, 51,536.0 -> 57,952.0 ns, A/A -176.0 ns / -0.34%, 407.0 ns/range/CTA, 101.8 ns/range/warp on 16-range; +5,016.0 ns / +56.05%, 9,160.0 -> 14,184.0 ns, A/A +192.0 ns / +2.24%, 1,672.0 ns/stage, 209.0 ns/crit-warp-range, 36.9 ns/range/warp on 3-stage cudalower.Megakernel), 32 ns tick (4 ticks = 128 ns)",
 	}
 	l4 := IKETGPUOverhead{
 		Arch:                         "sm_89",
@@ -4580,7 +4580,7 @@ func LookupL3TracingOverhead(arch string, tickResNs uint64) *IKETTracingOverhead
 		MegakernelNsPerRangePerWarp:  35.8,
 		TickResolutionNs:             1024,
 		MinResolvedDurationNs:        4096,
-		Summary:                      "L4 (sm_89) L3 overhead: +7,680.0 ns (+12.10%, 63,488.0 -> 71,168.0 ns, A/A 0.0 ns / 0.00%, 480.0 ns/range/CTA, 120.0 ns/range/warp on 16-range; +4,864.0 ns / +46.31%, 10,240.0 -> 15,360.0 ns, A/A 0.0 ns / 0.00%, 1,621.3 ns/stage, 202.7 ns/crit-warp-range, 35.8 ns/range/warp on 3-stage hopper.Megakernel), 1,024 ns tick (4 ticks = 4,096 ns)",
+		Summary:                      "L4 (sm_89) L3 overhead: +7,680.0 ns (+12.10%, 63,488.0 -> 71,168.0 ns, A/A 0.0 ns / 0.00%, 480.0 ns/range/CTA, 120.0 ns/range/warp on 16-range; +4,864.0 ns / +46.31%, 10,240.0 -> 15,360.0 ns, A/A 0.0 ns / 0.00%, 1,621.3 ns/stage, 202.7 ns/crit-warp-range, 35.8 ns/range/warp on 3-stage cudalower.Megakernel), 1,024 ns tick (4 ticks = 4,096 ns)",
 	}
 	activeArch := strings.TrimSpace(arch)
 	if activeArch == "" {

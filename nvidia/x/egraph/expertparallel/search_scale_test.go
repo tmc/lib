@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/egraph"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // stackSpec is a decoder stack for e-graph search scaling: layer counts,
@@ -27,49 +27,49 @@ type stackSpec struct {
 	unrolled            bool // one MatMul path per expert instead of grouped terms
 }
 
-func (s stackSpec) build() (*hopper.Builder, egraph.Id) {
+func (s stackSpec) build() (*cudalower.Builder, egraph.Id) {
 	const tokens = 64
-	b := hopper.NewBuilder()
+	b := cudalower.NewBuilder()
 	H := s.hidden
-	x := b.Input("x", hopper.BF16, tokens, H)
-	attnCfg := hopper.PagedAttention{Hq: 64, Hkv: 8, QLen: 1, Page: 16}
-	kc := b.Input("k_cache", hopper.E4M3, 4096, 8, 64)
-	vc := b.Input("v_cache", hopper.E4M3, 4096, 8, 64)
-	pt := b.Input("page_table", hopper.I32, tokens, 256)
-	sl := b.Input("seq_lens", hopper.I32, tokens)
-	ks := b.Input("k_scale", hopper.F32, 1)
-	vs := b.Input("v_scale", hopper.F32, 1)
-	ls := b.Input("local_start", hopper.I32, 1)
+	x := b.Input("x", cudalower.BF16, tokens, H)
+	attnCfg := cudalower.PagedAttention{Hq: 64, Hkv: 8, QLen: 1, Page: 16}
+	kc := b.Input("k_cache", cudalower.E4M3, 4096, 8, 64)
+	vc := b.Input("v_cache", cudalower.E4M3, 4096, 8, 64)
+	pt := b.Input("page_table", cudalower.I32, tokens, 256)
+	sl := b.Input("seq_lens", cudalower.I32, tokens)
+	ks := b.Input("k_scale", cudalower.F32, 1)
+	vs := b.Input("v_scale", cudalower.F32, 1)
+	ls := b.Input("local_start", cudalower.I32, 1)
 	rms := func(x egraph.Id, name string) egraph.Id {
-		w := b.Input(name, hopper.BF16, H)
-		ss := b.ReduceSum(b.Map(hopper.MustLambda("(mul $0 $0)"), x))
-		r := b.Map(hopper.MustLambda(fmt.Sprintf("(rsqrt (add (mul $0 %g) 0.00001))", 1/float64(H))), ss)
-		return b.Map(hopper.MustLambda("(mul (mul $0 $1) $2)"), x, r, w)
+		w := b.Input(name, cudalower.BF16, H)
+		ss := b.ReduceSum(b.Map(cudalower.MustLambda("(mul $0 $0)"), x))
+		r := b.Map(cudalower.MustLambda(fmt.Sprintf("(rsqrt (add (mul $0 %g) 0.00001))", 1/float64(H))), ss)
+		return b.Map(cudalower.MustLambda("(mul (mul $0 $1) $2)"), x, r, w)
 	}
-	add := hopper.MustLambda("(add $0 $1)")
+	add := cudalower.MustLambda("(add $0 $1)")
 	for l := range s.layers {
 		p := func(n string) string { return fmt.Sprintf("l%d_%s", l, n) }
 		h := rms(x, p("attn_norm"))
-		qkv := b.MatMul(h, b.Input(p("wqkv"), hopper.BF16, 80*64, H))
+		qkv := b.MatMul(h, b.Input(p("wqkv"), cudalower.BF16, 80*64, H))
 		q := b.Reshape(b.Slice(qkv, 0, 64*64), tokens, 64, 64)
 		a := b.PagedAttention(attnCfg, q, kc, vc, pt, sl, ks, vs)
-		o := b.MatMul(b.Reshape(a, tokens, 64*64), b.Input(p("wo"), hopper.BF16, H, 64*64))
+		o := b.MatMul(b.Reshape(a, tokens, 64*64), b.Input(p("wo"), cudalower.BF16, H, 64*64))
 		x = b.Map(add, x, o)
 		h = rms(x, p("ffn_norm"))
 		var f egraph.Id
 		switch {
 		case s.experts == 0 || l < s.denseLayers:
-			gu := b.MatMul(h, b.Input(p("w_gate_up"), hopper.BF16, 2*s.ffn, H))
-			f = b.MatMul(b.SwiGLU(gu), b.Input(p("w_down"), hopper.BF16, H, s.ffn))
+			gu := b.MatMul(h, b.Input(p("w_gate_up"), cudalower.BF16, 2*s.ffn, H))
+			f = b.MatMul(b.SwiGLU(gu), b.Input(p("w_down"), cudalower.BF16, H, s.ffn))
 		case s.unrolled:
-			logits := b.MatMul(h, b.Input(p("w_router"), hopper.BF16, s.experts, H))
-			_, weights := b.RowTopK(hopper.RowTopK{D: s.experts, K: s.topK, X: hopper.F32, Normalize: true}, logits, 0)
+			logits := b.MatMul(h, b.Input(p("w_router"), cudalower.BF16, s.experts, H))
+			_, weights := b.RowTopK(cudalower.RowTopK{D: s.experts, K: s.topK, X: cudalower.F32, Normalize: true}, logits, 0)
 			for e := range s.experts {
 				pe := func(n string) string { return fmt.Sprintf("l%d_e%d_%s", l, e, n) }
-				gu := b.MatMul(h, b.Input(pe("w13"), hopper.BF16, 2*s.expertFFN, H))
-				y := b.MatMul(b.SwiGLU(gu), b.Input(pe("w2"), hopper.BF16, H, s.expertFFN))
+				gu := b.MatMul(h, b.Input(pe("w13"), cudalower.BF16, 2*s.expertFFN, H))
+				y := b.MatMul(b.SwiGLU(gu), b.Input(pe("w2"), cudalower.BF16, H, s.expertFFN))
 				g := b.Slice(weights, e, 1)
-				ye := b.Map(hopper.MustLambda("(mul $0 $1)"), y, g)
+				ye := b.Map(cudalower.MustLambda("(mul $0 $1)"), y, g)
 				if e == 0 {
 					f = ye
 				} else {
@@ -78,16 +78,16 @@ func (s stackSpec) build() (*hopper.Builder, egraph.Id) {
 			}
 		default:
 			E, I := s.experts, s.expertFFN
-			logits := b.MatMul(h, b.Input(p("w_router"), hopper.BF16, E, H))
-			ids, weights := b.RowTopK(hopper.RowTopK{D: E, K: s.topK, X: hopper.F32, Normalize: true}, logits, 0)
-			offsets, rows, slots := b.ExpertAlign(hopper.ExpertAlign{K: s.topK, Experts: E, Local: min(E, 32)}, ids, ls)
-			w13 := b.NVFP4(b.Input(p("w13_q"), hopper.U8, E, 2*I, H/2), b.Input(p("w13_sf"), hopper.U8, E, 2*I, H/16), b.Input(p("w13_gs"), hopper.F32, E))
-			w2 := b.NVFP4(b.Input(p("w2_q"), hopper.U8, E, H, I/2), b.Input(p("w2_sf"), hopper.U8, E, H, I/16), b.Input(p("w2_gs"), hopper.F32, E))
+			logits := b.MatMul(h, b.Input(p("w_router"), cudalower.BF16, E, H))
+			ids, weights := b.RowTopK(cudalower.RowTopK{D: E, K: s.topK, X: cudalower.F32, Normalize: true}, logits, 0)
+			offsets, rows, slots := b.ExpertAlign(cudalower.ExpertAlign{K: s.topK, Experts: E, Local: min(E, 32)}, ids, ls)
+			w13 := b.NVFP4(b.Input(p("w13_q"), cudalower.U8, E, 2*I, H/2), b.Input(p("w13_sf"), cudalower.U8, E, 2*I, H/16), b.Input(p("w13_gs"), cudalower.F32, E))
+			w2 := b.NVFP4(b.Input(p("w2_q"), cudalower.U8, E, H, I/2), b.Input(p("w2_sf"), cudalower.U8, E, H, I/16), b.Input(p("w2_gs"), cudalower.F32, E))
 			inter := b.SwiGLU(b.GroupedMatMul(h, w13, offsets, rows))
-			norm := b.PostExpertNorm(b.GroupedMatMul(inter, w2, offsets), b.Input(p("post_w"), hopper.BF16, H), 1e-8)
+			norm := b.PostExpertNorm(b.GroupedMatMul(inter, w2, offsets), b.Input(p("post_w"), cudalower.BF16, H), 1e-8)
 			routed := b.WeightedTopKSum(norm, slots, weights)
-			gu := b.MatMul(h, b.Input(p("w_shared_gu"), hopper.BF16, 2*I, H))
-			shared := b.MatMul(b.SwiGLU(gu), b.Input(p("w_shared_down"), hopper.BF16, H, I))
+			gu := b.MatMul(h, b.Input(p("w_shared_gu"), cudalower.BF16, 2*I, H))
+			shared := b.MatMul(b.SwiGLU(gu), b.Input(p("w_shared_down"), cudalower.BF16, H, I))
 			f = b.Map(add, routed, shared)
 		}
 		x = b.Map(add, x, f)
@@ -95,7 +95,7 @@ func (s stackSpec) build() (*hopper.Builder, egraph.Id) {
 	return b, x
 }
 
-// scaleResult is one measurement of hopper's saturate-fuse loop followed
+// scaleResult is one measurement of cudalower's saturate-fuse loop followed
 // by three extractions of the same graph.
 type scaleResult struct {
 	layers           int
@@ -126,10 +126,10 @@ type extraction struct {
 
 // launchOps are the operators that lower to a kernel launch.
 var launchOps = map[string]bool{
-	hopper.OpGEMM: true, hopper.OpMatMul: true, hopper.OpMap: true, hopper.OpReduceSum: true,
-	hopper.OpPagedAttn: true, hopper.OpPagedAttnGated: true, hopper.OpRowTopK: true, hopper.OpExpertAlign: true,
-	hopper.OpGroupedMatMul: true, hopper.OpGroupedGEMM: true, hopper.OpGroupedGEMMGLU: true, hopper.OpGroupedGEMMSumSq: true,
-	hopper.OpSwiGLU: true, hopper.OpPostExpertNorm: true, hopper.OpWeightedTopKSum: true, hopper.OpExpertSum: true,
+	cudalower.OpGEMM: true, cudalower.OpMatMul: true, cudalower.OpMap: true, cudalower.OpReduceSum: true,
+	cudalower.OpPagedAttn: true, cudalower.OpPagedAttnGated: true, cudalower.OpRowTopK: true, cudalower.OpExpertAlign: true,
+	cudalower.OpGroupedMatMul: true, cudalower.OpGroupedGEMM: true, cudalower.OpGroupedGEMMGLU: true, cudalower.OpGroupedGEMMSumSq: true,
+	cudalower.OpSwiGLU: true, cudalower.OpPostExpertNorm: true, cudalower.OpWeightedTopKSum: true, cudalower.OpExpertSum: true,
 }
 
 func extract(f func() (*egraph.Expr, int, error)) extraction {
@@ -160,13 +160,13 @@ func measure(s stackSpec) scaleResult {
 	r.classes0, r.nodes0 = b.G.Size()
 	t0 := time.Now()
 	for range 8 {
-		res, err := egraph.SaturateChecked(b.G, hopper.Rules(), egraph.SaturationOptions{MaxIterations: 16})
+		res, err := egraph.SaturateChecked(b.G, cudalower.Rules(), egraph.SaturationOptions{MaxIterations: 16})
 		if err != nil {
 			r.err = err
 			return r
 		}
 		r.stop = fmt.Sprint(res.StopReason)
-		n, err := hopper.FuseEpilogues(b.G)
+		n, err := cudalower.FuseEpilogues(b.G)
 		if err != nil {
 			r.err = err
 			return r
@@ -184,16 +184,16 @@ func measure(s stackSpec) scaleResult {
 		return r
 	}
 	r.tree = extract(func() (*egraph.Expr, int, error) {
-		e, _, stats, err := egraph.ExtractBoundedWithStats(context.Background(), b.G, root, hopper.Cost{}, egraph.DefaultExtractionLimits())
+		e, _, stats, err := egraph.ExtractBoundedWithStats(context.Background(), b.G, root, cudalower.Cost{}, egraph.DefaultExtractionLimits())
 		return e, stats.Work, err
 	})
 	r.dag = extract(func() (*egraph.Expr, int, error) {
-		e, _, stats, err := egraph.ExtractDAG(context.Background(), b.G, root, hopper.Cost{},
+		e, _, stats, err := egraph.ExtractDAG(context.Background(), b.G, root, cudalower.Cost{},
 			egraph.ExtractionLimits{MaxWork: 1 << 40, MaxNodes: 1 << 24, MaxDepth: 1 << 20})
 		return e, stats.Work, err
 	})
 	r.segmented = extract(func() (*egraph.Expr, int, error) {
-		e, _, stats, err := egraph.ExtractSegmented(context.Background(), b.G, root, hopper.Cost{},
+		e, _, stats, err := egraph.ExtractSegmented(context.Background(), b.G, root, cudalower.Cost{},
 			egraph.ExtractionLimits{MaxWork: 1 << 40, MaxNodes: 1 << 24, MaxDepth: 1 << 20})
 		r.segments, r.distinct = stats.Segments, stats.Distinct
 		return e, stats.Work, err
@@ -215,10 +215,10 @@ func measurePerLayer(s stackSpec) extraction {
 				one.denseLayers = 1
 			}
 			b, root := one.build()
-			if _, err := hopper.Optimize(b.G, root); err != nil {
+			if _, err := cudalower.Optimize(b.G, root); err != nil {
 				return nil, 0, err
 			}
-			e, _, stats, err := egraph.ExtractDAG(context.Background(), b.G, root, hopper.Cost{},
+			e, _, stats, err := egraph.ExtractDAG(context.Background(), b.G, root, cudalower.Cost{},
 				egraph.ExtractionLimits{MaxWork: 1 << 40, MaxNodes: 1 << 24, MaxDepth: 1 << 20})
 			if err != nil {
 				return nil, 0, err
@@ -359,14 +359,14 @@ func TestSearchScale(t *testing.T) {
 	}
 }
 
-// saturated builds s and saturates it as [hopper.Optimize] does.
+// saturated builds s and saturates it as [cudalower.Optimize] does.
 func saturated(t testing.TB, s stackSpec) (*egraph.EGraph, egraph.Id) {
 	b, root := s.build()
 	for range 8 {
-		if _, err := egraph.SaturateChecked(b.G, hopper.Rules(), egraph.SaturationOptions{MaxIterations: 16}); err != nil {
+		if _, err := egraph.SaturateChecked(b.G, cudalower.Rules(), egraph.SaturationOptions{MaxIterations: 16}); err != nil {
 			t.Fatal(err)
 		}
-		n, err := hopper.FuseEpilogues(b.G)
+		n, err := cudalower.FuseEpilogues(b.G)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -381,7 +381,7 @@ func saturated(t testing.TB, s stackSpec) (*egraph.EGraph, egraph.Id) {
 }
 
 // TestSegmentedMatchesWholeGraph checks that segmented extraction, which
-// [hopper.Optimize] uses, chooses the same term as whole-graph ExtractDAG
+// [cudalower.Optimize] uses, chooses the same term as whole-graph ExtractDAG
 // for every model shape small enough to extract whole, and that it
 // extracts each distinct layer once.
 func TestSegmentedMatchesWholeGraph(t *testing.T) {
@@ -415,11 +415,11 @@ func TestSegmentedMatchesWholeGraph(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			g, root := saturated(t, tt.spec)
-			want, _, _, err := egraph.ExtractDAG(context.Background(), g, root, hopper.Cost{}, limits)
+			want, _, _, err := egraph.ExtractDAG(context.Background(), g, root, cudalower.Cost{}, limits)
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, _, stats, err := egraph.ExtractSegmented(context.Background(), g, root, hopper.Cost{}, limits)
+			got, _, stats, err := egraph.ExtractSegmented(context.Background(), g, root, cudalower.Cost{}, limits)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -435,7 +435,7 @@ func TestSegmentedMatchesWholeGraph(t *testing.T) {
 	}
 }
 
-// TestOptimizeScale fails if [hopper.Optimize] stops extracting layer by
+// TestOptimizeScale fails if [cudalower.Optimize] stops extracting layer by
 // layer: on a 61-layer DeepSeek-V3 stack it takes about 25 ms on an M4
 // Max, and whole-graph extraction about 5 minutes and 43 GB.
 func TestOptimizeScale(t *testing.T) {
@@ -450,7 +450,7 @@ func TestOptimizeScale(t *testing.T) {
 	t0 := time.Now()
 	go func() {
 		var err error
-		e, err = hopper.Optimize(b.G, root)
+		e, err = cudalower.Optimize(b.G, root)
 		done <- err
 	}()
 	select {
@@ -459,9 +459,9 @@ func TestOptimizeScale(t *testing.T) {
 			t.Fatal(err)
 		}
 	case <-time.After(limit):
-		t.Fatalf("hopper.Optimize of 61 layers took over %v", limit)
+		t.Fatalf("cudalower.Optimize of 61 layers took over %v", limit)
 	}
-	t.Logf("hopper.Optimize of 61 layers: %v", time.Since(t0))
+	t.Logf("cudalower.Optimize of 61 layers: %v", time.Since(t0))
 	want := measurePerLayer(s)
 	if want.err != nil {
 		t.Fatal(want.err)
@@ -491,7 +491,7 @@ func BenchmarkSearchScale(b *testing.B) {
 		s := dsv3(61)
 		for b.Loop() {
 			g, root := s.build()
-			if _, err := hopper.Optimize(g.G, root); err != nil {
+			if _, err := cudalower.Optimize(g.G, root); err != nil {
 				b.Fatal(err)
 			}
 		}

@@ -12,7 +12,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/egraph"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/ptxasinfo"
 )
 
@@ -23,7 +23,7 @@ type OpCostFunc func(n egraph.ENode, childCosts []float64) float64
 // NodeCost implements [egraph.CostModel].
 func (f OpCostFunc) NodeCost(n egraph.ENode, childCosts []float64) float64 {
 	if f == nil {
-		return (hopper.Cost{}).NodeCost(n, childCosts)
+		return (cudalower.Cost{}).NodeCost(n, childCosts)
 	}
 	return f(n, childCosts)
 }
@@ -123,8 +123,8 @@ type CalibratedCostModel struct {
 	base         OpCostFunc
 	learningRate float64
 	priorWeight  float64
-	costConfig   hopper.CostConfig
-	outDType     hopper.DType
+	costConfig   cudalower.CostConfig
+	outDType     cudalower.DType
 
 	opBuckets    map[string]*calibrationBucket
 	schedBuckets map[string]*calibrationBucket
@@ -133,10 +133,10 @@ type CalibratedCostModel struct {
 }
 
 // NewCalibratedCostModel returns a [CalibratedCostModel] wrapping base. When
-// base is nil, [hopper.Cost.NodeCost] is used as the uncalibrated baseline.
+// base is nil, [cudalower.Cost.NodeCost] is used as the uncalibrated baseline.
 func NewCalibratedCostModel(base OpCostFunc) *CalibratedCostModel {
 	if base == nil {
-		base = (hopper.Cost{}).NodeCost
+		base = (cudalower.Cost{}).NodeCost
 	}
 	return &CalibratedCostModel{
 		base:         base,
@@ -330,7 +330,7 @@ func (c *CalibratedCostModel) Multiplier(op, scheduleKey string) float64 {
 // monotonicity with respect to child e-class costs.
 func (c *CalibratedCostModel) OpCostFunc() OpCostFunc {
 	return func(n egraph.ENode, childCosts []float64) float64 {
-		baseFn := OpCostFunc((hopper.Cost{}).NodeCost)
+		baseFn := OpCostFunc((cudalower.Cost{}).NodeCost)
 		if c != nil && c.base != nil {
 			baseFn = c.base
 		}
@@ -370,16 +370,16 @@ func (c *CalibratedCostModel) nodeMultiplier(n egraph.ENode) float64 {
 	schedKey := nodeScheduleKey(n)
 	op := n.Op
 	if strings.HasPrefix(op, "fn:") {
-		op = hopper.OpGEMM
+		op = cudalower.OpGEMM
 	}
 	m := c.Multiplier(op, schedKey)
-	if n.Op == hopper.OpGEMM && len(n.Children) > 3 {
+	if n.Op == cudalower.OpGEMM && len(n.Children) > 3 {
 		// Check whether fused epilogue GEMM has a dedicated schedule observation.
 		if fm := c.Multiplier(op, "fused_epilogue"); fm != 1.0 {
 			m *= fm
 		}
 	}
-	if n.Op == hopper.OpGEMM && len(n.Children) <= 3 {
+	if n.Op == cudalower.OpGEMM && len(n.Children) <= 3 {
 		if um := c.Multiplier(op, "unfused_gemm"); um != 1.0 {
 			m *= um
 		}
@@ -394,7 +394,7 @@ func nodeScheduleKey(n egraph.ENode) string {
 	if s, ok := n.Data.(string); ok && s != "" {
 		return s
 	}
-	if n.Op == hopper.OpGEMM {
+	if n.Op == cudalower.OpGEMM {
 		if len(n.Children) > 3 {
 			return "fused_epilogue"
 		}
@@ -462,7 +462,7 @@ func ExtractCalibratedStructuralBeam(g *egraph.EGraph, root egraph.Id, k int, ca
 		dmCopy := dm
 		models = append(models, NewCalibratedCostModel(dmCopy.NodeCost).withSharedStateFrom(cal).OpCostFunc())
 	}
-	models = append(models, hopper.Cost{})
+	models = append(models, cudalower.Cost{})
 	for _, dm := range baseDiversified {
 		models = append(models, dm)
 	}
@@ -503,12 +503,12 @@ func ExtractCalibratedStructuralBeam(g *egraph.EGraph, root egraph.Id, k int, ca
 	harvestSnapshot(work)
 
 	for range 8 {
-		if _, err := egraph.SaturateChecked(work, hopper.Rules(), egraph.SaturationOptions{MaxIterations: 16}); err != nil {
+		if _, err := egraph.SaturateChecked(work, cudalower.Rules(), egraph.SaturationOptions{MaxIterations: 16}); err != nil {
 			return nil, fmt.Errorf("extract calibrated structural beam: saturate: %w", err)
 		}
 		harvestSnapshot(work)
 
-		n, err := hopper.FuseEpilogues(work)
+		n, err := cudalower.FuseEpilogues(work)
 		if err != nil {
 			return nil, fmt.Errorf("extract calibrated structural beam: fuse epilogues: %w", err)
 		}
@@ -518,19 +518,19 @@ func ExtractCalibratedStructuralBeam(g *egraph.EGraph, root egraph.Id, k int, ca
 		}
 	}
 
-	dtypes := []hopper.DType{outDType}
-	if outDType != hopper.BF16 {
-		dtypes = append(dtypes, hopper.BF16)
+	dtypes := []cudalower.DType{outDType}
+	if outDType != cudalower.BF16 {
+		dtypes = append(dtypes, cudalower.BF16)
 	}
-	if outDType != hopper.F32 {
-		dtypes = append(dtypes, hopper.F32)
+	if outDType != cudalower.F32 {
+		dtypes = append(dtypes, cudalower.F32)
 	}
 
 	var (
 		candidates []StructuralBeamCandidate
 		seenSig    = make(map[string]bool)
 	)
-	addCandidate := func(expr *egraph.Expr, p *hopper.Plan, mega *hopper.Megakernel, tag string) {
+	addCandidate := func(expr *egraph.Expr, p *cudalower.Plan, mega *cudalower.Megakernel, tag string) {
 		if p == nil || len(p.Kernels) == 0 {
 			return
 		}
@@ -549,7 +549,7 @@ func ExtractCalibratedStructuralBeam(g *egraph.EGraph, root egraph.Id, k int, ca
 		seenSig[sig] = true
 		candName := fmt.Sprintf("%s_%s_%d", name, tag, len(candidates)+1)
 		renamed := renamePlanForCandidate(p, candName)
-		var megaCopy *hopper.Megakernel
+		var megaCopy *cudalower.Megakernel
 		if mega != nil {
 			if m, err := renamed.Megakernel(candName + "_mega"); err == nil {
 				megaCopy = &m
@@ -575,7 +575,7 @@ func ExtractCalibratedStructuralBeam(g *egraph.EGraph, root egraph.Id, k int, ca
 	for _, expr := range exprs {
 		var compiled bool
 		for _, dt := range dtypes {
-			if scheduled, err := hopper.CompileWithCost(expr, name, dt, normCfg); err == nil {
+			if scheduled, err := cudalower.CompileWithCost(expr, name, dt, normCfg); err == nil {
 				compiled = true
 				addCandidate(expr, scheduled, nil, "sched")
 
@@ -594,7 +594,7 @@ func ExtractCalibratedStructuralBeam(g *egraph.EGraph, root egraph.Id, k int, ca
 					addCandidate(expr, v.plan, nil, v.tag)
 				}
 			}
-			if basePlan, err := hopper.Compile(expr, name, dt); err == nil {
+			if basePlan, err := cudalower.Compile(expr, name, dt); err == nil {
 				compiled = true
 				addCandidate(expr, basePlan, nil, "base")
 				if len(basePlan.Kernels) >= 2 {
@@ -621,11 +621,11 @@ func ExtractCalibratedStructuralBeam(g *egraph.EGraph, root egraph.Id, k int, ca
 }
 
 type scheduleVariantPlan struct {
-	plan *hopper.Plan
+	plan *cudalower.Plan
 	tag  string
 }
 
-func calibratedScheduleVariants(p *hopper.Plan) []scheduleVariantPlan {
+func calibratedScheduleVariants(p *cudalower.Plan) []scheduleVariantPlan {
 	if p == nil || len(p.Kernels) == 0 {
 		return nil
 	}
@@ -693,7 +693,7 @@ func (c *CalibratedCostModel) withSharedStateFrom(src *CalibratedCostModel) *Cal
 	return c
 }
 
-func (c *CalibratedCostModel) calibrateCandidateNs(expr *egraph.Expr, plan *hopper.Plan, mega *hopper.Megakernel, tag, sig string, rawNs float64, cfg hopper.CostConfig) float64 {
+func (c *CalibratedCostModel) calibrateCandidateNs(expr *egraph.Expr, plan *cudalower.Plan, mega *cudalower.Megakernel, tag, sig string, rawNs float64, cfg cudalower.CostConfig) float64 {
 	if c == nil || plan == nil {
 		return rawNs
 	}
@@ -702,12 +702,12 @@ func (c *CalibratedCostModel) calibrateCandidateNs(expr *egraph.Expr, plan *hopp
 	// operator/schedule multiplier.
 	var stepWeightedNs float64
 	for _, step := range plan.Kernels {
-		single := &hopper.Plan{
+		single := &cudalower.Plan{
 			Name:    plan.Name,
 			Inputs:  plan.Inputs,
 			Temps:   plan.Temps,
 			Output:  plan.Output,
-			Kernels: []hopper.PlanKernel{step},
+			Kernels: []cudalower.PlanKernel{step},
 		}
 		stepNs := single.EstimateNs(cfg)
 		stepMult := c.stepMultiplier(step, tag)
@@ -732,7 +732,7 @@ func (c *CalibratedCostModel) calibrateCandidateNs(expr *egraph.Expr, plan *hopp
 	return max(stepWeightedNs*candMult, 1.0)
 }
 
-func (c *CalibratedCostModel) stepMultiplier(step hopper.PlanKernel, tag string) float64 {
+func (c *CalibratedCostModel) stepMultiplier(step cudalower.PlanKernel, tag string) float64 {
 	op := stepOpKind(step)
 	keys := stepScheduleKeys(step, tag)
 
@@ -777,7 +777,7 @@ func (c *CalibratedCostModel) stepMultiplier(step hopper.PlanKernel, tag string)
 	return 1.0
 }
 
-func (c *CalibratedCostModel) candidateLevelMultiplier(expr *egraph.Expr, plan *hopper.Plan, mega *hopper.Megakernel, tag, sig string) float64 {
+func (c *CalibratedCostModel) candidateLevelMultiplier(expr *egraph.Expr, plan *cudalower.Plan, mega *cudalower.Megakernel, tag, sig string) float64 {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
@@ -828,7 +828,7 @@ func (c *CalibratedCostModel) candidateLevelMultiplier(expr *egraph.Expr, plan *
 	return clampFloat(mult, minCalibratedMultiplier, maxCalibratedMultiplier)
 }
 
-func stepScheduleKeys(k hopper.PlanKernel, tag string) []string {
+func stepScheduleKeys(k cudalower.PlanKernel, tag string) []string {
 	var keys []string
 	add := func(s string) {
 		s = strings.TrimSpace(s)
@@ -1049,13 +1049,13 @@ func inferOpFromScheduleString(s string) string {
 	case strings.Contains(low, "skinny_gemm") || strings.Contains(low, "prefetch"):
 		return "skinny_gemm"
 	case strings.Contains(low, "grouped_gemm"):
-		return hopper.OpGroupedGEMM
+		return cudalower.OpGroupedGEMM
 	case strings.Contains(low, "paged_attn") || strings.Contains(low, "paged_attention"):
-		return hopper.OpPagedAttn
+		return cudalower.OpPagedAttn
 	case strings.Contains(low, "row") || strings.Contains(low, "rmsnorm"):
 		return "row"
 	case strings.Contains(low, "gemm"):
-		return hopper.OpGEMM
+		return cudalower.OpGEMM
 	default:
 		return ""
 	}
@@ -1091,9 +1091,9 @@ func normalizeCalibrationKey(s string) string {
 	return strings.ToLower(strings.TrimSpace(s))
 }
 
-func inferEGraphOutputDType(g *egraph.EGraph) hopper.DType {
+func inferEGraphOutputDType(g *egraph.EGraph) cudalower.DType {
 	if g == nil {
-		return hopper.BF16
+		return cudalower.BF16
 	}
 	var sawF32, sawBF16 bool
 	for _, cl := range g.Classes() {
@@ -1101,23 +1101,23 @@ func inferEGraphOutputDType(g *egraph.EGraph) hopper.DType {
 			continue
 		}
 		for _, n := range cl.Nodes {
-			if t, ok := n.Data.(hopper.Tensor); ok {
+			if t, ok := n.Data.(cudalower.Tensor); ok {
 				switch t.DType {
-				case hopper.BF16:
+				case cudalower.BF16:
 					sawBF16 = true
-				case hopper.F32:
+				case cudalower.F32:
 					sawF32 = true
 				}
 			}
 		}
 	}
 	if sawBF16 {
-		return hopper.BF16
+		return cudalower.BF16
 	}
 	if sawF32 {
-		return hopper.F32
+		return cudalower.F32
 	}
-	return hopper.BF16
+	return cudalower.BF16
 }
 
 func clampFloat(v, lo, hi float64) float64 {

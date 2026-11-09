@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/modelfacts"
 )
 
@@ -98,7 +98,7 @@ func TestImportLayerCompiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, s := range lay.Stages {
-		if _, err := hopper.Compile(s.Expr, "block", s.Out); err != nil {
+		if _, err := cudalower.Compile(s.Expr, "block", s.Out); err != nil {
 			t.Errorf("stage %s: %v", s.Name, err)
 		}
 	}

@@ -20,7 +20,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
 	"github.com/tmc/lib/nvidia/x/pairedtiming"
 )
@@ -29,7 +29,7 @@ import (
 // CUDATEST_NATIVE is masked as unset, the native qualification gate reports
 // cudaerrors.ErrHardwarePending, refuses a presence-only GPU_LOCK_HELD=1,
 // accepts a genuine inherited lock, and deterministically exercises
-// ExtractStructuralPlanBeam, hopper.BuildCrossLayerMegakernel,
+// ExtractStructuralPlanBeam, cudalower.BuildCrossLayerMegakernel,
 // RefinePlanByPTXASLoop, SelectStructuralBeamWithHoldout, and
 // autotune.VerifiedPGOCache without skipping even when CUDATEST_NATIVE=1 is
 // set in the outer environment.
@@ -90,8 +90,8 @@ func TestQualifyPipelineNativeClosedGateControl(t *testing.T) {
 
 	// 1. Structural beam extraction via ExtractStructuralPlanBeam.
 	bGraph, root := buildTransformerFFNGraph(2, 256, 256)
-	costCfg := hopper.CostConfig{Device: "NVIDIA GB10"}
-	beam, err := ExtractStructuralPlanBeam(bGraph.G, root, "pipeline_ffn", hopper.F32, costCfg, 6)
+	costCfg := cudalower.CostConfig{Device: "NVIDIA GB10"}
+	beam, err := ExtractStructuralPlanBeam(bGraph.G, root, "pipeline_ffn", cudalower.F32, costCfg, 6)
 	if err != nil {
 		t.Fatalf("ExtractStructuralPlanBeam: %v", err)
 	}
@@ -99,9 +99,9 @@ func TestQualifyPipelineNativeClosedGateControl(t *testing.T) {
 		t.Fatalf("ExtractStructuralPlanBeam returned %d candidates, want >= 2", len(beam))
 	}
 
-	// 2. Cross-layer persistent megakernel lowering via hopper.BuildCrossLayerMegakernel.
+	// 2. Cross-layer persistent megakernel lowering via cudalower.BuildCrossLayerMegakernel.
 	postPlan, nextAttnPlan := buildCrossLayerPipelinePlans(t)
-	fusedPlan, crossMega, err := hopper.BuildCrossLayerMegakernel(postPlan, nextAttnPlan, hopper.CrossLayerGlue{
+	fusedPlan, crossMega, err := cudalower.BuildCrossLayerMegakernel(postPlan, nextAttnPlan, cudalower.CrossLayerGlue{
 		Name:               "cross_layer_post_attnin",
 		LayerLPrefix:       "l0_",
 		LayerNextPrefix:    "l1_",
@@ -301,8 +301,8 @@ func TestQualifyPipelineNativeClosedGateControl(t *testing.T) {
 // TestQualifyPipelineNativeSM121A runs the native end-to-end pipeline
 // qualification on NVIDIA GB10 (sm_121a) under gpu-lock when CUDATEST_NATIVE=1:
 //   - Part A: RefinePlanByPTXASLoop with real NVCCPTXASCompiler (nvcc --cubin
-//     -arch=sm_121a -Xptxas -v -lineinfo) on a multi-step hopper.Plan.
-//   - Part B: hopper.BuildCrossLayerMegakernel (Layer[L].post + Layer[L+1].attnIn,
+//     -arch=sm_121a -Xptxas -v -lineinfo) on a multi-step cudalower.Plan.
+//   - Part B: cudalower.BuildCrossLayerMegakernel (Layer[L].post + Layer[L+1].attnIn,
 //     M=2, D=256) vs. unfused multi-launch baseline under 3 A/A null blocks +
 //     3 ABBA screen blocks + 6 ABBA holdout blocks + greedy token-ID parity +
 //     device mutant rejection + SelectStructuralBeamWithHoldout +
@@ -334,7 +334,7 @@ func TestQualifyPipelineNativeSM121A(t *testing.T) {
 
 	// Part A: RefinePlanByPTXASLoop with real NVCCPTXASCompiler on sm_121a.
 	postPlan, nextAttnPlan := buildCrossLayerPipelinePlans(t)
-	fusedPlan, crossMega, err := hopper.BuildCrossLayerMegakernel(postPlan, nextAttnPlan, hopper.CrossLayerGlue{
+	fusedPlan, crossMega, err := cudalower.BuildCrossLayerMegakernel(postPlan, nextAttnPlan, cudalower.CrossLayerGlue{
 		Name:               "cross_layer_post_attnin",
 		LayerLPrefix:       "l0_",
 		LayerNextPrefix:    "l1_",
@@ -440,7 +440,7 @@ func TestQualifyPipelineNativeSM121A(t *testing.T) {
 		t.Fatalf("VerifyTokenSequence failed to reject mutated device token trajectory %v", parsed.mutTokens)
 	}
 
-	costCfg := hopper.CostConfig{Device: "NVIDIA GB10"}
+	costCfg := cudalower.CostConfig{Device: "NVIDIA GB10"}
 	unfusedCand := StructuralBeamCandidate{
 		Name:          "unfused_cross_layer_baseline",
 		Plan:          fusedPlan,
@@ -615,7 +615,7 @@ func compileCubinO3AndVerifyDigest(t *testing.T, dir, nvcc, target, cudaVer, pre
 // buildCrossLayerPipelinePlans builds a layer-L post plan (o_proj +
 // post_residual_rmsnorm -> xn) and a layer-(L+1) attnIn plan (qkv_proj + bias ->
 // qkv) at M=2, D=256 for cross-layer persistent megakernel qualification.
-func buildCrossLayerPipelinePlans(t *testing.T) (post, nextAttnIn *hopper.Plan) {
+func buildCrossLayerPipelinePlans(t *testing.T) (post, nextAttnIn *cudalower.Plan) {
 	t.Helper()
 	const (
 		m   = 2
@@ -624,19 +624,19 @@ func buildCrossLayerPipelinePlans(t *testing.T) (post, nextAttnIn *hopper.Plan) 
 	)
 
 	// Layer[L].post: o_proj(attn, w_o) + residual x -> RMSNorm(next_norm) -> Cast(BF16) -> xn
-	bPost := hopper.NewBuilder()
-	attn := bPost.Input("attn", hopper.BF16, m, d)
-	x := bPost.Input("x", hopper.F32, m, d)
-	wo := bPost.Input("w_o", hopper.BF16, d, d)
-	nextNorm := bPost.Input("next_norm", hopper.F32, d)
-	down := bPost.Map(hopper.MustLambda("(add $0 $1)"), bPost.MatMul(attn, wo), x)
-	xnOut := bPost.Cast(hopper.BF16, bPost.RMSNorm(down, nextNorm, d, eps))
+	bPost := cudalower.NewBuilder()
+	attn := bPost.Input("attn", cudalower.BF16, m, d)
+	x := bPost.Input("x", cudalower.F32, m, d)
+	wo := bPost.Input("w_o", cudalower.BF16, d, d)
+	nextNorm := bPost.Input("next_norm", cudalower.F32, d)
+	down := bPost.Map(cudalower.MustLambda("(add $0 $1)"), bPost.MatMul(attn, wo), x)
+	xnOut := bPost.Cast(cudalower.BF16, bPost.RMSNorm(down, nextNorm, d, eps))
 
-	postExpr, err := hopper.Optimize(bPost.G, xnOut)
+	postExpr, err := cudalower.Optimize(bPost.G, xnOut)
 	if err != nil {
 		t.Fatalf("optimize post: %v", err)
 	}
-	post, err = hopper.Compile(postExpr, "l0_post", hopper.BF16)
+	post, err = cudalower.Compile(postExpr, "l0_post", cudalower.BF16)
 	if err != nil {
 		t.Fatalf("compile post: %v", err)
 	}
@@ -651,17 +651,17 @@ func buildCrossLayerPipelinePlans(t *testing.T) (post, nextAttnIn *hopper.Plan) 
 	}
 
 	// Layer[L+1].attnIn: MatMul(xn, w_qkv) + b_qkv -> qkv
-	bAttn := hopper.NewBuilder()
-	xnIn := bAttn.Input("xn", hopper.BF16, m, d)
-	wqkv := bAttn.Input("w_qkv", hopper.BF16, d, d)
-	bqkv := bAttn.Input("b_qkv", hopper.F32, d)
-	qkv := bAttn.Map(hopper.MustLambda("(add $0 $1)"), bAttn.MatMul(xnIn, wqkv), bqkv)
+	bAttn := cudalower.NewBuilder()
+	xnIn := bAttn.Input("xn", cudalower.BF16, m, d)
+	wqkv := bAttn.Input("w_qkv", cudalower.BF16, d, d)
+	bqkv := bAttn.Input("b_qkv", cudalower.F32, d)
+	qkv := bAttn.Map(cudalower.MustLambda("(add $0 $1)"), bAttn.MatMul(xnIn, wqkv), bqkv)
 
-	attnExpr, err := hopper.Optimize(bAttn.G, qkv)
+	attnExpr, err := cudalower.Optimize(bAttn.G, qkv)
 	if err != nil {
 		t.Fatalf("optimize nextAttnIn: %v", err)
 	}
-	nextAttnIn, err = hopper.Compile(attnExpr, "l1_attn_in", hopper.F32)
+	nextAttnIn, err = cudalower.Compile(attnExpr, "l1_attn_in", cudalower.F32)
 	if err != nil {
 		t.Fatalf("compile nextAttnIn: %v", err)
 	}
@@ -683,7 +683,7 @@ func buildQualifyPipelineNativeHarness(t *testing.T) (fullHarness, unfusedUnit, 
 		d = 256
 	)
 	postPlan, nextAttnPlan := buildCrossLayerPipelinePlans(t)
-	fusedPlan, crossMega, err := hopper.BuildCrossLayerMegakernel(postPlan, nextAttnPlan, hopper.CrossLayerGlue{
+	fusedPlan, crossMega, err := cudalower.BuildCrossLayerMegakernel(postPlan, nextAttnPlan, cudalower.CrossLayerGlue{
 		Name:               "cross_layer_post_attnin",
 		LayerLPrefix:       "l0_",
 		LayerNextPrefix:    "l1_",
@@ -741,7 +741,7 @@ func buildQualifyPipelineNativeHarness(t *testing.T) (fullHarness, unfusedUnit, 
 	if err != nil {
 		t.Fatalf("stage 0 GEMM.Norm: %v", err)
 	}
-	t1Out, err := g0.Reference(m, attnBF16, hopper.GEMMWeights{BF16: woBF16}, [][]float32{xF32})
+	t1Out, err := g0.Reference(m, attnBF16, cudalower.GEMMWeights{BF16: woBF16}, [][]float32{xF32})
 	if err != nil {
 		t.Fatalf("stage 0 Reference: %v", err)
 	}
@@ -764,7 +764,7 @@ func buildQualifyPipelineNativeHarness(t *testing.T) (fullHarness, unfusedUnit, 
 	if err != nil {
 		t.Fatalf("stage 2 GEMM.Norm: %v", err)
 	}
-	wantOut, err := g2.Reference(m, xnBF16, hopper.GEMMWeights{BF16: wqkvBF16}, [][]float32{bqkvF32})
+	wantOut, err := g2.Reference(m, xnBF16, cudalower.GEMMWeights{BF16: wqkvBF16}, [][]float32{bqkvF32})
 	if err != nil {
 		t.Fatalf("stage 2 Reference: %v", err)
 	}

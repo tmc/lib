@@ -11,7 +11,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 func TestPhilox4x32(t *testing.T) {
@@ -168,7 +168,7 @@ func (m *treeToyModel) forward(t *testing.T, seq []int32, q int, mask []uint64) 
 	pages := (len(seq) + page - 1) / page
 	// A small softmax scale keeps attention close to an average of the
 	// visible tokens, so the context, not the query token, decides.
-	a := hopper.MTPPagedAttention{NumHeads: 1, KVHeads: 1, HeadDim: m.dim, PageSize: page, MaxPages: pages, QTokensPerSeq: q, Scale: 0.05}
+	a := cudalower.MTPPagedAttention{NumHeads: 1, KVHeads: 1, HeadDim: m.dim, PageSize: page, MaxPages: pages, QTokensPerSeq: q, Scale: 0.05}
 	kv := make([]uint16, pages*page*m.dim)
 	pt := make([]int32, pages)
 	for i := range pt {
@@ -182,7 +182,7 @@ func (m *treeToyModel) forward(t *testing.T, seq []int32, q int, mask []uint64) 
 	for _, tok := range seq[len(seq)-q:] {
 		qv = append(qv, m.emb[int(tok)*m.dim:int(tok+1)*m.dim]...)
 	}
-	out, err := a.Reference(qv, hopper.MTPPagedCache{KBF16: kv, VBF16: kv, PageTable: pt, SeqLens: []int32{int32(len(seq))}, DraftMask: mask})
+	out, err := a.Reference(qv, cudalower.MTPPagedCache{KBF16: kv, VBF16: kv, PageTable: pt, SeqLens: []int32{int32(len(seq))}, DraftMask: mask})
 	if err != nil {
 		t.Fatal(err)
 	}

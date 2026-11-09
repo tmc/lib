@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 func TestBuildOnlineLoRAMegakernel_ZeroGradHBM(t *testing.T) {
@@ -13,35 +13,35 @@ func TestBuildOnlineLoRAMegakernel_ZeroGradHBM(t *testing.T) {
 		name      string
 		rank      int
 		numLayers int
-		arch      hopper.MegakernelArchTarget
+		arch      cudalower.MegakernelArchTarget
 		wantGrad  bool
 	}{
 		{
 			name:      "rank8_1layer_sm90a",
 			rank:      8,
 			numLayers: 1,
-			arch:      hopper.TargetSM90A,
+			arch:      cudalower.TargetSM90A,
 			wantGrad:  false,
 		},
 		{
 			name:      "rank16_2layers_sm100a",
 			rank:      16,
 			numLayers: 2,
-			arch:      hopper.TargetSM100A,
+			arch:      cudalower.TargetSM100A,
 			wantGrad:  false,
 		},
 		{
 			name:      "rank32_3layers_sm121a",
 			rank:      32,
 			numLayers: 3,
-			arch:      hopper.TargetSM121A,
+			arch:      cudalower.TargetSM121A,
 			wantGrad:  false,
 		},
 		{
 			name:      "rank64_1layer_materializes_grad",
 			rank:      64,
 			numLayers: 1,
-			arch:      hopper.TargetSM90A,
+			arch:      cudalower.TargetSM90A,
 			wantGrad:  true,
 		},
 	}
@@ -183,7 +183,7 @@ func TestSimulateOnlineLoRAStep_DecreasesMSELoss(t *testing.T) {
 				LearnRate:   5e-2,
 				WeightDecay: 1e-4,
 				NumLayers:   tc.numLayers,
-				Arch:        hopper.TargetSM90A,
+				Arch:        cudalower.TargetSM90A,
 			}
 
 			rng := rand.New(rand.NewPCG(101, uint64(tc.rank+tc.numLayers)))

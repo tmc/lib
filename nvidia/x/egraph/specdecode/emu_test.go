@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // An emuBuf is one kernel buffer for runEmu. Every buffer is read back after
@@ -23,14 +23,14 @@ type emuBuf struct {
 	data  []byte
 }
 
-// runEmu compiles hopper.Prelude+src as host C++ against cudahostemu.Header, runs
+// runEmu compiles cudalower.Prelude+src as host C++ against cudahostemu.Header, runs
 // launch (a C++ statement that may name the buffers), and returns every
 // buffer's final contents.
 func runEmu(t *testing.T, src, launch string, bufs ...emuBuf) map[string][]byte {
 	t.Helper()
 	res, err := runEmuErr(t, src, launch, bufs...)
 	if err != nil {
-		t.Fatalf("emulated kernel: %v\n--- source ---\n%s", err, numbered(hopper.Prelude+src))
+		t.Fatalf("emulated kernel: %v\n--- source ---\n%s", err, numbered(cudalower.Prelude+src))
 	}
 	return res
 }
@@ -44,7 +44,7 @@ func runEmuErr(t *testing.T, src, launch string, bufs ...emuBuf) (map[string][]b
 		cbufs[i] = cudahostemu.Buffer{Name: b.name, CType: b.ctype, Data: b.data}
 	}
 	res, err := cudahostemu.Run(t.Context(), t.TempDir(), cudahostemu.Program{
-		Source:  hopper.Prelude + src,
+		Source:  cudalower.Prelude + src,
 		Launch:  launch,
 		Buffers: cbufs,
 		Flags:   strings.Fields(os.Getenv("EG_EMU_FLAGS")),

@@ -17,7 +17,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/egraph"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 func readTestdata(t testing.TB, name string) []byte {
@@ -50,7 +50,7 @@ func mlpStage(t *testing.T, facts string, tokens int) ImportResult {
 	if s.Name != "mlp" {
 		t.Fatalf("last stage is %s, want mlp", s.Name)
 	}
-	if s.Plan, err = hopper.Compile(s.Expr, "block", s.Out); err != nil {
+	if s.Plan, err = cudalower.Compile(s.Expr, "block", s.Out); err != nil {
 		t.Fatal(err)
 	}
 	return s.ImportResult
@@ -71,7 +71,7 @@ func importAll(t *testing.T) map[string]ImportResult {
 	return map[string]ImportResult{"facts": facts, "stablehlo": shlo, "onnx": onnx}
 }
 
-func planShape(p *hopper.Plan) []string {
+func planShape(p *cudalower.Plan) []string {
 	var out []string
 	for _, k := range p.Kernels {
 		switch {
@@ -103,7 +103,7 @@ func TestCrossFrontendConvergence(t *testing.T) {
 		}
 	}
 	e := res["facts"].Expr
-	if e.Op != hopper.OpGEMM || e.Children[0].Op != "fn:(add $0 $1)" {
+	if e.Op != cudalower.OpGEMM || e.Children[0].Op != "fn:(add $0 $1)" {
 		t.Fatalf("root is %s %s, want the down projection with the residual in its epilogue", e.Op, e.Children[0].Op)
 	}
 	src := e.String()
@@ -141,7 +141,7 @@ func TestConvergenceNegative(t *testing.T) {
 // reference computes the MLP sub-block in float64 from BF16 inputs,
 // rounding to BF16 where the block casts.
 func reference(h, gamma, wg, wu, wd []float64, m, d, inter int, eps float64) []float64 {
-	bf := func(f float64) float64 { return float64(hopper.BF16.Round(float32(f))) }
+	bf := func(f float64) float64 { return float64(cudalower.BF16.Round(float32(f))) }
 	out := make([]float64, m*d)
 	for r := range m {
 		x := h[r*d : (r+1)*d]
@@ -174,7 +174,7 @@ func reference(h, gamma, wg, wu, wd []float64, m, d, inter int, eps float64) []f
 	return out
 }
 
-func randValues(r *rand.Rand, t hopper.Tensor, scale float64) hopper.Value {
+func randValues(r *rand.Rand, t cudalower.Tensor, scale float64) cudalower.Value {
 	n := 1
 	for _, d := range t.Shape {
 		n *= d
@@ -183,7 +183,7 @@ func randValues(r *rand.Rand, t hopper.Tensor, scale float64) hopper.Value {
 	for i := range v {
 		v[i] = float64(t.DType.Round(float32(r.NormFloat64() * scale)))
 	}
-	return hopper.Value{Shape: slices.Clone(t.Shape), Data: v}
+	return cudalower.Value{Shape: slices.Clone(t.Shape), Data: v}
 }
 
 // TestImportedBlockNumerics evaluates the optimized term against an
@@ -193,11 +193,11 @@ func TestImportedBlockNumerics(t *testing.T) {
 	const m, d, inter = 4, 256, 512
 	res := importAll(t)["facts"]
 	r := rand.New(rand.NewPCG(1, 2))
-	env := make(map[string]hopper.Value)
-	leaves := append(slices.Clone(res.Inputs), func() []hopper.Tensor {
-		var ts []hopper.Tensor
+	env := make(map[string]cudalower.Value)
+	leaves := append(slices.Clone(res.Inputs), func() []cudalower.Tensor {
+		var ts []cudalower.Tensor
 		for _, w := range res.Weights {
-			ts = append(ts, hopper.Tensor{Name: w.Leaf, DType: w.DType, Shape: w.Shape})
+			ts = append(ts, cudalower.Tensor{Name: w.Leaf, DType: w.DType, Shape: w.Shape})
 		}
 		return ts
 	}()...)
@@ -208,7 +208,7 @@ func TestImportedBlockNumerics(t *testing.T) {
 		}
 		env[lt.Name] = randValues(r, lt, scale)
 	}
-	got, err := hopper.Eval(res.Expr, env)
+	got, err := cudalower.Eval(res.Expr, env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,20 +267,20 @@ func TestImportedBlockNumerics(t *testing.T) {
 	}
 }
 
-func cType(d hopper.DType) string {
+func cType(d cudalower.DType) string {
 	switch d {
-	case hopper.BF16:
+	case cudalower.BF16:
 		return "uint16_t"
-	case hopper.F32:
+	case cudalower.F32:
 		return "float"
 	}
 	return "uint8_t"
 }
 
-func encode(d hopper.DType, v []float64) []byte {
+func encode(d cudalower.DType, v []float64) []byte {
 	var b []byte
 	for _, f := range v {
-		if d == hopper.BF16 {
+		if d == cudalower.BF16 {
 			b = binary.LittleEndian.AppendUint16(b, uint16(math.Float32bits(float32(f))>>16))
 		} else {
 			b = binary.LittleEndian.AppendUint32(b, math.Float32bits(float32(f)))
@@ -417,18 +417,18 @@ func FuzzImportStableHLO(f *testing.F) {
 }
 
 func TestFuseMapsNormalizes(t *testing.T) {
-	b := hopper.NewBuilder()
-	x := b.Input("x", hopper.F32, 2, 8)
-	inner := b.Map(hopper.MustLambda("(sigmoid $0)"), x)
-	outer := b.Map(hopper.MustLambda("(mul $0 $1)"), x, inner)
+	b := cudalower.NewBuilder()
+	x := b.Input("x", cudalower.F32, 2, 8)
+	inner := b.Map(cudalower.MustLambda("(sigmoid $0)"), x)
+	outer := b.Map(cudalower.MustLambda("(mul $0 $1)"), x, inner)
 	if _, err := FuseMaps(b.G); err != nil {
 		t.Fatal(err)
 	}
-	e, _, err := egraph.ExtractBest(b.G, outer, hopper.Cost{})
+	e, _, err := egraph.ExtractBest(b.G, outer, cudalower.Cost{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e.Op != hopper.OpMap || e.Children[0].Op != "fn:(mul $0 (sigmoid $0))" || len(e.Children) != 2 {
+	if e.Op != cudalower.OpMap || e.Children[0].Op != "fn:(mul $0 (sigmoid $0))" || len(e.Children) != 2 {
 		t.Fatalf("FuseMaps gave %s", e)
 	}
 }

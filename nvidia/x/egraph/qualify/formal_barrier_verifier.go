@@ -6,11 +6,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // BarrierViolationKind classifies a formal symbolic verification failure in a
-// persistent [hopper.Megakernel].
+// persistent [cudalower.Megakernel].
 type BarrierViolationKind string
 
 const (
@@ -50,7 +50,7 @@ type BarrierViolation struct {
 
 // FormalBarrierReport summarizes static symbolic dataflow, barrier-dominance,
 // ping-pong arena liveness, named-barrier warp uniformity, and epoch-slot
-// non-overlap verification for a [hopper.Megakernel].
+// non-overlap verification for a [cudalower.Megakernel].
 type FormalBarrierReport struct {
 	MegakernelName             string             `json:"megakernel_name"`
 	NumStages                  int                `json:"num_stages"`
@@ -97,7 +97,7 @@ func (r *FormalBarrierReport) Passed() bool {
 //     "bar.sync 1, <Threads>;".
 //  4. Device-Epoch Slot Non-Overlap: m.EpochSlot() >= len(m.Stages)-1 and no
 //     stage SignalSlot or WaitSlots entry collides with m.EpochSlot().
-func VerifyMegakernelBarrierSafety(m *hopper.Megakernel) (*FormalBarrierReport, error) {
+func VerifyMegakernelBarrierSafety(m *cudalower.Megakernel) (*FormalBarrierReport, error) {
 	if m == nil || len(m.Stages) == 0 {
 		return nil, errors.New("verify megakernel barrier safety: empty megakernel")
 	}
@@ -433,7 +433,7 @@ func extractStageDeviceFunction(cudaSrc, stageName string) string {
 	return rest
 }
 
-func extractStageBufferAccesses(st hopper.MegaStage) (reads, writes, logicalWrites []string) {
+func extractStageBufferAccesses(st cudalower.MegaStage) (reads, writes, logicalWrites []string) {
 	addRead := func(name string) {
 		if name != "" && name != "nullptr" && name != "ws" && !slices.Contains(reads, name) {
 			reads = append(reads, name)
@@ -615,17 +615,17 @@ func extractStageBufferAccesses(st hopper.MegaStage) (reads, writes, logicalWrit
 // the next writer of the same ping-pong buffer; when false, it omits those WAR
 // WaitSlots edges so formal verification tests can exercise premature arena
 // reuse detection.
-func RewriteMegakernelPingPongArena(m *hopper.Megakernel, addWARWaitEdges bool) (*hopper.Megakernel, error) {
+func RewriteMegakernelPingPongArena(m *cudalower.Megakernel, addWARWaitEdges bool) (*cudalower.Megakernel, error) {
 	if m == nil || len(m.Stages) == 0 {
 		return nil, errors.New("rewrite megakernel ping-pong arena: empty megakernel")
 	}
 
-	out := &hopper.Megakernel{
+	out := &cudalower.Megakernel{
 		Name:   m.Name,
 		Inputs: slices.Clone(m.Inputs),
 		Temps:  slices.Clone(m.Temps),
 		Output: m.Output,
-		Stages: make([]hopper.MegaStage, len(m.Stages)),
+		Stages: make([]cudalower.MegaStage, len(m.Stages)),
 	}
 	for i, st := range m.Stages {
 		stCopy := st
@@ -642,7 +642,7 @@ func RewriteMegakernelPingPongArena(m *hopper.Megakernel, addWARWaitEdges bool) 
 		out.Stages[i] = stCopy
 	}
 
-	tempSet := make(map[string]hopper.Tensor, len(out.Temps))
+	tempSet := make(map[string]cudalower.Tensor, len(out.Temps))
 	for _, t := range out.Temps {
 		if t.Name != out.Output.Name {
 			tempSet[t.Name] = t
@@ -653,7 +653,7 @@ func RewriteMegakernelPingPongArena(m *hopper.Megakernel, addWARWaitEdges bool) 
 	lastReaderByArena := [2]int{-1, -1}
 	lastWriterByArena := [2]int{-1, -1}
 	maxElemsByArena := [2]int{0, 0}
-	dtypeByArena := [2]hopper.DType{hopper.BF16, hopper.BF16}
+	dtypeByArena := [2]cudalower.DType{cudalower.BF16, cudalower.BF16}
 
 	renameMap := make(map[string]string)
 	parity := 0
@@ -742,10 +742,10 @@ func RewriteMegakernelPingPongArena(m *hopper.Megakernel, addWARWaitEdges bool) 
 	}
 
 	// Rebuild Temps with eg_arena_even and eg_arena_odd plus any unmapped temps.
-	var newTemps []hopper.Tensor
+	var newTemps []cudalower.Tensor
 	for p := range 2 {
 		if maxElemsByArena[p] > 0 {
-			newTemps = append(newTemps, hopper.Tensor{
+			newTemps = append(newTemps, cudalower.Tensor{
 				Name:  arenaNames[p],
 				DType: dtypeByArena[p],
 				Shape: []int{maxElemsByArena[p]},

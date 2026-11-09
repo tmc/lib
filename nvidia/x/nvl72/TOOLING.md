@@ -134,10 +134,10 @@ commit are given so a reader can check them with `git show`.
   32-bit register. `.add.bf16x2` compiles. F32 compiles. Fixed on
   work/nvl72-tp in a64a53754, which is not merged here. Until it is, this
   branch's doctor reports the compile as a failure.
-- `hopper.TileGEMM` at its default 128×128×3 stages needs 110592 bytes of
+- `cudalower.TileGEMM` at its default 128×128×3 stages needs 110592 bytes of
   dynamic shared memory, which does not fit sm_121's 99 KiB. The suite
   drops to 2 stages there, as the llama-infer plans do.
-- `hopper.CompileLayer(...).CUDASource` is not a standalone translation
+- `cudalower.CompileLayer(...).CUDASource` is not a standalone translation
   unit: on a small dense config, nvcc rejects a zero-sized array (M=1
   megakernel) and a duplicate `eg_wgmma_desc_128b` (M=64). It is emitted
   but never compile-gated (EMITTED only).

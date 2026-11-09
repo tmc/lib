@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper/hoppertileir"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower/hoppertileir"
 )
 
 func TestQualifySM100Kernels(t *testing.T) {
@@ -46,7 +46,7 @@ func TestQualifySM100Kernels(t *testing.T) {
 func TestQualifyStepSpecAndPlanSpec(t *testing.T) {
 	ctx := context.Background()
 	rk := rmsNormKernel("qualify_rmsnorm_f32", 64, 1e-5)
-	tbStep := hopper.PlanKernel{Row: &rk, Rows: 4}
+	tbStep := cudalower.PlanKernel{Row: &rk, Rows: 4}
 
 	const rmsSrc = `
 #include <cmath>
@@ -123,8 +123,8 @@ extern "C" __global__ void qualify_rmsnorm_f32(int M, const float* __restrict__ 
 	// comment present, because no check reads comments.
 	bad := rk
 	bad.Values = slices.Clone(rk.Values)
-	bad.Values[0] = hopper.RowValue{Name: bad.Values[0].Name, Body: hopper.MustLambda("(add (mul $0 $0) 0)"), Args: []string{"x"}}
-	mutant, err := hoppertileir.Lower(hopper.PlanKernel{Row: &bad})
+	bad.Values[0] = cudalower.RowValue{Name: bad.Values[0].Name, Body: cudalower.MustLambda("(add (mul $0 $0) 0)"), Args: []string{"x"}}
+	mutant, err := hoppertileir.Lower(cudalower.PlanKernel{Row: &bad})
 	if err != nil {
 		t.Fatal(err)
 	}

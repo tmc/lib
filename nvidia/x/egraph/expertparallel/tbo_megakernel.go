@@ -5,7 +5,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // TBOWarpgroupRole identifies the specialization of a CTA or warpgroup inside a
@@ -153,7 +153,7 @@ func (p *TBOMegakernelPlan) WorkspaceBytes() int {
 // Reference evaluates each microbatch in batches through the underlying
 // expert-parallel CPU reference and returns the BF16-rounded outputs per
 // microbatch.
-func (p *TBOMegakernelPlan) Reference(batches []map[string]hopper.Value) ([][]float32, error) {
+func (p *TBOMegakernelPlan) Reference(batches []map[string]cudalower.Value) ([][]float32, error) {
 	if p == nil || p.BasePlan == nil {
 		return nil, fmt.Errorf("expertparallel: nil TBO megakernel plan")
 	}

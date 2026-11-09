@@ -11,44 +11,44 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/ptxasinfo"
 )
 
 const hopperAttnGroup = 16
 
 type hopperTyped struct {
-	dtype hopper.DType
+	dtype cudalower.DType
 	vals  []float64
 }
 
 func (b hopperTyped) bytes() []byte {
 	switch b.dtype {
-	case hopper.BF16:
+	case cudalower.BF16:
 		v := make([]uint16, len(b.vals))
 		for i, f := range b.vals {
 			v[i] = cudadtype.BF16bits(float32(f))
 		}
 		return u16Bytes(v)
-	case hopper.E4M3:
+	case cudalower.E4M3:
 		v := make([]byte, len(b.vals))
 		for i, f := range b.vals {
 			v[i] = cudadtype.E4M3bits(float32(f))
 		}
 		return v
-	case hopper.U8:
+	case cudalower.U8:
 		v := make([]byte, len(b.vals))
 		for i, f := range b.vals {
 			v[i] = byte(f)
 		}
 		return v
-	case hopper.I64:
+	case cudalower.I64:
 		v := make([]int64, len(b.vals))
 		for i, f := range b.vals {
 			v[i] = int64(f)
 		}
 		return i64Bytes(v)
-	case hopper.I32:
+	case cudalower.I32:
 		v := make([]int32, len(b.vals))
 		for i, f := range b.vals {
 			v[i] = int32(f)
@@ -62,14 +62,14 @@ func (b hopperTyped) bytes() []byte {
 	return f32Bytes(v)
 }
 
-func hopperDecode(d hopper.DType, raw []byte) []float64 {
+func hopperDecode(d cudalower.DType, raw []byte) []float64 {
 	var out []float64
 	switch d {
-	case hopper.BF16:
+	case cudalower.BF16:
 		for _, b := range bytesU16(raw) {
 			out = append(out, float64(cudadtype.BF16frombits(b)))
 		}
-	case hopper.E4M3:
+	case cudalower.E4M3:
 		for _, b := range raw {
 			out = append(out, float64(cudadtype.E4M3frombits(b)))
 		}
@@ -105,9 +105,9 @@ func randVals(r *rand.Rand, n int, scale float64) []float64 {
 	return v
 }
 
-func agree(t *testing.T, name string, d hopper.DType, got, want []float64) {
+func agree(t *testing.T, name string, d cudalower.DType, got, want []float64) {
 	t.Helper()
-	rel := map[hopper.DType]float64{hopper.F32: 1e-4, hopper.BF16: 1.0 / 64, hopper.E4M3: 1.0 / 4}[d]
+	rel := map[cudalower.DType]float64{cudalower.F32: 1e-4, cudalower.BF16: 1.0 / 64, cudalower.E4M3: 1.0 / 4}[d]
 	bad := 0
 	for i := range want {
 		if diff := math.Abs(got[i] - want[i]); diff > rel*math.Abs(want[i])+1e-6 || math.IsNaN(got[i]) {
@@ -123,25 +123,25 @@ func agree(t *testing.T, name string, d hopper.DType, got, want []float64) {
 }
 
 type wsCase struct {
-	g      hopper.TileGEMM
+	g      cudalower.TileGEMM
 	m      int
 	bufs   []cudahostemu.Buffer
 	launch string
 	want   []float32
 }
 
-func newWSCase(t *testing.T, g hopper.TileGEMM, m int) wsCase {
+func newWSCase(t *testing.T, g cudalower.TileGEMM, m int) wsCase {
 	t.Helper()
 	r := rand.New(rand.NewPCG(7, uint64(g.K)))
 	x := randBF16(r, m*g.K, 1)
-	var w hopper.GEMMWeights
+	var w cudalower.GEMMWeights
 	bufs := []cudahostemu.Buffer{{Name: "x", CType: "uint16_t", Data: u16Bytes(x)}}
 	args := []string{fmt.Sprint(m), "x"}
 	switch g.Weight {
-	case hopper.WeightNVFP4:
+	case cudalower.WeightNVFP4:
 		w = randNVFP4(r, g.N, g.K)
 		w.GlobalScal = 1.0 / 64
-		q, sf, err := hopper.RepackNVFP4WGMMA(w.Packed, w.Scales, g.N, g.K, g.GLU)
+		q, sf, err := cudalower.RepackNVFP4WGMMA(w.Packed, w.Scales, g.N, g.K, g.GLU)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -157,7 +157,7 @@ func newWSCase(t *testing.T, g hopper.TileGEMM, m int) wsCase {
 	}
 	bufs = append(bufs, cudahostemu.Buffer{Name: "out", CType: "float", Data: poison(4 * m * g.N)})
 	args = append(args, "out")
-	want, err := g.Reference(m, x, nil, nil, []hopper.GEMMWeights{w}, nil)
+	want, err := g.Reference(m, x, nil, nil, []cudalower.GEMMWeights{w}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func newWSCase(t *testing.T, g hopper.TileGEMM, m int) wsCase {
 func (c wsCase) run(t *testing.T, src string, flags ...string) (bool, error) {
 	t.Helper()
 	res, err := cudahostemu.Run(t.Context(), t.TempDir(), cudahostemu.Program{
-		Source: hopper.Prelude + src, Launch: c.launch, Buffers: c.bufs, Flags: flags,
+		Source: cudalower.Prelude + src, Launch: c.launch, Buffers: c.bufs, Flags: flags,
 	})
 	skipNoCompiler(t, err)
 	if err != nil {
@@ -189,11 +189,11 @@ type tileInputs struct {
 	m      int
 	x      []uint16
 	rows   []int32
-	w      hopper.GEMMWeights
+	w      cudalower.GEMMWeights
 	extras [][]float32
 }
 
-func newTileInputs(r *rand.Rand, g hopper.TileGEMM, m, tokens int, exact bool) tileInputs {
+func newTileInputs(r *rand.Rand, g cudalower.TileGEMM, m, tokens int, exact bool) tileInputs {
 	in := tileInputs{m: m}
 	xrows := m
 	if g.Gather {
@@ -206,9 +206,9 @@ func newTileInputs(r *rand.Rand, g hopper.TileGEMM, m, tokens int, exact bool) t
 	in.x = make([]uint16, xrows*g.K)
 	for i := range in.x {
 		switch {
-		case g.Weight == hopper.WeightE4M3 && exact:
+		case g.Weight == cudalower.WeightE4M3 && exact:
 			in.x[i] = uint16(cudadtype.E4M3bits(small()))
-		case g.Weight == hopper.WeightE4M3:
+		case g.Weight == cudalower.WeightE4M3:
 			in.x[i] = uint16(cudadtype.E4M3bits(float32(r.NormFloat64() * 0.5)))
 		case exact:
 			in.x[i] = cudadtype.BF16bits(small())
@@ -217,10 +217,10 @@ func newTileInputs(r *rand.Rand, g hopper.TileGEMM, m, tokens int, exact bool) t
 		}
 	}
 	switch g.Weight {
-	case hopper.WeightNVFP4:
+	case cudalower.WeightNVFP4:
 		in.w = randNVFP4(r, g.N, g.K)
 		in.w.GlobalScal = 1.0 / 64
-	case hopper.WeightE4M3:
+	case cudalower.WeightE4M3:
 		in.w.E4M3 = make([]uint8, g.N*g.K)
 		for i := range in.w.E4M3 {
 			if exact {
@@ -244,7 +244,7 @@ func newTileInputs(r *rand.Rand, g hopper.TileGEMM, m, tokens int, exact bool) t
 		nout /= 2
 	}
 	for _, e := range g.Extras {
-		v := make([]float32, map[hopper.Broadcast]int{hopper.PerCol: nout, hopper.PerRow: m, hopper.Full: m * nout}[e.Broadcast])
+		v := make([]float32, map[cudalower.Broadcast]int{cudalower.PerCol: nout, cudalower.PerRow: m, cudalower.Full: m * nout}[e.Broadcast])
 		for i := range v {
 			v[i] = e.DType.Round(float32(r.NormFloat64()))
 		}
@@ -253,10 +253,10 @@ func newTileInputs(r *rand.Rand, g hopper.TileGEMM, m, tokens int, exact bool) t
 	return in
 }
 
-func emuTileGEMM(t *testing.T, g hopper.TileGEMM, src string, in tileInputs, launches int, reverse bool) map[string][]byte {
+func emuTileGEMM(t *testing.T, g cudalower.TileGEMM, src string, in tileInputs, launches int, reverse bool) map[string][]byte {
 	t.Helper()
 	var bufs []hopperEmuBuf
-	if g.Weight == hopper.WeightE4M3 {
+	if g.Weight == cudalower.WeightE4M3 {
 		xb := make([]byte, len(in.x))
 		for i, v := range in.x {
 			xb[i] = uint8(v)
@@ -271,10 +271,10 @@ func emuTileGEMM(t *testing.T, g hopper.TileGEMM, src string, in tileInputs, lau
 		args = append(args, "rows")
 	}
 	switch {
-	case g.Weight == hopper.WeightNVFP4 && g.Repacked:
-		repack := hopper.RepackNVFP4WGMMA
+	case g.Weight == cudalower.WeightNVFP4 && g.Repacked:
+		repack := cudalower.RepackNVFP4WGMMA
 		if g.DequantWords == 2 {
-			repack = hopper.RepackNVFP4Dequant2Word
+			repack = cudalower.RepackNVFP4Dequant2Word
 		}
 		q, sf, err := repack(in.w.Packed, in.w.Scales, g.N, g.K, g.GLU)
 		if err != nil {
@@ -283,11 +283,11 @@ func emuTileGEMM(t *testing.T, g hopper.TileGEMM, src string, in tileInputs, lau
 		bufs = append(bufs, hopperEmuBuf{"w", "uint32_t", u32Bytes(q)}, hopperEmuBuf{"w_sf", "uint8_t", sf},
 			hopperEmuBuf{"w_gs", "float", f32Bytes([]float32{in.w.GlobalScal})})
 		args = append(args, "w", "w_sf", "w_gs")
-	case g.Weight == hopper.WeightNVFP4:
+	case g.Weight == cudalower.WeightNVFP4:
 		bufs = append(bufs, hopperEmuBuf{"w", "uint8_t", in.w.Packed}, hopperEmuBuf{"w_sf", "uint8_t", in.w.Scales},
 			hopperEmuBuf{"w_gs", "float", f32Bytes([]float32{in.w.GlobalScal})})
 		args = append(args, "w", "w_sf", "w_gs")
-	case g.Weight == hopper.WeightE4M3:
+	case g.Weight == cudalower.WeightE4M3:
 		bufs = append(bufs, hopperEmuBuf{"w", "uint8_t", in.w.E4M3})
 		args = append(args, "w")
 	default:
@@ -324,12 +324,12 @@ func emuTileGEMM(t *testing.T, g hopper.TileGEMM, src string, in tileInputs, lau
 	return runHopperEmu(t, src, strings.Repeat(launch+"; ", launches), bufs...)
 }
 
-func firstDiff(d hopper.DType, a, b []byte) string {
+func firstDiff(d cudalower.DType, a, b []byte) string {
 	if len(a) != len(b) {
 		return fmt.Sprintf("length %d vs %d", len(a), len(b))
 	}
-	if d != hopper.F32 && d != hopper.BF16 {
-		d = hopper.F32
+	if d != cudalower.F32 && d != cudalower.BF16 {
+		d = cudalower.F32
 	}
 	va, vb := hopperDecode(d, a), hopperDecode(d, b)
 	for i := range va {
@@ -340,20 +340,20 @@ func firstDiff(d hopper.DType, a, b []byte) string {
 	return "no element"
 }
 
-func pagedCase(r *rand.Rand, a hopper.PagedAttention, seqlens []int32, kvScale float32) ([]float32, hopper.PagedCache) {
+func pagedCase(r *rand.Rand, a cudalower.PagedAttention, seqlens []int32, kvScale float32) ([]float32, cudalower.PagedCache) {
 	maxPages := 0
 	for _, s := range seqlens {
 		maxPages = max(maxPages, (int(s)+a.Page-1)/a.Page)
 	}
 	total := len(seqlens) * maxPages
-	c := hopper.PagedCache{
+	c := cudalower.PagedCache{
 		PageTable: make([]int32, len(seqlens)*maxPages),
 		MaxPages:  maxPages,
 		SeqLens:   seqlens,
 		KScale:    kvScale,
 		VScale:    kvScale,
-		K:         make([]uint8, total*a.Page*a.Hkv*hopper.HeadDim),
-		V:         make([]uint8, total*a.Page*a.Hkv*hopper.HeadDim),
+		K:         make([]uint8, total*a.Page*a.Hkv*cudalower.HeadDim),
+		V:         make([]uint8, total*a.Page*a.Hkv*cudalower.HeadDim),
 	}
 	perm := r.Perm(total)
 	for i := range c.PageTable {
@@ -372,33 +372,33 @@ func pagedCase(r *rand.Rand, a hopper.PagedAttention, seqlens []int32, kvScale f
 	}
 	for i := range c.K {
 		c.K[i], c.V[i] = 0x7f, 0x7f
-		if live[i/(a.Hkv*hopper.HeadDim)] {
+		if live[i/(a.Hkv*cudalower.HeadDim)] {
 			c.K[i] = cudadtype.E4M3bits(float32(r.NormFloat64()) / kvScale)
 			c.V[i] = cudadtype.E4M3bits(float32(r.NormFloat64()) / kvScale)
 		}
 	}
-	q := make([]float32, len(seqlens)*a.QLen*a.Hq*hopper.HeadDim)
+	q := make([]float32, len(seqlens)*a.QLen*a.Hq*cudalower.HeadDim)
 	for i := range q {
 		q[i] = a.Q.Round(float32(r.NormFloat64()))
 	}
 	return q, c
 }
 
-func attnCounterBytes(a hopper.PagedAttention, batch, splits int) int {
+func attnCounterBytes(a cudalower.PagedAttention, batch, splits int) int {
 	if a.ClusterCombine {
-		splits /= hopper.ClusterSize
+		splits /= cudalower.ClusterSize
 	}
 	ng := (splits + hopperAttnGroup - 1) / hopperAttnGroup
 	return 4 * batch * a.Hkv / max(a.KVHeadsPerBlock, 1) * (1 + ng)
 }
 
-func attnWorkspace(a hopper.PagedAttention, batch, maxKeys int) []byte {
+func attnWorkspace(a cudalower.PagedAttention, batch, maxKeys int) []byte {
 	ws := poison(a.WorkspaceBytes(batch, maxKeys))
 	clear(ws[:attnCounterBytes(a, batch, a.Splits(maxKeys))])
 	return ws
 }
 
-func runPaged(t *testing.T, a hopper.PagedAttention, q []float32, c hopper.PagedCache, maxKeys, launches, slots int) ([]float64, []byte, [3]int) {
+func runPaged(t *testing.T, a cudalower.PagedAttention, q []float32, c cudalower.PagedCache, maxKeys, launches, slots int) ([]float64, []byte, [3]int) {
 	t.Helper()
 	src, err := a.CUDA()
 	if err != nil {
@@ -421,7 +421,7 @@ func runPaged(t *testing.T, a hopper.PagedAttention, q []float32, c hopper.Paged
 		{"v_scale", "float", f32Bytes([]float32{c.VScale})},
 	}
 	if a.Gate {
-		bufs = append(bufs, hopperEmuBuf{"gate", "uint16_t", hopperTyped{hopper.BF16, f64s(c.Gate)}.bytes()})
+		bufs = append(bufs, hopperEmuBuf{"gate", "uint16_t", hopperTyped{cudalower.BF16, f64s(c.Gate)}.bytes()})
 		args = "q, k_cache, v_cache, page_table, %d, seqlens, k_scale, v_scale, gate, out, ws"
 	}
 	bufs = append(bufs,
@@ -440,7 +440,7 @@ func runPaged(t *testing.T, a hopper.PagedAttention, q []float32, c hopper.Paged
 	return hopperDecode(a.Out, res["out"]), res["ws"], [3]int{int(g[0]), int(g[1]), int(g[2])}
 }
 
-func runMegakernelEpochs(t *testing.T, m hopper.Megakernel, envs []map[string]hopper.Value, flags ...string) ([][]float64, []uint64, error) {
+func runMegakernelEpochs(t *testing.T, m cudalower.Megakernel, envs []map[string]cudalower.Value, flags ...string) ([][]float64, []uint64, error) {
 	t.Helper()
 	src, err := m.Source()
 	if err != nil {
@@ -502,7 +502,7 @@ func runMegakernelEpochs(t *testing.T, m hopper.Megakernel, envs []map[string]ho
 	return outs, bytesU64(res["ready"]), nil
 }
 
-func runPlan(t *testing.T, p *hopper.Plan, env map[string]hopper.Value) []float64 {
+func runPlan(t *testing.T, p *cudalower.Plan, env map[string]cudalower.Value) []float64 {
 	t.Helper()
 	var src strings.Builder
 	var launches []string
@@ -637,7 +637,7 @@ func runPlan(t *testing.T, p *hopper.Plan, env map[string]hopper.Value) []float6
 		if z, ok := wsZero[tmp.Name]; ok && z <= len(raw) {
 			clear(raw[:z])
 		}
-		if tmp.DType == hopper.I32 && strings.HasSuffix(tmp.Name, "_count") {
+		if tmp.DType == cudalower.I32 && strings.HasSuffix(tmp.Name, "_count") {
 			clear(raw)
 		}
 		bufs = append(bufs, hopperEmuBuf{tmp.Name, tmp.DType.CType(), raw})
@@ -646,14 +646,14 @@ func runPlan(t *testing.T, p *hopper.Plan, env map[string]hopper.Value) []float6
 	return hopperDecode(p.Output.DType, res[p.Output.Name])
 }
 
-func randEnv(r *rand.Rand, ts ...hopper.Tensor) map[string]hopper.Value {
-	env := make(map[string]hopper.Value)
+func randEnv(r *rand.Rand, ts ...cudalower.Tensor) map[string]cudalower.Value {
+	env := make(map[string]cudalower.Value)
 	for _, t := range ts {
 		v := randVals(r, hopperSize(t.Shape), 1)
 		for i := range v {
 			v[i] = float64(t.DType.Round(float32(v[i])))
 		}
-		env[t.Name] = hopper.Value{Shape: t.Shape, Data: v}
+		env[t.Name] = cudalower.Value{Shape: t.Shape, Data: v}
 	}
 	return env
 }
@@ -802,12 +802,12 @@ func TestPGORefineObservationFromPTXAS(t *testing.T) {
 
 func TestPGORefineTileGEMM(t *testing.T) {
 	t.Run("bank_conflict_and_wgmma_serial_to_warpspec", func(t *testing.T) {
-		base := hopper.TileGEMM{
+		base := cudalower.TileGEMM{
 			Name:   "pgo_tile_ws",
 			N:      128,
 			K:      128,
-			Weight: hopper.WeightBF16,
-			Out:    hopper.F32,
+			Weight: cudalower.WeightBF16,
+			Out:    cudalower.F32,
 			BM:     128,
 			BN:     64,
 			Stages: 2,
@@ -841,12 +841,12 @@ func TestPGORefineTileGEMM(t *testing.T) {
 	})
 
 	t.Run("register_spill_stepdowns", func(t *testing.T) {
-		g2w := hopper.TileGEMM{
+		g2w := cudalower.TileGEMM{
 			Name:         "pgo_tile_2w",
 			N:            128,
 			K:            128,
-			Weight:       hopper.WeightNVFP4,
-			Out:          hopper.F32,
+			Weight:       cudalower.WeightNVFP4,
+			Out:          cudalower.F32,
 			BM:           128,
 			BN:           128,
 			Stages:       2,
@@ -860,12 +860,12 @@ func TestPGORefineTileGEMM(t *testing.T) {
 			t.Fatalf("expected DequantWords=1, got %d (reasons: %v)", s1.Tile.DequantWords, r1)
 		}
 
-		gBN := hopper.TileGEMM{
+		gBN := cudalower.TileGEMM{
 			Name:        "pgo_tile_bn",
 			N:           128,
 			K:           128,
-			Weight:      hopper.WeightBF16,
-			Out:         hopper.F32,
+			Weight:      cudalower.WeightBF16,
+			Out:         cudalower.F32,
 			BM:          128,
 			BN:          128,
 			Stages:      3,
@@ -895,17 +895,17 @@ func TestPGORefineTileGEMM(t *testing.T) {
 		wantOut := emuTileGEMM(t, gBN, baseSrc, exact, 1, false)["out"]
 		gotOut := emuTileGEMM(t, *s3.Tile, refSrc, exact, 1, false)["out"]
 		if !bytes.Equal(gotOut, wantOut) {
-			t.Fatalf("refined TileGEMM output differs from baseline at %s", firstDiff(hopper.F32, gotOut, wantOut))
+			t.Fatalf("refined TileGEMM output differs from baseline at %s", firstDiff(cudalower.F32, gotOut, wantOut))
 		}
 	})
 
 	t.Run("wave_tail_to_streamk", func(t *testing.T) {
-		base := hopper.TileGEMM{
+		base := cudalower.TileGEMM{
 			Name:        "pgo_tile_sk",
 			N:           192,
 			K:           192,
-			Weight:      hopper.WeightBF16,
-			Out:         hopper.F32,
+			Weight:      cudalower.WeightBF16,
+			Out:         cudalower.F32,
 			BM:          128,
 			BN:          64,
 			Stages:      2,
@@ -935,19 +935,19 @@ func TestPGORefineTileGEMM(t *testing.T) {
 		wantOut := emuTileGEMM(t, base, baseSrc, exact, 1, false)["out"]
 		gotOut := emuTileGEMM(t, *refined.Tile, skSrc, exact, 2, false)["out"]
 		if !bytes.Equal(gotOut, wantOut) {
-			t.Fatalf("StreamK refined TileGEMM differs from baseline at %s", firstDiff(hopper.F32, gotOut, wantOut))
+			t.Fatalf("StreamK refined TileGEMM differs from baseline at %s", firstDiff(cudalower.F32, gotOut, wantOut))
 		}
 	})
 }
 
 func TestPGORefineSkinnyGEMM(t *testing.T) {
-	base := hopper.SkinnyGEMM{
+	base := cudalower.SkinnyGEMM{
 		Name:         "pgo_skinny_nvfp4",
 		N:            4,
 		K:            2048,
 		MaxM:         2,
-		Weight:       hopper.WeightNVFP4,
-		Out:          hopper.F32,
+		Weight:       cudalower.WeightNVFP4,
+		Out:          cudalower.F32,
 		RowsPerBlock: 2,
 		Warps:        1,
 	}
@@ -979,7 +979,7 @@ func TestPGORefineSkinnyGEMM(t *testing.T) {
 
 	for _, tc := range []struct {
 		name string
-		g    hopper.SkinnyGEMM
+		g    cudalower.SkinnyGEMM
 	}{
 		{"base", base},
 		{"refined_prefetch_blackwell", *refined.GEMM},
@@ -1010,14 +1010,14 @@ func TestPGORefineSkinnyGEMM(t *testing.T) {
 }
 
 func TestPGORefinePagedAttention(t *testing.T) {
-	base := hopper.PagedAttention{
+	base := cudalower.PagedAttention{
 		Name:       "pgo_attn",
 		Hq:         16,
 		Hkv:        2,
 		QLen:       1,
 		Page:       16,
-		Q:          hopper.E4M3,
-		Out:        hopper.F32,
+		Q:          cudalower.E4M3,
+		Out:        cudalower.F32,
 		Chunk:      256,
 		Stages:     3,
 		TableAhead: 1,
@@ -1074,21 +1074,21 @@ func TestPGORefinePlanMegakernel(t *testing.T) {
 		kDim   = 256
 		nOut   = 256
 	)
-	b := hopper.NewBuilder()
-	x := b.Input("x", hopper.BF16, tokens, kDim)
-	w := b.Input("w", hopper.BF16, nOut, kDim)
+	b := cudalower.NewBuilder()
+	x := b.Input("x", cudalower.BF16, tokens, kDim)
+	w := b.Input("w", cudalower.BF16, nOut, kDim)
 	qkv := b.MatMul(x, w)
 	q := b.Reshape(b.Slice(qkv, 0, 128), tokens, 2, 64)
-	ss := b.ReduceSum(b.Map(hopper.MustLambda("(mul $0 $0)"), q))
-	norm := b.Map(hopper.MustLambda("(mul $0 (rsqrt (add (div $1 64) 1e-5)))"), q, ss)
+	ss := b.ReduceSum(b.Map(cudalower.MustLambda("(mul $0 $0)"), q))
+	norm := b.Map(cudalower.MustLambda("(mul $0 (rsqrt (add (div $1 64) 1e-5)))"), q, ss)
 	gate := b.Reshape(b.Slice(qkv, 128, 128), tokens, 2, 64)
-	root := b.Map(hopper.MustLambda("(mul $0 (sigmoid $1))"), norm, gate)
+	root := b.Map(cudalower.MustLambda("(mul $0 (sigmoid $1))"), norm, gate)
 
-	expr, err := hopper.Optimize(b.G, root)
+	expr, err := cudalower.Optimize(b.G, root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := hopper.Compile(expr, "pgo_qkv_norm", hopper.BF16)
+	plan, err := cudalower.Compile(expr, "pgo_qkv_norm", cudalower.BF16)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1136,9 +1136,9 @@ func TestPGORefinePlanMegakernel(t *testing.T) {
 	}
 
 	r := rand.New(rand.NewPCG(1001, 1002))
-	envs := []map[string]hopper.Value{
-		randEnv(r, hopper.Tensor{Name: "x", DType: hopper.BF16, Shape: []int{tokens, kDim}}, hopper.Tensor{Name: "w", DType: hopper.BF16, Shape: []int{nOut, kDim}}),
-		randEnv(r, hopper.Tensor{Name: "x", DType: hopper.BF16, Shape: []int{tokens, kDim}}, hopper.Tensor{Name: "w", DType: hopper.BF16, Shape: []int{nOut, kDim}}),
+	envs := []map[string]cudalower.Value{
+		randEnv(r, cudalower.Tensor{Name: "x", DType: cudalower.BF16, Shape: []int{tokens, kDim}}, cudalower.Tensor{Name: "w", DType: cudalower.BF16, Shape: []int{nOut, kDim}}),
+		randEnv(r, cudalower.Tensor{Name: "x", DType: cudalower.BF16, Shape: []int{tokens, kDim}}, cudalower.Tensor{Name: "w", DType: cudalower.BF16, Shape: []int{nOut, kDim}}),
 	}
 	megaOuts, _, err := runMegakernelEpochs(t, *mega, envs)
 	if err != nil {
@@ -1147,8 +1147,8 @@ func TestPGORefinePlanMegakernel(t *testing.T) {
 	for ep, env := range envs {
 		unrefinedOut := runPlan(t, plan, env)
 		refinedPlanOut := runPlan(t, refinedPlan, env)
-		agree(t, fmt.Sprintf("epoch_%d_refined_plan", ep+1), hopper.BF16, refinedPlanOut, unrefinedOut)
-		agree(t, fmt.Sprintf("epoch_%d_megakernel", ep+1), hopper.BF16, megaOuts[ep], unrefinedOut)
+		agree(t, fmt.Sprintf("epoch_%d_refined_plan", ep+1), cudalower.BF16, refinedPlanOut, unrefinedOut)
+		agree(t, fmt.Sprintf("epoch_%d_megakernel", ep+1), cudalower.BF16, megaOuts[ep], unrefinedOut)
 	}
 }
 
@@ -1160,12 +1160,12 @@ func absDiff(a, b float64) float64 {
 }
 
 func TestPGORefineProposeStepCandidates(t *testing.T) {
-	baseTile := hopper.TileGEMM{
+	baseTile := cudalower.TileGEMM{
 		Name:   "pgo_tile_cand",
 		N:      128,
 		K:      128,
-		Weight: hopper.WeightBF16,
-		Out:    hopper.F32,
+		Weight: cudalower.WeightBF16,
+		Out:    cudalower.F32,
 		BM:     128,
 		BN:     128,
 		Stages: 3,
@@ -1224,14 +1224,14 @@ func TestPGORefineProposeStepCandidates(t *testing.T) {
 }
 
 func ExampleRefinePlan() {
-	b := hopper.NewBuilder()
-	x := b.Input("x", hopper.BF16, 2, 256)
-	w := b.Input("w", hopper.BF16, 64, 256)
+	b := cudalower.NewBuilder()
+	x := b.Input("x", cudalower.BF16, 2, 256)
+	w := b.Input("w", cudalower.BF16, 64, 256)
 	y := b.MatMul(x, w)
-	ss := b.ReduceSum(b.Map(hopper.MustLambda("(mul $0 $0)"), y))
-	root := b.Map(hopper.MustLambda("(mul $0 (rsqrt (add (div $1 64) 1e-5)))"), y, ss)
-	expr, _ := hopper.Optimize(b.G, root)
-	plan, _ := hopper.Compile(expr, "proj_norm", hopper.BF16)
+	ss := b.ReduceSum(b.Map(cudalower.MustLambda("(mul $0 $0)"), y))
+	root := b.Map(cudalower.MustLambda("(mul $0 (rsqrt (add (div $1 64) 1e-5)))"), y, ss)
+	expr, _ := cudalower.Optimize(b.G, root)
+	plan, _ := cudalower.Compile(expr, "proj_norm", cudalower.BF16)
 
 	receipt := ProfileReceipt{
 		Device: "NVIDIA H200",

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 const defaultVerifyStageName = "eg_spec_grammar_verify_sample"
@@ -25,7 +25,7 @@ type FusedVerifySampleConfig struct {
 	// Glue configures the cross-layer boundary fusion between finalPost and
 	// head. When empty, BridgeInput defaults to "xn", LayerLPrefix to
 	// "final_", and LayerNextPrefix to "head_".
-	Glue hopper.CrossLayerGlue
+	Glue cudalower.CrossLayerGlue
 
 	// BridgeInput overrides Glue.BridgeInput when non-empty.
 	BridgeInput string
@@ -83,14 +83,14 @@ type VerifySampleResult struct {
 // plan (o_proj -> rmsnorm -> gate_up -> swiglu -> down_proj -> final_rmsnorm)
 // and lm_head projection with an in-megakernel grammar bitmask,
 // Philox-4x32-10, and speculative tree verification epilogue stage
-// (eg_spec_grammar_verify_sample_dev) synchronized via [hopper.ReadyPrelude].
+// (eg_spec_grammar_verify_sample_dev) synchronized via [cudalower.ReadyPrelude].
 type FusedVerifySampleMegakernel struct {
 	Name               string
 	Config             FusedVerifySampleConfig
-	FusedPlan          *hopper.Plan
-	BaseMegakernel     hopper.Megakernel
-	Stages             []hopper.MegaStage
-	LogitsTensor       hopper.Tensor
+	FusedPlan          *cudalower.Plan
+	BaseMegakernel     cudalower.Megakernel
+	Stages             []cudalower.MegaStage
+	LogitsTensor       cudalower.Tensor
 	DraftNodes         int
 	VocabSize          int
 	BitmaskWords       int
@@ -103,12 +103,12 @@ type FusedVerifySampleMegakernel struct {
 }
 
 // BuildFinalHeadVerifySampleMegakernel fuses finalPost and head via
-// [hopper.BuildCrossLayerMegakernel] and appends an in-megakernel grammar
+// [cudalower.BuildCrossLayerMegakernel] and appends an in-megakernel grammar
 // bitmask + Philox-4x32-10 + speculative tree verification epilogue stage
 // (eg_spec_grammar_verify_sample_dev) that waits on the lm_head stage via
 // eg_ready_wait and writes accepted_tokens, num_accepted, and next_bonus_token
 // directly to device memory.
-func BuildFinalHeadVerifySampleMegakernel(finalPost, head *hopper.Plan, cfg FusedVerifySampleConfig) (*FusedVerifySampleMegakernel, error) {
+func BuildFinalHeadVerifySampleMegakernel(finalPost, head *cudalower.Plan, cfg FusedVerifySampleConfig) (*FusedVerifySampleMegakernel, error) {
 	if finalPost == nil || len(finalPost.Kernels) == 0 {
 		return nil, fmt.Errorf("fused verify sample megakernel: empty finalPost plan")
 	}
@@ -119,7 +119,7 @@ func BuildFinalHeadVerifySampleMegakernel(finalPost, head *hopper.Plan, cfg Fuse
 		return nil, fmt.Errorf("fused verify sample megakernel: head output %q shape %v needs at least 2 dims [M, V]",
 			head.Output.Name, head.Output.Shape)
 	}
-	if head.Output.DType != hopper.F32 && head.Output.DType != hopper.BF16 {
+	if head.Output.DType != cudalower.F32 && head.Output.DType != cudalower.BF16 {
 		return nil, fmt.Errorf("fused verify sample megakernel: unsupported head output dtype %v (want f32 or bf16)",
 			head.Output.DType)
 	}
@@ -179,7 +179,7 @@ func BuildFinalHeadVerifySampleMegakernel(finalPost, head *hopper.Plan, cfg Fuse
 		}
 	}
 
-	fusedPlan, baseMega, err := hopper.BuildCrossLayerMegakernel(finalPost, head, glue)
+	fusedPlan, baseMega, err := cudalower.BuildCrossLayerMegakernel(finalPost, head, glue)
 	if err != nil {
 		return nil, fmt.Errorf("fused verify sample megakernel: %w", err)
 	}
@@ -203,16 +203,16 @@ func BuildFinalHeadVerifySampleMegakernel(finalPost, head *hopper.Plan, cfg Fuse
 
 	headIdx := len(baseMega.Stages) - 1
 	headSlot := headIdx
-	stages := make([]hopper.MegaStage, len(baseMega.Stages)+1)
+	stages := make([]cudalower.MegaStage, len(baseMega.Stages)+1)
 	copy(stages, baseMega.Stages)
 
 	// Wire lm_head stage to publish its logits tensor on ready[headSlot].
 	stages[headIdx].SignalSlot = headSlot
-	stages[headIdx].Outputs = []hopper.Tensor{fusedPlan.Output}
+	stages[headIdx].Outputs = []cudalower.Tensor{fusedPlan.Output}
 
 	headEndBlock := stages[headIdx].BlockBase + stages[headIdx].Blocks
 	verifyIdx := len(baseMega.Stages)
-	stages[verifyIdx] = hopper.MegaStage{
+	stages[verifyIdx] = cudalower.MegaStage{
 		Name:       verifyStageName,
 		Grid:       [3]int{1, 1, 1},
 		Threads:    256,
@@ -311,10 +311,10 @@ func (m *FusedVerifySampleMegakernel) StageFileLabels() map[string]string {
 	return labels
 }
 
-// StageAttributionMap returns the 1-based #line span ([hopper.StageLineSpan])
+// StageAttributionMap returns the 1-based #line span ([cudalower.StageLineSpan])
 // for each stage of m in the translation unit emitted by [FusedVerifySampleMegakernel.LineInfoSource],
 // keyed by stage name.
-func (m *FusedVerifySampleMegakernel) StageAttributionMap() map[string]hopper.StageLineSpan {
+func (m *FusedVerifySampleMegakernel) StageAttributionMap() map[string]cudalower.StageLineSpan {
 	if m == nil {
 		return nil
 	}
@@ -322,7 +322,7 @@ func (m *FusedVerifySampleMegakernel) StageAttributionMap() map[string]hopper.St
 	if err != nil {
 		return nil
 	}
-	out := make(map[string]hopper.StageLineSpan, len(spans))
+	out := make(map[string]cudalower.StageLineSpan, len(spans))
 	for _, sp := range spans {
 		out[sp.StageName] = sp
 	}
@@ -375,7 +375,7 @@ func (m *FusedVerifySampleMegakernel) params() []string {
 func (m *FusedVerifySampleMegakernel) verifyStageDeviceFunc() string {
 	logitsCType := m.LogitsTensor.DType.CType()
 	readLogit := "logits[(size_t)m * V + v]"
-	if m.LogitsTensor.DType == hopper.BF16 {
+	if m.LogitsTensor.DType == cudalower.BF16 {
 		readLogit = "eg_bf16_to_f32(logits[(size_t)m * V + v])"
 	}
 
@@ -626,13 +626,13 @@ func (m *FusedVerifySampleMegakernel) verifyStageDeviceFunc() string {
 	return b.String()
 }
 
-func (m *FusedVerifySampleMegakernel) cudaSource(lineInfo bool) (string, []hopper.StageLineSpan, error) {
+func (m *FusedVerifySampleMegakernel) cudaSource(lineInfo bool) (string, []cudalower.StageLineSpan, error) {
 	if m == nil || len(m.Stages) < 2 {
 		return "", nil, fmt.Errorf("fused verify sample megakernel: uninitialized megakernel")
 	}
 	var (
 		baseSrc   string
-		baseSpans []hopper.StageLineSpan
+		baseSpans []cudalower.StageLineSpan
 		err       error
 	)
 	if lineInfo {
@@ -668,16 +668,16 @@ func (m *FusedVerifySampleMegakernel) cudaSource(lineInfo bool) (string, []hoppe
 	verifyBody := verifyFn[commentIdx+1:]
 
 	b.WriteString(verifyComment)
-	var spans []hopper.StageLineSpan
+	var spans []cudalower.StageLineSpan
 	if lineInfo {
-		spans = make([]hopper.StageLineSpan, len(baseSpans)+1)
+		spans = make([]cudalower.StageLineSpan, len(baseSpans)+1)
 		copy(spans, baseSpans)
 		file := m.VerifyStageName + ".cu"
 		fmt.Fprintf(&b, "#line 1 %q\n", file)
 		startLine := 1 + strings.Count(b.String(), "\n")
 		b.WriteString(verifyBody)
 		endLine := startLine + strings.Count(strings.TrimSuffix(verifyBody, "\n"), "\n")
-		spans[len(baseSpans)] = hopper.StageLineSpan{
+		spans[len(baseSpans)] = cudalower.StageLineSpan{
 			StageIndex: m.VerifyStageIndex,
 			StageName:  m.VerifyStageName,
 			File:       file,
@@ -753,8 +753,8 @@ func (m *FusedVerifySampleMegakernel) cudaSource(lineInfo bool) (string, []hoppe
 	return b.String(), spans, nil
 }
 
-// CUDA returns the fused megakernel device source (with [hopper.ReadyPrelude],
-// without [hopper.Prelude]).
+// CUDA returns the fused megakernel device source (with [cudalower.ReadyPrelude],
+// without [cudalower.Prelude]).
 func (m *FusedVerifySampleMegakernel) CUDA() (string, error) {
 	src, _, err := m.cudaSource(false)
 	return src, err
@@ -763,8 +763,8 @@ func (m *FusedVerifySampleMegakernel) CUDA() (string, error) {
 // LineInfoCUDA returns the fused megakernel device source annotated with
 // synthetic #line directives for every stage (including
 // eg_spec_grammar_verify_sample_dev) and the megakernel entry, along with the
-// 1-based [hopper.StageLineSpan] slice.
-func (m *FusedVerifySampleMegakernel) LineInfoCUDA() (string, []hopper.StageLineSpan, error) {
+// 1-based [cudalower.StageLineSpan] slice.
+func (m *FusedVerifySampleMegakernel) LineInfoCUDA() (string, []cudalower.StageLineSpan, error) {
 	return m.cudaSource(true)
 }
 
@@ -797,8 +797,8 @@ func (m *FusedVerifySampleMegakernel) Launcher() (string, error) {
 	return b.String(), nil
 }
 
-// Source returns a complete translation unit with [hopper.Prelude],
-// [hopper.ReadyPrelude], all stage device functions including
+// Source returns a complete translation unit with [cudalower.Prelude],
+// [cudalower.ReadyPrelude], all stage device functions including
 // eg_spec_grammar_verify_sample_dev, the persistent megakernel entry, and its
 // host launchers.
 func (m *FusedVerifySampleMegakernel) Source() (string, error) {
@@ -810,14 +810,14 @@ func (m *FusedVerifySampleMegakernel) Source() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return hopper.Prelude + "\n" + src + "\n" + l, nil
+	return cudalower.Prelude + "\n" + src + "\n" + l, nil
 }
 
-// LineInfoSource returns a complete translation unit with [hopper.Prelude],
-// [hopper.ReadyPrelude], #line-annotated stage device functions (including
+// LineInfoSource returns a complete translation unit with [cudalower.Prelude],
+// [cudalower.ReadyPrelude], #line-annotated stage device functions (including
 // eg_spec_grammar_verify_sample_dev) and megakernel entry, and host launchers,
-// along with the shifted 1-based [hopper.StageLineSpan] slice.
-func (m *FusedVerifySampleMegakernel) LineInfoSource() (string, []hopper.StageLineSpan, error) {
+// along with the shifted 1-based [cudalower.StageLineSpan] slice.
+func (m *FusedVerifySampleMegakernel) LineInfoSource() (string, []cudalower.StageLineSpan, error) {
 	src, spans, err := m.LineInfoCUDA()
 	if err != nil {
 		return "", nil, err
@@ -826,12 +826,12 @@ func (m *FusedVerifySampleMegakernel) LineInfoSource() (string, []hopper.StageLi
 	if err != nil {
 		return "", nil, err
 	}
-	shift := strings.Count(hopper.Prelude, "\n") + 1
+	shift := strings.Count(cudalower.Prelude, "\n") + 1
 	for i := range spans {
 		spans[i].StartLine += shift
 		spans[i].EndLine += shift
 	}
-	return hopper.Prelude + "\n" + src + "\n" + l, spans, nil
+	return cudalower.Prelude + "\n" + src + "\n" + l, spans, nil
 }
 
 // EvalFinalHeadVerifySample is the deterministic CPU reference evaluator for

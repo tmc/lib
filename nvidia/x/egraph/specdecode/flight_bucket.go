@@ -13,7 +13,7 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cudahotswap"
 	"github.com/tmc/lib/nvidia/x/cudashape"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // BucketRegime identifies the execution schedule regime for a dynamic M bucket.
@@ -26,7 +26,7 @@ const (
 
 	// RegimeMTPTreeVerify targets medium-to-high acceptance speculative tree
 	// verification (M = 4..8) using [DraftTreeTopology] ancestor masks and
-	// [hopper.MTPPagedAttention].
+	// [cudalower.MTPPagedAttention].
 	RegimeMTPTreeVerify BucketRegime = "mtp_tree_verify"
 
 	// RegimeTilePrefill targets large effective token batches (M >= 16, where
@@ -79,7 +79,7 @@ type BucketSpec struct {
 	DraftDepth        int
 	DraftBranchFactor int
 	Topology          *DraftTreeTopology
-	MTPAttention      *hopper.MTPPagedAttention
+	MTPAttention      *cudalower.MTPPagedAttention
 	Candidate         Candidate
 }
 
@@ -301,7 +301,7 @@ func normalizeBucketSpec(b BucketSpec, defaultEntry string) (BucketSpec, error) 
 	}
 	if b.MTPAttention == nil && (b.Regime == RegimeMTPTreeVerify || b.Regime == RegimeTilePrefill) {
 		wgmma := qTokens >= 2
-		attn := &hopper.MTPPagedAttention{
+		attn := &cudalower.MTPPagedAttention{
 			Name:          fmt.Sprintf("mtp_paged_attn_m%d", b.BucketM),
 			NumHeads:      32,
 			KVHeads:       8,
@@ -803,7 +803,7 @@ func (c *AdaptiveBucketController) Step(ctx context.Context, batchSize, draftedT
 }
 
 // RecommendBucket computes the recommended [BucketSpec] (including its
-// [BucketRegime], [DraftTreeTopology], [hopper.MTPPagedAttention], and 3D
+// [BucketRegime], [DraftTreeTopology], [cudalower.MTPPagedAttention], and 3D
 // launch geometry) for batchSize active sequences and the current
 // acceptance-rate EMA.
 func (c *AdaptiveBucketController) RecommendBucket(batchSize int) BucketSpec {

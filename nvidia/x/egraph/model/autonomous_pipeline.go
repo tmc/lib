@@ -16,14 +16,14 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
 	"github.com/tmc/lib/nvidia/x/egraph"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/qualify"
 	"github.com/tmc/lib/nvidia/x/egraph/specdecode"
 )
 
 // AutonomousPipelineConfig configures the turnkey end-to-end
 // [RunAutonomousFlightPipeline] connecting [autotune.VerifiedPGOCache],
-// [qualify.ExtractStructuralPlanBeam], [hopper.BuildCrossLayerMegakernel],
+// [qualify.ExtractStructuralPlanBeam], [cudalower.BuildCrossLayerMegakernel],
 // [qualify.RefinePlanByPTXASLoop], [qualify.SelectStructuralBeamWithHoldout],
 // [specdecode.AdaptiveBucketController], and [cudahotswap.Service].
 type AutonomousPipelineConfig struct {
@@ -47,7 +47,7 @@ type AutonomousPipelineConfig struct {
 	DisableFormalBarrierCheck bool
 	SASSAnalyzer              qualify.SASSAnalyzer
 	L2CapacityBytes           int64
-	WarpSpecConfig            *hopper.WarpSpecializedConfig
+	WarpSpecConfig            *cudalower.WarpSpecializedConfig
 	Telemetry                 *autotune.FlightTelemetryRecorder
 }
 
@@ -57,9 +57,9 @@ type AutonomousPipelineConfig struct {
 // observations, and the compiled winning cubin binary for
 // [RunAutonomousFlightPipeline].
 type AutonomousEvalRequest struct {
-	CrossLayerPost       *hopper.Plan
-	CrossLayerNextAttnIn *hopper.Plan
-	CrossLayerGlue       hopper.CrossLayerGlue
+	CrossLayerPost       *cudalower.Plan
+	CrossLayerNextAttnIn *cudalower.Plan
+	CrossLayerGlue       cudalower.CrossLayerGlue
 	Candidates           []qualify.StructuralBeamCandidate
 
 	PCBatch            cuptipcsampling.Batch
@@ -98,10 +98,10 @@ type AutonomousPipelineResult struct {
 	BarrierReports       []*qualify.FormalBarrierReport
 	SurrogateRankOrder   []int
 	SurrogateScores      []float64
-	CrossLayerPlan       *hopper.Plan
-	CrossLayerMegakernel *hopper.Megakernel
-	L2Persistence        *hopper.L2PersistencePlan
-	WarpSpecialized      *hopper.WarpSpecializedMegakernel
+	CrossLayerPlan       *cudalower.Plan
+	CrossLayerMegakernel *cudalower.Megakernel
+	L2Persistence        *cudalower.L2PersistencePlan
+	WarpSpecialized      *cudalower.WarpSpecializedMegakernel
 	StageProfiles        []StageProfile
 	Winner               *qualify.StructuralBeamWinner
 	PromotedVersion      string
@@ -119,22 +119,22 @@ type AutonomousPipelineResult struct {
 }
 
 // AutonomousStackResult reports the full N-layer decoder stack cross-layer
-// fusion and arena packing outcome ([hopper.CrossLayerStack]) alongside the
+// fusion and arena packing outcome ([cudalower.CrossLayerStack]) alongside the
 // autonomous flight pipeline execution result ([AutonomousPipelineResult]).
 type AutonomousStackResult struct {
-	Stack         *hopper.CrossLayerStack
+	Stack         *cudalower.CrossLayerStack
 	Flight        *AutonomousPipelineResult
-	L2Persistence *hopper.L2PersistencePlan
+	L2Persistence *cudalower.L2PersistencePlan
 }
 
 // RunAutonomousStackPipeline fuses an N-layer decoder stack via
-// [hopper.FuseDecoderLayerStack], populates default cross-layer boundary plans
+// [cudalower.FuseDecoderLayerStack], populates default cross-layer boundary plans
 // on req when not already specified, and runs [RunAutonomousFlightPipeline].
 func RunAutonomousStackPipeline(
 	ctx context.Context,
 	cfg AutonomousPipelineConfig,
-	stackCfg hopper.CrossLayerStackConfig,
-	layers []hopper.DecoderLayerPlans,
+	stackCfg cudalower.CrossLayerStackConfig,
+	layers []cudalower.DecoderLayerPlans,
 	req AutonomousEvalRequest,
 ) (*AutonomousStackResult, error) {
 	if ctx == nil {
@@ -143,13 +143,13 @@ func RunAutonomousStackPipeline(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	stack, err := hopper.FuseDecoderLayerStack(layers, stackCfg)
+	stack, err := cudalower.FuseDecoderLayerStack(layers, stackCfg)
 	if err != nil {
 		return nil, fmt.Errorf("autonomous stack pipeline fuse stack: %w", err)
 	}
-	var stackL2 *hopper.L2PersistencePlan
+	var stackL2 *cudalower.L2PersistencePlan
 	if cfg.L2CapacityBytes > 0 {
-		stackL2, err = hopper.PlanL2Persistence(stack, cfg.L2CapacityBytes)
+		stackL2, err = cudalower.PlanL2Persistence(stack, cfg.L2CapacityBytes)
 		if err != nil {
 			return &AutonomousStackResult{Stack: stack}, fmt.Errorf("autonomous stack pipeline l2 persistence: %w", err)
 		}
@@ -157,7 +157,7 @@ func RunAutonomousStackPipeline(
 	if len(layers) >= 2 && req.CrossLayerPost == nil && req.CrossLayerNextAttnIn == nil {
 		req.CrossLayerPost = layers[0].Post
 		req.CrossLayerNextAttnIn = layers[1].AttnIn
-		if req.CrossLayerGlue == (hopper.CrossLayerGlue{}) {
+		if req.CrossLayerGlue == (cudalower.CrossLayerGlue{}) {
 			prefix := strings.TrimSpace(stackCfg.NamePrefix)
 			if prefix == "" {
 				prefix = "cross"
@@ -175,7 +175,7 @@ func RunAutonomousStackPipeline(
 				l0Idx = 0
 				l1Idx = 1
 			}
-			req.CrossLayerGlue = hopper.CrossLayerGlue{
+			req.CrossLayerGlue = cudalower.CrossLayerGlue{
 				Name:               fmt.Sprintf("%s_l%d_l%d", prefix, l0Idx, l1Idx),
 				LayerLPrefix:       fmt.Sprintf("l%d_", l0Idx),
 				LayerNextPrefix:    fmt.Sprintf("l%d_", l1Idx),
@@ -185,7 +185,7 @@ func RunAutonomousStackPipeline(
 		}
 	}
 	if req.Baseline == nil && len(layers) > 0 && layers[0].Post != nil {
-		costCfg := hopper.CostConfig{
+		costCfg := cudalower.CostConfig{
 			Device: cfg.Device,
 			SMs:    cfg.DeviceSMs,
 		}
@@ -221,7 +221,7 @@ func RunAutonomousStackPipeline(
 	if strings.TrimSpace(planName) == "" {
 		planName = "autonomous_stack_plan"
 	}
-	outDType := hopper.BF16
+	outDType := cudalower.BF16
 	if len(stack.CrossBoundaries) > 0 && stack.CrossBoundaries[0] != nil && stack.CrossBoundaries[0].Output.DType != 0 {
 		outDType = stack.CrossBoundaries[0].Output.DType
 	} else if stack.FinalPost != nil && stack.FinalPost.Output.DType != 0 {
@@ -293,7 +293,7 @@ func (r *AutonomousPipelineResult) RestorePrevious(ctx context.Context) (cudahot
 //  2. Structural Beam + Optional Cross-Layer Megakernel + Zero-GPU ptxas Cure:
 //     Extracts up to cfg.BeamWidth structural candidates via
 //     [qualify.ExtractStructuralPlanBeam], optionally fuses req.CrossLayerPost
-//     and req.CrossLayerNextAttnIn via [hopper.BuildCrossLayerMegakernel], and
+//     and req.CrossLayerNextAttnIn via [cudalower.BuildCrossLayerMegakernel], and
 //     refines each candidate with [qualify.RefinePlanByPTXASLoop] when
 //     cfg.PTXASCompiler is non-nil.
 //  3. PC Attribution + Profile Expansion + Holdout Tournament: When req.PCBatch
@@ -311,7 +311,7 @@ func RunAutonomousFlightPipeline(
 	g *egraph.EGraph,
 	root egraph.Id,
 	name string,
-	out hopper.DType,
+	out cudalower.DType,
 	cfg AutonomousPipelineConfig,
 	req AutonomousEvalRequest,
 ) (*AutonomousPipelineResult, error) {
@@ -325,7 +325,7 @@ func RunAutonomousFlightPipeline(
 		name = "autonomous_plan"
 	}
 	if out == 0 {
-		out = hopper.BF16
+		out = cudalower.BF16
 	}
 	kernelName := resolveAutonomousKernelName(name, cfg, req)
 	postCheck := req.PostSwapCheck
@@ -392,7 +392,7 @@ func RunAutonomousFlightPipeline(
 	if beamWidth <= 0 {
 		beamWidth = 4
 	}
-	costCfg := hopper.CostConfig{
+	costCfg := cudalower.CostConfig{
 		Device: cfg.Device,
 		SMs:    cfg.DeviceSMs,
 	}
@@ -448,7 +448,7 @@ func RunAutonomousFlightPipeline(
 	}
 
 	if req.CrossLayerPost != nil && req.CrossLayerNextAttnIn != nil {
-		fusedPlan, crossMega, err := hopper.BuildCrossLayerMegakernel(req.CrossLayerPost, req.CrossLayerNextAttnIn, req.CrossLayerGlue)
+		fusedPlan, crossMega, err := cudalower.BuildCrossLayerMegakernel(req.CrossLayerPost, req.CrossLayerNextAttnIn, req.CrossLayerGlue)
 		if err != nil {
 			return nil, fmt.Errorf("autonomous flight pipeline cross-layer fuse: %w", err)
 		}
@@ -537,8 +537,8 @@ func RunAutonomousFlightPipeline(
 
 	// Keep pre-refinement megakernel snapshots so PC attribution line spans
 	// match even if ptxas refinement alters emitted line numbers.
-	preRefineMegas := make([]*hopper.Megakernel, 0, len(beam))
-	preRefinePlans := make([]*hopper.Plan, 0, len(beam))
+	preRefineMegas := make([]*cudalower.Megakernel, 0, len(beam))
+	preRefinePlans := make([]*cudalower.Plan, 0, len(beam))
 	for _, c := range beam {
 		if c.Megakernel != nil && c.Plan != nil {
 			mc := *c.Megakernel
@@ -685,7 +685,7 @@ func RunAutonomousFlightPipeline(
 	res.BeamCandidates = slices.Clone(beam)
 
 	if cfg.FleetSurrogate != nil {
-		candPlans := make([]*hopper.Plan, 0, len(beam))
+		candPlans := make([]*cudalower.Plan, 0, len(beam))
 		for _, c := range beam {
 			if c.Plan != nil && len(c.Plan.Kernels) > 0 {
 				candPlans = append(candPlans, c.Plan)
@@ -742,7 +742,7 @@ func RunAutonomousFlightPipeline(
 			winPlan = res.CrossLayerPlan
 		}
 		if winPlan != nil && len(winPlan.Kernels) > 0 {
-			l2Plan, l2Err := hopper.PlanL2PersistenceForPlan(winPlan, cfg.L2CapacityBytes)
+			l2Plan, l2Err := cudalower.PlanL2PersistenceForPlan(winPlan, cfg.L2CapacityBytes)
 			if l2Err != nil {
 				return res, fmt.Errorf("autonomous flight pipeline l2 persistence: %w", l2Err)
 			}
@@ -763,7 +763,7 @@ func RunAutonomousFlightPipeline(
 		if winMega != nil {
 			megaCopy := *winMega
 			megaCopy.Name = sanitizeCIdentifier(megaCopy.Name)
-			wsMega, wsErr := hopper.BuildWarpSpecializedMegakernel(&megaCopy, *cfg.WarpSpecConfig)
+			wsMega, wsErr := cudalower.BuildWarpSpecializedMegakernel(&megaCopy, *cfg.WarpSpecConfig)
 			if wsErr != nil {
 				return res, fmt.Errorf("autonomous flight pipeline warp-specialized megakernel: %w", wsErr)
 			}
@@ -1107,9 +1107,9 @@ func pushWinnerHotSwap(
 	return priorState, selectedState, pushRes, nil
 }
 
-func rebuildPlanMegakernel(plan *hopper.Plan, megaName string) (*hopper.Plan, hopper.Megakernel, bool) {
+func rebuildPlanMegakernel(plan *cudalower.Plan, megaName string) (*cudalower.Plan, cudalower.Megakernel, bool) {
 	if plan == nil || len(plan.Kernels) == 0 {
-		return nil, hopper.Megakernel{}, false
+		return nil, cudalower.Megakernel{}, false
 	}
 	if mega, err := plan.Megakernel(megaName); err == nil {
 		return cloneHopperPlan(plan), mega, true
@@ -1133,22 +1133,22 @@ func rebuildPlanMegakernel(plan *hopper.Plan, megaName string) (*hopper.Plan, ho
 	}
 	mega, err := compat.Megakernel(megaName)
 	if err != nil {
-		return nil, hopper.Megakernel{}, false
+		return nil, cudalower.Megakernel{}, false
 	}
 	return compat, mega, true
 }
 
 func resolveAttributionMegakernel(
 	beam []qualify.StructuralBeamCandidate,
-	crossPlan *hopper.Plan,
-	crossMega *hopper.Megakernel,
-	prePlans []*hopper.Plan,
-	preMegas []*hopper.Megakernel,
+	crossPlan *cudalower.Plan,
+	crossMega *cudalower.Megakernel,
+	prePlans []*cudalower.Plan,
+	preMegas []*cudalower.Megakernel,
 	lineToPC map[int][2]uint64,
-) (*hopper.Plan, hopper.Megakernel, *StageAttributionMap, error) {
+) (*cudalower.Plan, cudalower.Megakernel, *StageAttributionMap, error) {
 	type pair struct {
-		plan *hopper.Plan
-		mega hopper.Megakernel
+		plan *cudalower.Plan
+		mega cudalower.Megakernel
 	}
 	var trials []pair
 	if crossPlan != nil && crossMega != nil {
@@ -1173,8 +1173,8 @@ func resolveAttributionMegakernel(
 	}
 
 	var (
-		bestPlan *hopper.Plan
-		bestMega hopper.Megakernel
+		bestPlan *cudalower.Plan
+		bestMega cudalower.Megakernel
 		bestMap  *StageAttributionMap
 		lastErr  error
 	)
@@ -1198,9 +1198,9 @@ func resolveAttributionMegakernel(
 	}
 	if bestMap == nil {
 		if lastErr != nil {
-			return nil, hopper.Megakernel{}, nil, lastErr
+			return nil, cudalower.Megakernel{}, nil, lastErr
 		}
-		return nil, hopper.Megakernel{}, nil, errors.New("no megakernel candidate matched lineToPC")
+		return nil, cudalower.Megakernel{}, nil, errors.New("no megakernel candidate matched lineToPC")
 	}
 	return bestPlan, bestMega, bestMap, nil
 }
@@ -1251,7 +1251,7 @@ func buildBeamStallMap(profiles []StageProfile, beam []qualify.StructuralBeamCan
 	return stalls
 }
 
-func planKernelStepName(k hopper.PlanKernel) string {
+func planKernelStepName(k cudalower.PlanKernel) string {
 	switch {
 	case k.GEMM != nil:
 		return k.GEMM.Name

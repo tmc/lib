@@ -12,7 +12,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 func TestCompileLayerSchedules(t *testing.T) {
@@ -57,7 +57,7 @@ func TestCompileLayerSchedules(t *testing.T) {
 			if k.Attention != nil && k.Attention.Gate && k.Attention.Swizzle {
 				sawGatedAttn = true
 			}
-			if k.Tile != nil && k.Tile.Weight == hopper.WeightNVFP4 {
+			if k.Tile != nil && k.Tile.Weight == cudalower.WeightNVFP4 {
 				if k.Tile.WGMMA && k.Tile.Repacked && k.Tile.DequantWords == 2 && !k.Tile.BlackwellFP4 {
 					sawWGMMADequant = true
 				}
@@ -101,13 +101,13 @@ func TestCompileLayerSchedules(t *testing.T) {
 			sawTileBlackwellFP4   bool
 		)
 		for _, k := range clGB10.Plan.Kernels {
-			if k.GEMM != nil && k.GEMM.Weight == hopper.WeightNVFP4 {
+			if k.GEMM != nil && k.GEMM.Weight == cudalower.WeightNVFP4 {
 				if !k.GEMM.BlackwellFP4 {
 					t.Errorf("GB10 SkinnyGEMM %s: BlackwellFP4 = false, want true", k.GEMM.Name)
 				}
 				sawSkinnyBlackwellFP4 = true
 			}
-			if k.Tile != nil && k.Tile.Weight == hopper.WeightNVFP4 {
+			if k.Tile != nil && k.Tile.Weight == cudalower.WeightNVFP4 {
 				if !k.Tile.BlackwellFP4 || k.Tile.WGMMA {
 					t.Errorf("GB10 TileGEMM %s: BlackwellFP4=%v WGMMA=%v, want true, false",
 						k.Tile.Name, k.Tile.BlackwellFP4, k.Tile.WGMMA)
@@ -212,7 +212,7 @@ func TestCompileLayerDenseEmulated(t *testing.T) {
 
 	// Construct deterministic inputs for all layer tensors.
 	r := rand.New(rand.NewPCG(501, 502))
-	env := make(map[string]hopper.Value)
+	env := make(map[string]cudalower.Value)
 	for _, in := range cl.Plan.Inputs {
 		switch in.Name {
 		case "k_cache", "v_cache":
@@ -221,25 +221,25 @@ func TestCompileLayerDenseEmulated(t *testing.T) {
 				v := float32(r.NormFloat64() * 0.25)
 				data[i] = float64(cudadtype.E4M3bits(v))
 			}
-			env[in.Name] = hopper.Value{Shape: in.Shape, Data: data}
+			env[in.Name] = cudalower.Value{Shape: in.Shape, Data: data}
 		case "page_table":
 			maxPages := in.Shape[1]
 			data := make([]float64, M*maxPages)
 			for i := range data {
 				data[i] = float64(i)
 			}
-			env[in.Name] = hopper.Value{Shape: in.Shape, Data: data}
+			env[in.Name] = cudalower.Value{Shape: in.Shape, Data: data}
 		case "seqlens":
-			env[in.Name] = hopper.Value{Shape: in.Shape, Data: []float64{24, 19}}
+			env[in.Name] = cudalower.Value{Shape: in.Shape, Data: []float64{24, 19}}
 		case "k_scale", "v_scale":
-			env[in.Name] = hopper.Value{Shape: in.Shape, Data: []float64{0.125}}
+			env[in.Name] = cudalower.Value{Shape: in.Shape, Data: []float64{0.125}}
 		default:
 			data := make([]float64, tensorSize(in.Shape))
 			for i := range data {
 				v := float32(r.NormFloat64() * 0.2)
 				data[i] = float64(in.DType.Round(v))
 			}
-			env[in.Name] = hopper.Value{Shape: in.Shape, Data: data}
+			env[in.Name] = cudalower.Value{Shape: in.Shape, Data: data}
 		}
 	}
 
@@ -248,7 +248,7 @@ func TestCompileLayerDenseEmulated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prog.Eval: %v", err)
 	}
-	wantEval := roundAll(hopper.BF16, evalVal.Data)
+	wantEval := roundAll(cudalower.BF16, evalVal.Data)
 
 	// 2. Evaluate via standalone Go reference function.
 	wantRef := denseLayerGoReference(t, cfg, M, env)
@@ -280,13 +280,13 @@ func TestCompileLayerDenseEmulated(t *testing.T) {
 	}
 }
 
-func denseLayerGoReference(t *testing.T, cfg ArchConfig, batchM int, env map[string]hopper.Value) []float64 {
+func denseLayerGoReference(t *testing.T, cfg ArchConfig, batchM int, env map[string]cudalower.Value) []float64 {
 	t.Helper()
 	H := cfg.HiddenSize
 	I := cfg.IntermediateSize
 	hq := cfg.NumAttentionHeads
 	hkv := cfg.NumKeyValueHeads
-	qDim := hq * hopper.HeadDim
+	qDim := hq * cudalower.HeadDim
 	eps := float64(cfg.RMSNormEps)
 
 	rmsNormRef := func(x []float64, w []float64, rows, cols int) []float64 {
@@ -300,7 +300,7 @@ func denseLayerGoReference(t *testing.T, cfg ArchConfig, batchM int, env map[str
 			inv := float64(1.0 / float32(math.Sqrt(ss/float64(cols)+eps)))
 			for c := range cols {
 				val := float32(x[r*cols+c]) * float32(inv) * float32(w[c])
-				out[r*cols+c] = float64(hopper.BF16.Round(val))
+				out[r*cols+c] = float64(cudalower.BF16.Round(val))
 			}
 		}
 		return out
@@ -312,7 +312,7 @@ func denseLayerGoReference(t *testing.T, cfg ArchConfig, batchM int, env map[str
 			for col := range n {
 				var sum float64
 				for c := range k {
-					sum += float64(hopper.BF16.Round(float32(x[r*k+c]))) * float64(hopper.BF16.Round(float32(w[col*k+c])))
+					sum += float64(cudalower.BF16.Round(float32(x[r*k+c]))) * float64(cudalower.BF16.Round(float32(w[col*k+c])))
 				}
 				out[r*n+col] = float64(float32(sum))
 			}
@@ -325,7 +325,7 @@ func denseLayerGoReference(t *testing.T, cfg ArchConfig, batchM int, env map[str
 	qRaw := matmulRef(norm1, env["wq"].Data, batchM, qDim, H)
 	qBF16 := make([]float32, len(qRaw))
 	for i, v := range qRaw {
-		qBF16[i] = hopper.BF16.Round(float32(v))
+		qBF16[i] = cudalower.BF16.Round(float32(v))
 	}
 
 	// PagedAttention reference.
@@ -347,16 +347,16 @@ func denseLayerGoReference(t *testing.T, cfg ArchConfig, batchM int, env map[str
 	for i, v := range sl {
 		sli[i] = int32(v)
 	}
-	attnCfg := hopper.PagedAttention{
+	attnCfg := cudalower.PagedAttention{
 		Name: "ref_attn",
 		Hq:   hq,
 		Hkv:  hkv,
 		QLen: 1,
 		Page: 16,
-		Q:    hopper.BF16,
-		Out:  hopper.F32,
+		Q:    cudalower.BF16,
+		Out:  cudalower.F32,
 	}
-	attnOutF64, err := attnCfg.Reference(qBF16, hopper.PagedCache{
+	attnOutF64, err := attnCfg.Reference(qBF16, cudalower.PagedCache{
 		K:         kb,
 		V:         vb,
 		PageTable: pti,
@@ -368,7 +368,7 @@ func denseLayerGoReference(t *testing.T, cfg ArchConfig, batchM int, env map[str
 	if err != nil {
 		t.Fatalf("PagedAttention.Reference: %v", err)
 	}
-	attnBF16 := roundAll(hopper.BF16, attnOutF64)
+	attnBF16 := roundAll(cudalower.BF16, attnOutF64)
 
 	// OProj + residual add.
 	oProj := matmulRef(attnBF16, env["wo"].Data, batchM, H, qDim)
@@ -380,13 +380,13 @@ func denseLayerGoReference(t *testing.T, cfg ArchConfig, batchM int, env map[str
 	// Post-attention RMSNorm + Dense MLP (GateUp -> SwiGLU -> Down).
 	norm2 := rmsNormRef(h1, env["ffn_norm_w"].Data, batchM, H)
 	gateUp := matmulRef(norm2, env["w_gate_up"].Data, batchM, 2*I, H)
-	silu := hopper.MustLambda("(mul (silu $0) $1)")
+	silu := cudalower.MustLambda("(mul (silu $0) $1)")
 	act := make([]float64, batchM*I)
 	for r := range batchM {
 		for c := range I {
 			g := float32(gateUp[r*2*I+c])
 			u := float32(gateUp[r*2*I+I+c])
-			act[r*I+c] = float64(hopper.BF16.Round(silu.Eval(g, u)))
+			act[r*I+c] = float64(cudalower.BF16.Round(silu.Eval(g, u)))
 		}
 	}
 	down := matmulRef(act, env["w_down"].Data, batchM, H, I)
@@ -441,7 +441,7 @@ func TestCompileLayerMoEEmulated(t *testing.T) {
 	}
 
 	r := rand.New(rand.NewPCG(601, 602))
-	env := make(map[string]hopper.Value)
+	env := make(map[string]cudalower.Value)
 	for _, in := range cl.Plan.Inputs {
 		switch in.Name {
 		case "k_cache", "v_cache":
@@ -450,20 +450,20 @@ func TestCompileLayerMoEEmulated(t *testing.T) {
 				v := float32(r.NormFloat64() * 0.25)
 				data[i] = float64(cudadtype.E4M3bits(v))
 			}
-			env[in.Name] = hopper.Value{Shape: in.Shape, Data: data}
+			env[in.Name] = cudalower.Value{Shape: in.Shape, Data: data}
 		case "page_table":
 			maxPages := in.Shape[1]
 			data := make([]float64, M*maxPages)
 			for i := range data {
 				data[i] = float64(i)
 			}
-			env[in.Name] = hopper.Value{Shape: in.Shape, Data: data}
+			env[in.Name] = cudalower.Value{Shape: in.Shape, Data: data}
 		case "seqlens":
-			env[in.Name] = hopper.Value{Shape: in.Shape, Data: []float64{20, 16}}
+			env[in.Name] = cudalower.Value{Shape: in.Shape, Data: []float64{20, 16}}
 		case "k_scale", "v_scale":
-			env[in.Name] = hopper.Value{Shape: in.Shape, Data: []float64{0.125}}
+			env[in.Name] = cudalower.Value{Shape: in.Shape, Data: []float64{0.125}}
 		case "local_start":
-			env[in.Name] = hopper.Value{Shape: in.Shape, Data: []float64{0}}
+			env[in.Name] = cudalower.Value{Shape: in.Shape, Data: []float64{0}}
 		case "router_logits":
 			data := make([]float64, tensorSize(in.Shape))
 			for i := range data {
@@ -474,16 +474,16 @@ func TestCompileLayerMoEEmulated(t *testing.T) {
 				data[tok*in.Shape[1]+0] = 4.0
 				data[tok*in.Shape[1]+1] = 3.5
 			}
-			env[in.Name] = hopper.Value{Shape: in.Shape, Data: data}
+			env[in.Name] = cudalower.Value{Shape: in.Shape, Data: data}
 		case "router_bias":
-			env[in.Name] = hopper.Value{Shape: in.Shape, Data: make([]float64, tensorSize(in.Shape))}
+			env[in.Name] = cudalower.Value{Shape: in.Shape, Data: make([]float64, tensorSize(in.Shape))}
 		default:
 			data := make([]float64, tensorSize(in.Shape))
 			for i := range data {
 				v := float32(r.NormFloat64() * 0.2)
 				data[i] = float64(in.DType.Round(v))
 			}
-			env[in.Name] = hopper.Value{Shape: in.Shape, Data: data}
+			env[in.Name] = cudalower.Value{Shape: in.Shape, Data: data}
 		}
 	}
 
@@ -491,7 +491,7 @@ func TestCompileLayerMoEEmulated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prog.Eval: %v", err)
 	}
-	wantEval := roundAll(hopper.BF16, evalVal.Data)
+	wantEval := roundAll(cudalower.BF16, evalVal.Data)
 
 	got := runPlan(t, cl.Plan, env)
 	if len(got) != M*H {
@@ -508,7 +508,7 @@ func TestCompileLayerMoEEmulated(t *testing.T) {
 	}
 }
 
-func roundAll(d hopper.DType, v []float64) []float64 {
+func roundAll(d cudalower.DType, v []float64) []float64 {
 	out := make([]float64, len(v))
 	for i, f := range v {
 		out[i] = float64(d.Round(float32(f)))
@@ -569,33 +569,33 @@ func bytesF32(b []byte) []float32 {
 	return v
 }
 
-func encodeTyped(dt hopper.DType, vals []float64) []byte {
+func encodeTyped(dt cudalower.DType, vals []float64) []byte {
 	switch dt {
-	case hopper.BF16:
+	case cudalower.BF16:
 		v := make([]uint16, len(vals))
 		for i, f := range vals {
 			v[i] = cudadtype.BF16bits(float32(f))
 		}
 		return u16Bytes(v)
-	case hopper.E4M3:
+	case cudalower.E4M3:
 		v := make([]byte, len(vals))
 		for i, f := range vals {
 			v[i] = cudadtype.E4M3bits(float32(f))
 		}
 		return v
-	case hopper.U8:
+	case cudalower.U8:
 		v := make([]byte, len(vals))
 		for i, f := range vals {
 			v[i] = byte(f)
 		}
 		return v
-	case hopper.I64:
+	case cudalower.I64:
 		v := make([]int64, len(vals))
 		for i, f := range vals {
 			v[i] = int64(f)
 		}
 		return i64Bytes(v)
-	case hopper.I32:
+	case cudalower.I32:
 		v := make([]int32, len(vals))
 		for i, f := range vals {
 			v[i] = int32(f)
@@ -610,14 +610,14 @@ func encodeTyped(dt hopper.DType, vals []float64) []byte {
 	}
 }
 
-func decodeTyped(dt hopper.DType, raw []byte) []float64 {
+func decodeTyped(dt cudalower.DType, raw []byte) []float64 {
 	var out []float64
 	switch dt {
-	case hopper.BF16:
+	case cudalower.BF16:
 		for _, b := range bytesU16(raw) {
 			out = append(out, float64(cudadtype.BF16frombits(b)))
 		}
-	case hopper.E4M3:
+	case cudalower.E4M3:
 		for _, b := range raw {
 			out = append(out, float64(cudadtype.E4M3frombits(b)))
 		}
@@ -629,9 +629,9 @@ func decodeTyped(dt hopper.DType, raw []byte) []float64 {
 	return out
 }
 
-func agree(t *testing.T, name string, d hopper.DType, got, want []float64) {
+func agree(t *testing.T, name string, d cudalower.DType, got, want []float64) {
 	t.Helper()
-	rel := map[hopper.DType]float64{hopper.F32: 1e-4, hopper.BF16: 1.0 / 64, hopper.E4M3: 1.0 / 4}[d]
+	rel := map[cudalower.DType]float64{cudalower.F32: 1e-4, cudalower.BF16: 1.0 / 64, cudalower.E4M3: 1.0 / 4}[d]
 	bad := 0
 	for i := range want {
 		if diff := math.Abs(got[i] - want[i]); diff > rel*math.Abs(want[i])+1e-6 || math.IsNaN(got[i]) {
@@ -646,31 +646,31 @@ func agree(t *testing.T, name string, d hopper.DType, got, want []float64) {
 	}
 }
 
-func randEnv(r *rand.Rand, ts ...hopper.Tensor) map[string]hopper.Value {
-	env := make(map[string]hopper.Value)
+func randEnv(r *rand.Rand, ts ...cudalower.Tensor) map[string]cudalower.Value {
+	env := make(map[string]cudalower.Value)
 	for _, t := range ts {
 		v := make([]float64, tensorSize(t.Shape))
 		for i := range v {
 			v[i] = float64(t.DType.Round(float32(r.NormFloat64())))
 		}
-		env[t.Name] = hopper.Value{Shape: t.Shape, Data: v}
+		env[t.Name] = cudalower.Value{Shape: t.Shape, Data: v}
 	}
 	return env
 }
 
-func attnCounterBytes(a hopper.PagedAttention, batch, splits int) int {
+func attnCounterBytes(a cudalower.PagedAttention, batch, splits int) int {
 	if a.ClusterCombine {
-		splits /= hopper.ClusterSize
+		splits /= cudalower.ClusterSize
 	}
 	const attnGroup = 8
 	ng := (splits + attnGroup - 1) / attnGroup
 	return 4 * batch * a.Hkv / max(a.KVHeadsPerBlock, 1) * (1 + ng)
 }
 
-func runPlan(t *testing.T, p *hopper.Plan, env map[string]hopper.Value) []float64 {
+func runPlan(t *testing.T, p *cudalower.Plan, env map[string]cudalower.Value) []float64 {
 	t.Helper()
 	var src strings.Builder
-	src.WriteString(hopper.Prelude)
+	src.WriteString(cudalower.Prelude)
 	seenHelpers := make(map[string]bool)
 	var launches []string
 	wsZero := make(map[string]int)
@@ -680,7 +680,7 @@ func runPlan(t *testing.T, p *hopper.Plan, env map[string]hopper.Value) []float6
 			if err != nil {
 				t.Fatal(err)
 			}
-			src.WriteString(hopper.DeduplicateCUDAHelpers(s, seenHelpers))
+			src.WriteString(cudalower.DeduplicateCUDAHelpers(s, seenHelpers))
 			grid, block, _ := k.GEMM.Grid()
 			launches = append(launches, fmt.Sprintf("eg_emu_launch(dim3(%d, %d), dim3(%d), 0, %s<%d>, %s)",
 				grid[0], grid[1], block[0], k.GEMM.Name, k.M, strings.Join(k.Args, ", ")))
@@ -691,7 +691,7 @@ func runPlan(t *testing.T, p *hopper.Plan, env map[string]hopper.Value) []float6
 			if err != nil {
 				t.Fatal(err)
 			}
-			src.WriteString(hopper.DeduplicateCUDAHelpers(s, seenHelpers))
+			src.WriteString(cudalower.DeduplicateCUDAHelpers(s, seenHelpers))
 			if k.Tile.Grouped {
 				grid, block := k.Tile.Grid(k.MaxRows, k.Experts)
 				launches = append(launches, fmt.Sprintf("eg_emu_launch(dim3(%d, %d, %d), dim3(%d), %d, %s, %d, %s)",
@@ -788,7 +788,7 @@ func runPlan(t *testing.T, p *hopper.Plan, env map[string]hopper.Value) []float6
 		if z, ok := wsZero[tmp.Name]; ok && z <= len(raw) {
 			clear(raw[:z])
 		}
-		if tmp.DType == hopper.I32 && strings.HasSuffix(tmp.Name, "_count") {
+		if tmp.DType == cudalower.I32 && strings.HasSuffix(tmp.Name, "_count") {
 			clear(raw)
 		}
 		cbufs = append(cbufs, cudahostemu.Buffer{

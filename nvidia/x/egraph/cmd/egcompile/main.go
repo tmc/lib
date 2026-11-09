@@ -29,7 +29,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/model"
 	"github.com/tmc/lib/nvidia/x/egraph/modelfacts"
 	"github.com/tmc/lib/nvidia/x/egraph/qualify"
@@ -60,13 +60,13 @@ type ptxasRefineSummary struct {
 }
 
 type crossLayerSummary struct {
-	Bucket           int                             `json:"bucket"`
-	Name             string                          `json:"name"`
-	Stages           []string                        `json:"stages"`
-	Plan             *hopper.Plan                    `json:"plan"`
-	CUDASource       string                          `json:"cuda_source"`
-	StageAttribution map[string]hopper.StageLineSpan `json:"stage_attribution"`
-	Spans            []hopper.StageLineSpan          `json:"spans,omitempty"`
+	Bucket           int                                `json:"bucket"`
+	Name             string                             `json:"name"`
+	Stages           []string                           `json:"stages"`
+	Plan             *cudalower.Plan                    `json:"plan"`
+	CUDASource       string                             `json:"cuda_source"`
+	StageAttribution map[string]cudalower.StageLineSpan `json:"stage_attribution"`
+	Spans            []cudalower.StageLineSpan          `json:"spans,omitempty"`
 }
 
 type pgoCacheEntrySummary struct {
@@ -292,7 +292,7 @@ func compileWithOptions(opts compileOptions, stdout io.Writer) error {
 			out.CrossLayer[m] = summary
 			fmt.Fprintf(&cudaExtra, "\n// Cross-layer persistent megakernel (M=%d, name=%s, stages=%s):\n",
 				m, summary.Name, strings.Join(summary.Stages, ","))
-			cudaExtra.WriteString(strings.TrimPrefix(summary.CUDASource, hopper.Prelude+"\n"))
+			cudaExtra.WriteString(strings.TrimPrefix(summary.CUDASource, cudalower.Prelude+"\n"))
 			if !strings.HasSuffix(summary.CUDASource, "\n") {
 				cudaExtra.WriteByte('\n')
 			}
@@ -337,16 +337,16 @@ func compileWithOptions(opts compileOptions, stdout io.Writer) error {
 }
 
 func extractLayerBeam(cfg model.ArchConfig, m, seqLen int, device string, beamWidth int) ([]qualify.StructuralBeamCandidate, error) {
-	costCfg, err := (hopper.CostConfig{Device: device, MaxKeys: seqLen}).Norm()
+	costCfg, err := (cudalower.CostConfig{Device: device, MaxKeys: seqLen}).Norm()
 	if err != nil {
-		costCfg = hopper.CostConfig{Device: device, MaxKeys: seqLen}
+		costCfg = cudalower.CostConfig{Device: device, MaxKeys: seqLen}
 	}
 	planName := fmt.Sprintf("layer_m%d", m)
 	prog, err := model.BuildLayerProgram(cfg, m, seqLen)
 	if err != nil {
 		return nil, err
 	}
-	cands, err := qualify.ExtractStructuralPlanBeam(prog.G, prog.Root, planName, hopper.BF16, costCfg, beamWidth)
+	cands, err := qualify.ExtractStructuralPlanBeam(prog.G, prog.Root, planName, cudalower.BF16, costCfg, beamWidth)
 	if err == nil && len(cands) > 0 {
 		return cands, nil
 	}
@@ -355,7 +355,7 @@ func extractLayerBeam(cfg model.ArchConfig, m, seqLen int, device string, beamWi
 	if m <= 16 {
 		prog32, err32 := model.BuildLayerProgram(cfg, 32, seqLen)
 		if err32 == nil {
-			if cands32, err32 := qualify.ExtractStructuralPlanBeam(prog32.G, prog32.Root, planName, hopper.BF16, costCfg, beamWidth); err32 == nil && len(cands32) > 0 {
+			if cands32, err32 := qualify.ExtractStructuralPlanBeam(prog32.G, prog32.Root, planName, cudalower.BF16, costCfg, beamWidth); err32 == nil && len(cands32) > 0 {
 				return cands32, nil
 			}
 		}
@@ -444,17 +444,17 @@ func rebuildBundleDispatcher(bundle *model.MultiBucketBundle, planSpecs []model.
 		params = append(params, t.DType.CType()+"* "+t.Name)
 		callArgs = append(callArgs, t.Name)
 	}
-	bundle.CUDASource = model.BuildMultiBucketDispatcherSource(hopper.Prelude, planSpecs, params, callArgs)
+	bundle.CUDASource = model.BuildMultiBucketDispatcherSource(cudalower.Prelude, planSpecs, params, callArgs)
 }
 
 func buildCrossLayerForBucket(cfg model.ArchConfig, m, seqLen int, device string) (*crossLayerSummary, error) {
-	costCfg, err := (hopper.CostConfig{Device: device, MaxKeys: seqLen}).Norm()
+	costCfg, err := (cudalower.CostConfig{Device: device, MaxKeys: seqLen}).Norm()
 	if err != nil {
-		costCfg = hopper.CostConfig{Device: device, MaxKeys: seqLen}
+		costCfg = cudalower.CostConfig{Device: device, MaxKeys: seqLen}
 	}
 	H := cfg.HiddenSize
-	qDim := cfg.NumAttentionHeads * hopper.HeadDim
-	kvDim := cfg.NumKeyValueHeads * hopper.HeadDim
+	qDim := cfg.NumAttentionHeads * cudalower.HeadDim
+	kvDim := cfg.NumKeyValueHeads * cudalower.HeadDim
 	inter := cfg.IntermediateSize
 	if inter <= 0 {
 		inter = max(cfg.MoEIntermediateSize, H)
@@ -465,21 +465,21 @@ func buildCrossLayerForBucket(cfg model.ArchConfig, m, seqLen int, device string
 	}
 
 	// Layer L post-attention segment: o_proj -> residual_rmsnorm -> gate_up -> down -> post_norm -> xn
-	bPost := hopper.NewBuilder()
-	attn := bPost.Input("attn", hopper.BF16, m, qDim)
-	x := bPost.Input("x", hopper.BF16, m, H)
-	wo := bPost.Input("w_o", hopper.BF16, H, qDim)
-	hid := bPost.Map(hopper.MustLambda("(add $0 $1)"), bPost.MatMul(attn, wo), x)
-	ffnNorm := bPost.Cast(hopper.BF16, bPost.RMSNorm(hid, bPost.Input("ffn_norm", hopper.BF16, H), H, eps))
-	act := bPost.SwiGLU(bPost.MatMul(ffnNorm, bPost.Input("w_gu", hopper.BF16, 2*inter, H)))
-	mlpOut := bPost.MatMul(act, bPost.Input("w_down", hopper.BF16, H, inter))
-	xnOut := bPost.ResidualRMSNorm(mlpOut, hid, bPost.Input("post_norm", hopper.BF16, H), H, eps)
+	bPost := cudalower.NewBuilder()
+	attn := bPost.Input("attn", cudalower.BF16, m, qDim)
+	x := bPost.Input("x", cudalower.BF16, m, H)
+	wo := bPost.Input("w_o", cudalower.BF16, H, qDim)
+	hid := bPost.Map(cudalower.MustLambda("(add $0 $1)"), bPost.MatMul(attn, wo), x)
+	ffnNorm := bPost.Cast(cudalower.BF16, bPost.RMSNorm(hid, bPost.Input("ffn_norm", cudalower.BF16, H), H, eps))
+	act := bPost.SwiGLU(bPost.MatMul(ffnNorm, bPost.Input("w_gu", cudalower.BF16, 2*inter, H)))
+	mlpOut := bPost.MatMul(act, bPost.Input("w_down", cudalower.BF16, H, inter))
+	xnOut := bPost.ResidualRMSNorm(mlpOut, hid, bPost.Input("post_norm", cudalower.BF16, H), H, eps)
 
-	postExpr, err := hopper.Optimize(bPost.G, xnOut)
+	postExpr, err := cudalower.Optimize(bPost.G, xnOut)
 	if err != nil {
 		return nil, fmt.Errorf("optimize post segment: %w", err)
 	}
-	post, err := hopper.CompileWithCost(postExpr, fmt.Sprintf("l0_post_m%d", m), hopper.BF16, costCfg)
+	post, err := cudalower.CompileWithCost(postExpr, fmt.Sprintf("l0_post_m%d", m), cudalower.BF16, costCfg)
 	if err != nil {
 		return nil, fmt.Errorf("compile post segment: %w", err)
 	}
@@ -505,15 +505,15 @@ func buildCrossLayerForBucket(cfg model.ArchConfig, m, seqLen int, device string
 	}
 
 	// Layer L+1 pre-attention QKV projection over bridge input "xn".
-	bNext := hopper.NewBuilder()
-	xnIn := bNext.Input("xn", hopper.BF16, m, H)
-	wqkv := bNext.Input("w_qkv", hopper.BF16, qDim+2*kvDim, H)
+	bNext := cudalower.NewBuilder()
+	xnIn := bNext.Input("xn", cudalower.BF16, m, H)
+	wqkv := bNext.Input("w_qkv", cudalower.BF16, qDim+2*kvDim, H)
 	qkv := bNext.MatMul(xnIn, wqkv)
-	nextExpr, err := hopper.Optimize(bNext.G, qkv)
+	nextExpr, err := cudalower.Optimize(bNext.G, qkv)
 	if err != nil {
 		return nil, fmt.Errorf("optimize next-layer QKV segment: %w", err)
 	}
-	nextAttnIn, err := hopper.CompileWithCost(nextExpr, fmt.Sprintf("l1_attn_in_m%d", m), hopper.F32, costCfg)
+	nextAttnIn, err := cudalower.CompileWithCost(nextExpr, fmt.Sprintf("l1_attn_in_m%d", m), cudalower.F32, costCfg)
 	if err != nil {
 		return nil, fmt.Errorf("compile next-layer QKV segment: %w", err)
 	}
@@ -522,7 +522,7 @@ func buildCrossLayerForBucket(cfg model.ArchConfig, m, seqLen int, device string
 	}
 
 	megaName := fmt.Sprintf("cross_layer_m%d_mega", m)
-	fusedPlan, mega, err := hopper.BuildCrossLayerMegakernel(post, nextAttnIn, hopper.CrossLayerGlue{
+	fusedPlan, mega, err := cudalower.BuildCrossLayerMegakernel(post, nextAttnIn, cudalower.CrossLayerGlue{
 		Name:               megaName,
 		LayerLPrefix:       "l0_",
 		LayerNextPrefix:    "l1_",
@@ -551,7 +551,7 @@ func buildCrossLayerForBucket(cfg model.ArchConfig, m, seqLen int, device string
 	}, nil
 }
 
-func setStepKernelName(k *hopper.PlanKernel, name string) {
+func setStepKernelName(k *cudalower.PlanKernel, name string) {
 	switch {
 	case k.GEMM != nil:
 		k.GEMM.Name = name

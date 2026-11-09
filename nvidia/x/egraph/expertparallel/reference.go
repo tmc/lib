@@ -5,7 +5,7 @@ import (
 	"math"
 	"sort"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // Layout is one rank's routes ordered by destination rank, as the layout
@@ -38,11 +38,11 @@ func LayoutReference(ids []int32, ranks, localExperts int) Layout {
 
 // Reference runs the plan on the CPU, rank by rank and collective by
 // collective, and returns out [Tokens, Hidden] rounded to BF16. env holds
-// [Config.Inputs] values as [hopper.Eval] reads them. Route uses
-// [hopper.RowTopK.Reference]; the expert stage is the optimized term
-// evaluated by [hopper.Eval] (float64 GEMMs); combine accumulates in FP32
+// [Config.Inputs] values as [cudalower.Eval] reads them. Route uses
+// [cudalower.RowTopK.Reference]; the expert stage is the optimized term
+// evaluated by [cudalower.Eval] (float64 GEMMs); combine accumulates in FP32
 // with fused multiply-adds in increasing expert order.
-func (p *Plan) Reference(env map[string]hopper.Value) ([]float32, error) {
+func (p *Plan) Reference(env map[string]cudalower.Value) ([]float32, error) {
 	R, S, K, L, C, H := p.Ranks, p.TokensPerRank(), p.TopK, p.LocalExperts(), p.Capacity(), p.Hidden
 	E, I := p.Experts, p.Inter
 	for _, t := range p.Inputs() {
@@ -99,7 +99,7 @@ func (p *Plan) Reference(env map[string]hopper.Value) ([]float32, error) {
 			}
 			base[d][s+1] = base[d][s] + hi - lo
 		}
-		denv := map[string]hopper.Value{
+		denv := map[string]cudalower.Value{
 			"recv_x":      {Shape: []int{C, H}, Data: recvX},
 			"recv_ids":    {Shape: []int{C, 1}, Data: recvIDs},
 			"recv_w":      {Shape: []int{C, 1}, Data: ones},
@@ -112,10 +112,10 @@ func (p *Plan) Reference(env map[string]hopper.Value) ([]float32, error) {
 		}{{"w13", 2 * I, H}, {"w2", H, I}} {
 			for _, t := range nvfp4Inputs(w.prefix, L, w.n, w.k) {
 				per := size(t.Shape) / L
-				denv[t.Name] = hopper.Value{Shape: t.Shape, Data: env[t.Name].Data[d*L*per : (d+1)*L*per]}
+				denv[t.Name] = cudalower.Value{Shape: t.Shape, Data: env[t.Name].Data[d*L*per : (d+1)*L*per]}
 			}
 		}
-		v, err := hopper.Eval(p.expertExpr, denv)
+		v, err := cudalower.Eval(p.expertExpr, denv)
 		if err != nil {
 			return nil, fmt.Errorf("expertparallel reference: expert stage rank %d: %w", d, err)
 		}
@@ -125,14 +125,14 @@ func (p *Plan) Reference(env map[string]hopper.Value) ([]float32, error) {
 	var shared []float64
 	if p.Shared != nil {
 		for r := range R {
-			senv := map[string]hopper.Value{
+			senv := map[string]cudalower.Value{
 				"x":              {Shape: []int{S, H}, Data: x[r*S*H : (r+1)*S*H]},
 				"shared_offsets": {Shape: []int{2}, Data: []float64{0, float64(S)}},
 			}
 			for _, name := range []string{"s13_q", "s13_sf", "s13_gs", "s2_q", "s2_sf", "s2_gs"} {
 				senv[name] = env[name]
 			}
-			v, err := hopper.Eval(p.sharedExpr, senv)
+			v, err := cudalower.Eval(p.sharedExpr, senv)
 			if err != nil {
 				return nil, fmt.Errorf("expertparallel reference: shared expert rank %d: %w", r, err)
 			}
@@ -166,7 +166,7 @@ func (p *Plan) Reference(env map[string]hopper.Value) ([]float32, error) {
 				if shared != nil {
 					acc += float32(shared[(r*S+t)*H+c])
 				}
-				o[c] = hopper.BF16.Round(acc)
+				o[c] = cudalower.BF16.Round(acc)
 			}
 		}
 	}

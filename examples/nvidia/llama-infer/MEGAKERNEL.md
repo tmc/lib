@@ -28,7 +28,7 @@ The GPU path has two fused decode schedules, both off by default:
 - `-fuse-decode` runs five kernels per layer from `fused_decode.cu`:
   RMSNorm+QKV+RoPE+KV store, attention, output projection+residual,
   RMSNorm+gate/up+SwiGLU, and down projection+residual (`gpu_model.go`).
-- `-egraph` runs `nvidia/x/egraph/hopper` generated kernels; `-egraph-mega`
+- `-egraph` runs `nvidia/x/egraph/cudalower` generated kernels; `-egraph-mega`
   launches each generated plan as one persistent megakernel, and
   `-egraph-cross-layer` fuses a layer's post plan with the next layer's
   attention-input plan (`egraph_crosslayer.go`).

@@ -43,7 +43,7 @@
 // test, refusing a baseline measured against a different ceiling.
 //
 // In-kernel trace calibration: [InstrumentMegakernelWithIKET] instruments a
-// persistent [hopper.Megakernel] with [iket.Header] probes and an inter-stage
+// persistent [cudalower.Megakernel] with [iket.Header] probes and an inter-stage
 // [iket.DAG]; [QualifyCandidateIKETTrace] and [FilterCandidatesByIKETDAG]
 // reject candidates whose [iket.Trace] violates producer-consumer barrier
 // order ([ErrIKETDAGViolation]); and [BuildMegakernelRegionBindings] and

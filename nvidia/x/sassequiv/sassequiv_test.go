@@ -11,7 +11,7 @@ import (
 )
 
 // The testdata listings are cuobjdump -sass output, with encodings
-// removed, of kernels hopper's generator emits (its testdata/golden),
+// removed, of kernels cudalower's generator emits (its testdata/golden),
 // compiled by nvcc 13.4 for sm_90a. corpus names whole listings;
 // NAME.rN.sass is one function of a listing compiled at -maxrregcount N.
 var corpus = []string{"rms_norm_gate", "v_store", "q_norm_rope", "k_norm_rope_store", "moe8_expert_sum"}

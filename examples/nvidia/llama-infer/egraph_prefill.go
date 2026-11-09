@@ -10,7 +10,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudalaunch"
 	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // embedGatherCUDA is the prefill embedding lookup: one block per prompt
@@ -76,7 +76,7 @@ func prefillSeqLenCapacity(maxSeq, rows, qtok int) (int, error) {
 
 // prefillSeqLens returns the attention sequence lengths of a chunk of n
 // prompt rows that starts at position start. Group g holds the qtok rows
-// from g·qtok; [hopper.MTPPagedAttention] lets it attend every position
+// from g·qtok; [cudalower.MTPPagedAttention] lets it attend every position
 // before its first row and, causally, its own rows, so its length is the
 // position after its last row. A last group of fewer than qtok rows keeps
 // the full length so its real rows keep their positions; its missing rows
@@ -166,7 +166,7 @@ func (eg *egraphDecoder) bindPrefill(dev *cuda.Device, cfg *ModelConfig, gpuW *G
 		})
 		// q, k_cache, v_cache, page_table, seqlens, draft_mask, out
 		for _, a := range []struct {
-			k  hopper.MTPPagedAttention
+			k  cudalower.MTPPagedAttention
 			ls *[]egraphLaunch
 		}{{pl.attn, &pf.attn}, {pl.narrowAttn, &pf.narrowAttn}} {
 			_, block := a.k.Grid(1)
@@ -384,7 +384,7 @@ func (pf *egraphPrefill) free() error {
 // the narrow plans' skinny mmas.
 func (eg *egraphDecoder) prefillGEMMs() (tiles, skinny []string) {
 	pf := eg.plans.pf
-	for _, p := range []*hopper.Plan{pf.attnIn, pf.post, pf.narrowIn, pf.narrowPost} {
+	for _, p := range []*cudalower.Plan{pf.attnIn, pf.post, pf.narrowIn, pf.narrowPost} {
 		for _, k := range p.Kernels {
 			switch {
 			case k.Tile != nil:

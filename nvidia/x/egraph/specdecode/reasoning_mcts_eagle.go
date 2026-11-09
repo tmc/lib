@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // ReasoningBranch represents one candidate reasoning trajectory in a parallel
@@ -260,8 +260,8 @@ func PruneReasoningBranchesOnDevice(branchScores []float32, minPRMThreshold floa
 // final hidden state feature vector and selecting topK candidate draft tokens
 // across draftSteps speculative steps) onto the end of targetPlan and lowers
 // both target verification and next-step draft generation into a single
-// persistent [*hopper.Megakernel].
-func BuildFusedEAGLE3TargetDraftMegakernel(targetPlan *hopper.Plan, draftHiddenDim, draftSteps, topK int) (*hopper.Plan, *hopper.Megakernel, error) {
+// persistent [*cudalower.Megakernel].
+func BuildFusedEAGLE3TargetDraftMegakernel(targetPlan *cudalower.Plan, draftHiddenDim, draftSteps, topK int) (*cudalower.Plan, *cudalower.Megakernel, error) {
 	if targetPlan == nil || len(targetPlan.Kernels) == 0 {
 		return nil, nil, fmt.Errorf("build fused eagle3 target-draft megakernel: empty targetPlan")
 	}
@@ -297,22 +297,22 @@ func BuildFusedEAGLE3TargetDraftMegakernel(targetPlan *hopper.Plan, draftHiddenD
 	//   2. Feature conditioning projection: MatMul(eagle3_fc_in, w_eagle3_fc [effHidden, targetHidden])
 	//   3. Autoregressive draft recurrence steps (1..draftSteps):
 	//      RMSNorm -> SwiGLU MLP / conditioning update -> draft logits projection
-	bDraft := hopper.NewBuilder()
+	bDraft := cudalower.NewBuilder()
 	featIn := bDraft.Input(bridgeName, targetPlan.Output.DType, outShape...)
 	var curBF16 = featIn
-	if targetPlan.Output.DType != hopper.BF16 {
-		curBF16 = bDraft.Cast(hopper.BF16, featIn)
+	if targetPlan.Output.DType != cudalower.BF16 {
+		curBF16 = bDraft.Cast(cudalower.BF16, featIn)
 	}
-	wFC := bDraft.Input("eagle3_w_fc", hopper.BF16, effHidden, targetHidden)
+	wFC := bDraft.Input("eagle3_w_fc", cudalower.BF16, effHidden, targetHidden)
 	hDraft := bDraft.MatMul(curBF16, wFC)
 
 	for step := range draftSteps {
-		normW := bDraft.Input(fmt.Sprintf("eagle3_norm_s%d", step), hopper.F32, effHidden)
-		normed := bDraft.Cast(hopper.BF16, bDraft.RMSNorm(hDraft, normW, effHidden, eps))
-		wStep := bDraft.Input(fmt.Sprintf("eagle3_w_step_s%d", step), hopper.BF16, 2*effHidden, effHidden)
+		normW := bDraft.Input(fmt.Sprintf("eagle3_norm_s%d", step), cudalower.F32, effHidden)
+		normed := bDraft.Cast(cudalower.BF16, bDraft.RMSNorm(hDraft, normW, effHidden, eps))
+		wStep := bDraft.Input(fmt.Sprintf("eagle3_w_step_s%d", step), cudalower.BF16, 2*effHidden, effHidden)
 		act := bDraft.SwiGLU(bDraft.MatMul(normed, wStep))
-		wProj := bDraft.Input(fmt.Sprintf("eagle3_w_proj_s%d", step), hopper.BF16, effHidden, effHidden)
-		hDraft = bDraft.Map(hopper.MustLambda("(add $0 $1)"), bDraft.MatMul(act, wProj), hDraft)
+		wProj := bDraft.Input(fmt.Sprintf("eagle3_w_proj_s%d", step), cudalower.BF16, effHidden, effHidden)
+		hDraft = bDraft.Map(cudalower.MustLambda("(add $0 $1)"), bDraft.MatMul(act, wProj), hDraft)
 	}
 
 	// Final EAGLE-3 draft head projection producing [M, topK * draftHiddenDim]
@@ -320,23 +320,23 @@ func BuildFusedEAGLE3TargetDraftMegakernel(targetPlan *hopper.Plan, draftHiddenD
 	if headOutDim%32 != 0 {
 		headOutDim = ((headOutDim + 31) / 32) * 32
 	}
-	normFinalW := bDraft.Input("eagle3_norm_final", hopper.F32, effHidden)
-	normFinal := bDraft.Cast(hopper.BF16, bDraft.RMSNorm(hDraft, normFinalW, effHidden, eps))
-	wDraftHead := bDraft.Input("eagle3_w_head", hopper.BF16, headOutDim, effHidden)
+	normFinalW := bDraft.Input("eagle3_norm_final", cudalower.F32, effHidden)
+	normFinal := bDraft.Cast(cudalower.BF16, bDraft.RMSNorm(hDraft, normFinalW, effHidden, eps))
+	wDraftHead := bDraft.Input("eagle3_w_head", cudalower.BF16, headOutDim, effHidden)
 	draftLogits := bDraft.MatMul(normFinal, wDraftHead)
 
-	draftExpr, err := hopper.Optimize(bDraft.G, draftLogits)
+	draftExpr, err := cudalower.Optimize(bDraft.G, draftLogits)
 	if err != nil {
 		return nil, nil, fmt.Errorf("optimize eagle3 draft plan: %w", err)
 	}
 	draftPlanName := fmt.Sprintf("eagle3_draft_s%d_k%d", draftSteps, topK)
-	draftPlan, err := hopper.Compile(draftExpr, draftPlanName, hopper.F32)
+	draftPlan, err := cudalower.Compile(draftExpr, draftPlanName, cudalower.F32)
 	if err != nil {
 		return nil, nil, fmt.Errorf("compile eagle3 draft plan: %w", err)
 	}
 
 	// Ensure all SkinnyGEMM stages in both plans satisfy RowsPerBlock * M <= 256.
-	tuneSkinnyGEMM := func(pl *hopper.Plan) {
+	tuneSkinnyGEMM := func(pl *cudalower.Plan) {
 		for i := range pl.Kernels {
 			if g := pl.Kernels[i].GEMM; g != nil {
 				rowM := max(pl.Kernels[i].M, g.MaxM, m, 1)
@@ -358,14 +358,14 @@ func BuildFusedEAGLE3TargetDraftMegakernel(targetPlan *hopper.Plan, draftHiddenD
 	if baseName == "" {
 		baseName = "target"
 	}
-	glue := hopper.CrossLayerGlue{
+	glue := cudalower.CrossLayerGlue{
 		Name:               fmt.Sprintf("%s_eagle3_fused", baseName),
 		LayerLPrefix:       "target_",
 		LayerNextPrefix:    "eagle3_",
 		BridgeInput:        bridgeName,
 		RetainBridgeOutput: true,
 	}
-	fusedPlan, mega, err := hopper.BuildCrossLayerMegakernel(targetPlan, draftPlan, glue)
+	fusedPlan, mega, err := cudalower.BuildCrossLayerMegakernel(targetPlan, draftPlan, glue)
 	if err != nil {
 		return nil, nil, fmt.Errorf("fuse target and eagle3 draft megakernel: %w", err)
 	}

@@ -13,15 +13,15 @@
 //	shared    optional shared expert, on a side stream, overlapping
 //	          route through expert
 //
-// The expert and shared stages are hopper term graphs: [New] builds them
-// with [hopper.Builder], fuses them with [hopper.Optimize] (an e-graph
-// saturation and extraction) and lowers them with [hopper.Compile]. Route,
+// The expert and shared stages are cudalower term graphs: [New] builds them
+// with [cudalower.Builder], fuses them with [cudalower.Optimize] (an e-graph
+// saturation and extraction) and lowers them with [cudalower.Compile]. Route,
 // layout, dispatch and combine are kernels this package emits. The dispatch
 // and combine collectives are reported as [egraph.CollectiveIntent] values
 // ([Plan.Collectives]) so a collective planner sees them.
 //
 // Because combine sums each token's routes in increasing global expert order
-// with the same fused multiply-add the single-rank [hopper.ExpertSum] uses,
+// with the same fused multiply-add the single-rank [cudalower.ExpertSum] uses,
 // the result does not depend on the rank count: EP=N reproduces EP=1.
 //
 // # Ranks on one GPU

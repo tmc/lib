@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/tensorparallel"
 )
 
@@ -22,7 +22,7 @@ func TestTPPlansBindable(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, rp := range p.Ranks {
-				for _, pl := range []*hopper.Plan{rp.AttnIn, rp.OProj, rp.FFN} {
+				for _, pl := range []*cudalower.Plan{rp.AttnIn, rp.OProj, rp.FFN} {
 					for _, k := range pl.Kernels {
 						switch {
 						case k.GEMM != nil:
@@ -42,5 +42,5 @@ func TestTPPlansBindable(t *testing.T) {
 
 func llama8B() tensorparallel.Layer {
 	return tensorparallel.Layer{Hidden: 4096, Heads: 32, KVHeads: 8, HeadDim: 128, Intermediate: 14336, Eps: 1e-5,
-		QKVOut: hopper.BF16, AttnDType: hopper.F32}
+		QKVOut: cudalower.BF16, AttnDType: cudalower.F32}
 }

@@ -11,7 +11,7 @@ import (
 )
 
 // The timestamp kernels -egraph-iket adds to the decode module, after
-// [hopper.IKETScopePrelude], whose iket_now reads %globaltimer (or, under
+// [cudalower.IKETScopePrelude], whose iket_now reads %globaltimer (or, under
 // host emulation, the host clock). eg_iket_stamp writes one reading to
 // out[slot]; eg_iket_ticks writes n readings a few cycles apart, whose
 // differences give the timer's tick.

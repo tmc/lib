@@ -10,7 +10,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudadevicetable"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // jitterStepBuffers returns the buffers eg's kernels would leave after one
@@ -59,7 +59,7 @@ func jitterStepBuffers(tb testing.TB, eg *egraphDecoder, seed uint64) [][]byte {
 			for z := range gz {
 				for y := range gy {
 					for x := range gx {
-						iketWriter(raws[slot]).pushPop([3]int{x, y, z}, gx, gy, 0, hopper.IKETScopeEvent, uint8(iket.PayloadUI32), uint64(slot)|1<<40, start(), end())
+						iketWriter(raws[slot]).pushPop([3]int{x, y, z}, gx, gy, 0, cudalower.IKETScopeEvent, uint8(iket.PayloadUI32), uint64(slot)|1<<40, start(), end())
 					}
 				}
 			}

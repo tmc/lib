@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 func runDualSparseQuantCompressionTests(t *testing.T) {
@@ -41,28 +41,28 @@ func runDualSparseQuantCompressionTests(t *testing.T) {
 
 	formats := []struct {
 		name      string
-		format    hopper.QuantFormat
+		format    cudalower.QuantFormat
 		wantRatio float64
 		wantBytes int
 		maxRelErr float64
 	}{
 		{
 			name:      "NVFP4_8xCompression",
-			format:    hopper.FormatNVFP4,
+			format:    cudalower.FormatNVFP4,
 			wantRatio: 8.0,
 			wantBytes: (rows * cols) / 4,
 			maxRelErr: 0.15,
 		},
 		{
 			name:      "MXFP4_8xCompression",
-			format:    hopper.FormatMXFP4,
+			format:    cudalower.FormatMXFP4,
 			wantRatio: 8.0,
 			wantBytes: (rows * cols) / 4,
 			maxRelErr: 0.20,
 		},
 		{
 			name:      "FP8E4M3_4xCompression",
-			format:    hopper.FormatFP8E4M3,
+			format:    cudalower.FormatFP8E4M3,
 			wantRatio: 4.0,
 			wantBytes: (rows * cols) / 2,
 			maxRelErr: 0.05,
@@ -160,10 +160,10 @@ func runDualSparseQuantMegakernelTests(t *testing.T) {
 			HiddenDim:        128,
 			IntermDim:        256,
 			NumLayers:        2,
-			Format:           hopper.FormatNVFP4,
+			Format:           cudalower.FormatNVFP4,
 			GroupSize:        16,
 			ActivationSparse: true,
-			Arch:             hopper.ArchSM90A,
+			Arch:             cudalower.ArchSM90A,
 		},
 		{
 			NamePrefix:       "sparse_fp8_2l",
@@ -171,10 +171,10 @@ func runDualSparseQuantMegakernelTests(t *testing.T) {
 			HiddenDim:        128,
 			IntermDim:        256,
 			NumLayers:        2,
-			Format:           hopper.FormatFP8E4M3,
+			Format:           cudalower.FormatFP8E4M3,
 			GroupSize:        16,
 			ActivationSparse: false,
-			Arch:             hopper.ArchSM100A,
+			Arch:             cudalower.ArchSM100A,
 		},
 	}
 
@@ -199,9 +199,9 @@ func runDualSparseQuantMegakernelTests(t *testing.T) {
 				"eg_ready_wait",
 				"eg_ready_signal",
 			}
-			if cfg.Format == hopper.FormatNVFP4 {
+			if cfg.Format == cudalower.FormatNVFP4 {
 				wantTokens = append(wantTokens, "eg_sparse_dequant_nvfp4x4", "8x compression vs FP16")
-			} else if cfg.Format == hopper.FormatFP8E4M3 {
+			} else if cfg.Format == cudalower.FormatFP8E4M3 {
 				wantTokens = append(wantTokens, "eg_sparse_dequant_fp8e4m3x4", "4x compression vs FP16")
 			}
 			if cfg.ActivationSparse {

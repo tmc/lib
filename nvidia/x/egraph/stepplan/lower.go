@@ -5,8 +5,8 @@ import (
 	"hash/fnv"
 
 	"github.com/tmc/lib/nvidia/x/egraph"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/expertparallel"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 	"github.com/tmc/lib/nvidia/x/egraph/tensorparallel"
 	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
@@ -934,7 +934,7 @@ func lowerServeOpsRange(model ModelDims, key BucketKey, stream, sms, layerLo, la
 	return ops
 }
 
-func hopperPlanKernelName(k hopper.PlanKernel) string {
+func hopperPlanKernelName(k cudalower.PlanKernel) string {
 	switch {
 	case k.GEMM != nil:
 		return fmt.Sprintf("%s<%d>", k.GEMM.Name, k.M)
@@ -953,7 +953,7 @@ func hopperPlanKernelName(k hopper.PlanKernel) string {
 	}
 }
 
-func hopperPlanKernelGrid(k hopper.PlanKernel) (grid, block [3]uint32, err error) {
+func hopperPlanKernelGrid(k cudalower.PlanKernel) (grid, block [3]uint32, err error) {
 	var g, b [3]int
 	switch {
 	case k.GEMM != nil:
@@ -976,12 +976,12 @@ func hopperPlanKernelGrid(k hopper.PlanKernel) (grid, block [3]uint32, err error
 		[3]uint32{uint32(b[0]), uint32(b[1]), uint32(b[2])}, nil
 }
 
-func compileHopperPlan(name string, b *hopper.Builder, root egraph.Id) (*hopper.Plan, error) {
-	e, err := hopper.Optimize(b.G, root)
+func compileHopperPlan(name string, b *cudalower.Builder, root egraph.Id) (*cudalower.Plan, error) {
+	e, err := cudalower.Optimize(b.G, root)
 	if err != nil {
 		return nil, err
 	}
-	p, err := hopper.CompileFor(e, name, hopper.F32, "")
+	p, err := cudalower.CompileFor(e, name, cudalower.F32, "")
 	if err != nil {
 		return nil, err
 	}
@@ -1002,42 +1002,42 @@ func lowerTPOps(model ModelDims, tp int, fusion tensorparallel.Fusion, key Bucke
 		Eps:          model.Eps,
 		QKVBias:      model.QKVBias,
 		Rows:         rows,
-		QKVOut:       hopper.BF16,
-		AttnDType:    hopper.F32,
+		QKVOut:       cudalower.BF16,
+		AttnDType:    cudalower.F32,
 	}, tensorparallel.Options{TP: tp, Fusion: fusion})
 	if err != nil {
 		return nil, fmt.Errorf("stepplan: lower tp=%d: %w", tp, err)
 	}
 
-	b := hopper.NewBuilder()
-	x := b.Input("x", hopper.F32, rows, model.Hidden)
-	norm := b.Cast(hopper.BF16, b.RMSNorm(x, b.Input("norm", hopper.F32, model.Hidden), model.Hidden, model.Eps))
-	headPlan, err := compileHopperPlan("tp_head", b, b.MatMul(norm, b.Input("lm_head", hopper.BF16, model.Vocab, model.Hidden)))
+	b := cudalower.NewBuilder()
+	x := b.Input("x", cudalower.F32, rows, model.Hidden)
+	norm := b.Cast(cudalower.BF16, b.RMSNorm(x, b.Input("norm", cudalower.F32, model.Hidden), model.Hidden, model.Eps))
+	headPlan, err := compileHopperPlan("tp_head", b, b.MatMul(norm, b.Input("lm_head", cudalower.BF16, model.Vocab, model.Hidden)))
 	if err != nil {
 		return nil, fmt.Errorf("stepplan: lower tp head: %w", err)
 	}
 
 	local := tpPlan.Local
-	b = hopper.NewBuilder()
-	qcastPlan, err := compileHopperPlan("tp_qcast", b, b.Cast(hopper.F32, b.Input("q", hopper.BF16, rows, local.Heads*model.HeadDim)))
+	b = cudalower.NewBuilder()
+	qcastPlan, err := compileHopperPlan("tp_qcast", b, b.Cast(cudalower.F32, b.Input("q", cudalower.BF16, rows, local.Heads*model.HeadDim)))
 	if err != nil {
 		return nil, fmt.Errorf("stepplan: lower tp qcast: %w", err)
 	}
 
-	rope := hopper.QKNormRoPEKVAppend{
+	rope := cudalower.QKNormRoPEKVAppend{
 		Name:     "tp_rope_kv",
 		NumHeads: local.Heads,
 		KVHeads:  local.KVHeads,
 		HeadDim:  model.HeadDim,
 		PageSize: 1,
 		MaxPages: 1,
-		DType:    hopper.BF16,
+		DType:    cudalower.BF16,
 	}
 	rg, rb := rope.Grid(rows)
 	ropeGrid := [3]uint32{uint32(rg[0]), uint32(rg[1]), uint32(rg[2])}
 	ropeBlock := [3]uint32{uint32(rb[0]), uint32(rb[1]), uint32(rb[2])}
 
-	sdpa := hopper.SM120PagedAttention{
+	sdpa := cudalower.SM120PagedAttention{
 		Name:       "tp_sdpa",
 		NumQHeads:  local.Heads,
 		NumKVHeads: local.KVHeads,
@@ -1045,7 +1045,7 @@ func lowerTPOps(model ModelDims, tp int, fusion tensorparallel.Fusion, key Bucke
 		PageSize:   model.PageSize,
 		MaxPages:   (model.MaxSeqLen + model.PageSize - 1) / model.PageSize,
 		SeqLen:     model.MaxSeqLen,
-		KVFormat:   hopper.WeightBF16,
+		KVFormat:   cudalower.WeightBF16,
 		Splits:     model.AttnSplits,
 	}
 	sg := sdpa.Grid(rows)
@@ -1064,7 +1064,7 @@ func lowerTPOps(model ModelDims, tp int, fusion tensorparallel.Fusion, key Bucke
 	dtype := model.DType
 	var ops []LaunchOp
 
-	appendPlanKernels := func(stage string, layer, rank int, p *hopper.Plan) error {
+	appendPlanKernels := func(stage string, layer, rank int, p *cudalower.Plan) error {
 		for _, pk := range p.Kernels {
 			kg, kb, err := hopperPlanKernelGrid(pk)
 			if err != nil {

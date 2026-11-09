@@ -17,7 +17,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudahotswap"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 const (
@@ -31,9 +31,9 @@ const (
 )
 
 // BucketPlanBuilder builds (or lowers) the cross-layer decode plan and
-// persistent [hopper.Megakernel] for a specific token batch bucket bucketM and
+// persistent [cudalower.Megakernel] for a specific token batch bucket bucketM and
 // [BucketRegime].
-type BucketPlanBuilder func(bucketM int, regime BucketRegime) (*hopper.Plan, hopper.Megakernel, error)
+type BucketPlanBuilder func(bucketM int, regime BucketRegime) (*cudalower.Plan, cudalower.Megakernel, error)
 
 // BucketHotSwapFunc is an optional callback invoked when
 // [MultiBucketMegakernelTable.ObserveAndSelect] transitions to a new bucket so
@@ -42,12 +42,12 @@ type BucketPlanBuilder func(bucketM int, regime BucketRegime) (*hopper.Plan, hop
 type BucketHotSwapFunc func(ctx context.Context, entry *BucketMegakernelEntry, transition BucketTransition) error
 
 // BucketMegakernelEntry holds the pre-warmed [BucketSpec], cross-layer
-// [hopper.Plan], persistent [hopper.Megakernel], emitted CUDA translation unit,
+// [cudalower.Plan], persistent [cudalower.Megakernel], emitted CUDA translation unit,
 // and [autotune.VerifiedPGOCache] metadata for one shape bucket M.
 type BucketMegakernelEntry struct {
 	Spec       BucketSpec
-	Plan       *hopper.Plan
-	Megakernel hopper.Megakernel
+	Plan       *cudalower.Plan
+	Megakernel cudalower.Megakernel
 	CUDASource string
 	CacheKey   autotune.PGOCacheKey
 	CacheHit   bool
@@ -68,13 +68,13 @@ type MultiBucketTableConfig struct {
 }
 
 type cachedBucketSchedulePayload struct {
-	Plan       *hopper.Plan      `json:"plan,omitempty"`
-	Megakernel hopper.Megakernel `json:"megakernel,omitempty"`
-	CUDASource string            `json:"cuda_source,omitempty"`
+	Plan       *cudalower.Plan      `json:"plan,omitempty"`
+	Megakernel cudalower.Megakernel `json:"megakernel,omitempty"`
+	CUDASource string               `json:"cuda_source,omitempty"`
 }
 
 // MultiBucketMegakernelTable manages a pre-warmed table of cross-layer plans
-// and persistent [hopper.Megakernel] instances across speculative verification
+// and persistent [cudalower.Megakernel] instances across speculative verification
 // shape buckets (e.g. M in {1, 2, 4, 8}), integrated with
 // [AdaptiveBucketController] and [autotune.VerifiedPGOCache].
 type MultiBucketMegakernelTable struct {
@@ -169,8 +169,8 @@ func NewMultiBucketMegakernelTable(cfg MultiBucketTableConfig) (*MultiBucketMega
 		}
 
 		var (
-			plan     *hopper.Plan
-			mega     hopper.Megakernel
+			plan     *cudalower.Plan
+			mega     cudalower.Megakernel
 			cudaSrc  string
 			cubin    []byte
 			cacheHit bool
@@ -544,59 +544,59 @@ func (t BucketTransition) To() BucketSpec {
 }
 
 // DefaultCrossLayerBucketBuilder returns a [BucketPlanBuilder] that constructs
-// the cross-layer (post + nextAttnIn) [hopper.Plan] and persistent
-// [hopper.Megakernel] for any bucketM in {1, 2, 4, 8} (or larger) using
-// [hopper.NewBuilder], [hopper.Optimize], [hopper.CompileFor], and
-// [hopper.BuildCrossLayerMegakernel].
+// the cross-layer (post + nextAttnIn) [cudalower.Plan] and persistent
+// [cudalower.Megakernel] for any bucketM in {1, 2, 4, 8} (or larger) using
+// [cudalower.NewBuilder], [cudalower.Optimize], [cudalower.CompileFor], and
+// [cudalower.BuildCrossLayerMegakernel].
 func DefaultCrossLayerBucketBuilder(hiddenDim, interDim, qkvDim int, target string) BucketPlanBuilder {
-	return func(bucketM int, regime BucketRegime) (*hopper.Plan, hopper.Megakernel, error) {
+	return func(bucketM int, regime BucketRegime) (*cudalower.Plan, cudalower.Megakernel, error) {
 		if bucketM < 1 {
-			return nil, hopper.Megakernel{}, fmt.Errorf("default cross-layer bucket builder: bucketM %d < 1", bucketM)
+			return nil, cudalower.Megakernel{}, fmt.Errorf("default cross-layer bucket builder: bucketM %d < 1", bucketM)
 		}
 		if hiddenDim <= 0 || interDim <= 0 || qkvDim <= 0 {
-			return nil, hopper.Megakernel{}, fmt.Errorf("default cross-layer bucket builder: invalid dimensions hidden=%d inter=%d qkv=%d", hiddenDim, interDim, qkvDim)
+			return nil, cudalower.Megakernel{}, fmt.Errorf("default cross-layer bucket builder: invalid dimensions hidden=%d inter=%d qkv=%d", hiddenDim, interDim, qkvDim)
 		}
 		const eps = 1e-5
 
 		// Layer L post: o_proj -> residual_rmsnorm -> gate_up -> down -> post_residual_rmsnorm -> xn
-		bPost := hopper.NewBuilder()
-		attn := bPost.Input("attn", hopper.BF16, bucketM, hiddenDim)
-		x := bPost.Input("x", hopper.F32, bucketM, hiddenDim)
-		wo := bPost.Input("w_o", hopper.BF16, hiddenDim, hiddenDim)
-		hid := bPost.Map(hopper.MustLambda("(add $0 $1)"), bPost.MatMul(attn, wo), x)
-		ffnNorm := bPost.Cast(hopper.BF16, bPost.RMSNorm(hid, bPost.Input("ffn_norm", hopper.F32, hiddenDim), hiddenDim, eps))
-		act := bPost.SwiGLU(bPost.MatMul(ffnNorm, bPost.Input("w_gu", hopper.BF16, 2*interDim, hiddenDim)))
-		down := bPost.Map(hopper.MustLambda("(add $0 $1)"), bPost.MatMul(act, bPost.Input("w_down", hopper.BF16, hiddenDim, interDim)), hid)
-		xnOut := bPost.Cast(hopper.BF16, bPost.RMSNorm(down, bPost.Input("next_norm", hopper.F32, hiddenDim), hiddenDim, eps))
+		bPost := cudalower.NewBuilder()
+		attn := bPost.Input("attn", cudalower.BF16, bucketM, hiddenDim)
+		x := bPost.Input("x", cudalower.F32, bucketM, hiddenDim)
+		wo := bPost.Input("w_o", cudalower.BF16, hiddenDim, hiddenDim)
+		hid := bPost.Map(cudalower.MustLambda("(add $0 $1)"), bPost.MatMul(attn, wo), x)
+		ffnNorm := bPost.Cast(cudalower.BF16, bPost.RMSNorm(hid, bPost.Input("ffn_norm", cudalower.F32, hiddenDim), hiddenDim, eps))
+		act := bPost.SwiGLU(bPost.MatMul(ffnNorm, bPost.Input("w_gu", cudalower.BF16, 2*interDim, hiddenDim)))
+		down := bPost.Map(cudalower.MustLambda("(add $0 $1)"), bPost.MatMul(act, bPost.Input("w_down", cudalower.BF16, hiddenDim, interDim)), hid)
+		xnOut := bPost.Cast(cudalower.BF16, bPost.RMSNorm(down, bPost.Input("next_norm", cudalower.F32, hiddenDim), hiddenDim, eps))
 
-		postExpr, err := hopper.Optimize(bPost.G, xnOut)
+		postExpr, err := cudalower.Optimize(bPost.G, xnOut)
 		if err != nil {
-			return nil, hopper.Megakernel{}, fmt.Errorf("optimize post M=%d: %w", bucketM, err)
+			return nil, cudalower.Megakernel{}, fmt.Errorf("optimize post M=%d: %w", bucketM, err)
 		}
 		postName := fmt.Sprintf("l0_post_m%d", bucketM)
-		postPlan, err := hopper.CompileFor(postExpr, postName, hopper.BF16, target)
+		postPlan, err := cudalower.CompileFor(postExpr, postName, cudalower.BF16, target)
 		if err != nil {
-			return nil, hopper.Megakernel{}, fmt.Errorf("compile post M=%d: %w", bucketM, err)
+			return nil, cudalower.Megakernel{}, fmt.Errorf("compile post M=%d: %w", bucketM, err)
 		}
 
 		// Layer L+1 nextAttnIn: qkv_proj over xn
-		bAttn := hopper.NewBuilder()
-		xnIn := bAttn.Input("xn", hopper.BF16, bucketM, hiddenDim)
-		wqkv := bAttn.Input("w_qkv", hopper.BF16, qkvDim, hiddenDim)
+		bAttn := cudalower.NewBuilder()
+		xnIn := bAttn.Input("xn", cudalower.BF16, bucketM, hiddenDim)
+		wqkv := bAttn.Input("w_qkv", cudalower.BF16, qkvDim, hiddenDim)
 		qkv := bAttn.MatMul(xnIn, wqkv)
 
-		attnExpr, err := hopper.Optimize(bAttn.G, qkv)
+		attnExpr, err := cudalower.Optimize(bAttn.G, qkv)
 		if err != nil {
-			return nil, hopper.Megakernel{}, fmt.Errorf("optimize nextAttnIn M=%d: %w", bucketM, err)
+			return nil, cudalower.Megakernel{}, fmt.Errorf("optimize nextAttnIn M=%d: %w", bucketM, err)
 		}
 		attnName := fmt.Sprintf("l1_attn_in_m%d", bucketM)
-		nextAttnInPlan, err := hopper.CompileFor(attnExpr, attnName, hopper.F32, target)
+		nextAttnInPlan, err := cudalower.CompileFor(attnExpr, attnName, cudalower.F32, target)
 		if err != nil {
-			return nil, hopper.Megakernel{}, fmt.Errorf("compile nextAttnIn M=%d: %w", bucketM, err)
+			return nil, cudalower.Megakernel{}, fmt.Errorf("compile nextAttnIn M=%d: %w", bucketM, err)
 		}
 
 		// Ensure RowsPerBlock * bucketM <= 256 for all SkinnyGEMMs in the megakernel.
-		for _, pl := range []*hopper.Plan{postPlan, nextAttnInPlan} {
+		for _, pl := range []*cudalower.Plan{postPlan, nextAttnInPlan} {
 			for i := range pl.Kernels {
 				if g := pl.Kernels[i].GEMM; g != nil {
 					for _, r := range []int{32, 16, 8, 4, 2, 1} {
@@ -616,14 +616,14 @@ func DefaultCrossLayerBucketBuilder(hiddenDim, interDim, qkvDim int, target stri
 		if regime == RegimeTensorCoreTile || regime == RegimeTilePrefill || bucketM >= 4 {
 			regimeSuffix = "tc_verify"
 		}
-		glue := hopper.CrossLayerGlue{
+		glue := cudalower.CrossLayerGlue{
 			Name:               fmt.Sprintf("cross_l0_l1_%s_m%d", regimeSuffix, bucketM),
 			LayerLPrefix:       "l0_",
 			LayerNextPrefix:    "l1_",
 			BridgeInput:        "xn",
 			RetainBridgeOutput: true,
 		}
-		return hopper.BuildCrossLayerMegakernel(postPlan, nextAttnInPlan, glue)
+		return cudalower.BuildCrossLayerMegakernel(postPlan, nextAttnInPlan, glue)
 	}
 }
 

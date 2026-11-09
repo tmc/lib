@@ -7,7 +7,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudaprofile"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
 	"github.com/tmc/lib/nvidia/x/egraph"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 func TestObserveIKETTraceShiftsBeam(t *testing.T) {
@@ -68,9 +68,9 @@ func TestObserveIKETTraceShiftsBeam(t *testing.T) {
 		{
 			Region:         "wgmma_main_stage",
 			EClass:         root,
-			ChosenENode:    hopper.OpGEMM,
-			FusedMembers:   []string{hopper.OpGEMM, "fn:(silu $0)"},
-			Node:           egraph.ENode{Op: hopper.OpGEMM, Data: "wgmma=true", Children: []egraph.Id{1, 2, 3}},
+			ChosenENode:    cudalower.OpGEMM,
+			FusedMembers:   []string{cudalower.OpGEMM, "fn:(silu $0)"},
+			Node:           egraph.ENode{Op: cudalower.OpGEMM, Data: "wgmma=true", Children: []egraph.Id{1, 2, 3}},
 			Op:             "tile_gemm",
 			ScheduleKey:    "wgmma=true",
 			Shape:          []int{64, 256, 256},
@@ -81,9 +81,9 @@ func TestObserveIKETTraceShiftsBeam(t *testing.T) {
 			// Unmeasured alternative schedule: 0 ranges in trace -> must keep Multiplier == 1.0.
 			Region:         "mma_sync_alt_stage",
 			EClass:         root,
-			ChosenENode:    hopper.OpGEMM,
-			FusedMembers:   []string{hopper.OpGEMM},
-			Node:           egraph.ENode{Op: hopper.OpGEMM, Data: "wgmma=false", Children: []egraph.Id{1, 2, 3}},
+			ChosenENode:    cudalower.OpGEMM,
+			FusedMembers:   []string{cudalower.OpGEMM},
+			Node:           egraph.ENode{Op: cudalower.OpGEMM, Data: "wgmma=false", Children: []egraph.Id{1, 2, 3}},
 			Op:             "tile_gemm",
 			ScheduleKey:    "wgmma=false",
 			Shape:          []int{64, 256, 256},
@@ -247,7 +247,7 @@ func TestObserveIKETTraceRejectsDAGViolations(t *testing.T) {
 		{
 			Region:         "wgmma_main_stage",
 			EClass:         root,
-			Node:           egraph.ENode{Op: hopper.OpGEMM, Data: "wgmma=true", Children: []egraph.Id{1, 2, 3}},
+			Node:           egraph.ENode{Op: cudalower.OpGEMM, Data: "wgmma=true", Children: []egraph.Id{1, 2, 3}},
 			Op:             "tile_gemm",
 			ScheduleKey:    "wgmma=true",
 			Shape:          []int{64, 256, 256},

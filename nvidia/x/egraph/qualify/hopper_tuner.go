@@ -3,16 +3,16 @@ package qualify
 import (
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/pairedtiming"
 	"github.com/tmc/lib/nvidia/x/ptxasinfo"
 )
 
-// A RejectedHopperVariant is a [hopper.Variant] rejected by
+// A RejectedHopperVariant is a [cudalower.Variant] rejected by
 // [FilterHopperVariantsByPTXAS] along with its static compiler resource
 // metrics and rejection reasons.
 type RejectedHopperVariant struct {
-	Variant     hopper.Variant         `json:"variant"`
+	Variant     cudalower.Variant      `json:"variant"`
 	Reasons     []string               `json:"reasons"`
 	Registers   int                    `json:"registers,omitempty"`
 	SharedBytes int                    `json:"shared_bytes,omitempty"`
@@ -27,28 +27,28 @@ func (r RejectedHopperVariant) Reason() string {
 	return strings.Join(r.Reasons, "; ")
 }
 
-// A RankedHopperVariant is a [hopper.Variant] scored by [RankHopperVariants]
-// for a concrete [TuningShape] and [hopper.CostConfig].
+// A RankedHopperVariant is a [cudalower.Variant] scored by [RankHopperVariants]
+// for a concrete [TuningShape] and [cudalower.CostConfig].
 type RankedHopperVariant struct {
-	Variant           hopper.Variant `json:"variant"`
-	EstimatedNs       float64        `json:"estimated_ns"`
-	NumCTAs           int            `json:"num_ctas"`
-	ResidentCTAsPerSM int            `json:"resident_ctas_per_sm"`
-	Waves             int            `json:"waves"`
-	FractionalWaves   float64        `json:"fractional_waves"`
-	WorkloadBytes     uint64         `json:"workload_bytes"`
-	CombineBytes      uint64         `json:"combine_bytes"`
-	WorkloadFLOPs     uint64         `json:"workload_flops"`
+	Variant           cudalower.Variant `json:"variant"`
+	EstimatedNs       float64           `json:"estimated_ns"`
+	NumCTAs           int               `json:"num_ctas"`
+	ResidentCTAsPerSM int               `json:"resident_ctas_per_sm"`
+	Waves             int               `json:"waves"`
+	FractionalWaves   float64           `json:"fractional_waves"`
+	WorkloadBytes     uint64            `json:"workload_bytes"`
+	CombineBytes      uint64            `json:"combine_bytes"`
+	WorkloadFLOPs     uint64            `json:"workload_flops"`
 }
 
-// FilterHopperVariantsByPTXAS filters hopper variants against a parsed ptxas -v
+// FilterHopperVariantsByPTXAS filters cudalower variants against a parsed ptxas -v
 // report for arch, rejecting any variant that spills registers (unless
 // permitted by gate), triggers wgmma serialization (such as C7519), exceeds
 // gate.MaxRegisters, or falls below gate.MinCTAsPerSM resident CTAs per SM on
 // Hopper.
-func FilterHopperVariantsByPTXAS(variants []hopper.Variant, report ptxasinfo.Report, arch string, gate StaticGate) ([]hopper.Variant, []RejectedHopperVariant) {
+func FilterHopperVariantsByPTXAS(variants []cudalower.Variant, report ptxasinfo.Report, arch string, gate StaticGate) ([]cudalower.Variant, []RejectedHopperVariant) {
 	qKept, qRejected := FilterVariantsByPTXAS(ToQualifyVariants(variants), report, arch, gate)
-	kept := make([]hopper.Variant, len(qKept))
+	kept := make([]cudalower.Variant, len(qKept))
 	for i, qv := range qKept {
 		kept[i] = FromQualifyVariant(qv)
 	}
@@ -69,15 +69,15 @@ func FilterHopperVariantsByPTXAS(variants []hopper.Variant, report ptxasinfo.Rep
 }
 
 // ResidentHopperCTAsPerSM computes the maximum resident CTAs per SM on Hopper
-// for a [hopper.Variant].
-func ResidentHopperCTAsPerSM(v hopper.Variant, regs, staticShared int) int {
+// for a [cudalower.Variant].
+func ResidentHopperCTAsPerSM(v cudalower.Variant, regs, staticShared int) int {
 	return ResidentCTAsPerSM(ToQualifyVariant(v), regs, staticShared)
 }
 
-// RankHopperVariants ranks hopper variants for shape under cfg using a
+// RankHopperVariants ranks cudalower variants for shape under cfg using a
 // wave-quantized analytical model and returns them sorted from lowest
 // EstimatedNs to highest.
-func RankHopperVariants(variants []hopper.Variant, shape TuningShape, cfg hopper.CostConfig) []RankedHopperVariant {
+func RankHopperVariants(variants []cudalower.Variant, shape TuningShape, cfg cudalower.CostConfig) []RankedHopperVariant {
 	qRanked := RankVariants(ToQualifyVariants(variants), shape, ToQualifyCost(cfg))
 	out := make([]RankedHopperVariant, len(qRanked))
 	for i, qr := range qRanked {
@@ -97,19 +97,19 @@ func RankHopperVariants(variants []hopper.Variant, shape TuningShape, cfg hopper
 }
 
 // SelectHopperByPairedTiming evaluates ABBA paired timing blocks for candidate
-// hopper variants against a baseline using [pairedtiming.Analyze].
-func SelectHopperByPairedTiming(variants []hopper.Variant, timings map[string][]pairedtiming.Block, intercept float64) (hopper.Variant, pairedtiming.Summary, error) {
+// cudalower variants against a baseline using [pairedtiming.Analyze].
+func SelectHopperByPairedTiming(variants []cudalower.Variant, timings map[string][]pairedtiming.Block, intercept float64) (cudalower.Variant, pairedtiming.Summary, error) {
 	qv, sum, err := SelectByPairedTiming(ToQualifyVariants(variants), timings, intercept)
 	if err != nil {
-		return hopper.Variant{}, pairedtiming.Summary{}, err
+		return cudalower.Variant{}, pairedtiming.Summary{}, err
 	}
 	return FromQualifyVariant(qv), sum, nil
 }
 
 // BuildHopperShapeDispatcher emits a self-contained C++ translation unit
-// embedding the distinct winning hopper variants across runtime batch/row
+// embedding the distinct winning cudalower variants across runtime batch/row
 // buckets shapes and a shape-routing entry function funcName.
-func BuildHopperShapeDispatcher(funcName string, shapes []int, winners map[int]hopper.Variant) (string, error) {
+func BuildHopperShapeDispatcher(funcName string, shapes []int, winners map[int]cudalower.Variant) (string, error) {
 	qWinners := make(map[int]Variant, len(winners))
 	for k, v := range winners {
 		qWinners[k] = ToQualifyVariant(v)
@@ -119,42 +119,42 @@ func BuildHopperShapeDispatcher(funcName string, shapes []int, winners map[int]h
 
 // A HopperTuner combines static ptxas filtering, wave-quantized analytical
 // ranking, ABBA paired-timing selection, and multi-bucket shape dispatcher
-// generation for [hopper.Variant] candidates.
+// generation for [cudalower.Variant] candidates.
 type HopperTuner struct {
 	Arch      string
 	Gate      StaticGate
-	Cost      hopper.CostConfig
+	Cost      cudalower.CostConfig
 	MinGain   float64
 	Intercept float64
 }
 
 // Filter runs [FilterHopperVariantsByPTXAS] with t.Arch and t.Gate.
-func (t HopperTuner) Filter(variants []hopper.Variant, report ptxasinfo.Report) ([]hopper.Variant, []RejectedHopperVariant) {
+func (t HopperTuner) Filter(variants []cudalower.Variant, report ptxasinfo.Report) ([]cudalower.Variant, []RejectedHopperVariant) {
 	return FilterHopperVariantsByPTXAS(variants, report, t.Arch, t.Gate)
 }
 
 // Rank runs [RankHopperVariants] with t.Cost.
-func (t HopperTuner) Rank(variants []hopper.Variant, shape TuningShape) []RankedHopperVariant {
+func (t HopperTuner) Rank(variants []cudalower.Variant, shape TuningShape) []RankedHopperVariant {
 	return RankHopperVariants(variants, shape, t.Cost)
 }
 
 // Select runs [SelectHopperByPairedTiming] with t.Intercept and t.MinGain.
-func (t HopperTuner) Select(variants []hopper.Variant, timings map[string][]pairedtiming.Block) (hopper.Variant, pairedtiming.Summary, error) {
+func (t HopperTuner) Select(variants []cudalower.Variant, timings map[string][]pairedtiming.Block) (cudalower.Variant, pairedtiming.Summary, error) {
 	qv, sum, err := SelectByPairedTimingWithGain(ToQualifyVariants(variants), timings, t.Intercept, t.MinGain)
 	if err != nil {
-		return hopper.Variant{}, pairedtiming.Summary{}, err
+		return cudalower.Variant{}, pairedtiming.Summary{}, err
 	}
 	return FromQualifyVariant(qv), sum, nil
 }
 
 // BuildDispatcher runs [BuildHopperShapeDispatcher].
-func (t HopperTuner) BuildDispatcher(funcName string, shapes []int, winners map[int]hopper.Variant) (string, error) {
+func (t HopperTuner) BuildDispatcher(funcName string, shapes []int, winners map[int]cudalower.Variant) (string, error) {
 	return BuildHopperShapeDispatcher(funcName, shapes, winners)
 }
 
 // TuneShapes filters variants against report, ranks surviving variants at each
 // bucket in shapes, and emits a shape-routed C++ dispatcher for funcName.
-func (t HopperTuner) TuneShapes(funcName string, variants []hopper.Variant, report ptxasinfo.Report, shapes []int) (string, map[int]hopper.Variant, []RejectedHopperVariant, error) {
+func (t HopperTuner) TuneShapes(funcName string, variants []cudalower.Variant, report ptxasinfo.Report, shapes []int) (string, map[int]cudalower.Variant, []RejectedHopperVariant, error) {
 	qt := Tuner{
 		Arch:      t.Arch,
 		Gate:      t.Gate,
@@ -179,15 +179,15 @@ func (t HopperTuner) TuneShapes(funcName string, variants []hopper.Variant, repo
 	if err != nil {
 		return "", nil, rejected, err
 	}
-	winners := make(map[int]hopper.Variant, len(qWinners))
+	winners := make(map[int]cudalower.Variant, len(qWinners))
 	for k, qv := range qWinners {
 		winners[k] = FromQualifyVariant(qv)
 	}
 	return src, winners, rejected, nil
 }
 
-// ToQualifyVariant converts a [hopper.Variant] into a [Variant].
-func ToQualifyVariant(v hopper.Variant) Variant {
+// ToQualifyVariant converts a [cudalower.Variant] into a [Variant].
+func ToQualifyVariant(v cudalower.Variant) Variant {
 	return Variant{
 		Name:   v.Name,
 		Op:     v.Op,
@@ -226,14 +226,14 @@ func ToQualifyVariant(v hopper.Variant) Variant {
 	}
 }
 
-// FromQualifyVariant converts a [Variant] into a [hopper.Variant].
-func FromQualifyVariant(v Variant) hopper.Variant {
-	out := hopper.Variant{
+// FromQualifyVariant converts a [Variant] into a [cudalower.Variant].
+func FromQualifyVariant(v Variant) cudalower.Variant {
+	out := cudalower.Variant{
 		Name:   v.Name,
 		Op:     v.Op,
 		Key:    v.Key,
 		Config: v.Config,
-		Launch: hopper.Launch{
+		Launch: cudalower.Launch{
 			Block:           v.Launch.Block,
 			Warps:           v.Launch.Warps,
 			Stages:          v.Launch.Stages,
@@ -267,8 +267,8 @@ func FromQualifyVariant(v Variant) hopper.Variant {
 	return out
 }
 
-// ToQualifyVariants converts a slice of [hopper.Variant] into [Variant].
-func ToQualifyVariants(vs []hopper.Variant) []Variant {
+// ToQualifyVariants converts a slice of [cudalower.Variant] into [Variant].
+func ToQualifyVariants(vs []cudalower.Variant) []Variant {
 	out := make([]Variant, len(vs))
 	for i, v := range vs {
 		out[i] = ToQualifyVariant(v)
@@ -276,8 +276,8 @@ func ToQualifyVariants(vs []hopper.Variant) []Variant {
 	return out
 }
 
-// ToQualifyCost converts a [hopper.CostConfig] into a [CostConfig].
-func ToQualifyCost(c hopper.CostConfig) CostConfig {
+// ToQualifyCost converts a [cudalower.CostConfig] into a [CostConfig].
+func ToQualifyCost(c cudalower.CostConfig) CostConfig {
 	return CostConfig{
 		Device:       c.Device,
 		Residency:    c.Residency,

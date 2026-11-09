@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 func TestFleetSurrogateFitAndCrossArchPrediction(t *testing.T) {
@@ -13,7 +13,7 @@ func TestFleetSurrogateFitAndCrossArchPrediction(t *testing.T) {
 
 	samples := []FleetTelemetrySample{
 		{
-			Arch:                     hopper.TargetSM90A,
+			Arch:                     cudalower.TargetSM90A,
 			BatchM:                   16,
 			NumStages:                4,
 			RegsPerThread:            112,
@@ -24,7 +24,7 @@ func TestFleetSurrogateFitAndCrossArchPrediction(t *testing.T) {
 			HoldoutSpeedup:           1.42,
 		},
 		{
-			Arch:                     hopper.TargetSM100A,
+			Arch:                     cudalower.TargetSM100A,
 			BatchM:                   32,
 			NumStages:                4,
 			RegsPerThread:            128,
@@ -35,7 +35,7 @@ func TestFleetSurrogateFitAndCrossArchPrediction(t *testing.T) {
 			HoldoutSpeedup:           1.68,
 		},
 		{
-			Arch:                     hopper.TargetSM120A,
+			Arch:                     cudalower.TargetSM120A,
 			BatchM:                   16,
 			NumStages:                5,
 			RegsPerThread:            120,
@@ -46,7 +46,7 @@ func TestFleetSurrogateFitAndCrossArchPrediction(t *testing.T) {
 			HoldoutSpeedup:           1.38,
 		},
 		{
-			Arch:                     hopper.TargetSM121A,
+			Arch:                     cudalower.TargetSM121A,
 			BatchM:                   32,
 			NumStages:                4,
 			RegsPerThread:            120,
@@ -57,7 +57,7 @@ func TestFleetSurrogateFitAndCrossArchPrediction(t *testing.T) {
 			HoldoutSpeedup:           1.51,
 		},
 		{
-			Arch:                     hopper.TargetSM107A,
+			Arch:                     cudalower.TargetSM107A,
 			BatchM:                   64,
 			NumStages:                4,
 			RegsPerThread:            128,
@@ -69,7 +69,7 @@ func TestFleetSurrogateFitAndCrossArchPrediction(t *testing.T) {
 		},
 		// High-spill, high-stall negative receipts across architectures.
 		{
-			Arch:                     hopper.TargetSM121A,
+			Arch:                     cudalower.TargetSM121A,
 			BatchM:                   32,
 			NumStages:                10,
 			RegsPerThread:            240,
@@ -80,7 +80,7 @@ func TestFleetSurrogateFitAndCrossArchPrediction(t *testing.T) {
 			HoldoutSpeedup:           0.76,
 		},
 		{
-			Arch:                     hopper.TargetSM100A,
+			Arch:                     cudalower.TargetSM100A,
 			BatchM:                   32,
 			NumStages:                12,
 			RegsPerThread:            248,
@@ -100,7 +100,7 @@ func TestFleetSurrogateFitAndCrossArchPrediction(t *testing.T) {
 	}
 
 	fastPred, err := surrogate.PredictSpeedup(FleetTelemetrySample{
-		Arch:                     hopper.TargetSM121A,
+		Arch:                     cudalower.TargetSM121A,
 		BatchM:                   32,
 		NumStages:                4,
 		RegsPerThread:            116,
@@ -114,7 +114,7 @@ func TestFleetSurrogateFitAndCrossArchPrediction(t *testing.T) {
 	}
 
 	spillingPred, err := surrogate.PredictSpeedup(FleetTelemetrySample{
-		Arch:                     hopper.TargetSM121A,
+		Arch:                     cudalower.TargetSM121A,
 		BatchM:                   32,
 		NumStages:                10,
 		RegsPerThread:            240,
@@ -132,7 +132,7 @@ func TestFleetSurrogateFitAndCrossArchPrediction(t *testing.T) {
 	}
 
 	latFast, err := surrogate.PredictLatencyUs(FleetTelemetrySample{
-		Arch:                     hopper.TargetSM107A,
+		Arch:                     cudalower.TargetSM107A,
 		BatchM:                   64,
 		NumStages:                4,
 		RegsPerThread:            128,
@@ -153,43 +153,43 @@ func TestFleetSurrogateRankCandidatesZeroShot(t *testing.T) {
 	surrogate := NewFleetThroughputSurrogate(0.05)
 
 	// Candidate 0: Unfused 6-stage plan with no prefetch and high split-K barrier overhead.
-	candSlow := &hopper.Plan{
+	candSlow := &cudalower.Plan{
 		Name: "cand_slow_unprefetched",
-		Kernels: []hopper.PlanKernel{
-			{M: 4, GEMM: &hopper.SkinnyGEMM{Name: "g0", N: 256, K: 256, MaxM: 4, Prefetch: 1, SplitK: 4}, Args: []string{"x", "w0", "t0", "ws0"}},
-			{M: 4, GEMM: &hopper.SkinnyGEMM{Name: "g1", N: 256, K: 256, MaxM: 4, Prefetch: 1, SplitK: 4}, Args: []string{"t0", "w1", "t1", "ws1"}},
-			{M: 4, GEMM: &hopper.SkinnyGEMM{Name: "g2", N: 256, K: 256, MaxM: 4, Prefetch: 1, SplitK: 4}, Args: []string{"t1", "w2", "t2", "ws2"}},
-			{M: 4, GEMM: &hopper.SkinnyGEMM{Name: "g3", N: 256, K: 256, MaxM: 4, Prefetch: 1, SplitK: 4}, Args: []string{"t2", "w3", "y", "ws3"}},
+		Kernels: []cudalower.PlanKernel{
+			{M: 4, GEMM: &cudalower.SkinnyGEMM{Name: "g0", N: 256, K: 256, MaxM: 4, Prefetch: 1, SplitK: 4}, Args: []string{"x", "w0", "t0", "ws0"}},
+			{M: 4, GEMM: &cudalower.SkinnyGEMM{Name: "g1", N: 256, K: 256, MaxM: 4, Prefetch: 1, SplitK: 4}, Args: []string{"t0", "w1", "t1", "ws1"}},
+			{M: 4, GEMM: &cudalower.SkinnyGEMM{Name: "g2", N: 256, K: 256, MaxM: 4, Prefetch: 1, SplitK: 4}, Args: []string{"t1", "w2", "t2", "ws2"}},
+			{M: 4, GEMM: &cudalower.SkinnyGEMM{Name: "g3", N: 256, K: 256, MaxM: 4, Prefetch: 1, SplitK: 4}, Args: []string{"t2", "w3", "y", "ws3"}},
 		},
 	}
 
 	// Candidate 1: Compact fused 2-stage plan with 3-stage register prefetch and SplitK=1.
-	candFast := &hopper.Plan{
+	candFast := &cudalower.Plan{
 		Name: "cand_fast_prefetched",
-		Kernels: []hopper.PlanKernel{
-			{M: 16, GEMM: &hopper.SkinnyGEMM{Name: "g0_fast", N: 256, K: 256, MaxM: 16, Prefetch: 3, SplitK: 1, BlackwellFP4: true}, Args: []string{"x", "w0", "t0"}},
-			{M: 16, GEMM: &hopper.SkinnyGEMM{Name: "g1_fast", N: 256, K: 256, MaxM: 16, Prefetch: 3, SplitK: 1, BlackwellFP4: true}, Args: []string{"t0", "w1", "y"}},
+		Kernels: []cudalower.PlanKernel{
+			{M: 16, GEMM: &cudalower.SkinnyGEMM{Name: "g0_fast", N: 256, K: 256, MaxM: 16, Prefetch: 3, SplitK: 1, BlackwellFP4: true}, Args: []string{"x", "w0", "t0"}},
+			{M: 16, GEMM: &cudalower.SkinnyGEMM{Name: "g1_fast", N: 256, K: 256, MaxM: 16, Prefetch: 3, SplitK: 1, BlackwellFP4: true}, Args: []string{"t0", "w1", "y"}},
 		},
 	}
 
 	// Candidate 2: Intermediate 3-stage plan with moderate prefetch.
-	candMid := &hopper.Plan{
+	candMid := &cudalower.Plan{
 		Name: "cand_mid",
-		Kernels: []hopper.PlanKernel{
-			{M: 8, GEMM: &hopper.SkinnyGEMM{Name: "g0_mid", N: 256, K: 256, MaxM: 8, Prefetch: 2, SplitK: 2}, Args: []string{"x", "w0", "t0", "ws0"}},
-			{M: 8, GEMM: &hopper.SkinnyGEMM{Name: "g1_mid", N: 256, K: 256, MaxM: 8, Prefetch: 2, SplitK: 2}, Args: []string{"t0", "w1", "t1", "ws1"}},
-			{M: 8, GEMM: &hopper.SkinnyGEMM{Name: "g2_mid", N: 256, K: 256, MaxM: 8, Prefetch: 2, SplitK: 1}, Args: []string{"t1", "w2", "y"}},
+		Kernels: []cudalower.PlanKernel{
+			{M: 8, GEMM: &cudalower.SkinnyGEMM{Name: "g0_mid", N: 256, K: 256, MaxM: 8, Prefetch: 2, SplitK: 2}, Args: []string{"x", "w0", "t0", "ws0"}},
+			{M: 8, GEMM: &cudalower.SkinnyGEMM{Name: "g1_mid", N: 256, K: 256, MaxM: 8, Prefetch: 2, SplitK: 2}, Args: []string{"t0", "w1", "t1", "ws1"}},
+			{M: 8, GEMM: &cudalower.SkinnyGEMM{Name: "g2_mid", N: 256, K: 256, MaxM: 8, Prefetch: 2, SplitK: 1}, Args: []string{"t1", "w2", "y"}},
 		},
 	}
 
-	candidates := []*hopper.Plan{candSlow, candFast, candMid}
+	candidates := []*cudalower.Plan{candSlow, candFast, candMid}
 
-	for _, arch := range []hopper.Arch{
-		hopper.TargetSM90A,
-		hopper.TargetSM100A,
-		hopper.TargetSM120A,
-		hopper.TargetSM121A,
-		hopper.TargetSM107A,
+	for _, arch := range []cudalower.Arch{
+		cudalower.TargetSM90A,
+		cudalower.TargetSM100A,
+		cudalower.TargetSM120A,
+		cudalower.TargetSM121A,
+		cudalower.TargetSM107A,
 	} {
 		order, scores, err := surrogate.RankCandidatesZeroShot(arch, candidates)
 		if err != nil {
@@ -217,7 +217,7 @@ func TestFleetSurrogateMergeFederatedPGOCaches(t *testing.T) {
 	remote := NewVerifiedPGOCache(remoteDir)
 
 	keyShared := PGOCacheKey{
-		Arch:          hopper.TargetSM121A,
+		Arch:          cudalower.TargetSM121A,
 		DriverVersion: "570.00",
 		CUDAVersion:   "12.8",
 		WeightDigest:  "sha256:weights_v1",
@@ -225,7 +225,7 @@ func TestFleetSurrogateMergeFederatedPGOCaches(t *testing.T) {
 		ShapeBucket:   16,
 	}
 	keyNewRemote := PGOCacheKey{
-		Arch:          hopper.TargetSM100A,
+		Arch:          cudalower.TargetSM100A,
 		DriverVersion: "570.00",
 		CUDAVersion:   "12.8",
 		WeightDigest:  "sha256:weights_v1",
@@ -233,7 +233,7 @@ func TestFleetSurrogateMergeFederatedPGOCaches(t *testing.T) {
 		ShapeBucket:   32,
 	}
 	keyMissingSrcDigest := PGOCacheKey{
-		Arch:          hopper.TargetSM90A,
+		Arch:          cudalower.TargetSM90A,
 		DriverVersion: "570.00",
 		CUDAVersion:   "12.8",
 		WeightDigest:  "sha256:weights_v1",
@@ -250,7 +250,7 @@ func TestFleetSurrogateMergeFederatedPGOCaches(t *testing.T) {
 	cubinMissingSrc := []byte("ELF_CUBIN_NO_SOURCE_SHA")
 
 	telJSON, err := json.Marshal(FleetTelemetrySample{
-		Arch:                     hopper.TargetSM121A,
+		Arch:                     cudalower.TargetSM121A,
 		BatchM:                   16,
 		NumStages:                5,
 		RegsPerThread:            112,

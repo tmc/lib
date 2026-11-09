@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/egraph"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // A Weight is a parameter tensor of an imported graph.
@@ -15,10 +15,10 @@ type Weight struct {
 	// Name is the name in the source (HuggingFace tensor name, StableHLO
 	// argument, ONNX initializer or input).
 	Name string
-	// Leaf is the name of the hopper Tensor leaf that reads it.
+	// Leaf is the name of the cudalower Tensor leaf that reads it.
 	Leaf string
 	// DType and Shape are the leaf's. A matmul weight is [N, K].
-	DType hopper.DType
+	DType cudalower.DType
 	Shape []int
 	// Transposed reports that the source stores the weight [K, N] and
 	// the loader must transpose it into the leaf.
@@ -33,11 +33,11 @@ type ImportResult struct {
 	Graph *egraph.EGraph
 	Root  egraph.Id
 	// Expr is the term [Optimize] extracted for Root, and Plan its
-	// kernels from [hopper.Compile] (named "block", output F32).
+	// kernels from [cudalower.Compile] (named "block", output F32).
 	Expr *egraph.Expr
-	Plan *hopper.Plan
+	Plan *cudalower.Plan
 	// Inputs are the activation leaves, Weights the parameter leaves.
-	Inputs  []hopper.Tensor
+	Inputs  []cudalower.Tensor
 	Weights []Weight
 	// WeightMap maps the source weight names of the imported layer to
 	// their shapes, including weights that were not lowered.
@@ -52,13 +52,13 @@ type ImportResult struct {
 type value struct {
 	id     egraph.Id
 	shape  []int
-	dtype  hopper.DType
+	dtype  cudalower.DType
 	konst  *float32
 	leaf   *pendingLeaf
 	weight bool
 	// cast holds the term's storage type when it is a BF16 leaf or cast,
 	// which a matmul needs; map results are FP32.
-	cast hopper.DType
+	cast cudalower.DType
 }
 
 type pendingLeaf struct {
@@ -68,16 +68,16 @@ type pendingLeaf struct {
 	interleave Interleave
 }
 
-// lowerer builds hopper terms for an importer.
+// lowerer builds cudalower terms for an importer.
 type lowerer struct {
-	b       *hopper.Builder
-	inputs  []hopper.Tensor
+	b       *cudalower.Builder
+	inputs  []cudalower.Tensor
 	weights []Weight
 	names   map[string]bool
 }
 
 func newLowerer() *lowerer {
-	return &lowerer{b: hopper.NewBuilder(), names: make(map[string]bool)}
+	return &lowerer{b: cudalower.NewBuilder(), names: make(map[string]bool)}
 }
 
 // leafName turns a source name into a unique C identifier.
@@ -109,20 +109,20 @@ func (l *lowerer) leafName(src string) string {
 }
 
 // input declares an activation leaf.
-func (l *lowerer) input(src string, d hopper.DType, shape []int) value {
+func (l *lowerer) input(src string, d cudalower.DType, shape []int) value {
 	name := l.leafName(src)
-	l.inputs = append(l.inputs, hopper.Tensor{Name: name, DType: d, Shape: slices.Clone(shape)})
+	l.inputs = append(l.inputs, cudalower.Tensor{Name: name, DType: d, Shape: slices.Clone(shape)})
 	return value{id: l.b.Input(name, d, shape...), shape: slices.Clone(shape), dtype: d, cast: d}
 }
 
 // weight declares a parameter whose leaf is created on first use, so a
 // matmul operand stored [K, N] can become an [N, K] leaf.
-func (l *lowerer) weight(src string, d hopper.DType, shape []int) value {
+func (l *lowerer) weight(src string, d cudalower.DType, shape []int) value {
 	return value{shape: slices.Clone(shape), dtype: d, weight: true, cast: d,
 		leaf: &pendingLeaf{name: src, ids: make(map[bool]egraph.Id), shape: slices.Clone(shape)}}
 }
 
-func (l *lowerer) constant(f float32, d hopper.DType) value {
+func (l *lowerer) constant(f float32, d cudalower.DType) value {
 	return value{konst: &f, dtype: d}
 }
 
@@ -182,8 +182,8 @@ func fmtConst(f float32) string {
 }
 
 // rounded wraps body in the storage rounding of d.
-func rounded(body string, d hopper.DType) string {
-	if d == hopper.BF16 {
+func rounded(body string, d cudalower.DType) string {
+	if d == cudalower.BF16 {
 		return "(bf16 " + body + ")"
 	}
 	return body
@@ -192,7 +192,7 @@ func rounded(body string, d hopper.DType) string {
 // unary applies a lambda operator to x.
 func (l *lowerer) unary(op string, x value) (value, error) {
 	if x.konst != nil {
-		k := hopper.MustLambda(rounded("("+op+" "+fmtConst(*x.konst)+")", x.dtype)).Eval()
+		k := cudalower.MustLambda(rounded("("+op+" "+fmtConst(*x.konst)+")", x.dtype)).Eval()
 		return l.constant(k, x.dtype), nil
 	}
 	return l.mapN(rounded("("+op+" $0)", x.dtype), x.dtype, x)
@@ -203,7 +203,7 @@ func (l *lowerer) unary(op string, x value) (value, error) {
 func (l *lowerer) binary(op string, x, y value) (value, error) {
 	switch {
 	case x.konst != nil && y.konst != nil:
-		k := hopper.MustLambda(rounded("("+op+" "+fmtConst(*x.konst)+" "+fmtConst(*y.konst)+")", x.dtype)).Eval()
+		k := cudalower.MustLambda(rounded("("+op+" "+fmtConst(*x.konst)+" "+fmtConst(*y.konst)+")", x.dtype)).Eval()
 		return l.constant(k, x.dtype), nil
 	case y.konst != nil:
 		return l.mapN(rounded("("+op+" $0 "+fmtConst(*y.konst)+")", x.dtype), x.dtype, x)
@@ -216,8 +216,8 @@ func (l *lowerer) binary(op string, x, y value) (value, error) {
 	return l.mapN(rounded("("+op+" $0 $1)", x.dtype), x.dtype, x, y)
 }
 
-func (l *lowerer) mapN(src string, d hopper.DType, args ...value) (value, error) {
-	fn, err := hopper.ParseLambda(src)
+func (l *lowerer) mapN(src string, d cudalower.DType, args ...value) (value, error) {
+	fn, err := cudalower.ParseLambda(src)
 	if err != nil {
 		return value{}, err
 	}
@@ -235,22 +235,22 @@ func (l *lowerer) mapN(src string, d hopper.DType, args ...value) (value, error)
 }
 
 // convert changes x's element type: to BF16 rounds, to F32 is exact.
-func (l *lowerer) convert(x value, d hopper.DType) (value, error) {
-	if x.dtype == d || d == hopper.F32 {
+func (l *lowerer) convert(x value, d cudalower.DType) (value, error) {
+	if x.dtype == d || d == cudalower.F32 {
 		x.dtype = d
 		return x, nil
 	}
-	if d != hopper.BF16 {
+	if d != cudalower.BF16 {
 		return value{}, fmt.Errorf("convert to %v is not supported", d)
 	}
 	if x.konst != nil {
-		return l.constant(hopper.BF16.Round(*x.konst), d), nil
+		return l.constant(cudalower.BF16.Round(*x.konst), d), nil
 	}
 	id, err := l.term(x)
 	if err != nil {
 		return value{}, err
 	}
-	return value{id: l.b.Cast(hopper.BF16, id), shape: x.shape, dtype: d, cast: d}, nil
+	return value{id: l.b.Cast(cudalower.BF16, id), shape: x.shape, dtype: d, cast: d}, nil
 }
 
 // reduce sums (or maxes) x over its last axis, keeping it as size 1.
@@ -306,7 +306,7 @@ func (l *lowerer) matmul(x, w value, transposed bool) (value, error) {
 	if x.shape[1] != k {
 		return value{}, fmt.Errorf("matmul of %v and %v: contracting sizes %d and %d differ", x.shape, w.shape, x.shape[1], k)
 	}
-	if x.cast != hopper.BF16 || w.cast != hopper.BF16 {
+	if x.cast != cudalower.BF16 || w.cast != cudalower.BF16 {
 		return value{}, fmt.Errorf("matmul operands must be stored BF16 (convert them)")
 	}
 	xid, err := l.term(x)
@@ -324,14 +324,14 @@ func (l *lowerer) matmul(x, w value, transposed bool) (value, error) {
 			return value{}, err
 		}
 	}
-	return value{id: l.b.MatMul(xid, wid), shape: []int{x.shape[0], n}, dtype: hopper.F32}, nil
+	return value{id: l.b.MatMul(xid, wid), shape: []int{x.shape[0], n}, dtype: cudalower.F32}, nil
 }
 
 // rmsNorm is the canonical RMSNorm decomposition all importers use:
 // x·rsqrt(Σx²/D + eps)·gamma, in FP32 with x read as F32.
 func (l *lowerer) rmsNorm(x, gamma value, eps float32) (value, error) {
 	d := x.shape[len(x.shape)-1]
-	x, err := l.convert(x, hopper.F32)
+	x, err := l.convert(x, cudalower.F32)
 	if err != nil {
 		return value{}, err
 	}
@@ -343,11 +343,11 @@ func (l *lowerer) rmsNorm(x, gamma value, eps float32) (value, error) {
 	if err != nil {
 		return value{}, err
 	}
-	ms, err := l.binary("div", ss, l.constant(float32(d), hopper.F32))
+	ms, err := l.binary("div", ss, l.constant(float32(d), cudalower.F32))
 	if err != nil {
 		return value{}, err
 	}
-	v, err := l.binary("add", ms, l.constant(eps, hopper.F32))
+	v, err := l.binary("add", ms, l.constant(eps, cudalower.F32))
 	if err != nil {
 		return value{}, err
 	}
@@ -359,7 +359,7 @@ func (l *lowerer) rmsNorm(x, gamma value, eps float32) (value, error) {
 	if err != nil {
 		return value{}, err
 	}
-	if gamma, err = l.convert(gamma, hopper.F32); err != nil {
+	if gamma, err = l.convert(gamma, cudalower.F32); err != nil {
 		return value{}, err
 	}
 	return l.binary("mul", y, gamma)
@@ -388,7 +388,7 @@ func (l *lowerer) sgn(x value) (value, error) {
 	if err != nil {
 		return value{}, err
 	}
-	return value{id: l.b.Sgn(id), shape: x.shape, dtype: hopper.F32}, nil
+	return value{id: l.b.Sgn(id), shape: x.shape, dtype: cudalower.F32}, nil
 }
 
 // finish optimizes and compiles root.
@@ -397,7 +397,7 @@ func (l *lowerer) finish(root value) (ImportResult, error) {
 	if err != nil {
 		return res, err
 	}
-	if res.Plan, err = hopper.Compile(res.Expr, "block", hopper.F32); err != nil {
+	if res.Plan, err = cudalower.Compile(res.Expr, "block", cudalower.F32); err != nil {
 		return res, err
 	}
 	return res, nil
@@ -416,19 +416,19 @@ func (l *lowerer) optimize(root value) (ImportResult, error) {
 	return res, nil
 }
 
-// Optimize saturates g with [hopper.Rules], [FuseMaps] and
-// [hopper.FuseEpilogues] and extracts the cheapest term for root with
-// [hopper.Extract].
+// Optimize saturates g with [cudalower.Rules], [FuseMaps] and
+// [cudalower.FuseEpilogues] and extracts the cheapest term for root with
+// [cudalower.Extract].
 func Optimize(g *egraph.EGraph, root egraph.Id) (*egraph.Expr, error) {
 	for range 8 {
-		if _, err := egraph.SaturateChecked(g, hopper.Rules(), egraph.SaturationOptions{MaxIterations: 16}); err != nil {
+		if _, err := egraph.SaturateChecked(g, cudalower.Rules(), egraph.SaturationOptions{MaxIterations: 16}); err != nil {
 			return nil, fmt.Errorf("optimize: %w", err)
 		}
 		n, err := FuseMaps(g)
 		if err != nil {
 			return nil, fmt.Errorf("optimize: %w", err)
 		}
-		m, err := hopper.FuseEpilogues(g)
+		m, err := cudalower.FuseEpilogues(g)
 		if err != nil {
 			return nil, fmt.Errorf("optimize: %w", err)
 		}
@@ -436,7 +436,7 @@ func Optimize(g *egraph.EGraph, root egraph.Id) (*egraph.Expr, error) {
 			break
 		}
 	}
-	expr, err := hopper.Extract(g, root)
+	expr, err := cudalower.Extract(g, root)
 	if err != nil {
 		return nil, fmt.Errorf("optimize: %w", err)
 	}
@@ -456,7 +456,7 @@ func FuseMaps(g *egraph.EGraph) (int, error) {
 	added := 0
 	for _, class := range g.Classes() {
 		for _, n := range class.Nodes {
-			if n.Op != hopper.OpMap || len(n.Children) < 2 {
+			if n.Op != cudalower.OpMap || len(n.Children) < 2 {
 				continue
 			}
 			f, ok := lambdaSource(g, n.Children[0])
@@ -467,7 +467,7 @@ func FuseMaps(g *egraph.EGraph) (int, error) {
 			cands := [][2]any{{f, args}}
 			for i, a := range args {
 				for _, inner := range g.Class(a).Nodes {
-					if inner.Op != hopper.OpMap || len(inner.Children) < 2 {
+					if inner.Op != cudalower.OpMap || len(inner.Children) < 2 {
 						continue
 					}
 					gl, ok := lambdaSource(g, inner.Children[0])
@@ -488,12 +488,12 @@ func FuseMaps(g *egraph.EGraph) (int, error) {
 				if err != nil {
 					return added, err
 				}
-				fn, err := hopper.ParseLambda(src)
+				fn, err := cudalower.ParseLambda(src)
 				if err != nil {
 					return added, fmt.Errorf("fuse maps: %w", err)
 				}
 				kids := append([]egraph.Id{g.Add(egraph.ENode{Op: "fn:" + fn.String()})}, cargs...)
-				if _, merged := g.Union(class.ID, g.Add(egraph.NewNode(hopper.OpMap, kids...))); merged {
+				if _, merged := g.Union(class.ID, g.Add(egraph.NewNode(cudalower.OpMap, kids...))); merged {
 					added++
 				}
 			}
@@ -665,7 +665,7 @@ func CanonicalFingerprint(e *egraph.Expr) string {
 	var walk func(e *egraph.Expr) *egraph.Expr
 	walk = func(e *egraph.Expr) *egraph.Expr {
 		c := *e
-		if t, ok := e.Data.(hopper.Tensor); ok {
+		if t, ok := e.Data.(cudalower.Tensor); ok {
 			n, ok := names[t.Name]
 			if !ok {
 				n = "v" + strconv.Itoa(len(names))

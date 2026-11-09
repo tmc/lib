@@ -10,7 +10,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudacollective"
 	"github.com/tmc/lib/nvidia/x/egraph"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 var testLayer = Layer{Hidden: 512, Heads: 16, KVHeads: 4, HeadDim: 64, Intermediate: 1024, Eps: 1e-5, QKVBias: true}
@@ -178,7 +178,7 @@ func TestShardHelpers(t *testing.T) {
 	}
 }
 
-func inputNames(p *hopper.Plan) []string {
+func inputNames(p *cudalower.Plan) []string {
 	var names []string
 	for _, in := range p.Inputs {
 		names = append(names, in.Name)
@@ -194,12 +194,12 @@ func TestShardPlans(t *testing.T) {
 		tp     int
 		fusion Fusion
 		target string
-		store  hopper.GEMMStore
+		store  cudalower.GEMMStore
 	}{
-		{1, FuseNone, "", hopper.StoreWrite},
-		{2, FuseNone, "", hopper.StoreWrite},
-		{4, FuseReduceAdd, "", hopper.StoreReduceAdd},
-		{2, FuseMultimem, "sm_103a", hopper.StoreMultimemReduceAdd},
+		{1, FuseNone, "", cudalower.StoreWrite},
+		{2, FuseNone, "", cudalower.StoreWrite},
+		{4, FuseReduceAdd, "", cudalower.StoreReduceAdd},
+		{2, FuseMultimem, "sm_103a", cudalower.StoreMultimemReduceAdd},
 	} {
 		p, err := Shard(l, Options{TP: tt.tp, Fusion: tt.fusion, Target: tt.target})
 		if err != nil {
@@ -223,12 +223,12 @@ func TestShardPlans(t *testing.T) {
 			if rp.Rank > 0 && (rp.OProj == p.Ranks[0].OProj || rp.FFN == p.Ranks[0].FFN) {
 				t.Errorf("tp %d rank %d shares rank 0's residual plans", tt.tp, rp.Rank)
 			}
-			for _, pl := range []*hopper.Plan{rp.OProj, rp.FFN} {
+			for _, pl := range []*cudalower.Plan{rp.OProj, rp.FFN} {
 				last := pl.Kernels[len(pl.Kernels)-1]
 				if last.GEMM == nil || last.GEMM.Store != tt.store {
 					t.Errorf("tp %d rank %d %s: last kernel %+v, want a gemm storing %v", tt.tp, rp.Rank, pl.Name, last, tt.store)
 				}
-				if tt.store != hopper.StoreWrite {
+				if tt.store != cudalower.StoreWrite {
 					src, err := last.GEMM.CUDA()
 					if err != nil {
 						t.Fatal(err)

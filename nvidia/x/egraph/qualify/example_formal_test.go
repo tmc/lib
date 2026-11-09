@@ -3,12 +3,12 @@ package qualify_test
 import (
 	"fmt"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/qualify"
 )
 
 func ExampleVerifyMegakernelBarrierSafety() {
-	_, mega, err := hopper.BuildFullLayerMegakernel("formal_1l_mega", []hopper.FullDecoderLayerSpec{
+	_, mega, err := cudalower.BuildFullLayerMegakernel("formal_1l_mega", []cudalower.FullDecoderLayerSpec{
 		{
 			LayerIndex: 0,
 			BatchM:     1,
@@ -19,7 +19,7 @@ func ExampleVerifyMegakernelBarrierSafety() {
 			HeadDim:    64,
 			PageSize:   16,
 			MaxPages:   4,
-			Arch:       hopper.TargetSM121A,
+			Arch:       cudalower.TargetSM121A,
 		},
 	})
 	if err != nil {
@@ -45,7 +45,7 @@ func ExampleVerifyMegakernelBarrierSafety() {
 func ExampleNewCalibratedCostModel() {
 	cal := qualify.NewCalibratedCostModel(nil)
 	cal.Observe(qualify.CostObservation{
-		Op:                   hopper.OpGEMM,
+		Op:                   cudalower.OpGEMM,
 		ScheduleKey:          "wgmma=false",
 		AnalyticalCost:       2000,
 		MeasuredHoldoutRatio: 1.50,
@@ -53,7 +53,7 @@ func ExampleNewCalibratedCostModel() {
 		TotalSpillBytes:      0,
 	})
 	cal.Observe(qualify.CostObservation{
-		Op:                   hopper.OpGEMM,
+		Op:                   cudalower.OpGEMM,
 		ScheduleKey:          "wgmma=true",
 		AnalyticalCost:       2000,
 		MeasuredHoldoutRatio: 0.80,
@@ -61,8 +61,8 @@ func ExampleNewCalibratedCostModel() {
 		TotalSpillBytes:      64,
 	})
 
-	fastMult := cal.Multiplier(hopper.OpGEMM, "wgmma=false")
-	spilledMult := cal.Multiplier(hopper.OpGEMM, "wgmma=true")
+	fastMult := cal.Multiplier(cudalower.OpGEMM, "wgmma=false")
+	spilledMult := cal.Multiplier(cudalower.OpGEMM, "wgmma=true")
 	unseenMult := cal.Multiplier("unseen_op", "unseen_sched")
 	fmt.Printf("fast<1=%v spilled>1=%v unseen=%.1f\n",
 		fastMult < 1.0, spilledMult > 1.0, unseenMult)

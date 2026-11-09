@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/examples/internal/llamaegraph"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // FullLayerMegakernelConfig configures a 1-kernel-per-layer or
@@ -40,13 +40,13 @@ type FullLayerMegakernelConfig struct {
 	MaxPages   int
 	RoPETheta  float32
 	RMSEps     float32
-	Arch       hopper.Arch
+	Arch       cudalower.Arch
 	Target     string
 }
 
-// LayerSpecs resolves cfg into the per-layer [hopper.FullDecoderLayerSpec]
-// slice for [hopper.BuildFullLayerMegakernel].
-func (cfg FullLayerMegakernelConfig) LayerSpecs() ([]hopper.FullDecoderLayerSpec, error) {
+// LayerSpecs resolves cfg into the per-layer [cudalower.FullDecoderLayerSpec]
+// slice for [cudalower.BuildFullLayerMegakernel].
+func (cfg FullLayerMegakernelConfig) LayerSpecs() ([]cudalower.FullDecoderLayerSpec, error) {
 	if cfg.StartLayer < 0 {
 		return nil, fmt.Errorf("llama full-layer megakernel: negative StartLayer %d", cfg.StartLayer)
 	}
@@ -110,10 +110,10 @@ func (cfg FullLayerMegakernelConfig) LayerSpecs() ([]hopper.FullDecoderLayerSpec
 	}
 	arch := cfg.Arch
 	if arch == "" && cfg.Target != "" {
-		arch = hopper.Arch(strings.TrimSpace(cfg.Target))
+		arch = cudalower.Arch(strings.TrimSpace(cfg.Target))
 	}
 	if arch == "" {
-		arch = hopper.TargetSM121A
+		arch = cudalower.TargetSM121A
 	}
 
 	var indices []int
@@ -140,9 +140,9 @@ func (cfg FullLayerMegakernelConfig) LayerSpecs() ([]hopper.FullDecoderLayerSpec
 		}
 	}
 
-	specs := make([]hopper.FullDecoderLayerSpec, len(indices))
+	specs := make([]cudalower.FullDecoderLayerSpec, len(indices))
 	for i, idx := range indices {
-		specs[i] = hopper.FullDecoderLayerSpec{
+		specs[i] = cudalower.FullDecoderLayerSpec{
 			LayerIndex: idx,
 			BatchM:     batchM,
 			HiddenDim:  hidden,
@@ -164,7 +164,7 @@ func (cfg FullLayerMegakernelConfig) LayerSpecs() ([]hopper.FullDecoderLayerSpec
 // spanning all 9 stages per decoder layer (attn_norm, qkv_proj,
 // QKNormRoPEKVAppend, PagedAttention, o_proj, ffn_norm, gate_proj, up_proj,
 // down_proj) across one or more LLaMA decoder layers.
-func BuildLlamaFullLayerMegakernel(cfg FullLayerMegakernelConfig) (*hopper.Plan, *hopper.Megakernel, error) {
+func BuildLlamaFullLayerMegakernel(cfg FullLayerMegakernelConfig) (*cudalower.Plan, *cudalower.Megakernel, error) {
 	specs, err := cfg.LayerSpecs()
 	if err != nil {
 		return nil, nil, err
@@ -177,5 +177,5 @@ func BuildLlamaFullLayerMegakernel(cfg FullLayerMegakernelConfig) (*hopper.Plan,
 			name = fmt.Sprintf("llama_full_l%d_l%d_mega", specs[0].LayerIndex, specs[len(specs)-1].LayerIndex)
 		}
 	}
-	return hopper.BuildFullLayerMegakernel(name, specs)
+	return cudalower.BuildFullLayerMegakernel(name, specs)
 }

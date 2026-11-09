@@ -978,7 +978,7 @@ func IsLowerableCUDAOp(op string) bool {
 // symbolic operands; a matching name alone does not validate a workload.
 //
 // This package emits no Tile IR. Package
-// [github.com/tmc/lib/nvidia/x/egraph/hopper/hoppertileir] lowers row
+// [github.com/tmc/lib/nvidia/x/egraph/cudalower/hoppertileir] lowers row
 // kernels and normalized projections to Tile IR.
 func IsLowerableTileOp(op string) bool {
 	switch op {

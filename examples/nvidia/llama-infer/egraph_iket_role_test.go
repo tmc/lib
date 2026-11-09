@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // TestEgraphIKETRoles checks that every kernel and stage span of a traced
@@ -102,10 +102,10 @@ func TestEgraphPlanKernelRoles(t *testing.T) {
 // TestEgraphPlanKernelRoleUnknown checks that a gemm over a weight the
 // role table lacks, and a kernel of no known kind, have no role.
 func TestEgraphPlanKernelRoleUnknown(t *testing.T) {
-	for _, k := range []hopper.PlanKernel{
-		{GEMM: &hopper.SkinnyGEMM{}, Args: []string{"x", "w_router", "out"}, ChosenENode: "gemm"},
-		{TopK: &hopper.RowTopK{}, ChosenENode: "topk"},
-		{Row: &hopper.RowKernel{}, ChosenENode: "map", Args: []string{"x", "out"}, FusedMembers: []string{"map:fn:(exp $0)"}},
+	for _, k := range []cudalower.PlanKernel{
+		{GEMM: &cudalower.SkinnyGEMM{}, Args: []string{"x", "w_router", "out"}, ChosenENode: "gemm"},
+		{TopK: &cudalower.RowTopK{}, ChosenENode: "topk"},
+		{Row: &cudalower.RowKernel{}, ChosenENode: "map", Args: []string{"x", "out"}, FusedMembers: []string{"map:fn:(exp $0)"}},
 	} {
 		if r, err := planKernelRole(k); err == nil {
 			t.Errorf("%s over %v: role %+v, want an error", k.ChosenENode, k.Args, r)

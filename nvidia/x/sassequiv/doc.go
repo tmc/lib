@@ -51,7 +51,7 @@
 // between __launch_bounds__(n) and __launch_bounds__(n, 1) are all
 // Equal, though ptxas allocates, spills and schedules them differently;
 // so are the 41 whose SASS does not change. Of 62 functions
-// in hopper's golden kernels whose SASS changes between -maxrregcount
+// in cudalower's golden kernels whose SASS changes between -maxrregcount
 // 255 and 128, 96 or 64, 2 are Equal, none Different and 60 Unknown:
 // ptxas rewrites their index arithmetic and store order along with their
 // allocation.

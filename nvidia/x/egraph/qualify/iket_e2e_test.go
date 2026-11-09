@@ -18,11 +18,11 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/cudamem"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
 )
 
-func compactMegakernelForResidency(plan *hopper.Plan, name string) (hopper.Megakernel, error) {
+func compactMegakernelForResidency(plan *cudalower.Plan, name string) (cudalower.Megakernel, error) {
 	p := clonePlan(plan)
 	for i := range p.Kernels {
 		if g := p.Kernels[i].GEMM; g != nil && g.N >= 32 && g.RowsPerBlock < 32 {
@@ -33,7 +33,7 @@ func compactMegakernelForResidency(plan *hopper.Plan, name string) (hopper.Megak
 	return p.Megakernel(name)
 }
 
-func runInstrumentedMegakernelHostEmu(t *testing.T, mega hopper.Megakernel, plantedSlowStage int, plantedDelayNs uint64) (*iket.Trace, *iket.DAG, uint64) {
+func runInstrumentedMegakernelHostEmu(t *testing.T, mega cudalower.Megakernel, plantedSlowStage int, plantedDelayNs uint64) (*iket.Trace, *iket.DAG, uint64) {
 	t.Helper()
 	src, _, dag, err := InstrumentMegakernelWithIKET(mega, plantedSlowStage, plantedDelayNs)
 	if err != nil {
@@ -49,15 +49,15 @@ func runInstrumentedMegakernelHostEmu(t *testing.T, mega hopper.Megakernel, plan
 
 	var cbufs []cudahostemu.Buffer
 	var args []string
-	tensorBytes := func(ten hopper.Tensor) int {
+	tensorBytes := func(ten cudalower.Tensor) int {
 		elems := 1
 		for _, d := range ten.Shape {
 			elems *= d
 		}
 		return elems * ten.DType.Bits() / 8
 	}
-	cTypeOf := func(dt hopper.DType) string {
-		if dt == hopper.BF16 {
+	cTypeOf := func(dt cudalower.DType) string {
+		if dt == cudalower.BF16 {
 			return "unsigned short"
 		}
 		return "float"
@@ -339,7 +339,7 @@ func TestNativeIKETEndToEndMegakernel(t *testing.T) {
 	// Helper that compiles and runs a megakernel on the active GPU (traced + untraced),
 	// returning its decoded iket.Trace, DAG, ABBA instrumentation overhead report
 	// (when measureOverhead is true), and median device %globaltimer span.
-	runOnGPU := func(mega hopper.Megakernel, plantedStage int, plantedDelayNs uint64, measureOverhead bool) (*iket.Trace, *iket.DAG, iket.OverheadReport, float64) {
+	runOnGPU := func(mega cudalower.Megakernel, plantedStage int, plantedDelayNs uint64, measureOverhead bool) (*iket.Trace, *iket.DAG, iket.OverheadReport, float64) {
 		src, _, dag, err := InstrumentMegakernelWithIKET(mega, plantedStage, plantedDelayNs)
 		if err != nil {
 			t.Fatalf("InstrumentMegakernelWithIKET(%s): %v", mega.Name, err)
@@ -384,7 +384,7 @@ func TestNativeIKETEndToEndMegakernel(t *testing.T) {
 			t.Fatalf("iket.NewBuffer: %v", err)
 		}
 
-		tensorBytes := func(ten hopper.Tensor) int {
+		tensorBytes := func(ten cudalower.Tensor) int {
 			elems := 1
 			for _, d := range ten.Shape {
 				elems *= d

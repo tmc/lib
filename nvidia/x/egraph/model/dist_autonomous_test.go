@@ -12,7 +12,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudahotswap"
 	"github.com/tmc/lib/nvidia/x/egraph"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/qualify"
 	"github.com/tmc/lib/nvidia/x/nvl72"
 )
@@ -113,8 +113,8 @@ func TestDistAutonomousSearchTopologyAwareBeam(t *testing.T) {
 				ComputeRoot:  compRoot,
 				DistGraph:    distG,
 				DistRoot:     distRoot,
-				OutDType:     hopper.BF16,
-				CostConfig:   hopper.CostConfig{Device: "NVIDIA B200", SMs: 148},
+				OutDType:     cudalower.BF16,
+				CostConfig:   cudalower.CostConfig{Device: "NVIDIA B200", SMs: 148},
 				DistParams: nvl72.DistFusionCostParams{
 					WorldSize:        8,
 					SwitchBWGBps:     nvl72.NVL72NVLink5UniGBps,
@@ -409,7 +409,7 @@ func TestDistAutonomousPipelineEndToEnd(t *testing.T) {
 		ComputeRoot:     compRoot,
 		DistGraph:       distG,
 		DistRoot:        distRoot,
-		OutDType:        hopper.BF16,
+		OutDType:        cudalower.BF16,
 		Identity:        id,
 		DefaultEvidence: &ev,
 		SwitchAtEpoch:   3,

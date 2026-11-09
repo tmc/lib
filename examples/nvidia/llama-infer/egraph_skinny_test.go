@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // skinnyConfig is a small Llama whose projections fit the skinny GEMMs of
@@ -24,7 +24,7 @@ var skinnyConfig = ModelConfig{
 }
 
 // TestEgraphTailCounters checks that the temporaries zeroed before the first
-// launch are exactly the counters hopper declares for its fused gemm tails,
+// launch are exactly the counters cudalower declares for its fused gemm tails,
 // named <gemm>_count, one int32 each, and that a target whose plans fuse no
 // tails has none.
 func TestEgraphTailCounters(t *testing.T) {
@@ -57,7 +57,7 @@ func TestEgraphTailCounters(t *testing.T) {
 				if got[tmp.Name] != want[tmp.Name] {
 					t.Errorf("%s %s: temporary %s (%v %v): counter %v, want %v", tt.target, p.Name, tmp.Name, tmp.DType, tmp.Shape, got[tmp.Name], want[tmp.Name])
 				}
-				if want[tmp.Name] && (tmp.DType != hopper.I32 || len(tmp.Shape) != 1 || tmp.Shape[0] != 1) {
+				if want[tmp.Name] && (tmp.DType != cudalower.I32 || len(tmp.Shape) != 1 || tmp.Shape[0] != 1) {
 					t.Errorf("%s %s: counter %s is %v %v, want one int32", tt.target, p.Name, tmp.Name, tmp.DType, tmp.Shape)
 				}
 				delete(want, tmp.Name)

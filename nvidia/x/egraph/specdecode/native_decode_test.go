@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudalock"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
 )
 
@@ -54,7 +54,7 @@ type decodeNativeCase struct {
 
 // TestHopperNativeDecodeKernels compiles and runs the decode-loop kernels
 // of buildDecodeNativeHarness on the GPU behind the same gate as
-// hopper's native qualification suite, driving the device-side loops through
+// cudalower's native qualification suite, driving the device-side loops through
 // real CUDA graph conditional WHILE nodes. It is a separate binary so a
 // toolchain that rejects one of these kernels does not hide the results of
 // the existing qualification suite.
@@ -132,7 +132,7 @@ func buildDecodeNativeHarness(t *testing.T) string {
 	var b strings.Builder
 	b.WriteString("#include <cuda_runtime.h>\n#include <cstdio>\n#include <cstring>\n#include <cmath>\n#include <vector>\n")
 	b.WriteString("#if CUDART_VERSION < 12040\n#error \"conditional WHILE graph nodes need CUDA 12.4 or later\"\n#endif\n")
-	b.WriteString(hopper.Prelude)
+	b.WriteString(cudalower.Prelude)
 	b.WriteString(decodeNativeHelpers)
 	for _, c := range cases {
 		fmt.Fprintf(&b, "\n// ---- %s ----\n%s\n", c.name, c.src)

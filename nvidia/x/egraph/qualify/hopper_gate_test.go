@@ -5,23 +5,23 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 func TestQualifyStep(t *testing.T) {
 	ctx := context.Background()
 
 	rmsnorm := rmsNormKernel("qualify_rmsnorm_f32", 64, 1e-5)
-	skinny := hopper.SkinnyGEMM{
+	skinny := cudalower.SkinnyGEMM{
 		Name:     "qualify_skinny_gemm",
 		N:        64,
 		K:        256,
 		MaxM:     4,
-		Weight:   hopper.WeightBF16,
-		Out:      hopper.F32,
-		Epilogue: hopper.Identity,
+		Weight:   cudalower.WeightBF16,
+		Out:      cudalower.F32,
+		Epilogue: cudalower.Identity,
 	}
-	tileNVFP4 := hopper.TileGEMM{
+	tileNVFP4 := cudalower.TileGEMM{
 		Name:     "qualify_tile_gemm_wgmma_nvfp4",
 		N:        128,
 		K:        64,
@@ -30,19 +30,19 @@ func TestQualifyStep(t *testing.T) {
 		Stages:   2,
 		WGMMA:    true,
 		Repacked: true,
-		Weight:   hopper.WeightNVFP4,
-		Out:      hopper.F32,
-		Epilogue: hopper.Identity,
+		Weight:   cudalower.WeightNVFP4,
+		Out:      cudalower.F32,
+		Epilogue: cudalower.Identity,
 	}
-	pagedAttn := hopper.PagedAttention{
+	pagedAttn := cudalower.PagedAttention{
 		Name:   "qualify_paged_attention",
 		Hq:     8,
 		Hkv:    2,
 		QLen:   1,
 		Window: 0,
 		Page:   16,
-		Q:      hopper.E4M3,
-		Out:    hopper.F32,
+		Q:      cudalower.E4M3,
+		Out:    cudalower.F32,
 		Chunk:  64,
 		Depth:  1,
 		Stages: 2,
@@ -125,19 +125,19 @@ func TestQualifyStep(t *testing.T) {
 func TestQualifyPlan(t *testing.T) {
 	ctx := context.Background()
 
-	b := hopper.NewBuilder()
-	x := b.Input("x", hopper.BF16, 4, 256)
-	w := b.Input("w", hopper.BF16, 64, 256)
-	nw := b.Input("norm_w", hopper.F32, 64)
+	b := cudalower.NewBuilder()
+	x := b.Input("x", cudalower.BF16, 4, 256)
+	w := b.Input("w", cudalower.BF16, 64, 256)
+	nw := b.Input("norm_w", cudalower.F32, 64)
 	mm := b.MatMul(x, w)
-	ss := b.ReduceSum(b.Map(hopper.MustLambda("(mul $0 $0)"), mm))
-	normed := b.Map(hopper.MustLambda("(mul (mul $0 (rsqrt (add (div $1 64) 1e-5))) $2)"), mm, ss, nw)
+	ss := b.ReduceSum(b.Map(cudalower.MustLambda("(mul $0 $0)"), mm))
+	normed := b.Map(cudalower.MustLambda("(mul (mul $0 (rsqrt (add (div $1 64) 1e-5))) $2)"), mm, ss, nw)
 
-	expr, err := hopper.Optimize(b.G, normed)
+	expr, err := cudalower.Optimize(b.G, normed)
 	if err != nil {
 		t.Fatalf("Optimize failed: %v", err)
 	}
-	plan, err := hopper.Compile(expr, "qualify_plan", hopper.F32)
+	plan, err := cudalower.Compile(expr, "qualify_plan", cudalower.F32)
 	if err != nil {
 		t.Fatalf("Compile failed: %v", err)
 	}
@@ -170,18 +170,18 @@ func TestQualifyPlan(t *testing.T) {
 // rmsNormKernel returns an RMSNorm row kernel of width d:
 //
 //	out[m, c] = x[m, c] * rsqrt(mean(x[m, :]^2) + eps) * weight[c]
-func rmsNormKernel(name string, d int, eps float32) hopper.RowKernel {
-	return hopper.RowKernel{
+func rmsNormKernel(name string, d int, eps float32) cudalower.RowKernel {
+	return cudalower.RowKernel{
 		Name: name,
 		D:    d,
-		Inputs: []hopper.RowTensor{
-			{Name: "x", DType: hopper.F32, Kind: hopper.RowData},
-			{Name: "weight", DType: hopper.F32, Kind: hopper.ColVector},
+		Inputs: []cudalower.RowTensor{
+			{Name: "x", DType: cudalower.F32, Kind: cudalower.RowData},
+			{Name: "weight", DType: cudalower.F32, Kind: cudalower.ColVector},
 		},
-		Values: []hopper.RowValue{
-			{Name: "ss", Reduce: "sum", Body: hopper.MustLambda("(mul $0 $0)"), Args: []string{"x"}},
-			{Name: "y", Body: hopper.MustLambda(fmt.Sprintf("(mul (mul $0 (rsqrt (add (div $1 %d) %.9g))) $2)", d, eps)), Args: []string{"x", "ss", "weight"}},
+		Values: []cudalower.RowValue{
+			{Name: "ss", Reduce: "sum", Body: cudalower.MustLambda("(mul $0 $0)"), Args: []string{"x"}},
+			{Name: "y", Body: cudalower.MustLambda(fmt.Sprintf("(mul (mul $0 (rsqrt (add (div $1 %d) %.9g))) $2)", d, eps)), Args: []string{"x", "ss", "weight"}},
 		},
-		Outputs: []hopper.RowTensor{{Name: "out", DType: hopper.F32, Kind: hopper.RowData, Value: "y"}},
+		Outputs: []cudalower.RowTensor{{Name: "out", DType: cudalower.F32, Kind: cudalower.RowData, Value: "y"}},
 	}
 }

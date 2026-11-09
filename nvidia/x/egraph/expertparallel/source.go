@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // A region is one named buffer in the workspace.
@@ -65,13 +65,13 @@ func (p *Plan) WorkspaceBytes() int {
 	return w.globalBytes + p.Ranks*w.rankBytes
 }
 
-func ctype(d hopper.DType) string {
+func ctype(d cudalower.DType) string {
 	switch d {
-	case hopper.F32:
+	case cudalower.F32:
 		return "float"
-	case hopper.BF16, hopper.F16:
+	case cudalower.BF16, cudalower.F16:
 		return "uint16_t"
-	case hopper.I32:
+	case cudalower.I32:
 		return "int32_t"
 	}
 	return "uint8_t"
@@ -97,7 +97,7 @@ func size(shape []int) int {
 // issue order.
 func (p *Plan) Source() (string, error) {
 	var b strings.Builder
-	b.WriteString(hopper.Prelude)
+	b.WriteString(cudalower.Prelude)
 	route, err := p.Route.CUDA()
 	if err != nil {
 		return "", err
@@ -392,7 +392,7 @@ inline size_t %[1]s_workspace_bytes() { return %[2]d; }
 // planArgs returns the argument list of plan's run function: inputs from
 // bind (by name, else the parameter of the same name), temps from the rank
 // workspace rk[r], and out.
-func (p *Plan) planArgs(plan *hopper.Plan, bind map[string]string, out string) string {
+func (p *Plan) planArgs(plan *cudalower.Plan, bind map[string]string, out string) string {
 	var args []string
 	for _, t := range plan.Inputs {
 		if a, ok := bind[t.Name]; ok {

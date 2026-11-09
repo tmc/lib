@@ -10,8 +10,8 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/cudatmem"
 	"github.com/tmc/lib/nvidia/x/egraph/bitopt"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper/hoppertileir"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower/hoppertileir"
 	"github.com/tmc/lib/nvidia/x/sassequiv"
 	"github.com/tmc/lib/nvidia/x/tcgen05"
 	"github.com/tmc/lib/nvidia/x/tileir"
@@ -41,7 +41,7 @@ type QualifyOptions struct {
 	TMEMEvents     []cudatmem.TraceEvent
 	// TileIRKernel, when non-nil, is a row kernel whose Tile IR module is
 	// checked with [hoppertileir.VerifyModule] on TileIRKernel.Rows rows.
-	TileIRKernel *hopper.PlanKernel
+	TileIRKernel *cudalower.PlanKernel
 	TileIRModule *tileir.Module // when non-nil, checked in place of TileIRKernel's lowering
 }
 
@@ -142,9 +142,9 @@ type KernelStepSpec struct {
 	NamedBuffers     map[string][]byte
 	NamedInts        map[string]int
 	CheckNVFP4SASS   bool
-	TileIRBytecode   *hopper.PlanKernel
-	TileIRDualTarget *hopper.PlanKernel // a row kernel, checked on its Rows rows
-	TileIRModule     *tileir.Module     // when non-nil, checked in place of TileIRDualTarget's lowering
+	TileIRBytecode   *cudalower.PlanKernel
+	TileIRDualTarget *cudalower.PlanKernel // a row kernel, checked on its Rows rows
+	TileIRModule     *tileir.Module        // when non-nil, checked in place of TileIRDualTarget's lowering
 }
 
 // QualifyKernelSpec is an alias for [KernelStepSpec].
@@ -572,7 +572,7 @@ func scaleE4M3ToBF16(b uint8) uint16 {
 
 // verifyDualTarget checks mod, or k's own lowering when mod is nil, with
 // [hoppertileir.VerifyModule].
-func verifyDualTarget(ctx context.Context, k hopper.PlanKernel, mod *tileir.Module) (*hoppertileir.Report, error) {
+func verifyDualTarget(ctx context.Context, k cudalower.PlanKernel, mod *tileir.Module) (*hoppertileir.Report, error) {
 	if mod == nil {
 		var err error
 		if mod, err = hoppertileir.Lower(k); err != nil {
@@ -593,7 +593,7 @@ func recordDualTarget(r *QualificationReceipt, rep *hoppertileir.Report) {
 // every operation is in the Tile IR op table, prints and reparses the
 // module, and verifies that it encodes to valid \x7fTileIR\x00 bytecode.
 // It says nothing about what the module computes.
-func VerifyStepTileIRBytecode(k hopper.PlanKernel) error {
+func VerifyStepTileIRBytecode(k cudalower.PlanKernel) error {
 	mod, err := hoppertileir.Lower(k)
 	if err != nil {
 		return err

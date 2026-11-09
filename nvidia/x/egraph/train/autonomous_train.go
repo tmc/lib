@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // MaxInRegisterLoRARank is the maximum LoRA rank R for which backward
@@ -17,7 +17,7 @@ const MaxInRegisterLoRARank = 32
 
 // OnlineLoRAConfig configures an autonomous multi-layer forward + backward +
 // online LoRA adapter update pipeline lowered into a single persistent
-// [hopper.Megakernel].
+// [cudalower.Megakernel].
 type OnlineLoRAConfig struct {
 	NamePrefix  string
 	BatchM      int
@@ -27,7 +27,7 @@ type OnlineLoRAConfig struct {
 	LearnRate   float32
 	WeightDecay float32
 	NumLayers   int
-	Arch        hopper.Arch
+	Arch        cudalower.Arch
 }
 
 func (c OnlineLoRAConfig) norm() (OnlineLoRAConfig, error) {
@@ -69,21 +69,21 @@ func (c OnlineLoRAConfig) norm() (OnlineLoRAConfig, error) {
 	c.Arch = strings.TrimSpace(c.Arch)
 	switch c.Arch {
 	case "":
-		c.Arch = hopper.TargetSM90A
+		c.Arch = cudalower.TargetSM90A
 	case "sm_90":
-		c.Arch = hopper.TargetSM90A
+		c.Arch = cudalower.TargetSM90A
 	case "sm_100":
-		c.Arch = hopper.TargetSM100A
+		c.Arch = cudalower.TargetSM100A
 	case "sm_103":
-		c.Arch = hopper.TargetSM103A
+		c.Arch = cudalower.TargetSM103A
 	case "sm_107":
-		c.Arch = hopper.TargetSM107A
+		c.Arch = cudalower.TargetSM107A
 	case "sm_120":
-		c.Arch = hopper.TargetSM120A
+		c.Arch = cudalower.TargetSM120A
 	case "sm_121":
-		c.Arch = hopper.TargetSM121A
+		c.Arch = cudalower.TargetSM121A
 	}
-	if _, err := hopper.SelectArchDispatchPlan(c.Arch, nil); err != nil {
+	if _, err := cudalower.SelectArchDispatchPlan(c.Arch, nil); err != nil {
 		return c, fmt.Errorf("online lora: %w", err)
 	}
 	return c, nil
@@ -91,9 +91,9 @@ func (c OnlineLoRAConfig) norm() (OnlineLoRAConfig, error) {
 
 // BuildOnlineLoRAMegakernel constructs a fused forward + backward + AdamW/SGD
 // LoRA adapter step across cfg.NumLayers layers, fuses all intra-layer and
-// inter-layer boundaries via [hopper.FuseCrossLayerPlans], and lowers the
+// inter-layer boundaries via [cudalower.FuseCrossLayerPlans], and lowers the
 // entire online-adaptation pipeline into a single persistent
-// [*hopper.Megakernel].
+// [*cudalower.Megakernel].
 //
 // When cfg.LoRARank <= 32 ([MaxInRegisterLoRARank]), backward adapter
 // gradients (dA, dB) are recomputed and consumed in registers / TMEM inside
@@ -101,13 +101,13 @@ func (c OnlineLoRAConfig) norm() (OnlineLoRAConfig, error) {
 // intermediate gradient materialization in the plan's or megakernel's Temps
 // (HBM). When cfg.LoRARank > 32, explicit gradient buffers grad_a and grad_b
 // are materialized in Temps between the backward and optimizer stages.
-func BuildOnlineLoRAMegakernel(cfg OnlineLoRAConfig) (*hopper.Plan, *hopper.Megakernel, error) {
+func BuildOnlineLoRAMegakernel(cfg OnlineLoRAConfig) (*cudalower.Plan, *cudalower.Megakernel, error) {
 	cfg, err := cfg.norm()
 	if err != nil {
 		return nil, nil, err
 	}
 
-	var combined *hopper.Plan
+	var combined *cudalower.Plan
 	for l := 0; l < cfg.NumLayers; l++ {
 		layerPlan, err := buildSingleLayerOnlineLoRAPlan(cfg, l)
 		if err != nil {
@@ -117,14 +117,14 @@ func BuildOnlineLoRAMegakernel(cfg OnlineLoRAConfig) (*hopper.Plan, *hopper.Mega
 			combined = layerPlan
 			continue
 		}
-		glue := hopper.CrossLayerGlue{
+		glue := cudalower.CrossLayerGlue{
 			Name:               fmt.Sprintf("%s_l0_to_l%d", cfg.NamePrefix, l),
 			LayerLPrefix:       fmt.Sprintf("s%d_", l-1),
 			LayerNextPrefix:    fmt.Sprintf("l%d_", l),
 			BridgeInput:        fmt.Sprintf("l%d_x", l),
 			RetainBridgeOutput: false,
 		}
-		combined, err = hopper.FuseCrossLayerPlans(combined, layerPlan, glue)
+		combined, err = cudalower.FuseCrossLayerPlans(combined, layerPlan, glue)
 		if err != nil {
 			return nil, nil, fmt.Errorf("online lora fuse layer %d: %w", l, err)
 		}
@@ -141,8 +141,8 @@ func BuildOnlineLoRAMegakernel(cfg OnlineLoRAConfig) (*hopper.Plan, *hopper.Mega
 
 // buildSingleLayerOnlineLoRAPlan builds layer l's forward plan and
 // backward+update plan and fuses them across the forward->backward boundary
-// via [hopper.FuseCrossLayerPlans].
-func buildSingleLayerOnlineLoRAPlan(cfg OnlineLoRAConfig, layerIdx int) (*hopper.Plan, error) {
+// via [cudalower.FuseCrossLayerPlans].
+func buildSingleLayerOnlineLoRAPlan(cfg OnlineLoRAConfig, layerIdx int) (*cudalower.Plan, error) {
 	m := cfg.BatchM
 	d := cfg.HiddenDim
 	r := cfg.LoRARank
@@ -163,7 +163,7 @@ func buildSingleLayerOnlineLoRAPlan(cfg OnlineLoRAConfig, layerIdx int) (*hopper
 	outName := lp + "x_next"
 
 	// 1. Forward sub-plan: base projection GEMM + LoRA low-rank forward adapter.
-	var baseStage hopper.PlanKernel
+	var baseStage cudalower.PlanKernel
 	if m <= 16 && d%256 == 0 {
 		rpb := 32
 		for _, cand := range []int{32, 16, 8, 4, 2, 1} {
@@ -172,35 +172,35 @@ func buildSingleLayerOnlineLoRAPlan(cfg OnlineLoRAConfig, layerIdx int) (*hopper
 				break
 			}
 		}
-		sg := hopper.SkinnyGEMM{
+		sg := cudalower.SkinnyGEMM{
 			Name:         lp + "base_proj",
 			N:            d,
 			K:            d,
 			MaxM:         m,
-			Weight:       hopper.WeightBF16,
-			X:            hopper.BF16,
-			Out:          hopper.F32,
+			Weight:       cudalower.WeightBF16,
+			X:            cudalower.BF16,
+			Out:          cudalower.F32,
 			RowsPerBlock: rpb,
-			Epilogue:     hopper.Identity,
+			Epilogue:     cudalower.Identity,
 		}
-		baseStage = hopper.PlanKernel{
+		baseStage = cudalower.PlanKernel{
 			GEMM: &sg,
 			M:    m,
 			Args: []string{xName, wName, hBaseName},
 		}
 	} else {
-		tg := hopper.TileGEMM{
+		tg := cudalower.TileGEMM{
 			Name:     lp + "base_proj",
 			N:        d,
 			K:        d,
 			BM:       64,
 			BN:       64,
 			Stages:   2,
-			Weight:   hopper.WeightBF16,
-			Out:      hopper.F32,
-			Epilogue: hopper.Identity,
+			Weight:   cudalower.WeightBF16,
+			Out:      cudalower.F32,
+			Epilogue: cudalower.Identity,
 		}
-		baseStage = hopper.PlanKernel{
+		baseStage = cudalower.PlanKernel{
 			Tile: &tg,
 			M:    m,
 			Args: []string{xName, wName, hBaseName},
@@ -208,46 +208,46 @@ func buildSingleLayerOnlineLoRAPlan(cfg OnlineLoRAConfig, layerIdx int) (*hopper
 	}
 
 	scaleLit := floatLiteralNoSuffix(scale)
-	fwdAdapter := hopper.RowKernel{
+	fwdAdapter := cudalower.RowKernel{
 		Name: lp + "lora_fwd",
 		D:    d,
-		Inputs: []hopper.RowTensor{
-			{Name: "x_in", Buffer: xName, DType: hopper.BF16, Kind: hopper.RowData},
-			{Name: "h_base", Buffer: hBaseName, DType: hopper.F32, Kind: hopper.RowData},
-			{Name: "lora_a", Buffer: aName, DType: hopper.F32, Kind: hopper.ColVector},
-			{Name: "lora_b", Buffer: bName, DType: hopper.F32, Kind: hopper.ColVector},
+		Inputs: []cudalower.RowTensor{
+			{Name: "x_in", Buffer: xName, DType: cudalower.BF16, Kind: cudalower.RowData},
+			{Name: "h_base", Buffer: hBaseName, DType: cudalower.F32, Kind: cudalower.RowData},
+			{Name: "lora_a", Buffer: aName, DType: cudalower.F32, Kind: cudalower.ColVector},
+			{Name: "lora_b", Buffer: bName, DType: cudalower.F32, Kind: cudalower.ColVector},
 		},
-		Values: []hopper.RowValue{
+		Values: []cudalower.RowValue{
 			{
 				Name:   "z_proj",
 				Reduce: "sum",
-				Body:   hopper.MustLambda("(mul $0 $1)"),
+				Body:   cudalower.MustLambda("(mul $0 $1)"),
 				Args:   []string{"x_in", "lora_a"},
 			},
 			{
 				Name: "y_val",
-				Body: hopper.MustLambda(fmt.Sprintf("(add $0 (mul (mul $1 %s) $2))", scaleLit)),
+				Body: cudalower.MustLambda(fmt.Sprintf("(add $0 (mul (mul $1 %s) $2))", scaleLit)),
 				Args: []string{"h_base", "z_proj", "lora_b"},
 			},
 		},
-		Outputs: []hopper.RowTensor{
-			{Name: yFwdName, DType: hopper.F32, Kind: hopper.RowData, Value: "y_val"},
+		Outputs: []cudalower.RowTensor{
+			{Name: yFwdName, DType: cudalower.F32, Kind: cudalower.RowData, Value: "y_val"},
 		},
 	}
 
-	fwdPlan := &hopper.Plan{
+	fwdPlan := &cudalower.Plan{
 		Name: fmt.Sprintf("%s_l%d_fwd", cfg.NamePrefix, layerIdx),
-		Inputs: []hopper.Tensor{
-			{Name: xName, DType: hopper.BF16, Shape: []int{m, d}},
-			{Name: wName, DType: hopper.BF16, Shape: []int{d, d}},
-			{Name: aName, DType: hopper.F32, Shape: []int{r, d}},
-			{Name: bName, DType: hopper.F32, Shape: []int{d, r}},
+		Inputs: []cudalower.Tensor{
+			{Name: xName, DType: cudalower.BF16, Shape: []int{m, d}},
+			{Name: wName, DType: cudalower.BF16, Shape: []int{d, d}},
+			{Name: aName, DType: cudalower.F32, Shape: []int{r, d}},
+			{Name: bName, DType: cudalower.F32, Shape: []int{d, r}},
 		},
-		Temps: []hopper.Tensor{
-			{Name: hBaseName, DType: hopper.F32, Shape: []int{m, d}},
+		Temps: []cudalower.Tensor{
+			{Name: hBaseName, DType: cudalower.F32, Shape: []int{m, d}},
 		},
-		Output: hopper.Tensor{Name: yFwdName, DType: hopper.F32, Shape: []int{m, d}},
-		Kernels: []hopper.PlanKernel{
+		Output: cudalower.Tensor{Name: yFwdName, DType: cudalower.F32, Shape: []int{m, d}},
+		Kernels: []cudalower.PlanKernel{
 			baseStage,
 			{
 				Row:  &fwdAdapter,
@@ -262,90 +262,90 @@ func buildSingleLayerOnlineLoRAPlan(cfg OnlineLoRAConfig, layerIdx int) (*hopper
 	decayLit := floatLiteralNoSuffix(decay)
 	lrLit := floatLiteralNoSuffix(cfg.LearnRate)
 
-	var bwdPlan *hopper.Plan
+	var bwdPlan *cudalower.Plan
 	if r <= MaxInRegisterLoRARank {
 		// In-register / TMEM fused autodiff backward + AdamW/SGD adapter update:
 		// zero intermediate gradient tensors (dA, dB) materialized to HBM (Temps).
-		bwdUpdateRow := hopper.RowKernel{
+		bwdUpdateRow := cudalower.RowKernel{
 			Name: lp + "lora_bwd_update",
 			D:    d,
-			Inputs: []hopper.RowTensor{
-				{Name: "y_fwd", Buffer: yFwdName, DType: hopper.F32, Kind: hopper.RowData},
-				{Name: "target", Buffer: targetName, DType: hopper.F32, Kind: hopper.RowData},
-				{Name: "x_in", Buffer: xName, DType: hopper.BF16, Kind: hopper.RowData},
-				{Name: "lora_a", Buffer: aName, DType: hopper.F32, Kind: hopper.ColVector},
-				{Name: "lora_b", Buffer: bName, DType: hopper.F32, Kind: hopper.ColVector},
+			Inputs: []cudalower.RowTensor{
+				{Name: "y_fwd", Buffer: yFwdName, DType: cudalower.F32, Kind: cudalower.RowData},
+				{Name: "target", Buffer: targetName, DType: cudalower.F32, Kind: cudalower.RowData},
+				{Name: "x_in", Buffer: xName, DType: cudalower.BF16, Kind: cudalower.RowData},
+				{Name: "lora_a", Buffer: aName, DType: cudalower.F32, Kind: cudalower.ColVector},
+				{Name: "lora_b", Buffer: bName, DType: cudalower.F32, Kind: cudalower.ColVector},
 			},
-			Values: []hopper.RowValue{
+			Values: []cudalower.RowValue{
 				{
 					Name: "dy",
-					Body: hopper.MustLambda(fmt.Sprintf("(mul (sub $0 $1) %s)", invMDLit)),
+					Body: cudalower.MustLambda(fmt.Sprintf("(mul (sub $0 $1) %s)", invMDLit)),
 					Args: []string{"y_fwd", "target"},
 				},
 				{
 					Name:   "z_a",
 					Reduce: "sum",
-					Body:   hopper.MustLambda("(mul $0 $1)"),
+					Body:   cudalower.MustLambda("(mul $0 $1)"),
 					Args:   []string{"x_in", "lora_a"},
 				},
 				{
 					Name:   "dy_b",
 					Reduce: "sum",
-					Body:   hopper.MustLambda("(mul $0 $1)"),
+					Body:   cudalower.MustLambda("(mul $0 $1)"),
 					Args:   []string{"dy", "lora_b"},
 				},
 				{
 					Name: "grad_b",
-					Body: hopper.MustLambda(fmt.Sprintf("(mul (mul $0 %s) $1)", scaleLit)),
+					Body: cudalower.MustLambda(fmt.Sprintf("(mul (mul $0 %s) $1)", scaleLit)),
 					Args: []string{"z_a", "dy"},
 				},
 				{
 					Name: "grad_a",
-					Body: hopper.MustLambda(fmt.Sprintf("(mul (mul $0 %s) $1)", scaleLit)),
+					Body: cudalower.MustLambda(fmt.Sprintf("(mul (mul $0 %s) $1)", scaleLit)),
 					Args: []string{"dy_b", "x_in"},
 				},
 				{
 					Name: "upd_a",
-					Body: hopper.MustLambda(fmt.Sprintf("(sub (mul $0 %s) (mul $1 %s))", decayLit, lrLit)),
+					Body: cudalower.MustLambda(fmt.Sprintf("(sub (mul $0 %s) (mul $1 %s))", decayLit, lrLit)),
 					Args: []string{"lora_a", "grad_a"},
 				},
 				{
 					Name: "upd_b",
-					Body: hopper.MustLambda(fmt.Sprintf("(sub (mul $0 %s) (mul $1 %s))", decayLit, lrLit)),
+					Body: cudalower.MustLambda(fmt.Sprintf("(sub (mul $0 %s) (mul $1 %s))", decayLit, lrLit)),
 					Args: []string{"lora_b", "grad_b"},
 				},
 				{
 					Name:   "z_new",
 					Reduce: "sum",
-					Body:   hopper.MustLambda("(mul $0 $1)"),
+					Body:   cudalower.MustLambda("(mul $0 $1)"),
 					Args:   []string{"x_in", "upd_a"},
 				},
 				{
 					Name: "x_next_val",
-					Body: hopper.MustLambda(fmt.Sprintf("(bf16 (add $0 (mul (sub (mul $1 $2) (mul $3 $4)) %s)))", scaleLit)),
+					Body: cudalower.MustLambda(fmt.Sprintf("(bf16 (add $0 (mul (sub (mul $1 $2) (mul $3 $4)) %s)))", scaleLit)),
 					Args: []string{"y_fwd", "z_new", "upd_b", "z_a", "lora_b"},
 				},
 			},
-			Outputs: []hopper.RowTensor{
-				{Name: aOutName, DType: hopper.F32, Kind: hopper.RowData, Value: "upd_a"},
-				{Name: bOutName, DType: hopper.F32, Kind: hopper.RowData, Value: "upd_b"},
-				{Name: outName, DType: hopper.BF16, Kind: hopper.RowData, Value: "x_next_val"},
+			Outputs: []cudalower.RowTensor{
+				{Name: aOutName, DType: cudalower.F32, Kind: cudalower.RowData, Value: "upd_a"},
+				{Name: bOutName, DType: cudalower.F32, Kind: cudalower.RowData, Value: "upd_b"},
+				{Name: outName, DType: cudalower.BF16, Kind: cudalower.RowData, Value: "x_next_val"},
 			},
 		}
 
-		bwdPlan = &hopper.Plan{
+		bwdPlan = &cudalower.Plan{
 			Name: fmt.Sprintf("%s_l%d_bwd", cfg.NamePrefix, layerIdx),
-			Inputs: []hopper.Tensor{
-				{Name: yFwdName, DType: hopper.F32, Shape: []int{m, d}},
-				{Name: targetName, DType: hopper.F32, Shape: []int{m, d}},
-				{Name: xName, DType: hopper.BF16, Shape: []int{m, d}},
-				{Name: aName, DType: hopper.F32, Shape: []int{r, d}},
-				{Name: bName, DType: hopper.F32, Shape: []int{d, r}},
-				{Name: aOutName, DType: hopper.F32, Shape: []int{r, d}},
-				{Name: bOutName, DType: hopper.F32, Shape: []int{d, r}},
+			Inputs: []cudalower.Tensor{
+				{Name: yFwdName, DType: cudalower.F32, Shape: []int{m, d}},
+				{Name: targetName, DType: cudalower.F32, Shape: []int{m, d}},
+				{Name: xName, DType: cudalower.BF16, Shape: []int{m, d}},
+				{Name: aName, DType: cudalower.F32, Shape: []int{r, d}},
+				{Name: bName, DType: cudalower.F32, Shape: []int{d, r}},
+				{Name: aOutName, DType: cudalower.F32, Shape: []int{r, d}},
+				{Name: bOutName, DType: cudalower.F32, Shape: []int{d, r}},
 			},
-			Output: hopper.Tensor{Name: outName, DType: hopper.BF16, Shape: []int{m, d}},
-			Kernels: []hopper.PlanKernel{
+			Output: cudalower.Tensor{Name: outName, DType: cudalower.BF16, Shape: []int{m, d}},
+			Kernels: []cudalower.PlanKernel{
 				{
 					Row:  &bwdUpdateRow,
 					Rows: m,
@@ -359,102 +359,102 @@ func buildSingleLayerOnlineLoRAPlan(cfg OnlineLoRAConfig, layerIdx int) (*hopper
 		gradAName := lp + "grad_a"
 		gradBName := lp + "grad_b"
 
-		bwdGradRow := hopper.RowKernel{
+		bwdGradRow := cudalower.RowKernel{
 			Name: lp + "lora_bwd_grad",
 			D:    d,
-			Inputs: []hopper.RowTensor{
-				{Name: "y_fwd", Buffer: yFwdName, DType: hopper.F32, Kind: hopper.RowData},
-				{Name: "target", Buffer: targetName, DType: hopper.F32, Kind: hopper.RowData},
-				{Name: "x_in", Buffer: xName, DType: hopper.BF16, Kind: hopper.RowData},
-				{Name: "lora_a", Buffer: aName, DType: hopper.F32, Kind: hopper.ColVector},
-				{Name: "lora_b", Buffer: bName, DType: hopper.F32, Kind: hopper.ColVector},
+			Inputs: []cudalower.RowTensor{
+				{Name: "y_fwd", Buffer: yFwdName, DType: cudalower.F32, Kind: cudalower.RowData},
+				{Name: "target", Buffer: targetName, DType: cudalower.F32, Kind: cudalower.RowData},
+				{Name: "x_in", Buffer: xName, DType: cudalower.BF16, Kind: cudalower.RowData},
+				{Name: "lora_a", Buffer: aName, DType: cudalower.F32, Kind: cudalower.ColVector},
+				{Name: "lora_b", Buffer: bName, DType: cudalower.F32, Kind: cudalower.ColVector},
 			},
-			Values: []hopper.RowValue{
+			Values: []cudalower.RowValue{
 				{
 					Name: "dy",
-					Body: hopper.MustLambda(fmt.Sprintf("(mul (sub $0 $1) %s)", invMDLit)),
+					Body: cudalower.MustLambda(fmt.Sprintf("(mul (sub $0 $1) %s)", invMDLit)),
 					Args: []string{"y_fwd", "target"},
 				},
 				{
 					Name:   "z_a",
 					Reduce: "sum",
-					Body:   hopper.MustLambda("(mul $0 $1)"),
+					Body:   cudalower.MustLambda("(mul $0 $1)"),
 					Args:   []string{"x_in", "lora_a"},
 				},
 				{
 					Name:   "dy_b",
 					Reduce: "sum",
-					Body:   hopper.MustLambda("(mul $0 $1)"),
+					Body:   cudalower.MustLambda("(mul $0 $1)"),
 					Args:   []string{"dy", "lora_b"},
 				},
 				{
 					Name: "grad_a",
-					Body: hopper.MustLambda(fmt.Sprintf("(mul (mul $0 %s) $1)", scaleLit)),
+					Body: cudalower.MustLambda(fmt.Sprintf("(mul (mul $0 %s) $1)", scaleLit)),
 					Args: []string{"dy_b", "x_in"},
 				},
 				{
 					Name: "grad_b",
-					Body: hopper.MustLambda(fmt.Sprintf("(mul (mul $0 %s) $1)", scaleLit)),
+					Body: cudalower.MustLambda(fmt.Sprintf("(mul (mul $0 %s) $1)", scaleLit)),
 					Args: []string{"z_a", "dy"},
 				},
 			},
-			Outputs: []hopper.RowTensor{
-				{Name: gradAName, DType: hopper.F32, Kind: hopper.RowData, Value: "grad_a"},
-				{Name: gradBName, DType: hopper.F32, Kind: hopper.RowData, Value: "grad_b"},
+			Outputs: []cudalower.RowTensor{
+				{Name: gradAName, DType: cudalower.F32, Kind: cudalower.RowData, Value: "grad_a"},
+				{Name: gradBName, DType: cudalower.F32, Kind: cudalower.RowData, Value: "grad_b"},
 			},
 		}
 
-		optRow := hopper.RowKernel{
+		optRow := cudalower.RowKernel{
 			Name: lp + "lora_opt_step",
 			D:    d,
-			Inputs: []hopper.RowTensor{
-				{Name: "y_fwd", Buffer: yFwdName, DType: hopper.F32, Kind: hopper.RowData},
-				{Name: "lora_a", Buffer: aName, DType: hopper.F32, Kind: hopper.ColVector},
-				{Name: "lora_b", Buffer: bName, DType: hopper.F32, Kind: hopper.ColVector},
-				{Name: "grad_a", Buffer: gradAName, DType: hopper.F32, Kind: hopper.RowData},
-				{Name: "grad_b", Buffer: gradBName, DType: hopper.F32, Kind: hopper.RowData},
+			Inputs: []cudalower.RowTensor{
+				{Name: "y_fwd", Buffer: yFwdName, DType: cudalower.F32, Kind: cudalower.RowData},
+				{Name: "lora_a", Buffer: aName, DType: cudalower.F32, Kind: cudalower.ColVector},
+				{Name: "lora_b", Buffer: bName, DType: cudalower.F32, Kind: cudalower.ColVector},
+				{Name: "grad_a", Buffer: gradAName, DType: cudalower.F32, Kind: cudalower.RowData},
+				{Name: "grad_b", Buffer: gradBName, DType: cudalower.F32, Kind: cudalower.RowData},
 			},
-			Values: []hopper.RowValue{
+			Values: []cudalower.RowValue{
 				{
 					Name: "upd_a",
-					Body: hopper.MustLambda(fmt.Sprintf("(sub (mul $0 %s) (mul $1 %s))", decayLit, lrLit)),
+					Body: cudalower.MustLambda(fmt.Sprintf("(sub (mul $0 %s) (mul $1 %s))", decayLit, lrLit)),
 					Args: []string{"lora_a", "grad_a"},
 				},
 				{
 					Name: "upd_b",
-					Body: hopper.MustLambda(fmt.Sprintf("(sub (mul $0 %s) (mul $1 %s))", decayLit, lrLit)),
+					Body: cudalower.MustLambda(fmt.Sprintf("(sub (mul $0 %s) (mul $1 %s))", decayLit, lrLit)),
 					Args: []string{"lora_b", "grad_b"},
 				},
 				{
 					Name: "x_next_val",
-					Body: hopper.MustLambda("(bf16 $0)"),
+					Body: cudalower.MustLambda("(bf16 $0)"),
 					Args: []string{"y_fwd"},
 				},
 			},
-			Outputs: []hopper.RowTensor{
-				{Name: aOutName, DType: hopper.F32, Kind: hopper.RowData, Value: "upd_a"},
-				{Name: bOutName, DType: hopper.F32, Kind: hopper.RowData, Value: "upd_b"},
-				{Name: outName, DType: hopper.BF16, Kind: hopper.RowData, Value: "x_next_val"},
+			Outputs: []cudalower.RowTensor{
+				{Name: aOutName, DType: cudalower.F32, Kind: cudalower.RowData, Value: "upd_a"},
+				{Name: bOutName, DType: cudalower.F32, Kind: cudalower.RowData, Value: "upd_b"},
+				{Name: outName, DType: cudalower.BF16, Kind: cudalower.RowData, Value: "x_next_val"},
 			},
 		}
 
-		bwdPlan = &hopper.Plan{
+		bwdPlan = &cudalower.Plan{
 			Name: fmt.Sprintf("%s_l%d_bwd", cfg.NamePrefix, layerIdx),
-			Inputs: []hopper.Tensor{
-				{Name: yFwdName, DType: hopper.F32, Shape: []int{m, d}},
-				{Name: targetName, DType: hopper.F32, Shape: []int{m, d}},
-				{Name: xName, DType: hopper.BF16, Shape: []int{m, d}},
-				{Name: aName, DType: hopper.F32, Shape: []int{r, d}},
-				{Name: bName, DType: hopper.F32, Shape: []int{d, r}},
-				{Name: aOutName, DType: hopper.F32, Shape: []int{r, d}},
-				{Name: bOutName, DType: hopper.F32, Shape: []int{d, r}},
+			Inputs: []cudalower.Tensor{
+				{Name: yFwdName, DType: cudalower.F32, Shape: []int{m, d}},
+				{Name: targetName, DType: cudalower.F32, Shape: []int{m, d}},
+				{Name: xName, DType: cudalower.BF16, Shape: []int{m, d}},
+				{Name: aName, DType: cudalower.F32, Shape: []int{r, d}},
+				{Name: bName, DType: cudalower.F32, Shape: []int{d, r}},
+				{Name: aOutName, DType: cudalower.F32, Shape: []int{r, d}},
+				{Name: bOutName, DType: cudalower.F32, Shape: []int{d, r}},
 			},
-			Temps: []hopper.Tensor{
-				{Name: gradAName, DType: hopper.F32, Shape: []int{r, d}},
-				{Name: gradBName, DType: hopper.F32, Shape: []int{d, r}},
+			Temps: []cudalower.Tensor{
+				{Name: gradAName, DType: cudalower.F32, Shape: []int{r, d}},
+				{Name: gradBName, DType: cudalower.F32, Shape: []int{d, r}},
 			},
-			Output: hopper.Tensor{Name: outName, DType: hopper.BF16, Shape: []int{m, d}},
-			Kernels: []hopper.PlanKernel{
+			Output: cudalower.Tensor{Name: outName, DType: cudalower.BF16, Shape: []int{m, d}},
+			Kernels: []cudalower.PlanKernel{
 				{
 					Row:  &bwdGradRow,
 					Rows: m,
@@ -469,14 +469,14 @@ func buildSingleLayerOnlineLoRAPlan(cfg OnlineLoRAConfig, layerIdx int) (*hopper
 		}
 	}
 
-	glue := hopper.CrossLayerGlue{
+	glue := cudalower.CrossLayerGlue{
 		Name:               fmt.Sprintf("%s_l%d", cfg.NamePrefix, layerIdx),
 		LayerLPrefix:       lp,
 		LayerNextPrefix:    lp + "bwd_",
 		BridgeInput:        yFwdName,
 		RetainBridgeOutput: false,
 	}
-	fusedLayer, err := hopper.FuseCrossLayerPlans(fwdPlan, bwdPlan, glue)
+	fusedLayer, err := cudalower.FuseCrossLayerPlans(fwdPlan, bwdPlan, glue)
 	if err != nil {
 		return nil, err
 	}
@@ -488,7 +488,7 @@ func buildSingleLayerOnlineLoRAPlan(cfg OnlineLoRAConfig, layerIdx int) (*hopper
 	return fusedLayer, nil
 }
 
-func collapseIntraLayerSharedInputs(p *hopper.Plan, lp string) {
+func collapseIntraLayerSharedInputs(p *cudalower.Plan, lp string) {
 	bwdPrefix := lp + "bwd_"
 	remap := map[string]string{
 		bwdPrefix + lp + "x":      lp + "x",
@@ -502,7 +502,7 @@ func collapseIntraLayerSharedInputs(p *hopper.Plan, lp string) {
 		return s
 	}
 
-	var keptInputs []hopper.Tensor
+	var keptInputs []cudalower.Tensor
 	seen := make(map[string]bool)
 	for _, in := range p.Inputs {
 		in.Name = mapName(in.Name)
@@ -537,7 +537,7 @@ func floatLiteralNoSuffix(v float32) string {
 // HasMaterializedGradTemps reports whether p (or a megakernel derived from p)
 // materializes any intermediate adapter gradient tensors (grad_a, grad_b, dA,
 // dB) in HBM temporary storage.
-func HasMaterializedGradTemps(temps []hopper.Tensor) bool {
+func HasMaterializedGradTemps(temps []cudalower.Tensor) bool {
 	for _, t := range temps {
 		lower := strings.ToLower(t.Name)
 		if strings.Contains(lower, "grad_") || strings.Contains(lower, "_da") || strings.Contains(lower, "_db") {

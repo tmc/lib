@@ -170,7 +170,7 @@ func goldenBuildsFor(src []byte, arch string) bool {
 }
 
 func TestGoldenBuildsFor(t *testing.T) {
-	files, err := filepath.Glob("../egraph/hopper/testdata/golden/*.cu")
+	files, err := filepath.Glob("../egraph/cudalower/testdata/golden/*.cu")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no golden kernels: %v", err)
 	}
@@ -201,7 +201,7 @@ func TestGoldenBuildsFor(t *testing.T) {
 // gate is known to find spilling. Each entry is asserted to still spill:
 // when the spill goes away the test fails and the entry must be removed.
 var knownSpills = map[[2]string]string{
-	// moe8_qkv_gate<7> (egraph/hopper testdata/golden/moe8_qkv_gate.cu)
+	// moe8_qkv_gate<7> (egraph/cudalower testdata/golden/moe8_qkv_gate.cu)
 	// spills on sm_100a and sm_121a: 128 registers, 4 STL and 2 LDL
 	// (dgx run of a559ca864); on sm_90a it uses 144 registers and does not
 	// spill. Nothing limits it to 128: the kernel's only bound is
@@ -209,12 +209,12 @@ var knownSpills = map[[2]string]string{
 	// compiling for sm_121a with and without -Xptxas -maxrregcount=255
 	// gives the same "8 bytes stack frame, 16 bytes spill stores, 8 bytes
 	// spill loads". It is a small spill ptxas chooses on its own at 128
-	// registers on these targets. The kernel belongs to egraph/hopper.
+	// registers on these targets. The kernel belongs to egraph/cudalower.
 	{"_Z13moe8_qkv_gateILi7EEvPKtS1_Pt", "sm_100a"}: "ptxas chooses a 16-byte spill at 128 registers on sm_100a; -maxrregcount=255 does not remove it on sm_121a",
 	{"_Z13moe8_qkv_gateILi7EEvPKtS1_Pt", "sm_121a"}: "ptxas chooses a 16-byte spill at 128 registers on sm_121a; -maxrregcount=255 does not remove it",
 }
 
-// TestProveCubinNative compiles the egraph/hopper golden kernels with nvcc
+// TestProveCubinNative compiles the egraph/cudalower golden kernels with nvcc
 // and checks each with ProveCubin: no spills, no stack frame and at most 232
 // registers. A golden is compiled only for the targets [goldenBuildsFor]
 // allows; the others are logged as skipped. It runs only with CUDA_CUDASASS_SPILL_NATIVE=1 and needs nvcc
@@ -232,7 +232,7 @@ func TestProveCubinNative(t *testing.T) {
 	if s := os.Getenv("CUDA_CUDASASS_SPILL_NATIVE_ARCHS"); s != "" {
 		archs = s
 	}
-	files, err := filepath.Glob("../egraph/hopper/testdata/golden/*.cu")
+	files, err := filepath.Glob("../egraph/cudalower/testdata/golden/*.cu")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no golden kernels: %v", err)
 	}

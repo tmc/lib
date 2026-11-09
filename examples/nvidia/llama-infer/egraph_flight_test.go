@@ -19,7 +19,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudalaunch"
 	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/qualify"
 	"github.com/tmc/lib/nvidia/x/pairedtiming"
 	"github.com/tmc/lib/nvidia/x/ptxasinfo"
@@ -53,7 +53,7 @@ func testReasonInventory() cuptipcsampling.ReasonInventory {
 
 func TestEGraphFlightStageAttributionAndRanking(t *testing.T) {
 	cfg := testFlightModelConfig()
-	_, post, err := llamaegraph.Layer(egraphDims(cfg, false), llamaegraph.LayerOptions{Prefix: "llama", Rows: 1, Attn: true, AttnDType: hopper.BF16, Target: "sm_121a", Chain: true})
+	_, post, err := llamaegraph.Layer(egraphDims(cfg, false), llamaegraph.LayerOptions{Prefix: "llama", Rows: 1, Attn: true, AttnDType: cudalower.BF16, Target: "sm_121a", Chain: true})
 	if err != nil {
 		t.Fatalf("llamaegraph.Layer decode post: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestEGraphFlightStageAttributionAndRanking(t *testing.T) {
 func TestEGraphFlightGuidedCandidateGeneration(t *testing.T) {
 	cfg := testFlightModelConfig()
 	// Build a prefill post plan (m=128) which contains 3 TileGEMMs and 2 RowKernels.
-	_, pfPost, err := llamaegraph.Layer(egraphDims(cfg, false), llamaegraph.LayerOptions{Prefix: "llama_pf", Rows: 128, Attn: true, AttnDType: hopper.BF16, Target: "sm_121a"})
+	_, pfPost, err := llamaegraph.Layer(egraphDims(cfg, false), llamaegraph.LayerOptions{Prefix: "llama_pf", Rows: 128, Attn: true, AttnDType: cudalower.BF16, Target: "sm_121a"})
 	if err != nil {
 		t.Fatalf("llamaegraph.Layer prefill post: %v", err)
 	}
@@ -252,7 +252,7 @@ func TestEGraphFlightGuidedCandidateGeneration(t *testing.T) {
 
 	//Also verify decode SkinnyGEMM stall-driven candidate generation (LongScoreboard -> Prefetch)
 	// and lowering the rewritten stage back into a persistent megakernel.
-	_, decPost, err := llamaegraph.Layer(egraphDims(cfg, false), llamaegraph.LayerOptions{Prefix: "llama", Rows: 1, Attn: true, AttnDType: hopper.BF16, Target: "sm_121a", Chain: true})
+	_, decPost, err := llamaegraph.Layer(egraphDims(cfg, false), llamaegraph.LayerOptions{Prefix: "llama", Rows: 1, Attn: true, AttnDType: cudalower.BF16, Target: "sm_121a", Chain: true})
 	if err != nil {
 		t.Fatalf("llamaegraph.Layer decode post: %v", err)
 	}
@@ -481,7 +481,7 @@ func TestEGraphFlightHotSwapAndMultiStepRollback(t *testing.T) {
 	t.Setenv("GPU_LOCKDIR", filepath.Join(lockParent, "gpu.lock"))
 
 	cfg := testFlightModelConfig()
-	_, post, err := llamaegraph.Layer(egraphDims(cfg, false), llamaegraph.LayerOptions{Prefix: "llama", Rows: 1, Attn: true, AttnDType: hopper.BF16, Target: "sm_121a", Chain: true})
+	_, post, err := llamaegraph.Layer(egraphDims(cfg, false), llamaegraph.LayerOptions{Prefix: "llama", Rows: 1, Attn: true, AttnDType: cudalower.BF16, Target: "sm_121a", Chain: true})
 	if err != nil {
 		t.Fatalf("llamaegraph.Layer: %v", err)
 	}

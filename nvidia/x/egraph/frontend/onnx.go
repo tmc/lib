@@ -6,7 +6,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // Protobuf wire types.
@@ -531,12 +531,12 @@ const (
 	onnxBFloat16 = 16
 )
 
-func onnxDType(t int) (hopper.DType, error) {
+func onnxDType(t int) (cudalower.DType, error) {
 	switch t {
 	case onnxFloat:
-		return hopper.F32, nil
+		return cudalower.F32, nil
 	case onnxBFloat16:
-		return hopper.BF16, nil
+		return cudalower.BF16, nil
 	}
 	return 0, fmt.Errorf("unsupported element type %d", t)
 }
@@ -771,7 +771,7 @@ func onnxNodeOp(l *lowerer, env map[string]value, ints map[string][]int64, n onn
 		if err != nil {
 			return nil, err
 		}
-		if c, err = l.convert(c, hopper.F32); err != nil {
+		if c, err = l.convert(c, cudalower.F32); err != nil {
 			return nil, err
 		}
 		return one(l.binary("add", y, c))

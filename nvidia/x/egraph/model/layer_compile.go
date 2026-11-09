@@ -7,20 +7,20 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/egraph"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // A TermProgram holds the e-graph and root term of a transformer decoder layer
 // built by [BuildLayerProgram].
 type TermProgram struct {
-	Builder *hopper.Builder `json:"-"`
-	G       *egraph.EGraph  `json:"-"`
-	Root    egraph.Id       `json:"root"`
-	Config  ArchConfig      `json:"config"`
-	BatchM  int             `json:"batch_m"`
-	SeqLen  int             `json:"seq_len"`
-	OutType cudadtype.DType `json:"out_type"`
-	Ops     []LayerOp       `json:"ops,omitempty"`
+	Builder *cudalower.Builder `json:"-"`
+	G       *egraph.EGraph     `json:"-"`
+	Root    egraph.Id          `json:"root"`
+	Config  ArchConfig         `json:"config"`
+	BatchM  int                `json:"batch_m"`
+	SeqLen  int                `json:"seq_len"`
+	OutType cudadtype.DType    `json:"out_type"`
+	Ops     []LayerOp          `json:"ops,omitempty"`
 }
 
 // Optimize saturates p.G and extracts the minimum-cost expression for p.Root.
@@ -28,16 +28,16 @@ func (p *TermProgram) Optimize() (*egraph.Expr, error) {
 	if p == nil || p.G == nil {
 		return nil, fmt.Errorf("optimize term program: nil program")
 	}
-	return hopper.Optimize(p.G, p.Root)
+	return cudalower.Optimize(p.G, p.Root)
 }
 
 // Eval saturates p.G and evaluates the extracted layer expression on env.
-func (p *TermProgram) Eval(env map[string]hopper.Value) (hopper.Value, error) {
+func (p *TermProgram) Eval(env map[string]cudalower.Value) (cudalower.Value, error) {
 	expr, err := p.Optimize()
 	if err != nil {
-		return hopper.Value{}, err
+		return cudalower.Value{}, err
 	}
-	return hopper.Eval(expr, env)
+	return cudalower.Eval(expr, env)
 }
 
 // BuildLayerProgram constructs the complete e-graph [TermProgram] for one
@@ -59,62 +59,62 @@ func BuildLayerProgram(cfg ArchConfig, batchM, seqLen int) (*TermProgram, error)
 	H := cfg.HiddenSize
 	hq := cfg.NumAttentionHeads
 	hkv := cfg.NumKeyValueHeads
-	qDim := hq * hopper.HeadDim
+	qDim := hq * cudalower.HeadDim
 	eps := cfg.RMSNormEps
 	useNVFP4 := cfg.WeightDType == cudadtype.E2M1 && H >= 64 && H%16 == 0
 
-	b := hopper.NewBuilder()
+	b := cudalower.NewBuilder()
 	addWeight2D := func(name string, n, k int) egraph.Id {
 		if useNVFP4 && k >= 64 && k%16 == 0 {
-			return b.NVFP4(b.Input(name+"_q", hopper.U8, n, k/2), b.Input(name+"_sf", hopper.U8, n, k/16), b.Input(name+"_gs", hopper.F32, 1))
+			return b.NVFP4(b.Input(name+"_q", cudalower.U8, n, k/2), b.Input(name+"_sf", cudalower.U8, n, k/16), b.Input(name+"_gs", cudalower.F32, 1))
 		}
-		return b.Input(name, hopper.BF16, n, k)
+		return b.Input(name, cudalower.BF16, n, k)
 	}
 	addWeight3D := func(name string, local, n, k int) egraph.Id {
 		if useNVFP4 && k >= 64 && k%16 == 0 {
-			return b.NVFP4(b.Input(name+"_q", hopper.U8, local, n, k/2), b.Input(name+"_sf", hopper.U8, local, n, k/16), b.Input(name+"_gs", hopper.F32, local))
+			return b.NVFP4(b.Input(name+"_q", cudalower.U8, local, n, k/2), b.Input(name+"_sf", cudalower.U8, local, n, k/16), b.Input(name+"_gs", cudalower.F32, local))
 		}
-		return b.Input(name, hopper.BF16, local, n, k)
+		return b.Input(name, cudalower.BF16, local, n, k)
 	}
 
-	x := b.Input("x", hopper.BF16, batchM, H)
-	attnNormW := b.Input("attn_norm_w", hopper.BF16, H)
-	norm1 := b.Cast(hopper.BF16, b.RMSNorm(x, attnNormW, H, eps))
+	x := b.Input("x", cudalower.BF16, batchM, H)
+	attnNormW := b.Input("attn_norm_w", cudalower.BF16, H)
+	norm1 := b.Cast(cudalower.BF16, b.RMSNorm(x, attnNormW, H, eps))
 
 	wQ := addWeight2D("wq", qDim, H)
 	qProj := b.MatMul(norm1, wQ)
 	if cfg.QKNorm {
-		qProj = b.RMSNorm(qProj, b.Input("qk_norm_w", hopper.BF16, qDim), qDim, eps)
+		qProj = b.RMSNorm(qProj, b.Input("qk_norm_w", cudalower.BF16, qDim), qDim, eps)
 	}
-	qDType := hopper.BF16
+	qDType := cudalower.BF16
 	if cfg.KVDType == cudadtype.E4M3 && cfg.WeightDType == cudadtype.E4M3 {
-		qDType = hopper.E4M3
+		qDType = cudalower.E4M3
 	}
 	q := b.Cast(qDType, qProj)
 
 	const pageSize = 16
 	maxPages := max((seqLen+pageSize-1)/pageSize, 1)
 	cacheRows := batchM * maxPages * pageSize
-	kCache := b.Input("k_cache", hopper.U8, cacheRows, hkv, hopper.HeadDim)
-	vCache := b.Input("v_cache", hopper.U8, cacheRows, hkv, hopper.HeadDim)
-	pageTable := b.Input("page_table", hopper.I32, batchM, maxPages)
-	seqLens := b.Input("seqlens", hopper.I32, batchM)
-	kScale := b.Input("k_scale", hopper.F32, 1)
-	vScale := b.Input("v_scale", hopper.F32, 1)
+	kCache := b.Input("k_cache", cudalower.U8, cacheRows, hkv, cudalower.HeadDim)
+	vCache := b.Input("v_cache", cudalower.U8, cacheRows, hkv, cudalower.HeadDim)
+	pageTable := b.Input("page_table", cudalower.I32, batchM, maxPages)
+	seqLens := b.Input("seqlens", cudalower.I32, batchM)
+	kScale := b.Input("k_scale", cudalower.F32, 1)
+	vScale := b.Input("v_scale", cudalower.F32, 1)
 
-	attnCfg := hopper.PagedAttention{Hq: hq, Hkv: hkv, QLen: 1, Page: pageSize, Q: qDType, Chunk: 64}
+	attnCfg := cudalower.PagedAttention{Hq: hq, Hkv: hkv, QLen: 1, Page: pageSize, Q: qDType, Chunk: 64}
 	var attn egraph.Id
 	if cfg.AttentionGate {
-		gate := b.Cast(hopper.BF16, b.MatMul(norm1, addWeight2D("w_attn_gate", qDim, H)))
+		gate := b.Cast(cudalower.BF16, b.MatMul(norm1, addWeight2D("w_attn_gate", qDim, H)))
 		attn = b.AttentionWithGate(attnCfg, q, kCache, vCache, pageTable, seqLens, kScale, vScale, gate, eps)
 	} else {
 		attn = b.PagedAttention(attnCfg, q, kCache, vCache, pageTable, seqLens, kScale, vScale)
 	}
-	attnBF16 := b.Cast(hopper.BF16, attn)
+	attnBF16 := b.Cast(cudalower.BF16, attn)
 
 	oProj := b.MatMul(attnBF16, addWeight2D("wo", H, qDim))
-	h1 := b.Map(hopper.MustLambda("(add $0 $1)"), oProj, x)
-	norm2 := b.Cast(hopper.BF16, b.RMSNorm(h1, b.Input("ffn_norm_w", hopper.BF16, H), H, eps))
+	h1 := b.Map(cudalower.MustLambda("(add $0 $1)"), oProj, x)
+	norm2 := b.Cast(cudalower.BF16, b.RMSNorm(h1, b.Input("ffn_norm_w", cudalower.BF16, H), H, eps))
 
 	var mlpOut egraph.Id
 	if cfg.IsMoE() {
@@ -122,18 +122,18 @@ func BuildLayerProgram(cfg ArchConfig, batchM, seqLen int) (*TermProgram, error)
 		local := min(max(cfg.NumLocalExperts, 1), min(32, experts))
 		kRoutes := min(max(cfg.NumExpertsPerTok, 1), min(16, experts))
 		moeI := cfg.MoEIntermediateSize
-		logits := b.Input("router_logits", hopper.F32, batchM, experts)
-		bias := b.Input("router_bias", hopper.F32, experts)
-		localStart := b.Input("local_start", hopper.I32, 1)
+		logits := b.Input("router_logits", cudalower.F32, batchM, experts)
+		bias := b.Input("router_bias", cudalower.F32, experts)
+		localStart := b.Input("local_start", cudalower.I32, 1)
 		w13 := addWeight3D("w13", local, 2*moeI, H)
 		w2 := addWeight3D("w2", local, H, moeI)
-		postExpertW := b.Input("post_expert_w", hopper.BF16, H)
-		routeCfg := hopper.RowTopK{
-			D: experts, K: kRoutes, X: hopper.F32, Bias: hopper.F32,
-			Score: hopper.MustLambda("(sigmoid $0)"), Key: hopper.MustLambda("(add $0 $1)"),
+		postExpertW := b.Input("post_expert_w", cudalower.BF16, H)
+		routeCfg := cudalower.RowTopK{
+			D: experts, K: kRoutes, X: cudalower.F32, Bias: cudalower.F32,
+			Score: cudalower.MustLambda("(sigmoid $0)"), Key: cudalower.MustLambda("(add $0 $1)"),
 			Normalize: true, Eps: 1e-15, Scale: 1,
 		}
-		alignCfg := hopper.ExpertAlign{K: kRoutes, Experts: experts, Local: local, Warps: 4}
+		alignCfg := cudalower.ExpertAlign{K: kRoutes, Experts: experts, Local: local, Warps: 4}
 		mlpOut = b.MoEChain(routeCfg, alignCfg, norm2, logits, bias, localStart, w13, w2, postExpertW, 1e-8)
 	} else {
 		I := cfg.IntermediateSize
@@ -141,7 +141,7 @@ func BuildLayerProgram(cfg ArchConfig, batchM, seqLen int) (*TermProgram, error)
 		mlpOut = b.MatMul(b.SwiGLU(gateUp), addWeight2D("w_down", H, I))
 	}
 
-	root := b.ResidualRMSNorm(mlpOut, h1, b.Input("post_norm_w", hopper.BF16, H), H, eps)
+	root := b.ResidualRMSNorm(mlpOut, h1, b.Input("post_norm_w", cudalower.BF16, H), H, eps)
 	return &TermProgram{
 		Builder: b,
 		G:       b.G,
@@ -154,33 +154,33 @@ func BuildLayerProgram(cfg ArchConfig, batchM, seqLen int) (*TermProgram, error)
 	}, nil
 }
 
-// A CompiledLayer holds the optimized [hopper.Plan], per-step [CostEstimate]
+// A CompiledLayer holds the optimized [cudalower.Plan], per-step [CostEstimate]
 // breakdown, execution mode, and emitted CUDA / Megakernel / TVM-FFI sources
 // for one transformer decoder layer.
 type CompiledLayer struct {
-	Config           ArchConfig          `json:"config"`
-	BatchM           int                 `json:"batch_m"`
-	SeqLen           int                 `json:"seq_len"`
-	Device           string              `json:"device"`
-	Mode             string              `json:"mode"`
-	ExecutionMode    string              `json:"execution_mode"`
-	Plan             *hopper.Plan        `json:"plan"`
-	Estimates        []CostEstimate      `json:"estimates"`
-	TotalNs          float64             `json:"total_ns"`
-	CUDASource       string              `json:"cuda_source,omitempty"`
-	MegakernelSource string              `json:"megakernel_source,omitempty"`
-	TVMFFISource     string              `json:"tvmffi_source,omitempty"`
-	Megakernels      []hopper.Megakernel `json:"-"`
+	Config           ArchConfig             `json:"config"`
+	BatchM           int                    `json:"batch_m"`
+	SeqLen           int                    `json:"seq_len"`
+	Device           string                 `json:"device"`
+	Mode             string                 `json:"mode"`
+	ExecutionMode    string                 `json:"execution_mode"`
+	Plan             *cudalower.Plan        `json:"plan"`
+	Estimates        []CostEstimate         `json:"estimates"`
+	TotalNs          float64                `json:"total_ns"`
+	CUDASource       string                 `json:"cuda_source,omitempty"`
+	MegakernelSource string                 `json:"megakernel_source,omitempty"`
+	TVMFFISource     string                 `json:"tvmffi_source,omitempty"`
+	Megakernels      []cudalower.Megakernel `json:"-"`
 }
 
 // CompileWithCost saturates p.G, lowers the optimal expression to a
-// [hopper.Plan] named "layer", selects hardware schedules for device, and
+// [cudalower.Plan] named "layer", selects hardware schedules for device, and
 // returns the plan and its per-step [CostEstimate] slice.
-func (p *TermProgram) CompileWithCost(device string) (*hopper.Plan, []CostEstimate, error) {
+func (p *TermProgram) CompileWithCost(device string) (*cudalower.Plan, []CostEstimate, error) {
 	return p.compileNamedWithCost("layer", device)
 }
 
-func (p *TermProgram) compileNamedWithCost(name, device string) (*hopper.Plan, []CostEstimate, error) {
+func (p *TermProgram) compileNamedWithCost(name, device string) (*cudalower.Plan, []CostEstimate, error) {
 	if p == nil || p.G == nil {
 		return nil, nil, fmt.Errorf("compile term program: nil program")
 	}
@@ -188,11 +188,11 @@ func (p *TermProgram) compileNamedWithCost(name, device string) (*hopper.Plan, [
 	if err != nil {
 		return nil, nil, err
 	}
-	outType := hopper.DType(p.OutType)
+	outType := cudalower.DType(p.OutType)
 	if outType == 0 {
-		outType = hopper.BF16
+		outType = cudalower.BF16
 	}
-	costCfg, err := (hopper.CostConfig{Device: device, MaxKeys: p.SeqLen}).Norm()
+	costCfg, err := (cudalower.CostConfig{Device: device, MaxKeys: p.SeqLen}).Norm()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -206,8 +206,8 @@ func (p *TermProgram) compileNamedWithCost(name, device string) (*hopper.Plan, [
 	return plan, estimatePlanSteps(plan, costCfg), nil
 }
 
-func compileArchExpr(expr *egraph.Expr, name string, out hopper.DType, batchM int) (*hopper.Plan, error) {
-	plan, err := hopper.Compile(expr, name, out)
+func compileArchExpr(expr *egraph.Expr, name string, out cudalower.DType, batchM int) (*cudalower.Plan, error) {
+	plan, err := cudalower.Compile(expr, name, out)
 	if err == nil {
 		return plan, nil
 	}
@@ -216,7 +216,7 @@ func compileArchExpr(expr *egraph.Expr, name string, out hopper.DType, batchM in
 	}
 	const inflatedM = 32
 	inflated := rescaleExprBatch(expr, batchM, inflatedM, make(map[*egraph.Expr]*egraph.Expr))
-	plan, err = hopper.Compile(inflated, name, out)
+	plan, err = cudalower.Compile(inflated, name, out)
 	if err != nil {
 		return nil, err
 	}
@@ -241,7 +241,7 @@ func rescaleExprBatch(e *egraph.Expr, fromM, toM int, memo map[*egraph.Expr]*egr
 		return c
 	}
 	cp := *e
-	if t, ok := cp.Data.(hopper.Tensor); ok {
+	if t, ok := cp.Data.(cudalower.Tensor); ok {
 		t.Shape = slices.Clone(t.Shape)
 		if isBatchInputTensor(t.Name) {
 			if (t.Name == "k_cache" || t.Name == "v_cache") && len(t.Shape) >= 2 && t.Shape[0]%fromM == 0 {
@@ -251,7 +251,7 @@ func rescaleExprBatch(e *egraph.Expr, fromM, toM int, memo map[*egraph.Expr]*egr
 			}
 		}
 		cp.Data = t
-	} else if d, ok := cp.Data.(hopper.Dims); ok {
+	} else if d, ok := cp.Data.(cudalower.Dims); ok {
 		d.Shape = slices.Clone(d.Shape)
 		if len(d.Shape) >= 2 && d.Shape[0] == fromM {
 			d.Shape[0] = toM
@@ -268,7 +268,7 @@ func rescaleExprBatch(e *egraph.Expr, fromM, toM int, memo map[*egraph.Expr]*egr
 	return &cp
 }
 
-func rescalePlanBatch(p *hopper.Plan, fromM, toM int) {
+func rescalePlanBatch(p *cudalower.Plan, fromM, toM int) {
 	for i := range p.Inputs {
 		t := &p.Inputs[i]
 		if !isBatchInputTensor(t.Name) {
@@ -299,7 +299,7 @@ func rescalePlanBatch(p *hopper.Plan, fromM, toM int) {
 				k.MaxRows = (k.MaxRows / fromM) * toM
 			}
 			if !k.Tile.Grouped && !k.Tile.GLU && !k.Tile.SumSq && k.M <= 16 {
-				sg := hopper.SkinnyGEMM{
+				sg := cudalower.SkinnyGEMM{
 					Name: k.Tile.Name, N: k.Tile.N, K: k.Tile.K, MaxM: k.M,
 					Weight: k.Tile.Weight, Out: k.Tile.Out, Epilogue: k.Tile.Epilogue, Extras: k.Tile.Extras,
 				}
@@ -329,7 +329,7 @@ func rescalePlanBatch(p *hopper.Plan, fromM, toM int) {
 	}
 }
 
-func selectArchSchedules(p *hopper.Plan, archCfg ArchConfig, batchM int, costCfg hopper.CostConfig) error {
+func selectArchSchedules(p *cudalower.Plan, archCfg ArchConfig, batchM int, costCfg cudalower.CostConfig) error {
 	if err := p.SelectSchedules(costCfg); err != nil {
 		return err
 	}
@@ -342,7 +342,7 @@ func selectArchSchedules(p *hopper.Plan, archCfg ArchConfig, batchM int, costCfg
 		}
 		t := *k.Tile
 		switch {
-		case blackwellArch && t.Weight == hopper.WeightNVFP4:
+		case blackwellArch && t.Weight == cudalower.WeightNVFP4:
 			cand := t
 			cand.WGMMA, cand.Swizzle128B, cand.Repacked, cand.WarpSpecialized = false, false, false, false
 			cand.DequantWords, cand.BlackwellFP4 = 0, true
@@ -352,7 +352,7 @@ func selectArchSchedules(p *hopper.Plan, archCfg ArchConfig, batchM int, costCfg
 			if normed, err := cand.Norm(); err == nil {
 				*k.Tile = normed
 			}
-		case hopperArch && t.Weight == hopper.WeightNVFP4:
+		case hopperArch && t.Weight == cudalower.WeightNVFP4:
 			cand := t
 			cand.BlackwellFP4, cand.BM, cand.BN = false, 128, 128
 			cand.WGMMA, cand.Swizzle128B, cand.Repacked = true, true, true
@@ -368,7 +368,7 @@ func selectArchSchedules(p *hopper.Plan, archCfg ArchConfig, batchM int, costCfg
 					*k.Tile = normed2
 				}
 			}
-		case hopperArch && (k.M >= 64 || batchM >= 64) && t.K >= 64 && t.K%64 == 0 && t.Weight != hopper.WeightBF16HiLo:
+		case hopperArch && (k.M >= 64 || batchM >= 64) && t.K >= 64 && t.K%64 == 0 && t.Weight != cudalower.WeightBF16HiLo:
 			cand := t
 			cand.BM = 128
 			if cand.N%128 == 0 && (!cand.GLU || (cand.N/2)%64 == 0) {
@@ -377,7 +377,7 @@ func selectArchSchedules(p *hopper.Plan, archCfg ArchConfig, batchM int, costCfg
 				cand.BN = 64
 			}
 			cand.WGMMA, cand.Swizzle128B, cand.GroupM = true, true, 8
-			if batchM >= 64 && !cand.Grouped && cand.Weight == hopper.WeightBF16 {
+			if batchM >= 64 && !cand.Grouped && cand.Weight == cudalower.WeightBF16 {
 				wsCand := cand
 				wsCand.WarpSpecialized = true
 				if normedWS, err := wsCand.Norm(); err == nil {
@@ -394,7 +394,7 @@ func selectArchSchedules(p *hopper.Plan, archCfg ArchConfig, batchM int, costCfg
 	return nil
 }
 
-func estimatePlanSteps(p *hopper.Plan, costCfg hopper.CostConfig) []CostEstimate {
+func estimatePlanSteps(p *cudalower.Plan, costCfg cudalower.CostConfig) []CostEstimate {
 	normCfg, err := costCfg.Norm()
 	if err != nil {
 		normCfg = costCfg
@@ -409,7 +409,7 @@ func estimatePlanSteps(p *hopper.Plan, costCfg hopper.CostConfig) []CostEstimate
 	return out
 }
 
-func describePlanKernel(k hopper.PlanKernel) (name, op, sched string) {
+func describePlanKernel(k cudalower.PlanKernel) (name, op, sched string) {
 	var parts []string
 	switch {
 	case k.GEMM != nil:
@@ -527,7 +527,7 @@ func compileLayerNamed(cfg ArchConfig, batchM, seqLen int, device, planName stri
 	}
 	mode := SelectLayerExecutionMode(batchM)
 	var (
-		megas   []hopper.Megakernel
+		megas   []cudalower.Megakernel
 		megaSrc string
 	)
 	if mode == ModePersistentMegakernel {
@@ -549,11 +549,11 @@ func compileLayerNamed(cfg ArchConfig, batchM, seqLen int, device, planName stri
 	}, nil
 }
 
-func buildLayerMegakernels(p *hopper.Plan) ([]hopper.Megakernel, string) {
+func buildLayerMegakernels(p *cudalower.Plan) ([]cudalower.Megakernel, string) {
 	if p == nil || len(p.Kernels) < 2 {
 		return nil, ""
 	}
-	tensorByName := make(map[string]hopper.Tensor)
+	tensorByName := make(map[string]cudalower.Tensor)
 	for _, t := range p.Inputs {
 		tensorByName[t.Name] = t
 	}
@@ -563,8 +563,8 @@ func buildLayerMegakernels(p *hopper.Plan) ([]hopper.Megakernel, string) {
 	if p.Output.Name != "" {
 		tensorByName[p.Output.Name] = p.Output
 	}
-	var segments [][]hopper.PlanKernel
-	var cur []hopper.PlanKernel
+	var segments [][]cudalower.PlanKernel
+	var cur []cudalower.PlanKernel
 	flush := func() {
 		if len(cur) >= 2 {
 			segments = append(segments, cur)
@@ -591,7 +591,7 @@ func buildLayerMegakernels(p *hopper.Plan) ([]hopper.Megakernel, string) {
 	}
 	flush()
 	var (
-		megas []hopper.Megakernel
+		megas []cudalower.Megakernel
 		srcs  []string
 	)
 	for idx, seg := range segments {
@@ -610,9 +610,9 @@ func buildLayerMegakernels(p *hopper.Plan) ([]hopper.Megakernel, string) {
 	return megas, strings.Join(srcs, "\n")
 }
 
-func buildSubPlan(name string, seg []hopper.PlanKernel, tensorByName map[string]hopper.Tensor) *hopper.Plan {
+func buildSubPlan(name string, seg []cudalower.PlanKernel, tensorByName map[string]cudalower.Tensor) *cudalower.Plan {
 	produced := make(map[string]bool)
-	var inputs, temps []hopper.Tensor
+	var inputs, temps []cudalower.Tensor
 	seenIn := make(map[string]bool)
 	seenTmp := make(map[string]bool)
 	for i, pk := range seg {
@@ -639,7 +639,7 @@ func buildSubPlan(name string, seg []hopper.PlanKernel, tensorByName map[string]
 			}
 		}
 	}
-	var outTensor hopper.Tensor
+	var outTensor cudalower.Tensor
 	if lastOuts := kernelOutputNames(seg[len(seg)-1]); len(lastOuts) > 0 {
 		outTensor = tensorByName[lastOuts[0]]
 		for _, extraOut := range lastOuts[1:] {
@@ -649,10 +649,10 @@ func buildSubPlan(name string, seg []hopper.PlanKernel, tensorByName map[string]
 			}
 		}
 	}
-	return &hopper.Plan{Name: name, Inputs: inputs, Temps: temps, Output: outTensor, Kernels: seg}
+	return &cudalower.Plan{Name: name, Inputs: inputs, Temps: temps, Output: outTensor, Kernels: seg}
 }
 
-func kernelOutputNames(pk hopper.PlanKernel) []string {
+func kernelOutputNames(pk cudalower.PlanKernel) []string {
 	switch {
 	case pk.GEMM != nil:
 		outIdx := len(pk.Args) - 1
@@ -690,7 +690,7 @@ func kernelOutputNames(pk hopper.PlanKernel) []string {
 	return nil
 }
 
-func planCUDASource(p *hopper.Plan, megaSrc string) (string, error) {
+func planCUDASource(p *cudalower.Plan, megaSrc string) (string, error) {
 	src, err := p.Source()
 	if err != nil {
 		return "", err
@@ -698,11 +698,11 @@ func planCUDASource(p *hopper.Plan, megaSrc string) (string, error) {
 	if megaSrc == "" {
 		return src, nil
 	}
-	return src + "\n" + strings.TrimPrefix(megaSrc, hopper.Prelude+"\n"), nil
+	return src + "\n" + strings.TrimPrefix(megaSrc, cudalower.Prelude+"\n"), nil
 }
 
-func planTVMFFISource(p *hopper.Plan) (string, error) {
-	var rows []hopper.RowKernel
+func planTVMFFISource(p *cudalower.Plan) (string, error) {
+	var rows []cudalower.RowKernel
 	for _, pk := range p.Kernels {
 		if pk.Row != nil {
 			rows = append(rows, *pk.Row)
@@ -711,7 +711,7 @@ func planTVMFFISource(p *hopper.Plan) (string, error) {
 	if len(rows) == 0 {
 		return "", fmt.Errorf("plan %s: no row kernels for TVM-FFI export", p.Name)
 	}
-	return hopper.SourceTVMFFI(rows...)
+	return cudalower.SourceTVMFFI(rows...)
 }
 
 // A MultiBucketBundle holds per-bucket [CompiledLayer] plans across a set of M
@@ -747,7 +747,7 @@ func CompileMultiBucketLayer(cfg ArchConfig, buckets []int, seqLen int, device s
 	}
 	layers := make(map[int]*CompiledLayer, len(sorted))
 	ordered := make([]*CompiledLayer, 0, len(sorted))
-	var allRows []hopper.RowKernel
+	var allRows []cudalower.RowKernel
 	var planSpecs []BucketPlanSpec
 
 	for _, m := range sorted {
@@ -785,10 +785,10 @@ func CompileMultiBucketLayer(cfg ArchConfig, buckets []int, seqLen int, device s
 		params = append(params, t.DType.CType()+"* "+t.Name)
 		callArgs = append(callArgs, t.Name)
 	}
-	cudaSrc := BuildMultiBucketDispatcherSource(hopper.Prelude, planSpecs, params, callArgs)
+	cudaSrc := BuildMultiBucketDispatcherSource(cudalower.Prelude, planSpecs, params, callArgs)
 	var ffiSrc string
 	if len(allRows) > 0 {
-		ffiSrc, err = hopper.SourceTVMFFI(allRows...)
+		ffiSrc, err = cudalower.SourceTVMFFI(allRows...)
 		if err != nil {
 			return nil, err
 		}

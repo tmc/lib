@@ -14,30 +14,30 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
 	"github.com/tmc/lib/nvidia/x/egraph"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/qualify"
 	"github.com/tmc/lib/nvidia/x/pairedtiming"
 )
 
-func testMegakernelPlan(t *testing.T) (*hopper.Plan, hopper.Megakernel) {
+func testMegakernelPlan(t *testing.T) (*cudalower.Plan, cudalower.Megakernel) {
 	t.Helper()
-	b := hopper.NewBuilder()
-	x := b.Input("x", hopper.BF16, 2, 256)
-	w := b.Input("w", hopper.BF16, 256, 256)
+	b := cudalower.NewBuilder()
+	x := b.Input("x", cudalower.BF16, 2, 256)
+	w := b.Input("w", cudalower.BF16, 256, 256)
 	qkv := b.MatMul(x, w)
 	q := b.Reshape(b.Slice(qkv, 0, 128), 2, 2, 64)
-	ss := b.ReduceSum(b.Map(hopper.MustLambda("(mul $0 $0)"), q))
-	norm := b.Map(hopper.MustLambda("(mul $0 (rsqrt (add (div $1 64) 1e-5)))"), q, ss)
+	ss := b.ReduceSum(b.Map(cudalower.MustLambda("(mul $0 $0)"), q))
+	norm := b.Map(cudalower.MustLambda("(mul $0 (rsqrt (add (div $1 64) 1e-5)))"), q, ss)
 	gate := b.Reshape(b.Slice(qkv, 128, 128), 2, 2, 64)
-	root := b.Map(hopper.MustLambda("(mul $0 (sigmoid $1))"), norm, gate)
+	root := b.Map(cudalower.MustLambda("(mul $0 (sigmoid $1))"), norm, gate)
 
-	expr, err := hopper.Optimize(b.G, root)
+	expr, err := cudalower.Optimize(b.G, root)
 	if err != nil {
-		t.Fatalf("hopper.Optimize: %v", err)
+		t.Fatalf("cudalower.Optimize: %v", err)
 	}
-	basePlan, err := hopper.Compile(expr, "decode_block", hopper.BF16)
+	basePlan, err := cudalower.Compile(expr, "decode_block", cudalower.BF16)
 	if err != nil {
-		t.Fatalf("hopper.Compile: %v", err)
+		t.Fatalf("cudalower.Compile: %v", err)
 	}
 	if len(basePlan.Kernels) != 2 || basePlan.Kernels[0].GEMM == nil || basePlan.Kernels[1].Row == nil {
 		t.Fatalf("unexpected compiled kernels: %+v", basePlan.Kernels)
@@ -45,7 +45,7 @@ func testMegakernelPlan(t *testing.T) (*hopper.Plan, hopper.Megakernel) {
 	basePlan.Kernels[0].GEMM.Name = "k_proj"
 	basePlan.Kernels[1].Row.Name = "rms_norm"
 
-	qProj := &hopper.TileGEMM{
+	qProj := &cudalower.TileGEMM{
 		Name:        "q_proj",
 		N:           128,
 		K:           128,
@@ -54,21 +54,21 @@ func testMegakernelPlan(t *testing.T) (*hopper.Plan, hopper.Megakernel) {
 		Stages:      3,
 		WGMMA:       true,
 		Swizzle128B: false,
-		Weight:      hopper.WeightBF16,
-		Out:         hopper.BF16,
+		Weight:      cudalower.WeightBF16,
+		Out:         cudalower.BF16,
 	}
 
-	plan := &hopper.Plan{
+	plan := &cudalower.Plan{
 		Name: "decode_block",
-		Inputs: append(append([]hopper.Tensor(nil), basePlan.Inputs...),
-			hopper.Tensor{Name: "x_tile", DType: hopper.BF16, Shape: []int{16, 128}},
-			hopper.Tensor{Name: "wq", DType: hopper.BF16, Shape: []int{128, 128}},
+		Inputs: append(append([]cudalower.Tensor(nil), basePlan.Inputs...),
+			cudalower.Tensor{Name: "x_tile", DType: cudalower.BF16, Shape: []int{16, 128}},
+			cudalower.Tensor{Name: "wq", DType: cudalower.BF16, Shape: []int{128, 128}},
 		),
-		Temps: append(append([]hopper.Tensor(nil), basePlan.Temps...),
-			hopper.Tensor{Name: basePlan.Output.Name, DType: basePlan.Output.DType, Shape: basePlan.Output.Shape},
+		Temps: append(append([]cudalower.Tensor(nil), basePlan.Temps...),
+			cudalower.Tensor{Name: basePlan.Output.Name, DType: basePlan.Output.DType, Shape: basePlan.Output.Shape},
 		),
-		Output: hopper.Tensor{Name: "q_out", DType: hopper.BF16, Shape: []int{16, 128}},
-		Kernels: []hopper.PlanKernel{
+		Output: cudalower.Tensor{Name: "q_out", DType: cudalower.BF16, Shape: []int{16, 128}},
+		Kernels: []cudalower.PlanKernel{
 			basePlan.Kernels[1],
 			{Tile: qProj, M: 16, Args: []string{"x_tile", "wq", "q_out"}},
 			basePlan.Kernels[0],
@@ -76,13 +76,13 @@ func testMegakernelPlan(t *testing.T) (*hopper.Plan, hopper.Megakernel) {
 	}
 	// Ensure stage order is [0: k_proj (GEMM), 1: q_proj (Tile), 2: rms_norm (Row)]
 	// so all tensor dependencies are satisfied in order.
-	plan.Kernels = []hopper.PlanKernel{
+	plan.Kernels = []cudalower.PlanKernel{
 		basePlan.Kernels[0],
 		{Tile: qProj, M: 16, Args: []string{"x_tile", "wq", "q_out"}},
 		basePlan.Kernels[1],
 	}
-	plan.Temps = append(append([]hopper.Tensor(nil), basePlan.Temps...),
-		hopper.Tensor{Name: "q_out", DType: hopper.BF16, Shape: []int{16, 128}},
+	plan.Temps = append(append([]cudalower.Tensor(nil), basePlan.Temps...),
+		cudalower.Tensor{Name: "q_out", DType: cudalower.BF16, Shape: []int{16, 128}},
 	)
 	plan.Output = basePlan.Output
 
@@ -220,8 +220,8 @@ func TestMegakernelFlightProposeStageRewrites(t *testing.T) {
 		t.Fatalf("AttributeMegakernelBatch: %v", err)
 	}
 
-	nodeCostBefore := (hopper.Cost{}).NodeCost(egraph.ENode{Op: hopper.OpGEMM}, nil)
-	estBefore := plan.EstimateNs(hopper.CostConfig{Device: "NVIDIA H100"})
+	nodeCostBefore := (cudalower.Cost{}).NodeCost(egraph.ENode{Op: cudalower.OpGEMM}, nil)
+	estBefore := plan.EstimateNs(cudalower.CostConfig{Device: "NVIDIA H100"})
 
 	// Provide empty causal counters for q_proj so proposals come purely from
 	// stall hypotheses (Causal == false), and a direct causal counter for k_proj
@@ -241,8 +241,8 @@ func TestMegakernelFlightProposeStageRewrites(t *testing.T) {
 	}
 
 	// Verify e-graph NodeCost, baseline plan estimate, and causal observation map were not mutated.
-	nodeCostAfter := (hopper.Cost{}).NodeCost(egraph.ENode{Op: hopper.OpGEMM}, nil)
-	estAfter := plan.EstimateNs(hopper.CostConfig{Device: "NVIDIA H100"})
+	nodeCostAfter := (cudalower.Cost{}).NodeCost(egraph.ENode{Op: cudalower.OpGEMM}, nil)
+	estAfter := plan.EstimateNs(cudalower.CostConfig{Device: "NVIDIA H100"})
 	if nodeCostBefore != nodeCostAfter || estBefore != estAfter {
 		t.Fatalf("NodeCost or plan estimate mutated: nodeCost (%v -> %v), est (%v -> %v)", nodeCostBefore, nodeCostAfter, estBefore, estAfter)
 	}

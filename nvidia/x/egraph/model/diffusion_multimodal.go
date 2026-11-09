@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // DiffusionBlockConfig configures a block-parallel bidirectional diffusion
@@ -36,7 +36,7 @@ func (c DiffusionBlockConfig) Norm() (DiffusionBlockConfig, error) {
 		c.Name = "diffusion_block_denoise"
 	}
 	if strings.TrimSpace(c.Target) == "" {
-		c.Target = hopper.TargetSM121A
+		c.Target = cudalower.TargetSM121A
 	}
 	if c.BlockSize == 0 && c.BatchM == 0 {
 		c.BlockSize = 32
@@ -110,7 +110,7 @@ func (c DiffusionBlockConfig) ArithmeticIntensityFlopsPerByte() (blockAI, decode
 	return blockAI, decodeM1AI
 }
 
-func buildDiffusionLayerPlan(cfg DiffusionBlockConfig, layerIdx int) (*hopper.Plan, error) {
+func buildDiffusionLayerPlan(cfg DiffusionBlockConfig, layerIdx int) (*cudalower.Plan, error) {
 	m := cfg.BatchM
 	h := cfg.HiddenDim
 	qkvDim := cfg.QKVDim
@@ -118,38 +118,38 @@ func buildDiffusionLayerPlan(cfg DiffusionBlockConfig, layerIdx int) (*hopper.Pl
 	eps := cfg.Eps
 	prefix := fmt.Sprintf("dl%d", layerIdx)
 
-	b := hopper.NewBuilder()
-	xn := b.Input("xn", hopper.BF16, m, h)
-	xRes := b.Input(prefix+"_res_in", hopper.F32, m, h)
+	b := cudalower.NewBuilder()
+	xn := b.Input("xn", cudalower.BF16, m, h)
+	xRes := b.Input(prefix+"_res_in", cudalower.F32, m, h)
 
 	// Bidirectional block-diffusion attention projection: all B positions in
 	// the masked block attend bidirectionally without a causal mask.
-	wQKV := b.Input(prefix+"_bi_qkv_proj", hopper.BF16, qkvDim, h)
+	wQKV := b.Input(prefix+"_bi_qkv_proj", cudalower.BF16, qkvDim, h)
 	qkv := b.MatMul(xn, wQKV)
-	biAttnMix := b.Input(prefix+"_bi_attn_scale", hopper.F32, m, qkvDim)
-	biCtx := b.Cast(hopper.BF16, b.Map(hopper.MustLambda("(mul $0 $1)"), qkv, biAttnMix))
+	biAttnMix := b.Input(prefix+"_bi_attn_scale", cudalower.F32, m, qkvDim)
+	biCtx := b.Cast(cudalower.BF16, b.Map(cudalower.MustLambda("(mul $0 $1)"), qkv, biAttnMix))
 
-	wO := b.Input(prefix+"_bi_o_proj", hopper.BF16, h, qkvDim)
+	wO := b.Input(prefix+"_bi_o_proj", cudalower.BF16, h, qkvDim)
 	attnOut := b.MatMul(biCtx, wO)
-	postAttnHid := b.Map(hopper.MustLambda("(add $0 $1)"), attnOut, xRes)
-	attnNormW := b.Input(prefix+"_post_attn_norm", hopper.F32, h)
-	mlpIn := b.Cast(hopper.BF16, b.RMSNorm(postAttnHid, attnNormW, h, eps))
+	postAttnHid := b.Map(cudalower.MustLambda("(add $0 $1)"), attnOut, xRes)
+	attnNormW := b.Input(prefix+"_post_attn_norm", cudalower.F32, h)
+	mlpIn := b.Cast(cudalower.BF16, b.RMSNorm(postAttnHid, attnNormW, h, eps))
 
 	// Bidirectional SwiGLU feed-forward network.
-	wGU := b.Input(prefix+"_mlp_gate_up", hopper.BF16, 2*inter, h)
+	wGU := b.Input(prefix+"_mlp_gate_up", cudalower.BF16, 2*inter, h)
 	act := b.SwiGLU(b.MatMul(mlpIn, wGU))
-	wDown := b.Input(prefix+"_mlp_down", hopper.BF16, h, inter)
+	wDown := b.Input(prefix+"_mlp_down", cudalower.BF16, h, inter)
 	down := b.MatMul(act, wDown)
-	postMLPHid := b.Map(hopper.MustLambda("(add $0 $1)"), down, postAttnHid)
-	mlpNormW := b.Input(prefix+"_post_mlp_norm", hopper.F32, h)
-	outNode := b.Cast(hopper.BF16, b.RMSNorm(postMLPHid, mlpNormW, h, eps))
+	postMLPHid := b.Map(cudalower.MustLambda("(add $0 $1)"), down, postAttnHid)
+	mlpNormW := b.Input(prefix+"_post_mlp_norm", cudalower.F32, h)
+	outNode := b.Cast(cudalower.BF16, b.RMSNorm(postMLPHid, mlpNormW, h, eps))
 
 	planName := prefix + "_bidir_denoise"
-	expr, err := hopper.Optimize(b.G, outNode)
+	expr, err := cudalower.Optimize(b.G, outNode)
 	if err != nil {
 		return nil, fmt.Errorf("diffusion layer %d optimize: %w", layerIdx, err)
 	}
-	plan, err := hopper.CompileFor(expr, planName, hopper.BF16, cfg.Target)
+	plan, err := cudalower.CompileFor(expr, planName, cudalower.BF16, cfg.Target)
 	if err != nil {
 		return nil, fmt.Errorf("diffusion layer %d compile: %w", layerIdx, err)
 	}
@@ -157,38 +157,38 @@ func buildDiffusionLayerPlan(cfg DiffusionBlockConfig, layerIdx int) (*hopper.Pl
 	return plan, nil
 }
 
-func buildDiffusionConfidenceEpiloguePlan(cfg DiffusionBlockConfig) (*hopper.Plan, error) {
+func buildDiffusionConfidenceEpiloguePlan(cfg DiffusionBlockConfig) (*cudalower.Plan, error) {
 	m := cfg.BatchM
 	h := cfg.HiddenDim
 	v := cfg.VocabDim
 	eps := cfg.Eps
 
-	b := hopper.NewBuilder()
-	xn := b.Input("xn", hopper.BF16, m, h)
-	wHead := b.Input("denoise_head_proj", hopper.BF16, v, h)
+	b := cudalower.NewBuilder()
+	xn := b.Input("xn", cudalower.BF16, m, h)
+	wHead := b.Input("denoise_head_proj", cudalower.BF16, v, h)
 	logits := b.MatMul(xn, wHead)
 
 	// Confidence unmasking epilogue: compare per-token normalized confidence
 	// score against tau_conf and blend unmasked hidden states with masked
 	// embeddings inside the megakernel epilogue.
-	invTemp := b.Input("denoise_inv_temp", hopper.F32, m, v)
-	tauThresh := b.Input("denoise_tau_conf", hopper.F32, m, v)
-	priorEmbed := b.Input("denoise_masked_prior", hopper.F32, m, v)
+	invTemp := b.Input("denoise_inv_temp", cudalower.F32, m, v)
+	tauThresh := b.Input("denoise_tau_conf", cudalower.F32, m, v)
+	priorEmbed := b.Input("denoise_masked_prior", cudalower.F32, m, v)
 
 	// Margin above confidence threshold tau_conf: sigmoid((logits * invTemp) - tau_conf)
 	confMargin := b.Map(
-		hopper.MustLambda("(add (mul (sub (mul $0 $1) $2) $0) $3)"),
+		cudalower.MustLambda("(add (mul (sub (mul $0 $1) $2) $0) $3)"),
 		logits, invTemp, tauThresh, priorEmbed,
 	)
-	epilogueNormW := b.Input("denoise_epilogue_norm", hopper.F32, v)
-	outNode := b.Cast(hopper.BF16, b.RMSNorm(confMargin, epilogueNormW, v, eps))
+	epilogueNormW := b.Input("denoise_epilogue_norm", cudalower.F32, v)
+	outNode := b.Cast(cudalower.BF16, b.RMSNorm(confMargin, epilogueNormW, v, eps))
 
 	planName := "denoise_conf_epilogue"
-	expr, err := hopper.Optimize(b.G, outNode)
+	expr, err := cudalower.Optimize(b.G, outNode)
 	if err != nil {
 		return nil, fmt.Errorf("diffusion epilogue optimize: %w", err)
 	}
-	plan, err := hopper.CompileFor(expr, planName, hopper.BF16, cfg.Target)
+	plan, err := cudalower.CompileFor(expr, planName, cudalower.BF16, cfg.Target)
 	if err != nil {
 		return nil, fmt.Errorf("diffusion epilogue compile: %w", err)
 	}
@@ -198,15 +198,15 @@ func buildDiffusionConfidenceEpiloguePlan(cfg DiffusionBlockConfig) (*hopper.Pla
 
 // BuildDiffusionDenoisingMegakernel lowers a block-parallel bidirectional
 // diffusion-LLM (LLaDA / Mercury) stack and its confidence-threshold unmasking
-// epilogue into a single cross-layer [hopper.Plan] and persistent
-// [hopper.Megakernel] operating at BatchM = B in {16, 32, 64}.
-func BuildDiffusionDenoisingMegakernel(cfg DiffusionBlockConfig) (*hopper.Plan, *hopper.Megakernel, error) {
+// epilogue into a single cross-layer [cudalower.Plan] and persistent
+// [cudalower.Megakernel] operating at BatchM = B in {16, 32, 64}.
+func BuildDiffusionDenoisingMegakernel(cfg DiffusionBlockConfig) (*cudalower.Plan, *cudalower.Megakernel, error) {
 	normCfg, err := cfg.Norm()
 	if err != nil {
 		return nil, nil, err
 	}
 
-	var fused *hopper.Plan
+	var fused *cudalower.Plan
 	for i := 0; i < normCfg.NumLayers; i++ {
 		layerPlan, err := buildDiffusionLayerPlan(normCfg, i)
 		if err != nil {
@@ -216,14 +216,14 @@ func BuildDiffusionDenoisingMegakernel(cfg DiffusionBlockConfig) (*hopper.Plan, 
 			fused = layerPlan
 			continue
 		}
-		glue := hopper.CrossLayerGlue{
+		glue := cudalower.CrossLayerGlue{
 			Name:               fmt.Sprintf("%s_upto_dl%d", normCfg.Name, i),
 			LayerLPrefix:       fmt.Sprintf("dprev%d_", i-1),
 			LayerNextPrefix:    fmt.Sprintf("dl%d_", i),
 			BridgeInput:        "xn",
 			RetainBridgeOutput: true,
 		}
-		fused, err = hopper.FuseCrossLayerPlans(fused, layerPlan, glue)
+		fused, err = cudalower.FuseCrossLayerPlans(fused, layerPlan, glue)
 		if err != nil {
 			return nil, nil, fmt.Errorf("diffusion megakernel fuse layer %d: %w", i, err)
 		}
@@ -234,14 +234,14 @@ func BuildDiffusionDenoisingMegakernel(cfg DiffusionBlockConfig) (*hopper.Plan, 
 	if err != nil {
 		return nil, nil, err
 	}
-	epilogueGlue := hopper.CrossLayerGlue{
+	epilogueGlue := cudalower.CrossLayerGlue{
 		Name:               normCfg.Name,
 		LayerLPrefix:       "body_",
 		LayerNextPrefix:    "epi_",
 		BridgeInput:        "xn",
 		RetainBridgeOutput: true,
 	}
-	fused, err = hopper.FuseCrossLayerPlans(fused, epiloguePlan, epilogueGlue)
+	fused, err = cudalower.FuseCrossLayerPlans(fused, epiloguePlan, epilogueGlue)
 	if err != nil {
 		return nil, nil, fmt.Errorf("diffusion megakernel fuse epilogue: %w", err)
 	}
@@ -414,7 +414,7 @@ func (c MultimodalEarlyFusionConfig) Norm() (MultimodalEarlyFusionConfig, error)
 		c.Name = "multimodal_early_fusion"
 	}
 	if strings.TrimSpace(c.Target) == "" {
-		c.Target = hopper.TargetSM121A
+		c.Target = cudalower.TargetSM121A
 	}
 	if c.BatchM <= 0 {
 		c.BatchM = 16
@@ -455,29 +455,29 @@ func (c MultimodalEarlyFusionConfig) Norm() (MultimodalEarlyFusionConfig, error)
 	return c, nil
 }
 
-func buildVisionPatchifyPlan(cfg MultimodalEarlyFusionConfig) (*hopper.Plan, error) {
+func buildVisionPatchifyPlan(cfg MultimodalEarlyFusionConfig) (*cudalower.Plan, error) {
 	m := cfg.BatchM
 	patchDim := cfg.VisionPatchDim
 	visDim := cfg.VisionEmbedDim
 	eps := cfg.Eps
 
-	b := hopper.NewBuilder()
+	b := cudalower.NewBuilder()
 	// 3D spatiotemporal patch volume [BatchM, VisionPatchDim] (T_p x H_p x W_p x C)
-	patchIn := b.Input("xn", hopper.BF16, m, patchDim)
-	wPatch3D := b.Input("vis_patch3d_proj", hopper.BF16, visDim, patchDim)
-	posEmbed3D := b.Input("vis_patch3d_pos", hopper.F32, m, visDim)
+	patchIn := b.Input("xn", cudalower.BF16, m, patchDim)
+	wPatch3D := b.Input("vis_patch3d_proj", cudalower.BF16, visDim, patchDim)
+	posEmbed3D := b.Input("vis_patch3d_pos", cudalower.F32, m, visDim)
 
 	proj := b.MatMul(patchIn, wPatch3D)
-	withPos := b.Map(hopper.MustLambda("(add $0 $1)"), proj, posEmbed3D)
-	normW := b.Input("vis_patch3d_norm", hopper.F32, visDim)
-	outNode := b.Cast(hopper.BF16, b.RMSNorm(withPos, normW, visDim, eps))
+	withPos := b.Map(cudalower.MustLambda("(add $0 $1)"), proj, posEmbed3D)
+	normW := b.Input("vis_patch3d_norm", cudalower.F32, visDim)
+	outNode := b.Cast(cudalower.BF16, b.RMSNorm(withPos, normW, visDim, eps))
 
 	planName := "vis_patchify3d"
-	expr, err := hopper.Optimize(b.G, outNode)
+	expr, err := cudalower.Optimize(b.G, outNode)
 	if err != nil {
 		return nil, fmt.Errorf("vision patchify optimize: %w", err)
 	}
-	plan, err := hopper.CompileFor(expr, planName, hopper.BF16, cfg.Target)
+	plan, err := cudalower.CompileFor(expr, planName, cudalower.BF16, cfg.Target)
 	if err != nil {
 		return nil, fmt.Errorf("vision patchify compile: %w", err)
 	}
@@ -485,48 +485,48 @@ func buildVisionPatchifyPlan(cfg MultimodalEarlyFusionConfig) (*hopper.Plan, err
 	return plan, nil
 }
 
-func buildViT2DRoPELayerPlan(cfg MultimodalEarlyFusionConfig, layerIdx int) (*hopper.Plan, error) {
+func buildViT2DRoPELayerPlan(cfg MultimodalEarlyFusionConfig, layerIdx int) (*cudalower.Plan, error) {
 	m := cfg.BatchM
 	visDim := cfg.VisionEmbedDim
 	inter := cfg.InterDim
 	eps := cfg.Eps
 	prefix := fmt.Sprintf("vit%d", layerIdx)
 
-	b := hopper.NewBuilder()
-	xn := b.Input("xn", hopper.BF16, m, visDim)
-	resIn := b.Input(prefix+"_res_in", hopper.F32, m, visDim)
+	b := cudalower.NewBuilder()
+	xn := b.Input("xn", cudalower.BF16, m, visDim)
+	resIn := b.Input(prefix+"_res_in", cudalower.F32, m, visDim)
 
-	wQKV := b.Input(prefix+"_qkv_proj", hopper.BF16, visDim, visDim)
+	wQKV := b.Input(prefix+"_qkv_proj", cudalower.BF16, visDim, visDim)
 	qkv := b.MatMul(xn, wQKV)
 
 	// 2D axial rotary position embedding (height + width frequencies).
-	rope2DCos := b.Input(prefix+"_rope2d_cos", hopper.F32, m, visDim)
-	rope2DSin := b.Input(prefix+"_rope2d_sin", hopper.F32, m, visDim)
+	rope2DCos := b.Input(prefix+"_rope2d_cos", cudalower.F32, m, visDim)
+	rope2DSin := b.Input(prefix+"_rope2d_sin", cudalower.F32, m, visDim)
 	qkvRot := b.Cast(
-		hopper.BF16,
-		b.Map(hopper.MustLambda("(add (mul $0 $1) (mul $0 $2))"), qkv, rope2DCos, rope2DSin),
+		cudalower.BF16,
+		b.Map(cudalower.MustLambda("(add (mul $0 $1) (mul $0 $2))"), qkv, rope2DCos, rope2DSin),
 	)
 
-	wO := b.Input(prefix+"_o_proj", hopper.BF16, visDim, visDim)
+	wO := b.Input(prefix+"_o_proj", cudalower.BF16, visDim, visDim)
 	attnOut := b.MatMul(qkvRot, wO)
-	postAttn := b.Map(hopper.MustLambda("(add $0 $1)"), attnOut, resIn)
-	norm1W := b.Input(prefix+"_norm1", hopper.F32, visDim)
-	mlpIn := b.Cast(hopper.BF16, b.RMSNorm(postAttn, norm1W, visDim, eps))
+	postAttn := b.Map(cudalower.MustLambda("(add $0 $1)"), attnOut, resIn)
+	norm1W := b.Input(prefix+"_norm1", cudalower.F32, visDim)
+	mlpIn := b.Cast(cudalower.BF16, b.RMSNorm(postAttn, norm1W, visDim, eps))
 
-	wGU := b.Input(prefix+"_mlp_gu", hopper.BF16, 2*inter, visDim)
+	wGU := b.Input(prefix+"_mlp_gu", cudalower.BF16, 2*inter, visDim)
 	act := b.SwiGLU(b.MatMul(mlpIn, wGU))
-	wDown := b.Input(prefix+"_mlp_down", hopper.BF16, visDim, inter)
+	wDown := b.Input(prefix+"_mlp_down", cudalower.BF16, visDim, inter)
 	down := b.MatMul(act, wDown)
-	postMLP := b.Map(hopper.MustLambda("(add $0 $1)"), down, postAttn)
-	norm2W := b.Input(prefix+"_norm2", hopper.F32, visDim)
-	outNode := b.Cast(hopper.BF16, b.RMSNorm(postMLP, norm2W, visDim, eps))
+	postMLP := b.Map(cudalower.MustLambda("(add $0 $1)"), down, postAttn)
+	norm2W := b.Input(prefix+"_norm2", cudalower.F32, visDim)
+	outNode := b.Cast(cudalower.BF16, b.RMSNorm(postMLP, norm2W, visDim, eps))
 
 	planName := prefix + "_2drope_encoder"
-	expr, err := hopper.Optimize(b.G, outNode)
+	expr, err := cudalower.Optimize(b.G, outNode)
 	if err != nil {
 		return nil, fmt.Errorf("vit 2d-rope layer %d optimize: %w", layerIdx, err)
 	}
-	plan, err := hopper.CompileFor(expr, planName, hopper.BF16, cfg.Target)
+	plan, err := cudalower.CompileFor(expr, planName, cudalower.BF16, cfg.Target)
 	if err != nil {
 		return nil, fmt.Errorf("vit 2d-rope layer %d compile: %w", layerIdx, err)
 	}
@@ -534,31 +534,31 @@ func buildViT2DRoPELayerPlan(cfg MultimodalEarlyFusionConfig, layerIdx int) (*ho
 	return plan, nil
 }
 
-func buildPixelShuffleConnectorPlan(cfg MultimodalEarlyFusionConfig) (*hopper.Plan, error) {
+func buildPixelShuffleConnectorPlan(cfg MultimodalEarlyFusionConfig) (*cudalower.Plan, error) {
 	m := cfg.BatchM
 	visDim := cfg.VisionEmbedDim
 	h := cfg.HiddenDim
 	psHidden := visDim * cfg.PixelShuffleFactor
 	eps := cfg.Eps
 
-	b := hopper.NewBuilder()
-	xn := b.Input("xn", hopper.BF16, m, visDim)
-	psScale := b.Input("ps_spatial_fold_scale", hopper.F32, m, visDim)
-	folded := b.Cast(hopper.BF16, b.Map(hopper.MustLambda("(mul $0 $1)"), xn, psScale))
+	b := cudalower.NewBuilder()
+	xn := b.Input("xn", cudalower.BF16, m, visDim)
+	psScale := b.Input("ps_spatial_fold_scale", cudalower.F32, m, visDim)
+	folded := b.Cast(cudalower.BF16, b.Map(cudalower.MustLambda("(mul $0 $1)"), xn, psScale))
 
-	wUp := b.Input("ps_mlp_up", hopper.BF16, 2*psHidden, visDim)
+	wUp := b.Input("ps_mlp_up", cudalower.BF16, 2*psHidden, visDim)
 	act := b.SwiGLU(b.MatMul(folded, wUp))
-	wDown := b.Input("ps_mlp_down", hopper.BF16, h, psHidden)
+	wDown := b.Input("ps_mlp_down", cudalower.BF16, h, psHidden)
 	visTokens := b.MatMul(act, wDown)
-	normW := b.Input("ps_connector_norm", hopper.F32, h)
-	outNode := b.Cast(hopper.BF16, b.RMSNorm(visTokens, normW, h, eps))
+	normW := b.Input("ps_connector_norm", cudalower.F32, h)
+	outNode := b.Cast(cudalower.BF16, b.RMSNorm(visTokens, normW, h, eps))
 
 	planName := "pixel_shuffle_connector"
-	expr, err := hopper.Optimize(b.G, outNode)
+	expr, err := cudalower.Optimize(b.G, outNode)
 	if err != nil {
 		return nil, fmt.Errorf("pixel shuffle connector optimize: %w", err)
 	}
-	plan, err := hopper.CompileFor(expr, planName, hopper.BF16, cfg.Target)
+	plan, err := cudalower.CompileFor(expr, planName, cudalower.BF16, cfg.Target)
 	if err != nil {
 		return nil, fmt.Errorf("pixel shuffle connector compile: %w", err)
 	}
@@ -566,34 +566,34 @@ func buildPixelShuffleConnectorPlan(cfg MultimodalEarlyFusionConfig) (*hopper.Pl
 	return plan, nil
 }
 
-func buildAudioRVQEarlyFusionBridgePlan(cfg MultimodalEarlyFusionConfig) (*hopper.Plan, error) {
+func buildAudioRVQEarlyFusionBridgePlan(cfg MultimodalEarlyFusionConfig) (*cudalower.Plan, error) {
 	m := cfg.BatchM
 	h := cfg.HiddenDim
 	audioDim := cfg.AudioCodebookDim
 	eps := cfg.Eps
 
-	b := hopper.NewBuilder()
+	b := cudalower.NewBuilder()
 	// "xn" carries the pixel-shuffle vision connector tokens [BatchM, HiddenDim].
-	visTokens := b.Input("xn", hopper.BF16, m, h)
-	audioRVQSum := b.Input("audio_rvq_codebook_sum", hopper.BF16, m, audioDim)
-	wAudio := b.Input("audio_rvq_proj", hopper.BF16, h, audioDim)
+	visTokens := b.Input("xn", cudalower.BF16, m, h)
+	audioRVQSum := b.Input("audio_rvq_codebook_sum", cudalower.BF16, m, audioDim)
+	wAudio := b.Input("audio_rvq_proj", cudalower.BF16, h, audioDim)
 	audioTokens := b.MatMul(audioRVQSum, wAudio)
 
-	visProjW := b.Input("early_fuse_vis_gate", hopper.BF16, h, h)
+	visProjW := b.Input("early_fuse_vis_gate", cudalower.BF16, h, h)
 	visGated := b.MatMul(visTokens, visProjW)
-	textEmbed := b.Input("early_fuse_text_embed", hopper.F32, m, h)
+	textEmbed := b.Input("early_fuse_text_embed", cudalower.F32, m, h)
 
 	// Fuse vision connector tokens + projected audio RVQ codec tokens + text embeddings.
-	joint := b.Map(hopper.MustLambda("(add (add $0 $1) $2)"), visGated, audioTokens, textEmbed)
-	normW := b.Input("early_fuse_norm", hopper.F32, h)
-	outNode := b.Cast(hopper.BF16, b.RMSNorm(joint, normW, h, eps))
+	joint := b.Map(cudalower.MustLambda("(add (add $0 $1) $2)"), visGated, audioTokens, textEmbed)
+	normW := b.Input("early_fuse_norm", cudalower.F32, h)
+	outNode := b.Cast(cudalower.BF16, b.RMSNorm(joint, normW, h, eps))
 
 	planName := "audio_rvq_early_fusion"
-	expr, err := hopper.Optimize(b.G, outNode)
+	expr, err := cudalower.Optimize(b.G, outNode)
 	if err != nil {
 		return nil, fmt.Errorf("audio rvq early-fusion optimize: %w", err)
 	}
-	plan, err := hopper.CompileFor(expr, planName, hopper.BF16, cfg.Target)
+	plan, err := cudalower.CompileFor(expr, planName, cudalower.BF16, cfg.Target)
 	if err != nil {
 		return nil, fmt.Errorf("audio rvq early-fusion compile: %w", err)
 	}
@@ -601,7 +601,7 @@ func buildAudioRVQEarlyFusionBridgePlan(cfg MultimodalEarlyFusionConfig) (*hoppe
 	return plan, nil
 }
 
-func buildEarlyFusionDecoderLayerPlan(cfg MultimodalEarlyFusionConfig, layerIdx int) (*hopper.Plan, error) {
+func buildEarlyFusionDecoderLayerPlan(cfg MultimodalEarlyFusionConfig, layerIdx int) (*cudalower.Plan, error) {
 	m := cfg.BatchM
 	h := cfg.HiddenDim
 	qkvDim := cfg.QKVDim
@@ -609,35 +609,35 @@ func buildEarlyFusionDecoderLayerPlan(cfg MultimodalEarlyFusionConfig, layerIdx 
 	eps := cfg.Eps
 	prefix := fmt.Sprintf("mml%d", layerIdx)
 
-	b := hopper.NewBuilder()
-	xn := b.Input("xn", hopper.BF16, m, h)
-	resIn := b.Input(prefix+"_res_in", hopper.F32, m, h)
+	b := cudalower.NewBuilder()
+	xn := b.Input("xn", cudalower.BF16, m, h)
+	resIn := b.Input(prefix+"_res_in", cudalower.F32, m, h)
 
-	wQKV := b.Input(prefix+"_qkv_proj", hopper.BF16, qkvDim, h)
+	wQKV := b.Input(prefix+"_qkv_proj", cudalower.BF16, qkvDim, h)
 	qkv := b.MatMul(xn, wQKV)
-	attnScale := b.Input(prefix+"_ctx_scale", hopper.F32, m, qkvDim)
-	ctx := b.Cast(hopper.BF16, b.Map(hopper.MustLambda("(mul $0 $1)"), qkv, attnScale))
+	attnScale := b.Input(prefix+"_ctx_scale", cudalower.F32, m, qkvDim)
+	ctx := b.Cast(cudalower.BF16, b.Map(cudalower.MustLambda("(mul $0 $1)"), qkv, attnScale))
 
-	wO := b.Input(prefix+"_o_proj", hopper.BF16, h, qkvDim)
+	wO := b.Input(prefix+"_o_proj", cudalower.BF16, h, qkvDim)
 	attnOut := b.MatMul(ctx, wO)
-	postAttn := b.Map(hopper.MustLambda("(add $0 $1)"), attnOut, resIn)
-	norm1W := b.Input(prefix+"_post_attn_norm", hopper.F32, h)
-	mlpIn := b.Cast(hopper.BF16, b.RMSNorm(postAttn, norm1W, h, eps))
+	postAttn := b.Map(cudalower.MustLambda("(add $0 $1)"), attnOut, resIn)
+	norm1W := b.Input(prefix+"_post_attn_norm", cudalower.F32, h)
+	mlpIn := b.Cast(cudalower.BF16, b.RMSNorm(postAttn, norm1W, h, eps))
 
-	wGU := b.Input(prefix+"_mlp_gu", hopper.BF16, 2*inter, h)
+	wGU := b.Input(prefix+"_mlp_gu", cudalower.BF16, 2*inter, h)
 	act := b.SwiGLU(b.MatMul(mlpIn, wGU))
-	wDown := b.Input(prefix+"_mlp_down", hopper.BF16, h, inter)
+	wDown := b.Input(prefix+"_mlp_down", cudalower.BF16, h, inter)
 	down := b.MatMul(act, wDown)
-	postMLP := b.Map(hopper.MustLambda("(add $0 $1)"), down, postAttn)
-	norm2W := b.Input(prefix+"_post_mlp_norm", hopper.F32, h)
-	outNode := b.Cast(hopper.BF16, b.RMSNorm(postMLP, norm2W, h, eps))
+	postMLP := b.Map(cudalower.MustLambda("(add $0 $1)"), down, postAttn)
+	norm2W := b.Input(prefix+"_post_mlp_norm", cudalower.F32, h)
+	outNode := b.Cast(cudalower.BF16, b.RMSNorm(postMLP, norm2W, h, eps))
 
 	planName := prefix + "_early_fusion_decoder"
-	expr, err := hopper.Optimize(b.G, outNode)
+	expr, err := cudalower.Optimize(b.G, outNode)
 	if err != nil {
 		return nil, fmt.Errorf("early-fusion decoder layer %d optimize: %w", layerIdx, err)
 	}
-	plan, err := hopper.CompileFor(expr, planName, hopper.BF16, cfg.Target)
+	plan, err := cudalower.CompileFor(expr, planName, cudalower.BF16, cfg.Target)
 	if err != nil {
 		return nil, fmt.Errorf("early-fusion decoder layer %d compile: %w", layerIdx, err)
 	}
@@ -648,8 +648,8 @@ func buildEarlyFusionDecoderLayerPlan(cfg MultimodalEarlyFusionConfig, layerIdx 
 // BuildMultimodalEarlyFusionMegakernel lowers a 3D vision patchify projection,
 // 2D-RoPE ViT encoder layers, pixel-shuffle MLP connector, audio RVQ codec
 // projection, and early-fusion language decoder layers into a unified
-// cross-layer [hopper.Plan] and persistent [hopper.Megakernel].
-func BuildMultimodalEarlyFusionMegakernel(cfg MultimodalEarlyFusionConfig) (*hopper.Plan, *hopper.Megakernel, error) {
+// cross-layer [cudalower.Plan] and persistent [cudalower.Megakernel].
+func BuildMultimodalEarlyFusionMegakernel(cfg MultimodalEarlyFusionConfig) (*cudalower.Plan, *cudalower.Megakernel, error) {
 	normCfg, err := cfg.Norm()
 	if err != nil {
 		return nil, nil, err
@@ -657,7 +657,7 @@ func BuildMultimodalEarlyFusionMegakernel(cfg MultimodalEarlyFusionConfig) (*hop
 
 	type namedStage struct {
 		prefix string
-		plan   *hopper.Plan
+		plan   *cudalower.Plan
 	}
 	var stagePlans []namedStage
 
@@ -697,14 +697,14 @@ func BuildMultimodalEarlyFusionMegakernel(cfg MultimodalEarlyFusionConfig) (*hop
 
 	fused := stagePlans[0].plan
 	for i := 1; i < len(stagePlans); i++ {
-		glue := hopper.CrossLayerGlue{
+		glue := cudalower.CrossLayerGlue{
 			Name:               fmt.Sprintf("%s_step%d", normCfg.Name, i),
 			LayerLPrefix:       fmt.Sprintf("mmprev%d_", i-1),
 			LayerNextPrefix:    stagePlans[i].prefix,
 			BridgeInput:        "xn",
 			RetainBridgeOutput: true,
 		}
-		fused, err = hopper.FuseCrossLayerPlans(fused, stagePlans[i].plan, glue)
+		fused, err = cudalower.FuseCrossLayerPlans(fused, stagePlans[i].plan, glue)
 		if err != nil {
 			return nil, nil, fmt.Errorf("multimodal early-fusion fuse stage %d (%s): %w", i, stagePlans[i].prefix, err)
 		}

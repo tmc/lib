@@ -18,7 +18,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudamem"
 	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/model"
 	"github.com/tmc/lib/nvidia/x/egraph/qualify"
 	"github.com/tmc/lib/nvidia/x/egraph/specdecode"
@@ -574,10 +574,10 @@ func TestDecodeGraphWithEGraphMegaAndCrossLayer(t *testing.T) {
 	}
 	eg := &egraphDecoder{
 		plans:       plans,
-		megas:       make(map[*hopper.Plan]hopper.Megakernel),
+		megas:       make(map[*cudalower.Plan]cudalower.Megakernel),
 		fns:         make(map[string]driver.Function),
 		pdl:         make(map[driver.Function]bool),
-		ready:       make(map[*hopper.Plan]cudamem.Slice[uint64]),
+		ready:       make(map[*cudalower.Plan]cudamem.Slice[uint64]),
 		deviceEpoch: true,
 		tempPtr:     make(map[string]driver.DevicePtr),
 		posKind:     make(map[driver.Function]string),

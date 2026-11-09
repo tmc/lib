@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 func TestEgraphTemporaryArena(t *testing.T) {
@@ -14,7 +14,7 @@ func TestEgraphTemporaryArena(t *testing.T) {
 			t.Fatal(err)
 		}
 		eg := egraphDecoder{plans: plans}
-		arena, err := hopper.PlanArena(eg.planList(), 0, !mega)
+		arena, err := cudalower.PlanArena(eg.planList(), 0, !mega)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -30,7 +30,7 @@ func TestEgraphTemporaryArena(t *testing.T) {
 				seen[name] = true
 			}
 		}
-		if _, err := hopper.PlanArena(eg.planList(), arena.Bytes-1, !mega); err == nil {
+		if _, err := cudalower.PlanArena(eg.planList(), arena.Bytes-1, !mega); err == nil {
 			t.Fatal("accepted arena exceeding budget")
 		}
 		t.Logf("mega=%v: arena=%d separate=%d saved=%d", mega, arena.Bytes, arena.OriginalBytes, arena.OriginalBytes-arena.Bytes)

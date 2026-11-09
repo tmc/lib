@@ -1,5 +1,5 @@
 // Package llamaegraph builds the kernel plans of a dense Llama decoder step
-// with the e-graph generator in [github.com/tmc/lib/nvidia/x/egraph/hopper].
+// with the e-graph generator in [github.com/tmc/lib/nvidia/x/egraph/cudalower].
 //
 // [Decode] builds one step's plans over a given number of rows. Every layer
 // shares them; only the buffers bound to their inputs change:

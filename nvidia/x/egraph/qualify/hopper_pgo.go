@@ -4,16 +4,16 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
-// Step is an alias for [hopper.PlanKernel] used by profile-guided refinement
+// Step is an alias for [cudalower.PlanKernel] used by profile-guided refinement
 // and qualification gates.
-type Step = hopper.PlanKernel
+type Step = cudalower.PlanKernel
 
-// MegakernelSource is an alias for [hopper.Megakernel] returned when a plan is
+// MegakernelSource is an alias for [cudalower.Megakernel] returned when a plan is
 // promoted to a persistent megakernel.
-type MegakernelSource = hopper.Megakernel
+type MegakernelSource = cudalower.Megakernel
 
 // A CandidateStepProposal is a legal schedule rewrite candidate proposed by
 // [ProposeStepCandidates], distinguishing direct causal counter/compiler
@@ -175,7 +175,7 @@ func RefineStep(step Step, obs KernelObservation) (Step, []string) {
 	switch {
 	case out.Tile != nil:
 		g := *out.Tile
-		apply := func(k TileGEMMKnobs) hopper.TileGEMM {
+		apply := func(k TileGEMMKnobs) cudalower.TileGEMM {
 			cand := g
 			cand.BM = k.BM
 			cand.BN = k.BN
@@ -202,7 +202,7 @@ func RefineStep(step Step, obs KernelObservation) (Step, []string) {
 			StreamK:         g.StreamK,
 			GroupM:          g.GroupM,
 			Grouped:         g.Grouped,
-			IsNVFP4:         g.Weight == hopper.WeightNVFP4,
+			IsNVFP4:         g.Weight == cudalower.WeightNVFP4,
 			LinearEpilogue:  g.Epilogue.IsZero() || g.Epilogue.IsIdentity(),
 		}, obs, bns, func(ck TileGEMMKnobs) bool {
 			_, err := apply(ck).Norm()
@@ -221,7 +221,7 @@ func RefineStep(step Step, obs KernelObservation) (Step, []string) {
 			normR, normW, normS, normU = normed.RowsPerBlock, normed.Warps, normed.SplitK, normed.Unroll
 			chunk = normed.Weight.Chunk()
 		}
-		apply := func(k SkinnyGEMMKnobs) hopper.SkinnyGEMM {
+		apply := func(k SkinnyGEMMKnobs) cudalower.SkinnyGEMM {
 			cand := g
 			cand.RowsPerBlock = k.RowsPerBlock
 			cand.Unroll = k.Unroll
@@ -243,7 +243,7 @@ func RefineStep(step Step, obs KernelObservation) (Step, []string) {
 			NormUnroll:       normU,
 			Prefetch:         g.Prefetch,
 			BlackwellFP4:     g.BlackwellFP4,
-			IsNVFP4:          g.Weight == hopper.WeightNVFP4,
+			IsNVFP4:          g.Weight == cudalower.WeightNVFP4,
 			WeightChunk:      chunk,
 		}, obs, bns, func(ck SkinnyGEMMKnobs) bool {
 			_, err := apply(ck).Norm()
@@ -263,7 +263,7 @@ func RefineStep(step Step, obs KernelObservation) (Step, []string) {
 				normStages = 2
 			}
 		}
-		apply := func(k PagedAttentionKnobs) hopper.PagedAttention {
+		apply := func(k PagedAttentionKnobs) cudalower.PagedAttention {
 			cand := a
 			cand.Chunk = k.Chunk
 			cand.Depth = k.Depth
@@ -281,7 +281,7 @@ func RefineStep(step Step, obs KernelObservation) (Step, []string) {
 			Hkv:             a.Hkv,
 			QLen:            a.QLen,
 			Window:          a.Window,
-			QIsE4M3:         a.Q == hopper.E4M3,
+			QIsE4M3:         a.Q == cudalower.E4M3,
 			KVHeadsPerBlock: a.KVHeadsPerBlock,
 			Chunk:           a.Chunk,
 			Depth:           a.Depth,
@@ -325,14 +325,14 @@ func RefineStep(step Step, obs KernelObservation) (Step, []string) {
 // [BottleneckLaunchOverhead] is present on at least one consumer step of a
 // megakernel-compatible plan, lowers the refined plan to a persistent
 // [MegakernelSource] named plan.Name+"_mega".
-func RefinePlan(plan *hopper.Plan, receipt ProfileReceipt) (*hopper.Plan, *MegakernelSource, []string, error) {
+func RefinePlan(plan *cudalower.Plan, receipt ProfileReceipt) (*cudalower.Plan, *MegakernelSource, []string, error) {
 	if plan == nil {
 		return nil, nil, nil, fmt.Errorf("refine plan: nil plan")
 	}
 	refined := clonePlan(plan)
 	defaultSMs := 0
 	if receipt.Device != "" {
-		if cfg, err := (hopper.CostConfig{Device: receipt.Device}).Norm(); err == nil {
+		if cfg, err := (cudalower.CostConfig{Device: receipt.Device}).Norm(); err == nil {
 			defaultSMs = cfg.SMs
 		}
 	}
@@ -382,9 +382,9 @@ func RefinePlan(plan *hopper.Plan, receipt ProfileReceipt) (*hopper.Plan, *Megak
 		if step.Tile != nil && step.Tile.StreamK > 0 && !prevTileStreamK {
 			if wsBytes := step.Tile.WorkspaceBytes(); wsBytes > 0 {
 				wsName := fmt.Sprintf("%s_sk_ws%d", refined.Name, i+1)
-				refined.Temps = append(refined.Temps, hopper.Tensor{
+				refined.Temps = append(refined.Temps, cudalower.Tensor{
 					Name:  wsName,
-					DType: hopper.F32,
+					DType: cudalower.F32,
 					Shape: []int{(wsBytes + 3) / 4},
 				})
 				refined.Kernels[i].Args = append(slices.Clone(refined.Kernels[i].Args), wsName)
@@ -422,11 +422,11 @@ func RefinePlan(plan *hopper.Plan, receipt ProfileReceipt) (*hopper.Plan, *Megak
 }
 
 // RefineFromProfile is a convenience alias for [RefinePlan].
-func RefineFromProfile(plan *hopper.Plan, receipt ProfileReceipt) (*hopper.Plan, *MegakernelSource, []string, error) {
+func RefineFromProfile(plan *cudalower.Plan, receipt ProfileReceipt) (*cudalower.Plan, *MegakernelSource, []string, error) {
 	return RefinePlan(plan, receipt)
 }
 
-func stepKernelName(k hopper.PlanKernel) string {
+func stepKernelName(k cudalower.PlanKernel) string {
 	switch {
 	case k.GEMM != nil:
 		return k.GEMM.Name
@@ -449,7 +449,7 @@ func stepKernelName(k hopper.PlanKernel) string {
 	}
 }
 
-func cloneStep(k hopper.PlanKernel) hopper.PlanKernel {
+func cloneStep(k cudalower.PlanKernel) cudalower.PlanKernel {
 	out := k
 	out.Args = slices.Clone(k.Args)
 	if k.GEMM != nil {
@@ -469,7 +469,7 @@ func cloneStep(k hopper.PlanKernel) hopper.PlanKernel {
 	if k.Row != nil {
 		r := *k.Row
 		r.Inputs = slices.Clone(k.Row.Inputs)
-		r.Values = make([]hopper.RowValue, len(k.Row.Values))
+		r.Values = make([]cudalower.RowValue, len(k.Row.Values))
 		for i, v := range k.Row.Values {
 			v.Args = slices.Clone(v.Args)
 			r.Values[i] = v
@@ -492,23 +492,23 @@ func cloneStep(k hopper.PlanKernel) hopper.PlanKernel {
 	return out
 }
 
-func clonePlan(p *hopper.Plan) *hopper.Plan {
+func clonePlan(p *cudalower.Plan) *cudalower.Plan {
 	if p == nil {
 		return nil
 	}
-	out := &hopper.Plan{
+	out := &cudalower.Plan{
 		Name:     p.Name,
-		Inputs:   make([]hopper.Tensor, len(p.Inputs)),
-		Temps:    make([]hopper.Tensor, len(p.Temps)),
-		Output:   hopper.Tensor{Name: p.Output.Name, DType: p.Output.DType, Shape: slices.Clone(p.Output.Shape)},
-		Kernels:  make([]hopper.PlanKernel, len(p.Kernels)),
+		Inputs:   make([]cudalower.Tensor, len(p.Inputs)),
+		Temps:    make([]cudalower.Tensor, len(p.Temps)),
+		Output:   cudalower.Tensor{Name: p.Output.Name, DType: p.Output.DType, Shape: slices.Clone(p.Output.Shape)},
+		Kernels:  make([]cudalower.PlanKernel, len(p.Kernels)),
 		Rewrites: slices.Clone(p.Rewrites),
 	}
 	for i, t := range p.Inputs {
-		out.Inputs[i] = hopper.Tensor{Name: t.Name, DType: t.DType, Shape: slices.Clone(t.Shape)}
+		out.Inputs[i] = cudalower.Tensor{Name: t.Name, DType: t.DType, Shape: slices.Clone(t.Shape)}
 	}
 	for i, t := range p.Temps {
-		out.Temps[i] = hopper.Tensor{Name: t.Name, DType: t.DType, Shape: slices.Clone(t.Shape)}
+		out.Temps[i] = cudalower.Tensor{Name: t.Name, DType: t.DType, Shape: slices.Clone(t.Shape)}
 	}
 	for i, k := range p.Kernels {
 		out.Kernels[i] = cloneStep(k)

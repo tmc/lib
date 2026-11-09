@@ -10,7 +10,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/egraph"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // DualSparseQuantConfig configures a multi-layer 2:4 structured sparse +
@@ -21,10 +21,10 @@ type DualSparseQuantConfig struct {
 	HiddenDim        int
 	IntermDim        int
 	NumLayers        int
-	Format           hopper.QuantFormat // FormatNVFP4, FormatFP8E4M3, FormatMXFP4
+	Format           cudalower.QuantFormat // FormatNVFP4, FormatFP8E4M3, FormatMXFP4
 	GroupSize        int
 	ActivationSparse bool // Dynamic ReLU^2 / top-k activation pruning in FFN
-	Arch             hopper.Arch
+	Arch             cudalower.Arch
 }
 
 func (cfg DualSparseQuantConfig) norm() (DualSparseQuantConfig, error) {
@@ -47,10 +47,10 @@ func (cfg DualSparseQuantConfig) norm() (DualSparseQuantConfig, error) {
 		return cfg, fmt.Errorf("dual sparse quant %s: NumLayers %d must be >= 1", cfg.NamePrefix, cfg.NumLayers)
 	}
 	if cfg.Format == 0 {
-		cfg.Format = hopper.FormatNVFP4
+		cfg.Format = cudalower.FormatNVFP4
 	}
 	switch cfg.Format {
-	case hopper.FormatNVFP4, hopper.FormatFP8E4M3, hopper.FormatMXFP4:
+	case cudalower.FormatNVFP4, cudalower.FormatFP8E4M3, cudalower.FormatMXFP4:
 	default:
 		return cfg, fmt.Errorf("dual sparse quant %s: unsupported QuantFormat %v", cfg.NamePrefix, cfg.Format)
 	}
@@ -58,7 +58,7 @@ func (cfg DualSparseQuantConfig) norm() (DualSparseQuantConfig, error) {
 		cfg.GroupSize = 16
 	}
 	if strings.TrimSpace(cfg.Arch) == "" {
-		cfg.Arch = hopper.ArchSM90A
+		cfg.Arch = cudalower.ArchSM90A
 	}
 	return cfg, nil
 }
@@ -118,7 +118,7 @@ func selectTop2Of4(block [4]float32) (idx0, idx1 int) {
 func Compress2To4QuantizedWeights(
 	weights []float32,
 	rows, cols int,
-	qfmt hopper.QuantFormat,
+	qfmt cudalower.QuantFormat,
 ) (packedNonZeros []byte, metaE []uint16, scales []float32, err error) {
 	if rows <= 0 || cols <= 0 || cols%4 != 0 {
 		return nil, nil, nil, fmt.Errorf("compress 2:4 quantized weights: invalid shape [%d, %d] (cols must be a positive multiple of 4)", rows, cols)
@@ -127,7 +127,7 @@ func Compress2To4QuantizedWeights(
 		return nil, nil, nil, fmt.Errorf("compress 2:4 quantized weights: len(weights)=%d, want %d", len(weights), rows*cols)
 	}
 	switch qfmt {
-	case hopper.FormatNVFP4, hopper.FormatFP8E4M3, hopper.FormatMXFP4:
+	case cudalower.FormatNVFP4, cudalower.FormatFP8E4M3, cudalower.FormatMXFP4:
 	default:
 		return nil, nil, nil, fmt.Errorf("compress 2:4 quantized weights: unsupported QuantFormat %v", qfmt)
 	}
@@ -157,7 +157,7 @@ func Compress2To4QuantizedWeights(
 	scales = make([]float32, numScaleGroups)
 
 	switch qfmt {
-	case hopper.FormatNVFP4, hopper.FormatMXFP4:
+	case cudalower.FormatNVFP4, cudalower.FormatMXFP4:
 		packedNonZeros = make([]byte, totalNonZeros/2) // 2 nibbles per byte = totalGroups bytes
 		for sg := range numScaleGroups {
 			start := sg * scaleGroup
@@ -171,8 +171,8 @@ func Compress2To4QuantizedWeights(
 			var s float32
 			if amax == 0 {
 				s = 1.0
-			} else if qfmt == hopper.FormatMXFP4 {
-				s = hopper.FromUE8M0(hopper.ToUE8M0(amax / 6.0))
+			} else if qfmt == cudalower.FormatMXFP4 {
+				s = cudalower.FromUE8M0(cudalower.ToUE8M0(amax / 6.0))
 			} else {
 				s = amax / 6.0
 			}
@@ -182,13 +182,13 @@ func Compress2To4QuantizedWeights(
 			scales[sg] = s
 			invS := 1.0 / s
 			for i := start; i < end; i += 2 {
-				q0 := hopper.EncodeE2M1(nonZeros[i] * invS)
-				q1 := hopper.EncodeE2M1(nonZeros[i+1] * invS)
+				q0 := cudalower.EncodeE2M1(nonZeros[i] * invS)
+				q1 := cudalower.EncodeE2M1(nonZeros[i+1] * invS)
 				packedNonZeros[i/2] = (q0 & 0x0f) | ((q1 & 0x0f) << 4)
 			}
 		}
 
-	case hopper.FormatFP8E4M3:
+	case cudalower.FormatFP8E4M3:
 		packedNonZeros = make([]byte, totalNonZeros) // 1 byte per surviving non-zero
 		for sg := range numScaleGroups {
 			start := sg * scaleGroup
@@ -222,7 +222,7 @@ func Decompress2To4QuantizedWeights(
 	metaE []uint16,
 	scales []float32,
 	rows, cols int,
-	qfmt hopper.QuantFormat,
+	qfmt cudalower.QuantFormat,
 ) ([]float32, error) {
 	if rows <= 0 || cols <= 0 || cols%4 != 0 {
 		return nil, fmt.Errorf("decompress 2:4 quantized weights: invalid shape [%d, %d]", rows, cols)
@@ -241,7 +241,7 @@ func Decompress2To4QuantizedWeights(
 
 	nonZeros := make([]float32, totalNonZeros)
 	switch qfmt {
-	case hopper.FormatNVFP4, hopper.FormatMXFP4:
+	case cudalower.FormatNVFP4, cudalower.FormatMXFP4:
 		if len(packedNonZeros) != totalNonZeros/2 {
 			return nil, fmt.Errorf("decompress 2:4 quantized weights: len(packedNonZeros)=%d, want %d", len(packedNonZeros), totalNonZeros/2)
 		}
@@ -251,10 +251,10 @@ func Decompress2To4QuantizedWeights(
 			q1 := (b >> 4) & 0x0f
 			s0 := scales[(2*g)/scaleGroup]
 			s1 := scales[(2*g+1)/scaleGroup]
-			nonZeros[2*g] = hopper.FromE2M1(q0) * s0
-			nonZeros[2*g+1] = hopper.FromE2M1(q1) * s1
+			nonZeros[2*g] = cudalower.FromE2M1(q0) * s0
+			nonZeros[2*g+1] = cudalower.FromE2M1(q1) * s1
 		}
-	case hopper.FormatFP8E4M3:
+	case cudalower.FormatFP8E4M3:
 		if len(packedNonZeros) != totalNonZeros {
 			return nil, fmt.Errorf("decompress 2:4 quantized weights: len(packedNonZeros)=%d, want %d", len(packedNonZeros), totalNonZeros)
 		}
@@ -283,12 +283,12 @@ func Decompress2To4QuantizedWeights(
 // DualCompressionFootprint returns the dense FP16 byte size, the compressed
 // non-zero weight payload byte size, and the resulting compression ratio
 // (8.0x for FormatNVFP4 / FormatMXFP4, 4.0x for FormatFP8E4M3).
-func DualCompressionFootprint(rows, cols int, qfmt hopper.QuantFormat) (denseFP16Bytes, sparseQuantBytes int, ratio float64) {
+func DualCompressionFootprint(rows, cols int, qfmt cudalower.QuantFormat) (denseFP16Bytes, sparseQuantBytes int, ratio float64) {
 	denseFP16Bytes = rows * cols * 2
 	switch qfmt {
-	case hopper.FormatNVFP4, hopper.FormatMXFP4:
+	case cudalower.FormatNVFP4, cudalower.FormatMXFP4:
 		sparseQuantBytes = (rows * cols) / 4
-	case hopper.FormatFP8E4M3:
+	case cudalower.FormatFP8E4M3:
 		sparseQuantBytes = (rows * cols) / 2
 	default:
 		return denseFP16Bytes, 0, 0
@@ -300,13 +300,13 @@ func DualCompressionFootprint(rows, cols int, qfmt hopper.QuantFormat) (denseFP1
 }
 
 // BuildDualSparseQuantMegakernel lowers a multi-layer decoder stack using
-// 2:4 sparse-quantized projections into a persistent [*hopper.Plan] and
-// [*hopper.Megakernel], and emits the persistent megakernel CUDA/PTX preview
+// 2:4 sparse-quantized projections into a persistent [*cudalower.Plan] and
+// [*cudalower.Megakernel], and emits the persistent megakernel CUDA/PTX preview
 // containing mma.sp.sync.aligned sparse Tensor Core instructions, 2-bit E
 // metadata selector decoding, and in-register NVFP4/FP8 dequantization.
 func BuildDualSparseQuantMegakernel(
 	cfg DualSparseQuantConfig,
-) (*hopper.Plan, *hopper.Megakernel, string, error) {
+) (*cudalower.Plan, *cudalower.Megakernel, string, error) {
 	normCfg, err := cfg.norm()
 	if err != nil {
 		return nil, nil, "", err
@@ -317,52 +317,52 @@ func BuildDualSparseQuantMegakernel(
 	inter := max(((normCfg.IntermDim+255)/256)*256, 256)
 	const eps = 1e-5
 
-	buildLayerPlan := func(layerIdx int) (*hopper.Plan, error) {
+	buildLayerPlan := func(layerIdx int) (*cudalower.Plan, error) {
 		prefix := fmt.Sprintf("l%d", layerIdx)
-		b := hopper.NewBuilder()
-		xn := b.Input("xn", hopper.BF16, m, h)
-		xRes := b.Input(prefix+"_res_in", hopper.F32, m, h)
+		b := cudalower.NewBuilder()
+		xn := b.Input("xn", cudalower.BF16, m, h)
+		xRes := b.Input(prefix+"_res_in", cudalower.F32, m, h)
 
 		// Sparse-quantized QKV + O projections
-		wQKV := b.Input(prefix+"_sp_qkv_w", hopper.BF16, h, h)
+		wQKV := b.Input(prefix+"_sp_qkv_w", cudalower.BF16, h, h)
 		qkv := b.MatMul(xn, wQKV)
-		attnScale := b.Input(prefix+"_attn_scale", hopper.F32, m, h)
-		attnCtx := b.Cast(hopper.BF16, b.Map(hopper.MustLambda("(mul $0 $1)"), qkv, attnScale))
-		wO := b.Input(prefix+"_sp_o_w", hopper.BF16, h, h)
+		attnScale := b.Input(prefix+"_attn_scale", cudalower.F32, m, h)
+		attnCtx := b.Cast(cudalower.BF16, b.Map(cudalower.MustLambda("(mul $0 $1)"), qkv, attnScale))
+		wO := b.Input(prefix+"_sp_o_w", cudalower.BF16, h, h)
 		oProj := b.MatMul(attnCtx, wO)
-		attnHid := b.Map(hopper.MustLambda("(add $0 $1)"), oProj, xRes)
+		attnHid := b.Map(cudalower.MustLambda("(add $0 $1)"), oProj, xRes)
 
 		// Post-attention RMSNorm + FFN (with optional ReLU^2 / top-k dynamic activation sparsity)
-		ffnNormW := b.Input(prefix+"_ffn_norm_w", hopper.F32, h)
-		ffnIn := b.Cast(hopper.BF16, b.RMSNorm(attnHid, ffnNormW, h, eps))
+		ffnNormW := b.Input(prefix+"_ffn_norm_w", cudalower.F32, h)
+		ffnIn := b.Cast(cudalower.BF16, b.RMSNorm(attnHid, ffnNormW, h, eps))
 
 		var act egraph.Id
 		if normCfg.ActivationSparse {
-			wGate := b.Input(prefix+"_sp_ffn_gate_w", hopper.BF16, inter, h)
-			wUp := b.Input(prefix+"_sp_ffn_up_w", hopper.BF16, inter, h)
+			wGate := b.Input(prefix+"_sp_ffn_gate_w", cudalower.BF16, inter, h)
+			wUp := b.Input(prefix+"_sp_ffn_up_w", cudalower.BF16, inter, h)
 			gate := b.MatMul(ffnIn, wGate)
 			up := b.MatMul(ffnIn, wUp)
 			// Dynamic ReLU^2 activation pruning: max(gate, 0)^2 * up
-			actMask := b.Input(prefix+"_act_sparse_mask", hopper.F32, m, inter)
-			reluSq := b.Map(hopper.MustLambda("(mul (mul $0 $1) $2)"), gate, actMask, up)
-			act = b.Cast(hopper.BF16, reluSq)
+			actMask := b.Input(prefix+"_act_sparse_mask", cudalower.F32, m, inter)
+			reluSq := b.Map(cudalower.MustLambda("(mul (mul $0 $1) $2)"), gate, actMask, up)
+			act = b.Cast(cudalower.BF16, reluSq)
 		} else {
-			wGU := b.Input(prefix+"_sp_ffn_gu_w", hopper.BF16, 2*inter, h)
+			wGU := b.Input(prefix+"_sp_ffn_gu_w", cudalower.BF16, 2*inter, h)
 			act = b.SwiGLU(b.MatMul(ffnIn, wGU))
 		}
 
-		wDown := b.Input(prefix+"_sp_ffn_down_w", hopper.BF16, h, inter)
+		wDown := b.Input(prefix+"_sp_ffn_down_w", cudalower.BF16, h, inter)
 		down := b.MatMul(act, wDown)
-		postHid := b.Map(hopper.MustLambda("(add $0 $1)"), down, attnHid)
-		nextNormW := b.Input(prefix+"_next_norm_w", hopper.F32, h)
-		outNode := b.Cast(hopper.BF16, b.RMSNorm(postHid, nextNormW, h, eps))
+		postHid := b.Map(cudalower.MustLambda("(add $0 $1)"), down, attnHid)
+		nextNormW := b.Input(prefix+"_next_norm_w", cudalower.F32, h)
+		outNode := b.Cast(cudalower.BF16, b.RMSNorm(postHid, nextNormW, h, eps))
 
 		planName := fmt.Sprintf("%s_%s", normCfg.NamePrefix, prefix)
-		expr, err := hopper.Optimize(b.G, outNode)
+		expr, err := cudalower.Optimize(b.G, outNode)
 		if err != nil {
 			return nil, fmt.Errorf("optimize %s: %w", planName, err)
 		}
-		pl, err := hopper.Compile(expr, planName, hopper.BF16)
+		pl, err := cudalower.Compile(expr, planName, cudalower.BF16)
 		if err != nil {
 			return nil, fmt.Errorf("compile %s: %w", planName, err)
 		}
@@ -370,7 +370,7 @@ func BuildDualSparseQuantMegakernel(
 		return pl, nil
 	}
 
-	var fused *hopper.Plan
+	var fused *cudalower.Plan
 	for l := range normCfg.NumLayers {
 		lp, err := buildLayerPlan(l)
 		if err != nil {
@@ -380,14 +380,14 @@ func BuildDualSparseQuantMegakernel(
 			fused = lp
 			continue
 		}
-		glue := hopper.CrossLayerGlue{
+		glue := cudalower.CrossLayerGlue{
 			Name:               fmt.Sprintf("%s_upto_l%d", normCfg.NamePrefix, l),
 			LayerLPrefix:       fmt.Sprintf("s%d_", l-1),
 			LayerNextPrefix:    fmt.Sprintf("l%d_", l),
 			BridgeInput:        "xn",
 			RetainBridgeOutput: true,
 		}
-		fused, err = hopper.FuseCrossLayerPlans(fused, lp, glue)
+		fused, err = cudalower.FuseCrossLayerPlans(fused, lp, glue)
 		if err != nil {
 			return nil, nil, "", fmt.Errorf("dual sparse quant fuse layer %d: %w", l, err)
 		}
@@ -412,7 +412,7 @@ func BuildDualSparseQuantMegakernel(
 func emitSparseQuantMegakernelPreview(cfg DualSparseQuantConfig, megaName, baseCUDA string) string {
 	var dequantComment, dequantHelper, mmaSpMnemonic string
 	switch cfg.Format {
-	case hopper.FormatNVFP4:
+	case cudalower.FormatNVFP4:
 		dequantComment = "NVFP4 (4-bit E2M1 + UE4M3/FP32 group scale, 8x compression vs FP16)"
 		dequantHelper = `// Register NVFP4 -> BF16x2 dequantization before sparse Tensor Core issue
 EG_DEV void eg_sparse_dequant_nvfp4x4(uint16_t packed_e2m1x4, float scale, uint32_t out_bf16x2[2]) {
@@ -427,7 +427,7 @@ EG_DEV void eg_sparse_dequant_nvfp4x4(uint16_t packed_e2m1x4, float scale, uint3
     out_bf16x2[1] = (uint32_t)eg_f32_to_bf16(v2) | ((uint32_t)eg_f32_to_bf16(v3) << 16);
 }`
 		mmaSpMnemonic = "mma.sp.sync.aligned.m16n8k32.row.col.f32.bf16.bf16.f32"
-	case hopper.FormatMXFP4:
+	case cudalower.FormatMXFP4:
 		dequantComment = "MXFP4 (4-bit E2M1 + UE8M0 power-of-two block scale, 8x compression vs FP16)"
 		dequantHelper = `// Register MXFP4 (UE8M0 power-of-two scale) -> BF16x2 dequantization
 EG_DEV void eg_sparse_dequant_mxfp4x4(uint16_t packed_e2m1x4, uint8_t ue8m0_scale, uint32_t out_bf16x2[2]) {
@@ -442,7 +442,7 @@ EG_DEV void eg_sparse_dequant_mxfp4x4(uint16_t packed_e2m1x4, uint8_t ue8m0_scal
     out_bf16x2[1] = (uint32_t)eg_f32_to_bf16(v2) | ((uint32_t)eg_f32_to_bf16(v3) << 16);
 }`
 		mmaSpMnemonic = "mma.sp.sync.aligned.m16n8k32.row.col.f32.bf16.bf16.f32"
-	case hopper.FormatFP8E4M3:
+	case cudalower.FormatFP8E4M3:
 		dequantComment = "FP8 E4M3 (8-bit float8_e4m3fn + group scale, 4x compression vs FP16)"
 		dequantHelper = `// Register FP8 E4M3 -> BF16x2 / E4M3x4 dequantization before sparse Tensor Core issue
 EG_DEV void eg_sparse_dequant_fp8e4m3x4(uint32_t packed_e4m3x4, float scale, uint32_t out_bf16x2[2]) {
@@ -514,7 +514,7 @@ EG_DEV float eg_ffn_relu2_topk_prune(float gate, float up, float threshold) {
 	return b.String()
 }
 
-func normalizeSparseGEMMRows(pl *hopper.Plan, m int) {
+func normalizeSparseGEMMRows(pl *cudalower.Plan, m int) {
 	if pl == nil {
 		return
 	}

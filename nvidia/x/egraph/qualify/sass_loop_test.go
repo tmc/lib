@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/ptxasinfo"
 )
 
@@ -108,16 +108,16 @@ func TestSASSLoopParseSASSDisassembly(t *testing.T) {
 }
 
 func TestSASSLoopBankConflictAndSpillsMutateTileGEMM(t *testing.T) {
-	plan := &hopper.Plan{
+	plan := &cudalower.Plan{
 		Name: "prefill_plan",
-		Inputs: []hopper.Tensor{
-			{Name: "x", DType: hopper.BF16, Shape: []int{128, 256}},
-			{Name: "w", DType: hopper.BF16, Shape: []int{256, 256}},
+		Inputs: []cudalower.Tensor{
+			{Name: "x", DType: cudalower.BF16, Shape: []int{128, 256}},
+			{Name: "w", DType: cudalower.BF16, Shape: []int{256, 256}},
 		},
-		Output: hopper.Tensor{Name: "out", DType: hopper.BF16, Shape: []int{128, 256}},
-		Kernels: []hopper.PlanKernel{
+		Output: cudalower.Tensor{Name: "out", DType: cudalower.BF16, Shape: []int{128, 256}},
+		Kernels: []cudalower.PlanKernel{
 			{
-				Tile: &hopper.TileGEMM{
+				Tile: &cudalower.TileGEMM{
 					Name:        "prefill_tile",
 					N:           256,
 					K:           256,
@@ -126,8 +126,8 @@ func TestSASSLoopBankConflictAndSpillsMutateTileGEMM(t *testing.T) {
 					Stages:      3,
 					WGMMA:       true,
 					Swizzle128B: false,
-					Weight:      hopper.WeightBF16,
-					Out:         hopper.BF16,
+					Weight:      cudalower.WeightBF16,
+					Out:         cudalower.BF16,
 				},
 				M:    128,
 				Args: []string{"x", "w", "out"},
@@ -213,16 +213,16 @@ func TestSASSLoopBankConflictAndSpillsMutateTileGEMM(t *testing.T) {
 }
 
 func TestSASSLoopSkinnyGEMMExcessiveWaitStallAdjustsSplitK(t *testing.T) {
-	plan := &hopper.Plan{
+	plan := &cudalower.Plan{
 		Name: "decode_plan",
-		Inputs: []hopper.Tensor{
-			{Name: "x", DType: hopper.BF16, Shape: []int{1, 1024}},
-			{Name: "w", DType: hopper.BF16, Shape: []int{256, 1024}},
+		Inputs: []cudalower.Tensor{
+			{Name: "x", DType: cudalower.BF16, Shape: []int{1, 1024}},
+			{Name: "w", DType: cudalower.BF16, Shape: []int{256, 1024}},
 		},
-		Output: hopper.Tensor{Name: "out", DType: hopper.BF16, Shape: []int{1, 256}},
-		Kernels: []hopper.PlanKernel{
+		Output: cudalower.Tensor{Name: "out", DType: cudalower.BF16, Shape: []int{1, 256}},
+		Kernels: []cudalower.PlanKernel{
 			{
-				GEMM: &hopper.SkinnyGEMM{
+				GEMM: &cudalower.SkinnyGEMM{
 					Name:         "decode_gemm",
 					MaxM:         1,
 					N:            256,
@@ -231,9 +231,9 @@ func TestSASSLoopSkinnyGEMMExcessiveWaitStallAdjustsSplitK(t *testing.T) {
 					Warps:        4,
 					SplitK:       1,
 					Prefetch:     2,
-					X:            hopper.BF16,
-					Weight:       hopper.WeightBF16,
-					Out:          hopper.BF16,
+					X:            cudalower.BF16,
+					Weight:       cudalower.WeightBF16,
+					Out:          cudalower.BF16,
 				},
 				M:    1,
 				Args: []string{"x", "w", "out"},

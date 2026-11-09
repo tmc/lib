@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 func TestPrefillWeightStaging(t *testing.T) {
@@ -13,7 +13,7 @@ func TestPrefillWeightStaging(t *testing.T) {
 			t.Fatal(err)
 		}
 		seen := make(map[string]bool)
-		for _, plan := range []*hopper.Plan{p.pf.narrowIn, p.pf.narrowPost} {
+		for _, plan := range []*cudalower.Plan{p.pf.narrowIn, p.pf.narrowPost} {
 			for _, k := range plan.Kernels {
 				if k.MMA == nil {
 					continue

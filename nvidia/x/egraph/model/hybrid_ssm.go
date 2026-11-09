@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/egraph"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // HybridLayerKind identifies the operator type of a layer in a hybrid
@@ -32,7 +32,7 @@ const (
 )
 
 // HybridStackConfig configures a multi-layer hybrid Mamba-2 SSM + GQA + SwiGLU
-// MLP stack lowered into a single cross-layer [hopper.Megakernel].
+// MLP stack lowered into a single cross-layer [cudalower.Megakernel].
 type HybridStackConfig struct {
 	Name        string
 	Target      string
@@ -85,9 +85,9 @@ func (c HybridStackConfig) Norm() (HybridStackConfig, error) {
 }
 
 // BuildHybridLayerPlan lowers a single [HybridLayerKind] at layerIdx into a
-// [hopper.Plan] whose bridge input is "xn" ([BatchM, HiddenDim] BF16) and whose
+// [cudalower.Plan] whose bridge input is "xn" ([BatchM, HiddenDim] BF16) and whose
 // output has shape [BatchM, HiddenDim] BF16.
-func BuildHybridLayerPlan(cfg HybridStackConfig, layerIdx int, kind HybridLayerKind) (*hopper.Plan, error) {
+func BuildHybridLayerPlan(cfg HybridStackConfig, layerIdx int, kind HybridLayerKind) (*cudalower.Plan, error) {
 	normCfg, err := cfg.Norm()
 	if err != nil {
 		return nil, err
@@ -97,9 +97,9 @@ func BuildHybridLayerPlan(cfg HybridStackConfig, layerIdx int, kind HybridLayerK
 	eps := normCfg.Eps
 	prefix := fmt.Sprintf("l%d", layerIdx)
 
-	b := hopper.NewBuilder()
-	xn := b.Input("xn", hopper.BF16, m, h)
-	xRes := b.Input(prefix+"_res_in", hopper.F32, m, h)
+	b := cudalower.NewBuilder()
+	xn := b.Input("xn", cudalower.BF16, m, h)
+	xRes := b.Input(prefix+"_res_in", cudalower.F32, m, h)
 
 	var outNode egraph.Id
 	var planName string
@@ -107,63 +107,63 @@ func BuildHybridLayerPlan(cfg HybridStackConfig, layerIdx int, kind HybridLayerK
 	switch kind {
 	case HybridLayerMamba2SSM:
 		dState := normCfg.SSMStateDim
-		wIn := b.Input(prefix+"_ssm_in_proj", hopper.BF16, dState, h)
+		wIn := b.Input(prefix+"_ssm_in_proj", cudalower.BF16, dState, h)
 		xProj := b.MatMul(xn, wIn)
 
 		// Selective state-space recurrence:
 		//   h_t = A_t * h_{t-1} + B_t * x_t
 		//   y_t = C_t * h_t + D * x_t
-		aDecay := b.Input(prefix+"_ssm_a", hopper.F32, m, dState)
-		hPrev := b.Input(prefix+"_ssm_h_prev", hopper.F32, m, dState)
-		bGate := b.Input(prefix+"_ssm_b", hopper.F32, m, dState)
-		cProj := b.Input(prefix+"_ssm_c", hopper.F32, m, dState)
-		dSkip := b.Input(prefix+"_ssm_d", hopper.F32, m, dState)
+		aDecay := b.Input(prefix+"_ssm_a", cudalower.F32, m, dState)
+		hPrev := b.Input(prefix+"_ssm_h_prev", cudalower.F32, m, dState)
+		bGate := b.Input(prefix+"_ssm_b", cudalower.F32, m, dState)
+		cProj := b.Input(prefix+"_ssm_c", cudalower.F32, m, dState)
+		dSkip := b.Input(prefix+"_ssm_d", cudalower.F32, m, dState)
 
-		hNew := b.Map(hopper.MustLambda("(add (mul $0 $1) (mul $2 $3))"), aDecay, hPrev, bGate, xProj)
-		yScan := b.Map(hopper.MustLambda("(add (mul $0 $1) (mul $2 $3))"), cProj, hNew, dSkip, xProj)
-		yScanBF16 := b.Cast(hopper.BF16, yScan)
+		hNew := b.Map(cudalower.MustLambda("(add (mul $0 $1) (mul $2 $3))"), aDecay, hPrev, bGate, xProj)
+		yScan := b.Map(cudalower.MustLambda("(add (mul $0 $1) (mul $2 $3))"), cProj, hNew, dSkip, xProj)
+		yScanBF16 := b.Cast(cudalower.BF16, yScan)
 
-		wOut := b.Input(prefix+"_ssm_out_proj", hopper.BF16, h, dState)
+		wOut := b.Input(prefix+"_ssm_out_proj", cudalower.BF16, h, dState)
 		ssmOut := b.MatMul(yScanBF16, wOut)
-		hid := b.Map(hopper.MustLambda("(add $0 $1)"), ssmOut, xRes)
-		normW := b.Input(prefix+"_ssm_norm", hopper.F32, h)
-		outNode = b.Cast(hopper.BF16, b.RMSNorm(hid, normW, h, eps))
+		hid := b.Map(cudalower.MustLambda("(add $0 $1)"), ssmOut, xRes)
+		normW := b.Input(prefix+"_ssm_norm", cudalower.F32, h)
+		outNode = b.Cast(cudalower.BF16, b.RMSNorm(hid, normW, h, eps))
 		planName = prefix + "_mamba2_ssm"
 
 	case HybridLayerGQA:
 		qkvDim := normCfg.QKVDim
-		wQKV := b.Input(prefix+"_gqa_qkv_proj", hopper.BF16, qkvDim, h)
+		wQKV := b.Input(prefix+"_gqa_qkv_proj", cudalower.BF16, qkvDim, h)
 		qkv := b.MatMul(xn, wQKV)
-		attnGate := b.Input(prefix+"_gqa_ctx_scale", hopper.F32, m, qkvDim)
-		attnCtx := b.Cast(hopper.BF16, b.Map(hopper.MustLambda("(mul $0 $1)"), qkv, attnGate))
+		attnGate := b.Input(prefix+"_gqa_ctx_scale", cudalower.F32, m, qkvDim)
+		attnCtx := b.Cast(cudalower.BF16, b.Map(cudalower.MustLambda("(mul $0 $1)"), qkv, attnGate))
 
-		wO := b.Input(prefix+"_gqa_o_proj", hopper.BF16, h, qkvDim)
+		wO := b.Input(prefix+"_gqa_o_proj", cudalower.BF16, h, qkvDim)
 		attnOut := b.MatMul(attnCtx, wO)
-		hid := b.Map(hopper.MustLambda("(add $0 $1)"), attnOut, xRes)
-		normW := b.Input(prefix+"_gqa_norm", hopper.F32, h)
-		outNode = b.Cast(hopper.BF16, b.RMSNorm(hid, normW, h, eps))
+		hid := b.Map(cudalower.MustLambda("(add $0 $1)"), attnOut, xRes)
+		normW := b.Input(prefix+"_gqa_norm", cudalower.F32, h)
+		outNode = b.Cast(cudalower.BF16, b.RMSNorm(hid, normW, h, eps))
 		planName = prefix + "_gqa"
 
 	case HybridLayerSwiGLUMLP:
 		inter := normCfg.InterDim
-		wGU := b.Input(prefix+"_mlp_gate_up", hopper.BF16, 2*inter, h)
+		wGU := b.Input(prefix+"_mlp_gate_up", cudalower.BF16, 2*inter, h)
 		act := b.SwiGLU(b.MatMul(xn, wGU))
-		wDown := b.Input(prefix+"_mlp_down", hopper.BF16, h, inter)
+		wDown := b.Input(prefix+"_mlp_down", cudalower.BF16, h, inter)
 		down := b.MatMul(act, wDown)
-		hid := b.Map(hopper.MustLambda("(add $0 $1)"), down, xRes)
-		normW := b.Input(prefix+"_mlp_norm", hopper.F32, h)
-		outNode = b.Cast(hopper.BF16, b.RMSNorm(hid, normW, h, eps))
+		hid := b.Map(cudalower.MustLambda("(add $0 $1)"), down, xRes)
+		normW := b.Input(prefix+"_mlp_norm", cudalower.F32, h)
+		outNode = b.Cast(cudalower.BF16, b.RMSNorm(hid, normW, h, eps))
 		planName = prefix + "_swiglu_mlp"
 
 	default:
 		return nil, fmt.Errorf("hybrid ssm layer %d: unsupported kind %q", layerIdx, kind)
 	}
 
-	expr, err := hopper.Optimize(b.G, outNode)
+	expr, err := cudalower.Optimize(b.G, outNode)
 	if err != nil {
 		return nil, fmt.Errorf("hybrid ssm optimize %s: %w", planName, err)
 	}
-	plan, err := hopper.CompileFor(expr, planName, hopper.BF16, normCfg.Target)
+	plan, err := cudalower.CompileFor(expr, planName, cudalower.BF16, normCfg.Target)
 	if err != nil {
 		return nil, fmt.Errorf("hybrid ssm compile %s: %w", planName, err)
 	}
@@ -172,16 +172,16 @@ func BuildHybridLayerPlan(cfg HybridStackConfig, layerIdx int, kind HybridLayerK
 }
 
 // BuildHybridSSMMegakernelStack lowers each configured Mamba-2 SSM, GQA, and
-// SwiGLU MLP layer into a [hopper.Plan], fuses all layers across their
-// inter-layer bridge boundaries via [hopper.FuseCrossLayerPlans], and lowers
-// the fused stack into a single persistent cross-layer [hopper.Megakernel].
-func BuildHybridSSMMegakernelStack(cfg HybridStackConfig) (*hopper.Plan, *hopper.Megakernel, error) {
+// SwiGLU MLP layer into a [cudalower.Plan], fuses all layers across their
+// inter-layer bridge boundaries via [cudalower.FuseCrossLayerPlans], and lowers
+// the fused stack into a single persistent cross-layer [cudalower.Megakernel].
+func BuildHybridSSMMegakernelStack(cfg HybridStackConfig) (*cudalower.Plan, *cudalower.Megakernel, error) {
 	normCfg, err := cfg.Norm()
 	if err != nil {
 		return nil, nil, err
 	}
 
-	var fused *hopper.Plan
+	var fused *cudalower.Plan
 	for i, kind := range normCfg.Layers {
 		layerPlan, err := BuildHybridLayerPlan(normCfg, i, kind)
 		if err != nil {
@@ -191,14 +191,14 @@ func BuildHybridSSMMegakernelStack(cfg HybridStackConfig) (*hopper.Plan, *hopper
 			fused = layerPlan
 			continue
 		}
-		glue := hopper.CrossLayerGlue{
+		glue := cudalower.CrossLayerGlue{
 			Name:               fmt.Sprintf("%s_upto_l%d", normCfg.Name, i),
 			LayerLPrefix:       fmt.Sprintf("s%d_", i-1),
 			LayerNextPrefix:    fmt.Sprintf("l%d_", i),
 			BridgeInput:        "xn",
 			RetainBridgeOutput: true,
 		}
-		fused, err = hopper.FuseCrossLayerPlans(fused, layerPlan, glue)
+		fused, err = cudalower.FuseCrossLayerPlans(fused, layerPlan, glue)
 		if err != nil {
 			return nil, nil, fmt.Errorf("hybrid ssm stack fuse layer %d (%s): %w", i, kind, err)
 		}
@@ -214,7 +214,7 @@ func BuildHybridSSMMegakernelStack(cfg HybridStackConfig) (*hopper.Plan, *hopper
 	return fused, &mega, nil
 }
 
-func normalizeMegakernelGEMMRows(pl *hopper.Plan, bucketM int) {
+func normalizeMegakernelGEMMRows(pl *cudalower.Plan, bucketM int) {
 	if pl == nil {
 		return
 	}

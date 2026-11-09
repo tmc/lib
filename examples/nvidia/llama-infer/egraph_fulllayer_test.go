@@ -12,24 +12,24 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
-func encodeFullLayerTestTensor(dt hopper.DType, vals []float32) []byte {
+func encodeFullLayerTestTensor(dt cudalower.DType, vals []float32) []byte {
 	switch dt {
-	case hopper.BF16:
+	case cudalower.BF16:
 		b := make([]byte, 2*len(vals))
 		for i, v := range vals {
 			binary.LittleEndian.PutUint16(b[2*i:], cudadtype.BF16bits(v))
 		}
 		return b
-	case hopper.F32:
+	case cudalower.F32:
 		b := make([]byte, 4*len(vals))
 		for i, v := range vals {
 			binary.LittleEndian.PutUint32(b[4*i:], math.Float32bits(v))
 		}
 		return b
-	case hopper.I32:
+	case cudalower.I32:
 		b := make([]byte, 4*len(vals))
 		for i, v := range vals {
 			binary.LittleEndian.PutUint32(b[4*i:], uint32(int32(v)))
@@ -44,7 +44,7 @@ func encodeFullLayerTestTensor(dt hopper.DType, vals []float32) []byte {
 	}
 }
 
-func makeFullLayerTestEnv(r *rand.Rand, p *hopper.Plan, batchM, maxPages int) map[string][]float32 {
+func makeFullLayerTestEnv(r *rand.Rand, p *cudalower.Plan, batchM, maxPages int) map[string][]float32 {
 	env := make(map[string][]float32, len(p.Inputs))
 	for _, in := range p.Inputs {
 		n := crossLayerTensorSize(in.Shape)
@@ -99,7 +99,7 @@ func makeFullLayerTestEnv(r *rand.Rand, p *hopper.Plan, batchM, maxPages int) ma
 	return env
 }
 
-func runFullLayerPlanEmulated(t *testing.T, p *hopper.Plan, env map[string][]float32) []float32 {
+func runFullLayerPlanEmulated(t *testing.T, p *cudalower.Plan, env map[string][]float32) []float32 {
 	t.Helper()
 	src, err := p.Source()
 	if err != nil {
@@ -150,7 +150,7 @@ func runFullLayerPlanEmulated(t *testing.T, p *hopper.Plan, env map[string][]flo
 	return decodeCrossLayerTensor(p.Output.DType, res[p.Output.Name])
 }
 
-func runFullLayerMegaEmulated(t *testing.T, m *hopper.Megakernel, src string, env map[string][]float32) ([]float32, []uint64) {
+func runFullLayerMegaEmulated(t *testing.T, m *cudalower.Megakernel, src string, env map[string][]float32) ([]float32, []uint64) {
 	t.Helper()
 	var bufs []cudahostemu.Buffer
 	var args []string
@@ -225,7 +225,7 @@ func TestFullLayerLlamaMegakernel(t *testing.T) {
 		StartLayer: 0,
 		NumLayers:  1,
 		BatchM:     1,
-		Arch:       hopper.TargetSM121A,
+		Arch:       cudalower.TargetSM121A,
 	})
 	if err != nil {
 		t.Fatalf("BuildLlamaFullLayerMegakernel(1L): %v", err)
@@ -252,7 +252,7 @@ func TestFullLayerLlamaMegakernel(t *testing.T) {
 		MaxPages:   4,
 		RoPETheta:  10000.0,
 		RMSEps:     1e-5,
-		Arch:       hopper.TargetSM121A,
+		Arch:       cudalower.TargetSM121A,
 	}
 	plan2, mega2, err := BuildLlamaFullLayerMegakernel(cfg2)
 	if err != nil {
@@ -294,11 +294,11 @@ func TestFullLayerLlamaMegakernel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l0Plan, err := hopper.BuildFullDecoderLayerPlan(specs[0])
+	l0Plan, err := cudalower.BuildFullDecoderLayerPlan(specs[0])
 	if err != nil {
 		t.Fatal(err)
 	}
-	l1Plan, err := hopper.BuildFullDecoderLayerPlan(specs[1])
+	l1Plan, err := cudalower.BuildFullDecoderLayerPlan(specs[1])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +308,7 @@ func TestFullLayerLlamaMegakernel(t *testing.T) {
 	megaOut, readyWords := runFullLayerMegaEmulated(t, mega2, lineSrc, env)
 
 	curX := env["x"]
-	for i, lp := range []*hopper.Plan{l0Plan, l1Plan} {
+	for i, lp := range []*cudalower.Plan{l0Plan, l1Plan} {
 		pfx := fmt.Sprintf("l%d_", i)
 		lEnv := make(map[string][]float32, len(lp.Inputs))
 		for _, in := range lp.Inputs {
@@ -335,7 +335,7 @@ func TestFullLayerLlamaMegakernel(t *testing.T) {
 		}
 	}
 	for i := 0; i < len(mega2.Stages)-1; i++ {
-		wantWord := hopper.PackReadyWord(1, uint32(mega2.Stages[i].Blocks))
+		wantWord := cudalower.PackReadyWord(1, uint32(mega2.Stages[i].Blocks))
 		if readyWords[i] != wantWord {
 			t.Fatalf("ready[%d] = %#x, want %#x", i, readyWords[i], wantWord)
 		}

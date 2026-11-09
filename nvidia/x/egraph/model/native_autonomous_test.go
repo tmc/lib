@@ -30,7 +30,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
 	"github.com/tmc/lib/nvidia/x/egraph"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/qualify"
 	"github.com/tmc/lib/nvidia/x/egraph/specdecode"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
@@ -214,14 +214,14 @@ func TestAutonomousFlightNativeClosedGateControl(t *testing.T) {
 	ev := testWinningHoldoutEvidence(id)
 	winningCubin := []byte("CUBIN-4LAYER-CROSS-MEGA-SM121A")
 
-	glue0 := hopper.CrossLayerGlue{
+	glue0 := cudalower.CrossLayerGlue{
 		Name:               "cross_l0_l1",
 		LayerLPrefix:       "l0_",
 		LayerNextPrefix:    "l1_",
 		BridgeInput:        "xn",
 		RetainBridgeOutput: true,
 	}
-	res1, err := RunAutonomousFlightPipeline(ctx, g, root, "llama_decode", hopper.BF16, cfg, AutonomousEvalRequest{
+	res1, err := RunAutonomousFlightPipeline(ctx, g, root, "llama_decode", cudalower.BF16, cfg, AutonomousEvalRequest{
 		CrossLayerPost:       layers[0].Post,
 		CrossLayerNextAttnIn: layers[1].AttnIn,
 		CrossLayerGlue:       glue0,
@@ -266,7 +266,7 @@ func TestAutonomousFlightNativeClosedGateControl(t *testing.T) {
 
 	// Second call: warm-start reload from VerifiedPGOCache.
 	t0 := time.Now()
-	res2, err := RunAutonomousFlightPipeline(ctx, g, root, "llama_decode", hopper.BF16, cfg, AutonomousEvalRequest{})
+	res2, err := RunAutonomousFlightPipeline(ctx, g, root, "llama_decode", cudalower.BF16, cfg, AutonomousEvalRequest{})
 	reloadDur := time.Since(t0)
 	if err != nil {
 		t.Fatalf("RunAutonomousFlightPipeline warm start: %v", err)
@@ -607,7 +607,7 @@ func TestAutonomousFlightNativeSM121A(t *testing.T) {
 		PostSwapCheck:    postSwapCheck,
 	}
 
-	glue0 := hopper.CrossLayerGlue{
+	glue0 := cudalower.CrossLayerGlue{
 		Name:               "cross_l0_l1",
 		LayerLPrefix:       "l0_",
 		LayerNextPrefix:    "l1_",
@@ -698,7 +698,7 @@ func TestAutonomousFlightNativeSM121A(t *testing.T) {
 	}
 
 	// First call: Cold-miss full autonomous pipeline execution.
-	res, err := RunAutonomousFlightPipeline(ctx, g, root, "llama_decode", hopper.BF16, cfg, AutonomousEvalRequest{
+	res, err := RunAutonomousFlightPipeline(ctx, g, root, "llama_decode", cudalower.BF16, cfg, AutonomousEvalRequest{
 		CrossLayerPost:       layers[0].Post,
 		CrossLayerNextAttnIn: layers[1].AttnIn,
 		CrossLayerGlue:       glue0,
@@ -754,7 +754,7 @@ func TestAutonomousFlightNativeSM121A(t *testing.T) {
 
 	// Second call: Warm-start reload from VerifiedPGOCache with the same AutonomousPipelineConfig.
 	reloadStart := time.Now()
-	res2, err := RunAutonomousFlightPipeline(ctx, g, root, "llama_decode", hopper.BF16, cfg, AutonomousEvalRequest{
+	res2, err := RunAutonomousFlightPipeline(ctx, g, root, "llama_decode", cudalower.BF16, cfg, AutonomousEvalRequest{
 		KernelName:    kernelName,
 		PostSwapCheck: postSwapCheck,
 	})
@@ -966,7 +966,7 @@ func verifyArtifactDigest(data []byte, want [32]byte) error {
 	return nil
 }
 
-func buildAutonomousStagePCBatch(t *testing.T, mega hopper.Megakernel) (map[int][2]uint64, cuptipcsampling.Batch) {
+func buildAutonomousStagePCBatch(t *testing.T, mega cudalower.Megakernel) (map[int][2]uint64, cuptipcsampling.Batch) {
 	t.Helper()
 	_, spans, err := mega.LineInfoSource()
 	if err != nil || len(spans) == 0 {
@@ -1002,8 +1002,8 @@ func buildAutonomousStagePCBatch(t *testing.T, mega hopper.Megakernel) (map[int]
 // where each layer has post (MatMul(attn, w_down) + residual x -> RMSNorm -> Cast(BF16) -> xn)
 // and attnIn (MatMul(xn, w_qkv) + b_qkv -> qkv), and fuses the 3 inter-layer
 // boundaries (0->1, 1->2, 2->3) into persistent cross-layer megakernels with
-// shared arena packing via hopper.FuseDecoderLayerStack.
-func buildAutonomousFourLayerStack(t *testing.T) (*egraph.EGraph, egraph.Id, []hopper.DecoderLayerPlans, *hopper.CrossLayerStack) {
+// shared arena packing via cudalower.FuseDecoderLayerStack.
+func buildAutonomousFourLayerStack(t *testing.T) (*egraph.EGraph, egraph.Id, []cudalower.DecoderLayerPlans, *cudalower.CrossLayerStack) {
 	t.Helper()
 	const (
 		numLayers = 4
@@ -1015,29 +1015,29 @@ func buildAutonomousFourLayerStack(t *testing.T) (*egraph.EGraph, egraph.Id, []h
 	var (
 		firstPostGraph *egraph.EGraph
 		firstPostRoot  egraph.Id
-		layers         = make([]hopper.DecoderLayerPlans, numLayers)
+		layers         = make([]cudalower.DecoderLayerPlans, numLayers)
 	)
 
 	for l := range numLayers {
 		// Layer[l].Post: MatMul(attn, w_down) + x -> RMSNorm(next_norm) -> Cast(BF16) -> xn
-		bPost := hopper.NewBuilder()
-		attn := bPost.Input("attn", hopper.BF16, m, d)
-		x := bPost.Input("x", hopper.F32, m, d)
-		wDown := bPost.Input("w_down", hopper.BF16, d, d)
-		nextNorm := bPost.Input("next_norm", hopper.F32, d)
-		down := bPost.Map(hopper.MustLambda("(add $0 $1)"), bPost.MatMul(attn, wDown), x)
-		xnOut := bPost.Cast(hopper.BF16, bPost.RMSNorm(down, nextNorm, d, eps))
+		bPost := cudalower.NewBuilder()
+		attn := bPost.Input("attn", cudalower.BF16, m, d)
+		x := bPost.Input("x", cudalower.F32, m, d)
+		wDown := bPost.Input("w_down", cudalower.BF16, d, d)
+		nextNorm := bPost.Input("next_norm", cudalower.F32, d)
+		down := bPost.Map(cudalower.MustLambda("(add $0 $1)"), bPost.MatMul(attn, wDown), x)
+		xnOut := bPost.Cast(cudalower.BF16, bPost.RMSNorm(down, nextNorm, d, eps))
 
 		if l == 0 {
 			firstPostGraph = bPost.G.Clone()
 			firstPostRoot = xnOut
 		}
 
-		postExpr, err := hopper.Optimize(bPost.G, xnOut)
+		postExpr, err := cudalower.Optimize(bPost.G, xnOut)
 		if err != nil {
 			t.Fatalf("layer %d optimize post: %v", l, err)
 		}
-		postPlan, err := hopper.Compile(postExpr, fmt.Sprintf("l%d_post", l), hopper.BF16)
+		postPlan, err := cudalower.Compile(postExpr, fmt.Sprintf("l%d_post", l), cudalower.BF16)
 		if err != nil {
 			t.Fatalf("layer %d compile post: %v", l, err)
 		}
@@ -1050,17 +1050,17 @@ func buildAutonomousFourLayerStack(t *testing.T) (*egraph.EGraph, egraph.Id, []h
 		postPlan.Kernels[1].Row.Name = fmt.Sprintf("l%d_post_norm", l)
 
 		// Layer[l].AttnIn: MatMul(xn, w_qkv) + b_qkv -> qkv
-		bAttn := hopper.NewBuilder()
-		xnIn := bAttn.Input("xn", hopper.BF16, m, d)
-		wQKV := bAttn.Input("w_qkv", hopper.BF16, d, d)
-		bQKV := bAttn.Input("b_qkv", hopper.F32, d)
-		qkv := bAttn.Map(hopper.MustLambda("(add $0 $1)"), bAttn.MatMul(xnIn, wQKV), bQKV)
+		bAttn := cudalower.NewBuilder()
+		xnIn := bAttn.Input("xn", cudalower.BF16, m, d)
+		wQKV := bAttn.Input("w_qkv", cudalower.BF16, d, d)
+		bQKV := bAttn.Input("b_qkv", cudalower.F32, d)
+		qkv := bAttn.Map(cudalower.MustLambda("(add $0 $1)"), bAttn.MatMul(xnIn, wQKV), bQKV)
 
-		attnExpr, err := hopper.Optimize(bAttn.G, qkv)
+		attnExpr, err := cudalower.Optimize(bAttn.G, qkv)
 		if err != nil {
 			t.Fatalf("layer %d optimize attnIn: %v", l, err)
 		}
-		attnPlan, err := hopper.Compile(attnExpr, fmt.Sprintf("l%d_attn_in", l), hopper.F32)
+		attnPlan, err := cudalower.Compile(attnExpr, fmt.Sprintf("l%d_attn_in", l), cudalower.F32)
 		if err != nil {
 			t.Fatalf("layer %d compile attnIn: %v", l, err)
 		}
@@ -1071,14 +1071,14 @@ func buildAutonomousFourLayerStack(t *testing.T) (*egraph.EGraph, egraph.Id, []h
 		attnPlan.Kernels[0].GEMM.RowsPerBlock = 32
 		attnPlan.Kernels[0].GEMM.Warps = 8
 
-		layers[l] = hopper.DecoderLayerPlans{
+		layers[l] = cudalower.DecoderLayerPlans{
 			LayerIndex: l,
 			AttnIn:     attnPlan,
 			Post:       postPlan,
 		}
 	}
 
-	stack, err := hopper.FuseDecoderLayerStack(layers, hopper.CrossLayerStackConfig{
+	stack, err := cudalower.FuseDecoderLayerStack(layers, cudalower.CrossLayerStackConfig{
 		NamePrefix:         "cross",
 		BridgeInput:        "xn",
 		RetainBridgeOutput: true,
@@ -1099,7 +1099,7 @@ func buildAutonomousFourLayerStack(t *testing.T) (*egraph.EGraph, egraph.Id, []h
 //   - Verifies numerical accuracy against the exact 9-stage CPU reference
 //   - Emits greedy token IDs (REF_TOKENS, CAND_TOKENS) and mutant token IDs (MUT_TOKENS)
 //   - Runs 3 A/A null blocks + 3 ABBA screen blocks + 6 ABBA holdout blocks via CUDA events
-func buildAutonomousFourLayerNativeHarness(t *testing.T, stack *hopper.CrossLayerStack) (fullHarness, unfusedUnit, megaUnit string) {
+func buildAutonomousFourLayerNativeHarness(t *testing.T, stack *cudalower.CrossLayerStack) (fullHarness, unfusedUnit, megaUnit string) {
 	t.Helper()
 	const (
 		numBoundaries = 3
@@ -1185,7 +1185,7 @@ func buildAutonomousFourLayerNativeHarness(t *testing.T, stack *hopper.CrossLaye
 		if err != nil {
 			t.Fatalf("boundary %d stage 0 GEMM.Norm: %v", bIdx, err)
 		}
-		t1Out, err := g0.Reference(m, curAttnBF16, hopper.GEMMWeights{BF16: wDownBF16[bIdx]}, [][]float32{curXF32})
+		t1Out, err := g0.Reference(m, curAttnBF16, cudalower.GEMMWeights{BF16: wDownBF16[bIdx]}, [][]float32{curXF32})
 		if err != nil {
 			t.Fatalf("boundary %d stage 0 Reference: %v", bIdx, err)
 		}
@@ -1211,7 +1211,7 @@ func buildAutonomousFourLayerNativeHarness(t *testing.T, stack *hopper.CrossLaye
 		if err != nil {
 			t.Fatalf("boundary %d stage 2 GEMM.Norm: %v", bIdx, err)
 		}
-		nextXF32, err := g2.Reference(m, nextAttnBF16, hopper.GEMMWeights{BF16: wQKVBF16[bIdx]}, [][]float32{bQKVF32[bIdx]})
+		nextXF32, err := g2.Reference(m, nextAttnBF16, cudalower.GEMMWeights{BF16: wQKVBF16[bIdx]}, [][]float32{bQKVF32[bIdx]})
 		if err != nil {
 			t.Fatalf("boundary %d stage 2 Reference: %v", bIdx, err)
 		}

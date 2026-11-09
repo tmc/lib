@@ -14,7 +14,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 	"github.com/tmc/lib/nvidia/x/cudalock"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
 	"github.com/tmc/lib/nvidia/x/pairedtiming"
 )
@@ -67,7 +67,7 @@ func requireNativeSpecVerifyGate(t *testing.T) (nvcc, cudaVer, arch string) {
 	nvccPath, ver := cudatest.NVCC(t)
 	arch = strings.TrimSpace(os.Getenv("CUDATEST_SM_ARCH"))
 	if arch == "" {
-		arch = string(hopper.TargetSM121A)
+		arch = string(cudalower.TargetSM121A)
 	}
 	cudatest.SkipUnlessTarget(t, nvccPath, arch)
 	return nvccPath, ver.String(), arch
@@ -112,17 +112,17 @@ func buildNativeSpecVerifySampleMegakernel(t *testing.T) *FusedVerifySampleMegak
 		eps   = 1e-5
 	)
 
-	rmsBody := hopper.MustLambda(fmt.Sprintf("(mul (mul $0 (rsqrt (add (div $1 %d) %g))) $2)", d, eps))
+	rmsBody := cudalower.MustLambda(fmt.Sprintf("(mul (mul $0 (rsqrt (add (div $1 %d) %g))) $2)", d, eps))
 
-	oProj := hopper.SkinnyMMA{
+	oProj := cudalower.SkinnyMMA{
 		Name:     "final_o_proj",
 		N:        d,
 		K:        d,
 		MaxM:     m,
-		Out:      hopper.F32,
-		Epilogue: hopper.MustLambda("(add $0 $1)"),
-		Extras: []hopper.Operand{
-			{Name: "res_in", DType: hopper.F32, Broadcast: hopper.Full},
+		Out:      cudalower.F32,
+		Epilogue: cudalower.MustLambda("(add $0 $1)"),
+		Extras: []cudalower.Operand{
+			{Name: "res_in", DType: cudalower.F32, Broadcast: cudalower.Full},
 		},
 		Warps:  8,
 		Tiles:  1,
@@ -131,31 +131,31 @@ func buildNativeSpecVerifySampleMegakernel(t *testing.T) *FusedVerifySampleMegak
 		SplitK: 1,
 	}
 
-	resRMSNorm := hopper.RowKernel{
+	resRMSNorm := cudalower.RowKernel{
 		Name: "final_residual_rmsnorm",
 		D:    d,
-		Inputs: []hopper.RowTensor{
-			{Name: "in0", Buffer: "hid", DType: hopper.F32, Kind: hopper.RowData},
-			{Name: "in1", Buffer: "ffn_norm", DType: hopper.F32, Kind: hopper.ColVector},
+		Inputs: []cudalower.RowTensor{
+			{Name: "in0", Buffer: "hid", DType: cudalower.F32, Kind: cudalower.RowData},
+			{Name: "in1", Buffer: "ffn_norm", DType: cudalower.F32, Kind: cudalower.ColVector},
 		},
-		Values: []hopper.RowValue{
-			{Name: "v_sq", Body: hopper.MustLambda("(mul $0 $0)"), Args: []string{"in0"}},
-			{Name: "r_ss", Reduce: "sum", Body: hopper.Identity, Args: []string{"v_sq"}},
+		Values: []cudalower.RowValue{
+			{Name: "v_sq", Body: cudalower.MustLambda("(mul $0 $0)"), Args: []string{"in0"}},
+			{Name: "r_ss", Reduce: "sum", Body: cudalower.Identity, Args: []string{"v_sq"}},
 			{Name: "v_out", Body: rmsBody, Args: []string{"in0", "r_ss", "in1"}},
 		},
-		Outputs: []hopper.RowTensor{
-			{Name: "ffn_norm_out", DType: hopper.BF16, Kind: hopper.RowData, Value: "v_out"},
+		Outputs: []cudalower.RowTensor{
+			{Name: "ffn_norm_out", DType: cudalower.BF16, Kind: cudalower.RowData, Value: "v_out"},
 		},
 	}
 
-	gateUp := hopper.SkinnyMMA{
+	gateUp := cudalower.SkinnyMMA{
 		Name:     "final_gate_up",
 		N:        2 * inter,
 		K:        d,
 		MaxM:     m,
-		Out:      hopper.BF16,
+		Out:      cudalower.BF16,
 		GLU:      true,
-		Epilogue: hopper.MustLambda("(mul (silu $0) $1)"),
+		Epilogue: cudalower.MustLambda("(mul (silu $0) $1)"),
 		Warps:    8,
 		Tiles:    2,
 		Chunks:   1,
@@ -163,15 +163,15 @@ func buildNativeSpecVerifySampleMegakernel(t *testing.T) *FusedVerifySampleMegak
 		SplitK:   1,
 	}
 
-	downProj := hopper.SkinnyMMA{
+	downProj := cudalower.SkinnyMMA{
 		Name:     "final_down_proj",
 		N:        d,
 		K:        inter,
 		MaxM:     m,
-		Out:      hopper.F32,
-		Epilogue: hopper.MustLambda("(add $0 $1)"),
-		Extras: []hopper.Operand{
-			{Name: "res_in", DType: hopper.F32, Broadcast: hopper.Full},
+		Out:      cudalower.F32,
+		Epilogue: cudalower.MustLambda("(add $0 $1)"),
+		Extras: []cudalower.Operand{
+			{Name: "res_in", DType: cudalower.F32, Broadcast: cudalower.Full},
 		},
 		Warps:  8,
 		Tiles:  1,
@@ -180,42 +180,42 @@ func buildNativeSpecVerifySampleMegakernel(t *testing.T) *FusedVerifySampleMegak
 		SplitK: 1,
 	}
 
-	finalRMSNorm := hopper.RowKernel{
+	finalRMSNorm := cudalower.RowKernel{
 		Name: "final_rmsnorm",
 		D:    d,
-		Inputs: []hopper.RowTensor{
-			{Name: "in0", Buffer: "down_out", DType: hopper.F32, Kind: hopper.RowData},
-			{Name: "in1", Buffer: "final_norm", DType: hopper.F32, Kind: hopper.ColVector},
+		Inputs: []cudalower.RowTensor{
+			{Name: "in0", Buffer: "down_out", DType: cudalower.F32, Kind: cudalower.RowData},
+			{Name: "in1", Buffer: "final_norm", DType: cudalower.F32, Kind: cudalower.ColVector},
 		},
-		Values: []hopper.RowValue{
-			{Name: "v_sq", Body: hopper.MustLambda("(mul $0 $0)"), Args: []string{"in0"}},
-			{Name: "r_ss", Reduce: "sum", Body: hopper.Identity, Args: []string{"v_sq"}},
+		Values: []cudalower.RowValue{
+			{Name: "v_sq", Body: cudalower.MustLambda("(mul $0 $0)"), Args: []string{"in0"}},
+			{Name: "r_ss", Reduce: "sum", Body: cudalower.Identity, Args: []string{"v_sq"}},
 			{Name: "v_out", Body: rmsBody, Args: []string{"in0", "r_ss", "in1"}},
 		},
-		Outputs: []hopper.RowTensor{
-			{Name: "xn", DType: hopper.BF16, Kind: hopper.RowData, Value: "v_out"},
+		Outputs: []cudalower.RowTensor{
+			{Name: "xn", DType: cudalower.BF16, Kind: cudalower.RowData, Value: "v_out"},
 		},
 	}
 
-	finalPost := &hopper.Plan{
+	finalPost := &cudalower.Plan{
 		Name: "final_post",
-		Inputs: []hopper.Tensor{
-			{Name: "attn", DType: hopper.BF16, Shape: []int{m, d}},
-			{Name: "w_o", DType: hopper.BF16, Shape: []int{d, d}},
-			{Name: "x", DType: hopper.F32, Shape: []int{m, d}},
-			{Name: "ffn_norm", DType: hopper.F32, Shape: []int{d}},
-			{Name: "w_gu", DType: hopper.BF16, Shape: []int{2 * inter, d}},
-			{Name: "w_down", DType: hopper.BF16, Shape: []int{d, inter}},
-			{Name: "final_norm", DType: hopper.F32, Shape: []int{d}},
+		Inputs: []cudalower.Tensor{
+			{Name: "attn", DType: cudalower.BF16, Shape: []int{m, d}},
+			{Name: "w_o", DType: cudalower.BF16, Shape: []int{d, d}},
+			{Name: "x", DType: cudalower.F32, Shape: []int{m, d}},
+			{Name: "ffn_norm", DType: cudalower.F32, Shape: []int{d}},
+			{Name: "w_gu", DType: cudalower.BF16, Shape: []int{2 * inter, d}},
+			{Name: "w_down", DType: cudalower.BF16, Shape: []int{d, inter}},
+			{Name: "final_norm", DType: cudalower.F32, Shape: []int{d}},
 		},
-		Temps: []hopper.Tensor{
-			{Name: "hid", DType: hopper.F32, Shape: []int{m, d}},
-			{Name: "ffn_norm_out", DType: hopper.BF16, Shape: []int{m, d}},
-			{Name: "swiglu_out", DType: hopper.BF16, Shape: []int{m, inter}},
-			{Name: "down_out", DType: hopper.F32, Shape: []int{m, d}},
+		Temps: []cudalower.Tensor{
+			{Name: "hid", DType: cudalower.F32, Shape: []int{m, d}},
+			{Name: "ffn_norm_out", DType: cudalower.BF16, Shape: []int{m, d}},
+			{Name: "swiglu_out", DType: cudalower.BF16, Shape: []int{m, inter}},
+			{Name: "down_out", DType: cudalower.F32, Shape: []int{m, d}},
 		},
-		Output: hopper.Tensor{Name: "xn", DType: hopper.BF16, Shape: []int{m, d}},
-		Kernels: []hopper.PlanKernel{
+		Output: cudalower.Tensor{Name: "xn", DType: cudalower.BF16, Shape: []int{m, d}},
+		Kernels: []cudalower.PlanKernel{
 			{MMA: &oProj, M: m, Args: []string{"attn", "w_o", "x", "hid"}},
 			{Row: &resRMSNorm, Rows: m, Args: []string{"hid", "ffn_norm", "ffn_norm_out"}},
 			{MMA: &gateUp, M: m, Args: []string{"ffn_norm_out", "w_gu", "swiglu_out"}},
@@ -224,12 +224,12 @@ func buildNativeSpecVerifySampleMegakernel(t *testing.T) *FusedVerifySampleMegak
 		},
 	}
 
-	lmHead := hopper.SkinnyMMA{
+	lmHead := cudalower.SkinnyMMA{
 		Name:   "lm_head",
 		N:      vocab,
 		K:      d,
 		MaxM:   m,
-		Out:    hopper.F32,
+		Out:    cudalower.F32,
 		Warps:  8,
 		Tiles:  1,
 		Chunks: 1,
@@ -237,14 +237,14 @@ func buildNativeSpecVerifySampleMegakernel(t *testing.T) *FusedVerifySampleMegak
 		SplitK: 1,
 	}
 
-	head := &hopper.Plan{
+	head := &cudalower.Plan{
 		Name: "lm_head",
-		Inputs: []hopper.Tensor{
-			{Name: "xn", DType: hopper.BF16, Shape: []int{m, d}},
-			{Name: "w_head", DType: hopper.BF16, Shape: []int{vocab, d}},
+		Inputs: []cudalower.Tensor{
+			{Name: "xn", DType: cudalower.BF16, Shape: []int{m, d}},
+			{Name: "w_head", DType: cudalower.BF16, Shape: []int{vocab, d}},
 		},
-		Output: hopper.Tensor{Name: "logits", DType: hopper.F32, Shape: []int{m, vocab}},
-		Kernels: []hopper.PlanKernel{
+		Output: cudalower.Tensor{Name: "logits", DType: cudalower.F32, Shape: []int{m, vocab}},
+		Kernels: []cudalower.PlanKernel{
 			{MMA: &lmHead, M: m, Args: []string{"xn", "w_head", "logits"}},
 		},
 	}
@@ -551,7 +551,7 @@ int main() {
 		fmt.Fprintf(&b, "    CHECK_CUDA(cudaMalloc(&d_%s, sizeof(%s) * %d));\n", in.Name, ctype, elems)
 		fmt.Fprintf(&b, "    {\n        std::vector<%s> h_buf(%d);\n", ctype, elems)
 		switch {
-		case strings.HasSuffix(in.Name, "_norm") && in.DType == hopper.F32:
+		case strings.HasSuffix(in.Name, "_norm") && in.DType == cudalower.F32:
 			fmt.Fprintf(&b, "        for (int i = 0; i < %d; ++i) h_buf[i] = 1.0f + 0.05f * std::sin((float)(i + %d));\n", elems, idx)
 		case in.Name == "head_w_head":
 			fmt.Fprintf(&b, "        for (int r = 0; r < %d; ++r) {\n", in.Shape[0])
@@ -562,7 +562,7 @@ int main() {
 			b.WriteString("            }\n        }\n")
 		case in.Name == "final_x":
 			fmt.Fprintf(&b, "        for (int i = 0; i < %d; ++i) h_buf[i] = 0.8f * std::cos((float)i * 0.11f);\n", elems)
-		case in.DType == hopper.BF16:
+		case in.DType == cudalower.BF16:
 			fmt.Fprintf(&b, "        for (int i = 0; i < %d; ++i) {\n", elems)
 			fmt.Fprintf(&b, "            float v = 0.05f * std::sin((float)i * 0.043f + (float)%d * 0.37f);\n", idx+1)
 			b.WriteString("            h_buf[i] = host_f32_to_bf16(v);\n        }\n")

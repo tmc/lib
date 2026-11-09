@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/tmc/lib/nvidia/x/egraph"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // Config describes one MoE layer and its expert-parallel split.
@@ -21,8 +21,8 @@ type Config struct {
 	SharedInter int
 
 	// Route configures top-K routing. D, K and X are set from the layer;
-	// Bias is 0 (no bias) or hopper.F32.
-	Route hopper.RowTopK
+	// Bias is 0 (no bias) or cudalower.F32.
+	Route cudalower.RowTopK
 
 	// Eps is the post-expert norm epsilon; 0 means 1e-8.
 	Eps float32
@@ -52,7 +52,7 @@ func (c Config) validate() error {
 		return fmt.Errorf("expertparallel: hidden %d, inter %d", c.Hidden, c.Inter)
 	case c.SharedInter < 0 || c.SharedInter%16 != 0:
 		return fmt.Errorf("expertparallel: shared inter %d", c.SharedInter)
-	case c.Route.Bias != 0 && c.Route.Bias != hopper.F32:
+	case c.Route.Bias != 0 && c.Route.Bias != cudalower.F32:
 		return fmt.Errorf("expertparallel: route bias must be F32")
 	}
 	return nil
@@ -67,7 +67,7 @@ func (c Config) eps() float32 {
 
 // A Tensor names one input of the layer and its full (EP=1) shape. Ranks
 // read their slice of the expert weights.
-type Tensor = hopper.Tensor
+type Tensor = cudalower.Tensor
 
 // Inputs returns the layer's inputs in [Plan.Source] parameter order, with
 // their EP=1 shapes: logits [Tokens, Experts], bias [Experts] when routing
@@ -77,14 +77,14 @@ type Tensor = hopper.Tensor
 // expert.
 func (c Config) Inputs() []Tensor {
 	T, E, H, I, J := c.Tokens, c.Experts, c.Hidden, c.Inter, c.SharedInter
-	ts := []Tensor{{Name: "logits", DType: hopper.F32, Shape: []int{T, E}}}
+	ts := []Tensor{{Name: "logits", DType: cudalower.F32, Shape: []int{T, E}}}
 	if c.Route.Bias != 0 {
-		ts = append(ts, Tensor{Name: "bias", DType: hopper.F32, Shape: []int{E}})
+		ts = append(ts, Tensor{Name: "bias", DType: cudalower.F32, Shape: []int{E}})
 	}
-	ts = append(ts, Tensor{Name: "x", DType: hopper.BF16, Shape: []int{T, H}})
+	ts = append(ts, Tensor{Name: "x", DType: cudalower.BF16, Shape: []int{T, H}})
 	ts = append(ts, nvfp4Inputs("w13", E, 2*I, H)...)
 	ts = append(ts, nvfp4Inputs("w2", E, H, I)...)
-	ts = append(ts, Tensor{Name: "post_w", DType: hopper.BF16, Shape: []int{H}})
+	ts = append(ts, Tensor{Name: "post_w", DType: cudalower.BF16, Shape: []int{H}})
 	if J > 0 {
 		ts = append(ts, nvfp4Inputs("s13", 1, 2*J, H)...)
 		ts = append(ts, nvfp4Inputs("s2", 1, H, J)...)
@@ -94,13 +94,13 @@ func (c Config) Inputs() []Tensor {
 
 func nvfp4Inputs(prefix string, experts, n, k int) []Tensor {
 	return []Tensor{
-		{Name: prefix + "_q", DType: hopper.U8, Shape: []int{experts, n, k / 2}},
-		{Name: prefix + "_sf", DType: hopper.U8, Shape: []int{experts, n, k / 16}},
-		{Name: prefix + "_gs", DType: hopper.F32, Shape: []int{experts}},
+		{Name: prefix + "_q", DType: cudalower.U8, Shape: []int{experts, n, k / 2}},
+		{Name: prefix + "_sf", DType: cudalower.U8, Shape: []int{experts, n, k / 16}},
+		{Name: prefix + "_gs", DType: cudalower.F32, Shape: []int{experts}},
 	}
 }
 
-func nvfp4(b *hopper.Builder, prefix string, experts, n, k int) egraph.Id {
+func nvfp4(b *cudalower.Builder, prefix string, experts, n, k int) egraph.Id {
 	ts := nvfp4Inputs(prefix, experts, n, k)
 	var ids [3]egraph.Id
 	for i, t := range ts {
@@ -109,9 +109,9 @@ func nvfp4(b *hopper.Builder, prefix string, experts, n, k int) egraph.Id {
 	return b.NVFP4(ids[0], ids[1], ids[2])
 }
 
-func (c Config) route() hopper.RowTopK {
+func (c Config) route() cudalower.RowTopK {
 	r := c.Route
-	r.D, r.K, r.X = c.Experts, c.TopK, hopper.F32
+	r.D, r.K, r.X = c.Experts, c.TopK, cudalower.F32
 	return r
 }
 
@@ -120,24 +120,24 @@ func (c Config) route() hopper.RowTopK {
 // expert alignment, grouped W13+SwiGLU and W2 GEMMs, post-expert norm and
 // the weighted top-K sum. It reads [Config.Inputs] by name (plus
 // local_start [1], zero) and has no shared expert.
-func (c Config) Dense() (*hopper.Builder, egraph.Id, error) {
+func (c Config) Dense() (*cudalower.Builder, egraph.Id, error) {
 	if err := c.validate(); err != nil {
 		return nil, 0, err
 	}
 	T, E, H, I := c.Tokens, c.Experts, c.Hidden, c.Inter
-	b := hopper.NewBuilder()
-	logits := b.Input("logits", hopper.F32, T, E)
+	b := cudalower.NewBuilder()
+	logits := b.Input("logits", cudalower.F32, T, E)
 	var bias egraph.Id
 	if c.Route.Bias != 0 {
-		bias = b.Input("bias", hopper.F32, E)
+		bias = b.Input("bias", cudalower.F32, E)
 	}
-	ls := b.Input("local_start", hopper.I32, 1)
-	x := b.Input("x", hopper.BF16, T, H)
+	ls := b.Input("local_start", cudalower.I32, 1)
+	x := b.Input("x", cudalower.BF16, T, H)
 	w13 := nvfp4(b, "w13", E, 2*I, H)
 	w2 := nvfp4(b, "w2", E, H, I)
-	postW := b.Input("post_w", hopper.BF16, H)
+	postW := b.Input("post_w", cudalower.BF16, H)
 	ids, weights := b.RowTopK(c.route(), logits, bias)
-	offsets, rows, slots := b.ExpertAlign(hopper.ExpertAlign{K: c.TopK, Experts: E, Local: E, Warps: 4}, ids, ls)
+	offsets, rows, slots := b.ExpertAlign(cudalower.ExpertAlign{K: c.TopK, Experts: E, Local: E, Warps: 4}, ids, ls)
 	inter := b.SwiGLU(b.GroupedMatMul(x, w13, offsets, rows))
 	norm := b.PostExpertNorm(b.GroupedMatMul(inter, w2, offsets), postW, c.eps())
 	return b, b.WeightedTopKSum(norm, slots, weights), nil
@@ -146,17 +146,17 @@ func (c Config) Dense() (*hopper.Builder, egraph.Id, error) {
 // expertTerm is one rank's expert stage over the Capacity received rows,
 // each a single route (K = 1) with weight 1: the output row is the
 // normalized expert output, which combine weights.
-func (c Config) expertTerm() (*hopper.Builder, egraph.Id) {
+func (c Config) expertTerm() (*cudalower.Builder, egraph.Id) {
 	C, E, H, I, L := c.Capacity(), c.Experts, c.Hidden, c.Inter, c.LocalExperts()
-	b := hopper.NewBuilder()
-	x := b.Input("recv_x", hopper.BF16, C, H)
-	ids := b.Input("recv_ids", hopper.I32, C, 1)
-	ls := b.Input("local_start", hopper.I32, 1)
+	b := cudalower.NewBuilder()
+	x := b.Input("recv_x", cudalower.BF16, C, H)
+	ids := b.Input("recv_ids", cudalower.I32, C, 1)
+	ls := b.Input("local_start", cudalower.I32, 1)
 	w13 := nvfp4(b, "w13", L, 2*I, H)
 	w2 := nvfp4(b, "w2", L, H, I)
-	postW := b.Input("post_w", hopper.BF16, H)
-	ones := b.Input("recv_w", hopper.F32, C, 1)
-	offsets, rows, slots := b.ExpertAlign(hopper.ExpertAlign{K: 1, Experts: E, Local: L, Warps: 4}, ids, ls)
+	postW := b.Input("post_w", cudalower.BF16, H)
+	ones := b.Input("recv_w", cudalower.F32, C, 1)
+	offsets, rows, slots := b.ExpertAlign(cudalower.ExpertAlign{K: 1, Experts: E, Local: L, Warps: 4}, ids, ls)
 	inter := b.SwiGLU(b.GroupedMatMul(x, w13, offsets, rows))
 	norm := b.PostExpertNorm(b.GroupedMatMul(inter, w2, offsets), postW, c.eps())
 	return b, b.WeightedTopKSum(norm, slots, ones)
@@ -164,11 +164,11 @@ func (c Config) expertTerm() (*hopper.Builder, egraph.Id) {
 
 // sharedTerm is one rank's shared expert over its Tokens/Ranks rows, as a
 // one-expert grouped GEMM pair with offsets {0, rows}.
-func (c Config) sharedTerm() (*hopper.Builder, egraph.Id) {
+func (c Config) sharedTerm() (*cudalower.Builder, egraph.Id) {
 	S, H, J := c.TokensPerRank(), c.Hidden, c.SharedInter
-	b := hopper.NewBuilder()
-	x := b.Input("x", hopper.BF16, S, H)
-	offsets := b.Input("shared_offsets", hopper.I32, 2)
+	b := cudalower.NewBuilder()
+	x := b.Input("x", cudalower.BF16, S, H)
+	offsets := b.Input("shared_offsets", cudalower.I32, 2)
 	s13 := nvfp4(b, "s13", 1, 2*J, H)
 	s2 := nvfp4(b, "s2", 1, H, J)
 	return b, b.GroupedMatMul(b.SwiGLU(b.GroupedMatMul(x, s13, offsets)), s2, offsets)
@@ -179,9 +179,9 @@ type Plan struct {
 	Config
 	Name string
 
-	Route  hopper.RowTopK // the route stage kernel
-	Expert *hopper.Plan   // one rank's expert stage; output [Capacity, Hidden] F32
-	Shared *hopper.Plan   // one rank's shared expert, or nil; output [Tokens/Ranks, Hidden] F32
+	Route  cudalower.RowTopK // the route stage kernel
+	Expert *cudalower.Plan   // one rank's expert stage; output [Capacity, Hidden] F32
+	Shared *cudalower.Plan   // one rank's shared expert, or nil; output [Tokens/Ranks, Hidden] F32
 
 	expertExpr, sharedExpr *egraph.Expr
 }
@@ -199,21 +199,21 @@ func New(cfg Config, name string) (*Plan, error) {
 	p.Route.Name = name + "_route"
 	b, root := cfg.expertTerm()
 	var err error
-	if p.expertExpr, err = hopper.Optimize(b.G, root); err != nil {
+	if p.expertExpr, err = cudalower.Optimize(b.G, root); err != nil {
 		return nil, fmt.Errorf("expertparallel: expert stage: %w", err)
 	}
-	if p.expertExpr.Op != hopper.OpExpertSum {
-		return nil, fmt.Errorf("expertparallel: expert stage optimized to %s, want %s", p.expertExpr.Op, hopper.OpExpertSum)
+	if p.expertExpr.Op != cudalower.OpExpertSum {
+		return nil, fmt.Errorf("expertparallel: expert stage optimized to %s, want %s", p.expertExpr.Op, cudalower.OpExpertSum)
 	}
-	if p.Expert, err = hopper.Compile(p.expertExpr, name+"_expert", hopper.F32); err != nil {
+	if p.Expert, err = cudalower.Compile(p.expertExpr, name+"_expert", cudalower.F32); err != nil {
 		return nil, fmt.Errorf("expertparallel: expert stage: %w", err)
 	}
 	if cfg.SharedInter > 0 {
 		b, root := cfg.sharedTerm()
-		if p.sharedExpr, err = hopper.Optimize(b.G, root); err != nil {
+		if p.sharedExpr, err = cudalower.Optimize(b.G, root); err != nil {
 			return nil, fmt.Errorf("expertparallel: shared expert: %w", err)
 		}
-		if p.Shared, err = hopper.Compile(p.sharedExpr, name+"_shared", hopper.F32); err != nil {
+		if p.Shared, err = cudalower.Compile(p.sharedExpr, name+"_shared", cudalower.F32); err != nil {
 			return nil, fmt.Errorf("expertparallel: shared expert: %w", err)
 		}
 	}

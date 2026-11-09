@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudalock"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
 )
 
@@ -88,7 +88,7 @@ int main() {
 }
 
 // TestNative runs EP=1, 2 and 4 on one GPU, with and without a shared
-// expert, plus the single-rank hopper plan of [Config.Dense], and checks
+// expert, plus the single-rank cudalower plan of [Config.Dense], and checks
 // that every EP=N output equals EP=1 bit for bit, that the routed-only EP
 // plans equal the dense plan, and that all agree with the CPU reference.
 func TestNative(t *testing.T) {
@@ -118,8 +118,8 @@ func TestNative(t *testing.T) {
 	full := testConfig(1, tokens, hidden, inter, shared)
 	env := testEnv(full, 11)
 	inputs := full.Inputs()
-	inputs = append(inputs, Tensor{Name: "local_start", DType: hopper.I32, Shape: []int{1}})
-	env["local_start"] = hopper.Value{Shape: []int{1}, Data: []float64{0}}
+	inputs = append(inputs, Tensor{Name: "local_start", DType: cudalower.I32, Shape: []int{1}})
+	env["local_start"] = cudalower.Value{Shape: []int{1}, Data: []float64{0}}
 	for _, in := range inputs {
 		if err := os.WriteFile(filepath.Join(dir, in.Name+".bin"), encode(in.DType, env[in.Name].Data), 0o600); err != nil {
 			t.Fatal(err)
@@ -162,11 +162,11 @@ func TestNative(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, err := hopper.Optimize(b.G, root)
+	e, err := cudalower.Optimize(b.G, root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dense, err := hopper.Compile(e, "dense", hopper.BF16)
+	dense, err := cudalower.Compile(e, "dense", cudalower.BF16)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestNative(t *testing.T) {
 		}
 	}
 	d, one := got["dense"], got["ep1_s0"]
-	t.Logf("dense hopper plan vs EP=1 routed-only: %d/%d BF16 outputs differ, max |diff| %.3g", countDiff(d, one), len(d), maxAbsDiff(d, one))
+	t.Logf("dense cudalower plan vs EP=1 routed-only: %d/%d BF16 outputs differ, max |diff| %.3g", countDiff(d, one), len(d), maxAbsDiff(d, one))
 	if i := firstDiff(d, one); i >= 0 {
 		t.Errorf("dense plan differs from EP=1 at %d: %g vs %g", i, d[i], one[i])
 	}

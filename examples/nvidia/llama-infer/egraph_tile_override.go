@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // overridePrefillTiles applies LLAMA_EGRAPH_PF_TILE, a comma-separated list
@@ -41,7 +41,7 @@ func overridePrefillTiles(pf *egraphPrefillPlans, prefillRows, smem int) error {
 	if bm > 0 {
 		pf.rows = (prefillRows + bm - 1) / bm * bm
 	}
-	for _, pl := range []*hopper.Plan{pf.attnIn, pf.post} {
+	for _, pl := range []*cudalower.Plan{pf.attnIn, pf.post} {
 		for _, k := range pl.Kernels {
 			t := k.Tile
 			if t == nil {
@@ -73,7 +73,7 @@ func overridePrefillTiles(pf *egraphPrefillPlans, prefillRows, smem int) error {
 // counters zero, so one buffer sized for the largest serves them all.
 func prefillWorkspaceFloats(pf *egraphPrefillPlans) int {
 	n := 0
-	for _, pl := range []*hopper.Plan{pf.attnIn, pf.post} {
+	for _, pl := range []*cudalower.Plan{pf.attnIn, pf.post} {
 		for _, k := range pl.Kernels {
 			if k.Tile != nil {
 				n = max(n, k.Tile.WorkspaceBytes()/4)

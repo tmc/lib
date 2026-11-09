@@ -6,7 +6,7 @@ import (
 )
 
 // TestSM100UMMAFixtures classifies real ptxas 13.4 output: an NVFP4
-// tcgen05 GEMM (egraph/hopper UMMAGEMM, decode form) compiled for sm_100a
+// tcgen05 GEMM (egraph/cudalower UMMAGEMM, decode form) compiled for sm_100a
 // and sm_103a and dumped with cuobjdump -sass, encodings removed.
 func TestSM100UMMAFixtures(t *testing.T) {
 	tests := []struct {

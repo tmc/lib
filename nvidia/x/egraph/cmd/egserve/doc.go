@@ -13,10 +13,10 @@
 //     ABBA instrumentation overhead on GB10 (sm_121a: +6,512.0 ns / +12.67%,
 //     407.0 ns/range/CTA, 101.8 ns/range/warp on 16-range; +5,016.0 ns /
 //     +56.05%, 1,672.0 ns/stage, 209.0 ns/crit-warp-range, 36.9 ns/range/warp
-//     on 3-stage hopper.Megakernel; 32 ns tick) and L4 (sm_89: +7,680.0 ns /
+//     on 3-stage cudalower.Megakernel; 32 ns tick) and L4 (sm_89: +7,680.0 ns /
 //     +12.10%, 480.0 ns/range/CTA, 120.0 ns/range/warp on 16-range;
 //     +4,864.0 ns / +46.31%, 1,621.3 ns/stage, 202.7 ns/crit-warp-range,
-//     35.8 ns/range/warp on 3-stage hopper.Megakernel; 1,024 ns tick), and
+//     35.8 ns/range/warp on 3-stage cudalower.Megakernel; 1,024 ns tick), and
 //     flags any stage shorter than 4 timer ticks as "unresolved (<4 ticks)"
 //     with numeric durations omitted.
 package main

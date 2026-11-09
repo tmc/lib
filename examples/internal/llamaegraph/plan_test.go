@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // small is a small Llama: two KV heads shared by four query heads of 64.
@@ -23,7 +23,7 @@ var small = Dims{
 // counts are a plan's kernels by form.
 type counts struct{ gemm, tail, mma, tile, row int }
 
-func count(t *testing.T, p *hopper.Plan) counts {
+func count(t *testing.T, p *cudalower.Plan) counts {
 	t.Helper()
 	var c counts
 	for _, k := range p.Kernels {
@@ -81,7 +81,7 @@ func TestDecodeRows(t *testing.T) {
 			t.Errorf("rows %d: plans for %d rows, family %v; want %v", tt.rows, p.Rows, p.Family, tt.family)
 		}
 		for _, c := range []struct {
-			plan *hopper.Plan
+			plan *cudalower.Plan
 			want counts
 		}{
 			{p.Norm, counts{row: 1}},
@@ -98,7 +98,7 @@ func TestDecodeRows(t *testing.T) {
 				}
 			}
 		}
-		if p.AttnIn.Output.DType != hopper.BF16 || p.Post.Output.DType != hopper.BF16 || p.Head.Output.DType != hopper.F32 {
+		if p.AttnIn.Output.DType != cudalower.BF16 || p.Post.Output.DType != cudalower.BF16 || p.Head.Output.DType != cudalower.F32 {
 			t.Errorf("rows %d: qkv %v, xn %v, logits %v; want bf16, bf16, f32",
 				tt.rows, p.AttnIn.Output.DType, p.Post.Output.DType, p.Head.Output.DType)
 		}
@@ -108,7 +108,7 @@ func TestDecodeRows(t *testing.T) {
 	}
 }
 
-func hasTemp(p *hopper.Plan, name string) bool {
+func hasTemp(p *cudalower.Plan, name string) bool {
 	for _, t := range p.Temps {
 		if t.Name == name {
 			return true
@@ -126,7 +126,7 @@ func TestDecodeQKVOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.AttnIn.Output.DType != hopper.F32 {
+	if p.AttnIn.Output.DType != cudalower.F32 {
 		t.Errorf("qkv in %v, want f32", p.AttnIn.Output.DType)
 	}
 	if !strings.Contains(p.Signature(), " b_qkv ") {
@@ -209,7 +209,7 @@ func TestSignatureStable(t *testing.T) {
 }
 
 func TestLayerUnchained(t *testing.T) {
-	attnIn, post, err := Layer(small, LayerOptions{Prefix: "pf", Rows: 128, Attn: true, AttnDType: hopper.BF16, Target: "sm_89"})
+	attnIn, post, err := Layer(small, LayerOptions{Prefix: "pf", Rows: 128, Attn: true, AttnDType: cudalower.BF16, Target: "sm_89"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func TestLayerUnchained(t *testing.T) {
 	if c := count(t, attnIn); c != (counts{tile: 1, row: 1}) {
 		t.Errorf("%s kernels %+v", attnIn.Name, c)
 	}
-	if post.Output.DType != hopper.F32 {
+	if post.Output.DType != cudalower.F32 {
 		t.Errorf("%s writes %v, want f32", post.Name, post.Output.DType)
 	}
 	for _, in := range attnIn.Inputs {
@@ -269,11 +269,11 @@ func TestDecodeErrors(t *testing.T) {
 // TestLayerRewrites checks that a layer's plans name the rules that shaped
 // them: each projection's matmul became a gemm by matmul-gemm.
 func TestLayerRewrites(t *testing.T) {
-	attnIn, post, err := Layer(small, LayerOptions{Prefix: "l", Rows: 1, Attn: true, AttnDType: hopper.BF16, Target: "sm_89"})
+	attnIn, post, err := Layer(small, LayerOptions{Prefix: "l", Rows: 1, Attn: true, AttnDType: cudalower.BF16, Target: "sm_89"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []*hopper.Plan{attnIn, post} {
+	for _, p := range []*cudalower.Plan{attnIn, post} {
 		if !slices.Contains(p.Rewrites, "matmul-gemm") || !slices.IsSorted(p.Rewrites) {
 			t.Errorf("%s: rewrites %q, want matmul-gemm among them, sorted", p.Name, p.Rewrites)
 		}

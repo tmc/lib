@@ -18,7 +18,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudashape"
 	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/qualify"
 	"github.com/tmc/lib/nvidia/x/pairedtiming"
 )
@@ -77,8 +77,8 @@ type HoldoutReceipt struct {
 // qualification, and flight-control hot-swap with multi-version rollback.
 type egraphFlightLoop struct {
 	name              string
-	plan              *hopper.Plan
-	mega              hopper.Megakernel
+	plan              *cudalower.Plan
+	mega              cudalower.Megakernel
 	source            string
 	stages            []StageAttribution
 	ranges            []autotune.PCRange
@@ -90,12 +90,12 @@ type egraphFlightLoop struct {
 	activeEpochs      int
 }
 
-// newEGraphFlightLoop lowers plan into a persistent [hopper.Megakernel],
+// newEGraphFlightLoop lowers plan into a persistent [cudalower.Megakernel],
 // extracts its per-stage #line attribution table, and prepares launch geometry
 // for [cudahotswap.Service].
-func newEGraphFlightLoop(plan *hopper.Plan, megaName string, svc *cudahotswap.Service, points []autotune.PCFilePoint) (*egraphFlightLoop, error) {
+func newEGraphFlightLoop(plan *cudalower.Plan, megaName string, svc *cudahotswap.Service, points []autotune.PCFilePoint) (*egraphFlightLoop, error) {
 	if plan == nil {
-		return nil, errors.New("flight loop: nil hopper plan")
+		return nil, errors.New("flight loop: nil cudalower plan")
 	}
 	mega, err := plan.Megakernel(megaName)
 	if err != nil {
@@ -139,10 +139,10 @@ func (f *egraphFlightLoop) SetEpochConfig(cfg EpochConfig) {
 // StageAttributionMap extracts the per-stage #line spans from m and binds each
 // stage to a disjoint [autotune.PCRange] keyed by stage.StageName. When points
 // is non-empty, ranges are coalesced from points via
-// [autotune.PCRangesFromFilePoints] and [hopper.Megakernel.StageFileLabels];
+// [autotune.PCRangesFromFilePoints] and [cudalower.Megakernel.StageFileLabels];
 // when points is empty, deterministic non-overlapping PC ranges are derived
-// from the 1-based line spans emitted by [hopper.Megakernel.LineInfoSource].
-func StageAttributionMap(m hopper.Megakernel, points []autotune.PCFilePoint) ([]StageAttribution, []autotune.PCRange, error) {
+// from the 1-based line spans emitted by [cudalower.Megakernel.LineInfoSource].
+func StageAttributionMap(m cudalower.Megakernel, points []autotune.PCFilePoint) ([]StageAttribution, []autotune.PCRange, error) {
 	_, spans, err := m.LineInfoSource()
 	if err != nil {
 		return nil, nil, err
@@ -288,14 +288,14 @@ func (f *egraphFlightLoop) ProposeHottestStageCandidates(ranks []StageStallRank,
 }
 
 // CandidateMegakernel clones f's underlying plan, substitutes cand at
-// stageIdx, lowers the modified plan to a persistent [hopper.Megakernel], and
+// stageIdx, lowers the modified plan to a persistent [cudalower.Megakernel], and
 // returns its #line-annotated CUDA translation unit.
-func (f *egraphFlightLoop) CandidateMegakernel(stageIdx int, cand qualify.Step) (*hopper.Plan, hopper.Megakernel, string, error) {
+func (f *egraphFlightLoop) CandidateMegakernel(stageIdx int, cand qualify.Step) (*cudalower.Plan, cudalower.Megakernel, string, error) {
 	if f == nil || f.plan == nil {
-		return nil, hopper.Megakernel{}, "", errors.New("candidate megakernel: nil flight loop or plan")
+		return nil, cudalower.Megakernel{}, "", errors.New("candidate megakernel: nil flight loop or plan")
 	}
 	if stageIdx < 0 || stageIdx >= len(f.plan.Kernels) {
-		return nil, hopper.Megakernel{}, "", fmt.Errorf("candidate megakernel: stage index %d out of range [0, %d)", stageIdx, len(f.plan.Kernels))
+		return nil, cudalower.Megakernel{}, "", fmt.Errorf("candidate megakernel: stage index %d out of range [0, %d)", stageIdx, len(f.plan.Kernels))
 	}
 	cloned := cloneHopperPlan(f.plan)
 	prevStreamK := cloned.Kernels[stageIdx].Tile != nil && cloned.Kernels[stageIdx].Tile.StreamK > 0
@@ -303,9 +303,9 @@ func (f *egraphFlightLoop) CandidateMegakernel(stageIdx int, cand qualify.Step) 
 	if cand.Tile != nil && cand.Tile.StreamK > 0 && !prevStreamK {
 		if wsBytes := cand.Tile.WorkspaceBytes(); wsBytes > 0 {
 			wsName := fmt.Sprintf("%s_sk_ws%d", cloned.Name, stageIdx+1)
-			cloned.Temps = append(cloned.Temps, hopper.Tensor{
+			cloned.Temps = append(cloned.Temps, cudalower.Tensor{
 				Name:  wsName,
-				DType: hopper.F32,
+				DType: cudalower.F32,
 				Shape: []int{(wsBytes + 3) / 4},
 			})
 			cloned.Kernels[stageIdx].Args = append(slices.Clone(cloned.Kernels[stageIdx].Args), wsName)
@@ -313,28 +313,28 @@ func (f *egraphFlightLoop) CandidateMegakernel(stageIdx int, cand qualify.Step) 
 	}
 	mega, err := cloned.Megakernel(f.name)
 	if err != nil {
-		return nil, hopper.Megakernel{}, "", err
+		return nil, cudalower.Megakernel{}, "", err
 	}
 	src, _, err := mega.LineInfoSource()
 	if err != nil {
-		return nil, hopper.Megakernel{}, "", err
+		return nil, cudalower.Megakernel{}, "", err
 	}
 	return cloned, mega, src, nil
 }
 
-func cloneHopperPlan(p *hopper.Plan) *hopper.Plan {
-	out := &hopper.Plan{
+func cloneHopperPlan(p *cudalower.Plan) *cudalower.Plan {
+	out := &cudalower.Plan{
 		Name:    p.Name,
-		Inputs:  make([]hopper.Tensor, len(p.Inputs)),
-		Temps:   make([]hopper.Tensor, len(p.Temps)),
-		Output:  hopper.Tensor{Name: p.Output.Name, DType: p.Output.DType, Shape: slices.Clone(p.Output.Shape)},
-		Kernels: make([]hopper.PlanKernel, len(p.Kernels)),
+		Inputs:  make([]cudalower.Tensor, len(p.Inputs)),
+		Temps:   make([]cudalower.Tensor, len(p.Temps)),
+		Output:  cudalower.Tensor{Name: p.Output.Name, DType: p.Output.DType, Shape: slices.Clone(p.Output.Shape)},
+		Kernels: make([]cudalower.PlanKernel, len(p.Kernels)),
 	}
 	for i, t := range p.Inputs {
-		out.Inputs[i] = hopper.Tensor{Name: t.Name, DType: t.DType, Shape: slices.Clone(t.Shape)}
+		out.Inputs[i] = cudalower.Tensor{Name: t.Name, DType: t.DType, Shape: slices.Clone(t.Shape)}
 	}
 	for i, t := range p.Temps {
-		out.Temps[i] = hopper.Tensor{Name: t.Name, DType: t.DType, Shape: slices.Clone(t.Shape)}
+		out.Temps[i] = cudalower.Tensor{Name: t.Name, DType: t.DType, Shape: slices.Clone(t.Shape)}
 	}
 	for i, k := range p.Kernels {
 		ck := k
@@ -356,7 +356,7 @@ func cloneHopperPlan(p *hopper.Plan) *hopper.Plan {
 		if k.Row != nil {
 			r := *k.Row
 			r.Inputs = slices.Clone(k.Row.Inputs)
-			r.Values = make([]hopper.RowValue, len(k.Row.Values))
+			r.Values = make([]cudalower.RowValue, len(k.Row.Values))
 			for j, v := range k.Row.Values {
 				v.Args = slices.Clone(v.Args)
 				r.Values[j] = v

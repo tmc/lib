@@ -1,4 +1,4 @@
-// Egvariants writes hopper kernel variants and shape dispatchers for
+// Egvariants writes cudalower kernel variants and shape dispatchers for
 // offline tuning.
 //
 // Usage:
@@ -6,7 +6,7 @@
 //	egvariants [-sweep] [-ptxas file.log] [-ptxas-refine] [-rank-device name] [-pgo-cache-dir dir] -o dir spec.json
 //
 // The spec lists kernel configurations by kind, with the field names of
-// the hopper types, and dispatchers over the resulting variant names:
+// the cudalower types, and dispatchers over the resulting variant names:
 //
 //	{
 //	  "skinny_gemm": [{"Name": "qkv", "N": 2304, "K": 8192, "MaxM": 8, "Weight": "bf16", "Out": "bf16"}],
@@ -16,7 +16,7 @@
 //	}
 //
 // With -sweep, each configuration expands to every valid tile, stage and
-// split setting (see hopper.SweepTileGEMM and friends), named after it.
+// split setting (see cudalower.SweepTileGEMM and friends), named after it.
 // With -ptxas, variants failing the static ptxas gate (register spills,
 // wgmma serialization, or occupancy) are filtered out. With -ptxas-refine
 // (alongside -ptxas), each configuration step is also refined via
@@ -42,15 +42,15 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudaroofline"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/qualify"
 	"github.com/tmc/lib/nvidia/x/ptxasinfo"
 )
 
 type spec struct {
-	SkinnyGEMM     []hopper.SkinnyGEMM     `json:"skinny_gemm"`
-	TileGEMM       []hopper.TileGEMM       `json:"tile_gemm"`
-	PagedAttention []hopper.PagedAttention `json:"paged_attention"`
+	SkinnyGEMM     []cudalower.SkinnyGEMM     `json:"skinny_gemm"`
+	TileGEMM       []cudalower.TileGEMM       `json:"tile_gemm"`
+	PagedAttention []cudalower.PagedAttention `json:"paged_attention"`
 	Dispatch       []struct {
 		Name   string `json:"name"`
 		Shapes []int  `json:"shapes,omitempty"`
@@ -75,9 +75,9 @@ type refinedStepEntry struct {
 	Bottlenecks []qualify.BottleneckKind  `json:"bottlenecks,omitempty"`
 	Actions     []string                  `json:"actions,omitempty"`
 	Refined     bool                      `json:"refined"`
-	Initial     hopper.PlanKernel         `json:"initial"`
-	RefinedStep hopper.PlanKernel         `json:"refined_step"`
-	Variant     *hopper.Variant           `json:"variant,omitempty"`
+	Initial     cudalower.PlanKernel      `json:"initial"`
+	RefinedStep cudalower.PlanKernel      `json:"refined_step"`
+	Variant     *cudalower.Variant        `json:"variant,omitempty"`
 }
 
 type refinedSummary struct {
@@ -165,13 +165,13 @@ func writeWithOptions(opts variantOptions) error {
 	if err != nil {
 		return err
 	}
-	var cfg hopper.CostConfig
+	var cfg cudalower.CostConfig
 	if opts.rankDevice != "" {
 		dev, err := resolveRankDevice(opts.rankDevice)
 		if err != nil {
 			return err
 		}
-		cfg = hopper.CostConfig{Device: dev}
+		cfg = cudalower.CostConfig{Device: dev}
 	}
 
 	var refSummary *refinedSummary
@@ -189,7 +189,7 @@ func writeWithOptions(opts variantOptions) error {
 			return fmt.Errorf("%s: ptxas error: %s", opts.ptxasFile, rep.Errors[0])
 		}
 
-		var refinedVariants []hopper.Variant
+		var refinedVariants []cudalower.Variant
 		if opts.ptxasRefine {
 			refSummary, refinedVariants, err = refineSpecFromPTXAS(s, *rep, opts.ptxasFile, cfg.Device)
 			if err != nil {
@@ -225,7 +225,7 @@ func writeWithOptions(opts variantOptions) error {
 		}
 	}
 
-	if err := hopper.WriteVariants(opts.dir, vs); err != nil {
+	if err := cudalower.WriteVariants(opts.dir, vs); err != nil {
 		return err
 	}
 	if refSummary != nil {
@@ -260,9 +260,9 @@ func writeWithOptions(opts variantOptions) error {
 		}
 	}
 
-	byName := make(map[string]hopper.Variant, len(vs))
+	byName := make(map[string]cudalower.Variant, len(vs))
 	var keyOrder []string
-	byKey := make(map[string][]hopper.Variant)
+	byKey := make(map[string][]cudalower.Variant)
 	for _, v := range vs {
 		byName[v.Name] = v
 		if _, seen := byKey[v.Key]; !seen {
@@ -279,7 +279,7 @@ func writeWithOptions(opts variantOptions) error {
 			if gvs[0].Op == "paged_attention" {
 				shapes = []int{1, 8, 32}
 			}
-			winners := make(map[int]hopper.Variant, len(shapes))
+			winners := make(map[int]cudalower.Variant, len(shapes))
 			winNames := make(map[int]string, len(shapes))
 			for _, sh := range shapes {
 				rk := qualify.RankHopperVariants(gvs, qualify.TuningShape{M: sh, Batch: sh, MaxKeys: 80000}, cfg)
@@ -320,7 +320,7 @@ func writeWithOptions(opts variantOptions) error {
 	for _, d := range s.Dispatch {
 		if len(d.Routes) == 0 && len(d.Shapes) > 0 && opts.rankDevice != "" && len(keyOrder) > 0 {
 			gvs := byKey[keyOrder[0]]
-			winners := make(map[int]hopper.Variant, len(d.Shapes))
+			winners := make(map[int]cudalower.Variant, len(d.Shapes))
 			for _, sh := range d.Shapes {
 				m := max(sh, 1)
 				rk := qualify.RankHopperVariants(gvs, qualify.TuningShape{M: m, Batch: m, MaxKeys: 80000}, cfg)
@@ -335,7 +335,7 @@ func writeWithOptions(opts variantOptions) error {
 			}
 			continue
 		}
-		var routes []hopper.Route
+		var routes []cudalower.Route
 		for _, r := range d.Routes {
 			v, ok := byName[r.Variant]
 			if !ok && opts.rankDevice != "" {
@@ -344,9 +344,9 @@ func writeWithOptions(opts variantOptions) error {
 			if !ok {
 				return fmt.Errorf("dispatch %s: no variant %q", d.Name, r.Variant)
 			}
-			routes = append(routes, hopper.Route{Max: r.Max, Variant: v})
+			routes = append(routes, cudalower.Route{Max: r.Max, Variant: v})
 		}
-		src, err := hopper.Dispatcher(d.Name, routes)
+		src, err := cudalower.Dispatcher(d.Name, routes)
 		if err != nil {
 			return err
 		}
@@ -357,29 +357,29 @@ func writeWithOptions(opts variantOptions) error {
 	return nil
 }
 
-func refineSpecFromPTXAS(s spec, rep ptxasinfo.Report, ptxasFile, device string) (*refinedSummary, []hopper.Variant, error) {
+func refineSpecFromPTXAS(s spec, rep ptxasinfo.Report, ptxasFile, device string) (*refinedSummary, []cudalower.Variant, error) {
 	deviceSMs := 132
 	if device != "" {
-		if normed, err := (hopper.CostConfig{Device: device}).Norm(); err == nil && normed.SMs > 0 {
+		if normed, err := (cudalower.CostConfig{Device: device}).Norm(); err == nil && normed.SMs > 0 {
 			deviceSMs = normed.SMs
 		}
 	}
 	allFns := rep.Functions()
 	usedFns := make([]bool, len(allFns))
 
-	var steps []hopper.PlanKernel
+	var steps []cudalower.PlanKernel
 	var names, ops []string
 	for _, g := range s.SkinnyGEMM {
 		cp := g
 		m := max(cp.MaxM, 1)
-		steps = append(steps, hopper.PlanKernel{GEMM: &cp, M: m})
+		steps = append(steps, cudalower.PlanKernel{GEMM: &cp, M: m})
 		names = append(names, cp.Name)
 		ops = append(ops, "skinny_gemm")
 	}
 	for _, t := range s.TileGEMM {
 		cp := t
 		m := max(cp.BM, 128)
-		steps = append(steps, hopper.PlanKernel{Tile: &cp, M: m})
+		steps = append(steps, cudalower.PlanKernel{Tile: &cp, M: m})
 		names = append(names, cp.Name)
 		ops = append(ops, "tile_gemm")
 	}
@@ -389,7 +389,7 @@ func refineSpecFromPTXAS(s spec, rep ptxasinfo.Report, ptxasFile, device string)
 		if maxKeys <= 0 {
 			maxKeys = 1024
 		}
-		steps = append(steps, hopper.PlanKernel{Attention: &cp, Batch: 1, MaxKeys: maxKeys})
+		steps = append(steps, cudalower.PlanKernel{Attention: &cp, Batch: 1, MaxKeys: maxKeys})
 		names = append(names, cp.Name)
 		ops = append(ops, "paged_attention")
 	}
@@ -400,7 +400,7 @@ func refineSpecFromPTXAS(s spec, rep ptxasinfo.Report, ptxasFile, device string)
 		DeviceSMs: deviceSMs,
 		Steps:     make([]refinedStepEntry, 0, len(steps)),
 	}
-	var refinedVars []hopper.Variant
+	var refinedVars []cudalower.Variant
 
 	for i, step := range steps {
 		name := names[i]
@@ -416,7 +416,7 @@ func refineSpecFromPTXAS(s spec, rep ptxasinfo.Report, ptxasFile, device string)
 		bns := qualify.ClassifyBottlenecks(obs)
 		refStep, actions := qualify.RefineStep(step, obs)
 		if slices.Contains(bns, qualify.BottleneckWGMMASerial) && len(actions) == 0 {
-			if refStep.Tile != nil && refStep.Tile.WGMMA && refStep.Tile.Weight != hopper.WeightE4M3 {
+			if refStep.Tile != nil && refStep.Tile.WGMMA && refStep.Tile.Weight != cudalower.WeightE4M3 {
 				cand := *refStep.Tile
 				cand.WGMMA = false
 				cand.WarpSpecialized = false
@@ -429,7 +429,7 @@ func refineSpecFromPTXAS(s spec, rep ptxasinfo.Report, ptxasFile, device string)
 			}
 		}
 
-		var hvPtr *hopper.Variant
+		var hvPtr *cudalower.Variant
 		if hv, err := variantFromStep(refStep); err == nil {
 			hvPtr = &hv
 			if len(actions) > 0 {
@@ -471,7 +471,7 @@ func matchStepPTXASFunction(rep ptxasinfo.Report, name string, idx int, allFns [
 	return ptxasinfo.Function{Name: name, Entry: true}
 }
 
-func computeStepGridBlocks(k hopper.PlanKernel) int {
+func computeStepGridBlocks(k cudalower.PlanKernel) int {
 	switch {
 	case k.Tile != nil:
 		t := *k.Tile
@@ -502,7 +502,7 @@ func computeStepGridBlocks(k hopper.PlanKernel) int {
 	return 1
 }
 
-func variantFromStep(k hopper.PlanKernel) (hopper.Variant, error) {
+func variantFromStep(k cudalower.PlanKernel) (cudalower.Variant, error) {
 	switch {
 	case k.GEMM != nil:
 		return k.GEMM.Variant()
@@ -511,7 +511,7 @@ func variantFromStep(k hopper.PlanKernel) (hopper.Variant, error) {
 	case k.Attention != nil:
 		return k.Attention.Variant()
 	default:
-		return hopper.Variant{}, fmt.Errorf("unsupported step kind")
+		return cudalower.Variant{}, fmt.Errorf("unsupported step kind")
 	}
 }
 
@@ -534,24 +534,24 @@ func resolveRankDevice(dev string) (string, error) {
 	return "", fmt.Errorf("unknown rank device %q", dev)
 }
 
-func bestMatchingPrefix(vs []hopper.Variant, prefix string, m int, cfg hopper.CostConfig) (hopper.Variant, bool) {
-	var cands []hopper.Variant
+func bestMatchingPrefix(vs []cudalower.Variant, prefix string, m int, cfg cudalower.CostConfig) (cudalower.Variant, bool) {
+	var cands []cudalower.Variant
 	for _, v := range vs {
 		if v.Name == prefix || strings.HasPrefix(v.Name, prefix+"_") {
 			cands = append(cands, v)
 		}
 	}
 	if len(cands) == 0 {
-		return hopper.Variant{}, false
+		return cudalower.Variant{}, false
 	}
 	rk := qualify.RankHopperVariants(cands, qualify.TuningShape{M: m, Batch: m, MaxKeys: 80000}, cfg)
 	return rk[0].Variant, true
 }
 
-func variantsWithBases(s spec, sweep bool) ([]hopper.Variant, map[string]string, error) {
-	var vs []hopper.Variant
+func variantsWithBases(s spec, sweep bool) ([]cudalower.Variant, map[string]string, error) {
+	var vs []cudalower.Variant
 	baseByKey := make(map[string]string)
-	add := func(baseName string, more []hopper.Variant, err error) error {
+	add := func(baseName string, more []cudalower.Variant, err error) error {
 		if err != nil {
 			return err
 		}
@@ -563,11 +563,11 @@ func variantsWithBases(s spec, sweep bool) ([]hopper.Variant, map[string]string,
 		vs = append(vs, more...)
 		return nil
 	}
-	one := func(v hopper.Variant, err error) ([]hopper.Variant, error) { return []hopper.Variant{v}, err }
+	one := func(v cudalower.Variant, err error) ([]cudalower.Variant, error) { return []cudalower.Variant{v}, err }
 	for _, g := range s.SkinnyGEMM {
-		f := func() ([]hopper.Variant, error) { return one(g.Variant()) }
+		f := func() ([]cudalower.Variant, error) { return one(g.Variant()) }
 		if sweep {
-			f = func() ([]hopper.Variant, error) { return hopper.SweepSkinnyGEMM(g) }
+			f = func() ([]cudalower.Variant, error) { return cudalower.SweepSkinnyGEMM(g) }
 		}
 		more, err := f()
 		if err := add(g.Name, more, err); err != nil {
@@ -575,9 +575,9 @@ func variantsWithBases(s spec, sweep bool) ([]hopper.Variant, map[string]string,
 		}
 	}
 	for _, g := range s.TileGEMM {
-		f := func() ([]hopper.Variant, error) { return one(g.Variant()) }
+		f := func() ([]cudalower.Variant, error) { return one(g.Variant()) }
 		if sweep {
-			f = func() ([]hopper.Variant, error) { return hopper.SweepTileGEMM(g) }
+			f = func() ([]cudalower.Variant, error) { return cudalower.SweepTileGEMM(g) }
 		}
 		more, err := f()
 		if err := add(g.Name, more, err); err != nil {
@@ -585,9 +585,9 @@ func variantsWithBases(s spec, sweep bool) ([]hopper.Variant, map[string]string,
 		}
 	}
 	for _, a := range s.PagedAttention {
-		f := func() ([]hopper.Variant, error) { return one(a.Variant()) }
+		f := func() ([]cudalower.Variant, error) { return one(a.Variant()) }
 		if sweep {
-			f = func() ([]hopper.Variant, error) { return hopper.SweepPagedAttention(a) }
+			f = func() ([]cudalower.Variant, error) { return cudalower.SweepPagedAttention(a) }
 		}
 		more, err := f()
 		if err := add(a.Name, more, err); err != nil {

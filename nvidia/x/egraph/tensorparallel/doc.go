@@ -1,6 +1,6 @@
 // Package tensorparallel shards a dense LLaMA decoder layer over TP ranks
 // the way Megatron-LM does and builds each rank's kernels with the e-graph
-// generator in [github.com/tmc/lib/nvidia/x/egraph/hopper].
+// generator in [github.com/tmc/lib/nvidia/x/egraph/cudalower].
 //
 // [Shard] splits a [Layer] into per-rank plans and two all-reduces:
 //
@@ -18,7 +18,7 @@
 // the collective runtime ([egraph.CollectiveSchedule]) validates.
 //
 // With [FuseReduceAdd] or [FuseMultimem] the row-parallel GEMMs write their
-// partials with [hopper.StoreReduceAdd] or [hopper.StoreMultimemReduceAdd]
+// partials with [cudalower.StoreReduceAdd] or [cudalower.StoreMultimemReduceAdd]
 // into one output that the caller zeroes before the layer, fusing the
 // all-reduce into the GEMM epilogue. The caller must still order every
 // rank's reads after every rank's adds (a stream barrier, or an NVLink

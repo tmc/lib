@@ -16,7 +16,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudakv"
 	"github.com/tmc/lib/nvidia/x/cudalaunch"
 	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
@@ -29,9 +29,9 @@ type egraphLaunch struct {
 	smem        uint32
 	args        []any
 	epoch       int
-	pos         []egraphPosArg     // arguments that follow the position
-	kern        *hopper.PlanKernel // the plan kernel, for row-count changes
-	plan        *hopper.Plan       // the plan l runs a kernel of, or nil
+	pos         []egraphPosArg        // arguments that follow the position
+	kern        *cudalower.PlanKernel // the plan kernel, for row-count changes
+	plan        *cudalower.Plan       // the plan l runs a kernel of, or nil
 }
 
 // withRows returns l over the first n rows of its plan's M: a tile, tcgen05
@@ -93,17 +93,17 @@ func setPos(args, base []any, pa []egraphPosArg, pos int) {
 // kernels read, and their intermediates.
 //
 // With mega set, each decode plan runs as one persistent
-// [hopper.Megakernel] launch whose stages wait on ready counters instead
+// [cudalower.Megakernel] launch whose stages wait on ready counters instead
 // of on the stream.
 type egraphDecoder struct {
 	plans *egraphPlans
-	megas map[*hopper.Plan]hopper.Megakernel
+	megas map[*cudalower.Plan]cudalower.Megakernel
 	mod   driver.Module
 	fns   map[string]driver.Function // kernel name -> function
 	// pdl holds the functions that wait for their predecessor grid at
-	// entry ([hopper.AddPDLEntry]), which may launch programmatically.
+	// entry ([cudalower.AddPDLEntry]), which may launch programmatically.
 	pdl         map[driver.Function]bool
-	ready       map[*hopper.Plan]cudamem.Slice[uint64]
+	ready       map[*cudalower.Plan]cudamem.Slice[uint64]
 	epoch       uint32
 	deviceEpoch bool
 
@@ -145,20 +145,20 @@ type egraphDecoder struct {
 	mmaWS  cudamem.Slice[float32]
 	mmaOff map[string]int
 
-	// tmaps are the tensor maps of the tcgen05 gemms ([hopper.UMMAGEMM]),
+	// tmaps are the tensor maps of the tcgen05 gemms ([cudalower.UMMAGEMM]),
 	// encoded by encode (nil means [encodeTensorMap]) once per buffer and
 	// shape when the launches are bound. Each launch passes its maps by
 	// pointer, so cuLaunchKernel copies them into the parameter space.
 	tmaps  map[egraphTensorMap]*driver.TensorMap
-	encode func(hopper.TensorMap2D, driver.DevicePtr) (*driver.TensorMap, error)
+	encode func(cudalower.TensorMap2D, driver.DevicePtr) (*driver.TensorMap, error)
 
 	ik *egraphIKET // with -egraph-iket
 }
 
 // An egraphTensorMap is a tensor map's shape and the buffer it covers.
 type egraphTensorMap struct {
-	hopper.TensorMap2D // Operand zero
-	base               driver.DevicePtr
+	cudalower.TensorMap2D // Operand zero
+	base                  driver.DevicePtr
 }
 
 // egraphBuffers are the device buffers the decode step's launches read and
@@ -228,10 +228,10 @@ func newEgraphDecoder(dev *cuda.Device, cfg *ModelConfig, gpuW *GPUModelWeights,
 	}
 	eg = &egraphDecoder{
 		plans:       plans,
-		megas:       make(map[*hopper.Plan]hopper.Megakernel),
+		megas:       make(map[*cudalower.Plan]cudalower.Megakernel),
 		fns:         make(map[string]driver.Function),
 		pdl:         make(map[driver.Function]bool),
-		ready:       make(map[*hopper.Plan]cudamem.Slice[uint64]),
+		ready:       make(map[*cudalower.Plan]cudamem.Slice[uint64]),
 		deviceEpoch: opt.Mega,
 		temps32:     make(map[string]cudamem.Slice[float32]),
 		temps16:     make(map[string]cudamem.Slice[uint16]),
@@ -252,7 +252,7 @@ func newEgraphDecoder(dev *cuda.Device, cfg *ModelConfig, gpuW *GPUModelWeights,
 		}
 	}()
 	if opt.TempBytes > 0 {
-		if _, err := hopper.PlanArena(eg.planList(), opt.TempBytes, !opt.Mega); err != nil {
+		if _, err := cudalower.PlanArena(eg.planList(), opt.TempBytes, !opt.Mega); err != nil {
 			return nil, fmt.Errorf("plan temporary arena: %w", err)
 		}
 	}
@@ -319,22 +319,22 @@ func newEgraphDecoder(dev *cuda.Device, cfg *ModelConfig, gpuW *GPUModelWeights,
 				n *= d
 			}
 			switch t.DType {
-			case hopper.F32:
+			case cudalower.F32:
 				if eg.temps32[t.Name], err = cudamem.Alloc[float32](dev, n); err != nil {
 					return nil, fmt.Errorf("alloc %s: %w", t.Name, err)
 				}
 				eg.tempPtr[t.Name] = eg.temps32[t.Name].Ptr()
-			case hopper.BF16:
+			case cudalower.BF16:
 				if eg.temps16[t.Name], err = cudamem.Alloc[uint16](dev, n); err != nil {
 					return nil, fmt.Errorf("alloc %s: %w", t.Name, err)
 				}
 				eg.tempPtr[t.Name] = eg.temps16[t.Name].Ptr()
-			case hopper.U8:
+			case cudalower.U8:
 				if eg.temps8[t.Name], err = cudamem.Alloc[uint8](dev, n); err != nil {
 					return nil, fmt.Errorf("alloc %s: %w", t.Name, err)
 				}
 				eg.tempPtr[t.Name] = eg.temps8[t.Name].Ptr()
-			case hopper.I32:
+			case cudalower.I32:
 				if eg.tempsI32[t.Name], err = cudamem.Alloc[int32](dev, n); err != nil {
 					return nil, fmt.Errorf("alloc %s: %w", t.Name, err)
 				}
@@ -479,7 +479,7 @@ func newEgraphDecoder(dev *cuda.Device, cfg *ModelConfig, gpuW *GPUModelWeights,
 			return nil, fmt.Errorf("alloc prefill attention: %w", err)
 		}
 		n := 0
-		for _, p := range []*hopper.Plan{pl.narrowIn, pl.narrowPost} {
+		for _, p := range []*cudalower.Plan{pl.narrowIn, pl.narrowPost} {
 			for _, k := range p.Kernels {
 				if k.MMA != nil && k.MMA.WorkspaceBytes() > 0 {
 					eg.mmaOff[k.MMA.Name] = n
@@ -708,12 +708,12 @@ func (eg *egraphDecoder) bindDecode(cfg *ModelConfig, b egraphBuffers) error {
 
 // egraphTailCounters returns the names of p's gemm-tail counters, the
 // temporaries that must be zero before p's first launch. A skinny gemm
-// with a fused Tail ([hopper.SkinnyGEMM.Tail]) takes tail_count as its last
+// with a fused Tail ([cudalower.SkinnyGEMM.Tail]) takes tail_count as its last
 // parameter: an int32 that the block finishing last uses to elect itself
 // to run the tail, and that the kernel leaves zero. Any other temporary,
 // int32 or not, is written before it is read and needs no initial value.
-func egraphTailCounters(p *hopper.Plan) (map[string]bool, error) {
-	temps := make(map[string]hopper.Tensor, len(p.Temps))
+func egraphTailCounters(p *cudalower.Plan) (map[string]bool, error) {
+	temps := make(map[string]cudalower.Tensor, len(p.Temps))
 	for _, t := range p.Temps {
 		temps[t.Name] = t
 	}
@@ -723,7 +723,7 @@ func egraphTailCounters(p *hopper.Plan) (map[string]bool, error) {
 			continue
 		}
 		name := k.Args[len(k.Args)-1]
-		if t, ok := temps[name]; !ok || t.DType != hopper.I32 {
+		if t, ok := temps[name]; !ok || t.DType != cudalower.I32 {
 			return nil, fmt.Errorf("%s: gemm %s: tail counter %s is not an int32 temporary", p.Name, k.GEMM.Name, name)
 		}
 		counters[name] = true
@@ -759,15 +759,15 @@ func (eg *egraphDecoder) positionArgs(fn driver.Function) (kind string, pa []egr
 
 // decodePlans returns the decode step's plans, which -egraph-mega runs as
 // megakernels.
-func (eg *egraphDecoder) decodePlans() []*hopper.Plan {
-	ps := []*hopper.Plan{eg.plans.norm, eg.plans.attnIn, eg.plans.post}
+func (eg *egraphDecoder) decodePlans() []*cudalower.Plan {
+	ps := []*cudalower.Plan{eg.plans.norm, eg.plans.attnIn, eg.plans.post}
 	if eg.plans.cross != nil {
 		ps = append(ps, eg.plans.cross)
 	}
 	return append(ps, eg.plans.head)
 }
 
-func (eg *egraphDecoder) planList() []*hopper.Plan {
+func (eg *egraphDecoder) planList() []*cudalower.Plan {
 	ps := eg.decodePlans()
 	if pf := eg.plans.pf; pf != nil {
 		ps = append(ps, pf.attnIn, pf.post, pf.narrowIn, pf.narrowPost)
@@ -776,7 +776,7 @@ func (eg *egraphDecoder) planList() []*hopper.Plan {
 }
 
 // kernelName returns the NVRTC name expression for k.
-func kernelName(k hopper.PlanKernel) (string, error) {
+func kernelName(k cudalower.PlanKernel) (string, error) {
 	switch {
 	case k.GEMM != nil:
 		return fmt.Sprintf("%s<%d>", k.GEMM.Name, k.M), nil
@@ -798,16 +798,16 @@ func kernelName(k hopper.PlanKernel) (string, error) {
 // the plans they run, and the name expressions of its kernels. It needs no
 // device.
 func (eg *egraphDecoder) source() (string, []string, error) {
-	var scopes map[string]hopper.IKETScope
+	var scopes map[string]cudalower.IKETScope
 	var src strings.Builder
-	src.WriteString(hopper.Prelude)
-	src.WriteString(hopper.PDLHelpers())
+	src.WriteString(cudalower.Prelude)
+	src.WriteString(cudalower.PDLHelpers())
 	if eg.ik != nil {
 		var err error
 		if scopes, err = eg.ik.assign(eg); err != nil {
 			return "", nil, err
 		}
-		src.WriteString(hopper.IKETScopePrelude(len(scopes)))
+		src.WriteString(cudalower.IKETScopePrelude(len(scopes)))
 		src.WriteString(egraphIKETStampCUDA)
 	}
 	var names []string
@@ -892,7 +892,7 @@ func (eg *egraphDecoder) source() (string, []string, error) {
 		return src.String(), names, nil
 	}
 	names = append(names, egraphIKETStampName, egraphIKETTicksName)
-	cu, _, err := hopper.AddIKETScope(src.String(), scopes)
+	cu, _, err := cudalower.AddIKETScope(src.String(), scopes)
 	if err != nil {
 		return "", nil, err
 	}
@@ -909,7 +909,7 @@ func (eg *egraphDecoder) compile(dev *cuda.Device, pdl bool) error {
 	waits := make(map[string]bool)
 	if pdl {
 		var rewritten []string
-		if cu, rewritten, err = hopper.AddPDLEntry(cu); err != nil {
+		if cu, rewritten, err = cudalower.AddPDLEntry(cu); err != nil {
 			return err
 		}
 		for _, name := range rewritten {
@@ -961,7 +961,7 @@ func (eg *egraphDecoder) programmatic(fn driver.Function) bool {
 
 // bind resolves p's launches against bufs (inputs and output) and eg's
 // temporaries.
-func (eg *egraphDecoder) bind(p *hopper.Plan, bufs map[string]driver.DevicePtr) ([]egraphLaunch, error) {
+func (eg *egraphDecoder) bind(p *cudalower.Plan, bufs map[string]driver.DevicePtr) ([]egraphLaunch, error) {
 	lookup := func(kernel, name string) (driver.DevicePtr, error) {
 		ptr, ok := bufs[name]
 		if !ok {
@@ -981,7 +981,7 @@ func (eg *egraphDecoder) bind(p *hopper.Plan, bufs map[string]driver.DevicePtr) 
 			block: [3]uint32{uint32(block[0]), uint32(block[1]), uint32(block[2])},
 			smem:  uint32(m.SharedBytes()),
 		}
-		for _, t := range append(append(append([]hopper.Tensor(nil), m.Inputs...), m.Temps...), m.Output) {
+		for _, t := range append(append(append([]cudalower.Tensor(nil), m.Inputs...), m.Temps...), m.Output) {
 			ptr, err := lookup(m.Name, t.Name)
 			if err != nil {
 				return nil, err
@@ -1080,7 +1080,7 @@ func (eg *egraphDecoder) bind(p *hopper.Plan, bufs map[string]driver.DevicePtr) 
 }
 
 // tensorMap returns the tensor map tm over base, encoding it on first use.
-func (eg *egraphDecoder) tensorMap(tm hopper.TensorMap2D, base driver.DevicePtr) (*driver.TensorMap, error) {
+func (eg *egraphDecoder) tensorMap(tm cudalower.TensorMap2D, base driver.DevicePtr) (*driver.TensorMap, error) {
 	tm.Operand = 0
 	key := egraphTensorMap{tm, base}
 	if m, ok := eg.tmaps[key]; ok {
@@ -1102,8 +1102,8 @@ func (eg *egraphDecoder) tensorMap(tm hopper.TensorMap2D, base driver.DevicePtr)
 }
 
 // encodeTensorMap encodes tm over base with cuTensorMapEncodeTiled, as
-// [hopper.UMMAGEMM]'s launcher does.
-func encodeTensorMap(tm hopper.TensorMap2D, base driver.DevicePtr) (*driver.TensorMap, error) {
+// [cudalower.UMMAGEMM]'s launcher does.
+func encodeTensorMap(tm cudalower.TensorMap2D, base driver.DevicePtr) (*driver.TensorMap, error) {
 	dt := driver.TensorMapDataTypeUint8
 	if tm.ElemBytes == 2 {
 		dt = driver.TensorMapDataTypeBfloat16
@@ -1130,7 +1130,7 @@ func checkEgraphTarget(dev string, p cudadevicetable.Profile) error {
 	if p.Target == dev {
 		return nil
 	}
-	if hopper.UMMATarget(p.Target) && !hopper.UMMATarget(dev) {
+	if cudalower.UMMATarget(p.Target) && !cudalower.UMMATarget(dev) {
 		return fmt.Errorf("e-graph target %s (%s) lowers its gemms to tcgen05, which this %s device lacks; use -egraph-emit to compile for it", p.Target, p.Product, dev)
 	}
 	return fmt.Errorf("e-graph target %s (%s) is not this device's %s", p.Target, p.Product, dev)

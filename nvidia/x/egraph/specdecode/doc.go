@@ -7,7 +7,7 @@
 //     against target tokens on the device and sets a CUDA graph conditional
 //     handle to continue or terminate the decode loop without CPU round-trips.
 //   - [DraftTreeTopology] and [BuildDraftTreeTopology] validate a draft token
-//     tree and compute the ancestor masks for [hopper.MTPPagedAttention].
+//     tree and compute the ancestor masks for [cudalower.MTPPagedAttention].
 //   - [AcceptDraftTreeGreedy] and [AcceptDraftTreeSampled] verify draft trees
 //     under greedy decoding and multi-candidate speculative sampling
 //     (SpecInfer), using [Philox4x32] for reproducible device-matching draws.

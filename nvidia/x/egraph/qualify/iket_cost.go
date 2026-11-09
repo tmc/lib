@@ -10,7 +10,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
 	"github.com/tmc/lib/nvidia/x/egraph"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 const iketSpanTimerPrelude = `
@@ -42,16 +42,16 @@ func IKETStageRegionName(stageIdx int, stageName string) string {
 	return name
 }
 
-// InstrumentMegakernelWithIKET instruments a persistent [hopper.Megakernel]
-// using [hopper.Megakernel.TracedCUDA], [hopper.Megakernel.IKETNames], and
-// [hopper.Megakernel.IKETDAG] so each stage device function is wrapped in
+// InstrumentMegakernelWithIKET instruments a persistent [cudalower.Megakernel]
+// using [cudalower.Megakernel.TracedCUDA], [cudalower.Megakernel.IKETNames], and
+// [cudalower.Megakernel.IKETDAG] so each stage device function is wrapped in
 // [iket.Header] probes (iket_warp_begin, iket_range_push/pop, iket_warp_end)
 // and compiles out cleanly under -DCUDAPROFILE_DISABLE.
 //
 // When plantedSlowStage >= 0 and plantedDelayNs > 0, stage plantedSlowStage
 // includes a deterministic timer spin of plantedDelayNs nanoseconds inside its
 // traced stage function before iket_range_pop.
-func InstrumentMegakernelWithIKET(m hopper.Megakernel, plantedSlowStage int, plantedDelayNs uint64) (src string, reg *iket.Names, dag *iket.DAG, err error) {
+func InstrumentMegakernelWithIKET(m cudalower.Megakernel, plantedSlowStage int, plantedDelayNs uint64) (src string, reg *iket.Names, dag *iket.DAG, err error) {
 	if len(m.Stages) == 0 {
 		return "", nil, nil, errors.New("qualify: megakernel has no stages")
 	}
@@ -136,7 +136,7 @@ func InstrumentMegakernelWithIKET(m hopper.Megakernel, plantedSlowStage int, pla
 	}
 	cudaSrc = cudaSrc[:len(cudaSrc)-len(oldEndSuffix)] + newEndSuffix
 
-	fullSrc := hopper.Prelude + "\n" + iketSpanTimerPrelude + "\n" + cudaSrc
+	fullSrc := cudalower.Prelude + "\n" + iketSpanTimerPrelude + "\n" + cudaSrc
 	return fullSrc, reg, dag, nil
 }
 
@@ -200,7 +200,7 @@ func FilterCandidatesByIKETDAG(candidates []IKETCandidateTrace, dag *iket.DAG) (
 }
 
 // IKETRegionBinding binds an in-kernel [iket.Trace] region name (and optional
-// [hopper.StageRegionEntry] provenance from [hopper.Megakernel.RegionTable]) to
+// [cudalower.StageRegionEntry] provenance from [cudalower.Megakernel.RegionTable]) to
 // its lowered e-graph [egraph.ENode], operator, schedule key, absorbed fused
 // members, tensor shape, megakernel stage, and analytical baseline latency in
 // nanoseconds.
@@ -224,11 +224,11 @@ type IKETRegionBinding struct {
 	TotalSpillBytes    int          `json:"total_spill_bytes,omitempty"`
 }
 
-// BuildMegakernelRegionBindings converts [hopper.StageRegionEntry] records
-// from [hopper.Megakernel.RegionTable] into [IKETRegionBinding] entries for
+// BuildMegakernelRegionBindings converts [cudalower.StageRegionEntry] records
+// from [cudalower.Megakernel.RegionTable] into [IKETRegionBinding] entries for
 // [CalibratedCostModel.ObserveIKETTrace]. When regions is empty,
 // mega.RegionTable() is queried directly.
-func BuildMegakernelRegionBindings(cand StructuralBeamCandidate, mega hopper.Megakernel, regions []hopper.StageRegionEntry) ([]IKETRegionBinding, error) {
+func BuildMegakernelRegionBindings(cand StructuralBeamCandidate, mega cudalower.Megakernel, regions []cudalower.StageRegionEntry) ([]IKETRegionBinding, error) {
 	if len(regions) == 0 {
 		var err error
 		regions, err = mega.RegionTable()
@@ -253,12 +253,12 @@ func BuildMegakernelRegionBindings(cand StructuralBeamCandidate, mega hopper.Meg
 		if entry.StageIndex >= 0 && entry.StageIndex < len(mega.Stages) {
 			st := mega.Stages[entry.StageIndex]
 			if cand.Plan != nil {
-				single := &hopper.Plan{
+				single := &cudalower.Plan{
 					Name:    cand.Plan.Name,
 					Inputs:  cand.Plan.Inputs,
 					Temps:   cand.Plan.Temps,
 					Output:  cand.Plan.Output,
-					Kernels: []hopper.PlanKernel{st.Kernel},
+					Kernels: []cudalower.PlanKernel{st.Kernel},
 				}
 				if est := single.EstimateNs(cand.CostConfig); est > 0 {
 					stageAnalytical = est
@@ -272,7 +272,7 @@ func BuildMegakernelRegionBindings(cand StructuralBeamCandidate, mega hopper.Meg
 				} else {
 					sched = "prefetch=false"
 				}
-				node = egraph.ENode{Op: hopper.OpGEMM, Data: sched, Children: slices.Clone(entry.MemberClasses)}
+				node = egraph.ENode{Op: cudalower.OpGEMM, Data: sched, Children: slices.Clone(entry.MemberClasses)}
 			case st.Kernel.Tile != nil:
 				op = "tile_gemm"
 				if st.Kernel.Tile.WGMMA {
@@ -280,7 +280,7 @@ func BuildMegakernelRegionBindings(cand StructuralBeamCandidate, mega hopper.Meg
 				} else {
 					sched = "wgmma=false"
 				}
-				node = egraph.ENode{Op: hopper.OpGEMM, Data: sched, Children: slices.Clone(entry.MemberClasses)}
+				node = egraph.ENode{Op: cudalower.OpGEMM, Data: sched, Children: slices.Clone(entry.MemberClasses)}
 			case st.Kernel.Row != nil:
 				op = "row_kernel"
 				node = egraph.ENode{Op: entry.ChosenENode, Children: slices.Clone(entry.MemberClasses)}
@@ -464,7 +464,7 @@ func resolveIKETBindingScheduleKeys(b IKETRegionBinding) []string {
 	}
 	for _, member := range b.FusedMembers {
 		m := strings.TrimSpace(member)
-		if m != "" && m != b.Op && m != b.Node.Op && m != hopper.OpGEMM && m != hopper.OpMap {
+		if m != "" && m != b.Op && m != b.Node.Op && m != cudalower.OpGEMM && m != cudalower.OpMap {
 			add("fused_member:" + m)
 		}
 	}

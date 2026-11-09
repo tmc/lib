@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudadtype"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/internal/cudatool"
 	"github.com/tmc/lib/nvidia/x/nvl72"
 	"github.com/tmc/lib/nvidia/x/ptxasinfo"
@@ -33,7 +33,7 @@ func consumerBlackwell(arch string) bool { return strings.HasPrefix(arch, "sm_12
 
 // tile emits g for arch. On a 99 KiB part it drops to two stages, as the
 // llama-infer plans do, when three do not fit.
-func tile(g hopper.TileGEMM, want func(string) bool) func(string) (string, int, bool, error) {
+func tile(g cudalower.TileGEMM, want func(string) bool) func(string) (string, int, bool, error) {
 	return func(arch string) (string, int, bool, error) {
 		if want != nil && !want(arch) {
 			return "", 0, false, nil
@@ -61,10 +61,10 @@ func source(f func() (string, error), want func(string) bool) func(string) (stri
 // sm_100a/sm_103a tcgen05 block-scaled GEMM, and the NVL72 multimem
 // collectives at 72 ranks.
 func kernels() []kernel {
-	bf16 := hopper.TileGEMM{Name: "doctor_tile_bf16", N: 2304, K: 8192, Weight: hopper.WeightBF16, Out: hopper.BF16}
-	moe := hopper.TileGEMM{Name: "doctor_moe_w13_nvfp4", N: 8192, K: 4096, Weight: hopper.WeightNVFP4, Out: hopper.BF16,
-		Grouped: true, Gather: true, GLU: true, Epilogue: hopper.MustLambda("(mul (silu $0) $1)")}
-	fp4 := hopper.TileGEMM{Name: "doctor_tile_fp4_mma", N: 2304, K: 8192, Weight: hopper.WeightNVFP4, Out: hopper.BF16, BlackwellFP4: true}
+	bf16 := cudalower.TileGEMM{Name: "doctor_tile_bf16", N: 2304, K: 8192, Weight: cudalower.WeightBF16, Out: cudalower.BF16}
+	moe := cudalower.TileGEMM{Name: "doctor_moe_w13_nvfp4", N: 8192, K: 4096, Weight: cudalower.WeightNVFP4, Out: cudalower.BF16,
+		Grouped: true, Gather: true, GLU: true, Epilogue: cudalower.MustLambda("(mul (silu $0) $1)")}
+	fp4 := cudalower.TileGEMM{Name: "doctor_tile_fp4_mma", N: 2304, K: 8192, Weight: cudalower.WeightNVFP4, Out: cudalower.BF16, BlackwellFP4: true}
 	ar := nvl72.AllReduceResidualRMSNorm{Name: "doctor_allreduce_rmsnorm", Cols: 8192, Ranks: 72, DType: cudadtype.BF16}
 	combine := nvl72.NVLinkMoECombine{Name: "doctor_moe_combine", Cols: 8192, TopK: 8, Ranks: 72, DType: cudadtype.BF16}
 	return []kernel{

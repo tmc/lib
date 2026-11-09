@@ -10,35 +10,35 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // Canonical fleet GPU architectures supported by [FleetThroughputSurrogate].
-var supportedFleetArchs = map[hopper.Arch]int{
-	hopper.TargetSM90A:  0,
-	hopper.TargetSM100A: 1,
-	hopper.TargetSM120A: 2,
-	hopper.TargetSM121A: 3,
-	hopper.TargetSM107A: 4,
-	hopper.TargetSM103A: 1,
-	hopper.TargetSM107F: 4,
+var supportedFleetArchs = map[cudalower.Arch]int{
+	cudalower.TargetSM90A:  0,
+	cudalower.TargetSM100A: 1,
+	cudalower.TargetSM120A: 2,
+	cudalower.TargetSM121A: 3,
+	cudalower.TargetSM107A: 4,
+	cudalower.TargetSM103A: 1,
+	cudalower.TargetSM107F: 4,
 }
 
 // FleetTelemetrySample captures the static PTXAS resource footprint, runtime
 // CUPTI stall ratios, and held-out speedup / latency of a compiled plan or
 // megakernel on a target architecture.
 type FleetTelemetrySample struct {
-	Arch                     hopper.Arch `json:"arch"`
-	BatchM                   int         `json:"batch_m"`
-	NumStages                int         `json:"num_stages"`
-	RegsPerThread            int         `json:"regs_per_thread"`
-	SharedBytes              int         `json:"shared_bytes"`
-	SpillBytes               int         `json:"spill_bytes"`
-	LongScoreboardStallRatio float64     `json:"long_scoreboard_stall_ratio"`
-	BarrierStallRatio        float64     `json:"barrier_stall_ratio"`
-	HoldoutSpeedup           float64     `json:"holdout_speedup"`
-	ObservedLatencyUs        float64     `json:"observed_latency_us,omitempty"`
-	SourceSHA256             [32]byte    `json:"source_sha256,omitempty"`
+	Arch                     cudalower.Arch `json:"arch"`
+	BatchM                   int            `json:"batch_m"`
+	NumStages                int            `json:"num_stages"`
+	RegsPerThread            int            `json:"regs_per_thread"`
+	SharedBytes              int            `json:"shared_bytes"`
+	SpillBytes               int            `json:"spill_bytes"`
+	LongScoreboardStallRatio float64        `json:"long_scoreboard_stall_ratio"`
+	BarrierStallRatio        float64        `json:"barrier_stall_ratio"`
+	HoldoutSpeedup           float64        `json:"holdout_speedup"`
+	ObservedLatencyUs        float64        `json:"observed_latency_us,omitempty"`
+	SourceSHA256             [32]byte       `json:"source_sha256,omitempty"`
 }
 
 // Validate checks that s has a supported architecture and well-formed feature
@@ -83,23 +83,23 @@ type PGOCacheEntry struct {
 	HoldoutSpeedup float64              `json:"holdout_speedup"`
 }
 
-func normalizeFleetArch(arch hopper.Arch) hopper.Arch {
+func normalizeFleetArch(arch cudalower.Arch) cudalower.Arch {
 	a := strings.ToLower(strings.TrimSpace(arch))
 	switch a {
 	case "sm_90", "sm_90a":
-		return hopper.TargetSM90A
+		return cudalower.TargetSM90A
 	case "sm_100", "sm_100a":
-		return hopper.TargetSM100A
+		return cudalower.TargetSM100A
 	case "sm_103", "sm_103a":
-		return hopper.TargetSM103A
+		return cudalower.TargetSM103A
 	case "sm_107", "sm_107a":
-		return hopper.TargetSM107A
+		return cudalower.TargetSM107A
 	case "sm_107f":
-		return hopper.TargetSM107F
+		return cudalower.TargetSM107F
 	case "sm_120", "sm_120a":
-		return hopper.TargetSM120A
+		return cudalower.TargetSM120A
 	case "sm_121", "sm_121a":
-		return hopper.TargetSM121A
+		return cudalower.TargetSM121A
 	default:
 		return a
 	}
@@ -435,9 +435,9 @@ func (s *FleetThroughputSurrogate) PredictLatencyUs(sample FleetTelemetrySample,
 
 // ExtractPlanTelemetryFeatures derives a static [FleetTelemetrySample] feature
 // vector `(Arch, BatchM, NumStages, RegsPerThread, SharedBytes, SpillBytes,
-// LongScoreboardStallRatio, BarrierStallRatio)` from a candidate [hopper.Plan]
+// LongScoreboardStallRatio, BarrierStallRatio)` from a candidate [cudalower.Plan]
 // targeting arch.
-func ExtractPlanTelemetryFeatures(arch hopper.Arch, p *hopper.Plan) (FleetTelemetrySample, error) {
+func ExtractPlanTelemetryFeatures(arch cudalower.Arch, p *cudalower.Plan) (FleetTelemetrySample, error) {
 	normArch := normalizeFleetArch(arch)
 	if _, ok := supportedFleetArchs[normArch]; !ok {
 		return FleetTelemetrySample{}, fmt.Errorf("extract plan telemetry features: unsupported arch %q", arch)
@@ -446,7 +446,7 @@ func ExtractPlanTelemetryFeatures(arch hopper.Arch, p *hopper.Plan) (FleetTeleme
 		return FleetTelemetrySample{}, errors.New("extract plan telemetry features: empty plan")
 	}
 
-	dispatchPlan, _ := hopper.SelectArchDispatchPlan(normArch, nil)
+	dispatchPlan, _ := cudalower.SelectArchDispatchPlan(normArch, nil)
 	maxRegsBudget := dispatchPlan.ConsumerMaxRegs
 	if maxRegsBudget <= 0 {
 		maxRegsBudget = 192
@@ -594,8 +594,8 @@ func ExtractPlanTelemetryFeatures(arch hopper.Arch, p *hopper.Plan) (FleetTeleme
 // hardware benchmarks, returning the candidate indices sorted from highest
 // predicted speedup to lowest along with their predicted speedup scores.
 func (s *FleetThroughputSurrogate) RankCandidatesZeroShot(
-	arch hopper.Arch,
-	candidates []*hopper.Plan,
+	arch cudalower.Arch,
+	candidates []*cudalower.Plan,
 ) ([]int, []float64, error) {
 	if s == nil {
 		return nil, nil, errors.New("rank candidates zero-shot: nil surrogate")

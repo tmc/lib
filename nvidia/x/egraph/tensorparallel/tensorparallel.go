@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/egraph"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // A Layer is the shape of one dense LLaMA decoder layer over Rows token
@@ -24,8 +24,8 @@ type Layer struct {
 
 	// QKVOut is the dtype of the QKV projection output, and AttnDType the
 	// dtype of the attention output the o_proj reads. Zero means F32.
-	QKVOut    hopper.DType
-	AttnDType hopper.DType
+	QKVOut    cudalower.DType
+	AttnDType cudalower.DType
 }
 
 func (l Layer) norm() (Layer, error) {
@@ -33,10 +33,10 @@ func (l Layer) norm() (Layer, error) {
 		l.Rows = 1
 	}
 	if l.QKVOut == 0 {
-		l.QKVOut = hopper.F32
+		l.QKVOut = cudalower.F32
 	}
 	if l.AttnDType == 0 {
-		l.AttnDType = hopper.F32
+		l.AttnDType = cudalower.F32
 	}
 	if l.Hidden <= 0 || l.Heads <= 0 || l.KVHeads <= 0 || l.HeadDim <= 0 || l.Intermediate <= 0 || l.Rows < 0 {
 		return l, fmt.Errorf("tensorparallel: bad layer shape %+v", l)
@@ -74,14 +74,14 @@ func (f Fusion) String() string {
 	return fmt.Sprintf("Fusion(%d)", uint8(f))
 }
 
-func (f Fusion) store() hopper.GEMMStore {
+func (f Fusion) store() cudalower.GEMMStore {
 	switch f {
 	case FuseReduceAdd:
-		return hopper.StoreReduceAdd
+		return cudalower.StoreReduceAdd
 	case FuseMultimem:
-		return hopper.StoreMultimemReduceAdd
+		return cudalower.StoreMultimemReduceAdd
 	}
-	return hopper.StoreWrite
+	return cudalower.StoreWrite
 }
 
 // Options configure [Shard].
@@ -106,13 +106,13 @@ type RankPlan struct {
 
 	// AttnIn computes the rank's q, k and v heads from the full x: inputs
 	// x, attn_norm, w_qkv and, with a bias, b_qkv.
-	AttnIn *hopper.Plan
+	AttnIn *cudalower.Plan
 	// OProj computes the rank's o_proj partial from its attention heads:
 	// inputs attn, w_o and, on rank 0, the residual x.
-	OProj *hopper.Plan
+	OProj *cudalower.Plan
 	// FFN computes the rank's MLP partial from the reduced h: inputs h,
 	// ffn_norm, w_gu, w_down; rank 0 adds h.
-	FFN *hopper.Plan
+	FFN *cudalower.Plan
 
 	// QHeads and KVHeads are the rank's query and KV heads; Inter its
 	// columns of the intermediate dimension.
@@ -263,12 +263,12 @@ func smVersion(target string) (int, error) {
 	return n, nil
 }
 
-func compile(name string, b *hopper.Builder, root egraph.Id, out hopper.DType) (*hopper.Plan, error) {
-	e, err := hopper.Optimize(b.G, root)
+func compile(name string, b *cudalower.Builder, root egraph.Id, out cudalower.DType) (*cudalower.Plan, error) {
+	e, err := cudalower.Optimize(b.G, root)
 	if err != nil {
 		return nil, fmt.Errorf("tensorparallel: optimize %s: %w", name, err)
 	}
-	p, err := hopper.Compile(e, name, out)
+	p, err := cudalower.Compile(e, name, out)
 	if err != nil {
 		return nil, fmt.Errorf("tensorparallel: %w", err)
 	}
@@ -276,15 +276,15 @@ func compile(name string, b *hopper.Builder, root egraph.Id, out hopper.DType) (
 }
 
 // buildAttnIn builds the column-parallel QKV projection of local's heads.
-func buildAttnIn(local Layer, name string) (*hopper.Plan, error) {
+func buildAttnIn(local Layer, name string) (*cudalower.Plan, error) {
 	m, h := local.Rows, local.Hidden
 	qkvDim := (local.Heads + 2*local.KVHeads) * local.HeadDim
-	b := hopper.NewBuilder()
-	x := b.Input("x", hopper.F32, m, h)
-	norm := b.Cast(hopper.BF16, b.RMSNorm(x, b.Input("attn_norm", hopper.F32, h), h, local.Eps))
-	qkv := b.MatMul(norm, b.Input("w_qkv", hopper.BF16, qkvDim, h))
+	b := cudalower.NewBuilder()
+	x := b.Input("x", cudalower.F32, m, h)
+	norm := b.Cast(cudalower.BF16, b.RMSNorm(x, b.Input("attn_norm", cudalower.F32, h), h, local.Eps))
+	qkv := b.MatMul(norm, b.Input("w_qkv", cudalower.BF16, qkvDim, h))
 	if local.QKVBias {
-		qkv = b.Map(hopper.MustLambda("(add $0 $1)"), qkv, b.Input("b_qkv", hopper.F32, qkvDim))
+		qkv = b.Map(cudalower.MustLambda("(add $0 $1)"), qkv, b.Input("b_qkv", cudalower.F32, qkvDim))
 	}
 	return compile(name, b, qkv, local.QKVOut)
 }
@@ -292,37 +292,37 @@ func buildAttnIn(local Layer, name string) (*hopper.Plan, error) {
 // buildPost builds the row-parallel o_proj and the MLP of local's shard,
 // named name_o_proj and name_ffn. With residual, each adds its input
 // residual (x, h).
-func buildPost(local Layer, name string, residual bool, fuse Fusion) (oproj, ffn *hopper.Plan, err error) {
+func buildPost(local Layer, name string, residual bool, fuse Fusion) (oproj, ffn *cudalower.Plan, err error) {
 	m, h := local.Rows, local.Hidden
 	qDim := local.Heads * local.HeadDim
-	add := hopper.MustLambda("(add $0 $1)")
+	add := cudalower.MustLambda("(add $0 $1)")
 
-	b := hopper.NewBuilder()
+	b := cudalower.NewBuilder()
 	ao := b.Input("attn", local.AttnDType, m, qDim)
-	if local.AttnDType != hopper.BF16 {
-		ao = b.Cast(hopper.BF16, ao)
+	if local.AttnDType != cudalower.BF16 {
+		ao = b.Cast(cudalower.BF16, ao)
 	}
-	o := b.MatMul(ao, b.Input("w_o", hopper.BF16, h, qDim))
+	o := b.MatMul(ao, b.Input("w_o", cudalower.BF16, h, qDim))
 	if residual {
-		o = b.Map(add, o, b.Input("x", hopper.F32, m, h))
+		o = b.Map(add, o, b.Input("x", cudalower.F32, m, h))
 	}
-	if oproj, err = compile(name+"_o_proj", b, o, hopper.F32); err != nil {
+	if oproj, err = compile(name+"_o_proj", b, o, cudalower.F32); err != nil {
 		return nil, nil, err
 	}
 
-	b = hopper.NewBuilder()
-	hid := b.Input("h", hopper.F32, m, h)
-	norm := b.Cast(hopper.BF16, b.RMSNorm(hid, b.Input("ffn_norm", hopper.F32, h), h, local.Eps))
-	act := b.SwiGLU(b.MatMul(norm, b.Input("w_gu", hopper.BF16, 2*local.Intermediate, h)))
-	out := b.MatMul(act, b.Input("w_down", hopper.BF16, h, local.Intermediate))
+	b = cudalower.NewBuilder()
+	hid := b.Input("h", cudalower.F32, m, h)
+	norm := b.Cast(cudalower.BF16, b.RMSNorm(hid, b.Input("ffn_norm", cudalower.F32, h), h, local.Eps))
+	act := b.SwiGLU(b.MatMul(norm, b.Input("w_gu", cudalower.BF16, 2*local.Intermediate, h)))
+	out := b.MatMul(act, b.Input("w_down", cudalower.BF16, h, local.Intermediate))
 	if residual {
 		out = b.Map(add, out, hid)
 	}
-	if ffn, err = compile(name+"_ffn", b, out, hopper.F32); err != nil {
+	if ffn, err = compile(name+"_ffn", b, out, cudalower.F32); err != nil {
 		return nil, nil, err
 	}
 	if fuse != FuseNone {
-		for _, p := range []*hopper.Plan{oproj, ffn} {
+		for _, p := range []*cudalower.Plan{oproj, ffn} {
 			if err := fuseStore(p, fuse.store()); err != nil {
 				return nil, nil, err
 			}
@@ -332,7 +332,7 @@ func buildPost(local Layer, name string, residual bool, fuse Fusion) (oproj, ffn
 }
 
 // fuseStore makes the GEMM writing p's output store with s.
-func fuseStore(p *hopper.Plan, s hopper.GEMMStore) error {
+func fuseStore(p *cudalower.Plan, s cudalower.GEMMStore) error {
 	for i := range p.Kernels {
 		k := &p.Kernels[i]
 		if len(k.Args) == 0 || k.Args[len(k.Args)-1] != p.Output.Name {

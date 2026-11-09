@@ -8,7 +8,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // RunCompiledDenseLayer executes all steps of a compiled dense layer on the
@@ -32,7 +32,7 @@ func RunCompiledDenseLayer(
 	p := layer.Plan
 	repackedConsumer := make(map[string]bool)
 	for _, k := range p.Kernels {
-		if k.Tile != nil && k.Tile.Weight == hopper.WeightNVFP4 && k.Tile.WGMMA && k.Tile.Repacked {
+		if k.Tile != nil && k.Tile.Weight == cudalower.WeightNVFP4 && k.Tile.WGMMA && k.Tile.Repacked {
 			for _, a := range k.Args {
 				if strings.HasSuffix(a, "_q") {
 					repackedConsumer[strings.TrimSuffix(a, "_q")] = true
@@ -41,7 +41,7 @@ func RunCompiledDenseLayer(
 		}
 	}
 
-	toPlanSpec := func(t hopper.Tensor) PlanTensorSpec {
+	toPlanSpec := func(t cudalower.Tensor) PlanTensorSpec {
 		return PlanTensorSpec{
 			Name:  t.Name,
 			DType: cudadtype.DType(t.DType),
@@ -76,7 +76,7 @@ func RunCompiledDenseLayer(
 	}
 
 	var src strings.Builder
-	src.WriteString(hopper.Prelude)
+	src.WriteString(cudalower.Prelude)
 	seenHelpers := make(map[string]bool)
 	var launches []string
 	for _, k := range p.Kernels {
@@ -86,7 +86,7 @@ func RunCompiledDenseLayer(
 			if err != nil {
 				return nil, err
 			}
-			src.WriteString(hopper.DeduplicateCUDAHelpers(s, seenHelpers))
+			src.WriteString(cudalower.DeduplicateCUDAHelpers(s, seenHelpers))
 			grid, block, _ := k.GEMM.Grid()
 			launches = append(launches, fmt.Sprintf("eg_emu_launch(dim3(%d, %d), dim3(%d), 0, %s<%d>, %s)",
 				grid[0], grid[1], block[0], k.GEMM.Name, k.M, strings.Join(k.Args, ", ")))
@@ -95,7 +95,7 @@ func RunCompiledDenseLayer(
 			if err != nil {
 				return nil, err
 			}
-			src.WriteString(hopper.DeduplicateCUDAHelpers(s, seenHelpers))
+			src.WriteString(cudalower.DeduplicateCUDAHelpers(s, seenHelpers))
 			if k.Tile.Grouped {
 				grid, block := k.Tile.Grid(k.MaxRows, k.Experts)
 				launches = append(launches, fmt.Sprintf("eg_emu_launch(dim3(%d, %d, %d), dim3(%d), %d, %s, %d, %s)",

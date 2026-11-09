@@ -11,7 +11,7 @@ import (
 	"github.com/tmc/lib/nvidia/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cudadevicetable"
 	"github.com/tmc/lib/nvidia/x/cudasass"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 	"github.com/tmc/lib/nvidia/x/ptxasinfo"
 )
@@ -27,7 +27,7 @@ func TestBuildEgraphPlansTCGen05(t *testing.T) {
 				t.Fatal(err)
 			}
 			tests := []struct {
-				plan         *hopper.Plan
+				plan         *cudalower.Plan
 				decode, fill int // UMMAGEMMs in the decode and prefill forms
 			}{
 				{p.norm, 0, 0},
@@ -74,7 +74,7 @@ func TestEgraphPlansTCGen05Compiled(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, pl := range []*hopper.Plan{p.norm, p.attnIn, p.post, p.head, p.pf.attnIn, p.pf.post} {
+		for _, pl := range []*cudalower.Plan{p.norm, p.attnIn, p.post, p.head, p.pf.attnIn, p.pf.post} {
 			t.Run(target+"/"+pl.Name, func(t *testing.T) {
 				src, err := pl.Source()
 				if err != nil {
@@ -153,7 +153,7 @@ func TestEgraphSourceNVRTCTCGen05(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			eg := &egraphDecoder{plans: p, megas: make(map[*hopper.Plan]hopper.Megakernel)}
+			eg := &egraphDecoder{plans: p, megas: make(map[*cudalower.Plan]cudalower.Megakernel)}
 			src, names, err := eg.source()
 			if err != nil {
 				t.Fatal(err)

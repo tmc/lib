@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/egraph"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // PageSize is the attention page size: page i of a sequence holds its
@@ -39,17 +39,17 @@ func (d Dims) check() error {
 
 // A Family is the form of the GEMM kernels a row count lowers to on a
 // target without tcgen05. On a target with it, the generator lowers every
-// GEMM to a [hopper.UMMAGEMM] whatever the row count.
+// GEMM to a [cudalower.UMMAGEMM] whatever the row count.
 type Family int
 
 const (
-	// Skinny is [hopper.SkinnyGEMM], instantiated for each row count up
+	// Skinny is [cudalower.SkinnyGEMM], instantiated for each row count up
 	// to 16.
 	Skinny Family = iota + 1
-	// SkinnyMMA is [hopper.SkinnyMMA], an mma.sync GEMM split along K
+	// SkinnyMMA is [cudalower.SkinnyMMA], an mma.sync GEMM split along K
 	// whose row count, up to 32, is a launch argument.
 	SkinnyMMA
-	// Tile is [hopper.TileGEMM], an mma.sync tile GEMM whose row count
+	// Tile is [cudalower.TileGEMM], an mma.sync tile GEMM whose row count
 	// is a launch argument.
 	Tile
 )
@@ -96,7 +96,7 @@ type Options struct {
 	Attn bool
 
 	// SMs is the multiprocessor count [SkinnyMMA] GEMMs split K to fill;
-	// 0 means hopper's default.
+	// 0 means cudalower's default.
 	SMs int
 }
 
@@ -104,7 +104,7 @@ type Options struct {
 type Plans struct {
 	Rows                     int
 	Family                   Family
-	Norm, AttnIn, Post, Head *hopper.Plan
+	Norm, AttnIn, Post, Head *cudalower.Plan
 
 	// PostRes is the temporary of Post holding the layer's residual
 	// output before the next layer's norm: the caller binds it to the
@@ -135,7 +135,7 @@ func Decode(d Dims, opt Options) (*Plans, error) {
 		Prefix:    opt.Prefix,
 		Rows:      rows,
 		Attn:      opt.Attn,
-		AttnDType: hopper.F32,
+		AttnDType: cudalower.F32,
 		Target:    opt.Target,
 		Chain:     true,
 	})
@@ -151,15 +151,15 @@ func Decode(d Dims, opt Options) (*Plans, error) {
 	}
 
 	h := d.Hidden
-	b := hopper.NewBuilder()
-	x := b.Input("x", hopper.F32, rows, h)
-	norm := b.Cast(hopper.BF16, b.RMSNorm(x, b.Input("norm", hopper.F32, h), h, d.Eps))
-	if p.Norm, err = Compile(opt.Prefix+"_norm", b, norm, hopper.BF16, opt.Target); err != nil {
+	b := cudalower.NewBuilder()
+	x := b.Input("x", cudalower.F32, rows, h)
+	norm := b.Cast(cudalower.BF16, b.RMSNorm(x, b.Input("norm", cudalower.F32, h), h, d.Eps))
+	if p.Norm, err = Compile(opt.Prefix+"_norm", b, norm, cudalower.BF16, opt.Target); err != nil {
 		return nil, err
 	}
-	b = hopper.NewBuilder()
-	logits := b.MatMul(b.Input("xn", hopper.BF16, rows, h), b.Input("lm_head", hopper.BF16, d.Vocab, h))
-	if p.Head, err = Compile(opt.Prefix+"_head", b, logits, hopper.F32, opt.Target); err != nil {
+	b = cudalower.NewBuilder()
+	logits := b.MatMul(b.Input("xn", cudalower.BF16, rows, h), b.Input("lm_head", cudalower.BF16, d.Vocab, h))
+	if p.Head, err = Compile(opt.Prefix+"_head", b, logits, cudalower.F32, opt.Target); err != nil {
 		return nil, err
 	}
 	if p.Family == SkinnyMMA {
@@ -178,7 +178,7 @@ type LayerOptions struct {
 	Attn bool
 
 	// AttnDType is the dtype in which post reads the attention output.
-	AttnDType hopper.DType
+	AttnDType cudalower.DType
 
 	// Target is the nvcc -arch value the GEMMs are lowered for; "" means
 	// no particular GPU.
@@ -191,51 +191,51 @@ type LayerOptions struct {
 }
 
 // Layer builds a decoder layer's attnIn and post plans over opt.Rows rows.
-// It leaves the GEMMs as the generator lowers them: [hopper.SkinnyGEMM] up
-// to 16 rows and [hopper.TileGEMM] beyond.
-func Layer(d Dims, opt LayerOptions) (attnIn, post *hopper.Plan, err error) {
+// It leaves the GEMMs as the generator lowers them: [cudalower.SkinnyGEMM] up
+// to 16 rows and [cudalower.TileGEMM] beyond.
+func Layer(d Dims, opt LayerOptions) (attnIn, post *cudalower.Plan, err error) {
 	h := d.Hidden
 	m := opt.Rows
 	qDim := d.Heads * d.HeadDim
 	kvDim := d.KVHeads * d.HeadDim
 	eps := d.Eps
 
-	qkvOut := hopper.F32
+	qkvOut := cudalower.F32
 	if opt.Attn {
 		// The rotary kernel reads the QKV projection and writes q and the
 		// cache in one dtype, and the attention kernel reads a BF16 cache.
-		qkvOut = hopper.BF16
+		qkvOut = cudalower.BF16
 	}
-	b := hopper.NewBuilder()
+	b := cudalower.NewBuilder()
 	var norm egraph.Id
 	if opt.Chain {
-		norm = b.Input("xn", hopper.BF16, m, h)
+		norm = b.Input("xn", cudalower.BF16, m, h)
 	} else {
-		x := b.Input("x", hopper.F32, m, h)
-		norm = b.Cast(hopper.BF16, b.RMSNorm(x, b.Input("attn_norm", hopper.F32, h), h, eps))
+		x := b.Input("x", cudalower.F32, m, h)
+		norm = b.Cast(cudalower.BF16, b.RMSNorm(x, b.Input("attn_norm", cudalower.F32, h), h, eps))
 	}
-	qkv := b.MatMul(norm, b.Input("w_qkv", hopper.BF16, qDim+2*kvDim, h))
+	qkv := b.MatMul(norm, b.Input("w_qkv", cudalower.BF16, qDim+2*kvDim, h))
 	if d.QKVBias {
-		qkv = b.Map(hopper.MustLambda("(add $0 $1)"), qkv, b.Input("b_qkv", hopper.F32, qDim+2*kvDim))
+		qkv = b.Map(cudalower.MustLambda("(add $0 $1)"), qkv, b.Input("b_qkv", cudalower.F32, qDim+2*kvDim))
 	}
 	if attnIn, err = Compile(opt.Prefix+"_attn_in", b, qkv, qkvOut, opt.Target); err != nil {
 		return nil, nil, err
 	}
 
-	b = hopper.NewBuilder()
+	b = cudalower.NewBuilder()
 	ao := b.Input("attn", opt.AttnDType, m, qDim)
-	if opt.AttnDType != hopper.BF16 {
-		ao = b.Cast(hopper.BF16, ao)
+	if opt.AttnDType != cudalower.BF16 {
+		ao = b.Cast(cudalower.BF16, ao)
 	}
-	x := b.Input("x", hopper.F32, m, h)
-	hid := b.Map(hopper.MustLambda("(add $0 $1)"), b.MatMul(ao, b.Input("w_o", hopper.BF16, h, qDim)), x)
-	norm = b.Cast(hopper.BF16, b.RMSNorm(hid, b.Input("ffn_norm", hopper.F32, h), h, eps))
-	act := b.SwiGLU(b.MatMul(norm, b.Input("w_gu", hopper.BF16, 2*d.Intermediate, h)))
-	out := b.Map(hopper.MustLambda("(add $0 $1)"), b.MatMul(act, b.Input("w_down", hopper.BF16, h, d.Intermediate)), hid)
-	outDType := hopper.F32
+	x := b.Input("x", cudalower.F32, m, h)
+	hid := b.Map(cudalower.MustLambda("(add $0 $1)"), b.MatMul(ao, b.Input("w_o", cudalower.BF16, h, qDim)), x)
+	norm = b.Cast(cudalower.BF16, b.RMSNorm(hid, b.Input("ffn_norm", cudalower.F32, h), h, eps))
+	act := b.SwiGLU(b.MatMul(norm, b.Input("w_gu", cudalower.BF16, 2*d.Intermediate, h)))
+	out := b.Map(cudalower.MustLambda("(add $0 $1)"), b.MatMul(act, b.Input("w_down", cudalower.BF16, h, d.Intermediate)), hid)
+	outDType := cudalower.F32
 	if opt.Chain {
-		out = b.Cast(hopper.BF16, b.RMSNorm(out, b.Input("next_norm", hopper.F32, h), h, eps))
-		outDType = hopper.BF16
+		out = b.Cast(cudalower.BF16, b.RMSNorm(out, b.Input("next_norm", cudalower.F32, h), h, eps))
+		outDType = cudalower.BF16
 	}
 	if post, err = Compile(opt.Prefix+"_post", b, out, outDType, opt.Target); err != nil {
 		return nil, nil, err
@@ -244,15 +244,15 @@ func Layer(d Dims, opt LayerOptions) (attnIn, post *hopper.Plan, err error) {
 }
 
 // Compile optimizes and lowers root for target, running single-CTA row
-// kernels as the tails of the GEMMs before them ([hopper.Plan.FuseTails]).
+// kernels as the tails of the GEMMs before them ([cudalower.Plan.FuseTails]).
 // The plan's Rewrites name the rules that shaped it
-// ([hopper.OptimizeRewrites]).
-func Compile(name string, b *hopper.Builder, root egraph.Id, out hopper.DType, target string) (*hopper.Plan, error) {
-	e, rewrites, err := hopper.OptimizeRewrites(b.G, root)
+// ([cudalower.OptimizeRewrites]).
+func Compile(name string, b *cudalower.Builder, root egraph.Id, out cudalower.DType, target string) (*cudalower.Plan, error) {
+	e, rewrites, err := cudalower.OptimizeRewrites(b.G, root)
 	if err != nil {
 		return nil, fmt.Errorf("optimize %s: %w", name, err)
 	}
-	p, err := hopper.CompileFor(e, name, out, target)
+	p, err := cudalower.CompileFor(e, name, out, target)
 	if err != nil {
 		return nil, err
 	}
@@ -263,7 +263,7 @@ func Compile(name string, b *hopper.Builder, root egraph.Id, out hopper.DType, t
 
 // normInput returns the temporary that p's output RMSNorm reads: the row
 // kernel writing p's output, or the GEMM whose tail it is, reads it.
-func normInput(p *hopper.Plan) (string, error) {
+func normInput(p *cudalower.Plan) (string, error) {
 	for _, k := range p.Kernels {
 		r := k.Row
 		if k.GEMM != nil {
@@ -285,15 +285,15 @@ func normInput(p *hopper.Plan) (string, error) {
 
 // Rope returns the kernel that rotates q and k of a BF16 QKV projection of
 // d and appends k and v to a BF16 cache of maxPages pages of pageSize rows.
-func Rope(d Dims, name string, pageSize, maxPages int) hopper.QKNormRoPEKVAppend {
-	return hopper.QKNormRoPEKVAppend{
+func Rope(d Dims, name string, pageSize, maxPages int) cudalower.QKNormRoPEKVAppend {
+	return cudalower.QKNormRoPEKVAppend{
 		Name:     name,
 		NumHeads: d.Heads,
 		KVHeads:  d.KVHeads,
 		HeadDim:  d.HeadDim,
 		PageSize: pageSize,
 		MaxPages: maxPages,
-		DType:    hopper.BF16,
+		DType:    cudalower.BF16,
 	}
 }
 
@@ -301,8 +301,8 @@ func Rope(d Dims, name string, pageSize, maxPages int) hopper.QKNormRoPEKVAppend
 // d.MaxSeqLen positions in [PageSize]-row pages, reading q in BF16. With
 // splits > 0 it divides each KV head's keys among splits CTAs and adds a
 // combine kernel.
-func Attention(d Dims, name, target string, splits int) hopper.SM120PagedAttention {
-	return hopper.SM120PagedAttention{
+func Attention(d Dims, name, target string, splits int) cudalower.SM120PagedAttention {
+	return cudalower.SM120PagedAttention{
 		Name:       name,
 		NumQHeads:  d.Heads,
 		NumKVHeads: d.KVHeads,
@@ -311,9 +311,9 @@ func Attention(d Dims, name, target string, splits int) hopper.SM120PagedAttenti
 		MaxPages:   (d.MaxSeqLen + PageSize - 1) / PageSize,
 		SeqLen:     d.MaxSeqLen,
 		Target:     target,
-		KVFormat:   hopper.WeightBF16,
+		KVFormat:   cudalower.WeightBF16,
 		Splits:     splits,
-		Q:          hopper.BF16,
+		Q:          cudalower.BF16,
 	}
 }
 
@@ -329,14 +329,14 @@ func AttnSplits(sms, kvHeads int) int {
 func (p *Plans) Signature() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "rows %d %s\n", p.Rows, p.Family)
-	for _, pl := range []*hopper.Plan{p.Norm, p.AttnIn, p.Post, p.Head} {
+	for _, pl := range []*cudalower.Plan{p.Norm, p.AttnIn, p.Post, p.Head} {
 		writeSignature(&b, pl)
 	}
 	fmt.Fprintf(&b, "residual %s\n", p.PostRes)
 	return b.String()
 }
 
-func writeSignature(b *strings.Builder, p *hopper.Plan) {
+func writeSignature(b *strings.Builder, p *cudalower.Plan) {
 	fmt.Fprintf(b, "%s -> %s %s\n", p.Name, p.Output.Name, p.Output.DType)
 	for _, k := range p.Kernels {
 		var kind, name string

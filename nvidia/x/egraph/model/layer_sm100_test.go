@@ -12,7 +12,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/cudatmem"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/nvl72"
 )
 
@@ -75,7 +75,7 @@ func TestCompileExtendedLayer(t *testing.T) {
 			qTokensPerSeq = 4
 			seqLen        = 64
 		)
-		treeMask, err := hopper.TreeDraftMask([]int{-1, 0, 1, 0})
+		treeMask, err := cudalower.TreeDraftMask([]int{-1, 0, 1, 0})
 		if err != nil {
 			t.Fatalf("TreeDraftMask: %v", err)
 		}
@@ -270,13 +270,13 @@ func TestCompileExtendedLayer(t *testing.T) {
 			for row := range rows {
 				for col := range cols {
 					idx := r*elemsPerRank + row*cols + col
-					symInF64[idx] = float64(hopper.BF16.Round(float32(((r+1)*(row+1)+col)%7-3) * 0.25))
-					resInF64[idx] = float64(hopper.BF16.Round(float32((r+row*3+col*5)%9-4) * 0.125))
+					symInF64[idx] = float64(cudalower.BF16.Round(float32(((r+1)*(row+1)+col)%7-3) * 0.25))
+					resInF64[idx] = float64(cudalower.BF16.Round(float32((r+row*3+col*5)%9-4) * 0.125))
 				}
 			}
 		}
 		for col := range cols {
-			weightF64[col] = float64(hopper.BF16.Round(1.0 + float32((col%5)-2)*0.125))
+			weightF64[col] = float64(cudalower.BF16.Round(1.0 + float32((col%5)-2)*0.125))
 		}
 		wantRes, wantNorm, err := ar.Reference(rows, symInF64, resInF64, weightF64)
 		if err != nil {
@@ -334,7 +334,7 @@ func TestCompileExtendedLayer(t *testing.T) {
 		sliceElems := expertsPerRank * rows * cols
 		symExpertF64 := make([]float64, ranks*sliceElems)
 		for i := range symExpertF64 {
-			symExpertF64[i] = float64(hopper.BF16.Round(float32((i%13)-6) * 0.25))
+			symExpertF64[i] = float64(cudalower.BF16.Round(float32((i%13)-6) * 0.25))
 		}
 		routesPerRank := rows * topK
 		expertIDs := make([]int32, ranks*routesPerRank)
@@ -408,7 +408,7 @@ func ExampleCompileExtendedLayer() {
 	// blackwell_cta2_clc true true
 }
 
-func runPDLPlanChain(t *testing.T, pdl *hopper.PDLPlanSource, env map[string]hopper.Value) ([]float64, error) {
+func runPDLPlanChain(t *testing.T, pdl *cudalower.PDLPlanSource, env map[string]cudalower.Value) ([]float64, error) {
 	t.Helper()
 	var args []cudahostemu.Arg
 	for _, in := range pdl.Inputs {
@@ -461,7 +461,7 @@ func runPDLPlanChain(t *testing.T, pdl *hopper.PDLPlanSource, env map[string]hop
 	return decodeTyped(pdl.Output.DType, outBytes), err
 }
 
-func runPDLPlanLauncher(t *testing.T, pdl *hopper.PDLPlanSource, env map[string]hopper.Value) []float64 {
+func runPDLPlanLauncher(t *testing.T, pdl *cudalower.PDLPlanSource, env map[string]cudalower.Value) []float64 {
 	t.Helper()
 	var cbufs []cudahostemu.Buffer
 	var callArgs []string
@@ -504,10 +504,10 @@ func runPDLPlanLauncher(t *testing.T, pdl *hopper.PDLPlanSource, env map[string]
 	return decodeTyped(pdl.Output.DType, res[pdl.Output.Name])
 }
 
-func buildMTPTestCase(r *rand.Rand, a hopper.MTPPagedAttention, seqlens []int32, draftMask []uint64, kvScale float32) ([]uint16, hopper.MTPPagedCache) {
+func buildMTPTestCase(r *rand.Rand, a cudalower.MTPPagedAttention, seqlens []int32, draftMask []uint64, kvScale float32) ([]uint16, cudalower.MTPPagedCache) {
 	batch := len(seqlens)
 	totalPages := batch * a.MaxPages
-	c := hopper.MTPPagedCache{
+	c := cudalower.MTPPagedCache{
 		PageTable: make([]int32, batch*a.MaxPages),
 		SeqLens:   seqlens,
 		DraftMask: draftMask,
@@ -572,7 +572,7 @@ func buildMTPTestCase(r *rand.Rand, a hopper.MTPPagedAttention, seqlens []int32,
 	return q, c
 }
 
-func runMTPPaged(t *testing.T, a hopper.MTPPagedAttention, q []uint16, c hopper.MTPPagedCache) []float64 {
+func runMTPPaged(t *testing.T, a cudalower.MTPPagedAttention, q []uint16, c cudalower.MTPPagedCache) []float64 {
 	t.Helper()
 	src, err := a.Source()
 	if err != nil {
@@ -629,5 +629,5 @@ func runMTPPaged(t *testing.T, a hopper.MTPPagedAttention, q []uint16, c hopper.
 	if err != nil {
 		t.Fatalf("emulated kernel: %v", err)
 	}
-	return decodeTyped(hopper.BF16, res["out"])
+	return decodeTyped(cudalower.BF16, res["out"])
 }

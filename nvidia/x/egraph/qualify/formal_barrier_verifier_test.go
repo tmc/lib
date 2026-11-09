@@ -4,60 +4,60 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
-func buildTestCrossLayerMegakernel(t *testing.T) hopper.Megakernel {
+func buildTestCrossLayerMegakernel(t *testing.T) cudalower.Megakernel {
 	t.Helper()
 
 	const (
 		m = 4
 		d = 256
 	)
-	buildPost := func(prefix string) *hopper.Plan {
-		b := hopper.NewBuilder()
-		x := b.Input("xn", hopper.BF16, m, d)
-		wo := b.Input(prefix+"_wo", hopper.BF16, d, d)
-		res := b.Input(prefix+"_res", hopper.F32, m, d)
+	buildPost := func(prefix string) *cudalower.Plan {
+		b := cudalower.NewBuilder()
+		x := b.Input("xn", cudalower.BF16, m, d)
+		wo := b.Input(prefix+"_wo", cudalower.BF16, d, d)
+		res := b.Input(prefix+"_res", cudalower.F32, m, d)
 		attnOut := b.MatMul(x, wo)
-		hid := b.Map(hopper.MustLambda("(add $0 $1)"), attnOut, res)
-		nw1 := b.Input(prefix+"_nw1", hopper.F32, d)
-		mlpIn := b.Cast(hopper.BF16, b.RMSNorm(hid, nw1, d, 1e-5))
+		hid := b.Map(cudalower.MustLambda("(add $0 $1)"), attnOut, res)
+		nw1 := b.Input(prefix+"_nw1", cudalower.F32, d)
+		mlpIn := b.Cast(cudalower.BF16, b.RMSNorm(hid, nw1, d, 1e-5))
 
-		wgu := b.Input(prefix+"_wgu", hopper.BF16, 2*d, d)
+		wgu := b.Input(prefix+"_wgu", cudalower.BF16, 2*d, d)
 		act := b.SwiGLU(b.MatMul(mlpIn, wgu))
-		wd := b.Input(prefix+"_wd", hopper.BF16, d, d)
+		wd := b.Input(prefix+"_wd", cudalower.BF16, d, d)
 		down := b.MatMul(act, wd)
-		hid2 := b.Map(hopper.MustLambda("(add $0 $1)"), down, hid)
-		nw2 := b.Input(prefix+"_nw2", hopper.F32, d)
-		out := b.Cast(hopper.BF16, b.RMSNorm(hid2, nw2, d, 1e-5))
+		hid2 := b.Map(cudalower.MustLambda("(add $0 $1)"), down, hid)
+		nw2 := b.Input(prefix+"_nw2", cudalower.F32, d)
+		out := b.Cast(cudalower.BF16, b.RMSNorm(hid2, nw2, d, 1e-5))
 
-		expr, err := hopper.Optimize(b.G, out)
+		expr, err := cudalower.Optimize(b.G, out)
 		if err != nil {
 			t.Fatalf("Optimize(%s): %v", prefix, err)
 		}
-		pl, err := hopper.CompileFor(expr, prefix+"_post", hopper.BF16, "sm_121a")
+		pl, err := cudalower.CompileFor(expr, prefix+"_post", cudalower.BF16, "sm_121a")
 		if err != nil {
 			t.Fatalf("CompileFor(%s): %v", prefix, err)
 		}
 		return pl
 	}
 
-	buildNextAttn := func(prefix string) *hopper.Plan {
-		b := hopper.NewBuilder()
-		xn := b.Input("xn", hopper.BF16, m, d)
-		wq := b.Input(prefix+"_wq", hopper.BF16, d, d)
+	buildNextAttn := func(prefix string) *cudalower.Plan {
+		b := cudalower.NewBuilder()
+		xn := b.Input("xn", cudalower.BF16, m, d)
+		wq := b.Input(prefix+"_wq", cudalower.BF16, d, d)
 		q := b.MatMul(xn, wq)
-		scale := b.Input(prefix+"_scale", hopper.F32, m, d)
-		scaled := b.Map(hopper.MustLambda("(mul $0 $1)"), q, scale)
-		nw := b.Input(prefix+"_nw", hopper.F32, d)
-		out := b.Cast(hopper.BF16, b.RMSNorm(scaled, nw, d, 1e-5))
+		scale := b.Input(prefix+"_scale", cudalower.F32, m, d)
+		scaled := b.Map(cudalower.MustLambda("(mul $0 $1)"), q, scale)
+		nw := b.Input(prefix+"_nw", cudalower.F32, d)
+		out := b.Cast(cudalower.BF16, b.RMSNorm(scaled, nw, d, 1e-5))
 
-		expr, err := hopper.Optimize(b.G, out)
+		expr, err := cudalower.Optimize(b.G, out)
 		if err != nil {
 			t.Fatalf("Optimize(%s): %v", prefix, err)
 		}
-		pl, err := hopper.CompileFor(expr, prefix+"_attn_in", hopper.BF16, "sm_121a")
+		pl, err := cudalower.CompileFor(expr, prefix+"_attn_in", cudalower.BF16, "sm_121a")
 		if err != nil {
 			t.Fatalf("CompileFor(%s): %v", prefix, err)
 		}
@@ -66,7 +66,7 @@ func buildTestCrossLayerMegakernel(t *testing.T) hopper.Megakernel {
 
 	post0 := buildPost("l0")
 	attn1 := buildNextAttn("l1")
-	_, mega, err := hopper.BuildCrossLayerMegakernel(post0, attn1, hopper.CrossLayerGlue{
+	_, mega, err := cudalower.BuildCrossLayerMegakernel(post0, attn1, cudalower.CrossLayerGlue{
 		Name:               "cross_l0_l1_formal",
 		LayerLPrefix:       "l0_",
 		LayerNextPrefix:    "l1_",
@@ -108,17 +108,17 @@ func TestFormalBarrierVerifierValidCrossLayerMegakernel(t *testing.T) {
 		maxPages = 2
 		maxKeys  = 16
 	)
-	qkvGEMM := hopper.SkinnyGEMM{
+	qkvGEMM := cudalower.SkinnyGEMM{
 		Name:         "layer_qkv",
 		N:            qkvDim,
 		K:            h,
 		MaxM:         tokens,
 		RowsPerBlock: 32,
-		Weight:       hopper.WeightBF16,
-		X:            hopper.BF16,
-		Out:          hopper.BF16,
+		Weight:       cudalower.WeightBF16,
+		X:            cudalower.BF16,
+		Out:          cudalower.BF16,
 	}
-	rope := hopper.QKNormRoPEKVAppend{
+	rope := cudalower.QKNormRoPEKVAppend{
 		Name:      "layer_rope_kv",
 		NumHeads:  hq,
 		KVHeads:   hkv,
@@ -126,58 +126,58 @@ func TestFormalBarrierVerifierValidCrossLayerMegakernel(t *testing.T) {
 		RotaryDim: dHead,
 		PageSize:  pageSize,
 		MaxPages:  maxPages,
-		DType:     hopper.BF16,
+		DType:     cudalower.BF16,
 		QKNorm:    true,
 		KVFP8:     true,
 		Eps:       1e-5,
 	}
-	attn := hopper.PagedAttention{
+	attn := cudalower.PagedAttention{
 		Name: "layer_attn",
 		Hq:   hq,
 		Hkv:  hkv,
 		QLen: 1,
 		Page: pageSize,
-		Q:    hopper.BF16,
-		Out:  hopper.BF16,
+		Q:    cudalower.BF16,
+		Out:  cudalower.BF16,
 	}
-	oProj := hopper.SkinnyGEMM{
+	oProj := cudalower.SkinnyGEMM{
 		Name:         "layer_o_proj",
 		N:            h,
 		K:            qDim,
 		MaxM:         tokens,
 		RowsPerBlock: 32,
-		Weight:       hopper.WeightBF16,
-		X:            hopper.BF16,
-		Out:          hopper.BF16,
+		Weight:       cudalower.WeightBF16,
+		X:            cudalower.BF16,
+		Out:          cudalower.BF16,
 	}
 	kvCacheElems := 2 * pageSize * hkv * dHead
-	subCTAPlan := &hopper.Plan{
+	subCTAPlan := &cudalower.Plan{
 		Name: "decoder_subcta",
-		Inputs: []hopper.Tensor{
-			{Name: "x", DType: hopper.BF16, Shape: []int{tokens, h}},
-			{Name: "w_qkv", DType: hopper.BF16, Shape: []int{qkvDim, h}},
-			{Name: "q_norm_w", DType: hopper.BF16, Shape: []int{dHead}},
-			{Name: "k_norm_w", DType: hopper.BF16, Shape: []int{dHead}},
-			{Name: "cos_sin", DType: hopper.F32, Shape: []int{16, dHead}},
-			{Name: "positions", DType: hopper.I32, Shape: []int{tokens}},
-			{Name: "seq_ids", DType: hopper.I32, Shape: []int{tokens}},
-			{Name: "seqlens", DType: hopper.I32, Shape: []int{tokens}},
-			{Name: "kv_positions", DType: hopper.I32, Shape: []int{tokens}},
-			{Name: "page_table", DType: hopper.I32, Shape: []int{tokens, maxPages}},
-			{Name: "k_scale", DType: hopper.F32, Shape: []int{1}},
-			{Name: "v_scale", DType: hopper.F32, Shape: []int{1}},
-			{Name: "w_o", DType: hopper.BF16, Shape: []int{h, qDim}},
+		Inputs: []cudalower.Tensor{
+			{Name: "x", DType: cudalower.BF16, Shape: []int{tokens, h}},
+			{Name: "w_qkv", DType: cudalower.BF16, Shape: []int{qkvDim, h}},
+			{Name: "q_norm_w", DType: cudalower.BF16, Shape: []int{dHead}},
+			{Name: "k_norm_w", DType: cudalower.BF16, Shape: []int{dHead}},
+			{Name: "cos_sin", DType: cudalower.F32, Shape: []int{16, dHead}},
+			{Name: "positions", DType: cudalower.I32, Shape: []int{tokens}},
+			{Name: "seq_ids", DType: cudalower.I32, Shape: []int{tokens}},
+			{Name: "seqlens", DType: cudalower.I32, Shape: []int{tokens}},
+			{Name: "kv_positions", DType: cudalower.I32, Shape: []int{tokens}},
+			{Name: "page_table", DType: cudalower.I32, Shape: []int{tokens, maxPages}},
+			{Name: "k_scale", DType: cudalower.F32, Shape: []int{1}},
+			{Name: "v_scale", DType: cudalower.F32, Shape: []int{1}},
+			{Name: "w_o", DType: cudalower.BF16, Shape: []int{h, qDim}},
 		},
-		Temps: []hopper.Tensor{
-			{Name: "qkv_out", DType: hopper.BF16, Shape: []int{tokens, qkvDim}},
-			{Name: "q_out", DType: hopper.BF16, Shape: []int{tokens, qDim}},
-			{Name: "k_cache", DType: hopper.E4M3, Shape: []int{kvCacheElems}},
-			{Name: "v_cache", DType: hopper.E4M3, Shape: []int{kvCacheElems}},
-			{Name: "attn_out", DType: hopper.BF16, Shape: []int{tokens, qDim}},
-			{Name: "attn_ws", DType: hopper.E4M3, Shape: []int{64}},
+		Temps: []cudalower.Tensor{
+			{Name: "qkv_out", DType: cudalower.BF16, Shape: []int{tokens, qkvDim}},
+			{Name: "q_out", DType: cudalower.BF16, Shape: []int{tokens, qDim}},
+			{Name: "k_cache", DType: cudalower.E4M3, Shape: []int{kvCacheElems}},
+			{Name: "v_cache", DType: cudalower.E4M3, Shape: []int{kvCacheElems}},
+			{Name: "attn_out", DType: cudalower.BF16, Shape: []int{tokens, qDim}},
+			{Name: "attn_ws", DType: cudalower.E4M3, Shape: []int{64}},
 		},
-		Output: hopper.Tensor{Name: "o_out", DType: hopper.BF16, Shape: []int{tokens, h}},
-		Kernels: []hopper.PlanKernel{
+		Output: cudalower.Tensor{Name: "o_out", DType: cudalower.BF16, Shape: []int{tokens, h}},
+		Kernels: []cudalower.PlanKernel{
 			{GEMM: &qkvGEMM, M: tokens, Args: []string{"x", "w_qkv", "qkv_out"}},
 			{
 				RoPE: &rope,
@@ -230,7 +230,7 @@ func TestFormalBarrierVerifierValidCrossLayerMegakernel(t *testing.T) {
 func TestFormalBarrierVerifierDetectsMissingRAWWaitStage(t *testing.T) {
 	mega := buildTestCrossLayerMegakernel(t)
 	broken := mega
-	broken.Stages = append([]hopper.MegaStage(nil), mega.Stages...)
+	broken.Stages = append([]cudalower.MegaStage(nil), mega.Stages...)
 
 	// Break stage 1's WaitSlots so it no longer waits on stage 0's output.
 	broken.Stages[1].WaitSlots = nil
@@ -323,7 +323,7 @@ func TestFormalBarrierVerifierDetectsPrematureArenaReuse(t *testing.T) {
 func TestFormalBarrierVerifierDetectsNonWarpMultipleThreadsAndEpochOverlap(t *testing.T) {
 	mega := buildTestCrossLayerMegakernel(t)
 	broken := mega
-	broken.Stages = append([]hopper.MegaStage(nil), mega.Stages...)
+	broken.Stages = append([]cudalower.MegaStage(nil), mega.Stages...)
 
 	// 1. Set stage 0 Threads to 100 (not a multiple of warp size 32).
 	broken.Stages[0].Threads = 100

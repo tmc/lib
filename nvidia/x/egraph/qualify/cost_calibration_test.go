@@ -9,7 +9,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/egraph"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/ptxasinfo"
 )
 
@@ -26,7 +26,7 @@ func TestCalibratedCostMultiplierAndSmoothing(t *testing.T) {
 			name: "verified_holdout_win_lowers_cost",
 			observations: []CostObservation{
 				{
-					Op:                   hopper.OpGEMM,
+					Op:                   cudalower.OpGEMM,
 					ScheduleKey:          "wgmma=false",
 					AnalyticalCost:       2000,
 					MeasuredHoldoutRatio: 1.45,
@@ -34,7 +34,7 @@ func TestCalibratedCostMultiplierAndSmoothing(t *testing.T) {
 					TotalSpillBytes:      0,
 				},
 				{
-					Op:                   hopper.OpGEMM,
+					Op:                   cudalower.OpGEMM,
 					ScheduleKey:          "wgmma=false",
 					AnalyticalCost:       2000,
 					MeasuredHoldoutRatio: 1.50,
@@ -42,7 +42,7 @@ func TestCalibratedCostMultiplierAndSmoothing(t *testing.T) {
 					TotalSpillBytes:      0,
 				},
 			},
-			queryOp:     hopper.OpGEMM,
+			queryOp:     cudalower.OpGEMM,
 			querySched:  "wgmma=false",
 			wantLessOne: true,
 		},
@@ -50,7 +50,7 @@ func TestCalibratedCostMultiplierAndSmoothing(t *testing.T) {
 			name: "spills_and_high_registers_penalize_cost",
 			observations: []CostObservation{
 				{
-					Op:                   hopper.OpGEMM,
+					Op:                   cudalower.OpGEMM,
 					ScheduleKey:          "wgmma=true",
 					AnalyticalCost:       2000,
 					MeasuredHoldoutRatio: 0.82,
@@ -58,7 +58,7 @@ func TestCalibratedCostMultiplierAndSmoothing(t *testing.T) {
 					TotalSpillBytes:      64,
 				},
 			},
-			queryOp:     hopper.OpGEMM,
+			queryOp:     cudalower.OpGEMM,
 			querySched:  "wgmma=true",
 			wantMoreOne: true,
 		},
@@ -103,7 +103,7 @@ func TestCalibratedCostMultiplierAndSmoothing(t *testing.T) {
 				Data:     tc.querySched,
 				Children: []egraph.Id{1, 2},
 			}
-			baseCost := (hopper.Cost{}).NodeCost(node, []float64{100, 200})
+			baseCost := (cudalower.Cost{}).NodeCost(node, []float64{100, 200})
 			calCost := opFn(node, []float64{100, 200})
 			if calCost < 200 {
 				t.Fatalf("calibrated NodeCost = %v Violates monotone child bound 200", calCost)

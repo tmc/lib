@@ -65,7 +65,7 @@ var (
 	warmUpFlag            = flag.Bool("warmup", true, "with -egraph and -cuda-graph, run a throwaway prefill and decode step before the prompt; Ready Time includes it")
 	cudaGraphFlag         = flag.Bool("cuda-graph", false, "replay the single-token decode step as an explicit CUDA graph")
 	stepTimesFlag         = flag.Bool("step-times", false, "time every forward pass with CUDA events and print each step's wall and event nanoseconds")
-	egraphFlag            = flag.Bool("egraph", false, "run norms, projections, SwiGLU and residuals as nvidia/x/egraph/hopper generated kernels (needs -weight-dtype bf16)")
+	egraphFlag            = flag.Bool("egraph", false, "run norms, projections, SwiGLU and residuals as nvidia/x/egraph/cudalower generated kernels (needs -weight-dtype bf16)")
 	egraphTempFlag        = flag.Uint64("egraph-temp-bytes", 0, "with -egraph, maximum generated-plan temporary arena bytes (0: unlimited)")
 	egraphMegaFlag        = flag.Bool("egraph-mega", false, "with -egraph, run each generated plan as one persistent megakernel launch")
 	egraphAttnFlag        = flag.Bool("egraph-attn", true, "with -egraph, run RoPE, the KV-cache store and attention as generated kernels over a BF16 KV cache; false keeps llama-infer's and prefills token by token")

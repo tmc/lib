@@ -26,7 +26,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
 	"github.com/tmc/lib/nvidia/x/egraph"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/model"
 	"github.com/tmc/lib/nvidia/x/egraph/qualify"
 	"github.com/tmc/lib/nvidia/x/pairedtiming"
@@ -217,7 +217,7 @@ func executeTuneJob(ctx context.Context, spec autotune.TuneJobSpec) (autotune.Tu
 		kernelName = fmt.Sprintf("egtune_cross_m%d_mega", norm.BucketM)
 	}
 
-	glue := hopper.CrossLayerGlue{
+	glue := cudalower.CrossLayerGlue{
 		Name:               kernelName,
 		LayerLPrefix:       "l0_",
 		LayerNextPrefix:    "l1_",
@@ -275,7 +275,7 @@ func executeTuneJob(ctx context.Context, spec autotune.TuneJobSpec) (autotune.Tu
 	req.ActiveBatch = norm.BucketM
 	req.WinningCubin = []byte(fmt.Sprintf("ELF-CUBIN-EGTUNE-%s-M%d-%s", norm.Arch, norm.BucketM, norm.PlanKey))
 
-	pipeRes, err := model.RunAutonomousFlightPipeline(ctx, g, root, fmt.Sprintf("layer_m%d", norm.BucketM), hopper.BF16, cfg, req)
+	pipeRes, err := model.RunAutonomousFlightPipeline(ctx, g, root, fmt.Sprintf("layer_m%d", norm.BucketM), cudalower.BF16, cfg, req)
 	if err != nil {
 		return autotune.TuneJobResult{}, err
 	}
@@ -347,7 +347,7 @@ func executeTuneJob(ctx context.Context, spec autotune.TuneJobSpec) (autotune.Tu
 	return res, nil
 }
 
-func buildBucketCrossLayerPlans(spec autotune.TuneJobSpec) (*egraph.EGraph, egraph.Id, *hopper.Plan, *hopper.Plan, error) {
+func buildBucketCrossLayerPlans(spec autotune.TuneJobSpec) (*egraph.EGraph, egraph.Id, *cudalower.Plan, *cudalower.Plan, error) {
 	m := spec.BucketM
 	H := spec.HiddenSize
 	inter := spec.InterSize
@@ -360,41 +360,41 @@ func buildBucketCrossLayerPlans(spec autotune.TuneJobSpec) (*egraph.EGraph, egra
 	const eps = 1e-5
 
 	target := spec.Arch
-	if hopper.UMMATarget(target) {
+	if cudalower.UMMATarget(target) {
 		// Use sm_90a for megakernel lowering when target is tcgen05 so
 		// cross-layer persistent megakernels lower cleanly across all M buckets.
 		target = "sm_90a"
 	}
 
-	b := hopper.NewBuilder()
-	attn := b.Input("attn", hopper.BF16, m, qDim)
-	x := b.Input("x", hopper.F32, m, H)
-	wO := b.Input("w_o", hopper.BF16, H, qDim)
-	hid := b.Map(hopper.MustLambda("(add $0 $1)"), b.MatMul(attn, wO), x)
-	ffnNorm := b.Cast(hopper.BF16, b.RMSNorm(hid, b.Input("ffn_norm", hopper.F32, H), H, eps))
-	act := b.SwiGLU(b.MatMul(ffnNorm, b.Input("w_gu", hopper.BF16, 2*inter, H)))
-	down := b.Map(hopper.MustLambda("(add $0 $1)"), b.MatMul(act, b.Input("w_down", hopper.BF16, H, inter)), hid)
-	root := b.Cast(hopper.BF16, b.RMSNorm(down, b.Input("next_norm", hopper.F32, H), H, eps))
+	b := cudalower.NewBuilder()
+	attn := b.Input("attn", cudalower.BF16, m, qDim)
+	x := b.Input("x", cudalower.F32, m, H)
+	wO := b.Input("w_o", cudalower.BF16, H, qDim)
+	hid := b.Map(cudalower.MustLambda("(add $0 $1)"), b.MatMul(attn, wO), x)
+	ffnNorm := b.Cast(cudalower.BF16, b.RMSNorm(hid, b.Input("ffn_norm", cudalower.F32, H), H, eps))
+	act := b.SwiGLU(b.MatMul(ffnNorm, b.Input("w_gu", cudalower.BF16, 2*inter, H)))
+	down := b.Map(cudalower.MustLambda("(add $0 $1)"), b.MatMul(act, b.Input("w_down", cudalower.BF16, H, inter)), hid)
+	root := b.Cast(cudalower.BF16, b.RMSNorm(down, b.Input("next_norm", cudalower.F32, H), H, eps))
 
-	exprPost, err := hopper.Optimize(b.G.Clone(), root)
+	exprPost, err := cudalower.Optimize(b.G.Clone(), root)
 	if err != nil {
 		return nil, 0, nil, nil, fmt.Errorf("optimize post segment (M=%d): %w", m, err)
 	}
-	postPlan, err := hopper.CompileFor(exprPost, fmt.Sprintf("l0_post_m%d", m), hopper.BF16, target)
+	postPlan, err := cudalower.CompileFor(exprPost, fmt.Sprintf("l0_post_m%d", m), cudalower.BF16, target)
 	if err != nil {
 		return nil, 0, nil, nil, fmt.Errorf("compile post segment (M=%d): %w", m, err)
 	}
 
-	bNext := hopper.NewBuilder()
-	xnNext := bNext.Input("xn", hopper.BF16, m, H)
-	wQKV := bNext.Input("w_qkv", hopper.BF16, qDim+2*kvDim, H)
-	bQKV := bNext.Input("b_qkv", hopper.F32, qDim+2*kvDim)
-	qkv := bNext.Map(hopper.MustLambda("(add $0 $1)"), bNext.MatMul(xnNext, wQKV), bQKV)
-	exprNext, err := hopper.Optimize(bNext.G, qkv)
+	bNext := cudalower.NewBuilder()
+	xnNext := bNext.Input("xn", cudalower.BF16, m, H)
+	wQKV := bNext.Input("w_qkv", cudalower.BF16, qDim+2*kvDim, H)
+	bQKV := bNext.Input("b_qkv", cudalower.F32, qDim+2*kvDim)
+	qkv := bNext.Map(cudalower.MustLambda("(add $0 $1)"), bNext.MatMul(xnNext, wQKV), bQKV)
+	exprNext, err := cudalower.Optimize(bNext.G, qkv)
 	if err != nil {
 		return nil, 0, nil, nil, fmt.Errorf("optimize nextAttnIn segment (M=%d): %w", m, err)
 	}
-	nextAttnInPlan, err := hopper.CompileFor(exprNext, fmt.Sprintf("l1_attn_in_m%d", m), hopper.F32, target)
+	nextAttnInPlan, err := cudalower.CompileFor(exprNext, fmt.Sprintf("l1_attn_in_m%d", m), cudalower.F32, target)
 	if err != nil {
 		return nil, 0, nil, nil, fmt.Errorf("compile nextAttnIn segment (M=%d): %w", m, err)
 	}
@@ -403,18 +403,18 @@ func buildBucketCrossLayerPlans(spec autotune.TuneJobSpec) (*egraph.EGraph, egra
 }
 
 func buildMegakernelPCAttribution(
-	postPlan, nextAttnInPlan *hopper.Plan,
-	glue hopper.CrossLayerGlue,
+	postPlan, nextAttnInPlan *cudalower.Plan,
+	glue cudalower.CrossLayerGlue,
 	crossLayer bool,
 ) (map[int][2]uint64, cuptipcsampling.Batch, error) {
 	var (
-		mega hopper.Megakernel
+		mega cudalower.Megakernel
 		err  error
 	)
 	if crossLayer {
-		_, mega, err = hopper.BuildCrossLayerMegakernel(postPlan, nextAttnInPlan, glue)
+		_, mega, err = cudalower.BuildCrossLayerMegakernel(postPlan, nextAttnInPlan, glue)
 	} else {
-		_, mega, err = hopper.BuildCrossLayerMegakernel(postPlan, nextAttnInPlan, glue)
+		_, mega, err = cudalower.BuildCrossLayerMegakernel(postPlan, nextAttnInPlan, glue)
 	}
 	if err != nil {
 		return nil, cuptipcsampling.Batch{}, fmt.Errorf("build megakernel for PC attribution: %w", err)

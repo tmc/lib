@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 func TestTBOMegakernelRolesAndPartition(t *testing.T) {
@@ -282,7 +282,7 @@ func TestTBOMegakernelReferenceRankInvariance(t *testing.T) {
 		t.Fatalf("BuildTBOMegakernel EP=4: %v", err)
 	}
 
-	batches := []map[string]hopper.Value{
+	batches := []map[string]cudalower.Value{
 		testEnv(cfg1, 101),
 		testEnv(cfg1, 202),
 	}

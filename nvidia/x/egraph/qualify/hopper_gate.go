@@ -9,8 +9,8 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper/hoppertileir"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower/hoppertileir"
 )
 
 // QualifyStep runs the unified host-side static and dynamic qualification gate
@@ -26,7 +26,7 @@ func QualifyStep(ctx context.Context, step Step, M, N, K int) (*QualificationRec
 // QualifyPlan runs [QualifyStep] across every step in plan.Steps(), and when
 // plan is megakernel- or PDL-compatible, also verifies that plan.Megakernel
 // and plan.EmitPDL succeed cleanly.
-func QualifyPlan(ctx context.Context, plan *hopper.Plan, M, N, K int) ([]QualificationReceipt, error) {
+func QualifyPlan(ctx context.Context, plan *cudalower.Plan, M, N, K int) ([]QualificationReceipt, error) {
 	if plan == nil || len(plan.Kernels) == 0 {
 		return nil, fmt.Errorf("qualify plan: empty plan")
 	}
@@ -105,7 +105,7 @@ func buildQualifyStepSpec(step Step, M, N, K int) (KernelStepSpec, *Qualificatio
 		spec := KernelStepSpec{
 			Name:            rk.Name,
 			Kind:            "row kernel",
-			CUDASource:      hopper.Prelude + "\n" + src,
+			CUDASource:      cudalower.Prelude + "\n" + src,
 			LauncherSource:  launcher,
 			Launch:          cudahostemu.Launch{Kernel: rk.Name, Grid: cudahostemu.Dim3{X: grid[0], Y: grid[1], Z: grid[2]}, Block: cudahostemu.Dim3{X: block[0], Y: block[1], Z: block[2]}},
 			LeadingIntArgs:  []int{hazRows},
@@ -114,7 +114,7 @@ func buildQualifyStepSpec(step Step, M, N, K int) (KernelStepSpec, *Qualificatio
 		}
 		// A row kernel hoppertileir refuses gets no dual-target check; any
 		// other lowering failure is a failure.
-		dual := hopper.PlanKernel{Row: &rk, Rows: min(max(rows, 1), 4)}
+		dual := cudalower.PlanKernel{Row: &rk, Rows: min(max(rows, 1), 4)}
 		_, err = hoppertileir.Lower(dual)
 		switch {
 		case errors.Is(err, hoppertileir.ErrUnsupported):
@@ -169,13 +169,13 @@ func buildQualifyStepSpec(step Step, M, N, K int) (KernelStepSpec, *Qualificatio
 		return KernelStepSpec{
 			Name:            normed.Name,
 			Kind:            "skinny gemm",
-			CUDASource:      hopper.Prelude + "\n" + src,
+			CUDASource:      cudalower.Prelude + "\n" + src,
 			LauncherSource:  launcher,
 			Launch:          cudahostemu.Launch{Grid: cudahostemu.Dim3{X: min(grid[0], 2), Y: grid[1], Z: 1}, Block: cudahostemu.Dim3{X: block[0], Y: 1, Z: 1}},
 			TemplateM:       m,
 			ParamDecls:      normed.Params(),
 			DefaultBufBytes: max(normed.N*normed.K*2, max(normed.WorkspaceBytes(), 65536)),
-			CheckNVFP4SASS:  normed.Weight == hopper.WeightNVFP4,
+			CheckNVFP4SASS:  normed.Weight == cudalower.WeightNVFP4,
 		}, receipt, nil
 
 	case step.Tile != nil:
@@ -226,14 +226,14 @@ func buildQualifyStepSpec(step Step, M, N, K int) (KernelStepSpec, *Qualificatio
 		return KernelStepSpec{
 			Name:            normed.Name,
 			Kind:            "tile gemm",
-			CUDASource:      hopper.Prelude + "\n" + src,
+			CUDASource:      cudalower.Prelude + "\n" + src,
 			LauncherSource:  launcher,
 			Launch:          cudahostemu.Launch{Kernel: normed.Name, Grid: cudahostemu.Dim3{X: gx, Y: gy, Z: gz}, Block: cudahostemu.Dim3{X: block[0], Y: block[1], Z: block[2]}, SharedBytes: max(normed.SharedBytes(), 65536)},
 			LeadingIntArgs:  []int{m},
 			ParamDecls:      normed.Params()[1:],
 			NamedBuffers:    namedBufs,
 			DefaultBufBytes: max(max(m, normed.BM)*normed.N*4, max(normed.N*normed.K*2*experts, max(normed.WorkspaceBytes(), 65536))),
-			CheckNVFP4SASS:  normed.Weight == hopper.WeightNVFP4,
+			CheckNVFP4SASS:  normed.Weight == cudalower.WeightNVFP4,
 		}, receipt, nil
 
 	case step.Attention != nil:
@@ -266,7 +266,7 @@ func buildQualifyStepSpec(step Step, M, N, K int) (KernelStepSpec, *Qualificatio
 		grid, block := normed.Grid(batch, maxKeys)
 		gx, cluster := 1, 1
 		if normed.ClusterCombine {
-			gx, cluster = hopper.ClusterSize, hopper.ClusterSize
+			gx, cluster = cudalower.ClusterSize, cudalower.ClusterSize
 		}
 		seqBytes := make([]byte, max(batch, 1)*4)
 		for b := 0; b < max(batch, 1); b++ {
@@ -277,7 +277,7 @@ func buildQualifyStepSpec(step Step, M, N, K int) (KernelStepSpec, *Qualificatio
 		return KernelStepSpec{
 			Name:            normed.Name,
 			Kind:            "paged attention",
-			CUDASource:      hopper.Prelude + "\n" + src,
+			CUDASource:      cudalower.Prelude + "\n" + src,
 			LauncherSource:  launcher,
 			Launch:          cudahostemu.Launch{Kernel: normed.Name, Grid: cudahostemu.Dim3{X: gx, Y: min(max(grid[1], 1), 1), Z: 1}, Block: cudahostemu.Dim3{X: block[0], Y: block[1], Z: block[2]}, Cluster: cluster, SharedBytes: max(normed.SharedBytes(), 65536)},
 			ParamDecls:      normed.Params(),
@@ -309,7 +309,7 @@ func buildQualifyStepSpec(step Step, M, N, K int) (KernelStepSpec, *Qualificatio
 		return KernelStepSpec{
 			Name:            normed.Name,
 			Kind:            "row topk",
-			CUDASource:      hopper.Prelude + "\n" + src,
+			CUDASource:      cudalower.Prelude + "\n" + src,
 			LauncherSource:  launcher,
 			Launch:          cudahostemu.Launch{Kernel: normed.Name, Grid: cudahostemu.Dim3{X: grid[0], Y: grid[1], Z: grid[2]}, Block: cudahostemu.Dim3{X: block[0], Y: block[1], Z: block[2]}},
 			LeadingIntArgs:  []int{hazRows},
@@ -339,7 +339,7 @@ func buildQualifyStepSpec(step Step, M, N, K int) (KernelStepSpec, *Qualificatio
 		return KernelStepSpec{
 			Name:            normed.Name,
 			Kind:            "expert align",
-			CUDASource:      hopper.Prelude + "\n" + src,
+			CUDASource:      cudalower.Prelude + "\n" + src,
 			LauncherSource:  launcher,
 			Launch:          cudahostemu.Launch{Kernel: normed.Name, Grid: cudahostemu.Dim3{X: 1, Y: 1, Z: 1}, Block: cudahostemu.Dim3{X: 32 * normed.Warps, Y: 1, Z: 1}},
 			LeadingIntArgs:  []int{tokens},
@@ -370,7 +370,7 @@ func buildQualifyStepSpec(step Step, M, N, K int) (KernelStepSpec, *Qualificatio
 		return KernelStepSpec{
 			Name:            normed.Name,
 			Kind:            "expert sum",
-			CUDASource:      hopper.Prelude + "\n" + src,
+			CUDASource:      cudalower.Prelude + "\n" + src,
 			LauncherSource:  launcher,
 			Launch:          cudahostemu.Launch{Kernel: normed.Name, Grid: cudahostemu.Dim3{X: grid[0], Y: grid[1], Z: grid[2]}, Block: cudahostemu.Dim3{X: block[0], Y: block[1], Z: block[2]}},
 			LeadingIntArgs:  []int{tokens},
@@ -404,7 +404,7 @@ func stepName(st Step) string {
 	}
 }
 
-func canEmitPDL(p *hopper.Plan) bool {
+func canEmitPDL(p *cudalower.Plan) bool {
 	if p == nil || len(p.Kernels) == 0 {
 		return false
 	}
@@ -419,7 +419,7 @@ func canEmitPDL(p *hopper.Plan) bool {
 	return true
 }
 
-func canEmitMegakernel(p *hopper.Plan) bool {
+func canEmitMegakernel(p *cudalower.Plan) bool {
 	if !canEmitPDL(p) {
 		return false
 	}

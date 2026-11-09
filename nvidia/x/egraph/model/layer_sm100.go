@@ -7,7 +7,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudadevicetable"
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudatmem"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // ExtendedLayerBundle holds the base [CompiledLayer] together with the
@@ -17,8 +17,8 @@ import (
 type ExtendedLayerBundle struct {
 	Base             *CompiledLayer
 	Mode             string
-	PDL              *hopper.PDLPlanSource
-	MTPAttention     *hopper.MTPPagedAttention
+	PDL              *cudalower.PDLPlanSource
+	MTPAttention     *cudalower.MTPPagedAttention
 	TCGen05Kernels   []string
 	TCGen05Traces    [][]cudatmem.TraceEvent
 	CLCKernels       []string
@@ -55,7 +55,7 @@ func CompileExtendedLayer(cfg ArchConfig, opts ExtendedArchOptions) (*ExtendedLa
 				return nil, err
 			}
 			ceil := SM100ACostCeiling(dev)
-			sm100Cost := hopper.CostConfig{
+			sm100Cost := cudalower.CostConfig{
 				Device:       dev,
 				Residency:    ceil.Residency,
 				Ceiling:      ceil,
@@ -107,7 +107,7 @@ func CompileExtendedLayer(cfg ArchConfig, opts ExtendedArchOptions) (*ExtendedLa
 		maxPages := max((seqLen+pageSize-1)/pageSize, 1)
 		g := cfg.NumAttentionHeads / cfg.NumKeyValueHeads
 		wgmma := cfg.KVDType == cudadtype.E4M3 && headDim%32 == 0 && g*opts.QTokensPerSeq >= 8
-		mtp := hopper.MTPPagedAttention{
+		mtp := cudalower.MTPPagedAttention{
 			Name:          base.Plan.Name + "_mtp_paged_attn",
 			NumHeads:      cfg.NumAttentionHeads,
 			KVHeads:       cfg.NumKeyValueHeads,
@@ -169,7 +169,7 @@ func CompileExtendedLayer(cfg ArchConfig, opts ExtendedArchOptions) (*ExtendedLa
 
 	// 4. Multi-GPU NVLink TP and EP collectives.
 	if opts.TPRanks > 1 || opts.EPRanks > 1 {
-		colSrc, err := EmitLayerCollectives(hopper.Prelude, cfg, opts.TPRanks, opts.EPRanks)
+		colSrc, err := EmitLayerCollectives(cudalower.Prelude, cfg, opts.TPRanks, opts.EPRanks)
 		if err != nil {
 			return nil, err
 		}
@@ -183,7 +183,7 @@ func CompileExtendedLayer(cfg ArchConfig, opts ExtendedArchOptions) (*ExtendedLa
 
 // emitLayerPDL lowers p (or its longest PDL-compatible non-attention segment)
 // via Plan.EmitPDL.
-func emitLayerPDL(p *hopper.Plan, pdlName string) (*hopper.PDLPlanSource, error) {
+func emitLayerPDL(p *cudalower.Plan, pdlName string) (*cudalower.PDLPlanSource, error) {
 	if p == nil || len(p.Kernels) == 0 {
 		return nil, fmt.Errorf("compile extended layer: empty plan for PDL")
 	}
@@ -191,7 +191,7 @@ func emitLayerPDL(p *hopper.Plan, pdlName string) (*hopper.PDLPlanSource, error)
 		return src, nil
 	}
 
-	tensorByName := make(map[string]hopper.Tensor)
+	tensorByName := make(map[string]cudalower.Tensor)
 	for _, t := range p.Inputs {
 		tensorByName[t.Name] = t
 	}
@@ -202,8 +202,8 @@ func emitLayerPDL(p *hopper.Plan, pdlName string) (*hopper.PDLPlanSource, error)
 		tensorByName[p.Output.Name] = p.Output
 	}
 
-	var segments [][]hopper.PlanKernel
-	var cur []hopper.PlanKernel
+	var segments [][]cudalower.PlanKernel
+	var cur []cudalower.PlanKernel
 	flush := func() {
 		if len(cur) >= 2 {
 			segments = append(segments, slices.Clone(cur))

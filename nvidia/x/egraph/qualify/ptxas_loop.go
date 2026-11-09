@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/ptxasinfo"
 )
 
@@ -110,9 +110,9 @@ type PTXASIterationRecord struct {
 // megakernel, per-iteration telemetry records, and convergence status from
 // [RefinePlanByPTXASLoop].
 type PTXASLoopResult struct {
-	InitialPlan *hopper.Plan
-	RefinedPlan *hopper.Plan
-	Megakernel  *hopper.Megakernel
+	InitialPlan *cudalower.Plan
+	RefinedPlan *cudalower.Plan
+	Megakernel  *cudalower.Megakernel
 	Iterations  []PTXASIterationRecord
 	Converged   bool
 }
@@ -131,7 +131,7 @@ type PTXASLoopResult struct {
 //     needed), records the rewrite actions in [PTXASIterationRecord], and
 //     repeats until converged, no further rewrites occur, or cfg.MaxIterations
 //     is reached.
-func RefinePlanByPTXASLoop(ctx context.Context, plan *hopper.Plan, compiler PTXASCompiler, cfg PTXASLoopConfig) (*PTXASLoopResult, error) {
+func RefinePlanByPTXASLoop(ctx context.Context, plan *cudalower.Plan, compiler PTXASCompiler, cfg PTXASLoopConfig) (*PTXASLoopResult, error) {
 	if plan == nil || len(plan.Kernels) == 0 {
 		return nil, fmt.Errorf("refine plan by ptxas loop: empty plan")
 	}
@@ -319,7 +319,7 @@ func resolveLoopDeviceSMs(cfg PTXASLoopConfig) int {
 		if dev == "" {
 			continue
 		}
-		if normed, err := (hopper.CostConfig{Device: dev}).Norm(); err == nil && normed.SMs > 0 {
+		if normed, err := (cudalower.CostConfig{Device: dev}).Norm(); err == nil && normed.SMs > 0 {
 			return normed.SMs
 		}
 	}
@@ -395,7 +395,7 @@ func mergeStepPTXASFunctions(stepName string, fns []*ptxasinfo.Function) ptxasin
 	return out
 }
 
-func stepGridBlocks(k hopper.PlanKernel) int {
+func stepGridBlocks(k cudalower.PlanKernel) int {
 	switch {
 	case k.Tile != nil:
 		g := *k.Tile
@@ -497,7 +497,7 @@ func stepGridBlocks(k hopper.PlanKernel) int {
 	}
 }
 
-func stepToQualifyVariant(k hopper.PlanKernel) Variant {
+func stepToQualifyVariant(k cudalower.PlanKernel) Variant {
 	if hv, ok := stepToHopperVariant(k); ok {
 		v := ToQualifyVariant(hv)
 		if k.Attention != nil && v.Launch.SharedBytes == 0 {
@@ -517,7 +517,7 @@ func stepToQualifyVariant(k hopper.PlanKernel) Variant {
 	}
 }
 
-func isWaveTailActionable(step hopper.PlanKernel, obs KernelObservation) bool {
+func isWaveTailActionable(step cudalower.PlanKernel, obs KernelObservation) bool {
 	trial := KernelObservation{
 		Name:       stepKernelName(step),
 		GridBlocks: obs.GridBlocks,
@@ -527,7 +527,7 @@ func isWaveTailActionable(step hopper.PlanKernel, obs KernelObservation) bool {
 	return len(reasons) > 0 && !stepSameSchedule(cand, step)
 }
 
-func applyPTXASFallbackRewrites(prevPlan, nextPlan *hopper.Plan, bottlenecks map[string][]BottleneckKind) []string {
+func applyPTXASFallbackRewrites(prevPlan, nextPlan *cudalower.Plan, bottlenecks map[string][]BottleneckKind) []string {
 	var extra []string
 	for i := range nextPlan.Kernels {
 		if i >= len(prevPlan.Kernels) || !stepSameSchedule(prevPlan.Kernels[i], nextPlan.Kernels[i]) {
@@ -548,7 +548,7 @@ func applyPTXASFallbackRewrites(prevPlan, nextPlan *hopper.Plan, bottlenecks map
 		switch {
 		case nextPlan.Kernels[i].Tile != nil:
 			t := *nextPlan.Kernels[i].Tile
-			if hasSerial && t.WGMMA && t.Weight != hopper.WeightE4M3 {
+			if hasSerial && t.WGMMA && t.Weight != cudalower.WeightE4M3 {
 				cand := t
 				cand.WGMMA = false
 				cand.WarpSpecialized = false
@@ -588,7 +588,7 @@ func applyPTXASFallbackRewrites(prevPlan, nextPlan *hopper.Plan, bottlenecks map
 	return extra
 }
 
-func plansSameSchedule(a, b *hopper.Plan) bool {
+func plansSameSchedule(a, b *cudalower.Plan) bool {
 	if a == nil || b == nil {
 		return a == b
 	}

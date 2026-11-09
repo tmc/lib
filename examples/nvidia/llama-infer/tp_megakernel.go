@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/tensorparallel"
 )
 
@@ -15,7 +15,7 @@ type tpMegakernelOptions struct {
 	Prefix      string
 	Fusion      tensorparallel.Fusion
 	Target      string
-	BarrierMode hopper.SysBarrierMode
+	BarrierMode cudalower.SysBarrierMode
 	QKVBias     bool
 	Rows        int
 }
@@ -26,7 +26,7 @@ type tpMegakernelGroup struct {
 	cfg         *ModelConfig
 	tp          int
 	fusion      tensorparallel.Fusion
-	barrierMode hopper.SysBarrierMode
+	barrierMode cudalower.SysBarrierMode
 	target      string
 	qkvBias     bool
 	rows        int
@@ -62,8 +62,8 @@ func newTPMegakernelGroup(cfg *ModelConfig, opt tpMegakernelOptions) (*tpMegaker
 		Eps:          cfg.RmsNormEps,
 		QKVBias:      opt.QKVBias,
 		Rows:         rows,
-		QKVOut:       hopper.BF16,
-		AttnDType:    hopper.F32,
+		QKVOut:       cudalower.BF16,
+		AttnDType:    cudalower.F32,
 	}
 	tpCfg := tensorparallel.TPMegakernelConfig{
 		TP:          opt.TP,
@@ -101,7 +101,7 @@ func newTPMegakernelGroup(cfg *ModelConfig, opt tpMegakernelOptions) (*tpMegaker
 }
 
 // Sources returns each rank's emitted CUDA C++ translation unit containing
-// [hopper.ReadySysPrelude] and system-scope (.sys) barriers at the o_proj -> ffn
+// [cudalower.ReadySysPrelude] and system-scope (.sys) barriers at the o_proj -> ffn
 // and down_proj -> next_attn_in boundaries.
 func (g *tpMegakernelGroup) Sources() ([]string, error) {
 	if g == nil || len(g.ranks) == 0 {

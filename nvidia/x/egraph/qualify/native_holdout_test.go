@@ -17,7 +17,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 	"github.com/tmc/lib/nvidia/x/cudalock"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
 	"github.com/tmc/lib/nvidia/x/pairedtiming"
 )
@@ -90,7 +90,7 @@ func SelectMeasuredWithHoldout(query MeasuredIdentity, ev HoldoutCandidateEviden
 // cudaerrors.ErrHardwarePending, refuses a presence-only GPU_LOCK_HELD=1,
 // accepts a genuine inherited lock, and deterministically exercises
 // ProposeStepCandidates, VerifyDigest, VerifyTokenSequence, and
-// SelectMeasuredWithHoldout on compiled hopper.TileGEMM and hopper.SkinnyGEMM
+// SelectMeasuredWithHoldout on compiled cudalower.TileGEMM and cudalower.SkinnyGEMM
 // steps.
 func TestQualifyHoldoutNativeClosedGateControl(t *testing.T) {
 	closedGetenv := os.Getenv
@@ -148,8 +148,8 @@ func TestQualifyHoldoutNativeClosedGateControl(t *testing.T) {
 	}
 
 	// 1. Deterministic ProposeStepCandidates + VerifyDigest + VerifyTokenSequence +
-	// SelectMeasuredWithHoldout on hopper.TileGEMM.
-	baseTile := hopper.TileGEMM{
+	// SelectMeasuredWithHoldout on cudalower.TileGEMM.
+	baseTile := cudalower.TileGEMM{
 		Name:   "holdout_tile_gemm_base",
 		N:      128,
 		K:      128,
@@ -157,8 +157,8 @@ func TestQualifyHoldoutNativeClosedGateControl(t *testing.T) {
 		BN:     128,
 		Stages: 2,
 		WGMMA:  true,
-		Weight: hopper.WeightBF16,
-		Out:    hopper.F32,
+		Weight: cudalower.WeightBF16,
+		Out:    cudalower.F32,
 	}
 	tileStep := Step{Tile: &baseTile, M: 128}
 	tileCausal := KernelObservation{
@@ -205,14 +205,14 @@ func TestQualifyHoldoutNativeClosedGateControl(t *testing.T) {
 		t.Fatal("VerifyDigest accepted mismatched digest")
 	}
 
-	// 2. Deterministic ProposeStepCandidates on hopper.SkinnyGEMM.
-	baseSkinny := hopper.SkinnyGEMM{
+	// 2. Deterministic ProposeStepCandidates on cudalower.SkinnyGEMM.
+	baseSkinny := cudalower.SkinnyGEMM{
 		Name:         "holdout_skinny_gemm_base",
 		N:            4,
 		K:            2048,
 		MaxM:         2,
-		Weight:       hopper.WeightNVFP4,
-		Out:          hopper.F32,
+		Weight:       cudalower.WeightNVFP4,
+		Out:          cudalower.F32,
 		RowsPerBlock: 2,
 		Warps:        1,
 	}
@@ -668,13 +668,13 @@ func buildQualifyHoldoutNativeHarness(t *testing.T) (fullHarness, baseUnit, cand
 	t.Helper()
 
 	// 1. Baseline and guided candidate SkinnyGEMM via ProposeStepCandidates.
-	baseSkinny := hopper.SkinnyGEMM{
+	baseSkinny := cudalower.SkinnyGEMM{
 		Name:         "holdout_skinny_gemm_base",
 		N:            4,
 		K:            2048,
 		MaxM:         2,
-		Weight:       hopper.WeightNVFP4,
-		Out:          hopper.F32,
+		Weight:       cudalower.WeightNVFP4,
+		Out:          cudalower.F32,
 		RowsPerBlock: 2,
 		Warps:        1,
 	}
@@ -715,15 +715,15 @@ func buildQualifyHoldoutNativeHarness(t *testing.T) (fullHarness, baseUnit, cand
 	}
 
 	// 2. Baseline and guided candidate TileGEMM via ProposeStepCandidates.
-	baseTile := hopper.TileGEMM{
+	baseTile := cudalower.TileGEMM{
 		Name:   "holdout_tile_gemm_base",
 		N:      64,
 		K:      4096,
 		BM:     64,
 		BN:     64,
 		Stages: 2,
-		Weight: hopper.WeightBF16,
-		Out:    hopper.F32,
+		Weight: cudalower.WeightBF16,
+		Out:    cudalower.F32,
 	}
 	tileProposals := ProposeStepCandidates(
 		Step{Tile: &baseTile, M: 64},
@@ -764,7 +764,7 @@ func buildQualifyHoldoutNativeHarness(t *testing.T) (fullHarness, baseUnit, cand
 		t.Fatalf("candTile.Launcher: %v", err)
 	}
 
-	header := "#include <cuda_runtime.h>\n#include <cstdio>\n#include <cmath>\n#include <cstdint>\n#include <cstring>\n" + hopper.Prelude + "\n"
+	header := "#include <cuda_runtime.h>\n#include <cstdio>\n#include <cmath>\n#include <cstdint>\n#include <cstring>\n" + cudalower.Prelude + "\n"
 	baseUnit = header + baseSkinnyCUDA + "\n" + baseSkinnyLaunch + "\n" + baseTileCUDA + "\n" + baseTileLaunch + "\n"
 	candUnit = header + candSkinnyCUDA + "\n" + candSkinnyLaunch + "\n" + candTileCUDA + "\n" + candTileLaunch + "\n"
 

@@ -4,32 +4,32 @@ import (
 	"slices"
 
 	"github.com/tmc/lib/examples/internal/llamaegraph"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
-// prefillNarrowRows is the most rows a [hopper.SkinnyMMA] takes, and so
+// prefillNarrowRows is the most rows a [cudalower.SkinnyMMA] takes, and so
 // the largest chunk the narrow prefill plans run.
 const prefillNarrowRows = 32
 
 // planNarrow builds pf's narrow plans: a decoder layer over
-// prefillNarrowRows rows whose projections are [hopper.SkinnyMMA]s, split
-// along K to fill sms multiprocessors (0 means hopper's default), and
+// prefillNarrowRows rows whose projections are [cudalower.SkinnyMMA]s, split
+// along K to fill sms multiprocessors (0 means cudalower's default), and
 // attention over groups of one row. pf.attn must be set.
 //
-// Each warp of an [hopper.MTPPagedAttention] CTA walks its query rows in
+// Each warp of an [cudalower.MTPPagedAttention] CTA walks its query rows in
 // turn, so a short chunk attends fastest one row per CTA: on GB10 a
 // 21-row chunk's attention takes 7.7 us per layer that way, against 69
 // us in groups of 15 rows.
 func (pf *egraphPrefillPlans) planNarrow(cfg *ModelConfig, qkvBias bool, sms int, stageWeights bool) error {
 	var err error
 	pf.narrow = prefillNarrowRows
-	if pf.narrowIn, pf.narrowPost, err = llamaegraph.Layer(egraphDims(cfg, qkvBias), llamaegraph.LayerOptions{Prefix: "llama_pfn", Rows: pf.narrow, Attn: true, AttnDType: hopper.BF16}); err != nil {
+	if pf.narrowIn, pf.narrowPost, err = llamaegraph.Layer(egraphDims(cfg, qkvBias), llamaegraph.LayerOptions{Prefix: "llama_pfn", Rows: pf.narrow, Attn: true, AttnDType: cudalower.BF16}); err != nil {
 		return err
 	}
 	pf.narrowIn.UseSkinnyMMA(sms)
 	pf.narrowPost.UseSkinnyMMA(sms)
 	if stageWeights {
-		for _, p := range []*hopper.Plan{pf.narrowIn, pf.narrowPost} {
+		for _, p := range []*cudalower.Plan{pf.narrowIn, pf.narrowPost} {
 			for i := range p.Kernels {
 				k := &p.Kernels[i]
 				// The output projection keeps its direct-load schedule:

@@ -9,7 +9,7 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudadevicetable"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // deviceProfile returns the profile of dev: its product's datasheet
@@ -67,7 +67,7 @@ func emitEgraph(dir, target string, cfg *ModelConfig, opt egraphOptions) error {
 	if err != nil {
 		return fmt.Errorf("build e-graph plans for %s: %w", target, err)
 	}
-	eg := &egraphDecoder{plans: plans, megas: make(map[*hopper.Plan]hopper.Megakernel)}
+	eg := &egraphDecoder{plans: plans, megas: make(map[*cudalower.Plan]cudalower.Megakernel)}
 	if (opt.Autonomous || opt.PGOCacheDir != "") && cfg.NumHiddenLayers > 1 {
 		if eg.autonomous, err = NewAutonomousDecodeEngine(AutonomousDecodeConfig{
 			Model:     cfg,

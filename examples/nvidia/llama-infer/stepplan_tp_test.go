@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/examples/internal/llamaegraph"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/stepplan"
 	"github.com/tmc/lib/nvidia/x/egraph/tensorparallel"
 )
@@ -74,42 +74,42 @@ func referenceTPDecoderOps(dims stepplan.ModelDims, tp int, fusion tensorparalle
 		Eps:          dims.Eps,
 		QKVBias:      dims.QKVBias,
 		Rows:         1,
-		QKVOut:       hopper.BF16,
-		AttnDType:    hopper.F32,
+		QKVOut:       cudalower.BF16,
+		AttnDType:    cudalower.F32,
 	}, tensorparallel.Options{TP: tp, Fusion: fusion})
 	if err != nil {
 		return nil, err
 	}
 
-	b := hopper.NewBuilder()
-	x := b.Input("x", hopper.F32, 1, dims.Hidden)
-	norm := b.Cast(hopper.BF16, b.RMSNorm(x, b.Input("norm", hopper.F32, dims.Hidden), dims.Hidden, dims.Eps))
-	head, err := llamaegraph.Compile("tp_head", b, b.MatMul(norm, b.Input("lm_head", hopper.BF16, dims.Vocab, dims.Hidden)), hopper.F32, "")
+	b := cudalower.NewBuilder()
+	x := b.Input("x", cudalower.F32, 1, dims.Hidden)
+	norm := b.Cast(cudalower.BF16, b.RMSNorm(x, b.Input("norm", cudalower.F32, dims.Hidden), dims.Hidden, dims.Eps))
+	head, err := llamaegraph.Compile("tp_head", b, b.MatMul(norm, b.Input("lm_head", cudalower.BF16, dims.Vocab, dims.Hidden)), cudalower.F32, "")
 	if err != nil {
 		return nil, err
 	}
 
 	local := tpPlan.Local
-	b = hopper.NewBuilder()
-	qcast, err := llamaegraph.Compile("tp_qcast", b, b.Cast(hopper.F32, b.Input("q", hopper.BF16, 1, local.Heads*dims.HeadDim)), hopper.F32, "")
+	b = cudalower.NewBuilder()
+	qcast, err := llamaegraph.Compile("tp_qcast", b, b.Cast(cudalower.F32, b.Input("q", cudalower.BF16, 1, local.Heads*dims.HeadDim)), cudalower.F32, "")
 	if err != nil {
 		return nil, err
 	}
 
-	rope := hopper.QKNormRoPEKVAppend{
+	rope := cudalower.QKNormRoPEKVAppend{
 		Name:     "tp_rope_kv",
 		NumHeads: local.Heads,
 		KVHeads:  local.KVHeads,
 		HeadDim:  dims.HeadDim,
 		PageSize: 1,
 		MaxPages: 1,
-		DType:    hopper.BF16,
+		DType:    cudalower.BF16,
 	}
 	rg, rb := rope.Grid(1)
 	ropeGrid := [3]uint32{uint32(rg[0]), uint32(rg[1]), uint32(rg[2])}
 	ropeBlock := [3]uint32{uint32(rb[0]), uint32(rb[1]), uint32(rb[2])}
 
-	sdpa := hopper.SM120PagedAttention{
+	sdpa := cudalower.SM120PagedAttention{
 		Name:       "tp_sdpa",
 		NumQHeads:  local.Heads,
 		NumKVHeads: local.KVHeads,
@@ -117,7 +117,7 @@ func referenceTPDecoderOps(dims stepplan.ModelDims, tp int, fusion tensorparalle
 		PageSize:   llamaegraph.PageSize,
 		MaxPages:   (dims.MaxSeqLen + llamaegraph.PageSize - 1) / llamaegraph.PageSize,
 		SeqLen:     dims.MaxSeqLen,
-		KVFormat:   hopper.WeightBF16,
+		KVFormat:   cudalower.WeightBF16,
 		Splits:     dims.AttnSplits,
 	}
 	sg := sdpa.Grid(1)
@@ -128,7 +128,7 @@ func referenceTPDecoderOps(dims stepplan.ModelDims, tp int, fusion tensorparalle
 	fused := fusion == tensorparallel.FuseReduceAdd
 	var ops []stepplan.LaunchOp
 
-	appendPlan := func(stage string, layer, rank int, p *hopper.Plan) error {
+	appendPlan := func(stage string, layer, rank int, p *cudalower.Plan) error {
 		for _, k := range p.Kernels {
 			name, err := kernelName(k)
 			if err != nil {

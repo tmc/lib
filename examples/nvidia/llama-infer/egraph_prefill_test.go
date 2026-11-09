@@ -10,7 +10,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 func TestPrefillSeqLens(t *testing.T) {
@@ -45,7 +45,7 @@ func TestPrefillAttentionCausal(t *testing.T) {
 		qtok       = 5
 	)
 	slots := (start + n + qtok + page - 1) / page * page
-	a := hopper.MTPPagedAttention{
+	a := cudalower.MTPPagedAttention{
 		Name: "pf_attn", NumHeads: hq, KVHeads: hkv, HeadDim: d,
 		PageSize: page, MaxPages: slots / page, QTokensPerSeq: qtok,
 	}
@@ -153,10 +153,10 @@ func TestDecodeAttentionSplits(t *testing.T) {
 		maxPages   = 32
 		splits     = 6
 	)
-	a := hopper.SM120PagedAttention{
+	a := cudalower.SM120PagedAttention{
 		Name: "dec_attn", NumQHeads: hq, NumKVHeads: hkv, HeadDim: d,
 		PageSize: page, MaxPages: maxPages, SeqLen: page * maxPages,
-		KVFormat: hopper.WeightBF16, Splits: splits, MinSplitKeys: 16,
+		KVFormat: cudalower.WeightBF16, Splits: splits, MinSplitKeys: 16,
 	}
 	src, err := a.Source()
 	if err != nil {

@@ -14,7 +14,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudasass"
-	"github.com/tmc/lib/nvidia/x/egraph/hopper"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // StageSASSMetrics summarizes static SASS instruction mix, scoreboard wait
@@ -509,13 +509,13 @@ func firstNonEmpty(vals ...string) string {
 //  2. Disassembles and parses SASS metrics for the current iteration using
 //     sassAnalyzer.
 //  3. When SASS disassembly reports shared-memory bank conflict risk on a
-//     [hopper.TileGEMM] stage without Swizzle128B, local memory spill
+//     [cudalower.TileGEMM] stage without Swizzle128B, local memory spill
 //     instructions (STL/LDL), or excessive scoreboard wait stall weight,
 //     automatically mutates Swizzle128B = true, reduces Stages, or adjusts
 //     SplitK across iterations until clean or maxIters is reached.
 func RefinePlanByPTXASAndSASSLoop(
 	ctx context.Context,
-	p *hopper.Plan,
+	p *cudalower.Plan,
 	ptxCompiler PTXASCompiler,
 	sassAnalyzer SASSAnalyzer,
 	gate StaticGate,
@@ -616,7 +616,7 @@ func RefinePlanByPTXASAndSASSLoop(
 	return res, latestMetrics, nil
 }
 
-func alignStageSASSMetrics(plan *hopper.Plan, metrics []StageSASSMetrics) []StageSASSMetrics {
+func alignStageSASSMetrics(plan *cudalower.Plan, metrics []StageSASSMetrics) []StageSASSMetrics {
 	if plan == nil || len(plan.Kernels) == 0 {
 		return metrics
 	}
@@ -666,8 +666,8 @@ func alignStageSASSMetrics(plan *hopper.Plan, metrics []StageSASSMetrics) []Stag
 }
 
 func applySASSScheduleMutations(
-	prevPlan *hopper.Plan,
-	nextPlan *hopper.Plan,
+	prevPlan *cudalower.Plan,
+	nextPlan *cudalower.Plan,
 	metrics []StageSASSMetrics,
 	rec *PTXASIterationRecord,
 ) ([]string, bool) {
@@ -693,7 +693,7 @@ func applySASSScheduleMutations(
 		}
 		m := metrics[i]
 		step := &nextPlan.Kernels[i]
-		var prevStep hopper.PlanKernel
+		var prevStep cudalower.PlanKernel
 		if prevPlan != nil && i < len(prevPlan.Kernels) {
 			prevStep = prevPlan.Kernels[i]
 		} else {
@@ -722,7 +722,7 @@ func applySASSScheduleMutations(
 		switch {
 		case step.Tile != nil:
 			t := *step.Tile
-			var prevTile hopper.TileGEMM
+			var prevTile cudalower.TileGEMM
 			if prevStep.Tile != nil {
 				prevTile = *prevStep.Tile
 			} else {
@@ -796,7 +796,7 @@ func applySASSScheduleMutations(
 							mutated = true
 							addAction(fmt.Sprintf("%s: step down BN -> 64 due to persistent SASS spills/stalls", name))
 						}
-					} else if hasExcessiveStalls && t.WGMMA && t.Weight != hopper.WeightE4M3 {
+					} else if hasExcessiveStalls && t.WGMMA && t.Weight != cudalower.WeightE4M3 {
 						cand := t
 						cand.WGMMA = false
 						cand.WarpSpecialized = false
@@ -815,7 +815,7 @@ func applySASSScheduleMutations(
 
 		case step.GEMM != nil:
 			g := *step.GEMM
-			var prevGEMM hopper.SkinnyGEMM
+			var prevGEMM cudalower.SkinnyGEMM
 			if prevStep.GEMM != nil {
 				prevGEMM = *prevStep.GEMM
 			} else {
@@ -911,7 +911,7 @@ func applySASSScheduleMutations(
 	return actions, anyDirty
 }
 
-func resolveNextSplitK(g hopper.SkinnyGEMM, curSplitK int) int {
+func resolveNextSplitK(g cudalower.SkinnyGEMM, curSplitK int) int {
 	candidates := []int{curSplitK * 2, curSplitK + 1, 2, 4, 8, 1}
 	for _, sk := range candidates {
 		if sk <= 0 || sk == curSplitK || sk > 16 {
