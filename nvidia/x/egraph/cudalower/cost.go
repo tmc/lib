@@ -103,6 +103,17 @@ func (c CostConfig) hasWGMMA() bool {
 	return false
 }
 
+func (c CostConfig) hasCluster() bool {
+	if t, ok := c.target(); ok {
+		yes, err := t.Supports("cluster")
+		return err == nil && yes
+	}
+	if p, ok := c.profile(); ok {
+		return p.ClusterSize.Value > 0
+	}
+	return false
+}
+
 func (c CostConfig) norm() (CostConfig, error) {
 	if c.Residency == "" {
 		c.Residency = cudaroofline.DeviceResident
@@ -188,7 +199,8 @@ func (c CostConfig) isBlackwell() bool {
 //     targeting Blackwell with WeightNVFP4, or WGMMA, Swizzle128B, and
 //     GroupM = 8 when the target supports wgmma, M >= 64, and K is a
 //     multiple of 64;
-//   - RowKernel enables Cluster when CanCluster holds;
+//   - RowKernel enables Cluster when the target supports thread-block clusters
+//     and CanCluster holds;
 //   - PagedAttention enables Swizzle, TableAhead = Stages - 1, and
 //     DeviceSplits (or ClusterCombine when splits are a multiple of 8).
 func (p *Plan) SelectSchedules(cfg CostConfig) error {
@@ -247,7 +259,7 @@ func (p *Plan) SelectSchedules(cfg CostConfig) error {
 				}
 			}
 		case k.Row != nil:
-			if k.Row.CanCluster() {
+			if cfg.hasCluster() && k.Row.CanCluster() {
 				k.Row.Cluster = true
 			}
 		case k.Attention != nil:

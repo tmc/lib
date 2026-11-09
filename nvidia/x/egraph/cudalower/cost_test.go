@@ -442,6 +442,34 @@ func TestIsBlackwellAndFP4Schedules(t *testing.T) {
 	}
 }
 
+func TestSelectSchedulesRowClusterTargets(t *testing.T) {
+	parallelTest(t)
+	b := NewBuilder()
+	x := b.Input("x", F32, 4, 4096)
+	w := b.Input("w", F32, 4096)
+	expr, err := Optimize(b.G, b.Cast(BF16, b.RMSNorm(x, w, 4096, 1e-5)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range append([]string{"sm_86", "sm_87", "sm_90"}, targetGoldenTargets...) {
+		wantCluster := target != "sm_80" && target != "sm_86" && target != "sm_87" && target != "sm_89"
+		cfg := targetCostConfig(target)
+		plan, err := CompileFor(expr, "rms_norm", BF16, target)
+		if err != nil {
+			t.Fatalf("%s CompileFor: %v", target, err)
+		}
+		if err := plan.SelectSchedules(cfg); err != nil {
+			t.Fatalf("%s SelectSchedules: %v", target, err)
+		}
+		if len(plan.Kernels) != 1 || plan.Kernels[0].Row == nil {
+			t.Fatalf("%s kernels = %+v, want 1 RowKernel", target, plan.Kernels)
+		}
+		if got := plan.Kernels[0].Row.Cluster; got != wantCluster {
+			t.Errorf("%s RowKernel.Cluster = %t, want %t", target, got, wantCluster)
+		}
+	}
+}
+
 func ExampleCompileWithCost() {
 	b := NewBuilder()
 	x := b.Input("x", BF16, 128, 256)
