@@ -464,6 +464,7 @@ type rawBuffer struct {
 	numSegments, maxEvents int
 	strings                []string // event names, by first use
 	stringIdx              map[string]int
+	byID                   [256]int // 1 + the strings index of event IDs below 256, or 0
 }
 
 // newRawBuffer checks b's header against info.
@@ -525,6 +526,18 @@ func newRawBuffer(b []byte, info LaunchInfo) (*rawBuffer, error) {
 
 // name returns the string table index of eventID's name, adding it.
 func (r *rawBuffer) name(eventID uint16) (int, error) {
+	if int(eventID) < len(r.byID) && r.byID[eventID] > 0 {
+		return r.byID[eventID] - 1, nil
+	}
+	idx, err := r.intern(eventID)
+	if err == nil && int(eventID) < len(r.byID) {
+		r.byID[eventID] = 1 + idx
+	}
+	return idx, err
+}
+
+// intern returns the string table index of eventID's name, adding it.
+func (r *rawBuffer) intern(eventID uint16) (int, error) {
 	s := r.info.Names[eventID]
 	if s == "" {
 		s = "id_" + strconv.Itoa(int(eventID))
