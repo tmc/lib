@@ -65,8 +65,8 @@ func TestVerifyBinaryOps(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if rep.Elements != rows*d {
-				t.Fatalf("compared %d elements, want %d", rep.Elements, rows*d)
+			if rep.Elements != rows*d || !(rep.ToleranceUsed <= 1) {
+				t.Fatalf("compared %d elements (want %d), tolerance used %g", rep.Elements, rows*d, rep.ToleranceUsed)
 			}
 			if n := countOps(mod, tt.op); n != 1 {
 				t.Fatalf("module has %d %s, want 1", n, tt.op)
@@ -90,7 +90,7 @@ func TestVerifyBinaryOps(t *testing.T) {
 					}
 					// The rejection must be the Tile IR output's, with
 					// the CUDA side still agreeing.
-					if rep == nil || rep.CUDAMaxAbsDiff > agreeAbs+agreeRel || rep.TileIRMaxAbsDiff <= agreeAbs {
+					if rep == nil || rep.CUDAMaxAbsDiff > agreeAbs+agreeRel || rep.TileIRMaxAbsDiff <= agreeAbs || !(rep.ToleranceUsed > 1) {
 						t.Fatalf("rejected for another reason: %v", err)
 					}
 					t.Logf("rejected: max |tileir-ref| %.3g", rep.TileIRMaxAbsDiff)

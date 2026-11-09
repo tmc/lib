@@ -75,11 +75,15 @@ type QualificationReceipt struct {
 	// Tile IR module (comments stripped, encoded, decoded, interpreted)
 	// both matched a float64 reference of the kernel description at every
 	// one of TileIRElements elements. TileIRMaxAbsDiff is the larger of
-	// the two maximum differences from that reference. This is proof level
-	// (b), our encoder and decoder only: no tileiras, no GPU.
-	TileIRAgreement  bool
-	TileIRMaxAbsDiff float64
-	TileIRElements   int
+	// the two maximum differences from that reference, and
+	// TileIRToleranceUsed is [hoppertileir.Report.ToleranceUsed]: the
+	// largest difference as a fraction of the element's tolerance, at most
+	// 1 when every element agrees. This is proof level (b), our encoder
+	// and decoder only: no tileiras, no GPU.
+	TileIRAgreement     bool
+	TileIRMaxAbsDiff    float64
+	TileIRToleranceUsed float64
+	TileIRElements      int
 
 	TMEMTraceVerified bool
 	TMEMPeakColumns   uint32
@@ -98,7 +102,8 @@ func (r QualificationReceipt) Passed() bool {
 		return false
 	}
 	if r.TileIRAgreement {
-		if math.IsNaN(r.TileIRMaxAbsDiff) || math.IsInf(r.TileIRMaxAbsDiff, 0) || r.TileIRMaxAbsDiff >= 2e-2 {
+		// The tolerance hoppertileir.Verify applies, per element.
+		if r.TileIRElements <= 0 || math.IsNaN(r.TileIRToleranceUsed) || r.TileIRToleranceUsed > 1 {
 			return false
 		}
 	}
@@ -569,6 +574,7 @@ func verifyDualTarget(ctx context.Context, k hopper.PlanKernel, mod *tileir.Modu
 func recordDualTarget(r *QualificationReceipt, rep *hoppertileir.Report) {
 	r.TileIRAgreement = rep.Elements > 0
 	r.TileIRMaxAbsDiff = max(rep.CUDAMaxAbsDiff, rep.TileIRMaxAbsDiff)
+	r.TileIRToleranceUsed = rep.ToleranceUsed
 	r.TileIRElements = rep.Elements
 }
 

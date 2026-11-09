@@ -39,6 +39,11 @@ type Report struct {
 	CUDAMaxAbsDiff   float64 // max |CUDA - reference|
 	TileIRMaxAbsDiff float64 // max |Tile IR - reference|
 	MaxAbsDiff       float64 // max |CUDA - Tile IR|
+
+	// ToleranceUsed is the largest |output - reference| / (agreeAbs +
+	// agreeRel*|reference|) over every element of both outputs: at most
+	// 1 in a passing report, and above 1 at any element that disagrees.
+	ToleranceUsed float64
 }
 
 // Verify lowers k with [Lower] and checks the module with [VerifyModule].
@@ -146,6 +151,7 @@ func VerifyModule(ctx context.Context, k hopper.PlanKernel, mod *tileir.Module) 
 	cudaDiff, cudaErr := compareToReference(ref, cuda)
 	tileDiff, tileErr := compareToReference(ref, tile)
 	rep.CUDAMaxAbsDiff, rep.TileIRMaxAbsDiff = cudaDiff, tileDiff
+	rep.ToleranceUsed = max(toleranceUsed(ref, cuda), toleranceUsed(ref, tile))
 	for i := range min(len(cuda), len(tile)) {
 		rep.MaxAbsDiff = math.Max(rep.MaxAbsDiff, math.Abs(float64(cuda[i])-float64(tile[i])))
 	}
@@ -155,6 +161,23 @@ func VerifyModule(ctx context.Context, k hopper.PlanKernel, mod *tileir.Module) 
 	}
 	rep.Elements = len(ref)
 	return rep, nil
+}
+
+// toleranceUsed returns the largest |got-ref| / (agreeAbs + agreeRel*|ref|),
+// or +Inf if the lengths differ or any element is NaN.
+func toleranceUsed(ref []float64, got []float32) float64 {
+	if len(got) != len(ref) {
+		return math.Inf(1)
+	}
+	var used float64
+	for i, r := range ref {
+		d := math.Abs(float64(got[i]) - r)
+		if math.IsNaN(d) {
+			return math.Inf(1)
+		}
+		used = math.Max(used, d/(agreeAbs+agreeRel*math.Abs(r)))
+	}
+	return used
 }
 
 func wrapNonNil(what string, err error) error {
