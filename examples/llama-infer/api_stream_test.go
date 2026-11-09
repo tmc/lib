@@ -234,3 +234,83 @@ func TestCompletionsStream(t *testing.T) {
 		})
 	}
 }
+
+// firstWriteRecorder records the status a handler had set when it wrote
+// its first body byte; zero means it wrote without calling WriteHeader.
+type firstWriteRecorder struct {
+	*httptest.ResponseRecorder
+	header     int
+	firstWrite int
+	wrote      bool
+}
+
+func (r *firstWriteRecorder) WriteHeader(code int) {
+	if r.header == 0 {
+		r.header = code
+	}
+	r.ResponseRecorder.WriteHeader(code)
+}
+
+func (r *firstWriteRecorder) Write(b []byte) (int, error) {
+	if !r.wrote {
+		r.wrote, r.firstWrite = true, r.header
+	}
+	return r.ResponseRecorder.Write(b)
+}
+
+func TestCompletionsRejectBeforeStream(t *testing.T) {
+	// The byte tokenizer makes "abcd" four prompt tokens, and the context
+	// is ten positions, so six completion tokens fit and seven do not.
+	tests := []struct {
+		name    string
+		backend scriptBackend
+		body    string
+		status  int
+		code    string // the error's code
+		message string // a substring of the error's message
+	}{
+		{name: "fits", body: `{"prompt":"abcd","max_completion_tokens":6,"stream":true}`, status: http.StatusOK},
+		{name: "over context", body: `{"prompt":"abcd","max_completion_tokens":7,"stream":true}`, status: http.StatusBadRequest, code: "context_length_exceeded", message: "maximum context length is 10 tokens"},
+		{name: "over context by max_tokens", body: `{"prompt":"abcd","max_tokens":7,"stream":true}`, status: http.StatusBadRequest, code: "context_length_exceeded", message: "(4 in the messages, 7 in the completion)"},
+		{name: "over context unstreamed", body: `{"prompt":"abcd","max_completion_tokens":7}`, status: http.StatusBadRequest, code: "context_length_exceeded", message: "maximum context length"},
+		{name: "negative limit", body: `{"prompt":"abcd","max_completion_tokens":-1,"stream":true}`, status: http.StatusBadRequest, message: "negative"},
+		{name: "negative min tokens", body: `{"prompt":"abcd","min_tokens":-1,"stream":true}`, status: http.StatusBadRequest, message: "negative"},
+		{name: "invalid json", body: `{"prompt":`, status: http.StatusBadRequest, message: "invalid JSON"},
+		{name: "bad stop", body: `{"prompt":"abcd","stop":3,"stream":true}`, status: http.StatusBadRequest, message: "stop must be"},
+		{name: "prefill failure", backend: scriptBackend{failAt: 1}, body: `{"prompt":"abcd","max_tokens":2,"stream":true}`, status: http.StatusInternalServerError, message: "injected"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			backend := tt.backend
+			backend.text = "xyz"
+			srv := NewTelemetryServer(&ModelEngine{tokenizer: NewByteTokenizer()}, Config{Name: "test", MaxSeqLen: 10})
+			sched, err := continuousbatch.New(&backend, continuousbatch.Config{MaxActive: 1, MaxQueue: 1, MaxBatch: 1, TokenBuffer: 16})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = sched.Close() })
+			srv.continuous = sched
+			w := &firstWriteRecorder{ResponseRecorder: httptest.NewRecorder()}
+			srv.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/completions", strings.NewReader(tt.body)))
+			if w.firstWrite != tt.status {
+				t.Fatalf("status when the body began = %d, want %d; body %s", w.firstWrite, tt.status, w.Body)
+			}
+			if tt.status == http.StatusOK {
+				if got := readStream(t, w.Body.String()); got.err != "" || !got.done {
+					t.Fatalf("stream = %+v, want a completed stream", got)
+				}
+				return
+			}
+			if ct := w.Header().Get("Content-Type"); ct != "application/json" {
+				t.Errorf("Content-Type = %q, want application/json", ct)
+			}
+			var resp ErrorResponse
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("body %q is not an error response: %v", w.Body, err)
+			}
+			if resp.Error.Code != tt.code || !strings.Contains(resp.Error.Message, tt.message) {
+				t.Errorf("error = %+v, want code %q and a message containing %q", resp.Error, tt.code, tt.message)
+			}
+		})
+	}
+}

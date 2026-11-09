@@ -179,13 +179,44 @@ type ChatCompletionChunk struct {
 	AdmissionStepID          uint64                      `json:"admission_step_id,omitempty"`
 }
 
-// StreamError is the event a stream sends when generation fails after the
-// response has begun.
-type StreamError struct {
-	Error struct {
-		Message string `json:"message"`
-		Type    string `json:"type"`
-	} `json:"error"`
+// ErrorResponse is an OpenAI-style error: the body of a failed request, or
+// the event a stream sends when generation fails after the response has
+// begun.
+type ErrorResponse struct {
+	Error ErrorDetail `json:"error"`
+}
+
+// ErrorDetail describes an error. Type is "invalid_request_error" for a
+// request the server will never accept and "server_error" otherwise.
+type ErrorDetail struct {
+	Message string `json:"message"`
+	Type    string `json:"type"`
+	Param   string `json:"param,omitempty"`
+	Code    string `json:"code,omitempty"`
+}
+
+// writeError writes an ErrorResponse with the given status.
+func writeError(w http.ResponseWriter, status int, detail ErrorDetail) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(ErrorResponse{Error: detail})
+}
+
+// writeInvalidRequest writes a 400 invalid_request_error about param.
+func writeInvalidRequest(w http.ResponseWriter, param string, err error) {
+	writeError(w, http.StatusBadRequest, ErrorDetail{Message: err.Error(), Type: "invalid_request_error", Param: param})
+}
+
+// writeGenerationError writes the status for a generation that failed
+// before any of its response was written.
+func writeGenerationError(w http.ResponseWriter, err error) {
+	status := http.StatusInternalServerError
+	if errors.Is(err, continuousbatch.ErrQueueFull) {
+		status = http.StatusServiceUnavailable
+	}
+	writeError(w, status, ErrorDetail{Message: err.Error(), Type: "server_error"})
 }
 
 // ModelObject represents a model descriptor in /v1/models.
@@ -335,7 +366,7 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 
 	var req ChatCompletionRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, fmt.Sprintf("invalid JSON payload: %v", err), http.StatusBadRequest)
+		writeInvalidRequest(w, "", fmt.Errorf("invalid JSON payload: %w", err))
 		return
 	}
 
@@ -366,7 +397,11 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 
 	limit, err := req.completionLimit()
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		writeInvalidRequest(w, "max_completion_tokens", err)
+		return
+	}
+	if req.MinTokens < 0 {
+		writeInvalidRequest(w, "min_tokens", fmt.Errorf("min_tokens %d is negative", req.MinTokens))
 		return
 	}
 	maxTokens := s.requestMaxTokens(limit)
@@ -378,10 +413,16 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 	tokenStart := time.Now()
 	promptTokens, promptTokenIDs := s.promptTokens(prompt)
 	tokenEnd := time.Now()
+	if promptTokenIDs != nil {
+		if err := checkContextLength(promptTokens, maxTokens, s.cfg.MaxSeqLen); err != nil {
+			writeError(w, http.StatusBadRequest, ErrorDetail{Message: err.Error(), Type: "invalid_request_error", Param: "messages", Code: "context_length_exceeded"})
+			return
+		}
+	}
 
 	target, err := s.resolveExecutionTarget(req.ExecutionNodeID)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		writeInvalidRequest(w, "execution_node_id", err)
 		return
 	}
 	err = req.unsupported()
@@ -393,11 +434,11 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 		err = s.checkSampler(sampler, target)
 	}
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		writeInvalidRequest(w, "", err)
 		return
 	}
 	if req.Stream && !target.Local {
-		http.Error(w, "streaming is unavailable for a remote execution node", http.StatusBadRequest)
+		writeInvalidRequest(w, "stream", errors.New("streaming is unavailable for a remote execution node"))
 		return
 	}
 
@@ -425,14 +466,21 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 			http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Cache-Control", "no-cache")
-		w.Header().Set("Connection", "keep-alive")
 		object := "chat.completion.chunk"
 		if completions {
 			object = "text_completion"
 		}
+		// The response commits to 200 with its first event, so a request
+		// that fails before then still gets an error status.
+		started := false
 		send := func(v any) {
+			if !started {
+				started = true
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.Header().Set("Cache-Control", "no-cache")
+				w.Header().Set("Connection", "keep-alive")
+				w.WriteHeader(http.StatusOK)
+			}
 			b, _ := json.Marshal(v)
 			fmt.Fprintf(w, "data: %s\n\n", b)
 			flusher.Flush()
@@ -481,11 +529,12 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 			}
 			return !stopped
 		})
+		if err != nil && !started {
+			writeGenerationError(w, err)
+			return
+		}
 		if err != nil {
-			var e StreamError
-			e.Error.Message = err.Error()
-			e.Error.Type = "server_error"
-			send(e)
+			send(ErrorResponse{Error: ErrorDetail{Message: err.Error(), Type: "server_error"}})
 			fmt.Fprintf(w, "data: [DONE]\n\n")
 			flusher.Flush()
 			return
@@ -521,7 +570,7 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 			return !done
 		})
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			writeGenerationError(w, err)
 			return
 		}
 		fullText.WriteString(stop.flush())
@@ -529,7 +578,7 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 	} else {
 		result, err := s.clusterNode.GenerateRemote(r.Context(), target.NodeID, prompt, maxTokens)
 		if err != nil {
-			http.Error(w, fmt.Sprintf("remote generation: %v", err), http.StatusBadGateway)
+			writeError(w, http.StatusBadGateway, ErrorDetail{Message: fmt.Sprintf("remote generation: %v", err), Type: "server_error"})
 			return
 		}
 		target.NodeID = result.NodeID
@@ -563,6 +612,17 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// checkContextLength returns an error if a prompt of promptTokens tokens and
+// a completion of up to maxTokens tokens do not fit a context of maxSeq
+// positions. A maxSeq of zero is unknown and fits anything.
+func checkContextLength(promptTokens, maxTokens, maxSeq int) error {
+	if maxSeq <= 0 || promptTokens+maxTokens <= maxSeq {
+		return nil
+	}
+	return fmt.Errorf("this model's maximum context length is %d tokens, but %d were requested (%d in the messages, %d in the completion)",
+		maxSeq, promptTokens+maxTokens, promptTokens, maxTokens)
 }
 
 // completionLimit returns the most tokens req asks to generate:

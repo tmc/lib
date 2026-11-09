@@ -309,8 +309,10 @@ func TestExecutionNodeSelection(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			w := request(test.body)
-			if w.Code != http.StatusBadRequest || !stringsContains(w.Body.String(), test.want) {
-				t.Errorf("status/body = %d %q, want 400 containing %q", w.Code, w.Body.String(), test.want)
+			var resp ErrorResponse
+			_ = json.Unmarshal(w.Body.Bytes(), &resp)
+			if w.Code != http.StatusBadRequest || !stringsContains(resp.Error.Message, test.want) {
+				t.Errorf("status/body = %d %q, want 400 with a message containing %q", w.Code, w.Body.String(), test.want)
 			}
 		})
 	}
