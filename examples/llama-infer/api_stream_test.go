@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
+	"github.com/tmc/lib/examples/internal/servesettings"
 )
 
 func TestStopFilter(t *testing.T) {
@@ -487,6 +488,7 @@ func TestCompletionsErrorBodies(t *testing.T) {
 		ctx        context.Context
 		noFlush    bool
 		continuous bool
+		settings   map[string]any // bootstrap settings
 		status     int
 		code       string
 		message    string
@@ -494,10 +496,18 @@ func TestCompletionsErrorBodies(t *testing.T) {
 		{name: "method", method: http.MethodGet, status: http.StatusMethodNotAllowed, message: "method GET not allowed"},
 		{name: "canceled waiting for a slot", ctx: canceled, status: http.StatusRequestTimeout, code: "timeout", message: "waiting for inference slot"},
 		{name: "streaming unsupported", noFlush: true, continuous: true, status: http.StatusInternalServerError, message: "streaming is unsupported"},
+		{name: "invalid tracing defaults", settings: map[string]any{"trace.iket_options": "level=bogus"}, status: http.StatusInternalServerError, message: "invalid tracing defaults"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			srv := NewTelemetryServer(&ModelEngine{}, Config{Name: "test"})
+			if tt.settings != nil {
+				m, err := servesettings.New(servesettings.Options{Bootstrap: tt.settings})
+				if err != nil {
+					t.Fatal(err)
+				}
+				srv.settings = m
+			}
 			if tt.continuous {
 				sched, err := continuousbatch.New(&scriptBackend{text: "abc"}, continuousbatch.Config{MaxActive: 1, MaxQueue: 1, MaxBatch: 1, TokenBuffer: 16})
 				if err != nil {
