@@ -20,38 +20,12 @@ func DecodeE2M1(code uint8) float32 {
 	return v
 }
 
-// EncodeE2M1 quantizes val to a 4-bit float4_e2m1fn code using deterministic
-// round-to-nearest-even (ties to lower magnitude index, saturating to ±6.0).
+// EncodeE2M1 quantizes val to a 4-bit float4_e2m1fn code as
+// cvt.rn.satfinite.e2m1x2.f32 does: round to nearest, ties to even,
+// saturating finite overflow and ±Inf to ±6.0, and NaN to +6.0. A value
+// that rounds to zero keeps its sign. See [cudadtype.E2M1bits].
 func EncodeE2M1(val float32) uint8 {
-	if math.IsNaN(float64(val)) {
-		return 0
-	}
-	var sign uint8
-	a := val
-	if a < 0 {
-		sign = 8
-		a = -a
-	}
-	var mag uint8
-	switch {
-	case a > 5.0:
-		mag = 7
-	case a > 3.5:
-		mag = 6
-	case a > 2.5:
-		mag = 5
-	case a > 1.75:
-		mag = 4
-	case a > 1.25:
-		mag = 3
-	case a > 0.75:
-		mag = 2
-	case a > 0.25:
-		mag = 1
-	default:
-		return 0
-	}
-	return sign | mag
+	return cudadtype.E2M1bits(val)
 }
 
 // StochasticRoundE2M1 performs unbiased hardware-equivalent stochastic rounding
@@ -294,22 +268,22 @@ EG_DEV float eg_ue4m3_to_f32(uint8_t b) {
     return (s > 0.0f) ? s : (1.0f / 512.0f);
 }
 
+// eg_f32_to_e2m1_rn rounds x to an E2M1 code as cvt.rn.satfinite.e2m1x2.f32
+// does: nearest, ties to even, saturating to ±6, NaN to +6, keeping the sign
+// of a zero result.
 EG_DEV uint8_t eg_f32_to_e2m1_rn(float x) {
-    if (!(x == x)) return 0u;
-    uint8_t sign = 0u;
-    if (x < 0.0f) {
-        sign = 8u;
-        x = -x;
-    }
-    uint8_t mag = 0u;
-    if (x > 5.0f) mag = 7u;
-    else if (x > 3.5f) mag = 6u;
-    else if (x > 2.5f) mag = 5u;
-    else if (x > 1.75f) mag = 4u;
-    else if (x > 1.25f) mag = 3u;
-    else if (x > 0.75f) mag = 2u;
-    else if (x > 0.25f) mag = 1u;
-    else return 0u;
+    if (!(x == x)) return 7u;
+    const uint8_t sign = (uint8_t)((__float_as_uint(x) >> 28) & 8u);
+    const float a = fabsf(x);
+    uint8_t mag;
+    if (a > 5.0f) mag = 7u;
+    else if (a >= 3.5f) mag = 6u;
+    else if (a > 2.5f) mag = 5u;
+    else if (a >= 1.75f) mag = 4u;
+    else if (a > 1.25f) mag = 3u;
+    else if (a >= 0.75f) mag = 2u;
+    else if (a > 0.25f) mag = 1u;
+    else mag = 0u;
     return sign | mag;
 }
 
