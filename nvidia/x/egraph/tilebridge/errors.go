@@ -1,0 +1,28 @@
+package tilebridge
+
+import (
+	"errors"
+	"fmt"
+)
+
+// ErrUnsupported matches every [*UnsupportedError] under [errors.Is].
+var ErrUnsupported = errors.New("tilebridge: unsupported kernel")
+
+// An UnsupportedError reports a kernel, or a feature of one, that this
+// package refuses to lower rather than lower incorrectly.
+type UnsupportedError struct {
+	Kernel string // kernel name
+	Field  string // the field responsible, such as "RowTensor.DType"
+	Reason string
+}
+
+func (e *UnsupportedError) Error() string {
+	return fmt.Sprintf("tilebridge: kernel %s: %s unsupported: %s", e.Kernel, e.Field, e.Reason)
+}
+
+// Is reports whether target is [ErrUnsupported].
+func (e *UnsupportedError) Is(target error) bool { return target == ErrUnsupported }
+
+func unsupported(kernel, field, format string, args ...any) error {
+	return &UnsupportedError{Kernel: kernel, Field: field, Reason: fmt.Sprintf(format, args...)}
+}

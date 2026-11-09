@@ -76,7 +76,7 @@ func TestQualifyStep(t *testing.T) {
 			K:          256,
 			eps:        1e-5,
 			wantSASS:   false,
-			wantTileIR: true,
+			wantTileIR: false, // GEMMs have no Tile IR lowering
 		},
 		{
 			name:       "TileGEMM_WGMMA_NVFP4",
@@ -86,7 +86,7 @@ func TestQualifyStep(t *testing.T) {
 			K:          64,
 			eps:        1e-5,
 			wantSASS:   true,
-			wantTileIR: true,
+			wantTileIR: false, // GEMMs have no Tile IR lowering
 		},
 		{
 			name:       "PagedAttention",
@@ -171,8 +171,9 @@ func TestQualifyPlan(t *testing.T) {
 		if r.HazardCount != 0 {
 			t.Errorf("step %d (%s): HazardCount = %d, want 0", i, r.Name, r.HazardCount)
 		}
-		if !r.TileIRAgreement {
-			t.Errorf("step %d (%s): TileIRAgreement = false, want true", i, r.Name)
+		// Only row kernels have a Tile IR lowering to check.
+		if want := plan.Steps()[i].Row != nil; r.TileIRAgreement != want {
+			t.Errorf("step %d (%s): TileIRAgreement = %v, want %v", i, r.Name, r.TileIRAgreement, want)
 		}
 	}
 }

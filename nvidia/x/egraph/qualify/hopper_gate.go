@@ -167,47 +167,17 @@ func buildQualifyStepSpec(step Step, M, N, K int, eps float32) (KernelStepSpec, 
 		if err != nil {
 			return KernelStepSpec{}, receipt, fmt.Errorf("skinny gemm %s Grid: %w", normed.Name, err)
 		}
-		tbBC, err := tilebridge.ToTileBridgeStep(normed, 0, false)
-		if err != nil {
-			return KernelStepSpec{}, receipt, fmt.Errorf("skinny gemm %s TileIR: %w", normed.Name, err)
-		}
-		surrogate := hopper.SkinnyGEMM{
-			Name:     normed.Name,
-			N:        min(normed.N, 64),
-			K:        min(normed.K, 256),
-			MaxM:     min(max(m, 1), 4),
-			Weight:   hopper.WeightBF16,
-			Out:      normed.Out,
-			Epilogue: normed.Epilogue,
-			Extras:   normed.Extras,
-		}
-		if surrogate.K < 256 || surrogate.K%256 != 0 {
-			surrogate.K = 256
-		}
-		if surrogate.N <= 0 || surrogate.N%16 != 0 {
-			surrogate.N = 64
-		}
-		dualM := min(max(m, 1), 4)
-		tbDual, err := tilebridge.ToTileBridgeStep(surrogate, dualM, true)
-		if err != nil {
-			return KernelStepSpec{}, receipt, fmt.Errorf("skinny gemm %s surrogate TileIR: %w", normed.Name, err)
-		}
 		return KernelStepSpec{
-			Name:             normed.Name,
-			Kind:             "skinny gemm",
-			CUDASource:       hopper.Prelude + "\n" + src,
-			LauncherSource:   launcher,
-			Launch:           cudahostemu.Launch{Grid: cudahostemu.Dim3{X: min(grid[0], 2), Y: grid[1], Z: 1}, Block: cudahostemu.Dim3{X: block[0], Y: 1, Z: 1}},
-			TemplateM:        m,
-			ParamDecls:       normed.Params(),
-			DefaultBufBytes:  max(normed.N*normed.K*2, max(normed.WorkspaceBytes(), 65536)),
-			CheckNVFP4SASS:   normed.Weight == hopper.WeightNVFP4,
-			TileIRBytecode:   &tbBC,
-			TileIRDualTarget: &tbDual,
-			DualM:            dualM,
-			DualN:            surrogate.N,
-			DualK:            surrogate.K,
-			Eps:              eps,
+			Name:            normed.Name,
+			Kind:            "skinny gemm",
+			CUDASource:      hopper.Prelude + "\n" + src,
+			LauncherSource:  launcher,
+			Launch:          cudahostemu.Launch{Grid: cudahostemu.Dim3{X: min(grid[0], 2), Y: grid[1], Z: 1}, Block: cudahostemu.Dim3{X: block[0], Y: 1, Z: 1}},
+			TemplateM:       m,
+			ParamDecls:      normed.Params(),
+			DefaultBufBytes: max(normed.N*normed.K*2, max(normed.WorkspaceBytes(), 65536)),
+			CheckNVFP4SASS:  normed.Weight == hopper.WeightNVFP4,
+			Eps:             eps,
 		}, receipt, nil
 
 	case step.Tile != nil:
@@ -255,55 +225,18 @@ func buildQualifyStepSpec(step Step, M, N, K int, eps float32) (KernelStepSpec, 
 			}
 			namedBufs = map[string][]byte{"offsets": offBytes}
 		}
-		tbBC, err := tilebridge.ToTileBridgeStep(normed, 0, false)
-		if err != nil {
-			return KernelStepSpec{}, receipt, fmt.Errorf("tile gemm %s TileIR: %w", normed.Name, err)
-		}
-		surrogateN := min(normed.N, 128)
-		if surrogateN < 64 || surrogateN%64 != 0 {
-			surrogateN = 64
-		}
-		if normed.GLU && surrogateN < 128 {
-			surrogateN = 128
-		}
-		surrogateK := min(normed.K, 64)
-		if surrogateK < 64 || surrogateK%64 != 0 {
-			surrogateK = 64
-		}
-		surrogate := hopper.TileGEMM{
-			Name:     normed.Name,
-			N:        surrogateN,
-			K:        surrogateK,
-			BM:       64,
-			BN:       64,
-			Stages:   2,
-			Weight:   hopper.WeightBF16,
-			Out:      normed.Out,
-			GLU:      normed.GLU,
-			Epilogue: normed.Epilogue,
-			Extras:   normed.Extras,
-		}
-		tbDual, err := tilebridge.ToTileBridgeStep(surrogate, 16, true)
-		if err != nil {
-			return KernelStepSpec{}, receipt, fmt.Errorf("tile gemm %s surrogate TileIR: %w", normed.Name, err)
-		}
 		return KernelStepSpec{
-			Name:             normed.Name,
-			Kind:             "tile gemm",
-			CUDASource:       hopper.Prelude + "\n" + src,
-			LauncherSource:   launcher,
-			Launch:           cudahostemu.Launch{Kernel: normed.Name, Grid: cudahostemu.Dim3{X: gx, Y: gy, Z: gz}, Block: cudahostemu.Dim3{X: block[0], Y: block[1], Z: block[2]}, SharedBytes: max(normed.SharedBytes(), 65536)},
-			LeadingIntArgs:   []int{m},
-			ParamDecls:       normed.Params()[1:],
-			NamedBuffers:     namedBufs,
-			DefaultBufBytes:  max(max(m, normed.BM)*normed.N*4, max(normed.N*normed.K*2*experts, max(normed.WorkspaceBytes(), 65536))),
-			CheckNVFP4SASS:   normed.Weight == hopper.WeightNVFP4,
-			TileIRBytecode:   &tbBC,
-			TileIRDualTarget: &tbDual,
-			DualM:            16,
-			DualN:            surrogate.N,
-			DualK:            surrogate.K,
-			Eps:              eps,
+			Name:            normed.Name,
+			Kind:            "tile gemm",
+			CUDASource:      hopper.Prelude + "\n" + src,
+			LauncherSource:  launcher,
+			Launch:          cudahostemu.Launch{Kernel: normed.Name, Grid: cudahostemu.Dim3{X: gx, Y: gy, Z: gz}, Block: cudahostemu.Dim3{X: block[0], Y: block[1], Z: block[2]}, SharedBytes: max(normed.SharedBytes(), 65536)},
+			LeadingIntArgs:  []int{m},
+			ParamDecls:      normed.Params()[1:],
+			NamedBuffers:    namedBufs,
+			DefaultBufBytes: max(max(m, normed.BM)*normed.N*4, max(normed.N*normed.K*2*experts, max(normed.WorkspaceBytes(), 65536))),
+			CheckNVFP4SASS:  normed.Weight == hopper.WeightNVFP4,
+			Eps:             eps,
 		}, receipt, nil
 
 	case step.Attention != nil:

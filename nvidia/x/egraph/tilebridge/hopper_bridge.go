@@ -80,8 +80,8 @@ func NewHopperSwiGLUKernel(name string, d int) hopper.RowKernel {
 }
 
 // StepHopperToTileIR lowers a hopper step ([hopper.RowKernel],
-// [hopper.TileGEMM], [hopper.SkinnyGEMM], or [hopper.PlanKernel]) into a
-// valid, bytecode-encodable [*tileir.Module].
+// [hopper.TileGEMM], [hopper.SkinnyGEMM], or [hopper.PlanKernel]) with
+// [ToTileBridgeStep] and [StepToTileIR]. Only row kernels lower.
 func StepHopperToTileIR(step TileIRStep) (*tileir.Module, error) {
 	tb, err := ToTileBridgeStep(step, 0, false)
 	if err != nil {
@@ -91,8 +91,7 @@ func StepHopperToTileIR(step TileIRStep) (*tileir.Module, error) {
 }
 
 // PlanToTileIRModules lowers all supported steps in a [hopper.Plan] into Tile
-// IR modules, verifying that every module round-trips through Format -> Parse
-// and encodes cleanly to Tile IR bytecode.
+// IR modules with [StepsToTileIRModules]. A plan with a GEMM is refused.
 func PlanToTileIRModules(p *hopper.Plan) ([]*tileir.Module, error) {
 	if p == nil {
 		return nil, fmt.Errorf("tilebridge: nil plan")
@@ -111,10 +110,8 @@ func PlanToTileIRModules(p *hopper.Plan) ([]*tileir.Module, error) {
 	return StepsToTileIRModules(steps)
 }
 
-// VerifyHopperDualTargetAgreement lowers step to both CUDA C++ (executed via
-// [cudahostemu.Run]) and a [*tileir.Module] (verified through Format -> Parse
-// -> EncodeBytecode and evaluated via [EvalTileIRReference]) on identical
-// synthetic inputs, returning an error if maxAbsDiff >= 2e-2.
+// VerifyHopperDualTargetAgreement converts step with [ToTileBridgeStep] and
+// checks it with [VerifyDualTargetAgreement].
 func VerifyHopperDualTargetAgreement(ctx context.Context, step TileIRStep, M, N, K int, eps float32) (*DualTargetReport, error) {
 	tb, err := ToTileBridgeStep(step, M, true)
 	if err != nil {

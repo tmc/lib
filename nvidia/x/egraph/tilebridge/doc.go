@@ -1,7 +1,16 @@
-// Package tilebridge lowers row and GEMM kernel specifications into NVIDIA
-// CUDA Tile IR modules, formats and parses textual Tile IR, encodes Tile IR
-// bytecode, evaluates lowered modules with a reference SSA interpreter, and
-// verifies numerical agreement against CUDA C++ host emulation.
+// Package tilebridge lowers FP32 row kernel specifications into NVIDIA CUDA
+// Tile IR modules, formats and parses textual Tile IR, encodes Tile IR
+// bytecode, and interprets the decoded bytecode.
+//
+// [VerifyDualTargetAgreement] checks a row kernel's CUDA C++ (under
+// cudahostemu) and its Tile IR module (comments stripped, encoded, decoded
+// and interpreted) against a float64 evaluation of the kernel description.
+// Passing shows that our encoder's bytecode, read back by our decoder,
+// computes the kernel. It does not show that tileiras accepts the bytecode or
+// that a GPU running it agrees.
+//
+// GEMMs, multi-stage megakernels and row kernels using features this
+// package cannot express are refused with an [*UnsupportedError].
 //
 // Basic usage:
 //

@@ -173,8 +173,8 @@ func TestProveCrossISAEquivalenceErrors(t *testing.T) {
 }
 
 func TestMaxAccumULPBoundHolds(t *testing.T) {
-	// D accumulated in 16-wide chunks (tilebridge's Tile IR reference, as
-	// on sm_90a) and in 64-wide chunks (as on sm_120a) differ by at most
+	// D accumulated in 16-wide chunks (as on sm_90a) and in 64-wide chunks
+	// (as on sm_120a) differ by at most
 	// MaxAccumULPBound·Σ|a||b| in every element.
 	const m, n, k = 64, 64, 1024
 	ref, err := DefaultSchedule("sm_90a", m, n, k)
@@ -198,13 +198,22 @@ func TestMaxAccumULPBoundHolds(t *testing.T) {
 	for i := range w {
 		w[i] = tilebridge.BF16.Round(float32(r.NormFloat64()))
 	}
-	mod, err := tilebridge.GEMMToTileIR(&tilebridge.GEMM{Name: "equiv_ref", N: n, K: k, Out: tilebridge.F32})
-	if err != nil {
-		t.Fatal(err)
+	chunked := func(i, j, width int) float32 {
+		var acc float32
+		for c := 0; c < k; c += width {
+			var s float32
+			for kk := c; kk < c+width; kk++ {
+				s = float32(s + float32(x[i*k+kk]*w[j*k+kk]))
+			}
+			acc = float32(acc + s)
+		}
+		return acc
 	}
-	d16, err := tilebridge.EvalTileIRReference(mod, map[string][]float32{"x": x, "w": w}, m, n, k, 0)
-	if err != nil {
-		t.Fatal(err)
+	d16 := make([]float32, m*n)
+	for i := range m {
+		for j := range n {
+			d16[i*n+j] = chunked(i, j, 16)
+		}
 	}
 	worst := 0.0
 	for i := range m {

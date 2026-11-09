@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,7 +23,7 @@ func TestHopperStepToTileIR(t *testing.T) {
 		{
 			name:     "RowKernel_RMSNorm",
 			step:     NewHopperRMSNormKernel("rmsnorm_f32", 64, 1e-5),
-			wantOps:  []string{"make_token", "get_tile_block_id", "iota", "load_ptr_tko", "ftof", "mulf", "subf", "store_ptr_tko", "return"},
+			wantOps:  []string{"make_token", "get_tile_block_id", "iota", "load_ptr_tko", "ftof", "mulf", "rsqrt", "store_ptr_tko", "return"},
 			wantFunc: "rmsnorm_f32",
 		},
 		{
@@ -34,56 +35,8 @@ func TestHopperStepToTileIR(t *testing.T) {
 		{
 			name:     "RowKernel_SwiGLU",
 			step:     NewHopperSwiGLUKernel("swiglu_f32", 64),
-			wantOps:  []string{"make_token", "load_ptr_tko", "negf", "divf", "mulf", "store_ptr_tko", "return"},
+			wantOps:  []string{"make_token", "load_ptr_tko", "negf", "exp", "divf", "mulf", "store_ptr_tko", "return"},
 			wantFunc: "swiglu_f32",
-		},
-		{
-			name: "TileGEMM_Identity",
-			step: hopper.TileGEMM{
-				Name:     "tile_gemm_f32",
-				N:        64,
-				K:        64,
-				BM:       64,
-				BN:       64,
-				Stages:   2,
-				Weight:   hopper.WeightBF16,
-				Out:      hopper.F32,
-				Epilogue: hopper.Identity,
-			},
-			wantOps:  []string{"make_token", "get_tile_block_id", "load_ptr_tko", "reshape", "mmaf", "store_ptr_tko", "return"},
-			wantFunc: "tile_gemm_f32",
-		},
-		{
-			name: "TileGEMM_GLU_WithResidual",
-			step: hopper.TileGEMM{
-				Name:     "tile_gemm_glu_res_f32",
-				N:        128,
-				K:        64,
-				BM:       64,
-				BN:       64,
-				Stages:   2,
-				Weight:   hopper.WeightBF16,
-				Out:      hopper.F32,
-				GLU:      true,
-				Epilogue: hopper.MustLambda("(add (mul (silu $0) $1) $2)"),
-				Extras:   []hopper.Operand{{Name: "residual", DType: hopper.F32, Broadcast: hopper.Full}},
-			},
-			wantOps:  []string{"make_token", "load_ptr_tko", "mmaf", "negf", "divf", "mulf", "addf", "store_ptr_tko", "return"},
-			wantFunc: "tile_gemm_glu_res_f32",
-		},
-		{
-			name: "SkinnyGEMM_SiLU",
-			step: hopper.SkinnyGEMM{
-				Name:     "skinny_gemm_silu_f32",
-				N:        64,
-				K:        256,
-				MaxM:     4,
-				Weight:   hopper.WeightBF16,
-				Out:      hopper.F32,
-				Epilogue: hopper.MustLambda("(silu $0)"),
-			},
-			wantOps:  []string{"make_token", "load_ptr_tko", "mmaf", "negf", "divf", "mulf", "store_ptr_tko", "return"},
-			wantFunc: "skinny_gemm_silu_f32",
 		},
 	}
 
@@ -170,15 +123,13 @@ func TestPlanToTileIR(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Compile failed: %v", err)
 	}
-	compiledMods, err := PlanToTileIRModules(compiledPlan)
-	if err != nil {
-		t.Fatalf("PlanToTileIRModules(compiledPlan) failed: %v", err)
-	}
-	if len(compiledMods) != len(compiledPlan.Kernels) {
-		t.Fatalf("got %d modules, want %d", len(compiledMods), len(compiledPlan.Kernels))
+	// The plan's GEMM has no Tile IR lowering.
+	if _, err := PlanToTileIRModules(compiledPlan); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("PlanToTileIRModules(compiledPlan) = %v, want ErrUnsupported", err)
 	}
 
-	// 2. Explicit 3-step Plan (RMSNorm -> TileGEMM -> SwiGLU).
+	// 2. Explicit 3-step Plan (RMSNorm -> TileGEMM -> SwiGLU), refused for
+	// its GEMM, then without it.
 	rk0 := NewHopperRMSNormKernel("step0_rmsnorm", 64, 1e-5)
 	tg1 := hopper.TileGEMM{
 		Name:     "step1_tile_gemm",
@@ -201,12 +152,16 @@ func TestPlanToTileIR(t *testing.T) {
 		},
 	}
 
+	if _, err := PlanToTileIRModules(plan); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("PlanToTileIRModules(plan) = %v, want ErrUnsupported", err)
+	}
+	plan.Kernels = slices.Delete(plan.Kernels, 1, 2)
 	mods, err := PlanToTileIRModules(plan)
 	if err != nil {
 		t.Fatalf("PlanToTileIRModules(plan) failed: %v", err)
 	}
-	if len(mods) != 3 {
-		t.Fatalf("got %d modules, want 3", len(mods))
+	if len(mods) != 2 {
+		t.Fatalf("got %d modules, want 2", len(mods))
 	}
 	for i, mod := range mods {
 		bc, err := EncodeTileIR(mod)
@@ -251,94 +206,6 @@ func TestVerifyHopperDualTarget(t *testing.T) {
 			N:    64,
 			K:    64,
 			eps:  1e-5,
-		},
-		{
-			name: "TileGEMM_Identity",
-			step: hopper.TileGEMM{
-				Name:     "tile_gemm_f32",
-				N:        64,
-				K:        64,
-				BM:       64,
-				BN:       64,
-				Stages:   2,
-				Weight:   hopper.WeightBF16,
-				Out:      hopper.F32,
-				Epilogue: hopper.Identity,
-			},
-			M:   16,
-			N:   64,
-			K:   64,
-			eps: 1e-5,
-		},
-		{
-			name: "TileGEMM_SiLU",
-			step: hopper.TileGEMM{
-				Name:     "tile_gemm_silu_f32",
-				N:        64,
-				K:        64,
-				BM:       64,
-				BN:       64,
-				Stages:   2,
-				Weight:   hopper.WeightBF16,
-				Out:      hopper.F32,
-				Epilogue: hopper.MustLambda("(silu $0)"),
-			},
-			M:   16,
-			N:   64,
-			K:   64,
-			eps: 1e-5,
-		},
-		{
-			name: "TileGEMM_GLU_ExtraAdd",
-			step: hopper.TileGEMM{
-				Name:     "tile_gemm_glu_add_f32",
-				N:        128,
-				K:        64,
-				BM:       64,
-				BN:       64,
-				Stages:   2,
-				Weight:   hopper.WeightBF16,
-				Out:      hopper.F32,
-				GLU:      true,
-				Epilogue: hopper.MustLambda("(add (mul (silu $0) $1) $2)"),
-				Extras:   []hopper.Operand{{Name: "residual", DType: hopper.F32, Broadcast: hopper.Full}},
-			},
-			M:   16,
-			N:   128,
-			K:   64,
-			eps: 1e-5,
-		},
-		{
-			name: "SkinnyGEMM_Identity",
-			step: hopper.SkinnyGEMM{
-				Name:     "skinny_gemm_f32",
-				N:        64,
-				K:        256,
-				MaxM:     4,
-				Weight:   hopper.WeightBF16,
-				Out:      hopper.F32,
-				Epilogue: hopper.Identity,
-			},
-			M:   4,
-			N:   64,
-			K:   256,
-			eps: 1e-5,
-		},
-		{
-			name: "SkinnyGEMM_SiLU",
-			step: hopper.SkinnyGEMM{
-				Name:     "skinny_gemm_silu_f32",
-				N:        64,
-				K:        256,
-				MaxM:     4,
-				Weight:   hopper.WeightBF16,
-				Out:      hopper.F32,
-				Epilogue: hopper.MustLambda("(silu $0)"),
-			},
-			M:   4,
-			N:   64,
-			K:   256,
-			eps: 1e-5,
 		},
 	}
 

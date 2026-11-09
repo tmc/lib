@@ -29,7 +29,7 @@ func TestStepToTileIR(t *testing.T) {
 		{
 			name:     "RowKernel_RMSNorm",
 			step:     rowStep(NewRMSNormKernel("rmsnorm_f32", 64, 1e-5)),
-			wantOps:  []string{"make_token", "get_tile_block_id", "iota", "load_ptr_tko", "ftof", "mulf", "subf", "store_ptr_tko", "return"},
+			wantOps:  []string{"make_token", "get_tile_block_id", "iota", "load_ptr_tko", "ftof", "mulf", "rsqrt", "store_ptr_tko", "return"},
 			wantFunc: "rmsnorm_f32",
 		},
 		{
@@ -41,49 +41,8 @@ func TestStepToTileIR(t *testing.T) {
 		{
 			name:     "RowKernel_SwiGLU",
 			step:     rowStep(NewSwiGLUKernel("swiglu_f32", 64)),
-			wantOps:  []string{"make_token", "load_ptr_tko", "negf", "divf", "mulf", "store_ptr_tko", "return"},
+			wantOps:  []string{"make_token", "load_ptr_tko", "negf", "exp", "divf", "mulf", "store_ptr_tko", "return"},
 			wantFunc: "swiglu_f32",
-		},
-		{
-			name: "TileGEMM_Identity",
-			step: gemmStep(GEMM{
-				Kind:     "tile_gemm",
-				Name:     "tile_gemm_f32",
-				N:        64,
-				K:        64,
-				Out:      F32,
-				Epilogue: Identity,
-			}),
-			wantOps:  []string{"make_token", "get_tile_block_id", "load_ptr_tko", "reshape", "mmaf", "store_ptr_tko", "return"},
-			wantFunc: "tile_gemm_f32",
-		},
-		{
-			name: "TileGEMM_GLU_WithResidual",
-			step: gemmStep(GEMM{
-				Kind:     "tile_gemm",
-				Name:     "tile_gemm_glu_res_f32",
-				N:        128,
-				K:        64,
-				Out:      F32,
-				GLU:      true,
-				Epilogue: MustLambda("(add (mul (silu $0) $1) $2)"),
-				Extras:   []Operand{{Name: "residual", DType: F32, Broadcast: Full}},
-			}),
-			wantOps:  []string{"make_token", "load_ptr_tko", "mmaf", "negf", "divf", "mulf", "addf", "store_ptr_tko", "return"},
-			wantFunc: "tile_gemm_glu_res_f32",
-		},
-		{
-			name: "SkinnyGEMM_SiLU",
-			step: gemmStep(GEMM{
-				Kind:     "skinny_gemm",
-				Name:     "skinny_gemm_silu_f32",
-				N:        64,
-				K:        256,
-				Out:      F32,
-				Epilogue: MustLambda("(silu $0)"),
-			}),
-			wantOps:  []string{"make_token", "load_ptr_tko", "mmaf", "negf", "divf", "mulf", "store_ptr_tko", "return"},
-			wantFunc: "skinny_gemm_silu_f32",
 		},
 	}
 
@@ -152,24 +111,19 @@ func TestStepToTileIR(t *testing.T) {
 func TestStepsToTileIRModules(t *testing.T) {
 	steps := []Step{
 		rowStep(NewRMSNormKernel("step0_rmsnorm", 64, 1e-5)),
-		gemmStep(GEMM{
-			Kind:     "tile_gemm",
-			Name:     "step1_tile_gemm",
-			N:        64,
-			K:        64,
-			Out:      F32,
-			Epilogue: Identity,
-		}),
-		rowStep(NewSwiGLUKernel("step2_swiglu", 64)),
+		rowStep(NewSwiGLUKernel("step1_swiglu", 64)),
 	}
 	mods, err := StepsToTileIRModules(steps)
 	if err != nil {
 		t.Fatalf("StepsToTileIRModules failed: %v", err)
 	}
-	if len(mods) != 3 {
-		t.Fatalf("got %d modules, want 3", len(mods))
+	if len(mods) != len(steps) {
+		t.Fatalf("got %d modules, want %d", len(mods), len(steps))
 	}
 	for i, mod := range mods {
+		if err := mod.CheckOpTable(); err != nil {
+			t.Errorf("step %d: %v", i, err)
+		}
 		bc, err := EncodeTileIR(mod)
 		if err != nil {
 			t.Fatalf("step %d EncodeTileIR failed: %v", i, err)
@@ -177,6 +131,14 @@ func TestStepsToTileIRModules(t *testing.T) {
 		if !tileir.IsTileIRBytecode(bc) {
 			t.Fatalf("step %d invalid TileIR magic", i)
 		}
+	}
+
+	gemm := gemmStep(GEMM{Kind: "tile_gemm", Name: "gemm", N: 64, K: 64, Out: F32, Epilogue: Identity})
+	if _, err := StepsToTileIRModules(append(steps, gemm)); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("StepsToTileIRModules with a GEMM = %v, want ErrUnsupported", err)
+	}
+	if _, err := VerifyDualTargetAgreement(context.Background(), gemm, 4, 64, 64, 0); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("VerifyDualTargetAgreement(GEMM) = %v, want ErrUnsupported", err)
 	}
 }
 
@@ -212,83 +174,6 @@ func TestVerifyDualTarget(t *testing.T) {
 			N:    64,
 			K:    64,
 			eps:  1e-5,
-		},
-		{
-			name: "TileGEMM_Identity",
-			step: gemmStep(GEMM{
-				Kind:     "tile_gemm",
-				Name:     "tile_gemm_f32",
-				N:        64,
-				K:        64,
-				Out:      F32,
-				Epilogue: Identity,
-			}),
-			M:   16,
-			N:   64,
-			K:   64,
-			eps: 1e-5,
-		},
-		{
-			name: "TileGEMM_SiLU",
-			step: gemmStep(GEMM{
-				Kind:     "tile_gemm",
-				Name:     "tile_gemm_silu_f32",
-				N:        64,
-				K:        64,
-				Out:      F32,
-				Epilogue: MustLambda("(silu $0)"),
-			}),
-			M:   16,
-			N:   64,
-			K:   64,
-			eps: 1e-5,
-		},
-		{
-			name: "TileGEMM_GLU_ExtraAdd",
-			step: gemmStep(GEMM{
-				Kind:     "tile_gemm",
-				Name:     "tile_gemm_glu_add_f32",
-				N:        128,
-				K:        64,
-				Out:      F32,
-				GLU:      true,
-				Epilogue: MustLambda("(add (mul (silu $0) $1) $2)"),
-				Extras:   []Operand{{Name: "residual", DType: F32, Broadcast: Full}},
-			}),
-			M:   16,
-			N:   128,
-			K:   64,
-			eps: 1e-5,
-		},
-		{
-			name: "SkinnyGEMM_Identity",
-			step: gemmStep(GEMM{
-				Kind:     "skinny_gemm",
-				Name:     "skinny_gemm_f32",
-				N:        64,
-				K:        256,
-				Out:      F32,
-				Epilogue: Identity,
-			}),
-			M:   4,
-			N:   64,
-			K:   256,
-			eps: 1e-5,
-		},
-		{
-			name: "SkinnyGEMM_SiLU",
-			step: gemmStep(GEMM{
-				Kind:     "skinny_gemm",
-				Name:     "skinny_gemm_silu_f32",
-				N:        64,
-				K:        256,
-				Out:      F32,
-				Epilogue: MustLambda("(silu $0)"),
-			}),
-			M:   4,
-			N:   64,
-			K:   256,
-			eps: 1e-5,
 		},
 	}
 
