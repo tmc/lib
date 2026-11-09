@@ -126,3 +126,27 @@ func TestServeTraceDownstreamRateProduct(t *testing.T) {
 		t.Fatalf("selection=%v effective rate=%d want1600", keep, rate)
 	}
 }
+
+func TestServeTraceRegistryTransitionRefusesMissingCode(t *testing.T) {
+	s := &serveStep{iketNoSubStages: true}
+	m, err := servesettings.New(servesettings.Options{Bootstrap: map[string]any{"trace.iket_options": "level=kernel"}, Transition: func(_ context.Context, _, next *servesettings.Snapshot, activate func()) error {
+		if err := s.validateTracingSettings(next); err != nil {
+			return err
+		}
+		activate()
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := m.Snapshot()
+	result := m.Apply(context.Background(), servesettings.Update{Layer: "admin", Version: "stage", Values: map[string]any{"trace.iket_options": "level=stage"}})
+	if result.ACK || m.Snapshot() != before {
+		t.Fatalf("missing-code update became active: %+v", result)
+	}
+	for _, sp := range servesettings.Specs() {
+		if sp.Key == "trace.iket_options" && sp.GraphImpact != "requires_compiled_tracing" {
+			t.Fatal("registry hides compile dependency", sp)
+		}
+	}
+}

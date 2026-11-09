@@ -3154,6 +3154,10 @@ func (s *serveStep) exportStepOTLP(ctx context.Context, sh serveShape, batchRows
 	if err != nil {
 		return err
 	}
+
+	if len(spans) == 0 {
+		return nil
+	}
 	if s.telemetry != nil {
 		attrs, _ := s.telemetry.spanWindow()
 		for i := range spans {
