@@ -702,6 +702,9 @@ extern "C" __global__ void ServeSwiGLU(const float* __restrict__ gu, bf16* __res
 
 // ServeArgmax writes the index of the largest logit of each row, the lowest
 // index on ties. When w_scale is non-null, column i is scaled by w_scale[i].
+// Vector loads require both the logit row and scales to be 16-byte aligned;
+// sub-slices such as headScale may require the scalar path. Vocabularies
+// not divisible by four always use the scalar path.
 // Grid: rows. Block: 1024.
 extern "C" __global__ void ServeArgmax(const float* __restrict__ logits, const float* __restrict__ w_scale, int* __restrict__ tokens, int vocab) { SERVE_IKET_BEGIN(SERVE_IKET_ARGMAX_REDUCE)
     __shared__ float vals[WARP];
@@ -710,12 +713,36 @@ extern "C" __global__ void ServeArgmax(const float* __restrict__ logits, const f
     const float* row = logits + (long long)r * vocab;
     float best = -3.402823466e+38f;
     int index = 0x7fffffff; SERVE_IKET_SUB_BEGIN(SERVE_IKET_ARGMAX_VOCAB_SCAN)
-    for (int i = threadIdx.x; i < vocab; i += blockDim.x) {
-        float v = row[i];
-        if (w_scale) v *= w_scale[i];
-        if (v > best) {
-            best = v;
-            index = i;
+    // Check actual addresses: an aligned allocation may have an unaligned
+    // sub-slice, even when vocab is a multiple of four.
+    if (vocab % 4 == 0 && ((unsigned long long)row & 15u) == 0 &&
+        (!w_scale || ((unsigned long long)w_scale & 15u) == 0)) {
+        const float4* row4 = reinterpret_cast<const float4*>(row);
+        const float4* ws4 = reinterpret_cast<const float4*>(w_scale);
+        for (int i = threadIdx.x; i < vocab / 4; i += blockDim.x) {
+            float4 v = row4[i];
+            if (w_scale) {
+                float4 w = ws4[i];
+                v.x *= w.x; v.y *= w.y; v.z *= w.z; v.w *= w.w;
+            }
+            float values[4] = {v.x, v.y, v.z, v.w};
+            #pragma unroll
+            for (int j = 0; j < 4; j++) {
+                int c = 4 * i + j;
+                if (values[j] > best || (values[j] == best && c < index)) {
+                    best = values[j];
+                    index = c;
+                }
+            }
+        }
+    } else {
+        for (int i = threadIdx.x; i < vocab; i += blockDim.x) {
+            float v = row[i];
+            if (w_scale) v *= w_scale[i];
+            if (v > best || (v == best && i < index)) {
+                best = v;
+                index = i;
+            }
         }
     } SERVE_IKET_SUB_END() SERVE_IKET_SUB_BEGIN(SERVE_IKET_ARGMAX_WARP_BLOCK_REDUCE)
     #pragma unroll

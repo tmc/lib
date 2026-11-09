@@ -32,7 +32,7 @@ const (
 	serveAttentionThreads = 128
 	serveSplitBlocks      = 512
 	serveMaxSplits        = 16
-	baselineServeCUSHA256 = "d0cf770bdb45190f5be0ab7a6b3bcd185b3dfcc65590094561cd1151373fc753"
+	baselineServeCUSHA256 = "d1e171c7d2702c9908e113d95a22b013099e6976e66a14987ee29b2f538aa1c8"
 )
 
 type serveLayer struct{}

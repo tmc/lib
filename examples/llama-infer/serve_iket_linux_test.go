@@ -28,7 +28,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
-const baselineServeCUSHA256 = "94af9d17a304b76c988ff10cf565c5b35ff88aeb5b9d667e29cb8441e451ae23"
+const baselineServeCUSHA256 = "d1e171c7d2702c9908e113d95a22b013099e6976e66a14987ee29b2f538aa1c8"
 
 func uninstrumentedServeCU(src string) (string, error) {
 	const startMarker = "#if !defined(LLAMA_SERVE_IKET) && !defined(CUDAPROFILE_DISABLE)\n"
@@ -87,7 +87,7 @@ func TestServeCUDisabledByteIdentical(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := sha256Hex([]byte(baselineSrc)); got != baselineServeCUSHA256 {
-		t.Fatalf("reconstructed baseline serve.cu sha256 = %s, want %s (4a16af9d1)", got, baselineServeCUSHA256)
+		t.Fatalf("reconstructed baseline serve.cu sha256 = %s, want %s", got, baselineServeCUSHA256)
 	}
 
 	dev, err := cuda.NewDevice(0)
@@ -131,16 +131,16 @@ func TestServeCUDisabledByteIdentical(t *testing.T) {
 	disHash := sha256Hex(disPTX)
 	enHash := sha256Hex(enPTX)
 
-	t.Logf("baseline (4a16af9d1) PTX: %d bytes, sha256=%s", len(basePTX), baseHash)
+	t.Logf("baseline PTX: %d bytes, sha256=%s", len(basePTX), baseHash)
 	t.Logf("default (no defines) PTX: %d bytes, sha256=%s", len(defPTX), defHash)
 	t.Logf("-DCUDAPROFILE_DISABLE PTX: %d bytes, sha256=%s", len(disPTX), disHash)
 	t.Logf("IKET-enabled         PTX: %d bytes, sha256=%s", len(enPTX), enHash)
 
 	if !bytes.Equal(basePTX, defPTX) {
-		t.Fatalf("default (no defines) PTX differs from uninstrumented 4a16af9d1 baseline (sha256 %s != %s)", defHash, baseHash)
+		t.Fatalf("default (no defines) PTX differs from uninstrumented source baseline (sha256 %s != %s)", defHash, baseHash)
 	}
 	if !bytes.Equal(basePTX, disPTX) {
-		t.Fatalf("-DCUDAPROFILE_DISABLE PTX differs from uninstrumented 4a16af9d1 baseline (sha256 %s != %s)", disHash, baseHash)
+		t.Fatalf("-DCUDAPROFILE_DISABLE PTX differs from uninstrumented source baseline (sha256 %s != %s)", disHash, baseHash)
 	}
 	if len(baselineCompiled.CUBIN()) > 0 || len(disabledCompiled.CUBIN()) > 0 {
 		baseCUBIN := baselineCompiled.CUBIN()

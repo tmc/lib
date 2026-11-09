@@ -187,18 +187,30 @@ func TestServeKernelsProveDisassemblyNoSpills(t *testing.T) {
 }
 
 func TestServeCUProveCubinNoSpills(t *testing.T) {
+	// Qualification runs select their actual target and require the tools;
+	// a missing compiler or failed compilation must not pass as a skip.
+	fail := func(format string, args ...any) {
+		if os.Getenv("LLAMA_SERVE_CUBIN_REQUIRED") == "1" {
+			t.Fatalf(format, args...)
+		}
+		t.Skipf(format, args...)
+	}
+	arch := os.Getenv("LLAMA_SERVE_CUBIN_ARCH")
+	if arch == "" {
+		arch = "sm_90"
+	}
 	nvcc, err := exec.LookPath("nvcc")
 	if err != nil {
-		t.Skip("nvcc not on PATH")
+		fail("nvcc not on PATH")
 	}
 	if _, err := exec.LookPath("nvdisasm"); err != nil {
-		t.Skip("nvdisasm not on PATH")
+		fail("nvdisasm not on PATH")
 	}
 	cubinPath := filepath.Join(t.TempDir(), "serve.cubin")
-	cmd := exec.Command(nvcc, "-cubin", "-Xptxas=-v", "-arch=sm_90", "serve.cu", "-o", cubinPath)
+	cmd := exec.Command(nvcc, "-cubin", "-Xptxas=-v", "-arch="+arch, "serve.cu", "-o", cubinPath)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Skipf("nvcc compile serve.cu skipped/failed on host toolchain: %v\n%s", err, out)
+		fail("nvcc compile serve.cu for %s: %v\n%s", arch, err, out)
 	}
 	cubin, err := os.ReadFile(cubinPath)
 	if err != nil {

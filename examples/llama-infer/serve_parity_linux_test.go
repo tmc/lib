@@ -514,84 +514,94 @@ func TestServeArgmaxColumnScale(t *testing.T) {
 	}
 	defer stream.Close()
 
-	const rows, vocab = 2, 256
-	hostLogits := make([]float32, rows*vocab)
-	for i := range hostLogits {
-		hostLogits[i] = -1000
-	}
-	hostWScale := make([]float32, vocab)
-	for i := range hostWScale {
-		hostWScale[i] = 1
-	}
-	// Row 0: index 5 has larger raw logit (10.0) than index 130 (4.0),
-	// but w_scale[5]=0.1 (scaled 1.0) while w_scale[130]=3.0 (scaled 12.0).
-	hostLogits[5] = 10.0
-	hostLogits[130] = 4.0
-	// Row 1: index 7 has raw logit 8.0 (scaled 8.0), index 200 has raw logit 9.0
-	// but w_scale[200]=0.5 (scaled 4.5).
-	hostLogits[vocab+7] = 8.0
-	hostLogits[vocab+200] = 9.0
-	hostWScale[5] = 0.1
-	hostWScale[130] = 3.0
-	hostWScale[200] = 0.5
-
-	err = dev.WithContext(func() error {
-		dLogits, err := cudamem.Alloc[float32](dev, len(hostLogits))
-		if err != nil {
-			return err
+	const rows = 4
+	for _, vocab := range []int{255, 256, 257, 4100} {
+		hostLogits := make([]float32, rows*vocab)
+		for i := range hostLogits {
+			hostLogits[i] = -1000
 		}
-		defer dLogits.Free()
-		dWScale, err := cudamem.Alloc[float32](dev, len(hostWScale))
-		if err != nil {
-			return err
+		hostWScale := make([]float32, vocab)
+		for i := range hostWScale {
+			hostWScale[i] = 1
 		}
-		defer dWScale.Free()
-		dOut, err := cudamem.Alloc[int32](dev, rows)
-		if err != nil {
-			return err
-		}
-		defer dOut.Free()
-		if err := dLogits.CopyFromHost(hostLogits); err != nil {
-			return err
-		}
-		if err := dWScale.CopyFromHost(hostWScale); err != nil {
-			return err
-		}
-		// With w_scale: winners are [130, 7].
-		if err := cudalaunch.OwnedKernel(k.Argmax).On(stream).Grid(rows, 1, 1).Block(1024, 1, 1).
-			Launch(dLogits, dWScale.Ptr(), dOut, int32(vocab)); err != nil {
-			return err
-		}
-		gotScaled := make([]int32, rows)
-		if err := dOut.CopyToHostAsync(gotScaled, stream); err != nil {
-			return err
-		}
-		if err := stream.Synchronize(context.Background()); err != nil {
-			return err
-		}
-		if gotScaled[0] != 130 || gotScaled[1] != 7 {
-			t.Fatalf("ServeArgmax with w_scale = %v, want [130 7]", gotScaled)
+		// Row 0: index 5 has larger raw logit (10.0) than index 130 (4.0),
+		// but w_scale[5]=0.1 (scaled 1.0) while w_scale[130]=3.0 (scaled 12.0).
+		hostLogits[5] = 10.0
+		hostLogits[130] = 4.0
+		// Row 1: index 7 has raw logit 8.0 (scaled 8.0), index 200 has raw logit 9.0
+		// but w_scale[200]=0.5 (scaled 4.5).
+		hostLogits[vocab+7] = 8.0
+		hostLogits[vocab+200] = 9.0
+		hostWScale[5] = 0.1
+		hostWScale[130] = 3.0
+		hostWScale[200] = 0.5
+		// Ties within one vector and across vectors pick the lowest column.
+		hostLogits[2*vocab+8] = 20
+		hostLogits[2*vocab+11] = 20
+		hostLogits[3*vocab+12] = 20
+		hostLogits[3*vocab+240] = 20
+		if vocab > 4096 {
+			hostLogits[3*vocab+4096] = 20
 		}
 
-		// Mutant control (null w_scale, dropping column scale): winners flip to [5, 200].
-		if err := cudalaunch.OwnedKernel(k.Argmax).On(stream).Grid(rows, 1, 1).Block(1024, 1, 1).
-			Launch(dLogits, driver.DevicePtr(0), dOut, int32(vocab)); err != nil {
-			return err
+		err = dev.WithContext(func() error {
+			dLogits, err := cudamem.Alloc[float32](dev, len(hostLogits))
+			if err != nil {
+				return err
+			}
+			defer dLogits.Free()
+			dWScale, err := cudamem.Alloc[float32](dev, len(hostWScale))
+			if err != nil {
+				return err
+			}
+			defer dWScale.Free()
+			dOut, err := cudamem.Alloc[int32](dev, rows)
+			if err != nil {
+				return err
+			}
+			defer dOut.Free()
+			if err := dLogits.CopyFromHost(hostLogits); err != nil {
+				return err
+			}
+			if err := dWScale.CopyFromHost(hostWScale); err != nil {
+				return err
+			}
+			// With w_scale: winners are [130, 7, 8, 12].
+			if err := cudalaunch.OwnedKernel(k.Argmax).On(stream).Grid(rows, 1, 1).Block(1024, 1, 1).
+				Launch(dLogits, dWScale.Ptr(), dOut, int32(vocab)); err != nil {
+				return err
+			}
+			gotScaled := make([]int32, rows)
+			if err := dOut.CopyToHostAsync(gotScaled, stream); err != nil {
+				return err
+			}
+			if err := stream.Synchronize(context.Background()); err != nil {
+				return err
+			}
+			if gotScaled[0] != 130 || gotScaled[1] != 7 || gotScaled[2] != 8 || gotScaled[3] != 12 {
+				t.Fatalf("ServeArgmax with w_scale = %v, want [130 7 8 12]", gotScaled)
+			}
+
+			// Mutant control (null w_scale, dropping column scale): winners flip to [5, 200, 8, 12].
+			if err := cudalaunch.OwnedKernel(k.Argmax).On(stream).Grid(rows, 1, 1).Block(1024, 1, 1).
+				Launch(dLogits, driver.DevicePtr(0), dOut, int32(vocab)); err != nil {
+				return err
+			}
+			gotUnscaled := make([]int32, rows)
+			if err := dOut.CopyToHostAsync(gotUnscaled, stream); err != nil {
+				return err
+			}
+			if err := stream.Synchronize(context.Background()); err != nil {
+				return err
+			}
+			if gotUnscaled[0] != 5 || gotUnscaled[1] != 200 || gotUnscaled[2] != 8 || gotUnscaled[3] != 12 {
+				t.Fatalf("ServeArgmax without w_scale = %v, want [5 200 8 12]", gotUnscaled)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
-		gotUnscaled := make([]int32, rows)
-		if err := dOut.CopyToHostAsync(gotUnscaled, stream); err != nil {
-			return err
-		}
-		if err := stream.Synchronize(context.Background()); err != nil {
-			return err
-		}
-		if gotUnscaled[0] != 5 || gotUnscaled[1] != 200 {
-			t.Fatalf("ServeArgmax without w_scale = %v, want [5 200]", gotUnscaled)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
 
 	// End-to-end check on serveStep in FP8 mode: corrupting a single column's
