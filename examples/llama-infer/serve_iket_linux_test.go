@@ -13,6 +13,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -860,6 +861,11 @@ type gpuContentionStamp struct {
 	Host             string   `json:"host"`
 	GPUName          string   `json:"gpu_name"`
 	DriverVersion    string   `json:"driver_version"`
+	SMClockMHz       string   `json:"sm_clock_mhz,omitempty"`
+	MemClockMHz      string   `json:"mem_clock_mhz,omitempty"`
+	PowerDrawW       string   `json:"power_draw_w,omitempty"`
+	TempC            string   `json:"temp_c,omitempty"`
+	UtilPct          string   `json:"util_pct,omitempty"`
 	PreRunIdle       bool     `json:"pre_run_idle"`
 	PostRunIdle      bool     `json:"post_run_idle"`
 	OtherComputePIDs []string `json:"other_compute_pids,omitempty"`
@@ -877,7 +883,7 @@ func sampleGPUContention() gpuContentionStamp {
 	if cvd := strings.TrimSpace(os.Getenv("CUDA_VISIBLE_DEVICES")); cvd != "" && !strings.Contains(cvd, ",") {
 		gpuFlag = []string{"-i", cvd}
 	}
-	gpuArgs := append([]string{"--query-gpu=name,driver_version", "--format=csv,noheader"}, gpuFlag...)
+	gpuArgs := append([]string{"--query-gpu=name,driver_version,clocks.current.sm,clocks.current.memory,power.draw,temperature.gpu,utilization.gpu", "--format=csv,noheader"}, gpuFlag...)
 	gpuQuery := exec.Command("nvidia-smi", gpuArgs...)
 	if out, err := gpuQuery.Output(); err == nil {
 		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
@@ -886,6 +892,13 @@ func sampleGPUContention() gpuContentionStamp {
 			if len(parts) >= 2 {
 				stamp.GPUName = strings.TrimSpace(parts[0])
 				stamp.DriverVersion = strings.TrimSpace(parts[1])
+			}
+			if len(parts) >= 7 {
+				stamp.SMClockMHz = strings.TrimSpace(parts[2])
+				stamp.MemClockMHz = strings.TrimSpace(parts[3])
+				stamp.PowerDrawW = strings.TrimSpace(parts[4])
+				stamp.TempC = strings.TrimSpace(parts[5])
+				stamp.UtilPct = strings.TrimSpace(parts[6])
 			}
 		}
 	}
@@ -906,6 +919,312 @@ func sampleGPUContention() gpuContentionStamp {
 		}
 	}
 	return stamp
+}
+
+func TestValidateSessionSpanCoverageAndHostSpans(t *testing.T) {
+	traceID := "4bf92f3577b34da6a3ce929d0e0e4736"
+	sessionID := "00f067aa0ba902b7"
+	step := &serveStep{
+		cfg: ModelConfig{
+			HiddenSize:        4096,
+			IntermediateSize:  14336,
+			NumHiddenLayers:   32,
+			NumAttentionHeads: 32,
+			NumKeyValueHeads:  8,
+			VocabSize:         128256,
+			MaxSeqLen:         2048,
+		},
+		fp8: true,
+	}
+	session := step.buildSessionSpan(traceID, sessionID, 1_000_000, 101_000_000, &ServeStepOTLPOptions{
+		SessionKind:             "iket_capture",
+		SessionSteps:            "prefill(P=32)+decode(M=1)",
+		SessionIsRequestLatency: false,
+	})
+	if got := session.Attrs["session.kind"]; got != "iket_capture" {
+		t.Fatalf("session.kind = %v, want iket_capture", got)
+	}
+	if got := session.Attrs["session.steps"]; got != "prefill(P=32)+decode(M=1)" {
+		t.Fatalf("session.steps = %v, want prefill(P=32)+decode(M=1)", got)
+	}
+	if got := session.Attrs["session.is_request_latency"]; got != false {
+		t.Fatalf("session.is_request_latency = %v, want false", got)
+	}
+
+	prefill := cudaotlp.Span{
+		TraceID:  traceID,
+		SpanID:   "1111111111111111",
+		ParentID: sessionID,
+		Name:     "llama_infer.step.prefill",
+		Start:    1_000_000,
+		End:      41_000_000,
+		Attrs:    map[string]any{"span_kind": cudaotlp.SpanKindPrefill, "cuda.hierarchy_level": "step"},
+	}
+	decode := cudaotlp.Span{
+		TraceID:  traceID,
+		SpanID:   "2222222222222222",
+		ParentID: sessionID,
+		Name:     "llama_infer.step.decode",
+		Start:    61_000_000,
+		End:      101_000_000,
+		Attrs:    map[string]any{"span_kind": cudaotlp.SpanKindStep, "cuda.hierarchy_level": "step"},
+	}
+	// Without host spans, child coverage is 80 ms / 100 ms = 80% (< 95%) and must fail.
+	if cov, _, _, err := validateSessionSpanCoverage([]cudaotlp.Span{session, prefill, decode}, 0.95); err == nil {
+		t.Fatalf("validateSessionSpanCoverage succeeded with %.2f%% coverage, want error < 95%%", cov*100)
+	}
+
+	// With host spans sized strictly by measured host.wall_duration_ns (9 ms drain + 9 ms layout = 18 ms,
+	// leaving 2 ms residual uncovered), coverage is (80 + 18) / 100 = 98.0% (>= 95%).
+	drain, layout := buildInterstepHostSpans(traceID, sessionID, prefill.End, 9_000_000, 9_000_000, 1024, 256)
+	sessionSpans := []cudaotlp.Span{session, prefill, drain, layout, decode}
+	cov, _, _, err := validateSessionSpanCoverage(sessionSpans, 0.95)
+	if err != nil {
+		t.Fatalf("validateSessionSpanCoverage failed with measured host spans: %v", err)
+	}
+	if math.Abs(cov-0.98) > 1e-6 {
+		t.Fatalf("coverage = %.6f, want 0.98", cov)
+	}
+	if _, err := cudaotlp.InspectExport(sessionSpans); err != nil {
+		t.Fatalf("cudaotlp.InspectExport(sessionSpans) failed: %v", err)
+	}
+
+	// Verify stepHierarchyToOTLP across granularity levels (step, layer, kernel, exemplar, all_warps, full).
+	synthStep := &serveStep{
+		cfg: ModelConfig{
+			HiddenSize:        512,
+			IntermediateSize:  1024,
+			NumHiddenLayers:   2,
+			NumAttentionHeads: 8,
+			NumKeyValueHeads:  2,
+			VocabSize:         256,
+			MaxSeqLen:         256,
+		},
+		fp8: false,
+	}
+	sh := serveShape{rows: 1, outputs: 1, singles: 1}
+	expected := synthStep.expectedStepOps(sh)
+	var customOps []*serveExpectedOp
+	for _, op := range expected {
+		if !op.isGEMM {
+			customOps = append(customOps, op)
+		}
+	}
+	stringTable := []string{
+		"embed_lookup", "rmsnorm", "rmsnorm.load_sum_sq", "rmsnorm.block_reduce", "rmsnorm.scale_pack_store",
+		"rope_kv_store", "rope.qk_rotate_store", "rope.v_cache_store",
+		"decode_attention", "decode_attn.q_setup", "decode_attn.kv_loop_softmax", "decode_attn.merge_write",
+		"decode_attn_combine", "swiglu", "swiglu.silu_compute", "swiglu.pack_store",
+		"argmax_reduce", "argmax.vocab_scan", "argmax.warp_block_reduce",
+	}
+	strIdx := make(map[string]int, len(stringTable))
+	for i, s := range stringTable {
+		strIdx[s] = i
+	}
+	subStageForCoarse := map[string]string{
+		"rmsnorm":          "rmsnorm.load_sum_sq",
+		"rope_kv_store":    "rope.qk_rotate_store",
+		"decode_attention": "decode_attn.kv_loop_softmax",
+		"swiglu":           "swiglu.silu_compute",
+		"argmax_reduce":    "argmax.vocab_scan",
+	}
+	locs := make([]iket.Location, 4)
+	for w := range locs {
+		locs[w] = iket.Location{SMID: w % 2, CTAID: [3]int{w / 2, 0, 0}, WarpID: w}
+	}
+	var ranges []iket.Range
+	curTs := uint64(10_000)
+	for _, cop := range customOps {
+		cIdx := strIdx[cop.coarseStage]
+		subName := subStageForCoarse[cop.coarseStage]
+		for w := range locs {
+			dur := uint64(1000 + w*200) // warp 3 is the slowest warp (1600 ns)
+			ranges = append(ranges, iket.Range{
+				RangeID:      len(ranges),
+				RangeNameIdx: cIdx,
+				RangeScope:   iket.ScopeIntraWarp,
+				RangeType:    iket.RangeStartEnd,
+				StartTs:      curTs,
+				EndTs:        curTs + dur,
+				WarpLocIdxs:  []int{w},
+				PayloadType:  iket.PayloadI32,
+				PayloadVal:   iket.Int64Payload(int64(w + 10)),
+			})
+			if subName != "" {
+				ranges = append(ranges, iket.Range{
+					RangeID:      len(ranges),
+					RangeNameIdx: strIdx[subName],
+					RangeScope:   iket.ScopeIntraWarp,
+					RangeType:    iket.RangePushPop,
+					StartTs:      curTs + 100,
+					EndTs:        curTs + dur - 100,
+					WarpLocIdxs:  []int{w},
+				})
+			}
+		}
+		curTs += 5_000
+	}
+	synthTrace := &iket.Trace{
+		Meta:          &iket.Meta{Version: 1},
+		StringTable:   stringTable,
+		LocationTable: locs,
+		Launches: []iket.Launch{
+			{
+				KernelName: "synth_decode",
+				GridDimX:   2,
+				GridDimY:   1,
+				GridDimZ:   1,
+				BlockDimX:  128,
+				BlockDimY:  1,
+				BlockDimZ:  1,
+				Ranges:     ranges,
+			},
+		},
+	}
+
+	levelTests := []struct {
+		spec         string
+		wantSession  int
+		wantStep     int
+		wantLayer    int
+		wantKernel   int
+		wantWarp     int
+		wantSubStage int
+		wantMaxTotal int
+		wantPayloads bool
+	}{
+		{
+			spec:         "level=step",
+			wantSession:  1,
+			wantStep:     1,
+			wantLayer:    0,
+			wantKernel:   0,
+			wantWarp:     0,
+			wantSubStage: 0,
+		},
+		{
+			spec:         "level=layer",
+			wantSession:  1,
+			wantStep:     1,
+			wantLayer:    4, // embedding + layer.00 + layer.01 + lm_head
+			wantKernel:   0,
+			wantWarp:     0,
+			wantSubStage: 0,
+		},
+		{
+			spec:         "iket;level=kernel",
+			wantSession:  1,
+			wantStep:     1,
+			wantLayer:    4,
+			wantKernel:   len(expected),
+			wantWarp:     0,
+			wantSubStage: 0,
+		},
+		{
+			spec:         "iket=sub;level=exemplar",
+			wantSession:  1,
+			wantStep:     1,
+			wantLayer:    4,
+			wantKernel:   len(expected),
+			wantWarp:     len(customOps), // 1 slowest exemplar warp per custom kernel
+			wantSubStage: 12,             // 2 layers * 5 custom ops with sub-stages + final_norm + argmax
+			wantMaxTotal: DefaultHoneycombMaxSpans,
+		},
+		{
+			spec:         "iket=sub;level=all_warps;layers=0-0",
+			wantSession:  1,
+			wantStep:     1,
+			wantLayer:    4,
+			wantKernel:   len(expected),
+			wantWarp:     6 * 4, // 6 custom ops in layer 0 * 4 warps
+			wantSubStage: 5 * 4, // 5 custom ops with sub-stages in layer 0 * 4 warps
+			wantMaxTotal: DefaultHoneycombMaxSpans,
+		},
+		{
+			spec:         "level=full;max_spans=0",
+			wantSession:  1,
+			wantStep:     1,
+			wantLayer:    4,
+			wantKernel:   len(expected),
+			wantWarp:     len(customOps) * 4,
+			wantSubStage: 12 * 4,
+			wantPayloads: true,
+		},
+	}
+
+	for _, tc := range levelTests {
+		parsedOpts, err := ParseIKETTraceOptions(tc.spec)
+		if err != nil {
+			t.Fatalf("ParseIKETTraceOptions(%q): %v", tc.spec, err)
+		}
+		spans, _, err := synthStep.stepHierarchyToOTLP(sh, synthTrace, &ServeStepOTLPOptions{
+			TraceID:         traceID,
+			SessionSpanID:   sessionID,
+			EmitSessionSpan: true,
+			StepIndex:       0,
+			Phase:           "decode",
+			BatchRows:       1,
+			TraceOpts:       &parsedOpts,
+		})
+		if err != nil {
+			t.Fatalf("stepHierarchyToOTLP(%q): %v", tc.spec, err)
+		}
+		if _, err := cudaotlp.InspectExport(spans); err != nil {
+			t.Fatalf("cudaotlp.InspectExport(%q): %v", tc.spec, err)
+		}
+		if tc.wantMaxTotal > 0 && len(spans) > tc.wantMaxTotal {
+			t.Fatalf("spec %q produced %d spans, exceeding limit %d", tc.spec, len(spans), tc.wantMaxTotal)
+		}
+		byHL, _ := countSpansByHierarchy(spans)
+		if byHL["session"] != tc.wantSession || byHL["step"] != tc.wantStep || byHL["layer"] != tc.wantLayer ||
+			byHL["kernel"] != tc.wantKernel || byHL["warp"] != tc.wantWarp || byHL["sub_stage"] != tc.wantSubStage {
+			t.Fatalf("spec %q hierarchy counts = %v, want session=%d step=%d layer=%d kernel=%d warp=%d sub_stage=%d",
+				tc.spec, byHL, tc.wantSession, tc.wantStep, tc.wantLayer, tc.wantKernel, tc.wantWarp, tc.wantSubStage)
+		}
+		if tc.wantKernel > 0 {
+			foundKernelAttrs := false
+			for _, sp := range spans {
+				if sp.Attrs["kernel.category"] == "custom_cuda" && sp.Attrs["kernel.coarse_stage"] == "rmsnorm" {
+					if sp.Attrs["iket.warp_count"] != 4 {
+						t.Fatalf("spec %q rmsnorm iket.warp_count = %v, want 4", tc.spec, sp.Attrs["iket.warp_count"])
+					}
+					if _, ok := sp.Attrs["iket.kernel_total.p50_ns"]; !ok {
+						t.Fatalf("spec %q rmsnorm missing iket.kernel_total.p50_ns", tc.spec)
+					}
+					if _, ok := sp.Attrs["iket.load_gather.p99_ns"]; !ok {
+						t.Fatalf("spec %q rmsnorm missing iket.load_gather.p99_ns", tc.spec)
+					}
+					foundKernelAttrs = true
+					break
+				}
+			}
+			if !foundKernelAttrs {
+				t.Fatalf("spec %q missing custom_cuda rmsnorm kernel span", tc.spec)
+			}
+		}
+		if tc.wantPayloads {
+			foundPayload := false
+			for _, sp := range spans {
+				if sp.Attrs["iket.payload_val"] != nil {
+					foundPayload = true
+					break
+				}
+			}
+			if !foundPayload {
+				t.Fatalf("spec %q expected register payloads on warp spans", tc.spec)
+			}
+		}
+	}
+
+	// Verify Perfetto sidecar export.
+	pfTmp := filepath.Join(t.TempDir(), "synth.pftrace")
+	totalWarps, pfBytes, err := writeSessionPerfettoTrace(pfTmp, synthTrace)
+	if err != nil {
+		t.Fatalf("writeSessionPerfettoTrace: %v", err)
+	}
+	if totalWarps != len(customOps)*4 || pfBytes == 0 {
+		t.Fatalf("writeSessionPerfettoTrace totalWarps=%d pfBytes=%d, want %d and >0", totalWarps, pfBytes, len(customOps)*4)
+	}
 }
 
 func cloneServeStepWithCompileMode(base *serveStep, disableIKET bool, enableRuntimeIKET bool) (*serveStep, error) {

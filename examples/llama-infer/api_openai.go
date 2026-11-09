@@ -281,7 +281,7 @@ func (s *TelemetryServer) handleV1Models(w http.ResponseWriter, r *http.Request)
 
 func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Llama-Trace, X-Llama-Trace-Token, Grpc-Metadata-X-Llama-Trace, Tracestate")
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusOK)
 		return
@@ -289,6 +289,10 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
+	}
+	reqCtx := r.Context()
+	if traceOpts, present, err := ParseIKETTraceOptionsFromHeaders(r.Header); err == nil && present {
+		reqCtx = WithIKETTraceOptions(reqCtx, traceOpts)
 	}
 
 	var req ChatCompletionRequest
@@ -386,7 +390,7 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 		}
 		stop := newStopFilter(req.Stop)
 		tokenCount := 0
-		err := s.generateLocal(r.Context(), reqID, prompt, promptTokenIDs, maxTokens, minTokens, func(tok continuousbatch.Token) bool {
+		err := s.generateLocal(reqCtx, reqID, prompt, promptTokenIDs, maxTokens, minTokens, func(tok continuousbatch.Token) bool {
 			tokenCount++
 			out, stopped := stop.write(tok.Text)
 			if out != "" {
@@ -425,7 +429,7 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 	stopped := false
 	if target.Local {
 		stop := newStopFilter(req.Stop)
-		err := s.generateLocal(r.Context(), reqID, prompt, promptTokenIDs, maxTokens, minTokens, func(tok continuousbatch.Token) bool {
+		err := s.generateLocal(reqCtx, reqID, prompt, promptTokenIDs, maxTokens, minTokens, func(tok continuousbatch.Token) bool {
 			tokenCount++
 			tokenIDs = append(tokenIDs, tok.ID)
 			out, done := stop.write(tok.Text)

@@ -8,7 +8,7 @@ import (
 )
 
 // SchemaVersion identifies the cudaotlp profiling attribute vocabulary.
-const SchemaVersion = "1.3.0"
+const SchemaVersion = "1.4.0"
 
 // SpanKinds returns the registered profiling span kinds in sorted order.
 func SpanKinds() []string {
@@ -112,8 +112,12 @@ cuda_toolkit_version
 cudaotlp.schema_version
 cudaotlp.span_counts
 cudaotlp.spans_emitted
+cupti.external_id
 decode_steps
 device
+device_to_host_gap_ns
+device_to_host_gap_uncertainty_ns
+device_to_host_gap_unresolved
 dram_bytes_counted
 dram_read_bytes
 dram_throughput_pct
@@ -145,6 +149,7 @@ gemm.flops
 gemm.k
 gemm.m
 gemm.n
+gemm.timing_source
 generation
 gpu
 gpu.arch
@@ -170,10 +175,16 @@ host
 host.bytes
 host.calibrated_clock
 host.duration_ns
+host.end_ns
 host.includes
+host.launch_end_ns
 host.name
+host.start_ns
 host.step
 host.wall_duration_ns
+host_to_device_gap_ns
+host_to_device_gap_uncertainty_ns
+host_to_device_gap_unresolved
 idle_ms
 iket.all_warps
 iket.all_warps_enabled
@@ -223,10 +234,19 @@ iket.embed_lookup.p99_ns
 iket.emitted_warps
 iket.events_omitted
 iket.exemplar
+iket.gemm_node_coverage
+iket.gemm_nodes_seen
+iket.gemm_nodes_timed
+iket.gemm_timing_source
+iket.graph_attribution_completeness
+iket.graph_launch_coverage
+iket.graph_launches_seen
+iket.graph_launches_timed
 iket.kernel_total.max_ns
 iket.kernel_total.min_ns
 iket.kernel_total.p50_ns
 iket.kernel_total.p99_ns
+iket.layer_filter
 iket.load_gather.max_ns
 iket.load_gather.min_ns
 iket.load_gather.p50_ns
@@ -235,6 +255,8 @@ iket.locations
 iket.max_events_per_warp
 iket.max_spans_limit
 iket.max_warp_skew_ns
+iket.payload_type
+iket.payload_val
 iket.perfetto_trace
 iket.prefill_attention.max_ns
 iket.prefill_attention.min_ns
@@ -300,6 +322,7 @@ iket.scale_logits_fp8.max_ns
 iket.scale_logits_fp8.min_ns
 iket.scale_logits_fp8.p50_ns
 iket.scale_logits_fp8.p99_ns
+iket.source_header
 iket.stage.count
 iket.stage.max_ns
 iket.stage.min_ns
@@ -439,12 +462,16 @@ serve.host_overhead_ms
 serve.prompt_rows
 service.name
 session.child_coverage
+session.child_coverage_pct
 session.gpu_step_coverage
 session.gpu_step_ns
 session.host_interstep_ns
+session.host_wall_ns
 session.is_request_latency
 session.kind
+session.max_spans_truncated
 session.steps
+session.uncovered_ns
 sign_p_value
 sign_test_p_value
 sign_ties
@@ -476,12 +503,19 @@ step.achieved_tflops
 step.custom_kernel_count
 step.custom_kernel_ns
 step.custom_kernel_share
+step.device_to_host_gap_ns
+step.device_to_host_gap_uncertainty_ns
+step.device_to_host_gap_unresolved
 step.duration_ns
+step.external_correlation_coverage
 step.gemm_bytes
 step.gemm_count
 step.gemm_flops
 step.gemm_ns
 step.gemm_share
+step.host_to_device_gap_ns
+step.host_to_device_gap_uncertainty_ns
+step.host_to_device_gap_unresolved
 step.index
 step.max_warp_skew_ns
 step_busy_ms_mean
@@ -526,9 +560,107 @@ warp_id
 warp_skew_from_min_ns
 warp_skew_ns
 warps_active_avg
+wave.id
+wave.request_ids
 `
 
 var registeredAttributeKeys = strings.Fields(attributeKeys)
+
+const floatAttributeKeys = `
+SampleRate
+aa_noise_pct
+abba_delta_pct
+achieved_gbps
+achieved_occupancy_pct
+achieved_tflops
+arith_intensity
+busy_ms
+ceiling_bf16_tflops
+ceiling_dram_gbps
+clock.scale
+control_sign_p_value
+critical_path_share
+cuda.achieved_dram_gbps
+cuda.roofline_bw_pct
+dram_throughput_pct
+drift_slope_ns_per_trial
+duration_us
+external_correlation_coverage
+gemm.achieved_dram_gbps
+gemm.achieved_tflops
+gpu.measured_ceiling_dram_gbps
+gpu.peak_dram_gbps
+gpu.spec_peak_dram_gbps
+gpu_util_pct
+idle_ms
+iket.effective_sm_clock_ghz
+iket.gemm_node_coverage
+iket.graph_launch_coverage
+iqr_ratio
+kernels_per_step_mean
+l2_hit_rate_pct
+layer.achieved_tflops
+layer.custom_kernel_share
+layer.gemm_share
+llama.model.params_b
+mem_util_pct
+ncu_duration_us
+noise_floor_pct
+op_gemm_ms
+ops_sum_check_pct
+ops_sum_ms
+overhead_pct
+pct_compute_ceiling
+pct_mem_ceiling
+power_w
+power_w_mean
+sample_period_ms
+sample_share_pct
+serve.host_overhead_ms
+session.child_coverage
+session.child_coverage_pct
+session.gpu_step_coverage
+sign_p_value
+sign_test_p_value
+sm_clock_mhz_mean
+sm_throughput_pct
+stage_p50_us
+stage_p99_us
+step.achieved_tflops
+step.custom_kernel_share
+step.external_correlation_coverage
+step.gemm_share
+step_busy_ms_mean
+step_idle_ms_mean
+step_wall_ms_mean
+tensor_pipe_pct
+throttled_pct
+unmatched_pct
+wall_check_pct
+wall_ms
+warps_active_avg
+`
+
+var registeredFloatAttributeKeys = strings.Fields(floatAttributeKeys)
+
+// isFloatAttrKey reports whether key is registered as a float64 attribute in
+// the versioned schema (including dynamic op_<name>_ms and stall_<reason>_pct
+// families) so whole-valued JSON numbers preserve OTLP doubleValue encoding.
+func isFloatAttrKey(key string) bool {
+	keys := registeredFloatAttributeKeys
+	i := sort.SearchStrings(keys, key)
+	if i < len(keys) && keys[i] == key {
+		return true
+	}
+	for _, family := range [][2]string{{"op_", "_ms"}, {"stall_", "_pct"}} {
+		if strings.HasPrefix(key, family[0]) && strings.HasSuffix(key, family[1]) {
+			if middle := strings.TrimSuffix(strings.TrimPrefix(key, family[0]), family[1]); middle != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // ValidAttributeKey reports whether key belongs to the versioned vocabulary.
 // Dynamic names must contain a nonempty ASCII identifier; arbitrary iket.*

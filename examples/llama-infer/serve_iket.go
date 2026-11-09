@@ -4,13 +4,12 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -700,6 +699,51 @@ func (ik *serveIKET) resetAsync(stream *cuda.Stream) error {
 	return nil
 }
 
+func (s *serveStep) drainIKETRaw(dst []byte) ([]byte, error) {
+	if s == nil || s.iket == nil {
+		return nil, errors.New("serve step: iket is not enabled")
+	}
+	slot := s.iket.lastSlot
+	if slot < 0 || slot >= len(s.iket.devRing) {
+		return nil, fmt.Errorf("serve iket: slot %d out of range [0, %d)", slot, len(s.iket.devRing))
+	}
+	devBuf := s.iket.devRing[slot]
+	n := len(s.iket.hostRing[slot])
+	if len(dst) < n {
+		dst = make([]byte, n)
+	} else {
+		dst = dst[:n]
+	}
+	err := s.dev.WithContext(func() error {
+		return devBuf.CopyToHost(dst)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("serve iket copy to host: %w", err)
+	}
+	return dst, nil
+}
+
+func (s *serveStep) decodeIKETRaw(raw []byte, kernelName string) (*iket.Trace, error) {
+	if s == nil || s.iket == nil {
+		return nil, errors.New("serve step: iket is not enabled")
+	}
+	name := kernelName
+	if name == "" {
+		name = "llama_serve_step"
+	}
+	tr, err := iket.Decode(raw, iket.LaunchInfo{
+		KernelName: name,
+		Grid:       s.iket.cfg.Grid,
+		Block:      s.iket.cfg.Block,
+		Names:      serveIKETStageNames(),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("serve iket decode: %w", err)
+	}
+	tr.ResolveTimerResolutionNs()
+	return tr, nil
+}
+
 func (s *serveStep) drainIKET(kernelName string) (*iket.Trace, error) {
 	if s == nil || s.iket == nil {
 		return nil, errors.New("serve step: iket is not enabled")
@@ -843,31 +887,37 @@ func serveIKETToOTLP(
 // ServeStepOTLPOptions configures the 6-level hierarchical OTel trace emission
 // for a serveStep execution.
 type ServeStepOTLPOptions struct {
-	TraceID            string
-	SessionSpanID      string
-	EmitSessionSpan    bool
-	StepIndex          int
-	Phase              string
-	BatchRows          int
-	GraphReplay        bool
-	LaunchMode         string
-	GridID             int64
-	GPUName            string
-	GPUArch            string
-	DriverVersion      string
-	PeakDRAMGBps       float64
-	HostName           string
-	Calibration        *iket.ClockCalibration
-	GEMMTicks          [][2]uint64
-	GraphLaunchesSeen  uint64
-	GraphLaunchesTimed uint64
-	WaveID             uint64
-	WaveRequestIDs     []string
-	StepExternalID     uint64
-	HostStartNs        uint64
-	HostLaunchEndNs    uint64
-	HostEndNs          uint64
-	StepSummary        *cudaprof.StepSummary
+	TraceID                 string
+	SessionSpanID           string
+	EmitSessionSpan         bool
+	SessionKind             string
+	SessionSteps            string
+	SessionIsRequestLatency bool
+	StepIndex               int
+	Phase                   string
+	BatchRows               int
+	GraphReplay             bool
+	LaunchMode              string
+	GridID                  int64
+	GPUName                 string
+	GPUArch                 string
+	DriverVersion           string
+	PeakDRAMGBps            float64
+	HostName                string
+	Calibration             *iket.ClockCalibration
+	TraceOpts               *IKETTraceOptions
+	PerfettoTracePath       string
+	TotalWarpsTraced        int
+	GEMMTicks               [][2]uint64
+	GraphLaunchesSeen       uint64
+	GraphLaunchesTimed      uint64
+	WaveID                  uint64
+	WaveRequestIDs          []string
+	StepExternalID          uint64
+	HostStartNs             uint64
+	HostLaunchEndNs         uint64
+	HostEndNs               uint64
+	StepSummary             *cudaprof.StepSummary
 }
 
 type serveExpectedOp struct {
@@ -1400,11 +1450,6 @@ func (s *serveStep) iketGraphAttributionCoverage(expected []*serveExpectedOp, op
 	}
 }
 
-func deriveServeHexID(seed string, nBytes int) string {
-	sum := sha256.Sum256([]byte(seed))
-	return hex.EncodeToString(sum[:nBytes])
-}
-
 func traceTickBounds(tr *iket.Trace) (minTick, maxTick uint64) {
 	if tr == nil {
 		return 0, 0
@@ -1565,11 +1610,31 @@ func (s *serveStep) buildSessionSpan(traceID, sessionSpanID string, startNs, end
 	if s.cfg.VocabSize == 32000 {
 		family = "llama2"
 	}
+	sessionKind := "iket_capture"
+	sessionSteps := "prefill(P=32)+decode(M=1)"
+	sessionIsReqLatency := false
+	traceOpts, _ := DefaultIKETTraceOptionsFromFlags()
+	if opts != nil {
+		if opts.SessionKind != "" {
+			sessionKind = opts.SessionKind
+		}
+		if opts.SessionSteps != "" {
+			sessionSteps = opts.SessionSteps
+		}
+		sessionIsReqLatency = opts.SessionIsRequestLatency
+		if opts.TraceOpts != nil {
+			traceOpts = *opts.TraceOpts
+		}
+	}
 	cov := s.iketGraphAttributionCoverage(nil, opts)
 	attrs := map[string]any{
 		"span_kind":                           cudaotlp.SpanKindCapture,
+		"cuda.hierarchy_level":                "session",
 		"engine":                              "llama-infer",
 		"precision":                           s.precisionString(),
+		"session.kind":                        sessionKind,
+		"session.steps":                       sessionSteps,
+		"session.is_request_latency":          sessionIsReqLatency,
 		"model.family":                        family,
 		"model.layers":                        s.cfg.NumHiddenLayers,
 		"model.hidden_size":                   s.cfg.HiddenSize,
@@ -1585,7 +1650,10 @@ func (s *serveStep) buildSessionSpan(traceID, sessionSpanID string, startNs, end
 		"gpu.arch":                            gpuArch,
 		"gpu.peak_dram_gbps":                  peakDRAMGBps,
 		"host.name":                           host,
-		"iket.sub_stages_enabled":             s.iket != nil && s.iket.subStages,
+		"iket.trace_level":                    traceOpts.Level,
+		"iket.sub_stages_enabled":             (s.iket != nil && s.iket.subStages) && traceOpts.SubStages,
+		"iket.all_warps_enabled":              traceOpts.EmitsAllWarps(),
+		"iket.max_spans_limit":                traceOpts.MaxSpans,
 		"iket.max_events_per_warp":            0,
 		"iket.graph_launches_seen":            int64(cov.GraphLaunchesSeen),
 		"iket.graph_launches_timed":           int64(cov.GraphLaunchesTimed),
@@ -1595,6 +1663,20 @@ func (s *serveStep) buildSessionSpan(traceID, sessionSpanID string, startNs, end
 		"iket.gemm_node_coverage":             cov.GEMMNodeCoverage,
 		"iket.gemm_timing_source":             cov.TimingSource,
 		"iket.graph_attribution_completeness": cov.Completeness,
+	}
+	if traceOpts.SourceHeader != "" {
+		attrs["iket.source_header"] = traceOpts.SourceHeader
+	}
+	if traceOpts.HasLayerFilter {
+		attrs["iket.layer_filter"] = fmt.Sprintf("%d-%d", traceOpts.LayerStart, traceOpts.LayerEnd)
+	}
+	if opts != nil {
+		if opts.PerfettoTracePath != "" {
+			attrs["iket.perfetto_trace"] = opts.PerfettoTracePath
+		}
+		if opts.TotalWarpsTraced > 0 {
+			attrs["iket.total_warps_traced"] = opts.TotalWarpsTraced
+		}
 	}
 	if s.iket != nil {
 		attrs["iket.max_events_per_warp"] = s.iket.cfg.MaxEventsPerWarp
@@ -1614,6 +1696,358 @@ func (s *serveStep) buildSessionSpan(traceID, sessionSpanID string, startNs, end
 		End:      endNs,
 		Attrs:    attrs,
 	}
+}
+
+// canonicalIKETStageCategory maps fine intra-kernel sub-stages onto canonical
+// roofline stage families so kernel spans expose uniform iket.<stage>.{p50,p99,max}_ns
+// attributes alongside exact sub-stage keys.
+func canonicalIKETStageCategory(stageName string) string {
+	switch stageName {
+	case "rmsnorm.load_sum_sq", "decode_attn.q_setup", "prefill_attn.q_frag_setup", "argmax.vocab_scan", "embed_lookup":
+		return "load_gather"
+	case "rope.qk_rotate_store", "decode_attn.kv_loop_softmax", "prefill_attn.kv_cp_async_mma", "swiglu.silu_compute", "scale_logits_fp8":
+		return "compute"
+	case "rmsnorm.scale_pack_store", "rope.v_cache_store", "decode_attn.merge_write", "prefill_attn.epilogue_store", "quant_fp8.pack_store", "swiglu.pack_store":
+		return "writeback"
+	case "rmsnorm.block_reduce", "quant_fp8.amax_reduce", "argmax.warp_block_reduce", "decode_attn_combine":
+		return "reduce_sync"
+	default:
+		return ""
+	}
+}
+
+// filterKernelWarpSpans annotates warp (depth 0) and sub_stage (depth >= 1)
+// spans with cuda.hierarchy_level, tags the slowest coarse warp and its
+// sub-stages with iket.exemplar="slowest_warp", and filters the emitted spans
+// according to traceOpts.
+func filterKernelWarpSpans(
+	iketSpans []cudaotlp.Span,
+	op *serveExpectedOp,
+	tr *iket.Trace,
+	layerIndex int,
+	traceOpts IKETTraceOptions,
+) (emitted []cudaotlp.Span, totalWarps int, emittedWarps int) {
+	if len(iketSpans) == 0 {
+		return nil, 0, 0
+	}
+
+	slowestIdx := -1
+	var slowestDur uint64
+	for i := range iketSpans {
+		depth, _ := iketSpans[i].Attrs["iket_depth"].(int)
+		if depth == 0 {
+			iketSpans[i].Attrs["cuda.hierarchy_level"] = "warp"
+			totalWarps++
+			dur := iketSpans[i].End - iketSpans[i].Start
+			if slowestIdx < 0 || dur > slowestDur || (dur == slowestDur && iketSpans[i].Start < iketSpans[slowestIdx].Start) {
+				slowestIdx = i
+				slowestDur = dur
+			}
+		} else {
+			iketSpans[i].Attrs["cuda.hierarchy_level"] = "sub_stage"
+		}
+	}
+	if totalWarps == 0 {
+		seenLoc := make(map[[3]int]bool)
+		for i := range iketSpans {
+			sm, _ := iketSpans[i].Attrs["sm_id"].(int)
+			blk, _ := iketSpans[i].Attrs["block_id"].(int)
+			wp, _ := iketSpans[i].Attrs["warp_id"].(int)
+			seenLoc[[3]int{sm, blk, wp}] = true
+		}
+		totalWarps = len(seenLoc)
+	}
+
+	var slowestSpanID string
+	if slowestIdx >= 0 {
+		slowestSpanID = iketSpans[slowestIdx].SpanID
+		iketSpans[slowestIdx].Attrs["iket.exemplar"] = "slowest_warp"
+		for i := range iketSpans {
+			if iketSpans[i].ParentID == slowestSpanID {
+				iketSpans[i].Attrs["iket.exemplar"] = "slowest_warp"
+			}
+		}
+	}
+
+	if traceOpts.Payloads && op != nil && tr != nil {
+		for _, r := range op.ranges {
+			pType, pVal := r.EffectivePayload()
+			if pType == iket.PayloadNone || pVal.IsZero() {
+				continue
+			}
+			if r.RangeNameIdx < 0 || r.RangeNameIdx >= len(tr.StringTable) {
+				continue
+			}
+			rName := tr.StringTable[r.RangeNameIdx]
+			for i := range iketSpans {
+				stTick, _ := iketSpans[i].Attrs["start_tick"].(int64)
+				enTick, _ := iketSpans[i].Attrs["end_tick"].(int64)
+				if iketSpans[i].Name == rName && uint64(stTick) == r.StartTs && uint64(enTick) == r.EndTs {
+					iketSpans[i].Attrs["iket.payload_type"] = int(pType)
+					iketSpans[i].Attrs["iket.payload_val"] = string(pVal)
+				}
+			}
+		}
+	}
+
+	if !traceOpts.EmitsWarps() || !traceOpts.MatchesLayer(layerIndex) {
+		return nil, totalWarps, 0
+	}
+
+	if traceOpts.EmitsAllWarps() {
+		out := make([]cudaotlp.Span, 0, len(iketSpans))
+		for i := range iketSpans {
+			depth, _ := iketSpans[i].Attrs["iket_depth"].(int)
+			if depth > 0 && !traceOpts.SubStages {
+				continue
+			}
+			out = append(out, iketSpans[i])
+		}
+		return out, totalWarps, totalWarps
+	}
+
+	// Default exemplar mode: emit at most 1 slowest warp (and its sub-stages when enabled).
+	if slowestIdx < 0 {
+		return nil, totalWarps, 0
+	}
+	out := make([]cudaotlp.Span, 0, 4)
+	out = append(out, iketSpans[slowestIdx])
+	if traceOpts.SubStages {
+		for i := range iketSpans {
+			if iketSpans[i].ParentID == slowestSpanID {
+				out = append(out, iketSpans[i])
+			}
+		}
+	}
+	return out, totalWarps, 1
+}
+
+// mergeIKETTraces combines one or more per-step *iket.Trace objects into a
+// single multi-launch *iket.Trace suitable for [iket.Trace.WritePerfetto],
+// returning the merged trace and the total count of coarse warp ranges across
+// all launches.
+func mergeIKETTraces(traces ...*iket.Trace) (*iket.Trace, int) {
+	merged := &iket.Trace{
+		Meta:          &iket.Meta{Version: 1},
+		StringTable:   []string{},
+		LocationTable: []iket.Location{},
+		Launches:      []iket.Launch{},
+	}
+	strMap := make(map[string]int)
+	internStr := func(s string) int {
+		if idx, ok := strMap[s]; ok {
+			return idx
+		}
+		idx := len(merged.StringTable)
+		merged.StringTable = append(merged.StringTable, s)
+		strMap[s] = idx
+		return idx
+	}
+	locMap := make(map[iket.Location]int)
+	internLoc := func(loc iket.Location) int {
+		key := iket.Location{
+			SMID:   loc.SMID,
+			TPCID:  loc.TPCID,
+			GPCID:  loc.GPCID,
+			CTAID:  loc.CTAID,
+			WarpID: loc.WarpID,
+		}
+		if idx, ok := locMap[key]; ok {
+			return idx
+		}
+		key.BlockX = key.CTAID[0]
+		idx := len(merged.LocationTable)
+		merged.LocationTable = append(merged.LocationTable, key)
+		locMap[key] = idx
+		return idx
+	}
+
+	totalCoarseWarps := 0
+	for _, tr := range traces {
+		if tr == nil {
+			continue
+		}
+		for _, l := range tr.Launches {
+			nl := iket.Launch{
+				ContextID:     l.ContextID,
+				GridID:        len(merged.Launches),
+				KernelName:    l.KernelName,
+				GridDimX:      max(l.GridDimX, 1),
+				GridDimY:      max(l.GridDimY, 1),
+				GridDimZ:      max(l.GridDimZ, 1),
+				BlockDimX:     max(l.BlockDimX, 1),
+				BlockDimY:     max(l.BlockDimY, 1),
+				BlockDimZ:     max(l.BlockDimZ, 1),
+				Ranges:        make([]iket.Range, 0, len(l.Ranges)),
+				Markers:       make([]iket.Marker, 0, len(l.Markers)),
+				WarpLifetimes: make([]iket.WarpLifetime, 0, len(l.WarpLifetimes)),
+			}
+			for rIdx, r := range l.Ranges {
+				if r.RangeNameIdx < 0 || r.RangeNameIdx >= len(tr.StringTable) {
+					continue
+				}
+				rName := tr.StringTable[r.RangeNameIdx]
+				if !strings.Contains(rName, ".") {
+					totalCoarseWarps++
+				}
+				newNameIdx := internStr(rName)
+				newLocs := make([]int, 0, len(r.WarpLocIdxs))
+				for _, li := range r.WarpLocIdxs {
+					if li >= 0 && li < len(tr.LocationTable) {
+						newLocs = append(newLocs, internLoc(tr.LocationTable[li]))
+					}
+				}
+				if len(newLocs) == 0 && r.LocIdx >= 0 && r.LocIdx < len(tr.LocationTable) {
+					newLocs = append(newLocs, internLoc(tr.LocationTable[r.LocIdx]))
+				}
+				if len(newLocs) == 0 {
+					continue
+				}
+				ies := r.InternalEvents
+				if ies == nil {
+					ies = []iket.InternalEvent{}
+				}
+				nl.Ranges = append(nl.Ranges, iket.Range{
+					RangeID:        rIdx,
+					RangeNameIdx:   newNameIdx,
+					RangeColor:     r.RangeColor,
+					RangeScope:     r.RangeScope,
+					RangeType:      r.RangeType,
+					StartTs:        r.StartTs,
+					EndTs:          r.EndTs,
+					InternalEvents: ies,
+					WarpLocIdxs:    newLocs,
+					PayloadType:    r.PayloadType,
+					PayloadVal:     r.PayloadVal,
+					LocIdx:         newLocs[0],
+				})
+			}
+			for _, m := range l.Markers {
+				if m.MarkerNameIdx < 0 || m.MarkerNameIdx >= len(tr.StringTable) || m.LocIdx < 0 || m.LocIdx >= len(tr.LocationTable) {
+					continue
+				}
+				nl.Markers = append(nl.Markers, iket.Marker{
+					MarkerNameIdx: internStr(tr.StringTable[m.MarkerNameIdx]),
+					Timestamp:     m.Timestamp,
+					Color:         m.Color,
+					LocIdx:        internLoc(tr.LocationTable[m.LocIdx]),
+					PayloadType:   m.PayloadType,
+					PayloadVal:    m.PayloadVal,
+				})
+			}
+			for _, wl := range l.WarpLifetimes {
+				if wl.LocIdx < 0 || wl.LocIdx >= len(tr.LocationTable) {
+					continue
+				}
+				nl.WarpLifetimes = append(nl.WarpLifetimes, iket.WarpLifetime{
+					StartTs: wl.StartTs,
+					EndTs:   wl.EndTs,
+					LocIdx:  internLoc(tr.LocationTable[wl.LocIdx]),
+				})
+			}
+			merged.Launches = append(merged.Launches, nl)
+		}
+	}
+	return merged, totalCoarseWarps
+}
+
+// writeSessionPerfettoTrace writes the full per-warp IKET trace across traces
+// as a Perfetto .pftrace file at path.
+func writeSessionPerfettoTrace(path string, traces ...*iket.Trace) (totalWarpsTraced int, pfBytes int, err error) {
+	merged, totalWarps := mergeIKETTraces(traces...)
+	f, err := os.Create(path)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer f.Close()
+	if err := merged.WritePerfetto(f); err != nil {
+		return 0, 0, err
+	}
+	st, err := f.Stat()
+	if err != nil {
+		return totalWarps, 0, err
+	}
+	return totalWarps, int(st.Size()), nil
+}
+
+// countSpansByHierarchy returns span counts grouped by cuda.hierarchy_level
+// ("session", "step", "host", "layer", "kernel", "warp", "sub_stage") and by
+// span_kind.
+func countSpansByHierarchy(spans []cudaotlp.Span) (byHierarchy map[string]int, byKind map[string]int) {
+	byHierarchy = make(map[string]int)
+	byKind = make(map[string]int)
+	for i := range spans {
+		sp := &spans[i]
+		kind, _ := sp.Attrs["span_kind"].(string)
+		if kind != "" {
+			byKind[kind]++
+		}
+		hl, _ := sp.Attrs["cuda.hierarchy_level"].(string)
+		if hl == "" {
+			switch kind {
+			case cudaotlp.SpanKindCapture:
+				hl = "session"
+			case cudaotlp.SpanKindPrefill, cudaotlp.SpanKindStep:
+				hl = "step"
+			case "host":
+				hl = "host"
+			case cudaotlp.SpanKindLayer:
+				hl = "layer"
+			case cudaotlp.SpanKindKernel:
+				hl = "kernel"
+			case cudaotlp.SpanKindIKETStage:
+				if d, _ := sp.Attrs["iket_depth"].(int); d == 0 {
+					hl = "warp"
+				} else {
+					hl = "sub_stage"
+				}
+			}
+		}
+		if hl != "" {
+			byHierarchy[hl]++
+		}
+	}
+	return byHierarchy, byKind
+}
+
+// enforceSpanCap truncates excess sub_stage and warp spans from the tail if
+// maxSpans > 0 and len(spans) > maxSpans, preserving all session, step, host,
+// layer, and kernel spans.
+func enforceSpanCap(spans []cudaotlp.Span, maxSpans int) ([]cudaotlp.Span, bool) {
+	if maxSpans <= 0 || len(spans) <= maxSpans {
+		return spans, false
+	}
+	drop := len(spans) - maxSpans
+	keep := make([]bool, len(spans))
+	for i := range keep {
+		keep[i] = true
+	}
+	for pass := 0; pass < 2 && drop > 0; pass++ {
+		wantLevel := "sub_stage"
+		if pass == 1 {
+			wantLevel = "warp"
+		}
+		for i := len(spans) - 1; i >= 0 && drop > 0; i-- {
+			if !keep[i] {
+				continue
+			}
+			hl, _ := spans[i].Attrs["cuda.hierarchy_level"].(string)
+			if hl == wantLevel {
+				keep[i] = false
+				drop--
+			}
+		}
+	}
+	out := make([]cudaotlp.Span, 0, maxSpans)
+	for i := range spans {
+		if keep[i] && len(out) < maxSpans {
+			out = append(out, spans[i])
+		}
+	}
+	if len(out) > 0 && (out[0].ParentID == "" || out[0].Name == "llama_infer.session") {
+		out[0].Attrs["session.max_spans_truncated"] = true
+	}
+	return out, true
 }
 
 // stepHierarchyToOTLP segments tr across the chronological custom kernel and
@@ -1649,6 +2083,14 @@ func (s *serveStep) stepHierarchyToOTLP(
 		cal = opts.Calibration
 	} else if s.iket != nil && s.iket.cal != nil {
 		cal = s.iket.cal
+	}
+
+	traceOpts, err := DefaultIKETTraceOptionsFromFlags()
+	if err != nil {
+		return nil, nil, err
+	}
+	if opts != nil && opts.TraceOpts != nil {
+		traceOpts = *opts.TraceOpts
 	}
 
 	traceID := "4bf92f3577b34da6a3ce929d0e0e4736"
@@ -1742,19 +2184,23 @@ func (s *serveStep) stepHierarchyToOTLP(
 	paramsB, modelWeightBytes := s.modelParamsAndWeightBytes()
 
 	var (
-		stepStartNs       uint64
-		stepEndNs         uint64
-		totalCustomNs     uint64
-		totalGEMMNs       uint64
-		totalGEMMFlops    int64
-		totalGEMMBytes    int64
-		customKernelCount int
-		gemmCount         int
-		stepMaxWarpSkewNs int64
-		allSummaries      []iket.OTLPStageSummary
-		bodySpans         []cudaotlp.Span
-		stitchedKernels   []iket.StitchedKernel
+		stepStartNs          uint64
+		stepEndNs            uint64
+		totalCustomNs        uint64
+		totalGEMMNs          uint64
+		totalGEMMFlops       int64
+		totalGEMMBytes       int64
+		customKernelCount    int
+		gemmCount            int
+		stepMaxWarpSkewNs    int64
+		stepTotalWarpsTraced int
+		allSummaries         []iket.OTLPStageSummary
+		bodySpans            []cudaotlp.Span
+		stitchedKernels      []iket.StitchedKernel
 	)
+
+	emitLayers := traceOpts.Level != IKETLevelStep
+	emitKernels := emitLayers && traceOpts.Level != IKETLevelLayer
 
 	stepExtID := s.lastExternalID
 	if opts != nil && opts.StepExternalID != 0 {
@@ -1862,43 +2308,46 @@ func (s *serveStep) stepHierarchyToOTLP(
 					DeviceEndNs:   opEndNs,
 				})
 
-				layerChildSpans = append(layerChildSpans, cudaotlp.Span{
-					TraceID:  traceID,
-					SpanID:   kernelSpanID,
-					ParentID: layerSpanID,
-					Name:     op.spanName,
-					Start:    opStartNs,
-					End:      opEndNs,
-					Attrs: map[string]any{
-						"span_kind":               cudaotlp.SpanKindKernel,
-						"engine":                  "llama-infer",
-						"phase":                   phase,
-						"precision":               precision,
-						"layer.index":             lg.layerIndex,
-						"layer.section":           lg.section,
-						"subsystem":               op.subsys,
-						"kernel.category":         "cublaslt_gemm",
-						"kernel.name":             op.kernelName,
-						"kernel.op":               op.opName,
-						"external_id":             int64(kernExtID),
-						"cupti.external_id":       int64(kernExtID),
-						"graph_replay":            graphReplay,
-						"launch_mode":             launchMode,
-						"grid_id":                 stepGridID,
-						"gemm.m":                  op.gemmM,
-						"gemm.n":                  op.gemmN,
-						"gemm.k":                  op.gemmK,
-						"gemm.dtype":              gemmDtype,
-						"gemm.flops":              flops,
-						"gemm.bytes":              gemmBytes,
-						"gemm.duration_ns":        int64(opDurNs),
-						"gemm.achieved_tflops":    tflops,
-						"gemm.achieved_dram_gbps": dramGBps,
-						"gemm.timing_source":      op.gemmTimingSource,
-						"start_tick":              int64(op.minStartTick),
-						"end_tick":                int64(op.maxEndTick),
-					},
-				})
+				if emitKernels {
+					layerChildSpans = append(layerChildSpans, cudaotlp.Span{
+						TraceID:  traceID,
+						SpanID:   kernelSpanID,
+						ParentID: layerSpanID,
+						Name:     op.spanName,
+						Start:    opStartNs,
+						End:      opEndNs,
+						Attrs: map[string]any{
+							"span_kind":               cudaotlp.SpanKindKernel,
+							"cuda.hierarchy_level":    "kernel",
+							"engine":                  "llama-infer",
+							"phase":                   phase,
+							"precision":               precision,
+							"layer.index":             lg.layerIndex,
+							"layer.section":           lg.section,
+							"subsystem":               op.subsys,
+							"kernel.category":         "cublaslt_gemm",
+							"kernel.name":             op.kernelName,
+							"kernel.op":               op.opName,
+							"external_id":             int64(kernExtID),
+							"cupti.external_id":       int64(kernExtID),
+							"graph_replay":            graphReplay,
+							"launch_mode":             launchMode,
+							"grid_id":                 stepGridID,
+							"gemm.m":                  op.gemmM,
+							"gemm.n":                  op.gemmN,
+							"gemm.k":                  op.gemmK,
+							"gemm.dtype":              gemmDtype,
+							"gemm.flops":              flops,
+							"gemm.bytes":              gemmBytes,
+							"gemm.duration_ns":        int64(opDurNs),
+							"gemm.achieved_tflops":    tflops,
+							"gemm.achieved_dram_gbps": dramGBps,
+							"gemm.timing_source":      op.gemmTimingSource,
+							"start_tick":              int64(op.minStartTick),
+							"end_tick":                int64(op.maxEndTick),
+						},
+					})
+				}
 				continue
 			}
 
@@ -1976,15 +2425,15 @@ func (s *serveStep) stepHierarchyToOTLP(
 				}
 			}
 
-			layerChildSpans = append(layerChildSpans, cudaotlp.Span{
-				TraceID:  traceID,
-				SpanID:   kernelSpanID,
-				ParentID: layerSpanID,
-				Name:     op.spanName,
-				Start:    opStartNs,
-				End:      opEndNs,
-				Attrs: map[string]any{
+			filteredWarpSpans, totalWarps, emittedWarps := filterKernelWarpSpans(
+				iketSpans, op, tr, lg.layerIndex, traceOpts,
+			)
+			stepTotalWarpsTraced += totalWarps
+
+			if emitKernels {
+				kernelAttrs := map[string]any{
 					"span_kind":             cudaotlp.SpanKindKernel,
+					"cuda.hierarchy_level":  "kernel",
 					"engine":                "llama-infer",
 					"phase":                 phase,
 					"precision":             precision,
@@ -2006,52 +2455,87 @@ func (s *serveStep) stepHierarchyToOTLP(
 					"block_dim_x":           op.block[0],
 					"block_dim_y":           op.block[1],
 					"block_dim_z":           op.block[2],
+					"iket.warp_count":       totalWarps,
+					"iket.emitted_warps":    emittedWarps,
+					"iket.all_warps":        traceOpts.EmitsAllWarps(),
 					"iket.warp_ranges":      len(iketSpans),
 					"iket.max_warp_skew_ns": kernelMaxSkew,
 					"start_tick":            int64(op.minStartTick),
 					"end_tick":              int64(op.maxEndTick),
-				},
-			})
-			layerChildSpans = append(layerChildSpans, iketSpans...)
+				}
+				for _, sum := range summaries {
+					kernelAttrs["iket."+sum.StageName+".min_ns"] = int64(sum.MinDurNs)
+					kernelAttrs["iket."+sum.StageName+".p50_ns"] = int64(sum.P50DurNs)
+					kernelAttrs["iket."+sum.StageName+".p99_ns"] = int64(sum.P99DurNs)
+					kernelAttrs["iket."+sum.StageName+".max_ns"] = int64(sum.MaxDurNs)
+					if sum.StageName == op.coarseStage {
+						kernelAttrs["iket.kernel_total.min_ns"] = int64(sum.MinDurNs)
+						kernelAttrs["iket.kernel_total.p50_ns"] = int64(sum.P50DurNs)
+						kernelAttrs["iket.kernel_total.p99_ns"] = int64(sum.P99DurNs)
+						kernelAttrs["iket.kernel_total.max_ns"] = int64(sum.MaxDurNs)
+						kernelAttrs["iket.max_warp_skew_ns"] = int64(sum.WarpSkewNs)
+					}
+					if cat := canonicalIKETStageCategory(sum.StageName); cat != "" {
+						kernelAttrs["iket."+cat+".min_ns"] = int64(sum.MinDurNs)
+						kernelAttrs["iket."+cat+".p50_ns"] = int64(sum.P50DurNs)
+						kernelAttrs["iket."+cat+".p99_ns"] = int64(sum.P99DurNs)
+						kernelAttrs["iket."+cat+".max_ns"] = int64(sum.MaxDurNs)
+					}
+				}
+
+				layerChildSpans = append(layerChildSpans, cudaotlp.Span{
+					TraceID:  traceID,
+					SpanID:   kernelSpanID,
+					ParentID: layerSpanID,
+					Name:     op.spanName,
+					Start:    opStartNs,
+					End:      opEndNs,
+					Attrs:    kernelAttrs,
+				})
+				layerChildSpans = append(layerChildSpans, filteredWarpSpans...)
+			}
 		}
 
 		layerDurNs := max(layerEndNs-layerStartNs, 1)
 		layerTFLOPS := float64(layerGEMMFlops) / float64(layerDurNs) / 1e3
 		layerDRAMGBps := float64(layerGEMMBytes) / float64(layerDurNs)
 		layerBWPct := layerDRAMGBps / peakDRAMGBps * 100.0
-		layerSpan := cudaotlp.Span{
-			TraceID:  traceID,
-			SpanID:   layerSpanID,
-			ParentID: stepSpanID,
-			Name:     lg.section,
-			Start:    layerStartNs,
-			End:      max(layerEndNs, layerStartNs+1),
-			Attrs: map[string]any{
-				"span_kind":                 cudaotlp.SpanKindLayer,
-				"engine":                    "llama-infer",
-				"phase":                     phase,
-				"precision":                 precision,
-				"llama.model.params_b":      paramsB,
-				"llama.model.weight_bytes":  modelWeightBytes,
-				"layer.index":               lg.layerIndex,
-				"layer.type":                lg.layerType,
-				"layer.duration_ns":         int64(layerDurNs),
-				"layer.custom_kernel_ns":    int64(layerCustomNs),
-				"layer.gemm_ns":             int64(layerGEMMNs),
-				"layer.attn_ns":             int64(layerAttnNs),
-				"layer.mlp_ns":              int64(layerMLPNs),
-				"layer.custom_kernel_share": float64(layerCustomNs) / float64(layerDurNs),
-				"layer.gemm_share":          float64(layerGEMMNs) / float64(layerDurNs),
-				"layer.max_warp_skew_ns":    layerMaxWarpSkewNs,
-				"layer.gemm_flops":          layerGEMMFlops,
-				"layer.gemm_bytes":          layerGEMMBytes,
-				"layer.achieved_tflops":     layerTFLOPS,
-				"cuda.achieved_dram_gbps":   layerDRAMGBps,
-				"cuda.roofline_bw_pct":      layerBWPct,
-			},
+		if emitLayers {
+			layerSpan := cudaotlp.Span{
+				TraceID:  traceID,
+				SpanID:   layerSpanID,
+				ParentID: stepSpanID,
+				Name:     lg.section,
+				Start:    layerStartNs,
+				End:      max(layerEndNs, layerStartNs+1),
+				Attrs: map[string]any{
+					"span_kind":                 cudaotlp.SpanKindLayer,
+					"cuda.hierarchy_level":      "layer",
+					"engine":                    "llama-infer",
+					"phase":                     phase,
+					"precision":                 precision,
+					"llama.model.params_b":      paramsB,
+					"llama.model.weight_bytes":  modelWeightBytes,
+					"layer.index":               lg.layerIndex,
+					"layer.type":                lg.layerType,
+					"layer.duration_ns":         int64(layerDurNs),
+					"layer.custom_kernel_ns":    int64(layerCustomNs),
+					"layer.gemm_ns":             int64(layerGEMMNs),
+					"layer.attn_ns":             int64(layerAttnNs),
+					"layer.mlp_ns":              int64(layerMLPNs),
+					"layer.custom_kernel_share": float64(layerCustomNs) / float64(layerDurNs),
+					"layer.gemm_share":          float64(layerGEMMNs) / float64(layerDurNs),
+					"layer.max_warp_skew_ns":    layerMaxWarpSkewNs,
+					"layer.gemm_flops":          layerGEMMFlops,
+					"layer.gemm_bytes":          layerGEMMBytes,
+					"layer.achieved_tflops":     layerTFLOPS,
+					"cuda.achieved_dram_gbps":   layerDRAMGBps,
+					"cuda.roofline_bw_pct":      layerBWPct,
+				},
+			}
+			bodySpans = append(bodySpans, layerSpan)
+			bodySpans = append(bodySpans, layerChildSpans...)
 		}
-		bodySpans = append(bodySpans, layerSpan)
-		bodySpans = append(bodySpans, layerChildSpans...)
 	}
 
 	var hostStartNs, hostLaunchEndNs, hostEndNs uint64
@@ -2092,6 +2576,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 	}
 	stepAttrs := map[string]any{
 		"span_kind":                          stepSpanKind,
+		"cuda.hierarchy_level":               "step",
 		"engine":                             "llama-infer",
 		"phase":                              phase,
 		"precision":                          precision,
@@ -2120,6 +2605,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 		"step.gemm_count":                    gemmCount,
 		"step.max_warp_skew_ns":              stepMaxWarpSkewNs,
 		"iket.locations":                     len(tr.LocationTable),
+		"iket.total_warps_traced":            stepTotalWarpsTraced,
 		"external_id":                        int64(stepExtID),
 		"cupti.external_id":                  int64(stepExtID),
 		"external_correlation_coverage":      extCoverage,
@@ -2170,16 +2656,24 @@ func (s *serveStep) stepHierarchyToOTLP(
 	if opts == nil || opts.EmitSessionSpan {
 		sessionOpts := opts
 		if sessionOpts == nil {
-			sessionOpts = &ServeStepOTLPOptions{Calibration: cal}
-		} else if sessionOpts.Calibration == nil {
+			sessionOpts = &ServeStepOTLPOptions{Calibration: cal, TotalWarpsTraced: stepTotalWarpsTraced}
+		} else if sessionOpts.Calibration == nil || sessionOpts.TotalWarpsTraced == 0 {
 			cp := *sessionOpts
-			cp.Calibration = cal
+			if cp.Calibration == nil {
+				cp.Calibration = cal
+			}
+			if cp.TotalWarpsTraced == 0 {
+				cp.TotalWarpsTraced = stepTotalWarpsTraced
+			}
 			sessionOpts = &cp
 		}
 		out = append(out, s.buildSessionSpan(traceID, sessionSpanID, stepStartNs, stepEndNs, sessionOpts))
 	}
 	out = append(out, stepSpan)
 	out = append(out, bodySpans...)
+	if traceOpts.MaxSpans > 0 && len(out) > traceOpts.MaxSpans {
+		out, _ = enforceSpanCap(out, traceOpts.MaxSpans)
+	}
 	return out, allSummaries, nil
 }
 
@@ -2232,7 +2726,7 @@ func (s *serveStep) writeStepOTLPTraces(
 	return spans, nil
 }
 
-func (s *serveStep) exportStepOTLP(sh serveShape, batchRows int, graphHit bool) error {
+func (s *serveStep) exportStepOTLP(ctx context.Context, sh serveShape, batchRows int, graphHit bool) error {
 	if s == nil || s.iket == nil {
 		return nil
 	}
@@ -2262,24 +2756,40 @@ func (s *serveStep) exportStepOTLP(sh serveShape, batchRows int, graphHit bool) 
 	if graphHit {
 		launchMode = "graph"
 	}
+	traceOpts, _ := DefaultIKETTraceOptionsFromFlags()
+	if reqOpts, ok := IKETTraceOptionsFromContext(ctx); ok {
+		traceOpts = reqOpts
+	}
+	var pfBaseName string
+	var totalWarps int
+	if traceOpts.Perfetto && otlpOut != "" && perfettoOut == "" {
+		pfPath := strings.TrimSuffix(otlpOut, filepath.Ext(otlpOut)) + ".pftrace"
+		if tw, _, pfErr := writeSessionPerfettoTrace(pfPath, tr); pfErr == nil {
+			pfBaseName = filepath.Base(pfPath)
+			totalWarps = tw
+		}
+	}
 	emitSession := !s.iket.sessionEmitted
 	opts := &ServeStepOTLPOptions{
-		TraceID:         s.iket.traceID,
-		SessionSpanID:   s.iket.sessionSpanID,
-		EmitSessionSpan: emitSession,
-		StepIndex:       s.iket.stepSeq,
-		Phase:           phase,
-		BatchRows:       batchRows,
-		GraphReplay:     graphHit,
-		LaunchMode:      launchMode,
-		GridID:          traceGridID(tr),
-		Calibration:     s.iket.cal,
-		WaveID:          s.lastWave.ID,
-		WaveRequestIDs:  s.lastWave.RequestIDs,
-		StepExternalID:  s.lastExternalID,
-		HostStartNs:     s.lastHostStartNs,
-		HostLaunchEndNs: s.lastHostLaunchEndNs,
-		HostEndNs:       s.lastHostEndNs,
+		TraceID:           s.iket.traceID,
+		SessionSpanID:     s.iket.sessionSpanID,
+		EmitSessionSpan:   emitSession,
+		StepIndex:         s.iket.stepSeq,
+		Phase:             phase,
+		BatchRows:         batchRows,
+		GraphReplay:       graphHit,
+		LaunchMode:        launchMode,
+		GridID:            traceGridID(tr),
+		Calibration:       s.iket.cal,
+		TraceOpts:         &traceOpts,
+		PerfettoTracePath: pfBaseName,
+		TotalWarpsTraced:  totalWarps,
+		WaveID:            s.lastWave.ID,
+		WaveRequestIDs:    s.lastWave.RequestIDs,
+		StepExternalID:    s.lastExternalID,
+		HostStartNs:       s.lastHostStartNs,
+		HostLaunchEndNs:   s.lastHostLaunchEndNs,
+		HostEndNs:         s.lastHostEndNs,
 	}
 	s.iket.stepSeq++
 	s.iket.sessionEmitted = true

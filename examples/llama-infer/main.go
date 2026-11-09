@@ -272,6 +272,8 @@ func main() {
 	peerStatePath := flag.String("peer-state", defaultPeerStatePath(), "path to persistent mesh peer registrations")
 	serve := flag.Bool("serve", false, "run in continuous OpenAI-compatible serving mode")
 	serveSlots := flag.Int("serve-slots", 0, "override continuous serving slot count (1..64; 0 uses model-aware default)")
+	flag.StringVar(&defaultIKETTraceOptionsFlag, "iket-options", "", "default IKET trace options (e.g. level=exemplar;layers=0-3;perfetto=1)")
+	flag.BoolVar(&defaultIKETAllWarpsFlag, "iket-all-warps", false, "emit all-warp IKET stage spans by default")
 	benchMode := flag.Bool("bench", false, "run benchstat-compatible benchmark suite")
 	benchCount := flag.Int("bench-count", 10, "number of benchmark iterations to run")
 	inferbenchSpec := flag.String("inferbench-spec", "", "collect one fail-closed inference benchmark arm from JSON")
@@ -280,6 +282,9 @@ func main() {
 	flag.Parse()
 	if *precision == "" && *dtypeFlag != "" {
 		*precision = *dtypeFlag
+	}
+	if _, err := DefaultIKETTraceOptionsFromFlags(); err != nil {
+		log.Fatalf("llama-infer: %v", err)
 	}
 	switch *precision {
 	case "", "f32", "f16", "bf16", "fp8":

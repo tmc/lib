@@ -1672,6 +1672,33 @@ func checkAttrs(m map[string]any) error {
 	return nil
 }
 
+func intAttrValue(v any) (i int64, u uint64, signed bool) {
+	switch v := v.(type) {
+	case int:
+		return int64(v), 0, true
+	case int8:
+		return int64(v), 0, true
+	case int16:
+		return int64(v), 0, true
+	case int32:
+		return int64(v), 0, true
+	case int64:
+		return v, 0, true
+	case uint:
+		return 0, uint64(v), false
+	case uint8:
+		return 0, uint64(v), false
+	case uint16:
+		return 0, uint64(v), false
+	case uint32:
+		return 0, uint64(v), false
+	case uint64:
+		return 0, v, false
+	default:
+		return 0, 0, false
+	}
+}
+
 // encodeAttrs writes m in sorted key order, so equal inputs give equal bytes.
 func encodeAttrs(e *encoder, field int, m map[string]any) {
 	keys := make([]string, 0, len(m))
@@ -1683,6 +1710,7 @@ func encodeAttrs(e *encoder, field int, m map[string]any) {
 	sort.Strings(keys)
 	for _, k := range keys {
 		v := m[k]
+		forceFloat := isFloatAttrKey(k)
 		e.message(field, func(e *encoder) {
 			e.string(fieldKVKey, k)
 			e.message(fieldKVValue, func(e *encoder) {
@@ -1695,37 +1723,32 @@ func encodeAttrs(e *encoder, field int, m map[string]any) {
 						u = 1
 					}
 					e.varint(fieldAnyBool, u)
-				case int:
-					e.varint(fieldAnyInt, uint64(int64(v)))
-				case int8:
-					e.varint(fieldAnyInt, uint64(int64(v)))
-				case int16:
-					e.varint(fieldAnyInt, uint64(int64(v)))
-				case int32:
-					e.varint(fieldAnyInt, uint64(int64(v)))
-				case int64:
-					e.varint(fieldAnyInt, uint64(v))
-				case uint:
-					e.varint(fieldAnyInt, uint64(v))
-				case uint8:
-					e.varint(fieldAnyInt, uint64(v))
-				case uint16:
-					e.varint(fieldAnyInt, uint64(v))
-				case uint32:
-					e.varint(fieldAnyInt, uint64(v))
-				case uint64:
-					e.varint(fieldAnyInt, v)
+				case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+					i, u, signed := intAttrValue(v)
+					if forceFloat {
+						if signed {
+							e.double(fieldAnyDouble, float64(i))
+						} else {
+							e.double(fieldAnyDouble, float64(u))
+						}
+					} else if signed {
+						e.varint(fieldAnyInt, uint64(i))
+					} else {
+						e.varint(fieldAnyInt, u)
+					}
 				case float32:
 					e.double(fieldAnyDouble, float64(v))
 				case float64:
 					e.double(fieldAnyDouble, v)
 				case json.Number:
-					if i, err := v.Int64(); err == nil && !strings.ContainsAny(string(v), ".eE") {
-						e.varint(fieldAnyInt, uint64(i))
-					} else {
-						f, _ := v.Float64()
-						e.double(fieldAnyDouble, f)
+					if !forceFloat {
+						if i, err := v.Int64(); err == nil && !strings.ContainsAny(string(v), ".eE") {
+							e.varint(fieldAnyInt, uint64(i))
+							return
+						}
 					}
+					f, _ := v.Float64()
+					e.double(fieldAnyDouble, f)
 				}
 			})
 		})
@@ -1742,43 +1765,39 @@ func jsonAttrs(m map[string]any) []map[string]any {
 	sort.Strings(keys)
 	out := make([]map[string]any, 0, len(keys))
 	for _, k := range keys {
+		forceFloat := isFloatAttrKey(k)
 		var val map[string]any
 		switch v := m[k].(type) {
 		case string:
 			val = map[string]any{"stringValue": v}
 		case bool:
 			val = map[string]any{"boolValue": v}
-		case int:
-			val = map[string]any{"intValue": strconv.FormatInt(int64(v), 10)}
-		case int8:
-			val = map[string]any{"intValue": strconv.FormatInt(int64(v), 10)}
-		case int16:
-			val = map[string]any{"intValue": strconv.FormatInt(int64(v), 10)}
-		case int32:
-			val = map[string]any{"intValue": strconv.FormatInt(int64(v), 10)}
-		case int64:
-			val = map[string]any{"intValue": strconv.FormatInt(v, 10)}
-		case uint:
-			val = map[string]any{"intValue": strconv.FormatUint(uint64(v), 10)}
-		case uint8:
-			val = map[string]any{"intValue": strconv.FormatUint(uint64(v), 10)}
-		case uint16:
-			val = map[string]any{"intValue": strconv.FormatUint(uint64(v), 10)}
-		case uint32:
-			val = map[string]any{"intValue": strconv.FormatUint(uint64(v), 10)}
-		case uint64:
-			val = map[string]any{"intValue": strconv.FormatUint(v, 10)}
+		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+			i, u, signed := intAttrValue(v)
+			if forceFloat {
+				if signed {
+					val = map[string]any{"doubleValue": float64(i)}
+				} else {
+					val = map[string]any{"doubleValue": float64(u)}
+				}
+			} else if signed {
+				val = map[string]any{"intValue": strconv.FormatInt(i, 10)}
+			} else {
+				val = map[string]any{"intValue": strconv.FormatUint(u, 10)}
+			}
 		case float32:
 			val = map[string]any{"doubleValue": float64(v)}
 		case float64:
 			val = map[string]any{"doubleValue": v}
 		case json.Number:
-			if i, err := v.Int64(); err == nil && !strings.ContainsAny(string(v), ".eE") {
-				val = map[string]any{"intValue": strconv.FormatInt(i, 10)}
-			} else {
-				f, _ := v.Float64()
-				val = map[string]any{"doubleValue": f}
+			if !forceFloat {
+				if i, err := v.Int64(); err == nil && !strings.ContainsAny(string(v), ".eE") {
+					val = map[string]any{"intValue": strconv.FormatInt(i, 10)}
+					break
+				}
 			}
+			f, _ := v.Float64()
+			val = map[string]any{"doubleValue": f}
 		}
 		out = append(out, map[string]any{"key": k, "value": val})
 	}

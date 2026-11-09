@@ -1008,7 +1008,7 @@ func (s *serveStep) run(ctx context.Context, rows []serveRow, outputs []int) ([]
 		s.hostTimings = append(s.hostTimings, ht)
 	}
 	if s.iket != nil && (s.iket.otlpOut != "" || s.iket.perfettoOut != "") {
-		if err := s.exportStepOTLP(sh, len(rows), graphHit); err != nil {
+		if err := s.exportStepOTLP(ctx, sh, len(rows), graphHit); err != nil {
 			return nil, fmt.Errorf("serve step otlp: %w", err)
 		}
 	}

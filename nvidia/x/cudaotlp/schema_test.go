@@ -712,6 +712,64 @@ func TestNestedIKETSubStagesAndWriterStreaming(t *testing.T) {
 	}
 }
 
+func TestFloatAttrKeyPreservesDoubleOnWholeJSONNumbers(t *testing.T) {
+	in := []Span{{
+		TraceID: "4bf92f3577b34da6a3ce929d0e0e4736",
+		SpanID:  "00f067aa0ba902b7",
+		Name:    "llama_infer.session",
+		Start:   100,
+		End:     200,
+		Attrs: map[string]any{
+			"span_kind":                  SpanKindCapture,
+			"session.child_coverage":     1.0,
+			"session.child_coverage_pct": 100.0,
+			"gpu.spec_peak_dram_gbps":    273.0,
+			"gpu.peak_dram_gbps":         273.0,
+			"llama.model.params_b":       8.0,
+			"model.layers":               32,
+		},
+	}}
+	if _, err := InspectExport(in); err != nil {
+		t.Fatalf("InspectExport: %v", err)
+	}
+	var jsonl bytes.Buffer
+	if err := WriteSpansJSONL(&jsonl, in); err != nil {
+		t.Fatalf("WriteSpansJSONL: %v", err)
+	}
+	spans, err := ReadSpansJSONL(&jsonl)
+	if err != nil {
+		t.Fatalf("ReadSpansJSONL: %v", err)
+	}
+	var enc encoder
+	if err := encodeSpan(&enc, &spans[0]); err != nil {
+		t.Fatalf("encodeSpan: %v", err)
+	}
+	dec := decodeSpanWire(t, enc.buf)
+	for _, k := range []string{
+		"session.child_coverage",
+		"session.child_coverage_pct",
+		"gpu.spec_peak_dram_gbps",
+		"gpu.peak_dram_gbps",
+		"llama.model.params_b",
+	} {
+		if _, ok := dec.attrs[k].(float64); !ok {
+			t.Fatalf("protobuf attr %q decoded as %T (%v), want float64 (doubleValue)", k, dec.attrs[k], dec.attrs[k])
+		}
+	}
+	if _, ok := dec.attrs["model.layers"].(int64); !ok {
+		t.Fatalf("protobuf attr model.layers decoded as %T (%v), want int64", dec.attrs["model.layers"], dec.attrs["model.layers"])
+	}
+	rawJSON, err := MarshalTracesJSON(spans, nil)
+	if err != nil {
+		t.Fatalf("MarshalTracesJSON: %v", err)
+	}
+	s := string(rawJSON)
+	if strings.Contains(s, `"key":"session.child_coverage","value":{"intValue"`) ||
+		strings.Contains(s, `"key":"gpu.spec_peak_dram_gbps","value":{"intValue"`) {
+		t.Fatalf("MarshalTracesJSON encoded float attribute as intValue: %s", s)
+	}
+}
+
 type decodedSpan struct {
 	traceID, spanID, parentID []byte
 	name                      string

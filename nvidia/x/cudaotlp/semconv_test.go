@@ -21,6 +21,17 @@ func TestSchemaInventory(t *testing.T) {
 			t.Fatalf("duplicate key %q", keys[i])
 		}
 	}
+	if !sort.StringsAreSorted(registeredFloatAttributeKeys) {
+		t.Fatal("float attribute keys are not sorted")
+	}
+	for i, k := range registeredFloatAttributeKeys {
+		if i > 0 && k == registeredFloatAttributeKeys[i-1] {
+			t.Fatalf("duplicate float attribute key %q", k)
+		}
+		if !ValidAttributeKey(k) {
+			t.Fatalf("float attribute key %q is not registered in attributeKeys", k)
+		}
+	}
 	// Scan production map literals, not a second list in the test. A new
 	// literal attribute (including the iket.bogus mutant) requires registration.
 	entries, err := os.ReadDir(".")
