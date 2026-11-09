@@ -8610,11 +8610,11 @@
           },
           {
             "path": "nvidia/custatevec/provenance.gen.go",
-            "sha256": "0ff8d7c473751d82271712f5d901823add6c0d97518ee24c9d18119339513218"
+            "sha256": "8a7ee2d4d4869f7a8f920f5abf7c592878bc57b1bbd4ff82ca452e1b40e989fa"
           },
           {
             "path": "nvidia/custatevec/provenance.json",
-            "sha256": "23f2a57514d0fa82f2c42f147351eec86db3c447a6350f3d139560ada4a94fc9"
+            "sha256": "b8c7d4e21ac908e0b6eafaa2786398345e0a8eec88b77c784b26aa02eaca41b5"
           },
           {
             "path": "nvidia/custatevec/result.gen.go",
@@ -8633,7 +8633,7 @@
             "sha256": "ec3139f6f363fda3d8e4341dd5a7aed8be6b881a1c761dd864dc8ac0cee9048a"
           }
         ],
-        "source_state": "Generator identity restamped to clean tracked libgen sources at 467a54f6e57b82823551b9030aa1d65d38955f1c.",
+        "source_state": "Generator identity restamped to clean tracked libgen sources at 9f6705ff9e3432e90e41e07e240543282199fb4d.",
         "toolchain": {
           "go": "go version go1.27.0 darwin/arm64"
         },
@@ -8644,12 +8644,12 @@
         "repository": "codegen",
         "sha256": "9e1652e39be74c2af0fc8015d23678362273aecb0a0ef59924dcb6659180c40c"
       },
-      "note": "Regenerated 2026-09-08 from the recorded recipe. The only change is the Linux candidate list, which no longer ends with the unversioned libcustatevec.so; see the soname-pinning note in the cufft entry. Exported API is unchanged. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate.",
+      "note": "Regenerated 2026-09-08 from the recorded recipe. The only change is the Linux candidate list, which no longer ends with the unversioned libcustatevec.so; see the soname-pinning note in the cufft entry. Exported API is unchanged. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate. Regenerated 2026-11-08 at libgen 9f6705ff from the standard sibling checkouts: the 13.5 pass ran from scratch worktrees, and gen-custatevec recorded those host paths in provenance; the header digests are unchanged.",
       "package": "github.com/tmc/lib/nvidia/custatevec",
       "repositories": {
         "codegen": {
-          "commit": "467a54f6e57b82823551b9030aa1d65d38955f1c",
-          "tree": "9d193745a80d8d1a1dfa4a1dc69cac1c8ce2fbb3",
+          "commit": "9f6705ff9e3432e90e41e07e240543282199fb4d",
+          "tree": "20eb035526380f31b2909ad1c8bfd79178c20dc3",
           "url": "https://github.com/tmc/libgen.git"
         },
         "headers": {
