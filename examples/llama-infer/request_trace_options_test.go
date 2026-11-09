@@ -120,6 +120,33 @@ func TestRequestTraceWholeRequestBudget(t *testing.T) {
 	}
 }
 
+// TestRequestTraceStepOverBudgetRefusedWhole gives a request with room for
+// four step spans a step of three, a step of three that does not fit, and
+// a step of one. The second step must be refused whole and counted, not cut
+// to the one span that fits, and the third, which fits, kept.
+func TestRequestTraceStepOverBudgetRefusedWhole(t *testing.T) {
+	tracer := newRequestTracer(requestTraceOptions{Enabled: true, Dir: t.TempDir()}, true)
+	tr, _ := tracer.admit(traceHeaders(traceHeader, "iket;max_spans=12"), "req", true) // eight reserved, four for steps
+	for i, n := range []int{3, 3, 1} {
+		tr.joinStep(int64(i))
+		var spans []cudaotlp.Span
+		for j := range n {
+			spans = append(spans, cudaotlp.Span{Name: fmt.Sprintf("step%d.%d", i, j)})
+		}
+		tr.endStep(spans, nil)
+	}
+	var names []string
+	for _, s := range tr.spans {
+		names = append(names, s.Name)
+	}
+	if got, want := strings.Join(names, " "), "step0.0 step0.1 step0.2 step2.0"; got != want {
+		t.Errorf("kept spans %q, want %q", got, want)
+	}
+	if n := tr.suppressed["span_budget"]; n != 1 {
+		t.Errorf("span_budget suppressions = %d, want 1", n)
+	}
+}
+
 func requestProfileFixture() []cudaotlp.Span {
 	tid := cudaotlp.DeterministicTraceID("batch")
 	span := func(id, parent, kind string, start, end uint64, attrs map[string]any) cudaotlp.Span {

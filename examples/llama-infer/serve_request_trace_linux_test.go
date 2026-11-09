@@ -147,7 +147,11 @@ func waitTraces(t *testing.T, tracer *requestTracer, n uint64) {
 // prefill and one per decode token after the first), each with warp spans,
 // and the warp spans on its row must carry its request.id; the untraced
 // requests get no trace ID; and no ring buffer may change after its traced
-// step, which it does if an untraced step writes events.
+// step, which it does if an untraced step writes events. The traced request
+// asks for no span budget (max_spans=0): with sub-stages at all_warps a step
+// is about 11000 spans, so the default budget of 32000 holds only two of
+// its six steps and refuses the rest, which TestServeRequestTraceSpanBudget
+// checks.
 //
 // Gate 4's mutant is a source edit: in serveRequestTrace.beforeLaunch,
 // change "if words[want] == rt.cur {" to "if words[want] == rt.cur || want
@@ -170,7 +174,7 @@ func TestServeRequestTraceControl(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		replies[0] = postCompletion(t, srv, tracedInput, tracedToks, traceHeaders(traceHeader, "iket=sub"))
+		replies[0] = postCompletion(t, srv, tracedInput, tracedToks, traceHeaders(traceHeader, "iket=sub;max_spans=0"))
 	}()
 	for deadline := time.Now().Add(time.Minute); srv.tracer.metrics().TracedSteps < 1; time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
@@ -319,6 +323,103 @@ func TestServeRequestTraceControl(t *testing.T) {
 	if !slices.Equal(plain.tokens, replies[0].tokens) {
 		t.Errorf("traced tokens %v, untraced %v", replies[0].tokens, plain.tokens)
 	}
+}
+
+// TestServeRequestTraceSpanBudget sends one traced request with sub-stages
+// at all_warps and the default span budget of 32000, which holds only some
+// of its steps. A step over the budget must be refused whole, not cut: the
+// trace stays within the budget, every step it holds is complete through
+// the warp spans of its last kernel, argmax, and its traced and suppressed
+// steps add up to the steps the request took part in.
+//
+// Its mutant is a source edit: in requestTrace.endStepFull, keep the spans
+// of a step over the budget that still fit (append
+// spans[:max(0, cap-len(tr.spans)-8)] instead of refusing them). The test
+// must then fail.
+func TestServeRequestTraceSpanBudget(t *testing.T) {
+	srv, _ := requestTraceServer(t)
+	const budget = 32000
+	r := postCompletion(t, srv, "The key to scalable AI architectures is", 6, traceHeaders(traceHeader, "iket=sub"))
+	id := r.header.Get(traceIDHeader)
+	if id == "" {
+		t.Fatalf("traced request got no %s; %s: %q", traceIDHeader, traceHeader, r.header.Get(traceHeader))
+	}
+	waitTraces(t, srv.tracer, 1)
+	data, err := os.ReadFile(filepath.Join(srv.tracer.opts.Dir, id+".jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spans, err := cudaotlp.ReadSpansJSONL(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inspectTrace(t, spans)
+	if len(spans) > budget {
+		t.Fatalf("trace holds %d spans, over the budget of %d", len(spans), budget)
+	}
+	children := map[string][]cudaotlp.Span{}
+	var request *cudaotlp.Span
+	for i, s := range spans {
+		children[s.ParentID] = append(children[s.ParentID], s)
+		if s.Attrs["span_kind"] == cudaotlp.SpanKindRequest {
+			request = &spans[i]
+		}
+	}
+	if request == nil {
+		t.Fatal("trace has no request span")
+	}
+	// complete reports whether step has an argmax kernel with warp spans.
+	complete := func(step cudaotlp.Span) bool {
+		for _, layer := range children[step.SpanID] {
+			if layer.Name != "llama_infer.lm_head" {
+				continue
+			}
+			for _, k := range children[layer.SpanID] {
+				if k.Attrs["kernel.op"] == "argmax" && len(children[k.SpanID]) > 0 {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	kept := 0
+	for _, s := range spans {
+		if !strings.HasPrefix(s.Name, "llama_infer.step.") {
+			continue
+		}
+		kept++
+		if !complete(s) {
+			t.Errorf("step %v is cut short: no argmax warp spans", s.Attrs["step.index"])
+		}
+	}
+	number := func(k string) int64 {
+		v, ok := request.Attrs[k].(json.Number)
+		if !ok {
+			return 0
+		}
+		n, err := v.Int64()
+		if err != nil {
+			t.Fatalf("request span %s = %v: %v", k, v, err)
+		}
+		return n
+	}
+	refused := number("request.suppressed_steps.span_budget")
+	if refused == 0 {
+		t.Fatalf("test setup: %d steps in %d spans did not reach the budget of %d", kept, len(spans), budget)
+	}
+	suppressed := int64(0)
+	for k := range request.Attrs {
+		if strings.HasPrefix(k, "request.suppressed_steps.") {
+			suppressed += number(k)
+		}
+	}
+	if steps := number("request.steps"); int64(kept)+suppressed != steps {
+		t.Errorf("trace holds %d steps and suppressed %d, request took part in %d", kept, suppressed, steps)
+	}
+	if traced := number("request.traced_steps"); traced != int64(kept) {
+		t.Errorf("request.traced_steps = %d, trace holds %d steps", traced, kept)
+	}
+	t.Logf("%d spans: %d steps kept, %d refused over the span budget, %d suppressed in all", len(spans), kept, refused, suppressed)
 }
 
 // TestServeRequestTraceBudget sends two traced requests at once to a
