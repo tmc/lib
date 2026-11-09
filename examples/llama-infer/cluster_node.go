@@ -377,7 +377,7 @@ func (n *IrohClusterNode) handleInferenceConnection(ctx context.Context, conn *i
 		var tokens []int32
 		err := n.engine.Generate(ctx, n.cfg, request.Prompt, request.MaxTokens, func(tokenID int32, tokenText string) bool {
 			tokens = append(tokens, tokenID)
-			text.WriteString(tokenText)
+			text.WriteString(visibleText(n.engine.tokenizer, tokenID, tokenText))
 			return true
 		})
 		if err != nil {

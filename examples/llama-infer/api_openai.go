@@ -650,21 +650,28 @@ func finishReason(stopped bool, tokens, maxTokens int) string {
 	return "stop"
 }
 
+// tokenText returns the text a response shows for tok; see visibleText.
+func (s *TelemetryServer) tokenText(tok continuousbatch.Token) string {
+	if s.engine == nil {
+		return tok.Text
+	}
+	return visibleText(s.engine.tokenizer, tok.ID, tok.Text)
+}
+
+// visibleText returns the text a response shows for token id, decoded as
+// text by t. A special token, such as Llama 3's <|eot_id|>, shows none, as
+// with skip_special_tokens in Hugging Face, SGLang and vLLM; it still
+// counts as a completion token.
+func visibleText(t Tokenizer, id int32, text string) string {
+	if s, ok := t.(interface{ IsSpecial(int32) bool }); ok && s.IsSpecial(id) {
+		return ""
+	}
+	return text
+}
+
 // promptTokens tokenizes prompt as prefill will, with the configured BOS,
 // and reports the count. Without a tokenizer it estimates the count and
 // returns no IDs, leaving tokenization to the backend.
-// tokenText returns the text a response shows for tok. A special token,
-// such as Llama 3's <|eot_id|>, shows none, as with skip_special_tokens in
-// Hugging Face, SGLang and vLLM; it still counts as a completion token.
-func (s *TelemetryServer) tokenText(tok continuousbatch.Token) string {
-	if s.engine != nil {
-		if t, ok := s.engine.tokenizer.(interface{ IsSpecial(int32) bool }); ok && t.IsSpecial(tok.ID) {
-			return ""
-		}
-	}
-	return tok.Text
-}
-
 func (s *TelemetryServer) promptTokens(prompt string) (int, []int32) {
 	if s.engine == nil || s.engine.tokenizer == nil {
 		return len(prompt) / 4, nil
