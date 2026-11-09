@@ -1,6 +1,7 @@
 package llamaegraph
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -261,6 +262,20 @@ func TestDecodeErrors(t *testing.T) {
 	for _, tt := range tests {
 		if _, err := Decode(tt.d, tt.opt); err == nil {
 			t.Errorf("%s: no error", tt.name)
+		}
+	}
+}
+
+// TestLayerRewrites checks that a layer's plans name the rules that shaped
+// them: each projection's matmul became a gemm by matmul-gemm.
+func TestLayerRewrites(t *testing.T) {
+	attnIn, post, err := Layer(small, LayerOptions{Prefix: "l", Rows: 1, Attn: true, AttnDType: hopper.BF16, Target: "sm_89"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []*hopper.Plan{attnIn, post} {
+		if !slices.Contains(p.Rewrites, "matmul-gemm") || !slices.IsSorted(p.Rewrites) {
+			t.Errorf("%s: rewrites %q, want matmul-gemm among them, sorted", p.Name, p.Rewrites)
 		}
 	}
 }

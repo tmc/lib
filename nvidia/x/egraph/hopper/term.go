@@ -367,13 +367,29 @@ func (Cost) NodeCost(n egraph.ENode, children []float64) float64 {
 // Optimize saturates the term graph with [Rules] and [FuseEpilogues] and
 // extracts the cheapest form of root with [Extract].
 func Optimize(g *egraph.EGraph, root egraph.Id) (*egraph.Expr, error) {
+	expr, _, err := OptimizeRewrites(g, root)
+	return expr, err
+}
+
+// OptimizeRewrites is [Optimize] that also returns the names of the
+// [Rules] that merged e-classes while saturating, sorted: the rewrites
+// that changed the graph root was extracted from. A rule that matched but
+// found every result already equivalent is not listed.
+func OptimizeRewrites(g *egraph.EGraph, root egraph.Id) (*egraph.Expr, []string, error) {
+	var rewrites []string
 	for range 8 {
-		if _, err := egraph.SaturateChecked(g, Rules(), egraph.SaturationOptions{MaxIterations: 16}); err != nil {
-			return nil, fmt.Errorf("optimize: %w", err)
+		res, err := egraph.SaturateChecked(g, Rules(), egraph.SaturationOptions{MaxIterations: 16})
+		if err != nil {
+			return nil, nil, fmt.Errorf("optimize: %w", err)
+		}
+		for _, r := range res.Rules {
+			if r.Merges > 0 && !slices.Contains(rewrites, r.Name) {
+				rewrites = append(rewrites, r.Name)
+			}
 		}
 		n, err := FuseEpilogues(g)
 		if err != nil {
-			return nil, fmt.Errorf("optimize: %w", err)
+			return nil, nil, fmt.Errorf("optimize: %w", err)
 		}
 		if n == 0 {
 			break
@@ -381,9 +397,10 @@ func Optimize(g *egraph.EGraph, root egraph.Id) (*egraph.Expr, error) {
 	}
 	expr, err := Extract(g, root)
 	if err != nil {
-		return nil, fmt.Errorf("optimize: %w", err)
+		return nil, nil, fmt.Errorf("optimize: %w", err)
 	}
-	return expr, nil
+	slices.Sort(rewrites)
+	return expr, rewrites, nil
 }
 
 // Extract extracts the cheapest form of root under [Cost] with

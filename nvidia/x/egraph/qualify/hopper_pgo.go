@@ -497,11 +497,12 @@ func clonePlan(p *hopper.Plan) *hopper.Plan {
 		return nil
 	}
 	out := &hopper.Plan{
-		Name:    p.Name,
-		Inputs:  make([]hopper.Tensor, len(p.Inputs)),
-		Temps:   make([]hopper.Tensor, len(p.Temps)),
-		Output:  hopper.Tensor{Name: p.Output.Name, DType: p.Output.DType, Shape: slices.Clone(p.Output.Shape)},
-		Kernels: make([]hopper.PlanKernel, len(p.Kernels)),
+		Name:     p.Name,
+		Inputs:   make([]hopper.Tensor, len(p.Inputs)),
+		Temps:    make([]hopper.Tensor, len(p.Temps)),
+		Output:   hopper.Tensor{Name: p.Output.Name, DType: p.Output.DType, Shape: slices.Clone(p.Output.Shape)},
+		Kernels:  make([]hopper.PlanKernel, len(p.Kernels)),
+		Rewrites: slices.Clone(p.Rewrites),
 	}
 	for i, t := range p.Inputs {
 		out.Inputs[i] = hopper.Tensor{Name: t.Name, DType: t.DType, Shape: slices.Clone(t.Shape)}

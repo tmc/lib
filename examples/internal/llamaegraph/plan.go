@@ -245,8 +245,10 @@ func Layer(d Dims, opt LayerOptions) (attnIn, post *hopper.Plan, err error) {
 
 // Compile optimizes and lowers root for target, running single-CTA row
 // kernels as the tails of the GEMMs before them ([hopper.Plan.FuseTails]).
+// The plan's Rewrites name the rules that shaped it
+// ([hopper.OptimizeRewrites]).
 func Compile(name string, b *hopper.Builder, root egraph.Id, out hopper.DType, target string) (*hopper.Plan, error) {
-	e, err := hopper.Optimize(b.G, root)
+	e, rewrites, err := hopper.OptimizeRewrites(b.G, root)
 	if err != nil {
 		return nil, fmt.Errorf("optimize %s: %w", name, err)
 	}
@@ -254,6 +256,7 @@ func Compile(name string, b *hopper.Builder, root egraph.Id, out hopper.DType, t
 	if err != nil {
 		return nil, err
 	}
+	p.Rewrites = rewrites
 	p.FuseTails()
 	return p, nil
 }

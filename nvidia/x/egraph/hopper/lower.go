@@ -16,6 +16,11 @@ type Plan struct {
 	Temps   []Tensor // intermediates the caller allocates
 	Output  Tensor
 	Kernels []PlanKernel
+
+	// Rewrites names the rules that merged e-classes while the term was
+	// optimized, sorted ([OptimizeRewrites]). Compile leaves it nil; the
+	// caller that optimized the term sets it.
+	Rewrites []string
 }
 
 // A PlanKernel is one launch of a Plan. Exactly one of GEMM, Tile, MMA,

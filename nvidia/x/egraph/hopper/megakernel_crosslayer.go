@@ -250,12 +250,15 @@ func FuseCrossLayerPlans(post, nextAttnIn *Plan, glue CrossLayerGlue) (*Plan, er
 	kernels = append(kernels, p0.Kernels...)
 	kernels = append(kernels, p1.Kernels...)
 
+	rewrites := slices.Concat(p0.Rewrites, p1.Rewrites)
+	slices.Sort(rewrites)
 	return &Plan{
-		Name:    normGlue.Name,
-		Inputs:  inputs,
-		Temps:   temps,
-		Output:  p1.Output,
-		Kernels: kernels,
+		Name:     normGlue.Name,
+		Inputs:   inputs,
+		Temps:    temps,
+		Output:   p1.Output,
+		Kernels:  kernels,
+		Rewrites: slices.Compact(rewrites),
 	}, nil
 }
 
@@ -510,11 +513,12 @@ func clonePlan(p *Plan) *Plan {
 		return nil
 	}
 	out := &Plan{
-		Name:    p.Name,
-		Inputs:  make([]Tensor, len(p.Inputs)),
-		Temps:   make([]Tensor, len(p.Temps)),
-		Output:  cloneTensor(p.Output),
-		Kernels: make([]PlanKernel, len(p.Kernels)),
+		Name:     p.Name,
+		Inputs:   make([]Tensor, len(p.Inputs)),
+		Temps:    make([]Tensor, len(p.Temps)),
+		Output:   cloneTensor(p.Output),
+		Kernels:  make([]PlanKernel, len(p.Kernels)),
+		Rewrites: slices.Clone(p.Rewrites),
 	}
 	for i, in := range p.Inputs {
 		out.Inputs[i] = cloneTensor(in)
@@ -568,9 +572,10 @@ func cloneTensor(t Tensor) Tensor {
 // that are incompatible with [Plan.Megakernel].
 func preparePlanForMegakernel(p *Plan) *Plan {
 	out := &Plan{
-		Name:   p.Name,
-		Inputs: make([]Tensor, len(p.Inputs)),
-		Output: cloneTensor(p.Output),
+		Name:     p.Name,
+		Inputs:   make([]Tensor, len(p.Inputs)),
+		Output:   cloneTensor(p.Output),
+		Rewrites: slices.Clone(p.Rewrites),
 	}
 	for i, in := range p.Inputs {
 		out.Inputs[i] = cloneTensor(in)

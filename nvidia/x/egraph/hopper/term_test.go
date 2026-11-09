@@ -3,6 +3,7 @@ package hopper
 import (
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 
@@ -440,5 +441,31 @@ func TestFuseEpiloguesRenumbers(t *testing.T) {
 		if want := 3 + inner.Arity() - 1 + outer.Arity() - 1; expr.Op == OpGEMM && len(expr.Children) != want {
 			t.Errorf("%s ∘ %s: %d operands, want %d", tt.outer, tt.inner, len(expr.Children), want)
 		}
+	}
+}
+
+// TestOptimizeRewrites checks that OptimizeRewrites names the rules that
+// changed the graph: matmul-gemm for a projection, and nothing for a term
+// no rule matches.
+func TestOptimizeRewrites(t *testing.T) {
+	b := NewBuilder()
+	root := b.MatMul(b.Input("x", BF16, 1, 256), b.Input("w", BF16, 8, 256))
+	expr, rewrites, err := OptimizeRewrites(b.G, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if expr.Op != OpGEMM || !slices.Contains(rewrites, "matmul-gemm") || !slices.IsSorted(rewrites) {
+		t.Errorf("projection: %s with rewrites %q, want a gemm by matmul-gemm, sorted", expr.Op, rewrites)
+	}
+	for _, name := range rewrites {
+		if !slices.ContainsFunc(Rules(), func(r *egraph.Rewrite) bool { return r.Name == name }) {
+			t.Errorf("rewrite %q is not one of Rules", name)
+		}
+	}
+
+	b = NewBuilder()
+	root = b.Map(MustLambda("(silu $0)"), b.Input("x", F32, 1, 256))
+	if _, rewrites, err = OptimizeRewrites(b.G, root); err != nil || len(rewrites) != 0 {
+		t.Errorf("silu: rewrites %q, %v, want none", rewrites, err)
 	}
 }
