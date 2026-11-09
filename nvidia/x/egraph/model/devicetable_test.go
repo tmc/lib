@@ -42,8 +42,9 @@ func TestTargetMemoryGBpsProduct(t *testing.T) {
 		{8, 9, "L40S", 864},
 		{8, 9, "", 0}, // L4, L40S and RTX 4090 differ
 		{8, 9, "H200", 0},
-		{9, 0, "H100", 3350},
-		{9, 0, "", 0}, // H100 and H200 differ
+		{9, 0, "H100 SXM", 3350},
+		{9, 0, "H100", 0}, // SXM, PCIe and NVL differ
+		{9, 0, "", 0},     // H100 and H200 differ
 		{10, 0, "", 8000},
 		{7, 0, "", 0},
 	}

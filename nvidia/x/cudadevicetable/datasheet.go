@@ -18,6 +18,10 @@ package cudadevicetable
 //	          developer.nvidia.com/blog/inside-nvidia-blackwell-ultra-the-chip-powering-the-ai-factory-era/
 //	[ptx]     PTX ISA, Tensor Memory (128 lanes × 512 columns × 32 bits per SM):
 //	          docs.nvidia.com/cuda/parallel-thread-execution/#tensor-memory
+//	[h100]    NVIDIA H100 Tensor Core GPU datasheet, form factors SXM, PCIe
+//	          and NVL: www.nvidia.com/en-us/data-center/h100/
+//	[a100]    NVIDIA A100 Tensor Core GPU datasheet, 40GB and 80GB, SXM
+//	          and PCIe: www.nvidia.com/en-us/data-center/a100/
 //	[product] the NVIDIA product page or datasheet for the named product
 //
 // A note that says "uncertain" marks a figure the sources above do not
@@ -91,12 +95,26 @@ var datasheet = []Profile{
 		p.MemoryGBps = sheet(4800, "[product] H200 SXM: 4.8 TB/s HBM3e")
 		p.NVLinkGBps = sheet(900, "[product] H200 SXM: NVLink 4, 900 GB/s")
 	}),
-	product("sm_90a", "H100", hopperBlackwellDC, func(p *Profile) {
+	product("sm_90a", "H100 SXM", hopperBlackwellDC, func(p *Profile) {
 		p.TMEMPerSM = sheet(0, "no Tensor Memory: 9.0 has wgmma, not tcgen05")
 		p.ClusterSizeOptin = sheet(16, "[hopper] H100 allows a non-portable cluster size of 16")
 		p.SMs = sheet(132, "[product] H100 SXM5: 132 SMs")
-		p.MemoryGBps = sheet(3350, "[product] H100 SXM: 3.35 TB/s HBM3")
-		p.NVLinkGBps = sheet(900, "[product] H100 SXM: NVLink 4, 900 GB/s")
+		p.MemoryGBps = sheet(3350, "[h100] H100 SXM: 3.35 TB/s HBM3")
+		p.NVLinkGBps = sheet(900, "[h100] H100 SXM: NVLink 4, 900 GB/s")
+	}),
+	product("sm_90a", "H100 PCIe", hopperBlackwellDC, func(p *Profile) {
+		p.TMEMPerSM = sheet(0, "no Tensor Memory: 9.0 has wgmma, not tcgen05")
+		p.ClusterSizeOptin = sheet(16, "[hopper] H100 allows a non-portable cluster size of 16")
+		p.SMs = sheet(114, "uncertain: the H100 architecture whitepaper gives the PCIe part 114 SMs (14592 CUDA cores, 128 per SM); [h100] does not state it")
+		p.MemoryGBps = sheet(2000, "[h100] H100 PCIe: 2 TB/s HBM2e")
+		p.NVLinkGBps = sheet(600, "[h100] H100 PCIe: NVLink bridge, 600 GB/s")
+	}),
+	product("sm_90a", "H100 NVL", hopperBlackwellDC, func(p *Profile) {
+		p.TMEMPerSM = sheet(0, "no Tensor Memory: 9.0 has wgmma, not tcgen05")
+		p.ClusterSizeOptin = sheet(16, "[hopper] H100 allows a non-portable cluster size of 16")
+		p.SMs = sheet(132, "uncertain: [h100] gives H100 NVL the SXM's FP64 and Tensor Core peaks, which imply its 132 SMs; no source states the count")
+		p.MemoryGBps = sheet(3900, "[h100] H100 NVL: 3.9 TB/s HBM3")
+		p.NVLinkGBps = sheet(600, "[h100] H100 NVL: NVLink bridge, 600 GB/s")
 	}),
 	product("sm_100a", "B200", hopperBlackwellDC, func(p *Profile) {
 		p.TMEMPerSM = sheet(256<<10, "[ptx] 128 lanes × 512 columns × 4 bytes")
@@ -171,16 +189,39 @@ var datasheet = []Profile{
 		p.MemoryGBps = sheet(600, "[product] A10: 600 GB/s GDDR6")
 		p.NVLinkGBps = sheet(0, "[product] no NVLink")
 	}),
-	product("sm_80", "A100", ampereDC, func(p *Profile) {
+	product("sm_80", "A100 SXM4 80GB", ampereDC, func(p *Profile) {
 		p.SMs = sheet(108, "[product] A100: 108 SMs (6912 CUDA cores, 64 per SM)")
-		p.MemoryGBps = sheet(2039, "[product] A100 80GB SXM: 2039 GB/s HBM2e; the 40GB part has 1555")
-		p.NVLinkGBps = sheet(600, "[product] A100 SXM: NVLink 3, 600 GB/s")
+		p.MemoryGBps = sheet(2039, "[a100] A100 80GB SXM: 2039 GB/s HBM2e")
+		p.NVLinkGBps = sheet(600, "[a100] A100: NVLink 3, 600 GB/s")
+	}),
+	product("sm_80", "A100 SXM4 40GB", ampereDC, func(p *Profile) {
+		p.SMs = sheet(108, "[product] A100: 108 SMs (6912 CUDA cores, 64 per SM)")
+		p.MemoryGBps = sheet(1555, "[a100] A100 40GB SXM: 1555 GB/s HBM2")
+		p.NVLinkGBps = sheet(600, "[a100] A100: NVLink 3, 600 GB/s")
+	}),
+	product("sm_80", "A100 PCIe 80GB", ampereDC, func(p *Profile) {
+		p.SMs = sheet(108, "[product] A100: 108 SMs (6912 CUDA cores, 64 per SM)")
+		p.MemoryGBps = sheet(1935, "[a100] A100 80GB PCIe: 1935 GB/s HBM2e")
+		p.NVLinkGBps = sheet(600, "[a100] A100: NVLink 3, 600 GB/s through an NVLink bridge")
+	}),
+	product("sm_80", "A100 PCIe 40GB", ampereDC, func(p *Profile) {
+		p.SMs = sheet(108, "[product] A100: 108 SMs (6912 CUDA cores, 64 per SM)")
+		p.MemoryGBps = sheet(1555, "[a100] A100 40GB PCIe: 1555 GB/s HBM2")
+		p.NVLinkGBps = sheet(600, "[a100] A100: NVLink 3, 600 GB/s through an NVLink bridge")
 	}),
 	product("sm_75", "T4", turing, func(p *Profile) {
 		p.SMs = sheet(40, "[product] T4: 2560 CUDA cores, 64 per SM")
 		p.MemoryGBps = sheet(320, "[product] T4: 320 GB/s GDDR6")
 		p.NVLinkGBps = sheet(0, "[product] no NVLink")
 	}),
+}
+
+// deviceNames maps the name a device reports (cudaDeviceProp.name, as
+// nvidia-smi prints it) to its product, for a product whose name is not a
+// set of words of that name. The H100 SXM5 reports its memory, not its
+// form factor; the PCIe and NVL parts name theirs.
+var deviceNames = map[string]string{
+	"nvidia h100 80gb hbm3": "H100 SXM",
 }
 
 func product(target, name string, base Profile, set func(*Profile)) Profile {

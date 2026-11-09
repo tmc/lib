@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // A Profile is what a code generator needs to know about the GPU it emits
@@ -117,13 +118,18 @@ func TargetName(major, minor int) string {
 // LookupDevice returns the profile of a device of compute capability
 // major.minor that reports its name as name, such as "NVIDIA L4": the
 // profile of the product name names ([LookupProfile]), or else of the one
-// product of the device's target ([TargetName]) whose name is a word of
-// name, as "H100" is of "NVIDIA H100 80GB HBM3". A device whose name
-// names no listed product, or an empty name, gets its target's first
-// profile only when the target's products agree in memory and NVLink
-// bandwidth, the values a device does not report and a cost model divides
-// by; otherwise LookupDevice returns an error rather than another product's
-// numbers. An sm_89 device not named L4, L40S or RTX 4090 is an error.
+// product of the device's target ([TargetName]) every word of whose name
+// is a word of name, as "A100 SXM4 40GB" is of "NVIDIA A100-SXM4-40GB".
+// A few devices report a name that does not spell their product, such as
+// the H100 SXM's "NVIDIA H100 80GB HBM3"; LookupDevice knows those.
+//
+// A device whose name names no one listed product, or an empty name, gets
+// its target's first profile only when the target's products agree in
+// memory and NVLink bandwidth, the values a device does not report and a
+// cost model divides by; otherwise LookupDevice returns an error rather
+// than another product's numbers. So "NVIDIA H100" is an error, since the
+// SXM, PCIe and NVL parts differ, and an sm_89 device not named L4, L40S
+// or RTX 4090, such as the L40, is an error.
 func LookupDevice(name string, major, minor int) (Profile, error) {
 	target := TargetName(major, minor)
 	ps := TargetProfiles(target)
@@ -131,16 +137,23 @@ func LookupDevice(name string, major, minor int) (Profile, error) {
 		return Profile{}, fmt.Errorf("cudadevicetable: no profile for compute capability %d.%d (%s)", major, minor, target)
 	}
 	if name != "" {
-		if p, err := LookupProfile(name); err == nil {
+		key := name
+		if product, ok := deviceNames[strings.Join(nameWords(name), " ")]; ok {
+			key = product
+		}
+		if p, err := LookupProfile(key); err == nil {
 			if p.Target != target {
 				return Profile{}, fmt.Errorf("cudadevicetable: %s is %s, not compute capability %d.%d", name, p.Target, major, minor)
 			}
 			return p, nil
 		}
-		words := " " + strings.Join(strings.Fields(strings.ToLower(name)), " ") + " "
+		words := map[string]bool{}
+		for _, w := range nameWords(name) {
+			words[w] = true
+		}
 		var named []Profile
 		for _, p := range ps {
-			if strings.Contains(words, " "+strings.ToLower(p.Product)+" ") {
+			if hasWords(words, p.Product) {
 				named = append(named, p)
 			}
 		}
@@ -158,6 +171,26 @@ func LookupDevice(name string, major, minor int) (Profile, error) {
 		}
 	}
 	return ps[0], nil
+}
+
+// nameWords returns the words of a device or product name, lower-cased
+// and split at anything but a letter or digit: "NVIDIA A100-SXM4-40GB" is
+// nvidia, a100, sxm4, 40gb.
+func nameWords(name string) []string {
+	return strings.FieldsFunc(strings.ToLower(name), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+}
+
+// hasWords reports whether every word of product is in words. A word
+// matches only a whole word: "L4" is not a word of "NVIDIA L40".
+func hasWords(words map[string]bool, product string) bool {
+	for _, w := range nameWords(product) {
+		if !words[w] {
+			return false
+		}
+	}
+	return true
 }
 
 // ProfileNames returns the targets and products [LookupProfile] accepts,

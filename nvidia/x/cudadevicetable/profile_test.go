@@ -18,7 +18,7 @@ func TestLookupProfile(t *testing.T) {
 		probedSMs bool
 	}{
 		{"sm_90a", "sm_90a", "H200", 132, 227 << 10, false, true, false},
-		{"H100", "sm_90a", "H100", 132, 227 << 10, false, true, false},
+		{"H100 SXM", "sm_90a", "H100 SXM", 132, 227 << 10, false, true, false},
 		{"sm_100a", "sm_100a", "B200", 148, 227 << 10, true, false, false},
 		{"sm_103a", "sm_103a", "GB300", 160, 227 << 10, true, false, false},
 		{"NVIDIA B300", "sm_103a", "B300", 160, 227 << 10, true, false, false},
@@ -31,7 +31,8 @@ func TestLookupProfile(t *testing.T) {
 		{"NVIDIA L4", "sm_89", "L4", 58, 99 << 10, false, false, false},
 		{"Orin", "sm_87", "Orin", 16, 163 << 10, false, false, false},
 		{"NVIDIA A10", "sm_86", "A10", 72, 99 << 10, false, false, false},
-		{"A100", "sm_80", "A100", 108, 163 << 10, false, false, false},
+		{"NVIDIA H100 PCIe", "sm_90a", "H100 PCIe", 114, 227 << 10, false, true, false},
+		{"sm_80", "sm_80", "A100 SXM4 80GB", 108, 163 << 10, false, false, false},
 		{"sm_75", "sm_75", "T4", 40, 64 << 10, false, false, false},
 	}
 	for _, tt := range tests {
@@ -174,10 +175,19 @@ func TestLookupDevice(t *testing.T) {
 		{"", 8, 9, "", 0},           // L4, L40S and RTX 4090 differ
 		{"NVIDIA L20", 8, 9, "", 0}, // an unlisted sm_89 part
 		{"NVIDIA L4", 9, 0, "", 0},  // L4 is not 9.0
-		{"NVIDIA H100 80GB HBM3", 9, 0, "H100", 3350},
+		{"NVIDIA H100 80GB HBM3", 9, 0, "H100 SXM", 3350},
+		{"NVIDIA H100 PCIe", 9, 0, "H100 PCIe", 2000},
+		{"NVIDIA H100 NVL", 9, 0, "H100 NVL", 3900},
+		{"NVIDIA H100", 9, 0, "", 0}, // SXM, PCIe and NVL differ
 		{"NVIDIA H200", 9, 0, "H200", 4800},
 		{"NVIDIA H800", 9, 0, "", 0}, // H100 and H200 differ
-		{"", 10, 0, "B200", 8000},    // B200 and GB200 agree
+		{"NVIDIA A100-SXM4-40GB", 8, 0, "A100 SXM4 40GB", 1555},
+		{"NVIDIA A100-SXM4-80GB", 8, 0, "A100 SXM4 80GB", 2039},
+		{"NVIDIA A100 80GB PCIe", 8, 0, "A100 PCIe 80GB", 1935},
+		{"NVIDIA A100-PCIE-40GB", 8, 0, "A100 PCIe 40GB", 1555},
+		{"NVIDIA A100", 8, 0, "", 0}, // 40GB and 80GB differ
+		{"", 8, 0, "", 0},
+		{"", 10, 0, "B200", 8000}, // B200 and GB200 agree
 		{"NVIDIA GB10", 12, 1, "GB10", 273},
 		{"", 7, 0, "", 0}, // no 7.0 profile
 	}
