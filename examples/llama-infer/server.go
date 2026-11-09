@@ -422,8 +422,9 @@ func NewTelemetryServer(engine *ModelEngine, cfg Config) *TelemetryServer {
 }
 
 // Close stops the continuous scheduler, ending the sequences it still holds,
-// and then releases the serving backend and its device memory. Requests that
-// reach the scheduler after Close fail.
+// releases the serving backend and its device memory, and then waits up to
+// shutdownTimeout for request traces to be written. Requests that reach the
+// scheduler after Close fail.
 func (s *TelemetryServer) Close() error {
 	if s.settingsCancel != nil {
 		s.settingsCancel()
@@ -438,7 +439,9 @@ func (s *TelemetryServer) Close() error {
 	if s.continuousEngine != nil {
 		s.continuousEngine.Close()
 	}
-	return err
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	return errors.Join(err, s.tracer.wait(ctx))
 }
 
 // serveTelemetry listens on addr and serves srv until ctx is done, then

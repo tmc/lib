@@ -143,8 +143,12 @@ func TestRequestTracerBudget(t *testing.T) {
 	}
 	b.finish()
 	c.finish()
-	waitDone(t, b)
-	waitDone(t, c)
+	if err := tracer.wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if m := tracer.metrics(); m.Written != 3 {
+		t.Errorf("after wait, %d traces written, want 3", m.Written)
+	}
 }
 
 func TestParseTraceparent(t *testing.T) {

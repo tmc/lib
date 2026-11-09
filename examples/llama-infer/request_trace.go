@@ -35,6 +35,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -129,6 +130,7 @@ type requestTracer struct {
 	supported bool
 
 	writeMu     sync.Mutex
+	writes      sync.WaitGroup // trace writes started by finish
 	mu          sync.Mutex
 	active      int
 	m           requestTraceMetrics
@@ -385,7 +387,7 @@ func (tr *requestTrace) suppressStep(reason string) {
 
 // finish ends the request: it frees its place in the budget and, once its
 // traced steps have arrived, writes the trace. It does not wait for the
-// write. It is safe to call on a nil trace.
+// write; [requestTracer.wait] does. It is safe to call on a nil trace.
 func (tr *requestTrace) finish() {
 	if tr == nil {
 		return
@@ -402,7 +404,7 @@ func (tr *requestTrace) finish() {
 	t.active--
 	t.mu.Unlock()
 	end := time.Now()
-	go func() {
+	t.writes.Go(func() {
 		tr.mu.Lock()
 		for tr.pending > 0 {
 			tr.cond.Wait()
@@ -422,7 +424,27 @@ func (tr *requestTrace) finish() {
 		}
 		t.mu.Unlock()
 		close(tr.done)
+	})
+}
+
+// wait waits until the traces of finished requests are written, or until
+// ctx is done. A trace waits for its pending steps, so callers stop the
+// steps first. It is safe to call on a nil tracer.
+func (t *requestTracer) wait(ctx context.Context) error {
+	if t == nil {
+		return nil
+	}
+	written := make(chan struct{})
+	go func() {
+		t.writes.Wait()
+		close(written)
 	}()
+	select {
+	case <-written:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("wait for request traces: %w", context.Cause(ctx))
+	}
 }
 
 // write appends the trace to <dir>/<trace-id>.jsonl. Requests that share a
