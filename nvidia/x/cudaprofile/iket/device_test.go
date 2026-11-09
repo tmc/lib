@@ -1509,3 +1509,57 @@ func TestHeaderFlagsAndLiveConsumerValidation(t *testing.T) {
 		}
 	}
 }
+
+// TestDecodeRepeatedNames checks that Decode names every event when the
+// same event IDs recur across warp segments, which exercises the name
+// cache for IDs below 256 and the map lookup above it.
+func TestDecodeRepeatedNames(t *testing.T) {
+	const numSegments, maxEvents = 3, 4
+	b, err := iket.NewBuffer(iket.Config{Warps: numSegments, MaxEventsPerWarp: maxEvents, Grid: [3]int{numSegments, 1, 1}, Block: [3]int{32, 1, 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each segment records the IDs in a different order: a marker, then
+	// three zero-length ranges.
+	order := [numSegments][maxEvents]uint16{
+		{1, 2, 300, 7},
+		{2, 300, 7, 1},
+		{7, 1, 2, 300},
+	}
+	for seg, ids := range order {
+		for slot, id := range ids {
+			pos, rt := iket.EventPosStartEnd, iket.RangeStartEnd
+			if slot == 0 {
+				pos, rt = iket.EventPosNone, iket.RangeInvalid
+			}
+			putIKETRawSlot(b, numSegments, maxEvents, seg, slot, uint64(100+10*slot), id, pos, rt, iket.PayloadNone, 0, true)
+		}
+		putIKETSegmentMeta(b, seg, maxEvents, 0, 1, uint32(seg), 0, 0, 0, 0)
+	}
+	names := map[uint16]string{1: "one", 2: "two", 300: "wide"}
+	tr, err := iket.Decode(b, iket.LaunchInfo{KernelName: "k", Names: names})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := func(id uint16) string {
+		if s, ok := names[id]; ok {
+			return s
+		}
+		return fmt.Sprintf("id_%d", id)
+	}
+	l := tr.Launches[0]
+	if len(l.Markers) != numSegments || len(l.Ranges) != numSegments*(maxEvents-1) {
+		t.Fatalf("decoded %d markers and %d ranges, want %d and %d", len(l.Markers), len(l.Ranges), numSegments, numSegments*(maxEvents-1))
+	}
+	for seg, ids := range order {
+		if got, want := tr.StringTable[l.Markers[seg].MarkerNameIdx], name(ids[0]); got != want {
+			t.Errorf("segment %d marker named %q, want %q", seg, got, want)
+		}
+		for i, id := range ids[1:] {
+			r := l.Ranges[seg*(maxEvents-1)+i]
+			if got, want := tr.StringTable[r.RangeNameIdx], name(id); got != want {
+				t.Errorf("segment %d range %d named %q, want %q", seg, i, got, want)
+			}
+		}
+	}
+}
