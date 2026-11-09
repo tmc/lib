@@ -1,6 +1,7 @@
 // Package egraph implements a lightweight, pure-Go E-Graph (equivalence graph)
 // and equality saturation engine for term rewriting, program optimization,
-// kernel fusion, declarative C++ Tile IR lowering, and sub-byte quantized inference.
+// kernel fusion, declarative CUDA Tile C++ generation, and sub-byte quantized
+// inference.
 //
 // An E-Graph efficiently represents an exponential number of equivalent
 // expressions as equivalence classes (e-classes). Equality saturation repeatedly
@@ -11,7 +12,7 @@
 //   - [LazyFusionRewriteRules]: discovers contiguous fusible elementwise subgraphs bounded by
 //     reductions or compactions and groups them for mega-kernel extraction.
 //   - [TransformerTileRules]: fuses composite transformer layer subgraphs (RMSNorm -> QKV, Matmul -> SwiGLU / GeLU)
-//     into unified declarative Tile IR operations (__tile_global__).
+//     into unified declarative CUDA Tile operations (__tile_global__).
 //   - [TMALayoutRules]: introduces hardware layout hints satisfying Tensor Memory Accelerator (TMA)
 //     and Tensor Core alignment constraints (16-byte alignment, 2D box extents).
 //   - [SubByteRules]: expands coverage for sub-byte quantized weight patterns (Q8_0, IQ2_XXS, FP8 e4m3/e5m2, FP4/e2m1),
@@ -25,7 +26,7 @@
 //     primitives (matmul, gemv, rmsnorm, rope, silu, gelu, swish, store_kv, load_kv)
 //     and intermediate layout/memory nodes (tile_load, tile_store, load_strided,
 //     partition_view, cublaslt_gemm, tile_mma, tile_mma_aligned, mmaf_scaled).
-//     These represent abstract operations before fusion or Tile IR lowering.
+//     These represent abstract operations before fusion or lowering.
 //     They are priced by [FusedMegakernelCost] (1.5 - 4.0) to model separate memory
 //     roundtrips so equality saturation prefers fused implementations. They are
 //     not directly emittable by [GenerateCUDA]; attempting codegen on an un-rewritten
@@ -34,7 +35,7 @@
 //   - Terminal Operators ([TerminalOps]): monolithic fused kernels and specialized
 //     quantized kernels (fused_swiglu_gemv, fused_swiglu_q8_0, fused_rmsnorm_gemv,
 //     fused_rope_store_kv, q8_0_matvec, u2_simd, u2_scalar, q2_k_matvec,
-//     iq2_xxs_matvec, add, and Tile IR equivalents).
+//     iq2_xxs_matvec, add, and their CUDA Tile equivalents).
 //     These are lowered directly to compilable CUDA C++ by [GenerateCUDA].
 //
 // Basic usage:

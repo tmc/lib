@@ -72,7 +72,7 @@ func TestDeclarativeTileMathAdmission(t *testing.T) {
 				alias := *expr
 				alias.Op = op
 				source, err := egraph.GenerateDeclarativeTile(&alias, egraph.CodegenOptions{KernelName: "same", Precision: precision})
-				if err != nil || !egraph.IsLowerableTileIROp(op) {
+				if err != nil || !egraph.IsLowerableTileOp(op) {
 					t.Fatalf("ordinary alias %s/%s: %v", op, precision, err)
 				}
 				if i == 0 {

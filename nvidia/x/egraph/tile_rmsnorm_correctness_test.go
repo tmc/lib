@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudaref"
-	"github.com/tmc/lib/nvidia/x/tileir"
 )
 
 const hostCudaTileHeader = `#ifndef CUDA_TILE_H
@@ -497,18 +496,6 @@ func TestRMSNormWeightAndEpsilonSensitivity(t *testing.T) {
 				t.Errorf("GenerateDeclarativeTile output did not change between A and B")
 			}
 
-			irA, err := GenerateTileIR(tileNorm(tc.exprA), CodegenOptions{KernelName: "k_test"})
-			if err != nil {
-				t.Fatalf("GenerateTileIR(A): %v", err)
-			}
-			irB, err := GenerateTileIR(tileNorm(tc.exprB), CodegenOptions{KernelName: "k_test"})
-			if err != nil {
-				t.Fatalf("GenerateTileIR(B): %v", err)
-			}
-			if tc.wantCode && irA == irB {
-				t.Errorf("GenerateTileIR output did not change between A and B")
-			}
-
 			cudaA, err := GenerateCUDA(tc.exprA, CodegenOptions{KernelName: "k_test"})
 			if err != nil {
 				t.Fatalf("GenerateCUDA(A): %v", err)
@@ -636,148 +623,6 @@ for (int i = 0; i < %d; ++i) {
 			unnormalized := referenceMatMul(x, wProj, m, k, n)
 			if diff := maxAbsSliceDiff(gotA, unnormalized); diff < 1e-2 {
 				t.Errorf("negative control failed: normalized output is indistinguishable from unnormalized matmul (maxDiff=%g)", diff)
-			}
-		})
-	}
-}
-
-// TestToTileIRNormalizationLowering verifies that ToTileIR on root and tile
-// RMSNorm graphs emits mean division, epsilon addition before rsqrt,
-// weight multiplication when present, and final output store(s).
-func TestToTileIRNormalizationLowering(t *testing.T) {
-	cases := []struct {
-		name           string
-		expr           *Expr
-		wantWeightMult bool
-		wantStores     int
-	}{
-		{
-			name: "root_rmsnorm_weighted",
-			expr: &Expr{
-				Op: "rmsnorm",
-				Children: []*Expr{
-					{Op: "x"},
-					{Op: "w"},
-					{Op: "eps", Data: float32(1e-5)},
-				},
-			},
-			wantWeightMult: true,
-			wantStores:     1,
-		},
-		{
-			name: "root_rmsnorm_unweighted",
-			expr: &Expr{
-				Op: "rmsnorm",
-				Children: []*Expr{
-					{Op: "x"},
-					{Op: "eps", Data: float32(1e-5)},
-				},
-			},
-			wantWeightMult: false,
-			wantStores:     1,
-		},
-		{
-			name: "tile_rmsnorm_weighted",
-			expr: &Expr{
-				Op: "tile_rmsnorm",
-				Children: []*Expr{
-					{Op: "x"},
-					{Op: "w"},
-					{Op: "eps", Data: float32(1e-5)},
-				},
-			},
-			wantWeightMult: true,
-			wantStores:     1,
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			mod, err := ToTileIR(tc.expr, CodegenOptions{KernelName: "norm_kernel"})
-			if err != nil {
-				t.Fatalf("ToTileIR: %v", err)
-			}
-			irText := mod.String()
-			parsed, err := tileir.ParseString(irText)
-			if err != nil {
-				t.Fatalf("tileir.ParseString failed: %v\nIR:\n%s", err, irText)
-			}
-			hazards, shapeErrs := parsed.Verify()
-			if len(hazards) > 0 {
-				t.Errorf("VerifyTokens reported hazards: %v", hazards)
-			}
-			if len(shapeErrs) > 0 {
-				t.Errorf("VerifyShapes reported errors: %v", shapeErrs)
-			}
-			if len(parsed.Functions) != 1 {
-				t.Fatalf("expected 1 function, got %d", len(parsed.Functions))
-			}
-			ops := parsed.Functions[0].Operations
-
-			findOpIdx := func(opCode, result string) int {
-				for i, op := range ops {
-					if op.OpCode == opCode {
-						if result == "" || (len(op.Results) > 0 && op.Results[0] == result) {
-							return i
-						}
-					}
-				}
-				return -1
-			}
-
-			sqIdx := findOpIdx("cuda_tile.mulf", "%x_sq")
-			redIdx := findOpIdx("cuda_tile.reduce_sum", "%x_sq_sum")
-			divIdx := findOpIdx("cuda_tile.divf", "%x_mean")
-			addEpsIdx := findOpIdx("cuda_tile.addf", "%x_var")
-			rsqrtIdx := findOpIdx("cuda_tile.rsqrt", "%r_rms")
-			normIdx := findOpIdx("cuda_tile.mulf", "%x_norm")
-			scaleIdx := findOpIdx("cuda_tile.mulf", "%x_scaled")
-			retIdx := findOpIdx("cuda_tile.return", "")
-
-			if sqIdx < 0 {
-				t.Fatalf("missing %%x_sq = cuda_tile.mulf in IR:\n%s", irText)
-			}
-			if redIdx <= sqIdx {
-				t.Fatalf("missing or misordered %%x_sq_sum = cuda_tile.reduce_sum (sq=%d, red=%d):\n%s", sqIdx, redIdx, irText)
-			}
-			if divIdx <= redIdx {
-				t.Fatalf("missing or misordered mean division %%x_mean = cuda_tile.divf (red=%d, div=%d):\n%s", redIdx, divIdx, irText)
-			}
-			if ops[divIdx].Operands[0] != "%x_sq_sum" || ops[divIdx].Operands[1] != "%cst_dim" {
-				t.Errorf("divf operands = %v, want [%%x_sq_sum %%cst_dim]", ops[divIdx].Operands)
-			}
-			if addEpsIdx <= divIdx {
-				t.Fatalf("missing or misordered epsilon addition %%x_var = cuda_tile.addf (div=%d, add=%d):\n%s", divIdx, addEpsIdx, irText)
-			}
-			if rsqrtIdx <= addEpsIdx {
-				t.Fatalf("cuda_tile.rsqrt must occur after epsilon addition (add=%d, rsqrt=%d):\n%s", addEpsIdx, rsqrtIdx, irText)
-			}
-			if ops[rsqrtIdx].Operands[0] != "%x_var" {
-				t.Errorf("rsqrt operand = %v, want [%%x_var] (not raw %%x_sq)", ops[rsqrtIdx].Operands)
-			}
-			if normIdx <= rsqrtIdx {
-				t.Fatalf("missing or misordered %%x_norm = cuda_tile.mulf (rsqrt=%d, norm=%d):\n%s", rsqrtIdx, normIdx, irText)
-			}
-
-			if tc.wantWeightMult {
-				if scaleIdx <= normIdx {
-					t.Errorf("expected weight multiplication %%x_scaled = cuda_tile.mulf after %%x_norm:\n%s", irText)
-				}
-			} else if scaleIdx >= 0 {
-				t.Errorf("unexpected weight multiplication %%x_scaled in unweighted RMSNorm:\n%s", irText)
-			}
-
-			storeCount := 0
-			for i, op := range ops {
-				if op.OpCode == "cuda_tile.store_view_tko" {
-					storeCount++
-					if retIdx >= 0 && i > retIdx {
-						t.Errorf("store_view_tko at %d occurs after return at %d", i, retIdx)
-					}
-				}
-			}
-			if storeCount != tc.wantStores {
-				t.Errorf("store_view_tko count = %d, want %d\nIR:\n%s", storeCount, tc.wantStores, irText)
 			}
 		})
 	}

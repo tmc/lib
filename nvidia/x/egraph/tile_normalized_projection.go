@@ -3,8 +3,6 @@ package egraph
 import (
 	"fmt"
 	"strings"
-
-	"github.com/tmc/lib/nvidia/x/tileir"
 )
 
 // TileNormalizedProjection specifies a shape specialization in Expr.Data for
@@ -97,22 +95,21 @@ func normalizedSwiGLUNode(node *Expr) bool {
 	return false
 }
 
-// projectionBuilder emits the same scalar/vector SSA and C++ Tile operations.
-// Its only reduction is finite ordered addition, so no region encoding is needed.
+// projectionBuilder emits CUDA Tile C++ for a normalized projection. Each
+// value is named p<serial>; a value with no expression of its own (a reshape
+// or broadcast) names its first operand.
 type projectionBuilder struct {
-	fn     *tileir.Function
 	source strings.Builder
 	cpp    map[string]string
 	serial int
+	ops    int
 	token  string
 }
 
-func (b *projectionBuilder) emit(code string, typ tileir.Type, operands []string, attrs, cpp string) string {
+func (b *projectionBuilder) emit(operands []string, cpp string) string {
 	b.serial++
+	b.ops++
 	v := fmt.Sprintf("%%p%d", b.serial)
-	b.fn.Operations = append(b.fn.Operations, &tileir.Operation{
-		OpCode: "cuda_tile." + code, Results: []string{v}, TypeVal: typ, Operands: operands, Attributes: attrs,
-	})
 	b.cpp[v] = strings.TrimPrefix(v, "%")
 	if cpp != "" {
 		fmt.Fprintf(&b.source, "  auto %s = %s;\n", b.cpp[v], cpp)
@@ -124,22 +121,21 @@ func (b *projectionBuilder) emit(code string, typ tileir.Type, operands []string
 
 func (b *projectionBuilder) c(v string) string { return b.cpp[v] }
 
-const projectionNearest = "{rounding_mode = nearest_even}"
-const projectionNoWrap = "{overflow = no_signed_wrap}"
-const projectionWeak = "{memory_ordering_semantics = weak}"
-
-func lowerNormalizedProjection(node *Expr, opts CodegenOptions) (*tileir.Module, string, error) {
+// normalizedProjectionSource returns CUDA Tile C++ for a normalized
+// projection. [github.com/tmc/lib/nvidia/x/egraph/tilebridge] lowers the
+// same kernel to Tile IR.
+func normalizedProjectionSource(node *Expr, opts CodegenOptions) (string, error) {
 	s, ok := node.Data.(TileNormalizedProjection)
 	if !ok {
-		return nil, "", fmt.Errorf("egraph: %s requires TileNormalizedProjection shape metadata in Expr.Data", node.Op)
+		return "", fmt.Errorf("egraph: %s requires TileNormalizedProjection shape metadata in Expr.Data", node.Op)
 	}
 	if _, err := s.Grid(); err != nil {
-		return nil, "", err
+		return "", err
 	}
 	switch opts.Precision {
 	case "", "float", "float32", "f32":
 	default:
-		return nil, "", fmt.Errorf("egraph: normalized projection supports only contiguous float32 buffers, got %q", opts.Precision)
+		return "", fmt.Errorf("egraph: normalized projection supports only contiguous float32 buffers, got %q", opts.Precision)
 	}
 	weights := []string{"W_proj"}
 	if strings.HasSuffix(node.Op, "qkv") {
@@ -149,11 +145,11 @@ func lowerNormalizedProjection(node *Expr, opts CodegenOptions) (*tileir.Module,
 		weights = []string{"W_q", "W_k", "W_v"}
 	}
 	if len(node.Children) != 3+len(weights) {
-		return nil, "", fmt.Errorf("egraph: %s requires X, W_norm, eps and %d projection leaves", node.Op, len(weights))
+		return "", fmt.Errorf("egraph: %s requires X, W_norm, eps and %d projection leaves", node.Op, len(weights))
 	}
 	for _, child := range node.Children {
 		if child == nil || child.Op == "" || len(child.Children) != 0 || child.Data != nil && child.Data != child.Op {
-			return nil, "", fmt.Errorf("egraph: normalized projection operands must be symbolic leaves; materialize composite or literal operands before lowering")
+			return "", fmt.Errorf("egraph: normalized projection operands must be symbolic leaves; materialize composite or literal operands before lowering")
 		}
 	}
 	name := opts.KernelName
@@ -161,21 +157,14 @@ func lowerNormalizedProjection(node *Expr, opts CodegenOptions) (*tileir.Module,
 		name = "NormalizedProjection"
 	}
 	if len(name) > 128 {
-		return nil, "", fmt.Errorf("egraph: normalized projection kernel identifier too long")
+		return "", fmt.Errorf("egraph: normalized projection kernel identifier too long")
 	}
 	for i, c := range name {
 		if !(c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || i > 0 && c >= '0' && c <= '9') {
-			return nil, "", fmt.Errorf("egraph: invalid normalized projection kernel identifier")
+			return "", fmt.Errorf("egraph: invalid normalized projection kernel identifier")
 		}
 	}
-	b := &projectionBuilder{fn: &tileir.Function{Name: name, Entry: true}, cpp: make(map[string]string)}
-	ptr := tileir.NewTile(nil, tileir.NewPointer(tileir.Float32))
-	vptr := tileir.NewTile([]int64{16}, tileir.NewPointer(tileir.Float32))
-	f := tileir.NewTile([]int64{16}, tileir.Float32)
-	i := tileir.NewTile([]int64{16}, tileir.Int64)
-	maskType := tileir.NewTile([]int64{16}, tileir.Int1)
-	scalarI := tileir.NewTile(nil, tileir.Int64)
-	scalarF := tileir.NewTile(nil, tileir.Float32)
+	b := &projectionBuilder{cpp: make(map[string]string)}
 	names := append([]string{"X", "W_norm"}, weights...)
 	names = append(names, "Out")
 	b.source.WriteString("#include \"cuda_tile.h\"\nextern \"C\" __tile_global__ void " + name + "(")
@@ -189,78 +178,65 @@ func lowerNormalizedProjection(node *Expr, opts CodegenOptions) (*tileir.Module,
 			prefix = ""
 		}
 		b.source.WriteString(prefix + "float* __restrict__ " + n)
-		arg := "%" + n
-		b.fn.Params = append(b.fn.Params, &tileir.Param{Name: arg, TypeVal: ptr})
-		b.cpp[arg] = n
+		b.cpp["%"+n] = n
 	}
-	b.fn.Params = append(b.fn.Params, &tileir.Param{Name: "%eps", TypeVal: scalarF})
 	b.cpp["%eps"] = "eps"
 	b.source.WriteString(", float eps) {\n  namespace ct = ::cuda::tiles;\n")
 	for _, n := range names {
-		one := b.emit("reshape", tileir.NewTile([]int64{1}, ptr.ElementType), []string{"%" + n}, "", "")
-		bases[n] = b.emit("broadcast", vptr, []string{one}, "", "")
+		one := b.emit([]string{"%" + n}, "")
+		bases[n] = b.emit([]string{one}, "")
 	}
-	b.token = b.emit("make_token", tileir.Token, nil, "", "")
-	i32 := tileir.NewTile(nil, tileir.Int32)
-	b.fn.Operations = append(b.fn.Operations, &tileir.Operation{OpCode: "cuda_tile.get_tile_block_id", Results: []string{"%bx", "%by", "%bz"}, TypeVal: tileir.NewFunction(nil, []tileir.Type{i32, i32, i32})})
+	b.token = b.emit(nil, "")
+	b.ops++ // get_tile_block_id
 	b.cpp["%bx"], b.cpp["%by"] = "ct::bid().x", "ct::bid().y"
-	vec := func(v string, typ tileir.Type) string {
-		t := typ.(*tileir.TileType)
-		one := b.emit("reshape", tileir.NewTile([]int64{1}, t.ElementType), []string{v}, "", "")
-		return b.emit("broadcast", typ, []string{one}, "", "")
-	}
+	vec := func(v string) string { return b.emit([]string{b.emit([]string{v}, "")}, "") }
 	index := func(n int64) string {
-		return b.emit("constant", i, nil, fmt.Sprintf("{value = %d}", n), fmt.Sprintf("ct::full<ct::tile<long long, ct::shape<16>>>(%dll)", n))
+		return b.emit(nil, fmt.Sprintf("ct::full<ct::tile<long long, ct::shape<16>>>(%dll)", n))
 	}
-	integer := func(code, a, c, cpp string) string { return b.emit(code, i, []string{a, c}, projectionNoWrap, cpp) }
 	zeroIndex := index(0)
-	row := b.emit("exti", scalarI, []string{"%by"}, "{signedness = unsigned}", "")
-	row = vec(row, i)
-	block := b.emit("exti", scalarI, []string{"%bx"}, "{signedness = unsigned}", "")
-	block = vec(block, i)
+	row := vec(b.emit([]string{"%by"}, ""))
+	block := vec(b.emit([]string{"%bx"}, ""))
 	width := index(16)
-	start := integer("muli", block, width, b.c(block)+" * "+b.c(width))
-	lanes := b.emit("iota", i, nil, "", "ct::iota<ct::tile<long long, ct::shape<16>>>()")
-	col := integer("addi", start, lanes, b.c(start)+" + "+b.c(lanes))
+	start := b.emit(nil, b.c(block)+" * "+b.c(width))
+	lanes := b.emit(nil, "ct::iota<ct::tile<long long, ct::shape<16>>>()")
+	col := b.emit(nil, b.c(start)+" + "+b.c(lanes))
 	limit := index(int64(s.N))
-	valid := b.emit("cmpi", maskType, []string{col, limit}, "{comparison_predicate = less_than, signedness = unsigned}", b.c(col)+" < "+b.c(limit))
+	valid := b.emit(nil, b.c(col)+" < "+b.c(limit))
 	rowLimit := index(int64(s.M))
-	rowValid := b.emit("cmpi", maskType, []string{row, rowLimit}, "{comparison_predicate = less_than, signedness = unsigned}", b.c(row)+" < "+b.c(rowLimit))
-	valid = b.emit("andi", maskType, []string{valid, rowValid}, "", b.c(valid)+" & "+b.c(rowValid))
+	rowValid := b.emit(nil, b.c(row)+" < "+b.c(rowLimit))
+	valid = b.emit(nil, b.c(valid)+" & "+b.c(rowValid))
 	constant := func(n float32) string {
-		return b.emit("constant", f, nil, fmt.Sprintf("{value = %g}", n), fmt.Sprintf("ct::full<ct::tile<float, ct::shape<16>>>(%.9ef)", n))
+		return b.emit(nil, fmt.Sprintf("ct::full<ct::tile<float, ct::shape<16>>>(%.9ef)", n))
 	}
 	zero := constant(0)
-	floatOp := func(code, a, c string) string {
-		call := map[string]string{"addf": "add", "mulf": "mul", "divf": "div"}[code]
-		return b.emit(code, f, []string{a, c}, projectionNearest, fmt.Sprintf("ct::%s(%s, %s, ct::round_ties_to_even_t{}, ct::preserve_subnormals_t{})", call, b.c(a), b.c(c)))
+	floatOp := func(call, a, c string) string {
+		return b.emit(nil, fmt.Sprintf("ct::%s(%s, %s, ct::round_ties_to_even_t{}, ct::preserve_subnormals_t{})", call, b.c(a), b.c(c)))
 	}
 	address := func(base, offset string) string {
-		safe := b.emit("select", i, []string{valid, offset, zeroIndex}, "", fmt.Sprintf("ct::select(%s, %s, %s)", b.c(valid), b.c(offset), b.c(zeroIndex)))
-		return b.emit("offset", vptr, []string{bases[base], safe}, "", b.c(bases[base])+" + "+b.c(safe))
+		safe := b.emit(nil, fmt.Sprintf("ct::select(%s, %s, %s)", b.c(valid), b.c(offset), b.c(zeroIndex)))
+		return b.emit(nil, b.c(bases[base])+" + "+b.c(safe))
 	}
 	load := func(base, offset string) string {
 		p := address(base, offset)
-		v := b.emit("load_ptr_tko", tileir.NewFunction(nil, []tileir.Type{f, tileir.Token}), []string{p, valid, zero, b.token}, projectionWeak, fmt.Sprintf("ct::load_masked(%s, %s, %s)", b.c(p), b.c(valid), b.c(zero)))
-		b.serial++
+		v := b.emit(nil, fmt.Sprintf("ct::load_masked(%s, %s, %s)", b.c(p), b.c(valid), b.c(zero)))
+		b.serial++ // the load's token
 		b.token = fmt.Sprintf("%%p%d", b.serial)
-		b.fn.Operations[len(b.fn.Operations)-1].Results = append(b.fn.Operations[len(b.fn.Operations)-1].Results, b.token)
 		return v
 	}
 	kWidth := index(int64(s.K))
-	rowBase := integer("muli", row, kWidth, b.c(row)+" * "+b.c(kWidth))
+	rowBase := b.emit(nil, b.c(row)+" * "+b.c(kWidth))
 	xs := make([]string, s.K)
 	squares := zero
 	for k := 0; k < s.K; k++ {
 		ki := index(int64(k))
-		offset := integer("addi", rowBase, ki, b.c(rowBase)+" + "+b.c(ki))
+		offset := b.emit(nil, b.c(rowBase)+" + "+b.c(ki))
 		xs[k] = load("X", offset)
-		squares = floatOp("addf", squares, floatOp("mulf", xs[k], xs[k]))
+		squares = floatOp("add", squares, floatOp("mul", xs[k], xs[k]))
 	}
-	mean := floatOp("divf", squares, constant(float32(s.K)))
-	eps := vec("%eps", f)
-	denom := floatOp("addf", mean, eps)
-	inv := b.emit("rsqrt", f, []string{denom}, "", "ct::rsqrt("+b.c(denom)+")")
+	mean := floatOp("div", squares, constant(float32(s.K)))
+	eps := vec("%eps")
+	denom := floatOp("add", mean, eps)
+	inv := b.emit(nil, "ct::rsqrt("+b.c(denom)+")")
 	acc := make([]string, len(weights))
 	for j := range acc {
 		acc[j] = zero
@@ -268,27 +244,26 @@ func lowerNormalizedProjection(node *Expr, opts CodegenOptions) (*tileir.Module,
 	for k, x := range xs {
 		ki := index(int64(k))
 		wn := load("W_norm", ki)
-		h := floatOp("mulf", floatOp("mulf", x, inv), wn)
+		h := floatOp("mul", floatOp("mul", x, inv), wn)
 		weightBase := index(int64(k) * int64(s.N))
-		offset := integer("addi", weightBase, col, b.c(weightBase)+" + "+b.c(col))
+		offset := b.emit(nil, b.c(weightBase)+" + "+b.c(col))
 		for j, w := range weights {
-			acc[j] = floatOp("addf", acc[j], floatOp("mulf", h, load(w, offset)))
+			acc[j] = floatOp("add", acc[j], floatOp("mul", h, load(w, offset)))
 		}
 	}
 	out := acc[0]
 	if len(acc) == 3 {
-		out = floatOp("addf", acc[0], floatOp("addf", acc[1], acc[2]))
+		out = floatOp("add", acc[0], floatOp("add", acc[1], acc[2]))
 	}
 	nWidth := index(int64(s.N))
-	outRow := integer("muli", row, nWidth, b.c(row)+" * "+b.c(nWidth))
-	offset := integer("addi", outRow, col, b.c(outRow)+" + "+b.c(col))
+	outRow := b.emit(nil, b.c(row)+" * "+b.c(nWidth))
+	offset := b.emit(nil, b.c(outRow)+" + "+b.c(col))
 	p := address("Out", offset)
-	b.token = b.emit("store_ptr_tko", tileir.Token, []string{p, out, valid, b.token}, projectionWeak, "")
+	b.token = b.emit([]string{p}, "")
 	fmt.Fprintf(&b.source, "  ct::store_masked(%s, %s, %s);\n}\n", b.c(p), b.c(out), b.c(valid))
-	b.fn.Operations = append(b.fn.Operations, &tileir.Operation{OpCode: "cuda_tile.return"})
-	if len(b.fn.Operations) > 262144 || b.source.Len() > 64<<20 {
-		return nil, "", fmt.Errorf("egraph: normalized projection generated operation or source byte budget exceeded")
+	b.ops++ // return
+	if b.ops > 262144 || b.source.Len() > 64<<20 {
+		return "", fmt.Errorf("egraph: normalized projection generated operation or source byte budget exceeded")
 	}
-	mod := &tileir.Module{Name: "kernels", Producer: "egraph_normalized_projection", Functions: []*tileir.Function{b.fn}}
-	return mod, b.source.String(), nil
+	return b.source.String(), nil
 }

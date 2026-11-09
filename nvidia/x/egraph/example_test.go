@@ -3,7 +3,6 @@ package egraph_test
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
@@ -108,38 +107,6 @@ func ExampleDequantizeIQ2XXS() {
 	fmt.Printf("first 4 weights: %.3f %.3f %.3f %.3f\n", dst[0], dst[1], dst[2], dst[3])
 	// Output:
 	// first 4 weights: 1.000 1.000 1.000 1.000
-}
-
-func ExampleGenerateTileIR() {
-	// Specialize a contiguous float32 RMSNorm projection: X is 2 by 65,
-	// normalization weights have 65 elements, and packed QKV is 65 by 17.
-	// eps is a positive finite scalar supplied at launch.
-	qkvProj := egraph.NewNodeExpr("tile_rmsnorm_qkv",
-		egraph.NewLeafNode("x"), egraph.NewLeafNode("w_norm"),
-		egraph.NewLeafNode("eps"), egraph.NewLeafNode("w_qkv"),
-	)
-	qkvProj.Data = egraph.TileNormalizedProjection{M: 2, N: 17, K: 65}
-
-	// Generate typed Tile IR source; this does not compile or launch a kernel.
-	textIR, err := egraph.GenerateTileIR(qkvProj, egraph.CodegenOptions{
-		KernelName: "fused_rmsnorm_qkv",
-		Precision:  "f32",
-	})
-	if err != nil {
-		fmt.Printf("error: %v\n", err)
-		return
-	}
-
-	fmt.Println(strings.Contains(textIR, "cuda_tile.entry @fused_rmsnorm_qkv"))
-	fmt.Println(strings.Contains(textIR, "cuda_tile.rsqrt"))
-	// This reference projection uses float32 multiply/add operations.
-	fmt.Println(strings.Contains(textIR, "cuda_tile.mulf") &&
-		strings.Contains(textIR, "cuda_tile.addf") &&
-		!strings.Contains(textIR, "cuda_tile.mmaf"))
-	// Output:
-	// true
-	// true
-	// true
 }
 
 type exampleShadowExecutor struct{}

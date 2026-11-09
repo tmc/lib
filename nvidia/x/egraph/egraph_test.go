@@ -362,9 +362,9 @@ func TestLowerabilityPredicates(t *testing.T) {
 		if gotCUDA != tc.wantCUDA {
 			t.Errorf("IsLowerableCUDAOp(%q) = %v, want %v", tc.op, gotCUDA, tc.wantCUDA)
 		}
-		gotTileIR := egraph.IsLowerableTileIROp(tc.op)
+		gotTileIR := egraph.IsLowerableTileOp(tc.op)
 		if gotTileIR != tc.wantTileIR {
-			t.Errorf("IsLowerableTileIROp(%q) = %v, want %v", tc.op, gotTileIR, tc.wantTileIR)
+			t.Errorf("IsLowerableTileOp(%q) = %v, want %v", tc.op, gotTileIR, tc.wantTileIR)
 		}
 		gotUnified := egraph.IsLowerableOp(tc.op)
 		if gotUnified != tc.wantUnified {
@@ -437,33 +437,25 @@ func TestLowerabilityDifferential(t *testing.T) {
 					op, egraph.IsLowerableCUDAOp(op), cudaErr)
 			}
 
-			// 2. Tile IR differential: IsLowerableTileIROp(op) == (Lower and GenerateDeclarativeTile succeed)
+			// 2. Declarative Tile differential: IsLowerableTileOp(op) == GenerateDeclarativeTile succeeds
 			node := &egraph.Node{Op: op}
-			if strings.HasPrefix(op, "tile_rmsnorm_") || strings.HasPrefix(op, "fused_rmsnorm_") {
-				switch op {
-				case "tile_rmsnorm_proj", "fused_rmsnorm_proj", "tile_rmsnorm_qkv", "fused_rmsnorm_qkv", "tile_rmsnorm_qkv_split", "fused_rmsnorm_qkv_split":
-					if _, err := egraph.ToTileIR(node, egraph.CodegenOptions{}); err == nil {
-						t.Fatal("missing shape accepted")
-					}
-					node = normalizedFixture(op, egraph.TileNormalizedProjection{M: 2, N: 17, K: 65})
+			switch op {
+			case "tile_rmsnorm_proj", "fused_rmsnorm_proj", "tile_rmsnorm_qkv", "fused_rmsnorm_qkv", "tile_rmsnorm_qkv_split", "fused_rmsnorm_qkv_split":
+				if _, err := egraph.GenerateDeclarativeTile(node, egraph.CodegenOptions{}); err == nil {
+					t.Fatal("missing shape accepted")
 				}
-			}
-			_, tileErr := egraph.NewLowerer(egraph.CodegenOptions{}).Lower(node)
-			tileLowerable := (tileErr == nil)
-			if egraph.IsLowerableTileIROp(op) != tileLowerable {
-				t.Errorf("Tile IR Lower differential mismatch for %q: IsLowerableTileIROp=%v, Lower err=%v",
-					op, egraph.IsLowerableTileIROp(op), tileErr)
+				node = normalizedFixture(op, egraph.TileNormalizedProjection{M: 2, N: 17, K: 65})
 			}
 
 			_, declErr := egraph.GenerateDeclarativeTile(node, egraph.CodegenOptions{})
 			declLowerable := (declErr == nil)
-			if egraph.IsLowerableTileIROp(op) != declLowerable {
-				t.Errorf("Tile IR Declarative differential mismatch for %q: IsLowerableTileIROp=%v, GenerateDeclarativeTile err=%v",
-					op, egraph.IsLowerableTileIROp(op), declErr)
+			if egraph.IsLowerableTileOp(op) != declLowerable {
+				t.Errorf("Tile IR Declarative differential mismatch for %q: IsLowerableTileOp=%v, GenerateDeclarativeTile err=%v",
+					op, egraph.IsLowerableTileOp(op), declErr)
 			}
 
-			// 3. Combined lowerability: IsLowerableOp(op) == (IsLowerableCUDAOp(op) || IsLowerableTileIROp(op))
-			wantCombined := egraph.IsLowerableCUDAOp(op) || egraph.IsLowerableTileIROp(op)
+			// 3. Combined lowerability: IsLowerableOp(op) == (IsLowerableCUDAOp(op) || IsLowerableTileOp(op))
+			wantCombined := egraph.IsLowerableCUDAOp(op) || egraph.IsLowerableTileOp(op)
 			if egraph.IsLowerableOp(op) != wantCombined {
 				t.Errorf("IsLowerableOp(%q) = %v, want %v", op, egraph.IsLowerableOp(op), wantCombined)
 			}

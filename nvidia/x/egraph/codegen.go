@@ -972,12 +972,15 @@ func IsLowerableCUDAOp(op string) bool {
 	}
 }
 
-// IsLowerableTileIROp reports whether an operator name can be lowered to Tile IR
-// by GenerateTileIR, ToTileIR, or GenerateDeclarativeTile.
-// It requires an exact match against the registered Tile IR operator set.
-// Normalized projections additionally require TileNormalizedProjection metadata
-// and symbolic operands; a matching name alone does not validate a workload.
-func IsLowerableTileIROp(op string) bool {
+// IsLowerableTileOp reports whether [GenerateDeclarativeTile] can lower an
+// operator name to CUDA Tile C++. It requires an exact match. Normalized
+// projections additionally require TileNormalizedProjection metadata and
+// symbolic operands; a matching name alone does not validate a workload.
+//
+// This package emits no Tile IR. Package
+// [github.com/tmc/lib/nvidia/x/egraph/tilebridge] lowers row kernels and
+// normalized projections to Tile IR.
+func IsLowerableTileOp(op string) bool {
 	switch op {
 	case "tile_rmsnorm", "fused_rmsnorm",
 		"tile_rmsnorm_qkv_split", "fused_rmsnorm_qkv_split",
@@ -996,9 +999,9 @@ func IsLowerableTileIROp(op string) bool {
 }
 
 // IsLowerableOp reports whether an operator name can be lowered by at least one
-// backend (CUDA C++ or Tile IR).
+// backend (CUDA C++ or CUDA Tile C++).
 func IsLowerableOp(op string) bool {
-	return IsLowerableCUDAOp(op) || IsLowerableTileIROp(op)
+	return IsLowerableCUDAOp(op) || IsLowerableTileOp(op)
 }
 
 // CanLower reports whether an expression AST can be completely lowered by GenerateCUDA.

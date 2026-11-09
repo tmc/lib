@@ -1,13 +1,10 @@
 package egraph_test
 
 import (
-	"context"
-	"errors"
 	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/egraph"
-	"github.com/tmc/lib/nvidia/x/tileir"
 )
 
 func TestTransformerTileRulesTable(t *testing.T) {
@@ -386,93 +383,4 @@ func TestEndToEndTileIRLowering(t *testing.T) {
 		t.Fatalf("extracted best.Op = %q, want tile_swiglu", best.Op)
 	}
 	t.Logf("Extracted optimal Tile IR plan: %s (cost: %.2f)", best, cost)
-
-	// 4. Lower AST expression to Tile IR Module (tileir.Module)
-	mod, err := egraph.ToTileIR(best, egraph.CodegenOptions{
-		KernelName: "fused_swiglu_tile",
-		Precision:  "f16",
-	})
-	if err != nil {
-		t.Fatalf("ToTileIR failed: %v", err)
-	}
-
-	// 5. Verify Tile IR textual MLIR emission and parse round-trip
-	textIR := mod.String()
-	if !strings.Contains(textIR, "cuda_tile.entry @fused_swiglu_tile") {
-		t.Fatalf("textual Tile IR missing entry function header:\n%s", textIR)
-	}
-	if !strings.Contains(textIR, "cuda_tile.mmaf") {
-		t.Fatalf("textual Tile IR missing mmaf operation:\n%s", textIR)
-	}
-
-	parsedMod, err := tileir.ParseString(textIR)
-	if err != nil {
-		t.Fatalf("tileir.ParseString failed on generated Tile IR text: %v\n%s", err, textIR)
-	}
-	if len(parsedMod.Functions) != 1 {
-		t.Fatalf("parsed %d functions, want 1", len(parsedMod.Functions))
-	}
-	if parsedMod.Functions[0].Name != "fused_swiglu_tile" {
-		t.Errorf("parsed function name = %q, want 'fused_swiglu_tile'", parsedMod.Functions[0].Name)
-	}
-
-	if bc, err := mod.EncodeBytecode(); bc != nil || !errors.Is(err, tileir.ErrUnsupportedASTEncoding) {
-		t.Fatalf("incomplete AST encoding = %x, %v", bc, err)
-	}
-}
-
-// TestGeneratedTileIRRefusesIncompleteASTEncoding checks that generated text
-// never masquerades as executable vendor bytecode.
-func TestGeneratedTileIRRefusesIncompleteASTEncoding(t *testing.T) {
-	ops := []string{
-		"tile_rmsnorm_qkv",
-		"tile_swiglu",
-		"tile_geglu",
-		"tile_rmsnorm_proj",
-		"tile_gelu",
-		"tile_mma",
-		"tile_fp8_gemm",
-		"tile_fp4_gemm",
-	}
-
-	for _, op := range ops {
-		t.Run(op, func(t *testing.T) {
-			expr := &egraph.Expr{Op: op}
-			if op == "tile_rmsnorm_qkv" || op == "tile_rmsnorm_proj" {
-				if _, err := egraph.ToTileIR(expr, egraph.CodegenOptions{}); err == nil {
-					t.Fatal("missing shape accepted")
-				}
-				expr = normalizedFixture(op, egraph.TileNormalizedProjection{M: 2, N: 17, K: 65})
-				if _, err := egraph.ToTileIR(expr, egraph.CodegenOptions{Precision: "f16"}); err == nil {
-					t.Fatal("unsupported dtype accepted")
-				}
-				mod, err := egraph.ToTileIR(expr, egraph.CodegenOptions{})
-				if err != nil {
-					t.Fatal(err)
-				}
-				if _, err := mod.EncodeBytecode(); err != nil {
-					t.Fatal(err)
-				}
-				return // No compiler or native gate is invoked by this offline test.
-			}
-
-			mod, err := egraph.ToTileIR(expr, egraph.CodegenOptions{
-				KernelName: op + "_kernel",
-				Precision:  "f16",
-			})
-			if err != nil {
-				t.Fatalf("ToTileIR(%s): %v", op, err)
-			}
-
-			if _, err := tileir.ParseString(mod.String()); err != nil {
-				t.Fatalf("parse generated text: %v", err)
-			}
-			if bc, err := mod.EncodeBytecode(); bc != nil || !errors.Is(err, tileir.ErrUnsupportedASTEncoding) {
-				t.Fatalf("incomplete AST encoding = %x, %v", bc, err)
-			}
-			if cubin, err := egraph.AssembleTileIR(context.Background(), expr, egraph.CodegenOptions{KernelName: op + "_kernel", Precision: "f16"}); cubin != nil || !errors.Is(err, tileir.ErrUnsupportedASTEncoding) {
-				t.Fatalf("assembly must refuse before assembler lookup: %x, %v", cubin, err)
-			}
-		})
-	}
 }
