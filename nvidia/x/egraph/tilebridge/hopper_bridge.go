@@ -3,6 +3,7 @@ package tilebridge
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 	"github.com/tmc/lib/nvidia/x/tileir"
@@ -166,6 +167,9 @@ func ToTileBridgeStep(step TileIRStep, m int, withCUDA bool) (Step, error) {
 		if err := k.Validate(); err != nil {
 			return Step{}, err
 		}
+		if err := checkHopperRow(k); err != nil {
+			return Step{}, err
+		}
 		rk := &RowKernel{Name: k.Name, D: k.D}
 		for _, in := range k.Inputs {
 			rk.Inputs = append(rk.Inputs, RowTensor{
@@ -179,7 +183,7 @@ func ToTileBridgeStep(step TileIRStep, m int, withCUDA bool) (Step, error) {
 		for _, v := range k.Values {
 			l, err := ParseLambda(v.Body.String())
 			if err != nil {
-				return Step{}, err
+				return Step{}, unsupported(k.Name, "RowValue.Body", "value %s: %v", v.Name, err)
 			}
 			rk.Values = append(rk.Values, RowValue{
 				Name:   v.Name,
@@ -206,6 +210,18 @@ func ToTileBridgeStep(step TileIRStep, m int, withCUDA bool) (Step, error) {
 		return Step{Row: rk}, nil
 	case pk.Tile != nil:
 		g := *pk.Tile
+		switch {
+		case g.Weight != hopper.WeightBF16:
+			return Step{}, unsupported(g.Name, "TileGEMM.Weight", "weight format %v; only BF16", g.Weight)
+		case g.Grouped:
+			return Step{}, unsupported(g.Name, "TileGEMM.Grouped", "grouped expert GEMM")
+		case g.Gather:
+			return Step{}, unsupported(g.Name, "TileGEMM.Gather", "gathered rows")
+		case g.SumSq:
+			return Step{}, unsupported(g.Name, "TileGEMM.SumSq", "fused sum of squares")
+		case g.WGMMA:
+			return Step{}, unsupported(g.Name, "TileGEMM.WGMMA", "WGMMA main loop")
+		}
 		gm, err := toTileBridgeGEMM("tile_gemm", g.Name, g.N, g.K, g.GLU, g.Out, g.Epilogue, g.Extras)
 		if err != nil {
 			return Step{}, err
@@ -222,6 +238,9 @@ func ToTileBridgeStep(step TileIRStep, m int, withCUDA bool) (Step, error) {
 		return Step{GEMM: gm}, nil
 	case pk.GEMM != nil:
 		g := *pk.GEMM
+		if g.Tail != nil {
+			return Step{}, unsupported(g.Name, "SkinnyGEMM.Tail", "fused row tail")
+		}
 		gm, err := toTileBridgeGEMM("skinny_gemm", g.Name, g.N, g.K, false, g.Out, g.Epilogue, g.Extras)
 		if err != nil {
 			return Step{}, err
@@ -264,11 +283,42 @@ func toTileBridgeGEMM(kind, name string, n, k int, glu bool, out hopper.DType, e
 		Epilogue: ep,
 	}
 	for _, ex := range extras {
-		gm.Extras = append(gm.Extras, Operand{
-			Name:      ex.Name,
-			DType:     DType(ex.DType),
-			Broadcast: Broadcast(ex.Broadcast),
-		})
+		var b Broadcast
+		switch ex.Broadcast {
+		case hopper.Full:
+			b = Full
+		case hopper.PerRow:
+			b = PerRow
+		case hopper.PerCol:
+			b = PerCol
+		default:
+			return nil, unsupported(name, "Operand.Broadcast", "extra %s has broadcast %d", ex.Name, ex.Broadcast)
+		}
+		gm.Extras = append(gm.Extras, Operand{Name: ex.Name, DType: DType(ex.DType), Broadcast: b})
 	}
 	return gm, nil
+}
+
+// checkHopperRow refuses the hopper.RowKernel features RowKernel cannot
+// express, rather than dropping them.
+func checkHopperRow(k hopper.RowKernel) error {
+	switch {
+	case k.Cluster:
+		return unsupported(k.Name, "RowKernel.Cluster", "cluster kernels")
+	case k.Slots > 0:
+		return unsupported(k.Name, "RowKernel.Slots", "slot accumulation")
+	}
+	for _, t := range append(slices.Clone(k.Inputs), k.Outputs...) {
+		switch {
+		case t.Group > 1:
+			return unsupported(k.Name, "RowTensor.Group", "%s groups rows by %d", t.Name, t.Group)
+		case t.RowStride != 0 && t.RowStride != k.D:
+			return unsupported(k.Name, "RowTensor.RowStride", "%s has row stride %d, not D=%d", t.Name, t.RowStride, k.D)
+		case t.Padded > 0:
+			return unsupported(k.Name, "RowTensor.Padded", "%s", t.Name)
+		case t.Index != "":
+			return unsupported(k.Name, "RowTensor.Index", "%s is indexed by %s", t.Name, t.Index)
+		}
+	}
+	return nil
 }

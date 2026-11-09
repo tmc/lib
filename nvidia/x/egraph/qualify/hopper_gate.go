@@ -3,6 +3,7 @@ package qualify
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -115,12 +116,18 @@ func buildQualifyStepSpec(step Step, M, N, K int, eps float32) (KernelStepSpec, 
 			DefaultBufBytes: max(hazRows*rk.D*8, 65536),
 			Eps:             eps,
 		}
-		if canLowerRowToTileIR(rk) {
-			dualM := min(max(rows, 1), 4)
-			tb, err := tilebridge.ToTileBridgeStep(rk, dualM, true)
-			if err != nil {
-				return KernelStepSpec{}, receipt, err
-			}
+		// A row kernel tilebridge refuses gets no dual-target check; any
+		// other lowering failure is a failure.
+		dualM := min(max(rows, 1), 4)
+		tb, err := tilebridge.ToTileBridgeStep(rk, dualM, true)
+		if err == nil {
+			_, err = tilebridge.StepToTileIR(tb)
+		}
+		switch {
+		case errors.Is(err, tilebridge.ErrUnsupported):
+		case err != nil:
+			return KernelStepSpec{}, receipt, fmt.Errorf("row kernel %s TileIR: %w", rk.Name, err)
+		default:
 			spec.TileIRDualTarget = &tb
 			spec.DualM, spec.DualN, spec.DualK = dualM, N, rk.D
 		}
@@ -384,28 +391,6 @@ func buildQualifyStepSpec(step Step, M, N, K int, eps float32) (KernelStepSpec, 
 	default:
 		return KernelStepSpec{}, nil, fmt.Errorf("qualify step: empty step")
 	}
-}
-
-func canLowerRowToTileIR(rk hopper.RowKernel) bool {
-	if rk.Cluster || rk.Slots > 0 || len(rk.Outputs) != 1 {
-		return false
-	}
-	if rk.Outputs[0].Index != "" || rk.Outputs[0].DType != hopper.F32 {
-		return false
-	}
-	for _, in := range rk.Inputs {
-		if in.DType != hopper.F32 || in.Padded > 0 || in.Group > 1 || (in.RowStride != 0 && in.RowStride != rk.D) {
-			return false
-		}
-	}
-	for _, v := range rk.Values {
-		for _, a := range v.Args {
-			if a == "col" || a == "sgn" || strings.HasPrefix(a, "~") {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 func stepName(st Step) string {

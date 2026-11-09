@@ -223,3 +223,55 @@ func TestVerifyHopperDualTarget(t *testing.T) {
 		})
 	}
 }
+
+func TestToTileBridgeStepRefuses(t *testing.T) {
+	row := func(f func(*hopper.RowKernel)) hopper.RowKernel {
+		k := NewHopperRMSNormKernel("norm", 256, 1e-5)
+		f(&k)
+		return k
+	}
+	tile := func(f func(*hopper.TileGEMM)) hopper.TileGEMM {
+		g := hopper.TileGEMM{Name: "g", N: 64, K: 64, BM: 64, BN: 64, Stages: 2, Weight: hopper.WeightBF16, Out: hopper.F32}
+		f(&g)
+		return g
+	}
+	tests := []struct {
+		name  string
+		step  TileIRStep
+		field string
+	}{
+		{"cluster", row(func(k *hopper.RowKernel) { k.Cluster = true }), "RowKernel.Cluster"},
+		{"slots", row(func(k *hopper.RowKernel) {
+			k.Slots = 2
+			k.SlotIDs = "ids"
+			k.Inputs = append(k.Inputs, hopper.RowTensor{Name: "ids", DType: hopper.I32, Kind: hopper.RowScalar})
+		}), "RowKernel.Slots"},
+		{"row stride", row(func(k *hopper.RowKernel) { k.Inputs[0].RowStride = 512 }), "RowTensor.RowStride"},
+		{"nvfp4", tile(func(g *hopper.TileGEMM) { g.Weight = hopper.WeightNVFP4 }), "TileGEMM.Weight"},
+		{"grouped", tile(func(g *hopper.TileGEMM) { g.Grouped = true }), "TileGEMM.Grouped"},
+		{"sumsq", tile(func(g *hopper.TileGEMM) { g.SumSq = true }), "TileGEMM.SumSq"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ToTileBridgeStep(tt.step, 4, false)
+			var ue *UnsupportedError
+			if !errors.As(err, &ue) || ue.Field != tt.field {
+				t.Fatalf("ToTileBridgeStep = %v, want UnsupportedError for %s", err, tt.field)
+			}
+		})
+	}
+}
+
+func TestToTileBridgeStepBroadcast(t *testing.T) {
+	for hb, want := range map[hopper.Broadcast]Broadcast{hopper.PerCol: PerCol, hopper.PerRow: PerRow, hopper.Full: Full} {
+		g := hopper.SkinnyGEMM{Name: "g", N: 64, K: 64, MaxM: 4, Weight: hopper.WeightBF16, Out: hopper.F32,
+			Epilogue: hopper.MustLambda("(add $0 $1)"), Extras: []hopper.Operand{{Name: "b", DType: hopper.F32, Broadcast: hb}}}
+		st, err := ToTileBridgeStep(g, 4, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := st.GEMM.Extras[0].Broadcast; got != want {
+			t.Errorf("hopper broadcast %d became %d, want %d", hb, got, want)
+		}
+	}
+}
