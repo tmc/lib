@@ -1144,11 +1144,13 @@ func registerString(pool *[]string, s string) int {
 // operation encoding needed to assemble an executable module.
 var ErrUnsupportedASTEncoding = errors.New("tileir: AST bytecode encoding is unsupported")
 
-// ErrRegions reports an operation that has regions, such as
-// cuda_tile.reduce, cuda_tile.for or cuda_tile.if. [Operation] has no field
-// for a region's body, so the AST encoder cannot write one and refuses the
-// operation rather than encode it empty. Errors matching ErrRegions also
-// match ErrUnsupportedASTEncoding.
+// ErrRegions reports an operation with regions that the AST encoder does
+// not write. It writes cuda_tile.for and cuda_tile.reduce with their
+// regions; it refuses every other region operation, such as cuda_tile.loop,
+// cuda_tile.if, cuda_tile.scan, and cuda_tile.entry or cuda_tile.module
+// written as an operation, rather than encode it without its body, and it
+// refuses a cuda_tile.for or cuda_tile.reduce whose regions are missing.
+// Errors matching ErrRegions also match ErrUnsupportedASTEncoding.
 var ErrRegions = errors.New("tileir: operations with regions are not encoded from the AST")
 
 // DefaultBytecodeVersion is the version Module.ToBytecode and
@@ -1157,10 +1159,11 @@ var ErrRegions = errors.New("tileir: operations with regions are not encoded fro
 var DefaultBytecodeVersion = BytecodeVersion{Major: 13, Minor: 4}
 
 // ToBytecode serializes the supported straight-line numeric, token, vector and
-// pointer-memory subset at DefaultBytecodeVersion. It preserves typed SSA operands,
+// pointer-memory subset, plus cuda_tile.for and cuda_tile.reduce over
+// numeric tiles, at DefaultBytecodeVersion. It preserves typed SSA operands,
 // constant bits, supported attributes and function return types. It refuses
-// constructs outside this subset, including nested regions, attention, globals,
-// debug locations and unknown attributes. Module names, comments and SSA spelling
+// constructs outside this subset, including other region operations,
+// attention, globals, debug locations and unknown attributes. Module names, comments and SSA spelling
 // are not wire identities.
 //
 // It first checks m with [Module.CheckOpTableVersion]; a module that fails

@@ -12,8 +12,9 @@ import (
 
 // astBodyOps is the straight-line subset whose complete wire representation
 // is supported here. Scalar pointer memory frames use the separately pinned
-// spec in ast_memory.go. All nested regions remain unsupported. An opcode
-// being in opSpecs is not an encoding promise.
+// spec in ast_memory.go. The region operations are in astRegionOps
+// (region_bytecode.go). An opcode being in opSpecs is not an encoding
+// promise.
 var astBodyOps = map[string]bool{
 	"constant": true, "make_token": true, "join_tokens": true, "return": true,
 	"absf": true, "absi": true, "negf": true, "negi": true,
@@ -205,22 +206,20 @@ func astModule(m *Module, version BytecodeVersion) (*BytecodeModule, error) {
 				}
 			}
 		}
-		values := make(map[string]int)
-		tokenUses := make(map[string]int)
-		var valueTypes, inputs, returns []Type
+		e := &astEncoder{bm: bm, version: version, values: make(map[string]int), tokenUses: make(map[string]int)}
+		var inputs []Type
 		for _, p := range fn.Params {
 			if p == nil || !strings.HasPrefix(p.Name, "%") {
 				return nil, astUnsupported("nil or unnamed parameter")
 			}
-			if _, exists := values[p.Name]; exists {
+			if _, exists := e.values[p.Name]; exists {
 				return nil, astUnsupported("duplicate parameter %s", p.Name)
 			}
 			t, err := astType(p.TypeVal, p.Type)
 			if err != nil {
 				return nil, err
 			}
-			values[p.Name] = len(valueTypes)
-			valueTypes = append(valueTypes, t)
+			e.define(p.Name, t)
 			inputs = append(inputs, t)
 		}
 		for _, text := range fn.Returns {
@@ -228,8 +227,9 @@ func astModule(m *Module, version BytecodeVersion) (*BytecodeModule, error) {
 			if err != nil {
 				return nil, err
 			}
-			returns = append(returns, t)
+			e.returns = append(e.returns, t)
 		}
+		returns := e.returns
 		if fn.Entry && len(returns) != 0 {
 			return nil, astUnsupported("kernel entry cannot return values")
 		}
@@ -243,91 +243,18 @@ func astModule(m *Module, version BytecodeVersion) (*BytecodeModule, error) {
 			return nil, astUnsupported("function %s has no return", fn.Name)
 		}
 		for i, op := range fn.Operations {
-			if op == nil || op.LocRef != "" || op.Loc != (Location{}) {
-				return nil, astUnsupported("nil operation or debug location")
-			}
-			name := strings.TrimPrefix(op.OpCode, "cuda_tile.")
-			if spec, ok := opSpecs[op.OpCode]; ok && spec.NumRegions > 0 {
-				return nil, fmt.Errorf("%w: %w: %s has %d regions", ErrUnsupportedASTEncoding, ErrRegions, op.OpCode, spec.NumRegions)
-			}
-			if !astBodyOps[name] || op.OpCode != "cuda_tile."+name {
-				return nil, astUnsupported("operation %q", op.OpCode)
-			}
-			spec, ok := astOpSpec(op.OpCode)
-			if !ok || spec.NumRegions != 0 || (spec.AttrSegments && !memoryOp(op.OpCode)) {
-				return nil, astUnsupported("encoding shape for %q", op.OpCode)
-			}
-			if !versionAtLeast(version, spec.Since) {
-				return nil, astUnsupported("%s requires bytecode version %s, writing %s", op.OpCode, spec.Since, version)
-			}
-			if len(op.Results) != spec.NumResults || (name == "return") != (i == len(fn.Operations)-1) {
-				return nil, astUnsupported("result arity or misplaced return in %s", op.OpCode)
-			}
-			if spec.NumResults == 0 && (op.TypeVal != nil || op.Type != "") {
-				return nil, astUnsupported("result type on zero-result operation")
-			}
-			attrs, err := astAttributes(op.Attributes)
-			if err != nil {
-				return nil, err
-			}
-			var result Type
-			var results []Type
-			bfn.BodyBytes = appendVarInt(bfn.BodyBytes, uint64(spec.Opcode))
-			if astResultCountField(spec) {
-				bfn.BodyBytes = appendVarInt(bfn.BodyBytes, uint64(spec.NumResults))
-			}
-			if spec.NumResults != 0 {
-				results, err = astResultTypes(op, spec.NumResults)
-				if err != nil {
-					return nil, err
-				}
-				result = resultTuple(results)
-				for _, t := range results {
-					bfn.BodyBytes = appendVarInt(bfn.BodyBytes, uint64(registerType(&bm.Types, t)))
-				}
-			}
-			if memoryOp(op.OpCode) {
-				bfn.BodyBytes, err = encodeMemoryAttrs(bfn.BodyBytes, op, attrs, values, valueTypes)
-			} else {
-				bfn.BodyBytes, err = encodeASTAttrs(bfn.BodyBytes, spec, attrs, result, bm, version)
-			}
+			var err error
+			bfn.BodyBytes, err = e.op(bfn.BodyBytes, op, i == len(fn.Operations)-1)
 			if err != nil {
 				return nil, fmt.Errorf("function %s op %d: %w", fn.Name, i, err)
-			}
-			if spec.EncodeOperandCount {
-				bfn.BodyBytes = appendVarInt(bfn.BodyBytes, uint64(len(op.Operands)))
-			} else if !memoryOp(op.OpCode) && len(op.Operands) != len(spec.Operands) {
-				return nil, astUnsupported("operand arity in %s", op.OpCode)
-			}
-			var operandTypes []Type
-			for _, operand := range op.Operands {
-				index, exists := values[operand]
-				if !exists {
-					return nil, astUnsupported("undefined operand %s", operand)
-				}
-				bfn.BodyBytes = appendVarInt(bfn.BodyBytes, uint64(index))
-				operandTypes = append(operandTypes, valueTypes[index])
-				if astTokenType(valueTypes[index]) {
-					tokenUses[operand]++
-				}
-			}
-			if err := checkASTOperands(name, result, operandTypes, returns); err != nil {
-				return nil, err
-			}
-			for j, res := range op.Results {
-				if _, exists := values[res]; exists || !strings.HasPrefix(res, "%") {
-					return nil, astUnsupported("duplicate or unnamed result %s", res)
-				}
-				values[res] = len(valueTypes)
-				valueTypes = append(valueTypes, results[j])
 			}
 		}
 		terminal, err := checkMemoryChain(fn.Operations, inputs, returns, fn.Entry)
 		if err != nil {
 			return nil, err
 		}
-		for name, index := range values {
-			if astTokenType(valueTypes[index]) && tokenUses[name] != 1 && !(name == terminal && tokenUses[name] == 0) {
+		for name, index := range e.values {
+			if astTokenType(e.valueTypes[index]) && e.tokenUses[name] != 1 && !(name == terminal && e.tokenUses[name] == 0) {
 				return nil, astUnsupported("token %s must have exactly one consumer", name)
 			}
 		}
@@ -338,6 +265,134 @@ func astModule(m *Module, version BytecodeVersion) (*BytecodeModule, error) {
 		bm.Functions = append(bm.Functions, bfn)
 	}
 	return bm, nil
+}
+
+// astEncoder writes one function body. values maps each value name in
+// scope to its index, and valueTypes holds the type at each index; a block
+// of a region adds its arguments and results and drops them on exit
+// (BytecodeWriter.cpp:1691-1733).
+type astEncoder struct {
+	bm         *BytecodeModule
+	version    BytecodeVersion
+	values     map[string]int
+	valueTypes []Type
+	scope      []string // names in values, in definition order
+	tokenUses  map[string]int
+	returns    []Type
+	depth      int // number of enclosing regions
+}
+
+func (e *astEncoder) define(name string, t Type) {
+	e.values[name] = len(e.valueTypes)
+	e.valueTypes = append(e.valueTypes, t)
+	e.scope = append(e.scope, name)
+}
+
+// op appends the encoding of op, the last operation of its block if last,
+// and defines its results.
+func (e *astEncoder) op(body []byte, op *Operation, last bool) ([]byte, error) {
+	bm, version, values := e.bm, e.version, e.values
+	if op == nil || op.LocRef != "" || op.Loc != (Location{}) {
+		return nil, astUnsupported("nil operation or debug location")
+	}
+	name := strings.TrimPrefix(op.OpCode, "cuda_tile.")
+	if spec, ok := opSpecs[op.OpCode]; ok && spec.NumRegions > 0 {
+		if astRegionOps[op.OpCode] {
+			return e.regionOp(body, op, spec)
+		}
+		return nil, fmt.Errorf("%w: %w: %s has %d regions", ErrUnsupportedASTEncoding, ErrRegions, op.OpCode, spec.NumRegions)
+	}
+	if !astBodyOps[name] || op.OpCode != "cuda_tile."+name {
+		return nil, astUnsupported("operation %q", op.OpCode)
+	}
+	if e.depth > 0 && !astRegionBodyOp(name) {
+		return nil, astUnsupported("%s inside a region", op.OpCode)
+	}
+	spec, ok := astOpSpec(op.OpCode)
+	if !ok || spec.NumRegions != 0 || (spec.AttrSegments && !memoryOp(op.OpCode)) {
+		return nil, astUnsupported("encoding shape for %q", op.OpCode)
+	}
+	if !versionAtLeast(version, spec.Since) {
+		return nil, astUnsupported("%s requires bytecode version %s, writing %s", op.OpCode, spec.Since, version)
+	}
+	if len(op.Results) != spec.NumResults || (name == "return") != last {
+		return nil, astUnsupported("result arity or misplaced return in %s", op.OpCode)
+	}
+	if spec.NumResults == 0 && (op.TypeVal != nil || op.Type != "") {
+		return nil, astUnsupported("result type on zero-result operation")
+	}
+	attrs, err := astAttributes(op.Attributes)
+	if err != nil {
+		return nil, err
+	}
+	var result Type
+	var results []Type
+	body = appendVarInt(body, uint64(spec.Opcode))
+	if astResultCountField(spec) {
+		body = appendVarInt(body, uint64(spec.NumResults))
+	}
+	if spec.NumResults != 0 {
+		results, err = astResultTypes(op, spec.NumResults)
+		if err != nil {
+			return nil, err
+		}
+		result = resultTuple(results)
+		for _, t := range results {
+			body = appendVarInt(body, uint64(registerType(&bm.Types, t)))
+		}
+	}
+	if memoryOp(op.OpCode) {
+		body, err = encodeMemoryAttrs(body, op, attrs, values, e.valueTypes)
+	} else {
+		body, err = encodeASTAttrs(body, spec, attrs, result, bm, version)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if spec.EncodeOperandCount {
+		body = appendVarInt(body, uint64(len(op.Operands)))
+	} else if !memoryOp(op.OpCode) && len(op.Operands) != len(spec.Operands) {
+		return nil, astUnsupported("operand arity in %s", op.OpCode)
+	}
+	operandTypes, body, err := e.operands(body, op.Operands)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkASTOperands(name, result, operandTypes, e.returns); err != nil {
+		return nil, err
+	}
+	if err := e.results(op.Results, results); err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+
+// operands appends the index of each named operand and returns their types.
+func (e *astEncoder) operands(body []byte, names []string) ([]Type, []byte, error) {
+	var types []Type
+	for _, operand := range names {
+		index, exists := e.values[operand]
+		if !exists {
+			return nil, nil, astUnsupported("undefined operand %s", operand)
+		}
+		body = appendVarInt(body, uint64(index))
+		types = append(types, e.valueTypes[index])
+		if astTokenType(e.valueTypes[index]) {
+			e.tokenUses[operand]++
+		}
+	}
+	return types, body, nil
+}
+
+// results defines the named results with the given types.
+func (e *astEncoder) results(names []string, types []Type) error {
+	for j, res := range names {
+		if _, exists := e.values[res]; exists || !strings.HasPrefix(res, "%") {
+			return astUnsupported("duplicate or unnamed result %s", res)
+		}
+		e.define(res, types[j])
+	}
+	return nil
 }
 
 func checkASTOperands(name string, result Type, operands, returns []Type) error {
@@ -775,164 +830,26 @@ func decodeASTBody(body []byte, types []Type, constants [][]byte, signature Type
 			return nil, err
 		}
 	}
-	values := append([]Type(nil), sig.Inputs...)
-	names := make([]string, len(values))
-	for i := range names {
-		names[i] = fmt.Sprintf("%%arg%d", i)
+	d := &astDecoder{
+		c:         astCursor{data: body},
+		types:     types,
+		constants: constants,
+		version:   version,
+		returns:   sig.Results,
+		values:    append([]Type(nil), sig.Inputs...),
+		tokenUses: make(map[uint64]int),
+	}
+	for i := range d.values {
+		d.names = append(d.names, fmt.Sprintf("%%arg%d", i))
 	}
 	var ops []*Operation
-	tokenUses := make(map[uint64]int)
-	c := astCursor{data: body}
-	for c.off < len(body) {
-		code, err := c.uint()
+	for d.c.off < len(body) {
+		op, err := d.op()
 		if err != nil {
 			return nil, err
 		}
-		name, known := OpcodeNames[uint32(code)]
-		short := strings.TrimPrefix(name, "cuda_tile.")
-		if code > math.MaxUint32 || !known || !astBodyOps[short] {
-			return nil, astUnsupported("body opcode 0x%x at offset %d", code, c.off)
-		}
-		spec, _ := astOpSpec(name)
-		if !versionAtLeast(version, spec.Since) {
-			return nil, astUnsupported("%s in a version %s body", name, version)
-		}
-		if astResultCountField(spec) {
-			count, err := c.uint()
-			if err != nil || count != uint64(spec.NumResults) {
-				return nil, fmt.Errorf("tileir: invalid result count")
-			}
-		}
-		op := &Operation{OpCode: name}
-		var result Type
-		var results []Type
-		for j := 0; j < spec.NumResults; j++ {
-			index, err := c.uint()
-			if err != nil || index >= uint64(len(types)) || types[index] == nil {
-				return nil, fmt.Errorf("tileir: invalid result type index")
-			}
-			t := types[index]
-			if err := checkASTType(t); err != nil {
-				return nil, err
-			}
-			results = append(results, t)
-			op.Results = append(op.Results, fmt.Sprintf("%%%d", len(values)-len(sig.Inputs)+j))
-		}
-		if len(results) != 0 {
-			result = resultTuple(results)
-			op.TypeVal, op.Type = result, result.String()
-		}
-		var flags uint64
-		if spec.HasFlags() {
-			flags, err = c.uint()
-			if err != nil || flags>>len(spec.Flags) != 0 {
-				return nil, fmt.Errorf("tileir: invalid operation flags")
-			}
-		}
-		if memoryOp(name) && flags&3 != 0 {
-			return nil, astUnsupported("memory scope or optimization hints")
-		}
-		var attrs []string
-		for i, a := range spec.Attributes {
-			if a.Optional && !a.Unit && memoryOp(name) || !versionAtLeast(version, a.Since) {
-				continue
-			}
-			if a.Unit {
-				for bit, f := range spec.Flags {
-					if f.Index == i && flags&(1<<bit) != 0 {
-						attrs = append(attrs, a.Name)
-					}
-				}
-				continue
-			}
-			index, err := c.uint()
-			if err != nil {
-				return nil, err
-			}
-			if a.Name == "value" {
-				if index >= uint64(len(constants)) {
-					return nil, fmt.Errorf("tileir: invalid constant pool index")
-				}
-				pool := constants[index]
-				length, n := binary.Uvarint(pool)
-				tile, ok := result.(*TileType)
-				if !ok || n <= 0 || length != uint64(len(pool)-n) {
-					return nil, fmt.Errorf("tileir: malformed dense constant")
-				}
-				count, err := astElements(tile)
-				if err != nil {
-					return nil, err
-				}
-				width := constantWidth(tile.ElementType.Kind())
-				if width == 0 {
-					return nil, astUnsupported("constant type %s", tile.ElementType)
-				}
-				if err := checkConstantBytes(tile, count, width, pool[n:]); err != nil {
-					return nil, err
-				}
-				attrs = append(attrs, `value = dense<"0x`+hex.EncodeToString(pool[n:])+`">`)
-			} else {
-				choices := astEnums[a.Name]
-				if index >= uint64(len(choices)) {
-					return nil, fmt.Errorf("tileir: invalid %s enum", a.Name)
-				}
-				attrs = append(attrs, a.Name+" = "+choices[index])
-				if memoryOp(name) && !memoryOrderingAllowed(name, index) {
-					return nil, fmt.Errorf("tileir: invalid memory ordering for %s", name)
-				}
-			}
-		}
-		if len(attrs) != 0 {
-			op.Attributes = "{" + strings.Join(attrs, ", ") + "}"
-		}
-		// astModule decodes every body it encodes, so this is the single
-		// rounding check for both directions.
-		if short == "ftof" && op.Attributes != "{rounding_mode = nearest_even}" {
-			return nil, astUnsupported("ftof requires rounding_mode = nearest_even")
-		}
-		if short == "exp" && op.Attributes != "{rounding_mode = full}" {
-			return nil, astUnsupported("exp requires rounding_mode = full")
-		}
-		count := uint64(len(spec.Operands))
-		if memoryOp(name) {
-			count = memoryOperandCount(name, flags)
-		}
-		if spec.EncodeOperandCount {
-			count, err = c.uint()
-			if err != nil {
-				return nil, err
-			}
-		}
-		if count > uint64(len(body)-c.off) {
-			return nil, fmt.Errorf("tileir: operand count exceeds body")
-		}
-		var operands []Type
-		for i := uint64(0); i < count; i++ {
-			index, err := c.uint()
-			if err != nil || index >= uint64(len(values)) {
-				return nil, fmt.Errorf("tileir: undefined operand index")
-			}
-			op.Operands = append(op.Operands, names[index])
-			operands = append(operands, values[index])
-			if astTokenType(values[index]) {
-				tokenUses[index]++
-			}
-		}
-		if err := checkASTOperands(short, result, operands, sig.Results); err != nil {
-			return nil, err
-		}
-		if memoryOp(name) {
-			expected, err := memoryFlags(name, operands)
-			if err != nil || expected != flags {
-				return nil, fmt.Errorf("tileir: memory operand groups disagree with flags")
-			}
-		}
-		if short == "return" && c.off != len(body) {
+		if op.OpCode == "cuda_tile.return" && d.c.off != len(body) {
 			return nil, fmt.Errorf("tileir: operations after return")
-		}
-		if result != nil {
-			values = append(values, results...)
-			names = append(names, op.Results...)
 		}
 		ops = append(ops, op)
 	}
@@ -943,10 +860,224 @@ func decodeASTBody(body []byte, types []Type, constants [][]byte, signature Type
 	if err != nil {
 		return nil, err
 	}
-	for i, t := range values {
-		if astTokenType(t) && tokenUses[uint64(i)] != 1 && !(names[i] == terminal && tokenUses[uint64(i)] == 0) {
+	for i, t := range d.values {
+		if astTokenType(t) && d.tokenUses[uint64(i)] != 1 && !(d.names[i] == terminal && d.tokenUses[uint64(i)] == 0) {
 			return nil, astUnsupported("token value %d must have exactly one consumer", i)
 		}
 	}
 	return ops, nil
+}
+
+// astDecoder reads one function body. values and names hold the type and
+// printed name of each value index in scope; a region block truncates them
+// on exit (BytecodeReader.cpp:1567). Printed names come from next, which
+// never goes back, so a name is never reused.
+type astDecoder struct {
+	c         astCursor
+	types     []Type
+	constants [][]byte
+	version   BytecodeVersion
+	returns   []Type
+	values    []Type
+	names     []string
+	next      int
+	tokenUses map[uint64]int
+	depth     int // number of enclosing regions
+}
+
+// name returns a fresh printed value name.
+func (d *astDecoder) name() string {
+	n := fmt.Sprintf("%%%d", d.next)
+	d.next++
+	return n
+}
+
+// operands reads count value indices and returns their names and types.
+func (d *astDecoder) operands(count uint64) ([]string, []Type, error) {
+	if count > uint64(len(d.c.data)-d.c.off) {
+		return nil, nil, fmt.Errorf("tileir: operand count exceeds body")
+	}
+	var names []string
+	var types []Type
+	for i := uint64(0); i < count; i++ {
+		index, err := d.c.uint()
+		if err != nil || index >= uint64(len(d.values)) {
+			return nil, nil, fmt.Errorf("tileir: undefined operand index")
+		}
+		names = append(names, d.names[index])
+		types = append(types, d.values[index])
+		if astTokenType(d.values[index]) {
+			d.tokenUses[index]++
+		}
+	}
+	return names, types, nil
+}
+
+// resultTypes reads count result type indices.
+func (d *astDecoder) resultTypes(count uint64) ([]Type, error) {
+	if count > uint64(len(d.c.data)-d.c.off) {
+		return nil, fmt.Errorf("tileir: result count exceeds body")
+	}
+	var results []Type
+	for j := uint64(0); j < count; j++ {
+		index, err := d.c.uint()
+		if err != nil || index >= uint64(len(d.types)) || d.types[index] == nil {
+			return nil, fmt.Errorf("tileir: invalid result type index")
+		}
+		t := d.types[index]
+		if err := checkASTType(t); err != nil {
+			return nil, err
+		}
+		results = append(results, t)
+	}
+	return results, nil
+}
+
+// define names results and brings them into scope.
+func (d *astDecoder) define(op *Operation, results []Type) {
+	for _, t := range results {
+		n := d.name()
+		op.Results = append(op.Results, n)
+		d.values = append(d.values, t)
+		d.names = append(d.names, n)
+	}
+	if len(results) != 0 {
+		result := resultTuple(results)
+		op.TypeVal, op.Type = result, result.String()
+	}
+}
+
+func (d *astDecoder) op() (*Operation, error) {
+	c := &d.c
+	code, err := c.uint()
+	if err != nil {
+		return nil, err
+	}
+	name, known := OpcodeNames[uint32(code)]
+	short := strings.TrimPrefix(name, "cuda_tile.")
+	if code <= math.MaxUint32 && known && astRegionOps[name] {
+		return d.regionOp(name)
+	}
+	if code > math.MaxUint32 || !known || !astBodyOps[short] {
+		return nil, astUnsupported("body opcode 0x%x at offset %d", code, c.off)
+	}
+	if d.depth > 0 && !astRegionBodyOp(short) {
+		return nil, astUnsupported("%s inside a region", name)
+	}
+	spec, _ := astOpSpec(name)
+	if !versionAtLeast(d.version, spec.Since) {
+		return nil, astUnsupported("%s in a version %s body", name, d.version)
+	}
+	if astResultCountField(spec) {
+		count, err := c.uint()
+		if err != nil || count != uint64(spec.NumResults) {
+			return nil, fmt.Errorf("tileir: invalid result count")
+		}
+	}
+	op := &Operation{OpCode: name}
+	results, err := d.resultTypes(uint64(spec.NumResults))
+	if err != nil {
+		return nil, err
+	}
+	var result Type
+	if len(results) != 0 {
+		result = resultTuple(results)
+	}
+	var flags uint64
+	if spec.HasFlags() {
+		flags, err = c.uint()
+		if err != nil || flags>>len(spec.Flags) != 0 {
+			return nil, fmt.Errorf("tileir: invalid operation flags")
+		}
+	}
+	if memoryOp(name) && flags&3 != 0 {
+		return nil, astUnsupported("memory scope or optimization hints")
+	}
+	var attrs []string
+	for i, a := range spec.Attributes {
+		if a.Optional && !a.Unit && memoryOp(name) || !versionAtLeast(d.version, a.Since) {
+			continue
+		}
+		if a.Unit {
+			for bit, f := range spec.Flags {
+				if f.Index == i && flags&(1<<bit) != 0 {
+					attrs = append(attrs, a.Name)
+				}
+			}
+			continue
+		}
+		index, err := c.uint()
+		if err != nil {
+			return nil, err
+		}
+		if a.Name == "value" {
+			if index >= uint64(len(d.constants)) {
+				return nil, fmt.Errorf("tileir: invalid constant pool index")
+			}
+			pool := d.constants[index]
+			length, n := binary.Uvarint(pool)
+			tile, ok := result.(*TileType)
+			if !ok || n <= 0 || length != uint64(len(pool)-n) {
+				return nil, fmt.Errorf("tileir: malformed dense constant")
+			}
+			count, err := astElements(tile)
+			if err != nil {
+				return nil, err
+			}
+			width := constantWidth(tile.ElementType.Kind())
+			if width == 0 {
+				return nil, astUnsupported("constant type %s", tile.ElementType)
+			}
+			if err := checkConstantBytes(tile, count, width, pool[n:]); err != nil {
+				return nil, err
+			}
+			attrs = append(attrs, `value = dense<"0x`+hex.EncodeToString(pool[n:])+`">`)
+		} else {
+			choices := astEnums[a.Name]
+			if index >= uint64(len(choices)) {
+				return nil, fmt.Errorf("tileir: invalid %s enum", a.Name)
+			}
+			attrs = append(attrs, a.Name+" = "+choices[index])
+			if memoryOp(name) && !memoryOrderingAllowed(name, index) {
+				return nil, fmt.Errorf("tileir: invalid memory ordering for %s", name)
+			}
+		}
+	}
+	if len(attrs) != 0 {
+		op.Attributes = "{" + strings.Join(attrs, ", ") + "}"
+	}
+	// astModule decodes every body it encodes, so this is the single
+	// rounding check for both directions.
+	if short == "ftof" && op.Attributes != "{rounding_mode = nearest_even}" {
+		return nil, astUnsupported("ftof requires rounding_mode = nearest_even")
+	}
+	if short == "exp" && op.Attributes != "{rounding_mode = full}" {
+		return nil, astUnsupported("exp requires rounding_mode = full")
+	}
+	count := uint64(len(spec.Operands))
+	if memoryOp(name) {
+		count = memoryOperandCount(name, flags)
+	}
+	if spec.EncodeOperandCount {
+		count, err = c.uint()
+		if err != nil {
+			return nil, err
+		}
+	}
+	var operands []Type
+	op.Operands, operands, err = d.operands(count)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkASTOperands(short, result, operands, d.returns); err != nil {
+		return nil, err
+	}
+	if memoryOp(name) {
+		expected, err := memoryFlags(name, operands)
+		if err != nil || expected != flags {
+			return nil, fmt.Errorf("tileir: memory operand groups disagree with flags")
+		}
+	}
+	d.define(op, results)
+	return op, nil
 }
