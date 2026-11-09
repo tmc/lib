@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 	"github.com/tmc/lib/nvidia/x/tileir"
 	"github.com/tmc/lib/nvidia/x/tileirdisasm"
@@ -302,9 +301,7 @@ func TestVerifyModuleRejectsMutants(t *testing.T) {
 	k := rmsNormKernel("rmsnorm", 2048, 1e-5)
 	step := rowKernel(k, 2)
 	rep, err := Verify(ctx, step)
-	if errors.Is(err, cudahostemu.ErrNoCompiler) {
-		t.Skip(err)
-	}
+	skipNoCompiler(t, err)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,9 +327,7 @@ func TestVerifyRowReductions(t *testing.T) {
 	for _, k := range []hopper.RowKernel{softmaxKernel(1024), layerNormKernel(2048), residualRMSNormKernel("residual_rmsnorm_4096", 4096, 1e-5)} {
 		t.Run(k.Name, func(t *testing.T) {
 			rep, err := Verify(ctx, rowKernel(k, 2))
-			if errors.Is(err, cudahostemu.ErrNoCompiler) {
-				t.Skip(err)
-			}
+			skipNoCompiler(t, err)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -406,9 +401,7 @@ func TestVerifyModuleChecksEveryOutput(t *testing.T) {
 	}
 	ctx := context.Background()
 	rep, err := VerifyModule(ctx, step, mod)
-	if errors.Is(err, cudahostemu.ErrNoCompiler) {
-		t.Skip(err)
-	}
+	skipNoCompiler(t, err)
 	if err != nil {
 		t.Fatal(err)
 	}

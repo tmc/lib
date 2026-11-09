@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
 	"github.com/tmc/lib/nvidia/x/tileir"
 )
@@ -138,9 +137,7 @@ func TestVerify(t *testing.T) {
 	} {
 		t.Run(k.Name, func(t *testing.T) {
 			rep, err := Verify(ctx, rowKernel(k, 4))
-			if errors.Is(err, cudahostemu.ErrNoCompiler) {
-				t.Skip(err)
-			}
+			skipNoCompiler(t, err)
 			if err != nil {
 				t.Fatal(err)
 			}
