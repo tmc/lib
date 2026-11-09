@@ -112,7 +112,7 @@ func TestUsableMissingFiles(t *testing.T) {
 
 // TestUnusable checks which driver errors fall back to compiling. A driver
 // older than the toolkit that built an image rejects it with one of the
-// first five; the GPU plan exercises a real one.
+// first six; the GPU plan exercises a real one.
 func TestUnusable(t *testing.T) {
 	tests := []struct {
 		err  error
@@ -123,6 +123,7 @@ func TestUnusable(t *testing.T) {
 		{driver.ErrUnsupportedPtxVersion, true},
 		{driver.ErrInvalidPtx, true},
 		{driver.ErrJitCompilerNotFound, true},
+		{driver.ErrJitCompilationDisabled, true},
 		{fmt.Errorf("load module: %w", driver.ErrInvalidImage), true},
 		{driver.ErrOutOfMemory, false},
 		{driver.ErrInvalidContext, false},

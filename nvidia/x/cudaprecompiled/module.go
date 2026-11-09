@@ -200,13 +200,15 @@ func ImageSum(image []byte) string {
 // unusable reports whether err means the image has no code this device and
 // driver can run, so compiling from source may still succeed. A driver
 // older than the toolkit that built the image may report an invalid image
-// or PTX version, or lack a PTX JIT compiler.
+// or PTX version, or lack a PTX JIT compiler; a driver may also have PTX
+// JIT compilation disabled.
 func unusable(err error) bool {
 	return errors.Is(err, driver.ErrNoBinaryForGpu) ||
 		errors.Is(err, driver.ErrInvalidImage) ||
 		errors.Is(err, driver.ErrUnsupportedPtxVersion) ||
 		errors.Is(err, driver.ErrInvalidPtx) ||
-		errors.Is(err, driver.ErrJitCompilerNotFound)
+		errors.Is(err, driver.ErrJitCompilerNotFound) ||
+		errors.Is(err, driver.ErrJitCompilationDisabled)
 }
 
 func (m *Module) compile(dev *cuda.Device) (*cuda.Module, error) {
