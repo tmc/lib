@@ -116,7 +116,8 @@ func TestEgraphIKETGolden(t *testing.T) {
 // BenchmarkEgraphIKETStep times the host side of one traced decode step of
 // llama32_1B with -egraph-mega on an L4: reading the step's 121 MB of
 // buffers, decoding them, and building the step's spans. The read copies
-// from synthetic buffers instead of the device.
+// from synthetic buffers instead of the device, into host buffers reused
+// across steps, as egraphIKET.read does.
 func BenchmarkEgraphIKETStep(b *testing.B) {
 	cfg := llama32_1B
 	p, err := cudadevicetable.LookupProfile("L4")
@@ -131,12 +132,14 @@ func BenchmarkEgraphIKETStep(b *testing.B) {
 	for _, r := range dev {
 		n += len(r)
 	}
+	raws := make([][]byte, len(dev))
+	for i, r := range dev {
+		raws[i] = make([]byte, len(r))
+	}
 	b.SetBytes(int64(n))
 	b.ReportAllocs()
 	for b.Loop() {
-		raws := make([][]byte, len(dev))
 		for i, r := range dev {
-			raws[i] = make([]byte, len(r))
 			copy(raws[i], r)
 		}
 		ts, err := ik.timings(eg, raws)
