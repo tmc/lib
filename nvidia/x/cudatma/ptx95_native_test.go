@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -164,7 +165,11 @@ int main() {
 		t.Fatalf("verifyAsyncProxyWaitSASSPosition failed: %v\nSASS:\n%s", err, sassOut)
 	}
 
-	if out, err := exec.Command(nvcc, "-arch="+target, cuPath, "-lcuda", "-o", binPath).CombinedOutput(); err != nil {
+	// Name the virtual architecture: -arch=sm_121a alone lets nvcc assemble
+	// the executable's PTX for compute_121, which rejects the alloc_* and
+	// tensormap.query forms the -ptx and -cubin steps above accept.
+	gencode := "arch=compute_" + strings.TrimPrefix(target, "sm_") + ",code=" + target
+	if out, err := exec.Command(nvcc, "-gencode", gencode, cuPath, "-lcuda", "-o", binPath).CombinedOutput(); err != nil {
 		t.Fatalf("compile binary: %v\n%s", err, out)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
