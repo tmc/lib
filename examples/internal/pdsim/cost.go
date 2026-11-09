@@ -6,6 +6,8 @@ import (
 	"math"
 	"os"
 	"time"
+
+	"github.com/tmc/lib/examples/internal/pdcost"
 )
 
 // ActuatorLevel identifies the hardware granularity at which prefill and decode
@@ -62,15 +64,19 @@ func ParseActuatorLevel(s string) (ActuatorLevel, error) {
 // CostProvenance records the hardware, software, and campaign logs from which
 // a CostModel was calibrated.
 type CostProvenance struct {
-	Commit      string   `json:"commit"`
-	GPU         string   `json:"gpu"`
-	SMs         int      `json:"sms"`
-	Driver      string   `json:"driver"`
-	CUDAToolkit string   `json:"cuda_toolkit"`
-	Model       string   `json:"model"`
-	DType       string   `json:"dtype"`
-	SourceFiles []string `json:"source_files"`
-	Notes       string   `json:"notes"`
+	// StepFit records replacement step costs only; actuator/transfer fields
+	// retain the enclosing provenance. Context is fixed for the simulation.
+	StepFit              *pdcost.Provenance `json:"step_fit,omitempty"`
+	StepFitContextTokens *int               `json:"step_fit_context_tokens,omitempty"`
+	Commit               string             `json:"commit"`
+	GPU                  string             `json:"gpu"`
+	SMs                  int                `json:"sms"`
+	Driver               string             `json:"driver"`
+	CUDAToolkit          string             `json:"cuda_toolkit"`
+	Model                string             `json:"model"`
+	DType                string             `json:"dtype"`
+	SourceFiles          []string           `json:"source_files"`
+	Notes                string             `json:"notes"`
 }
 
 // DecodeLatencyPoint maps a decode batch size D to its median pure-decode step
@@ -215,10 +221,10 @@ func DefaultL4Llama1BCostModel() *CostModel {
 			Model:       "Llama-3.2-1B-Instruct",
 			DType:       "bf16",
 			SourceFiles: []string{
-				"20261106-campaign/results/m6-var-s-1.json",
-				"20261106-campaign/results/m6-var-s-2.json",
-				"20261106-campaign/results/m6-fixed-s-1.json",
-				"20261106-campaign/results/m6-fixed-s-2.json",
+				"external:not-in-repo lib-wt-beat-vllm/20261106-campaign/results/m6-var-s-1.json sha256=502f4bdb8d591527865fbc99547df5e5815e3be59b9eae0d88e5f3899ba168ab",
+				"external:not-in-repo lib-wt-beat-vllm/20261106-campaign/results/m6-var-s-2.json sha256=b38812283727fa9db325c7b98f76dc5a98f11fddbe45f0af6034ca1faf1821e9",
+				"external:not-in-repo lib-wt-beat-vllm/20261106-campaign/results/m6-fixed-s-1.json sha256=ede6213bf23ce7ea15d355d5ab7d6f02ff676fef6d5c44ada67ed09df4524de5",
+				"external:not-in-repo lib-wt-beat-vllm/20261106-campaign/results/m6-fixed-s-2.json sha256=a9f62228cf159c7ff95065bf4f362ccfa976f957e2e7d7241cb7a0af05ff73e2",
 				"20261106-campaign/patches/m6/wait/m6-wait-s.server.log",
 				"20261106-campaign/results/bl-logs/bl-var-25e4-1.server.log",
 				"20261106-campaign/results/bl-logs/bl-fixed-25e4-1.server.log",
@@ -276,7 +282,8 @@ func DefaultL4Llama1BCostModel() *CostModel {
 	}
 }
 
-// LoadCostModel reads a JSON-serialized CostModel from path.
+// LoadCostModel reads a legacy JSON CostModel from path. It rejects step_fit
+// claims; reload the original pdcost artifact with LoadMeasuredCostModel.
 func LoadCostModel(path string) (*CostModel, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -286,13 +293,17 @@ func LoadCostModel(path string) (*CostModel, error) {
 	if err := json.Unmarshal(data, &m); err != nil {
 		return nil, fmt.Errorf("parse cost model: %w", err)
 	}
+	if m.Provenance.StepFit != nil {
+		return nil, fmt.Errorf("pdsim: step_fit claims require the checked measured-cost-model input path")
+	}
 	if m.TotalSMs <= 0 || m.MaxStepRows <= 0 || len(m.DecodeCurve) == 0 {
 		return nil, fmt.Errorf("invalid cost model in %s: missing required fields", path)
 	}
 	return &m, nil
 }
 
-// SaveCostModel writes m as indented JSON to path.
+// SaveCostModel writes m as indented JSON to path. A fitted-step model export
+// is a provenance report; LoadCostModel deliberately refuses its step_fit claim.
 func SaveCostModel(path string, m *CostModel) error {
 	data, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
@@ -308,6 +319,15 @@ func SaveCostModel(path string, m *CostModel) error {
 // Clone returns a deep copy of m.
 func (m *CostModel) Clone() *CostModel {
 	cp := *m
+	if m.Provenance.StepFit != nil {
+		provenance := *m.Provenance.StepFit
+		provenance.Sources = append([]pdcost.Source(nil), provenance.Sources...)
+		cp.Provenance.StepFit = &provenance
+	}
+	if m.Provenance.StepFitContextTokens != nil {
+		context := *m.Provenance.StepFitContextTokens
+		cp.Provenance.StepFitContextTokens = &context
+	}
 	cp.Provenance.SourceFiles = append([]string(nil), m.Provenance.SourceFiles...)
 	cp.DecodeCurve = append([]DecodeLatencyPoint(nil), m.DecodeCurve...)
 	cp.PrefillSlopes = append([]PrefillSlopeEntry(nil), m.PrefillSlopes...)
@@ -320,6 +340,9 @@ func (m *CostModel) Clone() *CostModel {
 func (m *CostModel) ScaleModel(name string, computeScale, kvScale float64) *CostModel {
 	cp := m.Clone()
 	cp.Provenance.Model = name
+	// Scaling creates an estimate for another shape, not a measured fit.
+	cp.Provenance.StepFit = nil
+	cp.Provenance.StepFitContextTokens = nil
 	const fixedLaunchMS = 3.20
 	for i := range cp.DecodeCurve {
 		weightPart := math.Max(0, cp.DecodeCurve[i].MS-fixedLaunchMS)

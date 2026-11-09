@@ -4,24 +4,32 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"flag"
 	"fmt"
+	"math"
 	"os"
 	"time"
 
+	"github.com/tmc/lib/examples/internal/pdcost"
 	"github.com/tmc/lib/examples/internal/pdsim"
 )
 
 func main() {
 	var (
-		mode          = flag.String("mode", "sweep", "execution mode: calibrate, eval, or sweep")
-		costModelPath = flag.String("cost-model", "", "optional path to JSON cost model (defaults to calibrated L4 Llama-3.2-1B)")
-		saveModelPath = flag.String("save-cost-model", "", "optional path to write the active JSON cost model")
-		levelStr      = flag.String("level", "gpu", "actuator level for -mode=eval: gpu, node, or fleet")
-		workload      = flag.String("workload", "var", "workload for -mode=eval: var, fixed, bursty, or poisson")
-		concurrency   = flag.Int("c", 16, "closed-loop concurrency for var/fixed")
-		rate          = flag.Float64("rate", 14.0, "base arrival rate (req/s) for poisson/bursty")
-		burstRate     = flag.Float64("burst-rate", 28.0, "burst arrival rate (req/s) for bursty")
+		measuredConfig  = flag.String("cost-config", "", "selected model config.json; its bytes bind measured costs")
+		allowSynthetic  = flag.Bool("allow-synthetic", false, "explicitly allow and label synthetic step-cost input")
+		measuredPath    = flag.String("measured-cost-model", "", "optional pdcost JSON for the active workload")
+		measuredContext = flag.Int("cost-context", -1, "fixed context tokens required by -measured-cost-model")
+		mode            = flag.String("mode", "sweep", "execution mode: calibrate, eval, or sweep")
+		costModelPath   = flag.String("cost-model", "", "optional path to JSON cost model (defaults to calibrated L4 Llama-3.2-1B)")
+		saveModelPath   = flag.String("save-cost-model", "", "optional path to write the active JSON cost model")
+		levelStr        = flag.String("level", "gpu", "actuator level for -mode=eval: gpu, node, or fleet")
+		workload        = flag.String("workload", "var", "workload for -mode=eval: var, fixed, bursty, or poisson")
+		concurrency     = flag.Int("c", 16, "closed-loop concurrency for var/fixed")
+		rate            = flag.Float64("rate", 14.0, "base arrival rate (req/s) for poisson/bursty")
+		burstRate       = flag.Float64("burst-rate", 28.0, "burst arrival rate (req/s) for bursty")
 	)
 	flag.Parse()
 
@@ -34,6 +42,25 @@ func main() {
 		}
 		model = loaded
 	}
+	if *measuredPath != "" {
+		shape, err := readCostShape(*measuredConfig, model.Provenance.Model, model.Provenance.DType)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "pdsim: %v\n", err)
+			os.Exit(1)
+		}
+		loaded, err := pdsim.LoadMeasuredCostModel(*measuredPath, model, shape, *measuredContext, pdsim.MeasuredCostOptions{AllowSynthetic: *allowSynthetic})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "pdsim: %v\n", err)
+			os.Exit(1)
+		}
+		model = loaded
+		maxRows := model.DecodeCurve[len(model.DecodeCurve)-1].Batch
+		if *concurrency < 1 || *concurrency > maxRows {
+			fmt.Fprintf(os.Stderr, "pdsim: concurrency %d exceeds fitted range 1..%d\n", *concurrency, maxRows)
+			os.Exit(1)
+		}
+		fmt.Printf("Step-cost input evidence: %s\n", model.Provenance.StepFit.Kind)
+	}
 	if *saveModelPath != "" {
 		if err := pdsim.SaveCostModel(*saveModelPath, model); err != nil {
 			fmt.Fprintf(os.Stderr, "pdsim: %v\n", err)
@@ -45,6 +72,10 @@ func main() {
 	case "calibrate":
 		pts := pdsim.RunCalibration(model)
 		fmt.Print(pdsim.FormatCalibrationTable(pts))
+		if err := checkCalibration(pts); err != nil {
+			fmt.Fprintf(os.Stderr, "pdsim: %v\n", err)
+			os.Exit(1)
+		}
 	case "eval":
 		lvl, err := pdsim.ParseActuatorLevel(*levelStr)
 		if err != nil {
@@ -215,4 +246,49 @@ func runFullSweep(model *pdsim.CostModel) {
 			printMetricsTable(fmt.Sprintf("Model Scale: %s — level=%s var c=16 (ITL target <= %.1f ms)", sc.name, lvl, pureD16*2.2), rows)
 		}
 	}
+}
+
+func readCostShape(path, model, dtype string) (pdcost.Shape, error) {
+	var shape pdcost.Shape
+	if path == "" {
+		return shape, fmt.Errorf("-cost-config is required for measured costs")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return shape, fmt.Errorf("read model config: %w", err)
+	}
+	var config struct {
+		Layers  int `json:"num_hidden_layers"`
+		KVHeads int `json:"num_key_value_heads"`
+		Heads   int `json:"num_attention_heads"`
+		Hidden  int `json:"hidden_size"`
+		HeadDim int `json:"head_dim"`
+	}
+	if err := json.Unmarshal(data, &config); err != nil {
+		return shape, fmt.Errorf("parse model config: %w", err)
+	}
+	if config.HeadDim == 0 && config.Heads > 0 && config.Hidden%config.Heads == 0 {
+		config.HeadDim = config.Hidden / config.Heads
+	}
+	if config.Layers <= 0 || config.KVHeads <= 0 || config.HeadDim <= 0 {
+		return shape, fmt.Errorf("model config lacks required shape")
+	}
+	sum := sha256.Sum256(data)
+	return pdcost.Shape{ConfigSHA256: fmt.Sprintf("%x", sum), Model: model, DType: dtype, Layers: config.Layers, KVHeads: config.KVHeads, HeadDim: config.HeadDim, ElementBytes: 2}, nil
+}
+
+func checkCalibration(points []pdsim.CalibrationPoint) error {
+	if len(points) == 0 {
+		return fmt.Errorf("no calibration points")
+	}
+	for _, point := range points {
+		if point.MeasuredTokPerSec <= 0 {
+			return fmt.Errorf("unmeasured calibration throughput")
+		}
+		throughputError := math.Abs(point.Simulated.ThroughputTokPerSec-point.MeasuredTokPerSec) / point.MeasuredTokPerSec * 100
+		if math.IsNaN(throughputError) || math.IsInf(throughputError, 0) || math.IsNaN(point.MaxRelativeErrorPct) || math.IsInf(point.MaxRelativeErrorPct, 0) || throughputError > 2 || point.MaxRelativeErrorPct > 15 {
+			return fmt.Errorf("%s c=%d exceeds calibration tolerance (throughput %.3g%%, maximum %.3g%%)", point.Workload, point.Concurrency, throughputError, point.MaxRelativeErrorPct)
+		}
+	}
+	return nil
 }
