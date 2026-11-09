@@ -521,6 +521,7 @@ func countTraceStageRanges(tr *iket.Trace) map[string]int {
 func TestServeIKETDrainAndOTLP(t *testing.T) {
 	settings := *defaultServeSettingsSnapshot()
 	settings.Tracing.IKETEnabled = true
+	settings.Tracing.IKETOTLPOut = filepath.Join(t.TempDir(), "trace.jsonl")
 	settings.Tracing.IKETSubStages = true
 	dev, tracker, weights, cfg, cleanup := loadOrBuildServeTestModel(t)
 	defer cleanup()
@@ -1760,6 +1761,7 @@ extern "C" __global__ void ServeSpinGlobaltimer(unsigned long long wait_ns, unsi
 func TestServeIKETGraphReplayGEMMTimestampsGPU(t *testing.T) {
 	settings := *defaultServeSettingsSnapshot()
 	settings.Tracing.IKETEnabled = true
+	settings.Tracing.IKETOTLPOut = filepath.Join(t.TempDir(), "trace.jsonl")
 	settings.Tracing.IKETSubStages = true
 	dev, tracker, weights, cfg, cleanup := loadOrBuildServeTestModel(t)
 	defer cleanup()

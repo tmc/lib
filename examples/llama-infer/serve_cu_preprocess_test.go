@@ -5,6 +5,7 @@ package main
 import (
 	"crypto/sha256"
 	"fmt"
+	"github.com/tmc/lib/nvidia/x/nvrtcx"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -85,5 +86,31 @@ func TestServeCUNoSubStagesBody(t *testing.T) {
 	norm := func(s string) string { return strings.Join(strings.Fields(s), " ") }
 	if norm(subCall.ReplaceAllString(stage, "")) != norm(kernel) {
 		t.Fatal("no-substage build changed more than substage calls")
+	}
+}
+
+func TestServeTraceCompileDefines(t *testing.T) {
+	for _, tc := range []struct {
+		disable, noSub bool
+		want           []string
+	}{
+		{true, false, []string{"-DCUDAPROFILE_DISABLE=1"}},
+		{true, true, []string{"-DCUDAPROFILE_DISABLE=1"}},
+		{false, false, []string{"-DLLAMA_SERVE_IKET=1"}},
+		{false, true, []string{"-DLLAMA_SERVE_IKET=1", "-DSERVE_IKET_NO_SUBSTAGES=1"}},
+	} {
+		flags, err := nvrtcx.CompileFlags(serveKernelOptions(nvrtcx.WithPhysicalArch(8, 9), tc.disable, tc.noSub)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var defines []string
+		for _, flag := range flags {
+			if strings.HasPrefix(flag, "-D") {
+				defines = append(defines, flag)
+			}
+		}
+		if strings.Join(defines, " ") != strings.Join(tc.want, " ") {
+			t.Fatalf("disable%v noSub%v defines%v want%v", tc.disable, tc.noSub, defines, tc.want)
+		}
 	}
 }
