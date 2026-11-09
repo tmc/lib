@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"strconv"
 	"strings"
@@ -343,6 +344,12 @@ func (m *Manager) scrub(msg string, values map[string]any) string {
 		}
 	}
 	return msg
+}
+
+// BootstrapEnvironment reads only environment aliases declared in Specs.
+// Explicit flags take precedence over the process environment.
+func BootstrapEnvironment(flags map[string]string) (map[string]any, map[string]string, error) {
+	return BootstrapValues(flags, os.LookupEnv)
 }
 
 // BootstrapValues parses explicit flags and environment values. Flags take

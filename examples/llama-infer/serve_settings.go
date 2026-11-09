@@ -9,12 +9,12 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"os"
 	"strconv"
 	"sync"
 	"time"
 
 	"github.com/tmc/lib/examples/internal/servesettings"
+	"github.com/tmc/lib/nvidia/x/cudaotlp"
 )
 
 func newRuntimeSettings(cfg Config) (*servesettings.Manager, error) {
@@ -43,7 +43,7 @@ func newRuntimeSettings(cfg Config) (*servesettings.Manager, error) {
 	}
 	flags := make(map[string]string)
 	flag.Visit(func(f *flag.Flag) { flags[f.Name] = f.Value.String() })
-	values, sources, err := servesettings.BootstrapValues(flags, os.LookupEnv)
+	values, sources, err := servesettings.BootstrapEnvironment(flags)
 	if err != nil {
 		return nil, fmt.Errorf("bootstrap serving settings: %w", err)
 	}
@@ -308,6 +308,13 @@ func flightOptionsFromSettings(snapshot *servesettings.Snapshot, base serveFligh
 	t := snapshot.Tracing
 	base.TTFTTarget = time.Duration(t.TailTTFTThresholdMS * float64(time.Millisecond))
 	base.ITLTarget = time.Duration(t.TailITLThresholdMS * float64(time.Millisecond))
+	sample, err := cudaotlp.ParseTraceSample(t.Sample)
+	if err != nil {
+		return base, err
+	}
+	if sample.Kind == cudaotlp.SampleTail {
+		base.StepThreshold = sample.Threshold
+	}
 	base.ignoreErrors = !t.TailKeepOnError
 	// Zero leaves the continuous target unbounded; the lane50 hard cap remains.
 	base.eventBudget = 30000

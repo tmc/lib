@@ -1,6 +1,6 @@
 # Serving Settings Inventory
 
-All `llama-infer` serving settings, CLI flags, and bootstrap environment inputs are registered in `examples/internal/servesettings`. Every `LLAMA_SERVE_*` runtime environment variable read has been removed from production code and replaced with a typed setting and CLI flag.
+All `llama-infer` serving settings, CLI flags, and bootstrap environment inputs are registered in `examples/internal/servesettings`. Every `LLAMA_SERVE_*` runtime environment variable read has been removed from production code and replaced with a typed setting and CLI flag. Serving bootstrap reads process environment through `servesettings.BootstrapEnvironment`, which consults only aliases declared by `Specs`; serving files do not inject an opaque environment lookup function.
 
 ## Live Re-Warm and Step-Lock Behavior
 
@@ -39,13 +39,17 @@ Opt-in `-spec-ngram=1..3` prepares the singleton verification graph widths up to
 | `serve.host_timing` | `tracing.HostTiming` | `-serve-host-timing` | — | `bool` | `false` | `false\|true` | `live_next_step` | `none` | Replaces `LLAMA_SERVE_HOST_TIMING` |
 | `serve.max_active` | `admission.MaxActive` | `-serve-max-active` | — | `int` | `64` | `1..64; logical cap within preallocated slots` | `live_next_request` | `none` | Logical active request limit |
 | `serve.default_max_tokens` | `admission.DefaultMaxTokens` | `-gen-tokens` | — | `int` | `64` | `1..model.max_seq_len` | `live_next_request` | `none` | Default max generated tokens (HTTP default 64; CLI one-shot `-gen-tokens` default 10) |
+| `trace.mode` | `tracing.Mode` | `-trace-mode` | — | `string` | `""` | `empty\|off\|telemetry\|step\|host\|kernel-timestamps\|iket-kernel\|iket-stage\|iket-warps` | `restart_only` | `startup` | Selects tracing mechanism; empty preserves existing switches |
+| `trace.sample` | `tracing.Sample` | `-trace-sample` | — | `string` | `""` | `all\|every:N\|request\|tail:duration` | `restart_only` | `startup` | Selects continuous, request or flight acquisition |
+| `trace.out` | `tracing.Out` | `-trace-out` | — | `string` | `""` | `path` | `restart_only` | `startup` | Step log, continuous OTLP file, or request output directory according to mode |
+| `trace.telemetry` | `tracing.Telemetry` | `-telemetry` | — | `bool` | `false` | `false\|true` | `restart_only` | `startup` | Starts the serving GPU monitor; explicit non-off modes also enable telemetry |
 | `trace.requests_enabled` | `tracing.RequestsEnabled` | `-trace-requests` | — | `bool` | `false` | `false\|true` | `live_next_request` | `requires_compiled_tracing` | Per-request tracing gate |
 | `trace.requests_token` | `tracing.RequestsToken` | `-trace-requests-token` | — | `string` | `""` | `any` | `live_next_request` | `none` | Secret request-tracing token |
 | `trace.requests_dir` | `tracing.RequestsDir` | `-trace-requests-dir` | — | `string` | `"llama-traces"` | `path` | `live_next_request` | `none` | Request trace output directory |
 | `trace.requests_max_concurrent` | `tracing.RequestsMaxConcurrent` | `-trace-requests-max` | — | `int` | `1` | `1..64` | `live_next_request` | `none` | Max concurrent traced requests |
 | `trace.requests_max_steps_per_sec` | `tracing.RequestsMaxStepsPerSec` | `-trace-requests-steps-per-sec` | — | `int` | `20` | `1..1000` | `live_next_step` | `none` | Max traced steps per second |
-| `trace.iket_all_warps` | `tracing.IKETAllWarps` | `-iket-all-warps` | — | `bool` | `false` | `false\|true` | `live_next_step` | `none` | Replaces `LLAMA_SERVE_IKET_ALL_WARPS` |
-| `trace.iket_options` | `tracing.IKETOptions` | `-iket-options` | — | `string` | `""` | `trace options` | `live_next_step` | `none` | Replaces `LLAMA_SERVE_IKET_OPTIONS` |
+| `trace.iket_all_warps` | `tracing.IKETAllWarps` | `-iket-all-warps` | — | `bool` | `false` | `false\|true` | `live_next_step` | `requires_compiled_tracing` | Replaces `LLAMA_SERVE_IKET_ALL_WARPS` |
+| `trace.iket_options` | `tracing.IKETOptions` | `-iket-options` | — | `string` | `""` | `trace options` | `live_next_step` | `requires_compiled_tracing` | Replaces `LLAMA_SERVE_IKET_OPTIONS` |
 | `trace.iket_enabled` | `tracing.IKETEnabled` | `-serve-iket` | — | `bool` | `false` | `false\|true` | `live_next_step` | `requires_compiled_tracing` | Replaces `LLAMA_SERVE_IKET` |
 | `trace.iket_substages` | `tracing.IKETSubStages` | `-serve-iket-substages` | — | `bool` | `false` | `false\|true` | `live_next_step` | `requires_compiled_tracing` | Replaces `LLAMA_SERVE_IKET_SUBSTAGES` |
 | `trace.iket_gemm_timestamps` | `tracing.IKETGEMMTimestamps` | `-serve-iket-gemm-timestamps` | — | `bool` | `true` | `false\|true` | `live_next_step` | `requires_compiled_tracing` | Replaces `LLAMA_SERVE_IKET_GEMM_TIMESTAMPS` |
@@ -107,3 +111,5 @@ Opt-in `-spec-ngram=1..3` prepares the singleton verification graph widths up to
 | `serve.max_alloc_rows` | `model.MaxAllocRows` | `-serve-max-alloc-rows` | — | `int` | `512` | `512..4096` | `restart_only` | `startup` | Sizes step activation & IO buffers and GEMM plan widths |
 
 The flight recorder takes no healthy baseline captures by default; `trace.baseline_sample_one_in_n` does not select them. A caller that sets `serveFlightOptions.SampleEvery` opts in. Healthy and incident captures then have separate snapshot-rate, cooldown, hysteresis and hourly counters: healthy captures may use at most half of the hourly allowance and half of the flight spans-plus-events allowance, and incidents keep the full hourly allowance. Both share the concurrency, resource, per-bundle byte and duration limits.
+
+The mode, sample, mode output, and telemetry fields are restart-only. Kernel-only tracing compiles sub-stage probes out; a live option change requiring those probes is refused when the startup module lacks them.

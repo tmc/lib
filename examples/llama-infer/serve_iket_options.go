@@ -89,7 +89,10 @@ func traceOptionsFromSettings(snapshot *servesettings.Snapshot) (IKETTraceOption
 	if snapshot == nil {
 		return opts, nil
 	}
-	t := snapshot.Tracing
+	t, err := snapshot.Tracing.Resolve()
+	if err != nil {
+		return opts, err
+	}
 	// The historical per-request default includes substages even when the
 	// process did not enable substage instrumentation. Only an explicit field
 	// override changes that request default.
@@ -124,12 +127,15 @@ func effectiveServeTracingSettings(snapshot *servesettings.Snapshot) (servesetti
 	if snapshot == nil {
 		snapshot = defaultServeSettingsSnapshot()
 	}
-	t := snapshot.Tracing
+	t, err := snapshot.Tracing.Resolve()
+	if err != nil {
+		return t, err
+	}
 	opts, err := traceOptionsFromSettings(snapshot)
 	if err != nil {
 		return t, err
 	}
-	if t.IKETAllWarps || t.IKETOptions != "" {
+	if t.IKETAllWarps || t.IKETOptions != "" || t.Mode != "" {
 		t.IKETSubStages = opts.SubStages
 	}
 	return t, nil
@@ -300,7 +306,7 @@ func normalizeIKETLevel(v string) (string, error) {
 		return IKETLevelLayer, nil
 	case IKETLevelKernel, "kernels":
 		return IKETLevelKernel, nil
-	case IKETLevelExemplar, "default", "slowest_warp":
+	case IKETLevelExemplar, "default", "slowest_warp", "stage", "stages":
 		return IKETLevelExemplar, nil
 	case IKETLevelAllWarps, "all-warps", "warps":
 		return IKETLevelAllWarps, nil

@@ -3,6 +3,7 @@ package servesettings
 import (
 	"fmt"
 	"math"
+	"strings"
 	"time"
 )
 
@@ -89,6 +90,10 @@ func (a Admission) Validate() error {
 }
 
 type Tracing struct {
+	Mode                      string  `json:"mode"`
+	Sample                    string  `json:"sample"`
+	Out                       string  `json:"out"`
+	Telemetry                 bool    `json:"telemetry"`
 	IKETAllWarps              bool    `json:"iket_all_warps"`
 	IKETOptions               string  `json:"iket_options"`
 	HostTiming                bool    `json:"host_timing"`
@@ -112,6 +117,9 @@ type Tracing struct {
 }
 
 func (t Tracing) Validate() error {
+	if _, err := t.Resolve(); err != nil {
+		return err
+	}
 	for _, v := range []struct {
 		key   string
 		value float64
@@ -300,6 +308,13 @@ type Snapshot struct {
 }
 
 func (s Snapshot) Validate() error {
+	if s.Compiler.FlightDir != "" && s.Tracing.Mode != "" && !strings.HasPrefix(s.Tracing.Mode, "iket-") {
+		return fmt.Errorf("trace.flight_dir requires an IKET trace.mode when a mode is selected")
+	}
+
+	if strings.HasPrefix(s.Tracing.Sample, "tail:") && s.Compiler.FlightDir == "" {
+		return fmt.Errorf("trace.sample=tail requires trace.flight_dir")
+	}
 	if s.Model.SpecNgram > 0 && (s.Server.ServeDescriptors || s.Server.ServeDescriptorLog != "") {
 		return fmt.Errorf("serve.spec_ngram (-spec-ngram) cannot be combined with -serve-descriptors or -serve-descriptor-log")
 	}
