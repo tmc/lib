@@ -8,7 +8,7 @@ import (
 )
 
 // The Tile IR lowering of normalized projections, and its tests against a
-// float64 oracle, are in package tilebridge. These tests cover the CUDA Tile
+// float64 oracle, are in package hoppertileir. These tests cover the CUDA Tile
 // C++ that GenerateDeclarativeTile emits.
 
 func normalizedFixture(op string, shape egraph.TileNormalizedProjection) *egraph.Expr {

@@ -122,8 +122,9 @@ func (b *projectionBuilder) emit(operands []string, cpp string) string {
 func (b *projectionBuilder) c(v string) string { return b.cpp[v] }
 
 // normalizedProjectionSource returns CUDA Tile C++ for a normalized
-// projection. [github.com/tmc/lib/nvidia/x/egraph/tilebridge] lowers the
-// same kernel to Tile IR.
+// projection. Package
+// [github.com/tmc/lib/nvidia/x/egraph/hopper/hoppertileir] lowers the same
+// kernel to Tile IR.
 func normalizedProjectionSource(node *Expr, opts CodegenOptions) (string, error) {
 	s, ok := node.Data.(TileNormalizedProjection)
 	if !ok {

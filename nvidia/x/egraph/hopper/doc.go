@@ -64,9 +64,9 @@
 //     multi-architecture fatbinaries.
 //   - [github.com/tmc/lib/nvidia/x/egraph/qualify] provides PTX/SASS static
 //     qualification, autotuning, and profile-guided schedule refinement.
-//   - [github.com/tmc/lib/nvidia/x/egraph/tilebridge] lowers FP32 row kernels
-//     and normalized projections to CUDA Tile IR modules and refuses
-//     everything else.
+//   - [github.com/tmc/lib/nvidia/x/egraph/hopper/hoppertileir] lowers FP32
+//     row kernels and normalized projections to CUDA Tile IR modules and
+//     refuses everything else.
 //   - [github.com/tmc/lib/nvidia/x/egraph/specdecode] implements Philox-4x32-10
 //     Gumbel-max sampling, speculative decoding loops, tree verification, and
 //     adaptive early-exit routing.

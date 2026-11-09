@@ -10,7 +10,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudatmem"
 	"github.com/tmc/lib/nvidia/x/egraph/bitopt"
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
-	"github.com/tmc/lib/nvidia/x/egraph/tilebridge"
+	"github.com/tmc/lib/nvidia/x/egraph/hopper/hoppertileir"
 	"github.com/tmc/lib/nvidia/x/sassequiv"
 	"github.com/tmc/lib/nvidia/x/tcgen05"
 	"github.com/tmc/lib/nvidia/x/tileir"
@@ -39,7 +39,7 @@ type QualifyOptions struct {
 	TMEMArch       cudatmem.Target
 	TMEMEvents     []cudatmem.TraceEvent
 	// TileIRKernel, when non-nil, is a row kernel whose Tile IR module is
-	// checked with [tilebridge.VerifyModule] on TileIRKernel.Rows rows.
+	// checked with [hoppertileir.VerifyModule] on TileIRKernel.Rows rows.
 	TileIRKernel *hopper.PlanKernel
 	TileIRModule *tileir.Module // when non-nil, checked in place of TileIRKernel's lowering
 }
@@ -225,7 +225,7 @@ func QualifySource(ctx context.Context, name, src string, launch cudahostemu.Lau
 //     [VerifyDequantProgramsSASS] and [ProveScaleConversionSASS].
 //  4. When spec.TileIRBytecode is non-nil, lowers it with
 //     [VerifyStepTileIRBytecode]. When spec.TileIRDualTarget is non-nil,
-//     checks it, or spec.TileIRModule if set, with [tilebridge.VerifyModule]:
+//     checks it, or spec.TileIRModule if set, with [hoppertileir.VerifyModule]:
 //     the CUDA C++ under cudahostemu and the Tile IR module must both match
 //     a float64 reference of the kernel description.
 func QualifyStepSpec(ctx context.Context, spec KernelStepSpec) (*QualificationReceipt, error) {
@@ -555,29 +555,29 @@ func scaleE4M3ToBF16(b uint8) uint16 {
 }
 
 // verifyDualTarget checks mod, or k's own lowering when mod is nil, with
-// [tilebridge.VerifyModule].
-func verifyDualTarget(ctx context.Context, k hopper.PlanKernel, mod *tileir.Module) (*tilebridge.Report, error) {
+// [hoppertileir.VerifyModule].
+func verifyDualTarget(ctx context.Context, k hopper.PlanKernel, mod *tileir.Module) (*hoppertileir.Report, error) {
 	if mod == nil {
 		var err error
-		if mod, err = tilebridge.Lower(k); err != nil {
+		if mod, err = hoppertileir.Lower(k); err != nil {
 			return nil, err
 		}
 	}
-	return tilebridge.VerifyModule(ctx, k, mod)
+	return hoppertileir.VerifyModule(ctx, k, mod)
 }
 
-func recordDualTarget(r *QualificationReceipt, rep *tilebridge.Report) {
+func recordDualTarget(r *QualificationReceipt, rep *hoppertileir.Report) {
 	r.TileIRAgreement = rep.Elements > 0
 	r.TileIRMaxAbsDiff = max(rep.CUDAMaxAbsDiff, rep.TileIRMaxAbsDiff)
 	r.TileIRElements = rep.Elements
 }
 
-// VerifyStepTileIRBytecode lowers k with [tilebridge.Lower], checks that
+// VerifyStepTileIRBytecode lowers k with [hoppertileir.Lower], checks that
 // every operation is in the Tile IR op table, prints and reparses the
 // module, and verifies that it encodes to valid \x7fTileIR\x00 bytecode.
 // It says nothing about what the module computes.
 func VerifyStepTileIRBytecode(k hopper.PlanKernel) error {
-	mod, err := tilebridge.Lower(k)
+	mod, err := hoppertileir.Lower(k)
 	if err != nil {
 		return err
 	}

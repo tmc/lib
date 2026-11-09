@@ -1,4 +1,4 @@
-package tilebridge
+package hoppertileir
 
 import (
 	"fmt"

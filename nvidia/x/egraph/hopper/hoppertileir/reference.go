@@ -1,4 +1,4 @@
-package tilebridge
+package hoppertileir
 
 import (
 	"fmt"
@@ -13,7 +13,7 @@ import (
 // each output, rows by D, by name.
 func referenceRow(k hopper.RowKernel, inputs map[string][]float32, rows int) (map[string][]float64, error) {
 	if len(k.Outputs) == 0 {
-		return nil, fmt.Errorf("tilebridge: row kernel %s has no outputs", k.Name)
+		return nil, fmt.Errorf("hoppertileir: row kernel %s has no outputs", k.Name)
 	}
 	d := k.D
 	outs := make(map[string][]float64, len(k.Outputs))
@@ -25,7 +25,7 @@ func referenceRow(k hopper.RowKernel, inputs map[string][]float32, rows int) (ma
 		for _, in := range k.Inputs {
 			buf, ok := inputs[in.BufferName()]
 			if !ok {
-				return nil, fmt.Errorf("tilebridge: reference: missing input %s", in.BufferName())
+				return nil, fmt.Errorf("hoppertileir: reference: missing input %s", in.BufferName())
 			}
 			col := make([]float64, d)
 			for c := range col {
@@ -40,10 +40,10 @@ func referenceRow(k hopper.RowKernel, inputs map[string][]float32, rows int) (ma
 				case hopper.Scalar:
 					i = in.Offset
 				default:
-					return nil, fmt.Errorf("tilebridge: reference: input %s has kind %d", in.Name, in.Kind)
+					return nil, fmt.Errorf("hoppertileir: reference: input %s has kind %d", in.Name, in.Kind)
 				}
 				if i < 0 || i >= len(buf) {
-					return nil, fmt.Errorf("tilebridge: reference: input %s index %d out of range", in.Name, i)
+					return nil, fmt.Errorf("hoppertileir: reference: input %s index %d out of range", in.Name, i)
 				}
 				col[c] = float64(buf[i])
 			}
@@ -52,7 +52,7 @@ func referenceRow(k hopper.RowKernel, inputs map[string][]float32, rows int) (ma
 		for _, v := range k.Values {
 			body, err := parseLambda(v.Body.String())
 			if err != nil {
-				return nil, fmt.Errorf("tilebridge: reference: value %s: %w", v.Name, err)
+				return nil, fmt.Errorf("hoppertileir: reference: value %s: %w", v.Name, err)
 			}
 			col := make([]float64, d)
 			args := make([]float64, len(v.Args))
@@ -60,7 +60,7 @@ func referenceRow(k hopper.RowKernel, inputs map[string][]float32, rows int) (ma
 				for i, a := range v.Args {
 					x, ok := env[a]
 					if !ok {
-						return nil, fmt.Errorf("tilebridge: reference: unbound argument %q", a)
+						return nil, fmt.Errorf("hoppertileir: reference: unbound argument %q", a)
 					}
 					args[i] = x[c]
 				}
@@ -81,14 +81,14 @@ func referenceRow(k hopper.RowKernel, inputs map[string][]float32, rows int) (ma
 				}
 				fill(col, m)
 			default:
-				return nil, fmt.Errorf("tilebridge: reference: unsupported reduction %q", v.Reduce)
+				return nil, fmt.Errorf("hoppertileir: reference: unsupported reduction %q", v.Reduce)
 			}
 			env[v.Name] = col
 		}
 		for _, o := range k.Outputs {
 			col, ok := env[o.Value]
 			if !ok {
-				return nil, fmt.Errorf("tilebridge: reference: unbound output %q", o.Value)
+				return nil, fmt.Errorf("hoppertileir: reference: unbound output %q", o.Value)
 			}
 			copy(outs[o.Name][r*d:], col)
 		}
@@ -176,7 +176,7 @@ func (n *lambdaNode) eval64(args []float64) float64 {
 // is an executor of the lowering, not an oracle.
 func Eval(mod *tileir.Module, k hopper.PlanKernel, bufs map[string][]float32) error {
 	if k.Rows <= 0 {
-		return fmt.Errorf("tilebridge: %d rows", k.Rows)
+		return fmt.Errorf("hoppertileir: %d rows", k.Rows)
 	}
 	return evalModule(mod, [3]int{k.Rows, 1, 1}, bufs)
 }

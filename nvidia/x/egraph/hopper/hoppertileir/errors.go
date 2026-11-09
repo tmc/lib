@@ -1,4 +1,4 @@
-package tilebridge
+package hoppertileir
 
 import (
 	"errors"
@@ -6,7 +6,7 @@ import (
 )
 
 // ErrUnsupported matches every [*UnsupportedError] under [errors.Is].
-var ErrUnsupported = errors.New("tilebridge: unsupported kernel")
+var ErrUnsupported = errors.New("hoppertileir: unsupported kernel")
 
 // An UnsupportedError reports a kernel, or a feature of one, that this
 // package refuses to lower rather than lower incorrectly.
@@ -17,7 +17,7 @@ type UnsupportedError struct {
 }
 
 func (e *UnsupportedError) Error() string {
-	return fmt.Sprintf("tilebridge: kernel %s: %s unsupported: %s", e.Kernel, e.Field, e.Reason)
+	return fmt.Sprintf("hoppertileir: kernel %s: %s unsupported: %s", e.Kernel, e.Field, e.Reason)
 }
 
 // Is reports whether target is [ErrUnsupported].

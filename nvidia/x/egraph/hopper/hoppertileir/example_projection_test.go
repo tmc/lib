@@ -1,10 +1,10 @@
-package tilebridge_test
+package hoppertileir_test
 
 import (
 	"fmt"
 
 	"github.com/tmc/lib/nvidia/x/egraph"
-	"github.com/tmc/lib/nvidia/x/egraph/tilebridge"
+	"github.com/tmc/lib/nvidia/x/egraph/hopper/hoppertileir"
 )
 
 func ExampleLowerNormalizedProjection() {
@@ -12,7 +12,7 @@ func ExampleLowerNormalizedProjection() {
 	expr := &egraph.Expr{Op: "tile_rmsnorm_proj", Data: shape, Children: []*egraph.Expr{
 		egraph.NewLeafNode("x"), egraph.NewLeafNode("norm"), egraph.NewLeafNode("eps"), egraph.NewLeafNode("projection"),
 	}}
-	mod, err := tilebridge.LowerNormalizedProjection(expr, "")
+	mod, err := hoppertileir.LowerNormalizedProjection(expr, "")
 	if err != nil {
 		panic(err)
 	}

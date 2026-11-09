@@ -1,11 +1,11 @@
-package tilebridge_test
+package hoppertileir_test
 
 import (
 	"fmt"
 	"math"
 
 	"github.com/tmc/lib/nvidia/x/egraph/hopper"
-	"github.com/tmc/lib/nvidia/x/egraph/tilebridge"
+	"github.com/tmc/lib/nvidia/x/egraph/hopper/hoppertileir"
 )
 
 func ExampleLower() {
@@ -17,14 +17,14 @@ func ExampleLower() {
 		Outputs: []hopper.RowTensor{{Name: "out", DType: hopper.F32, Kind: hopper.RowData, Value: "y"}},
 	}
 	pk := hopper.PlanKernel{Row: &k, Rows: 1}
-	mod, err := tilebridge.Lower(pk)
+	mod, err := hoppertileir.Lower(pk)
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
 	out := []float32{float32(math.NaN()), 0, 0, 0}
 	bufs := map[string][]float32{"x": {1, 2, 3, 4}, "out": out}
-	if err := tilebridge.Eval(mod, pk, bufs); err != nil {
+	if err := hoppertileir.Eval(mod, pk, bufs); err != nil {
 		fmt.Println(err)
 		return
 	}
