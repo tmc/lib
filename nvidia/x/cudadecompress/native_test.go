@@ -1,4 +1,4 @@
-package cudadecomp
+package cudadecompress
 
 import (
 	"context"

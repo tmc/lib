@@ -1,4 +1,4 @@
-// Package cudadecomp prepares weight tensors for the CUDA hardware
+// Package cudadecompress prepares weight tensors for the CUDA hardware
 // decompression engine and stages them from storage through decompression
 // to their consumer.
 //
@@ -32,4 +32,4 @@
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia. Its API may change or be removed in patch
 // releases.
-package cudadecomp
+package cudadecompress

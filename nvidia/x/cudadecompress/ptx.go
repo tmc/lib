@@ -1,4 +1,4 @@
-package cudadecomp
+package cudadecompress
 
 import (
 	"fmt"
@@ -34,11 +34,11 @@ var ptxIdent = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // elements at out[2i] and out[2i+1], merging the bytes with two prmt.b32.
 func EmitBytePlaneMergePTX(name, target string) (string, error) {
 	if !ptxIdent.MatchString(name) {
-		return "", fmt.Errorf("cudadecomp: bad kernel name %q", name)
+		return "", fmt.Errorf("cudadecompress: bad kernel name %q", name)
 	}
 	version, ok := ptxVersions[target]
 	if !ok {
-		return "", fmt.Errorf("cudadecomp: unsupported target %q", target)
+		return "", fmt.Errorf("cudadecompress: unsupported target %q", target)
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, ".version %s\n.target %s\n.address_size 64\n\n", version, target)

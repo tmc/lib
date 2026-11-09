@@ -1,11 +1,11 @@
-package cudadecomp_test
+package cudadecompress_test
 
 import (
 	"context"
 	"fmt"
 	"slices"
 
-	"github.com/tmc/lib/nvidia/x/cudadecomp"
+	"github.com/tmc/lib/nvidia/x/cudadecompress"
 )
 
 func ExampleCompressBF16() {
@@ -14,11 +14,11 @@ func ExampleCompressBF16() {
 	for i := range w {
 		w[i] = []uint16{0x3f80, 0xbf00, 0x3e80}[i%3]
 	}
-	ct, err := cudadecomp.CompressBF16("w", w, cudadecomp.CodecLZ4)
+	ct, err := cudadecompress.CompressBF16("w", w, cudadecompress.CodecLZ4)
 	if err != nil {
 		panic(err)
 	}
-	got, err := cudadecomp.DecompressBF16(context.Background(), ct)
+	got, err := cudadecompress.DecompressBF16(context.Background(), ct)
 	if err != nil {
 		panic(err)
 	}

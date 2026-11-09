@@ -1,4 +1,4 @@
-package cudadecomp
+package cudadecompress
 
 import (
 	"context"
@@ -24,7 +24,7 @@ func (c Codec) Algorithm() (driver.MemDecompressAlgorithm, error) {
 	case CodecDeflate:
 		return driver.MemDecompressAlgorithmDeflate, nil
 	}
-	return 0, fmt.Errorf("cudadecomp: codec %v has no hardware algorithm", c)
+	return 0, fmt.Errorf("cudadecompress: codec %v has no hardware algorithm", c)
 }
 
 // CheckDevice reports whether a device whose decompression attributes are
@@ -41,10 +41,10 @@ func (t Tensor) CheckDevice(algorithms driver.MemDecompressAlgorithm, maxLength 
 			return err
 		}
 		if algorithms&a == 0 {
-			return fmt.Errorf("cudadecomp: chunk %d: device lacks %v (mask %#x)", i, c.Codec, int32(algorithms))
+			return fmt.Errorf("cudadecompress: chunk %d: device lacks %v (mask %#x)", i, c.Codec, int32(algorithms))
 		}
 		if int(c.DstSize) > maxLength || int(c.SrcSize) > maxLength {
-			return fmt.Errorf("cudadecomp: chunk %d: %d bytes exceed device maximum %d", i, max(c.DstSize, c.SrcSize), maxLength)
+			return fmt.Errorf("cudadecompress: chunk %d: %d bytes exceed device maximum %d", i, max(c.DstSize, c.SrcSize), maxLength)
 		}
 	}
 	return nil
@@ -146,7 +146,7 @@ func inRange(i, n int) int {
 // fills it and the step that drains it, inclusive.
 func VerifySchedule(steps []Step, n, slots int) error {
 	if slots <= 0 {
-		return fmt.Errorf("cudadecomp: %d slots", slots)
+		return fmt.Errorf("cudadecompress: %d slots", slots)
 	}
 	read := make([]int, n)
 	dec := make([]int, n)
@@ -159,10 +159,10 @@ func VerifySchedule(steps []Step, n, slots int) error {
 			return nil
 		}
 		if chunk >= n {
-			return fmt.Errorf("cudadecomp: step %d: %s chunk %d of %d", step, stage, chunk, n)
+			return fmt.Errorf("cudadecompress: step %d: %s chunk %d of %d", step, stage, chunk, n)
 		}
 		if at[chunk] >= 0 {
-			return fmt.Errorf("cudadecomp: chunk %d: %s twice", chunk, stage)
+			return fmt.Errorf("cudadecompress: chunk %d: %s twice", chunk, stage)
 		}
 		at[chunk] = step
 		return nil
@@ -180,17 +180,17 @@ func VerifySchedule(steps []Step, n, slots int) error {
 	}
 	for i := range n {
 		if read[i] < 0 || dec[i] <= read[i] || use[i] <= dec[i] {
-			return fmt.Errorf("cudadecomp: chunk %d: read at %d, decompressed at %d, consumed at %d", i, read[i], dec[i], use[i])
+			return fmt.Errorf("cudadecompress: chunk %d: read at %d, decompressed at %d, consumed at %d", i, read[i], dec[i], use[i])
 		}
 		for j := range n {
 			if j == i || j%slots != i%slots {
 				continue
 			}
 			if read[i] <= read[j] && read[j] <= dec[i] {
-				return fmt.Errorf("cudadecomp: chunk %d overwrites compressed slot %d at step %d before chunk %d is decompressed", j, i%slots, read[j], i)
+				return fmt.Errorf("cudadecompress: chunk %d overwrites compressed slot %d at step %d before chunk %d is decompressed", j, i%slots, read[j], i)
 			}
 			if dec[i] <= dec[j] && dec[j] <= use[i] {
-				return fmt.Errorf("cudadecomp: chunk %d overwrites decompressed slot %d at step %d before chunk %d is consumed", j, i%slots, dec[j], i)
+				return fmt.Errorf("cudadecompress: chunk %d overwrites decompressed slot %d at step %d before chunk %d is consumed", j, i%slots, dec[j], i)
 			}
 		}
 	}
@@ -225,7 +225,7 @@ func Run(ctx context.Context, r io.ReaderAt, base int64, t Tensor, consume func(
 			wg.Go(func() {
 				c := t.Chunks[i]
 				if _, err := r.ReadAt(src[i%slots][:c.SrcSize], base+int64(c.SrcOffset)); err != nil {
-					errs[0] = fmt.Errorf("cudadecomp: read chunk %d: %w", i, err)
+					errs[0] = fmt.Errorf("cudadecompress: read chunk %d: %w", i, err)
 				}
 			})
 		}

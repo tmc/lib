@@ -1,4 +1,4 @@
-package cudadecomp
+package cudadecompress
 
 import (
 	"bytes"
@@ -76,7 +76,7 @@ func (t Tensor) Ratio() float64 {
 
 // ErrChunkCorrupted reports a chunk that failed to decode or whose checksum
 // does not match.
-var ErrChunkCorrupted = errors.New("cudadecomp: chunk corrupted")
+var ErrChunkCorrupted = errors.New("cudadecompress: chunk corrupted")
 
 var castagnoli = crc32.MakeTable(crc32.Castagnoli)
 
@@ -97,10 +97,10 @@ func CompressBF16(name string, w []uint16, codec Codec) (Tensor, error) {
 // segment bytes.
 func compress(name string, data []byte, codec Codec, layout Layout, chunkSize, segment int) (Tensor, error) {
 	if chunkSize <= 0 || chunkSize > 1<<30 {
-		return Tensor{}, fmt.Errorf("cudadecomp: chunk size %d out of range", chunkSize)
+		return Tensor{}, fmt.Errorf("cudadecompress: chunk size %d out of range", chunkSize)
 	}
 	if codec > CodecDeflate {
-		return Tensor{}, fmt.Errorf("cudadecomp: unknown codec %v", codec)
+		return Tensor{}, fmt.Errorf("cudadecompress: unknown codec %v", codec)
 	}
 	t := Tensor{Name: name, Codec: codec, Layout: layout, ChunkSize: chunkSize, Size: len(data)}
 	var buf bytes.Buffer
@@ -127,7 +127,7 @@ func compress(name string, data []byte, codec Codec, layout Layout, chunkSize, s
 				}
 				w.Write(raw)
 				if err := w.Close(); err != nil {
-					return Tensor{}, fmt.Errorf("cudadecomp: deflate: %w", err)
+					return Tensor{}, fmt.Errorf("cudadecompress: deflate: %w", err)
 				}
 				enc = buf.Bytes()
 			}
@@ -155,7 +155,7 @@ func (t Tensor) DecompressChunk(dst []byte, c Chunk) error {
 // decodeChunk decodes src, the compressed bytes of c, into dst.
 func decodeChunk(dst, src []byte, c Chunk) error {
 	if len(dst) != int(c.DstSize) {
-		return fmt.Errorf("cudadecomp: destination holds %d bytes, chunk %d", len(dst), c.DstSize)
+		return fmt.Errorf("cudadecompress: destination holds %d bytes, chunk %d", len(dst), c.DstSize)
 	}
 	switch c.Codec {
 	case CodecStored:
@@ -213,7 +213,7 @@ func (t Tensor) Decompress(ctx context.Context) ([]byte, error) {
 // original weights.
 func DecompressBF16(ctx context.Context, t Tensor) ([]uint16, error) {
 	if t.Layout != LayoutBytePlanes || t.Size%2 != 0 {
-		return nil, fmt.Errorf("cudadecomp: tensor %q is not BF16 byte planes", t.Name)
+		return nil, fmt.Errorf("cudadecompress: tensor %q is not BF16 byte planes", t.Name)
 	}
 	planes, err := t.Decompress(ctx)
 	if err != nil {
