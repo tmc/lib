@@ -522,6 +522,7 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 				generationByStep[tok.StepID] = tok.SettingsGeneration
 			}
 			tokenCount++
+			tok.Text = s.tokenText(tok)
 			out, stepIDs, admissionStepID, stopped := stop.writeToken(tok)
 			if out != "" {
 				send(chunk(out, nil, stepIDs, admissionStepID))
@@ -565,7 +566,7 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 			tokenCount++
 			trace.token(tok.ID, time.Now(), false)
 			tokenIDs = append(tokenIDs, tok.ID)
-			out, done := stop.write(tok.Text)
+			out, done := stop.write(s.tokenText(tok))
 			fullText.WriteString(out)
 			return !done
 		})
@@ -652,6 +653,18 @@ func finishReason(stopped bool, tokens, maxTokens int) string {
 // promptTokens tokenizes prompt as prefill will, with the configured BOS,
 // and reports the count. Without a tokenizer it estimates the count and
 // returns no IDs, leaving tokenization to the backend.
+// tokenText returns the text a response shows for tok. A special token,
+// such as Llama 3's <|eot_id|>, shows none, as with skip_special_tokens in
+// Hugging Face, SGLang and vLLM; it still counts as a completion token.
+func (s *TelemetryServer) tokenText(tok continuousbatch.Token) string {
+	if s.engine != nil {
+		if t, ok := s.engine.tokenizer.(interface{ IsSpecial(int32) bool }); ok && t.IsSpecial(tok.ID) {
+			return ""
+		}
+	}
+	return tok.Text
+}
+
 func (s *TelemetryServer) promptTokens(prompt string) (int, []int32) {
 	if s.engine == nil || s.engine.tokenizer == nil {
 		return len(prompt) / 4, nil

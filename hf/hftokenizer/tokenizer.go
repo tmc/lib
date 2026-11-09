@@ -161,6 +161,10 @@ func (t *Tokenizer) Decode(ids []int32) (string, error) {
 	return lossyUTF8(b), nil
 }
 
+// IsSpecial reports whether id is an added token marked special, which
+// Decode and DecodeBytes omit.
+func (t *Tokenizer) IsSpecial(id int32) bool { return t != nil && t.special[id] }
+
 // MaxTokenID returns the largest declared token ID, including added tokens.
 // IDs need not be contiguous; an embedding table must have more rows than this ID.
 func (t *Tokenizer) MaxTokenID() int32 { return t.maxID }

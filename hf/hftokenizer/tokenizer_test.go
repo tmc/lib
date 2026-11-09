@@ -769,3 +769,20 @@ func readLlama3PreTokenize(t *testing.T) *llama3PreTokenize {
 	}
 	return &file
 }
+
+func TestIsSpecial(t *testing.T) {
+	tok := readTokenizer(t, "testdata/llama.json")
+	tests := []struct {
+		id   int32
+		want bool
+	}{
+		{265, true},  // <EOS>, an added token marked special
+		{97, false},  // a byte token
+		{999, false}, // not in the vocabulary
+	}
+	for _, tt := range tests {
+		if got := tok.IsSpecial(tt.id); got != tt.want {
+			t.Errorf("IsSpecial(%d) = %t, want %t", tt.id, got, tt.want)
+		}
+	}
+}

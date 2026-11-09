@@ -588,6 +588,20 @@ func (tok *BpeTokenizer) decodeHF(tokens []int32) string {
 }
 
 // VocabSize returns the total vocabulary size.
+// IsSpecial reports whether id is a special token: for a byte-level file,
+// an added token marked special; otherwise any added token.
+func (tok *BpeTokenizer) IsSpecial(id int32) bool {
+	if tok.hf != nil {
+		return tok.hf.IsSpecial(id)
+	}
+	for _, v := range tok.special {
+		if v == id {
+			return true
+		}
+	}
+	return false
+}
+
 func (tok *BpeTokenizer) VocabSize() int {
 	if tok.hf != nil {
 		return int(tok.hf.MaxTokenID()) + 1

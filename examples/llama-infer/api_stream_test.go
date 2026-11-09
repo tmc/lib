@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -117,7 +118,10 @@ func readStream(t *testing.T, body string) streamResult {
 		}
 		var c struct {
 			Choices []struct {
-				Text         string `json:"text"`
+				Text  string `json:"text"`
+				Delta struct {
+					Content string `json:"content"`
+				} `json:"delta"`
 				FinishReason string `json:"finish_reason"`
 			} `json:"choices"`
 			Usage *Usage `json:"usage"`
@@ -129,7 +133,7 @@ func readStream(t *testing.T, body string) streamResult {
 			t.Fatalf("bad event %q: %v", data, err)
 		}
 		for _, ch := range c.Choices {
-			r.text += ch.Text
+			r.text += ch.Text + ch.Delta.Content
 			if ch.FinishReason != "" {
 				r.finish = ch.FinishReason
 			}
@@ -310,6 +314,92 @@ func TestCompletionsRejectBeforeStream(t *testing.T) {
 			}
 			if resp.Error.Code != tt.code || !strings.Contains(resp.Error.Message, tt.message) {
 				t.Errorf("error = %+v, want code %q and a message containing %q", resp.Error, tt.code, tt.message)
+			}
+		})
+	}
+}
+
+// tokenBackend generates its tokens in order and reports end of sequence on
+// the last one.
+type tokenBackend struct{ tokens []continuousbatch.Token }
+
+func (b *tokenBackend) result(state *continuousbatch.State) continuousbatch.Result {
+	n := min(state.Generated, len(b.tokens)-1)
+	return continuousbatch.Result{Token: b.tokens[n], Done: n == len(b.tokens)-1}
+}
+
+func (b *tokenBackend) Prefill(_ context.Context, state *continuousbatch.State) (continuousbatch.Token, error) {
+	return b.result(state).Token, nil
+}
+
+func (b *tokenBackend) PrefillBatch(requests []continuousbatch.PrefillRequest) []continuousbatch.Result {
+	results := make([]continuousbatch.Result, len(requests))
+	for i, r := range requests {
+		results[i] = b.result(r.State)
+	}
+	return results
+}
+
+func (b *tokenBackend) DecodeBatch(_ context.Context, states []*continuousbatch.State) []continuousbatch.Result {
+	results := make([]continuousbatch.Result, len(states))
+	for i, state := range states {
+		results[i] = b.result(state)
+	}
+	return results
+}
+
+func (*tokenBackend) Release(*continuousbatch.State) {}
+func (*tokenBackend) Close()                         {}
+
+// TestCompletionsOmitSpecialTokens checks that neither a stream nor a
+// whole response shows the text of special tokens, including the
+// end-of-turn token that ends generation, while counting them.
+func TestCompletionsOmitSpecialTokens(t *testing.T) {
+	const header, eot = 300, 301
+	tok := NewByteTokenizer()
+	tok.special = map[string]int32{"<|start_header_id|>": header, "<|eot_id|>": eot}
+	backend := tokenBackend{tokens: []continuousbatch.Token{
+		{ID: 'H', Text: "H"},
+		{ID: 'i', Text: "i"},
+		{ID: header, Text: "<|start_header_id|>"},
+		{ID: '!', Text: "!"},
+		{ID: eot, Text: "<|eot_id|>"},
+	}}
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {
+			srv := NewTelemetryServer(&ModelEngine{tokenizer: tok}, Config{Name: "test"})
+			sched, err := continuousbatch.New(&backend, continuousbatch.Config{MaxActive: 1, MaxQueue: 1, MaxBatch: 1, TokenBuffer: 16})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = sched.Close() })
+			srv.continuous = sched
+			body := fmt.Sprintf(`{"messages":[{"role":"user","content":"p"}],"max_tokens":8,"stream":%t,"stream_options":{"include_usage":true}}`, stream)
+			if !stream {
+				body = `{"messages":[{"role":"user","content":"p"}],"max_tokens":8}`
+			}
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body)))
+			if w.Code != http.StatusOK {
+				t.Fatalf("status %d: %s", w.Code, w.Body)
+			}
+			var text, finish string
+			var usage *Usage
+			if stream {
+				got := readStream(t, w.Body.String())
+				text, finish, usage = got.text, got.finish, got.usage
+			} else {
+				var resp ChatCompletionResponse
+				if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+					t.Fatal(err)
+				}
+				text, finish, usage = resp.Choices[0].Message.Content, resp.Choices[0].FinishReason, &resp.Usage
+			}
+			if text != "Hi!" || finish != "stop" {
+				t.Errorf("content %q, finish %q; want %q, %q", text, finish, "Hi!", "stop")
+			}
+			if usage == nil || usage.CompletionTokens != 5 {
+				t.Errorf("usage = %+v, want 5 completion tokens", usage)
 			}
 		})
 	}
