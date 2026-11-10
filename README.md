@@ -64,3 +64,7 @@ cd nvidia && GOWORK=off go build ./... && GOWORK=off go test ./...
 Some modules still use relative `replace` directives and unpublished dependency
 versions. Building them in this checkout does not prove that consumers can
 install them.
+
+To vet every module standalone, run `./all.bash` from the repository root.
+It prints one line per module and a summary; modules whose local `replace`
+targets are missing are reported as skipped, not passed.
