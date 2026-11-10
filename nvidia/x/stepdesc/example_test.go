@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strings"
 
 	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
@@ -61,4 +62,29 @@ func ExampleReplay() {
 	}
 	fmt.Println(rep.Steps, rep.Tokens, len(rep.Diverged()))
 	// Output: 3 3 0
+}
+
+func ExampleCauseRanges() {
+	for _, r := range stepdesc.CauseRanges() {
+		owner := r.Owner
+		if owner == "" {
+			owner = "unclaimed"
+		}
+		fmt.Printf("%d-%d %s\n", r.First, r.Last, owner)
+	}
+	// Output:
+	// 0-8 stepdesc
+	// 9-13 kv cache
+	// 14-15 unclaimed
+	// 16-19 control plane
+}
+
+func ExampleCauseHeader() {
+	h := stepdesc.CauseHeader()
+	for _, line := range strings.Split(h, "\n") {
+		if strings.Contains(line, "DEADLINE") {
+			fmt.Println(line)
+		}
+	}
+	// Output: #define STEPDESC_ABORT_DEADLINE 7u
 }

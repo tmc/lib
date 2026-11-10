@@ -11,6 +11,8 @@
 //
 // The Abort constants are the one table of cause codes that abort words
 // carry, on the host, in the planner and in cudamega's persistent kernels.
+// [CauseRanges] lists which subsystem allocates each block of codes, and
+// [CauseHeader] emits the table as C macros for device code.
 //
 // [Descriptor.MarshalBinary] and [Decode] use a little-endian layout with
 // an explicit [Version] and a CRC-32C trailer. Decoding refuses a record
