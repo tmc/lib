@@ -24,7 +24,7 @@ func main() {
 	}
 }
 func run() error {
-	mode := flag.String("mode", "fit", "fit, fit-spans, check, diff, or split")
+	mode := flag.String("mode", "fit", "fit, fit-spans, spans (print the capture), check, diff, or split")
 	input := flag.String("input", "", "capture JSON, spans JSONL, or first fitted model")
 	output := flag.String("output", "", "fitted model destination")
 	cuts := flag.String("cuts", "4,16,64", "inclusive decode-row band limits")
@@ -128,7 +128,7 @@ func run() error {
 	switch *mode {
 	case "fit":
 		capture, err = pdcost.ReadCapture(f)
-	case "fit-spans":
+	case "fit-spans", "spans":
 		pf, e := os.Open(*provenance)
 		if e != nil {
 			return fmt.Errorf("pdcost: open provenance: %w", e)
@@ -152,6 +152,9 @@ func run() error {
 		return err
 	}
 	capture.Provenance.Sources = append(capture.Provenance.Sources, inputSource)
+	if *mode == "spans" {
+		return encoder.Encode(capture)
+	}
 	model, err := pdcost.Fit(capture, bands)
 	if err != nil {
 		return err
