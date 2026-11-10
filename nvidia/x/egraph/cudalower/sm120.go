@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudadtype"
+	"github.com/tmc/lib/nvidia/x/mxfp4"
 )
 
 // sm120Prelude provides workstation/edge Blackwell (sm_120a / sm_121a / sm_120f)
@@ -66,9 +67,7 @@ EG_DEV void eg_sm120_dequant_nvfp4_pair(uint32_t packed_byte, uint32_t scale_e4m
 EG_DEV void eg_sm120_mma_nvfp4_16864(
     float d[4], const uint32_t a[4], const uint32_t b[2], uint32_t sfa, uint32_t sfb) {
 #if EG_SM120_FAMILY
-    asm volatile(
-        "mma.sync.aligned.m16n8k64.row.col.kind::mxf4nvf4.block_scale.scale_vec::4X.f32.e2m1.e2m1.f32.ue4m3 "
-        "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3}, %10, {0, 0}, %11, {0, 0};"
+    asm volatile("` + mxfp4.NVFP4MMAAsm + `"
         : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3])
         : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]),
           "r"(b[0]), "r"(b[1]), "r"(sfa), "r"(sfb));

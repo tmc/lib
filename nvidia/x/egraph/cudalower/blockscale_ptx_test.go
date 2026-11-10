@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/mxfp4"
 )
 
 // invalidUE4M3BlockScale matches a block-scaled MMA that pairs .ue4m3 scales
@@ -83,9 +85,12 @@ func TestNoUE4M3WithoutScaleVec4X(t *testing.T) {
 			t.Fatal(err)
 		}
 		check("SM120BlockScaledGEMM "+target, src)
-		const want = "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3}, %10, {0, 0}, %11, {0, 0};"
+		const want = "{%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%0, %1, %2, %3}, %10, {0, 0}, %11, {0, 0};"
 		if !strings.Contains(src, want) {
 			t.Errorf("SM120BlockScaledGEMM %s: mma operands are not %q (bare scale registers)", target, want)
+		}
+		if n := strings.Count(src, mxfp4.NVFP4MMAAsm); n != 1 {
+			t.Errorf("SM120BlockScaledGEMM %s: source has %d copies of mxfp4.NVFP4MMAAsm, want 1", target, n)
 		}
 		// GB10 is sm_121a (__CUDA_ARCH__ 1210); the PTX ISA gives the whole
 		// sm_120 family mma.sync .block_scale, so the asm must not be fenced
