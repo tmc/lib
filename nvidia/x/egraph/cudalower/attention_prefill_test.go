@@ -4,10 +4,120 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
+
+// prefillCase is a PrefillAttention input: a chunk of n BF16 query rows at
+// positions start .. start+n-1 over a cache of pages pages, with a permuted
+// page table.
+type prefillCase struct {
+	a        PrefillAttention
+	start, n int
+	q, k, v  []float32
+	table    []int32
+}
+
+func newPrefillCase(t *testing.T, a PrefillAttention, start, n int) prefillCase {
+	t.Helper()
+	rng := rand.New(rand.NewPCG(1, uint64(n)))
+	rnd := func(n int) []float32 {
+		v := make([]float32, n)
+		for i := range v {
+			v[i] = cudadtype.BF16frombits(cudadtype.BF16bits(float32(rng.NormFloat64())))
+		}
+		return v
+	}
+	c := prefillCase{a: a, start: start, n: n, table: make([]int32, a.MaxPages)}
+	for i, p := range rng.Perm(a.MaxPages) {
+		c.table[i] = int32(p)
+	}
+	slots := a.MaxPages * a.PageSize
+	if start+n > slots {
+		t.Fatalf("%d positions exceed %d slots", start+n, slots)
+	}
+	c.q = rnd(n * a.NumHeads * a.HeadDim)
+	c.k, c.v = rnd(slots*a.KVHeads*a.HeadDim), rnd(slots*a.KVHeads*a.HeadDim)
+	return c
+}
+
+// run runs src, c.a's kernel or a mutant of it, on the emulator and returns
+// the output. The output starts as NaN, so a row the kernel never writes
+// shows.
+func (c prefillCase) run(t *testing.T, src string) []float64 {
+	t.Helper()
+	grid, block := c.a.Grid(c.n)
+	res := runEmu(t, src, fmt.Sprintf("eg_emu_launch(dim3(%d, %d, %d), dim3(%d), 0, %s, q, k_cache, v_cache, page_table, %d, %d, out)",
+		grid[0], grid[1], grid[2], block[0], c.a.Name, c.start, c.n),
+		emuBuf{"q", "uint16_t", toBF16Buf(c.q)},
+		emuBuf{"k_cache", "uint16_t", toBF16Buf(c.k)},
+		emuBuf{"v_cache", "uint16_t", toBF16Buf(c.v)},
+		emuBuf{"page_table", "int32_t", i32Bytes(c.table)},
+		emuBuf{"out", "uint16_t", poison(2 * c.n * c.a.NumHeads * c.a.HeadDim)})
+	got := bytesU16(res["out"])
+	out := make([]float64, len(got))
+	for i, u := range got {
+		out[i] = float64(cudadtype.BF16frombits(u))
+	}
+	return out
+}
+
+// reference returns the causal attention output in float64.
+func (c prefillCase) reference() []float64 {
+	a := c.a
+	d, hq, hkv := a.HeadDim, a.NumHeads, a.KVHeads
+	slot := func(p int) int { return int(c.table[p/a.PageSize])*a.PageSize + p%a.PageSize }
+	scale := 1 / math.Sqrt(float64(d))
+	out := make([]float64, c.n*hq*d)
+	for i := range c.n {
+		pos := c.start + i
+		for h := range hq {
+			kvh := h / (hq / hkv)
+			qv := c.q[(i*hq+h)*d:][:d]
+			s := make([]float64, pos+1)
+			mx := math.Inf(-1)
+			for p := range s {
+				kv := c.k[(slot(p)*hkv+kvh)*d:][:d]
+				for j := range d {
+					s[p] += float64(qv[j]) * float64(kv[j])
+				}
+				s[p] *= scale
+				mx = max(mx, s[p])
+			}
+			var sum float64
+			for p := range s {
+				s[p] = math.Exp(s[p] - mx)
+				sum += s[p]
+			}
+			for j := range d {
+				var o float64
+				for p := range s {
+					o += s[p] / sum * float64(c.v[(slot(p)*hkv+kvh)*d+j])
+				}
+				out[(i*hq+h)*d+j] = o
+			}
+		}
+	}
+	return out
+}
+
+func maxAbsErr(got, want []float64) float64 {
+	var e float64
+	for i := range want {
+		d := math.Abs(got[i] - want[i])
+		if math.IsNaN(d) {
+			return math.NaN()
+		}
+		e = max(e, d)
+	}
+	return e
+}
+
+// prefillTol bounds max |out - reference|: P is rounded to BF16 before P·V,
+// and out is BF16.
+const prefillTol = 2e-2
 
 func TestPrefillAttentionEmulated(t *testing.T) {
 	parallelTest(t)
@@ -20,81 +130,60 @@ func TestPrefillAttentionEmulated(t *testing.T) {
 		{"gqa4_d128", 8, 2, 128, 5, 70, 16, 8},
 		{"mha_d128_one_tile", 2, 2, 128, 0, 33, 16, 4},
 		{"gqa8_d64_two_tiles", 8, 1, 64, 17, 128, 16, 12},
+		// Llama-3.2-1B: 32 query heads over 8 KV heads of 64, 16-token
+		// pages, a ragged chunk after 100 cached positions.
+		{"llama1b_ctx100", 32, 8, 64, 100, 77, 16, 12},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			parallelTest(t)
 			a := PrefillAttention{Name: "pfa_" + tt.name, NumHeads: tt.hq, KVHeads: tt.hkv, HeadDim: tt.d, PageSize: tt.page, MaxPages: tt.pages}
 			src, err := a.CUDA()
 			if err != nil {
 				t.Fatal(err)
 			}
-			rng := rand.New(rand.NewPCG(1, uint64(tt.n)))
-			rnd := func(n int) []float32 {
-				v := make([]float32, n)
-				for i := range v {
-					v[i] = cudadtype.BF16frombits(cudadtype.BF16bits(float32(rng.NormFloat64())))
-				}
-				return v
+			c := newPrefillCase(t, a, tt.start, tt.n)
+			if e := maxAbsErr(c.run(t, src), c.reference()); !(e <= prefillTol) {
+				t.Errorf("max |out - reference| = %g, want <= %g", e, prefillTol)
 			}
-			// A permuted page table puts position p in slot slot(p).
-			table := make([]int32, tt.pages)
-			for i, p := range rng.Perm(tt.pages) {
-				table[i] = int32(p)
-			}
-			slot := func(p int) int { return int(table[p/tt.page])*tt.page + p%tt.page }
-			slots := tt.pages * tt.page
-			if tt.start+tt.n > slots {
-				t.Fatalf("%d positions exceed %d slots", tt.start+tt.n, slots)
-			}
-			q := rnd(tt.n * tt.hq * tt.d)
-			kc, vc := rnd(slots*tt.hkv*tt.d), rnd(slots*tt.hkv*tt.d)
+		})
+	}
+}
 
-			grid, block := a.Grid(tt.n)
-			res := runEmu(t, src, fmt.Sprintf("eg_emu_launch(dim3(%d, %d, %d), dim3(%d), 0, %s, q, k_cache, v_cache, page_table, %d, %d, out)",
-				grid[0], grid[1], grid[2], block[0], a.Name, tt.start, tt.n),
-				emuBuf{"q", "uint16_t", toBF16Buf(q)},
-				emuBuf{"k_cache", "uint16_t", toBF16Buf(kc)},
-				emuBuf{"v_cache", "uint16_t", toBF16Buf(vc)},
-				emuBuf{"page_table", "int32_t", i32Bytes(table)},
-				emuBuf{"out", "uint16_t", make([]byte, 2*tt.n*tt.hq*tt.d)})
-			got := bytesU16(res["out"])
-
-			scale := 1 / math.Sqrt(float64(tt.d))
-			g := tt.hq / tt.hkv
-			var maxErr float64
-			for i := range tt.n {
-				pos := tt.start + i
-				for h := range tt.hq {
-					kvh := h / g
-					qv := q[(i*tt.hq+h)*tt.d:][:tt.d]
-					s := make([]float64, pos+1)
-					mx := math.Inf(-1)
-					for p := range s {
-						kv := kc[(slot(p)*tt.hkv+kvh)*tt.d:][:tt.d]
-						for d := range tt.d {
-							s[p] += float64(qv[d]) * float64(kv[d])
-						}
-						s[p] *= scale
-						mx = max(mx, s[p])
-					}
-					var sum float64
-					for p := range s {
-						s[p] = math.Exp(s[p] - mx)
-						sum += s[p]
-					}
-					for d := range tt.d {
-						var want float64
-						for p := range s {
-							want += s[p] / sum * float64(vc[(slot(p)*tt.hkv+kvh)*tt.d+d])
-						}
-						e := math.Abs(float64(cudadtype.BF16frombits(got[(i*tt.hq+h)*tt.d+d])) - want)
-						maxErr = max(maxErr, e)
-					}
-				}
+// TestPrefillAttentionMutants checks that the emulated prefill kernel fails
+// the float64 reference when it skips the wait for a step's K and V copies
+// (the emulator lands cp.async data only at the wait), or when it lets a
+// row attend positions after its own.
+func TestPrefillAttentionMutants(t *testing.T) {
+	parallelTest(t)
+	a := PrefillAttention{Name: "pfa_mut", NumHeads: 32, KVHeads: 8, HeadDim: 64, PageSize: 16, MaxPages: 12}
+	src, err := a.CUDA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newPrefillCase(t, a, 100, 77)
+	want := c.reference()
+	tests := []struct {
+		name, old, repl string
+	}{
+		{"kv_wait",
+			"        eg_cp_async_commit();\n        eg_cp_async_wait<0>();\n",
+			"        eg_cp_async_commit();\n"},
+		{"causal_mask",
+			"key <= (hi ? pos1 : pos0)",
+			"key < kv_end"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			parallelTest(t)
+			if n := strings.Count(src, tt.old); n != 1 {
+				t.Fatalf("%q appears %d times, want 1", tt.old, n)
 			}
-			// P is rounded to BF16 before P·V, and out is BF16.
-			if maxErr > 2e-2 {
-				t.Errorf("max |out - reference| = %g, want <= 2e-2", maxErr)
+			msrc := strings.Replace(src, tt.old, tt.repl, 1)
+			if e := maxAbsErr(c.run(t, msrc), want); e <= prefillTol {
+				t.Errorf("mutant survived: max |out - reference| = %g", e)
+			} else {
+				t.Logf("mutant killed: max |out - reference| = %g", e)
 			}
 		})
 	}
