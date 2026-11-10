@@ -3,7 +3,11 @@ package cudapdl
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/cudalaunch"
 
 	"github.com/tmc/lib/nvidia/x/cudakernel"
 )
@@ -268,6 +272,12 @@ type PhaseEffect struct {
 	// Bytes is the positive byte extent of the memory access for EffectMemory.
 	// Must be zero for EffectPureCompute.
 	Bytes uint64
+
+	// NonCoherent declares that an AccessRead may go through the
+	// non-coherent path (an __ldg or const __restrict__ load issued as
+	// ld.global.nc), which griddepcontrol.wait does not order. It is
+	// refused on any other access.
+	NonCoherent bool
 }
 
 // KernelEffects describes the owner-supplied phase effects and barrier placement
@@ -322,13 +332,14 @@ type ResourceSummary struct {
 }
 
 type validatedMemoryEffect struct {
-	role     string
-	kernel   string
-	phase    string
-	resource string
-	access   AccessMode
-	base     uint64
-	bytes    uint64
+	role        string
+	kernel      string
+	phase       string
+	resource    string
+	access      AccessMode
+	base        uint64
+	bytes       uint64
+	nonCoherent bool
 }
 
 func kernelRoleName(name, fallback string) string {
@@ -431,25 +442,8 @@ func validateEffectsAndResources(info cudakernel.TargetInfo, producer, consumer 
 		return ResourceSummary{}, false, fmt.Sprintf("producer kernel %q before_launch_dependents phase writes no handoff memory resource", pName)
 	}
 
-	// Hazard Rule 1: Consumer before_wait preamble must not conflict with any
-	// producer phase (neither reading producer handoff outputs before wait nor
-	// racing with producer before/after launch_dependents).
-	for _, cEff := range consBefore {
-		for _, pEff := range prodBefore {
-			if memoryEffectsAlias(pEff, cEff) {
-				if pEff.access.writes() {
-					return ResourceSummary{}, false, fmt.Sprintf("consumer kernel %q before_wait preamble accesses producer handoff resource %q before %s", cName, cEff.resource, PTXWait)
-				}
-				if cEff.access.writes() {
-					return ResourceSummary{}, false, fmt.Sprintf("consumer kernel %q before_wait preamble mutates shared producer resource %q before %s", cName, cEff.resource, PTXWait)
-				}
-			}
-		}
-		for _, pEff := range prodAfter {
-			if memoryEffectsAlias(pEff, cEff) && (pEff.access.writes() || cEff.access.writes()) {
-				return ResourceSummary{}, false, fmt.Sprintf("concurrent shared-resource hazard between producer kernel %q after_launch_dependents and consumer kernel %q before_wait on resource %q", pName, cName, cEff.resource)
-			}
-		}
+	if reason := pairHazard(pName, cName, slices.Concat(prodBefore, prodAfter), consBefore, consAfter); reason != "" {
+		return ResourceSummary{}, false, reason
 	}
 
 	// Consumer after_wait must read at least one handoff resource written by
@@ -473,18 +467,12 @@ func validateEffectsAndResources(info cudakernel.TargetInfo, producer, consumer 
 		return ResourceSummary{}, false, fmt.Sprintf("consumer kernel %q after_wait phase does not read any handoff resource written by producer kernel %q before_launch_dependents", cName, pName)
 	}
 
-	// Hazard Rule 2: Producer after_launch_dependents trailing work must not
-	// mutate handoff resources written in before_launch_dependents or conflict
-	// with resources accessed by consumer after_wait.
+	// TriggerAfterSharedWrites declares the handoff written before the
+	// trigger, so trailing work must not write it again.
 	for _, pAfter := range prodAfter {
 		for _, pBefore := range prodBefore {
 			if memoryEffectsAlias(pAfter, pBefore) && pBefore.access.writes() && pAfter.access.writes() {
 				return ResourceSummary{}, false, fmt.Sprintf("producer kernel %q after_launch_dependents trailing phase mutates handoff resource %q after trigger", pName, pAfter.resource)
-			}
-		}
-		for _, cAfter := range consAfter {
-			if memoryEffectsAlias(pAfter, cAfter) && (pAfter.access.writes() || cAfter.access.writes()) {
-				return ResourceSummary{}, false, fmt.Sprintf("producer kernel %q after_launch_dependents trailing phase accesses handoff/consumer resource %q after trigger", pName, pAfter.resource)
 			}
 		}
 	}
@@ -574,17 +562,21 @@ func validatePhaseSlice(role, kName, phase string, effects []PhaseEffect) ([]val
 			if eff.Bytes == 0 {
 				return nil, fmt.Sprintf("%s kernel %q phase %s resource %q requires positive byte count", role, kName, phase, resName)
 			}
+			if eff.NonCoherent && eff.Access != AccessRead {
+				return nil, fmt.Sprintf("%s kernel %q phase %s resource %q is non-coherent but not a read", role, kName, phase, resName)
+			}
 			if eff.Base != 0 && eff.Bytes > math.MaxUint64-eff.Base {
 				return nil, fmt.Sprintf("%s kernel %q phase %s resource %q address range [0x%x, +0x%x) overflows uint64", role, kName, phase, resName, eff.Base, eff.Bytes)
 			}
 			cand := validatedMemoryEffect{
-				role:     role,
-				kernel:   kName,
-				phase:    phase,
-				resource: resName,
-				access:   eff.Access,
-				base:     eff.Base,
-				bytes:    eff.Bytes,
+				role:        role,
+				kernel:      kName,
+				phase:       phase,
+				resource:    resName,
+				access:      eff.Access,
+				base:        eff.Base,
+				bytes:       eff.Bytes,
+				nonCoherent: eff.NonCoherent,
 			}
 			for _, prev := range memEffects {
 				if memoryEffectsAlias(prev, cand) {
@@ -613,6 +605,49 @@ func checkAddressRangeConsistency(effects []validatedMemoryEffect) string {
 		}
 	}
 	return ""
+}
+
+// pairHazard returns why CheckStream finds the consumer's effects unsafe
+// after the producer's, or "". The producer is an ordinary launch and the
+// consumer a programmatic one that waits, with its before_wait effects
+// before the wait. Effects with a concrete Base are placed at it; the
+// others, which checkAddressRangeConsistency has made consistent by name,
+// each get a place of their own per resource name, apart from any address.
+func pairHazard(pName, cName string, prod, consBefore, consAfter []validatedMemoryEffect) string {
+	places := map[string]cudalaunch.Range{}
+	place := func(e validatedMemoryEffect) cudalaunch.Range {
+		if e.base != 0 {
+			return cudalaunch.Range{Ptr: driver.DevicePtr(e.base), Bytes: e.bytes}
+		}
+		r, ok := places[e.resource]
+		if !ok {
+			p := driver.DevicePtr(1<<63 | uint64(len(places))<<20)
+			r = cudalaunch.Range{Ptr: p, Bytes: 1, Alloc: p}
+			places[e.resource] = r
+		}
+		return r
+	}
+	var p, c StreamLaunch
+	p.Name, c.Name, c.Programmatic, c.Waits = pName, cName, true, true
+	for _, e := range prod {
+		p.Accesses = append(p.Accesses, StreamAccess{Range: place(e), Access: e.access})
+	}
+	cons := slices.Concat(consBefore, consAfter)
+	for i, e := range cons {
+		c.Accesses = append(c.Accesses, StreamAccess{Range: place(e), Access: e.access, AfterWait: i >= len(consBefore), NonCoherent: e.nonCoherent})
+	}
+	hazards := CheckStream([]StreamLaunch{p, c})
+	if len(hazards) == 0 {
+		return ""
+	}
+	h := hazards[0]
+	pe, ce := prod[h.EarlierAccess], cons[h.LaterAccess]
+	cause := "before " + PTXWait
+	if ce.phase == "after_wait" {
+		cause = "through the non-coherent path, which " + PTXWait + " does not order"
+	}
+	return fmt.Sprintf("consumer kernel %q %s %s resource %q, which producer kernel %q %s %s, %s",
+		cName, ce.phase, verb(ce.access), ce.resource, pName, pe.phase, verb(pe.access), cause)
 }
 
 func memoryEffectsAlias(a, b validatedMemoryEffect) bool {

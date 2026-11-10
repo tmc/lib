@@ -47,7 +47,10 @@
 //
 // # Stream Hazards
 //
-// [CheckStream] checks a whole stream rather than one producer and consumer.
+// [CheckStream] is the one ordering check. CheckEligibility runs it on the
+// producer, launched in the ordinary way, and the consumer, launched
+// programmatically with its BeforeWait effects before the wait and its
+// AfterWait effects after it; it may also run on a whole stream.
 // Each [StreamLaunch] states whether it is programmatic and waits, and the
 // device memory it accesses, with ranges and allocations from
 // [cudalaunch.ArgRange]. CheckStream reports each pair of conflicting

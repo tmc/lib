@@ -366,6 +366,23 @@ func TestPDLCrossPhaseHazardControls(t *testing.T) {
 		}
 	})
 
+	// griddepcontrol.wait returns once the producer grid has completed and
+	// its writes are visible (PTX ISA, griddepcontrol), so the consumer's
+	// after_wait effects are ordered after all the producer's work,
+	// including what it does after launch_dependents.
+	for _, m := range []cudapdl.AccessMode{cudapdl.AccessRead, cudapdl.AccessReadWrite} {
+		t.Run("producer after_launch_dependents and consumer after_wait share output "+m.String(), func(t *testing.T) {
+			prod := testProducerDesc("prod")
+			cons := testConsumerDesc("cons")
+			prod.Effects.AfterLaunchDependents = []cudapdl.PhaseEffect{
+				{Kind: cudapdl.EffectMemory, Resource: "output", Access: m, Bytes: 1024},
+			}
+			if el := cudapdl.CheckEligibility("sm_90", prod, cons); !el.Eligible {
+				t.Fatalf("trailing producer work ordered by the wait refused: %s", el.FallbackReason)
+			}
+		})
+	}
+
 	hazardCases := []struct {
 		name       string
 		mutate     func(prod, cons *cudapdl.KernelDesc)
@@ -378,7 +395,7 @@ func TestPDLCrossPhaseHazardControls(t *testing.T) {
 					{Kind: cudapdl.EffectMemory, Resource: "handoff", Access: cudapdl.AccessRead, Bytes: 1024},
 				}
 			},
-			wantReason: `before_wait preamble accesses producer handoff resource "handoff" before griddepcontrol.wait`,
+			wantReason: `consumer kernel "cons" before_wait reads resource "handoff", which producer kernel "prod" before_launch_dependents writes, before griddepcontrol.wait`,
 		},
 		{
 			name: "consumer before_wait prematurely writes producer input buffer",
@@ -387,7 +404,7 @@ func TestPDLCrossPhaseHazardControls(t *testing.T) {
 					{Kind: cudapdl.EffectMemory, Resource: "input", Access: cudapdl.AccessWrite, Bytes: 1024},
 				}
 			},
-			wantReason: `before_wait preamble mutates shared producer resource "input" before griddepcontrol.wait`,
+			wantReason: `consumer kernel "cons" before_wait writes resource "input", which producer kernel "prod" before_launch_dependents reads, before griddepcontrol.wait`,
 		},
 		{
 			name: "consumer before_wait races with producer after_launch_dependents write",
@@ -399,7 +416,7 @@ func TestPDLCrossPhaseHazardControls(t *testing.T) {
 					{Kind: cudapdl.EffectMemory, Resource: "scratch", Access: cudapdl.AccessRead, Bytes: 1024},
 				}
 			},
-			wantReason: `concurrent shared-resource hazard between producer kernel "prod" after_launch_dependents and consumer kernel "cons" before_wait on resource "scratch"`,
+			wantReason: `consumer kernel "cons" before_wait reads resource "scratch", which producer kernel "prod" after_launch_dependents writes, before griddepcontrol.wait`,
 		},
 		{
 			name: "consumer before_wait write races with producer after_launch_dependents read",
@@ -411,7 +428,7 @@ func TestPDLCrossPhaseHazardControls(t *testing.T) {
 					{Kind: cudapdl.EffectMemory, Resource: "scratch", Access: cudapdl.AccessAtomic, Bytes: 1024},
 				}
 			},
-			wantReason: `concurrent shared-resource hazard between producer kernel "prod" after_launch_dependents and consumer kernel "cons" before_wait on resource "scratch"`,
+			wantReason: `consumer kernel "cons" before_wait atomically updates resource "scratch", which producer kernel "prod" after_launch_dependents reads, before griddepcontrol.wait`,
 		},
 		{
 			name: "consumer before_wait overlaps producer handoff by concrete address range under different name",
@@ -424,7 +441,7 @@ func TestPDLCrossPhaseHazardControls(t *testing.T) {
 					{Kind: cudapdl.EffectMemory, Resource: "aliased_slice", Access: cudapdl.AccessRead, Base: 0x20800, Bytes: 512},
 				}
 			},
-			wantReason: `before_wait preamble accesses producer handoff resource "aliased_slice" before griddepcontrol.wait`,
+			wantReason: `consumer kernel "cons" before_wait reads resource "aliased_slice", which producer kernel "prod" before_launch_dependents writes, before griddepcontrol.wait`,
 		},
 		{
 			name: "inconsistent address range for same logical resource name",
@@ -454,22 +471,20 @@ func TestPDLCrossPhaseHazardControls(t *testing.T) {
 			wantReason: `after_launch_dependents trailing phase mutates handoff resource "handoff" after trigger`,
 		},
 		{
-			name: "producer after_launch_dependents writes consumer after_wait output",
-			mutate: func(prod, _ *cudapdl.KernelDesc) {
-				prod.Effects.AfterLaunchDependents = []cudapdl.PhaseEffect{
-					{Kind: cudapdl.EffectMemory, Resource: "output", Access: cudapdl.AccessReadWrite, Bytes: 1024},
-				}
+			// Lane 12's race: the consumer waits, then reads the handoff
+			// through ld.global.nc, which the wait does not order.
+			name: "consumer after_wait reads producer handoff non-coherently",
+			mutate: func(_, cons *cudapdl.KernelDesc) {
+				cons.Effects.AfterWait[0].NonCoherent = true
 			},
-			wantReason: `after_launch_dependents trailing phase accesses handoff/consumer resource "output" after trigger`,
+			wantReason: `consumer kernel "cons" after_wait reads resource "handoff", which producer kernel "prod" before_launch_dependents writes, through the non-coherent path, which griddepcontrol.wait does not order`,
 		},
 		{
-			name: "producer after_launch_dependents reads consumer after_wait output",
-			mutate: func(prod, _ *cudapdl.KernelDesc) {
-				prod.Effects.AfterLaunchDependents = []cudapdl.PhaseEffect{
-					{Kind: cudapdl.EffectMemory, Resource: "output", Access: cudapdl.AccessRead, Bytes: 1024},
-				}
+			name: "non-coherent write",
+			mutate: func(_, cons *cudapdl.KernelDesc) {
+				cons.Effects.AfterWait[1].NonCoherent = true
 			},
-			wantReason: `after_launch_dependents trailing phase accesses handoff/consumer resource "output" after trigger`,
+			wantReason: `resource "output" is non-coherent but not a read`,
 		},
 	}
 

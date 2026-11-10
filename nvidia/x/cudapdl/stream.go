@@ -146,7 +146,7 @@ func uncovered(launches []StreamLaunch, j, i int) string {
 func verb(m AccessMode) string {
 	switch {
 	case m == AccessAtomic:
-		return "atomic"
+		return "atomically updates"
 	case m.reads() && m.writes():
 		return "reads and writes"
 	case m.writes():
