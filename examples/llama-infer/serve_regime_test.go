@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
 	"github.com/tmc/lib/examples/internal/regime"
+	"github.com/tmc/lib/nvidia/x/changeadmission"
 )
 
 type fakeRegimeClock struct {
@@ -37,20 +37,20 @@ type regimeHarness struct {
 	clock   *fakeRegimeClock
 	calls   atomic.Int32
 	started chan regime.Features
-	release chan error
+	release chan changeadmission.Verdict
 }
 
 func newRegimeHarness(t *testing.T) *regimeHarness {
 	t.Helper()
-	h := &regimeHarness{clock: &fakeRegimeClock{t: time.Date(2026, 11, 9, 0, 0, 0, 0, time.UTC)}, started: make(chan regime.Features, 8), release: make(chan error)}
-	w, err := newServeRegimeWatcher(func(ctx context.Context, f regime.Features) error {
+	h := &regimeHarness{clock: &fakeRegimeClock{t: time.Date(2026, 11, 9, 0, 0, 0, 0, time.UTC)}, started: make(chan regime.Features, 8), release: make(chan changeadmission.Verdict)}
+	w, err := newServeRegimeWatcher(func(ctx context.Context, f regime.Features) (changeadmission.Verdict, string) {
 		h.calls.Add(1)
 		h.started <- f
 		select {
-		case err := <-h.release:
-			return err
+		case v := <-h.release:
+			return v, "test"
 		case <-ctx.Done():
-			return ctx.Err()
+			return changeadmission.Withheld, ctx.Err().Error()
 		}
 	}, h.clock.now, t.Logf)
 	if err != nil {
@@ -118,7 +118,7 @@ func TestServeRegimeReextract(t *testing.T) {
 	if s.Admitted != 0 || cur != "long_prompt" || s.Fallbacks == 0 {
 		t.Errorf("pending: stats %+v, current %s; want fallbacks on long_prompt, nothing admitted", s, cur)
 	}
-	h.release <- nil
+	h.release <- changeadmission.Retained
 	h.wait(t, func(s regime.Stats) bool { return s.Admitted == 1 })
 	h.feed(5*time.Minute, 50000, 100)
 	s, cur = h.stats()
@@ -127,16 +127,23 @@ func TestServeRegimeReextract(t *testing.T) {
 	}
 }
 
+// TestServeRegimeRefused refuses a re-extraction whose verdict is not
+// RETAINED: a round that could not run, and one that ran but promoted no
+// candidate.
 func TestServeRegimeRefused(t *testing.T) {
-	h := newRegimeHarness(t)
-	h.feed(5*time.Minute, 50000, 100)
-	<-h.started
-	h.release <- errors.New("a/a control separates the incumbent from itself")
-	h.wait(t, func(s regime.Stats) bool { return s.Refused == 1 })
-	h.feed(10*time.Minute, 50000, 100)
-	s, cur := h.stats()
-	if s.Refused != 1 || s.Admitted != 0 || cur != "long_prompt" || h.calls.Load() != 1 {
-		t.Errorf("refused: stats %+v, current %s, %d re-extractions; want one refused, on long_prompt", s, cur, h.calls.Load())
+	for _, v := range []changeadmission.Verdict{changeadmission.Withheld, changeadmission.Rejected} {
+		t.Run(string(v), func(t *testing.T) {
+			h := newRegimeHarness(t)
+			h.feed(5*time.Minute, 50000, 100)
+			<-h.started
+			h.release <- v
+			h.wait(t, func(s regime.Stats) bool { return s.Refused == 1 })
+			h.feed(10*time.Minute, 50000, 100)
+			s, cur := h.stats()
+			if s.Refused != 1 || s.Admitted != 0 || cur != "long_prompt" || h.calls.Load() != 1 {
+				t.Errorf("refused: stats %+v, current %s, %d re-extractions; want one refused, on long_prompt", s, cur, h.calls.Load())
+			}
+		})
 	}
 }
 

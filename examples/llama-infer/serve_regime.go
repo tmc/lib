@@ -10,14 +10,16 @@ import (
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
 	"github.com/tmc/lib/examples/internal/regime"
+	"github.com/tmc/lib/nvidia/x/changeadmission"
 )
 
 // Regime re-extraction (serve.regime_reextract) classifies the load of
 // finished requests into regimes. When the load stays outside every regime
 // for the dwell, the watcher runs one background re-extraction for it, a
-// gated autotune round shaped like that load. A round that completes
-// admits a new regime around the load; a round that fails refuses it, and
-// the server stays on the nearest regime.
+// gated autotune round shaped like that load. A round whose
+// changeadmission.Verdict is RETAINED, one that promoted a candidate, admits
+// a new regime around the load; a REJECTED or WITHHELD round refuses it,
+// and the server stays on the nearest regime.
 //
 // No per-regime plan table exists yet, so a regime switch is only logged.
 
@@ -34,9 +36,10 @@ const (
 	serveRegimeDwell  = 30 * time.Second
 )
 
-// A serveRegimeReextractor re-extracts a plan for load f. It returns nil
-// if the result was admitted.
-type serveRegimeReextractor func(ctx context.Context, f regime.Features) error
+// A serveRegimeReextractor re-extracts a plan for load f and returns the
+// admission verdict on the result, with the reason for it. Only a RETAINED
+// result is admitted.
+type serveRegimeReextractor func(ctx context.Context, f regime.Features) (changeadmission.Verdict, string)
 
 // serveRegimeWatcher feeds finished requests to a regime controller and
 // runs its re-extractions in the background.
@@ -114,21 +117,23 @@ func (w *serveRegimeWatcher) observe(o continuousbatch.RequestObservation) {
 	}
 }
 
-// run re-extracts for f and admits or refuses the result.
+// run re-extracts for f and admits the result if it is RETAINED, and
+// refuses it otherwise.
 func (w *serveRegimeWatcher) run(name string, f regime.Features) {
 	defer w.wg.Done()
 	start := w.now()
-	err := w.reextract(w.ctx, f)
+	v, why := w.reextract(w.ctx, f)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if err == nil {
-		err = w.ctl.Admit(serveRegimeAround(name, f))
+	if v == changeadmission.Retained {
+		err := w.ctl.Admit(serveRegimeAround(name, f))
 		if err == nil {
-			w.logf("serve regime: %s admitted after %v", name, w.now().Sub(start))
+			w.logf("serve regime: %s %s after %v: %s", name, v, w.now().Sub(start), why)
 			return
 		}
+		v, why = changeadmission.Withheld, err.Error()
 	}
-	w.logf("serve regime: %s refused after %v: %v", name, w.now().Sub(start), err)
+	w.logf("serve regime: %s %s after %v, refused: %s", name, v, w.now().Sub(start), why)
 	if rerr := w.ctl.Refuse(); rerr != nil {
 		w.logf("serve regime: %v", rerr)
 	}

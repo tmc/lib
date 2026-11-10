@@ -27,8 +27,7 @@
 //
 // The timing gates are judged by [pairedtiming.Judge] and
 // [pairedtiming.Decide], the one rule for timing claims; this package does
-// not define its own. [Verdict] is the admission outcome over all gates.
-// Lane 99's regime admission (regime.Controller.Admit in
-// examples/internal/regime) still reports admission as a nil error rather
-// than a Verdict.
+// not define its own. [Verdict] is the one admission outcome: over all
+// gates here, and for any other admission decision, such as llama-infer's
+// regime re-extraction, which admits only a RETAINED round.
 package changeadmission

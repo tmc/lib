@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/changeadmission"
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
 	"github.com/tmc/lib/nvidia/x/spanschema"
 )
@@ -341,6 +342,26 @@ func TestServeAutotuneLineage(t *testing.T) {
 		}
 		if s.End <= s.Start {
 			t.Errorf("%s: span [%d, %d]", id, s.Start, s.End)
+		}
+	}
+}
+
+func TestServeAutotuneVerdict(t *testing.T) {
+	promoted := serveAutotuneTrial{Candidate: serveAutotuneCandidate{ID: "b"}, Promoted: true}
+	failed := serveAutotuneTrial{Candidate: serveAutotuneCandidate{ID: "c"}, Gate: serveAutotuneGateABBA}
+	tests := []struct {
+		name  string
+		round *serveAutotuneRound
+		want  changeadmission.Verdict
+	}{
+		{"no round", nil, changeadmission.Withheld},
+		{"no trials", &serveAutotuneRound{Champion: serveAutotuneCandidate{ID: "a"}}, changeadmission.Withheld},
+		{"none promoted", &serveAutotuneRound{Champion: serveAutotuneCandidate{ID: "a"}, Trials: []serveAutotuneTrial{failed, failed}}, changeadmission.Rejected},
+		{"one promoted", &serveAutotuneRound{Champion: serveAutotuneCandidate{ID: "b"}, Trials: []serveAutotuneTrial{failed, promoted}}, changeadmission.Retained},
+	}
+	for _, tt := range tests {
+		if got, why := tt.round.verdict(); got != tt.want || why == "" {
+			t.Errorf("%s: verdict = %s %q, want %s with a reason", tt.name, got, why, tt.want)
 		}
 	}
 }

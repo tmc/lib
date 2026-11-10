@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/changeadmission"
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
 	"github.com/tmc/lib/nvidia/x/pairedtiming"
 )
@@ -136,6 +137,24 @@ type serveAutotuneRound struct {
 	// Alpha is the significance level the round used.
 	Alpha  float64
 	Trials []serveAutotuneTrial
+}
+
+// verdict returns the round's admission outcome: RETAINED if a candidate
+// was promoted, REJECTED if candidates ran and none was, and WITHHELD for a
+// round that judged none, including a nil round.
+func (r *serveAutotuneRound) verdict() (changeadmission.Verdict, string) {
+	switch {
+	case r == nil:
+		return changeadmission.Withheld, "no round"
+	case len(r.Trials) == 0:
+		return changeadmission.Withheld, "no candidates judged"
+	}
+	for _, t := range r.Trials {
+		if t.Promoted {
+			return changeadmission.Retained, fmt.Sprintf("promoted %s, champion %s", t.Candidate.ID, r.Champion.ID)
+		}
+	}
+	return changeadmission.Rejected, fmt.Sprintf("none of %d candidates beat %s", len(r.Trials), r.Champion.ID)
 }
 
 // runServeAutotune challenges incumbent with each candidate in turn,
