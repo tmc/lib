@@ -21,7 +21,6 @@ type AutoSynthRequest struct {
 	MaxRounds      int    `json:"max_rounds"`
 	BeamWidth      int    `json:"beam_width"`
 	LiveCompile    bool   `json:"live_compile,omitempty"`
-	SSHHost        string `json:"ssh_host,omitempty"`
 }
 
 // AutoSynthStepRecord captures a single beam expansion and evaluation step
@@ -299,7 +298,6 @@ func RunAutonomousBeamSynthesis(ctx context.Context, s *EGServer, req AutoSynthR
 				AppliedRules:  applied,
 				CandidateName: plan.label,
 				LiveCompile:   req.LiveCompile,
-				SSHHost:       req.SSHHost,
 			}
 			// When a custom hazard mutation is applied after ApplySandboxRewriteKnobs,
 			// pass CUDALines directly without re-overwriting the mutated lines.
@@ -373,6 +371,7 @@ func (s *EGServer) handleKernelsSynthesize(w http.ResponseWriter, r *http.Reques
 
 	var req AutoSynthRequest
 	if r.Body != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadRequest)

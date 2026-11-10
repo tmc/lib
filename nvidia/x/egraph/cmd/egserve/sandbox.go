@@ -250,7 +250,6 @@ type SandboxEvalRequest struct {
 	AppliedRules  []string `json:"applied_rules,omitempty"`
 	CandidateName string   `json:"candidate_name,omitempty"`
 	LiveCompile   bool     `json:"live_compile,omitempty"`
-	SSHHost       string   `json:"ssh_host,omitempty"`
 }
 
 // SandboxEvalResponse reports the static verification, stage-level PTXAS/SASS/CUPTI
@@ -711,16 +710,12 @@ func EvaluateSandboxCandidate(ctx context.Context, s *EGServer, req SandboxEvalR
 	}
 
 	provenance := "calibrated static + formal barrier + SASS scoreboard verifier"
-	sshHost := strings.TrimSpace(req.SSHHost)
-	if sshHost == "" {
-		sshHost = strings.TrimSpace(s.cfg.SSHHost)
-	}
-	if req.LiveCompile || strings.TrimSpace(req.SSHHost) != "" {
+	if req.LiveCompile {
 		liveSlice, liveProv, liveErr := CompileSimpleKernelTrajectoryLive(ctx, []KernelStreamIteration{cand}, LiveNVCCConfig{
 			Arch:     s.cfg.Arch,
 			NVCC:     s.cfg.NVCCPath,
 			NVDISASM: s.cfg.NVDISASMPath,
-			SSHHost:  sshHost,
+			SSHHost:  s.cfg.SSHHost,
 		})
 		if liveErr != nil {
 			return nil, liveErr
@@ -826,6 +821,7 @@ func (s *EGServer) handleKernelsEval(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
 	var req SandboxEvalRequest
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)

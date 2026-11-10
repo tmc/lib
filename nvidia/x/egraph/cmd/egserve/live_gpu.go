@@ -489,6 +489,9 @@ func runLocalGPUBenchmark(ctx context.Context, benchSrc, arch string, cfg LiveGP
 
 func runRemoteSSHGPUBenchmark(ctx context.Context, benchSrc, arch string, cfg LiveGPUConfig, warmup, timed int) (rawStdout, runProv string, err error) {
 	host := strings.TrimSpace(cfg.SSHHost)
+	if !validSSHHost(host) {
+		return "", "", fmt.Errorf("invalid ssh host %q", host)
+	}
 	nvcc := strings.TrimSpace(cfg.NVCC)
 	if nvcc == "" {
 		nvcc = "/usr/local/cuda/bin/nvcc"
@@ -517,7 +520,7 @@ if [ -n "$POST_PIDS" ]; then
 fi
 `, nvcc, arch)
 
-	cmd := exec.CommandContext(ctx, "ssh", host, "bash", "-c", quoteForSSH(remoteScript))
+	cmd := exec.CommandContext(ctx, "ssh", "--", host, "bash", "-c", quoteForSSH(remoteScript))
 	cmd.Stdin = strings.NewReader(benchSrc)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -532,16 +535,12 @@ fi
 
 // handleKernelsBenchmarkGPU serves POST /v1/kernels/benchmark to compile and
 // execute the 24-candidate simple trajectory on GPU hardware (locally or via
-// ssh_host) and caches the resulting trajectory and provenance on s.
+// ssh to the -ssh-dgx host) and caches the resulting trajectory and
+// provenance on s.
 func (s *EGServer) handleKernelsBenchmarkGPU(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost && r.Method != http.MethodGet {
+	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
-	}
-	q := r.URL.Query()
-	sshHost := strings.TrimSpace(q.Get("ssh_host"))
-	if sshHost == "" {
-		sshHost = s.cfg.SSHHost
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
@@ -551,7 +550,7 @@ func (s *EGServer) handleKernelsBenchmarkGPU(w http.ResponseWriter, r *http.Requ
 		Arch:       s.cfg.Arch,
 		NVCC:       s.cfg.NVCCPath,
 		NVDISASM:   s.cfg.NVDISASMPath,
-		SSHHost:    sshHost,
+		SSHHost:    s.cfg.SSHHost,
 		WarmupRuns: 25,
 		TimedRuns:  200,
 	})

@@ -257,8 +257,34 @@ func runLocalNVCCPipeline(ctx context.Context, cudaSrc, arch string, cfg LiveNVC
 	return ptxasOut, ptxText, sassText, provenance, nil
 }
 
+// validSSHHost reports whether host is safe to pass to ssh as a destination:
+// a non-empty [user@]hostname made of letters, digits, '.', '_', '-', and at
+// most one '@', that does not begin with '-'.
+func validSSHHost(host string) bool {
+	if host == "" || len(host) > 255 || host[0] == '-' {
+		return false
+	}
+	at := strings.IndexByte(host, '@')
+	if at == 0 || at == len(host)-1 || strings.Count(host, "@") > 1 {
+		return false
+	}
+	for i := 0; i < len(host); i++ {
+		c := host[i]
+		switch {
+		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9':
+		case c == '.', c == '_', c == '-', c == '@':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func runRemoteSSHNVCCPipeline(ctx context.Context, cudaSrc, arch string, cfg LiveNVCCConfig) (ptxasOut, ptxText, sassText, provenance string, err error) {
 	host := strings.TrimSpace(cfg.SSHHost)
+	if !validSSHHost(host) {
+		return "", "", "", "", fmt.Errorf("invalid ssh host %q", host)
+	}
 	nvcc := strings.TrimSpace(cfg.NVCC)
 	if nvcc == "" {
 		nvcc = "/usr/local/cuda/bin/nvcc"
@@ -284,10 +310,7 @@ echo "===EG_SASS==="
 %s -c -g "$WDIR/trajectory.cubin" 2>/dev/null
 `, nvcc, nvcc, arch, nvcc, arch, nvdisasm)
 
-	cmd := exec.CommandContext(ctx, "ssh", host, "bash -s")
-	cmd.Stdin = strings.NewReader(cudaSrc + "\n" + "")
-	// Wait: pass remoteScript via -c so stdin is consumed solely by `cat > "$WDIR/trajectory.cu"`.
-	cmd = exec.CommandContext(ctx, "ssh", host, "bash", "-c", quoteForSSH(remoteScript))
+	cmd := exec.CommandContext(ctx, "ssh", "--", host, "bash", "-c", quoteForSSH(remoteScript))
 	cmd.Stdin = strings.NewReader(cudaSrc)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -553,14 +576,9 @@ func parsePerFunctionPTXSnippets(ptxText string) map[string][2]string {
 // handleKernelsCompile serves POST /v1/kernels/compile to trigger live nvcc +
 // ptxas + nvdisasm compilation (locally or via ssh) and caches the result on s.
 func (s *EGServer) handleKernelsCompile(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost && r.Method != http.MethodGet {
+	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
-	}
-	q := r.URL.Query()
-	sshHost := strings.TrimSpace(q.Get("ssh_host"))
-	if sshHost == "" {
-		sshHost = s.cfg.SSHHost
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
@@ -570,7 +588,7 @@ func (s *EGServer) handleKernelsCompile(w http.ResponseWriter, r *http.Request) 
 		Arch:     s.cfg.Arch,
 		NVCC:     s.cfg.NVCCPath,
 		NVDISASM: s.cfg.NVDISASMPath,
-		SSHHost:  sshHost,
+		SSHHost:  s.cfg.SSHHost,
 	})
 	if err != nil {
 		w.Header().Set("Content-Type", "application/json")

@@ -2125,16 +2125,12 @@ func (s *EGServer) handleKernelsAnnotated(w http.ResponseWriter, r *http.Request
 	format := strings.ToLower(strings.TrimSpace(q.Get("format")))
 
 	if mode == "simple" && (q.Get("live") == "1" || strings.EqualFold(q.Get("live"), "true")) {
-		sshHost := strings.TrimSpace(q.Get("ssh_host"))
-		if sshHost == "" {
-			sshHost = s.cfg.SSHHost
-		}
 		baseIters := s.buildSimpleKernelStreamIterations(bucketM)
 		if liveIters, prov, err := CompileSimpleKernelTrajectoryLive(r.Context(), baseIters, LiveNVCCConfig{
 			Arch:     s.cfg.Arch,
 			NVCC:     s.cfg.NVCCPath,
 			NVDISASM: s.cfg.NVDISASMPath,
-			SSHHost:  sshHost,
+			SSHHost:  s.cfg.SSHHost,
 		}); err == nil {
 			s.liveMu.Lock()
 			s.liveSimpleIters = liveIters
@@ -3859,7 +3855,7 @@ const inspectorHTMLPage = `<!DOCTYPE html>
       liveCompileBtn.textContent = 'Compiling 24 kernels (nvcc/ptxas)...';
       liveCompileBtn.disabled = true;
       try {
-        const resp = await fetch('/v1/kernels/compile?ssh_host=dgx', { method: 'POST' });
+        const resp = await fetch('/v1/kernels/compile', { method: 'POST' });
         const data = await resp.json();
         if (data && data.iterations && data.iterations.length > 0) {
           catalogFrames = data.iterations;
@@ -3885,7 +3881,7 @@ const inspectorHTMLPage = `<!DOCTYPE html>
       liveGpuBtn.textContent = 'Benchmarking 24 kernels on GB10...';
       liveGpuBtn.disabled = true;
       try {
-        const resp = await fetch('/v1/kernels/benchmark?ssh_host=dgx', { method: 'POST' });
+        const resp = await fetch('/v1/kernels/benchmark', { method: 'POST' });
         const data = await resp.json();
         if (data && data.iterations && data.iterations.length > 0) {
           catalogFrames = data.iterations;

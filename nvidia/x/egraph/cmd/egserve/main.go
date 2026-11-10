@@ -6,7 +6,7 @@
 //
 // Usage:
 //
-//	egserve [-addr :8080] [-arch sm_121a] [-hidden-dim 256] [-interm-dim 512] [-layers 4] [-pgo-cache-dir dir] [-self-test]
+//	egserve [-addr 127.0.0.1:8080] [-arch sm_121a] [-hidden-dim 256] [-interm-dim 512] [-layers 4] [-pgo-cache-dir dir] [-self-test]
 package main
 
 import (
@@ -55,7 +55,7 @@ type ServerConfig struct {
 
 func (c ServerConfig) withDefaults() ServerConfig {
 	if strings.TrimSpace(c.Addr) == "" {
-		c.Addr = ":8080"
+		c.Addr = "127.0.0.1:8080"
 	}
 	if strings.TrimSpace(c.Arch) == "" {
 		c.Arch = "sm_121a"
@@ -269,6 +269,10 @@ type EGServer struct {
 // NewEGServer initializes and formally verifies a new [EGServer].
 func NewEGServer(cfg ServerConfig) (*EGServer, error) {
 	cfg = cfg.withDefaults()
+	cfg.SSHHost = strings.TrimSpace(cfg.SSHHost)
+	if cfg.SSHHost != "" && !validSSHHost(cfg.SSHHost) {
+		return nil, fmt.Errorf("egserve: invalid ssh host %q", cfg.SSHHost)
+	}
 
 	var pgoCache *autotune.VerifiedPGOCache
 	if strings.TrimSpace(cfg.PGOCacheDir) != "" {
@@ -454,6 +458,7 @@ func (s *EGServer) serveCompletionEndpoint(w http.ResponseWriter, r *http.Reques
 	defer r.Body.Close()
 
 	var req CompletionRequest
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, fmt.Sprintf("invalid json request: %v", err), http.StatusBadRequest)
 		return
@@ -950,7 +955,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("egserve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
-	addr := fs.String("addr", ":8080", "HTTP listen address")
+	addr := fs.String("addr", "127.0.0.1:8080", "HTTP listen address")
 	arch := fs.String("arch", "sm_121a", "target GPU architecture (e.g. sm_121a, sm_100a, sm_90a)")
 	hiddenDim := fs.Int("hidden-dim", 256, "transformer hidden dimension")
 	intermDim := fs.Int("interm-dim", 512, "MLP intermediate dimension")
@@ -962,7 +967,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	demoStream := fs.Bool("demo-stream", false, "print inline-annotated megakernel stream preview and inspector URLs")
 
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "usage: egserve [-addr :8080] [-arch sm_121a] [-hidden-dim 256] [-interm-dim 512] [-layers 4] [-pgo-cache-dir dir] [-live-nvcc] [-ssh-dgx host] [-self-test] [-demo-stream]\n")
+		fmt.Fprintf(stderr, "usage: egserve [-addr 127.0.0.1:8080] [-arch sm_121a] [-hidden-dim 256] [-interm-dim 512] [-layers 4] [-pgo-cache-dir dir] [-live-nvcc] [-ssh-dgx host] [-self-test] [-demo-stream]\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -1021,8 +1026,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	httpSrv := &http.Server{
-		Addr:    srv.cfg.Addr,
-		Handler: srv,
+		Addr:              srv.cfg.Addr,
+		Handler:           srv,
+		ReadHeaderTimeout: 10 * time.Second,
 	}
 	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		fmt.Fprintf(stderr, "egserve listen: %v\n", err)
