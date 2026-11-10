@@ -1016,9 +1016,9 @@ func writeCapture(path string, result captureResult, budget captureArtifactBudge
 		return nil, err
 	}
 	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
 	var output io.Writer = tmp
 	if result.planBudget != nil {
-		defer os.Remove(tmpName)
 		output = &capturePlanOutputWriter{writer: tmp, remaining: int64(result.planBudget.MaxBytes)}
 	}
 	if err := cudacapture.WriteLimits(output, c, limits); err != nil {

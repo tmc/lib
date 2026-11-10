@@ -256,6 +256,29 @@ func TestObserveJournalPreservesKernelGeometry(t *testing.T) {
 	}
 }
 
+// TestWriteCaptureRemovesTempFileOnFailure makes the capture writer fail
+// after the temporary file exists: an IKET sidecar is attached outside the
+// artifact budget, so the writer's per-file limit refuses it.
+func TestWriteCaptureRemovesTempFileOnFailure(t *testing.T) {
+	sidecar := filepath.Join(t.TempDir(), "trace.iket.json")
+	if err := os.WriteFile(sidecar, bytes.Repeat([]byte("x"), 1<<20), 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(iketOutEnv, sidecar)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "capture.pprof")
+	if err := writeCaptureStatus(path, captureResult{}, captureArtifactBudget{FileBytes: 4096, TotalBytes: 4096}); err == nil {
+		t.Fatal("writeCaptureStatus succeeded, want an error")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		t.Errorf("failed write left %s behind", e.Name())
+	}
+}
+
 func TestWriteCaptureStatusRejectsUnrepresentableCopyBytes(t *testing.T) {
 	const maxInt64 = uint64(^uint64(0) >> 1)
 	for _, tc := range []struct {
