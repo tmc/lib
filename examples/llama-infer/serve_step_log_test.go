@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,128 +19,53 @@ import (
 	"time"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
+	"github.com/tmc/lib/examples/internal/itltail"
 	"github.com/tmc/lib/examples/internal/servesettings"
 )
 
 // itlSampleAttribution joins one inter-token latency sample (between token_idx
 // m-1 at prevStepID and token_idx m at currStepID) to the server step log.
 type itlSampleAttribution struct {
-	ReqID          string   `json:"req_id"`
-	TokenIdx       int      `json:"token_idx"`
-	PrevStepID     uint64   `json:"prev_step_id"`
-	CurrStepID     uint64   `json:"curr_step_id"`
-	ITLMs          float64  `json:"itl_ms"`
-	StepWallMs     float64  `json:"step_wall_ms"`
-	StepGPUMs      float64  `json:"step_gpu_ms"`
-	DecodeRows     int      `json:"decode_rows"`
-	PromptRows     int      `json:"prompt_rows"`
-	PendingPrompts int      `json:"pending_prompts"`
-	PromptIDs      []string `json:"prompt_ids,omitempty"`
-	GraphOrEager   string   `json:"graph_or_eager"`
-	GraphCaptureMs float64  `json:"graph_capture_ms"`
-	HostNonGPUMs   float64  `json:"host_non_gpu_ms"`
-	ClientExcessMs float64  `json:"client_excess_ms"`
-	PrimaryCause   string   `json:"primary_cause"`
+	ReqID        string
+	TokenIdx     int
+	PrevStepID   uint64
+	CurrStepID   uint64
+	ITLMs        float64
+	StepWallMs   float64
+	StepGPUMs    float64
+	PrimaryCause string
 }
 
-func medianFloat64(xs []float64) float64 {
-	if len(xs) == 0 {
-		return 11.0
-	}
-	s := slices.Clone(xs)
-	slices.Sort(s)
-	n := len(s)
-	if n%2 == 1 {
-		return s[n/2]
-	}
-	return 0.5 * (s[n/2-1] + s[n/2])
-}
-
-// attributeITLSamples joins a slice of ITL samples to a map of serveStepRecords
-// and summarizes the cause breakdown above a given quantile (e.g. 0.95 or 0.99).
-// Its decision rules match the offline analyzer script
-// /Users/tmc/tmp/lib-wt-llama-megakernel/20261108-lane-58-itl-attribution/analyze_itl_attribution.py
-// (analyze_ours_point).
-func attributeITLSamples(samples []itlSampleAttribution, steps map[uint64]serveStepRecord, concurrency int, quantile float64) (thresholdMs float64, tail []itlSampleAttribution, causeShares map[string]float64) {
+// attributeITLSamples classifies samples against steps with itltail, the
+// lane 58 classifier, and returns the quantile threshold, the samples at or
+// above it, and each cause's share of them. The step records reach itltail
+// through their JSON encoding, as the step log writes them.
+func attributeITLSamples(t *testing.T, samples []itlSampleAttribution, steps map[uint64]serveStepRecord, concurrency int, quantile float64) (thresholdMs float64, tail []itlSampleAttribution, causeShares map[string]float64) {
+	t.Helper()
 	causeShares = map[string]float64{}
 	if len(samples) == 0 {
 		return 0, nil, causeShares
 	}
-
-	var pureDecodeGPUMs []float64
+	var log bytes.Buffer
 	for _, st := range steps {
-		if st.PromptRows == 0 && (concurrency <= 0 || st.DecodeRows == concurrency) && st.GraphOrEager == "graph_hit" && st.GPUMs > 0 {
-			pureDecodeGPUMs = append(pureDecodeGPUMs, st.GPUMs)
+		if err := json.NewEncoder(&log).Encode(st); err != nil {
+			t.Fatal(err)
 		}
 	}
-	baselineDecodeMs := medianFloat64(pureDecodeGPUMs)
-
-	vals := make([]float64, len(samples))
-	for i := range samples {
-		s := &samples[i]
-		prevITLMs := s.ITLMs
-		if i > 0 && samples[i-1].ReqID == s.ReqID {
-			prevITLMs = samples[i-1].ITLMs
-		}
-		nextITLMs := s.ITLMs
-		if i+1 < len(samples) && samples[i+1].ReqID == s.ReqID {
-			nextITLMs = samples[i+1].ITLMs
-		}
-
-		if st, ok := steps[s.CurrStepID]; ok && s.CurrStepID != 0 {
-			s.StepWallMs = st.WallMs
-			s.StepGPUMs = st.GPUMs
-			s.DecodeRows = st.DecodeRows
-			s.PromptRows = st.PromptRows
-			s.PendingPrompts = st.PendingPrompts
-			s.PromptIDs = st.PromptIDs
-			s.GraphOrEager = st.GraphOrEager
-			s.GraphCaptureMs = st.HostPhases.GraphCaptureUs / 1e3
-			s.HostNonGPUMs = max(0, st.WallMs-st.GPUMs-s.GraphCaptureMs)
-			s.ClientExcessMs = max(0, s.ITLMs-st.WallMs)
-
-			isBurstWave := st.PromptRows > 0 && (len(st.PromptIDs) > 1 || st.PendingPrompts > 1)
-			switch {
-			case s.HostNonGPUMs >= 4.5:
-				s.PrimaryCause = "H4_host_or_ipc_stall"
-			case (st.GraphOrEager == "graph_capture" || s.GraphCaptureMs >= 1.0) && (st.PromptRows == 0 || s.GraphCaptureMs >= (st.GPUMs-baselineDecodeMs)):
-				s.PrimaryCause = "H3_cuda_graph_miss_or_capture"
-			case st.PromptRows > 0 && isBurstWave:
-				s.PrimaryCause = "H1_burst_admission_prefill"
-			case st.PromptRows > 0:
-				s.PrimaryCause = "H2_single_prompt_mixed_cost"
-			case prevITLMs < 2.0 || nextITLMs < 2.0:
-				s.PrimaryCause = "H6_client_sse_chunking"
-			case (s.HostNonGPUMs + s.ClientExcessMs) >= 0.8:
-				s.PrimaryCause = "H4_host_or_ipc_stall"
-			case st.GPUMs >= baselineDecodeMs+0.25:
-				s.PrimaryCause = "H5_gpu_clock_power_dip"
-			default:
-				s.PrimaryCause = "H4_host_or_ipc_stall"
-			}
-		} else {
-			s.PrimaryCause = "unjoined"
-		}
-		vals[i] = s.ITLMs
+	its, err := itltail.ReadSteps(&log)
+	if err != nil {
+		t.Fatal(err)
 	}
-	slices.Sort(vals)
-	pos := quantile * float64(len(vals)-1)
-	lo := int(math.Floor(pos))
-	hi := int(math.Ceil(pos))
-	frac := pos - float64(lo)
-	thresholdMs = vals[lo]*(1-frac) + vals[hi]*frac
-
-	for _, s := range samples {
-		if s.ITLMs >= thresholdMs {
-			tail = append(tail, s)
-			causeShares[s.PrimaryCause]++
-		}
+	in := make([]itltail.Sample, len(samples))
+	for i, s := range samples {
+		in[i] = itltail.Sample{ReqID: s.ReqID, TokenIdx: s.TokenIdx, PrevStepID: s.PrevStepID, CurrStepID: s.CurrStepID, ITLMs: s.ITLMs}
 	}
-	if len(tail) > 0 {
-		inv := 1.0 / float64(len(tail))
-		for k, v := range causeShares {
-			causeShares[k] = v * inv
-		}
+	itltail.Classify(in, its, itltail.Baseline(its, concurrency))
+	thresholdMs, out := itltail.Tail(in, quantile)
+	for _, s := range out {
+		tail = append(tail, itlSampleAttribution{ReqID: s.ReqID, TokenIdx: s.TokenIdx, PrevStepID: s.PrevStepID, CurrStepID: s.CurrStepID,
+			ITLMs: s.ITLMs, StepWallMs: s.WallMs, StepGPUMs: s.GPUMs, PrimaryCause: s.Cause})
+		causeShares[s.Cause] += 1 / float64(len(out))
 	}
 	return thresholdMs, tail, causeShares
 }
@@ -239,7 +165,7 @@ func TestServeStepLoggerPositiveAndNegativeControls(t *testing.T) {
 			time.Sleep(15 * time.Millisecond)
 		}
 	})
-	_, tail, shares := attributeITLSamples(samples, diskSteps, 16, 0.99)
+	_, tail, shares := attributeITLSamples(t, samples, diskSteps, 16, 0.99)
 	if len(tail) != 1 {
 		t.Fatalf("expected 1 sample in p99 tail, got %d (%+v)", len(tail), tail)
 	}
@@ -259,7 +185,7 @@ func TestServeStepLoggerPositiveAndNegativeControls(t *testing.T) {
 	mutSamples, mutSteps := runMeasuredMixedStepSeries(t, mutantFile, func(stepID uint64) {
 		// No-op mutant: does not call time.Sleep.
 	})
-	_, _, mutShares := attributeITLSamples(mutSamples, mutSteps, 16, 0.99)
+	_, _, mutShares := attributeITLSamples(t, mutSamples, mutSteps, 16, 0.99)
 	if mutShares["H4_host_or_ipc_stall"] != 0 {
 		t.Fatalf("no-sleep mutant should have 0%% H4_host_or_ipc_stall share on mixed steps, got %v", mutShares)
 	}
@@ -295,7 +221,7 @@ func TestServeStepLoggerPositiveAndNegativeControls(t *testing.T) {
 			})
 		}
 	}
-	_, _, decodeShares := attributeITLSamples(decodeSamples, decodeSteps, 16, 0.99)
+	_, _, decodeShares := attributeITLSamples(t, decodeSamples, decodeSteps, 16, 0.99)
 	if got := decodeShares["H1_burst_admission_prefill"] + decodeShares["H2_single_prompt_mixed_cost"]; got != 0 {
 		t.Fatalf("negative control failed: expected 0%% prompt-row share on decode-only run, got %v", got)
 	}
@@ -401,7 +327,7 @@ func TestAttributeITLSamplesRecordedFixture(t *testing.T) {
 		}
 	}
 
-	thresh95, tail95, shares95 := attributeITLSamples(samples, steps, 4, 0.95)
+	thresh95, tail95, shares95 := attributeITLSamples(t, samples, steps, 4, 0.95)
 	if thresh95 <= 10.91 {
 		t.Fatalf("expected non-vacuous p95 threshold > 10.91 ms, got %.4f ms", thresh95)
 	}
@@ -426,7 +352,7 @@ func TestAttributeITLSamplesRecordedFixture(t *testing.T) {
 	eagerPureStep.GraphOrEager = "eager"
 	eagerPureStep.HostPhases.GraphCaptureUs = 0
 	steps[eagerPureStep.StepID] = eagerPureStep
-	_, eagerPureTail, _ := attributeITLSamples([]itlSampleAttribution{{
+	_, eagerPureTail, _ := attributeITLSamples(t, []itlSampleAttribution{{
 		ReqID:      "chatcmpl-eager-pure",
 		TokenIdx:   1,
 		PrevStepID: 5,
@@ -438,7 +364,7 @@ func TestAttributeITLSamplesRecordedFixture(t *testing.T) {
 	}
 
 	// Also verify an unjoined sample (CurrStepID == 0) is classified as "unjoined".
-	_, unjoinedTail, _ := attributeITLSamples([]itlSampleAttribution{{
+	_, unjoinedTail, _ := attributeITLSamples(t, []itlSampleAttribution{{
 		ReqID:      "chatcmpl-unjoined",
 		TokenIdx:   1,
 		PrevStepID: 0,
