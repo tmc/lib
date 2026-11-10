@@ -9,6 +9,12 @@
 // write to its acknowledged read, and summarizes it per rank, per tray and
 // for the last rank of each step.
 //
+// With [Config.Abort] set, the planner checks every step's deadline and
+// raises an abort word from the [stepdesc] cause table when a rank misses
+// it; every rank's wait watches that word. A [Drill] drops a tray, cuts
+// the descriptor channel to a tray, or keeps one rank busy past the
+// deadline, and the [Result] records how and when each rank stopped.
+//
 // Every time the package reports is host emulator latency. It bounds the
 // protocol and the code, not NIC, NVLink or Grace CPU latency.
 package rackemu

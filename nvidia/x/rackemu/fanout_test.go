@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 func TestTrays(t *testing.T) {
@@ -187,5 +188,109 @@ func TestFanoutTable(t *testing.T) {
 			}
 		}
 		t.Logf("%5d %5d  %-70v  tray %d p99=%v", ranks, c.Trays(), r.Total(nil), wt, worst.P99)
+	}
+}
+
+// drillConfig is 3 trays of 4 with a deadline long enough that a loaded
+// host does not miss it before the drill.
+func drillConfig(d Drill) Config {
+	return Config{
+		Ranks:       12,
+		GPUsPerTray: GB300,
+		Steps:       8,
+		Period:      250 * time.Millisecond,
+		Deadline:    200 * time.Millisecond,
+		Epoch:       2,
+		Abort:       true,
+		Drill:       d,
+	}
+}
+
+// TestDrills checks the three failures of lane 83: in each, the planner
+// raises AbortDeadline at the drilled step's deadline, and every
+// surviving rank stops with that cause within a deadline of the abort.
+// Ranks of a dropped tray report AbortRankLost.
+func TestDrills(t *testing.T) {
+	const at = 4
+	tests := []struct {
+		name string
+		d    Drill
+		lost []int
+	}{
+		{"drop a tray", Drill{Kind: DropTray, Target: 1, Step: at}, []int{4, 5, 6, 7}},
+		{"delay one rank past the deadline", Drill{Kind: LateRank, Target: 9, Step: at}, nil},
+		{"cut the descriptor channel to a tray", Drill{Kind: CutTray, Target: 2, Step: at}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := drillConfig(tt.d)
+			r, err := Run(context.Background(), c)
+			if errors.Is(err, cudahostemu.ErrNoCompiler) {
+				t.Skip(err)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			deadline := r.Planned(at) + c.Deadline
+			t.Logf("abort %s at %v; step %d deadline %v", stepdesc.AbortName(r.Abort), r.AbortAt, at, deadline)
+			if r.Abort != stepdesc.AbortDeadline {
+				t.Fatalf("abort word %s, want %s", stepdesc.AbortName(r.Abort), stepdesc.AbortName(stepdesc.AbortDeadline))
+			}
+			if r.AbortAt < deadline || r.AbortAt > deadline+c.Deadline {
+				t.Errorf("abort raised at %v, want within a deadline after %v", r.AbortAt, deadline)
+			}
+			for rank, st := range r.Stops {
+				want := uint32(stepdesc.AbortDeadline)
+				if slices.Contains(tt.lost, rank) {
+					want = stepdesc.AbortRankLost
+				}
+				switch {
+				case st.Cause != want:
+					t.Errorf("rank %d stopped with %s, want %s", rank, stepdesc.AbortName(st.Cause), stepdesc.AbortName(want))
+				case want == stepdesc.AbortDeadline && st.At-r.AbortAt > c.Deadline:
+					t.Errorf("rank %d stopped %v after the abort, want within %v", rank, st.At-r.AbortAt, c.Deadline)
+				}
+				for s := range at {
+					if _, o := r.At(rank, s); o != Read {
+						t.Errorf("rank %d step %d before the drill: %v", rank, s, o)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestDrillsNeedTheDeadlineCheck is the drills' mutant: built without the
+// planner's deadline check, no drill raises the abort word. Trays do not
+// wait on each other in the fan-out, so the other trays run on as if
+// nothing failed, past the deadline that should have stopped them, and
+// the cut-off tray's ranks wait until their backstop, ten deadlines on.
+// On the rack those ranks would be in the next collective, and hang.
+func TestDrillsNeedTheDeadlineCheck(t *testing.T) {
+	if testing.Short() {
+		t.Skip("short")
+	}
+	const at = 4
+	c := drillConfig(Drill{Kind: CutTray, Target: 1, Step: at})
+	c.Steps, c.Period, c.Deadline = 6, 25*time.Millisecond, 20*time.Millisecond
+	c.flags = []string{"-DFANOUT_NO_DEADLINE"}
+	r, err := Run(context.Background(), c)
+	if errors.Is(err, cudahostemu.ErrNoCompiler) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Abort != 0 {
+		t.Fatalf("abort word %s raised without the deadline check", stepdesc.AbortName(r.Abort))
+	}
+	backstop := r.Planned(at) + 10*c.Deadline
+	for rank, st := range r.Stops {
+		switch {
+		case rank/GB300 == 1 && (st.Cause != stepdesc.AbortSpinExhausted || st.At < backstop):
+			t.Errorf("cut-off rank %d stopped with %s at %v, want spin exhausted after %v", rank, stepdesc.AbortName(st.Cause), st.At, backstop)
+		case rank/GB300 != 1 && st.Cause != 0:
+			t.Errorf("rank %d stopped with %s; want it to run on", rank, stepdesc.AbortName(st.Cause))
+		}
 	}
 }

@@ -39,6 +39,40 @@ type Config struct {
 	// Hop1 returns the modeled network delay from the planner to tray's
 	// leader for step. A nil Hop1 models no delay.
 	Hop1 func(tray, step int) time.Duration
+	// Abort makes a missed deadline stop the group: the planner checks
+	// that every rank acknowledged each step by its deadline and, when
+	// one has not, raises the abort word with stepdesc.AbortDeadline.
+	// Ranks then wait for a step's header or the abort word, and stop
+	// when they see it. Without Abort, a rank that misses a step moves
+	// on to the next.
+	Abort bool
+	// Drill injects one failure.
+	Drill Drill
+
+	// flags are extra compiler flags, for mutants in tests.
+	flags []string
+}
+
+// A DrillKind is a failure [Run] can inject.
+type DrillKind int
+
+const (
+	NoDrill DrillKind = iota
+	// DropTray takes tray Target out of service at step Step: its ranks
+	// stop, reporting stepdesc.AbortRankLost.
+	DropTray
+	// CutTray cuts the descriptor channel to tray Target from step Step
+	// on: its leader receives nothing.
+	CutTray
+	// LateRank keeps rank Target busy at step Step until one and a half
+	// deadlines after the planner's write.
+	LateRank
+)
+
+// A Drill is a failure to inject.
+type Drill struct {
+	Kind         DrillKind
+	Target, Step int
 }
 
 // Trays returns the number of trays c's ranks occupy.
@@ -70,6 +104,8 @@ func (c *Config) validate() error {
 		return fmt.Errorf("period %v", c.Period)
 	case c.Deadline <= 0 || c.Deadline >= c.Period:
 		return fmt.Errorf("deadline %v, want more than 0 and less than period %v", c.Deadline, c.Period)
+	case c.Drill.Kind < NoDrill || c.Drill.Kind > LateRank:
+		return fmt.Errorf("unknown drill %d", c.Drill.Kind)
 	}
 	return nil
 }
@@ -87,9 +123,11 @@ const (
 	Overrun
 	// BadHeader means the rank read a header that was not the step's.
 	BadHeader
+	// Stopped means the rank had stopped before the step.
+	Stopped
 )
 
-var outcomeNames = [...]string{"read", "missed", "overrun", "bad header"}
+var outcomeNames = [...]string{"read", "missed", "overrun", "bad header", "stopped"}
 
 func (o Outcome) String() string {
 	if int(o) < len(outcomeNames) {
@@ -103,9 +141,30 @@ func (o Outcome) String() string {
 // code, not a NIC's or NVLink's.
 type Result struct {
 	Config
+	// Abort is the abort word at the end of the run: 0, or the
+	// stepdesc code the planner raised.
+	Abort uint32
+	// AbortAt is when the planner raised the abort word, from the
+	// planner's write of step 0.
+	AbortAt time.Duration
+	// Stops records how each rank stopped, indexed by rank.
+	Stops []RankStop
+
 	lat []int64   // [rank*Steps+step] ns from the planner's write to the read
 	out []Outcome // [rank*Steps+step]
 }
+
+// A RankStop is how one rank stopped before the last step.
+type RankStop struct {
+	// Cause is the stepdesc abort code the rank stopped with, or 0 if it
+	// ran every step.
+	Cause uint32
+	// At is when it stopped, from the planner's write of step 0.
+	At time.Duration
+}
+
+// Planned returns when the planner wrote step, from its write of step 0.
+func (r *Result) Planned(step int) time.Duration { return time.Duration(step) * r.Period }
 
 // At returns rank's latency and outcome for step.
 func (r *Result) At(rank, step int) (time.Duration, Outcome) {
@@ -239,11 +298,27 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 	lat := make([]byte, 8*c.Ranks*c.Steps)
 	out := cudahostemu.Poison(c.Ranks * c.Steps)
 	const ring, seqStride = 8, 8 // FANOUT_RING, FANOUT_SEQ_STRIDE
-	err := cudahostemu.RunMultiRank(ctx, fanoutSource, c.Ranks, cudahostemu.Launch{Kernel: "rack_fanout"},
+	drill := make([]byte, 8*4)   // DRILL_LEN
+	if c.Abort {
+		binary.LittleEndian.PutUint64(drill[0:], 1)
+	}
+	binary.LittleEndian.PutUint64(drill[8:], uint64(c.Drill.Kind))
+	binary.LittleEndian.PutUint64(drill[16:], uint64(c.Drill.Target))
+	binary.LittleEndian.PutUint64(drill[24:], uint64(c.Drill.Step))
+	abort := make([]byte, 4)
+	abortAt := make([]byte, 8)
+	stop := make([]byte, 16*c.Ranks)
+	err := cudahostemu.RunMultiRank(ctx, fanoutSource, c.Ranks,
+		cudahostemu.Launch{Kernel: "rack_fanout", Block: cudahostemu.Dim3{X: 2}, Flags: c.flags},
 		cudahostemu.BufferArg("net", "unsigned char", net),
 		cudahostemu.BufferArg("hop1", "long long", hop1),
 		cudahostemu.ZeroBufferArg("mailbox", "unsigned char", trays*ring*slot),
 		cudahostemu.ZeroBufferArg("seq", "unsigned long long", 8*trays*seqStride),
+		cudahostemu.ZeroBufferArg("ack", "unsigned long long", 8*c.Ranks*seqStride),
+		cudahostemu.BufferArg("abort_word", "unsigned", abort),
+		cudahostemu.BufferArg("abort_at", "long long", abortAt),
+		cudahostemu.BufferArg("stop", "long long", stop),
+		cudahostemu.BufferArg("drill", "long long", drill),
 		cudahostemu.ZeroBufferArg("start", "unsigned long long", 8),
 		cudahostemu.ZeroBufferArg("bar", "unsigned", 4),
 		cudahostemu.BufferArg("lat", "long long", lat),
@@ -258,12 +333,23 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 	if err != nil {
 		return nil, fmt.Errorf("rackemu: run %d ranks: %w", c.Ranks, err)
 	}
-	res := &Result{Config: c, lat: make([]int64, c.Ranks*c.Steps), out: make([]Outcome, c.Ranks*c.Steps)}
+	le := binary.LittleEndian
+	res := &Result{
+		Config:  c,
+		Abort:   le.Uint32(abort),
+		AbortAt: time.Duration(le.Uint64(abortAt)),
+		Stops:   make([]RankStop, c.Ranks),
+		lat:     make([]int64, c.Ranks*c.Steps),
+		out:     make([]Outcome, c.Ranks*c.Steps),
+	}
+	for r := range res.Stops {
+		res.Stops[r] = RankStop{Cause: uint32(le.Uint64(stop[16*r+8:])), At: time.Duration(le.Uint64(stop[16*r:]))}
+	}
 	for i := range res.lat {
 		res.lat[i] = int64(binary.LittleEndian.Uint64(lat[8*i:]))
 		res.out[i] = Outcome(out[i])
 		switch res.out[i] {
-		case Read, Missed, Overrun:
+		case Read, Missed, Overrun, Stopped:
 		case BadHeader:
 			return res, fmt.Errorf("rackemu: rank %d step %d: %w", i/c.Steps, i%c.Steps, ErrBadHeader)
 		default:
