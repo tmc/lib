@@ -232,6 +232,9 @@ type DeltaPrefixCache struct {
 	HitRate    float64 `json:"hit_rate"`
 }
 
+// DeltaServebench is a servebench point joined to a capture.
+// WallMinusITLP50 and WallMismatchPct compare the median steady decode step
+// wall with the point's ITL p50.
 type DeltaServebench struct {
 	TPOTMeanMS      float64           `json:"tpot_mean_ms"`
 	TPOTP50MS       float64           `json:"tpot_p50_ms"`
@@ -602,7 +605,7 @@ func parseDeltaArgs(rawArgs []string, stdout io.Writer) (deltaOptions, []string,
 	fs.Var(&opts.positionStarts, "position-start", "token position of the first step's first token (`ARM=N` or N); turns on the position axis")
 	fs.BoolVar(&opts.census, "census", false, "report launches per step by kernel and their change between arms")
 	fs.IntVar(&opts.prefillIndex, "prefill-index", -1, "select the `N`-th prefill step in the measured window")
-	fs.Var(&opts.servebench, "servebench", "join servebench JSON (`FILE`, `DIR`, or `ARM=FILE`) and check decode step wall against ITL p50 within 1%")
+	fs.Var(&opts.servebench, "servebench", "join servebench JSON (`FILE`, `DIR`, or `ARM=FILE`) and check the median decode step wall against ITL p50 within 1%")
 	fs.Var(&opts.uncaptured, "uncaptured", "join uncaptured servebench JSON (`FILE`, `DIR`, or `ARM=FILE`) and report measured capture cost")
 	fs.StringVar(&opts.kernelsRegex, "kernels", "", "report per-launch duration stats for steady-decode kernels matching `REGEX`")
 	fs.BoolVar(&opts.gaps, "gaps", false, "report intra-step (prev_kernel -> next_kernel) idle gaps in steady decode steps")
@@ -1556,7 +1559,7 @@ func analyzeDeltaCaptureIndexed(armName, rawPath string, rules opRules, opts del
 	var sb *DeltaServebench
 	var pc *DeltaPrefixCache
 	if servebenchPath != "" {
-		sbLoaded, sbErr := loadServebenchForRun(servebenchPath, run.Tag, run.DecodeStep.WallMS, run.DecodeStep.Median.WallMS)
+		sbLoaded, sbErr := loadServebenchForRun(servebenchPath, run.Tag, run.DecodeStep.Median.WallMS)
 		if sbErr != nil {
 			statusFailures = append(statusFailures, fmt.Sprintf("servebench: %v", sbErr))
 		} else {
@@ -1635,8 +1638,8 @@ func analyzeDeltaCaptureIndexed(armName, rawPath string, rules opRules, opts del
 			failures = append(failures, "servebench point valid=false")
 		}
 		if !checks["servebench_wall_match"] {
-			failures = append(failures, fmt.Sprintf("servebench ITL p50 mismatch %.2f%% > 1.0%% (step wall %.4f ms vs ITL p50 %.3f ms)",
-				sb.WallMismatchPct, run.DecodeStep.WallMS, sb.ITLP50MS))
+			failures = append(failures, fmt.Sprintf("servebench ITL p50 mismatch %.2f%% > 1.0%% (median step wall %.4f ms vs ITL p50 %.3f ms)",
+				sb.WallMismatchPct, run.DecodeStep.Median.WallMS, sb.ITLP50MS))
 		}
 	}
 	if pc != nil && !checks["prefix_cache"] {
@@ -2160,7 +2163,10 @@ func checkPrefixCacheClean(pc *DeltaPrefixCache, engine string) bool {
 	return pc.Hits <= 0 && pc.HitRate <= 0
 }
 
-func loadServebenchForRun(path, tag string, wallMeanMS, wallMedianMS float64) (*DeltaServebench, error) {
+// loadServebenchForRun reads the servebench point at path and compares its
+// ITL p50 with wallMedianMS, the median steady decode step wall: a median
+// with a median. A point without an ITL p50 is an error, not a match.
+func loadServebenchForRun(path, tag string, wallMedianMS float64) (*DeltaServebench, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -2175,15 +2181,11 @@ func loadServebenchForRun(path, tag string, wallMeanMS, wallMedianMS float64) (*
 	pt := rec.Points[0]
 	s := pt.Summary
 	itlP50 := round3(s.ITL.P50 * 1e3)
+	if itlP50 <= 0 {
+		return nil, errors.New("servebench point has no itl p50")
+	}
 	tpotMean := round3(s.TPOT.Mean * 1e3)
 	tpotP50 := round3(s.TPOT.P50 * 1e3)
-	diff := round3(wallMeanMS - itlP50)
-	mismatchPct := 0.0
-	if itlP50 > 0 {
-		mismatchMean := math.Abs(wallMeanMS-itlP50) / itlP50 * 100.0
-		mismatchMed := math.Abs(wallMedianMS-itlP50) / itlP50 * 100.0
-		mismatchPct = round2(min(mismatchMean, mismatchMed))
-	}
 	pc := extractPrefixCache(&rec, path, tag)
 	return &DeltaServebench{
 		TPOTMeanMS:      tpotMean,
@@ -2192,8 +2194,8 @@ func loadServebenchForRun(path, tag string, wallMeanMS, wallMedianMS float64) (*
 		ITLP99MS:        round3(s.ITL.P99 * 1e3),
 		TTFTP50MS:       round3(s.TTFT.P50 * 1e3),
 		OutputTokS:      round2(s.OutputThroughput),
-		WallMinusITLP50: diff,
-		WallMismatchPct: mismatchPct,
+		WallMinusITLP50: round3(wallMedianMS - itlP50),
+		WallMismatchPct: round2(math.Abs(wallMedianMS-itlP50) / itlP50 * 100),
 		Valid:           pt.Valid,
 		Contended:       rec.Contended,
 		PrefixCache:     pc,

@@ -1659,3 +1659,61 @@ func TestDeltaChecksCanFail(t *testing.T) {
 		}
 	}
 }
+
+// TestDeltaServebenchWallMatch checks that the servebench gate compares the
+// median step wall with ITL p50, and refuses a point with no ITL p50.
+func TestDeltaServebenchWallMatch(t *testing.T) {
+	dir := t.TempDir()
+	vllm := writeSyntheticEngineCapture(t, dir, "vllm-c1", "vllm", 1, 258, 81, 48, 0)
+	// One steady decode step waits 5 ms longer, which moves the mean step
+	// wall by several percent and leaves the median where it was.
+	ours := writeMutatedEngineCapture(t, dir, "ours-sb", "ours", 1, 594, 172, 287, 0, func(rs []rec) []rec {
+		markers := 0
+		for i := range rs {
+			if rs[i].name == "ServeEmbed" {
+				markers++
+			}
+			if markers > 21 {
+				rs[i].start += 5_000_000
+				rs[i].end += 5_000_000
+			}
+		}
+		return rs
+	}, nil)
+	rep, err := runDeltaJSON(t, ours, vllm)
+	if err != nil {
+		t.Fatalf("delta without servebench: %v", err)
+	}
+	d := rep.Arms[0].DecodeStep
+	if d.WallMS < d.Median.WallMS*1.02 {
+		t.Fatalf("mean wall %.4f ms within 2%% of median %.4f ms; the fixture does not separate them", d.WallMS, d.Median.WallMS)
+	}
+
+	tests := []struct {
+		name      string
+		itlP50MS  float64
+		wantMatch bool
+		wantFail  string
+	}{
+		{"median", d.Median.WallMS, true, ""},
+		{"mean", d.WallMS, false, "servebench ITL p50 mismatch"},
+		{"missing", 0, false, "servebench point has no itl p50"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sb := filepath.Join(dir, tt.name+".json")
+			writeServebenchJSON(t, sb, tt.itlP50MS, tt.itlP50MS, true, false, nil)
+			rep, _ := runDeltaJSON(t, "-allow-untrusted", "-servebench", "ours-sb="+sb, ours, vllm)
+			c := rep.Validity.Captures[0]
+			if c.Valid != tt.wantMatch {
+				t.Errorf("Valid = %v, want %v; failures %v", c.Valid, tt.wantMatch, c.Failures)
+			}
+			if tt.wantMatch != c.Checks["servebench_wall_match"] {
+				t.Errorf("Checks[servebench_wall_match] = %v, want %v", c.Checks["servebench_wall_match"], tt.wantMatch)
+			}
+			if tt.wantFail != "" && !strings.Contains(strings.Join(c.Failures, "\n"), tt.wantFail) {
+				t.Errorf("failures %q do not contain %q", c.Failures, tt.wantFail)
+			}
+		})
+	}
+}
