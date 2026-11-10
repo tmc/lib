@@ -31,6 +31,17 @@
 // NVLink or a second GPU. examples/nvidia/llama-infer -tp runs a
 // tensor-parallel LLaMA on a Group.
 //
+// A [Fanout] is a planner for ranks grouped in trays: it sends each step's
+// [github.com/tmc/lib/nvidia/x/stepdesc] header in two hops, to each
+// tray's leader and from there through tray memory to the tray's ranks,
+// and has every rank acknowledge it. Each tray plans its own ranks'
+// batches. Every wait is bounded by the step's deadline and the planner's
+// abort word, so a rank that stalls, a tray that stops receiving, or a rank
+// from an old membership epoch stops the whole group within the deadline,
+// each rank reporting a [stepdesc] abort cause code. Ranks and tray
+// leaders are goroutines, so its latencies are host latencies, not a
+// fabric's.
+//
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia. Its API may change or be removed in patch
 // releases.
