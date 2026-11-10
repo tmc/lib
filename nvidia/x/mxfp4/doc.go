@@ -25,4 +25,12 @@
 // with conformant E8M0 ue8m0 scales on sm_100a and sm_121a, and LUT/BF16-cvt
 // fallback on earlier targets) is tracked alongside the float32-scaled path so
 // callers can test bit-exact OCP E2M1+E8M0 interchange.
+//
+// NVFP4 weights use 16-element blocks with unsigned E4M3 scales and one
+// float32 tensor scale: [PackNVFP4Weight] prepacks a linear-layer weight,
+// [NVFP4Weight.GEMV] is the host oracle, and [EmitNVFP4GEMV] emits a decode
+// GEMV on
+// mma.sync.aligned.m16n8k64.row.col.kind::mxf4nvf4.block_scale.scale_vec::4X.f32.e2m1.e2m1.f32.ue4m3
+// for the sm_120 family (sm_120a, sm_121a). The emitted kernel has been
+// checked as text and against a host model of its fragments, not on hardware.
 package mxfp4
