@@ -27,7 +27,10 @@ type Arch struct {
 	MLP          modelir.MLPKind
 	Activation   modelir.MLPActivation
 	RoPE         RoPE
-	TieEmbed     bool
+	// QKNorm is the per-head query and key normalization, nil when the
+	// model has none. Its epsilon is NormEps.
+	QKNorm   *QKNorm
+	TieEmbed bool
 	// MaxPositions is max_position_embeddings, 0 when the configuration has
 	// none. It is a training fact; the runtime chooses its own context bound.
 	MaxPositions int
@@ -51,6 +54,19 @@ type RoPE struct {
 	Theta       float64
 	Traditional bool
 }
+
+// QKNorm is a query/key normalization fact. Order and Scale are never
+// empty: Resolve spells out modelir's defaults.
+type QKNorm struct {
+	Kind  modelir.QKNormKind
+	Order modelir.QKNormOrder
+	Scale modelir.QKNormScale
+}
+
+// QKNormBeforeRoPE is modelir's default QK-norm order, which it leaves
+// unnamed: each query and key head is normalized after the projection is
+// split into heads and before RoPE rotates it.
+const QKNormBeforeRoPE modelir.QKNormOrder = "before_rope"
 
 // KV is the module set's KV-cache declaration. The zero value means the
 // module set declared none.
@@ -105,6 +121,7 @@ func loadDirectory(dir string) (*modelir.ModuleSet, error) {
 		return nil, err
 	}
 	var side struct {
+		NumHiddenLayers       int             `json:"num_hidden_layers"`
 		TieWordEmbeddings     bool            `json:"tie_word_embeddings"`
 		MaxPositionEmbeddings int             `json:"max_position_embeddings"`
 		BOSTokenID            json.RawMessage `json:"bos_token_id"`
@@ -123,6 +140,19 @@ func loadDirectory(dir string) (*modelir.ModuleSet, error) {
 	}
 	if ms.Arch == nil {
 		ms.Arch = &modelir.ArchSpec{}
+	}
+	qkNorm, err := CheckpointQKNorm(dir, side.NumHiddenLayers)
+	if err != nil {
+		return nil, err
+	}
+	if qkNorm && ms.Arch.QKNorm == nil {
+		// The checkpoint carries the weights; the kind is the model's
+		// norm kind, as in transformers' Qwen3Attention, whose q_norm and
+		// k_norm are the decoder's own RMSNorm class over head_dim.
+		if ms.Arch.Model == nil || ms.Arch.Model.NormKind != string(modelir.NormRMSNorm) {
+			return nil, errors.New("checkpoint has q_norm and k_norm weights but the model norm is not rmsnorm; qk_norm kind unknown")
+		}
+		ms.Arch.QKNorm = &modelir.QKNormSpec{Kind: string(modelir.QKNormRMSNorm)}
 	}
 	// The frontend declares a KV cache from nothing in config.json (kind and
 	// family alone), and modelir's validator refuses that declaration as
@@ -208,6 +238,23 @@ func Resolve(ms *modelir.ModuleSet) (*Arch, error) {
 	}
 	for i, l := range r.Layers {
 		a.Layers[i] = Layer{Index: l.Index, Type: l.Type, Heads: l.NumHeads, KVHeads: l.NumKVHeads, HeadDim: l.HeadDim, SlidingWindow: l.SlidingWindow}
+	}
+	if ms.Arch != nil && ms.Arch.QKNorm != nil {
+		q := ms.Arch.QKNorm
+		a.QKNorm = &QKNorm{
+			Kind:  modelir.QKNormKind(q.Kind),
+			Order: modelir.QKNormOrder(q.Order),
+			Scale: modelir.QKNormScale(q.Scale),
+		}
+		if a.QKNorm.Kind == "" {
+			return nil, errors.New("llamamodel: qk_norm kind unresolved")
+		}
+		if a.QKNorm.Order == "" {
+			a.QKNorm.Order = QKNormBeforeRoPE
+		}
+		if a.QKNorm.Scale == "" {
+			a.QKNorm.Scale = modelir.QKNormScaleHeadDim
+		}
 	}
 	cfg := resolvedConfig(ms)
 	if v, ok := configField(cfg, "tie_word_embeddings"); ok {

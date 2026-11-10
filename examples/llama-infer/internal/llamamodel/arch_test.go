@@ -13,43 +13,85 @@ import (
 	"github.com/tmc/modelir/encoding/sexpr"
 )
 
-const fixture = "testdata/llama-3.2-1b"
+const (
+	fixture      = "testdata/llama-3.2-1b"
+	qwen3Fixture = "testdata/qwen3-0.6b"
+)
 
 func TestLoadDirectory(t *testing.T) {
-	arch, ms, err := Load(fixture)
-	if err != nil {
-		t.Fatal(err)
+	layers := func(n, heads, kvHeads, headDim int) []Layer {
+		var ls []Layer
+		for i := 0; i < n; i++ {
+			ls = append(ls, Layer{Index: i, Type: modelir.LayerTypeDense, Heads: heads, KVHeads: kvHeads, HeadDim: headDim})
+		}
+		return ls
 	}
-	if ms == nil || ms.Arch == nil {
-		t.Fatal("Load returned no module set")
+	tests := []struct {
+		dir  string
+		want *Arch
+	}{
+		{fixture, &Arch{
+			Family:       "llama",
+			Vocab:        128256,
+			Hidden:       2048,
+			Intermediate: 8192,
+			Layers:       layers(16, 32, 8, 64),
+			Norm:         modelir.NormRMSNorm,
+			NormEps:      1e-5,
+			MLP:          modelir.MLPSwiGLU,
+			Activation:   modelir.MLPActivationSiLU,
+			RoPE:         RoPE{Theta: 500000},
+			TieEmbed:     true,
+			MaxPositions: 131072,
+			BOS:          128000,
+			EOS:          []int32{128001, 128008, 128009},
+		}},
+		// head_dim 128 is not hidden/heads (64), and the checkpoint index
+		// names q_norm and k_norm in all 28 layers.
+		{qwen3Fixture, &Arch{
+			Family:       "qwen3",
+			Vocab:        151936,
+			Hidden:       1024,
+			Intermediate: 3072,
+			Layers:       layers(28, 16, 8, 128),
+			Norm:         modelir.NormRMSNorm,
+			NormEps:      1e-6,
+			MLP:          modelir.MLPSwiGLU,
+			Activation:   modelir.MLPActivationSiLU,
+			RoPE:         RoPE{Theta: 1e6},
+			QKNorm:       &QKNorm{Kind: modelir.QKNormRMSNorm, Order: QKNormBeforeRoPE, Scale: modelir.QKNormScaleHeadDim},
+			TieEmbed:     true,
+			MaxPositions: 40960,
+			BOS:          151643,
+			EOS:          []int32{151645},
+		}},
 	}
-	want := &Arch{
-		Family:       "llama",
-		Vocab:        128256,
-		Hidden:       2048,
-		Intermediate: 8192,
-		Norm:         modelir.NormRMSNorm,
-		NormEps:      1e-5,
-		MLP:          modelir.MLPSwiGLU,
-		Activation:   modelir.MLPActivationSiLU,
-		RoPE:         RoPE{Theta: 500000},
-		TieEmbed:     true,
-		MaxPositions: 131072,
-		BOS:          128000,
-		EOS:          []int32{128001, 128008, 128009},
-	}
-	for i := 0; i < 16; i++ {
-		want.Layers = append(want.Layers, Layer{Index: i, Type: modelir.LayerTypeDense, Heads: 32, KVHeads: 8, HeadDim: 64})
-	}
-	if !reflect.DeepEqual(arch, want) {
-		t.Fatalf("Load(%s):\n got %+v\nwant %+v", fixture, arch, want)
+	for _, tt := range tests {
+		t.Run(filepath.Base(tt.dir), func(t *testing.T) {
+			arch, ms, err := Load(tt.dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ms == nil || ms.Arch == nil {
+				t.Fatal("Load returned no module set")
+			}
+			if !reflect.DeepEqual(arch, tt.want) {
+				t.Fatalf("Load(%s):\n got %+v\nwant %+v", tt.dir, arch, tt.want)
+			}
+		})
 	}
 }
 
 // The module set Load resolves, written as .sexpr and loaded again, resolves
 // to the same Arch and encodes to the same bytes.
 func TestLoadSexprMatchesDirectory(t *testing.T) {
-	fromDir, ms, err := Load(fixture)
+	for _, dir := range []string{fixture, qwen3Fixture} {
+		t.Run(filepath.Base(dir), func(t *testing.T) { testLoadSexprMatchesDirectory(t, dir) })
+	}
+}
+
+func testLoadSexprMatchesDirectory(t *testing.T, dir string) {
+	fromDir, ms, err := Load(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

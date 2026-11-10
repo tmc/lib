@@ -20,6 +20,15 @@
 // and max_position_embeddings as configuration fields, and bos_token_id and
 // eos_token_id as generation facts when generation_config.json has none.
 //
+// QK-norm is a fourth. Neither config.json nor modelir's frontend says
+// whether a model normalizes each query and key head, so a directory whose
+// checkpoint carries self_attn.q_norm.weight and self_attn.k_norm.weight in
+// every layer (see [CheckpointQKNorm]) records an RMSNorm QK-norm in the
+// module set, in modelir's default order, before RoPE. That is the placement
+// of transformers' Qwen3Attention (modeling_qwen3.py, transformers 5.2.0,
+// lines 248-249 and 264-269), whose norms use rms_norm_eps. A configuration
+// directory without a checkpoint records none.
+//
 // A directory declares no KV cache: config.json says nothing about caches,
 // and the partial declaration modelir v0.2.0's frontend invents (kind and
 // family without retention, rollback, update or representation) fails its
