@@ -347,26 +347,40 @@ func (p *BlockScaleMMAPlan) EmitCUDA(funcName string) (string, error) {
 	b.WriteString("          \"f\"(c0), \"f\"(c1), \"f\"(c2), \"f\"(c3),\n")
 	b.WriteString("          \"r\"(sfa), \"r\"(sfb)\n")
 	b.WriteString("    );\n")
+	// The fallback computes what the instruction does, one output element
+	// per accumulator register, gathering the operands from the lanes the
+	// PTX ISA m16n8k64 .e2m1 fragment layout puts them on: A[row][k] is
+	// nibble k%8 of register (row/8)+2*(k/32) on lane (row%8)*4+(k%32)/8,
+	// B[k][col] is nibble k%8 of register k/32 on lane col*4+(k%32)/8, and
+	// d[i] is (row g+8*(i/2), col 2t+i%2). With selectors {0, 0} and 2X,
+	// byte k/32 of sfa on lane (row%8)*4+row/8 scales A's row and byte k/32
+	// of sfb on lane col*4 scales B's column. Register choices are uniform
+	// across the warp, as __shfl_sync requires.
 	b.WriteString("#else\n")
-	fmt.Fprintf(&b, "    float sa0 = %s_ue8m0_to_f32((uint8_t)(sfa & 0xffu));\n", funcName)
-	fmt.Fprintf(&b, "    float sa1 = %s_ue8m0_to_f32((uint8_t)((sfa >> 8) & 0xffu));\n", funcName)
-	fmt.Fprintf(&b, "    float sb0 = %s_ue8m0_to_f32((uint8_t)(sfb & 0xffu));\n", funcName)
-	fmt.Fprintf(&b, "    float sb1 = %s_ue8m0_to_f32((uint8_t)((sfb >> 8) & 0xffu));\n", funcName)
-	b.WriteString("    float dot0 = 0.0f;\n")
-	b.WriteString("    float dot1 = 0.0f;\n")
-	b.WriteString("    #pragma unroll\n")
-	b.WriteString("    for (int i = 0; i < 8; ++i) {\n")
-	b.WriteString("        uint32_t shift = (uint32_t)(i * 4);\n")
-	fmt.Fprintf(&b, "        dot0 += %s_e2m1_lut(a0 >> shift) * %s_e2m1_lut(b0 >> shift);\n", funcName, funcName)
-	fmt.Fprintf(&b, "        dot0 += %s_e2m1_lut(a1 >> shift) * %s_e2m1_lut(b0 >> shift);\n", funcName, funcName)
-	fmt.Fprintf(&b, "        dot1 += %s_e2m1_lut(a2 >> shift) * %s_e2m1_lut(b1 >> shift);\n", funcName, funcName)
-	fmt.Fprintf(&b, "        dot1 += %s_e2m1_lut(a3 >> shift) * %s_e2m1_lut(b1 >> shift);\n", funcName, funcName)
+	b.WriteString("    const int lane = (int)(threadIdx.x & 31u);\n")
+	b.WriteString("    const int g = lane >> 2, t = lane & 3;\n")
+	b.WriteString("    const float c[4] = {c0, c1, c2, c3};\n")
+	b.WriteString("    float d[4];\n")
+	b.WriteString("    for (int i = 0; i < 4; ++i) {\n")
+	b.WriteString("        const int row = g + 8 * (i >> 1), col = 2 * t + (i & 1);\n")
+	b.WriteString("        const uint32_t row_sf = __shfl_sync(0xffffffffu, sfa, (row & 7) * 4 + (row >> 3));\n")
+	b.WriteString("        const uint32_t col_sf = __shfl_sync(0xffffffffu, sfb, col * 4);\n")
+	b.WriteString("        float acc = c[i];\n")
+	b.WriteString("        for (int k = 0; k < 64; ++k) {\n")
+	b.WriteString("            const int areg = (row >> 3) + 2 * (k >> 5);\n")
+	b.WriteString("            const uint32_t aw = areg == 0 ? a0 : areg == 1 ? a1 : areg == 2 ? a2 : a3;\n")
+	b.WriteString("            const uint32_t av = __shfl_sync(0xffffffffu, aw, (row & 7) * 4 + ((k & 31) >> 3));\n")
+	b.WriteString("            const uint32_t bv = __shfl_sync(0xffffffffu, k < 32 ? b0 : b1, col * 4 + ((k & 31) >> 3));\n")
+	b.WriteString("            const int sh = 4 * (k & 7), sb = 8 * (k >> 5);\n")
+	fmt.Fprintf(&b, "            acc += %[1]s_e2m1_lut(av >> sh) * %[1]s_ue8m0_to_f32((uint8_t)(row_sf >> sb)) *\n", funcName)
+	fmt.Fprintf(&b, "                   %[1]s_e2m1_lut(bv >> sh) * %[1]s_ue8m0_to_f32((uint8_t)(col_sf >> sb));\n", funcName)
+	b.WriteString("        }\n")
+	b.WriteString("        d[i] = acc;\n")
 	b.WriteString("    }\n")
-	b.WriteString("    float acc = dot0 * (sa0 * sb0) + dot1 * (sa1 * sb1);\n")
-	b.WriteString("    d0 = c0 + acc;\n")
-	b.WriteString("    d1 = c1 + acc;\n")
-	b.WriteString("    d2 = c2 + acc;\n")
-	b.WriteString("    d3 = c3 + acc;\n")
+	b.WriteString("    d0 = d[0];\n")
+	b.WriteString("    d1 = d[1];\n")
+	b.WriteString("    d2 = d[2];\n")
+	b.WriteString("    d3 = d[3];\n")
 	b.WriteString("#endif\n")
 	b.WriteString("}\n\n")
 

@@ -2,12 +2,15 @@ package mxfp4
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"math"
+	"math/rand/v2"
 	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
+	"github.com/tmc/lib/nvidia/x/cudahostemu"
 )
 
 func TestConformantBlock32RoundTripVsFloat32Block(t *testing.T) {
@@ -303,4 +306,130 @@ func TestBlockScaleMMASimulateGEMMAndEmitCUDA(t *testing.T) {
 	if !strings.Contains(src, "mxfp4_block_mma_kernel_e2m1_lut") {
 		t.Errorf("EmitCUDA missing software LUT fallback helper")
 	}
+}
+
+// TestBlockScaleMMATileFallback runs EmitCUDA's tile helper on the host
+// emulator, where __CUDA_ARCH__ is undefined and the software fallback is
+// compiled, and checks every lane's d0..d3 against the m16n8k64 product
+// assembled from the PTX ISA fragment layout.
+func TestBlockScaleMMATileFallback(t *testing.T) {
+	plan, err := NewBlockScaleMMAPlan(BlockScaleMMAConfig{M: 16, N: 8, K: 64, TargetArch: "sm_80"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := plan.EmitCUDA("mx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src += `
+__global__ void tile(const uint32_t* a, const uint32_t* b, const uint32_t* sfa, const uint32_t* sfb, const float* c, float* d) {
+    const int l = threadIdx.x;
+    mx_tile_m16n8k64(d[4*l], d[4*l+1], d[4*l+2], d[4*l+3],
+        a[4*l], a[4*l+1], a[4*l+2], a[4*l+3], b[2*l], b[2*l+1],
+        c[4*l], c[4*l+1], c[4*l+2], c[4*l+3], sfa[l], sfb[l]);
+}`
+
+	rng := rand.New(rand.NewPCG(5, 6))
+	var A [16][64]uint8
+	var B [64][8]uint8
+	var sfA [16][2]uint8 // UE8M0 exponents, near 127 to keep products finite
+	var sfB [2][8]uint8
+	for r := range A {
+		for k := range A[r] {
+			A[r][k] = uint8(rng.IntN(16))
+		}
+		sfA[r] = [2]uint8{uint8(124 + rng.IntN(7)), uint8(124 + rng.IntN(7))}
+	}
+	for k := range B {
+		for c := range B[k] {
+			B[k][c] = uint8(rng.IntN(16))
+		}
+	}
+	for c := range 8 {
+		sfB[0][c], sfB[1][c] = uint8(124+rng.IntN(7)), uint8(124+rng.IntN(7))
+	}
+
+	// Place operands in lane registers per the PTX ISA m16n8k64 .e2m1
+	// layout, and scales per thread-id 0, byte-id 0.
+	a := make([]uint32, 32*4)
+	b := make([]uint32, 32*2)
+	sfa := make([]uint32, 32)
+	sfb := make([]uint32, 32)
+	c := make([]float32, 32*4)
+	for lane := range 32 {
+		g, tg := lane>>2, lane&3
+		for reg := range 4 {
+			row, k0 := g+8*(reg&1), 8*tg+32*(reg>>1)
+			for n := range 8 {
+				a[4*lane+reg] |= uint32(A[row][k0+n]) << (4 * n)
+			}
+		}
+		for reg := range 2 {
+			k0 := 8*tg + 32*reg
+			for n := range 8 {
+				b[2*lane+reg] |= uint32(B[k0+n][g]) << (4 * n)
+			}
+		}
+		switch tg {
+		case 0:
+			sfa[lane] = uint32(sfA[g][0]) | uint32(sfA[g][1])<<8
+			sfb[lane] = uint32(sfB[0][g]) | uint32(sfB[1][g])<<8
+		case 1:
+			sfa[lane] = uint32(sfA[g+8][0]) | uint32(sfA[g+8][1])<<8
+		}
+		for i := range 4 {
+			c[4*lane+i] = float32(lane*4+i) / 8
+		}
+	}
+
+	res, err := cudahostemu.Run(t.Context(), t.TempDir(), cudahostemu.Program{
+		Source: src,
+		Launch: "eg_emu_launch(dim3(1), dim3(32), 0, tile, a, b, sfa, sfb, c, d)",
+		Buffers: []cudahostemu.Buffer{
+			{Name: "a", CType: "uint32_t", Data: u32Bytes(a)},
+			{Name: "b", CType: "uint32_t", Data: u32Bytes(b)},
+			{Name: "sfa", CType: "uint32_t", Data: u32Bytes(sfa)},
+			{Name: "sfb", CType: "uint32_t", Data: u32Bytes(sfb)},
+			{Name: "c", CType: "float", Data: f32Bytes(c)},
+			{Name: "d", CType: "float", Data: cudahostemu.Poison(32 * 4 * 4)},
+		},
+	})
+	if errors.Is(err, cudahostemu.ErrNoCompiler) {
+		t.Skip("no host C++ compiler")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := res["d"]
+	for lane := range 32 {
+		g, tg := lane>>2, lane&3
+		for i := range 4 {
+			row, col := g+8*(i>>1), 2*tg+i&1
+			want := float64(c[4*lane+i])
+			for k := range 64 {
+				want += float64(E2M1Table[A[row][k]]) * float64(UE8M0(sfA[row][k/32]).Float32()) *
+					float64(E2M1Table[B[k][col]]) * float64(UE8M0(sfB[k/32][col]).Float32())
+			}
+			got := math.Float32frombits(binary.LittleEndian.Uint32(d[16*lane+4*i:]))
+			if !closeRel(got, float32(want), 1e-5) {
+				t.Errorf("lane %d d%d (row %d, col %d) = %v, want %v", lane, i, row, col, got, want)
+			}
+		}
+	}
+}
+
+func u32Bytes(v []uint32) []byte {
+	b := make([]byte, 4*len(v))
+	for i, x := range v {
+		binary.LittleEndian.PutUint32(b[4*i:], x)
+	}
+	return b
+}
+
+func f32Bytes(v []float32) []byte {
+	b := make([]byte, 4*len(v))
+	for i, f := range v {
+		binary.LittleEndian.PutUint32(b[4*i:], math.Float32bits(f))
+	}
+	return b
 }
