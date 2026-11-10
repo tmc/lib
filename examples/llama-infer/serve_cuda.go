@@ -219,6 +219,7 @@ type serveStep struct {
 	lastHostStartNs                         uint64
 	lastHostLaunchEndNs                     uint64
 	lastHostEndNs                           uint64
+	lastHostEnd                             iket.HostInstant
 	runCtx                                  context.Context
 	capturingGraph                          bool
 	runningStep                             bool
@@ -1440,7 +1441,10 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 			// reaches milliseconds, a step's worth of latency. Submitted work
 			// cannot be cancelled anyway, so wait for it directly.
 			syncErr := s.stream.Synchronize(context.Background())
-			s.lastHostEndNs, _ = iket.MonotonicNanos()
+			// The raw reading lets the causal stitch measure NTP slew
+			// of CLOCK_MONOTONIC instead of budgeting for it.
+			s.lastHostEnd, _ = iket.ReadHostInstant()
+			s.lastHostEndNs = s.lastHostEnd.MonoNs
 			err = errors.Join(err, syncErr)
 			if err == nil {
 				err = s.mega.takeAbort()

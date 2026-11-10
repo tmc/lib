@@ -13,6 +13,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudagraph"
 	"github.com/tmc/lib/nvidia/x/cudamem"
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
@@ -68,6 +69,7 @@ type serveStep struct {
 	lastHostStartNs                              uint64
 	lastHostLaunchEndNs                          uint64
 	lastHostEndNs                                uint64
+	lastHostEnd                                  iket.HostInstant
 	stepPlan                                     *serveStepPlan
 }
 

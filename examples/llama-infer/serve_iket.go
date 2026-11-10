@@ -364,6 +364,12 @@ type serveIKET struct {
 	tsBracket                      *serveTimestampBracket
 	lastGraphHit                   bool
 	hasLastGraph                   bool
+
+	// clocks holds the session's calibrations, starting with cal, and
+	// says when the next is due. recal counts the recalibrations after
+	// the first and the host time they took.
+	clocks *iket.ClockSession
+	recal  serveRecalStats
 }
 
 const serveTimestampHelperCUDA = `
@@ -493,6 +499,55 @@ func calibrateDeviceGlobaltimer(dev *cuda.Device, stream *cuda.Stream, ts *serve
 	return calibrateDeviceGlobaltimerSamples(dev, stream, ts, 32)
 }
 
+// serveRecalStats counts a session's recalibrations after the first.
+type serveRecalStats struct {
+	count, failed int
+	total, max    time.Duration
+}
+
+// newServeClockSession returns a session holding cal, or nil when there is
+// no measured calibration to start from.
+func newServeClockSession(cal *iket.ClockCalibration) *iket.ClockSession {
+	if cal == nil {
+		return nil
+	}
+	cs := iket.NewClockSession(iket.CalibrationConfig{})
+	if err := cs.Add(*cal); err != nil {
+		return nil
+	}
+	return cs
+}
+
+// stepCalibration returns the calibration for a step ending at host time
+// hostEndNs. When a recalibration is due it takes one first, on stream,
+// which the step has already synchronized. A failed recalibration keeps the
+// existing anchors; their bound keeps growing.
+func (ik *serveIKET) stepCalibration(dev *cuda.Device, stream *cuda.Stream, hostEndNs uint64) *iket.ClockCalibration {
+	if ik.clocks == nil || hostEndNs == 0 {
+		return ik.cal
+	}
+	if ik.tsBracket != nil && ik.clocks.Due(hostEndNs) {
+		t0 := time.Now()
+		c, err := calibrateDeviceGlobaltimer(dev, stream, ik.tsBracket)
+		if err == nil {
+			err = ik.clocks.Add(*c)
+		}
+		d := time.Since(t0)
+		if err != nil {
+			ik.recal.failed++
+		} else {
+			ik.recal.count++
+			ik.recal.total += d
+			ik.recal.max = max(ik.recal.max, d)
+		}
+	}
+	cal, ok := ik.clocks.At(hostEndNs)
+	if !ok {
+		return ik.cal
+	}
+	return &cal
+}
+
 func calibrateDeviceGlobaltimerSamples(dev *cuda.Device, stream *cuda.Stream, ts *serveTimestampBracket, samples int) (*iket.ClockCalibration, error) {
 	if dev == nil || stream == nil || ts == nil {
 		return nil, errors.New("serve clock calibration: nil device, stream, or timestamp bracket")
@@ -522,12 +577,16 @@ func calibrateDeviceGlobaltimerSamples(dev *cuda.Device, stream *cuda.Stream, ts
 			if err != nil {
 				return iket.ClockSample{}, err
 			}
+			// CLOCK_MONOTONIC_RAW, nested inside the monotonic bracket,
+			// is optional: without it the bound budgets for slew.
+			r0, _ := iket.MonotonicRawNanos()
 			if err := ts.stamp(stream, 0); err != nil {
 				return iket.ClockSample{}, err
 			}
 			if err := stream.Synchronize(context.Background()); err != nil {
 				return iket.ClockSample{}, err
 			}
+			r1, _ := iket.MonotonicRawNanos()
 			h1, err := iket.MonotonicNanos()
 			if err != nil {
 				return iket.ClockSample{}, err
@@ -535,10 +594,15 @@ func calibrateDeviceGlobaltimerSamples(dev *cuda.Device, stream *cuda.Stream, ts
 			if err := copyHead(ts.devBuf, ts.host[:2]); err != nil {
 				return iket.ClockSample{}, err
 			}
+			if r0 == 0 || r1 == 0 {
+				r0, r1 = 0, 0
+			}
 			return iket.ClockSample{
-				HostBeforeNs: h0,
-				DeviceTick:   ts.host[0],
-				HostAfterNs:  h1,
+				HostBeforeNs:   h0,
+				DeviceTick:     ts.host[0],
+				HostAfterNs:    h1,
+				HostRawStartNs: r0,
+				HostRawEndNs:   r1,
 			}, nil
 		})
 		return err
@@ -881,6 +945,7 @@ func (s *serveStep) enableIKETRing(cfg iket.Config, subStages bool, ringSize int
 		sessionSpanID:      sessionID,
 		cal:                cal,
 		tsBracket:          tsBracket,
+		clocks:             newServeClockSession(cal),
 	}
 	s.resetCapturedGraphs()
 	return nil
@@ -1173,6 +1238,7 @@ type ServeStepOTLPOptions struct {
 	HostStartNs             uint64
 	HostLaunchEndNs         uint64
 	HostEndNs               uint64
+	HostEnd                 iket.HostInstant
 	StepSummary             *cudaprof.StepSummary
 	// StepAttrs are added to the step span's attributes.
 	StepAttrs map[string]any
@@ -2829,11 +2895,14 @@ func (s *serveStep) stepHierarchyToOTLP(
 		}
 	}
 
-	var hostStartNs, hostLaunchEndNs, hostEndNs uint64
+	var hostStartNs, hostLaunchEndNs, hostEndNs, hostEndRawNs, hostEndRawErrNs uint64
 	if opts != nil {
 		hostStartNs = opts.HostStartNs
 		hostLaunchEndNs = opts.HostLaunchEndNs
 		hostEndNs = opts.HostEndNs
+		if opts.HostEnd.MonoNs == hostEndNs {
+			hostEndRawNs, hostEndRawErrNs = opts.HostEnd.RawNs, opts.HostEnd.ErrNs
+		}
 	}
 	stitch := &iket.CausalStepStitch{
 		WaveID:          waveID,
@@ -2842,6 +2911,8 @@ func (s *serveStep) stepHierarchyToOTLP(
 		HostStartNs:     hostStartNs,
 		HostLaunchEndNs: hostLaunchEndNs,
 		HostEndNs:       hostEndNs,
+		HostEndRawNs:    hostEndRawNs,
+		HostEndRawErrNs: hostEndRawErrNs,
 		Calibration:     *cal,
 		Kernels:         stitchedKernels,
 	}
@@ -3123,6 +3194,7 @@ func (s *serveStep) exportStepOTLP(ctx context.Context, sh serveShape, batchRows
 	if s.iket.cal == nil {
 		s.iket.cal = defaultStepCalibration(tr)
 	}
+	stepCal := s.iket.stepCalibration(s.dev, s.stream, s.lastHostEndNs)
 	phase := s.tracePhase
 	if phase == "" {
 		phase = "decode"
@@ -3161,7 +3233,7 @@ func (s *serveStep) exportStepOTLP(ctx context.Context, sh serveShape, batchRows
 		GraphReplay:       graphHit,
 		LaunchMode:        launchMode,
 		GridID:            traceGridID(tr),
-		Calibration:       s.iket.cal,
+		Calibration:       stepCal,
 		TraceOpts:         &traceOpts,
 		PerfettoTracePath: pfBaseName,
 		TotalWarpsTraced:  totalWarps,
@@ -3171,6 +3243,7 @@ func (s *serveStep) exportStepOTLP(ctx context.Context, sh serveShape, batchRows
 		HostStartNs:       s.lastHostStartNs,
 		HostLaunchEndNs:   s.lastHostLaunchEndNs,
 		HostEndNs:         s.lastHostEndNs,
+		HostEnd:           s.lastHostEnd,
 	}
 	s.iket.stepSeq++
 

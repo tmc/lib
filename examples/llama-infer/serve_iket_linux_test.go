@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -523,6 +524,86 @@ func countTraceStageRanges(tr *iket.Trace) map[string]int {
 		}
 	}
 	return counts
+}
+
+// TestServeIKETRecalibration runs decode steps for 12 s with IKET OTLP
+// export on and checks that serve recalibrates (at 2 s, then every 5 s), that
+// every step's causal stitch passes, and that the bound applied over the
+// last 6 s stays near the calibration-time uncertainty rather than growing
+// at 100 ppm. It logs what each recalibration cost on the host path.
+func TestServeIKETRecalibration(t *testing.T) {
+	settings := *defaultServeSettingsSnapshot()
+	settings.Tracing.IKETEnabled = true
+	settings.Tracing.IKETOTLPOut = filepath.Join(t.TempDir(), "trace.jsonl")
+	dev, tracker, weights, cfg, cleanup := loadOrBuildServeTestModel(t)
+	defer cleanup()
+	step, err := newServeStepWithSettings(dev, tracker, weights, cfg, 4, &settings)
+	if err != nil {
+		t.Fatalf("newServeStep: %v", err)
+	}
+	defer step.close()
+	if step.iket == nil || step.iket.clocks == nil {
+		t.Fatal("IKET session has no clock session")
+	}
+	base := step.iket.cal.UncertaintyNs
+	if step.iket.cal.RawBaseNs == 0 {
+		t.Fatal("session calibration has no CLOCK_MONOTONIC_RAW reading")
+	}
+
+	prefill := make([]serveRow, 16)
+	for i := range prefill {
+		prefill[i] = serveRow{token: int32(10 + i), slot: 0, pos: i}
+	}
+	if _, err := step.run(context.Background(), prefill, []int{15}); err != nil {
+		t.Fatalf("prefill step: %v", err)
+	}
+	rows := []serveRow{{token: 42, slot: 0, pos: 16}}
+	deadline := time.Now().Add(12 * time.Second)
+	n := 0
+	for time.Now().Before(deadline) {
+		if _, err := step.run(context.Background(), rows, []int{0}); err != nil {
+			t.Fatalf("decode step %d: %v", n, err)
+		}
+		n++
+		time.Sleep(200 * time.Millisecond)
+	}
+	r := step.iket.recal
+	if r.failed != 0 || r.count < 2 || step.iket.clocks.Len() != r.count+1 {
+		t.Fatalf("recalibrations %+v, session %d calibrations, want >= 2 after 12 s and none failed", r, step.iket.clocks.Len())
+	}
+	t.Logf("recalibrations=%d total=%v mean=%v max=%v steps=%d", r.count, r.total, r.total/time.Duration(r.count), r.max, n)
+
+	f, err := os.Open(settings.Tracing.IKETOTLPOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	spans, err := cudaotlp.ReadSpansJSONL(f)
+	if err != nil {
+		t.Fatalf("ReadSpansJSONL: %v", err)
+	}
+	var us []int64
+	for _, s := range spans {
+		if s.Name != "llama_infer.step.decode" {
+			continue
+		}
+		u, err := strconv.ParseInt(fmt.Sprint(s.Attrs["step.device_to_host_gap_uncertainty_ns"]), 10, 64)
+		if err != nil {
+			t.Fatalf("decode span uncertainty %v: %v", s.Attrs["step.device_to_host_gap_uncertainty_ns"], err)
+		}
+		us = append(us, u)
+	}
+	if len(us) < n/2 {
+		t.Fatalf("%d decode spans for %d steps", len(us), n)
+	}
+	late := slices.Max(us[len(us)/2:])
+	t.Logf("base uncertainty %d ns; step uncertainty first %d ns, max %d ns, max over the last 6 s %d ns, last %d ns", base, us[0], slices.Max(us), late, us[len(us)-1])
+	// Budgeting 100 ppm from an anchor up to 5 s back allows 500 us. With
+	// the slew measured and the device rate fitted (from 2 s on), the bound
+	// is a few times the base.
+	if late > int64(base)+50_000 {
+		t.Fatalf("max step uncertainty over the last 6 s %d ns, want <= base %d ns + 50 us", late, base)
+	}
 }
 
 func TestServeIKETDrainAndOTLP(t *testing.T) {
