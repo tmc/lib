@@ -9,9 +9,11 @@ import (
 // A RowKernel computes elementwise maps and reductions over rows of D values:
 // per-head RMSNorm (D = 64), whole-row norms (D = 8192), gates, RoPE, casts,
 // and stores to strided or scattered rows. One warp owns a row when D ≤ 1024
-// and one block of 256 threads otherwise; each thread holds its row elements
-// in registers, so every value is computed once and every tensor is read and
-// written once.
+// and one block otherwise, of Threads threads or, when Threads is zero, of
+// [RowThreads](D); each thread holds its row elements in registers, so every
+// value is computed once and every tensor is read and written once. A thread
+// moves its elements in chunks of up to 16 bytes of its widest data type, and
+// consecutive threads move consecutive chunks.
 //
 // Rows are numbered r = 0..rows-1 at run time. A row tensor addresses row r,
 // column c at
@@ -23,13 +25,19 @@ import (
 // tensor writes group g at Index[g] instead (skipping negative indices).
 //
 // A RowScalar output stores one F32 row scalar, such as a quantization scale,
-// at T[Offset + r]; one thread of the row writes it.
+// at T[Offset + r]; one thread of the row (in a cluster, of its first CTA)
+// writes it.
 type RowKernel struct {
 	Name    string
 	D       int
 	Inputs  []RowTensor
 	Values  []RowValue
 	Outputs []RowTensor
+
+	// Threads, when > 0, is the block size of a kernel with D > 1024: 256,
+	// 512 or 1024, dividing D/2. Megakernel stages and skinny gemm tails run
+	// in their host kernel's blocks, so there zero means that block size.
+	Threads int
 
 	// Cluster emits <Name>_cluster (an 8-CTA DSMEM cluster kernel launched
 	// for rows <= ClusterMaxRows) and <Name>_wide (one wide block per row,
@@ -113,6 +121,9 @@ func (k RowKernel) check() (map[string]rowSym, error) {
 	}
 	if k.D < 64 || k.D > 1024 && k.D%(256*2) != 0 || k.D <= 1024 && k.D%64 != 0 {
 		return nil, fmt.Errorf("row kernel %s: unsupported width %d", k.Name, k.D)
+	}
+	if t := k.Threads; t != 0 && (k.D <= 1024 || t != 256 && t != 512 && t != 1024 || k.D%(2*t) != 0) {
+		return nil, fmt.Errorf("row kernel %s: %d threads cannot hold rows of %d values", k.Name, t, k.D)
 	}
 	syms := make(map[string]rowSym)
 	define := func(name string, s rowSym) error {
@@ -225,8 +236,8 @@ func (k RowKernel) check() (map[string]rowSym, error) {
 			if o.group() != 1 || o.Index != "" {
 				return nil, fmt.Errorf("row kernel %s: row scalar output %s cannot be grouped or indexed", k.Name, o.Name)
 			}
-			if k.Cluster || k.Slots > 0 {
-				return nil, fmt.Errorf("row kernel %s: row scalar output %s needs the plain schedule", k.Name, o.Name)
+			if k.Slots > 0 {
+				return nil, fmt.Errorf("row kernel %s: row scalar output %s cannot accumulate slots", k.Name, o.Name)
 			}
 		case o.Kind != RowData || o.DType != F32 && o.DType != BF16 && o.DType != E4M3:
 			return nil, fmt.Errorf("row kernel %s: output %s must be F32, BF16 or E4M3 row data, or an F32 row scalar", k.Name, o.Name)
@@ -273,30 +284,97 @@ func (t RowTensor) strides(d int) (gs, rs int) {
 	return gs, rs
 }
 
+// RowThreads returns the block size of a row kernel over rows of d > 1024
+// values when Threads is zero: 256 threads, doubled up to 1024 while a thread
+// would hold more than 16 values and could hold an even number at twice the
+// threads. Rows of 8192 values take 512 threads, as ServeSwiGLUFP8 does.
+func RowThreads(d int) int {
+	t := 256
+	for t < 1024 && d/t > 16 && d%(4*t) == 0 {
+		t *= 2
+	}
+	return t
+}
+
+// widest returns the size in bytes of k's widest row or column element.
+func (k RowKernel) widest() int {
+	w := 1
+	for _, t := range append(append([]RowTensor(nil), k.Inputs...), k.Outputs...) {
+		if t.Kind == RowData || t.Kind == ColVector {
+			w = max(w, t.DType.Bits()/8)
+		}
+	}
+	return w
+}
+
 // geometry: threads per row, values per thread, contiguous chunk per thread.
+// A chunk is at most 8 values and 16 bytes of k's widest type, so a warp's
+// loads of an F32 row are 512 contiguous bytes, as float4 loads are.
 func (k RowKernel) geometry() (threads, per, vec int) {
 	threads = 32
 	if k.D > 1024 {
-		threads = 256
+		threads = k.Threads
+		if threads == 0 {
+			threads = RowThreads(k.D)
+		}
 	}
 	per = k.D / threads
-	vec = per
-	if vec > 8 {
-		vec = 8
-	}
+	vec = min(per, 8, 16/k.widest())
 	for per%vec != 0 {
 		vec /= 2
 	}
 	return threads, per, vec
 }
 
-// Grid returns the launch grid and block for rows rows.
+// block returns the threads per block of k's plain kernel.
+func (k RowKernel) block() int {
+	threads, _, _ := k.geometry()
+	if threads == 32 {
+		return 256
+	}
+	return threads
+}
+
+// inBlock returns k as it runs in another kernel's blocks of threads threads.
+func (k RowKernel) inBlock(threads int) RowKernel {
+	if k.Threads == 0 && k.D > 1024 {
+		k.Threads = threads
+	}
+	return k
+}
+
+// Grid returns the launch grid and block of k's plain kernel for rows rows.
 func (k RowKernel) Grid(rows int) (grid, block [3]int) {
 	threads, _, _ := k.geometry()
 	if threads == 32 {
 		return [3]int{(rows + 7) / 8, 1, 1}, [3]int{256, 1, 1}
 	}
-	return [3]int{rows, 1, 1}, [3]int{256, 1, 1}
+	return [3]int{rows, 1, 1}, [3]int{threads, 1, 1}
+}
+
+// A RowLaunch is the kernel a row kernel's launcher runs and its shape.
+type RowLaunch struct {
+	Kernel      string // Name, Name_cluster or Name_wide
+	Grid, Block [3]int
+}
+
+// Launch returns what k's launcher runs over rows rows: with Cluster, the
+// 8-CTA cluster kernel for rows <= ClusterMaxRows and otherwise the wide
+// kernel (or, without one, the plain kernel); without Cluster, the plain
+// kernel, whose block size follows from D (see [RowThreads]).
+func (k RowKernel) Launch(rows int) RowLaunch {
+	l := RowLaunch{Kernel: k.Name}
+	switch {
+	case k.Cluster && rows <= k.maxClusterRows():
+		l.Kernel = k.Name + "_cluster"
+		l.Grid, l.Block = k.ClusterGrid(rows)
+	case k.Cluster && k.HasWide():
+		l.Kernel = k.Name + "_wide"
+		l.Grid, l.Block = k.WideGrid(rows)
+	default:
+		l.Grid, l.Block = k.Grid(rows)
+	}
+	return l
 }
 
 func (k RowKernel) params() []string {
@@ -332,7 +410,7 @@ func (k RowKernel) CUDA() (string, error) {
 		b.WriteString("\n")
 	}
 	fmt.Fprintf(&b, "// %s: row kernel over rows of %d values.\n", k.Name, k.D)
-	fmt.Fprintf(&b, "__global__ void __launch_bounds__(256) %s(\n    %s) {\n", k.Name, strings.Join(k.params(), ",\n    "))
+	fmt.Fprintf(&b, "__global__ void __launch_bounds__(%d) %s(\n    %s) {\n", k.block(), k.Name, strings.Join(k.params(), ",\n    "))
 	b.WriteString(body)
 	b.WriteString("}\n")
 	if k.Cluster {
@@ -369,7 +447,7 @@ func (k RowKernel) body() (string, error) {
 	if threads == 32 {
 		b.WriteString("    const int r = blockIdx.x * 8 + (threadIdx.x >> 5), lane = threadIdx.x & 31;\n    if (r >= rows) return;\n")
 	} else {
-		b.WriteString("    const int r = blockIdx.x, lane = threadIdx.x;\n    __shared__ float eg_red[8];\n")
+		fmt.Fprintf(&b, "    const int r = blockIdx.x, lane = threadIdx.x;\n    __shared__ float eg_red[%d];\n", threads/32)
 	}
 	fmt.Fprintf(&b, "    constexpr int PER = %d, VEC = %d, THREADS = %d;\n", per, vec, threads)
 	b.WriteString("    // Element j of this thread is column c(j).\n")
@@ -398,6 +476,36 @@ func (k RowKernel) body() (string, error) {
 			fmt.Fprintf(&b, "    const float %s_s = %s;\n", in.Name, scalarLoad(in.DType, fmt.Sprintf("%s[%d]", in.buffer(), in.Offset)))
 		}
 	}
+	// Store each output as soon as its value is computed, so the stores
+	// overlap the reductions that follow.
+	computed := make(map[string]bool)
+	for _, in := range k.Inputs {
+		computed[in.Name] = true
+	}
+	stored := make([]bool, len(k.Outputs))
+	flush := func() {
+		for i, o := range k.Outputs {
+			if stored[i] || !computed[o.Value] {
+				continue
+			}
+			stored[i] = true
+			if o.Kind == RowScalar {
+				fmt.Fprintf(&b, "    if (lane == 0) %s[%d + r] = %s_s;\n", o.Name, o.Offset, o.Value)
+				continue
+			}
+			group := fmt.Sprintf("r / %d", o.group())
+			if o.Index != "" {
+				fmt.Fprintf(&b, "    {\n        const long long g = (long long)%s[r / %d];\n        if (g >= 0) {\n", o.Index, o.group())
+				group = "g"
+			} else {
+				b.WriteString("    {\n        {\n")
+			}
+			fmt.Fprintf(&b, "            %s* p = %s + %s;\n", o.DType.cType(), o.Name, addr(o, group))
+			fmt.Fprintf(&b, "#pragma unroll\n            for (int j = 0; j < PER; j += VEC) eg_store<VEC>(p + EG_COL(j), &%s_v[j]);\n", o.Value)
+			b.WriteString("        }\n    }\n")
+		}
+	}
+	flush()
 	ref := func(a string) (string, error) {
 		switch a {
 		case "col":
@@ -449,22 +557,8 @@ func (k RowKernel) body() (string, error) {
 		default:
 			fmt.Fprintf(&b, "    const float %s_s = %s;\n", v.Name, expr)
 		}
-	}
-	for _, o := range k.Outputs {
-		if o.Kind == RowScalar {
-			fmt.Fprintf(&b, "    if (lane == 0) %s[%d + r] = %s_s;\n", o.Name, o.Offset, o.Value)
-			continue
-		}
-		group := fmt.Sprintf("r / %d", o.group())
-		if o.Index != "" {
-			fmt.Fprintf(&b, "    {\n        const long long g = (long long)%s[r / %d];\n        if (g >= 0) {\n", o.Index, o.group())
-			group = "g"
-		} else {
-			b.WriteString("    {\n        {\n")
-		}
-		fmt.Fprintf(&b, "            %s* p = %s + %s;\n", o.DType.cType(), o.Name, addr(o, group))
-		fmt.Fprintf(&b, "#pragma unroll\n            for (int j = 0; j < PER; j += VEC) eg_store<VEC>(p + EG_COL(j), &%s_v[j]);\n", o.Value)
-		b.WriteString("        }\n    }\n")
+		computed[v.Name] = true
+		flush()
 	}
 	b.WriteString("#undef EG_COL\n")
 	return b.String(), nil
@@ -495,7 +589,7 @@ func (k RowKernel) Launcher() (string, error) {
 		if threads == 32 {
 			b.WriteString("    const dim3 grid((rows + 7) / 8), block(256);\n")
 		} else {
-			b.WriteString("    const dim3 grid(rows), block(256);\n")
+			fmt.Fprintf(b, "    const dim3 grid(rows), block(%d);\n", threads)
 		}
 	}), nil
 }

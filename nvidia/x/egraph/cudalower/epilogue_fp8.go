@@ -37,7 +37,9 @@ func fp8Outputs() []RowTensor {
 //
 // The kernel evaluates each value in the order ServeRMSNormFP8 in
 // examples/llama-infer/serve.cu does; only the order of the two reductions
-// differs.
+// differs. On targets with thread-block clusters (sm_90 and later), set
+// Cluster to split each row over 8 CTAs when there are few rows (see
+// [RowKernel.Launch]).
 func AddRMSNormFP8(name string, d int, eps float32, dequant bool) (RowKernel, error) {
 	if !(eps > 0) {
 		return RowKernel{}, fmt.Errorf("add rmsnorm fp8 %s: eps %g is not positive", name, eps)
@@ -79,7 +81,7 @@ func AddRMSNormFP8(name string, d int, eps float32, dequant bool) (RowKernel, er
 //
 // The kernel evaluates each value in the order ServeSwiGLUFP8 in
 // examples/llama-infer/serve.cu does; only the order of the reduction
-// differs.
+// differs. As for [AddRMSNormFP8], Cluster splits few rows over 8 CTAs.
 func SwiGLUFP8(name string, inter int, dequant bool) (RowKernel, error) {
 	k := RowKernel{Name: name, D: inter}
 	k.Inputs = []RowTensor{

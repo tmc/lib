@@ -366,6 +366,12 @@ template <int V> EG_DEV void eg_load(const uint16_t* p, float* o) {
             const eg_u32x4 u = *reinterpret_cast<const eg_u32x4*>(p + 2 * i);
             w[i] = u.x; w[i + 1] = u.y; w[i + 2] = u.z; w[i + 3] = u.w;
         }
+    } else if constexpr (V % 4 == 0) {
+#pragma unroll
+        for (int i = 0; i < V / 2; i += 2) {
+            const eg_u32x2 u = *reinterpret_cast<const eg_u32x2*>(p + 2 * i);
+            w[i] = u.x; w[i + 1] = u.y;
+        }
     } else {
 #pragma unroll
         for (int i = 0; i < V / 2; ++i) w[i] = reinterpret_cast<const uint32_t*>(p)[i];
@@ -375,10 +381,19 @@ template <int V> EG_DEV void eg_load(const uint16_t* p, float* o) {
 }
 
 template <int V> EG_DEV void eg_load(const uint8_t* p, float* o) {
+    if constexpr (V % 4 == 0) {
 #pragma unroll
-    for (int i = 0; i < V; i += 2) {
-        const uint32_t u = reinterpret_cast<const uint16_t*>(p)[i / 2];
-        o[i] = eg_e4m3_to_f32(u & 0xffu); o[i + 1] = eg_e4m3_to_f32(u >> 8);
+        for (int i = 0; i < V; i += 4) {
+            const uint32_t u = reinterpret_cast<const uint32_t*>(p)[i / 4];
+            o[i] = eg_e4m3_to_f32(u & 0xffu); o[i + 1] = eg_e4m3_to_f32((u >> 8) & 0xffu);
+            o[i + 2] = eg_e4m3_to_f32((u >> 16) & 0xffu); o[i + 3] = eg_e4m3_to_f32(u >> 24);
+        }
+    } else {
+#pragma unroll
+        for (int i = 0; i < V; i += 2) {
+            const uint32_t u = reinterpret_cast<const uint16_t*>(p)[i / 2];
+            o[i] = eg_e4m3_to_f32(u & 0xffu); o[i + 1] = eg_e4m3_to_f32(u >> 8);
+        }
     }
 }
 
@@ -400,24 +415,44 @@ template <int V> EG_DEV void eg_store(uint16_t* p, const float* v) {
         for (int i = 0; i < V; i += 8)
             *reinterpret_cast<eg_u32x4*>(p + i) = eg_u32x4{eg_pack_bf16x2(v[i], v[i + 1]), eg_pack_bf16x2(v[i + 2], v[i + 3]),
                                                            eg_pack_bf16x2(v[i + 4], v[i + 5]), eg_pack_bf16x2(v[i + 6], v[i + 7])};
+    } else if constexpr (V % 4 == 0) {
+#pragma unroll
+        for (int i = 0; i < V; i += 4)
+            *reinterpret_cast<eg_u32x2*>(p + i) = eg_u32x2{eg_pack_bf16x2(v[i], v[i + 1]), eg_pack_bf16x2(v[i + 2], v[i + 3])};
     } else {
 #pragma unroll
         for (int i = 0; i < V; i += 2) reinterpret_cast<uint32_t*>(p)[i / 2] = eg_pack_bf16x2(v[i], v[i + 1]);
     }
 }
 
+// The E4M3 store packs four codes per 32-bit store, eight per 64-bit store.
 template <int V> EG_DEV void eg_store(uint8_t* p, const float* v) {
+    if constexpr (V % 8 == 0) {
 #pragma unroll
-    for (int i = 0; i < V; i += 2) reinterpret_cast<uint16_t*>(p)[i / 2] = eg_f32x2_to_e4m3x2(v[i], v[i + 1]);
+        for (int i = 0; i < V; i += 8)
+            *reinterpret_cast<eg_u32x2*>(p + i) = eg_u32x2{
+                eg_f32x2_to_e4m3x2(v[i], v[i + 1]) | (uint32_t)eg_f32x2_to_e4m3x2(v[i + 2], v[i + 3]) << 16,
+                eg_f32x2_to_e4m3x2(v[i + 4], v[i + 5]) | (uint32_t)eg_f32x2_to_e4m3x2(v[i + 6], v[i + 7]) << 16};
+    } else if constexpr (V % 4 == 0) {
+#pragma unroll
+        for (int i = 0; i < V; i += 4)
+            reinterpret_cast<uint32_t*>(p)[i / 4] = eg_f32x2_to_e4m3x2(v[i], v[i + 1]) | (uint32_t)eg_f32x2_to_e4m3x2(v[i + 2], v[i + 3]) << 16;
+    } else {
+#pragma unroll
+        for (int i = 0; i < V; i += 2) reinterpret_cast<uint16_t*>(p)[i / 2] = eg_f32x2_to_e4m3x2(v[i], v[i + 1]);
+    }
 }
 
 // eg_block_combine combines one warp-reduced value per warp (OP 0: sum,
-// 1: max) in warp order; every thread gets the result. red holds 32 floats.
+// 1: max) with a butterfly over the warp values, as llama-infer's
+// block_sum and block_max do; every thread gets the result. red holds one
+// float per warp.
 template <int OP> EG_DEV float eg_block_combine(float v, float* red) {
-    if ((threadIdx.x & 31) == 0) red[threadIdx.x >> 5] = v;
+    const int lane = threadIdx.x & 31;
+    if (lane == 0) red[threadIdx.x >> 5] = v;
     __syncthreads();
-    float s = red[0];
-    for (int i = 1; i < (int)(blockDim.x >> 5); ++i) s = OP ? fmaxf(s, red[i]) : s + red[i];
+    float s = lane < (int)(blockDim.x >> 5) ? red[lane] : OP ? -__uint_as_float(0x7f800000u) : 0.0f;
+    s = OP ? eg_warp_max(s) : eg_warp_sum(s);
     __syncthreads();
     return s;
 }
@@ -434,7 +469,7 @@ __global__ void __launch_bounds__(256) llama_decode_gate_up_llama_decode_gate_up
     uint16_t* __restrict__ llama_decode_gate_up_t1) {
     const int r = blockIdx.x, lane = threadIdx.x;
     __shared__ float eg_red[8];
-    constexpr int PER = 16, VEC = 8, THREADS = 256;
+    constexpr int PER = 16, VEC = 4, THREADS = 256;
     // Element j of this thread is column c(j).
 #define EG_COL(j) (((j) / VEC) * (THREADS * VEC) + lane * VEC + (j) % VEC)
     float in1_v[PER];

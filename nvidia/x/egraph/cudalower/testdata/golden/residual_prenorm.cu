@@ -366,6 +366,12 @@ template <int V> EG_DEV void eg_load(const uint16_t* p, float* o) {
             const eg_u32x4 u = *reinterpret_cast<const eg_u32x4*>(p + 2 * i);
             w[i] = u.x; w[i + 1] = u.y; w[i + 2] = u.z; w[i + 3] = u.w;
         }
+    } else if constexpr (V % 4 == 0) {
+#pragma unroll
+        for (int i = 0; i < V / 2; i += 2) {
+            const eg_u32x2 u = *reinterpret_cast<const eg_u32x2*>(p + 2 * i);
+            w[i] = u.x; w[i + 1] = u.y;
+        }
     } else {
 #pragma unroll
         for (int i = 0; i < V / 2; ++i) w[i] = reinterpret_cast<const uint32_t*>(p)[i];
@@ -375,10 +381,19 @@ template <int V> EG_DEV void eg_load(const uint16_t* p, float* o) {
 }
 
 template <int V> EG_DEV void eg_load(const uint8_t* p, float* o) {
+    if constexpr (V % 4 == 0) {
 #pragma unroll
-    for (int i = 0; i < V; i += 2) {
-        const uint32_t u = reinterpret_cast<const uint16_t*>(p)[i / 2];
-        o[i] = eg_e4m3_to_f32(u & 0xffu); o[i + 1] = eg_e4m3_to_f32(u >> 8);
+        for (int i = 0; i < V; i += 4) {
+            const uint32_t u = reinterpret_cast<const uint32_t*>(p)[i / 4];
+            o[i] = eg_e4m3_to_f32(u & 0xffu); o[i + 1] = eg_e4m3_to_f32((u >> 8) & 0xffu);
+            o[i + 2] = eg_e4m3_to_f32((u >> 16) & 0xffu); o[i + 3] = eg_e4m3_to_f32(u >> 24);
+        }
+    } else {
+#pragma unroll
+        for (int i = 0; i < V; i += 2) {
+            const uint32_t u = reinterpret_cast<const uint16_t*>(p)[i / 2];
+            o[i] = eg_e4m3_to_f32(u & 0xffu); o[i + 1] = eg_e4m3_to_f32(u >> 8);
+        }
     }
 }
 
@@ -400,24 +415,44 @@ template <int V> EG_DEV void eg_store(uint16_t* p, const float* v) {
         for (int i = 0; i < V; i += 8)
             *reinterpret_cast<eg_u32x4*>(p + i) = eg_u32x4{eg_pack_bf16x2(v[i], v[i + 1]), eg_pack_bf16x2(v[i + 2], v[i + 3]),
                                                            eg_pack_bf16x2(v[i + 4], v[i + 5]), eg_pack_bf16x2(v[i + 6], v[i + 7])};
+    } else if constexpr (V % 4 == 0) {
+#pragma unroll
+        for (int i = 0; i < V; i += 4)
+            *reinterpret_cast<eg_u32x2*>(p + i) = eg_u32x2{eg_pack_bf16x2(v[i], v[i + 1]), eg_pack_bf16x2(v[i + 2], v[i + 3])};
     } else {
 #pragma unroll
         for (int i = 0; i < V; i += 2) reinterpret_cast<uint32_t*>(p)[i / 2] = eg_pack_bf16x2(v[i], v[i + 1]);
     }
 }
 
+// The E4M3 store packs four codes per 32-bit store, eight per 64-bit store.
 template <int V> EG_DEV void eg_store(uint8_t* p, const float* v) {
+    if constexpr (V % 8 == 0) {
 #pragma unroll
-    for (int i = 0; i < V; i += 2) reinterpret_cast<uint16_t*>(p)[i / 2] = eg_f32x2_to_e4m3x2(v[i], v[i + 1]);
+        for (int i = 0; i < V; i += 8)
+            *reinterpret_cast<eg_u32x2*>(p + i) = eg_u32x2{
+                eg_f32x2_to_e4m3x2(v[i], v[i + 1]) | (uint32_t)eg_f32x2_to_e4m3x2(v[i + 2], v[i + 3]) << 16,
+                eg_f32x2_to_e4m3x2(v[i + 4], v[i + 5]) | (uint32_t)eg_f32x2_to_e4m3x2(v[i + 6], v[i + 7]) << 16};
+    } else if constexpr (V % 4 == 0) {
+#pragma unroll
+        for (int i = 0; i < V; i += 4)
+            reinterpret_cast<uint32_t*>(p)[i / 4] = eg_f32x2_to_e4m3x2(v[i], v[i + 1]) | (uint32_t)eg_f32x2_to_e4m3x2(v[i + 2], v[i + 3]) << 16;
+    } else {
+#pragma unroll
+        for (int i = 0; i < V; i += 2) reinterpret_cast<uint16_t*>(p)[i / 2] = eg_f32x2_to_e4m3x2(v[i], v[i + 1]);
+    }
 }
 
 // eg_block_combine combines one warp-reduced value per warp (OP 0: sum,
-// 1: max) in warp order; every thread gets the result. red holds 32 floats.
+// 1: max) with a butterfly over the warp values, as llama-infer's
+// block_sum and block_max do; every thread gets the result. red holds one
+// float per warp.
 template <int OP> EG_DEV float eg_block_combine(float v, float* red) {
-    if ((threadIdx.x & 31) == 0) red[threadIdx.x >> 5] = v;
+    const int lane = threadIdx.x & 31;
+    if (lane == 0) red[threadIdx.x >> 5] = v;
     __syncthreads();
-    float s = red[0];
-    for (int i = 1; i < (int)(blockDim.x >> 5); ++i) s = OP ? fmaxf(s, red[i]) : s + red[i];
+    float s = lane < (int)(blockDim.x >> 5) ? red[lane] : OP ? -__uint_as_float(0x7f800000u) : 0.0f;
+    s = OP ? eg_warp_max(s) : eg_warp_sum(s);
     __syncthreads();
     return s;
 }
@@ -427,7 +462,7 @@ EG_DEV float eg_silu(float x) { return x / (1.0f + expf(-x)); }
 #endif // EG_PRELUDE
 
 // residual_prenorm: row kernel over rows of 8192 values.
-__global__ void __launch_bounds__(256) residual_prenorm(
+__global__ void __launch_bounds__(512) residual_prenorm(
     int rows,
     const float* __restrict__ resid,
     const uint16_t* __restrict__ a,
@@ -436,8 +471,8 @@ __global__ void __launch_bounds__(256) residual_prenorm(
     float* __restrict__ stream1,
     uint16_t* __restrict__ hidden) {
     const int r = blockIdx.x, lane = threadIdx.x;
-    __shared__ float eg_red[8];
-    constexpr int PER = 32, VEC = 8, THREADS = 256;
+    __shared__ float eg_red[16];
+    constexpr int PER = 16, VEC = 4, THREADS = 512;
     // Element j of this thread is column c(j).
 #define EG_COL(j) (((j) / VEC) * (THREADS * VEC) + lane * VEC + (j) % VEC)
     float resid_v[PER];
@@ -466,6 +501,13 @@ __global__ void __launch_bounds__(256) residual_prenorm(
     float s1_v[PER];
 #pragma unroll
     for (int j = 0; j < PER; ++j) s1_v[j] = ((sqrtf(fmaxf((eg_sigmoid((-((gate_v[j]) / 0.3f))) * (1.0f + eg_sigmoid(((gate_v[j]) / 0.3f)))), 0.001f)) * (resid_v[j])) + (eg_sigmoid(((gate_v[j]) / 0.3f)) * ((a_v[j]) * rsqrtf((((asq_s) / 8192.0f) + 1e-08f)))));
+    {
+        {
+            float* p = stream1 + (size_t)0 + (size_t)(r / 1) * 8192 + (size_t)(r % 1) * 8192;
+#pragma unroll
+            for (int j = 0; j < PER; j += VEC) eg_store<VEC>(p + EG_COL(j), &s1_v[j]);
+        }
+    }
     float s1sq_s = 0.0f;
 #pragma unroll
     for (int j = 0; j < PER; ++j) s1sq_s += ((s1_v[j]) * (s1_v[j]));
@@ -474,13 +516,6 @@ __global__ void __launch_bounds__(256) residual_prenorm(
     float h_v[PER];
 #pragma unroll
     for (int j = 0; j < PER; ++j) h_v[j] = (((s1_v[j]) * rsqrtf((((s1sq_s) / 8192.0f) + 1e-05f))) * (1.0f + (pre_v[j])));
-    {
-        {
-            float* p = stream1 + (size_t)0 + (size_t)(r / 1) * 8192 + (size_t)(r % 1) * 8192;
-#pragma unroll
-            for (int j = 0; j < PER; j += VEC) eg_store<VEC>(p + EG_COL(j), &s1_v[j]);
-        }
-    }
     {
         {
             uint16_t* p = hidden + (size_t)0 + (size_t)(r / 1) * 8192 + (size_t)(r % 1) * 8192;
@@ -492,6 +527,6 @@ __global__ void __launch_bounds__(256) residual_prenorm(
 }
 
 inline void residual_prenorm_launch(int rows, const float* __restrict__ resid, const uint16_t* __restrict__ a, const uint16_t* __restrict__ gate, const uint16_t* __restrict__ pre, float* __restrict__ stream1, uint16_t* __restrict__ hidden, cudaStream_t stream) {
-    const dim3 grid(rows), block(256);
+    const dim3 grid(rows), block(512);
     if (grid.x > 0) EG_LAUNCH(residual_prenorm, grid, block, 0, stream, rows, resid, a, gate, pre, stream1, hidden);
 }

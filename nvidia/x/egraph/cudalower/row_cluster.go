@@ -264,9 +264,6 @@ func (k RowKernel) clusterGeometry() (ctaThreads, wideThreads, per, vec int) {
 
 // CanCluster reports whether k can be emitted as an 8-CTA cluster kernel.
 func (k RowKernel) CanCluster() bool {
-	if k.D < 256 || k.D%256 != 0 {
-		return false
-	}
 	c := k
 	c.Cluster = true
 	_, err := c.check()
@@ -324,8 +321,9 @@ func (k RowKernel) checkCluster(syms map[string]rowSym) error {
 	if !k.Cluster {
 		return nil
 	}
-	if k.D < 256 || k.D%256 != 0 {
-		return fmt.Errorf("row kernel %s: cluster width %d must be a multiple of 256", k.Name, k.D)
+	// Each of the 8·32 or more threads holds an even number of values.
+	if k.D%512 != 0 {
+		return fmt.Errorf("row kernel %s: cluster width %d must be a multiple of 512", k.Name, k.D)
 	}
 	_, _, _, cvec := k.clusterGeometry()
 	for _, t := range append(append([]RowTensor(nil), k.Inputs...), k.Outputs...) {
@@ -454,6 +452,14 @@ func (k RowKernel) emitSplit(wide bool) (string, error) {
 				continue
 			}
 			stored[i] = true
+			if o.Kind == RowScalar {
+				first := "blockIdx.x == 0 && threadIdx.x == 0"
+				if wide {
+					first = "threadIdx.x == 0"
+				}
+				fmt.Fprintf(&b, "    if (%s) %s[%d + r] = %s_s;\n", first, o.Name, o.Offset, o.Value)
+				continue
+			}
 			group := fmt.Sprintf("r / %d", o.group())
 			if o.Index != "" {
 				fmt.Fprintf(&b, "    if (%s_idx >= 0) {\n", o.Name)
@@ -547,7 +553,7 @@ func (k RowKernel) slotBody(syms map[string]rowSym, mode int) (string, error) {
 		threads, p, v := k.geometry()
 		per, vec = p, v
 		b.WriteString("    const int r = blockIdx.x, lane = threadIdx.x;\n")
-		b.WriteString("    __shared__ float eg_red[8];\n")
+		fmt.Fprintf(&b, "    __shared__ float eg_red[%d];\n", max(threads, 256)/32)
 		fmt.Fprintf(&b, "    __shared__ float eg_tot[%d];\n", K)
 		fmt.Fprintf(&b, "    constexpr int PER = %d, VEC = %d, THREADS = %d;\n", per, vec, threads)
 		b.WriteString("#define EG_COL(j) (((j) / VEC) * (THREADS * VEC) + lane * VEC + (j) % VEC)\n")
@@ -835,7 +841,7 @@ func (k RowKernel) clusterLauncher() string {
 			k.Name, strings.Join(names, ", "))
 	} else {
 		b.WriteString("    } else {\n")
-		b.WriteString("        const dim3 grid(rows), block(256);\n")
+		fmt.Fprintf(&b, "        const dim3 grid(rows), block(%d);\n", k.block())
 		fmt.Fprintf(&b, "        EG_LAUNCH(%s, grid, block, 0, stream, %s);\n    }\n",
 			k.Name, strings.Join(names, ", "))
 	}

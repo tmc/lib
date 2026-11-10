@@ -328,7 +328,7 @@ func paramName(decl string) string {
 
 // checkTail checks that g.Tail can run in g's blocks over g's out.
 func (g SkinnyGEMM) checkTail() error {
-	t := *g.Tail
+	t := g.Tail.inBlock(32 * g.Warps)
 	if t.Cluster || t.Slots > 0 {
 		return fmt.Errorf("skinny gemm %s: tail %s: cluster and slot row kernels cannot be tails", g.Name, t.Name)
 	}
@@ -366,7 +366,7 @@ func (g SkinnyGEMM) checkTail() error {
 // tailCUDA returns g.Tail as a device function of the block index, which
 // runs one block's rows of the row kernel.
 func (g SkinnyGEMM) tailCUDA() (string, error) {
-	t := *g.Tail
+	t := g.Tail.inBlock(32 * g.Warps)
 	body, err := t.body()
 	if err != nil {
 		return "", err

@@ -401,3 +401,141 @@ func ExampleRowKernel() {
 	// Output:
 	// [8 1 1] [256 1 1] <nil>
 }
+
+// TestRowLaunch is the launch-shape decision table: the kernel and shape a
+// row kernel's launcher runs for each width, schedule and row count, and
+// the block size its plain kernel declares.
+func TestRowLaunch(t *testing.T) {
+	sw := func(inter int) RowKernel {
+		k, err := SwiGLUFP8("act", inter, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	norm := func(d int) RowKernel {
+		k, err := AddRMSNormFP8("norm", d, 1e-5, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	with := func(k RowKernel, f func(*RowKernel)) RowKernel { f(&k); return k }
+	cluster := func(k *RowKernel) { k.Cluster = true }
+	for _, tt := range []struct {
+		name        string
+		k           RowKernel
+		rows        int
+		kernel      string
+		grid, block [3]int
+		vec         int
+	}{
+		// One warp per row, 8 rows per block.
+		{"warp/1", norm(256), 1, "norm", [3]int{1, 1, 1}, [3]int{256, 1, 1}, 4},
+		{"warp/64", norm(256), 64, "norm", [3]int{8, 1, 1}, [3]int{256, 1, 1}, 4},
+		// One block per row, at most 16 values per thread.
+		{"block2048/1", norm(2048), 1, "norm", [3]int{1, 1, 1}, [3]int{256, 1, 1}, 4},
+		{"block2048/64", norm(2048), 64, "norm", [3]int{64, 1, 1}, [3]int{256, 1, 1}, 4},
+		{"block4096/1", sw(4096), 1, "act", [3]int{1, 1, 1}, [3]int{256, 1, 1}, 4},
+		{"block8192/1", sw(8192), 1, "act", [3]int{1, 1, 1}, [3]int{512, 1, 1}, 4},
+		{"block8192/64", sw(8192), 64, "act", [3]int{64, 1, 1}, [3]int{512, 1, 1}, 4},
+		{"block16384/1", sw(16384), 1, "act", [3]int{1, 1, 1}, [3]int{1024, 1, 1}, 4},
+		{"block28672/1", sw(28672), 1, "act", [3]int{1, 1, 1}, [3]int{1024, 1, 1}, 4},
+		// 9216/512 = 18 values cannot split evenly over 1024 threads.
+		{"block9216/1", sw(9216), 1, "act", [3]int{1, 1, 1}, [3]int{512, 1, 1}, 2},
+		{"threads256/1", with(sw(8192), func(k *RowKernel) { k.Threads = 256 }), 1, "act", [3]int{1, 1, 1}, [3]int{256, 1, 1}, 4},
+		{"embedded/1", sw(8192).inBlock(256), 1, "act", [3]int{1, 1, 1}, [3]int{256, 1, 1}, 4},
+		// An 8-CTA cluster per row up to ClusterMaxRows, one wide block above.
+		{"cluster2048/1", with(norm(2048), cluster), 1, "norm_cluster", [3]int{8, 1, 1}, [3]int{32, 1, 1}, 0},
+		{"cluster2048/64", with(norm(2048), cluster), 64, "norm_cluster", [3]int{8, 64, 1}, [3]int{32, 1, 1}, 0},
+		{"cluster2048/65", with(norm(2048), cluster), 65, "norm_wide", [3]int{65, 1, 1}, [3]int{256, 1, 1}, 0},
+		{"cluster8192/1", with(sw(8192), cluster), 1, "act_cluster", [3]int{8, 1, 1}, [3]int{128, 1, 1}, 0},
+		{"cluster8192/65", with(sw(8192), cluster), 65, "act_wide", [3]int{65, 1, 1}, [3]int{1024, 1, 1}, 0},
+		{"clustermax/2", with(sw(8192), func(k *RowKernel) { k.Cluster, k.ClusterMaxRows = true, 1 }), 2, "act_wide", [3]int{2, 1, 1}, [3]int{1024, 1, 1}, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			l := tt.k.Launch(tt.rows)
+			if want := (RowLaunch{tt.kernel, tt.grid, tt.block}); l != want {
+				t.Errorf("Launch(%d) = %+v, want %+v", tt.rows, l, want)
+			}
+			src := mustCUDA(t, tt.k)
+			launcher, err := tt.k.Launcher()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(launcher, fmt.Sprintf("block(%d)", l.Block[0])) || !strings.Contains(launcher, l.Kernel+",") {
+				t.Errorf("launcher does not launch %s with %d threads:\n%s", l.Kernel, l.Block[0], launcher)
+			}
+			if tt.vec == 0 {
+				return
+			}
+			_, block := tt.k.Grid(tt.rows)
+			if !strings.Contains(src, fmt.Sprintf("__launch_bounds__(%d) %s(", block[0], tt.k.Name)) {
+				t.Errorf("plain kernel does not declare %d threads", block[0])
+			}
+			threads, per, _ := tt.k.geometry()
+			if !strings.Contains(src, fmt.Sprintf("PER = %d, VEC = %d, THREADS = %d;", per, tt.vec, threads)) {
+				t.Errorf("plain kernel does not move chunks of %d values", tt.vec)
+			}
+		})
+	}
+	for _, k := range []RowKernel{
+		with(sw(8192), func(k *RowKernel) { k.Threads = 128 }),
+		with(sw(8192), func(k *RowKernel) { k.Threads = 768 }),
+		with(sw(1024), func(k *RowKernel) { k.Threads = 256 }),
+		with(sw(9216), func(k *RowKernel) { k.Threads = 1024 }),
+	} {
+		if _, err := k.CUDA(); err == nil || !strings.Contains(err.Error(), "threads") {
+			t.Errorf("D %d, Threads %d: CUDA error = %v, want one naming the threads", k.D, k.Threads, err)
+		}
+	}
+	// 8 CTAs of 32 threads would hold one value each of a 256-wide row.
+	if k := with(norm(256), cluster); k.CanCluster() {
+		t.Error("CanCluster accepts rows of 256")
+	} else if _, err := k.CUDA(); err == nil || !strings.Contains(err.Error(), "cluster width") {
+		t.Errorf("cluster over 256: CUDA error = %v, want one naming the cluster width", err)
+	}
+}
+
+// TestRowKernelInBlock checks that a wide row kernel with no Threads runs
+// in its host kernel's 256-thread blocks as a megakernel stage and as a
+// skinny gemm tail, where RowThreads(8192) alone would ask for 512.
+func TestRowKernelInBlock(t *testing.T) {
+	const d = 8192
+	row := RowKernel{
+		Name:    "half",
+		D:       d,
+		Inputs:  []RowTensor{{Name: "mid", DType: F32, Kind: RowData}},
+		Values:  []RowValue{{Name: "v", Body: MustLambda("(mul $0 0.5)"), Args: []string{"mid"}}},
+		Outputs: []RowTensor{{Name: "out", DType: BF16, Kind: RowData, Value: "v"}},
+	}
+	plan := &Plan{
+		Name:    "half_plan",
+		Inputs:  []Tensor{{"mid", F32, []int{2, d}}},
+		Output:  Tensor{"out", BF16, []int{2, d}},
+		Kernels: []PlanKernel{{Row: &row, Rows: 2, Args: []string{"mid", "out"}}},
+	}
+	mega, err := plan.Megakernel("half_mega")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := mega.CUDA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(src, "THREADS = 256;") {
+		t.Error("megakernel stage does not run the row in 256 threads")
+	}
+	tail := row
+	tail.Outputs = []RowTensor{{Name: "y", DType: BF16, Kind: RowData, Value: "v"}}
+	g := SkinnyGEMM{Name: "proj", N: d, K: 512, MaxM: 2, Weight: WeightBF16, Out: F32, Tail: &tail, TailIn: "mid"}
+	if src, err = g.CUDA(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(src, "THREADS = 256;") {
+		t.Error("skinny gemm tail does not run the row in 256 threads")
+	}
+	if _, block := row.Grid(2); block[0] != 512 {
+		t.Errorf("standalone block = %d, want 512", block[0])
+	}
+}

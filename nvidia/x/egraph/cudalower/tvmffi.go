@@ -280,7 +280,7 @@ func (k RowKernel) ffiStruct() (string, error) {
 		} else {
 			b.WriteString("    } else {\n")
 			b.WriteString("      grid = dim3((unsigned)rows);\n")
-			b.WriteString("      block = dim3(256);\n    }\n")
+			fmt.Fprintf(&b, "      block = dim3(%d);\n    }\n", k.block())
 		}
 		fmt.Fprintf(&b, "    LaunchKernel(grid, block, device.unwrap())(\n        kernel,\n        %s);\n",
 			strings.Join(call, ",\n        "))
@@ -289,7 +289,7 @@ func (k RowKernel) ffiStruct() (string, error) {
 		if threads == 32 {
 			b.WriteString("    const dim3 grid(((unsigned)rows + 7) / 8), block(256);\n")
 		} else {
-			b.WriteString("    const dim3 grid((unsigned)rows), block(256);\n")
+			fmt.Fprintf(&b, "    const dim3 grid((unsigned)rows), block(%d);\n", threads)
 		}
 		fmt.Fprintf(&b, "    LaunchKernel(grid, block, device.unwrap())(\n        detail::%s,\n        %s);\n",
 			k.Name, strings.Join(call, ",\n        "))
