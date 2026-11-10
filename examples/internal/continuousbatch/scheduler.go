@@ -236,6 +236,16 @@ type Metrics struct {
 	TPOT   []time.Duration
 	Active int
 	Queued int
+	// Prefilling counts sequences admitted to prefill whose first token
+	// has not been reported.
+	Prefilling int
+}
+
+// Load is a scheduler's sequence counts as of its last scheduling pass.
+type Load struct {
+	Active     int // decoding
+	Queued     int // waiting for admission
+	Prefilling int // admitted, first token not yet reported
 }
 
 type Summary struct {
@@ -440,7 +450,7 @@ func (s *Scheduler) run() {
 		}
 		step := s.stepSettings()
 		queued, inflight = s.dispatchStep(queued, len(active), inflight, step)
-		s.setCounts(len(active), len(queued)+len(s.submit))
+		s.setCounts(len(active), len(queued)+len(s.submit), inflight)
 		if len(active) > 0 {
 			decodeAt = DecodeDeadline(decodeAt, time.Now(), step.batchWait())
 			if wait := time.Until(decodeAt); wait > 0 {
@@ -1068,7 +1078,7 @@ func (s *Scheduler) Close() error {
 		}
 		<-s.detokDone
 	}
-	s.setCounts(0, 0)
+	s.setCounts(0, 0, 0)
 	close(s.shutdown)
 	return nil
 }
@@ -1084,6 +1094,15 @@ func (s *Scheduler) Metrics() Metrics {
 	m.TTFT = append([]time.Duration(nil), s.metrics.TTFT...)
 	m.TPOT = append([]time.Duration(nil), s.metrics.TPOT...)
 	return m
+}
+
+// Load reports the counts of the last scheduling pass. Unlike Metrics it
+// copies no latency samples, so a controller may call it every few
+// milliseconds.
+func (s *Scheduler) Load() Load {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return Load{Active: s.metrics.Active, Queued: s.metrics.Queued, Prefilling: s.metrics.Prefilling}
 }
 
 func (s *Scheduler) Summary() Summary {
@@ -1107,9 +1126,9 @@ func (s *Scheduler) signal() {
 	default:
 	}
 }
-func (s *Scheduler) setCounts(active, queued int) {
+func (s *Scheduler) setCounts(active, queued, prefilling int) {
 	s.mu.Lock()
-	s.metrics.Active, s.metrics.Queued = active, queued
+	s.metrics.Active, s.metrics.Queued, s.metrics.Prefilling = active, queued, prefilling
 	s.mu.Unlock()
 }
 func (s *Scheduler) recordTTFT(d time.Duration) {
