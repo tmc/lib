@@ -463,7 +463,7 @@ func resolveLocations(mod *Module, rawDefs, files, subprograms map[string]string
 				fn.Loc = loc
 			}
 		}
-		for _, op := range fn.Operations {
+		for _, op := range fn.AllOperations() {
 			if op.LocRef != "" && op.Loc.File == "" {
 				if loc, ok := mod.Locations[op.LocRef]; ok {
 					op.Loc = loc

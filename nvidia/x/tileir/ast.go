@@ -57,7 +57,7 @@ func (m *Module) AllOperations() []*Operation {
 	}
 	var ops []*Operation
 	for _, fn := range m.Functions {
-		ops = append(ops, fn.Operations...)
+		ops = append(ops, fn.AllOperations()...)
 	}
 	return ops
 }
@@ -78,12 +78,44 @@ type Function struct {
 	Remarks    []tileiras.Remark
 }
 
-// OperationAtLine returns the operation located on the given line number, or nil.
+// AllOperations returns the operations of f in program order, each
+// followed by the operations of its regions: f.Operations holds only the
+// top level, so the body of a cuda_tile.for is reached only through it.
+func (f *Function) AllOperations() []*Operation {
+	if f == nil {
+		return nil
+	}
+	var ops []*Operation
+	var walk func([]*Operation)
+	walk = func(list []*Operation) {
+		for _, op := range list {
+			if op == nil {
+				continue
+			}
+			ops = append(ops, op)
+			for _, r := range op.Regions {
+				if r == nil {
+					continue
+				}
+				for _, b := range r.Blocks {
+					if b != nil {
+						walk(b.Operations)
+					}
+				}
+			}
+		}
+	}
+	walk(f.Operations)
+	return ops
+}
+
+// OperationAtLine returns the operation, at any depth of nesting, located
+// on the given line number, or nil.
 func (f *Function) OperationAtLine(line int) *Operation {
 	if f == nil {
 		return nil
 	}
-	for _, op := range f.Operations {
+	for _, op := range f.AllOperations() {
 		if op.Line == line {
 			return op
 		}
@@ -91,13 +123,14 @@ func (f *Function) OperationAtLine(line int) *Operation {
 	return nil
 }
 
-// FilterOps returns operations matching a predicate function.
+// FilterOps returns the operations, at any depth of nesting, matching a
+// predicate function.
 func (f *Function) FilterOps(predicate func(*Operation) bool) []*Operation {
 	if f == nil {
 		return nil
 	}
 	var res []*Operation
-	for _, op := range f.Operations {
+	for _, op := range f.AllOperations() {
 		if predicate(op) {
 			res = append(res, op)
 		}

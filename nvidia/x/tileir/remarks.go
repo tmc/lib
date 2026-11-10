@@ -30,7 +30,7 @@ func (m *Module) AttachRemarks(remarks []tileiras.Remark) {
 
 		matchedOp := false
 		for _, fn := range targetFns {
-			for _, op := range fn.Operations {
+			for _, op := range fn.AllOperations() {
 				if matchLoc(op.Loc, op.Line, r) {
 					op.Remarks = append(op.Remarks, r)
 					matchedOp = true

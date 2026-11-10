@@ -69,12 +69,13 @@ func (fn *Function) Summary() OpcodeSummary {
 			Categories: make(map[Category]int),
 		}
 	}
+	ops := fn.AllOperations()
 	summary := OpcodeSummary{
-		Total:      len(fn.Operations),
-		Counts:     make(map[string]int, len(fn.Operations)),
+		Total:      len(ops),
+		Counts:     make(map[string]int, len(ops)),
 		Categories: make(map[Category]int),
 	}
-	for _, op := range fn.Operations {
+	for _, op := range ops {
 		if op.OpCode != "" {
 			summary.Counts[op.OpCode]++
 			cat := OpcodeCategory(op.OpCode)
@@ -97,7 +98,7 @@ func (m *Module) Summary() OpcodeSummary {
 		Categories: make(map[Category]int),
 	}
 	for _, fn := range m.Functions {
-		for _, op := range fn.Operations {
+		for _, op := range fn.AllOperations() {
 			summary.Total++
 			if op.OpCode != "" {
 				summary.Counts[op.OpCode]++

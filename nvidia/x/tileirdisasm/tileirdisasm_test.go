@@ -98,15 +98,20 @@ func TestParseMatrixModule(t *testing.T) {
 		t.Errorf("param[0] = %+v, want %%arg0 : tile<ptr<f32>>", fn.Params[0])
 	}
 
-	var mmaOp *tileirdisasm.Operation
+	// The mma is in the body of the for, so fn.Operations, the top level,
+	// does not hold it; FilterOps and OperationAtLine reach it.
 	for _, op := range fn.Operations {
 		if op.OpCode == "cuda_tile.mmaf_scaled" {
-			mmaOp = op
-			break
+			t.Fatal("cuda_tile.mmaf_scaled parsed at the top level, not in the for body")
 		}
 	}
-	if mmaOp == nil {
-		t.Fatal("missing cuda_tile.mmaf_scaled operation")
+	mmas := fn.FilterOps(func(op *tileirdisasm.Operation) bool { return op.OpCode == "cuda_tile.mmaf_scaled" })
+	if len(mmas) != 1 {
+		t.Fatalf("found %d cuda_tile.mmaf_scaled operations, want 1", len(mmas))
+	}
+	mmaOp := mmas[0]
+	if got := fn.Summary().Counts["cuda_tile.mmaf_scaled"]; got != 1 {
+		t.Errorf("Summary counts %d cuda_tile.mmaf_scaled, want 1", got)
 	}
 
 	if len(mmaOp.Results) != 1 || mmaOp.Results[0] != "%sum" {
