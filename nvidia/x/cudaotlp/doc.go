@@ -94,6 +94,15 @@
 // comparisons where the arms record them. Per-warp stage spans merge into
 // one node per stage measured by their p50.
 //
+// # PC Sampling Stall Attribution
+//
+// [ParseIKETSourceStageLineRanges] reads the source lines each IKET stage
+// and sub-stage marker region covers, and [AttachIKETPCSamples] joins
+// line-resolved CUPTI PC samples ([PCSampleLine]) onto the kernel and stage
+// spans those lines belong to as pcsamp.* attributes. They are shares of
+// samples over a whole sampling run: where warps were, and why they were not
+// issuing, never how long a stage took.
+//
 // # Controls
 //
 // Any span or IKET stage range whose end timestamp precedes its start

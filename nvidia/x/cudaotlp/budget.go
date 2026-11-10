@@ -5,6 +5,7 @@ import (
 	"maps"
 	"sort"
 	"strconv"
+	"strings"
 )
 
 // ContinuousEventsPerMinute is the proposed shared continuous-export budget
@@ -25,7 +26,8 @@ type ExportOptions struct {
 
 // PrepareExport validates and copies a batch, aggregating per-warp stages
 // into iket.stage_summary events on their parent kernel unless FullDetail
-// is set. Input spans are never changed. Limits fail the whole batch rather
+// is set. A summary event keeps the pcsamp.* attributes its stage spans
+// share (see [AttachIKETPCSamples]). Input spans are never changed. Limits fail the whole batch rather
 // than truncating it. The returned stats include summary events.
 func PrepareExport(spans []Span, opts ExportOptions) ([]Span, ExportStats, error) {
 	var zero ExportStats
@@ -178,6 +180,13 @@ func aggregateStages(spans []Span) ([]Span, error) {
 			"iket.stage.skew_ns":  durations[len(durations)-1] - durations[0],
 			"iket.events_omitted": omitted,
 		}
+		pcsamp := pcSampleAttrs(spans[indices[0]].Attrs)
+		for _, i := range indices[1:] {
+			if !maps.Equal(pcSampleAttrs(spans[i].Attrs), pcsamp) {
+				return nil, fmt.Errorf("cudaotlp: stage %q spans disagree on pc sampling attributes", key.stage)
+			}
+		}
+		maps.Copy(attrs, pcsamp)
 		for source, dest := range map[string]string{"sm_id": "iket.stage.straggler_sm", "warp_id": "iket.stage.straggler_warp", "block_id": "iket.stage.straggler_block"} {
 			if v, ok := spans[slowest].Attrs[source]; ok {
 				attrs[dest] = v
@@ -193,6 +202,19 @@ func aggregateStages(spans []Span) ([]Span, error) {
 		}
 	}
 	return out, nil
+}
+
+// pcSampleAttrs returns the pcsamp.* attributes of attrs. They describe a
+// stage over a whole sampling run, so every span of the stage carries the
+// same ones.
+func pcSampleAttrs(attrs map[string]any) map[string]any {
+	out := make(map[string]any)
+	for k, v := range attrs {
+		if strings.HasPrefix(k, "pcsamp.") {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 func stageDuration(span Span) (uint64, error) {
