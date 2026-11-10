@@ -1,13 +1,14 @@
 {
-  "source_sha256": "1699c2a2dce60c98620408ac23a4a104f08dd10c8ea9b35099a30d4b7c79b15e",
+  "source_sha256": "cf40caebfeb56a11e357ef1e84b36c607a8eb3019efb4fba51cf2a99cb4eefbc",
   "kernels": {
     "_Z16residual_prenormiPKfPKtS2_S2_PfPt": {
       "loads": {
-        "nc.v4.u32": 20
+        "nc.v2.u32": 12,
+        "nc.v4.u32": 4
       },
       "stores": {
-        "v4.f32": 8,
-        "v4.u32": 4
+        "v2.u32": 4,
+        "v4.f32": 4
       },
       "late_loads": 0
     }
