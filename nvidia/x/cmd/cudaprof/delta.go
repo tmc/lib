@@ -2749,22 +2749,11 @@ func buildRepeatsSummary(arms []*DeltaArm) *DeltaRepeatsSummary {
 						}
 					}
 				}
-				lo, hi := deltas[0], deltas[0]
-				sameSign := true
-				firstPos := deltas[0] > 0
-				for _, d := range deltas[1:] {
-					if d < lo {
-						lo = d
-					}
-					if d > hi {
-						hi = d
-					}
-					if (d > 0) != firstPos && d != 0 && deltas[0] != 0 {
-						sameSign = false
-					}
-				}
+				// The sign holds unless some pair moved each way; a pair
+				// that did not move breaks nothing.
+				lo, hi := slices.Min(deltas), slices.Max(deltas)
 				rep.DeltaBands[key] = [2]float64{lo, hi}
-				rep.SameSign[key] = sameSign
+				rep.SameSign[key] = lo >= 0 || hi <= 0
 			}
 		}
 	}

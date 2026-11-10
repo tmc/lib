@@ -1815,3 +1815,36 @@ func TestDeltaPrefillSelection(t *testing.T) {
 		t.Errorf("PrefillComparable = %v, note %q; want false", rep.PrefillComparable, rep.PrefillNote)
 	}
 }
+
+func TestDeltaRepeatsSameSign(t *testing.T) {
+	tests := []struct {
+		name   string
+		a0, ab []float64 // wall ms per repeat
+		want   bool
+	}{
+		{"all positive", []float64{3, 3, 3}, []float64{1, 2, 1}, true},
+		{"all negative", []float64{1, 1}, []float64{2, 3}, true},
+		{"flip", []float64{3, 1}, []float64{2, 2}, false},
+		{"zero then flip", []float64{2, 3, 1}, []float64{2, 2, 2}, false},
+		{"zero then one sign", []float64{2, 3}, []float64{2, 2}, true},
+		{"all zero", []float64{2, 2}, []float64{2, 2}, true},
+	}
+	runs := func(walls []float64) []*DeltaCaptureRun {
+		var out []*DeltaCaptureRun
+		for _, w := range walls {
+			out = append(out, &DeltaCaptureRun{DecodeStep: DeltaDecodeStep{WallMS: w}})
+		}
+		return out
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rep := buildRepeatsSummary([]*DeltaArm{
+				{Name: "a", RepeatRuns: runs(tt.a0)},
+				{Name: "b", RepeatRuns: runs(tt.ab)},
+			})
+			if got := rep.SameSign["wall a-b"]; got != tt.want {
+				t.Errorf("SameSign = %v, want %v (bands %v)", got, tt.want, rep.DeltaBands["wall a-b"])
+			}
+		})
+	}
+}
