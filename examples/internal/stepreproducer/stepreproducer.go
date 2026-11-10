@@ -9,7 +9,10 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strings"
+	"time"
 
+	"github.com/tmc/lib/examples/internal/servesettings"
 	fr "github.com/tmc/lib/nvidia/x/cudaflightrecorder"
 )
 
@@ -391,4 +394,80 @@ func abs(x int64) int64 {
 		return -x
 	}
 	return x
+}
+
+// Settings is the settings snapshot a serving reproducer records: what a
+// replay needs to build the same step.
+type Settings struct {
+	Slots       int                    `json:"slots"`
+	IKETKernels bool                   `json:"iket_kernels"`
+	Snapshot    servesettings.Snapshot `json:"snapshot"`
+}
+
+// NewSettings returns the encoded settings of a step of slots slots, with
+// or without IKET compiled into its kernels, running snapshot. It drops
+// the snapshot's generations, sources and timestamps, which change
+// without changing the step.
+func NewSettings(slots int, iketKernels bool, snapshot *servesettings.Snapshot) (json.RawMessage, error) {
+	if snapshot == nil {
+		return nil, errors.New("reproducer settings: nil snapshot")
+	}
+	s := Settings{Slots: slots, IKETKernels: iketKernels, Snapshot: *snapshot}
+	s.Snapshot.Generation, s.Snapshot.ActivationGeneration = 0, 0
+	s.Snapshot.Sources = nil
+	s.Snapshot.UpdatedAt = time.Time{}
+	s.Snapshot.WarmDurationMS = 0
+	js, err := json.Marshal(s)
+	if err != nil {
+		return nil, fmt.Errorf("reproducer settings: %w", err)
+	}
+	return js, nil
+}
+
+// WeightsHash returns a "sha256:" model hash as the bare hex digest a
+// reproducer records.
+func WeightsHash(modelHash string) (string, error) {
+	h, ok := strings.CutPrefix(modelHash, "sha256:")
+	if !ok || len(h) != 64 {
+		return "", fmt.Errorf("model hash %q is not a sha256 digest", modelHash)
+	}
+	return h, nil
+}
+
+// Diff names the hashed input fields in which got differs from want,
+// comma-separated, for a refusal message, or returns "no field".
+func Diff(want, got *fr.Reproducer) string {
+	var d []string
+	js := func(v any) string { b, _ := json.Marshal(v); return string(b) }
+	if want.Version != got.Version {
+		d = append(d, "version")
+	}
+	if js(want.Rows) != js(got.Rows) {
+		d = append(d, "rows")
+	}
+	if want.KVHash != got.KVHash {
+		d = append(d, "kv_hash")
+	}
+	if want.GraphKey != got.GraphKey || want.Eager != got.Eager {
+		d = append(d, "graph_key")
+	}
+	if js(want.Kernels) != js(got.Kernels) {
+		d = append(d, "kernels")
+	}
+	if want.WeightsHash != got.WeightsHash {
+		d = append(d, "weights_hash")
+	}
+	if want.DType != got.DType {
+		d = append(d, "dtype")
+	}
+	var a, b bytes.Buffer
+	_ = json.Compact(&a, want.Settings)
+	_ = json.Compact(&b, got.Settings)
+	if a.String() != b.String() {
+		d = append(d, "settings")
+	}
+	if len(d) == 0 {
+		return "no field"
+	}
+	return strings.Join(d, ", ")
 }

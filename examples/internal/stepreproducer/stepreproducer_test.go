@@ -2,13 +2,17 @@ package stepreproducer
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/tmc/lib/examples/internal/servesettings"
 	fr "github.com/tmc/lib/nvidia/x/cudaflightrecorder"
 )
 
@@ -348,5 +352,102 @@ func TestLoad(t *testing.T) {
 	r.Rows[0].SeqLen++
 	if _, _, err := Load(writeBundle(t, r, kv)); !errors.Is(err, fr.ErrReproducerMismatch) {
 		t.Fatalf("Load with edited seq_len: %v, want ErrReproducerMismatch", err)
+	}
+}
+
+// TestNewSettings checks that the fields that change without changing
+// the step do not change the recorded settings, and that a field that
+// changes the step does.
+func TestNewSettings(t *testing.T) {
+	base := servesettings.Snapshot{Prefill: servesettings.Prefill{ChunkRows: 512}}
+	want, err := NewSettings(4, true, &base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	volatile := base
+	volatile.Generation, volatile.ActivationGeneration = 7, 8
+	volatile.Sources = map[string]string{"prefill.chunk_rows": "flag"}
+	volatile.UpdatedAt = time.Unix(1700000000, 0)
+	volatile.WarmDurationMS = 12.5
+	got, err := NewSettings(4, true, &volatile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("volatile fields changed settings:\n%s\n%s", got, want)
+	}
+	for name, edit := range map[string]func() (json.RawMessage, error){
+		"chunk rows":   func() (json.RawMessage, error) { s := base; s.Prefill.ChunkRows = 256; return NewSettings(4, true, &s) },
+		"slots":        func() (json.RawMessage, error) { return NewSettings(8, true, &base) },
+		"iket kernels": func() (json.RawMessage, error) { return NewSettings(4, false, &base) },
+	} {
+		got, err := edit()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Equal(got, want) {
+			t.Errorf("%s did not change settings", name)
+		}
+	}
+	var decoded Settings
+	if err := json.Unmarshal(want, &decoded); err != nil || decoded.Slots != 4 || !decoded.IKETKernels || decoded.Snapshot.Prefill.ChunkRows != 512 {
+		t.Errorf("decoded settings %+v, %v", decoded, err)
+	}
+	if again, err := NewSettings(decoded.Slots, decoded.IKETKernels, &decoded.Snapshot); err != nil || !bytes.Equal(again, want) {
+		t.Errorf("settings do not survive a decode and re-encode:\n%s\n%s", again, want)
+	}
+	if _, err := NewSettings(4, true, nil); err == nil {
+		t.Error("NewSettings(nil snapshot) succeeded")
+	}
+}
+
+func TestWeightsHash(t *testing.T) {
+	hex := strings.Repeat("0f", 32)
+	tests := []struct {
+		in, want string
+		wantErr  bool
+	}{
+		{"sha256:" + hex, hex, false},
+		{hex, "", true},
+		{"sha256:" + hex[:10], "", true},
+		{"md5:" + hex, "", true},
+	}
+	for _, tt := range tests {
+		got, err := WeightsHash(tt.in)
+		if got != tt.want || (err != nil) != tt.wantErr {
+			t.Errorf("WeightsHash(%q) = %q, %v", tt.in, got, err)
+		}
+	}
+}
+
+func TestDiff(t *testing.T) {
+	shadow, rows, outputs := testStep()
+	want, _, err := Build(rows, outputs, shadow, testMeta(fr.KVPrefill))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name string
+		edit func(r *fr.Reproducer)
+		diff string
+	}{
+		{"same", func(*fr.Reproducer) {}, "no field"},
+		{"observations only", func(r *fr.Reproducer) { r.StepTimeNs++; r.Cause = "x" }, "no field"},
+		{"rows", func(r *fr.Reproducer) { r.Rows[0].Tokens[0]++ }, "rows"},
+		{"kv hash", func(r *fr.Reproducer) { r.KVHash = strings.Repeat("ee", 32) }, "kv_hash"},
+		{"eager", func(r *fr.Reproducer) { r.Eager = true }, "graph_key"},
+		{"kernels and weights", func(r *fr.Reproducer) { r.Kernels = nil; r.WeightsHash = "" }, "kernels, weights_hash"},
+		{"dtype", func(r *fr.Reproducer) { r.DType = "fp8" }, "dtype"},
+		{"settings", func(r *fr.Reproducer) { r.Settings = json.RawMessage(`{"slots":5}`) }, "settings"},
+		{"settings whitespace", func(r *fr.Reproducer) { r.Settings = json.RawMessage(`{ "slots": 4 }`) }, "no field"},
+	}
+	for _, tt := range tests {
+		got := *want
+		got.Rows = append([]fr.ReproducerRow(nil), want.Rows...)
+		got.Rows[0].Tokens = slices.Clone(want.Rows[0].Tokens)
+		tt.edit(&got)
+		if d := Diff(want, &got); d != tt.diff {
+			t.Errorf("%s: Diff = %q, want %q", tt.name, d, tt.diff)
+		}
 	}
 }
