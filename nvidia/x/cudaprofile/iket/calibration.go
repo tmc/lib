@@ -25,6 +25,20 @@ const (
 	// (100 ppm) folded into UncertaintyNs when calibration samples span less
 	// than MinFitSpanNs.
 	DefaultMaxDriftPpm = 100.0
+
+	// DefaultRawDriftFloorPPM is the smallest bound (0.5 ppm) a
+	// [ClockTimeline] puts on the device %globaltimer rate against host
+	// CLOCK_MONOTONIC_RAW, however well the anchors fit it. On the GB10 the
+	// two agree to 0.03 ppm.
+	DefaultRawDriftFloorPPM = 0.5
+
+	// DefaultRecalibrationIntervalNs is how often a [ClockSession] asks for
+	// a new calibration (5 seconds).
+	DefaultRecalibrationIntervalNs uint64 = 5_000_000_000
+
+	// DefaultMaxSessionCalibrations is how many calibrations a
+	// [ClockSession] keeps before dropping the oldest.
+	DefaultMaxSessionCalibrations = 128
 )
 
 var (
@@ -73,6 +87,17 @@ type ClockCalibration struct {
 	DriftUncertaintyPPM float64 `json:"drift_uncertainty_ppm,omitempty"`
 	DriftUnresolved     bool    `json:"drift_unresolved,omitempty"`
 	DriftBoundPPM       float64 `json:"drift_bound_ppm,omitempty"`
+
+	// RawBaseNs is the host CLOCK_MONOTONIC_RAW reading paired with
+	// HostBaseNs, within RawPairErrNs. It is zero when the samples carried
+	// no raw readings.
+	RawBaseNs    uint64 `json:"raw_base_ns,omitempty"`
+	RawPairErrNs uint64 `json:"raw_pair_err_ns,omitempty"`
+	// RawScale is the fitted CLOCK_MONOTONIC_RAW nanoseconds per device
+	// tick, and RawDriftBoundPPM bounds its error. Both are set only by
+	// [ClockTimeline.At] once the anchors span MinFitSpanNs.
+	RawScale         float64 `json:"raw_scale,omitempty"`
+	RawDriftBoundPPM float64 `json:"raw_drift_bound_ppm,omitempty"`
 }
 
 // Validate checks that c has a non-negative rank and a finite, non-negative scale.
@@ -127,6 +152,35 @@ func (c ClockCalibration) UncertaintyAtNs(hostNs uint64) uint64 {
 	base, _ := c.effectiveHostBaseNs()
 	driftNs := math.Ceil(float64(absDiffU64(hostNs, base)) * c.DriftBoundPPM / 1e6)
 	return c.UncertaintyNs + uint64(driftNs)
+}
+
+// UncertaintyFrom returns the uncertainty of a timestamp mapped to host time
+// h.MonoNs, using h's raw reading to measure the host clock's slew since the
+// anchor instead of budgeting for it.
+//
+// When both c and h have raw readings, the mapping error at h is the
+// measured |Δraw*Scale/RawScale - Δmono| between the anchor and h, plus
+// RawDriftBoundPPM of Δraw for the device rate against the raw clock.
+// UncertaintyFrom returns UncertaintyNs plus those and the pairing errors
+// h.ErrNs and RawPairErrNs. Until a [ClockTimeline] has fitted RawScale, it
+// takes RawScale as 1 and budgets DriftBoundPPM for the device rate: the
+// budget then covers the device oscillator alone, not the oscillator plus
+// whatever slew NTP applies. Without raw readings it returns
+// UncertaintyAtNs(h.MonoNs).
+func (c ClockCalibration) UncertaintyFrom(h HostInstant) uint64 {
+	if c.RawBaseNs == 0 || h.RawNs == 0 || h.MonoNs == 0 {
+		return c.UncertaintyAtNs(h.MonoNs)
+	}
+	rawScale, rawBound := c.RawScale, c.RawDriftBoundPPM
+	if rawScale <= 0 || rawBound <= 0 {
+		rawScale, rawBound = 1, c.DriftBoundPPM
+	}
+	base, _ := c.effectiveHostBaseNs()
+	dRaw := float64(int64(h.RawNs - c.RawBaseNs))
+	dMono := float64(int64(h.MonoNs - base))
+	measured := math.Abs(dRaw*c.EffectiveScale()/rawScale - dMono)
+	rate := math.Abs(dRaw) * rawBound / 1e6
+	return c.UncertaintyNs + uint64(math.Ceil(measured+rate)) + h.ErrNs + c.RawPairErrNs
 }
 
 // MapTimestamp converts a device %globaltimer timestamp into calibrated host
@@ -275,34 +329,47 @@ func resolveGapNs(gapNs int64, u uint64) HostDeviceGap {
 // (or maps deviceTick if calibratedDeviceNs is in the uncalibrated device domain)
 // and marks it unresolved when smaller than c.UncertaintyAtNs(hostNs).
 func (c ClockCalibration) ResolveHostToDeviceGap(hostNs, calibratedDeviceNs uint64) HostDeviceGap {
+	return c.resolveHostToDeviceGap(hostNs, calibratedDeviceNs, c.UncertaintyAtNs(hostNs))
+}
+
+func (c ClockCalibration) resolveHostToDeviceGap(hostNs, calibratedDeviceNs, u uint64) HostDeviceGap {
 	devHostNs := calibratedDeviceNs
 	if c.EffectiveOffsetNs() > 0 && calibratedDeviceNs < hostNs/2 {
 		devHostNs = c.MapTimestamp(calibratedDeviceNs)
 	}
-	return resolveGapNs(int64(devHostNs)-int64(hostNs), c.UncertaintyAtNs(hostNs))
+	return resolveGapNs(int64(devHostNs)-int64(hostNs), u)
 }
 
 // ResolveDeviceToHostGap computes the gap from calibratedDeviceNs to hostNs
 // (or maps deviceTick if calibratedDeviceNs is in the uncalibrated device domain)
 // and marks it unresolved when smaller than c.UncertaintyAtNs(hostNs).
 func (c ClockCalibration) ResolveDeviceToHostGap(calibratedDeviceNs, hostNs uint64) HostDeviceGap {
+	return c.resolveDeviceToHostGap(calibratedDeviceNs, hostNs, c.UncertaintyAtNs(hostNs))
+}
+
+func (c ClockCalibration) resolveDeviceToHostGap(calibratedDeviceNs, hostNs, u uint64) HostDeviceGap {
 	devHostNs := calibratedDeviceNs
 	if c.EffectiveOffsetNs() > 0 && calibratedDeviceNs < hostNs/2 {
 		devHostNs = c.MapTimestamp(calibratedDeviceNs)
 	}
-	return resolveGapNs(int64(hostNs)-int64(devHostNs), c.UncertaintyAtNs(hostNs))
+	return resolveGapNs(int64(hostNs)-int64(devHostNs), u)
 }
 
 // ClockSample is one host-bracketed device %globaltimer reading.
 // HostStartNs (or HostBeforeNs) and HostEndNs (or HostAfterNs) are host
 // CLOCK_MONOTONIC readings taken immediately before launching and immediately
 // after synchronizing a tiny kernel that writes %globaltimer to DeviceTick.
+// HostRawStartNs and HostRawEndNs, when set, are CLOCK_MONOTONIC_RAW
+// readings taken just after the first and just before the second
+// CLOCK_MONOTONIC reading.
 type ClockSample struct {
-	HostStartNs  uint64 `json:"host_start_ns"`
-	HostBeforeNs uint64 `json:"-"`
-	DeviceTick   uint64 `json:"device_tick"`
-	HostEndNs    uint64 `json:"host_end_ns"`
-	HostAfterNs  uint64 `json:"-"`
+	HostStartNs    uint64 `json:"host_start_ns"`
+	HostBeforeNs   uint64 `json:"-"`
+	DeviceTick     uint64 `json:"device_tick"`
+	HostEndNs      uint64 `json:"host_end_ns"`
+	HostAfterNs    uint64 `json:"-"`
+	HostRawStartNs uint64 `json:"host_raw_start_ns,omitempty"`
+	HostRawEndNs   uint64 `json:"host_raw_end_ns,omitempty"`
 }
 
 func (s ClockSample) startNs() uint64 {
@@ -354,6 +421,10 @@ type CalibrationConfig struct {
 	// which uncertainty grows with host time elapsed since the calibration.
 	// When <= 0, DefaultMaxDriftPpm (100 ppm) is used.
 	MaxDriftPpm float64
+	// RawDriftFloorPPM is the smallest bound a ClockTimeline puts on the
+	// device rate against CLOCK_MONOTONIC_RAW. When <= 0,
+	// DefaultRawDriftFloorPPM (0.5 ppm) is used.
+	RawDriftFloorPPM float64
 }
 
 func calGCDU64(a, b uint64) uint64 {
@@ -416,6 +487,9 @@ func (cfg CalibrationConfig) withDefaults() CalibrationConfig {
 	if cfg.MaxDriftPpm <= 0 {
 		cfg.MaxDriftPpm = DefaultMaxDriftPpm
 	}
+	if cfg.RawDriftFloorPPM <= 0 {
+		cfg.RawDriftFloorPPM = DefaultRawDriftFloorPPM
+	}
 	return cfg
 }
 
@@ -464,6 +538,9 @@ func CalibrateFromSamples(samples []ClockSample, cfg CalibrationConfig) (ClockCa
 		}
 		if s.DeviceTick == 0 {
 			return ClockCalibration{}, fmt.Errorf("iket: sample[%d] has zero device %s tick", i, "%globaltimer")
+		}
+		if (s.HostRawStartNs == 0) != (s.HostRawEndNs == 0) || s.HostRawEndNs < s.HostRawStartNs {
+			return ClockCalibration{}, fmt.Errorf("iket: sample[%d] has invalid raw bracket %d..%d", i, s.HostRawStartNs, s.HostRawEndNs)
 		}
 		rtt := s.RoundTripNs()
 		mid := s.MidHostNs()
@@ -539,6 +616,13 @@ func CalibrateFromSamples(samples []ClockSample, cfg CalibrationConfig) (ClockCa
 		DriftUnresolved:     driftUnresolved,
 		DriftBoundPPM:       cfg.MaxDriftPpm,
 	}
+	if best.HostRawStartNs != 0 {
+		// The raw bracket nests inside the monotonic one, so the two
+		// midpoints differ by at most half the difference in length.
+		inner := best.HostRawEndNs - best.HostRawStartNs
+		cal.RawBaseNs = best.HostRawStartNs + inner/2
+		cal.RawPairErrNs = (minRTT-min(inner, minRTT)+1)/2 + 1
+	}
 	if err := cal.Validate(); err != nil {
 		return ClockCalibration{}, err
 	}
@@ -594,16 +678,50 @@ func fitLowRTTSamples(samples []ClockSample, minRTT uint64) (float64, bool) {
 	return slope, true
 }
 
+// HostInstant pairs a host CLOCK_MONOTONIC reading with a
+// CLOCK_MONOTONIC_RAW reading taken within ErrNs of it.
+type HostInstant struct {
+	MonoNs uint64 `json:"mono_ns"`
+	RawNs  uint64 `json:"raw_ns,omitempty"`
+	ErrNs  uint64 `json:"err_ns,omitempty"`
+}
+
+// ReadHostInstant reads CLOCK_MONOTONIC, CLOCK_MONOTONIC_RAW and
+// CLOCK_MONOTONIC again. MonoNs is the second monotonic reading, so it is
+// no earlier than anything that finished before the call, and ErrNs is the
+// time between the two monotonic readings.
+func ReadHostInstant() (HostInstant, error) {
+	m0, err := MonotonicNanos()
+	if err != nil {
+		return HostInstant{}, err
+	}
+	r, err := MonotonicRawNanos()
+	if err != nil {
+		return HostInstant{}, err
+	}
+	m1, err := MonotonicNanos()
+	if err != nil {
+		return HostInstant{}, err
+	}
+	return HostInstant{MonoNs: m1, RawNs: r, ErrNs: m1 - m0}, nil
+}
+
 // ClockTimeline combines calibrations of one device clock taken at different
 // times in a session. When their anchors span at least MinFitSpanNs, it fits
 // Scale against the host clock across the anchors, so the mapping follows the
 // host clock rate (including NTP slew of CLOCK_MONOTONIC) instead of assuming
 // Scale = 1.
 //
-// A fitted Scale reduces the mapping error but does not shrink the bound: the
-// calibration returned by [ClockTimeline.At] still grows its uncertainty at
-// DriftBoundPPM from its own anchor, because the host clock rate can change
-// between calibrations.
+// When every anchor also carries a CLOCK_MONOTONIC_RAW reading, it fits the
+// device rate against the raw clock instead (RawScale), which NTP does not
+// slew, and takes the slew from the raw and monotonic readings of adjacent
+// anchors. [ClockCalibration.UncertaintyFrom] then measures the slew rather
+// than budgeting for it.
+//
+// A fitted Scale reduces the mapping error but does not shrink the
+// budget-based bound: the calibration returned by [ClockTimeline.At] still
+// grows [ClockCalibration.UncertaintyAtNs] at DriftBoundPPM from its own
+// anchor, because the host clock rate can change between calibrations.
 type ClockTimeline struct {
 	// Calibrations holds the anchors, sorted by host base time.
 	Calibrations        []ClockCalibration
@@ -612,6 +730,10 @@ type ClockTimeline struct {
 	DriftFitted         bool
 	FittedDriftPPM      float64
 	DriftUncertaintyPPM float64
+	// RawScale is the fitted CLOCK_MONOTONIC_RAW nanoseconds per device
+	// tick, zero when unfitted. RawDriftBoundPPM bounds its error.
+	RawScale         float64
+	RawDriftBoundPPM float64
 }
 
 // NewClockTimeline returns a timeline over cals. Calibrations with a zero
@@ -622,6 +744,7 @@ func NewClockTimeline(cals []ClockCalibration, cfg CalibrationConfig) (*ClockTim
 		return nil, errors.New("iket: clock timeline requires at least one calibration")
 	}
 	tl := &ClockTimeline{Calibrations: slices.Clone(cals), Scale: 1}
+	hasRaw := true
 	for i := range tl.Calibrations {
 		c := &tl.Calibrations[i]
 		if err := c.Validate(); err != nil {
@@ -630,6 +753,7 @@ func NewClockTimeline(cals []ClockCalibration, cfg CalibrationConfig) (*ClockTim
 		if c.DriftBoundPPM <= 0 {
 			c.DriftBoundPPM = cfg.MaxDriftPpm
 		}
+		hasRaw = hasRaw && c.RawBaseNs != 0
 	}
 	slices.SortFunc(tl.Calibrations, func(a, b ClockCalibration) int {
 		ha, _ := a.effectiveHostBaseNs()
@@ -643,44 +767,61 @@ func NewClockTimeline(cals []ClockCalibration, cfg CalibrationConfig) (*ClockTim
 		return tl, nil
 	}
 
-	// Least-squares slope of host base against device base, centered on
-	// the first anchor to keep float64 precision.
 	var maxU uint64
-	n := float64(len(tl.Calibrations))
-	var meanDev, meanHost float64
 	for _, c := range tl.Calibrations {
-		h, _ := c.effectiveHostBaseNs()
-		meanDev += float64(int64(c.DeviceBaseNs-tl.Calibrations[0].DeviceBaseNs)) / n
-		meanHost += float64(h-first) / n
 		maxU = max(maxU, c.UncertaintyNs)
 	}
-	var num, den float64
-	for _, c := range tl.Calibrations {
-		h, _ := c.effectiveHostBaseNs()
-		dx := float64(int64(c.DeviceBaseNs-tl.Calibrations[0].DeviceBaseNs)) - meanDev
-		dy := float64(h-first) - meanHost
-		num += dx * dy
-		den += dx * dx
-	}
-	if den <= 0 {
-		return tl, nil
-	}
-	slope := num / den
-	if math.IsNaN(slope) || math.IsInf(slope, 0) || slope <= 0 {
-		return tl, nil
-	}
-	tl.DriftFitted = true
-	tl.FittedDriftPPM = (slope - 1) * 1e6
 	tl.DriftUncertaintyPPM = 2 * float64(maxU) * 1e6 / float64(tl.SpanNs)
-	if math.Abs(tl.FittedDriftPPM) > tl.DriftUncertaintyPPM {
-		tl.Scale = slope
+	if slope, ok := fitAnchorSlope(tl.Calibrations, func(c ClockCalibration) uint64 {
+		h, _ := c.effectiveHostBaseNs()
+		return h
+	}); ok {
+		tl.DriftFitted = true
+		tl.FittedDriftPPM = (slope - 1) * 1e6
+		if math.Abs(tl.FittedDriftPPM) > tl.DriftUncertaintyPPM {
+			tl.Scale = slope
+		}
+	}
+	if hasRaw {
+		if slope, ok := fitAnchorSlope(tl.Calibrations, func(c ClockCalibration) uint64 { return c.RawBaseNs }); ok {
+			tl.RawScale = slope
+			tl.RawDriftBoundPPM = tl.DriftUncertaintyPPM + cfg.RawDriftFloorPPM
+		}
 	}
 	return tl, nil
 }
 
+// fitAnchorSlope returns the least-squares slope of host(c) against
+// c.DeviceBaseNs, centered on the first anchor to keep float64 precision.
+func fitAnchorSlope(cals []ClockCalibration, host func(ClockCalibration) uint64) (float64, bool) {
+	x0, y0 := cals[0].DeviceBaseNs, host(cals[0])
+	n := float64(len(cals))
+	var meanX, meanY float64
+	for _, c := range cals {
+		meanX += float64(int64(c.DeviceBaseNs-x0)) / n
+		meanY += float64(int64(host(c)-y0)) / n
+	}
+	var num, den float64
+	for _, c := range cals {
+		dx := float64(int64(c.DeviceBaseNs-x0)) - meanX
+		dy := float64(int64(host(c)-y0)) - meanY
+		num += dx * dy
+		den += dx * dx
+	}
+	if den <= 0 {
+		return 0, false
+	}
+	slope := num / den
+	if math.IsNaN(slope) || math.IsInf(slope, 0) || slope <= 0 {
+		return 0, false
+	}
+	return slope, true
+}
+
 // At returns the calibration for a timestamp near host time hostNs: the
 // anchor nearest hostNs, with the timeline's fitted Scale when the fit
-// resolved a drift.
+// resolved a drift. With a raw fit, Scale is instead the slew between that
+// anchor and its neighbor, measured on the host, times RawScale.
 func (tl *ClockTimeline) At(hostNs uint64) ClockCalibration {
 	best := 0
 	var bestDist uint64
@@ -700,7 +841,92 @@ func (tl *ClockTimeline) At(hostNs uint64) ClockCalibration {
 		c.Scale = tl.Scale
 		c.SpanNs = tl.SpanNs
 	}
+	if tl.RawScale > 0 {
+		nb := best - 1
+		if best == 0 {
+			nb = 1
+		}
+		a, b := tl.Calibrations[nb], tl.Calibrations[best]
+		ha, _ := a.effectiveHostBaseNs()
+		hb, _ := b.effectiveHostBaseNs()
+		if dr := float64(int64(b.RawBaseNs - a.RawBaseNs)); dr != 0 {
+			c.Scale = float64(int64(hb-ha)) / dr * tl.RawScale
+		}
+		c.RawScale = tl.RawScale
+		c.RawDriftBoundPPM = tl.RawDriftBoundPPM
+	}
 	return c
+}
+
+// ClockSession keeps the calibrations of one device clock over a session and
+// says when the next is due. Uncertainty grows from the nearest anchor, so
+// recalibrating every IntervalNs keeps every timestamp within IntervalNs of
+// one.
+type ClockSession struct {
+	// IntervalNs is the recalibration interval. When 0,
+	// DefaultRecalibrationIntervalNs (5 s) is used.
+	IntervalNs uint64
+	// MaxCalibrations bounds the anchors kept; the oldest are dropped. When
+	// <= 0, DefaultMaxSessionCalibrations (128) is used.
+	MaxCalibrations int
+
+	cfg  CalibrationConfig
+	cals []ClockCalibration
+	tl   *ClockTimeline
+}
+
+// NewClockSession returns an empty session whose timeline uses cfg.
+func NewClockSession(cfg CalibrationConfig) *ClockSession {
+	return &ClockSession{cfg: cfg}
+}
+
+// Due reports whether a calibration is due at host time hostNs: the session
+// has none, or the latest is IntervalNs or more before hostNs. The second
+// calibration is due after MinFitSpanNs instead, if that is sooner, so the
+// timeline can fit rates early.
+func (cs *ClockSession) Due(hostNs uint64) bool {
+	if len(cs.cals) == 0 {
+		return true
+	}
+	interval := cs.IntervalNs
+	if interval == 0 {
+		interval = DefaultRecalibrationIntervalNs
+	}
+	if len(cs.cals) == 1 {
+		interval = min(interval, cs.cfg.withDefaults().MinFitSpanNs)
+	}
+	last, _ := cs.cals[len(cs.cals)-1].effectiveHostBaseNs()
+	return hostNs >= last+interval
+}
+
+// Add adds cal to the session and refits its timeline.
+func (cs *ClockSession) Add(cal ClockCalibration) error {
+	limit := cs.MaxCalibrations
+	if limit <= 0 {
+		limit = DefaultMaxSessionCalibrations
+	}
+	cals := append(cs.cals, cal)
+	if len(cals) > limit {
+		cals = cals[len(cals)-limit:]
+	}
+	tl, err := NewClockTimeline(cals, cs.cfg)
+	if err != nil {
+		return fmt.Errorf("iket: clock session: %w", err)
+	}
+	cs.cals, cs.tl = tl.Calibrations, tl
+	return nil
+}
+
+// Len returns the number of calibrations in the session.
+func (cs *ClockSession) Len() int { return len(cs.cals) }
+
+// At returns the calibration for host time hostNs, as [ClockTimeline.At]
+// does. It reports false when the session has no calibrations.
+func (cs *ClockSession) At(hostNs uint64) (ClockCalibration, bool) {
+	if cs.tl == nil {
+		return ClockCalibration{}, false
+	}
+	return cs.tl.At(hostNs), true
 }
 
 // MeasureClockCalibration invokes sampleFn K times (cfg.Samples, default 32)
@@ -888,14 +1114,20 @@ type StitchedKernel struct {
 // correlation ID -> device kernel records -> intra-kernel IKET stages onto a
 // calibrated host CLOCK_MONOTONIC timeline.
 type CausalStepStitch struct {
-	StepID                      string           `json:"step_id"`
-	WaveID                      uint64           `json:"wave_id,omitempty"`
-	RequestIDs                  []string         `json:"request_ids,omitempty"`
-	ExternalCorrelationID       uint64           `json:"external_correlation_id"`
-	StepExternalID              uint64           `json:"step_external_id,omitempty"`
-	HostStartNs                 uint64           `json:"host_start_ns"`
-	HostLaunchEndNs             uint64           `json:"host_launch_end_ns,omitempty"`
-	HostEndNs                   uint64           `json:"host_end_ns"`
+	StepID                string   `json:"step_id"`
+	WaveID                uint64   `json:"wave_id,omitempty"`
+	RequestIDs            []string `json:"request_ids,omitempty"`
+	ExternalCorrelationID uint64   `json:"external_correlation_id"`
+	StepExternalID        uint64   `json:"step_external_id,omitempty"`
+	HostStartNs           uint64   `json:"host_start_ns"`
+	HostLaunchEndNs       uint64   `json:"host_launch_end_ns,omitempty"`
+	HostEndNs             uint64   `json:"host_end_ns"`
+	// HostEndRawNs, when set, is a CLOCK_MONOTONIC_RAW reading taken
+	// within HostEndRawErrNs of HostEndNs (see [HostInstant]). It lets
+	// Validate measure the host clock's slew with
+	// [ClockCalibration.UncertaintyFrom].
+	HostEndRawNs                uint64           `json:"host_end_raw_ns,omitempty"`
+	HostEndRawErrNs             uint64           `json:"host_end_raw_err_ns,omitempty"`
 	Calibration                 ClockCalibration `json:"calibration"`
 	Kernels                     []StitchedKernel `json:"kernels"`
 	ExternalCorrelationCoverage float64          `json:"external_correlation_coverage"`
@@ -907,10 +1139,14 @@ type CausalStepStitch struct {
 // Validate populates calibrated kernel timestamps, host-device gaps, and
 // external correlation coverage on s, and verifies causal stitch invariants:
 //   - Every kernel's calibrated start is not preceded by the end of the host
-//     launch span that dispatched it (beyond Calibration.UncertaintyAtNs of
-//     that host time).
+//     launch span that dispatched it (beyond the uncertainty at that host
+//     time).
 //   - Every kernel's calibrated end does not exceed the host step completion
-//     timestamp (beyond Calibration.UncertaintyAtNs of that host time).
+//     timestamp (beyond the uncertainty at that host time).
+//
+// The uncertainty at host time t is Calibration.UncertaintyAtNs(t), or, when
+// HostEndRawNs is set, Calibration.UncertaintyFrom at HostEndNs plus
+// DriftBoundPPM of |t - HostEndNs|.
 //   - Every child IKET stage span lies within its parent kernel's calibrated
 //     interval (within Calibration.UncertaintyNs).
 func (s *CausalStepStitch) Validate() error {
@@ -939,6 +1175,13 @@ func (s *CausalStepStitch) Validate() error {
 	}
 
 	u := s.Calibration.UncertaintyNs
+	uAt := s.Calibration.UncertaintyAtNs
+	if s.HostEndRawNs != 0 && s.HostEndNs != 0 {
+		uEnd := s.Calibration.UncertaintyFrom(HostInstant{MonoNs: s.HostEndNs, RawNs: s.HostEndRawNs, ErrNs: s.HostEndRawErrNs})
+		uAt = func(t uint64) uint64 {
+			return uEnd + uint64(math.Ceil(float64(absDiffU64(t, s.HostEndNs))*s.Calibration.DriftBoundPPM/1e6))
+		}
+	}
 	var matched int
 	s.UnmatchedKernels = nil
 	var minCalStart, maxCalEnd uint64
@@ -989,8 +1232,9 @@ func (s *CausalStepStitch) Validate() error {
 			launchRef = s.HostStartNs
 		}
 		if launchRef > 0 {
-			k.LaunchGap = s.Calibration.ResolveHostToDeviceGap(launchRef, k.CalibratedStart)
-			if uLaunch := s.Calibration.UncertaintyAtNs(launchRef); k.CalibratedStart+uLaunch < launchRef {
+			uLaunch := uAt(launchRef)
+			k.LaunchGap = s.Calibration.resolveHostToDeviceGap(launchRef, k.CalibratedStart, uLaunch)
+			if k.CalibratedStart+uLaunch < launchRef {
 				return fmt.Errorf(
 					"%w: step %q kernel %q calibrated start %d ns (uncertainty %d ns) precedes host launch %d ns (host span ends after launched kernel starts)",
 					ErrCausalStitchViolation, s.StepID, k.Name, k.CalibratedStart, uLaunch, launchRef,
@@ -998,7 +1242,7 @@ func (s *CausalStepStitch) Validate() error {
 			}
 		}
 		if s.HostEndNs > 0 {
-			if uEnd := s.Calibration.UncertaintyAtNs(s.HostEndNs); k.CalibratedEnd > s.HostEndNs+uEnd {
+			if uEnd := uAt(s.HostEndNs); k.CalibratedEnd > s.HostEndNs+uEnd {
 				return fmt.Errorf(
 					"%w: step %q kernel %q calibrated end %d ns (uncertainty %d ns) exceeds host step end %d ns",
 					ErrCausalStitchViolation, s.StepID, k.Name, k.CalibratedEnd, uEnd, s.HostEndNs,
@@ -1045,10 +1289,10 @@ func (s *CausalStepStitch) Validate() error {
 			launchStartRef = s.HostLaunchEndNs
 		}
 		if launchStartRef > 0 {
-			s.HostToDeviceGap = s.Calibration.ResolveHostToDeviceGap(launchStartRef, minCalStart)
+			s.HostToDeviceGap = s.Calibration.resolveHostToDeviceGap(launchStartRef, minCalStart, uAt(launchStartRef))
 		}
 		if s.HostEndNs > 0 {
-			s.DeviceToHostGap = s.Calibration.ResolveDeviceToHostGap(maxCalEnd, s.HostEndNs)
+			s.DeviceToHostGap = s.Calibration.resolveDeviceToHostGap(maxCalEnd, s.HostEndNs, uAt(s.HostEndNs))
 		}
 	}
 	return nil

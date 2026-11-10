@@ -75,6 +75,21 @@ func ExampleNewClockTimeline() {
 	// drift_ppm=-90.0 anchor=13999640000 uncertainty_ns=53336
 }
 
+func ExampleClockSession() {
+	cs := iket.NewClockSession(iket.CalibrationConfig{})
+	cal := iket.ClockCalibration{HostBaseNs: 10_000_000_000, DeviceBaseNs: 1_000_000_000, UncertaintyNs: 3_300, Scale: 1}
+	fmt.Println(cs.Due(10_000_000_000))
+	if err := cs.Add(cal); err != nil {
+		panic(err)
+	}
+	// The second calibration is due after the 2 s fit span, later ones
+	// every 5 s.
+	fmt.Println(cs.Due(11_000_000_000), cs.Due(12_000_000_000))
+	// Output:
+	// true
+	// false true
+}
+
 func ExampleClockCalibration_ResolveHostToDeviceGap() {
 	cal := iket.ClockCalibration{
 		OffsetNs:      1_000_000_000,
