@@ -675,9 +675,13 @@ func labelTail(tail string) bool {
 	return tail == "" || strings.HasPrefix(tail, "//")
 }
 
-// codeLabel parses a label line such as ".L_x_0:". Function headers are
+// codeLabel parses a label line such as ".L_x_0:", which nvdisasm
+// --print-life-ranges follows with a comment. Function headers are
 // recognized before this is consulted.
 func codeLabel(line string) (string, bool) {
+	if i := lineComment(line); i >= 0 {
+		line = strings.TrimSpace(line[:i])
+	}
 	name, ok := strings.CutSuffix(line, ":")
 	if !ok || name == "" || strings.ContainsAny(name, " \t:,/") {
 		return "", false

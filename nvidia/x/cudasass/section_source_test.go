@@ -2960,7 +2960,10 @@ var colonFlagsListings = []struct{ path, sha256 string }{
 	{"nvidia/x/cudalineinfo/testdata/fused_layered.sass", "2d32876b2b508d2f0d03c45604d424dc9741fc31a16bfcc019c81799dddaaf8c"},
 	{"nvidia/x/cudalowering/testdata/lowering.sm121a.sass", "586a4d20d568e797d8eb0f2eb1599e02bc748a86b26352a27543a97ee4c0d49a"},
 	{"nvidia/x/cudalowering/testdata/lowering.sm90.demangled.sass", "6323a2c015469aeadcebebe5aacd0dca82fac5675a966515afd43cf35c619096"},
-	{"nvidia/x/cudalowering/testdata/lowering.sm90.rr24.life.sass", "7c81ae519925ecd3e6504173cbb2eddb417a90e2668bfeea23e6d7b6809fd172"},
+	// Re-recorded when Parse learned to read the comment nvdisasm
+	// --print-life-ranges puts after a label; the only change is that
+	// five functions gained their .L_x_ labels.
+	{"nvidia/x/cudalowering/testdata/lowering.sm90.rr24.life.sass", "c956db581465031092676deb0ea9b4d126d8e99265bfc656846da2a645e74eb3"},
 	{"nvidia/x/cudalowering/testdata/lowering.sm90.rr24.sass", "ee00d046f978229958833f41a1ce439bdcc95cb179c6465968a1bc9f328a74f0"},
 	{"nvidia/x/cudalowering/testdata/lowering.sm90.sass", "71412094125fcd388815ddc3f914a6b20f202a09a0c8e9190ade53f9463b6362"},
 	{"nvidia/x/cudalowering/testdata/other.sm90.sass", "f3e4e188c9d4fffd6fb3c06bf905a23dda54eda68c13c518480f2ca903a86985"},
