@@ -48,7 +48,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmc/lib/nvidia/internal/gotest"
 	"github.com/tmc/lib/nvidia/x/changeadmission"
 )
 
@@ -241,19 +240,18 @@ func (h *hostGate) Run(ctx context.Context, _ *changeadmission.Candidate) (chang
 		toolkit = strings.TrimSpace(string(out))
 	}
 	// check runs one command as a single check, which passes if the
-	// command succeeds and prints nothing to quiet.
+	// command succeeds and, if quiet, prints nothing. The sequence
+	// derives the counts from the records.
 	check := func(name, dir string, quiet bool, env []string, argv ...string) {
 		start := time.Now()
 		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 		cmd.Dir, cmd.Env = dir, append(os.Environ(), env...)
 		out, err := cmd.CombinedOutput()
-		res.Counts.Total++
-		if err != nil || quiet && len(bytes.TrimSpace(out)) > 0 {
-			res.Counts.Failed++
-		} else {
-			res.Counts.Passed++
+		format := changeadmission.FormatExit
+		if quiet {
+			format = changeadmission.FormatQuiet
 		}
-		res.Records = append(res.Records, &changeadmission.Record{Name: name, Toolkit: toolkit, Start: start, End: time.Now(), Output: out})
+		res.Records = append(res.Records, &changeadmission.Record{Name: name, Toolkit: toolkit, Start: start, End: time.Now(), Output: out, Format: format, ExitCode: exitCode(err)})
 	}
 	for _, m := range mods {
 		check("gofmt -l "+m.rel, m.dir, true, nil, append([]string{"gofmt", "-l"}, m.dirs...)...)
@@ -266,22 +264,25 @@ func (h *hostGate) Run(ctx context.Context, _ *changeadmission.Candidate) (chang
 		cmd := exec.CommandContext(ctx, "go", append([]string{"test", "-json", "-count=1"}, m.pkgs...)...)
 		cmd.Dir, cmd.Env = m.dir, append(os.Environ(), "GOWORK=off")
 		out, err := cmd.Output()
-		counts, passed := countTestJSON(out, err)
-		if counts.Total == 0 {
+		if counts, _ := changeadmission.CountTestJSON(out, exitCode(err)); counts.Total == 0 {
 			return changeadmission.Result{}, fmt.Errorf("go test ran no tests in %s", m.rel)
 		}
-		res.Counts.Total += counts.Total
-		res.Counts.Passed += counts.Passed
-		res.Counts.Failed += counts.Failed
-		res.Counts.Skipped += counts.Skipped
-		for _, name := range res.Required {
-			if slices.Contains(passed, name) {
-				res.RequiredPassed = append(res.RequiredPassed, name)
-			}
-		}
-		res.Records = append(res.Records, &changeadmission.Record{Name: "go test " + m.rel, Toolkit: toolkit, Start: start, End: time.Now(), Output: out})
+		res.Records = append(res.Records, &changeadmission.Record{Name: "go test " + m.rel, Toolkit: toolkit, Start: start, End: time.Now(), Output: out, Format: changeadmission.FormatTest2JSON, ExitCode: exitCode(err)})
 	}
 	return res, nil
+}
+
+// exitCode returns the exit status err reports for a command, 0 for nil,
+// and -1 for a command that did not run to an exit.
+func exitCode(err error) int {
+	var ee *exec.ExitError
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &ee) && ee.ExitCode() > 0:
+		return ee.ExitCode()
+	}
+	return -1
 }
 
 // prepare extracts the base commit into h.tree and applies the patch there.
@@ -444,20 +445,4 @@ func addedTests(patch []byte) []string {
 		}
 	}
 	return names
-}
-
-// countTestJSON counts the tests in go test -json output, as gotest.Count
-// does, and returns the names of the tests that passed.
-func countTestJSON(out []byte, runErr error) (changeadmission.Counts, []string) {
-	rep, err := gotest.Count(bytes.NewReader(out), runErr)
-	if err != nil {
-		return changeadmission.Counts{Total: 1, Failed: 1}, nil
-	}
-	var passed []string
-	for _, t := range rep.With(gotest.Pass) {
-		passed = append(passed, t.Name)
-	}
-	c := changeadmission.Counts{Passed: rep.Passed, Failed: rep.Failed, Skipped: rep.Skipped}
-	c.Total = c.Passed + c.Failed + c.Skipped
-	return c, passed
 }

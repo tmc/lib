@@ -28,6 +28,11 @@ type Record struct {
 	End     time.Time `json:"end"`
 	Samples []float64 `json:"samples,omitempty"` // raw timing samples in run order
 	Output  []byte    `json:"output,omitempty"`  // raw tool output, such as go test -json
+	// Format says how a Derivation reads the record, such as
+	// FormatTest2JSON, and ExitCode is the exit status of the command
+	// that wrote Output.
+	Format   string `json:"format,omitempty"`
+	ExitCode int    `json:"exit_code,omitempty"`
 }
 
 // DeviceID returns the hashed form of a device identity, such as a GPU UUID,
@@ -96,9 +101,10 @@ func hash(b []byte) string {
 
 // Verify rechecks r against the records in fsys. It reports every problem it
 // finds: a record that is missing, whose bytes do not match its hash, or that
-// names another run or gate, or is cited twice; gates out of sequence order; a gate after the
-// first non-passing one that is not NOT_RUN or cites records; and a gate
-// status or verdict that the receipt's evidence does not support.
+// names another run or gate, or is cited twice; gates out of sequence order;
+// a gate after the first non-passing one that is not NOT_RUN or cites
+// records; evidence other than what a gate's [Derivation] derives from its
+// records; and a gate status or verdict that the evidence does not support.
 func Verify(fsys fs.FS, r *Receipt) error {
 	var errs []error
 	fail := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
@@ -124,12 +130,23 @@ func Verify(fsys fs.FS, r *Receipt) error {
 		if i < len(order) && g.Gate != order[i] {
 			fail("gate %d is %s, want %s", i, g.Gate, order[i])
 		}
+		var recs []*Record
+		recsOK := true
 		for _, ref := range g.Records {
 			if seen[ref.Path] {
 				fail("%s: record %s cited twice", g.Gate, ref.Path)
 			}
 			seen[ref.Path] = true
-			if err := verifyRecord(fsys, ref, r.RunID, g.Gate); err != nil {
+			rec, err := verifyRecord(fsys, ref, r.RunID, g.Gate)
+			if err != nil {
+				fail("%s: %v", g.Gate, err)
+				recsOK = false
+				continue
+			}
+			recs = append(recs, rec)
+		}
+		if d, ok := derivations[g.Gate]; ok && recsOK && len(recs) > 0 && g.Err == "" && stopped == "" {
+			if err := d.Verify(g, recs); err != nil {
 				fail("%s: %v", g.Gate, err)
 			}
 		}
@@ -153,23 +170,23 @@ func Verify(fsys fs.FS, r *Receipt) error {
 	return errors.Join(errs...)
 }
 
-func verifyRecord(fsys fs.FS, ref Ref, runID string, gate Kind) error {
+func verifyRecord(fsys fs.FS, ref Ref, runID string, gate Kind) (*Record, error) {
 	b, err := fs.ReadFile(fsys, ref.Path)
 	if err != nil {
-		return fmt.Errorf("read record: %w", err)
+		return nil, fmt.Errorf("read record: %w", err)
 	}
 	if got := hash(b); got != ref.SHA256 {
-		return fmt.Errorf("record %s: sha256 %s, receipt says %s", ref.Path, got, ref.SHA256)
+		return nil, fmt.Errorf("record %s: sha256 %s, receipt says %s", ref.Path, got, ref.SHA256)
 	}
 	var rec Record
 	if err := decodeStrict(b, &rec); err != nil {
-		return fmt.Errorf("record %s: %w", ref.Path, err)
+		return nil, fmt.Errorf("record %s: %w", ref.Path, err)
 	}
 	if rec.RunID != runID {
-		return fmt.Errorf("record %s is from run %q, not %q", ref.Path, rec.RunID, runID)
+		return nil, fmt.Errorf("record %s is from run %q, not %q", ref.Path, rec.RunID, runID)
 	}
 	if rec.Gate != gate {
-		return fmt.Errorf("record %s is from gate %s", ref.Path, rec.Gate)
+		return nil, fmt.Errorf("record %s is from gate %s", ref.Path, rec.Gate)
 	}
-	return nil
+	return &rec, nil
 }

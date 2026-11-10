@@ -14,7 +14,7 @@ import (
 )
 
 // Schema identifies the receipt encoding.
-const Schema = "changeadmission/v1"
+const Schema = "changeadmission/v2"
 
 // A Kind names a gate.
 type Kind string
@@ -114,13 +114,15 @@ type Mutation struct {
 
 // Timing is a paired comparison of candidate and incumbent.
 type Timing struct {
-	Pairs  int     `json:"pairs"`  // ABBA blocks
-	Wins   int     `json:"wins"`   // blocks the candidate won
-	Losses int     `json:"losses"` // blocks the candidate lost
-	Effect float64 `json:"effect"` // median incumbent/candidate ratio; above 1 is faster
-	SignP  float64 `json:"sign_p"` // pairedtiming.SignTest(Wins, Losses)
-	// The floors are the half-widths of the A/A ratio spreads, the largest
-	// |ratio-1| over A/A blocks of each arm against itself.
+	Pairs  int `json:"pairs"`  // ABBA blocks
+	Wins   int `json:"wins"`   // blocks the candidate won
+	Losses int `json:"losses"` // blocks the candidate lost
+	// Delta is pairedtiming.Verdict.Delta: the median relative paired
+	// difference (B-A)/A, negative when the candidate is faster.
+	Delta float64 `json:"delta"`
+	SignP float64 `json:"sign_p"` // pairedtiming.SignTest(Wins, Losses)
+	// The floors are pairedtiming.Verdict.Floor for each arm: the largest
+	// |(B-A)/A| over A/A blocks of the arm against itself.
 	FloorIncumbent float64 `json:"floor_incumbent"`
 	FloorCandidate float64 `json:"floor_candidate"`
 }
@@ -206,8 +208,8 @@ func judge(g *GateResult, earlier []GateResult, alpha float64) (Status, string) 
 			return NotRun, "no pairs"
 		case t.Wins < 0 || t.Losses < 0 || t.Wins+t.Losses > t.Pairs:
 			return NotRun, fmt.Sprintf("%d wins and %d losses in %d pairs", t.Wins, t.Losses, t.Pairs)
-		case !(t.Effect > 0) || math.IsInf(t.Effect, 0):
-			return NotRun, fmt.Sprintf("effect %v is not a ratio", t.Effect)
+		case !(t.Delta > -1) || math.IsInf(t.Delta, 0):
+			return NotRun, fmt.Sprintf("delta %v is not a relative difference", t.Delta)
 		case !(t.FloorIncumbent > 0) || !(t.FloorCandidate > 0):
 			return NotRun, "A/A floor not measured for both arms"
 		case t.SignP != pairedtiming.SignTest(t.Wins, t.Losses):
@@ -225,15 +227,14 @@ func judge(g *GateResult, earlier []GateResult, alpha float64) (Status, string) 
 			}
 		}
 		floor := max(t.FloorIncumbent, t.FloorCandidate)
-		switch {
-		case t.Effect < 1-floor:
-			return Fail, fmt.Sprintf("slower: effect %.4f below A/A floor %.4f", t.Effect, 1-floor)
-		case t.Effect <= 1+floor:
-			return Fail, fmt.Sprintf("effect %.4f inside A/A floor ±%.4f", t.Effect, floor)
-		case t.SignP > alpha:
-			return Fail, fmt.Sprintf("sign test p=%.4g above %.4g", t.SignP, alpha)
+		switch out, why := pairedtiming.Decide(t.Delta, floor, t.SignP, alpha); out {
+		case pairedtiming.Faster:
+			return Pass, fmt.Sprintf("faster: delta %.4f beyond A/A floor ±%.4f in %d pairs, p=%.4g", t.Delta, floor, t.Pairs, t.SignP)
+		case pairedtiming.Slower:
+			return Fail, fmt.Sprintf("slower: delta %.4f beyond A/A floor ±%.4f in %d pairs, p=%.4g", t.Delta, floor, t.Pairs, t.SignP)
+		default:
+			return Fail, fmt.Sprintf("no claim: delta %.4f, A/A floor ±%.4f, p=%.4g: %s", t.Delta, floor, t.SignP, why)
 		}
-		return Pass, fmt.Sprintf("effect %.4f over A/A floor ±%.4f in %d pairs, p=%.4g", t.Effect, floor, t.Pairs, t.SignP)
 	}
 	return NotRun, fmt.Sprintf("unknown gate %q", g.Gate)
 }

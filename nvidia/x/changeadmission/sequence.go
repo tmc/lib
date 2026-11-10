@@ -23,7 +23,10 @@ type RunnerFunc func(ctx context.Context, c *Candidate) (Result, error)
 func (f RunnerFunc) Run(ctx context.Context, c *Candidate) (Result, error) { return f(ctx, c) }
 
 // A Result is the evidence a runner reports for one gate. The gate's status
-// is computed from it; a runner cannot set the status directly.
+// is computed from it; a runner cannot set the status directly. For a gate
+// with a [Derivation], the counts, required checks passed and timing are
+// derived from Records; a runner may leave them zero, and if it does not,
+// they must be what its records derive.
 type Result struct {
 	Counts         Counts
 	Required       []string
@@ -134,6 +137,10 @@ func (s *Sequence) runGate(ctx context.Context, g *GateResult, run Runner, r *Re
 	g.Mutation = res.Mutation
 	g.Timing = res.Timing
 	g.Workload = res.Workload
+	if err := derive(g, res.Records); err != nil {
+		*g = GateResult{Gate: g.Gate, Err: err.Error()}
+		return
+	}
 	for _, rec := range res.Records {
 		rec.RunID, rec.Gate = r.RunID, g.Gate
 		ref, err := s.Store.WriteRecord(rec)

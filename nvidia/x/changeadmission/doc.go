@@ -20,5 +20,15 @@
 //
 // [Verify] rechecks a receipt against its records: it refuses a record whose
 // bytes no longer match the receipt's hash, a record from another run or gate,
-// and any gate status or verdict that its evidence does not support.
+// and any gate status or verdict that its evidence does not support. For the
+// host and timing gates it also derives the evidence from the records with
+// the gate's [Derivation], so a receipt whose evidence was edited
+// consistently with its statuses is still refused.
+//
+// The timing gates are judged by [pairedtiming.Judge] and
+// [pairedtiming.Decide], the one rule for timing claims; this package does
+// not define its own. [Verdict] is the admission outcome over all gates.
+// Lane 99's regime admission (regime.Controller.Admit in
+// examples/internal/regime) still reports admission as a nil error rather
+// than a Verdict.
 package changeadmission

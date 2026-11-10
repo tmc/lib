@@ -1,47 +1,12 @@
 package main
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/tmc/lib/nvidia/x/changeadmission"
 )
-
-var errExit = errors.New("exit status 1")
-
-func TestCountTestJSON(t *testing.T) {
-	tests := []struct {
-		name   string
-		in     string
-		err    error
-		want   changeadmission.Counts
-		passed []string
-	}{
-		{name: "pass and skip", in: `{"Action":"run","Package":"p","Test":"TestA"}
-{"Action":"pass","Package":"p","Test":"TestA"}
-{"Action":"skip","Package":"p","Test":"TestB"}
-{"Action":"pass","Package":"p"}`, want: changeadmission.Counts{Total: 2, Passed: 1, Skipped: 1}, passed: []string{"TestA"}},
-		{name: "failing test fails its package once", in: `{"Action":"fail","Package":"p","Test":"TestA"}
-{"Action":"fail","Package":"p"}`, err: errExit, want: changeadmission.Counts{Total: 1, Failed: 1}},
-		{name: "build failure", in: `{"Action":"fail","Package":"p"}`, err: errExit, want: changeadmission.Counts{Total: 1, Failed: 1}},
-		{name: "not test2json", in: "# p\n./p.go:1: syntax error", err: errExit, want: changeadmission.Counts{Total: 1, Failed: 1}},
-		{name: "exit without failure event", in: `{"Action":"pass","Package":"p","Test":"TestA"}`, err: errExit,
-			want: changeadmission.Counts{Total: 2, Passed: 1, Failed: 1}, passed: []string{"TestA"}},
-		{name: "package without tests", in: `{"Action":"skip","Package":"p"}`, want: changeadmission.Counts{}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, passed := countTestJSON([]byte(tt.in), tt.err)
-			if got != tt.want || !slices.Equal(passed, tt.passed) {
-				t.Errorf("countTestJSON = %+v %q, want %+v %q", got, passed, tt.want, tt.passed)
-			}
-		})
-	}
-}
 
 const testPatch = `diff --git a/nvidia/x/foo/foo_test.go b/nvidia/x/foo/foo_test.go
 --- a/nvidia/x/foo/foo_test.go

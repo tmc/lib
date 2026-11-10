@@ -85,7 +85,7 @@ func TestVerifyRefuses(t *testing.T) {
 		{name: "record byte changed", tamper: func(t *testing.T, r *Receipt, dir string) {
 			name := filepath.Join(dir, filepath.FromSlash(r.Gates[3].Records[0].Path))
 			b, _ := os.ReadFile(name)
-			os.WriteFile(name, bytes.Replace(b, []byte("2"), []byte("3"), 1), 0o644)
+			os.WriteFile(name, append(b, ' '), 0o644)
 		}, want: "sha256"},
 		{name: "receipt hash changed", tamper: func(t *testing.T, r *Receipt, dir string) {
 			r.Gates[0].Records[0].SHA256 = strings.Repeat("0", 64)
@@ -106,16 +106,30 @@ func TestVerifyRefuses(t *testing.T) {
 			r.RunID = "run-2"
 		}, want: "from run"},
 		{name: "evidence edited", tamper: func(t *testing.T, r *Receipt, dir string) {
-			r.Gates[3].Timing.Effect = 1.01
+			r.Gates[3].Timing.Delta = -0.001
 		}, want: "evidence supports FAIL"},
 		{name: "stopped gate edited to pass", results: func() map[Kind]*Result {
 			m := passing()
-			m[Host].RequiredPassed = nil
+			m[Host].Records = hostRecords("skip")
 			return m
 		}, tamper: func(t *testing.T, r *Receipt, dir string) {
 			r.Gates[0].RequiredPassed = r.Gates[0].Required
 			r.Gates[0].Status = Pass
+		}, want: "records derive"},
+		{name: "stopped gate's successor edited to run", results: func() map[Kind]*Result {
+			m := passing()
+			m[Host].Records = hostRecords("skip")
+			return m
+		}, tamper: func(t *testing.T, r *Receipt, dir string) {
+			r.Gates[1].Reason = "mutant rejected by parity"
 		}, want: "ran after"},
+		{name: "host counts edited consistently", tamper: func(t *testing.T, r *Receipt, dir string) {
+			r.Gates[0].Counts.Total++
+			r.Gates[0].Counts.Passed++
+		}, want: "records derive"},
+		{name: "timing edited consistently", tamper: func(t *testing.T, r *Receipt, dir string) {
+			r.Gates[3].Timing.Delta = -0.5
+		}, want: "records derive"},
 		{name: "withheld reported as retained", results: func() map[Kind]*Result {
 			m := passing()
 			m[Mutant].Mutation.After = "a"
@@ -163,8 +177,8 @@ func TestVerifyRefuses(t *testing.T) {
 }
 
 func FuzzReadReceipt(f *testing.F) {
-	f.Add([]byte(`{"schema":"changeadmission/v1"}`))
-	f.Add([]byte(`{"schema":"changeadmission/v1","gates":[{"gate":"paired","timing":{"pairs":1}}]}`))
+	f.Add([]byte(`{"schema":"changeadmission/v2"}`))
+	f.Add([]byte(`{"schema":"changeadmission/v2","gates":[{"gate":"paired","timing":{"pairs":1}}]}`))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		r, err := ReadReceipt(bytes.NewReader(b))
 		if err != nil {

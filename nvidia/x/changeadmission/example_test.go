@@ -15,9 +15,13 @@ func Example() {
 	// Every runner here reports a passing host gate; the mutant gate's
 	// runner cannot run, so the candidate is withheld, not retained.
 	host := changeadmission.RunnerFunc(func(context.Context, *changeadmission.Candidate) (changeadmission.Result, error) {
+		out := `{"Action":"pass","Test":"TestA"}
+{"Action":"pass","Test":"TestB"}
+{"Action":"skip","Test":"TestGPU"}
+`
+		// The counts are derived from the record, not reported.
 		return changeadmission.Result{
-			Counts:  changeadmission.Counts{Total: 3, Passed: 2, Skipped: 1},
-			Records: []*changeadmission.Record{{Name: "go test", Output: []byte(`{"Action":"pass"}`)}},
+			Records: []*changeadmission.Record{{Name: "go test", Format: changeadmission.FormatTest2JSON, Output: []byte(out)}},
 		}, nil
 	})
 	notYet := changeadmission.RunnerFunc(func(context.Context, *changeadmission.Candidate) (changeadmission.Result, error) {

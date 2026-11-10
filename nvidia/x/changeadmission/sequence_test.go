@@ -3,6 +3,8 @@ package changeadmission
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -18,20 +20,51 @@ var testCandidate = Candidate{
 	Incumbent: "ae512c8e1",
 }
 
+// hostRecords returns a go test -json record of ten tests and two skips in
+// which TestNew's action is newAction.
+func hostRecords(newAction string) []*Record {
+	var out []byte
+	for i := range 9 {
+		out = fmt.Appendf(out, `{"Action":"pass","Package":"m","Test":"TestOld%d"}`+"\n", i)
+	}
+	out = fmt.Appendf(out, `{"Action":%q,"Package":"m","Test":"TestNew"}`+"\n", newAction)
+	out = fmt.Appendf(out, `{"Action":"skip","Package":"m","Test":"TestGPU1"}`+"\n")
+	out = fmt.Appendf(out, `{"Action":"skip","Package":"m","Test":"TestGPU2"}`+"\n")
+	exit := 0
+	if newAction == "fail" {
+		exit = 1
+	}
+	return []*Record{{Name: "go test", Format: FormatTest2JSON, Output: out, ExitCode: exit}}
+}
+
+// timingRecords returns n ABBA blocks in which the candidate's relative
+// difference from the incumbent is delta, and A/A blocks with floors 1/64
+// for the incumbent and 1/32 for the candidate. The samples are exact in
+// binary, so the derived numbers are too.
+func timingRecords(n int, delta float64) []*Record {
+	var ab []float64
+	b := 16 * (1 + delta)
+	for range n {
+		ab = append(ab, 16, b, b, 16)
+	}
+	return []*Record{
+		{Name: "abba", Format: FormatABBA, Samples: ab},
+		{Name: "aa incumbent", Format: FormatAAIncumbent, Samples: []float64{16, 16.25, 16.25, 16, 16, 16.125, 16.125, 16}},
+		{Name: "aa candidate", Format: FormatAACandidate, Samples: []float64{16, 16.5, 16.5, 16}},
+	}
+}
+
 // passing returns runner results that pass every gate.
 func passing() map[Kind]*Result {
 	rec := func(name string) []*Record {
 		return []*Record{{Name: name, Samples: []float64{1, 2}}}
 	}
-	timing := func() *Timing {
-		return &Timing{Pairs: 10, Wins: 10, Effect: 1.10, SignP: pairedtiming.SignTest(10, 0), FloorIncumbent: 0.02, FloorCandidate: 0.03}
-	}
 	return map[Kind]*Result{
-		Host:    {Counts: Counts{Total: 12, Passed: 10, Skipped: 2}, Required: []string{"TestNew"}, RequiredPassed: []string{"TestNew"}, Records: rec("go test")},
+		Host:    {Required: []string{"TestNew"}, Records: hostRecords("pass")},
 		Mutant:  {Mutation: &Mutation{Description: "zero output", Before: "a", After: "b", RejectedBy: Parity}, Records: rec("mutant")},
 		Parity:  {Counts: Counts{Total: 8, Passed: 8}, Records: rec("parity")},
-		Paired:  {Timing: timing(), Workload: "tune-v1", Records: rec("abba")},
-		HeldOut: {Timing: timing(), Workload: "heldout-v1", Records: rec("abba heldout")},
+		Paired:  {Workload: "tune-v1", Records: timingRecords(10, -0.125)},
+		HeldOut: {Workload: "heldout-v1", Records: timingRecords(10, -0.125)},
 	}
 }
 
@@ -71,16 +104,28 @@ func TestSequence(t *testing.T) {
 		reason  string // substring of the receipt reason
 	}{
 		{name: "all pass", verdict: Retained},
-		{name: "host test fails", edit: func(m map[Kind]*Result) { m[Host].Counts = Counts{Total: 3, Passed: 2, Failed: 1} },
-			verdict: Rejected, at: Host, reason: "1 of 3 failed"},
-		{name: "host all skipped", edit: func(m map[Kind]*Result) { m[Host].Counts = Counts{Total: 3, Skipped: 3} },
-			verdict: Withheld, at: Host, reason: "0 of 3 passed"},
-		{name: "host required test skipped", edit: func(m map[Kind]*Result) { m[Host].RequiredPassed = nil },
+		{name: "host test fails", edit: func(m map[Kind]*Result) { m[Host].Records = hostRecords("fail") },
+			verdict: Rejected, at: Host, reason: "1 of 12 failed"},
+		{name: "host all skipped", edit: func(m map[Kind]*Result) {
+			m[Host].Records = []*Record{{Format: FormatTest2JSON, Output: []byte(`{"Action":"skip","Test":"TestNew"}`)}}
+		}, verdict: Withheld, at: Host, reason: "0 of 1 passed"},
+		{name: "host required test skipped", edit: func(m map[Kind]*Result) { m[Host].Records = hostRecords("skip") },
 			verdict: Withheld, at: Host, reason: "required check TestNew did not pass"},
-		{name: "host counts do not add up", edit: func(m map[Kind]*Result) { m[Host].Counts = Counts{Total: 5, Passed: 3} },
-			verdict: Withheld, at: Host, reason: "counts do not add up"},
-		{name: "host has no records", edit: func(m map[Kind]*Result) { m[Host].Records = nil },
-			verdict: Withheld, at: Host, reason: "no run records"},
+		{name: "host runner overstates its records", edit: func(m map[Kind]*Result) {
+			m[Host].Counts = Counts{Total: 12, Passed: 12}
+		}, verdict: Withheld, at: Host, reason: "records derive"},
+		{name: "host runner claims a required pass", edit: func(m map[Kind]*Result) {
+			m[Host].Records = hostRecords("skip")
+			m[Host].Counts = Counts{Total: 12, Passed: 9, Skipped: 3}
+			m[Host].RequiredPassed = []string{"TestNew"}
+		}, verdict: Withheld, at: Host, reason: "records derive"},
+		{name: "host record format unknown", edit: func(m map[Kind]*Result) { m[Host].Records[0].Format = "" },
+			verdict: Withheld, at: Host, reason: "cannot read format"},
+		{name: "host has no records", edit: func(m map[Kind]*Result) {
+			m[Host].Records = nil
+			m[Host].Counts = Counts{Total: 1, Passed: 1}
+			m[Host].Required = nil
+		}, verdict: Withheld, at: Host, reason: "no run records"},
 		{name: "host runner error", errs: map[Kind]error{Host: errors.New("no toolchain")},
 			verdict: Withheld, at: Host, reason: "runner: no toolchain"},
 		{name: "mutation does not apply", edit: func(m map[Kind]*Result) { m[Mutant].Mutation.After = "a" },
@@ -95,24 +140,35 @@ func TestSequence(t *testing.T) {
 			verdict: Withheld, at: Mutant, reason: "no run records"},
 		{name: "tokens change", edit: func(m map[Kind]*Result) { m[Parity].Counts = Counts{Total: 8, Passed: 7, Failed: 1} },
 			verdict: Rejected, at: Parity, reason: "1 of 8 failed"},
-		{name: "slower", edit: func(m map[Kind]*Result) { m[Paired].Timing.Effect = 0.9 },
+		{name: "slower", edit: func(m map[Kind]*Result) { m[Paired].Records = timingRecords(10, 0.125) },
 			verdict: Rejected, at: Paired, reason: "slower"},
-		{name: "effect inside A/A floor", edit: func(m map[Kind]*Result) { m[Paired].Timing.Effect = 1.025 },
-			verdict: Rejected, at: Paired, reason: "inside A/A floor"},
-		{name: "A/A floor not measured", edit: func(m map[Kind]*Result) { m[Paired].Timing.FloorCandidate = 0 },
-			verdict: Withheld, at: Paired, reason: "A/A floor not measured"},
-		{name: "sign p not from wins", edit: func(m map[Kind]*Result) { m[Paired].Timing.SignP = 0.001 },
-			verdict: Withheld, at: Paired, reason: "is not SignTest"},
-		{name: "too few pairs", edit: func(m map[Kind]*Result) {
-			m[Paired].Timing = &Timing{Pairs: 3, Wins: 3, Effect: 1.2, SignP: pairedtiming.SignTest(3, 0), FloorIncumbent: 0.01, FloorCandidate: 0.01}
-		}, verdict: Rejected, at: Paired, reason: "sign test p=0.25"},
-		{name: "no pairs", edit: func(m map[Kind]*Result) { m[Paired].Timing = nil },
+		{name: "effect inside A/A floor", edit: func(m map[Kind]*Result) { m[Paired].Records = timingRecords(10, -0.0078125) },
+			verdict: Rejected, at: Paired, reason: "within the A/A floor"},
+		{name: "A/A floor not measured", edit: func(m map[Kind]*Result) {
+			m[Paired].Records[2].Samples = []float64{16, 16, 16, 16}
+		}, verdict: Withheld, at: Paired, reason: "A/A floor not measured"},
+		{name: "no A/A record", edit: func(m map[Kind]*Result) { m[Paired].Records = m[Paired].Records[:2] },
+			verdict: Withheld, at: Paired, reason: "need A/B and A/A blocks"},
+		{name: "runner overstates timing", edit: func(m map[Kind]*Result) {
+			m[Paired].Timing = &Timing{Pairs: 10, Wins: 10, Delta: -0.5, SignP: pairedtiming.SignTest(10, 0), FloorIncumbent: 0.02, FloorCandidate: 0.03}
+		}, verdict: Withheld, at: Paired, reason: "records derive"},
+		{name: "too few pairs", edit: func(m map[Kind]*Result) { m[Paired].Records = timingRecords(3, -0.25) },
+			verdict: Rejected, at: Paired, reason: "sign test p=0.25"},
+		{name: "partial block", edit: func(m map[Kind]*Result) { m[Paired].Records[0].Samples = []float64{16, 14, 14} },
+			verdict: Withheld, at: Paired, reason: "not a whole number of ABBA blocks"},
+		{name: "no pairs", edit: func(m map[Kind]*Result) { m[Paired].Records = nil },
 			verdict: Withheld, at: Paired, reason: "no pairs"},
-		{name: "timing has no records", edit: func(m map[Kind]*Result) { m[Paired].Records = nil },
-			verdict: Withheld, at: Paired, reason: "no run records"},
+		{name: "timing has no records", edit: func(m map[Kind]*Result) {
+			m[Paired].Records = nil
+			m[Paired].Timing = &Timing{Pairs: 10, Wins: 10, Delta: -0.125, SignP: pairedtiming.SignTest(10, 0), FloorIncumbent: 0.02, FloorCandidate: 0.03}
+		}, verdict: Withheld, at: Paired, reason: "no run records"},
+		{name: "timing delta not a relative difference", edit: func(m map[Kind]*Result) {
+			m[Paired].Records = nil
+			m[Paired].Timing = &Timing{Pairs: 10, Wins: 10, Delta: math.Inf(-1), SignP: pairedtiming.SignTest(10, 0), FloorIncumbent: 0.02, FloorCandidate: 0.03}
+		}, verdict: Withheld, at: Paired, reason: "not a relative difference"},
 		{name: "held-out is the tuning workload", edit: func(m map[Kind]*Result) { m[HeldOut].Workload = "tune-v1" },
 			verdict: Withheld, at: HeldOut, reason: "is the paired workload"},
-		{name: "held-out slower", edit: func(m map[Kind]*Result) { m[HeldOut].Timing.Effect = 0.95 },
+		{name: "held-out slower", edit: func(m map[Kind]*Result) { m[HeldOut].Records = timingRecords(10, 0.0625) },
 			verdict: Rejected, at: HeldOut, reason: "slower"},
 	}
 	for _, tt := range tests {
