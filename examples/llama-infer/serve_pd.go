@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/tmc/lib/examples/internal/continuousbatch"
 	"github.com/tmc/lib/examples/internal/pdsim"
 	"github.com/tmc/lib/examples/internal/servesettings"
+	"github.com/tmc/lib/nvidia/x/cudaotlp"
 )
 
 // Two-GPU prefill/decode roles (serve.pd_roles).
@@ -466,8 +468,14 @@ func (r *servePDRouter) Close() error {
 	return errors.Join(errs...)
 }
 
+// traceID names the router's trace: one per server start.
+func (r *servePDRouter) traceID() string {
+	return cudaotlp.DeterministicTraceID("llama-infer", "pd_roles", strconv.FormatInt(r.start.UnixNano(), 10))
+}
+
 // handleRuntimePD reports the two-GPU roles' hand-offs and role changes
-// since the last reset; POST resets them, as between benchmark runs.
+// since the last reset, as JSON or, with format=spans, as cudaotlp spans
+// in JSON Lines; POST resets them, as between benchmark runs.
 func (s *TelemetryServer) handleRuntimePD(w http.ResponseWriter, r *http.Request) {
 	if s.pd == nil {
 		http.Error(w, "serve.pd_roles is off", http.StatusNotFound)
@@ -475,6 +483,16 @@ func (s *TelemetryServer) handleRuntimePD(w http.ResponseWriter, r *http.Request
 	}
 	switch r.Method {
 	case http.MethodGet:
+		if r.URL.Query().Get("format") == "spans" {
+			spans, err := s.pd.stats.spans(s.pd.traceID())
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/jsonl")
+			_ = cudaotlp.WriteSpansJSONL(w, spans)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(s.pd.summary())
 	case http.MethodPost:
