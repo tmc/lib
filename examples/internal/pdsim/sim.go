@@ -492,15 +492,34 @@ func runSingleGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency
 
 		D := min(len(live), cfg.MaxBatch)
 
+		// A request may start prefill only while fewer than MaxBatch
+		// requests are running, as a server's KV slots bound them.
+		freeSlots := func() int {
+			n := cfg.MaxBatch - len(live) - len(greenPrefillDone)
+			for _, r := range pending {
+				if r.startedP {
+					n--
+				}
+			}
+			return n
+		}
+
 		// Branch 1: Green-Context SM split active on 1 GPU.
 		if curAlloc.UseGreenSplit && curAlloc.DecodeSMs > 0 && curAlloc.DecodeSMs < m.TotalSMs {
 			consecPrefill = 0
 			// Launch a new prefill batch on the prefill green context if idle and prompts are waiting.
 			if !greenPrefillBusy && len(pending) > 0 {
 				room := m.MaxStepRows
+				slots := freeSlots()
 				var pRows int
 				var finished []*simReq
 				for _, r := range pending {
+					if !r.startedP {
+						if slots <= 0 {
+							continue
+						}
+						slots--
+					}
 					if room == 0 {
 						break
 					}
@@ -591,9 +610,16 @@ func runSingleGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency
 			maxStepRows = curAlloc.MaxPrefillRowsPerStep + D
 		}
 		room := max(0, maxStepRows-D)
+		slots := freeSlots()
 		var P int
 		var finishedP []*simReq
 		for _, r := range pending {
+			if !r.startedP {
+				if slots <= 0 {
+					continue
+				}
+				slots--
+			}
 			if room == 0 {
 				break
 			}
@@ -1004,6 +1030,18 @@ func runMultiGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency 
 		dGPUs := curAlloc.DecodeGPUs
 		mGPUs := curAlloc.MixedGPUs
 
+		// A request may start prefill only while fewer than MaxBatch
+		// requests per decoding GPU are running, as KV slots bound them.
+		freeSlots := func(gpus int) int {
+			n := gpus*cfg.MaxBatch - len(live) - len(inXfer)
+			for _, r := range pending {
+				if r.startedP {
+					n--
+				}
+			}
+			return n
+		}
+
 		// Case A: All GPUs are mixed (or no dedicated P/D split).
 		if mGPUs == numGPUs || (pGPUs == 0 && dGPUs == 0) {
 			var (
@@ -1019,7 +1057,14 @@ func runMultiGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency 
 				}
 				perGPUD := (totalD + numGPUs - 1) / numGPUs
 				totalRoom := max(0, numGPUs*m.MaxStepRows-totalD)
+				slots := freeSlots(numGPUs)
 				for _, r := range pending {
+					if !r.startedP {
+						if slots <= 0 {
+							continue
+						}
+						slots--
+					}
 					if totalRoom == 0 {
 						break
 					}
@@ -1046,11 +1091,29 @@ func runMultiGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency 
 						totalD++
 					}
 				}
+				slotsG := make([]int, numGPUs)
+				for g := range slotsG {
+					slotsG[g] = cfg.MaxBatch
+				}
+				for _, r := range live {
+					slotsG[r.gpu]--
+				}
+				for _, r := range pending {
+					if r.startedP {
+						slotsG[r.gpu]--
+					}
+				}
 				for _, r := range pending {
 					g := r.gpu
 					room := m.MaxStepRows - dRows[g] - pRows[g]
 					if room <= 0 {
 						continue
+					}
+					if !r.startedP {
+						if slotsG[g] <= 0 {
+							continue
+						}
+						slotsG[g]--
 					}
 					k := min(room, r.remPrompt)
 					r.remPrompt -= k
@@ -1141,9 +1204,16 @@ func runMultiGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency 
 		// if dGPUs > 0). If mGPUs > 0 and pending prompts exceed pGPUs capacity,
 		// mGPUs can also take overflow prefill rows locally (with no KV transfer).
 		pRoom := pGPUs * m.MaxStepRows
+		slots := freeSlots(decodeCapGPUs)
 		var pRowsDedicated int
 		var finishedDedicated []*simReq
 		for _, r := range pending {
+			if !r.startedP {
+				if slots <= 0 {
+					continue
+				}
+				slots--
+			}
 			if pRoom == 0 {
 				break
 			}
@@ -1175,6 +1245,12 @@ func runMultiGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency 
 		if mGPUs > 0 && len(pending) > 0 {
 			mRoom := max(0, mGPUs*(m.MaxStepRows-perDecodeGPUD))
 			for _, r := range pending {
+				if !r.startedP {
+					if slots <= 0 {
+						continue
+					}
+					slots--
+				}
 				if mRoom == 0 {
 					break
 				}

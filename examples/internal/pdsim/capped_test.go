@@ -1,6 +1,7 @@
 package pdsim
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 )
@@ -45,5 +46,53 @@ func TestCappedOpenLoop(t *testing.T) {
 				t.Errorf("no cap ttft p99 %.0fms, cap 1 %.0fms: want the cap to add wait", open.TTFTP99MS, one.TTFTP99MS)
 			}
 		})
+	}
+}
+
+// recorder wraps a policy and records the most decoding requests it saw.
+type recorder struct {
+	Policy
+	maxActive int
+}
+
+func (r *recorder) Decide(st ClusterState) Allocation {
+	r.maxActive = max(r.maxActive, st.ActiveDecodeSeqs)
+	return r.Policy.Decide(st)
+}
+
+// TestOverloadReachesTTFT offers about 1.5x what the node can serve. A
+// request may start prefill only while fewer than MaxBatch per decoding
+// GPU run, so the decoding set never exceeds that, the backlog waits
+// before its first token, and TTFT p99 grows past a second. Without the
+// bound, prefill runs ahead of decode and TTFT hides the overload.
+func TestOverloadReachesTTFT(t *testing.T) {
+	tests := []struct {
+		level     ActuatorLevel
+		policy    Policy
+		router    Router
+		rate      float64
+		decodeCap int // GPUs that decode
+	}{
+		{LevelGPU, NewStaticGreenSplitPolicy(16), nil, 45, 1},
+		{LevelGPU, NewStaticMixedPolicy(), nil, 35, 1},
+		{LevelNode, NewStaticRoleSplitPolicy(0, 0, 2), nil, 70, 2},
+		{LevelNode, NewStaticRoleSplitPolicy(0, 0, 2), LeastLoadedRouter{}, 70, 2},
+		{LevelNode, NewStaticRoleSplitPolicy(1, 1, 0), nil, 70, 1},
+		{LevelNode, NewStaticRoleSplitPolicy(1, 0, 1), nil, 70, 1},
+	}
+	for _, tt := range tests {
+		cfg := DefaultSimConfig(DefaultL4Llama1BCostModel(), tt.level, 0)
+		cfg.Router = tt.router
+		reqs := GeneratePoisson(1, tt.rate, 1024, UniformDist(200, 400), FixedDist(128))
+		rec := &recorder{Policy: tt.policy}
+		m := RunOpenLoop(cfg, rec, reqs)
+		name := fmt.Sprintf("%s/%s router=%v at %.0f req/s", tt.level, tt.policy.Name(), tt.router, tt.rate)
+		if m.ReqPerSec > 0.8*tt.rate || m.TTFTP99MS < 1000 {
+			t.Errorf("%s: served %.1f req/s, ttft p99 %.0fms; want served below 80%% and ttft p99 over 1s",
+				name, m.ReqPerSec, m.TTFTP99MS)
+		}
+		if limit := tt.decodeCap * cfg.MaxBatch; rec.maxActive > limit {
+			t.Errorf("%s: %d requests decoding at once, want at most %d", name, rec.maxActive, limit)
+		}
 	}
 }
