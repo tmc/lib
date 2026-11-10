@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"path/filepath"
 	"runtime"
@@ -394,6 +395,9 @@ type cudaEngineKey struct {
 	pagedKV   bool
 	fp8KV     bool
 	cudaGraph bool
+	// mmapWeights separates an engine whose weights read a mapped
+	// checkpoint in place from one that uploaded them.
+	mmapWeights bool
 }
 
 func cudaEngineCacheKey(cfg Config) cudaEngineKey {
@@ -421,6 +425,7 @@ func cudaEngineCacheKey(cfg Config) cudaEngineKey {
 		pagedKV:      pagedKVEnabled(),
 		fp8KV:        fp8KVEnabled(),
 		cudaGraph:    cudaGraphEnabled(),
+		mmapWeights:  cfg.MMapWeights,
 	}
 }
 
@@ -620,16 +625,33 @@ func compileCudaEngineLocked(key cudaEngineKey, cfg Config) (_ *ModelEngine, res
 	// that step. Either way the device receives float32 today.
 	var weights *ModelWeights
 	var retained *RetainedModel
+	var mapped *mappedCheckpoint
+	defer func() {
+		// Until the upload takes ownership of the mapping, it is ours.
+		if mapped != nil {
+			resultErr = errors.Join(resultErr, mapped.Close())
+		}
+	}()
 	var tokenizer Tokenizer
 	// An fp8 checkpoint load streams into the serving step's layout (see
 	// loadFP8Weights) rather than holding the model in host memory.
 	fp8Serve := cfg.Precision == "fp8" || cfg.Precision == "FP8"
+	if cfg.MMapWeights {
+		switch {
+		case cfg.ModelPath == "":
+			return nil, errors.New("-mmap-weights requires a checkpoint path")
+		case fp8Serve:
+			return nil, errors.New("-mmap-weights cannot serve -precision fp8: its weights are requantized at load")
+		}
+	}
 	if cfg.ModelPath != "" {
 		var loadedW *RetainedModel
 		var loadedCfg *ModelConfig
 		var err error
 		if fp8Serve {
 			loadedCfg, err = LoadModelConfig(cfg.ModelPath)
+		} else if cfg.MMapWeights {
+			loadedW, loadedCfg, mapped, err = loadMappedRetainedModel(cfg.ModelPath)
 		} else if loadedW, loadedCfg, err = LoadRetainedModel(cfg.ModelPath); err != nil && fp8CheckpointError(err) {
 			err = fmt.Errorf("%w; serve an fp8 checkpoint with -precision fp8", err)
 		}
@@ -677,6 +699,16 @@ func compileCudaEngineLocked(key cudaEngineKey, cfg Config) (_ *ModelEngine, res
 	memory := new(cudamem.Tracker)
 	if fp8Serve && cfg.ModelPath != "" {
 		gpuWeights, consumption, err = loadFP8Weights(dev, memory, cfg.ModelPath, &mCfg)
+	} else if mapped != nil {
+		consumption = retained.Consumption
+		mc := mapped
+		mapped = nil
+		start := time.Now()
+		gpuWeights, err = uploadMappedRetainedModel(dev, memory, retained, mc, weightDType)
+		retained = nil
+		if err == nil {
+			log.Printf("mmap weights: %s in %v", gpuWeights.mmap, time.Since(start).Round(time.Microsecond))
+		}
 	} else if retained != nil {
 		consumption = retained.Consumption
 		gpuWeights, err = UploadRetainedModelToGPUAs(dev, memory, retained, &mCfg, weightDType)

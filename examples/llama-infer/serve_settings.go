@@ -82,6 +82,9 @@ func newRuntimeSettings(cfg Config) (*servesettings.Manager, error) {
 	if cfg.FuseEGraph {
 		set("compiler.fuse_egraph", true)
 	}
+	if cfg.MMapWeights {
+		set("model.mmap_weights", true)
+	}
 	if cfg.AdminToken != "" {
 		set("server.admin_token", cfg.AdminToken)
 	}

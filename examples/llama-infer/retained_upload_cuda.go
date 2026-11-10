@@ -28,6 +28,13 @@ func UploadRetainedModelToGPU(dev *cuda.Device, tracker *cudamem.Tracker, m *Ret
 // boundary. Either way the device holds exactly d.Bytes() bytes per weight, and
 // no float32 copy of the model is materialized for a half upload.
 func UploadRetainedModelToGPUAs(dev *cuda.Device, tracker *cudamem.Tracker, m *RetainedModel, cfg *ModelConfig, d WeightDType) (*GPUModelWeights, error) {
+	return uploadRetainedModel(dev, tracker, m, d, nil)
+}
+
+// uploadRetainedModel places every tensor of m on dev in dtype d. When place
+// is not nil it is offered each tensor first, and a tensor it places (ok true)
+// is not uploaded.
+func uploadRetainedModel(dev *cuda.Device, tracker *cudamem.Tracker, m *RetainedModel, d WeightDType, place func(*RetainedTensor) (WeightSlice, bool, error)) (*GPUModelWeights, error) {
 	if err := d.check(); err != nil {
 		return nil, err
 	}
@@ -39,6 +46,15 @@ func UploadRetainedModelToGPUAs(dev *cuda.Device, tracker *cudamem.Tracker, m *R
 		}
 	}()
 	upload := func(name string, t *RetainedTensor) (WeightSlice, error) {
+		if place != nil {
+			s, ok, err := place(t)
+			if err != nil {
+				return WeightSlice{}, fmt.Errorf("place %s: %w", name, err)
+			}
+			if ok {
+				return s, nil
+			}
+		}
 		s, err := uploadRetainedWeights(arena, d, t)
 		if err != nil {
 			return WeightSlice{}, fmt.Errorf("upload %s: %w", name, err)

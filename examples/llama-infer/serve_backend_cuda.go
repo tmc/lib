@@ -117,6 +117,9 @@ func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend,
 	if engine.weights.fp8 && snapshot.Model.WeightDType != "fp8" {
 		return nil, fmt.Errorf("serve.weight_dtype bf16 contradicts prequantized fp8 weights")
 	}
+	if mapped := engine.weights.mapped != nil; mapped != snapshot.Model.MMapWeights {
+		return nil, fmt.Errorf("model.mmap_weights=%t contradicts an engine whose weights are mapped=%t", snapshot.Model.MMapWeights, mapped)
+	}
 	traced := cfg.TraceRequests.Enabled || t.RequestsEnabled || flight
 	var step *serveStep
 	if snapshot.Model.TensorParallel == 2 {

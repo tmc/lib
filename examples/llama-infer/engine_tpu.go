@@ -173,6 +173,9 @@ func (eng *ModelEngine) MutateWeightForTest(layerIndex, elemIndex int, delta flo
 }
 
 func GetOrCompileEngine(cfg Config) (*ModelEngine, error) {
+	if cfg.MMapWeights {
+		return nil, errors.New("-mmap-weights requires the CUDA engine")
+	}
 	return GetOrCompileTPUEngine(cfg)
 }
 

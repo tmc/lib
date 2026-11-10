@@ -1730,6 +1730,9 @@ func GetOrCompileDarwinEngine(cfg Config) (*ModelEngine, error) {
 
 // GetOrCompileEngine is the universal entrypoint for obtaining the GPU engine.
 func GetOrCompileEngine(cfg Config) (*ModelEngine, error) {
+	if cfg.MMapWeights {
+		return nil, errors.New("-mmap-weights requires the CUDA engine")
+	}
 	return GetOrCompileDarwinEngine(cfg)
 }
 

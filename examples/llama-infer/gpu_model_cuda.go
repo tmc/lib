@@ -49,18 +49,28 @@ type GPUModelWeights struct {
 	// tpSharded marks weights whose unsharded GPU arena was released into the
 	// TP=2 serving step, so direct single-GPU engine forward calls refuse cleanly.
 	tpSharded bool
+	// mapped holds the registered checkpoint mappings that weights read in
+	// place when the engine was compiled with -mmap-weights; nil otherwise.
+	mapped *mappedCheckpoint
+	mmap   mmapReceipt
 }
 
 // Free releases all model parameter storage. It is safe to call more than once.
 func (w *GPUModelWeights) Free() {
-	if w == nil || w.arena == nil {
+	if w == nil {
 		return
 	}
-	arena := w.arena
-	w.arena = nil
-	_ = w.mx.close()
-	w.mx = nil
-	_ = arena.Free()
+	if w.arena != nil {
+		arena := w.arena
+		w.arena = nil
+		_ = w.mx.close()
+		w.mx = nil
+		_ = arena.Free()
+	}
+	if w.mapped != nil {
+		_ = w.mapped.Close()
+		w.mapped = nil
+	}
 }
 
 // GPUScratchpad holds intermediate GPU-resident activation and logit buffers.

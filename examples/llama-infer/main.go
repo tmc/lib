@@ -38,7 +38,11 @@ type Config struct {
 	RopeTheta    float32
 	FuseEGraph   bool
 	Precision    string // backend precision: "f32" (default), "f16", "bf16", or "fp8"
-	Prompt       string
+	// MMapWeights reads checkpoint weights in place through a registered
+	// read-only file mapping instead of uploading them (model.mmap_weights).
+	// The CUDA engine refuses it on a device without coherent unified memory.
+	MMapWeights bool
+	Prompt      string
 	// HTTPAddr sets the optional address for the live telemetry HTTP server.
 	HTTPAddr string
 	// PeerAddr sets an optional peer node to join into the P2P inference mesh.
@@ -345,6 +349,7 @@ func main() {
 	traceDir := flag.String("trace-requests-dir", "llama-traces", "with -trace-requests, directory for <trace-id>.jsonl traces")
 	traceMax := flag.Int("trace-requests-max", 1, "with -trace-requests, most requests traced at once")
 	traceStepRate := flag.Int("trace-requests-steps-per-sec", 20, "with -trace-requests, most traced steps per second")
+	mmapPack := flag.String("mmap-pack", "", "rewrite the -path checkpoint into this directory with its tensors aligned for -mmap-weights, then exit")
 	registerServingSettingsFlags(flag.CommandLine)
 	flag.Parse()
 	maxSeqLenSet := false
@@ -421,6 +426,20 @@ func main() {
 	if *precision != "" {
 		cfg.Precision = *precision
 	}
+	if *mmapPack != "" {
+		if cfg.ModelPath == "" {
+			log.Fatalf("llama-infer: -mmap-pack requires -path")
+		}
+		if err := writeAlignedCheckpoint(cfg.ModelPath, *mmapPack); err != nil {
+			log.Fatalf("llama-infer: mmap pack: %v", err)
+		}
+		return
+	}
+	mmapWeights, err := boolFlag(flag.CommandLine, "mmap-weights")
+	if err != nil {
+		log.Fatalf("llama-infer: %v", err)
+	}
+	cfg.MMapWeights = mmapWeights
 	cfg.GenTokens = *genTokens
 	cfg.FuseEGraph = *fuseEGraph
 	cfg.Prompt = *prompt

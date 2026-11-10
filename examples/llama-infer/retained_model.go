@@ -225,7 +225,16 @@ func loadRetainedModel(dir string, cfg *ModelConfig) (_ *RetainedModel, _ *Model
 		return nil, nil, fmt.Errorf("open safetensors: %w", err)
 	}
 	defer func() { err = errors.Join(err, sw.Close()) }()
+	m, err := retainedModelFrom(sw, sw, cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	return m, cfg, nil
+}
 
+// retainedModelFrom audits the checkpoint sw describes and retains the
+// tensors the model uses, reading their bytes from src.
+func retainedModelFrom(sw *safetensors.Sharded, src tensorSource, cfg *ModelConfig) (*RetainedModel, error) {
 	metadata := make(map[string]checkpointTensor, len(sw.Shard))
 	for name, shard := range sw.Shard {
 		info, _ := sw.Info(name)
@@ -233,10 +242,10 @@ func loadRetainedModel(dir string, cfg *ModelConfig) (_ *RetainedModel, _ *Model
 	}
 	receipt, err := auditCheckpoint(cfg, metadata, "F32")
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if err := cfg.refuseQKNorm("retained model"); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	// Only the tensors the model uses are retained. Reading the whole file
@@ -247,16 +256,12 @@ func loadRetainedModel(dir string, cfg *ModelConfig) (_ *RetainedModel, _ *Model
 		if _, ok := sw.Shard[want.name]; ok {
 			names = append(names, want.name)
 		} else if want.required {
-			return nil, nil, fmt.Errorf("checkpoint has no tensor %q", want.name)
+			return nil, fmt.Errorf("checkpoint has no tensor %q", want.name)
 		}
 	}
-	c, err := loadRetainedTensors(sw, names)
+	c, err := loadRetainedTensors(src, names)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	m, err := retainedFromCheckpoint(c, cfg, receipt)
-	if err != nil {
-		return nil, nil, err
-	}
-	return m, cfg, nil
+	return retainedFromCheckpoint(c, cfg, receipt)
 }
