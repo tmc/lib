@@ -1,0 +1,45 @@
+{
+ "concurrency": 4,
+ "total_itl_samples": 16256,
+ "baseline_pure_decode_ms": 10.835,
+ "itl_p50_ms": 10.959,
+ "itl_p95_ms": 11.267,
+ "itl_p99_ms": 18.078,
+ "itl_p999_ms": 25.787,
+ "itl_max_ms": 31.77,
+ "overall_samples_with_prompt_rows_pct": 1.679,
+ "tail_above_p95": {
+  "count": 813,
+  "mean_itl_ms": 14.268,
+  "median_itl_ms": 11.618,
+  "primary_counts": {
+   "H1_burst_admission_prefill": 9,
+   "H5_gpu_clock_power_dip": 513,
+   "H2_single_prompt_mixed_cost": 259,
+   "H4_host_or_ipc_stall": 29,
+   "H3_cuda_graph_miss_or_capture": 3
+  },
+  "primary_share_pct": {
+   "H5_gpu_clock_power_dip": 63.1,
+   "H2_single_prompt_mixed_cost": 31.86,
+   "H4_host_or_ipc_stall": 3.57,
+   "H1_burst_admission_prefill": 1.11,
+   "H3_cuda_graph_miss_or_capture": 0.37
+  },
+  "excess_ms_share_pct": {
+   "H2_single_prompt_gpu_ms": 77.06,
+   "H5_gpu_clock_dip_ms": 10.02,
+   "H4_host_and_ipc_ms": 5.76,
+   "H3_graph_capture_ms": 3.96,
+   "H1_burst_prefill_gpu_ms": 3.2
+  },
+  "factor_incidence_pct": {
+   "H5_gpu_clock_power_scaling": 63.1,
+   "any_prompt_rows_H1_H2": 33.58,
+   "H2_mixed_step_prompt_cost": 33.58,
+   "H3_graph_capture_or_miss": 5.78,
+   "H1_burst_or_wave_prefill": 1.11,
+   "H4_host_or_sse_stall": 0.25
+  }
+ }
+}
