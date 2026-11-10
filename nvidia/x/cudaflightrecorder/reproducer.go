@@ -104,6 +104,8 @@ type ReproducerRow struct {
 	// Prefix holds the Pos tokens before Tokens when the reproducer's
 	// KVSource is KVPrefill, and is empty otherwise.
 	Prefix []int32 `json:"prefix,omitempty"`
+	// Output reports whether the row's last token produces a next token.
+	Output bool `json:"output"`
 }
 
 // A ReproducerKernel names one kernel of a step and the module it came from.
@@ -144,16 +146,13 @@ func (r *Reproducer) Digest() (string, error) {
 		b = binary.LittleEndian.AppendUint32(b, uint32(row.SeqLen))
 		b = appendTokens(b, row.Tokens)
 		b = appendTokens(b, row.Prefix)
+		b = appendBool(b, row.Output)
 		h.Write(b)
 		b = b[:0]
 	}
 	b = appendString(b, r.KVHash)
 	b = binary.LittleEndian.AppendUint64(b, r.GraphKey)
-	if r.Eager {
-		b = append(b, 1)
-	} else {
-		b = append(b, 0)
-	}
+	b = appendBool(b, r.Eager)
 	b = binary.LittleEndian.AppendUint32(b, uint32(len(r.Kernels)))
 	for _, k := range r.Kernels {
 		b = appendString(b, k.Name)
@@ -169,6 +168,13 @@ func (r *Reproducer) Digest() (string, error) {
 func appendString(b []byte, s string) []byte {
 	b = binary.LittleEndian.AppendUint32(b, uint32(len(s)))
 	return append(b, s...)
+}
+
+func appendBool(b []byte, v bool) []byte {
+	if v {
+		return append(b, 1)
+	}
+	return append(b, 0)
 }
 
 func appendTokens(b []byte, toks []int32) []byte {

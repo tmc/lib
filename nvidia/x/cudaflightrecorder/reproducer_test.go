@@ -20,7 +20,7 @@ func testReproducer(t testing.TB, source string) *cudaflightrecorder.Reproducer 
 		Version: cudaflightrecorder.ReproducerVersion,
 		StepID:  42,
 		Rows: []cudaflightrecorder.ReproducerRow{
-			{Kind: cudaflightrecorder.RowDecode, Seq: 7, Pos: 3, SeqLen: 4, Tokens: []int32{11}},
+			{Kind: cudaflightrecorder.RowDecode, Seq: 7, Pos: 3, SeqLen: 4, Tokens: []int32{11}, Output: true},
 			{Kind: cudaflightrecorder.RowPrompt, Seq: 9, Pos: 2, SeqLen: 5, Tokens: []int32{21, 22, 23}},
 		},
 		KVSource:    source,
@@ -135,6 +135,7 @@ func TestReproducerHashSensitivity(t *testing.T) {
 		{"token id", cudaflightrecorder.KVPages, nil, func(r *cudaflightrecorder.Reproducer) { r.Rows[1].Tokens[2]++ }},
 		{"token count", cudaflightrecorder.KVPages, nil, func(r *cudaflightrecorder.Reproducer) { r.Rows[1].Tokens = r.Rows[1].Tokens[:2] }},
 		{"row order", cudaflightrecorder.KVPages, nil, func(r *cudaflightrecorder.Reproducer) { r.Rows[0], r.Rows[1] = r.Rows[1], r.Rows[0] }},
+		{"row output", cudaflightrecorder.KVPages, nil, func(r *cudaflightrecorder.Reproducer) { r.Rows[1].Output = !r.Rows[1].Output }},
 		{"prefix token", cudaflightrecorder.KVPrefill, nil, func(r *cudaflightrecorder.Reproducer) { r.Rows[0].Prefix[1]++ }},
 		{"kv hash", cudaflightrecorder.KVPages, nil, func(r *cudaflightrecorder.Reproducer) { r.KVHash = strings.Repeat("d4", 32) }},
 		{"graph key", cudaflightrecorder.KVPages, nil, func(r *cudaflightrecorder.Reproducer) { r.GraphKey++ }},
