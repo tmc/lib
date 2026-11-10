@@ -451,3 +451,37 @@ func BenchmarkClockSessionAdd(b *testing.B) {
 		}
 	}
 }
+
+// TestHostClockSlew150ppm checks a slew beyond the 100 ppm budget, as just
+// after an NTP step (-107 ppm was measured on the GB10). With raw readings
+// the slew is measured at each step and only the device oscillator is
+// budgeted, so every step passes, before and after the first rate fit, and
+// a 40 us violation late in the session is still refused. With the budget
+// alone the same steps fail.
+func TestHostClockSlew150ppm(t *testing.T) {
+	clk := gb10Clock(true)
+	clk.ppm, clk.decayPPM = -150, 0
+	cs := iket.NewClockSession(iket.CalibrationConfig{})
+	us := runSession(t, clk, cs)
+	if m := slices.Max(us[len(us)/2:]); m > 12_000 {
+		t.Fatalf("max uncertainty over the last 31 s %d ns, want <= 12000 ns", m)
+	}
+	cal, _ := cs.At(clk.host(52_500_000_000))
+	err := clk.step(cal, 52_500_000_000, 20_000, -40_000).Validate()
+	if !errors.Is(err, iket.ErrCausalStitchViolation) {
+		t.Fatalf("40 us violation: Validate = %v, want ErrCausalStitchViolation", err)
+	}
+
+	// The same clock without raw readings: one calibration, a step 0.5 s
+	// later. The scale=1 mapping is 75 us ahead; the budget allows 53 us.
+	budget := clk
+	budget.raw = false
+	err = budget.step(budget.calibrate(t, 0), 500_000_000, 20_000, 10_000).Validate()
+	if !errors.Is(err, iket.ErrCausalStitchViolation) || !strings.Contains(err.Error(), "exceeds host step end") {
+		t.Fatalf("budget only: Validate = %v, want ErrCausalStitchViolation exceeding host step end", err)
+	}
+	// With raw readings the same single calibration passes.
+	if err := clk.step(clk.calibrate(t, 0), 500_000_000, 20_000, 10_000).Validate(); err != nil {
+		t.Fatalf("raw, one calibration: Validate: %v", err)
+	}
+}
