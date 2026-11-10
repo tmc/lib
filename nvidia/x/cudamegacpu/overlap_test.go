@@ -8,6 +8,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudamega"
 	"github.com/tmc/lib/nvidia/x/cudamegacpu"
 	"github.com/tmc/lib/nvidia/x/cudataskgraph"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 // crossGraph is the S1 demonstrator, restated from cudamega's golden fixture
@@ -107,11 +108,11 @@ func TestCrossWorkerDependencyMatchesReference(t *testing.T) {
 			if edges == 0 {
 				t.Fatal("no dependency edge: nothing for the wait to be load-bearing about")
 			}
-			got, err := e.Run(p, in, 1, cudamega.AbortNone)
+			got, err := e.Run(p, in, 1, stepdesc.AbortNone)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.Abort != cudamega.AbortNone {
+			if got.Abort != stepdesc.AbortNone {
 				t.Fatalf("run aborted with code %d", got.Abort)
 			}
 			want, err := cudamegacpu.Reference(p, in)
@@ -188,7 +189,7 @@ func TestStartOrderRecordsWhichWorkerStartedWhat(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			const ctas = 4
 			p, e := buildPolicy(t, g, ops, ctas, 32, tc.policy)
-			got, err := e.Run(p, in, 1, cudamega.AbortNone)
+			got, err := e.Run(p, in, 1, stepdesc.AbortNone)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -291,7 +292,7 @@ func TestStartOrderInterleavesUnderCountedPolicy(t *testing.T) {
 	interleaved := 0
 	for n := 0; n < trials; n++ {
 		p, e := buildPolicy(t, cross, crossOps, ctas, 32, cudamega.CountedPolicy)
-		got, err := e.Run(p, in, 1, cudamega.AbortNone)
+		got, err := e.Run(p, in, 1, stepdesc.AbortNone)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -307,7 +308,7 @@ func TestStartOrderInterleavesUnderCountedPolicy(t *testing.T) {
 	chain, chainOps := chainGraph(t)
 	for n := 0; n < trials; n++ {
 		p, e := buildPolicy(t, chain, chainOps, ctas, 32, cudamega.WavePolicy)
-		got, err := e.Run(p, in, 1, cudamega.AbortNone)
+		got, err := e.Run(p, in, 1, stepdesc.AbortNone)
 		if err != nil {
 			t.Fatal(err)
 		}

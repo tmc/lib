@@ -8,6 +8,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudair"
 	"github.com/tmc/lib/nvidia/x/cudamega"
 	"github.com/tmc/lib/nvidia/x/cudaplan"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 func TestCountedWorkerSharesScalarAbortWireValues(t *testing.T) {
@@ -27,7 +28,7 @@ func TestCountedWorkerSharesScalarAbortWireValues(t *testing.T) {
 	}
 	defer p.Close()
 	source := string(p.Steps()[0].Artifact.Bytes())
-	for _, code := range []int{cudamega.AbortBadLaunch, cudamega.AbortSpinExhausted, cudamega.AbortBadCompletion} {
+	for _, code := range []int{stepdesc.AbortBadLaunch, stepdesc.AbortSpinExhausted, stepdesc.AbortBadCompletion} {
 		if !strings.Contains(source, fmt.Sprintf("atom.global.cas.b32 old, [state_ptr], 0, %d", code)) {
 			t.Fatalf("counted worker changed abort wire value %d", code)
 		}

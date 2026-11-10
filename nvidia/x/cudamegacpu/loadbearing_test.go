@@ -7,6 +7,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudamega"
 	"github.com/tmc/lib/nvidia/x/cudataskgraph"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 // TestDependencyWaitIsLoadBearing checks the property the completion word
@@ -55,7 +56,7 @@ func TestDependencyWaitIsLoadBearing(t *testing.T) {
 	for i := range in {
 		in[i] = uint32(i)
 	}
-	if _, err := e.Run(p, in, 1, cudamega.AbortNone); err != nil {
+	if _, err := e.Run(p, in, 1, stepdesc.AbortNone); err != nil {
 		t.Fatal(err)
 	}
 	if n := early.Load(); n != 0 {
@@ -174,11 +175,11 @@ func TestCrossWorkerResultIsLoadBearing(t *testing.T) {
 	for i := range in {
 		in[i] = uint32(i)
 	}
-	got, err := e.Run(p, in, 1, cudamega.AbortNone)
+	got, err := e.Run(p, in, 1, stepdesc.AbortNone)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Abort != cudamega.AbortNone {
+	if got.Abort != stepdesc.AbortNone {
 		t.Fatalf("run aborted with code %d", got.Abort)
 	}
 	want, err := Reference(p, in)

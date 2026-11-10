@@ -71,7 +71,7 @@
 // GPU-visible slots, tagged per step and written with a release store, and
 // reads each step's [Completion] back. A persistent kernel polls for the
 // next step's tag with a bounded wait that checks the abort word and a
-// %globaltimer budget, exiting with [AbortDeadline] or the host's cause
+// %globaltimer budget, exiting with [stepdesc.AbortDeadline] or the host's cause
 // rather than hanging. The loop has run only on the host, in cudamegacpu's
 // StepLoop; no CUDA kernel reads the ring yet.
 //

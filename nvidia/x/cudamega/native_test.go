@@ -14,6 +14,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudamega"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 // megaTarget returns the architecture the program fixture is compiled for.
@@ -60,11 +61,11 @@ func nativeDeviceTarget(t *testing.T) string {
 //
 // Every failure has its own exit status so that a nonzero exit says what went
 // wrong. Status 9 in particular is the abort buffer coming back nonzero: the
-// in-kernel poll bound raises [cudamega.AbortSpinExhausted] there, and a run
+// in-kernel poll bound raises [stepdesc.AbortSpinExhausted] there, and a run
 // that hit the bound must never be read as a run that finished. Statuses 10-12
 // belong to the epoch-2³² launch, which is what makes the 64-bit epoch
 // parameter observable: a 32-bit parameter takes that epoch to zero and the
-// run comes back with [cudamega.AbortBadExtent] as status 11.
+// run comes back with [stepdesc.AbortBadExtent] as status 11.
 func nativeMain(t *testing.T, f programFixture) string {
 	t.Helper()
 	p, err := cudamega.NewProgram(f.graph, f.ops, f.grid, f.target)
@@ -328,7 +329,7 @@ int main() {
   cudaFree(in);cudaFree(sp);cudaFree(order);cudaFree(completed);cudaFree(abort);
   return 0;
 }
-`, f.grid.ThreadsPerCTA, cudamega.AbortSpinExhausted)
+`, f.grid.ThreadsPerCTA, stepdesc.AbortSpinExhausted)
 
 	dir := t.TempDir()
 	cu, exe := filepath.Join(dir, "spincap.cu"), filepath.Join(dir, "spincap")

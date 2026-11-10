@@ -9,6 +9,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudamega"
 	"github.com/tmc/lib/nvidia/x/cudataskgraph"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 type heldEntry struct {
@@ -86,7 +87,7 @@ func TestEntryBeforeAnyPublication(t *testing.T) {
 				t.Fatal(out.err)
 			}
 			if initial != 0 {
-				if out.result.Abort != cudamega.AbortStaleCompletion || state.ticket.Load() != 0 || state.completed[0].Load() != 0 {
+				if out.result.Abort != stepdesc.AbortStaleCompletion || state.ticket.Load() != 0 || state.completed[0].Load() != 0 {
 					t.Fatalf("poison published: %+v", out.result)
 				}
 				for _, x := range out.result.Scratch {
@@ -108,8 +109,8 @@ func TestEntryPreservesHostAbort(t *testing.T) {
 		t.Fatal(err)
 	}
 	e, _ := New(cudamega.Admission{ResidentCTAs: 1, WorkerThreads: 32, SharedBytes: 1})
-	r, err := e.Run(p, []uint32{1}, 1, cudamega.AbortHostRequest)
-	if err != nil || r.Abort != cudamega.AbortHostRequest || r.StartOrder[0] != 0 {
+	r, err := e.Run(p, []uint32{1}, 1, stepdesc.AbortHostRequest)
+	if err != nil || r.Abort != stepdesc.AbortHostRequest || r.StartOrder[0] != 0 {
 		t.Fatalf("host abort: %+v %v", r, err)
 	}
 }
@@ -128,7 +129,7 @@ func TestEntryMissingWorkerIsBounded(t *testing.T) {
 	if err := w.Entry(); err != nil {
 		t.Fatal(err)
 	}
-	if r.abort.Load() != cudamega.AbortSpinExhausted || r.arrivals.Load() != 1 || r.released.Load() != 0 || r.ticket.Load() != 0 || !w.stopped {
+	if r.abort.Load() != stepdesc.AbortSpinExhausted || r.arrivals.Load() != 1 || r.released.Load() != 0 || r.ticket.Load() != 0 || !w.stopped {
 		t.Fatalf("unbounded/accepted missing worker: abort=%d arrivals=%d release=%d", r.abort.Load(), r.arrivals.Load(), r.released.Load())
 	}
 }

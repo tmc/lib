@@ -12,6 +12,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudamega"
 	"github.com/tmc/lib/nvidia/x/cudamegacpu"
 	"github.com/tmc/lib/nvidia/x/cudataskgraph"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 // randomProgram builds a random DAG of 1 to 8 tasks. Each task depends on up
@@ -159,7 +160,7 @@ func TestScheduleMatchesReference(t *testing.T) {
 				if err != nil {
 					t.Fatalf("%s: %v", name, err)
 				}
-				if res.Abort != cudamega.AbortNone {
+				if res.Abort != stepdesc.AbortNone {
 					t.Fatalf("%s: abort %d", name, res.Abort)
 				}
 				if !slices.Equal(res.Scratch, want) {
@@ -301,12 +302,12 @@ func TestScheduleMutants(t *testing.T) {
 		refused string   // substring of RunSchedule's error, or ""
 		wrong   bool     // a run that does not abort writes a wrong scratch
 	}{
-		{"swapped slot", swap, "circular wait", []uint32{cudamega.AbortSpinExhausted}, "", false},
-		{"dropped signal", single(a, 1, cudamega.DescSignal, -1), "2 of its 3 descriptors signal", []uint32{cudamega.AbortSpinExhausted}, "", false},
-		{"wait target plus one", single(b, 0, cudamega.DescWait+1, 4), "above its 3 producers", []uint32{cudamega.AbortSpinExhausted}, "", false},
+		{"swapped slot", swap, "circular wait", []uint32{stepdesc.AbortSpinExhausted}, "", false},
+		{"dropped signal", single(a, 1, cudamega.DescSignal, -1), "2 of its 3 descriptors signal", []uint32{stepdesc.AbortSpinExhausted}, "", false},
+		{"wait target plus one", single(b, 0, cudamega.DescWait+1, 4), "above its 3 producers", []uint32{stepdesc.AbortSpinExhausted}, "", false},
 		// The consumer may start after two of three producer tiles, or see
 		// the third and abort: the run cannot be relied on to notice.
-		{"wait target minus one", single(b, 0, cudamega.DescWait+1, 2), "below its 3 producers", []uint32{0, cudamega.AbortBadCompletion}, "", false},
+		{"wait target minus one", single(b, 0, cudamega.DescWait+1, 2), "below its 3 producers", []uint32{0, stepdesc.AbortBadCompletion}, "", false},
 		// Every counter still reaches its target; tile 2 is never written.
 		{"duplicated tile", single(a, 2, cudamega.DescTile, 0), "tile 0 placed twice", []uint32{0}, "", true},
 		{"two CTAs per SM on one", wide, "schedule has 4 lists, program admits 2", nil, "abort code 2", false},
@@ -359,7 +360,7 @@ func TestScheduleZeroTileQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	input := randomInput(rand.New(rand.NewPCG(5, 6)), 100)
-	if res, err := e.RunSchedule(p, s.Bytes(), input, 1, 0); err != nil || res.Abort != cudamega.AbortNone {
+	if res, err := e.RunSchedule(p, s.Bytes(), input, 1, 0); err != nil || res.Abort != stepdesc.AbortNone {
 		t.Fatalf("unmutated run: %v, abort %d", err, res.Abort)
 	}
 	s.Queues[0].Tiles = 0
@@ -367,8 +368,8 @@ func TestScheduleZeroTileQueue(t *testing.T) {
 		t.Errorf("Verify = %v, want a zero-tile refusal", err)
 	}
 	res, err := e.RunSchedule(p, s.Bytes(), input, 1, 0)
-	if err != nil || res.Abort != cudamega.AbortBadLaunch {
-		t.Errorf("RunSchedule: %v, abort %d, want %d", err, res.Abort, cudamega.AbortBadLaunch)
+	if err != nil || res.Abort != stepdesc.AbortBadLaunch {
+		t.Errorf("RunSchedule: %v, abort %d, want %d", err, res.Abort, stepdesc.AbortBadLaunch)
 	}
 }
 
@@ -396,11 +397,11 @@ func TestScheduleRunRefusals(t *testing.T) {
 		t.Error("image without magic ran")
 	}
 	res, err := e.RunSchedule(p, set(img, word(t, s, 0, 0, cudamega.DescOp), 9), input, 1, 0)
-	if err != nil || res.Abort != cudamega.AbortBadLaunch {
-		t.Errorf("unknown opcode: %v, abort %d, want %d", err, res.Abort, cudamega.AbortBadLaunch)
+	if err != nil || res.Abort != stepdesc.AbortBadLaunch {
+		t.Errorf("unknown opcode: %v, abort %d, want %d", err, res.Abort, stepdesc.AbortBadLaunch)
 	}
-	res, err = e.RunSchedule(p, img, input, 1, cudamega.AbortHostRequest)
-	if err != nil || res.Abort != cudamega.AbortHostRequest || res.StartOrder[0] != 0 {
+	res, err = e.RunSchedule(p, img, input, 1, stepdesc.AbortHostRequest)
+	if err != nil || res.Abort != stepdesc.AbortHostRequest || res.StartOrder[0] != 0 {
 		t.Errorf("host abort: %v, abort %d, %d started", err, res.Abort, res.StartOrder[0])
 	}
 	other, err := cudamegacpu.New(cudamega.Admission{ResidentCTAs: 1, WorkerThreads: 4, SharedBytes: 1})

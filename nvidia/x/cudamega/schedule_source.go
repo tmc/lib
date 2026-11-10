@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudataskgraph"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 //go:embed cudasrc/schedule_worker.cu
@@ -19,15 +20,15 @@ var scheduleWorker string
 // and every [PerSM] schedule of p run on the same compiled worker. What it
 // keeps from [Program.Source]'s worker is the admission contract and the
 // abort codes: it refuses a launch geometry other than p's grid, and a
-// schedule image whose list count differs, with [AbortBadLaunch]; a zero or
-// oversized extent or zero epoch with [AbortBadExtent]; a nonzero
-// completion or queue word at entry with [AbortStaleCompletion]; and it
+// schedule image whose list count differs, with [stepdesc.AbortBadLaunch]; a zero or
+// oversized extent or zero epoch with [stepdesc.AbortBadExtent]; a nonzero
+// completion or queue word at entry with [stepdesc.AbortStaleCompletion]; and it
 // joins every CTA at entry, so a CTA that is not co-resident ends the launch
-// with [AbortSpinExhausted] instead of a hang. Each wait polls at most
+// with [stepdesc.AbortSpinExhausted] instead of a hang. Each wait polls at most
 // Grid.SpinLimit times, and a counter above its target is
-// [AbortBadCompletion]. A descriptor whose words are out of range, or that
+// [stepdesc.AbortBadCompletion]. A descriptor whose words are out of range, or that
 // signals its counter after claiming from a queue of no tiles, is refused on
-// the device with [AbortBadLaunch]; [Schedule.Verify] is the full check and
+// the device with [stepdesc.AbortBadLaunch]; [Schedule.Verify] is the full check and
 // belongs on the host.
 //
 // CTA-scope ordering here is __syncthreads and a block fence, not the
@@ -107,8 +108,8 @@ func (p *Program) ScheduleSource() (string, error) {
 		staleCheck("completed", "task_count")+staleCheck("queue_head", "(unsigned long long)queues"),
 		p.grid.spinLimit())
 	fmt.Fprintf(&b, scheduleWorker,
-		AbortBadLaunch, AbortBadExtent, p.grid.MaxElements, checks, entry,
-		AbortBadCompletion, AbortSpinExhausted)
+		stepdesc.AbortBadLaunch, stepdesc.AbortBadExtent, p.grid.MaxElements, checks, entry,
+		stepdesc.AbortBadCompletion, stepdesc.AbortSpinExhausted)
 	return b.String(), nil
 }
 

@@ -157,7 +157,7 @@ func (in *Instruction) encode(slot []uint32) {
 
 // DecodeInstruction reads the instruction for step s from slot, as the
 // kernel does once it has seen s's tag there. It returns an error, and the
-// kernel exits with [AbortBadInstruction], when the record is not step s's
+// kernel exits with [stepdesc.AbortBadInstruction], when the record is not step s's
 // or is malformed. Rows and Outputs are copies.
 func DecodeInstruction(slot []uint32, s uint64) (Instruction, error) {
 	if len(slot) < InstructionWords {
@@ -258,7 +258,7 @@ var ErrRingFull = errors.New("cudamega: instruction ring full")
 // completed step s-N there, which it learns from the completion slot's tag.
 // So an instruction slot holds the tag of step s or of step s-N and nothing
 // else; a kernel waiting for s that finds any third tag refuses it with
-// [AbortBadInstruction] instead of waiting.
+// [stepdesc.AbortBadInstruction] instead of waiting.
 //
 // Each record is a whole number of 128-byte lines, so a kernel polling one
 // slot's tag shares its line with no other slot, and with no weight or KV

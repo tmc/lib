@@ -13,6 +13,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudakernel"
 	"github.com/tmc/lib/nvidia/x/cudamoe"
 	"github.com/tmc/lib/nvidia/x/cudataskgraph"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 func moeCountedProgram(config MoEWeightConfig, target Target) (*Program, error) {
@@ -108,7 +109,7 @@ func MoECountedWeightSource(config MoEWeightConfig, target Target) (string, erro
   constexpr unsigned intermediate=%d, hidden=%d;
   if (gridDim.x!=2||gridDim.y!=1||gridDim.z!=1||blockDim.x!=32||blockDim.y!=1||blockDim.z!=1) { if(threadIdx.x==0) atomicCAS((unsigned*)abort_code,0u,%du); return; }
   if (n!=intermediate||!epoch||layer<0||layer>=3||layer==1||expert!=0) { if(threadIdx.x==0) atomicCAS((unsigned*)abort_code,0u,%du); return; }
-`, config.Intermediate, config.Hidden, AbortBadLaunch, AbortBadExtent)
+`, config.Intermediate, config.Hidden, stepdesc.AbortBadLaunch, stepdesc.AbortBadExtent)
 	return ordinary + c.defs.String() + entry + c.body.String() + "}\n", nil
 }
 

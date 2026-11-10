@@ -16,6 +16,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudamem"
 	"github.com/tmc/lib/nvidia/x/cudaplan"
 	"github.com/tmc/lib/nvidia/x/cudataskgraph"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 // MegaExecutor runs each maximal run of admissible steps as one launch of a
@@ -345,7 +346,7 @@ func (e *MegaExecutor) run(stream *cuda.Stream, plan *Plan, u megaUnit, bufs map
 	if err := abort.CopyToHost(code[:]); err != nil {
 		return nil, "", fmt.Errorf("cudaagreement: read abort word: %w", err)
 	}
-	if code[0] != cudamega.AbortNone {
+	if code[0] != stepdesc.AbortNone {
 		return nil, "", fmt.Errorf("cudaagreement: persistent worker aborted with code %d", code[0])
 	}
 	ord := make([]uint64, orderWords)

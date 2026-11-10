@@ -8,17 +8,13 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudair"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
-// These wire values match the scalar worker protocol. cudamega imports
-// cudamoe, whose stream completions import cudaplan, so importing cudamega
-// here would create a cycle. An external test checks the shared wire values.
-const (
-	countedSpinLimit          = 1 << 24
-	countedAbortBadLaunch     = 2
-	countedAbortSpinExhausted = 4
-	countedAbortBadCompletion = 5
-)
+// countedSpinLimit matches the scalar worker protocol's default. cudamega
+// imports cudamoe, whose stream completions import cudaplan, so importing
+// cudamega here would create a cycle. An external test checks the value.
+const countedSpinLimit = 1 << 24
 
 // WithCountedMega requests a cooperative FP32 worker with 2..1024 CTAs.
 // Each CTA computes a disjoint stripe of every step, publishes its completion,
@@ -117,7 +113,7 @@ ld.shared.u32 phase, [phase_address];
 setp.ne.u32 pred, phase, 0;
 @pred bra counted_return;
 membar.gl;
-`, step, 4*(step+1), ctas, countedSpinLimit, countedAbortBadCompletion, countedAbortSpinExhausted)
+`, step, 4*(step+1), ctas, countedSpinLimit, stepdesc.AbortBadCompletion, stepdesc.AbortSpinExhausted)
 }
 
 func countedBadLaunch() string {
@@ -128,7 +124,7 @@ setp.ne.u32 pred, thread, 0;
 atom.global.cas.b32 old, [state_ptr], 0, %d;
 counted_return:
 ret;
-`, countedAbortBadLaunch)
+`, stepdesc.AbortBadLaunch)
 }
 
 func countedWorkspace(scratch, names, limit int) (int, int, error) {

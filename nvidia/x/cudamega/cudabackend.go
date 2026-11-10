@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudataskgraph"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 // A cudaSource is the backend that renders the primitives as CUDA C++.
@@ -128,13 +129,13 @@ func (c *cudaSource) Entry() error {
 func staleCheck(words, count string) string {
 	return fmt.Sprintf(`    for (unsigned long long i=blockIdx.x; i<%s; i+=grid_ctas)
       if (atomicAdd(%s+i,0u)!=0) atomicCAS((unsigned*)abort_code,0u,%du);
-`, count, words, AbortStaleCompletion)
+`, count, words, stepdesc.AbortStaleCompletion)
 }
 
 // entryProtocol is the all-worker entry barrier: checks, then one arrival
 // per CTA at the word arrivals names, then a bounded wait for the release.
 // A CTA that is not co-resident never arrives, and the wait ends in
-// AbortSpinExhausted rather than a hang.
+// stepdesc.AbortSpinExhausted rather than a hang.
 func entryProtocol(arrivals, checks string, spinLimit uint64) string {
 	return fmt.Sprintf(`
   // entry protocol begin
@@ -159,7 +160,7 @@ func entryProtocol(arrivals, checks string, spinLimit uint64) string {
   __syncthreads();
   if (entry_abort) return;
   // entry protocol end
-`, arrivals, checks, AbortStaleCompletion, spinLimit, AbortSpinExhausted)
+`, arrivals, checks, stepdesc.AbortStaleCompletion, spinLimit, stepdesc.AbortSpinExhausted)
 }
 
 func (c *cudaSource) BeginSelection() error {
@@ -251,7 +252,7 @@ func (c *cudaSource) Ready(i, dep int, s cudataskgraph.Scope) error {
 	}
 	fmt.Fprintf(b, "        asm volatile(\"ld.acquire.%s.u32 %%0, [%s];\" : \"=r\"(published) : \"l\"(completed) : \"memory\"); // task %d\n", scope, addr, dep)
 	fmt.Fprintf(b, "        if (published < producers_%d) task_ready = 0u;\n", dep)
-	fmt.Fprintf(b, "        if (published > producers_%d) { task_ready = 0u; atomicCAS((unsigned *)abort_code, 0u, %du); }\n", dep, AbortBadCompletion)
+	fmt.Fprintf(b, "        if (published > producers_%d) { task_ready = 0u; atomicCAS((unsigned *)abort_code, 0u, %du); }\n", dep, stepdesc.AbortBadCompletion)
 	return nil
 }
 
@@ -381,7 +382,7 @@ func (c *cudaSource) EndSelection() error {
 	b := &c.body
 	if c.p.needSpin {
 		b.WriteString("\n    ++spins;\n")
-		fmt.Fprintf(b, "    if (spins > spin_limit && threadIdx.x == 0) atomicCAS((unsigned *)abort_code, 0u, %du);\n", AbortSpinExhausted)
+		fmt.Fprintf(b, "    if (spins > spin_limit && threadIdx.x == 0) atomicCAS((unsigned *)abort_code, 0u, %du);\n", stepdesc.AbortSpinExhausted)
 	}
 	b.WriteString("  }\n")
 	return nil

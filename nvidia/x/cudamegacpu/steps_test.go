@@ -68,7 +68,7 @@ func runLoop(t *testing.T, l *StepLoop, limit time.Duration) StepLoopResult {
 		return r.res
 	case <-time.After(limit):
 		// The loop goroutine is left running; the abort word stops it.
-		atomic.StoreUint32(l.Abort, cudamega.AbortHostRequest)
+		atomic.StoreUint32(l.Abort, stepdesc.AbortHostRequest)
 		t.Fatalf("step loop did not exit within %v", limit)
 		return StepLoopResult{}
 	}
@@ -118,7 +118,7 @@ func TestStepLoopRunsPublishedSteps(t *testing.T) {
 				}
 				if err := publish(r, in, &got); err != nil {
 					t.Error(err)
-					atomic.StoreUint32(&abort, cudamega.AbortHostRequest)
+					atomic.StoreUint32(&abort, stepdesc.AbortHostRequest)
 					return
 				}
 			}
@@ -158,11 +158,11 @@ func TestStepLoopNeverPublished(t *testing.T) {
 		l := &StepLoop{Instr: instr, Done: done, Abort: &abort, Base: 7,
 			PollBudgetNs: 1_000_000, Now: clk.Now, Step: echo}
 		res := runLoop(t, l, 5*time.Second)
-		if res.Cause != cudamega.AbortDeadline || res.Steps != 0 || res.Waiting != 7 {
-			t.Fatalf("loop ended %+v, want AbortDeadline (%d) waiting for step 7", res, cudamega.AbortDeadline)
+		if res.Cause != stepdesc.AbortDeadline || res.Steps != 0 || res.Waiting != 7 {
+			t.Fatalf("loop ended %+v, want AbortDeadline (%d) waiting for step 7", res, stepdesc.AbortDeadline)
 		}
-		if abort != cudamega.AbortDeadline {
-			t.Errorf("abort word %d, want %d", abort, cudamega.AbortDeadline)
+		if abort != stepdesc.AbortDeadline {
+			t.Errorf("abort word %d, want %d", abort, stepdesc.AbortDeadline)
 		}
 		// 1 ms at 1 us per read: the start read plus 1001 polls.
 		if clk.reads < 1000 || clk.reads > 1003 {
@@ -178,7 +178,7 @@ func TestStepLoopNeverPublished(t *testing.T) {
 		t0 := time.Now()
 		res := runLoop(t, l, 5*time.Second)
 		elapsed := time.Since(t0)
-		if res.Cause != cudamega.AbortDeadline {
+		if res.Cause != stepdesc.AbortDeadline {
 			t.Fatalf("loop ended %+v, want AbortDeadline", res)
 		}
 		if elapsed < budget || elapsed > budget+time.Second {
@@ -207,11 +207,11 @@ func TestStepLoopAbortMidRun(t *testing.T) {
 				got = append(got, c)
 			}
 		}
-		atomic.StoreUint32(&abort, cudamega.AbortHostRequest)
+		atomic.StoreUint32(&abort, stepdesc.AbortHostRequest)
 	}()
 	res := runLoop(t, l, 5*time.Second)
-	if res.Cause != cudamega.AbortHostRequest || res.Steps != 3 || res.Waiting != 3 {
-		t.Fatalf("loop ended %+v, want AbortHostRequest (%d) after 3 steps, waiting for step 3", res, cudamega.AbortHostRequest)
+	if res.Cause != stepdesc.AbortHostRequest || res.Steps != 3 || res.Waiting != 3 {
+		t.Fatalf("loop ended %+v, want AbortHostRequest (%d) after 3 steps, waiting for step 3", res, stepdesc.AbortHostRequest)
 	}
 }
 
@@ -243,7 +243,7 @@ func TestStepLoopCauses(t *testing.T) {
 				// Slot 0 of a two-slot ring holds step 0 or step -2; step 2 is neither.
 				instr[cudamega.InstrTag] = cudamega.InstructionTag(2)
 			},
-			cause: cudamega.AbortBadInstruction,
+			cause: stepdesc.AbortBadInstruction,
 		},
 		{
 			name: "wrong step id",
@@ -251,7 +251,7 @@ func TestStepLoopCauses(t *testing.T) {
 				r.Publish(instruction(0, 1))
 				instr[cudamega.InstrStepLo] = 2
 			},
-			cause: cudamega.AbortBadInstruction,
+			cause: stepdesc.AbortBadInstruction,
 		},
 		{
 			name: "wrong version",
@@ -259,7 +259,7 @@ func TestStepLoopCauses(t *testing.T) {
 				r.Publish(instruction(0, 1))
 				instr[cudamega.InstrVersion] = 2
 			},
-			cause: cudamega.AbortBadInstruction,
+			cause: stepdesc.AbortBadInstruction,
 		},
 		{
 			name: "output past rows",
@@ -267,15 +267,15 @@ func TestStepLoopCauses(t *testing.T) {
 				r.Publish(instruction(0, 1))
 				instr[cudamega.InstrOutBase] = 1
 			},
-			cause: cudamega.AbortBadInstruction,
+			cause: stepdesc.AbortBadInstruction,
 		},
 		{
 			name: "step cause",
 			write: func(r *cudamega.InstructionRing, _ []uint32) {
 				r.Publish(instruction(0, 1))
 			},
-			step:  func(*cudamega.Instruction, []int32) uint32 { return cudamega.AbortSpinExhausted },
-			cause: cudamega.AbortSpinExhausted,
+			step:  func(*cudamega.Instruction, []int32) uint32 { return stepdesc.AbortSpinExhausted },
+			cause: stepdesc.AbortSpinExhausted,
 			steps: 1,
 		},
 		{
@@ -286,7 +286,7 @@ func TestStepLoopCauses(t *testing.T) {
 				r.Publish(in)
 			},
 			step:  overrun,
-			cause: cudamega.AbortDeadline,
+			cause: stepdesc.AbortDeadline,
 			steps: 1,
 		},
 		{

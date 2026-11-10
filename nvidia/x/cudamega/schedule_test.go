@@ -12,6 +12,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudamega"
 	"github.com/tmc/lib/nvidia/x/cudataskgraph"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 // chainProgram is a -> b -> c plus an independent sink d, on ctas CTAs.
@@ -483,11 +484,11 @@ func TestScheduleSourceContract(t *testing.T) {
 		"gridDim.x != grid_ctas",
 		"schedule[1] != (int)grid_ctas",
 		fmt.Sprintf("constexpr unsigned long long spin_limit = %dull;", cudamega.DefaultSpinLimit),
-		fmt.Sprintf("atomicCAS((unsigned *)abort_code, 0u, %du)", cudamega.AbortBadLaunch),
-		fmt.Sprintf("atomicCAS((unsigned *)abort_code, 0u, %du)", cudamega.AbortBadExtent),
-		fmt.Sprintf("atomicCAS((unsigned *)abort_code, 0u, %du)", cudamega.AbortBadCompletion),
-		fmt.Sprintf("atomicCAS((unsigned *)abort_code, 0u, %du)", cudamega.AbortSpinExhausted),
-		fmt.Sprintf("atomicCAS((unsigned*)abort_code,0u,%du)", cudamega.AbortStaleCompletion),
+		fmt.Sprintf("atomicCAS((unsigned *)abort_code, 0u, %du)", stepdesc.AbortBadLaunch),
+		fmt.Sprintf("atomicCAS((unsigned *)abort_code, 0u, %du)", stepdesc.AbortBadExtent),
+		fmt.Sprintf("atomicCAS((unsigned *)abort_code, 0u, %du)", stepdesc.AbortBadCompletion),
+		fmt.Sprintf("atomicCAS((unsigned *)abort_code, 0u, %du)", stepdesc.AbortSpinExhausted),
+		fmt.Sprintf("atomicCAS((unsigned*)abort_code,0u,%du)", stepdesc.AbortStaleCompletion),
 		"if (atomicAdd(queue_head+i,0u)!=0)",
 		"(signal >= 0 && queue_words[2*queue + 1] == 0)", // a consumed task's empty queue
 		"ld.acquire.sys.u32", // c releases at system scope

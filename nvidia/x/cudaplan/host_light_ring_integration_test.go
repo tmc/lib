@@ -21,6 +21,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudamega"
 	"github.com/tmc/lib/nvidia/x/cudamegacpu"
 	"github.com/tmc/lib/nvidia/x/cudataskgraph"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 const (
@@ -80,7 +81,7 @@ func hostLightRun(tasks []cudataskgraph.Task, ops map[string]cudamega.Operation,
 	if err != nil {
 		return nil, err
 	}
-	if result.Abort != cudamega.AbortNone {
+	if result.Abort != stepdesc.AbortNone {
 		return nil, fmt.Errorf("finite run aborted with code %d", result.Abort)
 	}
 	ref, err := cudamegacpu.Reference(p, input)

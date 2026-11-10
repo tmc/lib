@@ -10,6 +10,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudamega"
 	"github.com/tmc/lib/nvidia/x/cudamegacpu"
 	"github.com/tmc/lib/nvidia/x/cudataskgraph"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 // The demonstrator, restated here.
@@ -122,11 +123,11 @@ func TestCPUBackendMatchesReference(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, e := build(t, tc.graph, tc.ops, tc.ctas, tc.threads)
-			got, err := e.Run(p, in, 1, cudamega.AbortNone)
+			got, err := e.Run(p, in, 1, stepdesc.AbortNone)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.Abort != cudamega.AbortNone {
+			if got.Abort != stepdesc.AbortNone {
 				t.Fatalf("run aborted with code %d", got.Abort)
 			}
 			want, err := cudamegacpu.Reference(p, in)
@@ -153,7 +154,7 @@ func TestReferenceIsSensitiveToDependencyOrder(t *testing.T) {
 	in := input()
 	g, ops := deviceGraph(t)
 	p, e := build(t, g, ops, 2, 32)
-	linked, err := e.Run(p, in, 1, cudamega.AbortNone)
+	linked, err := e.Run(p, in, 1, stepdesc.AbortNone)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +171,7 @@ func TestReferenceIsSensitiveToDependencyOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	q, e2 := build(t, cut, ops, 2, 32)
-	unlinked, err := e2.Run(q, in, 1, cudamega.AbortNone)
+	unlinked, err := e2.Run(q, in, 1, stepdesc.AbortNone)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,16 +204,16 @@ func TestCPUBackendRefusals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = e.Run(p, in, 1, cudamega.AbortNone)
-		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("abort code %d", cudamega.AbortBadLaunch)) {
+		_, err = e.Run(p, in, 1, stepdesc.AbortNone)
+		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("abort code %d", stepdesc.AbortBadLaunch)) {
 			t.Fatalf("ran under a geometry the program was not generated for: %v", err)
 		}
 	})
 
 	t.Run("epoch zero", func(t *testing.T) {
 		p, e := build(t, g, ops, 2, 32)
-		_, err := e.Run(p, in, 0, cudamega.AbortNone)
-		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("abort code %d", cudamega.AbortBadExtent)) {
+		_, err := e.Run(p, in, 0, stepdesc.AbortNone)
+		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("abort code %d", stepdesc.AbortBadExtent)) {
 			t.Fatalf("ran at the unpublished epoch: %v", err)
 		}
 	})
@@ -223,7 +224,7 @@ func TestCPUBackendRefusals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = e.Run(p, in, 1, cudamega.AbortNone)
+		_, err = e.Run(p, in, 1, stepdesc.AbortNone)
 		if err == nil || !strings.Contains(err.Error(), "admits 2 workers, the program's grid is 4") {
 			t.Fatalf("bound a program wider than the backend admits: %v", err)
 		}
@@ -237,12 +238,12 @@ func TestAbortedRunWritesNothing(t *testing.T) {
 	in := input()
 	g, ops := deviceGraph(t)
 	p, e := build(t, g, ops, 2, 32)
-	got, err := e.Run(p, in, 1, cudamega.AbortHostRequest)
+	got, err := e.Run(p, in, 1, stepdesc.AbortHostRequest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Abort != cudamega.AbortHostRequest {
-		t.Fatalf("abort code %d, want %d", got.Abort, cudamega.AbortHostRequest)
+	if got.Abort != stepdesc.AbortHostRequest {
+		t.Fatalf("abort code %d, want %d", got.Abort, stepdesc.AbortHostRequest)
 	}
 	for i, v := range got.Scratch {
 		if v != 0 {
@@ -251,7 +252,7 @@ func TestAbortedRunWritesNothing(t *testing.T) {
 	}
 	// The control: the same program not aborted writes something, so the
 	// check above is not passing because nothing ever writes.
-	live, err := e.Run(p, in, 1, cudamega.AbortNone)
+	live, err := e.Run(p, in, 1, stepdesc.AbortNone)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +292,7 @@ func TestEveryPrimitiveHasTwoImplementations(t *testing.T) {
 	}
 
 	// The performing backend, over the same program.
-	if _, err := e.Run(p, in, 1, cudamega.AbortNone); err != nil {
+	if _, err := e.Run(p, in, 1, stepdesc.AbortNone); err != nil {
 		t.Fatalf("the CPU backend could not perform a primitive: %v", err)
 	}
 
@@ -316,7 +317,7 @@ func TestEveryPrimitiveHasTwoImplementations(t *testing.T) {
 func TestForwardProgressGuaranteeIsDeclared(t *testing.T) {
 	g, ops := deviceGraph(t)
 	p, e := build(t, g, ops, 2, 32)
-	if _, err := e.Run(p, input(), 1, cudamega.AbortNone); err != nil {
+	if _, err := e.Run(p, input(), 1, stepdesc.AbortNone); err != nil {
 		t.Fatal(err)
 	}
 	if got := e.Admission().ResidentCTAs; got != 2 {
@@ -343,7 +344,7 @@ func Example() {
 		fmt.Println(err)
 		return
 	}
-	r, err := e.Run(p, []uint32{1, 2, 3, 4}, 1, cudamega.AbortNone)
+	r, err := e.Run(p, []uint32{1, 2, 3, 4}, 1, stepdesc.AbortNone)
 	if err != nil {
 		fmt.Println(err)
 		return

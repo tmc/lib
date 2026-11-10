@@ -35,7 +35,7 @@ type Grid struct {
 	Policy Policy
 
 	// SpinLimit bounds how many times a CTA polls a dependency's completion
-	// word before giving up with [AbortSpinExhausted]. Zero means
+	// word before giving up with [stepdesc.AbortSpinExhausted]. Zero means
 	// [DefaultSpinLimit].
 	SpinLimit uint64
 }

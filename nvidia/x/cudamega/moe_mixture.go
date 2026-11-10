@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudamoe"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 // MoEOrdinarySource emits the actual ordinary slab expert entry and a
@@ -136,6 +137,6 @@ func (p *Program) moeMixtureSource() (string, error) {
 extern "C" __global__ void moe_mixture_worker(const unsigned char *weights,const float *scales,const float *hidden,const float *routing,unsigned *scratch,unsigned *completed,unsigned long long *start_order,volatile unsigned *abort_code,int layer,unsigned n,unsigned long long epoch) {
   if(gridDim.x!=grid_ctas||gridDim.y!=1||gridDim.z!=1||blockDim.x!=grid_threads||blockDim.y!=1||blockDim.z!=1) { if(threadIdx.x==0) atomicCAS((unsigned*)abort_code,0u,%du); return; }
   if(n!=%du||!epoch||(layer!=0&&layer!=2)) { if(threadIdx.x==0) atomicCAS((unsigned*)abort_code,0u,%du); return; }
-`, AbortBadLaunch, p.grid.MaxElements, AbortBadExtent)
+`, stepdesc.AbortBadLaunch, p.grid.MaxElements, stepdesc.AbortBadExtent)
 	return "#include <stddef.h>\n" + ordinary + c.defs.String() + entry + c.body.String() + "}\n", nil
 }

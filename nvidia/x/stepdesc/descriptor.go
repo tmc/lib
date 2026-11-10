@@ -72,8 +72,8 @@ type Header struct {
 	// GraphKey names the captured graph the step replays. The planner
 	// computes it; the executor checks it against the rows.
 	GraphKey uint64
-	// Abort is 0 to run the step, or a nonzero cause code telling the
-	// executor not to.
+	// Abort is [AbortNone] to run the step, or a nonzero cause code
+	// telling the executor not to.
 	Abort uint32
 	// Flags are the step's settings.
 	Flags Flags

@@ -17,6 +17,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudamoe"
 	"github.com/tmc/lib/nvidia/x/cudaplan"
 	"github.com/tmc/lib/nvidia/x/cudataskgraph"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 // MoEWeightConfig declares one finite FP32 gate/up task over the shared
@@ -111,7 +112,7 @@ func MoEWeightSource(config MoEWeightConfig, target Target) (string, error) {
   constexpr unsigned intermediate=%d, hidden=%d;
   if (gridDim.x!=1||gridDim.y!=1||gridDim.z!=1||blockDim.x!=32||blockDim.y!=1||blockDim.z!=1) { if(threadIdx.x==0) atomicCAS((unsigned*)abort_code,0u,%du); return; }
   if (n!=intermediate||!epoch||layer<0||layer>=3||layer==1||expert<0||expert>=2) { if(threadIdx.x==0) atomicCAS((unsigned*)abort_code,0u,%du); return; }
-`, config.Intermediate, config.Hidden, AbortBadLaunch, AbortBadExtent)
+`, config.Intermediate, config.Hidden, stepdesc.AbortBadLaunch, stepdesc.AbortBadExtent)
 	return decode + c.defs.String() + entry + c.body.String() + "}\n", nil
 }
 

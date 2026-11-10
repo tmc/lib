@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 
 	"github.com/tmc/lib/nvidia/x/cudamega"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 // RunSchedule executes a schedule image of p, the bytes
@@ -37,7 +38,7 @@ func (e *Executor) RunSchedule(p *cudamega.Program, image []byte, input []uint32
 		return Result{}, fmt.Errorf("cudamegacpu: nil program")
 	}
 	if epoch == 0 {
-		return Result{}, fmt.Errorf("cudamegacpu: zero epoch: abort code %d", cudamega.AbortBadExtent)
+		return Result{}, fmt.Errorf("cudamegacpu: zero epoch: abort code %d", stepdesc.AbortBadExtent)
 	}
 	steps := p.Steps()
 	for _, s := range steps {
@@ -60,7 +61,7 @@ func (e *Executor) RunSchedule(p *cudamega.Program, image []byte, input []uint32
 	grid, a := p.Grid(), e.admission
 	if a.ResidentCTAs != grid.CTAs || a.WorkerThreads != grid.ThreadsPerCTA {
 		return Result{}, fmt.Errorf("cudamegacpu: launched %dx%d, generated for %dx%d: abort code %d",
-			a.ResidentCTAs, a.WorkerThreads, grid.CTAs, grid.ThreadsPerCTA, cudamega.AbortBadLaunch)
+			a.ResidentCTAs, a.WorkerThreads, grid.CTAs, grid.ThreadsPerCTA, stepdesc.AbortBadLaunch)
 	}
 	r := &scheduleRun{
 		steps:   steps,
@@ -74,7 +75,7 @@ func (e *Executor) RunSchedule(p *cudamega.Program, image []byte, input []uint32
 		r.spin = cudamega.DefaultSpinLimit
 	}
 	if err := r.decode(image); err != nil {
-		return Result{}, fmt.Errorf("cudamegacpu: %w: abort code %d", err, cudamega.AbortBadLaunch)
+		return Result{}, fmt.Errorf("cudamegacpu: %w: abort code %d", err, stepdesc.AbortBadLaunch)
 	}
 	r.scratch = make([]uint32, inv.ScratchWords)
 	r.completed = make([]atomic.Uint32, len(steps))
@@ -260,17 +261,17 @@ func (r *scheduleRun) worker(cta, tid uint32) error {
 func (r *scheduleRun) entry(cta uint32, c *scheduleCTA) {
 	for i := int(cta); i < len(r.completed); i += int(r.ctas) {
 		if r.completed[i].Load() != 0 {
-			r.abort.CompareAndSwap(0, cudamega.AbortStaleCompletion)
+			r.abort.CompareAndSwap(0, stepdesc.AbortStaleCompletion)
 		}
 	}
 	for i := int(cta); i < len(r.heads); i += int(r.ctas) {
 		if r.heads[i].Load() != 0 {
-			r.abort.CompareAndSwap(0, cudamega.AbortStaleCompletion)
+			r.abort.CompareAndSwap(0, stepdesc.AbortStaleCompletion)
 		}
 	}
 	arrival := r.arrivals.Add(1)
 	if arrival > uint64(r.ctas) {
-		r.abort.CompareAndSwap(0, cudamega.AbortStaleCompletion)
+		r.abort.CompareAndSwap(0, stepdesc.AbortStaleCompletion)
 	}
 	if arrival == uint64(r.ctas) {
 		r.released.Store(1)
@@ -280,7 +281,7 @@ func (r *scheduleRun) entry(cta uint32, c *scheduleCTA) {
 			break
 		}
 		if spins+1 >= r.spin {
-			r.abort.CompareAndSwap(0, cudamega.AbortSpinExhausted)
+			r.abort.CompareAndSwap(0, stepdesc.AbortSpinExhausted)
 			break
 		}
 		runtime.Gosched()
@@ -308,20 +309,20 @@ func (r *scheduleRun) admit(g int, c *scheduleCTA) {
 		bad = true
 	}
 	if bad {
-		r.abort.CompareAndSwap(0, cudamega.AbortBadLaunch)
+		r.abort.CompareAndSwap(0, stepdesc.AbortBadLaunch)
 		stop = true
 	}
 	for k := 0; !stop && k < int(waits); k++ {
 		slot, target := d[cudamega.DescWait+2*k], uint32(d[cudamega.DescWait+2*k+1])
 		if slot < 0 || slot >= tasks {
-			r.abort.CompareAndSwap(0, cudamega.AbortBadLaunch)
+			r.abort.CompareAndSwap(0, stepdesc.AbortBadLaunch)
 			stop = true
 			break
 		}
 		for spins := uint64(0); ; {
 			published := r.completed[slot].Load()
 			if published > target {
-				r.abort.CompareAndSwap(0, cudamega.AbortBadCompletion)
+				r.abort.CompareAndSwap(0, stepdesc.AbortBadCompletion)
 				stop = true
 				break
 			}
@@ -333,7 +334,7 @@ func (r *scheduleRun) admit(g int, c *scheduleCTA) {
 				break
 			}
 			if spins++; spins > r.spin {
-				r.abort.CompareAndSwap(0, cudamega.AbortSpinExhausted)
+				r.abort.CompareAndSwap(0, stepdesc.AbortSpinExhausted)
 				stop = true
 				break
 			}

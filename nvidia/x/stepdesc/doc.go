@@ -9,6 +9,9 @@
 // counts, graph key, abort word and the step's [Flags]. An executor driven
 // by descriptors reads no other per-step state.
 //
+// The Abort constants are the one table of cause codes that abort words
+// carry, on the host, in the planner and in cudamega's persistent kernels.
+//
 // [Descriptor.MarshalBinary] and [Decode] use a little-endian layout with
 // an explicit [Version] and a CRC-32C trailer. Decoding refuses a record
 // that is truncated, oversized, of another version, or fails its checksum;

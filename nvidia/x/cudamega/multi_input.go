@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 // Body describes one element of a task. Inputs reports its operand count.
@@ -135,7 +137,7 @@ func (c *cudaSource) boundChecks() string {
 			if d >= 0 {
 				n = c.p.extentExpression(d)
 			}
-			fmt.Fprintf(&b, "  if ((size_t)(%s) < (size_t)(%s)) { if (threadIdx.x == 0) atomicCAS((unsigned *)abort_code, 0u, %du); return; } // task %q input extent\n", n, c.p.extentExpression(i), AbortBadExtent, s.Task.ID)
+			fmt.Fprintf(&b, "  if ((size_t)(%s) < (size_t)(%s)) { if (threadIdx.x == 0) atomicCAS((unsigned *)abort_code, 0u, %du); return; } // task %q input extent\n", n, c.p.extentExpression(i), stepdesc.AbortBadExtent, s.Task.ID)
 		}
 	}
 	return b.String()

@@ -8,6 +8,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudamega"
 	"github.com/tmc/lib/nvidia/x/cudataskgraph"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 func programGraph(t *testing.T, bytes uint64) cudataskgraph.Graph {
@@ -202,8 +203,8 @@ func TestDependencySpinIsBounded(t *testing.T) {
 		if strings.Contains(joined, "volatile unsigned*)completed") {
 			t.Errorf("selection loop at line %d still reads the completion word through a volatile cast:\n%s", i+1, joined)
 		}
-		if !strings.Contains(joined, fmt.Sprintf("%du", cudamega.AbortSpinExhausted)) {
-			t.Errorf("selection loop at line %d bounds the spin but does not raise cudamega.AbortSpinExhausted:\n%s", i+1, joined)
+		if !strings.Contains(joined, fmt.Sprintf("%du", stepdesc.AbortSpinExhausted)) {
+			t.Errorf("selection loop at line %d bounds the spin but does not raise stepdesc.AbortSpinExhausted:\n%s", i+1, joined)
 		}
 	}
 	if loops != 1 {
@@ -213,13 +214,13 @@ func TestDependencySpinIsBounded(t *testing.T) {
 	// A code the host cannot tell apart from a clean finish is not a
 	// distinguishable status.
 	for name, code := range map[string]int{
-		"cudamega.AbortNone":        cudamega.AbortNone,
-		"cudamega.AbortHostRequest": cudamega.AbortHostRequest,
-		"cudamega.AbortBadLaunch":   cudamega.AbortBadLaunch,
-		"cudamega.AbortBadExtent":   cudamega.AbortBadExtent,
+		"stepdesc.AbortNone":        stepdesc.AbortNone,
+		"stepdesc.AbortHostRequest": stepdesc.AbortHostRequest,
+		"stepdesc.AbortBadLaunch":   stepdesc.AbortBadLaunch,
+		"stepdesc.AbortBadExtent":   stepdesc.AbortBadExtent,
 	} {
-		if code == cudamega.AbortSpinExhausted {
-			t.Errorf("cudamega.AbortSpinExhausted collides with %s (%d)", name, code)
+		if code == stepdesc.AbortSpinExhausted {
+			t.Errorf("stepdesc.AbortSpinExhausted collides with %s (%d)", name, code)
 		}
 	}
 }

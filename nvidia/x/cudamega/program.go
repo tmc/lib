@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudataskgraph"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 // Operation is a finite task. Add and Multiply compute input plus or times
@@ -34,43 +35,6 @@ const (
 
 	// MoECombine routes one or two expert intermediate activations.
 	MoECombine
-)
-
-// Abort codes the generated worker writes to the volatile abort buffer. Zero
-// means no abort; the host distinguishes the causes.
-const (
-	AbortNone        = 0
-	AbortHostRequest = 1 // the host wrote a nonzero code before or during the launch
-	AbortBadLaunch   = 2 // the launch geometry is not the one the source was generated for
-	AbortBadExtent   = 3 // n or epoch is zero, or n exceeds the declared bound
-	// AbortSpinExhausted means a CTA polled a dependency's completion word
-	// more times than the compiled-in bound allows and gave up.
-	//
-	// The bound is in the kernel, not in the harness, because an external
-	// timeout cannot stop a CTA that will not yield: killing the host process
-	// leaves the grid resident. This code is distinguishable from the others
-	// so that a run which hit the bound is never read as a run that
-	// completed.
-	AbortSpinExhausted = 4
-
-	// AbortBadCompletion means a dependency reports more completed CTAs
-	// than its ownership permits. Such a count cannot publish valid output.
-	AbortBadCompletion = 5
-
-	// AbortStaleCompletion means a task's completion slot was nonzero at
-	// worker entry. It is distinct from a count exceeding its owner width.
-	AbortStaleCompletion = 6
-
-	// AbortDeadline means a bounded wait outlived its %globaltimer
-	// budget: a step-instruction poll found no instruction in time, or a
-	// step's own wait passed the budget its instruction carried. Unlike
-	// [AbortSpinExhausted] it is a time in nanoseconds of device clock.
-	AbortDeadline = 7
-
-	// AbortBadInstruction means a published step instruction could not be
-	// run: its slot held another step's tag, or its version, step id or
-	// counts were wrong. See [DecodeInstruction].
-	AbortBadInstruction = 8
 )
 
 // DefaultSpinLimit is the poll-iteration bound a dependency wait uses when
@@ -216,8 +180,8 @@ var ordinaryKernel string
 // synchronization does not carry a barrier nothing arrives at.
 func workerPrologue(barrier, phase bool, maxElements uint32) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, workerEntry, AbortBadLaunch, AbortBadExtent)
-	fmt.Fprintf(&b, "  if (n > %du) {\n    if (threadIdx.x == 0) atomicCAS((unsigned *)abort_code, 0u, %du);\n    return;\n  }\n", maxElements, AbortBadExtent)
+	fmt.Fprintf(&b, workerEntry, stepdesc.AbortBadLaunch, stepdesc.AbortBadExtent)
+	fmt.Fprintf(&b, "  if (n > %du) {\n    if (threadIdx.x == 0) atomicCAS((unsigned *)abort_code, 0u, %du);\n    return;\n  }\n", maxElements, stepdesc.AbortBadExtent)
 	if barrier {
 		b.WriteString(ctaBarrierInit)
 	}

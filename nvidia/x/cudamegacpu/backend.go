@@ -9,6 +9,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudamega"
 	"github.com/tmc/lib/nvidia/x/cudataskgraph"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 // An Executor runs programs on one OS thread per worker thread.
@@ -66,7 +67,7 @@ type Result struct {
 	// arrivals and release state. See [cudamega.StartOrderWords].
 	StartOrder []uint64
 	// Abort is zero for a run that finished, and otherwise one of the
-	// cudamega.Abort constants.
+	// stepdesc.Abort constants.
 	Abort uint32
 }
 
@@ -105,7 +106,7 @@ func (e *Executor) run(p *cudamega.Program, input []uint32, moe *cudamega.MoEInp
 		return Result{}, fmt.Errorf("cudamegacpu: nil program")
 	}
 	if epoch == 0 {
-		return Result{}, fmt.Errorf("cudamegacpu: zero epoch: abort code %d", cudamega.AbortBadExtent)
+		return Result{}, fmt.Errorf("cudamegacpu: zero epoch: abort code %d", stepdesc.AbortBadExtent)
 	}
 	inv, err := p.Invocation(uint64(n))
 	if err != nil {
@@ -140,7 +141,7 @@ func (e *Executor) run(p *cudamega.Program, input []uint32, moe *cudamega.MoEInp
 	}
 	grid := p.Grid()
 	if r.ctas != grid.CTAs || r.threads != grid.ThreadsPerCTA {
-		return Result{}, fmt.Errorf("cudamegacpu: launched %dx%d, generated for %dx%d: abort code %d", r.ctas, r.threads, grid.CTAs, grid.ThreadsPerCTA, cudamega.AbortBadLaunch)
+		return Result{}, fmt.Errorf("cudamegacpu: launched %dx%d, generated for %dx%d: abort code %d", r.ctas, r.threads, grid.CTAs, grid.ThreadsPerCTA, stepdesc.AbortBadLaunch)
 	}
 	r.scratch = make([]uint32, inv.ScratchWords)
 	r.completed = make([]atomic.Uint32, len(steps))
@@ -307,10 +308,10 @@ func (w *worker) Begin(p *cudamega.Program) error {
 	g := p.Grid()
 	if g.CTAs != w.r.ctas || g.ThreadsPerCTA != w.r.threads {
 		return fmt.Errorf("launched %dx%d, generated for %dx%d: abort code %d",
-			w.r.ctas, w.r.threads, g.CTAs, g.ThreadsPerCTA, cudamega.AbortBadLaunch)
+			w.r.ctas, w.r.threads, g.CTAs, g.ThreadsPerCTA, stepdesc.AbortBadLaunch)
 	}
 	if w.r.n == 0 || w.r.epoch == 0 {
-		return fmt.Errorf("extent %d at epoch %d: abort code %d", w.r.n, w.r.epoch, cudamega.AbortBadExtent)
+		return fmt.Errorf("extent %d at epoch %d: abort code %d", w.r.n, w.r.epoch, stepdesc.AbortBadExtent)
 	}
 	return nil
 }
@@ -319,14 +320,14 @@ func (w *worker) Entry() error {
 	if w.tid == 0 {
 		for i := int(w.cta); i < len(w.r.steps); i += int(w.r.ctas) {
 			if w.r.completed[i].Load() != 0 {
-				w.r.abort.CompareAndSwap(0, cudamega.AbortStaleCompletion)
+				w.r.abort.CompareAndSwap(0, stepdesc.AbortStaleCompletion)
 			}
 		}
 		// Go's sequentially consistent operations implement the CUDA
 		// release-arrive/acquire-release chain with a stronger ordering.
 		arrival := w.r.arrivals.Add(1)
 		if arrival > uint64(w.r.ctas) {
-			w.r.abort.CompareAndSwap(0, cudamega.AbortStaleCompletion)
+			w.r.abort.CompareAndSwap(0, stepdesc.AbortStaleCompletion)
 		}
 		if arrival == uint64(w.r.ctas) {
 			w.r.released.Store(1)
@@ -340,7 +341,7 @@ func (w *worker) Entry() error {
 				break
 			}
 			if spins+1 >= limit {
-				w.r.abort.CompareAndSwap(0, cudamega.AbortSpinExhausted)
+				w.r.abort.CompareAndSwap(0, stepdesc.AbortSpinExhausted)
 				break
 			}
 			runtime.Gosched()
@@ -487,7 +488,7 @@ func (w *worker) NextRound() (bool, error) {
 	}
 	w.spins++
 	if w.spins > spinLimit && w.tid == 0 {
-		w.r.abort.CompareAndSwap(0, cudamega.AbortSpinExhausted)
+		w.r.abort.CompareAndSwap(0, stepdesc.AbortSpinExhausted)
 	}
 	// Yielding is a courtesy to a machine with fewer cores than workers, not
 	// the guarantee: the guarantee is that the OS would schedule the producer

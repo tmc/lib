@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/tmc/lib/nvidia/x/cudataskgraph"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 // Admission is the measured worker residency contract supplied by the
@@ -92,7 +93,7 @@ var finiteWorker string
 // at cannot truncate anything observable, so widening one would be a change
 // to the signature and to nothing else.
 func FiniteWorkerSource() string {
-	return fmt.Sprintf(finiteWorker, AbortBadExtent)
+	return fmt.Sprintf(finiteWorker, stepdesc.AbortBadExtent)
 }
 
 // OrdinaryReference is the CPU oracle for the legacy ordinary fallback.

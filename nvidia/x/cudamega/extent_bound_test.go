@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudamega"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 // This runs the emitted entry refusals as ordinary C++, not as GPU qualification.
@@ -43,7 +44,7 @@ int main() {
  abort=99; blockDim.x=128; dag_worker(&input,&scratch,&completed,&order,&abort,5,1); if(abort!=99) return 3;
  return 0;
 }
-`, cudamega.AbortBadExtent, cudamega.AbortBadExtent, cudamega.AbortBadExtent, cudamega.AbortBadExtent, cudamega.AbortBadLaunch)
+`, stepdesc.AbortBadExtent, stepdesc.AbortBadExtent, stepdesc.AbortBadExtent, stepdesc.AbortBadExtent, stepdesc.AbortBadLaunch)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "entry.cc")
 	binary := filepath.Join(dir, "entry")

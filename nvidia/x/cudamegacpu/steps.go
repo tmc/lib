@@ -5,6 +5,7 @@ import (
 	"sync/atomic"
 
 	"github.com/tmc/lib/nvidia/x/cudamega"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 // A StepFunc runs one step's rows and writes one token per output row into
@@ -19,11 +20,11 @@ type StepFunc func(in *cudamega.Instruction, tokens []int32) uint32
 // abort word and the clock on every poll, runs the step, and publishes its
 // completion. Every wait is bounded. A loop that sees a nonzero abort word
 // exits with that word's code; a poll that passes PollBudgetNs, or a step
-// that passes its instruction's budget, exits with [cudamega.AbortDeadline]
+// that passes its instruction's budget, exits with [stepdesc.AbortDeadline]
 // (the kernel bounds each of a step's waits; this model can only time the
 // whole step once it returns);
 // a slot holding a third step's tag, or a malformed record, exits with
-// [cudamega.AbortBadInstruction]. A [cudamega.InstructionStop] instruction
+// [stepdesc.AbortBadInstruction]. A [cudamega.InstructionStop] instruction
 // ends the loop with no cause.
 type StepLoop struct {
 	// Instr and Done are the instruction and completion rings, as
@@ -87,15 +88,15 @@ func (l *StepLoop) Run() (StepLoopResult, error) {
 				break
 			}
 			if tag != prev {
-				return exit(s, s-l.Base, cudamega.AbortBadInstruction)
+				return exit(s, s-l.Base, stepdesc.AbortBadInstruction)
 			}
 			if l.Now()-start > l.PollBudgetNs {
-				return exit(s, s-l.Base, cudamega.AbortDeadline)
+				return exit(s, s-l.Base, stepdesc.AbortDeadline)
 			}
 		}
 		in, err := cudamega.DecodeInstruction(slot, s)
 		if err != nil {
-			return exit(s, s-l.Base, cudamega.AbortBadInstruction)
+			return exit(s, s-l.Base, stepdesc.AbortBadInstruction)
 		}
 		if in.Abort != 0 {
 			return exit(s, s-l.Base, in.Abort)
@@ -111,7 +112,7 @@ func (l *StepLoop) Run() (StepLoopResult, error) {
 		out := tokens[:len(in.Outputs)]
 		cause := l.Step(&in, out)
 		if cause == 0 && l.Now()-start > budget {
-			cause = cudamega.AbortDeadline
+			cause = stepdesc.AbortDeadline
 		}
 		done := l.Done[i*cudamega.CompletionWords : (i+1)*cudamega.CompletionWords]
 		c := cudamega.Completion{StepID: s, Cause: cause}

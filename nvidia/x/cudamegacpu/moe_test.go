@@ -16,6 +16,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudamega"
 	"github.com/tmc/lib/nvidia/x/cudataskgraph"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 func moeFixture(i, h, layer int) cudamega.MoEInput {
@@ -390,8 +391,8 @@ func TestMoEImmutableInputsAndAbort(t *testing.T) {
 	if err != nil || !equalMoE(again.Scratch, want) {
 		t.Fatal("returned result aliases next run")
 	}
-	aborted, err := e.RunMoE(p, binding, 3, cudamega.AbortHostRequest)
-	if err != nil || aborted.Abort != cudamega.AbortHostRequest || aborted.StartOrder[0] != 0 {
+	aborted, err := e.RunMoE(p, binding, 3, stepdesc.AbortHostRequest)
+	if err != nil || aborted.Abort != stepdesc.AbortHostRequest || aborted.StartOrder[0] != 0 {
 		t.Fatalf("preabort executed tasks: %+v %v", aborted, err)
 	}
 }

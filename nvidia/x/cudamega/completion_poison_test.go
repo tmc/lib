@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudamega"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 func TestCompletionCountRefusal(t *testing.T) {
@@ -41,7 +42,7 @@ int main() {
  if(%d!=5) return 2;
  return 0;
 }
-`, cudamega.AbortBadCompletion)
+`, stepdesc.AbortBadCompletion)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "completion.cc")
 	binary := filepath.Join(dir, "completion")
