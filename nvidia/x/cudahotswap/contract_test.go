@@ -452,6 +452,61 @@ func TestCheckContractAlias(t *testing.T) {
 	}
 }
 
+// allocSlice is a buffer that knows its allocation, of 4096 bytes at alloc,
+// and its size when bytes is nonzero, as cudamem.Slice does.
+type allocSlice struct {
+	ptr, alloc driver.DevicePtr
+	bytes      uintptr
+}
+
+func (s allocSlice) Ptr() driver.DevicePtr                  { return s.ptr }
+func (s allocSlice) Allocation() (driver.DevicePtr, uint64) { return s.alloc, 4096 }
+
+// sizedAllocSlice is an allocSlice that also reports its size.
+type sizedAllocSlice struct{ allocSlice }
+
+func (s sizedAllocSlice) Len() int           { return int(s.bytes) }
+func (s sizedAllocSlice) SizeBytes() uintptr { return s.bytes }
+
+// TestCheckContractAliasAllocation checks the alias clause through
+// allocation identity. Before it used cudalaunch.ArgRange, the first three
+// cases passed: two pointers into one allocation with unknown extents, or a
+// raw address inside a sized argument's allocation, were caught only at an
+// identical base address.
+func TestCheckContractAliasAllocation(t *testing.T) {
+	c, err := DeriveContract(vectorPTX, "entry") // reads param 0, writes param 1
+	if err != nil {
+		t.Fatal(err)
+	}
+	sized := func(ptr driver.DevicePtr, bytes uintptr) sizedAllocSlice {
+		return sizedAllocSlice{allocSlice{ptr: ptr, alloc: allocation, bytes: bytes}}
+	}
+	tests := []struct {
+		name    string
+		in, out any
+		ok      bool
+	}{
+		{"unsized views of one allocation", allocSlice{ptr: allocation, alloc: allocation}, allocSlice{ptr: allocation + 512, alloc: allocation}, false},
+		{"raw output inside the input", sized(allocation, 1024), allocation + 512, false},
+		{"uint64 output inside the input", sized(allocation, 1024), uint64(allocation + 512), false},
+		{"uintptr output inside the input", sized(allocation, 1024), uintptr(allocation + 512), false},
+		{"raw input below the output", allocation, sized(allocation+1024, 256), false},
+		{"raw output past the input", sized(allocation, 256), allocation + 1024, true},
+		{"raw output past the allocation", sized(allocation, 4096), allocation + 4096, true},
+		{"unsized views of two allocations", allocSlice{ptr: allocation, alloc: allocation}, allocSlice{ptr: output, alloc: output}, true},
+		{"raw outside any allocation", output, output + 512, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := CheckContract(c, []any{tt.in, tt.out, uint32(256)})
+			var ce *ContractError
+			if tt.ok && err != nil || !tt.ok && (!errors.As(err, &ce) || ce.Kind != "alias" || ce.Param != 1) {
+				t.Fatalf("CheckContract = %v, want ok=%v", err, tt.ok)
+			}
+		})
+	}
+}
+
 func TestContractDeclare(t *testing.T) {
 	c, err := DeriveContract(vectorPTX, "entry")
 	if err != nil {

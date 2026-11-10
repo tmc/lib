@@ -219,9 +219,13 @@ func (c Contract) declare(d Contract) (Contract, error) {
 // packs as a null pointer and passes.
 //
 // Every written parameter's argument must not overlap the argument of any
-// other accessed parameter unless an OverlapClause permits the pair. An
-// argument's extent is its SizeBytes when it has one; for a raw address the
-// extent is unknown, and only an identical base address is caught.
+// other accessed parameter unless an OverlapClause permits the pair.
+// Arguments are placed with [cudalaunch.ArgRange]: an argument's extent is
+// its SizeBytes and its allocation its Allocation, when it has them, and a
+// raw address inside the allocation of another argument is placed in that
+// allocation, running to its end. Arguments in different allocations never
+// overlap. For a raw address in no known allocation the extent is unknown,
+// and only an identical base address is caught.
 func CheckContract(c Contract, args []any) error {
 	for _, cl := range c.Alignment {
 		if cl.Param < 0 || cl.Param >= len(args) || cl.Bytes <= 0 {
@@ -245,6 +249,16 @@ func CheckContract(c Contract, args []any) error {
 			return fmt.Errorf("cudahotswap: %s: overlap clause %d,%d outside %d arguments", c.Kernel, o.A, o.B, len(args))
 		}
 	}
+	var allocs cudalaunch.Allocations
+	for _, arg := range args {
+		if a, ok := arg.(interface {
+			Allocation() (driver.DevicePtr, uint64)
+		}); ok {
+			if base, bytes := a.Allocation(); base != 0 {
+				allocs.Add(base, bytes)
+			}
+		}
+	}
 	for _, w := range c.Access {
 		if !w.Write {
 			continue
@@ -256,18 +270,39 @@ func CheckContract(c Contract, args []any) error {
 			if w.Param < 0 || w.Param >= len(args) || a.Param < 0 || a.Param >= len(args) {
 				return fmt.Errorf("cudahotswap: %s: access clause outside %d arguments", c.Kernel, len(args))
 			}
-			wp, wn, wok := deviceRange(args[w.Param])
-			ap, an, aok := deviceRange(args[a.Param])
-			if !wok || !aok || wp == 0 || ap == 0 {
+			wr, wok := contractRange(&allocs, args[w.Param])
+			ar, aok := contractRange(&allocs, args[a.Param])
+			if !wok || !aok || !mayAlias(wr, ar) {
 				continue
 			}
-			if wp == ap || wn > 0 && an > 0 && wp < ap+driver.DevicePtr(an) && ap < wp+driver.DevicePtr(wn) {
-				return &ContractError{Kernel: c.Kernel, Kind: "alias", Param: w.Param,
-					Reason: fmt.Sprintf("written parameter %d [0x%x,+%d) overlaps parameter %d [0x%x,+%d) with no overlap clause", w.Param, uint64(wp), wn, a.Param, uint64(ap), an)}
-			}
+			return &ContractError{Kernel: c.Kernel, Kind: "alias", Param: w.Param,
+				Reason: fmt.Sprintf("written parameter %d [0x%x,+%d) overlaps parameter %d [0x%x,+%d) with no overlap clause", w.Param, uint64(wr.Ptr), wr.Bytes, a.Param, uint64(ar.Ptr), ar.Bytes)}
 		}
 	}
 	return nil
+}
+
+// contractRange returns the device memory arg refers to, placed in allocs,
+// taking a uint64 or uintptr argument as a raw address.
+func contractRange(allocs *cudalaunch.Allocations, arg any) (cudalaunch.Range, bool) {
+	switch a := arg.(type) {
+	case uint64:
+		arg = driver.DevicePtr(a)
+	case uintptr:
+		arg = driver.DevicePtr(a)
+	}
+	return allocs.ArgRange(arg)
+}
+
+// mayAlias reports whether a and b may share a byte: by Range.Overlaps
+// when both extents are known, and otherwise only when they start at the
+// same address. An argument placed in a known allocation has a known
+// extent.
+func mayAlias(a, b cudalaunch.Range) bool {
+	if a.Bytes != 0 && b.Bytes != 0 {
+		return a.Overlaps(b)
+	}
+	return a.Ptr == b.Ptr
 }
 
 func (c Contract) overlapAllowed(a, b int) bool {
