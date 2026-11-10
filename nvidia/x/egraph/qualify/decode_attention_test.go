@@ -17,7 +17,7 @@ func TestQualifyDecodeAttention(t *testing.T) {
 	a := cudalower.DecodeAttention{Name: "qual_dattn", NumHeads: 32, KVHeads: 8, HeadDim: 64, PageSize: 16}
 	seqlens := []int32{300, 37}
 	cfg := cudalower.CostConfig{Device: "NVIDIA L4"}
-	r, err := QualifyDecodeAttention(t.Context(), a, seqlens, cfg)
+	r, err := QualifyDecodeAttention(t.Context(), a, cudalower.AttentionVariant{}, seqlens, cfg)
 	if errors.Is(err, cudahostemu.ErrNoCompiler) {
 		t.Skip(err)
 	}
@@ -50,7 +50,7 @@ func TestQualifyDecodeAttention(t *testing.T) {
 	if strings.Count(src, wait) != 1 {
 		t.Fatalf("%q not in source once", wait)
 	}
-	mut, err := qualifyDecodeAttention(t.Context(), a, strings.Replace(src, wait, "", 1), seqlens, cfg)
+	mut, err := qualifyDecodeAttention(t.Context(), a, cudalower.AttentionVariant{}, strings.Replace(src, wait, "", 1), seqlens, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,5 +58,38 @@ func TestQualifyDecodeAttention(t *testing.T) {
 		t.Errorf("mutant without the wait passed: %+v", mut)
 	} else {
 		t.Logf("mutant: worst head relative L2 error %.2e", mut.WorstHeadErr)
+	}
+}
+
+// TestQualifyDecodeAttentionVariant qualifies a Gemma-style local layer
+// (window, softcap) with sinks on a kernel compiled with those paths, and
+// checks the span signature names them. A kernel without the sinks path
+// must refuse the same layer before launch.
+func TestQualifyDecodeAttentionVariant(t *testing.T) {
+	a := cudalower.DecodeAttention{Name: "qual_dattn_var", NumHeads: 32, KVHeads: 8, HeadDim: 64, PageSize: 16,
+		Variants: cudalower.AttnWindow | cudalower.AttnSoftcap | cudalower.AttnSinks}
+	av := cudalower.AttentionVariant{Window: 128, Theta: 10000, Softcap: 1.5, Sinks: true}
+	cfg := cudalower.CostConfig{Device: "NVIDIA L4"}
+	r, err := QualifyDecodeAttention(t.Context(), a, av, []int32{300, 37}, cfg)
+	if errors.Is(err, cudahostemu.ErrNoCompiler) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Passed() {
+		t.Fatalf("receipt %+v did not pass", r)
+	}
+	if sig := r.SpanAttributes()["egraph.plan_signature"].(string); !strings.HasSuffix(sig, "/variants=window+softcap+sinks") {
+		t.Errorf("signature %q does not name the variant paths", sig)
+	}
+	// 300 tokens attend 128 keys: the plan is sized for the window.
+	if r.Plan.Splits*r.Plan.Chunk < 128 || r.Plan.Splits*r.Plan.Chunk >= 300 {
+		t.Errorf("plan %+v not sized for a 128-key window", r.Plan)
+	}
+
+	a.Variants = cudalower.AttnWindow | cudalower.AttnSoftcap
+	if _, err := QualifyDecodeAttention(t.Context(), a, av, []int32{300, 37}, cfg); err == nil || !strings.Contains(err.Error(), "needs sinks") {
+		t.Errorf("kernel without sinks: error %v, want a refusal naming sinks", err)
 	}
 }

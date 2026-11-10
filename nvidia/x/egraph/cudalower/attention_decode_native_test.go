@@ -140,7 +140,7 @@ func TestDecodeAttentionNative(t *testing.T) {
 				t.Fatal(err)
 			}
 			c := newDecodeCase(t, a, cell.seqlens, 5)
-			want, err := a.Reference(c.q, c.k, c.v, c.table, c.maxPages, c.seqlens)
+			want, err := c.reference()
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -41,6 +41,25 @@ type DecodeAttention struct {
 	HeadDim  int     // 64 or 128
 	PageSize int     // tokens per cache block
 	Scale    float32 // softmax scale; zero means 1/sqrt(HeadDim)
+
+	// Variants are the variant paths compiled in. With any, the kernel
+	// takes an eg_attn_variant after chunk, whose values pick each path's
+	// behavior per launch: a zero window or softcap or a null sinks pointer
+	// turns that path off. See [DecodeAttention.CheckVariant].
+	Variants AttentionFeatures
+}
+
+// decodeAttnVariants are the variant paths DecodeAttention implements.
+const decodeAttnVariants = AttnWindow | AttnSoftcap | AttnSinks
+
+// CheckVariant reports whether a launch of a can serve a layer of variant
+// v, naming each feature v needs that a was not compiled with.
+func (a DecodeAttention) CheckVariant(v AttentionVariant) error {
+	a, err := a.norm()
+	if err != nil {
+		return err
+	}
+	return checkAttentionVariant("decode attention "+a.Name, a.Variants, v, a.HeadDim)
 }
 
 func (a DecodeAttention) norm() (DecodeAttention, error) {
@@ -55,6 +74,9 @@ func (a DecodeAttention) norm() (DecodeAttention, error) {
 	}
 	if a.PageSize < 1 {
 		return a, fmt.Errorf("decode attention %s: page size %d", a.Name, a.PageSize)
+	}
+	if bad := a.Variants &^ decodeAttnVariants; bad != 0 {
+		return a, fmt.Errorf("decode attention %s: variant paths %s not implemented", a.Name, bad)
 	}
 	if a.Scale == 0 {
 		a.Scale = float32(1 / math.Sqrt(float64(a.HeadDim)))
@@ -113,7 +135,30 @@ func (a DecodeAttention) CUDA() (string, error) {
 		return "", err
 	}
 	g := a.NumHeads / a.KVHeads
+	param, lo, logit := "", "0", "acc"
+	sink := func(indent, scale string) string { return "" }
 	var b strings.Builder
+	if a.Variants != 0 {
+		b.WriteString(AttentionVariantCDecl)
+		param = "    const eg_attn_variant av,\n"
+	}
+	if a.Variants&AttnWindow != 0 {
+		lo = "av.window > 0 ? max(0, len - av.window) : 0"
+	}
+	if a.Variants&AttnSoftcap != 0 {
+		// Logits are in log2 units; so is the cap.
+		logit = "av.softcap > 0 ? av.softcap * 1.4426950408889634f * tanhf(acc / (av.softcap * 1.4426950408889634f)) : acc"
+	}
+	if a.Variants&AttnSinks != 0 {
+		// The head's sink logit joins the denominator.
+		sink = func(indent, scale string) string {
+			return indent + "if (av.sinks) {\n" +
+				indent + "    const float sl = av.sinks[kvh * G + h] * 1.4426950408889634f, nm = fmaxf(mx, sl), cr = exp2f(mx - nm);\n" +
+				indent + "    sum = sum * cr + exp2f(sl - nm);\n" +
+				indent + "    " + scale + "\n" +
+				indent + "}\n"
+		}
+	}
 	fmt.Fprintf(&b, `// %[1]s: paged BF16 decode attention, %[2]d query heads over %[3]d KV heads of %[4]d, split-KV.
 __global__ void __launch_bounds__(128) %[1]s(
     const uint16_t* __restrict__ q,
@@ -123,16 +168,17 @@ __global__ void __launch_bounds__(128) %[1]s(
     int max_pages,
     const int32_t* __restrict__ seqlens,
     int chunk,
-    uint16_t* __restrict__ out,
+%[10]s    uint16_t* __restrict__ out,
     unsigned char* __restrict__ ws) {
     constexpr int HQ = %[2]d, HKV = %[3]d, G = %[5]d, D = %[4]d, PAGE = %[6]d;
     constexpr int DC = D / 8, KL = 128 / DC, BK = %[7]d;
     constexpr float SCALE_LOG2 = %[8]v * 1.4426950408889634f;
     const int split = blockIdx.x, kvh = blockIdx.y, b = blockIdx.z;
     const int tid = threadIdx.x, c = tid %% DC, kl = tid / DC;
-    const int len = seqlens[b], nsplit = (len + chunk - 1) / chunk;
+    // Keys lo .. len-1, chunk per split.
+    const int len = seqlens[b], lo = %[11]s, nsplit = (len - lo + chunk - 1) / chunk;
     if (split >= nsplit) return;
-    const int k0 = split * chunk, k1 = min(len, k0 + chunk), nsteps = (k1 - k0 + BK - 1) / BK;
+    const int k0 = lo + split * chunk, k1 = min(len, k0 + chunk), nsteps = (k1 - k0 + BK - 1) / BK;
     alignas(16) __shared__ unsigned char smem[%[9]d];
     __shared__ int last;
     uint16_t* const sk = reinterpret_cast<uint16_t*>(smem);
@@ -195,7 +241,7 @@ __global__ void __launch_bounds__(128) %[1]s(
                 for (int e = 0; e < 8; ++e) acc += qf[h][e] * kf[e];
 #pragma unroll
                 for (int x = 1; x < DC; x <<= 1) acc += __shfl_xor_sync(0xffffffffu, acc, x);
-                s[h] = acc;
+                s[h] = %[12]s;
             }
             if (key >= k1) continue;
             const eg_u32x4 vw = *reinterpret_cast<const eg_u32x4*>(&sv[(stage * BK + r) * D + c * 8]);
@@ -239,7 +285,7 @@ __global__ void __launch_bounds__(128) %[1]s(
             acc += w * red_o[(k * G + h) * D + d];
         }
         if (nsplit == 1) {
-            out[((size_t)b * HQ + kvh * G + h) * D + d] = eg_pack_bf16x2(acc / sum, 0.0f) & 0xffffu;
+%[13]s            out[((size_t)b * HQ + kvh * G + h) * D + d] = eg_pack_bf16x2(acc / sum, 0.0f) & 0xffffu;
         } else {
             float* const p = all + ((size_t)split * G + h) * (2 + D);
             p[2 + d] = acc;
@@ -271,10 +317,11 @@ __global__ void __launch_bounds__(128) %[1]s(
             acc.x += w * v.x;
             acc.y += w * v.y;
         }
-        *reinterpret_cast<uint32_t*>(out + ((size_t)b * HQ + kvh * G + h) * D + d) = eg_pack_bf16x2(acc.x / sum, acc.y / sum);
+%[14]s        *reinterpret_cast<uint32_t*>(out + ((size_t)b * HQ + kvh * G + h) * D + d) = eg_pack_bf16x2(acc.x / sum, acc.y / sum);
     }
 }
-`, a.Name, a.NumHeads, a.KVHeads, a.HeadDim, g, a.PageSize, a.stepKeys(), a.Scale, a.ringBytes())
+`, a.Name, a.NumHeads, a.KVHeads, a.HeadDim, g, a.PageSize, a.stepKeys(), a.Scale, a.ringBytes(),
+		param, lo, logit, sink("            ", "acc *= cr;"), sink("        ", "acc.x *= cr, acc.y *= cr;"))
 	return b.String(), nil
 }
 
@@ -283,19 +330,24 @@ __global__ void __launch_bounds__(128) %[1]s(
 //	void Name_launch(int batch, int splits, <kernel params...>, cudaStream_t stream)
 //
 // which launches splits·KVHeads·batch blocks; chunk·splits must cover the
-// longest request. The grid depends only on batch and splits, so a launch
+// longest request's attended keys (all of them, or Window for a windowed
+// layer). The grid depends only on batch and splits, so a launch
 // can be captured in a CUDA graph and replayed for shorter lengths.
 func (a DecodeAttention) Launcher() (string, error) {
 	a, err := a.norm()
 	if err != nil {
 		return "", err
 	}
+	param, arg := "", ""
+	if a.Variants != 0 {
+		param, arg = " eg_attn_variant av,", " av,"
+	}
 	return fmt.Sprintf(`inline void %[1]s_launch(int batch, int splits, const uint16_t* q, const uint16_t* k_cache, const uint16_t* v_cache,
-    const int32_t* block_table, int max_pages, const int32_t* seqlens, int chunk, uint16_t* out, unsigned char* ws, cudaStream_t stream) {
+    const int32_t* block_table, int max_pages, const int32_t* seqlens, int chunk,%[3]s uint16_t* out, unsigned char* ws, cudaStream_t stream) {
     const dim3 grid(splits, %[2]d, batch), block(128);
-    if (batch > 0 && splits > 0) EG_LAUNCH(%[1]s, grid, block, 0, stream, q, k_cache, v_cache, block_table, max_pages, seqlens, chunk, out, ws);
+    if (batch > 0 && splits > 0) EG_LAUNCH(%[1]s, grid, block, 0, stream, q, k_cache, v_cache, block_table, max_pages, seqlens, chunk,%[4]s out, ws);
 }
-`, a.Name, a.KVHeads), nil
+`, a.Name, a.KVHeads, param, arg), nil
 }
 
 // Source returns [Prelude], the kernel and its launcher.
@@ -313,15 +365,22 @@ func (a DecodeAttention) Source() (string, error) {
 
 // Reference computes the attention output [batch, NumHeads, HeadDim] in
 // float64 from q, k and v in the kernel's layouts, with blockTable holding
-// maxPages entries per request.
-func (a DecodeAttention) Reference(q, k, v []float32, blockTable []int32, maxPages int, seqlens []int32) ([]float64, error) {
+// maxPages entries per request, for a layer of variant av. sinks holds a
+// logit per query head when av has Sinks.
+func (a DecodeAttention) Reference(q, k, v []float32, blockTable []int32, maxPages int, seqlens []int32, av AttentionVariant, sinks []float32) ([]float64, error) {
 	a, err := a.norm()
 	if err != nil {
 		return nil, err
 	}
+	if err := av.Validate(a.HeadDim); err != nil {
+		return nil, fmt.Errorf("decode attention %s: %w", a.Name, err)
+	}
 	d, hq, hkv := a.HeadDim, a.NumHeads, a.KVHeads
 	if len(q) != len(seqlens)*hq*d || len(blockTable) != len(seqlens)*maxPages {
 		return nil, fmt.Errorf("decode attention %s: %d query values and %d table entries for %d requests", a.Name, len(q), len(blockTable), len(seqlens))
+	}
+	if av.Sinks && len(sinks) != hq {
+		return nil, fmt.Errorf("decode attention %s: %d sinks for %d query heads", a.Name, len(sinks), hq)
 	}
 	out := make([]float64, len(q))
 	for b, n := range seqlens {
@@ -332,28 +391,20 @@ func (a DecodeAttention) Reference(q, k, v []float32, blockTable []int32, maxPag
 		for h := range hq {
 			kvh := h / (hq / hkv)
 			qv := q[(b*hq+h)*d:][:d]
-			s := make([]float64, n)
-			mx := math.Inf(-1)
-			for t := range s {
+			score := func(t int) float64 {
 				kv := k[(slot(t)*hkv+kvh)*d:][:d]
+				var s float64
 				for j := range d {
-					s[t] += float64(qv[j]) * float64(kv[j])
+					s += float64(qv[j]) * float64(kv[j])
 				}
-				s[t] *= float64(a.Scale)
-				mx = max(mx, s[t])
+				return s * float64(a.Scale)
 			}
-			var sum float64
-			for t := range s {
-				s[t] = math.Exp(s[t] - mx)
-				sum += s[t]
+			value := func(t, j int) float64 { return float64(v[(slot(t)*hkv+kvh)*d+j]) }
+			var sink float64
+			if av.Sinks {
+				sink = float64(sinks[h])
 			}
-			for j := range d {
-				var o float64
-				for t := range s {
-					o += s[t] * float64(v[(slot(t)*hkv+kvh)*d+j])
-				}
-				out[(b*hq+h)*d+j] = o / sum
-			}
+			av.attend(int(n)-1, score, value, sink, out[(b*hq+h)*d:][:d])
 		}
 	}
 	return out, nil
@@ -369,11 +420,18 @@ type DecodePlan struct {
 	Blocks      int     // blocks with keys to attend
 	Slots       int     // resident blocks the model assumes
 	PredictedNs float64 // modeled, not measured
+
+	Variants AttentionFeatures // the kernel's variant paths
 }
 
-// Signature returns the plan's name for kernel name.
+// Signature returns the plan's name for kernel name: its split, and its
+// variant paths when it has any.
 func (p DecodePlan) Signature(name string) string {
-	return fmt.Sprintf("%s/splits=%d/chunk=%d", name, p.Splits, p.Chunk)
+	s := fmt.Sprintf("%s/splits=%d/chunk=%d", name, p.Splits, p.Chunk)
+	if p.Variants != 0 {
+		s += "/variants=" + p.Variants.String()
+	}
+	return s
 }
 
 // decodeCombineNs is the modeled cost of a split request's merge beyond
@@ -386,6 +444,8 @@ const decodeCombineNs = 1500
 
 // Plan picks the split for one decode step over requests of seqlens
 // tokens on cfg's device, and returns it with its modeled device time.
+// For a windowed layer, pass each request's attended keys,
+// min(length, window).
 //
 // The model streams every request's K and V once at the device's memory
 // bandwidth shared evenly by its resident blocks, so a block of chunk keys
@@ -440,7 +500,7 @@ func (a DecodeAttention) plan(seqlens []int32, cfg CostConfig, combineNs float64
 	prev := 0
 	for s := 1; s <= (maxLen+bk-1)/bk; s++ {
 		chunk := ((maxLen+s-1)/s + bk - 1) / bk * bk
-		p := DecodePlan{Splits: (maxLen + chunk - 1) / chunk, Chunk: chunk, Slots: slots}
+		p := DecodePlan{Splits: (maxLen + chunk - 1) / chunk, Chunk: chunk, Slots: slots, Variants: a.Variants}
 		if p.Splits == prev {
 			continue
 		}

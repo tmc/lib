@@ -50,6 +50,25 @@ type PrefillAttention struct {
 	MaxPages int     // entries in page_table
 	Scale    float32 // softmax scale; zero means 1/sqrt(HeadDim)
 	Batched  bool    // a chunk per request in one launch
+
+	// Variants are the variant paths compiled in. With any, the kernel
+	// takes an eg_attn_variant before out, whose values pick each path's
+	// behavior per launch: a zero window or softcap or a null sinks pointer
+	// turns that path off. See [PrefillAttention.CheckVariant].
+	Variants AttentionFeatures
+}
+
+// prefillAttnVariants are the variant paths PrefillAttention implements.
+const prefillAttnVariants = AttnWindow | AttnSoftcap | AttnSinks
+
+// CheckVariant reports whether a launch of a can serve a layer of variant
+// v, naming each feature v needs that a was not compiled with.
+func (a PrefillAttention) CheckVariant(v AttentionVariant) error {
+	a, err := a.norm()
+	if err != nil {
+		return err
+	}
+	return checkAttentionVariant("prefill attention "+a.Name, a.Variants, v, a.HeadDim)
 }
 
 // prefillAttnRows is the query rows each PrefillAttention block serves, and
@@ -68,6 +87,9 @@ func (a PrefillAttention) norm() (PrefillAttention, error) {
 	}
 	if a.PageSize < 1 || a.MaxPages < 1 {
 		return a, fmt.Errorf("prefill attention %s: page size %d, %d pages", a.Name, a.PageSize, a.MaxPages)
+	}
+	if bad := a.Variants &^ prefillAttnVariants; bad != 0 {
+		return a, fmt.Errorf("prefill attention %s: variant paths %s not implemented", a.Name, bad)
 	}
 	if a.Scale == 0 {
 		a.Scale = float32(1 / math.Sqrt(float64(a.HeadDim)))
@@ -117,7 +139,32 @@ func (a PrefillAttention) CUDA() (string, error) {
     page_table += (size_t)blockIdx.z * %d;
 `, a.MaxPages)
 	}
+	kvStart, mask, logit, sink := "0", "key <= (hi ? pos1 : pos0)", "s[nt][i] * SCALE_LOG2", ""
 	var b strings.Builder
+	if a.Variants != 0 {
+		b.WriteString(AttentionVariantCDecl)
+		params = strings.Replace(params, "    uint16_t* __restrict__ out) {", "    const eg_attn_variant av,\n    uint16_t* __restrict__ out) {", 1)
+	}
+	if a.Variants&AttnWindow != 0 {
+		// Skip whole tiles before the first row's window.
+		kvStart = "av.window > 0 ? max(0, start + r0 - av.window + 1) / BKV * BKV : 0"
+		mask = "key <= (hi ? pos1 : pos0) && (av.window <= 0 || key > (hi ? pos1 : pos0) - av.window)"
+	}
+	if a.Variants&AttnSoftcap != 0 {
+		// Logits are in log2 units; so is the cap.
+		logit = "(av.softcap > 0 ? av.softcap * 1.4426950408889634f * tanhf(s[nt][i] * SCALE_LOG2 / (av.softcap * 1.4426950408889634f)) : s[nt][i] * SCALE_LOG2)"
+	}
+	if a.Variants&AttnSinks != 0 {
+		// The head's sink logit joins each row's denominator.
+		sink = `    if (av.sinks) {
+        const float sl = av.sinks[h] * 1.4426950408889634f;
+        const float n0 = fmaxf(m0, sl), n1 = fmaxf(m1, sl), c0 = exp2f(m0 - n0), c1 = exp2f(m1 - n1);
+        l0 = l0 * c0 + exp2f(sl - n0), l1 = l1 * c1 + exp2f(sl - n1);
+#pragma unroll
+        for (int nt = 0; nt < NTD; ++nt) o[nt][0] *= c0, o[nt][1] *= c0, o[nt][2] *= c1, o[nt][3] *= c1;
+    }
+`
+	}
 	fmt.Fprintf(&b, `// %[1]s: causal prefill attention, %[2]d query heads over %[3]d KV heads of %[4]d, mma.sync.
 __global__ void __launch_bounds__(128) %[1]s(
 %[7]s
@@ -153,7 +200,7 @@ __global__ void __launch_bounds__(128) %[1]s(
     const float NEG_INF = -__uint_as_float(0x7f800000u);
     float m0 = NEG_INF, m1 = NEG_INF, l0 = 0.0f, l1 = 0.0f;
     float o[NTD][4] = {};
-    for (int kv0 = 0; kv0 < kv_end; kv0 += BKV) {
+    for (int kv0 = %[9]s; kv0 < kv_end; kv0 += BKV) {
         __syncthreads();
         for (int i = tid; i < BKV * DC; i += 128) {
             const int r = i / DC, c = i %% DC;
@@ -186,7 +233,7 @@ __global__ void __launch_bounds__(128) %[1]s(
             for (int i = 0; i < 4; ++i) {
                 const int key = kv0 + nt * 8 + 2 * t + (i & 1);
                 const bool hi = i >= 2;
-                const float v = key <= (hi ? pos1 : pos0) ? s[nt][i] * SCALE_LOG2 : NEG_INF;
+                const float v = %[10]s ? %[11]s : NEG_INF;
                 s[nt][i] = v;
                 if (hi) mx1 = fmaxf(mx1, v); else mx0 = fmaxf(mx0, v);
             }
@@ -233,7 +280,7 @@ __global__ void __launch_bounds__(128) %[1]s(
         l0 += __shfl_xor_sync(0xffffffffu, l0, x);
         l1 += __shfl_xor_sync(0xffffffffu, l1, x);
     }
-    const float i0 = l0 > 0.0f ? 1.0f / l0 : 0.0f, i1 = l1 > 0.0f ? 1.0f / l1 : 0.0f;
+%[12]s    const float i0 = l0 > 0.0f ? 1.0f / l0 : 0.0f, i1 = l1 > 0.0f ? 1.0f / l1 : 0.0f;
     const int row0 = r0 + warp * 16 + g, row1 = row0 + 8;
 #pragma unroll
     for (int nt = 0; nt < NTD; ++nt) {
@@ -242,6 +289,6 @@ __global__ void __launch_bounds__(128) %[1]s(
         if (row1 < n) *reinterpret_cast<uint32_t*>(out + ((size_t)row1 * HQ + h) * D + d) = eg_pack_bf16x2(o[nt][2] * i1, o[nt][3] * i1);
     }
 }
-`, a.Name, a.NumHeads, a.KVHeads, a.HeadDim, a.PageSize, a.Scale, params, prologue)
+`, a.Name, a.NumHeads, a.KVHeads, a.HeadDim, a.PageSize, a.Scale, params, prologue, kvStart, mask, logit, sink)
 	return b.String(), nil
 }

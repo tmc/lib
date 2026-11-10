@@ -20,6 +20,8 @@ type decodeCase struct {
 	q, k, v  []float32
 	table    []int32
 	maxPages int
+	av       AttentionVariant
+	sinks    []float32 // a logit per query head when av has Sinks
 }
 
 func newDecodeCase(t *testing.T, a DecodeAttention, seqlens []int32, seed uint64) decodeCase {
@@ -82,6 +84,10 @@ func newDecodeCase(t *testing.T, a DecodeAttention, seqlens []int32, seed uint64
 	return c
 }
 
+func (c decodeCase) reference() ([]float64, error) {
+	return c.a.Reference(c.q, c.k, c.v, c.table, c.maxPages, c.seqlens, c.av, c.sinks)
+}
+
 // run launches src (c.a's kernel and launcher, or a mutant of them)
 // launches times with plan p and returns the output and the workspace.
 func (c decodeCase) run(t *testing.T, src string, p DecodePlan, launches int) ([]float64, []byte) {
@@ -89,8 +95,12 @@ func (c decodeCase) run(t *testing.T, src string, p DecodePlan, launches int) ([
 	batch := len(c.seqlens)
 	ws := poison(c.a.WorkspaceBytes(batch, p.Splits))
 	clear(ws[:c.a.counterBytes(batch)])
-	one := fmt.Sprintf("%s_launch(%d, %d, q, k_cache, v_cache, block_table, %d, seqlens, %d, out, ws, nullptr)",
-		c.a.Name, batch, p.Splits, c.maxPages, p.Chunk)
+	av := ""
+	if c.a.Variants != 0 {
+		av = " " + c.av.CInit("sinks") + ","
+	}
+	one := fmt.Sprintf("%s_launch(%d, %d, q, k_cache, v_cache, block_table, %d, seqlens, %d,%s out, ws, nullptr)",
+		c.a.Name, batch, p.Splits, c.maxPages, p.Chunk, av)
 	launch := one
 	for range launches - 1 {
 		launch += ";\n    " + one
@@ -101,6 +111,7 @@ func (c decodeCase) run(t *testing.T, src string, p DecodePlan, launches int) ([
 		emuBuf{"v_cache", "uint16_t", toBF16Buf(c.v)},
 		emuBuf{"block_table", "int32_t", i32Bytes(c.table)},
 		emuBuf{"seqlens", "int32_t", i32Bytes(c.seqlens)},
+		emuBuf{"sinks", "float", f32Bytes(append(c.sinks[:len(c.sinks):len(c.sinks)], 0))},
 		emuBuf{"out", "uint16_t", poison(2 * len(c.q))},
 		emuBuf{"ws", "unsigned char", ws})
 	return decode(BF16, res["out"]), res["ws"]
@@ -154,7 +165,7 @@ func TestDecodeAttentionEmulated(t *testing.T) {
 			}
 			src = strings.TrimPrefix(src, Prelude)
 			c := newDecodeCase(t, a, tt.seqlens, 7)
-			want, err := a.Reference(c.q, c.k, c.v, c.table, c.maxPages, c.seqlens)
+			want, err := c.reference()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -196,7 +207,7 @@ func TestDecodeAttentionMutants(t *testing.T) {
 	src = strings.TrimPrefix(src, Prelude)
 	seqlens := []int32{300, 37, 129, 1}
 	c := newDecodeCase(t, a, seqlens, 11)
-	want, err := a.Reference(c.q, c.k, c.v, c.table, c.maxPages, c.seqlens)
+	want, err := c.reference()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -343,5 +354,90 @@ func TestDecodeAttentionErrors(t *testing.T) {
 	}
 	if _, err := ok.Plan([]int32{4, 0}, CostConfig{Device: "NVIDIA L4"}); err == nil {
 		t.Error("plan of an empty request: no error")
+	}
+}
+
+// TestDecodeAttentionVariants runs the decode kernel compiled with every
+// variant path on the emulator against the float64 reference, for each
+// variant alone and together, split and unsplit, with lengths inside and
+// past the window. Each case also launches with the variant's value
+// wrong, as the lane's mutants state it (window + 1, softcap dropped,
+// sinks dropped), and that launch must fail the same gate.
+func TestDecodeAttentionVariants(t *testing.T) {
+	parallelTest(t)
+	all := AttnWindow | AttnSoftcap | AttnSinks
+	tests := []struct {
+		name    string
+		v       AttentionVariant
+		chunk   int // keys per split; 0 means one split
+		mutant  func(AttentionVariant) AttentionVariant
+		seqlens []int32
+	}{
+		{"off", AttentionVariant{}, 64, nil, []int32{300, 37, 1}},
+		{"window", AttentionVariant{Window: 100}, 0, func(v AttentionVariant) AttentionVariant { v.Window++; return v }, []int32{300, 37, 101}},
+		{"window_splits", AttentionVariant{Window: 200}, 64, func(v AttentionVariant) AttentionVariant { v.Window++; return v }, []int32{300, 37, 201}},
+		{"softcap", AttentionVariant{Softcap: 1.5}, 64, func(v AttentionVariant) AttentionVariant { v.Softcap = 0; return v }, []int32{300, 37, 1}},
+		{"sinks", AttentionVariant{Sinks: true}, 64, func(v AttentionVariant) AttentionVariant { v.Sinks = false; return v }, []int32{300, 37, 1}},
+		{"sinks_one_split", AttentionVariant{Sinks: true}, 0, func(v AttentionVariant) AttentionVariant { v.Sinks = false; return v }, []int32{30, 7, 1}},
+		{"all", AttentionVariant{Window: 150, Softcap: 1.5, Sinks: true}, 64, func(v AttentionVariant) AttentionVariant { v.Window++; return v }, []int32{300, 37, 151}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			parallelTest(t)
+			a := DecodeAttention{Name: "dattn_var_" + tt.name, NumHeads: 32, KVHeads: 8, HeadDim: 64, PageSize: 16, Variants: all}
+			if err := a.CheckVariant(tt.v); err != nil {
+				t.Fatal(err)
+			}
+			src, err := a.Source()
+			if err != nil {
+				t.Fatal(err)
+			}
+			src = strings.TrimPrefix(src, Prelude)
+			c := newDecodeCase(t, a, tt.seqlens, 13)
+			c.av = tt.v
+			if tt.v.Sinks {
+				// Sink logits near the scores' scale, so they move the output.
+				c.sinks = make([]float32, a.NumHeads)
+				for h := range c.sinks {
+					c.sinks[h] = float32(h%5) - 1
+				}
+			}
+			want, err := c.reference()
+			if err != nil {
+				t.Fatal(err)
+			}
+			maxKeys := 0
+			for _, n := range tt.seqlens {
+				n := int(n)
+				if tt.v.Window > 0 {
+					n = min(n, tt.v.Window)
+				}
+				maxKeys = max(maxKeys, n)
+			}
+			p := DecodePlan{Splits: 1, Chunk: maxKeys}
+			if tt.chunk > 0 {
+				p = DecodePlan{Splits: (maxKeys + tt.chunk - 1) / tt.chunk, Chunk: tt.chunk}
+			}
+			got, _ := c.run(t, src, p, 1)
+			if e := worstHeadErr(got, want, a.HeadDim); !(e <= decodeTol) {
+				t.Errorf("worst head relative L2 error %.2e, want <= %.0e", e, decodeTol)
+			}
+			if tt.mutant == nil {
+				return
+			}
+			m := c
+			m.av = tt.mutant(tt.v)
+			if m.av.Window > 0 && tt.chunk > 0 {
+				p.Splits = (maxKeys + 1 + tt.chunk - 1) / tt.chunk
+			} else if m.av.Window > 0 {
+				p.Chunk++
+			}
+			got, _ = m.run(t, src, p, 1)
+			if e := worstHeadErr(got, want, a.HeadDim); e <= decodeTol {
+				t.Errorf("mutant %+v survived: worst head relative L2 error %.2e", m.av, e)
+			} else {
+				t.Logf("mutant %+v killed: %.2e", m.av, e)
+			}
+		})
 	}
 }

@@ -20,6 +20,8 @@ type prefillCase struct {
 	starts, ns []int
 	q, k, v    []float32
 	table      []int32
+	av         AttentionVariant
+	sinks      []float32 // a logit per query head when av has Sinks
 }
 
 func newPrefillCase(t *testing.T, a PrefillAttention, start, n int) prefillCase {
@@ -99,6 +101,10 @@ func (c prefillCase) run(t *testing.T, src string) []float64 {
 		launch = fmt.Sprintf("eg_emu_launch(dim3(%d, %d, %d), dim3(%d), 0, %s, q, k_cache, v_cache, page_table, %d, %d, out)",
 			grid[0], grid[1], grid[2], block[0], c.a.Name, c.starts[0], c.ns[0])
 	}
+	if c.a.Variants != 0 {
+		launch = strings.Replace(launch, ", out)", ", "+c.av.CInit("sinks")+", out)", 1)
+		bufs = append(bufs, emuBuf{"sinks", "float", f32Bytes(append(c.sinks[:len(c.sinks):len(c.sinks)], 0))})
+	}
 	bufs = append(bufs, emuBuf{"out", "uint16_t", poison(2 * len(c.q))})
 	res := runEmu(t, src, launch, bufs...)
 	got := bytesU16(res["out"])
@@ -109,7 +115,7 @@ func (c prefillCase) run(t *testing.T, src string) []float64 {
 	return out
 }
 
-// reference returns the causal attention output in float64.
+// reference returns the causal attention output in float64 under c.av.
 func (c prefillCase) reference() []float64 {
 	a := c.a
 	d, hq, hkv := a.HeadDim, a.NumHeads, a.KVHeads
@@ -118,32 +124,23 @@ func (c prefillCase) reference() []float64 {
 	row0 := 0
 	for b, n := range c.ns {
 		for i := range n {
-			pos := c.starts[b] + i
 			for h := range hq {
 				kvh := h / (hq / hkv)
 				qv := c.q[((row0+i)*hq+h)*d:][:d]
-				s := make([]float64, pos+1)
-				mx := math.Inf(-1)
-				for p := range s {
+				score := func(p int) float64 {
 					kv := c.k[(c.slot(b, p)*hkv+kvh)*d:][:d]
+					var s float64
 					for j := range d {
-						s[p] += float64(qv[j]) * float64(kv[j])
+						s += float64(qv[j]) * float64(kv[j])
 					}
-					s[p] *= scale
-					mx = max(mx, s[p])
+					return s * scale
 				}
-				var sum float64
-				for p := range s {
-					s[p] = math.Exp(s[p] - mx)
-					sum += s[p]
+				value := func(p, j int) float64 { return float64(c.v[(c.slot(b, p)*hkv+kvh)*d+j]) }
+				var sink float64
+				if c.av.Sinks {
+					sink = float64(c.sinks[h])
 				}
-				for j := range d {
-					var o float64
-					for p := range s {
-						o += s[p] / sum * float64(c.v[(c.slot(b, p)*hkv+kvh)*d+j])
-					}
-					out[((row0+i)*hq+h)*d+j] = o
-				}
+				c.av.attend(c.starts[b]+i, score, value, sink, out[((row0+i)*hq+h)*d:][:d])
 			}
 		}
 		row0 += n
@@ -297,6 +294,70 @@ func TestPrefillAttentionBatched(t *testing.T) {
 				t.Errorf("mutant survived: max |out - reference| = %g", e)
 			} else {
 				t.Logf("mutant killed: max |out - reference| = %g", e)
+			}
+		})
+	}
+}
+
+// TestPrefillAttentionVariants runs the prefill kernel compiled with every
+// variant path on the emulator against the float64 reference, for each
+// variant alone and together, unbatched and batched, with windows that
+// end inside a tile and before the chunk. Each case also launches with
+// the variant's value wrong (window + 1, softcap dropped, sinks dropped),
+// and that launch must fail the same gate.
+func TestPrefillAttentionVariants(t *testing.T) {
+	parallelTest(t)
+	all := AttnWindow | AttnSoftcap | AttnSinks
+	window1 := func(v AttentionVariant) AttentionVariant { v.Window++; return v }
+	tests := []struct {
+		name       string
+		batched    bool
+		starts, ns []int
+		v          AttentionVariant
+		mutant     func(AttentionVariant) AttentionVariant
+	}{
+		{"off", false, []int{100}, []int{77}, AttentionVariant{}, nil},
+		// Rows at 100 .. 176 with 40 keys each: the window starts mid-tile
+		// and skips the first tile for later blocks.
+		{"window", false, []int{100}, []int{77}, AttentionVariant{Window: 40}, window1},
+		{"window_wider_than_context", false, []int{5}, []int{70}, AttentionVariant{Window: 500}, nil},
+		{"softcap", false, []int{100}, []int{77}, AttentionVariant{Softcap: 1.5}, func(v AttentionVariant) AttentionVariant { v.Softcap = 0; return v }},
+		{"sinks", false, []int{100}, []int{77}, AttentionVariant{Sinks: true}, func(v AttentionVariant) AttentionVariant { v.Sinks = false; return v }},
+		{"all_batched", true, []int{50, 0, 100}, []int{77, 1, 33}, AttentionVariant{Window: 70, Softcap: 1.5, Sinks: true}, window1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			parallelTest(t)
+			a := PrefillAttention{Name: "pfa_var_" + tt.name, NumHeads: 32, KVHeads: 8, HeadDim: 64, PageSize: 16, MaxPages: 12,
+				Batched: tt.batched, Variants: all}
+			if err := a.CheckVariant(tt.v); err != nil {
+				t.Fatal(err)
+			}
+			src, err := a.CUDA()
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := newPrefillBatch(t, a, tt.starts, tt.ns)
+			c.av = tt.v
+			if tt.v.Sinks {
+				c.sinks = make([]float32, a.NumHeads)
+				for h := range c.sinks {
+					c.sinks[h] = float32(h%5) - 1
+				}
+			}
+			want := c.reference()
+			if e := maxAbsErr(c.run(t, src), want); !(e <= prefillTol) {
+				t.Errorf("max |out - reference| = %g, want <= %g", e, prefillTol)
+			}
+			if tt.mutant == nil {
+				return
+			}
+			m := c
+			m.av = tt.mutant(tt.v)
+			if e := maxAbsErr(m.run(t, src), want); e <= prefillTol {
+				t.Errorf("mutant %+v survived: max |out - reference| = %g", m.av, e)
+			} else {
+				t.Logf("mutant %+v killed: %g", m.av, e)
 			}
 		})
 	}

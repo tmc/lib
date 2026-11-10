@@ -25,8 +25,9 @@ const DecodeAttentionTolerance = 4e-3
 // with that split is from a float64 reference.
 type DecodeAttentionReceipt struct {
 	Name      string
+	Variant   cudalower.AttentionVariant
 	Plan      cudalower.DecodePlan
-	Signature string // Plan.Signature(Name)
+	Signature string // Plan.Signature(Name), with the kernel's variant paths
 
 	// WorstHeadErr is the largest relative L2 error of one (request,
 	// query head) output row against [cudalower.DecodeAttention.Reference],
@@ -52,29 +53,41 @@ func (r DecodeAttentionReceipt) SpanAttributes() map[string]any {
 	}
 }
 
-// QualifyDecodeAttention plans a decode step of a over requests of seqlens
-// tokens on cfg's device, runs the kernel with the plan's split on
+// QualifyDecodeAttention plans a decode step of a for a layer of variant av
+// over requests of seqlens tokens on cfg's device, runs the kernel with the
+// plan's split on
 // [cudahostemu] over random BF16 inputs, and compares it with the float64
-// reference. An error means the plan or the emulation failed, not that the
-// output was wrong; see [DecodeAttentionReceipt.Passed].
+// reference. An error means a cannot serve av
+// ([cudalower.DecodeAttention.CheckVariant]) or the plan or the emulation
+// failed, not that the output was wrong; see [DecodeAttentionReceipt.Passed].
 //
 // It does not run [cudahostemu.CheckHazards]: the kernel reads shared
 // memory through plain pointers, which the hazard checker does not see.
 // The emulator's cp.async model, which lands a copy's data only at the
 // issuing thread's wait, makes a missing barrier show in the output
 // instead.
-func QualifyDecodeAttention(ctx context.Context, a cudalower.DecodeAttention, seqlens []int32, cfg cudalower.CostConfig) (*DecodeAttentionReceipt, error) {
+func QualifyDecodeAttention(ctx context.Context, a cudalower.DecodeAttention, av cudalower.AttentionVariant, seqlens []int32, cfg cudalower.CostConfig) (*DecodeAttentionReceipt, error) {
+	if err := a.CheckVariant(av); err != nil {
+		return nil, fmt.Errorf("qualify: %w", err)
+	}
 	src, err := a.Source()
 	if err != nil {
 		return nil, err
 	}
-	return qualifyDecodeAttention(ctx, a, src, seqlens, cfg)
+	return qualifyDecodeAttention(ctx, a, av, src, seqlens, cfg)
 }
 
 // qualifyDecodeAttention is QualifyDecodeAttention on src, a's source
 // (with [cudalower.Prelude] and launcher) or a mutant of it.
-func qualifyDecodeAttention(ctx context.Context, a cudalower.DecodeAttention, src string, seqlens []int32, cfg cudalower.CostConfig) (*DecodeAttentionReceipt, error) {
-	p, err := a.Plan(seqlens, cfg)
+func qualifyDecodeAttention(ctx context.Context, a cudalower.DecodeAttention, av cudalower.AttentionVariant, src string, seqlens []int32, cfg cudalower.CostConfig) (*DecodeAttentionReceipt, error) {
+	keys := make([]int32, len(seqlens))
+	for i, n := range seqlens {
+		keys[i] = n
+		if av.Window > 0 {
+			keys[i] = min(n, int32(av.Window))
+		}
+	}
+	p, err := a.Plan(keys, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("qualify decode attention: %w", err)
 	}
@@ -101,13 +114,21 @@ func qualifyDecodeAttention(ctx context.Context, a cudalower.DecodeAttention, sr
 	q := rnd(batch * a.NumHeads * a.HeadDim)
 	kv := batch * maxPages * a.PageSize * a.KVHeads * a.HeadDim
 	k, v := rnd(kv), rnd(kv)
-	want, err := a.Reference(q, k, v, table, maxPages, seqlens)
+	var sinks []float32
+	if av.Sinks {
+		sinks = rnd(a.NumHeads)
+	}
+	want, err := a.Reference(q, k, v, table, maxPages, seqlens, av, sinks)
 	if err != nil {
 		return nil, fmt.Errorf("qualify decode attention: %w", err)
 	}
 	ws := cudahostemu.Poison(a.WorkspaceBytes(batch, p.Splits))
 	clear(ws[:4*batch*a.KVHeads])
 
+	variantArg := ""
+	if a.Variants != 0 {
+		variantArg = " " + av.CInit("sinks") + ","
+	}
 	dir, err := os.MkdirTemp("", "qualify-decode-attn-*")
 	if err != nil {
 		return nil, fmt.Errorf("qualify decode attention: %w", err)
@@ -115,14 +136,15 @@ func qualifyDecodeAttention(ctx context.Context, a cudalower.DecodeAttention, sr
 	defer os.RemoveAll(dir)
 	res, err := cudahostemu.Run(ctx, dir, cudahostemu.Program{
 		Source: src,
-		Launch: fmt.Sprintf("%s_launch(%d, %d, q, k_cache, v_cache, block_table, %d, seqlens, %d, out, ws, nullptr)",
-			a.Name, batch, p.Splits, maxPages, p.Chunk),
+		Launch: fmt.Sprintf("%s_launch(%d, %d, q, k_cache, v_cache, block_table, %d, seqlens, %d,%s out, ws, nullptr)",
+			a.Name, batch, p.Splits, maxPages, p.Chunk, variantArg),
 		Buffers: []cudahostemu.Buffer{
 			{Name: "q", CType: "uint16_t", Data: bf16Bytes(q)},
 			{Name: "k_cache", CType: "uint16_t", Data: bf16Bytes(k)},
 			{Name: "v_cache", CType: "uint16_t", Data: bf16Bytes(v)},
 			{Name: "block_table", CType: "int32_t", Data: int32Bytes(table)},
 			{Name: "seqlens", CType: "int32_t", Data: int32Bytes(seqlens)},
+			{Name: "sinks", CType: "float", Data: f32Bytes(append(sinks, 0))},
 			{Name: "out", CType: "uint16_t", Data: cudahostemu.Poison(2 * len(q))},
 			{Name: "ws", CType: "unsigned char", Data: ws},
 		},
@@ -151,6 +173,7 @@ func qualifyDecodeAttention(ctx context.Context, a cudalower.DecodeAttention, sr
 	}
 	return &DecodeAttentionReceipt{
 		Name:         a.Name,
+		Variant:      av,
 		Plan:         p,
 		Signature:    p.Signature(a.Name),
 		WorstHeadErr: worst,
@@ -169,6 +192,14 @@ func int32Bytes(v []int32) []byte {
 	b := make([]byte, 4*len(v))
 	for i, x := range v {
 		binary.LittleEndian.PutUint32(b[4*i:], uint32(x))
+	}
+	return b
+}
+
+func f32Bytes(v []float32) []byte {
+	b := make([]byte, 4*len(v))
+	for i, f := range v {
+		binary.LittleEndian.PutUint32(b[4*i:], math.Float32bits(f))
 	}
 	return b
 }
