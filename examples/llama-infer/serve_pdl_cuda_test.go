@@ -9,7 +9,9 @@ import (
 	"math"
 	"os"
 	"slices"
+	"sort"
 	"testing"
+	"time"
 
 	"github.com/tmc/lib/examples/internal/servesettings"
 	"github.com/tmc/lib/nvidia/x/cuda"
@@ -241,4 +243,108 @@ func serveCompareRuns(a, b []serveStepResult) error {
 		}
 	}
 	return nil
+}
+
+// TestServePDLDecodeABBA times captured decode steps of a default step (A)
+// and a PDL step (B) in interleaved ABBA pairs at 1, 4 and 16 rows with 300
+// tokens of context, and an A/A control between two default steps. Each arm
+// is the median wall time of 50 steps; it reports the per-arm medians, the
+// pair differences' median and the sign counts. It asserts nothing; run it
+// with LLAMA_SERVE_TIMING=1 on an sm_90 or later device.
+func TestServePDLDecodeABBA(t *testing.T) {
+	path := os.Getenv("LLAMA_MODEL_PATH")
+	if path == "" || os.Getenv("LLAMA_SERVE_TIMING") == "" {
+		t.Skip("LLAMA_MODEL_PATH or LLAMA_SERVE_TIMING is empty")
+	}
+	cfg := Llama3_2_1BConfig(path)
+	cfg.Precision = "bf16"
+	cfg.MaxSeqLen = 2048
+	eng, err := GetOrCompileEngine(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if major, minor, err := eng.dev.ComputeCapability(); err != nil || major < 9 {
+		t.Skipf("programmatic dependent launch needs compute capability 9.0; device is %d.%d (%v)", major, minor, err)
+	}
+	const slots, ctxLen, perArm, pairs = 16, 300, 50, 20
+	ctx := context.Background()
+	step := func(pdl bool) *serveStep {
+		m, err := servesettings.New(servesettings.Options{Bootstrap: map[string]any{
+			"serve.weight_dtype": "bf16", "serve.cublaslt_autotune": false, "serve.pdl": pdl, "serve.max_active": slots,
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := newServeStepWithSettings(eng.dev, eng.memory, eng.weights, eng.mCfg, slots, m.Snapshot())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.close() })
+		prompt := make([]serveRow, ctxLen)
+		for slot := range slots {
+			for i := range prompt {
+				prompt[i] = serveRow{token: int32(1000 + i), slot: slot, pos: i}
+			}
+			if _, err := s.run(ctx, prompt, []int{ctxLen - 1}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return s
+	}
+	a, a2, b := step(false), step(false), step(true)
+	arm := func(s *serveStep, rows []serveRow, outs []int) time.Duration {
+		ds := make([]time.Duration, perArm)
+		for i := range ds {
+			start := time.Now()
+			if _, err := s.run(ctx, rows, outs); err != nil {
+				t.Fatal(err)
+			}
+			ds[i] = time.Since(start)
+		}
+		return serveMedian(ds)
+	}
+	for _, c := range []int{1, 4, 16} {
+		rows := make([]serveRow, c)
+		outs := make([]int, c)
+		for i := range rows {
+			rows[i] = serveRow{token: 1234, slot: i, pos: ctxLen}
+			outs[i] = i
+		}
+		for _, s := range []*serveStep{a, a2, b} {
+			arm(s, rows, outs) // capture and warm
+		}
+		for _, cmp := range []struct {
+			name string
+			x, y *serveStep
+		}{{"A/A", a, a2}, {"A/B pdl", a, b}} {
+			var xs, ys, diffs []time.Duration
+			faster, slower := 0, 0
+			for p := range pairs {
+				var dx, dy time.Duration
+				if p%2 == 0 {
+					dx = arm(cmp.x, rows, outs)
+					dy = arm(cmp.y, rows, outs)
+				} else {
+					dy = arm(cmp.y, rows, outs)
+					dx = arm(cmp.x, rows, outs)
+				}
+				xs, ys, diffs = append(xs, dx), append(ys, dy), append(diffs, dx-dy)
+				switch {
+				case dy < dx:
+					faster++
+				case dy > dx:
+					slower++
+				}
+			}
+			t.Logf("decode %d rows %s: first %v/step, second %v/step, median pair difference %v, second faster in %d of %d pairs, slower in %d",
+				c, cmp.name, serveMedian(xs), serveMedian(ys), serveMedian(diffs), faster, pairs, slower)
+		}
+	}
+	t.Logf("pdl step: %d programmatic launches submitted, edges per graph %v", b.pdlLaunches.Value(), b.pdlEdges)
+}
+
+func serveMedian(ds []time.Duration) time.Duration {
+	ds = slices.Clone(ds)
+	sort.Slice(ds, func(i, j int) bool { return ds[i] < ds[j] })
+	return ds[len(ds)/2]
 }
