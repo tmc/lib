@@ -226,12 +226,13 @@ func readDigest(path, want string) ([]byte, error) {
 	return data, nil
 }
 
-// labelTokens returns the strings that would reveal a label: each cause
-// and knob name, in its hyphen, underscore and space spellings.
-func labelTokens(l *Labels) []string {
+// Tokens returns the strings that would reveal names: each name in lower
+// case, in its hyphen, underscore and space spellings, dropping spellings
+// shorter than four bytes, which match by chance.
+func Tokens(names ...string) []string {
 	seen := make(map[string]bool)
 	var toks []string
-	add := func(s string) {
+	for _, s := range names {
 		s = strings.ToLower(s)
 		for _, t := range []string{s, strings.ReplaceAll(s, "-", "_"), strings.ReplaceAll(s, "-", " ")} {
 			if len(t) >= 4 && !seen[t] {
@@ -240,11 +241,17 @@ func labelTokens(l *Labels) []string {
 			}
 		}
 	}
-	for _, c := range l.Cases {
-		add(c.Cause)
-		add(c.Knob)
-	}
 	return toks
+}
+
+// labelTokens returns the strings that would reveal a label: the Tokens of
+// each cause and knob name.
+func labelTokens(l *Labels) []string {
+	var names []string
+	for _, c := range l.Cases {
+		names = append(names, c.Cause, c.Knob)
+	}
+	return Tokens(names...)
 }
 
 // A Leak is a label token found inside an analyzed artifact.
@@ -259,7 +266,14 @@ type Leak struct {
 // label, would let advise or an analyst read the answer. Reports are not
 // checked; their prose is advise output, and rule ids are not label tokens.
 func CheckBlind(l *Labels, artifacts map[string][]byte) []Leak {
-	toks := labelTokens(l)
+	return CheckTokens(labelTokens(l), artifacts)
+}
+
+// CheckTokens reports every token that occurs, ignoring case, in the named
+// artifacts after any gzip layers are removed. Tokens should be lower case,
+// as Tokens returns them. An artifact that cannot be inflated is reported
+// as a leak, since it could not be searched.
+func CheckTokens(tokens []string, artifacts map[string][]byte) []Leak {
 	var leaks []Leak
 	for _, name := range sortedKeys(artifacts) {
 		data, err := inflate(artifacts[name])
@@ -268,7 +282,7 @@ func CheckBlind(l *Labels, artifacts map[string][]byte) []Leak {
 			continue
 		}
 		low := bytes.ToLower(data)
-		for _, t := range toks {
+		for _, t := range tokens {
 			if bytes.Contains(low, []byte(t)) {
 				leaks = append(leaks, Leak{name, t})
 			}

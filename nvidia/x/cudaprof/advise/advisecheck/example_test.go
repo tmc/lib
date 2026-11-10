@@ -44,6 +44,18 @@ func ExampleCheckBlind() {
 	// [{leaky.pprof bank_conflict}]
 }
 
+func ExampleCheckTokens() {
+	toks := advisecheck.Tokens("l2-neighbour", "abc")
+	fmt.Println(toks)
+	leaks := advisecheck.CheckTokens(toks, map[string][]byte{
+		"steps.jsonl": []byte(`{"step":7,"tag":"L2 neighbour"}`),
+	})
+	fmt.Println(leaks)
+	// Output:
+	// [l2-neighbour l2_neighbour l2 neighbour]
+	// [{steps.jsonl l2 neighbour}]
+}
+
 func ExampleScorecard_RecallAllCauses() {
 	rules, err := advisecheck.Rules()
 	if err != nil {
