@@ -219,14 +219,14 @@ func TestServeMegakernelDecodeParityAndZeroMemset(t *testing.T) {
 	defer cleanup()
 
 	t.Setenv("LLAMA_SERVE_MEGAKERNEL", "0")
-	baseStep, err := newTestServeStep(t, dev, tracker, w, cfg, 8)
+	baseStep, err := newTestServeStep(t, dev, tracker, w, cfg, serveMegaMaxRows)
 	if err != nil {
 		t.Fatalf("newTestServeStep(baseline): %v", err)
 	}
 	defer baseStep.close()
 
 	t.Setenv("LLAMA_SERVE_MEGAKERNEL", "1")
-	megaStep, err := newTestServeStep(t, dev, tracker, w, cfg, 8)
+	megaStep, err := newTestServeStep(t, dev, tracker, w, cfg, serveMegaMaxRows)
 	if err != nil {
 		t.Fatalf("newTestServeStep(megakernel): %v", err)
 	}
@@ -246,7 +246,7 @@ func TestServeMegakernelDecodeParityAndZeroMemset(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	for _, m := range []int{1, 2, 4} {
+	for _, m := range []int{1, 2, 4, 5, 8, 16} {
 		for stepIdx := 0; stepIdx < 4; stepIdx++ {
 			rows := make([]serveRow, m)
 			outputs := make([]int, m)
@@ -281,7 +281,7 @@ func TestServeMegakernelDecodeParityAndZeroMemset(t *testing.T) {
 	}
 	epoch := hostEpoch[0] >> 32
 	if epoch == 0 {
-		t.Fatalf("megakernel readyEpoch upper 32 bits = 0 after 12 multi-layer decode steps, want > 0")
+		t.Fatalf("megakernel readyEpoch upper 32 bits = 0 after 24 multi-layer decode steps, want > 0")
 	}
 }
 

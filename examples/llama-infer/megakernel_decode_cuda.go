@@ -18,7 +18,6 @@ import (
 )
 
 const (
-	serveMegaMaxRows      = 4
 	serveMegaThreads      = 256
 	serveMegaMinCTAsPerSM = 3
 	serveMegaProfSlots    = 11
@@ -48,7 +47,7 @@ const (
 )
 
 // serveMegakernel holds the compiled persistent cooperative decode megakernel
-// and device-resident staging buffers for M <= 4 decode steps in serveStep.
+// and device-resident staging buffers for M <= serveMegaMaxRows decode steps in serveStep.
 type serveMegakernel struct {
 	mod        *cuda.Module
 	fn         *cuda.Kernel

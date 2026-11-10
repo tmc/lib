@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -162,5 +163,118 @@ func TestServeMegakernelHostEmuHealthy(t *testing.T) {
 		if v := binary.LittleEndian.Uint16(got.normX[i:]); v == 0xffff {
 			t.Fatalf("final norm element %d never written", i/2)
 		}
+	}
+}
+
+// serveMegaEmuRowsLaunch runs one launch of m rows and then each row alone,
+// on one CTA, over a two-layer toy model with varied weights and a KV
+// cache already holding earlier positions. Rows are independent, so the
+// m-row launch must write every row's final norm exactly as the one-row
+// launches do.
+const serveMegaEmuRowsLaunch = `
+    const int H = 64, INTER = 128, QH = 2, KVH = 1, HD = 32, LAYERS = 2, MAXSEQ = 8, SLOTS = 16, VOCAB = 32;
+    const int QKV = (QH + 2 * KVH) * HD, M = %d;
+    auto bf = [](size_t n, float scale, unsigned seed) {
+        std::vector<unsigned short> v(n);
+        for (size_t i = 0; i < n; ++i) {
+            float f = scale * std::sin(0.37f * (float)i + (float)seed);
+            unsigned u; std::memcpy(&u, &f, 4);
+            v[i] = (unsigned short)((u + 0x7fffu + ((u >> 16) & 1u)) >> 16);
+        }
+        return v;
+    };
+    auto embed = bf((size_t)VOCAB * H, 1.0f, 1), final_norm = bf(H, 1.0f, 2);
+    std::vector<std::vector<unsigned short>> w;
+    std::vector<ServeMegaLayerDesc> desc(LAYERS);
+    for (int l = 0; l < LAYERS; ++l) {
+        w.push_back(bf(H, 1.0f, 10 + l)); w.push_back(bf(H, 1.0f, 20 + l));
+        w.push_back(bf((size_t)QKV * H, 0.08f, 30 + l)); w.push_back(bf((size_t)H * QH * HD, 0.08f, 40 + l));
+        w.push_back(bf((size_t)2 * INTER * H, 0.08f, 50 + l)); w.push_back(bf((size_t)H * INTER, 0.08f, 60 + l));
+    }
+    for (int l = 0; l < LAYERS; ++l) {
+        auto* p = &w[6 * l];
+        desc[l] = ServeMegaLayerDesc{p[0].data(), p[1].data(), p[2].data(), p[3].data(), p[4].data(), p[5].data()};
+    }
+    const size_t cache = (size_t)SLOTS * LAYERS * MAXSEQ * KVH * HD;
+    auto k_init = bf(cache, 0.5f, 70), v_init = bf(cache, 0.5f, 80);
+    std::vector<float> inv_freq(HD / 2);
+    for (int i = 0; i < HD / 2; ++i) inv_freq[i] = std::pow(10000.0f, -2.0f * i / HD);
+    std::vector<int> tokens(M), slots(M), pos(M), out_idx(M);
+    for (int r = 0; r < M; ++r) { tokens[r] = (5 * r + 3) %% VOCAB; slots[r] = r; pos[r] = r %% MAXSEQ; out_idx[r] = r; }
+    unsigned long long ready = 0;
+    auto launch = [&](int m, const int* tok, const int* sl, const int* ps, const int* oi, unsigned short* k, unsigned short* v, unsigned short* out) {
+        std::vector<float> x((size_t)m * H), qkv((size_t)m * QKV);
+        std::vector<unsigned short> attn((size_t)m * QH * HD), act((size_t)m * INTER);
+        eg_emu_launch(dim3(1), dim3(256), 0, ServePersistentDecodeMegakernel,
+            embed.data(), tok, sl, ps, oi, desc.data(), final_norm.data(), inv_freq.data(), k, v,
+            x.data(), qkv.data(), attn.data(), act.data(), out, &ready, (unsigned long long*)nullptr, abort_word,
+            1000000000ull, m, m, H, INTER, QH, KVH, HD, MAXSEQ, LAYERS, 1e-5f, 0.17677669f, 0, 0);
+    };
+    {
+        auto k = k_init, v = v_init;
+        launch(M, tokens.data(), slots.data(), pos.data(), out_idx.data(), k.data(), v.data(), batch);
+    }
+    for (int r = 0; r < M; ++r) {
+        auto k = k_init, v = v_init;
+        int zero = 0;
+        launch(1, &tokens[r], &slots[r], &pos[r], &zero, k.data(), v.data(), single + (size_t)r * H);
+    }
+`
+
+// TestServeMegakernelHostEmuRowsMatchSingleRows checks every row count the
+// kernel instantiates against one-row launches, and that a row count past
+// serveMegaMaxRows is refused with AbortBadLaunch rather than run as a
+// smaller M.
+func TestServeMegakernelHostEmuRowsMatchSingleRows(t *testing.T) {
+	if _, err := cudahostemu.Compiler(); err != nil {
+		t.Skip(err)
+	}
+	for _, m := range []int{2, 5, 16, 17} {
+		t.Run(fmt.Sprint(m), func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			defer cancel()
+			const h = 64
+			out, err := cudahostemu.Run(ctx, t.TempDir(), cudahostemu.Program{
+				Source: "#include <cmath>\n#include <cstring>\n" + serveMegakernelSource,
+				Launch: fmt.Sprintf(serveMegaEmuRowsLaunch, m),
+				Buffers: []cudahostemu.Buffer{
+					{Name: "abort_word", CType: "unsigned int", Data: make([]byte, 4)},
+					{Name: "batch", CType: "unsigned short", Data: cudahostemu.Poison(m * h * 2)},
+					{Name: "single", CType: "unsigned short", Data: cudahostemu.Poison(m * h * 2)},
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			abort := binary.LittleEndian.Uint32(out["abort_word"])
+			if m > serveMegaMaxRows {
+				if abort != stepdesc.AbortBadLaunch {
+					t.Fatalf("m=%d: abort word %d, want AbortBadLaunch (%d)", m, abort, stepdesc.AbortBadLaunch)
+				}
+				for i := 0; i < m*h*2; i++ {
+					if out["batch"][i] != 0xff {
+						t.Fatalf("m=%d: refused launch wrote output byte %d", m, i)
+					}
+				}
+				return
+			}
+			if abort != 0 {
+				t.Fatalf("m=%d: abort word %d", m, abort)
+			}
+			batch, single := out["batch"], out["single"]
+			for r := range m {
+				row := func(b []byte) []byte { return b[r*h*2 : (r+1)*h*2] }
+				if !bytes.Equal(row(batch), row(single)) {
+					t.Fatalf("m=%d row %d: batched final norm differs from the one-row launch", m, r)
+				}
+				if bytes.Equal(row(batch), cudahostemu.Poison(h*2)) {
+					t.Fatalf("m=%d row %d: never written", m, r)
+				}
+			}
+			if bytes.Equal(batch[:h*2], batch[h*2:2*h*2]) {
+				t.Fatalf("m=%d: rows 0 and 1 are identical; the fixture cannot tell rows apart", m)
+			}
+		})
 	}
 }

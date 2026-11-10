@@ -8,9 +8,17 @@ import (
 	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
+// serveMegaMaxRows is the most rows one megakernel step runs: the c=16
+// decode bucket. The kernel has one instantiation per row count up to it.
+// Lane 32 timed rows 1 to 4 on an L4; rows 5 to 16 are checked against
+// one-row launches under host emulation only and have not been timed or
+// run on a GPU, which is one more reason the megakernel stays opt-in
+// behind LLAMA_SERVE_MEGAKERNEL=1.
+const serveMegaMaxRows = 16
+
 // serveMegakernelSource is the NVRTC CUDA C++ source for the persistent
 // cooperative decode megakernel used by serveStep when LLAMA_SERVE_MEGAKERNEL=1
-// for M <= 4 decode steps.
+// for M <= serveMegaMaxRows decode steps.
 //
 // All NumHiddenLayers transformer decoder layers (`Embed -> [RMSNorm -> QKV ->
 // RoPE + KV Store -> GQA Causal Decode Attention -> O Proj + Residual -> Post
@@ -18,7 +26,7 @@ import (
 // RMSNorm`) execute inside a single persistent cooperative grid launch.
 //
 // Linear projections load each 128-bit `uint4` (8 x BF16) weight vector from
-// DRAM once and apply it across all `M` (`1..4`) active rows in registers.
+// DRAM once and apply it across all `M` (`1..16`) active rows in registers.
 // Inter-stage grid barriers use a single 64-bit monotonic epoch-tagged ready
 // counter (`(uint64_t(epoch) << 32) | count`) that self-advances its epoch on
 // every barrier arrival, requiring zero host `cudaMemsetAsync` between decode
@@ -28,8 +36,10 @@ import (
 // gives up after sync_budget_ns of %globaltimer with MEGA_ABORT_DEADLINE
 // (stepdesc.AbortDeadline), and every CTA stops at its next barrier once
 // the word is nonzero. A cause the host stores before the launch stops the
-// grid before any work.
-var serveMegakernelSource = fmt.Sprintf("#define MEGA_ABORT_DEADLINE %du\n", stepdesc.AbortDeadline) + serveMegakernelBody
+// grid before any work, and a row count outside 1..serveMegaMaxRows stops
+// it with stepdesc.AbortBadLaunch.
+var serveMegakernelSource = fmt.Sprintf("#define MEGA_ABORT_DEADLINE %du\n#define MEGA_ABORT_BAD_LAUNCH %du\n",
+	stepdesc.AbortDeadline, stepdesc.AbortBadLaunch) + serveMegakernelBody
 
 const serveMegakernelBody = `
 #define MEGA_WARP 32
@@ -681,27 +691,26 @@ extern "C" __global__ void __launch_bounds__(256, 3) ServePersistentDecodeMegake
         return;
     }
 
+    // One instantiation per row count, so a step of m rows never runs as a
+    // larger padded M or as several smaller ones. An m outside them is a
+    // launch the host should not have made.
+#define SERVE_MEGA_CASE(N) \
+    case N: \
+        serve_mega_run_layers<N>(embed, tokens, slots, pos, out_idx, layer_descs, final_norm, inv_freq, \
+            k_cache, v_cache, x_buf, qkv_buf, attn_bf16, act_bf16, norm_x_bf16, ready_epoch, prof_ns, abort_code, sync_budget_ns, &s_stop, \
+            s_red, s_m, s_l, s_acc, mo, h, inter, q_heads, kv_heads, head_dim, max_seq, layers, eps, attn_scale, omit_sync, omit_residual); \
+        break;
     switch (m) {
-    case 1:
-        serve_mega_run_layers<1>(embed, tokens, slots, pos, out_idx, layer_descs, final_norm, inv_freq,
-            k_cache, v_cache, x_buf, qkv_buf, attn_bf16, act_bf16, norm_x_bf16, ready_epoch, prof_ns, abort_code, sync_budget_ns, &s_stop,
-            s_red, s_m, s_l, s_acc, mo, h, inter, q_heads, kv_heads, head_dim, max_seq, layers, eps, attn_scale, omit_sync, omit_residual);
-        break;
-    case 2:
-        serve_mega_run_layers<2>(embed, tokens, slots, pos, out_idx, layer_descs, final_norm, inv_freq,
-            k_cache, v_cache, x_buf, qkv_buf, attn_bf16, act_bf16, norm_x_bf16, ready_epoch, prof_ns, abort_code, sync_budget_ns, &s_stop,
-            s_red, s_m, s_l, s_acc, mo, h, inter, q_heads, kv_heads, head_dim, max_seq, layers, eps, attn_scale, omit_sync, omit_residual);
-        break;
-    case 3:
-        serve_mega_run_layers<3>(embed, tokens, slots, pos, out_idx, layer_descs, final_norm, inv_freq,
-            k_cache, v_cache, x_buf, qkv_buf, attn_bf16, act_bf16, norm_x_bf16, ready_epoch, prof_ns, abort_code, sync_budget_ns, &s_stop,
-            s_red, s_m, s_l, s_acc, mo, h, inter, q_heads, kv_heads, head_dim, max_seq, layers, eps, attn_scale, omit_sync, omit_residual);
-        break;
+    SERVE_MEGA_CASE(1) SERVE_MEGA_CASE(2) SERVE_MEGA_CASE(3) SERVE_MEGA_CASE(4)
+    SERVE_MEGA_CASE(5) SERVE_MEGA_CASE(6) SERVE_MEGA_CASE(7) SERVE_MEGA_CASE(8)
+    SERVE_MEGA_CASE(9) SERVE_MEGA_CASE(10) SERVE_MEGA_CASE(11) SERVE_MEGA_CASE(12)
+    SERVE_MEGA_CASE(13) SERVE_MEGA_CASE(14) SERVE_MEGA_CASE(15) SERVE_MEGA_CASE(16)
     default:
-        serve_mega_run_layers<4>(embed, tokens, slots, pos, out_idx, layer_descs, final_norm, inv_freq,
-            k_cache, v_cache, x_buf, qkv_buf, attn_bf16, act_bf16, norm_x_bf16, ready_epoch, prof_ns, abort_code, sync_budget_ns, &s_stop,
-            s_red, s_m, s_l, s_acc, mo, h, inter, q_heads, kv_heads, head_dim, max_seq, layers, eps, attn_scale, omit_sync, omit_residual);
+        if (threadIdx.x == 0u) {
+            atomicCAS(abort_code, 0u, MEGA_ABORT_BAD_LAUNCH);
+        }
         break;
     }
+#undef SERVE_MEGA_CASE
 }
 `
