@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudaevidence"
 	"github.com/tmc/lib/nvidia/x/cudaregress"
@@ -76,7 +75,7 @@ func TestRegressReplayCommandWritesBoundReceipts(t *testing.T) {
 	planPath := filepath.Join(dir, "plan.json")
 	writeJSONFile(t, planPath, plan)
 	args := []string{"command-replay-child-cli"}
-	spec := cudaregress.ExecutionSpec{Version: 1, PlanID: plan.PlanID, PlanDigest: plan.PlanDigest, Mode: "host_fixture", WorkingDirectory: dir, Environment: map[string]string{}, TimeoutNanos: int64(10 * time.Second), MaxOutputBytes: 4096, Baseline: cudaregress.CommandArm{Path: binary, SHA256: binaryDigest, Args: args}, Candidate: cudaregress.CommandArm{Path: binary, SHA256: binaryDigest, Args: args}, Inputs: []cudaregress.CommandArtifact{{Name: "input", Path: inputPath, SHA256: inputDigest}}, Libraries: []cudaregress.CommandArtifact{{Name: "library", Path: libraryPath, SHA256: libraryDigest}}}
+	spec := cudaregress.ExecutionSpec{Version: 1, PlanID: plan.PlanID, PlanDigest: plan.PlanDigest, Mode: "host_fixture", WorkingDirectory: dir, Environment: map[string]string{}, TimeoutNanos: int64(fixtureTimeout(t)), MaxOutputBytes: 4096, Baseline: cudaregress.CommandArm{Path: binary, SHA256: binaryDigest, Args: args}, Candidate: cudaregress.CommandArm{Path: binary, SHA256: binaryDigest, Args: args}, Inputs: []cudaregress.CommandArtifact{{Name: "input", Path: inputPath, SHA256: inputDigest}}, Libraries: []cudaregress.CommandArtifact{{Name: "library", Path: libraryPath, SHA256: libraryDigest}}}
 	spec.SpecDigest, err = cudaregress.ComputeExecutionSpecDigest(spec)
 	if err != nil {
 		t.Fatal(err)

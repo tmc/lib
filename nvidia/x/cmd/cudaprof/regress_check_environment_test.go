@@ -11,10 +11,25 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cudaregress"
 )
+
+// fixtureTimeout is the time left before the test binary's -timeout
+// deadline, for bounding a fixture command. A fixed wall-clock bound fails a
+// correct test whenever a loaded host stalls the command past it; this one
+// fails only when the test itself would have timed out. With no deadline it
+// is the largest timeout an execution spec accepts.
+func fixtureTimeout(t *testing.T) time.Duration {
+	t.Helper()
+	deadline, ok := t.Deadline()
+	if !ok {
+		return 24 * time.Hour
+	}
+	return max(time.Until(deadline), time.Millisecond)
+}
 
 // regressCheckChildEnv marks a test process started by inDriverFreeProcess.
 const regressCheckChildEnv = "CUDAPROF_TEST_REGRESS_CHECK_CHILD"
@@ -44,7 +59,9 @@ func inDriverFreeProcess(t *testing.T) bool {
 	default:
 		t.Skip("no inert system library fixture")
 	}
-	command := exec.Command(os.Args[0], "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.count=1", "-test.v")
+	// The child inherits what is left of this test's deadline, so the
+	// fixture timeouts it derives come from the same -timeout.
+	command := exec.Command(os.Args[0], "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.count=1", "-test.v", "-test.timeout="+fixtureTimeout(t).String())
 	for _, entry := range os.Environ() {
 		if !strings.HasPrefix(entry, "CUDA_LIB_PATH=") && !strings.HasPrefix(entry, "CODEGEN_SKIP_BINDINGS=") && !strings.HasPrefix(entry, regressCheckChildEnv+"=") {
 			command.Env = append(command.Env, entry)

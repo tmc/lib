@@ -425,7 +425,7 @@ func (f composedHostDelayFixture) writeExecutionSpec(t *testing.T, dir string, p
 		Mode:             "host_fixture",
 		WorkingDirectory: workDir,
 		Environment:      map[string]string{},
-		TimeoutNanos:     int64(10 * time.Second),
+		TimeoutNanos:     int64(fixtureTimeout(t)),
 		MaxOutputBytes:   4096,
 		Baseline: cudaregress.CommandArm{
 			Path:   runnerArtifact.Path,

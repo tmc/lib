@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudadiag"
 	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
@@ -226,7 +225,7 @@ func TestRegressReconstructFreshProcessHelper(t *testing.T) {
 func TestRegressReconstructFreshProcess(t *testing.T) {
 	fixture := newReconstructFixture(t)
 	out := filepath.Join(t.TempDir(), "fresh-process")
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), fixtureTimeout(t))
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestRegressReconstructFreshProcessHelper$")
 	cmd.Env = []string{
@@ -296,7 +295,7 @@ func TestRegressReconstructFreshProcessRefusesResolvedOutputAliases(t *testing.T
 			fixture := newReconstructFixture(t)
 			inventory, outputDir := test.paths(t, fixture)
 			before := reconstructTestTreeDigest(t, fixture.dir)
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), fixtureTimeout(t))
 			defer cancel()
 			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestRegressReconstructOutputAliasHelper$")
 			cmd.Env = []string{
