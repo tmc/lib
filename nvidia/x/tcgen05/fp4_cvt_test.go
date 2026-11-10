@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/bitsweep"
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/cudasass"
@@ -66,7 +67,7 @@ func TestPreludeFP4ConversionsEmulated(t *testing.T) {
 	n := len(in) &^ 1
 	in = in[:n]
 	src := "#define EG_HOST_EMU 1\n" + Prelude + `
-__global__ void fp4_cvt(const float* in, const uint32_t* bf, uint8_t* e2m1, uint8_t* e2m1bf, uint8_t* ue8, uint8_t* ue4, unsigned n) {
+__global__ void fp4_cvt(const float* in, uint8_t* e2m1, uint8_t* ue8, uint8_t* ue4, unsigned n) {
     for (unsigned i = 0; i < n; i += 2) {
         uint32_t q = eg_f32x2_to_e2m1x2(in[i], in[i + 1]);
         e2m1[i] = q & 0xfu;
@@ -77,27 +78,18 @@ __global__ void fp4_cvt(const float* in, const uint32_t* bf, uint8_t* e2m1, uint
         ue4[i] = eg_f32_to_ue4m3(in[i]);
         ue4[i + 1] = eg_f32_to_ue4m3(in[i + 1]);
     }
-    for (unsigned i = 0; i < n / 2; ++i) e2m1bf[i] = eg_bf16x2_to_e2m1x2(bf[i]);
 }
 `
 	f32 := make([]byte, 4*n)
 	for i, v := range in {
 		binary.LittleEndian.PutUint32(f32[4*i:], math.Float32bits(v))
 	}
-	// Halfword i holds bfloat16 code i*7919 mod 2^16; 7919 is odd, so the
-	// first 2^16 halfwords cover every code.
-	bf := make([]byte, 2*n)
-	for i := 0; i < n; i++ {
-		binary.LittleEndian.PutUint16(bf[2*i:], uint16(i*7919))
-	}
 	res, err := cudahostemu.Run(t.Context(), t.TempDir(), cudahostemu.Program{
 		Source: src,
-		Launch: fmt.Sprintf("eg_emu_launch(dim3(1), dim3(1), 0, fp4_cvt, (const float*)in, (const uint32_t*)bf, e2m1, e2m1bf, ue8, ue4, %du)", n),
+		Launch: fmt.Sprintf("eg_emu_launch(dim3(1), dim3(1), 0, fp4_cvt, (const float*)in, e2m1, ue8, ue4, %du)", n),
 		Buffers: []cudahostemu.Buffer{
 			{Name: "in", CType: "float", Data: f32},
-			{Name: "bf", CType: "uint32_t", Data: bf},
 			{Name: "e2m1", CType: "uint8_t", Data: cudahostemu.Poison(n)},
-			{Name: "e2m1bf", CType: "uint8_t", Data: cudahostemu.Poison(n / 2)},
 			{Name: "ue8", CType: "uint8_t", Data: cudahostemu.Poison(n)},
 			{Name: "ue4", CType: "uint8_t", Data: cudahostemu.Poison(n)},
 		},
@@ -121,14 +113,62 @@ __global__ void fp4_cvt(const float* in, const uint32_t* bf, uint8_t* e2m1, uint
 		check("ue8m0", x, res["ue8"][i], ue8m0Ceil(float32(math.Abs(float64(x)))))
 		check("ue4m3", x, res["ue4"][i], ue4m3(x))
 	}
-	for i := 0; i < n/2; i++ {
-		lo := cudadtype.BF16frombits(binary.LittleEndian.Uint16(bf[4*i:]))
-		hi := cudadtype.BF16frombits(binary.LittleEndian.Uint16(bf[4*i+2:]))
-		check("bf16x2 e2m1 lo", lo, res["e2m1bf"][i]&0xf, cudadtype.E2M1bits(lo))
-		check("bf16x2 e2m1 hi", hi, res["e2m1bf"][i]>>4, cudadtype.E2M1bits(hi))
-	}
 	if bad > 0 {
 		t.Errorf("%d conversions differ", bad)
+	}
+}
+
+// TestPreludeBF16x2ToE2M1Emulated runs eg_bf16x2_to_e2m1x2 under cudahostemu
+// on every bfloat16 code and requires the [cudadtype] E2M1 encoding of each.
+// Word j pairs code j, in the low half, with code j+2^15, of the other sign,
+// in the high half, so a swap of the halves changes every result.
+func TestPreludeBF16x2ToE2M1Emulated(t *testing.T) {
+	src := "#define EG_HOST_EMU 1\n" + Prelude + `
+__global__ void bf16x2_e2m1(const uint32_t* bf, uint8_t* out, unsigned n) {
+    for (unsigned i = 0; i < n; ++i) out[i] = eg_bf16x2_to_e2m1x2(bf[i]);
+}
+`
+	eval := func(in, out []uint32) error {
+		n := len(in) / 2
+		if 2*n != len(in) {
+			return fmt.Errorf("odd batch of %d codes", len(in))
+		}
+		bf := make([]byte, 4*n)
+		for j := range n {
+			binary.LittleEndian.PutUint32(bf[4*j:], in[j]|in[j+n]<<16)
+		}
+		res, err := cudahostemu.Run(t.Context(), t.TempDir(), cudahostemu.Program{
+			Source: src,
+			Launch: fmt.Sprintf("eg_emu_launch(dim3(1), dim3(1), 0, bf16x2_e2m1, (const uint32_t*)bf, q, %du)", n),
+			Buffers: []cudahostemu.Buffer{
+				{Name: "bf", CType: "uint32_t", Data: bf},
+				{Name: "q", CType: "uint8_t", Data: cudahostemu.Poison(n)},
+			},
+		})
+		if err != nil {
+			return err
+		}
+		for j, q := range res["q"] {
+			out[j], out[j+n] = uint32(q&0xf), uint32(q>>4)
+		}
+		return nil
+	}
+	tally, err := bitsweep.Sweep(bitsweep.Spec{
+		In:    bitsweep.BFloat16,
+		Batch: 1 << 16,
+		Eval:  eval,
+		Want: func(x uint32) uint32 {
+			return uint32(cudadtype.E2M1bits(cudadtype.BF16frombits(uint16(x))))
+		},
+	})
+	if errors.Is(err, cudahostemu.ErrNoCompiler) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tally.Err(); err != nil {
+		t.Fatal(err)
 	}
 }
 

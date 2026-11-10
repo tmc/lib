@@ -1,0 +1,7 @@
+[
+  {"name": "bf16x2_halves_swapped", "file": "tcgen05.go", "old": "return eg_f32x2_to_e2m1x2(eg_bf16_to_f32(x), eg_bf16_hi_to_f32(x));", "new": "return eg_f32x2_to_e2m1x2(eg_bf16_hi_to_f32(x), eg_bf16_to_f32(x));", "want": "(?s)FAIL: TestPreludeBF16x2ToE2M1Emulated .*bitsweep: [0-9]+ of 65536 bfloat16 inputs mismatched"},
+  {"name": "e2m1_tie_rounds_down", "file": "tcgen05.go", "old": "else if (a >= 0.75f) mag = 2u;", "new": "else if (a > 0.75f) mag = 2u;", "want": "(?s)FAIL: TestPreludeBF16x2ToE2M1Emulated .*bitsweep: [0-9]+ of 65536 bfloat16 inputs mismatched"},
+  {"name": "e2m1_nan_negative", "file": "tcgen05.go", "old": "if (!(x == x)) return 7u;", "new": "if (!(x == x)) return 15u;", "want": "(?s)FAIL: TestPreludeBF16x2ToE2M1Emulated .*bitsweep: [0-9]+ of 65536 bfloat16 inputs mismatched"},
+  {"name": "e2m1_sign_dropped", "file": "tcgen05.go", "old": "(__float_as_uint(x) >> 28) & 8u;", "new": "(__float_as_uint(x) >> 28) & 0u;", "want": "(?s)FAIL: TestPreludeBF16x2ToE2M1Emulated .*bitsweep: [0-9]+ of 65536 bfloat16 inputs mismatched"},
+  {"name": "e2m1_saturation_early", "file": "tcgen05.go", "old": "if (a > 5.0f) mag = 7u;", "new": "if (a >= 5.0f) mag = 7u;", "want": "(?s)FAIL: TestPreludeBF16x2ToE2M1Emulated .*bitsweep: [0-9]+ of 65536 bfloat16 inputs mismatched"}
+]
