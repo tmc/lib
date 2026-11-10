@@ -570,6 +570,7 @@ inline void sincosf(float x, float* s, float* c) { *s = std::sin(x); *c = std::c
 inline float __fmul_rn(float a, float b) { return a * b; }
 inline float __fadd_rn(float a, float b) { return a + b; }
 inline float __fsub_rn(float a, float b) { return a - b; }
+inline float __fdiv_rn(float a, float b) { return a / b; }
 // expf, sqrtf and the rest come from <math.h> in the global namespace;
 // libstdc++ does not declare them in std.
 using std::min; using std::max;
