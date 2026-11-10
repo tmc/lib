@@ -8,6 +8,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cudaadmit"
 	"github.com/tmc/lib/nvidia/x/cudagraph"
 )
 
@@ -120,7 +121,7 @@ func (r *graphRegistry) bindConfig(name string, e *cudagraph.Exec, n *cudagraph.
 	if err != nil {
 		return nil, err
 	}
-	if err := checkBinding(p.gen.contract, cfg, args); err != nil {
+	if err := checkBinding(cudaadmit.Bind, p.gen.contract, cfg, args); err != nil {
 		return nil, errors.Join(err, p.release())
 	}
 	b := &graphBinding{name: name, exec: e, node: n, stream: stream, grid: cfg.Grid, cfg: cfg, args: append([]any(nil), args...), pin: p}
@@ -176,7 +177,7 @@ func (r *graphRegistry) prepareLocked(name string, candidate *generation, retain
 			if err := CheckABI(b.pin.gen.signature, candidate.signature); err != nil {
 				return nil, err
 			}
-			if err := checkBinding(candidate.contract, b.cfg, b.args); err != nil {
+			if err := checkBinding(cudaadmit.Swap, candidate.contract, b.cfg, b.args); err != nil {
 				return nil, err
 			}
 			t.bindings = append(t.bindings, b)
@@ -214,19 +215,12 @@ func (r *graphRegistry) checkContract(name string, c Contract) error {
 	defer r.mu.Unlock()
 	for _, b := range r.bindings {
 		if b.name == name {
-			if err := checkBinding(c, b.cfg, b.args); err != nil {
+			if err := checkBinding(cudaadmit.Swap, c, b.cfg, b.args); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
-}
-
-func checkBinding(c Contract, cfg GraphLaunchConfig, args []any) error {
-	if err := CheckIdentity(c, cfg.Identity); err != nil {
-		return err
-	}
-	return CheckContract(c, args)
 }
 
 // commit follows successful table publication under the same mutation gate.

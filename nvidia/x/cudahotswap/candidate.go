@@ -129,6 +129,9 @@ func (s *Service) prepareCandidate(ctx context.Context, name string, source Sour
 	if contract, err = contract.declare(source.Contract); err != nil {
 		return nil, err
 	}
+	if err := admitLoad(c); err != nil {
+		return nil, err
+	}
 	p := &preparedCandidate{name: name, state: state, source: source, digest: fmt.Sprintf("%x", sha256.Sum256([]byte(source.Code))), signature: signature, contract: contract, compilation: c, compileWall: compileWall}
 	s.mutations.RLock()
 	err = s.validateCandidate(p)

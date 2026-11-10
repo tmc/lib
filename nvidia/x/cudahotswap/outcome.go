@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/cudaadmit"
 )
 
 // Outcome names what happened to a candidate. A refinement loop reads this
@@ -17,9 +18,11 @@ const (
 	OutcomeOK Outcome = "ok"
 	// OutcomeABIMismatch means the candidate parameter ABI differs from the retained kernel.
 	OutcomeABIMismatch Outcome = "abi_mismatch"
-	// OutcomeContractViolation means a graph binding's arguments violate the
-	// candidate's effect contract, such as a sub-slice too poorly aligned for
-	// its vector loads. The candidate was not loaded into or patched over it.
+	// OutcomeContractViolation means an admission clause refused the
+	// candidate (a [cudaadmit.Refusal]): a graph binding's arguments violate
+	// its effect contract, such as a sub-slice too poorly aligned for its
+	// vector loads, or a clause registered with cudaadmit.Default refused
+	// its module. The candidate was not loaded into or patched over it.
 	OutcomeContractViolation Outcome = "contract_violation"
 	// OutcomeCompileError means NVRTC rejected the source. The compiler log is
 	// the evidence and is reported verbatim.
@@ -78,8 +81,8 @@ func Classify(err error) (Outcome, bool) {
 	if errors.As(err, &abi) {
 		return OutcomeABIMismatch, true
 	}
-	var contract *ContractError
-	if errors.As(err, &contract) {
+	var refusal *cudaadmit.Refusal
+	if errors.As(err, &refusal) {
 		return OutcomeContractViolation, true
 	}
 	var res driver.Result

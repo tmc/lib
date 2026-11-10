@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/cudaadmit"
 	"github.com/tmc/lib/nvidia/x/cudalaunch"
 	"github.com/tmc/lib/nvidia/x/cudaptx"
 )
@@ -57,20 +58,6 @@ type OverlapClause struct {
 // a kernel was generated for. The zero value names none.
 type ConfigIdentity struct {
 	Model, DType, Bucket string
-}
-
-// ContractError reports a launch argument or binding that violates a
-// contract clause. Kind is "alignment", "alias" or "identity". Param is the
-// parameter the clause names, or -1.
-type ContractError struct {
-	Kernel string
-	Kind   string
-	Param  int
-	Reason string
-}
-
-func (e *ContractError) Error() string {
-	return fmt.Sprintf("cudahotswap: %s: %s", e.Kernel, e.Reason)
 }
 
 // DeriveContract reads from ptx the alignment each pointer parameter of
@@ -213,10 +200,22 @@ func (c Contract) declare(d Contract) (Contract, error) {
 	return c, nil
 }
 
+// Clauses returns c's clauses as admission clauses for [cudaadmit.Admit]:
+// a binding captured for want must match c's Identity, then each alignment
+// clause, then one alias clause over c's access and overlap clauses. A
+// refusal's Kind is "identity", "alignment" or "alias".
+func (c Contract) Clauses(want ConfigIdentity) []cudaadmit.Clause {
+	cs := []cudaadmit.Clause{identityClause{have: c.Identity, want: want}}
+	for _, cl := range c.Alignment {
+		cs = append(cs, cl)
+	}
+	return append(cs, aliasClause{access: c.Access, overlap: c.Overlap})
+}
+
 // CheckContract refuses args that violate c's alignment and alias clauses.
 // An alignment clause on a parameter bound to a value that is not a device
-// address is refused: the check cannot establish it. An empty device slice
-// packs as a null pointer and passes.
+// address is an error but not a refusal: the check cannot establish it. An
+// empty device slice packs as a null pointer and passes.
 //
 // Every written parameter's argument must not overlap the argument of any
 // other accessed parameter unless an OverlapClause permits the pair.
@@ -226,27 +225,51 @@ func (c Contract) declare(d Contract) (Contract, error) {
 // allocation, running to its end. Arguments in different allocations never
 // overlap. For a raw address in no known allocation the extent is unknown,
 // and only an identical base address is caught.
+//
+// A violation is a [*cudaadmit.Refusal].
 func CheckContract(c Contract, args []any) error {
-	for _, cl := range c.Alignment {
-		if cl.Param < 0 || cl.Param >= len(args) || cl.Bytes <= 0 {
-			return fmt.Errorf("cudahotswap: %s: alignment clause for parameter %d outside %d arguments", c.Kernel, cl.Param, len(args))
-		}
-		p, _, ok := deviceRange(args[cl.Param])
-		if !ok {
-			return fmt.Errorf("cudahotswap: %s: parameter %d bound to %T, not a device address", c.Kernel, cl.Param, args[cl.Param])
-		}
-		if uint64(p)%uint64(cl.Bytes) != 0 {
-			src := "declared"
-			if cl.Derived {
-				src = "derived"
-			}
-			return &ContractError{Kernel: c.Kernel, Kind: "alignment", Param: cl.Param,
-				Reason: fmt.Sprintf("parameter %d address 0x%x is not %d-byte aligned (%s alignment clause)", cl.Param, uint64(p), cl.Bytes, src)}
-		}
+	var r cudaadmit.Registry
+	return r.Admit(cudaadmit.Subject{Point: cudaadmit.Bind, Kernel: c.Kernel, Args: args}, c.Clauses(ConfigIdentity{})...)
+}
+
+// Kind returns "alignment".
+func (AlignmentClause) Kind() string { return "alignment" }
+
+// Check refuses s if the argument bound to cl.Param is not a device
+// address that is a multiple of cl.Bytes.
+func (cl AlignmentClause) Check(s cudaadmit.Subject) error {
+	if cl.Param < 0 || cl.Param >= len(s.Args) || cl.Bytes <= 0 {
+		return fmt.Errorf("cudahotswap: %s: alignment clause for parameter %d outside %d arguments", s.Kernel, cl.Param, len(s.Args))
 	}
-	for _, o := range c.Overlap {
+	p, _, ok := deviceRange(s.Args[cl.Param])
+	if !ok {
+		return fmt.Errorf("cudahotswap: %s: parameter %d bound to %T, not a device address", s.Kernel, cl.Param, s.Args[cl.Param])
+	}
+	if uint64(p)%uint64(cl.Bytes) != 0 {
+		src := "declared"
+		if cl.Derived {
+			src = "derived"
+		}
+		return &cudaadmit.Refusal{Kernel: s.Kernel, Kind: "alignment", Param: cl.Param,
+			Reason: fmt.Sprintf("parameter %d address 0x%x is not %d-byte aligned (%s alignment clause)", cl.Param, uint64(p), cl.Bytes, src)}
+	}
+	return nil
+}
+
+// An aliasClause refuses a written argument that overlaps another accessed
+// argument, unless an overlap clause permits the pair.
+type aliasClause struct {
+	access  []AccessClause
+	overlap []OverlapClause
+}
+
+func (aliasClause) Kind() string { return "alias" }
+
+func (c aliasClause) Check(s cudaadmit.Subject) error {
+	args := s.Args
+	for _, o := range c.overlap {
 		if o.A < 0 || o.A >= len(args) || o.B < 0 || o.B >= len(args) {
-			return fmt.Errorf("cudahotswap: %s: overlap clause %d,%d outside %d arguments", c.Kernel, o.A, o.B, len(args))
+			return fmt.Errorf("cudahotswap: %s: overlap clause %d,%d outside %d arguments", s.Kernel, o.A, o.B, len(args))
 		}
 	}
 	var allocs cudalaunch.Allocations
@@ -259,23 +282,23 @@ func CheckContract(c Contract, args []any) error {
 			}
 		}
 	}
-	for _, w := range c.Access {
+	for _, w := range c.access {
 		if !w.Write {
 			continue
 		}
-		for _, a := range c.Access {
+		for _, a := range c.access {
 			if a.Param == w.Param || c.overlapAllowed(w.Param, a.Param) {
 				continue
 			}
 			if w.Param < 0 || w.Param >= len(args) || a.Param < 0 || a.Param >= len(args) {
-				return fmt.Errorf("cudahotswap: %s: access clause outside %d arguments", c.Kernel, len(args))
+				return fmt.Errorf("cudahotswap: %s: access clause outside %d arguments", s.Kernel, len(args))
 			}
 			wr, wok := contractRange(&allocs, args[w.Param])
 			ar, aok := contractRange(&allocs, args[a.Param])
 			if !wok || !aok || !mayAlias(wr, ar) {
 				continue
 			}
-			return &ContractError{Kernel: c.Kernel, Kind: "alias", Param: w.Param,
+			return &cudaadmit.Refusal{Kernel: s.Kernel, Kind: "alias", Param: w.Param,
 				Reason: fmt.Sprintf("written parameter %d [0x%x,+%d) overlaps parameter %d [0x%x,+%d) with no overlap clause", w.Param, uint64(wr.Ptr), wr.Bytes, a.Param, uint64(ar.Ptr), ar.Bytes)}
 		}
 	}
@@ -305,8 +328,8 @@ func mayAlias(a, b cudalaunch.Range) bool {
 	return a.Ptr == b.Ptr
 }
 
-func (c Contract) overlapAllowed(a, b int) bool {
-	for _, o := range c.Overlap {
+func (c aliasClause) overlapAllowed(a, b int) bool {
+	for _, o := range c.overlap {
 		if o.A == a && o.B == b || o.A == b && o.B == a {
 			return true
 		}
@@ -316,12 +339,25 @@ func (c Contract) overlapAllowed(a, b int) bool {
 
 // CheckIdentity refuses c if want names a configuration and c's Identity is
 // not exactly it. A binding that names no configuration accepts any kernel.
+// A violation is a [*cudaadmit.Refusal].
 func CheckIdentity(c Contract, want ConfigIdentity) error {
-	if want == (ConfigIdentity{}) || c.Identity == want {
+	return identityClause{have: c.Identity, want: want}.Check(cudaadmit.Subject{Kernel: c.Kernel})
+}
+
+// An identityClause refuses a kernel generated for a configuration other
+// than the one its binding was captured for.
+type identityClause struct {
+	have, want ConfigIdentity
+}
+
+func (identityClause) Kind() string { return "identity" }
+
+func (c identityClause) Check(s cudaadmit.Subject) error {
+	if c.want == (ConfigIdentity{}) || c.have == c.want {
 		return nil
 	}
-	return &ContractError{Kernel: c.Kernel, Kind: "identity", Param: -1,
-		Reason: fmt.Sprintf("generated for %+v, binding captured for %+v", c.Identity, want)}
+	return &cudaadmit.Refusal{Kernel: s.Kernel, Kind: "identity", Param: -1,
+		Reason: fmt.Sprintf("generated for %+v, binding captured for %+v", c.have, c.want)}
 }
 
 // deviceRange returns the device address an argument packs as and its size

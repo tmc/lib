@@ -309,6 +309,9 @@ func (s *Service) Register(ctx context.Context, name string, source Source, labe
 	if contract, err = contract.declare(source.Contract); err != nil {
 		return State{}, err
 	}
+	if err := admitLoad(c); err != nil {
+		return State{}, err
+	}
 	s.mutations.Lock()
 	defer s.mutations.Unlock()
 	if err := s.available(); err != nil {

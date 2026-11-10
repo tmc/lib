@@ -9,6 +9,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cudaadmit"
 	"github.com/tmc/lib/nvidia/x/cudagraph"
 )
 
@@ -137,7 +138,7 @@ func TestCheckContractMisalignedSubSlice(t *testing.T) {
 		})
 	}
 	err = CheckContract(c, []any{contractSlice{allocation + 4, 512}, out, uint32(1024)})
-	var ce *ContractError
+	var ce *cudaadmit.Refusal
 	if !errors.As(err, &ce) || ce.Kind != "alignment" || ce.Param != 0 || !strings.Contains(ce.Reason, "0x7f0000000104 is not 16-byte aligned (derived") {
 		t.Fatalf("refusal = %#v", err)
 	}
@@ -201,7 +202,7 @@ func TestGraphPrepareRefusesContractViolation(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				var ce *ContractError
+				var ce *cudaadmit.Refusal
 				if !errors.As(err, &ce) || tx != nil {
 					t.Fatalf("prepare = %v, %v; want contract refusal", tx, err)
 				}
@@ -263,7 +264,7 @@ func TestPushRefusesContractBeforeLoad(t *testing.T) {
 					t.Fatalf("aligned push: %v, loads=%d, installed=%v", err, l.loads-loads, installed)
 				}
 			} else {
-				var ce *ContractError
+				var ce *cudaadmit.Refusal
 				if !errors.As(err, &ce) || result.Published || result.Report.Outcome != OutcomeContractViolation {
 					t.Fatalf("push = %+v, %v; want contract refusal", result, err)
 				}
@@ -311,7 +312,7 @@ func TestRetainedContractRefusals(t *testing.T) {
 		t.Fatalf("push: %v", err)
 	}
 	misaligned := []any{contractSlice{allocation + 4, 512}, contractSlice{output, 1024}, uint32(512)}
-	var ce *ContractError
+	var ce *cudaadmit.Refusal
 	if _, err := s.RegisterGraph(context.Background(), "kernel", new(cudagraph.Exec), new(cudagraph.Node), new(cuda.Stream), driver.Dims(1, 1, 1), misaligned...); !errors.As(err, &ce) {
 		t.Fatalf("bind under vectorized kernel = %v, want contract refusal", err)
 	}
@@ -354,7 +355,7 @@ func TestRegisterGraphRefusesRegisteredContract(t *testing.T) {
 	} {
 		args := []any{tt.in, contractSlice{output, 1024}, uint32(512)}
 		_, err := s.RegisterGraph(context.Background(), "kernel", new(cudagraph.Exec), new(cudagraph.Node), new(cuda.Stream), driver.Dims(1, 1, 1), args...)
-		var ce *ContractError
+		var ce *cudaadmit.Refusal
 		if tt.ok && err != nil || !tt.ok && !errors.As(err, &ce) {
 			t.Errorf("RegisterGraph(0x%x) = %v, want ok=%v", uint64(tt.in.ptr), err, tt.ok)
 		}
@@ -431,7 +432,7 @@ func TestCheckContractAlias(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := CheckContract(tt.c, []any{tt.in, tt.out, uint32(256)})
-			var ce *ContractError
+			var ce *cudaadmit.Refusal
 			if tt.ok && err != nil || !tt.ok && (!errors.As(err, &ce) || ce.Kind != "alias" || ce.Param != 1) {
 				t.Fatalf("CheckContract = %v, want ok=%v", err, tt.ok)
 			}
@@ -499,7 +500,7 @@ func TestCheckContractAliasAllocation(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := CheckContract(c, []any{tt.in, tt.out, uint32(256)})
-			var ce *ContractError
+			var ce *cudaadmit.Refusal
 			if tt.ok && err != nil || !tt.ok && (!errors.As(err, &ce) || ce.Kind != "alias" || ce.Param != 1) {
 				t.Fatalf("CheckContract = %v, want ok=%v", err, tt.ok)
 			}
@@ -554,7 +555,7 @@ func TestCheckIdentity(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := CheckIdentity(tt.c, tt.want)
-			var ce *ContractError
+			var ce *cudaadmit.Refusal
 			if tt.ok && err != nil || !tt.ok && (!errors.As(err, &ce) || ce.Kind != "identity") {
 				t.Fatalf("CheckIdentity = %v, want ok=%v", err, tt.ok)
 			}
@@ -617,7 +618,7 @@ func TestPushRefusesDeclaredClauses(t *testing.T) {
 					t.Fatalf("push: %v", err)
 				}
 			} else {
-				var ce *ContractError
+				var ce *cudaadmit.Refusal
 				if !errors.As(err, &ce) || result.Published || result.Report.Outcome != OutcomeContractViolation || l.loads != loads || len(*leases) != held {
 					t.Fatalf("push = %v, outcome %s, loads +%d; want refusal before load", err, result.Report.Outcome, l.loads-loads)
 				}
