@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4"
 	"github.com/tmc/lib/examples/ds4-min/dsv4chat"
@@ -81,7 +82,10 @@ func runInteractiveState(ctx context.Context, cfg config, tok *tokenizer, backen
 	for _, piece := range tok.tokens {
 		maxTokenBytes = max(maxTokenBytes, len(piece))
 	}
-	commands := interactiveCommands{mode: cfg.thinkMode, context: cfg.context, output: output, maxTokenBytes: maxTokenBytes}
+	commands := interactiveCommands{mode: cfg.thinkMode, context: cfg.context, output: output, maxTokenBytes: maxTokenBytes, v41: tok.v41}
+	commands.changeMode = func(mode ThinkMode, label string) (dsv4chat.Action, error) {
+		return commands.modeAction(tok, cfg.system, mode, label), nil
+	}
 	var vectors *steeringVectors
 	if cfg.dirSteeringAttn != 0 || cfg.dirSteeringFFN != 0 {
 		var err error
@@ -126,22 +130,15 @@ func (t *tokenizer) renderInteractive(system string, turns []dsv4chat.Message, m
 	if len(turns) == 0 || len(turns)%2 != 1 {
 		return nil, errors.New("interactive history must end with a user message")
 	}
-	if mode == ThinkMax && context > 0 && context < maxThinkContext {
-		mode = ThinkHigh
-	}
-	ids := []int{t.bos}
-	if mode == ThinkMax {
-		part, err := t.Encode(maxThinkPrefix)
-		if err != nil {
-			return nil, err
-		}
-		ids = append(ids, part...)
-	}
-	part, err := t.Encode(system)
+	return t.renderInteractiveHistory(system, turns, mode, context)
+}
+
+func (t *tokenizer) renderInteractiveHistory(system string, turns []dsv4chat.Message, mode ThinkMode, context int) ([]int, error) {
+	mode = mode.effective(t.v41, context)
+	ids, err := t.chatStart(system, mode)
 	if err != nil {
 		return nil, err
 	}
-	ids = append(ids, part...)
 	for i, turn := range turns {
 		if i%2 == 0 {
 			if turn.Role != "user" {
@@ -170,8 +167,40 @@ func (t *tokenizer) renderInteractive(system string, turns []dsv4chat.Message, m
 }
 
 func (t *tokenizer) interactivePrefix(mode ThinkMode) []int {
-	if mode == ThinkNone {
+	if !mode.enabled() {
 		return []int{t.assistant, t.thinkingEnd}
 	}
 	return []int{t.assistant, t.thinking}
+}
+
+func (c *interactiveCommands) modeAction(tok *tokenizer, system string, mode ThinkMode, label string) dsv4chat.Action {
+	return dsv4chat.Action{
+		Handled: true,
+		Prepare: func(history []dsv4chat.Message, capacity int) (bool, error) {
+			old, err := tok.chatStart(system, c.mode.effective(tok.v41, capacity))
+			if err != nil {
+				return false, err
+			}
+			next, err := tok.chatStart(system, mode.effective(tok.v41, capacity))
+			if err != nil {
+				return false, err
+			}
+			if slices.Equal(old, next) {
+				return false, nil
+			}
+			transcript, err := tok.renderInteractiveHistory(system, history, c.mode, capacity)
+			if err != nil {
+				return false, err
+			}
+			if capacity > 0 && len(transcript)+len(next)-len(old) >= capacity {
+				return false, errors.New("no context room to change the thinking prefix")
+			}
+			return true, nil
+		},
+		Commit: func() error {
+			c.mode = mode
+			_, err := fmt.Fprintf(c.output, "Thinking mode: %s.\n", label)
+			return err
+		},
+	}
 }

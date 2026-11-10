@@ -107,7 +107,7 @@ func TestParseSystemAndThinkModes(t *testing.T) {
 	if cfg.sampling != sampler.Default {
 		t.Fatalf("default sampling = %+v, want %+v", cfg.sampling, sampler.Default)
 	}
-	if _, err := parseConfig([]string{"-model", "m", "-think-level", "high"}, strings.NewReader(""), new(bytes.Buffer)); err == nil || !strings.Contains(err.Error(), "not supported") {
+	if _, err := parseConfig([]string{"-model", "m", "-think-level", "high"}, strings.NewReader(""), new(bytes.Buffer)); err == nil || !strings.Contains(err.Error(), "integer from 0 to 100") {
 		t.Fatalf("think-level error = %v", err)
 	}
 }

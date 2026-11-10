@@ -36,6 +36,8 @@ type tokenizer struct {
 	dsml        int
 	dsmlSet     bool
 	stops       stopSet
+	v41         bool
+	system      int
 }
 
 // A stopSet is the set of token ids that end generation. It is derived from
@@ -79,6 +81,7 @@ func newTokenizer(g *gguf.File) (*tokenizer, error) {
 		mergeRank: make(map[string]int, len(merges)),
 		runeBytes: make(map[rune]byte, 256),
 		dsml:      -1,
+		system:    -1,
 	}
 	for id, token := range tokens {
 		if _, exists := t.tokenID[token]; exists {
@@ -120,6 +123,14 @@ func newTokenizer(g *gguf.File) (*tokenizer, error) {
 	}
 	if t.bos != 0 || t.eos != 1 {
 		return nil, fmt.Errorf("%w: BOS/EOS ids %d/%d", errInvalidTokenizer, t.bos, t.eos)
+	}
+	if arch, ok := g.Metadata["general.architecture"]; ok && arch.Value == "deepseek41" {
+		t.v41 = true
+		var found bool
+		t.system, found = t.tokenID["<｜System｜>"]
+		if !found {
+			return nil, fmt.Errorf("%w: missing V4.1 system token", errInvalidTokenizer)
+		}
 	}
 	t.stops, err = t.generationStops(g)
 	if err != nil {
@@ -171,7 +182,7 @@ func (t *tokenizer) IsStopForMode(id int, mode ThinkMode) bool {
 	if t.stops.Contains(id) {
 		return true
 	}
-	return mode == ThinkNone && (id == t.thinking || id == t.thinkingEnd)
+	return !mode.enabled() && (id == t.thinking || id == t.thinkingEnd)
 }
 
 // tokenTypes returns the tokenizer.ggml.token_type array, or nil when the
@@ -298,7 +309,7 @@ func (t *tokenizer) RenderNonThinking(system, prompt string) ([]int, error) {
 }
 
 // ThinkMode controls the reasoning marker appended to a chat prompt.
-type ThinkMode uint8
+type ThinkMode uint16
 
 const (
 	ThinkNone ThinkMode = iota
@@ -315,23 +326,10 @@ func (t *tokenizer) RenderChat(system, prompt string, mode ThinkMode, context in
 	if isRenderedChatPrompt(prompt) {
 		return t.encodeRendered(prompt)
 	}
-	if mode == ThinkMax && context > 0 && context < maxThinkContext {
-		mode = ThinkHigh
-	}
-	ids := []int{t.bos}
-	if mode == ThinkMax {
-		part, err := t.Encode(maxThinkPrefix)
-		if err != nil {
-			return nil, err
-		}
-		ids = append(ids, part...)
-	}
-	if system != "" {
-		part, err := t.Encode(system)
-		if err != nil {
-			return nil, err
-		}
-		ids = append(ids, part...)
+	mode = mode.effective(t.v41, context)
+	ids, err := t.chatStart(system, mode)
+	if err != nil {
+		return nil, err
 	}
 	ids = append(ids, t.user)
 	part, err := t.Encode(prompt)
@@ -340,7 +338,7 @@ func (t *tokenizer) RenderChat(system, prompt string, mode ThinkMode, context in
 	}
 	ids = append(ids, part...)
 	ids = append(ids, t.assistant)
-	if mode == ThinkNone {
+	if !mode.enabled() {
 		ids = append(ids, t.thinkingEnd)
 	} else {
 		ids = append(ids, t.thinking)
@@ -415,20 +413,9 @@ func (t *tokenizer) RenderPrefix(system string, turns []prefixTurn, mode ThinkMo
 	if len(turns) == 0 || turns[0].role != prefixUser || turns[len(turns)-1].role != prefixAssistant {
 		return nil, fmt.Errorf("render prefix: turns must start with USER and end with ASSISTANT")
 	}
-	ids := []int{t.bos}
-	if mode == ThinkMax {
-		part, err := t.Encode(maxThinkPrefix)
-		if err != nil {
-			return nil, err
-		}
-		ids = append(ids, part...)
-	}
-	if system != "" {
-		part, err := t.Encode(system)
-		if err != nil {
-			return nil, err
-		}
-		ids = append(ids, part...)
+	ids, err := t.chatStart(system, mode)
+	if err != nil {
+		return nil, err
 	}
 	for _, turn := range turns {
 		marker := t.user

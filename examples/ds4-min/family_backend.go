@@ -46,6 +46,9 @@ func validateFamilyProfile(cfg *config, g *gguf.File) error {
 	if cfg.family != "" && cfg.family != "auto" && cfg.family != family {
 		return fmt.Errorf("model family %s does not match -family %s", family, cfg.family)
 	}
+	if _, numeric := cfg.thinkMode.level(); numeric && family != "v41" {
+		return errors.New("think-level requires a V4.1 model")
+	}
 	cfg.family = family
 	if err := validateFamilySelection(*cfg); err != nil {
 		return err

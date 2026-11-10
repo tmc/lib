@@ -30,6 +30,11 @@ type Action struct {
 	Submit  bool
 	Context int
 	Handled bool
+	// Prepare checks a command against complete history without modifying it.
+	// It reports whether evaluated state must be invalidated. Commit runs only
+	// after successful preparation and invalidation, before another input read.
+	Prepare func([]Message, int) (bool, error)
+	Commit  func() error
 }
 
 // Config supplies model-specific rendering, sampling, and decoding. Render
@@ -192,6 +197,18 @@ func Run(ctx context.Context, r io.Reader, w io.Writer, cfg Config) (err error) 
 						cfg.ContextChanged(capacity)
 					}
 				}
+			}
+			if commandErr == nil && action.Prepare != nil {
+				invalidate, prepareErr := action.Prepare(cloneMessages(history), capacity)
+				commandErr = prepareErr
+				if commandErr == nil && invalidate {
+					if err := session.Reset(); err != nil {
+						return err
+					}
+				}
+			}
+			if commandErr == nil && action.Commit != nil {
+				commandErr = action.Commit()
 			}
 			if commandErr != nil {
 				owners := cleanupOwners(commandErr)

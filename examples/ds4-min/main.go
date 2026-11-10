@@ -635,11 +635,35 @@ func parseConfig(args []string, stdin io.Reader, stderr io.Writer) (config, erro
 	fs.StringVar(&cfg.evalCorpus, "eval-corpus", "", "external source-generated hard-smoke corpus directory")
 	fs.StringVar(&cfg.evalArtifactsDir, "eval-artifacts-dir", "", "write diagnostic eval tokens, decision hashes and terminal logits to a new directory")
 	fs.StringVar(&cfg.system, "sys", "You are a helpful assistant", "alias for -system")
-	var think, nothink, thinkMax bool
-	fs.BoolVar(&think, "think", false, "enable high thinking mode")
-	fs.BoolVar(&nothink, "nothink", false, "disable thinking mode")
-	fs.BoolVar(&thinkMax, "think-max", false, "enable maximum thinking mode")
-	thinkLevel := fs.String("think-level", "", "unsupported compatibility flag")
+	cfg.thinkMode = ThinkHigh
+	for _, option := range []struct {
+		name, help string
+		mode       ThinkMode
+	}{
+		{"think", "enable high thinking mode", ThinkHigh},
+		{"nothink", "disable thinking mode", ThinkNone},
+		{"think-max", "enable maximum thinking mode", ThinkMax},
+	} {
+		option := option
+		fs.BoolFunc(option.name, option.help, func(value string) error {
+			enabled, err := strconv.ParseBool(value)
+			if err != nil {
+				return err
+			}
+			if enabled {
+				cfg.thinkMode = option.mode
+			}
+			return nil
+		})
+	}
+	fs.Func("think-level", "V4.1 reasoning effort from 0 to 100", func(value string) error {
+		mode, err := parseThinkLevel(value)
+		if err != nil {
+			return err
+		}
+		cfg.thinkMode = mode
+		return nil
+	})
 	fs.StringVar(&prompt, "prompt", "", "user prompt")
 	fs.StringVar(&promptFile, "prompt-file", "", "read user prompt from file")
 	fs.StringVar(&promptTokens, "prompt-tokens", "", "read JSON token IDs from file")
@@ -696,29 +720,6 @@ func parseConfig(args []string, stdin io.Reader, stderr io.Writer) (config, erro
 	if err := fs.Parse(args); err != nil {
 		return config{}, err
 	}
-	// Upstream defaults to HIGH thinking with sampling enabled. Explicit
-	// -nothink and -temp 0 retain the deterministic compatibility gates.
-	cfg.thinkMode = ThinkHigh
-	if *thinkLevel != "" {
-		return config{}, errors.New("think-level is not supported; use think, nothink, or think-max")
-	}
-	for _, arg := range args {
-		name, value, hasValue := strings.Cut(strings.TrimLeft(arg, "-"), "=")
-		if hasValue && value == "false" {
-			continue
-		}
-		switch name {
-		case "think":
-			cfg.thinkMode = ThinkHigh
-		case "nothink":
-			cfg.thinkMode = ThinkNone
-		case "think-max":
-			cfg.thinkMode = ThinkMax
-		}
-	}
-	_ = think
-	_ = nothink
-	_ = thinkMax
 	for _, name := range []string{"system", "sys"} {
 		if f := fs.Lookup(name); f != nil {
 			// Visit reports explicitly supplied aliases, while both aliases

@@ -12,7 +12,7 @@ import (
 	"github.com/tmc/lib/examples/ds4-min/dsv4chat"
 )
 
-const interactiveHelp = "Commands:\n  /help          Show this help.\n  /think         Use normal thinking.\n  /think-max     Use maximum thinking (requires ctx >= 393216).\n  /nothink       Disable thinking.\n  /ctx N         Replace context capacity, preserving history.\n  /steer F       Query or set the live FFN steering scale.\n  /read FILE     Submit a text file.\n  /reset         Clear the conversation.\n  /quit, /exit   Leave the prompt.\n"
+const interactiveHelp = "Commands:\n  /help          Show this help.\n  /think [N]     Use normal thinking, or V4.1 effort 0..100.\n  /think-max     Use maximum thinking (V4.1: 100; V4: ctx >= 393216).\n  /nothink       Disable thinking.\n  /ctx N         Replace context capacity, preserving history.\n  /steer F       Query or set the live FFN steering scale.\n  /read FILE     Submit a text file.\n  /reset         Clear the conversation.\n  /quit, /exit   Leave the prompt.\n"
 
 type steeringControl interface {
 	steeringFFN() float32
@@ -25,13 +25,12 @@ type interactiveCommands struct {
 	output        io.Writer
 	maxTokenBytes int
 	steering      steeringControl
+	v41           bool
+	changeMode    func(ThinkMode, string) (dsv4chat.Action, error)
 }
 
 func (c *interactiveCommands) effectiveMode() ThinkMode {
-	if c.mode == ThinkMax && c.context < maxThinkContext {
-		return ThinkHigh
-	}
-	return c.mode
+	return c.mode.effective(c.v41, c.context)
 }
 
 func (c *interactiveCommands) command(line string) (dsv4chat.Action, error) {
@@ -50,22 +49,29 @@ func (c *interactiveCommands) command(line string) (dsv4chat.Action, error) {
 		_, err := io.WriteString(c.output, interactiveHelp)
 		return done, err
 	case "/think", "/think-max", "/nothink":
+		mode := ThinkHigh
 		if arg != "" {
-			return done, errors.New("/think N requires V4.1 and a level from 0 to 100")
-		}
-		label := "high"
-		c.mode = ThinkHigh
-		if name == "/nothink" {
-			c.mode = ThinkNone
-			label = "none"
-		}
-		if name == "/think-max" {
-			c.mode = ThinkMax
-			label = "max"
-			if c.effectiveMode() == ThinkHigh {
-				label = "high (ctx below 393216)"
+			var err error
+			if name != "/think" || !c.v41 {
+				return done, errors.New("/think N requires V4.1 and a level from 0 to 100")
 			}
+			mode, err = parseThinkLevel(arg)
+			if err != nil {
+				return done, errors.New("/think N requires V4.1 and a level from 0 to 100")
+			}
+		} else if name == "/nothink" {
+			mode = ThinkNone
+		} else if name == "/think-max" {
+			mode = ThinkMax
 		}
+		label := mode.name()
+		if mode == ThinkMax && mode.effective(c.v41, c.context) == ThinkHigh {
+			label = "high (ctx below 393216)"
+		}
+		if c.changeMode != nil {
+			return c.changeMode(mode, label)
+		}
+		c.mode = mode
 		_, err := fmt.Fprintf(c.output, "Thinking mode: %s.\n", label)
 		return done, err
 	case "/ctx":
