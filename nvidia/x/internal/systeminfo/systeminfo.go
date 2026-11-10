@@ -20,6 +20,7 @@ import (
 	"github.com/ebitengine/purego"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/nvml"
+	"github.com/tmc/lib/nvidia/x/hoststate"
 )
 
 // ErrIncompleteSystemInfo is returned when required hardware, clock, power, or
@@ -767,27 +768,14 @@ func ParseNVCCVersionOutput(output string) string {
 	return ""
 }
 
-// ReadLoadAvg reads the 1-, 5-, and 15-minute host CPU load averages from
-// /proc/loadavg on Linux or sysctl vm.loadavg on Darwin.
+// ReadLoadAvg reads the 1-, 5-, and 15-minute host CPU load averages with
+// hoststate.Sample. It returns zeros where the load cannot be read.
 func ReadLoadAvg() [3]float64 {
-	var out [3]float64
-	if data, err := os.ReadFile("/proc/loadavg"); err == nil {
-		fields := strings.Fields(string(data))
-		for i := 0; i < 3 && i < len(fields); i++ {
-			out[i], _ = strconv.ParseFloat(fields[i], 64)
-		}
-		return out
+	s, err := hoststate.Sample()
+	if err != nil {
+		return [3]float64{}
 	}
-	if runtime.GOOS == "darwin" {
-		if raw, err := exec.Command("sysctl", "-n", "vm.loadavg").Output(); err == nil {
-			cleaned := strings.Trim(strings.TrimSpace(string(raw)), "{}")
-			fields := strings.Fields(cleaned)
-			for i := 0; i < 3 && i < len(fields); i++ {
-				out[i], _ = strconv.ParseFloat(fields[i], 64)
-			}
-		}
-	}
-	return out
+	return [3]float64{s.Load1, s.Load5, s.Load15}
 }
 
 // SampleHostCPU inspects running host processes via ps and returns the top
