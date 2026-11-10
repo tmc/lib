@@ -23,7 +23,7 @@ var _ = cudadiag.SystemInfo(SystemInfo{})
 // TestMutation builds servebench with a wrong TTFT computation and checks
 // that testdata/script/ttft.txt fails against it. The copy is built as its
 // own module, which also checks the command needs only the standard
-// library.
+// library and nvidia/x/goodput.
 func TestMutation(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a mutated binary per case")
@@ -98,7 +98,7 @@ func TestMutation(t *testing.T) {
 }
 
 // copySources copies the command's non-test Go files to dir as a module
-// with no requirements.
+// whose only requirement is a copy of nvidia/x/goodput.
 func copySources(t *testing.T, dir string) {
 	t.Helper()
 	names, err := filepath.Glob("*.go")
@@ -117,7 +117,41 @@ func copySources(t *testing.T, dir string) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module servebench\n\ngo 1.26\n"), 0o666); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(servebenchMod), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	gp := filepath.Join(dir, "goodput")
+	if err := os.Mkdir(gp, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	names, err = filepath.Glob("../../goodput/*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(gp, filepath.Base(name)), data, 0o666); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(gp, "go.mod"), []byte("module github.com/tmc/lib/nvidia/x/goodput\n\ngo 1.26\n"), 0o666); err != nil {
 		t.Fatal(err)
 	}
 }
+
+// servebenchMod is the go.mod of a copy of the command: the goodput
+// package is its only requirement.
+const servebenchMod = `module servebench
+
+go 1.26
+
+require github.com/tmc/lib/nvidia/x/goodput v0.0.0
+
+replace github.com/tmc/lib/nvidia/x/goodput => ./goodput
+`

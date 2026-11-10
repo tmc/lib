@@ -5,6 +5,7 @@
 // Usage:
 //
 //	servebench run -url URL -engine NAME -model ID [flags]
+//	servebench ladder -url URL -model ID -lo R -hi R -slo-ttft-p99 D -slo-itl-p99 D [flags]
 //	servebench compare [-allow-contended] A.json[,A2.json...] B.json[,B2.json...]
 //	servebench summary R.json
 //
@@ -69,6 +70,17 @@
 // engine (-engine-pid and its descendants), or on a unified-memory GPU (such as
 // NVIDIA GB10) a non-engine host CPU process at or above 50% CPU, marks the
 // record contended.
+//
+// Ladder finds goodput at an SLO with a goodput.Ladder, the search
+// the pdsim policy search also uses, so predicted and measured goodput
+// share one definition. Each run sends -n open-loop Poisson requests at
+// the ladder's rate, from a prompt set of its own: no rung or run repeats
+// another's prompts, or those of servebench run. A rate passes only if
+// every one of its -runs runs measures -n requests, none failed or
+// stopped short under -ignore-eos, and the p99 TTFT and ITL meet
+// -slo-ttft-p99 and -slo-itl-p99. The record holds the search result,
+// with every run's p99s, and each run's prompt-set hash and summary.
+// Ladder does not read /metrics or sample the GPU.
 //
 // A load point with any failed request, any short output under
 // -ignore-eos, a prefix-cache hit rate above 1%, missing prefix-cache

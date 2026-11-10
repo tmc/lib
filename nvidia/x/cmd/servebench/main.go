@@ -20,11 +20,13 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: servebench run|compare|summary [flags]")
+		return errors.New("usage: servebench run|ladder|compare|summary [flags]")
 	}
 	switch args[0] {
 	case "run":
 		return runCmd(args[1:], stdout, stderr)
+	case "ladder":
+		return ladderCmd(args[1:], stdout, stderr)
 	case "compare":
 		return compareCmd(args[1:], stdout, stderr)
 	case "summary":
