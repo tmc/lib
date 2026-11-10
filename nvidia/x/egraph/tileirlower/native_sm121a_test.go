@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -23,10 +24,16 @@ import (
 
 const nativeSM121AEnv = "TILEIRLOWER_NATIVE_SM121A"
 
-const (
-	abbaBlocks   = 20  // ABBA blocks per kernel and row count
-	abbaLaunches = 200 // launches timed per sample
-)
+const abbaLaunches = 200 // launches timed per sample
+
+// abbaBlocks is the number of ABBA blocks per kernel and row count:
+// $TILEIRLOWER_ABBA_BLOCKS, or 20.
+var abbaBlocks = func() int {
+	if n, err := strconv.Atoi(os.Getenv("TILEIRLOWER_ABBA_BLOCKS")); err == nil && n > 0 {
+		return n
+	}
+	return 20
+}()
 
 // nativeGPU is the device and stream of a native test, with cleanups
 // registered on t.
@@ -123,6 +130,14 @@ func (g *nativeGPU) load(cubin []byte, name string) *cuda.Kernel {
 // with: tileiras fixes the block size in the CUBIN (EIATTR_REQNTID).
 func (g *nativeGPU) assemble(bc []byte, name string) (*cuda.Kernel, [3]uint32) {
 	g.t.Helper()
+	k, block, _ := g.assembleCUBIN(bc, name)
+	return k, block
+}
+
+// assembleCUBIN is assemble that also returns the CUBIN, so that a test can
+// load it a second time as an A/A control.
+func (g *nativeGPU) assembleCUBIN(bc []byte, name string) (*cuda.Kernel, [3]uint32, []byte) {
+	g.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	res, err := tileiras.Assemble(ctx, bc, tileiras.WithGPUName("sm_121"), tileiras.WithOptLevel(3))
@@ -137,7 +152,7 @@ func (g *nativeGPU) assemble(bc []byte, name string) (*cuda.Kernel, [3]uint32) {
 	if err := checkBlock(req, block); err != nil {
 		g.t.Fatal(err)
 	}
-	return g.load(res.CUBIN, name), block
+	return g.load(res.CUBIN, name), block, res.CUBIN
 }
 
 // deviceTime returns the device time of one call of launch, averaged over
@@ -232,8 +247,9 @@ func nativeInputs(k cudalower.RowKernel, rows int) map[string][]float32 {
 // two ways on the GB10: its Tile IR module through tileiras, and
 // cudalower's CUDA C++ through NVRTC for sm_121a. For 1 and 64 rows it
 // checks both against the float64 reference (agreeAbs + agreeRel*|ref|),
-// logs their registers, and times them in 20 ABBA blocks, NVRTC as the
-// baseline. Timing is reported, not gated. It needs
+// logs their registers, and times them in abbaBlocks ABBA blocks, NVRTC as
+// the baseline, then the tileiras kernel against a second load of its own
+// CUBIN as the A/A floor. Timing is reported, not gated. It needs
 // TILEIRLOWER_NATIVE_SM121A=1, gpu-lock and tileiras on PATH or in a CUDA
 // 13.5 toolkit tileiras can find.
 func TestTileIRASNativeSM121ABenchmark(t *testing.T) {
@@ -254,7 +270,8 @@ func TestTileIRASNativeSM121ABenchmark(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			tile, tileBlk := g.assemble(bc, k.Name)
+			tile, tileBlk, cubin := g.assembleCUBIN(bc, k.Name)
+			tileAA := g.load(cubin, k.Name) // the same CUBIN in a second module: the A/A arm
 
 			body, err := k.CUDA()
 			if err != nil {
@@ -314,6 +331,9 @@ func TestTileIRASNativeSM121ABenchmark(t *testing.T) {
 				runTile := func() error {
 					return cudalaunch.Kernel(tile.Raw()).Grid(uint32(rows), 1, 1).Block(tileBlk[0], tileBlk[1], tileBlk[2]).On(g.stream).Launch(tileArgs...)
 				}
+				runTileAA := func() error {
+					return cudalaunch.Kernel(tileAA.Raw()).Grid(uint32(rows), 1, 1).Block(tileBlk[0], tileBlk[1], tileBlk[2]).On(g.stream).Launch(tileArgs...)
+				}
 				runCUDA := func() error {
 					return cudalaunch.Kernel(nv.Raw()).Grid(uint32(grid[0]), uint32(grid[1]), uint32(grid[2])).
 						Block(uint32(block[0]), uint32(block[1]), uint32(block[2])).On(g.stream).Launch(cudaArgs...)
@@ -340,6 +360,9 @@ func TestTileIRASNativeSM121ABenchmark(t *testing.T) {
 				s := g.abba(runCUDA, runTile)
 				t.Logf("rows=%d ABBA x%d: nvrtc %.3f us, tileiras %.3f us (derived), speedup %.3f (min %.3f), wins %d losses %d, sign p %.3g",
 					rows, abbaBlocks, s.Baseline, s.Candidate, s.Ratio, s.MinRatio, s.Wins, s.Losses, s.SignP)
+				aa := g.abba(runTile, runTileAA)
+				t.Logf("rows=%d A/A x%d: tileiras %.3f us, tileiras again %.3f us (derived), speedup %.3f (min %.3f), wins %d losses %d, sign p %.3g",
+					rows, abbaBlocks, aa.Baseline, aa.Candidate, aa.Ratio, aa.MinRatio, aa.Wins, aa.Losses, aa.SignP)
 			}
 		})
 	}
