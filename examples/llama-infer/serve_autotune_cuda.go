@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tmc/lib/examples/internal/regime"
 	"github.com/tmc/lib/examples/internal/servesettings"
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
@@ -282,14 +283,14 @@ func (b *serveBackend) startAutotune(c servesettings.Compiler) {
 	b.autotuneStop = func() { cancel(); <-done }
 	go func() {
 		defer close(done)
-		if err := b.autotune(ctx, c.ContinualAutotuneOut); err != nil {
+		if err := b.autotune(ctx, c.ContinualAutotuneOut, defaultServeAutotuneWorkload); err != nil {
 			log.Printf("serve autotune: %v", err)
 		}
 	}()
 }
 
-func (b *serveBackend) autotune(ctx context.Context, out string) (err error) {
-	eng, err := newServeAutotuneCUDA(b.engine, b.step, &b.stepMu, defaultServeAutotuneWorkload)
+func (b *serveBackend) autotune(ctx context.Context, out string, work serveAutotuneWorkload) (err error) {
+	eng, err := newServeAutotuneCUDA(b.engine, b.step, &b.stepMu, work)
 	if err != nil {
 		return err
 	}
@@ -321,4 +322,36 @@ func writeServeAutotuneLineage(path string, round *serveAutotuneRound, start tim
 	}
 	err = cudaotlp.WriteSpansJSONL(f, spans)
 	return errors.Join(err, f.Close())
+}
+
+// startRegimeWatch watches the request load when serve.regime_reextract is
+// set. Its re-extraction is an autotune round on the default workload with
+// the load's mean prompt length as context; the round's lineage goes to
+// serve.continual_autotune_out when that is set. Close stops it.
+func (b *serveBackend) startRegimeWatch(c servesettings.Compiler) error {
+	if !c.RegimeReextract {
+		return nil
+	}
+	switch {
+	case b.desc != nil:
+		log.Printf("serve regime: disabled: descriptor-planned steps")
+		return nil
+	case b.step.tp != nil || b.step.reqTrace != nil:
+		log.Printf("serve regime: disabled: tensor-parallel or request-traced steps")
+		return nil
+	}
+	w, err := newServeRegimeWatcher(func(ctx context.Context, f regime.Features) error {
+		work := defaultServeAutotuneWorkload
+		n, err := serveRegimeContext(f, work.ParityTokens, b.engine.mCfg.MaxSeqLen)
+		if err != nil {
+			return err
+		}
+		work.Context = n
+		return b.autotune(ctx, c.ContinualAutotuneOut, work)
+	}, nil, nil)
+	if err != nil {
+		return fmt.Errorf("serve regime: %w", err)
+	}
+	b.regime = w
+	return nil
 }

@@ -1,0 +1,171 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/tmc/lib/examples/internal/continuousbatch"
+	"github.com/tmc/lib/examples/internal/regime"
+)
+
+// Regime re-extraction (serve.regime_reextract) classifies the load of
+// finished requests into regimes. When the load stays outside every regime
+// for the dwell, the watcher runs one background re-extraction for it, a
+// gated autotune round shaped like that load. A round that completes
+// admits a new regime around the load; a round that fails refuses it, and
+// the server stays on the nearest regime.
+//
+// No per-regime plan table exists yet, so a regime switch is only logged.
+
+// serveRegimes are the calibrated regimes: short chat, a long-prompt
+// burst, and decode-heavy load.
+var serveRegimes = []regime.Regime{
+	{Name: "chat", PromptTokens: regime.Range{Min: 0, Max: 512}, OutputTokens: regime.Range{Min: 0, Max: 256}},
+	{Name: "long_prompt", PromptTokens: regime.Range{Min: 512, Max: 8192}, OutputTokens: regime.Range{Min: 0, Max: 256}},
+	{Name: "decode_heavy", PromptTokens: regime.Range{Min: 0, Max: 512}, OutputTokens: regime.Range{Min: 256, Max: 4096}},
+}
+
+const (
+	serveRegimeWindow = time.Minute
+	serveRegimeDwell  = 30 * time.Second
+)
+
+// A serveRegimeReextractor re-extracts a plan for load f. It returns nil
+// if the result was admitted.
+type serveRegimeReextractor func(ctx context.Context, f regime.Features) error
+
+// serveRegimeWatcher feeds finished requests to a regime controller and
+// runs its re-extractions in the background.
+type serveRegimeWatcher struct {
+	reextract serveRegimeReextractor
+	now       func() time.Time
+	logf      func(format string, args ...any)
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+
+	mu     sync.Mutex
+	win    *regime.Window
+	ctl    *regime.Controller
+	n      int // re-extractions started
+	closed bool
+}
+
+// newServeRegimeWatcher returns a watcher over serveRegimes that starts in
+// chat. A nil now uses time.Now and a nil logf uses log.Printf.
+func newServeRegimeWatcher(reextract serveRegimeReextractor, now func() time.Time, logf func(string, ...any)) (*serveRegimeWatcher, error) {
+	cls, err := regime.NewClassifier(serveRegimes)
+	if err != nil {
+		return nil, err
+	}
+	ctl, err := regime.NewController(cls, serveRegimes[0].Name, serveRegimeDwell)
+	if err != nil {
+		return nil, err
+	}
+	win, err := regime.NewWindow(serveRegimeWindow)
+	if err != nil {
+		return nil, err
+	}
+	if now == nil {
+		now = time.Now
+	}
+	if logf == nil {
+		logf = log.Printf
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &serveRegimeWatcher{reextract: reextract, now: now, logf: logf, ctx: ctx, cancel: cancel, win: win, ctl: ctl}, nil
+}
+
+// observe records one finished request. Requests that never ran are not
+// load and are ignored.
+func (w *serveRegimeWatcher) observe(o continuousbatch.RequestObservation) {
+	if o.SubmittedAt.IsZero() || !o.FirstToken {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return
+	}
+	if err := w.win.Add(o.SubmittedAt, o.PromptTokens, o.Generated); err != nil {
+		w.logf("serve regime: %v", err)
+		return
+	}
+	now := w.now()
+	f, ok := w.win.Features(now)
+	if !ok {
+		return
+	}
+	ev := w.ctl.Observe(now, f)
+	switch ev.Action {
+	case regime.Switch:
+		w.logf("serve regime: switch %s to %s (rate %.2f/s, prompt %.0f, output %.0f)", ev.From, ev.To, f.ArrivalRate, f.PromptTokens, f.OutputTokens)
+	case regime.Reextract:
+		w.n++
+		name := "reextract-" + strconv.Itoa(w.n)
+		w.logf("serve regime: load outside every regime (rate %.2f/s, prompt %.0f, output %.0f): re-extracting %s on %s", f.ArrivalRate, f.PromptTokens, f.OutputTokens, name, ev.From)
+		w.wg.Add(1)
+		go w.run(name, f)
+	}
+}
+
+// run re-extracts for f and admits or refuses the result.
+func (w *serveRegimeWatcher) run(name string, f regime.Features) {
+	defer w.wg.Done()
+	start := w.now()
+	err := w.reextract(w.ctx, f)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err == nil {
+		err = w.ctl.Admit(serveRegimeAround(name, f))
+		if err == nil {
+			w.logf("serve regime: %s admitted after %v", name, w.now().Sub(start))
+			return
+		}
+	}
+	w.logf("serve regime: %s refused after %v: %v", name, w.now().Sub(start), err)
+	if rerr := w.ctl.Refuse(); rerr != nil {
+		w.logf("serve regime: %v", rerr)
+	}
+}
+
+// serveRegimeAround returns a regime named name spanning a factor of two
+// on either side of f's prompt and output lengths.
+func serveRegimeAround(name string, f regime.Features) regime.Regime {
+	return regime.Regime{
+		Name:         name,
+		PromptTokens: regime.Range{Min: f.PromptTokens / 2, Max: f.PromptTokens * 2},
+		OutputTokens: regime.Range{Min: f.OutputTokens / 2, Max: f.OutputTokens * 2},
+	}
+}
+
+// stats returns the controller's counters and current regime.
+func (w *serveRegimeWatcher) stats() (regime.Stats, string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.ctl.Stats(), w.ctl.Current()
+}
+
+// close cancels running re-extractions and waits for them.
+func (w *serveRegimeWatcher) close() {
+	w.mu.Lock()
+	w.closed = true
+	w.mu.Unlock()
+	w.cancel()
+	w.wg.Wait()
+}
+
+// serveRegimeContext returns the autotune context length for load f: its
+// mean prompt length, at least one token, leaving room for parity tokens
+// within maxSeq positions.
+func serveRegimeContext(f regime.Features, parityTokens, maxSeq int) (int, error) {
+	if maxSeq-parityTokens < 1 {
+		return 0, fmt.Errorf("regime context: %d positions leave no room for %d parity tokens", maxSeq, parityTokens)
+	}
+	return min(max(int(f.PromptTokens+0.5), 1), maxSeq-parityTokens), nil
+}

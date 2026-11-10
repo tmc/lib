@@ -59,6 +59,8 @@ type serveBackend struct {
 	// autotuneStop, if set, cancels the background autotune round and
 	// waits for it; see startAutotune.
 	autotuneStop func()
+	// regime, if set, watches the request load; see startRegimeWatch.
+	regime *serveRegimeWatcher
 }
 
 // serveSequence is the scheduler state of a sequence on serveBackend.
@@ -173,6 +175,11 @@ func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend,
 	}
 	if err := b.initDescriptors(serveDescriptorOptionsFromFlags(), cfg.ModelPath); err != nil {
 		_ = closeServeStep(green, step)
+		return nil, err
+	}
+	if err := b.startRegimeWatch(snapshot.Compiler); err != nil {
+		_ = b.desc.close()
+		_ = step.close()
 		return nil, err
 	}
 	b.startAutotune(snapshot.Compiler)
@@ -838,6 +845,9 @@ func (b *serveBackend) Close() {
 	if b.autotuneStop != nil {
 		b.autotuneStop()
 	}
+	if b.regime != nil {
+		b.regime.close()
+	}
 	b.stepMu.Lock()
 	defer b.stepMu.Unlock()
 	_ = b.desc.close()
@@ -847,6 +857,9 @@ func (b *serveBackend) Close() {
 }
 
 func (b *serveBackend) observeRequest(o continuousbatch.RequestObservation) {
+	if b.regime != nil {
+		b.regime.observe(o)
+	}
 	if b.step.reqTrace != nil && b.step.reqTrace.flight != nil {
 		b.step.reqTrace.flight.observe(o)
 	}
