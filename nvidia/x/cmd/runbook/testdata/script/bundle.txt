@@ -58,7 +58,7 @@ stdout '^TIMEOUT 02-hang exceeded 1s limit$'
 stdout '^FAIL 03-fail exit status 3$'
 stdout '^FAIL 04-empty output records.jsonl: missing$'
 stdout '^redaction pass'
-! grep '10\.20\.30\.40|0b2649cd' r1/steps/01-hello/stdout.txt
+! grep '10\.20\.30\.40|4000-8000' r1/steps/01-hello/stdout.txt
 grep '\[ipv4-[0-9a-f]{8}\] \[uuid-[0-9a-f]{8}\]' r1/steps/01-hello/stdout.txt
 ! grep rack-node-17 r1/steps/01-hello/facts.json
 grep '"seconds": [12]\.' r1/steps/02-hang/status.json
@@ -127,7 +127,7 @@ not really a cubin
     {
       "name": "01-hello",
       "command": "sh",
-      "args": ["-c", "echo node 10.20.30.40 GPU-0b2649cd-f5c3-ee67-5b8e-b18d60595e9d; echo codename Redwood; echo '{\"host\": \"rack-node-17\", \"gpus\": []}' > facts.json"],
+      "args": ["-c", "echo node 10.20.30.40 GPU-00000000-0000-4000-8000-000000000001; echo codename Redwood; echo '{\"host\": \"rack-node-17\", \"gpus\": []}' > facts.json"],
       "timeout": "10s",
       "outputs": [{"path": "facts.json", "schema": "json"}, {"path": "stdout.txt", "schema": "text"}],
       "pass": "exit0"

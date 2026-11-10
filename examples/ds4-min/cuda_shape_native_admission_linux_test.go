@@ -17,6 +17,7 @@ import (
 )
 
 const shapeNativeDriver = "/usr/lib/aarch64-linux-gnu/libcuda.so.580.173.02"
+const shapeNativeUUIDSHA256 = "dacaf4b67ff6864e468fb88b74148ade73ce3a2b3113e37c4d4e5af8caeb7660"
 const shapeNativeNVRTC = "/usr/local/cuda-13.0/targets/sbsa-linux/lib/libnvrtc.so"
 
 var shapeNativeLibraryPins = map[string]string{
@@ -72,7 +73,9 @@ func shapeNativeDevice(t *testing.T, dir, prefix string, owners ...*shapeStateNa
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprintf("%x", uuid.Bytes) != "0b2649cdf5c3ee675b8eb18d60595e9d" || !strings.EqualFold(pci, "000f:01:00.0") {
+	// The device is pinned by the SHA-256 of its UUID bytes, so the
+	// identity check holds without the source naming the device.
+	if fmt.Sprintf("%x", sha256.Sum256(uuid.Bytes[:])) != shapeNativeUUIDSHA256 || !strings.EqualFold(pci, "000f:01:00.0") {
 		t.Fatal("NATIVE_DEVICE_IDENTITY")
 	}
 	flags, active, err := raw.PrimaryCtxGetState()

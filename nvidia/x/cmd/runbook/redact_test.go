@@ -21,7 +21,7 @@ func TestRedactTree(t *testing.T) {
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	clean := "node " + host + " at 10.20.30.40\nserial: 1654922004871\nGPU-0b2649cd-f5c3-ee67-5b8e-b18d60595e9d\n"
+	clean := "node " + host + " at 10.20.30.40\nserial: 1654922004871\nGPU-00000000-0000-4000-8000-000000000001\n"
 	write := func(name, data string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(out, name), []byte(data), 0o644); err != nil {
@@ -42,7 +42,7 @@ func TestRedactTree(t *testing.T) {
 		t.Fatalf("clean tree: verdict %s, hits %+v", rep.Verdict, rep.Hits)
 	}
 	data, _ := os.ReadFile(filepath.Join(out, "stdout.txt"))
-	for _, v := range []string{host, "10.20.30.40", "1654922004871", "0b2649cd"} {
+	for _, v := range []string{host, "10.20.30.40", "1654922004871", "4000-8000"} {
 		if len(v) >= 3 && strings.Contains(string(data), v) {
 			t.Errorf("redacted output still holds %q:\n%s", v, data)
 		}

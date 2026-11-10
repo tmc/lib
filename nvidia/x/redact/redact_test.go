@@ -23,7 +23,7 @@ func TestReplace(t *testing.T) {
 		{"ipv6", "addr fe80::1c2:3ff:fe4a:5b6c%eth0", "ipv6"},
 		{"ipv6 full", "2001:0db8:85a3:0000:0000:8a2e:0370:7334", "ipv6"},
 		{"mac", "ether 0c:42:a1:3b:9e:f0", "mac"},
-		{"gpu uuid", "GPU-0b2649cd-f5c3-ee67-5b8e-b18d60595e9d", "uuid"},
+		{"gpu uuid", "GPU-00000000-0000-4000-8000-000000000001", "uuid"},
 		{"cluster uuid", `"cluster_uuid": "3f1e8f0e-2a6b-4c1d-9e7f-0123456789ab"`, "uuid"},
 		{"pci", "bus 0000000F:01:00.0", "pci"},
 		{"home", "/home/alice/ckpt", "path"},

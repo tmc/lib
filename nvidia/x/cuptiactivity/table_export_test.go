@@ -154,7 +154,7 @@ func sampleActivityJournalForTableExport() ActivityJournal {
 			Arch:                   "arm64",
 			GPUIndex:               0,
 			GPUName:                "NVIDIA GB10",
-			UUID:                   "GPU-0b2649cd-f5c3-ee67-5b8e-b18d60595e9d",
+			UUID:                   "GPU-00000000-0000-4000-8000-000000000001",
 			SMArch:                 "sm_121a",
 			SMCount:                48,
 			L2CacheBytes:           25165824,

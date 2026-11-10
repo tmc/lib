@@ -54,7 +54,7 @@ func TestSendRedacts(t *testing.T) {
 	in := spansWith(t, map[string]any{
 		"peer":       "10.20.30.40",
 		"note":       "ran on " + host,
-		"gpu.uuid":   "GPU-0b2649cd-f5c3-ee67-5b8e-b18d60595e9d",
+		"gpu.uuid":   "GPU-00000000-0000-4000-8000-000000000001",
 		"checkpoint": "/home/alice/ckpt",
 		"host":       "gpu-node-17",
 	})
@@ -63,7 +63,7 @@ func TestSendRedacts(t *testing.T) {
 		t.Fatalf("run: %v (stderr %s)", err, errb.String())
 	}
 	body := body(rcv)
-	for _, v := range []string{"10.20.30.40", "0b2649cd", "alice", "gpu-node-17", host} {
+	for _, v := range []string{"10.20.30.40", "4000-8000", "alice", "gpu-node-17", host} {
 		if len(v) >= 3 && bytes.Contains(body, []byte(v)) {
 			t.Errorf("posted body holds %q", v)
 		}

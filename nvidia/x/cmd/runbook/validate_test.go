@@ -100,7 +100,7 @@ func TestValidateResults(t *testing.T) {
 			redact: true,
 			mutate: func(t *testing.T, results string) {
 				edit(t, results, "steps/01-a/stdout.txt", func(s string) string {
-					return s + "GPU-0b2649cd-f5c3-ee67-5b8e-b18d60595e9d\n"
+					return s + "GPU-00000000-0000-4000-8000-000000000001\n"
 				})
 			},
 			want: map[string]string{"results redaction scan": "steps/01-a/stdout.txt: 1 uuid"},

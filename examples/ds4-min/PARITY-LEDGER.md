@@ -7083,7 +7083,7 @@ instantiation with `CUDA_ERROR_STREAM_CAPTURE_UNSUPPORTED`. This tests the
 mode choice at the executed capture site rather than an unrelated mutant.
 All three runs held gpu-lock, and each release logged its workload return code.
 
-Hardware UUID `GPU-0b2649cd-f5c3-ee67-5b8e-b18d60595e9d`, driver 580.173.02,
+Hardware: the GB10 host (GPU UUID withheld), driver 580.173.02,
 Go go1.27.1 linux/arm64. The fixture uses the registered chat-v2 IQ2XXS model,
 context 128 and two evaluations per state. Raw logs and the mutant patch are
 retained on both hosts beneath `~/tmp/ds4-lib-workflow/20261007-g9-graph`
