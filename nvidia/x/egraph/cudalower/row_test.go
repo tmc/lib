@@ -421,7 +421,6 @@ func TestRowLaunch(t *testing.T) {
 		return k
 	}
 	with := func(k RowKernel, f func(*RowKernel)) RowKernel { f(&k); return k }
-	cluster := func(k *RowKernel) { k.Cluster = true }
 	for _, tt := range []struct {
 		name        string
 		k           RowKernel
@@ -446,12 +445,12 @@ func TestRowLaunch(t *testing.T) {
 		{"threads256/1", with(sw(8192), func(k *RowKernel) { k.Threads = 256 }), 1, "act", [3]int{1, 1, 1}, [3]int{256, 1, 1}, 4},
 		{"embedded/1", sw(8192).inBlock(256), 1, "act", [3]int{1, 1, 1}, [3]int{256, 1, 1}, 4},
 		// An 8-CTA cluster per row up to ClusterMaxRows, one wide block above.
-		{"cluster2048/1", with(norm(2048), cluster), 1, "norm_cluster", [3]int{8, 1, 1}, [3]int{32, 1, 1}, 0},
-		{"cluster2048/64", with(norm(2048), cluster), 64, "norm_cluster", [3]int{8, 64, 1}, [3]int{32, 1, 1}, 0},
-		{"cluster2048/65", with(norm(2048), cluster), 65, "norm_wide", [3]int{65, 1, 1}, [3]int{256, 1, 1}, 0},
-		{"cluster8192/1", with(sw(8192), cluster), 1, "act_cluster", [3]int{8, 1, 1}, [3]int{128, 1, 1}, 0},
-		{"cluster8192/65", with(sw(8192), cluster), 65, "act_wide", [3]int{65, 1, 1}, [3]int{1024, 1, 1}, 0},
-		{"clustermax/2", with(sw(8192), func(k *RowKernel) { k.Cluster, k.ClusterMaxRows = true, 1 }), 2, "act_wide", [3]int{2, 1, 1}, [3]int{1024, 1, 1}, 0},
+		{"cluster2048/1", clusterPreNorm(2048, BF16), 1, "row_prenorm_cluster", [3]int{8, 1, 1}, [3]int{32, 1, 1}, 0},
+		{"cluster2048/64", clusterPreNorm(2048, BF16), 64, "row_prenorm_cluster", [3]int{8, 64, 1}, [3]int{32, 1, 1}, 0},
+		{"cluster2048/65", clusterPreNorm(2048, BF16), 65, "row_prenorm_wide", [3]int{65, 1, 1}, [3]int{256, 1, 1}, 0},
+		{"cluster8192/1", clusterPreNorm(8192, BF16), 1, "row_prenorm_cluster", [3]int{8, 1, 1}, [3]int{128, 1, 1}, 0},
+		{"cluster8192/65", clusterPreNorm(8192, BF16), 65, "row_prenorm_wide", [3]int{65, 1, 1}, [3]int{1024, 1, 1}, 0},
+		{"clustermax/2", with(clusterPreNorm(8192, BF16), func(k *RowKernel) { k.ClusterMaxRows = 1 }), 2, "row_prenorm_wide", [3]int{2, 1, 1}, [3]int{1024, 1, 1}, 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			l := tt.k.Launch(tt.rows)
@@ -490,7 +489,7 @@ func TestRowLaunch(t *testing.T) {
 		}
 	}
 	// 8 CTAs of 32 threads would hold one value each of a 256-wide row.
-	if k := with(norm(256), cluster); k.CanCluster() {
+	if k := clusterPreNorm(256, BF16); k.CanCluster() {
 		t.Error("CanCluster accepts rows of 256")
 	} else if _, err := k.CUDA(); err == nil || !strings.Contains(err.Error(), "cluster width") {
 		t.Errorf("cluster over 256: CUDA error = %v, want one naming the cluster width", err)

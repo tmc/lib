@@ -1,7 +1,6 @@
 package cudalower
 
 import (
-	"bytes"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -94,14 +93,17 @@ func TestAddRMSNormFP8(t *testing.T) {
 					bufs["res_x_scale"] = typed{F32, randVals(r, rows, 0.1)}
 					bufs["res_w_scale"] = typed{F32, randVals(r, d, 0.1)}
 				}
-				_, want := runRowKernel(t, k, rows, bufs)
+				got, want := runRowKernel(t, k, rows, bufs)
+				for _, o := range k.Outputs {
+					agree(t, o.Name, o.DType, got[o.Name], want[o.Name])
+				}
 				at := func(name string, i int) float64 { return float64(float32(bufs[name].vals[i])) }
 				at32 := func(name string, i int) float32 { return float32(bufs[name].vals[i]) }
 				y := make([][]float64, rows)
 				y32 := make([][]float32, rows)
-				h32 := make([]float32, rows*d)
 				for row := range y {
 					h := make([]float64, d)
+					h32 := make([]float32, d)
 					var ss, ss32 float64
 					for c := range h {
 						res, res32 := at("res", row*d+c), at32("res", row*d+c)
@@ -110,9 +112,13 @@ func TestAddRMSNormFP8(t *testing.T) {
 							res32 = res32 * at32("res_x_scale", row) * at32("res_w_scale", c)
 						}
 						h[c] = at("x", row*d+c) + res
-						h32[row*d+c] = at32("x", row*d+c) + res32
+						h32[c] = at32("x", row*d+c) + res32
 						ss += h[c] * h[c]
-						ss32 += float64(h32[row*d+c] * h32[row*d+c])
+						ss32 += float64(h32[c] * h32[c])
+						// One rounding may differ: the kernel may fuse the multiply and add.
+						if g := got["x_out"][row*d+c]; math.Abs(g-float64(h32[c])) > 1e-6*math.Abs(float64(h32[c])) {
+							t.Fatalf("x_out[%d,%d] = %g, want %g", row, c, g, h32[c])
+						}
 					}
 					inv := 1 / math.Sqrt(ss/float64(d)+eps)
 					rs32 := float32(1 / math.Sqrt(float64(float32(ss32)/float32(d)+eps)))
@@ -121,21 +127,10 @@ func TestAddRMSNormFP8(t *testing.T) {
 					for c := range h {
 						w := BF16.Round(float32(bufs["w"].vals[c]))
 						y[row][c] = h[c] * inv * float64(w)
-						y32[row][c] = h32[row*d+c] * (rs32 * w)
+						y32[row][c] = h32[c] * (rs32 * w)
 					}
 				}
-				for sched, got := range fp8Schedules(t, k, rows, bufs) {
-					for _, o := range k.Outputs {
-						agree(t, sched+" "+o.Name, o.DType, got[o.Name], want[o.Name])
-					}
-					// One rounding may differ: the kernel may fuse the multiply and add.
-					for i, h := range h32 {
-						if g := got["x_out"][i]; math.Abs(g-float64(h)) > 1e-6*math.Abs(float64(h)) {
-							t.Fatalf("%s: x_out[%d] = %g, want %g", sched, i, g, h)
-						}
-					}
-					checkFP8Rows(t, sched, d, y, y32, got["out"], got["scale"])
-				}
+				checkFP8Rows(t, "emulated", d, y, y32, got["out"], got["scale"])
 			})
 		}
 	}
@@ -162,7 +157,10 @@ func TestSwiGLUFP8(t *testing.T) {
 					bufs["x_scale"] = typed{F32, randVals(r, rows, 0.5)}
 					bufs["w_scale"] = typed{F32, randVals(r, 2*inter, 0.5)}
 				}
-				_, want := runRowKernel(t, k, rows, bufs)
+				got, want := runRowKernel(t, k, rows, bufs)
+				for _, o := range k.Outputs {
+					agree(t, o.Name, o.DType, got[o.Name], want[o.Name])
+				}
 				at := func(name string, i int) float64 { return float64(float32(bufs[name].vals[i])) }
 				at32 := func(name string, i int) float32 { return float32(bufs[name].vals[i]) }
 				y := make([][]float64, rows)
@@ -183,66 +181,10 @@ func TestSwiGLUFP8(t *testing.T) {
 						y32[row][c] = g32 / (1 + float32(math.Exp(float64(-g32)))) * u32
 					}
 				}
-				for sched, got := range fp8Schedules(t, k, rows, bufs) {
-					for _, o := range k.Outputs {
-						agree(t, sched+" "+o.Name, o.DType, got[o.Name], want[o.Name])
-					}
-					checkFP8Rows(t, sched, inter, y, y32, got["out"], got["scale"])
-				}
+				checkFP8Rows(t, "emulated", inter, y, y32, got["out"], got["scale"])
 			})
 		}
 	}
-}
-
-// fp8Schedules runs k emulated over rows in every schedule: its plain
-// kernel and, if k can cluster, its 8-CTA cluster kernel, its wide kernel and
-// its launcher. It checks that the cluster and wide kernels store the same bytes,
-// as their reductions associate alike, and that the launcher runs the kernel
-// Launch names. It returns each schedule's outputs.
-func fp8Schedules(t *testing.T, k RowKernel, rows int, bufs map[string]typed) map[string]map[string][]float64 {
-	t.Helper()
-	if !k.CanCluster() {
-		res := runRowVariant(t, k, mustCUDA(t, k), rows, "plain", bufs)
-		out := make(map[string][]float64)
-		for _, o := range k.Outputs {
-			out[o.Name] = decode(o.DType, res[o.Name])
-		}
-		return map[string]map[string][]float64{"plain": out}
-	}
-	c := k
-	c.Cluster = true
-	src := mustCUDA(t, c)
-	l, err := c.Launcher()
-	if err != nil {
-		t.Fatal(err)
-	}
-	src += l
-	raw := make(map[string]map[string][]byte)
-	for _, v := range []string{"plain", "cluster", "wide", "launch"} {
-		kv := c
-		if v == "plain" {
-			kv = k
-		}
-		raw[v] = runRowVariant(t, kv, src, rows, v, bufs)
-	}
-	chosen := strings.TrimPrefix(strings.TrimPrefix(c.Launch(rows).Kernel, k.Name), "_")
-	if chosen == "" {
-		chosen = "plain"
-	}
-	out := make(map[string]map[string][]float64)
-	for v, res := range raw {
-		out[v] = make(map[string][]float64)
-		for _, o := range k.Outputs {
-			out[v][o.Name] = decode(o.DType, res[o.Name])
-			if v == "wide" && !bytes.Equal(res[o.Name], raw["cluster"][o.Name]) {
-				t.Errorf("wide %s differs from cluster", o.Name)
-			}
-			if v == "launch" && !bytes.Equal(res[o.Name], raw[chosen][o.Name]) {
-				t.Errorf("launcher %s differs from %s, which Launch(%d) names", o.Name, chosen, rows)
-			}
-		}
-	}
-	return out
 }
 
 func TestLowerFP8Epilogue(t *testing.T) {
@@ -303,6 +245,7 @@ func TestRowKernelScalarOutputErrors(t *testing.T) {
 		"vector":  func(k *RowKernel) { k.Outputs[scale].Value = "y" },
 		"grouped": func(k *RowKernel) { k.Outputs[scale].Group = 2 },
 		"indexed": func(k *RowKernel) { k.Outputs[scale].Index, k.Outputs[scale].IndexDType = "idx", I32 },
+		"cluster": func(k *RowKernel) { k.D, k.Cluster = 2048, true },
 		"slots":   func(k *RowKernel) { k.Slots = 2 },
 	} {
 		k := base

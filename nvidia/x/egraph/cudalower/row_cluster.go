@@ -452,14 +452,6 @@ func (k RowKernel) emitSplit(wide bool) (string, error) {
 				continue
 			}
 			stored[i] = true
-			if o.Kind == RowScalar {
-				first := "blockIdx.x == 0 && threadIdx.x == 0"
-				if wide {
-					first = "threadIdx.x == 0"
-				}
-				fmt.Fprintf(&b, "    if (%s) %s[%d + r] = %s_s;\n", first, o.Name, o.Offset, o.Value)
-				continue
-			}
 			group := fmt.Sprintf("r / %d", o.group())
 			if o.Index != "" {
 				fmt.Fprintf(&b, "    if (%s_idx >= 0) {\n", o.Name)

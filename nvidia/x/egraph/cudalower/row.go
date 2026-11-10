@@ -25,8 +25,7 @@ import (
 // tensor writes group g at Index[g] instead (skipping negative indices).
 //
 // A RowScalar output stores one F32 row scalar, such as a quantization scale,
-// at T[Offset + r]; one thread of the row (in a cluster, of its first CTA)
-// writes it.
+// at T[Offset + r]; one thread of the row writes it.
 type RowKernel struct {
 	Name    string
 	D       int
@@ -236,8 +235,8 @@ func (k RowKernel) check() (map[string]rowSym, error) {
 			if o.group() != 1 || o.Index != "" {
 				return nil, fmt.Errorf("row kernel %s: row scalar output %s cannot be grouped or indexed", k.Name, o.Name)
 			}
-			if k.Slots > 0 {
-				return nil, fmt.Errorf("row kernel %s: row scalar output %s cannot accumulate slots", k.Name, o.Name)
+			if k.Cluster || k.Slots > 0 {
+				return nil, fmt.Errorf("row kernel %s: row scalar output %s needs the plain schedule", k.Name, o.Name)
 			}
 		case o.Kind != RowData || o.DType != F32 && o.DType != BF16 && o.DType != E4M3:
 			return nil, fmt.Errorf("row kernel %s: output %s must be F32, BF16 or E4M3 row data, or an F32 row scalar", k.Name, o.Name)
