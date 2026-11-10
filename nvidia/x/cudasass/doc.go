@@ -16,6 +16,11 @@
 // [CFG.DOT] renders the graph with instruction offsets; [DisassembleCFG] is
 // nvdisasm's rendering of the same function, and the independent check.
 //
+// [CFG.LoadsBeforeWait] follows the graph rather than the listing order to
+// find the global loads some path reaches before a grid-dependency wait.
+// The wait is spelled differently on each architecture; [MnemonicsFor]
+// returns the spellings a compiled control kernel showed.
+//
 // [EdgeIndex] and [EdgeCoverage] are the AFL edge hash over block IDs as
 // cuFuzz computes it on the device, for reading or reproducing its coverage
 // maps on the host.
