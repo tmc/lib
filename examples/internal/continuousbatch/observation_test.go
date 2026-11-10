@@ -14,7 +14,8 @@ func TestRequestObservation(t *testing.T) {
 	}
 	defer s.Close()
 	trace := new(int)
-	resp, err := s.Submit(context.Background(), Request{ID: "r", Prompt: "x", MaxTokens: 3, Trace: trace})
+	before := time.Now()
+	resp, err := s.Submit(context.Background(), Request{ID: "r", Prompt: "x", PromptTokenIDs: []int32{7, 8}, MaxTokens: 3, Trace: trace})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,6 +28,9 @@ func TestRequestObservation(t *testing.T) {
 	case o := <-observations:
 		if o.ID != "r" || o.Trace != trace || !o.FirstToken || o.TTFT < 0 || o.MaxITL < 0 || o.Err != nil {
 			t.Fatalf("observation: %+v", o)
+		}
+		if o.PromptTokens != 2 || o.Generated != 3 || o.SubmittedAt.Before(before) || o.SubmittedAt.After(time.Now()) {
+			t.Fatalf("observation load: prompt %d, generated %d, submitted %v (test began %v)", o.PromptTokens, o.Generated, o.SubmittedAt, before)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("missing completion observation")

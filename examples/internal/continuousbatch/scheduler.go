@@ -183,13 +183,18 @@ func (r *Response) Cancel() { r.cancel() }
 // FirstToken distinguishes an unobserved TTFT from a measured zero duration.
 // Observers may run concurrently and must return promptly. Err includes delivery
 // and cancellation failures; TTFT and MaxITL measure scheduler token readiness.
+// PromptTokens is the length of the request's prompt token IDs and Generated
+// the number of tokens it generated.
 type RequestObservation struct {
-	ID         string
-	Trace      any
-	FirstToken bool
-	TTFT       time.Duration
-	MaxITL     time.Duration
-	Err        error
+	ID           string
+	Trace        any
+	FirstToken   bool
+	TTFT         time.Duration
+	MaxITL       time.Duration
+	Err          error
+	SubmittedAt  time.Time
+	PromptTokens int
+	Generated    int
 }
 
 type Config struct {
@@ -1024,7 +1029,8 @@ func (s *Scheduler) finishChannels(seq *sequence, err error) {
 		if !seq.firstAt.IsZero() {
 			ttft = seq.firstAt.Sub(seq.queuedAt)
 		}
-		observe(RequestObservation{ID: seq.state.ID, Trace: seq.state.Trace, FirstToken: !seq.firstAt.IsZero(), TTFT: ttft, MaxITL: seq.maxITL, Err: err})
+		observe(RequestObservation{ID: seq.state.ID, Trace: seq.state.Trace, FirstToken: !seq.firstAt.IsZero(), TTFT: ttft, MaxITL: seq.maxITL, Err: err,
+			SubmittedAt: seq.state.SubmittedAt, PromptTokens: len(seq.state.PromptTokenIDs), Generated: seq.state.Generated})
 	}
 }
 
