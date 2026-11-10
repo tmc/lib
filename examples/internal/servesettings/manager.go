@@ -390,7 +390,7 @@ func BootstrapValues(flags map[string]string, lookup func(string) (string, bool)
 		case "int":
 			v, err = strconv.Atoi(raw)
 		case "int64":
-			if sp.Key == "trace.flight_test_delay_ns" {
+			if strings.HasSuffix(sp.Range, "duration flag") {
 				// flag.Duration formats explicit CLI values with units. The snapshot
 				// retains primitive nanoseconds; numeric bootstrap values also use ns.
 				var duration time.Duration

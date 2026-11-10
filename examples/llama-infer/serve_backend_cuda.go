@@ -133,6 +133,15 @@ func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend,
 			return nil, errors.Join(err, step.close())
 		}
 	}
+	if flight && opts.Reproducers {
+		hash, err := serveModelHash(cfg.ModelPath, engine.mCfg)
+		if err == nil {
+			err = step.enableReproducers(opts.Dir, opts.ReproducerKV, hash, opts.StepThreshold, opts.PerMinute, func(err error) { fmt.Fprintln(os.Stderr, "serve reproducers:", err) })
+		}
+		if err != nil {
+			return nil, errors.Join(err, step.close())
+		}
+	}
 	if t.StepLogPath != "" {
 		if err := step.setStepLog(t.StepLogPath); err != nil {
 			_ = step.close()
@@ -419,7 +428,7 @@ func (b *serveBackend) runRowsLocked(ctx context.Context, decode []serveRow, dec
 		tr, _ := p.state.Trace.(*requestTrace)
 		plan.addPrompt(tr, len(rows), k)
 		for j := range k {
-			rows = append(rows, serveRow{token: p.tokens[p.next+j], slot: p.seq.slot, pos: p.next + j, seq: p.seq.gen})
+			rows = append(rows, serveRow{token: p.tokens[p.next+j], slot: p.seq.slot, pos: p.next + j, seq: p.seq.gen, prompt: true})
 		}
 		p.next += k
 		last := p.next == len(p.tokens)

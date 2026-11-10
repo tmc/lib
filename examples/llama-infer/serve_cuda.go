@@ -228,6 +228,15 @@ type serveStep struct {
 	// output rows' sampling parameters.
 	sampler    *serveSampler
 	sampleHost []cudasample.SampleRowParams
+
+	// iketKernels reports whether the loaded serve kernels have IKET
+	// compiled in.
+	iketKernels bool
+	// repro, if set, keeps a reproducer of each slow step.
+	repro *serveReproCapture
+	// stepDelay, if set, delays every step by a device spin; replay
+	// uses it to repeat a capture's planted delay.
+	stepDelay *serveFlightDelay
 }
 
 type serveStepExecStats struct {
@@ -470,6 +479,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 	}
 	s.iketNoSubStages = !serveIKETCompileSubStages(snapshot)
 	disableIKET := !(len(withIKET) > 0 && withIKET[0]) && !t.RequestsEnabled && !t.IKETEnabled && t.IKETOTLPOut == "" && t.IKETPerfettoOut == ""
+	s.iketKernels = !disableIKET
 	if s.pdl = snapshot.Compiler.PDL; s.pdl {
 		major, minor, err := dev.ComputeCapability()
 		if err != nil {
@@ -913,6 +923,10 @@ func (s *serveStep) close() error {
 			fmt.Fprintln(os.Stderr, summary)
 		}
 	}
+	if s.repro != nil {
+		s.repro.close()
+		s.repro = nil
+	}
 	var err error
 	if s.tp != nil {
 		tp := s.tp
@@ -997,6 +1011,8 @@ type serveRow struct {
 	// seq is the generation of the sequence on slot when the row was
 	// packed; descriptor-driven steps log it to attribute the row.
 	seq uint64
+	// prompt marks a prefill row; reproducers record it as the row kind.
+	prompt bool
 }
 
 // layout writes a step's rows and outputs to hostIO and returns its shape.
@@ -1315,6 +1331,9 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 			if err == nil && s.reqTrace != nil && job != nil && s.reqTrace.flight != nil && s.reqTrace.flight.delay != nil && s.reqTrace.flight.delay.step == uint64(job.id) {
 				err = s.reqTrace.flight.delay.launch(s.stream)
 			}
+			if err == nil && s.stepDelay != nil {
+				err = s.stepDelay.launch(s.stream)
+			}
 			// job is set only when s.reqTrace is; the test makes that
 			// visible to TestDescriptorStepBoundary.
 			if err == nil && s.reqTrace != nil && job != nil {
@@ -1378,6 +1397,9 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 		s.reqTrace.submit(job, err)
 	}
 	s.traceFailed = err != nil
+	if s.repro != nil {
+		s.repro.afterStep(s, rows, outputs, sh, stepNum, err)
+	}
 	if err != nil {
 		s.abortPrefixStep()
 		s.finishServeTraceStep(ctx, sh, len(rows), err)

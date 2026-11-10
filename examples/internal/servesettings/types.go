@@ -234,6 +234,11 @@ type Server struct {
 	ServeDescriptorLog         string `json:"serve_descriptor_log"`
 	ServeDescriptorLogMaxBytes int    `json:"serve_descriptor_log_max_bytes"`
 	ServeDescriptorLogKeep     int    `json:"serve_descriptor_log_keep"`
+	// ReplayReproducer and the Replay fields are the step reproducer
+	// replay flags of llama-infer; see its serve_repro_linux.go.
+	ReplayReproducer  string `json:"replay_reproducer"`
+	ReplayRuns        int    `json:"replay_runs"`
+	ReplayTestDelayNS int64  `json:"replay_test_delay_ns"`
 }
 
 func (s Server) Validate() error {
@@ -246,6 +251,12 @@ func (s Server) Validate() error {
 	if s.ServeDescriptorLogKeep < 0 {
 		return fmt.Errorf("serve.descriptor_log_keep below 0")
 	}
+	if s.ReplayRuns < 1 || s.ReplayRuns > 100000 {
+		return fmt.Errorf("cli.replay_runs outside 1..100000")
+	}
+	if s.ReplayTestDelayNS < 0 || s.ReplayTestDelayNS > int64(time.Second) {
+		return fmt.Errorf("cli.replay_test_delay_ns outside 0..1000000000")
+	}
 	return nil
 }
 
@@ -254,18 +265,22 @@ type Compiler struct {
 	FlightRingSlots     int    `json:"flight_ring_slots"`
 	FlightTestDelayStep int64  `json:"flight_test_delay_step"`
 	FlightTestDelayNS   int64  `json:"flight_test_delay_ns"`
-	Version             string `json:"version"`
-	FuseEGraph          bool   `json:"fuse_egraph"`
-	SearchGraphs        int    `json:"search_graphs"`
-	SearchDepths        string `json:"search_depths"`
-	CUDATracePath       string `json:"cuda_trace_path"`
-	KernelReportPath    string `json:"kernel_report_path"`
-	CUDAGraph           bool   `json:"cuda_graph"`
-	CUDALayer           bool   `json:"cuda_layer"`
-	ModelIRCheck        bool   `json:"modelir_check"`
-	ServePhysicalLines  bool   `json:"serve_physical_lines"`
-	IKETRingSlots       int    `json:"iket_ring_slots"`
-	CUBLASLtAutotune    bool   `json:"cublaslt_autotune"`
+	// FlightReproducers keeps step reproducers under FlightDir;
+	// FlightReproducerKV is "prefill" or "pages".
+	FlightReproducers  bool   `json:"flight_reproducers"`
+	FlightReproducerKV string `json:"flight_reproducer_kv"`
+	Version            string `json:"version"`
+	FuseEGraph         bool   `json:"fuse_egraph"`
+	SearchGraphs       int    `json:"search_graphs"`
+	SearchDepths       string `json:"search_depths"`
+	CUDATracePath      string `json:"cuda_trace_path"`
+	KernelReportPath   string `json:"kernel_report_path"`
+	CUDAGraph          bool   `json:"cuda_graph"`
+	CUDALayer          bool   `json:"cuda_layer"`
+	ModelIRCheck       bool   `json:"modelir_check"`
+	ServePhysicalLines bool   `json:"serve_physical_lines"`
+	IKETRingSlots      int    `json:"iket_ring_slots"`
+	CUBLASLtAutotune   bool   `json:"cublaslt_autotune"`
 	// PDL launches the serve kernels with programmatic dependent launch
 	// (sm_90 and later), in graphs and eager steps.
 	PDL bool `json:"pdl"`
@@ -295,6 +310,12 @@ func (c Compiler) Validate() error {
 	}
 	if c.FlightTestDelayStep > 0 && c.FlightDir == "" {
 		return fmt.Errorf("trace.flight_test_delay_step requires trace.flight_dir")
+	}
+	if c.FlightReproducerKV != "prefill" && c.FlightReproducerKV != "pages" {
+		return fmt.Errorf("trace.flight_reproducer_kv %q is not prefill or pages", c.FlightReproducerKV)
+	}
+	if c.FlightReproducers && c.FlightDir == "" {
+		return fmt.Errorf("trace.flight_reproducers requires trace.flight_dir")
 	}
 	if c.SearchGraphs < 0 || c.SearchGraphs > 10000 {
 		return fmt.Errorf("compiler.search_graphs outside 0..10000")

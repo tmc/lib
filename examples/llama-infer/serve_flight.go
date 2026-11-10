@@ -28,6 +28,13 @@ type serveFlightOptions struct {
 	// holds only tail bundles unless a caller opts in.
 	SampleEvery                          uint64
 	StepThreshold, TTFTTarget, ITLTarget time.Duration
+	// Reproducers keeps a standalone reproducer of each step at or over
+	// StepThreshold, at most PerMinute a minute, under Dir/reproducers.
+	// ReproducerKV is how it keeps the KV state the step read:
+	// "prefill" (the default) records prefix tokens to rebuild it, and
+	// "pages" copies it.
+	Reproducers  bool
+	ReproducerKV string
 }
 
 func (o serveFlightOptions) withDefaults() serveFlightOptions {
@@ -49,10 +56,13 @@ func (o serveFlightOptions) withDefaults() serveFlightOptions {
 	if o.ITLTarget == 0 {
 		o.ITLTarget = 50 * time.Millisecond
 	}
+	if o.ReproducerKV == "" {
+		o.ReproducerKV = cudaflightrecorder.KVPrefill
+	}
 	return o
 }
 func (o serveFlightOptions) validate() error {
-	if (o.TestDelayStep == 0) != (o.TestDelay == 0) || o.TestDelay < 0 || o.TestDelay > time.Second || o.Dir == "" || o.Ring < 2 || o.Ring > 64 || o.MaxBytes < 4096 || o.MaxBytes > 1<<30 || o.PerMinute < 1 || o.PerMinute > 60 || o.StepThreshold < 0 || o.TTFTTarget < 0 || o.ITLTarget < 0 {
+	if (o.TestDelayStep == 0) != (o.TestDelay == 0) || o.TestDelay < 0 || o.TestDelay > time.Second || o.Dir == "" || o.Ring < 2 || o.Ring > 64 || o.MaxBytes < 4096 || o.MaxBytes > 1<<30 || o.PerMinute < 1 || o.PerMinute > 60 || o.StepThreshold < 0 || o.TTFTTarget < 0 || o.ITLTarget < 0 || o.Reproducers && (o.StepThreshold == 0 || o.ReproducerKV != cudaflightrecorder.KVPrefill && o.ReproducerKV != cudaflightrecorder.KVPages) {
 		return errors.New("serve flight recorder: invalid configuration")
 	}
 	return nil

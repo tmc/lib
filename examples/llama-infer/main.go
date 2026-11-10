@@ -335,6 +335,11 @@ func main() {
 	flightDelay := flag.Duration("flight-test-delay", 0, "device delay for the flight recorder positive control (maximum 1s)")
 	flightDir := flag.String("flight-dir", "", "write tail-triggered IKET bundles to this directory (CUDA serving)")
 	flightRing := flag.Int("flight-ring", 4, "device buffers retained by flight recording")
+	flightRepro := flag.Bool("flight-reproducers", false, "keep a standalone reproducer of each slow step under -flight-dir/reproducers")
+	flightReproKV := flag.String("flight-reproducer-kv", "prefill", "how reproducers keep KV state: prefill (prefix tokens) or pages (copied KV)")
+	replayRepro := flag.String("replay-reproducer", "", "replay a step reproducer bundle on the model and report its step times as JSON")
+	replayRuns := flag.Int("replay-runs", 20, "timed runs in each of the two blocks of -replay-reproducer")
+	replayDelay := flag.Duration("replay-test-delay", 0, "device delay added to every replayed step, to repeat a -flight-test-delay capture (maximum 1s)")
 	traceRequests := flag.Bool("trace-requests", false, "honour X-Llama-Trace: iket (or iket=sub) request headers with a per-request IKET trace; compiles IKET into the bf16 serving kernels, which slows untraced steps by an amount not yet measured (TestServeRequestTraceCost measures it)")
 	traceToken := flag.String("trace-requests-token", "", "with -trace-requests, trace only requests whose X-Llama-Trace-Token matches")
 	traceDir := flag.String("trace-requests-dir", "llama-traces", "with -trace-requests, directory for <trace-id>.jsonl traces")
@@ -426,7 +431,7 @@ func main() {
 	cfg.ServeMode = *serve
 	cfg.ServeSlots = *serveSlots
 	cfg.ServeStepLogPath = *serveStepLog
-	cfg.FlightRecorder = serveFlightOptions{Dir: *flightDir, Ring: *flightRing, TestDelayStep: *flightDelayStep, TestDelay: *flightDelay}
+	cfg.FlightRecorder = serveFlightOptions{Dir: *flightDir, Ring: *flightRing, TestDelayStep: *flightDelayStep, TestDelay: *flightDelay, Reproducers: *flightRepro, ReproducerKV: *flightReproKV}
 	cfg.TraceRequests = requestTraceOptions{Enabled: *traceRequests, Token: *traceToken, Dir: *traceDir, MaxConcurrent: *traceMax, MaxStepsPerSecond: *traceStepRate}
 	cfg.SearchGraphs = *searchGraphs
 
@@ -451,6 +456,12 @@ func main() {
 	}
 	if *replayDescriptors != "" {
 		if err := runReplayDescriptors(context.Background(), cfg, *replayDescriptors); err != nil {
+			log.Fatalf("llama-infer: %v", err)
+		}
+		return
+	}
+	if *replayRepro != "" {
+		if err := runReplayReproducer(context.Background(), cfg, *replayRepro, *replayRuns, *replayDelay); err != nil {
 			log.Fatalf("llama-infer: %v", err)
 		}
 		return

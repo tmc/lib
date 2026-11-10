@@ -85,3 +85,44 @@ func TestFlightStartupUpdatesRequireRestart(t *testing.T) {
 		})
 	}
 }
+
+func TestReproducerStartupBounds(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		flags     map[string]string
+		wantError bool
+	}{
+		{"defaults", map[string]string{}, false},
+		{"reproducers", map[string]string{"flight-dir": "capture", "flight-reproducers": "true"}, false},
+		{"pages", map[string]string{"flight-dir": "capture", "flight-reproducers": "true", "flight-reproducer-kv": "pages"}, false},
+		{"unknown kv", map[string]string{"flight-dir": "capture", "flight-reproducer-kv": "remote"}, true},
+		{"reproducers without recorder", map[string]string{"flight-reproducers": "true"}, true},
+		{"replay runs", map[string]string{"replay-runs": "5"}, false},
+		{"no replay runs", map[string]string{"replay-runs": "0"}, true},
+		{"replay delay duration", map[string]string{"replay-test-delay": "2ms"}, false},
+		{"long replay delay", map[string]string{"replay-test-delay": "2s"}, true},
+		{"negative replay delay", map[string]string{"replay-test-delay": "-1ms"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			values, _, err := BootstrapValues(tc.flags, nil)
+			if err == nil {
+				_, err = New(Options{Bootstrap: values})
+			}
+			if (err != nil) != tc.wantError {
+				t.Fatalf("error=%v wantError=%v", err, tc.wantError)
+			}
+		})
+	}
+	values, _, err := BootstrapValues(map[string]string{"replay-test-delay": "2ms", "flight-dir": "capture", "flight-reproducers": "true", "flight-reproducer-kv": "pages"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := New(Options{Bootstrap: values})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := m.Snapshot()
+	if snap.Server.ReplayTestDelayNS != int64(2*time.Millisecond) || !snap.Compiler.FlightReproducers || snap.Compiler.FlightReproducerKV != "pages" {
+		t.Fatalf("bootstrap: server %+v compiler %+v", snap.Server, snap.Compiler)
+	}
+}

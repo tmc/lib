@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,7 +31,7 @@ func newRuntimeSettings(cfg Config) (*servesettings.Manager, error) {
 		// An existing manager owns its immutable startup fields. Contradictory
 		// programmatic options require a new manager rather than being ignored.
 		snap := cfg.Settings.Snapshot()
-		current := map[string]any{"trace.flight_dir": snap.Compiler.FlightDir, "trace.flight_ring_slots": snap.Compiler.FlightRingSlots, "trace.flight_test_delay_step": snap.Compiler.FlightTestDelayStep, "trace.flight_test_delay_ns": snap.Compiler.FlightTestDelayNS}
+		current := map[string]any{"trace.flight_dir": snap.Compiler.FlightDir, "trace.flight_ring_slots": snap.Compiler.FlightRingSlots, "trace.flight_test_delay_step": snap.Compiler.FlightTestDelayStep, "trace.flight_test_delay_ns": snap.Compiler.FlightTestDelayNS, "trace.flight_reproducers": snap.Compiler.FlightReproducers, "trace.flight_reproducer_kv": snap.Compiler.FlightReproducerKV}
 		for key, value := range flightValues {
 			if current[key] != value {
 				return nil, fmt.Errorf("%s contradicts settings startup snapshot", key)
@@ -237,7 +238,7 @@ func (v *servingSettingsFlag) Set(raw string) error {
 	case "int":
 		value, err = strconv.Atoi(raw)
 	case "int64":
-		if v.spec.Key == "trace.flight_test_delay_ns" {
+		if strings.HasSuffix(v.spec.Range, "duration flag") {
 			var parsed map[string]any
 			parsed, _, err = servesettings.BootstrapValues(map[string]string{v.spec.Flag: raw}, nil)
 			value = parsed[v.spec.Key]
@@ -285,6 +286,12 @@ func flightBootstrapValues(o serveFlightOptions) (map[string]any, error) {
 	if o.TestDelay != 0 {
 		values["trace.flight_test_delay_ns"] = int64(o.TestDelay)
 	}
+	if o.Reproducers {
+		values["trace.flight_reproducers"] = true
+	}
+	if o.ReproducerKV != "" {
+		values["trace.flight_reproducer_kv"] = o.ReproducerKV
+	}
 	return values, nil
 }
 
@@ -301,6 +308,7 @@ func flightOptionsFromSettings(snapshot *servesettings.Snapshot, base serveFligh
 	c := snapshot.Compiler
 	base.Dir, base.Ring = c.FlightDir, c.FlightRingSlots
 	base.TestDelayStep, base.TestDelay = uint64(c.FlightTestDelayStep), time.Duration(c.FlightTestDelayNS)
+	base.Reproducers, base.ReproducerKV = c.FlightReproducers, c.FlightReproducerKV
 
 	// trace.baseline_sample_one_in_n samples step span export, which is
 	// cheap, and defaults to every step. It does not set SampleEvery: a

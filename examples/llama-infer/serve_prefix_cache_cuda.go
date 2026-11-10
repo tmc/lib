@@ -201,6 +201,14 @@ func (s *serveStep) flushPrefixRestoresAsync() error {
 	if err := s.ensurePrefixPool(); err != nil {
 		return err
 	}
+	if s.repro != nil {
+		for _, tr := range pg.pendingRestores {
+			for i := 0; i+1 < len(tr.pairs); i += 2 {
+				lo := int(tr.pairs[i]) * servePrefixBlockTokens
+				s.repro.shadow.Forget(tr.slot, lo, lo+servePrefixBlockTokens)
+			}
+		}
+	}
 	return s.launchPrefixTransfersAsync(pg.pendingRestores, 0, 0)
 }
 
