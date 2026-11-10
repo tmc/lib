@@ -1602,6 +1602,7 @@ func buildLaunchIKETChildSpans(
 	}
 
 	linkIKETEdges(t, launch, stageNames, stageSpans, edges)
+	addIKETBarrierAttrs(t, launch, parentIdx, stageNames, stageSpans, tickRes)
 
 	var unattachedMarkers []Event
 	for _, m := range launch.Markers {
@@ -1677,6 +1678,7 @@ func buildLaunchIKETChildSpans(
 		out = append(out, *prologueSpan)
 	}
 	out = append(out, stageSpans...)
+	addIKETWaveStageAttrs(out)
 	return out, unattachedMarkers, nil
 }
 
@@ -1819,7 +1821,7 @@ func AppendIKETChildSpans(spans []Span, parentKernelSpanID string, trace any, ca
 		if err != nil {
 			return nil, nil, err
 		}
-		addIKETDAGAttrs(&outSpans[matchedParentIdx], children)
+		addIKETKernelAttrs(&outSpans[matchedParentIdx], children)
 		return append(outSpans, children...), summaries, nil
 	}
 
@@ -1953,7 +1955,7 @@ func AppendIKETChildSpans(spans []Span, parentKernelSpanID string, trace any, ca
 		}
 		if ki >= 0 {
 			outSpans[ki].Events = append(outSpans[ki].Events, unattachedMarkers...)
-			addIKETDAGAttrs(&outSpans[ki], launchSpans)
+			addIKETKernelAttrs(&outSpans[ki], launchSpans)
 		}
 		children = append(children, launchSpans...)
 	}
@@ -1961,10 +1963,17 @@ func AppendIKETChildSpans(spans []Span, parentKernelSpanID string, trace any, ca
 	return append(outSpans, children...), summaries, nil
 }
 
-// addIKETDAGAttrs records the IKETDAGAttrs of children on kernel without
-// mutating the caller's attribute map.
-func addIKETDAGAttrs(kernel *Span, children []Span) {
+// addIKETKernelAttrs records the IKETDAGAttrs and IKETWaveAttrs of
+// children on kernel without mutating the caller's attribute map.
+func addIKETKernelAttrs(kernel *Span, children []Span) {
 	attrs := IKETDAGAttrs(children)
+	if wave := IKETWaveAttrs(children); wave != nil {
+		if attrs == nil {
+			attrs = wave
+		} else {
+			maps.Copy(attrs, wave)
+		}
+	}
 	if attrs == nil {
 		return
 	}
