@@ -2944,9 +2944,10 @@ func TestColonFlagsRootControls(t *testing.T) {
 // colonFlagsListings are the 28 committed listings the root control replay
 // parsed, as paths from the repository root, each with the SHA-256 of the
 // JSON encoding of its Disassembly and Sections that the replay recorded at
-// e8fc019c0, the same for LF and CRLF line endings.
+// e8fc019c0, the same for LF and CRLF line endings. The llama-infer
+// forward.sass digest was re-recorded when that listing was regenerated.
 var colonFlagsListings = []struct{ path, sha256 string }{
-	{"examples/nvidia/llama-infer/forward.sass", "63989a4af877cc28e3d226f0015de93facd8755a0f0cb5f4ac1cc8972b1dde33"},
+	{"examples/nvidia/llama-infer/forward.sass", "248f59334991606bea29672da9b3cf1355f43289bc0037ffbd7dcf745d26919c"},
 	{"nvidia/internal/cudaview/testdata/kernel.sass", "da5cb3050be7aa9b9c362f0e45072547de5d000d646686cefbefccb8e3475921"},
 	{"nvidia/x/cmd/cudahotswap/testdata/sidecar/recorded-bar/bar.sass", "f2ac77b5211efdff7316d54cf36d39cbb164424aec6457257eb9cd48bb187841"},
 	{"nvidia/x/cmd/cudaprof/testdata/kernels.sass", "c93e3edb4aebf3a9a7b824352a6b8b90549fb5eadfceab3b705ae12b2e6dfdf5"},
