@@ -266,3 +266,32 @@ func TestResultRecordsDefinition(t *testing.T) {
 		t.Error("no trial records the missing run's p99")
 	}
 }
+
+// TestLadderStopsAtTolerance checks the rates bisected after the scan:
+// bisection stops as soon as the bracket's width is within Tol of its
+// upper end, and not a step earlier or later.
+func TestLadderStopsAtTolerance(t *testing.T) {
+	tests := []struct {
+		tol  float64
+		want []float64
+	}{
+		{0.05, []float64{6, 7, 7.5, 7.25}}, // [7.25, 7.5]: 0.25 <= 0.375
+		{0.13, []float64{6, 7}},            // [7, 8]: 1 <= 1.04, though 1 > 0.13*7
+		{0.3, []float64{6}},                // [4, 8]: 4 > 2.4; [6, 8]: 2 <= 2.4
+	}
+	for _, tt := range tests {
+		l := testLadder()
+		l.Tol = tt.tol
+		res, err := l.Search(server(7.3, l.Requests))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []float64
+		for _, tr := range res.Trials[len(l.Scan()):] {
+			got = append(got, tr.Rate)
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("tol %g: bisected %v, want %v", tt.tol, got, tt.want)
+		}
+	}
+}
