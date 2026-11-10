@@ -59,7 +59,7 @@ type TargetInfo struct {
 var knownTargets = map[string]TargetInfo{}
 
 // recordedTargets lists the targets knownTargets describes.
-var recordedTargets = []string{"sm_90", "sm_90a", "sm_100", "sm_100a", "sm_121", "sm_121a"}
+var recordedTargets = []string{"sm_89", "sm_90", "sm_90a", "sm_100", "sm_100a", "sm_121", "sm_121a"}
 
 // profileTarget returns the geometry of arch from the cudadevicetable
 // profile of its architecture. A feature suffix selects an instruction set,

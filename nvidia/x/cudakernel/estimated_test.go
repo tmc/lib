@@ -151,3 +151,28 @@ func TestUnmeasuredFeaturesDoNotReadAsAbsent(t *testing.T) {
 		t.Error("a recorded target carries no feature source")
 	}
 }
+
+// TestRecordedTargetGeometry pins the geometry of recorded targets to the
+// device table's per-SM limits, so a recorded target cannot fall back to
+// the estimated 48 KB and 16 blocks.
+func TestRecordedTargetGeometry(t *testing.T) {
+	tests := []struct {
+		target      string
+		optIn       uint32
+		warps, ctas uint32
+	}{
+		{"sm_89", 101376, 48, 24},
+		{"sm_90a", 232448, 64, 32},
+	}
+	for _, tt := range tests {
+		info, err := ProbedTargetSM(tt.target)
+		if err != nil {
+			t.Errorf("ProbedTargetSM(%s): %v", tt.target, err)
+			continue
+		}
+		if info.MaxOptInSharedBytes != tt.optIn || info.WarpsPerSM != tt.warps || info.MaxBlocksPerSM != tt.ctas {
+			t.Errorf("%s: opt-in %d B, %d warps, %d CTAs per SM; want %d B, %d, %d",
+				tt.target, info.MaxOptInSharedBytes, info.WarpsPerSM, info.MaxBlocksPerSM, tt.optIn, tt.warps, tt.ctas)
+		}
+	}
+}
