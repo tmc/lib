@@ -1,0 +1,121 @@
+package tileiras
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"runtime"
+	"strings"
+	"unsafe"
+
+	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/cuda"
+)
+
+// ErrDriverCannotJITTileIR reports that the CUDA driver cannot compile Tile
+// IR bytecode itself. The 580 driver cannot; the cuda-compat 13.5 driver
+// (cuDriverGetVersion 13050) can.
+var ErrDriverCannotJITTileIR = errors.New("tileiras: driver cannot JIT Tile IR")
+
+// A Loaded is the result of [Load]: the module the driver compiled, if it
+// compiled one, and what the driver said. It is returned on failure too.
+type Loaded struct {
+	Module        driver.Module // zero if loading failed
+	DriverVersion int           // cuDriverGetVersion, such as 13050; 0 if unknown
+	InfoLog       string
+	ErrorLog      string
+}
+
+// A DriverJITError is the error [Load] returns when the driver cannot JIT
+// Tile IR. It matches [ErrDriverCannotJITTileIR] and the driver's error
+// under [errors.Is].
+type DriverJITError struct {
+	DriverVersion int
+	ErrorLog      string
+	Err           error // the driver's error
+}
+
+func (e *DriverJITError) Error() string {
+	return fmt.Sprintf("tileiras: CUDA driver version %d cannot JIT Tile IR: %v: %s", e.DriverVersion, e.Err, strings.TrimSpace(e.ErrorLog))
+}
+
+func (e *DriverJITError) Unwrap() []error { return []error{ErrDriverCannotJITTileIR, e.Err} }
+
+// jitLogSize is the size of each driver log buffer.
+const jitLogSize = 16 << 10
+
+// Load passes Tile IR bytecode to the CUDA driver (cuModuleLoadDataEx) in
+// dev's primary context, so that the driver compiles it for dev, and
+// returns the module and the driver's logs. The caller unloads a nonzero
+// Module with dev's context current, even when Load also returns an error.
+//
+// No tileiras process runs, and nothing is produced but the loaded module:
+// there is no CUBIN to cache or inspect, and no remarks. Use [Assemble]
+// for those, or for a driver that cannot JIT Tile IR, for which Load
+// returns a [*DriverJITError].
+func Load(dev *cuda.Device, bytecode []byte) (*Loaded, error) {
+	if dev == nil {
+		return nil, errors.New("tileiras: nil device")
+	}
+	return load(cudaJIT{}, dev.WithContext, bytecode)
+}
+
+// A jitDriver is the part of the CUDA driver Load uses; tests replace it.
+// load loads image, writing the driver's NUL-terminated info and error
+// logs into info and elog.
+type jitDriver interface {
+	version() (int, error)
+	load(image, info, elog []byte) (driver.Module, error)
+}
+
+type cudaJIT struct{}
+
+func (cudaJIT) version() (int, error) { return driver.DriverGetVersion() }
+
+func (cudaJIT) load(image, info, elog []byte) (driver.Module, error) {
+	opts := []driver.JITOption{driver.JITInfoLogBuffer, driver.JITInfoLogBufferSizeBytes, driver.JITErrorLogBuffer, driver.JITErrorLogBufferSizeBytes, driver.JITLogVerbose}
+	vals := []uintptr{uintptr(unsafe.Pointer(&info[0])), uintptr(len(info)), uintptr(unsafe.Pointer(&elog[0])), uintptr(len(elog)), 1}
+	mod, err := driver.ModuleLoadDataEx(image, uint32(len(opts)), &opts[0], &vals[0])
+	runtime.KeepAlive(info)
+	runtime.KeepAlive(elog)
+	runtime.KeepAlive(image)
+	return mod, err
+}
+
+func load(d jitDriver, withContext func(func() error) error, bytecode []byte) (*Loaded, error) {
+	if !IsBytecode(bytecode) {
+		return nil, errors.New("tileiras: load: input is not Tile IR bytecode")
+	}
+	res := &Loaded{}
+	if v, err := d.version(); err == nil {
+		res.DriverVersion = v
+	}
+	info, elog := make([]byte, jitLogSize), make([]byte, jitLogSize)
+	err := withContext(func() error {
+		var err error
+		res.Module, err = d.load(bytecode, info, elog)
+		return err
+	})
+	res.InfoLog, res.ErrorLog = cString(info), cString(elog)
+	if err == nil {
+		return res, nil
+	}
+	if cannotJIT(err, res.ErrorLog) {
+		return res, &DriverJITError{DriverVersion: res.DriverVersion, ErrorLog: res.ErrorLog, Err: err}
+	}
+	return res, fmt.Errorf("tileiras: load (driver version %d): %w: %s", res.DriverVersion, err, strings.TrimSpace(res.ErrorLog))
+}
+
+// cannotJIT reports whether err and the driver's error log say that the
+// driver has no Tile IR compiler, as the 580 driver's does, rather than
+// that it rejected the bytecode.
+func cannotJIT(err error, errorLog string) bool {
+	return errors.Is(err, driver.ErrJitCompilerNotFound) || strings.Contains(errorLog, "Failed to load TileIR compiler")
+}
+
+func cString(b []byte) string {
+	if i := bytes.IndexByte(b, 0); i >= 0 {
+		b = b[:i]
+	}
+	return string(b)
+}

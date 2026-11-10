@@ -28,6 +28,15 @@
 // ptxas and nvdisasm require for the same target. Assemble reports ErrArchSuffix
 // for a suffixed name instead of invoking the assembler.
 //
+// # Driver JIT
+//
+// Load skips the assembler: it passes bytecode to the CUDA driver, which
+// compiles it into a loaded module. Only a driver with a Tile IR compiler
+// can, such as cuda-compat 13.5's (cuDriverGetVersion 13050, opt-in with
+// LD_LIBRARY_PATH=/usr/local/cuda-13.5/compat); others return a
+// DriverJITError matching ErrDriverCannotJITTileIR. The driver produces no
+// CUBIN, remarks or fatbinary, so Assemble remains the way to get those.
+//
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia. Its API may change or be removed in patch releases.
 package tileiras
