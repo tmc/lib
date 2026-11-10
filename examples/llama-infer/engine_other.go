@@ -127,7 +127,10 @@ type ModelEngine struct {
 	scratch        *GPUScratchpad
 	prefillScratch *GPUBatchScratchpad
 	modules        *GPUModules
-	kvCache        *cudakv.Cache
+	// kvCache is a dense engine's single-stream cache, nil until mainKV
+	// allocates it; kvMu guards that.
+	kvMu    sync.Mutex
+	kvCache *cudakv.Cache
 	// paged replaces kvCache and every SequenceKVCache when the engine was
 	// compiled with LLAMA_INFER_PAGED_KV=1; pagedMain is then the single-stream
 	// sequence kvCache would have been. Both are nil on a dense engine.
@@ -285,11 +288,41 @@ func (eng *ModelEngine) ResetKV() error {
 		// positions up to the current one, so there is no state to clear.
 		return nil
 	}
+	eng.kvMu.Lock()
+	defer eng.kvMu.Unlock()
 	if eng.kvCache == nil {
 		return nil
 	}
 	eng.kvCache.Reset()
 	return nil
+}
+
+// mainKV returns the single-stream KV cache, allocating it on first use.
+// A paged or fp8 engine has none and returns nil: pagedMain or fp8Main
+// stands in for it.
+func (eng *ModelEngine) mainKV() (*cudakv.Cache, error) {
+	if eng.paged != nil || eng.fp8 != nil {
+		return nil, nil
+	}
+	eng.kvMu.Lock()
+	defer eng.kvMu.Unlock()
+	if eng.kvCache == nil {
+		c, err := cudakv.NewTracked(eng.dev, eng.memory, eng.mCfg.NumHiddenLayers, eng.mCfg.NumKeyValueHeads, eng.mCfg.HeadDim(), eng.mCfg.MaxSeqLen)
+		if err != nil {
+			return nil, fmt.Errorf("create kv cache: %w", err)
+		}
+		eng.kvCache = c
+	}
+	return eng.kvCache, nil
+}
+
+// sequenceKV returns skv's dense cache, or the single-stream cache if skv
+// has none.
+func (eng *ModelEngine) sequenceKV(skv *SequenceKVCache) (*cudakv.Cache, error) {
+	if skv != nil && skv.Cache != nil {
+		return skv.Cache, nil
+	}
+	return eng.mainKV()
 }
 
 // MutateWeightForTest alters a single weight element in GPU memory and returns a restore function.
@@ -403,10 +436,12 @@ func (eng *ModelEngine) close() error {
 	eng.closed = true
 	var errs []error
 	errs = append(errs, eng.closeTracer())
+	eng.kvMu.Lock()
 	if eng.kvCache != nil {
 		errs = append(errs, eng.kvCache.Close())
 		eng.kvCache = nil
 	}
+	eng.kvMu.Unlock()
 	if eng.fp8Main != nil {
 		errs = append(errs, eng.fp8Main.Close())
 		eng.fp8Main = nil
@@ -514,7 +549,6 @@ func compileCudaEngineLocked(key cudaEngineKey, cfg Config) (_ *ModelEngine, res
 		modules    *GPUModules
 		attnMod    *cuda.Module
 		sampleMod  *cuda.Module
-		kvCache    *cudakv.Cache
 		paged      *pagedKVRuntime
 		pagedMain  *pagedSequence
 		fp8        *fp8KVRuntime
@@ -527,9 +561,6 @@ func compileCudaEngineLocked(key cudaEngineKey, cfg Config) (_ *ModelEngine, res
 		}
 		resultErr = finishCUDAInit(resultErr,
 			func() error {
-				if kvCache != nil {
-					return kvCache.Close()
-				}
 				var errs []error
 				if fp8Main != nil {
 					errs = append(errs, fp8Main.Close())
@@ -745,12 +776,9 @@ func compileCudaEngineLocked(key cudaEngineKey, cfg Config) (_ *ModelEngine, res
 		if fp8Main, err = fp8.newCache(); err != nil {
 			return nil, fmt.Errorf("create fp8 kv cache: %w", err)
 		}
-	} else {
-		kvCache, err = cudakv.NewTracked(dev, memory, mCfg.NumHiddenLayers, mCfg.NumKeyValueHeads, mCfg.HeadDim(), mCfg.MaxSeqLen)
-		if err != nil {
-			return nil, fmt.Errorf("create kv cache: %w", err)
-		}
 	}
+	// A dense engine's single-stream cache is allocated by mainKV on first
+	// use: a serving step holds its own cache and never needs it.
 
 	metrics := NewRuntimeMetrics(256)
 	eng := &ModelEngine{
@@ -759,7 +787,6 @@ func compileCudaEngineLocked(key cudaEngineKey, cfg Config) (_ *ModelEngine, res
 		weights:     gpuWeights,
 		scratch:     scratch,
 		modules:     modules,
-		kvCache:     kvCache,
 		paged:       paged,
 		pagedMain:   pagedMain,
 		fp8:         fp8,
@@ -955,9 +982,9 @@ func gpuSerialPrefillPassKVMeasured(eng *ModelEngine, cfg Config, skv *SequenceK
 		return 0, 0, errors.New("prefill pass: nil engine")
 	}
 	var launches cudalaunch.Counter
-	kv := eng.kvCache
-	if skv != nil && skv.Cache != nil {
-		kv = skv.Cache
+	kv, err := eng.sequenceKV(skv)
+	if err != nil {
+		return 0, 0, err
 	}
 	var nextTok int32
 	for pos, tokID := range promptTokens {
@@ -984,12 +1011,12 @@ func GPUForwardPassKV(eng *ModelEngine, cfg Config, skv *SequenceKVCache, tokenI
 	if eng == nil {
 		return 0, errors.New("forward pass: nil engine")
 	}
-	kv := eng.kvCache
-	if skv != nil && skv.Cache != nil {
-		kv = skv.Cache
+	kv, err := eng.sequenceKV(skv)
+	if err != nil {
+		return 0, err
 	}
 	var tok int32
-	err := eng.tracer.region(context.Background(), "decode", "llama-infer", func() error {
+	err = eng.tracer.region(context.Background(), "decode", "llama-infer", func() error {
 		if err := eng.bindKVStep(skv, pos); err != nil {
 			return err
 		}
@@ -1175,7 +1202,11 @@ func (eng *ModelEngine) Generate(ctx context.Context, cfg Config, prompt string,
 		if err := eng.bindKVStep(nil, curPos); err != nil {
 			return err
 		}
-		tok, fErr := GPUForwardPassStream(eng.weights, &eng.mCfg, eng.kvCache, eng.scratch, eng.modules, eng.attnFn, eng.sampleFn, nextTokID, curPos, eng.stream)
+		kv, err := eng.mainKV()
+		if err != nil {
+			return err
+		}
+		tok, fErr := GPUForwardPassStream(eng.weights, &eng.mCfg, kv, eng.scratch, eng.modules, eng.attnFn, eng.sampleFn, nextTokID, curPos, eng.stream)
 		if fErr != nil {
 			return fErr
 		}

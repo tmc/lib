@@ -55,8 +55,14 @@ func TestPagedKVEngineMatchesDense(t *testing.T) {
 	if paged.paged == nil || paged.pagedMain == nil || paged.kvCache != nil {
 		t.Fatal("paged engine did not replace the dense cache with the block pool")
 	}
-	if dense.paged != nil || dense.kvCache == nil {
+	if dense.paged != nil {
 		t.Fatal("dense engine carries paged state")
+	}
+	if kv, err := dense.mainKV(); err != nil || kv == nil {
+		t.Fatalf("dense engine mainKV = %v, %v, want its single-stream cache", kv, err)
+	}
+	if kv, err := paged.mainKV(); err != nil || kv != nil {
+		t.Fatalf("paged engine mainKV = %v, %v, want none", kv, err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
