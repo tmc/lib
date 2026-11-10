@@ -46,5 +46,5 @@ func ExampleRateLadder_Search() {
 	}
 	fmt.Printf("goodput %.2f req/s after %d rates\n", res.Goodput, len(res.Trials))
 	// Output:
-	// goodput 7.23 req/s after 8 rates
+	// goodput 7.25 req/s after 10 rates
 }

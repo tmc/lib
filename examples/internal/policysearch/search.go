@@ -37,11 +37,13 @@ func (s SLO) Met(m pdsim.SimMetrics) bool {
 
 // A Cell is one workload point. If Concurrency is positive the cell runs
 // closed loop at that concurrency; otherwise it runs open loop at the
-// requests' arrival times.
+// requests' arrival times, with at most Cap requests in flight if Cap is
+// positive.
 type Cell struct {
 	Name        string
 	Requests    []pdsim.RequestSpec
 	Concurrency int
+	Cap         int
 }
 
 // A Candidate is one point of the policy space. Name is its θ encoding.
@@ -98,7 +100,7 @@ func (s *Simulator) Evaluate(c Candidate, cell Cell) (Score, error) {
 	if cell.Concurrency > 0 {
 		m = pdsim.RunClosedLoop(cfg, c.Policy, cell.Requests, cell.Concurrency)
 	} else {
-		m = pdsim.RunOpenLoop(cfg, c.Policy, cell.Requests)
+		m = pdsim.RunCappedOpenLoop(cfg, c.Policy, cell.Requests, cell.Cap)
 	}
 	sc := Score{MetSLO: s.SLO.Met(m), Metrics: m}
 	if sc.MetSLO {
