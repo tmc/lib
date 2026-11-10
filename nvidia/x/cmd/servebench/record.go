@@ -40,6 +40,7 @@ type SystemInfo struct {
 	ThrottleReasonsBitmask uint64            `json:"throttle_reasons_bitmask"`
 	HostLoadAvgStart       [3]float64        `json:"host_load_avg_start"`
 	HostLoadAvgEnd         [3]float64        `json:"host_load_avg_end"`
+	HostLoadAvgError       string            `json:"host_load_avg_error,omitempty"`
 	HostTopCPUProcs        []string          `json:"host_top_cpu_procs,omitempty"`
 	HostCPUContended       bool              `json:"host_cpu_contended"`
 	EngineName             string            `json:"engine_name"`

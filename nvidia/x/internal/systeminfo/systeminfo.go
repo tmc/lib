@@ -62,11 +62,14 @@ type SystemInfo struct {
 	ThrottleReasonsBitmask uint64            `json:"throttle_reasons_bitmask"`
 	HostLoadAvgStart       [3]float64        `json:"host_load_avg_start"`
 	HostLoadAvgEnd         [3]float64        `json:"host_load_avg_end"`
-	HostTopCPUProcs        []string          `json:"host_top_cpu_procs,omitempty"`
-	HostCPUContended       bool              `json:"host_cpu_contended"`
-	EngineName             string            `json:"engine_name"`
-	GitCommit              string            `json:"git_commit"`
-	GitDirty               bool              `json:"git_dirty"`
+	// HostLoadAvgError says why a host load average could not be read;
+	// the zeros beside it are then unknown, not an idle host.
+	HostLoadAvgError string   `json:"host_load_avg_error,omitempty"`
+	HostTopCPUProcs  []string `json:"host_top_cpu_procs,omitempty"`
+	HostCPUContended bool     `json:"host_cpu_contended"`
+	EngineName       string   `json:"engine_name"`
+	GitCommit        string   `json:"git_commit"`
+	GitDirty         bool     `json:"git_dirty"`
 }
 
 // Options configures live SystemInfo collection.
@@ -145,6 +148,9 @@ func (s *SystemInfo) Validate() error {
 	if s.PowerLimitMW == 0 {
 		missing = append(missing, "PowerLimitMW")
 	}
+	if s.HostLoadAvgError != "" {
+		missing = append(missing, "HostLoadAvg ("+s.HostLoadAvgError+")")
+	}
 	reqStr("EngineName", s.EngineName)
 	reqStr("GitCommit", s.GitCommit)
 	if len(missing) > 0 {
@@ -202,17 +208,17 @@ func StartCaptureSystemInfo(ctx context.Context, opts Options) (*SystemInfo, err
 	commit, dirty := ResolveGitState(opts.RepoDir)
 
 	info := &SystemInfo{
-		Host:             host,
-		OS:               runtime.GOOS,
-		Arch:             runtime.GOARCH,
-		GPUIndex:         gpuIdx,
-		CUDALibs:         make(map[string]string),
-		HostLoadAvgStart: ReadLoadAvg(),
-		EngineName:       engine,
-		GitCommit:        commit,
-		GitDirty:         dirty,
+		Host:       host,
+		OS:         runtime.GOOS,
+		Arch:       runtime.GOARCH,
+		GPUIndex:   gpuIdx,
+		CUDALibs:   make(map[string]string),
+		EngineName: engine,
+		GitCommit:  commit,
+		GitDirty:   dirty,
 	}
 
+	info.readLoadAvg(&info.HostLoadAvgStart)
 	populateDeviceAndClocks(ctx, info, true)
 	populateCUDALibsAndToolkit(ctx, info, opts.PIDs)
 
@@ -238,7 +244,7 @@ func FinishCaptureSystemInfo(ctx context.Context, info *SystemInfo, opts Options
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	info.HostLoadAvgEnd = ReadLoadAvg()
+	info.readLoadAvg(&info.HostLoadAvgEnd)
 	populateDeviceAndClocks(ctx, info, false)
 	if len(opts.PIDs) > 0 || len(info.CUDALibs) == 0 {
 		populateCUDALibsAndToolkit(ctx, info, opts.PIDs)
@@ -769,13 +775,26 @@ func ParseNVCCVersionOutput(output string) string {
 }
 
 // ReadLoadAvg reads the 1-, 5-, and 15-minute host CPU load averages with
-// hoststate.Sample. It returns zeros where the load cannot be read.
-func ReadLoadAvg() [3]float64 {
-	s, err := hoststate.Sample()
+// hoststate.Sample.
+func ReadLoadAvg() ([3]float64, error) {
+	st, err := sampleHost()
 	if err != nil {
-		return [3]float64{}
+		return [3]float64{}, err
 	}
-	return [3]float64{s.Load1, s.Load5, s.Load15}
+	return [3]float64{st.Load1, st.Load5, st.Load15}, nil
+}
+
+var sampleHost = hoststate.Sample
+
+// readLoadAvg stores the host load averages in *dst, or records why they
+// could not be read.
+func (s *SystemInfo) readLoadAvg(dst *[3]float64) {
+	la, err := ReadLoadAvg()
+	if err != nil {
+		s.HostLoadAvgError = err.Error()
+		return
+	}
+	*dst = la
 }
 
 // SampleHostCPU inspects running host processes via ps and returns the top

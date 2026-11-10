@@ -84,7 +84,7 @@ func ParseNVCCVersionOutput(output string) string {
 }
 
 // ReadLoadAvg reads the 1-, 5-, and 15-minute host CPU load averages.
-func ReadLoadAvg() [3]float64 {
+func ReadLoadAvg() ([3]float64, error) {
 	return systeminfo.ReadLoadAvg()
 }
 
