@@ -514,19 +514,6 @@ EG_DEV void eg_dequant_nvfp4(uint32_t q, uint32_t s_e4m3, uint32_t out[2]) {
     out[1] = eg_pack_bf16x2(eg_bf16_to_f32(h[1]) * sf, eg_bf16_hi_to_f32(h[1]) * sf);
 }
 
-// eg_mma_nvfp4_16864 issues Blackwell block-scaled mma.sync.aligned.m16n8k64
-// (kind::mxf4nvf4.block_scale.scale_vec::4X.f32.e2m1.e2m1.f32.ue4m3).
-EG_DEV void eg_mma_nvfp4_16864(float d[4], const uint32_t a[4], const uint32_t b[2], uint32_t sfa, uint32_t sfb) {
-#if defined(EG_HOST_EMU)
-    eg_emu_mma_nvfp4_16864(d, a, b, sfa, sfb);
-#else
-    asm volatile("mma.sync.aligned.m16n8k64.row.col.kind::mxf4nvf4.block_scale.scale_vec::4X.f32.e2m1.e2m1.f32.ue4m3 "
-                 "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3}, {%10}, {0, 0}, {%11}, {0, 0};"
-                 : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3])
-                 : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b[0]), "r"(b[1]), "r"(sfa), "r"(sfb));
-#endif
-}
-
 // moe8_w13_nvfp4_moe8_w13_nvfp4_out: out = (mul (silu $0) $1) over x[M, 4096] · W[8192, 4096]ᵀ (nvfp4), 64x128 tiles, 3 stages.
 __global__ void __launch_bounds__(256) moe8_w13_nvfp4_moe8_w13_nvfp4_out(
     int m_total,

@@ -105,8 +105,7 @@ type TileGEMM struct {
 	VectorActivationLoads bool
 	// BlackwellFP4, when Weight == WeightNVFP4 and !WGMMA, emits Blackwell
 	// (sm_100a / sm_120a / sm_121a GB10) hardware cvt.rn.f16x2.e2m1x2 nibble
-	// widening and block-scaled mma.sync.aligned.m16n8k64.kind::mxf4nvf4
-	// helpers alongside F16 m16n8k16 tensor-core accumulation.
+	// widening alongside F16 m16n8k16 tensor-core accumulation.
 	BlackwellFP4 bool
 
 	BM, BN int // 64 or 128 (BN 256 with WGMMA); 0 means 128
@@ -164,19 +163,6 @@ EG_DEV void eg_dequant_nvfp4(uint32_t q, uint32_t s_e4m3, uint32_t out[2]) {
     const float sf = eg_e4m3_to_f32(s_e4m3);
     out[0] = eg_pack_bf16x2(eg_bf16_to_f32(h[0]) * sf, eg_bf16_hi_to_f32(h[0]) * sf);
     out[1] = eg_pack_bf16x2(eg_bf16_to_f32(h[1]) * sf, eg_bf16_hi_to_f32(h[1]) * sf);
-}
-
-// eg_mma_nvfp4_16864 issues Blackwell block-scaled mma.sync.aligned.m16n8k64
-// (kind::mxf4nvf4.block_scale.scale_vec::4X.f32.e2m1.e2m1.f32.ue4m3).
-EG_DEV void eg_mma_nvfp4_16864(float d[4], const uint32_t a[4], const uint32_t b[2], uint32_t sfa, uint32_t sfb) {
-#if defined(EG_HOST_EMU)
-    eg_emu_mma_nvfp4_16864(d, a, b, sfa, sfb);
-#else
-    asm volatile("mma.sync.aligned.m16n8k64.row.col.kind::mxf4nvf4.block_scale.scale_vec::4X.f32.e2m1.e2m1.f32.ue4m3 "
-                 "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3}, {%10}, {0, 0}, {%11}, {0, 0};"
-                 : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3])
-                 : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b[0]), "r"(b[1]), "r"(sfa), "r"(sfb));
-#endif
 }
 
 `
