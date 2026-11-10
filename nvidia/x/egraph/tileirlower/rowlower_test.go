@@ -507,7 +507,7 @@ func TestLowerRowRefuses(t *testing.T) {
 
 // TestRowModuleRoundTrips checks that each row module's text parses with
 // tileirdisasm's parser and encodes to the same bytecode, and that the
-// bytecode decodes to the same number of operations.
+// bytecode, decoded and printed, parses and encodes to itself.
 func TestRowModuleRoundTrips(t *testing.T) {
 	for _, k := range rowKernels() {
 		t.Run(k.Name, func(t *testing.T) {
@@ -530,13 +530,142 @@ func TestRowModuleRoundTrips(t *testing.T) {
 			if !bytes.Equal(got, want) {
 				t.Fatalf("bytecode of the reparsed text differs (%d vs %d bytes)", len(got), len(want))
 			}
+			if got := decodedRoundTrip(t, want); !bytes.Equal(got, want) {
+				t.Fatalf("bytecode of the decoded and reprinted module differs (%d vs %d bytes)", len(got), len(want))
+			}
+		})
+	}
+}
+
+// decodedRoundTrip decodes bc, prints the module, parses the text and
+// returns its encoding.
+func decodedRoundTrip(t *testing.T, bc []byte) []byte {
+	t.Helper()
+	bm, err := tileir.DecodeBytecodeBytes(bc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	re, err := tileir.ParseString(bm.ToModule().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := re.EncodeBytecode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// TestSwiGLURoundTrip emits SwiGLU at Llama 3.2 1B's hidden and MLP
+// widths and checks that its bytecode survives printing and parsing with
+// tileir and tileirdisasm, and decoding and reprinting; that the
+// reprinted module computes bit for bit what the emitted one does, and
+// agrees with the reference; and that swapping gate and up, which changes
+// only operand order, is caught.
+func TestSwiGLURoundTrip(t *testing.T) {
+	for _, d := range []int{2048, 8192} {
+		t.Run(fmt.Sprint(d), func(t *testing.T) {
+			k := swiGLUKernel(fmt.Sprintf("swiglu_%d", d), d)
+			mod, err := Lower(cudalower.PlanKernel{Row: &k})
+			if err != nil {
+				t.Fatal(err)
+			}
+			fn := mod.Functions[0]
+			if got := len(fn.Params); got != 3 {
+				t.Fatalf("%d parameters, want out, gate and up", got)
+			}
+			for _, op := range fn.Operations {
+				if op.OpCode == "cuda_tile.reduce" {
+					t.Fatal("elementwise SwiGLU has a reduction")
+				}
+			}
+			want, err := mod.EncodeBytecode()
+			if err != nil {
+				t.Fatal(err)
+			}
+			parsed, err := tileir.ParseString(mod.String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			disasm, err := tileirdisasm.ParseString(mod.String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for name, m := range map[string]*tileir.Module{"tileir": parsed, "tileirdisasm": disasm} {
+				got, err := m.EncodeBytecode()
+				if err != nil {
+					t.Fatalf("%s: %v", name, err)
+				}
+				if !bytes.Equal(got, want) {
+					t.Errorf("%s: bytecode of the reparsed text differs", name)
+				}
+			}
+			if got := decodedRoundTrip(t, want); !bytes.Equal(got, want) {
+				t.Fatal("bytecode of the decoded and reprinted module differs")
+			}
+
 			bm, err := tileir.DecodeBytecodeBytes(want)
 			if err != nil {
 				t.Fatal(err)
 			}
-			dec := bm.ToModule()
-			if n, m := len(dec.Functions[0].Operations), len(mod.Functions[0].Operations); n != m {
-				t.Fatalf("decoded %d operations, want %d", n, m)
+			re, err := tileir.ParseString(bm.ToModule().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			in := randomInputs(k, 2, 5)
+			got1, err := evalOutput(mod, k, in, 2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Bytecode carries no parameter names; the decoded module
+			// calls them %arg0, %arg1, ... in the emitted order.
+			bufs := make(map[string][]float32)
+			got2 := make([]float32, len(got1))
+			for i, p := range re.Functions[0].Params {
+				name := strings.TrimPrefix(fn.Params[i].Name, "%")
+				b, ok := in[name]
+				if name == k.Outputs[0].Name {
+					b, ok = got2, true
+				}
+				if !ok {
+					t.Fatalf("no buffer for %s", name)
+				}
+				bufs[strings.TrimPrefix(p.Name, "%")] = b
+			}
+			if err := Eval(re, rowKernel(k, 2), bufs); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got1, got2) {
+				t.Fatal("reprinted module computes a different output")
+			}
+			refs, err := referenceRow(k, in, 2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			diff, err := compareToReference(refs[k.Outputs[0].Name], got2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("%d bytes, %d ops, max |tileir-ref| = %.3g", len(want), len(fn.Operations), diff)
+
+			// silu(up) * gate: swap the first two loads.
+			swapped := cloneModule(mod)
+			var loads []*tileir.Operation
+			for _, op := range swapped.Functions[0].Operations {
+				if op.OpCode == "cuda_tile.load_ptr_tko" {
+					loads = append(loads, op)
+				}
+			}
+			loads[0].Results[0], loads[1].Results[0] = loads[1].Results[0], loads[0].Results[0]
+			bad, err := swapped.EncodeBytecode()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Equal(bad, want) {
+				t.Fatal("swapping gate and up leaves the bytecode unchanged")
+			}
+			if diff, err := evalRows(t, k, swapped, 2); err == nil {
+				t.Fatalf("swapped gate and up agree with the reference (max |diff| %g)", diff)
 			}
 		})
 	}
