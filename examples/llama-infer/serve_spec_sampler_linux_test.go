@@ -62,8 +62,8 @@ func TestServeSpecSamplerRouting(t *testing.T) {
 						if result.Err == nil || !strings.Contains(result.Err.Error(), "4 rows") {
 							t.Fatalf("greedy control did not reach verification bounds: %v", result.Err)
 						}
-					} else if result.Err != nil || len(result.Tokens) != 0 || result.Done || backend.nextStepID != 0 || step.verifying {
-						t.Fatalf("sampled refusal changed result or step: result=%+v steps=%d verifying=%v", result, backend.nextStepID, step.verifying)
+					} else if result.Err != nil || len(result.Tokens) != 0 || result.Done || backend.stepIDs.Load() != 0 || step.verifying {
+						t.Fatalf("sampled refusal changed result or step: result=%+v steps=%d verifying=%v", result, backend.stepIDs.Load(), step.verifying)
 					}
 					if !slices.Equal(history.tokens, before) {
 						t.Fatal("routing changed committed draft history")

@@ -70,7 +70,7 @@ func (b *serveBackend) trySpeculate(ctx context.Context, state *continuousbatch.
 	}
 	result.Done = done
 	for i, id := range ids {
-		tok := continuousbatch.Token{ID: id, StepID: b.nextStepID, AdmissionStepID: seq.admissionStepID, SettingsGeneration: snapshot.Generation}
+		tok := continuousbatch.Token{ID: id, StepID: b.stepIDs.Load(), AdmissionStepID: seq.admissionStepID, SettingsGeneration: snapshot.Generation}
 		if b.syncDetok {
 			text, err := b.Detokenize(id)
 			if err != nil {

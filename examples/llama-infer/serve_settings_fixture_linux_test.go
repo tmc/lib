@@ -40,6 +40,7 @@ func testServeSettings(t *testing.T, slots int) *servesettings.Manager {
 	boolSetting("serve.host_timing", false, "LLAMA_SERVE_HOST_TIMING")
 	boolSetting("serve.pdl", false, "LLAMA_SERVE_PDL")
 	boolSetting("serve.megakernel", false, "LLAMA_SERVE_MEGAKERNEL")
+	boolSetting("serve.green_ignore_coscheduling", false, "LLAMA_SERVE_GREEN_IGNORE_COSCHEDULING")
 	boolSetting("trace.iket_enabled", false, "LLAMA_SERVE_IKET")
 	boolSetting("trace.iket_substages", false, "LLAMA_SERVE_IKET_SUBSTAGES")
 	boolSetting("trace.iket_all_warps", false, "LLAMA_SERVE_IKET_ALL_WARPS")
@@ -59,6 +60,7 @@ func testServeSettings(t *testing.T, slots int) *servesettings.Manager {
 	}
 	stringSetting("serve.weight_dtype", "LLAMA_SERVE_DTYPE", "LLAMA_SERVE_WEIGHTS")
 	stringSetting("serve.tune_cache_dir", "LLAMA_SERVE_TUNE_CACHE_DIR")
+	stringSetting("serve.green_decode_sms", "LLAMA_SERVE_GREEN_DECODE_SMS")
 	stringSetting("trace.iket_otlp_out", "LLAMA_SERVE_IKET_OTLP_OUT", "LLAMA_SERVE_OTLP_OUT")
 	stringSetting("trace.iket_perfetto_out", "LLAMA_SERVE_PERFETTO_OUT", "LLAMA_SERVE_IKET_PERFETTO_OUT")
 	stringSetting("serve.step_log_path", "LLAMA_SERVE_STEP_LOG")

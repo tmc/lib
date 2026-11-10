@@ -25,11 +25,18 @@ import (
 // step's time, so a prefill costs the decoding sequences little. With no
 // sequence decoding, the prefill runs its own steps. Each prompt is
 // reported as soon as its last row has run.
+//
+// With serve.green_decode_sms set, decode steps carry only decode rows and
+// run on a decode green context, and prompts run in prefill-only steps on
+// a prefill green context at the same time; see serveGreen.
 type serveBackend struct {
 	engine    *ModelEngine
 	cfg       Config
 	step      *serveStep
 	syncDetok bool
+	// green, when serve.green_decode_sms is set, runs prefill steps on
+	// their own green context beside the decode steps on step's.
+	green *serveGreen
 	// desc, when set, plans every step as a descriptor; see runStep.
 	desc *serveDescPlanner
 
@@ -37,17 +44,17 @@ type serveBackend struct {
 	stepMu      sync.Mutex
 	lastStepEnd time.Time
 
-	mu         sync.Mutex
-	free       []int
-	gen        []uint64 // generation of the sequence holding each slot; 0 if free
-	slotKV     *serveSlotKV
-	next       uint64
-	live       int // prefilled sequences not yet released
-	pending    []*servePrompt
-	closed     bool
-	waveSeq    atomic.Uint64
-	settings   *servesettings.Manager
-	nextStepID uint64
+	mu       sync.Mutex
+	free     []int
+	gen      []uint64 // generation of the sequence holding each slot; 0 if free
+	slotKV   *serveSlotKV
+	next     uint64
+	live     int // prefilled sequences not yet released
+	pending  []*servePrompt
+	closed   bool
+	waveSeq  atomic.Uint64
+	settings *servesettings.Manager
+	stepIDs  atomic.Uint64 // the last step ID assigned
 
 	// autotuneStop, if set, cancels the background autotune round and
 	// waits for it; see startAutotune.
@@ -119,18 +126,22 @@ func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend,
 	if err != nil {
 		return nil, err
 	}
+	green, err := openServeGreen(engine.dev, engine.memory, step, snapshot)
+	if err != nil {
+		return nil, err
+	}
 	if traced && step.iket == nil {
 		ring := cfg.TraceRequests.withDefaults().Ring
 		if flight {
 			ring = opts.Ring
 		}
 		if err := step.enableRequestTrace(ring); err != nil {
-			return nil, errors.Join(err, step.close())
+			return nil, errors.Join(err, closeServeStep(green, step))
 		}
 	}
 	if flight {
 		if err := step.enableFlightRecorder(slots, opts); err != nil {
-			return nil, errors.Join(err, step.close())
+			return nil, errors.Join(err, closeServeStep(green, step))
 		}
 	}
 	if flight && opts.Reproducers {
@@ -139,12 +150,12 @@ func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend,
 			err = step.enableReproducers(opts.Dir, opts.ReproducerKV, hash, opts.StepThreshold, opts.PerMinute, func(err error) { fmt.Fprintln(os.Stderr, "serve reproducers:", err) })
 		}
 		if err != nil {
-			return nil, errors.Join(err, step.close())
+			return nil, errors.Join(err, closeServeStep(green, step))
 		}
 	}
 	if t.StepLogPath != "" {
 		if err := step.setStepLog(t.StepLogPath); err != nil {
-			_ = step.close()
+			_ = closeServeStep(green, step)
 			return nil, err
 		}
 	}
@@ -153,12 +164,15 @@ func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend,
 		step.telemetry = openGPUMonitor(bus, busErr, os.Stderr)
 		step.telemetry.reportUnavailable()
 	}
-	b := &serveBackend{engine: engine, cfg: cudaServingConfig(engine, cfg), step: step, gen: make([]uint64, slots), slotKV: newServeSlotKV(slots), syncDetok: snapshot.Prefill.SyncDetokenize}
+	b := &serveBackend{engine: engine, cfg: cudaServingConfig(engine, cfg), step: step, green: green, gen: make([]uint64, slots), slotKV: newServeSlotKV(slots), syncDetok: snapshot.Prefill.SyncDetokenize}
+	if green != nil {
+		b.startGreen()
+	}
 	for i := slots - 1; i >= 0; i-- {
 		b.free = append(b.free, i)
 	}
 	if err := b.initDescriptors(serveDescriptorOptionsFromFlags(), cfg.ModelPath); err != nil {
-		_ = step.close()
+		_ = closeServeStep(green, step)
 		return nil, err
 	}
 	b.startAutotune(snapshot.Compiler)
@@ -264,14 +278,17 @@ func (b *serveBackend) StartPrefill(requests []continuousbatch.PrefillRequest, r
 	b.pending = append(b.pending, prompts...)
 	idle := b.live == 0 && len(prompts) > 0
 	b.mu.Unlock()
-	if idle {
+	switch {
+	case b.green != nil && len(prompts) > 0:
+		b.green.worker.kick()
+	case idle:
 		go b.drain()
 	}
 }
 
 // finishPrompt reports a prompt whose last row has run, or whose step
 // failed with err.
-func (b *serveBackend) finishPrompt(p *servePrompt, err error) time.Duration {
+func (b *serveBackend) finishPrompt(p *servePrompt, snapshot *servesettings.Snapshot, err error) time.Duration {
 	if err != nil {
 		b.invalidateSlotKV(p.seq.slot)
 		b.release(p.seq)
@@ -295,7 +312,7 @@ func (b *serveBackend) finishPrompt(p *servePrompt, err error) time.Duration {
 	b.live++
 	b.mu.Unlock()
 	p.seq.admissionStepID = p.admissionStepID
-	if b.step.runtimeSnapshot.Model.SpecNgram > 0 {
+	if snapshot.Model.SpecNgram > 0 {
 		p.seq.spec = newServeSpecHistory(p.tokens, p.first)
 	}
 	p.state.KV = p.seq
@@ -303,7 +320,7 @@ func (b *serveBackend) finishPrompt(p *servePrompt, err error) time.Duration {
 	tok := continuousbatch.Token{ID: p.first, Text: text}
 	tok.StepID = p.firstTokenStepID
 	tok.AdmissionStepID = p.admissionStepID
-	tok.SettingsGeneration = b.step.runtimeSnapshot.Generation
+	tok.SettingsGeneration = snapshot.Generation
 	p.report(continuousbatch.Result{Token: tok, Done: b.cfg.IsEOS(p.first)})
 	return detokDur
 }
@@ -366,7 +383,7 @@ func (b *serveBackend) drain() {
 // row; a state whose Trace is a *requestTrace traces the step. The caller
 // holds stepMu.
 func (b *serveBackend) runLocked(ctx context.Context, decode []serveRow, decodeStates []*continuousbatch.State, enter time.Time, schedGap time.Duration) ([]int32, *serveStepRecord, error) {
-	return b.runRowsLocked(ctx, decode, decodeStates, enter, schedGap, true)
+	return b.runRowsLocked(ctx, decode, decodeStates, enter, schedGap, b.green == nil)
 }
 
 func (b *serveBackend) runRowsLocked(ctx context.Context, decode []serveRow, decodeStates []*continuousbatch.State, enter time.Time, schedGap time.Duration, prefill bool) ([]int32, *serveStepRecord, error) {
@@ -405,8 +422,7 @@ func (b *serveBackend) runRowsLocked(ctx context.Context, decode []serveRow, dec
 	if len(decode) == 0 {
 		limit = promptLimit
 	}
-	b.nextStepID++
-	stepID = b.nextStepID
+	stepID = b.stepIDs.Add(1)
 	b.step.traceStepID = stepID
 	b.mu.Lock()
 	pendingBefore = len(b.pending)
@@ -552,7 +568,7 @@ func (b *serveBackend) runRowsLocked(ctx context.Context, decode []serveRow, dec
 	b.mu.Unlock()
 	var detokDur time.Duration
 	for _, p := range done {
-		detokDur += b.finishPrompt(p, err)
+		detokDur += b.finishPrompt(p, snapshot, err)
 	}
 	if err != nil {
 		return nil, nil, err
@@ -750,7 +766,7 @@ func (b *serveBackend) DecodeBatch(ctx context.Context, states []*continuousbatc
 		}
 		tok := continuousbatch.Token{ID: next[j], Text: text}
 		tok.SettingsGeneration = b.step.runtimeSnapshot.Generation
-		tok.StepID = b.nextStepID
+		tok.StepID = b.stepIDs.Load()
 		seq, _ := states[i].KV.(serveSequence)
 		tok.AdmissionStepID = seq.admissionStepID
 		if rec != nil {
@@ -805,7 +821,7 @@ func (b *serveBackend) Release(state *continuousbatch.State) {
 	b.live--
 	orphaned := b.live == 0 && len(b.pending) > 0
 	b.mu.Unlock()
-	if orphaned {
+	if orphaned && b.green == nil {
 		go b.drain()
 	}
 }
@@ -824,7 +840,7 @@ func (b *serveBackend) Close() {
 	b.stepMu.Lock()
 	defer b.stepMu.Unlock()
 	_ = b.desc.close()
-	if err := b.step.close(); err != nil {
+	if err := closeServeStep(b.green, b.step); err != nil {
 		fmt.Fprintln(os.Stderr, "serve backend close:", err)
 	}
 }
