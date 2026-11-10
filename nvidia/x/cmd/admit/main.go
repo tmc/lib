@@ -6,6 +6,7 @@
 //	admit run [-repo dir] -base rev [-incumbent rev] [-alpha a] -out dir patch.diff
 //	admit run -setting name=from:to -base rev [-incumbent rev] [-alpha a] -out dir
 //	admit verify receipt.json
+//	admit carry [-repo dir] -measured A..B -landed C..D
 //
 // Run extracts the base commit of the repository into a fresh tree under the
 // output directory, applies the patch there and runs the gates in order:
@@ -23,6 +24,14 @@
 // Verify reads a receipt, rechecks every record it cites (found relative to
 // the receipt's directory) and every gate status and the verdict against the
 // recorded evidence.
+//
+// Carry reports whether evidence measured on one commit range still holds
+// for the range that landed, after a rebase or cherry-pick. It pairs each
+// measured commit with a landed one by git patch-id, then by subject, and
+// prints each pair as equal, or as differing with the changed lines only
+// one of them has; a measured commit with no partner is missing, and a
+// landed commit with none is extra. It exits 0 only if every measured
+// commit landed exactly.
 //
 // The exit status is 0 for a RETAINED candidate or a receipt that verifies,
 // 2 for REJECTED, 3 for WITHHELD, and 1 for any other error.
@@ -61,13 +70,15 @@ func main() {
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) (int, error) {
 	if len(args) == 0 {
-		return 1, errors.New("usage: admit run|verify ...")
+		return 1, errors.New("usage: admit run|verify|carry ...")
 	}
 	switch args[0] {
 	case "run":
 		return admit(ctx, args[1:], stdout, stderr)
 	case "verify":
 		return verify(args[1:], stdout)
+	case "carry":
+		return carry(ctx, args[1:], stdout, stderr)
 	}
 	return 1, fmt.Errorf("unknown subcommand %q", args[0])
 }

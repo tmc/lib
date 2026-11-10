@@ -1,0 +1,71 @@
+# carry pairs measured commits with landed ones by patch-id, then subject.
+
+cd repo
+exec git init -q -b main
+exec git add -A
+exec git -c user.name=t -c user.email=t@example.com commit -q -m base
+exec git tag base
+
+# The measured branch: two commits.
+cp ../one.go one.go
+exec git add one.go
+exec git -c user.name=t -c user.email=t@example.com commit -q -m 'm: add one'
+cp ../two.go two.go
+exec git add two.go
+exec git -c user.name=t -c user.email=t@example.com commit -q -m 'm: add two'
+exec git tag measured
+
+# Main moves on, and the commits land on it, the second edited in a
+# conflict resolution.
+exec git checkout -q -b landed base
+cp ../other.go other.go
+exec git add other.go
+exec git -c user.name=t -c user.email=t@example.com commit -q -m 'm: add other'
+exec git tag onto
+exec git -c user.name=t -c user.email=t@example.com cherry-pick measured~1
+cp ../two-edited.go two.go
+exec git add two.go
+exec git -c user.name=t -c user.email=t@example.com commit -q -m 'm: add two'
+cd $WORK
+
+# Rebased onto other work, the first commit is equal; the second differs
+# by one line.
+! exec admit carry -repo repo -measured base..measured -landed onto..landed
+stdout '^equal   [0-9a-f]+ [0-9a-f]+ m: add one$'
+stdout '^differs [0-9a-f]+ [0-9a-f]+ m: add two$'
+stdout '^\tmeasured only two.go: \+func Two\(\) int \{ return 2 \}$'
+stdout '^\tlanded only   two.go: \+func Two\(\) int \{ return -2 \}$'
+stdout '^1 of 2 measured commits carried exactly$'
+
+# A range that carries every commit exactly exits 0.
+exec admit carry -repo repo -measured base..measured~1 -landed onto..landed~1
+stdout '^1 of 1 measured commits carried exactly$'
+
+# A commit that did not land is missing; one that landed unasked is extra.
+! exec admit carry -repo repo -measured base..measured -landed base..onto
+stdout '^missing [0-9a-f]+ m: add one$'
+stdout '^extra   [0-9a-f]+ m: add other$'
+
+! exec admit carry -repo repo -measured measured -landed onto..landed
+stderr 'not A\.\.B'
+
+-- repo/go.mod --
+module example.com/m
+
+go 1.21
+-- one.go --
+package m
+
+func One() int { return 1 }
+-- two.go --
+package m
+
+func Two() int { return 2 }
+-- two-edited.go --
+package m
+
+func Two() int { return -2 }
+-- other.go --
+package m
+
+func Other() int { return 0 }
