@@ -526,12 +526,114 @@ func countTraceStageRanges(tr *iket.Trace) map[string]int {
 }
 
 func TestServeIKETDrainAndOTLP(t *testing.T) {
+	runServeIKETDrainAndOTLP(t, "", strings.TrimSpace(os.Getenv("LLAMA_IKET_EXPORT_DIR")))
+}
+
+func TestServeIKETRegisterPayloadCapture(t *testing.T) {
+	if strings.TrimSpace(os.Getenv("LLAMA_MODEL_PATH")) == "" {
+		t.Fatal("LLAMA_MODEL_PATH is required")
+	}
+	dir := strings.TrimSpace(os.Getenv("LLAMA_IKET_EXPORT_DIR"))
+	if dir == "" {
+		t.Fatal("LLAMA_IKET_EXPORT_DIR is required")
+	}
+	for _, tc := range []struct{ name, spec string }{
+		{"full_on", "level=full;max_spans=0"},
+		{"full_off", "level=full;payloads=0;max_spans=0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runServeIKETDrainAndOTLP(t, tc.spec, filepath.Join(dir, tc.name))
+		})
+	}
+}
+
+func runServeIKETDrainAndOTLP(t *testing.T, spec, exportDir string) {
+	t.Helper()
 	settings := *defaultServeSettingsSnapshot()
 	settings.Tracing.IKETEnabled = true
 	settings.Tracing.IKETOTLPOut = filepath.Join(t.TempDir(), "trace.jsonl")
 	settings.Tracing.IKETSubStages = true
+	var traceOpts *IKETTraceOptions
+	if spec != "" {
+		settings.Tracing.IKETOptions = spec
+		parsed, err := traceOptionsFromSettings(&settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		traceOpts = &parsed
+	}
+	if exportDir != "" {
+		if err := os.MkdirAll(exportDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	capture := func(step *serveStep, name string, sh serveShape, rows []serveRow, outputs []int, tokens []int32) {
+		t.Helper()
+		if spec == "" {
+			return
+		}
+		if step.runtimeSnapshot == nil || step.runtimeSnapshot.Tracing.IKETOptions != spec {
+			t.Fatal("capture runtime snapshot does not carry requested trace options")
+		}
+		applied, err := traceOptionsFromSettings(step.runtimeSnapshot)
+		if err != nil || traceOpts == nil || applied != *traceOpts {
+			t.Fatalf("capture options mismatch: %v", err)
+		}
+		raw, err := step.drainIKETRaw(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Persist before Decode and before the next run resets the ring slot.
+		if err := os.WriteFile(filepath.Join(exportDir, name+".iket.raw"), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		input := make([]map[string]any, len(rows))
+		for i, row := range rows {
+			input[i] = map[string]any{"token": row.token, "slot": row.slot, "pos": row.pos}
+		}
+
+		var expected []map[string]any
+		for _, op := range step.expectedStepOps(sh) {
+			if !op.isGEMM {
+				expected = append(expected, map[string]any{"layer": op.layerIndex, "op": op.opName, "kernel": op.kernelName, "stage": op.coarseStage, "grid": op.grid, "block": op.block})
+			}
+		}
+		receipt := map[string]any{"expected_ops": expected, "name": name, "rows": input, "outputs": outputs, "tokens": tokens,
+			"config": step.cfg, "iket_config": step.iket.cfg, "trace_options": traceOpts,
+			"runtime_settings": step.runtimeSnapshot, "raw_bytes": len(raw), "raw_sha256": sha256Hex(raw)}
+		b, err := json.MarshalIndent(receipt, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(exportDir, name+".receipt.json"), append(b, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	dev, tracker, weights, cfg, cleanup := loadOrBuildServeTestModel(t)
 	defer cleanup()
+	if spec != "" && cfg.NumHiddenLayers != 16 {
+		t.Fatalf("capture model has %d layers, want16", cfg.NumHiddenLayers)
+	}
+	persistDecoded := func(step *serveStep, name string, tr *iket.Trace) {
+		t.Helper()
+		if spec == "" {
+			return
+		}
+		raw, err := os.ReadFile(filepath.Join(exportDir, name+".iket.raw"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(raw, step.iket.hostDrain) {
+			t.Fatal("raw snapshot changed during normal drain")
+		}
+		data, err := json.Marshal(tr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(exportDir, name+".decoded.json"), append(data, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	step, err := newServeStepWithSettings(dev, tracker, weights, cfg, 4, &settings)
 	if err != nil {
@@ -554,7 +656,7 @@ func TestServeIKETDrainAndOTLP(t *testing.T) {
 	}
 
 	traceID := "4bf92f3577b34da6a3ce929d0e0e4736"
-	if os.Getenv("LLAMA_IKET_EXPORT_DIR") != "" {
+	if exportDir != "" {
 		traceID = deriveServeHexID(fmt.Sprintf("llama-infer-bf16-1b:%d", time.Now().UnixNano()), 16)
 	}
 	const sessionSpanID = "00f067aa0ba90200"
@@ -568,14 +670,18 @@ func TestServeIKETDrainAndOTLP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prefill layout: %v", err)
 	}
-	if _, err := step.run(context.Background(), prefillRows, []int{15}); err != nil {
+	prefillTokens, err := step.run(context.Background(), prefillRows, []int{15})
+	if err != nil {
 		t.Fatalf("prefill step.run: %v", err)
 	}
+
+	capture(step, "bf16-prefill", prefillSh, prefillRows, []int{15}, prefillTokens)
 
 	prefillTrace, err := step.drainIKET("llama_serve_prefill_step")
 	if err != nil {
 		t.Fatalf("drainIKET(prefill): %v", err)
 	}
+	persistDecoded(step, "bf16-prefill", prefillTrace)
 	prefillCounts := countTraceStageRanges(prefillTrace)
 	wantPrefillStages := []string{
 		"embed_lookup",
@@ -606,7 +712,7 @@ func TestServeIKETDrainAndOTLP(t *testing.T) {
 	prefillSpans, prefillSummaries, err := step.stepHierarchyToOTLP(
 		prefillSh,
 		prefillTrace,
-		&ServeStepOTLPOptions{
+		&ServeStepOTLPOptions{TraceOpts: traceOpts,
 			TraceID:         traceID,
 			SessionSpanID:   sessionSpanID,
 			EmitSessionSpan: false,
@@ -628,14 +734,18 @@ func TestServeIKETDrainAndOTLP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode layout: %v", err)
 	}
-	if _, err := step.run(context.Background(), decodeRows, []int{0}); err != nil {
+	decodeTokens, err := step.run(context.Background(), decodeRows, []int{0})
+	if err != nil {
 		t.Fatalf("decode step.run: %v", err)
 	}
+
+	capture(step, "bf16-decode", decodeSh, decodeRows, []int{0}, decodeTokens)
 
 	decodeTrace, err := step.drainIKET("llama_serve_decode_step")
 	if err != nil {
 		t.Fatalf("drainIKET(decode): %v", err)
 	}
+	persistDecoded(step, "bf16-decode", decodeTrace)
 	decodeCounts := countTraceStageRanges(decodeTrace)
 	wantDecodeStages := []string{
 		"embed_lookup",
@@ -658,7 +768,7 @@ func TestServeIKETDrainAndOTLP(t *testing.T) {
 	decodeSpans, decodeSummaries, err := step.stepHierarchyToOTLP(
 		decodeSh,
 		decodeTrace,
-		&ServeStepOTLPOptions{
+		&ServeStepOTLPOptions{TraceOpts: traceOpts,
 			TraceID:         traceID,
 			SessionSpanID:   sessionSpanID,
 			EmitSessionSpan: false,
@@ -677,7 +787,7 @@ func TestServeIKETDrainAndOTLP(t *testing.T) {
 		sessionSpanID,
 		prefillSpans[0].Start,
 		decodeSpans[0].End,
-		&ServeStepOTLPOptions{TraceID: traceID, SessionSpanID: sessionSpanID},
+		&ServeStepOTLPOptions{TraceOpts: traceOpts, TraceID: traceID, SessionSpanID: sessionSpanID},
 	)
 	batchSpans := make([]cudaotlp.Span, 0, 1+len(prefillSpans)+len(decodeSpans))
 	batchSpans = append(batchSpans, sessionSpan)
@@ -758,7 +868,7 @@ func TestServeIKETDrainAndOTLP(t *testing.T) {
 		}
 	}
 
-	if exportDir := strings.TrimSpace(os.Getenv("LLAMA_IKET_EXPORT_DIR")); exportDir != "" {
+	if exportDir != "" {
 		if err := os.MkdirAll(exportDir, 0o755); err != nil {
 			t.Fatalf("MkdirAll(%q): %v", exportDir, err)
 		}
@@ -787,17 +897,21 @@ func TestServeIKETDrainAndOTLP(t *testing.T) {
 		if err != nil {
 			t.Fatalf("fp8 prefill layout: %v", err)
 		}
-		if _, err := fp8Step.run(context.Background(), prefillRows, []int{15}); err != nil {
+		fp8PrefillTokens, err := fp8Step.run(context.Background(), prefillRows, []int{15})
+		if err != nil {
 			t.Fatalf("fp8 prefill run: %v", err)
 		}
+		capture(fp8Step, "fp8-prefill", fp8PrefillSh, prefillRows, []int{15}, fp8PrefillTokens)
+
 		fp8PrefillTrace, err := fp8Step.drainIKET("llama_serve_fp8_prefill_step")
 		if err != nil {
 			t.Fatalf("fp8 drainIKET(prefill): %v", err)
 		}
+		persistDecoded(fp8Step, "fp8-prefill", fp8PrefillTrace)
 		fp8PrefillSpans, _, err := fp8Step.stepHierarchyToOTLP(
 			fp8PrefillSh,
 			fp8PrefillTrace,
-			&ServeStepOTLPOptions{
+			&ServeStepOTLPOptions{TraceOpts: traceOpts,
 				TraceID:         fp8TraceID,
 				SessionSpanID:   fp8SessionID,
 				EmitSessionSpan: false,
@@ -815,13 +929,17 @@ func TestServeIKETDrainAndOTLP(t *testing.T) {
 		if err != nil {
 			t.Fatalf("fp8 decode layout: %v", err)
 		}
-		if _, err := fp8Step.run(context.Background(), decodeRows, []int{0}); err != nil {
+		fp8DecodeTokens, err := fp8Step.run(context.Background(), decodeRows, []int{0})
+		if err != nil {
 			t.Fatalf("fp8 decode run: %v", err)
 		}
+		capture(fp8Step, "fp8-decode", fp8DecodeSh, decodeRows, []int{0}, fp8DecodeTokens)
+
 		fp8DecodeTrace, err := fp8Step.drainIKET("llama_serve_fp8_decode_step")
 		if err != nil {
 			t.Fatalf("fp8 drainIKET(decode): %v", err)
 		}
+		persistDecoded(fp8Step, "fp8-decode", fp8DecodeTrace)
 		fp8DecodeCounts := countTraceStageRanges(fp8DecodeTrace)
 		for _, wantFP8Stage := range []string{"decode_attention", "quant_bf16_to_fp8", "argmax_reduce"} {
 			if fp8DecodeCounts[wantFP8Stage] == 0 {
@@ -834,7 +952,7 @@ func TestServeIKETDrainAndOTLP(t *testing.T) {
 		fp8DecodeSpans, _, err := fp8Step.stepHierarchyToOTLP(
 			fp8DecodeSh,
 			fp8DecodeTrace,
-			&ServeStepOTLPOptions{
+			&ServeStepOTLPOptions{TraceOpts: traceOpts,
 				TraceID:         fp8TraceID,
 				SessionSpanID:   fp8SessionID,
 				EmitSessionSpan: false,
@@ -853,7 +971,7 @@ func TestServeIKETDrainAndOTLP(t *testing.T) {
 			fp8SessionID,
 			fp8PrefillSpans[0].Start,
 			fp8DecodeSpans[0].End,
-			&ServeStepOTLPOptions{TraceID: fp8TraceID, SessionSpanID: fp8SessionID},
+			&ServeStepOTLPOptions{TraceOpts: traceOpts, TraceID: fp8TraceID, SessionSpanID: fp8SessionID},
 		)
 		fp8Batch := make([]cudaotlp.Span, 0, 1+len(fp8PrefillSpans)+len(fp8DecodeSpans))
 		fp8Batch = append(fp8Batch, fp8SessionSpan)
