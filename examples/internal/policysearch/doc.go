@@ -17,7 +17,8 @@
 // Under open-loop arrivals, optionally with a concurrency cap, goodput is
 // a rate: RateLadder scans then bisects the offered rate for the highest
 // one at which every run meets the SLO, and reports ErrNonMonotone when
-// the scan passes above a failure.
+// the scan passes above a failure. Lane55Arms maps llama-infer's two-GPU
+// serve.pd_roles arms onto pdsim.
 //
 //	sim := &policysearch.Simulator{Config: cfg, SLO: slo}
 //	res, err := policysearch.Search(sim, policysearch.NodeCandidates(2), cells)

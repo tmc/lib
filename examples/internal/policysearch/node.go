@@ -229,3 +229,34 @@ func (p RoleSwitchPolicy) Decide(st pdsim.ClusterState) pdsim.Allocation {
 	}
 	return cur
 }
+
+// Lane55Arms returns llama-infer's three serve.pd_roles arms on two GPUs
+// as pdsim candidates:
+//
+//	mixed2   roles=0P/0D/2M router=least-loaded
+//	split    roles=1P/1D/0M
+//	dynamic  pdsim's ReactivePolicy, any prefill GPU read as split
+//
+// The dynamic arm is approximate: llama-infer drains a role change (GPU 0
+// finishes its own requests first), while pdsim stalls the node to move
+// live KV caches when decode capacity shrinks.
+func Lane55Arms() []Candidate {
+	return []Candidate{
+		{Name: "lane55 mixed2", Policy: pdsim.NewStaticRoleSplitPolicy(0, 0, 2), Router: pdsim.LeastLoadedRouter{}},
+		{Name: "lane55 split", Policy: pdsim.NewStaticRoleSplitPolicy(1, 1, 0)},
+		{Name: "lane55 dynamic", Policy: lane55Dynamic{pdsim.NewReactivePolicy()}, Router: pdsim.LeastLoadedRouter{}},
+	}
+}
+
+// lane55Dynamic is serve.pd_roles=dynamic: GPU 0 prefills for GPU 1
+// whenever the policy asks for any prefill GPU, and is mixed otherwise.
+type lane55Dynamic struct{ p pdsim.Policy }
+
+func (d lane55Dynamic) Name() string { return "lane55-dynamic(" + d.p.Name() + ")" }
+
+func (d lane55Dynamic) Decide(st pdsim.ClusterState) pdsim.Allocation {
+	if d.p.Decide(st).PrefillGPUs > 0 {
+		return pdsim.Allocation{PrefillGPUs: 1, DecodeGPUs: 1}
+	}
+	return pdsim.Allocation{MixedGPUs: 2}
+}

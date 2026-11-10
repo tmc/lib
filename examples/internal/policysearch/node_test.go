@@ -161,3 +161,39 @@ func TestNoLoadShiftNoRoleChanges(t *testing.T) {
 		t.Error("200 req/s burst: no role changes; the control cannot see a change")
 	}
 }
+
+func TestLane55Arms(t *testing.T) {
+	arms := Lane55Arms()
+	if len(arms) != 3 {
+		t.Fatalf("got %d arms, want 3", len(arms))
+	}
+	dyn := arms[2].Policy
+	tests := []struct {
+		name string
+		st   pdsim.ClusterState
+		want pdsim.Allocation
+	}{
+		{"quiet", pdsim.ClusterState{}, pdsim.Allocation{MixedGPUs: 2}},
+		// The reactive policy asks for 1P/0D/1M here; llama-infer has
+		// only mixed and split, so the arm must split.
+		{"deep queue", pdsim.ClusterState{QueuedPrompts: 20}, pdsim.Allocation{PrefillGPUs: 1, DecodeGPUs: 1}},
+		{"shallow queue", pdsim.ClusterState{QueuedPrompts: 4}, pdsim.Allocation{PrefillGPUs: 1, DecodeGPUs: 1}},
+	}
+	for _, tt := range tests {
+		tt.st.NumGPUs, tt.st.Level = 2, pdsim.LevelNode
+		if got := dyn.Decide(tt.st); got != tt.want {
+			t.Errorf("%s: Decide = %+v, want %+v", tt.name, got, tt.want)
+		}
+	}
+	sim := nodeSim(testSLO)
+	cell := Cell{Name: "var/c64", Requests: pdsim.VarWorkloadPointSet(1, 2), Concurrency: 64}
+	for _, a := range arms {
+		sc, err := sim.Evaluate(a, cell)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sc.Metrics.NumRequests != len(cell.Requests) {
+			t.Errorf("%s completed %d of %d requests", a.Name, sc.Metrics.NumRequests, len(cell.Requests))
+		}
+	}
+}
