@@ -16,6 +16,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [clocktest](clocktest/) | Package clocktest provides a synthetic host and device clock for testing code that maps GPU timestamps onto host time. |
 | [cublasltx](cublasltx/) | Package cublasltx provides an owning cuBLASLt matrix multiplication engine. |
 | [cuda](cuda/) | Package cuda provides idiomatic, high-level Go abstractions over NVIDIA CUDA devices, execution contexts, streams, and events. |
+| [cudaadmit](cudaadmit/) | Package cudaadmit is the one place a kernel's admission checks run, at module load and when a kernel is bound to launch arguments or swapped in. |
 | [cudaagreement](cudaagreement/) | Package cudaagreement executes one plan through more than one CUDA backend and reports, per step, the backend that actually ran it. |
 | [cudaattn](cudaattn/) | Package cudaattn provides causal attention CUDA source and JIT compilation. |
 | [cudaautograd](cudaautograd/) | Package cudaautograd implements reverse-mode automatic differentiation over authoritative cudair graphs, gradient checks, and offline training slices. |
