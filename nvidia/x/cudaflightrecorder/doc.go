@@ -29,6 +29,17 @@
 // records older than the lookback window and writes a snapshot bundle containing
 // device_ring.json.
 //
+// # Step Reproducers
+//
+// A bundle that keeps a slow serving step may carry a [Reproducer] in its
+// manifest: the step's batch, a hash of the KV state its rows read (with
+// the pages in a bundle entry, or prefix tokens to rebuild them), its graph
+// key and kernel module hashes, the weights hash, dtype and settings, and
+// the captured device step time. Its InputHash covers the inputs alone.
+// [Bundle.Reproducer] validates the entry and refuses it with
+// [ErrReproducerMismatch] if the inputs or KV pages no longer match their
+// recorded hashes, so a replay never times a step it did not reproduce.
+//
 // # Basic Usage
 //
 // Configure and start a flight recorder with a 10-second circular buffer and Go tracing:

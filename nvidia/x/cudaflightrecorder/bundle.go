@@ -51,6 +51,9 @@ type Manifest struct {
 	ProviderStatus         map[string]string `json:"provider_status,omitempty"`
 	LossReasons            []string          `json:"loss_reasons,omitempty"`
 	SystemInfo             *SystemInfo       `json:"system_info,omitempty"`
+	// Reproducer, if set, lets the kept step run again standalone.
+	// Read it with Bundle.Reproducer, which validates it.
+	Reproducer *Reproducer `json:"reproducer,omitempty"`
 }
 
 // WindowRequested reports the requested recording duration as time.Duration.
