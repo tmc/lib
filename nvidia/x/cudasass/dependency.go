@@ -312,43 +312,72 @@ func parseRegister(tok string) (Register, bool) {
 // table is reported as unclassified, and every analysis below refuses to
 // decide rather than assuming the common case.
 type OpcodeClass struct {
-	Defs       int  // leading operands that are destinations
+	Defs       int  // destination operands, after any leading predicate destinations
 	Loads      bool // reads memory
 	Stores     bool // writes memory
 	Fence      bool // orders memory operations around it
 	Branch     bool // transfers control
 	Indirect   bool // branch target comes from a register; see [CFG.IsDegenerate]
 	FloatAccum bool // accumulates in floating point; see [Legality]
+
+	leadPreds bool  // predicate operands before the destinations are destinations
+	carryOuts bool  // predicate operands just after the destinations are destinations
+	width     width // how many consecutive registers a register operand names
 }
 
+// A width rule says how many consecutive registers one register operand
+// names. A 64-bit value lives in an aligned pair Rn, Rn+1 and a 128-bit
+// value in Rn..Rn+3, but the operand text names only Rn: the width is in the
+// opcode's modifiers or in the opcode itself. Address registers carry their
+// own width, as the .64 in [R2.64].
+type width int
+
+const (
+	scalar  width = iota // every register operand names one register
+	sized                // memory operation: data and destination widths from .64, .128 or a 64-bit type modifier
+	pairs                // 64-bit arithmetic: every register operand is a pair
+	pairs64              // as pairs, but only with a .64 modifier: IADD.64, MOV.64
+	wide                 // IMAD.WIDE: with .WIDE, the destination and the addend are pairs
+)
+
 // opcodeClasses covers the instruction subset observed in the sm_121a
-// fixtures, and the branches a control flow graph must recognize wherever they
-// appear. The base mnemonic is the part before the first dot.
+// fixtures and in the sm_90 life-range fixture, and the branches a control
+// flow graph must recognize wherever they appear. The base mnemonic is the
+// part before the first dot.
 var opcodeClasses = map[string]OpcodeClass{
-	"MOV":    {Defs: 1},
+	"MOV":    {Defs: 1, width: pairs64},
 	"S2R":    {Defs: 1},
 	"S2UR":   {Defs: 1},
-	"IADD":   {Defs: 1},
-	"IADD3":  {Defs: 1},
-	"IMAD":   {Defs: 1},
-	"LOP3":   {Defs: 2}, // LOP3.LUT Rd, Ra, Rb, Rc, imm, Pd
+	"IADD":   {Defs: 1, width: pairs64},
+	"IADD3":  {Defs: 1, carryOuts: true}, // IADD3 Rd, P0, P1, Ra, Rb, Rc: P0 and P1 are carry-outs
+	"IMAD":   {Defs: 1, width: wide},
+	"LOP3":   {Defs: 1, leadPreds: true}, // LOP3.LUT P0, Rd, Ra, ... or LOP3.LUT Rd, Ra, ...
 	"SHF":    {Defs: 1},
 	"POPC":   {Defs: 1},
 	"ISETP":  {Defs: 2}, // ISETP.GE.AND P0, PT, R0, R1, PT
 	"SEL":    {Defs: 1},
 	"PRMT":   {Defs: 1},
+	"SHFL":   {Defs: 1, leadPreds: true}, // SHFL.BFLY PT, Rd, Ra, 0x1, 0x1f
 	"FADD":   {Defs: 1, FloatAccum: true},
 	"FMUL":   {Defs: 1, FloatAccum: true},
 	"FFMA":   {Defs: 1, FloatAccum: true},
-	"LDC":    {Defs: 1, Loads: true},
-	"LDCU":   {Defs: 1, Loads: true},
-	"LDG":    {Defs: 1, Loads: true},
-	"LDS":    {Defs: 1, Loads: true},
-	"STG":    {Stores: true},
-	"STS":    {Stores: true},
-	"RED":    {Stores: true},
-	"ATOM":   {Defs: 1, Loads: true, Stores: true},
-	"ATOMG":  {Defs: 1, Loads: true, Stores: true},
+	"HFMA2":  {Defs: 1, FloatAccum: true},
+	"DADD":   {Defs: 1, FloatAccum: true, width: pairs},
+	"DMUL":   {Defs: 1, FloatAccum: true, width: pairs},
+	"DFMA":   {Defs: 1, FloatAccum: true, width: pairs},
+	"LDC":    {Defs: 1, Loads: true, width: sized},
+	"LDCU":   {Defs: 1, Loads: true, width: sized},
+	"ULDC":   {Defs: 1, Loads: true, width: sized},
+	"LDG":    {Defs: 1, Loads: true, width: sized},
+	"LDS":    {Defs: 1, Loads: true, width: sized},
+	"LDL":    {Defs: 1, Loads: true, width: sized},
+	"STG":    {Stores: true, width: sized},
+	"STS":    {Stores: true, width: sized},
+	"STL":    {Stores: true, width: sized},
+	"RED":    {Stores: true, width: sized},
+	"REDG":   {Stores: true, width: sized},
+	"ATOM":   {Defs: 1, Loads: true, Stores: true, leadPreds: true, width: sized},
+	"ATOMG":  {Defs: 1, Loads: true, Stores: true, leadPreds: true, width: sized}, // ATOMG.E.ADD PT, Rd, [R2.64], Rb
 	"MEMBAR": {Fence: true},
 	"ERRBAR": {Fence: true},
 	"BAR":    {Fence: true},
@@ -413,7 +442,81 @@ func registersIn(tok string) []Register {
 	return out
 }
 
+// addressRegisters returns the registers a memory operand such as
+// desc[UR4][R2.64+0x10] reads, each with its width: a .64 suffix names a
+// pair, and so does the uniform register of desc[URn], which holds a 64-bit
+// memory descriptor.
+func addressRegisters(tok string) []Register {
+	var out []Register
+	desc := strings.HasPrefix(tok, "desc[")
+	for i, f := range strings.FieldsFunc(tok, func(r rune) bool {
+		return !(r >= '0' && r <= '9') && !(r >= 'A' && r <= 'Z') && r != '.'
+	}) {
+		reg, ok := parseRegister(f)
+		if !ok || reg.Sink() {
+			continue
+		}
+		n := 1
+		if strings.HasSuffix(f, ".64") || desc && i == 0 && reg.Class == UGPR {
+			n = 2
+		}
+		out = appendWidth(out, reg, n)
+	}
+	return out
+}
+
+// appendWidth appends r and the n-1 registers after it in r's class.
+func appendWidth(out []Register, r Register, n int) []Register {
+	if r.Class == Pred || r.Class == UPred {
+		n = 1
+	}
+	for k := 0; k < n; k++ {
+		out = append(out, Register{r.Class, r.Num + k})
+	}
+	return out
+}
+
+// sizeOf returns the registers one data operand of a memory opcode names:
+// 2 for a 64-bit access and 4 for a 128-bit one.
+func sizeOf(opcode string) int {
+	n := 1
+	for _, m := range strings.Split(opcode, ".")[1:] {
+		switch m {
+		case "64", "U64", "S64", "F64":
+			n = 2
+		case "128":
+			n = 4
+		}
+	}
+	return n
+}
+
+// regWidth returns the registers operand n of an instruction with the
+// given opcode and class names, n counting from the first destination.
+func regWidth(class OpcodeClass, opcode string, n, total int) int {
+	switch class.width {
+	case sized:
+		return sizeOf(opcode)
+	case pairs:
+		return 2
+	case pairs64:
+		if sizeOf(opcode) == 2 {
+			return 2
+		}
+	case wide:
+		if strings.Contains(opcode, ".WIDE") && (n == 0 || n == total-1) {
+			return 2
+		}
+	}
+	return 1
+}
+
 // DefsUses returns the registers instruction i defines and uses.
+//
+// Each register of a multi-register operand is reported: LDG.E.64 R2 defines
+// R2 and R3, LDS.128 R8 defines R8 through R11, and an address [R4.64] uses
+// R4 and R5. A predicate written as a carry-out (IADD3 Rd, P0, ...) or ahead
+// of the destination (LOP3.LUT P0, Rd, ...) is a definition, not a use.
 //
 // It reports false if i's opcode is outside the covered subset. A caller that
 // treats an unclassified instruction as defining nothing will reorder across a
@@ -430,25 +533,44 @@ func DefsUses(i Instruction) (defs, uses []Register, ok bool) {
 		}
 	}
 	ops := splitOperands(i.Operands)
+	isPred := func(tok string) bool {
+		r, ok := parseRegister(tok)
+		return ok && (r.Class == Pred || r.Class == UPred) && !strings.HasPrefix(strings.TrimSpace(tok), "!")
+	}
+	// Destinations: leading predicates, then Defs operands, then carry-outs.
+	ndef := 0
+	if class.Defs > 0 && class.leadPreds {
+		for ndef < len(ops)-1 && isPred(ops[ndef]) {
+			ndef++
+		}
+	}
+	ndef += class.Defs
+	if class.carryOuts {
+		for ndef < len(ops) && isPred(ops[ndef]) {
+			ndef++
+		}
+	}
+	first := ndef - class.Defs // index of the first non-predicate destination
+	if class.carryOuts {
+		first = 0
+	}
 	for n, tok := range ops {
-		regs := registersIn(tok)
-		// A destination operand that is a memory reference is an address
-		// computation, so its registers are uses, not definitions.
-		isMem := strings.HasPrefix(tok, "[")
-		if n < class.Defs && !isMem {
-			for _, r := range regs {
-				if r.Sink() {
-					continue
-				}
-				defs = append(defs, r)
-			}
+		if strings.Contains(tok, "[") {
+			// A memory operand, destination or not, is an address
+			// computation: its registers are uses.
+			uses = append(uses, addressRegisters(tok)...)
 			continue
 		}
-		for _, r := range regs {
+		w := regWidth(class, i.Opcode, n-first, len(ops)-first)
+		for _, r := range registersIn(tok) {
 			if r.Sink() {
 				continue
 			}
-			uses = append(uses, r)
+			if n < ndef {
+				defs = appendWidth(defs, r, w)
+			} else {
+				uses = appendWidth(uses, r, w)
+			}
 		}
 	}
 	return defs, uses, true

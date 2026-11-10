@@ -99,7 +99,6 @@ var controlOpcodes = map[string]struct {
 	OpcodeClass
 	Tensor bool
 }{
-	"HFMA2":  {OpcodeClass: OpcodeClass{Defs: 1}},
 	"I2FP":   {OpcodeClass: OpcodeClass{Defs: 1}},
 	"F2FP":   {OpcodeClass: OpcodeClass{Defs: 1}},
 	"FSETP":  {OpcodeClass: OpcodeClass{Defs: 2}},
@@ -110,13 +109,8 @@ var controlOpcodes = map[string]struct {
 	"UISETP": {OpcodeClass: OpcodeClass{Defs: 2}},
 	"UMOV":   {OpcodeClass: OpcodeClass{Defs: 1}},
 	"MUFU":   {OpcodeClass: OpcodeClass{Defs: 1}},
-	"LDL":    {OpcodeClass: OpcodeClass{Defs: 1, Loads: true}},
-	"STL":    {OpcodeClass: OpcodeClass{Stores: true}},
 	"DEPBAR": {OpcodeClass: OpcodeClass{Fence: true}},
 	"UTCBAR": {OpcodeClass: OpcodeClass{Fence: true}},
-	"DFMA":   {OpcodeClass: OpcodeClass{Defs: 1, FloatAccum: true}},
-	"DADD":   {OpcodeClass: OpcodeClass{Defs: 1, FloatAccum: true}},
-	"DMUL":   {OpcodeClass: OpcodeClass{Defs: 1, FloatAccum: true}},
 	"FFMA2":  {OpcodeClass: OpcodeClass{Defs: 1, FloatAccum: true}, Tensor: true},
 	"FMUL2":  {OpcodeClass: OpcodeClass{Defs: 1, FloatAccum: true}, Tensor: true},
 	"FADD2":  {OpcodeClass: OpcodeClass{Defs: 1, FloatAccum: true}, Tensor: true},

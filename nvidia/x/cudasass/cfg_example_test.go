@@ -78,3 +78,13 @@ func ExampleEdgeCoverage() {
 	fmt.Println(c.Count(i), c.Bitmap()[i])
 	// Output: 3 3
 }
+
+func ExampleDefsUses() {
+	inst := cudasass.Instruction{Opcode: "LDG.E.64", Operands: "R2, desc[UR4][R6.64]"}
+	defs, uses, _ := cudasass.DefsUses(inst)
+	fmt.Println(defs)
+	fmt.Println(uses)
+	// Output:
+	// [R2 R3]
+	// [UR4 UR5 R6 R7]
+}
