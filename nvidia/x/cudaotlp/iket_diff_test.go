@@ -114,6 +114,9 @@ func TestDiffIKETSpans(t *testing.T) {
 		{step, "diff.b_tflops", 3.0},
 		{step, "diff.tflops_ratio", 1.5},
 		{step, "phase", "prefill"},
+		{session, "diff.a_gap_ns", int64(50000)},
+		{session, "diff.b_gap_ns", int64(50000)},
+		{"llama_infer.diff.bf16_vs_fp8", "diff.b_gap_ns", int64(50000)},
 		{layer, "diff.tflops_ratio", 4.0 / 2.5},
 		{norm, "diff.a_span_name", "cuda.kernel.ServeRMSNorm"},
 		{norm, "diff.b_span_name", "cuda.kernel.ServeRMSNormFP8"},
@@ -373,13 +376,21 @@ func TestDiffIKETSpansSessionGap(t *testing.T) {
 				if s.Attrs["diff.a_dur_ns"] != tt.aDur || s.Attrs["diff.b_dur_ns"] != tt.bDur || s.Attrs["diff.regression"] != (tt.bDur > tt.aDur) {
 					t.Errorf("%s: span attrs a=%v b=%v regression=%v", n.Path, s.Attrs["diff.a_dur_ns"], s.Attrs["diff.b_dur_ns"], s.Attrs["diff.regression"])
 				}
+				if s.Attrs["diff.a_gap_ns"] != tt.aGap || s.Attrs["diff.b_gap_ns"] != tt.bGap {
+					t.Errorf("%s: span gap attrs a=%v b=%v, want %d, %d", n.Path, s.Attrs["diff.a_gap_ns"], s.Attrs["diff.b_gap_ns"], tt.aGap, tt.bGap)
+				}
 				if got := int64(s.End - s.Start); got != tt.bSpan {
 					t.Errorf("%s: span length %d, want arm B's %d", n.Path, got, tt.bSpan)
 				}
 			}
-			for _, n := range sum.Nodes[2:] {
+			for i, n := range sum.Nodes[2:] {
 				if n.Level != "step" || n.AGapNs != 0 || n.BGapNs != 0 {
 					t.Errorf("step node %+v", n)
+				}
+				for _, k := range []string{"diff.a_gap_ns", "diff.b_gap_ns"} {
+					if v, ok := spans[2+i].Attrs[k]; ok {
+						t.Errorf("%s has %s = %v", n.Path, k, v)
+					}
 				}
 			}
 			if _, err := InspectExport(spans); err != nil {

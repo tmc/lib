@@ -418,6 +418,12 @@ func (d *iketDiffer) emit(a, b *iketDiffNode, parentID, parentPath string, paren
 		speedup = float64(sa.dur) / float64(sb.dur)
 		attrs["diff.speedup_x"] = speedup
 	}
+	if sa.hasGap {
+		attrs["diff.a_gap_ns"] = sa.gap
+	}
+	if sb.hasGap {
+		attrs["diff.b_gap_ns"] = sb.gap
+	}
 	if sa.hasSkew {
 		attrs["diff.a_warp_skew_ns"] = sa.skew
 	}
