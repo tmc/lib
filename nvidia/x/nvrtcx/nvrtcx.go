@@ -693,7 +693,10 @@ func Compile(src string, opts ...Option) (*CompiledModule, error) {
 	// Offline flags (-maxrregcount, -Xptxas, -O3, etc.) are stripped from
 	// the compilation flags and translated into Driver JIT options, except
 	// --maxrregcount for CUBIN, which only NVRTC can apply.
-	sourceFlags, offlineFlags, extractedJIT := splitCompileFlags(cfg.flags)
+	sourceFlags, offlineFlags, extractedJIT, err := splitCompileFlags(cfg.flags)
+	if err != nil {
+		return nil, err
+	}
 	if cfg.strictNVRTC && len(offlineFlags) > 0 {
 		return nil, fmt.Errorf("nvrtcx: strict NVRTC rejected offline flags: %s", strings.Join(offlineFlags, ", "))
 	}

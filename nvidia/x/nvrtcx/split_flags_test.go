@@ -53,7 +53,10 @@ func TestSplitCompileFlagsMaxRegisters(t *testing.T) {
 			if cfg.err != nil {
 				t.Fatal(cfg.err)
 			}
-			src, off, jit := splitCompileFlags(cfg.flags)
+			src, off, jit, err := splitCompileFlags(cfg.flags)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if !slices.Equal(src, tt.wantSource) {
 				t.Errorf("source flags = %q, want %q", src, tt.wantSource)
 			}
@@ -62,6 +65,40 @@ func TestSplitCompileFlagsMaxRegisters(t *testing.T) {
 			}
 			if jit.MaxRegisters != tt.wantJIT {
 				t.Errorf("JIT MaxRegisters = %d, want %d", jit.MaxRegisters, tt.wantJIT)
+			}
+		})
+	}
+}
+
+// TestSplitCompileFlagsOptimizationLevel checks that a ptxas optimization
+// level NVRTC cannot apply to CUBIN is refused rather than dropped.
+func TestSplitCompileFlagsOptimizationLevel(t *testing.T) {
+	tests := []struct {
+		name    string
+		opts    []Option
+		wantErr bool
+	}{
+		{"physical O0", []Option{WithPhysicalArch(8, 9), WithOptimizationLevel(0)}, true},
+		{"physical O2", []Option{WithPhysicalArch(8, 9), WithOptimizationLevel(2)}, true},
+		{"OutputCUBIN O1", []Option{WithOutput(OutputCUBIN), WithPhysicalArchTarget("sm_90a"), WithFlag("-O1")}, true},
+		{"physical O3", []Option{WithPhysicalArch(8, 9), WithOptimizationLevel(3)}, false},
+		{"virtual O0", []Option{WithArch(8, 9), WithOptimizationLevel(0)}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var cfg options
+			for _, o := range tt.opts {
+				o(&cfg)
+			}
+			if cfg.err != nil {
+				t.Fatal(cfg.err)
+			}
+			_, _, jit, err := splitCompileFlags(cfg.flags)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("splitCompileFlags: err = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err == nil && !jit.OptLevelSet {
+				t.Error("JIT OptLevel not set")
 			}
 		})
 	}

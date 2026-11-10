@@ -217,6 +217,10 @@ func WithRelocatableDeviceCode(enable bool) Option {
 }
 
 // WithOptimizationLevel sets the PTX optimization level (-O0, -O1, -O2, -O3).
+//
+// The driver JIT applies the level when it loads PTX. NVRTC cannot apply it
+// to CUBIN, so Compile refuses levels 0 through 2 with a physical
+// architecture.
 func WithOptimizationLevel(level int) Option {
 	return func(o *options) {
 		if level < 0 || level > 3 {

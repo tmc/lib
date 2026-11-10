@@ -81,20 +81,28 @@ func SeparateFlags(flags []string) (sourceFlags []string, offlineFlags []string,
 // target a physical architecture (sm_*) it passes --maxrregcount=N to NVRTC.
 // NVRTC then generates the CUBIN itself and no driver JIT runs, so a register
 // limit kept only in the JIT options would be silently ignored.
-func splitCompileFlags(flags []string) (sourceFlags, offlineFlags []string, jit cudakernel.JITOptions) {
+//
+// For the same reason it refuses -O0, -O1 and -O2 for a physical
+// architecture: NVRTC takes no ptxas optimization level and generates CUBIN
+// at the ptxas default, -O3, which is kept.
+func splitCompileFlags(flags []string) (sourceFlags, offlineFlags []string, jit cudakernel.JITOptions, err error) {
 	sourceFlags, offlineFlags, jit, _ = SeparateFlags(flags)
-	if !strings.HasPrefix(targetArch(flags), "sm_") {
-		return sourceFlags, offlineFlags, jit
+	arch := targetArch(flags)
+	if !strings.HasPrefix(arch, "sm_") {
+		return sourceFlags, offlineFlags, jit, nil
 	}
 	var kept []string
 	for _, f := range offlineFlags {
-		if strings.HasPrefix(f, "-maxrregcount=") || strings.HasPrefix(f, "--maxrregcount=") {
+		switch {
+		case strings.HasPrefix(f, "-maxrregcount=") || strings.HasPrefix(f, "--maxrregcount="):
 			sourceFlags = append(sourceFlags, f)
-		} else {
+		case f == "-O0" || f == "-O1" || f == "-O2":
+			return nil, nil, cudakernel.JITOptions{}, fmt.Errorf("nvrtcx: %s sets a ptxas optimization level NVRTC cannot apply to CUBIN for %s; drop it or compile PTX with WithArch", f, arch)
+		default:
 			kept = append(kept, f)
 		}
 	}
-	return sourceFlags, kept, jit
+	return sourceFlags, kept, jit, nil
 }
 
 // StripOfflineFlags removes offline nvcc/ptxas flags from flags, returning
