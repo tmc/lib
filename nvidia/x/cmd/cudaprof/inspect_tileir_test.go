@@ -176,3 +176,31 @@ Args:
 		}
 	})
 }
+
+// TestInspectTileIRCountsLoopBodies counts an mma inside a cuda_tile.for,
+// where a GEMM's K loop puts it.
+func TestInspectTileIRCountsLoopBodies(t *testing.T) {
+	text := `cuda_tile.module @gemm {
+  cuda_tile.entry @matmul(%a: !cuda_tile.tile<16x16xf32>) {
+    %lb = cuda_tile.constant {value = 0} : !cuda_tile.tile<i32>
+    %r = cuda_tile.for %lb, %lb, %lb, %a : !cuda_tile.tile<16x16xf32> {
+    ^bb0(%iv: !cuda_tile.tile<i32>, %acc: !cuda_tile.tile<16x16xf32>):
+      %n = cuda_tile.mmaf %a, %a, %acc : !cuda_tile.tile<16x16xf32>
+      cuda_tile.continue %n
+    }
+    cuda_tile.return
+  }
+}
+`
+	cap := &cudacapture.Capture{
+		Code:  cudacapture.CodeFiles{TileIR: "gemm.tileir"},
+		Files: map[string][]byte{"gemm.tileir": []byte(text)},
+	}
+	s := inspectTileIR(cap)
+	if s == nil {
+		t.Fatal("no Tile IR summary")
+	}
+	if s.MMAOps != 1 || s.TotalOps != 5 {
+		t.Errorf("MMAOps = %d, TotalOps = %d; want 1 and 5", s.MMAOps, s.TotalOps)
+	}
+}

@@ -371,7 +371,7 @@ func inspectTileIR(cap *cudacapture.Capture) *inspectTileIRSummary {
 	}
 	for _, fn := range mod.Functions {
 		summary.Functions = append(summary.Functions, fn.Name)
-		for _, op := range fn.Operations {
+		for _, op := range fn.AllOperations() {
 			summary.TotalOps++
 			if op.IsTMA() {
 				summary.TMAOps++

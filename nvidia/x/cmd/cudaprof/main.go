@@ -356,7 +356,7 @@ func (f *fetcher) Fetch(src string, duration, timeout time.Duration) (*profile.P
 		if mod != nil {
 			tmaOps, mmaOps := 0, 0
 			for _, fn := range mod.Functions {
-				for _, op := range fn.Operations {
+				for _, op := range fn.AllOperations() {
 					if op.IsTMA() {
 						tmaOps++
 					}
