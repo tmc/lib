@@ -300,6 +300,8 @@ func TestDefaultServeSettingsMatchBaseline(t *testing.T) {
 		{"serve.burst_coalesce_ms", s.Scheduler.BurstCoalesceMS, float64(0)},
 		{"serve.step_budget_ms", s.Scheduler.StepBudgetMS, float64(0)},
 		{"serve.step_budget_mult", s.Scheduler.StepBudgetMult, float64(0)},
+		{"serve.green_decode_sms", s.Scheduler.GreenDecodeSMs, ""},
+		{"serve.green_ignore_coscheduling", s.Scheduler.GreenIgnoreCoscheduling, false},
 		{"serve.max_active", s.Admission.MaxActive, 64},
 		{"serve.default_max_tokens", s.Admission.DefaultMaxTokens, 64},
 		{"serve.weight_dtype", s.Model.WeightDType, "bf16"},

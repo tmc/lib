@@ -49,6 +49,8 @@ var settingSpecs = []Spec{
 	live("serve.cost_decode_base_ms", "scheduler", "DecodeBaseMS", "serve-decode-base-ms", "float64", float64(0), "0..500; positive when budget enabled", "ms", "live_next_step", "none"),
 	live("serve.cost_decode_row_ms", "scheduler", "DecodeRowMS", "serve-decode-row-ms", "float64", float64(0), "0..50", "ms/row", "live_next_step", "none"),
 	live("serve.cost_prompt_row_ms", "scheduler", "PromptRowMS", "serve-prompt-row-ms", "float64", float64(0), "0..50; positive when budget enabled", "ms/row", "live_next_step", "none"),
+	restart("serve.green_decode_sms", "scheduler", "GreenDecodeSMs", "serve-green-decode-sms", "string", "", "empty|off|1..256 SMs|percent such as 25%", "partitions the device's SMs into decode and prefill green contexts at startup"),
+	restart("serve.green_ignore_coscheduling", "scheduler", "GreenIgnoreCoscheduling", "serve-green-ignore-coscheduling", "bool", false, "false|true", "selects the green-context split flags at startup"),
 	live("serve.admission_log", "scheduler", "AdmissionLog", "serve-admission-log", "bool", false, "false|true", "", "live_next_step", "none"),
 	live("serve.step_log_path", "tracing", "StepLogPath", "serve-step-log", "string", "", "path", "", "live_next_step", "none"),
 	live("serve.prompt_rows_per_step", "prefill", "PromptRowsPerStep", "serve-prompt-rows-per-step", "int", 512, "1..512; prompt rows within serveMixedRows total capacity", "rows", "live_next_step", "warm_before_activation"),

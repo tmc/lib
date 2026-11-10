@@ -3,6 +3,7 @@ package servesettings
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -17,6 +18,13 @@ type Scheduler struct {
 	DecodeRowMS     float64 `json:"decode_row_ms"`
 	PromptRowMS     float64 `json:"prompt_row_ms"`
 	AdmissionLog    bool    `json:"admission_log"`
+	// GreenDecodeSMs splits the device's SMs between a decode and a
+	// prefill green context; see ParseGreenSplit. Empty leaves the
+	// device whole.
+	GreenDecodeSMs string `json:"green_decode_sms"`
+	// GreenIgnoreCoscheduling splits the SMs without regard to the
+	// hardware hierarchy, so the partitions can cover more of the device.
+	GreenIgnoreCoscheduling bool `json:"green_ignore_coscheduling"`
 }
 
 func finiteRange(key string, v, lo, hi float64) error {
@@ -42,7 +50,47 @@ func (s Scheduler) Validate() error {
 	if (s.StepBudgetMS > 0 || s.StepBudgetMult > 0) && (s.DecodeBaseMS <= 0 || s.PromptRowMS <= 0) {
 		return fmt.Errorf("serve.step_budget_ms requires positive serve.cost_decode_base_ms and serve.cost_prompt_row_ms")
 	}
+	split, err := ParseGreenSplit(s.GreenDecodeSMs)
+	if err != nil {
+		return err
+	}
+	if s.GreenIgnoreCoscheduling && split.Off() {
+		return fmt.Errorf("serve.green_ignore_coscheduling requires serve.green_decode_sms")
+	}
 	return nil
+}
+
+// A GreenSplit is the decode share of a green-context SM split, as
+// serve.green_decode_sms states it: SMs SMs, or Percent percent of the
+// device's SMs. The zero GreenSplit is off.
+type GreenSplit struct {
+	SMs     int
+	Percent float64
+}
+
+// Off reports whether s leaves the device whole.
+func (s GreenSplit) Off() bool { return s.SMs == 0 && s.Percent == 0 }
+
+// ParseGreenSplit parses a serve.green_decode_sms value: empty or "off" for
+// no split, an SM count from 1 to 256 such as "8", or a percentage of the
+// device's SMs above 0 and below 100 such as "25%".
+func ParseGreenSplit(v string) (GreenSplit, error) {
+	v = strings.TrimSpace(v)
+	if v == "" || v == "off" {
+		return GreenSplit{}, nil
+	}
+	if p, ok := strings.CutSuffix(v, "%"); ok {
+		f, err := strconv.ParseFloat(strings.TrimSpace(p), 64)
+		if err != nil || math.IsNaN(f) || f <= 0 || f >= 100 {
+			return GreenSplit{}, fmt.Errorf("serve.green_decode_sms %q: percentage outside (0, 100)", v)
+		}
+		return GreenSplit{Percent: f}, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 || n > 256 {
+		return GreenSplit{}, fmt.Errorf("serve.green_decode_sms %q: want off, 1..256 SMs, or a percentage", v)
+	}
+	return GreenSplit{SMs: n}, nil
 }
 
 type Prefill struct {
@@ -365,6 +413,9 @@ func (s Snapshot) Validate() error {
 	if s.Model.SpecNgram > 0 && s.Prefill.Eager {
 		return fmt.Errorf("serve.spec_ngram requires graph execution")
 	}
+	if err := s.validateGreen(); err != nil {
+		return err
+	}
 	for _, err := range []error{s.Scheduler.Validate(), s.Prefill.Validate(), s.Admission.Validate(), s.Tracing.Validate(), s.Sampling.Validate(), s.Model.Validate(), s.Server.Validate(), s.Compiler.Validate()} {
 		if err != nil {
 			return err
@@ -375,6 +426,31 @@ func (s Snapshot) Validate() error {
 	}
 	if s.Admission.DefaultMaxTokens > s.Model.MaxSeqLen {
 		return fmt.Errorf("serve.default_max_tokens exceeds model.max_seq_len")
+	}
+	return nil
+}
+
+// validateGreen refuses the settings a green-context split cannot serve.
+// The prefill lane shares the decode lane's bfloat16 weights and KV cache
+// but none of its prefix pool, descriptors, speculation or second rank.
+func (s Snapshot) validateGreen() error {
+	split, err := ParseGreenSplit(s.Scheduler.GreenDecodeSMs)
+	if err != nil || split.Off() {
+		return err
+	}
+	for _, c := range []struct {
+		bad  bool
+		with string
+	}{
+		{s.Model.TensorParallel > 1, "serve.tensor_parallel 2"},
+		{s.Model.WeightDType != "bf16", "serve.weight_dtype " + s.Model.WeightDType},
+		{s.Model.SpecNgram > 0, "serve.spec_ngram"},
+		{s.Server.ServeDescriptors, "serve.descriptors"},
+		{s.Prefill.PrefixCache, "serve.prefix_cache"},
+	} {
+		if c.bad {
+			return fmt.Errorf("serve.green_decode_sms cannot be combined with %s", c.with)
+		}
 	}
 	return nil
 }

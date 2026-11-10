@@ -512,6 +512,8 @@ func TestRegistryDefaultsMatchBaseline(t *testing.T) {
 		{"serve.cost_decode_row_ms", float64(0)},
 		{"serve.cost_prompt_row_ms", float64(0)},
 		{"serve.admission_log", false},
+		{"serve.green_decode_sms", ""},
+		{"serve.green_ignore_coscheduling", false},
 		{"serve.step_log_path", ""},
 		{"serve.prompt_rows_per_step", 512},
 		{"serve.prefill_rows", 512},
