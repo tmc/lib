@@ -312,3 +312,23 @@ func SignTest(wins, losses int) float64 {
 	}
 	return min(1, 2*p)
 }
+
+// OneSidedSignTest returns the exact one-sided binomial p-value for wins
+// and losses: the probability of at least wins successes in wins+losses
+// trials with probability 1/2, under the null hypothesis that the
+// candidate is no better. Ties are excluded by the caller. With no
+// outcomes it returns 1.
+func OneSidedSignTest(wins, losses int) float64 {
+	n := wins + losses
+	if n <= 0 || wins <= 0 {
+		return 1
+	}
+	lgn, _ := math.Lgamma(float64(n + 1))
+	var p float64
+	for k := wins; k <= n; k++ {
+		a, _ := math.Lgamma(float64(k + 1))
+		b, _ := math.Lgamma(float64(n - k + 1))
+		p += math.Exp(lgn - a - b - float64(n)*math.Ln2)
+	}
+	return min(1, p)
+}

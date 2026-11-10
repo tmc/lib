@@ -252,3 +252,27 @@ func TestRunErrors(t *testing.T) {
 		t.Errorf("invalid plans ran %d samples, want none", len(log))
 	}
 }
+
+func TestOneSidedSignTest(t *testing.T) {
+	tests := []struct {
+		wins, losses int
+		want         float64
+	}{
+		{0, 0, 1},
+		{0, 5, 1},
+		{5, 0, 1.0 / 32},
+		{3, 2, 0.5},                    // P(X >= 3 | n=5) = 16/32
+		{4, 1, 6.0 / 32},               // C(5,4)+C(5,5)
+		{10, 10, 616666.0 / (1 << 20)}, // P(X >= 10 | n=20)
+		{20, 0, 1.0 / (1 << 20)},
+	}
+	for _, tt := range tests {
+		if got := OneSidedSignTest(tt.wins, tt.losses); math.Abs(got-tt.want) > 1e-12 {
+			t.Errorf("OneSidedSignTest(%d, %d) = %v, want %v", tt.wins, tt.losses, got, tt.want)
+		}
+	}
+	// The one-sided p is half the two-sided one when wins dominate.
+	if a, b := OneSidedSignTest(15, 5), SignTest(15, 5); math.Abs(2*a-b) > 1e-12 {
+		t.Errorf("one-sided %v, two-sided %v: want a factor of 2", a, b)
+	}
+}
