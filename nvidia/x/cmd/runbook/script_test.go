@@ -49,33 +49,39 @@ func TestScript(t *testing.T) {
 	scripttest.Test(t, context.Background(), engine, env, "testdata/script/*.txt")
 }
 
-// fixtureModule copies this command's non-test sources into a module of
-// its own, so the script can pack it from a git repository it controls
-// rather than from whatever state the enclosing checkout is in. The
-// command imports only the standard library.
+// fixtureModule copies this command's non-test sources, and those of the
+// one package of this module it imports, x/redact, into a module of its
+// own, so the script can pack it from a git repository it controls rather
+// than from whatever state the enclosing checkout is in. The fixture keeps
+// the module path so the import resolves inside it.
 func fixtureModule(t *testing.T) (string, error) {
 	dir := filepath.Join(t.TempDir(), "src")
-	pkg := filepath.Join(dir, "x", "cmd", "runbook")
-	if err := os.MkdirAll(pkg, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/fixture\n\ngo 1.27.0\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module github.com/tmc/lib/nvidia\n\ngo 1.27.0\n"), 0o644); err != nil {
 		return "", err
 	}
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		return "", err
-	}
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
+	for from, to := range map[string]string{".": "x/cmd/runbook", "../../redact": "x/redact"} {
+		pkg := filepath.Join(dir, filepath.FromSlash(to))
+		if err := os.MkdirAll(pkg, 0o755); err != nil {
+			return "", err
 		}
-		data, err := os.ReadFile(f)
+		files, err := filepath.Glob(filepath.Join(from, "*.go"))
 		if err != nil {
 			return "", err
 		}
-		if err := os.WriteFile(filepath.Join(pkg, f), data, 0o644); err != nil {
-			return "", err
+		for _, f := range files {
+			if strings.HasSuffix(f, "_test.go") {
+				continue
+			}
+			data, err := os.ReadFile(f)
+			if err != nil {
+				return "", err
+			}
+			if err := os.WriteFile(filepath.Join(pkg, filepath.Base(f)), data, 0o644); err != nil {
+				return "", err
+			}
 		}
 	}
 	return dir, nil

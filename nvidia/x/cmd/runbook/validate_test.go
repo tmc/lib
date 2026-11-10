@@ -110,7 +110,7 @@ func TestValidateResults(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			bundle, results := validResults(t)
 			if tt.redact {
-				rep, err := redact(redactConfig{results: results, bundle: bundle})
+				rep, err := redactResults(redactConfig{results: results, bundle: bundle})
 				if err != nil || rep.Verdict != "pass" {
 					t.Fatalf("redact = %+v, %v", rep, err)
 				}

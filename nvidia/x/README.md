@@ -163,6 +163,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [puffernet](puffernet/) | Package puffernet runs the default PufferLib 5.0 policy network on CUDA. |
 | [rackemu](rackemu/) | Package rackemu runs the rack control plane's step fan-out at NVL72 shape on the host, one cudahostemu GPU per rank. |
 | [rankgroup](rankgroup/) | Package rankgroup runs the ranks of a tensor-parallel group from one process, either all on one GPU or one per GPU, and sums buffers across them through an [AllReducer]. |
+| [redact](redact/) | Package redact removes what identifies a site from text before it is published: host names, IPv4 and IPv6 addresses, MAC addresses, GPU and other UUIDs, PCI bus IDs, serial numbers, user names in home paths, identifying JSON fields such as "host", and literal values of this host. |
 | [runid](runid/) | Package runid identifies the inputs of one run with a single digest. |
 | [safetensors](safetensors/) | Package safetensors reads and writes the Hugging Face safetensors format. |
 | [sassequiv](sassequiv/) | Package sassequiv compares two compilations of a kernel, from their SASS, to find a change in what they compute. |

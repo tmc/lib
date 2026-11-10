@@ -82,7 +82,7 @@ func run(args []string, out, errout io.Writer) int {
 		if fs.Parse(args[1:]) != nil || !need("results") {
 			return 2
 		}
-		rep, err := redact(redactConfig{results: *results, bundle: *bundle, deny: *deny, key: *key})
+		rep, err := redactResults(redactConfig{results: *results, bundle: *bundle, deny: *deny, key: *key})
 		if err != nil {
 			return fail(err)
 		}

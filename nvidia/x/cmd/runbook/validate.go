@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/redact"
 )
 
 // A check is one line of validate's report. Err nil means it passed.
@@ -140,8 +142,7 @@ func validate(c validateConfig) []check {
 		err = fmt.Errorf("verdict %q with %d hits", red.Verdict, len(red.Hits))
 	}
 	add("results redaction verdict", err)
-	r := &redactor{}
-	hits, _, err := r.scanTree(c.results)
+	hits, _, err := redact.New(nil, nil, nil).ScanTree(c.results)
 	if err == nil && len(hits) > 0 {
 		var s []string
 		for _, h := range hits {
