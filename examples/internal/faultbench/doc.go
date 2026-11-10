@@ -5,7 +5,7 @@
 // and the run order, and seals the answer in a key that the analysis never
 // receives. The runs' artifacts (traces, step records, servebench output)
 // are analysed by the tools under test, cudaprof advise and the lane 58 ITL
-// tail classifier, and each tool's output is reduced to a ranked list of
+// tail classifier (itltail), and each tool's output is reduced to a ranked list of
 // causes in its own vocabulary. A frozen cause map, whose digest is sealed
 // with the key, translates those causes to fault classes.
 //

@@ -18,7 +18,7 @@
 //
 // score repeats the check, reads the tools' outputs, and prints the
 // scorecard. It reads dir/analysis/advise/ID.json (advise --format=json),
-// dir/analysis/itl/ID.json (a lane 58 point attribution) and
+// dir/analysis/itl/ID.json (itltail output) and
 // dir/heldout/ID/servebench.json, whose point at concurrency -c gives the
 // ITL p99.
 package main

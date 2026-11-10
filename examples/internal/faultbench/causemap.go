@@ -14,7 +14,7 @@ import (
 // Tools scored by the benchmark.
 const (
 	ToolAdvise = "advise" // cudaprof advise --format=json
-	ToolITL    = "itl"    // the lane 58 ITL tail classifier
+	ToolITL    = "itl"    // the lane 58 ITL tail classifier, itltail
 )
 
 //go:embed causes.tsv

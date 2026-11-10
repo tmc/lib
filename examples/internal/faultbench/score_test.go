@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/examples/internal/itltail"
 	"github.com/tmc/lib/nvidia/x/cudaprof/advise"
 	"github.com/tmc/lib/nvidia/x/cudaprof/advise/advisecheck"
 )
@@ -22,6 +23,16 @@ func TestDefaultCauseMap(t *testing.T) {
 		if _, ok := m.Classes(ToolAdvise, r.ID); !ok {
 			t.Errorf("advise rule %s unmapped", r.ID)
 		}
+	}
+	itl := []string{itltail.BurstAdmission, itltail.SinglePrompt, itltail.GraphCapture, itltail.HostStall,
+		itltail.GPUClockDip, itltail.ClientChunking, itltail.Unjoined}
+	for _, c := range itl {
+		if _, ok := m.Classes(ToolITL, c); !ok {
+			t.Errorf("itltail cause %s unmapped", c)
+		}
+	}
+	if len(m.causes[ToolITL]) != len(itl) {
+		t.Errorf("map lists %d itl causes, itltail has %d", len(m.causes[ToolITL]), len(itl))
 	}
 	// Every fault class must be nameable by some cause of some tool, or
 	// the benchmark scores a class no tool can name.
