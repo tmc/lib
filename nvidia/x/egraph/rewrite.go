@@ -12,6 +12,11 @@ import (
 	"github.com/tmc/lib/egraphcore"
 )
 
+// ErrMandatoryRewrite reports an attempt to apply a mandatory rewrite outside
+// SearchState.ApplyAction, which is the only path that checks its typed
+// operand contracts.
+var ErrMandatoryRewrite = errors.New("egraph: mandatory rewrite requires SearchState.ApplyAction")
+
 // Rewrite defines a pattern rewrite with optional positive pattern conditions.
 type Rewrite struct {
 	Name string
@@ -224,6 +229,7 @@ func MustRewrite(name, lhsStr, rhsStr string) *Rewrite {
 }
 
 // Apply searches the E-Graph for matches of LHS and unifies them with RHS instantiations.
+// It returns 0 if the rewrite fails; use ApplyWithBudget to see the error.
 func (r *Rewrite) Apply(g *EGraph) int {
 	merges, _ := r.ApplyWithBudget(g, egraphcore.NewWorkBudget(0))
 	return merges
@@ -231,7 +237,8 @@ func (r *Rewrite) Apply(g *EGraph) int {
 
 // ApplyWithBudget searches completely and charges matching and RHS traversal
 // before mutating g. If the budget is exhausted, it returns
-// ErrMatchWorkLimit without applying any matches.
+// ErrMatchWorkLimit without applying any matches. A mandatory rewrite
+// returns ErrMandatoryRewrite without searching.
 func (r *Rewrite) ApplyWithBudget(g *EGraph, budget *egraphcore.WorkBudget) (int, error) {
 	a, err := r.applyWithBudget(g, budget)
 	return a.merges, err
@@ -259,7 +266,7 @@ func (r *Rewrite) applyWithSearchState(g *EGraph, budget *egraphcore.WorkBudget,
 	// through SearchState.ApplyAction, where their operand contracts are
 	// checked, so the legacy entry point always fails closed.
 	if isMandatoryRule(r.Name) || isMandatoryRewrite(r) {
-		return ruleApply{}, nil
+		return ruleApply{}, fmt.Errorf("rewrite %q: %w", r.Name, ErrMandatoryRewrite)
 	}
 	var err error
 	var matches []MatchMatch

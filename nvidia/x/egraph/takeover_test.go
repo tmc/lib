@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/tmc/lib/egraphcore"
 	"github.com/tmc/lib/nvidia/x/cudair"
 	"github.com/tmc/lib/nvidia/x/cudashape"
 )
@@ -69,6 +70,38 @@ func TestTakeoverMandatoryRenameCannotBypassGuard(t *testing.T) {
 	}
 	if got := rules[0].Apply(g); got != 0 {
 		t.Fatalf("renamed mandatory rule applied %d merges", got)
+	}
+}
+
+func TestTakeoverLegacyApplyRejectsMandatoryRules(t *testing.T) {
+	renamed := MandatoryRewriteRules()[0]
+	renamed.Name = "renamed_q2k_rule"
+	tests := []struct {
+		name string
+		rule *Rewrite
+	}{
+		{"by name", MustRewrite("fuse_rmsnorm_quant_q8", "(quantize_q8 (rmsnorm ?x ?w))", "(rms_quant_q8_1 ?x ?w)")},
+		{"by definition", renamed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := New()
+			norm := g.Add(NewNode("rmsnorm", g.Add(NewLeaf("x")), g.Add(NewLeaf("w"))))
+			g.Add(NewNode("quantize_q8", norm))
+			w := g.Add(NewLeaf("w2"))
+			g.Add(NewNode("q2_k_matvec", g.Add(NewNode("load_unhoisted_q2k", w, g.Add(NewLeaf("scales")))), g.Add(NewLeaf("x2"))))
+			classes, nodes := g.Size()
+			merges, err := tt.rule.ApplyWithBudget(g, egraphcore.NewWorkBudget(0))
+			if !errors.Is(err, ErrMandatoryRewrite) {
+				t.Fatalf("ApplyWithBudget error = %v, want ErrMandatoryRewrite", err)
+			}
+			if merges != 0 {
+				t.Fatalf("ApplyWithBudget merges = %d, want 0", merges)
+			}
+			if c, n := g.Size(); c != classes || n != nodes {
+				t.Fatalf("graph size = (%d, %d), want unchanged (%d, %d)", c, n, classes, nodes)
+			}
+		})
 	}
 }
 
