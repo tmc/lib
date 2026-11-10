@@ -31,6 +31,17 @@ type allocation struct {
 	bytes   uint64
 	tracker *Tracker
 	device  *cuda.Device
+	// release, when set, replaces cuMemFree for memory cudamem did not
+	// allocate, such as a host registration.
+	release func(driver.DevicePtr) error
+}
+
+// releaseFunc returns the function that ends a's ownership of its pointer.
+func (a *allocation) releaseFunc() func(driver.DevicePtr) error {
+	if a.release != nil {
+		return a.release
+	}
+	return driver.DevicePtr.Free
 }
 
 // allocations counts the device allocation calls of every Slice allocator.
@@ -185,7 +196,7 @@ func (s Slice[T]) Free() error {
 		return nil
 	}
 	if s.alloc != nil {
-		return s.alloc.free(s.alloc.device.WithContext, driver.DevicePtr.Free)
+		return s.alloc.free(s.alloc.device.WithContext, s.alloc.releaseFunc())
 	}
 	if err := s.ptr.Free(); err != nil {
 		return fmt.Errorf("cudamem: free device memory: %w", err)
