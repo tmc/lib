@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudahotswap"
 )
@@ -28,10 +29,37 @@ func (h *Handler) streamSlot() bool {
 }
 func (h *Handler) releaseStream() { h.mu.Lock(); h.streams--; h.mu.Unlock() }
 
-func streamWriter(w http.ResponseWriter, r *http.Request) (func(Frame) error, error) {
+// streamWriteTimeout bounds each frame write. A client that stops reading
+// then releases its stream slot, and the service's single watcher, instead of
+// holding them until it disconnects.
+var streamWriteTimeout = 10 * time.Second
+
+// streamWriter writes frames to w. Each write has a deadline of
+// streamWriteTimeout, and canceling ctx expires the deadline at once, so a
+// stalled client cannot block Handler.Close. The caller must call stop when
+// the stream ends. Writers without deadline support stream without one.
+func streamWriter(ctx context.Context, w http.ResponseWriter, r *http.Request) (write func(Frame) error, stop func(), err error) {
 	f, ok := w.(http.Flusher)
 	if !ok {
-		return nil, errors.New("stream requires flushing response writer")
+		return nil, nil, errors.New("stream requires flushing response writer")
+	}
+	rc := http.NewResponseController(w)
+	deadline := func(t time.Time) error {
+		if err := rc.SetWriteDeadline(t); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return err
+		}
+		// A deadline set after cancellation would outlive the expiry below.
+		return ctx.Err()
+	}
+	cancel := context.AfterFunc(ctx, func() { rc.SetWriteDeadline(time.Now()) })
+	stop = func() {
+		if cancel() {
+			rc.SetWriteDeadline(time.Time{})
+		}
+	}
+	if err := deadline(time.Now().Add(streamWriteTimeout)); err != nil {
+		stop()
+		return nil, nil, err
 	}
 	ndjson := r.Header.Get("Accept") == "application/x-ndjson"
 	if ndjson {
@@ -47,6 +75,9 @@ func streamWriter(w http.ResponseWriter, r *http.Request) (func(Frame) error, er
 		if err != nil {
 			return err
 		}
+		if err := deadline(time.Now().Add(streamWriteTimeout)); err != nil {
+			return err
+		}
 		if ndjson {
 			_, err = fmt.Fprintf(w, "%s\n", b)
 		} else {
@@ -58,10 +89,10 @@ func streamWriter(w http.ResponseWriter, r *http.Request) (func(Frame) error, er
 			}
 		}
 		if err == nil {
-			f.Flush()
+			err = rc.Flush()
 		}
 		return err
-	}, nil
+	}, stop, nil
 }
 
 func (h *Handler) events(ctx context.Context, w http.ResponseWriter, r *http.Request) {
@@ -93,10 +124,11 @@ func (h *Handler) events(ctx context.Context, w http.ResponseWriter, r *http.Req
 		return
 	}
 	defer sub.Close()
-	write, err := streamWriter(w, r)
+	write, stop, err := streamWriter(ctx, w, r)
 	if err != nil {
 		return
 	}
+	defer stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -127,10 +159,11 @@ func (h *Handler) watch(ctx context.Context, w http.ResponseWriter, q Request) {
 	defer h.releaseStream()
 	r := &http.Request{Header: make(http.Header)}
 	r.Header.Set("Accept", "application/x-ndjson")
-	write, err := streamWriter(w, r)
+	write, stop, err := streamWriter(ctx, w, r)
 	if err != nil {
 		return
 	}
+	defer stop()
 	err = h.service.Watch(ctx, q.Watch, func(_ string, p *cudahotswap.PushResult, e error) error {
 		res := Response{RequestLabel: q.Label, Push: p, Failure: failure(e)}
 		if p != nil && e != nil {
