@@ -129,7 +129,7 @@ func serve(src source, h *host, opts options, stdout io.Writer) error {
 	}
 	var rec *recorder
 	if opts.record != "" {
-		f, err := os.Create(opts.record)
+		f, err := createRecording(opts.record)
 		if err != nil {
 			return err
 		}

@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -206,5 +208,23 @@ func TestReplayKeys(t *testing.T) {
 	u.opts.delay = 300 * time.Millisecond
 	if got := u.interval(); got != u.opts.delay {
 		t.Errorf("interval with -d = %v", got)
+	}
+}
+
+func TestCreateRecordingMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rec.jsonl")
+	f, err := createRecording(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := fi.Mode().Perm(); perm != 0o600 {
+		t.Errorf("recording mode = %v, want -rw-------", perm)
 	}
 }

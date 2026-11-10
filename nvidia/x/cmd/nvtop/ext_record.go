@@ -177,6 +177,13 @@ func fromWire(w *wireDevice, index int) device {
 	return d
 }
 
+// createRecording creates or truncates the recording file at path.
+// Recordings hold every GPU process's user and command line, so a new
+// file is readable by its owner only.
+func createRecording(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+}
+
 // A recorder writes frames.
 type recorder struct {
 	w   *bufio.Writer
