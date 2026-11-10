@@ -107,3 +107,41 @@ func ExampleDAG_CheckTrace() {
 	// Output:
 	// edge=dma_load->mma_compute count=1 min_gap=50 violations=0
 }
+
+func ExampleFormatPTXMetadataSection() {
+	section, err := iket.FormatPTXMetadataSection(iket.TraceMarkDomain, map[int]string{
+		1: "rmsnorm",
+		2: "qkv_gemm",
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Print(section)
+	fmt.Printf("trace.mark.b32 1, %%r1, %s;\n", iket.PTXMetadataLabel(1))
+	// Output:
+	// .metadata_section {
+	// 	.metadata_domain 1
+	// 	.metadata 1 { "rmsnorm", .b32 1, .metadata_label "iket_stage_1" }
+	// 	.metadata 2 { "qkv_gemm", .b32 2, .metadata_label "iket_stage_2" }
+	// }
+	// trace.mark.b32 1, %r1, iket_stage_1;
+}
+
+func ExampleParsePTXMetadataSection() {
+	ptx := `.version 9.5
+.target sm_107f
+.address_size 64
+.metadata_section {
+	.metadata_domain 1
+	.metadata 1 { "rmsnorm", .b32 1, .metadata_label "iket_stage_1" }
+	.metadata 2 { "qkv_gemm", .b32 2, .metadata_label "iket_stage_2" }
+}
+`
+	stages, err := iket.ParsePTXMetadataSection([]byte(ptx))
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(stages[1], stages[2])
+	// Output:
+	// rmsnorm qkv_gemm
+}

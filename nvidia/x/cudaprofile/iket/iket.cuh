@@ -13,6 +13,9 @@
 //   - iket_sentinel_token(id) -> iket_range_token
 //   - iket_internal_event(prof, id)
 //   - iket_cluster_filter(prof[, cx, cy, cz])
+//   - iket_hw_trace_mark_b32/_b64(prof, id, payload, label) macros: PTX 9.5
+//     trace.mark on sm_107f, iket_mark fallback elsewhere
+//   - IKET_EMIT_PTX95_METADATA_SECTION("...") at file scope
 //
 // Payloads are extracted from the first active lane of the warp via
 // __shfl_sync(__activemask(), val, __ffs(__activemask()) - 1).
@@ -680,6 +683,67 @@ IKET_DEV void iket_mark_fp16(void* prof, iket_u16 id, iket_u16 fp16_bits) {
 IKET_DEV void iket_mark_bf16(void* prof, iket_u16 id, iket_u16 bf16_bits) {
     iket_emit_raw(prof, id, IKET_POS_NONE, IKET_RANGE_INVALID, IKET_PAYLOAD_BF16, (iket_u64)bf16_bits);
 }
+
+// PTX 9.5 hardware trace markers.
+//
+// IKET_PTX95_TRACE_MARK is 1 when iket_hw_trace_mark_b32/_b64 emit the PTX 9.5
+// trace.mark instruction: device compilation for the sm_107f family
+// (__CUDA_ARCH_FAMILY_SPECIFIC__ == 1070), or any device compilation with
+// IKET_USE_PTX95_TRACE_MARK defined. trace.mark exists only on sm_107f and
+// later members of that family, so other family-specific targets (sm_100f,
+// sm_110f, sm_120f, GB10 sm_121a) and sm_89 take the fallback, which records
+// iket_mark(prof, id, payload) into the %globaltimer warp segment buffer.
+//
+// Hardware events go to the hardware trace stream, not to prof: iket.Decode
+// does not see them. The event-label operand must name a .metadata_label of
+// the module's single .metadata_section, which iket.FormatPTXMetadataSection
+// writes ("iket_stage_<id>") and IKET_EMIT_PTX95_METADATA_SECTION places at
+// file scope. id must be a constant in [0, 4095] on both paths.
+#if !defined(CUDAHOSTEMU) && defined(__CUDA_ARCH__) && \
+    (defined(IKET_USE_PTX95_TRACE_MARK) || \
+     (defined(__CUDA_ARCH_FAMILY_SPECIFIC__) && __CUDA_ARCH_FAMILY_SPECIFIC__ == 1070))
+#define IKET_PTX95_TRACE_MARK 1
+#else
+#define IKET_PTX95_TRACE_MARK 0
+#endif
+
+#if defined(CUDAPROFILE_DISABLE)
+#define IKET_EMIT_PTX95_METADATA_SECTION(text)
+#define iket_hw_trace_mark_b32(prof, id, payload, label) \
+    do { (void)(prof); (void)(payload); } while (0)
+#define iket_hw_trace_mark_b64(prof, id, payload, label) \
+    do { (void)(prof); (void)(payload); } while (0)
+#elif IKET_PTX95_TRACE_MARK
+#define IKET_EMIT_PTX95_METADATA_SECTION(text) asm(text)
+#define iket_hw_trace_mark_b32(prof, id, payload, label)                               \
+    do {                                                                               \
+        static_assert((id) >= 0 && (id) <= 4095, "trace.mark event-id outside [0, 4095]"); \
+        (void)(prof);                                                                  \
+        const iket_u32 iket_hw_payload_ = (iket_u32)(payload);                         \
+        if (iket_elect_first_lane())                                                   \
+            asm volatile("trace.mark.b32 %0, %1, " #label ";" ::"n"(id), "r"(iket_hw_payload_)); \
+    } while (0)
+#define iket_hw_trace_mark_b64(prof, id, payload, label)                               \
+    do {                                                                               \
+        static_assert((id) >= 0 && (id) <= 4095, "trace.mark event-id outside [0, 4095]"); \
+        (void)(prof);                                                                  \
+        const iket_u64 iket_hw_payload_ = (iket_u64)(payload);                         \
+        if (iket_elect_first_lane())                                                   \
+            asm volatile("trace.mark.b64 %0, %1, " #label ";" ::"n"(id), "l"(iket_hw_payload_)); \
+    } while (0)
+#else
+#define IKET_EMIT_PTX95_METADATA_SECTION(text)
+#define iket_hw_trace_mark_b32(prof, id, payload, label)                               \
+    do {                                                                               \
+        static_assert((id) >= 0 && (id) <= 4095, "trace.mark event-id outside [0, 4095]"); \
+        iket_mark((prof), (iket_u16)(id), (iket_u32)(payload));                        \
+    } while (0)
+#define iket_hw_trace_mark_b64(prof, id, payload, label)                               \
+    do {                                                                               \
+        static_assert((id) >= 0 && (id) <= 4095, "trace.mark event-id outside [0, 4095]"); \
+        iket_mark((prof), (iket_u16)(id), (iket_u64)(payload));                        \
+    } while (0)
+#endif
 
 // iket_range_push pushes a LIFO range onto the warp event log without any
 // fixed-depth device stack limit.

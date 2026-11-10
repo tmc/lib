@@ -16,7 +16,8 @@ import (
 // Header is iket.cuh, the CUTLASS-compatible raw-event device tracer:
 // iket_warp_begin, iket_warp_end, iket_mark, iket_range_push, iket_range_pop,
 // iket_range_start, iket_range_end, iket_sentinel_token, iket_internal_event,
-// and iket_cluster_filter.
+// iket_cluster_filter, and the PTX 9.5 iket_hw_trace_mark_b32 and
+// iket_hw_trace_mark_b64 macros with IKET_EMIT_PTX95_METADATA_SECTION.
 //
 //go:embed iket.cuh
 var Header string

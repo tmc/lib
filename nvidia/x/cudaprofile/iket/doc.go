@@ -22,6 +22,13 @@
 //     with out-of-range fallback to CTA (0, 0, 0) (paired with
 //     [ParseEnabledCluster], [ParseEnabledClusterConfig],
 //     [ResolveEnabledCluster], and [ClampEnabledCluster]).
+//   - iket_hw_trace_mark_b32 and iket_hw_trace_mark_b64 emit the PTX 9.5
+//     trace.mark hardware event on sm_107f-family targets and fall back to
+//     iket_mark elsewhere. Hardware events are not written to the IKET
+//     buffer. [FormatPTXMetadataSection] writes the module's
+//     .metadata_section naming each event-id and its label
+//     ([PTXMetadataLabel]), and [ParsePTXMetadataSection] reads the stage
+//     names back from PTX for [LaunchInfo.Names].
 //
 // Kernels that record span rings with [github.com/tmc/lib/nvidia/x/cudaprofile]
 // convert [*cudaprofile.Trace] values via [FromSpanTrace],
