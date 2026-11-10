@@ -2,9 +2,11 @@ package tileirlower
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -337,10 +339,11 @@ func TestTileIRASNativeSM121ABenchmark(t *testing.T) {
 	}
 }
 
-// TestTileIRASNativeSM121AMatmul assembles LowerMatmul's modules with
-// tileiras for sm_121 and checks them on the GB10 against a float64
-// product, within the FP32 summation bound. There is no NVRTC FP32 GEMM
-// to time it against.
+// TestTileIRASNativeSM121AMatmul assembles LowerMatmul's modules, in loop
+// and unrolled form, with tileiras for sm_121 and checks each on the GB10
+// against a float64 product, within the FP32 summation bound. It then
+// times the loop against the unrolled form, ABBA. There is no NVRTC FP32
+// GEMM to time them against.
 func TestTileIRASNativeSM121AMatmul(t *testing.T) {
 	g := requireSM121A(t)
 	for _, m := range []Matmul{
@@ -350,34 +353,48 @@ func TestTileIRASNativeSM121AMatmul(t *testing.T) {
 	} {
 		t.Run(m.Name, func(t *testing.T) {
 			g := &nativeGPU{t: t, dev: g.dev, stream: g.stream}
-			mod, err := LowerMatmul(m)
-			if err != nil {
-				t.Fatal(err)
-			}
-			bc, err := mod.EncodeBytecode()
-			if err != nil {
-				t.Fatal(err)
-			}
-			k := g.assemble(bc, m.Name)
 			a, b := matmulInputs(m, 42)
 			nan := make([]float32, m.M*m.N)
 			for i := range nan {
 				nan[i] = float32(math.NaN())
 			}
-			dc, da, db := g.upload(nan), g.upload(a), g.upload(b)
+			da, db := g.upload(a), g.upload(b)
 			grid, err := m.Grid()
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := cudalaunch.Kernel(k.Raw()).Grid(uint32(grid[0]), uint32(grid[1]), 1).Block(1, 1, 1).On(g.stream).Launch(dc, da, db); err != nil {
-				t.Fatal(err)
+			var runs [2]func() error
+			var outs [2][]float32
+			for i, unroll := range []bool{false, true} {
+				m.Unroll = unroll
+				mod, err := LowerMatmul(m)
+				if err != nil {
+					t.Fatal(err)
+				}
+				bc, err := mod.EncodeBytecode()
+				if err != nil {
+					t.Fatal(err)
+				}
+				k := g.assemble(bc, fmt.Sprintf("%s_unroll_%v", m.Name, unroll))
+				dc := g.upload(nan) // each form starts from NaN, so a missed store shows
+				runs[i] = func() error {
+					return cudalaunch.Kernel(k.Raw()).Grid(uint32(grid[0]), uint32(grid[1]), 1).Block(1, 1, 1).On(g.stream).Launch(dc, da, db)
+				}
+				if err := runs[i](); err != nil {
+					t.Fatal(err)
+				}
+				g.sync()
+				outs[i] = g.download(dc, m.M*m.N)
+				diff, err := compareMatmul(m, a, b, outs[i])
+				if err != nil {
+					t.Fatalf("unroll=%v: %v", unroll, err)
+				}
+				t.Logf("unroll=%v: %d bytes, registers %d, max |C-ref| %.3g", unroll, len(bc), registers(t, k), diff)
 			}
-			g.sync()
-			diff, err := compareMatmul(m, a, b, g.download(dc, m.M*m.N))
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Logf("registers %d, max |C-ref| %.3g", registers(t, k), diff)
+			t.Logf("loop and unrolled C bit-identical: %v", slices.EqualFunc(outs[0], outs[1], func(x, y float32) bool { return math.Float32bits(x) == math.Float32bits(y) }))
+			s := g.abba(runs[1], runs[0])
+			t.Logf("ABBA x%d: unrolled %.3f us, loop %.3f us (derived), speedup %.3f (min %.3f), wins %d losses %d, sign p %.3g",
+				abbaBlocks, s.Baseline, s.Candidate, s.Ratio, s.MinRatio, s.Wins, s.Losses, s.SignP)
 		})
 	}
 }
