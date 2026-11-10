@@ -77,6 +77,26 @@ func SeparateFlags(flags []string) (sourceFlags []string, offlineFlags []string,
 	return sourceFlags, offlineFlags, jit, nil
 }
 
+// splitCompileFlags splits flags as [SeparateFlags] does, except that when they
+// target a physical architecture (sm_*) it passes --maxrregcount=N to NVRTC.
+// NVRTC then generates the CUBIN itself and no driver JIT runs, so a register
+// limit kept only in the JIT options would be silently ignored.
+func splitCompileFlags(flags []string) (sourceFlags, offlineFlags []string, jit cudakernel.JITOptions) {
+	sourceFlags, offlineFlags, jit, _ = SeparateFlags(flags)
+	if !strings.HasPrefix(targetArch(flags), "sm_") {
+		return sourceFlags, offlineFlags, jit
+	}
+	var kept []string
+	for _, f := range offlineFlags {
+		if strings.HasPrefix(f, "-maxrregcount=") || strings.HasPrefix(f, "--maxrregcount=") {
+			sourceFlags = append(sourceFlags, f)
+		} else {
+			kept = append(kept, f)
+		}
+	}
+	return sourceFlags, kept, jit
+}
+
 // StripOfflineFlags removes offline nvcc/ptxas flags from flags, returning
 // only source-level flags and extracted JITOptions.
 func StripOfflineFlags(flags []string) ([]string, cudakernel.JITOptions) {

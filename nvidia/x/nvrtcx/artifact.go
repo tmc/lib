@@ -97,21 +97,27 @@ func (cm *CompiledModule) OptiXIR() []byte {
 	return append([]byte(nil), cm.optixir...)
 }
 
+// targetArch returns the architecture the last --gpu-architecture or -arch
+// flag names, or "" if none does.
+func targetArch(flags []string) string {
+	var arch string
+	for i, flag := range flags {
+		name, value, hasValue := strings.Cut(flag, "=")
+		if name != "--gpu-architecture" && name != "-arch" {
+			continue
+		}
+		if !hasValue && i+1 < len(flags) {
+			value = flags[i+1]
+		}
+		arch = value
+	}
+	return arch
+}
+
 func outputFlags(kind OutputKind, flags []string) ([]string, error) {
 	flags = append([]string(nil), flags...)
 	if kind == OutputCUBIN {
-		var arch string
-		for i, flag := range flags {
-			name, value, hasValue := strings.Cut(flag, "=")
-			if name != "--gpu-architecture" && name != "-arch" {
-				continue
-			}
-			if !hasValue && i+1 < len(flags) {
-				value = flags[i+1]
-			}
-			arch = value
-		}
-		if !strings.HasPrefix(arch, "sm_") {
+		if arch := targetArch(flags); !strings.HasPrefix(arch, "sm_") {
 			return nil, fmt.Errorf("nvrtcx: OutputCUBIN requires a physical architecture (sm_*), got %q; use WithPhysicalArch or WithDeviceArch", arch)
 		}
 	}

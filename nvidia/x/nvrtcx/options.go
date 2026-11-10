@@ -246,6 +246,9 @@ func WithDeviceVectorization() Option {
 }
 
 // WithMaxRegisters sets the maximum register count per thread (--maxrregcount=N).
+//
+// For a physical architecture NVRTC applies the limit when it generates the
+// CUBIN; for PTX the driver JIT applies it when the module loads.
 func WithMaxRegisters(n int) Option {
 	return func(o *options) {
 		if n <= 0 {
