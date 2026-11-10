@@ -163,6 +163,21 @@ func (d *Device) NewStreamWithFlags(flags driver.StreamFlags) (*Stream, error) {
 	return d.newStreamWith(flags, d.WithContext, driver.NewStream)
 }
 
+// NewGreenStream creates a non-blocking stream in the green context g, a
+// green context on this device. Kernels launched on the stream, and the
+// kernel nodes of graphs captured on it, run only on g's SMs. A green
+// context shares the device's primary context for memory and modules, so
+// the stream can launch kernels loaded through d on memory allocated
+// through d. The caller must close any nonnil stream before destroying g.
+func (d *Device) NewGreenStream(g driver.GreenCtx) (*Stream, error) {
+	if g == 0 {
+		return nil, fmt.Errorf("cuda: create green stream: nil green context")
+	}
+	return d.newStreamWith(driver.StreamNonBlocking, d.WithContext, func(flags driver.StreamFlags) (driver.Stream, error) {
+		return g.StreamCreate(flags, 0)
+	})
+}
+
 func (d *Device) newStreamWith(flags driver.StreamFlags, run func(func() error) error, create func(driver.StreamFlags) (driver.Stream, error)) (*Stream, error) {
 	var s *Stream
 	err := run(func() error {
