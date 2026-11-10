@@ -162,6 +162,9 @@ To derive an experiment plan from an admitted incident or verify reproducibility
 To summarize an IKET trace, check a region DAG, or export Chrome/Perfetto JSON:
   cudaprof iket [-dag file.iket_dag.json] [-chrome out.json] [-json] trace.iket.json
 
+To compare two IKET span JSONL traces node by node and write a differential trace:
+  cudaprof iket-diff [-a-name NAME] [-b-name NAME] [-otlp FILE] [-top N] [-json] a.jsonl b.jsonl
+
 To plan an adaptive one-sided NCCL GIN collective across network rails:
   cudaprof gin [-ranks N] [-op alltoall|allreduce|reducescatter|allgather] [-bytes N] [-contexts N] [-rails N] [-degraded N] [-stalled N] [-json]
 
@@ -213,6 +216,7 @@ func commands() []command {
 		{name: "bisect", usage: bisectUsage, run: func(args []string) error { return runBisectCommand(args[1:], os.Stdout) }},
 		{name: "regress", usage: regressUsage, run: func(args []string) error { return runRegressCommand(args[1:], os.Stdout) }},
 		{name: "iket", usage: iketUsage, run: func(args []string) error { return runIKETCommand(args[1:], os.Stdout) }},
+		{name: "iket-diff", usage: iketDiffUsage, run: func(args []string) error { return runIKETDiffCommand(args[1:], os.Stdout) }},
 		{name: "gin", usage: ginUsage, run: func(args []string) error { return cmdGIN(context.Background(), os.Stdout, os.Stderr, args[1:]) }},
 		{name: "inspect", usage: inspectUsage, run: func(args []string) error { return runInspectCommand(args[1:]) }},
 		{name: "export-compare", run: func(args []string) error { return runTraceAlias("compare", args) }},
