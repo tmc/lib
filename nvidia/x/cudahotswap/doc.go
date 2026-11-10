@@ -5,9 +5,11 @@
 // generation with rollback on ordinary application failure. Graph bindings are
 // also checked against the candidate's Contract, derived from its PTX, so a
 // vectorized candidate is refused before loading over a misaligned sub-slice
-// its predecessor accepted. Select and Revert switch retained code.
-// SetWatchPaths and Watch push source and tracked header changes through the
-// same checks. Subscribe receives bounded report events.
+// its predecessor accepted, or one that writes a buffer another parameter
+// reads without a declared overlap. A graph bound with an Identity accepts
+// only kernels declared for that configuration. Select and Revert switch
+// retained code. SetWatchPaths and Watch push source and tracked header
+// changes through the same checks. Subscribe receives bounded report events.
 //
 // Use Launch and Wait, or Pin and Release, to keep module ownership through
 // actual completion. RegisterGraph and LaunchGraph retain and patch graph

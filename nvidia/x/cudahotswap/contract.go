@@ -15,42 +15,72 @@ import (
 // require of the values bound to them, which the types cannot show: a u64
 // parameter read with ld.global.v4.f32 needs a 16-byte aligned address, and
 // an aligned allocation does not imply an aligned sub-slice of it.
+//
+// Alignment and Access clauses are derived from the PTX instructions.
+// Overlap clauses and Identity are only ever declared, through
+// Source.Contract: nothing in the instructions says an in-place update is
+// intended or which model configuration a kernel was generated for.
 type Contract struct {
 	Kernel    string
 	Alignment []AlignmentClause
+	Access    []AccessClause
+	Overlap   []OverlapClause
+	Identity  ConfigIdentity
 }
 
 // An AlignmentClause requires the device address bound to parameter Param to
 // be a multiple of Bytes. Derived reports that the clause was read from the
-// kernel's PTX instructions rather than declared by the generator.
+// kernel's instructions rather than declared by the generator.
 type AlignmentClause struct {
 	Param   int
 	Bytes   int
 	Derived bool
 }
 
-// ContractError reports a launch argument that violates a contract clause.
+// An AccessClause states that the kernel reads or writes global memory
+// through an address derived from parameter Param. Extent is the number of
+// bytes it may touch, or 0 if unknown.
+type AccessClause struct {
+	Param       int
+	Read, Write bool
+	Extent      int64
+	Derived     bool
+}
+
+// An OverlapClause permits the arguments bound to parameters A and B to
+// overlap, as an in-place update needs.
+type OverlapClause struct {
+	A, B int
+}
+
+// ConfigIdentity names the model configuration, data type and batch bucket
+// a kernel was generated for. The zero value names none.
+type ConfigIdentity struct {
+	Model, DType, Bucket string
+}
+
+// ContractError reports a launch argument or binding that violates a
+// contract clause. Kind is "alignment", "alias" or "identity". Param is the
+// parameter the clause names, or -1.
 type ContractError struct {
 	Kernel string
-	Clause AlignmentClause
-	Arg    driver.DevicePtr
+	Kind   string
+	Param  int
+	Reason string
 }
 
 func (e *ContractError) Error() string {
-	src := "declared"
-	if e.Clause.Derived {
-		src = "derived"
-	}
-	return fmt.Sprintf("cudahotswap: %s: parameter %d address 0x%x is not %d-byte aligned (%s alignment clause)", e.Kernel, e.Clause.Param, uint64(e.Arg), e.Clause.Bytes, src)
+	return fmt.Sprintf("cudahotswap: %s: %s", e.Kernel, e.Reason)
 }
 
-// DeriveContract reads the alignment each pointer parameter of entry needs
-// from the global memory accesses in ptx. It follows a parameter's value
-// through mov, cvta.to.global, add, sub and mad into the address operands of
-// ld, st and cp.async, and requires the widest access reached. A constant
-// offset c reduces a w-byte requirement to gcd(w, c), which every valid base
-// satisfies. Register offsets are assumed to preserve the access width;
-// addresses loaded from memory are not followed and yield no clause.
+// DeriveContract reads from ptx the alignment each pointer parameter of
+// entry needs and whether the kernel reads or writes through it. It follows
+// a parameter's value through mov, cvta.to.global, add, sub and mad into the
+// address operands of ld, st, atom, red and cp.async, and requires the
+// widest access reached. A constant offset c reduces a w-byte requirement to
+// gcd(w, c), which every valid base satisfies. Register offsets are assumed
+// to preserve the access width; addresses loaded from memory are not
+// followed and yield no clause.
 func DeriveContract(ptx, entry string) (Contract, error) {
 	m, err := cudaptx.ParseString(ptx)
 	if err != nil {
@@ -66,17 +96,26 @@ func DeriveContract(ptx, entry string) (Contract, error) {
 	}
 	regs := make(map[string]paramOrigin)
 	need := make(map[int]int)
-	access := func(addr string, width int) {
+	read := make(map[int]bool)
+	write := make(map[int]bool)
+	access := func(addr string, width int, w bool) {
 		base, off, ok := parseAddress(addr)
-		if !ok || width <= 1 {
+		if !ok {
 			return
 		}
 		o, ok := regs[base]
 		if !ok {
 			return
 		}
-		if b := alignmentOf(width, o.off+off); b > need[o.param] {
-			need[o.param] = b
+		if w {
+			write[o.param] = true
+		} else {
+			read[o.param] = true
+		}
+		if width > 1 {
+			if b := alignmentOf(width, o.off+off); b > need[o.param] {
+				need[o.param] = b
+			}
 		}
 	}
 	for _, inst := range k.Instructions {
@@ -114,11 +153,16 @@ func DeriveContract(ptx, entry string) (Contract, error) {
 				}
 			}
 		case (inst.Mnemonic == "ld" || inst.Mnemonic == "st") && isGlobalOrGeneric(tok) && len(ops) == 2:
-			addr := ops[1]
 			if inst.Mnemonic == "st" {
-				addr = ops[0]
+				access(ops[0], accessWidth(tok), true)
+			} else {
+				access(ops[1], accessWidth(tok), false)
 			}
-			access(addr, accessWidth(tok))
+		case inst.Mnemonic == "atom" && isGlobalOrGeneric(tok) && len(ops) >= 3:
+			access(ops[1], accessWidth(tok), false)
+			access(ops[1], accessWidth(tok), true)
+		case inst.Mnemonic == "red" && isGlobalOrGeneric(tok) && len(ops) >= 2:
+			access(ops[0], accessWidth(tok), true)
 		case inst.Mnemonic == "cp" && len(tok) > 1 && tok[1] == "async" && len(ops) >= 3:
 			if i := globalOperand(tok); i >= 0 && i < 2 {
 				width := 16
@@ -129,7 +173,7 @@ func DeriveContract(ptx, entry string) (Contract, error) {
 					}
 					width = n
 				}
-				access(ops[i], width)
+				access(ops[i], width, i == 0)
 			}
 		}
 		if def != "" {
@@ -141,39 +185,130 @@ func DeriveContract(ptx, entry string) (Contract, error) {
 		if b := need[i]; b > 1 {
 			c.Alignment = append(c.Alignment, AlignmentClause{Param: i, Bytes: b, Derived: true})
 		}
+		if read[i] || write[i] {
+			c.Access = append(c.Access, AccessClause{Param: i, Read: read[i], Write: write[i], Derived: true})
+		}
 	}
 	return c, nil
 }
 
-// CheckContract refuses args that violate c. A clause on a parameter bound to
-// a value that is not a device address is refused too: the check cannot
-// establish it. An empty device slice packs as a null pointer and passes.
+// declare returns c with the clauses of d added as declared clauses and d's
+// Identity. d may not claim Derived clauses: a declaration is not evidence.
+func (c Contract) declare(d Contract) (Contract, error) {
+	if d.Kernel != "" && d.Kernel != c.Kernel {
+		return Contract{}, fmt.Errorf("declare contract: clauses for %q, kernel %q", d.Kernel, c.Kernel)
+	}
+	c.Alignment = append([]AlignmentClause(nil), c.Alignment...)
+	for _, cl := range d.Alignment {
+		cl.Derived = false
+		c.Alignment = append(c.Alignment, cl)
+	}
+	c.Access = append([]AccessClause(nil), c.Access...)
+	for _, cl := range d.Access {
+		cl.Derived = false
+		c.Access = append(c.Access, cl)
+	}
+	c.Overlap = append(append([]OverlapClause(nil), c.Overlap...), d.Overlap...)
+	c.Identity = d.Identity
+	return c, nil
+}
+
+// CheckContract refuses args that violate c's alignment and alias clauses.
+// An alignment clause on a parameter bound to a value that is not a device
+// address is refused: the check cannot establish it. An empty device slice
+// packs as a null pointer and passes.
+//
+// Every written parameter's argument must not overlap the argument of any
+// other accessed parameter unless an OverlapClause permits the pair. An
+// argument's extent is its SizeBytes when it has one; for a raw address the
+// extent is unknown, and only an identical base address is caught.
 func CheckContract(c Contract, args []any) error {
 	for _, cl := range c.Alignment {
 		if cl.Param < 0 || cl.Param >= len(args) || cl.Bytes <= 0 {
 			return fmt.Errorf("cudahotswap: %s: alignment clause for parameter %d outside %d arguments", c.Kernel, cl.Param, len(args))
 		}
-		var p driver.DevicePtr
-		switch a := args[cl.Param].(type) {
-		case cudalaunch.DevicePtrProvider:
-			p = a.Ptr()
-			if s, ok := a.(cudalaunch.DeviceSlice); ok && s.Len() == 0 {
-				p = 0
-			}
-		case driver.DevicePtr:
-			p = a
-		case uint64:
-			p = driver.DevicePtr(a)
-		case uintptr:
-			p = driver.DevicePtr(a)
-		default:
-			return fmt.Errorf("cudahotswap: %s: parameter %d bound to %T, not a device address", c.Kernel, cl.Param, a)
+		p, _, ok := deviceRange(args[cl.Param])
+		if !ok {
+			return fmt.Errorf("cudahotswap: %s: parameter %d bound to %T, not a device address", c.Kernel, cl.Param, args[cl.Param])
 		}
 		if uint64(p)%uint64(cl.Bytes) != 0 {
-			return &ContractError{Kernel: c.Kernel, Clause: cl, Arg: p}
+			src := "declared"
+			if cl.Derived {
+				src = "derived"
+			}
+			return &ContractError{Kernel: c.Kernel, Kind: "alignment", Param: cl.Param,
+				Reason: fmt.Sprintf("parameter %d address 0x%x is not %d-byte aligned (%s alignment clause)", cl.Param, uint64(p), cl.Bytes, src)}
+		}
+	}
+	for _, o := range c.Overlap {
+		if o.A < 0 || o.A >= len(args) || o.B < 0 || o.B >= len(args) {
+			return fmt.Errorf("cudahotswap: %s: overlap clause %d,%d outside %d arguments", c.Kernel, o.A, o.B, len(args))
+		}
+	}
+	for _, w := range c.Access {
+		if !w.Write {
+			continue
+		}
+		for _, a := range c.Access {
+			if a.Param == w.Param || c.overlapAllowed(w.Param, a.Param) {
+				continue
+			}
+			if w.Param < 0 || w.Param >= len(args) || a.Param < 0 || a.Param >= len(args) {
+				return fmt.Errorf("cudahotswap: %s: access clause outside %d arguments", c.Kernel, len(args))
+			}
+			wp, wn, wok := deviceRange(args[w.Param])
+			ap, an, aok := deviceRange(args[a.Param])
+			if !wok || !aok || wp == 0 || ap == 0 {
+				continue
+			}
+			if wp == ap || wn > 0 && an > 0 && wp < ap+driver.DevicePtr(an) && ap < wp+driver.DevicePtr(wn) {
+				return &ContractError{Kernel: c.Kernel, Kind: "alias", Param: w.Param,
+					Reason: fmt.Sprintf("written parameter %d [0x%x,+%d) overlaps parameter %d [0x%x,+%d) with no overlap clause", w.Param, uint64(wp), wn, a.Param, uint64(ap), an)}
+			}
 		}
 	}
 	return nil
+}
+
+func (c Contract) overlapAllowed(a, b int) bool {
+	for _, o := range c.Overlap {
+		if o.A == a && o.B == b || o.A == b && o.B == a {
+			return true
+		}
+	}
+	return false
+}
+
+// CheckIdentity refuses c if want names a configuration and c's Identity is
+// not exactly it. A binding that names no configuration accepts any kernel.
+func CheckIdentity(c Contract, want ConfigIdentity) error {
+	if want == (ConfigIdentity{}) || c.Identity == want {
+		return nil
+	}
+	return &ContractError{Kernel: c.Kernel, Kind: "identity", Param: -1,
+		Reason: fmt.Sprintf("generated for %+v, binding captured for %+v", c.Identity, want)}
+}
+
+// deviceRange returns the device address an argument packs as and its size
+// in bytes, 0 if unknown. ok is false for a value that is not an address.
+func deviceRange(arg any) (p driver.DevicePtr, n uintptr, ok bool) {
+	switch a := arg.(type) {
+	case cudalaunch.DevicePtrProvider:
+		if s, ok := a.(cudalaunch.DeviceSlice); ok && s.Len() == 0 {
+			return 0, 0, true
+		}
+		if s, ok := a.(interface{ SizeBytes() uintptr }); ok {
+			n = s.SizeBytes()
+		}
+		return a.Ptr(), n, true
+	case driver.DevicePtr:
+		return a, 0, true
+	case uint64:
+		return driver.DevicePtr(a), 0, true
+	case uintptr:
+		return driver.DevicePtr(a), 0, true
+	}
+	return 0, 0, false
 }
 
 // paramOrigin records that a register holds parameter param plus off bytes.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
@@ -104,12 +105,15 @@ func (s contractSlice) Len() int              { return s.n }
 // sub-slice starting one float in is only 4-byte aligned.
 const allocation = driver.DevicePtr(0x7f0000000100)
 
+// output is a separate allocation for the kernels' second, written pointer.
+const output = driver.DevicePtr(0x7f0000100000)
+
 func TestCheckContractMisalignedSubSlice(t *testing.T) {
 	c, err := DeriveContract(vectorPTX, "entry")
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := contractSlice{allocation, 1024}
+	out := contractSlice{output, 1024}
 	tests := []struct {
 		name string
 		in   any
@@ -134,7 +138,7 @@ func TestCheckContractMisalignedSubSlice(t *testing.T) {
 	}
 	err = CheckContract(c, []any{contractSlice{allocation + 4, 512}, out, uint32(1024)})
 	var ce *ContractError
-	if !errors.As(err, &ce) || ce.Clause != (AlignmentClause{0, 16, true}) || ce.Arg != allocation+4 {
+	if !errors.As(err, &ce) || ce.Kind != "alignment" || ce.Param != 0 || !strings.Contains(ce.Reason, "0x7f0000000104 is not 16-byte aligned (derived") {
 		t.Fatalf("refusal = %#v", err)
 	}
 	if o, ok := Classify(err); o != OutcomeContractViolation || !ok {
@@ -180,7 +184,7 @@ func TestGraphPrepareRefusesContractViolation(t *testing.T) {
 				return nil
 			}
 			e, s, n := new(cudagraph.Exec), new(cuda.Stream), new(cudagraph.Node)
-			args := []any{tt.in, contractSlice{allocation, 1024}, uint32(512)}
+			args := []any{tt.in, contractSlice{output, 1024}, uint32(512)}
 			if _, err := r.bind("kernel", e, n, s, driver.Dims(1, 1, 1), args); err != nil {
 				t.Fatal(err)
 			}
@@ -246,7 +250,7 @@ func TestPushRefusesContractBeforeLoad(t *testing.T) {
 				installed = append(installed, fn)
 				return nil
 			}
-			args := []any{tt.in, contractSlice{allocation, 1024}, uint32(512)}
+			args := []any{tt.in, contractSlice{output, 1024}, uint32(512)}
 			if _, err := s.RegisterGraph(context.Background(), "kernel", new(cudagraph.Exec), new(cudagraph.Node), new(cuda.Stream), driver.Dims(1, 1, 1), args...); err != nil {
 				t.Fatal(err)
 			}
@@ -306,7 +310,7 @@ func TestRetainedContractRefusals(t *testing.T) {
 	if err != nil || !pushed.Published {
 		t.Fatalf("push: %v", err)
 	}
-	misaligned := []any{contractSlice{allocation + 4, 512}, contractSlice{allocation, 1024}, uint32(512)}
+	misaligned := []any{contractSlice{allocation + 4, 512}, contractSlice{output, 1024}, uint32(512)}
 	var ce *ContractError
 	if _, err := s.RegisterGraph(context.Background(), "kernel", new(cudagraph.Exec), new(cudagraph.Node), new(cuda.Stream), driver.Dims(1, 1, 1), misaligned...); !errors.As(err, &ce) {
 		t.Fatalf("bind under vectorized kernel = %v, want contract refusal", err)
@@ -348,7 +352,7 @@ func TestRegisterGraphRefusesRegisteredContract(t *testing.T) {
 		{contractSlice{allocation + 4, 512}, false},
 		{contractSlice{allocation + 16, 512}, true},
 	} {
-		args := []any{tt.in, contractSlice{allocation, 1024}, uint32(512)}
+		args := []any{tt.in, contractSlice{output, 1024}, uint32(512)}
 		_, err := s.RegisterGraph(context.Background(), "kernel", new(cudagraph.Exec), new(cudagraph.Node), new(cuda.Stream), driver.Dims(1, 1, 1), args...)
 		var ce *ContractError
 		if tt.ok && err != nil || !tt.ok && !errors.As(err, &ce) {
@@ -357,5 +361,215 @@ func TestRegisterGraphRefusesRegisteredContract(t *testing.T) {
 	}
 	if err := s.Close(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDeriveContractAccess(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want []AccessClause
+	}{
+		{"load and store", `ld.global.f32 %f1, [%rd6];
+	st.global.f32 [%rd7], %f1;`, []AccessClause{{Param: 0, Read: true, Derived: true}, {Param: 1, Write: true, Derived: true}}},
+		{"atom reads and writes", `atom.global.add.f32 %f1, [%rd7], %f2;`, []AccessClause{{Param: 1, Read: true, Write: true, Derived: true}}},
+		{"red writes", `red.global.add.f32 [%rd6], %f1;`, []AccessClause{{Param: 0, Write: true, Derived: true}}},
+		{"cp.async source reads", `cp.async.cg.shared.global [%r2], [%rd6], 16;`, []AccessClause{{Param: 0, Read: true, Derived: true}}},
+		{"bulk store writes", `cp.async.bulk.global.shared::cta.bulk_group [%rd7], [%r2], 256;`, []AccessClause{{Param: 1, Write: true, Derived: true}}},
+		{"byte store", `st.global.u8 [%rd7], %r1;`, []AccessClause{{Param: 1, Write: true, Derived: true}}},
+		{"shared ignored", `st.shared.f32 [%rd7], %f1;`, nil},
+		{"unsized type", `ld.global.e4m3x2 %rs1, [%rd6+2];`, []AccessClause{{Param: 0, Read: true, Derived: true}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := DeriveContract(contractPTX(tt.body), "entry")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(c.Access, tt.want) {
+				t.Errorf("Access = %+v, want %+v", c.Access, tt.want)
+			}
+		})
+	}
+}
+
+// sizedSlice is a device sub-slice that reports its extent in bytes.
+type sizedSlice struct {
+	ptr driver.DevicePtr
+	n   int // float32 elements
+}
+
+func (s sizedSlice) Ptr() driver.DevicePtr { return s.ptr }
+func (s sizedSlice) Len() int              { return s.n }
+func (s sizedSlice) SizeBytes() uintptr    { return uintptr(4 * s.n) }
+
+func TestCheckContractAlias(t *testing.T) {
+	c, err := DeriveContract(vectorPTX, "entry") // reads param 0, writes param 1
+	if err != nil {
+		t.Fatal(err)
+	}
+	inPlace, err := c.declare(Contract{Overlap: []OverlapClause{{A: 1, B: 0}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name    string
+		c       Contract
+		in, out any
+		ok      bool
+	}{
+		{"disjoint allocations", c, sizedSlice{allocation, 256}, sizedSlice{output, 256}, true},
+		{"adjacent sub-slices", c, sizedSlice{allocation, 256}, sizedSlice{allocation + 1024, 256}, true},
+		{"in place", c, sizedSlice{allocation, 256}, sizedSlice{allocation, 256}, false},
+		{"overlapping sub-slices", c, sizedSlice{allocation, 256}, sizedSlice{allocation + 512, 256}, false},
+		{"output inside input", c, sizedSlice{allocation, 1024}, sizedSlice{allocation + 1024, 16}, false},
+		{"declared in place", inPlace, sizedSlice{allocation, 256}, sizedSlice{allocation, 256}, true},
+		{"raw same base", c, allocation, allocation, false},
+		{"raw different base", c, allocation, allocation + 1024, true},
+		{"empty output", c, sizedSlice{allocation, 256}, sizedSlice{allocation, 0}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := CheckContract(tt.c, []any{tt.in, tt.out, uint32(256)})
+			var ce *ContractError
+			if tt.ok && err != nil || !tt.ok && (!errors.As(err, &ce) || ce.Kind != "alias" || ce.Param != 1) {
+				t.Fatalf("CheckContract = %v, want ok=%v", err, tt.ok)
+			}
+		})
+	}
+	// Two read-only parameters may overlap.
+	reads, err := DeriveContract(contractPTX(`ld.global.f32 %f1, [%rd6];
+	ld.global.f32 %f2, [%rd7];`), "entry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckContract(reads, []any{sizedSlice{allocation, 256}, sizedSlice{allocation, 256}, uint32(1)}); err != nil {
+		t.Fatalf("overlapping reads refused: %v", err)
+	}
+	bad, _ := c.declare(Contract{Overlap: []OverlapClause{{A: 0, B: 5}}})
+	if err := CheckContract(bad, []any{sizedSlice{allocation, 256}, sizedSlice{output, 256}, uint32(1)}); err == nil {
+		t.Error("overlap clause outside the arguments accepted")
+	}
+}
+
+func TestContractDeclare(t *testing.T) {
+	c, err := DeriveContract(vectorPTX, "entry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := ConfigIdentity{Model: "llama-3.1-8b", DType: "bf16", Bucket: "4"}
+	d, err := c.declare(Contract{
+		Alignment: []AlignmentClause{{Param: 0, Bytes: 32, Derived: true}},
+		Access:    []AccessClause{{Param: 0, Write: true, Derived: true}},
+		Identity:  id,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Alignment[len(d.Alignment)-1]; got != (AlignmentClause{0, 32, false}) {
+		t.Errorf("declared alignment = %+v, want Derived false", got)
+	}
+	if got := d.Access[len(d.Access)-1]; got.Derived {
+		t.Errorf("declared access = %+v, want Derived false", got)
+	}
+	if d.Identity != id || len(c.Alignment) != 2 || c.Identity != (ConfigIdentity{}) {
+		t.Fatalf("declare changed its receiver or lost identity: %+v / %+v", c, d)
+	}
+	if _, err := c.declare(Contract{Kernel: "other"}); err == nil {
+		t.Error("clauses for another kernel accepted")
+	}
+}
+
+func TestCheckIdentity(t *testing.T) {
+	id := ConfigIdentity{Model: "llama-3.1-8b", DType: "bf16", Bucket: "4"}
+	c := Contract{Kernel: "k", Identity: id}
+	tests := []struct {
+		name string
+		c    Contract
+		want ConfigIdentity
+		ok   bool
+	}{
+		{"unnamed binding", c, ConfigIdentity{}, true},
+		{"unnamed binding, undeclared kernel", Contract{Kernel: "k"}, ConfigIdentity{}, true},
+		{"match", c, id, true},
+		{"other bucket", c, ConfigIdentity{Model: id.Model, DType: id.DType, Bucket: "8"}, false},
+		{"other dtype", c, ConfigIdentity{Model: id.Model, DType: "fp8", Bucket: id.Bucket}, false},
+		{"undeclared kernel", Contract{Kernel: "k"}, id, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := CheckIdentity(tt.c, tt.want)
+			var ce *ContractError
+			if tt.ok && err != nil || !tt.ok && (!errors.As(err, &ce) || ce.Kind != "identity") {
+				t.Fatalf("CheckIdentity = %v, want ok=%v", err, tt.ok)
+			}
+		})
+	}
+}
+
+// TestPushRefusesDeclaredClauses registers a kernel for one configuration,
+// binds a graph captured for it, and pushes candidates. A candidate declared
+// for another bucket, or one updating its graph in place without declaring
+// it, is refused before load; the same candidates with the matching identity
+// or the overlap declared are published.
+func TestPushRefusesDeclaredClauses(t *testing.T) {
+	id := ConfigIdentity{Model: "llama-3.1-8b", DType: "bf16", Bucket: "4"}
+	b8 := ConfigIdentity{Model: id.Model, DType: id.DType, Bucket: "8"}
+	inPlace := []OverlapClause{{A: 0, B: 1}}
+	tests := []struct {
+		name     string
+		inPlace  bool     // bind the same buffer as input and output
+		declared Contract // candidate's declared clauses
+		ok       bool
+	}{
+		{"matching identity", false, Contract{Identity: id}, true},
+		{"other bucket", false, Contract{Identity: b8}, false},
+		{"undeclared identity", false, Contract{}, false},
+		{"in place undeclared", true, Contract{Identity: id}, false},
+		{"in place declared", true, Contract{Identity: id, Overlap: inPlace}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			l := &serviceLoader{kernel: &serviceKernel{raw: 1}}
+			l.compile = func(context.Context, Source) (*Compilation, error) {
+				return &Compilation{Entry: "entry", PTX: vectorPTX}, nil
+			}
+			s, leases := testService(t, l)
+			original := Contract{Identity: id}
+			if tt.inPlace {
+				original.Overlap = inPlace
+			}
+			if _, err := s.Register(context.Background(), "kernel", Source{Code: "original", Entry: "entry", Contract: original}, "original"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.SetCheck("kernel", CheckConfig{Checker: func(context.Context, State) error { return nil }}, "check"); err != nil {
+				t.Fatal(err)
+			}
+			s.graphs.ops.patchConfig = func(*cudagraph.Exec, *cudagraph.Node, driver.Function, GraphLaunchConfig, []any) error { return nil }
+			out := sizedSlice{output, 256}
+			if tt.inPlace {
+				out = sizedSlice{allocation, 256}
+			}
+			cfg := GraphLaunchConfig{Grid: driver.Dims(1, 1, 1), Identity: id}
+			if _, err := RegisterGraphWithConfig(context.Background(), s, "kernel", new(cudagraph.Exec), new(cudagraph.Node), new(cuda.Stream), cfg, sizedSlice{allocation, 256}, out, uint32(256)); err != nil {
+				t.Fatal(err)
+			}
+			l.kernel = &serviceKernel{raw: 2}
+			loads, held := l.loads, len(*leases)
+			result, err := s.Push(context.Background(), "kernel", Source{Code: "candidate", Entry: "entry", Contract: tt.declared}, "candidate")
+			if tt.ok {
+				if err != nil || !result.Published {
+					t.Fatalf("push: %v", err)
+				}
+			} else {
+				var ce *ContractError
+				if !errors.As(err, &ce) || result.Published || result.Report.Outcome != OutcomeContractViolation || l.loads != loads || len(*leases) != held {
+					t.Fatalf("push = %v, outcome %s, loads +%d; want refusal before load", err, result.Report.Outcome, l.loads-loads)
+				}
+			}
+			if err := s.Close(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

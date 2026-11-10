@@ -90,6 +90,8 @@ func (t *generationTable) publish(name string, candidate *generation, expected u
 	candidate.flags = append([]string(nil), candidate.flags...)
 	candidate.signature.Params = append([]cudalaunch.Param(nil), candidate.signature.Params...)
 	candidate.contract.Alignment = append([]AlignmentClause(nil), candidate.contract.Alignment...)
+	candidate.contract.Access = append([]AccessClause(nil), candidate.contract.Access...)
+	candidate.contract.Overlap = append([]OverlapClause(nil), candidate.contract.Overlap...)
 	candidate.version = t.next
 	if t.entries == nil {
 		t.entries = make(map[string]*kernelEntry)

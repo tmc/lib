@@ -18,6 +18,9 @@ type Source struct {
 	Filename string
 	Entry    string
 	Flags    []string
+	// Contract holds declared clauses, such as Overlap and Identity, that
+	// are merged with those derived from the compiled PTX.
+	Contract Contract
 }
 
 // Compilation records the compiler's PTX, cache key and header dependencies.

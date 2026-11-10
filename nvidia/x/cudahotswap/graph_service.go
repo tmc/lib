@@ -20,6 +20,9 @@ type GraphLaunchConfig struct {
 	Grid           driver.Dim3
 	Block          driver.Dim3
 	SharedMemBytes uint32
+	// Identity names the configuration the graph was captured for. When
+	// set, only kernels whose Contract.Identity equals it are bound.
+	Identity ConfigIdentity
 }
 
 // RegisterGraph binds a caller-owned kernel node to the selected version.

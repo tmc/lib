@@ -39,3 +39,13 @@ func ExampleDeriveContract() {
 	// <nil>
 	// cudahotswap: copy4: parameter 0 address 0x7f0000000004 is not 16-byte aligned (derived alignment clause)
 }
+
+func ExampleCheckIdentity() {
+	built := cudahotswap.Contract{Kernel: "decode_gemm", Identity: cudahotswap.ConfigIdentity{Model: "llama-3.1-8b", DType: "bf16", Bucket: "8"}}
+	graph := cudahotswap.ConfigIdentity{Model: "llama-3.1-8b", DType: "bf16", Bucket: "4"}
+	fmt.Println(cudahotswap.CheckIdentity(built, graph))
+	fmt.Println(cudahotswap.CheckIdentity(built, cudahotswap.ConfigIdentity{}))
+	// Output:
+	// cudahotswap: decode_gemm: generated for {Model:llama-3.1-8b DType:bf16 Bucket:8}, binding captured for {Model:llama-3.1-8b DType:bf16 Bucket:4}
+	// <nil>
+}
