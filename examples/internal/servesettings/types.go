@@ -346,6 +346,10 @@ type Compiler struct {
 	// shapes the scheduler can request and stamps its hash on step spans.
 	// It changes no launch.
 	StepPlan bool `json:"step_plan"`
+	// RegimeReextract classifies the request load into regimes and, when
+	// the load stays outside every calibrated regime, runs one gated
+	// autotune round shaped like that load; see serve_regime.go.
+	RegimeReextract bool `json:"regime_reextract"`
 }
 
 func (c Compiler) Validate() error {

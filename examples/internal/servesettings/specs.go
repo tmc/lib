@@ -148,5 +148,6 @@ var settingSpecs = []Spec{
 	restart("serve.continual_autotune", "compiler", "ContinualAutotune", "serve-continual-autotune", "bool", false, "false|true", "starts one background round of gated attention-split autotuning against the live step"),
 	restart("serve.continual_autotune_out", "compiler", "ContinualAutotuneOut", "serve-continual-autotune-out", "string", "", "path; empty disables", "appends the autotune round's candidate lineage spans as JSONL"),
 	restart("serve.step_plan", "compiler", "StepPlan", "serve-step-plan", "bool", false, "false|true", "lowers the generated step plan of the startup shape set and stamps its hash on step spans"),
+	restart("serve.regime_reextract", "compiler", "RegimeReextract", "serve-regime-reextract", "bool", false, "false|true", "watches the request load and runs a gated autotune round when it leaves the calibrated regimes"),
 	restart("serve.max_alloc_rows", "model", "MaxAllocRows", "serve-max-alloc-rows", "int", 512, "512..4096", "sizes step activation and IO allocation"),
 }
