@@ -1717,3 +1717,101 @@ func TestDeltaServebenchWallMatch(t *testing.T) {
 		})
 	}
 }
+
+// setPrefillGrids rewrites the token-grid kernel of the steps at the given
+// indices: grid 0 makes a prefill step decode at c=1, and a distinct grid
+// above 1 makes a decode step a prefill without changing the mode.
+func setPrefillGrids(tokenKernel string, grids map[int]uint32) func([]rec) []rec {
+	return func(rs []rec) []rec {
+		step := -1
+		for i := range rs {
+			if rs[i].name != tokenKernel || rs[i].config == nil {
+				continue
+			}
+			step++
+			if g, ok := grids[step]; ok {
+				c := *rs[i].config
+				c.Grid[0] = g
+				rs[i].config = &c
+			}
+		}
+		return rs
+	}
+}
+
+// TestDeltaWarmupComparable checks that arms whose warm-up rules differ are
+// marked not comparable and held by -gate.
+func TestDeltaWarmupComparable(t *testing.T) {
+	dir := t.TempDir()
+	ours := writeSyntheticEngineCapture(t, dir, "ours-c1", "ours", 1, 594, 172, 287, 0)
+	vllm := writeSyntheticEngineCapture(t, dir, "vllm-c1", "vllm", 1, 258, 81, 48, 0)
+	// Three of the six prefills become decode steps, too few to skip four.
+	vllmFew := writeMutatedEngineCapture(t, dir, "vllm-few", "vllm", 1, 258, 81, 48, 0,
+		setPrefillGrids("void vllm::reshape_and_cache_flash_kernel<__nv_bfloat16>(int)", map[int]uint32{0: 1, 2: 1, 4: 1}), nil)
+
+	rep, err := runDeltaJSON(t, ours, vllm)
+	if err != nil {
+		t.Fatalf("delta: %v", err)
+	}
+	if !rep.WindowComparable || rep.WindowNote != "" {
+		t.Errorf("same rules: WindowComparable = %v, note %q; want true", rep.WindowComparable, rep.WindowNote)
+	}
+	for _, a := range rep.Arms {
+		if a.WarmupRule != warmupSkipPrefills {
+			t.Errorf("arm %s WarmupRule = %q, want %q", a.Name, a.WarmupRule, warmupSkipPrefills)
+		}
+	}
+
+	rep, _ = runDeltaJSON(t, "-gate", ours, vllmFew)
+	if got := rep.Arms[1].WarmupRule; got != warmupTooFewPrefills {
+		t.Fatalf("vllm-few WarmupRule = %q, want %q", got, warmupTooFewPrefills)
+	}
+	if rep.WindowComparable || !strings.Contains(rep.WindowNote, "warm-up rules differ") {
+		t.Errorf("mixed rules: WindowComparable = %v, note %q; want false", rep.WindowComparable, rep.WindowNote)
+	}
+	if rep.PrefillComparable {
+		t.Errorf("mixed rules: PrefillComparable = true, want false")
+	}
+	if rep.Gate == nil || rep.Gate.Passed || !strings.HasPrefix(rep.Gate.Summary, "HOLD") {
+		t.Errorf("mixed rules: gate %+v, want a HOLD", rep.Gate)
+	}
+}
+
+// TestDeltaPrefillSelection checks that every arm compares a prefill step
+// chosen by the same rule.
+func TestDeltaPrefillSelection(t *testing.T) {
+	dir := t.TempDir()
+	// Ten more decode steps become prefills, each with its own grid so the
+	// decode grid stays the mode: 12 prefills remain after warm-up.
+	grids := make(map[int]uint32)
+	for _, step := range []int{1, 3, 5, 7, 9, 11, 16, 18, 20, 22} {
+		grids[step] = uint32(300 + step)
+	}
+	ours := writeMutatedEngineCapture(t, dir, "ours-many", "ours", 1, 594, 172, 287, 0, setPrefillGrids("ServeRoPEStore", grids), nil)
+	vllm := writeSyntheticEngineCapture(t, dir, "vllm-c1", "vllm", 1, 258, 81, 48, 0)
+
+	rep, err := runDeltaJSON(t, ours, vllm)
+	if err != nil {
+		t.Fatalf("delta: %v", err)
+	}
+	if n := rep.Arms[0].Prefill.PrefillsInWindow; n <= 10 {
+		t.Fatalf("ours has %d prefills in window, want more than 10", n)
+	}
+	for _, a := range rep.Arms {
+		if a.Prefill.Selection != "median token grid" {
+			t.Errorf("arm %s prefill selection %q (index %d), want median token grid", a.Name, a.Prefill.Selection, a.Prefill.PrefillIndex)
+		}
+	}
+
+	// An index only one arm holds selects different rules.
+	rep, err = runDeltaJSON(t, "-prefill-index", "5", ours, vllm)
+	if err != nil {
+		t.Fatalf("delta: %v", err)
+	}
+	if rep.Arms[0].Prefill.Selection != "index 5" || rep.Arms[1].Prefill.Selection != "median token grid" {
+		t.Fatalf("selections %q, %q; want index 5, median token grid", rep.Arms[0].Prefill.Selection, rep.Arms[1].Prefill.Selection)
+	}
+	if rep.PrefillComparable || !strings.Contains(rep.PrefillNote, "prefill selections differ") {
+		t.Errorf("PrefillComparable = %v, note %q; want false", rep.PrefillComparable, rep.PrefillNote)
+	}
+}

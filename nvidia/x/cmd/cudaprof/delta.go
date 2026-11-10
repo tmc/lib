@@ -135,6 +135,8 @@ type DeltaReport struct {
 	PrefillWaterfall  []DeltaWaterfallRow       `json:"prefill_waterfall,omitempty"`
 	PrefillComparable bool                      `json:"prefill_comparable"`
 	PrefillNote       string                    `json:"prefill_note,omitempty"`
+	WindowComparable  bool                      `json:"window_comparable"`
+	WindowNote        string                    `json:"window_note,omitempty"`
 	ProfilerAsymmetry *DeltaAsymmetryWarning    `json:"profiler_asymmetry,omitempty"`
 	Repeats           *DeltaRepeatsSummary      `json:"repeats,omitempty"`
 	KernelDurations   map[string]*DeltaKDurArm  `json:"kernel_durations,omitempty"`
@@ -277,6 +279,7 @@ type DeltaArm struct {
 	KernelsByPID             map[string]int                   `json:"kernels_by_pid,omitempty"`
 	StepCounts               DeltaStepCounts                  `json:"step_counts"`
 	Window                   DeltaWindow                      `json:"window"`
+	WarmupRule               string                           `json:"warmup_rule"`
 	DecodeStep               DeltaDecodeStep                  `json:"decode_step"`
 	Prefill                  *DeltaPrefillStep                `json:"prefill,omitempty"`
 	Uncaptured               *DeltaUncaptured                 `json:"uncaptured,omitempty"`
@@ -363,6 +366,7 @@ type DeltaDecodeMedian struct {
 type DeltaPrefillStep struct {
 	TokenGrid        int                `json:"token_grid"`
 	PrefillIndex     int                `json:"prefill_index"`
+	Selection        string             `json:"selection"`
 	Comparable       bool               `json:"comparable"`
 	MS               float64            `json:"ms"`
 	BusyMS           float64            `json:"busy_ms"`
@@ -496,6 +500,7 @@ type DeltaCaptureRun struct {
 	KernelsByPID map[string]int       `json:"kernels_by_pid"`
 	StepCounts   DeltaStepCounts      `json:"step_counts"`
 	Window       DeltaWindow          `json:"window"`
+	WarmupRule   string               `json:"warmup_rule"`
 	DecodeStep   DeltaDecodeStep      `json:"decode_step"`
 	Prefill      *DeltaPrefillStep    `json:"prefill,omitempty"`
 	TopKernels   []DeltaTopKernel     `json:"top_kernels,omitempty"`
@@ -521,6 +526,7 @@ type DeltaCaptureRun struct {
 	// which they are; the census counts launches over them.
 	gate     []deltaStep
 	gateName string
+	bench    bool
 }
 
 type deltaActivity struct {
@@ -1291,15 +1297,22 @@ func analyzeDeltaCaptureIndexed(armName, rawPath string, rules opRules, opts del
 	// At higher concurrency (mode > 2, e.g. c=16), skip = -1 (begins after the last sub-batch step before first full-batch decode step).
 	// A benchmark has no server warm-up: its first steps are the prompt.
 	firstStep := 0
+	run.bench = eng.Bench
+	if eng.Bench {
+		run.WarmupRule = warmupBenchmark
+	}
 	if len(steps) > 0 && !eng.Bench {
 		if mode <= 2 {
 			const skip = 4
 			if len(preIndices) > skip {
 				firstStep = preIndices[skip]
+				run.WarmupRule = warmupSkipPrefills
 			} else {
 				firstStep = 0
+				run.WarmupRule = warmupTooFewPrefills
 			}
 		} else {
+			run.WarmupRule = warmupSubBatch
 			m0 := 0
 			for i, s := range steps {
 				if s.Tokens == mode {
@@ -1438,62 +1451,11 @@ func analyzeDeltaCaptureIndexed(armName, rawPath string, rules opRules, opts del
 	}
 
 	// Select and summarize prefill step (summarize.py + analyze.sh parity).
-	if len(wpreSteps) > 0 {
-		var p deltaStep
-		pidx := opts.prefillIndex
-		if pidx < 0 && !eng.Bench && mode <= 2 && len(wpreSteps) > 10 {
-			// analyze.sh passes pidx=10 at c=1.
-			pidx = 10
-		}
-		if pidx >= 0 && pidx < len(wpreSteps) {
-			p = wpreSteps[pidx]
-		} else {
-			type indexedStep struct {
-				pos  int
-				step deltaStep
-			}
-			sortedPre := make([]indexedStep, len(wpreSteps))
-			for i, s := range wpreSteps {
-				sortedPre[i] = indexedStep{pos: i, step: s}
-			}
-			sort.SliceStable(sortedPre, func(i, j int) bool {
-				return sortedPre[i].step.Tokens < sortedPre[j].step.Tokens
-			})
-			chosen := sortedPre[len(sortedPre)/2]
-			p = chosen.step
-			pidx = chosen.pos
-		}
-		pOps := make(map[string]float64, len(p.PhaseOps))
-		pOpsUSTok := make(map[string]float64, len(p.PhaseOps))
-		for k, v := range p.PhaseOps {
-			pOps[k] = round4(float64(v) * ms)
-			if p.Tokens > 0 {
-				pOpsUSTok[k] = round2(float64(v) / 1e3 / float64(p.Tokens))
-			}
-		}
-		var usTok, busyUSTok float64
-		if p.Tokens > 0 {
-			usTok = round2(float64(p.Wall) / 1e3 / float64(p.Tokens))
-			busyUSTok = round2(float64(p.Busy) / 1e3 / float64(p.Tokens))
-		}
-		run.Prefill = &DeltaPrefillStep{
-			TokenGrid:        p.Tokens,
-			Comparable:       true,
-			PrefillIndex:     pidx,
-			MS:               round4(float64(p.Wall) * ms),
-			BusyMS:           round4(float64(p.Busy) * ms),
-			IdleMS:           round4(float64(p.Wall-p.Busy) * ms),
-			GemmAllFiveMS:    sumGemmOps(pOps),
-			USToken:          usTok,
-			BusyUSToken:      busyUSTok,
-			Ops:              pOps,
-			OpsUSToken:       pOpsUSTok,
-			PrefillsInWindow: len(wpreSteps),
-			StepIndex:        p.Index,
-			Note:             "one step holding the prefill: wall from its marker to the next",
-		}
-		run.prefillOpKernelDetails = buildOpKernelDetails([]deltaStep{p}, true)
+	pidx := opts.prefillIndex
+	if pidx < 0 {
+		pidx = defaultPrefillIndex(eng.Bench, mode, len(wpreSteps))
 	}
+	summarizePrefill(run, pidx)
 
 	// Build top_kernels over the measured window (summarize.py lines 85-93).
 	if firstStep < len(steps) {
@@ -1693,6 +1655,116 @@ func benchGate(eng deltaEngineRule, gateName string) string {
 		return gateName
 	}
 	return ""
+}
+
+// The warm-up rules, as DeltaCaptureRun.WarmupRule names them. All but
+// warmupTooFewPrefills exclude server warm-up from the measured window;
+// that one leaves it in, so its window is not comparable with the others.
+const (
+	warmupBenchmark      = "benchmark: no warm-up"
+	warmupSkipPrefills   = "skip 4 prefills"
+	warmupTooFewPrefills = "4 or fewer prefills: no warm-up skipped"
+	warmupSubBatch       = "skip to the last sub-batch step"
+)
+
+// defaultPrefillIndex returns the prefill step analyze.sh compares in a
+// window holding prefills prefill steps: index 10 at c=1 when there are more
+// than 10, and otherwise -1, the step of median token grid.
+func defaultPrefillIndex(bench bool, mode, prefills int) int {
+	if !bench && mode <= 2 && prefills > 10 {
+		return 10
+	}
+	return -1
+}
+
+// pairPrefillIndex returns the one prefill index used for every run: index,
+// if the caller chose one, or else 10 when every run would choose 10 alone
+// and -1, the median, when any would not.
+func pairPrefillIndex(runs []*DeltaCaptureRun, index int) int {
+	if index >= 0 {
+		return index
+	}
+	for _, r := range runs {
+		prefills := 0
+		for _, s := range r.steps {
+			if s.Class == "prefill" {
+				prefills++
+			}
+		}
+		if defaultPrefillIndex(r.bench, r.Window.DecodeTokenGrid, prefills) < 0 {
+			return -1
+		}
+	}
+	return 10
+}
+
+// summarizePrefill sets run.Prefill to the pidx-th prefill step of the
+// measured window, or to the step of median token grid when pidx is out of
+// range. It leaves run.Prefill nil when the window holds no prefill.
+func summarizePrefill(run *DeltaCaptureRun, pidx int) {
+	run.Prefill, run.prefillOpKernelDetails = nil, nil
+	var wpreSteps []deltaStep
+	for _, s := range run.steps {
+		if s.Class == "prefill" {
+			wpreSteps = append(wpreSteps, s)
+		}
+	}
+	if len(wpreSteps) == 0 {
+		return
+	}
+	const ms = 1e-6
+	var p deltaStep
+	selection := fmt.Sprintf("index %d", pidx)
+	if pidx >= 0 && pidx < len(wpreSteps) {
+		p = wpreSteps[pidx]
+	} else {
+		type indexedStep struct {
+			pos  int
+			step deltaStep
+		}
+		sortedPre := make([]indexedStep, len(wpreSteps))
+		for i, s := range wpreSteps {
+			sortedPre[i] = indexedStep{pos: i, step: s}
+		}
+		sort.SliceStable(sortedPre, func(i, j int) bool {
+			return sortedPre[i].step.Tokens < sortedPre[j].step.Tokens
+		})
+		chosen := sortedPre[len(sortedPre)/2]
+		p = chosen.step
+		pidx = chosen.pos
+		selection = "median token grid"
+	}
+	pOps := make(map[string]float64, len(p.PhaseOps))
+	pOpsUSTok := make(map[string]float64, len(p.PhaseOps))
+	for k, v := range p.PhaseOps {
+		pOps[k] = round4(float64(v) * ms)
+		if p.Tokens > 0 {
+			pOpsUSTok[k] = round2(float64(v) / 1e3 / float64(p.Tokens))
+		}
+	}
+	var usTok, busyUSTok float64
+	if p.Tokens > 0 {
+		usTok = round2(float64(p.Wall) / 1e3 / float64(p.Tokens))
+		busyUSTok = round2(float64(p.Busy) / 1e3 / float64(p.Tokens))
+	}
+	run.Prefill = &DeltaPrefillStep{
+		TokenGrid:        p.Tokens,
+		Comparable:       true,
+		PrefillIndex:     pidx,
+		Selection:        selection,
+		MS:               round4(float64(p.Wall) * ms),
+		BusyMS:           round4(float64(p.Busy) * ms),
+		IdleMS:           round4(float64(p.Wall-p.Busy) * ms),
+		GemmAllFiveMS:    sumGemmOps(pOps),
+		USToken:          usTok,
+		BusyUSToken:      busyUSTok,
+		Ops:              pOps,
+		OpsUSToken:       pOpsUSTok,
+		PrefillsInWindow: len(wpreSteps),
+		StepIndex:        p.Index,
+		Note:             "one step holding the prefill: wall from its marker to the next",
+	}
+	run.prefillOpKernelDetails = buildOpKernelDetails([]deltaStep{p}, true)
 }
 
 // stepsOpsOverBusy returns the ops-over-busy ratio of steps, as the decode
@@ -2375,6 +2447,7 @@ func executeDelta(opts deltaOptions, armSpecs []string) (*DeltaReport, error) {
 			KernelsByPID:             primary.KernelsByPID,
 			StepCounts:               primary.StepCounts,
 			Window:                   primary.Window,
+			WarmupRule:               primary.WarmupRule,
 			DecodeStep:               primary.DecodeStep,
 			Uncaptured:               primary.DecodeStep.Uncaptured,
 			Prefill:                  primary.Prefill,
@@ -2394,6 +2467,20 @@ func executeDelta(opts deltaOptions, armSpecs []string) (*DeltaReport, error) {
 		}
 		arm.OutputDigest = digest
 		report.Arms = append(report.Arms, arm)
+	}
+
+	// Every run compares the same prefill step, chosen by one rule for all.
+	var allRuns []*DeltaCaptureRun
+	for _, arm := range report.Arms {
+		allRuns = append(allRuns, arm.RepeatRuns...)
+	}
+	pidx := pairPrefillIndex(allRuns, opts.prefillIndex)
+	for _, r := range allRuns {
+		summarizePrefill(r, pidx)
+	}
+	for _, arm := range report.Arms {
+		arm.Prefill = arm.RepeatRuns[0].Prefill
+		arm.PrefillOpKernelDetails = arm.RepeatRuns[0].prefillOpKernelDetails
 	}
 
 	// Summarize validity.
@@ -2427,8 +2514,12 @@ func executeDelta(opts deltaOptions, armSpecs []string) (*DeltaReport, error) {
 		report.Repeats = buildRepeatsSummary(report.Arms)
 	}
 
-	// Check prefill comparability across arms.
+	// Check window and prefill comparability across arms.
+	report.WindowComparable, report.WindowNote = checkWindowComparable(report.Arms)
 	prefillComparable, prefillNote := checkPrefillComparable(report.Arms)
+	if prefillComparable && !report.WindowComparable {
+		prefillComparable, prefillNote = false, report.WindowNote
+	}
 	report.PrefillComparable = prefillComparable
 	report.PrefillNote = prefillNote
 	for _, arm := range report.Arms {
@@ -2526,23 +2617,53 @@ func executeDelta(opts deltaOptions, armSpecs []string) (*DeltaReport, error) {
 	return report, nil
 }
 
+// checkWindowComparable reports whether every capture of every arm treated
+// server warm-up alike: all excluded it from the measured window, or none
+// did. A window that kept warm-up steps is not compared with one that
+// dropped them.
+func checkWindowComparable(arms []*DeltaArm) (bool, string) {
+	kept, dropped := false, false
+	var parts []string
+	for _, a := range arms {
+		for _, r := range a.RepeatRuns {
+			if r.WarmupRule == warmupTooFewPrefills {
+				kept = true
+			} else {
+				dropped = true
+			}
+			parts = append(parts, fmt.Sprintf("%s=%s", r.Tag, r.WarmupRule))
+		}
+	}
+	if kept && dropped {
+		return false, fmt.Sprintf("not comparable: warm-up rules differ (%s)", strings.Join(parts, ", "))
+	}
+	return true, ""
+}
+
 func checkPrefillComparable(arms []*DeltaArm) (bool, string) {
 	if len(arms) == 0 {
 		return false, ""
 	}
 	firstGrid := -1
-	same := true
+	firstSelection := ""
+	same, sameSelection := true, true
 	parts := make([]string, 0, len(arms))
+	selections := make([]string, 0, len(arms))
 	for _, a := range arms {
 		if a.Prefill == nil {
 			return false, ""
 		}
 		parts = append(parts, fmt.Sprintf("%s=%d", a.Name, a.Prefill.TokenGrid))
+		selections = append(selections, fmt.Sprintf("%s=%s", a.Name, a.Prefill.Selection))
 		if firstGrid < 0 {
-			firstGrid = a.Prefill.TokenGrid
-		} else if a.Prefill.TokenGrid != firstGrid {
-			same = false
+			firstGrid, firstSelection = a.Prefill.TokenGrid, a.Prefill.Selection
+		} else {
+			same = same && a.Prefill.TokenGrid == firstGrid
+			sameSelection = sameSelection && a.Prefill.Selection == firstSelection
 		}
+	}
+	if !sameSelection {
+		return false, fmt.Sprintf("not comparable: prefill selections differ (%s)", strings.Join(selections, ", "))
 	}
 	if !same {
 		return false, fmt.Sprintf("not comparable: token grids differ (%s)", strings.Join(parts, ", "))
@@ -3665,6 +3786,9 @@ func writeDeltaText(w io.Writer, r *DeltaReport, opts deltaOptions) error {
 	if err := tw.Flush(); err != nil {
 		return err
 	}
+	if !r.WindowComparable {
+		fmt.Fprintf(w, "window: %s\n", r.WindowNote)
+	}
 
 	// 2. Built-in Validity Block.
 	fmt.Fprintf(w, "\nvalidity: %s\n", r.Validity.Summary)
@@ -3935,6 +4059,9 @@ func evaluateDeltaGate(report *DeltaReport) *DeltaGateResult {
 		if computation.Verdict == computationDifferent {
 			return &DeltaGateResult{Passed: false, Summary: "HOLD (different computation)"}
 		}
+	}
+	if !report.WindowComparable {
+		return &DeltaGateResult{Passed: false, Summary: "HOLD (" + report.WindowNote + ")"}
 	}
 	a0, a1 := report.Arms[0], report.Arms[1]
 	targetArm, baseArm := a0, a1
