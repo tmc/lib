@@ -5,7 +5,16 @@
 // (xinventory -check), root-package upstream provenance (TestUpstreamOutputs),
 // and go test ./... for both modules. Each check is reported individually with
 // explicit pass, skip, and fail counts so that skipped tests never read as
-// passes.
+// passes. Each check records the host's load when it started, and the summary
+// says whether the host was busy.
+//
+// With -stress, hostgate runs only the go test checks, each three times:
+// unstressed, with GOMAXPROCS=1, and with -stress-burn busy threads per CPU
+// competing for the host. It then lists the tests whose result differs
+// across the three, which is how a test that assumes an idle host (a fixed
+// deadline, a window that must fit inside a retry schedule) shows itself on
+// demand. Use -pkg and -test-run to aim it at the packages and tests under
+// suspicion; -stress over ./... takes three full test runs.
 package main
 
 import (
@@ -20,6 +29,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/tmc/lib/nvidia/internal/gotest"
+	"github.com/tmc/lib/nvidia/x/hoststate"
 )
 
 type checkResult struct {
@@ -32,33 +44,22 @@ type checkResult struct {
 	Duration time.Duration `json:"duration"`
 	Detail   string        `json:"detail,omitempty"`
 	Output   string        `json:"output,omitempty"`
-}
 
-type testCounts struct {
-	Passed      int
-	Skipped     int
-	Failed      int
-	PkgPassed   int
-	PkgSkipped  int
-	PkgFailed   int
-	FailedTests []string
-	SkipReasons []string
-}
+	Host *hoststate.State `json:"host,omitempty"` // sampled when the check started
 
-type goTestEvent struct {
-	Action  string  `json:"Action"`
-	Package string  `json:"Package"`
-	Test    string  `json:"Test"`
-	Output  string  `json:"Output"`
-	Elapsed float64 `json:"Elapsed"`
+	report *gotest.Report // go test checks only
 }
 
 func main() {
 	var (
-		rootFlag   = flag.String("root", "", "repository root containing nvidia/ and examples/ (auto-detected if empty)")
-		filterFlag = flag.String("run", "", "comma-separated substring filter of check names to run")
-		pkgFlag    = flag.String("pkg", "", "optional package pattern override for test/nvidia and test/examples")
-		jsonFlag   = flag.Bool("json", false, "emit final summary as JSON in addition to the table")
+		rootFlag    = flag.String("root", "", "repository root containing nvidia/ and examples/ (auto-detected if empty)")
+		filterFlag  = flag.String("run", "", "comma-separated substring filter of check names to run")
+		pkgFlag     = flag.String("pkg", "", "optional package pattern override for test/nvidia and test/examples")
+		testRunFlag = flag.String("test-run", "", "regexp passed to go test -run by test/nvidia and test/examples")
+		jsonFlag    = flag.Bool("json", false, "emit final summary as JSON in addition to the table")
+		stressFlag  = flag.Bool("stress", false, "run only the go test checks, unstressed, with GOMAXPROCS=1 and under CPU contention, and report tests whose result changes")
+		burnFlag    = flag.Int("stress-burn", 2, "busy threads per CPU in the contended arm of -stress")
+		countFlag   = flag.Int("stress-count", 1, "times each arm of -stress runs go test")
 	)
 	flag.Parse()
 
@@ -77,20 +78,38 @@ func main() {
 		}
 	}
 
-	checks := buildChecks(root, *pkgFlag)
-	var results []checkResult
-	allOK := true
-	startAll := time.Now()
-
-	for _, c := range checks {
+	var checks []namedCheck
+	for _, c := range buildChecks(root, *pkgFlag, *testRunFlag) {
 		if !matchFilter(c.name, filters) {
 			continue
 		}
+		if *stressFlag {
+			if c.test == nil {
+				continue
+			}
+			checks = append(checks, stressChecks(c, *burnFlag, *countFlag)...)
+			continue
+		}
+		checks = append(checks, c)
+	}
+	if len(checks) == 0 {
+		fmt.Fprintf(os.Stderr, "hostgate: no checks matched -run=%q\n", *filterFlag)
+		os.Exit(2)
+	}
+
+	var results []checkResult
+	allOK := true
+	startAll := time.Now()
+	for _, c := range checks {
 		fmt.Fprintf(os.Stdout, "==> %s\n", c.name)
+		host, hostErr := hoststate.Sample()
 		t0 := time.Now()
 		res := c.fn()
 		res.Name = c.name
 		res.Duration = time.Since(t0)
+		if hostErr == nil {
+			res.Host = &host
+		}
 		if !res.OK {
 			allOK = false
 		}
@@ -101,12 +120,12 @@ func main() {
 		}
 	}
 
-	if len(results) == 0 {
-		fmt.Fprintf(os.Stderr, "hostgate: no checks matched -run=%q\n", *filterFlag)
-		os.Exit(2)
-	}
-
 	printSummary(os.Stdout, results, time.Since(startAll))
+	if *stressFlag {
+		printStress(os.Stdout, results)
+	}
+	host, err := hoststate.Sample()
+	printHost(os.Stdout, host, err)
 	if *jsonFlag {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
@@ -117,12 +136,38 @@ func main() {
 	}
 }
 
+// busyLoadPerCPU is the load per CPU above which hostgate reports that
+// timing-sensitive failures may be contention.
+const busyLoadPerCPU = 1.0
+
+// printHost reports the host's state, so a failure on a busy host is not
+// read as a defect without a second look, and a pass on one is not read as
+// proof the code tolerates no load.
+func printHost(w io.Writer, s hoststate.State, err error) {
+	switch {
+	case err != nil:
+		fmt.Fprintf(w, "HOST: unknown (%v)\n", err)
+	case s.Busy(busyLoadPerCPU) != nil:
+		fmt.Fprintf(w, "HOST: BUSY %v\n      timing failures may be contention; rerun them alone or classify them with -stress\n", s)
+	default:
+		fmt.Fprintf(w, "HOST: quiet %v\n", s)
+	}
+}
+
 type namedCheck struct {
 	name string
 	fn   func() checkResult
+	// test, for go test checks, runs the check's tests count times with
+	// extra environment.
+	test func(count int, env []string) checkResult
 }
 
-func buildChecks(root, pkgOverride string) []namedCheck {
+func goTestCheck(name, dir, run string, pkgs ...string) namedCheck {
+	test := func(count int, env []string) checkResult { return runGoTest(dir, run, count, env, pkgs...) }
+	return namedCheck{name: name, fn: func() checkResult { return test(1, nil) }, test: test}
+}
+
+func buildChecks(root, pkgOverride, testRun string) []namedCheck {
 	nvidiaDir := filepath.Join(root, "nvidia")
 	examplesDir := filepath.Join(root, "examples")
 	nvidiaPkgs := []string{"./..."}
@@ -164,18 +209,9 @@ func buildChecks(root, pkgOverride string) []namedCheck {
 			name: "xinventory",
 			fn:   func() checkResult { return runXInventory(nvidiaDir) },
 		},
-		namedCheck{
-			name: "upstream/TestUpstreamOutputs",
-			fn:   func() checkResult { return runGoTest(nvidiaDir, "^TestUpstreamOutputs$", ".") },
-		},
-		namedCheck{
-			name: "test/nvidia",
-			fn:   func() checkResult { return runGoTest(nvidiaDir, "", nvidiaPkgs...) },
-		},
-		namedCheck{
-			name: "test/examples",
-			fn:   func() checkResult { return runGoTest(examplesDir, "", examplesPkgs...) },
-		},
+		goTestCheck("upstream/TestUpstreamOutputs", nvidiaDir, "^TestUpstreamOutputs$", "."),
+		goTestCheck("test/nvidia", nvidiaDir, testRun, nvidiaPkgs...),
+		goTestCheck("test/examples", examplesDir, testRun, examplesPkgs...),
 	)
 	return checks
 }
@@ -301,143 +337,92 @@ func runXInventory(nvidiaDir string) checkResult {
 	}
 }
 
-func runGoTest(dir, runRegex string, pkgPatterns ...string) checkResult {
+// runGoTest runs go test count times in dir and reports the runs together.
+// It reruns the go command rather than passing -count, because go test runs
+// examples once whatever -count says.
+func runGoTest(dir, runRegex string, count int, env []string, pkgPatterns ...string) checkResult {
 	args := []string{"test", "-json", "-count=1"}
 	if runRegex != "" {
 		args = append(args, "-run", runRegex)
 	}
 	args = append(args, pkgPatterns...)
 
-	cmd := exec.Command("go", args...)
-	cmd.Dir = dir
-	cmd.Env = withEnv(os.Environ(), "GOWORK=off")
-
 	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	runErr := cmd.Run()
-
-	counts, failLog, parseErr := parseGoTestJSON(&stdout)
-	if stderr.Len() > 0 {
-		if failLog != "" {
-			failLog += "\n"
+	var runErr error
+	for range max(count, 1) {
+		cmd := exec.Command("go", args...)
+		cmd.Dir = dir
+		cmd.Env = withEnv(os.Environ(), append([]string{"GOWORK=off"}, env...)...)
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil && runErr == nil {
+			runErr = err
 		}
-		failLog += strings.TrimRight(stderr.String(), "\n")
 	}
 
-	failed := counts.Failed
-	if runErr != nil && failed == 0 {
-		failed = max(1, counts.PkgFailed)
+	rep, err := gotest.Count(&stdout, runErr)
+	if err != nil {
+		return checkResult{Status: "FAIL", Failed: 1, Detail: err.Error()}
 	}
-	if parseErr != nil && failed == 0 {
-		failed = 1
+	var failLog strings.Builder
+	for _, t := range rep.With(gotest.Fail) {
+		failLog.WriteString(t.Output)
 	}
+	for _, p := range rep.Problems {
+		fmt.Fprintln(&failLog, p)
+	}
+	for _, p := range rep.Packages {
+		if p.Status == gotest.Fail {
+			failLog.WriteString(p.Output)
+		}
+	}
+	failLog.WriteString(stderr.String())
 
-	// A skip must never read as a pass: if every matched test was skipped (or no
-	// tests ran at all), fail the check. When tests pass alongside skipped tests,
-	// report the skipped count explicitly in both Status and Detail.
-	ok := runErr == nil && parseErr == nil && failed == 0 && counts.Passed > 0
+	// A skip must never read as a pass: Report.Err fails a run in which
+	// every matched test was skipped or no test ran.
+	ok := rep.Err() == nil
 	status := "PASS"
 	switch {
 	case !ok:
 		status = "FAIL"
-	case counts.Skipped > 0:
-		status = fmt.Sprintf("PASS (%d SKIPPED)", counts.Skipped)
+	case rep.Skipped > 0:
+		status = fmt.Sprintf("PASS (%d SKIPPED)", rep.Skipped)
 	}
 
+	var pkgPassed, pkgSkipped, pkgFailed int
+	for _, p := range rep.Packages {
+		switch p.Status {
+		case gotest.Pass:
+			pkgPassed++
+		case gotest.Skip:
+			pkgSkipped++
+		case gotest.Fail:
+			pkgFailed++
+		}
+	}
 	detail := fmt.Sprintf("tests: %d passed, %d skipped (not pass), %d failed; packages: %d passed, %d no-test/skipped, %d failed",
-		counts.Passed, counts.Skipped, failed, counts.PkgPassed, counts.PkgSkipped, counts.PkgFailed)
-	if counts.Passed == 0 && failed == 0 {
+		rep.Passed, rep.Skipped, rep.Failed, pkgPassed, pkgSkipped, pkgFailed)
+	if rep.Passed == 0 && rep.Failed == 0 {
 		detail += " (0 tests executed)"
 	}
-	if len(counts.FailedTests) > 0 {
-		detail += fmt.Sprintf(" [failed: %s]", strings.Join(counts.FailedTests, ", "))
+	if failed := rep.With(gotest.Fail); len(failed) > 0 {
+		var names []string
+		for _, t := range failed {
+			names = append(names, t.Package+"."+t.Name)
+		}
+		detail += fmt.Sprintf(" [failed: %s]", strings.Join(names, ", "))
 	}
 
 	return checkResult{
 		OK:      ok,
 		Status:  status,
-		Passed:  counts.Passed,
-		Skipped: counts.Skipped,
-		Failed:  failed,
+		Passed:  rep.Passed,
+		Skipped: rep.Skipped,
+		Failed:  rep.Failed,
 		Detail:  detail,
-		Output:  failLog,
+		Output:  strings.TrimRight(failLog.String(), "\n"),
+		report:  rep,
 	}
-}
-
-func parseGoTestJSON(r io.Reader) (testCounts, string, error) {
-	var counts testCounts
-	pkgOut := make(map[string]*strings.Builder)
-	testOut := make(map[string]*strings.Builder)
-	var nonJSON bytes.Buffer
-
-	dec := json.NewDecoder(r)
-	for {
-		var ev goTestEvent
-		err := dec.Decode(&ev)
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			// Capture remaining stream if non-JSON build output was emitted.
-			rest, _ := io.ReadAll(dec.Buffered())
-			nonJSON.Write(rest)
-			tail, _ := io.ReadAll(r)
-			nonJSON.Write(tail)
-			return counts, strings.TrimSpace(nonJSON.String()), err
-		}
-		if ev.Test == "" {
-			if ev.Output != "" {
-				b := pkgOut[ev.Package]
-				if b == nil {
-					b = &strings.Builder{}
-					pkgOut[ev.Package] = b
-				}
-				b.WriteString(ev.Output)
-			}
-			switch ev.Action {
-			case "pass":
-				counts.PkgPassed++
-			case "skip":
-				counts.PkgSkipped++
-			case "fail":
-				counts.PkgFailed++
-			}
-			continue
-		}
-
-		key := ev.Package + "." + ev.Test
-		if ev.Output != "" {
-			b := testOut[key]
-			if b == nil {
-				b = &strings.Builder{}
-				testOut[key] = b
-			}
-			b.WriteString(ev.Output)
-		}
-		switch ev.Action {
-		case "pass":
-			counts.Passed++
-		case "skip":
-			counts.Skipped++
-		case "fail":
-			counts.Failed++
-			counts.FailedTests = append(counts.FailedTests, key)
-		}
-	}
-
-	var failBuf strings.Builder
-	for _, key := range counts.FailedTests {
-		if b := testOut[key]; b != nil {
-			failBuf.WriteString(b.String())
-		}
-	}
-	if failBuf.Len() == 0 && counts.PkgFailed > 0 {
-		for _, b := range pkgOut {
-			failBuf.WriteString(b.String())
-		}
-	}
-	return counts, strings.TrimRight(failBuf.String(), "\n"), nil
 }
 
 func withEnv(base []string, kv ...string) []string {

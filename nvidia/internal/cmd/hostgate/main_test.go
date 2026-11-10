@@ -1,49 +1,125 @@
 package main
 
 import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/gotest"
 )
 
-func TestParseGoTestJSONCountsSkipsSeparatelyFromPasses(t *testing.T) {
-	const stream = `{"Action":"run","Package":"example/pkg","Test":"TestPass"}
-{"Action":"output","Package":"example/pkg","Test":"TestPass","Output":"=== RUN   TestPass\n"}
-{"Action":"pass","Package":"example/pkg","Test":"TestPass","Elapsed":0.01}
-{"Action":"run","Package":"example/pkg","Test":"TestNativeGate"}
-{"Action":"output","Package":"example/pkg","Test":"TestNativeGate","Output":"    native_test.go:12: skipping without GPU\n"}
-{"Action":"skip","Package":"example/pkg","Test":"TestNativeGate","Elapsed":0.00}
-{"Action":"pass","Package":"example/pkg","Elapsed":0.02}
-{"Action":"skip","Package":"example/notests","Elapsed":0.00}
-`
-	counts, failLog, err := parseGoTestJSON(strings.NewReader(stream))
-	if err != nil {
-		t.Fatalf("parseGoTestJSON: %v", err)
+func report(tests ...gotest.Test) *gotest.Report { return &gotest.Report{Tests: tests} }
+
+func TestStressChanges(t *testing.T) {
+	pass := func(name string) gotest.Test { return gotest.Test{Package: "p", Name: name, Status: gotest.Pass} }
+	fail := func(name string) gotest.Test { return gotest.Test{Package: "p", Name: name, Status: gotest.Fail} }
+	results := []checkResult{
+		// TestA passes everywhere. TestB fails at GOMAXPROCS=1. TestC does
+		// not run when contended. TestD fails some runs in every arm, so
+		// stress is not what breaks it. TestE fails one of three
+		// contended runs.
+		{Name: "test/nvidia@base", report: report(pass("TestA"), pass("TestB"), pass("TestC"), fail("TestD"), pass("TestD"), pass("TestD"), pass("TestE"), pass("TestE"), pass("TestE"))},
+		{Name: "test/nvidia@gomaxprocs1", report: report(pass("TestA"), fail("TestB"), pass("TestC"), pass("TestD"), fail("TestD"), pass("TestE"), pass("TestE"), pass("TestE"))},
+		{Name: "test/nvidia@contended", report: report(pass("TestA"), pass("TestB"), fail("TestD"), fail("TestD"), pass("TestD"), pass("TestE"), fail("TestE"), pass("TestE"))},
+		{Name: "gofmt", report: nil},
 	}
-	if failLog != "" {
-		t.Fatalf("failLog = %q, want empty", failLog)
+	var got []string
+	for _, c := range stressChanges(results) {
+		got = append(got, fmt.Sprintf("%s base=%s gomaxprocs1=%s contended=%s", c.test, c.arms["base"], c.arms["gomaxprocs1"], c.arms["contended"]))
 	}
-	if counts.Passed != 1 || counts.Skipped != 1 || counts.Failed != 0 {
-		t.Fatalf("counts = %+v, want Passed=1 Skipped=1 Failed=0", counts)
+	want := []string{
+		"p.TestB base=pass gomaxprocs1=fail contended=pass",
+		"p.TestC base=pass gomaxprocs1=pass contended=not run",
+		"p.TestE base=pass gomaxprocs1=pass contended=fail 1, pass 2",
 	}
-	if counts.PkgPassed != 1 || counts.PkgSkipped != 1 || counts.PkgFailed != 0 {
-		t.Fatalf("pkg counts = %+v, want PkgPassed=1 PkgSkipped=1 PkgFailed=0", counts)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("changes:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 
-func TestParseGoTestJSONCapturesFailureOutput(t *testing.T) {
-	const stream = `{"Action":"run","Package":"example/pkg","Test":"TestBroken"}
-{"Action":"output","Package":"example/pkg","Test":"TestBroken","Output":"    broken_test.go:9: boom\n"}
-{"Action":"fail","Package":"example/pkg","Test":"TestBroken","Elapsed":0.01}
-{"Action":"fail","Package":"example/pkg","Elapsed":0.02}
-`
-	counts, failLog, err := parseGoTestJSON(strings.NewReader(stream))
-	if err != nil {
-		t.Fatalf("parseGoTestJSON: %v", err)
+func TestBurnCPURestores(t *testing.T) {
+	prev := runtime.GOMAXPROCS(0)
+	n := prev + 3
+	stop := burnCPU(n)
+	if got := runtime.GOMAXPROCS(0); got < n+1 {
+		t.Errorf("GOMAXPROCS %d while burning %d threads", got, n)
 	}
-	if counts.Failed != 1 || len(counts.FailedTests) != 1 || counts.FailedTests[0] != "example/pkg.TestBroken" {
-		t.Fatalf("counts = %+v, want 1 failed test example/pkg.TestBroken", counts)
+	stop()
+	if got := runtime.GOMAXPROCS(0); got != prev {
+		t.Errorf("GOMAXPROCS %d after stop, want %d", got, prev)
 	}
-	if !strings.Contains(failLog, "broken_test.go:9: boom") {
-		t.Fatalf("failLog = %q, want broken_test.go:9: boom", failLog)
+}
+
+// TestStress runs hostgate -stress on a module whose test passes only with
+// more than one P, repeating each arm twice.
+func TestStress(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and runs hostgate")
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "hostgate")
+	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build hostgate: %v\n%s", err, out)
+	}
+	root := filepath.Join(dir, "root")
+	files := map[string]string{
+		"nvidia/go.mod":   "module example.com/nvidia\n\ngo 1.21\n",
+		"examples/go.mod": "module example.com/examples\n\ngo 1.21\n",
+		"nvidia/p/p_test.go": `package p
+
+import (
+	"runtime"
+	"testing"
+)
+
+func TestSteady(t *testing.T) {}
+
+func TestNeedsTwoPs(t *testing.T) {
+	if runtime.GOMAXPROCS(0) < 2 {
+		t.Fatal("GOMAXPROCS=1")
+	}
+}
+`,
+		"nvidia/p/example_test.go": `package p
+
+import "fmt"
+
+func Example() {
+	fmt.Println("hi")
+	// Output: hi
+}
+`,
+	}
+	for name, body := range files {
+		p := filepath.Join(root, filepath.FromSlash(name))
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command(bin, "-root", root, "-run", "test/nvidia,gofmt", "-pkg", "./p", "-stress", "-stress-burn", "1", "-stress-count", "2")
+	cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOFLAGS=")
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("hostgate -stress succeeded with a failing arm:\n%s", out)
+	}
+	for _, want := range []string{
+		"STRESS: 1 tests change result across arms",
+		"test/nvidia example.com/nvidia/p.TestNeedsTwoPs: base=pass gomaxprocs1=fail contended=pass",
+		// Examples run once per go test whatever -count says, so each
+		// repetition is its own go test.
+		"PASS (", "tests: 6 passed",
+		"HOST: ",
+	} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(string(out), "==> gofmt") {
+		t.Errorf("-stress ran a non-test check:\n%s", out)
 	}
 }
