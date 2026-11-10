@@ -7,55 +7,31 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/clocktest"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
 )
 
-// slewClock is a synthetic host CLOCK_MONOTONIC that NTP slews against
-// CLOCK_MONOTONIC_RAW and the device %globaltimer. Times are raw
-// nanoseconds r. The host clock runs at 1 + slew(r)*1e-6, where slew is ppm,
-// plus decayPPM decaying with time constant tauNs (the kernel PLL slewing
-// out a pending offset), plus jumpPPM from jumpAt on (an NTP frequency
-// update). The device runs devPPM fast against the raw clock.
+// slewClock adds the GB10 calibration and step shapes to a synthetic
+// clocktest.Clock. Times are true nanoseconds r.
 type slewClock struct {
-	hostBase uint64 // host reading at raw 0
-	devBase  uint64 // %globaltimer reading at raw 0
-	ppm      float64
-
-	decayPPM float64
-	tauNs    float64
-	jumpAt   int64
-	jumpPPM  float64
-	devPPM   float64
-	raw      bool // samples and steps carry CLOCK_MONOTONIC_RAW readings
+	clocktest.Clock
+	raw bool // samples and steps carry CLOCK_MONOTONIC_RAW readings
 	// edgeRead places each calibration's device read 300 ns from one
 	// edge of its 6.6 us bracket, alternating edges by whole second of
 	// r0, instead of at the bracket's middle.
 	edgeRead bool
 }
 
-// rawBase is the CLOCK_MONOTONIC_RAW reading at raw 0.
-const rawBase = 2_471_100_000_000_000
-
-// host returns the host clock reading at raw time r.
-func (c slewClock) host(r int64) uint64 {
-	x := float64(r)
-	slewed := c.ppm * x
-	if c.decayPPM != 0 {
-		slewed += c.decayPPM * c.tauNs * (1 - math.Exp(-x/c.tauNs))
+// gb10Bases returns a 32 ns device clock with GB10-sized readings and the
+// given CLOCK_MONOTONIC slew.
+func gb10Bases(slewPPM float64) clocktest.Clock {
+	return clocktest.Clock{
+		RawBase:    2_471_100_000_000_000,
+		MonoBase:   2_471_185_000_000_000,
+		DeviceBase: 1_762_000_000_000_000,
+		SlewPPM:    slewPPM,
+		TickNs:     32,
 	}
-	if c.jumpPPM != 0 && r > c.jumpAt {
-		slewed += c.jumpPPM * float64(r-c.jumpAt)
-	}
-	return uint64(int64(c.hostBase) + r + int64(math.Round(slewed*1e-6)))
-}
-
-// rawNs returns the CLOCK_MONOTONIC_RAW reading at raw time r.
-func (c slewClock) rawNs(r int64) uint64 { return uint64(rawBase + r) }
-
-// tick returns the 32 ns quantized %globaltimer reading at raw time r.
-func (c slewClock) tick(r int64) uint64 {
-	dev := int64(c.devBase) + r + int64(math.Round(float64(r)*c.devPPM*1e-6))
-	return (uint64(dev) / 32) * 32
 }
 
 // calibrate fits 32 back-to-back bracketed samples starting at raw time r0,
@@ -80,13 +56,13 @@ func (c slewClock) samples(r0 int64) []iket.ClockSample {
 			read = 300 + 6_000*(r0/1_000_000_000%2)
 		}
 		samples[i] = iket.ClockSample{
-			HostBeforeNs: c.host(r),
-			DeviceTick:   c.tick(r + read),
-			HostAfterNs:  c.host(r + 6_600),
+			HostBeforeNs: c.Mono(r),
+			DeviceTick:   c.Device(r + read),
+			HostAfterNs:  c.Mono(r + 6_600),
 		}
 		if c.raw {
-			samples[i].HostRawStartNs = c.rawNs(r + 30)
-			samples[i].HostRawEndNs = c.rawNs(r + 6_570)
+			samples[i].HostRawStartNs = c.Raw(r + 30)
+			samples[i].HostRawEndNs = c.Raw(r + 6_570)
 		}
 	}
 	return samples
@@ -100,23 +76,23 @@ func (c slewClock) step(cal iket.ClockCalibration, end, launchLead, syncLag int6
 	st := &iket.CausalStepStitch{
 		StepID:          "decode",
 		StepExternalID:  7,
-		HostStartNs:     c.host(end - 1_000_000),
-		HostLaunchEndNs: c.host(end - 800_000 - launchLead),
-		HostEndNs:       c.host(end + syncLag),
+		HostStartNs:     c.Mono(end - 1_000_000),
+		HostLaunchEndNs: c.Mono(end - 800_000 - launchLead),
+		HostEndNs:       c.Mono(end + syncLag),
 		Calibration:     cal,
 		Kernels: []iket.StitchedKernel{{
 			Name:            "ServeArgmax",
 			ExternalID:      7,
-			DeviceStartTick: c.tick(end - 800_000),
-			DeviceEndTick:   c.tick(end),
+			DeviceStartTick: c.Device(end - 800_000),
+			DeviceEndTick:   c.Device(end),
 		}},
 	}
 	if c.raw {
 		// As iket.ReadHostInstant: monotonic, raw, monotonic, 30 ns apart.
 		e := end + syncLag
-		st.HostEndNs = c.host(e + 30)
-		st.HostEndRawNs = c.rawNs(e)
-		st.HostEndRawErrNs = c.host(e+30) - c.host(e-30)
+		st.HostEndNs = c.Mono(e + 30)
+		st.HostEndRawNs = c.Raw(e)
+		st.HostEndRawErrNs = c.Mono(e+30) - c.Mono(e-30)
 	}
 	return st
 }
@@ -127,7 +103,7 @@ func (c slewClock) step(cal iket.ClockCalibration, end, launchLead, syncLag int6
 // the host synchronize returns. The scale=1 mapping runs 45 us ahead of the
 // host clock by then, far beyond the 3.3 us calibration-time uncertainty.
 func TestCausalStitchHostClockSlew(t *testing.T) {
-	clk := slewClock{hostBase: 2_471_185_000_000_000, devBase: 1_762_000_000_000_000, ppm: -90}
+	clk := slewClock{Clock: gb10Bases(-90)}
 	cal := clk.calibrate(t, 0)
 	if cal.Scale != 1 || cal.UncertaintyNs > 4_000 {
 		t.Fatalf("calibration Scale=%v UncertaintyNs=%d, want 1 and about 3.3 us", cal.Scale, cal.UncertaintyNs)
@@ -174,15 +150,15 @@ func TestCausalStitchHostClockSlew(t *testing.T) {
 // calibrations 3 s apart, checked against the synthetic host clock rather
 // than anything derived from %globaltimer.
 func TestClockTimelineHostClockSlew(t *testing.T) {
-	clk := slewClock{hostBase: 2_471_185_000_000_000, devBase: 1_762_000_000_000_000, ppm: -90}
+	clk := slewClock{Clock: gb10Bases(-90)}
 	cal0 := clk.calibrate(t, 0)
 	cal3 := clk.calibrate(t, 3_000_000_000)
 	tl, err := iket.NewClockTimeline([]iket.ClockCalibration{cal3, cal0}, iket.CalibrationConfig{})
 	if err != nil {
 		t.Fatalf("NewClockTimeline: %v", err)
 	}
-	if !tl.DriftFitted || tl.Scale == 1 || math.Abs(tl.FittedDriftPPM-clk.ppm) > 0.5 {
-		t.Fatalf("timeline DriftFitted=%v Scale=%v FittedDriftPPM=%.3f, want fitted %.0f ppm", tl.DriftFitted, tl.Scale, tl.FittedDriftPPM, clk.ppm)
+	if !tl.DriftFitted || tl.Scale == 1 || math.Abs(tl.FittedDriftPPM-clk.SlewPPM) > 0.5 {
+		t.Fatalf("timeline DriftFitted=%v Scale=%v FittedDriftPPM=%.3f, want fitted %.0f ppm", tl.DriftFitted, tl.Scale, tl.FittedDriftPPM, clk.SlewPPM)
 	}
 
 	tests := []struct {
@@ -196,7 +172,7 @@ func TestClockTimelineHostClockSlew(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			hostNs := clk.host(tt.raw)
+			hostNs := clk.Mono(tt.raw)
 			cal := tl.At(hostNs)
 			if cal.HostBaseNs != tt.wantBase {
 				t.Fatalf("At(%d).HostBaseNs = %d, want nearest anchor %d", hostNs, cal.HostBaseNs, tt.wantBase)
@@ -209,7 +185,7 @@ func TestClockTimelineHostClockSlew(t *testing.T) {
 			}
 			// The fitted scale tracks the host clock; scale=1 would be
 			// off by 90 ppm of the elapsed time.
-			if errNs := absDiff(cal.MapTimestamp(clk.tick(tt.raw)), hostNs); errNs > 1_000 {
+			if errNs := absDiff(cal.MapTimestamp(clk.Device(tt.raw)), hostNs); errNs > 1_000 {
 				t.Fatalf("mapped error %d ns, want <= 1000 ns", errNs)
 			}
 
@@ -228,7 +204,7 @@ func TestClockTimelineHostClockSlew(t *testing.T) {
 // apart, as serve takes them, do not fit Scale: the span is under
 // DefaultMinFitSpanNs.
 func TestClockTimelineShortSpanUnfitted(t *testing.T) {
-	clk := slewClock{hostBase: 2_471_185_000_000_000, devBase: 1_762_000_000_000_000, ppm: -90}
+	clk := slewClock{Clock: gb10Bases(-90)}
 	cals := []iket.ClockCalibration{clk.calibrate(t, 0), clk.calibrate(t, 450_000_000)}
 	tl, err := iket.NewClockTimeline(cals, iket.CalibrationConfig{})
 	if err != nil {
@@ -237,7 +213,7 @@ func TestClockTimelineShortSpanUnfitted(t *testing.T) {
 	if tl.DriftFitted || tl.Scale != 1 {
 		t.Fatalf("DriftFitted=%v Scale=%v, want unfitted with Scale 1 (span %d ns)", tl.DriftFitted, tl.Scale, tl.SpanNs)
 	}
-	if cal := tl.At(clk.host(500_000_000)); cal.Scale != 1 || cal.DriftBoundPPM != iket.DefaultMaxDriftPpm {
+	if cal := tl.At(clk.Mono(500_000_000)); cal.Scale != 1 || cal.DriftBoundPPM != iket.DefaultMaxDriftPpm {
 		t.Fatalf("At Scale=%v DriftBoundPPM=%v, want 1 and %v", cal.Scale, cal.DriftBoundPPM, iket.DefaultMaxDriftPpm)
 	}
 }
@@ -252,10 +228,9 @@ func absDiff(a, b uint64) uint64 {
 // gb10Clock is the slew measured on the GB10: a -60 ppm frequency
 // correction plus about -30 ppm of offset slew decaying over 256 s.
 func gb10Clock(raw bool) slewClock {
-	return slewClock{
-		hostBase: 2_471_185_000_000_000, devBase: 1_762_000_000_000_000,
-		ppm: -60, decayPPM: -30, tauNs: 256e9, devPPM: 0.03, raw: raw,
-	}
+	c := gb10Bases(-60)
+	c.DecayPPM, c.DecayTauNs, c.DevicePPM = -30, 256e9, 0.03
+	return slewClock{Clock: c, raw: raw}
 }
 
 // runSession runs decode steps every 0.5 s for 62 s, recalibrating whenever
@@ -271,12 +246,12 @@ func runSessionLags(t *testing.T, clk slewClock, cs *iket.ClockSession, launchLe
 	t.Helper()
 	var us []uint64
 	for end := int64(1_000_000); end <= 62_000_000_000; end += 500_000_000 {
-		if cs.Due(clk.host(end - 1_000_000)) {
+		if cs.Due(clk.Mono(end - 1_000_000)) {
 			if err := cs.Add(clk.calibrate(t, end-1_000_000)); err != nil {
 				t.Fatalf("Add: %v", err)
 			}
 		}
-		cal, _ := cs.At(clk.host(end))
+		cal, _ := cs.At(clk.Mono(end))
 		st := clk.step(cal, end, launchLead, syncLag)
 		if err := st.Validate(); err != nil {
 			t.Fatalf("step at %.1f s: Validate: %v", float64(end)/1e9, err)
@@ -315,7 +290,7 @@ func TestClockSessionRecalibrates(t *testing.T) {
 // 100 ppm budget alone would accept 2.5 s from an anchor, is refused.
 func TestClockSessionRawSlewBound(t *testing.T) {
 	discrete := gb10Clock(true)
-	discrete.devPPM = 20 // a discrete GPU's own oscillator
+	discrete.DevicePPM = 20 // a discrete GPU's own oscillator
 	for _, tt := range []struct {
 		name string
 		clk  slewClock
@@ -342,7 +317,7 @@ func TestClockSessionRawSlewBound(t *testing.T) {
 			}
 			t.Logf("base %d ns, max %d ns over the last 31 s, max %d ns overall", base, slices.Max(late), slices.Max(us))
 
-			cal, _ := cs.At(clk.host(52_500_000_000))
+			cal, _ := cs.At(clk.Mono(52_500_000_000))
 			err := clk.step(cal, 52_500_000_000, 20_000, -40_000).Validate()
 			if !errors.Is(err, iket.ErrCausalStitchViolation) || !strings.Contains(err.Error(), "exceeds host step end") {
 				t.Fatalf("40 us violation: Validate = %v, want ErrCausalStitchViolation exceeding host step end", err)
@@ -367,11 +342,11 @@ func TestClockSessionRawFitError(t *testing.T) {
 // measured at the step and widens the bound to cover it.
 func TestClockSessionRawNTPJump(t *testing.T) {
 	clk := gb10Clock(true)
-	clk.jumpAt, clk.jumpPPM = 61_000_000_000, 70
+	clk.Clock = clk.WithStep(61_000_000_000, 70)
 	cs := iket.NewClockSession(iket.CalibrationConfig{})
 	runSession(t, clk, cs) // last calibration at 60 s
 	for _, end := range []int64{64_500_000_000, 64_900_000_000} {
-		cal, _ := cs.At(clk.host(end))
+		cal, _ := cs.At(clk.Mono(end))
 		if err := clk.step(cal, end, 20_000, 10_000).Validate(); err != nil {
 			t.Fatalf("step at %.1f s after the jump: Validate: %v", float64(end)/1e9, err)
 		}
@@ -460,13 +435,13 @@ func BenchmarkClockSessionAdd(b *testing.B) {
 // alone the same steps fail.
 func TestHostClockSlew150ppm(t *testing.T) {
 	clk := gb10Clock(true)
-	clk.ppm, clk.decayPPM = -150, 0
+	clk.SlewPPM, clk.DecayPPM = -150, 0
 	cs := iket.NewClockSession(iket.CalibrationConfig{})
 	us := runSession(t, clk, cs)
 	if m := slices.Max(us[len(us)/2:]); m > 12_000 {
 		t.Fatalf("max uncertainty over the last 31 s %d ns, want <= 12000 ns", m)
 	}
-	cal, _ := cs.At(clk.host(52_500_000_000))
+	cal, _ := cs.At(clk.Mono(52_500_000_000))
 	err := clk.step(cal, 52_500_000_000, 20_000, -40_000).Validate()
 	if !errors.Is(err, iket.ErrCausalStitchViolation) {
 		t.Fatalf("40 us violation: Validate = %v, want ErrCausalStitchViolation", err)
