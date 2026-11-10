@@ -56,6 +56,9 @@ func loadServeKernels(dev *cuda.Device, disableIKET bool, noSub ...bool) (*cuda.
 	if len(noSub) > 0 && noSub[0] {
 		skip = "kernel-level trace needs substages compiled out"
 	}
+	if servePhysicalLinesEnabled() {
+		skip = "LLAMA_INFER_SERVE_PHYSICAL_LINES needs serve.cu compiled without #line"
+	}
 	mod, _, err := loadKernels(dev, what, serveImage(disableIKET), skip, func() (*nvrtcx.CompiledModule, error) {
 		cm, err := compileServeKernels(dev, disableIKET, noSub...)
 		if err != nil {

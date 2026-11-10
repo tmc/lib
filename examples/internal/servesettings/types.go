@@ -261,6 +261,7 @@ type Compiler struct {
 	CUDAGraph           bool   `json:"cuda_graph"`
 	CUDALayer           bool   `json:"cuda_layer"`
 	ModelIRCheck        bool   `json:"modelir_check"`
+	ServePhysicalLines  bool   `json:"serve_physical_lines"`
 	IKETRingSlots       int    `json:"iket_ring_slots"`
 	CUBLASLtAutotune    bool   `json:"cublaslt_autotune"`
 	// PDL launches the serve kernels with programmatic dependent launch

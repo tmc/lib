@@ -15,7 +15,7 @@ import (
 // launch and loads it. The precompiled images do not carry the define, so
 // it always compiles.
 func loadServePDLKernels(dev *cuda.Device) (*cuda.Module, error) {
-	compiled, err := nvrtcx.Compile(serveKernelsCUDA, servePDLKernelOptions(nvrtcx.WithDeviceArch(dev))...)
+	compiled, err := nvrtcx.Compile(serveCompileSource(), servePDLKernelOptions(nvrtcx.WithDeviceArch(dev))...)
 	if err != nil {
 		return nil, fmt.Errorf("compile kernels with pdl: %w", err)
 	}

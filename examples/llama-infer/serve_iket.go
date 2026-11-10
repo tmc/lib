@@ -283,7 +283,7 @@ func defaultServeIKETDeepConfig() iket.Config {
 }
 
 func compileServeKernels(dev *cuda.Device, disableIKET bool, noSub ...bool) (*nvrtcx.CompiledModule, error) {
-	return nvrtcx.Compile(serveKernelsCUDA, serveKernelOptions(nvrtcx.WithDeviceArch(dev), disableIKET, noSub...)...)
+	return nvrtcx.Compile(serveCompileSource(), serveKernelOptions(nvrtcx.WithDeviceArch(dev), disableIKET, noSub...)...)
 }
 
 // serveKernelOptions returns the NVRTC options for serve.cu, with arch
@@ -291,7 +291,7 @@ func compileServeKernels(dev *cuda.Device, disableIKET bool, noSub ...bool) (*nv
 // serve_iket_aot.go must use the same defines.
 func serveKernelOptions(arch nvrtcx.Option, disableIKET bool, noSub ...bool) []nvrtcx.Option {
 	opts := []nvrtcx.Option{
-		nvrtcx.WithName("llama_serve.cu"),
+		nvrtcx.WithName(serveSourceName),
 		arch,
 	}
 	if disableIKET {
