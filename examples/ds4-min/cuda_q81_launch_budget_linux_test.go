@@ -214,10 +214,38 @@ func TestCUDAPrefillQ81LaunchBudget(t *testing.T) {
 	if eliminated := 2 * cudaLayers; eliminated != 86 {
 		t.Errorf("the shared FFN is %d launches per token but the census pinned 86.00; re-measure before trusting this budget", eliminated)
 	}
-	wantPer := float64(len(cudaQ81BatchTensors)*cudaLayers) / float64(cudaPrefillGroupWidth)
-	if per := float64(len(cudaQ81BatchTensors)*cudaLayers) / float64(cudaPrefillQ81Chunk); per != wantPer {
-		t.Errorf("batched Q8_1 launches per prefill token %g, want %g", per, wantPer)
+	// A group is the configured chunk, not the maximum, so the rate is per
+	// configured width. The budget is pinned as literals: 5 batched weights
+	// over 43 layers is 215 launches per group, one per weight per layer,
+	// whatever the width. Deriving the want from the same constants as the
+	// rate would let both move together.
+	for _, tt := range []struct {
+		width    int
+		perGroup int
+	}{
+		{256, 215}, {2048, 215}, {4096, 215},
+	} {
+		if got := cudaQ81LaunchesPerGroup(tt.width); got != tt.perGroup {
+			t.Errorf("width %d: %d batched Q8_1 launches per group, want %d", tt.width, got, tt.perGroup)
+		}
+		want := float64(tt.perGroup) / float64(tt.width)
+		if per := float64(cudaQ81LaunchesPerGroup(tt.width)) / float64(tt.width); per != want {
+			t.Errorf("width %d: batched Q8_1 launches per prefill token %g, want %g", tt.width, per, want)
+		}
 	}
+	for width := 256; width <= cudaPrefillGroupWidth; width += 256 {
+		if got := cudaQ81LaunchesPerGroup(width); got != 215 {
+			t.Errorf("width %d: %d batched Q8_1 launches per group, want 215", width, got)
+		}
+	}
+}
+
+// cudaQ81LaunchesPerGroup is the number of batched Q8_1 launches one prefill
+// group of width tokens makes: each batched weight on each layer is split into
+// calls of at most cudaPrefillQ81Chunk rows.
+func cudaQ81LaunchesPerGroup(width int) int {
+	calls := (width + cudaPrefillQ81Chunk - 1) / cudaPrefillQ81Chunk
+	return len(cudaQ81BatchTensors) * cudaLayers * calls
 }
 
 // cudaQ81BatchWeights returns the weight expression of each direct

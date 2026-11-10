@@ -398,11 +398,13 @@ func cudaGEMMSetup(t *testing.T) *cudaGEMMFixture {
 		t.Fatal(err)
 	}
 	// Exactly one prefill group, so every draw captures and replays the same
-	// graphs and nothing varies with the group count.
-	if len(tokens) < cudaPrefillGroupWidth {
-		t.Fatalf("input contains %d tokens, want at least %d", len(tokens), cudaPrefillGroupWidth)
+	// graphs and nothing varies with the group count. The width is the one the
+	// retained draws were measured at, not the current default chunk.
+	const width = 2048
+	if len(tokens) < width {
+		t.Fatalf("input contains %d tokens, want at least %d", len(tokens), width)
 	}
-	tokens = tokens[:cudaPrefillGroupWidth]
+	tokens = tokens[:width]
 
 	r, err := newCUDARuntime(model, 4096)
 	if err != nil {
@@ -428,13 +430,16 @@ func cudaGEMMSetup(t *testing.T) *cudaGEMMFixture {
 			t.Error(err)
 		}
 	})
+	if err := r.SetPrefillChunk(width); err != nil {
+		t.Fatal(err)
+	}
 	// Setting an environment variable is not the same as the runtime reading it.
 	// The configuration is read back off the runtime and the run refuses to
 	// produce draws under one it did not ask for -- a rate is only interpretable
 	// against the cell it was measured in.
 	t.Logf("configuration: moeD2R=%v denseD2R=%v attnHMMA=%v attnQKVD2R=%v denseArtifactLayers=%d moeArtifactLayers=%d groupWidth=%d rounds=%d drawsPerArm=%d",
 		r.d2rEnabled(), r.denseD2REnabled(), r.attentionHMMAEnabled(), r.attnQKVD2REnabled(),
-		cudaDenseArtifactLayers(), cudaMoEArtifactLayers(), cudaPrefillGroupWidth, rounds, 2*rounds)
+		cudaDenseArtifactLayers(), cudaMoEArtifactLayers(), r.prefillWidth(), rounds, 2*rounds)
 	if !r.d2rEnabled() || !r.denseD2REnabled() || !r.attentionHMMAEnabled() {
 		t.Fatalf("kernel flags did not take: moeD2R=%v denseD2R=%v attnHMMA=%v, want all true",
 			r.d2rEnabled(), r.denseD2REnabled(), r.attentionHMMAEnabled())

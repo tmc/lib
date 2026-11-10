@@ -186,7 +186,8 @@ func TestParseConfigErrors(t *testing.T) {
 		{"tokens", []string{"-model", "m", "-tokens", "0"}, "tokens must be positive"},
 		{"prefill chunk too small", []string{"-model", "m", "-prefill-chunk", "128"}, "prefill-chunk must be a multiple"},
 		{"prefill chunk misaligned", []string{"-model", "m", "-prefill-chunk", "300"}, "prefill-chunk must be a multiple"},
-		{"prefill chunk too large", []string{"-model", "m", "-prefill-chunk", "4096"}, "prefill-chunk must be a multiple"},
+		{"prefill chunk too large", []string{"-model", "m", "-prefill-chunk", "4352"}, "prefill-chunk must be a multiple"},
+		{"prefill chunk pro width", []string{"-model", "m", "-prefill-chunk", "8192"}, "prefill-chunk must be a multiple"},
 		{"ballast zero", []string{"-model", "m", "-ballast-gib", "0"}, "ballast-gib must be positive"},
 		{"ballast negative", []string{"-model", "m", "-ballast-gib", "-1"}, "ballast-gib must be positive"},
 		{"profiler phase", []string{"-model", "m", "-cuda-profiler-phase", "bogus"}, "cuda-profiler-phase: want prefill or generation"},
@@ -239,9 +240,11 @@ func TestParsePrefillChunk(t *testing.T) {
 		args []string
 		want int
 	}{
-		{name: "default", args: []string{"-model", "m"}, want: 2048},
+		{name: "default", args: []string{"-model", "m"}, want: 4096},
 		{name: "small", args: []string{"-model", "m", "-prefill-chunk", "256"}, want: 256},
 		{name: "middle", args: []string{"-model", "m", "-prefill-chunk", "1024"}, want: 1024},
+		{name: "previous default", args: []string{"-model", "m", "-prefill-chunk", "2048"}, want: 2048},
+		{name: "maximum", args: []string{"-model", "m", "-prefill-chunk", "4096"}, want: 4096},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg, err := parseConfig(tt.args, strings.NewReader(""), new(bytes.Buffer))

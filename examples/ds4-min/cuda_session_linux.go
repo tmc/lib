@@ -190,19 +190,17 @@ type cudaBatchResources struct {
 	graphs     [cudaLayers]cudaLayerGraphs
 }
 
-// cudaPrefillGroupWidth is the number of tokens prefill holds resident at
-// once. Batched projection kernels tile these rows internally, so the group
-// width sets how often per-layer weights are re-read and repacked, not how the
-// reductions inside a kernel associate: every width from 256 to 2048 produces
-// the same logits, bit for bit. 2048 is the reference implementation's own
-// single-chunk prefill width for a 2048-token prompt (ds4.c:14299), and it
-// leaves 43 layer repacks where 256 left 344. Measured on GB10 against a fixed
-// 2048-token prompt, one lock, canonical digest on every arm: 256 -> 90.9
-// tok/s, 512 -> 109.2, 1024 -> 122.0, 2048 -> 122.7. The gain saturates by
-// 1024; 2048 is kept because it costs nothing measured and matches the
-// reference shape. A trailing group shorter than this runs without graph
-// capture, which prefill's duty cycle makes a small price.
-const cudaPrefillGroupWidth = 2048
+// cudaPrefillGroupWidth is the largest prefill chunk, maxPrefillChunk. The
+// batch resources are sized to the configured chunk, not to this maximum.
+// Batched projection kernels tile these rows internally, so the width sets how
+// often per-layer weights are re-read and repacked, not how the reductions
+// inside a kernel associate: every width from 256 to 2048 produces the same
+// logits, bit for bit; 4096 is unmeasured. Measured on GB10
+// against a fixed 2048-token prompt, one lock, canonical digest on every arm:
+// 256 -> 90.9 tok/s, 512 -> 109.2, 1024 -> 122.0, 2048 -> 122.7. A group
+// shorter than the chunk runs without graph capture, which prefill's duty
+// cycle makes a small price.
+const cudaPrefillGroupWidth = maxPrefillChunk
 
 // Attention kernels store rotated queries and keys before the head outputs.
 const (
@@ -304,7 +302,7 @@ func newCUDARuntimeWithOperations(path string, limit int, options cudaRuntimeOpt
 	r := &cudaRuntime{
 		cleanupOps:    ops.cleanup,
 		ctx:           limit,
-		prefillChunk:  cudaPrefillGroupWidth,
+		prefillChunk:  defaultPrefillChunk,
 		disableGraphs: os.Getenv("DS4_DISABLE_CUDA_GRAPH") == "1",
 		ballastGib:    options.ballastGib,
 		ballastSet:    options.ballastSet,
@@ -704,12 +702,27 @@ func (r *cudaRuntime) Eval(token, position int) error {
 	return r.evalPosition(token, position, true, indexerRouteDecode)
 }
 
+// SetPrefillChunk sets the most tokens one prefill batch evaluates. The batch
+// resources are sized to it when the first batch runs, so it cannot change
+// after that.
 func (r *cudaRuntime) SetPrefillChunk(chunk int) error {
 	if chunk < 256 || chunk > cudaPrefillGroupWidth || chunk%256 != 0 {
 		return fmt.Errorf("cuda runtime: prefill chunk %d is not a multiple of 256 in [256,%d]", chunk, cudaPrefillGroupWidth)
 	}
+	if r.batch != nil && chunk != r.prefillWidth() {
+		return fmt.Errorf("cuda runtime: prefill chunk %d: batch resources already hold %d tokens", chunk, r.prefillWidth())
+	}
 	r.prefillChunk = chunk
 	return nil
+}
+
+// prefillWidth is the chunk EvalBatch splits a prompt into, and the number of
+// token rows the batch resources hold.
+func (r *cudaRuntime) prefillWidth() int {
+	if r.prefillChunk == 0 {
+		return defaultPrefillChunk
+	}
+	return r.prefillChunk
 }
 
 func (r *cudaRuntime) EvalBatch(tokens []int, position int) error {
@@ -746,10 +759,7 @@ func (r *cudaRuntime) EvalBatch(tokens []int, position int) error {
 		}
 		return nil
 	}
-	width := r.prefillChunk
-	if width == 0 {
-		width = cudaPrefillGroupWidth
-	}
+	width := r.prefillWidth()
 	i := 0
 	// Keep cache updates token ordered while batching the dense front end of
 	// each chunk. Only the final chunk needs the vocabulary projection.
@@ -917,9 +927,12 @@ func (r *cudaRuntime) evalBatchReadout(tokens []int, position int, logits bool, 
 		}
 	}()
 	if err := r.ensureBatch(func() (*cudaBatchResources, error) {
-		return newCUDABatchResources(r, cudaPrefillGroupWidth)
+		return newCUDABatchResources(r, r.prefillWidth())
 	}); err != nil {
 		return err
+	}
+	if len(tokens) > len(r.batch.rows)+1 {
+		return fmt.Errorf("cuda runtime: dense batch of %d exceeds the %d-token batch resources", len(tokens), len(r.batch.rows)+1)
 	}
 	rows := make([]*cudaTokenState, len(tokens))
 	hc := make([]*cudaHC, len(tokens))
@@ -1256,7 +1269,7 @@ func (r *cudaRuntime) ensureBatch(allocate func() (*cudaBatchResources, error)) 
 		}
 		return err
 	}
-	if b == nil || len(b.rows) < cudaPrefillGroupWidth-1 || len(b.hc) < cudaPrefillGroupWidth-1 {
+	if width := r.prefillWidth(); b == nil || len(b.rows) < width-1 || len(b.hc) < width-1 {
 		err = errors.New("cuda runtime: incomplete batch allocation")
 		if b != nil {
 			err = finishBackendCleanup(err, b)
@@ -1340,7 +1353,7 @@ func (r *cudaRuntime) evalLayerBatch(base []*cudaTokenState, hc []*cudaHC, index
 		}
 	}
 	n := len(rows)
-	useGraph := !r.disableGraphs && r.phaseMark == nil && len(tokens) == cudaPrefillGroupWidth
+	useGraph := !r.disableGraphs && r.phaseMark == nil && len(tokens) == r.prefillWidth()
 	// Layers 0 and 1 bind no compressor, so their attention is the raw window
 	// alone -- which is what the tokentile path computes once the compressed
 	// record count is zero. Taking it here replaces two launches per token per

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"testing"
 	"time"
@@ -88,26 +89,29 @@ func (p *cudaPhaseProfile) finish() (map[string]int64, map[string]int, []cudaPha
 	return durations, counts, intervals, nil
 }
 
-func validateCUDAPhaseCounts(tokens int, counts map[string]int) error {
-	if tokens < cudaPrefillGroupWidth || tokens%cudaPrefillGroupWidth != 0 {
-		return fmt.Errorf("cuda phase profile: token count %d is not a positive multiple of batch width %d", tokens, cudaPrefillGroupWidth)
+// validateCUDAPhaseCounts checks the phase counts of a prefill of tokens split
+// into groups of width, the runtime's configured chunk (prefillWidth). The
+// maximum, cudaPrefillGroupWidth, is not the width a runtime batches at.
+func validateCUDAPhaseCounts(width, tokens int, counts map[string]int) error {
+	if tokens < width || tokens%width != 0 {
+		return fmt.Errorf("cuda phase profile: token count %d is not a positive multiple of batch width %d", tokens, width)
 	}
 	// attention-output and expert-ffn are group phases, like dense-front: the
 	// projections they measure are one batched launch per weight for the whole
 	// group, so marking them per token would leave seven empty intervals and
 	// charge one token with the group's work.
 	want := map[string]int{
-		"dense-front":       (tokens / cudaPrefillGroupWidth) * cudaLayers,
+		"dense-front":       (tokens / width) * cudaLayers,
 		"compression-raw":   tokens * 2,
 		"compression":       tokens * (cudaLayers - 2),
 		"attention":         tokens * cudaLayers,
-		"attention-output":  (tokens / cudaPrefillGroupWidth) * cudaLayers,
+		"attention-output":  (tokens / width) * cudaLayers,
 		"ffn-pre":           tokens * cudaLayers,
 		"shared-ffn":        tokens * cudaLayers,
-		"expert-ffn":        (tokens / cudaPrefillGroupWidth) * cudaLayers,
+		"expert-ffn":        (tokens / width) * cudaLayers,
 		"ffn-post":          tokens * cudaLayers,
 		"qkv-normalization": tokens * cudaLayers,
-		"group-tail":        tokens / cudaPrefillGroupWidth,
+		"group-tail":        tokens / width,
 	}
 	if len(counts) != len(want) {
 		return fmt.Errorf("cuda phase profile: got %d phase names, want %d", len(counts), len(want))
@@ -132,15 +136,15 @@ func validateCUDAPhaseTokens(tokens []int) error {
 	return nil
 }
 
-func expectedCUDAPhaseCoordinates(tokens int) []cudaPhaseInterval {
-	if tokens < cudaPrefillGroupWidth || tokens%cudaPrefillGroupWidth != 0 {
+func expectedCUDAPhaseCoordinates(width, tokens int) []cudaPhaseInterval {
+	if tokens < width || tokens%width != 0 {
 		return nil
 	}
-	intervals := make([]cudaPhaseInterval, 0, (tokens/cudaPrefillGroupWidth)*(cudaLayers+1)+tokens*cudaLayers*8)
+	intervals := make([]cudaPhaseInterval, 0, (tokens/width)*(cudaLayers+1)+tokens*cudaLayers*8)
 	add := func(name string, position, layer int) {
 		intervals = append(intervals, cudaPhaseInterval{Name: name, Position: position, Layer: layer})
 	}
-	for base := 0; base < tokens; base += cudaPrefillGroupWidth {
+	for base := 0; base < tokens; base += width {
 		for layer := range cudaLayers {
 			add("dense-front", base, layer)
 			// The batched front end runs each layer in token-ordered passes
@@ -148,7 +152,7 @@ func expectedCUDAPhaseCoordinates(tokens int) []cudaPhaseInterval {
 			// compressor caches order, then the attention output, then the
 			// router and the shared FFN's activation, then the shared
 			// projections, then the routed experts.
-			for position := base; position < base+cudaPrefillGroupWidth; position++ {
+			for position := base; position < base+width; position++ {
 				add("qkv-normalization", position, layer)
 				if layer < 2 {
 					add("compression-raw", position, layer)
@@ -158,16 +162,16 @@ func expectedCUDAPhaseCoordinates(tokens int) []cudaPhaseInterval {
 				add("attention", position, layer)
 			}
 			add("attention-output", base, layer)
-			for position := base; position < base+cudaPrefillGroupWidth; position++ {
+			for position := base; position < base+width; position++ {
 				add("ffn-pre", position, layer)
 				add("shared-ffn", position, layer)
 			}
 			add("expert-ffn", base, layer)
-			for position := base; position < base+cudaPrefillGroupWidth; position++ {
+			for position := base; position < base+width; position++ {
 				add("ffn-post", position, layer)
 			}
 		}
-		add("group-tail", base+cudaPrefillGroupWidth-1, -1)
+		add("group-tail", base+width-1, -1)
 	}
 	return intervals
 }
@@ -196,8 +200,8 @@ func validateCUDAPhaseDurations(durations map[string]int64, counts map[string]in
 	return nil
 }
 
-func validateCUDAPhaseIntervals(tokens int, intervals []cudaPhaseInterval, durations map[string]int64, counts map[string]int) error {
-	want := expectedCUDAPhaseCoordinates(tokens)
+func validateCUDAPhaseIntervals(width, tokens int, intervals []cudaPhaseInterval, durations map[string]int64, counts map[string]int) error {
+	want := expectedCUDAPhaseCoordinates(width, tokens)
 	if len(intervals) != len(want) {
 		return fmt.Errorf("cuda phase profile: got %d intervals, want %d", len(intervals), len(want))
 	}
@@ -213,7 +217,7 @@ func validateCUDAPhaseIntervals(tokens int, intervals []cudaPhaseInterval, durat
 		gotDurations[interval.Name] += interval.ElapsedNS
 		gotCounts[interval.Name]++
 	}
-	if err := validateCUDAPhaseCounts(tokens, gotCounts); err != nil {
+	if err := validateCUDAPhaseCounts(width, tokens, gotCounts); err != nil {
 		return err
 	}
 	if len(gotDurations) != len(durations) {
@@ -295,13 +299,14 @@ func TestCUDAPhaseProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime.phaseMark = nil
-	if err := validateCUDAPhaseCounts(profileTokens, counts); err != nil {
+	width := runtime.prefillWidth()
+	if err := validateCUDAPhaseCounts(width, profileTokens, counts); err != nil {
 		t.Fatal(err)
 	}
 	if err := validateCUDAPhaseDurations(durations, counts); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateCUDAPhaseIntervals(profileTokens, intervals, durations, counts); err != nil {
+	if err := validateCUDAPhaseIntervals(width, profileTokens, intervals, durations, counts); err != nil {
 		t.Fatal(err)
 	}
 	if err := exactFloat32Bits(runtime.Logits(), reference); err != nil {
@@ -342,64 +347,91 @@ func TestCUDAPhaseProfile(t *testing.T) {
 	}
 }
 
-func TestValidateCUDAPhaseCounts(t *testing.T) {
-	// Two groups, whatever the group width is. A literal token count silently
-	// stops exercising the validator the moment cudaPrefillGroupWidth passes
-	// it: 64 is not a multiple of any width above 64, so the validator would
-	// reject the fixture rather than check the counts. Two groups also keeps
-	// the stale-count mutation below discriminating, since it turns on the
-	// group count differing from one.
-	const tokens = 2 * cudaPrefillGroupWidth
+// cudaPhaseCountsAt is the phase census of a prefill of tokens in groups of
+// width, written out independently of validateCUDAPhaseCounts.
+func cudaPhaseCountsAt(width, tokens int) map[string]int {
+	groups := tokens / width
 	want := map[string]int{
-		"dense-front":     (tokens / cudaPrefillGroupWidth) * cudaLayers,
+		"dense-front":     groups * cudaLayers,
 		"compression-raw": tokens * 2,
 		"compression":     tokens * (cudaLayers - 2),
+		"group-tail":      groups,
 	}
 	for _, name := range []string{"qkv-normalization", "attention", "ffn-pre", "shared-ffn", "ffn-post"} {
 		want[name] = tokens * cudaLayers
 	}
 	for _, name := range []string{"attention-output", "expert-ffn"} {
-		want[name] = (tokens / cudaPrefillGroupWidth) * cudaLayers
+		want[name] = groups * cudaLayers
 	}
-	want["group-tail"] = tokens / cudaPrefillGroupWidth
-	if err := validateCUDAPhaseCounts(tokens, want); err != nil {
-		t.Fatal(err)
-	}
-	stale := make(map[string]int, len(want))
-	for key, value := range want {
-		stale[key] = value
-	}
-	stale["dense-front"] = cudaLayers
-	stale["group-tail"] = 1
-	if err := validateCUDAPhaseCounts(tokens, stale); err == nil {
-		t.Fatal("one-group phase counts passed at two groups")
-	}
-	for name := range want {
-		bad := make(map[string]int, len(want))
-		for key, value := range want {
-			bad[key] = value
+	return want
+}
+
+func TestValidateCUDAPhaseCounts(t *testing.T) {
+	// Two groups at each configured width. A literal token count silently
+	// stops exercising the validator once the width passes it: 64 is not a
+	// multiple of any width above 64, so the validator would reject the
+	// fixture rather than check the counts. Two groups also keeps the
+	// stale-count mutation below discriminating, since it turns on the group
+	// count differing from one.
+	for _, width := range []int{256, 2048, 4096} {
+		tokens := 2 * width
+		want := cudaPhaseCountsAt(width, tokens)
+		if want["group-tail"] != 2 || want["dense-front"] != 2*cudaLayers {
+			t.Fatalf("width %d: fixture has %d groups, want 2", width, want["group-tail"])
 		}
-		delete(bad, name)
-		if err := validateCUDAPhaseCounts(tokens, bad); err == nil {
-			t.Fatalf("missing %s passed", name)
+		if err := validateCUDAPhaseCounts(width, tokens, want); err != nil {
+			t.Fatalf("width %d: %v", width, err)
+		}
+		stale := maps.Clone(want)
+		stale["dense-front"] = cudaLayers
+		stale["group-tail"] = 1
+		if err := validateCUDAPhaseCounts(width, tokens, stale); err == nil {
+			t.Fatalf("width %d: one-group phase counts passed at two groups", width)
+		}
+		for name := range want {
+			bad := maps.Clone(want)
+			delete(bad, name)
+			if err := validateCUDAPhaseCounts(width, tokens, bad); err == nil {
+				t.Fatalf("width %d: missing %s passed", width, name)
+			}
+		}
+		badCount := maps.Clone(want)
+		badCount["attention"]--
+		if err := validateCUDAPhaseCounts(width, tokens, badCount); err == nil {
+			t.Fatalf("width %d: wrong attention count passed", width)
+		}
+		replaced := maps.Clone(want)
+		delete(replaced, "attention")
+		replaced["fabricated"] = tokens * cudaLayers
+		if err := validateCUDAPhaseCounts(width, tokens, replaced); err == nil {
+			t.Fatalf("width %d: replacement phase name passed", width)
 		}
 	}
-	badCount := make(map[string]int, len(want))
-	for key, value := range want {
-		badCount[key] = value
+}
+
+func TestValidateCUDAPhaseCountsConfiguredWidth(t *testing.T) {
+	// A runtime configured below the maximum batches at its own width. Its
+	// counts must pass at that width and fail at the maximum, so a validator
+	// that read cudaPrefillGroupWidth instead of the configured width fails.
+	const width = 2048
+	if cudaPrefillGroupWidth == width {
+		t.Fatalf("maximum width %d equals the configured width; the case cannot discriminate", width)
 	}
-	badCount["attention"]--
-	if err := validateCUDAPhaseCounts(tokens, badCount); err == nil {
-		t.Fatal("wrong attention count passed")
+	for _, tokens := range []int{width, 2 * width} {
+		got := cudaPhaseCountsAt(width, tokens)
+		if err := validateCUDAPhaseCounts(width, tokens, got); err != nil {
+			t.Fatalf("%d tokens at width %d: %v", tokens, width, err)
+		}
+		if err := validateCUDAPhaseCounts(cudaPrefillGroupWidth, tokens, got); err == nil {
+			t.Fatalf("%d tokens at width %d passed at the maximum width %d", tokens, width, cudaPrefillGroupWidth)
+		}
 	}
-	replaced := make(map[string]int, len(want))
-	for key, value := range want {
-		replaced[key] = value
-	}
-	delete(replaced, "attention")
-	replaced["fabricated"] = tokens * cudaLayers
-	if err := validateCUDAPhaseCounts(tokens, replaced); err == nil {
-		t.Fatal("replacement phase name passed")
+	// The base's 64-token profile is rejected at every accepted width, as
+	// before; this is not a configured-width effect.
+	for _, width := range []int{256, 2048, cudaPrefillGroupWidth} {
+		if err := validateCUDAPhaseCounts(width, 64, cudaPhaseCountsAt(width, 64)); err == nil {
+			t.Fatalf("64-token profile passed at width %d", width)
+		}
 	}
 }
 
@@ -449,39 +481,56 @@ func TestValidateCUDAPhaseDurations(t *testing.T) {
 }
 
 func TestValidateCUDAPhaseIntervals(t *testing.T) {
-	// Two groups, whatever the group width is. A literal token count silently
-	// stops exercising the validator the moment cudaPrefillGroupWidth passes
-	// it: 64 is not a multiple of any width above 64, so the validator would
-	// reject the fixture rather than check the counts. Two groups also keeps
-	// the stale-count mutation below discriminating, since it turns on the
-	// group count differing from one.
-	const tokens = 2 * cudaPrefillGroupWidth
-	intervals := expectedCUDAPhaseCoordinates(tokens)
-	for i := range intervals {
-		intervals[i].ElapsedNS = 1
+	// Two groups at each width. A literal token count silently stops
+	// exercising the validator once the width passes it: 64 is not a multiple
+	// of any width above 64, so the validator would reject the fixture rather
+	// than check the counts.
+	for _, width := range []int{256, 2048} {
+		testValidateCUDAPhaseIntervals(t, width)
 	}
+	// A configured-width profile does not validate at the maximum.
+	const width, tokens = 2048, 2 * 2048
+	intervals := expectedCUDAPhaseCoordinates(width, tokens)
+	durations, counts := cudaPhaseIntervalTotals(intervals)
+	if err := validateCUDAPhaseIntervals(cudaPrefillGroupWidth, tokens, intervals, durations, counts); err == nil {
+		t.Fatalf("width %d intervals passed at the maximum width %d", width, cudaPrefillGroupWidth)
+	}
+}
+
+func cudaPhaseIntervalTotals(intervals []cudaPhaseInterval) (map[string]int64, map[string]int) {
 	durations := make(map[string]int64)
 	counts := make(map[string]int)
 	for _, interval := range intervals {
 		durations[interval.Name] += interval.ElapsedNS
 		counts[interval.Name]++
 	}
-	if err := validateCUDAPhaseIntervals(tokens, intervals, durations, counts); err != nil {
+	return durations, counts
+}
+
+func testValidateCUDAPhaseIntervals(t *testing.T, width int) {
+	t.Helper()
+	tokens := 2 * width
+	intervals := expectedCUDAPhaseCoordinates(width, tokens)
+	for i := range intervals {
+		intervals[i].ElapsedNS = 1
+	}
+	durations, counts := cudaPhaseIntervalTotals(intervals)
+	if err := validateCUDAPhaseIntervals(width, tokens, intervals, durations, counts); err != nil {
 		t.Fatal(err)
 	}
 	bad := append([]cudaPhaseInterval(nil), intervals...)
 	bad[0].Position = 1
-	if err := validateCUDAPhaseIntervals(tokens, bad, durations, counts); err == nil {
+	if err := validateCUDAPhaseIntervals(width, tokens, bad, durations, counts); err == nil {
 		t.Fatal("invalid dense-front position passed")
 	}
 	bad = append([]cudaPhaseInterval(nil), intervals...)
 	bad[len(bad)-1].ElapsedNS++
-	if err := validateCUDAPhaseIntervals(tokens, bad, durations, counts); err == nil {
+	if err := validateCUDAPhaseIntervals(width, tokens, bad, durations, counts); err == nil {
 		t.Fatal("inconsistent interval duration passed")
 	}
 	bad = append([]cudaPhaseInterval(nil), intervals...)
 	bad[1] = bad[2]
-	if err := validateCUDAPhaseIntervals(tokens, bad, durations, counts); err == nil {
+	if err := validateCUDAPhaseIntervals(width, tokens, bad, durations, counts); err == nil {
 		t.Fatal("duplicate coordinate passed")
 	}
 	bad = append([]cudaPhaseInterval(nil), intervals...)
@@ -491,7 +540,7 @@ func TestValidateCUDAPhaseIntervals(t *testing.T) {
 			break
 		}
 	}
-	if err := validateCUDAPhaseIntervals(tokens, bad, durations, counts); err == nil {
+	if err := validateCUDAPhaseIntervals(width, tokens, bad, durations, counts); err == nil {
 		t.Fatal("raw compression on compressed layer passed")
 	}
 }

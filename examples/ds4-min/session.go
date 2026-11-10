@@ -29,16 +29,33 @@ type persistentSessionBackend interface {
 	Load(io.Reader) error
 }
 
+// defaultPrefillChunk is the prefill batch used when -prefill-chunk is not set.
+// It is ds4's default for a DeepSeek-V4-Flash prompt on its one-shot path.
+const defaultPrefillChunk = maxPrefillChunk
+
+// previousPrefillChunk was the default before ds4's. A backend that cannot
+// batch accepted it as the default, and still accepts it.
+const previousPrefillChunk = 2048
+
+// maxPrefillChunk is ds4's prefill batch for a DeepSeek-V4-Flash prompt: a
+// prompt of at most this many tokens is one batch, and a longer one is split
+// into batches of this many (ds4_prefill_cap_for_prompt, ds4.c:13341-13360).
+// It is the largest chunk the CUDA backend accepts.
+const maxPrefillChunk = 4096
+
 type prefillChunkSetter interface {
 	SetPrefillChunk(int) error
 }
 
 func configurePrefillChunk(backend sessionBackend, chunk int) error {
-	if chunk == 2048 {
+	if chunk == defaultPrefillChunk {
 		return nil
 	}
 	setter, ok := backend.(prefillChunkSetter)
 	if !ok {
+		if chunk == previousPrefillChunk {
+			return nil
+		}
 		return fmt.Errorf("prefill-chunk: backend does not support batching: %w", dsv4.ErrUnimplemented)
 	}
 	if err := setter.SetPrefillChunk(chunk); err != nil {

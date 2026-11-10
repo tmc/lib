@@ -97,7 +97,7 @@ with explicit -backend cpu; GPU execution is not implemented for that family.
   -sync-prefix n
         evaluate the first n prompt tokens, then evaluate the full prompt
   -prefill-chunk int
-        maximum tokens evaluated by one prefill batch (default 2048)
+        maximum tokens evaluated by one prefill batch (default 4096)
   -ballast-gib float
         allocate and touch this many GiB of CUDA ballast before evaluation;
         useful for reproducing unified-memory pressure (default 0)
@@ -690,7 +690,7 @@ func parseConfig(args []string, stdin io.Reader, stderr io.Writer) (config, erro
 	fs.StringVar(&cfg.kvLoad, "kv-load", "", "load a backend session before prompt evaluation")
 	fs.StringVar(&cfg.kvLoadContract, "kv-load-contract", "", "qualified upstream model, token, payload and geometry receipt for kv-load")
 	fs.IntVar(&cfg.syncPrefix, "sync-prefix", 0, "evaluate this prompt prefix before evaluating the full prompt")
-	fs.IntVar(&cfg.prefillChunk, "prefill-chunk", 2048, "maximum tokens evaluated by one prefill batch")
+	fs.IntVar(&cfg.prefillChunk, "prefill-chunk", defaultPrefillChunk, "maximum tokens evaluated by one prefill batch")
 	fs.Float64Var(&cfg.ballastGib, "ballast-gib", 0, "allocate and touch this many GiB of CUDA ballast before evaluation")
 	fs.BoolVar(&cfg.warmWeights, "warm-weights", false, "fault the CUDA model mapping into memory before evaluation")
 	fs.StringVar(&cfg.expectPrefillLogits, "expect-prefill-logits", "", "expected prefill logits SHA-256")
@@ -749,8 +749,8 @@ func parseConfig(args []string, stdin io.Reader, stderr io.Writer) (config, erro
 	if cfg.tokens <= 0 {
 		return config{}, errors.New("tokens must be positive")
 	}
-	if cfg.prefillChunk < 256 || cfg.prefillChunk > 2048 || cfg.prefillChunk%256 != 0 {
-		return config{}, errors.New("prefill-chunk must be a multiple of 256 in [256,2048]")
+	if cfg.prefillChunk < 256 || cfg.prefillChunk > maxPrefillChunk || cfg.prefillChunk%256 != 0 {
+		return config{}, fmt.Errorf("prefill-chunk must be a multiple of 256 in [256,%d]", maxPrefillChunk)
 	}
 	if cfg.kvSave != "" && cfg.kvLoad != "" && cfg.kvSave == cfg.kvLoad {
 		return config{}, errors.New("kv-save and kv-load must name different files")

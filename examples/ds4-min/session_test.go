@@ -100,7 +100,35 @@ func TestConfigurePrefillChunkRequiresBackendSupport(t *testing.T) {
 		t.Fatalf("configure unsupported backend = %v, want ErrUnimplemented", err)
 	}
 	if err := configurePrefillChunk(backend, 2048); err != nil {
+		t.Fatalf("configure previous default chunk = %v", err)
+	}
+	if err := configurePrefillChunk(backend, 4096); err != nil {
 		t.Fatalf("configure default chunk = %v", err)
+	}
+}
+
+type chunkSessionBackend struct {
+	fakeSessionBackend
+	chunks []int
+}
+
+func (b *chunkSessionBackend) SetPrefillChunk(chunk int) error {
+	b.chunks = append(b.chunks, chunk)
+	return nil
+}
+
+func TestConfigurePrefillChunkSetsPreviousDefault(t *testing.T) {
+	// A backend that batches must be given the previous default, not have it
+	// accepted as a no-op the way a backend that cannot batch does.
+	backend := new(chunkSessionBackend)
+	if err := configurePrefillChunk(backend, 2048); err != nil {
+		t.Fatal(err)
+	}
+	if err := configurePrefillChunk(backend, defaultPrefillChunk); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(backend.chunks, []int{2048}) {
+		t.Fatalf("SetPrefillChunk calls = %v, want [2048]", backend.chunks)
 	}
 }
 

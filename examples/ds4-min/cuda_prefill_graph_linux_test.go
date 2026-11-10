@@ -61,6 +61,11 @@ func TestCUDAPrefillCUDAGraph(t *testing.T) {
 			t.Error(err)
 		}
 	}()
+	// Graphs are captured only for a full chunk, and this prompt is 2048
+	// tokens: pin the chunk to it, as the canonical digest was measured.
+	if err := r.SetPrefillChunk(2048); err != nil {
+		t.Fatal(err)
+	}
 
 	// The compressor pair runs through cuBLAS by default; the hand-written
 	// kernel is the rollback arm and the bit-exact one.
@@ -176,7 +181,7 @@ func TestCUDAPrefillCUDAGraph(t *testing.T) {
 
 	toksPerSec := float64(len(tokens)) / elapsed.Seconds()
 	t.Logf("Prefill CUDA graph: width=%d elapsed=%v throughput=%.2f tok/s digest=%s tokens=[%d, %d]%s",
-		cudaPrefillGroupWidth, elapsed, toksPerSec, digest, tok0, tok1, repeat)
+		r.prefillWidth(), elapsed, toksPerSec, digest, tok0, tok1, repeat)
 	if len(broken) > 0 {
 		t.Fatalf("prefill invariants broken:\n\t%s", strings.Join(broken, "\n\t"))
 	}
