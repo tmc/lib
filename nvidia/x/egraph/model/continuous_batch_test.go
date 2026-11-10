@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/egraph/specdecode"
@@ -189,5 +190,112 @@ func TestContinuousBatchHeterogeneousPackingAndBucketRouting(t *testing.T) {
 	}
 	if err := sched.Complete("req_spec"); err != nil {
 		t.Fatalf("Complete(req_spec): %v", err)
+	}
+}
+
+func TestContinuousBatchAdmitSharesOnlyMatchedPages(t *testing.T) {
+	tests := []struct {
+		name       string
+		first      []int
+		second     []int
+		wantShared int // pages of second shared with first
+		wantOffset int // prefill offset of second
+	}{
+		{
+			name:   "split inside first page",
+			first:  []int{1, 2, 3, 4, 5, 6, 7, 8},
+			second: []int{1, 2, 3, 9, 9, 9, 9, 9},
+		},
+		{
+			name:       "split inside second page",
+			first:      []int{1, 2, 3, 4, 5, 6, 7, 8},
+			second:     []int{1, 2, 3, 4, 5, 6, 9, 9},
+			wantShared: 1,
+			wantOffset: 4,
+		},
+		{
+			name:       "extend edge ending inside a page",
+			first:      []int{1, 2, 3, 4, 5},
+			second:     []int{1, 2, 3, 4, 5, 6, 7, 8, 9},
+			wantShared: 1,
+			wantOffset: 4,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tree, err := NewRadixKVTree(16, 4)
+			if err != nil {
+				t.Fatal(err)
+			}
+			table, err := specdecode.NewMultiBucketMegakernelTable(specdecode.MultiBucketTableConfig{Arch: "sm_121a"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sched, err := NewContinuousBatchScheduler(tree, table, 8)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := &InFlightSequence{ID: "a", Phase: PhaseChunkedPrefill, PromptTokens: tt.first}
+			b := &InFlightSequence{ID: "b", Phase: PhaseChunkedPrefill, PromptTokens: tt.second}
+			if err := sched.Admit(a); err != nil {
+				t.Fatal(err)
+			}
+			if err := sched.Admit(b); err != nil {
+				t.Fatal(err)
+			}
+			if b.PrefillOffset != tt.wantOffset {
+				t.Errorf("second prefill offset = %d, want %d", b.PrefillOffset, tt.wantOffset)
+			}
+			if want := (len(tt.second) + 3) / 4; len(b.PageIDs) != want {
+				t.Errorf("second has %d pages, want %d", len(b.PageIDs), want)
+			}
+			shared := 0
+			for i, p := range b.PageIDs {
+				if slices.Contains(a.PageIDs, p) {
+					if i >= tt.wantShared || a.PageIDs[i] != p {
+						t.Errorf("second page %d (id %d) shared with first beyond the matched prefix", i, p)
+					}
+					shared++
+				}
+			}
+			if shared != tt.wantShared {
+				t.Errorf("second shares %d pages with first, want %d", shared, tt.wantShared)
+			}
+		})
+	}
+}
+
+func TestRadixKVTreeUnsharedTailsAreEvictable(t *testing.T) {
+	tests := []struct {
+		name          string
+		first, second []int
+	}{
+		{"same short prompt", []int{1, 2, 3}, []int{1, 2, 3}},
+		{"same partial tail", []int{1, 2, 3, 4, 5}, []int{1, 2, 3, 4, 5}},
+		{"tails differ inside a page", []int{1, 2, 3, 4, 5, 6}, []int{1, 2, 3, 4, 5, 7}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tree, err := NewRadixKVTree(8, 4)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, a, err := tree.InsertPrefix(tt.first)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, b, err := tree.InsertPrefix(tt.second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tree.Release(a)
+			tree.Release(b)
+			if _, err := tree.EvictLRU(tree.UsedPages()); err != nil {
+				t.Fatalf("EvictLRU: %v", err)
+			}
+			if got := tree.UsedPages(); got != 0 {
+				t.Errorf("%d pages still used after releasing and evicting every sequence", got)
+			}
+		})
 	}
 }

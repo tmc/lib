@@ -30,7 +30,9 @@ const (
 )
 
 // RadixNode is a prefix-tree node in [RadixKVTree] mapping a token slice edge
-// to shared physical KV page IDs.
+// to shared physical KV page IDs. Every edge starts on a page boundary.
+// Children are keyed by their first page of tokens; a child whose first page
+// is incomplete is never shared and has a key no lookup produces.
 type RadixNode struct {
 	Tokens     []int
 	PageIDs    []int
@@ -38,7 +40,9 @@ type RadixNode struct {
 	RefCount   int
 	LastAccess uint64
 	Parent     *RadixNode
-	Children   map[int]*RadixNode
+	Children   map[string]*RadixNode
+
+	key string // key in Parent.Children
 }
 
 // RadixKVTree is a reference-counted prefix-hash radix tree that maps token
@@ -52,6 +56,7 @@ type RadixKVTree struct {
 	root       *RadixNode
 	clock      uint64
 	cacheHits  int
+	partials   uint64 // keys issued to partial-page edges
 }
 
 // NewRadixKVTree creates a [RadixKVTree] managing totalPages physical KV pages
@@ -72,7 +77,7 @@ func NewRadixKVTree(totalPages, pageSize int) (*RadixKVTree, error) {
 		totalPages: totalPages,
 		freePages:  free,
 		root: &RadixNode{
-			Children: make(map[int]*RadixNode),
+			Children: make(map[string]*RadixNode),
 		},
 	}, nil
 }
@@ -130,21 +135,17 @@ func (t *RadixKVTree) CacheHits() int {
 	return t.cacheHits
 }
 
-// MatchPrefix walks the radix tree for tokens, splitting an internal edge if a
-// partial match occurs at a page-aligned boundary, and returns the number of
-// matched prefix tokens, the shared physical KV page IDs, and the deepest
-// matched [RadixNode].
+// MatchPrefix walks the radix tree for the longest page-aligned prefix of
+// tokens, splitting an edge at a page boundary if the match ends inside it, and
+// returns the number of matched prefix tokens, the shared physical KV page IDs,
+// and the deepest matched [RadixNode].
 func (t *RadixKVTree) MatchPrefix(tokens []int) (matchedTokens int, pageIDs []int, node *RadixNode) {
 	if t == nil || len(tokens) == 0 {
 		return 0, nil, nil
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	aligned := (len(tokens) / t.pageSize) * t.pageSize
-	if aligned == 0 {
-		aligned = len(tokens)
-	}
-	return t.matchPrefixLocked(tokens[:aligned])
+	return t.matchPrefixLocked(tokens)
 }
 
 func (t *RadixKVTree) matchPrefixLocked(tokens []int) (int, []int, *RadixNode) {
@@ -158,15 +159,15 @@ func (t *RadixKVTree) matchPrefixLocked(tokens []int) (int, []int, *RadixNode) {
 		prefix  []int
 	)
 	rem := tokens
-	for len(rem) > 0 {
-		child, ok := cur.Children[rem[0]]
+	for len(rem) >= t.pageSize {
+		child, ok := cur.Children[pageKey(rem[:t.pageSize])]
 		if !ok {
 			break
 		}
+		// Only whole pages are shared: a page holding a token past the
+		// common prefix belongs to the other sequence.
 		common := commonPrefixLen(rem, child.Tokens)
-		if common > t.pageSize {
-			common = (common / t.pageSize) * t.pageSize
-		}
+		common -= common % t.pageSize
 		if common == 0 {
 			break
 		}
@@ -205,16 +206,36 @@ func (t *RadixKVTree) splitNodeLocked(parent, child *RadixNode, splitToks int) *
 		PrefixHash: PrefixHash(pathToks),
 		RefCount:   child.RefCount,
 		LastAccess: child.LastAccess,
-		Parent:     parent,
-		Children:   make(map[int]*RadixNode, 1),
+		Children:   make(map[string]*RadixNode, 1),
 	}
 
 	child.Tokens = slices.Clone(child.Tokens[splitToks:])
 	child.PageIDs = slices.Clone(child.PageIDs[splitPages:])
-	child.Parent = mid
-	mid.Children[child.Tokens[0]] = child
-	parent.Children[mid.Tokens[0]] = mid
+	t.linkLocked(parent, mid)
+	t.linkLocked(mid, child)
 	return mid
+}
+
+// linkLocked makes child a child of parent, keyed by its first page.
+func (t *RadixKVTree) linkLocked(parent, child *RadixNode) {
+	if len(child.Tokens) >= t.pageSize {
+		child.key = pageKey(child.Tokens[:t.pageSize])
+	} else {
+		t.partials++
+		child.key = fmt.Sprintf("partial %d", t.partials)
+	}
+	child.Parent = parent
+	parent.Children[child.key] = child
+}
+
+// pageKey returns the child key for an edge whose first page is page.
+func pageKey(page []int) string {
+	b := make([]byte, 0, 1+8*len(page))
+	b = append(b, 'p')
+	for _, tok := range page {
+		b = binary.LittleEndian.AppendUint64(b, uint64(tok))
+	}
+	return string(b)
 }
 
 // InsertPrefix matches the longest cached prefix of tokens in t, allocates
@@ -249,10 +270,9 @@ func (t *RadixKVTree) InsertPrefix(tokens []int) (pageIDs []int, cachedPages int
 			PageIDs:    allocPages,
 			PrefixHash: PrefixHash(tokens),
 			LastAccess: t.clock,
-			Parent:     cur,
-			Children:   make(map[int]*RadixNode),
+			Children:   make(map[string]*RadixNode),
 		}
-		cur.Children[rem[0]] = leaf
+		t.linkLocked(cur, leaf)
 		cur = leaf
 		allPages = append(allPages, allocPages...)
 	}
@@ -334,8 +354,8 @@ func (t *RadixKVTree) evictLRULocked(neededPages int) (int, error) {
 		}
 		freed += len(victim.PageIDs)
 		t.freePages = append(t.freePages, victim.PageIDs...)
-		if victim.Parent != nil && len(victim.Tokens) > 0 {
-			delete(victim.Parent.Children, victim.Tokens[0])
+		if victim.Parent != nil {
+			delete(victim.Parent.Children, victim.key)
 		}
 		victim.Parent = nil
 	}
