@@ -48,6 +48,8 @@ Opt-in `-spec-ngram=1..3` prepares the singleton verification graph widths up to
 | `trace.requests_dir` | `tracing.RequestsDir` | `-trace-requests-dir` | — | `string` | `"llama-traces"` | `path` | `live_next_request` | `none` | Request trace output directory |
 | `trace.requests_max_concurrent` | `tracing.RequestsMaxConcurrent` | `-trace-requests-max` | — | `int` | `1` | `1..64` | `live_next_request` | `none` | Max concurrent traced requests |
 | `trace.requests_max_steps_per_sec` | `tracing.RequestsMaxStepsPerSec` | `-trace-requests-steps-per-sec` | — | `int` | `20` | `1..1000` | `live_next_step` | `none` | Max traced steps per second |
+| `trace.request_phases_out` | `tracing.RequestPhasesOut` | `-trace-request-phases-out` | — | `string` | `""` | `path; empty off` | `restart_only` | `startup` | Phase-only request trace file: every request's request and phase spans, no kernel instrumentation |
+| `trace.request_phases_queue` | `tracing.RequestPhasesQueue` | `-trace-request-phases-queue` | — | `int` | `4096` | `1..1048576` | `restart_only` | `startup` | Finished requests buffered for the phase trace exporter; a full queue drops and counts |
 | `trace.iket_all_warps` | `tracing.IKETAllWarps` | `-iket-all-warps` | — | `bool` | `false` | `false\|true` | `live_next_step` | `requires_compiled_tracing` | Replaces `LLAMA_SERVE_IKET_ALL_WARPS` |
 | `trace.iket_options` | `tracing.IKETOptions` | `-iket-options` | — | `string` | `""` | `trace options` | `live_next_step` | `requires_compiled_tracing` | Replaces `LLAMA_SERVE_IKET_OPTIONS` |
 | `trace.iket_enabled` | `tracing.IKETEnabled` | `-serve-iket` | — | `bool` | `false` | `false\|true` | `live_next_step` | `requires_compiled_tracing` | Replaces `LLAMA_SERVE_IKET` |

@@ -473,6 +473,12 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 	trace.httpTiming(r.Method, r.URL.Path, requestStarted, tokenStart, tokenEnd)
 	defer trace.finish()
 	setTraceHeaders(w.Header(), trace, traceReason)
+	phase := s.phases.start(reqID, r.Method, r.URL.Path, requestStarted, r.Header, target.Local && s.continuous != nil)
+	phase.tokenized(tokenStart, tokenEnd, len(promptTokenIDs))
+	defer phase.finish()
+	if trace != nil {
+		trace.phase = phase
+	}
 
 	completions := r.URL.Path == "/v1/completions"
 	if req.Stream {
@@ -532,7 +538,8 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 		}
 		stop := newStopFilter(req.Stop)
 		tokenCount := 0
-		err := s.generateLocal(reqCtx, reqID, prompt, promptTokenIDs, maxTokens, minTokens, sampler, trace, func(tok continuousbatch.Token) bool {
+		err := s.generateLocal(reqCtx, reqID, prompt, promptTokenIDs, maxTokens, minTokens, sampler, trace, phase, func(tok continuousbatch.Token) bool {
+			phase.token(time.Now(), true)
 			if tok.StepID != 0 {
 				generationByStep[tok.StepID] = tok.SettingsGeneration
 			}
@@ -545,6 +552,7 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 			}
 			return !stopped
 		})
+		phase.fail(err)
 		if err != nil && !started {
 			writeGenerationError(w, err)
 			return
@@ -577,14 +585,17 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 	stopped := false
 	if target.Local {
 		stop := newStopFilter(req.Stop)
-		err := s.generateLocal(reqCtx, reqID, prompt, promptTokenIDs, maxTokens, minTokens, sampler, trace, func(tok continuousbatch.Token) bool {
+		err := s.generateLocal(reqCtx, reqID, prompt, promptTokenIDs, maxTokens, minTokens, sampler, trace, phase, func(tok continuousbatch.Token) bool {
 			tokenCount++
-			trace.token(tok.ID, time.Now(), false)
+			now := time.Now()
+			phase.token(now, false)
+			trace.token(tok.ID, now, false)
 			tokenIDs = append(tokenIDs, tok.ID)
 			out, done := stop.write(s.tokenText(tok))
 			fullText.WriteString(out)
 			return !done
 		})
+		phase.fail(err)
 		if err != nil {
 			writeGenerationError(w, err)
 			return
@@ -700,8 +711,9 @@ func (s *TelemetryServer) promptTokens(prompt string) (int, []int32) {
 
 // generateLocal generates a completion on this server, calling yield with
 // each token until it returns false or generation ends.
-// A non-nil trace traces the steps that serve the request.
-func (s *TelemetryServer) generateLocal(ctx context.Context, id, prompt string, promptTokenIDs []int32, maxTokens, minTokens int, sampler any, trace *requestTrace, yield func(continuousbatch.Token) bool) error {
+// A non-nil trace traces the steps that serve the request; a non-nil phase
+// records its phases.
+func (s *TelemetryServer) generateLocal(ctx context.Context, id, prompt string, promptTokenIDs []int32, maxTokens, minTokens int, sampler any, trace *requestTrace, phase *phaseTrace, yield func(continuousbatch.Token) bool) error {
 	if s.continuous == nil {
 		if sampler != nil {
 			return errors.New("the engine path decodes greedily only")
@@ -714,10 +726,14 @@ func (s *TelemetryServer) generateLocal(ctx context.Context, id, prompt string, 
 		})
 	}
 	req := continuousbatch.Request{ID: id, Prompt: prompt, PromptTokenIDs: promptTokenIDs, MaxTokens: maxTokens, MinTokens: minTokens, Sampler: sampler}
-	if trace != nil {
+	switch {
+	case trace != nil:
 		req.Trace = trace
+	case phase != nil:
+		req.Trace = phase
 	}
 	trace.queued()
+	phase.queued()
 	response, err := s.continuous.Submit(ctx, req)
 	if err != nil {
 		return err

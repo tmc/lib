@@ -39,7 +39,6 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -278,11 +277,6 @@ func (t *requestTracer) metrics() requestTraceMetrics {
 	return m
 }
 
-func (t *requestTracer) handleMetrics(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(t.metrics())
-}
-
 // A requestTrace collects the step spans of one traced request.
 type requestTrace struct {
 	tracer                                                 *requestTracer
@@ -300,6 +294,9 @@ type requestTrace struct {
 	tokenEvents                                            []cudaotlp.Event
 	fullSpans                                              []cudaotlp.Span
 	start                                                  time.Time
+	// phase is the request's phase-only trace, or nil. The scheduler and
+	// backend reach it through this trace, which State.Trace carries.
+	phase *phaseTrace
 
 	mu      sync.Mutex
 	cond    *sync.Cond
@@ -316,6 +313,10 @@ type requestTrace struct {
 	path string
 	err  error
 }
+
+// PrefillStarted passes the scheduler's prefill hand-off to the request's
+// phase trace; it implements continuousbatch.PrefillObserver.
+func (tr *requestTrace) PrefillStarted(t time.Time) { tr.phase.PrefillStarted(t) }
 
 // joinStepForPhase extends the landed atomic join with a phase selector.
 // A rejected selector releases its reservation before returning.

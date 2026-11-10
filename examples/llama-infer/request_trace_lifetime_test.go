@@ -49,7 +49,7 @@ func TestGenerateLocalTraceReachesBackend(t *testing.T) {
 		b.mu.Lock()
 		b.seen = nil
 		b.mu.Unlock()
-		if err = server.generateLocal(context.Background(), "req", "p", nil, 2, 2, nil, trace, func(continuousbatch.Token) bool { return true }); err != nil {
+		if err = server.generateLocal(context.Background(), "req", "p", nil, 2, 2, nil, trace, nil, func(continuousbatch.Token) bool { return true }); err != nil {
 			t.Fatal(err)
 		}
 		b.mu.Lock()

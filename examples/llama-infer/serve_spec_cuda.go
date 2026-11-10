@@ -21,8 +21,11 @@ func (b *serveBackend) trySpeculate(ctx context.Context, state *continuousbatch.
 			return false
 		}
 	}
+	// A phase-only trace does not trace steps, so it does not stop
+	// speculation; a request trace does.
+	_, traced := state.Trace.(*requestTrace)
 	seq, ok := state.KV.(serveSequence)
-	if !ok || seq.spec == nil || b.step.runtimeSnapshot.Model.SpecNgram == 0 || state.Trace != nil {
+	if !ok || seq.spec == nil || b.step.runtimeSnapshot.Model.SpecNgram == 0 || traced {
 		return false
 	}
 	snapshot := b.stepSnapshot(ctx)

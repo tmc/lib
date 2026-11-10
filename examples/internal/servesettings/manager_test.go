@@ -534,6 +534,8 @@ func TestRegistryDefaultsMatchBaseline(t *testing.T) {
 		{"trace.requests_dir", "llama-traces"},
 		{"trace.requests_max_concurrent", 1},
 		{"trace.requests_max_steps_per_sec", 20},
+		{"trace.request_phases_out", ""},
+		{"trace.request_phases_queue", 4096},
 		{"trace.iket_all_warps", false},
 		{"trace.iket_options", ""},
 		{"trace.iket_enabled", false},

@@ -72,6 +72,8 @@ var settingSpecs = []Spec{
 	live("trace.requests_dir", "tracing", "RequestsDir", "trace-requests-dir", "string", "llama-traces", "path", "", "live_next_request", "none"),
 	live("trace.requests_max_concurrent", "tracing", "RequestsMaxConcurrent", "trace-requests-max", "int", 1, "1..64", "requests", "live_next_request", "none"),
 	live("trace.requests_max_steps_per_sec", "tracing", "RequestsMaxStepsPerSec", "trace-requests-steps-per-sec", "int", 20, "1..1000", "steps/s", "live_next_step", "none"),
+	restart("trace.request_phases_out", "tracing", "RequestPhasesOut", "trace-request-phases-out", "string", "", "path; empty off", "opens the phase-only request trace file and starts its exporter"),
+	restart("trace.request_phases_queue", "tracing", "RequestPhasesQueue", "trace-request-phases-queue", "int", 4096, "1..1048576", "sizes the phase-only request trace export queue"),
 	live("trace.iket_all_warps", "tracing", "IKETAllWarps", "iket-all-warps", "bool", false, "false|true", "", "live_next_step", "requires_compiled_tracing"),
 	live("trace.iket_options", "tracing", "IKETOptions", "iket-options", "string", "", "trace options", "", "live_next_step", "requires_compiled_tracing"),
 	live("trace.iket_enabled", "tracing", "IKETEnabled", "serve-iket", "bool", false, "false|true", "", "live_next_step", "requires_compiled_tracing"),

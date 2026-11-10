@@ -104,6 +104,8 @@ type Tracing struct {
 	RequestsDir               string  `json:"requests_dir"`
 	RequestsMaxConcurrent     int     `json:"requests_max_concurrent"`
 	RequestsMaxStepsPerSec    int     `json:"requests_max_steps_per_sec"`
+	RequestPhasesOut          string  `json:"request_phases_out"`
+	RequestPhasesQueue        int     `json:"request_phases_queue"`
 	IKETEnabled               bool    `json:"iket_enabled"`
 	IKETSubStages             bool    `json:"iket_substages"`
 	IKETGEMMTimestamps        bool    `json:"iket_gemm_timestamps"`
@@ -131,7 +133,7 @@ func (t Tracing) Validate() error {
 	for _, v := range []struct {
 		key             string
 		value, min, max int
-	}{{"trace.requests_max_concurrent", t.RequestsMaxConcurrent, 1, 64}, {"trace.requests_max_steps_per_sec", t.RequestsMaxStepsPerSec, 1, 1000}, {"trace.baseline_sample_one_in_n", t.BaselineSampleOneInN, 1, 1e9}, {"trace.continuous_events_per_minute", t.ContinuousEventsPerMinute, 0, 1e9}} {
+	}{{"trace.requests_max_concurrent", t.RequestsMaxConcurrent, 1, 64}, {"trace.requests_max_steps_per_sec", t.RequestsMaxStepsPerSec, 1, 1000}, {"trace.baseline_sample_one_in_n", t.BaselineSampleOneInN, 1, 1e9}, {"trace.continuous_events_per_minute", t.ContinuousEventsPerMinute, 0, 1e9}, {"trace.request_phases_queue", t.RequestPhasesQueue, 1, 1 << 20}} {
 		if v.value < v.min || v.value > v.max {
 			return fmt.Errorf("%s outside %d..%d", v.key, v.min, v.max)
 		}

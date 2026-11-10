@@ -296,6 +296,7 @@ type TelemetryServer struct {
 	continuousInitErr error
 	candidateCtrl     *CandidateController
 	tracer            *requestTracer
+	phases            *phaseTracer // nil unless trace.request_phases_out is set
 	settings          *servesettings.Manager
 	settingsCancel    context.CancelFunc
 	settingsDone      chan struct{}
@@ -522,6 +523,15 @@ func NewTelemetryServer(engine *ModelEngine, cfg Config) *TelemetryServer {
 		}
 	}
 	s.tracer = newRequestTracer(traceRequests, ok && tb.tracesRequests())
+	if s.settings != nil {
+		if t := s.settings.Snapshot().Tracing; t.RequestPhasesOut != "" {
+			phases, err := newPhaseTracer(t.RequestPhasesOut, t.RequestPhasesQueue)
+			if err != nil {
+				s.continuousInitErr = err
+			}
+			s.phases = phases
+		}
+	}
 	s.startSettingsSource()
 	s.routes()
 	return s
@@ -547,7 +557,7 @@ func (s *TelemetryServer) Close() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	return errors.Join(err, s.tracer.wait(ctx))
+	return errors.Join(err, s.tracer.wait(ctx), s.phases.close(ctx))
 }
 
 // serveTelemetry listens on addr and serves srv until ctx is done, then
@@ -781,7 +791,7 @@ func (s *TelemetryServer) routes() {
 
 	// GPU hardware FlightRecorder profile endpoint
 	s.mux.HandleFunc("/debug/pprof/gpu", s.handlePprof)
-	s.mux.HandleFunc("/debug/traces", s.tracer.handleMetrics)
+	s.mux.HandleFunc("/debug/traces", s.handleTraceMetrics)
 	s.mux.HandleFunc("/metrics", s.handlePrometheusMetrics)
 }
 

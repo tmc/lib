@@ -441,7 +441,11 @@ func (b *serveBackend) runRowsLocked(ctx context.Context, decode []serveRow, dec
 	if len(rows) == 0 {
 		return nil, nil, nil
 	}
+	stepStart := time.Now()
 	for _, pt := range parts {
+		if pt.firstChunk && pt.p.state != nil {
+			phaseOf(pt.p.state.Trace).prefillStep(stepStart)
+		}
 		b.queuePromptPrefixStores(pt.p, snapshot.Prefill.PrefixCache)
 	}
 	wave, hasWave := continuousbatch.WaveFromContext(ctx)

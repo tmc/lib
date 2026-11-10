@@ -164,3 +164,29 @@ func TestBootstrapEnvironmentRegistryIngress(t *testing.T) {
 		t.Fatal(values, err)
 	}
 }
+
+func TestRequestPhasesBootstrap(t *testing.T) {
+	for _, tt := range []struct {
+		flags map[string]string
+		ok    bool
+	}{
+		{map[string]string{"trace-request-phases-out": "phases.jsonl", "trace-request-phases-queue": "16"}, true},
+		{map[string]string{"trace-request-phases-queue": "0"}, false},
+		{map[string]string{"trace-request-phases-queue": "1048577"}, false},
+	} {
+		values, sources, err := BootstrapValues(tt.flags, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := New(Options{Bootstrap: values, BootstrapSources: sources})
+		if (err == nil) != tt.ok {
+			t.Errorf("%v: err = %v, want ok %v", tt.flags, err, tt.ok)
+			continue
+		}
+		if tt.ok {
+			if got := m.Snapshot().Tracing; got.RequestPhasesOut != "phases.jsonl" || got.RequestPhasesQueue != 16 {
+				t.Errorf("%v: snapshot %q %d", tt.flags, got.RequestPhasesOut, got.RequestPhasesQueue)
+			}
+		}
+	}
+}
