@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"github.com/tmc/lib/nvidia/internal/cudainject/journal"
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
 	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/cudaprof/isolation"
 )
 
 func TestWriteCaptureStatusIsPortableNoCodeRecording(t *testing.T) {
@@ -333,6 +335,44 @@ func TestWriteCaptureBudgetsIKETSidecars(t *testing.T) {
 			}
 			if got := c.CodeUnavailable["iket"]; got != tt.wantUnavailable {
 				t.Errorf("CodeUnavailable[iket] = %q, want %q", got, tt.wantUnavailable)
+			}
+		})
+	}
+}
+
+func TestWriteCaptureBudgetsIsolationReceipt(t *testing.T) {
+	receipt := bytes.Repeat([]byte("x"), 32<<10)
+	sum := sha256.Sum256(receipt)
+	for _, tt := range []struct {
+		name   string
+		budget captureArtifactBudget
+		reason string
+	}{
+		{"fits", captureArtifactBudget{FileBytes: 64 << 10, TotalBytes: 1 << 30}, ""},
+		{"over file budget", captureArtifactBudget{FileBytes: 16 << 10, TotalBytes: 1 << 30}, "file budget"},
+		{"over total budget", captureArtifactBudget{FileBytes: 64 << 10, TotalBytes: 24 << 10}, "total budget"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "capture.pprof")
+			omitted, err := writeCapture(path, captureResult{isolationRaw: receipt}, tt.budget)
+			if err != nil {
+				t.Fatalf("writeCapture: %v", err)
+			}
+			c, _ := readCaptureAndManifest(t, path)
+			if tt.reason == "" {
+				if len(omitted) != 0 || !bytes.Equal(c.Files[isolation.Attachment], receipt) {
+					t.Fatalf("receipt not kept: omitted %+v", omitted)
+				}
+				return
+			}
+			if len(omitted) != 1 || omitted[0].Name != isolation.Attachment || omitted[0].Bytes != int64(len(receipt)) || omitted[0].SHA256 != hex.EncodeToString(sum[:]) || !strings.Contains(omitted[0].Reason, tt.reason) {
+				t.Fatalf("omitted %+v, want %s with its size, digest and %q", omitted, isolation.Attachment, tt.reason)
+			}
+			if _, ok := c.Files[isolation.Attachment]; ok {
+				t.Fatal("capture holds the omitted receipt")
+			}
+			if got := captureIsolation(c); got.State != "unchecked" {
+				t.Fatalf("isolation state %q, want unchecked", got.State)
 			}
 		})
 	}

@@ -577,11 +577,15 @@ func scratchAttachments(dir string) []captureAttachment {
 }
 
 // omitAttachment records a file that was not embedded. The digest is of the
-// complete file on disk, so a separately retained copy stays identifiable.
+// complete file on disk, or of the member itself when it has no file, so a
+// separately retained copy stays identifiable.
 func omitAttachment(a captureAttachment, reason string) captureOmittedFile {
-	sum, err := fileSHA256(a.path)
-	if err != nil {
-		sum = ""
+	var sum string
+	if a.path == "" {
+		h := sha256.Sum256(a.data)
+		sum = hex.EncodeToString(h[:])
+	} else if s, err := fileSHA256(a.path); err == nil {
+		sum = s
 	}
 	name, size := a.raw()
 	return captureOmittedFile{Name: name, Bytes: size, SHA256: sum, Reason: reason}
@@ -868,6 +872,16 @@ func writeCapture(path string, result captureResult, budget captureArtifactBudge
 		}
 		kept = append(kept, a)
 	}
+	// So is the isolation receipt. A reader evaluates isolation from the
+	// embedded receipt, so an omitted one reads back as unchecked.
+	if raw := result.isolationRaw; len(raw) != 0 {
+		a := captureAttachment{name: isolation.Attachment, size: int64(len(raw)), data: raw, rawName: isolation.Attachment, rawSize: int64(len(raw))}
+		if a.size > budget.FileBytes {
+			omitted = append(omitted, omitAttachment(a, fmt.Sprintf("isolation receipt exceeds capture file budget of %d bytes", budget.FileBytes)))
+		} else {
+			kept = append(kept, a)
+		}
+	}
 	// Retained producer capability is the only provenance available here.
 	// Artifact publication must not initialize a CUDA context or substitute
 	// properties of this host for the device that produced these records.
@@ -882,7 +896,7 @@ func writeCapture(path string, result captureResult, budget captureArtifactBudge
 		if err != nil {
 			return nil, err
 		}
-		total := int64(len(metadata)) + int64(len(provData)) + int64(len(result.isolationRaw))
+		total := int64(len(metadata)) + int64(len(provData))
 		for _, a := range kept {
 			total += a.size
 		}
@@ -938,9 +952,6 @@ func writeCapture(path string, result captureResult, budget captureArtifactBudge
 			"cubin":  "CUBIN was not available in this capture",
 			"sass":   "SASS was not available in this capture",
 		},
-	}
-	if len(result.isolationRaw) != 0 {
-		c.Files[isolation.Attachment] = result.isolationRaw
 	}
 	stackData := attachments[cudacapture.ExternalStacksName]
 	if len(stackData) != 0 {
