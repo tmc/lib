@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -256,18 +257,18 @@ func TestObserveJournalPreservesKernelGeometry(t *testing.T) {
 	}
 }
 
-// TestWriteCaptureRemovesTempFileOnFailure makes the capture writer fail
-// after the temporary file exists: an IKET sidecar is attached outside the
-// artifact budget, so the writer's per-file limit refuses it.
+// TestWriteCaptureRemovesTempFileOnFailure makes the capture encoder fail
+// after it has written part of the temporary file.
 func TestWriteCaptureRemovesTempFileOnFailure(t *testing.T) {
-	sidecar := filepath.Join(t.TempDir(), "trace.iket.json")
-	if err := os.WriteFile(sidecar, bytes.Repeat([]byte("x"), 1<<20), 0644); err != nil {
-		t.Fatal(err)
+	orig := writeCaptureLimits
+	t.Cleanup(func() { writeCaptureLimits = orig })
+	writeCaptureLimits = func(w io.Writer, _ *cudacapture.Capture, _ cudacapture.Limits) error {
+		w.Write([]byte("partial"))
+		return errors.New("encode failed")
 	}
-	t.Setenv(iketOutEnv, sidecar)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "capture.pprof")
-	if err := writeCaptureStatus(path, captureResult{}, captureArtifactBudget{FileBytes: 4096, TotalBytes: 4096}); err == nil {
+	if err := writeCaptureStatus(path, captureResult{}, captureArtifactBudget{}); err == nil {
 		t.Fatal("writeCaptureStatus succeeded, want an error")
 	}
 	entries, err := os.ReadDir(dir)
@@ -276,6 +277,64 @@ func TestWriteCaptureRemovesTempFileOnFailure(t *testing.T) {
 	}
 	for _, e := range entries {
 		t.Errorf("failed write left %s behind", e.Name())
+	}
+}
+
+// TestWriteCaptureBudgetsIKETSidecars checks that IKET sidecars are held to
+// the capture budget: one over it is omitted and reported, and the capture
+// is still written.
+func TestWriteCaptureBudgetsIKETSidecars(t *testing.T) {
+	sidecars := t.TempDir()
+	small := filepath.Join(sidecars, "small.iket.json")
+	large := filepath.Join(sidecars, "large.iket.json")
+	if err := os.WriteFile(small, []byte(`{"spans":[]}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(large, bytes.Repeat([]byte("x"), 1<<20), 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name            string
+		spec            string
+		wantFiles       []string
+		wantOmitted     []string
+		wantUnavailable string
+	}{
+		{"one over budget", filepath.Join(sidecars, "*.iket.json"), []string{"small.iket.json"}, []string{"large.iket.json"}, ""},
+		{"all over budget", large, nil, []string{"large.iket.json"}, iketRequestedAllOmitted},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(iketOutEnv, tt.spec)
+			path := filepath.Join(t.TempDir(), "capture.pprof")
+			omitted, err := writeCapture(path, captureResult{}, captureArtifactBudget{FileBytes: 64 << 10, TotalBytes: 1 << 30})
+			if err != nil {
+				t.Fatalf("writeCapture: %v", err)
+			}
+			var names []string
+			for _, o := range omitted {
+				names = append(names, o.Name)
+				if !strings.Contains(o.Reason, "budget") {
+					t.Errorf("omission %s reason %q does not name the budget", o.Name, o.Reason)
+				}
+			}
+			if !slices.Equal(names, tt.wantOmitted) {
+				t.Errorf("omitted %v, want %v", names, tt.wantOmitted)
+			}
+			c, _ := readCaptureAndManifest(t, path)
+			for _, name := range tt.wantFiles {
+				if len(c.Files[name]) == 0 {
+					t.Errorf("capture lacks %s", name)
+				}
+			}
+			for _, name := range tt.wantOmitted {
+				if _, ok := c.Files[name]; ok {
+					t.Errorf("capture holds omitted %s", name)
+				}
+			}
+			if got := c.CodeUnavailable["iket"]; got != tt.wantUnavailable {
+				t.Errorf("CodeUnavailable[iket] = %q, want %q", got, tt.wantUnavailable)
+			}
+		})
 	}
 }
 

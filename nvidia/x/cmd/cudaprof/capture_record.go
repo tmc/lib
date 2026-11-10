@@ -789,6 +789,10 @@ func labelExternalCorrelation(p *profile.Profile, session string, targetPID uint
 // before anything is written, so a capture whose workload has already run is
 // never lost to a size rejection at the end: an artifact that does not fit is
 // omitted with its exact size and digest instead.
+// writeCaptureLimits encodes a capture for writeCapture. Tests replace it to
+// fail a write after its temporary file exists.
+var writeCaptureLimits = cudacapture.WriteLimits
+
 func writeCapture(path string, result captureResult, budget captureArtifactBudget) ([]captureOmittedFile, error) {
 	// pprof sample values are signed int64. Keep the native uint64 in the
 	// status/journal, but refuse to publish a misleading zero when the ordinary
@@ -850,6 +854,19 @@ func writeCapture(path string, result captureResult, budget captureArtifactBudge
 				kept = append(kept, attachment)
 			}
 		}
+	}
+	// IKET sidecars are raw attachments too, so the budget governs them.
+	taken := map[string]bool{"capture-status.json": true, "capture-provenance.json": true, isolation.Attachment: true}
+	for _, a := range kept {
+		taken[a.name] = true
+	}
+	iket, iketRequested := iketSidecars(result, taken)
+	for _, a := range iket {
+		if a.size > budget.FileBytes {
+			omitted = append(omitted, omitAttachment(a, fmt.Sprintf("IKET sidecar exceeds capture file budget of %d bytes", budget.FileBytes)))
+			continue
+		}
+		kept = append(kept, a)
 	}
 	// Retained producer capability is the only provenance available here.
 	// Artifact publication must not initialize a CUDA context or substitute
@@ -1039,7 +1056,11 @@ func writeCapture(path string, result captureResult, budget captureArtifactBudge
 	if len(provData) > 0 {
 		c.Files["capture-provenance.json"] = provData
 	}
-	attachIKETSidecars(c, result)
+	if iketRequested {
+		if why := iketUnavailable(len(iket), attachments, iket); why != "" {
+			c.CodeUnavailable["iket"] = why
+		}
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return nil, err
 	}
@@ -1053,7 +1074,7 @@ func writeCapture(path string, result captureResult, budget captureArtifactBudge
 	if result.planBudget != nil {
 		output = &capturePlanOutputWriter{writer: tmp, remaining: int64(result.planBudget.MaxBytes)}
 	}
-	if err := cudacapture.WriteLimits(output, c, limits); err != nil {
+	if err := writeCaptureLimits(output, c, limits); err != nil {
 		_ = tmp.Close()
 		return nil, err
 	}

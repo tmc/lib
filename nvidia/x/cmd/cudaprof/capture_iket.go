@@ -8,13 +8,12 @@ import (
 	"slices"
 	"sort"
 	"strings"
-
-	"github.com/tmc/lib/nvidia/x/cudacapture"
 )
 
 const (
 	iketOutEnv                = "CUDAPROFILE_IKET_OUT"
 	iketRequestedNoneProduced = "iket: requested, none produced"
+	iketRequestedAllOmitted   = "iket: requested, every sidecar omitted by the capture budget"
 )
 
 // extractCaptureIKETArgs extracts -iket / --iket flags appearing before the
@@ -114,38 +113,42 @@ func captureIKETSpec(result captureResult) string {
 	return strings.TrimSpace(os.Getenv(iketOutEnv))
 }
 
-func attachIKETSidecars(c *cudacapture.Capture, result captureResult) {
-	if c == nil {
-		return
-	}
+// iketSidecars returns the IKET sidecars the target was asked to write, as
+// attachments for the capture budget to select among like any other, and
+// whether any were requested. Each is named apart from the names in taken,
+// which it extends.
+func iketSidecars(result captureResult, taken map[string]bool) (sidecars []captureAttachment, requested bool) {
 	spec := captureIKETSpec(result)
 	if spec == "" {
-		return
+		return nil, false
 	}
 	if !filepath.IsAbs(spec) && result.Target != nil && result.Target.Dir != "" {
 		spec = filepath.Join(result.Target.Dir, spec)
 	}
-	paths := resolveIKETSidecarPaths(spec)
-	attached := 0
-	for _, p := range paths {
+	for _, p := range resolveIKETSidecarPaths(spec) {
 		info, err := os.Lstat(p)
 		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() == 0 {
 			continue
 		}
-		data, err := os.ReadFile(p)
-		if err != nil || len(data) == 0 {
-			continue
-		}
-		name := uniqueIKETAttachmentName(filepath.Base(p), c.Files)
-		c.Files[name] = data
-		attached++
+		name := uniqueIKETAttachmentName(filepath.Base(p), taken)
+		taken[name] = true
+		sidecars = append(sidecars, captureAttachment{name: name, path: p, size: info.Size()})
 	}
-	if attached == 0 {
-		if c.CodeUnavailable == nil {
-			c.CodeUnavailable = make(map[string]string)
+	return sidecars, true
+}
+
+// iketUnavailable returns why a capture that requested IKET sidecars holds
+// none, given how many the target produced, or "" when it holds one.
+func iketUnavailable(produced int, attachments map[string][]byte, sidecars []captureAttachment) string {
+	for _, a := range sidecars {
+		if len(attachments[a.name]) > 0 {
+			return ""
 		}
-		c.CodeUnavailable["iket"] = iketRequestedNoneProduced
 	}
+	if produced == 0 {
+		return iketRequestedNoneProduced
+	}
+	return iketRequestedAllOmitted
 }
 
 func resolveIKETSidecarPaths(spec string) []string {
@@ -208,7 +211,7 @@ func listIKETFilesInDir(dir string) []string {
 	return out
 }
 
-func uniqueIKETAttachmentName(base string, existing map[string][]byte) string {
+func uniqueIKETAttachmentName(base string, existing map[string]bool) string {
 	base = filepath.Base(base)
 	if base == "" || base == "." || base == ".." ||
 		strings.EqualFold(base, "gpu.pprof") ||
@@ -216,7 +219,7 @@ func uniqueIKETAttachmentName(base string, existing map[string][]byte) string {
 		strings.EqualFold(base, "manifest.json") {
 		base = "iket.trace.json"
 	}
-	if _, exists := existing[base]; !exists {
+	if !existing[base] {
 		return base
 	}
 	suffix := filepath.Ext(base)
@@ -230,7 +233,7 @@ func uniqueIKETAttachmentName(base string, existing map[string][]byte) string {
 	}
 	for i := 2; ; i++ {
 		candidate := fmt.Sprintf("%s-%d%s", stem, i, suffix)
-		if _, exists := existing[candidate]; !exists {
+		if !existing[candidate] {
 			return candidate
 		}
 	}
