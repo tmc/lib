@@ -48,6 +48,10 @@ type serveBackend struct {
 	waveSeq    atomic.Uint64
 	settings   *servesettings.Manager
 	nextStepID uint64
+
+	// autotuneStop, if set, cancels the background autotune round and
+	// waits for it; see startAutotune.
+	autotuneStop func()
 }
 
 // serveSequence is the scheduler state of a sequence on serveBackend.
@@ -148,6 +152,7 @@ func newServeBackend(engine *ModelEngine, cfg Config, slots int) (*serveBackend,
 		_ = step.close()
 		return nil, err
 	}
+	b.startAutotune(snapshot.Compiler)
 	return b, nil
 }
 
@@ -800,6 +805,9 @@ func (b *serveBackend) Close() {
 	}
 	b.closed = true
 	b.mu.Unlock()
+	if b.autotuneStop != nil {
+		b.autotuneStop()
+	}
 	b.stepMu.Lock()
 	defer b.stepMu.Unlock()
 	_ = b.desc.close()

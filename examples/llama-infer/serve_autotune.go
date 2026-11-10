@@ -13,7 +13,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/pairedtiming"
 )
 
-// Continual autotuning (LLAMA_SERVE_AUTOTUNE=1) challenges the serving
+// Continual autotuning (serve.continual_autotune) challenges the serving
 // step's active variant, the incumbent, with candidate variants one at a
 // time. A candidate replaces the incumbent only after four gates, in order:
 //
