@@ -2,14 +2,10 @@ package main
 
 import (
 	"bytes"
-	"crypto/rand"
-	"encoding/hex"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/tmc/lib/nvidia/x/redact"
 )
@@ -38,20 +34,14 @@ func redactResults(c redactConfig) (*Redaction, error) {
 	if c.key != "" {
 		rep.Key = "file"
 	}
-	key, err := loadKey(c.key)
+	key, err := redact.LoadKey(c.key)
 	if err != nil {
 		return nil, err
 	}
 	var deny []string
 	if c.deny != "" {
-		data, err := os.ReadFile(c.deny)
-		if err != nil {
-			return nil, fmt.Errorf("read deny list: %w", err)
-		}
-		for _, line := range strings.Split(string(data), "\n") {
-			if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
-				deny = append(deny, line)
-			}
+		if deny, err = redact.ReadDenyFile(c.deny); err != nil {
+			return nil, err
 		}
 	}
 	r := redact.New(key, siteValues(c.results, c.bundle), deny)
@@ -88,30 +78,6 @@ func redactResults(c redactConfig) (*Redaction, error) {
 		return nil, err
 	}
 	return rep, nil
-}
-
-func loadKey(file string) ([]byte, error) {
-	if file != "" {
-		data, err := os.ReadFile(file)
-		if err == nil {
-			key, err := hex.DecodeString(strings.TrimSpace(string(data)))
-			if err != nil || len(key) < 16 {
-				return nil, fmt.Errorf("key file: want at least 16 hex bytes")
-			}
-			return key, nil
-		}
-		if !errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("read key: %w", err)
-		}
-	}
-	key := make([]byte, 32)
-	rand.Read(key)
-	if file != "" {
-		if err := os.WriteFile(file, []byte(hex.EncodeToString(key)+"\n"), 0o600); err != nil {
-			return nil, fmt.Errorf("write key: %w", err)
-		}
-	}
-	return key, nil
 }
 
 // siteValues returns the literal values of this host that must not leave

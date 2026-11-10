@@ -3,7 +3,10 @@ package redact
 import (
 	"bytes"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -286,6 +289,51 @@ func listFiles(dir string) ([]string, error) {
 	})
 	slices.Sort(files)
 	return files, err
+}
+
+// LoadKey returns the key in file, a hex string of at least 16 bytes. If
+// file does not exist, LoadKey creates it with a new random 32-byte key,
+// readable only by its owner, so later runs share the key and the tokens
+// for equal values stay equal. If file is "", the key is random and
+// lasts only as long as the caller keeps it.
+func LoadKey(file string) ([]byte, error) {
+	if file != "" {
+		data, err := os.ReadFile(file)
+		if err == nil {
+			key, err := hex.DecodeString(strings.TrimSpace(string(data)))
+			if err != nil || len(key) < 16 {
+				return nil, errors.New("redact: key file: want at least 16 hex bytes")
+			}
+			return key, nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("redact: read key: %w", err)
+		}
+	}
+	key := make([]byte, 32)
+	rand.Read(key)
+	if file != "" {
+		if err := os.WriteFile(file, []byte(hex.EncodeToString(key)+"\n"), 0o600); err != nil {
+			return nil, fmt.Errorf("redact: write key: %w", err)
+		}
+	}
+	return key, nil
+}
+
+// ReadDenyFile returns the deny terms in file, one per line. Blank lines
+// and lines beginning with # are skipped.
+func ReadDenyFile(file string) ([]string, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("redact: read deny list: %w", err)
+	}
+	var terms []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
+			terms = append(terms, line)
+		}
+	}
+	return terms, nil
 }
 
 // HostValues returns the literal values of this host that identify it:

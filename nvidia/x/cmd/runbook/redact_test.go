@@ -75,21 +75,3 @@ func TestRedactTree(t *testing.T) {
 		t.Errorf("redaction.json records a value:\n%s", red)
 	}
 }
-
-func TestRedactKeyFile(t *testing.T) {
-	key := filepath.Join(t.TempDir(), "key")
-	a, err := loadKey(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := loadKey(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(a) != string(b) {
-		t.Errorf("key file not reused")
-	}
-	if fi, err := os.Stat(key); err != nil || fi.Mode().Perm() != 0o600 {
-		t.Errorf("key file mode %v, %v", fi.Mode(), err)
-	}
-}

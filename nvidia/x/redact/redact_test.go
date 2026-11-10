@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -150,5 +151,54 @@ func TestScanTree(t *testing.T) {
 	}
 	if n != 3 || !slices.Equal(hits, want) {
 		t.Errorf("ScanTree = %+v, %d files; want %+v, 3 files", hits, n, want)
+	}
+}
+
+func TestLoadKey(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "key")
+	a, err := LoadKey(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := LoadKey(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(a, b) || len(a) != 32 {
+		t.Errorf("key file not reused: %x then %x", a, b)
+	}
+	if fi, err := os.Stat(file); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("key file mode %v, %v", fi.Mode(), err)
+	}
+	c, err := LoadKey("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(a, c) {
+		t.Error("ephemeral key equals the file key")
+	}
+	short := filepath.Join(t.TempDir(), "short")
+	if err := os.WriteFile(short, []byte("abcd\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadKey(short); err == nil {
+		t.Error("LoadKey accepted a 2-byte key")
+	}
+}
+
+func TestReadDenyFile(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "deny")
+	if err := os.WriteFile(file, []byte("# codenames\nProjectRedwood\n\n  bluebird  \n#skip\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadDenyFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"ProjectRedwood", "bluebird"}; !slices.Equal(got, want) {
+		t.Errorf("ReadDenyFile = %q, want %q", got, want)
+	}
+	if _, err := ReadDenyFile(filepath.Join(t.TempDir(), "missing")); err == nil {
+		t.Error("ReadDenyFile read a missing file")
 	}
 }
