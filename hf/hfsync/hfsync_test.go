@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/binary"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -253,4 +255,194 @@ func TestP2PHuggingFaceSync(t *testing.T) {
 	if len(models) != 0 {
 		t.Errorf("filtered model count = %d, want 0", len(models))
 	}
+}
+
+func TestValidRevision(t *testing.T) {
+	tests := []struct {
+		name string
+		rev  string
+		want bool
+	}{
+		{"sha", "5a8abab4a5d6f164389b1079fb721cfab8d7126c", true},
+		{"branch", "main", true},
+		{"empty", "", false},
+		{"dot", ".", false},
+		{"dotdot", "..", false},
+		{"slash", "a/b", false},
+		{"backslash", `a\b`, false},
+		{"nul", "a\x00b", false},
+		{"parent prefix", "../x", false},
+		{"too long", strings.Repeat("a", 300), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := validRevision(tt.rev); got != tt.want {
+				t.Errorf("validRevision(%q) = %v, want %v", tt.rev, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestValidModelID(t *testing.T) {
+	tests := []struct {
+		name string
+		id   string
+		want bool
+	}{
+		{"name", "gpt2", true},
+		{"org name", "meta-llama/Llama-3.2-1B", true},
+		{"empty", "", false},
+		{"dotdot", "..", false},
+		{"three parts", "a/b/c", false},
+		{"parent part", "a/..", false},
+		{"leading slash", "/a", false},
+		{"trailing slash", "a/", false},
+		{"backslash", `a\..`, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := validModelID(tt.id); got != tt.want {
+				t.Errorf("validModelID(%q) = %v, want %v", tt.id, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestStoreRejectsUnsafePeerStrings(t *testing.T) {
+	tests := []struct {
+		name     string
+		modelID  string
+		revision string
+	}{
+		{"revision escapes root", "org/model", filepath.Join("..", "..", "..")},
+		{"revision escapes model", "org/model", filepath.Join("..", "..")},
+		{"model id escapes root", "../escape", "main"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			parent := t.TempDir()
+			root := filepath.Join(parent, "hub")
+			store := NewStore(root)
+			if err := store.WriteChunk(tt.modelID, tt.revision, "pwned", 4, 0, []byte("data")); err == nil {
+				t.Error("WriteChunk accepted unsafe input")
+			}
+			if _, err := store.VerifyFile(tt.modelID, tt.revision, "pwned", ""); err == nil {
+				t.Error("VerifyFile accepted unsafe input")
+			}
+			entries, err := os.ReadDir(parent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range entries {
+				if e.Name() != "hub" {
+					t.Errorf("WriteChunk created %s outside the store root", e.Name())
+				}
+			}
+			if _, err := os.Stat(filepath.Join(root, "pwned")); err == nil {
+				t.Error("WriteChunk wrote a file at the store root")
+			}
+		})
+	}
+}
+
+func TestReadFrameRejectsOversize(t *testing.T) {
+	var header [5]byte
+	header[0] = msgTypeManifestResp
+	binary.BigEndian.PutUint32(header[1:], maxFrameSize+1)
+	_, _, err := readFrame(bytes.NewReader(header[:]))
+	if err == nil || !strings.Contains(err.Error(), "exceeds limit") {
+		t.Fatalf("readFrame error = %v, want exceeds limit", err)
+	}
+}
+
+func TestOpenFileReaderDoesNotRequireReadableSiblings(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can read mode 0 files")
+	}
+	root := t.TempDir()
+	modelID := "example/tiny-llama"
+	snapshotID := "5a8abab4a5d6f164389b1079fb721cfab8d7126c"
+	setupMockHFRepo(t, root, modelID, snapshotID)
+	locked := filepath.Join(root, ModelDirName(modelID), "snapshots", snapshotID, "locked.bin")
+	if err := os.WriteFile(locked, []byte("x"), 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0644) })
+
+	f, err := NewStore(root).OpenFileReader(modelID, "config.json")
+	if err != nil {
+		t.Fatalf("OpenFileReader: %v", err)
+	}
+	f.Close()
+}
+
+// emptySHA256 is the SHA-256 digest of zero bytes.
+const emptySHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+func TestClientRejectsHostileManifest(t *testing.T) {
+	tests := []struct {
+		name     string
+		manifest Manifest
+		want     string
+	}{
+		{
+			name:     "other model",
+			manifest: Manifest{ModelID: "victim/model", Revision: "main", Files: []FileInfo{{Path: "pwned", SHA256: emptySHA256}}},
+			want:     "peer returned manifest for",
+		},
+		{
+			name:     "unsafe revision",
+			manifest: Manifest{ModelID: "org/wanted", Revision: filepath.Join("..", "..", ".."), Files: []FileInfo{{Path: "pwned", SHA256: emptySHA256}}},
+			want:     "peer returned invalid revision",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			peer := bindTestEndpoint(ctx, t)
+			go func() {
+				conn, err := peer.Accept(ctx)
+				if err != nil {
+					return
+				}
+				for {
+					stream, err := conn.AcceptStream(ctx)
+					if err != nil {
+						return
+					}
+					if _, _, err := readFrame(stream); err == nil {
+						writeJSONFrame(stream, msgTypeManifestResp, tt.manifest)
+					}
+					stream.Close()
+				}
+			}()
+
+			client := NewClient(bindTestEndpoint(ctx, t), NewStore(t.TempDir()))
+			addr := netaddr.NewEndpointAddr(peer.ID()).WithIP(peer.LocalAddr())
+			_, err := client.Sync(ctx, addr, "org/wanted")
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("Sync error = %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func bindTestEndpoint(ctx context.Context, t *testing.T) *iroh.Endpoint {
+	t.Helper()
+	sk, err := key.GenerateSecretKey()
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	ep, err := iroh.Bind(ctx,
+		iroh.WithSecretKey(sk),
+		iroh.WithALPNs(ALPN),
+		iroh.WithBindAddr(netip.MustParseAddrPort("127.0.0.1:0")),
+		iroh.WithRelayMode(relay.ModeDisabled()),
+	)
+	if err != nil {
+		t.Fatalf("bind endpoint: %v", err)
+	}
+	t.Cleanup(func() { ep.Shutdown(context.Background()) })
+	return ep
 }

@@ -129,9 +129,15 @@ func (c *Client) SyncWithProgress(ctx context.Context, peerAddr netaddr.Endpoint
 	if len(manifest.Files) == 0 {
 		return nil, fmt.Errorf("model %q has no files or not found on peer", modelID)
 	}
+	if manifest.ModelID != modelID {
+		return nil, fmt.Errorf("peer returned manifest for %q, want %q", manifest.ModelID, modelID)
+	}
+	if !validRevision(manifest.Revision) {
+		return nil, fmt.Errorf("peer returned invalid revision %q", manifest.Revision)
+	}
 
 	stats := &SyncStats{
-		ModelID:  manifest.ModelID,
+		ModelID:  modelID,
 		Revision: manifest.Revision,
 	}
 
@@ -143,7 +149,7 @@ func (c *Client) SyncWithProgress(ctx context.Context, peerAddr netaddr.Endpoint
 		default:
 		}
 
-		valid, err := c.store.VerifyFile(manifest.ModelID, manifest.Revision, fi.Path, fi.SHA256)
+		valid, err := c.store.VerifyFile(modelID, manifest.Revision, fi.Path, fi.SHA256)
 		if err == nil && valid {
 			stats.FilesSkipped++
 			continue
@@ -153,7 +159,7 @@ func (c *Client) SyncWithProgress(ctx context.Context, peerAddr netaddr.Endpoint
 			return nil, fmt.Errorf("invalid size for %s: %d", fi.Path, fi.Size)
 		}
 		if fi.Size == 0 {
-			if err := c.store.WriteChunk(manifest.ModelID, manifest.Revision, fi.Path, 0, 0, nil); err != nil {
+			if err := c.store.WriteChunk(modelID, manifest.Revision, fi.Path, 0, 0, nil); err != nil {
 				return nil, fmt.Errorf("create empty file %s: %w", fi.Path, err)
 			}
 		}
@@ -172,12 +178,12 @@ func (c *Client) SyncWithProgress(ctx context.Context, peerAddr netaddr.Endpoint
 				chunkLen = fi.Size - offset
 			}
 
-			chunkData, err := c.fetchChunk(ctx, conn, manifest.ModelID, fi.Path, offset, chunkLen)
+			chunkData, err := c.fetchChunk(ctx, conn, modelID, fi.Path, offset, chunkLen)
 			if err != nil {
 				return nil, fmt.Errorf("fetch chunk for %s (offset %d): %w", fi.Path, offset, err)
 			}
 
-			if err := c.store.WriteChunk(manifest.ModelID, manifest.Revision, fi.Path, fi.Size, offset, chunkData); err != nil {
+			if err := c.store.WriteChunk(modelID, manifest.Revision, fi.Path, fi.Size, offset, chunkData); err != nil {
 				return nil, fmt.Errorf("write chunk for %s (offset %d): %w", fi.Path, offset, err)
 			}
 
@@ -195,7 +201,7 @@ func (c *Client) SyncWithProgress(ctx context.Context, peerAddr netaddr.Endpoint
 		}
 
 		// Verify downloaded file integrity
-		valid, err = c.store.VerifyFile(manifest.ModelID, manifest.Revision, fi.Path, fi.SHA256)
+		valid, err = c.store.VerifyFile(modelID, manifest.Revision, fi.Path, fi.SHA256)
 		if err != nil || !valid {
 			return nil, fmt.Errorf("file verification failed for %s (expected %s)", fi.Path, fi.SHA256)
 		}

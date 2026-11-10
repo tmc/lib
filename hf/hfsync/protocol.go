@@ -14,6 +14,10 @@ const (
 	// DefaultChunkSize is the standard chunk payload size (2 MB) used for streaming large weight tensors.
 	DefaultChunkSize = 2 * 1024 * 1024
 
+	// maxFrameSize bounds a JSON frame. Frames carry manifests, requests, and
+	// chunk headers; chunk data is sent outside the frame.
+	maxFrameSize = 16 << 20
+
 	// Message type identifiers
 	msgTypeManifestReq    byte = 0x01
 	msgTypeManifestResp   byte = 0x02
@@ -97,6 +101,9 @@ func readFrame(r io.Reader) (byte, []byte, error) {
 	}
 	msgType := header[0]
 	length := binary.BigEndian.Uint32(header[1:])
+	if length > maxFrameSize {
+		return 0, nil, fmt.Errorf("frame of %d bytes exceeds limit %d", length, maxFrameSize)
+	}
 
 	payload := make([]byte, length)
 	if length > 0 {

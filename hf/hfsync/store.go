@@ -43,6 +43,36 @@ func ModelDirName(modelID string) string {
 	return "models--" + strings.Join(parts, "--")
 }
 
+// validRevision reports whether rev is a single safe path element.
+func validRevision(rev string) bool {
+	return validPathElem(rev)
+}
+
+// validModelID reports whether id is a Hugging Face repo ID of the form
+// "name" or "org/name" whose parts are safe path elements.
+func validModelID(id string) bool {
+	parts := strings.Split(id, "/")
+	if len(parts) > 2 {
+		return false
+	}
+	for _, p := range parts {
+		if !validPathElem(p) {
+			return false
+		}
+	}
+	return true
+}
+
+func validPathElem(e string) bool {
+	if e == "" || len(e) > 255 || e == "." || e == ".." {
+		return false
+	}
+	if strings.ContainsAny(e, "/\\\x00") {
+		return false
+	}
+	return filepath.IsLocal(e)
+}
+
 // ParseModelDirName converts "models--unsloth--Llama-3.2-1B" to "unsloth/Llama-3.2-1B".
 func ParseModelDirName(dirName string) string {
 	if !strings.HasPrefix(dirName, "models--") {
@@ -91,38 +121,12 @@ func (s *Store) ListModels() ([]ModelSummary, error) {
 }
 
 func (s *Store) scanModelSummary(modelID string) (*ModelSummary, error) {
-	modelDir := s.ModelPath(modelID)
-	snapshotsDir := filepath.Join(modelDir, "snapshots")
-	if _, err := os.Stat(snapshotsDir); os.IsNotExist(err) {
-		return nil, fmt.Errorf("model %q not found in cache: %w", modelID, os.ErrNotExist)
+	snapshotID, err := s.activeSnapshot(modelID)
+	if err != nil {
+		return nil, err
 	}
 
-	entries, err := os.ReadDir(snapshotsDir)
-	if err != nil || len(entries) == 0 {
-		return nil, fmt.Errorf("no snapshots found for model %q", modelID)
-	}
-
-	var snapshotID string
-	if data, err := os.ReadFile(filepath.Join(modelDir, "refs", "main")); err == nil {
-		candidate := strings.TrimSpace(string(data))
-		if candidate != "" {
-			if info, err := os.Stat(filepath.Join(snapshotsDir, candidate)); err == nil && info.IsDir() {
-				snapshotID = candidate
-			}
-		}
-	}
-	for _, e := range entries {
-		if e.IsDir() && filepath.IsLocal(e.Name()) {
-			if snapshotID == "" {
-				snapshotID = e.Name()
-			}
-		}
-	}
-	if snapshotID == "" {
-		return nil, fmt.Errorf("no snapshot directory found for %q", modelID)
-	}
-
-	snapshotPath := filepath.Join(snapshotsDir, snapshotID)
+	snapshotPath := filepath.Join(s.ModelPath(modelID), "snapshots", snapshotID)
 	var totalBytes int64
 	var fileCount int
 
@@ -152,32 +156,36 @@ func (s *Store) scanModelSummary(modelID string) (*ModelSummary, error) {
 
 // ScanModel inspects the local store and builds a Manifest of available snapshot files.
 func (s *Store) ScanModel(modelID string) (*Manifest, error) {
+	if !validModelID(modelID) {
+		return nil, fmt.Errorf("invalid model id %q", modelID)
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.scanModelUnlocked(modelID)
 }
 
-func (s *Store) scanModelUnlocked(modelID string) (*Manifest, error) {
+// activeSnapshot returns the snapshot ID a model serves: the one named by
+// refs/main if it exists, else the lexically first snapshot directory.
+func (s *Store) activeSnapshot(modelID string) (string, error) {
 	modelDir := s.ModelPath(modelID)
 	snapshotsDir := filepath.Join(modelDir, "snapshots")
 	if _, err := os.Stat(snapshotsDir); os.IsNotExist(err) {
-		return nil, fmt.Errorf("model %q not found in cache: %w", modelID, os.ErrNotExist)
+		return "", fmt.Errorf("model %q not found in cache: %w", modelID, os.ErrNotExist)
 	}
 
 	entries, err := os.ReadDir(snapshotsDir)
 	if err != nil || len(entries) == 0 {
-		return nil, fmt.Errorf("no snapshots found for model %q", modelID)
+		return "", fmt.Errorf("no snapshots found for model %q", modelID)
 	}
 
 	// Prefer the revision referenced by refs/main, which is the standard
 	// Hugging Face cache layout. Fall back to the first snapshot for caches
 	// without that ref.
-	var snapshotID string
 	if data, err := os.ReadFile(filepath.Join(modelDir, "refs", "main")); err == nil {
 		candidate := strings.TrimSpace(string(data))
 		if candidate != "" {
 			if info, err := os.Stat(filepath.Join(snapshotsDir, candidate)); err == nil && info.IsDir() {
-				snapshotID = candidate
+				return candidate, nil
 			}
 		}
 	}
@@ -187,15 +195,20 @@ func (s *Store) scanModelUnlocked(modelID string) (*Manifest, error) {
 			snapshotIDs = append(snapshotIDs, e.Name())
 		}
 	}
-	sort.Strings(snapshotIDs)
-	if snapshotID == "" && len(snapshotIDs) > 0 {
-		snapshotID = snapshotIDs[0]
+	if len(snapshotIDs) == 0 {
+		return "", fmt.Errorf("no snapshot directory found for %q", modelID)
 	}
-	if snapshotID == "" {
-		return nil, fmt.Errorf("no snapshot directory found for %q", modelID)
+	sort.Strings(snapshotIDs)
+	return snapshotIDs[0], nil
+}
+
+func (s *Store) scanModelUnlocked(modelID string) (*Manifest, error) {
+	snapshotID, err := s.activeSnapshot(modelID)
+	if err != nil {
+		return nil, err
 	}
 
-	snapshotPath := filepath.Join(snapshotsDir, snapshotID)
+	snapshotPath := filepath.Join(s.ModelPath(modelID), "snapshots", snapshotID)
 	var files []FileInfo
 
 	err = filepath.Walk(snapshotPath, func(path string, info os.FileInfo, walkErr error) error {
@@ -250,15 +263,18 @@ func (s *Store) OpenFileReader(modelID, relPath string) (*os.File, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
+	if !validModelID(modelID) {
+		return nil, fmt.Errorf("invalid model id %q", modelID)
+	}
 	if !filepath.IsLocal(relPath) {
 		return nil, fmt.Errorf("invalid file path %q", relPath)
 	}
-	manifest, err := s.scanModelUnlocked(modelID)
+	snapshotID, err := s.activeSnapshot(modelID)
 	if err != nil {
 		return nil, err
 	}
 
-	filePath := filepath.Join(s.ModelPath(modelID), "snapshots", manifest.Revision, relPath)
+	filePath := filepath.Join(s.ModelPath(modelID), "snapshots", snapshotID, relPath)
 	return os.Open(filePath)
 }
 
@@ -266,6 +282,12 @@ func (s *Store) OpenFileReader(modelID, relPath string) (*os.File, error) {
 func (s *Store) WriteChunk(modelID, revision, relPath string, totalSize, offset int64, data []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !validModelID(modelID) {
+		return fmt.Errorf("invalid model id %q", modelID)
+	}
+	if !validRevision(revision) {
+		return fmt.Errorf("invalid revision %q", revision)
+	}
 	if !filepath.IsLocal(relPath) {
 		return fmt.Errorf("invalid file path %q", relPath)
 	}
@@ -298,6 +320,12 @@ func (s *Store) WriteChunk(modelID, revision, relPath string, totalSize, offset 
 func (s *Store) VerifyFile(modelID, revision, relPath, expectedSHA256 string) (bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if !validModelID(modelID) {
+		return false, fmt.Errorf("invalid model id %q", modelID)
+	}
+	if !validRevision(revision) {
+		return false, fmt.Errorf("invalid revision %q", revision)
+	}
 	if !filepath.IsLocal(relPath) {
 		return false, fmt.Errorf("invalid file path %q", relPath)
 	}
