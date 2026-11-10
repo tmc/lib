@@ -2476,15 +2476,12 @@ func executeDelta(opts deltaOptions, armSpecs []string) (*DeltaReport, error) {
 		report.Arms = append(report.Arms, arm)
 	}
 
-	// Every run compares the same prefill step, chosen by one rule for all.
+	// Every run is compared under one window rule.
 	var allRuns []*DeltaCaptureRun
 	for _, arm := range report.Arms {
 		allRuns = append(allRuns, arm.RepeatRuns...)
 	}
-	pidx := pairPrefillIndex(allRuns, opts.prefillIndex)
-	for _, r := range allRuns {
-		summarizePrefill(r, pidx)
-	}
+	report.WindowComparable, report.WindowNote = alignDeltaRuns(allRuns, opts.prefillIndex)
 	for _, arm := range report.Arms {
 		arm.Prefill = arm.RepeatRuns[0].Prefill
 		arm.PrefillOpKernelDetails = arm.RepeatRuns[0].prefillOpKernelDetails
@@ -2522,7 +2519,6 @@ func executeDelta(opts deltaOptions, armSpecs []string) (*DeltaReport, error) {
 	}
 
 	// Check window and prefill comparability across arms.
-	report.WindowComparable, report.WindowNote = checkWindowComparable(report.Arms)
 	prefillComparable, prefillNote := checkPrefillComparable(report.Arms)
 	if prefillComparable && !report.WindowComparable {
 		prefillComparable, prefillNote = false, report.WindowNote
@@ -2624,22 +2620,30 @@ func executeDelta(opts deltaOptions, armSpecs []string) (*DeltaReport, error) {
 	return report, nil
 }
 
-// checkWindowComparable reports whether every capture of every arm treated
-// server warm-up alike: all excluded it from the measured window, or none
-// did. A window that kept warm-up steps is not compared with one that
-// dropped them.
-func checkWindowComparable(arms []*DeltaArm) (bool, string) {
+// alignDeltaRuns puts runs under one window rule. It selects every run's
+// prefill step by the one index pairPrefillIndex chooses, and reports, as
+// checkWindowComparable does, whether the runs treated warm-up alike.
+func alignDeltaRuns(runs []*DeltaCaptureRun, prefillIndex int) (bool, string) {
+	pidx := pairPrefillIndex(runs, prefillIndex)
+	for _, r := range runs {
+		summarizePrefill(r, pidx)
+	}
+	return checkWindowComparable(runs)
+}
+
+// checkWindowComparable reports whether runs treated server warm-up alike:
+// all excluded it from the measured window, or none did. A window that kept
+// warm-up steps is not compared with one that dropped them.
+func checkWindowComparable(runs []*DeltaCaptureRun) (bool, string) {
 	kept, dropped := false, false
 	var parts []string
-	for _, a := range arms {
-		for _, r := range a.RepeatRuns {
-			if r.WarmupRule == warmupTooFewPrefills {
-				kept = true
-			} else {
-				dropped = true
-			}
-			parts = append(parts, fmt.Sprintf("%s=%s", r.Tag, r.WarmupRule))
+	for _, r := range runs {
+		if r.WarmupRule == warmupTooFewPrefills {
+			kept = true
+		} else {
+			dropped = true
 		}
+		parts = append(parts, fmt.Sprintf("%s=%s", r.Tag, r.WarmupRule))
 	}
 	if kept && dropped {
 		return false, fmt.Sprintf("not comparable: warm-up rules differ (%s)", strings.Join(parts, ", "))

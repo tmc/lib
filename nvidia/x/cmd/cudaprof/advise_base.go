@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -129,10 +130,8 @@ func adviseAgainstBase(report *advise.Report, target *cudacapture.Capture, path 
 
 	deltaRules, dErr := loadDeltaOpRules(opts.ops)
 	if dErr == nil {
-		dOpts := deltaOptions{limits: limits, prefillIndex: -1}
-		baseRun, bErr := analyzeDeltaCapture("baseline", basePath, deltaRules, dOpts, "", nil, "")
-		targetRun, tErr := analyzeDeltaCapture("target", path, deltaRules, dOpts, "", nil, "")
-		if bErr == nil && tErr == nil && len(baseRun.steadyDecodeIndices) > 0 && len(targetRun.steadyDecodeIndices) > 0 {
+		baseRun, targetRun, pErr := analyzeAdvisePair(basePath, path, deltaRules, limits)
+		if pErr == nil {
 			enrichRunEvidenceFromCapture(baseRun, base, basePath)
 			enrichRunEvidenceFromCapture(targetRun, target, path)
 			adviseSteadyDeltaAgainstBase(report, baseRun, targetRun, deltaRules)
@@ -147,6 +146,28 @@ func adviseAgainstBase(report *advise.Report, target *cudacapture.Capture, path 
 	c.Base.Capture, c.Target.Capture = basePath, path
 	report.RankAgainst(newAdviseBaseline(c, rules))
 	return nil
+}
+
+// analyzeAdvisePair segments the base and target captures into steps under
+// the one window rule delta applies to its arms. It refuses a pair that
+// does not both hold steady decode steps, or whose warm-up rules differ.
+func analyzeAdvisePair(basePath, path string, rules opRules, limits cudacapture.Limits) (baseRun, targetRun *DeltaCaptureRun, err error) {
+	dOpts := deltaOptions{limits: limits, prefillIndex: -1}
+	baseRun, err = analyzeDeltaCapture("baseline", basePath, rules, dOpts, "", nil, "")
+	if err != nil {
+		return nil, nil, err
+	}
+	targetRun, err = analyzeDeltaCapture("target", path, rules, dOpts, "", nil, "")
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(baseRun.steadyDecodeIndices) == 0 || len(targetRun.steadyDecodeIndices) == 0 {
+		return nil, nil, errors.New("a capture has no steady decode steps")
+	}
+	if ok, note := alignDeltaRuns([]*DeltaCaptureRun{baseRun, targetRun}, dOpts.prefillIndex); !ok {
+		return nil, nil, errors.New(note)
+	}
+	return baseRun, targetRun, nil
 }
 
 func adviseSteadyDeltaAgainstBase(report *advise.Report, baseRun, targetRun *DeltaCaptureRun, rules opRules) {

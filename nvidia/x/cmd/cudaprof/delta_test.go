@@ -1951,3 +1951,38 @@ func TestDeltaUntimedKernels(t *testing.T) {
 		t.Errorf("failures %q do not report the untimed kernels", c.Failures)
 	}
 }
+
+// TestAdvisePairWindowRule checks that advise -baseline compares its two
+// captures under delta's one window rule.
+func TestAdvisePairWindowRule(t *testing.T) {
+	dir := t.TempDir()
+	rules, err := loadDeltaOpRules("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	grids := make(map[int]uint32)
+	for _, step := range []int{1, 3, 5, 7, 9, 11, 16, 18, 20, 22} {
+		grids[step] = uint32(300 + step)
+	}
+	many := writeMutatedEngineCapture(t, dir, "ours-many", "ours", 1, 594, 172, 287, 0, setPrefillGrids("ServeRoPEStore", grids), nil)
+	vllm := writeSyntheticEngineCapture(t, dir, "vllm-c1", "vllm", 1, 258, 81, 48, 0)
+	few := writeMutatedEngineCapture(t, dir, "vllm-few", "vllm", 1, 258, 81, 48, 0,
+		setPrefillGrids("void vllm::reshape_and_cache_flash_kernel<__nv_bfloat16>(int)", map[int]uint32{0: 1, 2: 1, 4: 1}), nil)
+
+	base, target, err := analyzeAdvisePair(vllm, many, rules, cudacapture.Limits{})
+	if err != nil {
+		t.Fatalf("analyzeAdvisePair: %v", err)
+	}
+	if target.Prefill.PrefillsInWindow <= 10 {
+		t.Fatalf("target has %d prefills in window, want more than 10", target.Prefill.PrefillsInWindow)
+	}
+	for _, r := range []*DeltaCaptureRun{base, target} {
+		if r.Prefill.Selection != "median token grid" {
+			t.Errorf("%s prefill selection %q, want median token grid", r.Tag, r.Prefill.Selection)
+		}
+	}
+
+	if _, _, err := analyzeAdvisePair(few, many, rules, cudacapture.Limits{}); err == nil || !strings.Contains(err.Error(), "warm-up rules differ") {
+		t.Errorf("analyzeAdvisePair with mixed warm-up rules: err = %v, want warm-up rules differ", err)
+	}
+}

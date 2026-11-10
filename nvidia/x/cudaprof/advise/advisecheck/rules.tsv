@@ -22,7 +22,7 @@ grid-starvation	1	geometry	flag	context	launch geometry labels; SM count	GridBlo
 host-cost	1	timeline	flag	cost|context	API journal; memcpy activity	calls>=2[R] host.go:370; instantiates>=2 and 2*instantiates>=graph launches[U] host.go:383; negligibleDeviceNanos=500000[U] rank.go:306; negligibleHostSharePct=1.0[U] host.go:32	host-idle
 host-dispatch	1	timeline	flag	read-first	API journal (correlation); activity timeline	overhead/span>0.15[U] dispatch.go:62; dominant gap 25[M "one 63.8 ms gap out of 70.4 ms"] duty.go:576	host-idle
 host-loop	1	timeline	flag	cost	activity timeline	same-kernel launches>=50[U] sequence.go:265	launch-overhead
-idle-base	1	base	bound	cost	base capture; target capture (decode-step idle)	idleDelta>=0.01 ms/step[U] advise_base.go:240	NOT_PLANTABLE: upper bound against a base capture; scored by G3 pairs
+idle-base	1	base	bound	cost	base capture; target capture (decode-step idle)	idleDelta>=0.01 ms/step[U] advise_base.go:261	NOT_PLANTABLE: upper bound against a base capture; scored by G3 pairs
 iket-buffer-overflow	1	iket	flag	read-first	IKET trace (header/segment drops)	totalDropped>0[R] iket.go:585	NOT_PLANTABLE: instrument integrity; IKET ring drops
 iket-critical-path	1	iket	flag	cost	IKET trace; DAG	makespan>0 and bottleneck present[R] iket.go:1065	NOT_PLANTABLE: describes the IKET stage DAG; no single kernel cause
 iket-dag-violation	1	iket	flag	read-first	IKET trace; DAG	DefaultGlobalTimerToleranceNs=1024[M "tick resolution measured on NVIDIA L4"] cudaprofile/iket/analysis.go:254	NOT_PLANTABLE: instrument integrity; IKET ordering
@@ -41,8 +41,8 @@ maxreg	1	static	flag	cost	cubin .nv.info (EIATTR_MAXREG_COUNT)	Registers>=MaxReg
 missing-module-code	1	integrity	flag	read-first	capture module census; kernel times	-	NOT_PLANTABLE: capture integrity; a host mutation of the capture, not a kernel cause
 mma-remark	1	static	flag	cost	compiler remarks	-	NOT_PLANTABLE: needs tileiras compiler remarks, which a CUDA C build does not emit
 occupancy	1	static	flag	cost	cubin .nv.info; PTX tcgen05.alloc; launch geometry; device table	Occupancy<1.0[R] occupancy.go:84; 128 threads/block default[U] occupancy.go:22	occupancy-limit
-op-base	1	base	bound	cost	base capture; target capture (decode-step op table)	delta>=0.008 ms/step[U] advise_base.go:222; gemm skip rel<0.025 and delta<0.05 ms[U] advise_base.go:227	NOT_PLANTABLE: upper bound against a base capture; scored by G3 pairs
-op-prefill-base	1	base	bound	cost	base capture; target capture (prefill op table)	token grids within 2x[U] advise_base.go:248; delta>=0.10 ms/step[U] advise_base.go:256	NOT_PLANTABLE: upper bound against a base capture; scored by G3 pairs
+op-base	1	base	bound	cost	base capture; target capture (decode-step op table)	delta>=0.008 ms/step[U] advise_base.go:243; gemm skip rel<0.025 and delta<0.05 ms[U] advise_base.go:248	NOT_PLANTABLE: upper bound against a base capture; scored by G3 pairs
+op-prefill-base	1	base	bound	cost	base capture; target capture (prefill op table)	token grids within 2x[U] advise_base.go:269; delta>=0.10 ms/step[U] advise_base.go:277	NOT_PLANTABLE: upper bound against a base capture; scored by G3 pairs
 opaque-duty	1	integrity	flag	read-first	activity timeline (graph replay envelopes)	deviceIdleCriticalPct=50[R] duty.go:366	NOT_PLANTABLE: capture-mode control (graph replay), section 3.3.3
 ptx-arch	1	static	flag	read-first	PTX	module target below instruction minimum `!architectureCompatible(target, req)`[R] analyze.go:335	NOT_PLANTABLE: module cannot run on the target; integrity check
 ptx-mad-wide	1	static	flag	context	PTX (no SASS for kernel)	target>=sm_90[H] analyze.go:365; 2 rows per kernel[U] analyze.go:424	UNPLANTED: static PTX pattern read only without SASS
