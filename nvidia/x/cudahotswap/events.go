@@ -3,9 +3,11 @@ package cudahotswap
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 // Gap identifies an inclusive range of report sequences that is no longer
@@ -289,6 +291,34 @@ func cloneEventReport(r *Report) *Report {
 		c.Unmeasured[i] = strings.Clone(c.Unmeasured[i])
 	}
 	return &c
+}
+
+// reportEventTextMax bounds a compile log or reason in a published event.
+// Both usually carry the same compiler output, so two of them stay well
+// inside the 64 KiB event budget.
+const reportEventTextMax = 8 << 10
+
+// truncateEventReport shortens r's compile log and reason to
+// reportEventTextMax, keeping the head where compilers put the first
+// diagnostic. It copies r.Compile rather than modifying the caller's report.
+func truncateEventReport(r *Report) {
+	r.Reason = truncateEventText(r.Reason)
+	if c := r.Compile; c != nil && len(c.Log) > reportEventTextMax {
+		copied := *c
+		copied.Log = truncateEventText(c.Log)
+		r.Compile = &copied
+	}
+}
+
+func truncateEventText(s string) string {
+	if len(s) <= reportEventTextMax {
+		return s
+	}
+	n := reportEventTextMax
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return fmt.Sprintf("%s\n[truncated %d bytes]", s[:n], len(s)-n)
 }
 
 // The budget bounds retained Go values, not encoded JSON bytes. Check before

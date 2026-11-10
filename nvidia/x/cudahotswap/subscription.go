@@ -19,7 +19,8 @@ type Subscription struct {
 
 // Subscribe replays retained reports after since and streams subsequent ones.
 // Each service retains 64 reports, admits 32 subscribers and buffers 65 events
-// per subscriber. Reports exceeding the 64 KiB retained-value budget are refused.
+// per subscriber. Compile logs and reasons longer than 8 KiB are truncated with
+// a marker; reports still exceeding the 64 KiB retained-value budget are refused.
 // A cursor older than the ring receives an explicit Gap before retained reports.
 // This method takes no GPU lease.
 func (s *Service) Subscribe(ctx context.Context, since uint64) (*Subscription, error) {
@@ -92,6 +93,7 @@ func (s *Service) publishReport(state State, report *Report) (uint64, error) {
 	r := *report
 	r.Generation = state.Generation
 	r.ConfigRevision = state.ConfigRevision
+	truncateEventReport(&r)
 	return s.reports.append(state, &r)
 }
 

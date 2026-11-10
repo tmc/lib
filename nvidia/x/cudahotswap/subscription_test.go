@@ -190,7 +190,7 @@ func TestServiceReportBudgetAndConcurrentShutdown(t *testing.T) {
 	s, _ := testService(t, &serviceLoader{kernel: &serviceKernel{raw: 1}})
 	registerService(t, s)
 	state, _ := s.Status("kernel")
-	if seq, err := s.publishReport(state, &Report{Reason: strings.Repeat("x", 64<<10)}); seq != 0 || err == nil || s.reports.sequence != 0 {
+	if seq, err := s.publishReport(state, &Report{Task: strings.Repeat("x", 64<<10)}); seq != 0 || err == nil || s.reports.sequence != 0 {
 		t.Fatal("oversized report consumed sequence or retention")
 	}
 	var wg sync.WaitGroup
