@@ -62,7 +62,7 @@ func TestNVFP4GEMVNative(t *testing.T) {
 
 	for _, batch := range []int{1, 3, 8} {
 		f := newNVFP4GEMVFixture(t, n, k, batch)
-		y := runNVFP4GEMVNative(t, dev, owner, kernel, f, f.w.Scales)
+		y := runNVFP4GEMVNative(t, dev, owner, kernel, f.w.Packed, f.w.Scales, f.xPacked, f.xScales, f.w.TensorScale, f.n, f.batch)
 		f.check(t, y)
 
 		halved := make([]byte, len(f.w.Scales))
@@ -72,7 +72,7 @@ func TestNVFP4GEMVNative(t *testing.T) {
 				halved[i] = c - 8
 			}
 		}
-		y = runNVFP4GEMVNative(t, dev, owner, kernel, f, halved)
+		y = runNVFP4GEMVNative(t, dev, owner, kernel, f.w.Packed, halved, f.xPacked, f.xScales, f.w.TensorScale, f.n, f.batch)
 		var worst float64
 		for i, want := range f.want {
 			if want != 0 {
@@ -85,9 +85,11 @@ func TestNVFP4GEMVNative(t *testing.T) {
 	}
 }
 
-// runNVFP4GEMVNative uploads f with weight scales wScales, launches kernel
-// with grid n/16, and returns y.
-func runNVFP4GEMVNative(t *testing.T, dev *cuda.Device, owner *cudatest.DeviceOwner, kernel *cuda.Kernel, f *nvfp4GEMVFixture, wScales []byte) []float32 {
+// runNVFP4GEMVNative uploads an NVFP4 weight with n rows and a batch of NVFP4
+// activations, launches kernel with grid n/16, and returns y, [batch, n].
+// y starts as NaN, so an element the kernel does not store cannot match.
+func runNVFP4GEMVNative(t *testing.T, dev *cuda.Device, owner *cudatest.DeviceOwner, kernel *cuda.Kernel,
+	wPacked, wScales, xPacked, xScales []byte, alpha float32, n, batch int) []float32 {
 	t.Helper()
 	upload := func(data []byte) cudamem.Slice[uint8] {
 		s, err := cudamem.Alloc[uint8](dev, len(data))
@@ -100,14 +102,14 @@ func runNVFP4GEMVNative(t *testing.T, dev *cuda.Device, owner *cudatest.DeviceOw
 		}
 		return s
 	}
-	wP, wS := upload(f.w.Packed), upload(wScales)
-	xP, xS := upload(f.xPacked), upload(f.xScales)
-	y, err := cudamem.Alloc[float32](dev, f.batch*f.n)
+	wP, wS := upload(wPacked), upload(wScales)
+	xP, xS := upload(xPacked), upload(xScales)
+	y, err := cudamem.Alloc[float32](dev, batch*n)
 	if err != nil {
 		t.Fatal(err)
 	}
 	owner.Defer(y.Free)
-	out := make([]float32, f.batch*f.n)
+	out := make([]float32, batch*n)
 	for i := range out {
 		out[i] = float32(math.NaN())
 	}
@@ -115,8 +117,8 @@ func runNVFP4GEMVNative(t *testing.T, dev *cuda.Device, owner *cudatest.DeviceOw
 		t.Fatal(err)
 	}
 	err = dev.WithContext(func() error {
-		if err := cudalaunch.OwnedKernel(kernel).Grid(uint32(f.n/16), 1, 1).Block(32, 1, 1).
-			Launch(wP, wS, xP, xS, f.w.TensorScale, y, int32(f.batch)); err != nil {
+		if err := cudalaunch.OwnedKernel(kernel).Grid(uint32(n/16), 1, 1).Block(32, 1, 1).
+			Launch(wP, wS, xP, xS, alpha, y, int32(batch)); err != nil {
 			return fmt.Errorf("launch: %w", err)
 		}
 		return y.CopyToHost(out)
