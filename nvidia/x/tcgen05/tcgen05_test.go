@@ -391,3 +391,124 @@ func TestTCGen05GEMMEmulated(t *testing.T) {
 		})
 	}
 }
+
+// ropeInvFreq returns the RoPE inverse frequencies theta^(-2i/dim) as the
+// float32 tables the kernels read.
+func ropeInvFreq(theta float64, dim int) []float32 {
+	f := make([]float32, dim/2)
+	for i := range f {
+		f[i] = float32(math.Pow(theta, -float64(2*i)/float64(dim)))
+	}
+	return f
+}
+
+// ropePositions spans [0, 131072] with dense small positions, powers of two
+// and their neighbours, and pseudo-random positions in between.
+func ropePositions() []float32 {
+	var p []float32
+	for i := range 16 {
+		p = append(p, float32(i))
+	}
+	for s := 16; s <= 131072; s *= 2 {
+		p = append(p, float32(s-1), float32(s), float32(s+1))
+	}
+	r := rand.New(rand.NewPCG(7, 7))
+	for range 32 {
+		p = append(p, float32(r.IntN(131073)))
+	}
+	return p
+}
+
+// TestRoPETurnsEmulated checks eg_rope_turns and eg_sincos_2pi_f32 against
+// float64 sin and cos of pos*inv_freq over pos in [0, 131072], for the
+// float32 inv_freq tables of two RoPE thetas. The host emulator evaluates
+// eg_sincos_2pi_f32 in float64, so the bound measures the range reduction
+// alone; sin.approx.2pi adds at most 2^-20 on the device.
+func TestRoPETurnsEmulated(t *testing.T) {
+	var pos, freq []float32
+	for _, theta := range []float64{10000, 500000} {
+		for _, f := range append(ropeInvFreq(theta, 128), 1) {
+			for _, p := range ropePositions() {
+				pos = append(pos, p)
+				freq = append(freq, f)
+			}
+		}
+	}
+	n := len(pos)
+
+	// Control: rounding the angle to float32 before sin, as sincosf(pos*f)
+	// does, must miss the bound at these positions, or they do not exercise
+	// the reduction.
+	var naive float64
+	for i := range n {
+		a := float64(pos[i]) * float64(freq[i])
+		naive = max(naive, math.Abs(math.Sin(float64(pos[i]*freq[i]))-math.Sin(a)))
+	}
+	const bound = 0x1p-22
+	if naive <= math.Exp2(-14.2) {
+		t.Fatalf("float32 angle control error %g <= 2^-14.2; positions do not exercise range reduction", naive)
+	}
+
+	src := `
+__global__ void rope_emu(const float* pos, const float* inv_freq, float* turns, float* s, float* c, int n) {
+    for (int i = 0; i < n; i++) {
+        turns[i] = eg_rope_turns(pos[i], inv_freq[i]);
+        eg_sincos_2pi_f32(turns[i], &s[i], &c[i]);
+    }
+}
+`
+	res := runEmu(t, src,
+		fmt.Sprintf("eg_emu_launch(dim3(1), dim3(1), 0, rope_emu, pos, inv_freq, turns, s, c, %d)", n),
+		emuBuf{"pos", "float", f32Bytes(pos)},
+		emuBuf{"inv_freq", "float", f32Bytes(freq)},
+		emuBuf{"turns", "float", poison(4 * n)},
+		emuBuf{"s", "float", poison(4 * n)},
+		emuBuf{"c", "float", poison(4 * n)},
+	)
+	turns, s, c := bytesF32(res["turns"]), bytesF32(res["s"]), bytesF32(res["c"])
+	var worst float64
+	for i := range n {
+		if math.Abs(float64(turns[i])) > 0.5+0x1p-20 {
+			t.Fatalf("pos %g inv_freq %g: turns %g outside [-0.5, 0.5]", pos[i], freq[i], turns[i])
+		}
+		a := float64(pos[i]) * float64(freq[i])
+		es := math.Abs(float64(s[i]) - math.Sin(a))
+		ec := math.Abs(float64(c[i]) - math.Cos(a))
+		if es > bound || ec > bound || math.IsNaN(es) || math.IsNaN(ec) {
+			t.Fatalf("pos %g inv_freq %g: sin %g cos %g, want %g %g (error %g %g > 2^-22)",
+				pos[i], freq[i], s[i], c[i], math.Sin(a), math.Cos(a), es, ec)
+		}
+		worst = max(worst, es, ec)
+	}
+	t.Logf("%d angles: max abs error %g (2^%.1f); float32-angle control %g (2^%.1f)",
+		n, worst, math.Log2(worst), naive, math.Log2(naive))
+}
+
+// TestSinCos2PiSource checks that eg_sincos_2pi_f32 issues the PTX 9.5
+// cycle-domain instructions only under CUDA 13.5 or later, and falls back
+// to sincospif otherwise. The host emulator cannot run either branch.
+func TestSinCos2PiSource(t *testing.T) {
+	i := strings.Index(Prelude, "EG_DEV void eg_sincos_2pi_f32(")
+	if i < 0 {
+		t.Fatal("Prelude does not define eg_sincos_2pi_f32")
+	}
+	body := Prelude[i:]
+	body = body[:strings.Index(body, "\n}\n")]
+	ptx95 := "#elif defined(__CUDACC_VER_MAJOR__) && (__CUDACC_VER_MAJOR__ > 13 || (__CUDACC_VER_MAJOR__ == 13 && __CUDACC_VER_MINOR__ >= 5))"
+	g := strings.Index(body, ptx95)
+	e := strings.Index(body, "#else")
+	if g < 0 || e < g {
+		t.Fatalf("eg_sincos_2pi_f32 lacks the CUDA 13.5 guard:\n%s", body)
+	}
+	for _, want := range []string{
+		`asm("sin.approx.2pi.ftz.f32 %0, %1;" : "=f"(s) : "f"(turns));`,
+		`asm("cos.approx.2pi.ftz.f32 %0, %1;" : "=f"(c) : "f"(turns));`,
+	} {
+		if !strings.Contains(body[g:e], want) {
+			t.Errorf("CUDA 13.5 branch missing %s", want)
+		}
+	}
+	if !strings.Contains(body[e:], "sincospif(2.0f * turns, s_out, c_out);") {
+		t.Error("pre-13.5 branch does not fall back to sincospif")
+	}
+}

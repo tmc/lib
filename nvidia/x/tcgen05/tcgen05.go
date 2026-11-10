@@ -182,6 +182,44 @@ template <int V> EG_DEV void eg_store(uint8_t* p, const float* v) {
     for (int i = 0; i < V; i += 2) reinterpret_cast<uint16_t*>(p)[i / 2] = eg_f32x2_to_e4m3x2(v[i], v[i + 1]);
 }
 
+// eg_rope_turns returns the RoPE angle pos*inv_freq, in turns (1 turn = 2π
+// radians), reduced to [-0.5, 0.5]. inv_freq is in radians per position.
+// Both products carry their rounding error forward (1/2π as hi+lo, pos*f as
+// hi+lo) and only the integer turns are dropped, so the result is within
+// about 2^-24 turns of pos*inv_freq/2π for any pos below 2^24. Rounding the
+// angle to float first, as sincosf(pos*inv_freq) does, loses 2^-8 radians at
+// pos = 131072.
+EG_DEV float eg_rope_turns(float pos, float inv_freq) {
+    const float inv_2pi_hi = 0.159154937f;    // float(1/2π)
+    const float inv_2pi_lo = 6.42063824e-09f; // 1/2π - inv_2pi_hi
+    const float f_hi = __fmul_rn(inv_freq, inv_2pi_hi);
+    const float f_lo = fmaf(inv_freq, inv_2pi_lo, fmaf(inv_freq, inv_2pi_hi, -f_hi));
+    const float t_hi = __fmul_rn(pos, f_hi);
+    const float t_lo = fmaf(pos, f_lo, fmaf(pos, f_hi, -t_hi));
+    return __fadd_rn(t_hi - rintf(t_hi), t_lo);
+}
+
+// eg_sincos_2pi_f32 sets *s_out and *c_out to sin and cos of turns*2π.
+// With CUDA 13.5 or later it issues PTX 9.5 sin.approx.2pi.ftz.f32 and
+// cos.approx.2pi.ftz.f32, whose maximum absolute error is 2^-20 for turns in
+// [-1, 1] and undefined beyond [-50, 50]; reduce with eg_rope_turns first.
+// Older toolkits use sincospif.
+EG_DEV void eg_sincos_2pi_f32(float turns, float* s_out, float* c_out) {
+#if defined(EG_HOST_EMU)
+    const double a = 6.283185307179586476925 * (double)turns;
+    *s_out = (float)sin(a);
+    *c_out = (float)cos(a);
+#elif defined(__CUDACC_VER_MAJOR__) && (__CUDACC_VER_MAJOR__ > 13 || (__CUDACC_VER_MAJOR__ == 13 && __CUDACC_VER_MINOR__ >= 5))
+    float s, c;
+    asm("sin.approx.2pi.ftz.f32 %0, %1;" : "=f"(s) : "f"(turns));
+    asm("cos.approx.2pi.ftz.f32 %0, %1;" : "=f"(c) : "f"(turns));
+    *s_out = s;
+    *c_out = c;
+#else
+    sincospif(2.0f * turns, s_out, c_out);
+#endif
+}
+
 EG_DEV float eg_sigmoid(float x) { return 1.0f / (1.0f + expf(-x)); }
 EG_DEV float eg_silu(float x) { return x / (1.0f + expf(-x)); }
 #endif // EG_PRELUDE
