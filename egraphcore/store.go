@@ -36,6 +36,17 @@ func (s *Store[ID, Class]) Find(id ID) ID {
 	return Find(s.parent, id)
 }
 
+// Parent returns the class ID that id links to in the union-find, without
+// following the link further or compressing the path. A root links to
+// itself. It returns false for an ID the store did not allocate. Parent
+// lets a checker walk the union-find with its own code.
+func (s *Store[ID, Class]) Parent(id ID) (ID, bool) {
+	if s == nil || uint64(id) >= uint64(len(s.parent)) {
+		return id, false
+	}
+	return s.parent[id], true
+}
+
 // RootPairStatus reports the result of resolving two class IDs in a Store.
 type RootPairStatus uint8
 
