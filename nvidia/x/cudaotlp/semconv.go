@@ -8,7 +8,7 @@ import (
 )
 
 // SchemaVersion identifies the cudaotlp profiling attribute vocabulary.
-const SchemaVersion = "1.18.0"
+const SchemaVersion = "1.19.0"
 
 // SpanKinds returns the registered profiling span kinds in sorted order.
 func SpanKinds() []string {
@@ -128,7 +128,9 @@ counters_joined_spans
 cpu_end_ns
 cpu_start_ns
 critical_path_share
+cta_barrier_slack_ns
 cta_id
+cta_start_delay_ns
 cta_x
 cta_y
 cta_z
@@ -349,6 +351,7 @@ host_to_device_gap_unresolved
 http.request.method
 idle_ms
 idle_ms_per_step
+iket.active_sms
 iket.all_warps
 iket.all_warps_enabled
 iket.argmax.vocab_scan.max_ns
@@ -368,6 +371,8 @@ iket.compute.max_ns
 iket.compute.min_ns
 iket.compute.p50_ns
 iket.compute.p99_ns
+iket.ctas_per_sm_max
+iket.ctas_per_sm_min
 iket.cycles_max
 iket.cycles_p50
 iket.decode_attention.max_ns
@@ -488,6 +493,7 @@ iket.scale_logits_fp8.max_ns
 iket.scale_logits_fp8.min_ns
 iket.scale_logits_fp8.p50_ns
 iket.scale_logits_fp8.p99_ns
+iket.sm_busy_imbalance_pct
 iket.source_header
 iket.stage.count
 iket.stage.max_ns
@@ -514,11 +520,15 @@ iket.swiglu.silu_compute.max_ns
 iket.swiglu.silu_compute.min_ns
 iket.swiglu.silu_compute.p50_ns
 iket.swiglu.silu_compute.p99_ns
+iket.tail_wave_ns
 iket.tick_ns
+iket.total_barrier_wait_ns
+iket.total_ctas
 iket.total_warps_traced
 iket.trace_level
 iket.warp_count
 iket.warp_ranges
+iket.wave_count
 iket.writeback.max_ns
 iket.writeback.min_ns
 iket.writeback.p50_ns
@@ -630,6 +640,8 @@ prefill_rows
 prefill_steps
 prefill_tokens
 prefill_us_per_tok
+prev_stage
+prev_stage_gap_ns
 process.pid
 prologue_ns
 promoted
@@ -833,6 +845,7 @@ warp_skew_ns
 warps_active_avg
 wave.id
 wave.request_ids
+wave_index
 `
 
 var registeredAttributeKeys = strings.Fields(attributeKeys)
@@ -880,6 +893,7 @@ idle_ms_per_step
 iket.effective_sm_clock_ghz
 iket.gemm_node_coverage
 iket.graph_launch_coverage
+iket.sm_busy_imbalance_pct
 iqr_ratio
 itl_ms
 kernels_per_step
