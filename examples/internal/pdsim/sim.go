@@ -168,10 +168,20 @@ func RunClosedLoop(cfg SimConfig, policy Policy, reqs []RequestSpec, concurrency
 // RunOpenLoop simulates open-loop execution where each request arrives at its
 // RequestSpec.ArrivalTime.
 func RunOpenLoop(cfg SimConfig, policy Policy, reqs []RequestSpec) SimMetrics {
+	return RunCappedOpenLoop(cfg, policy, reqs, 0)
+}
+
+// RunCappedOpenLoop simulates open-loop execution with at most limit
+// requests in flight, as servebench runs Poisson arrivals under a
+// concurrency cap. A request arriving at the cap waits in an admission
+// queue until one completes; its TTFT counts from its arrival, so it
+// includes that wait. A limit of 0 means no cap.
+func RunCappedOpenLoop(cfg SimConfig, policy Policy, reqs []RequestSpec, limit int) SimMetrics {
+	limit = max(0, limit)
 	if cfg.NumGPUs <= 1 && cfg.Level == LevelGPU {
-		return runSingleGPU(cfg, policy, reqs, 0, false)
+		return runSingleGPU(cfg, policy, reqs, limit, false)
 	}
-	return runMultiGPU(cfg, policy, reqs, 0, false)
+	return runMultiGPU(cfg, policy, reqs, limit, false)
 }
 
 func resolvePredictor(cfg SimConfig, policy Policy) OutputLengthPredictor {
@@ -244,11 +254,18 @@ func runSingleGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency
 	}
 	sortFuture()
 
+	// An open-loop run with a concurrency cap admits an arrival only
+	// while fewer than concurrency requests are in flight.
+	var admitted int
+	atCap := func() bool {
+		return !closedLoop && concurrency > 0 && admitted-len(completed) >= concurrency
+	}
 	admitUpTo := func(tMS float64) {
-		for len(futureArrs) > 0 && futureArrs[0].arrivalMS <= tMS+1e-9 {
+		for len(futureArrs) > 0 && futureArrs[0].arrivalMS <= tMS+1e-9 && !atCap() {
 			r := futureArrs[0]
 			futureArrs = futureArrs[1:]
 			pending = append(pending, r)
+			admitted++
 		}
 	}
 
@@ -402,7 +419,7 @@ func runSingleGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency
 			if len(futureArrs) == 0 {
 				break
 			}
-			tMS = futureArrs[0].arrivalMS
+			tMS = max(tMS, futureArrs[0].arrivalMS)
 			continue
 		}
 
@@ -727,14 +744,21 @@ func runMultiGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency 
 		r.gpu = g
 	}
 
+	// An open-loop run with a concurrency cap admits an arrival only
+	// while fewer than concurrency requests are in flight.
+	var admitted int
+	atCap := func() bool {
+		return !closedLoop && concurrency > 0 && admitted-len(completed) >= concurrency
+	}
 	admitUpTo := func(tMS float64) {
-		for len(futureArrs) > 0 && futureArrs[0].arrivalMS <= tMS+1e-9 {
+		for len(futureArrs) > 0 && futureArrs[0].arrivalMS <= tMS+1e-9 && !atCap() {
 			r := futureArrs[0]
 			futureArrs = futureArrs[1:]
 			if cfg.Router != nil {
 				route(r)
 			}
 			pending = append(pending, r)
+			admitted++
 		}
 	}
 
@@ -866,8 +890,8 @@ func runMultiGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency 
 						nextT = xf.readyMS
 					}
 				}
-				if len(futureArrs) > 0 && futureArrs[0].arrivalMS < nextT {
-					nextT = futureArrs[0].arrivalMS
+				if len(futureArrs) > 0 && futureArrs[0].arrivalMS < nextT && !atCap() {
+					nextT = max(tMS, futureArrs[0].arrivalMS)
 				}
 				tMS = nextT
 				continue
@@ -875,7 +899,7 @@ func runMultiGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency 
 			if len(futureArrs) == 0 {
 				break
 			}
-			tMS = futureArrs[0].arrivalMS
+			tMS = max(tMS, futureArrs[0].arrivalMS)
 			continue
 		}
 
