@@ -900,3 +900,44 @@ func walk(b []byte, fn func(field int, wireType int, bytesVal []byte, uintVal ui
 	}
 	return nil
 }
+
+// TestSystemInfoRedactsHost plants a host name, an address and a home
+// path in Host: none may reach the resource attributes or a capture's
+// spans, and equal names must give equal tokens.
+func TestSystemInfoRedactsHost(t *testing.T) {
+	for _, host := range []string{"gpu-node-17.example.com", "10.20.30.40", "/home/alice/box"} {
+		si := SystemInfo{Host: host, GPUName: "NVIDIA GB10"}
+		attrs := si.ResourceAttrs("svc")
+		data, err := MarshalTraces([]Span{{TraceID: "4bf92f3577b34da6a3ce929d0e0e4736", SpanID: "00f067aa0ba902b7", Name: "s", Start: 1, End: 2,
+			Attrs: map[string]any{"span_kind": SpanKindCapture}}}, &EncodeOptions{SystemInfo: &si})
+		if err != nil {
+			t.Fatal(err)
+		}
+		js, _ := json.Marshal(attrs)
+		for _, b := range [][]byte{js, data} {
+			for _, v := range []string{host, "gpu-node", "10.20.30.40", "alice"} {
+				if bytes.Contains(b, []byte(v)) {
+					t.Errorf("host %q: output holds %q", host, v)
+				}
+			}
+		}
+		tok, _ := attrs["host"].(string)
+		if !strings.HasPrefix(tok, "[site-") || attrs["Host"] != tok {
+			t.Errorf("host %q: attrs host=%v Host=%v, want one site token", host, attrs["host"], attrs["Host"])
+		}
+		if again := si.ResourceAttrs("")["host"]; again != tok {
+			t.Errorf("host %q: tokens %v and %v differ", host, tok, again)
+		}
+		if hostToken(tok) != tok {
+			t.Errorf("hostToken(%q) changed a token", tok)
+		}
+	}
+	if a, b := hostToken("node-a"), hostToken("node-b"); a == b {
+		t.Errorf("two hosts share token %s", a)
+	}
+	// Package redact does not replace a value under three bytes: such a
+	// name must be dropped, not exported.
+	if attrs := (SystemInfo{Host: "n7"}).ResourceAttrs(""); attrs["host"] != nil || attrs["Host"] != nil {
+		t.Errorf("short host exported as host=%v Host=%v", attrs["host"], attrs["Host"])
+	}
+}

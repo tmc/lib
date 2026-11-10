@@ -13,12 +13,15 @@ import (
 	"math"
 	"os"
 	"reflect"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/x/cuptiactivity"
+	"github.com/tmc/lib/nvidia/x/redact"
 	"github.com/tmc/lib/nvidia/x/spanschema"
 )
 
@@ -93,6 +96,11 @@ type Event struct {
 // SystemInfo holds hardware, driver, CUDA toolchain, and build provenance
 // attached to OTLP resource attributes and capture root spans.
 type SystemInfo struct {
+	// Host is the host name. It is never exported as is: the "host"
+	// attribute holds a keyed token of it from package
+	// github.com/tmc/lib/nvidia/x/redact, [site-xxxxxxxx], equal for
+	// equal names within one process, so spans show which ran together
+	// but not where.
 	Host               string
 	GPUName            string
 	SMArch             string
@@ -127,7 +135,7 @@ func (s SystemInfo) ResourceAttrs(serviceName string) map[string]any {
 			m[k2] = v
 		}
 	}
-	setStr("host", "Host", s.Host)
+	setStr("host", "Host", hostToken(s.Host))
 	setStr("gpu", "GPUName", s.GPUName)
 	setStr("gpu_name", "", s.GPUName)
 	setStr("sm_arch", "SMArch", s.SMArch)
@@ -155,6 +163,28 @@ func (s SystemInfo) ResourceAttrs(serviceName string) map[string]any {
 		m["ceiling_bf16_tflops"] = s.CeilingBF16TFLOPS
 	}
 	return m
+}
+
+// hostKey keys the host tokens of this process.
+var hostKey = sync.OnceValue(func() []byte {
+	key, _ := redact.LoadKey("") // a random key; LoadKey("") cannot fail
+	return key
+})
+
+var tokenRE = regexp.MustCompile(`^\[[a-z0-9]+-[0-9a-f]{8}\]$`)
+
+// hostToken returns host replaced by a keyed token, or host if it is
+// already a token. A name too short for package redact to replace is
+// dropped.
+func hostToken(host string) string {
+	if tokenRE.MatchString(host) {
+		return host
+	}
+	out := string(redact.New(hostKey(), []string{host}, nil).Replace([]byte(host)))
+	if !tokenRE.MatchString(out) {
+		return ""
+	}
+	return out
 }
 
 // applyToCaptureAttrs copies non-empty SystemInfo fields onto a capture root
