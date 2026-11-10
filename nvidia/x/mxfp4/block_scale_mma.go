@@ -102,9 +102,13 @@ type BlockScaleMMAConfig struct {
 	RequireHardwareMMA bool
 }
 
+// supportsHardwareBlockScaleMMA reports whether arch accepts mma.sync with
+// .kind::mxf4.block_scale. The PTX ISA requires sm_120a, or sm_120f or later
+// in the same family; sm_100-family parts reach block scaling only through
+// tcgen05.mma.
 func supportsHardwareBlockScaleMMA(arch string) bool {
 	switch strings.TrimSpace(arch) {
-	case "sm_100a", "sm_120a", "sm_121a":
+	case "sm_120a", "sm_120f", "sm_121a", "sm_121f":
 		return true
 	default:
 		return false
@@ -117,7 +121,7 @@ func isKnownTargetArch(arch string) bool {
 		return false
 	}
 	rest := a[3:]
-	if strings.HasSuffix(rest, "a") {
+	if strings.HasSuffix(rest, "a") || strings.HasSuffix(rest, "f") {
 		rest = rest[:len(rest)-1]
 	}
 	if len(rest) == 0 {
@@ -139,10 +143,11 @@ type BlockScaleMMAPlan struct {
 
 // NewBlockScaleMMAPlan validates cfg and constructs a BlockScaleMMAPlan.
 //
-// Targets "sm_100a", "sm_120a", and "sm_121a" lower to the Blackwell
+// Targets "sm_120a", "sm_120f", "sm_121a", and "sm_121f" lower to the Blackwell
 // mma.sync.aligned.m16n8k64.row.col.kind::mxf4.block_scale.scale_vec::2X.f32.e2m1.e2m1.f32.ue8m0
-// instruction. Earlier targets return an error wrapping [cudaerrors.ErrUnsupported]
-// when RequireHardwareMMA is true, or select the LUT/BF16 fallback path when false.
+// instruction. Other targets, including the sm_100 family, return an error
+// wrapping [cudaerrors.ErrUnsupported] when RequireHardwareMMA is true, or
+// select the LUT fallback path when false.
 func NewBlockScaleMMAPlan(cfg BlockScaleMMAConfig) (*BlockScaleMMAPlan, error) {
 	if cfg.M <= 0 || cfg.M%16 != 0 {
 		return nil, fmt.Errorf("mxfp4: M (%d) must be a positive multiple of 16", cfg.M)
@@ -287,7 +292,7 @@ func isValidCUDAIdent(s string) bool {
 // EmitCUDA emits standalone NVRTC-clean CUDA C++ device code (without
 // #include <stdint.h>) defining funcName and its warp-level m16n8k64 MXFP4
 // block-scaled Tensor Core helper alongside a software LUT fallback for targets
-// below sm_100.
+// outside the sm_120 family.
 func (p *BlockScaleMMAPlan) EmitCUDA(funcName string) (string, error) {
 	if p == nil {
 		return "", fmt.Errorf("mxfp4: nil BlockScaleMMAPlan")
@@ -331,7 +336,8 @@ func (p *BlockScaleMMAPlan) EmitCUDA(funcName string) (string, error) {
 	b.WriteString("    float c0, float c1, float c2, float c3,\n")
 	b.WriteString("    uint32_t sfa, uint32_t sfb)\n")
 	b.WriteString("{\n")
-	b.WriteString("#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 1000)\n")
+	b.WriteString("#if defined(__CUDA_ARCH_FEAT_SM120_ALL) || defined(__CUDA_ARCH_FEAT_SM121_ALL) || " +
+		"(defined(__CUDA_ARCH_FAMILY_SPECIFIC__) && __CUDA_ARCH__ >= 1200 && __CUDA_ARCH__ < 1300)\n")
 	b.WriteString("    asm volatile(\n")
 	b.WriteString("        \"mma.sync.aligned.m16n8k64.row.col.kind::mxf4.block_scale.scale_vec::2X.f32.e2m1.e2m1.f32.ue8m0 \"\n")
 	b.WriteString("        \"{%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%10, %11, %12, %13}, %14, {0, 0}, %15, {0, 0};\\n\"\n")

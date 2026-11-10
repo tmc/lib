@@ -22,8 +22,8 @@
 // model-workload campaign against the production precision path. Block-scaled
 // Blackwell Tensor Core lowering
 // (mma.sync.aligned.m16n8k64.row.col.kind::mxf4.block_scale.scale_vec::2X.f32.e2m1.e2m1.f32.ue8m0
-// with conformant E8M0 ue8m0 scales on sm_100a and sm_121a, and LUT/BF16-cvt
-// fallback on earlier targets) is tracked alongside the float32-scaled path so
+// with conformant E8M0 ue8m0 scales on the sm_120 family, sm_120a and sm_121a,
+// and a LUT fallback elsewhere, sm_100a included) is tracked alongside the float32-scaled path so
 // callers can test bit-exact OCP E2M1+E8M0 interchange.
 //
 // NVFP4 weights use 16-element blocks with unsigned E4M3 scales and one

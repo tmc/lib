@@ -130,7 +130,19 @@ func TestNewBlockScaleMMAPlan(t *testing.T) {
 			wantHWMMA: true,
 		},
 		{
-			name: "sm_100a_hw_mma",
+			name: "sm_121f_hw_mma",
+			cfg: BlockScaleMMAConfig{
+				M:                  16,
+				N:                  8,
+				K:                  64,
+				TargetArch:         "sm_121f",
+				RequireHardwareMMA: true,
+			},
+			wantHWMMA: true,
+		},
+		{
+			// mma.sync block_scale is sm_120-family only; sm_100a uses tcgen05.mma.
+			name: "sm_100a_require_hw_unsupported",
 			cfg: BlockScaleMMAConfig{
 				M:                  16,
 				N:                  8,
@@ -138,7 +150,19 @@ func TestNewBlockScaleMMAPlan(t *testing.T) {
 				TargetArch:         "sm_100a",
 				RequireHardwareMMA: true,
 			},
-			wantHWMMA: true,
+			wantErr:         true,
+			wantUnsupported: true,
+		},
+		{
+			name: "sm_100a_lut_fallback",
+			cfg: BlockScaleMMAConfig{
+				M:                  16,
+				N:                  8,
+				K:                  64,
+				TargetArch:         "sm_100a",
+				RequireHardwareMMA: false,
+			},
+			wantHWMMA: false,
 		},
 		{
 			name: "sm_80_require_hw_unsupported",
@@ -268,6 +292,13 @@ func TestBlockScaleMMASimulateGEMMAndEmitCUDA(t *testing.T) {
 	const wantOperands = "{%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%10, %11, %12, %13}, %14, {0, 0}, %15, {0, 0};"
 	if !strings.Contains(src, wantOperands) {
 		t.Errorf("EmitCUDA missing exact PTX operands %q", wantOperands)
+	}
+	// The asm must be compiled only for the sm_120 family: an sm_100a build
+	// would otherwise reach an instruction ptxas rejects there.
+	const wantGuard = "#if defined(__CUDA_ARCH_FEAT_SM120_ALL) || defined(__CUDA_ARCH_FEAT_SM121_ALL) || " +
+		"(defined(__CUDA_ARCH_FAMILY_SPECIFIC__) && __CUDA_ARCH__ >= 1200 && __CUDA_ARCH__ < 1300)\n"
+	if !strings.Contains(src, wantGuard) {
+		t.Errorf("EmitCUDA missing sm_120-family guard %q", wantGuard)
 	}
 	if !strings.Contains(src, "mxfp4_block_mma_kernel_e2m1_lut") {
 		t.Errorf("EmitCUDA missing software LUT fallback helper")
