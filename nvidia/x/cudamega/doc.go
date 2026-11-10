@@ -66,6 +66,15 @@
 // occupancy-bounded cooperative grids, monotonic 64-bit epoch-tagged grid
 // barriers requiring zero per-step memset, and optional IKET stage tracing.
 //
+// [InstructionRing] is the host's side of a device-driven step loop: it
+// publishes one fixed-size [Instruction] per step into a ring of
+// GPU-visible slots, tagged per step and written with a release store, and
+// reads each step's [Completion] back. A persistent kernel polls for the
+// next step's tag with a bounded wait that checks the abort word and a
+// %globaltimer budget, exiting with [AbortDeadline] or the host's cause
+// rather than hanging. The loop has run only on the host, in cudamegacpu's
+// StepLoop; no CUDA kernel reads the ring yet.
+//
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia. Its API may change or be removed in patch releases.
 package cudamega

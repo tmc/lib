@@ -60,6 +60,17 @@ const (
 	// AbortStaleCompletion means a task's completion slot was nonzero at
 	// worker entry. It is distinct from a count exceeding its owner width.
 	AbortStaleCompletion = 6
+
+	// AbortDeadline means a bounded wait outlived its %globaltimer
+	// budget: a step-instruction poll found no instruction in time, or a
+	// step's own wait passed the budget its instruction carried. Unlike
+	// [AbortSpinExhausted] it is a time in nanoseconds of device clock.
+	AbortDeadline = 7
+
+	// AbortBadInstruction means a published step instruction could not be
+	// run: its slot held another step's tag, or its version, step id or
+	// counts were wrong. See [DecodeInstruction].
+	AbortBadInstruction = 8
 )
 
 // DefaultSpinLimit is the poll-iteration bound a dependency wait uses when
