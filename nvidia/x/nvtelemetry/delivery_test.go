@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -401,9 +400,8 @@ func TestDeliveryTransportErrorsAreBoundedAndPrivate(t *testing.T) {
 }
 
 func TestDeliveryConfiguration(t *testing.T) {
-	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, `{"additiveResponseField":true}`)
-	}))
+	s := otlptest.NewTLSSink()
+	s.SetDefault(otlptest.Response{Body: `{"additiveResponseField":true}`})
 	defer s.Close()
 	c := deliveryTestConfig(s.URL, s.Client())
 	for _, endpoint := range []string{"", "://invalid", "file:///file", "https://user:secret@example.com/v1/metrics", "https://example.com/v1/metrics?token=secret"} {
@@ -422,6 +420,9 @@ func TestDeliveryConfiguration(t *testing.T) {
 	}
 	if err := d.Close(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+	if reqs := s.Requests(); len(reqs) != 1 || !reqs[0].TLS || reqs[0].Status != 200 {
+		t.Fatalf("requests = %+v, want one accepted over TLS", reqs)
 	}
 }
 

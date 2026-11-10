@@ -3,20 +3,16 @@ package nvtelemetry_test
 import (
 	"context"
 	"fmt"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/otlptest"
 )
 
 func ExampleNewDurableDelivery() {
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, `{}`)
-	}))
+	s := otlptest.NewSink()
 	defer s.Close()
 
 	spoolDir, err := os.MkdirTemp("", "spool-example-*")
@@ -61,9 +57,7 @@ func ExampleNewDurableDelivery() {
 }
 
 func ExampleNewLogsDurableDelivery() {
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, `{}`)
-	}))
+	s := otlptest.NewSink()
 	defer s.Close()
 
 	spoolDir, err := os.MkdirTemp("", "spool-logs-example-*")

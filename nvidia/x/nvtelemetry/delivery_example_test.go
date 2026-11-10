@@ -3,16 +3,14 @@ package nvtelemetry_test
 import (
 	"context"
 	"fmt"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/otlptest"
 )
 
 func ExampleNewDelivery() {
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, `{}`) }))
+	s := otlptest.NewSink()
 	defer s.Close()
 	d, err := nvtelemetry.NewDelivery(nvtelemetry.DeliveryConfig{Endpoint: s.URL + "/v1/metrics", Client: s.Client(), MaxQueuedBatches: 2, MaxQueuedBytes: 4096, MaxBatchBytes: 2048, MaxBatchDataPoints: 10, MaxResponseBytes: 1024, MaxAttempts: 1, BatchTimeout: 10 * time.Second, RequestTimeout: 5 * time.Second, ShutdownTimeout: 10 * time.Second})
 	if err != nil {
@@ -31,7 +29,7 @@ func ExampleNewDelivery() {
 }
 
 func ExampleNewLogsDelivery() {
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, `{}`) }))
+	s := otlptest.NewSink()
 	defer s.Close()
 	d, err := nvtelemetry.NewLogsDelivery(nvtelemetry.DeliveryConfig{
 		Endpoint:           s.URL + "/v1/logs",
