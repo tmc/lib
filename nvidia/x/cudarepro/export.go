@@ -116,11 +116,14 @@ func WriteArtifactPackage(dir string, finding cudaschedule.SeedResult, reduction
 	return ExportPackage(dir, finding, reduction, exportOpts)
 }
 
+// maxAttemptTimeout bounds ExportOptions.AttemptTimeout.
+const maxAttemptTimeout = 10 * time.Minute
+
 func exportFiles(finding cudaschedule.SeedResult, reduction Reduction, opts ExportOptions) (map[string][]byte, error) {
 	if opts.AttemptTimeout == 0 {
 		opts.AttemptTimeout = 30 * time.Second
 	}
-	if opts.AttemptTimeout < 0 || opts.AttemptTimeout > 10*time.Minute {
+	if opts.AttemptTimeout < 0 || opts.AttemptTimeout > maxAttemptTimeout {
 		return nil, fmt.Errorf("export package: invalid attempt timeout")
 	}
 	if opts.RunnerPath != "" || opts.RunnerSHA256 != "" {

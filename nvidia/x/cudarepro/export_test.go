@@ -46,19 +46,41 @@ func testTempDir(t *testing.T) string {
 	return dir
 }
 
-func testTimeout(t *testing.T, fallback time.Duration) time.Duration {
+// testTimeout returns half the time left before the test deadline, at most
+// limit, or limit if the test has no deadline.
+func testTimeout(t *testing.T, limit time.Duration) time.Duration {
 	t.Helper()
-	if dl, ok := t.Deadline(); ok {
-		if rem := time.Until(dl) / 2; rem > 0 {
-			return rem
+	dl, ok := t.Deadline()
+	if !ok {
+		return limit
+	}
+	return halfRemaining(time.Until(dl), limit)
+}
+
+// halfRemaining returns rem/2, or limit if that is longer or not positive.
+func halfRemaining(rem, limit time.Duration) time.Duration {
+	if d := rem / 2; d > 0 && d < limit {
+		return d
+	}
+	return limit
+}
+
+// TestTestTimeoutFitsExport checks that the attempt timeout the tests derive
+// from their deadline is one ExportPackage accepts, whatever -timeout is.
+// (Under go test -timeout 30m, half the time left exceeded 10 minutes.)
+func TestTestTimeoutFitsExport(t *testing.T) {
+	finding, r, opts := sampleExportSetup()
+	for _, rem := range []time.Duration{-time.Second, 0, time.Second, 10 * time.Minute, 20*time.Minute + time.Second, time.Hour} {
+		opts.AttemptTimeout = halfRemaining(rem, maxAttemptTimeout)
+		if _, err := exportFiles(finding, r, opts); err != nil {
+			t.Errorf("time left %v: attempt timeout %v: %v", rem, opts.AttemptTimeout, err)
 		}
 	}
-	return fallback
 }
 
 func runGoTest(t *testing.T, dir string, envExtra ...string) ([]byte, error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(t, 2*time.Minute))
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(t, 10*time.Minute))
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "go", "test", "-count=1", "-v")
 	cmd.Dir = dir
@@ -127,7 +149,7 @@ func TestExportRunnerRefusals(t *testing.T) {
 	setExportRunner(t, &opts)
 	opts.OracleRequired = true
 	opts.OraclePatch = "declared-oracle"
-	opts.AttemptTimeout = testTimeout(t, 30*time.Second)
+	opts.AttemptTimeout = testTimeout(t, maxAttemptTimeout)
 	root := testTempDir(t)
 	dir := filepath.Join(root, "reproducer")
 	if err := ExportPackage(dir, finding, r, opts); err != nil {
