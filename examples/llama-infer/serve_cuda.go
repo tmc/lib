@@ -168,6 +168,12 @@ type serveStep struct {
 	pdlKernels  map[*cuda.Kernel]bool
 	pdlLaunches cudalaunch.Counter
 	pdlEdges    map[serveShape]int
+	// splitsOverride, if positive, replaces the attention split heuristic;
+	// see attentionSplits and setAttentionVariant. combineMutant, set only
+	// by tests, makes ServeAttentionCombine join one split fewer than
+	// attention wrote.
+	splitsOverride int
+	combineMutant  bool
 	// tiled reports whether the attention shape suits ServePrefillAttention:
 	// head_dim 64 and servePrefillTile rows of query heads per key head
 	// filling its 64 queries.
@@ -827,12 +833,55 @@ const serveSplitBlocks = 512
 const serveMaxSplits = 16
 
 // attentionSplits returns the number of blocks attending each row and key
-// head of a step of m rows.
+// head of a step of m rows. A positive splitsOverride replaces the
+// heuristic, still capped by the serveSplitBlocks partial results the step
+// holds.
 func (s *serveStep) attentionSplits(m int) int {
 	if s.fp8 {
 		return 1
 	}
-	return min(serveMaxSplits, max(1, serveSplitBlocks/(s.cfg.NumKeyValueHeads*m)))
+	limit := max(1, serveSplitBlocks/(s.cfg.NumKeyValueHeads*m))
+	if s.splitsOverride > 0 {
+		return min(s.splitsOverride, serveMaxSplits, limit)
+	}
+	return min(serveMaxSplits, limit)
+}
+
+// setAttentionVariant makes the step attend with splits blocks per row and
+// key head, 0 restoring the heuristic, and recaptures every graph the step
+// holds under the new launch geometry. It runs between steps; on error the
+// step keeps its previous variant and graphs.
+func (s *serveStep) setAttentionVariant(splits int, combineMutant bool) error {
+	if splits < 0 || splits > serveMaxSplits {
+		return fmt.Errorf("attention splits %d outside [0, %d]", splits, serveMaxSplits)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if splits == s.splitsOverride && combineMutant == s.combineMutant {
+		return nil
+	}
+	oldGraphs, oldSplits, oldMutant := s.graphs, s.splitsOverride, s.combineMutant
+	s.graphs = make(map[serveShape]*cudagraph.Exec, len(oldGraphs))
+	s.splitsOverride, s.combineMutant = splits, combineMutant
+	err := s.dev.WithContext(func() error {
+		for sh := range oldGraphs {
+			if _, err := s.graph(sh); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		for _, g := range s.graphs {
+			err = errors.Join(err, g.Destroy())
+		}
+		s.graphs, s.splitsOverride, s.combineMutant = oldGraphs, oldSplits, oldMutant
+		return fmt.Errorf("recapture serving graphs: %w", err)
+	}
+	for _, g := range oldGraphs {
+		_ = g.Destroy() // the new variant is already live
+	}
+	return nil
 }
 
 // setStepLog configures telemetry during backend initialization. Runtime updates
@@ -1588,9 +1637,13 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 			}})
 		}
 		if ms > 0 && splits > 1 {
+			joined := int32(splits)
+			if s.combineMutant {
+				joined--
+			}
 			ops = append(ops, serveOp{"attention-combine", func() error {
 				return k(s.k.AttentionCombine).Grid(uint32(kvH), uint32(ms), 1).Block(256, 1, 1).
-					Launch(s.partial, single, s.attn, int32(qH), int32(kvH), int32(hd), int32(splits))
+					Launch(s.partial, single, s.attn, int32(qH), int32(kvH), int32(hd), joined)
 			}})
 		}
 		if sh.tiles {
