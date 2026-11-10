@@ -41,6 +41,7 @@ func testServeSettings(t *testing.T, slots int) *servesettings.Manager {
 	boolSetting("serve.pdl", false, "LLAMA_SERVE_PDL")
 	boolSetting("serve.megakernel", false, "LLAMA_SERVE_MEGAKERNEL")
 	boolSetting("serve.green_ignore_coscheduling", false, "LLAMA_SERVE_GREEN_IGNORE_COSCHEDULING")
+	boolSetting("serve.megakernel_head", false, "LLAMA_SERVE_MEGAKERNEL_HEAD")
 	boolSetting("trace.iket_enabled", false, "LLAMA_SERVE_IKET")
 	boolSetting("trace.iket_substages", false, "LLAMA_SERVE_IKET_SUBSTAGES")
 	boolSetting("trace.iket_all_warps", false, "LLAMA_SERVE_IKET_ALL_WARPS")

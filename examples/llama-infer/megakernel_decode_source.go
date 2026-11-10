@@ -411,6 +411,81 @@ __device__ __forceinline__ void serve_mega_gate_up_swiglu_rows(
     }
 }
 
+// mega_argmax_key orders (logit, index) pairs so that the largest key has
+// the largest logit and, among equal logits, the smallest index: the rule
+// ServeArgmax applies. A zero key is below every real one.
+__device__ __forceinline__ unsigned long long mega_argmax_key(float v, int i) {
+    unsigned u = __float_as_uint(v);
+    u = (u & 0x80000000u) ? ~u : (u | 0x80000000u);
+    return ((unsigned long long)u << 32) | (unsigned long long)(0xffffffffu - (unsigned)i);
+}
+
+// In-kernel LM head and greedy argmax: each warp takes vocabulary rows,
+// loads each weight vector once for all M rows as serve_mega_linear_rows
+// does, and keeps its best key per row; lane 0 then folds them into
+// best[r] with atomicMax. best must be zero beforehand and the caller
+// needs a grid barrier before reading it.
+template <int M>
+__device__ __forceinline__ void serve_mega_head_argmax(
+    const mega_bf16* __restrict__ x_bf16,
+    const mega_bf16* __restrict__ w_bf16,
+    unsigned long long* __restrict__ best,
+    int h,
+    int vocab,
+    int mo,
+    int global_warp,
+    int total_warps,
+    int lane
+) {
+    unsigned long long key[M];
+    #pragma unroll
+    for (int r = 0; r < M; ++r) {
+        key[r] = 0ull;
+    }
+    const bool vec8 = ((h & 7) == 0) && mega_aligned16(x_bf16) && mega_aligned16(w_bf16);
+    for (int o = global_warp; o < vocab; o += total_warps) {
+        float acc[M];
+        #pragma unroll
+        for (int r = 0; r < M; ++r) {
+            acc[r] = 0.0f;
+        }
+        if (vec8) {
+            const int vec_len = h >> 3;
+            const uint4* x4 = reinterpret_cast<const uint4*>(x_bf16);
+            const uint4* w4 = reinterpret_cast<const uint4*>(w_bf16 + (long long)o * h);
+            for (int v = lane; v < vec_len; v += MEGA_WARP) {
+                uint4 wv = w4[v];
+                #pragma unroll
+                for (int r = 0; r < M; ++r) {
+                    acc[r] += mega_dot8_bf16(x4[(long long)r * vec_len + v], wv);
+                }
+            }
+        } else {
+            const mega_bf16* wr = w_bf16 + (long long)o * h;
+            for (int c = lane; c < h; c += MEGA_WARP) {
+                float wv = mega_bf(wr[c]);
+                #pragma unroll
+                for (int r = 0; r < M; ++r) {
+                    acc[r] = fmaf(mega_bf(x_bf16[(long long)r * h + c]), wv, acc[r]);
+                }
+            }
+        }
+        #pragma unroll
+        for (int r = 0; r < M; ++r) {
+            unsigned long long k = mega_argmax_key(mega_warp_sum(acc[r]), o);
+            key[r] = k > key[r] ? k : key[r];
+        }
+    }
+    if (lane == 0) {
+        #pragma unroll
+        for (int r = 0; r < M; ++r) {
+            if (r < mo && key[r] != 0ull) {
+                atomicMax(best + r, key[r]);
+            }
+        }
+    }
+}
+
 template <int M>
 __device__ __forceinline__ void serve_mega_run_layers(
     const mega_bf16* __restrict__ embed,
@@ -433,6 +508,10 @@ __device__ __forceinline__ void serve_mega_run_layers(
     unsigned int* abort_code,
     unsigned long long sync_budget_ns,
     unsigned int* s_stop,
+    const mega_bf16* __restrict__ lm_head,
+    int vocab,
+    unsigned long long* __restrict__ head_best,
+    int* __restrict__ out_tokens,
     float* s_red,
     float* s_m,
     float* s_l,
@@ -464,6 +543,12 @@ __device__ __forceinline__ void serve_mega_run_layers(
     unsigned long long t_cursor = 0ULL;
     if (prof_ns != nullptr && blockIdx.x == 0u && threadIdx.x == 0u) {
         t_cursor = mega_globaltimer();
+    }
+
+    // The head's best keys are zeroed before the first barrier, which
+    // orders the zeroing before any CTA's atomicMax.
+    if (lm_head != nullptr && blockIdx.x == 0u && threadIdx.x < (unsigned)M) {
+        head_best[threadIdx.x] = 0ull;
     }
 
     // 1. Embedding lookup into x_buf [M, h].
@@ -640,6 +725,21 @@ __device__ __forceinline__ void serve_mega_run_layers(
     if (prof_ns != nullptr && blockIdx.x == 0u && threadIdx.x == 0u) {
         prof_ns[10] += (mega_globaltimer() - t_cursor);
     }
+
+    // 4. With lm_head set, the LM head and greedy argmax run here instead
+    // of in a separate GEMM and ServeArgmax launch: two more barriers, one
+    // before the head reads every row's final norm and one before CTA 0
+    // reads the folded keys.
+    if (lm_head == nullptr || mo <= 0) {
+        return;
+    }
+    if (serve_mega_grid_sync(ready_epoch, abort_code, sync_budget_ns, s_stop, omit_sync, nullptr, 0, &t_cursor)) return;
+    serve_mega_head_argmax<M>(norm_x_bf16, lm_head, head_best, h, vocab, mo, global_warp, total_warps, lane);
+    if (serve_mega_grid_sync(ready_epoch, abort_code, sync_budget_ns, s_stop, omit_sync, nullptr, 0, &t_cursor)) return;
+    if (blockIdx.x == 0u && threadIdx.x < (unsigned)mo) {
+        const unsigned long long k = head_best[threadIdx.x];
+        out_tokens[threadIdx.x] = k == 0ull ? 0 : (int)(0xffffffffu - (unsigned)k);
+    }
 }
 
 extern "C" __global__ void __launch_bounds__(256, 3) ServePersistentDecodeMegakernel(
@@ -662,6 +762,10 @@ extern "C" __global__ void __launch_bounds__(256, 3) ServePersistentDecodeMegake
     unsigned long long* __restrict__ prof_ns,
     unsigned int* abort_code,
     unsigned long long sync_budget_ns,
+    const mega_bf16* __restrict__ lm_head,
+    int vocab,
+    unsigned long long* __restrict__ head_best,
+    int* __restrict__ out_tokens,
     int m,
     int mo,
     int h,
@@ -697,7 +801,7 @@ extern "C" __global__ void __launch_bounds__(256, 3) ServePersistentDecodeMegake
 #define SERVE_MEGA_CASE(N) \
     case N: \
         serve_mega_run_layers<N>(embed, tokens, slots, pos, out_idx, layer_descs, final_norm, inv_freq, \
-            k_cache, v_cache, x_buf, qkv_buf, attn_bf16, act_bf16, norm_x_bf16, ready_epoch, prof_ns, abort_code, sync_budget_ns, &s_stop, \
+            k_cache, v_cache, x_buf, qkv_buf, attn_bf16, act_bf16, norm_x_bf16, ready_epoch, prof_ns, abort_code, sync_budget_ns, &s_stop, lm_head, vocab, head_best, out_tokens, \
             s_red, s_m, s_l, s_acc, mo, h, inter, q_heads, kv_heads, head_dim, max_seq, layers, eps, attn_scale, omit_sync, omit_residual); \
         break;
     switch (m) {

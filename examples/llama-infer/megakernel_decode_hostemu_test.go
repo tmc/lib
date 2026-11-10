@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"testing"
 	"time"
 
@@ -39,6 +40,7 @@ const serveMegaEmuLaunch = `
             embed.data(), tokens.data(), slots.data(), pos.data(), out_idx.data(), &desc,
             final_norm.data(), inv_freq.data(), k_cache.data(), v_cache.data(), x.data(), qkv.data(),
             attn.data(), act.data(), norm_x, ready, (unsigned long long*)nullptr, abort_word, %dull,
+            (const unsigned short*)nullptr, 0, (unsigned long long*)nullptr, (int*)nullptr,
             M, M, H, INTER, QH, KVH, HD, MAXSEQ, LAYERS, 1e-5f, 0.17677669f, 0, 0);
     };
     %s
@@ -202,22 +204,42 @@ const serveMegaEmuRowsLaunch = `
     std::vector<int> tokens(M), slots(M), pos(M), out_idx(M);
     for (int r = 0; r < M; ++r) { tokens[r] = (5 * r + 3) %% VOCAB; slots[r] = r; pos[r] = r %% MAXSEQ; out_idx[r] = r; }
     unsigned long long ready = 0;
-    auto launch = [&](int m, const int* tok, const int* sl, const int* ps, const int* oi, unsigned short* k, unsigned short* v, unsigned short* out) {
+    // With HEAD the m-row launch also runs the in-kernel LM head; its
+    // tokens are checked against a double-precision argmax over the
+    // final norms it wrote. Rows 2k and 2k+1 of the head are equal, so
+    // every argmax is an exact tie that the smaller index must win, and
+    // best starts all ones so the kernel must zero it.
+    auto lm = bf((size_t)VOCAB * H, 0.5f, 90);
+    for (int c = 1; c < VOCAB; c += 2) std::memcpy(&lm[(size_t)c * H], &lm[(size_t)(c - 1) * H], H * sizeof(lm[0]));
+    std::vector<unsigned long long> best(16, ~0ull);
+    auto launch = [&](int m, const int* tok, const int* sl, const int* ps, const int* oi, unsigned short* k, unsigned short* v, unsigned short* out, bool head) {
         std::vector<float> x((size_t)m * H), qkv((size_t)m * QKV);
         std::vector<unsigned short> attn((size_t)m * QH * HD), act((size_t)m * INTER);
         eg_emu_launch(dim3(1), dim3(256), 0, ServePersistentDecodeMegakernel,
             embed.data(), tok, sl, ps, oi, desc.data(), final_norm.data(), inv_freq.data(), k, v,
             x.data(), qkv.data(), attn.data(), act.data(), out, &ready, (unsigned long long*)nullptr, abort_word,
-            1000000000ull, m, m, H, INTER, QH, KVH, HD, MAXSEQ, LAYERS, 1e-5f, 0.17677669f, 0, 0);
+            1000000000ull, head ? lm.data() : nullptr, head ? VOCAB : 0, best.data(), head_tokens,
+            m, m, H, INTER, QH, KVH, HD, MAXSEQ, LAYERS, 1e-5f, 0.17677669f, 0, 0);
     };
     {
         auto k = k_init, v = v_init;
-        launch(M, tokens.data(), slots.data(), pos.data(), out_idx.data(), k.data(), v.data(), batch);
+        launch(M, tokens.data(), slots.data(), pos.data(), out_idx.data(), k.data(), v.data(), batch, HEAD);
     }
     for (int r = 0; r < M; ++r) {
         auto k = k_init, v = v_init;
         int zero = 0;
-        launch(1, &tokens[r], &slots[r], &pos[r], &zero, k.data(), v.data(), single + (size_t)r * H);
+        launch(1, &tokens[r], &slots[r], &pos[r], &zero, k.data(), v.data(), single + (size_t)r * H, false);
+    }
+    auto f32 = [](unsigned short b) { unsigned u = (unsigned)b << 16; float f; std::memcpy(&f, &u, 4); return (double)f; };
+    for (int r = 0; r < M && HEAD; ++r) {
+        double top = -1e300, second = -1e300; int arg = -1;
+        for (int c = 0; c < VOCAB; ++c) {
+            double z = 0;
+            for (int i = 0; i < H; ++i) z += f32(batch[(size_t)r * H + i]) * f32(lm[(size_t)c * H + i]);
+            if (z > top) { second = c %% 2 ? second : top; top = z; arg = c; } else if (z > second && c %% 2 == 0) { second = z; }
+        }
+        ref_tokens[r] = arg;
+        margin[r] = (float)(top - second);
     }
 `
 
@@ -229,19 +251,23 @@ func TestServeMegakernelHostEmuRowsMatchSingleRows(t *testing.T) {
 	if _, err := cudahostemu.Compiler(); err != nil {
 		t.Skip(err)
 	}
-	for _, m := range []int{2, 5, 16, 17} {
-		t.Run(fmt.Sprint(m), func(t *testing.T) {
+	for _, tc := range []struct{ m, head int }{{2, 0}, {5, 0}, {16, 0}, {17, 0}, {1, 1}, {5, 1}, {16, 1}} {
+		m, head := tc.m, tc.head
+		t.Run(fmt.Sprintf("m=%d/head=%d", m, head), func(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			defer cancel()
 			const h = 64
 			out, err := cudahostemu.Run(ctx, t.TempDir(), cudahostemu.Program{
 				Source: "#include <cmath>\n#include <cstring>\n" + serveMegakernelSource,
-				Launch: fmt.Sprintf(serveMegaEmuRowsLaunch, m),
+				Launch: fmt.Sprintf("#define HEAD %d\n", head) + fmt.Sprintf(serveMegaEmuRowsLaunch, m),
 				Buffers: []cudahostemu.Buffer{
 					{Name: "abort_word", CType: "unsigned int", Data: make([]byte, 4)},
 					{Name: "batch", CType: "unsigned short", Data: cudahostemu.Poison(m * h * 2)},
 					{Name: "single", CType: "unsigned short", Data: cudahostemu.Poison(m * h * 2)},
+					{Name: "head_tokens", CType: "int", Data: cudahostemu.Poison(m * 4)},
+					{Name: "ref_tokens", CType: "int", Data: cudahostemu.Poison(m * 4)},
+					{Name: "margin", CType: "float", Data: make([]byte, m*4)},
 				},
 			})
 			if err != nil {
@@ -272,8 +298,27 @@ func TestServeMegakernelHostEmuRowsMatchSingleRows(t *testing.T) {
 					t.Fatalf("m=%d row %d: never written", m, r)
 				}
 			}
-			if bytes.Equal(batch[:h*2], batch[h*2:2*h*2]) {
+			if m > 1 && bytes.Equal(batch[:h*2], batch[h*2:2*h*2]) {
 				t.Fatalf("m=%d: rows 0 and 1 are identical; the fixture cannot tell rows apart", m)
+			}
+			if head == 0 {
+				return
+			}
+			distinct := map[int32]bool{}
+			for r := range m {
+				got := int32(binary.LittleEndian.Uint32(out["head_tokens"][4*r:]))
+				want := int32(binary.LittleEndian.Uint32(out["ref_tokens"][4*r:]))
+				margin := math.Float32frombits(binary.LittleEndian.Uint32(out["margin"][4*r:]))
+				if margin < 1e-4 {
+					t.Fatalf("m=%d row %d: reference top-2 margin %g is too small to compare float orders", m, r, margin)
+				}
+				if got != want {
+					t.Errorf("m=%d row %d: in-kernel head chose token %d, reference argmax %d (margin %g)", m, r, got, want, margin)
+				}
+				distinct[got] = true
+			}
+			if m >= 5 && len(distinct) < 2 {
+				t.Errorf("m=%d: every row chose the same token; the fixture cannot tell rows apart", m)
 			}
 		})
 	}

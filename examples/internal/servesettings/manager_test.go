@@ -608,6 +608,7 @@ func TestRegistryDefaultsMatchBaseline(t *testing.T) {
 		{"serve.cublaslt_autotune", true},
 		{"serve.pdl", false},
 		{"serve.megakernel", false},
+		{"serve.megakernel_head", false},
 		{"serve.tune_cache_dir", ""},
 		{"serve.continual_autotune", false},
 		{"serve.continual_autotune_out", ""},

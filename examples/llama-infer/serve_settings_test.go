@@ -309,6 +309,7 @@ func TestDefaultServeSettingsMatchBaseline(t *testing.T) {
 		{"serve.cublaslt_autotune", s.Compiler.CUBLASLtAutotune, true},
 		{"serve.pdl", s.Compiler.PDL, false},
 		{"serve.megakernel", s.Compiler.Megakernel, false},
+		{"serve.megakernel_head", s.Compiler.MegakernelHead, false},
 		{"serve.host_timing", s.Tracing.HostTiming, false},
 		{"trace.iket_enabled", s.Tracing.IKETEnabled, false},
 		{"trace.iket_substages", s.Tracing.IKETSubStages, false},

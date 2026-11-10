@@ -344,10 +344,14 @@ type Compiler struct {
 	// PDL launches the serve kernels with programmatic dependent launch
 	// (sm_90 and later), in graphs and eager steps.
 	PDL bool `json:"pdl"`
-	// Megakernel executes BF16 TP=1 M<=4 decode steps through the
-	// persistent cooperative decode megakernel.
-	Megakernel   bool   `json:"megakernel"`
-	TuneCacheDir string `json:"tune_cache_dir"`
+	// Megakernel executes BF16 TP=1 decode steps of up to 16 rows through
+	// the persistent cooperative decode megakernel.
+	Megakernel bool `json:"megakernel"`
+	// MegakernelHead, with Megakernel, also runs the LM head and greedy
+	// argmax of those steps inside the megakernel instead of a cuBLASLt
+	// GEMM and a separate argmax launch.
+	MegakernelHead bool   `json:"megakernel_head"`
+	TuneCacheDir   string `json:"tune_cache_dir"`
 	// ContinualAutotune runs one background round of gated autotuning of
 	// the live serving step; ContinualAutotuneOut, if set, receives the
 	// round's candidate lineage spans as JSONL.

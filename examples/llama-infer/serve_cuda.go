@@ -704,6 +704,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 		if s.mega, err = newServeMegakernel(s); err != nil {
 			return nil, fmt.Errorf("serve step: megakernel: %w", err)
 		}
+		s.mega.head = snapshot.Compiler.MegakernelHead
 	}
 	if snapshot.Compiler.StepPlan {
 		if snapshot.Model.TensorParallel > 1 {

@@ -61,6 +61,10 @@ type serveMegakernel struct {
 	// while the grid runs.
 	abort        cudamem.MappedAllocation[uint32]
 	syncBudgetNs uint64
+	// head runs greedy steps' LM head and argmax inside the kernel,
+	// folding each row's best (logit, index) key into headBest.
+	head         bool
+	headBest     cudamem.Slice[uint64]
 	enableProf   bool
 	omitSync     int32
 	omitResidual int32
@@ -126,6 +130,7 @@ func newServeMegakernel(s *serveStep) (_ *serveMegakernel, resultErr error) {
 	m.layerDescs = cudamem.AllocIn[uint64](a, "serve-mega-layer-descs", numLayers*6)
 	m.readyEpoch = cudamem.AllocIn[uint64](a, "serve-mega-ready-epoch", 1)
 	m.profBuf = cudamem.AllocIn[uint64](a, "serve-mega-prof-ns", serveMegaProfSlots)
+	m.headBest = cudamem.AllocIn[uint64](a, "serve-mega-head-best", serveMegaMaxRows)
 	if err := a.Err(); err != nil {
 		return nil, fmt.Errorf("allocate megakernel buffers: %w", err)
 	}
@@ -179,6 +184,14 @@ func (m *serveMegakernel) ops(s *serveStep, sh serveShape) []serveOp {
 		profPtr = m.profBuf.Ptr()
 	}
 	ctas := m.gridCTAs(rows)
+	// The in-kernel head serves greedy steps only; a sampled step needs
+	// the logits, so it keeps the GEMM and the sampling launches.
+	head := m.head && mo > 0 && !sh.sampled
+	var lmHead, headBest, headOut driver.DevicePtr
+	var headVocab int32
+	if head {
+		lmHead, headBest, headOut, headVocab = s.lmHead, m.headBest.Ptr(), outTokens.Ptr(), int32(cfg.VocabSize)
+	}
 
 	ops := []serveOp{
 		{
@@ -207,6 +220,10 @@ func (m *serveMegakernel) ops(s *serveStep, sh serveShape) []serveOp {
 						profPtr,
 						m.abort.DevicePtr(),
 						m.syncBudgetNs,
+						lmHead,
+						headVocab,
+						headBest,
+						headOut,
 						int32(rows),
 						int32(mo),
 						int32(h),
@@ -224,7 +241,7 @@ func (m *serveMegakernel) ops(s *serveStep, sh serveShape) []serveOp {
 			},
 		},
 	}
-	if mo == 0 {
+	if mo == 0 || head {
 		return ops
 	}
 	vocab := cfg.VocabSize

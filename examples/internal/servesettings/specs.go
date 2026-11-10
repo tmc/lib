@@ -145,6 +145,7 @@ var settingSpecs = []Spec{
 	restart("trace.iket_ring_slots", "compiler", "IKETRingSlots", "serve-iket-ring", "int", 1, "1..16", "sizes device tracing ring allocation"),
 	restart("serve.pdl", "compiler", "PDL", "serve-pdl", "bool", false, "false|true", "compiles the serve kernels with programmatic dependent launch and selects their launch attributes"),
 	restart("serve.megakernel", "compiler", "Megakernel", "serve-megakernel", "bool", false, "false|true", "compiles and binds the persistent cooperative decode megakernel at startup"),
+	restart("serve.megakernel_head", "compiler", "MegakernelHead", "serve-megakernel-head", "bool", false, "false|true", "binds the megakernel's in-kernel LM head and greedy argmax at startup"),
 	restart("serve.cublaslt_autotune", "compiler", "CUBLASLtAutotune", "serve-autotune", "bool", true, "false|true", "runs algorithm search during matrix-plan construction"),
 	restart("serve.tune_cache_dir", "compiler", "TuneCacheDir", "serve-tune-cache-dir", "string", "", "path", "initializes matrix-plan cache"),
 	restart("serve.continual_autotune", "compiler", "ContinualAutotune", "serve-continual-autotune", "bool", false, "false|true", "starts one background round of gated attention-split autotuning against the live step"),
