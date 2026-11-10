@@ -51,15 +51,38 @@ func layerNormKernel(d int) cudalower.RowKernel {
 	}
 }
 
+// negMaxKernel returns a row kernel whose output depends on the value of
+// a maximum, which softmax's does not:
+//
+//	out[m, c] = x[m, c] + max_j(-x[m, j]^2 - 1)
+//
+// Every term is at most -1, so a zero where the identity -Inf belongs
+// changes the output.
+func negMaxKernel(d int) cudalower.RowKernel {
+	return cudalower.RowKernel{
+		Name:   fmt.Sprintf("negmax_%d", d),
+		D:      d,
+		Inputs: []cudalower.RowTensor{{Name: "x", DType: cudalower.F32, Kind: cudalower.RowData}},
+		Values: []cudalower.RowValue{
+			{Name: "m", Reduce: "max", Body: cudalower.MustLambda("(sub (neg (mul $0 $0)) 1)"), Args: []string{"x"}},
+			{Name: "y", Body: cudalower.MustLambda("(add $0 $1)"), Args: []string{"x", "m"}},
+		},
+		Outputs: []cudalower.RowTensor{{Name: "out", DType: cudalower.F32, Kind: cudalower.RowData, Value: "y"}},
+	}
+}
+
 func rowKernels() []cudalower.RowKernel {
 	var ks []cudalower.RowKernel
-	for _, d := range []int{2048, 4096, 2047, 7} {
+	for _, d := range []int{2048, 4096, 2047, 7, 8192, 5000} {
 		ks = append(ks, rmsNormKernel(fmt.Sprintf("rmsnorm_%d", d), d, 1e-5))
 	}
 	return append(ks,
 		residualRMSNormKernel("residual_rmsnorm_2048", 2048, 1e-5),
 		softmaxKernel(2048),
 		softmaxKernel(1023),
+		softmaxKernel(5000),
+		negMaxKernel(1023),
+		negMaxKernel(5000),
 		layerNormKernel(2048),
 		layerNormKernel(333),
 		swiGLUKernel("swiglu_2048", 2048),
@@ -140,6 +163,112 @@ func TestRowReductionsMatchReference(t *testing.T) {
 	}
 }
 
+// TestRMSNormReducesWholeRow checks the bytecode of the RMSNorm module at
+// D=2048, decoded with comments stripped: one cuda_tile.reduce whose
+// operand is the whole 2048-lane row and whose region adds, and no
+// per-column unrolling. The module must also agree with the reference.
+func TestRMSNormReducesWholeRow(t *testing.T) {
+	const d = 2048
+	k := rmsNormKernel("rmsnorm_2048", d, 1e-5)
+	mod, err := Lower(cudalower.PlanKernel{Row: &k})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stripped, err := stripComments(mod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bc, err := stripped.EncodeBytecode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bm, err := tileir.DecodeBytecodeBytes(bc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fn := bm.ToModule().Functions[0]
+	if len(fn.Operations) > 64 {
+		t.Errorf("%d operations; a 2048-wide row should need a few dozen", len(fn.Operations))
+	}
+	types := make(map[string]string)
+	for _, op := range fn.Operations {
+		if len(op.Results) == 1 {
+			types[op.Results[0]] = op.Type
+		}
+	}
+	_, red := reduceOp(t, fn)
+	if got, want := types[red.Operands[0]], tileir.NewTile([]int64{d}, tileir.Float32).String(); got != want {
+		t.Errorf("reduce operand has type %s, want %s", got, want)
+	}
+	if got := red.Regions[0].Blocks[0].Operations[0].OpCode; got != "cuda_tile.addf" {
+		t.Errorf("reduce region combines with %s, want cuda_tile.addf", got)
+	}
+	diff, err := evalRows(t, k, mod, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("max |tileir-ref| = %.3g", diff)
+}
+
+// TestRowTilesCombine checks rows wider than one tile: each reduction is
+// one cuda_tile.reduce per tile, and dropping the combination of the
+// per-tile results must be caught.
+func TestRowTilesCombine(t *testing.T) {
+	for _, k := range []cudalower.RowKernel{rmsNormKernel("rmsnorm_8192", 8192, 1e-5), softmaxKernel(5000)} {
+		t.Run(k.Name, func(t *testing.T) {
+			mod, err := Lower(cudalower.PlanKernel{Row: &k})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var reduces []*tileir.Operation
+			for _, op := range mod.Functions[0].Operations {
+				if op.OpCode == "cuda_tile.reduce" {
+					reduces = append(reduces, op)
+				}
+			}
+			tiles := (k.D + maxLanes - 1) / maxLanes
+			nred := 0
+			for _, v := range k.Values {
+				if v.Reduce != "" {
+					nred++
+				}
+			}
+			if len(reduces) != tiles*nred {
+				t.Fatalf("%d reductions, want %d tiles x %d values", len(reduces), tiles, nred)
+			}
+			if _, err := evalRows(t, k, mod, 2); err != nil {
+				t.Fatal(err)
+			}
+
+			// Use the first tile's result where the combination's was used,
+			// in the last reduction, a sum. (Softmax's maximum only shifts
+			// its exponents, so dropping part of it changes nothing.)
+			m := cloneModule(mod)
+			ops := m.Functions[0].Operations
+			first, second := reduces[len(reduces)-2].Results[0], reduces[len(reduces)-1].Results[0]
+			var comb string
+			for _, op := range ops {
+				if slices.Contains(op.Operands, first) && slices.Contains(op.Operands, second) {
+					comb = op.Results[0]
+				}
+			}
+			if comb == "" {
+				t.Fatal("no op combines the first two reductions")
+			}
+			for _, op := range ops {
+				for i, o := range op.Operands {
+					if o == comb {
+						op.Operands[i] = first
+					}
+				}
+			}
+			if diff, err := evalRows(t, k, m, 2); err == nil {
+				t.Fatalf("mutant without the combination agrees with the reference (max |diff| %g)", diff)
+			}
+		})
+	}
+}
+
 // TestModuleMeaningIsItsOperations checks that comments, Operation.Raw and
 // SSA names change nothing: each variant must evaluate bit for bit like the
 // module Lower returned.
@@ -193,7 +322,25 @@ func cloneModule(m *tileir.Module) *tileir.Module {
 	return c
 }
 
-// rmsNormMutants returns mutated copies of the RMSNorm module mod at width d,
+// reduceOp returns the one top-level cuda_tile.reduce of fn and its index.
+func reduceOp(t *testing.T, fn *tileir.Function) (int, *tileir.Operation) {
+	t.Helper()
+	at := -1
+	for i, op := range fn.Operations {
+		if op.OpCode == "cuda_tile.reduce" {
+			if at >= 0 {
+				t.Fatalf("ops %d and %d are both reductions", at, i)
+			}
+			at = i
+		}
+	}
+	if at < 0 {
+		t.Fatal("no cuda_tile.reduce")
+	}
+	return at, fn.Operations[at]
+}
+
+// rmsNormMutants returns mutated copies of the RMSNorm module at width d,
 // each a defect a check must reject.
 func rmsNormMutants(t *testing.T, d int) map[string]*tileir.Module {
 	t.Helper()
@@ -202,19 +349,14 @@ func rmsNormMutants(t *testing.T, d int) map[string]*tileir.Module {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ops := mod.Functions[0].Operations
-	// The sum of squares is a chain of FP64 addf ops, one per column after
-	// the first.
-	var chain []*tileir.Operation
-	for _, op := range ops {
-		if op.OpCode == "cuda_tile.addf" && strings.Contains(op.Type, "f64") {
-			chain = append(chain, op)
-		}
-	}
-	if len(chain) != d-1 {
-		t.Fatalf("found %d accumulation ops, want %d", len(chain), d-1)
-	}
 	mutants := make(map[string]*tileir.Module)
+	mutate := func(name string, f func(fn *tileir.Function, at int, red *tileir.Operation)) {
+		m := cloneModule(mod)
+		fn := m.Functions[0]
+		at, red := reduceOp(t, fn)
+		f(fn, at, red)
+		mutants[name] = m
+	}
 
 	// The cmp3 defect: the reduction is an elementwise add of zero, and a
 	// comment names the sum the interpreter used to substitute.
@@ -232,48 +374,58 @@ func rmsNormMutants(t *testing.T, d int) map[string]*tileir.Module {
 	}
 	mutants["elementwise add of zero"] = m
 
-	// A reduction over half the row: the final conversion reads the
-	// accumulator after d/2 columns.
-	m = cloneModule(mod)
-	half := chain[d/2-2].Results[0]
-	for _, op := range m.Functions[0].Operations {
-		if op.OpCode == "cuda_tile.ftof" && slices.Contains(op.Operands, chain[len(chain)-1].Results[0]) {
-			op.Operands = []string{half}
-		}
-	}
-	mutants["half width"] = m
-
-	// One accumulation op dropped: its uses read its first operand.
-	m = cloneModule(mod)
-	drop := chain[d/3]
-	var kept []*tileir.Operation
-	for _, op := range m.Functions[0].Operations {
-		if slices.Equal(op.Results, drop.Results) {
-			continue
-		}
-		for i, o := range op.Operands {
-			if o == drop.Results[0] {
-				op.Operands[i] = drop.Operands[0]
+	// A reduction over the first half of the row: lanes from d/2 on are
+	// replaced by zero before the reduce.
+	mutate("half width", func(fn *tileir.Function, at int, red *tileir.Operation) {
+		ty := red.Operands[0]
+		var wide *tileir.TileType
+		for _, op := range fn.Operations[:at] {
+			if slices.Contains(op.Results, ty) {
+				wide = op.TypeVal.(*tileir.TileType)
 			}
 		}
-		kept = append(kept, op)
-	}
-	m.Functions[0].Operations = kept
-	mutants["dropped op"] = m
+		n := wide.Shape
+		i64 := tileir.NewTile(n, tileir.Int64)
+		ops := []*tileir.Operation{
+			{Results: []string{"%h_iota"}, OpCode: "cuda_tile.iota", TypeVal: i64, Type: i64.String()},
+			{Results: []string{"%h_lim"}, OpCode: "cuda_tile.constant", Attributes: fmt.Sprintf("{value = %d}", d/2), TypeVal: i64, Type: i64.String()},
+			{Results: []string{"%h_mask"}, OpCode: "cuda_tile.cmpi", Operands: []string{"%h_iota", "%h_lim"}, Attributes: "{comparison_predicate = less_than, signedness = unsigned}", TypeVal: tileir.NewTile(n, tileir.Int1), Type: tileir.NewTile(n, tileir.Int1).String()},
+			{Results: []string{"%h_zero"}, OpCode: "cuda_tile.constant", Attributes: "{value = 0.0}", TypeVal: wide, Type: wide.String()},
+			{Results: []string{"%h_sel"}, OpCode: "cuda_tile.select", Operands: []string{"%h_mask", ty, "%h_zero"}, TypeVal: wide, Type: wide.String()},
+		}
+		red.Operands = []string{"%h_sel"}
+		fn.Operations = slices.Insert(fn.Operations, at, ops...)
+	})
+
+	// The region yields the element, not the sum: the result is the last
+	// column's square.
+	mutate("yields element", func(fn *tileir.Function, at int, red *tileir.Operation) {
+		blk := red.Regions[0].Blocks[0]
+		y := blk.Operations[len(blk.Operations)-1]
+		y.Operands = []string{blk.Args[1].Name}
+	})
+
+	// The region takes the maximum, not the sum.
+	mutate("maxf region", func(fn *tileir.Function, at int, red *tileir.Operation) {
+		op := red.Regions[0].Blocks[0].Operations[0]
+		op.OpCode, op.Attributes = "cuda_tile.maxf", ""
+	})
+
+	// The sum starts from one, not zero.
+	mutate("identity one", func(fn *tileir.Function, at int, red *tileir.Operation) {
+		red.Attributes = "{dim = 0, identities = [1.0 : f32]}"
+	})
 
 	// sum/D becomes D/sum.
-	m = cloneModule(mod)
-	swapped := false
-	for _, op := range m.Functions[0].Operations {
-		if op.OpCode == "cuda_tile.divf" {
-			op.Operands[0], op.Operands[1] = op.Operands[1], op.Operands[0]
-			swapped = true
+	mutate("swapped operand", func(fn *tileir.Function, at int, red *tileir.Operation) {
+		for _, op := range fn.Operations[at:] {
+			if op.OpCode == "cuda_tile.divf" {
+				op.Operands[0], op.Operands[1] = op.Operands[1], op.Operands[0]
+				return
+			}
 		}
-	}
-	if !swapped {
 		t.Fatal("no divf to swap")
-	}
-	mutants["swapped operand"] = m
+	})
 	return mutants
 }
 

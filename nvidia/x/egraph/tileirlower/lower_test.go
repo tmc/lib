@@ -16,8 +16,8 @@ func TestLower(t *testing.T) {
 		k       cudalower.RowKernel
 		wantOps []string
 	}{
-		{rmsNormKernel("rmsnorm_f32", 64, 1e-5), []string{"make_token", "get_tile_block_id", "iota", "load_ptr_tko", "ftof", "mulf", "rsqrt", "store_ptr_tko", "return"}},
-		{residualRMSNormKernel("residual_rmsnorm_f32", 64, 1e-5), []string{"make_token", "load_ptr_tko", "addf", "ftof", "mulf", "store_ptr_tko", "return"}},
+		{rmsNormKernel("rmsnorm_f32", 64, 1e-5), []string{"make_token", "get_tile_block_id", "iota", "load_ptr_tko", "reduce", "yield", "mulf", "rsqrt", "store_ptr_tko", "return"}},
+		{residualRMSNormKernel("residual_rmsnorm_f32", 64, 1e-5), []string{"make_token", "load_ptr_tko", "addf", "reduce", "mulf", "store_ptr_tko", "return"}},
 		{swiGLUKernel("swiglu_f32", 64), []string{"make_token", "load_ptr_tko", "negf", "exp", "divf", "mulf", "store_ptr_tko", "return"}},
 	}
 	for _, tc := range tests {

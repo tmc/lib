@@ -120,9 +120,35 @@ func (b *tileBuilder) selectF(cond, tVal, fVal string, ty tileir.Type) string {
 	return res
 }
 
-func (b *tileBuilder) ftof(x string, dstTy tileir.Type) string {
-	res := b.ssa("ftof")
-	b.emit([]string{res}, "ftof", []string{x}, "{rounding_mode = nearest_even}", dstTy)
+// combineF32 emits combine ("addf" or "maxf") of lhs and rhs.
+func (b *tileBuilder) combineF32(combine, lhs, rhs string, ty tileir.Type) string {
+	if combine == "maxf" {
+		return b.maxF(lhs, rhs, ty)
+	}
+	return b.binOpF(combine, lhs, rhs, ty)
+}
+
+// reduceF32 emits a cuda_tile.reduce of the rank-one f32 tile x over its
+// one dimension to a tile<f32>. Its region folds with combine from
+// identity, the reduction's identities attribute ("0e+00 : f32").
+func (b *tileBuilder) reduceF32(x, combine, identity string) string {
+	scalar := tileir.NewTile(nil, tileir.Float32)
+	lhs, rhs := b.ssa("acc"), b.ssa("elem")
+	outer := b.ops
+	b.ops = nil
+	r := b.combineF32(combine, lhs, rhs, scalar)
+	b.emit(nil, "yield", []string{r}, "", nil)
+	body := &tileir.RegionBlock{
+		Args: []*tileir.Param{
+			{Name: lhs, Type: scalar.String(), TypeVal: scalar},
+			{Name: rhs, Type: scalar.String(), TypeVal: scalar},
+		},
+		Operations: b.ops,
+	}
+	b.ops = outer
+	res := b.ssa("reduce")
+	op := b.emit([]string{res}, "reduce", []string{x}, fmt.Sprintf("{dim = 0, identities = [%s]}", identity), scalar)
+	op.Regions = []*tileir.Region{{Blocks: []*tileir.RegionBlock{body}}}
 	return res
 }
 

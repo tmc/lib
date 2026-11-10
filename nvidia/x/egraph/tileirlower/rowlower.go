@@ -2,6 +2,7 @@ package tileirlower
 
 import (
 	"fmt"
+	"math"
 	"slices"
 
 	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
@@ -9,12 +10,12 @@ import (
 )
 
 const (
-	// maxLanes is the widest vector tile our bytecode encoder admits.
-	maxLanes = 1024
+	// maxLanes is the widest tile lowerRow emits. A row up to this wide is
+	// one tile, so each of its reductions is one cuda_tile.reduce over the
+	// whole row.
+	maxLanes = 4096
 
-	// maxRowOps bounds the operations lowerRow emits. Reductions are
-	// unrolled (see lowerRow), so the bound limits D times the cost of
-	// one reduction term.
+	// maxRowOps bounds the operations a lowering emits.
 	maxRowOps = 1 << 18
 )
 
@@ -22,18 +23,14 @@ const (
 // block per row. Every operation, attribute and type in the result is in
 // the Tile IR op table ([tileir.Module.CheckOpTable]).
 //
-// Elementwise values are computed on tiles of W lanes, where W is the
-// smallest power of two not below D, capped at 1024; a row wider than W is
-// covered by ceil(D/W) tiles in turn. Lanes at or past D load padding and
-// store nothing.
+// Values are computed on tiles of W lanes, where W is the smallest power
+// of two not below D, capped at maxLanes; a row wider than W is covered by
+// ceil(D/W) tiles. Lanes at or past D load padding and store nothing.
 //
-// A reduction visits every one of the D columns: for each column it loads
-// the inputs it needs as one-element tiles, recomputes the reduced value's
-// arguments, and folds the result into an accumulator, in column order.
-// Sums accumulate in FP64 and round once to FP32; maxima use maxf. The
-// module therefore needs no region encoding. cuda_tile.reduce would express
-// a reduction in one operation, but our bytecode encoder does not encode
-// regions.
+// A reduction is a cuda_tile.reduce over each tile of the row, with lanes
+// at or past D replaced by the reduction's identity, in FP32: addf for a
+// sum, maxf for a maximum. A row of more than one tile combines the
+// per-tile results in column order.
 func lowerRow(k cudalower.RowKernel) (*tileir.Module, error) {
 	bodies := make(map[string]lambda, len(k.Values))
 	for _, v := range k.Values {
@@ -68,15 +65,19 @@ func lowerRow(k cudalower.RowKernel) (*tileir.Module, error) {
 type rowLowering struct {
 	k      cudalower.RowKernel
 	bodies map[string]lambda
-	w      int64 // lanes in an elementwise tile
+	w      int64 // lanes in a tile
 	b      tileBuilder
 	params []*tileir.Param
 	tok    string
+	tiles  []*rowTile
+}
 
-	row1    string            // tile<1xi64>: this block's row
-	rowBase string            // tile<1xi64>: row * D
-	base1   map[string]string // parameter -> tile<1xptr<f32>>
-	reduced map[string]string // reduction value -> tile<1xf32>
+// A rowTile is the W columns of this block's row starting at start.
+type rowTile struct {
+	start   int64
+	rowCols string            // tile<Wxi64>: row*D + column
+	valid   string            // tile<Wxi1>: column < D
+	env     map[string]string // input or value name -> tile<Wxf32>
 }
 
 var (
@@ -84,7 +85,6 @@ var (
 	shape1 = []int64{1}
 	i64x1  = tileir.NewTile(shape1, tileir.Int64)
 	f32x1  = tileir.NewTile(shape1, tileir.Float32)
-	f64x1  = tileir.NewTile(shape1, tileir.Float64)
 )
 
 func ptrF32x(shape []int64) *tileir.TileType {
@@ -122,192 +122,141 @@ func (lw *rowLowering) lower() error {
 	bx, by, bz := b.ssa("bx"), b.ssa("by"), b.ssa("bz")
 	b.emit([]string{bx, by, bz}, "get_tile_block_id", nil, "", tileir.NewFunction(nil, []tileir.Type{i32, i32, i32}))
 	bx1 := b.reshape(bx, tileir.NewTile(shape1, tileir.Int32))
-	lw.row1 = b.extiU64(bx1, shape1)
-	lw.rowBase = b.binOpI("muli", lw.row1, lw.constI64("d", int64(k.D), shape1), i64x1)
-	lw.base1 = make(map[string]string)
+	row1 := b.extiU64(bx1, shape1)
+	rowBase := b.binOpI("muli", row1, lw.constI64("d", int64(k.D), shape1), i64x1)
+	base1 := make(map[string]string)
 	for _, p := range lw.params {
-		lw.base1[p.Name] = b.reshape(p.Name, ptrF32x(shape1))
+		base1[p.Name] = b.reshape(p.Name, ptrF32x(shape1))
 	}
 
-	lw.reduced = make(map[string]string)
-	for _, v := range k.Values {
-		if v.Reduce == "" {
-			continue
-		}
-		red, err := lw.reduce(v)
-		if err != nil {
-			return fmt.Errorf("value %s: %w", v.Name, err)
-		}
-		lw.reduced[v.Name] = red
-	}
-	for start := int64(0); start < int64(k.D); start += lw.w {
-		if err := lw.chunk(start); err != nil {
-			return err
-		}
-		if err := lw.budget(); err != nil {
-			return err
-		}
-	}
-	b.emit(nil, "return", nil, "", nil)
-	return nil
-}
-
-// chunk computes and stores columns start through start+W-1 of every output.
-func (lw *rowLowering) chunk(start int64) error {
-	k, b := lw.k, &lw.b
 	wide := []int64{lw.w}
 	i64w := tileir.NewTile(wide, tileir.Int64)
-	lanes := b.ssa("col")
-	b.emit([]string{lanes}, "iota", nil, "", i64w)
-	if start != 0 {
-		lanes = b.binOpI("addi", lanes, lw.constI64("start", start, wide), i64w)
-	}
-	valid := b.ssa("valid")
-	b.emit([]string{valid}, "cmpi", []string{lanes, lw.constI64("d", int64(k.D), wide)}, "{comparison_predicate = less_than, signedness = unsigned}", tileir.NewTile(wide, tileir.Int1))
-	zero := lw.constI64("zero", 0, wide)
-	masked := func(idx string, off int) string {
-		if off != 0 {
-			idx = b.binOpI("addi", idx, lw.constI64("off", int64(off), wide), i64w)
-		}
-		return b.selectF(valid, idx, zero, i64w)
-	}
-	rowBase := b.broadcast(lw.rowBase, i64w)
-	rowCols := b.binOpI("addi", rowBase, lanes, i64w)
-	pad := b.constF32("pad", 0, wide)
 	ptr := func(param, idx string) string {
-		base := b.broadcast(lw.base1[param], ptrF32x(wide))
+		base := b.broadcast(base1[param], ptrF32x(wide))
 		p := b.ssa("ptr")
 		b.emit([]string{p}, "offset", []string{base, idx}, "", ptrF32x(wide))
 		return p
 	}
-
-	env := make(map[string]string)
-	for _, in := range k.Inputs {
-		var val string
-		switch in.Kind {
-		case cudalower.RowData:
-			val, lw.tok = b.loadMasked(ptr("%"+in.BufferName(), masked(rowCols, in.Offset)), valid, pad, lw.tok, wide)
-		case cudalower.ColVector:
-			val, lw.tok = b.loadMasked(ptr("%"+in.BufferName(), masked(lanes, in.Offset)), valid, pad, lw.tok, wide)
-		case cudalower.RowScalar:
-			idx := b.binOpI("addi", b.broadcast(lw.row1, i64w), lw.constI64("off", int64(in.Offset), wide), i64w)
-			val, lw.tok = b.loadTile(ptr("%"+in.BufferName(), idx), lw.tok, wide)
-		case cudalower.Scalar:
-			val, lw.tok = b.loadTile(ptr("%"+in.BufferName(), lw.constI64("off", int64(in.Offset), wide)), lw.tok, wide)
-		default:
-			return unsupported(k.Name, "RowTensor.Kind", "input %s has kind %d", in.Name, in.Kind)
+	for start := int64(0); start < int64(k.D); start += lw.w {
+		t := &rowTile{start: start, env: make(map[string]string)}
+		lanes := b.ssa("col")
+		b.emit([]string{lanes}, "iota", nil, "", i64w)
+		if start != 0 {
+			lanes = b.binOpI("addi", lanes, lw.constI64("start", start, wide), i64w)
 		}
-		env[in.Name] = val
+		t.valid = b.ssa("valid")
+		b.emit([]string{t.valid}, "cmpi", []string{lanes, lw.constI64("d", int64(k.D), wide)}, "{comparison_predicate = less_than, signedness = unsigned}", tileir.NewTile(wide, tileir.Int1))
+		t.rowCols = b.binOpI("addi", b.broadcast(rowBase, i64w), lanes, i64w)
+		pad := b.constF32("pad", 0, wide)
+		for _, in := range k.Inputs {
+			var val string
+			switch in.Kind {
+			case cudalower.RowData:
+				val, lw.tok = b.loadMasked(ptr("%"+in.BufferName(), lw.masked(t, t.rowCols, in.Offset)), t.valid, pad, lw.tok, wide)
+			case cudalower.ColVector:
+				val, lw.tok = b.loadMasked(ptr("%"+in.BufferName(), lw.masked(t, lanes, in.Offset)), t.valid, pad, lw.tok, wide)
+			case cudalower.RowScalar:
+				idx := b.binOpI("addi", b.broadcast(row1, i64w), lw.constI64("off", int64(in.Offset), wide), i64w)
+				val, lw.tok = b.loadTile(ptr("%"+in.BufferName(), idx), lw.tok, wide)
+			case cudalower.Scalar:
+				val, lw.tok = b.loadTile(ptr("%"+in.BufferName(), lw.constI64("off", int64(in.Offset), wide)), lw.tok, wide)
+			default:
+				return unsupported(k.Name, "RowTensor.Kind", "input %s has kind %d", in.Name, in.Kind)
+			}
+			t.env[in.Name] = val
+		}
+		lw.tiles = append(lw.tiles, t)
 	}
+
 	for _, v := range k.Values {
 		if v.Reduce != "" {
-			env[v.Name] = b.broadcast(lw.reduced[v.Name], tileir.NewTile(wide, tileir.Float32))
+			red, err := lw.reduce(v)
+			if err != nil {
+				return fmt.Errorf("value %s: %w", v.Name, err)
+			}
+			red1 := b.reshape(red, f32x1)
+			for _, t := range lw.tiles {
+				t.env[v.Name] = b.broadcast(red1, tileir.NewTile(wide, tileir.Float32))
+			}
 			continue
 		}
-		args := make([]string, len(v.Args))
-		for i, a := range v.Args {
-			ssa, ok := env[a]
-			if !ok {
-				return unsupported(k.Name, "RowValue.Args", "value %s argument %q is not an input or earlier value", v.Name, a)
+		for _, t := range lw.tiles {
+			val, err := lw.value(t, v)
+			if err != nil {
+				return err
 			}
-			args[i] = ssa
-		}
-		val, err := b.emitLambda(lw.bodies[v.Name], args, wide)
-		if err != nil {
-			return fmt.Errorf("value %s: %w", v.Name, err)
-		}
-		env[v.Name] = val
-	}
-	for _, o := range k.Outputs {
-		val, ok := env[o.Value]
-		if !ok {
-			return fmt.Errorf("unbound output value %q", o.Value)
-		}
-		lw.tok = b.storeMasked(ptr("%"+o.Name, masked(rowCols, o.Offset)), val, valid, lw.tok)
-	}
-	return nil
-}
-
-// reduce folds v over columns 0 through D-1 and returns a tile<1xf32>.
-func (lw *rowLowering) reduce(v cudalower.RowValue) (string, error) {
-	b := &lw.b
-	var acc string
-	for c := 0; c < lw.k.D; c++ {
-		term, err := lw.term(v.Name, c, make(map[string]string))
-		if err != nil {
-			return "", err
-		}
-		switch {
-		case v.Reduce == "max" && acc == "":
-			acc = term
-		case v.Reduce == "max":
-			acc = b.maxF(acc, term, f32x1)
-		case acc == "":
-			acc = b.ftof(term, f64x1)
-		default:
-			acc = b.binOpF("addf", acc, b.ftof(term, f64x1), f64x1)
+			t.env[v.Name] = val
 		}
 		if err := lw.budget(); err != nil {
-			return "", err
+			return err
 		}
 	}
-	if v.Reduce == "sum" {
-		acc = b.ftof(acc, f32x1)
+	for _, t := range lw.tiles {
+		for _, o := range k.Outputs {
+			val, ok := t.env[o.Value]
+			if !ok {
+				return fmt.Errorf("unbound output value %q", o.Value)
+			}
+			lw.tok = b.storeMasked(ptr("%"+o.Name, lw.masked(t, t.rowCols, o.Offset)), val, t.valid, lw.tok)
+		}
 	}
-	return acc, nil
+	b.emit(nil, "return", nil, "", nil)
+	return lw.budget()
 }
 
-// term returns a tile<1xf32> holding name at column c of this block's row:
-// for a reduction value already lowered, its result; for any other value,
-// its body at c; for an input, a load of element c. memo holds the terms
-// already computed for c.
-func (lw *rowLowering) term(name string, c int, memo map[string]string) (string, error) {
-	if t, ok := memo[name]; ok {
-		return t, nil
-	}
-	if r, ok := lw.reduced[name]; ok {
-		return r, nil
-	}
+// masked returns idx+off on t's lanes before D and 0 on the others.
+func (lw *rowLowering) masked(t *rowTile, idx string, off int) string {
 	b := &lw.b
-	if i := slices.IndexFunc(lw.k.Inputs, func(t cudalower.RowTensor) bool { return t.Name == name }); i >= 0 {
-		in := lw.k.Inputs[i]
-		var idx string
-		switch in.Kind {
-		case cudalower.RowData:
-			idx = b.binOpI("addi", lw.rowBase, lw.constI64("col", int64(c+in.Offset), shape1), i64x1)
-		case cudalower.ColVector:
-			idx = lw.constI64("col", int64(c+in.Offset), shape1)
-		case cudalower.RowScalar:
-			idx = b.binOpI("addi", lw.row1, lw.constI64("off", int64(in.Offset), shape1), i64x1)
-		case cudalower.Scalar:
-			idx = lw.constI64("off", int64(in.Offset), shape1)
-		default:
-			return "", unsupported(lw.k.Name, "RowTensor.Kind", "input %s has kind %d", in.Name, in.Kind)
-		}
-		ptr := b.ssa("ptr")
-		b.emit([]string{ptr}, "offset", []string{lw.base1["%"+in.BufferName()], idx}, "", ptrF32x(shape1))
-		val, tok := b.loadTile(ptr, lw.tok, shape1)
-		lw.tok = tok
-		memo[name] = val
-		return val, nil
+	wide := []int64{lw.w}
+	i64w := tileir.NewTile(wide, tileir.Int64)
+	if off != 0 {
+		idx = b.binOpI("addi", idx, lw.constI64("off", int64(off), wide), i64w)
 	}
-	i := slices.IndexFunc(lw.k.Values, func(v cudalower.RowValue) bool { return v.Name == name })
-	if i < 0 {
-		return "", unsupported(lw.k.Name, "RowValue.Args", "argument %q is not an input or earlier value", name)
-	}
-	v := lw.k.Values[i]
+	return b.selectF(t.valid, idx, lw.constI64("zero", 0, wide), i64w)
+}
+
+// value emits v's body on tile t.
+func (lw *rowLowering) value(t *rowTile, v cudalower.RowValue) (string, error) {
 	args := make([]string, len(v.Args))
 	for i, a := range v.Args {
-		t, err := lw.term(a, c, memo)
-		if err != nil {
-			return "", err
+		ssa, ok := t.env[a]
+		if !ok {
+			return "", unsupported(lw.k.Name, "RowValue.Args", "value %s argument %q is not an input or earlier value", v.Name, a)
 		}
-		args[i] = t
+		args[i] = ssa
 	}
-	t, err := b.emitLambda(lw.bodies[v.Name], args, shape1)
+	val, err := lw.b.emitLambda(lw.bodies[v.Name], args, []int64{lw.w})
 	if err != nil {
 		return "", fmt.Errorf("value %s: %w", v.Name, err)
 	}
-	memo[name] = t
-	return t, nil
+	return val, nil
+}
+
+// reduce folds v over columns 0 through D-1 and returns a tile<f32>: one
+// cuda_tile.reduce per tile of the row, combined in column order.
+func (lw *rowLowering) reduce(v cudalower.RowValue) (string, error) {
+	b := &lw.b
+	wide := []int64{lw.w}
+	f32w := tileir.NewTile(wide, tileir.Float32)
+	combine, identity, ident := "addf", float32(0), "0e+00 : f32"
+	if v.Reduce == "max" {
+		combine, identity, ident = "maxf", float32(math.Inf(-1)), "-Inf : f32"
+	}
+	var acc string
+	for _, t := range lw.tiles {
+		term, err := lw.value(t, v)
+		if err != nil {
+			return "", err
+		}
+		if t.start+lw.w > int64(lw.k.D) {
+			term = b.selectF(t.valid, term, b.constF32("identity", identity, wide), f32w)
+		}
+		r := b.reduceF32(term, combine, ident)
+		if acc == "" {
+			acc = r
+			continue
+		}
+		acc = b.combineF32(combine, acc, r, tileir.NewTile(nil, tileir.Float32))
+	}
+	return acc, nil
 }
