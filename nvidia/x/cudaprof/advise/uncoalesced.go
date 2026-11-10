@@ -56,7 +56,7 @@ func auditUncoalescedMemory(cap *cudacapture.Capture, report *Report, disasm *cu
 				scoreboardIndices = append(scoreboardIndices, i)
 			} else if tLower == "stall_branch" {
 				branchIndices = append(branchIndices, i)
-			} else if tLower == "stall_wait" || tLower == "stall_barrier" {
+			} else if tLower == "stall_wait" {
 				waitIndices = append(waitIndices, i)
 			}
 		}
@@ -291,7 +291,7 @@ func auditUncoalescedMemory(cap *cudacapture.Capture, report *Report, disasm *cu
 					}
 				}
 
-				// Barrier wait stalls
+				// Wait stalls: fixed-latency dependencies and barriers
 				if stat.waitStalls > 0 {
 					wtRatio := float64(stat.waitStalls) / float64(stat.totalStalls)
 					if wtRatio >= 0.35 && stat.waitStalls >= 50 {
@@ -527,7 +527,7 @@ func auditUncoalescedMemory(cap *cudacapture.Capture, report *Report, disasm *cu
 				})
 			}
 
-			// Report Barrier Synchronization Stalls (capped to 3)
+			// Report wait stalls (capped to 3)
 			sort.Slice(wtCands, func(i, j int) bool {
 				a, b := wtCands[i], wtCands[j]
 				if a.stalls != b.stalls {
@@ -540,8 +540,30 @@ func auditUncoalescedMemory(cap *cudacapture.Capture, report *Report, disasm *cu
 				wtLimit = 3
 			}
 			for _, c := range wtCands[:wtLimit] {
+				// stall_wait folds the PC-sampling reasons wait, barrier,
+				// sync and membar into one count, and its dominant member is
+				// wait: a fixed-latency dependency the compiler resolves with
+				// stall cycles. A barrier is claimed only where the sampled
+				// instruction is one, or is the one issued after it. On a
+				// barrier-free FMA chain and on a tuned cuBLASLt GEMM the old
+				// wording sent the reader to remove barriers that did not exist.
+				rule := "stall-fixed-latency"
+				finding := fmt.Sprintf("Fixed-latency dependency stall: stall_wait is %.1f%% of stalls on %s at PC 0x%04x in kernel %q (%d stall cycles), with no barrier at or just before this instruction", c.ratio*100, instructionName(c.opcode), c.pc, kName, c.stalls)
+				rec := "The warps are waiting on the result of a fixed-latency instruction (an FFMA, HMMA or other math-pipe dependency), not at a barrier. Shorten the serial dependency: interleave independent accumulation chains, unroll so independent instructions fill the latency, or reorder. In a tuned math-bound kernel this can be the pipe latency itself and not recoverable."
+				next := "A/B stall_wait share and wall-clock timing with more independent chains in flight"
+				switch {
+				case afterBarrier(fn, c.pc, c.opcode):
+					rule = "stall-wait"
+					finding = fmt.Sprintf("Barrier synchronization latency: stall_wait is %.1f%% of stalls on %s at PC 0x%04x in kernel %q (%d stall cycles)", c.ratio*100, instructionName(c.opcode), c.pc, kName, c.stalls)
+					rec = "Threads are stalled waiting at a block barrier (__syncthreads / BAR.SYNC). Check for workload imbalance across warps before the barrier, or reduce barrier synchronization frequency."
+					next = "A/B wall-clock timing with reduced barrier synchronization"
+				case fn == nil:
+					finding = fmt.Sprintf("Fixed-latency dependency stall: stall_wait is %.1f%% of stalls on %s at PC 0x%04x in kernel %q (%d stall cycles); without disassembly a barrier at this instruction cannot be ruled out", c.ratio*100, instructionName(c.opcode), c.pc, kName, c.stalls)
+					rec = "stall_wait is usually a wait on a fixed-latency result (an FFMA, HMMA or other math-pipe dependency) rather than a barrier, but this capture cannot show which. Find the sampled instruction first: at a BAR, look for imbalance across warps before it; elsewhere, shorten the serial dependency by interleaving independent chains or unrolling."
+					next = "Disassemble the kernel to check for BAR at the sampled PC, then " + next
+				}
 				report.Items = append(report.Items, Item{
-					Rule:          "stall-wait",
+					Rule:          rule,
 					Severity:      c.sev,
 					Category:      CategoryArchitectureDispatch,
 					EvidenceLevel: EvidenceSuspected,
@@ -551,9 +573,9 @@ func auditUncoalescedMemory(cap *cudacapture.Capture, report *Report, disasm *cu
 						File:   c.file,
 						Line:   c.line,
 					},
-					Finding:                  fmt.Sprintf("Barrier synchronization latency: stall_wait is %.1f%% of stalls on %s at PC 0x%04x in kernel %q (%d stall cycles)", c.ratio*100, instructionName(c.opcode), c.pc, kName, c.stalls),
-					ActionableRecommendation: "Threads are stalled waiting at a block barrier (__syncthreads / BAR.SYNC). Check for workload imbalance across warps before the barrier, or reduce barrier synchronization frequency.",
-					NextMeasurement:          "A/B wall-clock timing with reduced barrier synchronization",
+					Finding:                  finding,
+					ActionableRecommendation: rec,
+					NextMeasurement:          next,
 				})
 			}
 		}
@@ -661,6 +683,23 @@ func precedingControlFlowBranch(fn *cudasass.Function, pc uint64) (uint64, strin
 		return 0, ""
 	}
 	return best.Address, best.Opcode
+}
+
+// afterBarrier reports whether a wait stall at pc is a barrier wait: the
+// sampled instruction is a BAR, or is the instruction issued right after one,
+// since a warp held at a barrier may be sampled on either. Without disassembly
+// only an opcode label can say so.
+func afterBarrier(fn *cudasass.Function, pc uint64, opcode string) bool {
+	isBAR := func(op string) bool { return strings.ToUpper(cudasass.BaseOpcode(op)) == "BAR" }
+	if fn == nil {
+		return isBAR(opcode)
+	}
+	for i, in := range fn.Instructions {
+		if in.Address == pc {
+			return isBAR(in.Opcode) || i > 0 && isBAR(fn.Instructions[i-1].Opcode)
+		}
+	}
+	return false
 }
 
 // producerLoad returns the global load the instruction at pc is waiting on.

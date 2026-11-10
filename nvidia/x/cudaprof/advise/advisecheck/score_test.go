@@ -249,13 +249,13 @@ func TestLabelCircular(t *testing.T) {
 		{"blank counter", "spill", "  ", true},
 		{"input source", "spill", "SASS", true},
 		{"input source, other case", "stall-mem", "pc samples", true},
-		{"input metric", "stall-wait", "pc samples stall_barrier on a separate pass", true},
+		{"input metric", "stall-wait", "pc samples stall_wait on a separate pass", true},
 		{"input metric glob", "counter-joint-limit", "launch__occupancy_limit_registers", true},
 		{"input file", "capture-lossy", "capture-status.json", true},
 		{"independent counter", "spill", "l1tex__t_sectors_pipe_lsu_mem_local_op_st.sum", false},
 		{"independent host clock", "chain-fusion", "host-clock step time", false},
 		{"part of a word", "spill", "ass", false},
-		{"longer metric", "stall-wait", "stall_barrier_ratio", false},
+		{"longer metric", "stall-wait", "stall_wait_ratio", false},
 		{"other rule's input", "latency-bound", "stall_barrier", false},
 	}
 	for _, tt := range tests {
@@ -288,7 +288,7 @@ func TestScoreExcludesCircular(t *testing.T) {
 		{"independent", "k03", "spill", "l1tex__t_sectors_pipe_lsu_mem_local_op_st.sum", false, 0, 60.0 / 300, (4*144.0/60 + 3*12.0/60) / 51},
 		{"unconfirmed", "k03", "spill", "", true, 15 * 5, 48.0 / 225, 4 * 144.0 / 45 / 48},
 		{"rule input", "k03", "spill", "SASS", true, 15, 48.0 / 285, 4 * 144.0 / 60 / 48},
-		{"rule input metric", "k04", "stall-wait", "pc samples stall_barrier", true, 15, 48.0 / 285, 4 * 144.0 / 60 / 48},
+		{"rule input metric", "k04", "stall-wait", "pc samples stall_wait", true, 15, 48.0 / 285, 4 * 144.0 / 60 / 48},
 		{"other rule's input", "k04", "stall-wait", "SASS", false, 15, 60.0 / 285, (144.0/45 + 3*144.0/60 + 3*12.0/60) / 51},
 	}
 	for _, tt := range tests {

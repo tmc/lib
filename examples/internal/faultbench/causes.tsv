@@ -59,6 +59,7 @@ advise	skipped-audit	-
 advise	spill	-
 advise	stall-branch	-
 advise	stall-branch-region	-
+advise	stall-fixed-latency	-
 advise	stall-mem	l2-neighbour
 advise	stall-mem-region	l2-neighbour
 advise	stall-scoreboard	-

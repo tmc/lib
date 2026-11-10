@@ -402,3 +402,71 @@ Function : k06
 		})
 	}
 }
+
+// TestStallWaitClaimsBarrierOnlyAtBAR checks that a stall_wait sample is
+// reported as barrier latency only on or just after a BAR. stall_wait is
+// mostly the fixed-latency wait reason, and on a barrier-free FFMA chain or a
+// tuned GEMM the rule told the reader to remove barriers there were none of.
+func TestStallWaitClaimsBarrierOnlyAtBAR(t *testing.T) {
+	const sass = `
+Function : k09
+        /*0000*/ MOV R1, c[0x0][0x28] ;
+        /*0010*/ FFMA R2, R2, R3, R4 ;
+        /*0020*/ FFMA R2, R2, R3, R4 ;
+        /*0030*/ BAR.SYNC.DEFER_BLOCKING 0x0 ;
+        /*0040*/ FFMA R5, R2, R3, R4 ;
+        /*0050*/ EXIT ;
+`
+	tests := []struct {
+		name     string
+		disasm   bool
+		pc       uint64
+		wantRule string
+		wantText string
+	}{
+		{"on the BAR", true, 0x30, "stall-wait", "Barrier synchronization latency"},
+		{"just after the BAR", true, 0x40, "stall-wait", "Barrier synchronization latency"},
+		{"FFMA chain, no barrier", true, 0x20, "stall-fixed-latency", "no barrier at or just before this instruction"},
+		{"no disassembly", false, 0x20, "stall-fixed-latency", "cannot be ruled out"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cap := &cudacapture.Capture{
+				Profile: &profile.Profile{
+					SampleType: []*profile.ValueType{
+						{Type: "stall_wait", Unit: "count"},
+						{Type: "stall_math", Unit: "count"},
+					},
+					Sample: []*profile.Sample{{
+						Location: []*profile.Location{{Address: tt.pc, Line: []profile.Line{{Function: &profile.Function{Name: "k09"}}}}},
+						Value:    []int64{90, 10},
+						Label:    map[string][]string{"kernel": {"k09"}},
+					}},
+				},
+			}
+			if tt.disasm {
+				cap.Files = map[string][]byte{"kernel.sass": []byte(sass)}
+				cap.Code = cudacapture.CodeFiles{SASS: "kernel.sass"}
+			}
+			report, err := Analyze(cap)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []Item
+			for _, item := range findings(report) {
+				if item.Rule == "stall-wait" || item.Rule == "stall-fixed-latency" {
+					got = append(got, item)
+				}
+			}
+			if len(got) != 1 {
+				t.Fatalf("wait findings = %+v, want one", got)
+			}
+			if got[0].Rule != tt.wantRule || !strings.Contains(got[0].Finding, tt.wantText) {
+				t.Errorf("rule %s finding %q, want %s containing %q", got[0].Rule, got[0].Finding, tt.wantRule, tt.wantText)
+			}
+			if tt.wantRule != "stall-wait" && strings.Contains(got[0].ActionableRecommendation, "barrier synchronization") {
+				t.Errorf("recommends barrier work with no barrier: %s", got[0].ActionableRecommendation)
+			}
+		})
+	}
+}

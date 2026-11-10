@@ -1,4 +1,4 @@
-cases 183; null cases 9; rules planted 19 of 46 plantable; CIRCULAR (case, rule) pairs excluded 0
+cases 183; null cases 9; rules planted 19 of 47 plantable; CIRCULAR (case, rule) pairs excluded 0
 micro precision 0.318 [0.282, 0.352] (171/537); chance 0.028; base rate 0.061
 micro recall 0.731 [0.662, 0.791] (171/234); all-cause recall 0.663 (171/258, unmodeled positive cases 24)
 rule	circular	precision	recall	rank1	knob0-fired	null-fp	null-context	tau [95%] (n)	severity-monotone

@@ -86,7 +86,7 @@ type SampleValues struct {
 	InterconnectTxBytes int64 // Multi-GPU interconnect / NVLink / PCIe transmit traffic (bytes)
 	InterconnectRxBytes int64 // Multi-GPU interconnect / NVLink / PCIe receive traffic (bytes)
 	StallScoreboard     int64 // Warps stalled on register/memory scoreboard
-	StallWait           int64 // Warps stalled on synchronization barrier (__syncthreads)
+	StallWait           int64 // Warps stalled on a fixed-latency dependency, barrier, sync or memory fence
 	StallMath           int64 // Warps stalled on arithmetic pipe throttle
 	StallMem            int64 // Warps stalled on memory throttle or load latency
 	StallBranch         int64 // Warps stalled resolving a branch target
