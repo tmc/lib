@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/internal/cudaelf"
 )
 
 // CUBINInfo contains metadata parsed from an NVIDIA CUBIN ELF binary.
@@ -37,21 +39,8 @@ func ParseCUBIN(cubin []byte) (*CUBINInfo, error) {
 	}
 
 	// Legacy NVIDIA ELF uses e_version for the toolkit version (for example,
-	// nvcc 12.6 emits 126), unlike the ELF version in e_ident. debug/elf
-	// requires both to be EV_CURRENT. Normalize only that legacy CUDA header
-	// in a private copy; code bytes and the caller's artifact stay unchanged.
-	elfData := cubin
-	if len(cubin) >= 24 && cubin[elf.EI_DATA] == byte(elf.ELFDATA2LSB) &&
-		cubin[elf.EI_OSABI] == 0x33 && cubin[elf.EI_ABIVERSION] == 7 &&
-		binary.LittleEndian.Uint16(cubin[18:20]) == uint16(elf.EM_CUDA) {
-		version := binary.LittleEndian.Uint32(cubin[20:24])
-		if version > uint32(elf.EV_CURRENT) {
-			elfData = bytes.Clone(cubin)
-			binary.LittleEndian.PutUint32(elfData[20:24], uint32(elf.EV_CURRENT))
-		}
-	}
-	reader := bytes.NewReader(elfData)
-	file, err := elf.NewFile(reader)
+	// nvcc 12.6 emits 126); cudaelf reads it without modifying cubin.
+	file, err := cudaelf.NewFile(bytes.NewReader(cubin))
 	if err != nil {
 		return nil, fmt.Errorf("cudakernel: parse ELF: %w", err)
 	}

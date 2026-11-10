@@ -116,7 +116,8 @@ func TestAdvice_CUBINResourceOccupancyAndTargetDisambiguation(t *testing.T) {
 				Files:    map[string][]byte{"kernels.cubin": cubinBytes},
 			}
 			var report Report
-			auditCUBINResourceOccupancy(cap, &report, kernelResources([]kernelImage{{cubin: cubinBytes}}), nil, nil, nil)
+			resources, _ := kernelResources([]kernelImage{{cubin: cubinBytes}})
+			auditCUBINResourceOccupancy(cap, &report, resources, nil, nil, nil)
 			var frameFound bool
 			for _, item := range report.Items {
 				if strings.Contains(item.Finding, "Microarchitecture theoretical occupancy") {
@@ -348,5 +349,62 @@ func TestFrameAllocationReportDoesNotAcquireMeasuredCost(t *testing.T) {
 	normal := consumerFinding(t, cap, &source)
 	if normal.NoRuntimeAttribution || normal.DeviceTimeNanos == 0 || normal.ClassifiedShare.Record().Class != cudaevidence.Derived {
 		t.Fatalf("normal measured control lost: %+v", normal)
+	}
+}
+
+// TestAdvice_LegacyCUBINResources checks that a CUBIN as nvcc 12.9 writes
+// it, with the toolkit version 129 in e_version, still yields .nv.info
+// findings, and that an image whose resources cannot be read is named in the
+// report rather than skipped.
+func TestAdvice_LegacyCUBINResources(t *testing.T) {
+	var nv bytes.Buffer
+	nv.Write([]byte{0x04, cudaoccupancy.EIATTR_REGCOUNT, 0x04, 0x00})
+	binary.Write(&nv, binary.LittleEndian, uint32(48))
+	nv.Write([]byte{0x04, cudaoccupancy.EIATTR_FRAME_SIZE, 0x04, 0x00})
+	binary.Write(&nv, binary.LittleEndian, uint32(256))
+	cubin := synthesizeTestELFForAdvise(map[string][]byte{
+		".text.spilling_kernel":    make([]byte, 32),
+		".nv.info.spilling_kernel": nv.Bytes(),
+	})
+	cubin[7] = 0x33                                  // EI_OSABI
+	cubin[8] = 7                                     // EI_ABIVERSION
+	binary.LittleEndian.PutUint32(cubin[20:24], 129) // nvcc 12.9
+
+	tests := []struct {
+		name       string
+		cubin      []byte
+		wantFrame  bool
+		wantUnread bool
+	}{
+		{"legacy e_version", cubin, true, false},
+		{"truncated", cubin[:64], false, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cap := &cudacapture.Capture{
+				Metadata: []byte(`{"architecture":"sm_89"}`),
+				Code:     cudacapture.CodeFiles{CUBIN: "kernels.cubin"},
+				Files:    map[string][]byte{"kernels.cubin": tt.cubin},
+			}
+			report, err := Analyze(cap)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var frame bool
+			for _, item := range report.Items {
+				if item.Location.Kernel == "spilling_kernel" && strings.Contains(item.Finding, "allocates 256 bytes of local stack frame") {
+					frame = true
+				}
+			}
+			if frame != tt.wantFrame {
+				t.Errorf("stack frame finding = %v, want %v; items: %+v", frame, tt.wantFrame, report.Items)
+			}
+			if got := len(report.ResourcesUnread) > 0; got != tt.wantUnread {
+				t.Errorf("ResourcesUnread = %q, want unread %v", report.ResourcesUnread, tt.wantUnread)
+			}
+			if got := strings.Contains(report.Markdown(), "Kernel resources unread"); got != tt.wantUnread {
+				t.Errorf("Markdown names unread resources = %v, want %v", got, tt.wantUnread)
+			}
+		})
 	}
 }

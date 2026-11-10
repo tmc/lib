@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/internal/cudaelf"
 )
 
 // KernelResource records static hardware resource allocations for a compiled CUDA kernel.
@@ -54,7 +56,7 @@ func InspectCubin(cubin []byte) ([]KernelResource, error) {
 
 // InspectCubinReader parses a CUBIN ELF image from an io.ReaderAt.
 func InspectCubinReader(r io.ReaderAt, size int64) ([]KernelResource, error) {
-	f, err := elf.NewFile(r)
+	f, err := cudaelf.NewFile(r)
 	if err != nil {
 		return nil, fmt.Errorf("cudaoccupancy: open cubin elf: %w", err)
 	}

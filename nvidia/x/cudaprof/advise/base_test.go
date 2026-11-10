@@ -414,7 +414,8 @@ func TestModuleCharge(t *testing.T) {
 			}
 
 			var items []Item
-			for _, r := range kernelResources(images) {
+			resources, _ := kernelResources(images)
+			for _, r := range resources {
 				if r.Name != "gemm" {
 					continue
 				}

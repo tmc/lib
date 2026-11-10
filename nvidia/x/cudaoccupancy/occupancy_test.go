@@ -1,9 +1,13 @@
 package cudaoccupancy_test
 
 import (
+	"bytes"
+	"debug/elf"
 	_ "embed"
+	"encoding/binary"
 	"encoding/hex"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -349,5 +353,48 @@ func TestKernelResource_Evidence(t *testing.T) {
 	}
 	if ev.Occupancy.Occupancy <= 0 {
 		t.Errorf("Occupancy.Occupancy = %f, want > 0", ev.Occupancy.Occupancy)
+	}
+}
+
+// legacyCubin rewrites cubin's header as nvcc 12.9 writes it: OS ABI 0x33,
+// ABI version 7, and the toolkit version 129 in e_version.
+func legacyCubin(cubin []byte) []byte {
+	b := bytes.Clone(cubin)
+	b[elf.EI_OSABI] = 0x33
+	b[elf.EI_ABIVERSION] = 7
+	binary.LittleEndian.PutUint32(b[20:24], 129)
+	return b
+}
+
+func TestLegacyEVersion(t *testing.T) {
+	cubin := loadTestCubin(t)
+	legacy := legacyCubin(cubin)
+	orig := bytes.Clone(legacy)
+
+	want, err := cudaoccupancy.InspectCubin(cubin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := cudaoccupancy.InspectCubin(legacy)
+	if err != nil {
+		t.Fatalf("InspectCubin(e_version 129): %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("InspectCubin(e_version 129) = %+v, want %+v", got, want)
+	}
+
+	wantInfo, err := cudaoccupancy.ReadKernelInfoBytes(cubin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotInfo, err := cudaoccupancy.ReadKernelInfoBytes(legacy)
+	if err != nil {
+		t.Fatalf("ReadKernelInfoBytes(e_version 129): %v", err)
+	}
+	if len(gotInfo) == 0 || !reflect.DeepEqual(gotInfo, wantInfo) {
+		t.Errorf("ReadKernelInfoBytes(e_version 129) = %+v, want %+v", gotInfo, wantInfo)
+	}
+	if !bytes.Equal(legacy, orig) {
+		t.Error("parsing modified the cubin")
 	}
 }

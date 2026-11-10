@@ -144,12 +144,14 @@ type kernelResource struct {
 }
 
 // kernelResources returns the .nv.info resources of each kernel the images
-// answer for.
-func kernelResources(images []kernelImage) []kernelResource {
+// answer for, and for each image it could not read, the image and why.
+func kernelResources(images []kernelImage) ([]kernelResource, []string) {
 	var infos []kernelResource
+	var unread []string
 	for _, img := range images {
 		kinfos, err := cudaoccupancy.ReadKernelInfoBytes(img.cubin)
 		if err != nil {
+			unread = append(unread, fmt.Sprintf("%s: %v", img.file, err))
 			continue
 		}
 		for _, k := range kinfos {
@@ -158,7 +160,7 @@ func kernelResources(images []kernelImage) []kernelResource {
 			}
 		}
 	}
-	return infos
+	return infos, unread
 }
 
 // chargeModules adds to kernelTimes the time of each kernel that ran from

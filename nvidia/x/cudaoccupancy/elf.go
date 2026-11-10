@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/internal/cudaelf"
 )
 
 // ELF attribute IDs in NVIDIA .nv.info sections.
@@ -60,7 +62,7 @@ func (k KernelResourceInfo) Calculate(arch string, threadsPerBlock int) (Occupan
 // ReadKernelInfo parses a CUBIN ELF image from an io.ReaderAt and extracts
 // resource usage for all defined CUDA kernels.
 func ReadKernelInfo(r io.ReaderAt) ([]KernelResourceInfo, error) {
-	f, err := elf.NewFile(r)
+	f, err := cudaelf.NewFile(r)
 	if err != nil {
 		return nil, fmt.Errorf("cudaoccupancy: read cubin elf: %w", err)
 	}

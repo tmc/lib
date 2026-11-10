@@ -254,6 +254,11 @@ type Report struct {
 	// tell a refused binding from a compiler that emitted no line information.
 	SourceFusion string `json:"source_fusion_failure,omitempty"`
 
+	// ResourcesUnread names each kernel image whose .nv.info resources could
+	// not be read, and why. The register, stack frame and occupancy audits
+	// did not run on its kernels, so their absence below is not a clean result.
+	ResourcesUnread []string `json:"resources_unread,omitempty"`
+
 	// Base is the comparison against a base capture that ranks the items,
 	// when [Report.RankAgainst] was given one. It is marshaled as itself.
 	Base Baseline `json:"base,omitempty"`
@@ -312,6 +317,9 @@ func (r *Report) MarkdownWithLimit(limit int) string {
 	}
 	if r.SourceFusion != "" {
 		sb.WriteString(sourceFusionMarkdownCaveat(r.SourceFusion))
+	}
+	if len(r.ResourcesUnread) > 0 {
+		sb.WriteString(resourcesUnreadCaveat(r.ResourcesUnread))
 	}
 	if r.CaptureWindows > 1 {
 		fmt.Fprintf(&sb, "> **This capture holds %d capture windows.** The captured span, %.3f ms, is the sum of the device spans inside them; the time between windows was not captured and is not counted as idle.\n\n",
@@ -496,6 +504,16 @@ func sourceFusionMarkdownCaveat(failure string) string {
 		"\n>\n> Findings below carry no source file or line: the PTX and SASS of this capture are not from " +
 		"one compilation, so the binding was *refused*, not attempted and lost. Kernel names, PC offsets " +
 		"and SASS text are unaffected.\n\n"
+}
+
+func resourcesUnreadCaveat(unread []string) string {
+	var sb strings.Builder
+	sb.WriteString("> **Kernel resources unread.** Register, stack frame and occupancy findings were not computed for the kernels of:\n")
+	for _, u := range unread {
+		sb.WriteString(">\n> - " + u + "\n")
+	}
+	sb.WriteString("\n")
+	return sb.String()
 }
 
 // mangledName matches an Itanium-mangled symbol in running text.

@@ -136,7 +136,8 @@ func analyze(cap *cudacapture.Capture, source *cudaevidence.Source) (*Report, er
 
 	images, unread := kernelImages(cap)
 	disasm, modules := adviseDisassembly(cap, images)
-	resources := kernelResources(images)
+	resources, unreadResources := kernelResources(images)
+	report.ResourcesUnread = unreadResources
 	if len(resources) == 0 {
 		resources = ptxasResources(capturePTXASReport(cap), parseArchFromCapture(cap))
 	}
