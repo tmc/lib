@@ -32,3 +32,11 @@ cutlass_gb10_kernel.py
 PROVENANCE_GB10
   Toolchain, GPU, driver, wheel version, command lines, and SHA-256 digests for
   the GB10 run-iket fixture.
+
+trace_mark_sm_107f.sass
+trace_mark_control_sm_107f.sass
+  nvdisasm 13.5.37 output for the TestAssemblePTX95TraceMark modules
+  (traceMarkModule) with and without trace.mark, assembled by ptxas 13.5.37
+  -arch=sm_107f (CUDA 13.5.0 redist, linux-x86_64; no GPU needed).
+  trace.mark lowers to "UIADD3 URZ, UPT, UPT, URn, 0x<kind|event-id>, URZ"
+  inside an ELECT loop, and .nv.metadata.trace_mark records each one.

@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -311,12 +313,55 @@ func traceMarkModule(target, section string) string {
 `, target, section, marks)
 }
 
+// traceMarkSASSRE matches the instruction nvdisasm 13.5 prints for
+// trace.mark: a UIADD3 into URZ whose immediate holds the kind in bits 13-15
+// (b32 0x4000, cond.b32 0x6000, b64 0x8000) and the event-id in bits 0-11.
+// The .nv.metadata.trace_mark section points at it.
+var traceMarkSASSRE = regexp.MustCompile(`UIADD3 URZ, UPT, UPT, UR[0-9]+, 0x([0-9a-f]+), URZ`)
+
+// traceMarkSASS returns the trace.mark immediates in sass, in order, and
+// whether sass has a .nv.metadata.trace_mark section.
+func traceMarkSASS(sass string) (imms []uint64, section bool) {
+	for _, m := range traceMarkSASSRE.FindAllStringSubmatch(sass, -1) {
+		v, err := strconv.ParseUint(m[1], 16, 32)
+		if err != nil {
+			panic(err) // the pattern admits only hex digits
+		}
+		imms = append(imms, v)
+	}
+	return imms, strings.Contains(sass, ".section\t.nv.metadata.trace_mark,")
+}
+
+func TestTraceMarkSASS(t *testing.T) {
+	tests := []struct {
+		file        string
+		want        []uint64
+		wantSection bool
+	}{
+		{"trace_mark_sm_107f.sass", []uint64{0x4001, 0x8002, 0x6003}, true},
+		{"trace_mark_control_sm_107f.sass", nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.file, func(t *testing.T) {
+			sass, err := os.ReadFile(filepath.Join("testdata", tt.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, section := traceMarkSASS(string(sass))
+			if !slices.Equal(got, tt.want) || section != tt.wantSection {
+				t.Errorf("traceMarkSASS = %#x, %v; want %#x, %v", got, section, tt.want, tt.wantSection)
+			}
+		})
+	}
+}
+
 // TestAssemblePTX95TraceMark is a CPU-only CUDA 13.5 toolkit gate: it
 // assembles a module carrying a FormatPTXMetadataSection section and
-// trace.mark for sm_107f, requires UTMACMDFLUSH.TRACE in the SASS and none
-// in a control module without trace.mark, requires sm_121a to reject the
-// module, and checks that iket.cuh lowers iket_hw_trace_mark_b32 to
-// trace.mark on sm_107f and to the iket ring on sm_121a. Sources, logs and
+// trace.mark for sm_107f, requires one trace.mark instruction per mark in
+// the SASS (see traceMarkSASSRE) and none in a control module without
+// trace.mark, requires sm_121a to reject the module, and checks that
+// iket.cuh lowers iket_hw_trace_mark_b32 and _b64 to trace.mark on sm_107f
+// and to the iket ring on sm_121a. Sources, logs and
 // disassembly stay in IKET_PTX95_ASSEMBLY_DIR.
 func TestAssemblePTX95TraceMark(t *testing.T) {
 	dir := os.Getenv("IKET_PTX95_ASSEMBLY_DIR")
@@ -374,11 +419,9 @@ func TestAssemblePTX95TraceMark(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if n := strings.Count(sass, "UTMACMDFLUSH.TRACE"); n < 3 {
-			t.Errorf("UTMACMDFLUSH.TRACE count = %d, want >= 3 (one per trace.mark)", n)
-		}
-		if !strings.Contains(sass, "UTMACMDFLUSH.TRACE.B32") {
-			t.Errorf("no UTMACMDFLUSH.TRACE.B32 in SASS")
+		// b32 1, b64 2, cond.b32 3.
+		if imms, section := traceMarkSASS(sass); !slices.Equal(imms, []uint64{0x4001, 0x8002, 0x6003}) || !section {
+			t.Errorf("trace.mark SASS = %#x, metadata section %v; want [0x4001 0x8002 0x6003], true", imms, section)
 		}
 		got, err := iket.ParsePTXMetadataSection([]byte(module))
 		if err != nil {
@@ -393,8 +436,8 @@ func TestAssemblePTX95TraceMark(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(sass, "UTMACMDFLUSH.TRACE") {
-			t.Errorf("control module without trace.mark has UTMACMDFLUSH.TRACE")
+		if imms, section := traceMarkSASS(sass); imms != nil || section {
+			t.Errorf("control trace.mark SASS = %#x, metadata section %v; want none", imms, section)
 		}
 	})
 	t.Run("ptx/sm_121a rejects", func(t *testing.T) {
@@ -421,9 +464,10 @@ extern "C" __global__ void iket_hw_mark(unsigned char* prof, unsigned int v) {
 	for _, tc := range []struct {
 		arch      string
 		wantTrace bool
+		wantImms  []uint64 // b32 1, b64 2
 	}{
-		{"sm_107f", true},
-		{"sm_121a", false},
+		{"sm_107f", true, []uint64{0x4001, 0x8002}},
+		{"sm_121a", false, nil},
 	} {
 		t.Run("cuh/"+tc.arch, func(t *testing.T) {
 			stem := "iket_hw_mark_" + tc.arch
@@ -439,9 +483,8 @@ extern "C" __global__ void iket_hw_mark(unsigned char* prof, unsigned int v) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			hasTrace := strings.Contains(sass, "UTMACMDFLUSH.TRACE")
-			if hasTrace != tc.wantTrace {
-				t.Errorf("UTMACMDFLUSH.TRACE in SASS = %v, want %v", hasTrace, tc.wantTrace)
+			if imms, section := traceMarkSASS(sass); !slices.Equal(imms, tc.wantImms) || section != tc.wantTrace {
+				t.Errorf("trace.mark SASS = %#x, metadata section %v; want %#x, %v", imms, section, tc.wantImms, tc.wantTrace)
 			}
 			names, err := iket.ParsePTXMetadataSection(ptx)
 			switch {
