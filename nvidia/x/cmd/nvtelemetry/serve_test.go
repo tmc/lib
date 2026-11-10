@@ -226,6 +226,10 @@ func TestServeOwnedRecoveryAndInProcessSinkLifecycle(t *testing.T) {
 			return
 		}
 		if !sinkHealthy.Load() {
+			// Hold the request until run 1 abandons it at shutdown. An
+			// outage answered at once lets the bounded retries finish and
+			// drop the spooled batch before run 1 ends.
+			<-r.Context().Done()
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = io.WriteString(w, "outage")
 			return
@@ -248,10 +252,10 @@ func TestServeOwnedRecoveryAndInProcessSinkLifecycle(t *testing.T) {
 	tmp := t.TempDir()
 	metricsCfgPath := filepath.Join(tmp, "otlp-metrics.json")
 	logsCfgPath := filepath.Join(tmp, "otlp-logs.json")
-	if err := os.WriteFile(metricsCfgPath, []byte(fmt.Sprintf(`{"url":%q,"timeout_nanos":50000000,"max_bytes":65536}`, sink.URL+"/v1/metrics")), 0600); err != nil {
+	if err := os.WriteFile(metricsCfgPath, []byte(fmt.Sprintf(`{"url":%q,"timeout_nanos":10000000000,"max_bytes":65536}`, sink.URL+"/v1/metrics")), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(logsCfgPath, []byte(fmt.Sprintf(`{"url":%q,"timeout_nanos":50000000,"max_bytes":65536}`, sink.URL+"/v1/logs")), 0600); err != nil {
+	if err := os.WriteFile(logsCfgPath, []byte(fmt.Sprintf(`{"url":%q,"timeout_nanos":10000000000,"max_bytes":65536}`, sink.URL+"/v1/logs")), 0600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -263,12 +267,17 @@ func TestServeOwnedRecoveryAndInProcessSinkLifecycle(t *testing.T) {
 	owner := "task-133-serve"
 
 	// Run 1: sink is in outage (503). Batches are durably spooled to disk and retained stream 1 is published.
+	// The shutdown timeout bounds both a sample's handoff and the collector
+	// drain. If the drain loses that race, serve keeps the generation and its
+	// spool leases owned and returns with their workers still running, which
+	// in one test process leaks them into run 2. Give both room under load;
+	// the held outage keeps the batches spooled however long shutdown takes.
 	run1Args := []string{
 		"-mock",
 		"-listen", "127.0.0.1:0",
 		"-interval", "5ms",
-		"-duration", "25ms",
-		"-shutdown-timeout", "30ms",
+		"-duration", "100ms",
+		"-shutdown-timeout", "1s",
 		"-budget", "100",
 		"-retention-dir", retentionDir,
 		"-retention-owner", owner,
@@ -300,8 +309,13 @@ func TestServeOwnedRecoveryAndInProcessSinkLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadServeRecoveryManifest run 1: %v", err)
 	}
-	if m1.SchemaVersion != ServeRecoverySchemaVersion || m1.Completed || m1.StoredStreams != 1 {
+	if m1.SchemaVersion != ServeRecoverySchemaVersion || m1.Completed || m1.StoredStreams != 1 || m1.LifecycleFailures != 0 {
 		t.Fatalf("unexpected run 1 manifest: %+v", m1)
+	}
+	for _, dir := range []string{metricsSpoolDir, logsSpoolDir} {
+		if _, err := os.Lstat(filepath.Join(dir, "lease")); !os.IsNotExist(err) {
+			t.Fatalf("run 1 returned still holding the %s lease (%v): %v", dir, err, run1Err)
+		}
 	}
 
 	// Simulate an ungraceful crash leaving stale leases and partial temp files in the owned directories.
@@ -350,7 +364,7 @@ func TestServeOwnedRecoveryAndInProcessSinkLifecycle(t *testing.T) {
 		"-mock",
 		"-listen", "127.0.0.1:0",
 		"-interval", "5ms",
-		"-duration", "25ms",
+		"-duration", "100ms",
 		"-shutdown-timeout", "2s",
 		"-budget", "100",
 		"-retention-dir", retentionDir,

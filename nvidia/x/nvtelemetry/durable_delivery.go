@@ -943,6 +943,16 @@ func (d *DurableDelivery) finishAdmission() {
 	}
 }
 
+// Done returns a channel closed after the delivery worker exits. If no
+// admission is in progress then, the worker has released the writer lease
+// first. Close can return before this, once its deadline expires.
+func (d *DurableDelivery) Done() <-chan struct{} {
+	if d == nil {
+		return nil
+	}
+	return d.done
+}
+
 // Stats returns a coherent copy of delivery and spool counters without payload metadata.
 func (d *DurableDelivery) Stats() DurableDeliveryStats {
 	if d == nil {

@@ -785,17 +785,8 @@ func runServeContext(parent context.Context, args []string, stdout, stderr io.Wr
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), parsed.ShutdownTimeout)
 	defer cancel()
 
-	if durableMetrics != nil && lifecycle.drained() {
-		shutdownErr = errors.Join(shutdownErr, durableMetrics.Close(shutdownCtx))
-		if metricsCleanup != nil {
-			metricsCleanup()
-		}
-	}
-	if durableLogs != nil && lifecycle.drained() {
-		shutdownErr = errors.Join(shutdownErr, durableLogs.Close(shutdownCtx))
-		if logsCleanup != nil {
-			logsCleanup()
-		}
+	if lifecycle.drained() {
+		shutdownErr = errors.Join(shutdownErr, closeDurable(shutdownCtx, parsed.ShutdownTimeout, durableMetrics, metricsCleanup, durableLogs, logsCleanup))
 	}
 	shutdownErr = errors.Join(shutdownErr, lifecycle.result())
 	if durableMetrics != nil {
@@ -824,6 +815,45 @@ func runServeContext(parent context.Context, args []string, stdout, stderr io.Wr
 	}
 
 	return errors.Join(serveErr, shutdownErr)
+}
+
+// closeDurable closes each durable delivery d[i] and then calls its
+// cleanup. The deliveries close concurrently, so each has the whole
+// shutdown window. Close returns once that window expires, before its
+// cancelled worker exits and releases the spool lease; wait up to grace
+// for each worker, so serve does not return still owning a spool.
+func closeDurable(ctx context.Context, grace time.Duration, d1 *nvtelemetry.DurableDelivery, cleanup1 func(), d2 *nvtelemetry.DurableDelivery, cleanup2 func()) error {
+	type owned struct {
+		d       *nvtelemetry.DurableDelivery
+		cleanup func()
+	}
+	errs := make(chan error, 2)
+	n := 0
+	for _, o := range []owned{{d1, cleanup1}, {d2, cleanup2}} {
+		if o.d == nil {
+			continue
+		}
+		n++
+		go func() {
+			err := o.d.Close(ctx)
+			timer := time.NewTimer(grace)
+			defer timer.Stop()
+			select {
+			case <-o.d.Done():
+			case <-timer.C:
+				err = errors.Join(err, errors.New("durable delivery worker did not stop"))
+			}
+			if o.cleanup != nil {
+				o.cleanup()
+			}
+			errs <- err
+		}()
+	}
+	var err error
+	for range n {
+		err = errors.Join(err, <-errs)
+	}
+	return err
 }
 
 func readBearerToken(path string) (string, error) {
