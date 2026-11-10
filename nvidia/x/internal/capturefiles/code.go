@@ -107,8 +107,8 @@ func SASS(cap *cudacapture.Capture) ([]byte, bool) {
 }
 
 // LocationPC resolves a sampled location to the kernel it is in and its PC
-// offset from that kernel's start, using code or, failing that, disasm to
-// place the kernel.
+// offset from that kernel's start: the sample's pc_offset label when it has
+// one, else the location placed using code or, failing that, disasm.
 func LocationPC(loc *profile.Location, s *profile.Sample, code *cudacapture.Code, disasm *cudasass.Disassembly) (string, uint64) {
 	var kName string
 	for _, line := range loc.Line {
@@ -128,6 +128,11 @@ func LocationPC(loc *profile.Location, s *profile.Sample, code *cudacapture.Code
 		kName = disasm.Functions[0].Name
 	}
 
+	// A PC sample carries the offset CUPTI reported. It is the PC itself,
+	// and reading it needs neither the disassembly nor the ordinal.
+	if off := s.NumLabel["pc_offset"]; len(off) == 1 && off[0] >= 0 {
+		return kName, uint64(off[0])
+	}
 	if pc, ok := sassOrdinalPC(loc, kName, disasm); ok {
 		return kName, pc
 	}

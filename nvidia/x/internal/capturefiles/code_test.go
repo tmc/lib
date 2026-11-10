@@ -45,3 +45,30 @@ func TestLocationPCSASSOrdinal(t *testing.T) {
 		})
 	}
 }
+
+// TestLocationPCOffsetLabel reads the PC from the offset CUPTI reported,
+// which a PC sample carries as its pc_offset label. It needs no disassembly,
+// and it is the PC even where the ordinal was not resolved: such a frame
+// used to read as PC 0.
+func TestLocationPCOffsetLabel(t *testing.T) {
+	loc := &profile.Location{Line: []profile.Line{
+		{Function: &profile.Function{Name: "k06.SASS", Filename: "module-0000.sass"}, Line: 0},
+	}}
+	tests := []struct {
+		name   string
+		labels map[string][]int64
+		want   uint64
+	}{
+		{"offset", map[string][]int64{"pc_offset": {0x30}}, 0x30},
+		{"offset zero", map[string][]int64{"pc_offset": {0}}, 0},
+		{"no label", nil, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			kName, pc := LocationPC(loc, &profile.Sample{NumLabel: tt.labels}, nil, nil)
+			if kName != "k06" || pc != tt.want {
+				t.Errorf("LocationPC = %q, 0x%x; want %q, 0x%x", kName, pc, "k06", tt.want)
+			}
+		})
+	}
+}
