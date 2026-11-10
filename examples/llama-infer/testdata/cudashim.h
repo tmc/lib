@@ -28,4 +28,9 @@ static inline float expf(float) { return 0.0f; }
 static inline float powf(float, float) { return 0.0f; }
 static inline float cosf(float) { return 0.0f; }
 static inline float sinf(float) { return 0.0f; }
+static inline float fmaf(float, float, float) { return 0.0f; }
+static inline float rintf(float) { return 0.0f; }
+static inline float __fmul_rn(float, float) { return 0.0f; }
+static inline float __fadd_rn(float, float) { return 0.0f; }
+static inline void sincospif(float, float*, float*) {}
 static inline void __syncthreads() {}

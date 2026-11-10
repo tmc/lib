@@ -2,7 +2,10 @@ package main
 
 import (
 	"math"
+	"os"
 	"testing"
+
+	"github.com/tmc/lib/examples/internal/ropecheck"
 )
 
 func TestRopeInvFreq(t *testing.T) {
@@ -49,5 +52,24 @@ func TestRopeInvFreq(t *testing.T) {
 		if _, err := cfg.RopeInvFreq(); err == nil {
 			t.Errorf("rope scaling %+v: want error", rs)
 		}
+	}
+}
+
+func TestRoPEAngle(t *testing.T) {
+	tests := []struct {
+		file    string
+		kernels []string
+	}{
+		{"serve.cu", []string{"ServeRoPEStore"}},
+		{"forward.cu", []string{"ApplyRoPE"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.file, func(t *testing.T) {
+			src, err := os.ReadFile(tt.file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ropecheck.Check(t, string(src), tt.kernels...)
+		})
 	}
 }

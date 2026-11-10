@@ -28,7 +28,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
-const baselineServeCUSHA256 = "d1e171c7d2702c9908e113d95a22b013099e6976e66a14987ee29b2f538aa1c8"
+const baselineServeCUSHA256 = "2711e2a972206e39545628e04d919b608343aec0204625bcdd7c0b7353bc5854"
 
 func uninstrumentedServeCU(src string) (string, error) {
 	const startMarker = "#if !defined(LLAMA_SERVE_IKET) && !defined(CUDAPROFILE_DISABLE)\n"
