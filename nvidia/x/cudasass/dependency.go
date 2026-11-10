@@ -344,68 +344,73 @@ const (
 )
 
 // opcodeClasses covers the instruction subset observed in the sm_121a
-// fixtures and in the sm_90 life-range fixture, and the branches a control
-// flow graph must recognize wherever they appear. The base mnemonic is the
+// fixtures and in the sm_90 life-range fixture, the generic loads and stores
+// and sleep hints of the spin loops [CFG.Waits] reads, and the branches a
+// control flow graph must recognize wherever they appear. The base mnemonic is the
 // part before the first dot.
 var opcodeClasses = map[string]OpcodeClass{
-	"MOV":    {Defs: 1, width: pairs64},
-	"S2R":    {Defs: 1},
-	"S2UR":   {Defs: 1},
-	"CS2R":   {Defs: 1, width: counter}, // CS2R R2, SR_GLOBALTIMERLO writes R2 and R3
-	"CS2UR":  {Defs: 1, width: counter},
-	"IADD":   {Defs: 1, width: pairs64},
-	"IADD3":  {Defs: 1, carryOuts: true}, // IADD3 Rd, P0, P1, Ra, Rb, Rc: P0 and P1 are carry-outs
-	"IMAD":   {Defs: 1, width: wide},
-	"LOP3":   {Defs: 1, leadPreds: true}, // LOP3.LUT P0, Rd, Ra, ... or LOP3.LUT Rd, Ra, ...
-	"SHF":    {Defs: 1},
-	"POPC":   {Defs: 1},
-	"ISETP":  {Defs: 2}, // ISETP.GE.AND P0, PT, R0, R1, PT
-	"UISETP": {Defs: 2},
-	"ULOP3":  {Defs: 1, leadPreds: true},
-	"UIADD3": {Defs: 1, carryOuts: true, width: pairs64},
-	"UIMAD":  {Defs: 1, width: wide},
-	"UMOV":   {Defs: 1, width: pairs64},
-	"VIADD":  {Defs: 1},
-	"PLOP3":  {Defs: 2}, // PLOP3.LUT P0, PT, P1, PT, PT, 0x80, 0x0
-	"SEL":    {Defs: 1},
-	"PRMT":   {Defs: 1},
-	"SHFL":   {Defs: 1, leadPreds: true}, // SHFL.BFLY PT, Rd, Ra, 0x1, 0x1f
-	"FADD":   {Defs: 1, FloatAccum: true},
-	"FMUL":   {Defs: 1, FloatAccum: true},
-	"FFMA":   {Defs: 1, FloatAccum: true},
-	"HFMA2":  {Defs: 1, FloatAccum: true},
-	"DADD":   {Defs: 1, FloatAccum: true, width: pairs},
-	"DMUL":   {Defs: 1, FloatAccum: true, width: pairs},
-	"DFMA":   {Defs: 1, FloatAccum: true, width: pairs},
-	"LDC":    {Defs: 1, Loads: true, width: sized},
-	"LDCU":   {Defs: 1, Loads: true, width: sized},
-	"ULDC":   {Defs: 1, Loads: true, width: sized},
-	"LDG":    {Defs: 1, Loads: true, width: sized},
-	"LDS":    {Defs: 1, Loads: true, width: sized},
-	"LDL":    {Defs: 1, Loads: true, width: sized},
-	"STG":    {Stores: true, width: sized},
-	"STS":    {Stores: true, width: sized},
-	"STL":    {Stores: true, width: sized},
-	"RED":    {Stores: true, width: sized},
-	"REDG":   {Stores: true, width: sized},
-	"ATOM":   {Defs: 1, Loads: true, Stores: true, leadPreds: true, width: sized},
-	"ATOMG":  {Defs: 1, Loads: true, Stores: true, leadPreds: true, width: sized}, // ATOMG.E.ADD PT, Rd, [R2.64], Rb
-	"MEMBAR": {Fence: true},
-	"ERRBAR": {Fence: true},
-	"BAR":    {Fence: true},
-	"BSSY":   {Branch: true},
-	"BSYNC":  {Branch: true},
-	"BRA":    {Branch: true},
-	"BRX":    {Branch: true, Indirect: true},
-	"BRXU":   {Branch: true, Indirect: true},
-	"JMP":    {Branch: true},
-	"JMX":    {Branch: true, Indirect: true},
-	"JMXU":   {Branch: true, Indirect: true},
-	"KILL":   {Branch: true},
-	"CALL":   {Branch: true},
-	"RET":    {Branch: true},
-	"EXIT":   {Branch: true},
-	"NOP":    {},
+	"MOV":       {Defs: 1, width: pairs64},
+	"S2R":       {Defs: 1},
+	"S2UR":      {Defs: 1},
+	"CS2R":      {Defs: 1, width: counter}, // CS2R R2, SR_GLOBALTIMERLO writes R2 and R3
+	"CS2UR":     {Defs: 1, width: counter},
+	"IADD":      {Defs: 1, width: pairs64},
+	"IADD3":     {Defs: 1, carryOuts: true}, // IADD3 Rd, P0, P1, Ra, Rb, Rc: P0 and P1 are carry-outs
+	"IMAD":      {Defs: 1, width: wide},
+	"LOP3":      {Defs: 1, leadPreds: true}, // LOP3.LUT P0, Rd, Ra, ... or LOP3.LUT Rd, Ra, ...
+	"SHF":       {Defs: 1},
+	"POPC":      {Defs: 1},
+	"ISETP":     {Defs: 2}, // ISETP.GE.AND P0, PT, R0, R1, PT
+	"UISETP":    {Defs: 2},
+	"ULOP3":     {Defs: 1, leadPreds: true},
+	"UIADD3":    {Defs: 1, carryOuts: true, width: pairs64},
+	"UIMAD":     {Defs: 1, width: wide},
+	"UMOV":      {Defs: 1, width: pairs64},
+	"VIADD":     {Defs: 1},
+	"PLOP3":     {Defs: 2}, // PLOP3.LUT P0, PT, P1, PT, PT, 0x80, 0x0
+	"SEL":       {Defs: 1},
+	"PRMT":      {Defs: 1},
+	"SHFL":      {Defs: 1, leadPreds: true}, // SHFL.BFLY PT, Rd, Ra, 0x1, 0x1f
+	"FADD":      {Defs: 1, FloatAccum: true},
+	"FMUL":      {Defs: 1, FloatAccum: true},
+	"FFMA":      {Defs: 1, FloatAccum: true},
+	"HFMA2":     {Defs: 1, FloatAccum: true},
+	"DADD":      {Defs: 1, FloatAccum: true, width: pairs},
+	"DMUL":      {Defs: 1, FloatAccum: true, width: pairs},
+	"DFMA":      {Defs: 1, FloatAccum: true, width: pairs},
+	"LDC":       {Defs: 1, Loads: true, width: sized},
+	"LDCU":      {Defs: 1, Loads: true, width: sized},
+	"ULDC":      {Defs: 1, Loads: true, width: sized},
+	"LDG":       {Defs: 1, Loads: true, width: sized},
+	"LDS":       {Defs: 1, Loads: true, width: sized},
+	"LDL":       {Defs: 1, Loads: true, width: sized},
+	"LD":        {Defs: 1, Loads: true, width: sized}, // generic address space
+	"STG":       {Stores: true, width: sized},
+	"STS":       {Stores: true, width: sized},
+	"STL":       {Stores: true, width: sized},
+	"ST":        {Stores: true, width: sized},
+	"RED":       {Stores: true, width: sized},
+	"REDG":      {Stores: true, width: sized},
+	"ATOM":      {Defs: 1, Loads: true, Stores: true, leadPreds: true, width: sized},
+	"ATOMG":     {Defs: 1, Loads: true, Stores: true, leadPreds: true, width: sized}, // ATOMG.E.ADD PT, Rd, [R2.64], Rb
+	"MEMBAR":    {Fence: true},
+	"ERRBAR":    {Fence: true},
+	"BAR":       {Fence: true},
+	"BSSY":      {Branch: true},
+	"BSYNC":     {Branch: true},
+	"BRA":       {Branch: true},
+	"BRX":       {Branch: true, Indirect: true},
+	"BRXU":      {Branch: true, Indirect: true},
+	"JMP":       {Branch: true},
+	"JMX":       {Branch: true, Indirect: true},
+	"JMXU":      {Branch: true, Indirect: true},
+	"KILL":      {Branch: true},
+	"CALL":      {Branch: true},
+	"RET":       {Branch: true},
+	"EXIT":      {Branch: true},
+	"NOP":       {},
+	"NANOSLEEP": {},
+	"YIELD":     {},
 }
 
 // Classify returns the class of an opcode, and false if it is not in the
