@@ -14,6 +14,12 @@ import (
 
 func preprocessServeCU(t *testing.T, defines ...string) string {
 	t.Helper()
+	return preprocessCU(t, serveKernelsCUDA, defines...)
+}
+
+// preprocessCU returns the C preprocessing of CUDA source src with defines.
+func preprocessCU(t *testing.T, src string, defines ...string) string {
+	t.Helper()
 	cc, err := exec.LookPath("cc")
 	if err != nil {
 		t.Skipf("no C preprocessor: %v", err)
@@ -23,7 +29,7 @@ func preprocessServeCU(t *testing.T, defines ...string) string {
 		args = append(args, "-D"+d)
 	}
 	cmd := exec.Command(cc, append(args, "-")...)
-	cmd.Stdin = strings.NewReader(serveKernelsCUDA)
+	cmd.Stdin = strings.NewReader(src)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("C preprocessing: %v\n%s", err, out)

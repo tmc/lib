@@ -163,11 +163,17 @@ type serveStep struct {
 	// pdl launches pdlKernels with programmatic stream serialization, in
 	// eager steps and in captured graphs (serve.pdl). pdlLaunches counts
 	// those submissions, eager or captured, not graph replays. pdlEdges
-	// holds the programmatic edges of each captured graph.
+	// holds the programmatic edges of each captured graph. pdlChecked
+	// holds the shapes whose launches checkPDL has passed.
 	pdl         bool
 	pdlKernels  map[*cuda.Kernel]bool
 	pdlLaunches cudalaunch.Counter
 	pdlEdges    map[serveShape]int
+	pdlChecked  map[serveShape]bool
+	// kernelNames names the bound serve.cu kernels. trace, while set,
+	// records launches instead of running them; see checkPDL.
+	kernelNames map[*cuda.Kernel]string
+	trace       *serveTrace
 	// splitsOverride, if positive, replaces the attention split heuristic;
 	// see attentionSplits and setAttentionVariant. combineMutant, set only
 	// by tests, makes ServeAttentionCombine join one split fewer than
@@ -509,9 +515,11 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 	if err := cudalaunch.BindOwned(s.mod, &s.k); err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
+	s.kernelNames = serveKernelNames(&s.k)
 	if s.pdl {
 		s.pdlKernels = servePDLSet(&s.k)
 		s.pdlEdges = map[serveShape]int{}
+		s.pdlChecked = map[serveShape]bool{}
 	}
 	if err := s.inspectKernelResources(); err != nil {
 		s.recordRooflineError(err)
@@ -1637,6 +1645,12 @@ func (s *serveStep) graphFor(sh serveShape, eager bool) (*cudagraph.Exec, error)
 // launch enqueues the kernels of a step of shape sh. It reads the rows from
 // io and writes the output tokens there.
 func (s *serveStep) launch(sh serveShape) error {
+	if s.pdl && !s.pdlChecked[sh] {
+		if err := s.checkPDL(sh); err != nil {
+			return fmt.Errorf("serve.pdl: %d rows: %w", sh.rows, err)
+		}
+		s.pdlChecked[sh] = true
+	}
 	correlating := s.correlating()
 	baseCtx := s.runCtx
 	if baseCtx == nil {
@@ -1664,9 +1678,55 @@ type serveOp struct {
 	run  func() error
 }
 
+// checkPDL records the launches of a step of shape sh without running
+// them and returns an error describing each hazard cudapdl.CheckStream
+// finds in them: an access that may run before an earlier launch it
+// conflicts with has completed. The megakernel's launches are not
+// programmatic and are not checked.
+func (s *serveStep) checkPDL(sh serveShape) error {
+	if s.megaShape(sh) {
+		return nil
+	}
+	t := &serveTrace{}
+	s.trace = t
+	defer func() { s.trace = nil }()
+	for _, op := range s.ops(sh) {
+		if err := op.run(); err != nil && !errors.Is(err, errServeTraced) {
+			return fmt.Errorf("%s: %w", op.name, err)
+		}
+	}
+	return t.check()
+}
+
+// launcher returns a launcher of fn on the step's stream, programmatic if
+// fn is one of pdlKernels, that a trace records instead of running.
+func (s *serveStep) launcher(fn *cuda.Kernel) *cudalaunch.Launcher {
+	l := cudalaunch.OwnedKernel(fn).On(s.stream)
+	programmatic := s.pdlKernels[fn]
+	if programmatic {
+		l.WithProgrammaticStreamSerialization(true).Count(&s.pdlLaunches)
+	}
+	if t := s.trace; t != nil {
+		name, ok := s.kernelNames[fn]
+		if !ok {
+			name = "kernel outside serve.cu"
+		}
+		l.WithCheck(func(args []any) error {
+			t.kernel(name, programmatic, args)
+			return errServeTraced
+		})
+	}
+	return l
+}
+
+// megaShape reports whether a step of shape sh runs as the megakernel.
+func (s *serveStep) megaShape(sh serveShape) bool {
+	return s.mega != nil && !s.fp8 && s.tp == nil && !sh.tiles && sh.rows <= serveMegaMaxRows
+}
+
 // ops returns the launches of a step of shape sh.
 func (s *serveStep) ops(sh serveShape) []serveOp {
-	if s.mega != nil && !s.fp8 && s.tp == nil && !sh.tiles && sh.rows <= serveMegaMaxRows {
+	if s.megaShape(sh) {
 		return s.mega.ops(s, sh)
 	}
 	m, mo, ms := sh.rows, sh.outputs, sh.singles
@@ -1675,13 +1735,7 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 	io := func(i int) cudamem.Slice[int32] { return s.io.Slice(i*R, (i+1)*R) }
 	tokens, slots, pos, outIdx, outTokens := io(ioTokens), io(ioSlots), io(ioPos), io(ioOutputs), io(ioOut)
 	tiles, single, ntiles := io(ioTiles), io(ioSingle), s.io.Slice(ioTiles*R+R-1, ioTiles*R+R)
-	k := func(fn *cuda.Kernel) *cudalaunch.Launcher {
-		l := cudalaunch.OwnedKernel(fn).On(s.stream)
-		if s.pdlKernels[fn] {
-			l.WithProgrammaticStreamSerialization(true).Count(&s.pdlLaunches)
-		}
-		return l
-	}
+	k := s.launcher
 	h, inter, hd := cfg.HiddenSize, cfg.IntermediateSize, cfg.HeadDim()
 	normThreads := uint32(h / 8)
 	qH, kvH := cfg.NumAttentionHeads, cfg.NumKeyValueHeads
@@ -1836,6 +1890,10 @@ func (s *serveStep) gemm(p *servePlan, x, w, d driver.DevicePtr) error {
 func (s *serveStep) gemmAt(gemmIdx int, p *servePlan, x, w, d driver.DevicePtr) error {
 	if p == nil {
 		return errors.New("missing matrix plan")
+	}
+	if s.trace != nil {
+		s.trace.gemm(x, w, d, p.accumulate)
+		return nil
 	}
 	beta := cublaslt.Float32Scalar(0)
 	if p.accumulate {

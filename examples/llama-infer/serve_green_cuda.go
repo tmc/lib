@@ -173,9 +173,11 @@ func (s *serveStep) newLane(stream *cuda.Stream, tracker *cudamem.Tracker) (_ *s
 	if err := cudalaunch.BindOwned(l.mod, &l.k); err != nil {
 		return nil, fmt.Errorf("serve lane: %w", err)
 	}
+	l.kernelNames = serveKernelNames(&l.k)
 	if l.pdl {
 		l.pdlKernels = servePDLSet(&l.k)
 		l.pdlEdges = map[serveShape]int{}
+		l.pdlChecked = map[serveShape]bool{}
 	}
 	l.attention = l.k.Attention8
 	if s.attention == s.k.Attention4 {

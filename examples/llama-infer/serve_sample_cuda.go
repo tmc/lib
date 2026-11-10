@@ -76,7 +76,7 @@ func (s *serveStep) sampleOps(mo int, outTokens cudamem.Slice[int32]) []serveOp 
 			if s.fp8 && !s.scaleLogits {
 				xScale, wScale = s.outScales.Ptr(), s.headScale
 			}
-			return cudalaunch.OwnedKernel(s.sampler.k.Sample).On(s.stream).
+			return s.launcher(s.sampler.k.Sample).
 				Grid(uint32(cudasample.SampleBlocks(vocab)), uint32(mo), 1).Block(cudasample.SampleThreads, 1, 1).
 				Launch(s.logits, xScale, wScale, s.sampler.params, s.sampler.scratch, outTokens, int32(vocab), int32(pass))
 		}}
