@@ -282,7 +282,7 @@ func SelectHoldoutPromoted(query MeasuredIdentity, ev HoldoutCandidateEvidence, 
 	}
 
 	nonTied := holdoutSum.Wins + holdoutSum.Losses
-	oneSidedP := oneSidedSignTest(holdoutSum.Wins, holdoutSum.Losses)
+	oneSidedP := pairedtiming.OneSidedSignTest(holdoutSum.Wins, holdoutSum.Losses)
 	state := "MEASURED_NO_PROMOTION"
 	if holdoutSum.Ratio < 1.0 {
 		state = "MEASURED_LOSS"
@@ -321,19 +321,4 @@ func summaryFinitePositive(s pairedtiming.Summary) bool {
 		}
 	}
 	return true
-}
-
-func oneSidedSignTest(wins, losses int) float64 {
-	n := wins + losses
-	if n <= 0 || wins <= 0 {
-		return 1
-	}
-	lgn, _ := math.Lgamma(float64(n + 1))
-	var p float64
-	for k := wins; k <= n; k++ {
-		a, _ := math.Lgamma(float64(k + 1))
-		b, _ := math.Lgamma(float64(n - k + 1))
-		p += math.Exp(lgn - a - b - float64(n)*math.Ln2)
-	}
-	return min(1, p)
 }

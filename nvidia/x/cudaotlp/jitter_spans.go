@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/pairedtiming"
 )
 
 // Span kinds for ABBA replay jitter and IKET instrumentation overhead reports.
@@ -290,7 +292,7 @@ func validateReplayJitterReport(rep *ReplayJitterReport) error {
 			r.IQRRatio = r.IQRANs / r.IQRBNs
 		}
 		if r.SignTestPValue == 0 && (r.SignWinsA > 0 || r.SignWinsB > 0) {
-			r.SignTestPValue = twoSidedBinomSignPValue(r.SignWinsA, r.SignWinsB)
+			r.SignTestPValue = pairedtiming.SignTest(r.SignWinsA, r.SignWinsB)
 		} else if r.SignTestPValue == 0 && r.SignWinsA == 0 && r.SignWinsB == 0 {
 			r.SignTestPValue = 1.0
 		}
@@ -384,7 +386,7 @@ func ReplayJitterSpans(traceID, parentSpanID string, report any, opts *ReplayJit
 	}
 	totalDeltaNs := totalMedianANs - totalMedianBNs
 
-	rootPValue := twoSidedBinomSignPValue(totalWinsA, totalWinsB)
+	rootPValue := pairedtiming.SignTest(totalWinsA, totalWinsB)
 	if len(rep.Regions) == 1 {
 		rootPValue = rep.Regions[0].SignTestPValue
 	} else if totalWinsA == 0 && totalWinsB == 0 {
@@ -688,7 +690,7 @@ func validateOverheadReport(rep *OverheadReport) error {
 		rep.OverheadPct = (rep.MedianDeltaNs / rep.MedianUntracedNs) * 100.0
 	}
 	if rep.SignPValue == 0 && (rep.TracedSlower > 0 || rep.TracedFaster > 0) {
-		rep.SignPValue = twoSidedBinomSignPValue(rep.TracedSlower, rep.TracedFaster)
+		rep.SignPValue = pairedtiming.SignTest(rep.TracedSlower, rep.TracedFaster)
 	} else if rep.SignPValue == 0 && rep.TracedSlower == 0 && rep.TracedFaster == 0 {
 		rep.SignPValue = 1.0
 	}
@@ -882,23 +884,4 @@ func stringField(rv reflect.Value, name string) string {
 		return ""
 	}
 	return f.String()
-}
-
-func twoSidedBinomSignPValue(winsA, winsB int) float64 {
-	n := winsA + winsB
-	if n <= 0 {
-		return 1.0
-	}
-	k := min(winsA, winsB)
-	if 2*k == n {
-		return 1.0
-	}
-	lgn, _ := math.Lgamma(float64(n + 1))
-	var tail float64
-	for i := 0; i <= k; i++ {
-		lgi, _ := math.Lgamma(float64(i + 1))
-		lgnk, _ := math.Lgamma(float64(n - i + 1))
-		tail += math.Exp(lgn - lgi - lgnk - float64(n)*math.Ln2)
-	}
-	return min(1.0, 2.0*tail)
 }

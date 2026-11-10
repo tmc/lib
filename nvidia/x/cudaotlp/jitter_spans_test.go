@@ -550,3 +550,30 @@ func ExampleOverheadReportSpans() {
 	// Output:
 	// spans=1 kind=iket_overhead_abba pct=1.5 sig=true err=<nil>
 }
+
+// TestOverheadReportSpansDerivesTwoSidedSignP checks that a report with no
+// sign p-value gets the two-sided one from its slower and faster counts:
+// 7 of 8 is p = 18/256, not significant, where a one-sided test would give
+// 9/256.
+func TestOverheadReportSpansDerivesTwoSidedSignP(t *testing.T) {
+	traceID := cudaotlp.DeterministicTraceID("derived-sign-p")
+	parentID := cudaotlp.DeterministicSpanID("derived-sign-p", "root")
+	spans, err := cudaotlp.OverheadReportSpans(traceID, parentID, &cudaotlp.OverheadReport{
+		OverheadSummary: cudaotlp.OverheadSummary{
+			Pairs:            8,
+			MedianUntracedNs: 10000,
+			MedianTracedNs:   10100,
+			TracedSlower:     7,
+			TracedFaster:     1,
+		},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := spans[0].Attrs["sign_p_value"].(float64); !ok || math.Abs(got-18.0/256) > 1e-12 {
+		t.Errorf("sign_p_value = %v, want %v", spans[0].Attrs["sign_p_value"], 18.0/256)
+	}
+	if got := spans[0].Attrs["statistically_significant"]; got != false {
+		t.Errorf("statistically_significant = %v, want false", got)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/pairedtiming"
 )
 
 // ABBAStep records one trial step in an ABBA counterbalanced benchmark comparing
@@ -170,7 +171,7 @@ func CompareReplayJitterABBA(steps []ABBAStep) (*ReplayJitterReport, error) {
 			SignWinsA:      winsA,
 			SignWinsB:      winsB,
 			SignTies:       ties,
-			SignTestPValue: twoSidedSignTestPValue(winsA, winsB),
+			SignTestPValue: pairedtiming.SignTest(winsA, winsB),
 		})
 	}
 
@@ -229,39 +230,4 @@ func sortedQuantile(sorted []float64, p float64) float64 {
 	}
 	frac := pos - float64(lo)
 	return sorted[lo]*(1-frac) + sorted[hi]*frac
-}
-
-// twoSidedSignTestPValue returns the exact two-sided binomial sign-test p-value
-// under H0: P(A < B) = 0.5 over n = winsA + winsB non-tied paired comparisons.
-func twoSidedSignTestPValue(winsA, winsB int) float64 {
-	n := winsA + winsB
-	if n <= 0 {
-		return 1.0
-	}
-	k := min(winsA, winsB)
-	if 2*k == n {
-		return 1.0
-	}
-	var tail float64
-	for i := 0; i <= k; i++ {
-		tail += math.Exp(logBinomCoeff(n, i) - float64(n)*math.Ln2)
-	}
-	p := 2.0 * tail
-	if p > 1.0 {
-		return 1.0
-	}
-	return p
-}
-
-func logBinomCoeff(n, k int) float64 {
-	if k < 0 || k > n {
-		return math.Inf(-1)
-	}
-	if k == 0 || k == n {
-		return 0
-	}
-	lgN, _ := math.Lgamma(float64(n + 1))
-	lgK, _ := math.Lgamma(float64(k + 1))
-	lgNK, _ := math.Lgamma(float64(n - k + 1))
-	return lgN - lgK - lgNK
 }
