@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,8 +31,66 @@ func rowsFor(rank int, step uint64) []stepdesc.Row {
 	return rows
 }
 
+// A fakeClock moves only when a test advances it, so a deadline passes
+// when the test says and never because the host is loaded.
+type fakeClock struct{ t atomic.Int64 }
+
+func (c *fakeClock) now() time.Duration      { return time.Duration(c.t.Load()) }
+func (c *fakeClock) advance(d time.Duration) { c.t.Add(int64(d)) }
+
+// waitFor waits on the host's clock until cond holds. It waits on
+// progress, not time: the minute is only a backstop against a hang.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for end := time.Now().Add(time.Minute); !cond(); runtime.Gosched() {
+		if time.Now().After(end) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+	}
+}
+
+// acked reports whether every rank but those in except has acknowledged
+// step.
+func (f *Fanout) acked(step uint64, except ...int) bool {
+	for r, rk := range f.ranks {
+		if !slices.Contains(except, r) && rk.ack.Load() <= step {
+			return false
+		}
+	}
+	return true
+}
+
+type stepOut struct {
+	res *StepResult
+	err error
+}
+
+// stepAfter runs step on f, waits until every rank but except has
+// acknowledged it, advances clk by d, and returns the step's outcome.
+func stepAfter(t *testing.T, f *Fanout, clk *fakeClock, h stepdesc.Header, d time.Duration, except ...int) (*StepResult, error) {
+	t.Helper()
+	step := f.step
+	out := make(chan stepOut, 1)
+	go func() {
+		res, err := f.Step(h)
+		out <- stepOut{res, err}
+	}()
+	waitFor(t, "acknowledgements", func() bool { return f.acked(step, except...) })
+	clk.advance(d)
+	select {
+	case o := <-out:
+		return o.res, o.err
+	case <-time.After(time.Minute):
+		t.Fatalf("step %d did not return after the clock passed its deadline", step)
+		return nil, nil
+	}
+}
+
+func tray(t int) []int { return []int{4 * t, 4*t + 1, 4*t + 2, 4*t + 3} }
+
 func TestFanoutSteps(t *testing.T) {
-	f, err := NewFanout(FanoutConfig{Ranks: 10, RanksPerTray: 4, Epoch: 7, Deadline: time.Second, Plan: rowsFor})
+	clk := new(fakeClock)
+	f, err := NewFanout(FanoutConfig{Ranks: 10, RanksPerTray: 4, Epoch: 7, Deadline: time.Millisecond, Plan: rowsFor, Clock: clk.now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,12 +100,12 @@ func TestFanoutSteps(t *testing.T) {
 			t.Fatalf("step %d: %v", s, err)
 		}
 		for r, rs := range res.Ranks {
-			if rs.Cause != stepdesc.AbortNone || rs.Ack <= 0 || rs.Ack > res.Latency {
-				t.Fatalf("step %d rank %d: %+v, step latency %v", s, r, rs, res.Latency)
+			if rs.Cause != stepdesc.AbortNone || rs.Ack != 0 || res.Latency != 0 {
+				t.Fatalf("step %d rank %d: %+v, step latency %v; want no time on a clock that has not moved", s, r, rs, res.Latency)
 			}
 		}
 	}
-	stops, err := f.Stop(time.Second)
+	stops, err := f.Stop(time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,23 +129,21 @@ func TestNewFanoutRejects(t *testing.T) {
 	}
 }
 
-// TestFanoutDrills checks that each failure stops the group within the
-// step deadline, that every rank reports the same cause from the shared
-// table, and that the step names the rank at fault.
-//
-// The bounds allow slack for a loaded host, where the planner itself may
-// not run for tens of milliseconds, and a healthy rank starved past the
-// deadline is logged as a false abort rather than failing the test.
+// TestFanoutDrills checks that each failure stops the group at the step
+// deadline, that every rank reports the same cause from the shared table,
+// and that the step names exactly the ranks at fault. The clock is fake:
+// it passes the deadline only once every healthy rank has acknowledged,
+// so the outcome does not depend on the host's load.
 func TestFanoutDrills(t *testing.T) {
 	const (
 		ranks    = 16
-		deadline = 250 * time.Millisecond
-		slack    = deadline
+		deadline = 20 * time.Millisecond
 		failAt   = 3
 	)
 	tests := []struct {
 		name    string
 		cfg     func(*FanoutConfig)
+		advance time.Duration // how far to move the clock at the failing step
 		cause   uint32
 		culprit []int
 	}{
@@ -95,6 +152,7 @@ func TestFanoutDrills(t *testing.T) {
 			cfg: func(c *FanoutConfig) {
 				c.Stall = func(r int, s uint64) bool { return r == 6 && s == failAt }
 			},
+			advance: deadline + 1,
 			cause:   stepdesc.AbortDeadline,
 			culprit: []int{6},
 		},
@@ -103,11 +161,12 @@ func TestFanoutDrills(t *testing.T) {
 			cfg: func(c *FanoutConfig) {
 				c.Hop1 = func(tray int, s uint64) (time.Duration, bool) { return 0, !(tray == 2 && s >= failAt) }
 			},
+			advance: deadline + 1,
 			cause:   stepdesc.AbortDeadline,
-			culprit: []int{8, 9, 10, 11},
+			culprit: tray(2),
 		},
 		{
-			name: "rank late past the deadline",
+			name: "tray late past the deadline",
 			cfg: func(c *FanoutConfig) {
 				c.Hop1 = func(tray int, s uint64) (time.Duration, bool) {
 					if tray == 3 && s == failAt {
@@ -116,8 +175,9 @@ func TestFanoutDrills(t *testing.T) {
 					return 0, true
 				}
 			},
+			advance: 2 * deadline,
 			cause:   stepdesc.AbortDeadline,
-			culprit: []int{12, 13, 14, 15},
+			culprit: tray(3),
 		},
 		{
 			name: "rank from an old epoch",
@@ -130,7 +190,8 @@ func TestFanoutDrills(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			c := FanoutConfig{Ranks: ranks, RanksPerTray: 4, Epoch: 5, Deadline: deadline, Plan: rowsFor}
+			clk := new(fakeClock)
+			c := FanoutConfig{Ranks: ranks, RanksPerTray: 4, Epoch: 5, Deadline: deadline, Plan: rowsFor, Clock: clk.now}
 			tt.cfg(&c)
 			f, err := NewFanout(c)
 			if err != nil {
@@ -139,10 +200,10 @@ func TestFanoutDrills(t *testing.T) {
 			var res *StepResult
 			var step int
 			for step = range failAt + 1 {
-				t0 := time.Now()
-				res, err = f.Step(allActive(ranks))
-				if wall := time.Since(t0); wall > deadline+slack {
-					t.Errorf("step %d took %v, deadline %v", step, wall, deadline)
+				if step < failAt || tt.advance == 0 {
+					res, err = f.Step(allActive(ranks))
+				} else {
+					res, err = stepAfter(t, f, clk, allActive(ranks), tt.advance, tt.culprit...)
 				}
 				if err != nil {
 					break
@@ -151,31 +212,35 @@ func TestFanoutDrills(t *testing.T) {
 			if !errors.Is(err, ErrAborted) {
 				t.Fatalf("step %d: err = %v, want ErrAborted", step, err)
 			}
-			if res.Cause != tt.cause {
-				t.Errorf("step %d: cause %v, want %v", step, res.Cause, tt.cause)
+			if want := failAt * boolInt(tt.advance != 0); uint64(step) != want {
+				t.Errorf("aborted at step %d, want %d", step, want)
 			}
-			var others []int
+			if res.Cause != tt.cause {
+				t.Errorf("step %d: cause %s, want %s", step, stepdesc.AbortName(res.Cause), stepdesc.AbortName(tt.cause))
+			}
+			var culprits []int
 			for r, rs := range res.Ranks {
-				switch {
-				case slices.Contains(tt.culprit, r) && rs.Cause != tt.cause:
-					t.Errorf("rank %d at fault reports %v, want %v", r, rs.Cause, tt.cause)
-				case !slices.Contains(tt.culprit, r) && rs.Cause != stepdesc.AbortNone:
-					others = append(others, r)
+				if rs.Cause != stepdesc.AbortNone {
+					culprits = append(culprits, r)
+					if rs.Cause != tt.cause {
+						t.Errorf("rank %d at fault reports %s, want %s", r, stepdesc.AbortName(rs.Cause), stepdesc.AbortName(tt.cause))
+					}
 				}
 			}
-			if len(others) > 0 {
-				t.Logf("false aborts: ranks %v also missed the deadline (host load)", others)
+			if !slices.Equal(culprits, tt.culprit) {
+				t.Errorf("ranks at fault %v, want %v", culprits, tt.culprit)
 			}
 			if _, err := f.Step(allActive(ranks)); !errors.Is(err, ErrAborted) {
 				t.Errorf("step after abort: err = %v, want ErrAborted", err)
 			}
-			stops, err := f.Stop(deadline + slack)
+			stops, err := f.Stop(time.Minute)
 			if err != nil {
 				t.Fatal(err)
 			}
 			for r, st := range stops {
-				if st.Cause != tt.cause || st.After > deadline+slack {
-					t.Errorf("rank %d stopped with %v %v after the abort, want %v within %v", r, st.Cause, st.After, tt.cause, deadline+slack)
+				// The clock has not moved since the abort.
+				if st.Cause != tt.cause || st.After != 0 {
+					t.Errorf("rank %d stopped with %s %v after the abort, want %s at once", r, stepdesc.AbortName(st.Cause), st.After, stepdesc.AbortName(tt.cause))
 				}
 			}
 		})
@@ -193,37 +258,38 @@ func boolInt(b bool) uint64 {
 // the ranks' abort check disabled, a stalled rank's drill no longer stops
 // the group, so the drill test above measures the mechanism.
 func TestFanoutNoAbortCheckHangs(t *testing.T) {
-	c := FanoutConfig{Ranks: 8, RanksPerTray: 4, Epoch: 1, Deadline: 10 * time.Millisecond,
+	clk := new(fakeClock)
+	const deadline = 10 * time.Millisecond
+	c := FanoutConfig{Ranks: 8, RanksPerTray: 4, Epoch: 1, Deadline: deadline, Clock: clk.now,
 		Stall: func(r int, s uint64) bool { return r == 3 && s == 1 }}
 	f := startFanout(c, false)
-	var err error
-	for range 2 {
-		if _, err = f.Step(allActive(8)); err != nil {
-			break
-		}
+	if _, err := f.Step(allActive(8)); err != nil {
+		t.Fatal(err)
 	}
-	if !errors.Is(err, ErrAborted) {
+	if _, err := stepAfter(t, f, clk, allActive(8), deadline+1, 3); !errors.Is(err, ErrAborted) {
 		t.Fatalf("err = %v, want ErrAborted", err)
 	}
+	// The ranks can never stop, so a short wait shows it at any load.
 	if _, err := f.Stop(100 * time.Millisecond); err == nil {
 		t.Fatal("ranks stopped without checking the abort word")
 	}
 }
 
 // TestFanoutPlantedTrayDelay plants a 100 us hop-1 delay on odd steps of
-// one tray of 64 ranks. No rank of that tray can acknowledge a delayed
-// step sooner than 100 us after the planner's write, whatever the host's
-// load; every other tray acknowledges sooner at least once.
+// one tray of 64 ranks. On the fake clock the delay shows exactly: that
+// tray's ranks acknowledge delayed steps 100 us after the planner's
+// write, and every other acknowledgement takes no time.
 func TestFanoutPlantedTrayDelay(t *testing.T) {
 	const (
 		ranks   = 64
 		planted = 100 * time.Microsecond
 		slow    = 9
-		steps   = 200
+		steps   = 20
 	)
 	delayed := func(s uint64) bool { return s%2 == 1 }
+	clk := new(fakeClock)
 	f, err := NewFanout(FanoutConfig{
-		Ranks: ranks, RanksPerTray: 4, Epoch: 1, Deadline: time.Second, Plan: rowsFor,
+		Ranks: ranks, RanksPerTray: 4, Epoch: 1, Deadline: time.Second, Plan: rowsFor, Clock: clk.now,
 		Hop1: func(tray int, s uint64) (time.Duration, bool) {
 			if tray == slow && delayed(s) {
 				return planted, true
@@ -234,34 +300,72 @@ func TestFanoutPlantedTrayDelay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Stop(time.Second)
-	minOn := make([]time.Duration, ranks/4)
-	minOff := make([]time.Duration, ranks/4)
-	for i := range minOn {
-		minOn[i], minOff[i] = math.MaxInt64, math.MaxInt64
-	}
+	defer f.Stop(time.Minute)
 	for s := range uint64(steps) {
-		res, err := f.Step(allActive(ranks))
-		if err != nil {
-			t.Fatal(err)
-		}
-		m := minOff
+		var res *StepResult
 		if delayed(s) {
-			m = minOn
+			res, err = stepAfter(t, f, clk, allActive(ranks), planted, tray(slow)...)
+		} else {
+			res, err = f.Step(allActive(ranks))
+		}
+		if err != nil {
+			t.Fatalf("step %d: %v", s, err)
+		}
+		var wantLatency time.Duration
+		for r, rs := range res.Ranks {
+			var want time.Duration
+			if r/4 == slow && delayed(s) {
+				want, wantLatency = planted, planted
+			}
+			if rs.Ack != want {
+				t.Errorf("step %d rank %d (tray %d): acknowledged %v after the write, want %v", s, r, r/4, rs.Ack, want)
+			}
+		}
+		if res.Latency != wantLatency {
+			t.Errorf("step %d: latency %v, want %v", s, res.Latency, wantLatency)
+		}
+	}
+}
+
+// TestFanoutRealClock runs on the host's clock with a deadline no load
+// reaches, and checks only what holds at any load: every step completes,
+// no rank acknowledges later than the step's latency, and no rank of the
+// delayed tray acknowledges a delayed step sooner than the delay.
+func TestFanoutRealClock(t *testing.T) {
+	const planted = 100 * time.Microsecond
+	f, err := NewFanout(FanoutConfig{
+		Ranks: 16, RanksPerTray: 4, Epoch: 1, Deadline: time.Minute, Plan: rowsFor,
+		Hop1: func(tray int, s uint64) (time.Duration, bool) {
+			if tray == 2 && s%2 == 1 {
+				return planted, true
+			}
+			return 0, true
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for s := range uint64(100) {
+		res, err := f.Step(allActive(16))
+		if err != nil {
+			t.Fatalf("step %d: %v", s, err)
 		}
 		for r, rs := range res.Ranks {
-			m[r/4] = min(m[r/4], rs.Ack)
+			if rs.Ack > res.Latency {
+				t.Errorf("step %d rank %d: acknowledged at %v, after the step's latency %v", s, r, rs.Ack, res.Latency)
+			}
+			if r/4 == 2 && s%2 == 1 && rs.Ack < planted {
+				t.Errorf("step %d rank %d: acknowledged a delayed step %v after the write, want at least %v", s, r, rs.Ack, planted)
+			}
 		}
 	}
-	for tray := range minOn {
-		if minOff[tray] >= planted {
-			t.Errorf("tray %d: undelayed steps acknowledged no sooner than %v", tray, minOff[tray])
-		}
-		switch {
-		case tray == slow && minOn[tray] < planted:
-			t.Errorf("tray %d: delayed step acknowledged %v after the write, want at least %v", tray, minOn[tray], planted)
-		case tray != slow && minOn[tray] >= planted:
-			t.Errorf("tray %d: steps delayed on tray %d acknowledged here no sooner than %v", tray, slow, minOn[tray])
+	stops, err := f.Stop(time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for r, st := range stops {
+		if st.Cause != stepdesc.AbortShutdown {
+			t.Errorf("rank %d stopped with %s, want shutdown", r, stepdesc.AbortName(st.Cause))
 		}
 	}
 }

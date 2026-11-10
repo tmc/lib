@@ -37,6 +37,11 @@ type FanoutConfig struct {
 	// RankEpoch returns the membership epoch rank acknowledges under. Nil
 	// means Epoch for every rank.
 	RankEpoch func(rank int) uint64
+	// Clock returns the current time on a monotonic clock. Deadlines,
+	// hop-1 delays and every reported time are read from it. Nil uses
+	// the host's monotonic clock; tests pass a clock they advance
+	// themselves, so that deadlines do not depend on the host's load.
+	Clock func() time.Duration
 }
 
 func (c *FanoutConfig) trays() int { return (c.Ranks + c.RanksPerTray - 1) / c.RanksPerTray }
@@ -60,8 +65,8 @@ type Fanout struct {
 	wg      sync.WaitGroup
 	step    uint64
 	last    StepResult
-	base    time.Time    // origin of the times ranks record
-	abortAt atomic.Int64 // ns after base the abort word was raised
+	now     func() time.Duration
+	abortAt atomic.Int64 // clock time the abort word was raised
 
 	// checkAbort is false only in tests that show what happens without it.
 	checkAbort bool
@@ -69,16 +74,15 @@ type Fanout struct {
 
 // fanoutMsg is a header in flight on hop 1.
 type fanoutMsg struct {
-	h      stepdesc.Header
-	sent   time.Time
-	arrive time.Time
+	h            stepdesc.Header
+	sent, arrive time.Duration
 }
 
 // fanoutSlot is tray memory: one encoded descriptor and the time the
 // planner wrote the step.
 type fanoutSlot struct {
 	b    []byte
-	sent time.Time
+	sent time.Duration
 }
 
 type fanoutTray struct {
@@ -91,9 +95,10 @@ type fanoutRank struct {
 	ack    atomic.Uint64 // step+1 of the last step acknowledged
 	epoch  atomic.Uint64 // the epoch the rank acknowledged under
 	plan   atomic.Int64  // ns its tray spent planning its last step
-	at     atomic.Int64  // ns from the planner's write to its last acknowledgement
-	cause  atomic.Uint32 // why it stopped, once it has
-	stopAt atomic.Int64  // ns after base it stopped
+	ackAt  atomic.Int64  // clock time of its last acknowledgement
+	sentAt atomic.Int64  // clock time the planner wrote that step
+	cause  atomic.Uint32 // why it stopped, once it has; nonzero then
+	stopAt atomic.Int64  // clock time it stopped
 }
 
 // NewFanout starts the tray leaders and ranks c describes.
@@ -110,7 +115,11 @@ func NewFanout(c FanoutConfig) (*Fanout, error) {
 }
 
 func startFanout(c FanoutConfig, checkAbort bool) *Fanout {
-	f := &Fanout{cfg: c, checkAbort: checkAbort, base: time.Now()}
+	f := &Fanout{cfg: c, checkAbort: checkAbort, now: c.Clock}
+	if f.now == nil {
+		base := time.Now()
+		f.now = func() time.Duration { return time.Since(base) }
+	}
 	f.epoch.Store(c.Epoch)
 	for range c.Ranks {
 		f.ranks = append(f.ranks, &fanoutRank{})
@@ -152,7 +161,7 @@ func (f *Fanout) lead(tr *fanoutTray) {
 			runtime.Gosched()
 			continue
 		}
-		for time.Now().Before(m.arrive) {
+		for f.now() < m.arrive {
 			if f.abort.Load() != 0 {
 				return
 			}
@@ -161,12 +170,12 @@ func (f *Fanout) lead(tr *fanoutTray) {
 		next = m.h.StepID + 1
 		d := stepdesc.Descriptor{Header: m.h}
 		for _, r := range tr.ranks {
-			t0 := time.Now()
+			t0 := f.now()
 			var rows []stepdesc.Row
 			if f.cfg.Plan != nil {
 				rows = f.cfg.Plan(r, m.h.StepID)
 			}
-			f.ranks[r].plan.Store(int64(time.Since(t0)))
+			f.ranks[r].plan.Store(int64(f.now() - t0))
 			d.RankTokens[r] = uint32(len(rows))
 			d.Rows = append(d.Rows, rows...)
 		}
@@ -184,8 +193,8 @@ func (f *Fanout) serve(r int, tr *fanoutTray, epoch uint64) {
 	defer f.wg.Done()
 	rk := f.ranks[r]
 	stop := func(c uint32) {
+		rk.stopAt.Store(int64(f.now()))
 		rk.cause.Store(c)
-		rk.stopAt.Store(int64(time.Since(f.base)))
 	}
 	next := uint64(0)
 	var seen *fanoutSlot
@@ -218,7 +227,8 @@ func (f *Fanout) serve(r int, tr *fanoutTray, epoch uint64) {
 			continue
 		}
 		next = d.StepID + 1
-		rk.at.Store(int64(time.Since(p.sent)))
+		rk.ackAt.Store(int64(f.now()))
+		rk.sentAt.Store(int64(p.sent))
 		rk.epoch.Store(epoch)
 		rk.ack.Store(next)
 	}
@@ -227,7 +237,7 @@ func (f *Fanout) serve(r int, tr *fanoutTray, epoch uint64) {
 // A RankStep is one rank's part of a step.
 type RankStep struct {
 	// Ack is the time from the planner's write to the rank's
-	// acknowledgement, as the rank measured it.
+	// acknowledgement, as the rank stamped it.
 	Ack time.Duration
 	// Plan is the time the rank's tray spent planning its batch.
 	Plan time.Duration
@@ -238,8 +248,9 @@ type RankStep struct {
 
 // A StepResult is the outcome of one [Fanout.Step].
 type StepResult struct {
-	// Latency is the time from the planner's write to the last
-	// acknowledgement the planner saw, or the time it gave up.
+	// Latency is the time from the planner's write to the last rank's
+	// acknowledgement, as the ranks stamped them, or, when a rank never
+	// acknowledged, the time the planner gave up.
 	Latency time.Duration
 	// Cause is the step's stepdesc abort code: stepdesc.AbortNone when
 	// every active rank acknowledged in time.
@@ -257,9 +268,11 @@ var ErrAborted = errors.New("rankgroup: fanout aborted")
 // acknowledgements until the deadline. The planner sets h's epoch and step
 // id. The result is valid until the next call.
 //
-// If a rank does not acknowledge in time, or acknowledges under an older
-// epoch, Step raises the abort word, stops every rank and returns an error
-// wrapping [ErrAborted] with the result naming each rank's cause.
+// A rank is late if its acknowledgement, as stamped by the rank, comes
+// after the deadline, however soon the planner sees it. If a rank is late
+// or never acknowledges, or acknowledges under an older epoch, Step raises
+// the abort word, stops every rank and returns an error wrapping
+// [ErrAborted] with the result naming each rank's cause.
 func (f *Fanout) Step(h stepdesc.Header) (*StepResult, error) {
 	if c := f.abort.Load(); c != 0 {
 		return nil, fmt.Errorf("step %d: %w (%s)", f.step, ErrAborted, stepdesc.AbortName(c))
@@ -270,8 +283,8 @@ func (f *Fanout) Step(h stepdesc.Header) (*StepResult, error) {
 	clear(res.Ranks)
 	res.Cause = stepdesc.AbortNone
 
-	sent := time.Now()
-	deadline := sent.Add(f.cfg.Deadline)
+	sent := f.now()
+	deadline := sent + f.cfg.Deadline
 	for t, tr := range f.trays {
 		m := &fanoutMsg{h: h, sent: sent, arrive: sent}
 		if f.cfg.Hop1 != nil {
@@ -279,12 +292,13 @@ func (f *Fanout) Step(h stepdesc.Header) (*StepResult, error) {
 			if !ok {
 				continue // the channel to this tray is cut
 			}
-			m.arrive = sent.Add(d)
+			m.arrive = sent + d
 		}
 		tr.net.Store(m)
 	}
 
 	want, epoch := h.StepID+1, h.Epoch
+	all := false
 	for {
 		done, stale := true, false
 		for r, rk := range f.ranks {
@@ -297,8 +311,8 @@ func (f *Fanout) Step(h stepdesc.Header) (*StepResult, error) {
 				stale = true
 			}
 		}
-		now := time.Now()
-		res.Latency = now.Sub(sent)
+		now := f.now()
+		res.Latency = now - sent
 		if stale {
 			// A rank of another membership answered: stop now, without
 			// waiting for the deadline.
@@ -306,9 +320,11 @@ func (f *Fanout) Step(h stepdesc.Header) (*StepResult, error) {
 			break
 		}
 		if done {
+			all = true
+			res.Latency = 0
 			break
 		}
-		if now.After(deadline) {
+		if now > deadline {
 			res.Cause = stepdesc.AbortDeadline
 			break
 		}
@@ -328,7 +344,15 @@ func (f *Fanout) Step(h stepdesc.Header) (*StepResult, error) {
 		case rk.epoch.Load() != epoch:
 			rs.Cause = stepdesc.AbortStaleEpoch
 		default:
-			rs.Ack = time.Duration(rk.at.Load())
+			at := time.Duration(rk.ackAt.Load())
+			rs.Ack = at - time.Duration(rk.sentAt.Load())
+			if all {
+				res.Latency = max(res.Latency, rs.Ack)
+			}
+			if at > deadline && res.Cause != stepdesc.AbortStaleEpoch {
+				rs.Cause = stepdesc.AbortDeadline
+				res.Cause = stepdesc.AbortDeadline
+			}
 		}
 	}
 	if res.Cause != stepdesc.AbortNone {
@@ -341,7 +365,7 @@ func (f *Fanout) Step(h stepdesc.Header) (*StepResult, error) {
 // raise raises the abort word with c unless it is already raised.
 func (f *Fanout) raise(c uint32) {
 	if f.abort.CompareAndSwap(0, c) {
-		f.abortAt.Store(int64(time.Since(f.base)))
+		f.abortAt.Store(int64(f.now()))
 	}
 }
 
@@ -355,8 +379,8 @@ type RankStop struct {
 }
 
 // Stop raises the abort word with [stepdesc.AbortShutdown], unless it is
-// already raised, and waits up to timeout for every rank and tray leader
-// to stop. It returns how each rank stopped, and an error if any had not
+// already raised, and waits up to timeout, on the host's clock, for every
+// rank and tray leader to stop. It returns how each rank stopped, and an error if any had not
 // stopped by timeout.
 func (f *Fanout) Stop(timeout time.Duration) ([]RankStop, error) {
 	f.raise(stepdesc.AbortShutdown)
@@ -371,8 +395,8 @@ func (f *Fanout) Stop(timeout time.Duration) ([]RankStop, error) {
 	raised := f.abortAt.Load()
 	stops := make([]RankStop, len(f.ranks))
 	for r, rk := range f.ranks {
-		if at := rk.stopAt.Load(); at != 0 {
-			stops[r] = RankStop{Cause: rk.cause.Load(), After: time.Duration(max(0, at-raised))}
+		if c := rk.cause.Load(); c != 0 {
+			stops[r] = RankStop{Cause: c, After: time.Duration(max(0, rk.stopAt.Load()-raised))}
 		}
 	}
 	return stops, err

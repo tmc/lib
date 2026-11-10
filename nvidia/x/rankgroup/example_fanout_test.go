@@ -11,13 +11,21 @@ import (
 )
 
 func ExampleFanout() {
-	// Eight ranks in two trays; rank 5 hangs in its wait at step 2.
+	// Eight ranks in two trays; rank 5 still runs under membership epoch
+	// 1 after the group moved to epoch 2. The clock is stopped, so no
+	// deadline passes and the result does not depend on the host.
 	f, err := rankgroup.NewFanout(rankgroup.FanoutConfig{
 		Ranks:        8,
 		RanksPerTray: 4,
-		Epoch:        1,
-		Deadline:     50 * time.Millisecond,
-		Stall:        func(rank int, step uint64) bool { return rank == 5 && step == 2 },
+		Epoch:        2,
+		Deadline:     time.Millisecond,
+		RankEpoch: func(rank int) uint64 {
+			if rank == 5 {
+				return 1
+			}
+			return 2
+		},
+		Clock: func() time.Duration { return 0 },
 	})
 	if err != nil {
 		log.Fatal(err)
@@ -26,25 +34,18 @@ func ExampleFanout() {
 	for r := range 8 {
 		h.SetActive(r, 0)
 	}
-	for step := range 3 {
-		res, err := f.Step(h)
-		if errors.Is(err, rankgroup.ErrAborted) {
-			fmt.Printf("step %d: %s; rank 5: %s\n", step, stepdesc.AbortName(res.Cause), stepdesc.AbortName(res.Ranks[5].Cause))
-			break
-		}
-		if err != nil {
-			log.Fatal(err)
-		}
-		fmt.Printf("step %d: acknowledged\n", step)
+	res, err := f.Step(h)
+	if !errors.Is(err, rankgroup.ErrAborted) {
+		log.Fatal(err)
 	}
-	stops, err := f.Stop(time.Second)
+	fmt.Printf("step 0: %s; rank 5: %s; rank 4: %s\n",
+		stepdesc.AbortName(res.Cause), stepdesc.AbortName(res.Ranks[5].Cause), stepdesc.AbortName(res.Ranks[4].Cause))
+	stops, err := f.Stop(time.Minute)
 	if err != nil {
 		log.Fatal(err)
 	}
 	fmt.Println("rank 0 stopped:", stepdesc.AbortName(stops[0].Cause))
 	// Output:
-	// step 0: acknowledged
-	// step 1: acknowledged
-	// step 2: deadline; rank 5: deadline
-	// rank 0 stopped: deadline
+	// step 0: stale epoch; rank 5: stale epoch; rank 4: none
+	// rank 0 stopped: stale epoch
 }
