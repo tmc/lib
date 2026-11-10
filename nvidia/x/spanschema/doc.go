@@ -10,7 +10,8 @@
 //     [ServeVersion].
 //
 // A change to either part needs a new version of that part. [Valid] and
-// [IsFloat] answer for both.
+// [IsFloat] answer for both. From 1.21.0 the digest pinned for [Version]
+// covers the core keys only; serve.* keys are pinned by [ServeVersion].
 //
 // The package imports only the standard library, so any producer or
 // checker can depend on it.
