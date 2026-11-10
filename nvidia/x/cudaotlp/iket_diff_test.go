@@ -41,18 +41,20 @@ func TestDiffIKETSpans(t *testing.T) {
 		level  string
 		status string
 		a, b   int64
+		span   int64 // emitted span length, when not the compared duration
 	}{
-		{"llama_infer.diff.bf16_vs_fp8", "llama_infer.diff.bf16_vs_fp8", "root", "both", 100000, 80000},
-		{session, "llama_infer.session", "session", "both", 100000, 80000},
-		{step, "llama_infer.step.prefill", "step", "both", 50000, 30000},
-		{layer, "llama_infer.layer.00", "layer", "both", 40000, 25000},
-		{norm, "cuda.kernel.ServeRMSNormFP8", "kernel", "both", 1000, 900},
-		{stage, "rmsnorm", "stage", "both", 700, 850},
-		{stage + "/rmsnorm.load_sum_sq", "rmsnorm.load_sum_sq", "sub_stage", "both", 400, 450},
-		{stage + "/rmsnorm.scale_pack_store", "rmsnorm.scale_pack_store", "sub_stage", "b_only", 0, 400},
-		{stage + "/rmsnorm.scale_store", "rmsnorm.scale_store", "sub_stage", "a_only", 300, 0},
-		{layer + "/attn_quant_fp8", "cuda.kernel.ServeQuantRowsBF16ToFP8", "kernel", "b_only", 0, 1000},
-		{layer + "/qkv_gemm", "cuda.kernel.cublaslt.qkv_gemm", "kernel", "both", 38000, 23000},
+		// The session (100000 vs 80000 ns long) compares as its one step.
+		{"llama_infer.diff.bf16_vs_fp8", "llama_infer.diff.bf16_vs_fp8", "root", "both", 50000, 30000, 80000},
+		{session, "llama_infer.session", "session", "both", 50000, 30000, 80000},
+		{step, "llama_infer.step.prefill", "step", "both", 50000, 30000, 0},
+		{layer, "llama_infer.layer.00", "layer", "both", 40000, 25000, 0},
+		{norm, "cuda.kernel.ServeRMSNormFP8", "kernel", "both", 1000, 900, 0},
+		{stage, "rmsnorm", "stage", "both", 700, 850, 0},
+		{stage + "/rmsnorm.load_sum_sq", "rmsnorm.load_sum_sq", "sub_stage", "both", 400, 450, 0},
+		{stage + "/rmsnorm.scale_pack_store", "rmsnorm.scale_pack_store", "sub_stage", "b_only", 0, 400, 0},
+		{stage + "/rmsnorm.scale_store", "rmsnorm.scale_store", "sub_stage", "a_only", 300, 0, 0},
+		{layer + "/attn_quant_fp8", "cuda.kernel.ServeQuantRowsBF16ToFP8", "kernel", "b_only", 0, 1000, 0},
+		{layer + "/qkv_gemm", "cuda.kernel.cublaslt.qkv_gemm", "kernel", "both", 38000, 23000, 0},
 	}
 	if len(spans) != len(tests) || len(sum.Nodes) != len(tests) {
 		t.Fatalf("got %d spans, %d nodes, want %d", len(spans), len(sum.Nodes), len(tests))
@@ -76,6 +78,9 @@ func TestDiffIKETSpans(t *testing.T) {
 		dur := tt.b
 		if tt.status == "a_only" {
 			dur = tt.a
+		}
+		if tt.span != 0 {
+			dur = tt.span
 		}
 		got := []any{s.Name, s.Attrs["cuda.hierarchy_level"], s.Attrs["diff.status"], s.Attrs["diff.a_dur_ns"], s.Attrs["diff.b_dur_ns"], s.Attrs["diff.delta_ns"], s.Attrs["diff.regression"], int64(s.End - s.Start), s.Attrs["diff.arm_a"], s.Attrs["diff.arm_b"]}
 		want := []any{tt.name, tt.level, tt.status, tt.a, tt.b, tt.b - tt.a, tt.b > tt.a, dur, "bf16", "fp8"}
@@ -262,6 +267,123 @@ func TestDiffIKETSpansErrors(t *testing.T) {
 			}
 			if tt.is != nil && !errors.Is(err, tt.is) {
 				t.Errorf("err = %v, want %v", err, tt.is)
+			}
+		})
+	}
+}
+
+// TestDiffIKETSpansSessionGap checks that a session compares as the sum of
+// its steps, so the host time between steps (which differs between arms)
+// moves neither the session nor the root, and is reported as the gap.
+func TestDiffIKETSpansSessionGap(t *testing.T) {
+	// arm builds a session holding the given steps. Each step starts gap ns
+	// after the previous one ends (or after the session starts); the
+	// session ends tail ns after the last step.
+	type step struct {
+		kind     string
+		gap, dur uint64
+	}
+	arm := func(tid string, tail uint64, steps ...step) []Span {
+		const sessionID = "0000000000000001"
+		spans := []Span{{TraceID: tid, SpanID: sessionID, Name: "llama_infer.session", Attrs: map[string]any{"span_kind": SpanKindCapture}}}
+		at := uint64(1000)
+		spans[0].Start = at
+		for i, s := range steps {
+			at += s.gap
+			name := "llama_infer.step.decode"
+			if s.kind == SpanKindPrefill {
+				name = "llama_infer.step.prefill"
+			}
+			spans = append(spans, Span{TraceID: tid, SpanID: "00000000000000" + string(rune('a'+i)) + "0", ParentID: sessionID, Name: name, Start: at, End: at + s.dur, Attrs: map[string]any{"span_kind": s.kind}})
+			at += s.dur
+		}
+		spans[0].End = at + tail
+		return spans
+	}
+	const (
+		ta = "0000000000000000000000000000000a"
+		tb = "0000000000000000000000000000000b"
+	)
+	tests := []struct {
+		name       string
+		a, b       []Span
+		aDur, bDur int64 // session and root
+		aGap, bGap int64
+		bSpan      int64 // emitted session span length
+	}{
+		{
+			// Steps 30 -> 18 us (1.67x) with gaps 60 -> 70 us: the
+			// session spans read 90 -> 88 us (1.02x).
+			name:  "unequal gaps",
+			a:     arm(ta, 0, step{SpanKindPrefill, 0, 20000}, step{SpanKindStep, 60000, 10000}),
+			b:     arm(tb, 0, step{SpanKindPrefill, 0, 12000}, step{SpanKindStep, 70000, 6000}),
+			aDur:  30000,
+			bDur:  18000,
+			aGap:  60000,
+			bGap:  70000,
+			bSpan: 88000,
+		},
+		{
+			name:  "leading and trailing gaps",
+			a:     arm(ta, 500, step{SpanKindPrefill, 100, 20000}, step{SpanKindStep, 1000, 10000}),
+			b:     arm(tb, 4000, step{SpanKindPrefill, 3000, 12000}, step{SpanKindStep, 2000, 6000}),
+			aDur:  30000,
+			bDur:  18000,
+			aGap:  1600,
+			bGap:  9000,
+			bSpan: 27000,
+		},
+		{
+			// A session shorter than its steps' sum clamps its gap at zero.
+			name: "overlapping steps",
+			a:    arm(ta, 0, step{SpanKindPrefill, 0, 20000}, step{SpanKindStep, 0, 10000}),
+			b: func() []Span {
+				s := arm(tb, 0, step{SpanKindPrefill, 0, 12000}, step{SpanKindStep, 0, 6000})
+				s[2].Start -= 3000
+				s[2].End -= 3000
+				s[0].End -= 3000
+				return s
+			}(),
+			aDur:  30000,
+			bDur:  18000,
+			aGap:  0,
+			bGap:  0,
+			bSpan: 15000,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			spans, sum, err := DiffIKETSpans("bf16", tt.a, "fp8", tt.b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(sum.Nodes) != 4 {
+				t.Fatalf("got %d nodes, want 4", len(sum.Nodes))
+			}
+			for i, n := range sum.Nodes[:2] {
+				got := []any{n.Level, n.ADurNs, n.BDurNs, n.DeltaNs, n.AGapNs, n.BGapNs}
+				want := []any{[]string{"root", "session"}[i], tt.aDur, tt.bDur, tt.bDur - tt.aDur, tt.aGap, tt.bGap}
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("%s: level, a, b, delta, a gap, b gap = %v, want %v", n.Path, got, want)
+				}
+				if want := float64(tt.aDur) / float64(tt.bDur); math.Abs(n.SpeedupX-want) > 1e-9 {
+					t.Errorf("%s: speedup %v, want step-sum ratio %v", n.Path, n.SpeedupX, want)
+				}
+				s := spans[i]
+				if s.Attrs["diff.a_dur_ns"] != tt.aDur || s.Attrs["diff.b_dur_ns"] != tt.bDur || s.Attrs["diff.regression"] != (tt.bDur > tt.aDur) {
+					t.Errorf("%s: span attrs a=%v b=%v regression=%v", n.Path, s.Attrs["diff.a_dur_ns"], s.Attrs["diff.b_dur_ns"], s.Attrs["diff.regression"])
+				}
+				if got := int64(s.End - s.Start); got != tt.bSpan {
+					t.Errorf("%s: span length %d, want arm B's %d", n.Path, got, tt.bSpan)
+				}
+			}
+			for _, n := range sum.Nodes[2:] {
+				if n.Level != "step" || n.AGapNs != 0 || n.BGapNs != 0 {
+					t.Errorf("step node %+v", n)
+				}
+			}
+			if _, err := InspectExport(spans); err != nil {
+				t.Errorf("InspectExport: %v", err)
 			}
 		})
 	}

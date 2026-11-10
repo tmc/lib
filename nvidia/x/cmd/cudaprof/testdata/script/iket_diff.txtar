@@ -4,7 +4,8 @@
 
 exec cudaprof iket-diff -a-name bf16 -b-name fp8 -otlp diff.jsonl bf16.jsonl fp8.jsonl
 stdout '^iket-diff bf16 vs fp8 +trace [0-9a-f]{32}$'
-stdout '^total +bf16 100\.000us +fp8 80\.000us +delta -20\.000us +1\.25x$'
+stdout '^total +bf16 50\.000us +fp8 30\.000us +delta -20\.000us +1\.67x$'
+stdout '^inter-step gap +bf16 50\.000us +fp8 50\.000us +\(excluded from total\)$'
 stdout '^nodes +matched 7 +bf16 only 1 +fp8 only 2$'
 stdout '^kernel regressions \(1\)$'
 stdout '^  \+1\.000us +0ns +1\.000us +- +b_only +llama_infer\.session/llama_infer\.step\.prefill/llama_infer\.layer\.00/attn_quant_fp8$'

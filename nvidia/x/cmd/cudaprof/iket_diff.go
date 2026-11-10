@@ -81,7 +81,8 @@ func writeIKETDiffOTLP(path string, spans []cudaotlp.Span) error {
 	return f.Close()
 }
 
-// writeIKETDiffText prints the root comparison, the node counts, and for
+// writeIKETDiffText prints the root comparison, the inter-step gap the
+// root excludes, the node counts, and for
 // each of the layer, kernel, stage and sub-stage levels the top largest
 // regressions (positive delta) and speedups (negative delta).
 func writeIKETDiffText(w io.Writer, sum *cudaotlp.IKETDiffSummary, top int) error {
@@ -89,6 +90,9 @@ func writeIKETDiffText(w io.Writer, sum *cudaotlp.IKETDiffSummary, top int) erro
 	root := sum.Nodes[0]
 	fmt.Fprintf(tw, "iket-diff %s vs %s\ttrace %s\n", sum.ArmA, sum.ArmB, sum.TraceID)
 	fmt.Fprintf(tw, "total\t%s %s\t%s %s\tdelta %s\t%s\n", sum.ArmA, fmtNs(root.ADurNs), sum.ArmB, fmtNs(root.BDurNs), fmtSignedNs(root.DeltaNs), fmtSpeedup(root))
+	if root.AGapNs != 0 || root.BGapNs != 0 {
+		fmt.Fprintf(tw, "inter-step gap\t%s %s\t%s %s\t(excluded from total)\n", sum.ArmA, fmtNs(root.AGapNs), sum.ArmB, fmtNs(root.BGapNs))
+	}
 	fmt.Fprintf(tw, "nodes\tmatched %d\t%s only %d\t%s only %d\n", sum.Matched, sum.ArmA, sum.AOnly, sum.ArmB, sum.BOnly)
 	for _, level := range []string{"layer", "kernel", "stage", "sub_stage"} {
 		var regress, speed []cudaotlp.IKETDiffNode

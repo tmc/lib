@@ -52,6 +52,13 @@ type IKETDiffNode struct {
 
 	// SpeedupX is ADurNs / BDurNs, or zero unless both are positive.
 	SpeedupX float64 `json:"speedup_x,omitempty"`
+
+	// AGapNs and BGapNs are the inter-step time each arm excludes from a
+	// session's duration: its span length minus the sum of its steps,
+	// clamped at zero. The root's is the sum over its sessions. They are
+	// zero for nodes without step children.
+	AGapNs int64 `json:"a_gap_ns,omitempty"`
+	BGapNs int64 `json:"b_gap_ns,omitempty"`
 }
 
 // DiffIKETSpans aligns two 6-level IKET span trees (session, step, layer,
@@ -66,8 +73,17 @@ type IKETDiffNode struct {
 // single node whose duration is their p50, with p99, max, warp count, warp
 // skew (max - min) and straggler warp recorded per arm.
 //
+// A node with step children (span_kind step or prefill), such as the
+// capture session, is measured as the sum of its steps' durations, not its
+// span length: a session runs from prefill start to the last decode end, so
+// its span also holds the host time between steps (trace drain, export,
+// first-run graph capture). The span length minus the step sum, clamped at
+// zero, is reported as diff.a_gap_ns and diff.b_gap_ns. The synthetic root
+// measures its extent with each session's span length replaced by its step
+// sum, and its gap fields are the sum of its sessions'.
+//
 // Every emitted span carries diff.* attributes comparing the arms. Its
-// duration is arm B's, or arm A's for a node arm B lacks. Spans keep arm
+// length is arm B's span length, or arm A's for a node arm B lacks. Spans keep arm
 // B's timeline; a node only arm A has is placed at its offset within its
 // parent in arm A. The trace and span IDs are derived from the inputs, so
 // the same inputs give the same output.
@@ -200,7 +216,7 @@ func iketDiffRoot(roots []*iketDiffNode) *iketDiffNode {
 	for _, n := range roots {
 		st := n.stats()
 		r.start = min(r.start, n.start)
-		r.end = max(r.end, n.start+uint64(st.dur))
+		r.end = max(r.end, n.start+uint64(st.wall))
 	}
 	return r
 }
@@ -229,7 +245,10 @@ func iketDiffLevel(s *Span) string {
 
 // iketDiffStats is one arm's measurement of a node.
 type iketDiffStats struct {
-	dur       int64 // p50 for a stage
+	dur       int64 // compared duration: p50 for a stage, step sum for a session
+	wall      int64 // emitted span length
+	gap       int64 // wall - step sum, clamped at zero; set when hasGap
+	hasGap    bool
 	p99, max  int64 // stages only
 	warps     int   // stages only
 	skew      int64
@@ -242,11 +261,33 @@ func (n *iketDiffNode) isStage() bool { return n.kind == SpanKindIKETStage }
 
 func (n *iketDiffNode) stats() iketDiffStats {
 	if n.kind == SpanKindIKETDiff {
-		return iketDiffStats{dur: int64(n.end - n.start)}
+		// Each session counts its step sum in place of its span length.
+		st := iketDiffStats{wall: int64(n.end - n.start)}
+		st.dur = st.wall
+		for _, c := range n.children {
+			if cs := c.stats(); cs.hasGap {
+				st.dur += cs.dur - cs.wall
+				st.gap += cs.gap
+				st.hasGap = true
+			}
+		}
+		return st
 	}
 	if !n.isStage() {
 		s := n.spans[0]
 		st := iketDiffStats{dur: int64(s.End - s.Start)}
+		st.wall = st.dur
+		var steps int64
+		for _, c := range n.children {
+			if c.level == "step" {
+				steps += c.stats().wall
+				st.hasGap = true
+			}
+		}
+		if st.hasGap {
+			st.dur = steps
+			st.gap = max(st.wall-steps, 0)
+		}
 		for _, k := range []string{"iket.max_warp_skew_ns", "layer.max_warp_skew_ns", "step.max_warp_skew_ns"} {
 			if v, ok := attrFloat(s.Attrs, k); ok {
 				st.skew, st.hasSkew = int64(v), true
@@ -272,6 +313,7 @@ func (n *iketDiffNode) stats() iketDiffStats {
 	sort.Slice(durs, func(i, j int) bool { return durs[i] < durs[j] })
 	last := len(durs) - 1
 	st.dur = durs[last*50/100]
+	st.wall = st.dur
 	st.p99 = durs[last*99/100]
 	st.max = durs[last]
 	st.skew = durs[last] - durs[0]
@@ -407,9 +449,9 @@ func (d *iketDiffer) emit(a, b *iketDiffNode, parentID, parentPath string, paren
 		}
 	}
 
-	dur := sb.dur
+	dur := sb.wall
 	if b == nil {
-		dur = sa.dur
+		dur = sa.wall
 	}
 	d.spans = append(d.spans, Span{
 		TraceID:  d.traceID,
@@ -428,6 +470,8 @@ func (d *iketDiffer) emit(a, b *iketDiffNode, parentID, parentPath string, paren
 		BDurNs:   sb.dur,
 		DeltaNs:  sb.dur - sa.dur,
 		SpeedupX: speedup,
+		AGapNs:   sa.gap,
+		BGapNs:   sb.gap,
 	})
 
 	var aStart, bStart uint64
