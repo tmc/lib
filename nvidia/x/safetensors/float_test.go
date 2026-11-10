@@ -3,26 +3,39 @@ package safetensors
 import (
 	"math"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/bitsweep"
 )
 
 // TestFloat16RoundTrip checks every binary16 bit pattern: widening is exact,
-// so narrowing the widened value must give the pattern back.
+// so narrowing the widened value must give the pattern back, or a NaN for a
+// NaN.
 func TestFloat16RoundTrip(t *testing.T) {
-	for h := range 1 << 16 {
-		f := Float16ToFloat32(uint16(h))
-		got := Float32ToFloat16(f)
-		if math.IsNaN(float64(f)) {
-			if h&0x7c00 != 0x7c00 || h&0x3ff == 0 {
-				t.Fatalf("%#04x widened to NaN", h)
+	sweepRoundTrip(t, bitsweep.Float16, func(x uint32) uint32 {
+		return uint32(Float32ToFloat16(Float16ToFloat32(uint16(x))))
+	})
+}
+
+// sweepRoundTrip requires roundTrip to return every pattern of format f
+// unchanged, and any NaN for a NaN.
+func sweepRoundTrip(t *testing.T, f bitsweep.Format, roundTrip func(uint32) uint32) {
+	t.Helper()
+	tally, err := bitsweep.Sweep(bitsweep.Spec{
+		In: f,
+		Eval: func(in, out []uint32) error {
+			for i, x := range in {
+				out[i] = roundTrip(x)
 			}
-			if got&0x7c00 != 0x7c00 || got&0x3ff == 0 {
-				t.Fatalf("NaN %#04x narrowed to %#04x", h, got)
-			}
-			continue
-		}
-		if got != uint16(h) {
-			t.Fatalf("Float32ToFloat16(Float16ToFloat32(%#04x)=%v) = %#04x", h, f, got)
-		}
+			return nil
+		},
+		Want:  func(x uint32) uint32 { return x },
+		Equal: bitsweep.ULP(f, 0),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tally.Err(); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -91,18 +104,10 @@ func TestFloat16Specials(t *testing.T) {
 }
 
 func TestBFloat16(t *testing.T) {
+	sweepRoundTrip(t, bitsweep.BFloat16, func(x uint32) uint32 {
+		return uint32(Float32ToBFloat16(BFloat16ToFloat32(uint16(x))))
+	})
 	for h := range 1 << 16 {
-		f := BFloat16ToFloat32(uint16(h))
-		got := Float32ToBFloat16(f)
-		if math.IsNaN(float64(f)) {
-			if !math.IsNaN(float64(BFloat16ToFloat32(got))) {
-				t.Fatalf("NaN %#04x narrowed to %#04x", h, got)
-			}
-			continue
-		}
-		if got != uint16(h) {
-			t.Fatalf("Float32ToBFloat16(BFloat16ToFloat32(%#04x)) = %#04x", h, got)
-		}
 		// The midpoint between h and h+1 has bit 15 set and nothing below.
 		if h&0x7fff >= 0x7f80 {
 			continue

@@ -105,5 +105,7 @@ func TestHeaderMutantControls(t *testing.T) {
 }
 
 func TestSeedCorpusCoversEveryRecordedFixture(t *testing.T) {
-	cudatest.CheckSeedCoverage(t, "testdata", []string{filepath.FromSlash(torchFixture)}, nil)
+	cudatest.CheckSeedCoverage(t, "testdata", []string{filepath.FromSlash(torchFixture)}, map[string]string{
+		filepath.Join("testdata", "bitsweep_mutations.json"): "mutation specs for nvidia/x/cmd/mutate, not a safetensors file",
+	})
 }

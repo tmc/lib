@@ -1,0 +1,8 @@
+[
+  {"name": "f16_subnormal_scale", "file": "float.go", "old": "f := float32(mant) * (1.0 / (1 << 24))", "new": "f := float32(mant) * (1.0 / (1 << 23))", "want": "(?s)FAIL: TestFloat16RoundTrip .*bitsweep: [0-9]+ of 65536 [a-z0-9]+ inputs mismatched"},
+  {"name": "f16_widen_bias", "file": "float.go", "old": "(exp+127-15)<<23", "new": "(exp+127-16)<<23", "want": "(?s)FAIL: TestFloat16RoundTrip .*bitsweep: [0-9]+ of 65536 [a-z0-9]+ inputs mismatched"},
+  {"name": "f16_nan_to_inf", "file": "float.go", "old": "return sign | 0x7e00 | uint16(mant>>13)", "new": "return sign | 0x7c00", "want": "(?s)FAIL: TestFloat16RoundTrip .*bitsweep: [0-9]+ of 65536 [a-z0-9]+ inputs mismatched"},
+  {"name": "f16_subnormal_sign_dropped", "file": "float.go", "old": "\t\th++\n\t}\n\treturn sign | h\n}", "new": "\t\th++\n\t}\n\treturn h | 0*sign\n}", "want": "(?s)FAIL: TestFloat16RoundTrip .*bitsweep: [0-9]+ of 65536 [a-z0-9]+ inputs mismatched"},
+  {"name": "bf16_inf_to_nan", "file": "float.go", "old": "if b&0x7fffffff > 0x7f800000 {", "new": "if b&0x7fffffff >= 0x7f800000 {", "want": "(?s)FAIL: TestBFloat16 .*bitsweep: [0-9]+ of 65536 [a-z0-9]+ inputs mismatched"},
+  {"name": "bf16_widen_shift", "file": "float.go", "old": "return math.Float32frombits(uint32(h) << 16)", "new": "return math.Float32frombits(uint32(h)<<16 | 1)", "want": "(?s)FAIL: TestBFloat16 .*bitsweep: [0-9]+ of 65536 [a-z0-9]+ inputs mismatched"}
+]
