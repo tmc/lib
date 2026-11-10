@@ -181,6 +181,33 @@ func rowSource(t *testing.T, k cudalower.RowKernel) string {
 	return cudalower.Prelude + "\n" + src
 }
 
+// fp8Schedules are the schedules the generated kernels are checked in: the
+// plain kernel (one CTA per row), and on targets with clusters the 8-CTA
+// cluster kernel and the wide kernel the launcher runs above ClusterMaxRows.
+var fp8Schedules = []string{"plain", "cluster", "wide"}
+
+// scheduleProgram returns the source and emulator launch that run k over
+// rows in schedule, with args in parameter order. The cluster and wide
+// schedules go through k's launcher, which chooses between them by rows.
+func scheduleProgram(t *testing.T, k cudalower.RowKernel, schedule string, rows int, args ...string) (src, launch string) {
+	t.Helper()
+	if schedule == "plain" {
+		return rowSource(t, k), rowLaunch(k, rows, args...)
+	}
+	k.Cluster = true
+	if schedule == "wide" {
+		k.ClusterMaxRows = rows - 1
+	}
+	if want := k.Name + "_" + schedule; k.Launch(rows).Kernel != want {
+		t.Fatalf("launcher runs %s over %d rows, want %s", k.Launch(rows).Kernel, rows, want)
+	}
+	l, err := k.Launcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rowSource(t, k) + l, fmt.Sprintf("%s_launch(%d, %s, nullptr)", k.Name, rows, strings.Join(args, ", "))
+}
+
 // fp8Mismatch compares a generated kernel's E4M3 rows and per-row scales
 // with serve.cu's and describes the first departure from parity, or returns
 // "". It also returns how many codes differ and the largest difference of
@@ -260,13 +287,12 @@ func runServeSwiGLUFP8(t *testing.T, src string, rows, inter int, gu, xs, ws []f
 }
 
 type rmsNormFP8Inputs struct {
-	rows, hidden    int
-	eps             float32
-	x, res, rx, rw  []float32
-	w               []float32
-	dequant         bool
-	generated       cudalower.RowKernel
-	generatedSource string
+	rows, hidden   int
+	eps            float32
+	x, res, rx, rw []float32
+	w              []float32
+	dequant        bool
+	generated      cudalower.RowKernel
 }
 
 func newRMSNormFP8Inputs(t *testing.T, dequant bool) rmsNormFP8Inputs {
@@ -293,11 +319,10 @@ func newRMSNormFP8Inputs(t *testing.T, dequant bool) rmsNormFP8Inputs {
 			"h": row, "r": row, "w": {Shape: []int{hidden}, ElemBytes: 2},
 		}, "fused_add_rmsnorm_fp8", "gen_add_rmsnorm_fp8", hidden)
 	}
-	in.generatedSource = rowSource(t, in.generated)
 	return in
 }
 
-func (in rmsNormFP8Inputs) runGenerated(t *testing.T) (xo []float32, codes []byte, scale []float32) {
+func (in rmsNormFP8Inputs) runGenerated(t *testing.T, schedule string) (xo []float32, codes []byte, scale []float32) {
 	t.Helper()
 	args := []string{"x", "res", "w", "x_out", "out", "scale"}
 	bufs := []cudahostemu.Buffer{
@@ -314,7 +339,8 @@ func (in rmsNormFP8Inputs) runGenerated(t *testing.T) (xo []float32, codes []byt
 			cudahostemu.Buffer{Name: "res_x_scale", CType: "float", Data: f32Buf(in.rx)},
 			cudahostemu.Buffer{Name: "res_w_scale", CType: "float", Data: f32Buf(in.rw)})
 	}
-	out := emuRun(t, cudahostemu.Program{Source: in.generatedSource, Launch: rowLaunch(in.generated, in.rows, args...), Buffers: bufs})
+	src, launch := scheduleProgram(t, in.generated, schedule, in.rows, args...)
+	out := emuRun(t, cudahostemu.Program{Source: src, Launch: launch, Buffers: bufs})
 	return bufF32(out["x_out"]), out["out"], bufF32(out["scale"])
 }
 
@@ -328,19 +354,21 @@ const (
 func TestFuseGenAddRMSNormFP8(t *testing.T) {
 	src := serveFP8Source(t)
 	for _, dequant := range []bool{false, true} {
-		t.Run(fmt.Sprintf("dequant%t", dequant), func(t *testing.T) {
-			in := newRMSNormFP8Inputs(t, dequant)
-			gx, gcodes, gscale := in.runGenerated(t)
-			sx, scodes, sscale := runServeRMSNormFP8(t, src, in.rows, in.hidden, in.eps, in.x, in.res, in.rx, in.rw, in.w)
-			if msg := residualMismatch(gx, sx); msg != "" {
-				t.Fatal(msg)
-			}
-			msg, off, maxAbs := fp8Mismatch(in.hidden, gcodes, scodes, gscale, sscale)
-			if msg != "" {
-				t.Fatal(msg)
-			}
-			t.Logf("%d of %d codes one step apart; max |dequantized difference| %g", off, len(scodes), maxAbs)
-		})
+		in := newRMSNormFP8Inputs(t, dequant)
+		sx, scodes, sscale := runServeRMSNormFP8(t, src, in.rows, in.hidden, in.eps, in.x, in.res, in.rx, in.rw, in.w)
+		for _, sched := range fp8Schedules {
+			t.Run(fmt.Sprintf("dequant%t/%s", dequant, sched), func(t *testing.T) {
+				gx, gcodes, gscale := in.runGenerated(t, sched)
+				if msg := residualMismatch(gx, sx); msg != "" {
+					t.Fatal(msg)
+				}
+				msg, off, maxAbs := fp8Mismatch(in.hidden, gcodes, scodes, gscale, sscale)
+				if msg != "" {
+					t.Fatal(msg)
+				}
+				t.Logf("%d of %d codes one step apart; max |dequantized difference| %g", off, len(scodes), maxAbs)
+			})
+		}
 	}
 }
 
@@ -378,13 +406,16 @@ func TestFuseGenSwiGLUFP8(t *testing.T) {
 				{Name: "out", CType: "uint8_t", Data: cudahostemu.Poison(rows * inter)},
 				{Name: "scale", CType: "float", Data: cudahostemu.Poison(4 * rows)},
 			}
-			out := emuRun(t, cudahostemu.Program{Source: rowSource(t, k), Launch: rowLaunch(k, rows, args...), Buffers: bufs})
 			scodes, sscale := runServeSwiGLUFP8(t, src, rows, inter, gu, xs, ws)
-			msg, off, maxAbs := fp8Mismatch(inter, out["out"], scodes, bufF32(out["scale"]), sscale)
-			if msg != "" {
-				t.Fatal(msg)
+			for _, sched := range fp8Schedules {
+				gsrc, launch := scheduleProgram(t, k, sched, rows, args...)
+				out := emuRun(t, cudahostemu.Program{Source: gsrc, Launch: launch, Buffers: bufs})
+				msg, off, maxAbs := fp8Mismatch(inter, out["out"], scodes, bufF32(out["scale"]), sscale)
+				if msg != "" {
+					t.Fatalf("%s: %s", sched, msg)
+				}
+				t.Logf("%s: %d of %d codes one step apart; max |dequantized difference| %g", sched, off, len(scodes), maxAbs)
 			}
-			t.Logf("%d of %d codes one step apart; max |dequantized difference| %g", off, len(scodes), maxAbs)
 		})
 	}
 }
@@ -397,7 +428,7 @@ func TestFuseGenParityMutants(t *testing.T) {
 	}
 	src := serveFP8Source(t)
 	in := newRMSNormFP8Inputs(t, true)
-	gx, gcodes, gscale := in.runGenerated(t)
+	gx, gcodes, gscale := in.runGenerated(t, "plain")
 	for _, m := range []struct{ name, old, new string }{
 		{"scale-448", "if (threadIdx.x == 0) scale_out[r] = max_v * (1.0f / 448.0f);\n    float inv = 448.0f / max_v; SERVE_IKET_SUB_PAYLOAD(SERVE_IKET_RMSNORM_BLOCK_REDUCE, scale) SERVE_IKET_SUB_END() SERVE_IKET_SUB_BEGIN(SERVE_IKET_RMSNORM_SCALE_PACK_STORE)",
 			"if (threadIdx.x == 0) scale_out[r] = max_v * (1.0f / 440.0f);\n    float inv = 448.0f / max_v; SERVE_IKET_SUB_PAYLOAD(SERVE_IKET_RMSNORM_BLOCK_REDUCE, scale) SERVE_IKET_SUB_END() SERVE_IKET_SUB_BEGIN(SERVE_IKET_RMSNORM_SCALE_PACK_STORE)"},

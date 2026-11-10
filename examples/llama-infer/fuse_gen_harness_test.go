@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,7 +17,10 @@ import (
 	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
-var fuseGenHarnessOut = flag.String("fusegen.harness", "", "write the native FP8 epilogue harness (CUDA C++ for nvcc) to this file")
+var (
+	fuseGenHarnessOut     = flag.String("fusegen.harness", "", "write the native FP8 epilogue harness (CUDA C++ for nvcc) to this file")
+	fuseGenHarnessCluster = flag.Bool("fusegen.cluster", false, "with -fusegen.harness, generate the cluster schedule (sm_90 and later)")
+)
 
 // fuseGenHarnessUnfused are the serve.cu kernels of the unfused sequences the
 // harness times against: RMSNorm or SwiGLU to BF16, then per-row FP8
@@ -193,8 +197,10 @@ int main(int argc, char** argv) {
 `
 
 // fuseGenHarnessSource returns the native harness: the serve.cu kernels, the
-// generated kernels and fuseGenHarnessMain, one nvcc translation unit.
-func fuseGenHarnessSource(t *testing.T) string {
+// generated kernels and fuseGenHarnessMain, one nvcc translation unit. With
+// cluster, the generated launchers split rows <= cudalower.ClusterMaxRows
+// over 8-CTA clusters, which needs sm_90 or later.
+func fuseGenHarnessSource(t *testing.T, cluster bool) string {
 	t.Helper()
 	src, err := os.ReadFile("serve.cu")
 	if err != nil {
@@ -218,6 +224,7 @@ func fuseGenHarnessSource(t *testing.T) string {
 		t.Fatal(err)
 	}
 	for _, k := range []cudalower.RowKernel{norm, act} {
+		k.Cluster = cluster
 		s, err := k.CUDA()
 		if err != nil {
 			t.Fatal(err)
@@ -234,12 +241,12 @@ func fuseGenHarnessSource(t *testing.T) string {
 }
 
 // TestFuseGenNativeHarness runs the native harness under cudahostemu at two
-// rows, one pair and one iteration, which checks its parity path and that
-// every arm launches, and writes it to -fusegen.harness when set.
+// rows, one pair and one iteration, in the plain and cluster schedules, which
+// checks its parity path and that every arm launches, and writes it to
+// -fusegen.harness when set.
 func TestFuseGenNativeHarness(t *testing.T) {
-	src := fuseGenHarnessSource(t)
 	if *fuseGenHarnessOut != "" {
-		if err := os.WriteFile(*fuseGenHarnessOut, []byte(src), 0o644); err != nil {
+		if err := os.WriteFile(*fuseGenHarnessOut, []byte(fuseGenHarnessSource(t, *fuseGenHarnessCluster)), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -247,31 +254,36 @@ func TestFuseGenNativeHarness(t *testing.T) {
 	if err != nil {
 		t.Skipf("cudahostemu: %v", err)
 	}
-	dir := t.TempDir()
-	if err := cudahostemu.WriteHeaders(dir); err != nil {
-		t.Fatal(err)
-	}
-	cc, bin := filepath.Join(dir, "harness.cc"), filepath.Join(dir, "harness")
-	if err := os.WriteFile(cc, []byte("#include \""+cudahostemu.Header+"\"\n"+src), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := exec.Command(cxx, "-std=c++20", "-O1", "-w", "-pthread", "-I", dir, "-o", bin, cc).CombinedOutput(); err != nil {
-		t.Fatalf("compile harness: %v\n%s", err, out)
-	}
-	out, err := exec.CommandContext(context.Background(), bin, "2", "1", "1").CombinedOutput()
-	if err != nil {
-		t.Fatalf("harness: %v\n%s", err, out)
-	}
-	t.Logf("%s", out)
-	for _, re := range []string{
-		`(?m)^parity add_rmsnorm_fp8 rows=2 codes_off=0/4096 .* PASS$`,
-		`(?m)^parity swiglu_fp8 rows=2 codes_off=0/16384 .* PASS$`,
-	} {
-		if !regexp.MustCompile(re).Match(out) {
-			t.Errorf("harness output does not match %s", re)
-		}
-	}
-	if n := strings.Count(string(out), "\nabba "); n != 6 {
-		t.Errorf("harness reported %d ABBA comparisons, want 6", n)
+	for _, cluster := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cluster%t", cluster), func(t *testing.T) {
+			src := fuseGenHarnessSource(t, cluster)
+			dir := t.TempDir()
+			if err := cudahostemu.WriteHeaders(dir); err != nil {
+				t.Fatal(err)
+			}
+			cc, bin := filepath.Join(dir, "harness.cc"), filepath.Join(dir, "harness")
+			if err := os.WriteFile(cc, []byte("#include \""+cudahostemu.Header+"\"\n"+src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := exec.Command(cxx, "-std=c++20", "-O1", "-w", "-pthread", "-I", dir, "-o", bin, cc).CombinedOutput(); err != nil {
+				t.Fatalf("compile harness: %v\n%s", err, out)
+			}
+			out, err := exec.CommandContext(context.Background(), bin, "2", "1", "1").CombinedOutput()
+			if err != nil {
+				t.Fatalf("harness: %v\n%s", err, out)
+			}
+			t.Logf("%s", out)
+			for _, re := range []string{
+				`(?m)^parity add_rmsnorm_fp8 rows=2 codes_off=0/4096 .* PASS$`,
+				`(?m)^parity swiglu_fp8 rows=2 codes_off=0/16384 .* PASS$`,
+			} {
+				if !regexp.MustCompile(re).Match(out) {
+					t.Errorf("harness output does not match %s", re)
+				}
+			}
+			if n := strings.Count(string(out), "\nabba "); n != 6 {
+				t.Errorf("harness reported %d ABBA comparisons, want 6", n)
+			}
+		})
 	}
 }
