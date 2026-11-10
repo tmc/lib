@@ -343,7 +343,7 @@ func TestMetalRegionPrefixRefusal(t *testing.T) {
 }
 
 // metalRegionTokensPath is the retained canonical corpus.
-const metalRegionTokensPath = "../../scripts/testdata/oracle-workload-tokens2048.json"
+const metalRegionTokensPath = "testdata/oracle-workload-tokens2048.json"
 
 // checkMetalRegionPrefix returns the hash of the IDs that will be consumed,
 // refusing any sequence that is not the registered corpus.

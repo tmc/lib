@@ -29,7 +29,7 @@ func TestParsePromptTokens(t *testing.T) {
 }
 
 func TestPromptTokensConfig(t *testing.T) {
-	path := "../../scripts/testdata/oracle-workload-tokens2048.json"
+	path := "testdata/oracle-workload-tokens2048.json"
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -103,7 +103,7 @@ func TestPromptCapacity(t *testing.T) {
 }
 
 func TestPromptTokensConfigCapacity(t *testing.T) {
-	path := "../../scripts/testdata/oracle-workload-tokens2048.json"
+	path := "testdata/oracle-workload-tokens2048.json"
 	for _, tt := range []struct {
 		context string
 		wantErr bool

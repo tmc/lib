@@ -24,7 +24,7 @@ func TestCUDADeepDecodeBenchmark(t *testing.T) {
 	}
 
 	// 1. Load the registered oracle 2048 prefill tokens
-	tokensPath := "../../scripts/testdata/oracle-workload-tokens2048.json"
+	tokensPath := "testdata/oracle-workload-tokens2048.json"
 	tokensBytes, err := os.ReadFile(tokensPath)
 	if err != nil {
 		t.Fatalf("read oracle tokens: %v", err)
