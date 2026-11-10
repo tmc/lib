@@ -2,6 +2,7 @@ package gaps
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
@@ -952,5 +953,13 @@ func TestGraphCorrelationMeaning(t *testing.T) {
 	}
 	if r.Correlated != 0 || r.TimingAssociated != 100 || r.APIDomain != "driver" {
 		t.Fatalf("graph association = %+v", r)
+	}
+}
+
+func TestRefusesUntimedKernels(t *testing.T) {
+	b := journaltest.New().Kernel(100, 200, 1).Kernel(0, 50, 2)
+	_, err := Analyze(journaltest.Capture(map[string][]byte{"capture.journal": b.Finalize()}, journaltest.CompleteStatus()), Options{MaxRecords: timeline.MaxRecords})
+	if !errors.Is(err, timeline.ErrUntimedKernels) {
+		t.Fatalf("Analyze = %v, want %v", err, timeline.ErrUntimedKernels)
 	}
 }

@@ -401,9 +401,10 @@ func stackLine(stack []string) string {
 }
 
 // decodeCompleteCapture decodes a capture's journals after checking that
-// its run is complete and lost no records: a measurement over a capture
-// that did would be missing work it cannot see. A zero bound means the one
-// the capture records, or the default; see decodeLimits.
+// its run is complete and lost no records, and that every kernel record has
+// a valid interval: a measurement over a capture that did not would be
+// missing work it cannot see. A zero bound means the one the capture
+// records, or the default; see decodeLimits.
 func decodeCompleteCapture(cap *cudacapture.Capture, maxRecords, journalBytes int64) (captureResult, timeline.Records, error) {
 	var none timeline.Records
 	data, ok := cap.Files["capture-status.json"]
@@ -441,6 +442,9 @@ func decodeCompleteCapture(cap *cudacapture.Capture, maxRecords, journalBytes in
 	records, err := timeline.Decode(journals, maxRecords, journalBytes)
 	if err != nil {
 		return status, none, decodeRemedy(cap, err, maxRecords, journalBytes)
+	}
+	if err := records.CheckTimed(); err != nil {
+		return status, none, err
 	}
 	return status, records, nil
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
 	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
 )
 
 // rec is one device record of a synthetic compare capture.
@@ -1442,3 +1444,13 @@ func TestCompareClocks(t *testing.T) {
 // squash collapses runs of white space, so a check does not depend on
 // tabwriter's padding.
 func squash(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+func TestCompareRefusesUntimedKernels(t *testing.T) {
+	cap := compareCapture([]rec{
+		{subtype: "kernel", name: "a", start: 1100, end: 1200},
+		{subtype: "kernel", name: "b", start: 0, end: 1400}, // CUPTI_TIMESTAMP_UNKNOWN start
+	}, phaseStatus(1000, 2000))
+	if _, err := measureCompareSide(cap, nil, nil, compareOptions{phase: -1}); !errors.Is(err, timeline.ErrUntimedKernels) {
+		t.Fatalf("measureCompareSide = %v, want %v", err, timeline.ErrUntimedKernels)
+	}
+}

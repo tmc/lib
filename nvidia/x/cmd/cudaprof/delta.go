@@ -1058,8 +1058,8 @@ func decodeCaptureAllowIncomplete(cap *cudacapture.Capture, maxRecords, journalB
 		failures = append(failures, fmt.Sprintf("journal decode: %v", err))
 		return status, timeline.Records{}, failures, nil
 	}
-	if records.UntimedKernels > 0 {
-		failures = append(failures, fmt.Sprintf("%d kernel record(s) have no valid interval, so busy time omits them", records.UntimedKernels))
+	if err := records.CheckTimed(); err != nil {
+		failures = append(failures, err.Error())
 	}
 	return status, records, failures, nil
 }

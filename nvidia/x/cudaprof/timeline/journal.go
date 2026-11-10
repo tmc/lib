@@ -33,6 +33,9 @@ var (
 	// ErrJournalBytes reports a journal whose decompressed size exceeds the
 	// bound it was read under.
 	ErrJournalBytes = errors.New("journal exceeds byte limit")
+	// ErrUntimedKernels reports kernel records Decode left out of the
+	// timeline because they had no valid interval; see [Records.CheckTimed].
+	ErrUntimedKernels = errors.New("untimed kernel records")
 )
 
 // refusal is an error whose text is msg alone and which wraps a sentinel.
@@ -159,7 +162,8 @@ type Records struct {
 	// UntimedKernels counts the kernel records left out of Activities
 	// because they were marked invalid or had a zero, inverted, or
 	// out-of-range interval. Busy time computed from Activities omits
-	// them, so a caller measuring it should refuse a nonzero count.
+	// them, so a caller measuring it should refuse a nonzero count;
+	// [Records.CheckTimed] does.
 	UntimedKernels int
 
 	// GEMMs holds the cuBLASLt calls, in journal order, when the capture
@@ -197,6 +201,16 @@ type Records struct {
 	// explanation for one device's idle on another device's timeline.
 	UnresolvedSyncs int
 	UnresolvedNanos int64
+}
+
+// CheckTimed returns an error wrapping [ErrUntimedKernels] when Decode left
+// kernel records out of the timeline for want of a valid interval, and nil
+// otherwise. Busy time measured from such records is too small.
+func (r *Records) CheckTimed() error {
+	if r.UntimedKernels == 0 {
+		return nil
+	}
+	return &refusal{fmt.Sprintf("%d kernel record(s) have no valid interval, so busy time omits them", r.UntimedKernels), ErrUntimedKernels}
 }
 
 // An Activity is one device record: a kernel, memcpy, memset, or graph

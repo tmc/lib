@@ -50,6 +50,9 @@ func Analyze(cap *cudacapture.Capture, opts Options) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := records.CheckTimed(); err != nil {
+		return nil, err
+	}
 	// A graph replay envelope is excluded from the device timeline because it
 	// spans the records of the nodes replayed inside it, and counting both
 	// would charge that device time twice. When CUPTI emitted the envelopes
