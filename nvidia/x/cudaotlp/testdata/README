@@ -1,0 +1,10 @@
+vllm-llm_request.otlp.jsonl is SYNTHETIC, not a captured trace. It was
+written by hand in the OpenTelemetry Collector file exporter layout (one
+OTLP/JSON ExportTraceServiceRequest per line) from vLLM's source at
+commit 7c9a2fa2b3c9e012384fecd40f50c614016e1d35:
+vllm/v1/engine/output_processor.py (do_tracing) and
+vllm/tracing/utils.py (SpanAttributes). It has not been checked against
+the vLLM 0.33.0 installed on the L4 VM. Its three llm_request spans are a
+normal request, a request finished with no generated token (the 0.0
+first-token defaults), and one whose scheduled_ts was never set (negative
+time_in_queue, and a prefill time measured from zero).
