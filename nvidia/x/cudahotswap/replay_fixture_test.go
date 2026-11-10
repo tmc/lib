@@ -588,3 +588,62 @@ func FuzzReplayFixtureSchema(f *testing.F) {
 		_ = validateReplay(s, p)
 	})
 }
+
+// A live output buffer often already holds the last result of the kernel being
+// replaced. A candidate that writes nothing must not pass by leaving that
+// result in place.
+func TestReplayFixtureRefusesNoOpCandidate(t *testing.T) {
+	p := replayPolicy{Rounds: 2, MaxAbs: 1e-5, RMS: 1e-5, MaxULP: 64}
+	noop := &fixtureTestKernel{name: "candidate", run: func(cudalaunch.Config, []any) error { return nil }}
+
+	t.Run("write-only", func(t *testing.T) {
+		b := fixtureBackend()
+		b.data[1] = fixtureBytes(7, math.Nextafter32(10, 11))
+		f, err := recordReplay(context.Background(), b, fixtureArm(fixtureKernel("baseline", false)), fixtureSpec(), p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer closeFixture(t, f)
+		if !f.writeOnly[1] {
+			t.Fatal("output not discovered as write-only")
+		}
+		r, err := f.Check(context.Background(), fixtureArm(noop))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Pass || r.Outputs[0].Pass {
+			t.Fatalf("no-op candidate passed: pass=%v output=%v", r.Pass, r.Outputs[0].Pass)
+		}
+		r, err = f.Check(context.Background(), fixtureArm(fixtureKernel("candidate", false)))
+		if err != nil || !r.Pass {
+			t.Fatalf("correct candidate=%+v %v", r, err)
+		}
+		if !bytes.Equal(b.data[1], fixtureBytes(7, math.Nextafter32(10, 11))) {
+			t.Fatal("poison left in the live output")
+		}
+	})
+
+	t.Run("read-modify-write", func(t *testing.T) {
+		b := fixtureBackend()
+		b.data[2] = fixtureBytes(1e-6, 0)
+		f, err := recordReplay(context.Background(), b, fixtureArm(fixtureKernel("baseline", true)), fixtureSpec(), p)
+		if err == nil {
+			r, err := f.Check(context.Background(), fixtureArm(noop))
+			t.Errorf("recorded a fixture that cannot refuse a no-op; no-op pass=%v err=%v", r.Pass, err)
+		}
+		closeFixture(t, f)
+	})
+}
+
+// Each output's write-only probe poisons only that output. Check poisons them
+// together, so a baseline that reads one to compute another is refused at record.
+func TestReplayFixtureRefusesCoupledWriteOnlyOutputs(t *testing.T) {
+	s := fixtureSpec()
+	s.Outputs = append(s.Outputs, replayOutput{Arg: 0, Elem: "f32"})
+	b := fixtureBackend()
+	f, err := recordReplay(context.Background(), b, fixtureArm(fixtureKernel("baseline", false)), s, fixturePolicy())
+	if err == nil || !strings.Contains(err.Error(), "poisoned write-only") {
+		t.Errorf("record coupled outputs: %v", err)
+	}
+	closeFixture(t, f)
+}

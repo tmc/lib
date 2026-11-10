@@ -257,11 +257,7 @@ func (f *replayFixture) record(ctx context.Context) error {
 			return fmt.Errorf("replay baseline output %d exceeds noise tolerance", out.Arg)
 		}
 		f.want[out.Arg], f.noise[out.Arg] = want, noise
-		poison := make([]byte, len(first[out.Arg]))
-		for i := 0; i < len(poison); i += 4 {
-			binary.LittleEndian.PutUint32(poison[i:], 0x7fc12345)
-		}
-		readback, err := f.arm(ctx, f.baseline, false, map[int][]byte{out.Arg: poison})
+		readback, err := f.arm(ctx, f.baseline, false, map[int][]byte{out.Arg: replayPoison(len(first[out.Arg]))})
 		if err != nil {
 			return err
 		}
@@ -276,16 +272,88 @@ func (f *replayFixture) record(ctx context.Context) error {
 		// In-place read/modify/write outputs may propagate the poison. That is
 		// recorded as an effect, not mistaken for a write-only output.
 		f.writeOnly[out.Arg] = replayPass(m, f.policy)
+		if f.writeOnly[out.Arg] {
+			continue
+		}
+		// A read/modify/write output cannot be poisoned before a candidate, so
+		// its recorded contents are what a no-op candidate leaves behind. They
+		// must fail the policy, or the check cannot refuse a no-op.
+		initial, err := replayFloats(f.initial[out.Arg])
+		if err != nil {
+			return err
+		}
+		m, err = MeasureReplay(initial, want)
+		if err != nil {
+			return err
+		}
+		if replayPass(m, f.policy) {
+			return fmt.Errorf("replay output %d is read in place and its recorded contents pass as a result", out.Arg)
+		}
+	}
+	// Check poisons every write-only output at once. A baseline that reads one
+	// write-only output to compute another must fail here, not in Check. With
+	// one output the probe above already ran exactly this arm.
+	poison := f.poison()
+	if len(poison) == 0 || len(f.spec.Outputs) == 1 {
+		return f.restore()
+	}
+	values, err := f.arm(ctx, f.baseline, false, poison)
+	if err != nil {
+		return err
+	}
+	for _, out := range f.spec.Outputs {
+		got, err := replayFloats(values[out.Arg])
+		if err != nil {
+			return err
+		}
+		m, err := MeasureReplay(got, f.want[out.Arg])
+		if err != nil {
+			return err
+		}
+		if m.NonFinite != 0 || *m.MaxAbs > f.policy.NoiseMaxAbs || *m.RMS > f.policy.NoiseRMS {
+			return fmt.Errorf("replay baseline output %d depends on a poisoned write-only output", out.Arg)
+		}
 	}
 	return f.restore()
 }
 
+// replayPoison returns n bytes of a quiet NaN pattern. Recorded baseline
+// outputs are finite, so a candidate that leaves any element unwritten fails.
+func replayPoison(n int) []byte {
+	b := make([]byte, n)
+	for i := 0; i < n; i += 4 {
+		binary.LittleEndian.PutUint32(b[i:], 0x7fc12345)
+	}
+	return b
+}
+
+// poison returns the poisoned contents for every write-only output.
+func (f *replayFixture) poison() map[int][]byte {
+	m := make(map[int][]byte)
+	for _, out := range f.spec.Outputs {
+		if f.writeOnly[out.Arg] {
+			m[out.Arg] = replayPoison(len(f.initial[out.Arg]))
+		}
+	}
+	return m
+}
+
 func (f *replayFixture) restore() error {
+	return f.restorePoisoned(nil)
+}
+
+// restorePoisoned restores every nonstable buffer, writing poison[arg] in
+// place of the recorded contents where present.
+func (f *replayFixture) restorePoisoned(poison map[int][]byte) error {
 	for _, buf := range f.spec.Buffers {
 		if buf.Stable {
 			continue
 		}
-		if err := f.backend.Write(buf.Arg, f.initial[buf.Arg]); err != nil {
+		data, ok := poison[buf.Arg]
+		if !ok {
+			data = f.initial[buf.Arg]
+		}
+		if err := f.backend.Write(buf.Arg, data); err != nil {
 			return err
 		}
 	}
@@ -334,13 +402,8 @@ func (f *replayFixture) arm(ctx context.Context, arm replayArm, timed bool, pois
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := f.restore(); err != nil {
+	if err := f.restorePoisoned(poison); err != nil {
 		return nil, err
-	}
-	for arg, data := range poison {
-		if err := f.backend.Write(arg, data); err != nil {
-			return nil, err
-		}
 	}
 	f.stableRecovery = true
 	_, err := f.backend.Run(ctx, arm, f.spec, timed)
@@ -451,10 +514,13 @@ func (f *replayFixture) Check(ctx context.Context, candidate replayArm) (result 
 	}
 	result.Pass = true
 	metrics := make(map[int]ReplayMetrics)
+	// Both arms start from poisoned write-only outputs, so a candidate cannot
+	// pass by leaving the recorded live contents in place.
+	poison := f.poison()
 	makeArm := func(name string, arm replayArm) cudatrial.Arm {
 		return cudatrial.Arm{Name: name, Run: func(ctx context.Context) (cudatrial.Receipt, error) {
 			var receipt cudatrial.Receipt
-			if err := f.restore(); err != nil {
+			if err := f.restorePoisoned(poison); err != nil {
 				return receipt, err
 			}
 			f.stableRecovery = true
