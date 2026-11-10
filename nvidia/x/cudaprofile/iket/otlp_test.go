@@ -412,3 +412,56 @@ func TestRejectsInvertedStageSpan(t *testing.T) {
 		t.Fatal("TraceToOTLPSpans(out-of-bounds rangeNameIdx) succeeded, want error")
 	}
 }
+
+// TestTraceToOTLPSpansDAGEdges checks that block-scope DAG edges pair stages
+// within one CTA, using all three CTA coordinates.
+func TestTraceToOTLPSpansDAGEdges(t *testing.T) {
+	dag, err := iket.NewDAG("rmsnorm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dag.AddEdge("load", "reduce", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	tr := &iket.Trace{
+		TimerResolutionNs: 1,
+		StringTable:       []string{"load", "reduce"},
+		LocationTable: []iket.Location{
+			{CTAID: [3]int{0, 0, 0}, WarpID: 1},
+			{CTAID: [3]int{0, 0, 0}, WarpID: 0},
+			{CTAID: [3]int{0, 1, 0}, WarpID: 0},
+		},
+		Launches: []iket.Launch{{
+			KernelName: "rmsnorm",
+			GridDimX:   1, GridDimY: 2, GridDimZ: 1,
+			BlockDimX: 64, BlockDimY: 1, BlockDimZ: 1,
+			Ranges: []iket.Range{
+				{RangeNameIdx: 0, StartTs: 100, EndTs: 200, WarpLocIdxs: []int{0}},
+				{RangeNameIdx: 1, StartTs: 230, EndTs: 300, WarpLocIdxs: []int{1}},
+				{RangeNameIdx: 0, StartTs: 50, EndTs: 60, WarpLocIdxs: []int{2}},
+				{RangeNameIdx: 1, StartTs: 400, EndTs: 500, WarpLocIdxs: []int{2}},
+			},
+		}},
+	}
+	traceID := cudaotlp.DeterministicTraceID("dag-edges")
+	parentID := cudaotlp.DeterministicSpanID("dag-edges", "kernel")
+	spans, _, err := iket.TraceToOTLPSpans(traceID, parentID, tr, nil, &iket.OTLPOptions{Edges: dag.OTLPEdges(iket.ScopeBlock)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, s := range spans {
+		if s.Name != "reduce" {
+			continue
+		}
+		got = append(got, fmt.Sprintf("y=%v warp=%v producer_warp=%v latency=%v links=%d",
+			s.Attrs["cta_y"], s.Attrs["warp_id"], s.Attrs["dag.producer_warp_id"], s.Attrs["dag.handoff_latency_ns"], len(s.Links)))
+	}
+	want := []string{
+		"y=0 warp=0 producer_warp=1 latency=30 links=1",
+		"y=1 warp=0 producer_warp=0 latency=340 links=1",
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("reduce spans:\n got %q\nwant %q", got, want)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"reflect"
 	"sort"
@@ -269,6 +270,22 @@ type IKETOptions struct {
 	// CriticalPathRegions optionally weights or restricts critical-path share
 	// calculation to specific stage names.
 	CriticalPathRegions map[string]bool
+
+	// Edges links each consumer stage span to its producer stage span.
+	// See [IKETEdge] and [IKETDAGAttrs].
+	Edges []IKETEdge
+}
+
+func (o *IKETOptions) edges() ([]IKETEdge, error) {
+	if o == nil {
+		return nil, nil
+	}
+	for _, e := range o.Edges {
+		if err := e.validate(); err != nil {
+			return nil, err
+		}
+	}
+	return o.Edges, nil
 }
 
 // CoerceIKETTrace converts a decoded trace (*IKETTrace, IKETTrace, *iket.Trace,
@@ -1239,6 +1256,10 @@ func IKETChildSpans(traceID, parentKernelSpanID string, trace any, cal any, opts
 	if _, err := decodeID(parentKernelSpanID, 8); err != nil {
 		return nil, nil, fmt.Errorf("cudaotlp: iket parent_kernel_span_id: %w", err)
 	}
+	edges, err := opts.edges()
+	if err != nil {
+		return nil, nil, err
+	}
 	t, err := CoerceIKETTrace(trace)
 	if err != nil {
 		return nil, nil, err
@@ -1301,6 +1322,7 @@ func IKETChildSpans(traceID, parentKernelSpanID string, trace any, cal any, opts
 			engine,
 			concurrency,
 			captureID,
+			edges,
 		)
 		if err != nil {
 			return nil, nil, err
@@ -1322,6 +1344,7 @@ func buildLaunchIKETChildSpans(
 	pass, engine string,
 	concurrency int,
 	captureID string,
+	edges []IKETEdge,
 ) ([]Span, []Event, error) {
 	launchCal := calibration
 	minWarpStartTs, minWarpLocID, launchMinStart, _, hasRanges := launchPrologueBounds(launch)
@@ -1558,6 +1581,8 @@ func buildLaunchIKETChildSpans(
 		})
 	}
 
+	linkIKETEdges(t, launch, stageNames, stageSpans, edges)
+
 	var unattachedMarkers []Event
 	for _, m := range launch.Markers {
 		mNs := m.Timestamp
@@ -1711,6 +1736,10 @@ func AppendIKETChildSpans(spans []Span, parentKernelSpanID string, trace any, ca
 		return nil, nil, errors.New("cudaotlp: cannot infer trace_id from empty spans slice")
 	}
 
+	edges, err := effOpts.edges()
+	if err != nil {
+		return nil, nil, err
+	}
 	t, err := CoerceIKETTrace(trace)
 	if err != nil {
 		return nil, nil, err
@@ -1767,6 +1796,7 @@ func AppendIKETChildSpans(spans []Span, parentKernelSpanID string, trace any, ca
 		if err != nil {
 			return nil, nil, err
 		}
+		addIKETDAGAttrs(&outSpans[matchedParentIdx], children)
 		return append(outSpans, children...), summaries, nil
 	}
 
@@ -1893,17 +1923,34 @@ func AppendIKETChildSpans(spans []Span, parentKernelSpanID string, trace any, ca
 			engine,
 			concurrency,
 			captureID,
+			edges,
 		)
 		if err != nil {
 			return nil, nil, err
 		}
-		if len(unattachedMarkers) > 0 && ki >= 0 {
+		if ki >= 0 {
 			outSpans[ki].Events = append(outSpans[ki].Events, unattachedMarkers...)
+			addIKETDAGAttrs(&outSpans[ki], launchSpans)
 		}
 		children = append(children, launchSpans...)
 	}
 
 	return append(outSpans, children...), summaries, nil
+}
+
+// addIKETDAGAttrs records the IKETDAGAttrs of children on kernel without
+// mutating the caller's attribute map.
+func addIKETDAGAttrs(kernel *Span, children []Span) {
+	attrs := IKETDAGAttrs(children)
+	if attrs == nil {
+		return
+	}
+	merged := maps.Clone(kernel.Attrs)
+	if merged == nil {
+		merged = make(map[string]any, len(attrs))
+	}
+	maps.Copy(merged, attrs)
+	kernel.Attrs = merged
 }
 
 func addCTACoordinates(attrs map[string]any, loc IKETLocation) {

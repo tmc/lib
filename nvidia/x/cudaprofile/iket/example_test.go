@@ -47,6 +47,20 @@ func ExampleNewDAG() {
 	// dag=warp_specialized_gemm regions=[dma_load mma_compute] edges=1
 }
 
+func ExampleDAG_OTLPEdges() {
+	dag, err := iket.NewDAG("rmsnorm")
+	if err != nil {
+		panic(err)
+	}
+	if err := dag.AddEdge("rmsnorm.load_sum_sq", "rmsnorm.block_reduce", "", ""); err != nil {
+		panic(err)
+	}
+	opts := &iket.OTLPOptions{Edges: dag.OTLPEdges(iket.ScopeBlock)}
+	fmt.Printf("%+v\n", opts.Edges)
+	// Output:
+	// [{FromStage:rmsnorm.load_sum_sq ToStage:rmsnorm.block_reduce Scope:block}]
+}
+
 func ExampleTrace_SummarizeRegions() {
 	tr := &cudaprofile.Trace{
 		Config: cudaprofile.Config{Rings: 1, Capacity: 4},

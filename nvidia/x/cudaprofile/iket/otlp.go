@@ -27,6 +27,19 @@ type OTLPStageSummary = cudaotlp.StageSummary
 // aliasing [cudaotlp.IKETOptions].
 type OTLPOptions = cudaotlp.IKETOptions
 
+// OTLPEdge links a consumer stage span to its producer stage span,
+// aliasing [cudaotlp.IKETEdge].
+type OTLPEdge = cudaotlp.IKETEdge
+
+// OTLPEdges returns the edges of d at scope, for [OTLPOptions].Edges.
+func (d *DAG) OTLPEdges(scope DAGScope) []OTLPEdge {
+	out := make([]OTLPEdge, len(d.Edges))
+	for i, e := range d.Edges {
+		out[i] = OTLPEdge{FromStage: e.Source, ToStage: e.Target, Scope: string(scope)}
+	}
+	return out
+}
+
 // StageSpans extracts all stage ranges from tr (across both Launches and
 // GraphLaunches in deterministic order), applies cal when non-nil, and returns
 // the resulting [StageSpan] slice. Any range with EndTs < StartTs or calibrated

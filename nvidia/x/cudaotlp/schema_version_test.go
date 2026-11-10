@@ -18,6 +18,7 @@ var vocabularyDigests = map[string]string{
 	"1.11.0": "eb12032b65e43e5eacdc977a45889af6a4ac62bb48645716deef37013060a7d8",
 	"1.12.0": "935d58954676dbb62bc2e0d14e8baeb48b8e08df8df63fb76c486f59e51f5fed",
 	"1.13.0": "8210edd4d256a3ee93fbeaf0353f9648a3ac05d3451ee6b0b1007e91bddd33a4",
+	"1.14.0": "6f8268cb255d15a7bac986eeba66bff79cb88f9ac9a25f0f51f2be49daf11a29",
 }
 
 // vocabularyDigest returns the SHA-256 of the registered span kinds, kernel
