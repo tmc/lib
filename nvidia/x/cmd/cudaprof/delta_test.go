@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
 	"github.com/tmc/lib/nvidia/x/cudacapture"
 	"github.com/tmc/lib/nvidia/x/cudaprof/advise"
+	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
 )
 
 const whySlowerEnvVar = "CUDAPROF_WHYSLOWER_DIR"
@@ -1846,5 +1848,23 @@ func TestDeltaRepeatsSameSign(t *testing.T) {
 				t.Errorf("SameSign = %v, want %v (bands %v)", got, tt.want, rep.DeltaBands["wall a-b"])
 			}
 		})
+	}
+}
+
+// TestDeltaKernelPercentiles checks that -kernels reports nearest-rank P10
+// and P90: of ten launches, the first and ninth, not the second and tenth.
+func TestDeltaKernelPercentiles(t *testing.T) {
+	var step deltaStep
+	for i := int64(1); i <= 10; i++ {
+		start := i * 100_000
+		step.WinRecords = append(step.WinRecords, deltaStepRecord{act: deltaActivity{
+			Activity: timeline.Activity{Subtype: "kernel", Start: start, End: start + i*1000},
+			key:      "K",
+		}})
+	}
+	run := &DeltaCaptureRun{steps: []deltaStep{step}, steadyDecodeIndices: []int{0}}
+	got := computeKDur(run, regexp.MustCompile("^K$")).Kernels["K"]
+	if got.P10US != 1 || got.MedianUS != 5.5 || got.P90US != 9 {
+		t.Errorf("P10, median, P90 = %v, %v, %v us; want 1, 5.5, 9", got.P10US, got.MedianUS, got.P90US)
 	}
 }

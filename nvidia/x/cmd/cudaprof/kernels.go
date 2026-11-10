@@ -13,6 +13,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/cudaprof/quantile"
 )
 
 const kernelsUsage = "usage: cudaprof kernels [-grep RE] [-phase i] [-warmup-until=RE | -warmup-ms=N] [-templates] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] capture.pprof"
@@ -138,8 +139,8 @@ func kernelReport(cap *cudacapture.Capture, re *regexp.Regexp, opts compareOptio
 			SummedNanos:       t.summed,
 			ExclusiveNanos:    t.exclusive,
 			MeanNanos:         t.mean(),
-			MedianNanos:       percentile(l.durations, 50),
-			P90Nanos:          percentile(l.durations, 90),
+			MedianNanos:       quantile.NearestRank(l.durations, 50),
+			P90Nanos:          quantile.NearestRank(l.durations, 90),
 			Configs:           l.configCounts(),
 			UnrecordedConfigs: l.unrecorded,
 		})

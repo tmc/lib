@@ -26,6 +26,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudagraph"
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
 	"github.com/tmc/lib/nvidia/x/cudaprof/iteration"
+	"github.com/tmc/lib/nvidia/x/cudaprof/quantile"
 	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
 	"github.com/tmc/lib/nvidia/x/cudasass"
@@ -2978,17 +2979,13 @@ func computeKDur(run *DeltaCaptureRun, rx *regexp.Regexp) *DeltaKDurArm {
 		for _, v := range d {
 			sum += v
 		}
-		q := func(p float64) float64 {
-			idx := min(len(d)-1, int(p*float64(len(d))))
-			return d[idx]
-		}
 		out.Kernels[k] = DeltaKDurMetric{
 			Launches: len(d),
 			PerStep:  round2(float64(len(d)) / nSteps),
 			MeanUS:   round3(sum / float64(len(d))),
 			MedianUS: round3(medianFloat64(d)),
-			P10US:    round3(q(0.10)),
-			P90US:    round3(q(0.90)),
+			P10US:    round3(quantile.NearestRank(d, 10)),
+			P90US:    round3(quantile.NearestRank(d, 90)),
 		}
 	}
 	return out

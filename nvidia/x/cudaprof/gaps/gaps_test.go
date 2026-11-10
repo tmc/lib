@@ -77,39 +77,10 @@ func TestMergeIntervals(t *testing.T) {
 	}
 }
 
-func TestPercentileNanos(t *testing.T) {
-	sorted := []int64{10, 20, 30, 40, 50, 60, 70, 80, 90, 100}
-	tests := []struct {
-		name string
-		p    float64
-		want int64
-	}{
-		{"min", 0, 10},
-		{"p25", 25, 30},
-		{"median", 50, 50},
-		{"p75", 75, 70},
-		{"p90", 90, 90},
-		{"p99", 99, 90},
-		{"max", 100, 100},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := percentileNanos(sorted, tt.p); got != tt.want {
-				t.Errorf("percentileNanos(%g) = %d, want %d", tt.p, got, tt.want)
-			}
-		})
-	}
-	if got := percentileNanos(nil, 50); got != 0 {
-		t.Errorf("percentileNanos(nil) = %d, want 0", got)
-	}
-	if got := percentileNanos([]int64{7}, 99); got != 7 {
-		t.Errorf("single sample p99 = %d, want 7", got)
-	}
-}
-
 func TestDescribeGaps(t *testing.T) {
 	got := describeGaps([]int64{100, 1, 2, 3, 4})
-	want := Distribution{Min: 1, P25: 2, Median: 3, P75: 4, P90: 4, P99: 4, Max: 100, Mean: 22}
+	// Nearest rank: P90 of five gaps is rank ⌈4.5⌉ = 5, the outlier.
+	want := Distribution{Min: 1, P25: 2, Median: 3, P75: 4, P90: 100, P99: 100, Max: 100, Mean: 22}
 	if got != want {
 		t.Errorf("describeGaps = %+v, want %+v", got, want)
 	}

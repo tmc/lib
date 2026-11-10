@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/cudaprof/quantile"
 	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
 )
 
@@ -418,7 +419,7 @@ func computeStats(acts []timeline.Activity, apis func(timeline.Activity) (timeli
 		if len(g) != 0 {
 			sorted := append([]int64(nil), g...)
 			sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
-			class.Median = percentileNanos(sorted, 50)
+			class.Median = quantile.NearestRank(sorted, 50)
 			class.Mean = float64(class.IdleNanos) / float64(len(g))
 		}
 		stats.Concurrency = append(stats.Concurrency, class)
@@ -441,31 +442,14 @@ func describeGaps(gaps []int64) Distribution {
 	}
 	return Distribution{
 		Min:    sorted[0],
-		P25:    percentileNanos(sorted, 25),
-		Median: percentileNanos(sorted, 50),
-		P75:    percentileNanos(sorted, 75),
-		P90:    percentileNanos(sorted, 90),
-		P99:    percentileNanos(sorted, 99),
+		P25:    quantile.NearestRank(sorted, 25),
+		Median: quantile.NearestRank(sorted, 50),
+		P75:    quantile.NearestRank(sorted, 75),
+		P90:    quantile.NearestRank(sorted, 90),
+		P99:    quantile.NearestRank(sorted, 99),
 		Max:    sorted[len(sorted)-1],
 		Mean:   float64(sum) / float64(len(sorted)),
 	}
-}
-
-// percentileNanos indexes a sorted sample. It is the nearest-rank position
-// used by the reference analyzer: no interpolation, so every reported value is
-// an observed gap rather than one no gap ever took.
-func percentileNanos(sorted []int64, p float64) int64 {
-	if len(sorted) == 0 {
-		return 0
-	}
-	i := int(p / 100 * float64(len(sorted)-1))
-	if i < 0 {
-		i = 0
-	}
-	if i >= len(sorted) {
-		i = len(sorted) - 1
-	}
-	return sorted[i]
 }
 
 func min64(a, b int64) int64 {

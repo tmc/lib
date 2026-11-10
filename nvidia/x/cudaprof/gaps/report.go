@@ -121,7 +121,9 @@ type Overlay struct {
 // Distribution reports the shape of the idle gaps, not only their total. A
 // duty cycle built from a few long synchronization stalls and the same duty
 // cycle built from thousands of uniform dispatch gaps are different
-// engineering problems, and only the distribution separates them.
+// engineering problems, and only the distribution separates them. The
+// percentiles are by nearest rank, without interpolation, so each is a
+// gap that occurred.
 type Distribution struct {
 	Min    int64   `json:"min"`
 	P25    int64   `json:"p25"`

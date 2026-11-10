@@ -20,6 +20,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudalowering"
 	"github.com/tmc/lib/nvidia/x/cudaprof/gaps"
 	"github.com/tmc/lib/nvidia/x/cudaprof/isolation"
+	"github.com/tmc/lib/nvidia/x/cudaprof/quantile"
 	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
 )
 
@@ -759,15 +760,7 @@ func spreadOf(ns []int64) *Spread {
 		return nil
 	}
 	slices.Sort(ns)
-	return &Spread{percentile(ns, 10), percentile(ns, 50), percentile(ns, 90)}
-}
-
-// percentile returns the nearest-rank p-th percentile of sorted, which must
-// not be empty: the value of rank ⌈p·n/100⌉, the smallest value at least p
-// percent of the values do not exceed.
-func percentile(sorted []int64, p int) int64 {
-	i := (p*len(sorted)+99)/100 - 1
-	return sorted[max(i, 0)]
+	return &Spread{quantile.NearestRank(ns, 10), quantile.NearestRank(ns, 50), quantile.NearestRank(ns, 90)}
 }
 
 // launchCountChanged reports whether an op's launch count moved by a ratio
@@ -1302,7 +1295,7 @@ func medianNanos(ns []int64) int64 {
 		return 0
 	}
 	slices.Sort(ns)
-	return percentile(ns, 50)
+	return quantile.NearestRank(ns, 50)
 }
 
 func (o *opTotals) mean() int64 {
