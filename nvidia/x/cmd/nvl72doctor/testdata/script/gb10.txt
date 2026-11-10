@@ -7,7 +7,7 @@
 # The BF16 multimem all-reduce does not assemble (fixed on work/nvl72-tp).
 
 ! exec nvl72doctor -facts gb10-dgx.json
-stdout '^nvl72doctor: gb300-nvl72 on spark-31db \(linux/arm64\)$'
+stdout '^nvl72doctor: gb300-nvl72 on node-a \(linux/arm64\)$'
 stdout '^pass driver \[observed\]$'
 stdout '^warn gpus \[observed\]$'
 stdout 'NVIDIA GB10 is sm_121, not sm_103'
@@ -35,7 +35,7 @@ stdout '"cluster_uuid": "00000000-0000-0000-0000-000000000000"'
 -- gb10-dgx.json --
 {
   "schema": 1,
-  "host": "spark-31db",
+  "host": "node-a",
   "os": "linux/arm64",
   "nvml_version": "13.580.173.02",
   "driver": "580.173.02",
