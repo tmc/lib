@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/spanschema"
 )
 
 func filterRequestTrace(input []cudaotlp.Span, o IKETTraceOptions) ([]cudaotlp.Span, error) {
@@ -123,7 +124,7 @@ func filterRequestTrace(input []cudaotlp.Span, o IKETTraceOptions) ([]cudaotlp.S
 			stage, _ := ev.Attrs["iket.stage.name"].(string)
 			for _, q := range []string{"p50_ns", "p99_ns", "max_ns"} {
 				key := "iket." + stage + "." + q
-				if cudaotlp.ValidAttributeKey(key) {
+				if spanschema.Valid(key) {
 					s.Attrs[key] = ev.Attrs["iket.stage."+q]
 				}
 			}

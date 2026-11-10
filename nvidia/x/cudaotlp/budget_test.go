@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/spanschema"
 )
 
 func budgetFixture() []Span {
@@ -83,7 +85,7 @@ func TestExportMetadata(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, key := range []string{"cudaotlp.schema_version", SchemaVersion, "cudaotlp.span_counts", "cudaotlp.spans_emitted"} {
+		for _, key := range []string{"cudaotlp.schema_version", spanschema.Version, "cudaotlp.span_counts", "cudaotlp.spans_emitted"} {
 			if !bytes.Contains(data, []byte(key)) {
 				t.Errorf("missing %s", key)
 			}
@@ -97,7 +99,7 @@ func TestExportMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if read[0].Attrs["cudaotlp.schema_version"] != SchemaVersion {
+	if read[0].Attrs["cudaotlp.schema_version"] != spanschema.Version {
 		t.Fatal("missing JSONL metadata")
 	}
 	if spans[0].Attrs["cudaotlp.schema_version"] != nil {

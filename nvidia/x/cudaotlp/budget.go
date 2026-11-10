@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/spanschema"
 )
 
 // ContinuousEventsPerMinute is the proposed shared continuous-export budget
@@ -42,7 +44,7 @@ func PrepareExport(spans []Span, opts ExportOptions) ([]Span, ExportStats, error
 		limit = 32000
 	}
 	for key, n := range opts.MaxCardinality {
-		if !ValidAttributeKey(key) || n < 1 {
+		if !spanschema.Valid(key) || n < 1 {
 			return nil, zero, fmt.Errorf("cudaotlp: invalid cardinality limit for %q", key)
 		}
 	}

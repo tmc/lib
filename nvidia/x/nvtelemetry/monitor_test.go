@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/nvml"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/spanschema"
 )
 
 // fakeDevice is a scripted MonitorDevice. A method listed in errs fails
@@ -523,7 +523,7 @@ func TestAttrsRegistered(t *testing.T) {
 	for _, w := range windows {
 		for k, v := range w.Attrs() {
 			seen[k] = true
-			if !cudaotlp.ValidAttributeKey(k) {
+			if !spanschema.Valid(k) {
 				t.Errorf("attribute %q is not registered in cudaotlp", k)
 			}
 			switch v.(type) {

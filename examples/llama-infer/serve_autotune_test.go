@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/spanschema"
 )
 
 // fakeAutotuneEngine models a serving step whose step time depends on the
@@ -311,7 +312,7 @@ func TestServeAutotuneLineage(t *testing.T) {
 			t.Errorf("%s: parent span %s, want a root", id, s.ParentID)
 		}
 		for k := range s.Attrs {
-			if !cudaotlp.ValidAttributeKey(k) {
+			if !spanschema.Valid(k) {
 				t.Errorf("%s: unregistered attribute %q", id, k)
 			}
 		}

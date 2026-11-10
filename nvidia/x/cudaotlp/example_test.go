@@ -60,30 +60,6 @@ func ExampleCandidateLineageSpan() {
 	// kind=candidate promoted=true err=<nil>
 }
 
-func ExampleSpanKinds() {
-	fmt.Println(cudaotlp.SpanKinds()[0])
-	// Output: abba_jitter_comparison
-}
-
-func ExampleKernelRoles() {
-	fmt.Println(cudaotlp.KernelRoles()[:3])
-	// Output: [argmax attention attn_combine]
-}
-
-func ExampleAttributeKeys() {
-	keys := cudaotlp.AttributeKeys()
-	fmt.Println(keys[0])
-	// Output: CUDARuntimeVersion
-}
-
-func ExampleValidAttributeKey() {
-	fmt.Println(cudaotlp.ValidAttributeKey("iket.bogus"))
-	fmt.Println(cudaotlp.ValidAttributeKey("iket.load.p99_ns"))
-	// Output:
-	// false
-	// true
-}
-
 func ExampleInspectExport() {
 	stats, err := cudaotlp.InspectExport([]cudaotlp.Span{
 		{

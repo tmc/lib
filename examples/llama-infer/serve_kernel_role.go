@@ -2,7 +2,7 @@
 
 package main
 
-// serveKernelRole returns the kernel.role ([cudaotlp.KernelRoles]) of the
+// serveKernelRole returns the kernel.role ([spanschema.KernelRoles]) of the
 // hand-written step op named op ([serveStep.expectedStepOps]), or "" for
 // an op it does not know.
 func serveKernelRole(op string) string {

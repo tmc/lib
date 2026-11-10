@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/spanschema"
 )
 
 var testPCSampleSymbols = map[string]uint32{
@@ -494,7 +496,7 @@ func TestAttachIKETPCSamplesExports(t *testing.T) {
 	}
 	for _, sp := range spans {
 		for k, v := range sp.Attrs {
-			if _, ok := v.(float64); ok && !isFloatAttrKey(k) {
+			if _, ok := v.(float64); ok && !spanschema.IsFloat(k) {
 				t.Errorf("%s is a float but not registered as one", k)
 			}
 		}

@@ -49,8 +49,9 @@
 //
 // # Continuous Export Budget
 //
-// [SchemaVersion], [SpanKinds], [KernelRoles], [AttributeKeys], and
-// [ValidAttributeKey] define the profiling vocabulary. [InspectExport] rejects unknown span kinds
+// Package [github.com/tmc/lib/nvidia/x/spanschema] defines the span
+// vocabulary; exports carry its core version as cudaotlp.schema_version.
+// [InspectExport] rejects unknown span kinds
 // and span/event attribute keys and reports per-kind counts and observed
 // cardinality. Legacy unprefixed keys remain registered for existing consumers;
 // new aggregation keys use the iket. prefix. General writers still accept

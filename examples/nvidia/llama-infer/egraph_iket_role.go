@@ -10,7 +10,7 @@ import (
 
 // egraphWeightRoles maps the projection weights the decode terms read
 // (examples/internal/llamaegraph) to the kernel.role of the GEMM that reads
-// them, the vocabulary of [cudaotlp.KernelRoles].
+// them, the vocabulary of [spanschema.KernelRoles].
 var egraphWeightRoles = map[string]string{
 	"w_qkv":   "qkv",
 	"w_o":     "o_proj",

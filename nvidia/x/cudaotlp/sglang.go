@@ -7,6 +7,8 @@ import (
 	"io"
 	"math"
 	"strconv"
+
+	"github.com/tmc/lib/nvidia/x/spanschema"
 )
 
 // SGLangAttribution summarizes the observed token-to-step joins in a SGLang
@@ -196,7 +198,7 @@ var errNoSGLangTokens = errors.New("sglang export has no token observations")
 
 func checkSGLangAttrs(attrs map[string]any) error {
 	for k := range attrs {
-		if !ValidAttributeKey(k) {
+		if !spanschema.Valid(k) {
 			return fmt.Errorf("unregistered attribute %s", k)
 		}
 	}

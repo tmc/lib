@@ -6,6 +6,8 @@ import (
 	"math"
 	"reflect"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/spanschema"
 )
 
 func readIKETDiffFixtures(t *testing.T) (a, b []Span) {
@@ -405,11 +407,11 @@ func TestDiffIKETSpansSessionGap(t *testing.T) {
 func TestIKETDiffTraceID(t *testing.T) {
 	a, b := readIKETDiffFixtures(t)
 	o := defaultIKETDiffOptions
-	base := iketDiffTraceID(SchemaVersion, o, "bf16", a, "fp8", b)
+	base := iketDiffTraceID(spanschema.Version, o, "bf16", a, "fp8", b)
 	if _, sum, err := DiffIKETSpans("bf16", a, "fp8", b); err != nil {
 		t.Fatal(err)
 	} else if sum.TraceID != base {
-		t.Errorf("DiffIKETSpans trace %s, want %s from SchemaVersion and default options", sum.TraceID, base)
+		t.Errorf("DiffIKETSpans trace %s, want %s from the schema version and default options", sum.TraceID, base)
 	}
 	tests := []struct {
 		name    string
@@ -417,10 +419,10 @@ func TestIKETDiffTraceID(t *testing.T) {
 		opts    iketDiffOptions
 		same    bool
 	}{
-		{"identical", SchemaVersion, o, true},
-		{"other version", SchemaVersion + ".1", o, false},
-		{"stage percentile", SchemaVersion, iketDiffOptions{stagePercentile: 99, stepSum: o.stepSum}, false},
-		{"no step sum", SchemaVersion, iketDiffOptions{stagePercentile: o.stagePercentile, stepSum: !o.stepSum}, false},
+		{"identical", spanschema.Version, o, true},
+		{"other version", spanschema.Version + ".1", o, false},
+		{"stage percentile", spanschema.Version, iketDiffOptions{stagePercentile: 99, stepSum: o.stepSum}, false},
+		{"no step sum", spanschema.Version, iketDiffOptions{stagePercentile: o.stagePercentile, stepSum: !o.stepSum}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

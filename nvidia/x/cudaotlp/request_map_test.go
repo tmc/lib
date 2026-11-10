@@ -7,6 +7,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/spanschema"
 )
 
 func readVLLMFixture(t testing.TB) []Span {
@@ -232,7 +234,7 @@ func TestMapRequestSpansRegistered(t *testing.T) {
 			t.Errorf("%s: %v", tt.engine, err)
 		}
 		for _, k := range []string{RequestQueueKey, RequestPrefillKey, RequestTTFTKey, RequestDecodeKey, RequestE2EKey, RequestTTFTOtherKey} {
-			if !isFloatAttrKey(k) {
+			if !spanschema.IsFloat(k) {
 				t.Errorf("%s is not a float key", k)
 			}
 		}

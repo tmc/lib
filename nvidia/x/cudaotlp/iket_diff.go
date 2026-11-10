@@ -9,6 +9,8 @@ import (
 	"math"
 	"sort"
 	"strconv"
+
+	"github.com/tmc/lib/nvidia/x/spanschema"
 )
 
 // IKETDiffSummary describes a differential trace built by [DiffIKETSpans].
@@ -87,8 +89,8 @@ type IKETDiffNode struct {
 // B's timeline; a node only arm A has is placed at its offset within its
 // parent in arm A. The trace and span IDs are derived from the inputs, so
 // the same inputs give the same output; the trace ID also hashes
-// [SchemaVersion] and the comparison method, so a trace built under another
-// vocabulary or method gets a new ID.
+// the core vocabulary version, [spanschema.Version], and the comparison
+// method, so a trace built under another vocabulary or method gets a new ID.
 func DiffIKETSpans(armAName string, spansA []Span, armBName string, spansB []Span) ([]Span, *IKETDiffSummary, error) {
 	if armAName == "" || armBName == "" {
 		return nil, nil, errors.New("cudaotlp: iket diff: empty arm name")
@@ -110,7 +112,7 @@ func DiffIKETSpans(armAName string, spansA []Span, armBName string, spansB []Spa
 		armA:    armAName,
 		armB:    armBName,
 		opts:    o,
-		traceID: iketDiffTraceID(SchemaVersion, o, armAName, spansA, armBName, spansB),
+		traceID: iketDiffTraceID(spanschema.Version, o, armAName, spansA, armBName, spansB),
 	}
 	d.summary = &IKETDiffSummary{ArmA: armAName, ArmB: armBName, TraceID: d.traceID}
 

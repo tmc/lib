@@ -9,13 +9,14 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
 	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
+	"github.com/tmc/lib/nvidia/x/spanschema"
 )
 
 // TestEgraphIKETRoles checks that every kernel and stage span of a traced
 // decode step has a registered kernel.role and a span name built from the
 // plan's fused ops, while kernel.name keeps the generated name.
 func TestEgraphIKETRoles(t *testing.T) {
-	roles := cudaotlp.KernelRoles()
+	roles := spanschema.KernelRoles()
 	for _, tt := range []struct {
 		target string
 		opt    egraphOptions

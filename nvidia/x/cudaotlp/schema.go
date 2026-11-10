@@ -19,6 +19,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/x/cuptiactivity"
+	"github.com/tmc/lib/nvidia/x/spanschema"
 )
 
 var (
@@ -1596,7 +1597,7 @@ func resolveEncodeOptions(opts *EncodeOptions) (map[string]any, string, error) {
 	}
 	// Reserved resource fields describe this encoder and this batch; callers
 	// cannot override them through ResourceAttrs.
-	res["cudaotlp.schema_version"] = SchemaVersion
+	res["cudaotlp.schema_version"] = spanschema.Version
 	if err := checkAttrs(res); err != nil {
 		return nil, "", fmt.Errorf("cudaotlp: resource: %w", err)
 	}
@@ -1748,7 +1749,7 @@ func encodeAttrs(e *encoder, field int, m map[string]any) {
 	sort.Strings(keys)
 	for _, k := range keys {
 		v := m[k]
-		forceFloat := isFloatAttrKey(k)
+		forceFloat := spanschema.IsFloat(k)
 		e.message(field, func(e *encoder) {
 			e.string(fieldKVKey, k)
 			e.message(fieldKVValue, func(e *encoder) {
@@ -1803,7 +1804,7 @@ func jsonAttrs(m map[string]any) []map[string]any {
 	sort.Strings(keys)
 	out := make([]map[string]any, 0, len(keys))
 	for _, k := range keys {
-		forceFloat := isFloatAttrKey(k)
+		forceFloat := spanschema.IsFloat(k)
 		var val map[string]any
 		switch v := m[k].(type) {
 		case string:
