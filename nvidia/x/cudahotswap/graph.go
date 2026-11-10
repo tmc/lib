@@ -324,6 +324,8 @@ func (t *graphPatch) abort() error {
 	return nil
 }
 
+// graphPending stays in registry.pending until wait confirms completion, which
+// refuses patches and duplicate launches meanwhile. Callers serialize wait.
 type graphPending struct {
 	registry *graphRegistry
 	exec     *cudagraph.Exec
@@ -369,8 +371,8 @@ func (p *graphPending) wait(ctx context.Context) error {
 		return errors.New("wait graph: nil context")
 	}
 	r := p.registry
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	// Synchronize without r.mu: LaunchGraph takes it under the service-wide
+	// write lock, so holding it here would stall every mutation on this stream.
 	if !p.drained {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -380,6 +382,8 @@ func (p *graphPending) wait(ctx context.Context) error {
 		}
 		p.drained = true
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for len(p.pins) != 0 {
 		if err := graphRelease(p.pins[0]); err != nil {
 			return err

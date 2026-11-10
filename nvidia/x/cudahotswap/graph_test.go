@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
@@ -221,25 +222,19 @@ func TestGraphMutationWaitOrdering(t *testing.T) {
 		}
 		return nil
 	}
+	// A mutation during completion is refused, not queued behind it, because
+	// the wait does not hold the registry mutex across synchronization.
 	candidate, _ := testGeneration(t, 2, "")
-	started := make(chan struct{})
-	transaction := make(chan *graphPatch, 1)
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		close(started)
-		tx, err := r.prepare("kernel", candidate)
-		if err != nil {
-			t.Error(err)
-		}
-		transaction <- tx
-	}()
-	<-started
+	if tx, err := r.prepare("kernel", candidate); err == nil || tx != nil {
+		t.Fatal("mutation admitted while launch is pending")
+	}
 	close(release)
 	wg.Wait()
-	if tx := <-transaction; tx == nil {
-		t.Fatal("mutation lost owner")
-	} else if err := tx.Close(); err != nil {
+	tx, err := r.prepare("kernel", candidate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Close(); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -501,5 +496,55 @@ func TestGraphBindConfig3DBlockAndSharedMemPatchAndRollback(t *testing.T) {
 	}
 	if gotFn != old.function || gotCfg != wantCfg || owner.count() != 1 {
 		t.Fatalf("abort rollback got fn=%v cfg=%+v closes=%d, want fn=%v cfg=%+v closes=1", gotFn, gotCfg, owner.count(), old.function, wantCfg)
+	}
+}
+
+// LaunchGraph takes the registry mutex under the service-wide write lock, so a
+// wait must not hold it across stream synchronization.
+func TestGraphWaitDoesNotBlockOtherLaunch(t *testing.T) {
+	r, _, _, e, s := graphFixture(t, 1)
+	other := new(cudagraph.Exec)
+	if _, err := r.bind("kernel", other, new(cudagraph.Node), s, driver.Dims(1, 1, 1), nil); err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	r.ops.wait = func(context.Context, *cuda.Stream) error {
+		select {
+		case <-entered:
+		default:
+			close(entered)
+			<-release
+		}
+		return nil
+	}
+	p, err := r.launch(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- p.wait(context.Background()) }()
+	<-entered
+	launched := make(chan *graphPending, 1)
+	go func() {
+		q, err := r.launch(other)
+		if err != nil {
+			t.Error(err)
+		}
+		launched <- q
+	}()
+	var q *graphPending
+	select {
+	case q = <-launched:
+	case <-time.After(time.Second):
+		close(release)
+		<-done
+		t.Fatal("launch of another exec blocked behind a stream synchronize")
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := q.wait(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 }
