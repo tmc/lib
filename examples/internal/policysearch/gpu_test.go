@@ -36,7 +36,7 @@ func TestGPUThetaEncoding(t *testing.T) {
 			t.Errorf("ParseGPUTheta(%q) = %+v, want error", s, th)
 		}
 	}
-	for _, th := range []GPUTheta{{Chunk: 0}, {Chunk: 513}, {Green: true, DecodeSMs: 0}, {Green: true, DecodeSMs: 12}, {Green: true, DecodeSMs: 56}} {
+	for _, th := range []GPUTheta{{Chunk: 0}, {Chunk: -1}, {Green: true, DecodeSMs: 0}, {Green: true, DecodeSMs: 12}, {Green: true, DecodeSMs: 56}} {
 		if _, err := th.Candidate(m); err == nil {
 			t.Errorf("%s.Candidate: want error", th)
 		}
@@ -50,6 +50,7 @@ func TestHandGrid(t *testing.T) {
 	}
 	want := []string{
 		"mixed chunk=64", "mixed chunk=128", "mixed chunk=256", "mixed chunk=384", "mixed chunk=512",
+		"mixed chunk=1024", "mixed chunk=2048",
 		"green decode_sms=8", "green decode_sms=16", "green decode_sms=24",
 		"green decode_sms=32", "green decode_sms=40", "green decode_sms=48",
 	}
@@ -131,5 +132,31 @@ func TestBadThetaLosesCells(t *testing.T) {
 	}
 	if served == 0 || res.Best == bad {
 		t.Errorf("served %d cells, extracted %s\n%s", served, res.Candidates[res.Best].Name, res.Table(slo))
+	}
+}
+
+// TestChunkAboveStepCap checks that a chunk above the model's 512-row step
+// cap raises the cap: a burst of eight 200-400 token prompts needs fewer
+// prefill steps at chunk 2048 than at chunk 512.
+func TestChunkAboveStepCap(t *testing.T) {
+	m := pdsim.DefaultL4Llama1BCostModel()
+	sim := &Simulator{Config: pdsim.DefaultSimConfig(m, pdsim.LevelGPU, 1), SLO: testSLO}
+	cell := Cell{Name: "fixed/c8", Requests: pdsim.FixedWorkloadPointSet(1, 1)[:8], Concurrency: 8}
+	steps := func(chunk int) int {
+		c, err := GPUTheta{Chunk: chunk}.Candidate(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sc, err := sim.Evaluate(c, cell)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sc.Metrics.PrefillSteps
+	}
+	if s512, s2048 := steps(512), steps(2048); s2048 >= s512 {
+		t.Errorf("prefill steps: chunk 2048 %d, chunk 512 %d; want fewer at 2048", s2048, s512)
+	}
+	if m.MaxStepRows != 512 {
+		t.Errorf("evaluating a chunk changed the shared model's step cap to %d", m.MaxStepRows)
 	}
 }

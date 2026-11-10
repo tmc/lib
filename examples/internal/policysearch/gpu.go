@@ -61,10 +61,13 @@ func (t GPUTheta) Candidate(m *pdsim.CostModel) (Candidate, error) {
 		c.Policy = pdsim.NewStaticGreenSplitPolicy(t.DecodeSMs)
 		return c, nil
 	}
-	if t.Chunk <= 0 || t.Chunk > m.MaxStepRows {
-		return c, fmt.Errorf("gpu theta %s: chunk must be in [1, %d]", t, m.MaxStepRows)
+	if t.Chunk <= 0 {
+		return c, fmt.Errorf("gpu theta %s: chunk must be positive", t)
 	}
 	c.Policy = chunkPolicy(t.Chunk)
+	if t.Chunk > m.MaxStepRows {
+		c.MaxStepRows = t.Chunk
+	}
 	return c, nil
 }
 
@@ -77,20 +80,20 @@ func (p chunkPolicy) Decide(pdsim.ClusterState) pdsim.Allocation {
 	return pdsim.Allocation{MaxPrefillRowsPerStep: int(p)}
 }
 
-// GPUChunks are the chunk sizes HandGrid sweeps. pdsim caps a step at the
-// cost model's MaxStepRows, so a larger chunk is that cap.
-var GPUChunks = []int{64, 128, 256, 384, 512}
+// GPUChunks are the chunk sizes HandGrid sweeps, lane 24's grid included.
+// A chunk above the cost model's MaxStepRows raises that cap for its
+// candidate. The default L4 model was calibrated on steps of at most 512
+// rows, so its cost for larger steps extrapolates its last prefill slope.
+var GPUChunks = []int{64, 128, 256, 384, 512, 1024, 2048}
 
 // HandGrid enumerates the single-GPU hand grid for m: mixed steps at every
-// chunk in GPUChunks not above m.MaxStepRows, and a static green split at
+// chunk in GPUChunks, and a static green split at
 // every valid decode SM count. Run in each cell separately, its per-cell
 // best (Result.CellBest) is the hand-tuned bar.
 func HandGrid(m *pdsim.CostModel) ([]Candidate, error) {
 	var thetas []GPUTheta
 	for _, ch := range GPUChunks {
-		if ch <= m.MaxStepRows {
-			thetas = append(thetas, GPUTheta{Chunk: ch})
-		}
+		thetas = append(thetas, GPUTheta{Chunk: ch})
 	}
 	for d := m.AlignSMs(0); d <= m.AlignSMs(m.TotalSMs); d += max(1, m.SMGranularity) {
 		thetas = append(thetas, GPUTheta{Green: true, DecodeSMs: d})

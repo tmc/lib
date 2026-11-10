@@ -50,6 +50,9 @@ type Candidate struct {
 	Policy pdsim.Policy
 	// Router routes requests among mixed GPUs; nil pools them.
 	Router pdsim.Router
+	// MaxStepRows, if positive, replaces the cost model's cap on rows
+	// per step for this candidate.
+	MaxStepRows int
 }
 
 // A Score is one candidate's result in one cell.
@@ -84,6 +87,13 @@ func (s *Simulator) Evaluate(c Candidate, cell Cell) (Score, error) {
 	}
 	cfg := s.Config
 	cfg.Router = c.Router
+	if c.MaxStepRows > 0 {
+		if cfg.Model == nil {
+			cfg.Model = pdsim.DefaultL4Llama1BCostModel()
+		}
+		cfg.Model = cfg.Model.Clone()
+		cfg.Model.MaxStepRows = c.MaxStepRows
+	}
 	var m pdsim.SimMetrics
 	if cell.Concurrency > 0 {
 		m = pdsim.RunClosedLoop(cfg, c.Policy, cell.Requests, cell.Concurrency)
