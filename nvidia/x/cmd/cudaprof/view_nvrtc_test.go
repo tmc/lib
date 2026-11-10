@@ -9,7 +9,10 @@ import (
 	"net/url"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudacapture"
 )
@@ -159,6 +162,7 @@ func TestRecompileHandler(t *testing.T) {
 
 	handler := newRecompileHandler([]*cudaview.RecompileSource{src}, compile)
 	req := httptest.NewRequest("GET", "/api/recompile?a=capture&b=--gpu-architecture%3Dsm_121a+--use_fast_math", nil)
+	req.Host = "127.0.0.1:8088"
 	rec := httptest.NewRecorder()
 	handler(rec, req)
 
@@ -217,7 +221,9 @@ func TestPipelineServerServesNVRTCPanel(t *testing.T) {
 
 	// Both sides name the capture, so the route answers without compiling.
 	rec = httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequest("GET", "/api/recompile?a=capture&b=capture", nil))
+	req := httptest.NewRequest("GET", "/api/recompile?a=capture&b=capture", nil)
+	req.Host = "127.0.0.1:8088"
+	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("/api/recompile status = %d, want %d: %s", rec.Code, http.StatusOK, rec.Body.String())
 	}
@@ -236,7 +242,9 @@ func TestRecompileHandlerWithoutSource(t *testing.T) {
 		return nil
 	})
 	rec := httptest.NewRecorder()
-	handler(rec, httptest.NewRequest("GET", "/api/recompile?a=capture&b=--use_fast_math", nil))
+	req := httptest.NewRequest("GET", "/api/recompile?a=capture&b=--use_fast_math", nil)
+	req.Host = "127.0.0.1:8088"
+	handler(rec, req)
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("status = %d, want %d", rec.Code, http.StatusNotFound)
 	}
@@ -365,7 +373,9 @@ func TestRecompileHandlerFailedVariant(t *testing.T) {
 	}
 	handler := newRecompileHandler([]*cudaview.RecompileSource{src}, compile)
 	rec := httptest.NewRecorder()
-	handler(rec, httptest.NewRequest("GET", "/api/recompile?a=capture&b=--not-a-flag", nil))
+	req := httptest.NewRequest("GET", "/api/recompile?a=capture&b=--not-a-flag", nil)
+	req.Host = "127.0.0.1:8088"
+	handler(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d: %s", rec.Code, http.StatusOK, rec.Body.String())
 	}
@@ -493,6 +503,7 @@ func TestRecompileControls(t *testing.T) {
 			}
 			h := newRecompileHandler([]*cudaview.RecompileSource{{ID: "m", Name: "m", Source: "kernel source"}}, compile)
 			r := httptest.NewRequest("GET", "/api/recompile?module=m&a="+url.QueryEscape(tt.a)+"&b="+url.QueryEscape(tt.b), nil)
+			r.Host = "127.0.0.1:8088"
 			w := httptest.NewRecorder()
 			h(w, r)
 			var result recompileResponse
@@ -507,5 +518,89 @@ func TestRecompileControls(t *testing.T) {
 				t.Fatalf("changed = %v, want %v: %s", changed, tt.wantChange, w.Body.String())
 			}
 		})
+	}
+}
+
+func TestLocalRequest(t *testing.T) {
+	tests := []struct {
+		name         string
+		host         string
+		origin       string
+		secFetchSite string
+		want         bool
+	}{
+		{"ipv4 loopback", "127.0.0.1:8088", "", "", true},
+		{"localhost", "localhost:8088", "", "", true},
+		{"localhost upper", "LOCALHOST", "", "", true},
+		{"ipv6 loopback", "[::1]:8088", "", "", true},
+		{"foreign name", "example.com", "", "", false},
+		{"rebinding name", "127.0.0.1.attacker.example:8088", "", "", false},
+		{"lan address", "192.168.1.10:8088", "", "", false},
+		{"cross-site fetch", "127.0.0.1:8088", "", "cross-site", false},
+		{"same-site fetch", "127.0.0.1:8088", "", "same-site", false},
+		{"same-origin fetch", "127.0.0.1:8088", "", "same-origin", true},
+		{"typed url", "127.0.0.1:8088", "", "none", true},
+		{"foreign origin", "127.0.0.1:8088", "http://example.com", "", false},
+		{"loopback origin", "127.0.0.1:8088", "http://127.0.0.1:8088", "", true},
+		{"null origin", "127.0.0.1:8088", "null", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := httptest.NewRequest("GET", "/api/recompile", nil)
+			r.Host = tt.host
+			if tt.origin != "" {
+				r.Header.Set("Origin", tt.origin)
+			}
+			if tt.secFetchSite != "" {
+				r.Header.Set("Sec-Fetch-Site", tt.secFetchSite)
+			}
+			if got := localRequest(r); got != tt.want {
+				t.Errorf("localRequest(Host=%q Origin=%q Sec-Fetch-Site=%q) = %v, want %v", tt.host, tt.origin, tt.secFetchSite, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRecompileHandlerRejectsForeignHost(t *testing.T) {
+	src := &cudaview.RecompileSource{Name: "k.cu", File: "k.cu", Source: "kernel source"}
+	handler := newRecompileHandler([]*cudaview.RecompileSource{src}, func(string, string, []string) *nvrtcVariant {
+		t.Error("compiled a request from a foreign host")
+		return &nvrtcVariant{}
+	})
+	rec := httptest.NewRecorder()
+	handler(rec, httptest.NewRequest("GET", "/api/recompile?a=capture&b=--use_fast_math", nil))
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("status = %d, want %d", rec.Code, http.StatusForbidden)
+	}
+}
+
+func TestRecompileHandlerSerializesCompiles(t *testing.T) {
+	src := &cudaview.RecompileSource{Name: "k.cu", File: "k.cu", Source: "kernel source"}
+	var running, peak atomic.Int32
+	handler := newRecompileHandler([]*cudaview.RecompileSource{src}, func(string, string, []string) *nvrtcVariant {
+		n := running.Add(1)
+		for {
+			p := peak.Load()
+			if n <= p || peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+		running.Add(-1)
+		return &nvrtcVariant{}
+	})
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req := httptest.NewRequest("GET", "/api/recompile?a=--use_fast_math&b=--use_fast_math", nil)
+			req.Host = "127.0.0.1:8088"
+			handler(httptest.NewRecorder(), req)
+		}()
+	}
+	wg.Wait()
+	if got := peak.Load(); got != 1 {
+		t.Errorf("peak concurrent compiles = %d, want 1", got)
 	}
 }

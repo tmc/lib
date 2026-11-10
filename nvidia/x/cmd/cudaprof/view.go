@@ -45,7 +45,7 @@ func runViewCommand(rawArgs []string) error {
 
 	fs := flag.NewFlagSet("view", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	httpAddr := fs.String("http", ":8088", "serve the view on this address")
+	httpAddr := fs.String("http", "127.0.0.1:8088", "serve the view on this address")
 	htmlOut := fs.String("html", "", "write a static page to this file instead of serving")
 	fs.StringVar(htmlOut, "output", "", "alias for -html")
 	noBrowser := fs.Bool("no-browser", false, "do not open a browser")

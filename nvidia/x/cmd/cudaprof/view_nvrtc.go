@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"github.com/tmc/lib/nvidia/internal/cudaview"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudacapture"
@@ -393,7 +396,12 @@ func parseVariantOptions(s string) (options []string, recompile bool) {
 // space-separated NVRTC option list, or "capture" for the capture's own
 // artifacts.
 func newRecompileHandler(sources []*cudaview.RecompileSource, compile variantCompiler) http.HandlerFunc {
+	var mu sync.Mutex
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !localRequest(r) {
+			http.Error(w, "recompile: request must come from this machine", http.StatusForbidden)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		src := findRecompileSource(sources, r.URL.Query().Get("module"))
 		if src == nil || src.Source == "" {
@@ -408,7 +416,9 @@ func newRecompileHandler(sources []*cudaview.RecompileSource, compile variantCom
 			}
 			return compile(src.File, src.Source, options)
 		}
+		mu.Lock()
 		resp := recompileResponse{Module: src.Name, A: side("a"), B: side("b"), Caveat: staticCountCaveat}
+		mu.Unlock()
 		if resp.Note = incomparable(resp.A, resp.B); resp.Note == "" {
 			resp.Deltas = diffVariants(resp.A, resp.B)
 		}
@@ -424,6 +434,41 @@ func newRecompileHandler(sources []*cudaview.RecompileSource, compile variantCom
 			log.Printf("recompile: write response: %v", err)
 		}
 	}
+}
+
+// localRequest reports whether r was addressed to this machine by a loopback
+// name and was not initiated by another site. It is the guard for endpoints
+// that do work on the caller's behalf: a page on another origin can make a
+// browser send requests to a local port, and a hostile DNS name can resolve
+// to 127.0.0.1.
+func localRequest(r *http.Request) bool {
+	if !loopbackHost(r.Host) {
+		return false
+	}
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+		return false
+	}
+	if origin := r.Header.Get("Origin"); origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || !loopbackHost(u.Host) {
+			return false
+		}
+	}
+	return true
+}
+
+// loopbackHost reports whether hostport, a Host header or URL host with an
+// optional port, names localhost or a loopback address.
+func loopbackHost(hostport string) bool {
+	host, _, err := net.SplitHostPort(hostport)
+	if err != nil {
+		host = hostport
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(strings.TrimSuffix(strings.TrimPrefix(host, "["), "]"))
+	return ip != nil && ip.IsLoopback()
 }
 
 // assumedOptions are the options the panel starts from for a module whose real

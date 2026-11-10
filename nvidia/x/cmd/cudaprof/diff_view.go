@@ -63,7 +63,7 @@ func runDiffWeb(opts DiffWebOptions) error {
 
 	// Interactive HTTP Server mode
 	if opts.HTTPAddr == "" {
-		opts.HTTPAddr = ":8088"
+		opts.HTTPAddr = "127.0.0.1:8088"
 	}
 	handler := newDiffServerHandler(data)
 	listener, err := net.Listen("tcp", opts.HTTPAddr)

@@ -25,7 +25,7 @@ To capture a GPU profile from a command:
   cudaprof capture [-o profile.pprof] [--max-records=N] -- command [args...]
 
 To view 5-tier pipeline (Go -> CUDA C++ -> Tile IR -> PTX -> SASS):
-  cudaprof view [-http=:8088] [-html=report.html] [kernel] capture.pprof
+  cudaprof view [-http=127.0.0.1:8088] [-html=report.html] [kernel] capture.pprof
 
 To explain a PTX instruction, directive, register, or modifier:
   cudaprof explain <ptx-statement-or-keyword>
