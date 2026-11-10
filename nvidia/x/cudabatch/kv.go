@@ -21,10 +21,9 @@ type KVBlockManager interface {
 
 // MemoryBudgetTracker tracks admission and allocation limits against KV pool blocks.
 type MemoryBudgetTracker struct {
-	mu           sync.Mutex
-	kvMgr        KVBlockManager
-	reservedReqs map[int64]int // seqID -> allocated block count
-	allocations  map[int64]uint64
+	mu          sync.Mutex
+	kvMgr       KVBlockManager
+	allocations map[int64]uint64
 }
 
 // NewMemoryBudgetTracker wraps a KVBlockManager. Allocation-bound scheduling
@@ -32,9 +31,8 @@ type MemoryBudgetTracker struct {
 // and binding rather than inventing pool ownership.
 func NewMemoryBudgetTracker(kvMgr KVBlockManager) *MemoryBudgetTracker {
 	return &MemoryBudgetTracker{
-		kvMgr:        kvMgr,
-		reservedReqs: make(map[int64]int),
-		allocations:  make(map[int64]uint64),
+		kvMgr:       kvMgr,
+		allocations: make(map[int64]uint64),
 	}
 }
 
@@ -78,10 +76,8 @@ func (t *MemoryBudgetTracker) AllocSequence(seqID int64, shared []int, promptTok
 	if err := t.kvMgr.AllocSequence(seqID, shared, promptTokens); err != nil {
 		return nil, fmt.Errorf("cudabatch: alloc sequence %d: %w", seqID, err)
 	}
-	tbl := t.kvMgr.Table(seqID)
-	t.reservedReqs[seqID] = len(tbl)
 	t.allocations[seqID], _ = pool.AllocationGeneration(seqID)
-	return tbl, nil
+	return t.kvMgr.Table(seqID), nil
 }
 
 // AppendToken reserves room for an additional generated token.
@@ -100,8 +96,6 @@ func (t *MemoryBudgetTracker) AppendToken(seqID int64) error {
 	if err := t.kvMgr.AppendToken(seqID); err != nil {
 		return fmt.Errorf("cudabatch: append token %d: %w", seqID, err)
 	}
-	tbl := t.kvMgr.Table(seqID)
-	t.reservedReqs[seqID] = len(tbl)
 	return nil
 }
 
@@ -122,21 +116,32 @@ func (t *MemoryBudgetTracker) FreeSequence(seqID int64) {
 	}
 
 	t.kvMgr.FreeSequence(seqID)
-	delete(t.reservedReqs, seqID)
 	delete(t.allocations, seqID)
 }
 
-// RetainPrefix marks prefix blocks as retained (e.g. for multi-turn continuations).
-func (t *MemoryBudgetTracker) RetainPrefix(blocks []int) error {
-	if t.kvMgr == nil || len(blocks) == 0 {
-		return nil
-	}
+// RetainPrefix keeps the blocks holding the first tokens tokens of seqID
+// alive past the sequence, for a continuation to share, and returns them.
+// Only whole blocks are retained (see [cudakv.BlockAllocator.Share]): a
+// partly filled block stays the sequence's own, since it may still write
+// the rest of it. Release the blocks with ReleasePrefix.
+func (t *MemoryBudgetTracker) RetainPrefix(seqID int64, tokens int) ([]int, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.kvMgr.Retain(blocks)
+	pool, ok := t.kvMgr.(*cudakv.BlockAllocator)
+	if !ok || pool == nil {
+		return nil, ErrCorruptBlockTable
+	}
+	blocks, err := pool.Share(seqID, tokens)
+	if err != nil {
+		return nil, fmt.Errorf("cudabatch: retain prefix of %d: %w", seqID, err)
+	}
+	if err := pool.Retain(blocks); err != nil {
+		return nil, fmt.Errorf("cudabatch: retain prefix of %d: %w", seqID, err)
+	}
+	return blocks, nil
 }
 
-// ReleasePrefix releases a previously retained prefix.
+// ReleasePrefix releases blocks returned by RetainPrefix.
 func (t *MemoryBudgetTracker) ReleasePrefix(blocks []int) error {
 	if t.kvMgr == nil || len(blocks) == 0 {
 		return nil
