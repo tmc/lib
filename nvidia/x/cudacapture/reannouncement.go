@@ -114,7 +114,7 @@ func entryBytes(e ModuleEntry) (uint64, bool) {
 		n += v
 		return true
 	}
-	for _, s := range []string{e.ID, e.ImageDigest, e.Code.Source, e.Code.PTX, e.Code.CUBIN, e.Code.SASS, e.Code.Unit, e.Code.TileIR, e.Code.CFG, e.Code.BBCFG} {
+	for _, s := range []string{e.ID, e.ImageDigest, e.Code.Source, e.Code.PTX, e.Code.CUBIN, e.Code.SASS, e.Code.Unit, e.Code.TileIR, e.Code.CFG, e.Code.BBCFG, e.Code.Instructions} {
 		if !add(uint64(len(s))) {
 			return 0, false
 		}

@@ -67,6 +67,11 @@ type CodeFiles struct {
 	TileIR string `json:"tileir,omitempty"`
 	CFG    string `json:"cfg,omitempty"`
 	BBCFG  string `json:"bbcfg,omitempty"`
+
+	// Instructions names the module's [InstructionTable]: the disassembly
+	// of the functions the capture sampled, written where the image was
+	// disassembled so that a host without nvdisasm can read it.
+	Instructions string `json:"instructions,omitempty"`
 }
 
 // Empty reports whether f names no files at all.
@@ -77,7 +82,8 @@ type CodeFiles struct {
 // read as having no code.
 func (f CodeFiles) Empty() bool {
 	return f.Source == "" && len(f.Sources) == 0 && f.PTX == "" && f.CUBIN == "" &&
-		f.SASS == "" && f.Unit == "" && f.TileIR == "" && f.CFG == "" && f.BBCFG == ""
+		f.SASS == "" && f.Unit == "" && f.TileIR == "" && f.CFG == "" && f.BBCFG == "" &&
+		f.Instructions == ""
 }
 
 // Module identifies one loaded code image generation. File roles may be empty
@@ -94,6 +100,12 @@ type Module struct {
 	// that label is written by the producer, which knows the number and not
 	// the file it will be stored as.
 	DriverID uint32 `json:"driver_id,omitempty"`
+
+	// ImageSHA256 is the SHA-256 of the image the driver loaded, in
+	// lowercase hex, as the producer computed it at load. It names the
+	// code where DriverID cannot: the driver reuses its numbers across
+	// processes, and the stored image may have been omitted by a budget.
+	ImageSHA256 string `json:"image_sha256,omitempty"`
 }
 
 // MetricDescriptor describes the native meaning and scope of an observation.
@@ -303,7 +315,7 @@ func validateCapture(c *Capture, l Limits) error {
 			return fmt.Errorf("cudacapture: %s file %q not found in files", role, name)
 		}
 	}
-	for role, name := range map[string]string{"cfg": c.Code.CFG, "bbcfg": c.Code.BBCFG, "tileir": c.Code.TileIR, "unit": c.Code.Unit} {
+	for role, name := range map[string]string{"cfg": c.Code.CFG, "bbcfg": c.Code.BBCFG, "tileir": c.Code.TileIR, "unit": c.Code.Unit, "instructions": c.Code.Instructions} {
 		if name != "" {
 			if _, ok := c.Files[name]; !ok {
 				return fmt.Errorf("cudacapture: %s file %q not found in files", role, name)
@@ -315,7 +327,7 @@ func validateCapture(c *Capture, l Limits) error {
 		if module.ID == "" {
 			return errors.New("cudacapture: module is missing identity")
 		}
-		for role, name := range map[string]string{"source": module.Code.Source, "ptx": module.Code.PTX, "cubin": module.Code.CUBIN, "sass": module.Code.SASS, "unit": module.Code.Unit, "tileir": module.Code.TileIR, "cfg": module.Code.CFG, "bbcfg": module.Code.BBCFG} {
+		for role, name := range map[string]string{"source": module.Code.Source, "ptx": module.Code.PTX, "cubin": module.Code.CUBIN, "sass": module.Code.SASS, "unit": module.Code.Unit, "tileir": module.Code.TileIR, "cfg": module.Code.CFG, "bbcfg": module.Code.BBCFG, "instructions": module.Code.Instructions} {
 			if name == "" {
 				continue
 			}

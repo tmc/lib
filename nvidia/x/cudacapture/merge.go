@@ -135,6 +135,8 @@ func MergeRanks(inputs []RankCapture) (*Capture, error) {
 				TileIR: fileName(v.TileIR),
 				CFG:    fileName(v.CFG),
 				BBCFG:  fileName(v.BBCFG),
+
+				Instructions: fileName(v.Instructions),
 			}
 			for _, name := range v.Sources {
 				out.Sources = append(out.Sources, fileName(name))
