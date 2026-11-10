@@ -609,6 +609,7 @@ func TestRegistryDefaultsMatchBaseline(t *testing.T) {
 		{"serve.tune_cache_dir", ""},
 		{"serve.continual_autotune", false},
 		{"serve.continual_autotune_out", ""},
+		{"serve.step_plan", false},
 		{"serve.max_alloc_rows", 512},
 	}
 	if len(tests) != len(specs) {

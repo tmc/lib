@@ -342,6 +342,10 @@ type Compiler struct {
 	// round's candidate lineage spans as JSONL.
 	ContinualAutotune    bool   `json:"continual_autotune"`
 	ContinualAutotuneOut string `json:"continual_autotune_out"`
+	// StepPlan lowers the generated step plan (stepplan.LowerPlan) of the
+	// shapes the scheduler can request and stamps its hash on step spans.
+	// It changes no launch.
+	StepPlan bool `json:"step_plan"`
 }
 
 func (c Compiler) Validate() error {
