@@ -10,11 +10,12 @@
 //
 // With -stress, hostgate runs only the go test checks, each three times:
 // unstressed, with GOMAXPROCS=1, and with -stress-burn busy threads per CPU
-// competing for the host. It then lists the tests whose result differs
-// across the three, which is how a test that assumes an idle host (a fixed
-// deadline, a window that must fit inside a retry schedule) shows itself on
-// demand. Use -pkg and -test-run to aim it at the packages and tests under
-// suspicion; -stress over ./... takes three full test runs.
+// competing for the host, -stress-count times each. It then lists every
+// test that did not have one outcome in all of those runs, which is how a
+// test that assumes an idle host (a fixed deadline, a window that must fit
+// inside a retry schedule) shows itself on demand. Use -pkg and -test-run to
+// aim it at the packages and tests under suspicion; -stress over ./... takes
+// three full test runs per count.
 package main
 
 import (
@@ -407,8 +408,18 @@ func runGoTest(dir, runRegex string, count int, env []string, pkgPatterns ...str
 	}
 	if failed := rep.With(gotest.Fail); len(failed) > 0 {
 		var names []string
+		times := make(map[string]int)
 		for _, t := range failed {
-			names = append(names, t.Package+"."+t.Name)
+			name := t.Package + "." + t.Name
+			if times[name] == 0 {
+				names = append(names, name)
+			}
+			times[name]++
+		}
+		for i, name := range names {
+			if n := times[name]; n > 1 {
+				names[i] = fmt.Sprintf("%s (%d times)", name, n)
+			}
 		}
 		detail += fmt.Sprintf(" [failed: %s]", strings.Join(names, ", "))
 	}

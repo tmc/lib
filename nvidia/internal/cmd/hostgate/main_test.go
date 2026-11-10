@@ -17,14 +17,14 @@ func report(tests ...gotest.Test) *gotest.Report { return &gotest.Report{Tests: 
 func TestStressChanges(t *testing.T) {
 	pass := func(name string) gotest.Test { return gotest.Test{Package: "p", Name: name, Status: gotest.Pass} }
 	fail := func(name string) gotest.Test { return gotest.Test{Package: "p", Name: name, Status: gotest.Fail} }
+	skip := func(name string) gotest.Test { return gotest.Test{Package: "p", Name: name, Status: gotest.Skip} }
 	results := []checkResult{
 		// TestA passes everywhere. TestB fails at GOMAXPROCS=1. TestC does
-		// not run when contended. TestD fails some runs in every arm, so
-		// stress is not what breaks it. TestE fails one of three
-		// contended runs.
-		{Name: "test/nvidia@base", report: report(pass("TestA"), pass("TestB"), pass("TestC"), fail("TestD"), pass("TestD"), pass("TestD"), pass("TestE"), pass("TestE"), pass("TestE"))},
-		{Name: "test/nvidia@gomaxprocs1", report: report(pass("TestA"), fail("TestB"), pass("TestC"), pass("TestD"), fail("TestD"), pass("TestE"), pass("TestE"), pass("TestE"))},
-		{Name: "test/nvidia@contended", report: report(pass("TestA"), pass("TestB"), fail("TestD"), fail("TestD"), pass("TestD"), pass("TestE"), fail("TestE"), pass("TestE"))},
+		// not run when contended. TestD fails some runs in every arm.
+		// TestE fails one of three contended runs. TestF always skips.
+		{Name: "test/nvidia@base", report: report(pass("TestA"), pass("TestB"), pass("TestC"), fail("TestD"), pass("TestD"), pass("TestD"), pass("TestE"), pass("TestE"), pass("TestE"), skip("TestF"))},
+		{Name: "test/nvidia@gomaxprocs1", report: report(pass("TestA"), fail("TestB"), pass("TestC"), pass("TestD"), fail("TestD"), pass("TestE"), pass("TestE"), pass("TestE"), skip("TestF"))},
+		{Name: "test/nvidia@contended", report: report(pass("TestA"), pass("TestB"), fail("TestD"), fail("TestD"), pass("TestD"), pass("TestE"), fail("TestE"), pass("TestE"), skip("TestF"))},
 		{Name: "gofmt", report: nil},
 	}
 	var got []string
@@ -34,6 +34,7 @@ func TestStressChanges(t *testing.T) {
 	want := []string{
 		"p.TestB base=pass gomaxprocs1=fail contended=pass",
 		"p.TestC base=pass gomaxprocs1=pass contended=not run",
+		"p.TestD base=fail 1, pass 2 gomaxprocs1=fail 1, pass 1 contended=fail 2, pass 1",
 		"p.TestE base=pass gomaxprocs1=pass contended=fail 1, pass 2",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -108,11 +109,12 @@ func Example() {
 		t.Fatalf("hostgate -stress succeeded with a failing arm:\n%s", out)
 	}
 	for _, want := range []string{
-		"STRESS: 1 tests change result across arms",
+		"STRESS: 1 tests are unstable across runs and arms",
 		"test/nvidia example.com/nvidia/p.TestNeedsTwoPs: base=pass gomaxprocs1=fail contended=pass",
 		// Examples run once per go test whatever -count says, so each
 		// repetition is its own go test.
 		"PASS (", "tests: 6 passed",
+		"[failed: example.com/nvidia/p.TestNeedsTwoPs (2 times)]",
 		"HOST: ",
 	} {
 		if !strings.Contains(string(out), want) {

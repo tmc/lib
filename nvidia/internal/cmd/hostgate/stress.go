@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -79,28 +78,18 @@ func (t tally) String() string {
 	return strings.Join(parts, ", ")
 }
 
-// kinds returns the outcomes t saw, ignoring how often.
-func (t tally) kinds() string {
-	var k []string
-	for _, s := range []gotest.Status{gotest.Fail, gotest.Skip, gotest.Pass} {
-		if t[s] > 0 {
-			k = append(k, string(s))
-		}
-	}
-	return strings.Join(k, "+")
-}
-
-// A stressChange is a test whose outcomes differ across the arms of one
-// check.
+// A stressChange is a test that did not have one outcome in every run of
+// every arm.
 type stressChange struct {
 	check, test string
 	arms        map[string]tally
 }
 
-// stressChanges compares the arms of each stressed check, test by test. A
-// test changes if the kinds of outcome it had differ between arms; one that
-// fails some of its runs in every arm is flaky regardless of stress and is
-// not listed.
+// stressChanges compares the arms of each stressed check, test by test. It
+// lists a test that failed in some runs and passed in others, in one arm or
+// across arms, and one that did not run in every arm. On a busy host the
+// unstressed arm is itself under load, so a test that fails some runs of
+// every arm is listed too, not excused as noise.
 func stressChanges(results []checkResult) []stressChange {
 	type key struct{ check, test string }
 	tallies := make(map[key]map[string]tally)
@@ -126,13 +115,16 @@ func stressChanges(results []checkResult) []stressChange {
 	}
 	var changes []stressChange
 	for _, k := range keys {
-		var seen []string
+		seen := make(tally)
+		missing := false
 		for _, arm := range arms[k.check] {
-			if kinds := tallies[k][arm].kinds(); !slices.Contains(seen, kinds) {
-				seen = append(seen, kinds)
+			t, ok := tallies[k][arm]
+			missing = missing || !ok
+			for s, n := range t {
+				seen[s] += n
 			}
 		}
-		if len(seen) > 1 {
+		if missing || len(seen) > 1 {
 			changes = append(changes, stressChange{check: k.check, test: k.test, arms: tallies[k]})
 		}
 	}
@@ -141,7 +133,7 @@ func stressChanges(results []checkResult) []stressChange {
 
 func printStress(w io.Writer, results []checkResult) {
 	changes := stressChanges(results)
-	fmt.Fprintf(w, "\nSTRESS: %d tests change result across arms\n", len(changes))
+	fmt.Fprintf(w, "\nSTRESS: %d tests are unstable across runs and arms\n", len(changes))
 	for _, c := range changes {
 		var parts []string
 		for _, arm := range []string{"base", "gomaxprocs1", "contended"} {
