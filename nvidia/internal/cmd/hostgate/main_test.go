@@ -5,7 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -42,16 +42,45 @@ func TestStressChanges(t *testing.T) {
 	}
 }
 
-func TestBurnCPURestores(t *testing.T) {
-	prev := runtime.GOMAXPROCS(0)
-	n := prev + 3
-	stop := burnCPU(n)
-	if got := runtime.GOMAXPROCS(0); got < n+1 {
-		t.Errorf("GOMAXPROCS %d while burning %d threads", got, n)
+func TestSelectArms(t *testing.T) {
+	c := goTestCheck("test/nvidia", ".", "")
+	arms := stressChecks(c, 1, 1, 2)
+	tests := []struct{ only, want string }{
+		{"", "test/nvidia@base test/nvidia@gomaxprocs1 test/nvidia@contended test/nvidia@parallel"},
+		{"parallel", "test/nvidia@parallel"},
+		{"base,parallel", "test/nvidia@base test/nvidia@parallel"},
+		{"bogus", ""},
+	}
+	for _, tt := range tests {
+		var names []string
+		for _, a := range selectArms(arms, tt.only) {
+			names = append(names, a.name)
+		}
+		if got := strings.Join(names, " "); got != tt.want {
+			t.Errorf("selectArms(%q) = %q, want %q", tt.only, got, tt.want)
+		}
+	}
+}
+
+func TestBurnCPU(t *testing.T) {
+	if _, err := exec.LookPath("pgrep"); err != nil {
+		t.Skip("no pgrep")
+	}
+	children := func() int {
+		out, _ := exec.Command("pgrep", "-P", strconv.Itoa(os.Getpid()), "yes").Output()
+		return len(strings.Fields(string(out)))
+	}
+	stop, err := burnCPU(3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := children(); n != 3 {
+		stop()
+		t.Fatalf("%d yes processes while burning 3", n)
 	}
 	stop()
-	if got := runtime.GOMAXPROCS(0); got != prev {
-		t.Errorf("GOMAXPROCS %d after stop, want %d", got, prev)
+	if n := children(); n != 0 {
+		t.Fatalf("%d yes processes left after stop", n)
 	}
 }
 
@@ -102,7 +131,7 @@ func Example() {
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.Command(bin, "-root", root, "-run", "test/nvidia,gofmt", "-pkg", "./p", "-stress", "-stress-burn", "1", "-stress-count", "2")
+	cmd := exec.Command(bin, "-root", root, "-run", "test/nvidia,gofmt", "-pkg", "./p", "-stress", "-stress-burn", "1", "-stress-count", "2", "-stress-parallel", "3")
 	cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOFLAGS=")
 	out, err := cmd.CombinedOutput()
 	if err == nil {
@@ -110,10 +139,12 @@ func Example() {
 	}
 	for _, want := range []string{
 		"STRESS: 1 tests are unstable across runs and arms",
-		"test/nvidia example.com/nvidia/p.TestNeedsTwoPs: base=pass gomaxprocs1=fail contended=pass",
+		"test/nvidia example.com/nvidia/p.TestNeedsTwoPs: base=pass gomaxprocs1=fail contended=pass parallel=pass",
 		// Examples run once per go test whatever -count says, so each
 		// repetition is its own go test.
 		"PASS (", "tests: 6 passed",
+		// Three concurrent instances, each running go test twice.
+		"instances; tests: 18 passed",
 		"[failed: example.com/nvidia/p.TestNeedsTwoPs (2 times)]",
 		"HOST: ",
 	} {

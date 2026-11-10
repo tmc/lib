@@ -8,14 +8,15 @@
 // passes. Each check records the host's load when it started, and the summary
 // says whether the host was busy.
 //
-// With -stress, hostgate runs only the go test checks, each three times:
-// unstressed, with GOMAXPROCS=1, and with -stress-burn busy threads per CPU
-// competing for the host, -stress-count times each. It then lists every
+// With -stress, hostgate runs only the go test checks, each in four arms:
+// unstressed, with GOMAXPROCS=1, with -stress-burn busy processes per CPU
+// competing for the host, and with -stress-parallel instances running at
+// once beside those processes, -stress-count times each. It then lists every
 // test that did not have one outcome in all of those runs, which is how a
 // test that assumes an idle host (a fixed deadline, a window that must fit
 // inside a retry schedule) shows itself on demand. Use -pkg and -test-run to
 // aim it at the packages and tests under suspicion; -stress over ./... takes
-// three full test runs per count.
+// three plus -stress-parallel full test runs per count.
 package main
 
 import (
@@ -29,6 +30,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tmc/lib/nvidia/internal/gotest"
@@ -59,8 +61,10 @@ func main() {
 		testRunFlag = flag.String("test-run", "", "regexp passed to go test -run by test/nvidia and test/examples")
 		jsonFlag    = flag.Bool("json", false, "emit final summary as JSON in addition to the table")
 		stressFlag  = flag.Bool("stress", false, "run only the go test checks, unstressed, with GOMAXPROCS=1 and under CPU contention, and report tests whose result changes")
-		burnFlag    = flag.Int("stress-burn", 2, "busy threads per CPU in the contended arm of -stress")
+		burnFlag    = flag.Int("stress-burn", 2, "busy processes per CPU in the contended and parallel arms of -stress")
 		countFlag   = flag.Int("stress-count", 1, "times each arm of -stress runs go test")
+		parFlag     = flag.Int("stress-parallel", 4, "concurrent go test instances in the parallel arm of -stress")
+		armsFlag    = flag.String("stress-arms", "", "comma-separated -stress arms to run (base, gomaxprocs1, contended, parallel); default all")
 	)
 	flag.Parse()
 
@@ -88,7 +92,7 @@ func main() {
 			if c.test == nil {
 				continue
 			}
-			checks = append(checks, stressChecks(c, *burnFlag, *countFlag)...)
+			checks = append(checks, selectArms(stressChecks(c, *burnFlag, *countFlag, *parFlag), *armsFlag)...)
 			continue
 		}
 		checks = append(checks, c)
@@ -158,14 +162,16 @@ func printHost(w io.Writer, s hoststate.State, err error) {
 type namedCheck struct {
 	name string
 	fn   func() checkResult
-	// test, for go test checks, runs the check's tests count times with
-	// extra environment.
-	test func(count int, env []string) checkResult
+	// test, for go test checks, runs the check's tests count times in
+	// each of parallel concurrent instances, with extra environment.
+	test func(count, parallel int, env []string) checkResult
 }
 
 func goTestCheck(name, dir, run string, pkgs ...string) namedCheck {
-	test := func(count int, env []string) checkResult { return runGoTest(dir, run, count, env, pkgs...) }
-	return namedCheck{name: name, fn: func() checkResult { return test(1, nil) }, test: test}
+	test := func(count, parallel int, env []string) checkResult {
+		return runGoTest(dir, run, count, parallel, env, pkgs...)
+	}
+	return namedCheck{name: name, fn: func() checkResult { return test(1, 1, nil) }, test: test}
 }
 
 func buildChecks(root, pkgOverride, testRun string) []namedCheck {
@@ -338,28 +344,45 @@ func runXInventory(nvidiaDir string) checkResult {
 	}
 }
 
-// runGoTest runs go test count times in dir and reports the runs together.
+// runGoTest runs go test in dir and reports the runs together. It starts
+// parallel instances at once, and each runs go test count times in turn.
 // It reruns the go command rather than passing -count, because go test runs
 // examples once whatever -count says.
-func runGoTest(dir, runRegex string, count int, env []string, pkgPatterns ...string) checkResult {
+func runGoTest(dir, runRegex string, count, parallel int, env []string, pkgPatterns ...string) checkResult {
 	args := []string{"test", "-json", "-count=1"}
 	if runRegex != "" {
 		args = append(args, "-run", runRegex)
 	}
 	args = append(args, pkgPatterns...)
 
-	var stdout, stderr bytes.Buffer
-	var runErr error
-	for range max(count, 1) {
-		cmd := exec.Command("go", args...)
-		cmd.Dir = dir
-		cmd.Env = withEnv(os.Environ(), append([]string{"GOWORK=off"}, env...)...)
-		cmd.Stdout = &stdout
-		cmd.Stderr = &stderr
-		if err := cmd.Run(); err != nil && runErr == nil {
-			runErr = err
-		}
+	parallel = max(parallel, 1)
+	outs := make([]bytes.Buffer, parallel)
+	errs := make([]bytes.Buffer, parallel)
+	runErrs := make([]error, parallel)
+	var wg sync.WaitGroup
+	for i := range parallel {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range max(count, 1) {
+				cmd := exec.Command("go", args...)
+				cmd.Dir = dir
+				cmd.Env = withEnv(os.Environ(), append([]string{"GOWORK=off"}, env...)...)
+				cmd.Stdout = &outs[i]
+				cmd.Stderr = &errs[i]
+				if err := cmd.Run(); err != nil && runErrs[i] == nil {
+					runErrs[i] = err
+				}
+			}
+		}()
 	}
+	wg.Wait()
+	var stdout, stderr bytes.Buffer
+	for i := range parallel {
+		stdout.Write(outs[i].Bytes())
+		stderr.Write(errs[i].Bytes())
+	}
+	runErr := errors.Join(runErrs...)
 
 	rep, err := gotest.Count(&stdout, runErr)
 	if err != nil {
