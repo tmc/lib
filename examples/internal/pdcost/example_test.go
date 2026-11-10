@@ -39,6 +39,17 @@ func ExampleModel_Predict() {
 	// Output: step=1.3 ms extrapolated=false err=<nil>
 }
 
+func ExampleModel_Evaluator() {
+	e, err := exampleModel().Evaluator()
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	pred, err := e.Predict(pdcost.Composition{DecodeRows: 3, ContextTokens: 128})
+	fmt.Printf("step=%.1f ms extrapolated=%v err=%v\n", pred.StepMS, pred.Extrapolated, err)
+	// Output: step=1.4 ms extrapolated=true err=<nil>
+}
+
 func ExampleModel_CheckTarget() {
 	m := exampleModel()
 	fmt.Println(m.CheckTarget("test-gpu", m.Provenance.Shape))

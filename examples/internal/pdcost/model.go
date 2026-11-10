@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"reflect"
@@ -267,23 +268,27 @@ func (m *Model) validate() error {
 }
 
 // Predict evaluates the selected decode-row piece. Negative/non-finite costs
-// are rejected. Extrapolation is explicit in the result.
+// are rejected. Extrapolation is explicit in the result. Predict validates
+// the model on every call; per-step callers should use an Evaluator.
 func (m *Model) Predict(c Composition) (Prediction, error) {
-	var out Prediction
 	if err := m.validate(); err != nil {
-		return out, err
+		return Prediction{}, err
 	}
+	return predict(m.Pieces, c)
+}
+
+func predict(pieces []Piece, c Composition) (Prediction, error) {
 	if !validComposition(c) {
-		return out, fmt.Errorf("pdcost: invalid composition")
+		return Prediction{}, fmt.Errorf("pdcost: invalid composition")
 	}
-	p := m.Pieces[len(m.Pieces)-1]
-	for _, piece := range m.Pieces {
+	p := pieces[len(pieces)-1]
+	for _, piece := range pieces {
 		if c.DecodeRows <= piece.MaxDecodeRows {
 			p = piece
 			break
 		}
 	}
-	out = Prediction{HostMS: p.HostMS, StepMS: p.HostMS, OpMS: make(map[string]float64)}
+	out := Prediction{HostMS: p.HostMS, StepMS: p.HostMS, OpMS: make(map[string]float64, len(p.Ops))}
 	a, b, x := vector(p.Min), vector(p.Max), vector(c)
 	for i := 1; i < 4; i++ {
 		if x[i] < a[i] || x[i] > b[i] {
@@ -303,6 +308,30 @@ func (m *Model) Predict(c Composition) (Prediction, error) {
 		return Prediction{}, fmt.Errorf("pdcost: invalid step prediction")
 	}
 	return out, nil
+}
+
+// An Evaluator predicts step costs from a model validated once, for use on
+// per-step paths. It holds its own copy of the model's pieces, so later
+// changes to the model do not affect it. It is safe for concurrent use.
+type Evaluator struct {
+	pieces []Piece
+}
+
+// Evaluator validates m and returns an Evaluator for it.
+func (m *Model) Evaluator() (*Evaluator, error) {
+	if err := m.validate(); err != nil {
+		return nil, err
+	}
+	pieces := make([]Piece, len(m.Pieces))
+	for i, p := range m.Pieces {
+		pieces[i] = Piece{MaxDecodeRows: p.MaxDecodeRows, Min: p.Min, Max: p.Max, HostMS: p.HostMS, Ops: maps.Clone(p.Ops)}
+	}
+	return &Evaluator{pieces: pieces}, nil
+}
+
+// Predict is like Model.Predict without revalidating the model.
+func (e *Evaluator) Predict(c Composition) (Prediction, error) {
+	return predict(e.pieces, c)
 }
 
 // ReadCapture decodes measured input with required sample fields and rejects
