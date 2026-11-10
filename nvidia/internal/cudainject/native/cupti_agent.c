@@ -341,6 +341,9 @@ static pfn_get_result_string fn_get_result_string;
 static int range_gated;
 static atomic_int collecting;
 static atomic_uint range_opens;
+/* range_kinds_enabled is set once a range's start edge has enabled the
+   activity kinds, which under a range is when PC sampling may begin. */
+static atomic_int range_kinds_enabled;
 _Static_assert(CUPTI_RUNTIME_TRACE_CBID_cudaProfilerStart_v4000 == 171, "unexpected cudaProfilerStart cbid");
 _Static_assert(CUPTI_RUNTIME_TRACE_CBID_cudaProfilerStop_v4000 == 172, "unexpected cudaProfilerStop cbid");
 _Static_assert(CUPTI_DRIVER_TRACE_CBID_cuProfilerStart == 308, "unexpected cuProfilerStart cbid");
@@ -3470,6 +3473,17 @@ static void pcsampling_disable_context(CUcontext ctx) {
    what pcsampling_collect is allowed to sum. */
 static void pcsampling_try_begin(CUcontext ctx, int defer_on_zero) {
 	if (!pcsampling_requested || ctx == NULL) return;
+	/* Under a capture range the activity kinds are off until the range opens.
+	   When sampling began first, on a context the target created before
+	   cuProfilerStart, the start edge's CONCURRENT_KERNEL enable was refused:
+	   lane 87 measured toggle_failures=1 and no kernel records on an L4 with
+	   CUDA 12.9. Outside a range the kinds are enabled at load, before any
+	   context exists, and that order collects both. So under a range sampling
+	   waits for the first launch after a start edge has enabled the kinds.
+	   A later range re-enables the kinds with sampling on; whether CUPTI
+	   accepts that is unmeasured, and a refusal is counted in the edge's
+	   toggle_failures. */
+	if (range_gated == RANGE_GATED && !atomic_load(&range_kinds_enabled)) return;
 	pthread_mutex_lock(&pcsampling_init_mu);
 	if (pcsampling_running || pcsampling_context != NULL) {
 		if (ctx != pcsampling_context) record_cupti_failure("pc sampling covers the first context only", CUPTI_ERROR_NOT_SUPPORTED);
@@ -4361,6 +4375,7 @@ static void CUPTIAPI range_callback(void *userdata, CUpti_CallbackDomain domain,
 				flush_ns += now_ns() - t0;
 			}
 			int failures = set_activity_collection(start);
+			if (start) atomic_store(&range_kinds_enabled, 1);
 			if (!start) {
 				uint64_t t0 = now_ns();
 				(void)cuptiActivityFlushAll(0);

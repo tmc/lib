@@ -3972,6 +3972,50 @@ func TestGraphChildCallbacks(t *testing.T) {
 	}
 }
 
+// TestPCSamplingUnderCaptureRange checks that PC sampling under a capture
+// range does not keep the range from enabling kernel activity. The stub
+// refuses CONCURRENT_KERNEL on a context with PC sampling enabled, as CUPTI
+// did on an L4 in lane 87, and the target creates its context before
+// cuProfilerStart. A producer that starts sampling on that context opens the
+// range with toggle_failures=1 and collects no kernel.
+func TestPCSamplingUnderCaptureRange(t *testing.T) {
+	bin := controlBinary(t, cuda13Build...)
+	env := []string{
+		"CUDAPROF_PCSAMPLING=1",
+		"CUDAPROF_MODULES=1",
+		"CUDAPROF_CAPTURE_RANGE=cudaProfilerApi",
+		"CUDAPROF_TEST_PCSAMPLING_REFUSES_KERNEL=1",
+	}
+	res, status, captures := runBuilt(t, bin, env, "pcsampling-range")
+	c := only(t, captures)
+	if !status.Exited() || status.ExitStatus() != 0 {
+		t.Fatalf("status=%v", status)
+	}
+	if c.capability.CaptureRange != "cudaProfilerApi" {
+		t.Fatalf("capture_range = %q, want cudaProfilerApi", c.capability.CaptureRange)
+	}
+	if len(c.ranges) != 2 || c.ranges[0].Edge != "start" || c.ranges[1].Edge != "stop" {
+		t.Fatalf("ranges = %+v, want one start and one stop edge", c.ranges)
+	}
+	for _, e := range c.ranges {
+		if e.ToggleFailures != 0 {
+			t.Errorf("%s edge toggle_failures = %d, want 0", e.Edge, e.ToggleFailures)
+		}
+	}
+	if res.Offered != 1 {
+		t.Errorf("kernel records accepted inside the range = %d, want 1", res.Offered)
+	}
+	if res.EnableCalls != 1 {
+		t.Errorf("enable_calls = %d, want 1: sampling begins once, inside the range", res.EnableCalls)
+	}
+	if len(c.failures) != 0 {
+		t.Errorf("failures = %v, want none", c.failures)
+	}
+	if len(c.pcSamples) != 2 || c.pcSamples[0].Kind != "pcsample" || c.pcSamples[1].Kind != "pcsampling" {
+		t.Errorf("pcSamples = %+v, want 1 pcsample + 1 pcsampling summary", c.pcSamples)
+	}
+}
+
 func TestPCSamplingDeferredContextAndZeroReasonControls(t *testing.T) {
 	bin := controlBinary(t, cuda13Build...)
 	env := []string{"CUDAPROF_PCSAMPLING=1", "CUDAPROF_MODULES=1"}

@@ -590,6 +590,29 @@ int main(int argc, char **argv) {
 		return 0;
 	}
 
+	/* pcsampling-range creates the context before the range opens, as a
+	   target that initializes CUDA and then calls cuProfilerStart does, and
+	   launches inside the range. It reports how many kernel records the
+	   producer accepted inside the range. */
+	if (strcmp(scenario, "pcsampling-range") == 0) {
+		static const char image[16] = "\x7f" "ELF-test-cubin";
+		CUcontext ctx = (CUcontext)(uintptr_t)0x7000;
+		int fired = 0;
+
+		cudaprof_test_configure_pcsampling(0, 4, 0);
+		fired += cudaprof_test_create_context(ctx);
+		fired += cudaprof_test_load_module(22, image, sizeof image);
+		fired += cudaprof_test_activate_context(ctx, CUPTI_DRIVER_TRACE_CBID_cuCtxSetCurrent);
+		fired += cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStart, 1 /* API_EXIT */);
+		fired += cudaprof_test_launch_context(ctx, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel);
+		int offered = cudaprof_test_offer_kernel(2);
+		fired += cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStop, 0 /* API_ENTER */);
+		printf("{\"scenario\":\"pcsampling-range\",\"offered\":%d,\"fired\":%d,\"enable_calls\":%u,\"configured_reasons\":%zu}\n",
+			offered, fired, cudaprof_test_pcsampling_enable_calls(), cudaprof_test_pcsampling_configured_reasons());
+		fflush(stdout);
+		return 0;
+	}
+
 	/* host-sample idles while the producer's own host-state sampler runs.
 	   The sampler reads whatever CUDAPROF_HOST_SAMPLE_ROOT names, so this
 	   scenario deliberately does no CUPTI work: the thread set under test is

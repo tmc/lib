@@ -90,7 +90,15 @@ static int kind_enabled(CUpti_ActivityKind kind) {
 	return atomic_load(&enabled_kinds[(unsigned)kind]);
 }
 
+/* Defined with the PC sampling stub below. */
+static int pcsampling_stub_state_allocated;
+
 CUptiResult cuptiActivityEnable(CUpti_ActivityKind kind) {
+	/* CUDAPROF_TEST_PCSAMPLING_REFUSES_KERNEL models what lane 87 measured on
+	   an L4: enabling CONCURRENT_KERNEL on a context whose PC sampling is
+	   already enabled is refused. */
+	if (kind == CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL && pcsampling_stub_state_allocated &&
+	    getenv("CUDAPROF_TEST_PCSAMPLING_REFUSES_KERNEL") != NULL) return CUPTI_ERROR_NOT_SUPPORTED;
     if (kind==CUPTI_ACTIVITY_KIND_UNIFIED_MEMORY_COUNTER) {
         const char *value=getenv("CUDAPROF_TEST_UM_ENABLE_RESULT");
         if(value!=NULL && strtol(value,NULL,10)!=0)return (CUptiResult)strtol(value,NULL,10);
