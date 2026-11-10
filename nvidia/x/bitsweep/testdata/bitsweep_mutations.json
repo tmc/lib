@@ -1,0 +1,19 @@
+[
+  {"name": "sweep_no_poison", "file": "bitsweep.go", "old": "\t\t\tout[j] = want[j] ^ perturb\n", "new": "", "want": "FAIL: TestSweepUnwrittenResults"},
+  {"name": "control_no_poison", "file": "bitsweep.go", "old": "\t\tout[i] = want[i] ^ perturb\n", "new": "", "want": "FAIL: TestSweepUnwrittenResults"},
+  {"name": "unknown_format_is_16_bits", "file": "bitsweep.go", "old": "\tcase Float16, BFloat16:\n\t\treturn 16\n\t}\n\treturn 0", "new": "\t}\n\treturn 16", "want": "FAIL: TestSweepUnknownFormat"},
+  {"name": "inf_nan_swapped", "file": "bitsweep.go", "old": "case e == exp && m != 0:", "new": "case e == exp && m == 0:", "want": "FAIL: TestClassify"},
+  {"name": "sign_ignored", "file": "bitsweep.go", "old": "\tif x&sign != 0 {\n\t\tc++\n\t}", "new": "\t_ = sign", "want": "FAIL: TestClassify"},
+  {"name": "size_rounds_down", "file": "bitsweep.go", "old": "<<s.In.Bits() + stride - 1) / stride", "new": "<<s.In.Bits()) / stride", "want": "FAIL: TestSpecSize"},
+  {"name": "stride_ignored", "file": "bitsweep.go", "old": "in[j] = uint32((i + uint64(j)) * stride)", "new": "in[j] = uint32(i + uint64(j) + 0*stride)", "want": "FAIL: TestSweepStride"},
+  {"name": "last_batch_full", "file": "bitsweep.go", "old": "n := int(min(uint64(batch), size-i))", "new": "n := batch", "want": "FAIL: TestSweepCountsWholeDomain"},
+  {"name": "mismatch_not_counted", "file": "bitsweep.go", "old": "\t\t\t\tt.Mismatched[c]++\n", "new": "", "want": "FAIL: TestSweepFindsMismatches"},
+  {"name": "examples_uncapped", "file": "bitsweep.go", "old": "len(t.Examples[c]) < MaxExamples", "new": "len(t.Examples[c]) <= MaxExamples", "want": "FAIL: TestSweepFindsMismatches"},
+  {"name": "bitwise_accepts_all", "file": "bitsweep.go", "old": "func Bitwise(got, want uint32) bool { return got == want }", "new": "func Bitwise(got, want uint32) bool { return true }", "want": "FAIL: TestSweepFindsMismatches"},
+  {"name": "ulp_exclusive", "file": "bitsweep.go", "old": "return d <= int64(n)", "new": "return d < int64(n)", "want": "FAIL: TestULP"},
+  {"name": "ulp_nan_matches_anything", "file": "bitsweep.go", "old": "return gn && wn", "new": "return true", "want": "FAIL: TestULP"},
+  {"name": "ulp_sign_ignored", "file": "bitsweep.go", "old": "\t\treturn -mag\n", "new": "\t\treturn mag\n", "want": "FAIL: TestULP"},
+  {"name": "control_skips_reference", "file": "bitsweep.go", "old": "\t\tif !equal(out[i], w) {\n\t\t\treturn fmt.Errorf(\"bitsweep: control input %#x: got", "new": "\t\tif false {\n\t\t\treturn fmt.Errorf(\"bitsweep: control input %#x: got", "want": "FAIL: TestControl"},
+  {"name": "control_skips_perturbed", "file": "bitsweep.go", "old": "if equal(out[i], w^perturb) {", "new": "if false {", "want": "FAIL: TestControl"},
+  {"name": "control_accepts_empty", "file": "bitsweep.go", "old": "\tif len(at) == 0 {\n\t\treturn errors.New(\"bitsweep: control needs inputs\")\n\t}\n", "new": "", "want": "FAIL: TestControl"}
+]

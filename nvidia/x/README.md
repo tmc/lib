@@ -11,6 +11,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 
 | Package | Package documentation |
 | --- | --- |
+| [bitsweep](bitsweep/) | Package bitsweep checks an elementwise function, usually a device kernel, against a host reference over every bit pattern of its input format, or a regular stride through them. |
 | [changeadmission](changeadmission/) | Package changeadmission runs a candidate change through a fixed sequence of gates and writes a receipt that a reviewer can recheck instead of reread. |
 | [clocktest](clocktest/) | Package clocktest provides a synthetic host and device clock for testing code that maps GPU timestamps onto host time. |
 | [cublasltx](cublasltx/) | Package cublasltx provides an owning cuBLASLt matrix multiplication engine. |
