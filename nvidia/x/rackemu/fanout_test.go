@@ -93,6 +93,8 @@ func TestStats(t *testing.T) {
 		{"rank 1", r.Summary([]int{1}, nil), Stats{N: 100, Missed: 1, Min: us(2), P50: us(2), P99: us(2), Max: us(950)}},
 		{"total", r.Total(nil), Stats{N: 100, Missed: 1, Min: us(2), P50: us(50), P99: us(99), Max: us(950)}},
 		{"none", r.Total(func(int) bool { return false }), Stats{}},
+		{"tray 0", r.PerTray(nil)[0], r.Summary([]int{0}, nil)},
+		{"tray 1", r.PerTray(nil)[1], r.Summary([]int{1}, nil)},
 	}
 	for _, tt := range tests {
 		if tt.got != tt.want {

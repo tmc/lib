@@ -231,6 +231,16 @@ func (r *Result) Summary(ranks []int, keep func(step int) bool) Stats {
 	return summarize(lat, missed)
 }
 
+// PerTray summarizes each tray's latencies over the steps keep accepts,
+// indexed by tray. It is the per-tray cost a placement search compares.
+func (r *Result) PerTray(keep func(step int) bool) []Stats {
+	st := make([]Stats, r.Trays())
+	for t := range st {
+		st[t] = r.Summary(r.TrayRanks(t), keep)
+	}
+	return st
+}
+
 // Total summarizes, over the steps keep accepts, the time from the
 // planner's write to the last rank's read. A step that any rank failed to
 // read counts as missed.
