@@ -1161,20 +1161,34 @@ func dumpTokens(w io.Writer, ids []int, tok *tokenizer) error {
 	return nil
 }
 
-// warmPrefill evaluates prompt once and resets s, so the measured prefill
-// that follows starts with the batch resources allocated and the kernels
-// loaded. matched-c-range-runner.c does the same before its prefill range,
-// and a range around the first prefill instead also holds that setup. The
-// warm digest is reported but a mismatch does not stop the run, so a run
-// can say whether the first evaluation, the second, or both went wrong.
-func warmPrefill(s *session, prompt []int, vocab int, want string, log io.Writer) error {
+// warmPrefill evaluates prompt once and resets s before measured prefill.
+// Sync errors and structural faults (nonpositive vocabulary, wrong logit count,
+// or non-finite logits) stop the run. Reset always follows a successful Sync,
+// and a Reset error also stops the run, joined with any structural error.
+// A digest mismatch is logged and permits measured prefill: the diagnostic
+// intentionally distinguishes faults in the first evaluation from the second.
+func warmPrefill(s *session, prompt []int, vocab int, want string, log io.Writer) (err error) {
 	if err := s.Sync(prompt); err != nil {
+		return fmt.Errorf("warm prefill: %w", err)
+	}
+	defer func() {
+		if resetErr := s.Reset(); resetErr != nil {
+			err = errors.Join(err, fmt.Errorf("reset warm prefill: %w", resetErr))
+		}
+	}()
+	if vocab <= 0 {
+		return fmt.Errorf("warm prefill: invalid vocabulary size %d", vocab)
+	}
+	if len(s.logits) != vocab {
+		return fmt.Errorf("warm prefill: warmup logits: got %d values, want %d", len(s.logits), vocab)
+	}
+	if err := checkFiniteLogits("warmup", s.logits); err != nil {
 		return fmt.Errorf("warm prefill: %w", err)
 	}
 	if err := checkLogits("warmup", s.logits, vocab, want, log); err != nil {
 		fmt.Fprintf(log, "ds4-min: warmup: %v\n", err)
 	}
-	return s.Reset()
+	return nil
 }
 
 // beginProfilerRange and endProfilerRange bracket one phase with the
