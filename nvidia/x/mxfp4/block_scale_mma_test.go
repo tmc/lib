@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudadevicetable"
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 )
@@ -432,4 +433,29 @@ func f32Bytes(v []float32) []byte {
 		binary.LittleEndian.PutUint32(b[4*i:], math.Float32bits(f))
 	}
 	return b
+}
+
+// TestHardwareBlockScaleMMAMatchesDeviceTable checks the target gate shared by
+// EmitBlockScaleMMA and EmitNVFP4GEMV against what ptxas accepted for the
+// mmasyncmxf4 fixture in cudadevicetable, for every target it probed. sm_121
+// and sm_121a differ there: only the arch-specific target has the instruction.
+func TestHardwareBlockScaleMMAMatchesDeviceTable(t *testing.T) {
+	var supported int
+	for _, target := range cudadevicetable.Targets() {
+		rec, _ := cudadevicetable.LookupTarget(target)
+		want, err := rec.Supports("mmasyncmxf4")
+		if err != nil {
+			t.Errorf("%s: %v", target, err)
+			continue
+		}
+		if got := supportsHardwareBlockScaleMMA(target); got != want {
+			t.Errorf("supportsHardwareBlockScaleMMA(%q) = %v, but ptxas %s the mmasyncmxf4 probe", target, got, map[bool]string{true: "accepted", false: "rejected"}[want])
+		}
+		if want {
+			supported++
+		}
+	}
+	if supported < 2 {
+		t.Fatalf("device table has %d targets with mmasyncmxf4, want sm_120a and sm_121a at least", supported)
+	}
 }

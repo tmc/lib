@@ -14,17 +14,13 @@ import (
 // elements of K (four per operand row or column in each K=64 step).
 const NVFP4MMAInstr = "mma.sync.aligned.m16n8k64.row.col.kind::mxf4nvf4.block_scale.scale_vec::4X.f32.e2m1.e2m1.f32.ue4m3"
 
-// supportsNVFP4MMASync reports whether arch accepts mma.sync with
-// .kind::mxf4nvf4.block_scale. The PTX ISA requires sm_120a, or sm_120f or
-// later in the same family; sm_100-family parts reach block scaling only
-// through tcgen05.mma.
-func supportsNVFP4MMASync(arch string) bool {
-	switch arch {
-	case "sm_120a", "sm_120f", "sm_121a", "sm_121f":
-		return true
-	}
-	return false
-}
+// NVFP4MMAAsm is the CUDA inline-asm template for [NVFP4MMAInstr], for use
+// in a C string literal. D is %0..%3 ("+f"), A is %4..%7, B is %8 and %9,
+// and the SF_A and SF_B words are %10 and %11 ("r"). The byte-id and
+// thread-id scale selectors are 0: scale_vec::4X reads all four bytes of
+// each word, SF_A comes from lanes 4g (row g) and 4g+1 (row g+8), and SF_B
+// from lane 4g (column g).
+const NVFP4MMAAsm = NVFP4MMAInstr + " {%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%0, %1, %2, %3}, %10, {0, 0}, %11, {0, 0};"
 
 // NVFP4GEMVConfig configures [EmitNVFP4GEMV].
 type NVFP4GEMVConfig struct {
@@ -73,7 +69,7 @@ func EmitNVFP4GEMV(name string, cfg NVFP4GEMVConfig) (string, error) {
 		return "", fmt.Errorf("mxfp4: K (%d) must be a positive multiple of 64", cfg.K)
 	}
 	arch := strings.TrimSpace(cfg.TargetArch)
-	if !supportsNVFP4MMASync(arch) {
+	if !supportsHardwareBlockScaleMMA(arch) {
 		return "", fmt.Errorf("mxfp4: target %q does not support mma.sync kind::mxf4nvf4.block_scale: %w",
 			cfg.TargetArch, cudaerrors.ErrUnsupported)
 	}
@@ -88,10 +84,8 @@ typedef unsigned int uint32_t;
 #endif
 
 `)
-	// Scale selectors: byte-id 0 (all four bytes, required for 4X);
-	// thread-id-a 0, so lanes with %laneid%4 in {0,1} supply SF_A
-	// (lane 4g for row g, lane 4g+1 for row g+8); thread-id-b 0, so lane 4g
-	// supplies SF_B for column g. Every lane loads its scales anyway.
+	// Every lane loads its scales, although only the lanes NVFP4MMAAsm's
+	// selectors name are read.
 	fmt.Fprintf(&b, `__device__ __forceinline__ void %[1]s_mma(
     float& d0, float& d1, float& d2, float& d3,
     uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3,
@@ -103,15 +97,13 @@ typedef unsigned int uint32_t;
     eg_emu_mma_nvfp4_16864(d, a, b, sfa, sfb);
     d0 = d[0], d1 = d[1], d2 = d[2], d3 = d[3];
 #else
-    asm volatile(
-        "%[2]s "
-        "{%%0, %%1, %%2, %%3}, {%%4, %%5, %%6, %%7}, {%%8, %%9}, {%%0, %%1, %%2, %%3}, %%10, {0, 0}, %%11, {0, 0};\n"
+    asm volatile("%[2]s\n"
         : "+f"(d0), "+f"(d1), "+f"(d2), "+f"(d3)
         : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1), "r"(sfa), "r"(sfb));
 #endif
 }
 
-`, name, NVFP4MMAInstr)
+`, name, NVFP4MMAAsm)
 
 	// Fragment layout (PTX ISA, mma.m16n8k64 .e2m1), g = lane>>2, t = lane&3:
 	//   a0: row g,   k = t*8..t*8+7      a1: row g+8, same k

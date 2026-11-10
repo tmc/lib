@@ -54,8 +54,7 @@ func TestEmitNVFP4GEMVText(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			const want = `"mma.sync.aligned.m16n8k64.row.col.kind::mxf4nvf4.block_scale.scale_vec::4X.f32.e2m1.e2m1.f32.ue4m3 "
-        "{%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%0, %1, %2, %3}, %10, {0, 0}, %11, {0, 0};\n"`
+			const want = `asm volatile("mma.sync.aligned.m16n8k64.row.col.kind::mxf4nvf4.block_scale.scale_vec::4X.f32.e2m1.e2m1.f32.ue4m3 {%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%0, %1, %2, %3}, %10, {0, 0}, %11, {0, 0};\n"`
 			if !strings.Contains(src, want) {
 				t.Errorf("source lacks the 4X ue4m3 mma with byte-id 0 selectors:\n%s", src)
 			}

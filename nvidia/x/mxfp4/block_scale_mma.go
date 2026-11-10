@@ -103,9 +103,10 @@ type BlockScaleMMAConfig struct {
 }
 
 // supportsHardwareBlockScaleMMA reports whether arch accepts mma.sync with
-// .kind::mxf4.block_scale. The PTX ISA requires sm_120a, or sm_120f or later
-// in the same family; sm_100-family parts reach block scaling only through
-// tcgen05.mma.
+// .kind::mxf4.block_scale or .kind::mxf4nvf4.block_scale. The PTX ISA
+// requires sm_120a, or sm_120f or later in the same family; sm_100-family
+// parts reach block scaling only through tcgen05.mma. Every target here that
+// cudadevicetable probed must agree with its mmasyncmxf4 entry.
 func supportsHardwareBlockScaleMMA(arch string) bool {
 	switch strings.TrimSpace(arch) {
 	case "sm_120a", "sm_120f", "sm_121a", "sm_121f":
