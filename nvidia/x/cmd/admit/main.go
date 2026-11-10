@@ -30,12 +30,10 @@ package main
 
 import (
 	"archive/tar"
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -50,6 +48,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/gotest"
 	"github.com/tmc/lib/nvidia/x/changeadmission"
 )
 
@@ -447,48 +446,18 @@ func addedTests(patch []byte) []string {
 	return names
 }
 
-// countTestJSON counts the test events in go test -json output and returns
-// the names of the tests that passed. A package that fails without a failing
-// test, such as one that does not build, counts as one failed check; so does
-// output that is not test2json, and a go test that exits with runErr without
-// reporting any failure.
+// countTestJSON counts the tests in go test -json output, as gotest.Count
+// does, and returns the names of the tests that passed.
 func countTestJSON(out []byte, runErr error) (changeadmission.Counts, []string) {
-	var c changeadmission.Counts
+	rep, err := gotest.Count(bytes.NewReader(out), runErr)
+	if err != nil {
+		return changeadmission.Counts{Total: 1, Failed: 1}, nil
+	}
 	var passed []string
-	testFailed := make(map[string]bool)
-	sc := bufio.NewScanner(bytes.NewReader(out))
-	sc.Buffer(nil, 16<<20)
-	for sc.Scan() {
-		var ev struct{ Action, Package, Test string }
-		if err := json.Unmarshal(sc.Bytes(), &ev); err != nil {
-			c.Total++
-			c.Failed++
-			break
-		}
-		if ev.Test == "" {
-			if ev.Action == "fail" && !testFailed[ev.Package] {
-				c.Total++
-				c.Failed++
-			}
-			continue
-		}
-		switch ev.Action {
-		case "pass":
-			c.Total++
-			c.Passed++
-			passed = append(passed, ev.Test)
-		case "fail":
-			c.Total++
-			c.Failed++
-			testFailed[ev.Package] = true
-		case "skip":
-			c.Total++
-			c.Skipped++
-		}
+	for _, t := range rep.With(gotest.Pass) {
+		passed = append(passed, t.Name)
 	}
-	if runErr != nil && c.Failed == 0 {
-		c.Total++
-		c.Failed++
-	}
+	c := changeadmission.Counts{Passed: rep.Passed, Failed: rep.Failed, Skipped: rep.Skipped}
+	c.Total = c.Passed + c.Failed + c.Skipped
 	return c, passed
 }
