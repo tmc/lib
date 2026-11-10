@@ -65,6 +65,10 @@ type fixtureInput struct {
 	Outputs  []cudahotswap.FixtureOutput `json:"outputs"`
 	Policy   *cudahotswap.ReplayPolicy   `json:"policy,omitempty"`
 }
+type handleInput struct {
+	Handle string `json:"handle"`
+	Label  string `json:"label"`
+}
 type waitInput struct {
 	Name           string `json:"name"`
 	Since          uint64 `json:"since"`
@@ -112,6 +116,9 @@ func newServer(p proxy) *mcp.Server {
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "record_fixture", Description: "Record a launch using named server buffers and stream; returns a retained fixture handle."}, func(ctx context.Context, _ *mcp.CallToolRequest, q fixtureInput) (*mcp.CallToolResult, any, error) {
 		return call(ctx, p, "record_fixture", httpapi.Request{Name: q.Name, Label: q.Label, Stream: q.Stream, Geometry: q.Geometry, Args: q.Args, Buffers: q.Buffers, Outputs: q.Outputs, Policy: q.Policy})
+	})
+	mcp.AddTool(s, &mcp.Tool{Name: "close_fixture", Description: "Close a retained fixture handle and free its slot in the server's 128 lifetime handles. A failed close keeps the handle for retry."}, func(ctx context.Context, _ *mcp.CallToolRequest, q handleInput) (*mcp.CallToolResult, any, error) {
+		return call(ctx, p, "close_fixture", httpapi.Request{Handle: q.Handle, Label: q.Label})
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "select_version", Description: "Select an already retained kernel version."}, func(ctx context.Context, _ *mcp.CallToolRequest, q selectInput) (*mcp.CallToolResult, any, error) {
 		return call(ctx, p, "select", httpapi.Request{Name: q.Name, Label: q.Label, Version: q.Version})

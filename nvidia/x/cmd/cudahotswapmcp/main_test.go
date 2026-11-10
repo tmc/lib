@@ -47,7 +47,7 @@ func TestToolsThroughHTTP(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(tools.Tools) != 9 {
+			if len(tools.Tools) != 10 {
 				t.Fatalf("tools %d", len(tools.Tools))
 			}
 			geometry := map[string]any{"Grid": map[string]any{"X": 1, "Y": 1, "Z": 1}, "Block": map[string]any{"X": 32, "Y": 1, "Z": 1}, "SharedMem": 0}
@@ -62,6 +62,7 @@ func TestToolsThroughHTTP(t *testing.T) {
 				{"set_check", "set_check", map[string]any{"name": "kernel", "label": "agent", "checker": "cpu_reference"}},
 				{"set_launch", "set_geometry", map[string]any{"name": "kernel", "label": "agent", "geometry": geometry}},
 				{"record_fixture", "record_fixture", map[string]any{"name": "kernel", "label": "agent", "stream": "main", "geometry": geometry, "args": []any{}, "buffers": []any{}, "outputs": []any{}}},
+				{"close_fixture", "close_fixture", map[string]any{"handle": "1", "label": "agent"}},
 				{"select_version", "select", map[string]any{"name": "kernel", "label": "agent", "version": 1}},
 				{"wait_for_report", "events", map[string]any{"name": "kernel", "since": 2, "timeout_seconds": 1}},
 			} {

@@ -91,6 +91,7 @@ report sets MCP `isError` and preserves the classified reason.
 | set_check | name, label, optional checker/fixture/policy/keep_on_failure | set_check |
 | set_launch | name, label, geometry | set_geometry |
 | record_fixture | name, label, stream, geometry, args, buffers, outputs, optional policy | record_fixture |
+| close_fixture | handle, label | close_fixture |
 | select_version | name, label, version | select |
 | wait_for_report | name, since, timeout_seconds (1..120) | events |
 
