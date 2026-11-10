@@ -293,10 +293,19 @@ func TestServeIKETGEMMTimestampAttributionControls(t *testing.T) {
 
 	var gotGEMMDurNs []int64
 	var stepSpan *cudaotlp.Span
+	customKernels := 0
 	for i := range spans {
 		sp := &spans[i]
 		if sp.Attrs["span_kind"] == cudaotlp.SpanKindStep {
 			stepSpan = sp
+		}
+		if sp.Attrs["kernel.category"] == "custom_cuda" {
+			customKernels++
+			// One traced warp in one CTA on SM 0: one wave.
+			if sp.Attrs["iket.wave_count"] != 1 || sp.Attrs["iket.active_sms"] != 1 || sp.Attrs["iket.total_ctas"] != 1 {
+				t.Errorf("kernel span %s wave attrs = %v, %v, %v; want 1 wave, 1 SM, 1 CTA",
+					sp.Name, sp.Attrs["iket.wave_count"], sp.Attrs["iket.active_sms"], sp.Attrs["iket.total_ctas"])
+			}
 		}
 		if sp.Attrs["kernel.category"] == "cublaslt_gemm" {
 			if src := sp.Attrs["gemm.timing_source"]; src != "globaltimer_node" {
@@ -305,6 +314,9 @@ func TestServeIKETGEMMTimestampAttributionControls(t *testing.T) {
 			dur, _ := sp.Attrs["gemm.duration_ns"].(int64)
 			gotGEMMDurNs = append(gotGEMMDurNs, dur)
 		}
+	}
+	if customKernels == 0 {
+		t.Fatal("no custom_cuda kernel spans")
 	}
 	if len(gotGEMMDurNs) != len(wantGEMMDurNs) {
 		t.Fatalf("gemm span count = %d, want %d", len(gotGEMMDurNs), len(wantGEMMDurNs))

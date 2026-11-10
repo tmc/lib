@@ -2743,6 +2743,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 					"end_tick":              int64(op.maxEndTick),
 				}
 				maps.Copy(kernelAttrs, cudaotlp.IKETDAGAttrs(iketSpans))
+				maps.Copy(kernelAttrs, cudaotlp.IKETWaveAttrs(iketSpans))
 				for _, sum := range summaries {
 					kernelAttrs["iket."+sum.StageName+".min_ns"] = int64(sum.MinDurNs)
 					kernelAttrs["iket."+sum.StageName+".p50_ns"] = int64(sum.P50DurNs)
