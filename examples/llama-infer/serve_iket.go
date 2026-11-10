@@ -2934,6 +2934,8 @@ func (s *serveStep) stepHierarchyToOTLP(
 	stepAttrs["iket.gemm_timing_source"] = cov.TimingSource
 	stepAttrs["iket.graph_attribution_completeness"] = cov.Completeness
 
+	s.stepPlan.stamp(stepAttrs, sh)
+
 	stepSpan := cudaotlp.Span{
 		TraceID:  traceID,
 		SpanID:   stepSpanID,
@@ -3887,6 +3889,7 @@ func (s *serveStep) exportFailedStep(_ context.Context, sh serveShape, batchRows
 		"decode_rows": s.traceDecodeRows, "prefill_rows": s.tracePromptRows,
 		"error": true, "SampleRate": 1, "trace.selection_reason": "error",
 	}
+	s.stepPlan.stamp(attrs, sh)
 	if snap := s.runtimeSnapshot; snap != nil {
 		attrs["settings.generation"] = snap.Generation
 		attrs["settings.activation_generation"] = snap.ActivationGeneration

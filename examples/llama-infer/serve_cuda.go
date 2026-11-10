@@ -184,6 +184,9 @@ type serveStep struct {
 	qkvP, oP, guP, downP, headP map[int]*servePlan
 	iket                        *serveIKET
 	mega                        *serveMegakernel
+	// stepPlan is the generated step plan, set by serve.step_plan; its
+	// hash and each step's bucket are stamped on step spans.
+	stepPlan *serveStepPlan
 	// reqTrace traces the steps of traced requests; nil unless enabled.
 	reqTrace *serveRequestTrace
 
@@ -692,6 +695,14 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 	if snapshot.Compiler.Megakernel && !s.fp8 && snapshot.Model.TensorParallel <= 1 && s.tp == nil {
 		if s.mega, err = newServeMegakernel(s); err != nil {
 			return nil, fmt.Errorf("serve step: megakernel: %w", err)
+		}
+	}
+	if snapshot.Compiler.StepPlan {
+		if snapshot.Model.TensorParallel > 1 {
+			return nil, errors.New("serve step: serve.step_plan needs serve.tensor_parallel 1")
+		}
+		if s.stepPlan, err = newServeStepPlanFromSnapshot(cfg, s.fp8, s.tiled, slots, snapshot); err != nil {
+			return nil, fmt.Errorf("serve step: %w", err)
 		}
 	}
 	if s.fp8 && !s.eager {

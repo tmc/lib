@@ -68,6 +68,7 @@ type serveStep struct {
 	lastHostStartNs                              uint64
 	lastHostLaunchEndNs                          uint64
 	lastHostEndNs                                uint64
+	stepPlan                                     *serveStepPlan
 }
 
 func (s *serveStep) attentionSplits(m int) int {
