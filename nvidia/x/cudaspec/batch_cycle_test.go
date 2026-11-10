@@ -8,6 +8,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudamtp"
 	"math"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -245,5 +246,39 @@ func TestBatchCycleCancellationAfterCompletedForward(t *testing.T) {
 	result, err := ExecuteBatchCycle(ctx, a, r, v)
 	if !errors.Is(err, context.Canceled) || !waited || result == nil || a.NumFreeBlocks() != 7 {
 		t.Fatalf("cancel/drain result=%v err=%v waited=%v free=%d", result, err, waited, a.NumFreeBlocks())
+	}
+}
+
+// TestBranchKVPrefixIsReadOnly checks that a branch shares its prefix's
+// blocks read-only and leaves the allocator consistent.
+func TestBranchKVPrefixIsReadOnly(t *testing.T) {
+	a, r := batchFixture(t)
+	prefix := a.Table(r.PrefixSequence)
+	kv, err := NewBranchKV(a, r.PrefixSequence, r.Sequence, 2, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := kv.Table()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(table[:len(prefix)], prefix) {
+		t.Errorf("branch table %v does not start with the prefix %v", table, prefix)
+	}
+	for _, b := range prefix {
+		if a.Writable(r.PrefixSequence, b) || a.Writable(r.Sequence, b) {
+			t.Errorf("shared prefix block %d is writable", b)
+		}
+	}
+	for _, b := range table[len(prefix):] {
+		if !a.Writable(r.Sequence, b) {
+			t.Errorf("branch's own block %d is not writable", b)
+		}
+	}
+	if err := a.Check(); err != nil {
+		t.Error(err)
+	}
+	if _, err := NewBranchKV(a, 99, 13, 2, 2); err == nil {
+		t.Errorf("branch of a missing prefix: no error")
 	}
 }

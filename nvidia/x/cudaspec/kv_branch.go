@@ -31,20 +31,9 @@ func NewBranchKV(a *cudakv.BlockAllocator, prefixSequence, sequence int64, prefi
 	if !ok || n != prefixTokens || prefixTokens%a.BlockSize() != 0 {
 		return nil, errors.New("cudaspec: missing, changed, or partial-block KV prefix")
 	}
-	shared := a.Table(prefixSequence)
-	if len(shared) != prefixTokens/a.BlockSize() {
-		return nil, errors.New("cudaspec: invalid prefix block table")
-	}
-	seen := make(map[int]bool, len(shared))
-	for _, block := range shared {
-		if seen[block] {
-			return nil, errors.New("cudaspec: duplicate prefix block")
-		}
-		seen[block] = true
-		holders, err := a.Holders(block)
-		if err != nil || holders < 1 {
-			return nil, errors.New("cudaspec: unheld prefix block")
-		}
+	shared, err := a.Share(prefixSequence, prefixTokens)
+	if err != nil {
+		return nil, err
 	}
 	if err := a.AllocSequence(sequence, shared, prefixTokens+draftTokens); err != nil {
 		return nil, err
