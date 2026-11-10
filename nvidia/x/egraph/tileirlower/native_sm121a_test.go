@@ -373,13 +373,26 @@ func TestTileIRASNativeSM121ABenchmark(t *testing.T) {
 // against a float64 product, within the FP32 summation bound. It then
 // times the loop against the unrolled form, ABBA. There is no NVRTC FP32
 // GEMM to time them against.
+// TILEIRLOWER_MATMUL_SWEEP=1 adds shapes that vary the K trip count and
+// the tile-block count separately.
 func TestTileIRASNativeSM121AMatmul(t *testing.T) {
 	g := requireSM121A(t)
-	for _, m := range []Matmul{
+	shapes := []Matmul{
 		{Name: "mm_decode_2048", M: 1, N: 2048, K: 2048},
 		{Name: "mm_prefill_2048", M: 64, N: 2048, K: 2048},
 		{Name: "mm_ragged", M: 5, N: 70, K: 40},
-	} {
+	}
+	if os.Getenv("TILEIRLOWER_MATMUL_SWEEP") == "1" {
+		// Shapes that separate the K trip count (ceil(K/32) steps) from
+		// the number of tile blocks (ceil(M/16) by ceil(N/64)).
+		shapes = append(shapes,
+			Matmul{Name: "mm_m5_n70_k256", M: 5, N: 70, K: 256},       // 2 blocks, 8 steps
+			Matmul{Name: "mm_m5_n70_k2048", M: 5, N: 70, K: 2048},     // 2 blocks, 64 steps
+			Matmul{Name: "mm_m5_n2048_k40", M: 5, N: 2048, K: 40},     // 32 blocks, 2 steps
+			Matmul{Name: "mm_m64_n512_k2048", M: 64, N: 512, K: 2048}, // 32 blocks, 64 steps
+		)
+	}
+	for _, m := range shapes {
 		t.Run(m.Name, func(t *testing.T) {
 			g := &nativeGPU{t: t, dev: g.dev, stream: g.stream}
 			a, b := matmulInputs(m, 42)
