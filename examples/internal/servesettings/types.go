@@ -267,6 +267,11 @@ type Compiler struct {
 	// (sm_90 and later), in graphs and eager steps.
 	PDL          bool   `json:"pdl"`
 	TuneCacheDir string `json:"tune_cache_dir"`
+	// ContinualAutotune runs one background round of gated autotuning of
+	// the live serving step; ContinualAutotuneOut, if set, receives the
+	// round's candidate lineage spans as JSONL.
+	ContinualAutotune    bool   `json:"continual_autotune"`
+	ContinualAutotuneOut string `json:"continual_autotune_out"`
 }
 
 func (c Compiler) Validate() error {
