@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/cudamem"
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
 )
@@ -322,5 +323,102 @@ func TestRequestTraceExportQueueBound(t *testing.T) {
 	}
 	if stepSpans != requestTraceExportQueue {
 		t.Errorf("trace holds %d step spans, want %d", stepSpans, requestTraceExportQueue)
+	}
+}
+
+// TestRequestTraceRingFreedBeforeDecode stalls the decoder and runs traced
+// steps of one request against a ring of 2 buffers, as the serving loop
+// does: plan, then submit once the step has synchronized. A step's ring
+// slot must come free once its buffer is copied out, not once it is
+// decoded, so every step is traced while fewer than
+// requestTraceDecodeBacklog copies await decode. Only then do the copies and
+// the ring fill, and the next step goes untraced with ring_full rather than
+// blocking. Once the decoder resumes, the trace must hold every traced step.
+func TestRequestTraceRingFreedBeforeDecode(t *testing.T) {
+	const ring = 2
+	traced := requestTraceDecodeBacklog + ring // the copies, then the ring
+	step, sh, tr := syntheticDecodeStep(1)
+	tracer := newRequestTracer(requestTraceOptions{Enabled: true, Dir: t.TempDir(), MaxStepsPerSecond: 1000}, true)
+	rtr, why := tracer.admit(traceHeaders(traceHeader, "iket"), "req", true)
+	if rtr == nil {
+		t.Fatal(why)
+	}
+	rt := newServeRequestTrace(step, defaultServeIKETDeepConfig(), ring)
+	rt.hosts = make([]cudamem.HostAllocation[byte], ring)
+	resume := make(chan struct{})
+	rt.decodeRaw = func([]byte) (*iket.Trace, error) {
+		<-resume
+		return tr, nil
+	}
+	go rt.decodeLoop()
+	go rt.exportLoop()
+
+	// waitFree waits up to d for decodeLoop to free the slots it has taken:
+	// both while a copy is free, then the one not held by the step waiting
+	// for a copy, and then none: the last step must find the ring still full
+	// after decodeLoop has had time to free a slot.
+	waitFree := func(want int, d time.Duration) {
+		for deadline := time.Now().Add(d); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+			rt.ring.mu.Lock()
+			n := len(rt.ring.free)
+			rt.ring.mu.Unlock()
+			if n >= want {
+				return
+			}
+		}
+	}
+	for id := range traced + 1 {
+		switch {
+		case id <= requestTraceDecodeBacklog:
+			waitFree(ring, 2*time.Second)
+		case id < traced:
+			waitFree(1, 2*time.Second)
+		default:
+			waitFree(1, 200*time.Millisecond)
+		}
+		plan := newServeStepTrace(1, []*requestTrace{rtr})
+		plan.outputs = []int{0}
+		job := rt.plan(uint64(id), sh, plan)
+		if id == traced {
+			if job != nil {
+				t.Errorf("step %d was traced with %d copies awaiting decode and the ring full", id, requestTraceDecodeBacklog)
+				rt.submit(job, nil)
+			}
+			break
+		}
+		if job == nil {
+			t.Fatalf("step %d went untraced with the decoder %d steps behind: %+v", id, id, tracer.metrics())
+		}
+		rt.submit(job, nil)
+	}
+	close(resume)
+	close(rt.jobs)
+	<-rt.done
+	rtr.finish()
+	waitDone(t, rtr)
+	if rtr.err != nil {
+		t.Fatal(rtr.err)
+	}
+	m := tracer.metrics()
+	if m.TracedSteps != uint64(traced) || m.Suppressed[traceSuppressRingFull] != 1 {
+		t.Errorf("metrics %+v, want %d traced steps and 1 %s suppression", m, traced, traceSuppressRingFull)
+	}
+	data, err := os.ReadFile(rtr.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spans, err := cudaotlp.ReadSpansJSONL(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inspectTrace(t, spans)
+	steps := 0
+	for _, s := range spans {
+		if s.Attrs["span_kind"] == cudaotlp.SpanKindStep {
+			steps++
+		}
+	}
+	if steps != traced {
+		t.Errorf("trace holds %d step spans, want %d", steps, traced)
 	}
 }

@@ -3254,8 +3254,14 @@ type serveRequestTrace struct {
 	cur      uint64 // the value last written to serve_iket_prof
 
 	jobs  chan *serveTraceJob
+	raws  chan rawTraceJob // steps copied out of the ring, awaiting decode
+	spare chan []byte      // copy buffers; nil until first used
 	queue *decodedTraceQueue
 	done  chan struct{}
+
+	// decodeRaw decodes a step's copied-out trace buffer. Tests replace it
+	// to stall the decoder.
+	decodeRaw func(raw []byte) (*iket.Trace, error)
 
 	stepExports atomic.Int64 // span hierarchies built by finishJob
 }
@@ -3281,7 +3287,21 @@ type serveTraceJob struct {
 // a ring of ring buffer indexes, the job channel and the bounded export
 // queue. enableRequestTrace adds the device buffers.
 func newServeRequestTrace(s *serveStep, cfg iket.Config, ring int) *serveRequestTrace {
-	return &serveRequestTrace{step: s, cfg: cfg, ring: newTraceRing(ring), jobs: make(chan *serveTraceJob, ring), queue: newDecodedTraceQueue(requestTraceExportQueue), done: make(chan struct{})}
+	rt := &serveRequestTrace{
+		step:  s,
+		cfg:   cfg,
+		ring:  newTraceRing(ring),
+		jobs:  make(chan *serveTraceJob, ring),
+		raws:  make(chan rawTraceJob, requestTraceDecodeBacklog),
+		spare: make(chan []byte, requestTraceDecodeBacklog),
+		queue: newDecodedTraceQueue(requestTraceExportQueue),
+		done:  make(chan struct{}),
+	}
+	for range requestTraceDecodeBacklog {
+		rt.spare <- nil
+	}
+	rt.decodeRaw = rt.decode
+	return rt
 }
 
 // enableRequestTrace allocates ring device buffers in the IKET buffer
@@ -3498,12 +3518,33 @@ type decodedTraceJob struct {
 	decodeNs int64
 }
 
-// decodeLoop decodes each traced step's buffer and frees it for the next
-// traced step at once, leaving the slower span building to exportLoop.
+// A rawTraceJob is a traced step whose buffer has been copied out of its
+// ring slot.
+type rawTraceJob struct {
+	job *serveTraceJob
+	raw []byte
+}
+
+// requestTraceDecodeBacklog is the number of copied-out step buffers that
+// may await decode. decodeLoop frees a ring slot as soon as it copies the
+// slot's pinned buffer, so a slot is held while its step runs and is copied,
+// not while the step is decoded: decoding a step takes about as long as
+// running the next one on an L4 host (9 to 18 ms), and a ring of 2 that
+// waited for it suppressed steps as ring_full whenever decode ran a step
+// late. With every copy awaiting decode, decodeLoop waits for one, holding
+// its slot, and the ring fills and suppresses later steps as before; it
+// never blocks serving. Each copy is the size of a ring buffer (12.6 MB for
+// defaultServeIKETDeepConfig) and is allocated on first use, in pageable
+// memory rather than the device and pinned memory a deeper ring would take.
+const requestTraceDecodeBacklog = 4
+
+// decodeLoop copies each traced step's buffer out of its ring slot and frees
+// the slot at once, leaving decode to decodeCopies and the slower span
+// building to exportLoop.
 func (rt *serveRequestTrace) decodeLoop() {
-	defer rt.queue.close()
+	go rt.decodeCopies()
+	defer close(rt.raws)
 	for job := range rt.jobs {
-		start := time.Now()
 		if rt.flight != nil {
 			if err := rt.flight.record(context.Background(), cudaflightrecorder.TailStep{ID: uint64(job.id), StartNs: job.flightStartNs, EndNs: job.flightEndNs, RequestIDs: job.plan.requestIDs, RequestLinks: flightRequestLinks(job.plan.bindings), IKET: rt.hosts[job.slot].Slice(), Calibration: rt.flightCalibration, TestDelayTicks: job.testDelayTicks}, job.flightTracked); err != nil {
 				rt.flight.report(err)
@@ -3514,12 +3555,24 @@ func (rt *serveRequestTrace) decodeLoop() {
 			rt.releaseSlot(job.slot)
 			continue
 		}
-		tr, err := rt.decode(job)
-		if err != nil {
-			err = fmt.Errorf("step %d: %w", job.id, err)
-		}
+		raw := append(<-rt.spare, rt.hosts[job.slot].Slice()...)
 		rt.releaseSlot(job.slot)
-		rt.enqueueDecoded(&decodedTraceJob{job: job, tr: tr, err: err, decodeNs: time.Since(start).Nanoseconds()})
+		rt.raws <- rawTraceJob{job: job, raw: raw}
+	}
+}
+
+// decodeCopies decodes the buffers decodeLoop copies out and returns each
+// copy for reuse.
+func (rt *serveRequestTrace) decodeCopies() {
+	defer rt.queue.close()
+	for r := range rt.raws {
+		start := time.Now()
+		tr, err := rt.decodeRaw(r.raw)
+		if err != nil {
+			err = fmt.Errorf("step %d: %w", r.job.id, err)
+		}
+		rt.spare <- r.raw[:0]
+		rt.enqueueDecoded(&decodedTraceJob{job: r.job, tr: tr, err: err, decodeNs: time.Since(start).Nanoseconds()})
 	}
 }
 
@@ -3619,11 +3672,12 @@ func (q *decodedTraceQueue) get() (*decodedTraceJob, bool) {
 	return d, true
 }
 
-func (rt *serveRequestTrace) decode(job *serveTraceJob) (*iket.Trace, error) {
-	host := rt.hosts[job.slot].Slice()
+func (rt *serveRequestTrace) decode(raw []byte) (*iket.Trace, error) {
 	// Clear the sub-stage flag before iket.Decode validates header reserved == 0.
-	binary.LittleEndian.PutUint32(host[60:64], 0)
-	return iket.Decode(host, iket.LaunchInfo{
+	if len(raw) >= 64 {
+		binary.LittleEndian.PutUint32(raw[60:64], 0)
+	}
+	return iket.Decode(raw, iket.LaunchInfo{
 		KernelName: "llama_serve_step",
 		Grid:       rt.cfg.Grid,
 		Block:      rt.cfg.Block,
