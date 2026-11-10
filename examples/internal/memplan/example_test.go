@@ -35,6 +35,6 @@ func ExampleLlama() {
 	// Output:
 	// weights: 2357 MiB
 	// engine scratchpad: 0 MiB
-	// engine kv: 128 MiB
 	// serve kv: 4096 MiB
+	// serve activations: 117 MiB
 }

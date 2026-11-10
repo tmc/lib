@@ -15,9 +15,10 @@
 // device, driver and date in the component's note.
 //
 // [Llama] builds the components of a Llama serving start in
-// examples/llama-infer: the engine's weights, scratchpad and single-stream
-// KV cache, then the serving step's KV slots, activations, weight copies,
-// workspace, sampler, prefix pool and captured graphs.
+// examples/llama-infer: the engine's weights, scratchpad and, when one is
+// allocated, single-stream KV cache, then the serving step's KV slots,
+// activations, weight copies, workspace, sampler, prefix pool, captured
+// graphs and trace buffers, for one device or one tensor-parallel rank.
 //
 //	cs, err := memplan.Llama(model, settings)
 //	if err != nil {

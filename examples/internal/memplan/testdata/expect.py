@@ -30,3 +30,21 @@ paged = 2*L*perSeq*(seqs+1)*16*kv*4 + ms*perSeq*4 + 2*ms*seq*4 + ms*4 + 4 + ms*q
 print("paged", paged)
 fp8kv = 2*seq*kv*4 + 2*L*seq*kv + 2*L*Hkv*4
 print("fp8kv", fp8kv)
+# After the dedup (a64eec238, 5c21b6a62): projections read in place, no
+# main KV in a serving start.
+c1 = comp(2048,8192,16,32,8,64,128256,True,64,2048)
+print("1B in place total", c1['total']-c1['sw']-c1['ekv'])
+c8 = comp(4096,14336,32,32,8,128,128256,False,16,8192)
+print("8B in place total", c8['total']-c8['sw']-c8['ekv'])
+c8s = comp(4096,14336,32,32,8,128,128256,False,2,2048)
+print("8B 2x2048 in place", c8s, c8s['total']-c8s['sw']-c8s['ekv'])
+print("quantize in place serve weights", qsw - qkv*H*2 - 2*I*H*2)
+# TP=2 rank of 8B at 16 x 8192: shard heads 16, kv 4, inter 7168.
+r = comp(4096,7168,32,16,4,128,128256,False,16,8192)
+partial = 512*4096*4
+print("8B tp rank1", {k:r[k] for k in ('weights','skv','act','sw','ws','samp','pp')}, "partial", partial,
+      "rank1 total", r['weights']+r['skv']+r['act']+r['sw']+r['ws']+r['samp']+r['pp']+partial)
+full8 = comp(4096,14336,32,32,8,128,128256,False,16,8192)
+print("8B tp rank0 extra scratch", full8['scratch'])
+# tracing for 1B: 2 IKET buffers of 1 MiB, gemm ticks, 3 trace buffers of 1 MiB (template + 2)
+print("tracing", 2*(1<<20) + (2*max(4*16+1,64)+1)*8 + 3*(1<<20))

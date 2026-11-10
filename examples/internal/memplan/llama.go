@@ -48,10 +48,26 @@ type Settings struct {
 	// when it starts, keeping fp8 copies beside them.
 	QuantizeFP8 bool
 
+	// CopyProjections means the serving step copies the query-key-value
+	// and gate-up weights into buffers of its own, as it does when they
+	// are not adjacent in one allocation (TP shards); otherwise it reads
+	// the engine's in place.
+	CopyProjections bool
+
 	EngineKV KV
+	// MainKV means a dense engine allocates its single-stream KV cache,
+	// which it does on the first single-stream pass and a serving start
+	// never does. Paged and fp8 engines allocate theirs at creation.
+	MainKV bool
 	// PagedSequences is LLAMA_INFER_PAGED_KV_SEQS and PagedStepRows
 	// cudaPrefillRows, for PagedKV.
 	PagedSequences, PagedStepRows int
+
+	// TensorParallel is 1, or 2 for serve.tensor_parallel=2, and Rank
+	// the rank whose device the plan is for. Each rank holds a shard of
+	// the model's heads and intermediate size; rank 0's device also holds
+	// the engine's scratchpad and single-stream KV cache.
+	TensorParallel, Rank int
 
 	// Slots is the serving step's KV slots and MaxSeqLen each slot's
 	// positions.
@@ -83,12 +99,25 @@ type Settings struct {
 	// from.
 	LibraryBytes  uint64
 	LibrarySource Source
+
+	// IKETRing and IKETBufferBytes size the IKET trace ring
+	// (serve_iket.go:783), and IKETGEMMTicks its GEMM timestamps
+	// (serve_iket.go:828). TraceRing and TraceBufferBytes size the
+	// request trace's template and ring (serve_iket.go:3326-3328). The
+	// buffer sizes are len(iket.NewBuffer(cfg)) for each one's config.
+	IKETRing         int
+	IKETBufferBytes  uint64
+	IKETGEMMTicks    bool
+	TraceRing        int
+	TraceBufferBytes uint64
 }
 
 // Llama returns the components of a Llama serving start in
 // examples/llama-infer: newCUDAEngine (engine_other.go) uploads the
-// weights and allocates the scratchpad and single-stream KV cache, then
-// newServeStepWithSettings (serve_cuda.go) allocates the serving step.
+// weights and allocates the scratchpad, then newServeStepWithSettings
+// (serve_cuda.go) allocates the serving step. A tensor-parallel rank's
+// weights and step are its shard's; the transient TP staging is counted
+// as the step's copies.
 // Lazily allocated buffers, the sampler and the prefix pool, are included,
 // since the peak holds them.
 func Llama(m Model, s Settings) ([]Component, error) {
@@ -98,14 +127,30 @@ func Llama(m Model, s Settings) ([]Component, error) {
 	if err := s.check(); err != nil {
 		return nil, err
 	}
-	cs := []Component{
-		m.weights(s),
-		m.scratchpad(),
-		m.engineKV(s),
-		m.serveKV(s),
-		m.activations(s),
+	if err := m.checkShard(s); err != nil {
+		return nil, err
 	}
+	full := m
+	if s.TensorParallel == 2 {
+		m.Heads, m.KVHeads, m.Intermediate = m.Heads/2, m.KVHeads/2, m.Intermediate/2
+		s.CopyProjections = true
+	}
+	cs := []Component{m.weights(s)}
+	if s.Rank == 0 {
+		cs = append(cs, full.scratchpad())
+		if c, ok := full.engineKV(s); ok {
+			cs = append(cs, c)
+		}
+	}
+	cs = append(cs, m.serveKV(s), m.activations(s))
 	if c, ok := m.serveWeights(s); ok {
+		cs = append(cs, c)
+	}
+	if s.TensorParallel == 2 {
+		cs = append(cs, Component{Name: "tp partial", Source: Exact, Note: "serve_tp_cuda.go:453, untracked",
+			Allocs: []Alloc{{"tp-partial", prod(s.Rows, m.Hidden, 4), 1}}})
+	}
+	if c, ok := m.tracing(s); ok {
 		cs = append(cs, c)
 	}
 	cs = append(cs,
@@ -165,6 +210,31 @@ func (s Settings) check() error {
 	}
 	if s.Weights == FP8 && s.QuantizeFP8 {
 		return errors.New("memplan: fp8 weights are already quantized")
+	}
+	if s.IKETRing < 0 || s.TraceRing < 0 {
+		return errors.New("memplan: negative trace ring")
+	}
+	switch s.TensorParallel {
+	case 0, 1:
+		if s.Rank != 0 {
+			return fmt.Errorf("memplan: rank %d without tensor parallelism", s.Rank)
+		}
+	case 2:
+		if s.Rank != 0 && s.Rank != 1 {
+			return fmt.Errorf("memplan: rank %d, want 0 or 1", s.Rank)
+		}
+		if s.Weights == FP8 {
+			return errors.New("memplan: tensor parallelism needs bf16 weights")
+		}
+	default:
+		return fmt.Errorf("memplan: tensor parallel %d, want 1 or 2", s.TensorParallel)
+	}
+	return nil
+}
+
+func (m Model) checkShard(s Settings) error {
+	if s.TensorParallel == 2 && (m.Heads%2 != 0 || m.KVHeads%2 != 0 || m.Intermediate%2 != 0) {
+		return fmt.Errorf("memplan: %d heads, %d kv heads and intermediate %d do not shard in two", m.Heads, m.KVHeads, m.Intermediate)
 	}
 	return nil
 }
@@ -233,8 +303,10 @@ func (m Model) scratchpad() Component {
 		}}
 }
 
-// engineKV is the engine's single-stream cache (engine_other.go:724-749).
-func (m Model) engineKV(s Settings) Component {
+// engineKV is the engine's single-stream cache (engine_other.go:724-749),
+// which a dense engine allocates only once a single-stream pass runs
+// (mainKV).
+func (m Model) engineKV(s Settings) (Component, bool) {
 	L, kv, n := m.Layers, m.kvDim(), s.MaxSeqLen
 	switch s.EngineKV {
 	case PagedKV:
@@ -252,7 +324,7 @@ func (m Model) engineKV(s Settings) Component {
 				{"seq-lens", prod(seqs, 4), 1},
 				{"status", 4, 1},
 				{"q-roped", prod(seqs, m.qDim(), 4), 1},
-			}}
+			}}, true
 	case FP8KV:
 		// newFP8KVRuntime's scratch (fp8_kv_cuda.go:181) and the main
 		// cache, cudakv.NewFP8Tracked (cudakv/kv.go:207).
@@ -261,11 +333,14 @@ func (m Model) engineKV(s Settings) Component {
 				{"fp8-k-scratch, fp8-v-scratch", prod(n, kv, 4), 2},
 				{"fp8-k, fp8-v", prod(n, kv), 2 * L},
 				{"fp8-k-scale, fp8-v-scale", prod(m.KVHeads, 4), 2 * L},
-			}}
+			}}, true
 	}
-	// cudakv.NewTracked (cudakv/kv.go:54).
-	return Component{Name: "engine kv", Source: Exact, Note: "engine_other.go:749; cudakv/kv.go:54",
-		Allocs: []Alloc{{"k, v", prod(n, kv, 4), 2 * L}}}
+	if !s.MainKV {
+		return Component{}, false
+	}
+	// mainKV, cudakv.NewTracked (cudakv/kv.go:54).
+	return Component{Name: "engine kv", Source: Exact, Note: "engine_other.go mainKV; cudakv/kv.go:54",
+		Allocs: []Alloc{{"k, v", prod(n, kv, 4), 2 * L}}}, true
 }
 
 // serveKV is the serving step's bfloat16 slots (serve_cuda.go:509-510).
@@ -303,11 +378,11 @@ func (m Model) activations(s Settings) Component {
 	return Component{Name: "serve activations", Source: Exact, Note: "serve_cuda.go:508-535", Allocs: allocs}
 }
 
-// serveWeights is the serving step's own weight copies: the concatenated
-// bfloat16 query-key-value and gate-up projections (serve_cuda.go:544-545),
-// held beside the engine's, or the fp8 copies a QuantizeFP8 step makes
-// (serve_cuda.go:533-542). A step over FP8 weights adopts them and copies
-// nothing.
+// serveWeights is the serving step's own weight copies: the fp8 copies a
+// QuantizeFP8 step makes (serve_cuda.go:533-542), and, with
+// CopyProjections, the concatenated bfloat16 query-key-value and gate-up
+// projections (serve_cuda.go:544-545) or for QuantizeFP8 their one-layer
+// staging. A step over FP8 weights adopts them and copies nothing.
 func (m Model) serveWeights(s Settings) (Component, bool) {
 	h, q, kv, in, L := m.Hidden, m.qDim(), m.kvDim(), m.Intermediate, m.Layers
 	qkv := q + 2*kv
@@ -315,17 +390,21 @@ func (m Model) serveWeights(s Settings) (Component, bool) {
 	case s.Weights == FP8:
 		return Component{}, false
 	case s.QuantizeFP8:
-		return Component{Name: "serve weights", Source: Exact, Note: "serve_cuda.go:533-542",
-			Allocs: []Alloc{
-				{"serve-w-scales", prod(4+L*(qkv+2*h+2*in)+m.Vocab, 4), 1},
-				{"serve-qkv-staging", prod(qkv, h, 2), 1},
-				{"serve-gate-up-staging", prod(2*in, h, 2), 1},
-				{"serve-qkv-weights-fp8", prod(L, qkv, h), 1},
-				{"serve-o-weights-fp8", prod(L, h, q), 1},
-				{"serve-gate-up-weights-fp8", prod(L, 2*in, h), 1},
-				{"serve-down-weights-fp8", prod(L, h, in), 1},
-				{"serve-lm-head-weights-fp8", prod(m.Vocab, h), 1},
-			}}, true
+		allocs := []Alloc{{"serve-w-scales", prod(4+L*(qkv+2*h+2*in)+m.Vocab, 4), 1}}
+		if s.CopyProjections {
+			allocs = append(allocs,
+				Alloc{"serve-qkv-staging", prod(qkv, h, 2), 1},
+				Alloc{"serve-gate-up-staging", prod(2*in, h, 2), 1})
+		}
+		allocs = append(allocs,
+			Alloc{"serve-qkv-weights-fp8", prod(L, qkv, h), 1},
+			Alloc{"serve-o-weights-fp8", prod(L, h, q), 1},
+			Alloc{"serve-gate-up-weights-fp8", prod(L, 2*in, h), 1},
+			Alloc{"serve-down-weights-fp8", prod(L, h, in), 1},
+			Alloc{"serve-lm-head-weights-fp8", prod(m.Vocab, h), 1})
+		return Component{Name: "serve weights", Source: Exact, Note: "serve_cuda.go:533-542", Allocs: allocs}, true
+	case !s.CopyProjections:
+		return Component{}, false
 	}
 	return Component{Name: "serve weights", Source: Exact, Note: "serve_cuda.go:544-545",
 		Allocs: []Alloc{
@@ -344,6 +423,26 @@ func (m Model) prefixPool(s Settings) Component {
 			{"serve-k-prefix-pool, serve-v-prefix-pool", prod(s.PrefixPoolBlocks, m.Layers, s.PrefixBlockTokens, m.kvDim(), 2), 2},
 			{"serve-prefix-pairs", mulSat(16, pairs), 1},
 		}}
+}
+
+// tracing is the IKET ring and GEMM timestamps (serve_iket.go:783,828)
+// and the request trace's template and ring (serve_iket.go:3326-3328),
+// which the step allocates only with tracing on.
+func (m Model) tracing(s Settings) (Component, bool) {
+	var allocs []Alloc
+	if s.IKETRing > 0 {
+		allocs = append(allocs, Alloc{"serve-iket-buffer", s.IKETBufferBytes, s.IKETRing})
+		if s.IKETGEMMTicks {
+			allocs = append(allocs, Alloc{"serve-iket-gemm-ticks", prod(2*max(4*m.Layers+1, 64)+1, 8), 1})
+		}
+	}
+	if s.TraceRing > 0 {
+		allocs = append(allocs, Alloc{"serve-trace-template, serve-trace-buffer", s.TraceBufferBytes, s.TraceRing + 1})
+	}
+	if allocs == nil {
+		return Component{}, false
+	}
+	return Component{Name: "tracing", Source: Exact, Note: "serve_iket.go:783,828,3326-3328", Allocs: allocs}, true
 }
 
 // prod returns the product of ns, saturating at math.MaxUint64.
