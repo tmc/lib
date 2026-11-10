@@ -238,6 +238,7 @@ func TestSeedCorpusCoversEveryRecordedFixture(t *testing.T) {
 		"testdata/roundtrip/README.md":                  "describes the round-trip fixtures",
 		"testdata/roundtrip/.gitignore":                 "keeps the raw cubin out of the repository",
 		"testdata/roundtrip/kernel.cu":                  "CUDA source of the round-trip fixtures, not a disassembly",
+		"testdata/effects-sm90.cu":                      "CUDA source of the effects fixtures, not a disassembly",
 		"testdata/roundtrip/sm121a-roundtrip.bbcfg.dot": "seed of FuzzDOTGraphs in dot_test.go",
 		"testdata/mnemonics/probe.cu":                   "CUDA source of the mnemonic controls, not a disassembly",
 		"testdata/mnemonics/gen.sh":                     "records the mnemonic controls",

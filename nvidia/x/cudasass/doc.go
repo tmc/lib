@@ -100,6 +100,16 @@
 // execute. [CheckRegisterFile] is the register-file equation for the warp
 // groups of one CTA.
 //
+// # Memory effects
+//
+// [ExtractEffects] follows each pointer parameter of a kernel from its
+// constant bank load into the addresses of global loads, stores, atomics
+// and asynchronous copies, and reports per parameter whether it is read or
+// written, the alignment its widest access needs, and the extent when every
+// offset is constant. It fails when a shared memory read can run before an
+// asynchronous copy completes. [CubinImage.ParamLayout] reads where the
+// parameters sit from the cubin.
+//
 // # Control-code optimization
 //
 // [OptimizeBasicBlockControl] rewrites only the control fields of a basic

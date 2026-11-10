@@ -178,3 +178,22 @@ lowering.sm121a.rr24.life.sass from its gen-life.sh, which runs ptxas and
 nvdisasm 13.5 in the same pinned image and records their versions in
 lowering.sm121a.rr24.life.tool-version.txt. Its columns are GPR, PRED and
 UGPR, with no UPRED.
+
+# Effect fixtures
+
+effects-sm90.cu, effects-sm90.cubin.hex and effects-sm90.sass are copies of
+../../cudacapture/testdata/kernels.{cu,cubin.hex,sass}, which that
+directory's gen.sh builds for sm_90 with CUDA 13.4. TestParamLayout reads the
+cubin's EIATTR_PARAM_CBANK and EIATTR_KPARAM_INFO records against the
+signatures in the source.
+
+effects-sm90-ds4.sass holds four functions (ds4_moe_expert_dispatch,
+ds4_smem_stage_matvec, ds4_q8_0_matvec, ds4_iq2_scalar) cut from
+../../examples/ptx-sass-trace/testdata/kernels.sass, and effects-sm121.sass
+four (FusedRMSNormQKV, SwiGLU, LinearGEMV, EmbeddingLookup) from
+examples/nvidia/llama-infer/forward.sass in the repository root, which
+gen.go there compiles with NVRTC. Each keeps
+its listing's header and whole text sections; the "//##" line-info comments
+were dropped and nothing else changed. The sm_121 listing predates the bias
+parameters forward.cu now gives FusedRMSNormQKV, so its parameters are the
+older ones.
