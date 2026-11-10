@@ -298,7 +298,6 @@
           "unmatched_pct_of_kernel_time": 0,
           "unmatched_core_pct_of_kernel_time": 0,
           "ops_sum_over_busy": 1,
-          "wall_busy_idle_diff_ms": 0.0001,
           "crosscheck_cudaprof_iterations": {
             "matched": 2,
             "unmatched": 0,
@@ -319,8 +318,7 @@
             "ops_sum": true,
             "ops_unmatched": true,
             "uncontended": true,
-            "wall_crosscheck": true,
-            "wall_identity": true
+            "wall_crosscheck": true
           }
         },
         "prefill_wall_mean_ms": 22.9381,
@@ -628,7 +626,6 @@
           "unmatched_pct_of_kernel_time": 0,
           "unmatched_core_pct_of_kernel_time": 0,
           "ops_sum_over_busy": 1.0002,
-          "wall_busy_idle_diff_ms": 0.0001,
           "crosscheck_cudaprof_iterations": {
             "matched": 1,
             "unmatched": 0,
@@ -649,8 +646,7 @@
             "ops_sum": true,
             "ops_unmatched": true,
             "uncontended": true,
-            "wall_crosscheck": true,
-            "wall_identity": true
+            "wall_crosscheck": true
           }
         },
         "prefill_wall_mean_ms": 29.8597,
@@ -972,7 +968,6 @@
           "unmatched_pct_of_kernel_time": 0.92,
           "unmatched_core_pct_of_kernel_time": 0.008,
           "ops_sum_over_busy": 1.0056,
-          "wall_busy_idle_diff_ms": 0,
           "crosscheck_cudaprof_iterations": {
             "matched": 2,
             "unmatched": 0,
@@ -994,8 +989,7 @@
             "ops_sum": true,
             "ops_unmatched": true,
             "uncontended": true,
-            "wall_crosscheck": true,
-            "wall_identity": true
+            "wall_crosscheck": true
           }
         },
         "prefill_wall_mean_ms": 16.5635,
@@ -1313,7 +1307,6 @@
           "unmatched_pct_of_kernel_time": 1.812,
           "unmatched_core_pct_of_kernel_time": 0.057,
           "ops_sum_over_busy": 1.018,
-          "wall_busy_idle_diff_ms": 0,
           "crosscheck_cudaprof_iterations": {
             "matched": 2,
             "unmatched": 0,
@@ -1335,8 +1328,7 @@
             "ops_sum": true,
             "ops_unmatched": true,
             "uncontended": true,
-            "wall_crosscheck": true,
-            "wall_identity": true
+            "wall_crosscheck": true
           }
         },
         "prefill_wall_mean_ms": 80.0004,
@@ -1658,7 +1650,6 @@
           "unmatched_pct_of_kernel_time": 0.407,
           "unmatched_core_pct_of_kernel_time": 0.008,
           "ops_sum_over_busy": 1.0001,
-          "wall_busy_idle_diff_ms": 0.0001,
           "crosscheck_cudaprof_iterations": {
             "matched": 2,
             "unmatched": 0,
@@ -1680,8 +1671,7 @@
             "ops_sum": true,
             "ops_unmatched": true,
             "uncontended": true,
-            "wall_crosscheck": true,
-            "wall_identity": true
+            "wall_crosscheck": true
           }
         },
         "prefill_wall_mean_ms": 17.3817,
@@ -2003,7 +1993,6 @@
           "unmatched_pct_of_kernel_time": 0.37,
           "unmatched_core_pct_of_kernel_time": 0.003,
           "ops_sum_over_busy": 1.0004,
-          "wall_busy_idle_diff_ms": 0,
           "crosscheck_cudaprof_iterations": {
             "matched": 2,
             "unmatched": 0,
@@ -2025,8 +2014,7 @@
             "ops_sum": true,
             "ops_unmatched": true,
             "uncontended": true,
-            "wall_crosscheck": true,
-            "wall_identity": true
+            "wall_crosscheck": true
           }
         },
         "prefill_wall_mean_ms": 93.3354,

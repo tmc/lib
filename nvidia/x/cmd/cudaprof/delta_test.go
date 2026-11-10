@@ -181,6 +181,14 @@ func materializeTrimmedFixtures(t *testing.T, dir string) map[string]string {
 // both against the real why-slower captures (when present) and standalone.
 func writeSyntheticEngineCapture(t *testing.T, dir, fileBase, engine string, concurrency int, attnDecodeUS, rmsUS, idleUS int64, dropped uint64) string {
 	t.Helper()
+	return writeMutatedEngineCapture(t, dir, fileBase, engine, concurrency, attnDecodeUS, rmsUS, idleUS, dropped, nil, nil)
+}
+
+// writeMutatedEngineCapture is writeSyntheticEngineCapture with hooks that
+// rewrite the activity records and the capture status before they are
+// written. Either hook may be nil.
+func writeMutatedEngineCapture(t *testing.T, dir, fileBase, engine string, concurrency int, attnDecodeUS, rmsUS, idleUS int64, dropped uint64, mutateRecs func([]rec) []rec, mutateStatus func(map[string]any)) string {
+	t.Helper()
 	var recs []rec
 	curNs := uint64(1_000_000_000)
 
@@ -341,6 +349,9 @@ func writeSyntheticEngineCapture(t *testing.T, dir, fileBase, engine string, con
 	}
 	// Final marker to close the last step
 	addKernel(markerName, 4, 1, 1, 1, 256)
+	if mutateRecs != nil {
+		recs = mutateRecs(recs)
+	}
 
 	journalBytes := compareJournal(recs)
 
@@ -368,6 +379,9 @@ func writeSyntheticEngineCapture(t *testing.T, dir, fileBase, engine string, con
 				"monotonic_nanos": uint64(1_000_000_000),
 			},
 		},
+	}
+	if mutateStatus != nil {
+		mutateStatus(statusEnv["status"].(map[string]any))
 	}
 	statusBytes, err := json.Marshal(statusEnv)
 	if err != nil {
@@ -1550,4 +1564,98 @@ func TestDeltaGateABBARegressionAndSpills(t *testing.T) {
 			t.Fatalf("expected Gate.Passed=false with SpillViolations, got %+v", rep.Gate)
 		}
 	})
+}
+
+// TestDeltaChecksCanFail requires every per-capture validity check of a
+// clean report to have a capture that fails it while steps were still
+// found. A check no capture can fail guards nothing, and one that fails only
+// when no step matched the marker adds nothing to kernels_present.
+func TestDeltaChecksCanFail(t *testing.T) {
+	dir := t.TempDir()
+	vllm := writeSyntheticEngineCapture(t, dir, "vllm-c1", "vllm", 1, 258, 81, 48, 0)
+	ours := func(name string, mutateRecs func([]rec) []rec, mutateStatus func(map[string]any)) string {
+		return writeMutatedEngineCapture(t, dir, name, "ours", 1, 594, 172, 287, 0, mutateRecs, mutateStatus)
+	}
+	renameKernel := func(from, to string) func([]rec) []rec {
+		return func(rs []rec) []rec {
+			for i := range rs {
+				if rs[i].name == from {
+					rs[i].name = to
+				}
+			}
+			return rs
+		}
+	}
+	var kept []string
+	for _, line := range strings.Split(defaultDeltaOpsText, "\n") {
+		if !strings.HasSuffix(strings.TrimSpace(line), " gemm") {
+			kept = append(kept, line)
+		}
+	}
+	brokenOps := filepath.Join(dir, "broken_ops.txt")
+	if err := os.WriteFile(brokenOps, []byte(strings.Join(kept, "\n")+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	contended := filepath.Join(dir, "contended.json")
+	writeServebenchJSON(t, contended, 11.35, 11.35, true, true, nil)
+
+	tests := []struct {
+		check string
+		args  []string
+	}{
+		{"capture_complete", []string{writeSyntheticEngineCapture(t, dir, "ours-dropped", "ours", 1, 594, 172, 287, 7)}},
+		{"hw_trace", []string{ours("ours-hw", nil, func(st map[string]any) {
+			st["hw_trace"] = map[string]any{"requested": true, "active": false}
+		})}},
+		{"kernels_present", []string{"-marker", "ours=^NoSuchKernel$", ours("ours-marker", nil, nil)}},
+		{"kernel_fields_present", []string{ours("ours-noname", renameKernel("ServeSwiGLU", ""), nil)}},
+		{"wall_crosscheck", []string{ours("ours-overrun", func(rs []rec) []rec {
+			// The sampling kernel runs past the next step's marker.
+			for i := range rs {
+				if rs[i].name == "ServeArgmax" {
+					rs[i].end += 400_000
+				}
+			}
+			return rs
+		}, nil)}},
+		{"ops_sum", []string{ours("ours-overlap", func(rs []rec) []rec {
+			// A second stream runs a copy of each down GEMM under the
+			// first, so op time exceeds busy time.
+			var out []rec
+			for _, r := range rs {
+				out = append(out, r)
+				if r.name == "void internal::gemvx::kernel<int, int>(int)" && r.end-r.start == 2_195_000 {
+					r.stream = 2
+					out = append(out, r)
+				}
+			}
+			return out
+		}, nil)}},
+		{"ops_unmatched", []string{"-ops", brokenOps, ours("ours-ops", nil, nil)}},
+		{"uncontended", []string{"-servebench", "ours-sb=" + contended, ours("ours-sb", nil, nil)}},
+	}
+	covered := make(map[string]bool)
+	for _, tt := range tests {
+		covered[tt.check] = true
+		t.Run(tt.check, func(t *testing.T) {
+			rep, _ := runDeltaJSON(t, append(append([]string{"-allow-untrusted"}, tt.args...), vllm)...)
+			c := rep.Validity.Captures[0]
+			if ok, present := c.Checks[tt.check]; !present || ok {
+				t.Fatalf("Checks[%s] = %v (present %v), want false; checks %v", tt.check, ok, present, c.Checks)
+			}
+			if tt.check != "kernels_present" && !c.Checks["kernels_present"] {
+				t.Fatalf("Checks[kernels_present] = false: %s failed only because no step was found", tt.check)
+			}
+		})
+	}
+
+	rep, err := runDeltaJSON(t, ours("ours-clean", nil, nil), vllm)
+	if err != nil || !rep.Trusted {
+		t.Fatalf("clean report: err %v, failures %v", err, rep.Validity.Failures)
+	}
+	for check := range rep.Validity.Captures[0].Checks {
+		if !covered[check] {
+			t.Errorf("no capture fails check %s", check)
+		}
+	}
 }

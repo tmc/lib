@@ -199,7 +199,6 @@ type DeltaCaptureValidity struct {
 	UnmatchedPctOfKernelTime float64           `json:"unmatched_pct_of_kernel_time"`
 	UnmatchedCorePct         float64           `json:"unmatched_core_pct_of_kernel_time"`
 	OpsSumOverBusy           float64           `json:"ops_sum_over_busy"`
-	WallBusyIdleDiffMS       float64           `json:"wall_busy_idle_diff_ms"`
 	CrosscheckIterations     DeltaCrosscheck   `json:"crosscheck_cudaprof_iterations"`
 	Contended                bool              `json:"contended"`
 	Servebench               *DeltaServebench  `json:"servebench,omitempty"`
@@ -1542,10 +1541,9 @@ func analyzeDeltaCaptureIndexed(armName, rawPath string, rules opRules, opts del
 	// it is the workload.
 	gate, gateName := decSteps, "steady_decode"
 	opsSumOverBusy := run.DecodeStep.OpsSumOverBusy
-	wallBusyIdleDiff := math.Abs(run.DecodeStep.WallMS - (run.DecodeStep.BusyMS + run.DecodeStep.IdleMS))
 	if len(decSteps) == 0 && eng.Bench && len(wpreSteps) > 0 {
 		gate, gateName = wpreSteps, "prefill"
-		opsSumOverBusy, wallBusyIdleDiff = stepsIdentity(wpreSteps)
+		opsSumOverBusy = stepsOpsOverBusy(wpreSteps)
 	}
 	run.gate, run.gateName = gate, gateName
 
@@ -1586,6 +1584,9 @@ func analyzeDeltaCaptureIndexed(armName, rawPath string, rules opRules, opts del
 	iso := captureIsolation(cap)
 	contended := iso.State == "contended" || (sb != nil && sb.Contended) || (run.DecodeStep.Uncaptured != nil && run.DecodeStep.Uncaptured.Contended)
 	kernelFieldsOK, kernelFieldsErr := checkStepKernelFields(gate)
+	// Idle is wall minus busy by definition, so there is no busy + idle ==
+	// wall check: nothing could fail it. wall_crosscheck compares wall and
+	// busy with the iteration analysis, which computes them separately.
 	checks := map[string]bool{
 		"capture_complete":      len(statusFailures) == 0 && status.DroppedRecords == 0,
 		"hw_trace":              status.HWTrace == nil || !status.HWTrace.Requested || status.HWTrace.Active,
@@ -1593,7 +1594,6 @@ func analyzeDeltaCaptureIndexed(armName, rawPath string, rules opRules, opts del
 		"kernel_fields_present": kernelFieldsOK,
 		"wall_crosscheck":       len(gate) > 0 && xc.Matched == len(gate) && xc.Unmatched == 0 && xc.MaxWallDiffNs == 0 && xc.MaxBusyDiffNs == 0,
 		"ops_sum":               len(gate) > 0 && math.Abs(opsSumOverBusy-1.0) <= 0.02 && opsSumOverBusy >= 0.995,
-		"wall_identity":         len(gate) > 0 && wallBusyIdleDiff <= 0.001,
 		"ops_unmatched":         run.Validity.UnmatchedCorePct <= 0.5 && run.Validity.UnmatchedPctOfKernelTime <= 2.0,
 		"uncontended":           !contended,
 	}
@@ -1622,9 +1622,6 @@ func analyzeDeltaCaptureIndexed(armName, rawPath string, rules opRules, opts del
 	}
 	if !checks["ops_sum"] {
 		failures = append(failures, fmt.Sprintf("ops_sum_over_busy=%.4f outside [0.995, 1.02]", opsSumOverBusy))
-	}
-	if !checks["wall_identity"] {
-		failures = append(failures, fmt.Sprintf("busy+idle != wall (diff %.4f ms)", wallBusyIdleDiff))
 	}
 	if !checks["ops_unmatched"] {
 		failures = append(failures, fmt.Sprintf("unmatched kernel time %.3f%% (core %.3f%%) exceeds 0.5%% threshold",
@@ -1673,7 +1670,6 @@ func analyzeDeltaCaptureIndexed(armName, rawPath string, rules opRules, opts del
 		UnmatchedPctOfKernelTime: run.Validity.UnmatchedPctOfKernelTime,
 		UnmatchedCorePct:         run.Validity.UnmatchedCorePct,
 		OpsSumOverBusy:           opsSumOverBusy,
-		WallBusyIdleDiffMS:       round4(wallBusyIdleDiff),
 		CrosscheckIterations:     xc,
 		Contended:                contended,
 		PrefixCache:              pc,
@@ -1696,24 +1692,20 @@ func benchGate(eng deltaEngineRule, gateName string) string {
 	return ""
 }
 
-// stepsIdentity returns the ops-over-busy ratio of steps and the residual
-// |wall - (busy + idle)| of their means, in ms, as the decode summary
-// computes them.
-func stepsIdentity(steps []deltaStep) (opsSumOverBusy, wallBusyIdleDiff float64) {
-	var wall, busy, ops float64
+// stepsOpsOverBusy returns the ops-over-busy ratio of steps, as the decode
+// summary computes it.
+func stepsOpsOverBusy(steps []deltaStep) float64 {
+	var busy, ops float64
 	for _, s := range steps {
-		wall += float64(s.Wall)
 		busy += float64(s.Busy)
 		for _, v := range s.PhaseOps {
 			ops += float64(v)
 		}
 	}
-	n := float64(len(steps))
-	wallMS, busyMS, idleMS := round4(wall/n*1e-6), round4(busy/n*1e-6), round4((wall-busy)/n*1e-6)
-	if busy > 0 {
-		opsSumOverBusy = round4(ops / busy)
+	if busy == 0 {
+		return 0
 	}
-	return opsSumOverBusy, math.Abs(wallMS - (busyMS + idleMS))
+	return round4(ops / busy)
 }
 
 func checkStepKernelFields(steps []deltaStep) (bool, string) {
