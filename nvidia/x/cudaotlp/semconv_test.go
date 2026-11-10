@@ -112,6 +112,10 @@ func TestValidAttributeKey(t *testing.T) {
 		{"stall_memory_dependency_pct", true}, {"iket.matmul.p99_ns", true},
 		{"iket.a.b.p99_ns", false}, {"iket..max_ns", false},
 		{"request.id", true}, {"batch.row", true}, {"trace.step_id", false},
+		{"payload_value", true}, {"iket.rmsnorm.payload_p50", true},
+		{"iket.rmsnorm.block_reduce.payload_min", true}, {"iket.a.b.payload_max", true},
+		{"iket.payload_p50", false}, {"iket.a..b.payload_p50", false},
+		{"iket.a-b.payload_p50", false}, {"iket.a.payload_p99", false},
 	} {
 		if got := ValidAttributeKey(tc.key); got != tc.want {
 			t.Errorf("%q=%v want %v", tc.key, got, tc.want)

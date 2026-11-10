@@ -8,7 +8,7 @@ import (
 )
 
 // SchemaVersion identifies the cudaotlp profiling attribute vocabulary.
-const SchemaVersion = "1.15.0"
+const SchemaVersion = "1.16.0"
 
 // SpanKinds returns the registered profiling span kinds in sorted order.
 func SpanKinds() []string {
@@ -611,6 +611,7 @@ parent_stage
 pass
 payload_type
 payload_val
+payload_value
 pc_offset
 pc_sampling
 pc_sampling_source
@@ -886,6 +887,7 @@ ops_sum_check_pct
 ops_sum_ms
 ops_sum_over_busy
 overhead_pct
+payload_value
 pct_compute_ceiling
 pct_mem_ceiling
 power_w
@@ -946,12 +948,38 @@ func isFloatAttrKey(key string) bool {
 			}
 		}
 	}
-	return false
+	return isStagePayloadKey(key)
+}
+
+// isStagePayloadKey reports whether key is iket.<stage>.payload_min,
+// payload_p50, or payload_max, where <stage> is one or more dot-separated
+// ASCII identifiers such as rmsnorm.block_reduce.
+func isStagePayloadKey(key string) bool {
+	stage, ok := strings.CutPrefix(key, "iket.")
+	if !ok {
+		return false
+	}
+	i := strings.LastIndexByte(stage, '.')
+	if i < 0 {
+		return false
+	}
+	switch stage[i+1:] {
+	case "payload_min", "payload_p50", "payload_max":
+	default:
+		return false
+	}
+	for _, seg := range strings.Split(stage[:i], ".") {
+		if seg == "" || strings.Trim(seg, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // ValidAttributeKey reports whether key belongs to the versioned vocabulary.
-// Dynamic names must contain a nonempty ASCII identifier; arbitrary iket.*
-// keys are not accepted.
+// Dynamic names must contain a nonempty ASCII identifier, or for the
+// iket.<stage>.payload_{min,p50,max} family a dotted stage name; arbitrary
+// iket.* keys are not accepted.
 func ValidAttributeKey(key string) bool {
 	keys := registeredAttributeKeys
 	i := sort.SearchStrings(keys, key)
@@ -977,7 +1005,7 @@ func ValidAttributeKey(key string) bool {
 			}
 		}
 	}
-	return false
+	return isStagePayloadKey(key)
 }
 
 // ExportStats describes spans and distinct attribute values in one export.

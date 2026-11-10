@@ -167,6 +167,15 @@ type StageSummary struct {
 	CriticalPathShare   float64 `json:"critical_path_share"`
 	TickResolutionNs    uint64  `json:"tick_resolution_ns"`
 	Unresolved          bool    `json:"unresolved"`
+
+	// PayloadCount, PayloadMin, PayloadP50, and PayloadMax summarize the
+	// numeric payloads of the markers recorded with the stage's region ID,
+	// as iket_mark(prof, id, v) records a register value inside stage id.
+	// Pointer and FP4/FP8 bit-pattern payloads are not numeric.
+	PayloadCount int     `json:"payload_count,omitempty"`
+	PayloadMin   float64 `json:"payload_min,omitempty"`
+	PayloadP50   float64 `json:"payload_p50,omitempty"`
+	PayloadMax   float64 `json:"payload_max,omitempty"`
 }
 
 // IKETTrace is the canonical JSON-compatible representation of a decoded
@@ -1100,6 +1109,7 @@ func summarizeCoercedIKET(t *IKETTrace, cal clockCalibration, hasCal bool, opts 
 		cycles    []uint64
 		intervals []timeInterval
 		markers   int
+		payloads  []float64
 		total     uint64
 		hasDepth0 bool
 	}
@@ -1164,6 +1174,9 @@ func summarizeCoercedIKET(t *IKETTrace, cal clockCalibration, hasCal bool, opts 
 		for _, m := range launch.Markers {
 			a := getAccum(m.RegionID)
 			a.markers++
+			if v, ok := payloadValue(m.PayloadType, m.PayloadVal); ok {
+				a.payloads = append(a.payloads, v)
+			}
 		}
 	}
 
@@ -1230,6 +1243,13 @@ func summarizeCoercedIKET(t *IKETTrace, cal clockCalibration, hasCal bool, opts 
 			if s.P50DurNs > 0 {
 				s.EffectiveSMClockGHz = float64(s.CyclesP50) / float64(s.P50DurNs)
 			}
+		}
+		if n := len(a.payloads); n > 0 {
+			sort.Float64s(a.payloads)
+			s.PayloadCount = n
+			s.PayloadMin = a.payloads[0]
+			s.PayloadP50 = a.payloads[(n-1)*50/100]
+			s.PayloadMax = a.payloads[n-1]
 		}
 		summaries = append(summaries, s)
 	}
@@ -1610,6 +1630,9 @@ func buildLaunchIKETChildSpans(
 		if m.PayloadVal != "" {
 			mAttrs["payload_val"] = m.PayloadVal
 		}
+		if v, ok := payloadValue(m.PayloadType, m.PayloadVal); ok {
+			mAttrs["payload_value"] = v
+		}
 		ev := Event{
 			Name:  mName,
 			Time:  mNs,
@@ -1959,4 +1982,49 @@ func addCTACoordinates(attrs map[string]any, loc IKETLocation) {
 		attrs["cta_y"] = loc.BlockY
 		attrs["cta_z"] = loc.BlockZ
 	}
+}
+
+// payloadValue returns the IKET payload val of type typ as a number. It
+// reports false for an empty or non-finite payload and for types whose
+// value is not a number: none, FP4 and FP8 bit patterns, and pointers.
+// An FP32 or FP64 payload written as an integer at least the smallest
+// normal bit pattern is an IEEE-754 bit pattern, as CUTLASS run-iket
+// records it; iket.Decode never formats a float that large without an
+// exponent.
+func payloadValue(typ int, val string) (float64, bool) {
+	const (
+		i8, cycles, fp16, bf16, fp32, fp64 = 1, 8, 11, 12, 13, 14
+	)
+	if val == "" {
+		return 0, false
+	}
+	var f float64
+	switch {
+	case typ >= i8 && typ <= cycles:
+		if i, err := strconv.ParseInt(val, 0, 64); err == nil {
+			f = float64(i)
+		} else if u, err := strconv.ParseUint(val, 0, 64); err == nil {
+			f = float64(u)
+		} else {
+			return 0, false
+		}
+	case typ == fp16 || typ == bf16 || typ == fp32 || typ == fp64:
+		u, err := strconv.ParseUint(val, 10, 64)
+		switch {
+		case err == nil && typ == fp32 && u >= 0x00800000 && u <= math.MaxUint32:
+			f = float64(math.Float32frombits(uint32(u)))
+		case err == nil && typ == fp64 && u >= 0x0010000000000000:
+			f = math.Float64frombits(u)
+		default:
+			if f, err = strconv.ParseFloat(val, 64); err != nil {
+				return 0, false
+			}
+		}
+	default:
+		return 0, false
+	}
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, false
+	}
+	return f, true
 }
