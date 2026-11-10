@@ -4,6 +4,8 @@ import (
 	"math"
 	"math/rand/v2"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/bitsweep"
 )
 
 // codecInputs returns float32 inputs for the encoders: every top half-word
@@ -28,17 +30,38 @@ func codecInputs() []uint32 {
 	return in
 }
 
+// sweep requires got to agree with want, under equal, at every bit pattern
+// of the format in.
+func sweep(t *testing.T, name string, in bitsweep.Format, equal func(got, want uint32) bool, got, want func(uint32) uint32) {
+	t.Helper()
+	tally, err := bitsweep.Sweep(bitsweep.Spec{
+		In: in,
+		Eval: func(in, out []uint32) error {
+			for i, x := range in {
+				out[i] = got(x)
+			}
+			return nil
+		},
+		Want:  want,
+		Equal: equal,
+	})
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	if err := tally.Err(); err != nil {
+		t.Errorf("%s: %v", name, err)
+	}
+}
+
 // TestCodecsMatchOld compares the codecs bit for bit with the
 // implementation each package carried before they moved here.
 func TestCodecsMatchOld(t *testing.T) {
-	for b := range uint32(1 << 16) {
-		if got, want := math.Float32bits(BF16frombits(uint16(b))), math.Float32bits(oldBF16frombits(uint16(b))); got != want {
-			t.Fatalf("BF16frombits(%#04x) = %#08x, want %#08x", b, got, want)
-		}
-		if got, want := math.Float32bits(F16frombits(uint16(b))), math.Float32bits(oldF16frombits(uint16(b))); got != want {
-			t.Fatalf("F16frombits(%#04x) = %#08x, want %#08x", b, got, want)
-		}
-	}
+	sweep(t, "BF16frombits", bitsweep.BFloat16, bitsweep.Bitwise,
+		func(b uint32) uint32 { return math.Float32bits(BF16frombits(uint16(b))) },
+		func(b uint32) uint32 { return math.Float32bits(oldBF16frombits(uint16(b))) })
+	sweep(t, "F16frombits", bitsweep.Float16, bitsweep.Bitwise,
+		func(b uint32) uint32 { return math.Float32bits(F16frombits(uint16(b))) },
+		func(b uint32) uint32 { return math.Float32bits(oldF16frombits(uint16(b))) })
 	for b := range uint32(1 << 8) {
 		if got, want := math.Float32bits(E4M3frombits(uint8(b))), math.Float32bits(oldE4M3frombits(uint8(b))); got != want {
 			t.Fatalf("E4M3frombits(%#02x) = %#08x, want %#08x", b, got, want)

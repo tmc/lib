@@ -1,0 +1,8 @@
+[
+  {"name": "f16_decode_subnormal_scale", "file": "round.go", "old": "v := float32(m) / (1 << 24)", "new": "v := float32(m) / (1 << 23)", "want": "(?s)FAIL: TestCodecsMatchOld .*: F16frombits: bitsweep: [0-9]+ of 65536 float16 inputs mismatched"},
+  {"name": "f16_decode_bias", "file": "round.go", "old": "(e+112)<<23", "new": "(e+111)<<23", "want": "(?s)FAIL: TestCodecsMatchOld .*: F16frombits: bitsweep: [0-9]+ of 65536 float16 inputs mismatched"},
+  {"name": "f16_decode_nan_payload_dropped", "file": "round.go", "old": "return math.Float32frombits(s | 0x7f800000 | m<<13)", "new": "return math.Float32frombits(s | 0x7fc00000 | 0*m)", "want": "(?s)FAIL: TestCodecsMatchOld .*: F16frombits: bitsweep: 2046 of 65536 float16 inputs mismatched"},
+  {"name": "bf16_decode_low_bit", "file": "round.go", "old": "return math.Float32frombits(uint32(b) << 16) }", "new": "return math.Float32frombits(uint32(b)<<16 | 1) }", "want": "(?s)FAIL: TestCodecsMatchOld .*BF16frombits: bitsweep: 65536 of 65536 bfloat16 inputs mismatched"},
+  {"name": "bf16_nan_to_inf", "file": "round.go", "old": "return 0x7fc0 | uint16(u>>16)&0x8000", "new": "return 0x7f80 | uint16(u>>16)&0x8000", "want": "(?s)FAIL: TestRoundIdempotent .*bf16 round trip: bitsweep: 254 of 65536 bfloat16 inputs mismatched"},
+  {"name": "f16_overflow_early", "file": "round.go", "old": "case a >= 0x477ff000:", "new": "case a >= 0x477fe000:", "want": "(?s)FAIL: TestRoundIdempotent .*f16 round trip: bitsweep: 2 of 65536 float16 inputs mismatched"}
+]

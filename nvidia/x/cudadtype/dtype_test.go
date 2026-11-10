@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"math"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/bitsweep"
 )
 
 func TestString(t *testing.T) {
@@ -131,16 +133,13 @@ func TestRound(t *testing.T) {
 }
 
 // TestRoundIdempotent checks that every encoding decodes to a value that
-// rounds back to itself.
+// rounds back to itself, and every NaN to a NaN.
 func TestRoundIdempotent(t *testing.T) {
-	for b := range 1 << 16 {
-		if f := BF16frombits(uint16(b)); f == f && BF16bits(f) != uint16(b) {
-			t.Fatalf("bf16 %#04x -> %v -> %#04x", b, f, BF16bits(f))
-		}
-		if f := F16frombits(uint16(b)); f == f && F16bits(f) != uint16(b) {
-			t.Fatalf("f16 %#04x -> %v -> %#04x", b, f, F16bits(f))
-		}
-	}
+	self := func(b uint32) uint32 { return b }
+	sweep(t, "bf16 round trip", bitsweep.BFloat16, bitsweep.ULP(bitsweep.BFloat16, 0),
+		func(b uint32) uint32 { return uint32(BF16bits(BF16frombits(uint16(b)))) }, self)
+	sweep(t, "f16 round trip", bitsweep.Float16, bitsweep.ULP(bitsweep.Float16, 0),
+		func(b uint32) uint32 { return uint32(F16bits(F16frombits(uint16(b)))) }, self)
 	for b := range 1 << 8 {
 		if f := E4M3frombits(uint8(b)); f == f && E4M3bits(f) != uint8(b) {
 			t.Fatalf("e4m3 %#02x -> %v -> %#02x", b, f, E4M3bits(f))
