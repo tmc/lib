@@ -14,7 +14,9 @@
 //
 // Operands are kept as unparsed text. PTX operand syntax is large and the
 // consumers in this repository attribute samples to source lines rather than
-// interpret addressing modes.
+// interpret addressing modes. AddressOrigins is the exception: it follows
+// kernel parameters through address arithmetic, along the kernel's control
+// flow, into the global memory accesses that use them.
 //
 // Instruction keyword, category, directive, data type, and special register
 // tables and reference documentation are generated from the PTX ISA
