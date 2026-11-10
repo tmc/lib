@@ -38,6 +38,11 @@ type SimConfig struct {
 	MaxBatch  int
 	SLO       SLOConfig
 	Predictor OutputLengthPredictor
+	// Router assigns each request to one GPU while every GPU is mixed
+	// (LevelNode and LevelFleet). Each GPU then steps its own requests and
+	// the step lasts as long as the slowest GPU's. If Router is nil, the
+	// mixed GPUs share one perfectly balanced batch.
+	Router Router
 }
 
 // DefaultSimConfig returns a standard SimConfig for the given model, actuator
@@ -134,6 +139,7 @@ func Quantile(xs []float64, q float64) float64 {
 type simReq struct {
 	spec       RequestSpec
 	worker     int
+	gpu        int // GPU chosen by SimConfig.Router, or -1
 	arrivalMS  float64
 	remPrompt  int
 	remDecode  int
@@ -668,6 +674,7 @@ func runMultiGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency 
 		return &simReq{
 			spec:      sp,
 			worker:    worker,
+			gpu:       -1,
 			arrivalMS: arrMS,
 			remPrompt: sp.PromptTokens,
 			remDecode: out - 1,
@@ -700,10 +707,33 @@ func runMultiGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency 
 	}
 	sortFuture()
 
+	route := func(r *simReq) {
+		loads := make([]GPULoad, numGPUs)
+		for _, q := range pending {
+			if q.gpu >= 0 {
+				loads[q.gpu].Queued++
+				loads[q.gpu].QueuedTokens += q.remPrompt
+			}
+		}
+		for _, q := range live {
+			if q.gpu >= 0 {
+				loads[q.gpu].Active++
+			}
+		}
+		g := cfg.Router.Route(r.spec, loads)
+		if g < 0 || g >= numGPUs {
+			g = 0
+		}
+		r.gpu = g
+	}
+
 	admitUpTo := func(tMS float64) {
 		for len(futureArrs) > 0 && futureArrs[0].arrivalMS <= tMS+1e-9 {
 			r := futureArrs[0]
 			futureArrs = futureArrs[1:]
+			if cfg.Router != nil {
+				route(r)
+			}
 			pending = append(pending, r)
 		}
 	}
@@ -952,32 +982,73 @@ func runMultiGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency 
 
 		// Case A: All GPUs are mixed (or no dedicated P/D split).
 		if mGPUs == numGPUs || (pGPUs == 0 && dGPUs == 0) {
-			totalD := min(len(live), numGPUs*cfg.MaxBatch)
-			perGPUD := (totalD + numGPUs - 1) / numGPUs
-			totalRoom := max(0, numGPUs*m.MaxStepRows-totalD)
-			var totalP int
-			var finishedP []*simReq
-			for _, r := range pending {
-				if totalRoom == 0 {
-					break
+			var (
+				totalD, totalP int
+				finishedP      []*simReq
+				durMS          float64
+				decoding       = make([]bool, len(live))
+			)
+			if cfg.Router == nil {
+				totalD = min(len(live), numGPUs*cfg.MaxBatch)
+				for i := range totalD {
+					decoding[i] = true
 				}
-				k := min(totalRoom, r.remPrompt)
-				r.remPrompt -= k
-				r.startedP = true
-				totalRoom -= k
-				totalP += k
-				if r.remPrompt == 0 {
-					finishedP = append(finishedP, r)
+				perGPUD := (totalD + numGPUs - 1) / numGPUs
+				totalRoom := max(0, numGPUs*m.MaxStepRows-totalD)
+				for _, r := range pending {
+					if totalRoom == 0 {
+						break
+					}
+					k := min(totalRoom, r.remPrompt)
+					r.remPrompt -= k
+					r.startedP = true
+					totalRoom -= k
+					totalP += k
+					if r.remPrompt == 0 {
+						finishedP = append(finishedP, r)
+					}
+				}
+				perGPUP := (totalP + numGPUs - 1) / numGPUs
+				durMS = m.StepDurationMS(perGPUD, perGPUP)
+			} else {
+				// Each GPU steps the requests routed to it at arrival;
+				// the step lasts as long as the slowest GPU's.
+				dRows := make([]int, numGPUs)
+				pRows := make([]int, numGPUs)
+				for i, r := range live {
+					if g := r.gpu; dRows[g] < cfg.MaxBatch {
+						dRows[g]++
+						decoding[i] = true
+						totalD++
+					}
+				}
+				for _, r := range pending {
+					g := r.gpu
+					room := m.MaxStepRows - dRows[g] - pRows[g]
+					if room <= 0 {
+						continue
+					}
+					k := min(room, r.remPrompt)
+					r.remPrompt -= k
+					r.startedP = true
+					pRows[g] += k
+					totalP += k
+					if r.remPrompt == 0 {
+						finishedP = append(finishedP, r)
+					}
+				}
+				for g := range numGPUs {
+					if dRows[g]+pRows[g] > 0 {
+						durMS = math.Max(durMS, m.StepDurationMS(dRows[g], pRows[g]))
+					}
 				}
 			}
-			perGPUP := (totalP + numGPUs - 1) / numGPUs
 			if totalP > 0 {
 				prefillSteps++
 			}
 			if totalD > 0 {
 				decodeSteps++
 			}
-			durMS := m.StepDurationMS(perGPUD, perGPUP)
 			stepEnd := tMS + durMS
 			admitUpTo(stepEnd)
 
@@ -997,7 +1068,7 @@ func runMultiGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency 
 
 			stillLive := make([]*simReq, 0, len(live)+len(finishedP))
 			for i, r := range live {
-				if i < totalD {
+				if decoding[i] {
 					itl := stepEnd - r.lastTokMS
 					r.itlsMS = append(r.itlsMS, itl)
 					r.lastTokMS = stepEnd
