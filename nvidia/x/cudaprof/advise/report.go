@@ -259,6 +259,11 @@ type Report struct {
 	// did not run on its kernels, so their absence below is not a clean result.
 	ResourcesUnread []string `json:"resources_unread,omitempty"`
 
+	// PressureUnread names each kernel image whose live register counts
+	// could not be read, and why. Its instructions were still read, but the
+	// gpr-cliff, gpr-limit and ugpr audits were skipped for its kernels.
+	PressureUnread []string `json:"pressure_unread,omitempty"`
+
 	// Base is the comparison against a base capture that ranks the items,
 	// when [Report.RankAgainst] was given one. It is marshaled as itself.
 	Base Baseline `json:"base,omitempty"`
@@ -320,6 +325,9 @@ func (r *Report) MarkdownWithLimit(limit int) string {
 	}
 	if len(r.ResourcesUnread) > 0 {
 		sb.WriteString(resourcesUnreadCaveat(r.ResourcesUnread))
+	}
+	if len(r.PressureUnread) > 0 {
+		sb.WriteString(pressureUnreadCaveat(r.PressureUnread))
 	}
 	if r.CaptureWindows > 1 {
 		fmt.Fprintf(&sb, "> **This capture holds %d capture windows.** The captured span, %.3f ms, is the sum of the device spans inside them; the time between windows was not captured and is not counted as idle.\n\n",
@@ -504,6 +512,16 @@ func sourceFusionMarkdownCaveat(failure string) string {
 		"\n>\n> Findings below carry no source file or line: the PTX and SASS of this capture are not from " +
 		"one compilation, so the binding was *refused*, not attempted and lost. Kernel names, PC offsets " +
 		"and SASS text are unaffected.\n\n"
+}
+
+func pressureUnreadCaveat(unread []string) string {
+	var sb strings.Builder
+	sb.WriteString("> **Live register counts unread.** gpr-cliff, gpr-limit and ugpr were skipped for the kernels of:\n")
+	for _, u := range unread {
+		sb.WriteString(">\n> - " + u + "\n")
+	}
+	sb.WriteString("\n")
+	return sb.String()
 }
 
 func resourcesUnreadCaveat(unread []string) string {

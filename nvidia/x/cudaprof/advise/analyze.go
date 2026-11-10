@@ -135,7 +135,8 @@ func analyze(cap *cudacapture.Capture, source *cudaevidence.Source) (*Report, er
 	}
 
 	images, unread := kernelImages(cap)
-	disasm, modules := adviseDisassembly(cap, images)
+	disasm, modules, unreadPressure := adviseDisassembly(cap, images)
+	report.PressureUnread = unreadPressure
 	resources, unreadResources := kernelResources(images)
 	report.ResourcesUnread = unreadResources
 	if len(resources) == 0 {

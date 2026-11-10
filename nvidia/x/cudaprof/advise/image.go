@@ -238,10 +238,11 @@ func kernelModules(cap *cudacapture.Capture) map[string]map[uint32]int64 {
 
 // adviseDisassembly returns the SASS advise reads, holding for each kernel
 // the code of each image that answers for it, and the image to name in
-// findings about each function (see kernelImage.module).
-func adviseDisassembly(cap *cudacapture.Capture, images []kernelImage) (*cudasass.Disassembly, map[*cudasass.Function]string) {
+// findings about each function (see kernelImage.module). It also names each
+// image whose live register counts nvdisasm could not produce, and why.
+func adviseDisassembly(cap *cudacapture.Capture, images []kernelImage) (*cudasass.Disassembly, map[*cudasass.Function]string, []string) {
 	if d, err := capturefiles.Pressure(cap); err == nil && d != nil {
-		return d, nil
+		return d, nil, nil
 	}
 	// Each image is two nvdisasm runs, and a process capture holds one
 	// image per loaded module, so disassemble them concurrently.
@@ -264,10 +265,14 @@ func adviseDisassembly(cap *cudacapture.Capture, images []kernelImage) (*cudasas
 	}
 	wg.Wait()
 	var fns []*cudasass.Function
+	var unreadPressure []string
 	modules := make(map[*cudasass.Function]string)
 	for i, d := range disasms {
 		if d == nil {
 			continue
+		}
+		if d.PressureErr != nil {
+			unreadPressure = append(unreadPressure, fmt.Sprintf("%s: %v", images[i].file, d.PressureErr))
 		}
 		for _, fn := range d.Functions {
 			if images[i].answers(fn.Name) {
@@ -279,14 +284,14 @@ func adviseDisassembly(cap *cudacapture.Capture, images []kernelImage) (*cudasas
 		}
 	}
 	if len(fns) > 0 {
-		return &cudasass.Disassembly{Functions: fns}, modules
+		return &cudasass.Disassembly{Functions: fns}, modules, unreadPressure
 	}
 	if data, ok := capturefiles.SASS(cap); ok && len(data) > 0 {
 		if d, err := cudasass.Parse(bytes.NewReader(data)); err == nil {
-			return d, nil
+			return d, nil, nil
 		}
 	}
-	return nil, nil
+	return nil, nil, nil
 }
 
 // formatPCs lists the first few addresses of insts and counts the rest.

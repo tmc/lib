@@ -6,6 +6,9 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -406,5 +409,44 @@ func TestAdvice_LegacyCUBINResources(t *testing.T) {
 				t.Errorf("Markdown names unread resources = %v, want %v", got, tt.wantUnread)
 			}
 		})
+	}
+}
+
+// TestAdvice_PressureUnread checks that when nvdisasm cannot produce live
+// register counts for an image, the report says the register-pressure audits
+// were skipped rather than reporting nothing for them.
+func TestAdvice_PressureUnread(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX subprocess fixture")
+	}
+	dir := t.TempDir()
+	script := `#!/bin/sh
+for arg do
+    if [ "$arg" = "--print-life-ranges" ]; then
+        printf 'nvdisasm fatal : Std Elf' >&2
+        exit 1
+    fi
+done
+printf '.section .text.k,"ax",@progbits\nk:\n/*0000*/ STL [R1], R2 ;\n/*0010*/ EXIT ;\n'
+`
+	if err := os.WriteFile(filepath.Join(dir, "nvdisasm"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	cubin := synthesizeTestELFForAdvise(map[string][]byte{".text.k": make([]byte, 32)})
+	cap := &cudacapture.Capture{
+		Metadata: []byte(`{"architecture":"sm_89"}`),
+		Code:     cudacapture.CodeFiles{CUBIN: "kernels.cubin"},
+		Files:    map[string][]byte{"kernels.cubin": cubin},
+	}
+	report, err := Analyze(cap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.PressureUnread) != 1 || !strings.Contains(report.PressureUnread[0], "pass 2") {
+		t.Errorf("PressureUnread = %q, want the pass 2 failure", report.PressureUnread)
+	}
+	if !strings.Contains(report.Markdown(), "gpr-cliff, gpr-limit and ugpr were skipped") {
+		t.Error("Markdown does not say the register-pressure audits were skipped")
 	}
 }
