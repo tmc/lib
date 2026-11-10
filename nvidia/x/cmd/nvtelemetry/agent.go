@@ -40,6 +40,16 @@ type agentMetrics struct {
 	reloadFailures           atomic.Uint64
 }
 
+// retire adds a retired delivery's batch counts to the totals.
+// FailedBatches counts each failed batch once; the transport, rejection
+// and authentication counters count attempts within those batches and
+// are not added again.
+func (m *agentMetrics) retire(st nvtelemetry.DeliveryStats) {
+	m.retiredDeliverySuccesses.Add(st.SucceededBatches)
+	m.retiredDeliveryFailures.Add(st.FailedBatches)
+	m.retiredDeliveryDropped.Add(st.DroppedBatches)
+}
+
 type runningTarget struct {
 	sampler         nvtelemetry.Sampler
 	samplerCleanup  func()
@@ -416,7 +426,8 @@ func (a *Agent) buildTarget(cfg *ParsedConfig) (*runningTarget, error) {
 				exportErr := nvtelemetry.WriteOTLPMetrics(&encoded, available, opts)
 				if exportErr == nil {
 					a.metrics.deliveryEnqueued.Add(1)
-					if err := metricsDelivery.Enqueue(context.Background(), encoded.Bytes()); err != nil {
+					// The delivery counts a full queue as dropped.
+					if err := metricsDelivery.Enqueue(context.Background(), encoded.Bytes()); err != nil && !errors.Is(err, nvtelemetry.ErrDeliveryFull) {
 						a.metrics.deliveryFailures.Add(1)
 					}
 				} else {
@@ -430,7 +441,7 @@ func (a *Agent) buildTarget(cfg *ParsedConfig) (*runningTarget, error) {
 			exportErr := nvtelemetry.WriteOTLPLogs(&encoded, s.Readings, opts)
 			if exportErr == nil {
 				a.metrics.deliveryEnqueued.Add(1)
-				if err := logsDelivery.Enqueue(context.Background(), encoded.Bytes()); err != nil {
+				if err := logsDelivery.Enqueue(context.Background(), encoded.Bytes()); err != nil && !errors.Is(err, nvtelemetry.ErrDeliveryFull) {
 					a.metrics.deliveryFailures.Add(1)
 				}
 			} else {
@@ -530,16 +541,10 @@ func (a *Agent) transitionTarget(ctx context.Context, newCfg *ParsedConfig) erro
 		}
 		a.viewMu.Lock()
 		if oldTgt.metricsDelivery != nil {
-			st := oldTgt.metricsDelivery.Stats()
-			a.metrics.retiredDeliverySuccesses.Add(st.SucceededBatches)
-			a.metrics.retiredDeliveryFailures.Add(st.FailedBatches + st.TransportFailures + st.RejectedBatches + st.AuthFailures)
-			a.metrics.retiredDeliveryDropped.Add(st.DroppedBatches)
+			a.metrics.retire(oldTgt.metricsDelivery.Stats())
 		}
 		if oldTgt.logsDelivery != nil {
-			st := oldTgt.logsDelivery.Stats()
-			a.metrics.retiredDeliverySuccesses.Add(st.SucceededBatches)
-			a.metrics.retiredDeliveryFailures.Add(st.FailedBatches + st.TransportFailures + st.RejectedBatches + st.AuthFailures)
-			a.metrics.retiredDeliveryDropped.Add(st.DroppedBatches)
+			a.metrics.retire(oldTgt.logsDelivery.Stats())
 		}
 		a.target = nil
 		a.viewMu.Unlock()
@@ -834,9 +839,7 @@ func (a *Agent) Shutdown(ctx context.Context) error {
 			terminal = errors.Join(terminal, metricsErr, logsErr)
 			if tgt.metricsDelivery != nil {
 				st := tgt.metricsDelivery.Stats()
-				a.metrics.retiredDeliverySuccesses.Add(st.SucceededBatches)
-				a.metrics.retiredDeliveryFailures.Add(st.FailedBatches + st.TransportFailures + st.RejectedBatches + st.AuthFailures)
-				a.metrics.retiredDeliveryDropped.Add(st.DroppedBatches)
+				a.metrics.retire(st)
 				terminal = errors.Join(terminal, json.NewEncoder(a.stdout).Encode(struct {
 					Signal string                    `json:"signal"`
 					Stats  nvtelemetry.DeliveryStats `json:"stats"`
@@ -844,9 +847,7 @@ func (a *Agent) Shutdown(ctx context.Context) error {
 			}
 			if tgt.logsDelivery != nil {
 				st := tgt.logsDelivery.Stats()
-				a.metrics.retiredDeliverySuccesses.Add(st.SucceededBatches)
-				a.metrics.retiredDeliveryFailures.Add(st.FailedBatches + st.TransportFailures + st.RejectedBatches + st.AuthFailures)
-				a.metrics.retiredDeliveryDropped.Add(st.DroppedBatches)
+				a.metrics.retire(st)
 				terminal = errors.Join(terminal, json.NewEncoder(a.stdout).Encode(struct {
 					Signal string                    `json:"signal"`
 					Stats  nvtelemetry.DeliveryStats `json:"stats"`
@@ -981,13 +982,13 @@ func (a *Agent) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		if a.target.metricsDelivery != nil {
 			st := a.target.metricsDelivery.Stats()
 			dSuccess += st.SucceededBatches
-			dFailed += st.FailedBatches + st.TransportFailures + st.RejectedBatches + st.AuthFailures
+			dFailed += st.FailedBatches
 			dDropped += st.DroppedBatches
 		}
 		if a.target.logsDelivery != nil {
 			st := a.target.logsDelivery.Stats()
 			dSuccess += st.SucceededBatches
-			dFailed += st.FailedBatches + st.TransportFailures + st.RejectedBatches + st.AuthFailures
+			dFailed += st.FailedBatches
 			dDropped += st.DroppedBatches
 		}
 	}
