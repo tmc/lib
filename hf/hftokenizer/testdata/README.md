@@ -17,6 +17,20 @@ and the Llama-3.2-1B and Llama-3-8B tokenizer.json files whose SHA-256 hashes
 are in that directory's `hf_ids.json`. It writes one case per line, so a
 change diffs per case.
 
+`qwen35_pretokenize.json`, `qwen35_ids.json` and `qwen35_chat.json` come from
+the tokenizer files of `nvidia/Qwen3.5-122B-A10B-NVFP4` at revision
+`98915d837c4e7c87ac8296d02e89de19b3207e6d` (tokenizer.json SHA-256
+`5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42`,
+chat_template.jinja SHA-256
+`a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715`), run
+through `tokenizers` 0.22.2, `transformers` 5.12.1 and Jinja2 3.1.6 by
+`gen_qwen35.py`. They hold the pre-tokenizer pieces of 1,381 strings, the IDs
+and decodings of 39, and 20 rendered chat conversations or template errors with
+the IDs of each rendering. The IDs come from `tokenizer.json`, not from
+`AutoTokenizer`: `tokenizer_config.json` names `Qwen2Tokenizer`, which in
+`transformers` 5.12.1 replaces the split pattern with Qwen2's, one without
+`\p{M}`. `qwen35_ids.json` lists the inputs on which the two differ.
+
 Byte mapping and default splitting follow Hugging Face's ByteLevel implementation:
 https://github.com/huggingface/tokenizers/blob/v0.22.2/tokenizers/src/pre_tokenizers/byte_level.rs
 

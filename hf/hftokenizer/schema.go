@@ -258,7 +258,7 @@ func parsePreTokenizer(raw json.RawMessage) (splitKind, bool, error) {
 }
 
 // parsePreTokenizerSequence accepts exactly Split then ByteLevel, the form
-// Qwen2 and Llama 3 use. Every member must be a known, well-formed type.
+// Qwen2, Qwen3.5 and Llama 3 use. Every member must be a known, well-formed type.
 func parsePreTokenizerSequence(raw json.RawMessage) (splitKind, error) {
 	var seq struct {
 		Type  string             `json:"type"`
@@ -315,6 +315,8 @@ func parsePreTokenizerSequence(raw json.RawMessage) (splitKind, error) {
 	switch *split.Pattern.Regex {
 	case qwenPattern:
 		return splitQwen, nil
+	case qwen35Pattern:
+		return splitQwen35, nil
 	case llamaPattern:
 		return splitLlama, nil
 	case gpt2Pattern:

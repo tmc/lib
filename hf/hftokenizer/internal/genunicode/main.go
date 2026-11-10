@@ -1,5 +1,5 @@
 // Genunicode writes unicode_tables.go from pinned Unicode Character Database
-// files: Unicode 16.0.0 letter and number categories, and the Unicode 9.0.0
+// files: Unicode 16.0.0 letter, mark and number categories, and the Unicode 9.0.0
 // NFC data that Hugging Face tokenizers 0.22.2 uses.
 //
 // Each input is checked against the URL and SHA-256 recorded in sources.json
@@ -60,11 +60,13 @@ func main() {
 		log.Fatal(err)
 	}
 
-	var letter, number [][2]rune
+	var letter, mark, number [][2]rune
 	for _, r := range records("16.0.0") {
 		switch r.fields[2][0] {
 		case 'L':
 			letter = append(letter, [2]rune{r.lo, r.hi})
+		case 'M':
+			mark = append(mark, [2]rune{r.lo, r.hi})
 		case 'N':
 			number = append(number, [2]rune{r.lo, r.hi})
 		}
@@ -129,7 +131,7 @@ func main() {
 	for _, t := range []struct {
 		name   string
 		ranges [][2]rune
-	}{{"letterRanges", letter}, {"numberRanges", number}} {
+	}{{"letterRanges", letter}, {"markRanges", mark}, {"numberRanges", number}} {
 		fmt.Fprintf(&b, "var %s = [...]runeRange{\n", t.name)
 		for _, r := range collapse(t.ranges) {
 			fmt.Fprintf(&b, "\t{%#x, %#x},\n", r[0], r[1])
@@ -156,7 +158,7 @@ func main() {
 	if err := os.WriteFile("unicode_tables.go", b.Bytes(), 0o644); err != nil {
 		log.Fatal(err)
 	}
-	fmt.Println("category ranges", len(collapse(letter))+len(collapse(number)), "CCC", len(ccc),
+	fmt.Println("category ranges", len(collapse(letter))+len(collapse(mark))+len(collapse(number)), "CCC", len(ccc),
 		"decompositions", len(decomp), "compositions", len(compositions))
 }
 

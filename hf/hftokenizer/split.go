@@ -4,10 +4,13 @@ import (
 	"unicode/utf8"
 )
 
+// The supported split patterns. Qwen 3.5's is Qwen 2's with combining marks
+// (\p{M}) joined to letter runs and excluded from punctuation runs.
 const (
-	gpt2Pattern  = `'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+`
-	qwenPattern  = `(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+`
-	llamaPattern = `(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+`
+	gpt2Pattern   = `'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+`
+	qwenPattern   = `(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+`
+	qwen35Pattern = `(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+`
+	llamaPattern  = `(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+`
 )
 
 type splitKind int
@@ -16,6 +19,7 @@ const (
 	splitNone splitKind = iota
 	splitGPT2
 	splitQwen
+	splitQwen35
 	splitLlama
 )
 
@@ -77,8 +81,19 @@ func splitLength(s string, kind splitKind) int {
 	} else if first != '\r' && first != '\n' && !isLetter(first) && !isNumber(first) {
 		letterStart = size
 	}
-	if n := scanRun(s, letterStart, isLetter); n > letterStart {
+	letterRun, punct := isLetter, isPunct
+	if kind == splitQwen35 {
+		letterRun, punct = isLetterOrMark, isPunctNoMark
+	}
+	if n := scanRun(s, letterStart, letterRun); n > letterStart {
 		return n
+	}
+	// The optional prefix backtracks to empty. Only a leading mark, which
+	// the prefix also accepts, can then start the run.
+	if letterStart > 0 {
+		if n := scanRun(s, 0, letterRun); n > 0 {
+			return n
+		}
 	}
 	numberStart := 0
 	if kind == splitGPT2 && first == ' ' {
@@ -86,7 +101,7 @@ func splitLength(s string, kind splitKind) int {
 	}
 	n := numberStart
 	limit := len(s)
-	if kind == splitQwen {
+	if kind == splitQwen || kind == splitQwen35 {
 		limit = 1
 	} else if kind == splitLlama {
 		limit = 3
@@ -105,7 +120,7 @@ func splitLength(s string, kind splitKind) int {
 	if first == ' ' {
 		punctStart = size
 	}
-	n = scanRun(s, punctStart, func(r rune) bool { return !isSpace(r) && !isLetter(r) && !isNumber(r) })
+	n = scanRun(s, punctStart, punct)
 	if n > punctStart {
 		if kind != splitGPT2 {
 			n = scanRun(s, n, func(r rune) bool { return r == '\r' || r == '\n' })
@@ -134,6 +149,10 @@ func splitLength(s string, kind splitKind) int {
 	}
 	return n
 }
+
+func isLetterOrMark(r rune) bool { return isLetter(r) || isMark(r) }
+func isPunct(r rune) bool        { return !isSpace(r) && !isLetter(r) && !isNumber(r) }
+func isPunctNoMark(r rune) bool  { return isPunct(r) && !isMark(r) }
 
 func scanRun(s string, start int, match func(rune) bool) int {
 	n := start

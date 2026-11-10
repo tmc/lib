@@ -132,3 +132,17 @@ func ExampleDecoder_Decode() {
 	fmt.Printf("%q %v\n", text, err)
 	// Output: "�" <nil>
 }
+
+func ExampleRenderQwen35Chat() {
+	msgs := []hftokenizer.ChatMessage{
+		{Role: "system", Content: "Be brief."},
+		{Role: "user", Content: "Hi"},
+	}
+	text, err := hftokenizer.RenderQwen35Chat(msgs, hftokenizer.ChatOptions{AddGenerationPrompt: true, DisableThinking: true})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Printf("%q\n", text)
+	// Output: "<|im_start|>system\nBe brief.<|im_end|>\n<|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+}
