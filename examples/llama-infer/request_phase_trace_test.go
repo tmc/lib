@@ -177,6 +177,9 @@ func TestRequestPhaseTraceConcurrent(t *testing.T) {
 		}
 	}
 
+	if _, err := cudaotlp.InspectExport(spans); err != nil {
+		t.Errorf("InspectExport: %v", err)
+	}
 	mapped, err := cudaotlp.MapRequestSpans(cudaotlp.EngineLlamaInfer, spans)
 	if err != nil {
 		t.Fatal(err)
