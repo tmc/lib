@@ -58,6 +58,9 @@ const serveFP8Prelude = `#define WARP 32
 #define SERVE_IKET_END()
 #define SERVE_IKET_SUB_BEGIN(id)
 #define SERVE_IKET_SUB_END()
+#define SERVE_PDL_WAIT()
+#define SERVE_PDL_LAUNCH_DEPENDENTS()
+#define SERVE_PDL_PREFETCH(p)
 typedef unsigned short bf16;
 typedef unsigned char fp8;
 `
