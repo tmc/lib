@@ -180,3 +180,14 @@ func Eval(mod *tileir.Module, k cudalower.PlanKernel, bufs map[string][]float32)
 	}
 	return evalModule(mod, [3]int{k.Rows, 1, 1}, bufs)
 }
+
+// EvalGrid is like [Eval] but runs one tile block per element of grid,
+// such as a [Matmul]'s Grid.
+func EvalGrid(mod *tileir.Module, grid [3]int, bufs map[string][]float32) error {
+	for _, n := range grid {
+		if n <= 0 {
+			return fmt.Errorf("tileirlower: grid %v", grid)
+		}
+	}
+	return evalModule(mod, grid, bufs)
+}

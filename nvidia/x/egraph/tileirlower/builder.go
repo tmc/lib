@@ -70,6 +70,12 @@ func (b *tileBuilder) constI32(prefix string, val int, shape []int64) string {
 	return res
 }
 
+func (b *tileBuilder) constI64(prefix string, val int64, shape []int64) string {
+	res := b.ssa(prefix)
+	b.emit([]string{res}, "constant", nil, fmt.Sprintf("{value = %d}", val), tileir.NewTile(shape, tileir.Int64))
+	return res
+}
+
 func (b *tileBuilder) binOpF(opCode, lhs, rhs string, ty tileir.Type) string {
 	res := b.ssa(opCode)
 	b.emit([]string{res}, opCode, []string{lhs, rhs}, "{rounding_mode = nearest_even}", ty)

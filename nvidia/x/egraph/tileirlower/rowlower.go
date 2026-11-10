@@ -91,12 +91,6 @@ func ptrF32x(shape []int64) *tileir.TileType {
 	return tileir.NewTile(shape, tileir.NewPointer(tileir.Float32))
 }
 
-func (lw *rowLowering) constI64(name string, v int64, shape []int64) string {
-	res := lw.b.ssa(name)
-	lw.b.emit([]string{res}, "constant", nil, fmt.Sprintf("{value = %d}", v), tileir.NewTile(shape, tileir.Int64))
-	return res
-}
-
 func (lw *rowLowering) budget() error {
 	if len(lw.b.ops) > maxRowOps {
 		return unsupported(lw.k.Name, "RowKernel.D", "more than %d operations at D=%d", maxRowOps, lw.k.D)
@@ -123,7 +117,7 @@ func (lw *rowLowering) lower() error {
 	b.emit([]string{bx, by, bz}, "get_tile_block_id", nil, "", tileir.NewFunction(nil, []tileir.Type{i32, i32, i32}))
 	bx1 := b.reshape(bx, tileir.NewTile(shape1, tileir.Int32))
 	row1 := b.extiU64(bx1, shape1)
-	rowBase := b.binOpI("muli", row1, lw.constI64("d", int64(k.D), shape1), i64x1)
+	rowBase := b.binOpI("muli", row1, b.constI64("d", int64(k.D), shape1), i64x1)
 	base1 := make(map[string]string)
 	for _, p := range lw.params {
 		base1[p.Name] = b.reshape(p.Name, ptrF32x(shape1))
@@ -142,10 +136,10 @@ func (lw *rowLowering) lower() error {
 		lanes := b.ssa("col")
 		b.emit([]string{lanes}, "iota", nil, "", i64w)
 		if start != 0 {
-			lanes = b.binOpI("addi", lanes, lw.constI64("start", start, wide), i64w)
+			lanes = b.binOpI("addi", lanes, b.constI64("start", start, wide), i64w)
 		}
 		t.valid = b.ssa("valid")
-		b.emit([]string{t.valid}, "cmpi", []string{lanes, lw.constI64("d", int64(k.D), wide)}, "{comparison_predicate = less_than, signedness = unsigned}", tileir.NewTile(wide, tileir.Int1))
+		b.emit([]string{t.valid}, "cmpi", []string{lanes, b.constI64("d", int64(k.D), wide)}, "{comparison_predicate = less_than, signedness = unsigned}", tileir.NewTile(wide, tileir.Int1))
 		t.rowCols = b.binOpI("addi", b.broadcast(rowBase, i64w), lanes, i64w)
 		pad := b.constF32("pad", 0, wide)
 		for _, in := range k.Inputs {
@@ -156,10 +150,10 @@ func (lw *rowLowering) lower() error {
 			case cudalower.ColVector:
 				val, lw.tok = b.loadMasked(ptr("%"+in.BufferName(), lw.masked(t, lanes, in.Offset)), t.valid, pad, lw.tok, wide)
 			case cudalower.RowScalar:
-				idx := b.binOpI("addi", b.broadcast(row1, i64w), lw.constI64("off", int64(in.Offset), wide), i64w)
+				idx := b.binOpI("addi", b.broadcast(row1, i64w), b.constI64("off", int64(in.Offset), wide), i64w)
 				val, lw.tok = b.loadTile(ptr("%"+in.BufferName(), idx), lw.tok, wide)
 			case cudalower.Scalar:
-				val, lw.tok = b.loadTile(ptr("%"+in.BufferName(), lw.constI64("off", int64(in.Offset), wide)), lw.tok, wide)
+				val, lw.tok = b.loadTile(ptr("%"+in.BufferName(), b.constI64("off", int64(in.Offset), wide)), lw.tok, wide)
 			default:
 				return unsupported(k.Name, "RowTensor.Kind", "input %s has kind %d", in.Name, in.Kind)
 			}
@@ -210,9 +204,9 @@ func (lw *rowLowering) masked(t *rowTile, idx string, off int) string {
 	wide := []int64{lw.w}
 	i64w := tileir.NewTile(wide, tileir.Int64)
 	if off != 0 {
-		idx = b.binOpI("addi", idx, lw.constI64("off", int64(off), wide), i64w)
+		idx = b.binOpI("addi", idx, b.constI64("off", int64(off), wide), i64w)
 	}
-	return b.selectF(t.valid, idx, lw.constI64("zero", 0, wide), i64w)
+	return b.selectF(t.valid, idx, b.constI64("zero", 0, wide), i64w)
 }
 
 // value emits v's body on tile t.
