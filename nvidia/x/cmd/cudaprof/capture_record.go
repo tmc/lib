@@ -970,29 +970,61 @@ func writeCapture(path string, result captureResult, budget captureArtifactBudge
 	// it can be matched to the module it came from. The census names the
 	// file the agent wrote; the attachment carries that name under its
 	// worker namespace, so the census name is a suffix of it.
-	driverID := func(attachment string) uint32 {
+	//
+	// The census is matched by file name, and two workers can each write a
+	// module-0000-id22.cubin, so a name alone can be ambiguous. Where the
+	// agent recorded digests, the one the stored bytes hash to decides; a
+	// stored image that hashes to none of them is not an image the target
+	// loaded, and reading samples against it would name the wrong code.
+	census := func(attachment string) (captureModule, error) {
+		var named []captureModule
 		for _, m := range result.Modules {
 			if m.File != "" && (attachment == m.File || strings.HasSuffix(attachment, "-"+m.File)) {
-				return m.ID
+				named = append(named, m)
 			}
 		}
-		return 0
+		var got string
+		for _, m := range named {
+			if m.SHA256 == "" {
+				continue
+			}
+			if got == "" {
+				got = fmt.Sprintf("%x", sha256.Sum256(attachments[attachment]))
+			}
+			if m.SHA256 == got {
+				return m, nil
+			}
+		}
+		if got != "" {
+			return captureModule{}, fmt.Errorf("module %s: stored image sha256 %s is not one the target loaded", attachment, got)
+		}
+		if len(named) == 0 {
+			return captureModule{}, nil
+		}
+		return named[0], nil
 	}
 	for _, a := range kept {
 		if !strings.HasSuffix(a.name, ".cubin") {
 			continue
 		}
+		m, err := census(a.name)
+		if err != nil {
+			return nil, err
+		}
 		c.Modules = append(c.Modules, cudacapture.Module{
-			ID:       strings.TrimSuffix(a.name, ".cubin"),
-			DriverID: driverID(a.name),
-			Code:     cudacapture.CodeFiles{CUBIN: a.name},
+			ID:          strings.TrimSuffix(a.name, ".cubin"),
+			DriverID:    m.ID,
+			ImageSHA256: m.SHA256,
+			Code:        cudacapture.CodeFiles{CUBIN: a.name},
 		})
 	}
 	attachUnits(c, result.Activities, attachments)
 	// PC samples are projected after the modules are declared: a sample names
 	// its module by the driver's number, and this is where that number is
 	// attached to a stored image.
-	projectPCSamples(c, result.PCSamples, attachments)
+	if err := projectPCSamples(c, result.PCSamples, attachments); err != nil {
+		return nil, err
+	}
 	projectExecuted(c, attachments)
 	// The top-level code roles describe the capture as a whole and stay
 	// unavailable: there is no single cubin for a process that loaded several.

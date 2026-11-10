@@ -36,6 +36,7 @@ type captureRecordPayload struct {
 	ModuleStored        bool              `json:"module_stored"`
 	ModuleReason        string            `json:"module_reason"`
 	ModuleUnchecked     bool              `json:"module_unchecked"`
+	ModuleSHA256        string            `json:"module_sha256"`
 	PCFunction          string            `json:"pc_function"`
 	PCOffset            uint64            `json:"pc_offset"`
 	PCSamples           uint64            `json:"pc_samples"`
@@ -1121,6 +1122,9 @@ func foldPCSamples(samples []capturePCSample) []capturePCSample {
 // Unchecked marks a load the agent wrote without looking for an earlier copy,
 // because its table of seen modules was already full. Such a record may
 // repeat one that came before it.
+//
+// SHA256 is the digest of the loaded image, computed by the agent whether or
+// not the image was stored. An agent older than the field leaves it empty.
 type captureModule struct {
 	ID        uint32 `json:"module_id"`
 	Size      uint64 `json:"size"`
@@ -1128,6 +1132,7 @@ type captureModule struct {
 	Stored    bool   `json:"stored"`
 	Reason    string `json:"reason,omitempty"`
 	Unchecked bool   `json:"unchecked,omitempty"`
+	SHA256    string `json:"sha256,omitempty"`
 }
 
 // errJournalNotFinalized reports a journal that decoded completely but whose
@@ -1562,6 +1567,7 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 				Stored:    payload.ModuleStored,
 				Reason:    payload.ModuleReason,
 				Unchecked: payload.ModuleUnchecked,
+				SHA256:    payload.ModuleSHA256,
 			})
 		case wire.KindPCSample:
 			// PC samples and the sampler's own summary, gated like module

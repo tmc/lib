@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"sort"
 	"strconv"
 	"sync"
@@ -18,6 +20,10 @@ import (
 // it.
 const pcSampleType = "pc_samples"
 
+// pcOffsetLabel is the numeric label carrying the offset of a sample's
+// instruction from the start of its function, as CUPTI reported it.
+const pcOffsetLabel = "pc_offset"
+
 // projectPCSamples adds the agent's program-counter samples to the capture's
 // profile as a sample type of their own, with the stack shape the profiler
 // writes: a leaf frame named <kernel>.SASS whose line is the instruction's
@@ -30,9 +36,14 @@ const pcSampleType = "pc_samples"
 // is still projected, with no ordinal and no source line. Such a sample reads
 // as unresolved rather than disappearing: the device did the work either way,
 // and a total that silently omits it is wrong in the direction that matters.
-func projectPCSamples(c *cudacapture.Capture, samples []capturePCSample, attachments map[string][]byte) {
+// Every sample also carries the offset CUPTI reported, as the numeric label
+// pc_offset, so its instruction can be found without the ordinal.
+//
+// Each module whose samples were resolved gains an instruction table, which
+// a reader with no disassembler uses in place of the image.
+func projectPCSamples(c *cudacapture.Capture, samples []capturePCSample, attachments map[string][]byte) error {
 	if len(samples) == 0 || c == nil || c.Profile == nil {
-		return
+		return nil
 	}
 	counts := make([]deviceCount, 0, len(samples))
 	reasonNames := make(map[string]struct{})
@@ -44,8 +55,11 @@ func projectPCSamples(c *cudacapture.Capture, samples []capturePCSample, attachm
 	}
 	code := buildModuleCodes(c.Modules, counts, attachments)
 	projectCountsWithCode(c, pcSampleType, "samples", counts, code)
+	if err := attachInstructionTables(c, code); err != nil {
+		return err
+	}
 	if len(reasonNames) == 0 {
-		return
+		return nil
 	}
 	var inv cuptipcsampling.ReasonInventory
 	for name := range reasonNames {
@@ -88,6 +102,32 @@ func projectPCSamples(c *cudacapture.Capture, samples []capturePCSample, attachm
 			projectCountsWithCode(c, dim, "samples", dimCounts, code)
 		}
 	}
+	return nil
+}
+
+// attachInstructionTables adds to c, for each module with a digest whose
+// samples resolved against its disassembly, the table of the functions
+// those samples landed in.
+func attachInstructionTables(c *cudacapture.Capture, code map[uint32]*moduleCode) error {
+	for i := range c.Modules {
+		m := &c.Modules[i]
+		mc := code[m.DriverID]
+		if m.DriverID == 0 || m.ImageSHA256 == "" || mc == nil || mc.dis == nil || len(mc.sampled) == 0 {
+			continue
+		}
+		table := cudacapture.NewInstructionTable(m.ImageSHA256, mc.dis, func(name string) bool { return mc.sampled[name] })
+		data, err := json.Marshal(table)
+		if err != nil {
+			return fmt.Errorf("module %s instruction table: %w", m.ID, err)
+		}
+		name := m.ID + ".instructions.json"
+		if c.Files == nil {
+			c.Files = make(map[string][]byte)
+		}
+		c.Files[name] = data
+		m.Code.Instructions = name
+	}
+	return nil
 }
 
 // A deviceCount is a quantity one instruction of one module accounted for:
@@ -198,11 +238,24 @@ type pcResolved struct {
 // moduleCode is one module's disassembly, or the absence of one. A module
 // whose image the capture did not keep, and a module nvdisasm could not be
 // run on, are the same thing here: the offsets cannot be named, and the
-// samples are projected without them.
+// samples are projected without them. sampled names the functions a sample
+// resolved in, which are the ones its instruction table keeps.
 type moduleCode struct {
-	name  string
-	dis   *cudasass.Disassembly
-	cache map[pcResolveKey]pcResolved
+	name    string
+	dis     *cudasass.Disassembly
+	cache   map[pcResolveKey]pcResolved
+	sampled map[string]bool
+}
+
+// disassembleModule disassembles one module image with nvdisasm. Tests on
+// hosts without nvdisasm replace it with the disassembly a GPU host would
+// produce.
+var disassembleModule = func(cubin []byte) (*cudasass.Disassembly, error) {
+	out, err := cudasass.Disassembler{}.Disassemble(context.Background(), cubin, cudasass.Options{PrintCode: true, SourceLines: true})
+	if err != nil {
+		return nil, err
+	}
+	return cudasass.ParseString(string(out.Stdout))
 }
 
 func newModuleCode(m cudacapture.Module, cubin []byte) *moduleCode {
@@ -210,11 +263,7 @@ func newModuleCode(m cudacapture.Module, cubin []byte) *moduleCode {
 	if len(cubin) == 0 {
 		return c
 	}
-	out, err := cudasass.Disassembler{}.Disassemble(context.Background(), cubin, cudasass.Options{PrintCode: true, SourceLines: true})
-	if err != nil {
-		return c
-	}
-	dis, err := cudasass.ParseString(string(out.Stdout))
+	dis, err := disassembleModule(cubin)
 	if err != nil {
 		return c
 	}
@@ -247,6 +296,10 @@ func (c *moduleCode) resolve(function string, offset uint64) (name string, ordin
 		if in.Address == offset {
 			res := pcResolved{name: fn.Name, ordinal: i + 1, file: in.SourceFile, line: in.SourceLine}
 			c.cache[key] = res
+			if c.sampled == nil {
+				c.sampled = make(map[string]bool)
+			}
+			c.sampled[fn.Name] = true
 			return res.name, res.ordinal, res.file, res.line
 		}
 	}
@@ -277,6 +330,8 @@ func (b *pcBuilder) add(s deviceCount, code *moduleCode) {
 	locs = append(locs, b.location(name, file, int64(line)))
 	sample := &profile.Sample{Location: locs, Value: make([]int64, b.width)}
 	sample.Value[b.width-1] = s.Value
+	sample.NumLabel = map[string][]int64{pcOffsetLabel: {int64(s.Offset)}}
+	sample.NumUnit = map[string][]string{pcOffsetLabel: {"bytes"}}
 	if s.ModuleID != 0 {
 		sample.Label = map[string][]string{"module_id": {strconv.FormatUint(uint64(s.ModuleID), 10)}}
 	}

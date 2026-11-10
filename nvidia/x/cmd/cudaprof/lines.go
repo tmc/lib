@@ -149,10 +149,12 @@ func printCaptureLines(w io.Writer, cap *cudacapture.Capture, kernel, sample, fo
 
 // moduleView is the capture as that one module saw it: the module's own code
 // files and the samples labelled with its identity. Two modules can hold a
-// kernel of the same name, so only labelled samples are a module's own.
+// kernel of the same name, so only labelled samples are a module's own. The
+// view keeps the module itself, whose image digest is what its instruction
+// table is checked against.
 func moduleView(cap *cudacapture.Capture, mod cudacapture.Module) *cudacapture.Capture {
 	local := *cap
-	local.Code, local.Modules = mod.Code, nil
+	local.Code, local.Modules = mod.Code, []cudacapture.Module{mod}
 	// A module that names no unit of its own still belongs to whatever
 	// program the capture as a whole was generated from.
 	if local.Code.Unit == "" {
@@ -260,7 +262,9 @@ func findKernel(dis *cudasass.Disassembly, kernel string) *cudasass.Function {
 
 // captureDisassembly parses the capture's SASS or, when it holds only
 // CUBINs, disassembles each of them with nvdisasm, whose line comments
-// carry the same file and line the SASS would.
+// carry the same file and line the SASS would. A module that carries an
+// instruction table is read from the table instead, which needs no
+// nvdisasm and holds the functions the capture sampled.
 func captureDisassembly(cap *cudacapture.Capture) (*cudasass.Disassembly, error) {
 	if sass, ok := capturefiles.SASS(cap); ok {
 		dis, err := cudasass.ParseString(string(sass))
@@ -270,10 +274,22 @@ func captureDisassembly(cap *cudacapture.Capture) (*cudasass.Disassembly, error)
 		return dis, nil
 	}
 	var cubins [][]byte
+	var tabled []*cudasass.Function
 	for _, m := range cap.Modules {
+		table, err := cudacapture.ModuleInstructions(cap, m)
+		if err != nil {
+			return nil, err
+		}
+		if table != nil {
+			tabled = append(tabled, table.Disassembly().Functions...)
+			continue
+		}
 		if data := cap.Files[m.Code.CUBIN]; len(data) > 0 {
 			cubins = append(cubins, data)
 		}
+	}
+	if len(cubins) == 0 && len(tabled) > 0 {
+		return &cudasass.Disassembly{Functions: tabled}, nil
 	}
 	if len(cubins) == 0 {
 		if data, ok := findCUBIN(cap); ok {
@@ -295,6 +311,10 @@ func captureDisassembly(cap *cudacapture.Capture) (*cudasass.Disassembly, error)
 	dis, err := cudasass.ParseString(string(text))
 	if err != nil {
 		return nil, fmt.Errorf("parse nvdisasm output: %w", err)
+	}
+	if len(tabled) > 0 {
+		// A fresh value, so its function index covers both sources.
+		dis = &cudasass.Disassembly{Target: dis.Target, Functions: append(dis.Functions, tabled...)}
 	}
 	return dis, nil
 }
