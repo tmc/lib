@@ -7,7 +7,7 @@
 // lib-nvidia profiling pipeline and provides a dependency-free, offline OTLP
 // protobuf, OTLP JSON, and JSONL reader/writer ([WriteSpansJSONL],
 // [ReadSpansJSONL], [MarshalTraces], [WriteTraces], [MarshalTracesJSON],
-// [WriteTracesJSON], [DecodeExportResponse]) so trace batches can be streamed
+// [WriteTracesJSON], [ReadTracesJSON], [DecodeExportResponse]) so trace batches can be streamed
 // to any [io.Writer] or piped into an external OTLP collector or sender tool.
 //
 // # Span Hierarchy and Attribute Schema
