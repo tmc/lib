@@ -11,7 +11,6 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -34,7 +33,6 @@ inline std::atomic<uint32_t> eg_emu_clc_next_tile{0};
 inline std::atomic<int> eg_emu_clc_errors{0};
 
 inline std::mutex eg_emu_clc_mu;
-inline std::condition_variable eg_emu_clc_cv;
 inline std::vector<std::string> eg_emu_clc_error_msgs;
 inline std::map<uint64_t*, eg_emu_clc_mbar_state> eg_emu_clc_mbars;
 
@@ -109,7 +107,6 @@ inline void eg_emu_clc_try_cancel_async(uint4* response_smem, uint64_t* mbar) {
         st.response = real_resp;
         ++st.issue_seq;
     }
-    eg_emu_clc_cv.notify_all();
 
     if (eg_emu_cur_block) {
         std::lock_guard<std::mutex> lock(eg_emu_cur_block->bar_mu);
@@ -130,27 +127,21 @@ inline void eg_emu_clc_wait(uint64_t* mbar, int phase = 0) {
         eg_emu_clc_record_error("eg_emu_clc_wait", "null mbar pointer");
         return;
     }
-    {
-        std::unique_lock<std::mutex> lock(eg_emu_clc_mu);
-        const auto t0 = std::chrono::steady_clock::now();
-        while (true) {
-            auto it = eg_emu_clc_mbars.find(mbar);
-            if (it != eg_emu_clc_mbars.end()) {
-                eg_emu_clc_mbar_state& st = it->second;
-                if (st.issue_seq > st.wait_seq) {
-                    break;
-                }
-                if (st.issue_seq > 0 && st.last_wait_parity == (phase & 1)) {
-                    return;
-                }
-            }
-            if (std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(500)) {
-                eg_emu_clc_record_error("eg_emu_clc_wait", "timed out waiting for eg_emu_clc_try_cancel_async");
-                return;
-            }
-            eg_emu_clc_cv.wait_for(lock, std::chrono::microseconds(200));
-        }
+    // 0: no request to await yet; 1: a new response; 2: phase already observed.
+    auto state = [mbar, phase] {
+        std::lock_guard<std::mutex> lock(eg_emu_clc_mu);
+        auto it = eg_emu_clc_mbars.find(mbar);
+        if (it == eg_emu_clc_mbars.end()) return 0;
+        const eg_emu_clc_mbar_state& st = it->second;
+        if (st.issue_seq > st.wait_seq) return 1;
+        if (st.issue_seq > 0 && st.last_wait_parity == (phase & 1)) return 2;
+        return 0;
+    };
+    if (!eg_emu_spin_until([state] { return state() != 0; })) {
+        eg_emu_clc_record_error("eg_emu_clc_wait", "no eg_emu_clc_try_cancel_async can complete the wait");
+        return;
     }
+    if (state() == 2) return;
 
     // Adversarial delay: wait until all other live threads in the block are
     // blocked (or up to a short bound) so any unsynchronized reader observes
@@ -188,7 +179,6 @@ inline void eg_emu_clc_wait(uint64_t* mbar, int phase = 0) {
             }
         }
     }
-    eg_emu_clc_cv.notify_all();
 }
 
 // eg_emu_clc_query_is_canceled emulates

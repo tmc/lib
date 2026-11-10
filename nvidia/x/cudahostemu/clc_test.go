@@ -202,3 +202,52 @@ __global__ void clc_bad_first_ctaid(uint32_t* out) {
 		})
 	}
 }
+
+// TestCLCWaitProgress checks that eg_emu_clc_wait waits for a slow
+// eg_emu_clc_try_cancel_async and fails when no thread can issue one.
+func TestCLCWaitProgress(t *testing.T) {
+	tests := []struct {
+		name    string
+		issuer  string // thread 1's code before it issues the request
+		wantSub string // error substring, or "" for success
+	}{
+		{"request slower than 500ms", "std::this_thread::sleep_for(std::chrono::milliseconds(700));", ""},
+		{"no request", "return;", "no eg_emu_clc_try_cancel_async can complete the wait"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src := `
+__global__ void clc_slow(uint32_t* out) {
+    __shared__ uint4 resp;
+    __shared__ uint64_t mbar;
+    if (threadIdx.x == 0) eg_emu_mbar_init(&mbar, 1);
+    __syncthreads();
+    if (threadIdx.x == 1) {
+        ` + tt.issuer + `
+        eg_emu_clc_try_cancel_async(&resp, &mbar);
+    }
+    if (threadIdx.x == 0) {
+        eg_emu_clc_wait(&mbar, 0);
+        out[blockIdx.x] = eg_emu_clc_query_is_canceled(resp) ? 1u : 2u;
+    }
+}`
+			out := make([]byte, 4)
+			err := RunWithCLC(context.Background(), src, 1, 2, Dim3{X: 32}, 0, BufferArg("out", "uint32_t", out))
+			if errors.Is(err, ErrNoCompiler) {
+				t.Skip(err)
+			}
+			if tt.wantSub == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if v := binary.LittleEndian.Uint32(out); v != 1 {
+					t.Errorf("out[0] = %d, want 1 (canceled)", v)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantSub) {
+				t.Fatalf("RunWithCLC error = %v, want %q", err, tt.wantSub)
+			}
+		})
+	}
+}

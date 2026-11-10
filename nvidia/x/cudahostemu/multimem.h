@@ -376,7 +376,7 @@ inline void eg_emu_nvlink_barrier(void* flag_ptr, int num_ranks, uint32_t epoch 
             st->completed = true;
             st->cv.notify_all();
         } else {
-            const bool ok = st->cv.wait_for(lock, std::chrono::milliseconds(1500), [&] { return st->completed; });
+            const bool ok = st->cv.wait_for(lock, eg_emu_wait_timeout(), [&] { return st->completed; });
             if (!ok) {
                 char msg[256];
                 std::snprintf(msg, sizeof(msg),
