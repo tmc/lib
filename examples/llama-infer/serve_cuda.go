@@ -24,6 +24,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cublasltx"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudagraph"
+	"github.com/tmc/lib/nvidia/x/cudakv"
 	"github.com/tmc/lib/nvidia/x/cudalaunch"
 	"github.com/tmc/lib/nvidia/x/cudamem"
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
@@ -128,6 +129,7 @@ type serveStep struct {
 	layers              []serveLayer
 	invFreq             cudamem.Slice[float32]
 	kCache, vCache      cudamem.Slice[uint16]
+	kvLayout            cudakv.Layout // of kCache and of vCache, as serve.cu addresses them
 
 	x, qkv, gu, logits cudamem.Slice[float32]
 	partial            cudamem.Slice[float32] // split attention results
@@ -472,7 +474,11 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 	h, inter, vocab := cfg.HiddenSize, cfg.IntermediateSize, cfg.VocabSize
 	qDim, kvDim := cfg.NumAttentionHeads*hd, cfg.NumKeyValueHeads*hd
 	qkvDim := qDim + 2*kvDim
-	s := &serveStep{dev: dev, cfg: cfg, slots: slots, prefillRows: prefillRows, maxRows: maxRows,
+	kvLayout := cudakv.Layout{Codec: cudakv.BF16, Slots: slots, Layers: cfg.NumHiddenLayers, Tokens: cfg.MaxSeqLen, Heads: cfg.NumKeyValueHeads, HeadDim: hd}
+	if err := kvLayout.Check(); err != nil {
+		return nil, fmt.Errorf("serve step: kv cache: %w", err)
+	}
+	s := &serveStep{dev: dev, cfg: cfg, slots: slots, prefillRows: prefillRows, maxRows: maxRows, kvLayout: kvLayout,
 		runtimeSnapshot: snapshot, graphs: map[serveShape]*cudagraph.Exec{},
 		eager:    snapshot.Prefill.Eager,
 		tiled:    hd == 64 && group*servePrefillTile == 64 && !snapshot.Prefill.UntiledAttention,
@@ -532,7 +538,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 	s.initPrefixCache(tracker)
 
 	R := s.maxRows
-	cacheLen := slots * cfg.NumHiddenLayers * cfg.MaxSeqLen * kvDim
+	cacheLen := int(s.kvLayout.Elements())
 	a := cudamem.NewTrackedArena(dev, tracker)
 	s.arena = a
 	s.invFreq = cudamem.AllocIn[float32](a, "serve-inv-freq", len(invFreq))

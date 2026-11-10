@@ -401,7 +401,11 @@ func (b *serveBackend) corruptSlotKV(slot int) error {
 	}
 	return b.step.dev.WithContext(func() error {
 		for layer := 0; layer < pg.layers; layer++ {
-			off := (slot*pg.layers + layer) * pg.maxSeq * pg.kvDim
+			off64, err := b.step.kvLayout.Index(slot, layer, 0, 0)
+			if err != nil {
+				return err
+			}
+			off := int(off64)
 			if err := b.step.kCache.Slice(off, off+blockElems).CopyFromHost(garbage); err != nil {
 				return err
 			}

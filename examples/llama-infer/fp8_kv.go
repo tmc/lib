@@ -1,15 +1,18 @@
 package main
 
-// Host-side half of the FP8 KV path: the switches that select it and the
-// reference E4M3 codec the device kernels mirror bit for bit. Nothing here
-// touches a device, so this file has no build tag and its tests run on every
-// host. The device half is fp8_kv_cuda.go.
+// Host-side half of the FP8 KV path: the switches that select it, the
+// reference E4M3 codec the device kernels mirror bit for bit, and the kernel
+// source, addressed through a cudakv.Layout. Nothing here touches a device,
+// so this file has no build tag and its tests run on every host, the kernels
+// under cudahostemu. The device half is fp8_kv_cuda.go.
 
 import (
 	"fmt"
 	"math"
 	"os"
 	"strconv"
+
+	"github.com/tmc/lib/nvidia/x/cudakv"
 )
 
 // fp8KVEnabled reports whether the FP8 KV path was explicitly requested. Like
@@ -99,4 +102,93 @@ func fp8E4M3Value(c uint8) float32 {
 // with scale: the reference for the device store and dequantize kernels.
 func fp8KVRoundTrip(x, scale float32) float32 {
 	return fp8E4M3Value(fp8E4M3(x/scale)) * scale
+}
+
+// fp8KVKernelsCUDA holds the store and dequantize kernels. The codec is the
+// one in this file, operation for operation on the same bits, so the host
+// reference and the device agree exactly; keep the two in step. The kernels
+// address the cache through kv_index and kv_scale_index, which
+// [fp8KVSource] prepends from the cache's [cudakv.Layout].
+const fp8KVKernelsCUDA = `
+__device__ __forceinline__ unsigned char fp8_e4m3(float x) {
+    unsigned int b = __float_as_uint(x);
+    unsigned char sign = (unsigned char)((b >> 31) << 7);
+    b &= 0x7fffffffu;
+    if (b > 0x7f800000u) return sign | 0x7f;
+    if (b >= 0x43e00000u) return sign | 0x7e;
+    unsigned int exp = b >> 23, mant = b & 0x7fffffu;
+    if (exp >= 121u) {
+        unsigned int code = ((exp - 120u) << 3) | (mant >> 20);
+        unsigned int rem = mant & 0xfffffu;
+        if (rem > 0x80000u || (rem == 0x80000u && (code & 1u))) code++;
+        return sign | (unsigned char)code;
+    }
+    unsigned int shift = 141u - exp;
+    if (shift >= 25u) return sign;
+    unsigned int full = mant | 0x800000u;
+    unsigned int m = full >> shift;
+    unsigned int rem = full & ((1u << shift) - 1u);
+    unsigned int half = 1u << (shift - 1u);
+    if (rem > half || (rem == half && (m & 1u))) m++;
+    return sign | (unsigned char)m;
+}
+
+__device__ __forceinline__ float fp8_e4m3_value(unsigned char c) {
+    int e = (c >> 3) & 0xf, m = c & 7;
+    float v;
+    if (e == 0) v = (float)m * (1.0f / 512.0f);
+    else if (e == 15 && m == 7) v = __int_as_float(0x7fc00000);
+    else v = (float)(8 + m) * exp2f((float)(e - 10));
+    return (c & 0x80) ? -v : v;
+}
+
+// FP8StoreKV writes position pos of one layer: k and v are one token's
+// [KV_HEADS, KV_HEAD_DIM].
+extern "C" __global__ void FP8StoreKV(
+    const float* __restrict__ k, const float* __restrict__ v,
+    unsigned char* __restrict__ k_cache, unsigned char* __restrict__ v_cache,
+    const float* __restrict__ k_scale, const float* __restrict__ v_scale,
+    int pos)
+{
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= KV_HEADS * KV_HEAD_DIM) return;
+    int h = i / KV_HEAD_DIM;
+    long long e = kv_index(0, 0, pos, h) + i % KV_HEAD_DIM;
+    long long s = kv_scale_index(0, 0, pos, h);
+    k_cache[e] = fp8_e4m3(k[i] / k_scale[s]);
+    v_cache[e] = fp8_e4m3(v[i] / v_scale[s]);
+}
+
+// FP8DequantKV expands positions 0..seq_len-1 of one layer into float32
+// buffers of [seq_len, KV_HEADS, KV_HEAD_DIM], the dense layout the
+// attention kernel reads.
+extern "C" __global__ void FP8DequantKV(
+    const unsigned char* __restrict__ k_cache, const unsigned char* __restrict__ v_cache,
+    const float* __restrict__ k_scale, const float* __restrict__ v_scale,
+    float* __restrict__ k_out, float* __restrict__ v_out,
+    int seq_len)
+{
+    int per_token = KV_HEADS * KV_HEAD_DIM;
+    int total = seq_len * per_token;
+    for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < total; i += blockDim.x * gridDim.x) {
+        int t = i / per_token, h = (i % per_token) / KV_HEAD_DIM;
+        long long e = kv_index(0, 0, t, h) + i % KV_HEAD_DIM;
+        long long s = kv_scale_index(0, 0, t, h);
+        k_out[i] = fp8_e4m3_value(k_cache[e]) * k_scale[s];
+        v_out[i] = fp8_e4m3_value(v_cache[e]) * v_scale[s];
+    }
+}
+`
+
+// fp8KVSource returns the store and dequantize kernels for one layer of an
+// FP8 cache of layout l: l's address helpers, then fp8KVKernelsCUDA.
+func fp8KVSource(l cudakv.Layout) (string, error) {
+	if l.Codec != cudakv.FP8E4M3 || l.Scale == cudakv.NoScale || l.Slots != 1 || l.Layers != 1 {
+		return "", fmt.Errorf("fp8 kv: kernels address one layer of a scaled fp8 cache, not %+v", l)
+	}
+	h, err := l.CUDA("kv")
+	if err != nil {
+		return "", fmt.Errorf("fp8 kv: %w", err)
+	}
+	return h + fp8KVKernelsCUDA, nil
 }
