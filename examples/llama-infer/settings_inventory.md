@@ -72,6 +72,7 @@ Opt-in `-spec-ngram=1..3` prepares the singleton verification graph widths up to
 | `model.precision` | `model.Precision` | `-precision` | — | `string` | `""` | `empty\|f32\|f16\|bf16\|fp8` | `restart_only` | `startup` | Model precision |
 | `model.dtype` | `model.DType` | `-dtype` | — | `string` | `""` | `empty\|f32\|f16\|bf16\|fp8` | `restart_only` | `startup` | Precision alias |
 | `model.max_seq_len` | `model.MaxSeqLen` | `-max-seq-len` | — | `int` | `2048` | `32..131072` | `restart_only` | `startup` | Max sequence length |
+| `model.mmap_weights` | `model.MMapWeights` | `-mmap-weights` | — | `bool` | `false` | `false\|true` | `restart_only` | `startup` | Reads checkpoint weights in place through a registered read-only mapping; refused without coherent unified memory |
 | `kv.fp8_enabled` | `model.FP8KV` | — | `LLAMA_INFER_FP8_KV` | `bool` | `false` | `false\|true` | `restart_only` | `startup` | CLI FP8 KV cache |
 | `kv.fp8_scale` | `model.FP8KVScale` | — | `LLAMA_INFER_FP8_KV_SCALE` | `float64` | `1` | `>0` | `restart_only` | `startup` | CLI FP8 KV scale |
 | `kv.paged_enabled` | `model.PagedKV` | — | `LLAMA_INFER_PAGED_KV` | `bool` | `false` | `false\|true` | `restart_only` | `startup` | CLI paged KV cache |
@@ -94,6 +95,7 @@ Opt-in `-spec-ngram=1..3` prepares the singleton verification graph widths up to
 | `cli.replay_reproducer` | `server.ReplayReproducer` | `-replay-reproducer` | — | `string` | `""` | `path` | `restart_only` | `startup` | Replays a step reproducer bundle, prints its step times as JSON and exits |
 | `cli.replay_runs` | `server.ReplayRuns` | `-replay-runs` | — | `int` | `20` | `1..100000` | `restart_only` | `startup` | Timed runs in each of the two replay blocks |
 | `cli.replay_test_delay_ns` | `server.ReplayTestDelayNS` | `-replay-test-delay` | — | `int64` | `0` | `0..1000000000 ns` | `restart_only` | `startup` | Stores nanoseconds; CLI accepts Go duration syntax; adds the flight delay kernel to every replayed step |
+| `cli.mmap_pack` | `server.MMapPack` | `-mmap-pack` | — | `string` | `""` | `path` | `restart_only` | `startup` | Rewrites `-path` with tensors aligned for `-mmap-weights` and exits |
 | `serve.descriptors` | `server.ServeDescriptors` | `-serve-descriptors` | — | `bool` | `false` | `false\|true` | `restart_only` | `startup` | Drives each serve step through a step descriptor |
 | `serve.descriptor_log_path` | `server.ServeDescriptorLog` | `-serve-descriptor-log` | — | `string` | `""` | `path` | `restart_only` | `startup` | Rotating step descriptor log, with `-serve-descriptors` |
 | `serve.descriptor_log_max_bytes` | `server.ServeDescriptorLogMaxBytes` | `-serve-descriptor-log-max-bytes` | — | `int` | `268435456` | `>=1` | `restart_only` | `startup` | Descriptor log file size before rotation |

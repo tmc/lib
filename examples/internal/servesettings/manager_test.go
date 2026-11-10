@@ -558,6 +558,7 @@ func TestRegistryDefaultsMatchBaseline(t *testing.T) {
 		{"model.precision", ""},
 		{"model.dtype", ""},
 		{"model.max_seq_len", 2048},
+		{"model.mmap_weights", false},
 		{"kv.fp8_enabled", false},
 		{"kv.fp8_scale", float64(1)},
 		{"kv.paged_enabled", false},
@@ -580,6 +581,7 @@ func TestRegistryDefaultsMatchBaseline(t *testing.T) {
 		{"cli.replay_reproducer", ""},
 		{"cli.replay_runs", 20},
 		{"cli.replay_test_delay_ns", int64(0)},
+		{"cli.mmap_pack", ""},
 		{"serve.descriptors", false},
 		{"serve.descriptor_log_path", ""},
 		{"serve.descriptor_log_max_bytes", 256 << 20},
@@ -627,6 +629,46 @@ func TestRegistryDefaultsMatchBaseline(t *testing.T) {
 			}
 			if got := fieldValue(snap, sp); got != tt.want {
 				t.Fatalf("%s snapshot value = %v (%T), want %v (%T)", tt.key, got, got, tt.want, tt.want)
+			}
+		})
+	}
+}
+
+func TestMMapWeightsBootstrap(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		flags   map[string]string
+		want    bool
+		wantErr bool
+	}{
+		{name: "default off", want: false},
+		{name: "flag on", flags: map[string]string{"mmap-weights": "true"}, want: true},
+		{name: "tensor parallel", flags: map[string]string{"mmap-weights": "true", "serve-tp": "2"}, wantErr: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// The setting is flag-only: an environment that names it
+			// must not turn it on.
+			values, sources, err := BootstrapValues(tt.flags, func(k string) (string, bool) {
+				if strings.Contains(k, "MMAP") {
+					return "1", true
+				}
+				return "", false
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			m, err := New(Options{Bootstrap: values, BootstrapSources: sources})
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("mmap weights with tensor parallelism accepted")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := m.Snapshot().Model.MMapWeights; got != tt.want {
+				t.Fatalf("MMapWeights = %t, want %t", got, tt.want)
 			}
 		})
 	}

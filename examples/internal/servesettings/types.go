@@ -225,6 +225,7 @@ type Model struct {
 	WeightDType    string  `json:"weight_dtype"`
 	TensorParallel int     `json:"tensor_parallel"`
 	MXFP4          bool    `json:"mxfp4"`
+	MMapWeights    bool    `json:"mmap_weights"`
 }
 
 func (m Model) Validate() error {
@@ -233,6 +234,9 @@ func (m Model) Validate() error {
 	}
 	if m.TensorParallel != 0 && m.TensorParallel != 1 && m.TensorParallel != 2 {
 		return fmt.Errorf("serve.tensor_parallel must be 1 or 2")
+	}
+	if m.MMapWeights && m.TensorParallel == 2 {
+		return fmt.Errorf("model.mmap_weights requires serve.tensor_parallel 1: tensor parallelism shards weights into device memory")
 	}
 	if m.ServeSlots < 0 || m.ServeSlots > 64 {
 		return fmt.Errorf("serve.slots outside 0..64")
@@ -276,6 +280,8 @@ type Server struct {
 	BenchCount     int    `json:"bench_count"`
 	InferbenchSpec string `json:"inferbench_spec"`
 	HomeDir        string `json:"home_dir"`
+	// MMapPack is llama-infer's -mmap-pack output directory.
+	MMapPack string `json:"mmap_pack"`
 	// ReplayDescriptors and the ServeDescriptor fields are the step
 	// descriptor flags of llama-infer; see its serve_stepdesc.go.
 	ReplayDescriptors          string `json:"replay_descriptors"`
