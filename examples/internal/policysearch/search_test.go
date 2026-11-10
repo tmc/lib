@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/examples/internal/pdsim"
+	"github.com/tmc/lib/nvidia/x/goodput"
 )
 
 // planted is an Evaluator whose goodput per candidate and cell is fixed.
@@ -105,9 +106,9 @@ func TestSearchErrors(t *testing.T) {
 	}
 }
 
-var testSLO = SLO{TTFTP99: time.Second, ITLP99: 35 * time.Millisecond}
+var testSLO = goodput.SLO{TTFTP99: time.Second, ITLP99: 35 * time.Millisecond}
 
-func nodeSim(slo SLO) *Simulator {
+func nodeSim(slo goodput.SLO) *Simulator {
 	return &Simulator{Config: pdsim.DefaultSimConfig(pdsim.DefaultL4Llama1BCostModel(), pdsim.LevelNode, 2), SLO: slo}
 }
 
@@ -125,7 +126,7 @@ func TestSimulatorScoresOnlyRunsMeetingSLO(t *testing.T) {
 		t.Errorf("generous slo: met=%v goodput=%.2f req/s=%.2f, want met with goodput = req/s",
 			met.MetSLO, met.Goodput, met.Metrics.ReqPerSec)
 	}
-	tight := SLO{TTFTP99: time.Second, ITLP99: time.Millisecond}
+	tight := goodput.SLO{TTFTP99: time.Second, ITLP99: time.Millisecond}
 	miss, err := nodeSim(tight).Evaluate(c, cell)
 	if err != nil {
 		t.Fatal(err)
@@ -134,7 +135,7 @@ func TestSimulatorScoresOnlyRunsMeetingSLO(t *testing.T) {
 		t.Errorf("1ms itl slo: met=%v goodput=%.2f (itl p99 %.1fms), want a miss scoring 0",
 			miss.MetSLO, miss.Goodput, miss.Metrics.ITLP99MS)
 	}
-	if _, err := nodeSim(SLO{}).Evaluate(c, cell); err == nil {
+	if _, err := nodeSim(goodput.SLO{}).Evaluate(c, cell); err == nil {
 		t.Error("zero slo: want error")
 	}
 }

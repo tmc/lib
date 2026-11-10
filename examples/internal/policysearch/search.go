@@ -5,34 +5,19 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"time"
 
 	"github.com/tmc/lib/examples/internal/pdsim"
+	"github.com/tmc/lib/nvidia/x/goodput"
 )
 
-// SLO is the goodput target: a run counts only if both p99s meet their
-// targets. The zero value is not usable; every search states its SLO.
-type SLO struct {
-	TTFTP99 time.Duration
-	ITLP99  time.Duration
-}
-
-func (s SLO) String() string {
-	return fmt.Sprintf("ttft_p99<=%gms itl_p99<=%gms",
-		float64(s.TTFTP99)/float64(time.Millisecond), float64(s.ITLP99)/float64(time.Millisecond))
-}
-
-func (s SLO) validate() error {
-	if s.TTFTP99 <= 0 || s.ITLP99 <= 0 {
-		return fmt.Errorf("slo %v: both targets must be positive", s)
+// outcome converts simulator metrics to a goodput outcome. Latencies round
+// up to the nanosecond, so a p99 over its target stays over it.
+func outcome(m pdsim.SimMetrics) goodput.Outcome {
+	return goodput.Outcome{
+		Requests: m.NumRequests,
+		TTFTP99:  goodput.Millis(m.TTFTP99MS),
+		ITLP99:   goodput.Millis(m.ITLP99MS),
 	}
-	return nil
-}
-
-// Met reports whether m meets both p99 targets.
-func (s SLO) Met(m pdsim.SimMetrics) bool {
-	ms := func(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
-	return m.TTFTP99MS <= ms(s.TTFTP99) && m.ITLP99MS <= ms(s.ITLP99)
 }
 
 // A Cell is one workload point. If Concurrency is positive the cell runs
@@ -73,12 +58,12 @@ type Evaluator interface {
 // Simulator is an Evaluator that runs pdsim.
 type Simulator struct {
 	Config pdsim.SimConfig
-	SLO    SLO
+	SLO    goodput.SLO
 }
 
 // Evaluate runs c in cell and scores it against s.SLO.
 func (s *Simulator) Evaluate(c Candidate, cell Cell) (Score, error) {
-	if err := s.SLO.validate(); err != nil {
+	if err := s.SLO.Validate(); err != nil {
 		return Score{}, err
 	}
 	if c.Policy == nil {
@@ -102,7 +87,7 @@ func (s *Simulator) Evaluate(c Candidate, cell Cell) (Score, error) {
 	} else {
 		m = pdsim.RunCappedOpenLoop(cfg, c.Policy, cell.Requests, cell.Cap)
 	}
-	sc := Score{MetSLO: s.SLO.Met(m), Metrics: m}
+	sc := Score{MetSLO: s.SLO.Met(outcome(m)), Metrics: m}
 	if sc.MetSLO {
 		sc.Goodput = m.ReqPerSec
 	}
@@ -179,7 +164,7 @@ func Search(eval Evaluator, cands []Candidate, cells []Cell) (*Result, error) {
 
 // Table formats the goodput matrix under slo, one row per candidate,
 // marking each cell's best with * and the extracted choice with >.
-func (r *Result) Table(slo SLO) string {
+func (r *Result) Table(slo goodput.SLO) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "goodput req/s at %v\n", slo)
 	fmt.Fprintf(&b, "%-2s%-44s", "", "candidate")

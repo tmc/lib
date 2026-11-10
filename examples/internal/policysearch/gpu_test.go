@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/examples/internal/pdsim"
+	"github.com/tmc/lib/nvidia/x/goodput"
 )
 
 func TestGPUThetaEncoding(t *testing.T) {
@@ -107,7 +108,7 @@ func TestBadThetaLosesCells(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	slo := SLO{TTFTP99: time.Second, ITLP99: 35 * time.Millisecond}
+	slo := goodput.SLO{TTFTP99: time.Second, ITLP99: 35 * time.Millisecond}
 	sim := &Simulator{Config: pdsim.DefaultSimConfig(m, pdsim.LevelGPU, 1), SLO: slo}
 	res, err := Search(sim, cands, gpuCells())
 	if err != nil {

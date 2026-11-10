@@ -7,10 +7,11 @@ import (
 
 	"github.com/tmc/lib/examples/internal/pdsim"
 	"github.com/tmc/lib/examples/internal/policysearch"
+	"github.com/tmc/lib/nvidia/x/goodput"
 )
 
 func Example() {
-	slo := policysearch.SLO{TTFTP99: time.Second, ITLP99: 15 * time.Millisecond}
+	slo := goodput.SLO{TTFTP99: time.Second, ITLP99: 15 * time.Millisecond}
 	sim := &policysearch.Simulator{
 		Config: pdsim.DefaultSimConfig(pdsim.DefaultL4Llama1BCostModel(), pdsim.LevelNode, 2),
 		SLO:    slo,
@@ -34,17 +35,4 @@ func Example() {
 	fmt.Println(res.Candidates[res.Best].Name)
 	// Output:
 	// roles=1P/1D/0M
-}
-
-func ExampleRateLadder_Search() {
-	// A server that meets the SLO up to 7.3 req/s.
-	meets := func(rate float64, run int) (bool, error) { return rate <= 7.3, nil }
-	l := policysearch.RateLadder{Lo: 1, Hi: 20, Tol: 0.05, Runs: 2}
-	res, err := l.Search(meets)
-	if err != nil {
-		log.Fatal(err)
-	}
-	fmt.Printf("goodput %.2f req/s after %d rates\n", res.Goodput, len(res.Trials))
-	// Output:
-	// goodput 7.25 req/s after 10 rates
 }
