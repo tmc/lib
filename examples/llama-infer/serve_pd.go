@@ -36,6 +36,14 @@ import (
 //     drains first: to split, GPU 0's own requests finish before the
 //     hand-off starts; to mixed, the hand-offs in flight finish before
 //     GPU 0 takes requests again.
+//
+// serve.pd_roles is off by default, and nothing turns it on. On two L4s
+// with Llama 3.2 1B (lane 55 L4 closeout, 2026-11-10, report.md under
+// 20261110-lane-55-l4), against mixed2, split lowered ITL p99 in all 8
+// workload and concurrency cells but raised TTFT p99 in all 8 and lowered
+// throughput in 7 (27-35% at 128 concurrent requests); dynamic was worse
+// on throughput and TTFT p99 in all 8. Split trades throughput and TTFT
+// for steadier decode latency; it is not an overall improvement.
 
 // continuousSubmitter is what the server needs of its continuous
 // scheduler: one scheduler, or the two-GPU router over two.
