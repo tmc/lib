@@ -30,6 +30,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
 	"github.com/tmc/lib/nvidia/x/cudasass"
+	"github.com/tmc/lib/nvidia/x/pairedtiming"
 )
 
 const deltaUsage = "usage: cudaprof delta [-ops FILE|default|ds4] [-marker [ENGINE=]REGEX ...] [-token-kernel [ENGINE=]REGEX ...] [-digest ARM=DIGEST ...] [-position-start [ARM=]N ...] [-census] [-prefill-index N] [-servebench FILE] [-uncaptured ARM=FILE ...] [-kernels REGEX] [-gaps] [-ncu DIR] [-otlp FILE] [-otlp-file FILE] [-gate] [-allow-untrusted] [-json] A.pprof[,A2.pprof...] B.pprof[,B2.pprof...] [C.pprof[,C2.pprof...]...]"
@@ -4038,6 +4039,18 @@ func isTargetLabel(name string) bool {
 	return l == "target" || l == "cand" || l == "candidate" || strings.HasPrefix(l, "target-") || strings.HasPrefix(l, "cand-") || strings.HasPrefix(l, "candidate-") || strings.HasPrefix(l, "target_") || strings.HasPrefix(l, "candidate_")
 }
 
+// gateRegressed reports whether a metric regressed: the target arm's step
+// time exceeds the baseline's by more than the A/A floor, and so does the
+// paired ABBA median, by [pairedtiming.Decide] at p < 0.05. All times are in
+// milliseconds.
+func gateRegressed(deltaMS, pairedMS, floorMS, p float64) bool {
+	if deltaMS <= floorMS {
+		return false
+	}
+	o, _ := pairedtiming.Decide(pairedMS, floorMS, p, 0.05)
+	return o == pairedtiming.Slower
+}
+
 func evaluateDeltaGate(report *DeltaReport) *DeltaGateResult {
 	if report == nil || len(report.Arms) < 2 {
 		return &DeltaGateResult{
@@ -4261,11 +4274,7 @@ func evaluateDeltaGate(report *DeltaReport) *DeltaGateResult {
 					}
 				}
 				aaFloorMS = round4(aaFloorMS)
-				medDeltaMS := reg.MedianDeltaNs / 1e6
-				if deltaMS <= aaFloorMS || medDeltaMS <= aaFloorMS {
-					continue
-				}
-				if reg.SignTestPValue >= 0.05 {
+				if !gateRegressed(deltaMS, reg.MedianDeltaNs/1e6, aaFloorMS, reg.SignTestPValue) {
 					continue
 				}
 				res.Regressions = append(res.Regressions, DeltaGateRegression{

@@ -1468,6 +1468,27 @@ func TestDeltaOTLPIncludesNCUJoinedAttributes(t *testing.T) {
 	}
 }
 
+func TestDeltaGateRegressed(t *testing.T) {
+	tests := []struct {
+		name                       string
+		deltaMS, pairedMS, floorMS float64
+		p                          float64
+		want                       bool
+	}{
+		{"regression", 0.5, 0.4, 0.1, 0.01, true},
+		{"arm delta within floor", 0.1, 0.4, 0.1, 0.01, false},
+		{"paired median within floor", 0.5, 0.1, 0.1, 0.01, false},
+		{"paired median faster", 0.5, -0.4, 0.1, 0.01, false},
+		{"not significant", 0.5, 0.4, 0.1, 0.05, false},
+		{"zero floor", 0.01, 0.01, 0, 0.04, true},
+	}
+	for _, tt := range tests {
+		if got := gateRegressed(tt.deltaMS, tt.pairedMS, tt.floorMS, tt.p); got != tt.want {
+			t.Errorf("%s: gateRegressed = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
 func TestDeltaGateABBARegressionAndSpills(t *testing.T) {
 	dir := t.TempDir()
 
