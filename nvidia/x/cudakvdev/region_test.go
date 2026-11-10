@@ -220,14 +220,14 @@ func TestRegionConcurrent(t *testing.T) {
 				}
 				rng := rand.New(rand.NewPCG(seed, 3))
 				var mu sync.Mutex
-				r.yield = func() {
+				r.m = &atomicMemory{w: r.w, yield: func() {
 					mu.Lock()
 					y := rng.IntN(4) == 0
 					mu.Unlock()
 					if y {
 						runtime.Gosched()
 					}
-				}
+				}}
 				stress(t, r, tt.actors, tt.steps, seed)
 				s, err := Decode(tt.c, r.Words())
 				if err != nil {

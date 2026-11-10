@@ -14,11 +14,46 @@ import (
 type Region struct {
 	c Config
 	w []uint64
+	m memory
+}
 
-	// yield, if non-nil, is called before every atomic access, so tests can
+// memory is the region's view of its words. Each method is one device
+// memory operation with the device's ordering: load is ld.acquire, store is
+// st.release, and the read-modify-writes are atom.acq_rel, all at gpu scope.
+// Region's methods touch the words only through it, so a checker can supply
+// a memory that controls the interleaving or delays visibility.
+type memory interface {
+	load(i int) uint64
+	store(i int, v uint64)
+	add(i int, d uint64) uint64 // returns the old value
+	cas(i int, old, new uint64) bool
+	and(i int, v uint64) uint64 // returns the old value
+	or(i int, v uint64) uint64  // returns the old value
+}
+
+// atomicMemory is memory on a word slice with sync/atomic.
+type atomicMemory struct {
+	w []uint64
+	// yield, if non-nil, is called before every access, so tests can
 	// perturb the interleaving.
 	yield func()
 }
+
+func (m *atomicMemory) pre() {
+	if m.yield != nil {
+		m.yield()
+	}
+}
+
+func (m *atomicMemory) load(i int) uint64          { m.pre(); return atomic.LoadUint64(&m.w[i]) }
+func (m *atomicMemory) store(i int, v uint64)      { m.pre(); atomic.StoreUint64(&m.w[i], v) }
+func (m *atomicMemory) add(i int, d uint64) uint64 { m.pre(); return atomic.AddUint64(&m.w[i], d) - d }
+func (m *atomicMemory) cas(i int, old, new uint64) bool {
+	m.pre()
+	return atomic.CompareAndSwapUint64(&m.w[i], old, new)
+}
+func (m *atomicMemory) and(i int, v uint64) uint64 { m.pre(); return atomic.AndUint64(&m.w[i], v) }
+func (m *atomicMemory) or(i int, v uint64) uint64  { m.pre(); return atomic.OrUint64(&m.w[i], v) }
 
 // NewRegion returns a region for c in its initial state.
 func NewRegion(c Config) (*Region, error) {
@@ -26,7 +61,7 @@ func NewRegion(c Config) (*Region, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Region{c: c, w: w}, nil
+	return &Region{c: c, w: w, m: &atomicMemory{w: w}}, nil
 }
 
 // Config returns the region's configuration.
@@ -36,47 +71,12 @@ func (r *Region) Config() Config { return r.c }
 // storage; read them only while no method is running.
 func (r *Region) Words() []uint64 { return r.w }
 
-func (r *Region) load(i int) uint64 {
-	if r.yield != nil {
-		r.yield()
-	}
-	return atomic.LoadUint64(&r.w[i])
-}
-
-func (r *Region) store(i int, v uint64) {
-	if r.yield != nil {
-		r.yield()
-	}
-	atomic.StoreUint64(&r.w[i], v)
-}
-
-func (r *Region) add(i int, d int64) uint64 {
-	if r.yield != nil {
-		r.yield()
-	}
-	return atomic.AddUint64(&r.w[i], uint64(d)) - uint64(d)
-}
-
-func (r *Region) cas(i int, old, new uint64) bool {
-	if r.yield != nil {
-		r.yield()
-	}
-	return atomic.CompareAndSwapUint64(&r.w[i], old, new)
-}
-
-func (r *Region) and(i int, v uint64) uint64 {
-	if r.yield != nil {
-		r.yield()
-	}
-	return atomic.AndUint64(&r.w[i], v)
-}
-
-func (r *Region) or(i int, v uint64) uint64 {
-	if r.yield != nil {
-		r.yield()
-	}
-	return atomic.OrUint64(&r.w[i], v)
-}
+func (r *Region) load(i int) uint64               { return r.m.load(i) }
+func (r *Region) store(i int, v uint64)           { r.m.store(i, v) }
+func (r *Region) add(i int, d int64) uint64       { return r.m.add(i, uint64(d)) }
+func (r *Region) cas(i int, old, new uint64) bool { return r.m.cas(i, old, new) }
+func (r *Region) and(i int, v uint64) uint64      { return r.m.and(i, v) }
+func (r *Region) or(i int, v uint64) uint64       { return r.m.or(i, v) }
 
 func (r *Region) fail(cause uint64) {
 	r.cas(WordCause, CauseNone, cause)
