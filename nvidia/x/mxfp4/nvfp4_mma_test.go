@@ -5,11 +5,14 @@ package mxfp4
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
+	"math"
 	"math/rand/v2"
 	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
+	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/cudatest"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
@@ -119,8 +122,64 @@ func TestEmitNVFP4GEMVCompiles(t *testing.T) {
 // does not, so a layout mismatch between the prepacked bytes and the
 // fragments shows up as a wrong y.
 func TestNVFP4GEMVFragmentsMatchOracle(t *testing.T) {
-	const n, k = 48, 192
-	rng := rand.New(rand.NewPCG(3, 4))
+	for _, batch := range []int{1, 3, 8} {
+		f := newNVFP4GEMVFixture(t, 48, 192, batch)
+		y := simulateNVFP4GEMV(f.w.Packed, f.w.Scales, f.xPacked, f.xScales, f.w.TensorScale, f.n, f.k, batch)
+		f.check(t, y)
+	}
+}
+
+// TestNVFP4GEMVHostEmu compiles EmitNVFP4GEMV's source as C++ against
+// cudahostemu and runs the whole grid, so the emitted addressing, not a Go
+// copy of it, is checked against NVFP4Weight.GEMV.
+func TestNVFP4GEMVHostEmu(t *testing.T) {
+	if testing.Short() {
+		t.Skip("compiles and runs the emulator once per batch size")
+	}
+	for _, batch := range []int{3, 8} {
+		f := newNVFP4GEMVFixture(t, 48, 192, batch)
+		src, err := EmitNVFP4GEMV("nvfp4_gemv", NVFP4GEMVConfig{N: f.n, K: f.k, TargetArch: "sm_121a"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := cudahostemu.Run(t.Context(), t.TempDir(), cudahostemu.Program{
+			Source: src,
+			Launch: fmt.Sprintf("eg_emu_launch(dim3(%d), dim3(32), 0, nvfp4_gemv, w_packed, w_scales, x_packed, x_scales, %gf, y, %d)",
+				f.n/16, f.w.TensorScale, batch),
+			Buffers: []cudahostemu.Buffer{
+				{Name: "w_packed", CType: "uint8_t", Data: f.w.Packed},
+				{Name: "w_scales", CType: "uint8_t", Data: f.w.Scales},
+				{Name: "x_packed", CType: "uint8_t", Data: f.xPacked},
+				{Name: "x_scales", CType: "uint8_t", Data: f.xScales},
+				{Name: "y", CType: "float", Data: cudahostemu.Poison(4 * batch * f.n)},
+			},
+		})
+		if errors.Is(err, cudahostemu.ErrNoCompiler) {
+			t.Skip("no host C++ compiler")
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		y := make([]float32, batch*f.n)
+		for i := range y {
+			y[i] = math.Float32frombits(binary.LittleEndian.Uint32(res["y"][4*i:]))
+		}
+		f.check(t, y)
+	}
+}
+
+// nvfp4GEMVFixture is an NVFP4 weight, a batch of NVFP4 activations, and the
+// oracle's y for them.
+type nvfp4GEMVFixture struct {
+	n, k, batch      int
+	w                *NVFP4Weight
+	xPacked, xScales []byte
+	want             []float32 // [batch, n]
+}
+
+func newNVFP4GEMVFixture(t *testing.T, n, k, batch int) *nvfp4GEMVFixture {
+	t.Helper()
+	rng := rand.New(rand.NewPCG(3, uint64(batch)))
 	w := make([]float32, n*k)
 	for i := range w {
 		w[i] = float32(rng.NormFloat64())
@@ -129,38 +188,38 @@ func TestNVFP4GEMVFragmentsMatchOracle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, batch := range []int{1, 3, 8} {
-		xPacked := make([]byte, batch*k/2)
-		xScales := make([]uint8, batch*k/16)
-		xDeq := make([][]float32, batch)
-		for b := range batch {
-			x := make([]float32, k)
-			for i := range x {
-				x[i] = float32(rng.NormFloat64())
-			}
-			p, s, err := PackE2M1WithE4M3Scale(x)
-			if err != nil {
-				t.Fatal(err)
-			}
-			copy(xPacked[b*k/2:], p)
-			copy(xScales[b*k/16:], s)
-			if xDeq[b], err = UnpackE2M1WithE4M3Scale(p, s, k); err != nil {
-				t.Fatal(err)
-			}
+	f := &nvfp4GEMVFixture{n: n, k: k, batch: batch, w: q,
+		xPacked: make([]byte, batch*k/2), xScales: make([]byte, batch*k/16)}
+	for b := range batch {
+		x := make([]float32, k)
+		for i := range x {
+			x[i] = float32(rng.NormFloat64())
 		}
+		p, s, err := PackE2M1WithE4M3Scale(x)
+		if err != nil {
+			t.Fatal(err)
+		}
+		copy(f.xPacked[b*k/2:], p)
+		copy(f.xScales[b*k/16:], s)
+		xDeq, err := UnpackE2M1WithE4M3Scale(p, s, k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := q.GEMV(xDeq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.want = append(f.want, want...)
+	}
+	return f
+}
 
-		y := simulateNVFP4GEMV(q.Packed, q.Scales, xPacked, xScales, q.TensorScale, n, k, batch)
-
-		for b := range batch {
-			want, err := q.GEMV(xDeq[b])
-			if err != nil {
-				t.Fatal(err)
-			}
-			for r := range n {
-				if got := y[b*n+r]; !closeRel(got, want[r], 1e-4) {
-					t.Fatalf("batch %d: y[%d, %d] = %v, want %v", batch, b, r, got, want[r])
-				}
-			}
+// check compares a kernel's y, [batch, n], with the oracle.
+func (f *nvfp4GEMVFixture) check(t *testing.T, y []float32) {
+	t.Helper()
+	for i, want := range f.want {
+		if !closeRel(y[i], want, 1e-4) {
+			t.Fatalf("batch %d: y[%d, %d] = %v, want %v", f.batch, i/f.n, i%f.n, y[i], want)
 		}
 	}
 }

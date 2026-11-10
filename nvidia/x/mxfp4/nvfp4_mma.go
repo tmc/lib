@@ -56,6 +56,10 @@ type NVFP4GEMVConfig struct {
 // activations quantized without one). Launch with grid N/16 and one warp per
 // block. All pointers must be 4-byte aligned.
 //
+// Under the cudahostemu host emulator (EG_HOST_EMU), the MMA runs as the
+// emulator's model of the same instruction, so the kernel's addressing can
+// be checked without a GPU.
+//
 // Targets outside the sm_120 family return an error wrapping
 // [cudaerrors.ErrUnsupported].
 func EmitNVFP4GEMV(name string, cfg NVFP4GEMVConfig) (string, error) {
@@ -93,11 +97,18 @@ typedef unsigned int uint32_t;
     uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3,
     uint32_t b0, uint32_t b1, uint32_t sfa, uint32_t sfb)
 {
+#if defined(EG_HOST_EMU)
+    float d[4] = {d0, d1, d2, d3};
+    const uint32_t a[4] = {a0, a1, a2, a3}, b[2] = {b0, b1};
+    eg_emu_mma_nvfp4_16864(d, a, b, sfa, sfb);
+    d0 = d[0], d1 = d[1], d2 = d[2], d3 = d[3];
+#else
     asm volatile(
         "%[2]s "
         "{%%0, %%1, %%2, %%3}, {%%4, %%5, %%6, %%7}, {%%8, %%9}, {%%0, %%1, %%2, %%3}, %%10, {0, 0}, %%11, {0, 0};\n"
         : "+f"(d0), "+f"(d1), "+f"(d2), "+f"(d3)
         : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1), "r"(sfa), "r"(sfb));
+#endif
 }
 
 `, name, NVFP4MMAInstr)
