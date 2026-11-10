@@ -17,6 +17,10 @@ const (
 	OutcomeOK Outcome = "ok"
 	// OutcomeABIMismatch means the candidate parameter ABI differs from the retained kernel.
 	OutcomeABIMismatch Outcome = "abi_mismatch"
+	// OutcomeContractViolation means a graph binding's arguments violate the
+	// candidate's effect contract, such as a sub-slice too poorly aligned for
+	// its vector loads. The candidate was not loaded into or patched over it.
+	OutcomeContractViolation Outcome = "contract_violation"
 	// OutcomeCompileError means NVRTC rejected the source. The compiler log is
 	// the evidence and is reported verbatim.
 	OutcomeCompileError Outcome = "compile_error"
@@ -73,6 +77,10 @@ func Classify(err error) (Outcome, bool) {
 	var abi *ABIError
 	if errors.As(err, &abi) {
 		return OutcomeABIMismatch, true
+	}
+	var contract *ContractError
+	if errors.As(err, &contract) {
+		return OutcomeContractViolation, true
 	}
 	var res driver.Result
 	if !errors.As(err, &res) {

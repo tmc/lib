@@ -2,9 +2,12 @@
 //
 // Register retains an original kernel. Push compiles and checks the actual PTX
 // ABI, runs configured replay and application checks, and publishes a new
-// generation with rollback on ordinary application failure. Select and Revert
-// switch retained code. SetWatchPaths and Watch push source and tracked header
-// changes through the same checks. Subscribe receives bounded report events.
+// generation with rollback on ordinary application failure. Graph bindings are
+// also checked against the candidate's Contract, derived from its PTX, so a
+// vectorized candidate is refused before loading over a misaligned sub-slice
+// its predecessor accepted. Select and Revert switch retained code.
+// SetWatchPaths and Watch push source and tracked header changes through the
+// same checks. Subscribe receives bounded report events.
 //
 // Use Launch and Wait, or Pin and Release, to keep module ownership through
 // actual completion. RegisterGraph and LaunchGraph retain and patch graph

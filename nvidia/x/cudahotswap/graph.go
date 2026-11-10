@@ -120,6 +120,9 @@ func (r *graphRegistry) bindConfig(name string, e *cudagraph.Exec, n *cudagraph.
 	if err != nil {
 		return nil, err
 	}
+	if err := CheckContract(p.gen.contract, args); err != nil {
+		return nil, errors.Join(err, p.release())
+	}
 	b := &graphBinding{name: name, exec: e, node: n, stream: stream, grid: cfg.Grid, cfg: cfg, args: append([]any(nil), args...), pin: p}
 	r.bindings = append(r.bindings, b)
 	err = r.patchNode(e, n, p.gen.function, cfg, b.args)
@@ -173,6 +176,9 @@ func (r *graphRegistry) prepareLocked(name string, candidate *generation, retain
 			if err := CheckABI(b.pin.gen.signature, candidate.signature); err != nil {
 				return nil, err
 			}
+			if err := CheckContract(candidate.contract, b.args); err != nil {
+				return nil, err
+			}
 			t.bindings = append(t.bindings, b)
 		}
 	}
@@ -195,6 +201,25 @@ func (r *graphRegistry) prepareLocked(name string, candidate *generation, retain
 		}
 	}
 	return t, nil
+}
+
+// checkContract refuses a contract that any binding of name violates. It lets
+// a candidate be refused before its module loads; prepare checks again before
+// any node is patched.
+func (r *graphRegistry) checkContract(name string, c Contract) error {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, b := range r.bindings {
+		if b.name == name {
+			if err := CheckContract(c, b.args); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // commit follows successful table publication under the same mutation gate.

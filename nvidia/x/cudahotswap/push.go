@@ -287,7 +287,7 @@ func (s *Service) pushGPU(ctx context.Context, p *preparedCandidate, label strin
 	if err := s.validateCandidate(p); err != nil {
 		return checking, config, err
 	}
-	candidate := &generation{digest: p.digest, flags: p.source.Flags, signature: p.signature, function: kernel.Raw(), owner: kernel}
+	candidate := &generation{digest: p.digest, flags: p.source.Flags, signature: p.signature, contract: p.contract, function: kernel.Raw(), owner: kernel}
 	patch, err := s.graphs.prepare(p.name, candidate)
 	if patch != nil {
 		cleanup.owners = nil // The patch owns the unpublished kernel on abort.

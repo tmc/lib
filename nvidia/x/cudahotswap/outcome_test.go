@@ -77,7 +77,8 @@ func TestOutcomeExitCodesSeparateTheThreeKinds(t *testing.T) {
 		t.Error("no_device shares an exit code with ok: an absent GPU would read as a passing kernel")
 	}
 	for _, o := range []Outcome{OutcomeCompileError, OutcomeLoadError, OutcomeMissingEntry,
-		OutcomeLaunchRejected, OutcomeDeviceFault, OutcomeTimeout, OutcomeWrongAnswer} {
+		OutcomeLaunchRejected, OutcomeDeviceFault, OutcomeTimeout, OutcomeWrongAnswer,
+		OutcomeContractViolation} {
 		if o.ExitCode() != 1 {
 			t.Errorf("%s exits %d, want 1", o, o.ExitCode())
 		}

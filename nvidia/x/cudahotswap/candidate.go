@@ -19,6 +19,7 @@ type preparedCandidate struct {
 	source      Source
 	digest      string
 	signature   cudalaunch.Signature
+	contract    Contract
 	compilation *Compilation
 	compileWall int64
 }
@@ -121,7 +122,11 @@ func (s *Service) prepareCandidate(ctx context.Context, name string, source Sour
 	if err := CheckABI(baseline, signature); err != nil {
 		return nil, err
 	}
-	p := &preparedCandidate{name: name, state: state, source: source, digest: fmt.Sprintf("%x", sha256.Sum256([]byte(source.Code))), signature: signature, compilation: c, compileWall: compileWall}
+	contract, err := DeriveContract(c.PTX, c.Entry)
+	if err != nil {
+		return nil, err
+	}
+	p := &preparedCandidate{name: name, state: state, source: source, digest: fmt.Sprintf("%x", sha256.Sum256([]byte(source.Code))), signature: signature, contract: contract, compilation: c, compileWall: compileWall}
 	s.mutations.RLock()
 	err = s.validateCandidate(p)
 	s.mutations.RUnlock()
@@ -146,6 +151,9 @@ func (s *Service) validateCandidate(p *preparedCandidate) error {
 	s.mu.Unlock()
 	if !ok || state.Generation != p.state.Generation || state.Version != p.state.Version || state.ConfigRevision != p.state.ConfigRevision {
 		return errors.New("prepare candidate: kernel or settings changed during compilation")
+	}
+	if err := s.graphs.checkContract(p.name, p.contract); err != nil {
+		return err
 	}
 	s.table.mu.RLock()
 	defer s.table.mu.RUnlock()

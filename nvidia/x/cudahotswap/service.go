@@ -302,6 +302,10 @@ func (s *Service) Register(ctx context.Context, name string, source Source, labe
 	if err := CheckABI(sig, sig); err != nil {
 		return State{}, err
 	}
+	contract, err := DeriveContract(c.PTX, c.Entry)
+	if err != nil {
+		return State{}, err
+	}
 	s.mutations.Lock()
 	defer s.mutations.Unlock()
 	if err := s.available(); err != nil {
@@ -340,7 +344,7 @@ func (s *Service) Register(ctx context.Context, name string, source Source, labe
 		return State{}, errors.New("register kernel: missing loaded function")
 	}
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(source.Code)))
-	g := &generation{digest: digest, flags: source.Flags, signature: sig, function: k.Raw(), owner: k}
+	g := &generation{digest: digest, flags: source.Flags, signature: sig, contract: contract, function: k.Raw(), owner: k}
 	stamp, err := s.table.publish(name, g, 0)
 	if err != nil {
 		return State{}, err

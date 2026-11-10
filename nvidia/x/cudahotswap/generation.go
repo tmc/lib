@@ -21,6 +21,7 @@ type generation struct {
 	digest    string
 	flags     []string
 	signature cudalaunch.Signature
+	contract  Contract
 	function  driver.Function
 	owner     io.Closer
 	pins      atomic.Int64
@@ -88,6 +89,7 @@ func (t *generationTable) publish(name string, candidate *generation, expected u
 	// change the ABI or the flags recorded for the selected generation.
 	candidate.flags = append([]string(nil), candidate.flags...)
 	candidate.signature.Params = append([]cudalaunch.Param(nil), candidate.signature.Params...)
+	candidate.contract.Alignment = append([]AlignmentClause(nil), candidate.contract.Alignment...)
 	candidate.version = t.next
 	if t.entries == nil {
 		t.entries = make(map[string]*kernelEntry)
