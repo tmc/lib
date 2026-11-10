@@ -135,7 +135,7 @@ func Evaluate(f Facts, p Profile) []Check {
 	if skip != "" {
 		add("mnnvl clique", "skip", "observed", "%s", skip)
 	} else {
-		clusters, cliques := map[string]bool{}, map[uint32]bool{}
+		clusters, cliques := map[string]bool{}, map[CliqueID]bool{}
 		missing := 0
 		for _, g := range f.GPUs {
 			if g.Fabric == nil || g.Fabric.State != fabricStateCompleted {

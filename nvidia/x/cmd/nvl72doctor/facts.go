@@ -1,5 +1,11 @@
 package main
 
+import (
+	"encoding/json"
+	"fmt"
+	"hash/fnv"
+)
+
 // Facts is everything nvl72doctor observed on one node. It is written by
 // -save-facts and read by -facts, so a capture from a rack node can be
 // re-evaluated elsewhere. Error fields hold the reason a fact is missing;
@@ -8,6 +14,9 @@ type Facts struct {
 	Schema int    `json:"schema"`
 	Host   string `json:"host,omitempty"`
 	OS     string `json:"os"`
+	// Redacted reports that -save-facts replaced identifiers with
+	// tokens; see package x/redact.
+	Redacted bool `json:"redacted,omitempty"`
 
 	NVMLError         string `json:"nvml_error,omitempty"`
 	NVMLVersion       string `json:"nvml_version,omitempty"`
@@ -72,12 +81,12 @@ type Link struct {
 // Fabric is the GPU's nvmlGpuFabricInfo_v3: its multi-node NVLink
 // (MNNVL) cluster, clique and probe state.
 type Fabric struct {
-	ClusterUUID   string `json:"cluster_uuid"`
-	CliqueID      uint32 `json:"clique_id"`
-	State         int    `json:"state"`  // nvmlGpuFabricState_t; 3 is completed
-	Status        int    `json:"status"` // nvmlReturn_t of the fabric probe
-	HealthMask    uint32 `json:"health_mask"`
-	HealthSummary uint8  `json:"health_summary"`
+	ClusterUUID   string   `json:"cluster_uuid"`
+	CliqueID      CliqueID `json:"clique_id"`
+	State         int      `json:"state"`  // nvmlGpuFabricState_t; 3 is completed
+	Status        int      `json:"status"` // nvmlReturn_t of the fabric probe
+	HealthMask    uint32   `json:"health_mask"`
+	HealthSummary uint8    `json:"health_summary"`
 }
 
 // IMEXDomain is the parsed nvidia-imex-ctl -N -j snapshot. Unconnected
@@ -125,4 +134,25 @@ type Compile struct {
 	StaticShared  int     `json:"static_shared"`
 	DynamicShared int     `json:"dynamic_shared"`
 	Seconds       float64 `json:"seconds"`
+}
+
+// A CliqueID is an MNNVL clique ID. In a redacted facts file it is a
+// token string, which decodes to a hash of the token, so that equal
+// tokens stay equal IDs.
+type CliqueID uint32
+
+func (c *CliqueID) UnmarshalJSON(data []byte) error {
+	var tok string
+	if json.Unmarshal(data, &tok) == nil {
+		h := fnv.New32a()
+		h.Write([]byte(tok))
+		*c = CliqueID(h.Sum32())
+		return nil
+	}
+	var n uint32
+	if err := json.Unmarshal(data, &n); err != nil {
+		return fmt.Errorf("clique_id: %w", err)
+	}
+	*c = CliqueID(n)
+	return nil
 }

@@ -6,13 +6,19 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/tmc/lib/nvidia/x/redact"
 )
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
+
+// probeFacts probes this node. Tests replace it.
+var probeFacts = probeNode
 
 func run(args []string, out, errout io.Writer) int {
 	fs := flag.NewFlagSet("nvl72doctor", flag.ContinueOnError)
@@ -20,7 +26,9 @@ func run(args []string, out, errout io.Writer) int {
 	profileName := fs.String("profile", "gb300-nvl72", "rack profile: gb300-nvl72 or gb200-nvl72")
 	jsonOutput := fs.Bool("json", false, "write the facts and checks as JSON")
 	factsFile := fs.String("facts", "", "evaluate saved facts instead of probing this node")
-	saveFacts := fs.String("save-facts", "", "write the observed facts to this file")
+	saveFacts := fs.String("save-facts", "", "write the observed facts, redacted, to this file")
+	noRedact := fs.Bool("no-redact", false, "with -save-facts, write host names, UUIDs, bus IDs and paths as observed")
+	redactKey := fs.String("redact-key", "", "file holding the key for -save-facts redaction tokens, created if missing (default a new key per run)")
 	doNCCL := fs.Bool("nccl", true, "run the NCCL all-reduce and all-to-all sweeps (uses the GPUs)")
 	doCompile := fs.Bool("compile", true, "compile the kernel suite with nvcc")
 	archList := fs.String("arch", "", "comma-separated compile targets; default the node's and the profile's sm_XYa")
@@ -70,7 +78,7 @@ func run(args []string, out, errout io.Writer) int {
 	} else {
 		ctx := context.Background()
 		f.Schema = 1
-		probeNode(ctx, &f, *nvcc, *root)
+		probeFacts(ctx, &f, *nvcc, *root)
 		if *doNCCL && f.NVMLError == "" {
 			var err error
 			f.NCCL, err = runNCCL(ctx, len(f.GPUs), *maxBytes, *timeout)
@@ -82,8 +90,16 @@ func run(args []string, out, errout io.Writer) int {
 			f.Compile = compileSuite(ctx, f.NVCC.Path, compileArchs(*archList, f, p), *timeout)
 		}
 		if *saveFacts != "" {
-			data, _ := json.MarshalIndent(f, "", "  ")
-			if err := os.WriteFile(*saveFacts, append(data, '\n'), 0o644); err != nil {
+			var red *redact.Redactor
+			if !*noRedact {
+				key, err := redact.LoadKey(*redactKey)
+				if err != nil {
+					fmt.Fprintln(errout, "nvl72doctor:", err)
+					return 2
+				}
+				red = redact.New(key, redact.HostValues(), nil)
+			}
+			if err := writeFacts(*saveFacts, f, red); err != nil {
 				fmt.Fprintln(errout, "nvl72doctor:", err)
 				return 1
 			}
@@ -101,6 +117,24 @@ func run(args []string, out, errout io.Writer) int {
 		}
 	}
 	return 0
+}
+
+// writeFacts writes f to file as JSON. Unless red is nil, it first
+// replaces what identifies the host with tokens, and it writes nothing if
+// anything that must not leave the host remains.
+func writeFacts(file string, f Facts, red *redact.Redactor) error {
+	f.Redacted = red != nil
+	data, err := json.MarshalIndent(f, "", "  ")
+	if err != nil {
+		return err
+	}
+	if red != nil {
+		data = red.Replace(data)
+		if hits := red.Scan(data); len(hits) > 0 {
+			return fmt.Errorf("save facts: %s left after redaction; not written", strings.Join(slices.Sorted(maps.Keys(hits)), ", "))
+		}
+	}
+	return os.WriteFile(file, append(data, '\n'), 0o644)
 }
 
 // compileArchs returns the -arch list, or the node's GPU architectures

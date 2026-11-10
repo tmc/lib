@@ -28,6 +28,13 @@
 //
 // -save-facts writes what was observed as JSON; -facts evaluates such a
 // file without touching the node, so a capture from a rack can be
-// reviewed elsewhere. The NCCL sweep uses the GPUs: run it under the
+// reviewed elsewhere. The file is redacted with package
+// github.com/tmc/lib/nvidia/x/redact: host names, addresses, GPU and
+// cluster UUIDs, PCI bus IDs, clique IDs, user names in paths and this
+// host's name and user become keyed tokens, equal for equal values, so
+// the checks evaluate the same. With -redact-key the key is kept in a
+// file and tokens match across nodes and runs. If anything identifying
+// or secret remains, nothing is written. -no-redact writes the facts as
+// observed. The NCCL sweep uses the GPUs: run it under the
 // site's GPU lock.
 package main

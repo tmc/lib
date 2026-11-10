@@ -71,7 +71,7 @@ func probeNVML(f *Facts) {
 		} else {
 			g.Fabric = &Fabric{
 				ClusterUUID:   formatUUID(info.ClusterUuid),
-				CliqueID:      info.CliqueId,
+				CliqueID:      CliqueID(info.CliqueId),
 				State:         int(info.State),
 				Status:        int(info.Status),
 				HealthMask:    info.HealthMask,
