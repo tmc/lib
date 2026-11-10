@@ -11,6 +11,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 
 | Package | Package documentation |
 | --- | --- |
+| [changeadmission](changeadmission/) | Package changeadmission runs a candidate change through a fixed sequence of gates and writes a receipt that a reviewer can recheck instead of reread. |
 | [cublasltx](cublasltx/) | Package cublasltx provides an owning cuBLASLt matrix multiplication engine. |
 | [cuda](cuda/) | Package cuda provides idiomatic, high-level Go abstractions over NVIDIA CUDA devices, execution contexts, streams, and events. |
 | [cudaagreement](cudaagreement/) | Package cudaagreement executes one plan through more than one CUDA backend and reports, per step, the backend that actually ran it. |
