@@ -225,7 +225,12 @@ type Model struct {
 	WeightDType    string  `json:"weight_dtype"`
 	TensorParallel int     `json:"tensor_parallel"`
 	MXFP4          bool    `json:"mxfp4"`
-	MMapWeights    bool    `json:"mmap_weights"`
+	// MMapWeights reads checkpoint weights in place through a registered
+	// read-only file mapping. It is off by default because it trades decode
+	// speed for load time: on GB10 (sm_121a) the weight load took 205 ms
+	// against 1.09 s uploaded, but decode steps ran 6.7% slower at 1 row and
+	// 15% slower at 16 rows (20 of 20 ABBA pairs).
+	MMapWeights bool `json:"mmap_weights"`
 }
 
 func (m Model) Validate() error {

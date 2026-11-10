@@ -41,6 +41,9 @@ type Config struct {
 	// MMapWeights reads checkpoint weights in place through a registered
 	// read-only file mapping instead of uploading them (model.mmap_weights).
 	// The CUDA engine refuses it on a device without coherent unified memory.
+	// It is off by default: on GB10 (sm_121a) it cut the weight load from
+	// 1.09 s to 205 ms but slowed decode steps by 6.7% at 1 row and 15% at
+	// 16 rows.
 	MMapWeights bool
 	Prompt      string
 	// HTTPAddr sets the optional address for the live telemetry HTTP server.

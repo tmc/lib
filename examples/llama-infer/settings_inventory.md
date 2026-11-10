@@ -12,6 +12,8 @@ When flight recording starts, it snapshots `trace.tail_keep_on_error`, `trace.ta
 
 Opt-in `-spec-ngram=1..3` prepares the singleton verification graph widths up to `K+1` at startup and after graph-affecting transitions, independently of `serve.pre_capture_graphs`. It speculates only for one active, untraced request with no pending prefill; other steps use ordinary decode. Step logs record drafted and accepted proposal counts, acceptance rate, and emitted tokens per speculative step. Descriptor execution/logging rejects this flag until its replay format can distinguish accepted outputs from speculative candidates. Metal rejects this flag because verification requires CUDA serving on Linux. Verification uses the same `runWith` step path, so explicit `trace.sample=every:N` counts actual step calls, not emitted tokens. Scheduler TPOT samples amortize each decode step over its emitted tokens; timing qualification reports mean TPOT per request, not intra-block delivery gaps. Native token parity and speedup require qualification.
 
+Opt-in `-mmap-weights` (`model.mmap_weights`, default off) is a measured decode loss. Measured on GB10 (sm_121a) with a warm page cache, the weight load took 205 ms mapped against 1.09 s uploaded, short of the 50 ms target, and captured decode steps ran 6.7% slower at 1 row and 15% slower at 16 rows than with uploaded weights, in 20 of 20 ABBA pairs. Enable it only where startup time matters more than decode throughput. `-mmap-pack` writes the aligned checkpoint it requires. `TestMmapWeightLoadABBA` and `TestServeMmapDecodeABBA` reproduce the measurements with `LLAMA_SERVE_TIMING=1`.
+
 ## Registered Settings
 
 | Key | Resource.Field | Flag | Env | Type | Default | Range | Mutability | Graph Impact | Notes / Replaced Env |
@@ -72,7 +74,7 @@ Opt-in `-spec-ngram=1..3` prepares the singleton verification graph widths up to
 | `model.precision` | `model.Precision` | `-precision` | — | `string` | `""` | `empty\|f32\|f16\|bf16\|fp8` | `restart_only` | `startup` | Model precision |
 | `model.dtype` | `model.DType` | `-dtype` | — | `string` | `""` | `empty\|f32\|f16\|bf16\|fp8` | `restart_only` | `startup` | Precision alias |
 | `model.max_seq_len` | `model.MaxSeqLen` | `-max-seq-len` | — | `int` | `2048` | `32..131072` | `restart_only` | `startup` | Max sequence length |
-| `model.mmap_weights` | `model.MMapWeights` | `-mmap-weights` | — | `bool` | `false` | `false\|true` | `restart_only` | `startup` | Reads checkpoint weights in place through a registered read-only mapping; refused without coherent unified memory |
+| `model.mmap_weights` | `model.MMapWeights` | `-mmap-weights` | — | `bool` | `false` | `false\|true` | `restart_only` | `startup` | Opt-in; reads checkpoint weights in place through a registered read-only mapping; refused without coherent unified memory. Faster load, slower decode (see below) |
 | `kv.fp8_enabled` | `model.FP8KV` | — | `LLAMA_INFER_FP8_KV` | `bool` | `false` | `false\|true` | `restart_only` | `startup` | CLI FP8 KV cache |
 | `kv.fp8_scale` | `model.FP8KVScale` | — | `LLAMA_INFER_FP8_KV_SCALE` | `float64` | `1` | `>0` | `restart_only` | `startup` | CLI FP8 KV scale |
 | `kv.paged_enabled` | `model.PagedKV` | — | `LLAMA_INFER_PAGED_KV` | `bool` | `false` | `false\|true` | `restart_only` | `startup` | CLI paged KV cache |
