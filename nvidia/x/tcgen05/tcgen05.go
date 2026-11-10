@@ -127,6 +127,83 @@ EG_DEV void eg_e2m1x4_to_bf16x4(uint32_t q, uint32_t out[2]) {
     out[1] = eg_prmt(lo, hi, 0x7362u) | ((q & 0x800u) << 4) | ((q & 0x8000u) << 16);
 }
 
+// EG_HW_FP4_CVT is defined where ptxas accepts the FP4 and UE8M0 cvt forms:
+// the Blackwell arch-conditional and family-specific targets, not the
+// portable sm_100..sm_121.
+#if !defined(EG_HOST_EMU) && (defined(__CUDA_ARCH_FEAT_SM100_ALL) || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || defined(__CUDA_ARCH_FEAT_SM120_ALL) || defined(__CUDA_ARCH_FEAT_SM121_ALL) || (defined(__CUDA_ARCH_FAMILY_SPECIFIC__) && (__CUDA_ARCH__ >= 1000)))
+#define EG_HW_FP4_CVT 1
+#endif
+
+// eg_f32_to_e2m1 returns the E2M1 code of x as cvt.rn.satfinite.e2m1x2.f32
+// rounds it: to nearest, ties to even, saturating to ±6, NaN to +6. Bit 3 is
+// the sign, kept on a zero result.
+EG_DEV uint32_t eg_f32_to_e2m1(float x) {
+    if (!(x == x)) return 7u;
+    const uint32_t sign = (__float_as_uint(x) >> 28) & 8u;
+    const float a = fabsf(x);
+    uint32_t mag;
+    if (a > 5.0f) mag = 7u;
+    else if (a >= 3.5f) mag = 6u;
+    else if (a > 2.5f) mag = 5u;
+    else if (a >= 1.75f) mag = 4u;
+    else if (a > 1.25f) mag = 3u;
+    else if (a >= 0.75f) mag = 2u;
+    else if (a > 0.25f) mag = 1u;
+    else mag = 0u;
+    return sign | mag;
+}
+
+// eg_f32x2_to_e2m1x2 packs lo into bits 0-3 and hi into bits 4-7
+// (cvt.rn.satfinite.e2m1x2.f32 where EG_HW_FP4_CVT is defined).
+EG_DEV uint32_t eg_f32x2_to_e2m1x2(float lo, float hi) {
+#if defined(EG_HW_FP4_CVT)
+    uint32_t r;
+    asm("{\n.reg .b8 q;\ncvt.rn.satfinite.e2m1x2.f32 q, %1, %2;\ncvt.u32.u8 %0, q;\n}" : "=r"(r) : "f"(hi), "f"(lo));
+    return r;
+#else
+    return eg_f32_to_e2m1(lo) | (eg_f32_to_e2m1(hi) << 4);
+#endif
+}
+
+// eg_bf16x2_to_e2m1x2 converts the bfloat16 values in bits 0-15 and 16-31 of
+// x to E2M1 codes in bits 0-3 and 4-7. Widening bfloat16 to float32 is
+// exact, so the result is that of a direct conversion.
+EG_DEV uint32_t eg_bf16x2_to_e2m1x2(uint32_t x) {
+    return eg_f32x2_to_e2m1x2(eg_bf16_to_f32(x), eg_bf16_hi_to_f32(x));
+}
+
+// eg_f32_to_ue8m0 returns the biased exponent of the smallest power of two
+// not below x (cvt.rp.satfinite.ue8m0x2.f32): 0 for x at or below 2^-127,
+// 254 for x above 2^127, and 255 for NaN. x must not be negative.
+EG_DEV uint32_t eg_f32_to_ue8m0(float x) {
+    const uint32_t u = __float_as_uint(x);
+    if (u > 0x7f800000u) return 255u;
+    if (u <= 0x00400000u) return 0u;
+    const uint32_t e = ((u - 1u) >> 23) + 1u;
+    return e > 254u ? 254u : e;
+}
+
+// eg_f32x2_to_ue8m0x2 packs the UE8M0 scales of lo and hi into bits 0-7 and
+// 8-15, rounding up (cvt.rp.satfinite.ue8m0x2.f32 where EG_HW_FP4_CVT is
+// defined). lo and hi must not be negative.
+EG_DEV uint32_t eg_f32x2_to_ue8m0x2(float lo, float hi) {
+#if defined(EG_HW_FP4_CVT)
+    uint16_t r;
+    asm("cvt.rp.satfinite.ue8m0x2.f32 %0, %1, %2;" : "=h"(r) : "f"(hi), "f"(lo));
+    return r;
+#else
+    return eg_f32_to_ue8m0(lo) | (eg_f32_to_ue8m0(hi) << 8);
+#endif
+}
+
+// eg_f32_to_ue4m3 rounds s to an unsigned E4M3 scale byte: to nearest, ties
+// to even, saturating to 448. Zero and negative s give 0 and NaN gives 0x7f.
+EG_DEV uint32_t eg_f32_to_ue4m3(float s) {
+    const uint32_t b = eg_f32x2_to_e4m3x2(s, 0.0f) & 0xffu;
+    if ((b & 0x7fu) == 0x7fu) return 0x7fu;
+    return (b & 0x80u) ? 0u : b;
+}
+
 // eg_wgmma_desc returns a shared-memory matrix descriptor (no swizzle) for the
 // matrix at p with leading and stride byte offsets.
 EG_DEV uint64_t eg_wgmma_desc(const void* p, uint32_t lbo, uint32_t sbo) {
