@@ -1,0 +1,17 @@
+[
+  {"name": "scale_dropped", "file": "attention64.go", "old": "scores[j] = a.Scale * dot", "new": "scores[j] = dot", "want": "FAIL: TestAttentionForwardScale"},
+  {"name": "scale_from_head_dim", "file": "attention64.go", "old": "scores[j] = a.Scale * dot", "new": "scores[j] = dot / math.Sqrt(float64(d))", "want": "FAIL: TestAttentionForwardScale"},
+  {"name": "scale_divides", "file": "attention64.go", "old": "scores[j] = a.Scale * dot", "new": "scores[j] = dot / a.Scale", "want": "FAIL: TestAttentionForwardScale"},
+  {"name": "causal_mask_hides_diagonal", "file": "attention64.go", "old": "return k > q+past", "new": "return k >= q+past", "want": "FAIL: TestCausalMask"},
+  {"name": "causal_mask_shows_next", "file": "attention64.go", "old": "return k > q+past", "new": "return k > q+past+1", "want": "FAIL: TestCausalMask"},
+  {"name": "causal_mask_ignores_past", "file": "attention64.go", "old": "return k > q+past", "new": "return k > q", "want": "FAIL: TestCausalMask"},
+  {"name": "mask_arguments_swapped", "file": "attention64.go", "old": "a.Mask(i, j)", "new": "a.Mask(j, i)", "want": "FAIL: TestCausalMask"},
+  {"name": "row_mask_ignored", "edits": [
+    {"file": "attention64.go", "old": "\t\tif masked != nil && masked[j] {\n\t\t\tcontinue\n\t\t}\n\t\tw := math.Exp(s - m)", "new": "\t\tw := math.Exp(s - m)"}
+  ], "want": "FAIL: TestAttentionRowMask"},
+  {"name": "sink_dropped", "file": "attention64.go", "old": "\t\tden = math.Exp(a.Sink - m)\n", "new": "", "want": "FAIL: TestAttentionSink"},
+  {"name": "sink_carries_value", "file": "attention64.go", "old": "\tfor x := range out {\n\t\tout[x] /= den", "new": "\tfor x := range out {\n\t\tif a.HasSink {\n\t\t\tout[x] += math.Exp(a.Sink - m)\n\t\t}\n\t\tout[x] /= den", "want": "FAIL: TestAttentionSink"},
+  {"name": "no_max_subtraction", "file": "attention64.go", "old": "w := math.Exp(s - m)", "new": "w := math.Exp(s)", "want": "FAIL: TestAttentionRowClosedForm"},
+  {"name": "not_normalized", "file": "attention64.go", "old": "out[x] /= den", "new": "out[x] /= 1", "want": "FAIL: TestAttentionRowClosedForm"},
+  {"name": "zero_scale_accepted", "file": "attention64.go", "old": "a.Scale == 0 || ", "new": "", "want": "FAIL: TestAttentionErrors"}
+]

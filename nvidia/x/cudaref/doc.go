@@ -17,6 +17,11 @@
 // CPU operations. A completely masked [OnlineAttentionRow] returns a zero
 // vector.
 //
+// [Attention] is a float64 oracle for scaled dot-product attention with an
+// explicit scale, a mask, and an optional sink. It materializes each softmax
+// row instead of running the online recurrence the kernels use, so it can
+// check them, and [OnlineAttentionRow], independently.
+//
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia. Its API may change or be removed in patch releases.
 package cudaref

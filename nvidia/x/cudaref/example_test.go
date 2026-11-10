@@ -29,3 +29,14 @@ func ExampleEvaluate() {
 	// Output:
 	// [1 0 3 4]
 }
+
+func ExampleAttention() {
+	a := cudaref.Attention{HeadDim: 1, Scale: 1, Mask: cudaref.CausalMask(0)}
+	out, err := a.Forward([]float64{0, 0}, []float64{0, 0}, []float64{2, 4})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(out)
+	// Output:
+	// [2 3]
+}
