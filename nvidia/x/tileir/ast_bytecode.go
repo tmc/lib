@@ -280,6 +280,7 @@ type astEncoder struct {
 	tokenUses  map[string]int
 	returns    []Type
 	depth      int // number of enclosing regions
+	reduces    int // number of enclosing reduce regions
 }
 
 func (e *astEncoder) define(name string, t Type) {
@@ -305,7 +306,7 @@ func (e *astEncoder) op(body []byte, op *Operation, last bool) ([]byte, error) {
 	if !astBodyOps[name] || op.OpCode != "cuda_tile."+name {
 		return nil, astUnsupported("operation %q", op.OpCode)
 	}
-	if e.depth > 0 && !astRegionBodyOp(name) {
+	if e.depth > 0 && !astRegionBodyOp(name, e.reduces == 0) {
 		return nil, astUnsupported("%s inside a region", op.OpCode)
 	}
 	spec, ok := astOpSpec(op.OpCode)
@@ -883,6 +884,7 @@ type astDecoder struct {
 	next      int
 	tokenUses map[uint64]int
 	depth     int // number of enclosing regions
+	reduces   int // number of enclosing reduce regions
 }
 
 // name returns a fresh printed value name.
@@ -961,7 +963,7 @@ func (d *astDecoder) op() (*Operation, error) {
 	if code > math.MaxUint32 || !known || !astBodyOps[short] {
 		return nil, astUnsupported("body opcode 0x%x at offset %d", code, c.off)
 	}
-	if d.depth > 0 && !astRegionBodyOp(short) {
+	if d.depth > 0 && !astRegionBodyOp(short, d.reduces == 0) {
 		return nil, astUnsupported("%s inside a region", name)
 	}
 	spec, _ := astOpSpec(name)

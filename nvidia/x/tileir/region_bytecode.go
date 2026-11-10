@@ -30,13 +30,17 @@ var astRegionOps = map[string]bool{"cuda_tile.for": true, "cuda_tile.reduce": tr
 
 // astRegionBodyOp reports whether the operation named name (without the
 // dialect prefix) may appear inside a region: the straight-line subset
-// without memory, tokens or return. Memory chains are checked only at
-// function level, and reduce bodies must be free of memory effects
-// (CudaTile.cpp:6007-6024).
-func astRegionBodyOp(name string) bool {
+// without return or new tokens, and with loads and stores only if memory
+// is set. Reduce bodies must be free of memory effects
+// (CudaTile.cpp:6007-6024), so memory is set only outside every reduce. A
+// loop body continues the function's memory token chain through a
+// loop-carried token (see checkMemoryChain).
+func astRegionBodyOp(name string, memory bool) bool {
 	switch name {
-	case "return", "make_token", "join_tokens", "load_ptr_tko", "store_ptr_tko":
+	case "return", "make_token", "join_tokens":
 		return false
+	case "load_ptr_tko", "store_ptr_tko":
+		return memory
 	}
 	return astBodyOps[name]
 }
@@ -76,8 +80,13 @@ func forTypes(operands, results []Type) (args, carried []Type, err error) {
 		return nil, nil, astUnsupported("cuda_tile.for bounds and step differ in type")
 	}
 	for i, t := range results {
-		if err := carriedType(t); err != nil {
-			return nil, nil, err
+		// Loop-carried values may be any type but a view (Ops.td:2132-2135,
+		// CudaTile.cpp:3115-3150); a token
+		// carries the memory chain through the body.
+		if !astTokenType(t) {
+			if err := carriedType(t); err != nil {
+				return nil, nil, err
+			}
 		}
 		if !typeEqual(operands[3+i], t) {
 			return nil, nil, astUnsupported("cuda_tile.for init value %d has type %s, result has %s", i, operands[3+i], t)
@@ -348,6 +357,9 @@ func (e *astEncoder) region(body []byte, op *Operation, args []Type, term string
 	}
 	mark, scopeMark := len(e.valueTypes), len(e.scope)
 	e.depth++
+	if op.OpCode == "cuda_tile.reduce" {
+		e.reduces++
+	}
 	body = appendVarInt(body, 1)
 	body = appendVarInt(body, uint64(len(args)))
 	for i, a := range blk.Args {
@@ -395,10 +407,20 @@ func (e *astEncoder) region(body []byte, op *Operation, args []Type, term string
 		return nil, err
 	}
 	for _, name := range e.scope[scopeMark:] {
+		// The memory chain follows one token through the block; any
+		// other token, such as a second carried copy, must still be
+		// consumed exactly once. A later value may reuse the name.
+		if astTokenType(e.valueTypes[e.values[name]]) && e.tokenUses[name] != 1 {
+			return nil, astUnsupported("token %s must have exactly one consumer", name)
+		}
 		delete(e.values, name)
+		delete(e.tokenUses, name)
 	}
 	e.scope, e.valueTypes = e.scope[:scopeMark], e.valueTypes[:mark]
 	e.depth--
+	if op.OpCode == "cuda_tile.reduce" {
+		e.reduces--
+	}
 	return body, nil
 }
 
@@ -556,6 +578,9 @@ func (d *astDecoder) region(name string, args []Type, term string, carried []Typ
 	}
 	mark := len(d.values)
 	d.depth++
+	if name == "cuda_tile.reduce" {
+		d.reduces++
+	}
 	blk := &RegionBlock{}
 	for i := range args {
 		index, err := c.uint()
@@ -608,7 +633,18 @@ func (d *astDecoder) region(name string, args []Type, term string, carried []Typ
 		return nil, err
 	}
 	blk.Operations = append(blk.Operations, t)
+	// As in the encoder, each token of the block has one consumer. The
+	// values that follow the block reuse its indices.
+	for i := mark; i < len(d.values); i++ {
+		if astTokenType(d.values[i]) && d.tokenUses[uint64(i)] != 1 {
+			return nil, astUnsupported("token value %d must have exactly one consumer", i)
+		}
+		delete(d.tokenUses, uint64(i))
+	}
 	d.values, d.names = d.values[:mark], d.names[:mark]
 	d.depth--
+	if name == "cuda_tile.reduce" {
+		d.reduces--
+	}
 	return &Region{Blocks: []*RegionBlock{blk}}, nil
 }

@@ -55,6 +55,68 @@ var regionTexts = map[string]string{
   }
 }
 `,
+	"load in for": `cuda_tile.module @kernels {
+  cuda_tile.entry @k(%arg0: !cuda_tile.tile<!cuda_tile.ptr<f32>>) {
+    %0 = cuda_tile.make_token : !cuda_tile.token
+    %1 = cuda_tile.constant {value = dense<"0x0000000000000000">} : !cuda_tile.tile<i64>
+    %2 = cuda_tile.constant {value = dense<"0x0400000000000000">} : !cuda_tile.tile<i64>
+    %3 = cuda_tile.constant {value = dense<"0x0100000000000000">} : !cuda_tile.tile<i64>
+    %4 = cuda_tile.constant {value = dense<"0x00000000">} : !cuda_tile.tile<f32>
+    %12, %13 = cuda_tile.for %1, %2, %3, %4, %0 : () -> (!cuda_tile.tile<f32>, !cuda_tile.token) {
+    ^bb0(%5: !cuda_tile.tile<i64>, %6: !cuda_tile.tile<f32>, %7: !cuda_tile.token):
+      %8 = cuda_tile.offset %arg0, %5 : !cuda_tile.tile<!cuda_tile.ptr<f32>>
+      %9, %10 = cuda_tile.load_ptr_tko %8, %7, {memory_ordering_semantics = weak} : () -> (!cuda_tile.tile<f32>, !cuda_tile.token)
+      %11 = cuda_tile.addf %6, %9, {rounding_mode = nearest_even} : !cuda_tile.tile<f32>
+      cuda_tile.continue %11, %10
+    }
+    %14 = cuda_tile.store_ptr_tko %arg0, %12, %13, {memory_ordering_semantics = weak} : !cuda_tile.token
+    cuda_tile.return
+  }
+}
+`,
+	"store in for": `cuda_tile.module @kernels {
+  cuda_tile.entry @k(%arg0: !cuda_tile.tile<!cuda_tile.ptr<f32>>) {
+    %0 = cuda_tile.make_token : !cuda_tile.token
+    %1 = cuda_tile.constant {value = dense<"0x0000000000000000">} : !cuda_tile.tile<i64>
+    %2 = cuda_tile.constant {value = dense<"0x0400000000000000">} : !cuda_tile.tile<i64>
+    %3 = cuda_tile.constant {value = dense<"0x0100000000000000">} : !cuda_tile.tile<i64>
+    %4 = cuda_tile.constant {value = dense<"0x0000803f">} : !cuda_tile.tile<f32>
+    %12 = cuda_tile.for %1, %2, %3, %0 : !cuda_tile.token {
+    ^bb0(%5: !cuda_tile.tile<i64>, %6: !cuda_tile.token):
+      %7 = cuda_tile.offset %arg0, %5 : !cuda_tile.tile<!cuda_tile.ptr<f32>>
+      %8, %9 = cuda_tile.load_ptr_tko %7, %6, {memory_ordering_semantics = weak} : () -> (!cuda_tile.tile<f32>, !cuda_tile.token)
+      %10 = cuda_tile.addf %8, %4, {rounding_mode = nearest_even} : !cuda_tile.tile<f32>
+      %11 = cuda_tile.store_ptr_tko %7, %10, %9, {memory_ordering_semantics = weak} : !cuda_tile.token
+      cuda_tile.continue %11
+    }
+    cuda_tile.return
+  }
+}
+`,
+	"two memory loops": `cuda_tile.module @kernels {
+  cuda_tile.entry @k(%arg0: !cuda_tile.tile<!cuda_tile.ptr<f32>>) {
+    %0 = cuda_tile.make_token : !cuda_tile.token
+    %1 = cuda_tile.constant {value = dense<"0x0000000000000000">} : !cuda_tile.tile<i64>
+    %2 = cuda_tile.constant {value = dense<"0x0400000000000000">} : !cuda_tile.tile<i64>
+    %3 = cuda_tile.constant {value = dense<"0x0100000000000000">} : !cuda_tile.tile<i64>
+    %4 = cuda_tile.constant {value = dense<"0x00000000">} : !cuda_tile.tile<f32>
+    %12, %13 = cuda_tile.for %1, %2, %3, %4, %0 : () -> (!cuda_tile.tile<f32>, !cuda_tile.token) {
+    ^bb0(%5: !cuda_tile.tile<i64>, %6: !cuda_tile.tile<f32>, %7: !cuda_tile.token):
+      %8 = cuda_tile.offset %arg0, %5 : !cuda_tile.tile<!cuda_tile.ptr<f32>>
+      %9, %10 = cuda_tile.load_ptr_tko %8, %7, {memory_ordering_semantics = weak} : () -> (!cuda_tile.tile<f32>, !cuda_tile.token)
+      %11 = cuda_tile.addf %6, %9, {rounding_mode = nearest_even} : !cuda_tile.tile<f32>
+      cuda_tile.continue %11, %10
+    }
+    %18 = cuda_tile.for %1, %2, %3, %13 : !cuda_tile.token {
+    ^bb0(%14: !cuda_tile.tile<i64>, %15: !cuda_tile.token):
+      %16 = cuda_tile.offset %arg0, %14 : !cuda_tile.tile<!cuda_tile.ptr<f32>>
+      %17 = cuda_tile.store_ptr_tko %16, %12, %15, {memory_ordering_semantics = weak} : !cuda_tile.token
+      cuda_tile.continue %17
+    }
+    cuda_tile.return
+  }
+}
+`,
 	"for without iter values": `cuda_tile.module @kernels {
   cuda_tile.func @k(%arg0: !cuda_tile.tile<f32>) -> (!cuda_tile.tile<f32>) {
     %0 = cuda_tile.constant {value = dense<"0x00000000">} : !cuda_tile.tile<i32>

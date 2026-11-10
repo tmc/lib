@@ -55,10 +55,13 @@
 // operations. Unsupported module metadata can prevent re-encoding.
 //
 // [Module.EncodeBytecode] constructs bytecode through [Module.ToBytecode].
-// It supports a bounded straight-line subset of numeric, token, vector and
-// pointer-memory operations, encoding operands, result types and supported
-// attributes. Constructs outside this subset, including nested regions, globals,
-// debug locations and unknown attributes, are refused. [ErrUnsupportedASTEncoding] identifies
+// It supports a bounded subset of numeric, token, vector and pointer-memory
+// operations and the cuda_tile.for and cuda_tile.reduce regions, encoding
+// operands, result types and supported attributes. Memory operations form
+// one token chain; a for body may load and store when the loop carries the
+// chain's token as an iteration value. Constructs outside this subset,
+// including other region operations, globals, debug locations and unknown
+// attributes, are refused. [ErrUnsupportedASTEncoding] identifies
 // unsupported AST encodings. The method returns no bytes on failure.
 //
 // Raw-body preservation and host round trips do not establish acceptance by

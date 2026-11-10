@@ -2,6 +2,7 @@ package tileir
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -220,13 +221,14 @@ func matchingMemoryType(t Type, pointer *TileType, kind TypeKind) bool {
 
 // Memory entries admit a single complete token chain. Optional wire groups
 // are represented faithfully by the frame helpers, but an executable AST
-// here requires every memory access to consume the preceding token. Only
-// the final store token may be unused at the void kernel return.
+// here requires every memory access to consume the preceding token. A
+// cuda_tile.for whose body touches memory carries the chain: the current
+// token is one of its init values, the body continues from the matching
+// block argument and passes its last token to continue, and the loop's
+// matching result becomes the current token. Only the final token, which
+// a store produces, may be unused at the void kernel return.
 func checkMemoryChain(ops []*Operation, inputs, returns []Type, entry bool) (string, error) {
-	hasMemory := false
-	for _, op := range ops {
-		hasMemory = hasMemory || memoryOp(op.OpCode)
-	}
+	hasMemory := hasMemoryOps(ops)
 	for _, input := range inputs {
 		if tile, ok := input.(*TileType); ok {
 			if _, ptr := tile.ElementType.(*PointerType); ptr && !hasMemory {
@@ -240,38 +242,93 @@ func checkMemoryChain(ops []*Operation, inputs, returns []Type, entry bool) (str
 	if !entry || len(returns) != 0 {
 		return "", astUnsupported("memory route requires void kernel entry")
 	}
-	current, lastStore := "", false
+	var c memoryChain
+	if err := c.block(ops); err != nil {
+		return "", err
+	}
+	if !c.lastStore {
+		return "", astUnsupported("memory entry without terminal store")
+	}
+	return c.current, nil
+}
+
+// memoryChain follows the memory token chain through a function body.
+type memoryChain struct {
+	current   string // the token the next memory access must consume
+	lastStore bool   // whether the last memory access was a store
+}
+
+func (c *memoryChain) block(ops []*Operation) error {
 	for _, op := range ops {
 		switch op.OpCode {
 		case "cuda_tile.make_token":
-			if current != "" {
-				return "", astUnsupported("multiple initial memory tokens")
+			if c.current != "" {
+				return astUnsupported("multiple initial memory tokens")
 			}
-			current = op.Results[0]
+			c.current = op.Results[0]
 		case "cuda_tile.join_tokens":
-			return "", astUnsupported("memory route requires one linear predecessor")
+			return astUnsupported("memory route requires one linear predecessor")
 		case "cuda_tile.load_ptr_tko", "cuda_tile.store_ptr_tko":
-			if current == "" || len(op.Operands) == 0 || op.Operands[len(op.Operands)-1] != current {
-				return "", astUnsupported("broken memory predecessor token")
+			if c.current == "" || len(op.Operands) == 0 || op.Operands[len(op.Operands)-1] != c.current {
+				return astUnsupported("broken memory predecessor token")
 			}
-			current = op.Results[len(op.Results)-1]
-			lastStore = op.OpCode == "cuda_tile.store_ptr_tko"
+			c.current = op.Results[len(op.Results)-1]
+			c.lastStore = op.OpCode == "cuda_tile.store_ptr_tko"
+		case "cuda_tile.for":
+			if err := c.loop(op); err != nil {
+				return err
+			}
 		case "cuda_tile.return":
-			if len(op.Operands) != 0 || !lastStore {
-				return "", astUnsupported("memory entry must end in store and void return")
+			if len(op.Operands) != 0 || !c.lastStore {
+				return astUnsupported("memory entry must end in store and void return")
 			}
 		}
 	}
-	if !lastStore {
-		return "", astUnsupported("memory entry without terminal store")
-	}
-	return current, nil
+	return nil
 }
 
+// loop follows the chain through a cuda_tile.for, whose operands are the
+// bounds, the step and then the init values, and whose block arguments
+// are the induction variable and then the iteration values. A token
+// defined in the body has exactly one consumer there (astEncoder.region),
+// so a body that touches memory must carry the current token and continue
+// the last one it makes.
+func (c *memoryChain) loop(op *Operation) error {
+	i := -1
+	if c.current != "" {
+		i = slices.Index(op.Operands[3:], c.current)
+	}
+	if i < 0 {
+		return nil
+	}
+	blk := op.Regions[0].Blocks[0]
+	c.current = blk.Args[1+i].Name
+	if err := c.block(blk.Operations); err != nil {
+		return err
+	}
+	c.current = op.Results[i]
+	return nil
+}
+
+// hasMemoryOps reports whether ops, or the regions of any of them, contain
+// a load or store.
 func hasMemoryOps(ops []*Operation) bool {
 	for _, op := range ops {
-		if op != nil && memoryOp(strings.TrimSpace(op.OpCode)) {
+		if op == nil {
+			continue
+		}
+		if memoryOp(strings.TrimSpace(op.OpCode)) {
 			return true
+		}
+		for _, r := range op.Regions {
+			if r == nil {
+				continue
+			}
+			for _, b := range r.Blocks {
+				if b != nil && hasMemoryOps(b.Operations) {
+					return true
+				}
+			}
 		}
 	}
 	return false
