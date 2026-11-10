@@ -8,7 +8,7 @@ import (
 )
 
 // SchemaVersion identifies the cudaotlp profiling attribute vocabulary.
-const SchemaVersion = "1.17.0"
+const SchemaVersion = "1.18.0"
 
 // SpanKinds returns the registered profiling span kinds in sorted order.
 func SpanKinds() []string {
@@ -250,6 +250,9 @@ gemm.m
 gemm.n
 gemm.timing_source
 gemm_sum_ms_per_step
+gen_ai.request.id
+gen_ai.usage.input_tokens
+gen_ai.usage.output_tokens
 generation
 gpu
 gpu.arch
@@ -683,6 +686,14 @@ serve.decode_rows
 serve.host_overhead_ms
 serve.prompt_rows
 serve.prompts
+serve.request.decode_ms
+serve.request.e2e_ms
+serve.request.prefill_ms
+serve.request.queue_ms
+serve.request.rejected
+serve.request.sources
+serve.request.ttft_ms
+serve.request.ttft_other_ms
 serve.trace_decode_ns
 serve.trace_export_lag_ns
 serve.traced_requests
@@ -902,6 +913,12 @@ roofline.dram_bw_utilization_pct
 sample_period_ms
 sample_share_pct
 serve.host_overhead_ms
+serve.request.decode_ms
+serve.request.e2e_ms
+serve.request.prefill_ms
+serve.request.queue_ms
+serve.request.ttft_ms
+serve.request.ttft_other_ms
 servebench_tpot_p50_ms
 session.child_coverage
 session.child_coverage_pct

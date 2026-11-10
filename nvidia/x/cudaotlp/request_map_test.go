@@ -203,3 +203,29 @@ func ExampleMapRequestSpans() {
 	// 20 150 <nil>
 	// gen_ai.usage.output_tokens=gen_ai.usage.completion_tokens;serve.request.queue_ms=gen_ai.latency.time_in_queue;serve.request.ttft_ms=gen_ai.latency.time_to_first_token
 }
+
+// The mapped spans use only registered keys, and their durations encode as
+// doubles even when whole.
+func TestMapRequestSpansRegistered(t *testing.T) {
+	for _, tt := range []struct {
+		engine string
+		spans  []Span
+	}{
+		{EngineVLLM, readVLLMFixture(t)},
+		{EngineLlamaInfer, llamaInferFixture()},
+		{EngineSGLang, sglangFixture()},
+	} {
+		got, err := MapRequestSpans(tt.engine, tt.spans)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := InspectExport(got); err != nil {
+			t.Errorf("%s: %v", tt.engine, err)
+		}
+		for _, k := range []string{RequestQueueKey, RequestPrefillKey, RequestTTFTKey, RequestDecodeKey, RequestE2EKey, RequestTTFTOtherKey} {
+			if !isFloatAttrKey(k) {
+				t.Errorf("%s is not a float key", k)
+			}
+		}
+	}
+}
