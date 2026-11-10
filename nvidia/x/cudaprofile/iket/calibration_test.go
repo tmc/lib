@@ -59,6 +59,22 @@ func ExampleClockCalibration_UncertaintyAtNs() {
 	// 3300 53300
 }
 
+func ExampleNewClockTimeline() {
+	// Two calibrations 4 s apart; the host clock ran 90 ppm slow.
+	cals := []iket.ClockCalibration{
+		{HostBaseNs: 10_000_000_000, DeviceBaseNs: 1_000_000_000, UncertaintyNs: 3_300, Scale: 1},
+		{HostBaseNs: 13_999_640_000, DeviceBaseNs: 5_000_000_000, UncertaintyNs: 3_300, Scale: 1},
+	}
+	tl, err := iket.NewClockTimeline(cals, iket.CalibrationConfig{})
+	if err != nil {
+		panic(err)
+	}
+	cal := tl.At(14_500_000_000)
+	fmt.Printf("drift_ppm=%.1f anchor=%d uncertainty_ns=%d\n", tl.FittedDriftPPM, cal.HostBaseNs, cal.UncertaintyAtNs(14_500_000_000))
+	// Output:
+	// drift_ppm=-90.0 anchor=13999640000 uncertainty_ns=53336
+}
+
 func ExampleClockCalibration_ResolveHostToDeviceGap() {
 	cal := iket.ClockCalibration{
 		OffsetNs:      1_000_000_000,

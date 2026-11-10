@@ -594,6 +594,115 @@ func fitLowRTTSamples(samples []ClockSample, minRTT uint64) (float64, bool) {
 	return slope, true
 }
 
+// ClockTimeline combines calibrations of one device clock taken at different
+// times in a session. When their anchors span at least MinFitSpanNs, it fits
+// Scale against the host clock across the anchors, so the mapping follows the
+// host clock rate (including NTP slew of CLOCK_MONOTONIC) instead of assuming
+// Scale = 1.
+//
+// A fitted Scale reduces the mapping error but does not shrink the bound: the
+// calibration returned by [ClockTimeline.At] still grows its uncertainty at
+// DriftBoundPPM from its own anchor, because the host clock rate can change
+// between calibrations.
+type ClockTimeline struct {
+	// Calibrations holds the anchors, sorted by host base time.
+	Calibrations        []ClockCalibration
+	SpanNs              uint64
+	Scale               float64
+	DriftFitted         bool
+	FittedDriftPPM      float64
+	DriftUncertaintyPPM float64
+}
+
+// NewClockTimeline returns a timeline over cals. Calibrations with a zero
+// DriftBoundPPM get cfg.MaxDriftPpm (default 100 ppm).
+func NewClockTimeline(cals []ClockCalibration, cfg CalibrationConfig) (*ClockTimeline, error) {
+	cfg = cfg.withDefaults()
+	if len(cals) == 0 {
+		return nil, errors.New("iket: clock timeline requires at least one calibration")
+	}
+	tl := &ClockTimeline{Calibrations: slices.Clone(cals), Scale: 1}
+	for i := range tl.Calibrations {
+		c := &tl.Calibrations[i]
+		if err := c.Validate(); err != nil {
+			return nil, fmt.Errorf("iket: clock timeline calibration %d: %w", i, err)
+		}
+		if c.DriftBoundPPM <= 0 {
+			c.DriftBoundPPM = cfg.MaxDriftPpm
+		}
+	}
+	slices.SortFunc(tl.Calibrations, func(a, b ClockCalibration) int {
+		ha, _ := a.effectiveHostBaseNs()
+		hb, _ := b.effectiveHostBaseNs()
+		return cmp.Compare(ha, hb)
+	})
+	first, _ := tl.Calibrations[0].effectiveHostBaseNs()
+	last, _ := tl.Calibrations[len(tl.Calibrations)-1].effectiveHostBaseNs()
+	tl.SpanNs = last - first
+	if len(tl.Calibrations) < 2 || tl.SpanNs < cfg.MinFitSpanNs {
+		return tl, nil
+	}
+
+	// Least-squares slope of host base against device base, centered on
+	// the first anchor to keep float64 precision.
+	var maxU uint64
+	n := float64(len(tl.Calibrations))
+	var meanDev, meanHost float64
+	for _, c := range tl.Calibrations {
+		h, _ := c.effectiveHostBaseNs()
+		meanDev += float64(int64(c.DeviceBaseNs-tl.Calibrations[0].DeviceBaseNs)) / n
+		meanHost += float64(h-first) / n
+		maxU = max(maxU, c.UncertaintyNs)
+	}
+	var num, den float64
+	for _, c := range tl.Calibrations {
+		h, _ := c.effectiveHostBaseNs()
+		dx := float64(int64(c.DeviceBaseNs-tl.Calibrations[0].DeviceBaseNs)) - meanDev
+		dy := float64(h-first) - meanHost
+		num += dx * dy
+		den += dx * dx
+	}
+	if den <= 0 {
+		return tl, nil
+	}
+	slope := num / den
+	if math.IsNaN(slope) || math.IsInf(slope, 0) || slope <= 0 {
+		return tl, nil
+	}
+	tl.DriftFitted = true
+	tl.FittedDriftPPM = (slope - 1) * 1e6
+	tl.DriftUncertaintyPPM = 2 * float64(maxU) * 1e6 / float64(tl.SpanNs)
+	if math.Abs(tl.FittedDriftPPM) > tl.DriftUncertaintyPPM {
+		tl.Scale = slope
+	}
+	return tl, nil
+}
+
+// At returns the calibration for a timestamp near host time hostNs: the
+// anchor nearest hostNs, with the timeline's fitted Scale when the fit
+// resolved a drift.
+func (tl *ClockTimeline) At(hostNs uint64) ClockCalibration {
+	best := 0
+	var bestDist uint64
+	for i, c := range tl.Calibrations {
+		h, _ := c.effectiveHostBaseNs()
+		if d := absDiffU64(hostNs, h); i == 0 || d < bestDist {
+			best, bestDist = i, d
+		}
+	}
+	c := tl.Calibrations[best]
+	if tl.DriftFitted {
+		c.DriftFitted = true
+		c.FittedScale = 1 + tl.FittedDriftPPM/1e6
+		c.FittedDriftPPM = tl.FittedDriftPPM
+		c.DriftUncertaintyPPM = tl.DriftUncertaintyPPM
+		c.DriftUnresolved = tl.Scale == 1
+		c.Scale = tl.Scale
+		c.SpanNs = tl.SpanNs
+	}
+	return c
+}
+
 // MeasureClockCalibration invokes sampleFn K times (cfg.Samples, default 32)
 // and computes a ClockCalibration from the collected host-bracketed samples.
 func MeasureClockCalibration(cfg CalibrationConfig, sampleFn func() (ClockSample, error)) (ClockCalibration, error) {
