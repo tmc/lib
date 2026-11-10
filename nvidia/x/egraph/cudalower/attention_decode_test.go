@@ -284,6 +284,39 @@ func TestDecodeAttentionPlan(t *testing.T) {
 	}
 }
 
+// TestDecodeAttentionPlanCombineCost checks what decodeCombineNs's doc
+// comment claims: the unmeasured merge cost decides no split for the
+// Llama-3.2-1B layout on an L4 at batch 1 to 64 and 64 to 8192 keys.
+// When a measurement moves the constant, or the model changes, so that
+// this fails, pin the cells it decides in TestDecodeAttentionPlan.
+func TestDecodeAttentionPlanCombineCost(t *testing.T) {
+	a := DecodeAttention{Name: "dattn", NumHeads: 32, KVHeads: 8, HeadDim: 64, PageSize: 16}
+	cfg := CostConfig{Device: "NVIDIA L4"}
+	for b := 1; b <= 64; b *= 2 {
+		for n := 64; n <= 8192; n *= 2 {
+			s := make([]int32, b)
+			for i := range s {
+				s[i] = int32(n)
+			}
+			var picks [3]DecodePlan
+			for i, c := range []float64{0, decodeCombineNs, 2 * decodeCombineNs} {
+				p, err := a.plan(s, cfg, c)
+				if err != nil {
+					t.Fatal(err)
+				}
+				picks[i] = p
+			}
+			for _, p := range picks[1:] {
+				if p.Splits != picks[0].Splits {
+					t.Errorf("b%d ctx%d: merge cost 0, %v, %v ns picks %d, %d, %d splits",
+						b, n, decodeCombineNs, 2*decodeCombineNs, picks[0].Splits, picks[1].Splits, picks[2].Splits)
+					break
+				}
+			}
+		}
+	}
+}
+
 func TestDecodeAttentionErrors(t *testing.T) {
 	ok := DecodeAttention{Name: "d", NumHeads: 32, KVHeads: 8, HeadDim: 64, PageSize: 16}
 	for _, tt := range []struct {

@@ -378,7 +378,10 @@ func (p DecodePlan) Signature(name string) string {
 
 // decodeCombineNs is the modeled cost of a split request's merge beyond
 // its bytes: the ticket and the serial pass of one block. It is a round
-// figure, not a measurement.
+// figure and has not been measured. It decides no split Plan picks for
+// the Llama-3.2-1B layout on an L4 at batch 1 to 64 and 64 to 8192 keys:
+// 0, 1500 and 3000 ns give the same picks there
+// (TestDecodeAttentionPlanCombineCost).
 const decodeCombineNs = 1500
 
 // Plan picks the split for one decode step over requests of seqlens
@@ -390,6 +393,11 @@ const decodeCombineNs = 1500
 // waves of slots. A split adds the partials' bytes, written and read, and
 // decodeCombineNs. Plan takes the cheapest split, the fewest on a tie.
 func (a DecodeAttention) Plan(seqlens []int32, cfg CostConfig) (DecodePlan, error) {
+	return a.plan(seqlens, cfg, decodeCombineNs)
+}
+
+// plan is Plan with combineNs in place of decodeCombineNs.
+func (a DecodeAttention) plan(seqlens []int32, cfg CostConfig, combineNs float64) (DecodePlan, error) {
 	a, err := a.norm()
 	if err != nil {
 		return DecodePlan{}, err
@@ -442,7 +450,7 @@ func (a DecodeAttention) Plan(seqlens []int32, cfg CostConfig) (DecodePlan, erro
 		waves := (p.Blocks + slots - 1) / slots
 		p.PredictedNs = float64(waves) * float64(chunk) * keyBytes * float64(slots) / bw
 		if p.Splits > 1 {
-			p.PredictedNs += decodeCombineNs + 2*float64(p.Blocks)*partBytes/bw
+			p.PredictedNs += combineNs + 2*float64(p.Blocks)*partBytes/bw
 		}
 		if best.Splits == 0 || p.PredictedNs < best.PredictedNs {
 			best = p
