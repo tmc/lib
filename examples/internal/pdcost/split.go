@@ -336,7 +336,9 @@ func (m *Model) At(c Config) (*Model, error) {
 // FitSplit fits one model to the split's fit configurations, as Fit does,
 // after checking that every capture is named by the split exactly once. The
 // captures must share measurement kind, commit, GPU, driver and shape. Step
-// IDs are prefixed with their configuration name. With interpolated axes,
+// IDs are prefixed with their configuration name. A held-out capture whose
+// run identity equals a fit capture's is refused, and the fitted model
+// records no run identity. With interpolated axes,
 // every per-op coefficient is multilinear over the axes' fitted range, so a
 // held-out value between two fitted values interpolates between their fits.
 func FitSplit(s Split, captures []ConfigCapture, cuts []int) (*Model, error) {
@@ -348,6 +350,9 @@ func FitSplit(s Split, captures []ConfigCapture, cuts []int) (*Model, error) {
 	var samples []Sample
 	provenance := byName[s.Fit[0]].Capture.Provenance
 	provenance.Sources = nil
+	// Each fit configuration is a different run; the merged model has no
+	// single run identity.
+	provenance.Run = nil
 	workloads := map[string]bool{}
 	for _, name := range s.Fit {
 		cc := byName[name]
@@ -430,6 +435,20 @@ func (s Split) captures(captures []ConfigCapture, all bool) (map[string]ConfigCa
 			return nil, fmt.Errorf("pdcost: configuration %q: %w", cc.Config.Name, err)
 		}
 		out[cc.Config.Name] = cc
+	}
+	// A held-out capture with a fit capture's run identity is that run
+	// relabelled, not a different configuration.
+	for _, held := range s.HeldOut {
+		h, ok := out[held]
+		if !ok || h.Capture.Provenance.Run == nil {
+			continue
+		}
+		for _, fit := range s.Fit {
+			f, ok := out[fit]
+			if ok && f.Capture.Provenance.Run != nil && f.Capture.Provenance.Run.Digest() == h.Capture.Provenance.Run.Digest() {
+				return nil, fmt.Errorf("pdcost: held-out configuration %q has the run identity of fit configuration %q", held, fit)
+			}
+		}
 	}
 	want := s.HeldOut
 	if all {

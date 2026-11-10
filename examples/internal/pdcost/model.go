@@ -13,6 +13,8 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/runid"
 )
 
 // Shape identifies the model and KV layout a cost model describes.
@@ -41,14 +43,17 @@ const (
 )
 
 // Provenance identifies the workload, hardware and input artifacts.
+// Run, when present, is the measured run's full identity; its commit,
+// driver and model config must agree with the fields here.
 type Provenance struct {
-	Kind     string   `json:"measurement_kind"`
-	Commit   string   `json:"commit"`
-	GPU      string   `json:"gpu"`
-	Driver   string   `json:"driver"`
-	Workload string   `json:"workload"`
-	Shape    Shape    `json:"shape"`
-	Sources  []Source `json:"sources"`
+	Kind     string    `json:"measurement_kind"`
+	Commit   string    `json:"commit"`
+	GPU      string    `json:"gpu"`
+	Driver   string    `json:"driver"`
+	Workload string    `json:"workload"`
+	Shape    Shape     `json:"shape"`
+	Sources  []Source  `json:"sources"`
+	Run      *runid.ID `json:"run,omitempty"`
 }
 
 // Composition is the token-row composition of one step. ContextTokens is
@@ -168,6 +173,20 @@ func validateProvenance(p Provenance) error {
 	}
 	if p.Kind == MeasurementNative && (strings.Contains(strings.ToLower(p.Commit), "synthetic") || strings.Contains(strings.ToLower(p.Driver), "synthetic")) {
 		return fmt.Errorf("pdcost: synthetic identity cannot claim native measurements")
+	}
+	if r := p.Run; r != nil {
+		if err := r.Validate(); err != nil {
+			return fmt.Errorf("pdcost: run identity: %w", err)
+		}
+		for _, c := range []struct{ name, run, prov string }{
+			{"commit", r.Commit, p.Commit},
+			{"driver", r.Driver, p.Driver},
+			{"config", r.Config, strings.ToLower(p.Shape.ConfigSHA256)},
+		} {
+			if c.run != "" && c.run != c.prov {
+				return fmt.Errorf("pdcost: run identity %s %q differs from provenance %q", c.name, c.run, c.prov)
+			}
+		}
 	}
 
 	s := p.Shape

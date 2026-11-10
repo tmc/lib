@@ -11,7 +11,9 @@
 // Significantly negative estimates fail admission.
 //
 // Fitted models retain source identity and reject incompatible GPUs or shapes.
-// Shape matching includes the expected model configuration SHA256.
+// Shape matching includes the expected model configuration SHA256. A
+// capture may carry the run's runid.ID, which must agree with its commit,
+// driver and config; a split refuses a held-out run identical to a fit one.
 // Source bytes are checked where files are present; missing remote sources
 // remain unavailable evidence. The native/synthetic marker states input
 // provenance and does not itself attest that native execution ran.
