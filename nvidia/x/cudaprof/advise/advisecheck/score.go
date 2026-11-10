@@ -11,6 +11,13 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudaprof/advise"
 )
 
+// CauseNull is the Label.Cause of a tuned null-control capture. On a CauseNull
+// case Setting is 0, Expect is empty, Cost and Read-first findings count as
+// false positives, and Context findings are counted separately in
+// RuleScore.NullContextFired. The spelling avoids matching JSON "null" tokens
+// inside capture metadata during CheckBlind.
+const CauseNull = "null-baseline"
+
 // A Firing is what one case's report says about one rule on the case's
 // planted kernel. Every field comes from the report.
 type Firing struct {
@@ -24,9 +31,9 @@ type Firing struct {
 }
 
 // fire returns rule's firing on kernel in r. A finding fires on kernel when
-// its location names kernel or either side of a kernel pair, when it names
-// no kernel (a finding about the whole capture), or when kernel is "" (a
-// cause of the whole capture). Grouped and per-kernel findings are
+// its location names kernel or any member of a kernel chain ("a -> b -> c"),
+// when it names no kernel (a finding about the whole capture), or when kernel
+// is "" (a cause of the whole capture). Grouped and per-kernel findings are
 // searched through their patterns.
 func fire(r *advise.Report, rule, kernel string) Firing {
 	var f Firing
@@ -42,6 +49,12 @@ func fire(r *advise.Report, rule, kernel string) Firing {
 		dose := item.ShareOfProfile
 		if dose == 0 {
 			dose = float64(max(item.DeviceTimeNanos, item.HostTimeNanos))
+		}
+		if dose == 0 && top.Rule == "kernel-patterns" && !top.NoRuntimeAttribution {
+			dose = top.ShareOfProfile
+			if dose == 0 {
+				dose = float64(max(top.DeviceTimeNanos, top.HostTimeNanos))
+			}
 		}
 		if !f.Fired || dose > f.Dose {
 			f.Dose = dose
@@ -78,27 +91,31 @@ func onKernel(loc, kernel string) bool {
 	if kernel == "" || loc == "" {
 		return true
 	}
-	if loc == kernel {
-		return true
+	for _, part := range strings.Split(loc, " -> ") {
+		if part == kernel {
+			return true
+		}
 	}
-	a, b, ok := strings.Cut(loc, " -> ")
-	return ok && (a == kernel || b == kernel)
+	return false
 }
 
 // A RuleScore is one rule's scorecard row. Every rate is a count over a
 // stated denominator; a rate with a zero denominator is NaN. Cases whose
 // label is circular for the rule count only in Circular.
 type RuleScore struct {
-	Rule           string
-	Circular       int // cases excluded as CIRCULAR; see Label.Circular
-	TP, FP, FN     int
-	RankFirst      int // positives where the rule fired ranked first
-	KnobZero       int // cases with setting 0 whose label names the rule
-	KnobZeroFired  int // of those, where it fired anyway
-	Tau            float64
-	TauLo, TauHi   float64 // bootstrap 95% interval
-	TauN           int     // cases in the dose-response series
-	SeverityMonoOK bool    // severity never falls as the knob rises
+	Rule             string
+	Circular         int // cases excluded as CIRCULAR; see Label.Circular
+	TP, FP, FN       int
+	RankFirst        int // positives where the rule fired ranked first
+	KnobZero         int // cases with setting 0 whose label names the rule
+	KnobZeroFired    int // of those, where it fired anyway
+	NullCases        int // non-circular CauseNull cases scored for this rule
+	NullCostFired    int // CauseNull cases where the rule fired at Cost or Read-first
+	NullContextFired int // CauseNull cases where the rule fired at Context
+	Tau              float64
+	TauLo, TauHi     float64 // bootstrap 95% interval
+	TauN             int     // cases in the dose-response series
+	SeverityMonoOK   bool    // severity never falls as the knob rises
 }
 
 // Precision returns TP/(TP+FP).
@@ -106,6 +123,24 @@ func (s RuleScore) Precision() float64 { return ratio(s.TP, s.TP+s.FP) }
 
 // Recall returns TP/(TP+FN).
 func (s RuleScore) Recall() float64 { return ratio(s.TP, s.TP+s.FN) }
+
+// NullFPRate returns NullCostFired/NullCases, or NaN when NullCases is 0.
+func (s RuleScore) NullFPRate() float64 { return ratio(s.NullCostFired, s.NullCases) }
+
+// A CauseScore is one planted cause's scorecard row across its cases.
+type CauseScore struct {
+	Cause         string
+	NoRule        bool // true when every case of Cause has an empty Expect list
+	Circular      int  // cases excluded because Confirm is empty or circular
+	Positives     int  // non-circular cases with Setting != 0
+	Recalled      int  // Positives where at least one expected rule fired
+	RankFirst     int  // Positives where an expected rule fired ranked first
+	KnobZero      int  // non-circular cases with Setting == 0
+	KnobZeroFired int  // KnobZero where an expected rule fired anyway
+}
+
+// Recall returns Recalled/Positives, or NaN when Positives is 0.
+func (c CauseScore) Recall() float64 { return ratio(c.Recalled, c.Positives) }
 
 func ratio(n, d int) float64 {
 	if d == 0 {
@@ -122,6 +157,14 @@ type Scorecard struct {
 	Circular int
 	// Micro totals over every other (case, rule) pair of Rules.
 	TP, FP, FN int
+	// UnmodeledFN counts non-circular positive cases (Setting != 0) whose
+	// Expect list is empty because advise has no rule for the planted cause.
+	UnmodeledFN int
+	// NullCases counts non-circular CauseNull cases in the corpus.
+	NullCases int
+	// Causes summarizes per-cause recall and knob-0 silence across non-null
+	// causes in labels, sorted by Cause.
+	Causes []CauseScore
 	// PrecisionLo and PrecisionHi bound micro precision, and RecallLo and
 	// RecallHi micro recall, by a case bootstrap (95%).
 	PrecisionLo, PrecisionHi float64
@@ -141,11 +184,25 @@ type Scorecard struct {
 // Precision returns the micro precision.
 func (s *Scorecard) Precision() float64 { return ratio(s.TP, s.TP+s.FP) }
 
-// Recall returns the micro recall.
+// Recall returns the micro recall over rules in the rule table.
 func (s *Scorecard) Recall() float64 { return ratio(s.TP, s.TP+s.FN) }
+
+// RecallAllCauses returns TP/(TP+FN+UnmodeledFN), counting positive cases of
+// planted causes that have no advise rule as recall misses.
+func (s *Scorecard) RecallAllCauses() float64 { return ratio(s.TP, s.TP+s.FN+s.UnmodeledFN) }
 
 // bootstrapN is the number of case resamples behind every interval.
 const bootstrapN = 2000
+
+func countsAsFired(l Label, f Firing) bool {
+	if !f.Fired {
+		return false
+	}
+	if l.Cause == CauseNull && f.Severity == advise.SeverityContext {
+		return false
+	}
+	return true
+}
 
 // Score scores reports against labels. Every label must have a report, and
 // every rule a report fires must be in rules. A (case, rule) pair whose
@@ -159,6 +216,9 @@ func Score(rules []Rule, labels *Labels, reports map[string]*advise.Report, seed
 	}
 	scored := make(map[string]bool)
 	for _, l := range labels.Cases {
+		if l.Cause == CauseNull && (l.Setting != 0 || len(l.Expect) > 0) {
+			return nil, fmt.Errorf("case %s: %q case must have setting 0 and empty expect", l.Case, CauseNull)
+		}
 		r, ok := reports[l.Case]
 		if !ok {
 			return nil, fmt.Errorf("case %s: no report", l.Case)
@@ -183,18 +243,25 @@ func Score(rules []Rule, labels *Labels, reports map[string]*advise.Report, seed
 		}
 	}
 	ids := sortedKeys(scored)
+	idIndex := make(map[string]int, len(ids))
+	for j, id := range ids {
+		idIndex[id] = j
+	}
 	n := len(labels.Cases)
 	// fired[i][j], truth[i][j] and circular[i][j] are case i, rule ids[j].
 	fired := make([][]Firing, n)
+	effectiveFired := make([][]bool, n)
 	truth := make([][]bool, n)
 	circular := make([][]bool, n)
 	planted := make(map[string]bool)
 	for i, l := range labels.Cases {
 		fired[i] = make([]Firing, len(ids))
+		effectiveFired[i] = make([]bool, len(ids))
 		truth[i] = make([]bool, len(ids))
 		circular[i] = make([]bool, len(ids))
 		for j, id := range ids {
 			fired[i][j] = fire(reports[l.Case], id, l.Kernel)
+			effectiveFired[i][j] = countsAsFired(l, fired[i][j])
 			truth[i][j] = l.Positive(id)
 			circular[i][j] = l.Circular(table[id])
 			if !circular[i][j] && contains(l.Expect, id) {
@@ -214,6 +281,79 @@ func Score(rules []Rule, labels *Labels, reports map[string]*advise.Report, seed
 			sc.Planted++
 		}
 	}
+
+	// Summarize per-cause recall, null cases, and unmodeled positive cases.
+	causeMap := make(map[string]*CauseScore)
+	causeHasExpect := make(map[string]bool)
+	for i, l := range labels.Cases {
+		if l.Cause == CauseNull {
+			if strings.TrimSpace(l.Confirm) != "" {
+				sc.NullCases++
+			}
+			continue
+		}
+		cs := causeMap[l.Cause]
+		if cs == nil {
+			cs = &CauseScore{Cause: l.Cause}
+			causeMap[l.Cause] = cs
+		}
+		if len(l.Expect) > 0 {
+			causeHasExpect[l.Cause] = true
+		}
+		if strings.TrimSpace(l.Confirm) == "" {
+			cs.Circular++
+			continue
+		}
+		if len(l.Expect) == 0 {
+			if l.Setting != 0 {
+				cs.Positives++
+				sc.UnmodeledFN++
+			} else {
+				cs.KnobZero++
+			}
+			continue
+		}
+		anyValid := false
+		anyFired := false
+		anyRank1 := false
+		for _, id := range l.Expect {
+			j := idIndex[id]
+			if circular[i][j] {
+				continue
+			}
+			anyValid = true
+			if fired[i][j].Fired {
+				anyFired = true
+				if fired[i][j].Rank == 1 {
+					anyRank1 = true
+				}
+			}
+		}
+		if !anyValid {
+			cs.Circular++
+			continue
+		}
+		if l.Setting != 0 {
+			cs.Positives++
+			if anyFired {
+				cs.Recalled++
+			}
+			if anyRank1 {
+				cs.RankFirst++
+			}
+		} else {
+			cs.KnobZero++
+			if anyFired {
+				cs.KnobZeroFired++
+			}
+		}
+	}
+	for _, k := range sortedKeys(causeMap) {
+		cs := causeMap[k]
+		cs.NoRule = !causeHasExpect[k]
+		sc.Causes = append(sc.Causes, *cs)
+	}
+
 	rng := rand.New(rand.NewPCG(seed, 0x61647669736563))
 	var positives, firedTotal, chanceTP, pairs float64
 	for j, id := range ids {
@@ -225,14 +365,24 @@ func Score(rules []Rule, labels *Labels, reports map[string]*advise.Report, seed
 				continue
 			}
 			nc++
-			f, t := fired[i][j], truth[i][j]
+			f, ef, t := fired[i][j], effectiveFired[i][j], truth[i][j]
+			if l.Cause == CauseNull {
+				s.NullCases++
+				if f.Fired {
+					if f.Severity == advise.SeverityContext {
+						s.NullContextFired++
+					} else {
+						s.NullCostFired++
+					}
+				}
+			}
 			switch {
-			case f.Fired && t:
+			case ef && t:
 				s.TP++
 				if f.Rank == 1 {
 					s.RankFirst++
 				}
-			case f.Fired:
+			case ef:
 				s.FP++
 			case t:
 				s.FN++
@@ -243,7 +393,7 @@ func Score(rules []Rule, labels *Labels, reports map[string]*advise.Report, seed
 					s.KnobZeroFired++
 				}
 			}
-			if f.Fired {
+			if ef {
 				nf++
 			}
 			if t {
@@ -268,7 +418,7 @@ func Score(rules []Rule, labels *Labels, reports map[string]*advise.Report, seed
 	if firedTotal == 0 {
 		sc.Chance = math.NaN()
 	}
-	sc.PrecisionLo, sc.PrecisionHi, sc.RecallLo, sc.RecallHi = bootstrapMicro(fired, truth, circular, rng)
+	sc.PrecisionLo, sc.PrecisionHi, sc.RecallLo, sc.RecallHi = bootstrapMicro(effectiveFired, truth, circular, rng)
 	return sc, nil
 }
 
@@ -388,7 +538,7 @@ func sign(v float64) int {
 	return 0
 }
 
-func bootstrapMicro(fired [][]Firing, truth, circular [][]bool, rng *rand.Rand) (plo, phi, rlo, rhi float64) {
+func bootstrapMicro(fired, truth, circular [][]bool, rng *rand.Rand) (plo, phi, rlo, rhi float64) {
 	n := len(fired)
 	if n == 0 {
 		return math.NaN(), math.NaN(), math.NaN(), math.NaN()
@@ -402,7 +552,7 @@ func bootstrapMicro(fired [][]Firing, truth, circular [][]bool, rng *rand.Rand) 
 				if circular[i][j] {
 					continue
 				}
-				f, t := fired[i][j].Fired, truth[i][j]
+				f, t := fired[i][j], truth[i][j]
 				switch {
 				case f && t:
 					tp++
@@ -453,15 +603,31 @@ func (s *Scorecard) WriteText(w io.Writer) error {
 		return fmt.Sprintf("%.3f", v)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "cases %d; rules planted %d of %d plantable; CIRCULAR (case, rule) pairs excluded %d\n", s.Cases, s.Planted, s.Plantable, s.Circular)
+	fmt.Fprintf(&b, "cases %d; null cases %d; rules planted %d of %d plantable; CIRCULAR (case, rule) pairs excluded %d\n",
+		s.Cases, s.NullCases, s.Planted, s.Plantable, s.Circular)
 	fmt.Fprintf(&b, "micro precision %s [%s, %s] (%d/%d); chance %s; base rate %s\n",
 		f(s.Precision()), f(s.PrecisionLo), f(s.PrecisionHi), s.TP, s.TP+s.FP, f(s.Chance), f(s.BaseRate))
-	fmt.Fprintf(&b, "micro recall %s [%s, %s] (%d/%d)\n", f(s.Recall()), f(s.RecallLo), f(s.RecallHi), s.TP, s.TP+s.FN)
-	fmt.Fprintf(&b, "rule\tcircular\tprecision\trecall\trank1\tknob0-fired\ttau [95%%] (n)\tseverity-monotone\n")
+	fmt.Fprintf(&b, "micro recall %s [%s, %s] (%d/%d); all-cause recall %s (%d/%d, unmodeled positive cases %d)\n",
+		f(s.Recall()), f(s.RecallLo), f(s.RecallHi), s.TP, s.TP+s.FN,
+		f(s.RecallAllCauses()), s.TP, s.TP+s.FN+s.UnmodeledFN, s.UnmodeledFN)
+	fmt.Fprintf(&b, "rule\tcircular\tprecision\trecall\trank1\tknob0-fired\tnull-fp\tnull-context\ttau [95%%] (n)\tseverity-monotone\n")
 	for _, r := range s.Rules {
-		fmt.Fprintf(&b, "%s\t%d/%d\t%s (%d/%d)\t%s (%d/%d)\t%d/%d\t%d/%d\t%s [%s, %s] (%d)\t%v\n",
+		fmt.Fprintf(&b, "%s\t%d/%d\t%s (%d/%d)\t%s (%d/%d)\t%d/%d\t%d/%d\t%s (%d/%d)\t%d/%d\t%s [%s, %s] (%d)\t%v\n",
 			r.Rule, r.Circular, s.Cases, f(r.Precision()), r.TP, r.TP+r.FP, f(r.Recall()), r.TP, r.TP+r.FN,
-			r.RankFirst, r.TP, r.KnobZeroFired, r.KnobZero, f(r.Tau), f(r.TauLo), f(r.TauHi), r.TauN, r.SeverityMonoOK)
+			r.RankFirst, r.TP, r.KnobZeroFired, r.KnobZero,
+			f(r.NullFPRate()), r.NullCostFired, r.NullCases, r.NullContextFired, r.NullCases,
+			f(r.Tau), f(r.TauLo), f(r.TauHi), r.TauN, r.SeverityMonoOK)
+	}
+	if len(s.Causes) > 0 {
+		fmt.Fprintf(&b, "cause\tstatus\trecall\trank1\tknob0-fired\tcircular\n")
+		for _, c := range s.Causes {
+			status := "modeled"
+			if c.NoRule {
+				status = "no-rule"
+			}
+			fmt.Fprintf(&b, "%s\t%s\t%s (%d/%d)\t%d/%d\t%d/%d\t%d\n",
+				c.Cause, status, f(c.Recall()), c.Recalled, c.Positives, c.RankFirst, c.Positives, c.KnobZeroFired, c.KnobZero, c.Circular)
+		}
 	}
 	_, err := io.WriteString(w, b.String())
 	return err

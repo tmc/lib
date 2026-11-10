@@ -10,11 +10,15 @@
 //
 // Score reads only the reports' rule ids, kernels, ranks, times and shares,
 // and only the labels' truth. It returns per-rule precision, recall,
-// rank-first counts, knob-0 silence and Kendall tau of dose against the
-// knob, each with its denominator, plus the precision a report independent
-// of the labels would score (the chance level). A case is CIRCULAR for a
-// rule, and excluded from its score, when no counter confirms its cause or
-// the confirming counter is one of the rule's inputs; advise agreeing with
+// rank-first counts, knob-0 silence, null-control false-positive rates and
+// Kendall tau of dose against the knob, plus per-cause recall (recording a
+// recall miss when a planted cause has no advise rule), each with its
+// denominator, and the precision a report independent of the labels would
+// score (the chance level). Cases with Cause equal to CauseNull represent
+// tuned null controls: Cost and Read-first findings count as null false
+// positives while Context findings are counted separately. A case is CIRCULAR
+// for a rule, and excluded from its score, when no counter confirms its cause
+// or the confirming counter is one of the rule's inputs; advise agreeing with
 // its own input is not evidence.
 //
 // Rules returns the frozen rule table, rules.tsv. A rule id in a report

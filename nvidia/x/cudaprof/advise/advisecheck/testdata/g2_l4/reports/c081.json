@@ -1,0 +1,164 @@
+{
+  "items": [
+    {
+      "rule": "family-dominance",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "artifact, compiler and workload source identity unavailable"
+      },
+      "severity": "Cost",
+      "category": "Architecture",
+      "evidence_level": "observed",
+      "location": {
+        "kernel": "k00"
+      },
+      "finding": "Kernel family \"k00\" dominates GPU execution, consuming 89.0% of total device time (0.52 ms across 543 dispatches, 0.9 us per dispatch).",
+      "actionable_recommendation": "This finding ranks device time; it does not establish why the family holds it. At this mean dispatch duration the cost is inside the kernel rather than in reaching it, so batching launches or replaying the sequence as a CUDA graph would divide a cost that is not per launch. Check which kernel the library selected for this architecture and compute type -- a library falls back to a generic kernel when it has no tuned one for the requested precision, and the fallback is often several times slower than the tuned path the same GEMM reaches under a different compute type.",
+      "next_measurement": "Compare against the same operation at another compute type, and profile the kernel itself with ncu for its achieved occupancy and memory throughput",
+      "device_time_nanos": 515839,
+      "share_of_profile": 89.02647811094504
+    },
+    {
+      "rule": "latency-bound",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "artifact, compiler and workload source identity unavailable"
+      },
+      "severity": "Cost",
+      "category": "Architecture/Compute",
+      "evidence_level": "suspected",
+      "location": {
+        "kernel": "k03"
+      },
+      "finding": "Latency-bound launch geometry: kernel \"k03\" holds 11.0% of kernel time (0.064 ms over 1 launches, rank 2 of 2 kernels by device time) and launches 64 CTAs on 58 SMs per the L4 datasheet, not recorded in this capture, 1.10 waves at one CTA per SM: the last wave runs 6 CTAs while 52 SMs wait, and if two CTAs fit per SM the grid occupies 32 SMs and leaves 26 idle",
+      "actionable_recommendation": "Split each launch's work across more CTAs -- a split-K or split-key pass with a small combine, or several rows or heads per CTA arranged so the grid covers every SM -- and compare its device time. The grid is a fact about the launch: confirm with achieved occupancy that the SMs this grid leaves idle are the cost before restructuring.",
+      "next_measurement": "sm__warps_active.avg.pct_of_peak_sustained_active and sm__cycles_active.avg for this kernel from the range profiler (this analysis reads no PM counters), then A/B device time with a wider grid",
+      "device_time_nanos": 63583,
+      "share_of_profile": 10.973521889054954
+    },
+    {
+      "rule": "imad-wide",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "runtime attribution is not admitted for this finding"
+      },
+      "severity": "Context",
+      "category": "Architecture",
+      "evidence_level": "suspected",
+      "location": {
+        "kernel": "k00",
+        "pc": 848,
+        "file": "/home/tmc/k00.cu",
+        "line": 8
+      },
+      "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"k00\": 2 instructions, at 0x0350, 0x1040",
+      "actionable_recommendation": "Wide address arithmetic is normal in many memory paths, including vectorized and TMA kernels. Inspect actual memory widths, strides, alignment and layout before considering a vector or TMA alternative; instruction presence alone establishes neither compiler fallback nor inefficiency.",
+      "next_measurement": "Inspect source-to-SASS memory operations and layout, then compare exact-case timings and instruction/issue counters before attributing cost.",
+      "no_runtime_attribution": true
+    },
+    {
+      "rule": "imad-wide",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "runtime attribution is not admitted for this finding"
+      },
+      "severity": "Context",
+      "category": "Architecture",
+      "evidence_level": "suspected",
+      "location": {
+        "kernel": "k03",
+        "pc": 288,
+        "file": "/home/tmc/k03.cu",
+        "line": 10
+      },
+      "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"k03\": 3 instructions, at 0x0120, 0x0250, 0x0b30",
+      "actionable_recommendation": "Wide address arithmetic is normal in many memory paths, including vectorized and TMA kernels. Inspect actual memory widths, strides, alignment and layout before considering a vector or TMA alternative; instruction presence alone establishes neither compiler fallback nor inefficiency.",
+      "next_measurement": "Inspect source-to-SASS memory operations and layout, then compare exact-case timings and instruction/issue counters before attributing cost.",
+      "no_runtime_attribution": true
+    }
+  ],
+  "evidence_guidance": "Suspected findings are heuristics. Capture with --pcsampling for per-PC evidence; bandwidth and occupancy claims require hardware counters through the CUPTI Profiling API with replay (for example, x/cuptirange).",
+  "span_nanos": 580062,
+  "validity": {
+    "liveness_controls": {
+      "passed": 5,
+      "failed": 0,
+      "passed_names": [
+        "bootstrap_seen",
+        "collector_finalized",
+        "activity_retained",
+        "zero_record_drops",
+        "worker_generations_finalized"
+      ],
+      "status": "5 passed, 0 failed (bootstrap_seen, collector_finalized, activity_retained, zero_record_drops, worker_generations_finalized)"
+    },
+    "overhead": {
+      "mode": "external-posthoc",
+      "summary": "external-posthoc"
+    },
+    "contention": {
+      "status": "uncontended",
+      "summary": "uncontended (host_cpu=clean)"
+    },
+    "clock_throttle": {
+      "start_sm_clock_mhz": 0,
+      "end_sm_clock_mhz": 0,
+      "throttle_reasons_bitmask": 0,
+      "sw_power_cap": false,
+      "hw_thermal_slowdown": false,
+      "status": "start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)"
+    }
+  }
+}

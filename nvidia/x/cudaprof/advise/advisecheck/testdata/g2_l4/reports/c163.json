@@ -1,0 +1,199 @@
+{
+  "items": [
+    {
+      "rule": "family-dominance",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "artifact, compiler and workload source identity unavailable"
+      },
+      "severity": "Cost",
+      "category": "Architecture",
+      "evidence_level": "observed",
+      "location": {
+        "kernel": "k04a"
+      },
+      "finding": "Kernel family \"k04a\" dominates GPU execution, consuming 68.9% of total device time (0.30 ms across 230 dispatches, 1.3 us per dispatch).",
+      "actionable_recommendation": "This finding ranks device time; it does not establish why the family holds it. At this mean dispatch duration the cost is inside the kernel rather than in reaching it, so batching launches or replaying the sequence as a CUDA graph would divide a cost that is not per launch. Check which kernel the library selected for this architecture and compute type -- a library falls back to a generic kernel when it has no tuned one for the requested precision, and the fallback is often several times slower than the tuned path the same GEMM reaches under a different compute type.",
+      "next_measurement": "Compare against the same operation at another compute type, and profile the kernel itself with ncu for its achieved occupancy and memory throughput",
+      "device_time_nanos": 295999,
+      "share_of_profile": 68.89593884999256
+    },
+    {
+      "rule": "imad-wide",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "runtime attribution is not admitted for this finding"
+      },
+      "severity": "Context",
+      "category": "Architecture",
+      "evidence_level": "suspected",
+      "location": {
+        "kernel": "k04a",
+        "pc": 592,
+        "file": "/home/tmc/k04.cu",
+        "line": 6
+      },
+      "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"k04a\": 12 instructions, at 0x0250, 0x0260, 0x02c0, +9 more",
+      "actionable_recommendation": "Wide address arithmetic is normal in many memory paths, including vectorized and TMA kernels. Inspect actual memory widths, strides, alignment and layout before considering a vector or TMA alternative; instruction presence alone establishes neither compiler fallback nor inefficiency.",
+      "next_measurement": "Inspect source-to-SASS memory operations and layout, then compare exact-case timings and instruction/issue counters before attributing cost.",
+      "no_runtime_attribution": true
+    },
+    {
+      "rule": "imad-wide",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "runtime attribution is not admitted for this finding"
+      },
+      "severity": "Context",
+      "category": "Architecture",
+      "evidence_level": "suspected",
+      "location": {
+        "kernel": "k04b",
+        "pc": 560,
+        "file": "/home/tmc/k04.cu",
+        "line": 15
+      },
+      "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"k04b\": 12 instructions, at 0x0230, 0x0240, 0x0380, +9 more",
+      "actionable_recommendation": "Wide address arithmetic is normal in many memory paths, including vectorized and TMA kernels. Inspect actual memory widths, strides, alignment and layout before considering a vector or TMA alternative; instruction presence alone establishes neither compiler fallback nor inefficiency.",
+      "next_measurement": "Inspect source-to-SASS memory operations and layout, then compare exact-case timings and instruction/issue counters before attributing cost.",
+      "no_runtime_attribution": true
+    },
+    {
+      "rule": "imad-wide",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "runtime attribution is not admitted for this finding"
+      },
+      "severity": "Context",
+      "category": "Architecture",
+      "evidence_level": "suspected",
+      "location": {
+        "kernel": "k04c",
+        "pc": 592,
+        "file": "/home/tmc/k04.cu",
+        "line": 24
+      },
+      "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"k04c\": 12 instructions, at 0x0250, 0x0260, 0x02c0, +9 more",
+      "actionable_recommendation": "Wide address arithmetic is normal in many memory paths, including vectorized and TMA kernels. Inspect actual memory widths, strides, alignment and layout before considering a vector or TMA alternative; instruction presence alone establishes neither compiler fallback nor inefficiency.",
+      "next_measurement": "Inspect source-to-SASS memory operations and layout, then compare exact-case timings and instruction/issue counters before attributing cost.",
+      "no_runtime_attribution": true
+    },
+    {
+      "rule": "imad-wide",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "runtime attribution is not admitted for this finding"
+      },
+      "severity": "Context",
+      "category": "Architecture",
+      "evidence_level": "suspected",
+      "location": {
+        "kernel": "k04d",
+        "pc": 592,
+        "file": "/home/tmc/k04.cu",
+        "line": 33
+      },
+      "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"k04d\": 12 instructions, at 0x0250, 0x0260, 0x02b0, +9 more",
+      "actionable_recommendation": "Wide address arithmetic is normal in many memory paths, including vectorized and TMA kernels. Inspect actual memory widths, strides, alignment and layout before considering a vector or TMA alternative; instruction presence alone establishes neither compiler fallback nor inefficiency.",
+      "next_measurement": "Inspect source-to-SASS memory operations and layout, then compare exact-case timings and instruction/issue counters before attributing cost.",
+      "no_runtime_attribution": true
+    }
+  ],
+  "evidence_guidance": "Suspected findings are heuristics. Capture with --pcsampling for per-PC evidence; bandwidth and occupancy claims require hardware counters through the CUPTI Profiling API with replay (for example, x/cuptirange).",
+  "span_nanos": 434272,
+  "validity": {
+    "liveness_controls": {
+      "passed": 5,
+      "failed": 0,
+      "passed_names": [
+        "bootstrap_seen",
+        "collector_finalized",
+        "activity_retained",
+        "zero_record_drops",
+        "worker_generations_finalized"
+      ],
+      "status": "5 passed, 0 failed (bootstrap_seen, collector_finalized, activity_retained, zero_record_drops, worker_generations_finalized)"
+    },
+    "overhead": {
+      "mode": "external-posthoc",
+      "summary": "external-posthoc"
+    },
+    "contention": {
+      "status": "uncontended",
+      "summary": "uncontended (host_cpu=clean)"
+    },
+    "clock_throttle": {
+      "start_sm_clock_mhz": 0,
+      "end_sm_clock_mhz": 0,
+      "throttle_reasons_bitmask": 0,
+      "sw_power_cap": false,
+      "hw_thermal_slowdown": false,
+      "status": "start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)"
+    }
+  }
+}

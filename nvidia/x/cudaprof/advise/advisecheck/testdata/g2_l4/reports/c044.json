@@ -1,0 +1,129 @@
+{
+  "items": [
+    {
+      "rule": "family-dominance",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "artifact, compiler and workload source identity unavailable"
+      },
+      "severity": "Cost",
+      "category": "Architecture",
+      "evidence_level": "observed",
+      "location": {
+        "kernel": "n03"
+      },
+      "finding": "Kernel family \"n03\" dominates GPU execution, consuming 100.0% of total device time (3.25 ms across 470 dispatches, 6.9 us per dispatch). Dispatches this short are launched faster than they execute, and this capture attributes a measurable share of its idle time to driver submission, so per-launch cost is part of this total.",
+      "actionable_recommendation": "Restructure per-row dispatches into batched GEMM / GEMV operations or capture the entire layer sequence into a CUDA Graph.",
+      "next_measurement": "Measure wall-clock latency improvement with CUDA graph or batched GEMM/GEMV",
+      "device_time_nanos": 3253663,
+      "share_of_profile": 100
+    },
+    {
+      "rule": "capture-idle",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "artifact, compiler and workload source identity unavailable"
+      },
+      "severity": "Cost",
+      "category": "Architecture/Dispatch",
+      "evidence_level": "observed",
+      "location": {},
+      "finding": "A single 0.223 ms gap holds 98.8% of device 0's 0.226 ms of idle time, and 6.4% of the 3.479 ms captured span. The other 4 gaps hold 0.003 ms between them (median 0.735 us), so the idle is not spread across the dispatches. Gaps by host concurrency: Host Ahead 4 gaps holding 0.003 ms, Host Behind 1 gaps holding 0.223 ms. Idle this concentrated was spent once, so it is not a per-launch cost: batching launches, submitting further ahead and replaying the sequence as a CUDA graph all divide a cost that was not paid per launch, and none of them recovers this time.",
+      "actionable_recommendation": "Establish whether this stall is one-time before spending anything on the dispatch pattern. Capture again with a warm-up pass, or exclude the first iteration from the profiled range: a stall that disappears is start-up cost -- module load, cuBLAS heuristic selection, workspace allocation -- and belongs outside the measurement, while one that survives is a real stall to attribute. A single-iteration capture cannot tell the two apart.",
+      "next_measurement": "re-capture with a warm-up iteration ahead of the profiled range, then compare this gap distribution against cudaprof gaps",
+      "device_time_nanos": 223039,
+      "share_of_profile": 6.410115290050109
+    },
+    {
+      "rule": "imad-wide",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "runtime attribution is not admitted for this finding"
+      },
+      "severity": "Context",
+      "category": "Architecture",
+      "evidence_level": "suspected",
+      "location": {
+        "kernel": "n03",
+        "pc": 192,
+        "file": "/home/tmc/n03.cu",
+        "line": 28
+      },
+      "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"n03\": 3 instructions, at 0x00c0, 0x0590, 0x05e0",
+      "actionable_recommendation": "Wide address arithmetic is normal in many memory paths, including vectorized and TMA kernels. Inspect actual memory widths, strides, alignment and layout before considering a vector or TMA alternative; instruction presence alone establishes neither compiler fallback nor inefficiency.",
+      "next_measurement": "Inspect source-to-SASS memory operations and layout, then compare exact-case timings and instruction/issue counters before attributing cost.",
+      "no_runtime_attribution": true
+    }
+  ],
+  "evidence_guidance": "Suspected findings are heuristics. Capture with --pcsampling for per-PC evidence; bandwidth and occupancy claims require hardware counters through the CUPTI Profiling API with replay (for example, x/cuptirange).",
+  "span_nanos": 3479485,
+  "validity": {
+    "liveness_controls": {
+      "passed": 5,
+      "failed": 0,
+      "passed_names": [
+        "bootstrap_seen",
+        "collector_finalized",
+        "activity_retained",
+        "zero_record_drops",
+        "worker_generations_finalized"
+      ],
+      "status": "5 passed, 0 failed (bootstrap_seen, collector_finalized, activity_retained, zero_record_drops, worker_generations_finalized)"
+    },
+    "overhead": {
+      "mode": "external-posthoc",
+      "summary": "external-posthoc"
+    },
+    "contention": {
+      "status": "uncontended",
+      "summary": "uncontended (host_cpu=clean)"
+    },
+    "clock_throttle": {
+      "start_sm_clock_mhz": 0,
+      "end_sm_clock_mhz": 0,
+      "throttle_reasons_bitmask": 0,
+      "sw_power_cap": false,
+      "hw_thermal_slowdown": false,
+      "status": "start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)"
+    }
+  }
+}

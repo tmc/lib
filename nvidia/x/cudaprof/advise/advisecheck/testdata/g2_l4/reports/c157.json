@@ -1,0 +1,130 @@
+{
+  "items": [
+    {
+      "rule": "family-dominance",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "artifact, compiler and workload source identity unavailable"
+      },
+      "severity": "Cost",
+      "category": "Architecture",
+      "evidence_level": "observed",
+      "location": {
+        "kernel": "ampere_fp16_s1688gemm_fp16_128x128_ldg8_f2f_stages_32x1"
+      },
+      "finding": "Kernel family \"ampere_fp16_s1688gemm_fp16_128x128_ldg8_f2f_stages_32x1\" dominates GPU execution, consuming 100.0% of total device time (1.36 ms across 3440 dispatches, 0.4 us per dispatch).",
+      "actionable_recommendation": "This finding ranks device time; it does not establish why the family holds it. At this mean dispatch duration the cost is inside the kernel rather than in reaching it, so batching launches or replaying the sequence as a CUDA graph would divide a cost that is not per launch. Check which kernel the library selected for this architecture and compute type -- a library falls back to a generic kernel when it has no tuned one for the requested precision, and the fallback is often several times slower than the tuned path the same GEMM reaches under a different compute type.",
+      "next_measurement": "Compare against the same operation at another compute type, and profile the kernel itself with ncu for its achieved occupancy and memory throughput",
+      "device_time_nanos": 1355229,
+      "share_of_profile": 100
+    },
+    {
+      "rule": "stall-wait",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "artifact, compiler and workload source identity unavailable"
+      },
+      "severity": "Cost",
+      "category": "Architecture/Dispatch",
+      "evidence_level": "suspected",
+      "location": {
+        "kernel": "ampere_fp16_s1688gemm_fp16_128x128_ldg8_f2f_stages_32x1_nn",
+        "file": "worker-process-1858668-252813939987630-module-0001-id21.sass",
+        "line": 14
+      },
+      "finding": "Barrier synchronization latency: stall_wait is 51.5% of stalls on an unnamed instruction at PC 0x0000 in kernel \"ampere_fp16_s1688gemm_fp16_128x128_ldg8_f2f_stages_32x1_nn\" (68939 stall cycles)",
+      "actionable_recommendation": "Threads are stalled waiting at a block barrier (__syncthreads / BAR.SYNC). Check for workload imbalance across warps before the barrier, or reduce barrier synchronization frequency.",
+      "next_measurement": "A/B wall-clock timing with reduced barrier synchronization",
+      "device_time_nanos": 1355229,
+      "share_of_profile": 100
+    },
+    {
+      "rule": "host-cost",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "artifact, compiler and workload source identity unavailable"
+      },
+      "severity": "Cost",
+      "category": "Dispatch",
+      "evidence_level": "observed",
+      "location": {
+        "call_site": "UNREAD: the journal records API calls without a host stack"
+      },
+      "finding": "Allocation cuMemAlloc_v2 repeats 3 times; each call blocks the host",
+      "actionable_recommendation": "Allocate once outside the loop and reuse the buffer, or use a stream-ordered pool allocation (cuMemAllocAsync / cudaMallocAsync) so the allocation does not block the host.",
+      "next_measurement": "recapture and compare this finding's host time; locate the call with a host profiler, since the capture holds no call site",
+      "host_time_nanos": 616760
+    }
+  ],
+  "evidence_guidance": "Suspected findings are heuristics. Capture with --pcsampling for per-PC evidence; bandwidth and occupancy claims require hardware counters through the CUPTI Profiling API with replay (for example, x/cuptirange).",
+  "span_nanos": 1369309,
+  "validity": {
+    "liveness_controls": {
+      "passed": 5,
+      "failed": 0,
+      "passed_names": [
+        "bootstrap_seen",
+        "collector_finalized",
+        "activity_retained",
+        "zero_record_drops",
+        "worker_generations_finalized"
+      ],
+      "status": "5 passed, 0 failed (bootstrap_seen, collector_finalized, activity_retained, zero_record_drops, worker_generations_finalized)"
+    },
+    "overhead": {
+      "mode": "external-posthoc",
+      "summary": "external-posthoc"
+    },
+    "contention": {
+      "status": "uncontended",
+      "summary": "uncontended (host_cpu=clean)"
+    },
+    "clock_throttle": {
+      "start_sm_clock_mhz": 0,
+      "end_sm_clock_mhz": 0,
+      "throttle_reasons_bitmask": 0,
+      "sw_power_cap": false,
+      "hw_thermal_slowdown": false,
+      "status": "start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)"
+    }
+  }
+}

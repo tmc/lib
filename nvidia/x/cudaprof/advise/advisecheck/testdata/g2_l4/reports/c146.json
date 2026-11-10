@@ -1,0 +1,406 @@
+{
+  "items": [
+    {
+      "rule": "capture-idle",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "artifact, compiler and workload source identity unavailable"
+      },
+      "severity": "Read first",
+      "category": "Architecture/Dispatch",
+      "evidence_level": "observed",
+      "location": {},
+      "finding": "Device 0 was idle 1.827 ms across 195 gaps (median 8.992 us), and the largest share of that idle -- 48.5% -- was driver submission. Idle attribution: driver submission 0.885 ms (48.5%), host behind 0.648 ms (35.4%), hardware queue 0.294 ms (16.1%), unattributed 0.000 ms (0.0%). Gaps by host concurrency: Host Behind 195 gaps holding 1.827 ms. No single mechanism holds a majority of the idle time, so a remedy aimed at one arm can recover at most that arm's share.",
+      "actionable_recommendation": "The device went idle while the host was inside the launch call, so the cost is per call and paid in the driver. Make fewer, larger calls: fuse adjacent launches, or replay the sequence as a CUDA graph. Calling earlier cannot help -- the host had already called.",
+      "next_measurement": "cudaprof gaps <capture> -- the gap distribution and host concurrency classes behind this split",
+      "device_time_nanos": 885183,
+      "share_of_profile": 87.25342999401444
+    },
+    {
+      "rule": "capture-idle",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "artifact, compiler and workload source identity unavailable"
+      },
+      "severity": "Read first",
+      "category": "Architecture/Dispatch",
+      "evidence_level": "observed",
+      "location": {},
+      "finding": "The device was idle for 87.25% of the captured span: 1.827 ms idle of a 2.093 ms span, with 0.267 ms of device work. Every finding below this one ranks that 12.75% -- none of them can see the idle time, and on this capture the idle time is the larger quantity.",
+      "actionable_recommendation": "Act on the idle attribution in this report -- the finding naming where this idle went -- before any kernel finding below it. A kernel-time ranking cannot distinguish a per-launch tax from a tail, and the two have opposite remedies.",
+      "next_measurement": "cudaprof gaps <capture> -- idle attribution and the gap distribution",
+      "device_time_nanos": 266833,
+      "share_of_profile": 12.74657000598556
+    },
+    {
+      "rule": "host-loop",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "artifact, compiler and workload source identity unavailable"
+      },
+      "severity": "Cost",
+      "category": "Architecture/Dispatch",
+      "evidence_level": "observed",
+      "location": {
+        "kernel": "k04d"
+      },
+      "finding": "Repeated fine-grained host loop dispatch: kernel \"k04d\" was launched 100 consecutive times on stream 7. This indicates an unbatched host-side token or row loop.",
+      "actionable_recommendation": "Restructure caller to batch loop iterations into a single multi-row or multi-token cooperative grid launch, or capture the host loop into a CUDA Graph.",
+      "next_measurement": "A/B wall-clock timing with batched dispatches or CUDA Graph",
+      "device_time_nanos": 132056,
+      "share_of_profile": 49.49013053108124
+    },
+    {
+      "rule": "short-sequence",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "artifact, compiler and workload source identity unavailable"
+      },
+      "severity": "Cost",
+      "category": "Architecture/Dispatch",
+      "evidence_level": "observed",
+      "location": {
+        "kernel": "k04a"
+      },
+      "finding": "Driver submission overhead dominates short kernel execution: sequence of 196 consecutive kernels on stream 7 has median duration 1.31 \u00b5s (< 10 \u00b5s) (stream totals 196 micro-kernels accumulating 0.27 ms) [top micro-kernels: k04d (100x), k04a (32x), k04b (32x)], its kernels occupy only 12.7% of the sequence device span (< 75%), and 195 of 195 measured launches (100.0%) began only after the preceding kernel had already finished",
+      "actionable_recommendation": "Capture sequence into a CUDA Graph (cudaGraphLaunch) to eliminate host submission latency.",
+      "next_measurement": "host launch API records (cudaLaunchKernel) with correlation timestamps or A/B wall-clock timing",
+      "device_time_nanos": 43515,
+      "share_of_profile": 16.30795291436966
+    },
+    {
+      "rule": "chain-fusion",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "artifact, compiler and workload source identity unavailable"
+      },
+      "severity": "Cost",
+      "category": "Architecture/Dispatch",
+      "evidence_level": "suspected",
+      "location": {},
+      "finding": "2 findings: repeated short-kernel chain",
+      "actionable_recommendation": "Check that each kernel of k04a -> k04b -> k04c -> k04a -> k04b -> k04c consumes the previous one's output before fusing them: the evidence is adjacency on one stream and recurrence, and activity records carry no kernel arguments, so buffer identity was not checked. If it holds, one kernel per occurrence keeps the intermediates on chip and removes the launches.",
+      "next_measurement": "kernel-node parameters from graph node tracing (buffer identity), then A/B device span per step with the chain fused",
+      "patterns": [
+        {
+          "rule": "chain-fusion",
+          "classified_share": {
+            "class": "unread",
+            "number": null,
+            "unit": "percent",
+            "source": {
+              "identity": {
+                "artifact_digest": "",
+                "entry": "",
+                "target": "",
+                "compiler_key": "",
+                "workload_key": ""
+              },
+              "producer": "retained-profile",
+              "locator": "gpu.pprof"
+            },
+            "reason": "artifact, compiler and workload source identity unavailable"
+          },
+          "severity": "Cost",
+          "category": "Architecture/Dispatch",
+          "evidence_level": "suspected",
+          "location": {
+            "kernel": "k04a -> k04b -> k04c -> k04a -> k04b -> k04c"
+          },
+          "finding": "Repeated chain of 6 short kernels on stream 7: k04a -> k04b -> k04c -> k04a -> k04b -> k04c ran 16 times, each kernel under 10 \u00b5s and the chain 56.2 \u00b5s on average; one fused kernel per occurrence removes 80 launches. Predicted saving up to 0.869 ms (41.5% of the stream's device span): 0.764 ms of measured gaps between the chain's kernels plus 80 launches at a 1.3 \u00b5s floor, the shortest kernel on the stream",
+          "actionable_recommendation": "Check that each kernel of k04a -> k04b -> k04c -> k04a -> k04b -> k04c consumes the previous one's output before fusing them: the evidence is adjacency on one stream and recurrence, and activity records carry no kernel arguments, so buffer identity was not checked. If it holds, one kernel per occurrence keeps the intermediates on chip and removes the launches.",
+          "next_measurement": "kernel-node parameters from graph node tracing (buffer identity), then A/B device span per step with the chain fused",
+          "device_time_nanos": 868949,
+          "share_of_profile": 325.6527490977503
+        },
+        {
+          "rule": "chain-fusion",
+          "classified_share": {
+            "class": "unread",
+            "number": null,
+            "unit": "percent",
+            "source": {
+              "identity": {
+                "artifact_digest": "",
+                "entry": "",
+                "target": "",
+                "compiler_key": "",
+                "workload_key": ""
+              },
+              "producer": "retained-profile",
+              "locator": "gpu.pprof"
+            },
+            "reason": "artifact, compiler and workload source identity unavailable"
+          },
+          "severity": "Cost",
+          "category": "Architecture/Dispatch",
+          "evidence_level": "suspected",
+          "location": {
+            "kernel": "k04d -> k04d -> k04d -> k04d -> k04d"
+          },
+          "finding": "Repeated chain of 5 short kernels on stream 7: k04d -> k04d -> k04d -> k04d -> k04d ran 20 times, each kernel under 10 \u00b5s and the chain 42.7 \u00b5s on average; one fused kernel per occurrence removes 80 launches. Predicted saving up to 0.826 ms (39.5% of the stream's device span): 0.722 ms of measured gaps between the chain's kernels plus 80 launches at a 1.3 \u00b5s floor, the shortest kernel on the stream",
+          "actionable_recommendation": "Check that each kernel of k04d -> k04d -> k04d -> k04d -> k04d consumes the previous one's output before fusing them: the evidence is adjacency on one stream and recurrence, and activity records carry no kernel arguments, so buffer identity was not checked. If it holds, one kernel per occurrence keeps the intermediates on chip and removes the launches.",
+          "next_measurement": "kernel-node parameters from graph node tracing (buffer identity), then A/B device span per step with the chain fused",
+          "device_time_nanos": 826418,
+          "share_of_profile": 309.7135661631058
+        }
+      ]
+    },
+    {
+      "rule": "host-dispatch",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "artifact, compiler and workload source identity unavailable"
+      },
+      "severity": "Cost",
+      "category": "Architecture/Dispatch",
+      "evidence_level": "observed",
+      "location": {},
+      "finding": "Host dispatch overhead accounts for 87.5% of the correlation-matched dispatch span (196 launches, 2.128 ms host span, 0.267 ms GPU execution)",
+      "actionable_recommendation": "Batch fine-grained launches or capture the dispatch loop in a CUDA Graph and compare end-to-end wall-clock time: the capture attributes 48.5% of its idle to driver submission, which is the part batching divides. The measured gap is host/driver span, not device kernel time.",
+      "next_measurement": "repeat with CUDA Graph capture or batched launches and retain correlation-matched host/API and device timestamps"
+    },
+    {
+      "rule": "imad-wide",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "runtime attribution is not admitted for this finding"
+      },
+      "severity": "Context",
+      "category": "Architecture",
+      "evidence_level": "suspected",
+      "location": {
+        "kernel": "k04a",
+        "pc": 592,
+        "file": "/home/tmc/k04.cu",
+        "line": 6
+      },
+      "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"k04a\": 12 instructions, at 0x0250, 0x0260, 0x02c0, +9 more",
+      "actionable_recommendation": "Wide address arithmetic is normal in many memory paths, including vectorized and TMA kernels. Inspect actual memory widths, strides, alignment and layout before considering a vector or TMA alternative; instruction presence alone establishes neither compiler fallback nor inefficiency.",
+      "next_measurement": "Inspect source-to-SASS memory operations and layout, then compare exact-case timings and instruction/issue counters before attributing cost.",
+      "no_runtime_attribution": true
+    },
+    {
+      "rule": "imad-wide",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "runtime attribution is not admitted for this finding"
+      },
+      "severity": "Context",
+      "category": "Architecture",
+      "evidence_level": "suspected",
+      "location": {
+        "kernel": "k04b",
+        "pc": 560,
+        "file": "/home/tmc/k04.cu",
+        "line": 15
+      },
+      "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"k04b\": 12 instructions, at 0x0230, 0x0240, 0x0380, +9 more",
+      "actionable_recommendation": "Wide address arithmetic is normal in many memory paths, including vectorized and TMA kernels. Inspect actual memory widths, strides, alignment and layout before considering a vector or TMA alternative; instruction presence alone establishes neither compiler fallback nor inefficiency.",
+      "next_measurement": "Inspect source-to-SASS memory operations and layout, then compare exact-case timings and instruction/issue counters before attributing cost.",
+      "no_runtime_attribution": true
+    },
+    {
+      "rule": "imad-wide",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "runtime attribution is not admitted for this finding"
+      },
+      "severity": "Context",
+      "category": "Architecture",
+      "evidence_level": "suspected",
+      "location": {
+        "kernel": "k04c",
+        "pc": 592,
+        "file": "/home/tmc/k04.cu",
+        "line": 24
+      },
+      "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"k04c\": 12 instructions, at 0x0250, 0x0260, 0x02c0, +9 more",
+      "actionable_recommendation": "Wide address arithmetic is normal in many memory paths, including vectorized and TMA kernels. Inspect actual memory widths, strides, alignment and layout before considering a vector or TMA alternative; instruction presence alone establishes neither compiler fallback nor inefficiency.",
+      "next_measurement": "Inspect source-to-SASS memory operations and layout, then compare exact-case timings and instruction/issue counters before attributing cost.",
+      "no_runtime_attribution": true
+    },
+    {
+      "rule": "imad-wide",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "runtime attribution is not admitted for this finding"
+      },
+      "severity": "Context",
+      "category": "Architecture",
+      "evidence_level": "suspected",
+      "location": {
+        "kernel": "k04d",
+        "pc": 592,
+        "file": "/home/tmc/k04.cu",
+        "line": 33
+      },
+      "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"k04d\": 12 instructions, at 0x0250, 0x0260, 0x02b0, +9 more",
+      "actionable_recommendation": "Wide address arithmetic is normal in many memory paths, including vectorized and TMA kernels. Inspect actual memory widths, strides, alignment and layout before considering a vector or TMA alternative; instruction presence alone establishes neither compiler fallback nor inefficiency.",
+      "next_measurement": "Inspect source-to-SASS memory operations and layout, then compare exact-case timings and instruction/issue counters before attributing cost.",
+      "no_runtime_attribution": true
+    }
+  ],
+  "evidence_guidance": "Suspected findings are heuristics. Capture with --pcsampling for per-PC evidence; bandwidth and occupancy claims require hardware counters through the CUPTI Profiling API with replay (for example, x/cuptirange).",
+  "span_nanos": 2093371,
+  "validity": {
+    "liveness_controls": {
+      "passed": 5,
+      "failed": 0,
+      "passed_names": [
+        "bootstrap_seen",
+        "collector_finalized",
+        "activity_retained",
+        "zero_record_drops",
+        "worker_generations_finalized"
+      ],
+      "status": "5 passed, 0 failed (bootstrap_seen, collector_finalized, activity_retained, zero_record_drops, worker_generations_finalized)"
+    },
+    "overhead": {
+      "mode": "external-posthoc",
+      "summary": "external-posthoc"
+    },
+    "contention": {
+      "status": "uncontended",
+      "summary": "uncontended (host_cpu=clean)"
+    },
+    "clock_throttle": {
+      "start_sm_clock_mhz": 0,
+      "end_sm_clock_mhz": 0,
+      "throttle_reasons_bitmask": 0,
+      "sw_power_cap": false,
+      "hw_thermal_slowdown": false,
+      "status": "start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)"
+    }
+  }
+}

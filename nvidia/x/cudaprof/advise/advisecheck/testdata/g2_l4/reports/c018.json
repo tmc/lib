@@ -1,0 +1,159 @@
+{
+  "items": [
+    {
+      "rule": "family-dominance",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "artifact, compiler and workload source identity unavailable"
+      },
+      "severity": "Cost",
+      "category": "Architecture",
+      "evidence_level": "observed",
+      "location": {
+        "kernel": "_Z11asum_kernelIiffEv16cublasAsumParamsIT0_T1"
+      },
+      "finding": "Kernel family \"_Z11asum_kernelIiffEv16cublasAsumParamsIT0_T1\" dominates GPU execution, consuming 100.0% of total device time (1.11 ms across 92 dispatches, 12.1 us per dispatch).",
+      "actionable_recommendation": "This finding ranks device time; it does not establish why the family holds it. At this mean dispatch duration the cost is inside the kernel rather than in reaching it, so batching launches or replaying the sequence as a CUDA graph would divide a cost that is not per launch. Check which kernel the library selected for this architecture and compute type -- a library falls back to a generic kernel when it has no tuned one for the requested precision, and the fallback is often several times slower than the tuned path the same GEMM reaches under a different compute type.",
+      "next_measurement": "Compare against the same operation at another compute type, and profile the kernel itself with ncu for its achieved occupancy and memory throughput",
+      "device_time_nanos": 1113631,
+      "share_of_profile": 100
+    },
+    {
+      "rule": "grid-starvation",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "artifact, compiler and workload source identity unavailable"
+      },
+      "severity": "Context",
+      "category": "Architecture",
+      "evidence_level": "suspected",
+      "location": {
+        "kernel": "_Z11asum_kernelIiffEv16cublasAsumParamsIT0_T1_E"
+      },
+      "finding": "1 kernel(s) launched with fewer grid blocks than the GPU has SMs (58 SMs per the L4 datasheet, not recorded in this capture): _Z11asum_kernelIiffEv16cublasAsumParamsIT0_T1_E (1 blocks, 98% idle). Whether that is a shortfall depends on how much work there is; this capture does not record how the grids were chosen.",
+      "actionable_recommendation": "Compare achieved occupancy against these grids before changing any of them. A grid smaller than the SM count is a fact about the launch, not a defect: it is a problem only where there is more work available than the grid exposes.",
+      "next_measurement": "sm__warps_active.avg.pct_of_peak_sustained_active per kernel, against the grid sizes above",
+      "device_time_nanos": 1113631,
+      "share_of_profile": 100
+    },
+    {
+      "rule": "host-cost",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "artifact, compiler and workload source identity unavailable"
+      },
+      "severity": "Context",
+      "category": "Dispatch",
+      "evidence_level": "observed",
+      "location": {
+        "call_site": "UNREAD: the journal records API calls without a host stack"
+      },
+      "finding": "Allocation cudaMalloc repeats 3 times; each call blocks the host",
+      "actionable_recommendation": "Allocate once outside the loop and reuse the buffer, or use a stream-ordered pool allocation (cuMemAllocAsync / cudaMallocAsync) so the allocation does not block the host.",
+      "next_measurement": "recapture and compare this finding's host time; locate the call with a host profiler, since the capture holds no call site",
+      "host_time_nanos": 257683
+    },
+    {
+      "rule": "sub-warp-grid",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "artifact, compiler and workload source identity unavailable"
+      },
+      "severity": "Context",
+      "category": "Architecture/Compute",
+      "evidence_level": "suspected",
+      "location": {
+        "kernel": "_Z11asum_kernelIiffEv16cublasAsumParamsIT0_T1_E"
+      },
+      "finding": "Launch geometry cannot fill one warp per SM: 1 of 2 captured launches (50.0%) ran fewer than 1856 total threads (58 SMs x 32 threads per warp), consuming 0.00 ms of device time; worst offenders: _Z11asum_kernelIiffEv16cublasAsumParamsIT0_T1_E (256 threads, 1 launches, 2.4 \u00b5s mean, 0.00 ms total)",
+      "actionable_recommendation": "Grow the grid so at least one warp is resident per SM (>= 1856 total threads), or batch the independent launches of this kernel into a single dispatch.",
+      "next_measurement": "A/B wall-clock timing with increased grid size",
+      "device_time_nanos": 2400,
+      "share_of_profile": 0.2155112420541454
+    }
+  ],
+  "evidence_guidance": "Suspected findings are heuristics. Capture with --pcsampling for per-PC evidence; bandwidth and occupancy claims require hardware counters through the CUPTI Profiling API with replay (for example, x/cuptirange).",
+  "span_nanos": 1117279,
+  "validity": {
+    "liveness_controls": {
+      "passed": 5,
+      "failed": 0,
+      "passed_names": [
+        "bootstrap_seen",
+        "collector_finalized",
+        "activity_retained",
+        "zero_record_drops",
+        "worker_generations_finalized"
+      ],
+      "status": "5 passed, 0 failed (bootstrap_seen, collector_finalized, activity_retained, zero_record_drops, worker_generations_finalized)"
+    },
+    "overhead": {
+      "mode": "external-posthoc",
+      "summary": "external-posthoc"
+    },
+    "contention": {
+      "status": "uncontended",
+      "summary": "uncontended (host_cpu=clean)"
+    },
+    "clock_throttle": {
+      "start_sm_clock_mhz": 0,
+      "end_sm_clock_mhz": 0,
+      "throttle_reasons_bitmask": 0,
+      "sw_power_cap": false,
+      "hw_thermal_slowdown": false,
+      "status": "start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)"
+    }
+  }
+}

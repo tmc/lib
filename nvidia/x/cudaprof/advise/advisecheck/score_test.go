@@ -347,6 +347,7 @@ func TestScoreFindsGroupedAndPairFindings(t *testing.T) {
 		{Rule: "capture-idle"},
 		{Rule: "spill", Patterns: []advise.Item{{Rule: "spill", Location: advise.Location{Kernel: "other"}}, {Rule: "spill", Location: advise.Location{Kernel: "k"}, DeviceTimeNanos: 9}}},
 		{Rule: "round-trip", Location: advise.Location{Kernel: "a -> k"}},
+		{Rule: "chain-fusion", Location: advise.Location{Kernel: "a -> b -> k"}, DeviceTimeNanos: 15},
 	}}
 	tests := []struct {
 		rule string
@@ -356,6 +357,7 @@ func TestScoreFindsGroupedAndPairFindings(t *testing.T) {
 		{"capture-idle", Firing{Fired: true, Rank: 1}},
 		{"spill", Firing{Fired: true, Rank: 2, Dose: 9}},
 		{"round-trip", Firing{Fired: true, Rank: 3}},
+		{"chain-fusion", Firing{Fired: true, Rank: 4, Dose: 15}},
 		{"latency-bound", Firing{}},
 	}
 	for _, tt := range tests {
@@ -499,4 +501,141 @@ func mustRead(t *testing.T, p string) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// TestScoreUnmodeledCausesAndNulls checks that positive cases of a planted
+// cause with no advise rule (empty Expect) count as recall misses in
+// UnmodeledFN and CauseScore, and that CauseNull cases separate Cost/Read-first
+// false positives from Context findings.
+func TestScoreUnmodeledCausesAndNulls(t *testing.T) {
+	labels := &Labels{Schema: LabelsSchema, Cases: []Label{
+		{Case: "sp0", Cause: "register-spill", Knob: "maxrregcount", Setting: 0, Kernel: "k07", Expect: []string{"spill"}, Confirm: "l1tex__t_sectors_pipe_lsu_mem_local_op_st.sum"},
+		{Case: "sp1", Cause: "register-spill", Knob: "maxrregcount", Setting: 1, Kernel: "k07", Expect: []string{"spill"}, Confirm: "l1tex__t_sectors_pipe_lsu_mem_local_op_st.sum"},
+		{Case: "mb0", Cause: "memory-bound-stream", Knob: "bytes-per-flop", Setting: 0, Kernel: "k01", Expect: nil, Confirm: "dram__throughput.avg.pct_of_peak_sustained_elapsed"},
+		{Case: "mb1", Cause: "memory-bound-stream", Knob: "bytes-per-flop", Setting: 1, Kernel: "k01", Expect: nil, Confirm: "dram__throughput.avg.pct_of_peak_sustained_elapsed"},
+		{Case: "mb2", Cause: "memory-bound-stream", Knob: "bytes-per-flop", Setting: 2, Kernel: "k01", Expect: nil, Confirm: "dram__throughput.avg.pct_of_peak_sustained_elapsed"},
+		{Case: "n01", Cause: CauseNull, Knob: "null-gemm", Setting: 0, Kernel: "", Expect: nil, Confirm: "sm__pipe_tensor_op_hmma_cycles_active.avg"},
+		{Case: "n02", Cause: CauseNull, Knob: "null-red", Setting: 0, Kernel: "", Expect: nil, Confirm: "dram__throughput.avg.pct_of_peak_sustained_elapsed"},
+	}}
+	reports := map[string]*advise.Report{
+		"sp0": {},
+		"sp1": {Items: []advise.Item{{Rule: "spill", Severity: advise.SeverityReadFirst, Location: advise.Location{Kernel: "k07"}, ShareOfProfile: 80}}},
+		"mb0": {},
+		"mb1": {},
+		"mb2": {},
+		// n01 emits a Context finding (tensor-path) and no Cost finding.
+		"n01": {Items: []advise.Item{{Rule: "tensor-path", Severity: advise.SeverityContext, NoRuntimeAttribution: true, Location: advise.Location{Kernel: "gemm"}}}},
+		// n02 emits a Cost false positive (stall-mem).
+		"n02": {Items: []advise.Item{{Rule: "stall-mem", Severity: advise.SeverityCost, Location: advise.Location{Kernel: "red"}, ShareOfProfile: 60}}},
+	}
+	sc := score(t, labels, reports)
+	if sc.NullCases != 2 {
+		t.Errorf("NullCases = %d, want 2", sc.NullCases)
+	}
+	if sc.UnmodeledFN != 2 {
+		t.Errorf("UnmodeledFN = %d, want 2 (mb1 and mb2 have no rule)", sc.UnmodeledFN)
+	}
+	if got, want := sc.Recall(), 1.0; got != want {
+		t.Errorf("Recall() = %v, want %v", got, want)
+	}
+	if got, want := sc.RecallAllCauses(), 1.0/3.0; math.Abs(got-want) > 1e-12 {
+		t.Errorf("RecallAllCauses() = %v, want %v (1 TP over 1 modeled + 2 unmodeled)", got, want)
+	}
+	tp := ruleRow(t, sc, "tensor-path")
+	if tp.FP != 0 || tp.NullCostFired != 0 || tp.NullContextFired != 1 || tp.NullCases != 2 || tp.NullFPRate() != 0 {
+		t.Errorf("tensor-path on null: FP=%d NullCost=%d NullContext=%d/%d NullFPRate=%v, want 0, 0, 1/2, 0",
+			tp.FP, tp.NullCostFired, tp.NullContextFired, tp.NullCases, tp.NullFPRate())
+	}
+	sm := ruleRow(t, sc, "stall-mem")
+	if sm.FP != 1 || sm.NullCostFired != 1 || sm.NullContextFired != 0 || sm.NullCases != 2 || sm.NullFPRate() != 0.5 {
+		t.Errorf("stall-mem on null: FP=%d NullCost=%d NullContext=%d/%d NullFPRate=%v, want 1, 1, 0/2, 0.5",
+			sm.FP, sm.NullCostFired, sm.NullContextFired, sm.NullCases, sm.NullFPRate())
+	}
+	var mbCause *CauseScore
+	for i := range sc.Causes {
+		if sc.Causes[i].Cause == "memory-bound-stream" {
+			mbCause = &sc.Causes[i]
+		}
+	}
+	if mbCause == nil || !mbCause.NoRule || mbCause.Positives != 2 || mbCause.Recalled != 0 || mbCause.Recall() != 0 {
+		t.Fatalf("memory-bound-stream cause row = %+v, want NoRule=true Positives=2 Recalled=0 Recall=0", mbCause)
+	}
+
+	// Reject a malformed CauseNull case with nonzero setting.
+	badLabels := &Labels{Schema: LabelsSchema, Cases: []Label{
+		{Case: "n01", Cause: CauseNull, Knob: "null-gemm", Setting: 1, Confirm: "x"},
+	}}
+	if _, err := Score(mustRules(t), badLabels, reports, 1); err == nil {
+		t.Fatal("accepted CauseNull case with nonzero setting")
+	}
+}
+
+func TestManifestAndLabelsRejectMalformed(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	badManifests := []struct {
+		name, body, wantErr string
+	}{
+		{"bad schema", `{"schema":"wrong","cases":[]}`, "schema"},
+		{"duplicate id", `{"schema":"advisecheck-manifest/v1","cases":[{"id":"a","report":"a.json","report_sha256":"` + strings.Repeat("0", 64) + `"},{"id":"a","report":"a.json","report_sha256":"` + strings.Repeat("0", 64) + `"}]}`, "duplicate"},
+		{"short sha256", `{"schema":"advisecheck-manifest/v1","cases":[{"id":"a","report":"a.json","report_sha256":"1234"}]}`, "malformed sha256"},
+		{"unknown field", `{"schema":"advisecheck-manifest/v1","extra":1,"cases":[]}`, "unknown field"},
+		{"trailing bytes", `{"schema":"advisecheck-manifest/v1","cases":[]}{}`, "trailing data"},
+	}
+	for _, tc := range badManifests {
+		p := write("m-"+tc.name+".json", tc.body)
+		if _, err := ReadManifest(p); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+			t.Errorf("ReadManifest(%s): err = %v, want substring %q", tc.name, err, tc.wantErr)
+		}
+	}
+	badLabels := []struct {
+		name, body, wantErr string
+	}{
+		{"bad schema", `{"schema":"wrong","cases":[]}`, "schema"},
+		{"missing cause", `{"schema":"advisecheck-labels/v1","cases":[{"case":"a","knob":"k"}]}`, "cause and knob"},
+		{"duplicate case", `{"schema":"advisecheck-labels/v1","cases":[{"case":"a","cause":"c","knob":"k"},{"case":"a","cause":"c","knob":"k"}]}`, "duplicate"},
+		{"unknown field", `{"schema":"advisecheck-labels/v1","truth":1,"cases":[]}`, "unknown field"},
+	}
+	for _, tc := range badLabels {
+		p := write("l-"+tc.name+".json", tc.body)
+		if _, err := ReadLabels(p); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+			t.Errorf("ReadLabels(%s): err = %v, want substring %q", tc.name, err, tc.wantErr)
+		}
+	}
+}
+
+func TestFireKernelPatternsInheritsKernelDose(t *testing.T) {
+	rep := &advise.Report{
+		Items: []advise.Item{
+			{
+				Rule:            "kernel-patterns",
+				Severity:        advise.SeverityCost,
+				Location:        advise.Location{Kernel: "k03"},
+				DeviceTimeNanos: 850_000,
+				ShareOfProfile:  85.0,
+				Patterns: []advise.Item{
+					{
+						Rule:     "latency-bound",
+						Severity: advise.SeverityCost,
+						Location: advise.Location{Kernel: "k03"},
+					},
+					{
+						Rule:     "sub-warp-grid",
+						Severity: advise.SeverityCost,
+						Location: advise.Location{Kernel: "k03"},
+					},
+				},
+			},
+		},
+	}
+	f := fire(rep, "latency-bound", "k03")
+	if !f.Fired || f.Rank != 1 || f.Dose != 85.0 {
+		t.Fatalf("fire(latency-bound) inside kernel-patterns = %+v, want Fired=true Rank=1 Dose=85.0", f)
+	}
 }

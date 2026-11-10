@@ -1,0 +1,38 @@
+cases 183; null cases 9; rules planted 19 of 46 plantable; CIRCULAR (case, rule) pairs excluded 0
+micro precision 0.318 [0.282, 0.352] (171/537); chance 0.028; base rate 0.061
+micro recall 0.731 [0.662, 0.791] (171/234); all-cause recall 0.663 (171/258, unmodeled positive cases 24)
+rule	circular	precision	recall	rank1	knob0-fired	null-fp	null-context	tau [95%] (n)	severity-monotone
+capture-idle	0/183	0.462 (12/26)	1.000 (12/12)	12/12	0/3	0.222 (2/9)	0/9	0.751 [0.389, 0.939] (15)	true
+chain-fusion	0/183	1.000 (12/12)	1.000 (12/12)	0/12	0/3	0.000 (0/9)	0/9	0.898 [0.759, 0.973] (15)	true
+family-dominance	0/183	0.000 (0/138)	n/a (0/0)	0/0	0/0	1.000 (9/9)	0/9	n/a [n/a, n/a] (0)	true
+frame-size	0/183	n/a (0/0)	0.000 (0/12)	0/0	0/3	0.000 (0/9)	0/9	n/a [n/a, n/a] (15)	true
+gpr-cliff	0/183	1.000 (9/9)	0.750 (9/12)	0/9	0/3	0.000 (0/9)	0/9	0.789 [0.525, 0.933] (15)	true
+grid-starvation	0/183	1.000 (9/9)	0.750 (9/12)	0/9	0/3	0.000 (0/9)	3/9	0.900 [0.833, 0.945] (15)	true
+host-cost	0/183	0.750 (12/16)	1.000 (12/12)	0/12	0/3	0.444 (4/9)	2/9	0.188 [-0.333, 0.659] (15)	true
+host-dispatch	0/183	0.500 (12/24)	1.000 (12/12)	0/12	0/3	0.000 (0/9)	0/9	n/a [n/a, n/a] (15)	true
+host-loop	0/183	1.000 (12/12)	1.000 (12/12)	0/12	0/3	0.000 (0/9)	0/9	0.939 [0.891, 0.977] (15)	true
+iket-warp-skew	0/183	1.000 (12/12)	1.000 (12/12)	0/12	0/3	0.000 (0/9)	0/9	0.632 [0.403, 0.816] (15)	true
+imad-wide	0/183	0.000 (0/174)	n/a (0/0)	0/0	0/0	0.000 (0/9)	3/9	n/a [n/a, n/a] (0)	true
+latency-bound	0/183	1.000 (12/12)	1.000 (12/12)	0/12	0/3	0.000 (0/9)	0/9	0.939 [0.886, 0.978] (15)	true
+maxreg	0/183	n/a (0/0)	0.000 (0/12)	0/0	0/3	0.000 (0/9)	0/9	n/a [n/a, n/a] (15)	true
+occupancy	0/183	n/a (0/0)	0.000 (0/12)	0/0	0/3	0.000 (0/9)	0/9	n/a [n/a, n/a] (15)	true
+short-sequence	0/183	1.000 (12/12)	1.000 (12/12)	0/12	0/3	0.000 (0/9)	0/9	-0.167 [-0.840, 0.347] (15)	true
+spill	0/183	1.000 (12/12)	1.000 (12/12)	0/12	0/3	0.000 (0/9)	0/9	0.939 [0.884, 0.978] (15)	true
+stall-mem	0/183	n/a (0/0)	0.000 (0/15)	0/0	0/3	0.000 (0/9)	0/9	n/a [n/a, n/a] (18)	true
+stall-scoreboard	0/183	0.833 (15/18)	1.000 (15/15)	0/15	3/3	0.000 (0/9)	0/9	0.842 [0.663, 0.942] (18)	true
+stall-wait	0/183	0.364 (12/33)	1.000 (12/12)	0/12	3/3	0.333 (3/9)	0/9	0.926 [0.875, 0.957] (15)	true
+sub-warp-grid	0/183	1.000 (6/6)	0.500 (6/12)	0/6	0/3	0.000 (0/9)	3/9	0.799 [0.641, 0.888] (15)	true
+tensor-path	0/183	1.000 (12/12)	1.000 (12/12)	0/12	0/3	0.000 (0/9)	0/9	0.939 [0.887, 0.977] (15)	true
+cause	status	recall	rank1	knob0-fired	circular
+bank-conflict	modeled	1.000 (15/15)	0/15	3/3	0
+barrier-stall	modeled	1.000 (12/12)	0/12	3/3	0
+compute-bound-mma	modeled	1.000 (12/12)	0/12	0/3	0
+fma-dependency-control	no-rule	n/a (0/0)	0/0	0/3	0
+host-idle	modeled	1.000 (12/12)	12/12	0/3	0
+l2-thrash	no-rule	0.000 (0/12)	0/12	0/3	0
+latency-tiny-grid	modeled	1.000 (12/12)	0/12	0/3	0
+launch-overhead	modeled	1.000 (12/12)	0/12	0/3	0
+memory-bound-stream	no-rule	0.000 (0/12)	0/12	0/3	0
+occupancy-limit	modeled	0.750 (9/12)	0/12	0/3	0
+register-spill	modeled	1.000 (12/12)	0/12	0/3	0
+uncoalesced-load	modeled	0.000 (0/15)	0/15	0/3	0

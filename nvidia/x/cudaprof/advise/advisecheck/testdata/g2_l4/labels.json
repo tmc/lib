@@ -1,0 +1,2045 @@
+{
+  "schema": "advisecheck-labels/v1",
+  "cases": [
+    {
+      "case": "c001",
+      "cause": "uncoalesced-load",
+      "knob": "global-stride",
+      "setting": 0,
+      "kernel": "k06",
+      "expect": [
+        "stall-mem"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum"
+    },
+    {
+      "case": "c002",
+      "cause": "latency-tiny-grid",
+      "knob": "tiny-grid-level",
+      "setting": 0,
+      "kernel": "k03",
+      "expect": [
+        "latency-bound",
+        "grid-starvation",
+        "sub-warp-grid"
+      ],
+      "confirm": "sm__cycles_active.avg"
+    },
+    {
+      "case": "c003",
+      "cause": "memory-bound-stream",
+      "knob": "bytes-per-flop",
+      "setting": 2,
+      "kernel": "k01",
+      "expect": null,
+      "confirm": "dram__throughput.avg.pct_of_peak_sustained_elapsed"
+    },
+    {
+      "case": "c004",
+      "cause": "l2-thrash",
+      "knob": "ws-over-l2",
+      "setting": 0,
+      "kernel": "k10",
+      "expect": null,
+      "confirm": "lts__t_sector_hit_rate.pct"
+    },
+    {
+      "case": "c005",
+      "cause": "register-spill",
+      "knob": "spill-cap",
+      "setting": 2,
+      "kernel": "k07",
+      "expect": [
+        "spill",
+        "maxreg",
+        "frame-size"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_local_op_st.sum"
+    },
+    {
+      "case": "c006",
+      "cause": "barrier-stall",
+      "knob": "imbalance-iters",
+      "setting": 16,
+      "kernel": "k09",
+      "expect": [
+        "stall-wait",
+        "iket-warp-skew"
+      ],
+      "confirm": "smsp__pcsamp_warps_issue_stalled_barrier"
+    },
+    {
+      "case": "c007",
+      "cause": "bank-conflict",
+      "knob": "smem-stride",
+      "setting": 8,
+      "kernel": "k05",
+      "expect": [
+        "stall-scoreboard"
+      ],
+      "confirm": "l1tex__data_bank_conflicts_pipe_lsu_mem_shared.sum"
+    },
+    {
+      "case": "c008",
+      "cause": "compute-bound-mma",
+      "knob": "mma-iters",
+      "setting": 64,
+      "kernel": "k02",
+      "expect": [
+        "tensor-path"
+      ],
+      "confirm": "sm__pipe_tensor_op_hmma_cycles_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c009",
+      "cause": "launch-overhead",
+      "knob": "splits-per-step",
+      "setting": 2,
+      "expect": [
+        "chain-fusion",
+        "host-loop",
+        "short-sequence"
+      ],
+      "confirm": "host-clock step time"
+    },
+    {
+      "case": "c010",
+      "cause": "bank-conflict",
+      "knob": "smem-stride",
+      "setting": 4,
+      "kernel": "k05",
+      "expect": [
+        "stall-scoreboard"
+      ],
+      "confirm": "l1tex__data_bank_conflicts_pipe_lsu_mem_shared.sum"
+    },
+    {
+      "case": "c011",
+      "cause": "register-spill",
+      "knob": "spill-cap",
+      "setting": 0,
+      "kernel": "k07",
+      "expect": [
+        "spill",
+        "maxreg",
+        "frame-size"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_local_op_st.sum"
+    },
+    {
+      "case": "c012",
+      "cause": "compute-bound-mma",
+      "knob": "mma-iters",
+      "setting": 1024,
+      "kernel": "k02",
+      "expect": [
+        "tensor-path"
+      ],
+      "confirm": "sm__pipe_tensor_op_hmma_cycles_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c013",
+      "cause": "uncoalesced-load",
+      "knob": "global-stride",
+      "setting": 16,
+      "kernel": "k06",
+      "expect": [
+        "stall-mem"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum"
+    },
+    {
+      "case": "c014",
+      "cause": "uncoalesced-load",
+      "knob": "global-stride",
+      "setting": 4,
+      "kernel": "k06",
+      "expect": [
+        "stall-mem"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum"
+    },
+    {
+      "case": "c015",
+      "cause": "uncoalesced-load",
+      "knob": "global-stride",
+      "setting": 2,
+      "kernel": "k06",
+      "expect": [
+        "stall-mem"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum"
+    },
+    {
+      "case": "c016",
+      "cause": "memory-bound-stream",
+      "knob": "bytes-per-flop",
+      "setting": 4,
+      "kernel": "k01",
+      "expect": null,
+      "confirm": "dram__throughput.avg.pct_of_peak_sustained_elapsed"
+    },
+    {
+      "case": "c017",
+      "cause": "launch-overhead",
+      "knob": "splits-per-step",
+      "setting": 0,
+      "expect": [
+        "chain-fusion",
+        "host-loop",
+        "short-sequence"
+      ],
+      "confirm": "host-clock step time"
+    },
+    {
+      "case": "c018",
+      "cause": "null-baseline",
+      "knob": "vendor-reduction",
+      "setting": 0,
+      "expect": null,
+      "confirm": "dram__throughput.avg.pct_of_peak_sustained_elapsed"
+    },
+    {
+      "case": "c019",
+      "cause": "barrier-stall",
+      "knob": "imbalance-iters",
+      "setting": 64,
+      "kernel": "k09",
+      "expect": [
+        "stall-wait",
+        "iket-warp-skew"
+      ],
+      "confirm": "smsp__pcsamp_warps_issue_stalled_barrier"
+    },
+    {
+      "case": "c020",
+      "cause": "bank-conflict",
+      "knob": "smem-stride",
+      "setting": 32,
+      "kernel": "k05",
+      "expect": [
+        "stall-scoreboard"
+      ],
+      "confirm": "l1tex__data_bank_conflicts_pipe_lsu_mem_shared.sum"
+    },
+    {
+      "case": "c021",
+      "cause": "null-baseline",
+      "knob": "tuned-gemm",
+      "setting": 0,
+      "expect": null,
+      "confirm": "sm__pipe_tensor_op_hmma_cycles_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c022",
+      "cause": "barrier-stall",
+      "knob": "imbalance-iters",
+      "setting": 0,
+      "kernel": "k09",
+      "expect": [
+        "stall-wait",
+        "iket-warp-skew"
+      ],
+      "confirm": "smsp__pcsamp_warps_issue_stalled_barrier"
+    },
+    {
+      "case": "c023",
+      "cause": "compute-bound-mma",
+      "knob": "mma-iters",
+      "setting": 0,
+      "kernel": "k02",
+      "expect": [
+        "tensor-path"
+      ],
+      "confirm": "sm__pipe_tensor_op_hmma_cycles_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c024",
+      "cause": "l2-thrash",
+      "knob": "ws-over-l2",
+      "setting": 3,
+      "kernel": "k10",
+      "expect": null,
+      "confirm": "lts__t_sector_hit_rate.pct"
+    },
+    {
+      "case": "c025",
+      "cause": "occupancy-limit",
+      "knob": "live-regs",
+      "setting": 3,
+      "kernel": "k08",
+      "expect": [
+        "occupancy",
+        "gpr-cliff"
+      ],
+      "confirm": "sm__warps_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c026",
+      "cause": "register-spill",
+      "knob": "spill-cap",
+      "setting": 2,
+      "kernel": "k07",
+      "expect": [
+        "spill",
+        "maxreg",
+        "frame-size"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_local_op_st.sum"
+    },
+    {
+      "case": "c027",
+      "cause": "launch-overhead",
+      "knob": "splits-per-step",
+      "setting": 4,
+      "expect": [
+        "chain-fusion",
+        "host-loop",
+        "short-sequence"
+      ],
+      "confirm": "host-clock step time"
+    },
+    {
+      "case": "c028",
+      "cause": "occupancy-limit",
+      "knob": "live-regs",
+      "setting": 4,
+      "kernel": "k08",
+      "expect": [
+        "occupancy",
+        "gpr-cliff"
+      ],
+      "confirm": "sm__warps_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c029",
+      "cause": "compute-bound-mma",
+      "knob": "mma-iters",
+      "setting": 64,
+      "kernel": "k02",
+      "expect": [
+        "tensor-path"
+      ],
+      "confirm": "sm__pipe_tensor_op_hmma_cycles_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c030",
+      "cause": "uncoalesced-load",
+      "knob": "global-stride",
+      "setting": 2,
+      "kernel": "k06",
+      "expect": [
+        "stall-mem"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum"
+    },
+    {
+      "case": "c031",
+      "cause": "bank-conflict",
+      "knob": "smem-stride",
+      "setting": 2,
+      "kernel": "k05",
+      "expect": [
+        "stall-scoreboard"
+      ],
+      "confirm": "l1tex__data_bank_conflicts_pipe_lsu_mem_shared.sum"
+    },
+    {
+      "case": "c032",
+      "cause": "host-idle",
+      "knob": "host-sleep-us",
+      "setting": 600,
+      "expect": [
+        "capture-idle",
+        "host-cost",
+        "host-dispatch"
+      ],
+      "confirm": "external wall-clock step duration"
+    },
+    {
+      "case": "c033",
+      "cause": "bank-conflict",
+      "knob": "smem-stride",
+      "setting": 32,
+      "kernel": "k05",
+      "expect": [
+        "stall-scoreboard"
+      ],
+      "confirm": "l1tex__data_bank_conflicts_pipe_lsu_mem_shared.sum"
+    },
+    {
+      "case": "c034",
+      "cause": "host-idle",
+      "knob": "host-sleep-us",
+      "setting": 0,
+      "expect": [
+        "capture-idle",
+        "host-cost",
+        "host-dispatch"
+      ],
+      "confirm": "external wall-clock step duration"
+    },
+    {
+      "case": "c035",
+      "cause": "l2-thrash",
+      "knob": "ws-over-l2",
+      "setting": 0,
+      "kernel": "k10",
+      "expect": null,
+      "confirm": "lts__t_sector_hit_rate.pct"
+    },
+    {
+      "case": "c036",
+      "cause": "occupancy-limit",
+      "knob": "live-regs",
+      "setting": 1,
+      "kernel": "k08",
+      "expect": [
+        "occupancy",
+        "gpr-cliff"
+      ],
+      "confirm": "sm__warps_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c037",
+      "cause": "bank-conflict",
+      "knob": "smem-stride",
+      "setting": 2,
+      "kernel": "k05",
+      "expect": [
+        "stall-scoreboard"
+      ],
+      "confirm": "l1tex__data_bank_conflicts_pipe_lsu_mem_shared.sum"
+    },
+    {
+      "case": "c038",
+      "cause": "latency-tiny-grid",
+      "knob": "tiny-grid-level",
+      "setting": 3,
+      "kernel": "k03",
+      "expect": [
+        "latency-bound",
+        "grid-starvation",
+        "sub-warp-grid"
+      ],
+      "confirm": "sm__cycles_active.avg"
+    },
+    {
+      "case": "c039",
+      "cause": "register-spill",
+      "knob": "spill-cap",
+      "setting": 4,
+      "kernel": "k07",
+      "expect": [
+        "spill",
+        "maxreg",
+        "frame-size"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_local_op_st.sum"
+    },
+    {
+      "case": "c040",
+      "cause": "occupancy-limit",
+      "knob": "live-regs",
+      "setting": 4,
+      "kernel": "k08",
+      "expect": [
+        "occupancy",
+        "gpr-cliff"
+      ],
+      "confirm": "sm__warps_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c041",
+      "cause": "uncoalesced-load",
+      "knob": "global-stride",
+      "setting": 32,
+      "kernel": "k06",
+      "expect": [
+        "stall-mem"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum"
+    },
+    {
+      "case": "c042",
+      "cause": "occupancy-limit",
+      "knob": "live-regs",
+      "setting": 1,
+      "kernel": "k08",
+      "expect": [
+        "occupancy",
+        "gpr-cliff"
+      ],
+      "confirm": "sm__warps_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c043",
+      "cause": "register-spill",
+      "knob": "spill-cap",
+      "setting": 4,
+      "kernel": "k07",
+      "expect": [
+        "spill",
+        "maxreg",
+        "frame-size"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_local_op_st.sum"
+    },
+    {
+      "case": "c044",
+      "cause": "null-baseline",
+      "knob": "tuned-rmsnorm",
+      "setting": 0,
+      "expect": null,
+      "confirm": "dram__throughput.avg.pct_of_peak_sustained_elapsed"
+    },
+    {
+      "case": "c045",
+      "cause": "latency-tiny-grid",
+      "knob": "tiny-grid-level",
+      "setting": 4,
+      "kernel": "k03",
+      "expect": [
+        "latency-bound",
+        "grid-starvation",
+        "sub-warp-grid"
+      ],
+      "confirm": "sm__cycles_active.avg"
+    },
+    {
+      "case": "c046",
+      "cause": "l2-thrash",
+      "knob": "ws-over-l2",
+      "setting": 2,
+      "kernel": "k10",
+      "expect": null,
+      "confirm": "lts__t_sector_hit_rate.pct"
+    },
+    {
+      "case": "c047",
+      "cause": "host-idle",
+      "knob": "host-sleep-us",
+      "setting": 0,
+      "expect": [
+        "capture-idle",
+        "host-cost",
+        "host-dispatch"
+      ],
+      "confirm": "external wall-clock step duration"
+    },
+    {
+      "case": "c048",
+      "cause": "barrier-stall",
+      "knob": "imbalance-iters",
+      "setting": 1024,
+      "kernel": "k09",
+      "expect": [
+        "stall-wait",
+        "iket-warp-skew"
+      ],
+      "confirm": "smsp__pcsamp_warps_issue_stalled_barrier"
+    },
+    {
+      "case": "c049",
+      "cause": "host-idle",
+      "knob": "host-sleep-us",
+      "setting": 4000,
+      "expect": [
+        "capture-idle",
+        "host-cost",
+        "host-dispatch"
+      ],
+      "confirm": "external wall-clock step duration"
+    },
+    {
+      "case": "c050",
+      "cause": "latency-tiny-grid",
+      "knob": "tiny-grid-level",
+      "setting": 1,
+      "kernel": "k03",
+      "expect": [
+        "latency-bound",
+        "grid-starvation",
+        "sub-warp-grid"
+      ],
+      "confirm": "sm__cycles_active.avg"
+    },
+    {
+      "case": "c051",
+      "cause": "launch-overhead",
+      "knob": "splits-per-step",
+      "setting": 3,
+      "expect": [
+        "chain-fusion",
+        "host-loop",
+        "short-sequence"
+      ],
+      "confirm": "host-clock step time"
+    },
+    {
+      "case": "c052",
+      "cause": "register-spill",
+      "knob": "spill-cap",
+      "setting": 2,
+      "kernel": "k07",
+      "expect": [
+        "spill",
+        "maxreg",
+        "frame-size"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_local_op_st.sum"
+    },
+    {
+      "case": "c053",
+      "cause": "register-spill",
+      "knob": "spill-cap",
+      "setting": 1,
+      "kernel": "k07",
+      "expect": [
+        "spill",
+        "maxreg",
+        "frame-size"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_local_op_st.sum"
+    },
+    {
+      "case": "c054",
+      "cause": "occupancy-limit",
+      "knob": "live-regs",
+      "setting": 3,
+      "kernel": "k08",
+      "expect": [
+        "occupancy",
+        "gpr-cliff"
+      ],
+      "confirm": "sm__warps_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c055",
+      "cause": "bank-conflict",
+      "knob": "smem-stride",
+      "setting": 2,
+      "kernel": "k05",
+      "expect": [
+        "stall-scoreboard"
+      ],
+      "confirm": "l1tex__data_bank_conflicts_pipe_lsu_mem_shared.sum"
+    },
+    {
+      "case": "c056",
+      "cause": "latency-tiny-grid",
+      "knob": "tiny-grid-level",
+      "setting": 3,
+      "kernel": "k03",
+      "expect": [
+        "latency-bound",
+        "grid-starvation",
+        "sub-warp-grid"
+      ],
+      "confirm": "sm__cycles_active.avg"
+    },
+    {
+      "case": "c057",
+      "cause": "memory-bound-stream",
+      "knob": "bytes-per-flop",
+      "setting": 0,
+      "kernel": "k01",
+      "expect": null,
+      "confirm": "dram__throughput.avg.pct_of_peak_sustained_elapsed"
+    },
+    {
+      "case": "c058",
+      "cause": "memory-bound-stream",
+      "knob": "bytes-per-flop",
+      "setting": 3,
+      "kernel": "k01",
+      "expect": null,
+      "confirm": "dram__throughput.avg.pct_of_peak_sustained_elapsed"
+    },
+    {
+      "case": "c059",
+      "cause": "bank-conflict",
+      "knob": "smem-stride",
+      "setting": 0,
+      "kernel": "k05",
+      "expect": [
+        "stall-scoreboard"
+      ],
+      "confirm": "l1tex__data_bank_conflicts_pipe_lsu_mem_shared.sum"
+    },
+    {
+      "case": "c060",
+      "cause": "uncoalesced-load",
+      "knob": "global-stride",
+      "setting": 32,
+      "kernel": "k06",
+      "expect": [
+        "stall-mem"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum"
+    },
+    {
+      "case": "c061",
+      "cause": "latency-tiny-grid",
+      "knob": "tiny-grid-level",
+      "setting": 2,
+      "kernel": "k03",
+      "expect": [
+        "latency-bound",
+        "grid-starvation",
+        "sub-warp-grid"
+      ],
+      "confirm": "sm__cycles_active.avg"
+    },
+    {
+      "case": "c062",
+      "cause": "l2-thrash",
+      "knob": "ws-over-l2",
+      "setting": 1,
+      "kernel": "k10",
+      "expect": null,
+      "confirm": "lts__t_sector_hit_rate.pct"
+    },
+    {
+      "case": "c063",
+      "cause": "launch-overhead",
+      "knob": "splits-per-step",
+      "setting": 1,
+      "expect": [
+        "chain-fusion",
+        "host-loop",
+        "short-sequence"
+      ],
+      "confirm": "host-clock step time"
+    },
+    {
+      "case": "c064",
+      "cause": "l2-thrash",
+      "knob": "ws-over-l2",
+      "setting": 4,
+      "kernel": "k10",
+      "expect": null,
+      "confirm": "lts__t_sector_hit_rate.pct"
+    },
+    {
+      "case": "c065",
+      "cause": "host-idle",
+      "knob": "host-sleep-us",
+      "setting": 200,
+      "expect": [
+        "capture-idle",
+        "host-cost",
+        "host-dispatch"
+      ],
+      "confirm": "external wall-clock step duration"
+    },
+    {
+      "case": "c066",
+      "cause": "barrier-stall",
+      "knob": "imbalance-iters",
+      "setting": 64,
+      "kernel": "k09",
+      "expect": [
+        "stall-wait",
+        "iket-warp-skew"
+      ],
+      "confirm": "smsp__pcsamp_warps_issue_stalled_barrier"
+    },
+    {
+      "case": "c067",
+      "cause": "occupancy-limit",
+      "knob": "live-regs",
+      "setting": 2,
+      "kernel": "k08",
+      "expect": [
+        "occupancy",
+        "gpr-cliff"
+      ],
+      "confirm": "sm__warps_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c068",
+      "cause": "l2-thrash",
+      "knob": "ws-over-l2",
+      "setting": 1,
+      "kernel": "k10",
+      "expect": null,
+      "confirm": "lts__t_sector_hit_rate.pct"
+    },
+    {
+      "case": "c069",
+      "cause": "uncoalesced-load",
+      "knob": "global-stride",
+      "setting": 8,
+      "kernel": "k06",
+      "expect": [
+        "stall-mem"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum"
+    },
+    {
+      "case": "c070",
+      "cause": "occupancy-limit",
+      "knob": "live-regs",
+      "setting": 3,
+      "kernel": "k08",
+      "expect": [
+        "occupancy",
+        "gpr-cliff"
+      ],
+      "confirm": "sm__warps_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c071",
+      "cause": "register-spill",
+      "knob": "spill-cap",
+      "setting": 0,
+      "kernel": "k07",
+      "expect": [
+        "spill",
+        "maxreg",
+        "frame-size"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_local_op_st.sum"
+    },
+    {
+      "case": "c072",
+      "cause": "latency-tiny-grid",
+      "knob": "tiny-grid-level",
+      "setting": 0,
+      "kernel": "k03",
+      "expect": [
+        "latency-bound",
+        "grid-starvation",
+        "sub-warp-grid"
+      ],
+      "confirm": "sm__cycles_active.avg"
+    },
+    {
+      "case": "c073",
+      "cause": "barrier-stall",
+      "knob": "imbalance-iters",
+      "setting": 64,
+      "kernel": "k09",
+      "expect": [
+        "stall-wait",
+        "iket-warp-skew"
+      ],
+      "confirm": "smsp__pcsamp_warps_issue_stalled_barrier"
+    },
+    {
+      "case": "c074",
+      "cause": "l2-thrash",
+      "knob": "ws-over-l2",
+      "setting": 3,
+      "kernel": "k10",
+      "expect": null,
+      "confirm": "lts__t_sector_hit_rate.pct"
+    },
+    {
+      "case": "c075",
+      "cause": "occupancy-limit",
+      "knob": "live-regs",
+      "setting": 2,
+      "kernel": "k08",
+      "expect": [
+        "occupancy",
+        "gpr-cliff"
+      ],
+      "confirm": "sm__warps_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c076",
+      "cause": "memory-bound-stream",
+      "knob": "bytes-per-flop",
+      "setting": 0,
+      "kernel": "k01",
+      "expect": null,
+      "confirm": "dram__throughput.avg.pct_of_peak_sustained_elapsed"
+    },
+    {
+      "case": "c077",
+      "cause": "launch-overhead",
+      "knob": "splits-per-step",
+      "setting": 3,
+      "expect": [
+        "chain-fusion",
+        "host-loop",
+        "short-sequence"
+      ],
+      "confirm": "host-clock step time"
+    },
+    {
+      "case": "c078",
+      "cause": "compute-bound-mma",
+      "knob": "mma-iters",
+      "setting": 16,
+      "kernel": "k02",
+      "expect": [
+        "tensor-path"
+      ],
+      "confirm": "sm__pipe_tensor_op_hmma_cycles_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c079",
+      "cause": "bank-conflict",
+      "knob": "smem-stride",
+      "setting": 8,
+      "kernel": "k05",
+      "expect": [
+        "stall-scoreboard"
+      ],
+      "confirm": "l1tex__data_bank_conflicts_pipe_lsu_mem_shared.sum"
+    },
+    {
+      "case": "c080",
+      "cause": "barrier-stall",
+      "knob": "imbalance-iters",
+      "setting": 256,
+      "kernel": "k09",
+      "expect": [
+        "stall-wait",
+        "iket-warp-skew"
+      ],
+      "confirm": "smsp__pcsamp_warps_issue_stalled_barrier"
+    },
+    {
+      "case": "c081",
+      "cause": "latency-tiny-grid",
+      "knob": "tiny-grid-level",
+      "setting": 1,
+      "kernel": "k03",
+      "expect": [
+        "latency-bound",
+        "grid-starvation",
+        "sub-warp-grid"
+      ],
+      "confirm": "sm__cycles_active.avg"
+    },
+    {
+      "case": "c082",
+      "cause": "launch-overhead",
+      "knob": "splits-per-step",
+      "setting": 0,
+      "expect": [
+        "chain-fusion",
+        "host-loop",
+        "short-sequence"
+      ],
+      "confirm": "host-clock step time"
+    },
+    {
+      "case": "c083",
+      "cause": "register-spill",
+      "knob": "spill-cap",
+      "setting": 1,
+      "kernel": "k07",
+      "expect": [
+        "spill",
+        "maxreg",
+        "frame-size"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_local_op_st.sum"
+    },
+    {
+      "case": "c084",
+      "cause": "memory-bound-stream",
+      "knob": "bytes-per-flop",
+      "setting": 2,
+      "kernel": "k01",
+      "expect": null,
+      "confirm": "dram__throughput.avg.pct_of_peak_sustained_elapsed"
+    },
+    {
+      "case": "c085",
+      "cause": "latency-tiny-grid",
+      "knob": "tiny-grid-level",
+      "setting": 2,
+      "kernel": "k03",
+      "expect": [
+        "latency-bound",
+        "grid-starvation",
+        "sub-warp-grid"
+      ],
+      "confirm": "sm__cycles_active.avg"
+    },
+    {
+      "case": "c086",
+      "cause": "uncoalesced-load",
+      "knob": "global-stride",
+      "setting": 4,
+      "kernel": "k06",
+      "expect": [
+        "stall-mem"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum"
+    },
+    {
+      "case": "c087",
+      "cause": "launch-overhead",
+      "knob": "splits-per-step",
+      "setting": 4,
+      "expect": [
+        "chain-fusion",
+        "host-loop",
+        "short-sequence"
+      ],
+      "confirm": "host-clock step time"
+    },
+    {
+      "case": "c088",
+      "cause": "host-idle",
+      "knob": "host-sleep-us",
+      "setting": 4000,
+      "expect": [
+        "capture-idle",
+        "host-cost",
+        "host-dispatch"
+      ],
+      "confirm": "external wall-clock step duration"
+    },
+    {
+      "case": "c089",
+      "cause": "compute-bound-mma",
+      "knob": "mma-iters",
+      "setting": 16,
+      "kernel": "k02",
+      "expect": [
+        "tensor-path"
+      ],
+      "confirm": "sm__pipe_tensor_op_hmma_cycles_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c090",
+      "cause": "barrier-stall",
+      "knob": "imbalance-iters",
+      "setting": 16,
+      "kernel": "k09",
+      "expect": [
+        "stall-wait",
+        "iket-warp-skew"
+      ],
+      "confirm": "smsp__pcsamp_warps_issue_stalled_barrier"
+    },
+    {
+      "case": "c091",
+      "cause": "launch-overhead",
+      "knob": "splits-per-step",
+      "setting": 3,
+      "expect": [
+        "chain-fusion",
+        "host-loop",
+        "short-sequence"
+      ],
+      "confirm": "host-clock step time"
+    },
+    {
+      "case": "c092",
+      "cause": "latency-tiny-grid",
+      "knob": "tiny-grid-level",
+      "setting": 3,
+      "kernel": "k03",
+      "expect": [
+        "latency-bound",
+        "grid-starvation",
+        "sub-warp-grid"
+      ],
+      "confirm": "sm__cycles_active.avg"
+    },
+    {
+      "case": "c093",
+      "cause": "launch-overhead",
+      "knob": "splits-per-step",
+      "setting": 2,
+      "expect": [
+        "chain-fusion",
+        "host-loop",
+        "short-sequence"
+      ],
+      "confirm": "host-clock step time"
+    },
+    {
+      "case": "c094",
+      "cause": "host-idle",
+      "knob": "host-sleep-us",
+      "setting": 200,
+      "expect": [
+        "capture-idle",
+        "host-cost",
+        "host-dispatch"
+      ],
+      "confirm": "external wall-clock step duration"
+    },
+    {
+      "case": "c095",
+      "cause": "register-spill",
+      "knob": "spill-cap",
+      "setting": 3,
+      "kernel": "k07",
+      "expect": [
+        "spill",
+        "maxreg",
+        "frame-size"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_local_op_st.sum"
+    },
+    {
+      "case": "c096",
+      "cause": "compute-bound-mma",
+      "knob": "mma-iters",
+      "setting": 1024,
+      "kernel": "k02",
+      "expect": [
+        "tensor-path"
+      ],
+      "confirm": "sm__pipe_tensor_op_hmma_cycles_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c097",
+      "cause": "memory-bound-stream",
+      "knob": "bytes-per-flop",
+      "setting": 2,
+      "kernel": "k01",
+      "expect": null,
+      "confirm": "dram__throughput.avg.pct_of_peak_sustained_elapsed"
+    },
+    {
+      "case": "c098",
+      "cause": "bank-conflict",
+      "knob": "smem-stride",
+      "setting": 0,
+      "kernel": "k05",
+      "expect": [
+        "stall-scoreboard"
+      ],
+      "confirm": "l1tex__data_bank_conflicts_pipe_lsu_mem_shared.sum"
+    },
+    {
+      "case": "c099",
+      "cause": "register-spill",
+      "knob": "spill-cap",
+      "setting": 4,
+      "kernel": "k07",
+      "expect": [
+        "spill",
+        "maxreg",
+        "frame-size"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_local_op_st.sum"
+    },
+    {
+      "case": "c100",
+      "cause": "bank-conflict",
+      "knob": "smem-stride",
+      "setting": 16,
+      "kernel": "k05",
+      "expect": [
+        "stall-scoreboard"
+      ],
+      "confirm": "l1tex__data_bank_conflicts_pipe_lsu_mem_shared.sum"
+    },
+    {
+      "case": "c101",
+      "cause": "register-spill",
+      "knob": "spill-cap",
+      "setting": 3,
+      "kernel": "k07",
+      "expect": [
+        "spill",
+        "maxreg",
+        "frame-size"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_local_op_st.sum"
+    },
+    {
+      "case": "c102",
+      "cause": "compute-bound-mma",
+      "knob": "mma-iters",
+      "setting": 64,
+      "kernel": "k02",
+      "expect": [
+        "tensor-path"
+      ],
+      "confirm": "sm__pipe_tensor_op_hmma_cycles_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c103",
+      "cause": "uncoalesced-load",
+      "knob": "global-stride",
+      "setting": 4,
+      "kernel": "k06",
+      "expect": [
+        "stall-mem"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum"
+    },
+    {
+      "case": "c104",
+      "cause": "barrier-stall",
+      "knob": "imbalance-iters",
+      "setting": 256,
+      "kernel": "k09",
+      "expect": [
+        "stall-wait",
+        "iket-warp-skew"
+      ],
+      "confirm": "smsp__pcsamp_warps_issue_stalled_barrier"
+    },
+    {
+      "case": "c105",
+      "cause": "compute-bound-mma",
+      "knob": "mma-iters",
+      "setting": 256,
+      "kernel": "k02",
+      "expect": [
+        "tensor-path"
+      ],
+      "confirm": "sm__pipe_tensor_op_hmma_cycles_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c106",
+      "cause": "uncoalesced-load",
+      "knob": "global-stride",
+      "setting": 8,
+      "kernel": "k06",
+      "expect": [
+        "stall-mem"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum"
+    },
+    {
+      "case": "c107",
+      "cause": "memory-bound-stream",
+      "knob": "bytes-per-flop",
+      "setting": 3,
+      "kernel": "k01",
+      "expect": null,
+      "confirm": "dram__throughput.avg.pct_of_peak_sustained_elapsed"
+    },
+    {
+      "case": "c108",
+      "cause": "barrier-stall",
+      "knob": "imbalance-iters",
+      "setting": 16,
+      "kernel": "k09",
+      "expect": [
+        "stall-wait",
+        "iket-warp-skew"
+      ],
+      "confirm": "smsp__pcsamp_warps_issue_stalled_barrier"
+    },
+    {
+      "case": "c109",
+      "cause": "barrier-stall",
+      "knob": "imbalance-iters",
+      "setting": 256,
+      "kernel": "k09",
+      "expect": [
+        "stall-wait",
+        "iket-warp-skew"
+      ],
+      "confirm": "smsp__pcsamp_warps_issue_stalled_barrier"
+    },
+    {
+      "case": "c110",
+      "cause": "launch-overhead",
+      "knob": "splits-per-step",
+      "setting": 1,
+      "expect": [
+        "chain-fusion",
+        "host-loop",
+        "short-sequence"
+      ],
+      "confirm": "host-clock step time"
+    },
+    {
+      "case": "c111",
+      "cause": "register-spill",
+      "knob": "spill-cap",
+      "setting": 3,
+      "kernel": "k07",
+      "expect": [
+        "spill",
+        "maxreg",
+        "frame-size"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_local_op_st.sum"
+    },
+    {
+      "case": "c112",
+      "cause": "compute-bound-mma",
+      "knob": "mma-iters",
+      "setting": 1024,
+      "kernel": "k02",
+      "expect": [
+        "tensor-path"
+      ],
+      "confirm": "sm__pipe_tensor_op_hmma_cycles_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c113",
+      "cause": "memory-bound-stream",
+      "knob": "bytes-per-flop",
+      "setting": 4,
+      "kernel": "k01",
+      "expect": null,
+      "confirm": "dram__throughput.avg.pct_of_peak_sustained_elapsed"
+    },
+    {
+      "case": "c114",
+      "cause": "register-spill",
+      "knob": "spill-cap",
+      "setting": 0,
+      "kernel": "k07",
+      "expect": [
+        "spill",
+        "maxreg",
+        "frame-size"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_local_op_st.sum"
+    },
+    {
+      "case": "c115",
+      "cause": "occupancy-limit",
+      "knob": "live-regs",
+      "setting": 0,
+      "kernel": "k08",
+      "expect": [
+        "occupancy",
+        "gpr-cliff"
+      ],
+      "confirm": "sm__warps_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c116",
+      "cause": "latency-tiny-grid",
+      "knob": "tiny-grid-level",
+      "setting": 1,
+      "kernel": "k03",
+      "expect": [
+        "latency-bound",
+        "grid-starvation",
+        "sub-warp-grid"
+      ],
+      "confirm": "sm__cycles_active.avg"
+    },
+    {
+      "case": "c117",
+      "cause": "bank-conflict",
+      "knob": "smem-stride",
+      "setting": 32,
+      "kernel": "k05",
+      "expect": [
+        "stall-scoreboard"
+      ],
+      "confirm": "l1tex__data_bank_conflicts_pipe_lsu_mem_shared.sum"
+    },
+    {
+      "case": "c118",
+      "cause": "host-idle",
+      "knob": "host-sleep-us",
+      "setting": 200,
+      "expect": [
+        "capture-idle",
+        "host-cost",
+        "host-dispatch"
+      ],
+      "confirm": "external wall-clock step duration"
+    },
+    {
+      "case": "c119",
+      "cause": "host-idle",
+      "knob": "host-sleep-us",
+      "setting": 600,
+      "expect": [
+        "capture-idle",
+        "host-cost",
+        "host-dispatch"
+      ],
+      "confirm": "external wall-clock step duration"
+    },
+    {
+      "case": "c120",
+      "cause": "bank-conflict",
+      "knob": "smem-stride",
+      "setting": 16,
+      "kernel": "k05",
+      "expect": [
+        "stall-scoreboard"
+      ],
+      "confirm": "l1tex__data_bank_conflicts_pipe_lsu_mem_shared.sum"
+    },
+    {
+      "case": "c121",
+      "cause": "launch-overhead",
+      "knob": "splits-per-step",
+      "setting": 1,
+      "expect": [
+        "chain-fusion",
+        "host-loop",
+        "short-sequence"
+      ],
+      "confirm": "host-clock step time"
+    },
+    {
+      "case": "c122",
+      "cause": "null-baseline",
+      "knob": "vendor-reduction",
+      "setting": 0,
+      "expect": null,
+      "confirm": "dram__throughput.avg.pct_of_peak_sustained_elapsed"
+    },
+    {
+      "case": "c123",
+      "cause": "uncoalesced-load",
+      "knob": "global-stride",
+      "setting": 0,
+      "kernel": "k06",
+      "expect": [
+        "stall-mem"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum"
+    },
+    {
+      "case": "c124",
+      "cause": "bank-conflict",
+      "knob": "smem-stride",
+      "setting": 4,
+      "kernel": "k05",
+      "expect": [
+        "stall-scoreboard"
+      ],
+      "confirm": "l1tex__data_bank_conflicts_pipe_lsu_mem_shared.sum"
+    },
+    {
+      "case": "c125",
+      "cause": "latency-tiny-grid",
+      "knob": "tiny-grid-level",
+      "setting": 4,
+      "kernel": "k03",
+      "expect": [
+        "latency-bound",
+        "grid-starvation",
+        "sub-warp-grid"
+      ],
+      "confirm": "sm__cycles_active.avg"
+    },
+    {
+      "case": "c126",
+      "cause": "occupancy-limit",
+      "knob": "live-regs",
+      "setting": 0,
+      "kernel": "k08",
+      "expect": [
+        "occupancy",
+        "gpr-cliff"
+      ],
+      "confirm": "sm__warps_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c127",
+      "cause": "occupancy-limit",
+      "knob": "live-regs",
+      "setting": 2,
+      "kernel": "k08",
+      "expect": [
+        "occupancy",
+        "gpr-cliff"
+      ],
+      "confirm": "sm__warps_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c128",
+      "cause": "occupancy-limit",
+      "knob": "live-regs",
+      "setting": 4,
+      "kernel": "k08",
+      "expect": [
+        "occupancy",
+        "gpr-cliff"
+      ],
+      "confirm": "sm__warps_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c129",
+      "cause": "host-idle",
+      "knob": "host-sleep-us",
+      "setting": 1500,
+      "expect": [
+        "capture-idle",
+        "host-cost",
+        "host-dispatch"
+      ],
+      "confirm": "external wall-clock step duration"
+    },
+    {
+      "case": "c130",
+      "cause": "bank-conflict",
+      "knob": "smem-stride",
+      "setting": 8,
+      "kernel": "k05",
+      "expect": [
+        "stall-scoreboard"
+      ],
+      "confirm": "l1tex__data_bank_conflicts_pipe_lsu_mem_shared.sum"
+    },
+    {
+      "case": "c131",
+      "cause": "barrier-stall",
+      "knob": "imbalance-iters",
+      "setting": 1024,
+      "kernel": "k09",
+      "expect": [
+        "stall-wait",
+        "iket-warp-skew"
+      ],
+      "confirm": "smsp__pcsamp_warps_issue_stalled_barrier"
+    },
+    {
+      "case": "c132",
+      "cause": "uncoalesced-load",
+      "knob": "global-stride",
+      "setting": 8,
+      "kernel": "k06",
+      "expect": [
+        "stall-mem"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum"
+    },
+    {
+      "case": "c133",
+      "cause": "l2-thrash",
+      "knob": "ws-over-l2",
+      "setting": 3,
+      "kernel": "k10",
+      "expect": null,
+      "confirm": "lts__t_sector_hit_rate.pct"
+    },
+    {
+      "case": "c134",
+      "cause": "bank-conflict",
+      "knob": "smem-stride",
+      "setting": 0,
+      "kernel": "k05",
+      "expect": [
+        "stall-scoreboard"
+      ],
+      "confirm": "l1tex__data_bank_conflicts_pipe_lsu_mem_shared.sum"
+    },
+    {
+      "case": "c135",
+      "cause": "l2-thrash",
+      "knob": "ws-over-l2",
+      "setting": 4,
+      "kernel": "k10",
+      "expect": null,
+      "confirm": "lts__t_sector_hit_rate.pct"
+    },
+    {
+      "case": "c136",
+      "cause": "barrier-stall",
+      "knob": "imbalance-iters",
+      "setting": 1024,
+      "kernel": "k09",
+      "expect": [
+        "stall-wait",
+        "iket-warp-skew"
+      ],
+      "confirm": "smsp__pcsamp_warps_issue_stalled_barrier"
+    },
+    {
+      "case": "c137",
+      "cause": "uncoalesced-load",
+      "knob": "global-stride",
+      "setting": 16,
+      "kernel": "k06",
+      "expect": [
+        "stall-mem"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum"
+    },
+    {
+      "case": "c138",
+      "cause": "host-idle",
+      "knob": "host-sleep-us",
+      "setting": 0,
+      "expect": [
+        "capture-idle",
+        "host-cost",
+        "host-dispatch"
+      ],
+      "confirm": "external wall-clock step duration"
+    },
+    {
+      "case": "c139",
+      "cause": "occupancy-limit",
+      "knob": "live-regs",
+      "setting": 1,
+      "kernel": "k08",
+      "expect": [
+        "occupancy",
+        "gpr-cliff"
+      ],
+      "confirm": "sm__warps_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c140",
+      "cause": "bank-conflict",
+      "knob": "smem-stride",
+      "setting": 4,
+      "kernel": "k05",
+      "expect": [
+        "stall-scoreboard"
+      ],
+      "confirm": "l1tex__data_bank_conflicts_pipe_lsu_mem_shared.sum"
+    },
+    {
+      "case": "c141",
+      "cause": "null-baseline",
+      "knob": "tuned-rmsnorm",
+      "setting": 0,
+      "expect": null,
+      "confirm": "dram__throughput.avg.pct_of_peak_sustained_elapsed"
+    },
+    {
+      "case": "c142",
+      "cause": "occupancy-limit",
+      "knob": "live-regs",
+      "setting": 0,
+      "kernel": "k08",
+      "expect": [
+        "occupancy",
+        "gpr-cliff"
+      ],
+      "confirm": "sm__warps_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c143",
+      "cause": "l2-thrash",
+      "knob": "ws-over-l2",
+      "setting": 0,
+      "kernel": "k10",
+      "expect": null,
+      "confirm": "lts__t_sector_hit_rate.pct"
+    },
+    {
+      "case": "c144",
+      "cause": "uncoalesced-load",
+      "knob": "global-stride",
+      "setting": 0,
+      "kernel": "k06",
+      "expect": [
+        "stall-mem"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum"
+    },
+    {
+      "case": "c145",
+      "cause": "l2-thrash",
+      "knob": "ws-over-l2",
+      "setting": 2,
+      "kernel": "k10",
+      "expect": null,
+      "confirm": "lts__t_sector_hit_rate.pct"
+    },
+    {
+      "case": "c146",
+      "cause": "launch-overhead",
+      "knob": "splits-per-step",
+      "setting": 2,
+      "expect": [
+        "chain-fusion",
+        "host-loop",
+        "short-sequence"
+      ],
+      "confirm": "host-clock step time"
+    },
+    {
+      "case": "c147",
+      "cause": "l2-thrash",
+      "knob": "ws-over-l2",
+      "setting": 1,
+      "kernel": "k10",
+      "expect": null,
+      "confirm": "lts__t_sector_hit_rate.pct"
+    },
+    {
+      "case": "c148",
+      "cause": "host-idle",
+      "knob": "host-sleep-us",
+      "setting": 600,
+      "expect": [
+        "capture-idle",
+        "host-cost",
+        "host-dispatch"
+      ],
+      "confirm": "external wall-clock step duration"
+    },
+    {
+      "case": "c149",
+      "cause": "host-idle",
+      "knob": "host-sleep-us",
+      "setting": 1500,
+      "expect": [
+        "capture-idle",
+        "host-cost",
+        "host-dispatch"
+      ],
+      "confirm": "external wall-clock step duration"
+    },
+    {
+      "case": "c150",
+      "cause": "memory-bound-stream",
+      "knob": "bytes-per-flop",
+      "setting": 3,
+      "kernel": "k01",
+      "expect": null,
+      "confirm": "dram__throughput.avg.pct_of_peak_sustained_elapsed"
+    },
+    {
+      "case": "c151",
+      "cause": "memory-bound-stream",
+      "knob": "bytes-per-flop",
+      "setting": 0,
+      "kernel": "k01",
+      "expect": null,
+      "confirm": "dram__throughput.avg.pct_of_peak_sustained_elapsed"
+    },
+    {
+      "case": "c152",
+      "cause": "null-baseline",
+      "knob": "tuned-gemm",
+      "setting": 0,
+      "expect": null,
+      "confirm": "sm__pipe_tensor_op_hmma_cycles_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c153",
+      "cause": "null-baseline",
+      "knob": "tuned-rmsnorm",
+      "setting": 0,
+      "expect": null,
+      "confirm": "dram__throughput.avg.pct_of_peak_sustained_elapsed"
+    },
+    {
+      "case": "c154",
+      "cause": "fma-dependency-control",
+      "knob": "fma-chain",
+      "setting": 0,
+      "kernel": "k09n",
+      "expect": null,
+      "confirm": "smsp__pcsamp_warps_issue_stalled_barrier"
+    },
+    {
+      "case": "c155",
+      "cause": "memory-bound-stream",
+      "knob": "bytes-per-flop",
+      "setting": 1,
+      "kernel": "k01",
+      "expect": null,
+      "confirm": "dram__throughput.avg.pct_of_peak_sustained_elapsed"
+    },
+    {
+      "case": "c156",
+      "cause": "l2-thrash",
+      "knob": "ws-over-l2",
+      "setting": 2,
+      "kernel": "k10",
+      "expect": null,
+      "confirm": "lts__t_sector_hit_rate.pct"
+    },
+    {
+      "case": "c157",
+      "cause": "null-baseline",
+      "knob": "tuned-gemm",
+      "setting": 0,
+      "expect": null,
+      "confirm": "sm__pipe_tensor_op_hmma_cycles_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c158",
+      "cause": "barrier-stall",
+      "knob": "imbalance-iters",
+      "setting": 0,
+      "kernel": "k09",
+      "expect": [
+        "stall-wait",
+        "iket-warp-skew"
+      ],
+      "confirm": "smsp__pcsamp_warps_issue_stalled_barrier"
+    },
+    {
+      "case": "c159",
+      "cause": "fma-dependency-control",
+      "knob": "fma-chain",
+      "setting": 0,
+      "kernel": "k09n",
+      "expect": null,
+      "confirm": "smsp__pcsamp_warps_issue_stalled_barrier"
+    },
+    {
+      "case": "c160",
+      "cause": "compute-bound-mma",
+      "knob": "mma-iters",
+      "setting": 256,
+      "kernel": "k02",
+      "expect": [
+        "tensor-path"
+      ],
+      "confirm": "sm__pipe_tensor_op_hmma_cycles_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c161",
+      "cause": "compute-bound-mma",
+      "knob": "mma-iters",
+      "setting": 16,
+      "kernel": "k02",
+      "expect": [
+        "tensor-path"
+      ],
+      "confirm": "sm__pipe_tensor_op_hmma_cycles_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c162",
+      "cause": "barrier-stall",
+      "knob": "imbalance-iters",
+      "setting": 0,
+      "kernel": "k09",
+      "expect": [
+        "stall-wait",
+        "iket-warp-skew"
+      ],
+      "confirm": "smsp__pcsamp_warps_issue_stalled_barrier"
+    },
+    {
+      "case": "c163",
+      "cause": "launch-overhead",
+      "knob": "splits-per-step",
+      "setting": 0,
+      "expect": [
+        "chain-fusion",
+        "host-loop",
+        "short-sequence"
+      ],
+      "confirm": "host-clock step time"
+    },
+    {
+      "case": "c164",
+      "cause": "bank-conflict",
+      "knob": "smem-stride",
+      "setting": 16,
+      "kernel": "k05",
+      "expect": [
+        "stall-scoreboard"
+      ],
+      "confirm": "l1tex__data_bank_conflicts_pipe_lsu_mem_shared.sum"
+    },
+    {
+      "case": "c165",
+      "cause": "memory-bound-stream",
+      "knob": "bytes-per-flop",
+      "setting": 4,
+      "kernel": "k01",
+      "expect": null,
+      "confirm": "dram__throughput.avg.pct_of_peak_sustained_elapsed"
+    },
+    {
+      "case": "c166",
+      "cause": "compute-bound-mma",
+      "knob": "mma-iters",
+      "setting": 0,
+      "kernel": "k02",
+      "expect": [
+        "tensor-path"
+      ],
+      "confirm": "sm__pipe_tensor_op_hmma_cycles_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c167",
+      "cause": "uncoalesced-load",
+      "knob": "global-stride",
+      "setting": 32,
+      "kernel": "k06",
+      "expect": [
+        "stall-mem"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum"
+    },
+    {
+      "case": "c168",
+      "cause": "latency-tiny-grid",
+      "knob": "tiny-grid-level",
+      "setting": 0,
+      "kernel": "k03",
+      "expect": [
+        "latency-bound",
+        "grid-starvation",
+        "sub-warp-grid"
+      ],
+      "confirm": "sm__cycles_active.avg"
+    },
+    {
+      "case": "c169",
+      "cause": "memory-bound-stream",
+      "knob": "bytes-per-flop",
+      "setting": 1,
+      "kernel": "k01",
+      "expect": null,
+      "confirm": "dram__throughput.avg.pct_of_peak_sustained_elapsed"
+    },
+    {
+      "case": "c170",
+      "cause": "latency-tiny-grid",
+      "knob": "tiny-grid-level",
+      "setting": 2,
+      "kernel": "k03",
+      "expect": [
+        "latency-bound",
+        "grid-starvation",
+        "sub-warp-grid"
+      ],
+      "confirm": "sm__cycles_active.avg"
+    },
+    {
+      "case": "c171",
+      "cause": "compute-bound-mma",
+      "knob": "mma-iters",
+      "setting": 0,
+      "kernel": "k02",
+      "expect": [
+        "tensor-path"
+      ],
+      "confirm": "sm__pipe_tensor_op_hmma_cycles_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c172",
+      "cause": "host-idle",
+      "knob": "host-sleep-us",
+      "setting": 4000,
+      "expect": [
+        "capture-idle",
+        "host-cost",
+        "host-dispatch"
+      ],
+      "confirm": "external wall-clock step duration"
+    },
+    {
+      "case": "c173",
+      "cause": "null-baseline",
+      "knob": "vendor-reduction",
+      "setting": 0,
+      "expect": null,
+      "confirm": "dram__throughput.avg.pct_of_peak_sustained_elapsed"
+    },
+    {
+      "case": "c174",
+      "cause": "uncoalesced-load",
+      "knob": "global-stride",
+      "setting": 2,
+      "kernel": "k06",
+      "expect": [
+        "stall-mem"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum"
+    },
+    {
+      "case": "c175",
+      "cause": "uncoalesced-load",
+      "knob": "global-stride",
+      "setting": 16,
+      "kernel": "k06",
+      "expect": [
+        "stall-mem"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum"
+    },
+    {
+      "case": "c176",
+      "cause": "register-spill",
+      "knob": "spill-cap",
+      "setting": 1,
+      "kernel": "k07",
+      "expect": [
+        "spill",
+        "maxreg",
+        "frame-size"
+      ],
+      "confirm": "l1tex__t_sectors_pipe_lsu_mem_local_op_st.sum"
+    },
+    {
+      "case": "c177",
+      "cause": "l2-thrash",
+      "knob": "ws-over-l2",
+      "setting": 4,
+      "kernel": "k10",
+      "expect": null,
+      "confirm": "lts__t_sector_hit_rate.pct"
+    },
+    {
+      "case": "c178",
+      "cause": "memory-bound-stream",
+      "knob": "bytes-per-flop",
+      "setting": 1,
+      "kernel": "k01",
+      "expect": null,
+      "confirm": "dram__throughput.avg.pct_of_peak_sustained_elapsed"
+    },
+    {
+      "case": "c179",
+      "cause": "fma-dependency-control",
+      "knob": "fma-chain",
+      "setting": 0,
+      "kernel": "k09n",
+      "expect": null,
+      "confirm": "smsp__pcsamp_warps_issue_stalled_barrier"
+    },
+    {
+      "case": "c180",
+      "cause": "compute-bound-mma",
+      "knob": "mma-iters",
+      "setting": 256,
+      "kernel": "k02",
+      "expect": [
+        "tensor-path"
+      ],
+      "confirm": "sm__pipe_tensor_op_hmma_cycles_active.avg.pct_of_peak_sustained_active"
+    },
+    {
+      "case": "c181",
+      "cause": "latency-tiny-grid",
+      "knob": "tiny-grid-level",
+      "setting": 4,
+      "kernel": "k03",
+      "expect": [
+        "latency-bound",
+        "grid-starvation",
+        "sub-warp-grid"
+      ],
+      "confirm": "sm__cycles_active.avg"
+    },
+    {
+      "case": "c182",
+      "cause": "host-idle",
+      "knob": "host-sleep-us",
+      "setting": 1500,
+      "expect": [
+        "capture-idle",
+        "host-cost",
+        "host-dispatch"
+      ],
+      "confirm": "external wall-clock step duration"
+    },
+    {
+      "case": "c183",
+      "cause": "launch-overhead",
+      "knob": "splits-per-step",
+      "setting": 4,
+      "expect": [
+        "chain-fusion",
+        "host-loop",
+        "short-sequence"
+      ],
+      "confirm": "host-clock step time"
+    }
+  ]
+}

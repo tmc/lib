@@ -1,0 +1,166 @@
+{
+  "items": [
+    {
+      "rule": "family-dominance",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "artifact, compiler and workload source identity unavailable"
+      },
+      "severity": "Cost",
+      "category": "Architecture",
+      "evidence_level": "observed",
+      "location": {
+        "kernel": "k05"
+      },
+      "finding": "Kernel family \"k05\" dominates GPU execution, consuming 64.6% of total device time (0.93 ms across 181 dispatches, 5.2 us per dispatch).",
+      "actionable_recommendation": "This finding ranks device time; it does not establish why the family holds it. At this mean dispatch duration the cost is inside the kernel rather than in reaching it, so batching launches or replaying the sequence as a CUDA graph would divide a cost that is not per launch. Check which kernel the library selected for this architecture and compute type -- a library falls back to a generic kernel when it has no tuned one for the requested precision, and the fallback is often several times slower than the tuned path the same GEMM reaches under a different compute type.",
+      "next_measurement": "Compare against the same operation at another compute type, and profile the kernel itself with ncu for its achieved occupancy and memory throughput",
+      "device_time_nanos": 934430,
+      "share_of_profile": 64.60254875973864
+    },
+    {
+      "rule": "stall-scoreboard",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "artifact, compiler and workload source identity unavailable"
+      },
+      "severity": "Cost",
+      "category": "Memory/Compute",
+      "evidence_level": "suspected",
+      "location": {
+        "kernel": "k05",
+        "file": "/home/tmc/k05.cu",
+        "line": 1
+      },
+      "finding": "Register scoreboard latency stall: stall_scoreboard is 25.7% of stalls on MOV at PC 0x0000 in kernel \"k05\" (21239 stall cycles)",
+      "actionable_recommendation": "Instruction is stalled waiting for register data from a pending memory load or high-latency operation. Use the measured def-use distance to increase instruction-level parallelism (ILP), hoist memory loads further ahead of first use, or use double buffering / software pipelining. Treat the distance as a diagnostic, not a universal architecture threshold.",
+      "next_measurement": "stall_scoreboard sample reduction or A/B wall-clock timing",
+      "device_time_nanos": 934430,
+      "share_of_profile": 64.60254875973864
+    },
+    {
+      "rule": "imad-wide",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "runtime attribution is not admitted for this finding"
+      },
+      "severity": "Context",
+      "category": "Architecture",
+      "evidence_level": "suspected",
+      "location": {
+        "kernel": "k00",
+        "pc": 848,
+        "file": "/home/tmc/k00.cu",
+        "line": 8
+      },
+      "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"k00\": 2 instructions, at 0x0350, 0x1040",
+      "actionable_recommendation": "Wide address arithmetic is normal in many memory paths, including vectorized and TMA kernels. Inspect actual memory widths, strides, alignment and layout before considering a vector or TMA alternative; instruction presence alone establishes neither compiler fallback nor inefficiency.",
+      "next_measurement": "Inspect source-to-SASS memory operations and layout, then compare exact-case timings and instruction/issue counters before attributing cost.",
+      "no_runtime_attribution": true
+    },
+    {
+      "rule": "imad-wide",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "runtime attribution is not admitted for this finding"
+      },
+      "severity": "Context",
+      "category": "Architecture",
+      "evidence_level": "suspected",
+      "location": {
+        "kernel": "k05",
+        "pc": 1200,
+        "file": "/home/tmc/k05.cu",
+        "line": 31
+      },
+      "finding": "Wide address arithmetic (IMAD.WIDE.U32) in kernel \"k05\": 1 instructions, at 0x04b0",
+      "actionable_recommendation": "Wide address arithmetic is normal in many memory paths, including vectorized and TMA kernels. Inspect actual memory widths, strides, alignment and layout before considering a vector or TMA alternative; instruction presence alone establishes neither compiler fallback nor inefficiency.",
+      "next_measurement": "Inspect source-to-SASS memory operations and layout, then compare exact-case timings and instruction/issue counters before attributing cost.",
+      "no_runtime_attribution": true
+    }
+  ],
+  "evidence_guidance": "Suspected findings are heuristics. Capture with --pcsampling for per-PC evidence; bandwidth and occupancy claims require hardware counters through the CUPTI Profiling API with replay (for example, x/cuptirange).",
+  "span_nanos": 1447101,
+  "validity": {
+    "liveness_controls": {
+      "passed": 5,
+      "failed": 0,
+      "passed_names": [
+        "bootstrap_seen",
+        "collector_finalized",
+        "activity_retained",
+        "zero_record_drops",
+        "worker_generations_finalized"
+      ],
+      "status": "5 passed, 0 failed (bootstrap_seen, collector_finalized, activity_retained, zero_record_drops, worker_generations_finalized)"
+    },
+    "overhead": {
+      "mode": "external-posthoc",
+      "summary": "external-posthoc"
+    },
+    "contention": {
+      "status": "uncontended",
+      "summary": "uncontended (host_cpu=clean)"
+    },
+    "clock_throttle": {
+      "start_sm_clock_mhz": 0,
+      "end_sm_clock_mhz": 0,
+      "throttle_reasons_bitmask": 0,
+      "sw_power_cap": false,
+      "hw_thermal_slowdown": false,
+      "status": "start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)"
+    }
+  }
+}

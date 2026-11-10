@@ -1,0 +1,215 @@
+{
+  "items": [
+    {
+      "rule": "capture-idle",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "artifact, compiler and workload source identity unavailable"
+      },
+      "severity": "Read first",
+      "category": "Architecture/Dispatch",
+      "evidence_level": "observed",
+      "location": {},
+      "finding": "Device 0 was idle 21.408 ms across 39 gaps (median 49.568 us), and the largest share of that idle -- 97.8% -- was host behind. Idle attribution: host behind 20.946 ms (97.8%), driver submission 0.454 ms (2.1%), hardware queue 0.007 ms (0.0%), unattributed 0.000 ms (0.0%). Gaps by host concurrency: Host During 20 gaps holding 0.173 ms, Host Behind 19 gaps holding 21.235 ms.",
+      "actionable_recommendation": "The device finished its work before the host called the next launch, so the host is the one behind. Submit further ahead: enqueue a run of work rather than one op at a time, move host-side work off the dispatch thread, or capture the sequence into a CUDA graph so a single call enqueues all of it.",
+      "next_measurement": "cudaprof gaps <capture> -- the gap distribution and host concurrency classes behind this split",
+      "device_time_nanos": 20946317,
+      "share_of_profile": 97.62818723755112
+    },
+    {
+      "rule": "capture-idle",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "artifact, compiler and workload source identity unavailable"
+      },
+      "severity": "Read first",
+      "category": "Architecture/Dispatch",
+      "evidence_level": "observed",
+      "location": {},
+      "finding": "The device was idle for 97.63% of the captured span: 21.408 ms idle of a 21.928 ms span, with 0.520 ms of device work. Every finding below this one ranks that 2.37% -- none of them can see the idle time, and on this capture the idle time is the larger quantity.",
+      "actionable_recommendation": "Act on the idle attribution in this report -- the finding naming where this idle went -- before any kernel finding below it. A kernel-time ranking cannot distinguish a per-launch tax from a tail, and the two have opposite remedies.",
+      "next_measurement": "cudaprof gaps <capture> -- idle attribution and the gap distribution",
+      "device_time_nanos": 520093,
+      "share_of_profile": 2.3718127624488785
+    },
+    {
+      "rule": "host-cost",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "artifact, compiler and workload source identity unavailable"
+      },
+      "severity": "Cost",
+      "category": "Dispatch",
+      "evidence_level": "observed",
+      "location": {
+        "call_site": "UNREAD: the journal records API calls without a host stack"
+      },
+      "finding": "Synchronous copy cuMemcpyDtoH_v2 repeats 20 times (4 B device-to-host on stream 7); the host waits out each one",
+      "actionable_recommendation": "Move the copy out of the loop if its data does not change per iteration; otherwise issue it as an async copy from pinned host memory on a non-default stream, so the host does not wait for the transfer.",
+      "next_measurement": "recapture and compare this finding's host time; locate the call with a host profiler, since the capture holds no call site",
+      "host_time_nanos": 659050
+    },
+    {
+      "rule": "family-dominance",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "artifact, compiler and workload source identity unavailable"
+      },
+      "severity": "Cost",
+      "category": "Architecture",
+      "evidence_level": "observed",
+      "location": {
+        "kernel": "k11"
+      },
+      "finding": "Kernel family \"k11\" dominates GPU execution, consuming 100.0% of total device time (0.50 ms across 416 dispatches, 1.2 us per dispatch).",
+      "actionable_recommendation": "This finding ranks device time; it does not establish why the family holds it. At this mean dispatch duration the cost is inside the kernel rather than in reaching it, so batching launches or replaying the sequence as a CUDA graph would divide a cost that is not per launch. Check which kernel the library selected for this architecture and compute type -- a library falls back to a generic kernel when it has no tuned one for the requested precision, and the fallback is often several times slower than the tuned path the same GEMM reaches under a different compute type.",
+      "next_measurement": "Compare against the same operation at another compute type, and profile the kernel itself with ncu for its achieved occupancy and memory throughput",
+      "device_time_nanos": 496575,
+      "share_of_profile": 100
+    },
+    {
+      "rule": "host-dispatch",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "artifact, compiler and workload source identity unavailable"
+      },
+      "severity": "Cost",
+      "category": "Architecture/Dispatch",
+      "evidence_level": "observed",
+      "location": {},
+      "finding": "Host dispatch overhead accounts for 97.7% of the correlation-matched dispatch span (20 launches, 21.944 ms host span, 0.497 ms GPU execution)",
+      "actionable_recommendation": "Establish where this span went before restructuring dispatch: compare it against cudaprof gaps to find which gaps hold the time, then batch launches or capture the loop in a CUDA graph only if the idle is spread across them.",
+      "next_measurement": "repeat with CUDA Graph capture or batched launches and retain correlation-matched host/API and device timestamps"
+    },
+    {
+      "rule": "imad-wide",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "runtime attribution is not admitted for this finding"
+      },
+      "severity": "Context",
+      "category": "Architecture",
+      "evidence_level": "suspected",
+      "location": {
+        "kernel": "k11",
+        "pc": 240,
+        "file": "/home/tmc/k11.cu",
+        "line": 9
+      },
+      "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"k11\": 15 instructions, at 0x00f0, 0x0120, 0x0160, +12 more",
+      "actionable_recommendation": "Wide address arithmetic is normal in many memory paths, including vectorized and TMA kernels. Inspect actual memory widths, strides, alignment and layout before considering a vector or TMA alternative; instruction presence alone establishes neither compiler fallback nor inefficiency.",
+      "next_measurement": "Inspect source-to-SASS memory operations and layout, then compare exact-case timings and instruction/issue counters before attributing cost.",
+      "no_runtime_attribution": true
+    }
+  ],
+  "evidence_guidance": "Suspected findings are heuristics. Capture with --pcsampling for per-PC evidence; bandwidth and occupancy claims require hardware counters through the CUPTI Profiling API with replay (for example, x/cuptirange).",
+  "span_nanos": 21928080,
+  "validity": {
+    "liveness_controls": {
+      "passed": 5,
+      "failed": 0,
+      "passed_names": [
+        "bootstrap_seen",
+        "collector_finalized",
+        "activity_retained",
+        "zero_record_drops",
+        "worker_generations_finalized"
+      ],
+      "status": "5 passed, 0 failed (bootstrap_seen, collector_finalized, activity_retained, zero_record_drops, worker_generations_finalized)"
+    },
+    "overhead": {
+      "mode": "external-posthoc",
+      "summary": "external-posthoc"
+    },
+    "contention": {
+      "status": "uncontended",
+      "summary": "uncontended (host_cpu=clean)"
+    },
+    "clock_throttle": {
+      "start_sm_clock_mhz": 0,
+      "end_sm_clock_mhz": 0,
+      "throttle_reasons_bitmask": 0,
+      "sw_power_cap": false,
+      "hw_thermal_slowdown": false,
+      "status": "start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)"
+    }
+  }
+}

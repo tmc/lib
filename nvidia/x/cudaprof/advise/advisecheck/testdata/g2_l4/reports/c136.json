@@ -1,0 +1,198 @@
+{
+  "items": [
+    {
+      "rule": "family-dominance",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "artifact, compiler and workload source identity unavailable"
+      },
+      "severity": "Cost",
+      "category": "Architecture",
+      "evidence_level": "observed",
+      "location": {
+        "kernel": "k09"
+      },
+      "finding": "Kernel family \"k09\" dominates GPU execution, consuming 93.3% of total device time (7.01 ms across 192 dispatches, 36.5 us per dispatch). Dispatches this short are launched faster than they execute, and this capture attributes a measurable share of its idle time to driver submission, so per-launch cost is part of this total.",
+      "actionable_recommendation": "Restructure per-row dispatches into batched GEMM / GEMV operations or capture the entire layer sequence into a CUDA Graph.",
+      "next_measurement": "Measure wall-clock latency improvement with CUDA graph or batched GEMM/GEMV",
+      "device_time_nanos": 7014458,
+      "share_of_profile": 93.25918644051572
+    },
+    {
+      "rule": "stall-wait",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "artifact, compiler and workload source identity unavailable"
+      },
+      "severity": "Cost",
+      "category": "Architecture/Dispatch",
+      "evidence_level": "suspected",
+      "location": {
+        "kernel": "k09",
+        "file": "/home/tmc/k09.cu",
+        "line": 7
+      },
+      "finding": "Barrier synchronization latency: stall_wait is 97.3% of stalls on IMAD.MOV.U32 at PC 0x0000 in kernel \"k09\" (768603 stall cycles)",
+      "actionable_recommendation": "Threads are stalled waiting at a block barrier (__syncthreads / BAR.SYNC). Check for workload imbalance across warps before the barrier, or reduce barrier synchronization frequency.",
+      "next_measurement": "A/B wall-clock timing with reduced barrier synchronization",
+      "device_time_nanos": 7014458,
+      "share_of_profile": 93.25918644051572
+    },
+    {
+      "rule": "iket-warp-skew",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "artifact, compiler and workload source identity unavailable"
+      },
+      "severity": "Cost",
+      "category": "Compute",
+      "evidence_level": "observed",
+      "location": {
+        "kernel": "k09",
+        "file": "c136.iket.json"
+      },
+      "finding": "iket-warp-skew: stage \"s0\" (100.0% of kernel time) has warp skew 1736704 ns (99.3% of max; min=11616 ns, p50=12416 ns, max=1748320 ns); straggler at (SMID=0, CTAID=[0,0,0], WarpID=0)",
+      "actionable_recommendation": "Rebalance per-warp work in stage \"s0\" around straggler (SMID=0, CTAID=[0,0,0], WarpID=0), such as unequal sequence lengths across decode slots, causal mask work imbalance, or split-K tail imbalance.",
+      "next_measurement": "re-collect IKET trace and verify WarpSkewNs <= 25% of MaxDurNs across warps",
+      "device_time_nanos": 1736704,
+      "share_of_profile": 100
+    },
+    {
+      "rule": "imad-wide",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "runtime attribution is not admitted for this finding"
+      },
+      "severity": "Context",
+      "category": "Architecture",
+      "evidence_level": "suspected",
+      "location": {
+        "kernel": "k00",
+        "pc": 848,
+        "file": "/home/tmc/k00.cu",
+        "line": 8
+      },
+      "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"k00\": 2 instructions, at 0x0350, 0x1040",
+      "actionable_recommendation": "Wide address arithmetic is normal in many memory paths, including vectorized and TMA kernels. Inspect actual memory widths, strides, alignment and layout before considering a vector or TMA alternative; instruction presence alone establishes neither compiler fallback nor inefficiency.",
+      "next_measurement": "Inspect source-to-SASS memory operations and layout, then compare exact-case timings and instruction/issue counters before attributing cost.",
+      "no_runtime_attribution": true
+    },
+    {
+      "rule": "imad-wide",
+      "classified_share": {
+        "class": "unread",
+        "number": null,
+        "unit": "percent",
+        "source": {
+          "identity": {
+            "artifact_digest": "",
+            "entry": "",
+            "target": "",
+            "compiler_key": "",
+            "workload_key": ""
+          },
+          "producer": "retained-profile",
+          "locator": "gpu.pprof"
+        },
+        "reason": "runtime attribution is not admitted for this finding"
+      },
+      "severity": "Context",
+      "category": "Architecture",
+      "evidence_level": "suspected",
+      "location": {
+        "kernel": "k09",
+        "pc": 2752,
+        "file": "/home/tmc/k09.cu",
+        "line": 17
+      },
+      "finding": "Wide address arithmetic (IMAD.WIDE.U32) in kernel \"k09\": 12 instructions, at 0x0ac0, 0x1b10, 0x2120, +9 more",
+      "actionable_recommendation": "Wide address arithmetic is normal in many memory paths, including vectorized and TMA kernels. Inspect actual memory widths, strides, alignment and layout before considering a vector or TMA alternative; instruction presence alone establishes neither compiler fallback nor inefficiency.",
+      "next_measurement": "Inspect source-to-SASS memory operations and layout, then compare exact-case timings and instruction/issue counters before attributing cost.",
+      "no_runtime_attribution": true
+    }
+  ],
+  "evidence_guidance": "Suspected findings are heuristics. Capture with --pcsampling for per-PC evidence; bandwidth and occupancy claims require hardware counters through the CUPTI Profiling API with replay (for example, x/cuptirange).",
+  "span_nanos": 9669016,
+  "validity": {
+    "liveness_controls": {
+      "passed": 5,
+      "failed": 0,
+      "passed_names": [
+        "bootstrap_seen",
+        "collector_finalized",
+        "activity_retained",
+        "zero_record_drops",
+        "worker_generations_finalized"
+      ],
+      "status": "5 passed, 0 failed (bootstrap_seen, collector_finalized, activity_retained, zero_record_drops, worker_generations_finalized)"
+    },
+    "overhead": {
+      "mode": "external-posthoc",
+      "summary": "external-posthoc"
+    },
+    "contention": {
+      "status": "uncontended",
+      "summary": "uncontended (host_cpu=clean)"
+    },
+    "clock_throttle": {
+      "start_sm_clock_mhz": 0,
+      "end_sm_clock_mhz": 0,
+      "throttle_reasons_bitmask": 0,
+      "sw_power_cap": false,
+      "hw_thermal_slowdown": false,
+      "status": "start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)"
+    }
+  }
+}
