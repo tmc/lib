@@ -1,0 +1,191 @@
+package rackemu
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"runtime"
+	"slices"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/tmc/lib/nvidia/x/cudahostemu"
+)
+
+func TestTrays(t *testing.T) {
+	tests := []struct {
+		ranks, perTray int
+		trays          int
+		lastTray       []int
+		trayOf71       int
+	}{
+		{ranks: 4, perTray: 4, trays: 1, lastTray: []int{0, 1, 2, 3}},
+		{ranks: 8, perTray: 4, trays: 2, lastTray: []int{4, 5, 6, 7}},
+		{ranks: 36, perTray: 4, trays: 9, lastTray: []int{32, 33, 34, 35}},
+		{ranks: 72, perTray: 4, trays: 18, lastTray: []int{68, 69, 70, 71}},
+		{ranks: 6, perTray: 4, trays: 2, lastTray: []int{4, 5}},
+		{ranks: 3, perTray: 1, trays: 3, lastTray: []int{2}},
+	}
+	for _, tt := range tests {
+		c := Config{Ranks: tt.ranks, GPUsPerTray: tt.perTray}
+		if got := c.Trays(); got != tt.trays {
+			t.Errorf("%d ranks in trays of %d: Trays() = %d, want %d", tt.ranks, tt.perTray, got, tt.trays)
+		}
+		if got := c.TrayRanks(tt.trays - 1); !slices.Equal(got, tt.lastTray) {
+			t.Errorf("%d ranks in trays of %d: TrayRanks(%d) = %v, want %v", tt.ranks, tt.perTray, tt.trays-1, got, tt.lastTray)
+		}
+		for tray := range tt.trays {
+			for _, r := range c.TrayRanks(tray) {
+				if got := c.Tray(r); got != tray {
+					t.Errorf("%d ranks in trays of %d: Tray(%d) = %d, want %d", tt.ranks, tt.perTray, r, got, tray)
+				}
+			}
+		}
+	}
+}
+
+func TestConfigValidate(t *testing.T) {
+	ok := Config{Ranks: 72, GPUsPerTray: GB300, Steps: 1, Period: time.Millisecond, Deadline: 900 * time.Microsecond}
+	tests := []struct {
+		name string
+		edit func(*Config)
+		ok   bool
+	}{
+		{"ok", func(*Config) {}, true},
+		{"no ranks", func(c *Config) { c.Ranks = 0 }, false},
+		{"too many ranks", func(c *Config) { c.Ranks = 129 }, false},
+		{"no tray", func(c *Config) { c.GPUsPerTray = 0 }, false},
+		{"no steps", func(c *Config) { c.Steps = 0 }, false},
+		{"no period", func(c *Config) { c.Period = 0 }, false},
+		{"no deadline", func(c *Config) { c.Deadline = 0 }, false},
+		{"deadline at period", func(c *Config) { c.Deadline = c.Period }, false},
+	}
+	for _, tt := range tests {
+		c := ok
+		tt.edit(&c)
+		if err := c.validate(); (err == nil) != tt.ok {
+			t.Errorf("%s: validate() = %v, want ok %v", tt.name, err, tt.ok)
+		}
+	}
+}
+
+func TestStats(t *testing.T) {
+	us := func(n int) time.Duration { return time.Duration(n) * time.Microsecond }
+	// Rank 0 reads steps 0-99 at 1..100 us; rank 1 misses step 99.
+	r := &Result{Config: Config{Ranks: 2, GPUsPerTray: 1, Steps: 100, Deadline: us(900)}}
+	r.lat = make([]int64, 200)
+	r.out = make([]Outcome, 200)
+	for s := range 100 {
+		r.lat[s] = int64(us(s + 1))
+		r.lat[100+s] = int64(us(2))
+	}
+	r.lat[199], r.out[199] = int64(us(950)), Missed
+	tests := []struct {
+		name string
+		got  Stats
+		want Stats
+	}{
+		{"rank 0", r.Summary([]int{0}, nil), Stats{N: 100, Min: us(1), P50: us(50), P99: us(99), Max: us(100)}},
+		{"rank 0 even steps", r.Summary([]int{0}, func(s int) bool { return s%2 == 0 }), Stats{N: 50, Min: us(1), P50: us(49), P99: us(99), Max: us(99)}},
+		{"rank 1", r.Summary([]int{1}, nil), Stats{N: 100, Missed: 1, Min: us(2), P50: us(2), P99: us(2), Max: us(950)}},
+		{"total", r.Total(nil), Stats{N: 100, Missed: 1, Min: us(2), P50: us(50), P99: us(99), Max: us(950)}},
+		{"none", r.Total(func(int) bool { return false }), Stats{}},
+	}
+	for _, tt := range tests {
+		if tt.got != tt.want {
+			t.Errorf("%s: got %v, want %v", tt.name, tt.got, tt.want)
+		}
+	}
+}
+
+// TestPlantedTrayDelay plants a 100 us hop-1 delay on odd steps of the
+// last tray and checks that it shows in that tray's reads and no other's.
+// The host may be loaded, so the test does not compare latencies with a
+// threshold. It relies on two facts that hold under any load: no rank of
+// the delayed tray can read a delayed step sooner than 100 us after the
+// planner's write, because its leader has not yet written it; and over
+// hundreds of steps, every other tray and step reads sooner than that at
+// least once.
+func TestPlantedTrayDelay(t *testing.T) {
+	const planted = 100 * time.Microsecond
+	for _, ranks := range []int{4, 8, 36, 72} {
+		t.Run(fmt.Sprint(ranks), func(t *testing.T) {
+			if testing.Short() && ranks > 8 {
+				t.Skip("short")
+			}
+			c := Config{
+				Ranks:       ranks,
+				GPUsPerTray: GB300,
+				Steps:       400,
+				Period:      time.Millisecond,
+				Deadline:    900 * time.Microsecond,
+				Epoch:       3,
+			}
+			slow := c.Trays() - 1
+			delayed := func(s int) bool { return s%2 == 1 }
+			c.Hop1 = func(tray, step int) time.Duration {
+				if tray == slow && delayed(step) {
+					return planted
+				}
+				return 0
+			}
+			r, err := Run(context.Background(), c)
+			if errors.Is(err, cudahostemu.ErrNoCompiler) {
+				t.Skip(err)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			undelayed := func(s int) bool { return !delayed(s) }
+			for tray := range c.Trays() {
+				on := r.Summary(c.TrayRanks(tray), delayed)
+				off := r.Summary(c.TrayRanks(tray), undelayed)
+				t.Logf("tray %d: delayed steps %v; other steps %v", tray, on, off)
+				if on.N-on.Missed == 0 || off.N-off.Missed == 0 {
+					t.Errorf("tray %d read no step: delayed steps %v; other steps %v", tray, on, off)
+					continue
+				}
+				if off.Min >= planted {
+					t.Errorf("tray %d: undelayed steps read no sooner than %v, want under %v", tray, off.Min, planted)
+				}
+				switch {
+				case tray == slow && on.Min < planted:
+					t.Errorf("tray %d: delayed steps read %v after the planner's write, want at least %v", tray, on.Min, planted)
+				case tray != slow && on.Min >= planted:
+					t.Errorf("tray %d: steps delayed on tray %d read no sooner than %v here, want under %v", tray, slow, on.Min, planted)
+				}
+			}
+			t.Logf("total: %v", r.Total(nil))
+		})
+	}
+}
+
+// TestFanoutTable logs the fan-out latency table at the rank counts lane
+// 86 measures on the rack. It runs only when RACKEMU_TABLE_STEPS is set,
+// to the number of steps per rank count. Its numbers are host emulator
+// latency, sensitive to the host's load, and say nothing about NVLink.
+func TestFanoutTable(t *testing.T) {
+	steps, _ := strconv.Atoi(os.Getenv("RACKEMU_TABLE_STEPS"))
+	if steps <= 0 {
+		t.Skip("set RACKEMU_TABLE_STEPS to run")
+	}
+	t.Logf("host emulator latency, %s/%s, %d CPUs, period 1ms, deadline 900us, hop 1 = 0", runtime.GOOS, runtime.GOARCH, runtime.NumCPU())
+	t.Logf("%5s %5s  %-70s  %s", "ranks", "trays", "planner write to last rank's read", "slowest tray")
+	for _, ranks := range []int{4, 8, 36, 72} {
+		c := Config{Ranks: ranks, GPUsPerTray: GB300, Steps: steps, Period: time.Millisecond, Deadline: 900 * time.Microsecond, Epoch: 1}
+		r, err := Run(context.Background(), c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var worst Stats
+		wt := 0
+		for tray := range c.Trays() {
+			if s := r.Summary(c.TrayRanks(tray), nil); s.P99 > worst.P99 {
+				worst, wt = s, tray
+			}
+		}
+		t.Logf("%5d %5d  %-70v  tray %d p99=%v", ranks, c.Trays(), r.Total(nil), wt, worst.P99)
+	}
+}
