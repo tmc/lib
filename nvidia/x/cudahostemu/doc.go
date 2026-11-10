@@ -32,6 +32,12 @@
 // [SwizzleOffset] report the PTX ISA register-fragment and shared-memory
 // descriptor layouts that the header emulates.
 //
+// A wait that no thread of the launch can satisfy, such as an epoch ready
+// counter whose producers have all exited or are themselves waiting, fails
+// as soon as every thread is blocked. A wait that a running thread may still
+// satisfy fails only after EG_EMU_WAIT_TIMEOUT_MS milliseconds (default
+// 120000), a backstop, so a slow host does not fail a correct kernel.
+//
 // The emulation checks a kernel's arithmetic, indexing and synchronization
 // on small inputs. It does not model timing, memory ordering beyond
 // barriers, or the GPU's floating-point contraction choices.

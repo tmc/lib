@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"strings"
 	"testing"
+	"time"
 )
 
 func run(t *testing.T, p Program) map[string][]byte {
@@ -1221,6 +1222,74 @@ __global__ void stage_pair(const float* in, float* mid, float* out, unsigned lon
 		if !math.IsNaN(float64(v)) {
 			t.Fatalf("out[%d] without wait = %g, want NaN", i, v)
 		}
+	}
+}
+
+// TestReadyWaitProgress checks that eg_emu_ready_wait fails when no thread
+// of the launch can advance the counter, and waits as long as one can, however
+// slowly it runs.
+func TestReadyWaitProgress(t *testing.T) {
+	const src = `
+__global__ void k(unsigned long long* ready, int* out, int mode) {
+    const int b = blockIdx.x;
+    if (b == 0) {
+        if (threadIdx.x == 0) eg_emu_ready_wait(&ready[0], 1, 3);
+        __syncthreads();
+        out[threadIdx.x] = 1;
+        return;
+    }
+    if (b == 3) {
+        if (mode == 1) std::this_thread::sleep_for(std::chrono::milliseconds(700));
+        if (mode == 2) return;
+        if (mode == 3 && threadIdx.x == 0) eg_emu_ready_wait(&ready[1], 1, 1);
+    }
+    __syncthreads();
+    if (threadIdx.x == 0) eg_emu_ready_signal(&ready[0], 1, 1);
+}
+`
+	tests := []struct {
+		name   string
+		launch string
+		want   string // error substring, or "" for success
+	}{
+		{"peer slower than 500ms", "eg_emu_launch_cluster(dim3(4), dim3(64), 0, 4, k, ready, out, 1)", ""},
+		{"peer exits", "eg_emu_launch_cluster(dim3(4), dim3(64), 0, 4, k, ready, out, 2)", "count=2) did not reach"},
+		{"peer waits too", "eg_emu_launch_cluster(dim3(4), dim3(64), 0, 4, k, ready, out, 3)", "did not reach"},
+		{"later block", "eg_emu_launch(dim3(4), dim3(64), 0, k, ready, out, 0)", "count=0) did not reach"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// With the backstop at 10 minutes, a failure within the test's
+			// deadline comes from deadlock detection.
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			defer cancel()
+			res, err := Run(ctx, t.TempDir(), Program{
+				Source: src,
+				Launch: `setenv("EG_EMU_WAIT_TIMEOUT_MS", "600000", 1);
+    ` + tt.launch,
+				Buffers: []Buffer{
+					{"ready", "unsigned long long", zeros(16)},
+					{"out", "int", zeros(64 * 4)},
+				},
+			})
+			if errors.Is(err, ErrNoCompiler) {
+				t.Skip(err)
+			}
+			if tt.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				for i, v := range u32s(res["out"]) {
+					if v != 1 {
+						t.Fatalf("out[%d] = %d, want 1", i, v)
+					}
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("err = %v, want %q", err, tt.want)
+			}
+		})
 	}
 }
 

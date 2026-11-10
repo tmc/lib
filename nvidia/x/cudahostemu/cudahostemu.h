@@ -257,6 +257,9 @@ struct eg_emu_block {
     // releases a warp sync subtracts the lanes it releases.
     int waiting_named = 0, waiting_sync = 0, waiting_mbar = 0;
     std::atomic<int> delaying{0}, warp_stalled{0}, cluster_stalled{0};
+    // Threads in a spin wait (eg_emu_spin_until), each with the condition
+    // it waits for, keyed by an address on the waiting thread's stack.
+    std::map<const void*, std::function<bool()>> spins;
     eg_emu_named_bar named[16];
     int sync_arrived = 0;
     unsigned sync_gen = 0;
@@ -302,7 +305,7 @@ inline void eg_emu_wake_delayers() {
 // mbarrier wait returns. b->bar_mu must be held.
 inline bool eg_emu_quiescent(eg_emu_block* b) {
     return b->waiting_named + b->waiting_sync + b->waiting_mbar + b->delaying +
-               b->warp_stalled.load() + b->cluster_stalled.load() >= b->live_threads;
+               b->warp_stalled.load() + b->cluster_stalled.load() + (int)b->spins.size() >= b->live_threads;
 }
 
 // eg_emu_release_delayers returns every delayed mbarrier wait once b is
@@ -325,6 +328,90 @@ inline void eg_emu_check_deadlock(eg_emu_block* b, const char* what) {
         std::fflush(stderr);
         std::_Exit(3);
     }
+}
+
+// eg_emu_wait_timeout is how long a thread waits for another before the
+// emulation fails even though some thread of the launch could still run:
+// EG_EMU_WAIT_TIMEOUT_MS milliseconds, or 120 s. It is a backstop against
+// livelock; a wait that no thread can satisfy fails at once (eg_emu_stuck).
+inline std::chrono::milliseconds eg_emu_wait_timeout() {
+    static const std::chrono::milliseconds d = [] {
+        const char* s = std::getenv("EG_EMU_WAIT_TIMEOUT_MS");
+        const long ms = s ? std::strtol(s, nullptr, 10) : 0;
+        return std::chrono::milliseconds(ms > 0 ? ms : 120000);
+    }();
+    return d;
+}
+
+// eg_emu_stuck reports whether no thread of the current cluster (the
+// current block, outside clusters) can make progress: every live thread
+// waits in a barrier, a warp sync or an mbarrier wait, or in a spin wait
+// whose condition does not hold. It takes every block's bar_mu at once, so
+// the counts are one consistent state, and reports false if one is busy.
+// A thread released from a cluster barrier stays counted until it runs, so
+// a block with threads in cluster barriers is never stuck.
+inline bool eg_emu_stuck() {
+    std::vector<eg_emu_block*> blocks;
+    if (eg_emu_cur_cluster) blocks = eg_emu_cur_cluster->blocks;
+    else if (eg_emu_cur_block) blocks.push_back(eg_emu_cur_block);
+    if (blocks.empty()) return false;
+    std::vector<std::unique_lock<std::mutex>> locks;
+    for (eg_emu_block* b : blocks) {
+        locks.emplace_back(b->bar_mu, std::try_to_lock);
+        if (!locks.back().owns_lock()) return false;
+    }
+    std::vector<std::function<bool()>> spins;
+    for (eg_emu_block* b : blocks) {
+        if (b->live_threads == 0) continue;
+        if (b->delaying > 0 || b->cluster_stalled.load() > 0) return false;
+        if (b->waiting_named + b->waiting_sync + b->waiting_mbar + b->warp_stalled.load() + (int)b->spins.size() < b->live_threads)
+            return false;
+        for (auto& [_, done] : b->spins) spins.push_back(done);
+    }
+    locks.clear();
+    // A spin condition, once true, stays true, so one that is false now
+    // was false in the state just observed.
+    for (auto& done : spins)
+        if (done()) return false;
+    return true;
+}
+
+// eg_emu_spin_until spins until done() holds, as a GPU thread polls memory
+// that other threads write, and reports whether it did. It reports false
+// once no thread of the launch can make done hold (eg_emu_stuck), or after
+// eg_emu_wait_timeout. done must stay true once true.
+template <class F> bool eg_emu_spin_until(F done) {
+    if (done()) return true;
+    eg_emu_block* b = eg_emu_cur_block;
+    const char key = 0;
+    if (b) {
+        std::lock_guard<std::mutex> lock(b->bar_mu);
+        b->spins.emplace(&key, done);
+        eg_emu_release_delayers(b);
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    auto checked = t0;
+    bool ok = true;
+    while (!done()) {
+        const auto t = std::chrono::steady_clock::now();
+        if (t - t0 > eg_emu_wait_timeout()) {
+            ok = false;
+            break;
+        }
+        if (t - checked > std::chrono::milliseconds(1)) {
+            checked = t;
+            if (eg_emu_stuck()) {
+                ok = false;
+                break;
+            }
+        }
+        std::this_thread::yield();
+    }
+    if (b) {
+        std::lock_guard<std::mutex> lock(b->bar_mu);
+        b->spins.erase(&key);
+    }
+    return ok;
 }
 
 // eg_emu_sync_release completes a __syncthreads that waiters threads wait in.
@@ -624,18 +711,15 @@ inline void eg_emu_ready_wait(const unsigned long long* slot, unsigned int epoch
     }
     if (need == 0) return;
     const unsigned long long want = ((unsigned long long)epoch << 32) | need;
-    std::atomic_ref<unsigned long long> a(*const_cast<unsigned long long*>(slot));
-    const auto t0 = std::chrono::steady_clock::now();
-    while (a.load(std::memory_order_acquire) < want) {
-        if (std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(500)) {
-            const unsigned long long got = a.load(std::memory_order_acquire);
-            std::fprintf(stderr, "cudahostemu: block (%u,%u,%u) eg_ready_wait(%p, epoch=%u, need=%u): counter %#llx (epoch=%u, count=%u) did not reach %#llx\n",
-                         blockIdx.x, blockIdx.y, blockIdx.z, (const void*)slot, epoch, need,
-                         got, (unsigned)(got >> 32), (unsigned)got, want);
-            std::fflush(stderr);
-            std::_Exit(3);
-        }
-        std::this_thread::yield();
+    unsigned long long* p = const_cast<unsigned long long*>(slot);
+    auto load = [p] { return std::atomic_ref<unsigned long long>(*p).load(std::memory_order_acquire); };
+    if (!eg_emu_spin_until([load, want] { return load() >= want; })) {
+        const unsigned long long got = load();
+        std::fprintf(stderr, "cudahostemu: block (%u,%u,%u) eg_ready_wait(%p, epoch=%u, need=%u): counter %#llx (epoch=%u, count=%u) did not reach %#llx\n",
+                     blockIdx.x, blockIdx.y, blockIdx.z, (const void*)slot, epoch, need,
+                     got, (unsigned)(got >> 32), (unsigned)got, want);
+        std::fflush(stderr);
+        std::_Exit(3);
     }
     std::atomic_thread_fence(std::memory_order_acquire);
     std::lock_guard<std::mutex> lock(eg_emu_ready_mu);
