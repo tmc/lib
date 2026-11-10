@@ -37,6 +37,12 @@
 // every scaled term exactly once; [VerifyAllTargetISAs] runs it against
 // sm_90a for all six targets.
 //
+// Decode attention: [QualifyDecodeAttention] plans a
+// [cudalower.DecodeAttention] step with the cost model, checks the emulated
+// kernel at that split against a float64 reference, and returns a
+// [DecodeAttentionReceipt] whose [DecodeAttentionReceipt.SpanAttributes]
+// put the plan's signature and modeled time on the launch's span.
+//
 // Performance regressions: [Roofline] places measured kernels under a
 // measured bandwidth and compute ceiling, and [CompareRuns] flags kernels
 // whose median duration rose past a threshold with a significant sign
