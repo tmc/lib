@@ -150,7 +150,7 @@ func TestMultiBucketMegakernelTableTransitionsAndHotSwap(t *testing.T) {
 		},
 		{
 			name:           "acceptance_collapse_step1",
-			draftTokens:    7,
+			draftTokens:    3,
 			acceptanceRate: 0.0, // EMA = 0.5*0.0 + 0.5*0.80 = 0.40 -> M=4
 			wantBucketM:    4,
 			wantRegime:     RegimeTensorCoreTile,
@@ -158,9 +158,9 @@ func TestMultiBucketMegakernelTableTransitionsAndHotSwap(t *testing.T) {
 			wantHotSwaps:   3,
 		},
 		{
-			name:           "acceptance_drops_below_min_fallback_to_m1_skinny",
-			draftTokens:    3,
-			acceptanceRate: 0.0, // EMA = 0.5*0.0 + 0.5*0.40 = 0.20 < 0.30; step2 -> 0.10 < 0.15 -> M=1
+			name:           "acceptance_drops_below_min_fallback_to_m2_skinny",
+			draftTokens:    1,
+			acceptanceRate: 0.0, // EMA = 0.5*0.0 + 0.5*0.40 = 0.20 in [0.15, 0.30) -> M=2
 			wantBucketM:    2,
 			wantRegime:     RegimeSkinnyGEMV,
 			wantChanged:    true,
@@ -168,7 +168,7 @@ func TestMultiBucketMegakernelTableTransitionsAndHotSwap(t *testing.T) {
 		},
 		{
 			name:           "acceptance_collapses_fully_to_m1_skinny",
-			draftTokens:    3,
+			draftTokens:    0,
 			acceptanceRate: 0.0, // EMA = 0.5*0.0 + 0.5*0.20 = 0.10 < 0.15 -> M=1
 			wantBucketM:    1,
 			wantRegime:     RegimeSkinnyGEMV,
@@ -307,5 +307,61 @@ func TestMultiBucketMegakernelTablePersistAndWarmStart(t *testing.T) {
 		if warmEntry.Plan == nil || warmEntry.Plan.Name != coldEntry.Plan.Name || len(warmEntry.Plan.Kernels) != len(coldEntry.Plan.Kernels) {
 			t.Fatalf("warm Entry(%d).Plan = %+v, want %+v", m, warmEntry.Plan, coldEntry.Plan)
 		}
+	}
+}
+
+func TestAdaptiveBucketObserveStepHoldsActiveTokens(t *testing.T) {
+	tests := []struct {
+		name         string
+		hysteresis   int
+		initialM     int
+		activeTokens int
+		rate         float64
+	}{
+		{"low acceptance", 1, 8, 8, 0.0},
+		{"low acceptance half tree", 1, 8, 6, 0.0},
+		{"medium acceptance", 1, 8, 6, 0.5},
+		{"hysteresis from M=1", 3, 1, 5, 0.9},
+		{"hysteresis from M=2", 3, 2, 3, 0.0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			specs, err := defaultMultiBucketSpecs()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctrl, err := NewAdaptiveBucketController(AdaptiveBucketConfig{
+				Buckets:                 specs,
+				EMAAlpha:                0.5,
+				HysteresisSteps:         tt.hysteresis,
+				LowAcceptanceThreshold:  0.30,
+				HighAcceptanceThreshold: 0.65,
+				InitialBucketM:          tt.initialM,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			tr, err := ctrl.ObserveStep(context.Background(), tt.activeTokens, tt.rate)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := tr.To().BucketM; got < tt.activeTokens {
+				t.Errorf("ObserveStep(%d, %v) selected M=%d, smaller than the active tokens", tt.activeTokens, tt.rate, got)
+			}
+		})
+	}
+}
+
+func TestAdaptiveBucketObserveStepTooManyTokens(t *testing.T) {
+	specs, err := defaultMultiBucketSpecs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctrl, err := NewAdaptiveBucketController(AdaptiveBucketConfig{Buckets: specs, InitialBucketM: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tr, err := ctrl.ObserveStep(context.Background(), 9, 0.9); err == nil {
+		t.Errorf("ObserveStep(9) with largest bucket M=8 selected M=%d, want error", tr.To().BucketM)
 	}
 }

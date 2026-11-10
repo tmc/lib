@@ -414,7 +414,9 @@ func (t *MultiBucketMegakernelTable) PersistEntry(bucketM int, cubin []byte, pro
 // ObserveStep updates the controller's acceptance-rate EMA from activeTokens
 // (1 bonus token + draftTokens) and acceptanceRate in [0, 1], selects the
 // target bucket for the verification step, and switches buckets when the
-// hysteresis gate is satisfied.
+// hysteresis gate is satisfied. The selected bucket always holds
+// activeTokens: a current bucket too small for the step is replaced without
+// waiting for hysteresis, and ObserveStep fails if no bucket is large enough.
 func (c *AdaptiveBucketController) ObserveStep(ctx context.Context, activeTokens int, acceptanceRate float64) (BucketTransition, error) {
 	if c == nil {
 		return BucketTransition{}, errors.New("adaptive bucket observe step: nil controller")
@@ -438,6 +440,14 @@ func (c *AdaptiveBucketController) ObserveStep(ctx context.Context, activeTokens
 	c.totalSteps++
 
 	rec := c.recommendBucketForTokens(activeTokens)
+	if rec.BucketM < activeTokens {
+		return BucketTransition{}, fmt.Errorf("adaptive bucket observe step: %d active tokens exceed largest bucket M=%d", activeTokens, rec.BucketM)
+	}
+	if c.currentBucket.BucketM < activeTokens {
+		c.pendingBucketM = 0
+		c.pendingSteps = 0
+		return c.SwitchBucket(ctx, rec)
+	}
 	if rec.BucketM == c.currentBucket.BucketM && rec.Regime == c.currentBucket.Regime {
 		c.pendingBucketM = 0
 		c.pendingSteps = 0
@@ -495,11 +505,13 @@ func (c *AdaptiveBucketController) recommendBucketForTokens(activeTokens int) Bu
 		targetM = 2
 	case ema < highThresh:
 		targetRegime = RegimeMTPTreeVerify
-		targetM = min(max(activeTokens, 4), 4)
+		targetM = 4
 	default:
 		targetRegime = RegimeMTPTreeVerify
 		targetM = max(activeTokens, 4)
 	}
+	// Acceptance picks the regime and headroom; the step's tokens must fit.
+	targetM = max(targetM, activeTokens)
 
 	if targetM >= 16 {
 		targetRegime = RegimeTilePrefill
@@ -511,15 +523,11 @@ func (c *AdaptiveBucketController) recommendBucketForTokens(activeTokens int) Bu
 			regimeBuckets = append(regimeBuckets, b)
 		}
 	}
-	if len(regimeBuckets) > 0 {
-		for _, b := range regimeBuckets {
-			if b.BucketM >= targetM {
-				return b
-			}
+	for _, b := range regimeBuckets {
+		if b.BucketM >= targetM {
+			return b
 		}
-		return regimeBuckets[len(regimeBuckets)-1]
 	}
-
 	for _, b := range c.cfg.Buckets {
 		if b.BucketM >= targetM {
 			return b
