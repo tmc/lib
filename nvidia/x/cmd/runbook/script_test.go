@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"rsc.io/script"
@@ -22,7 +23,7 @@ func TestScript(t *testing.T) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build runbook: %v\n%s", err, out)
 	}
-	module, err := filepath.Abs("../../..")
+	src, err := fixtureModule(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +35,9 @@ func TestScript(t *testing.T) {
 		"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"),
 		"HOME=" + os.Getenv("HOME"),
 		"GOWORK=off",
-		"MODULE=" + module,
+		"SRC=" + src,
+		"GIT_CONFIG_GLOBAL=" + os.DevNull,
+		"GIT_CONFIG_NOSYSTEM=1",
 		"PLATFORM=" + runtime.GOOS + "/" + runtime.GOARCH,
 		"HOSTPLAT=" + runtime.GOOS + "-" + runtime.GOARCH,
 	}
@@ -44,4 +47,36 @@ func TestScript(t *testing.T) {
 		}
 	}
 	scripttest.Test(t, context.Background(), engine, env, "testdata/script/*.txt")
+}
+
+// fixtureModule copies this command's non-test sources into a module of
+// its own, so the script can pack it from a git repository it controls
+// rather than from whatever state the enclosing checkout is in. The
+// command imports only the standard library.
+func fixtureModule(t *testing.T) (string, error) {
+	dir := filepath.Join(t.TempDir(), "src")
+	pkg := filepath.Join(dir, "x", "cmd", "runbook")
+	if err := os.MkdirAll(pkg, 0o755); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/fixture\n\ngo 1.27.0\n"), 0o644); err != nil {
+		return "", err
+	}
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		return "", err
+	}
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		data, err := os.ReadFile(f)
+		if err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(filepath.Join(pkg, f), data, 0o644); err != nil {
+			return "", err
+		}
+	}
+	return dir, nil
 }
