@@ -56,6 +56,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [cudair](cudair/) | Package cudair provides a typed Intermediate Representation (IR) graph, immutable validated snapshots, and waterfall memory arena planning for GPU tensor graphs. |
 | [cudakernel](cudakernel/) | Package cudakernel provides immutable kernel artifact descriptors, ABI parameter schemas, fixed-width argument packing, and hardware resource contracts for CUDA execution. |
 | [cudakv](cudakv/) | Package cudakv provides static and paged key-value caches for autoregressive transformer decoding, plus host-side residency and prefix bookkeeping. |
+| [cudakvdev](cudakvdev/) | Package cudakvdev holds the metadata of a KV cache whose pages the GPU allocates and frees itself: the layout of the device regions, the device functions that operate on them, and host tools to check them. |
 | [cudakvrot](cudakvrot/) | Package cudakvrot provides advanced KV-cache management policies including sliding window attention (SWA) and chunked prefill scheduling. |
 | [cudalaunch](cudalaunch/) | Package cudalaunch configures CUDA kernel launches and marshals Go values as kernel parameters. |
 | [cudalayer](cudalayer/) | Package cudalayer provides experimental CUDA decoder-layer kernels and JIT compilation for the llama inference example. |
