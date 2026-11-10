@@ -27,4 +27,8 @@
 // multilinearly over named configuration axes; supply each axis in the form
 // in which cost is linear, such as the inverse of a partition's SM share.
 // Shuffled builds the control that permutes measurements across steps.
+//
+// Contention and Transfer are whole-configuration terms scored after the
+// step fit: a layout's measured decode slowdown under a saturating prefill,
+// and an affine KV handoff cost. Both refuse derived constants.
 package pdcost

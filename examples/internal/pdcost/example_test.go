@@ -180,3 +180,27 @@ func ExampleModel_At() {
 	fmt.Println(bound.OutOfRange, pred.Extrapolated, err)
 	// Output: [axis chunk_tokens=2048 outside [512, 512]] true <nil>
 }
+
+func ExampleFitContention() {
+	sources := []pdcost.Source{{Path: "synthetic", SHA256: strings.Repeat("a", 64)}}
+	c, err := pdcost.FitContention("gc25", pdcost.MeasurementSynthetic, sources, []float64{10, 10, 11}, []float64{14, 15, 15})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	pred, err := c.Apply(pdcost.Prediction{HostMS: 1, OpMS: map[string]float64{"gemm": 9}, StepMS: 10})
+	fmt.Printf("factor=%.1f step=%.1f ms err=%v\n", c.Factor, pred.StepMS, err)
+	// Output: factor=1.5 step=14.5 ms err=<nil>
+}
+
+func ExampleFitTransfer() {
+	sources := []pdcost.Source{{Path: "synthetic", SHA256: strings.Repeat("a", 64)}}
+	t, err := pdcost.FitTransfer(pdcost.MeasurementSynthetic, sources, []pdcost.TransferSample{{Bytes: 1 << 20, MS: .15}, {Bytes: 2 << 20, MS: .25}})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	ms, extrapolated, err := t.Predict(4 << 20)
+	fmt.Printf("latency=%.2f ms predicted=%.2f ms extrapolated=%v err=%v\n", t.LatencyMS, ms, extrapolated, err)
+	// Output: latency=0.05 ms predicted=0.45 ms extrapolated=true err=<nil>
+}
