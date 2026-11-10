@@ -241,7 +241,8 @@ func readme(p *Plan, info *BundleInfo) []byte {
 	if info.Weights {
 		fmt.Fprintf(&b, "    RUNBOOK_WEIGHTS    checkpoint directory; preflight hashes it against weights.json\n")
 	}
-	fmt.Fprintf(&b, "    RUNBOOK_DENY       file of terms (one per line) that must not appear in the results\n\n")
+	fmt.Fprintf(&b, "    RUNBOOK_DENY       file of terms (one per line) that must not appear in the results\n")
+	fmt.Fprintf(&b, "    RUNBOOK_LABEL      host type written into results/bundle.json, e.g. \"dry-run gb10\"\n\n")
 	var total time.Duration
 	fmt.Fprintf(&b, "Steps (each killed at its time limit):\n\n")
 	for _, s := range p.Steps {
@@ -297,7 +298,7 @@ if [ ! -x "$bin" ]; then
 	echo "run.sh: this bundle has no $os-$arch build" >&2
 	exit 1
 fi
-"$bin" run -bundle . -results "$results" || exit 1
+"$bin" run -bundle . -results "$results" -label "${RUNBOOK_LABEL:-}" || exit 1
 if [ -n "${RUNBOOK_DENY:-}" ]; then
 	exec "$bin" redact -bundle . -results "$results" -deny "$RUNBOOK_DENY"
 fi

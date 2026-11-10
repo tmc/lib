@@ -28,6 +28,7 @@ stderr 'step 01-x: no positive time limit'
 # exit is FAIL, a step that writes nothing fails its output check, and
 # redaction replaces the planted IP, GPU UUID and host field.
 env RUNBOOK_WEIGHTS=$WORK/ckpt
+env RUNBOOK_LABEL='dry-run script test'
 exec sh b/run.sh --results r1
 stdout '^PASS 01-hello$'
 stdout '^TIMEOUT 02-hang exceeded 1s limit$'
@@ -38,6 +39,7 @@ stdout '^redaction pass'
 grep '\[ipv4-[0-9a-f]{8}\] \[uuid-[0-9a-f]{8}\]' r1/steps/01-hello/stdout.txt
 ! grep rack-node-17 r1/steps/01-hello/facts.json
 grep '"seconds": [12]\.' r1/steps/02-hang/status.json
+grep '"label": "dry-run script test"' r1/bundle.json
 exec runbook validate -bundle b -results r1 -allow-dirty
 stdout '^pass results redaction scan$'
 ! stdout '^fail'
