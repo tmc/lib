@@ -1,6 +1,10 @@
 package nvl72
 
-import "fmt"
+import (
+	"cmp"
+	"fmt"
+	"slices"
+)
 
 // A Placement factors a group of GPUs into tensor-parallel (TP),
 // expert-parallel (EP) and data-parallel (DP) degrees, TP*EP*DP GPUs in
@@ -58,4 +62,27 @@ func Placements(gpus, gpusPerTray int) ([]Placement, error) {
 		}
 	}
 	return ps, nil
+}
+
+// ChooseTrays returns, in increasing order, the trays to place p on when
+// the rack has len(trayCost) trays of gpusPerTray GPUs: the fewest that
+// hold p, choosing the cheapest by trayCost, a measured per-tray cost
+// such as fan-out latency, with ties going to the lower tray. A slow tray
+// is avoided whenever the rack has a tray to spare.
+func ChooseTrays[C cmp.Ordered](p Placement, gpusPerTray int, trayCost []C) ([]int, error) {
+	if gpusPerTray < 1 {
+		return nil, fmt.Errorf("choose trays for %v: %d gpus per tray", p, gpusPerTray)
+	}
+	need := (p.GPUs() + gpusPerTray - 1) / gpusPerTray
+	if need > len(trayCost) {
+		return nil, fmt.Errorf("choose trays for %v: needs %d trays of %d, rack has %d", p, need, gpusPerTray, len(trayCost))
+	}
+	trays := make([]int, len(trayCost))
+	for i := range trays {
+		trays[i] = i
+	}
+	slices.SortStableFunc(trays, func(a, b int) int { return cmp.Compare(trayCost[a], trayCost[b]) })
+	trays = trays[:need]
+	slices.Sort(trays)
+	return trays, nil
 }

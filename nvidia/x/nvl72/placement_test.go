@@ -134,3 +134,50 @@ func ExamplePlacements() {
 	// 10 tp1-ep1-dp8 tp8-ep1-dp1
 	// false
 }
+
+func TestChooseTrays(t *testing.T) {
+	even := make([]float64, 18)
+	slow := slices.Clone(even)
+	slow[0] = 100e-6 // a planted 100 us on tray 0
+	slow5 := slices.Clone(even)
+	slow5[5] = 100e-6
+	tests := []struct {
+		name string
+		p    Placement
+		cost []float64
+		want []int
+	}{
+		{"8 gpus, even", Placement{2, 4, 1}, even, []int{0, 1}},
+		{"8 gpus, tray 0 slow", Placement{2, 4, 1}, slow, []int{1, 2}},
+		{"4 gpus, tray 0 slow", Placement{4, 1, 1}, slow, []int{1}},
+		{"2 gpus, tray 0 slow", Placement{2, 1, 1}, slow, []int{1}},
+		{"64 gpus, tray 5 slow", Placement{4, 16, 1}, slow5, []int{0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}},
+		// With every tray in use, no placement can avoid the slow one.
+		{"72 gpus, tray 0 slow", Placement{4, 18, 1}, slow, []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17}},
+	}
+	for _, tt := range tests {
+		got, err := ChooseTrays(tt.p, 4, tt.cost)
+		if err != nil {
+			t.Errorf("%s: %v", tt.name, err)
+			continue
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("%s: ChooseTrays(%v) = %v, want %v", tt.name, tt.p, got, tt.want)
+		}
+	}
+	if _, err := ChooseTrays(Placement{4, 1, 20}, 4, even); err == nil {
+		t.Error("80 gpus on 18 trays of 4 succeeded")
+	}
+}
+
+func ExampleChooseTrays() {
+	// Measured fan-out p99 per tray of a 4-tray rack, in microseconds;
+	// tray 1 is slow.
+	cost := []int{12, 140, 11, 13}
+	trays, err := ChooseTrays(Placement{TP: 4, EP: 1, DP: 2}, 4, cost)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(trays)
+	// Output: [0 2]
+}
