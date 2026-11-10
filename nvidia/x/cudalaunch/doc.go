@@ -28,6 +28,15 @@
 // device pointer, so an optional argument such as a missing bias vector is passed as a
 // zero Slice rather than a hand-rolled null sentinel.
 //
+// # Argument Ranges
+//
+// [ArgRange] reports the device memory a pointer argument refers to: its
+// address, its extent and the allocation it is part of, as far as the
+// argument says. [Allocations] records allocations so that a raw
+// [driver.DevicePtr] can be placed in one. Two [Range] values may overlap
+// only within one allocation, so subslices of one buffer are told apart
+// by their byte ranges and buffers of different allocations never alias.
+//
 // # Kernel Binding
 //
 // [Bind] resolves a whole set of kernels from a loaded module into the fields of a
