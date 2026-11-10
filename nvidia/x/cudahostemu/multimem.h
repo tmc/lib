@@ -323,23 +323,31 @@ inline void eg_emu_nvlink_barrier(void* flag_ptr, int num_ranks, uint32_t epoch 
         mlock.unlock();
 
         // Wait until every live thread in this CTA has either entered
-        // eg_emu_nvlink_barrier or parked in a CTA barrier (__syncthreads /
-        // bar_sync / mbarrier), so all prior local writes in the CTA have
-        // completed before the cross-rank barrier snapshots symmetric memory.
+        // eg_emu_nvlink_barrier or parked in a wait (__syncthreads, bar_sync,
+        // mbarrier, warp or cluster sync, spin wait), so all prior local
+        // writes in the CTA have completed before the cross-rank barrier
+        // snapshots symmetric memory. A thread that is still running may yet
+        // write, however long it takes to be scheduled, so there is no
+        // deadline short of the eg_emu_wait_timeout backstop.
         const auto t0 = std::chrono::steady_clock::now();
         while (true) {
             int live = 1, parked = 0;
             {
                 std::lock_guard<std::mutex> block_lock(b->bar_mu);
                 live = b->live_threads;
-                parked = b->waiting_sync + b->waiting_named + b->waiting_mbar + b->warp_stalled.load();
+                parked = b->waiting_sync + b->waiting_named + b->waiting_mbar + b->delaying +
+                         b->warp_stalled.load() + b->cluster_stalled.load() + (int)b->spins.size();
             }
             std::unique_lock<std::mutex> mlock2(eg_emu_multimem_mu);
             if (cta_st->arrived + parked >= live) {
                 break;
             }
-            if (std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(50)) {
-                break;
+            if (std::chrono::steady_clock::now() - t0 > eg_emu_wait_timeout()) {
+                char msg[256];
+                std::snprintf(msg, sizeof(msg),
+                    "timeout waiting at eg_emu_nvlink_barrier(epoch=%u): %d of %d CTA threads arrived or parked",
+                    epoch, cta_st->arrived + parked, live);
+                eg_emu_report_nvlink_violation_locked("eg_emu_nvlink_barrier", eg_emu_gpu_rank, msg);
             }
             cta_st->cv.wait_for(mlock2, std::chrono::microseconds(100));
         }

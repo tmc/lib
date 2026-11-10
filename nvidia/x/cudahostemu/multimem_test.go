@@ -256,3 +256,51 @@ __global__ void read_only_reduce(const float* sym, float* out) {
 		}
 	}
 }
+
+// TestMultiMemBarrierWaitsForSlowThread checks that eg_emu_nvlink_barrier
+// waits for every thread of the CTA, however long one takes to arrive, before
+// it snapshots symmetric memory: a thread of rank 0 that sleeps past the old
+// 50 ms bound before it writes its element must still be seen by every rank.
+func TestMultiMemBarrierWaitsForSlowThread(t *testing.T) {
+	const src = `
+__global__ void slow_writer(float* sym, uint32_t* bar_flag, float* out, int elems_per_rank) {
+    const int r = eg_emu_rank();
+    const int nr = eg_emu_num_ranks();
+    const int idx = threadIdx.x;
+    if (r == 0 && idx == 7) std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    sym[(size_t)r * elems_per_rank + idx] = (float)(r * 100 + idx);
+    eg_emu_nvlink_barrier(bar_flag, nr, 1);
+    out[(size_t)r * elems_per_rank + idx] = eg_emu_multimem_ld_reduce_add_f32(sym, idx);
+}
+`
+	const (
+		numRanks     = 2
+		elemsPerRank = 32
+	)
+	sym := make([]byte, numRanks*elemsPerRank*4)
+	out := Poison(numRanks * elemsPerRank * 4)
+	err := RunMultiRank(context.Background(), src, numRanks, Launch{
+		Kernel: "slow_writer",
+		Grid:   Dim3{X: 1},
+		Block:  Dim3{X: elemsPerRank},
+	},
+		BufferArg("sym", "float", sym),
+		BufferArg("bar_flag", "uint32_t", make([]byte, 4)),
+		BufferArg("out", "float", out),
+		IntArg(elemsPerRank),
+	)
+	if errors.Is(err, ErrNoCompiler) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatalf("RunMultiRank: %v", err)
+	}
+	got := f32s(out)
+	for r := range numRanks {
+		for idx := range elemsPerRank {
+			if want := float32(100 + 2*idx); got[r*elemsPerRank+idx] != want {
+				t.Fatalf("rank %d out[%d] = %v, want %v", r, idx, got[r*elemsPerRank+idx], want)
+			}
+		}
+	}
+}
