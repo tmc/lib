@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -116,6 +117,27 @@ func TestRemote(t *testing.T) {
 	evs := s.events()
 	if len(evs) != 1 || evs[0].dev != 2 || evs[0].data != 79 {
 		t.Errorf("events = %+v, want beta's Xid on device 2", evs)
+	}
+
+	// beta's events on no device, or on one it did not list, stay off
+	// alpha's devices.
+	unknown := []event{
+		{at: testNow.Add(2 * time.Second), dev: -1, kind: nvml.EventTypeXidCriticalError, data: 13},
+		{at: testNow.Add(2 * time.Second), dev: 1, kind: nvml.EventTypeXidCriticalError, data: 31},
+	}
+	if _, err := beta.Write(frameLine(t, testNow.Add(2*time.Second), b, unknown)); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "beta's unknown-device events", func() bool {
+		evs = s.events()
+		return len(evs) > 0
+	})
+	var evDevs []int
+	for _, e := range evs {
+		evDevs = append(evDevs, e.dev)
+	}
+	if !slices.Equal(evDevs, []int{-1, -1}) {
+		t.Errorf("event devices = %v, want [-1 -1]", evDevs)
 	}
 
 	// When alpha's stream ends, its devices report nothing and its

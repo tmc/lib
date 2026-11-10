@@ -25,6 +25,7 @@ type remoteSource struct {
 type remoteHost struct {
 	name   string
 	first  int // index of its first device
+	n      int // number of its devices
 	stream io.ReadCloser
 	ready  chan error // receives once the first frame is read, or not
 
@@ -75,6 +76,7 @@ func openRemote(hosts []string, dial dialer) (*remoteSource, error) {
 		h.mu.Lock()
 		f := h.cur
 		h.mu.Unlock()
+		h.n = len(f.Devices)
 		for i := range f.Devices {
 			d := fromWire(&f.Devices[i], len(s.devs))
 			d.host = h.name
@@ -150,7 +152,13 @@ func (s *remoteSource) events() []event {
 	for _, h := range s.hosts {
 		h.mu.Lock()
 		for _, e := range h.pending {
-			evs = append(evs, event{at: e.Time, dev: h.first + e.Dev, kind: e.Kind, data: e.Data, msg: e.Msg})
+			// An event on no known device (-1), or one the host did not
+			// list, must not land on a neighbouring host's device.
+			dev := -1
+			if e.Dev >= 0 && e.Dev < h.n {
+				dev = h.first + e.Dev
+			}
+			evs = append(evs, event{at: e.Time, dev: dev, kind: e.Kind, data: e.Data, msg: e.Msg})
 		}
 		h.pending = nil
 		h.mu.Unlock()
