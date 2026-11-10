@@ -199,6 +199,7 @@ type DeltaCaptureValidity struct {
 	Outcome                  string            `json:"outcome"`
 	RunCompleteness          string            `json:"run_completeness"`
 	DroppedRecords           uint64            `json:"dropped_records"`
+	UntimedKernels           int               `json:"untimed_kernels"`
 	UnmatchedPctOfKernelTime float64           `json:"unmatched_pct_of_kernel_time"`
 	UnmatchedCorePct         float64           `json:"unmatched_core_pct_of_kernel_time"`
 	OpsSumOverBusy           float64           `json:"ops_sum_over_busy"`
@@ -1056,6 +1057,9 @@ func decodeCaptureAllowIncomplete(cap *cudacapture.Capture, maxRecords, journalB
 		failures = append(failures, fmt.Sprintf("journal decode: %v", err))
 		return status, timeline.Records{}, failures, nil
 	}
+	if records.UntimedKernels > 0 {
+		failures = append(failures, fmt.Sprintf("%d kernel record(s) have no valid interval, so busy time omits them", records.UntimedKernels))
+	}
 	return status, records, failures, nil
 }
 
@@ -1633,6 +1637,7 @@ func analyzeDeltaCaptureIndexed(armName, rawPath string, rules opRules, opts del
 		Outcome:                  status.Outcome,
 		RunCompleteness:          completeness,
 		DroppedRecords:           status.DroppedRecords,
+		UntimedKernels:           records.UntimedKernels,
 		UnmatchedPctOfKernelTime: run.Validity.UnmatchedPctOfKernelTime,
 		UnmatchedCorePct:         run.Validity.UnmatchedCorePct,
 		OpsSumOverBusy:           opsSumOverBusy,

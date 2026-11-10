@@ -247,3 +247,22 @@ func TestMarkerUnknownTimestamp(t *testing.T) {
 		t.Fatalf("unknown CUPTI timestamp retained: %+v", records.Markers)
 	}
 }
+
+func TestDecodeCountsUntimedKernels(t *testing.T) {
+	b := journaltest.New().
+		Kernel(100, 200, 1).
+		Kernel(0, 50, 2).    // CUPTI_TIMESTAMP_UNKNOWN start
+		Kernel(300, 250, 3). // ends before it starts
+		Activity("memcpy", 0, 0, 10, 4)
+	b.Append(wire.KindActivity, map[string]any{"kind": "activity", "subtype": "kernel", "valid": false, "start": 400, "end": 500, "correlation": 5})
+	records, err := Decode(map[string][]byte{"capture.journal": b.Finalize()}, MaxRecords, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records.Activities) != 1 {
+		t.Errorf("activities = %d, want 1", len(records.Activities))
+	}
+	if records.UntimedKernels != 3 {
+		t.Errorf("UntimedKernels = %d, want 3: the memcpy is not a kernel", records.UntimedKernels)
+	}
+}

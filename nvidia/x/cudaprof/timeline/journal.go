@@ -156,6 +156,12 @@ type Records struct {
 	Ranges          []Range
 	UnpairedMarkers int
 
+	// UntimedKernels counts the kernel records left out of Activities
+	// because they were marked invalid or had a zero, inverted, or
+	// out-of-range interval. Busy time computed from Activities omits
+	// them, so a caller measuring it should refuse a nonzero count.
+	UntimedKernels int
+
 	// GEMMs holds the cuBLASLt calls, in journal order, when the capture
 	// recorded them (cudaprof capture --gemms). It is empty otherwise.
 	GEMMs []GEMM
@@ -670,6 +676,7 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, out *Records
 	var calls []Call
 	var markers []Marker
 	var nvtx []recordPayload
+	untimed := 0
 	// So are GEMM calls, which are joined to this journal's kernels by
 	// correlation id once it has been read: the launch that links a call to
 	// a kernel is made before the kernel's record is drained, and ids are
@@ -707,6 +714,7 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, out *Records
 				}
 				out.Ranges = append(out.Ranges, ranges...)
 				out.UnpairedMarkers += unpaired
+				out.UntimedKernels += untimed
 				for _, a := range out.Activities[firstActivity:] {
 					if i, ok := gemmLaunch[a.Correlation]; ok && a.Subtype == "kernel" {
 						gemms[i].Kernels = append(gemms[i].Kernels, a)
@@ -738,6 +746,9 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, out *Records
 			// CUPTI_TIMESTAMP_UNKNOWN is zero, including for instantaneous NVTX
 			// markers. A contradictory valid=true does not supply a timestamp.
 			if !payload.Valid || payload.Start == 0 || payload.End < payload.Start || payload.End > math.MaxInt64 {
+				if payload.Subtype == "kernel" {
+					untimed++
+				}
 				continue
 			}
 			// Neither an NVTX marker nor a capture-range edge is device

@@ -1868,3 +1868,31 @@ func TestDeltaKernelPercentiles(t *testing.T) {
 		t.Errorf("P10, median, P90 = %v, %v, %v us; want 1, 5.5, 9", got.P10US, got.MedianUS, got.P90US)
 	}
 }
+
+// TestDeltaUntimedKernels checks that a kernel record with no timestamp,
+// which the journal decoder leaves out of busy time, fails the capture.
+func TestDeltaUntimedKernels(t *testing.T) {
+	dir := t.TempDir()
+	vllm := writeSyntheticEngineCapture(t, dir, "vllm-c1", "vllm", 1, 258, 81, 48, 0)
+	ours := writeMutatedEngineCapture(t, dir, "ours-untimed", "ours", 1, 594, 172, 287, 0, func(rs []rec) []rec {
+		n := 0
+		for i := range rs {
+			if rs[i].name == "ServeSwiGLU" && n < 2 {
+				rs[i].start = 0 // CUPTI_TIMESTAMP_UNKNOWN
+				n++
+			}
+		}
+		return rs
+	}, nil)
+	rep, err := runDeltaJSON(t, ours, vllm)
+	if err == nil || rep.Trusted {
+		t.Fatalf("delta trusted a capture with untimed kernels: err %v", err)
+	}
+	c := rep.Validity.Captures[0]
+	if c.UntimedKernels != 2 || c.Checks["capture_complete"] {
+		t.Errorf("UntimedKernels = %d, capture_complete = %v; want 2, false", c.UntimedKernels, c.Checks["capture_complete"])
+	}
+	if !strings.Contains(strings.Join(c.Failures, "\n"), "2 kernel record(s) have no valid interval") {
+		t.Errorf("failures %q do not report the untimed kernels", c.Failures)
+	}
+}
