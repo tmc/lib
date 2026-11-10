@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -70,6 +71,72 @@ func FormatPTXMetadataSection(domain int, stages map[int]string) (string, error)
 	}
 	b.WriteString("}\n")
 	return b.String(), nil
+}
+
+// traceMarkLabelRE matches a trace.mark instruction whose event-label is a
+// [PTXMetadataLabel] and captures the stage ID.
+var traceMarkLabelRE = regexp.MustCompile(`\btrace\.mark[.a-z0-9]*[ \t][^;]*\biket_stage_([0-9]+)[ \t]*;`)
+
+// InsertPTXMetadataSection returns a copy of ptx with a .metadata_section in
+// domain [TraceMarkDomain] naming the stages its trace.mark instructions
+// label ([PTXMetadataLabel]), formatted by [FormatPTXMetadataSection] and
+// placed after the module's .address_size directive, or after its .target
+// directive when it has none. It is how a module compiled from [Header]
+// gets the section its trace.mark labels name: nvcc and NVRTC 13.5 accept
+// a file-scope asm() holding the section but drop it from the device PTX.
+//
+// Stages that no trace.mark labels are left out: ptxas 13.5 crashes on a
+// .metadata_label that no instruction references. A module without
+// trace.mark is returned unchanged.
+//
+// It reports an error if a trace.mark label has no entry in stages, if ptx
+// already has a .metadata_section, or if ptx has no .target directive.
+func InsertPTXMetadataSection(ptx []byte, stages map[int]string) ([]byte, error) {
+	switch _, err := ParsePTXMetadataSection(ptx); {
+	case err == nil:
+		return nil, errors.New("iket: insert metadata section: ptx already has a .metadata_section")
+	case !errors.Is(err, ErrNoPTXMetadataSection):
+		return nil, fmt.Errorf("iket: insert metadata section: %w", err)
+	}
+	used := make(map[int]string)
+	for _, m := range traceMarkLabelRE.FindAllSubmatch(ptx, -1) {
+		id, err := strconv.Atoi(string(m[1]))
+		if err != nil {
+			return nil, fmt.Errorf("iket: insert metadata section: label %s: %w", m[0], err)
+		}
+		name, ok := stages[id]
+		if !ok {
+			return nil, fmt.Errorf("iket: insert metadata section: trace.mark label %s has no stage name", PTXMetadataLabel(id))
+		}
+		used[id] = name
+	}
+	if len(used) == 0 {
+		return slices.Clone(ptx), nil
+	}
+	section, err := FormatPTXMetadataSection(TraceMarkDomain, used)
+	if err != nil {
+		return nil, fmt.Errorf("iket: insert metadata section: %w", err)
+	}
+	at, off := -1, 0
+	for line := range strings.Lines(string(ptx)) {
+		off += len(line)
+		switch f := strings.Fields(line); {
+		case len(f) == 0:
+		case f[0] == ".target" && at < 0, f[0] == ".address_size":
+			at = off
+		}
+	}
+	if at < 0 {
+		return nil, errors.New("iket: insert metadata section: no .target directive in ptx")
+	}
+	out := make([]byte, 0, len(ptx)+len(section)+2)
+	out = append(out, ptx[:at]...)
+	if at > 0 && ptx[at-1] != '\n' {
+		out = append(out, '\n')
+	}
+	out = append(out, '\n')
+	out = append(out, section...)
+	return append(out, ptx[at:]...), nil
 }
 
 // ParsePTXMetadataSection parses the .metadata_section directive of a PTX

@@ -27,8 +27,9 @@
 //     iket_mark elsewhere. Hardware events are not written to the IKET
 //     buffer. [FormatPTXMetadataSection] writes the module's
 //     .metadata_section naming each event-id and its label
-//     ([PTXMetadataLabel]), and [ParsePTXMetadataSection] reads the stage
-//     names back from PTX for [LaunchInfo.Names].
+//     ([PTXMetadataLabel]), [InsertPTXMetadataSection] splices it into the
+//     compiled PTX, and [ParsePTXMetadataSection] reads the stage names
+//     back from PTX for [LaunchInfo.Names].
 //
 // Kernels that record span rings with [github.com/tmc/lib/nvidia/x/cudaprofile]
 // convert [*cudaprofile.Trace] values via [FromSpanTrace],

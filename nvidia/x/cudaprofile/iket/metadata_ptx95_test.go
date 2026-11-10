@@ -85,6 +85,86 @@ func TestParsePTXMetadataSectionRoundTrip(t *testing.T) {
 	}
 }
 
+func TestInsertPTXMetadataSection(t *testing.T) {
+	stages := map[int]string{1: "rmsnorm", 2: "qkv_gemm", 3: "attention"}
+	// Stage 3 is not marked, so the section names only 1 and 2.
+	section, err := iket.FormatPTXMetadataSection(iket.TraceMarkDomain, map[int]string{1: "rmsnorm", 2: "qkv_gemm"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const body = `
+.visible .entry k()
+{
+	// trace.mark 3, %r1, iket_stage_3 is not a mark: no semicolon
+	trace.mark.b32 1, %r1, iket_stage_1;
+	trace.mark.cond.b32 2, %p1, %r1, iket_stage_2 ;
+	trace.mark.b64 1, %rd1, iket_stage_1;
+	ret;
+}
+`
+	tests := []struct {
+		name string
+		ptx  string
+		want string
+	}{
+		{
+			"after address_size",
+			"// .address_size in a comment\n.version 9.5\n.target sm_107f\n.address_size 64\n" + body,
+			"// .address_size in a comment\n.version 9.5\n.target sm_107f\n.address_size 64\n\n" + section + body,
+		},
+		{
+			"after target",
+			".version 9.5\n.target sm_107f\n" + body,
+			".version 9.5\n.target sm_107f\n\n" + section + body,
+		},
+		{
+			"no trace.mark",
+			".version 9.5\n.target sm_107f\n.address_size 64\n",
+			".version 9.5\n.target sm_107f\n.address_size 64\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := iket.InsertPTXMetadataSection([]byte(tt.ptx), stages)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tt.want {
+				t.Errorf("InsertPTXMetadataSection =\n%s\nwant\n%s", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestInsertPTXMetadataSectionErrors(t *testing.T) {
+	stages := map[int]string{1: "rmsnorm", 2: "qkv_gemm", 3: "attention"}
+	section, err := iket.FormatPTXMetadataSection(iket.TraceMarkDomain, stages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const mark = "\ttrace.mark.b32 1, %r1, iket_stage_1;\n"
+	tests := []struct {
+		name   string
+		ptx    string
+		stages map[int]string
+		want   string
+	}{
+		{"unnamed stage", ".target sm_107f\n" + mark, map[int]string{2: "qkv_gemm"}, "iket_stage_1 has no stage name"},
+		{"bad stage name", ".target sm_107f\n" + mark, map[int]string{1: "a\"b"}, "printable ASCII"},
+		{"already has one", traceMarkModule("sm_107f", section), stages, "already has"},
+		{"no target", ".version 9.5\n// .target sm_107f\n" + mark, stages, "no .target"},
+		{"bad ptx", ".metadata_section { /* ", stages, "unterminated comment"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := iket.InsertPTXMetadataSection([]byte(tt.ptx), tt.stages)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("err = %v, want containing %q", err, tt.want)
+			}
+		})
+	}
+}
+
 // isaExample is the .metadata_section example of PTX ISA 9.5 section
 // 9.7.21.6 (trace.mark), with a module around it.
 const isaExample = `//
@@ -216,7 +296,6 @@ func TestHWTraceMarkFallbackHostEmu(t *testing.T) {
 		info.Names[uint16(id)] = name
 	}
 	src := `#include "iket.cuh"
-IKET_EMIT_PTX95_METADATA_SECTION(` + strconv.Quote(section) + `);
 #if IKET_PTX95_TRACE_MARK
 #error IKET_PTX95_TRACE_MARK set under CUDAHOSTEMU
 #endif
@@ -451,7 +530,6 @@ func TestAssemblePTX95TraceMark(t *testing.T) {
 		t.Fatal(err)
 	}
 	cu := `#include "iket.cuh"
-IKET_EMIT_PTX95_METADATA_SECTION(` + strconv.Quote(section) + `);
 extern "C" __global__ void iket_hw_mark(unsigned char* prof, unsigned int v) {
     iket_hw_trace_mark_b32(prof, 1, v, iket_stage_1);
     iket_hw_trace_mark_b64(prof, 2, (unsigned long long)v << 1, iket_stage_2);
@@ -471,13 +549,30 @@ extern "C" __global__ void iket_hw_mark(unsigned char* prof, unsigned int v) {
 	} {
 		t.Run("cuh/"+tc.arch, func(t *testing.T) {
 			stem := "iket_hw_mark_" + tc.arch
-			ptxPath := filepath.Join(dir, stem+".ptx")
-			if out, err := run(stem+".nvcc.log", "nvcc", "-arch="+tc.arch, "-ptx", "-I", dir, cuPath, "-o", ptxPath); err != nil {
+			ptxPath := filepath.Join(dir, stem+".nvcc.ptx")
+			// nvcc -ptx runs ptxas as a semantics check, which rejects the
+			// trace.mark labels until the section is spliced in.
+			if out, err := run(stem+".nvcc.log", "nvcc", "-arch="+tc.arch, "-ptx", "-skip-ptx-semantics-check", "-I", dir, cuPath, "-o", ptxPath); err != nil {
 				t.Fatalf("nvcc: %v\n%s", err, out)
 			}
 			ptx, err := os.ReadFile(ptxPath)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if _, err := iket.ParsePTXMetadataSection(ptx); !errors.Is(err, iket.ErrNoPTXMetadataSection) {
+				t.Errorf("nvcc ptx: ParsePTXMetadataSection err = %v, want ErrNoPTXMetadataSection", err)
+			}
+			if tc.wantTrace {
+				// The trace.mark labels need the section; nvcc cannot emit
+				// it. Stage 3 is not marked and must be left out.
+				if ptx, err = iket.InsertPTXMetadataSection(ptx, stages); err != nil {
+					t.Fatal(err)
+				}
+				want := map[int]string{1: stages[1], 2: stages[2]}
+				names, err := iket.ParsePTXMetadataSection(ptx)
+				if err != nil || !maps.Equal(names, want) {
+					t.Errorf("ParsePTXMetadataSection(spliced ptx) = %v, %v; want %v", names, err, want)
+				}
 			}
 			sass, err := assemble(t, stem, tc.arch, string(ptx))
 			if err != nil {
@@ -485,15 +580,6 @@ extern "C" __global__ void iket_hw_mark(unsigned char* prof, unsigned int v) {
 			}
 			if imms, section := traceMarkSASS(sass); !slices.Equal(imms, tc.wantImms) || section != tc.wantTrace {
 				t.Errorf("trace.mark SASS = %#x, metadata section %v; want %#x, %v", imms, section, tc.wantImms, tc.wantTrace)
-			}
-			names, err := iket.ParsePTXMetadataSection(ptx)
-			switch {
-			case tc.wantTrace && err != nil:
-				t.Errorf("ParsePTXMetadataSection(nvcc ptx): %v", err)
-			case tc.wantTrace && !maps.Equal(names, stages):
-				t.Errorf("ParsePTXMetadataSection(nvcc ptx) = %v, want %v", names, stages)
-			case !tc.wantTrace && !errors.Is(err, iket.ErrNoPTXMetadataSection):
-				t.Errorf("fallback ptx: ParsePTXMetadataSection err = %v, want ErrNoPTXMetadataSection", err)
 			}
 		})
 	}

@@ -15,7 +15,6 @@
 //   - iket_cluster_filter(prof[, cx, cy, cz])
 //   - iket_hw_trace_mark_b32/_b64(prof, id, payload, label) macros: PTX 9.5
 //     trace.mark on sm_107f, iket_mark fallback elsewhere
-//   - IKET_EMIT_PTX95_METADATA_SECTION("...") at file scope
 //
 // Payloads are extracted from the first active lane of the warp via
 // __shfl_sync(__activemask(), val, __ffs(__activemask()) - 1).
@@ -697,8 +696,11 @@ IKET_DEV void iket_mark_bf16(void* prof, iket_u16 id, iket_u16 bf16_bits) {
 // Hardware events go to the hardware trace stream, not to prof: iket.Decode
 // does not see them. The event-label operand must name a .metadata_label of
 // the module's single .metadata_section, which iket.FormatPTXMetadataSection
-// writes ("iket_stage_<id>") and IKET_EMIT_PTX95_METADATA_SECTION places at
-// file scope. id must be a constant in [0, 4095] on both paths.
+// writes ("iket_stage_<id>") and iket.InsertPTXMetadataSection splices into
+// the compiled PTX before ptxas: nvcc and NVRTC 13.5 accept a file-scope
+// asm() but drop it from the device PTX, and nvcc -ptx then needs
+// -skip-ptx-semantics-check. id must be a constant in [0, 4095] on both
+// paths.
 #if !defined(CUDAHOSTEMU) && defined(__CUDA_ARCH__) && \
     (defined(IKET_USE_PTX95_TRACE_MARK) || \
      (defined(__CUDA_ARCH_FAMILY_SPECIFIC__) && __CUDA_ARCH_FAMILY_SPECIFIC__ == 1070))
@@ -708,13 +710,11 @@ IKET_DEV void iket_mark_bf16(void* prof, iket_u16 id, iket_u16 bf16_bits) {
 #endif
 
 #if defined(CUDAPROFILE_DISABLE)
-#define IKET_EMIT_PTX95_METADATA_SECTION(text)
 #define iket_hw_trace_mark_b32(prof, id, payload, label) \
     do { (void)(prof); (void)(payload); } while (0)
 #define iket_hw_trace_mark_b64(prof, id, payload, label) \
     do { (void)(prof); (void)(payload); } while (0)
 #elif IKET_PTX95_TRACE_MARK
-#define IKET_EMIT_PTX95_METADATA_SECTION(text) asm(text)
 #define iket_hw_trace_mark_b32(prof, id, payload, label)                               \
     do {                                                                               \
         static_assert((id) >= 0 && (id) <= 4095, "trace.mark event-id outside [0, 4095]"); \
@@ -732,7 +732,6 @@ IKET_DEV void iket_mark_bf16(void* prof, iket_u16 id, iket_u16 bf16_bits) {
             asm volatile("trace.mark.b64 %0, %1, " #label ";" ::"n"(id), "l"(iket_hw_payload_)); \
     } while (0)
 #else
-#define IKET_EMIT_PTX95_METADATA_SECTION(text)
 #define iket_hw_trace_mark_b32(prof, id, payload, label)                               \
     do {                                                                               \
         static_assert((id) >= 0 && (id) <= 4095, "trace.mark event-id outside [0, 4095]"); \

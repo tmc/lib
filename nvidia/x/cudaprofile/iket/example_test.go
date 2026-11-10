@@ -3,6 +3,7 @@ package iket_test
 import (
 	"bytes"
 	"fmt"
+	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudaprofile"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
@@ -158,4 +159,34 @@ func ExampleParsePTXMetadataSection() {
 	fmt.Println(stages[1], stages[2])
 	// Output:
 	// rmsnorm qkv_gemm
+}
+
+func ExampleInsertPTXMetadataSection() {
+	// ptx is nvcc output for a kernel that calls iket_hw_trace_mark_b32.
+	ptx := `.version 9.5
+.target sm_107f
+.address_size 64
+
+.visible .entry k()
+{
+	.reg .b32 %r<2>;
+	trace.mark.b32 1, %r1, iket_stage_1;
+	ret;
+}
+`
+	stages := map[int]string{1: "rmsnorm", 2: "qkv_gemm"}
+	out, err := iket.InsertPTXMetadataSection([]byte(ptx), stages)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Print(string(out[:strings.Index(string(out), ".visible")]))
+	// Output:
+	// .version 9.5
+	// .target sm_107f
+	// .address_size 64
+	//
+	// .metadata_section {
+	// 	.metadata_domain 1
+	// 	.metadata 1 { "rmsnorm", .b32 1, .metadata_label "iket_stage_1" }
+	// }
 }
