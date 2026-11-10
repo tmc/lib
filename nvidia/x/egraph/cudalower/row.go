@@ -21,6 +21,9 @@ import (
 // (Group 0 means 1), so the q heads of a fused [T, 2304] projection are
 // {Group: 16, GroupStride: 2304, RowStride: 64}, and an output with an Index
 // tensor writes group g at Index[g] instead (skipping negative indices).
+//
+// A RowScalar output stores one F32 row scalar, such as a quantization scale,
+// at T[Offset + r]; one thread of the row writes it.
 type RowKernel struct {
 	Name    string
 	D       int
@@ -207,14 +210,27 @@ func (k RowKernel) check() (map[string]rowSym, error) {
 		if _, ok := buffers[o.Name]; ok {
 			return nil, fmt.Errorf("row kernel %s: output %s is also an input buffer", k.Name, o.Name)
 		}
-		if o.Kind != RowData || o.DType != F32 && o.DType != BF16 && o.DType != E4M3 {
-			return nil, fmt.Errorf("row kernel %s: output %s must be F32, BF16 or E4M3 row data", k.Name, o.Name)
-		}
 		s, ok := syms[o.Value]
 		if !ok {
 			return nil, fmt.Errorf("row kernel %s: output %s stores unknown value %q", k.Name, o.Name, o.Value)
 		}
-		if !s.vector {
+		switch {
+		case o.Kind == RowScalar:
+			if o.DType != F32 {
+				return nil, fmt.Errorf("row kernel %s: row scalar output %s must be F32", k.Name, o.Name)
+			}
+			if s.vector {
+				return nil, fmt.Errorf("row kernel %s: row scalar output %s stores vector %q", k.Name, o.Name, o.Value)
+			}
+			if o.group() != 1 || o.Index != "" {
+				return nil, fmt.Errorf("row kernel %s: row scalar output %s cannot be grouped or indexed", k.Name, o.Name)
+			}
+			if k.Cluster || k.Slots > 0 {
+				return nil, fmt.Errorf("row kernel %s: row scalar output %s needs the plain schedule", k.Name, o.Name)
+			}
+		case o.Kind != RowData || o.DType != F32 && o.DType != BF16 && o.DType != E4M3:
+			return nil, fmt.Errorf("row kernel %s: output %s must be F32, BF16 or E4M3 row data, or an F32 row scalar", k.Name, o.Name)
+		case !s.vector:
 			return nil, fmt.Errorf("row kernel %s: output %s stores scalar %q", k.Name, o.Name, o.Value)
 		}
 		if o.Index != "" && o.IndexDType != I32 && o.IndexDType != I64 {
@@ -435,6 +451,10 @@ func (k RowKernel) body() (string, error) {
 		}
 	}
 	for _, o := range k.Outputs {
+		if o.Kind == RowScalar {
+			fmt.Fprintf(&b, "    if (lane == 0) %s[%d + r] = %s_s;\n", o.Name, o.Offset, o.Value)
+			continue
+		}
 		group := fmt.Sprintf("r / %d", o.group())
 		if o.Index != "" {
 			fmt.Fprintf(&b, "    {\n        const long long g = (long long)%s[r / %d];\n        if (g >= 0) {\n", o.Index, o.group())
@@ -522,7 +542,7 @@ func (k RowKernel) Reference(rows int, bufs map[string][]float64) error {
 		}
 	}
 	D := k.D
-	evalRow := func(sr int) map[string][]float32 {
+	evalRow := func(sr int) (map[string][]float32, map[string]float32) {
 		vec := make(map[string][]float32)
 		sca := make(map[string]float32)
 		for _, in := range k.Inputs {
@@ -597,10 +617,11 @@ func (k RowKernel) Reference(rows int, bufs map[string][]float64) error {
 				sca[v.Name] = at(0)
 			}
 		}
-		return vec
+		return vec, sca
 	}
 	for r := 0; r < rows; r++ {
 		var vec map[string][]float32
+		var sca map[string]float32
 		if k.Slots > 0 {
 			vec = make(map[string][]float32)
 			for _, o := range k.Outputs {
@@ -614,7 +635,7 @@ func (k RowKernel) Reference(rows int, bufs map[string][]float64) error {
 						continue
 					}
 				}
-				sv := evalRow(sr)
+				sv, _ := evalRow(sr)
 				for _, o := range k.Outputs {
 					for c, f := range sv[o.Value] {
 						vec[o.Value][c] += f
@@ -622,9 +643,13 @@ func (k RowKernel) Reference(rows int, bufs map[string][]float64) error {
 				}
 			}
 		} else {
-			vec = evalRow(r)
+			vec, sca = evalRow(r)
 		}
 		for _, o := range k.Outputs {
+			if o.Kind == RowScalar {
+				bufs[o.Name][o.Offset+r] = float64(sca[o.Value])
+				continue
+			}
 			g := r / o.group()
 			if o.Index != "" {
 				g = int(bufs[o.Index][g])

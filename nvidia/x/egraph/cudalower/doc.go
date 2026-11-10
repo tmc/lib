@@ -54,7 +54,9 @@
 // [PagedAttention] and [MTPPagedAttention] (paged FP8 split-KV and multi-token
 // tree-verify attention), [RowTopK] (biased top-k routing), [ExpertAlign]
 // (expert-sorted MoE routes for a grouped [TileGEMM]), and [ExpertSum] (weighted
-// MoE reduction).
+// MoE reduction). [AddRMSNormFP8] and [SwiGLUFP8] are row kernels for the
+// FP8 epilogues [egraph.EpilogueFP8Rules] fuses, each writing E4M3 rows and
+// one F32 scale per row; [LowerFP8Epilogue] lowers the extracted terms.
 //
 // Higher-level model compilation, qualification, TileIR lowering, and
 // speculative decoding live in sibling packages built on cudalower:
