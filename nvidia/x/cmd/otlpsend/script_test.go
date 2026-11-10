@@ -5,11 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/otlptest"
 	"rsc.io/script"
 	"rsc.io/script/scripttest"
 )
@@ -20,11 +18,8 @@ import (
 func TestScript(t *testing.T) {
 	t.Setenv("HONEYCOMB_API_KEY", "script-test-key")
 	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "")
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.Copy(io.Discard, r.Body)
-		w.Header().Set("Content-Type", contentTypeProtobuf)
-		w.WriteHeader(http.StatusOK)
-	}))
+	srv := otlptest.NewSink()
+	srv.SetDefault(protobufOK)
 	t.Cleanup(srv.Close) // scripttest runs the scripts as parallel subtests
 
 	cmds := scripttest.DefaultCmds()

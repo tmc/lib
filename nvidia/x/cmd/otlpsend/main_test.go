@@ -4,29 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/otlptest"
 )
 
 func TestOTLPSendMockServer(t *testing.T) {
 	const fakeSecret = "SUPER_SECRET_TEST_KEY_DO_NOT_LEAK"
 	t.Setenv("HONEYCOMB_API_KEY", fakeSecret)
 
-	var gotHeader string
-	var gotDataset string
-	var gotBody []byte
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotHeader = r.Header.Get("x-honeycomb-team")
-		gotDataset = r.Header.Get("x-honeycomb-dataset")
-		gotBody, _ = io.ReadAll(r.Body)
-		w.Header().Set("Content-Type", contentTypeProtobuf)
-		w.WriteHeader(http.StatusOK)
-	}))
+	srv := otlptest.NewSink(protobufOK)
 	defer srv.Close()
 
 	spans := []cudaotlp.Span{
@@ -63,13 +52,17 @@ func TestOTLPSendMockServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run failed: %v (stderr=%s)", err, errBuf.String())
 	}
-	if gotHeader != fakeSecret {
-		t.Fatalf("x-honeycomb-team = %q, want test key", gotHeader)
+	reqs := srv.Requests()
+	if len(reqs) != 1 {
+		t.Fatalf("%d requests posted, want 1", len(reqs))
 	}
-	if gotDataset != "llama-infer-traces" {
-		t.Fatalf("x-honeycomb-dataset = %q, want llama-infer-traces", gotDataset)
+	if got := reqs[0].Header.Get("x-honeycomb-team"); got != fakeSecret {
+		t.Fatalf("x-honeycomb-team = %q, want test key", got)
 	}
-	if len(gotBody) == 0 {
+	if got := reqs[0].Header.Get("x-honeycomb-dataset"); got != "llama-infer-traces" {
+		t.Fatalf("x-honeycomb-dataset = %q, want llama-infer-traces", got)
+	}
+	if len(reqs[0].Body) == 0 {
 		t.Fatal("empty protobuf body posted")
 	}
 	if strings.Contains(outBuf.String(), fakeSecret) || strings.Contains(errBuf.String(), fakeSecret) {

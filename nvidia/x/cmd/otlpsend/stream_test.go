@@ -7,47 +7,33 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/otlptest"
 )
 
-// receiver is an in-process OTLP endpoint that records each POST body.
-type receiver struct {
-	mu     sync.Mutex
-	bodies [][]byte
-	posted chan struct{}
-}
+// protobufOK is a collector's full success for an OTLP/protobuf export.
+var protobufOK = otlptest.Response{Header: http.Header{"Content-Type": {contentTypeProtobuf}}}
 
-func newReceiver(t *testing.T) (*receiver, string) {
+// newReceiver starts an in-process OTLP endpoint that accepts every POST.
+func newReceiver(t *testing.T) (*otlptest.Sink, string) {
 	t.Helper()
-	rc := &receiver{posted: make(chan struct{}, 1024)}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		rc.mu.Lock()
-		rc.bodies = append(rc.bodies, b)
-		rc.mu.Unlock()
-		w.Header().Set("Content-Type", contentTypeProtobuf)
-		w.WriteHeader(http.StatusOK)
-		rc.posted <- struct{}{}
-	}))
-	t.Cleanup(srv.Close)
-	return rc, srv.URL
+	s := otlptest.NewSink()
+	s.SetDefault(protobufOK)
+	t.Cleanup(s.Close)
+	return s, s.URL
 }
 
 // seen reports whether some posted body contains name.
-func (rc *receiver) seen(name string) bool {
-	rc.mu.Lock()
-	defer rc.mu.Unlock()
-	for _, b := range rc.bodies {
-		if bytes.Contains(b, []byte(name)) {
+func seen(s *otlptest.Sink, name string) bool {
+	for _, r := range s.Requests() {
+		if bytes.Contains(r.Body, []byte(name)) {
 			return true
 		}
 	}
@@ -55,15 +41,12 @@ func (rc *receiver) seen(name string) bool {
 }
 
 // waitSeen waits until a posted body contains name.
-func (rc *receiver) waitSeen(t *testing.T, name string) {
+func waitSeen(t *testing.T, s *otlptest.Sink, name string) {
 	t.Helper()
-	deadline := time.After(5 * time.Second)
-	for !rc.seen(name) {
-		select {
-		case <-rc.posted:
-		case <-deadline:
-			t.Fatalf("no batch containing %q was posted", name)
-		}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, err := s.AwaitMatch(ctx, func(r otlptest.Request) bool { return bytes.Contains(r.Body, []byte(name)) }); err != nil {
+		t.Fatalf("no batch containing %q was posted", name)
 	}
 }
 
@@ -149,7 +132,7 @@ func TestStreamPostsBeforeEOF(t *testing.T) {
 	if _, err := pw.Write(stepJSONL(t, 0, 3)); err != nil {
 		t.Fatal(err)
 	}
-	rc.waitSeen(t, "step-0")
+	waitSeen(t, rc, "step-0")
 	if _, err := pw.Write(stepJSONL(t, 1, 3)); err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +142,7 @@ func TestStreamPostsBeforeEOF(t *testing.T) {
 	if sum.Steps != 2 || sum.SpansSent != 6 || sum.SpansAccepted != 6 || sum.Batches < 2 {
 		t.Fatalf("summary = %+v, want 2 steps, 6 spans in >=2 batches", sum)
 	}
-	if !rc.seen("step-1") {
+	if !seen(rc, "step-1") {
 		t.Fatal("step-1 was not posted")
 	}
 }
@@ -183,8 +166,8 @@ func TestStreamBatchSize(t *testing.T) {
 			args := []string{"-endpoint", url, "-stream", "-flush-interval", "1h", "-batch-size", fmt.Sprint(tt.batchSize)}
 			r := waitRun(t, startRun(context.Background(), args, bytes.NewReader(stepJSONL(t, 0, tt.spans))))
 			sum := decodeSummary(t, r.stdout)
-			if sum.Batches != tt.want || len(rc.bodies) != tt.want || sum.SpansSent != tt.spans {
-				t.Fatalf("batches = %d (posts %d), spans %d; want %d batches, %d spans", sum.Batches, len(rc.bodies), sum.SpansSent, tt.want, tt.spans)
+			if sum.Batches != tt.want || len(rc.Requests()) != tt.want || sum.SpansSent != tt.spans {
+				t.Fatalf("batches = %d (posts %d), spans %d; want %d batches, %d spans", sum.Batches, len(rc.Requests()), sum.SpansSent, tt.want, tt.spans)
 			}
 		})
 	}
@@ -225,7 +208,7 @@ func TestFollowFIFO(t *testing.T) {
 		if err := f.Close(); err != nil {
 			t.Fatal(err)
 		}
-		rc.waitSeen(t, fmt.Sprintf("step-%d", i))
+		waitSeen(t, rc, fmt.Sprintf("step-%d", i))
 	}
 	cancel()
 	sum := decodeSummary(t, waitRun(t, done).stdout)
@@ -278,7 +261,7 @@ func TestFollowFileGrowth(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := startRun(ctx, []string{"-endpoint", url, "-follow", "-in", path, "-flush-interval", "20ms"}, nil)
-	rc.waitSeen(t, "step-0")
+	waitSeen(t, rc, "step-0")
 
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
 	if err != nil {
@@ -294,7 +277,7 @@ func TestFollowFileGrowth(t *testing.T) {
 	if _, err := f.Write(next[half:]); err != nil {
 		t.Fatal(err)
 	}
-	rc.waitSeen(t, "step-1")
+	waitSeen(t, rc, "step-1")
 	cancel()
 	sum := decodeSummary(t, waitRun(t, done).stdout)
 	if sum.Steps != 2 || sum.SpansSent != 4 {
@@ -344,7 +327,7 @@ func TestFollowTruncateAndRotate(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			done := startRun(ctx, []string{"-endpoint", url, "-follow", "-in", path, "-flush-interval", "20ms"}, nil)
-			rc.waitSeen(t, "step-0")
+			waitSeen(t, rc, "step-0")
 
 			tt.reset(t, path)
 			f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
@@ -355,7 +338,7 @@ func TestFollowTruncateAndRotate(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.Close()
-			rc.waitSeen(t, "step-1")
+			waitSeen(t, rc, "step-1")
 			cancel()
 			sum := decodeSummary(t, waitRun(t, done).stdout)
 			if sum.Steps != 2 || sum.SpansSent != 7 {
@@ -379,12 +362,12 @@ func TestStreamInterruptFlushes(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(200 * time.Millisecond) // let the reader decode the step
-	if rc.seen("step-0") {
+	if seen(rc, "step-0") {
 		t.Fatal("step-0 posted before the interval or the interrupt")
 	}
 	cancel()
 	sum := decodeSummary(t, waitRun(t, done).stdout)
-	if sum.SpansSent != 3 || !rc.seen("step-0") {
+	if sum.SpansSent != 3 || !seen(rc, "step-0") {
 		t.Fatalf("summary = %+v, want the 3 pending spans posted on interrupt", sum)
 	}
 }
