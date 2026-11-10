@@ -8,6 +8,20 @@ import (
 	"github.com/tmc/lib/nvidia/x/egraph/specdecode"
 )
 
+// insertPrompt allocates sequence key a table for tokens, sharing the
+// longest recorded prefix, and records the whole pages of tokens as written.
+func insertPrompt(t *testing.T, tree *RadixKVTree, key int64, tokens []int) (pages []int, hits int, node *RadixNode, err error) {
+	t.Helper()
+	shared, node, err := tree.allocSequence(key, tokens, len(tokens))
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	if err := tree.publish(key, tokens, len(tokens)); err != nil {
+		t.Fatal(err)
+	}
+	return tree.table(key), len(shared), node, nil
+}
+
 func TestContinuousBatchRadixPrefixHitsAndLRUEviction(t *testing.T) {
 	// 6 total pages, 4 tokens per page.
 	tree, err := NewRadixKVTree(6, 4)
@@ -17,9 +31,9 @@ func TestContinuousBatchRadixPrefixHitsAndLRUEviction(t *testing.T) {
 
 	// Insert prompt A: 8 tokens (2 pages: [10,11,12,13], [20,21,22,23]).
 	promptA := []int{10, 11, 12, 13, 20, 21, 22, 23}
-	pagesA, hitsA, nodeA, err := tree.InsertPrefix(promptA)
+	pagesA, hitsA, nodeA, err := insertPrompt(t, tree, 1, promptA)
 	if err != nil {
-		t.Fatalf("InsertPrefix(promptA): %v", err)
+		t.Fatalf("insert promptA: %v", err)
 	}
 	if hitsA != 0 || len(pagesA) != 2 {
 		t.Fatalf("promptA got hits=%d pages=%v, want hits=0 len=2", hitsA, pagesA)
@@ -27,12 +41,12 @@ func TestContinuousBatchRadixPrefixHitsAndLRUEviction(t *testing.T) {
 
 	// Insert prompt B sharing first 4 tokens with prompt A + 4 new tokens (1 new page).
 	promptB := []int{10, 11, 12, 13, 30, 31, 32, 33}
-	pagesB, hitsB, nodeB, err := tree.InsertPrefix(promptB)
+	pagesB, hitsB, nodeB, err := insertPrompt(t, tree, 2, promptB)
 	if err != nil {
-		t.Fatalf("InsertPrefix(promptB): %v", err)
+		t.Fatalf("insert promptB: %v", err)
 	}
-	if hitsB != 1 {
-		t.Fatalf("promptB prefix cache hits=%d, want 1 shared page", hitsB)
+	if hitsB != 1 || tree.CacheHits() != 1 {
+		t.Fatalf("promptB prefix cache hits=%d, total %d, want 1 shared page", hitsB, tree.CacheHits())
 	}
 	if pagesB[0] != pagesA[0] {
 		t.Fatalf("promptB shared page[0]=%d != promptA page[0]=%d", pagesB[0], pagesA[0])
@@ -40,31 +54,35 @@ func TestContinuousBatchRadixPrefixHitsAndLRUEviction(t *testing.T) {
 
 	// Insert prompt C with 12 completely new tokens (3 pages). Pool is now full (6/6 used).
 	promptC := []int{40, 41, 42, 43, 50, 51, 52, 53, 60, 61, 62, 63}
-	pagesC, hitsC, nodeC, err := tree.InsertPrefix(promptC)
+	pagesC, hitsC, nodeC, err := insertPrompt(t, tree, 3, promptC)
 	if err != nil {
-		t.Fatalf("InsertPrefix(promptC): %v", err)
+		t.Fatalf("insert promptC: %v", err)
 	}
 	if hitsC != 0 || len(pagesC) != 3 || tree.FreePages() != 0 {
 		t.Fatalf("promptC got hits=%d pages=%v free=%d, want 0, 3, 0", hitsC, pagesC, tree.FreePages())
 	}
 
-	// While all 3 sequences are pinned (RefCount > 0), allocating another uncached prompt must fail.
-	if _, _, _, err := tree.InsertPrefix([]int{90, 91, 92, 93}); err == nil {
-		t.Fatalf("expected error when all KV pages are pinned by active sequences")
+	// While all 3 sequences hold their pages, allocating another uncached prompt must fail.
+	if _, _, _, err := insertPrompt(t, tree, 4, []int{90, 91, 92, 93}); err == nil {
+		t.Fatalf("expected error when all KV pages are held by active sequences")
 	}
 
-	// Release A first, then C. Both become zero-ref leaves, with A's suffix older than C.
+	// Finish A first, then C. Both become zero-ref leaves, with A's suffix older than C.
 	tree.Release(nodeA)
+	tree.freeSequence(1)
 	tree.Release(nodeC)
+	tree.freeSequence(3)
 
-	// Allocating 1 page (4 tokens) should evict A's unshared suffix leaf (1 page) first while keeping shared prefix (pinned by B) and C.
-	promptD := []int{90, 91, 92, 93}
-	pagesD, _, nodeD, err := tree.InsertPrefix(promptD)
+	// Allocating 1 page (4 tokens) should evict A's unshared suffix leaf (1 page) first while keeping shared prefix (held by B) and C.
+	pagesD, _, nodeD, err := insertPrompt(t, tree, 5, []int{90, 91, 92, 93})
 	if err != nil {
-		t.Fatalf("InsertPrefix(promptD) after release: %v", err)
+		t.Fatalf("insert promptD after release: %v", err)
 	}
 	if len(pagesD) != 1 || pagesD[0] != pagesA[1] {
 		t.Fatalf("expected LRU eviction to reuse A's suffix page %d, got %v", pagesA[1], pagesD)
+	}
+	if _, n, _ := tree.MatchPrefix(promptC); len(n) != 3 {
+		t.Errorf("C's prefix lost %d pages to eviction, want none", 3-len(n))
 	}
 
 	tree.Release(nodeB)
@@ -240,6 +258,9 @@ func TestContinuousBatchAdmitSharesOnlyMatchedPages(t *testing.T) {
 			if err := sched.Admit(a); err != nil {
 				t.Fatal(err)
 			}
+			if _, err := sched.ScheduleStep(context.Background()); err != nil { // a writes its prompt
+				t.Fatal(err)
+			}
 			if err := sched.Admit(b); err != nil {
 				t.Fatal(err)
 			}
@@ -280,16 +301,18 @@ func TestRadixKVTreeUnsharedTailsAreEvictable(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, _, a, err := tree.InsertPrefix(tt.first)
+			_, _, a, err := insertPrompt(t, tree, 1, tt.first)
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, _, b, err := tree.InsertPrefix(tt.second)
+			_, _, b, err := insertPrompt(t, tree, 2, tt.second)
 			if err != nil {
 				t.Fatal(err)
 			}
 			tree.Release(a)
 			tree.Release(b)
+			tree.freeSequence(1)
+			tree.freeSequence(2)
 			if _, err := tree.EvictLRU(tree.UsedPages()); err != nil {
 				t.Fatalf("EvictLRU: %v", err)
 			}
