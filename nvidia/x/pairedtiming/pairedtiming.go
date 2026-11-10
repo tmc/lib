@@ -312,13 +312,3 @@ func SignTest(wins, losses int) float64 {
 	}
 	return min(1, 2*p)
 }
-
-func median(x []float64) float64 {
-	s := slices.Clone(x)
-	slices.Sort(s)
-	n := len(s)
-	if n%2 == 1 {
-		return s[n/2]
-	}
-	return (s[n/2-1] + s[n/2]) / 2
-}

@@ -1,6 +1,7 @@
 package pairedtiming_test
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/tmc/lib/nvidia/x/pairedtiming"
@@ -96,4 +97,26 @@ func ExampleScore_bound() {
 	fmt.Printf("projected score %.2f\n", s.Speedup)
 	// Output:
 	// projected score 1.17
+}
+
+// microseconds is an Arm that returns fixed times in turn.
+type microseconds []float64
+
+func (m *microseconds) Time(context.Context) (float64, error) {
+	t := (*m)[0]
+	*m = append((*m)[1:], t)
+	return t, nil
+}
+
+func ExampleRun() {
+	old := microseconds{24.3, 24.1, 24.6, 24.2, 24.4}
+	new := microseconds{21.1, 21.0, 21.4, 21.3, 21.2}
+	r, err := pairedtiming.Run(context.Background(), &old, &new, pairedtiming.Plan{Pairs: 20, Tick: 0.5})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Printf("%v: delta %.1f%%, A/A floor %.1f%%, p=%.2g\n", r.Outcome, 100*r.Delta, 100*r.Floor, r.P)
+	// Output:
+	// FASTER: delta -12.9%, A/A floor 1.2%, p=1.9e-06
 }
