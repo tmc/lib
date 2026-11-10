@@ -376,9 +376,6 @@ func cudaCompressedFinishReference(pooled, weights []float32, position int, inde
 	} else {
 		cudaCompressedFP8Reference(out)
 	}
-	for i := range out {
-		out[i] = cudaAttentionQualificationRound(out[i], 10, -14)
-	}
 	return out
 }
 func cudaCompressedFP8Reference(row []float32) {

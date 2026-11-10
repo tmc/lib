@@ -147,6 +147,11 @@ extern "C" __global__ void ds4_compressor_state_batch(const float *kv,const floa
 // per element. The 512-term double sum of squares is order bound and stays in
 // lane 0; the normalization, the rotation pairs and the seven 64-wide
 // quantization groups are disjoint per lane. Requires 512 lanes.
+//
+// The cache row is stored in fp32, as ds4's CUDA build stores it
+// (DS4_GPU_ATTN_COMP_CACHE_F16 is 0 off Apple, ds4.c:16148-16157). Only its
+// Metal build rounds the row to f16. The 448 FP8 lanes are f16-exact either
+// way; the 64 RoPE lanes are not.
 __device__ void ds4_compressor_attention_row(float *pooled,const float *weight,float *cache,unsigned int row,unsigned int position) {
  const unsigned int t=threadIdx.x;
  __shared__ float x[512];
@@ -163,7 +168,7 @@ __device__ void ds4_compressor_attention_row(float *pooled,const float *weight,f
  __syncthreads();
  if(t<448) { const float scale=exp2f(ceilf(log2f(amax[t/64]/448)));x[t]=ds4_e4m3fn_round(x[t]/scale)*scale; }
  __syncthreads();
- pooled[t]=x[t];cache[row*512+t]=ds4_half_round(x[t]);
+ pooled[t]=x[t];cache[row*512+t]=x[t];
 }
 extern "C" __global__ void ds4_compressor_attention(float *pooled,const float *weight,float *cache,unsigned int row,unsigned int position) {
  if(blockIdx.x)return;
@@ -177,6 +182,8 @@ extern "C" __global__ void ds4_compressor_attention_batch(float *pooled,const fl
 }
 // ds4_compressor_indexer finishes one compressed indexer row. The 128-term
 // double sum of squares stays in lane 0 for the same reason. Requires 128 lanes.
+// ds4 stores this cache in fp32 on every backend (ds4.c:18382-18385), so the
+// row is not rounded either.
 __device__ void ds4_compressor_indexer_row(float *pooled,const float *weight,float *cache,unsigned int row,unsigned int position) {
  const unsigned int t=threadIdx.x;
  __shared__ float x[128];
@@ -190,7 +197,7 @@ __device__ void ds4_compressor_indexer_row(float *pooled,const float *weight,flo
  if(t<32)ds4_compressed_rope_pair(x,128,position,false,2*t);
  __syncthreads();
  ds4_indexer_qat_block(x,t);
- pooled[t]=x[t];cache[row*128+t]=ds4_half_round(x[t]);
+ pooled[t]=x[t];cache[row*128+t]=x[t];
 }
 extern "C" __global__ void ds4_compressor_indexer(float *pooled,const float *weight,float *cache,unsigned int row,unsigned int position) {
  if(blockIdx.x)return;
