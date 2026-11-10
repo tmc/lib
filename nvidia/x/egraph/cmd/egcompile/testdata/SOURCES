@@ -1,0 +1,12 @@
+llama-3.2-1b-instruct.facts.json is the output of examples/egraph-facts
+for nvidia/x/egraph/frontend/testdata/layerref/Llama-3.2-1B-Instruct.config.json;
+examples/egraph-facts TestLlamaFactsInEgcompileCorpus checks that they agree.
+
+mixtral-8x7b-instruct.facts.json is a copy of
+examples/internal/egraphfacts/testdata/Mixtral-8x7B-Instruct-v0.1.facts.json,
+whose SOURCES says how it was derived. egcompile refuses it: its expert
+scores are a softmax.
+
+moe-sigmoid.facts.json is synthetic: testFacts in main_test.go with 4
+layers of 16 sigmoid-scored experts, top 4, NVFP4 weights and an E4M3 KV
+cache.

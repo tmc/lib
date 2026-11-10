@@ -1,0 +1,21 @@
+# Digests of egcompile's output, checked by TestOutputDigests. Each line is
+#	facts | flags | result
+# where result is sha256:<hex> of the output, or refused: <text> for a
+# record egcompile must reject with an error containing text. A flag
+# value with spaces is double-quoted. After an intended change to the
+# output, or to add a case with an empty sha256:, run
+#	go test -run TestOutputDigests -update
+# and review the digests that changed.
+llama-3.2-1b-instruct.facts.json | -format cuda | sha256:38055f537f0298a59c0b89d3c3fe9eae4313db2b967a2f76858841a70fd0eeb1
+llama-3.2-1b-instruct.facts.json | -format tvmffi | sha256:7ad954658d44290eb32f349475389ea69cf5dddf79cea4e16226b6fd288e324d
+llama-3.2-1b-instruct.facts.json | -format json | sha256:0fa471dc59abc44c63bea7dd970e12121fd6d60dc52fb61088ae1a5cf8be523f
+llama-3.2-1b-instruct.facts.json | -format cuda -m 1,64 -seq 4096 | sha256:e50b4bb27bafd05b02366d8f99253d05cb8b93622cf8da8c25c447855d934cba
+llama-3.2-1b-instruct.facts.json | -format cuda -beam 2 | sha256:4d469db71a68fd21a049f0b6860b86b8373278c0224c614ca70cdaf5f2216d61
+llama-3.2-1b-instruct.facts.json | -format cuda -cross-layer | sha256:04809bc3427ff1aac3225d54c5ec7914cb664ba100deb64d51c9ac4acb111fcf
+llama-3.2-1b-instruct.facts.json | -format cuda -beam 1 -cross-layer -m 1,2,3,4,5,6,7,8,9 -seq 256 | sha256:c7128943b2f3e316ad9f5a034755120ee735e9405ee82c560b3a8eb743bf3847
+llama-3.2-1b-instruct.facts.json | -format json -m 1,64 -beam 2 -cross-layer | sha256:6acc50e59e4f2bef2beef23ba244326b4ac6292e181af5285a8a1e18c002a622
+llama-3.2-1b-instruct.facts.json | -format cuda -device "NVIDIA GB10" | sha256:e5e95ea814f783a77105a1bbe1842f68593902579c312e37804dec67add3c72a
+moe-sigmoid.facts.json | -format cuda -device "NVIDIA GB10" -m 2,64 -seq 512 | sha256:0a19266b69e41505cf99a580ecd1beb2d81d0346946446b4766a1ba04c9b985c
+moe-sigmoid.facts.json | -format tvmffi -device "NVIDIA GB10" -m 2,64 -seq 512 | sha256:ae66e68de8f1603b068456cf2b3307e91dead746bde886a35e8c51e7def15e4d
+moe-sigmoid.facts.json | -format json -device "NVIDIA GB10" -m 2,64 -seq 512 | sha256:68ede6aea19cf6f87ecb92c6254bd6a09c40f0cd333f48124e774d62cdb552bb
+mixtral-8x7b-instruct.facts.json | -format cuda | refused: testdata/mixtral-8x7b-instruct.facts.json: arch config: layer 0: softmax expert scores are not compiled

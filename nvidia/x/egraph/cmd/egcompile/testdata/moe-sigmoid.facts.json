@@ -1,0 +1,231 @@
+{
+  "hidden": 1024,
+  "weights": "nvfp4",
+  "kv_cache": "e4m3",
+  "layers": [
+    {
+      "heads": 16,
+      "kv_heads": 2,
+      "head_dim": 64,
+      "attn_norm": {
+        "weight": "model.layers.0.input_layernorm.weight",
+        "eps": 0.00001
+      },
+      "mlp_norm": {
+        "weight": "model.layers.0.post_attention_layernorm.weight",
+        "eps": 0.00001
+      },
+      "q": {
+        "weight": "model.layers.0.self_attn.q_proj.weight"
+      },
+      "k": {
+        "weight": "model.layers.0.self_attn.k_proj.weight"
+      },
+      "v": {
+        "weight": "model.layers.0.self_attn.v_proj.weight"
+      },
+      "o": {
+        "weight": "model.layers.0.self_attn.o_proj.weight"
+      },
+      "rope": {
+        "theta": 10000,
+        "rotary_dim": 64
+      },
+      "attention": {
+        "scale": 0.125,
+        "output_gate": true
+      },
+      "residual": 1,
+      "mlp": {
+        "activation": "silu",
+        "intermediate": 0,
+        "gate": {
+          "weight": ""
+        },
+        "up": {
+          "weight": ""
+        },
+        "down": {
+          "weight": ""
+        },
+        "experts": {
+          "count": 16,
+          "top_k": 4,
+          "intermediate": 512,
+          "router": "model.layers.0.mlp.gate.weight",
+          "score": "sigmoid",
+          "normalize": true,
+          "scale": 1
+        }
+      }
+    },
+    {
+      "heads": 16,
+      "kv_heads": 2,
+      "head_dim": 64,
+      "attn_norm": {
+        "weight": "model.layers.1.input_layernorm.weight",
+        "eps": 0.00001
+      },
+      "mlp_norm": {
+        "weight": "model.layers.1.post_attention_layernorm.weight",
+        "eps": 0.00001
+      },
+      "q": {
+        "weight": "model.layers.1.self_attn.q_proj.weight"
+      },
+      "k": {
+        "weight": "model.layers.1.self_attn.k_proj.weight"
+      },
+      "v": {
+        "weight": "model.layers.1.self_attn.v_proj.weight"
+      },
+      "o": {
+        "weight": "model.layers.1.self_attn.o_proj.weight"
+      },
+      "rope": {
+        "theta": 10000,
+        "rotary_dim": 64
+      },
+      "attention": {
+        "scale": 0.125,
+        "output_gate": true
+      },
+      "residual": 1,
+      "mlp": {
+        "activation": "silu",
+        "intermediate": 0,
+        "gate": {
+          "weight": ""
+        },
+        "up": {
+          "weight": ""
+        },
+        "down": {
+          "weight": ""
+        },
+        "experts": {
+          "count": 16,
+          "top_k": 4,
+          "intermediate": 512,
+          "router": "model.layers.1.mlp.gate.weight",
+          "score": "sigmoid",
+          "normalize": true,
+          "scale": 1
+        }
+      }
+    },
+    {
+      "heads": 16,
+      "kv_heads": 2,
+      "head_dim": 64,
+      "attn_norm": {
+        "weight": "model.layers.2.input_layernorm.weight",
+        "eps": 0.00001
+      },
+      "mlp_norm": {
+        "weight": "model.layers.2.post_attention_layernorm.weight",
+        "eps": 0.00001
+      },
+      "q": {
+        "weight": "model.layers.2.self_attn.q_proj.weight"
+      },
+      "k": {
+        "weight": "model.layers.2.self_attn.k_proj.weight"
+      },
+      "v": {
+        "weight": "model.layers.2.self_attn.v_proj.weight"
+      },
+      "o": {
+        "weight": "model.layers.2.self_attn.o_proj.weight"
+      },
+      "rope": {
+        "theta": 10000,
+        "rotary_dim": 64
+      },
+      "attention": {
+        "scale": 0.125,
+        "output_gate": true
+      },
+      "residual": 1,
+      "mlp": {
+        "activation": "silu",
+        "intermediate": 0,
+        "gate": {
+          "weight": ""
+        },
+        "up": {
+          "weight": ""
+        },
+        "down": {
+          "weight": ""
+        },
+        "experts": {
+          "count": 16,
+          "top_k": 4,
+          "intermediate": 512,
+          "router": "model.layers.2.mlp.gate.weight",
+          "score": "sigmoid",
+          "normalize": true,
+          "scale": 1
+        }
+      }
+    },
+    {
+      "heads": 16,
+      "kv_heads": 2,
+      "head_dim": 64,
+      "attn_norm": {
+        "weight": "model.layers.3.input_layernorm.weight",
+        "eps": 0.00001
+      },
+      "mlp_norm": {
+        "weight": "model.layers.3.post_attention_layernorm.weight",
+        "eps": 0.00001
+      },
+      "q": {
+        "weight": "model.layers.3.self_attn.q_proj.weight"
+      },
+      "k": {
+        "weight": "model.layers.3.self_attn.k_proj.weight"
+      },
+      "v": {
+        "weight": "model.layers.3.self_attn.v_proj.weight"
+      },
+      "o": {
+        "weight": "model.layers.3.self_attn.o_proj.weight"
+      },
+      "rope": {
+        "theta": 10000,
+        "rotary_dim": 64
+      },
+      "attention": {
+        "scale": 0.125,
+        "output_gate": true
+      },
+      "residual": 1,
+      "mlp": {
+        "activation": "silu",
+        "intermediate": 0,
+        "gate": {
+          "weight": ""
+        },
+        "up": {
+          "weight": ""
+        },
+        "down": {
+          "weight": ""
+        },
+        "experts": {
+          "count": 16,
+          "top_k": 4,
+          "intermediate": 512,
+          "router": "model.layers.3.mlp.gate.weight",
+          "score": "sigmoid",
+          "normalize": true,
+          "scale": 1
+        }
+      }
+    }
+  ]
+}
