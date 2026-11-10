@@ -191,6 +191,14 @@ func TestNodeGraphConstruction(t *testing.T) {
 					return fmt.Errorf("AddDependency kernel nodes: %w", err)
 				}
 
+				want := 0
+				if tt.programmatic {
+					want = 1
+				}
+				if got, err := g.ProgrammaticEdges(); err != nil || got != want {
+					return fmt.Errorf("ProgrammaticEdges = %d, %v; want %d", got, err, want)
+				}
+
 				// Instantiate graph to verify topology validity
 				exec, err := g.Instantiate()
 				if err != nil {

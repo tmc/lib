@@ -28,3 +28,10 @@ func ExampleGraph_Eligibility() {
 	// cudagraph: graph is closed
 	// false
 }
+
+func ExampleGraph_ProgrammaticEdges() {
+	var graph cudagraph.Graph
+	n, err := graph.ProgrammaticEdges()
+	fmt.Println(n, err)
+	// Output: 0 cudagraph: graph is closed
+}
