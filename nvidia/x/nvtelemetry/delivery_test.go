@@ -13,40 +13,22 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/x/otlptest"
 )
 
 const deliveryFixture = `{"resourceMetrics":[{"resource":{"attributes":[{"key":"host.id","value":{"stringValue":"node-a"}}]},"scopeMetrics":[{"scope":{"name":"nvtelemetry"},"metrics":[{"name":"nvtelemetry.power","unit":"W","gauge":{"dataPoints":[{"timeUnixNano":"10","asDouble":46}]}}]}]}]}`
 
-func deliveryTestConfig(server *httptest.Server) DeliveryConfig {
+func deliveryTestConfig(baseURL string, client *http.Client) DeliveryConfig {
 	// Response semantics tests do not measure loopback server scheduling speed.
 	// Timeout behavior has separate controls with explicitly shorter bounds.
-	return DeliveryConfig{Endpoint: server.URL + "/v1/metrics", Client: server.Client(), MaxQueuedBatches: 4, MaxQueuedBytes: 8192, MaxBatchBytes: 4096, MaxBatchDataPoints: 4, MaxResponseBytes: 512, MaxAttempts: 3, InitialBackoff: time.Millisecond, MaxBackoff: 2 * time.Millisecond, BatchTimeout: 10 * time.Second, RequestTimeout: 5 * time.Second, ShutdownTimeout: 10 * time.Second}
+	return DeliveryConfig{Endpoint: baseURL + "/v1/metrics", Client: client, MaxQueuedBatches: 4, MaxQueuedBytes: 8192, MaxBatchBytes: 4096, MaxBatchDataPoints: 4, MaxResponseBytes: 512, MaxAttempts: 3, InitialBackoff: time.Millisecond, MaxBackoff: 2 * time.Millisecond, BatchTimeout: 10 * time.Second, RequestTimeout: 5 * time.Second, ShutdownTimeout: 10 * time.Second}
 }
 
 func TestDeliveryRetryAndRoundTrip(t *testing.T) {
-	var calls atomic.Int32
-	var gotMu sync.Mutex
-	var got [][]byte
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/metrics" || r.Header.Get("Content-Type") != "application/json" || r.Header.Get("Authorization") != "Bearer caller-secret" {
-			t.Error("request configuration lost")
-		}
-		b, err := io.ReadAll(r.Body)
-		if err != nil {
-			t.Error(err)
-		}
-		gotMu.Lock()
-		got = append(got, b)
-		gotMu.Unlock()
-		if calls.Add(1) == 1 {
-			w.WriteHeader(503)
-			_, _ = io.WriteString(w, "unavailable")
-			return
-		}
-		_, _ = io.WriteString(w, `{}`)
-	}))
+	s := otlptest.NewSink(otlptest.Response{Status: 503, Body: "unavailable"})
 	defer s.Close()
-	c := deliveryTestConfig(s)
+	c := deliveryTestConfig(s.URL, s.Client())
 	c.Headers = http.Header{"Authorization": []string{"Bearer caller-secret"}}
 	d, err := NewDelivery(c)
 	if err != nil {
@@ -63,10 +45,14 @@ func TestDeliveryRetryAndRoundTrip(t *testing.T) {
 	if stats.SucceededBatches != 1 || stats.RetryAttempts != 1 || stats.OutageResponses != 1 || stats.PendingBytes != 0 {
 		t.Fatalf("stats=%+v", stats)
 	}
-	gotMu.Lock()
-	defer gotMu.Unlock()
-	if len(got) != 2 || string(got[0]) != deliveryFixture || string(got[1]) != deliveryFixture {
+	got := s.Requests()
+	if len(got) != 2 || string(got[0].Body) != deliveryFixture || string(got[1].Body) != deliveryFixture {
 		t.Fatal("protocol bytes changed")
+	}
+	for _, r := range got {
+		if r.Path != "/v1/metrics" || r.Header.Get("Content-Type") != "application/json" || r.Header.Get("Authorization") != "Bearer caller-secret" {
+			t.Error("request configuration lost")
+		}
 	}
 	if err := d.Enqueue(context.Background(), []byte(deliveryFixture)); !errors.Is(err, ErrDeliveryClosed) {
 		t.Fatal(err)
@@ -105,23 +91,14 @@ func TestDeliveryCanonicalEncoderReceiver(t *testing.T) {
 			} `json:"scopeMetrics"`
 		} `json:"resourceMetrics"`
 	}
-	accepted := make(chan struct{})
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
-			t.Error(err)
-			w.WriteHeader(400)
-			return
-		}
-		close(accepted)
-		_, _ = io.WriteString(w, `{}`)
-	}))
+	s := otlptest.NewSink()
 	defer s.Close()
 	readings := []Reading{{Name: MetricPowerUsageMW, Unit: UnitMilliwatts, DeviceUUID: "GPU-a", Evidence: EvidenceMeasured, IsInt: true, IntValue: 12500, TimestampUnix: 100}, {Name: MetricTotalEnergyMJ, Unit: UnitMillijoules, DeviceUUID: "GPU-a", Evidence: EvidenceMeasured, IsInt: true, IntValue: 9007199254740993, TimestampUnix: 100}}
 	var encoded bytes.Buffer
 	if err := WriteOTLPMetrics(&encoded, readings, ExportOptions{MaxReadings: 4, MaxBytes: 4096, HasCounterStart: true, CounterStartUnixNanos: 50}); err != nil {
 		t.Fatal(err)
 	}
-	d, err := NewDelivery(deliveryTestConfig(s))
+	d, err := NewDelivery(deliveryTestConfig(s.URL, s.Client()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +108,13 @@ func TestDeliveryCanonicalEncoderReceiver(t *testing.T) {
 	if err := d.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	<-accepted
+	reqs := s.Requests()
+	if len(reqs) != 1 {
+		t.Fatalf("%d requests, want 1", len(reqs))
+	}
+	if err := json.Unmarshal(reqs[0].Body, &received); err != nil {
+		t.Fatal(err)
+	}
 	if len(received.Resources) != 1 || len(received.Resources[0].Scopes) != 1 {
 		t.Fatal("resource scope lost")
 	}
@@ -179,14 +162,10 @@ func TestDeliveryTerminalResponses(t *testing.T) {
 		{"rejected payload", 400, `invalid secret payload`, 0, 0, 0, 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			var calls atomic.Int32
-			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				calls.Add(1)
-				w.WriteHeader(tt.status)
-				_, _ = io.WriteString(w, tt.body)
-			}))
+			s := otlptest.NewSink()
+			s.SetDefault(otlptest.Response{Status: tt.status, Body: tt.body})
 			defer s.Close()
-			d, err := NewDelivery(deliveryTestConfig(s))
+			d, err := NewDelivery(deliveryTestConfig(s.URL, s.Client()))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -197,7 +176,7 @@ func TestDeliveryTerminalResponses(t *testing.T) {
 			if !errors.Is(err, ErrDeliveryIncomplete) || strings.Contains(err.Error(), "secret") {
 				t.Fatalf("unsafe or missing error: %v", err)
 			}
-			if calls.Load() != 1 {
+			if len(s.Requests()) != 1 {
 				t.Fatal("terminal response retried")
 			}
 			st := d.Stats()
@@ -212,17 +191,10 @@ func TestDeliveryTerminalResponses(t *testing.T) {
 }
 
 func TestDeliveryQueueIncludesInflight(t *testing.T) {
-	entered := make(chan struct{})
 	release := make(chan struct{})
-	var body []byte
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ = io.ReadAll(r.Body)
-		close(entered)
-		<-release
-		_, _ = io.WriteString(w, `{}`)
-	}))
+	s := otlptest.NewSink(otlptest.HoldUntil(release))
 	defer s.Close()
-	c := deliveryTestConfig(s)
+	c := deliveryTestConfig(s.URL, s.Client())
 	c.MaxQueuedBatches = 1
 	c.MaxQueuedBytes = len(deliveryFixture)
 	c.MaxBatchBytes = len(deliveryFixture)
@@ -235,9 +207,9 @@ func TestDeliveryQueueIncludesInflight(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload[0] = 'X'
-	select {
-	case <-entered:
-	case <-time.After(5 * time.Second):
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, err := s.Await(ctx, 1); err != nil {
 		t.Fatal("worker did not send")
 	}
 	if err := d.Enqueue(context.Background(), []byte(deliveryFixture)); !errors.Is(err, ErrDeliveryFull) {
@@ -250,24 +222,16 @@ func TestDeliveryQueueIncludesInflight(t *testing.T) {
 	if err := d.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if string(body) != deliveryFixture {
+	if string(s.Requests()[0].Body) != deliveryFixture {
 		t.Fatal("caller payload alias")
 	}
 }
 
 func TestDeliveryBoundedShutdownAndCancellation(t *testing.T) {
-	entered := make(chan struct{}, 1)
-	release := make(chan struct{})
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		entered <- struct{}{}
-		select {
-		case <-release:
-		case <-r.Context().Done():
-		}
-	}))
+	s := otlptest.NewSink()
+	s.SetDefault(otlptest.Hold())
 	defer s.Close()
-	defer close(release)
-	c := deliveryTestConfig(s)
+	c := deliveryTestConfig(s.URL, s.Client())
 	c.ShutdownTimeout = 20 * time.Millisecond
 	c.RequestTimeout = 5 * time.Second
 	d, err := NewDelivery(c)
@@ -285,9 +249,9 @@ func TestDeliveryBoundedShutdownAndCancellation(t *testing.T) {
 	if err := d.Enqueue(context.Background(), []byte(deliveryFixture)); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-entered:
-	case <-time.After(5 * time.Second):
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, err := s.Await(ctx, 1); err != nil {
 		t.Fatal("worker not entered")
 	}
 	start := time.Now()
@@ -308,10 +272,10 @@ func TestDeliveryBoundedShutdownAndCancellation(t *testing.T) {
 }
 
 func TestDeliveryRetryBudget(t *testing.T) {
-	var calls atomic.Int32
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1); w.WriteHeader(429) }))
+	s := otlptest.NewSink()
+	s.SetDefault(otlptest.Fail(429))
 	defer s.Close()
-	d, err := NewDelivery(deliveryTestConfig(s))
+	d, err := NewDelivery(deliveryTestConfig(s.URL, s.Client()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,15 +285,15 @@ func TestDeliveryRetryBudget(t *testing.T) {
 	if err := d.Close(context.Background()); !errors.Is(err, ErrDeliveryIncomplete) {
 		t.Fatal(err)
 	}
-	if calls.Load() != 3 || d.Stats().RetryAttempts != 2 {
-		t.Fatalf("unbounded retry %+v %d", d.Stats(), calls.Load())
+	if n := len(s.Requests()); n != 3 || d.Stats().RetryAttempts != 2 {
+		t.Fatalf("unbounded retry %+v %d", d.Stats(), n)
 	}
 }
 
 func TestDeliveryRetryAfterHonorsElapsedBudget(t *testing.T) {
-	s := httptest.NewServer(http.NotFoundHandler())
+	s := otlptest.NewSink()
 	defer s.Close()
-	c := deliveryTestConfig(s)
+	c := deliveryTestConfig(s.URL, s.Client())
 	transport := new(deliveryRetryAfterTransport)
 	c.Client = &http.Client{Transport: transport}
 	c.BatchTimeout = 2 * time.Second
@@ -378,9 +342,9 @@ func (t deliveryBlockingTransport) RoundTrip(*http.Request) (*http.Response, err
 }
 
 func TestDeliveryShutdownReturnsWithUncooperativeTransport(t *testing.T) {
-	s := httptest.NewServer(http.NotFoundHandler())
+	s := otlptest.NewSink()
 	defer s.Close()
-	c := deliveryTestConfig(s)
+	c := deliveryTestConfig(s.URL, s.Client())
 	transport := deliveryBlockingTransport{make(chan struct{}), make(chan struct{})}
 	c.Client = &http.Client{Transport: transport}
 	c.ShutdownTimeout = 20 * time.Millisecond
@@ -415,9 +379,9 @@ func TestDeliveryShutdownReturnsWithUncooperativeTransport(t *testing.T) {
 }
 
 func TestDeliveryTransportErrorsAreBoundedAndPrivate(t *testing.T) {
-	s := httptest.NewServer(http.NotFoundHandler())
+	s := otlptest.NewSink()
 	defer s.Close()
-	c := deliveryTestConfig(s)
+	c := deliveryTestConfig(s.URL, s.Client())
 	transport := new(deliveryErrorTransport)
 	c.Client = &http.Client{Transport: transport}
 	d, err := NewDelivery(c)
@@ -441,7 +405,7 @@ func TestDeliveryConfiguration(t *testing.T) {
 		_, _ = io.WriteString(w, `{"additiveResponseField":true}`)
 	}))
 	defer s.Close()
-	c := deliveryTestConfig(s)
+	c := deliveryTestConfig(s.URL, s.Client())
 	for _, endpoint := range []string{"", "://invalid", "file:///file", "https://user:secret@example.com/v1/metrics", "https://example.com/v1/metrics?token=secret"} {
 		invalid := c
 		invalid.Endpoint = endpoint
@@ -462,9 +426,14 @@ func TestDeliveryConfiguration(t *testing.T) {
 }
 
 func TestDeliveryBatchControls(t *testing.T) {
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("invalid batch reached network") }))
+	s := otlptest.NewSink()
 	defer s.Close()
-	d, err := NewDelivery(deliveryTestConfig(s))
+	defer func() {
+		if n := len(s.Requests()); n != 0 {
+			t.Errorf("%d invalid batches reached the network", n)
+		}
+	}()
+	d, err := NewDelivery(deliveryTestConfig(s.URL, s.Client()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -484,9 +453,9 @@ func TestDeliveryBatchControls(t *testing.T) {
 }
 
 func TestDeliveryNilContextPreservesAdmission(t *testing.T) {
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, `{}`) }))
+	s := otlptest.NewSink()
 	defer s.Close()
-	d, err := NewDelivery(deliveryTestConfig(s))
+	d, err := NewDelivery(deliveryTestConfig(s.URL, s.Client()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -511,9 +480,9 @@ func TestDeliveryNilContextPreservesAdmission(t *testing.T) {
 }
 
 func TestDeliveryConcurrentClose(t *testing.T) {
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, `{}`) }))
+	s := otlptest.NewSink()
 	defer s.Close()
-	d, err := NewDelivery(deliveryTestConfig(s))
+	d, err := NewDelivery(deliveryTestConfig(s.URL, s.Client()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -531,14 +500,12 @@ func TestDeliveryConcurrentClose(t *testing.T) {
 }
 
 func TestDeliveryDoesNotFollowRedirect(t *testing.T) {
-	var unexpected atomic.Int32
-	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { unexpected.Add(1); _, _ = io.WriteString(w, `{}`) }))
+	sink := otlptest.NewSink()
 	defer sink.Close()
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, sink.URL, http.StatusTemporaryRedirect)
-	}))
+	s := otlptest.NewSink()
+	s.SetDefault(otlptest.Response{Status: http.StatusTemporaryRedirect, Header: http.Header{"Location": {sink.URL + "/v1/metrics"}}})
 	defer s.Close()
-	d, err := NewDelivery(deliveryTestConfig(s))
+	d, err := NewDelivery(deliveryTestConfig(s.URL, s.Client()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -548,7 +515,7 @@ func TestDeliveryDoesNotFollowRedirect(t *testing.T) {
 	if err := d.Close(context.Background()); !errors.Is(err, ErrDeliveryIncomplete) {
 		t.Fatal(err)
 	}
-	if unexpected.Load() != 0 || d.Stats().RejectedBatches != 1 {
+	if len(sink.Requests()) != 0 || d.Stats().RejectedBatches != 1 {
 		t.Fatal("redirect delivered outside explicit endpoint")
 	}
 }
@@ -572,10 +539,10 @@ func FuzzDeliveryResponse(f *testing.F) {
 
 const deliveryLogsFixture = `{"resourceLogs":[{"resource":{"attributes":[{"key":"host.id","value":{"stringValue":"node-a"}}]},"scopeLogs":[{"scope":{"name":"nvtelemetry"},"logRecords":[{"timeUnixNano":"100","body":{"stringValue":"device healthy"}}]}]}]}`
 
-func deliveryLogsTestConfig(server *httptest.Server) DeliveryConfig {
+func deliveryLogsTestConfig(baseURL string, client *http.Client) DeliveryConfig {
 	return DeliveryConfig{
-		Endpoint:           server.URL + "/v1/logs",
-		Client:             server.Client(),
+		Endpoint:           baseURL + "/v1/logs",
+		Client:             client,
 		MaxQueuedBatches:   4,
 		MaxQueuedBytes:     8192,
 		MaxBatchBytes:      4096,
@@ -591,30 +558,11 @@ func deliveryLogsTestConfig(server *httptest.Server) DeliveryConfig {
 }
 
 func TestLogsDeliverySuccessAndPartialSuccess(t *testing.T) {
-	var calls atomic.Int32
-	var gotMu sync.Mutex
-	var got [][]byte
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/logs" || r.Header.Get("Content-Type") != "application/json" {
-			t.Error("request configuration lost")
-		}
-		b, err := io.ReadAll(r.Body)
-		if err != nil {
-			t.Error(err)
-		}
-		gotMu.Lock()
-		got = append(got, b)
-		gotMu.Unlock()
-		call := calls.Add(1)
-		if call == 1 {
-			_, _ = io.WriteString(w, `{}`)
-			return
-		}
-		_, _ = io.WriteString(w, `{"partialSuccess":{"rejectedLogRecords":"2","errorMessage":"sample rejected"}}`)
-	}))
+	s := otlptest.NewSink(otlptest.OK())
+	s.SetDefault(otlptest.PartialLogs(2))
 	defer s.Close()
 
-	d, err := NewLogsDelivery(deliveryLogsTestConfig(s))
+	d, err := NewLogsDelivery(deliveryLogsTestConfig(s.URL, s.Client()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -634,26 +582,28 @@ func TestLogsDeliverySuccessAndPartialSuccess(t *testing.T) {
 	if stats.SucceededBatches != 1 || stats.PartialBatches != 1 || stats.RejectedLogRecords != 2 || stats.RejectedDataPoints != 0 {
 		t.Fatalf("unexpected stats: %+v", stats)
 	}
-	gotMu.Lock()
-	defer gotMu.Unlock()
-	if len(got) != 2 || string(got[0]) != deliveryLogsFixture || string(got[1]) != deliveryLogsFixture {
+	got := s.Requests()
+	if len(got) != 2 || string(got[0].Body) != deliveryLogsFixture || string(got[1].Body) != deliveryLogsFixture {
 		t.Fatal("protocol bytes changed")
+	}
+	for _, r := range got {
+		if r.Path != "/v1/logs" || r.Header.Get("Content-Type") != "application/json" {
+			t.Error("request configuration lost")
+		}
 	}
 }
 
 func TestLogsDeliverySignalSeparation(t *testing.T) {
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, `{}`)
-	}))
+	s := otlptest.NewSink()
 	defer s.Close()
 
-	dLogs, err := NewLogsDelivery(deliveryLogsTestConfig(s))
+	dLogs, err := NewLogsDelivery(deliveryLogsTestConfig(s.URL, s.Client()))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer dLogs.Close(context.Background())
 
-	dMetrics, err := NewDelivery(deliveryTestConfig(s))
+	dMetrics, err := NewDelivery(deliveryTestConfig(s.URL, s.Client()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -685,12 +635,11 @@ func TestLogsDeliverySignalSeparation(t *testing.T) {
 
 func TestLogsDeliverySignalResponseSeparation(t *testing.T) {
 	// If server sends rejectedDataPoints to logs delivery, it's invalid response.
-	sLogs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, `{"partialSuccess":{"rejectedDataPoints":1}}`)
-	}))
+	sLogs := otlptest.NewSink()
+	sLogs.SetDefault(otlptest.PartialMetrics(1))
 	defer sLogs.Close()
 
-	dLogs, err := NewLogsDelivery(deliveryLogsTestConfig(sLogs))
+	dLogs, err := NewLogsDelivery(deliveryLogsTestConfig(sLogs.URL, sLogs.Client()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -705,12 +654,11 @@ func TestLogsDeliverySignalResponseSeparation(t *testing.T) {
 	}
 
 	// If server sends rejectedLogRecords to metrics delivery, it's invalid response.
-	sMetrics := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, `{"partialSuccess":{"rejectedLogRecords":1}}`)
-	}))
+	sMetrics := otlptest.NewSink()
+	sMetrics.SetDefault(otlptest.PartialLogs(1))
 	defer sMetrics.Close()
 
-	dMetrics, err := NewDelivery(deliveryTestConfig(sMetrics))
+	dMetrics, err := NewDelivery(deliveryTestConfig(sMetrics.URL, sMetrics.Client()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -726,12 +674,10 @@ func TestLogsDeliverySignalResponseSeparation(t *testing.T) {
 }
 
 func TestLogsDeliveryOversizeAndBounds(t *testing.T) {
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, `{}`)
-	}))
+	s := otlptest.NewSink()
 	defer s.Close()
 
-	c := deliveryLogsTestConfig(s)
+	c := deliveryLogsTestConfig(s.URL, s.Client())
 	c.MaxBatchDataPoints = 2
 	d, err := NewLogsDelivery(c)
 	if err != nil {
@@ -759,18 +705,10 @@ func TestLogsDeliveryOversizeAndBounds(t *testing.T) {
 }
 
 func TestLogsDeliveryRetryAndOutage(t *testing.T) {
-	var calls atomic.Int32
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if calls.Add(1) == 1 {
-			w.WriteHeader(503)
-			_, _ = io.WriteString(w, "temporarily unavailable")
-			return
-		}
-		_, _ = io.WriteString(w, `{}`)
-	}))
+	s := otlptest.NewSink(otlptest.Response{Status: 503, Body: "temporarily unavailable"})
 	defer s.Close()
 
-	d, err := NewLogsDelivery(deliveryLogsTestConfig(s))
+	d, err := NewLogsDelivery(deliveryLogsTestConfig(s.URL, s.Client()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -787,13 +725,11 @@ func TestLogsDeliveryRetryAndOutage(t *testing.T) {
 }
 
 func TestLogsDeliveryAuthFailureAndRedaction(t *testing.T) {
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(401)
-		_, _ = io.WriteString(w, "unauthorized secret-sensitive-token")
-	}))
+	s := otlptest.NewSink()
+	s.SetDefault(otlptest.Response{Status: 401, Body: "unauthorized secret-sensitive-token"})
 	defer s.Close()
 
-	c := deliveryLogsTestConfig(s)
+	c := deliveryLogsTestConfig(s.URL, s.Client())
 	c.Headers = http.Header{"Authorization": []string{"Bearer super-secret-key"}}
 	d, err := NewLogsDelivery(c)
 	if err != nil {
