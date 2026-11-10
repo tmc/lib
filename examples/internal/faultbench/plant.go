@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/blindeval"
 )
 
 // A Class is a kind of planted fault.
@@ -307,15 +309,16 @@ func hookNames() []string {
 //	heldout/ID/            an empty artifact directory per held-out run
 //	order.txt              run IDs in execution order, one per line
 //
-// The analysis is given dir/blinded and nothing else. Seal refuses a dir
-// that already holds a key.
-func (k *Key) Seal(dir string) error {
+// The analysis is given dir/blinded and nothing else. Seal returns the
+// key's digest, which is recorded before any run: ReadKey refuses a key
+// with any other. Seal refuses a dir that already holds a key.
+func (k *Key) Seal(dir string) (string, error) {
 	sealed := filepath.Join(dir, "sealed")
 	if _, err := os.Stat(filepath.Join(sealed, "key.json")); err == nil {
-		return fmt.Errorf("seal: %s already holds a key", dir)
+		return "", fmt.Errorf("seal: %s already holds a key", dir)
 	}
 	if err := os.MkdirAll(filepath.Join(sealed, "hooks"), 0o700); err != nil {
-		return fmt.Errorf("seal: %w", err)
+		return "", fmt.Errorf("seal: %w", err)
 	}
 	var order bytes.Buffer
 	runs := []struct {
@@ -325,21 +328,22 @@ func (k *Key) Seal(dir string) error {
 	for _, rs := range runs {
 		for _, run := range rs.list {
 			if err := os.MkdirAll(filepath.Join(dir, rs.sub, run.ID), 0o755); err != nil {
-				return fmt.Errorf("seal: %w", err)
+				return "", fmt.Errorf("seal: %w", err)
 			}
 			if err := writeJSON(filepath.Join(sealed, "hooks", run.ID+".json"), HookFor(k.Fault(run))); err != nil {
-				return fmt.Errorf("seal: %w", err)
+				return "", fmt.Errorf("seal: %w", err)
 			}
 			fmt.Fprintln(&order, run.ID)
 		}
 	}
 	if err := os.WriteFile(filepath.Join(dir, "order.txt"), order.Bytes(), 0o644); err != nil {
-		return fmt.Errorf("seal: %w", err)
+		return "", fmt.Errorf("seal: %w", err)
 	}
-	if err := writeJSON(filepath.Join(sealed, "key.json"), k); err != nil {
-		return fmt.Errorf("seal: %w", err)
+	data, err := json.MarshalIndent(k, "", "\t")
+	if err != nil {
+		return "", fmt.Errorf("seal: %w", err)
 	}
-	return nil
+	return blindeval.Seal(filepath.Join(sealed, "key.json"), append(data, '\n'))
 }
 
 func writeJSON(path string, v any) error {
@@ -350,9 +354,10 @@ func writeJSON(path string, v any) error {
 	return os.WriteFile(path, append(data, '\n'), 0o600)
 }
 
-// ReadKey reads and checks a sealed key.
-func ReadKey(path string) (*Key, error) {
-	data, err := os.ReadFile(path)
+// ReadKey reads and checks the sealed key at path, whose digest Seal
+// returned.
+func ReadKey(path, digest string) (*Key, error) {
+	data, err := blindeval.Open(path, digest)
 	if err != nil {
 		return nil, fmt.Errorf("read key: %w", err)
 	}

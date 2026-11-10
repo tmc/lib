@@ -39,7 +39,8 @@ func TestPlantCheckScore(t *testing.T) {
 	if err := run([]string{"plant", "-dir", dir, "-seed", fmt.Sprint(seed)}, &out); err != nil {
 		t.Fatal(err)
 	}
-	k, err := faultbench.ReadKey(filepath.Join(dir, "sealed", "key.json"))
+	keySHA := field(t, out.String(), "key sha256 ")
+	k, err := faultbench.ReadKey(filepath.Join(dir, "sealed", "key.json"), keySHA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,10 +73,21 @@ func TestPlantCheckScore(t *testing.T) {
 			[]byte(fmt.Sprintf(`{"points":[{"concurrency":16,"valid":true,"summary":{"itl":{"n":100,"p99":%v}}}]}`, p99)))
 	}
 
-	if err := run([]string{"check", "-dir", dir}, &out); err != nil {
+	if err := run([]string{"check", "-dir", dir}, &out); err == nil {
+		t.Error("check without the key digest succeeded")
+	}
+	if err := run([]string{"check", "-dir", dir, "-key-sha256", keySHA}, &out); err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{"score", "-dir", dir}, &out); err != nil {
+	var commitOut bytes.Buffer
+	if err := run([]string{"commit", "-dir", dir}, &commitOut); err != nil {
+		t.Fatal(err)
+	}
+	predSHA := field(t, commitOut.String(), "predictions sha256 ")
+	if err := run([]string{"score", "-dir", dir, "-key-sha256", keySHA}, &out); err == nil || !strings.Contains(err.Error(), "not committed") {
+		t.Errorf("score without committed predictions: %v", err)
+	}
+	if err := run([]string{"score", "-dir", dir, "-key-sha256", keySHA, "-predictions-sha256", predSHA}, &out); err != nil {
 		t.Fatal(err)
 	}
 	got := out.String()
@@ -88,6 +100,7 @@ func TestPlantCheckScore(t *testing.T) {
 		"held-out runs measured: 39 of 40",
 		"NOT_RUN  " + k.HeldOut[0].ID + " (no servebench.json)",
 		"+1.000",
+		"null gate: CLAIM: accuracy 1.000; 0 of 99 shuffles",
 	} {
 		if !strings.Contains(got, s) {
 			t.Errorf("output lacks %q:\n%s", s, got)
@@ -106,9 +119,28 @@ func TestPlantCheckScore(t *testing.T) {
 		t.Errorf("leaks.log:\n%s", log)
 	}
 
-	// A held-out run's analysis must stop the scoring.
+	// Analysis added after the commit must stop the scoring, and so must
+	// a held-out run's analysis even when committed.
 	write(t, filepath.Join(dir, "analysis", "advise", k.HeldOut[1].ID+".json"), []byte(`{"items":[]}`))
-	if err := run([]string{"score", "-dir", dir}, &out); err == nil || !strings.Contains(err.Error(), "held-out") {
+	if err := run([]string{"score", "-dir", dir, "-key-sha256", keySHA, "-predictions-sha256", predSHA}, &out); err == nil || !strings.Contains(err.Error(), "analysis changed") {
+		t.Errorf("score with analysis added after the commit: %v", err)
+	}
+	commitOut.Reset()
+	if err := run([]string{"commit", "-dir", dir}, &commitOut); err != nil {
+		t.Fatal(err)
+	}
+	predSHA = field(t, commitOut.String(), "predictions sha256 ")
+	if err := run([]string{"score", "-dir", dir, "-key-sha256", keySHA, "-predictions-sha256", predSHA}, &out); err == nil || !strings.Contains(err.Error(), "held-out") {
 		t.Errorf("score with an analysed held-out run: %v", err)
 	}
+}
+
+// field returns the word after prefix on its line in out.
+func field(t *testing.T, out, prefix string) string {
+	t.Helper()
+	_, rest, ok := strings.Cut(out, prefix)
+	if !ok {
+		t.Fatalf("output lacks %q:\n%s", prefix, out)
+	}
+	return strings.Fields(rest)[0]
 }

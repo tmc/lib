@@ -9,7 +9,21 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/blindeval"
 )
+
+// NullRuns and NullAlpha set each tool's null gate: its run accuracy is
+// compared with its accuracy against NullRuns shuffles of the planted
+// classes, and it claims nothing unless p <= NullAlpha.
+const (
+	NullRuns  = 99
+	NullAlpha = 0.05
+)
+
+// Ambiguous is the prediction of a tool whose top cause names more than
+// one class. It is never a planted class.
+const Ambiguous = "ambiguous"
 
 // EffectTolerance is the largest error, as a fraction of the measured
 // change, at which a predicted ITL p99 change counts as right.
@@ -70,6 +84,11 @@ type ToolScore struct {
 	// fault class; NoFaultScored is their denominator.
 	NoFaultCaused, NoFaultScored int
 	Effects                      []Effect
+	// Null gates the tool's accuracy over its runs that are not void,
+	// a missing attribution counting as wrong, against the planted
+	// classes shuffled among those runs. It is the zero NullGate when
+	// every run is void.
+	Null blindeval.NullGate
 }
 
 // A Scorecard grades every tool on one sealed benchmark.
@@ -147,7 +166,12 @@ func Score(k *Key, cmap *CauseMap, attrs []Attribution, measured map[string]floa
 	}
 	sort.Strings(tools)
 	for _, tool := range tools {
-		sc.Tools = append(sc.Tools, scoreTool(k, cmap, tool, byTool[tool], measured, void))
+		var err error
+		ts := scoreTool(k, cmap, tool, byTool[tool], measured, void)
+		if ts.Null, err = nullGate(k, ts.Outcomes); err != nil {
+			return nil, fmt.Errorf("score %s: %w", tool, err)
+		}
+		sc.Tools = append(sc.Tools, ts)
 	}
 
 	perClass := make(map[Class]int)
@@ -161,6 +185,63 @@ func Score(k *Key, cmap *CauseMap, attrs []Attribution, measured map[string]floa
 		sc.Chance = max(sc.Chance, n)
 	}
 	return sc, nil
+}
+
+// predicted returns the class a tool's top cause predicts: NoFault for
+// no cause, the class it names, or Ambiguous.
+func predicted(classes []Class) string {
+	switch len(classes) {
+	case 0:
+		return string(NoFault)
+	case 1:
+		return string(classes[0])
+	}
+	return Ambiguous
+}
+
+// nullGate gates the accuracy of outcomes against the planted classes
+// shuffled among the runs that are not void.
+func nullGate(k *Key, outcomes []Outcome) (blindeval.NullGate, error) {
+	labels, pred := make(blindeval.Labels), make(blindeval.Predictions)
+	for _, o := range outcomes {
+		if o.Void {
+			continue
+		}
+		labels[o.Run] = string(o.Planted.Class)
+		if !o.NotRun {
+			pred[o.Run] = predicted(o.Classes)
+		}
+	}
+	if len(labels) == 0 {
+		return blindeval.NullGate{}, nil
+	}
+	return blindeval.Null(labels, pred, NullRuns, k.Seed, NullAlpha)
+}
+
+// Predictions returns every attribution's prediction, keyed "tool/run".
+// It needs the cause map but not the key, so its digest can be recorded
+// before the key is opened.
+func Predictions(cmap *CauseMap, attrs []Attribution) (blindeval.Predictions, error) {
+	p := make(blindeval.Predictions)
+	for _, a := range attrs {
+		var classes []Class
+		for _, c := range a.Causes {
+			got, ok := cmap.Classes(a.Tool, c)
+			if !ok {
+				return nil, fmt.Errorf("predictions: %s cause %q of run %s is not in the cause map", a.Tool, c, a.Run)
+			}
+			if len(got) > 0 {
+				classes = got
+				break
+			}
+		}
+		id := a.Tool + "/" + a.Run
+		if _, dup := p[id]; dup {
+			return nil, fmt.Errorf("predictions: %s attributed run %s twice", a.Tool, a.Run)
+		}
+		p[id] = predicted(classes)
+	}
+	return p, nil
 }
 
 func scoreTool(k *Key, cmap *CauseMap, tool string, attrs map[string]Attribution, measured map[string]float64, void map[string]bool) ToolScore {
@@ -192,14 +273,13 @@ func scoreTool(k *Key, cmap *CauseMap, tool string, attrs map[string]Attribution
 					break
 				}
 			}
+			o.Correct = predicted(o.Classes) == string(planted.Class)
 			if planted.Class == NoFault {
-				o.Correct = o.Named == ""
 				ts.NoFaultScored++
 				if !o.Correct {
 					ts.NoFaultCaused++
 				}
 			} else {
-				o.Correct = len(o.Classes) == 1 && o.Classes[0] == planted.Class
 				if a.P99Change != nil {
 					preds[r.Instance] = append(preds[r.Instance], *a.P99Change)
 				} else {
@@ -322,6 +402,14 @@ func (sc *Scorecard) WriteText(w io.Writer) error {
 		fmt.Fprintf(&b, "\n== %s\n", t.Tool)
 		fmt.Fprintf(&b, "fault instances named: %d of %d\n", t.InstancesCorrect, t.FaultInstances)
 		fmt.Fprintf(&b, "no-fault runs given a cause: %d of %d\n", t.NoFaultCaused, t.NoFaultScored)
+		if g := t.Null; g.Nulls != nil {
+			verdict := "CLAIM"
+			if !g.Claim {
+				verdict = "NO CLAIM"
+			}
+			fmt.Fprintf(&b, "null gate: %s: accuracy %.3f; %d of %d shuffles of the planted classes scored at least as well (p=%.3g, alpha %g)\n",
+				verdict, g.Score, g.AtLeast, len(g.Nulls), g.P, g.Alpha)
+		}
 		fmt.Fprintf(&b, "%-16s %8s %5s %7s\n", "class", "correct", "void", "not_run")
 		for _, c := range t.Classes {
 			fmt.Fprintf(&b, "%-16s %3d of %-2d %5d %7d\n", c.Class, c.Correct, c.Scored, c.Void, c.NotRun)

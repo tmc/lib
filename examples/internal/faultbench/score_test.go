@@ -430,3 +430,88 @@ func TestScoreInstanceNeedsEveryRun(t *testing.T) {
 		t.Errorf("%d instances named, want 8", a.InstancesCorrect)
 	}
 }
+
+// TestScoreNullGate checks that a tool claims only when it beats the
+// planted classes shuffled among its runs.
+func TestScoreNullGate(t *testing.T) {
+	k := plantDefault(t, testSeed)
+	byClass := func(f func(Fault) []string) []Attribution { return attribute(k, ToolAdvise, f) }
+	tests := []struct {
+		name  string
+		attrs []Attribution
+		claim bool
+	}{
+		{"oracle", byClass(func(f Fault) []string { return oracle[f.Class] }), true},
+		{"always no fault", byClass(func(Fault) []string { return oracle[NoFault] }), false},
+		{"always one class", byClass(func(Fault) []string { return oracle[ExtraSync] }), false},
+		{"ambiguous", attribute(k, ToolITL, func(Fault) []string { return []string{"H5_gpu_clock_power_dip"} }), false},
+	}
+	for _, tt := range tests {
+		sc, err := Score(k, DefaultCauseMap(), tt.attrs, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := sc.Tools[0].Null
+		if g.Claim != tt.claim || len(g.Nulls) != NullRuns || g.Alpha != NullAlpha {
+			t.Errorf("%s: accuracy %.3f, %d of %d nulls at least, claim %v; want claim %v", tt.name, g.Score, g.AtLeast, len(g.Nulls), g.Claim, tt.claim)
+		}
+		var buf bytes.Buffer
+		if err := sc.WriteText(&buf); err != nil {
+			t.Fatal(err)
+		}
+		want := "null gate: NO CLAIM"
+		if tt.claim {
+			want = "null gate: CLAIM"
+		}
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("%s: text lacks %q:\n%s", tt.name, want, buf.String())
+		}
+	}
+
+	// With every run void there is nothing to gate.
+	void := make(map[string]bool)
+	for _, r := range k.Blinded {
+		void[r.ID] = true
+	}
+	sc, err := Score(k, DefaultCauseMap(), byClass(func(f Fault) []string { return oracle[f.Class] }), nil, void)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := sc.Tools[0].Null; g.Nulls != nil || g.Claim {
+		t.Errorf("all void: null gate %+v", g)
+	}
+}
+
+func TestPredictions(t *testing.T) {
+	k := plantDefault(t, testSeed)
+	cmap := DefaultCauseMap()
+	attrs := attribute(k, ToolAdvise, func(f Fault) []string { return oracle[f.Class] })
+	attrs = append(attrs, Attribution{Tool: ToolITL, Run: k.Blinded[0].ID, Causes: []string{"H5_gpu_clock_power_dip"}})
+	p, err := Predictions(cmap, attrs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc, err := Score(k, cmap, attrs, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ts := range sc.Tools {
+		for _, o := range ts.Outcomes {
+			got, ok := p[ts.Tool+"/"+o.Run]
+			if o.NotRun != !ok || ok && (got == string(o.Planted.Class)) != o.Correct {
+				t.Errorf("%s %s: prediction %q, outcome %+v", ts.Tool, o.Run, got, o)
+			}
+		}
+	}
+	if p[ToolITL+"/"+k.Blinded[0].ID] != Ambiguous || len(p) != len(k.Blinded)+1 {
+		t.Errorf("predictions %v", p)
+	}
+	for name, bad := range map[string][]Attribution{
+		"unmapped cause": {{Tool: ToolAdvise, Run: "b001", Causes: []string{"made-up"}}},
+		"twice":          {attrs[0], attrs[0]},
+	} {
+		if _, err := Predictions(cmap, bad); err == nil {
+			t.Errorf("%s: Predictions succeeded", name)
+		}
+	}
+}

@@ -163,15 +163,31 @@ func TestPlantRejects(t *testing.T) {
 func TestSeal(t *testing.T) {
 	k := plantDefault(t, testSeed)
 	dir := t.TempDir()
-	if err := k.Seal(dir); err != nil {
+	digest, err := k.Seal(dir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := ReadKey(filepath.Join(dir, "sealed", "key.json"))
+	keyPath := filepath.Join(dir, "sealed", "key.json")
+	got, err := ReadKey(keyPath, digest)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(got, k) {
 		t.Error("key read back differs")
+	}
+	if _, err := ReadKey(keyPath, ""); err == nil {
+		t.Error("read a key with no recorded digest")
+	}
+	data, err := os.ReadFile(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := filepath.Join(t.TempDir(), "key.json")
+	if err := os.WriteFile(edited, bytes.Replace(data, []byte(`"b001"`), []byte(`"b000"`), 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadKey(edited, digest); err == nil {
+		t.Error("read a key edited after sealing")
 	}
 	order, err := os.ReadFile(filepath.Join(dir, "order.txt"))
 	if err != nil {
@@ -209,7 +225,7 @@ func TestSeal(t *testing.T) {
 			t.Errorf("fresh run %s: %d files, leaks %v", r.Run, r.Files, r.Leaks)
 		}
 	}
-	if err := k.Seal(dir); err == nil {
+	if _, err := k.Seal(dir); err == nil {
 		t.Error("sealed over an existing key")
 	}
 }
