@@ -3,16 +3,14 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/otlptest"
 )
 
 func TestDeliverSuppliedLogEvents(t *testing.T) {
@@ -22,15 +20,7 @@ func TestDeliverSuppliedLogEvents(t *testing.T) {
 	if err := nvtelemetry.WriteOTLPLogs(&payload, []nvtelemetry.Reading{r}, nvtelemetry.ExportOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	received := make(chan []byte, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, err := io.ReadAll(r.Body)
-		if err != nil {
-			t.Error(err)
-		}
-		received <- b
-		fmt.Fprint(w, `{}`)
-	}))
+	server := otlptest.NewSink()
 	defer server.Close()
 	input := filepath.Join(t.TempDir(), "events.json")
 	if err := os.WriteFile(input, payload.Bytes(), 0600); err != nil {
@@ -48,12 +38,11 @@ func TestDeliverSuppliedLogEvents(t *testing.T) {
 	if stats.SucceededBatches != 1 || stats.PendingBatches != 0 {
 		t.Fatal(stats)
 	}
-	select {
-	case got := <-received:
-		if !bytes.Equal(got, payload.Bytes()) {
-			t.Fatal("CLI changed supplied-event bytes")
-		}
-	default:
+	reqs := server.Requests()
+	if len(reqs) != 1 {
 		t.Fatal("no local consumer")
+	}
+	if !bytes.Equal(reqs[0].Body, payload.Bytes()) {
+		t.Fatal("CLI changed supplied-event bytes")
 	}
 }

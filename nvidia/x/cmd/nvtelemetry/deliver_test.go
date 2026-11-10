@@ -5,31 +5,21 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/otlptest"
 )
 
 func TestDeliverSignalsAndPartialSuccess(t *testing.T) {
 	for _, signal := range []string{"metrics", "logs"} {
 		t.Run(signal, func(t *testing.T) {
-			var calls atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				calls.Add(1)
-				if r.Header.Get("Content-Type") != "application/json" {
-					t.Error("wrong content type")
-				}
-				io.Copy(io.Discard, r.Body)
-				fmt.Fprint(w, `{}`)
-			}))
+			server := otlptest.NewSink()
 			defer server.Close()
 			var payload bytes.Buffer
 			readings := []nvtelemetry.Reading{{Name: nvtelemetry.MetricPowerUsageMW, Unit: nvtelemetry.UnitMilliwatts, DeviceUUID: "GPU-a", Evidence: nvtelemetry.EvidenceDerived, Value: 12345, TimestampUnix: 1000}}
@@ -55,49 +45,26 @@ func TestDeliverSignalsAndPartialSuccess(t *testing.T) {
 			if err := json.Unmarshal(out.Bytes(), &stats); err != nil {
 				t.Fatal(err)
 			}
-			if stats.SucceededBatches != 1 || stats.PendingBatches != 0 || calls.Load() != 1 {
-				t.Fatal(stats, calls.Load())
+			reqs := server.Requests()
+			if stats.SucceededBatches != 1 || stats.PendingBatches != 0 || len(reqs) != 1 {
+				t.Fatal(stats, len(reqs))
+			}
+			if reqs[0].Header.Get("Content-Type") != "application/json" {
+				t.Error("wrong content type")
 			}
 			other := "logs"
 			if signal == "logs" {
 				other = "metrics"
 			}
 			out.Reset()
-			if err := runDeliver([]string{"-config", config, "-input", input, "-signal", other}, &out, io.Discard); err == nil || calls.Load() != 1 {
+			if err := runDeliver([]string{"-config", config, "-input", input, "-signal", other}, &out, io.Discard); err == nil || len(server.Requests()) != 1 {
 				t.Fatal("mixed signals transmitted")
 			}
 		})
 	}
 }
 func TestServeOTLPBothSignalsDrain(t *testing.T) {
-	var metrics, logs atomic.Int32
-	completed := make(chan string, 2)
-	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var signal string
-		var first bool
-		if r.URL.Path == "/v1/logs" {
-			signal = "logs"
-			first = logs.Add(1) == 1
-		} else if r.URL.Path == "/v1/metrics" {
-			signal = "metrics"
-			first = metrics.Add(1) == 1
-		} else {
-			t.Error("unexpected route")
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		if _, err := io.Copy(io.Discard, r.Body); err != nil {
-			t.Error(err)
-			return
-		}
-		if _, err := fmt.Fprint(w, `{}`); err != nil {
-			t.Error(err)
-			return
-		}
-		if first {
-			completed <- signal
-		}
-	}))
+	receiver := otlptest.NewSink()
 	defer receiver.Close()
 	metricConfig := endpointConfigFile(t, endpointConfig{URL: receiver.URL + "/v1/metrics", Timeout: time.Second, MaxBytes: 4096})
 	logConfig := endpointConfigFile(t, endpointConfig{URL: receiver.URL + "/v1/logs", Timeout: time.Second, MaxBytes: 4096})
@@ -121,14 +88,13 @@ func TestServeOTLPBothSignalsDrain(t *testing.T) {
 	}()
 
 	// The deadline bounds a missing prerequisite; it does not establish success.
-	seen := make(map[string]bool)
-	for len(seen) != 2 {
-		select {
-		case signal := <-completed:
-			seen[signal] = true
-		case <-done:
-			t.Fatalf("serve stopped before both exports completed: %v", serveErr)
-		case <-guard.Done():
+	for _, path := range []string{"/v1/metrics", "/v1/logs"} {
+		if _, err := receiver.AwaitMatch(guard, func(r otlptest.Request) bool { return r.Path == path && r.Status == http.StatusOK }); err != nil {
+			select {
+			case <-done:
+				t.Fatalf("serve stopped before both exports completed: %v", serveErr)
+			default:
+			}
 			t.Fatal("both exports did not complete before the test deadline")
 		}
 	}
@@ -141,8 +107,20 @@ func TestServeOTLPBothSignalsDrain(t *testing.T) {
 	case <-guard.Done():
 		t.Fatal("serve did not drain after both exports completed")
 	}
-	if metrics.Load() == 0 || metrics.Load() != logs.Load() {
-		t.Fatal("signals were not paired/drained", metrics.Load(), logs.Load())
+	var metrics, logs uint64
+	for _, r := range receiver.Requests() {
+		switch {
+		case r.Status != http.StatusOK:
+		case r.Path == "/v1/metrics":
+			metrics++
+		case r.Path == "/v1/logs":
+			logs++
+		default:
+			t.Error("unexpected route", r.Path)
+		}
+	}
+	if metrics == 0 || metrics != logs {
+		t.Fatal("signals were not paired/drained", metrics, logs)
 	}
 	stats := make(map[string]nvtelemetry.DeliveryStats)
 	for _, line := range bytes.Split(output.Bytes(), []byte("\n")) {
@@ -164,15 +142,13 @@ func TestServeOTLPBothSignalsDrain(t *testing.T) {
 			t.Fatalf("%s delivery did not fully drain: %+v", signal, st)
 		}
 	}
-	if stats["metrics"].SucceededBatches != stats["logs"].SucceededBatches || stats["metrics"].SucceededBatches != uint64(metrics.Load()) || stats["logs"].SucceededBatches != uint64(logs.Load()) {
-		t.Fatal("delivery receipts differ from paired receiver acknowledgements", stats, metrics.Load(), logs.Load())
+	if stats["metrics"].SucceededBatches != stats["logs"].SucceededBatches || stats["metrics"].SucceededBatches != metrics || stats["logs"].SucceededBatches != logs {
+		t.Fatal("delivery receipts differ from paired receiver acknowledgements", stats, metrics, logs)
 	}
 }
 
 func TestDeliverPartialLogsReturnsIncomplete(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"partialSuccess":{"rejectedLogRecords":"1"}}`)
-	}))
+	server := otlptest.NewSink(otlptest.PartialLogs(1))
 	defer server.Close()
 	input := filepath.Join(t.TempDir(), "request.json")
 	if err := os.WriteFile(input, []byte(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[{}]}]}]}`), 0600); err != nil {
@@ -193,15 +169,9 @@ func TestDeliverPartialLogsReturnsIncomplete(t *testing.T) {
 }
 
 func TestDeliverConfiguredProviderAuthentication(t *testing.T) {
-	var accepted atomic.Int32
-	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("DD-API-KEY") != "private-test-key" {
-			w.WriteHeader(401)
-			return
-		}
-		accepted.Add(1)
-		fmt.Fprint(w, `{}`)
-	}))
+	// The first export carries the key and is accepted; the second
+	// lacks it and is refused.
+	receiver := otlptest.NewSink(otlptest.OK(), otlptest.Fail(401))
 	defer receiver.Close()
 	headers := filepath.Join(t.TempDir(), "headers.json")
 	if err := os.WriteFile(headers, []byte(`{"DD-API-KEY":"private-test-key"}`), 0600); err != nil {
@@ -216,7 +186,7 @@ func TestDeliverConfiguredProviderAuthentication(t *testing.T) {
 	if err := runDeliver([]string{"-config", endpointConfigFile(t, c), "-input", input, "-signal", "logs"}, &out, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if accepted.Load() != 1 || bytes.Contains(out.Bytes(), []byte("private-test-key")) {
+	if reqs := receiver.Requests(); len(reqs) != 1 || reqs[0].Header.Get("DD-API-KEY") != "private-test-key" || bytes.Contains(out.Bytes(), []byte("private-test-key")) {
 		t.Fatal("authentication or privacy failed")
 	}
 	c.HeadersFile = ""
@@ -228,7 +198,7 @@ func TestDeliverConfiguredProviderAuthentication(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &stats); err != nil {
 		t.Fatal(err)
 	}
-	if stats.AuthFailures != 1 || stats.SucceededBatches != 0 || accepted.Load() != 1 {
+	if reqs := receiver.Requests(); stats.AuthFailures != 1 || stats.SucceededBatches != 0 || len(reqs) != 2 || reqs[1].Header.Get("DD-API-KEY") != "" {
 		t.Fatal(stats)
 	}
 }
