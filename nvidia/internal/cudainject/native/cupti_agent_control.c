@@ -454,6 +454,23 @@ int main(int argc, char **argv) {
 		return 0;
 	}
 
+	/* module-digests loads one image of each length SHA-256 pads differently:
+	   a partial block with room for the length, one without, an exact block,
+	   and several blocks. Byte i of an image of length n is i*31+n, which the
+	   Go test rebuilds to hash independently. */
+	if (strcmp(scenario, "module-digests") == 0) {
+		static const size_t lengths[] = {1, 55, 56, 63, 64, 65, 119, 120, 1000};
+		static unsigned char image[1000];
+		int offered = 0;
+		for (size_t j = 0; j < sizeof lengths / sizeof lengths[0]; j++) {
+			for (size_t i = 0; i < lengths[j]; i++) image[i] = (unsigned char)(i * 31 + lengths[j]);
+			offered += cudaprof_test_load_module((uint32_t)(j + 1), image, lengths[j]);
+		}
+		printf("{\"scenario\":\"module-digests\",\"offered\":%d}\n", offered);
+		fflush(stdout);
+		return 0;
+	}
+
 	/* module-chains drives each way a launch reaches its module, with fake
 	   handles, and completes one kernel record per launch. The correlation
 	   id names the case; the Go test holds the module id each must carry:

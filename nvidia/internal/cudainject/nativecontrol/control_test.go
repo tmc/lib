@@ -10,6 +10,7 @@ package nativecontrol_test
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -103,6 +104,8 @@ type moduleRecord struct {
 	ID        uint32 `json:"module_id"`
 	Stored    bool   `json:"module_stored"`
 	Unchecked bool   `json:"module_unchecked"`
+	Size      int    `json:"module_size"`
+	SHA256    string `json:"module_sha256"`
 }
 
 // kindCounts is one kind's share of the producer's accounting.
@@ -3605,6 +3608,48 @@ func TestModuleTableOverflowIsRecorded(t *testing.T) {
 			}
 			if c.finalized.ModuleSeenMax != 256 {
 				t.Errorf("finalized module_seen_max = %d, want 256", c.finalized.ModuleSeenMax)
+			}
+		})
+	}
+}
+
+// TestModuleDigests checks the image digest the producer records against
+// crypto/sha256 over the bytes the harness loaded. The lengths cover each way
+// SHA-256 pads a final block. The digest is recorded whether or not the
+// budget let the image be stored: identity cannot depend on whether the
+// capture kept the bytes.
+func TestModuleDigests(t *testing.T) {
+	for _, budget := range []string{"", "8"} {
+		t.Run("file-budget="+budget, func(t *testing.T) {
+			env := []string{"CUDAPROF_MODULES=1"}
+			if budget != "" {
+				env = append(env, "CUDAPROF_MODULE_FILE_BYTES="+budget)
+			}
+			_, status, captures := runEnv(t, env, "module-digests")
+			if status.ExitStatus() != 0 {
+				t.Fatalf("harness exited %v", status)
+			}
+			c := only(t, captures)
+			lengths := []int{1, 55, 56, 63, 64, 65, 119, 120, 1000}
+			if len(c.modules) != len(lengths) {
+				t.Fatalf("module records = %d, want %d", len(c.modules), len(lengths))
+			}
+			for _, m := range c.modules {
+				if m.ID < 1 || int(m.ID) > len(lengths) {
+					t.Fatalf("module id %d not loaded by the harness", m.ID)
+				}
+				n := lengths[m.ID-1]
+				image := make([]byte, n)
+				for i := range image {
+					image[i] = byte(i*31 + n)
+				}
+				want := fmt.Sprintf("%x", sha256.Sum256(image))
+				if m.SHA256 != want {
+					t.Errorf("module %d (%d bytes) sha256 = %q, want %s", m.ID, n, m.SHA256, want)
+				}
+				if wantStored := budget == "" || n <= 8; m.Stored != wantStored {
+					t.Errorf("module %d (%d bytes) stored = %v, want %v", m.ID, n, m.Stored, wantStored)
+				}
 			}
 		})
 	}
