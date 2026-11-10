@@ -79,9 +79,26 @@ type State struct {
 	KV        any
 	Sampler   any
 	// Trace is the request's trace state, or nil when the request is not
-	// traced. The scheduler only carries it; a backend that traces steps
-	// traces every step that carries a state with a non-nil Trace.
+	// traced. The scheduler carries it, and tells it when prefill starts if
+	// it is a PrefillObserver; a backend that traces steps decides from its
+	// type which steps to trace.
 	Trace any
+}
+
+// A PrefillObserver is a State.Trace that is told when the scheduler hands
+// its request to the backend for prefill: when it calls Prefill, or when it
+// adds the request to a PrefillBatch or StartPrefill call. A streaming
+// backend may run the prompt's first rows later. PrefillStarted runs on a
+// scheduler goroutine and must return promptly.
+type PrefillObserver interface {
+	PrefillStarted(time.Time)
+}
+
+// notePrefill tells st's trace that its prefill starts at t.
+func notePrefill(st *State, t time.Time) {
+	if o, ok := st.Trace.(PrefillObserver); ok {
+		o.PrefillStarted(t)
+	}
 }
 
 // Backend performs model work. DecodeBatch must isolate per-state failures by
@@ -540,6 +557,7 @@ func (s *Scheduler) dispatchStep(queued []*sequence, active, inflight int, step 
 	reqIDs := make([]string, len(ready))
 	for i, seq := range ready {
 		reqIDs[i] = seq.state.ID
+		notePrefill(&seq.state, now)
 	}
 	wave := Wave{ID: waveID, Phase: "prefill", RequestIDs: reqIDs, StartedAt: now}
 	for i := range requests {
@@ -589,6 +607,7 @@ func (s *Scheduler) prefillLoop() {
 				RequestIDs: []string{seq.state.ID},
 				StartedAt:  time.Now(),
 			}
+			notePrefill(&seq.state, wave.StartedAt)
 			tok, err := s.backend.Prefill(WithWave(seq.ctx, wave), &seq.state)
 			s.mu.Lock()
 			s.metrics.Prefills++
@@ -676,6 +695,7 @@ func (s *Scheduler) prefillBatchLoop(backend BatchPrefiller) {
 		reqIDs := make([]string, len(ready))
 		for i, seq := range ready {
 			reqIDs[i] = seq.state.ID
+			notePrefill(&seq.state, started)
 		}
 		wave := Wave{ID: waveID, Phase: "prefill", RequestIDs: reqIDs, StartedAt: started}
 		for i := range requests {

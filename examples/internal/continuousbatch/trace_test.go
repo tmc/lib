@@ -2,8 +2,10 @@ package continuousbatch
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
+	"time"
 )
 
 // traceBackend records the Trace of every state each call sees.
@@ -86,5 +88,66 @@ func TestTraceReachesBackend(t *testing.T) {
 		if traced != c.want || plain != c.want {
 			t.Errorf("%s: %d traced and %d plain states, want %d of each", c.name, traced, plain, c.want)
 		}
+	}
+}
+
+// prefillClock records each PrefillStarted call.
+type prefillClock struct {
+	mu    sync.Mutex
+	calls []time.Time
+}
+
+func (c *prefillClock) PrefillStarted(t time.Time) {
+	c.mu.Lock()
+	c.calls = append(c.calls, t)
+	c.mu.Unlock()
+}
+
+// TestPrefillObserver checks that every prefill path tells the request's
+// trace once, after submission and before its first token.
+func TestPrefillObserver(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		backend Backend
+	}{
+		{"Prefill", &fakeBackend{}},
+		{"PrefillBatch", &fakeBatchBackend{}},
+		{"StartPrefill", &coalesceStreamBackend{}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newTestScheduler(t, tt.backend, Config{MaxActive: 2, MaxQueue: 8, MaxBatch: 2})
+			clocks := make([]*prefillClock, 6)
+			var wg sync.WaitGroup
+			for i := range clocks {
+				clocks[i] = &prefillClock{}
+				submitted := time.Now()
+				resp, err := s.Submit(context.Background(), Request{ID: fmt.Sprint(i), Prompt: "p", MaxTokens: 3, Trace: clocks[i]})
+				if err != nil {
+					t.Fatal(err)
+				}
+				wg.Go(func() {
+					var first time.Time
+					for range resp.Tokens {
+						if first.IsZero() {
+							first = time.Now()
+						}
+					}
+					if err := <-resp.Done; err != nil {
+						t.Error(err)
+					}
+					c := clocks[i]
+					c.mu.Lock()
+					defer c.mu.Unlock()
+					if len(c.calls) != 1 {
+						t.Errorf("request %d: %d PrefillStarted calls, want 1", i, len(c.calls))
+						return
+					}
+					if at := c.calls[0]; at.Before(submitted) || at.After(first) {
+						t.Errorf("request %d: prefill started %v, outside submit %v .. first token %v", i, at, submitted, first)
+					}
+				})
+			}
+			wg.Wait()
+		})
 	}
 }
