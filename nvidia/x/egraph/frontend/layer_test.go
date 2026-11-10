@@ -46,7 +46,8 @@ func TestImportLayerUnlowered(t *testing.T) {
 	}
 	m := readFacts(t, "Qwen3-0.6B")
 	l := &m.Layers[0]
-	l.MLP.Experts = &modelfacts.Experts{Count: 8, TopK: 2, Intermediate: 64, Router: "model.layers.0.mlp.gate.weight"}
+	l.MLP.Experts = &modelfacts.Experts{Count: 8, TopK: 2, Intermediate: 64, Router: "model.layers.0.mlp.gate.weight",
+		Score: modelfacts.ScoreSigmoid, SelectionBias: "model.layers.0.mlp.expert_bias", Normalize: true, Scale: 1}
 	l.MLP.Gate, l.MLP.Up, l.MLP.Down = modelfacts.Projection{}, modelfacts.Projection{}, modelfacts.Projection{}
 	lay, err := ImportLayer(m, 0, 2)
 	if err != nil {
@@ -57,6 +58,9 @@ func TestImportLayerUnlowered(t *testing.T) {
 	}
 	if got := lay.WeightMap["model.layers.0.mlp.gate.weight"]; !slices.Equal(got, []int{8, 1024}) {
 		t.Errorf("router shape %v, want [8 1024]", got)
+	}
+	if got := lay.WeightMap["model.layers.0.mlp.expert_bias"]; !slices.Equal(got, []int{8}) {
+		t.Errorf("selection bias shape %v, want [8]", got)
 	}
 }
 

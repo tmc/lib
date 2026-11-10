@@ -348,6 +348,9 @@ func (b *layerBuilder) mlpNorm() error {
 func (b *layerBuilder) experts() error {
 	e := b.facts.MLP.Experts
 	b.out.WeightMap[e.Router] = []int{e.Count, b.hidden}
+	if e.SelectionBias != "" {
+		b.out.WeightMap[e.SelectionBias] = []int{e.Count}
+	}
 	b.out.Holes = append(b.out.Holes, Hole{
 		Name:    "experts",
 		Inputs:  []string{"mlp_norm"},

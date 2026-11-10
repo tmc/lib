@@ -87,7 +87,15 @@ func TestValidate(t *testing.T) {
 		{"activation", func(m *Model) { m.Layers[0].MLP.Activation = "relu" }, "activation"},
 		{"mlp partial", func(m *Model) { m.Layers[0].MLP.Up.Weight = "" }, "gate, up and down"},
 		{"no mlp", func(m *Model) { m.Layers[0].MLP = MLP{Activation: "silu"} }, "neither"},
-		{"experts", func(m *Model) { m.Layers[0].MLP.Experts = &Experts{Count: 8, TopK: 9, Intermediate: 64, Router: "r"} }, "experts"},
+		{"experts", func(m *Model) {
+			m.Layers[0].MLP.Experts = &Experts{Count: 8, TopK: 9, Intermediate: 64, Router: "r", Score: ScoreSoftmax, Scale: 1}
+		}, "experts"},
+		{"expert score", func(m *Model) {
+			m.Layers[0].MLP.Experts = &Experts{Count: 8, TopK: 2, Intermediate: 64, Router: "r", Scale: 1}
+		}, "expert score"},
+		{"expert scale", func(m *Model) {
+			m.Layers[0].MLP.Experts = &Experts{Count: 8, TopK: 2, Intermediate: 64, Router: "r", Score: ScoreSigmoid}
+		}, "expert scale"},
 	}
 	for _, tt := range tests {
 		m := llama()

@@ -148,13 +148,33 @@ type MLP struct {
 
 // Experts describes a routed mixture of experts. Gate, Up and Down of the
 // enclosing MLP are then the shared experts, and are empty when there are
-// none.
+// none. For a token x the routed output is
+//
+//	s = Score(Router·x)
+//	E = the TopK experts by s + SelectionBias
+//	w_e = s_e / Σ_{e∈E} s_e if Normalize, else s_e
+//	y = Scale · Σ_{e∈E} w_e · Expert_e(x)
+//
+// where a missing SelectionBias is zero.
 type Experts struct {
 	Count        int    `json:"count"`
 	TopK         int    `json:"top_k"`
 	Intermediate int    `json:"intermediate"`
 	Router       string `json:"router"`
+	// Score is ScoreSoftmax, over all Count logits, or ScoreSigmoid.
+	Score string `json:"score"`
+	// SelectionBias names a [Count] tensor that moves expert selection but
+	// not the weights; empty for none.
+	SelectionBias string  `json:"selection_bias,omitempty"`
+	Normalize     bool    `json:"normalize,omitempty"`
+	Scale         float64 `json:"scale"`
 }
+
+// The router score functions.
+const (
+	ScoreSoftmax = "softmax"
+	ScoreSigmoid = "sigmoid"
+)
 
 // The MLP activations. ActivationGELUTanh is the tanh approximation of
 // GELU.
@@ -282,8 +302,13 @@ func (l *Layer) validate() error {
 		return errors.New("mlp needs gate, up and down weights and a positive intermediate size")
 	}
 	if e := mlp.Experts; e != nil {
-		if e.Count <= 0 || e.TopK <= 0 || e.TopK > e.Count || e.Intermediate <= 0 || e.Router == "" {
+		switch {
+		case e.Count <= 0 || e.TopK <= 0 || e.TopK > e.Count || e.Intermediate <= 0 || e.Router == "":
 			return fmt.Errorf("experts %d top %d intermediate %d router %q are inconsistent", e.Count, e.TopK, e.Intermediate, e.Router)
+		case e.Score != ScoreSoftmax && e.Score != ScoreSigmoid:
+			return fmt.Errorf("expert score %q is not softmax or sigmoid", e.Score)
+		case !(e.Scale > 0) || math.IsInf(e.Scale, 0):
+			return fmt.Errorf("expert scale %v must be positive", e.Scale)
 		}
 	} else if !dense {
 		return errors.New("mlp has neither dense weights nor experts")

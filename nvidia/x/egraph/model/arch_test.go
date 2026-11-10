@@ -42,7 +42,9 @@ func moeFacts(weights, kv string) *modelfacts.Model {
 	m.Weights, m.KVCache = weights, kv
 	for i := range m.Layers {
 		l := &m.Layers[i]
-		l.MLP.Experts = &modelfacts.Experts{Count: 64, TopK: 8, Intermediate: 2048, Router: fmt.Sprintf("model.layers.%d.mlp.gate.weight", i)}
+		l.MLP.Gate, l.MLP.Up, l.MLP.Down = modelfacts.Projection{}, modelfacts.Projection{}, modelfacts.Projection{}
+		l.MLP.Experts = &modelfacts.Experts{Count: 64, TopK: 8, Intermediate: 2048, Router: fmt.Sprintf("model.layers.%d.mlp.gate.weight", i),
+			Score: modelfacts.ScoreSigmoid, SelectionBias: fmt.Sprintf("model.layers.%d.mlp.expert_bias", i), Normalize: true, Scale: 1}
 		l.Attention.OutputGate = true
 		l.QKNorm = &modelfacts.QKNorm{Q: modelfacts.Norm{Weight: "q_norm", Eps: 1e-5}, K: modelfacts.Norm{Weight: "k_norm", Eps: 1e-5}}
 	}
@@ -100,9 +102,18 @@ func TestArchConfigFromFactsRefuses(t *testing.T) {
 		{"residual", func(m *modelfacts.Model) { m.Layers[0].Residual = 0.22 }, "residual"},
 		{"activation", func(m *modelfacts.Model) { m.Layers[0].MLP.Activation = "gelu_tanh" }, "activation"},
 		{"eps", func(m *modelfacts.Model) { m.Layers[1].MLPNorm.Eps = 1e-6 }, "eps"},
+		{"sliding window", func(m *modelfacts.Model) { m.Layers[0].Attention.SlidingWindow = 2048 }, "sliding window"},
+		{"softmax experts", func(m *modelfacts.Model) { m.Layers[0].MLP.Experts.Score = modelfacts.ScoreSoftmax }, "softmax expert scores"},
+		{"unnormalized experts", func(m *modelfacts.Model) { m.Layers[0].MLP.Experts.Normalize = false }, "unnormalized"},
+		{"expert scale", func(m *modelfacts.Model) { m.Layers[0].MLP.Experts.Scale = 2.826 }, "expert scale"},
+		{"shared experts", func(m *modelfacts.Model) {
+			m.Layers[0].MLP.Gate = modelfacts.Projection{Weight: "shared.gate"}
+			m.Layers[0].MLP.Up = modelfacts.Projection{Weight: "shared.up"}
+			m.Layers[0].MLP.Down = modelfacts.Projection{Weight: "shared.down"}
+		}, "shared experts"},
 	}
 	for _, tt := range tests {
-		m := testFacts(1024, 2048, 2, 16, 4, 64)
+		m := moeFacts("bf16", "bf16")
 		tt.mutate(m)
 		if _, err := ArchConfigFromFacts(m); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: ArchConfigFromFacts = %v, want error containing %q", tt.name, err, tt.want)

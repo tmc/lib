@@ -67,7 +67,7 @@ func TestEGCompileCLI(t *testing.T) {
 	denseCfgPath := filepath.Join(dir, "dense_facts.json")
 	writeFacts(t, denseCfgPath, testFacts(1024, 2048, 16, 16, 4, nil))
 	moeCfgPath := filepath.Join(dir, "moe_facts.json")
-	moe := testFacts(1024, 0, 24, 16, 2, &modelfacts.Experts{Count: 16, TopK: 4, Intermediate: 512})
+	moe := testFacts(1024, 0, 24, 16, 2, &modelfacts.Experts{Count: 16, TopK: 4, Intermediate: 512, Score: modelfacts.ScoreSigmoid, Normalize: true, Scale: 1})
 	moe.Weights, moe.KVCache = "nvfp4", "e4m3"
 	writeFacts(t, moeCfgPath, moe)
 

@@ -96,7 +96,8 @@ type ArchConfig struct {
 // ArchConfigFromFacts summarizes m as an [ArchConfig]. Every layer must
 // agree on the facts ArchConfig carries, and m must not need what the
 // compiled layer leaves out: post-norms, norm offsets, biases, a residual
-// multiplier, or an activation other than SiLU.
+// multiplier, an activation other than SiLU, a sliding window, shared
+// experts, or expert routing other than normalized, unscaled sigmoid.
 func ArchConfigFromFacts(m *modelfacts.Model) (ArchConfig, error) {
 	if err := m.Validate(); err != nil {
 		return ArchConfig{}, fmt.Errorf("arch config: %w", err)
@@ -153,6 +154,22 @@ func archLayerFits(l *modelfacts.Layer, c *ArchConfig) error {
 		return fmt.Errorf("residual multiplier %v is not compiled", l.Residual)
 	case l.MLP.Activation != "silu":
 		return fmt.Errorf("activation %s is not compiled", l.MLP.Activation)
+	case l.Attention.SlidingWindow != 0:
+		return fmt.Errorf("sliding window %d is not compiled", l.Attention.SlidingWindow)
+	}
+	if e := l.MLP.Experts; e != nil {
+		// BuildLayerProgram routes with a fixed cudalower.RowTopK:
+		// sigmoid scores, normalized, unscaled, and no shared experts.
+		switch {
+		case e.Score != modelfacts.ScoreSigmoid:
+			return fmt.Errorf("%s expert scores are not compiled", e.Score)
+		case !e.Normalize:
+			return fmt.Errorf("unnormalized expert weights are not compiled")
+		case e.Scale != 1:
+			return fmt.Errorf("expert scale %v is not compiled", e.Scale)
+		case l.MLP.Gate.Weight != "":
+			return fmt.Errorf("shared experts are not compiled")
+		}
 	}
 	return nil
 }
