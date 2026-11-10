@@ -260,11 +260,19 @@ func (a *Agent) buildTarget(cfg *ParsedConfig) (*runningTarget, error) {
 		sampler = &managedEndpointSampler{config: c, client: client, request: request, clock: nvtelemetry.RealClock{}}
 	} else if cfg.Mock {
 		fake := nvtelemetry.NewFakeSampler(nvtelemetry.DeviceMetadata{UUID: "GPU-mock", Model: "synthetic", Status: nvtelemetry.DeviceStatusOk})
+		start := time.Now()
 		fake.SetFallback(func(ctx context.Context) ([]nvtelemetry.Reading, error) {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			return []nvtelemetry.Reading{{Name: nvtelemetry.MetricPowerUsageMW, Unit: nvtelemetry.UnitMilliwatts, DeviceUUID: "GPU-mock", Evidence: nvtelemetry.EvidenceDerived, Backend: "mock", Value: 30000, TimestampUnix: time.Now().UnixNano()}}, nil
+			// Real samplers emit cumulative counters beside gauges; so does
+			// the mock. 30 W is 30 mJ per millisecond.
+			now := time.Now()
+			energy := uint64(now.Sub(start).Milliseconds()) * 30
+			return []nvtelemetry.Reading{
+				{Name: nvtelemetry.MetricPowerUsageMW, Unit: nvtelemetry.UnitMilliwatts, DeviceUUID: "GPU-mock", Evidence: nvtelemetry.EvidenceDerived, Backend: "mock", Value: 30000, TimestampUnix: now.UnixNano()},
+				{Name: nvtelemetry.MetricTotalEnergyMJ, Unit: nvtelemetry.UnitMillijoules, DeviceUUID: "GPU-mock", Evidence: nvtelemetry.EvidenceDerived, Backend: "mock", IsInt: true, IntValue: energy, TimestampUnix: now.UnixNano()},
+			}, nil
 		})
 		sampler = fake
 	} else {
@@ -391,11 +399,17 @@ func (a *Agent) buildTarget(cfg *ParsedConfig) (*runningTarget, error) {
 		}
 
 		if metricsDelivery != nil {
+			// A cumulative counter needs a known start time. Without one,
+			// leave counters out rather than fail the batch's gauges too.
 			available := make([]nvtelemetry.Reading, 0, len(numeric))
 			for _, r := range numeric {
-				if r.IsAvailable() {
-					available = append(available, r)
+				if !r.IsAvailable() {
+					continue
 				}
+				if kind, _ := nvtelemetry.LookupMetricKind(r.Name); kind == nvtelemetry.KindCounter && !opts.HasCounterStart {
+					continue
+				}
+				available = append(available, r)
 			}
 			if len(available) > 0 {
 				var encoded bytes.Buffer
