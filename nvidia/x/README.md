@@ -170,6 +170,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [redact](redact/) | Package redact removes what identifies a site from text before it is published: host names, IPv4 and IPv6 addresses, MAC addresses, GPU and other UUIDs, PCI bus IDs, serial numbers, user names in home paths, identifying JSON fields such as "host", and literal values of this host. |
 | [runid](runid/) | Package runid identifies the inputs of one run with a single digest. |
 | [safetensors](safetensors/) | Package safetensors reads and writes the Hugging Face safetensors format. |
+| [samplestat](samplestat/) | Package samplestat computes quantiles of sorted samples under a named rule, so a report can say which rule produced each number. |
 | [sassequiv](sassequiv/) | Package sassequiv compares two compilations of a kernel, from their SASS, to find a change in what they compute. |
 | [spanschema](spanschema/) | Package spanschema is the registered attribute vocabulary of the spans that cudaotlp and its producers export. |
 | [stepdesc](stepdesc/) | Package stepdesc defines the step descriptor: the one record a planner hands an executor for each serving step, and the log that keeps those records so a run can be replayed. |
