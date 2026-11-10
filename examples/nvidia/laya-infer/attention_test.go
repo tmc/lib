@@ -1,7 +1,7 @@
 package main
 
-// Correctness of the fused attention kernel against cudaref's online-attention
-// oracle. The kernel is the only thing under test, so these run without a model
+// Correctness of the fused attention kernel against cudaref's float64
+// attention oracle. The kernel is the only thing under test, so these run without a model
 // and need only a CUDA device.
 
 import (
@@ -38,22 +38,56 @@ func tf32(x float32) float32 {
 	return math.Float32frombits((b + 0x1000 + ((b >> 13) & 1)) &^ 0x1fff)
 }
 
-// attnRef computes the expected output with cudaref's oracle, row by row, using
-// attend for the per-row attention. It returns [B*T, nh*headDim] row-major, the
-// layout the kernel writes.
-func attnRef(t *testing.T, c attnCase, q, k, v []float32,
-	attend func(scores, values []float32, mask []bool, seqLen, headDim, tileSize int) ([]float32, error),
-) []float32 {
+// A rowFunc returns one attention output row from scaled scores, a mask
+// (true hides a key), and the row's values.
+type rowFunc func(scores []float64, masked []bool, v []float64) ([]float64, error)
+
+// oracleRow is cudaref's float64 attention oracle for flashHeadDim columns.
+func oracleRow(scores []float64, masked []bool, v []float64) ([]float64, error) {
+	return cudaref.Attention{HeadDim: flashHeadDim}.Row(scores, masked, v)
+}
+
+// online32 adapts one of cudaref's float32 online-attention mutants to a
+// rowFunc.
+func online32(fn func(scores, values []float32, mask []bool, seqLen, headDim, tileSize int) ([]float32, error)) rowFunc {
+	return func(scores []float64, masked []bool, v []float64) ([]float64, error) {
+		s32, v32 := make([]float32, len(scores)), make([]float32, len(v))
+		for i, x := range scores {
+			s32[i] = float32(x)
+		}
+		for i, x := range v {
+			v32[i] = float32(x)
+		}
+		out, err := fn(s32, v32, masked, len(scores), flashHeadDim, flashTile)
+		if err != nil {
+			return nil, err
+		}
+		row := make([]float64, len(out))
+		for i, x := range out {
+			row[i] = float64(x)
+		}
+		return row, nil
+	}
+}
+
+// attnRef computes the expected output row by row in float64, using row for
+// the per-row attention. It returns [B*T, nh*headDim] row-major, the layout
+// the kernel writes.
+func attnRef(t *testing.T, c attnCase, q, k, v []float32, row rowFunc) []float64 {
 	t.Helper()
 	hd, d := flashHeadDim, c.nh*flashHeadDim
-	scale := float32(1 / math.Sqrt(float64(hd)))
-	out := make([]float32, c.B*c.T*d)
-	scores := make([]float32, c.T)
+	scale := 1 / math.Sqrt(float64(hd))
+	out := make([]float64, c.B*c.T*d)
+	scores := make([]float64, c.T)
 	mask := make([]bool, c.T)
+	vals := make([]float64, c.T*hd)
 	for b := range c.B {
 		length := int(c.lens[b])
 		for h := range c.nh {
 			base := ((b * c.nh) + h) * c.T * hd
+			for i, x := range v[base : base+c.T*hd] {
+				vals[i] = float64(x)
+			}
 			for i := range c.T {
 				lo, hi := 0, -1
 				if i < length {
@@ -73,13 +107,13 @@ func attnRef(t *testing.T, c attnCase, q, k, v []float32,
 					for x := range hd {
 						dot += float64(tf32(q[base+i*hd+x])) * float64(tf32(k[base+j*hd+x]))
 					}
-					scores[j] = float32(dot) * scale
+					scores[j] = dot * scale
 				}
-				row, err := attend(scores, v[base:base+c.T*hd], mask, c.T, hd, flashTile)
+				r, err := row(scores, mask, vals)
 				if err != nil {
 					t.Fatalf("oracle: %v", err)
 				}
-				copy(out[(b*c.T+i)*d+h*hd:], row)
+				copy(out[(b*c.T+i)*d+h*hd:], r)
 			}
 		}
 	}
@@ -180,10 +214,10 @@ func attnRun(t *testing.T, dev *cuda.Device, k *kernels, c attnCase, q, kk, v []
 }
 
 // maxDelta returns the largest absolute difference between a and b.
-func maxDelta(a, b []float32) float64 {
+func maxDelta(a []float32, b []float64) float64 {
 	var mx float64
 	for i := range a {
-		if v := math.Abs(float64(a[i] - b[i])); v > mx {
+		if v := math.Abs(float64(a[i]) - b[i]); v > mx {
 			mx = v
 		}
 	}
@@ -262,7 +296,7 @@ func TestFlashAttention(t *testing.T) {
 			t.Run(kc.name+"/"+c.name, func(t *testing.T) {
 				q, kk, v := attnInputs(c, kc.half)
 				got := attnRun(t, dev, k, c, q, kk, v, kc.half)
-				want := attnRef(t, c, q, kk, v, cudaref.OnlineAttentionRow)
+				want := attnRef(t, c, q, kk, v, oracleRow)
 				if d := maxDelta(got, want); d > tol {
 					t.Fatalf("max |delta| = %g, want <= %g", d, tol)
 				} else {
@@ -302,10 +336,10 @@ func TestFlashAttentionMutants(t *testing.T) {
 	const tol = 5e-3
 	for _, mut := range []struct {
 		name string
-		fn   func(scores, values []float32, mask []bool, seqLen, headDim, tileSize int) ([]float32, error)
+		fn   rowFunc
 	}{
-		{"rescale", cudaref.OnlineAttentionRowMutantRescale},
-		{"no_normalizer", cudaref.OnlineAttentionRowMutantNoNormalizer},
+		{"rescale", online32(cudaref.OnlineAttentionRowMutantRescale)},
+		{"no_normalizer", online32(cudaref.OnlineAttentionRowMutantNoNormalizer)},
 	} {
 		for _, kc := range attnKernels {
 			t.Run(kc.name+"/"+mut.name, func(t *testing.T) {
