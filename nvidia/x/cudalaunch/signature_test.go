@@ -1,6 +1,8 @@
 package cudalaunch
 
 import (
+	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -48,6 +50,21 @@ func TestLaunchSignatureRejectsBeforeDriver(t *testing.T) {
 	sig.Params[0].Size = 8
 	if err := l.Launch(uint64(3)); err == nil || !strings.Contains(err.Error(), "size mismatch") {
 		t.Fatalf("Launch error = %v, want size mismatch", err)
+	}
+}
+
+func TestLaunchCheckRejectsBeforeDriver(t *testing.T) {
+	refused := errors.New("refused")
+	var got []any
+	l := Kernel(driver.Function(1)).WithCheck(func(args []any) error {
+		got = args
+		return refused
+	})
+	if err := l.Launch(uint32(3), float32(2)); err != refused {
+		t.Fatalf("Launch error = %v, want the check's error", err)
+	}
+	if want := []any{uint32(3), float32(2)}; !reflect.DeepEqual(got, want) {
+		t.Errorf("check saw %v, want %v", got, want)
 	}
 }
 

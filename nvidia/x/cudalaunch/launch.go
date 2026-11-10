@@ -39,6 +39,7 @@ type Launcher struct {
 	counter        *Counter
 	attrs          []driver.LaunchAttribute
 	sig            *Signature
+	check          func(args []any) error
 	sharedPlan     *cudashared.Plan
 	otherStatic    int64
 }
@@ -403,6 +404,14 @@ func (l *Launcher) WithSignature(sig Signature) *Launcher {
 	return l
 }
 
+// WithCheck sets a function that Launch calls with the resolved arguments
+// before it packs them. A non-nil error stops the launch before the driver
+// sees it and is returned as is.
+func (l *Launcher) WithCheck(check func(args []any) error) *Launcher {
+	l.check = check
+	return l
+}
+
 // Launch packs the provided Go arguments and dispatches the kernel.
 // If any cudalayout.Partition parameters are passed, launch grid dimensions are
 // automatically inferred and validated, and partition pointers, non-innermost
@@ -429,6 +438,11 @@ func (l *Launcher) Launch(args ...any) error {
 	}
 	if l.sig != nil {
 		if err := Validate(*l.sig, args...); err != nil {
+			return err
+		}
+	}
+	if l.check != nil {
+		if err := l.check(args); err != nil {
 			return err
 		}
 	}
