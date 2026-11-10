@@ -58,6 +58,33 @@ __device__ __forceinline__ float sigmoid_f32(float x) {
     return 1.0f / (1.0f + expf(-x));
 }
 
+// rope_turns returns pos*inv_freq/2π, the RoPE angle in turns, reduced to
+// [-0.5, 0.5]. The products keep their rounding error (1/2π and pos*f as
+// hi+lo), so the result is within about 2^-24 turns for pos below 2^24,
+// where rounding the angle to float first loses 2^-8 radians at 131072.
+// It matches eg_rope_turns in nvidia/x/tcgen05.
+__device__ __forceinline__ float rope_turns(float pos, float inv_freq) {
+    const float inv_2pi_hi = 0.159154937f;    // float(1/2π)
+    const float inv_2pi_lo = 6.42063824e-09f; // 1/2π - inv_2pi_hi
+    const float f_hi = __fmul_rn(inv_freq, inv_2pi_hi);
+    const float f_lo = fmaf(inv_freq, inv_2pi_lo, fmaf(inv_freq, inv_2pi_hi, -f_hi));
+    const float t_hi = __fmul_rn(pos, f_hi);
+    const float t_lo = fmaf(pos, f_lo, fmaf(pos, f_hi, -t_hi));
+    return __fadd_rn(t_hi - rintf(t_hi), t_lo);
+}
+
+// sincos_2pi sets *s and *c to sin and cos of turns*2π, for turns in
+// [-1, 1]. CUDA 13.5 issues PTX 9.5 sin/cos.approx.2pi.ftz.f32 (two MUFU
+// ops, 2^-20 max error); older toolkits use sincospif.
+__device__ __forceinline__ void sincos_2pi(float turns, float* s, float* c) {
+#if defined(__CUDACC_VER_MAJOR__) && (__CUDACC_VER_MAJOR__ > 13 || (__CUDACC_VER_MAJOR__ == 13 && __CUDACC_VER_MINOR__ >= 5))
+    asm("sin.approx.2pi.ftz.f32 %0, %1;" : "=f"(*s) : "f"(turns));
+    asm("cos.approx.2pi.ftz.f32 %0, %1;" : "=f"(*c) : "f"(turns));
+#else
+    sincospif(2.0f * turns, s, c);
+#endif
+}
+
 } // namespace mk_arch_device
 
 extern "C" {
@@ -176,10 +203,9 @@ __global__ void mk_qk_rmsnorm_rope_var(
             x0 = x0 * inv_rms * w0;
             x1 = x1 * inv_rms * w1;
         }
-        float angle = pos_f * d_inv_freq[pair_idx];
         float s = 0.0f;
         float c = 0.0f;
-        sincosf(angle, &s, &c);
+        mk_arch_device::sincos_2pi(mk_arch_device::rope_turns(pos_f, d_inv_freq[pair_idx]), &s, &c);
         c *= mscale;
         s *= mscale;
         head_ptr[d0] = x0 * c - x1 * s;
@@ -499,10 +525,10 @@ __global__ void mk_mla_kv_decompress_rope(
     for (int pair_idx = lane; pair_idx < half_rope; pair_idx += MK_WARP_SIZE) {
         float x0 = token_kpe[2 * pair_idx];
         float x1 = token_kpe[2 * pair_idx + 1];
-        float angle = pos_f * ((d_inv_freq != nullptr) ? d_inv_freq[pair_idx] : 0.0f);
+        float inv_freq = (d_inv_freq != nullptr) ? d_inv_freq[pair_idx] : 0.0f;
         float s = 0.0f;
         float c = 0.0f;
-        sincosf(angle, &s, &c);
+        mk_arch_device::sincos_2pi(mk_arch_device::rope_turns(pos_f, inv_freq), &s, &c);
         c *= mscale;
         s *= mscale;
         head_k[qk_nope_head_dim + 2 * pair_idx]     = x0 * c - x1 * s;
