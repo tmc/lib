@@ -194,18 +194,11 @@ func UploadModelToGPUAs(dev *cuda.Device, tracker *cudamem.Tracker, w *ModelWeig
 		if err != nil {
 			return nil, fmt.Errorf("upload layer %d post_norm: %w", i, err)
 		}
-		wq, err := upload(hw.WQ)
+		qkv, err := uploadGroup(arena, d, hw.WQ, hw.WK, hw.WV)
 		if err != nil {
-			return nil, fmt.Errorf("upload layer %d wq: %w", i, err)
+			return nil, fmt.Errorf("upload layer %d wq, wk, wv: %w", i, err)
 		}
-		wk, err := upload(hw.WK)
-		if err != nil {
-			return nil, fmt.Errorf("upload layer %d wk: %w", i, err)
-		}
-		wv, err := upload(hw.WV)
-		if err != nil {
-			return nil, fmt.Errorf("upload layer %d wv: %w", i, err)
-		}
+		wq, wk, wv := qkv[0], qkv[1], qkv[2]
 		qbias, _ := upload(hw.QBias)
 		kbias, _ := upload(hw.KBias)
 		vbias, _ := upload(hw.VBias)
@@ -213,14 +206,11 @@ func UploadModelToGPUAs(dev *cuda.Device, tracker *cudamem.Tracker, w *ModelWeig
 		if err != nil {
 			return nil, fmt.Errorf("upload layer %d wo: %w", i, err)
 		}
-		wgate, err := upload(hw.WGate)
+		gateUp, err := uploadGroup(arena, d, hw.WGate, hw.WUp)
 		if err != nil {
-			return nil, fmt.Errorf("upload layer %d wgate: %w", i, err)
+			return nil, fmt.Errorf("upload layer %d wgate, wup: %w", i, err)
 		}
-		wup, err := upload(hw.WUp)
-		if err != nil {
-			return nil, fmt.Errorf("upload layer %d wup: %w", i, err)
-		}
+		wgate, wup := gateUp[0], gateUp[1]
 		wdown, err := upload(hw.WDown)
 		if err != nil {
 			return nil, fmt.Errorf("upload layer %d wdown: %w", i, err)

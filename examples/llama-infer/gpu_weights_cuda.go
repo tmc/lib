@@ -80,25 +80,95 @@ func uploadWeights(arena *cudamem.Arena, d WeightDType, host []float32) (WeightS
 
 	// Half storage: allocate and copy the 16-bit words directly, so the device
 	// never holds a float32 copy of the tensor even transiently.
+	ws, err := uploadAdjacent(arena, d, packHalf(d, host))
+	if err != nil {
+		return WeightSlice{}, err
+	}
+	return ws[0], nil
+}
+
+// packHalf rounds host once to the 16-bit words of half dtype d.
+func packHalf(d WeightDType, host []float32) []uint16 {
 	packed := make([]uint16, len(host))
-	switch d {
-	case WeightF16:
-		for i, v := range host {
+	for i, v := range host {
+		if d == WeightF16 {
 			packed[i] = float32ToFloat16(v)
-		}
-	case WeightBF16:
-		for i, v := range host {
+		} else {
 			packed[i] = float32ToBfloat16(v)
 		}
 	}
-	s := cudamem.AllocIn[uint16](arena, "model-weight", len(packed))
+	return packed
+}
+
+// uploadAdjacent uploads parts, each packed in half dtype d, into one
+// allocation and returns a view of each, in order. The serving step reads
+// adjacent query, key and value views, and gate and up views, as one
+// concatenated projection (see adjacentHalf), so it needs no copy of them.
+func uploadAdjacent(arena *cudamem.Arena, d WeightDType, parts ...[]uint16) ([]WeightSlice, error) {
+	n := 0
+	for _, p := range parts {
+		n += len(p)
+	}
+	s := cudamem.AllocIn[uint16](arena, "model-weight", n)
 	if err := arena.Err(); err != nil {
-		return WeightSlice{}, err
+		return nil, err
 	}
-	if err := s.CopyFromHost(packed); err != nil {
-		return WeightSlice{}, err
+	ws := make([]WeightSlice, len(parts))
+	off := 0
+	for i, p := range parts {
+		v := s.Slice(off, off+len(p))
+		if err := v.CopyFromHost(p); err != nil {
+			return nil, err
+		}
+		ws[i] = WeightSlice{dtype: d, elems: len(p), half: v}
+		off += len(p)
 	}
-	return WeightSlice{dtype: d, elems: len(host), half: s}, nil
+	return ws, nil
+}
+
+// uploadGroup uploads hosts in mode d, adjacently in one allocation when d
+// is half precision and every tensor is present (see uploadAdjacent), and
+// one allocation each otherwise.
+func uploadGroup(arena *cudamem.Arena, d WeightDType, hosts ...[]float32) ([]WeightSlice, error) {
+	adjacent := d != WeightF32
+	for _, h := range hosts {
+		adjacent = adjacent && len(h) > 0
+	}
+	if !adjacent {
+		ws := make([]WeightSlice, len(hosts))
+		for i, h := range hosts {
+			var err error
+			if ws[i], err = uploadWeights(arena, d, h); err != nil {
+				return nil, err
+			}
+		}
+		return ws, nil
+	}
+	parts := make([][]uint16, len(hosts))
+	for i, h := range hosts {
+		parts[i] = packHalf(d, h)
+	}
+	return uploadAdjacent(arena, d, parts...)
+}
+
+// adjacentHalf returns ws as one slice if they are half-precision views,
+// in order and without gaps, of one allocation; see adjacentSpans.
+func adjacentHalf(ws ...WeightSlice) (cudamem.Slice[uint16], bool) {
+	if len(ws) == 0 || ws[0].dtype == WeightF32 {
+		return cudamem.Slice[uint16]{}, false
+	}
+	spans := make([]weightSpan, len(ws))
+	for i, w := range ws {
+		if w.dtype != ws[0].dtype || w.half.Len() != w.elems {
+			return cudamem.Slice[uint16]{}, false
+		}
+		spans[i] = weightSpan{ptr: uint64(w.half.Ptr()), elems: w.elems, cap: w.half.Cap()}
+	}
+	n, ok := adjacentSpans(spans)
+	if !ok {
+		return cudamem.Slice[uint16]{}, false
+	}
+	return ws[0].half.Slice(0, n), true
 }
 
 // WeightBytes returns the total device memory the model's weights occupy.
@@ -266,6 +336,16 @@ func uploadRetainedWeights(arena *cudamem.Arena, d WeightDType, t *RetainedTenso
 	if d == WeightF32 {
 		return uploadWeights(arena, d, t.DecodeFloat32())
 	}
+	ws, err := uploadAdjacent(arena, d, packRetained(d, t))
+	if err != nil {
+		return WeightSlice{}, err
+	}
+	return ws[0], nil
+}
+
+// packRetained returns t's values as the 16-bit words of half dtype d,
+// copying the source bytes through when t is already stored in d.
+func packRetained(d WeightDType, t *RetainedTensor) []uint16 {
 	packed := make([]uint16, t.Elems())
 	switch {
 	case t.DType == d.CheckpointDType():
@@ -281,14 +361,7 @@ func uploadRetainedWeights(arena *cudamem.Arena, d WeightDType, t *RetainedTenso
 			packed[i] = float32ToFloat16(bfloat16ToFloat32(binary.LittleEndian.Uint16(t.Raw[i*2:])))
 		}
 	default:
-		return uploadWeights(arena, d, t.DecodeFloat32())
+		return packHalf(d, t.DecodeFloat32())
 	}
-	s := cudamem.AllocIn[uint16](arena, "model-weight", len(packed))
-	if err := arena.Err(); err != nil {
-		return WeightSlice{}, err
-	}
-	if err := s.CopyFromHost(packed); err != nil {
-		return WeightSlice{}, err
-	}
-	return WeightSlice{dtype: d, elems: t.Elems(), half: s}, nil
+	return packed
 }

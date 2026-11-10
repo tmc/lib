@@ -71,15 +71,10 @@ func UploadRetainedModelToGPUAs(dev *cuda.Device, tracker *cudamem.Tracker, m *R
 		}{
 			{&layers[i].InputNorm, "input_norm", l.InputNorm},
 			{&layers[i].PostNorm, "post_norm", l.PostNorm},
-			{&layers[i].WQ, "wq", l.WQ},
-			{&layers[i].WK, "wk", l.WK},
-			{&layers[i].WV, "wv", l.WV},
 			{&layers[i].QBias, "q_bias", l.QBias},
 			{&layers[i].KBias, "k_bias", l.KBias},
 			{&layers[i].VBias, "v_bias", l.VBias},
 			{&layers[i].WO, "wo", l.WO},
-			{&layers[i].WGate, "wgate", l.WGate},
-			{&layers[i].WUp, "wup", l.WUp},
 			{&layers[i].WDown, "wdown", l.WDown},
 		} {
 			s, err := upload(fmt.Sprintf("layer %d %s", i, f.name), f.src)
@@ -87,6 +82,20 @@ func UploadRetainedModelToGPUAs(dev *cuda.Device, tracker *cudamem.Tracker, m *R
 				return nil, err
 			}
 			*f.dst = s
+		}
+		// The query, key and value weights share one allocation, and so
+		// do gate and up, which the serving step reads in place.
+		for _, g := range []struct {
+			name string
+			dst  []*WeightSlice
+			src  []*RetainedTensor
+		}{
+			{"wq, wk, wv", []*WeightSlice{&layers[i].WQ, &layers[i].WK, &layers[i].WV}, []*RetainedTensor{l.WQ, l.WK, l.WV}},
+			{"wgate, wup", []*WeightSlice{&layers[i].WGate, &layers[i].WUp}, []*RetainedTensor{l.WGate, l.WUp}},
+		} {
+			if err := uploadRetainedGroup(arena, d, g.dst, g.src); err != nil {
+				return nil, fmt.Errorf("upload layer %d %s: %w", i, g.name, err)
+			}
 		}
 	}
 
@@ -99,4 +108,36 @@ func UploadRetainedModelToGPUAs(dev *cuda.Device, tracker *cudamem.Tracker, m *R
 		dtype:       d,
 		arena:       arena,
 	}, nil
+}
+
+// uploadRetainedGroup uploads src into dst, adjacently in one allocation
+// when d is half precision and every tensor is present (see
+// uploadAdjacent), and one allocation each otherwise.
+func uploadRetainedGroup(arena *cudamem.Arena, d WeightDType, dst []*WeightSlice, src []*RetainedTensor) error {
+	adjacent := d != WeightF32
+	for _, t := range src {
+		adjacent = adjacent && t != nil && t.Elems() > 0
+	}
+	if !adjacent {
+		for i, t := range src {
+			s, err := uploadRetainedWeights(arena, d, t)
+			if err != nil {
+				return err
+			}
+			*dst[i] = s
+		}
+		return nil
+	}
+	parts := make([][]uint16, len(src))
+	for i, t := range src {
+		parts[i] = packRetained(d, t)
+	}
+	ws, err := uploadAdjacent(arena, d, parts...)
+	if err != nil {
+		return err
+	}
+	for i, w := range ws {
+		*dst[i] = w
+	}
+	return nil
 }

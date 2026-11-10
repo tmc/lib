@@ -524,6 +524,9 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 		qkvFP8, oFP8, guFP8 cudamem.Slice[byte]
 		downFP8, headFP8    cudamem.Slice[byte]
 	)
+	// Weights uploaded adjacently are read in place; otherwise, as for
+	// tensor-parallel shards, the step copies them into its own buffers.
+	inPlace := serveProjectionsInPlace(w.Layers, qDim, kvDim, inter, h)
 	if s.fp8 && w.fp8w != nil {
 		s.allocFP8Activations(a, R, h, qDim, inter)
 	} else if s.fp8 {
@@ -534,14 +537,16 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 		s.wScales = cudamem.AllocIn[float32](a, "serve-w-scales", numW)
 		s.xScales = cudamem.AllocIn[float32](a, "serve-x-scales", R)
 		s.outScales = cudamem.AllocIn[float32](a, "serve-out-scales", R)
-		qkvW = cudamem.AllocIn[uint16](a, "serve-qkv-staging", qkvDim*h)
-		guW = cudamem.AllocIn[uint16](a, "serve-gate-up-staging", 2*inter*h)
+		if inPlace == nil {
+			qkvW = cudamem.AllocIn[uint16](a, "serve-qkv-staging", qkvDim*h)
+			guW = cudamem.AllocIn[uint16](a, "serve-gate-up-staging", 2*inter*h)
+		}
 		qkvFP8 = cudamem.AllocIn[byte](a, "serve-qkv-weights-fp8", cfg.NumHiddenLayers*qkvDim*h)
 		oFP8 = cudamem.AllocIn[byte](a, "serve-o-weights-fp8", cfg.NumHiddenLayers*h*qDim)
 		guFP8 = cudamem.AllocIn[byte](a, "serve-gate-up-weights-fp8", cfg.NumHiddenLayers*2*inter*h)
 		downFP8 = cudamem.AllocIn[byte](a, "serve-down-weights-fp8", cfg.NumHiddenLayers*h*inter)
 		headFP8 = cudamem.AllocIn[byte](a, "serve-lm-head-weights-fp8", vocab*h)
-	} else {
+	} else if inPlace == nil {
 		qkvW = cudamem.AllocIn[uint16](a, "serve-qkv-weights", cfg.NumHiddenLayers*qkvDim*h)
 		guW = cudamem.AllocIn[uint16](a, "serve-gate-up-weights", cfg.NumHiddenLayers*2*inter*h)
 	}
@@ -585,29 +590,33 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 		layers = nil
 	}
 	for i, l := range layers {
-		q := qkvW
-		if !s.fp8 {
+		var q, g cudamem.Slice[uint16]
+		switch {
+		case inPlace != nil:
+			q, g = inPlace[i].qkv, inPlace[i].gateUp
+		case s.fp8:
+			q, g = qkvW, guW
+		default:
 			q = qkvW.Slice(i*qkvDim*h, (i+1)*qkvDim*h)
-		}
-		g := guW
-		if !s.fp8 {
 			g = guW.Slice(i*2*inter*h, (i+1)*2*inter*h)
 		}
-		for _, c := range []struct {
-			dst cudamem.Slice[uint16]
-			src WeightSlice
-		}{
-			{q.Slice(0, qDim*h), l.WQ},
-			{q.Slice(qDim*h, (qDim+kvDim)*h), l.WK},
-			{q.Slice((qDim+kvDim)*h, qkvDim*h), l.WV},
-			{g.Slice(0, inter*h), l.WGate},
-			{g.Slice(inter*h, 2*inter*h), l.WUp},
-		} {
-			if c.src.half.Len() != c.dst.Len() {
-				return nil, fmt.Errorf("serve step: layer %d: weight holds %d values, want %d", i, c.src.half.Len(), c.dst.Len())
-			}
-			if err := c.dst.CopyDeviceToDevice(c.src.half); err != nil {
-				return nil, fmt.Errorf("serve step: layer %d: %w", i, err)
+		if inPlace == nil {
+			for _, c := range []struct {
+				dst cudamem.Slice[uint16]
+				src WeightSlice
+			}{
+				{q.Slice(0, qDim*h), l.WQ},
+				{q.Slice(qDim*h, (qDim+kvDim)*h), l.WK},
+				{q.Slice((qDim+kvDim)*h, qkvDim*h), l.WV},
+				{g.Slice(0, inter*h), l.WGate},
+				{g.Slice(inter*h, 2*inter*h), l.WUp},
+			} {
+				if c.src.half.Len() != c.dst.Len() {
+					return nil, fmt.Errorf("serve step: layer %d: weight holds %d values, want %d", i, c.src.half.Len(), c.dst.Len())
+				}
+				if err := c.dst.CopyDeviceToDevice(c.src.half); err != nil {
+					return nil, fmt.Errorf("serve step: layer %d: %w", i, err)
+				}
 			}
 		}
 		if !s.fp8 {
@@ -2095,4 +2104,35 @@ func (s *serveStep) tunePlans() error {
 		}
 	}
 	return nil
+}
+
+// serveLayerWeights is one layer's concatenated query-key-value and
+// gate-up projections.
+type serveLayerWeights struct {
+	qkv, gateUp cudamem.Slice[uint16]
+}
+
+// serveProjectionsInPlace returns every layer's concatenated projections
+// as views of the engine's weights when each layer's query, key and value
+// weights, and its gate and up weights, are adjacent in one allocation of
+// the shape the step reads (see uploadAdjacent). It returns nil if any
+// layer's are not, and the step copies them.
+func serveProjectionsInPlace(layers []GPULayerWeights, qDim, kvDim, inter, h int) []serveLayerWeights {
+	out := make([]serveLayerWeights, len(layers))
+	for i, l := range layers {
+		if l.WQ.Len() != qDim*h || l.WK.Len() != kvDim*h || l.WV.Len() != kvDim*h ||
+			l.WGate.Len() != inter*h || l.WUp.Len() != inter*h {
+			return nil
+		}
+		qkv, ok := adjacentHalf(l.WQ, l.WK, l.WV)
+		if !ok {
+			return nil
+		}
+		gateUp, ok := adjacentHalf(l.WGate, l.WUp)
+		if !ok {
+			return nil
+		}
+		out[i] = serveLayerWeights{qkv, gateUp}
+	}
+	return out
 }
