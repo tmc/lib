@@ -15,6 +15,10 @@
 //     into unified declarative CUDA Tile operations (__tile_global__).
 //   - [TMALayoutRules]: introduces hardware layout hints satisfying Tensor Memory Accelerator (TMA)
 //     and Tensor Core alignment constraints (16-byte alignment, 2D box extents).
+//   - [EpilogueFP8Rules]: folds per-row FP8 quantization into the residual-add RMSNorm,
+//     SwiGLU and split-KV attention combine kernels before it; [EpilogueCost] prices
+//     both plans by roofline DRAM bytes and launches, and package cudalower lowers
+//     the fused terms.
 //   - [SubByteRules]: expands coverage for sub-byte quantized weight patterns (Q8_0, IQ2_XXS, FP8 e4m3/e5m2, FP4/e2m1),
 //     cleanly separating PTX bit-unswizzling rewrites from Tensor Core tile matrix multiplies (HMMA / MMA).
 //
