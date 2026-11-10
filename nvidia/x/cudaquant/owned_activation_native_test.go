@@ -279,188 +279,188 @@ func TestNativeOwnedActivationQuantReference(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	const (
-		rows = 4
-		cols = 64
-	)
-	hostInput := make([]float32, rows*cols)
-	for i := range hostInput {
-		sign := 1.0
-		if i%3 == 1 {
-			sign = -1.0
-		}
-		hostInput[i] = float32(sign * (math.Sin(float64(i+1)*0.19)*24.0 + 0.75))
-	}
-
-	formats := []ActivationFormat{
-		ActFormatBF16,
-		ActFormatFP8PerToken,
-		ActFormatMXFP8Block32,
-	}
-
-	for _, format := range formats {
-		layout, err := NewActivationLayout(format, rows, cols, RoundNearestEven)
-		if err != nil {
-			t.Fatal(err)
-		}
-		// Add 32 bytes of row padding to exercise non-trivial RowStrideBytes zeroing.
-		layout.RowStrideBytes += 32
-		if err := layout.Validate(); err != nil {
-			t.Fatal(err)
-		}
-
-		ref, err := QuantizeActivation(hostInput, layout)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		wantScales := ownedActivationScaleBytes(ref)
-
-		artifact, err := OwnedActivationArtifact(target, format)
-		if err != nil {
-			t.Fatal(err)
-		}
-		raw, err := artifact.Load(dev)
-		if err != nil {
-			t.Fatal(err)
-		}
-		rawModules = append(rawModules, raw)
-		module, err := cuda.OwnModule(dev, raw)
-		if err != nil {
-			t.Fatal(err)
-		}
-		rawModules[len(rawModules)-1] = 0
-		modules = append(modules, module)
-
-		kernel, err := module.Function(artifact.EntryPoint())
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		inDev, err := cudamem.Alloc[float32](dev, len(hostInput))
-		inputs = append(inputs, inDev)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := inDev.CopyFromHost(hostInput); err != nil {
-			t.Fatal(err)
-		}
-
-		valuesStorage, err := cudamem.Alloc[byte](dev, len(ref.Values)+64)
-		outputs = append(outputs, valuesStorage)
-		if err != nil {
-			t.Fatal(err)
-		}
-		valuesGuard := bytes.Repeat([]byte{0xa5}, valuesStorage.Len())
-		if err := valuesStorage.CopyFromHost(valuesGuard); err != nil {
-			t.Fatal(err)
-		}
-		valuesOut := valuesStorage.Slice(32, 32+len(ref.Values))
-
-		scalesStorage, err := cudamem.Alloc[byte](dev, len(wantScales)+64)
-		outputs = append(outputs, scalesStorage)
-		if err != nil {
-			t.Fatal(err)
-		}
-		scalesGuard := bytes.Repeat([]byte{0xa5}, scalesStorage.Len())
-		if err := scalesStorage.CopyFromHost(scalesGuard); err != nil {
-			t.Fatal(err)
-		}
-		scalesOut := scalesStorage.Slice(32, 32+len(wantScales))
-
-		args := []any{
-			inDev,
-			valuesOut,
-			scalesOut,
-			uint32(layout.Rows),
-			uint32(layout.Cols),
-			uint32(layout.RowStrideBytes),
-			uint32(layout.ScaleStride),
-		}
-		if _, err := artifact.Schema().Pack(args...); err != nil {
-			t.Fatal(err)
-		}
-		// Launch rows+1 CTAs to exercise the generated row < rows bounds check.
-		if err := cudalaunch.OwnedKernel(kernel).Grid(uint32(layout.Rows+1), 1, 1).Block(32, 1, 1).On(stream).Launch(args...); err != nil {
-			t.Fatal(err)
-		}
-		if err := stream.Synchronize(ctx); err != nil {
-			t.Fatal(err)
-		}
-
-		valuesReadback := make([]byte, valuesStorage.Len())
-		if err := valuesStorage.CopyToHost(valuesReadback); err != nil {
-			t.Fatal(err)
-		}
-		for i := range 32 {
-			if valuesReadback[i] != 0xa5 || valuesReadback[len(valuesReadback)-1-i] != 0xa5 {
-				t.Fatalf("%s: values guard byte overwritten at offset %d", format, i)
+	// The second shape gives LaunchDeviceActivationQuant four warps per row.
+	for _, shape := range []struct{ rows, cols int }{{4, 64}, {3, 2080}} {
+		rows, cols := shape.rows, shape.cols
+		hostInput := make([]float32, rows*cols)
+		for i := range hostInput {
+			sign := 1.0
+			if i%3 == 1 {
+				sign = -1.0
 			}
-		}
-		gotValues := valuesReadback[32 : 32+len(ref.Values)]
-		if !bytes.Equal(gotValues, ref.Values) {
-			t.Fatalf("%s: values mismatch:\ngot:  %x\nwant: %x", format, gotValues, ref.Values)
+			hostInput[i] = float32(sign * (math.Sin(float64(i+1)*0.19)*24.0 + 0.75))
 		}
 
-		scalesReadback := make([]byte, scalesStorage.Len())
-		if err := scalesStorage.CopyToHost(scalesReadback); err != nil {
-			t.Fatal(err)
+		formats := []ActivationFormat{
+			ActFormatBF16,
+			ActFormatFP8PerToken,
+			ActFormatMXFP8Block32,
 		}
-		for i := range 32 {
-			if scalesReadback[i] != 0xa5 || scalesReadback[len(scalesReadback)-1-i] != 0xa5 {
-				t.Fatalf("%s: scales guard byte overwritten at offset %d", format, i)
+
+		for _, format := range formats {
+			layout, err := NewActivationLayout(format, rows, cols, RoundNearestEven)
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-		gotScales := scalesReadback[32 : 32+len(wantScales)]
-		if !bytes.Equal(gotScales, wantScales) {
-			t.Fatalf("%s: scales mismatch:\ngot:  %x\nwant: %x", format, gotScales, wantScales)
-		}
+			// Add 32 bytes of row padding to exercise non-trivial RowStrideBytes zeroing.
+			layout.RowStrideBytes += 32
+			if err := layout.Validate(); err != nil {
+				t.Fatal(err)
+			}
 
-		// Mutated-byte negative control must fail comparison.
-		gotValues[len(gotValues)-1] ^= 0x01
-		if bytes.Equal(gotValues, ref.Values) {
-			t.Fatalf("%s: accepted mutated values output", format)
-		}
+			ref, err := QuantizeActivation(hostInput, layout)
+			if err != nil {
+				t.Fatal(err)
+			}
 
-		launchedDevAct, err := LaunchDeviceActivationQuant(ctx, dev, stream, target, inDev, layout)
-		if err != nil {
-			t.Fatalf("%s: LaunchDeviceActivationQuant: %v", format, err)
-		}
-		if launchedDevAct.Released() || launchedDevAct.Values.Ptr() == 0 {
-			t.Fatalf("%s: unexpected DeviceActivation state: %+v", format, launchedDevAct)
-		}
-		copiedAct, err := launchedDevAct.CopyToHost()
-		if err != nil {
-			_ = launchedDevAct.Release()
-			t.Fatalf("%s: launchedDevAct.CopyToHost: %v", format, err)
-		}
-		if !bytes.Equal(copiedAct.Values, ref.Values) || !bytes.Equal(ownedActivationScaleBytes(copiedAct), wantScales) {
-			_ = launchedDevAct.Release()
-			t.Fatalf("%s: DeviceActivation.CopyToHost mismatch against host reference", format)
-		}
-		if err := copiedAct.Release(); err != nil {
-			t.Fatalf("%s: copiedAct.Release: %v", format, err)
-		}
-		if err := launchedDevAct.Release(); err != nil {
-			t.Fatalf("%s: launchedDevAct.Release: %v", format, err)
-		}
-		if !launchedDevAct.Released() {
-			t.Fatalf("%s: launchedDevAct.Released() == false after Release", format)
-		}
+			wantScales := ownedActivationScaleBytes(ref)
 
-		launchedAct, err := LaunchOwnedActivationQuant(ctx, dev, stream, target, hostInput, layout)
-		if err != nil {
-			t.Fatalf("%s: LaunchOwnedActivationQuant: %v", format, err)
-		}
-		if !bytes.Equal(launchedAct.Values, ref.Values) || !bytes.Equal(ownedActivationScaleBytes(launchedAct), wantScales) {
-			t.Fatalf("%s: LaunchOwnedActivationQuant output mismatch against host reference", format)
-		}
-		if err := launchedAct.Release(); err != nil {
-			t.Fatalf("%s: launchedAct.Release: %v", format, err)
-		}
+			artifact, err := OwnedActivationArtifact(target, format)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := artifact.Load(dev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rawModules = append(rawModules, raw)
+			module, err := cuda.OwnModule(dev, raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rawModules[len(rawModules)-1] = 0
+			modules = append(modules, module)
 
-		t.Logf("format=%s entry=%s artifact=%s rows=%d cols=%d stride=%d scale_stride=%d values_bytes=%d scales_bytes=%d exact=true guards=preserved",
-			format, artifact.EntryPoint(), artifact.Digest(), layout.Rows, layout.Cols, layout.RowStrideBytes, layout.ScaleStride, len(ref.Values), len(wantScales))
+			kernel, err := module.Function(artifact.EntryPoint())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			inDev, err := cudamem.Alloc[float32](dev, len(hostInput))
+			inputs = append(inputs, inDev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := inDev.CopyFromHost(hostInput); err != nil {
+				t.Fatal(err)
+			}
+
+			valuesStorage, err := cudamem.Alloc[byte](dev, len(ref.Values)+64)
+			outputs = append(outputs, valuesStorage)
+			if err != nil {
+				t.Fatal(err)
+			}
+			valuesGuard := bytes.Repeat([]byte{0xa5}, valuesStorage.Len())
+			if err := valuesStorage.CopyFromHost(valuesGuard); err != nil {
+				t.Fatal(err)
+			}
+			valuesOut := valuesStorage.Slice(32, 32+len(ref.Values))
+
+			scalesStorage, err := cudamem.Alloc[byte](dev, len(wantScales)+64)
+			outputs = append(outputs, scalesStorage)
+			if err != nil {
+				t.Fatal(err)
+			}
+			scalesGuard := bytes.Repeat([]byte{0xa5}, scalesStorage.Len())
+			if err := scalesStorage.CopyFromHost(scalesGuard); err != nil {
+				t.Fatal(err)
+			}
+			scalesOut := scalesStorage.Slice(32, 32+len(wantScales))
+
+			args := []any{
+				inDev,
+				valuesOut,
+				scalesOut,
+				uint32(layout.Rows),
+				uint32(layout.Cols),
+				uint32(layout.RowStrideBytes),
+				uint32(layout.ScaleStride),
+			}
+			if _, err := artifact.Schema().Pack(args...); err != nil {
+				t.Fatal(err)
+			}
+			// Launch rows+1 CTAs to exercise the generated row < rows bounds check.
+			if err := cudalaunch.OwnedKernel(kernel).Grid(uint32(layout.Rows+1), 1, 1).Block(32, 1, 1).On(stream).Launch(args...); err != nil {
+				t.Fatal(err)
+			}
+			if err := stream.Synchronize(ctx); err != nil {
+				t.Fatal(err)
+			}
+
+			valuesReadback := make([]byte, valuesStorage.Len())
+			if err := valuesStorage.CopyToHost(valuesReadback); err != nil {
+				t.Fatal(err)
+			}
+			for i := range 32 {
+				if valuesReadback[i] != 0xa5 || valuesReadback[len(valuesReadback)-1-i] != 0xa5 {
+					t.Fatalf("%s: values guard byte overwritten at offset %d", format, i)
+				}
+			}
+			gotValues := valuesReadback[32 : 32+len(ref.Values)]
+			if !bytes.Equal(gotValues, ref.Values) {
+				t.Fatalf("%s: values mismatch:\ngot:  %x\nwant: %x", format, gotValues, ref.Values)
+			}
+
+			scalesReadback := make([]byte, scalesStorage.Len())
+			if err := scalesStorage.CopyToHost(scalesReadback); err != nil {
+				t.Fatal(err)
+			}
+			for i := range 32 {
+				if scalesReadback[i] != 0xa5 || scalesReadback[len(scalesReadback)-1-i] != 0xa5 {
+					t.Fatalf("%s: scales guard byte overwritten at offset %d", format, i)
+				}
+			}
+			gotScales := scalesReadback[32 : 32+len(wantScales)]
+			if !bytes.Equal(gotScales, wantScales) {
+				t.Fatalf("%s: scales mismatch:\ngot:  %x\nwant: %x", format, gotScales, wantScales)
+			}
+
+			// Mutated-byte negative control must fail comparison.
+			gotValues[len(gotValues)-1] ^= 0x01
+			if bytes.Equal(gotValues, ref.Values) {
+				t.Fatalf("%s: accepted mutated values output", format)
+			}
+
+			launchedDevAct, err := LaunchDeviceActivationQuant(ctx, dev, stream, target, inDev, layout)
+			if err != nil {
+				t.Fatalf("%s: LaunchDeviceActivationQuant: %v", format, err)
+			}
+			if launchedDevAct.Released() || launchedDevAct.Values.Ptr() == 0 {
+				t.Fatalf("%s: unexpected DeviceActivation state: %+v", format, launchedDevAct)
+			}
+			copiedAct, err := launchedDevAct.CopyToHost()
+			if err != nil {
+				_ = launchedDevAct.Release()
+				t.Fatalf("%s: launchedDevAct.CopyToHost: %v", format, err)
+			}
+			if !bytes.Equal(copiedAct.Values, ref.Values) || !bytes.Equal(ownedActivationScaleBytes(copiedAct), wantScales) {
+				_ = launchedDevAct.Release()
+				t.Fatalf("%s: DeviceActivation.CopyToHost mismatch against host reference", format)
+			}
+			if err := copiedAct.Release(); err != nil {
+				t.Fatalf("%s: copiedAct.Release: %v", format, err)
+			}
+			if err := launchedDevAct.Release(); err != nil {
+				t.Fatalf("%s: launchedDevAct.Release: %v", format, err)
+			}
+			if !launchedDevAct.Released() {
+				t.Fatalf("%s: launchedDevAct.Released() == false after Release", format)
+			}
+
+			launchedAct, err := LaunchOwnedActivationQuant(ctx, dev, stream, target, hostInput, layout)
+			if err != nil {
+				t.Fatalf("%s: LaunchOwnedActivationQuant: %v", format, err)
+			}
+			if !bytes.Equal(launchedAct.Values, ref.Values) || !bytes.Equal(ownedActivationScaleBytes(launchedAct), wantScales) {
+				t.Fatalf("%s: LaunchOwnedActivationQuant output mismatch against host reference", format)
+			}
+			if err := launchedAct.Release(); err != nil {
+				t.Fatalf("%s: launchedAct.Release: %v", format, err)
+			}
+
+			t.Logf("format=%s entry=%s artifact=%s rows=%d cols=%d stride=%d scale_stride=%d values_bytes=%d scales_bytes=%d exact=true guards=preserved",
+				format, artifact.EntryPoint(), artifact.Digest(), layout.Rows, layout.Cols, layout.RowStrideBytes, layout.ScaleStride, len(ref.Values), len(wantScales))
+		}
 	}
 }
 
