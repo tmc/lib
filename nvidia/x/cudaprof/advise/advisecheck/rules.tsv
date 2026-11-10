@@ -1,5 +1,5 @@
 id	sites	group	output	severity	inputs	thresholds	plant
-capture-idle	3	timeline	flag	read-first|cost	activity timeline; API journal (gaps idle attribution)	deviceIdleCriticalPct=50[R] duty.go:173; dominantIdleGapShare=25[M "one 63.8 ms gap out of 70.4 ms"] duty.go:562,650; minIdleShareOfSpan=1.0[U] duty.go:568; dominantGapConcentration=10[U] duty.go:578	host-idle
+capture-idle	3	timeline	flag	read-first|cost	activity timeline; API journal (gaps idle attribution)	deviceIdleCriticalPct=50[R] duty.go:187; dominantIdleGapShare=25[M "one 63.8 ms gap out of 70.4 ms"] duty.go:576,664; minIdleShareOfSpan=1.0[U] duty.go:582; dominantGapConcentration=10[U] duty.go:592	host-idle
 capture-incomplete	1	integrity	flag	read-first	capture-status.json	-	NOT_PLANTABLE: capture integrity; a host mutation of the capture, not a kernel cause
 capture-lossy	1	integrity	flag	cost	capture-status.json (dropped_records)	dropped_records>0[R] status.go:29	NOT_PLANTABLE: capture integrity; a host mutation of the capture, not a kernel cause
 chain-fusion	1	lane62	prediction	cost	activity timeline	chainKernelNs=microKernelMedianNs=10000[U] chain.go:15; minChainLen=3[R] chain.go:19; maxChainLen=8[U] chain.go:20; minChainRepeats=16[M "HC pre chain 86 times"] chain.go:24; chainSavingPct=1.0[M "fused HC pre removed about 1%"] chain.go:28; maxChainFindings=3[U] chain.go:30; overlap>half of occurrences `2*overlapping > len(c.starts)`[U] chain.go:181	launch-overhead
@@ -11,7 +11,7 @@ dtype-mismatch	1	timeline	flag	context	activity timeline (adjacent elementwise k
 dtype-untyped	1	timeline	flag	context	activity timeline (adjacent elementwise kernel names)	-	UNPLANTED: kernel-name heuristic; invariance control renames it
 elected-bulk-copy	1	static	flag	context	SASS	target==sm_90a[M "witnessed in the retained sm90a compiler control"] elected_bulk.go:100; backedge distance<=512[U] elected_bulk.go:35; R2UR-fed addresses>=2[U] elected_bulk.go:74; one copy per loop `len(copies) != 1`[U] elected_bulk.go:84	NOT_PLANTABLE: needs sm_90a
 exposed-comm	2	timeline	flag	cost|context	activity timeline (comm kernels, peer copies); multi-rank timelines	span>0[R] comm.go:247; exposedPct<1 gives context[U] comm.go:256	UNPLANTED: needs an NCCL capture on the 2xL4
-family-dominance	1	timeline	flag	read-first	profile kernel times or samples	pct>=50[R] duty.go:126; dispatches>=10[U] duty.go:126	UNPLANTED: fires on any capture one family dominates; scored as a precision cost
+family-dominance	1	timeline	flag	read-first	profile kernel times or samples; kernel activity records (dispatch count)	pct>=50[R] duty.go:140; dispatches>=10[U] duty.go:140	UNPLANTED: fires on any capture one family dominates; scored as a precision cost
 fastmath	1	static	flag	cost	PTX; SASS; cubin frame size	argument-reduction guard 105615[M "taken from nvcc and NVRTC output"] fastmath.go:77; frame>0 or local>0[M "use_fast_math took the stack frame to zero"] fastmath.go:60	UNPLANTED: plantable as precise sinf with a stack frame; no section 3.2 row
 fp4-dequant	2	static	flag	cost	SASS; arch feature table	PRMT>=2*warp MMAs[U] tensor.go:163; PRMT>=32 `c.permutes >= 2*minWarpMMA`[U] tensor.go:163; target supports tcgen05 or mxf4 `targetSupports(arch, "tcgen05")`[H] tensor.go:136	NOT_PLANTABLE: needs a tcgen05 or mxf4 target
 frame-size	1	static	flag	context	cubin .nv.info (EIATTR_FRAME_SIZE)	FrameSizeBytes>0[R] occupancy.go:36	register-spill
@@ -20,7 +20,7 @@ gpr-cliff	2	static	flag	cost	SASS (live GPR); arch	peakGPR>128[H] analyze.go:270
 gpr-limit	1	static	flag	read-first	SASS (live GPR)	peakGPR>255[H] analyze.go:259	register-spill
 grid-starvation	1	geometry	flag	context	launch geometry labels; SM count	GridBlocks<SMCount[R] geometry.go:147	latency-tiny-grid
 host-cost	1	timeline	flag	cost|context	API journal; memcpy activity	calls>=2[R] host.go:370; instantiates>=2 and 2*instantiates>=graph launches[U] host.go:383; negligibleDeviceNanos=500000[U] rank.go:306; negligibleHostSharePct=1.0[U] host.go:32	host-idle
-host-dispatch	1	timeline	flag	read-first	API journal (correlation); activity timeline	overhead/span>0.15[U] dispatch.go:62; dominant gap 25[M "one 63.8 ms gap out of 70.4 ms"] duty.go:562	host-idle
+host-dispatch	1	timeline	flag	read-first	API journal (correlation); activity timeline	overhead/span>0.15[U] dispatch.go:62; dominant gap 25[M "one 63.8 ms gap out of 70.4 ms"] duty.go:576	host-idle
 host-loop	1	timeline	flag	cost	activity timeline	same-kernel launches>=50[U] sequence.go:265	launch-overhead
 idle-base	1	base	bound	cost	base capture; target capture (decode-step idle)	idleDelta>=0.01 ms/step[U] advise_base.go:240	NOT_PLANTABLE: upper bound against a base capture; scored by G3 pairs
 iket-buffer-overflow	1	iket	flag	read-first	IKET trace (header/segment drops)	totalDropped>0[R] iket.go:585	NOT_PLANTABLE: instrument integrity; IKET ring drops
@@ -43,7 +43,7 @@ mma-remark	1	static	flag	cost	compiler remarks	-	NOT_PLANTABLE: needs tileiras c
 occupancy	1	static	flag	cost	cubin .nv.info; PTX tcgen05.alloc; launch geometry; device table	Occupancy<1.0[R] occupancy.go:84; 128 threads/block default[U] occupancy.go:22	occupancy-limit
 op-base	1	base	bound	cost	base capture; target capture (decode-step op table)	delta>=0.008 ms/step[U] advise_base.go:222; gemm skip rel<0.025 and delta<0.05 ms[U] advise_base.go:227	NOT_PLANTABLE: upper bound against a base capture; scored by G3 pairs
 op-prefill-base	1	base	bound	cost	base capture; target capture (prefill op table)	token grids within 2x[U] advise_base.go:248; delta>=0.10 ms/step[U] advise_base.go:256	NOT_PLANTABLE: upper bound against a base capture; scored by G3 pairs
-opaque-duty	1	integrity	flag	read-first	activity timeline (graph replay envelopes)	deviceIdleCriticalPct=50[R] duty.go:352	NOT_PLANTABLE: capture-mode control (graph replay), section 3.3.3
+opaque-duty	1	integrity	flag	read-first	activity timeline (graph replay envelopes)	deviceIdleCriticalPct=50[R] duty.go:366	NOT_PLANTABLE: capture-mode control (graph replay), section 3.3.3
 ptx-arch	1	static	flag	read-first	PTX	module target below instruction minimum `!architectureCompatible(target, req)`[R] analyze.go:335	NOT_PLANTABLE: module cannot run on the target; integrity check
 ptx-mad-wide	1	static	flag	context	PTX (no SASS for kernel)	target>=sm_90[H] analyze.go:365; 2 rows per kernel[U] analyze.go:424	UNPLANTED: static PTX pattern read only without SASS
 ptx-scalar-load	2	static	flag	cost	PTX (no SASS for kernel)	target>=sm_90[H] analyze.go:365; 3 rows then a summary[U] analyze.go:386	UNPLANTED: static PTX pattern read only without SASS

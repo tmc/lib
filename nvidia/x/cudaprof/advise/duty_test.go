@@ -851,3 +851,61 @@ func TestAdvice_UniformGapsAreNotASingleStall(t *testing.T) {
 		}
 	}
 }
+
+// TestDominanceCountsLaunchesNotPCSamples checks that the dispatch count
+// behind the dominance finding comes from kernel activity records. Under
+// --pcsampling each sampled instruction is a sample named after its kernel,
+// and counting those made one launch read as dozens.
+func TestDominanceCountsLaunchesNotPCSamples(t *testing.T) {
+	tests := []struct {
+		name      string
+		launches  int
+		pcSamples int
+		want      string // "" for no finding
+	}{
+		{"one launch sampled at 30 PCs", 1, 30, ""},
+		{"15 launches sampled at 30 PCs", 15, 30, "across 15 dispatches"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var samples []*profile.Sample
+			for i := 0; i < tt.launches; i++ {
+				samples = append(samples, &profile.Sample{
+					Value: []int64{100_000, 0},
+					Label: map[string][]string{"name": {"k06"}, "subtype": {"kernel"}, "stream": {"7"}},
+				})
+			}
+			fn := &profile.Function{Name: "k06.SASS", Filename: "module-0000.sass"}
+			for i := 0; i < tt.pcSamples; i++ {
+				samples = append(samples, &profile.Sample{
+					Location: []*profile.Location{{Line: []profile.Line{{Function: fn, Line: int64(i + 1)}}}},
+					Value:    []int64{0, 50},
+					Label:    map[string][]string{"module_id": {"21"}},
+				})
+			}
+			cap := testCapture(nil, journaltest.CompleteStatus())
+			cap.Profile = &profile.Profile{
+				SampleType: []*profile.ValueType{
+					{Type: "kernel_time", Unit: "nanoseconds"},
+					{Type: "pc_samples", Unit: "samples"},
+				},
+				Sample: samples,
+			}
+			kernelTimes, totalTime := computeProfileTimes(cap)
+			report := &Report{}
+			auditKernelFamilyDominance(cap, report, kernelTimes, totalTime, hasDeviceTiming(cap))
+			var got []string
+			for _, item := range report.Items {
+				if item.Rule == "family-dominance" {
+					got = append(got, item.Finding)
+				}
+			}
+			switch {
+			case tt.want == "" && len(got) > 0:
+				t.Errorf("dominance fired on %d launch(es): %s", tt.launches, got[0])
+			case tt.want != "" && (len(got) != 1 || !strings.Contains(got[0], tt.want)):
+				t.Errorf("dominance findings = %q, want one containing %q", got, tt.want)
+			}
+		})
+	}
+}

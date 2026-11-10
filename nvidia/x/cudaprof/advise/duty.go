@@ -85,6 +85,29 @@ func dominanceRecommendation(graphReplays int) string {
 	return "Restructure per-row dispatches into batched GEMM / GEMV operations or capture the entire layer sequence into a CUDA Graph."
 }
 
+// kernelDispatches counts the launches of each kernel a capture records.
+//
+// Only a kernel activity record is a launch. A PC-sampling capture adds a
+// sample per sampled instruction to the same profile under the same kernel
+// name, so counting samples counted instructions: a kernel launched once and
+// sampled at 106 PCs read as 107 dispatches, and the dominance finding fired
+// on every null capture taken with --pcsampling.
+func kernelDispatches(cap *cudacapture.Capture) map[string]int {
+	counts := make(map[string]int)
+	if cap == nil || cap.Profile == nil {
+		return counts
+	}
+	for _, s := range cap.Profile.Sample {
+		if sub := s.Label["subtype"]; len(sub) != 1 || sub[0] != "kernel" {
+			continue
+		}
+		if k := extractKernelNameFromSample(s); k != "" {
+			counts[k]++
+		}
+	}
+	return counts
+}
+
 func auditKernelFamilyDominance(cap *cudacapture.Capture, report *Report, kernelTimes map[string]int64, totalTime int64, hasTiming bool) {
 	if totalTime <= 0 || len(kernelTimes) == 0 {
 		return
@@ -93,16 +116,7 @@ func auditKernelFamilyDominance(cap *cudacapture.Capture, report *Report, kernel
 	familyTimes := make(map[string]int64)
 	familyCounts := make(map[string]int)
 
-	kernelCounts := make(map[string]int)
-	if cap.Profile != nil {
-		for _, s := range cap.Profile.Sample {
-			k := extractKernelNameFromSample(s)
-			if k != "" {
-				kernelCounts[k]++
-			}
-		}
-	}
-
+	kernelCounts := kernelDispatches(cap)
 	for k, t := range kernelTimes {
 		parts := strings.Split(k, "_")
 		family := k
