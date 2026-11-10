@@ -86,7 +86,9 @@ type IKETDiffNode struct {
 // length is arm B's span length, or arm A's for a node arm B lacks. Spans keep arm
 // B's timeline; a node only arm A has is placed at its offset within its
 // parent in arm A. The trace and span IDs are derived from the inputs, so
-// the same inputs give the same output.
+// the same inputs give the same output; the trace ID also hashes
+// [SchemaVersion] and the comparison method, so a trace built under another
+// vocabulary or method gets a new ID.
 func DiffIKETSpans(armAName string, spansA []Span, armBName string, spansB []Span) ([]Span, *IKETDiffSummary, error) {
 	if armAName == "" || armBName == "" {
 		return nil, nil, errors.New("cudaotlp: iket diff: empty arm name")
@@ -103,14 +105,16 @@ func DiffIKETSpans(armAName string, spansA []Span, armBName string, spansB []Spa
 		return nil, nil, fmt.Errorf("cudaotlp: iket diff: arm %s: %w", armBName, err)
 	}
 
+	o := defaultIKETDiffOptions
 	d := &iketDiffer{
 		armA:    armAName,
 		armB:    armBName,
-		traceID: iketDiffTraceID(armAName, spansA, armBName, spansB),
+		opts:    o,
+		traceID: iketDiffTraceID(SchemaVersion, o, armAName, spansA, armBName, spansB),
 	}
 	d.summary = &IKETDiffSummary{ArmA: armAName, ArmB: armBName, TraceID: d.traceID}
 
-	rootA, rootB := iketDiffRoot(treeA), iketDiffRoot(treeB)
+	rootA, rootB := iketDiffRoot(treeA, o), iketDiffRoot(treeB, o)
 	rootName := "llama_infer.diff." + armAName + "_vs_" + armBName
 	rootA.name, rootB.name = rootName, rootName
 	d.emit(rootA, rootB, "", "", rootB.start, 0, 0, true)
@@ -210,11 +214,21 @@ func buildIKETDiffTree(spans []Span) ([]*iketDiffNode, error) {
 	return nodes, nil
 }
 
+// iketDiffOptions is the comparison method of DiffIKETSpans. The trace ID
+// hashes it, so a change of method gives a new trace rather than one that
+// merges with the old in a trace store.
+type iketDiffOptions struct {
+	stagePercentile int  // a merged stage's duration: this percentile over its warps
+	stepSum         bool // measure a node with step children as its step sum
+}
+
+var defaultIKETDiffOptions = iketDiffOptions{stagePercentile: 50, stepSum: true}
+
 // iketDiffRoot returns a synthetic node spanning an arm's root nodes.
-func iketDiffRoot(roots []*iketDiffNode) *iketDiffNode {
+func iketDiffRoot(roots []*iketDiffNode, o iketDiffOptions) *iketDiffNode {
 	r := &iketDiffNode{kind: SpanKindIKETDiff, level: "root", children: roots, start: math.MaxUint64}
 	for _, n := range roots {
-		st := n.stats()
+		st := n.stats(o)
 		r.start = min(r.start, n.start)
 		r.end = max(r.end, n.start+uint64(st.wall))
 	}
@@ -259,13 +273,13 @@ type iketDiffStats struct {
 
 func (n *iketDiffNode) isStage() bool { return n.kind == SpanKindIKETStage }
 
-func (n *iketDiffNode) stats() iketDiffStats {
+func (n *iketDiffNode) stats(o iketDiffOptions) iketDiffStats {
 	if n.kind == SpanKindIKETDiff {
 		// Each session counts its step sum in place of its span length.
 		st := iketDiffStats{wall: int64(n.end - n.start)}
 		st.dur = st.wall
 		for _, c := range n.children {
-			if cs := c.stats(); cs.hasGap {
+			if cs := c.stats(o); cs.hasGap {
 				st.dur += cs.dur - cs.wall
 				st.gap += cs.gap
 				st.hasGap = true
@@ -279,8 +293,8 @@ func (n *iketDiffNode) stats() iketDiffStats {
 		st.wall = st.dur
 		var steps int64
 		for _, c := range n.children {
-			if c.level == "step" {
-				steps += c.stats().wall
+			if o.stepSum && c.level == "step" {
+				steps += c.stats(o).wall
 				st.hasGap = true
 			}
 		}
@@ -312,7 +326,7 @@ func (n *iketDiffNode) stats() iketDiffStats {
 	}
 	sort.Slice(durs, func(i, j int) bool { return durs[i] < durs[j] })
 	last := len(durs) - 1
-	st.dur = durs[last*50/100]
+	st.dur = durs[last*o.stagePercentile/100]
 	st.wall = st.dur
 	st.p99 = durs[last*99/100]
 	st.max = durs[last]
@@ -322,6 +336,7 @@ func (n *iketDiffNode) stats() iketDiffStats {
 
 type iketDiffer struct {
 	armA, armB string
+	opts       iketDiffOptions
 	traceID    string
 	spans      []Span
 	summary    *IKETDiffSummary
@@ -362,10 +377,10 @@ func (d *iketDiffer) emit(a, b *iketDiffNode, parentID, parentPath string, paren
 
 	var sa, sb iketDiffStats
 	if a != nil {
-		sa = a.stats()
+		sa = a.stats(d.opts)
 	}
 	if b != nil {
-		sb = b.stats()
+		sb = b.stats(d.opts)
 	}
 	attrs := map[string]any{
 		"span_kind":            def.kind,
@@ -516,10 +531,12 @@ func iketDiffOffset(t, base uint64) uint64 {
 	return t - base
 }
 
-// iketDiffTraceID derives a trace ID from the arm names and the trace IDs,
-// span IDs and times of the input spans.
-func iketDiffTraceID(armA string, spansA []Span, armB string, spansB []Span) string {
+// iketDiffTraceID derives a trace ID from the schema version, the
+// comparison options, the arm names, and the trace IDs, span IDs and times
+// of the input spans.
+func iketDiffTraceID(version string, o iketDiffOptions, armA string, spansA []Span, armB string, spansB []Span) string {
 	h := sha256.New()
+	fmt.Fprintf(h, "%s\x00%+v\x00", version, o)
 	for _, arm := range []struct {
 		name  string
 		spans []Span

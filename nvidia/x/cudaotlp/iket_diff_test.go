@@ -388,3 +388,35 @@ func TestDiffIKETSpansSessionGap(t *testing.T) {
 		})
 	}
 }
+
+// TestIKETDiffTraceID checks that the trace ID changes with the schema
+// version and every comparison option, and only with them for fixed inputs.
+func TestIKETDiffTraceID(t *testing.T) {
+	a, b := readIKETDiffFixtures(t)
+	o := defaultIKETDiffOptions
+	base := iketDiffTraceID(SchemaVersion, o, "bf16", a, "fp8", b)
+	if _, sum, err := DiffIKETSpans("bf16", a, "fp8", b); err != nil {
+		t.Fatal(err)
+	} else if sum.TraceID != base {
+		t.Errorf("DiffIKETSpans trace %s, want %s from SchemaVersion and default options", sum.TraceID, base)
+	}
+	tests := []struct {
+		name    string
+		version string
+		opts    iketDiffOptions
+		same    bool
+	}{
+		{"identical", SchemaVersion, o, true},
+		{"other version", SchemaVersion + ".1", o, false},
+		{"stage percentile", SchemaVersion, iketDiffOptions{stagePercentile: 99, stepSum: o.stepSum}, false},
+		{"no step sum", SchemaVersion, iketDiffOptions{stagePercentile: o.stagePercentile, stepSum: !o.stepSum}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := iketDiffTraceID(tt.version, tt.opts, "bf16", a, "fp8", b)
+			if (got == base) != tt.same {
+				t.Errorf("trace %s, base %s: same = %v, want %v", got, base, got == base, tt.same)
+			}
+		})
+	}
+}
