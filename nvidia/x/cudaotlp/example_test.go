@@ -145,3 +145,28 @@ func ExampleParseTraceMode() {
 	// trace step 4, SampleRate=4
 	// trace step 8, SampleRate=4
 }
+
+func ExampleDiffIKETSpans() {
+	arm := func(trace, kernel string, start, dur uint64) []cudaotlp.Span {
+		return []cudaotlp.Span{
+			{TraceID: trace, SpanID: "0000000000000001", Name: "llama_infer.layer.00", Start: start, End: start + dur,
+				Attrs: map[string]any{"span_kind": cudaotlp.SpanKindLayer}},
+			{TraceID: trace, SpanID: "0000000000000002", ParentID: "0000000000000001", Name: kernel, Start: start, End: start + dur,
+				Attrs: map[string]any{"span_kind": cudaotlp.SpanKindKernel, "kernel.op": "input_norm"}},
+		}
+	}
+	a := arm("0000000000000000000000000000000a", "cuda.kernel.ServeRMSNorm", 0, 5120)
+	b := arm("0000000000000000000000000000000b", "cuda.kernel.ServeRMSNormFP8", 0, 4096)
+	spans, sum, err := cudaotlp.DiffIKETSpans("bf16", a, "fp8", b)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(spans[0].Name)
+	for _, n := range sum.Nodes[1:] {
+		fmt.Printf("%s %s %d -> %d (%.2fx)\n", n.Level, n.Path, n.ADurNs, n.BDurNs, n.SpeedupX)
+	}
+	// Output:
+	// llama_infer.diff.bf16_vs_fp8
+	// layer llama_infer.layer.00 5120 -> 4096 (1.25x)
+	// kernel llama_infer.layer.00/input_norm 5120 -> 4096 (1.25x)
+}

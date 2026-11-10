@@ -8,11 +8,11 @@ import (
 )
 
 // SchemaVersion identifies the cudaotlp profiling attribute vocabulary.
-const SchemaVersion = "1.14.0"
+const SchemaVersion = "1.15.0"
 
 // SpanKinds returns the registered profiling span kinds in sorted order.
 func SpanKinds() []string {
-	return strings.Fields("abba_jitter_comparison abba_region_jitter candidate capture collective delta_arm delta_comparison delta_gemm_shape delta_op gpu host host.cuda_api host.cuda_capture host.cuda_step iket_overhead_abba iket_stage kernel layer nvtx prefill rank_operation rank_step request step transfer")
+	return strings.Fields("abba_jitter_comparison abba_region_jitter candidate capture collective delta_arm delta_comparison delta_gemm_shape delta_op gpu host host.cuda_api host.cuda_capture host.cuda_step iket_diff iket_overhead_abba iket_stage kernel layer nvtx prefill rank_operation rank_step request step transfer")
 }
 
 // KernelRoles returns the registered kernel.role values in sorted order.
@@ -164,6 +164,35 @@ device
 device_to_host_gap_ns
 device_to_host_gap_uncertainty_ns
 device_to_host_gap_unresolved
+diff.a_dur_ns
+diff.a_max_ns
+diff.a_p99_ns
+diff.a_span_name
+diff.a_straggler_sm_id
+diff.a_straggler_warp_id
+diff.a_tflops
+diff.a_warp_skew_ns
+diff.a_warps
+diff.arm_a
+diff.arm_b
+diff.b_dur_ns
+diff.b_max_ns
+diff.b_p99_ns
+diff.b_span_name
+diff.b_straggler_sm_id
+diff.b_straggler_warp_id
+diff.b_tflops
+diff.b_warp_skew_ns
+diff.b_warps
+diff.delta_ns
+diff.delta_pct
+diff.max_delta_ns
+diff.path
+diff.regression
+diff.skew_delta_ns
+diff.speedup_x
+diff.status
+diff.tflops_ratio
 dram_bytes_counted
 dram_read_bytes
 dram_throughput_pct
@@ -812,6 +841,11 @@ control_sign_p_value
 critical_path_share
 cuda.achieved_dram_gbps
 cuda.roofline_bw_pct
+diff.a_tflops
+diff.b_tflops
+diff.delta_pct
+diff.speedup_x
+diff.tflops_ratio
 dram_throughput_pct
 drift_slope_ns_per_trial
 duration_us

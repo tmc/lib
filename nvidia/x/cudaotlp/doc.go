@@ -84,6 +84,16 @@
 // tier traces. Serving paths record both on their session span as
 // trace.mode and trace.sample.
 //
+// # Differential Traces
+//
+// [DiffIKETSpans] aligns two IKET span trees, such as a bf16 and an fp8
+// capture of one model, by structural path (step, layer, kernel.op, stage,
+// sub-stage) and emits one trace whose root has span_kind="iket_diff". Every
+// span carries diff.a_dur_ns, diff.b_dur_ns, diff.delta_ns, diff.speedup_x,
+// diff.regression and diff.status, plus warp skew and achieved TFLOP/s
+// comparisons where the arms record them. Per-warp stage spans merge into
+// one node per stage measured by their p50.
+//
 // # Controls
 //
 // Any span or IKET stage range whose end timestamp precedes its start

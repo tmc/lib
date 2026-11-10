@@ -39,6 +39,7 @@ const (
 	SpanKindLayer     = "layer"
 	SpanKindKernel    = "kernel"
 	SpanKindIKETStage = "iket_stage"
+	SpanKindIKETDiff  = "iket_diff"
 	SpanKindGPU       = "gpu"
 	SpanKindCandidate = "candidate"
 	SpanKindNVTX      = "nvtx"
