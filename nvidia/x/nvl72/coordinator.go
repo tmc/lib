@@ -149,3 +149,53 @@ func (c *Coordinator) FailoverRank(faultedRank, xidCode int) (newActiveRanks []i
 	delete(c.RadixTrees, faultedRank)
 	return slices.Clone(c.ActiveRanks), repl, nil
 }
+
+// A TrayFailover is the outcome of [Coordinator.FailoverTray].
+type TrayFailover struct {
+	// Active is a copy of the new active ranks.
+	Active []int
+	// Replaced maps each lost rank that a spare replaced to its spare.
+	Replaced map[int]int
+	// Dropped lists, in ring order, the lost ranks no spare was left for.
+	// They are gone from Active, so the group is that much smaller.
+	Dropped []int
+}
+
+// FailoverTray takes every rank of a lost tray out of service. Each active
+// rank in trayRanks is replaced, in ring order, by the first spare outside
+// the tray; spares inside the tray are discarded with it. When the spares
+// run out, the remaining lost ranks are dropped from ActiveRanks and the
+// group shrinks, keeping the order of the ranks that remain. The KV caches
+// of every lost rank are dropped and no other rank's cache is touched.
+//
+// FailoverTray returns [ErrRankNotActive] and changes nothing when no rank
+// of trayRanks is active.
+func (c *Coordinator) FailoverTray(trayRanks []int) (TrayFailover, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	lost := func(r int) bool { return slices.Contains(trayRanks, r) }
+	if !slices.ContainsFunc(c.ActiveRanks, lost) {
+		return TrayFailover{}, fmt.Errorf("failover tray %v: %w", trayRanks, ErrRankNotActive)
+	}
+	spares := slices.DeleteFunc(slices.Clone(c.SpareRanks), lost)
+	f := TrayFailover{Replaced: make(map[int]int)}
+	active := c.ActiveRanks[:0]
+	for _, r := range c.ActiveRanks {
+		switch {
+		case !lost(r):
+			active = append(active, r)
+		case len(spares) > 0:
+			f.Replaced[r] = spares[0]
+			active = append(active, spares[0])
+			spares = spares[1:]
+		default:
+			f.Dropped = append(f.Dropped, r)
+		}
+	}
+	c.ActiveRanks, c.SpareRanks = active, spares
+	for _, r := range trayRanks {
+		delete(c.RadixTrees, r)
+	}
+	f.Active = slices.Clone(active)
+	return f, nil
+}

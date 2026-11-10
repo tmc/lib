@@ -3,6 +3,8 @@ package nvl72
 import (
 	"errors"
 	"fmt"
+	"log"
+	"maps"
 	"slices"
 	"testing"
 )
@@ -229,4 +231,119 @@ func TestCoordinatorPrefersHBM(t *testing.T) {
 	if err != nil || rank != 1 || match != 64 {
 		t.Fatalf("RoutePrompt = %d, %d, %v; want HBM rank 1 with 64 tokens", rank, match, err)
 	}
+}
+
+func TestCoordinatorFailoverTray(t *testing.T) {
+	tray1 := []int{4, 5, 6, 7}
+	tests := []struct {
+		name       string
+		active     []int
+		spares     []int
+		tray       []int
+		want       TrayFailover
+		wantSpares []int
+		wantErr    error
+	}{
+		{
+			name:       "enough spares",
+			active:     []int{0, 1, 2, 3, 4, 5, 6, 7},
+			spares:     []int{68, 69, 70, 71},
+			tray:       tray1,
+			want:       TrayFailover{Active: []int{0, 1, 2, 3, 68, 69, 70, 71}, Replaced: map[int]int{4: 68, 5: 69, 6: 70, 7: 71}},
+			wantSpares: []int{},
+		},
+		{
+			name:       "spares run out",
+			active:     []int{0, 1, 2, 3, 4, 5, 6, 7},
+			spares:     []int{70},
+			tray:       tray1,
+			want:       TrayFailover{Active: []int{0, 1, 2, 3, 70}, Replaced: map[int]int{4: 70}, Dropped: []int{5, 6, 7}},
+			wantSpares: []int{},
+		},
+		{
+			name:       "no spares",
+			active:     []int{0, 4, 1, 5, 2, 6, 3, 7},
+			tray:       tray1,
+			want:       TrayFailover{Active: []int{0, 1, 2, 3}, Replaced: map[int]int{}, Dropped: []int{4, 5, 6, 7}},
+			wantSpares: []int{},
+		},
+		{
+			name:       "spare in the lost tray",
+			active:     []int{0, 1, 2, 3, 4, 5},
+			spares:     []int{6, 7, 70},
+			tray:       tray1,
+			want:       TrayFailover{Active: []int{0, 1, 2, 3, 70}, Replaced: map[int]int{4: 70}, Dropped: []int{5}},
+			wantSpares: []int{},
+		},
+		{
+			name:       "spares left over",
+			active:     []int{0, 1, 2, 3, 4},
+			spares:     []int{70, 71},
+			tray:       tray1,
+			want:       TrayFailover{Active: []int{0, 1, 2, 3, 70}, Replaced: map[int]int{4: 70}},
+			wantSpares: []int{71},
+		},
+		{
+			name:       "tray not active",
+			active:     []int{0, 1, 2, 3},
+			spares:     []int{70},
+			tray:       tray1,
+			wantErr:    ErrRankNotActive,
+			wantSpares: []int{70},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &Coordinator{ActiveRanks: slices.Clone(tt.active), SpareRanks: slices.Clone(tt.spares), RadixTrees: map[int]*RadixPageAllocator{}}
+			for _, r := range tt.active {
+				c.RadixTrees[r] = newAllocator(t, 512, 0)
+			}
+			healthy := maps.Clone(c.RadixTrees)
+			got, err := c.FailoverTray(tt.tray)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("FailoverTray(%v) error = %v, want %v", tt.tray, err, tt.wantErr)
+			}
+			if err != nil {
+				if !slices.Equal(c.ActiveRanks, tt.active) || len(c.RadixTrees) != len(tt.active) {
+					t.Errorf("failed FailoverTray changed the coordinator: active %v", c.ActiveRanks)
+				}
+			} else {
+				if !slices.Equal(got.Active, tt.want.Active) || !maps.Equal(got.Replaced, tt.want.Replaced) || !slices.Equal(got.Dropped, tt.want.Dropped) {
+					t.Errorf("FailoverTray(%v) = %+v, want %+v", tt.tray, got, tt.want)
+				}
+				if !slices.Equal(c.ActiveRanks, tt.want.Active) {
+					t.Errorf("ActiveRanks = %v, want %v", c.ActiveRanks, tt.want.Active)
+				}
+			}
+			if !slices.Equal(c.SpareRanks, tt.wantSpares) && !(len(c.SpareRanks) == 0 && len(tt.wantSpares) == 0) {
+				t.Errorf("SpareRanks = %v, want %v", c.SpareRanks, tt.wantSpares)
+			}
+			for r, a := range healthy {
+				_, kept := c.RadixTrees[r]
+				switch {
+				case slices.Contains(tt.tray, r) && err == nil && kept:
+					t.Errorf("lost rank %d kept its KV cache", r)
+				case !slices.Contains(tt.tray, r) && (!kept || c.RadixTrees[r] != a):
+					t.Errorf("healthy rank %d lost its KV cache", r)
+				}
+			}
+			if err == nil {
+				got.Active[0] = -1
+				if c.ActiveRanks[0] == -1 {
+					t.Error("returned Active aliases ActiveRanks")
+				}
+			}
+		})
+	}
+}
+
+func ExampleCoordinator_FailoverTray() {
+	// Two trays of four GPUs serve; one spare GPU is left in a third.
+	c := &Coordinator{ActiveRanks: []int{0, 1, 2, 3, 4, 5, 6, 7}, SpareRanks: []int{8}}
+	f, err := c.FailoverTray([]int{4, 5, 6, 7})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(f.Active, f.Replaced, f.Dropped)
+	// Output: [0 1 2 3 8] map[4:8] [5 6 7]
 }
