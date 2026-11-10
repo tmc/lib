@@ -23,4 +23,30 @@
 //
 // With -rebase-now, span times are shifted so the latest span ends now,
 // for traces whose clock is not wall time.
+//
+// # Streaming
+//
+// With -stream, otlpsend reads JSON spans line by line and posts a batch
+// when -batch-size spans are pending or every -flush-interval (default
+// 500ms), without waiting for the end of the input. It stops at the end of
+// the input or on SIGINT or SIGTERM, posting what it has read first. Each
+// batch is reported on standard error as it is posted; the summary counts
+// the step and prefill spans posted as "steps". With -rebase-now the shift
+// is fixed by the first batch, so later batches keep their relative times.
+//
+// With -follow (which implies -stream), -in names a file or FIFO that is
+// read until an interrupt rather than to its end, like tail -F. A FIFO is
+// reopened each time its writer closes it; a regular file is polled for
+// growth, and read from the start again if it is truncated or if its path
+// is moved aside and recreated. This is the consumer for a llama-infer
+// server that appends each sampled step's IKET spans to
+// -serve-iket-otlp-out (trace.iket_otlp_out):
+//
+//	mkfifo iket.fifo
+//	otlpsend -follow -in iket.fifo &
+//	llama-infer -trace-sample every:50 -serve-iket-otlp-out iket.fifo ...
+//
+// The server opens a FIFO once per sampled step and blocks in that open
+// until otlpsend has the FIFO open for reading, so start otlpsend first and
+// keep it running; with a regular file the server never waits.
 package main

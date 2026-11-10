@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -48,6 +49,7 @@ func TestOTLPSendMockServer(t *testing.T) {
 
 	var outBuf, errBuf bytes.Buffer
 	err := run(
+		context.Background(),
 		[]string{
 			"-endpoint", srv.URL,
 			"-service", "llama-infer",

@@ -10,9 +10,11 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
@@ -29,6 +31,7 @@ type sendSummary struct {
 	Environment    string   `json:"environment,omitempty"`
 	TraceIDs       []string `json:"trace_ids,omitempty"`
 	Batches        int      `json:"batches"`
+	Steps          int      `json:"steps"`
 	SpansSent      int      `json:"spans_sent"`
 	SpansAccepted  int      `json:"spans_accepted"`
 	SpansRejected  int      `json:"spans_rejected"`
@@ -118,7 +121,7 @@ func postOTLPBatch(
 	return resp.StatusCode, rejected, rejectMsg, nil
 }
 
-func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("otlpsend", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
@@ -131,15 +134,27 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		envName   = fs.String("env", "lib-nvidia", "deployment.environment resource attribute")
 		dataset   = fs.String("dataset", "", "optional x-honeycomb-dataset header")
 		keyFile   = fs.String("key-file", "", "ingestion key file fallback when HONEYCOMB_API_KEY is unset")
-		rebaseNow = fs.Bool("rebase-now", false, "shift span timestamps so the trace ends at current wall clock")
+		rebaseNow = fs.Bool("rebase-now", false, "shift span timestamps so the trace ends at current wall clock (with -stream, the shift is fixed by the first batch)")
 		batchSize = fs.Int("batch-size", 1000, "maximum spans per OTLP HTTP POST batch")
 		timeout   = fs.Duration("timeout", 30*time.Second, "per-batch HTTP timeout")
+		streamIn  = fs.Bool("stream", false, "read jsonl line by line and post each batch as soon as it is full or -flush-interval passes, without waiting for EOF")
+		follow    = fs.Bool("follow", false, "with -in, keep reading at EOF (reopen a FIFO, poll a regular file) until interrupted; implies -stream")
+		interval  = fs.Duration("flush-interval", 500*time.Millisecond, "with -stream, post pending spans at least this often")
 	)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *inPath == "" && fs.NArg() == 1 {
 		*inPath = fs.Arg(0)
+	}
+	if *follow {
+		*streamIn = true
+		if *inPath == "" || *inPath == "-" {
+			return errors.New("otlpsend: -follow needs -in path (a file or FIFO)")
+		}
+	}
+	if *streamIn && *interval <= 0 {
+		return fmt.Errorf("otlpsend: -flush-interval %v must be positive", *interval)
 	}
 
 	targetEndpoint := strings.TrimSpace(*endpoint)
@@ -156,7 +171,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	}
 
 	r := stdin
-	if *inPath != "" && *inPath != "-" {
+	if *follow {
+		fr, err := openFollow(ctx, *inPath)
+		if err != nil {
+			return err
+		}
+		defer fr.Close()
+		r = fr
+	} else if *inPath != "" && *inPath != "-" {
 		f, err := os.Open(*inPath)
 		if err != nil {
 			return fmt.Errorf("otlpsend: open %s: %w", *inPath, err)
@@ -165,15 +187,35 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		r = f
 	}
 
-	client := &http.Client{Timeout: *timeout}
 	summary := sendSummary{
 		Endpoint:    targetEndpoint,
 		ServiceName: *service,
 		Environment: *envName,
 	}
+	resAttrs := map[string]any{}
+	if *envName != "" {
+		resAttrs["deployment.environment"] = *envName
+	}
+	s := &sender{
+		client:   &http.Client{Timeout: *timeout},
+		endpoint: targetEndpoint,
+		apiKey:   apiKey,
+		dataset:  *dataset,
+		timeout:  *timeout,
+		encOpts: &cudaotlp.EncodeOptions{
+			ServiceName:   *service,
+			ScopeName:     *scope,
+			ResourceAttrs: resAttrs,
+		},
+		rebaseNow: *rebaseNow,
+		sum:       &summary,
+	}
 
 	switch strings.ToLower(strings.TrimSpace(*format)) {
 	case "proto", "protobuf":
+		if *streamIn {
+			return errors.New("otlpsend: -stream needs -format jsonl")
+		}
 		payload, err := io.ReadAll(r)
 		if err != nil {
 			return fmt.Errorf("otlpsend: read protobuf input: %w", err)
@@ -181,8 +223,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		if len(payload) == 0 {
 			return errors.New("otlpsend: empty protobuf input")
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), *timeout)
-		code, rejected, rejectMsg, err := postOTLPBatch(ctx, client, targetEndpoint, apiKey, *dataset, payload)
+		pctx, cancel := context.WithTimeout(ctx, *timeout)
+		code, rejected, rejectMsg, err := postOTLPBatch(pctx, s.client, targetEndpoint, apiKey, *dataset, payload)
 		cancel()
 		summary.Batches = 1
 		summary.BytesSent = len(payload)
@@ -193,51 +235,15 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 			return err
 		}
 	case "jsonl", "":
+		if *streamIn {
+			if err := streamSpans(ctx, r, s, *batchSize, *interval, stderr); err != nil {
+				return err
+			}
+			break
+		}
 		spans, err := cudaotlp.ReadSpansJSONL(r)
 		if err != nil {
 			return fmt.Errorf("otlpsend: read jsonl: %w", err)
-		}
-		if len(spans) == 0 {
-			return errors.New("otlpsend: input contains 0 spans")
-		}
-		if *rebaseNow {
-			var maxEnd uint64
-			for _, sp := range spans {
-				if sp.End > maxEnd {
-					maxEnd = sp.End
-				}
-			}
-			nowNs := uint64(time.Now().UnixNano())
-			if maxEnd > 0 && nowNs > maxEnd {
-				delta := nowNs - maxEnd
-				for i := range spans {
-					spans[i].Start += delta
-					spans[i].End += delta
-					for j := range spans[i].Events {
-						spans[i].Events[j].Time += delta
-					}
-				}
-			}
-		}
-		traceSet := make(map[string]struct{})
-		for _, sp := range spans {
-			if sp.TraceID != "" {
-				traceSet[sp.TraceID] = struct{}{}
-			}
-		}
-		for tid := range traceSet {
-			summary.TraceIDs = append(summary.TraceIDs, tid)
-		}
-		sort.Strings(summary.TraceIDs)
-
-		resAttrs := map[string]any{}
-		if *envName != "" {
-			resAttrs["deployment.environment"] = *envName
-		}
-		encOpts := &cudaotlp.EncodeOptions{
-			ServiceName:   *service,
-			ScopeName:     *scope,
-			ResourceAttrs: resAttrs,
 		}
 		step := *batchSize
 		if step <= 0 {
@@ -245,30 +251,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		}
 		for start := 0; start < len(spans); start += step {
 			end := min(start+step, len(spans))
-			chunk := spans[start:end]
-			payload, err := cudaotlp.MarshalTraces(chunk, encOpts)
-			if err != nil {
-				return fmt.Errorf("otlpsend: marshal batch [%d:%d]: %w", start, end, err)
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), *timeout)
-			code, rejected, rejectMsg, err := postOTLPBatch(ctx, client, targetEndpoint, apiKey, *dataset, payload)
-			cancel()
-			summary.Batches++
-			summary.SpansSent += len(chunk)
-			summary.BytesSent += len(payload)
-			summary.StatusCode = code
-			summary.SpansRejected += rejected
-			if rejectMsg != "" && summary.RejectionError == "" {
-				summary.RejectionError = rejectMsg
-			}
-			if err != nil {
+			if err := s.send(ctx, spans[start:end]); err != nil {
 				return err
 			}
 		}
-		summary.SpansAccepted = max(0, summary.SpansSent-int(summary.SpansRejected))
 	default:
 		return fmt.Errorf("otlpsend: unsupported -format %q (want jsonl or proto)", *format)
 	}
+	summary.SpansAccepted = max(0, summary.SpansSent-summary.SpansRejected)
+	for tid := range s.traces {
+		summary.TraceIDs = append(summary.TraceIDs, tid)
+	}
+	sort.Strings(summary.TraceIDs)
 
 	enc := json.NewEncoder(stdout)
 	if err := enc.Encode(summary); err != nil {
@@ -280,8 +274,80 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	return nil
 }
 
+// A sender encodes span batches and posts them, accumulating the totals in sum.
+type sender struct {
+	client    *http.Client
+	endpoint  string
+	apiKey    string
+	dataset   string
+	timeout   time.Duration
+	encOpts   *cudaotlp.EncodeOptions
+	rebaseNow bool
+	rebased   bool
+	delta     uint64
+	sum       *sendSummary
+	traces    map[string]struct{}
+}
+
+// send posts spans as one OTLP request. With rebaseNow, the first call fixes
+// the time shift that later calls reuse, so a stream keeps its relative timing.
+func (s *sender) send(ctx context.Context, spans []cudaotlp.Span) error {
+	if len(spans) == 0 {
+		return nil
+	}
+	if s.rebaseNow && !s.rebased {
+		s.rebased = true
+		var maxEnd uint64
+		for _, sp := range spans {
+			maxEnd = max(maxEnd, sp.End)
+		}
+		if now := uint64(time.Now().UnixNano()); maxEnd > 0 && now > maxEnd {
+			s.delta = now - maxEnd
+		}
+	}
+	if s.delta != 0 {
+		for i := range spans {
+			spans[i].Start += s.delta
+			spans[i].End += s.delta
+			for j := range spans[i].Events {
+				spans[i].Events[j].Time += s.delta
+			}
+		}
+	}
+	if s.traces == nil {
+		s.traces = make(map[string]struct{})
+	}
+	for _, sp := range spans {
+		if sp.TraceID != "" {
+			s.traces[sp.TraceID] = struct{}{}
+		}
+		if k := sp.Attrs["span_kind"]; k == cudaotlp.SpanKindStep || k == cudaotlp.SpanKindPrefill {
+			s.sum.Steps++
+		}
+	}
+	payload, err := cudaotlp.MarshalTraces(spans, s.encOpts)
+	if err != nil {
+		return fmt.Errorf("otlpsend: marshal batch %d: %w", s.sum.Batches, err)
+	}
+	pctx, cancel := context.WithTimeout(ctx, s.timeout)
+	code, rejected, rejectMsg, err := postOTLPBatch(pctx, s.client, s.endpoint, s.apiKey, s.dataset, payload)
+	cancel()
+	s.sum.Batches++
+	s.sum.SpansSent += len(spans)
+	s.sum.BytesSent += len(payload)
+	s.sum.StatusCode = code
+	s.sum.SpansRejected += rejected
+	if rejectMsg != "" && s.sum.RejectionError == "" {
+		s.sum.RejectionError = rejectMsg
+	}
+	return err
+}
+
 func main() {
-	if err := run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
+	stop()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
