@@ -75,7 +75,9 @@ func runLoop(t *testing.T, l *StepLoop, limit time.Duration) StepLoopResult {
 }
 
 func instruction(s uint64, tokens ...int32) *cudamega.Instruction {
-	in := &cudamega.Instruction{StepID: s, Epoch: 1}
+	// The budget is generous so that a loaded host does not turn a slow
+	// step into AbortDeadline; tests of the budget set their own.
+	in := &cudamega.Instruction{StepID: s, Epoch: 1, BudgetNs: uint64(time.Minute)}
 	for i, tok := range tokens {
 		in.Rows = append(in.Rows, stepdesc.Row{Token: tok, Pos: int32(s), Slot: int32(i), Seq: uint32(i)})
 		in.Outputs = append(in.Outputs, uint32(i))

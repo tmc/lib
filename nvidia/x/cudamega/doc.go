@@ -72,8 +72,9 @@
 // reads each step's [Completion] back. A persistent kernel polls for the
 // next step's tag with a bounded wait that checks the abort word and a
 // %globaltimer budget, exiting with [stepdesc.AbortDeadline] or the host's cause
-// rather than hanging. The loop has run only on the host, in cudamegacpu's
-// StepLoop; no CUDA kernel reads the ring yet.
+// rather than hanging. [StepLoopSource] emits that kernel. It has run only
+// on the host: under cudahostemu, where cudamegacpu's tests check it
+// against cudamegacpu's StepLoop, and it has not been launched on a GPU.
 //
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia. Its API may change or be removed in patch releases.
