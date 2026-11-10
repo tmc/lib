@@ -76,12 +76,20 @@ type Agent struct {
 	configPath string
 	cfg        *ParsedConfig
 
+	// bearerToken mirrors cfg.BearerToken for request authentication,
+	// which must not wait on mu: Reload holds mu across a target drain.
+	bearerToken atomic.Pointer[string]
+
 	listener       net.Listener
 	server         *http.Server
 	handlerMu      sync.RWMutex
 	metricsHandler *nvtelemetry.MetricsHandler
 
+	// targetMu serializes target transitions and is held across a drain.
+	// target is written with both targetMu and viewMu held, so /metrics
+	// reads it under viewMu alone and does not wait out a reload.
 	targetMu       sync.Mutex
+	viewMu         sync.Mutex
 	target         *runningTarget
 	targetFatalErr chan error
 
@@ -119,7 +127,7 @@ func NewAgent(cfg *ParsedConfig, configPath string, stdout, stderr io.Writer) (*
 		return nil, fmt.Errorf("create metrics handler: %w", err)
 	}
 
-	return &Agent{
+	a := &Agent{
 		configPath:     configPath,
 		cfg:            cfg,
 		metricsHandler: handler,
@@ -128,7 +136,16 @@ func NewAgent(cfg *ParsedConfig, configPath string, stdout, stderr io.Writer) (*
 		closed:         make(chan struct{}),
 		stdout:         stdout,
 		stderr:         stderr,
-	}, nil
+	}
+	a.bearerToken.Store(&cfg.BearerToken)
+	return a, nil
+}
+
+// setTarget makes t the current target. The caller holds targetMu.
+func (a *Agent) setTarget(t *runningTarget) {
+	a.viewMu.Lock()
+	a.target = t
+	a.viewMu.Unlock()
 }
 
 // SetSamplerFactory allows tests to inject custom samplers (e.g. fake samplers).
@@ -497,6 +514,7 @@ func (a *Agent) transitionTarget(ctx context.Context, newCfg *ParsedConfig) erro
 		if !metricsDone || !logsDone {
 			return fmt.Errorf("drain old target delivery: %w", errors.Join(nvtelemetry.ErrDeliveryIncomplete, deliveryErr))
 		}
+		a.viewMu.Lock()
 		if oldTgt.metricsDelivery != nil {
 			st := oldTgt.metricsDelivery.Stats()
 			a.metrics.retiredDeliverySuccesses.Add(st.SucceededBatches)
@@ -509,8 +527,9 @@ func (a *Agent) transitionTarget(ctx context.Context, newCfg *ParsedConfig) erro
 			a.metrics.retiredDeliveryFailures.Add(st.FailedBatches + st.TransportFailures + st.RejectedBatches + st.AuthFailures)
 			a.metrics.retiredDeliveryDropped.Add(st.DroppedBatches)
 		}
-		oldTgt.cleanup()
 		a.target = nil
+		a.viewMu.Unlock()
+		oldTgt.cleanup()
 		if deliveryErr != nil {
 			// Report the lost or rejected delivery before a later reload may
 			// start a replacement. The worker and target are already retired.
@@ -525,7 +544,7 @@ func (a *Agent) transitionTarget(ctx context.Context, newCfg *ParsedConfig) erro
 			// Roll back by re-acquiring and restarting old target with previous config
 			rbTgt, rbErr := a.buildTarget(a.cfg)
 			if rbErr == nil {
-				a.target = rbTgt
+				a.setTarget(rbTgt)
 				a.startTarget(rbTgt)
 			} else {
 				// Rollback failed; terminate daemon cleanly
@@ -539,7 +558,7 @@ func (a *Agent) transitionTarget(ctx context.Context, newCfg *ParsedConfig) erro
 	}
 
 	// 3. New target takes ownership
-	a.target = newTgt
+	a.setTarget(newTgt)
 	a.startTarget(newTgt)
 	return nil
 }
@@ -633,6 +652,7 @@ func (a *Agent) applyReloadLocked(ctx context.Context, newCfg *ParsedConfig) err
 		newCfg = &copy
 	}
 	a.cfg = newCfg
+	a.bearerToken.Store(&newCfg.BearerToken)
 	a.metrics.reloadSuccesses.Add(1)
 	return nil
 }
@@ -662,7 +682,7 @@ func (a *Agent) Start(parent context.Context) error {
 		_ = listener.Close()
 		return err
 	}
-	a.target = tgt
+	a.setTarget(tgt)
 	a.startTarget(tgt)
 
 	mux := http.NewServeMux()
@@ -941,7 +961,7 @@ func (a *Agent) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Capture active delivery stats
-	a.targetMu.Lock()
+	a.viewMu.Lock()
 	var dSuccess, dFailed, dDropped uint64
 	if a.target != nil {
 		if a.target.metricsDelivery != nil {
@@ -957,7 +977,7 @@ func (a *Agent) handleMetrics(w http.ResponseWriter, r *http.Request) {
 			dDropped += st.DroppedBatches
 		}
 	}
-	a.targetMu.Unlock()
+	a.viewMu.Unlock()
 
 	collAtt := a.metrics.collectionAttempts.Load()
 	collFail := a.metrics.collectionFailures.Load()
@@ -1027,13 +1047,10 @@ func (a *Agent) handleMetrics(w http.ResponseWriter, r *http.Request) {
 
 func (a *Agent) bearerAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		a.mu.RLock()
 		token := ""
-		if a.cfg != nil {
-			token = a.cfg.BearerToken
+		if p := a.bearerToken.Load(); p != nil {
+			token = *p
 		}
-		a.mu.RUnlock()
-
 		if token == "" {
 			next.ServeHTTP(w, r)
 			return
