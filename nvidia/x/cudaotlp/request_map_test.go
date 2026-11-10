@@ -78,6 +78,15 @@ func TestMapRequestSpans(t *testing.T) {
 		}, []want{
 			{RequestQueueKey: nil, RequestTTFTOtherKey: nil, RequestPrefillKey: 23.0},
 		}},
+		{"llama-infer phase-only", EngineLlamaInfer, func(testing.TB) []Span {
+			s := llamaInferFixture()
+			s[0].Events = s[0].Events[:1]
+			s[0].Attrs[RequestInputTokensKey] = 12
+			s[0].Attrs[RequestOutputTokensKey] = int64(3)
+			return s
+		}, []want{
+			{RequestInputTokensKey: uint64(12), RequestOutputTokensKey: uint64(3), RequestTTFTKey: 30.0, RequestQueueKey: 5.0},
+		}},
 		{"sglang", EngineSGLang, func(testing.TB) []Span { return sglangFixture() }, []want{
 			{RequestIDKey: "r1", RequestTTFTKey: 0.00045, RequestDecodeKey: 6.0, RequestOutputTokensKey: 2, RequestE2EKey: 7.00005,
 				RequestQueueKey: nil, RequestPrefillKey: nil, RequestInputTokensKey: nil, "SampleRate": 1},
@@ -226,6 +235,16 @@ func TestMapRequestSpansRegistered(t *testing.T) {
 			if !isFloatAttrKey(k) {
 				t.Errorf("%s is not a float key", k)
 			}
+		}
+	}
+}
+
+func TestMapLlamaInferInvalidTokenCount(t *testing.T) {
+	for _, v := range []any{-1, 1.5, "3"} {
+		s := llamaInferFixture()
+		s[0].Attrs[RequestOutputTokensKey] = v
+		if _, err := MapRequestSpans(EngineLlamaInfer, s); err == nil {
+			t.Errorf("output tokens %#v mapped without error", v)
 		}
 	}
 }

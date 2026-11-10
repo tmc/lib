@@ -13,7 +13,9 @@ import (
 const (
 	// EngineLlamaInfer is examples/llama-infer, whose traced requests have a
 	// request root span with llama_infer.request.{queue_wait,prefill,
-	// decode_loop} children and llama_infer.token events.
+	// decode_loop} children and llama_infer.token events. A phase-only
+	// trace has only the first token's event and states the token counts on
+	// the root as gen_ai.usage.{input,output}_tokens.
 	EngineLlamaInfer = "llama-infer"
 	// EngineVLLM is vLLM's --otlp-traces-endpoint export: one llm_request
 	// span per finished request carrying gen_ai.latency.* seconds.
@@ -193,6 +195,17 @@ func mapLlamaInferRequest(root Span, children map[string]Span) (requestFields, e
 		}
 	}
 	f.set(RequestOutputTokensKey, tokens, "count of llama_infer.token and llama_infer.sse.token events")
+	for _, key := range []string{RequestInputTokensKey, RequestOutputTokensKey} {
+		v, present := root.Attrs[key]
+		if !present {
+			continue
+		}
+		n, ok := unsignedInteger(v)
+		if !ok {
+			return f, fmt.Errorf("invalid %s %v", key, v)
+		}
+		f.set(key, n, "request span "+key)
+	}
 	f.set(RequestE2EKey, spanMS(root), "request span duration")
 	return f, nil
 }
