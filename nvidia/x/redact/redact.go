@@ -148,8 +148,10 @@ func (r *Redactor) Replace(data []byte) []byte {
 	for _, d := range identifiers {
 		data = replaceDetector(data, d, func(m []byte) []byte {
 			r.count[d.class]++
-			if d.class == "field" && m[0] == '"' {
-				return fmt.Appendf(nil, "%q", r.token(d.class, m[1:len(m)-1]))
+			if d.class == "field" {
+				// Quote the token even for a number, so JSON
+				// stays JSON.
+				return fmt.Appendf(nil, "%q", r.token(d.class, bytes.Trim(m, `"`)))
 			}
 			return r.token(d.class, m)
 		})

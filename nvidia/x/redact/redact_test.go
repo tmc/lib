@@ -2,6 +2,8 @@ package redact
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -200,5 +202,20 @@ func TestReadDenyFile(t *testing.T) {
 	}
 	if _, err := ReadDenyFile(filepath.Join(t.TempDir(), "missing")); err == nil {
 		t.Error("ReadDenyFile read a missing file")
+	}
+}
+
+// TestReplaceKeepsJSON replaces numeric and string identifying fields: the
+// result must still be JSON.
+func TestReplaceKeepsJSON(t *testing.T) {
+	r := New([]byte("0123456789abcdef"), nil, nil)
+	in := `{"clique_id": 32766, "serial": -5, "host": "rack-node-17", "n": 3}`
+	out := r.Replace([]byte(in))
+	var m map[string]any
+	if err := json.Unmarshal(out, &m); err != nil {
+		t.Fatalf("Replace(%s) = %s, not JSON: %v", in, out, err)
+	}
+	if m["n"] != 3.0 || !tokenRE.MatchString(fmt.Sprint(m["clique_id"])) {
+		t.Errorf("Replace(%s) = %s", in, out)
 	}
 }
