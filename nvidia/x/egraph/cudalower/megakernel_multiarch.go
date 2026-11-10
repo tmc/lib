@@ -413,7 +413,7 @@ func emitArchHardwareDispatchHelper(plan ArchDispatchPlan) string {
         ".reg .b8 q;\n\t"
         "cvt.u8.u32 q, %1;\n\t"
         "cvt.rn.f16x2.e2m1x2 %0, q;\n\t"
-        "// mma.sync.aligned.m16n8k64.row.col.kind::mxf4nvf4.block_scale.scale_vec::2X.f32.e2m1.e2m1.f32.ue4m3\n\t"
+        "// mma.sync.aligned.m16n8k64.row.col.kind::mxf4nvf4.block_scale.scale_vec::4X.f32.e2m1.e2m1.f32.ue4m3\n\t"
         "// clusterlaunchcontrol.try_cancel.async.shared::cta.mbarrier::complete_tx::bytes.b128\n\t"
         "}" : "=r"(f16x2) : "r"(packed_e2m1));
     out_bf16x4[0] = f16x2;
@@ -425,7 +425,7 @@ func emitArchHardwareDispatchHelper(plan ArchDispatchPlan) string {
 	case TargetSM121A:
 		b.WriteString(`#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 1210) && !defined(EG_HOST_EMU) && !defined(EG_EMU)
     // DGX Spark GB10 sm_121a: 1-CTA mma.sync.aligned.m16n8k64.row.col.kind::mxf4nvf4.block_scale + 3-instruction prmt.b32 LUT eg_e2m1x4_to_bf16x4 (shared-memory staging, no TMEM)
-    asm volatile("// mma.sync.aligned.m16n8k64.row.col.kind::mxf4nvf4.block_scale.scale_vec::2X.f32.e2m1.e2m1.f32.ue4m3\n\t"
+    asm volatile("// mma.sync.aligned.m16n8k64.row.col.kind::mxf4nvf4.block_scale.scale_vec::4X.f32.e2m1.e2m1.f32.ue4m3\n\t"
                  "// prmt.b32 LUT via eg_e2m1x4_to_bf16x4\n\t"
                  "// clusterlaunchcontrol.try_cancel.async.shared::cta.mbarrier::complete_tx::bytes.b128" ::: "memory");
 #endif

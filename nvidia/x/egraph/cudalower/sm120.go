@@ -17,6 +17,17 @@ import (
 const sm120Prelude = `#ifndef EG_SM120_PRELUDE
 #define EG_SM120_PRELUDE
 
+// EG_SM120_FAMILY is true when compiling device code for the sm_120 family
+// (sm_120a, sm_120f, sm_121a, sm_121f), where the PTX ISA provides
+// mma.sync .block_scale and cvt.rn.f16x2.e2m1x2.
+#if (defined(__CUDA_ARCH_FEAT_SM120_ALL) || defined(__CUDA_ARCH_FEAT_SM121_ALL) || \
+     (defined(__CUDA_ARCH_FAMILY_SPECIFIC__) && __CUDA_ARCH__ >= 1200 && __CUDA_ARCH__ < 1300)) && \
+    !defined(EG_HOST_EMU) && !defined(EG_EMU)
+#define EG_SM120_FAMILY 1
+#else
+#define EG_SM120_FAMILY 0
+#endif
+
 EG_DEV float eg_sm120_decode_e2m1(uint32_t code) {
     uint32_t h[2];
     eg_e2m1x4_to_bf16x4(code & 0xfu, h);
@@ -27,7 +38,7 @@ EG_DEV float eg_sm120_decode_e2m1(uint32_t code) {
 // scales them by the UE4M3 block scale byte scale_e4m3.
 EG_DEV void eg_sm120_dequant_nvfp4_pair(uint32_t packed_byte, uint32_t scale_e4m3, float out[2]) {
     const float sf = eg_e4m3_to_f32(scale_e4m3 & 0xffu);
-#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 1200) && defined(__CUDA_ARCH_FEAT_SM120_ALL) && !defined(EG_HOST_EMU) && !defined(EG_EMU)
+#if EG_SM120_FAMILY
     uint32_t f16x2;
     asm("{\n\t"
         ".reg .b8 q;\n\t"
@@ -50,13 +61,14 @@ EG_DEV void eg_sm120_dequant_nvfp4_pair(uint32_t packed_byte, uint32_t scale_e4m
 
 // eg_sm120_mma_nvfp4_16864 executes workstation/edge Blackwell (sm_120a / sm_121a)
 // warp-synchronous m16n8k64 NVFP4 block-scaled tensor-core accumulation into
-// warp registers d[0..3].
+// warp registers d[0..3]. sfa and sfb each carry four UE4M3 scales, one per
+// 16 elements of K (scale_vec::4X, the only vector size .ue4m3 allows).
 EG_DEV void eg_sm120_mma_nvfp4_16864(
     float d[4], const uint32_t a[4], const uint32_t b[2], uint32_t sfa, uint32_t sfb) {
-#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 1200) && defined(__CUDA_ARCH_FEAT_SM120_ALL) && !defined(EG_HOST_EMU) && !defined(EG_EMU)
+#if EG_SM120_FAMILY
     asm volatile(
-        "mma.sync.aligned.m16n8k64.row.col.kind::mxf4nvf4.block_scale.scale_vec::2X.f32.e2m1.e2m1.f32.ue4m3 "
-        "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3}, {%10}, {0, 0}, {%11}, {0, 0};"
+        "mma.sync.aligned.m16n8k64.row.col.kind::mxf4nvf4.block_scale.scale_vec::4X.f32.e2m1.e2m1.f32.ue4m3 "
+        "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3}, %10, {0, 0}, %11, {0, 0};"
         : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3])
         : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]),
           "r"(b[0]), "r"(b[1]), "r"(sfa), "r"(sfb));
@@ -222,7 +234,7 @@ func (e TileEpilogue) String() string {
 
 // SM120BlockScaledGEMM configures a workstation/edge Blackwell (sm_120a / sm_121a / sm_120f)
 // NVFP4 block-scaled GEMM schedule that accumulates warp-synchronous
-// mma.sync.aligned.m16n8k64.row.col.kind::mxf4nvf4.block_scale.scale_vec::2X.f32.e2m1.e2m1.f32.ue4m3
+// mma.sync.aligned.m16n8k64.row.col.kind::mxf4nvf4.block_scale.scale_vec::4X.f32.e2m1.e2m1.f32.ue4m3
 // tiles directly in warp registers (without TMEM or tcgen05) and optionally steals
 // output tiles dynamically across persistent CTAs via clusterlaunchcontrol.try_cancel.
 type SM120BlockScaledGEMM struct {
