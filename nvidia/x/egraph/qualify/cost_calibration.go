@@ -130,6 +130,7 @@ type CalibratedCostModel struct {
 	schedBuckets map[string]*calibrationBucket
 	jointBuckets map[string]*calibrationBucket
 	observations []CostObservation
+	span         SpanCalibration
 }
 
 // NewCalibratedCostModel returns a [CalibratedCostModel] wrapping base. When
@@ -709,7 +710,7 @@ func (c *CalibratedCostModel) calibrateCandidateNs(expr *egraph.Expr, plan *cuda
 			Output:  plan.Output,
 			Kernels: []cudalower.PlanKernel{step},
 		}
-		stepNs := single.EstimateNs(cfg)
+		stepNs := c.spanCorrectedNs(step, single.EstimateNs(cfg))
 		stepMult := c.stepMultiplier(step, tag)
 		stepWeightedNs += stepNs * stepMult
 	}

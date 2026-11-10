@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/egraph"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 // A SpanSample joins one measured span to the time the plan predicted for it.
@@ -187,4 +189,98 @@ func ShuffleSpanMeasurements(samples []SpanSample, r *rand.Rand) []SpanSample {
 		})
 	}
 	return out
+}
+
+// SetSpanCalibration makes c scale each plan step's estimated time by f's
+// factor for the step's op class before its learned multipliers apply, so
+// candidate rankings use measured rather than analytical step times. Op
+// classes are those of SpanSample.Op, such as "skinny_gemm" and
+// "row_kernel". It changes how extracted candidates are ranked, not which
+// expressions extraction harvests. It is off by default; the zero
+// SpanCalibration turns it off.
+func (c *CalibratedCostModel) SetSpanCalibration(f SpanCalibration) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.span = SpanCalibration{}
+	if len(f.Factor) > 0 {
+		c.span = SpanCalibration{Factor: make(map[string]float64, len(f.Factor)), Count: make(map[string]int, len(f.Count))}
+		for op, v := range f.Factor {
+			c.span.Factor[op] = v
+		}
+		for op, n := range f.Count {
+			c.span.Count[op] = n
+		}
+	}
+}
+
+func (c *CalibratedCostModel) spanCorrectedNs(step cudalower.PlanKernel, ns float64) float64 {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if f, ok := c.span.Factor[stepOpKind(step)]; ok {
+		return ns * f
+	}
+	return ns
+}
+
+// SpanReselectOptions configures ReselectWithSpans.
+type SpanReselectOptions struct {
+	// Held reports the buckets that are scored and not fit. Required.
+	Held func(bucket int) bool
+	// MinGain is the fraction by which the fit must cut held-out error before
+	// the plans are re-ranked: 0.25 requires After <= 0.75*Before. A fit on
+	// shuffled spans still moves the error by noise, sometimes downward, so
+	// a strict improvement alone is not evidence.
+	MinGain float64
+}
+
+// A SpanReselection reports a plan re-selection from measured spans.
+type SpanReselection struct {
+	HoldOut HoldOutResult
+	// Applied reports that the fit cut held-out error by at least MinGain
+	// and was used to re-rank the plans. When false, After is Before.
+	Applied bool
+	Before  StructuralBeamCandidate // top plan under cal
+	After   StructuralBeamCandidate // top plan after re-selection
+	Changed bool                    // After's plan signature differs from Before's
+}
+
+// ReselectWithSpans fits a span calibration on the samples outside opt.Held
+// and scores it on the rest. Only if the held-out error falls by opt.MinGain
+// does it re-rank the beam for root with the fit applied to a copy of cal;
+// cal itself is not changed.
+func ReselectWithSpans(g *egraph.EGraph, root egraph.Id, k int, cal *CalibratedCostModel, samples []SpanSample, opt SpanReselectOptions) (SpanReselection, error) {
+	if opt.Held == nil || opt.MinGain < 0 || opt.MinGain >= 1 {
+		return SpanReselection{}, fmt.Errorf("reselect with spans: invalid options: held set %v, min gain %v", opt.Held != nil, opt.MinGain)
+	}
+	var r SpanReselection
+	var err error
+	if r.HoldOut, err = HoldOutSpanCalibration(samples, opt.Held); err != nil {
+		return SpanReselection{}, fmt.Errorf("reselect with spans: %w", err)
+	}
+	if cal == nil {
+		cal = NewCalibratedCostModel(nil)
+	}
+	before, err := ExtractCalibratedStructuralBeam(g, root, k, cal)
+	if err != nil {
+		return SpanReselection{}, fmt.Errorf("reselect with spans: %w", err)
+	}
+	r.Before, r.After = before[0], before[0]
+	if !r.HoldOut.Improved() || r.HoldOut.After > (1-opt.MinGain)*r.HoldOut.Before {
+		return r, nil
+	}
+	cal.mu.RLock()
+	base := cal.base
+	cal.mu.RUnlock()
+	corrected := NewCalibratedCostModel(base).withSharedStateFrom(cal)
+	corrected.SetSpanCalibration(r.HoldOut.Fit)
+	after, err := ExtractCalibratedStructuralBeam(g, root, k, corrected)
+	if err != nil {
+		return SpanReselection{}, fmt.Errorf("reselect with spans: %w", err)
+	}
+	r.Applied, r.After = true, after[0]
+	r.Changed = r.After.PlanSignature != r.Before.PlanSignature
+	return r, nil
 }
