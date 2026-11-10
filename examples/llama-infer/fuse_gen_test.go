@@ -58,6 +58,7 @@ const serveFP8Prelude = `#define WARP 32
 #define SERVE_IKET_END()
 #define SERVE_IKET_SUB_BEGIN(id)
 #define SERVE_IKET_SUB_END()
+#define SERVE_IKET_SUB_PAYLOAD(id, val)
 #define SERVE_PDL_WAIT()
 #define SERVE_PDL_LAUNCH_DEPENDENTS()
 #define SERVE_PDL_PREFETCH(p)
@@ -398,8 +399,8 @@ func TestFuseGenParityMutants(t *testing.T) {
 	in := newRMSNormFP8Inputs(t, true)
 	gx, gcodes, gscale := in.runGenerated(t)
 	for _, m := range []struct{ name, old, new string }{
-		{"scale-448", "if (threadIdx.x == 0) scale_out[r] = max_v * (1.0f / 448.0f);\n    float inv = 448.0f / max_v; SERVE_IKET_SUB_END() SERVE_IKET_SUB_BEGIN(SERVE_IKET_RMSNORM_SCALE_PACK_STORE)",
-			"if (threadIdx.x == 0) scale_out[r] = max_v * (1.0f / 440.0f);\n    float inv = 448.0f / max_v; SERVE_IKET_SUB_END() SERVE_IKET_SUB_BEGIN(SERVE_IKET_RMSNORM_SCALE_PACK_STORE)"},
+		{"scale-448", "if (threadIdx.x == 0) scale_out[r] = max_v * (1.0f / 448.0f);\n    float inv = 448.0f / max_v; SERVE_IKET_SUB_PAYLOAD(SERVE_IKET_RMSNORM_BLOCK_REDUCE, scale) SERVE_IKET_SUB_END() SERVE_IKET_SUB_BEGIN(SERVE_IKET_RMSNORM_SCALE_PACK_STORE)",
+			"if (threadIdx.x == 0) scale_out[r] = max_v * (1.0f / 440.0f);\n    float inv = 448.0f / max_v; SERVE_IKET_SUB_PAYLOAD(SERVE_IKET_RMSNORM_BLOCK_REDUCE, scale) SERVE_IKET_SUB_END() SERVE_IKET_SUB_BEGIN(SERVE_IKET_RMSNORM_SCALE_PACK_STORE)"},
 		{"drop-res-w-scale", "xv.x += rv.x * rx * rw.x;", "xv.x += rv.x * rx;"},
 		{"eps", "float scale = rsqrtf(block_sum(ss, red) / hidden + eps);\n    float amax", "float scale = rsqrtf(block_sum(ss, red) / hidden + 1.0f);\n    float amax"},
 	} {
