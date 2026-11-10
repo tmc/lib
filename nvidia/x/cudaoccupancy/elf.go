@@ -204,18 +204,9 @@ func parseELFInfo(f *elf.File) ([]KernelResourceInfo, error) {
 }
 
 func parseNVInfoGlobalInfo(data []byte, syms []elf.Symbol, kernels map[string]*KernelResourceInfo) {
-	for i := 0; i+4 <= len(data); {
-		fmtByte := data[i]
-		attr := data[i+1]
-		length := int(binary.LittleEndian.Uint16(data[i+2 : i+4]))
-		totalLen := 4 + length
-		if i+totalLen > len(data) {
-			break
-		}
-		payload := data[i+4 : i+totalLen]
-		i += totalLen
-
-		if fmtByte == 0x04 && len(payload) >= 8 {
+	for _, rec := range nvinfoRecords(data) {
+		attr, payload := rec.attr, rec.payload
+		if rec.format == eifmtSVal && len(payload) >= 8 {
 			symIdx := binary.LittleEndian.Uint32(payload[0:4])
 			val := binary.LittleEndian.Uint32(payload[4:8])
 			if symIdx > 0 && int(symIdx-1) < len(syms) {
@@ -250,16 +241,8 @@ func parseNVInfoGlobalInfo(data []byte, syms []elf.Symbol, kernels map[string]*K
 }
 
 func parseNVInfoPerKernelInfo(data []byte, k *KernelResourceInfo) {
-	for i := 0; i+4 <= len(data); {
-		attr := data[i+1]
-		length := int(binary.LittleEndian.Uint16(data[i+2 : i+4]))
-		totalLen := 4 + length
-		if i+totalLen > len(data) {
-			break
-		}
-		payload := data[i+4 : i+totalLen]
-		i += totalLen
-
+	for _, rec := range nvinfoRecords(data) {
+		attr, payload := rec.attr, rec.payload
 		switch attr {
 		case AttrRegCount:
 			if len(payload) >= 4 {

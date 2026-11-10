@@ -179,19 +179,53 @@ const (
 	EIATTR_SHARED_SIZE_SYSMEM = AttrSharedScratch
 )
 
-func parseNVInfoGlobal(data []byte, syms []elf.Symbol, kernels map[string]*KernelResource) {
-	for i := 0; i+4 <= len(data); {
-		fmtByte := data[i]
-		attr := data[i+1]
-		length := int(binary.LittleEndian.Uint16(data[i+2 : i+4]))
-		totalLen := 4 + length
-		if i+totalLen > len(data) {
-			break
-		}
-		payload := data[i+4 : i+totalLen]
-		i += totalLen
+// EIATTR record formats. Only EIFMT_SVAL records carry a 16-bit size and a
+// payload of that many bytes; EIFMT_NVAL, EIFMT_BVAL and EIFMT_HVAL records
+// are four bytes in all, the format, the attribute and a 16-bit value.
+const (
+	eifmtNVal = 0x01
+	eifmtBVal = 0x02
+	eifmtHVal = 0x03
+	eifmtSVal = 0x04
+)
 
-		if fmtByte == 0x04 && len(payload) >= 8 {
+// An nvinfoRecord is one EIATTR record of a .nv.info section. For an
+// SVAL record payload is its payload; for the others it is the 16-bit
+// value, little-endian.
+type nvinfoRecord struct {
+	format, attr byte
+	payload      []byte
+}
+
+// nvinfoRecords splits a .nv.info section into its records. It stops at a
+// record of unknown format or one that runs past the section.
+func nvinfoRecords(data []byte) []nvinfoRecord {
+	var recs []nvinfoRecord
+	for i := 0; i+4 <= len(data); {
+		r := nvinfoRecord{format: data[i], attr: data[i+1]}
+		switch r.format {
+		case eifmtNVal, eifmtBVal, eifmtHVal:
+			r.payload = data[i+2 : i+4]
+			i += 4
+		case eifmtSVal:
+			n := int(binary.LittleEndian.Uint16(data[i+2 : i+4]))
+			if i+4+n > len(data) {
+				return recs
+			}
+			r.payload = data[i+4 : i+4+n]
+			i += 4 + n
+		default:
+			return recs
+		}
+		recs = append(recs, r)
+	}
+	return recs
+}
+
+func parseNVInfoGlobal(data []byte, syms []elf.Symbol, kernels map[string]*KernelResource) {
+	for _, rec := range nvinfoRecords(data) {
+		attr, payload := rec.attr, rec.payload
+		if rec.format == eifmtSVal && len(payload) >= 8 {
 			symIdx := binary.LittleEndian.Uint32(payload[0:4])
 			val := binary.LittleEndian.Uint32(payload[4:8])
 			// Account for debug/elf omitting symbol 0 (STN_UNDEF).
@@ -215,17 +249,8 @@ func parseNVInfoGlobal(data []byte, syms []elf.Symbol, kernels map[string]*Kerne
 }
 
 func parseNVInfoPerKernel(data []byte, k *KernelResource) {
-	for i := 0; i+4 <= len(data); {
-		_ = data[i]
-		attr := data[i+1]
-		length := int(binary.LittleEndian.Uint16(data[i+2 : i+4]))
-		totalLen := 4 + length
-		if i+totalLen > len(data) {
-			break
-		}
-		payload := data[i+4 : i+totalLen]
-		i += totalLen
-
+	for _, rec := range nvinfoRecords(data) {
+		attr, payload := rec.attr, rec.payload
 		switch attr {
 		case AttrRegCount:
 			if len(payload) >= 4 {
