@@ -134,6 +134,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [gpuhealth](gpuhealth/) | Package gpuhealth checks, from inside a process about to measure, that it can still reach an NVIDIA GPU: the device nodes open read-write, NVML answers through nvidia-smi, and the expected GPU is the one present. |
 | [hoststate](hoststate/) | Package hoststate samples how busy the host is, so that a timing result carries the state it was taken under and a measurement on a busy host fails instead of passing on noise. |
 | [imex](imex/) | Package imex reads finite IMEX domain JSON snapshots supplied by a caller. |
+| [modelopt](modelopt/) | Package modelopt reads checkpoints exported by NVIDIA Model Optimizer (ModelOpt) in the Hugging Face layout. |
 | [moonep](moonep/) | Package moonep is a Go port of the host-side layer of MoonEP (github.com/MoonshotAI/MoonEP), an expert-parallel MoE communication library. |
 | [mxfp4](mxfp4/) | Package mxfp4 provides OCP Microscaling FP4 (E2M1) quantization, dequantization, and CUDA fused GEMV kernels. |
 | [nccldev](nccldev/) | Package nccldev prepares NCCL 2.31 device-API resources for persistent CUDA megakernels, without nvcc or cgo. |
