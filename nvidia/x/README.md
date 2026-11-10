@@ -12,6 +12,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | Package | Package documentation |
 | --- | --- |
 | [bitsweep](bitsweep/) | Package bitsweep checks an elementwise function, usually a device kernel, against a host reference over every bit pattern of its input format, or a regular stride through them. |
+| [blindeval](blindeval/) | Package blindeval scores predictions against labels the predictor never saw, and refuses to claim a score that shuffled labels match. |
 | [changeadmission](changeadmission/) | Package changeadmission runs a candidate change through a fixed sequence of gates and writes a receipt that a reviewer can recheck instead of reread. |
 | [ckptbind](ckptbind/) | Package ckptbind binds the weight slots a lowering reads to the tensors of a safetensors checkpoint, by name, dtype and shape, and fails closed. |
 | [clocktest](clocktest/) | Package clocktest provides a synthetic host and device clock for testing code that maps GPU timestamps onto host time. |
