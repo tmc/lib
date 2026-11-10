@@ -101,6 +101,7 @@ var settingSpecs = []Spec{
 	restart("kv.paged_enabled", "model", "PagedKV", "", "bool", false, "false|true", "allocates paged KV pool", "LLAMA_INFER_PAGED_KV"),
 	restart("kv.paged_max_seqs", "model", "PagedMaxSeqs", "", "int", 4, "1..256", "sizes paged KV pool", "LLAMA_INFER_PAGED_KV_SEQS"),
 	restart("kv.paged_prefix_cache", "model", "PagedPrefix", "", "bool", false, "false|true", "initializes prefix cache block table", "LLAMA_INFER_PAGED_PREFIX"),
+	restart("model.memory_plan", "model", "MemoryPlan", "", "bool", false, "false|true", "refuses a start whose memory plan does not fit before allocating", "LLAMA_INFER_MEMPLAN"),
 	restart("cli.mxfp4_enabled", "model", "MXFP4", "", "bool", false, "false|true", "selects MXFP4 weight storage and kernels", "LLAMA_INFER_MXFP4"),
 	restart("server.http_addr", "server", "HTTPAddr", "http", "string", "", "listen address", "binds TCP listener"),
 	{Key: "server.admin_token", Resource: "server", Field: "AdminToken", Flag: "admin-token", Type: "string", Default: "", Range: "any", Mutability: "restart_only", GraphImpact: "none", RestartReason: "sets control-plane authentication boundary", Secret: true},

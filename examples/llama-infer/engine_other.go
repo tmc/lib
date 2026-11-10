@@ -665,6 +665,14 @@ func compileCudaEngineLocked(key cudaEngineKey, cfg Config) (_ *ModelEngine, res
 		return nil, fmt.Errorf("weight precision: %w", err)
 	}
 
+	// The plan is checked before the first device allocation, so a start
+	// that cannot fit is refused with its breakdown instead of running out
+	// of memory partway.
+	if memplanEnabled() && weightDType == WeightBF16 {
+		if err := checkServeMemoryPlan(dev, mCfg, cfg, fp8Serve); err != nil {
+			return nil, err
+		}
+	}
 	var consumption CheckpointReceipt
 	memory := new(cudamem.Tracker)
 	if fp8Serve && cfg.ModelPath != "" {

@@ -219,6 +219,7 @@ type Model struct {
 	FP8KV          bool    `json:"fp8_kv"`
 	FP8KVScale     float64 `json:"fp8_kv_scale"`
 	PagedKV        bool    `json:"paged_kv"`
+	MemoryPlan     bool    `json:"memory_plan"`
 	PagedMaxSeqs   int     `json:"paged_max_seqs"`
 	PagedPrefix    bool    `json:"paged_prefix"`
 	WeightDType    string  `json:"weight_dtype"`
