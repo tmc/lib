@@ -286,6 +286,9 @@ func TestFromConfigRefuses(t *testing.T) {
 		{"model type", func(c map[string]any) { c["model_type"] = "olmo2" }, "no facts mapping"},
 		{"no model type", func(c map[string]any) { delete(c, "model_type") }, "model_type"},
 		{"mla", func(c map[string]any) { c["model_type"] = "deepseek_v3" }, "latent attention"},
+		{"mla deepseek_v2", func(c map[string]any) { c["model_type"] = "deepseek_v2" }, "kv_lora_rank"},
+		{"mla minicpm3", func(c map[string]any) { c["model_type"] = "minicpm3" }, "q_lora_rank"},
+		{"mla glm4_moe_lite", func(c map[string]any) { c["model_type"] = "glm4_moe_lite" }, "q_lora_rank"},
 		{"hybrid", func(c map[string]any) { c["model_type"] = "nemotron_h" }, "Mamba"},
 	}
 	for _, tt := range tests {

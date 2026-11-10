@@ -41,14 +41,17 @@ import (
 // carry. A model type absent from both this map and [layerNames] is
 // refused as unknown.
 var unexpressed = map[string]string{
-	"qwen2":       "q, k and v projection biases",
-	"qwen3":       "QK-norm",
-	"gemma3":      "(1 + w) norms, post-norms, tanh GELU, query_pre_attn_scalar, and the per-layer RoPE base and sliding pattern",
-	"gemma3_text": "(1 + w) norms, post-norms, tanh GELU, query_pre_attn_scalar, and the per-layer RoPE base and sliding pattern",
-	"granite":     "residual, attention and embedding multipliers",
-	"deepseek_v3": "multi-head latent attention and routed experts",
-	"afmoe":       "routed experts (num_experts, sigmoid scores, route_norm, route_scale, expert groups, shared experts), dense leading layers, per-layer sliding and full attention, QK-norm, gated attention, post-norms and muP",
-	"nemotron_h":  "hybrid Mamba and attention layers",
+	"qwen2":         "q, k and v projection biases",
+	"qwen3":         "QK-norm",
+	"gemma3":        "(1 + w) norms, post-norms, tanh GELU, query_pre_attn_scalar, and the per-layer RoPE base and sliding pattern",
+	"gemma3_text":   "(1 + w) norms, post-norms, tanh GELU, query_pre_attn_scalar, and the per-layer RoPE base and sliding pattern",
+	"granite":       "residual, attention and embedding multipliers",
+	"deepseek_v2":   "multi-head latent attention (kv_lora_rank, qk_nope_head_dim, qk_rope_head_dim, v_head_dim), yarn RoPE and routed experts",
+	"deepseek_v3":   "multi-head latent attention and routed experts",
+	"glm4_moe_lite": "multi-head latent attention (q_lora_rank, kv_lora_rank, qk_nope_head_dim, qk_rope_head_dim, v_head_dim) and routed experts",
+	"minicpm3":      "multi-head latent attention (q_lora_rank, kv_lora_rank, qk_nope_head_dim, qk_rope_head_dim), longrope RoPE and embedding and depth multipliers",
+	"afmoe":         "routed experts (num_experts, sigmoid scores, route_norm, route_scale, expert groups, shared experts), dense leading layers, per-layer sliding and full attention, QK-norm, gated attention, post-norms and muP",
+	"nemotron_h":    "hybrid Mamba and attention layers",
 }
 
 // layerNames gives, per accepted model type, the checkpoint tensor names
