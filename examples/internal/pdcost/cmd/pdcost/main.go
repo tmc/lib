@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"flag"
@@ -23,7 +24,7 @@ func main() {
 	}
 }
 func run() error {
-	mode := flag.String("mode", "fit", "fit, fit-spans, check, or diff")
+	mode := flag.String("mode", "fit", "fit, fit-spans, check, diff, or split")
 	input := flag.String("input", "", "capture JSON, spans JSONL, or first fitted model")
 	output := flag.String("output", "", "fitted model destination")
 	cuts := flag.String("cuts", "4,16,64", "inclusive decode-row band limits")
@@ -31,6 +32,9 @@ func run() error {
 	holdout := flag.String("holdout", "", "optional independent measured capture JSON")
 	against := flag.String("against", "", "second model for diff")
 	provenance := flag.String("provenance", "", "provenance JSON required by fit-spans")
+	shuffleSeed := flag.Uint64("shuffle-seed", 0, "split: nonzero fits the shuffled-span control with this seed")
+	maxMedian := flag.Float64("max-median-pct", -1, "split: inside-range per-configuration median step error limit; negative disables")
+	maxP90 := flag.Float64("max-p90-pct", -1, "split: inside-range per-configuration p90 step error limit; negative disables")
 	flag.Parse()
 	if *input == "" {
 		return fmt.Errorf("pdcost: -input required")
@@ -65,6 +69,19 @@ func run() error {
 			AfterKind  string          `json:"after_measurement_kind"`
 			Changes    []pdcost.Change `json:"changes"`
 		}{a.Provenance.Kind, b.Provenance.Kind, changes})
+	}
+	if *mode == "split" {
+		bands, err := parseCuts(*cuts)
+		if err != nil {
+			return err
+		}
+		model, err := runSplit(f, bands, *shuffleSeed, *maxMedian, *maxP90, os.Stdout)
+		if model != nil && *output != "" {
+			if err := writeModel(*output, model); err != nil {
+				return err
+			}
+		}
+		return err
 	}
 	if *mode == "check" {
 		if *maxError < 0 {
@@ -130,13 +147,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	var bands []int
-	for _, raw := range strings.Split(*cuts, ",") {
-		n, err := strconv.Atoi(raw)
-		if err != nil {
-			return err
-		}
-		bands = append(bands, n)
+	bands, err := parseCuts(*cuts)
+	if err != nil {
+		return err
 	}
 	capture.Provenance.Sources = append(capture.Provenance.Sources, inputSource)
 	model, err := pdcost.Fit(capture, bands)
@@ -175,6 +188,100 @@ func run() error {
 		Holdout         *pdcost.Report `json:"holdout,omitempty"`
 	}{model.Provenance.Kind, model.Pieces, check})
 }
+
+func parseCuts(s string) ([]int, error) {
+	var bands []int
+	for _, raw := range strings.Split(s, ",") {
+		n, err := strconv.Atoi(raw)
+		if err != nil {
+			return nil, fmt.Errorf("pdcost: parse cuts: %w", err)
+		}
+		bands = append(bands, n)
+	}
+	return bands, nil
+}
+
+// splitInput is the split mode's input: a split fixed before the fit and the
+// measured captures of every configuration it names.
+type splitInput struct {
+	Split    pdcost.Split `json:"split"`
+	Captures []struct {
+		Config  pdcost.Config   `json:"config"`
+		Capture json.RawMessage `json:"capture"`
+	} `json:"captures"`
+}
+
+// runSplit fits the split, scores its held-out configurations, writes the
+// report to w, and gates the inside column. With a nonzero seed, the fit
+// configurations are replaced by their shuffled-span controls. The fitted
+// model is returned even when the gate fails.
+func runSplit(r io.Reader, cuts []int, seed uint64, maxMedian, maxP90 float64, w io.Writer) (*pdcost.Model, error) {
+	var in splitInput
+	d := json.NewDecoder(r)
+	d.DisallowUnknownFields()
+	if err := d.Decode(&in); err != nil {
+		return nil, fmt.Errorf("pdcost: decode split input: %w", err)
+	}
+	fit := map[string]bool{}
+	for _, name := range in.Split.Fit {
+		fit[name] = true
+	}
+	var captures []pdcost.ConfigCapture
+	for _, c := range in.Captures {
+		capture, err := pdcost.ReadCapture(bytes.NewReader(c.Capture))
+		if err != nil {
+			return nil, fmt.Errorf("pdcost: configuration %q: %w", c.Config.Name, err)
+		}
+		if seed != 0 && fit[c.Config.Name] {
+			capture = pdcost.Shuffled(capture, seed)
+		}
+		captures = append(captures, pdcost.ConfigCapture{Config: c.Config, Capture: capture})
+	}
+	model, err := pdcost.FitSplit(in.Split, captures, cuts)
+	if err != nil {
+		return nil, err
+	}
+	report, err := model.EvaluateSplit(captures)
+	if err != nil {
+		return nil, err
+	}
+	e := json.NewEncoder(w)
+	e.SetIndent("", "  ")
+	if err := e.Encode(struct {
+		MeasurementKind string `json:"measurement_kind"`
+		ShuffleSeed     uint64 `json:"shuffle_seed,omitempty"`
+		pdcost.SplitReport
+	}{model.Provenance.Kind, seed, report}); err != nil {
+		return nil, err
+	}
+	return model, checkSplit(report, maxMedian, maxP90)
+}
+
+// checkSplit gates each inside-range configuration. Outside-range
+// configurations are reported, not gated. A gate with no inside-range
+// configuration fails: it would have checked nothing.
+func checkSplit(r pdcost.SplitReport, maxMedian, maxP90 float64) error {
+	if !finite(maxMedian) || !finite(maxP90) {
+		return fmt.Errorf("pdcost: non-finite split error limit")
+	}
+	if maxMedian < 0 && maxP90 < 0 {
+		return nil
+	}
+	if len(r.Inside) == 0 {
+		return fmt.Errorf("pdcost: split %q has no held-out configuration inside the fitted range", r.Split)
+	}
+	for _, c := range r.Inside {
+		if maxMedian >= 0 && c.StepMedianPercent > maxMedian {
+			return fmt.Errorf("pdcost: %s median step error %.6g%% exceeds %.6g%%", c.Config, c.StepMedianPercent, maxMedian)
+		}
+		if maxP90 >= 0 && c.StepP90Percent > maxP90 {
+			return fmt.Errorf("pdcost: %s p90 step error %.6g%% exceeds %.6g%%", c.Config, c.StepP90Percent, maxP90)
+		}
+	}
+	return nil
+}
+
+func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
 func checkReport(report pdcost.Report, limit float64) error {
 	if math.IsNaN(limit) || math.IsInf(limit, 0) {
