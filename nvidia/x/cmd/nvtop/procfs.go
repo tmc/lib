@@ -21,8 +21,15 @@ type host struct {
 	pageSize uint64
 	userName func(uid string) (string, bool)
 
-	cache map[int]*hostProc
-	seen  map[int]bool
+	cache map[procID]*hostProc
+	seen  map[int]procID // the processes filled since the last forget
+}
+
+// A procID identifies a process: a PID with the process's start time,
+// so a reused PID is a different process.
+type procID struct {
+	pid   int
+	start uint64 // clock ticks after boot; 0 if unknown
 }
 
 // A hostProc is what host remembers about a process between refreshes.
@@ -43,8 +50,8 @@ func newHost(fsys fs.FS) *host {
 		hz:       100, // USER_HZ on every Linux architecture Go supports
 		pageSize: uint64(os.Getpagesize()),
 		userName: lookupUser,
-		cache:    make(map[int]*hostProc),
-		seen:     make(map[int]bool),
+		cache:    make(map[procID]*hostProc),
+		seen:     make(map[int]procID),
 	}
 }
 
@@ -63,25 +70,26 @@ func lookupUser(uid string) (string, bool) {
 func (h *host) fill(d *device) {
 	for i := range d.procs {
 		p := &d.procs[i]
-		c := h.cache[p.pid]
+		if k, ok := h.seen[p.pid]; ok {
+			c := h.cache[k]
+			p.user, p.cmdline = c.user, c.cmdline
+			p.cpuUtil, p.hostMem = c.cpuUtil, c.hostMem
+			continue
+		}
+		ticks, rss, start, ok := h.stat(p.pid)
+		k := procID{p.pid, start}
+		h.seen[p.pid] = k
+		c := h.cache[k]
 		if c == nil {
 			c = &hostProc{cpuTime: -1}
 			c.user = h.user(p.pid)
 			c.cmdline = h.cmdline(p.pid)
-			h.cache[p.pid] = c
+			h.cache[k] = c
 		}
 		p.user = c.user
 		p.cmdline = c.cmdline
-		if h.seen[p.pid] {
-			p.cpuUtil = c.cpuUtil
-			p.hostMem = c.hostMem
-			continue
-		}
-		h.seen[p.pid] = true
 		c.cpuUtil = opt[uint32]{}
 		c.hostMem = opt[uint64]{}
-
-		ticks, rss, ok := h.stat(p.pid)
 		if !ok {
 			c.cpuTime = -1
 			p.cpuUtil, p.hostMem = c.cpuUtil, c.hostMem
@@ -105,9 +113,9 @@ func (h *host) fill(d *device) {
 // forget drops the cached processes that no device listed since the
 // last call.
 func (h *host) forget() {
-	for pid := range h.cache {
-		if !h.seen[pid] {
-			delete(h.cache, pid)
+	for k := range h.cache {
+		if h.seen[k.pid] != k {
+			delete(h.cache, k)
 		}
 	}
 	clear(h.seen)
@@ -149,32 +157,34 @@ func (h *host) cmdline(pid int) opt[string] {
 	return some(string(bytes.ReplaceAll(data, []byte{0}, []byte{' '})))
 }
 
-// stat returns the user plus system CPU time of pid in clock ticks and
-// its resident set size in pages, from /proc/pid/stat.
-func (h *host) stat(pid int) (ticks float64, rss uint64, ok bool) {
+// stat returns the user plus system CPU time of pid in clock ticks, its
+// resident set size in pages, and its start time in clock ticks after
+// boot, from /proc/pid/stat.
+func (h *host) stat(pid int) (ticks float64, rss, start uint64, ok bool) {
 	data, err := fs.ReadFile(h.fsys, strconv.Itoa(pid)+"/stat")
 	if err != nil {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
 	// The command name is in parentheses and may hold spaces or
 	// parentheses itself; the fields after it start at the last ')'.
 	i := bytes.LastIndexByte(data, ')')
 	if i < 0 {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
 	f := strings.Fields(string(data[i+1:]))
 	// f[0] is field 3 (state); utime and stime are fields 14 and 15,
-	// rss is field 24.
+	// starttime is field 22, and rss is field 24.
 	if len(f) < 22 {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
 	utime, err1 := strconv.ParseUint(f[11], 10, 64)
 	stime, err2 := strconv.ParseUint(f[12], 10, 64)
-	pages, err3 := strconv.ParseInt(f[21], 10, 64)
-	if err1 != nil || err2 != nil || err3 != nil || pages < 0 {
-		return 0, 0, false
+	start, err3 := strconv.ParseUint(f[19], 10, 64)
+	pages, err4 := strconv.ParseInt(f[21], 10, 64)
+	if err1 != nil || err2 != nil || err3 != nil || err4 != nil || pages < 0 {
+		return 0, 0, 0, false
 	}
-	return float64(utime + stime), uint64(pages), true
+	return float64(utime + stime), uint64(pages), start, true
 }
 
 // systemMemory returns the MemTotal and MemAvailable lines of

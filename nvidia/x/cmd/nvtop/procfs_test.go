@@ -20,10 +20,15 @@ func testHost(fsys fstest.MapFS, now *time.Time) *host {
 }
 
 // stat returns a /proc/pid/stat line with the given CPU ticks and
-// resident pages, and a command name that holds ") (".
+// resident pages, a start time of 100, and a command name that holds ") (".
 func stat(utime, stime, rss string) string {
+	return statStarted(utime, stime, rss, "100")
+}
+
+// statStarted is stat with the given start time.
+func statStarted(utime, stime, rss, start string) string {
 	return "42 (a) (b) S 1 42 42 0 -1 4194304 0 0 0 0 " + utime + " " + stime +
-		" 0 0 20 0 1 0 100 1000000 " + rss + " 0\n"
+		" 0 0 20 0 1 0 " + start + " 1000000 " + rss + " 0\n"
 }
 
 func TestHostFill(t *testing.T) {
@@ -66,8 +71,10 @@ func TestHostFill(t *testing.T) {
 	if got := d.procs[0].cpuUtil; got != some[uint32](50) {
 		t.Errorf("second cpuUtil = %+v, want 50", got)
 	}
-	if _, ok := h.cache[7]; ok {
-		t.Errorf("pid 7 not forgotten")
+	for k := range h.cache {
+		if k.pid == 7 {
+			t.Errorf("pid 7 not forgotten")
+		}
 	}
 }
 
@@ -113,5 +120,34 @@ func TestHostSystemMemory(t *testing.T) {
 	}
 	if _, _, ok := newHost(fstest.MapFS{}).systemMemory(); ok {
 		t.Errorf("systemMemory without meminfo reports ok")
+	}
+}
+
+// A process that reuses a PID is read afresh, not given the user,
+// command line and CPU time of the process that had it before.
+func TestHostFillReusedPID(t *testing.T) {
+	fsys := fstest.MapFS{
+		"42/status":  {Data: []byte("Uid:\t1000\t1000\t1000\t1000\n")},
+		"42/cmdline": {Data: []byte("python\x00train.py\x00")},
+		"42/stat":    {Data: []byte(statStarted("5000", "0", "1", "100"))},
+	}
+	now := time.Unix(1000, 0)
+	h := testHost(fsys, &now)
+	h.fill(&device{procs: []process{{pid: 42}}})
+	h.forget()
+
+	now = now.Add(time.Second)
+	fsys["42/status"] = &fstest.MapFile{Data: []byte("Uid:\t0\t0\t0\t0\n")}
+	fsys["42/cmdline"] = &fstest.MapFile{Data: []byte("sshd\x00")}
+	fsys["42/stat"] = &fstest.MapFile{Data: []byte(statStarted("10", "0", "1", "200"))}
+	d := &device{procs: []process{{pid: 42}}}
+	h.fill(d)
+	h.forget()
+	p := d.procs[0]
+	if p.user.ok || p.cmdline != some("sshd") || p.cpuUtil != some[uint32](0) {
+		t.Errorf("reused PID: user %+v, cmdline %+v, cpuUtil %+v; want no user, sshd, 0", p.user, p.cmdline, p.cpuUtil)
+	}
+	if len(h.cache) != 1 {
+		t.Errorf("cache holds %d processes, want 1", len(h.cache))
 	}
 }
