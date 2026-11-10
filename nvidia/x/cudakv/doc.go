@@ -8,7 +8,7 @@
 // sequences; release sequence allocations with [PagedCache.FreeSequence] and
 // release the pool with [PagedCache.Close].
 //
-// # KV Layout
+// # Layout and Ownership
 //
 // A [Layout] describes one KV buffer: its [Codec], its scale [Granularity],
 // and its extents in slots, layers, tokens and heads. [Layout.Check] refuses
@@ -17,6 +17,14 @@
 // a head, and [Layout.Bytes] the size with scales counted. [PagedCache.Layout]
 // and [FP8Cache.Layout] describe the buffers those caches allocate, and
 // [LatentLayout] gives the c_kv and k_pe buffers of an MLA cache.
+//
+// [BlockAllocator] owns the blocks of a paged pool. A block held by two
+// sequences, or by a sequence and a prefix cache, is read-only:
+// [BlockAllocator.Writable] reports false for it, [BlockAllocator.Reserve]
+// refuses to hand out a slot in it, and [PagedCache.WriteToken] refuses to
+// write it. [BlockAllocator.Share] returns only whole blocks, so a sequence
+// started on them never shares the block its owner is still filling.
+// [BlockAllocator.Check] verifies these invariants.
 //
 // [RollingKVCache] tracks sink-token and rolling-window residency without
 // allocating GPU storage. Use [RollingKVCache.Slot] to check residency as well

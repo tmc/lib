@@ -36,3 +36,20 @@ func ExampleBlockAllocator_ValidateSequence() {
 	// cudakv: sequence table or capacity mismatch
 	// cudakv: sequence allocation changed
 }
+
+func ExampleBlockAllocator_Reserve() {
+	pool := cudakv.NewBlockAllocator(4, 8)
+	_ = pool.AllocSequence(1, nil, 6)
+	prefix, _ := pool.Share(1, 6) // one whole block of 4
+	_ = pool.AllocSequence(2, prefix, 4)
+
+	_, _, err := pool.Reserve(2, 3)
+	fmt.Println(err)
+	block, slot, err := pool.Reserve(2, 4)
+	fmt.Println(block, slot, err, pool.Writable(2, block))
+	fmt.Println(pool.Check())
+	// Output:
+	// cudakv: sequence 2 cannot write position 3: block 7 is shared or not resident
+	// 5 0 <nil> true
+	// <nil>
+}

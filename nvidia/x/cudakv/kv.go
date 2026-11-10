@@ -675,6 +675,9 @@ func (pc *PagedCache) WriteToken(seqID int64, tokenIdx int, layer int, k, v []fl
 		return fmt.Errorf("%s: token index %d exceeds allocated blocks (count %d)", pkgName, tokenIdx, len(table))
 	}
 	physBlock := table[blockIdx]
+	if !pc.blocks.Writable(seqID, physBlock) {
+		return fmt.Errorf("%s: sequence %d cannot write token %d: block %d is shared", pkgName, seqID, tokenIdx, physBlock)
+	}
 	elemPerToken := pc.numKVHeads * pc.headDim
 	if len(k) != elemPerToken || len(v) != elemPerToken {
 		return fmt.Errorf("%s: token dimension mismatch: got k=%d v=%d, want %d", pkgName, len(k), len(v), elemPerToken)
