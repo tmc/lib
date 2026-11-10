@@ -6,6 +6,16 @@ func vectorWidth(shape []int64) bool {
 	return len(shape) == 1 && shape[0] > 0 && shape[0] <= 1024 && shape[0]&(shape[0]-1) == 0
 }
 
+// maxTileElements is cuda-tile's maxTileNumElements (Types.h:43 at v13.5.0).
+const maxTileElements = 1 << 24
+
+// encodableWidth admits the rank-one tiles the encoder writes for iota and
+// pointer tiles: a power-of-two width of at most maxTileElements lanes.
+// Unlike vectorWidth it bounds nothing but what cuda-tile accepts.
+func encodableWidth(shape []int64) bool {
+	return len(shape) == 1 && shape[0] > 0 && shape[0] <= maxTileElements && shape[0]&(shape[0]-1) == 0
+}
+
 func checkVectorOperands(name string, result Type, operands []Type) (bool, error) {
 	switch name {
 	case "get_tile_block_id":
@@ -21,7 +31,7 @@ func checkVectorOperands(name string, result Type, operands []Type) (bool, error
 		return true, nil
 	case "iota":
 		tile, ok := result.(*TileType)
-		if !ok || tile == nil || !vectorWidth(tile.Shape) || tile.ElementType.Kind() != KindInt64 || len(operands) != 0 {
+		if !ok || tile == nil || !encodableWidth(tile.Shape) || tile.ElementType.Kind() != KindInt64 || len(operands) != 0 {
 			return true, astUnsupported("vector iota requires rank-one tile<i64>")
 		}
 		return true, nil

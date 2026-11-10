@@ -29,7 +29,7 @@ func astOpSpec(name string) (opSpec, bool) {
 
 func checkMemoryPointer(t *TileType) error {
 	p, ok := t.ElementType.(*PointerType)
-	if !ok || p == nil || (len(t.Shape) != 0 && !vectorWidth(t.Shape)) || p.Attr != "" {
+	if !ok || p == nil || (len(t.Shape) != 0 && !encodableWidth(t.Shape)) || p.Attr != "" {
 		return astUnsupported("memory pointer must be scalar or bounded rank-one tile<ptr<f32>> without classification")
 	}
 	if pointee, ok := p.Pointee.(PrimitiveType); !ok || pointee != Float32 {
