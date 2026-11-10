@@ -13,80 +13,13 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/tmc/lib/examples/internal/continuousbatch"
-	"github.com/tmc/lib/examples/internal/servesettings"
-	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudagraph"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
-//go:embed serve.cu
-var serveKernelsCUDA string
-
-const (
-	serveAttentionThreads = 128
-	serveSplitBlocks      = 512
-	serveMaxSplits        = 16
-	baselineServeCUSHA256 = "d1e171c7d2702c9908e113d95a22b013099e6976e66a14987ee29b2f538aa1c8"
-)
-
-type serveLayer struct{}
-
-type serveStep struct {
-	iketNoSubStages                              bool
-	telemetry                                    *gpuMonitor
-	runtimeSnapshot                              *servesettings.Snapshot
-	graphFallback                                bool
-	tracePhase                                   string
-	traceStepID                                  uint64
-	traceDecodeRows, tracePromptRows             int
-	traceTTFTStart, traceITLStart                time.Time
-	traceFailed                                  bool
-	traceBudget                                  serveTraceBudget
-	traceSelectionGeneration, traceSelectionStep uint64
-	traceSelectionValid, traceSelectionKeep      bool
-	traceSampleRate                              int
-	traceReason                                  string
-	kernelResources                              map[string]serveKernelResource
-	rooflineCeiling                              *cudaotlp.RooflineCeiling
-	rooflineErrors                               uint64
-	dev                                          *cuda.Device
-	stream                                       *cuda.Stream
-	mod                                          *cuda.Module
-	arena                                        *cudamem.Arena
-	cfg                                          ModelConfig
-	layers                                       []serveLayer
-	fp8                                          bool
-	scaleLogits                                  bool
-	eager                                        bool
-	graphs                                       map[serveShape]*cudagraph.Exec
-	iket                                         *serveIKET
-	reqTrace                                     *serveRequestTrace
-	lastWave                                     continuousbatch.Wave
-	lastHasWave                                  bool
-	lastStepLabel                                string
-	lastExternalID                               uint64
-	lastHostStartNs                              uint64
-	lastHostLaunchEndNs                          uint64
-	lastHostEndNs                                uint64
-}
-
-func (s *serveStep) attentionSplits(m int) int {
-	if s.fp8 {
-		return 1
-	}
-	return min(serveMaxSplits, max(1, serveSplitBlocks/(s.cfg.NumKeyValueHeads*m)))
-}
-
-func loadCUDAProgram(dev *cuda.Device, compiled *nvrtcx.CompiledModule) (*cuda.Module, error) {
-	return nil, errors.New("CUDA unavailable on darwin")
-}
+const baselineServeCUSHA256 = "d1e171c7d2702c9908e113d95a22b013099e6976e66a14987ee29b2f538aa1c8"
 
 func uninstrumentedServeCU(src string) (string, error) {
 	const startMarker = "#if !defined(LLAMA_SERVE_IKET) && !defined(CUDAPROFILE_DISABLE)\n"
