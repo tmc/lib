@@ -54,6 +54,7 @@ const serveSwiGLUHostPrelude = `#include <math.h>
 #define SERVE_IKET_END()
 #define SERVE_IKET_SUB_BEGIN(id)
 #define SERVE_IKET_SUB_END()
+#define SERVE_IKET_SUB_PAYLOAD(id, val)
 #define SERVE_PDL_WAIT()
 #define SERVE_PDL_LAUNCH_DEPENDENTS()
 #define SERVE_PDL_PREFETCH(p)

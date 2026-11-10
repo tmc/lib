@@ -24,6 +24,7 @@
 #define SERVE_IKET_END()
 #define SERVE_IKET_SUB_BEGIN(id)
 #define SERVE_IKET_SUB_END()
+#define SERVE_IKET_SUB_PAYLOAD(id, val)
 #else
 typedef unsigned long long iket_u64;
 typedef unsigned int       iket_u32;
@@ -34,12 +35,16 @@ typedef unsigned char      iket_u8;
 #define IKET_VERSION          1u
 #define IKET_EVENT_SEAL_MASK  0x4c414500u
 #define IKET_EVENT_POP        31u
+#define IKET_POS_NONE         0u
 #define IKET_POS_START        1u
 #define IKET_POS_END          2u
+#define IKET_RANGE_INVALID    0u
 #define IKET_RANGE_PUSH_POP   2u
 #define IKET_PAYLOAD_NONE     0u
+#define IKET_PAYLOAD_I32      5u
 #define IKET_PAYLOAD_I64      7u
 #define IKET_PAYLOAD_CYCLES   8u
+#define IKET_PAYLOAD_FP32     13u
 #define IKET_FLAG_SUBSTAGES   (1u << 0)
 #define IKET_FLAG_RING_WRAP   (1u << 1)
 
@@ -329,14 +334,44 @@ __device__ __forceinline__ void serve_iket_sub_end() {
     serve_iket_end();
 }
 
+// serve_iket_sub_mark records the first active lane's payload as a marker
+// on sub-stage id, which must be open on the warp. The marker shares the
+// stage's event ID, so it decodes as an event of that stage.
+__device__ __forceinline__ void serve_iket_sub_mark(iket_u16 id, iket_u8 type, iket_u64 bits) {
+    void* p = serve_iket_active_prof();
+    if (p == nullptr) return;
+    const iket_buffer_header* h = (const iket_buffer_header*)p;
+    if ((iket_ldg_u32(&h->flags) & IKET_FLAG_SUBSTAGES) == 0u) return;
+    const iket_u32 mask = __activemask();
+    const iket_u32 t = (threadIdx.z * blockDim.y + threadIdx.y) * blockDim.x + threadIdx.x;
+    if ((t & 31u) == (iket_u32)(__ffs((int)mask) - 1)) {
+        iket_emit_raw(p, id, IKET_POS_NONE, IKET_RANGE_INVALID, type, iket_now(), bits);
+    }
+}
+
+// serve_iket_sub_payload records v on sub-stage id. iket.Decode rejects a
+// non-finite float payload, so a NaN or infinite v is not recorded.
+__device__ __forceinline__ void serve_iket_sub_payload(iket_u16 id, float v) {
+    const iket_u32 bits = __float_as_uint(v);
+    if ((bits & 0x7f800000u) != 0x7f800000u) serve_iket_sub_mark(id, IKET_PAYLOAD_FP32, (iket_u64)bits);
+}
+
+__device__ __forceinline__ void serve_iket_sub_payload(iket_u16 id, int v) {
+    serve_iket_sub_mark(id, IKET_PAYLOAD_I32, (iket_u64)(iket_u32)v);
+}
+
 #define SERVE_IKET_BEGIN(id) serve_iket_begin(id);
 #define SERVE_IKET_END() serve_iket_end();
 #if defined(SERVE_IKET_NO_SUBSTAGES)
 #define SERVE_IKET_SUB_BEGIN(id)
 #define SERVE_IKET_SUB_END()
+#define SERVE_IKET_SUB_PAYLOAD(id, val)
 #else
 #define SERVE_IKET_SUB_BEGIN(id) serve_iket_sub_begin(id);
 #define SERVE_IKET_SUB_END() serve_iket_sub_end();
+// SERVE_IKET_SUB_PAYLOAD records the register value val (float or int) on
+// the open sub-stage id as a typed IKET marker payload.
+#define SERVE_IKET_SUB_PAYLOAD(id, val) serve_iket_sub_payload(id, val);
 #endif
 #endif
 
@@ -453,7 +488,7 @@ extern "C" __global__ void ServeRMSNorm(const float* __restrict__ x, const int* 
         wv[k] = w4[i];
         ss += v[k].x * v[k].x + v[k].y * v[k].y + v[k].z * v[k].z + v[k].w * v[k].w;
     } SERVE_IKET_SUB_END() SERVE_IKET_SUB_BEGIN(SERVE_IKET_RMSNORM_BLOCK_REDUCE)
-    float scale = rsqrtf(block_sum(ss, red) / hidden + eps); SERVE_IKET_SUB_END() SERVE_IKET_SUB_BEGIN(SERVE_IKET_RMSNORM_SCALE_PACK_STORE)
+    float scale = rsqrtf(block_sum(ss, red) / hidden + eps); SERVE_IKET_SUB_PAYLOAD(SERVE_IKET_RMSNORM_BLOCK_REDUCE, scale) SERVE_IKET_SUB_END() SERVE_IKET_SUB_BEGIN(SERVE_IKET_RMSNORM_SCALE_PACK_STORE)
     #pragma unroll
     for (int k = 0; k < 2; k++) {
         uint2 o;
@@ -563,7 +598,7 @@ __device__ __forceinline__ void serve_attention(const float* __restrict__ qkv,
     }
     long long base = ((long long)slot * layers + layer) * max_seq * kv_dim + kh * head_dim + sub * 8;
     const bf16* kb = k_cache + base + (long long)lo * kv_dim;
-    const bf16* vb = v_cache + base + (long long)lo * kv_dim; SERVE_IKET_SUB_END() SERVE_IKET_SUB_BEGIN(SERVE_IKET_DECODE_ATTN_KV_LOOP_SOFTMAX)
+    const bf16* vb = v_cache + base + (long long)lo * kv_dim; SERVE_IKET_SUB_PAYLOAD(SERVE_IKET_DECODE_ATTN_Q_SETUP, len) SERVE_IKET_SUB_END() SERVE_IKET_SUB_BEGIN(SERVE_IKET_DECODE_ATTN_KV_LOOP_SOFTMAX)
 
     // Every lane runs every iteration, so the shuffles see whole workers;
     // a position past n scores -inf and adds nothing.
@@ -602,7 +637,7 @@ __device__ __forceinline__ void serve_attention(const float* __restrict__ qkv,
                 for (int j = 0; j < 8; j++) acc[g][j] = acc[g][j] * c + e * v[j];
             }
         }
-    } SERVE_IKET_SUB_END() SERVE_IKET_SUB_BEGIN(SERVE_IKET_DECODE_ATTN_MERGE_WRITE)
+    } SERVE_IKET_SUB_PAYLOAD(SERVE_IKET_DECODE_ATTN_KV_LOOP_SOFTMAX, m[0]) SERVE_IKET_SUB_END() SERVE_IKET_SUB_BEGIN(SERVE_IKET_DECODE_ATTN_MERGE_WRITE)
 
     if (splits == 1) {
         #pragma unroll
@@ -805,7 +840,7 @@ extern "C" __global__ void ServeArgmax(const float* __restrict__ logits, const f
             }
         }
         if (lane == 0) tokens[r] = index == 0x7fffffff ? 0 : index;
-    } SERVE_PDL_LAUNCH_DEPENDENTS() SERVE_IKET_SUB_END() SERVE_IKET_END()
+    } SERVE_PDL_LAUNCH_DEPENDENTS() SERVE_IKET_SUB_PAYLOAD(SERVE_IKET_ARGMAX_WARP_BLOCK_REDUCE, index) SERVE_IKET_SUB_END() SERVE_IKET_END()
 }
 
 // smem_addr converts a generic pointer to shared memory to a shared address.
@@ -1132,7 +1167,7 @@ extern "C" __global__ void ServeQuantRowsBF16ToFP8(const bf16* __restrict__ in,
     }
     float max_v = fmaxf(block_max(amax, red), 1e-12f);
     if (threadIdx.x == 0) scale_out[r] = max_v * (1.0f / 448.0f) * scale_mult;
-    float inv = 448.0f / max_v; SERVE_IKET_SUB_END() SERVE_IKET_SUB_BEGIN(SERVE_IKET_QUANT_FP8_PACK_STORE)
+    float inv = 448.0f / max_v; SERVE_IKET_SUB_PAYLOAD(SERVE_IKET_QUANT_FP8_AMAX_REDUCE, max_v) SERVE_IKET_SUB_END() SERVE_IKET_SUB_BEGIN(SERVE_IKET_QUANT_FP8_PACK_STORE)
     for (int i = threadIdx.x; i < n4; i += blockDim.x) {
         uint2 u = in4[i];
         float a = __uint_as_float(u.x << 16);
@@ -1207,11 +1242,11 @@ extern "C" __global__ void ServeRMSNormFP8(float* __restrict__ x, const int* __r
     }
     float max_v = fmaxf(block_max(amax, red), 1e-12f);
     if (threadIdx.x == 0) scale_out[r] = max_v * (1.0f / 448.0f);
-    float inv = 448.0f / max_v; SERVE_IKET_SUB_END() SERVE_IKET_SUB_BEGIN(SERVE_IKET_RMSNORM_SCALE_PACK_STORE)
+    float inv = 448.0f / max_v; SERVE_IKET_SUB_PAYLOAD(SERVE_IKET_RMSNORM_BLOCK_REDUCE, scale) SERVE_IKET_SUB_END() SERVE_IKET_SUB_BEGIN(SERVE_IKET_RMSNORM_SCALE_PACK_STORE)
     #pragma unroll
     for (int k = 0; k < 2; k++) {
         o4[threadIdx.x + k * blockDim.x] = pack_fp8x4(v[k].x * inv, v[k].y * inv, v[k].z * inv, v[k].w * inv);
-    } SERVE_PDL_LAUNCH_DEPENDENTS() SERVE_IKET_SUB_END() SERVE_IKET_END()
+    } SERVE_PDL_LAUNCH_DEPENDENTS() SERVE_IKET_SUB_PAYLOAD(SERVE_IKET_RMSNORM_SCALE_PACK_STORE, inv) SERVE_IKET_SUB_END() SERVE_IKET_END()
 }
 
 // swiglu_fp8_4 returns silu(g)*u for four gate and up values after scaling
@@ -1309,7 +1344,7 @@ extern "C" __global__ void ServeSwiGLUFP8(const float* __restrict__ gu,
         if (i < n4) {
             o4[i] = pack_fp8x4(v[k].x * inv, v[k].y * inv, v[k].z * inv, v[k].w * inv);
         }
-    } SERVE_PDL_LAUNCH_DEPENDENTS() SERVE_IKET_SUB_END() SERVE_IKET_END()
+    } SERVE_PDL_LAUNCH_DEPENDENTS() SERVE_IKET_SUB_PAYLOAD(SERVE_IKET_SWIGLU_PACK_STORE, inv) SERVE_IKET_SUB_END() SERVE_IKET_END()
 }
 
 // ServeScaleLogitsFP8 scales each element logits[r, c] by x_scale[r]*w_scale[c].

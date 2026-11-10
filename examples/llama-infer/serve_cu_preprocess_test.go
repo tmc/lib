@@ -63,26 +63,27 @@ func TestServeCUNoSubStagesBody(t *testing.T) {
 	}
 	subBegins := sites(`SERVE_IKET_SUB_BEGIN\(SERVE_IKET_\w+\)`)
 	subEnds := sites(`SERVE_IKET_SUB_END\(\)`)
+	subPayloads := sites(`SERVE_IKET_SUB_PAYLOAD\(SERVE_IKET_\w+, [^)]+\)`)
 	begins := sites(`SERVE_IKET_BEGIN\(SERVE_IKET_\w+\)`)
 	ends := sites(`SERVE_IKET_END\(\)`)
-	if subBegins == 0 || subEnds == 0 || begins == 0 || ends == 0 {
+	if subBegins == 0 || subEnds == 0 || subPayloads == 0 || begins == 0 || ends == 0 {
 		t.Fatal("missing macro control sites")
 	}
 	count := func(pattern, src string) int { return len(regexp.MustCompile(pattern).FindAllString(src, -1)) }
 	for _, tc := range []struct {
-		name, src          string
-		subBegins, subEnds int
-	}{{"stage", stage, subBegins, subEnds}, {"kernel", kernel, 0, 0}} {
+		name, src                       string
+		subBegins, subEnds, subPayloads int
+	}{{"stage", stage, subBegins, subEnds, subPayloads}, {"kernel", kernel, 0, 0, 0}} {
 		for _, check := range []struct {
 			pattern string
 			want    int
-		}{{`serve_iket_sub_begin\(\d+u\);`, tc.subBegins}, {`serve_iket_sub_end\(\);`, tc.subEnds}, {`serve_iket_begin\(\d+u\);`, begins}, {`serve_iket_end\(\);`, ends + 1}} {
+		}{{`serve_iket_sub_begin\(\d+u\);`, tc.subBegins}, {`serve_iket_sub_end\(\);`, tc.subEnds}, {`serve_iket_sub_payload\(\d+u, [^;]+\);`, tc.subPayloads}, {`serve_iket_begin\(\d+u\);`, begins}, {`serve_iket_end\(\);`, ends + 1}} {
 			if got := count(check.pattern, tc.src); got != check.want {
 				t.Errorf("%s %s calls%d want%d", tc.name, check.pattern, got, check.want)
 			}
 		}
 	}
-	subCall := regexp.MustCompile(`serve_iket_sub_(begin\(\d+u\)|end\(\));`)
+	subCall := regexp.MustCompile(`serve_iket_sub_(begin\(\d+u\)|end\(\)|payload\(\d+u, [^;]+\));`)
 	norm := func(s string) string { return strings.Join(strings.Fields(s), " ") }
 	if norm(subCall.ReplaceAllString(stage, "")) != norm(kernel) {
 		t.Fatal("no-substage build changed more than substage calls")
