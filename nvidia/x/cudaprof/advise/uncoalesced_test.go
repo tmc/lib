@@ -336,3 +336,69 @@ func TestTiedStallsOrderByPC(t *testing.T) {
 		}
 	}
 }
+
+// TestStallMemOnConsumer checks that a memory stall sampled on the
+// instruction that reads a load's result is reported against the load.
+// Long-scoreboard stalls land on the consumer, never on the LDG, so a rule
+// that looked only at the sampled opcode fired on no uncoalesced kernel.
+func TestStallMemOnConsumer(t *testing.T) {
+	const sass = `
+Function : k06
+        /*0000*/ MOV R1, c[0x0][0x28] ;
+        /*0010*/ LDG.E.64 R2, [R4.64] ;
+        /*0020*/ IADD3 R6, R6, 0x1, RZ ;
+        /*0030*/ FADD R0, R3, R0 ;
+        /*0040*/ MOV R3, R6 ;
+        /*0050*/ FADD R7, R3, R7 ;
+        /*0060*/ EXIT ;
+`
+	tests := []struct {
+		name     string
+		pc       uint64
+		wantLoad bool
+	}{
+		{"consumer of the load's high half", 0x30, true},
+		{"register redefined after the load", 0x50, false},
+		{"instruction reading no loaded register", 0x20, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cap := &cudacapture.Capture{
+				Files: map[string][]byte{"kernel.sass": []byte(sass)},
+				Code:  cudacapture.CodeFiles{SASS: "kernel.sass"},
+				Profile: &profile.Profile{
+					SampleType: []*profile.ValueType{
+						{Type: "stall_mem", Unit: "count"},
+						{Type: "stall_math", Unit: "count"},
+					},
+					Sample: []*profile.Sample{{
+						Location: []*profile.Location{{Address: tt.pc, Line: []profile.Line{{Function: &profile.Function{Name: "k06"}}}}},
+						Value:    []int64{90, 10},
+					}},
+				},
+			}
+			report, err := Analyze(cap)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got *Item
+			for _, item := range findings(report) {
+				if item.Rule == "stall-mem" {
+					got = &item
+				}
+			}
+			if !tt.wantLoad {
+				if got != nil {
+					t.Fatalf("stall-mem fired without a load to blame: %s", got.Finding)
+				}
+				return
+			}
+			if got == nil {
+				t.Fatalf("no stall-mem finding; items: %+v", report.Items)
+			}
+			if got.Location.PC != 0x10 || !strings.Contains(got.Finding, "on LDG.E.64 at PC 0x0010, waited on by FADD at PC 0x0030") {
+				t.Errorf("finding not attributed to the load at 0x10: PC=0x%x %s", got.Location.PC, got.Finding)
+			}
+		})
+	}
+}

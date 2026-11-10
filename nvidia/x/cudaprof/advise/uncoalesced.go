@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudacapture"
@@ -195,6 +196,7 @@ func auditUncoalescedMemory(cap *cudacapture.Capture, report *Report, disasm *cu
 				branchFound    bool
 				defPC          uint64
 				usePC          uint64
+				useOpcode      string
 				defUseDistance int
 				defRegister    string
 				ratio          float64
@@ -231,16 +233,25 @@ func auditUncoalescedMemory(cap *cudacapture.Capture, report *Report, disasm *cu
 				if stat.memStalls > 0 {
 					ratio := float64(stat.memStalls) / float64(stat.totalStalls)
 					if ratio > 0.35 {
-						opUpper := strings.ToUpper(opcode)
-						if strings.HasPrefix(opUpper, "LDG.E") || strings.HasPrefix(opUpper, "LDG") || strings.Contains(opUpper, "LDG") {
+						load, ok := producerLoad(fn, pc)
+						if fn == nil && strings.Contains(strings.ToUpper(opcode), "LDG") {
+							// No disassembly to walk: only a sample
+							// labelled as the load itself names one.
+							load, ok = cudasass.Instruction{Address: pc, Opcode: opcode, SourceFile: file, SourceLine: line}, true
+						}
+						if ok {
 							sev := SeverityCost
 							if ratio >= 0.50 {
 								sev = SeverityReadFirst
 							}
-							memCands = append(memCands, stallCand{
-								pc: pc, opcode: opcode, file: file, line: line,
-								ratio: ratio, stalls: stat.memStalls, sev: sev,
-							})
+							c := stallCand{
+								pc: load.Address, opcode: load.Opcode, file: file, line: line,
+								usePC: pc, useOpcode: opcode, ratio: ratio, stalls: stat.memStalls, sev: sev,
+							}
+							if load.SourceFile != "" {
+								c.file, c.line = load.SourceFile, load.SourceLine
+							}
+							memCands = append(memCands, c)
 						}
 					}
 				}
@@ -293,6 +304,32 @@ func auditUncoalescedMemory(cap *cudacapture.Capture, report *Report, disasm *cu
 			}
 
 			// Report Memory Stalls (capped to 3 individual locations + 1 summary)
+			// One load waited on by several instructions is one finding,
+			// cited at its hottest consumer, which is the first seen once
+			// the consumers are in stall order.
+			sort.Slice(memCands, func(i, j int) bool {
+				a, b := memCands[i], memCands[j]
+				if a.stalls != b.stalls {
+					return a.stalls > b.stalls
+				}
+				return a.usePC < b.usePC
+			})
+			byLoad := make(map[uint64]int)
+			var merged []stallCand
+			for _, c := range memCands {
+				i, ok := byLoad[c.pc]
+				if !ok {
+					byLoad[c.pc] = len(merged)
+					merged = append(merged, c)
+					continue
+				}
+				a := &merged[i]
+				a.stalls += c.stalls
+				if c.ratio > a.ratio {
+					a.ratio, a.sev = c.ratio, c.sev
+				}
+			}
+			memCands = merged
 			sort.Slice(memCands, func(i, j int) bool {
 				a, b := memCands[i], memCands[j]
 				if a.stalls != b.stalls {
@@ -314,6 +351,10 @@ func auditUncoalescedMemory(cap *cudacapture.Capture, report *Report, disasm *cu
 					recommendation = reduction
 					nextMeasurement = "measure sectors per request and compare a transposed/SoA tile against shared-memory or Tensor Core MMA staging"
 				}
+				waiter := ""
+				if c.usePC != c.pc {
+					waiter = fmt.Sprintf(", waited on by %s at PC 0x%04x", instructionName(c.useOpcode), c.usePC)
+				}
 				locKey := fmt.Sprintf("%s:0x%x", kName, c.pc)
 				reportedLocations[locKey] = true
 				report.Items = append(report.Items, Item{
@@ -327,7 +368,7 @@ func auditUncoalescedMemory(cap *cudacapture.Capture, report *Report, disasm *cu
 						File:   c.file,
 						Line:   c.line,
 					},
-					Finding:                  fmt.Sprintf("Memory stalls dominate this load: %s is %.1f%% of stalls (over 35%%) on %s at PC 0x%04x in kernel %q", memSource, c.ratio*100, instructionName(c.opcode), c.pc, kName),
+					Finding:                  fmt.Sprintf("Memory stalls dominate this load: %s is %.1f%% of stalls (over 35%%) on %s at PC 0x%04x%s in kernel %q", memSource, c.ratio*100, instructionName(c.opcode), c.pc, waiter, kName),
 					ActionableRecommendation: recommendation,
 					NextMeasurement:          nextMeasurement,
 				})
@@ -620,6 +661,83 @@ func precedingControlFlowBranch(fn *cudasass.Function, pc uint64) (uint64, strin
 		return 0, ""
 	}
 	return best.Address, best.Opcode
+}
+
+// producerLoad returns the global load the instruction at pc is waiting on.
+//
+// A stall_mem sample is mostly long scoreboard, and that stall lands on the
+// consumer: LDG issues asynchronously, and the first instruction to read its
+// destination is the one that waits. Only a throttled load is sampled on
+// itself. So the instruction at pc is its own producer when it is a load, and
+// otherwise the producer is found by walking back from pc through the
+// registers it names until a load defines one of them; an unpredicated
+// instruction that redefines a register first takes that register out of the
+// walk. A load later in a loop body than its consumer is not followed, so a
+// loop-carried producer is missed rather than invented.
+func producerLoad(fn *cudasass.Function, pc uint64) (cudasass.Instruction, bool) {
+	if fn == nil {
+		return cudasass.Instruction{}, false
+	}
+	at := slices.IndexFunc(fn.Instructions, func(in cudasass.Instruction) bool { return in.Address == pc })
+	if at < 0 {
+		return cudasass.Instruction{}, false
+	}
+	if isGlobalLoad(fn.Instructions[at].Opcode) {
+		return fn.Instructions[at], true
+	}
+	waiting := make(map[string]bool)
+	for _, r := range sassRegisterRE.FindAllString(fn.Instructions[at].Operands, -1) {
+		waiting[r] = true
+	}
+	for i := at - 1; i >= 0 && len(waiting) > 0; i-- {
+		in := fn.Instructions[i]
+		if isGlobalLoad(in.Opcode) {
+			for _, r := range loadDestinations(in) {
+				if waiting[r] {
+					return in, true
+				}
+			}
+			continue
+		}
+		defs, _, ok := cudasass.DefsUses(in)
+		if !ok || in.Predicate != "" {
+			continue
+		}
+		for _, r := range defs {
+			delete(waiting, r.String())
+		}
+	}
+	return cudasass.Instruction{}, false
+}
+
+func isGlobalLoad(opcode string) bool {
+	base := strings.ToUpper(cudasass.BaseOpcode(opcode))
+	return base == "LDG" || base == "LD"
+}
+
+// loadDestinations returns the registers a load writes: its first register
+// operand, and the ones after it for a 64- or 128-bit load.
+func loadDestinations(in cudasass.Instruction) []string {
+	regs := sassRegisterRE.FindAllString(in.Operands, -1)
+	if len(regs) == 0 {
+		return nil
+	}
+	n := 1
+	switch {
+	case strings.Contains(in.Opcode, ".128"):
+		n = 4
+	case strings.Contains(in.Opcode, ".64"):
+		n = 2
+	}
+	first, err := strconv.Atoi(strings.TrimPrefix(regs[0], "R"))
+	if err != nil {
+		return regs[:1]
+	}
+	out := make([]string, n)
+	for i := range out {
+		out[i] = "R" + strconv.Itoa(first+i)
+	}
+	return out
 }
 
 // nearestLoadUse reports the first use of a register defined by a global load

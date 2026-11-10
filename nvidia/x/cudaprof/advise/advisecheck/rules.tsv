@@ -57,19 +57,19 @@ single-thread	1	geometry	flag	read-first	activity timeline (grid x block)	thread
 single-warp	1	geometry	flag	cost	launch geometry labels; arch occupancy limits	BlockThreads<=32[H] geometry.go:54; GridBlocks==1 suppressed[R] geometry.go:60; resident warps<max warps/SM `residentWarpsPerSM >= maxWarpsPerSM`[R] geometry.go:77	latency-tiny-grid
 skipped-audit	1	integrity	flag	context	capture provenance (arch, SM count)	-	NOT_PLANTABLE: capture integrity; a host mutation of the capture, not a kernel cause
 spill	1	static	flag	read-first	SASS (LDL/STL/.LOCAL)	-	register-spill
-stall-branch	1	stall	flag	cost|read-first	pc samples stall_branch; SASS	ratio>=0.20[U] uncoalesced.go:268; stalls>=50[U] uncoalesced.go:268; read-first at ratio>=0.50[U] uncoalesced.go:270; candidates<=3[U] uncoalesced.go:435	UNPLANTED: plantable as warp divergence; no section 3.2 row
-stall-branch-region	1	stall	flag	cost	pc samples stall_branch; SASS	ratio>=0.20 and stalls>=50[U] uncoalesced.go:268; candidates>3[U] uncoalesced.go:461	UNPLANTED: plantable as warp divergence; no section 3.2 row
-stall-mem	1	stall	flag	cost|read-first	pc samples stall_memory; SASS (LDG)	ratio>0.35[U] uncoalesced.go:233; read-first at ratio>=0.50[U] uncoalesced.go:237; candidates<=3[U] uncoalesced.go:304	uncoalesced-load
-stall-mem-region	1	stall	flag	cost	pc samples stall_memory; SASS (LDG)	ratio>0.35[U] uncoalesced.go:233; candidates>3[U] uncoalesced.go:335	uncoalesced-load
-stall-scoreboard	1	stall	flag	cost|read-first	pc samples stall_scoreboard; SASS	ratio>=0.25[U] uncoalesced.go:251; stalls>=50[U] uncoalesced.go:251; read-first at ratio>=0.50[U] uncoalesced.go:253; candidates<=3[U] uncoalesced.go:374	bank-conflict
-stall-scoreboard-region	1	stall	flag	cost	pc samples stall_scoreboard; SASS	ratio>=0.25 and stalls>=50[U] uncoalesced.go:251; candidates>3[U] uncoalesced.go:398	bank-conflict
-stall-wait	1	stall	flag	cost	pc samples stall_wait or stall_barrier	ratio>=0.35[U] uncoalesced.go:286; stalls>=50[U] uncoalesced.go:286; top 3 rows[U] uncoalesced.go:498	barrier-stall
+stall-branch	1	stall	flag	cost|read-first	pc samples stall_branch; SASS	ratio>=0.20[U] uncoalesced.go:279; stalls>=50[U] uncoalesced.go:279; read-first at ratio>=0.50[U] uncoalesced.go:281; candidates<=3[U] uncoalesced.go:476	UNPLANTED: plantable as warp divergence; no section 3.2 row
+stall-branch-region	1	stall	flag	cost	pc samples stall_branch; SASS	ratio>=0.20 and stalls>=50[U] uncoalesced.go:279; candidates>3[U] uncoalesced.go:502	UNPLANTED: plantable as warp divergence; no section 3.2 row
+stall-mem	1	stall	flag	cost|read-first	pc samples stall_memory; SASS (LDG, or the LDG feeding the stalled consumer)	ratio>0.35[U] uncoalesced.go:235; read-first at ratio>=0.50[U] uncoalesced.go:244; candidates<=3[U] uncoalesced.go:341	uncoalesced-load
+stall-mem-region	1	stall	flag	cost	pc samples stall_memory; SASS (LDG, or the LDG feeding the stalled consumer)	ratio>0.35[U] uncoalesced.go:235; candidates>3[U] uncoalesced.go:376	uncoalesced-load
+stall-scoreboard	1	stall	flag	cost|read-first	pc samples stall_scoreboard; SASS	ratio>=0.25[U] uncoalesced.go:262; stalls>=50[U] uncoalesced.go:262; read-first at ratio>=0.50[U] uncoalesced.go:264; candidates<=3[U] uncoalesced.go:415	bank-conflict
+stall-scoreboard-region	1	stall	flag	cost	pc samples stall_scoreboard; SASS	ratio>=0.25 and stalls>=50[U] uncoalesced.go:262; candidates>3[U] uncoalesced.go:439	bank-conflict
+stall-wait	1	stall	flag	cost	pc samples stall_wait or stall_barrier	ratio>=0.35[U] uncoalesced.go:297; stalls>=50[U] uncoalesced.go:297; top 3 rows[U] uncoalesced.go:539	barrier-stall
 sub-warp-grid	1	geometry	flag	cost	activity timeline (grid x block); SM count	threads<SMs*32 `threads < warpPerSMThreads`[H] geometry.go:334	latency-tiny-grid
 target-projection	1	projection	prediction	cost|context	activity timeline; device bandwidth table	ShortKernelNanos=10000[U] projection.go:74; idle/projected<0.05 gives context[U] projection.go:155; bandwidths from cudadevicetable (Unverified) `sp.MemoryGBps`[H] projection.go:109	NOT_PLANTABLE: model of another device; scored by G3 L4-to-GB10 pairs
 tensor-path	1	static	flag	context	SASS	tensor ops>0[R] tensor.go:141	compute-bound-mma
 tma-remark	1	static	flag	cost	compiler remarks	-	NOT_PLANTABLE: needs tileiras compiler remarks, which a CUDA C build does not emit
 ugpr	1	static	flag	cost	SASS (live UGPR)	peakUGPR>63[H] analyze.go:305	UNPLANTED: plantable as a uniform-register-heavy kernel; no section 3.2 row
-uncoalesced-label	1	stall	flag	cost	pc sample labels (uncoalesced, stride)	stride!=1[R] uncoalesced.go:566	uncoalesced-load
+uncoalesced-label	1	stall	flag	cost	pc sample labels (uncoalesced, stride)	stride!=1[R] uncoalesced.go:607	uncoalesced-load
 uncoalesced-remark	1	static	flag	cost	compiler remarks	-	NOT_PLANTABLE: needs tileiras compiler remarks, which a CUDA C build does not emit
 unmeasured-sequence	1	timeline	flag	context	activity timeline	run length>=5[U] sequence.go:119; median<10000 ns[U] sequence.go:16; timestamps unusable `!dutyOK`[R] sequence.go:165	UNPLANTED: launch-overhead without timestamps; capture-mode control
 warp-mma-tcgen05	1	static	flag	cost	SASS; arch feature table	warp MMAs>=16[U] tensor.go:123; target supports tcgen05 `targetSupports(arch, "tcgen05")`[H] tensor.go:136	NOT_PLANTABLE: needs an sm_100a-class target; neither the L4 nor the GB10 has tcgen05
