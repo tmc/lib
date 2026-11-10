@@ -523,6 +523,7 @@ func (g *EGraph) rebuildWithBudget(budget *egraphcore.WorkBudget) (int, error) {
 	}
 	var currentPass = -1
 	var todo []Id
+	var last int // index of the most recent scope handed to the driver
 	maxPasses := g.storage().Len()
 	if maxPasses == 0 {
 		maxPasses = 1
@@ -530,10 +531,22 @@ func (g *EGraph) rebuildWithBudget(budget *egraphcore.WorkBudget) (int, error) {
 	report, err := egraphcore.DriveCongruenceWithBudget[Id, ENode, string, scope](transitionGraph{g, budget}, maxPasses,
 		func(pass, index int) (scope, []egraphcore.OwnedNode[Id, ENode], bool, error) {
 			if currentPass != pass {
+				// A congruence merge ends the pass early. Carry the unprocessed
+				// tail, including the interrupted class, into the next pass
+				// ahead of the classes the merge enqueued.
+				var tail []Id
+				if currentPass >= 0 {
+					tail = todo[last/2:]
+				}
+				next, err := graphAppend(budget, tail[:len(tail):len(tail)], g.worklist...)
+				if err != nil {
+					return scope{}, nil, false, err
+				}
 				currentPass = pass
-				todo = g.worklist
+				todo = next
 				g.worklist = nil
 			}
+			last = index
 			if len(todo) > math.MaxInt/2 {
 				return scope{}, nil, false, egraphcore.ErrMemorySize
 			}
