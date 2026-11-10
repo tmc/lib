@@ -10,37 +10,63 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
-// prefillCase is a PrefillAttention input: a chunk of n BF16 query rows at
-// positions start .. start+n-1 over a cache of pages pages, with a permuted
-// page table.
+// prefillCase is a PrefillAttention input: per request b, a chunk of
+// ns[b] BF16 query rows at positions starts[b] .. starts[b]+ns[b]-1, packed
+// back to back in q, over a page table row of MaxPages pages. The pages
+// are a permutation of the pool, and a slot holding no position of its
+// request holds NaN.
 type prefillCase struct {
-	a        PrefillAttention
-	start, n int
-	q, k, v  []float32
-	table    []int32
+	a          PrefillAttention
+	starts, ns []int
+	q, k, v    []float32
+	table      []int32
 }
 
 func newPrefillCase(t *testing.T, a PrefillAttention, start, n int) prefillCase {
 	t.Helper()
-	rng := rand.New(rand.NewPCG(1, uint64(n)))
-	rnd := func(n int) []float32 {
-		v := make([]float32, n)
-		for i := range v {
-			v[i] = cudadtype.BF16frombits(cudadtype.BF16bits(float32(rng.NormFloat64())))
-		}
-		return v
+	return newPrefillBatch(t, a, []int{start}, []int{n})
+}
+
+func newPrefillBatch(t *testing.T, a PrefillAttention, starts, ns []int) prefillCase {
+	t.Helper()
+	rows := 0
+	for _, n := range ns {
+		rows += n
 	}
-	c := prefillCase{a: a, start: start, n: n, table: make([]int32, a.MaxPages)}
-	for i, p := range rng.Perm(a.MaxPages) {
+	rng := rand.New(rand.NewPCG(1, uint64(rows)))
+	bf := func() float32 { return cudadtype.BF16frombits(cudadtype.BF16bits(float32(rng.NormFloat64()))) }
+	batch := len(ns)
+	c := prefillCase{a: a, starts: starts, ns: ns, table: make([]int32, batch*a.MaxPages)}
+	for i, p := range rng.Perm(len(c.table)) {
 		c.table[i] = int32(p)
 	}
-	slots := a.MaxPages * a.PageSize
-	if start+n > slots {
-		t.Fatalf("%d positions exceed %d slots", start+n, slots)
+	row := a.KVHeads * a.HeadDim
+	slots := len(c.table) * a.PageSize
+	c.k, c.v = make([]float32, slots*row), make([]float32, slots*row)
+	for i := range c.k {
+		c.k[i], c.v[i] = float32(math.NaN()), float32(math.NaN())
 	}
-	c.q = rnd(n * a.NumHeads * a.HeadDim)
-	c.k, c.v = rnd(slots*a.KVHeads*a.HeadDim), rnd(slots*a.KVHeads*a.HeadDim)
+	for b := range batch {
+		if starts[b]+ns[b] > a.MaxPages*a.PageSize {
+			t.Fatalf("request %d: %d positions exceed %d", b, starts[b]+ns[b], a.MaxPages*a.PageSize)
+		}
+		for p := range starts[b] + ns[b] {
+			s := c.slot(b, p)
+			for i := range row {
+				c.k[s*row+i], c.v[s*row+i] = bf(), bf()
+			}
+		}
+	}
+	c.q = make([]float32, rows*a.NumHeads*a.HeadDim)
+	for i := range c.q {
+		c.q[i] = bf()
+	}
 	return c
+}
+
+// slot returns the cache slot of request b's position p.
+func (c prefillCase) slot(b, p int) int {
+	return int(c.table[b*c.a.MaxPages+p/c.a.PageSize])*c.a.PageSize + p%c.a.PageSize
 }
 
 // run runs src, c.a's kernel or a mutant of it, on the emulator and returns
@@ -48,14 +74,33 @@ func newPrefillCase(t *testing.T, a PrefillAttention, start, n int) prefillCase 
 // shows.
 func (c prefillCase) run(t *testing.T, src string) []float64 {
 	t.Helper()
-	grid, block := c.a.Grid(c.n)
-	res := runEmu(t, src, fmt.Sprintf("eg_emu_launch(dim3(%d, %d, %d), dim3(%d), 0, %s, q, k_cache, v_cache, page_table, %d, %d, out)",
-		grid[0], grid[1], grid[2], block[0], c.a.Name, c.start, c.n),
-		emuBuf{"q", "uint16_t", toBF16Buf(c.q)},
-		emuBuf{"k_cache", "uint16_t", toBF16Buf(c.k)},
-		emuBuf{"v_cache", "uint16_t", toBF16Buf(c.v)},
-		emuBuf{"page_table", "int32_t", i32Bytes(c.table)},
-		emuBuf{"out", "uint16_t", poison(2 * c.n * c.a.NumHeads * c.a.HeadDim)})
+	var launch string
+	bufs := []emuBuf{
+		{"q", "uint16_t", toBF16Buf(c.q)},
+		{"k_cache", "uint16_t", toBF16Buf(c.k)},
+		{"v_cache", "uint16_t", toBF16Buf(c.v)},
+		{"page_table", "int32_t", i32Bytes(c.table)},
+	}
+	if c.a.Batched {
+		offsets := []int32{0}
+		starts := make([]int32, len(c.ns))
+		maxRows := 0
+		for b, n := range c.ns {
+			offsets = append(offsets, offsets[b]+int32(n))
+			starts[b] = int32(c.starts[b])
+			maxRows = max(maxRows, n)
+		}
+		grid, block := c.a.BatchedGrid(maxRows, len(c.ns))
+		launch = fmt.Sprintf("eg_emu_launch(dim3(%d, %d, %d), dim3(%d), 0, %s, q, k_cache, v_cache, page_table, starts, row_offsets, out)",
+			grid[0], grid[1], grid[2], block[0], c.a.Name)
+		bufs = append(bufs, emuBuf{"starts", "int32_t", i32Bytes(starts)}, emuBuf{"row_offsets", "int32_t", i32Bytes(offsets)})
+	} else {
+		grid, block := c.a.Grid(c.ns[0])
+		launch = fmt.Sprintf("eg_emu_launch(dim3(%d, %d, %d), dim3(%d), 0, %s, q, k_cache, v_cache, page_table, %d, %d, out)",
+			grid[0], grid[1], grid[2], block[0], c.a.Name, c.starts[0], c.ns[0])
+	}
+	bufs = append(bufs, emuBuf{"out", "uint16_t", poison(2 * len(c.q))})
+	res := runEmu(t, src, launch, bufs...)
 	got := bytesU16(res["out"])
 	out := make([]float64, len(got))
 	for i, u := range got {
@@ -68,37 +113,40 @@ func (c prefillCase) run(t *testing.T, src string) []float64 {
 func (c prefillCase) reference() []float64 {
 	a := c.a
 	d, hq, hkv := a.HeadDim, a.NumHeads, a.KVHeads
-	slot := func(p int) int { return int(c.table[p/a.PageSize])*a.PageSize + p%a.PageSize }
 	scale := 1 / math.Sqrt(float64(d))
-	out := make([]float64, c.n*hq*d)
-	for i := range c.n {
-		pos := c.start + i
-		for h := range hq {
-			kvh := h / (hq / hkv)
-			qv := c.q[(i*hq+h)*d:][:d]
-			s := make([]float64, pos+1)
-			mx := math.Inf(-1)
-			for p := range s {
-				kv := c.k[(slot(p)*hkv+kvh)*d:][:d]
-				for j := range d {
-					s[p] += float64(qv[j]) * float64(kv[j])
-				}
-				s[p] *= scale
-				mx = max(mx, s[p])
-			}
-			var sum float64
-			for p := range s {
-				s[p] = math.Exp(s[p] - mx)
-				sum += s[p]
-			}
-			for j := range d {
-				var o float64
+	out := make([]float64, len(c.q))
+	row0 := 0
+	for b, n := range c.ns {
+		for i := range n {
+			pos := c.starts[b] + i
+			for h := range hq {
+				kvh := h / (hq / hkv)
+				qv := c.q[((row0+i)*hq+h)*d:][:d]
+				s := make([]float64, pos+1)
+				mx := math.Inf(-1)
 				for p := range s {
-					o += s[p] / sum * float64(c.v[(slot(p)*hkv+kvh)*d+j])
+					kv := c.k[(c.slot(b, p)*hkv+kvh)*d:][:d]
+					for j := range d {
+						s[p] += float64(qv[j]) * float64(kv[j])
+					}
+					s[p] *= scale
+					mx = max(mx, s[p])
 				}
-				out[(i*hq+h)*d+j] = o
+				var sum float64
+				for p := range s {
+					s[p] = math.Exp(s[p] - mx)
+					sum += s[p]
+				}
+				for j := range d {
+					var o float64
+					for p := range s {
+						o += s[p] / sum * float64(c.v[(c.slot(b, p)*hkv+kvh)*d+j])
+					}
+					out[((row0+i)*hq+h)*d+j] = o
+				}
 			}
 		}
+		row0 += n
 	}
 	return out
 }
@@ -208,5 +256,48 @@ func TestPrefillAttentionErrors(t *testing.T) {
 	}
 	if _, err := ok.CUDA(); err != nil {
 		t.Error(err)
+	}
+}
+
+// TestPrefillAttentionBatched runs a batch of chunks, each with its own
+// start, length and page table row, in one launch against the float64
+// reference, and checks that mutants which take another request's
+// position, page table, query rows or output rows fail it.
+func TestPrefillAttentionBatched(t *testing.T) {
+	parallelTest(t)
+	a := PrefillAttention{Name: "pfa_batch", NumHeads: 32, KVHeads: 8, HeadDim: 64, PageSize: 16, MaxPages: 12, Batched: true}
+	src, err := a.CUDA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A two-tile chunk after 50 positions, a fresh 1-row chunk, a ragged
+	// chunk after 100, and a fresh full tile.
+	c := newPrefillBatch(t, a, []int{50, 0, 100, 0}, []int{77, 1, 33, 64})
+	want := c.reference()
+	if e := maxAbsErr(c.run(t, src), want); !(e <= prefillTol) {
+		t.Fatalf("max |out - reference| = %g, want <= %g", e, prefillTol)
+	}
+	tests := []struct {
+		name, old, repl string
+	}{
+		{"request0_start", "starts[blockIdx.z]", "starts[0]"},
+		{"request0_page_row", "    page_table += (size_t)blockIdx.z * 12;\n", ""},
+		{"rows_not_offset", "    q += (size_t)row_base * HQ * D;\n", ""},
+		// Every request writes request 0's rows; the poisoned output shows
+		// the rows nobody wrote.
+		{"out_not_offset", "    out += (size_t)row_base * HQ * D;\n", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			parallelTest(t)
+			if n := strings.Count(src, tt.old); n != 1 {
+				t.Fatalf("%q appears %d times, want 1", tt.old, n)
+			}
+			if e := maxAbsErr(c.run(t, strings.Replace(src, tt.old, tt.repl, 1)), want); e <= prefillTol {
+				t.Errorf("mutant survived: max |out - reference| = %g", e)
+			} else {
+				t.Logf("mutant killed: max |out - reference| = %g", e)
+			}
+		})
 	}
 }

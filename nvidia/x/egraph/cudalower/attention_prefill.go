@@ -27,6 +27,20 @@ import (
 // an online softmax in registers, and O += P·V with P reused as the A
 // operand. Q, K and V pass through 48 KB of static shared memory in 128-byte
 // XOR-swizzled rows, so ldmatrix reads are free of bank conflicts.
+//
+// With Batched, one launch serves a batch of chunks, one per request, and
+// the kernel takes
+//
+//	q          BF16 [rows, NumHeads, HeadDim], the chunks back to back
+//	k_cache, v_cache as above
+//	page_table int32 [batch, MaxPages], one row per request
+//	starts     int32 [batch]: request b's chunk sits at positions
+//	           starts[b] .. starts[b]+n_b-1
+//	row_offsets int32 [batch+1]: request b's rows are
+//	           row_offsets[b] .. row_offsets[b+1]-1, so n_b is their count
+//	out        BF16 [rows, NumHeads, HeadDim]
+//
+// on the grid [PrefillAttention.BatchedGrid] returns.
 type PrefillAttention struct {
 	Name     string
 	NumHeads int // query heads, a multiple of KVHeads
@@ -35,6 +49,7 @@ type PrefillAttention struct {
 	PageSize int     // positions per page
 	MaxPages int     // entries in page_table
 	Scale    float32 // softmax scale; zero means 1/sqrt(HeadDim)
+	Batched  bool    // a chunk per request in one launch
 }
 
 // prefillAttnRows is the query rows each PrefillAttention block serves, and
@@ -62,7 +77,14 @@ func (a PrefillAttention) norm() (PrefillAttention, error) {
 
 // Grid returns the launch shape for a chunk of n rows.
 func (a PrefillAttention) Grid(n int) (grid, block [3]int) {
-	return [3]int{(n + prefillAttnRows - 1) / prefillAttnRows, a.NumHeads, 1}, [3]int{128, 1, 1}
+	return a.BatchedGrid(n, 1)
+}
+
+// BatchedGrid returns the launch shape of a Batched kernel for batch
+// chunks of at most maxRows rows. Blocks past a shorter chunk's rows
+// return at once.
+func (a PrefillAttention) BatchedGrid(maxRows, batch int) (grid, block [3]int) {
+	return [3]int{(maxRows + prefillAttnRows - 1) / prefillAttnRows, a.NumHeads, batch}, [3]int{128, 1, 1}
 }
 
 // CUDA returns the kernel's source, which needs [Prelude].
@@ -71,18 +93,36 @@ func (a PrefillAttention) CUDA() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, `// %[1]s: causal prefill attention, %[2]d query heads over %[3]d KV heads of %[4]d, mma.sync.
-__global__ void __launch_bounds__(128) %[1]s(
-    const uint16_t* __restrict__ q,
+	params := `    const uint16_t* __restrict__ q,
     const uint16_t* __restrict__ k_cache,
     const uint16_t* __restrict__ v_cache,
     const int32_t* __restrict__ page_table,
     int start,
     int n,
-    uint16_t* __restrict__ out) {
+    uint16_t* __restrict__ out) {`
+	prologue := ""
+	if a.Batched {
+		params = `    const uint16_t* __restrict__ q,
+    const uint16_t* __restrict__ k_cache,
+    const uint16_t* __restrict__ v_cache,
+    const int32_t* __restrict__ page_table,
+    const int32_t* __restrict__ starts,
+    const int32_t* __restrict__ row_offsets,
+    uint16_t* __restrict__ out) {`
+		prologue = fmt.Sprintf(`    // Request blockIdx.z: its chunk's rows, positions and page table.
+    const int start = starts[blockIdx.z], row_base = row_offsets[blockIdx.z];
+    const int n = row_offsets[blockIdx.z + 1] - row_base;
+    q += (size_t)row_base * HQ * D;
+    out += (size_t)row_base * HQ * D;
+    page_table += (size_t)blockIdx.z * %d;
+`, a.MaxPages)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, `// %[1]s: causal prefill attention, %[2]d query heads over %[3]d KV heads of %[4]d, mma.sync.
+__global__ void __launch_bounds__(128) %[1]s(
+%[7]s
     constexpr int HQ = %[2]d, HKV = %[3]d, G = HQ / HKV, D = %[4]d, PAGE = %[5]d;
-    constexpr int BQ = 64, BKV = 64, DC = D / 8, KS = D / 16, NTD = D / 8;
+%[8]s    constexpr int BQ = 64, BKV = 64, DC = D / 8, KS = D / 16, NTD = D / 8;
     constexpr float SCALE_LOG2 = %[6]v * 1.4426950408889634f;
     const int h = blockIdx.y, kvh = h / G, r0 = blockIdx.x * BQ;
     const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
@@ -202,6 +242,6 @@ __global__ void __launch_bounds__(128) %[1]s(
         if (row1 < n) *reinterpret_cast<uint32_t*>(out + ((size_t)row1 * HQ + h) * D + d) = eg_pack_bf16x2(o[nt][2] * i1, o[nt][3] * i1);
     }
 }
-`, a.Name, a.NumHeads, a.KVHeads, a.HeadDim, a.PageSize, a.Scale)
+`, a.Name, a.NumHeads, a.KVHeads, a.HeadDim, a.PageSize, a.Scale, params, prologue)
 	return b.String(), nil
 }
