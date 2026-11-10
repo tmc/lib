@@ -11,7 +11,10 @@ import (
 	"github.com/tmc/modelir"
 )
 
-const modelirFixture = "internal/llamamodel/testdata/llama-3.2-1b"
+const (
+	modelirFixture = "internal/llamamodel/testdata/llama-3.2-1b"
+	qwen3Fixture   = "internal/llamamodel/testdata/qwen3-0.6b"
+)
 
 func TestModelirSwitch(t *testing.T) {
 	t.Setenv("LLAMA_INFER_MODELIR", "")
@@ -27,12 +30,18 @@ func TestModelirSwitch(t *testing.T) {
 // The resolved architecture projected onto ModelConfig says what the JSON
 // loader read, and the switch does not change what LoadModelConfig returns.
 func TestModelirLoadMatchesLegacy(t *testing.T) {
+	for _, dir := range []string{modelirFixture, qwen3Fixture} {
+		t.Run(filepath.Base(dir), func(t *testing.T) { testModelirLoadMatchesLegacy(t, dir) })
+	}
+}
+
+func testModelirLoadMatchesLegacy(t *testing.T, dir string) {
 	t.Setenv("LLAMA_INFER_MODELIR", "")
-	legacy, err := LoadModelConfig(modelirFixture)
+	legacy, err := LoadModelConfig(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	arch, _, err := llamamodel.Load(modelirFixture)
+	arch, _, err := llamamodel.Load(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +53,7 @@ func TestModelirLoadMatchesLegacy(t *testing.T) {
 		t.Fatalf("modelir and the JSON loader disagree on %v:\n modelir %+v\n json    %+v", diff, got, legacy)
 	}
 	t.Setenv("LLAMA_INFER_MODELIR", "1")
-	checked, err := LoadModelConfig(modelirFixture)
+	checked, err := LoadModelConfig(dir)
 	if err != nil {
 		t.Fatalf("LoadModelConfig with the switch: %v", err)
 	}
@@ -76,7 +85,7 @@ func TestModelirRefusesDisagreement(t *testing.T) {
 
 func TestModelConfigFromArchRefuses(t *testing.T) {
 	base := func() *llamamodel.Arch {
-		arch, _, err := llamamodel.Load(modelirFixture)
+		arch, _, err := llamamodel.Load(qwen3Fixture)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -96,6 +105,10 @@ func TestModelConfigFromArchRefuses(t *testing.T) {
 			}
 		}, "dense attention only"},
 		{"no layers", func(a *llamamodel.Arch) { a.Layers = nil }, "no layers"},
+		{"qk_norm after rope", func(a *llamamodel.Arch) { a.QKNorm.Order = modelir.QKNormAfterRoPE }, `qk_norm order "after_rope"`},
+		{"qk_norm before reshape", func(a *llamamodel.Arch) { a.QKNorm.Order = modelir.QKNormBeforeReshape }, `qk_norm order "before_reshape"`},
+		{"qk_norm layernorm2d", func(a *llamamodel.Arch) { a.QKNorm.Kind = modelir.QKNormLayerNorm2D }, `qk_norm kind "layernorm2d"`},
+		{"qk_norm unit scale", func(a *llamamodel.Arch) { a.QKNorm.Scale = modelir.QKNormScaleUnit }, `qk_norm scale "unit"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -121,7 +134,8 @@ func TestModelConfigDiff(t *testing.T) {
 	}
 	b.VocabSize++
 	b.EOSTokenIDs = []int32{2, 3}
-	if diff := modelConfigDiff(&a, &b); !reflect.DeepEqual(diff, []string{"vocab_size", "eos_token_id"}) {
-		t.Fatalf("diff = %v, want vocab_size and eos_token_id", diff)
+	b.QKNorm = true
+	if diff := modelConfigDiff(&a, &b); !reflect.DeepEqual(diff, []string{"vocab_size", "qk_norm", "eos_token_id"}) {
+		t.Fatalf("diff = %v, want vocab_size, qk_norm and eos_token_id", diff)
 	}
 }

@@ -72,7 +72,13 @@ func expectedCheckpointTensors(cfg *ModelConfig) []expectedTensor {
 			expectedTensor{name: prefix + "mlp.up_proj.weight", shape: []int{cfg.IntermediateSize, cfg.HiddenSize}, required: true},
 			expectedTensor{name: prefix + "mlp.down_proj.weight", shape: []int{cfg.HiddenSize, cfg.IntermediateSize}, required: true},
 		)
-		if strings.HasPrefix(cfg.ModelType, "qwen") {
+		if cfg.QKNorm {
+			want = append(want,
+				expectedTensor{name: prefix + "self_attn.q_norm.weight", shape: []int{headDim}, required: true},
+				expectedTensor{name: prefix + "self_attn.k_norm.weight", shape: []int{headDim}, required: true},
+			)
+		}
+		if cfg.projectionBias() {
 			want = append(want,
 				expectedTensor{name: prefix + "self_attn.q_proj.bias", shape: []int{qDim}, required: true},
 				expectedTensor{name: prefix + "self_attn.k_proj.bias", shape: []int{kvDim}, required: true},
@@ -82,6 +88,26 @@ func expectedCheckpointTensors(cfg *ModelConfig) []expectedTensor {
 	}
 	sort.Slice(want, func(i, j int) bool { return want[i].name < want[j].name })
 	return want
+}
+
+// projectionBias reports whether the q, k and v projections carry biases:
+// attention_bias when config.json states it. Qwen2 configurations do not
+// state it and always have them, so without it the model type decides.
+func (cfg *ModelConfig) projectionBias() bool {
+	if cfg.AttentionBias != nil {
+		return *cfg.AttentionBias
+	}
+	return strings.HasPrefix(cfg.ModelType, "qwen")
+}
+
+// refuseQKNorm returns an error naming the qk_norm fact when cfg has it.
+// path names a forward pass without QK-norm, which would otherwise skip
+// the normalization and compute wrong attention without a sign of it.
+func (cfg *ModelConfig) refuseQKNorm(path string) error {
+	if cfg.QKNorm {
+		return fmt.Errorf("%s: qk_norm is not implemented; only the host reference forward normalizes query and key heads", path)
+	}
+	return nil
 }
 
 func isIgnoredCheckpointTensor(name string) bool {

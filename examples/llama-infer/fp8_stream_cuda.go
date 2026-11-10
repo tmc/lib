@@ -33,6 +33,9 @@ func loadFP8Weights(dev *cuda.Device, tracker *cudamem.Tracker, dir string, cfg 
 	if err != nil {
 		return nil, receipt, err
 	}
+	if err := cfg.refuseQKNorm("fp8 serving"); err != nil {
+		return nil, receipt, err
+	}
 	if err := checkServeShape(*cfg, true); err != nil {
 		return nil, receipt, fmt.Errorf("fp8 serving: %w", err)
 	}

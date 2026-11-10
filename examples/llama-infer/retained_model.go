@@ -235,6 +235,9 @@ func loadRetainedModel(dir string, cfg *ModelConfig) (_ *RetainedModel, _ *Model
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := cfg.refuseQKNorm("retained model"); err != nil {
+		return nil, nil, err
+	}
 
 	// Only the tensors the model uses are retained. Reading the whole file
 	// would hold payload the arrangement then discards, which would make the

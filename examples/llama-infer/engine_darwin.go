@@ -1749,6 +1749,11 @@ func getOrCompileDarwinEngine(cfg Config) (*ModelEngine, error) {
 	if eng, ok := darwinEngineCache[key]; ok {
 		return eng, nil
 	}
+	// The attention output buffers and output projections below are sized
+	// by the hidden size.
+	if cfg.HeadDim > 0 && cfg.NumHeads*cfg.HeadDim != cfg.Dim {
+		return nil, fmt.Errorf("metal engine: query width %d (%d heads of %d) is not the hidden size %d; head_dim must be hidden/heads", cfg.NumHeads*cfg.HeadDim, cfg.NumHeads, cfg.HeadDim, cfg.Dim)
+	}
 
 	dev, err := metal.NewDevice()
 	if err != nil {
@@ -1865,6 +1870,9 @@ func getOrCompileDarwinEngine(cfg Config) (*ModelEngine, error) {
 			targetType = "F16"
 		}
 		consumption, err = auditCheckpoint(modelCfg, metadata, targetType)
+		if err == nil {
+			err = modelCfg.refuseQKNorm("metal engine")
+		}
 		if err != nil {
 			mem.Free()
 			return nil, err

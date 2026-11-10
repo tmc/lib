@@ -168,6 +168,10 @@ func (r *cudalayerRuntime) qkv(launcher func(*cuda.Kernel) *cudalaunch.Launcher,
 func (r *cudalayerRuntime) ffn(launcher func(*cuda.Kernel) *cudalaunch.Launcher, sp *GPUBatchScratchpad, w *GPULayerWeights, cfg *ModelConfig, batch int) error {
 	dim := cfg.HiddenSize
 	inter := cfg.IntermediateSize
+	// ProjectionResidualRMSNorm reads attention rows and W_O rows of dim.
+	if q := cfg.QDim(); q != dim {
+		return fmt.Errorf("cudalayer: query width %d is not the hidden size %d; head_dim must be hidden/heads", q, dim)
+	}
 	shared, err := cudalayer.ProjectionNormConfig{Dim: dim, Threads: cudalayerThreads, Epsilon: cfg.RmsNormEps}.SharedMemoryBytes()
 	if err != nil {
 		return fmt.Errorf("cudalayer: %w", err)

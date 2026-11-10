@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/tmc/lib/examples/llama-infer/internal/llamamodel"
 	"github.com/tmc/lib/nvidia/x/safetensors"
 )
 
@@ -34,6 +35,14 @@ type ModelConfig struct {
 	EOSTokenID        int32           `json:"-"`
 	EOSTokenIDs       []int32         `json:"-"`
 	TextConfig        *ModelConfig    `json:"text_config,omitempty"`
+
+	// AttentionBias is attention_bias, nil when config.json does not say.
+	AttentionBias *bool `json:"attention_bias"`
+	// QKNorm reports a per-head RMSNorm over each query and key head,
+	// applied before RoPE with RmsNormEps. config.json does not carry it;
+	// LoadModelConfig reads it from the checkpoint (see
+	// llamamodel.CheckpointQKNorm).
+	QKNorm bool `json:"-"`
 }
 
 // RopeScaling is a checkpoint's rope_scaling block.
@@ -111,6 +120,10 @@ func DefaultModelConfig() ModelConfig {
 	}
 }
 
+// QDim returns the query projection width, NumAttentionHeads*HeadDim. It
+// is the hidden size only when head_dim is hidden/heads.
+func (cfg *ModelConfig) QDim() int { return cfg.NumAttentionHeads * cfg.HeadDim() }
+
 // HeadDim returns the dimension per attention head.
 func (cfg *ModelConfig) HeadDim() int {
 	if cfg.ExplicitHeadDim > 0 {
@@ -132,6 +145,8 @@ type LayerWeights struct {
 	QBias     []float32
 	KBias     []float32
 	VBias     []float32
+	QNorm     []float32 // [HeadDim], present when the config has QK-norm
+	KNorm     []float32
 	WO        []float32
 	WGate     []float32
 	WUp       []float32
@@ -230,6 +245,9 @@ func LoadModelConfig(dir string) (*ModelConfig, error) {
 	if cfg.MaxSeqLen == 0 {
 		cfg.MaxSeqLen = 2048
 	}
+	if cfg.QKNorm, err = llamamodel.CheckpointQKNorm(dir, cfg.NumHiddenLayers); err != nil {
+		return nil, err
+	}
 	if modelirEnabled() {
 		if err := checkModelConfigAgainstModelir(dir, &cfg); err != nil {
 			return nil, err
@@ -278,10 +296,11 @@ func LoadModel(dir string) (*ModelWeights, *ModelConfig, error) {
 		return nil, nil, fmt.Errorf("load model.norm: %w", err)
 	}
 
-	lmHead, err := getTensor("lm_head.weight")
-	if err != nil {
-		// LM head might be tied to embed_tokens
-		lmHead = embed
+	lmHead := embed
+	if !cfg.TieWordEmbeddings {
+		if lmHead, err = getTensor("lm_head.weight"); err != nil {
+			return nil, nil, fmt.Errorf("load lm_head: %w", err)
+		}
 	}
 
 	layers := make([]LayerWeights, cfg.NumHiddenLayers)
@@ -306,6 +325,15 @@ func LoadModel(dir string) (*ModelWeights, *ModelConfig, error) {
 		wv, err := getTensor(prefix + "self_attn.v_proj.weight")
 		if err != nil {
 			return nil, nil, fmt.Errorf("load layer %d wv: %w", i, err)
+		}
+		var qnorm, knorm []float32
+		if cfg.QKNorm {
+			if qnorm, err = getTensor(prefix + "self_attn.q_norm.weight"); err != nil {
+				return nil, nil, fmt.Errorf("load layer %d q_norm: %w", i, err)
+			}
+			if knorm, err = getTensor(prefix + "self_attn.k_norm.weight"); err != nil {
+				return nil, nil, fmt.Errorf("load layer %d k_norm: %w", i, err)
+			}
 		}
 		qbias, _ := getTensor(prefix + "self_attn.q_proj.bias")
 		kbias, _ := getTensor(prefix + "self_attn.k_proj.bias")
@@ -336,6 +364,8 @@ func LoadModel(dir string) (*ModelWeights, *ModelConfig, error) {
 			QBias:     qbias,
 			KBias:     kbias,
 			VBias:     vbias,
+			QNorm:     qnorm,
+			KNorm:     knorm,
 			WO:        wo,
 			WGate:     wgate,
 			WUp:       wup,
@@ -355,6 +385,7 @@ func LoadModel(dir string) (*ModelWeights, *ModelConfig, error) {
 // GenerateDeterministicWeights generates initialized weights for self-contained testing.
 func GenerateDeterministicWeights(cfg *ModelConfig) *ModelWeights {
 	headDim := cfg.HeadDim()
+	qDim := cfg.QDim()
 	kvDim := cfg.NumKeyValueHeads * headDim
 
 	initSlice := func(size int, scale float32) []float32 {
@@ -370,22 +401,30 @@ func GenerateDeterministicWeights(cfg *ModelConfig) *ModelWeights {
 		layers[i] = LayerWeights{
 			InputNorm: initSlice(cfg.HiddenSize, 1.0),
 			PostNorm:  initSlice(cfg.HiddenSize, 1.0),
-			WQ:        initSlice(cfg.HiddenSize*cfg.HiddenSize, 0.02),
+			WQ:        initSlice(cfg.HiddenSize*qDim, 0.02),
 			WK:        initSlice(cfg.HiddenSize*kvDim, 0.02),
 			WV:        initSlice(cfg.HiddenSize*kvDim, 0.02),
-			WO:        initSlice(cfg.HiddenSize*cfg.HiddenSize, 0.02),
+			WO:        initSlice(qDim*cfg.HiddenSize, 0.02),
 			WGate:     initSlice(cfg.HiddenSize*cfg.IntermediateSize, 0.02),
 			WUp:       initSlice(cfg.HiddenSize*cfg.IntermediateSize, 0.02),
 			WDown:     initSlice(cfg.IntermediateSize*cfg.HiddenSize, 0.02),
 		}
+		if cfg.QKNorm {
+			layers[i].QNorm = initSlice(headDim, 1.0)
+			layers[i].KNorm = initSlice(headDim, 1.0)
+		}
 	}
 
-	return &ModelWeights{
+	w := &ModelWeights{
 		EmbedTokens: initSlice(cfg.VocabSize*cfg.HiddenSize, 0.1),
 		Layers:      layers,
 		Norm:        initSlice(cfg.HiddenSize, 1.0),
-		LMHead:      initSlice(cfg.VocabSize*cfg.HiddenSize, 0.02),
 	}
+	w.LMHead = w.EmbedTokens
+	if !cfg.TieWordEmbeddings {
+		w.LMHead = initSlice(cfg.VocabSize*cfg.HiddenSize, 0.02)
+	}
+	return w
 }
 
 // Forward computes the step-for-step forward pass of the LLaMA model for a single token at position pos.
@@ -431,6 +470,12 @@ func Forward(weights *ModelWeights, cfg *ModelConfig, kv *KVCacheState, tokenID 
 			}
 		}
 
+		// QK-norm: RMSNorm over each query and key head, before RoPE.
+		if cfg.QKNorm {
+			headRMSNorm(q, qHeads, headDim, layer.QNorm, cfg.RmsNormEps)
+			headRMSNorm(k, kvHeads, headDim, layer.KNorm, cfg.RmsNormEps)
+		}
+
 		// Rotary Position Embedding (RoPE)
 		applyRoPE(q, pos, qHeads, headDim, cfg.RopeTheta)
 		applyRoPE(k, pos, kvHeads, headDim, cfg.RopeTheta)
@@ -442,7 +487,7 @@ func Forward(weights *ModelWeights, cfg *ModelConfig, kv *KVCacheState, tokenID 
 		}
 
 		// Multi-Head / Grouped-Query Attention
-		attnOut := make([]float32, cfg.HiddenSize)
+		attnOut := make([]float32, qHeads*headDim)
 		seqLen := pos + 1
 
 		for h := 0; h < qHeads; h++ {
@@ -488,7 +533,7 @@ func Forward(weights *ModelWeights, cfg *ModelConfig, kv *KVCacheState, tokenID 
 		}
 
 		// Output Projection & Residual 1
-		attnProj := matmulVec(attnOut, layer.WO, cfg.HiddenSize, cfg.HiddenSize)
+		attnProj := matmulVec(attnOut, layer.WO, qHeads*headDim, cfg.HiddenSize)
 		for i := range x {
 			x[i] += attnProj[i]
 		}
@@ -536,6 +581,14 @@ func rmsNorm(x, weight []float32, eps float32) []float32 {
 		out[i] = x[i] * rsqrt * w
 	}
 	return out
+}
+
+// headRMSNorm normalizes each of the heads of vec in place with weight,
+// which has one entry per head dimension.
+func headRMSNorm(vec []float32, heads, headDim int, weight []float32, eps float32) {
+	for h := 0; h < heads; h++ {
+		copy(vec[h*headDim:(h+1)*headDim], rmsNorm(vec[h*headDim:(h+1)*headDim], weight, eps))
+	}
 }
 
 func applyRoPE(vec []float32, pos int, numHeads, headDim int, theta float32) {

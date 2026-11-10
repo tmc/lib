@@ -29,9 +29,9 @@ func modelirEnabled() bool { return os.Getenv("LLAMA_INFER_MODELIR") == "1" }
 // modelConfigFromArch projects a resolved architecture onto ModelConfig,
 // which the engine still consumes. It refuses what ModelConfig cannot say:
 // layers of different shapes, a norm other than RMSNorm, an MLP other than
-// SwiGLU with SiLU, since the engine has exactly those and the JSON loader
-// never checked. fuse_egraph is a loader flag, not architecture, and stays
-// false.
+// SwiGLU with SiLU, a QK-norm other than RMSNorm per head before RoPE,
+// since the engine has exactly those and the JSON loader never checked.
+// fuse_egraph is a loader flag, not architecture, and stays false.
 func modelConfigFromArch(a *llamamodel.Arch) (*ModelConfig, error) {
 	if a == nil || len(a.Layers) == 0 {
 		return nil, errors.New("architecture has no layers")
@@ -51,6 +51,17 @@ func modelConfigFromArch(a *llamamodel.Arch) (*ModelConfig, error) {
 	if a.MLP != modelir.MLPSwiGLU || a.Activation != modelir.MLPActivationSiLU {
 		return nil, fmt.Errorf("MLP %s with %s; the engine has SwiGLU with SiLU only", a.MLP, a.Activation)
 	}
+	if q := a.QKNorm; q != nil {
+		if q.Kind != modelir.QKNormRMSNorm {
+			return nil, fmt.Errorf("qk_norm kind %q; the engine has RMSNorm only", q.Kind)
+		}
+		if q.Order != llamamodel.QKNormBeforeRoPE {
+			return nil, fmt.Errorf("qk_norm order %q; the engine normalizes each head before RoPE only", q.Order)
+		}
+		if q.Scale != modelir.QKNormScaleHeadDim {
+			return nil, fmt.Errorf("qk_norm scale %q; the engine scales scores by head_dim only", q.Scale)
+		}
+	}
 	cfg := &ModelConfig{
 		ModelType:         a.Family,
 		HiddenSize:        a.Hidden,
@@ -65,6 +76,7 @@ func modelConfigFromArch(a *llamamodel.Arch) (*ModelConfig, error) {
 		MaxSeqLen:         a.MaxPositions,
 		TieWordEmbeddings: a.TieEmbed,
 		EOSTokenIDs:       slices.Clone(a.EOS),
+		QKNorm:            a.QKNorm != nil,
 	}
 	if len(cfg.EOSTokenIDs) > 0 {
 		cfg.EOSTokenID = cfg.EOSTokenIDs[0]
@@ -98,6 +110,7 @@ func modelConfigDiff(a, b *ModelConfig) []string {
 	add("rope_theta", a.RopeTheta == b.RopeTheta)
 	add("max_position_embeddings", a.MaxSeqLen == b.MaxSeqLen)
 	add("tie_word_embeddings", a.TieWordEmbeddings == b.TieWordEmbeddings)
+	add("qk_norm", a.QKNorm == b.QKNorm)
 	add("fuse_egraph", a.FuseEGraph == b.FuseEGraph)
 	add("eos_token_id", a.EOSTokenID == b.EOSTokenID && slices.Equal(a.EOSTokenIDs, b.EOSTokenIDs))
 	return diff

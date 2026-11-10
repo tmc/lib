@@ -19,7 +19,6 @@ import (
 // same constant everywhere.
 func writeRetainedTestCheckpoint(t *testing.T, dtype string) (string, *ModelConfig) {
 	t.Helper()
-	dir := t.TempDir()
 	model := ModelConfig{
 		ModelType:         "llama",
 		HiddenSize:        4,
@@ -34,6 +33,14 @@ func writeRetainedTestCheckpoint(t *testing.T, dtype string) (string, *ModelConf
 		MaxSeqLen:         8,
 		TieWordEmbeddings: true,
 	}
+	return writeTestCheckpoint(t, dtype, model), &model
+}
+
+// writeTestCheckpoint writes config.json and model.safetensors for model, as
+// writeRetainedTestCheckpoint describes, and returns the directory.
+func writeTestCheckpoint(t *testing.T, dtype string, model ModelConfig) string {
+	t.Helper()
+	dir := t.TempDir()
 	config, err := json.Marshal(model)
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +73,7 @@ func writeRetainedTestCheckpoint(t *testing.T, dtype string) (string, *ModelConf
 		size = 2
 	}
 	for _, tensor := range tensors {
-		if tensor.name == "lm_head.weight" {
+		if tensor.name == "lm_head.weight" && model.TieWordEmbeddings {
 			continue // tied to the embedding table
 		}
 		elements := 1
@@ -106,7 +113,7 @@ func writeRetainedTestCheckpoint(t *testing.T, dtype string) (string, *ModelConf
 	if err := os.WriteFile(filepath.Join(dir, "model.safetensors"), file, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return dir, &model
+	return dir
 }
 
 // TestLoadRetainedModelMatchesReferenceLoader checks that the retained load

@@ -156,6 +156,9 @@ func UploadModelToGPUAs(dev *cuda.Device, tracker *cudamem.Tracker, w *ModelWeig
 	if err := d.check(); err != nil {
 		return nil, err
 	}
+	if err := cfg.refuseQKNorm("cuda upload"); err != nil {
+		return nil, err
+	}
 	arena := cudamem.NewTrackedArena(dev, tracker)
 	committed := false
 	defer func() {
