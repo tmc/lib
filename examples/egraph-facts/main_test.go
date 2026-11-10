@@ -52,10 +52,30 @@ func TestRun(t *testing.T) {
 	}
 }
 
+// TestLlamaFactsInEgcompileCorpus checks that the facts egraph-facts writes
+// for the pinned Llama-3.2-1B config are the ones in egcompile's digest
+// corpus, so egcompile's TestOutputDigests pins the output of this route.
+func TestLlamaFactsInEgcompileCorpus(t *testing.T) {
+	var facts, errBuf bytes.Buffer
+	config := filepath.Join("..", "..", "nvidia", "x", "egraph", "frontend", "testdata", "layerref", "Llama-3.2-1B-Instruct.config.json")
+	if code := run([]string{config}, &facts, &errBuf); code != 0 {
+		t.Fatalf("egraph-facts %s = %d: %s", config, code, errBuf.String())
+	}
+	corpus := filepath.Join("..", "..", "nvidia", "x", "egraph", "cmd", "egcompile", "testdata", "llama-3.2-1b-instruct.facts.json")
+	want, err := os.ReadFile(corpus)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(facts.Bytes(), want) {
+		t.Errorf("egraph-facts %s differs from %s; copy it there and run egcompile's TestOutputDigests with -update", config, corpus)
+	}
+}
+
 // TestLlamaThroughEgcompile runs the pinned Llama-3.2-1B config through
 // egraph-facts and the facts into egcompile, the route that replaced
 // egcompile -config. On 2026-11-09 the CUDA and TVM-FFI output of this
-// route was byte-identical to egcompile -config on main 9972bb5e6.
+// route was byte-identical to egcompile -config on main 9972bb5e6; since
+// then egcompile's TestOutputDigests pins it.
 func TestLlamaThroughEgcompile(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds egcompile")
