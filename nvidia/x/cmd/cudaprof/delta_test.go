@@ -191,6 +191,13 @@ func writeSyntheticEngineCapture(t *testing.T, dir, fileBase, engine string, con
 // written. Either hook may be nil.
 func writeMutatedEngineCapture(t *testing.T, dir, fileBase, engine string, concurrency int, attnDecodeUS, rmsUS, idleUS int64, dropped uint64, mutateRecs func([]rec) []rec, mutateStatus func(map[string]any)) string {
 	t.Helper()
+	return writeSyntheticEngineCaptureSteps(t, dir, fileBase, engine, concurrency, func(int) int64 { return attnDecodeUS }, rmsUS, idleUS, dropped, mutateRecs, mutateStatus)
+}
+
+// writeSyntheticEngineCaptureSteps is writeMutatedEngineCapture with the
+// decode attention time of each step given by attnDecodeUS(step).
+func writeSyntheticEngineCaptureSteps(t *testing.T, dir, fileBase, engine string, concurrency int, attnDecodeUS func(step int) int64, rmsUS, idleUS int64, dropped uint64, mutateRecs func([]rec) []rec, mutateStatus func(map[string]any)) string {
+	t.Helper()
 	var recs []rec
 	curNs := uint64(1_000_000_000)
 
@@ -304,9 +311,9 @@ func writeMutatedEngineCapture(t *testing.T, dir, fileBase, engine string, concu
 			}
 		} else {
 			if engine == "ours" {
-				addKernel(attnDecName, attnDecodeUS, 8, concurrency, 1, 256)
+				addKernel(attnDecName, attnDecodeUS(step), 8, concurrency, 1, 256)
 			} else {
-				addKernel(attnDecName, attnDecodeUS, 1, 8*concurrency, 8, 128)
+				addKernel(attnDecName, attnDecodeUS(step), 1, 8*concurrency, 8, 128)
 			}
 		}
 		// O GEMM
@@ -1541,6 +1548,33 @@ func TestDeltaGateABBARegressionAndSpills(t *testing.T) {
 		}
 		if !foundAttn {
 			t.Errorf("expected attention_decode in Gate.Regressions, got %+v", rep.Gate.Regressions)
+		}
+	})
+
+	// 2b. A consistent attention slowdown far inside its step-to-step spread:
+	// every ABBA pair is slower, so the sign test alone would call it, but
+	// the A/A floor (the arms' IQR) bounds it and -gate must pass.
+	t.Run("regression_within_aa_floor_exits_0", func(t *testing.T) {
+		alternating := func(lo, hi int64) func(int) int64 {
+			return func(step int) int64 {
+				if step%2 == 0 {
+					return lo
+				}
+				return hi
+			}
+		}
+		baseCap := writeSyntheticEngineCaptureSteps(t, dir, "ours-noisy-base", "ours", 1, alternating(600, 1000), 80, 48, 0, nil, nil)
+		targetCap := writeSyntheticEngineCaptureSteps(t, dir, "ours-noisy-target", "ours", 1, alternating(620, 1020), 80, 48, 0, nil, nil)
+		var out, stderr bytes.Buffer
+		if err := runDeltaCommand([]string{"-json", "-gate", "target=" + targetCap, "base=" + baseCap}, &out, &stderr); err != nil {
+			t.Fatalf("-gate failed on a regression within the A/A floor: %v\n%s", err, out.String())
+		}
+		var rep DeltaReport
+		if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+			t.Fatal(err)
+		}
+		if rep.Gate == nil || !rep.Gate.Passed || len(rep.Gate.Regressions) != 0 {
+			t.Fatalf("Gate = %+v, want passed with no regressions", rep.Gate)
 		}
 	})
 
