@@ -1,0 +1,44 @@
+# requesttrace maps recorded request traces onto the shared request
+# schema. The fixtures are synthetic: vllm.jsonl follows the collector file
+# exporter layout of vLLM's llm_request span (vllm/v1/engine/output_processor.py
+# at 7c9a2fa2), ours.jsonl the shape examples/llama-infer writes, and
+# sglang.jsonl the local SGLang adapter's request spans.
+
+exec requesttrace -engine vllm -o v.out.jsonl vllm.jsonl
+stdout '^engine vllm requests 2$'
+stdout '^field serve.request.queue_ms 2/2$'
+stdout '^field serve.request.prefill_ms 1/2$'
+stdout '^field serve.request.ttft_other_ms 1/2$'
+stdout '^ttft_ms p50 240.000 p99 298.800 n 2$'
+stdout '^tail ttft>=p99 requests 1: queue_ms 250.000 \(n 1\) prefill_ms absent ttft_other_ms absent$'
+grep '"serve.request.rejected":"serve.request.prefill_ms=gen_ai.latency.time_in_model_prefill"' v.out.jsonl
+grep '"engine":"vllm"' v.out.jsonl
+! grep 'llm_request' v.out.jsonl
+
+# Our engine: the queue span is present even when it took no time.
+exec requesttrace -engine llama-infer ours.jsonl
+stdout '^field gen_ai.usage.input_tokens 0/1$'
+stdout '^field serve.request.queue_ms 1/1$'
+stdout '^tail ttft>=p99 requests 1: queue_ms 0.000 \(n 1\) prefill_ms 29.000 \(n 1\) ttft_other_ms 1.000 \(n 1\)$'
+
+# SGLang's adapter exposes no queue or prefill time.
+exec requesttrace -engine sglang sglang.jsonl
+stdout '^field serve.request.queue_ms 0/1$'
+stdout '^field serve.request.ttft_ms 1/1$'
+stdout 'queue_ms absent prefill_ms absent ttft_other_ms absent$'
+
+! exec requesttrace -engine sglang vllm.jsonl
+stderr 'no sglang request spans'
+! exec requesttrace vllm.jsonl
+stderr 'usage: requesttrace'
+
+-- vllm.jsonl --
+{"resourceSpans":[{"resource":{"attributes":[{"key":"vllm.instrumenting_module_name","value":{"stringValue":"vllm.llm_engine"}}]},"scopeSpans":[{"scope":{"name":"vllm.tracing.otel"},"spans":[{"traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"00f067aa0ba902b7","name":"llm_request","kind":2,"startTimeUnixNano":"1762000000000000000","endTimeUnixNano":"1762000001250000000","attributes":[{"key":"gen_ai.latency.time_to_first_token","value":{"doubleValue":0.18}},{"key":"gen_ai.latency.e2e","value":{"doubleValue":1.25}},{"key":"gen_ai.latency.time_in_queue","value":{"doubleValue":0.04}},{"key":"gen_ai.usage.prompt_tokens","value":{"intValue":"512"}},{"key":"gen_ai.usage.completion_tokens","value":{"intValue":"64"}},{"key":"gen_ai.latency.time_in_model_prefill","value":{"doubleValue":0.12}},{"key":"gen_ai.latency.time_in_model_decode","value":{"doubleValue":1.05}},{"key":"gen_ai.request.id","value":{"stringValue":"chatcmpl-a"}}]}]}]}]}
+{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"6bf92f3577b34da6a3ce929d0e0e4736","spanId":"20f067aa0ba902b7","name":"llm_request","kind":2,"startTimeUnixNano":"1762000000009000000","endTimeUnixNano":"1762000000509000000","attributes":[{"key":"gen_ai.latency.time_to_first_token","value":{"doubleValue":0.3}},{"key":"gen_ai.latency.e2e","value":{"doubleValue":0.5}},{"key":"gen_ai.latency.time_in_queue","value":{"doubleValue":0.25}},{"key":"gen_ai.usage.completion_tokens","value":{"intValue":"8"}},{"key":"gen_ai.latency.time_in_model_prefill","value":{"doubleValue":-0.01}},{"key":"gen_ai.request.id","value":{"stringValue":"chatcmpl-b"}}]}]}]}]}
+-- ours.jsonl --
+{"trace_id":"00112233445566778899aabbccddeeff","span_id":"0011223344556677","parent_id":"","name":"http.post /v1/chat/completions","start_ns":1000000000,"end_ns":1100000000,"attrs":{"span_kind":"request","engine":"llama-infer","request.id":"r1"},"events":[{"time_ns":1030000000,"name":"llama_infer.sse.token","attrs":{"token_id":1,"ttft_ms":30}},{"time_ns":1090000000,"name":"llama_infer.sse.token","attrs":{"token_id":2,"itl_ms":60}}]}
+{"trace_id":"00112233445566778899aabbccddeeff","span_id":"1111223344556677","parent_id":"0011223344556677","name":"llama_infer.request.queue_wait","start_ns":1001000000,"end_ns":1001000000,"attrs":{"span_kind":"host"},"events":null}
+{"trace_id":"00112233445566778899aabbccddeeff","span_id":"2211223344556677","parent_id":"0011223344556677","name":"llama_infer.request.prefill","start_ns":1001000000,"end_ns":1030000000,"attrs":{"span_kind":"host"},"events":null}
+{"trace_id":"00112233445566778899aabbccddeeff","span_id":"3311223344556677","parent_id":"0011223344556677","name":"llama_infer.request.decode_loop","start_ns":1030000000,"end_ns":1090000000,"attrs":{"span_kind":"host"},"events":null}
+-- sglang.jsonl --
+{"trace_id":"00112233445566778899aabbccddeeff","span_id":"8899aabbccddeeff","parent_id":"","name":"request","start_ns":50,"end_ns":7000100,"attrs":{"engine":"sglang","span_kind":"request","request_id":"r1","SampleRate":1},"events":[{"time_ns":500,"name":"token","attrs":{"token_index":0,"SampleRate":1}},{"time_ns":6000500,"name":"token","attrs":{"token_index":1,"SampleRate":1}}]}
