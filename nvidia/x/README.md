@@ -166,6 +166,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [runid](runid/) | Package runid identifies the inputs of one run with a single digest. |
 | [safetensors](safetensors/) | Package safetensors reads and writes the Hugging Face safetensors format. |
 | [sassequiv](sassequiv/) | Package sassequiv compares two compilations of a kernel, from their SASS, to find a change in what they compute. |
+| [spanschema](spanschema/) | Package spanschema is the registered attribute vocabulary of the spans that cudaotlp and its producers export. |
 | [stepdesc](stepdesc/) | Package stepdesc defines the step descriptor: the one record a planner hands an executor for each serving step, and the log that keeps those records so a run can be replayed. |
 | [tcgen05](tcgen05/) | Package tcgen05 implements Blackwell (sm_100a, sm_103a, sm_100f, sm_103f) and Vera Rubin (sm_107a, sm_107f) Tensor Memory (TMEM) Fifth- and Sixth-Generation Tensor Core (tcgen05 / PTX ISA 9.4), FlashAttention-4 paged and absorbed Multi-head Latent Attention (MLA), 2:4 structured sparsity and spcompress, and Cluster Launch Control (CLC) kernel emitters, hardware descriptors, and GB200/GB300/VR200 residency planners. |
 | [tileir](tileir/) | Package tileir provides abstract syntax tree (AST) representations, type models, textual MLIR parsing, and binary bytecode decoding for CUDA Tile IR (.tilebc / .tileirbc). |
