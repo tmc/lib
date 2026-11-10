@@ -25,15 +25,19 @@ go 1.26.2
 require github.com/tmc/lib/nvidia v0.0.0
 
 replace github.com/tmc/lib/nvidia => $nvidia_dir
+
+replace github.com/tmc/lib/egraphcore => $nvidia_dir/../egraphcore
+
+replace github.com/tmc/lib/ebpfhost => $nvidia_dir/../ebpfhost
 GOMOD
 
 go mod tidy
 
-# Negative control: verify that importing internal/profilebundle fails
+# Negative control: verify that importing internal/capturefiles fails
 cat > bad_internal.go <<'BAD'
 package main
 
-import _ "github.com/tmc/lib/nvidia/x/internal/profilebundle"
+import _ "github.com/tmc/lib/nvidia/x/internal/capturefiles"
 BAD
 
 echo "Running negative control (should fail to import internal package)..."
