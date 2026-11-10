@@ -15,23 +15,33 @@
 
 struct kvd_cfg {
     int pages, page_tokens, max_seqs, max_seq_pages, journal_len;
-    int bitmap_off, bitmap_len, pages_off, limbo_off, seqs_off, tables_off, journal_off;
+    int bitmap_off, bitmap_len, clock_off, pages_off, keys_off, key_words, hash_off, hash_slots;
+    int limbo_off, seqs_off, tables_off, journal_off;
 };
 
 enum : int {
     KVD_FREE_COUNT = 0, KVD_STEP, KVD_CAUSE, KVD_JOURNAL_HEAD, KVD_LIMBO_LEN,
     KVD_ALLOCS, KVD_FREES, KVD_HITS, KVD_MISSES, KVD_PRESSURE,
+    KVD_CLOCK, KVD_EVICTIONS, KVD_INSERTS,
 };
-enum : unsigned long long { KVD_PAGE_FREE = 0, KVD_PAGE_OWNED = 1, KVD_PAGE_SHARED = 2 };
+enum : unsigned long long { KVD_PAGE_FREE = 0, KVD_PAGE_OWNED = 1, KVD_PAGE_SHARED = 2, KVD_PAGE_CACHED = 3 };
 enum : unsigned long long { KVD_SEQ_FREE = 0, KVD_SEQ_ACTIVE = 1, KVD_SEQ_RETIRED = 2 };
-enum : unsigned long long { KVD_CAUSE_DOUBLE_FREE = 1, KVD_CAUSE_STATE_CORRUPT = 2, KVD_CAUSE_SEQ_TOO_LONG = 3 };
 enum : unsigned long long {
-    KVD_EV_ALLOC = 1, KVD_EV_SHARE, KVD_EV_MISS, KVD_EV_RELEASE, KVD_EV_FREE, KVD_EV_RETIRE, KVD_EV_STEP,
+    KVD_CAUSE_DOUBLE_FREE = 1, KVD_CAUSE_STATE_CORRUPT = 2, KVD_CAUSE_SEQ_TOO_LONG = 3, KVD_CAUSE_HASH_FULL = 4,
+};
+enum : unsigned long long {
+    KVD_EV_EVICT = 1, KVD_EV_ALLOC, KVD_EV_INSERT, KVD_EV_HIT, KVD_EV_MISS,
+    KVD_EV_RELEASE, KVD_EV_CACHE, KVD_EV_FREE, KVD_EV_RETIRE, KVD_EV_STEP,
 };
 // Results of kvd_append and kvd_finish.
 enum : int { KVD_OK = 0, KVD_PRESSURE_ERR = 1, KVD_ERR = 2 };
 
+// The longest page key kvd_lookup builds on the stack, in words: 64 tokens
+// per page.
+constexpr int KVD_MAX_KEY_WORDS = 33;
+
 constexpr unsigned long long KVD_EMPTY = ~0ull;
+constexpr unsigned long long KVD_TOMBSTONE = ~0ull - 1;
 constexpr unsigned long long KVD_GEN_MASK = (1ull << 30) - 1;
 
 #if defined(CUDAHOSTEMU)
@@ -137,12 +147,95 @@ __device__ inline bool kvd_admit(const kvd_cfg& c, unsigned long long* w, int se
     return (old & 0xff) != KVD_SEQ_ACTIVE && kvd_cas(s, old, kvd_seq_word(KVD_SEQ_ACTIVE, 0));
 }
 
+__device__ inline unsigned long long* kvd_key(const kvd_cfg& c, unsigned long long* w, unsigned long long page) {
+    return &w[c.keys_off + (int)page * c.key_words];
+}
+
+__device__ inline unsigned long long* kvd_slot(const kvd_cfg& c, unsigned long long* w, unsigned long long h, int i) {
+    return &w[c.hash_off + (int)((h + (unsigned long long)i) & (unsigned long long)(c.hash_slots - 1))];
+}
+
+// kvd_hash is 64-bit FNV-1a over a packed key's bytes, as cudakvdev's hashKey.
+__device__ inline unsigned long long kvd_hash_word(unsigned long long h, unsigned long long v) {
+    for (int b = 0; b < 8; ++b) {
+        h ^= v & 0xff;
+        h *= 1099511628211ull;
+        v >>= 8;
+    }
+    return h;
+}
+
+// kvd_page_hash hashes page's key, loading it from the metadata.
+__device__ inline unsigned long long kvd_page_hash(const kvd_cfg& c, unsigned long long* w, unsigned long long page) {
+    unsigned long long h = 14695981039346656037ull;
+    for (int i = 0; i < c.key_words; ++i) h = kvd_hash_word(h, kvd_ld(&kvd_key(c, w, page)[i]));
+    return h;
+}
+
+__device__ inline bool kvd_matches(const kvd_cfg& c, unsigned long long* w, unsigned long long e, const unsigned long long* k) {
+    for (int i = 0; i < c.key_words; ++i)
+        if (kvd_ld(&kvd_key(c, w, e & 0xffffffffull)[i]) != k[i]) return false;
+    return true;
+}
+
+__device__ inline bool kvd_hashed(const kvd_cfg& c, unsigned long long* w, unsigned long long e) {
+    const unsigned long long pw = kvd_ld(&w[c.pages_off + (int)(e & 0xffffffffull)]);
+    const unsigned long long st = kvd_pw_state(pw);
+    return (st == KVD_PAGE_SHARED || st == KVD_PAGE_CACHED) && kvd_pw_gen(pw) == ((e >> 32) & KVD_GEN_MASK);
+}
+
+// kvd_unhash replaces e's hash entry with a tombstone.
+__device__ inline bool kvd_unhash(const kvd_cfg& c, unsigned long long* w, unsigned long long e) {
+    const unsigned long long h = kvd_page_hash(c, w, e & 0xffffffffull);
+    for (int i = 0; i < c.hash_slots; ++i) {
+        unsigned long long* s = kvd_slot(c, w, h, i);
+        const unsigned long long v = kvd_ld(s);
+        if (v == KVD_EMPTY) return false;
+        if (v == e && kvd_cas(s, v, KVD_TOMBSTONE)) return true;
+    }
+    return false;
+}
+
+// kvd_evict takes a cached page for seq by CLOCK.
+__device__ inline bool kvd_evict(const kvd_cfg& c, unsigned long long* w, int seq, unsigned long long* page, unsigned long long* gen) {
+    const unsigned long long step = kvd_step(w);
+    for (int n = 0; n < 2 * c.pages; ++n) {
+        const unsigned long long p = kvd_add(&w[KVD_CLOCK], 1) % (unsigned long long)c.pages;
+        unsigned long long* pw = &w[c.pages_off + (int)p];
+        const unsigned long long old = kvd_ld(pw);
+        if (kvd_pw_state(old) != KVD_PAGE_CACHED || kvd_pw_ref(old) == (step & 0xffffffffull)) continue;
+        unsigned long long* cw = &w[c.clock_off + (int)(p / 64)];
+        const unsigned long long bit = 1ull << (p % 64);
+        if (kvd_ld(cw) & bit) {
+            kvd_and(cw, ~bit);
+            continue;
+        }
+        const unsigned long long g = (kvd_pw_gen(old) + 1) & KVD_GEN_MASK;
+        if (!kvd_cas(pw, old, kvd_page_word(KVD_PAGE_OWNED, g, 1))) continue;
+        if (!kvd_unhash(c, w, kvd_entry(p, kvd_pw_gen(old)))) kvd_fail(w, KVD_CAUSE_STATE_CORRUPT);
+        kvd_add(&w[KVD_EVICTIONS], 1);
+        kvd_journal(c, w, KVD_EV_EVICT, seq, p, kvd_pw_gen(old));
+        *page = p;
+        *gen = g;
+        return true;
+    }
+    return false;
+}
+
 // kvd_alloc reserves a page from the free count, then claims a bitmap bit.
+// With nothing to reserve, it evicts a cached page.
 __device__ inline int kvd_alloc(const kvd_cfg& c, unsigned long long* w, int seq, unsigned long long* entry) {
     if ((long long)kvd_add(&w[KVD_FREE_COUNT], ~0ull) <= 0) {
         kvd_add(&w[KVD_FREE_COUNT], 1);
-        kvd_add(&w[KVD_PRESSURE], 1);
-        return KVD_PRESSURE_ERR;
+        unsigned long long page, gen;
+        if (!kvd_evict(c, w, seq, &page, &gen)) {
+            kvd_add(&w[KVD_PRESSURE], 1);
+            return KVD_PRESSURE_ERR;
+        }
+        kvd_add(&w[KVD_ALLOCS], 1);
+        kvd_journal(c, w, KVD_EV_ALLOC, seq, page, gen);
+        *entry = kvd_entry(page, gen);
+        return KVD_OK;
     }
     const int start = seq % c.bitmap_len;
     unsigned long long page = 0;
@@ -168,64 +261,138 @@ __device__ inline int kvd_alloc(const kvd_cfg& c, unsigned long long* w, int seq
     return KVD_OK;
 }
 
-// kvd_append reserves room for one more token of seq, taking a fresh page
-// when the token starts one, and stores that page's entry in *entry.
-__device__ inline int kvd_append(const kvd_cfg& c, unsigned long long* w, int seq, unsigned long long* entry) {
+// kvd_seal enters seq's full, owned page e in the hash table and makes it
+// shared, unless a hashed page with the same key is there.
+__device__ inline int kvd_seal(const kvd_cfg& c, unsigned long long* w, int seq, unsigned long long e) {
+    const unsigned long long page = e & 0xffffffffull, gen = (e >> 32) & KVD_GEN_MASK;
+    unsigned long long* pw = &w[c.pages_off + (int)page];
+    if (kvd_pw_state(kvd_ld(pw)) != KVD_PAGE_OWNED) return KVD_OK;
+    unsigned long long k[KVD_MAX_KEY_WORDS];
+    for (int i = 0; i < c.key_words; ++i) k[i] = kvd_ld(&kvd_key(c, w, page)[i]);
+    unsigned long long h = 14695981039346656037ull;
+    for (int i = 0; i < c.key_words; ++i) h = kvd_hash_word(h, k[i]);
+    for (;;) {
+        unsigned long long* free = nullptr;
+        unsigned long long was = 0;
+        for (int i = 0; i < c.hash_slots; ++i) {
+            unsigned long long* s = kvd_slot(c, w, h, i);
+            const unsigned long long v = kvd_ld(s);
+            if (v != KVD_EMPTY && v != KVD_TOMBSTONE) {
+                if (kvd_matches(c, w, v, k) && kvd_hashed(c, w, v)) return KVD_OK;
+                continue;
+            }
+            if (!free) {
+                free = s;
+                was = v;
+            }
+            if (v == KVD_EMPTY) break;
+        }
+        if (!free) {
+            kvd_fail(w, KVD_CAUSE_HASH_FULL);
+            return KVD_ERR;
+        }
+        if (kvd_cas(free, was, e)) break;
+    }
+    if (!kvd_cas(pw, kvd_page_word(KVD_PAGE_OWNED, gen, 1), kvd_page_word(KVD_PAGE_SHARED, gen, 1))) {
+        kvd_fail(w, KVD_CAUSE_STATE_CORRUPT);
+        return KVD_ERR;
+    }
+    kvd_add(&w[KVD_INSERTS], 1);
+    kvd_journal(c, w, KVD_EV_INSERT, seq, page, gen);
+    return KVD_OK;
+}
+
+// kvd_append appends token tok to seq. When the token starts a page it
+// enters the previous, full page in the hash table and takes a fresh page,
+// whose entry it stores in *entry.
+__device__ inline int kvd_append(const kvd_cfg& c, unsigned long long* w, int seq, unsigned int tok, unsigned long long* entry) {
     unsigned long long* s = &w[c.seqs_off + seq];
     const unsigned long long sw = kvd_ld(s);
     if ((sw & 0xff) != KVD_SEQ_ACTIVE) return KVD_ERR;
     const unsigned long long n = sw >> 32;
+    unsigned long long* t = kvd_table(c, w, seq);
+    const int idx = (int)(n / c.page_tokens), off = (int)(n % c.page_tokens);
     *entry = KVD_EMPTY;
-    if (n % c.page_tokens == 0) {
-        const int idx = (int)(n / c.page_tokens);
+    if (off == 0) {
         if (idx >= c.max_seq_pages) {
             kvd_fail(w, KVD_CAUSE_SEQ_TOO_LONG);
             return KVD_ERR;
         }
+        unsigned long long parent = KVD_EMPTY;
+        if (idx > 0) {
+            parent = kvd_ld(&t[idx - 1]);
+            if (kvd_seal(c, w, seq, parent) != KVD_OK) return KVD_ERR;
+        }
         const int r = kvd_alloc(c, w, seq, entry);
         if (r != KVD_OK) return r;
-        kvd_st(&kvd_table(c, w, seq)[idx], *entry);
+        kvd_st(&kvd_key(c, w, *entry & 0xffffffffull)[0], parent);
+        kvd_st(&t[idx], *entry);
     }
+    unsigned long long* kw = &kvd_key(c, w, kvd_ld(&t[idx]) & 0xffffffffull)[1 + off / 2];
+    if (off % 2 == 0)
+        kvd_st(kw, tok);
+    else
+        kvd_st(kw, kvd_ld(kw) | (unsigned long long)tok << 32);
     kvd_st(s, kvd_seq_word(KVD_SEQ_ACTIVE, n + 1));
     return KVD_OK;
 }
 
-// kvd_ref takes a reference to the page e names if it still has e's
-// generation.
+// kvd_ref takes a reference to the hashed page e names if it still has
+// e's generation.
 __device__ inline bool kvd_ref(const kvd_cfg& c, unsigned long long* w, int seq, unsigned long long e) {
     const unsigned long long page = e & 0xffffffffull, gen = (e >> 32) & KVD_GEN_MASK;
     unsigned long long* pw = &w[c.pages_off + page];
     for (;;) {
         const unsigned long long old = kvd_ld(pw);
-        if (kvd_pw_state(old) == KVD_PAGE_FREE || kvd_pw_gen(old) != gen) {
-            kvd_add(&w[KVD_MISSES], 1);
-            kvd_journal(c, w, KVD_EV_MISS, seq, page, gen);
-            return false;
-        }
-        if (kvd_cas(pw, old, kvd_page_word(KVD_PAGE_SHARED, gen, kvd_pw_ref(old) + 1))) {
+        const unsigned long long st = kvd_pw_state(old);
+        if (kvd_pw_gen(old) != gen || (st != KVD_PAGE_SHARED && st != KVD_PAGE_CACHED)) return false;
+        const unsigned long long ref = st == KVD_PAGE_CACHED ? 1 : kvd_pw_ref(old) + 1;
+        if (kvd_cas(pw, old, kvd_page_word(KVD_PAGE_SHARED, gen, ref))) {
+            kvd_or(&w[c.clock_off + (int)(page / 64)], 1ull << (page % 64));
             kvd_add(&w[KVD_HITS], 1);
-            kvd_journal(c, w, KVD_EV_SHARE, seq, page, gen);
+            kvd_journal(c, w, KVD_EV_HIT, seq, page, gen);
             return true;
         }
     }
 }
 
-// kvd_share gives dst, with no tokens yet, the first n full pages of src,
-// and returns how many it took, or -1 if dst is not an empty active
+// kvd_lookup gives seq, with no tokens yet, the hashed pages holding the
+// longest whole-page prefix of toks[0:n] that leaves at least one token,
+// and returns how many it took, or -1 if seq is not an empty active
 // sequence.
-__device__ inline int kvd_share(const kvd_cfg& c, unsigned long long* w, int dst, int src, int n) {
-    unsigned long long* d = &w[c.seqs_off + dst];
-    if (kvd_ld(d) != kvd_seq_word(KVD_SEQ_ACTIVE, 0)) return -1;
-    if (n > c.max_seq_pages) n = c.max_seq_pages;
+__device__ inline int kvd_lookup(const kvd_cfg& c, unsigned long long* w, int seq, const unsigned int* toks, int n) {
+    unsigned long long* s = &w[c.seqs_off + seq];
+    if (kvd_ld(s) != kvd_seq_word(KVD_SEQ_ACTIVE, 0)) return -1;
+    const int P = c.page_tokens;
+    int blocks = n > 0 ? (n - 1) / P : 0;
+    if (blocks > c.max_seq_pages) blocks = c.max_seq_pages;
+    unsigned long long parent = KVD_EMPTY;
     int hits = 0;
-    for (; hits < n; ++hits) {
-        const unsigned long long sw = kvd_ld(&w[c.seqs_off + src]);
-        if ((sw & 0xff) != KVD_SEQ_ACTIVE || (sw >> 32) < (unsigned long long)(hits + 1) * c.page_tokens) break;
-        const unsigned long long e = kvd_ld(&kvd_table(c, w, src)[hits]);
-        if (e == KVD_EMPTY || !kvd_ref(c, w, dst, e)) break;
-        kvd_st(&kvd_table(c, w, dst)[hits], e);
+    for (; hits < blocks; ++hits) {
+        unsigned long long k[KVD_MAX_KEY_WORDS] = {};
+        k[0] = parent;
+        for (int i = 0; i < P; ++i) k[1 + i / 2] |= (unsigned long long)toks[hits * P + i] << (32 * (i % 2));
+        unsigned long long h = 14695981039346656037ull;
+        for (int i = 0; i < c.key_words; ++i) h = kvd_hash_word(h, k[i]);
+        unsigned long long e = KVD_EMPTY;
+        for (int i = 0; i < c.hash_slots; ++i) {
+            const unsigned long long v = kvd_ld(kvd_slot(c, w, h, i));
+            if (v == KVD_EMPTY) break;
+            if (v == KVD_TOMBSTONE || !kvd_matches(c, w, v, k)) continue;
+            if (kvd_ref(c, w, seq, v)) {
+                e = v;
+                break;
+            }
+        }
+        if (e == KVD_EMPTY) {
+            kvd_add(&w[KVD_MISSES], 1);
+            kvd_journal(c, w, KVD_EV_MISS, seq, (unsigned long long)hits, 0);
+            break;
+        }
+        kvd_st(&kvd_table(c, w, seq)[hits], e);
+        parent = e;
     }
-    kvd_st(d, kvd_seq_word(KVD_SEQ_ACTIVE, (unsigned long long)hits * c.page_tokens));
+    kvd_st(s, kvd_seq_word(KVD_SEQ_ACTIVE, (unsigned long long)hits * P));
     return hits;
 }
 
@@ -234,18 +401,23 @@ __device__ inline int kvd_drop(const kvd_cfg& c, unsigned long long* w, int seq,
     unsigned long long* pw = &w[c.pages_off + page];
     for (;;) {
         const unsigned long long old = kvd_ld(pw);
-        if (kvd_pw_state(old) == KVD_PAGE_FREE || kvd_pw_gen(old) != gen || kvd_pw_ref(old) == 0) {
+        const unsigned long long st = kvd_pw_state(old);
+        if ((st != KVD_PAGE_OWNED && st != KVD_PAGE_SHARED) || kvd_pw_gen(old) != gen || kvd_pw_ref(old) == 0) {
             kvd_fail(w, KVD_CAUSE_STATE_CORRUPT);
             return KVD_ERR;
         }
         if (kvd_pw_ref(old) > 1) {
-            if (kvd_cas(pw, old, kvd_page_word(kvd_pw_state(old), gen, kvd_pw_ref(old) - 1))) {
+            if (kvd_cas(pw, old, kvd_page_word(st, gen, kvd_pw_ref(old) - 1))) {
                 kvd_journal(c, w, KVD_EV_RELEASE, seq, page, gen);
                 return KVD_OK;
             }
-            continue;
-        }
-        if (kvd_cas(pw, old, kvd_page_word(KVD_PAGE_FREE, gen + 1, 0))) {
+        } else if (st == KVD_PAGE_SHARED) {
+            const unsigned long long step = kvd_step(w);
+            if (kvd_cas(pw, old, kvd_page_word(KVD_PAGE_CACHED, gen, step))) {
+                kvd_journal(c, w, KVD_EV_CACHE, seq, page, gen);
+                return KVD_OK;
+            }
+        } else if (kvd_cas(pw, old, kvd_page_word(KVD_PAGE_FREE, gen + 1, 0))) {
             const unsigned long long i = kvd_add(&w[KVD_LIMBO_LEN], 1);
             kvd_st(&w[c.limbo_off + (int)i], page);
             kvd_add(&w[KVD_FREES], 1);
@@ -255,19 +427,22 @@ __device__ inline int kvd_drop(const kvd_cfg& c, unsigned long long* w, int seq,
     }
 }
 
-// kvd_finish drops every page seq holds and retires it.
+// kvd_finish enters seq's last page in the hash table if it is full, drops
+// every page seq holds, and retires it.
 __device__ inline int kvd_finish(const kvd_cfg& c, unsigned long long* w, int seq) {
     unsigned long long* s = &w[c.seqs_off + seq];
     const unsigned long long sw = kvd_ld(s);
     if ((sw & 0xff) != KVD_SEQ_ACTIVE) return KVD_ERR;
-    const int pages = (int)(((sw >> 32) + c.page_tokens - 1) / c.page_tokens);
+    const unsigned long long len = sw >> 32;
+    const int pages = (int)((len + c.page_tokens - 1) / c.page_tokens);
     int r = KVD_OK;
     unsigned long long* t = kvd_table(c, w, seq);
+    if (pages > 0 && len % c.page_tokens == 0 && kvd_seal(c, w, seq, kvd_ld(&t[pages - 1])) != KVD_OK) r = KVD_ERR;
     for (int i = 0; i < pages; ++i) {
         if (kvd_drop(c, w, seq, kvd_ld(&t[i])) != KVD_OK) r = KVD_ERR;
         kvd_st(&t[i], KVD_EMPTY);
     }
-    kvd_st(s, kvd_seq_word(KVD_SEQ_RETIRED, sw >> 32));
+    kvd_st(s, kvd_seq_word(KVD_SEQ_RETIRED, len));
     kvd_journal(c, w, KVD_EV_RETIRE, seq, 0, 0);
     return r;
 }

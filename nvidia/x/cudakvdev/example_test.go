@@ -12,12 +12,16 @@ func Example() {
 	if err != nil {
 		panic(err)
 	}
+	prompt := make([]uint32, 40)
+	for i := range prompt {
+		prompt[i] = uint32(i)
+	}
 	r.Admit(0)
-	for range 20 { // 20 tokens: two pages
-		r.Append(0)
+	for _, tok := range prompt[:20] { // two pages; the first is full
+		r.Append(0, tok)
 	}
 	r.Admit(1)
-	n, _ := r.Share(1, 0, 2) // only the first page is full
+	n, _ := r.Lookup(1, prompt) // finds the full page
 	r.Finish(0)
 	r.EndStep()
 
@@ -25,11 +29,11 @@ func Example() {
 	if err != nil {
 		panic(err)
 	}
-	fmt.Println("shared pages:", n)
+	fmt.Println("pages found:", n)
 	fmt.Println("free pages:", s.FreeCount)
 	fmt.Println("check:", s.Check())
 	// Output:
-	// shared pages: 1
+	// pages found: 1
 	// free pages: 7
 	// check: <nil>
 }
@@ -38,7 +42,7 @@ func ExampleReplay() {
 	c := cudakvdev.Config{Pages: 4, PageTokens: 16, MaxSeqs: 2, MaxSeqPages: 2, JournalLen: 64}
 	r, _ := cudakvdev.NewRegion(c)
 	r.Admit(0)
-	r.Append(0)
+	r.Append(0, 1)
 	r.Finish(0)
 	r.EndStep()
 

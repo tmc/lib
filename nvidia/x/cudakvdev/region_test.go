@@ -43,15 +43,30 @@ func matchReplay(s *Snapshot, m *Model) error {
 	return nil
 }
 
+// randomTokens returns n tokens from an alphabet of two, so that pages
+// with the same contents are common.
+func randomTokens(rng *rand.Rand, n int) []uint32 {
+	t := make([]uint32, n)
+	for i := range t {
+		t[i] = uint32(rng.IntN(2))
+	}
+	return t
+}
+
 // TestRegionMatchesModel runs one random operation sequence on a Region and
 // a Model and checks, after each step, that the region's snapshot passes
 // Check, that its journal replays to a model that matches it, and that the
-// two agree on everything but physical page ids.
+// model run alongside, which picks pages as a one-thread Region does,
+// matches it too. Lookups use tokens from a small alphabet, so they hit
+// shared and cached pages, and the arena is small, so appends evict.
 func TestRegionMatchesModel(t *testing.T) {
+	P := small.PageTokens
+	var total Counters
 	for seed := range uint64(30) {
 		rng := rand.New(rand.NewPCG(seed, 2))
 		r, _ := NewRegion(small)
 		m, _ := NewModel(small)
+		var last Counters
 		for step := range 60 {
 			for range 1 + rng.IntN(6) {
 				q := rng.IntN(small.MaxSeqs)
@@ -61,22 +76,22 @@ func TestRegionMatchesModel(t *testing.T) {
 						t.Fatalf("seed %d step %d: admit %d disagrees", seed, step, q)
 					}
 				case 1:
-					src := rng.IntN(small.MaxSeqs)
 					if r.Admit(q) != nil || m.Admit(q) != nil {
 						continue
 					}
-					n := 1 + rng.IntN(3)
-					hr, _ := r.Share(q, src, n)
-					hm, _ := m.Share(q, src, n)
+					toks := randomTokens(rng, 1+rng.IntN(3*P+1))
+					hr, _ := r.Lookup(q, toks)
+					hm, _ := m.Lookup(q, toks)
 					if hr != hm {
-						t.Fatalf("seed %d step %d: share %d from %d: region %d pages, model %d", seed, step, q, src, hr, hm)
+						t.Fatalf("seed %d step %d: lookup %d of %v: region %d pages, model %d", seed, step, q, toks, hr, hm)
 					}
 				case 2:
 					if (r.Finish(q) == nil) != (m.Finish(q) == nil) {
 						t.Fatalf("seed %d step %d: finish %d disagrees", seed, step, q)
 					}
 				default:
-					er, em := r.Append(q), m.Append(q)
+					tok := uint32(rng.IntN(2))
+					er, em := r.Append(q, tok), m.Append(q, tok)
 					if (er == nil) != (em == nil) {
 						t.Fatalf("seed %d step %d: append %d: region %v, model %v", seed, step, q, er, em)
 					}
@@ -96,23 +111,32 @@ func TestRegionMatchesModel(t *testing.T) {
 			if err := s.Check(); err != nil {
 				t.Fatalf("seed %d step %d: %v", seed, step, err)
 			}
-			if int64(m.Free()) != s.FreeCount {
-				t.Fatalf("seed %d step %d: region %d free, model %d", seed, step, s.FreeCount, m.Free())
+			if err := matchReplay(s, m); err != nil {
+				t.Fatalf("seed %d step %d: model: %v", seed, step, err)
 			}
+			last = s.Counters
 			rm, err := Replay(small, s.Journal)
 			if err != nil {
 				t.Fatalf("seed %d step %d: replay: %v", seed, step, err)
 			}
 			if err := matchReplay(s, rm); err != nil {
-				t.Fatalf("seed %d step %d: %v", seed, step, err)
+				t.Fatalf("seed %d step %d: replay: %v", seed, step, err)
 			}
 		}
+		total.Hits += last.Hits
+		total.Evictions += last.Evictions
+		total.Inserts += last.Inserts
+	}
+	t.Logf("30 seeds: %+v", total)
+	if total.Hits == 0 || total.Evictions == 0 || total.Inserts == 0 {
+		t.Fatalf("counters %+v: the runs did not exercise hits, insertion and eviction", total)
 	}
 }
 
 // stress runs actors goroutines over r for steps steps. Each actor drives
-// its own sequences (q%actors == actor): it admits them, appends, shares
-// prefixes of any other actor's sequences, and finishes them. Each step also
+// its own sequences (q%actors == actor): it admits them, looks up prefixes,
+// appends, and finishes them. Tokens come from an alphabet of two, so
+// lookups hit pages other actors wrote. Each step also
 // reads, from a snapshot of other actors' tables taken at the step's start,
 // a tag that each page's allocator wrote; a page reused within the step
 // shows up as a tag of another generation. At the end every sequence is
@@ -150,12 +174,12 @@ func stress(t *testing.T, r *Region, actors, steps int, seed uint64) {
 					case op == 0:
 						err = r.Admit(q)
 						if err == nil && rng.IntN(2) == 0 {
-							_, err = r.Share(q, rng.IntN(c.MaxSeqs), 1+rng.IntN(3))
+							_, err = r.Lookup(q, randomTokens(rng, 1+rng.IntN(3*c.PageTokens+1)))
 						}
 					case op == 1:
 						err = r.Finish(q)
 					default:
-						if err = r.Append(q); err == nil {
+						if err = r.Append(q, uint32(rng.IntN(2))); err == nil {
 							if tbl, _ := r.Table(q); len(tbl) > 0 {
 								e := tbl[len(tbl)-1]
 								if Entry(tags[e.Page()].Load()) != e {
@@ -251,31 +275,33 @@ func TestRegionConcurrent(t *testing.T) {
 				total.Misses += s.Counters.Misses
 				total.Frees += s.Counters.Frees
 				total.Pressure += s.Counters.Pressure
+				total.Evictions += s.Counters.Evictions
+				total.Inserts += s.Counters.Inserts
 			}
 			t.Logf("%d seeds: %+v", seeds, total)
-			if total.Allocs == 0 || total.Hits == 0 || total.Pressure == 0 {
-				t.Fatalf("counters %+v: the runs did not exercise allocation, sharing and pressure", total)
+			if total.Allocs == 0 || total.Hits == 0 || total.Pressure == 0 || total.Evictions == 0 || total.Inserts == 0 {
+				t.Fatalf("counters %+v: the runs did not exercise allocation, hits, insertion, eviction and pressure", total)
 			}
 		})
 	}
 }
 
-// TestShareStaleEntryMisses checks the generation guard: a reference taken
-// through a page-table entry read before its page was freed and reused, as by
-// a sharer that stalls across a step boundary, must miss rather than take a
-// reference to the page's new owner.
-func TestShareStaleEntryMisses(t *testing.T) {
+// TestStaleEntryMisses checks the generation guard: a reference taken
+// through a hash entry read before its page was evicted and reused, as by a
+// lookup that stalls across steps, must miss rather than take a reference
+// to the page's new owner.
+func TestStaleEntryMisses(t *testing.T) {
 	c := Config{Pages: 1, PageTokens: 2, MaxSeqs: 3, MaxSeqPages: 1, JournalLen: 64}
 	r, _ := NewRegion(c)
 	r.Admit(0)
-	r.Append(0)
-	r.Append(0)
+	r.Append(0, 5)
+	r.Append(0, 6)
 	tbl, _ := r.Table(0)
 	stale := tbl[0]
-	r.Finish(0)
+	r.Finish(0) // cached
 	r.EndStep()
 	r.Admit(1)
-	if err := r.Append(1); err != nil {
+	if err := r.Append(1, 9); err != nil { // evicts it
 		t.Fatal(err)
 	}
 	if now, _ := r.Table(1); now[0].Page() != stale.Page() {
@@ -289,7 +315,7 @@ func TestShareStaleEntryMisses(t *testing.T) {
 	if err := s.Check(); err != nil {
 		t.Fatal(err)
 	}
-	if s.Counters.Misses != 1 {
-		t.Fatalf("misses = %d, want 1", s.Counters.Misses)
+	if s.Counters.Evictions != 1 || s.Counters.Hits != 0 {
+		t.Fatalf("counters %+v, want 1 eviction and no hits", s.Counters)
 	}
 }

@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math/rand/v2"
+	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
@@ -38,12 +40,17 @@ __global__ void kvd_stress(unsigned long long* w, unsigned long long* tags, unsi
                 continue;
             }
             if (op == 0) {
-                if (kvd_admit(c, w, q) && next() % 2 == 0) kvd_share(c, w, q, next() % c.max_seqs, 1 + next() % 3);
+                if (kvd_admit(c, w, q) && next() % 2 == 0) {
+                    unsigned int toks[3 * 64 + 1];
+                    const int n = 1 + next() % (3 * c.page_tokens + 1);
+                    for (int i = 0; i < n; ++i) toks[i] = next() % 2;
+                    kvd_lookup(c, w, q, toks, n);
+                }
             } else if (op == 1) {
                 kvd_finish(c, w, q);
             } else {
                 unsigned long long e;
-                if (kvd_append(c, w, q, &e) == KVD_OK && e != KVD_EMPTY) kvd_st(&tags[e & 0xffffffffull], e);
+                if (kvd_append(c, w, q, next() % 2, &e) == KVD_OK && e != KVD_EMPTY) kvd_st(&tags[e & 0xffffffffull], e);
             }
             for (int i = 0; i < ns; ++i)
                 if (kvd_ld(&tags[snap[i] & 0xffffffffull]) != snap[i]) kvd_add(stale, 1);
@@ -145,15 +152,15 @@ func TestDeviceSourceOnHostEmu(t *testing.T) {
 					t.Fatalf("step = %d, want %d", s.Step, steps+1)
 				}
 				t.Logf("counters %+v", s.Counters)
-				if s.Counters.Allocs == 0 || s.Counters.Allocs != s.Counters.Frees {
-					t.Fatalf("counters %+v: allocations and frees do not balance", s.Counters)
+				if s.Counters.Allocs == 0 || s.Counters.Hits == 0 || s.Counters.Evictions == 0 {
+					t.Fatalf("counters %+v: the run did not exercise allocation, hits and eviction", s.Counters)
 				}
 			})
 		}
 	}
 }
 
-// TestDeviceStaleEntryMisses is TestShareStaleEntryMisses for kvdev.cuh.
+// TestDeviceStaleEntryMisses is TestStaleEntryMisses for kvdev.cuh.
 func TestDeviceStaleEntryMisses(t *testing.T) {
 	if _, err := cudahostemu.Compiler(); err != nil {
 		t.Skip(err)
@@ -164,13 +171,13 @@ __global__ void kvd_stale(unsigned long long* w, unsigned long long* out) {
     const kvd_cfg c = KVD_CFG;
     unsigned long long e;
     kvd_admit(c, w, 0);
-    kvd_append(c, w, 0, &e);
-    kvd_append(c, w, 0, &e);
+    kvd_append(c, w, 0, 5, &e);
+    kvd_append(c, w, 0, 6, &e);
     const unsigned long long stale = kvd_ld(&kvd_table(c, w, 0)[0]);
-    kvd_finish(c, w, 0);
+    kvd_finish(c, w, 0);  // cached
     kvd_end_step(c, w);
     kvd_admit(c, w, 1);
-    kvd_append(c, w, 1, &e);
+    kvd_append(c, w, 1, 9, &e);  // evicts it
     kvd_admit(c, w, 2);
     out[0] = e == stale + (1ull << 32);  // the same page, one generation on
     out[1] = kvd_ref(c, w, 2, stale);
@@ -204,5 +211,74 @@ __global__ void kvd_stale(unsigned long long* w, unsigned long long* out) {
 	}
 	if err := s.Check(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestDeviceMatchesRegion runs random operations on one thread of
+// kvdev.cuh and on a Region and compares their metadata word for word, so
+// the device's hashing, key packing, probing and CLOCK agree with the
+// reference's.
+func TestDeviceMatchesRegion(t *testing.T) {
+	if _, err := cudahostemu.Compiler(); err != nil {
+		t.Skip(err)
+	}
+	c := Config{Pages: 5, PageTokens: 3, MaxSeqs: 4, MaxSeqPages: 3, JournalLen: 1 << 10}
+	for seed := range uint64(4) {
+		t.Run(fmt.Sprint("seed", seed), func(t *testing.T) {
+			t.Parallel()
+			rng := rand.New(rand.NewPCG(seed, 4))
+			r, _ := NewRegion(c)
+			w, _ := c.Init()
+			var body strings.Builder
+			for range 500 {
+				q := rng.IntN(c.MaxSeqs)
+				switch rng.IntN(8) {
+				case 0, 1:
+					if r.Admit(q) != nil {
+						continue
+					}
+					fmt.Fprintf(&body, "kvd_admit(c, w, %d);\n", q)
+					toks := randomTokens(rng, 1+rng.IntN(3*c.PageTokens+1))
+					r.Lookup(q, toks)
+					fmt.Fprintf(&body, "{ const unsigned int t[] = {%s}; kvd_lookup(c, w, %d, t, %d); }\n",
+						strings.Trim(strings.Join(strings.Fields(fmt.Sprint(toks)), ", "), "[]"), q, len(toks))
+				case 2:
+					r.Finish(q)
+					fmt.Fprintf(&body, "kvd_finish(c, w, %d);\n", q)
+				case 3:
+					r.EndStep()
+					fmt.Fprintf(&body, "kvd_end_step(c, w);\n")
+				default:
+					tok := uint32(rng.IntN(2))
+					r.Append(q, tok)
+					fmt.Fprintf(&body, "kvd_append(c, w, %d, %d, &e);\n", q, tok)
+				}
+			}
+			kernel := "__global__ void kvd_seq(unsigned long long* w) {\nconst kvd_cfg c = KVD_CFG;\nunsigned long long e;\n" + body.String() + "}\n"
+			out, err := cudahostemu.Run(context.Background(), t.TempDir(), cudahostemu.Program{
+				Source: "#define KVD_CFG " + c.CSource() + "\n" + Source() + kernel,
+				Launch: "eg_emu_launch(dim3(1), dim3(1), 0, kvd_seq, w)",
+				Buffers: []cudahostemu.Buffer{
+					{Name: "w", CType: "unsigned long long", Data: u64bytes(w)},
+				},
+			})
+			if errors.Is(err, cudahostemu.ErrNoCompiler) {
+				t.Skip(err)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := bytesU64(out["w"])
+			for i, v := range r.Words() {
+				if got[i] != v {
+					t.Fatalf("word %d: device %#x, region %#x", i, got[i], v)
+				}
+			}
+			s, _ := Decode(c, got)
+			t.Logf("counters %+v", s.Counters)
+			if s.Counters.Hits == 0 || s.Counters.Evictions == 0 || s.Counters.Inserts == 0 {
+				t.Fatalf("counters %+v: the run did not exercise hits, insertion and eviction", s.Counters)
+			}
+		})
 	}
 }

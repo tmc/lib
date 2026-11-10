@@ -18,7 +18,10 @@ type Snapshot struct {
 	Cause     uint64
 	Counters  Counters
 	Bitmap    []uint64
+	Clock     []uint64 // CLOCK reference bits
 	Pages     []PageWord
+	Keys      []PageKey
+	Hash      []uint64 // slots: an Entry, EmptyEntry, or a removed entry's tombstone
 	Limbo     []uint32
 	Seqs      []SeqWord
 	Tables    [][]Entry // MaxSeqs tables of MaxSeqPages entries
@@ -28,7 +31,15 @@ type Snapshot struct {
 
 // Counters are the allocator's event counts.
 type Counters struct {
-	Allocs, Frees, Hits, Misses, Pressure uint64
+	Allocs, Frees, Hits, Misses, Pressure, Evictions, Inserts uint64
+}
+
+// A PageKey identifies a page's contents: the entry of the page before it
+// in the sequence that wrote it (EmptyEntry for a sequence's first page)
+// and its tokens. It is meaningful only for a page that is, or was, full.
+type PageKey struct {
+	Parent Entry
+	Tokens []uint32
 }
 
 // Decode decodes metadata words laid out for c.
@@ -45,16 +56,28 @@ func Decode(c Config, w []uint64) (*Snapshot, error) {
 		Step:      w[WordStep],
 		Cause:     w[WordCause],
 		Counters: Counters{
-			Allocs:   w[WordAllocs],
-			Frees:    w[WordFrees],
-			Hits:     w[WordHits],
-			Misses:   w[WordMisses],
-			Pressure: w[WordPressure],
+			Allocs:    w[WordAllocs],
+			Frees:     w[WordFrees],
+			Hits:      w[WordHits],
+			Misses:    w[WordMisses],
+			Pressure:  w[WordPressure],
+			Evictions: w[WordEvictions],
+			Inserts:   w[WordInserts],
 		},
-		Bitmap: append([]uint64(nil), w[c.bitmapOff():c.pagesOff()]...),
+		Bitmap: append([]uint64(nil), w[c.bitmapOff():c.clockOff()]...),
+		Clock:  append([]uint64(nil), w[c.clockOff():c.pagesOff()]...),
+		Hash:   append([]uint64(nil), w[c.hashOff():c.limboOff()]...),
 	}
-	for _, v := range w[c.pagesOff():c.limboOff()] {
+	for _, v := range w[c.pagesOff():c.keysOff()] {
 		s.Pages = append(s.Pages, PageWord(v))
+	}
+	for p := range c.Pages {
+		k := w[c.keyOff(p) : c.keyOff(p)+c.keyWords()]
+		pk := PageKey{Parent: Entry(k[0]), Tokens: make([]uint32, c.PageTokens)}
+		for i := range pk.Tokens {
+			pk.Tokens[i] = uint32(k[1+i/2] >> (32 * (i % 2)))
+		}
+		s.Keys = append(s.Keys, pk)
 	}
 	n := w[WordLimboLen]
 	if n > uint64(c.Pages) {
@@ -95,6 +118,10 @@ func Decode(c Config, w []uint64) (*Snapshot, error) {
 //   - an owned or shared page's reference count equals the number of active
 //     sequences whose table names it at its current generation, an owned
 //     page has one, and every active table entry names such a page (I2, I5);
+//   - a cached page is named by no table;
+//   - every hash entry names a shared or cached page at its generation and
+//     lies on the probe path of that page's key, and every shared or cached
+//     page has exactly one entry (I3);
 //   - an active sequence's table covers exactly its tokens, and every other
 //     sequence's table is empty.
 func (s *Snapshot) Check() error {
@@ -166,18 +193,55 @@ func (s *Snapshot) Check() error {
 			if n := inLimbo[p]; (n == 1) == inBitmap || n > 1 {
 				fail("free page %d: in bitmap %v, %d times in limbo", p, inBitmap, n)
 			}
-		case PageOwned, PageShared:
+		case PageOwned, PageShared, PageCached:
 			if inBitmap || inLimbo[p] > 0 {
 				fail("%v page %d: in bitmap %v, %d times in limbo", pw.State(), p, inBitmap, inLimbo[p])
 			}
-			if pw.Ref() != refs[p] {
-				fail("%v page %d has %d references, %d tables name it", pw.State(), p, pw.Ref(), refs[p])
+			want := pw.Ref()
+			if pw.State() == PageCached {
+				want = 0
+			}
+			if want != refs[p] {
+				fail("%v page %d has %d references, %d tables name it", pw.State(), p, want, refs[p])
 			}
 			if pw.State() == PageOwned && pw.Ref() != 1 {
 				fail("owned page %d has %d references", p, pw.Ref())
 			}
-		default:
-			fail("page %d in state %v", p, pw.State())
+			if pw.State() == PageShared && pw.Ref() == 0 {
+				fail("shared page %d has no references", p)
+			}
+		}
+	}
+	entries := make([]int, c.Pages)
+	mask := uint64(len(s.Hash) - 1)
+	for i, v := range s.Hash {
+		if v == EmptyEntry || v == tombstone {
+			continue
+		}
+		e := Entry(v)
+		if v>>62 != 0 || int(e.Page()) >= c.Pages {
+			fail("hash slot %d holds %#x", i, v)
+			continue
+		}
+		p := e.Page()
+		pw := s.Pages[p]
+		if pw.State() != PageShared && pw.State() != PageCached || pw.Gen() != e.Gen() {
+			fail("hash slot %d names page %d gen %d, which is %v gen %d", i, p, e.Gen(), pw.State(), pw.Gen())
+			continue
+		}
+		entries[p]++
+		k := s.Keys[p]
+		h := hashKey(c.packKey(k.Parent, k.Tokens))
+		for j := h & mask; j != uint64(i); j = (j + 1) & mask {
+			if s.Hash[j] == EmptyEntry {
+				fail("hash slot %d for page %d is past empty slot %d on its probe path", i, p, j)
+				break
+			}
+		}
+	}
+	for p, pw := range s.Pages {
+		if hashed := pw.State() == PageShared || pw.State() == PageCached; hashed && entries[p] != 1 || !hashed && entries[p] != 0 {
+			fail("%v page %d has %d hash entries", pw.State(), p, entries[p])
 		}
 	}
 	for i, v := range s.Bitmap {
@@ -189,14 +253,20 @@ func (s *Snapshot) Check() error {
 }
 
 // Drained reports whether s is the state after every sequence has finished
-// and the step has ended: every page free, in the bitmap, with no references
-// (I8). It assumes Check passes.
+// and the step has ended: every page free and in the bitmap, or cached, with
+// no references (I8). It assumes Check passes.
 func (s *Snapshot) Drained() error {
 	if len(s.Limbo) != 0 {
 		return fmt.Errorf("%d pages in limbo", len(s.Limbo))
 	}
-	if s.FreeCount != int64(s.Config.Pages) {
-		return fmt.Errorf("free count %d, want %d", s.FreeCount, s.Config.Pages)
+	cached := 0
+	for _, pw := range s.Pages {
+		if pw.State() == PageCached {
+			cached++
+		}
+	}
+	if s.FreeCount+int64(cached) != int64(s.Config.Pages) {
+		return fmt.Errorf("free count %d and %d cached, want %d", s.FreeCount, cached, s.Config.Pages)
 	}
 	for q, sw := range s.Seqs {
 		if sw.State() == SeqActive {
@@ -210,7 +280,7 @@ func (s *Snapshot) Drained() error {
 // Config fields, then the words, all little-endian.
 const (
 	snapshotMagic   = 0x5644564b // "KVDV"
-	snapshotVersion = 1
+	snapshotVersion = 2
 )
 
 // WriteWords writes metadata words laid out for c to w.

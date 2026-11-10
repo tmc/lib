@@ -423,17 +423,32 @@ func admit(q int) op {
 	}}
 }
 
-func appendTok(q int) op {
-	return op{fmt.Sprintf("append(%d)", q), func(c Config, m *replayMemory, l []uint64) ([]uint64, error) {
-		region(c, m).Append(q) // pressure is a legal outcome
+func appendTok(q int, tok uint32) op {
+	return op{fmt.Sprintf("append(%d, %d)", q, tok), func(c Config, m *replayMemory, l []uint64) ([]uint64, error) {
+		region(c, m).Append(q, tok) // pressure is a legal outcome
 		return l, nil
 	}}
 }
 
-func share(dst, src, n int) op {
-	return op{fmt.Sprintf("share(%d, %d, %d)", dst, src, n), func(c Config, m *replayMemory, l []uint64) ([]uint64, error) {
-		_, err := region(c, m).Share(dst, src, n)
-		return l, err
+// lookup looks up toks for q and checks that each page it took holds the
+// tokens it was looked up for. A page q holds cannot be evicted, so its key
+// is stable once taken.
+func lookup(q int, toks ...uint32) op {
+	return op{fmt.Sprintf("lookup(%d, %v)", q, toks), func(c Config, m *replayMemory, l []uint64) ([]uint64, error) {
+		r := region(c, m)
+		n, err := r.Lookup(q, toks)
+		if err != nil {
+			return l, err
+		}
+		parent := Entry(EmptyEntry)
+		for i := range n {
+			e := Entry(r.load(c.tablesOff() + q*c.MaxSeqPages + i))
+			if want, got := c.packKey(parent, toks[i*c.PageTokens:(i+1)*c.PageTokens]), r.key(int(e.Page())); !slices.Equal(got, want) {
+				return l, fmt.Errorf("lookup took page %d with key %#x for key %#x", e.Page(), got, want)
+			}
+			parent = e
+		}
+		return l, nil
 	}}
 }
 
@@ -542,33 +557,6 @@ func checkFinal(c Config, drained bool) func([]uint64) error {
 	}
 }
 
-// noStaleShare is checkFinal plus the requirement that sequences q and r,
-// neither of which shares from the other, hold no page in common: a common
-// page means r shared an entry naming a page q has since been given.
-func noStaleShare(c Config, q, r int) func([]uint64) error {
-	return func(w []uint64) error {
-		if err := checkFinal(c, false)(w); err != nil {
-			return err
-		}
-		s, err := Decode(c, w[:c.Words()])
-		if err != nil {
-			return err
-		}
-		held := map[int]bool{}
-		for _, e := range s.Tables[q] {
-			if uint64(e) != EmptyEntry {
-				held[int(e.Page())] = true
-			}
-		}
-		for _, e := range s.Tables[r] {
-			if uint64(e) != EmptyEntry && held[int(e.Page())] {
-				return fmt.Errorf("seq %d shared stale page %d now owned by seq %d", r, e.Page(), q)
-			}
-		}
-		return nil
-	}
-}
-
 // scenarios are the configurations explored. Each is small enough to explore
 // exhaustively.
 func scenarios(fence, release bool) []struct {
@@ -576,10 +564,10 @@ func scenarios(fence, release bool) []struct {
 	e    exploration
 } {
 	pub := Config{Pages: 1, PageTokens: 1, MaxSeqs: 1, MaxSeqPages: 1, JournalLen: 8}
-	limbo := Config{Pages: 1, PageTokens: 1, MaxSeqs: 3, MaxSeqPages: 1, JournalLen: 16}
+	limbo := Config{Pages: 1, PageTokens: 2, MaxSeqs: 3, MaxSeqPages: 1, JournalLen: 16}
+	cache := Config{Pages: 1, PageTokens: 1, MaxSeqs: 3, MaxSeqPages: 1, JournalLen: 16}
 	shr := Config{Pages: 2, PageTokens: 1, MaxSeqs: 2, MaxSeqPages: 2, JournalLen: 32}
 	race := Config{Pages: 1, PageTokens: 1, MaxSeqs: 2, MaxSeqPages: 1, JournalLen: 16}
-	stale := Config{Pages: 1, PageTokens: 1, MaxSeqs: 3, MaxSeqPages: 1, JournalLen: 16}
 	return []struct {
 		name string
 		e    exploration
@@ -587,43 +575,64 @@ func scenarios(fence, release bool) []struct {
 		{"publication", exploration{
 			c: pub, extra: harnessWords(pub), final: checkFinal(pub, false),
 			programs: [][]op{
-				{admit(0), appendTok(0), writeKV(0, fence), publish(0, release)},
+				{admit(0), appendTok(0, 5), writeKV(0, fence), publish(0, release)},
 				{attend(0, 1)},
 			},
 		}},
+		// A partial page goes to limbo when its sequence finishes; it must
+		// not be reused in the step, while a reader may still read it.
 		{"limbo", exploration{
 			c: limbo, extra: harnessWords(limbo), final: checkFinal(limbo, true),
 			programs: [][]op{
-				{admit(0), appendTok(0), writeKV(0, true), barrier, barrier, finish(0), barrier, endStep()},
+				{admit(0), appendTok(0, 5), writeKV(0, true), barrier, barrier, finish(0), barrier, endStep()},
 				{barrier, snapshot(0), barrier, readSnapshot(), barrier},
-				{barrier, barrier, admit(2), appendTok(2), writeKV(2, true), finish(2), barrier},
+				{barrier, barrier, admit(2), appendTok(2, 7), writeKV(2, true), finish(2), barrier},
 			},
 		}},
-		{"share and finish", exploration{
+		// The same for a full page, which is cached: it must not be
+		// evicted in the step.
+		{"cache", exploration{
+			c: cache, extra: harnessWords(cache), final: checkFinal(cache, true),
+			programs: [][]op{
+				{admit(0), appendTok(0, 5), writeKV(0, true), barrier, barrier, finish(0), barrier, endStep()},
+				{barrier, snapshot(0), barrier, readSnapshot(), barrier},
+				{barrier, barrier, admit(2), appendTok(2, 7), writeKV(2, true), finish(2), barrier},
+			},
+		}},
+		{"lookup and finish", exploration{
 			c: shr, extra: harnessWords(shr), final: checkFinal(shr, true),
 			programs: [][]op{
-				{admit(0), appendTok(0), appendTok(0), finish(0), barrier, endStep()},
-				{admit(1), share(1, 0, 2), finish(1), barrier},
+				{admit(0), appendTok(0, 5), appendTok(0, 6), finish(0), barrier, endStep()},
+				{admit(1), lookup(1, 5, 6, 9), finish(1), barrier},
 			},
 		}},
-		// An ingestion actor outside the step barriers shares a page while
-		// its owner finishes and the page is freed and reused: only the
-		// generation in the entry it read tells it the page is no longer
-		// the one it named.
-		{"stale share", exploration{
-			c: stale, extra: harnessWords(stale), final: noStaleShare(stale, 1, 2),
+		// A lookup of a page cached in an earlier step races its eviction
+		// by an append.
+		{"lookup and evict", exploration{
+			c: cache, extra: harnessWords(cache), final: checkFinal(cache, true),
 			programs: [][]op{
-				{admit(0), appendTok(0), barrier, finish(0), barrier, endStep(), barrier},
-				{barrier, barrier, barrier, admit(1), appendTok(1)},
-				{admit(2), share(2, 0, 1)},
+				{admit(0), appendTok(0, 5), finish(0), barrier, endStep(), barrier, admit(1), lookup(1, 5, 9), finish(1), barrier},
+				{barrier, barrier, admit(2), appendTok(2, 7), finish(2), barrier},
+			},
+		}},
+		// An ingestion actor outside the step barriers looks up a page
+		// while it is cached, evicted, rewritten with other tokens, and
+		// cached again: only the generation in the hash entry it read tells
+		// it the page is no longer the one it compared.
+		{"stale lookup", exploration{
+			c: cache, extra: harnessWords(cache), final: checkFinal(cache, false),
+			programs: [][]op{
+				{admit(0), appendTok(0, 5), barrier, finish(0), barrier, endStep(), barrier},
+				{barrier, barrier, barrier, admit(1), appendTok(1, 7), finish(1)},
+				{admit(2), lookup(2, 5, 9)},
 			},
 			async: []bool{false, false, true},
 		}},
 		{"last page", exploration{
 			c: race, extra: harnessWords(race), final: checkFinal(race, true),
 			programs: [][]op{
-				{admit(0), appendTok(0), finish(0), barrier, endStep()},
-				{admit(1), appendTok(1), finish(1), barrier},
+				{admit(0), appendTok(0, 5), finish(0), barrier, endStep()},
+				{admit(1), appendTok(1, 5), finish(1), barrier},
 			},
 		}},
 	}

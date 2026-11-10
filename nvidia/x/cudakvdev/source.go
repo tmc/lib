@@ -20,7 +20,8 @@ func Source() string { return source }
 
 // CSource returns a C++ initializer for a kvd_cfg describing c.
 func (c Config) CSource() string {
-	return fmt.Sprintf("kvd_cfg{%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d}",
+	return fmt.Sprintf("kvd_cfg{%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d}",
 		c.Pages, c.PageTokens, c.MaxSeqs, c.MaxSeqPages, c.JournalLen,
-		c.bitmapOff(), c.bitmapLen(), c.pagesOff(), c.limboOff(), c.seqsOff(), c.tablesOff(), c.journalOff())
+		c.bitmapOff(), c.bitmapLen(), c.clockOff(), c.pagesOff(), c.keysOff(), c.keyWords(), c.hashOff(), c.HashSlots(),
+		c.limboOff(), c.seqsOff(), c.tablesOff(), c.journalOff())
 }
