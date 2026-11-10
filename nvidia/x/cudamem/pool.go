@@ -102,6 +102,7 @@ func allocateAsyncSlice[T any](dev *cuda.Device, length int, run func(func(drive
 	var dptr driver.DevicePtr
 	err := run(func(handle driver.Stream) error {
 		var err error
+		allocations.Add(1)
 		dptr, err = allocate(handle, allocBytes)
 		return err
 	})

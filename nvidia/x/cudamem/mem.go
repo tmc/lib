@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
@@ -31,6 +32,17 @@ type allocation struct {
 	tracker *Tracker
 	device  *cuda.Device
 }
+
+// allocations counts the device allocation calls of every Slice allocator.
+var allocations atomic.Uint64
+
+// Allocations returns the number of device allocations cudamem has asked
+// the driver for in this process, failed ones included: every [Alloc],
+// [AllocTracked], [AllocManaged] and [AllocAsync], and every arena
+// allocation, which goes through them. A caller that must allocate nothing
+// before a check can compare it across the check. Allocations the driver
+// makes for itself, for modules, graphs or libraries, are not counted.
+func Allocations() uint64 { return allocations.Load() }
 
 // Alloc allocates a new typed Slice[T] of length elements in GPU device memory.
 // A nonzero slice belongs to the caller even when an error is returned; it must
@@ -79,6 +91,7 @@ func allocateSlice[T any](dev *cuda.Device, tracker *Tracker, length int, run fu
 	var ptr driver.DevicePtr
 	err := run(func() error {
 		var err error
+		allocations.Add(1)
 		ptr, err = allocate(totalBytes)
 		return err
 	})
