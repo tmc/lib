@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"os"
 	"slices"
@@ -22,6 +23,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudamem"
 	"github.com/tmc/lib/nvidia/x/cuptiactivity"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 func TestDecodeGraphZeroUpdateReplay(t *testing.T) {
@@ -280,6 +282,78 @@ func TestServeMegakernelDecodeParityAndZeroMemset(t *testing.T) {
 	epoch := hostEpoch[0] >> 32
 	if epoch == 0 {
 		t.Fatalf("megakernel readyEpoch upper 32 bits = 0 after 12 multi-layer decode steps, want > 0")
+	}
+}
+
+// TestServeMegakernelAbortNative checks the abort word on hardware: a cause
+// stored before a step, and a sync budget of one nanosecond, which every
+// barrier wait passes, each fail that step with its cause. The next step
+// then matches the baseline, so the host reset the word and the ready
+// counter the stopped grid left mid-epoch.
+func TestServeMegakernelAbortNative(t *testing.T) {
+	if os.Getenv("LLAMA_MEGAKERNEL_NATIVE") != "1" {
+		t.Skip("native qualification pending: LLAMA_MEGAKERNEL_NATIVE=1 required")
+	}
+	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+		t.Fatalf("native gate enabled without inherited GPU lock: %v", err)
+	}
+	dev, tracker, w, cfg, cleanup := loadOrBuildServeTestModel(t)
+	defer cleanup()
+	t.Setenv("LLAMA_SERVE_MEGAKERNEL", "0")
+	baseStep, err := newTestServeStep(t, dev, tracker, w, cfg, 8)
+	if err != nil {
+		t.Fatalf("newTestServeStep(baseline): %v", err)
+	}
+	defer baseStep.close()
+	t.Setenv("LLAMA_SERVE_MEGAKERNEL", "1")
+	megaStep, err := newTestServeStep(t, dev, tracker, w, cfg, 8)
+	if err != nil {
+		t.Fatalf("newTestServeStep(megakernel): %v", err)
+	}
+	defer megaStep.close()
+	if megaStep.mega == nil {
+		t.Fatal("megaStep.mega is nil with LLAMA_SERVE_MEGAKERNEL=1")
+	}
+	ctx := context.Background()
+	rows := []serveRow{{token: 3, slot: 0, pos: 0}, {token: 8, slot: 1, pos: 0}}
+	outputs := []int{0, 1}
+	want, err := baseStep.run(ctx, rows, outputs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := megaStep.mega
+	tests := []struct {
+		name  string
+		setup func()
+		undo  func()
+		cause uint32
+	}{
+		{"host cause before launch", func() { m.abort.HostSlice()[0] = 42 }, func() {}, 42},
+		{"one-nanosecond sync budget", func() { m.syncBudgetNs = 1 }, func() { m.syncBudgetNs = serveMegaSyncBudget }, stepdesc.AbortDeadline},
+	}
+	for pos, tt := range tests {
+		tt.setup()
+		r := slices.Clone(rows)
+		for i := range r {
+			r[i].pos = pos + 1
+		}
+		_, err := megaStep.run(ctx, r, outputs)
+		tt.undo()
+		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("abort cause %d", tt.cause)) {
+			t.Fatalf("%s: step error %v, want abort cause %d", tt.name, err, tt.cause)
+		}
+		if got := m.abort.HostSlice()[0]; got != 0 {
+			t.Fatalf("%s: abort word %d after the failed step, want it reset to 0", tt.name, got)
+		}
+		// Recompute position 0 so the comparison does not depend on the
+		// KV entries the stopped step may have half written.
+		got, err := megaStep.run(ctx, rows, outputs)
+		if err != nil {
+			t.Fatalf("%s: step after the abort: %v", tt.name, err)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s: step after the abort = %v, baseline %v", tt.name, got, want)
+		}
 	}
 }
 

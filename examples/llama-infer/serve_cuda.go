@@ -1407,6 +1407,9 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 			syncErr := s.stream.Synchronize(context.Background())
 			s.lastHostEndNs, _ = iket.MonotonicNanos()
 			err = errors.Join(err, syncErr)
+			if err == nil {
+				err = s.mega.takeAbort()
+			}
 			if measureHost && !s.pageable {
 				ht.syncWait = time.Since(t0)
 				t0 = time.Now()
