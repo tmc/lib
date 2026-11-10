@@ -237,6 +237,8 @@ type serveStep struct {
 	// stepDelay, if set, delays every step by a device spin; replay
 	// uses it to repeat a capture's planted delay.
 	stepDelay *serveFlightDelay
+	// faults are the planted faults of a faultbench build; nil otherwise.
+	faults *serveFaults
 }
 
 type serveStepExecStats struct {
@@ -491,6 +493,12 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 		s.mod, err = loadServePDLKernels(dev)
 	} else {
 		s.mod, err = loadServeKernels(dev, disableIKET, s.iketNoSubStages)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("serve step: %w", err)
+	}
+	if s.faults, err = loadServeFaults(); err == nil {
+		err = s.faults.setHold(s.mod)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
@@ -1273,6 +1281,10 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 		s.runCtx = stepCtx
 		defer func() { s.runCtx = nil }()
 		err = s.dev.WithContext(func() error {
+			if e := s.graphs[sh.graphKey()]; e != nil && s.faults.recapture(sh.rows) {
+				e.Destroy()
+				delete(s.graphs, sh.graphKey())
+			}
 			hadGraph := s.graphs[sh.graphKey()] != nil
 			if measureHost {
 				t0 = time.Now()
@@ -1342,6 +1354,9 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 			if measureHost {
 				ht.h2d = time.Since(t0)
 				t0 = time.Now()
+			}
+			if err == nil && s.faults.syncDue() {
+				err = s.stream.Synchronize(context.Background())
 			}
 			if err == nil {
 				if exec != nil {

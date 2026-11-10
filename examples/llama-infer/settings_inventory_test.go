@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"go/ast"
+	"go/build/constraint"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -243,6 +244,56 @@ func unregisteredSettingsInputs(inputs []settingsInput) []string {
 	return missing
 }
 
+// faultbenchOnly reports whether src builds only with the faultbench tag.
+// Such a file is benchmark harness, in no serving build, and reads its
+// hook file outside the settings registry on purpose: a registered setting
+// would appear in the settings every run records, and its name would void
+// every run of the blinded benchmark.
+func faultbenchOnly(src []byte) bool {
+	for _, line := range strings.Split(string(src), "\n") {
+		line = strings.TrimSpace(line)
+		if constraint.IsGoBuild(line) {
+			expr, err := constraint.Parse(line)
+			return err == nil && requiresTag(expr, "faultbench")
+		}
+		if line != "" && !strings.HasPrefix(line, "//") {
+			return false
+		}
+	}
+	return false
+}
+
+// requiresTag reports whether e is false whenever tag is unset.
+func requiresTag(e constraint.Expr, tag string) bool {
+	switch e := e.(type) {
+	case *constraint.TagExpr:
+		return e.Tag == tag
+	case *constraint.AndExpr:
+		return requiresTag(e.X, tag) || requiresTag(e.Y, tag)
+	}
+	return false
+}
+
+func TestFaultbenchOnly(t *testing.T) {
+	tests := []struct {
+		src  string
+		want bool
+	}{
+		{"//go:build faultbench && !llamaaot && !tpu\n\npackage main\n", true},
+		{"// Copyright\n//go:build !tpu && faultbench\n\npackage main\n", true},
+		{"//go:build !faultbench && !tpu\n\npackage main\n", false},
+		{"//go:build faultbench || linux\n\npackage main\n", false},
+		{"//go:build !(faultbench)\n\npackage main\n", false},
+		{"package main\n\n//go:build faultbench\n", false},
+		{"//go:build linux\n\npackage main\n", false},
+	}
+	for _, tt := range tests {
+		if got := faultbenchOnly([]byte(tt.src)); got != tt.want {
+			t.Errorf("faultbenchOnly(%q) = %v, want %v", tt.src, got, tt.want)
+		}
+	}
+}
+
 func TestSettingsInventoryComplete(t *testing.T) {
 	for _, root := range []string{".", "../internal/continuousbatch"} {
 		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
@@ -252,8 +303,15 @@ func TestSettingsInventoryComplete(t *testing.T) {
 			if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 				return nil
 			}
+			src, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if faultbenchOnly(src) {
+				return nil
+			}
 			fset := token.NewFileSet()
-			f, err := parser.ParseFile(fset, path, nil, 0)
+			f, err := parser.ParseFile(fset, path, src, 0)
 			if err != nil {
 				return err
 			}

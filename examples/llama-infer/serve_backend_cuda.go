@@ -418,6 +418,7 @@ func (b *serveBackend) runRowsLocked(ctx context.Context, decode []serveRow, dec
 	}
 	logging := b.step.stepLog != nil
 	promptLimit, reason := servePromptRowLimit(snapshot, len(decode))
+	promptLimit = b.step.faults.promptRows(promptLimit)
 	limit := len(decode) + promptLimit
 	if len(decode) == 0 {
 		limit = promptLimit
