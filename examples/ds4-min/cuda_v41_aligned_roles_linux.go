@@ -68,3 +68,38 @@ func newCUDAV41AlignedQ8Role(r *cudaFoundation, model *dsv41.Model, layer int, r
 	}
 	return newCUDAV41AlignedQ8(r, w)
 }
+
+// newCUDAV41AlignedMatrixRole creates a model-owned artifact for one exact
+// validated descriptor. Requests must create evaluators, not own this matrix.
+func newCUDAV41AlignedMatrixRole(r *cudaFoundation, model *dsv41.Model, layer int, role string, w cudaV41Layer0Q8Weight) (*cudaV41AlignedMatrix, error) {
+	if model == nil {
+		return nil, errors.New("V4.1 aligned matrix: missing model")
+	}
+	bound, ok := model.Tensor(w.Descriptor.Name)
+	if !ok || !cudaV41AlignedQ8RoleMatches(w.Descriptor, bound, layer, role) {
+		return nil, errors.New("V4.1 aligned matrix: descriptor does not bind requested model role")
+	}
+	m, err := newCUDAV41AlignedMatrix(r, w)
+	if m != nil {
+		m.model = model
+	}
+	return m, err
+}
+
+// NewEvaluatorForRole checks provenance before allocating request scratch.
+func (m *cudaV41AlignedMatrix) NewEvaluatorForRole(r *cudaFoundation, model *dsv41.Model, layer int, role string, d dsv41.TensorDescriptor) (*cudaV41AlignedQ8, error) {
+	if m == nil || model == nil {
+		return nil, errors.New("V4.1 aligned matrix: missing owner")
+	}
+	bound, ok := model.Tensor(d.Name)
+	if !ok {
+		return nil, errors.New("V4.1 aligned matrix: missing descriptor")
+	}
+	m.mu.Lock()
+	match := m.r == r && m.model == model && cudaV41AlignedQ8RoleMatches(d, bound, layer, role) && cudaV41AlignedQ8RoleMatches(m.descriptor, bound, layer, role)
+	m.mu.Unlock()
+	if !match {
+		return nil, errors.New("V4.1 aligned matrix: foreign model, device or role")
+	}
+	return m.NewEvaluator()
+}
