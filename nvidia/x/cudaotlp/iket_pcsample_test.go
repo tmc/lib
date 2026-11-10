@@ -1,6 +1,7 @@
 package cudaotlp
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -456,5 +457,46 @@ func TestAggregateStagesKeepsPCSampleAttrs(t *testing.T) {
 	spans[2].Attrs["pcsamp.total_samples"] = int64(2)
 	if _, err := aggregateStages(spans); err == nil || !strings.Contains(err.Error(), "disagree") {
 		t.Fatalf("aggregateStages with disagreeing spans: err = %v", err)
+	}
+}
+
+// Every key AttachIKETPCSamples writes belongs to the registered vocabulary,
+// so an enriched trace passes export validation in both detail modes.
+func TestAttachIKETPCSamplesExports(t *testing.T) {
+	ranges, err := ParseIKETSourceStageLineRanges(readPCSampleFixture(t), testPCSampleSymbols)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spans := testPCSampleSpans()
+	ids := make(map[string]string)
+	for i := range spans {
+		ids[spans[i].SpanID] = fmt.Sprintf("%016x", i+1)
+	}
+	for i := range spans {
+		spans[i].TraceID = "4bf92f3577b34da6a3ce929d0e0e4736"
+		spans[i].SpanID = ids[spans[i].SpanID]
+		spans[i].End = 10
+		if spans[i].Attrs["span_kind"] == SpanKindIKETStage {
+			spans[i].ParentID = ids["k1"]
+			if spans[i].Attrs["kernel_name"] == "Attention4" {
+				spans[i].ParentID = ids["k2"]
+			}
+		}
+	}
+	m := IKETSourceMap{File: "kernels.cu", Ranges: ranges, StageNames: testPCSampleStageNames}
+	if _, err := AttachIKETPCSamples(spans, m, testPCSamples()); err != nil {
+		t.Fatal(err)
+	}
+	for _, full := range []bool{false, true} {
+		if _, _, err := PrepareExport(spans, ExportOptions{FullDetail: full}); err != nil {
+			t.Errorf("PrepareExport(FullDetail=%v): %v", full, err)
+		}
+	}
+	for _, sp := range spans {
+		for k, v := range sp.Attrs {
+			if _, ok := v.(float64); ok && !isFloatAttrKey(k) {
+				t.Errorf("%s is a float but not registered as one", k)
+			}
+		}
 	}
 }

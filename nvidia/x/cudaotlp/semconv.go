@@ -8,7 +8,7 @@ import (
 )
 
 // SchemaVersion identifies the cudaotlp profiling attribute vocabulary.
-const SchemaVersion = "1.19.0"
+const SchemaVersion = "1.20.0"
 
 // SpanKinds returns the registered profiling span kinds in sorted order.
 func SpanKinds() []string {
@@ -28,8 +28,8 @@ func KernelRoles() []string {
 
 // AttributeKeys returns a copy of the registered literal attribute keys.
 // Legacy unprefixed names are retained for existing profiling consumers.
-// Dynamic op_<name>_ms, stall_<reason>_pct, and iket.<stage> percentile
-// families are described by ValidAttributeKey.
+// Dynamic op_<name>_ms, stall_<reason>_pct, pcsamp.stall_<reason>_pct, and
+// iket.<stage> percentile families are described by ValidAttributeKey.
 func AttributeKeys() []string { return append([]string(nil), registeredAttributeKeys...) }
 
 const attributeKeys = `
@@ -630,6 +630,15 @@ payload_value
 pc_offset
 pc_sampling
 pc_sampling_source
+pcsamp.stall_barrier_pct
+pcsamp.stall_long_scoreboard_pct
+pcsamp.stall_math_pipe_throttle_pct
+pcsamp.stall_mio_throttle_pct
+pcsamp.top_source_line
+pcsamp.top_stall_pct
+pcsamp.top_stall_reason
+pcsamp.total_samples
+pcsamp.unstaged_samples
 pct_compute_ceiling
 pct_mem_ceiling
 phase
@@ -915,6 +924,11 @@ ops_sum_ms
 ops_sum_over_busy
 overhead_pct
 payload_value
+pcsamp.stall_barrier_pct
+pcsamp.stall_long_scoreboard_pct
+pcsamp.stall_math_pipe_throttle_pct
+pcsamp.stall_mio_throttle_pct
+pcsamp.top_stall_pct
 pct_compute_ceiling
 pct_mem_ceiling
 power_w
@@ -966,15 +980,16 @@ warps_active_avg
 var registeredFloatAttributeKeys = strings.Fields(floatAttributeKeys)
 
 // isFloatAttrKey reports whether key is registered as a float64 attribute in
-// the versioned schema (including dynamic op_<name>_ms and stall_<reason>_pct
-// families) so whole-valued JSON numbers preserve OTLP doubleValue encoding.
+// the versioned schema (including dynamic op_<name>_ms, stall_<reason>_pct and
+// pcsamp.stall_<reason>_pct families) so whole-valued JSON numbers preserve
+// OTLP doubleValue encoding.
 func isFloatAttrKey(key string) bool {
 	keys := registeredFloatAttributeKeys
 	i := sort.SearchStrings(keys, key)
 	if i < len(keys) && keys[i] == key {
 		return true
 	}
-	for _, family := range [][2]string{{"op_", "_ms"}, {"stall_", "_pct"}} {
+	for _, family := range [][2]string{{"op_", "_ms"}, {"stall_", "_pct"}, {"pcsamp.stall_", "_pct"}} {
 		if strings.HasPrefix(key, family[0]) && strings.HasSuffix(key, family[1]) {
 			if middle := strings.TrimSuffix(strings.TrimPrefix(key, family[0]), family[1]); middle != "" {
 				return true
@@ -1030,7 +1045,7 @@ func ValidAttributeKey(key string) bool {
 		}
 		return true
 	}
-	for _, family := range [][2]string{{"op_", "_ms"}, {"stall_", "_pct"}, {"iket.", ".p50_ns"}, {"iket.", ".p99_ns"}, {"iket.", ".max_ns"}} {
+	for _, family := range [][2]string{{"op_", "_ms"}, {"stall_", "_pct"}, {"pcsamp.stall_", "_pct"}, {"iket.", ".p50_ns"}, {"iket.", ".p99_ns"}, {"iket.", ".max_ns"}} {
 		if strings.HasPrefix(key, family[0]) && strings.HasSuffix(key, family[1]) {
 			middle := strings.TrimSuffix(strings.TrimPrefix(key, family[0]), family[1])
 			if identifier(middle) {
