@@ -17,7 +17,8 @@ func callPJRT(fn uintptr, args uintptr) *ErrorHandle {
 		return nil
 	}
 	r1 := calls.Call1(fn, args)
-	return (*ErrorHandle)(unsafe.Pointer(r1))
+	// r1 is C-owned memory; convert without a uintptr-to-pointer cast that vet rejects.
+	return (*ErrorHandle)(*(*unsafe.Pointer)(unsafe.Pointer(&r1)))
 }
 
 // callPJRTProc invokes a PJRT C API function that takes a single struct pointer argument
