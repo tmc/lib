@@ -48,7 +48,7 @@ import("errors";"sync";"testing")
 var restoreError=errors.New("context restoration failed")
 var unloads,frees int
 type fakeModule int
-func(fakeModule)Unload()error{unloads++;return nil}
+func(fakeModule)Close()error{unloads++;return nil}
 type fakeSlice struct{}
 func(fakeSlice)Free()error{frees++;return nil}
 type fakeDevice struct{fail bool}

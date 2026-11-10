@@ -66,7 +66,7 @@ func(s fakeSlice)Free()error{if s.resource==nil{return nil};s.resource.calls++;i
 type fakeDevice struct{restoreFail bool}
 func(d *fakeDevice)WithContext(f func()error)error{if err:=f();err!=nil{return err};if d.restoreFail{d.restoreFail=false;return restoreError};return nil}
 type fakeModule int
-func(fakeModule)Unload()error{unloads++;return nil}
+func(fakeModule)Close()error{unloads++;return nil}
 type fakeRuntime struct{syncs int;device *fakeDevice}
 func(r *fakeRuntime)stream()*fakeRuntime{return r}
 func syncStream(r *fakeRuntime)error{r.syncs++;if r.syncs==1{return syncError};return nil}
