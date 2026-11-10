@@ -518,16 +518,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 	s.invFreq = cudamem.AllocIn[float32](a, "serve-inv-freq", len(invFreq))
 	s.kCache = cudamem.AllocIn[uint16](a, "serve-k-cache", cacheLen)
 	s.vCache = cudamem.AllocIn[uint16](a, "serve-v-cache", cacheLen)
-	s.x = cudamem.AllocIn[float32](a, "serve-x", R*h)
-	s.normX = cudamem.AllocIn[uint16](a, "serve-norm-x", R*h)
-	s.qkv = cudamem.AllocIn[float32](a, "serve-qkv", R*qkvDim)
-	s.attn = cudamem.AllocIn[uint16](a, "serve-attn", R*qDim)
-	s.gu = cudamem.AllocIn[float32](a, "serve-gate-up", R*2*inter)
-	s.act = cudamem.AllocIn[uint16](a, "serve-act", R*inter)
-	s.logits = cudamem.AllocIn[float32](a, "serve-logits", serveOutputRows*vocab)
-	s.partial = cudamem.AllocIn[float32](a, "serve-attention-partial", serveSplitBlocks*(qDim/cfg.NumKeyValueHeads+group+1))
-	s.io = cudamem.AllocIn[int32](a, "serve-io", ioOut*R+R)
-	s.workspace = cudamem.AllocIn[byte](a, "serve-workspace", serveWorkspaceBytes)
+	s.allocActivations(a)
 	var (
 		qkvW, guW           cudamem.Slice[uint16]
 		qkvFP8, oFP8, guFP8 cudamem.Slice[byte]
@@ -560,25 +551,8 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 	if err := dev.WithContext(func() error { return s.persistGateUp(dev) }); err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
-	if s.pageable {
-		s.hostIO = make([]int32, ioOut*R)
-		s.out = make([]int32, R)
-	} else {
-		err := dev.WithContext(func() error {
-			var err error
-			if s.hostIOAlloc, err = cudamem.AllocHost[int32](ioOut * R); err != nil {
-				return err
-			}
-			if s.outAlloc, err = cudamem.AllocHost[int32](R); err != nil {
-				return err
-			}
-			return nil
-		})
-		if err != nil {
-			return nil, fmt.Errorf("serve step: allocate host staging: %w", err)
-		}
-		s.hostIO = s.hostIOAlloc.Slice()
-		s.out = s.outAlloc.Slice()
+	if err := s.allocHostIO(); err != nil {
+		return nil, fmt.Errorf("serve step: %w", err)
 	}
 	if err := s.invFreq.CopyFromHost(invFreq); err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
@@ -686,54 +660,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 		}
 	}
 
-	err = dev.WithContext(func() error {
-		var err error
-		if s.lt, err = cublaslt.Create(); err != nil {
-			return fmt.Errorf("create cuBLASLt handle: %w", err)
-		}
-		s.qkvP, s.oP, s.guP, s.downP, s.headP = map[int]*servePlan{}, map[int]*servePlan{}, map[int]*servePlan{}, map[int]*servePlan{}, map[int]*servePlan{}
-		for _, m := range serveWidths(R) {
-			for _, p := range []struct {
-				plans              map[int]*servePlan
-				n, k               int
-				accumulate, splitK bool
-			}{
-				{s.qkvP, qkvDim, h, false, true},
-				{s.oP, h, qDim, !s.fp8, true},
-				// For gate and up at 384 rows the heuristic's first
-				// choice splits k in two, and takes 10.0 ms over 16
-				// layers on an L4 where the same tile unsplit takes 8.0.
-				{s.guP, 2 * inter, h, false, false},
-				{s.downP, h, inter, !s.fp8, true},
-			} {
-				if s.fp8 {
-					p.plans[m], err = newServePlanFP8(s.lt, m, p.n, p.k, p.accumulate, p.splitK, s.wScales.Ptr())
-				} else {
-					p.plans[m], err = newServePlan(s.lt, m, p.n, p.k, p.accumulate, p.splitK)
-				}
-				if err != nil {
-					return fmt.Errorf("plan %dx%dx%d: %w", m, p.n, p.k, err)
-				}
-			}
-		}
-		for _, m := range serveWidths(serveOutputRows) {
-			if s.fp8 {
-				s.headP[m], err = newServePlanFP8(s.lt, m, vocab, h, false, true, s.wScales.Ptr())
-			} else {
-				s.headP[m], err = newServePlan(s.lt, m, vocab, h, false, true)
-			}
-			if err != nil {
-				return fmt.Errorf("plan %dx%dx%d: %w", m, vocab, h, err)
-			}
-		}
-		if snapshot.Compiler.CUBLASLtAutotune {
-			if err := s.tunePlans(); err != nil {
-				return fmt.Errorf("autotune plans: %w", err)
-			}
-		}
-		return nil
-	})
-	if err != nil {
+	if err := dev.WithContext(func() error { return s.buildPlans(snapshot.Compiler.CUBLASLtAutotune) }); err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
 	if !t.RequestsEnabled && (t.IKETEnabled || t.IKETOTLPOut != "" || t.IKETPerfettoOut != "") {
@@ -776,6 +703,110 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 		}
 	}
 	return s, nil
+}
+
+// allocActivations allocates in a the step's activations, its io block
+// and its cuBLASLt workspace, sized for s.maxRows rows.
+func (s *serveStep) allocActivations(a *cudamem.Arena) {
+	cfg, R := s.cfg, s.maxRows
+	hd := cfg.HeadDim()
+	group := cfg.NumAttentionHeads / cfg.NumKeyValueHeads
+	h, inter, vocab := cfg.HiddenSize, cfg.IntermediateSize, cfg.VocabSize
+	qDim, kvDim := cfg.NumAttentionHeads*hd, cfg.NumKeyValueHeads*hd
+	qkvDim := qDim + 2*kvDim
+	s.x = cudamem.AllocIn[float32](a, "serve-x", R*h)
+	s.normX = cudamem.AllocIn[uint16](a, "serve-norm-x", R*h)
+	s.qkv = cudamem.AllocIn[float32](a, "serve-qkv", R*qkvDim)
+	s.attn = cudamem.AllocIn[uint16](a, "serve-attn", R*qDim)
+	s.gu = cudamem.AllocIn[float32](a, "serve-gate-up", R*2*inter)
+	s.act = cudamem.AllocIn[uint16](a, "serve-act", R*inter)
+	s.logits = cudamem.AllocIn[float32](a, "serve-logits", serveOutputRows*vocab)
+	s.partial = cudamem.AllocIn[float32](a, "serve-attention-partial", serveSplitBlocks*(qDim/cfg.NumKeyValueHeads+group+1))
+	s.io = cudamem.AllocIn[int32](a, "serve-io", ioOut*R+R)
+	s.workspace = cudamem.AllocIn[byte](a, "serve-workspace", serveWorkspaceBytes)
+}
+
+// allocHostIO allocates the step's host staging for its io block and
+// output tokens: pageable with s.pageable set, pinned otherwise.
+func (s *serveStep) allocHostIO() error {
+	R := s.maxRows
+	if s.pageable {
+		s.hostIO = make([]int32, ioOut*R)
+		s.out = make([]int32, R)
+		return nil
+	}
+	err := s.dev.WithContext(func() error {
+		var err error
+		if s.hostIOAlloc, err = cudamem.AllocHost[int32](ioOut * R); err != nil {
+			return err
+		}
+		if s.outAlloc, err = cudamem.AllocHost[int32](R); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("allocate host staging: %w", err)
+	}
+	s.hostIO = s.hostIOAlloc.Slice()
+	s.out = s.outAlloc.Slice()
+	return nil
+}
+
+// buildPlans creates the step's cuBLASLt handle and the matrix plans of
+// every padded width, searching for faster algorithms with autotune set.
+// The caller holds the device context.
+func (s *serveStep) buildPlans(autotune bool) error {
+	cfg, R := s.cfg, s.maxRows
+	hd := cfg.HeadDim()
+	h, inter, vocab := cfg.HiddenSize, cfg.IntermediateSize, cfg.VocabSize
+	qDim, kvDim := cfg.NumAttentionHeads*hd, cfg.NumKeyValueHeads*hd
+	qkvDim := qDim + 2*kvDim
+	var err error
+	if s.lt, err = cublaslt.Create(); err != nil {
+		return fmt.Errorf("create cuBLASLt handle: %w", err)
+	}
+	s.qkvP, s.oP, s.guP, s.downP, s.headP = map[int]*servePlan{}, map[int]*servePlan{}, map[int]*servePlan{}, map[int]*servePlan{}, map[int]*servePlan{}
+	for _, m := range serveWidths(R) {
+		for _, p := range []struct {
+			plans              map[int]*servePlan
+			n, k               int
+			accumulate, splitK bool
+		}{
+			{s.qkvP, qkvDim, h, false, true},
+			{s.oP, h, qDim, !s.fp8, true},
+			// For gate and up at 384 rows the heuristic's first
+			// choice splits k in two, and takes 10.0 ms over 16
+			// layers on an L4 where the same tile unsplit takes 8.0.
+			{s.guP, 2 * inter, h, false, false},
+			{s.downP, h, inter, !s.fp8, true},
+		} {
+			if s.fp8 {
+				p.plans[m], err = newServePlanFP8(s.lt, m, p.n, p.k, p.accumulate, p.splitK, s.wScales.Ptr())
+			} else {
+				p.plans[m], err = newServePlan(s.lt, m, p.n, p.k, p.accumulate, p.splitK)
+			}
+			if err != nil {
+				return fmt.Errorf("plan %dx%dx%d: %w", m, p.n, p.k, err)
+			}
+		}
+	}
+	for _, m := range serveWidths(serveOutputRows) {
+		if s.fp8 {
+			s.headP[m], err = newServePlanFP8(s.lt, m, vocab, h, false, true, s.wScales.Ptr())
+		} else {
+			s.headP[m], err = newServePlan(s.lt, m, vocab, h, false, true)
+		}
+		if err != nil {
+			return fmt.Errorf("plan %dx%dx%d: %w", m, vocab, h, err)
+		}
+	}
+	if autotune {
+		if err := s.tunePlans(); err != nil {
+			return fmt.Errorf("autotune plans: %w", err)
+		}
+	}
+	return nil
 }
 
 // setScaleLogits sets whether ServeScaleLogitsFP8 runs after the lm_head
