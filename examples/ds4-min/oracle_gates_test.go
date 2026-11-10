@@ -199,6 +199,7 @@ var oracleGates = []oracleGate{
 
 	{"DS4_METAL_PREFILL_CHUNK", "Metal streaming context reserve prefill chunk"},
 	{"DS4_METAL_GRAPH_RAW_CAP", "Metal streaming context reserve raw KV cap"},
+	{"DS4_METAL_DECODE_INDEXER_SPARSE_THRESHOLD", "CUDA decode compressed-row count above which attention reads only the indexer selection; ds4 reads the same name"},
 	{"DS4_TEST_METAL_CONTEXT_ORACLE", "pinned C oracle for the Metal streaming context reserve"},
 	{"DS4_METAL_DISABLE_STREAMING_EXPERT_HOTLIST", "skipping the Metal streaming expert preload when set at all"},
 	{"DS4_METAL_STREAMING_EXPERT_HOTLIST", "hot expert list file the Metal streaming preload reads"},

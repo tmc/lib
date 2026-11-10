@@ -700,7 +700,9 @@ func (r *cudaRuntime) Logits() []float32 {
 	return r.logits
 }
 
-func (r *cudaRuntime) Eval(token, position int) error { return r.evalPosition(token, position, true) }
+func (r *cudaRuntime) Eval(token, position int) error {
+	return r.evalPosition(token, position, true, indexerRouteDecode)
+}
 
 func (r *cudaRuntime) SetPrefillChunk(chunk int) error {
 	if chunk < 256 || chunk > cudaPrefillGroupWidth || chunk%256 != 0 {
@@ -731,8 +733,9 @@ func (r *cudaRuntime) EvalBatch(tokens []int, position int) error {
 		defer func() { r.power.prefill = previous }()
 	}
 	if r.streamingExperts != nil {
+		route := prefillTokenRoute(position, len(tokens), r.streamingDecodePrefillMax())
 		for i, token := range tokens {
-			if err := r.evalPosition(token, position+i, i == len(tokens)-1); err != nil {
+			if err := r.evalPosition(token, position+i, i == len(tokens)-1, route); err != nil {
 				return err
 			}
 			if r.batchProgress != nil {
@@ -753,7 +756,7 @@ func (r *cudaRuntime) EvalBatch(tokens []int, position int) error {
 	for i < len(tokens) {
 		n := min(width, len(tokens)-i)
 		if n == 1 {
-			if err := r.evalPosition(tokens[i], position+i, true); err != nil {
+			if err := r.evalPosition(tokens[i], position+i, true, prefillTokenRoute(position, len(tokens), 0)); err != nil {
 				return err
 			}
 			i++
@@ -1518,7 +1521,7 @@ func (r *cudaRuntime) evalLayerBatch(base []*cudaTokenState, hc []*cudaHC, index
 	if perToken {
 		for i := range rows {
 			var err error
-			if heads[i], err = r.evalLayerAttention(&rows[i], state, index, position+i, true); err != nil {
+			if heads[i], err = r.evalLayerAttention(&rows[i], state, index, position+i, true, indexerRoutePrefill); err != nil {
 				return fmt.Errorf("token %d: %w", i, err)
 			}
 		}
@@ -1544,7 +1547,7 @@ func (r *cudaRuntime) evalLayerBatch(base []*cudaTokenState, hc []*cudaHC, index
 			case grouped:
 				nCompHost[i] = uint32(n0 + (i+1)/state.attn.ratio)
 			default:
-				if err := r.compress(l, state, &rows[i], position+i, index, true, true); err != nil {
+				if err := r.compress(l, state, &rows[i], position+i, index, true, indexerRoutePrefill, true); err != nil {
 					return fmt.Errorf("token %d: %w", i, err)
 				}
 				nCompHost[i] = uint32(state.attn.n)
@@ -2301,7 +2304,9 @@ func (r *cudaRuntime) evalBatchSharedDown(rows []cudaTokenState, index, position
 	})
 }
 
-func (r *cudaRuntime) evalPosition(token, position int, logits bool) (err error) {
+// evalPosition evaluates one token. route is the indexer rule of the
+// operation the token belongs to.
+func (r *cudaRuntime) evalPosition(token, position int, logits bool, route indexerRoute) (err error) {
 	defer beginTraced(levelToken, "token", nil).end()
 	// The last phase in the group has no following mark to close it.
 	defer closePhaseSpan()
@@ -2337,7 +2342,7 @@ func (r *cudaRuntime) evalPosition(token, position int, logits bool) (err error)
 	}
 	for layer := range r.model.layers {
 		layerStarted := r.power.start()
-		if err := r.evalLayerState(&r.state.cudaTokenState, &r.state.layers[layer], layer, token, position); err != nil {
+		if err := r.evalLayerState(&r.state.cudaTokenState, &r.state.layers[layer], layer, token, position, route); err != nil {
 			return fmt.Errorf("cuda runtime: layer %d: %w", layer, err)
 		}
 		if err := r.power.finishLayer(layer, layerStarted, func() error { return syncStream(r.stream()) }); err != nil {
@@ -2423,7 +2428,7 @@ func (r *cudaRuntime) evalLayerQKV(s *cudaTokenState, index int) error {
 	return r.encodeRMS(s.qHeads, cudaModelTensor{}, s.qHeads, 64, false)
 }
 
-func (r *cudaRuntime) evalLayerState(s *cudaTokenState, state *cudaSessionLayer, index, token, position int) error {
+func (r *cudaRuntime) evalLayerState(s *cudaTokenState, state *cudaSessionLayer, index, token, position int, route indexerRoute) error {
 	defer beginTracedLayer(index).end()
 	useGraph := !r.disableGraphs && r.phaseMark == nil && s == &r.state.cudaTokenState
 	if useGraph {
@@ -2464,7 +2469,7 @@ func (r *cudaRuntime) evalLayerState(s *cudaTokenState, state *cudaSessionLayer,
 			return err
 		}
 	}
-	if err := r.evalLayerProjected(r.hcMath, s, state, index, token, position); err != nil {
+	if err := r.evalLayerProjected(r.hcMath, s, state, index, token, position, route); err != nil {
 		return err
 	}
 	if r.dspark != nil {
@@ -2668,7 +2673,7 @@ func (r *cudaRuntime) evalLayerFFNResidual(hc *cudaHC, s *cudaTokenState, index,
 // next token's attention reads in turn, so callers MUST keep this token ordered;
 // it is the sequential core a batched front end cannot hoist. Only the
 // compressor projections can be, and projected says the caller already has.
-func (r *cudaRuntime) evalLayerAttention(s *cudaTokenState, state *cudaSessionLayer, index, position int, projected bool) (cudamem.Slice[float32], error) {
+func (r *cudaRuntime) evalLayerAttention(s *cudaTokenState, state *cudaSessionLayer, index, position int, projected bool, route indexerRoute) (cudamem.Slice[float32], error) {
 	l := &r.model.layers[index]
 	var heads cudamem.Slice[float32]
 	if index < 2 {
@@ -2695,7 +2700,7 @@ func (r *cudaRuntime) evalLayerAttention(s *cudaTokenState, state *cudaSessionLa
 	if err := r.markCUDAPhase("compression", position, index); err != nil {
 		return heads, err
 	}
-	if err := r.compress(l, state, s, position, index, projected); err != nil {
+	if err := r.compress(l, state, s, position, index, projected, route); err != nil {
 		return heads, err
 	}
 	if err := r.markCUDAPhase("attention", position, index); err != nil {
@@ -2707,8 +2712,8 @@ func (r *cudaRuntime) evalLayerAttention(s *cudaTokenState, state *cudaSessionLa
 	return s.mixedOutput.Slice(32768+512, 32768+512+32768), nil
 }
 
-func (r *cudaRuntime) evalLayerProjected(hc *cudaHC, s *cudaTokenState, state *cudaSessionLayer, index, token, position int) error {
-	heads, err := r.evalLayerAttention(s, state, index, position, false)
+func (r *cudaRuntime) evalLayerProjected(hc *cudaHC, s *cudaTokenState, state *cudaSessionLayer, index, token, position int, route indexerRoute) error {
+	heads, err := r.evalLayerAttention(s, state, index, position, false, route)
 	if err != nil {
 		return err
 	}
@@ -2757,7 +2762,24 @@ func (r *cudaRuntime) evalLayerProjected(hc *cudaHC, s *cudaTokenState, state *c
 }
 
 func (r *cudaRuntime) evalLayer(index, token, position int) error {
-	return r.evalLayerState(&r.state.cudaTokenState, &r.state.layers[index], index, token, position)
+	return r.evalLayerState(&r.state.cudaTokenState, &r.state.layers[index], index, token, position, indexerRouteDecode)
+}
+
+// streamingDecodePrefillMax is the longest prefill run ds4 evaluates through
+// its decode graph when experts are streamed, or zero when they are not: 64
+// when every expert projection of the first layer is Q4_K or every one is
+// MXFP4, else 18 (ds4.c:32584-32622). ds4's environment overrides of it are
+// not read here.
+func (r *cudaRuntime) streamingDecodePrefillMax() int {
+	if r.streamingExperts == nil || r.model == nil {
+		return 0
+	}
+	l := &r.model.layers[0]
+	gate := l.expertGate.typeID
+	if (gate == typeQ4K || gate == typeMXFP4) && l.expertUp.typeID == gate && l.expertDown.typeID == gate {
+		return 64
+	}
+	return 18
 }
 
 // compressGroupEligible reports whether the whole group can be pooled at once.
@@ -2799,7 +2821,7 @@ func (r *cudaRuntime) compressGroup(l *cudaLayer, state *cudaSessionLayer, d *cu
 // projected reports that the caller already projected them, which the batched
 // front end does for the whole group: the projections read only attnNorm, while
 // the pooling below is what forces the token order.
-func (r *cudaRuntime) compress(l *cudaLayer, state *cudaSessionLayer, s *cudaTokenState, position, index int, projected bool, batchedAllowed ...bool) error {
+func (r *cudaRuntime) compress(l *cudaLayer, state *cudaSessionLayer, s *cudaTokenState, position, index int, projected bool, route indexerRoute, batchedAllowed ...bool) error {
 	skipAllowed := len(batchedAllowed) > 0 && batchedAllowed[0]
 	kv, gate := s.compressorKV.Slice(0, state.attn.width), s.compressorGate.Slice(0, state.attn.width)
 	if !projected {
@@ -2830,7 +2852,8 @@ func (r *cudaRuntime) compress(l *cudaLayer, state *cudaSessionLayer, s *cudaTok
 		state.indexer.n++
 	}
 	if state.indexer.cap != 0 {
-		if state.indexer.n > 512 {
+		// The row counts include this step's emits, as ds4's do.
+		if indexerSparse(route, state.attn.n, state.indexer.n, decodeIndexerSparseThreshold()) {
 			if err := r.markCUDAPhase("indexer-qb-matvec", position, index); err != nil {
 				return err
 			}
