@@ -128,6 +128,10 @@ func LocationPC(loc *profile.Location, s *profile.Sample, code *cudacapture.Code
 		kName = disasm.Functions[0].Name
 	}
 
+	if pc, ok := sassOrdinalPC(loc, kName, disasm); ok {
+		return kName, pc
+	}
+
 	base := cudaprof.DefaultMappingStart
 	if loc.Mapping != nil && loc.Mapping.Start > 0 {
 		base = loc.Mapping.Start
@@ -172,6 +176,38 @@ func LocationPC(loc *profile.Location, s *profile.Sample, code *cudacapture.Code
 	}
 
 	return kName, loc.Address
+}
+
+// sassOrdinalPC resolves a PC-sampling frame that carries no address.
+//
+// cudaprof's PC-sampling projection writes each sampled instruction as a
+// "<kernel>.SASS" frame whose line is the instruction's 1-based ordinal in the
+// kernel's disassembly, and leaves the address zero. Read as an address, that
+// zero put every sample of a kernel on its first instruction, so every stall
+// finding named PC 0x0000 and the opcode there (a MOV), never the load or the
+// barrier the warps were waiting on.
+func sassOrdinalPC(loc *profile.Location, kName string, disasm *cudasass.Disassembly) (uint64, bool) {
+	if loc.Address != 0 || disasm == nil {
+		return 0, false
+	}
+	var ordinal int64
+	for _, line := range loc.Line {
+		if line.Function != nil && strings.HasSuffix(line.Function.Name, ".SASS") {
+			ordinal = line.Line
+			break
+		}
+	}
+	if ordinal <= 0 {
+		return 0, false
+	}
+	fn := disasm.Function(kName)
+	if fn == nil && len(disasm.Functions) == 1 {
+		fn = disasm.Functions[0]
+	}
+	if fn == nil || ordinal > int64(len(fn.Instructions)) {
+		return 0, false
+	}
+	return fn.Instructions[ordinal-1].Address, true
 }
 
 // Instruction formats inst as one line of SASS.
