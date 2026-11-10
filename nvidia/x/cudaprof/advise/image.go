@@ -28,6 +28,11 @@ type kernelImage struct {
 	// from another image, the fraction of the kernel's launch time the
 	// journal records from this one.
 	shares map[string]float64
+
+	// readErr is why the image's .nv.info could not be read when choosing
+	// the kernels it answers for. Such an image answers for none of them,
+	// and kernelResources reports it.
+	readErr error
 }
 
 // module returns the image to name in a finding about kernel: its file when
@@ -113,7 +118,8 @@ func kernelImages(cap *cudacapture.Capture) ([]kernelImage, map[string]string) {
 	} else {
 		for i, c := range cands {
 			images[i] = kernelImage{file: c.file, cubin: cap.Files[c.file], kernels: make(map[string]bool)}
-			infos, _ := cudaoccupancy.ReadKernelInfoBytes(images[i].cubin)
+			infos, err := cudaoccupancy.ReadKernelInfoBytes(images[i].cubin)
+			images[i].readErr = err
 			for _, k := range infos {
 				holders[k.Name] = append(holders[k.Name], c.file)
 				if len(holders[k.Name]) == 1 {
@@ -129,7 +135,7 @@ func kernelImages(cap *cudacapture.Capture) ([]kernelImage, map[string]string) {
 	}
 	var kept []kernelImage
 	for _, img := range images {
-		if len(img.kernels) > 0 {
+		if len(img.kernels) > 0 || img.readErr != nil {
 			kept = append(kept, img)
 		}
 	}
@@ -149,6 +155,10 @@ func kernelResources(images []kernelImage) ([]kernelResource, []string) {
 	var infos []kernelResource
 	var unread []string
 	for _, img := range images {
+		if img.readErr != nil {
+			unread = append(unread, fmt.Sprintf("%s: %v", img.file, img.readErr))
+			continue
+		}
 		kinfos, err := cudaoccupancy.ReadKernelInfoBytes(img.cubin)
 		if err != nil {
 			unread = append(unread, fmt.Sprintf("%s: %v", img.file, err))
@@ -239,6 +249,9 @@ func adviseDisassembly(cap *cudacapture.Capture, images []kernelImage) (*cudasas
 	sem := make(chan struct{}, runtime.GOMAXPROCS(0))
 	var wg sync.WaitGroup
 	for i, img := range images {
+		if img.readErr != nil {
+			continue // answers for no kernel
+		}
 		wg.Add(1)
 		sem <- struct{}{}
 		go func() {

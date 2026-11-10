@@ -272,6 +272,29 @@ func moduleCUBIN(kernels ...string) []byte {
 	return synthesizeTestELFForAdvise(sections)
 }
 
+// TestUnreadModuleResources checks that a process capture naming several
+// module images, one of which cannot be read, reports that image in
+// ResourcesUnread instead of dropping it while choosing which image answers
+// for each kernel.
+func TestUnreadModuleResources(t *testing.T) {
+	modules := []cudacapture.Module{
+		{ID: "good", DriverID: 1, Code: cudacapture.CodeFiles{CUBIN: "good.cubin"}},
+		{ID: "bad", DriverID: 2, Code: cudacapture.CodeFiles{CUBIN: "bad.cubin"}},
+	}
+	cap := testCapture(map[string][]byte{
+		"good.cubin": moduleCUBIN("k"),
+		"bad.cubin":  moduleCUBIN("j")[:64],
+	}, journaltest.CompleteStatus())
+	cap.Modules = modules
+	report, err := Analyze(cap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.ResourcesUnread) != 1 || !strings.HasPrefix(report.ResourcesUnread[0], "bad.cubin: ") {
+		t.Errorf("ResourcesUnread = %q, want bad.cubin", report.ResourcesUnread)
+	}
+}
+
 // TestUnreadSource pins the ds4_rms case: three modules of one process define
 // the kernel, and a source location read from any but the one it ran from is
 // another compilation's line table.
