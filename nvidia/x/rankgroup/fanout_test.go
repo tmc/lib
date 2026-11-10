@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/hoststate"
 	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
@@ -384,6 +385,9 @@ func TestFanoutTable(t *testing.T) {
 	if steps <= 0 {
 		t.Skip("set FANOUT_TABLE_STEPS to run")
 	}
+	// The table is a measurement: on a busy host it measures the other
+	// tenants, so it fails there rather than print their numbers.
+	hoststate.RequireQuiet(t, 0.5)
 	const ranks = 64
 	// plan spends about 2 us per rank, a stand-in for one DP rank's batch.
 	plan := func(rank int, s uint64) []stepdesc.Row {
