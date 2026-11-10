@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/redact"
 )
 
 const (
@@ -38,6 +39,9 @@ type sendSummary struct {
 	BytesSent      int      `json:"bytes_sent"`
 	StatusCode     int      `json:"status_code"`
 	RejectionError string   `json:"rejection_error,omitempty"`
+
+	// Redacted counts the values replaced before sending, by class.
+	Redacted map[string]int `json:"redacted,omitempty"`
 }
 
 func resolveAPIKey(keyFile string) (string, error) {
@@ -140,6 +144,9 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		streamIn  = fs.Bool("stream", false, "read jsonl line by line and post each batch as soon as it is full or -flush-interval passes, without waiting for EOF")
 		follow    = fs.Bool("follow", false, "with -in, keep reading at EOF (reopen a FIFO, poll a regular file) until interrupted; implies -stream")
 		interval  = fs.Duration("flush-interval", 500*time.Millisecond, "with -stream, post pending spans at least this often")
+		noRedact  = fs.Bool("no-redact", false, "send spans as read, without replacing host names, addresses and other identifiers")
+		redactKey = fs.String("redact-key", "", "file holding the key for redaction tokens, created if missing (default a new key per run)")
+		denyFile  = fs.String("deny", "", "file of terms, one per line, that refuse a span that holds one")
 	)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -168,6 +175,24 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	apiKey, err := resolveAPIKey(*keyFile)
 	if err != nil {
 		return err
+	}
+
+	var red *redact.Redactor
+	if !*noRedact {
+		key, err := redact.LoadKey(*redactKey)
+		if err != nil {
+			return fmt.Errorf("otlpsend: %w", err)
+		}
+		var deny []string
+		if *denyFile != "" {
+			if deny, err = redact.ReadDenyFile(*denyFile); err != nil {
+				return fmt.Errorf("otlpsend: %w", err)
+			}
+		}
+		if apiKey != "" {
+			deny = append(deny, apiKey)
+		}
+		red = redact.New(key, redact.HostValues(), deny)
 	}
 
 	r := stdin
@@ -208,6 +233,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			ResourceAttrs: resAttrs,
 		},
 		rebaseNow: *rebaseNow,
+		red:       red,
 		sum:       &summary,
 	}
 
@@ -222,6 +248,14 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		}
 		if len(payload) == 0 {
 			return errors.New("otlpsend: empty protobuf input")
+		}
+		// An encoded request cannot be rewritten in place, so it is
+		// refused if any of its fields holds anything redaction
+		// would replace.
+		if red != nil {
+			if hits := red.Scan(protoText(payload)); len(hits) > 0 {
+				return fmt.Errorf("otlpsend: protobuf input holds %s; not sent (use -format jsonl to redact, or -no-redact)", classes(hits))
+			}
 		}
 		pctx, cancel := context.WithTimeout(ctx, *timeout)
 		code, rejected, rejectMsg, err := postOTLPBatch(pctx, s.client, targetEndpoint, apiKey, *dataset, payload)
@@ -258,6 +292,9 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	default:
 		return fmt.Errorf("otlpsend: unsupported -format %q (want jsonl or proto)", *format)
 	}
+	if red != nil {
+		summary.Redacted = red.Replaced()
+	}
 	summary.SpansAccepted = max(0, summary.SpansSent-summary.SpansRejected)
 	for tid := range s.traces {
 		summary.TraceIDs = append(summary.TraceIDs, tid)
@@ -283,6 +320,7 @@ type sender struct {
 	timeout   time.Duration
 	encOpts   *cudaotlp.EncodeOptions
 	rebaseNow bool
+	red       *redact.Redactor // nil sends spans as read
 	rebased   bool
 	delta     uint64
 	sum       *sendSummary
@@ -294,6 +332,9 @@ type sender struct {
 func (s *sender) send(ctx context.Context, spans []cudaotlp.Span) error {
 	if len(spans) == 0 {
 		return nil
+	}
+	if err := s.redact(spans); err != nil {
+		return err
 	}
 	if s.rebaseNow && !s.rebased {
 		s.rebased = true
@@ -341,6 +382,47 @@ func (s *sender) send(ctx context.Context, spans []cudaotlp.Span) error {
 		s.sum.RejectionError = rejectMsg
 	}
 	return err
+}
+
+// redact replaces identifiers in spans with tokens, in place, and refuses
+// the batch if a span still holds a secret, a deny term or a host value.
+// Errors name spans by position, never by content.
+func (s *sender) redact(spans []cudaotlp.Span) error {
+	if s.red == nil {
+		return nil
+	}
+	for i := range spans {
+		n := s.sum.SpansSent + i
+		data, err := json.Marshal(spans[i])
+		if err != nil {
+			return fmt.Errorf("otlpsend: redact span %d: %w", n, err)
+		}
+		out := s.red.Replace(data)
+		if hits := s.red.Scan(out); len(hits) > 0 {
+			return fmt.Errorf("otlpsend: span %d holds %s after redaction; not sent", n, classes(hits))
+		}
+		if bytes.Equal(out, data) {
+			continue
+		}
+		dec := json.NewDecoder(bytes.NewReader(out))
+		dec.UseNumber()
+		var sp cudaotlp.Span
+		if err := dec.Decode(&sp); err != nil {
+			return fmt.Errorf("otlpsend: redact span %d: %w", n, err)
+		}
+		spans[i] = sp
+	}
+	return nil
+}
+
+// classes lists the classes of a scan's hits, sorted, without counts.
+func classes(hits map[string]int) string {
+	var cs []string
+	for c := range hits {
+		cs = append(cs, c)
+	}
+	sort.Strings(cs)
+	return strings.Join(cs, ", ")
 }
 
 func main() {

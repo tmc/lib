@@ -21,6 +21,21 @@
 // ~/.config/honeycomb/ingest-key and ~/.honeykey-ingestion-key. The key is
 // never printed.
 //
+// # Redaction
+//
+// Before it encodes a batch, otlpsend replaces in every span what
+// identifies the host, using package [github.com/tmc/lib/nvidia/x/redact]:
+// host names, IP and MAC addresses, GPU and other UUIDs, PCI bus IDs,
+// serials, user names in home paths, identifying fields such as "host",
+// and this host's name and user. Each is replaced by a keyed token, so
+// equal values stay equal; with -redact-key the key is kept in a file and
+// tokens stay equal across runs. If a span still holds a private key, an
+// API token, the ingest key itself, or a term from the -deny file,
+// otlpsend sends nothing more and fails, naming the span by position and
+// the kind of hit, never the value. The summary counts the replacements
+// by class. Protobuf input cannot be rewritten, so it is refused if it
+// holds anything redaction would replace. -no-redact sends spans as read.
+//
 // With -rebase-now, span times are shifted so the latest span ends now,
 // for traces whose clock is not wall time.
 //
