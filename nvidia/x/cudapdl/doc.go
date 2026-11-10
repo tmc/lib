@@ -45,6 +45,18 @@
 // parameter layout, and compatible function signatures); arbitrary hot-swapping or
 // edge-policy mutation after instantiation is not supported.
 //
+// # Stream Hazards
+//
+// [CheckStream] checks a whole stream rather than one producer and consumer.
+// Each [StreamLaunch] states whether it is programmatic and waits, and the
+// device memory it accesses, with ranges and allocations from
+// [cudalaunch.ArgRange]. CheckStream reports each pair of conflicting
+// accesses where the earlier launch is not known to have completed before
+// the later access: an access before griddepcontrol.wait or in a launch
+// that does not wait; a non-coherent read, which the compiler need not
+// order after the wait; or an access after a wait that does not cover the
+// earlier launch, because a programmatic launch between them does not wait.
+//
 // # Graceful Fallback
 //
 // If either kernel is ineligible, Compose falls back gracefully to a standard CUDA graph
