@@ -217,16 +217,16 @@ func TestServeMegakernelDecodeParityAndZeroMemset(t *testing.T) {
 	defer cleanup()
 
 	t.Setenv("LLAMA_SERVE_MEGAKERNEL", "0")
-	baseStep, err := newServeStep(dev, tracker, w, cfg, 8)
+	baseStep, err := newTestServeStep(t, dev, tracker, w, cfg, 8)
 	if err != nil {
-		t.Fatalf("newServeStep(baseline): %v", err)
+		t.Fatalf("newTestServeStep(baseline): %v", err)
 	}
 	defer baseStep.close()
 
 	t.Setenv("LLAMA_SERVE_MEGAKERNEL", "1")
-	megaStep, err := newServeStep(dev, tracker, w, cfg, 8)
+	megaStep, err := newTestServeStep(t, dev, tracker, w, cfg, 8)
 	if err != nil {
-		t.Fatalf("newServeStep(megakernel): %v", err)
+		t.Fatalf("newTestServeStep(megakernel): %v", err)
 	}
 	defer megaStep.close()
 
@@ -305,18 +305,24 @@ func TestServeMegakernelL4Qualification(t *testing.T) {
 	dev, tracker, w, mCfg := eng.dev, eng.memory, eng.weights, eng.mCfg
 
 	t.Setenv("LLAMA_SERVE_MEGAKERNEL", "0")
-	baseStep, err := newServeStep(dev, tracker, w, mCfg, 8)
+	baseStep, err := newTestServeStep(t, dev, tracker, w, mCfg, 8)
 	if err != nil {
-		t.Fatalf("newServeStep(baseline): %v", err)
+		t.Fatalf("newTestServeStep(baseline): %v", err)
 	}
 	defer baseStep.close()
+	if err := baseStep.setScaleLogits(true); err != nil {
+		t.Fatalf("baseStep.setScaleLogits: %v", err)
+	}
 
 	t.Setenv("LLAMA_SERVE_MEGAKERNEL", "1")
-	megaStep, err := newServeStep(dev, tracker, w, mCfg, 8)
+	megaStep, err := newTestServeStep(t, dev, tracker, w, mCfg, 8)
 	if err != nil {
-		t.Fatalf("newServeStep(megakernel): %v", err)
+		t.Fatalf("newTestServeStep(megakernel): %v", err)
 	}
 	defer megaStep.close()
+	if err := megaStep.setScaleLogits(true); err != nil {
+		t.Fatalf("megaStep.setScaleLogits: %v", err)
+	}
 	if megaStep.mega == nil {
 		t.Fatal("megaStep.mega is nil")
 	}
@@ -461,6 +467,9 @@ func TestServeMegakernelL4Qualification(t *testing.T) {
 
 			var totalKernels, graphKernels, memsets int
 			kernelNames := map[string]int{}
+			kernelNanos := map[string]uint64{}
+			kernelRegs := map[string]uint16{}
+			kernelLocalMem := map[string]uint32{}
 			driverCalls := map[string]int{}
 			runtimeCalls := map[string]int{}
 			for _, rec := range res.Records {
@@ -471,6 +480,13 @@ func TestServeMegakernelL4Qualification(t *testing.T) {
 						graphKernels++
 					}
 					kernelNames[rec.Name]++
+					if rec.Complete && rec.End >= rec.Start {
+						kernelNanos[rec.Name] += (rec.End - rec.Start)
+					}
+					kernelRegs[rec.Name] = rec.RegistersPerThread
+					if rec.LocalMemoryPerThread > kernelLocalMem[rec.Name] {
+						kernelLocalMem[rec.Name] = rec.LocalMemoryPerThread
+					}
 				case cupti.ActivityKindMemset:
 					memsets++
 				case cupti.ActivityKindDriver:
@@ -517,12 +533,22 @@ func TestServeMegakernelL4Qualification(t *testing.T) {
 				v int
 			}
 			var sortedK []kv
+			var sumKernelNs uint64
 			for k, v := range kernelNames {
 				sortedK = append(sortedK, kv{k, v})
+				sumKernelNs += kernelNanos[k]
 			}
-			sort.Slice(sortedK, func(i, j int) bool { return sortedK[i].v > sortedK[j].v })
+			sort.Slice(sortedK, func(i, j int) bool { return kernelNanos[sortedK[i].k] > kernelNanos[sortedK[j].k] })
+			t.Logf("  CUPTI_SUM_KERNEL_MS label=%s batchM=%d sum_kernel_ms_per_step=%.4f",
+				label, batchM, float64(sumKernelNs)/1e6/float64(traceTokens))
 			for _, item := range sortedK {
-				t.Logf("  CUPTI_KERNEL label=%s count=%d (%.2f/step) name=%s", label, item.v, float64(item.v)/float64(traceTokens), item.k)
+				msPerStep := float64(kernelNanos[item.k]) / 1e6 / float64(traceTokens)
+				t.Logf("  CUPTI_KERNEL label=%s count=%d (%.2f/step) ms_per_step=%.4f regs=%d local_mem=%d name=%s",
+					label, item.v, float64(item.v)/float64(traceTokens), msPerStep,
+					kernelRegs[item.k], kernelLocalMem[item.k], item.k)
+				if item.k == "ServePersistentDecodeMegakernel" && kernelLocalMem[item.k] != 0 {
+					t.Fatalf("ServePersistentDecodeMegakernel spilled registers to local memory: local_mem=%d bytes/thread", kernelLocalMem[item.k])
+				}
 			}
 			return
 		}
@@ -544,6 +570,138 @@ func TestServeMegakernelL4Qualification(t *testing.T) {
 				t.Fatalf("unexpected megakernel_eager M=%d CUPTI counts: kernels=%.2f (want 3.00) graphLaunch=%.2f (want 0.00) driverLaunch=%.2f (want >=2.00) runtimeLaunch=%.2f memsets=%.2f (want 0.00)",
 					batchM, mEK, mEGL, mEKL, mERL, mEMem)
 			}
+		}
+	})
+
+	// 1b. Intra-Megakernel %globaltimer Breakdown (Grid Barrier vs GEMV Bandwidth vs L4 261.6 GB/s Ceiling).
+	t.Run("IKETGlobaltimerAndBandwidthBreakdown", func(t *testing.T) {
+		const (
+			profSteps    = 32
+			l4CeilingGBs = 261.6
+		)
+		h := float64(mCfg.HiddenSize)
+		inter := float64(mCfg.IntermediateSize)
+		hd := float64(mCfg.HeadDim())
+		qDim := float64(mCfg.NumAttentionHeads) * hd
+		kvDim := float64(mCfg.NumKeyValueHeads) * hd
+		qkvDim := qDim + 2*kvDim
+		layers := float64(mCfg.NumHiddenLayers)
+		vocab := float64(mCfg.VocabSize)
+
+		qkvBytes := layers * qkvDim * h * 2.0
+		oBytes := layers * h * qDim * 2.0
+		gateUpBytes := layers * (2.0 * inter) * h * 2.0
+		downBytes := layers * h * inter * 2.0
+		layerGemmBytes := qkvBytes + oBytes + gateUpBytes + downBytes
+		lmHeadBytes := vocab * h * 2.0
+		totalWeightBytes := layerGemmBytes + lmHeadBytes
+		numBarriers := 1 + mCfg.NumHiddenLayers*8
+
+		for _, batchM := range []int{1, 4} {
+			initTok, initPos := prefillSlots(megaStep, batchM)
+			rows := make([]serveRow, batchM)
+			outs := make([]int, batchM)
+			for r := 0; r < batchM; r++ {
+				rows[r] = serveRow{token: initTok[r], slot: r, pos: initPos[r]}
+				outs[r] = r
+			}
+
+			// Enable %globaltimer profiling in eager mode so profPtr != 0 is passed.
+			megaStep.mega.enableProf = true
+			megaStep.eager = true
+			// Warmup 4 steps, then zero profBuf and run profSteps.
+			for wStep := 0; wStep < 4; wStep++ {
+				next, err := megaStep.run(ctx, rows, outs)
+				if err != nil {
+					megaStep.mega.enableProf = false
+					megaStep.eager = false
+					t.Fatalf("prof warmup: %v", err)
+				}
+				for r := 0; r < batchM; r++ {
+					rows[r].token = next[r]
+					rows[r].pos++
+				}
+			}
+			if err := dev.WithContext(func() error {
+				if err := megaStep.stream.Synchronize(ctx); err != nil {
+					return err
+				}
+				return megaStep.mega.profBuf.CopyFromHost(make([]uint64, serveMegaProfSlots))
+			}); err != nil {
+				megaStep.mega.enableProf = false
+				megaStep.eager = false
+				t.Fatalf("zero profBuf: %v", err)
+			}
+
+			for sIdx := 0; sIdx < profSteps; sIdx++ {
+				next, err := megaStep.run(ctx, rows, outs)
+				if err != nil {
+					megaStep.mega.enableProf = false
+					megaStep.eager = false
+					t.Fatalf("prof step %d: %v", sIdx, err)
+				}
+				for r := 0; r < batchM; r++ {
+					rows[r].token = next[r]
+					rows[r].pos++
+				}
+			}
+			hostProf := make([]uint64, serveMegaProfSlots)
+			if err := dev.WithContext(func() error {
+				if err := megaStep.stream.Synchronize(ctx); err != nil {
+					return err
+				}
+				return megaStep.mega.profBuf.CopyToHost(hostProf)
+			}); err != nil {
+				megaStep.mega.enableProf = false
+				megaStep.eager = false
+				t.Fatalf("read profBuf: %v", err)
+			}
+			megaStep.mega.enableProf = false
+			megaStep.eager = false
+
+			msOf := func(slot int) float64 {
+				return float64(hostProf[slot]) / 1e6 / float64(profSteps)
+			}
+			gbsOf := func(bytes, ms float64) float64 {
+				if ms <= 0 {
+					return 0
+				}
+				return (bytes / 1e9) / (ms / 1e3)
+			}
+
+			barrierMs := msOf(serveMegaProfGridBarrier)
+			embedMs := msOf(serveMegaProfEmbed)
+			inNormMs := msOf(serveMegaProfInNorm)
+			qkvMs := msOf(serveMegaProfQKV)
+			ropeMs := msOf(serveMegaProfRoPEKV)
+			attnMs := msOf(serveMegaProfGQAAttn)
+			oMs := msOf(serveMegaProfOProj)
+			postNormMs := msOf(serveMegaProfPostNorm)
+			gateUpMs := msOf(serveMegaProfGateUpSwiGLU)
+			downMs := msOf(serveMegaProfDownProj)
+			finalNormMs := msOf(serveMegaProfFinalNorm)
+
+			gemvMs := qkvMs + oMs + gateUpMs + downMs
+			nonGemvMs := embedMs + inNormMs + ropeMs + attnMs + postNormMs + finalNormMs
+			totalMegaMs := barrierMs + gemvMs + nonGemvMs
+			gemvGBs := gbsOf(layerGemmBytes, gemvMs)
+			megaTotalGBs := gbsOf(layerGemmBytes, totalMegaMs)
+
+			t.Logf("MEGA_BREAKDOWN batchM=%d steps=%d total_mega_ms=%.4f (%.1f GB/s, %.1f%% of %.1f GB/s) gemv_ms=%.4f (%.1f GB/s, %.1f%% of %.1f GB/s) grid_barrier_ms=%.4f (%d barriers, %.2f us/barrier, %.1f%% of mega) non_gemv_ms=%.4f (%.1f%% of mega) layer_weight_GB=%.4f step_weight_GB=%.4f",
+				batchM, profSteps,
+				totalMegaMs, megaTotalGBs, 100*megaTotalGBs/l4CeilingGBs, l4CeilingGBs,
+				gemvMs, gemvGBs, 100*gemvGBs/l4CeilingGBs, l4CeilingGBs,
+				barrierMs, numBarriers, (barrierMs*1000)/float64(numBarriers), 100*barrierMs/totalMegaMs,
+				nonGemvMs, 100*nonGemvMs/totalMegaMs,
+				layerGemmBytes/1e9, totalWeightBytes/1e9)
+			t.Logf("  MEGA_STAGE batchM=%d qkv_ms=%.4f (%.1f GB/s) o_ms=%.4f (%.1f GB/s) gate_up_swiglu_ms=%.4f (%.1f GB/s) down_ms=%.4f (%.1f GB/s)",
+				batchM,
+				qkvMs, gbsOf(qkvBytes, qkvMs),
+				oMs, gbsOf(oBytes, oMs),
+				gateUpMs, gbsOf(gateUpBytes, gateUpMs),
+				downMs, gbsOf(downBytes, downMs))
+			t.Logf("  MEGA_NON_GEMV batchM=%d embed_ms=%.4f in_norm_ms=%.4f rope_kv_ms=%.4f gqa_attn_ms=%.4f post_norm_ms=%.4f final_norm_ms=%.4f",
+				batchM, embedMs, inNormMs, ropeMs, attnMs, postNormMs, finalNormMs)
 		}
 	})
 
@@ -823,9 +981,24 @@ func TestServeMegakernelL4Qualification(t *testing.T) {
 			deltaWall := medBWall - medAWall
 			deltaWallPct := 100.0 * deltaWall / medAWall
 
-			t.Logf("TPOT_ABBA c=%d pairs=%d steps_per_leg=%d normal_graph_gpu_ms=%.4f megakernel_gpu_ms=%.4f delta_gpu_ms=%+.4f (%+.2f%%) normal_graph_wall_ms=%.4f megakernel_wall_ms=%.4f delta_wall_ms=%+.4f (%+.2f%%) mega_faster=%d mega_slower=%d aa_noise_gpu_ms=%+.4f",
+			const l4CeilingGBs = 261.6
+			h := float64(mCfg.HiddenSize)
+			inter := float64(mCfg.IntermediateSize)
+			hd := float64(mCfg.HeadDim())
+			qDim := float64(mCfg.NumAttentionHeads) * hd
+			kvDim := float64(mCfg.NumKeyValueHeads) * hd
+			qkvDim := qDim + 2*kvDim
+			layers := float64(mCfg.NumHiddenLayers)
+			vocab := float64(mCfg.VocabSize)
+			stepWeightBytes := layers*(qkvDim*h+h*qDim+2*inter*h+h*inter)*2.0 + vocab*h*2.0
+			normalGBs := (stepWeightBytes / 1e9) / (medAGPU / 1e3)
+			megaGBs := (stepWeightBytes / 1e9) / (medBGPU / 1e3)
+
+			t.Logf("TPOT_ABBA c=%d pairs=%d steps_per_leg=%d normal_graph_gpu_ms=%.4f (%.2f GB/s, %.1f%% of %.1f) megakernel_gpu_ms=%.4f (%.2f GB/s, %.1f%% of %.1f) delta_gpu_ms=%+.4f (%+.2f%%) normal_graph_wall_ms=%.4f megakernel_wall_ms=%.4f delta_wall_ms=%+.4f (%+.2f%%) mega_faster=%d mega_slower=%d aa_noise_gpu_ms=%+.4f",
 				batchM, abbaPairs, stepsPerLeg,
-				medAGPU, medBGPU, deltaGPU, deltaGPUPct,
+				medAGPU, normalGBs, 100*normalGBs/l4CeilingGBs, l4CeilingGBs,
+				medBGPU, megaGBs, 100*megaGBs/l4CeilingGBs, l4CeilingGBs,
+				deltaGPU, deltaGPUPct,
 				medAWall, medBWall, deltaWall, deltaWallPct,
 				megaFaster, megaSlower, medAANoise)
 		}

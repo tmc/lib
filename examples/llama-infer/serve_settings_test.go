@@ -306,6 +306,7 @@ func TestDefaultServeSettingsMatchBaseline(t *testing.T) {
 		{"serve.tensor_parallel", s.Model.TensorParallel, 1},
 		{"serve.cublaslt_autotune", s.Compiler.CUBLASLtAutotune, true},
 		{"serve.pdl", s.Compiler.PDL, false},
+		{"serve.megakernel", s.Compiler.Megakernel, false},
 		{"serve.host_timing", s.Tracing.HostTiming, false},
 		{"trace.iket_enabled", s.Tracing.IKETEnabled, false},
 		{"trace.iket_substages", s.Tracing.IKETSubStages, false},

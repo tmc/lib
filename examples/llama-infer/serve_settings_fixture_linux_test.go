@@ -39,6 +39,7 @@ func testServeSettings(t *testing.T, slots int) *servesettings.Manager {
 	boolSetting("serve.sync_detokenize", false, "LLAMA_SERVE_SYNC_DETOKENIZE", "LLAMA_SERVE_SYNC_DETOK")
 	boolSetting("serve.host_timing", false, "LLAMA_SERVE_HOST_TIMING")
 	boolSetting("serve.pdl", false, "LLAMA_SERVE_PDL")
+	boolSetting("serve.megakernel", false, "LLAMA_SERVE_MEGAKERNEL")
 	boolSetting("trace.iket_enabled", false, "LLAMA_SERVE_IKET")
 	boolSetting("trace.iket_substages", false, "LLAMA_SERVE_IKET_SUBSTAGES")
 	boolSetting("trace.iket_all_warps", false, "LLAMA_SERVE_IKET_ALL_WARPS")
@@ -100,6 +101,10 @@ func assertTestServeStepSettings(t *testing.T, s *serveStep, w *GPUModelWeights,
 	}
 	if s.pdl != snapshot.Compiler.PDL {
 		t.Fatalf("native fixture pdl=%v want %v", s.pdl, snapshot.Compiler.PDL)
+	}
+	wantMega := snapshot.Compiler.Megakernel && !wantFP8 && snapshot.Model.TensorParallel <= 1 && s.tp == nil
+	if (s.mega != nil) != wantMega {
+		t.Fatalf("native fixture megakernel=%v want %v", s.mega != nil, wantMega)
 	}
 	if snapshot.Tracing.IKETEnabled && s.iket == nil {
 		t.Fatal("native fixture requested IKET without an instrumented step")

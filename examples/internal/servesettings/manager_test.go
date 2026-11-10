@@ -594,6 +594,7 @@ func TestRegistryDefaultsMatchBaseline(t *testing.T) {
 		{"trace.iket_ring_slots", 1},
 		{"serve.cublaslt_autotune", true},
 		{"serve.pdl", false},
+		{"serve.megakernel", false},
 		{"serve.tune_cache_dir", ""},
 		{"serve.continual_autotune", false},
 		{"serve.continual_autotune_out", ""},

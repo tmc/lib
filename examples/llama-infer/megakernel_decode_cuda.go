@@ -5,7 +5,6 @@ package main
 import (
 	"fmt"
 	"math"
-	"os"
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
@@ -15,14 +14,27 @@ import (
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
-// serveMegakernelEnabled reports whether decode steps of M <= 4 rows should
-// execute through the persistent cooperative decode megakernel (`x/cudamega`).
-// Off unless LLAMA_SERVE_MEGAKERNEL=1.
-func serveMegakernelEnabled() bool { return os.Getenv("LLAMA_SERVE_MEGAKERNEL") == "1" }
-
 const (
-	serveMegaMaxRows = 4
-	serveMegaThreads = 256
+	serveMegaMaxRows      = 4
+	serveMegaThreads      = 256
+	serveMegaMinCTAsPerSM = 3
+	serveMegaProfSlots    = 11
+)
+
+// Indices into ServePersistentDecodeMegakernel's optional prof_ns array (CTA 0
+// thread 0 %globaltimer nanosecond accumulators when prof_ns != nullptr).
+const (
+	serveMegaProfGridBarrier = iota
+	serveMegaProfEmbed
+	serveMegaProfInNorm
+	serveMegaProfQKV
+	serveMegaProfRoPEKV
+	serveMegaProfGQAAttn
+	serveMegaProfOProj
+	serveMegaProfPostNorm
+	serveMegaProfGateUpSwiGLU
+	serveMegaProfDownProj
+	serveMegaProfFinalNorm
 )
 
 // serveMegakernelSource is the NVRTC CUDA C++ source for the persistent
@@ -33,6 +45,9 @@ const (
 // RoPE + KV Store -> GQA Causal Decode Attention -> O Proj + Residual -> Post
 // RMSNorm -> GateUp + SwiGLU -> Down Proj + Residual] x Layers -> Final
 // RMSNorm`) execute inside a single persistent cooperative grid launch.
+//
+// Linear projections load each 128-bit `uint4` (8 x BF16) weight vector from
+// DRAM once and apply it across all `M` (`1..4`) active rows in registers.
 // Inter-stage grid barriers use a single 64-bit monotonic epoch-tagged ready
 // counter (`(uint64_t(epoch) << 32) | count`) that self-advances its epoch on
 // every barrier arrival, requiring zero host `cudaMemsetAsync` between decode
@@ -52,8 +67,26 @@ struct ServeMegaLayerDesc {
     const mega_bf16* w_down;
 };
 
+__device__ __forceinline__ bool mega_aligned16(const void* p) {
+    return (((unsigned long long)p) & 15ULL) == 0ULL;
+}
+
+__device__ __forceinline__ unsigned long long mega_globaltimer() {
+    unsigned long long t;
+    asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t));
+    return t;
+}
+
 __device__ __forceinline__ float mega_bf(mega_bf16 b) {
     return __uint_as_float(((unsigned int)b) << 16);
+}
+
+__device__ __forceinline__ float mega_bf_lo(unsigned int pair) {
+    return __uint_as_float(pair << 16);
+}
+
+__device__ __forceinline__ float mega_bf_hi(unsigned int pair) {
+    return __uint_as_float(pair & 0xffff0000u);
 }
 
 __device__ __forceinline__ mega_bf16 mega_tobf(float f) {
@@ -63,6 +96,23 @@ __device__ __forceinline__ mega_bf16 mega_tobf(float f) {
     }
     u += 0x7fffu + ((u >> 16) & 1u);
     return (mega_bf16)(u >> 16);
+}
+
+__device__ __forceinline__ unsigned int mega_pack_bf2(float a, float b) {
+    return ((unsigned int)mega_tobf(a)) | (((unsigned int)mega_tobf(b)) << 16);
+}
+
+__device__ __forceinline__ float mega_dot8_bf16(uint4 xv, uint4 wv) {
+    float acc = 0.0f;
+    acc = fmaf(mega_bf_lo(xv.x), mega_bf_lo(wv.x), acc);
+    acc = fmaf(mega_bf_hi(xv.x), mega_bf_hi(wv.x), acc);
+    acc = fmaf(mega_bf_lo(xv.y), mega_bf_lo(wv.y), acc);
+    acc = fmaf(mega_bf_hi(xv.y), mega_bf_hi(wv.y), acc);
+    acc = fmaf(mega_bf_lo(xv.z), mega_bf_lo(wv.z), acc);
+    acc = fmaf(mega_bf_hi(xv.z), mega_bf_hi(wv.z), acc);
+    acc = fmaf(mega_bf_lo(xv.w), mega_bf_lo(wv.w), acc);
+    acc = fmaf(mega_bf_hi(xv.w), mega_bf_hi(wv.w), acc);
+    return acc;
 }
 
 __device__ __forceinline__ float mega_warp_sum(float v) {
@@ -87,42 +137,265 @@ __device__ __forceinline__ float mega_block_sum(float v, float* red) {
     return mega_warp_sum(v);
 }
 
-// Epoch-tagged 64-bit monotonic grid barrier:
-// High 32 bits hold the current barrier epoch; low 32 bits hold the CTA arrival
-// count within that epoch. Because atomicAdd(ready_epoch, 1ULL) only increments
-// the low 32 bits, every arriving CTA extracts the same cur_epoch = prev >> 32.
-// The final arriving CTA (count == num_ctas) advances the word to
-// ((cur_epoch + 1) << 32) | 0 via atomicExch, releasing all spinning CTAs with
-// zero host cudaMemsetAsync between steps or CUDA graph replays.
-__device__ __forceinline__ void serve_mega_grid_sync(
-    unsigned long long* ready_epoch,
-    int omit_sync
+__device__ __forceinline__ void serve_mega_rmsnorm_row(
+    const float* __restrict__ xr,
+    const mega_bf16* __restrict__ w_norm,
+    mega_bf16* __restrict__ nr,
+    float* s_red,
+    int h,
+    float eps
 ) {
-    __syncthreads();
-    if (omit_sync != 0 || gridDim.x <= 1u) {
-        return;
-    }
-    if (threadIdx.x == 0u) {
-        __threadfence();
-        unsigned long long prev = atomicAdd(ready_epoch, 1ULL);
-        unsigned int cur_epoch = (unsigned int)(prev >> 32);
-        unsigned int next_epoch = cur_epoch + 1u;
-        unsigned int count = (unsigned int)(prev & 0xffffffffULL) + 1u;
-        if (count == (unsigned int)gridDim.x) {
-            unsigned long long next_val = ((unsigned long long)next_epoch << 32);
-            atomicExch(ready_epoch, next_val);
-            __threadfence();
-        } else {
-            volatile unsigned long long* vready = (volatile unsigned long long*)ready_epoch;
-            while ((unsigned int)(*vready >> 32) == cur_epoch) {
-            }
-            __threadfence();
+    if (((h & 7) == 0) && mega_aligned16(xr) && mega_aligned16(w_norm) && mega_aligned16(nr)) {
+        const int vec8 = h >> 3;
+        const float4* xr4 = reinterpret_cast<const float4*>(xr);
+        const uint4* wn4 = reinterpret_cast<const uint4*>(w_norm);
+        uint4* nr4 = reinterpret_cast<uint4*>(nr);
+        float ss = 0.0f;
+        for (int v = threadIdx.x; v < vec8; v += blockDim.x) {
+            float4 f0 = xr4[v * 2 + 0];
+            float4 f1 = xr4[v * 2 + 1];
+            ss = fmaf(f0.x, f0.x, ss);
+            ss = fmaf(f0.y, f0.y, ss);
+            ss = fmaf(f0.z, f0.z, ss);
+            ss = fmaf(f0.w, f0.w, ss);
+            ss = fmaf(f1.x, f1.x, ss);
+            ss = fmaf(f1.y, f1.y, ss);
+            ss = fmaf(f1.z, f1.z, ss);
+            ss = fmaf(f1.w, f1.w, ss);
         }
+        float scale = rsqrtf(mega_block_sum(ss, s_red) / (float)h + eps);
+        for (int v = threadIdx.x; v < vec8; v += blockDim.x) {
+            float4 f0 = xr4[v * 2 + 0];
+            float4 f1 = xr4[v * 2 + 1];
+            uint4 wv = wn4[v];
+            uint4 out;
+            out.x = mega_pack_bf2(f0.x * scale * mega_bf_lo(wv.x), f0.y * scale * mega_bf_hi(wv.x));
+            out.y = mega_pack_bf2(f0.z * scale * mega_bf_lo(wv.y), f0.w * scale * mega_bf_hi(wv.y));
+            out.z = mega_pack_bf2(f1.x * scale * mega_bf_lo(wv.z), f1.y * scale * mega_bf_hi(wv.z));
+            out.w = mega_pack_bf2(f1.z * scale * mega_bf_lo(wv.w), f1.w * scale * mega_bf_hi(wv.w));
+            nr4[v] = out;
+        }
+        __syncthreads();
+    } else {
+        float ss = 0.0f;
+        for (int c = threadIdx.x; c < h; c += blockDim.x) {
+            float v = xr[c];
+            ss += v * v;
+        }
+        float scale = rsqrtf(mega_block_sum(ss, s_red) / (float)h + eps);
+        for (int c = threadIdx.x; c < h; c += blockDim.x) {
+            nr[c] = mega_tobf(xr[c] * scale * mega_bf(w_norm[c]));
+        }
+        __syncthreads();
     }
-    __syncthreads();
 }
 
-extern "C" __global__ void __launch_bounds__(256) ServePersistentDecodeMegakernel(
+// Epoch-tagged 64-bit monotonic grid barrier with optional CTA-0 %globaltimer
+// stage/barrier accounting when prof_ns != nullptr.
+__device__ __forceinline__ void serve_mega_grid_sync(
+    unsigned long long* ready_epoch,
+    int omit_sync,
+    unsigned long long* prof_ns,
+    int stage_slot,
+    unsigned long long* t_cursor
+) {
+    __syncthreads();
+    const bool do_prof = (prof_ns != nullptr && blockIdx.x == 0u && threadIdx.x == 0u);
+    unsigned long long t_sync0 = 0ULL;
+    if (do_prof) {
+        t_sync0 = mega_globaltimer();
+        prof_ns[stage_slot] += (t_sync0 - *t_cursor);
+    }
+    if (omit_sync == 0 && gridDim.x > 1u) {
+        if (threadIdx.x == 0u) {
+            __threadfence();
+            unsigned long long prev = atomicAdd(ready_epoch, 1ULL);
+            unsigned int cur_epoch = (unsigned int)(prev >> 32);
+            unsigned int next_epoch = cur_epoch + 1u;
+            unsigned int count = (unsigned int)(prev & 0xffffffffULL) + 1u;
+            if (count == (unsigned int)gridDim.x) {
+                unsigned long long next_val = ((unsigned long long)next_epoch << 32);
+                atomicExch(ready_epoch, next_val);
+                __threadfence();
+            } else {
+                volatile unsigned long long* vready = (volatile unsigned long long*)ready_epoch;
+                while ((unsigned int)(*vready >> 32) == cur_epoch) {
+                    __nanosleep(32);
+                }
+                __threadfence();
+            }
+        }
+        __syncthreads();
+    }
+    if (do_prof) {
+        unsigned long long t_sync1 = mega_globaltimer();
+        prof_ns[0] += (t_sync1 - t_sync0);
+        *t_cursor = t_sync1;
+    }
+}
+
+// Register-blocked multi-row BF16 linear projection: loads each weight row once
+// via 128-bit uint4 (8 x BF16) loads and accumulates all M rows in registers.
+template <int M, bool ADD_RESIDUAL>
+__device__ __forceinline__ void serve_mega_linear_rows(
+    const mega_bf16* __restrict__ x_bf16,
+    const mega_bf16* __restrict__ w_bf16,
+    float* __restrict__ out_f32,
+    int in_dim,
+    int out_dim,
+    int global_warp,
+    int total_warps,
+    int lane,
+    int omit_residual
+) {
+    const bool vec8 = ((in_dim & 7) == 0) && mega_aligned16(x_bf16) && mega_aligned16(w_bf16);
+    if (vec8) {
+        const int vec_len = in_dim >> 3;
+        const int x_stride4 = in_dim >> 3;
+        const uint4* x4_base = reinterpret_cast<const uint4*>(x_bf16);
+        for (int o = global_warp; o < out_dim; o += total_warps) {
+            const uint4* wr4 = reinterpret_cast<const uint4*>(w_bf16 + (long long)o * in_dim);
+            float acc[M];
+            #pragma unroll
+            for (int r = 0; r < M; ++r) {
+                acc[r] = 0.0f;
+            }
+            for (int v = lane; v < vec_len; v += MEGA_WARP) {
+                uint4 wv = wr4[v];
+                #pragma unroll
+                for (int r = 0; r < M; ++r) {
+                    uint4 xv = x4_base[(long long)r * x_stride4 + v];
+                    acc[r] += mega_dot8_bf16(xv, wv);
+                }
+            }
+            #pragma unroll
+            for (int r = 0; r < M; ++r) {
+                float sum = mega_warp_sum(acc[r]);
+                if (lane == 0) {
+                    long long idx = (long long)r * out_dim + o;
+                    if (ADD_RESIDUAL && omit_residual == 0) {
+                        out_f32[idx] += sum;
+                    } else {
+                        out_f32[idx] = sum;
+                    }
+                }
+            }
+        }
+    } else {
+        for (int o = global_warp; o < out_dim; o += total_warps) {
+            const mega_bf16* wr = w_bf16 + (long long)o * in_dim;
+            float acc[M];
+            #pragma unroll
+            for (int r = 0; r < M; ++r) {
+                acc[r] = 0.0f;
+            }
+            for (int c = lane; c < in_dim; c += MEGA_WARP) {
+                float wv = mega_bf(wr[c]);
+                #pragma unroll
+                for (int r = 0; r < M; ++r) {
+                    acc[r] = fmaf(mega_bf(x_bf16[(long long)r * in_dim + c]), wv, acc[r]);
+                }
+            }
+            #pragma unroll
+            for (int r = 0; r < M; ++r) {
+                float sum = mega_warp_sum(acc[r]);
+                if (lane == 0) {
+                    long long idx = (long long)r * out_dim + o;
+                    if (ADD_RESIDUAL && omit_residual == 0) {
+                        out_f32[idx] += sum;
+                    } else {
+                        out_f32[idx] = sum;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Register-blocked multi-row fused Gate+Up projection + SwiGLU epilogue: loads
+// gate and up uint4 weight tiles once and shares the M activation uint4 loads
+// across both gate and up in registers.
+template <int M>
+__device__ __forceinline__ void serve_mega_gate_up_swiglu_rows(
+    const mega_bf16* __restrict__ norm_x_bf16,
+    const mega_bf16* __restrict__ w_gate_up,
+    mega_bf16* __restrict__ act_bf16,
+    int h,
+    int inter,
+    int global_warp,
+    int total_warps,
+    int lane
+) {
+    const bool vec8 = ((h & 7) == 0) && mega_aligned16(norm_x_bf16) && mega_aligned16(w_gate_up);
+    if (vec8) {
+        const int vec_len = h >> 3;
+        const uint4* x4_base = reinterpret_cast<const uint4*>(norm_x_bf16);
+        for (int i = global_warp; i < inter; i += total_warps) {
+            const uint4* wg4 = reinterpret_cast<const uint4*>(w_gate_up + (long long)i * h);
+            const uint4* wu4 = reinterpret_cast<const uint4*>(w_gate_up + (long long)(inter + i) * h);
+            float gate[M];
+            float up[M];
+            #pragma unroll
+            for (int r = 0; r < M; ++r) {
+                gate[r] = 0.0f;
+                up[r] = 0.0f;
+            }
+            for (int v = lane; v < vec_len; v += MEGA_WARP) {
+                uint4 wgv = wg4[v];
+                uint4 wuv = wu4[v];
+                #pragma unroll
+                for (int r = 0; r < M; ++r) {
+                    uint4 xv = x4_base[(long long)r * vec_len + v];
+                    gate[r] += mega_dot8_bf16(xv, wgv);
+                    up[r] += mega_dot8_bf16(xv, wuv);
+                }
+            }
+            #pragma unroll
+            for (int r = 0; r < M; ++r) {
+                float gr = mega_warp_sum(gate[r]);
+                float ur = mega_warp_sum(up[r]);
+                if (lane == 0) {
+                    float silu = gr / (1.0f + __expf(-gr));
+                    act_bf16[(long long)r * inter + i] = mega_tobf(silu * ur);
+                }
+            }
+        }
+    } else {
+        for (int i = global_warp; i < inter; i += total_warps) {
+            const mega_bf16* wg = w_gate_up + (long long)i * h;
+            const mega_bf16* wu = w_gate_up + (long long)(inter + i) * h;
+            float gate[M];
+            float up[M];
+            #pragma unroll
+            for (int r = 0; r < M; ++r) {
+                gate[r] = 0.0f;
+                up[r] = 0.0f;
+            }
+            for (int c = lane; c < h; c += MEGA_WARP) {
+                float wgv = mega_bf(wg[c]);
+                float wuv = mega_bf(wu[c]);
+                #pragma unroll
+                for (int r = 0; r < M; ++r) {
+                    float xv = mega_bf(norm_x_bf16[(long long)r * h + c]);
+                    gate[r] = fmaf(xv, wgv, gate[r]);
+                    up[r] = fmaf(xv, wuv, up[r]);
+                }
+            }
+            #pragma unroll
+            for (int r = 0; r < M; ++r) {
+                float gr = mega_warp_sum(gate[r]);
+                float ur = mega_warp_sum(up[r]);
+                if (lane == 0) {
+                    float silu = gr / (1.0f + __expf(-gr));
+                    act_bf16[(long long)r * inter + i] = mega_tobf(silu * ur);
+                }
+            }
+        }
+    }
+}
+
+template <int M>
+__device__ __forceinline__ void serve_mega_run_layers(
     const mega_bf16* __restrict__ embed,
     const int* __restrict__ tokens,
     const int* __restrict__ slots,
@@ -134,13 +407,16 @@ extern "C" __global__ void __launch_bounds__(256) ServePersistentDecodeMegakerne
     mega_bf16* __restrict__ k_cache,
     mega_bf16* __restrict__ v_cache,
     float* __restrict__ x_buf,
-    float* __restrict__ norm_x_f32,
     float* __restrict__ qkv_buf,
-    float* __restrict__ attn_f32,
-    float* __restrict__ act_f32,
+    mega_bf16* __restrict__ attn_bf16,
+    mega_bf16* __restrict__ act_bf16,
     mega_bf16* __restrict__ norm_x_bf16,
     unsigned long long* __restrict__ ready_epoch,
-    int m,
+    unsigned long long* __restrict__ prof_ns,
+    float* s_red,
+    float* s_m,
+    float* s_l,
+    float (*s_acc)[128],
     int mo,
     int h,
     int inter,
@@ -154,11 +430,6 @@ extern "C" __global__ void __launch_bounds__(256) ServePersistentDecodeMegakerne
     int omit_sync,
     int omit_residual
 ) {
-    __shared__ float s_red[MEGA_WARP];
-    __shared__ float s_m[8];
-    __shared__ float s_l[8];
-    __shared__ float s_acc[8][128];
-
     const int warps_per_cta = blockDim.x / MEGA_WARP;
     const int total_warps = gridDim.x * warps_per_cta;
     const int wid = threadIdx.x / MEGA_WARP;
@@ -170,55 +441,36 @@ extern "C" __global__ void __launch_bounds__(256) ServePersistentDecodeMegakerne
     const int group = q_heads / kv_heads;
     const int half = head_dim / 2;
 
-    // 1. Embedding lookup into x_buf [m, h].
-    for (int idx = blockIdx.x * blockDim.x + threadIdx.x; idx < m * h; idx += gridDim.x * blockDim.x) {
+    unsigned long long t_cursor = 0ULL;
+    if (prof_ns != nullptr && blockIdx.x == 0u && threadIdx.x == 0u) {
+        t_cursor = mega_globaltimer();
+    }
+
+    // 1. Embedding lookup into x_buf [M, h].
+    for (int idx = blockIdx.x * blockDim.x + threadIdx.x; idx < M * h; idx += gridDim.x * blockDim.x) {
         int r = idx / h;
         int c = idx % h;
         int tok = tokens[r];
         x_buf[idx] = mega_bf(embed[(long long)tok * h + c]);
     }
-    serve_mega_grid_sync(ready_epoch, omit_sync);
+    serve_mega_grid_sync(ready_epoch, omit_sync, prof_ns, 1, &t_cursor);
 
     // 2. Persistent cooperative loop over all transformer decoder layers.
     for (int layer = 0; layer < layers; ++layer) {
         const ServeMegaLayerDesc desc = layer_descs[layer];
 
-        // Stage 2a: Input RMSNorm (x_buf -> norm_x_f32 with BF16 round-trip).
-        for (int r = blockIdx.x; r < m; r += gridDim.x) {
-            const float* xr = x_buf + (long long)r * h;
-            float* nr = norm_x_f32 + (long long)r * h;
-            float ss = 0.0f;
-            for (int c = threadIdx.x; c < h; c += blockDim.x) {
-                float v = xr[c];
-                ss += v * v;
-            }
-            float scale = rsqrtf(mega_block_sum(ss, s_red) / (float)h + eps);
-            for (int c = threadIdx.x; c < h; c += blockDim.x) {
-                nr[c] = mega_bf(mega_tobf(xr[c] * scale * mega_bf(desc.in_norm[c])));
-            }
-            __syncthreads();
+        // Stage 2a: Input RMSNorm (x_buf -> norm_x_bf16).
+        for (int r = blockIdx.x; r < M; r += gridDim.x) {
+            serve_mega_rmsnorm_row(x_buf + (long long)r * h, desc.in_norm, norm_x_bf16 + (long long)r * h, s_red, h, eps);
         }
-        serve_mega_grid_sync(ready_epoch, omit_sync);
+        serve_mega_grid_sync(ready_epoch, omit_sync, prof_ns, 2, &t_cursor);
 
-        // Stage 2b: QKV linear projection (norm_x_f32 x w_qkv -> qkv_buf).
-        for (int idx = global_warp; idx < m * qkv_dim; idx += total_warps) {
-            int r = idx / qkv_dim;
-            int o = idx % qkv_dim;
-            const float* xr = norm_x_f32 + (long long)r * h;
-            const mega_bf16* wr = desc.w_qkv + (long long)o * h;
-            float acc = 0.0f;
-            for (int c = lane; c < h; c += MEGA_WARP) {
-                acc += xr[c] * mega_bf(wr[c]);
-            }
-            acc = mega_warp_sum(acc);
-            if (lane == 0) {
-                qkv_buf[idx] = acc;
-            }
-        }
-        serve_mega_grid_sync(ready_epoch, omit_sync);
+        // Stage 2b: Register-blocked QKV linear projection (norm_x_bf16 x w_qkv -> qkv_buf).
+        serve_mega_linear_rows<M, false>(norm_x_bf16, desc.w_qkv, qkv_buf, h, qkv_dim, global_warp, total_warps, lane, 0);
+        serve_mega_grid_sync(ready_epoch, omit_sync, prof_ns, 3, &t_cursor);
 
         // Stage 2c: Half-split RoPE + KV Cache Store into k_cache / v_cache.
-        for (int r = blockIdx.x; r < m; r += gridDim.x) {
+        for (int r = blockIdx.x; r < M; r += gridDim.x) {
             int slot = slots[r];
             if (slot >= 0) {
                 int p = pos[r];
@@ -250,17 +502,17 @@ extern "C" __global__ void __launch_bounds__(256) ServePersistentDecodeMegakerne
                 }
             }
         }
-        serve_mega_grid_sync(ready_epoch, omit_sync);
+        serve_mega_grid_sync(ready_epoch, omit_sync, prof_ns, 4, &t_cursor);
 
-        // Stage 2d: Grouped-Query Causal Decode Attention with online softmax.
-        for (int item = blockIdx.x; item < m * q_heads; item += gridDim.x) {
+        // Stage 2d: Grouped-Query Causal Decode Attention with online softmax -> attn_bf16.
+        for (int item = blockIdx.x; item < M * q_heads; item += gridDim.x) {
             int r = item / q_heads;
             int qh = item % q_heads;
             int slot = slots[r];
-            float* out_head = attn_f32 + (long long)(r * q_heads + qh) * head_dim;
+            mega_bf16* out_head = attn_bf16 + (long long)(r * q_heads + qh) * head_dim;
             if (slot < 0) {
                 for (int d = threadIdx.x; d < head_dim; d += blockDim.x) {
-                    out_head[d] = 0.0f;
+                    out_head[d] = 0u;
                 }
             } else {
                 int p = pos[r];
@@ -332,113 +584,102 @@ extern "C" __global__ void __launch_bounds__(256) ServePersistentDecodeMegakerne
                             l_sum += s_l[w] * c_scale;
                         }
                     }
-                    out_head[d] = mega_bf(mega_tobf(l_sum > 0.0f ? (a_sum / l_sum) : 0.0f));
+                    out_head[d] = mega_tobf(l_sum > 0.0f ? (a_sum / l_sum) : 0.0f);
                 }
             }
             __syncthreads();
         }
-        serve_mega_grid_sync(ready_epoch, omit_sync);
+        serve_mega_grid_sync(ready_epoch, omit_sync, prof_ns, 5, &t_cursor);
 
-        // Stage 2e: Output projection + residual accumulation into x_buf.
-        for (int idx = global_warp; idx < m * h; idx += total_warps) {
-            int r = idx / h;
-            int c = idx % h;
-            const float* ar = attn_f32 + (long long)r * q_dim;
-            const mega_bf16* wo = desc.w_o + (long long)c * q_dim;
-            float acc = 0.0f;
-            for (int k = lane; k < q_dim; k += MEGA_WARP) {
-                acc += ar[k] * mega_bf(wo[k]);
-            }
-            acc = mega_warp_sum(acc);
-            if (lane == 0) {
-                if (omit_residual != 0) {
-                    x_buf[idx] = acc;
-                } else {
-                    x_buf[idx] += acc;
-                }
-            }
-        }
-        serve_mega_grid_sync(ready_epoch, omit_sync);
+        // Stage 2e: Register-blocked Output projection + residual into x_buf.
+        serve_mega_linear_rows<M, true>(attn_bf16, desc.w_o, x_buf, q_dim, h, global_warp, total_warps, lane, omit_residual);
+        serve_mega_grid_sync(ready_epoch, omit_sync, prof_ns, 6, &t_cursor);
 
-        // Stage 2f: Post-attention RMSNorm (x_buf -> norm_x_f32).
-        for (int r = blockIdx.x; r < m; r += gridDim.x) {
-            const float* xr = x_buf + (long long)r * h;
-            float* nr = norm_x_f32 + (long long)r * h;
-            float ss = 0.0f;
-            for (int c = threadIdx.x; c < h; c += blockDim.x) {
-                float v = xr[c];
-                ss += v * v;
-            }
-            float scale = rsqrtf(mega_block_sum(ss, s_red) / (float)h + eps);
-            for (int c = threadIdx.x; c < h; c += blockDim.x) {
-                nr[c] = mega_bf(mega_tobf(xr[c] * scale * mega_bf(desc.post_norm[c])));
-            }
-            __syncthreads();
+        // Stage 2f: Post-attention RMSNorm (x_buf -> norm_x_bf16).
+        for (int r = blockIdx.x; r < M; r += gridDim.x) {
+            serve_mega_rmsnorm_row(x_buf + (long long)r * h, desc.post_norm, norm_x_bf16 + (long long)r * h, s_red, h, eps);
         }
-        serve_mega_grid_sync(ready_epoch, omit_sync);
+        serve_mega_grid_sync(ready_epoch, omit_sync, prof_ns, 7, &t_cursor);
 
-        // Stage 2g: Fused Gate + Up projection + SwiGLU activation -> act_f32.
-        for (int idx = global_warp; idx < m * inter; idx += total_warps) {
-            int r = idx / inter;
-            int i = idx % inter;
-            const float* xr = norm_x_f32 + (long long)r * h;
-            const mega_bf16* wg = desc.w_gate_up + (long long)i * h;
-            const mega_bf16* wu = desc.w_gate_up + (long long)(inter + i) * h;
-            float gate = 0.0f;
-            float up = 0.0f;
-            for (int c = lane; c < h; c += MEGA_WARP) {
-                float xv = xr[c];
-                gate += xv * mega_bf(wg[c]);
-                up += xv * mega_bf(wu[c]);
-            }
-            gate = mega_warp_sum(gate);
-            up = mega_warp_sum(up);
-            if (lane == 0) {
-                float silu = gate / (1.0f + __expf(-gate));
-                act_f32[idx] = mega_bf(mega_tobf(silu * up));
-            }
-        }
-        serve_mega_grid_sync(ready_epoch, omit_sync);
+        // Stage 2g: Register-blocked fused Gate+Up projection + SwiGLU -> act_bf16.
+        serve_mega_gate_up_swiglu_rows<M>(norm_x_bf16, desc.w_gate_up, act_bf16, h, inter, global_warp, total_warps, lane);
+        serve_mega_grid_sync(ready_epoch, omit_sync, prof_ns, 8, &t_cursor);
 
-        // Stage 2h: Down projection + residual accumulation into x_buf.
-        for (int idx = global_warp; idx < m * h; idx += total_warps) {
-            int r = idx / h;
-            int c = idx % h;
-            const float* ar = act_f32 + (long long)r * inter;
-            const mega_bf16* wd = desc.w_down + (long long)c * inter;
-            float acc = 0.0f;
-            for (int k = lane; k < inter; k += MEGA_WARP) {
-                acc += ar[k] * mega_bf(wd[k]);
-            }
-            acc = mega_warp_sum(acc);
-            if (lane == 0) {
-                if (omit_residual != 0) {
-                    x_buf[idx] = acc;
-                } else {
-                    x_buf[idx] += acc;
-                }
-            }
-        }
-        serve_mega_grid_sync(ready_epoch, omit_sync);
+        // Stage 2h: Register-blocked Down projection + residual into x_buf.
+        serve_mega_linear_rows<M, true>(act_bf16, desc.w_down, x_buf, inter, h, global_warp, total_warps, lane, omit_residual);
+        serve_mega_grid_sync(ready_epoch, omit_sync, prof_ns, 9, &t_cursor);
     }
 
     // 3. Final RMSNorm for output rows (x_buf[out_idx[r]] -> norm_x_bf16[r]).
     if (mo > 0) {
         for (int r = blockIdx.x; r < mo; r += gridDim.x) {
             int src_r = out_idx ? out_idx[r] : r;
-            const float* xr = x_buf + (long long)src_r * h;
-            mega_bf16* out_r = norm_x_bf16 + (long long)r * h;
-            float ss = 0.0f;
-            for (int c = threadIdx.x; c < h; c += blockDim.x) {
-                float v = xr[c];
-                ss += v * v;
-            }
-            float scale = rsqrtf(mega_block_sum(ss, s_red) / (float)h + eps);
-            for (int c = threadIdx.x; c < h; c += blockDim.x) {
-                out_r[c] = mega_tobf(xr[c] * scale * mega_bf(final_norm[c]));
-            }
-            __syncthreads();
+            serve_mega_rmsnorm_row(x_buf + (long long)src_r * h, final_norm, norm_x_bf16 + (long long)r * h, s_red, h, eps);
         }
+    }
+    if (prof_ns != nullptr && blockIdx.x == 0u && threadIdx.x == 0u) {
+        prof_ns[10] += (mega_globaltimer() - t_cursor);
+    }
+}
+
+extern "C" __global__ void __launch_bounds__(256, 3) ServePersistentDecodeMegakernel(
+    const mega_bf16* __restrict__ embed,
+    const int* __restrict__ tokens,
+    const int* __restrict__ slots,
+    const int* __restrict__ pos,
+    const int* __restrict__ out_idx,
+    const ServeMegaLayerDesc* __restrict__ layer_descs,
+    const mega_bf16* __restrict__ final_norm,
+    const float* __restrict__ inv_freq,
+    mega_bf16* __restrict__ k_cache,
+    mega_bf16* __restrict__ v_cache,
+    float* __restrict__ x_buf,
+    float* __restrict__ qkv_buf,
+    mega_bf16* __restrict__ attn_bf16,
+    mega_bf16* __restrict__ act_bf16,
+    mega_bf16* __restrict__ norm_x_bf16,
+    unsigned long long* __restrict__ ready_epoch,
+    unsigned long long* __restrict__ prof_ns,
+    int m,
+    int mo,
+    int h,
+    int inter,
+    int q_heads,
+    int kv_heads,
+    int head_dim,
+    int max_seq,
+    int layers,
+    float eps,
+    float attn_scale,
+    int omit_sync,
+    int omit_residual
+) {
+    __shared__ float s_red[8];
+    __shared__ float s_m[8];
+    __shared__ float s_l[8];
+    __shared__ float s_acc[8][128];
+
+    switch (m) {
+    case 1:
+        serve_mega_run_layers<1>(embed, tokens, slots, pos, out_idx, layer_descs, final_norm, inv_freq,
+            k_cache, v_cache, x_buf, qkv_buf, attn_bf16, act_bf16, norm_x_bf16, ready_epoch, prof_ns,
+            s_red, s_m, s_l, s_acc, mo, h, inter, q_heads, kv_heads, head_dim, max_seq, layers, eps, attn_scale, omit_sync, omit_residual);
+        break;
+    case 2:
+        serve_mega_run_layers<2>(embed, tokens, slots, pos, out_idx, layer_descs, final_norm, inv_freq,
+            k_cache, v_cache, x_buf, qkv_buf, attn_bf16, act_bf16, norm_x_bf16, ready_epoch, prof_ns,
+            s_red, s_m, s_l, s_acc, mo, h, inter, q_heads, kv_heads, head_dim, max_seq, layers, eps, attn_scale, omit_sync, omit_residual);
+        break;
+    case 3:
+        serve_mega_run_layers<3>(embed, tokens, slots, pos, out_idx, layer_descs, final_norm, inv_freq,
+            k_cache, v_cache, x_buf, qkv_buf, attn_bf16, act_bf16, norm_x_bf16, ready_epoch, prof_ns,
+            s_red, s_m, s_l, s_acc, mo, h, inter, q_heads, kv_heads, head_dim, max_seq, layers, eps, attn_scale, omit_sync, omit_residual);
+        break;
+    default:
+        serve_mega_run_layers<4>(embed, tokens, slots, pos, out_idx, layer_descs, final_norm, inv_freq,
+            k_cache, v_cache, x_buf, qkv_buf, attn_bf16, act_bf16, norm_x_bf16, ready_epoch, prof_ns,
+            s_red, s_m, s_l, s_acc, mo, h, inter, q_heads, kv_heads, head_dim, max_seq, layers, eps, attn_scale, omit_sync, omit_residual);
+        break;
     }
 }
 `
@@ -452,9 +693,8 @@ type serveMegakernel struct {
 	arena        *cudamem.Arena
 	layerDescs   cudamem.Slice[uint64]
 	readyEpoch   cudamem.Slice[uint64]
-	normXF32     cudamem.Slice[float32]
-	attnF32      cudamem.Slice[float32]
-	actF32       cudamem.Slice[float32]
+	profBuf      cudamem.Slice[uint64]
+	enableProf   bool
 	omitSync     int32
 	omitResidual int32
 }
@@ -481,13 +721,17 @@ func newServeMegakernel(s *serveStep) (_ *serveMegakernel, resultErr error) {
 	if err != nil || smCount <= 0 {
 		smCount = 1
 	}
-	maxActiveRaw, err := fn.Raw().MaxActiveBlocksPerMultiprocessor(serveMegaThreads, 0)
+	var maxActiveRaw int32
+	err = s.dev.WithContext(func() error {
+		var occErr error
+		maxActiveRaw, occErr = fn.Raw().MaxActiveBlocksPerMultiprocessor(serveMegaThreads, 0)
+		return occErr
+	})
 	maxActive := int(maxActiveRaw)
 	if err != nil || maxActive <= 0 {
 		maxActive = 1
 	}
-	maxResident := maxActive * smCount
-	requestedCTAs := min(64, maxResident)
+	requestedCTAs := maxActive * smCount
 	if requestedCTAs <= 0 {
 		requestedCTAs = 1
 	}
@@ -510,16 +754,10 @@ func newServeMegakernel(s *serveStep) (_ *serveMegakernel, resultErr error) {
 		}
 	}()
 
-	h := s.cfg.HiddenSize
-	inter := s.cfg.IntermediateSize
-	qDim := s.cfg.NumAttentionHeads * s.cfg.HeadDim()
 	numLayers := len(s.layers)
-
 	m.layerDescs = cudamem.AllocIn[uint64](a, "serve-mega-layer-descs", numLayers*6)
 	m.readyEpoch = cudamem.AllocIn[uint64](a, "serve-mega-ready-epoch", 1)
-	m.normXF32 = cudamem.AllocIn[float32](a, "serve-mega-norm-x-f32", serveMegaMaxRows*h)
-	m.attnF32 = cudamem.AllocIn[float32](a, "serve-mega-attn-f32", serveMegaMaxRows*qDim)
-	m.actF32 = cudamem.AllocIn[float32](a, "serve-mega-act-f32", serveMegaMaxRows*inter)
+	m.profBuf = cudamem.AllocIn[uint64](a, "serve-mega-prof-ns", serveMegaProfSlots)
 	if err := a.Err(); err != nil {
 		return nil, fmt.Errorf("allocate megakernel buffers: %w", err)
 	}
@@ -540,7 +778,17 @@ func newServeMegakernel(s *serveStep) (_ *serveMegakernel, resultErr error) {
 	if err := m.readyEpoch.CopyFromHost([]uint64{0}); err != nil {
 		return nil, fmt.Errorf("init megakernel ready epoch: %w", err)
 	}
+	if err := m.profBuf.CopyFromHost(make([]uint64, serveMegaProfSlots)); err != nil {
+		return nil, fmt.Errorf("init megakernel prof buffer: %w", err)
+	}
 	return m, nil
+}
+
+func (m *serveMegakernel) gridCTAs(rows int) uint32 {
+	if rows <= 1 && m.grid.MultiProcessorCount > 0 && uint32(m.grid.MultiProcessorCount) < m.grid.CTAs {
+		return uint32(m.grid.MultiProcessorCount)
+	}
+	return m.grid.CTAs
 }
 
 func (m *serveMegakernel) ops(s *serveStep, sh serveShape) []serveOp {
@@ -555,12 +803,18 @@ func (m *serveMegakernel) ops(s *serveStep, sh serveShape) []serveOp {
 	layers, maxSeq := int32(cfg.NumHiddenLayers), int32(cfg.MaxSeqLen)
 	scale := float32(1 / math.Sqrt(float64(hd)))
 
+	var profPtr driver.DevicePtr
+	if m.enableProf {
+		profPtr = m.profBuf.Ptr()
+	}
+	ctas := m.gridCTAs(rows)
+
 	ops := []serveOp{
 		{
 			name: "megakernel-decode",
 			run: func() error {
 				return k(m.fn).
-					Grid(uint32(m.grid.CTAs), 1, 1).
+					Grid(ctas, 1, 1).
 					Block(uint32(m.grid.ThreadsPerCTA), 1, 1).
 					Launch(
 						s.embed,
@@ -574,12 +828,12 @@ func (m *serveMegakernel) ops(s *serveStep, sh serveShape) []serveOp {
 						s.kCache,
 						s.vCache,
 						s.x,
-						m.normXF32,
 						s.qkv,
-						m.attnF32,
-						m.actF32,
+						s.attn,
+						s.act,
 						s.normX,
 						m.readyEpoch,
+						profPtr,
 						int32(rows),
 						int32(mo),
 						int32(h),

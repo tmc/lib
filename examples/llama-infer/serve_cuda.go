@@ -735,7 +735,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 			return nil, fmt.Errorf("serve step: enable iket: %w", err)
 		}
 	}
-	if serveMegakernelEnabled() && !s.fp8 && s.tp == nil {
+	if snapshot.Compiler.Megakernel && !s.fp8 && snapshot.Model.TensorParallel <= 1 && s.tp == nil {
 		if s.mega, err = newServeMegakernel(s); err != nil {
 			return nil, fmt.Errorf("serve step: megakernel: %w", err)
 		}
