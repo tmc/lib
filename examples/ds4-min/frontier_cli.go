@@ -39,20 +39,27 @@ func runFrontierBenchmark(ctx context.Context, args []string, stdout, stderr io.
 	forced := fs.Bool("teacher-forced-decode", false, "evaluate prompt continuation")
 	replay := fs.Bool("replay", false, "reset/replay instead of snapshots")
 	csv := fs.Bool("csv", false, "emit fully measured upstream CSV (requires memory metadata capability)")
+	phase := fs.String("cuda-profiler-phase", "", "diagnostic capture phase: generation")
+	stop := fs.Bool("cuda-profiler-stop", false, "close generation capture (already automatic)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 || *revision == "" || *receipt == "" || *model == "" || *prompt == "" {
 		return fmt.Errorf("frontier-bench: model, prompt-tokens, revision and receipt required; positional arguments forbidden")
 	}
-	if err := frontierBuildRevision(*revision); err != nil {
+	before, after, err := frontierCUDAProfilerHooks(*phase, *stop, *backend, *forced, *start, *maximum, *gen, startCUDAProfiler, stopCUDAProfiler)
+	if err != nil {
 		return err
 	}
 	if *alloc == 0 {
 		*alloc = *maximum + *gen + 1
 	}
-	cfg, err := parseConfig([]string{"-model", *model, "-backend", *backend, "-prompt-tokens", *prompt, "-ctx", strconv.Itoa(*alloc), "-tokens", "0"}, nil, stderr)
+	// The ordinary parser requires a positive budget; RunConfig.Generate owns frontier decode.
+	cfg, err := parseConfig([]string{"-model", *model, "-backend", *backend, "-prompt-tokens", *prompt, "-ctx", strconv.Itoa(*alloc), "-tokens", "1"}, nil, stderr)
 	if err != nil {
+		return err
+	}
+	if err := frontierBuildRevision(*revision); err != nil {
 		return err
 	}
 	cfg.log = stderr
@@ -120,7 +127,7 @@ func runFrontierBenchmark(ctx context.Context, args []string, stdout, stderr io.
 	if err := initialState.Close(); err != nil {
 		return &backendCleanupOwner{cause: err, request: initialState}
 	}
-	result, err := dsv4bench.Run(ctx, owner.backend, dsv4bench.RunConfig{Prompt: tokens, Start: *start, Max: *maximum, Step: *step, Generate: *gen, EOS: tok.eos, Multiplier: *mul, TeacherForced: *forced, Replay: *replay, MeasureMemory: *csv, Provenance: dsv4bench.Provenance{Revision: *revision, BinarySHA256: binaryHash, ModelSHA256: modelHash, Host: host, Backend: cfg.backend, Context: cfg.context}})
+	result, err := dsv4bench.Run(ctx, owner.backend, dsv4bench.RunConfig{BeforeDecode: before, AfterDecode: after, Prompt: tokens, Start: *start, Max: *maximum, Step: *step, Generate: *gen, EOS: tok.eos, Multiplier: *mul, TeacherForced: *forced, Replay: *replay, MeasureMemory: *csv, Provenance: dsv4bench.Provenance{Revision: *revision, BinarySHA256: binaryHash, ModelSHA256: modelHash, Host: host, Backend: cfg.backend, Context: cfg.context}})
 	if err != nil {
 		return err
 	}
@@ -196,4 +203,22 @@ func frontierBuildRevision(want string) error {
 		return fmt.Errorf("frontier-bench: revision must match clean executable VCS metadata")
 	}
 	return nil
+}
+
+// frontierCUDAProfilerHooks selects a diagnostic generation capture. Native
+// calls are explicit arguments so validation and pairing need no CUDA context.
+func frontierCUDAProfilerHooks(phase string, stop bool, backend string, forced bool, start, maximum, generate int, begin, end func() error) (func() error, func() error, error) {
+	if phase == "" {
+		if stop {
+			return nil, nil, fmt.Errorf("frontier-bench: cuda-profiler-stop requires generation capture")
+		}
+		return nil, nil, nil
+	}
+	if phase != "generation" || backend != "cuda" || !forced || start != maximum || generate <= 0 {
+		return nil, nil, fmt.Errorf("frontier-bench: generation capture requires explicit cuda, teacher-forced decode, one frontier and positive generation")
+	}
+	if begin == nil || end == nil {
+		return nil, nil, fmt.Errorf("frontier-bench: CUDA profiler calls required")
+	}
+	return begin, end, nil
 }

@@ -30,6 +30,11 @@ type RunConfig struct {
 	// MeasureMemory requires observed owner storage and process RSS for CSV.
 	MeasureMemory bool
 	Provenance    Provenance
+	// BeforeDecode and AfterDecode bracket each decode after prefix validation.
+	// Both must be supplied together, with Generate > 0. AfterDecode runs once
+	// after a successful BeforeDecode, including when decode fails.
+	BeforeDecode func() error
+	AfterDecode  func() error
 }
 
 // Measurement contains timing and the full evaluated token histories. The
@@ -175,9 +180,19 @@ func Run(ctx context.Context, backend dsv4.Backend, cfg RunConfig) (result RunRe
 	return result, nil
 }
 
-func decode(ctx context.Context, backend dsv4.Backend, state dsv4.State, cfg RunConfig, frontier int, logits []float32, prefill time.Duration, previous int) (Measurement, error) {
-	m := Measurement{Logits: logits, History: append([]int(nil), cfg.Prompt[:frontier]...)}
+func decode(ctx context.Context, backend dsv4.Backend, state dsv4.State, cfg RunConfig, frontier int, logits []float32, prefill time.Duration, previous int) (m Measurement, err error) {
+	m = Measurement{Logits: logits, History: append([]int(nil), cfg.Prompt[:frontier]...)}
 	row := Row{CtxTokens: int64(frontier), PrefillTokens: int64(frontier - previous), PrefillTPS: rate(frontier-previous, prefill)}
+	if cfg.BeforeDecode != nil {
+		if err := cfg.BeforeDecode(); err != nil {
+			return m, fmt.Errorf("before benchmark decode: %w", err)
+		}
+		defer func() {
+			if stopErr := cfg.AfterDecode(); stopErr != nil {
+				err = errors.Join(err, fmt.Errorf("after benchmark decode: %w", stopErr))
+			}
+		}()
+	}
 	begin := time.Now()
 	var first, steady time.Duration
 	for n := 0; n < cfg.Generate; n++ {
@@ -278,6 +293,12 @@ func historyHash(tokens []int) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 func validateRun(c RunConfig) error {
+	if (c.BeforeDecode == nil) != (c.AfterDecode == nil) {
+		return fmt.Errorf("benchmark decode hooks: both hooks required")
+	}
+	if c.BeforeDecode != nil && c.Generate <= 0 {
+		return fmt.Errorf("benchmark decode hooks: positive generation required")
+	}
 	p := c.Provenance
 	if p.Revision == "" || p.Host == "" || p.Backend == "" {
 		return fmt.Errorf("benchmark provenance: revision, host and backend required")
