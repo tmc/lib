@@ -145,6 +145,24 @@ func (s Slice[T]) SizeBytes() uintptr {
 	return uintptr(s.len) * s.elemSize
 }
 
+// Allocation returns the base address and size in bytes of the device
+// allocation s is part of. Every subslice, copy and [Reinterpret] of a
+// Slice shares its allocation, as do the slices an [Arena] carves from one
+// block, so two slices may overlap only if their allocations are equal. It
+// returns 0, 0 for the zero Slice and once the allocation is freed; a later
+// allocation may reuse a freed base address.
+func (s Slice[T]) Allocation() (base driver.DevicePtr, bytes uint64) {
+	if s.alloc == nil {
+		return 0, 0
+	}
+	s.alloc.mu.Lock()
+	defer s.alloc.mu.Unlock()
+	if s.alloc.ptr == 0 {
+		return 0, 0
+	}
+	return s.alloc.ptr, s.alloc.bytes
+}
+
 // Slice creates a subslice of s with bounds [low:high].
 func (s Slice[T]) Slice(low, high int) Slice[T] {
 	if low < 0 || high < low || high > s.cap {
