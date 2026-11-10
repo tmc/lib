@@ -35,3 +35,16 @@ func Example() {
 	// Output:
 	// roles=1P/1D/0M
 }
+
+func ExampleRateLadder_Search() {
+	// A server that meets the SLO up to 7.3 req/s.
+	meets := func(rate float64, run int) (bool, error) { return rate <= 7.3, nil }
+	l := policysearch.RateLadder{Lo: 1, Hi: 20, Tol: 0.05, Runs: 2}
+	res, err := l.Search(meets)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("goodput %.2f req/s after %d rates\n", res.Goodput, len(res.Trials))
+	// Output:
+	// goodput 7.23 req/s after 8 rates
+}
