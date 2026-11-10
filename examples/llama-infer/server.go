@@ -291,7 +291,7 @@ type TelemetryServer struct {
 	pgoTracker *egraph.PGOTracker
 
 	requestScheduler  *requestSlotScheduler
-	continuous        *continuousbatch.Scheduler
+	continuous        continuousSubmitter
 	continuousEngine  servingBackend
 	continuousInitErr error
 	candidateCtrl     *CandidateController
@@ -301,6 +301,10 @@ type TelemetryServer struct {
 	settingsCancel    context.CancelFunc
 	settingsDone      chan struct{}
 	prefixState       *servePrefixCacheState
+
+	// pd is the two-GPU router when serve.pd_roles is on. It is then also
+	// continuous, and continuousEngine is its GPU 0 backend.
+	pd *servePDRouter
 }
 
 // RecordGeneration appends a completed generation event with node routing attribution.
@@ -372,7 +376,15 @@ func NewTelemetryServer(engine *ModelEngine, cfg Config) *TelemetryServer {
 	if s.settings != nil && slotErr == nil {
 		s.settings.SetTransition(hostSettingsTransitionForCapacity(slots))
 	}
-	if engine != nil && s.continuousInitErr == nil {
+	schedulerConfig := continuousbatch.Config{Settings: s.settings, MaxActive: slots, MaxQueue: 4 * slots, MaxBatch: slots, BatchWait: servingBatchWait, ObserveAdmission: serveSchedulerAdmission, TokenBuffer: 1024, PrefillWorkers: 4}
+	if engine != nil && s.continuousInitErr == nil && servePDEnabled(s.settings.Snapshot()) {
+		router, backend, err := newServePDRouterFor(engine, cfg, slots, s.settings, schedulerConfig)
+		if err != nil {
+			s.continuousInitErr = fmt.Errorf("initialize two-gpu serving: %w", err)
+		} else {
+			s.continuous, s.continuousEngine, s.pd = router, backend, router
+		}
+	} else if engine != nil && s.continuousInitErr == nil {
 		backend, err := newPlatformServingBackend(engine, cfg, slots)
 		if err != nil {
 			s.continuousInitErr = fmt.Errorf("initialize continuous serving backend: %w", err)
@@ -387,7 +399,7 @@ func NewTelemetryServer(engine *ModelEngine, cfg Config) *TelemetryServer {
 					return s
 				}
 			}
-			scheduler, err := newServingScheduler(backend, continuousbatch.Config{Settings: s.settings, MaxActive: slots, MaxQueue: 4 * slots, MaxBatch: slots, BatchWait: servingBatchWait, ObserveAdmission: serveSchedulerAdmission, TokenBuffer: 1024, PrefillWorkers: 4})
+			scheduler, err := newServingScheduler(backend, schedulerConfig)
 			if err != nil {
 				s.continuousInitErr = fmt.Errorf("initialize continuous serving scheduler: %w", err)
 				if backend != nil {
@@ -655,6 +667,7 @@ func (s *TelemetryServer) routes() {
 	s.mux.HandleFunc("/api/optimizer/pgo", s.handlePGO)
 	s.mux.HandleFunc("/api/memory/kvcache", s.handleKVCache)
 	s.mux.HandleFunc("/api/runtime/scheduling", s.handleRuntimeScheduling)
+	s.mux.HandleFunc("/api/runtime/pd", s.handleRuntimePD)
 	s.mux.HandleFunc("/api/runtime/speculation", s.handleRuntimeSpeculation)
 	s.mux.HandleFunc("/api/runtime/execution-nodes", s.handleExecutionNodes)
 	s.mux.HandleFunc("/api/mesh/join", s.handleMeshJoin)

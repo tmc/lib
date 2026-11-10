@@ -80,13 +80,13 @@ func TestConcurrentHTTPUsesMetalBatchDecode(t *testing.T) {
 		t.Fatalf("HTTP=%v CPU=%v sequential_GPU=%v", outputs[0], cpu, sequential)
 	}
 	shared := false
-	for size := range srv.continuous.Summary().BatchSizes {
+	for size := range srv.continuous.(*continuousbatch.Scheduler).Summary().BatchSizes {
 		if size > 1 {
 			shared = true
 		}
 	}
 	if !shared {
-		t.Fatalf("no shared decode batch: %+v", srv.continuous.Summary().BatchSizes)
+		t.Fatalf("no shared decode batch: %+v", srv.continuous.(*continuousbatch.Scheduler).Summary().BatchSizes)
 	}
 	wantDispatches := 1 + 9*cfg.NumLayers + 3
 	for _, observation := range scheduledBackend(t, srv.continuousEngine).Observations() {

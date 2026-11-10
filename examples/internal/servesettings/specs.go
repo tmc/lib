@@ -153,6 +153,7 @@ var settingSpecs = []Spec{
 	restart("trace.flight_reproducers", "compiler", "FlightReproducers", "flight-reproducers", "bool", false, "false|true", "keeps a standalone reproducer of each slow step under the flight directory"),
 	restart("trace.flight_reproducer_kv", "compiler", "FlightReproducerKV", "flight-reproducer-kv", "string", "prefill", "prefill|pages", "selects how reproducers keep the KV state at startup"),
 	{Key: "serve.tensor_parallel", Resource: "model", Field: "TensorParallel", Flag: "serve-tp", Default: 1, Type: "int", Range: "1|2", Unit: "ranks", Mutability: "restart_only", GraphImpact: "startup", RestartReason: "shards model weights across tensor-parallel ranks at startup"},
+	restart("serve.pd_roles", "model", "PDRoles", "serve-pd", "string", "off", "off|mixed2|split|dynamic", "builds an engine on each of two GPUs and routes requests between them at startup"),
 	restart("trace.iket_ring_slots", "compiler", "IKETRingSlots", "serve-iket-ring", "int", 1, "1..16", "sizes device tracing ring allocation").testEnv("LLAMA_SERVE_IKET_RING"),
 	restart("serve.pdl", "compiler", "PDL", "serve-pdl", "bool", false, "false|true", "compiles the serve kernels with programmatic dependent launch and selects their launch attributes").testEnv("LLAMA_SERVE_PDL"),
 	restart("serve.megakernel", "compiler", "Megakernel", "serve-megakernel", "bool", false, "false|true", "compiles and binds the persistent cooperative decode megakernel at startup").testEnv("LLAMA_SERVE_MEGAKERNEL"),

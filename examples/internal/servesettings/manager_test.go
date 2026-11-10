@@ -604,6 +604,7 @@ func TestRegistryDefaultsMatchBaseline(t *testing.T) {
 		{"trace.flight_reproducers", false},
 		{"trace.flight_reproducer_kv", "prefill"},
 		{"serve.tensor_parallel", 1},
+		{"serve.pd_roles", "off"},
 		{"trace.iket_ring_slots", 1},
 		{"serve.cublaslt_autotune", true},
 		{"serve.cublaslt_autotune_tolerance", false},
@@ -673,5 +674,17 @@ func TestMMapWeightsBootstrap(t *testing.T) {
 				t.Fatalf("MMapWeights = %t, want %t", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestPDRolesValues(t *testing.T) {
+	for _, tt := range []struct {
+		value string
+		ok    bool
+	}{{"off", true}, {"mixed2", true}, {"split", true}, {"dynamic", true}, {"1p1d", false}} {
+		_, err := New(Options{Bootstrap: map[string]any{"serve.pd_roles": tt.value}})
+		if (err == nil) != tt.ok {
+			t.Errorf("serve.pd_roles=%q: error %v, want ok %v", tt.value, err, tt.ok)
+		}
 	}
 }

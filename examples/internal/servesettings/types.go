@@ -224,6 +224,7 @@ type Model struct {
 	PagedPrefix    bool    `json:"paged_prefix"`
 	WeightDType    string  `json:"weight_dtype"`
 	TensorParallel int     `json:"tensor_parallel"`
+	PDRoles        string  `json:"pd_roles"`
 	MXFP4          bool    `json:"mxfp4"`
 	// MMapWeights reads checkpoint weights in place through a registered
 	// read-only file mapping. It is off by default because it trades decode
@@ -267,6 +268,11 @@ func (m Model) Validate() error {
 	}
 	if m.WeightDType != "bf16" && m.WeightDType != "fp8" {
 		return fmt.Errorf("serve.weight_dtype must be bf16 or fp8")
+	}
+	switch m.PDRoles {
+	case "", "off", "mixed2", "split", "dynamic":
+	default:
+		return fmt.Errorf("serve.pd_roles must be off, mixed2, split or dynamic")
 	}
 	return nil
 }
