@@ -16,6 +16,10 @@ type Matmul struct {
 	// BK columns at a time. The tile sizes must be powers of two; zero
 	// means 16, 64 and 32.
 	BM, BN, BK int
+
+	// Unroll writes the K steps out one after another instead of as a
+	// cuda_tile.for loop that carries the accumulator and memory token.
+	Unroll bool
 }
 
 func (m Matmul) norm() (Matmul, error) {
@@ -56,7 +60,8 @@ func (m Matmul) Grid() ([3]int, error) {
 // parameters are C, A and B. Tile block (i, j) holds a BM by BN
 // accumulator for tile (i, j) of C, initially zero, and for each of the
 // ceil(K/BK) steps along K, in order, loads a BM by BK tile of A and a BK
-// by BN tile of B and adds their product with cuda_tile.mmaf, in FP32.
+// by BN tile of B and adds their product with cuda_tile.mmaf, in FP32. The
+// steps are one cuda_tile.for loop unless m.Unroll is set.
 // Elements outside the matrices load as zero and are not stored, so no
 // dimension need be a multiple of its tile.
 func LowerMatmul(m Matmul) (*tileir.Module, error) {
@@ -143,11 +148,9 @@ func LowerMatmul(m Matmul) (*tileir.Module, error) {
 	padA, padB := b.constF32("pad", 0, ta.lanes), b.constF32("pad", 0, tb.lanes)
 	acc0 := b.constF32("acc", 0, []int64{bm, bn})
 
-	// The K steps are unrolled: the encoder refuses memory operations
-	// inside a cuda_tile.for body (see tileir's astRegionBodyOp).
-	sum := acc0
-	for k0 := int64(0); k0 < int64(m.K); k0 += bk {
-		start := b.constI64("k0", k0, shape1)
+	// step emits the K step starting at column start, a tile<1xi64>, and
+	// returns the new accumulator and token.
+	step := func(start, sum, tok string) (string, string) {
 		aCol := at(ta, ta.cols, start)
 		aOK := and(ta, aRowOK, less(ta, aCol, m.K))
 		var aVal, bVal string
@@ -157,10 +160,22 @@ func LowerMatmul(m Matmul) (*tileir.Module, error) {
 		bVal, tok = b.loadMasked(ptr(tb, bRow, bCol, bOK, m.N), bOK, padB, tok, tb.lanes)
 		next := b.ssa("mma")
 		b.emit([]string{next}, "mmaf", []string{b.reshape(aVal, ta.f2d), b.reshape(bVal, tb.f2d), sum}, "", tc.f2d)
-		sum = next
-		if len(b.ops) > maxRowOps {
-			return nil, unsupported(m.Name, "Matmul.K", "more than %d operations at K=%d, BK=%d", maxRowOps, m.K, m.BK)
+		return next, tok
+	}
+	sum := acc0
+	if m.Unroll {
+		for k0 := int64(0); k0 < int64(m.K); k0 += bk {
+			sum, tok = step(b.constI64("k0", k0, shape1), sum, tok)
+			if len(b.ops) > maxRowOps {
+				return nil, unsupported(m.Name, "Matmul.K", "more than %d operations at K=%d, BK=%d", maxRowOps, m.K, m.BK)
+			}
 		}
+	} else {
+		out := b.forLoop(int64(m.K), bk, []string{sum, tok}, []tileir.Type{tc.f2d, tileir.Token}, func(k0 string, carried []string) []string {
+			next, t := step(b.reshape(k0, i64x1), carried[0], carried[1])
+			return []string{next, t}
+		})
+		sum, tok = out[0], out[1]
 	}
 
 	cRow, cCol := at(tc, tc.rows, rowStart), at(tc, tc.cols, colStart)

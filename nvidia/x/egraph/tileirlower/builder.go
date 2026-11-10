@@ -158,6 +158,37 @@ func (b *tileBuilder) reduceF32(x, combine, identity string) string {
 	return res
 }
 
+// forLoop emits a cuda_tile.for over 0, step, ... below n, as tile<i64>,
+// whose iteration values start as init and have the given types. body
+// emits one iteration, given the induction variable and the iteration
+// values, and returns the values to continue with. forLoop returns the
+// loop's results, one per iteration value.
+func (b *tileBuilder) forLoop(n, step int64, init []string, types []tileir.Type, body func(iv string, carried []string) []string) []string {
+	i64 := tileir.NewTile(nil, tileir.Int64)
+	lo, hi, st := b.constI64("lo", 0, nil), b.constI64("hi", n, nil), b.constI64("step", step, nil)
+	iv := b.ssa("k0")
+	args := []*tileir.Param{{Name: iv, Type: i64.String(), TypeVal: i64}}
+	var carried, results []string
+	for _, t := range types {
+		v := b.ssa("iter")
+		carried = append(carried, v)
+		args = append(args, &tileir.Param{Name: v, Type: t.String(), TypeVal: t})
+		results = append(results, b.ssa("for"))
+	}
+	outer := b.ops
+	b.ops = nil
+	b.emit(nil, "continue", body(iv, carried), "", nil)
+	blk := &tileir.RegionBlock{Args: args, Operations: b.ops}
+	b.ops = outer
+	var ty tileir.Type = tileir.NewFunction(nil, types)
+	if len(types) == 1 {
+		ty = types[0]
+	}
+	op := b.emit(results, "for", append([]string{lo, hi, st}, init...), "", ty)
+	op.Regions = []*tileir.Region{{Blocks: []*tileir.RegionBlock{blk}}}
+	return results
+}
+
 func (b *tileBuilder) reshape(x string, dstTy tileir.Type) string {
 	res := b.ssa("reshape")
 	b.emit([]string{res}, "reshape", []string{x}, "", dstTy)
