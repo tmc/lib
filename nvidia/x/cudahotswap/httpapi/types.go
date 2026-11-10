@@ -65,6 +65,15 @@ type Resources struct {
 	// Stages fixes each stage's builder, schema and named launch resources.
 	// All owners remain live until Handler.Close succeeds.
 	Stages map[string]StageBinding
+	// ReplayLimits bounds the replay policy a client requests in set_check,
+	// record_fixture and record_stage_fixture, since that policy judges the
+	// client's own pushes. Each tolerance is clamped to at most the limit's,
+	// Rounds to at least the limit's, and an Exact limit forces exact
+	// comparison. Nil means cudahotswap.DefaultReplayPolicy.
+	ReplayLimits *cudahotswap.ReplayPolicy
+	// AllowKeepOnFailure honors a client's keep_on_failure. Otherwise it is
+	// cleared, and a failed application check rolls the push back.
+	AllowKeepOnFailure bool
 }
 
 // Argument is a typed scalar or a named application buffer. Supported scalar

@@ -67,7 +67,11 @@ func New(service Service, resources Resources) (*Handler, error) {
 	if len(resources.Checkers)+len(resources.Buffers)+len(resources.Streams)+len(resources.Graphs)+len(resources.Arguments)+len(resources.Stages) > 4096 {
 		return nil, errors.New("httpapi: resource limit exceeded")
 	}
-	copy := Resources{Arguments: make(map[string][]string), Checkers: make(map[string]cudahotswap.Checker), Buffers: cloneMap(resources.Buffers), Streams: cloneMap(resources.Streams), Graphs: cloneMap(resources.Graphs)}
+	limits := cudahotswap.DefaultReplayPolicy()
+	if resources.ReplayLimits != nil {
+		limits = *resources.ReplayLimits
+	}
+	copy := Resources{Arguments: make(map[string][]string), Checkers: make(map[string]cudahotswap.Checker), Buffers: cloneMap(resources.Buffers), Streams: cloneMap(resources.Streams), Graphs: cloneMap(resources.Graphs), ReplayLimits: &limits, AllowKeepOnFailure: resources.AllowKeepOnFailure}
 	for name, kinds := range resources.Arguments {
 		if !validName(name) || len(kinds) > 256 {
 			return nil, errors.New("httpapi: invalid argument binding")
@@ -250,6 +254,17 @@ func decodeRequest(w http.ResponseWriter, r *http.Request, request *Request) err
 	return nil
 }
 
+// limitPolicy clamps a client's replay policy to Resources.ReplayLimits.
+// A NaN tolerance stays NaN, which the service refuses.
+func (h *Handler) limitPolicy(p cudahotswap.ReplayPolicy) cudahotswap.ReplayPolicy {
+	l := h.resources.ReplayLimits
+	p.Rounds = max(p.Rounds, l.Rounds)
+	p.MaxAbs, p.RMS, p.MaxULP = min(p.MaxAbs, l.MaxAbs), min(p.RMS, l.RMS), min(p.MaxULP, l.MaxULP)
+	p.NoiseMaxAbs, p.NoiseRMS = min(p.NoiseMaxAbs, l.NoiseMaxAbs), min(p.NoiseRMS, l.NoiseRMS)
+	p.Exact = p.Exact || l.Exact
+	return p
+}
+
 func (h *Handler) reserve() (string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -318,7 +333,11 @@ func (h *Handler) call(ctx context.Context, method string, q Request) (response 
 		response.Paths, err = h.service.WatchPaths(q.Name)
 		return response, err
 	case "set_check":
-		config := cudahotswap.CheckConfig{Policy: q.Policy, KeepOnFailure: q.KeepOnFailure}
+		config := cudahotswap.CheckConfig{KeepOnFailure: q.KeepOnFailure && h.resources.AllowKeepOnFailure}
+		if q.Policy != nil {
+			p := h.limitPolicy(*q.Policy)
+			config.Policy = &p
+		}
 		if q.Checker != "" {
 			var ok bool
 			config.Checker, ok = h.resources.Checkers[q.Checker]
@@ -400,7 +419,7 @@ func (h *Handler) call(ctx context.Context, method string, q Request) (response 
 		if method == "record_fixture" {
 			fc = cudahotswap.FixtureConfig{Args: args, Outputs: q.Outputs, Launch: cfg, Policy: cudahotswap.DefaultReplayPolicy()}
 			if q.Policy != nil {
-				fc.Policy = *q.Policy
+				fc.Policy = h.limitPolicy(*q.Policy)
 			}
 			for _, b := range q.Buffers {
 				buffer, ok := h.resources.Buffers[b.Name]

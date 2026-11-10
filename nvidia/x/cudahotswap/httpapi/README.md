@@ -101,6 +101,11 @@ require geometry, named stream/buffers and outputs. Checker names and fixture
 handles must already exist on the server. A retention gap is an explicit error
 from wait_for_report, never a fabricated success.
 
+A client's replay policy judges its own pushes, so the server clamps it to
+`Resources.ReplayLimits` (by default `DefaultReplayPolicy`: exact output, no
+noise, at least five rounds), and ignores keep_on_failure unless
+`Resources.AllowKeepOnFailure` is set.
+
 ## Native consumer
 
 The adapter's `TestNativeMacMCPWrongThenCorrect` is explicitly gated by

@@ -147,7 +147,7 @@ func (h *Handler) callStage(ctx context.Context, method string, q Request) (resp
 		}
 		config = cudahotswap.FixtureConfig{Args: make([]any, len(schema.Buffers)), Launch: cudalaunch.Config{Stream: launch.Stream}, Outputs: q.Outputs, Policy: cudahotswap.DefaultReplayPolicy()}
 		if q.Policy != nil {
-			config.Policy = *q.Policy
+			config.Policy = h.limitPolicy(*q.Policy)
 		}
 		for i, b := range q.Buffers {
 			if b.Arg != i || b.Name != binding.BufferNames[i] || b.Bytes != schema.Buffers[i].Bytes {
