@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -124,6 +125,13 @@ func uninstrumentedServeCU(src string) (string, error) {
 		{" SERVE_IKET_SUB_BEGIN(SERVE_IKET_SWIGLU_PACK_STORE)", ""},
 		{" SERVE_IKET_SUB_BEGIN(SERVE_IKET_ARGMAX_VOCAB_SCAN)", ""},
 		{" SERVE_IKET_SUB_BEGIN(SERVE_IKET_ARGMAX_WARP_BLOCK_REDUCE)", ""},
+		{" SERVE_IKET_SUB_PAYLOAD(SERVE_IKET_RMSNORM_BLOCK_REDUCE, scale)", ""},
+		{" SERVE_IKET_SUB_PAYLOAD(SERVE_IKET_RMSNORM_SCALE_PACK_STORE, inv)", ""},
+		{" SERVE_IKET_SUB_PAYLOAD(SERVE_IKET_DECODE_ATTN_Q_SETUP, len)", ""},
+		{" SERVE_IKET_SUB_PAYLOAD(SERVE_IKET_DECODE_ATTN_KV_LOOP_SOFTMAX, m[0])", ""},
+		{" SERVE_IKET_SUB_PAYLOAD(SERVE_IKET_QUANT_FP8_AMAX_REDUCE, max_v)", ""},
+		{" SERVE_IKET_SUB_PAYLOAD(SERVE_IKET_SWIGLU_PACK_STORE, inv)", ""},
+		{" SERVE_IKET_SUB_PAYLOAD(SERVE_IKET_ARGMAX_WARP_BLOCK_REDUCE, index)", ""},
 		{" SERVE_IKET_SUB_END()", ""},
 		{" SERVE_IKET_END()", ""},
 	}
@@ -450,5 +458,69 @@ func TestServeIKETEnginePath(t *testing.T) {
 	}
 	if _, err := cudaotlp.InspectExport(spans); err != nil {
 		t.Error(err)
+	}
+}
+
+// TestServeIKETPayloadSummaries checks that the kernel span carries the
+// per-stage summary of the register payloads SERVE_IKET_SUB_PAYLOAD
+// records, only when the trace options ask for payloads.
+func TestServeIKETPayloadSummaries(t *testing.T) {
+	step := &serveStep{
+		cfg:    ModelConfig{HiddenSize: 512, IntermediateSize: 1024, NumHiddenLayers: 1, NumAttentionHeads: 8, NumKeyValueHeads: 2, VocabSize: 256, MaxSeqLen: 256},
+		layers: make([]serveLayer, 1),
+		iket:   &serveIKET{gemmTimestamps: true, lastGEMMTicks: [][2]uint64{{1600, 2500}, {3800, 4700}, {5100, 6400}, {6900, 7900}, {8300, 9400}}},
+	}
+	names := []string{"embed_lookup", "rmsnorm", "rope_kv_store", "decode_attention", "decode_attn_combine", "swiglu", "argmax_reduce"}
+	var ranges []iket.Range
+	for _, r := range [][3]uint64{{0, 1000, 1200}, {1, 1300, 1500}, {2, 2600, 2800}, {3, 2900, 3400}, {4, 3500, 3700}, {1, 4800, 5000}, {5, 6500, 6800}, {1, 8000, 8200}, {6, 9500, 9800}} {
+		ranges = append(ranges, iket.Range{RangeNameIdx: int(r[0]), RangeScope: iket.ScopeIntraWarp, RangeType: iket.RangePushPop, StartTs: r[1], EndTs: r[2], WarpLocIdxs: []int{0}})
+	}
+	tr := &iket.Trace{
+		StringTable:   names,
+		LocationTable: []iket.Location{{CTAID: [3]int{0, 0, 0}}},
+		Launches: []iket.Launch{{
+			KernelName: "llama_serve_decode_step", GridDimX: 4, GridDimY: 2, GridDimZ: 1, BlockDimX: 1024, BlockDimY: 1, BlockDimZ: 1, Ranges: ranges,
+			Markers: []iket.Marker{
+				{MarkerNameIdx: 1, Timestamp: 1400, PayloadType: iket.PayloadFP32, PayloadVal: iket.Float64Payload(0.25)},
+				// Inside rope_kv_store, not an rmsnorm range: no kernel owns it.
+				{MarkerNameIdx: 1, Timestamp: 2700, PayloadType: iket.PayloadFP32, PayloadVal: iket.Float64Payload(9)},
+				{MarkerNameIdx: 6, Timestamp: 9700, PayloadType: iket.PayloadI32, PayloadVal: iket.Int64Payload(128000)},
+			},
+		}},
+	}
+	for _, payloads := range []bool{false, true} {
+		spans, _, err := step.stepHierarchyToOTLP(serveShape{rows: 1, outputs: 1, singles: 1}, tr, &ServeStepOTLPOptions{
+			TraceID: "4bf92f3577b34da6a3ce929d0e0e4736", Phase: "decode", BatchRows: 1,
+			Calibration: &iket.ClockCalibration{HostBaseNs: 1_000_000_000, DeviceBaseNs: 1000, Scale: 1},
+			TraceOpts:   &IKETTraceOptions{Level: "full", Payloads: payloads},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := make(map[string][]any)
+		for _, s := range spans {
+			if s.Attrs["span_kind"] != cudaotlp.SpanKindKernel {
+				continue
+			}
+			for _, k := range []string{"iket.rmsnorm.payload_p50", "iket.rmsnorm.payload_max", "iket.argmax_reduce.payload_max"} {
+				if v, ok := s.Attrs[k]; ok {
+					got[k] = append(got[k], v)
+				}
+			}
+		}
+		want := map[string][]any{}
+		if payloads {
+			want = map[string][]any{
+				"iket.rmsnorm.payload_p50":       {0.25},
+				"iket.rmsnorm.payload_max":       {0.25},
+				"iket.argmax_reduce.payload_max": {float64(128000)},
+			}
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("payloads=%v: kernel payload summaries %v, want %v", payloads, got, want)
+		}
+		if _, err := cudaotlp.InspectExport(spans); err != nil {
+			t.Error(err)
+		}
 	}
 }

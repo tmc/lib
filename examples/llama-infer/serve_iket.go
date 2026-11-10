@@ -14,6 +14,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -2643,6 +2644,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 						BlockDimY:  op.block[1],
 						BlockDimZ:  op.block[2],
 						Ranges:     op.ranges,
+						Markers:    stageMarkers(tr, op.ranges),
 					},
 				},
 			}
@@ -2758,6 +2760,11 @@ func (s *serveStep) stepHierarchyToOTLP(
 						kernelAttrs["iket."+cat+".p50_ns"] = int64(sum.P50DurNs)
 						kernelAttrs["iket."+cat+".p99_ns"] = int64(sum.P99DurNs)
 						kernelAttrs["iket."+cat+".max_ns"] = int64(sum.MaxDurNs)
+					}
+					if traceOpts.Payloads && sum.PayloadCount > 0 {
+						kernelAttrs["iket."+sum.StageName+".payload_min"] = sum.PayloadMin
+						kernelAttrs["iket."+sum.StageName+".payload_p50"] = sum.PayloadP50
+						kernelAttrs["iket."+sum.StageName+".payload_max"] = sum.PayloadMax
 					}
 				}
 
@@ -3857,4 +3864,36 @@ func writeFailedStepJSONL(path string, span cudaotlp.Span) error {
 		return err
 	}
 	return errors.Join(cudaotlp.WriteSpansJSONL(f, []cudaotlp.Span{span}), f.Close())
+}
+
+// stageMarkers returns the markers of tr that lie inside one of ranges on
+// the same warp and under the same name, as SERVE_IKET_SUB_PAYLOAD records
+// a register payload inside its stage.
+func stageMarkers(tr *iket.Trace, ranges []iket.Range) []iket.Marker {
+	type key struct{ loc, name int }
+	byKey := make(map[key][]iket.Range)
+	for _, r := range ranges {
+		k := key{r.PrimaryLocIdx(), r.RangeNameIdx}
+		byKey[k] = append(byKey[k], r)
+	}
+	var out []iket.Marker
+	add := func(ms []iket.Marker) {
+		for _, m := range ms {
+			for _, r := range byKey[key{m.LocIdx, m.MarkerNameIdx}] {
+				if m.Timestamp >= r.StartTs && m.Timestamp <= r.EndTs {
+					out = append(out, m)
+					break
+				}
+			}
+		}
+	}
+	for _, l := range tr.Launches {
+		add(l.Markers)
+	}
+	for _, k := range slices.Sorted(maps.Keys(tr.GraphLaunches)) {
+		for _, l := range tr.GraphLaunches[k] {
+			add(l.Markers)
+		}
+	}
+	return out
 }

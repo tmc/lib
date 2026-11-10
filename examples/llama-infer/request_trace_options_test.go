@@ -158,13 +158,13 @@ func requestProfileFixture() []cudaotlp.Span {
 	}
 	step := span("step", "", "step", 100, 1000, nil)
 	layer := span("layer", step.SpanID, "layer", 100, 1000, map[string]any{"layer.index": 0})
-	kernel := span("kernel", layer.SpanID, "kernel", 100, 1000, map[string]any{"kernel.name": "ServeRMSNorm"})
+	kernel := span("kernel", layer.SpanID, "kernel", 100, 1000, map[string]any{"kernel.name": "ServeRMSNorm", "iket.rmsnorm.block_reduce.payload_p50": 0.5})
 	warp := func(id string, index int, end uint64) cudaotlp.Span {
 		return span(id, kernel.SpanID, "iket_stage", 100, end, map[string]any{"stage_name": "rmsnorm", "warp_id": index, "block_id": 0, "cta_x": 0, "cta_y": 0, "cta_z": 0, "duration_ns": end - 100, "iket_depth": 0})
 	}
 	a, b := warp("fast", 0, 200), warp("slow", 1, 400)
 	sub := span("sub", b.SpanID, "iket_stage", 150, 250, map[string]any{"stage_name": "rmsnorm.load_sum_sq", "warp_id": 1, "block_id": 0, "cta_x": 0, "cta_y": 0, "cta_z": 0, "duration_ns": 100, "iket_depth": 1})
-	sub.Events = []cudaotlp.Event{{Name: "payload", Time: 200, Attrs: map[string]any{"payload_type": 1, "payload_val": "42"}}}
+	sub.Events = []cudaotlp.Event{{Name: "payload", Time: 200, Attrs: map[string]any{"payload_type": 1, "payload_val": "42", "payload_value": 42.0}}}
 	return []cudaotlp.Span{step, layer, kernel, a, b, sub}
 }
 func TestRequestTraceGranularity(t *testing.T) {
@@ -205,12 +205,25 @@ func TestRequestTraceGranularity(t *testing.T) {
 					t.Fatalf("missing distribution %+v", kernel)
 				}
 			}
+			payloads := 0
 			for _, s := range out {
+				attrs := []map[string]any{s.Attrs}
 				for _, ev := range s.Events {
-					if !tc.payload && ev.Attrs["payload_val"] != nil {
-						t.Fatal("payload leaked below full")
+					attrs = append(attrs, ev.Attrs)
+				}
+				for _, a := range attrs {
+					for _, k := range []string{"payload_val", "payload_value", "iket.rmsnorm.block_reduce.payload_p50"} {
+						if a[k] != nil {
+							payloads++
+						}
 					}
 				}
+			}
+			if !tc.payload && payloads != 0 {
+				t.Fatalf("%d payload attributes leaked below full", payloads)
+			}
+			if tc.payload && payloads != 3 {
+				t.Fatalf("full kept %d payload attributes, want 3", payloads)
 			}
 			after, _ := json.Marshal(in)
 			if !bytes.Equal(before, after) {

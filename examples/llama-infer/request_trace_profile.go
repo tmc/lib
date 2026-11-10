@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"maps"
+	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
 )
@@ -79,12 +80,10 @@ func filterRequestTrace(input []cudaotlp.Span, o IKETTraceOptions) ([]cudaotlp.S
 		s.Attrs = maps.Clone(s.Attrs)
 		s.Events = append([]cudaotlp.Event(nil), s.Events...)
 		if !o.Payloads {
-			delete(s.Attrs, "payload_type")
-			delete(s.Attrs, "payload_val")
+			deletePayloadAttrs(s.Attrs)
 			for i := range s.Events {
 				s.Events[i].Attrs = maps.Clone(s.Events[i].Attrs)
-				delete(s.Events[i].Attrs, "payload_type")
-				delete(s.Events[i].Attrs, "payload_val")
+				deletePayloadAttrs(s.Events[i].Attrs)
 			}
 		}
 		scoped = append(scoped, s)
@@ -197,4 +196,17 @@ func (o IKETTraceOptions) headerValue() string {
 		value += fmt.Sprintf(";max_spans=%d", o.MaxSpans)
 	}
 	return value
+}
+
+// deletePayloadAttrs deletes the IKET register payload attributes from
+// attrs: a stage's or event's payload and a kernel's per-stage payload
+// summaries.
+func deletePayloadAttrs(attrs map[string]any) {
+	for k := range attrs {
+		switch {
+		case k == "payload_type", k == "payload_val", k == "payload_value",
+			strings.HasPrefix(k, "iket.") && (strings.HasSuffix(k, ".payload_min") || strings.HasSuffix(k, ".payload_p50") || strings.HasSuffix(k, ".payload_max")):
+			delete(attrs, k)
+		}
+	}
 }
