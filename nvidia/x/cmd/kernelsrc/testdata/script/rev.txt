@@ -1,0 +1,114 @@
+# kernelsrc generates a kernel's source as of a revision, from the module
+# holding the package and the local modules it replaces.
+
+cd repo
+exec git init -q -b main
+exec git add -A
+exec git -c user.name=t -c user.email=t@example.com commit -q -m one
+exec git tag one
+cp ../two.go gen/k/k.go
+exec git add -A
+exec git -c user.name=t -c user.email=t@example.com commit -q -m two
+cd $WORK
+
+exec kernelsrc -repo repo -rev one -pkg example.com/gen/k -call 'k.Source("add")'
+cmp stdout want-one.cu
+stderr '^kernelsrc: rev [0-9a-f]{40} entry k_add sha256 [0-9a-f]{64}$'
+
+exec kernelsrc -repo repo/gen -rev main -pkg example.com/gen/k -call 'k.Source("add")'
+cmp stdout want-two.cu
+
+# A package in a module nested inside another is built with the inner
+# module's replacements.
+exec kernelsrc -repo repo -rev one -pkg example.com/gen/k/nested -call 'nested.Source()'
+stdout '^// nested$'
+
+# -check compares with a copy, such as one kept in testdata.
+exec kernelsrc -repo repo -rev one -pkg example.com/gen/k -call 'k.Source("add")' -check want-one.cu
+! stdout .
+! exec kernelsrc -repo repo -rev main -pkg example.com/gen/k -call 'k.Source("add")' -check want-one.cu
+stderr 'want-one.cu has sha256 [0-9a-f]{64}, not the source at [0-9a-f]{12}'
+
+# The generator's error, and a call that does not compile, fail.
+! exec kernelsrc -repo repo -rev one -pkg example.com/gen/k -call 'k.Source("mul")'
+stderr 'no kernel "mul"'
+! exec kernelsrc -repo repo -rev one -pkg example.com/gen/k -call 'k.Nope()'
+stderr 'run k.Nope\(\) at [0-9a-f]{12}'
+
+! exec kernelsrc -repo repo -rev one -pkg example.com/other -call 'other.F()'
+stderr 'no module at [0-9a-f]{12} holds example.com/other'
+! exec kernelsrc -repo repo -rev one -pkg example.com/gen/k
+stderr 'usage'
+
+-- repo/gen/go.mod --
+module example.com/gen
+
+go 1.21
+
+require example.com/body v0.0.0
+
+replace example.com/body => ../body
+-- repo/gen/k/k.go --
+package k
+
+import (
+	"fmt"
+
+	"example.com/body"
+)
+
+func Source(name string) (string, string, error) {
+	if name != "add" {
+		return "", "", fmt.Errorf("no kernel %q", name)
+	}
+	return "extern \"C\" __global__ void k_add(float *x) { " + body.Add + " }\n", "k_add", nil
+}
+-- repo/gen/k/nested/go.mod --
+module example.com/gen/k/nested
+
+go 1.21
+
+require example.com/extra v0.0.0
+
+replace example.com/extra => ../../../extra
+-- repo/gen/k/nested/nested.go --
+package nested
+
+import "example.com/extra"
+
+func Source() (string, string, error) { return extra.Comment, "nested", nil }
+-- repo/extra/go.mod --
+module example.com/extra
+
+go 1.21
+-- repo/extra/extra.go --
+package extra
+
+const Comment = "// nested\n"
+-- repo/body/go.mod --
+module example.com/body
+
+go 1.21
+-- repo/body/body.go --
+package body
+
+const Add = "x[0] += 1;"
+-- two.go --
+package k
+
+import (
+	"fmt"
+
+	"example.com/body"
+)
+
+func Source(name string) (string, string, error) {
+	if name != "add" {
+		return "", "", fmt.Errorf("no kernel %q", name)
+	}
+	return "extern \"C\" __global__ void k_add(float *x) { " + body.Add + " x[1] = 0; }\n", "k_add", nil
+}
+-- want-one.cu --
+extern "C" __global__ void k_add(float *x) { x[0] += 1; }
+-- want-two.cu --
+extern "C" __global__ void k_add(float *x) { x[0] += 1; x[1] = 0; }
