@@ -48,10 +48,14 @@ var (
 // where BaseHostNs is DeviceBaseNs + OffsetNs when OffsetNs != 0, and
 // HostBaseNs otherwise.
 //
-// UncertaintyNs bounds the calibration error (half the minimum host-device-host
-// round trip plus one device %globaltimer tick, plus bounded drift when Scale
-// is not fit over a multi-second window). Any derived host-device gap smaller
-// than UncertaintyNs must be treated as unresolved via [ClockCalibration.ResolveGapNs].
+// UncertaintyNs bounds the calibration error at HostBaseNs (half the minimum
+// host-device-host round trip plus one device %globaltimer tick, plus bounded
+// drift across the sample window when Scale is not fit over a multi-second
+// window). The host clock keeps drifting against %globaltimer after the
+// calibration: NTP slews CLOCK_MONOTONIC by tens of ppm. DriftBoundPPM bounds
+// that rate, and [ClockCalibration.UncertaintyAtNs] grows the bound with the
+// host time elapsed since HostBaseNs. Any derived host-device gap smaller than
+// the uncertainty must be treated as unresolved via [ClockCalibration.ResolveGapNs].
 type ClockCalibration struct {
 	Rank                int     `json:"rank"`
 	HostBaseNs          uint64  `json:"host_base_ns"`
@@ -68,6 +72,7 @@ type ClockCalibration struct {
 	FittedDriftPPM      float64 `json:"fitted_drift_ppm,omitempty"`
 	DriftUncertaintyPPM float64 `json:"drift_uncertainty_ppm,omitempty"`
 	DriftUnresolved     bool    `json:"drift_unresolved,omitempty"`
+	DriftBoundPPM       float64 `json:"drift_bound_ppm,omitempty"`
 }
 
 // Validate checks that c has a non-negative rank and a finite, non-negative scale.
@@ -109,6 +114,19 @@ func (c ClockCalibration) effectiveHostBaseNs() (uint64, int64) {
 		return uint64(baseSigned), baseSigned
 	}
 	return c.HostBaseNs, int64(c.HostBaseNs)
+}
+
+// UncertaintyAtNs returns the uncertainty of a timestamp mapped to host time
+// hostNs: UncertaintyNs plus DriftBoundPPM times the host time between
+// HostBaseNs and hostNs, in either direction. When DriftBoundPPM is zero it
+// returns UncertaintyNs.
+func (c ClockCalibration) UncertaintyAtNs(hostNs uint64) uint64 {
+	if c.DriftBoundPPM <= 0 || hostNs == 0 {
+		return c.UncertaintyNs
+	}
+	base, _ := c.effectiveHostBaseNs()
+	driftNs := math.Ceil(float64(absDiffU64(hostNs, base)) * c.DriftBoundPPM / 1e6)
+	return c.UncertaintyNs + uint64(driftNs)
 }
 
 // MapTimestamp converts a device %globaltimer timestamp into calibrated host
@@ -233,42 +251,46 @@ func (g HostDeviceGap) ApplyAttrs(attrs map[string]any, prefix string) {
 // If gapNs < 0, c.UncertaintyNs == 0, or uint64(gapNs) < c.UncertaintyNs, the
 // returned HostDeviceGap has Unresolved = true and DurationNs = 0.
 func (c ClockCalibration) ResolveGapNs(gapNs int64) HostDeviceGap {
-	if c.UncertaintyNs == 0 || gapNs < 0 || uint64(gapNs) < c.UncertaintyNs {
+	return resolveGapNs(gapNs, c.UncertaintyNs)
+}
+
+func resolveGapNs(gapNs int64, u uint64) HostDeviceGap {
+	if u == 0 || gapNs < 0 || uint64(gapNs) < u {
 		return HostDeviceGap{
 			RawGapNs:      gapNs,
 			DurationNs:    0,
-			UncertaintyNs: c.UncertaintyNs,
+			UncertaintyNs: u,
 			Unresolved:    true,
 		}
 	}
 	return HostDeviceGap{
 		RawGapNs:      gapNs,
 		DurationNs:    uint64(gapNs),
-		UncertaintyNs: c.UncertaintyNs,
+		UncertaintyNs: u,
 		Unresolved:    false,
 	}
 }
 
 // ResolveHostToDeviceGap computes the gap from hostNs to calibratedDeviceNs
 // (or maps deviceTick if calibratedDeviceNs is in the uncalibrated device domain)
-// and marks it unresolved when smaller than c.UncertaintyNs.
+// and marks it unresolved when smaller than c.UncertaintyAtNs(hostNs).
 func (c ClockCalibration) ResolveHostToDeviceGap(hostNs, calibratedDeviceNs uint64) HostDeviceGap {
 	devHostNs := calibratedDeviceNs
 	if c.EffectiveOffsetNs() > 0 && calibratedDeviceNs < hostNs/2 {
 		devHostNs = c.MapTimestamp(calibratedDeviceNs)
 	}
-	return c.ResolveGapNs(int64(devHostNs) - int64(hostNs))
+	return resolveGapNs(int64(devHostNs)-int64(hostNs), c.UncertaintyAtNs(hostNs))
 }
 
 // ResolveDeviceToHostGap computes the gap from calibratedDeviceNs to hostNs
 // (or maps deviceTick if calibratedDeviceNs is in the uncalibrated device domain)
-// and marks it unresolved when smaller than c.UncertaintyNs.
+// and marks it unresolved when smaller than c.UncertaintyAtNs(hostNs).
 func (c ClockCalibration) ResolveDeviceToHostGap(calibratedDeviceNs, hostNs uint64) HostDeviceGap {
 	devHostNs := calibratedDeviceNs
 	if c.EffectiveOffsetNs() > 0 && calibratedDeviceNs < hostNs/2 {
 		devHostNs = c.MapTimestamp(calibratedDeviceNs)
 	}
-	return c.ResolveGapNs(int64(hostNs) - int64(devHostNs))
+	return resolveGapNs(int64(hostNs)-int64(devHostNs), c.UncertaintyAtNs(hostNs))
 }
 
 // ClockSample is one host-bracketed device %globaltimer reading.
@@ -326,8 +348,10 @@ type CalibrationConfig struct {
 	// MinFitSpanNs is the minimum host time span across samples required to
 	// fit Scale via linear regression. When 0, DefaultMinFitSpanNs (2s) is used.
 	MinFitSpanNs uint64
-	// MaxDriftPpm is the clock drift bound in parts per million folded into
-	// UncertaintyNs when the sample span is shorter than MinFitSpanNs.
+	// MaxDriftPpm is the clock drift bound in parts per million. It is
+	// folded into UncertaintyNs when the sample span is shorter than
+	// MinFitSpanNs, and it is the calibration's DriftBoundPPM, the rate at
+	// which uncertainty grows with host time elapsed since the calibration.
 	// When <= 0, DefaultMaxDriftPpm (100 ppm) is used.
 	MaxDriftPpm float64
 }
@@ -513,6 +537,7 @@ func CalibrateFromSamples(samples []ClockSample, cfg CalibrationConfig) (ClockCa
 		FittedDriftPPM:      fittedDriftPPM,
 		DriftUncertaintyPPM: driftUncertaintyPPM,
 		DriftUnresolved:     driftUnresolved,
+		DriftBoundPPM:       cfg.MaxDriftPpm,
 	}
 	if err := cal.Validate(); err != nil {
 		return ClockCalibration{}, err
@@ -661,6 +686,8 @@ func (c ClockCalibration) VerifySleepBracket(
 	if u == 0 {
 		u = 1000
 	}
+	// Add the drift since calibration at the farther sleep endpoint.
+	u += max(c.UncertaintyAtNs(hostSleepStartNs), c.UncertaintyAtNs(hostSleepEndNs)) - c.UncertaintyNs
 
 	// 1. First kernel ran BEFORE the host sleep began: calFirst <= hostSleepStartNs + u.
 	if calFirst > hostSleepStartNs+u {
@@ -771,9 +798,10 @@ type CausalStepStitch struct {
 // Validate populates calibrated kernel timestamps, host-device gaps, and
 // external correlation coverage on s, and verifies causal stitch invariants:
 //   - Every kernel's calibrated start is not preceded by the end of the host
-//     launch span that dispatched it (beyond Calibration.UncertaintyNs).
+//     launch span that dispatched it (beyond Calibration.UncertaintyAtNs of
+//     that host time).
 //   - Every kernel's calibrated end does not exceed the host step completion
-//     timestamp (beyond Calibration.UncertaintyNs).
+//     timestamp (beyond Calibration.UncertaintyAtNs of that host time).
 //   - Every child IKET stage span lies within its parent kernel's calibrated
 //     interval (within Calibration.UncertaintyNs).
 func (s *CausalStepStitch) Validate() error {
@@ -853,18 +881,20 @@ func (s *CausalStepStitch) Validate() error {
 		}
 		if launchRef > 0 {
 			k.LaunchGap = s.Calibration.ResolveHostToDeviceGap(launchRef, k.CalibratedStart)
-			if k.CalibratedStart+u < launchRef {
+			if uLaunch := s.Calibration.UncertaintyAtNs(launchRef); k.CalibratedStart+uLaunch < launchRef {
 				return fmt.Errorf(
 					"%w: step %q kernel %q calibrated start %d ns (uncertainty %d ns) precedes host launch %d ns (host span ends after launched kernel starts)",
-					ErrCausalStitchViolation, s.StepID, k.Name, k.CalibratedStart, u, launchRef,
+					ErrCausalStitchViolation, s.StepID, k.Name, k.CalibratedStart, uLaunch, launchRef,
 				)
 			}
 		}
-		if s.HostEndNs > 0 && k.CalibratedEnd > s.HostEndNs+u {
-			return fmt.Errorf(
-				"%w: step %q kernel %q calibrated end %d ns (uncertainty %d ns) exceeds host step end %d ns",
-				ErrCausalStitchViolation, s.StepID, k.Name, k.CalibratedEnd, u, s.HostEndNs,
-			)
+		if s.HostEndNs > 0 {
+			if uEnd := s.Calibration.UncertaintyAtNs(s.HostEndNs); k.CalibratedEnd > s.HostEndNs+uEnd {
+				return fmt.Errorf(
+					"%w: step %q kernel %q calibrated end %d ns (uncertainty %d ns) exceeds host step end %d ns",
+					ErrCausalStitchViolation, s.StepID, k.Name, k.CalibratedEnd, uEnd, s.HostEndNs,
+				)
+			}
 		}
 
 		if k.StageCount > 0 && k.MinStageStart > 0 && k.MaxStageEnd > 0 {

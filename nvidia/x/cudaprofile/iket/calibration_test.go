@@ -46,6 +46,19 @@ func ExampleMeasureClockCalibration() {
 	// offset_ns=1000000000 uncertainty_ns=604 min_rtt_ns=1200 scale=1.0
 }
 
+func ExampleClockCalibration_UncertaintyAtNs() {
+	cal := iket.ClockCalibration{
+		HostBaseNs:    10_000_000_000,
+		UncertaintyNs: 3_300,
+		Scale:         1.0,
+		DriftBoundPPM: 100,
+	}
+	// 0.5 s after calibration, 100 ppm of drift adds 50 us.
+	fmt.Println(cal.UncertaintyAtNs(10_000_000_000), cal.UncertaintyAtNs(10_500_000_000))
+	// Output:
+	// 3300 53300
+}
+
 func ExampleClockCalibration_ResolveHostToDeviceGap() {
 	cal := iket.ClockCalibration{
 		OffsetNs:      1_000_000_000,
