@@ -531,11 +531,11 @@ func TestServeIKETDrainAndOTLP(t *testing.T) {
 
 func TestServeIKETRegisterPayloadCapture(t *testing.T) {
 	if strings.TrimSpace(os.Getenv("LLAMA_MODEL_PATH")) == "" {
-		t.Fatal("LLAMA_MODEL_PATH is required")
+		t.Skip("LLAMA_MODEL_PATH is required for native capture")
 	}
 	dir := strings.TrimSpace(os.Getenv("LLAMA_IKET_EXPORT_DIR"))
 	if dir == "" {
-		t.Fatal("LLAMA_IKET_EXPORT_DIR is required")
+		t.Skip("LLAMA_IKET_EXPORT_DIR is required for native capture")
 	}
 	for _, tc := range []struct{ name, spec string }{
 		{"full_on", "level=full;max_spans=0"},
