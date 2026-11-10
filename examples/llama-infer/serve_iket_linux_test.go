@@ -1800,7 +1800,9 @@ func TestServeIKETGraphReplayGEMMTimestampsGPU(t *testing.T) {
 	defer tsBracket.close()
 
 	// 1. Positive control: 3 spin kernels of known fixed durations (50 us, 100 us, 150 us)
-	// timed eagerly vs under CUDA Graph replay using the 1-thread %globaltimer timestamp kernel.
+	// timed eagerly and under CUDA Graph replay using the 1-thread %globaltimer timestamp
+	// kernel. Each spin kernel records its own %globaltimer duration, the control each
+	// bracket is checked against (see checkSpinBracket).
 	spinCompiled, err := nvrtcx.Compile(
 		serveSpinHelperCUDA,
 		nvrtcx.WithName("serve_spin_helper.cu"),
@@ -1818,13 +1820,15 @@ func TestServeIKETGraphReplayGEMMTimestampsGPU(t *testing.T) {
 	if err != nil {
 		t.Fatalf("bind ServeSpinGlobaltimer: %v", err)
 	}
-	spinSink := cudamem.AllocIn[uint64](step.arena, "serve-spin-sink", 1)
-	if err := step.arena.Err(); err != nil {
-		t.Fatalf("alloc spinSink: %v", err)
-	}
 	targetDurs := []uint64{50_000, 100_000, 150_000}
+	spinSinks := cudamem.AllocIn[uint64](step.arena, "serve-spin-sinks", len(targetDurs))
+	if err := step.arena.Err(); err != nil {
+		t.Fatalf("alloc spinSinks: %v", err)
+	}
 	eagerDurs := make([]uint64, len(targetDurs))
 	replayDurs := make([]uint64, len(targetDurs))
+	eagerSpins := make([]uint64, len(targetDurs))
+	replaySpins := make([]uint64, len(targetDurs))
 
 	err = dev.WithContext(func() error {
 		if err := step.iket.resetAsync(step.stream); err != nil {
@@ -1834,7 +1838,7 @@ func TestServeIKETGraphReplayGEMMTimestampsGPU(t *testing.T) {
 			if err := step.iket.stampGEMMTick(step.stream, int32(2*i)); err != nil {
 				return err
 			}
-			if err := cudalaunch.OwnedKernel(spinFn).On(step.stream).Grid(1, 1, 1).Block(1, 1, 1).Launch(waitNs, spinSink); err != nil {
+			if err := cudalaunch.OwnedKernel(spinFn).On(step.stream).Grid(1, 1, 1).Block(1, 1, 1).Launch(waitNs, spinSinks.Slice(i, i+1)); err != nil {
 				return err
 			}
 			if err := step.iket.stampGEMMTick(step.stream, int32(2*i+1)); err != nil {
@@ -1850,6 +1854,9 @@ func TestServeIKETGraphReplayGEMMTimestampsGPU(t *testing.T) {
 		for i := range targetDurs {
 			eagerDurs[i] = step.iket.hostGEMMTicksDrain[2*i+1] - step.iket.hostGEMMTicksDrain[2*i]
 		}
+		if err := spinSinks.CopyToHost(eagerSpins); err != nil {
+			return err
+		}
 
 		var capErr error
 		g, cerr := cudagraph.CaptureWithMode(step.stream, 1 /* StreamCaptureModeThreadLocal */, func() {
@@ -1858,7 +1865,7 @@ func TestServeIKETGraphReplayGEMMTimestampsGPU(t *testing.T) {
 					capErr = err
 					return
 				}
-				if err := cudalaunch.OwnedKernel(spinFn).On(step.stream).Grid(1, 1, 1).Block(1, 1, 1).Launch(waitNs, spinSink); err != nil {
+				if err := cudalaunch.OwnedKernel(spinFn).On(step.stream).Grid(1, 1, 1).Block(1, 1, 1).Launch(waitNs, spinSinks.Slice(i, i+1)); err != nil {
 					capErr = err
 					return
 				}
@@ -1897,19 +1904,23 @@ func TestServeIKETGraphReplayGEMMTimestampsGPU(t *testing.T) {
 		for i := range targetDurs {
 			replayDurs[i] = step.iket.hostGEMMTicksDrain[2*i+1] - step.iket.hostGEMMTicksDrain[2*i]
 		}
-		return nil
+		return spinSinks.CopyToHost(replaySpins)
 	})
 	if err != nil {
 		t.Fatalf("spin positive control: %v", err)
 	}
 	for i, want := range targetDurs {
-		relDiff := math.Abs(float64(replayDurs[i])-float64(eagerDurs[i])) / float64(eagerDurs[i])
-		t.Logf("SPIN_POSITIVE_CONTROL node=%d target_ns=%d eager_ns=%d replay_ns=%d rel_diff=%.4f",
-			i, want, eagerDurs[i], replayDurs[i], relDiff)
-		if relDiff > 0.15 {
-			t.Fatalf("spin node %d replay_ns=%d differs from eager_ns=%d by %.2f%% (> 15%%)",
-				i, replayDurs[i], eagerDurs[i], relDiff*100)
+		t.Logf("SPIN_POSITIVE_CONTROL node=%d target_ns=%d eager_ns=%d eager_spin_ns=%d replay_ns=%d replay_spin_ns=%d",
+			i, want, eagerDurs[i], eagerSpins[i], replayDurs[i], replaySpins[i])
+		if err := checkSpinBracket(want, eagerSpins[i], eagerDurs[i], false); err != nil {
+			t.Errorf("spin node %d eager: %v", i, err)
 		}
+		if err := checkSpinBracket(want, replaySpins[i], replayDurs[i], true); err != nil {
+			t.Errorf("spin node %d replay: %v", i, err)
+		}
+	}
+	if t.Failed() {
+		t.FailNow()
 	}
 
 	// 2. Negative control: disable IKET and verify coverage reports 0 and "off".
