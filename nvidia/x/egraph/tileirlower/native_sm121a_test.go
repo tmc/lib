@@ -2,7 +2,6 @@ package tileirlower
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -120,8 +119,9 @@ func (g *nativeGPU) load(cubin []byte, name string) *cuda.Kernel {
 }
 
 // assemble assembles bytecode with tileiras for sm_121, loads the CUBIN
-// and returns the kernel called name.
-func (g *nativeGPU) assemble(bc []byte, name string) *cuda.Kernel {
+// and returns the kernel called name and the block it must be launched
+// with: tileiras fixes the block size in the CUBIN (EIATTR_REQNTID).
+func (g *nativeGPU) assemble(bc []byte, name string) (*cuda.Kernel, [3]uint32) {
 	g.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -129,7 +129,15 @@ func (g *nativeGPU) assemble(bc []byte, name string) *cuda.Kernel {
 	if err != nil {
 		g.t.Fatalf("tileiras: %v", err)
 	}
-	return g.load(res.CUBIN, name)
+	req, err := requiredBlock(res.CUBIN, name)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	block := tileBlock(req)
+	if err := checkBlock(req, block); err != nil {
+		g.t.Fatal(err)
+	}
+	return g.load(res.CUBIN, name), block
 }
 
 // deviceTime returns the device time of one call of launch, averaged over
@@ -246,7 +254,7 @@ func TestTileIRASNativeSM121ABenchmark(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			tile := g.assemble(bc, k.Name)
+			tile, tileBlk := g.assemble(bc, k.Name)
 
 			body, err := k.CUDA()
 			if err != nil {
@@ -303,10 +311,8 @@ func TestTileIRASNativeSM121ABenchmark(t *testing.T) {
 					cudaArgs = append(cudaArgs, cudaOut[o.Name])
 				}
 				grid, block := k.Grid(rows)
-				// A Tile IR kernel sets its own block size; it is launched
-				// with one thread per tile block, as tileir's native tests do.
 				runTile := func() error {
-					return cudalaunch.Kernel(tile.Raw()).Grid(uint32(rows), 1, 1).Block(1, 1, 1).On(g.stream).Launch(tileArgs...)
+					return cudalaunch.Kernel(tile.Raw()).Grid(uint32(rows), 1, 1).Block(tileBlk[0], tileBlk[1], tileBlk[2]).On(g.stream).Launch(tileArgs...)
 				}
 				runCUDA := func() error {
 					return cudalaunch.Kernel(nv.Raw()).Grid(uint32(grid[0]), uint32(grid[1]), uint32(grid[2])).
@@ -375,10 +381,10 @@ func TestTileIRASNativeSM121AMatmul(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				k := g.assemble(bc, fmt.Sprintf("%s_unroll_%v", m.Name, unroll))
-				dc := g.upload(nan) // each form starts from NaN, so a missed store shows
+				k, blk := g.assemble(bc, m.Name) // LowerMatmul's entry is m.Name in both forms
+				dc := g.upload(nan)              // each form starts from NaN, so a missed store shows
 				runs[i] = func() error {
-					return cudalaunch.Kernel(k.Raw()).Grid(uint32(grid[0]), uint32(grid[1]), 1).Block(1, 1, 1).On(g.stream).Launch(dc, da, db)
+					return cudalaunch.Kernel(k.Raw()).Grid(uint32(grid[0]), uint32(grid[1]), 1).Block(blk[0], blk[1], blk[2]).On(g.stream).Launch(dc, da, db)
 				}
 				if err := runs[i](); err != nil {
 					t.Fatal(err)
@@ -389,7 +395,7 @@ func TestTileIRASNativeSM121AMatmul(t *testing.T) {
 				if err != nil {
 					t.Fatalf("unroll=%v: %v", unroll, err)
 				}
-				t.Logf("unroll=%v: %d bytes, registers %d, max |C-ref| %.3g", unroll, len(bc), registers(t, k), diff)
+				t.Logf("unroll=%v: %d bytes, block %v, registers %d, max |C-ref| %.3g", unroll, len(bc), blk, registers(t, k), diff)
 			}
 			t.Logf("loop and unrolled C bit-identical: %v", slices.EqualFunc(outs[0], outs[1], func(x, y float32) bool { return math.Float32bits(x) == math.Float32bits(y) }))
 			s := g.abba(runs[1], runs[0])
