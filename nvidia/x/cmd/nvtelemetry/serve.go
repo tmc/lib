@@ -361,8 +361,8 @@ func (l *serveLifecycle) result() error {
 }
 
 func durableOutcome(st nvtelemetry.DurableDeliveryStats) error {
-	if st.PendingSpool != 0 || st.PendingBatches != 0 || st.FailedBatches != 0 || st.DroppedBatches != 0 || st.PartialBatches != 0 || st.RejectedBatches != 0 || st.RejectedDataPoints != 0 || st.RejectedLogRecords != 0 {
-		return errors.New("durable delivery incomplete: pending, failed, rejected or dropped exports")
+	if st.PendingSpool != 0 || st.PendingBatches != 0 || st.FailedBatches != 0 || st.EvictedBatches != 0 || st.DroppedBatches != 0 || st.PartialBatches != 0 || st.RejectedBatches != 0 || st.RejectedDataPoints != 0 || st.RejectedLogRecords != 0 {
+		return errors.New("durable delivery incomplete: pending, failed, evicted, rejected or dropped exports")
 	}
 	return nil
 }

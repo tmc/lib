@@ -23,6 +23,8 @@ import (
 // non-secret task identifier (printable ASCII, max 128 bytes).
 // MaxSpoolBatches bounds the maximum number of spooled batches stored on disk.
 // MaxSpoolBytes bounds the cumulative disk bytes of spooled batch payloads.
+// MaxSpoolAge, if positive, bounds how long an undeliverable batch is kept;
+// zero keeps it until it is delivered.
 // Delivery sets HTTP transport bounds and timeouts.
 type DurableDeliveryConfig struct {
 	Delivery        DeliveryConfig
@@ -30,6 +32,7 @@ type DurableDeliveryConfig struct {
 	Owner           string
 	MaxSpoolBatches int
 	MaxSpoolBytes   int64
+	MaxSpoolAge     time.Duration
 }
 
 // DurableDeliveryStats records cumulative durable delivery outcomes.
@@ -41,6 +44,7 @@ type DurableDeliveryStats struct {
 	SpooledBatches    uint64 // Batches successfully committed to disk
 	SpooledBytes      uint64 // Payload bytes committed to disk
 	RecoveredBatches  uint64 // Batches recovered from disk on startup
+	EvictedBatches    uint64 // Undelivered batches removed for exceeding MaxSpoolAge
 	PendingSpool      int    // Current uncompleted batches on disk
 	PendingSpoolBytes int64  // Current uncompleted payload bytes on disk
 }
@@ -66,9 +70,14 @@ type DurableDeliveryStats struct {
 //   - Discarded: When the spool queue or byte budget is exhausted, Enqueue
 //     immediately rejects new batches with ErrDeliveryFull and increments
 //     DroppedBatches (producer loss). If an admitted batch encounters an
-//     unretryable HTTP status (e.g. 4xx client errors) or exhausts MaxAttempts,
-//     it is removed from the spool to preserve queue progress, incrementing
-//     FailedBatches (delivery loss).
+//     unretryable response (a 4xx status other than 429, a partial success
+//     or an invalid response), it is removed from the spool to preserve queue
+//     progress, incrementing FailedBatches (delivery loss). A batch that meets
+//     only transport failures or outage statuses (429, 502, 503, 504) stays
+//     at the head of the spool: after MaxAttempts it is retried again after
+//     MaxBackoff, until it is delivered, Close stops the worker, or it is
+//     older than a positive MaxSpoolAge, which removes it and increments
+//     EvictedBatches (delivery loss).
 //
 //   - Unknown: When Close times out or is cancelled, pending spooled batches
 //     remain on disk; their eventual delivery status is unknown until a
@@ -109,6 +118,7 @@ type spooledBatch struct {
 	name    string
 	size    int64
 	payload []byte
+	spooled time.Time // when it was written to the spool
 }
 
 // DurableDeliveryRecoverySchemaVersion identifies the recovery manifest schema for DurableDelivery.
@@ -215,6 +225,9 @@ func validateDurableDeliveryConfig(c *DurableDeliveryConfig) error {
 	}
 	if c.MaxSpoolBytes <= 0 || c.MaxSpoolBytes > 1<<30 {
 		return fmt.Errorf("telemetry delivery: invalid spool byte limit")
+	}
+	if c.MaxSpoolAge < 0 {
+		return fmt.Errorf("telemetry delivery: invalid spool age limit")
 	}
 	if c.Delivery.MaxQueuedBatches == 0 {
 		c.Delivery.MaxQueuedBatches = min(c.MaxSpoolBatches, 4096)
@@ -475,6 +488,7 @@ func scanSpool(root *os.Root, cfg DurableDeliveryConfig, isLogs bool) ([]spooled
 			name:    e.Name(),
 			size:    int64(len(payload)),
 			payload: payload,
+			spooled: info.ModTime(),
 		})
 	}
 
@@ -920,6 +934,7 @@ func (d *DurableDelivery) Enqueue(ctx context.Context, payload []byte) error {
 		name:    finalName,
 		size:    int64(len(payload)),
 		payload: append([]byte(nil), payload...),
+		spooled: time.Now(),
 	})
 	d.stats.PendingBatches++
 	d.stats.PendingBytes += len(payload)
@@ -1195,10 +1210,21 @@ func (d *DurableDelivery) run(ctx context.Context) {
 		item := d.queue[0]
 		d.mu.Unlock()
 
-		ok := d.send(ctx, item.payload)
+		outcome := d.send(ctx, item.payload)
+		if outcome == sendRetryable && ctx.Err() == nil && !d.expired(item) {
+			// Keep the batch at the head of the spool and retry it after
+			// MaxBackoff; a later batch must not overtake it.
+			timer := time.NewTimer(max(d.config.Delivery.MaxBackoff, durableRetryFloor))
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+			case <-timer.C:
+			}
+			continue
+		}
 
 		d.mu.Lock()
-		if ok {
+		if outcome == sendDelivered {
 			err := d.root.Remove(item.name)
 			if err != nil {
 				d.terminal = fmt.Errorf("telemetry delivery: remove spool batch: %w", err)
@@ -1243,7 +1269,11 @@ func (d *DurableDelivery) run(ctx context.Context) {
 			}
 			d.queue[0] = spooledBatch{}
 			d.queue = d.queue[1:]
-			d.stats.FailedBatches++
+			if outcome == sendRetryable {
+				d.stats.EvictedBatches++
+			} else {
+				d.stats.FailedBatches++
+			}
 			d.stats.PendingSpool--
 			d.stats.PendingSpoolBytes -= item.size
 			d.stats.PendingBatches--
@@ -1255,13 +1285,31 @@ func (d *DurableDelivery) run(ctx context.Context) {
 	}
 }
 
-func (d *DurableDelivery) send(parent context.Context, payload []byte) bool {
+// durableRetryFloor is the least wait before a batch that exhausted its
+// attempts is sent again, for configurations with no backoff.
+const durableRetryFloor = 100 * time.Millisecond
+
+// A sendOutcome is how one round of send attempts ended.
+type sendOutcome int
+
+const (
+	sendDelivered sendOutcome = iota
+	sendRejected              // the batch can never be accepted
+	sendRetryable             // transport failures, outage statuses or timeouts only
+)
+
+// expired reports whether b has been spooled longer than MaxSpoolAge.
+func (d *DurableDelivery) expired(b spooledBatch) bool {
+	return d.config.MaxSpoolAge > 0 && time.Since(b.spooled) > d.config.MaxSpoolAge
+}
+
+func (d *DurableDelivery) send(parent context.Context, payload []byte) sendOutcome {
 	ctx, cancel := context.WithTimeout(parent, d.config.Delivery.BatchTimeout)
 	defer cancel()
 	backoff := d.config.Delivery.InitialBackoff
 	for attempt := 0; attempt < d.config.Delivery.MaxAttempts; attempt++ {
 		if ctx.Err() != nil {
-			return false
+			return sendRetryable
 		}
 		if attempt > 0 {
 			d.mu.Lock()
@@ -1272,7 +1320,7 @@ func (d *DurableDelivery) send(parent context.Context, payload []byte) bool {
 		req, err := http.NewRequestWithContext(requestCtx, http.MethodPost, d.config.Delivery.Endpoint, bytes.NewReader(payload))
 		if err != nil {
 			requestCancel()
-			return false
+			return sendRejected
 		}
 		req.Header = d.config.Delivery.Headers.Clone()
 		req.Header.Set("Content-Type", "application/json")
@@ -1299,14 +1347,14 @@ func (d *DurableDelivery) send(parent context.Context, payload []byte) bool {
 					d.mu.Lock()
 					d.stats.InvalidResponses++
 					d.mu.Unlock()
-					return false
+					return sendRejected
 				}
 				partial, rejected, valid := deliveryResponse(body, d.isLogs)
 				if !valid {
 					d.mu.Lock()
 					d.stats.InvalidResponses++
 					d.mu.Unlock()
-					return false
+					return sendRejected
 				}
 				if partial {
 					d.mu.Lock()
@@ -1317,9 +1365,9 @@ func (d *DurableDelivery) send(parent context.Context, payload []byte) bool {
 						d.stats.RejectedDataPoints += rejected
 					}
 					d.mu.Unlock()
-					return false
+					return sendRejected
 				}
-				return true
+				return sendDelivered
 			}
 			d.mu.Lock()
 			if status == http.StatusUnauthorized || status == http.StatusForbidden {
@@ -1332,8 +1380,11 @@ func (d *DurableDelivery) send(parent context.Context, payload []byte) bool {
 			d.mu.Unlock()
 			retry = status == 429 || status == 502 || status == 503 || status == 504
 		}
-		if !retry || attempt+1 >= d.config.Delivery.MaxAttempts {
-			return false
+		if !retry {
+			return sendRejected
+		}
+		if attempt+1 >= d.config.Delivery.MaxAttempts {
+			return sendRetryable
 		}
 		wait := backoff
 		if backoff > 1 {
@@ -1346,7 +1397,7 @@ func (d *DurableDelivery) send(parent context.Context, payload []byte) bool {
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return false
+			return sendRetryable
 		case <-timer.C:
 		}
 		if backoff < d.config.Delivery.MaxBackoff {
@@ -1357,5 +1408,5 @@ func (d *DurableDelivery) send(parent context.Context, payload []byte) bool {
 			}
 		}
 	}
-	return false
+	return sendRetryable
 }
