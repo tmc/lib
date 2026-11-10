@@ -10,6 +10,12 @@
 // QK-norm, norm offsets, post-norms or residual multipliers, so configs
 // that need them are refused with the facts they lack named.
 //
+// Routed experts are mapped where modelir resolves them, which in v0.2.16
+// is only for num_local_experts (Mixtral). modelir resolves the expert
+// count, top-k and score function; the selected-weight normalization and
+// output scale, which it does not resolve, come from [routing], per model
+// type. AFMoE, whose experts modelir does not resolve, is refused.
+//
 // modelir v0.2.16 also leaves RoPE scaling unresolved: its ResolvedRoPE has
 // the fields, but nothing fills them. FromConfig reads rope_scaling from
 // the raw config instead, accepting the linear and llama3 types with
@@ -41,17 +47,20 @@ var unexpressed = map[string]string{
 	"gemma3_text": "(1 + w) norms, post-norms, tanh GELU, query_pre_attn_scalar, and the per-layer RoPE base and sliding pattern",
 	"granite":     "residual, attention and embedding multipliers",
 	"deepseek_v3": "multi-head latent attention and routed experts",
+	"afmoe":       "routed experts (num_experts, sigmoid scores, route_norm, route_scale, expert groups, shared experts), dense leading layers, per-layer sliding and full attention, QK-norm, gated attention, post-norms and muP",
 	"nemotron_h":  "hybrid Mamba and attention layers",
 }
 
 // layerNames gives, per accepted model type, the checkpoint tensor names
 // of layer i's parameters.
 var layerNames = map[string]func(i int) names{
-	"llama": hfNames,
+	"llama":   hfNames,
+	"mixtral": mixtralNames,
 }
 
 type names struct {
 	attnNorm, mlpNorm, q, k, v, o, gate, up, down string
+	router                                        string
 }
 
 func hfNames(i int) names {
@@ -69,20 +78,41 @@ func hfNames(i int) names {
 	}
 }
 
+// mixtralNames names a Mixtral layer, whose MLP is a routed block with
+// no shared experts (transformers MixtralSparseMoeBlock).
+func mixtralNames(i int) names {
+	n := hfNames(i)
+	n.gate, n.up, n.down = "", "", ""
+	n.router = fmt.Sprintf("model.layers.%d.block_sparse_moe.gate.weight", i)
+	return n
+}
+
+// routing gives, per model type with routed experts, the routing facts
+// modelir does not resolve. transformers' Mixtral divides the top-k
+// softmax scores by their sum and does not scale the output.
+var routing = map[string]struct {
+	normalize bool
+	scale     float64
+}{
+	"mixtral": {true, 1},
+}
+
 // carried lists the config keys whose values reach the record through
 // modelir's resolved view.
 var carried = []string{
 	"head_dim", "hidden_act", "hidden_size", "intermediate_size",
-	"model_type", "num_attention_heads", "num_hidden_layers",
-	"num_key_value_heads", "rms_norm_eps", "rope_theta", "vocab_size",
+	"model_type", "num_attention_heads", "num_experts_per_tok",
+	"num_hidden_layers", "num_key_value_heads", "num_local_experts",
+	"rms_norm_eps", "rope_theta", "vocab_size",
 }
 
 // inert lists the config keys that do not change a decoder layer's
 // computation in inference.
 var inert = []string{
 	"architectures", "attention_dropout", "bos_token_id", "eos_token_id",
-	"initializer_range", "max_position_embeddings", "pad_token_id",
-	"pretraining_tp", "tie_word_embeddings", "transformers_version",
+	"initializer_range", "max_position_embeddings", "output_router_logits",
+	"pad_token_id", "pretraining_tp", "router_aux_loss_coef",
+	"router_jitter_noise", "tie_word_embeddings", "transformers_version",
 	"unsloth_fixed", "use_cache",
 }
 
@@ -91,6 +121,7 @@ var inert = []string{
 var absentOr = map[string]string{
 	"attention_bias": "false",
 	"mlp_bias":       "false",
+	"sliding_window": "null",
 }
 
 // ropeScalingKeys lists, per rope_scaling type, the keys the type requires
@@ -208,13 +239,34 @@ func FromConfig(data []byte) (*modelfacts.Model, error) {
 	if len(ds) > 0 {
 		return nil, fmt.Errorf("egraphfacts: %w", ds)
 	}
-	if err := checkResolved(r, raw, scaling); err != nil {
+	if err := checkResolved(r, modelType, raw, scaling); err != nil {
 		return nil, fmt.Errorf("egraphfacts: %w", err)
 	}
 
 	m := &modelfacts.Model{Hidden: r.HiddenDim, Vocab: r.VocabSize, Weights: weights, KVCache: weights}
 	for _, l := range r.Layers {
 		n := layer(l.Index)
+		mlp := modelfacts.MLP{
+			Activation:   string(r.Activation),
+			Intermediate: r.Intermediate,
+			Gate:         modelfacts.Projection{Weight: n.gate},
+			Up:           modelfacts.Projection{Weight: n.up},
+			Down:         modelfacts.Projection{Weight: n.down},
+		}
+		if r.MoE != nil {
+			rt := routing[modelType]
+			// intermediate_size is the expert width; there is no dense MLP.
+			mlp.Intermediate = 0
+			mlp.Experts = &modelfacts.Experts{
+				Count:        r.MoE.NumExperts,
+				TopK:         r.MoE.TopK,
+				Intermediate: r.Intermediate,
+				Router:       n.router,
+				Score:        r.MoE.ScoreMode,
+				Normalize:    rt.normalize,
+				Scale:        rt.scale,
+			}
+		}
 		m.Layers = append(m.Layers, modelfacts.Layer{
 			Heads:     l.NumHeads,
 			KVHeads:   l.NumKVHeads,
@@ -228,13 +280,7 @@ func FromConfig(data []byte) (*modelfacts.Model, error) {
 			RoPE:      modelfacts.RoPE{Theta: r.RoPE.Theta, RotaryDim: l.HeadDim, Scaling: scaling},
 			Attention: modelfacts.Attention{Scale: 1 / math.Sqrt(float64(l.HeadDim))},
 			Residual:  1,
-			MLP: modelfacts.MLP{
-				Activation:   string(r.Activation),
-				Intermediate: r.Intermediate,
-				Gate:         modelfacts.Projection{Weight: n.gate},
-				Up:           modelfacts.Projection{Weight: n.up},
-				Down:         modelfacts.Projection{Weight: n.down},
-			},
+			MLP:       mlp,
 		})
 	}
 	if err := m.Validate(); err != nil {
@@ -279,7 +325,7 @@ func accountKeys(raw map[string]json.RawMessage) (string, error) {
 
 // checkResolved refuses a resolved view whose structure the record
 // cannot hold, or which disagrees with the config it came from.
-func checkResolved(r *modelir.Resolved, raw map[string]json.RawMessage, scaling *modelfacts.RoPEScaling) error {
+func checkResolved(r *modelir.Resolved, modelType string, raw map[string]json.RawMessage, scaling *modelfacts.RoPEScaling) error {
 	var act string
 	if v, ok := raw["hidden_act"]; ok {
 		if err := json.Unmarshal(v, &act); err != nil {
@@ -298,14 +344,30 @@ func checkResolved(r *modelir.Resolved, raw map[string]json.RawMessage, scaling 
 	case r.RoPE.ScalingType != "" && (scaling == nil || r.RoPE.ScalingType != scaling.Type || r.RoPE.Factor != scaling.Factor):
 		// A modelir that resolves rope_scaling must agree with the raw read.
 		return fmt.Errorf("modelir rope scaling %s×%v differs from the config's", r.RoPE.ScalingType, r.RoPE.Factor)
-	case r.MoE != nil:
-		return fmt.Errorf("routed experts are not mapped")
 	case len(r.Layers) != r.NumLayers || r.NumLayers == 0:
 		return fmt.Errorf("%d layers resolved for %d declared", len(r.Layers), r.NumLayers)
 	}
+	_, routed := routing[modelType]
+	want := modelir.ResolvedLayer{Type: modelir.LayerTypeDense}
+	switch e := r.MoE; {
+	case e == nil && routed:
+		return fmt.Errorf("model type %s resolved no routed experts", modelType)
+	case e == nil:
+	case !routed:
+		return fmt.Errorf("routed experts of model type %s are not mapped", modelType)
+	case e.NumExperts <= 0 || e.TopK <= 0 || e.TopK > e.NumExperts:
+		return fmt.Errorf("%d experts with top %d are inconsistent", e.NumExperts, e.TopK)
+	case e.Routing != "generic" || e.ScoreMode != modelfacts.ScoreSoftmax:
+		// v0.2.16 resolves generic softmax for every num_local_experts
+		// config, and SharedExperts "always", its default (resolve.go:206),
+		// though a Mixtral checkpoint has no shared experts.
+		return fmt.Errorf("%s routing with %s scores is not mapped", e.Routing, e.ScoreMode)
+	default:
+		want = modelir.ResolvedLayer{Type: modelir.LayerTypeSparse, NumExperts: e.NumExperts, TopK: e.TopK}
+	}
 	for _, l := range r.Layers {
-		if l.Type != modelir.LayerTypeDense || l.SlidingWindow != 0 || l.NumExperts != 0 {
-			return fmt.Errorf("layer %d is %s (window %d, %d experts), not dense", l.Index, l.Type, l.SlidingWindow, l.NumExperts)
+		if l.Type != want.Type || l.SlidingWindow != 0 || l.NumExperts != want.NumExperts || l.TopK != want.TopK {
+			return fmt.Errorf("layer %d is %s (window %d, %d experts, top %d), not %s with %d experts", l.Index, l.Type, l.SlidingWindow, l.NumExperts, l.TopK, want.Type, want.NumExperts)
 		}
 	}
 	return nil

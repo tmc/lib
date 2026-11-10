@@ -3,15 +3,18 @@ package egraphfacts
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/egraph/frontend"
 	"github.com/tmc/lib/nvidia/x/egraph/model"
 	"github.com/tmc/lib/nvidia/x/egraph/modelfacts"
+	"github.com/tmc/modelir"
 )
 
 // testdata is the egraph frontend's reference corpus: pinned configs and
@@ -113,6 +116,111 @@ func TestFromConfigLlama(t *testing.T) {
 	}
 	if _, err := model.ArchConfigFromFacts(got); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func readFile(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+const mixtral = "testdata/Mixtral-8x7B-Instruct-v0.1"
+
+// TestFromConfigMixtral checks the record for the pinned Mixtral config
+// equals the facts derived for it by hand (testdata/SOURCES): routed
+// softmax experts, normalized and unscaled, with no dense or shared MLP.
+// The record lowers, and egraph's compiled layer, which routes with
+// sigmoid scores, refuses it.
+func TestFromConfigMixtral(t *testing.T) {
+	got, err := FromConfig(readFile(t, mixtral+".config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(mixtral + ".facts.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	want, err := modelfacts.Decode(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		var g, w bytes.Buffer
+		modelfacts.Encode(&g, got)
+		modelfacts.Encode(&w, want)
+		t.Fatalf("FromConfig record differs from the derived facts:\n got %s\nwant %s", g.String(), w.String())
+	}
+	for i := range got.Layers {
+		l, err := frontend.ImportLayer(got, i, 1)
+		if err != nil {
+			t.Fatalf("ImportLayer(%d): %v", i, err)
+		}
+		if !slices.Contains(l.Unlowered, "experts") {
+			t.Fatalf("layer %d: unlowered %q has no experts hole", i, l.Unlowered)
+		}
+	}
+	if _, err := model.ArchConfigFromFacts(got); err == nil || !strings.Contains(err.Error(), "softmax expert scores") {
+		t.Errorf("ArchConfigFromFacts = %v, want a refusal of softmax expert scores", err)
+	}
+}
+
+func TestFromConfigRefusesExperts(t *testing.T) {
+	var cfg map[string]any
+	if err := json.Unmarshal(readFile(t, mixtral+".config.json"), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name   string
+		mutate func(map[string]any)
+		want   string
+	}{
+		{"sliding window", func(c map[string]any) { c["sliding_window"] = 4096 }, "sliding_window=4096"},
+		{"no experts", func(c map[string]any) { delete(c, "num_local_experts") }, "resolved no routed experts"},
+		{"no top-k", func(c map[string]any) { delete(c, "num_experts_per_tok") }, "top 0"},
+		{"top-k above count", func(c map[string]any) { c["num_experts_per_tok"] = 9 }, "top 9"},
+		{"unmapped type", func(c map[string]any) { c["model_type"] = "llama" }, "routed experts of model type llama are not mapped"},
+		{"unknown routing key", func(c map[string]any) { c["norm_topk_prob"] = false }, "norm_topk_prob"},
+	}
+	for _, tt := range tests {
+		c := maps.Clone(cfg)
+		tt.mutate(c)
+		if _, err := fromConfig(t, c); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: FromConfig = %v, want an error containing %q", tt.name, err, tt.want)
+		}
+	}
+}
+
+// TestCheckResolvedScore checks a resolved MoE block whose score function
+// the routing table does not describe is refused. modelir v0.2.16 resolves
+// softmax for every config it parses, so FromConfig cannot reach this.
+func TestCheckResolvedScore(t *testing.T) {
+	r := &modelir.Resolved{
+		NumLayers: 1, NormKind: string(modelir.NormRMSNorm), MLPKind: modelir.MLPSwiGLU, Activation: modelir.MLPActivationSiLU,
+		MoE:    &modelir.ResolvedMoE{NumExperts: 8, TopK: 2, Routing: "generic", ScoreMode: modelfacts.ScoreSigmoid},
+		Layers: []modelir.ResolvedLayer{{Type: modelir.LayerTypeSparse, NumExperts: 8, TopK: 2}},
+	}
+	raw := map[string]json.RawMessage{"hidden_act": json.RawMessage(`"silu"`)}
+	if err := checkResolved(r, "mixtral", raw, nil); err == nil || !strings.Contains(err.Error(), "sigmoid scores") {
+		t.Errorf("checkResolved(sigmoid) = %v, want a refusal of sigmoid scores", err)
+	}
+	r.MoE.ScoreMode = modelfacts.ScoreSoftmax
+	if err := checkResolved(r, "mixtral", raw, nil); err != nil {
+		t.Errorf("checkResolved(softmax) = %v", err)
+	}
+}
+
+// TestFromConfigAFMoE checks the pinned Trinity-Mini config is refused by
+// name: modelir v0.2.16 resolves none of its routing facts (see
+// TestAfmoeResolvedEquivalence in examples/nvidia/llama-infer).
+func TestFromConfigAFMoE(t *testing.T) {
+	_, err := FromConfig(readFile(t, "../../nvidia/llama-infer/testdata/afmoe-mini/config.json"))
+	if err == nil || !strings.Contains(err.Error(), "route_scale") || !strings.Contains(err.Error(), "shared experts") {
+		t.Errorf("FromConfig(afmoe) = %v, want a refusal naming route_scale and shared experts", err)
 	}
 }
 

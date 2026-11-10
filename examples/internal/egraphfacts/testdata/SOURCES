@@ -1,0 +1,12 @@
+Mixtral-8x7B-Instruct-v0.1.config.json is config.json of
+mistralai/Mixtral-8x7B-Instruct-v0.1 at revision
+eba92302a2861cdc0098cc54bc9f17cb2c47eb61, sha256
+9d56d04b36d0fd12ff54ae4c5bac769cc176e254e64ff71144614b6318b40793.
+
+Mixtral-8x7B-Instruct-v0.1.facts.json holds the facts derived for it by
+hand from the config and transformers' Mixtral: head_dim is
+hidden_size/num_attention_heads; intermediate_size is the expert width
+and there is no dense or shared MLP (MixtralSparseMoeBlock); the router
+is block_sparse_moe.gate; scores are a softmax over all
+num_local_experts logits, the top num_experts_per_tok are divided by
+their sum, and the output is not scaled.
