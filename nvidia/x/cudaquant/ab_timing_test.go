@@ -5,9 +5,7 @@ package cudaquant
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,178 +18,16 @@ import (
 	"github.com/tmc/lib/nvidia/x/pairedtiming"
 )
 
-// abAlpha is the sign-test level below which a paired difference counts.
-const abAlpha = 0.05
-
-// Verdicts of an A/B comparison. Only abFaster and abSlower are claims.
-const (
-	abFaster         = "B faster"
-	abSlower         = "B slower"
-	abWithinFloor    = "no claim: |delta| within the A/A floor"
-	abNotSignificant = "no claim: sign test p >= 0.05"
-)
-
-// An abReport is the paired comparison of candidate B with baseline A,
-// judged against an A/A run of the same design.
-type abReport struct {
-	MedianA, MedianB float64 // median sample of each arm
-	MinA, MaxA       float64
-	MinB, MaxB       float64
-	Delta            float64 // median over blocks of (B-A)/A; negative means B is faster
-	Wins, Losses     int     // blocks in which B was faster, slower; ties excluded
-	P                float64 // two-sided sign test over Wins and Losses
-	AADelta          float64 // median A/A block delta
-	Floor            float64 // largest |A/A block delta|
-	Verdict          string
-}
-
-// abDelta returns the relative paired difference of one ABBA block.
-func abDelta(b pairedtiming.Block) float64 {
-	a := (b.A1 + b.A2) / 2
-	return ((b.B1+b.B2)/2 - a) / a
-}
-
-// analyzeAB compares ab, blocks of baseline A and candidate B, using aa,
-// blocks of A against itself, as the noise floor. It claims B faster or
-// slower only when the median delta lies outside the floor, the largest
-// difference seen between identical arms, and the sign test rejects at
-// abAlpha. Every sample must be positive and finite.
-func analyzeAB(ab, aa []pairedtiming.Block) (abReport, error) {
-	if len(ab) == 0 || len(aa) == 0 {
-		return abReport{}, errors.New("need A/B and A/A blocks")
-	}
+// abLine formats v with the range of each arm's samples in ab.
+func abLine(v pairedtiming.Verdict, ab []pairedtiming.Block) string {
 	var a, b []float64
-	for _, blk := range slices.Concat(ab, aa) {
-		for _, v := range []float64{blk.A1, blk.B1, blk.B2, blk.A2} {
-			if !(v > 0) || math.IsInf(v, 1) {
-				return abReport{}, fmt.Errorf("invalid sample %v", v)
-			}
-		}
-	}
-	var r abReport
-	deltas := make([]float64, len(ab))
-	for i, blk := range ab {
+	for _, blk := range ab {
 		a = append(a, blk.A1, blk.A2)
 		b = append(b, blk.B1, blk.B2)
-		deltas[i] = abDelta(blk)
-		switch {
-		case deltas[i] < 0:
-			r.Wins++
-		case deltas[i] > 0:
-			r.Losses++
-		}
 	}
-	aaDeltas := make([]float64, len(aa))
-	for i, blk := range aa {
-		aaDeltas[i] = abDelta(blk)
-		r.Floor = max(r.Floor, math.Abs(aaDeltas[i]))
-	}
-	r.MedianA, r.MinA, r.MaxA = medianOf(a), slices.Min(a), slices.Max(a)
-	r.MedianB, r.MinB, r.MaxB = medianOf(b), slices.Min(b), slices.Max(b)
-	r.Delta = medianOf(deltas)
-	r.AADelta = medianOf(aaDeltas)
-	r.P = pairedtiming.SignTest(r.Wins, r.Losses)
-	switch {
-	case math.Abs(r.Delta) <= r.Floor:
-		r.Verdict = abWithinFloor
-	case r.P >= abAlpha:
-		r.Verdict = abNotSignificant
-	case r.Delta < 0:
-		r.Verdict = abFaster
-	default:
-		r.Verdict = abSlower
-	}
-	return r, nil
-}
-
-func (r abReport) String() string {
-	return fmt.Sprintf("A median=%.3fus [%.3f,%.3f] B median=%.3fus [%.3f,%.3f] speedup=%.3fx delta=%+.2f%% wins=%d losses=%d sign_p=%.3g aa_delta=%+.2f%% aa_floor=%.2f%% verdict=%q",
-		r.MedianA, r.MinA, r.MaxA, r.MedianB, r.MinB, r.MaxB, 1/(1+r.Delta),
-		100*r.Delta, r.Wins, r.Losses, r.P, 100*r.AADelta, 100*r.Floor, r.Verdict)
-}
-
-func medianOf(x []float64) float64 {
-	s := slices.Sorted(slices.Values(x))
-	n := len(s)
-	if n%2 == 1 {
-		return s[n/2]
-	}
-	return (s[n/2-1] + s[n/2]) / 2
-}
-
-func TestAnalyzeAB(t *testing.T) {
-	// blocks returns n blocks with A at a and B at b, alternating a small
-	// jitter so deltas are not all equal.
-	blocks := func(n int, a, b float64) []pairedtiming.Block {
-		out := make([]pairedtiming.Block, n)
-		for i := range out {
-			j := 1 + 0.001*float64(i%3)
-			out[i] = pairedtiming.Block{A1: a * j, B1: b * j, B2: b, A2: a}
-		}
-		return out
-	}
-	noise := func(n int, a, eps float64) []pairedtiming.Block {
-		out := make([]pairedtiming.Block, n)
-		for i := range out {
-			s := eps
-			if i%2 == 1 {
-				s = -eps
-			}
-			out[i] = pairedtiming.Block{A1: a, B1: a * (1 + s), B2: a * (1 + s), A2: a}
-		}
-		return out
-	}
-	flat := func(n int, a, b float64) []pairedtiming.Block {
-		return slices.Repeat([]pairedtiming.Block{{A1: a, B1: b, B2: b, A2: a}}, n)
-	}
-	tests := []struct {
-		name    string
-		ab, aa  []pairedtiming.Block
-		verdict string
-	}{
-		{"faster beyond floor", blocks(20, 10, 5), noise(20, 10, 0.01), abFaster},
-		{"slower beyond floor", blocks(20, 10, 12), noise(20, 10, 0.01), abSlower},
-		{"faster within floor", blocks(20, 10, 9.5), noise(20, 10, 0.06), abWithinFloor},
-		// -2/10 and ±2/10 are the same float: a delta exactly at the floor.
-		{"at the floor", flat(20, 10, 8), slices.Concat(flat(10, 10, 12), flat(10, 10, 8)), abWithinFloor},
-		{"too few blocks", blocks(5, 10, 5), noise(5, 10, 0.01), abNotSignificant},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			r, err := analyzeAB(tt.ab, tt.aa)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if r.Verdict != tt.verdict {
-				t.Errorf("verdict = %q, want %q\n%v", r.Verdict, tt.verdict, r)
-			}
-		})
-	}
-
-	// Drift within a block cancels: A averages 10 here.
-	if d := abDelta(pairedtiming.Block{A1: 9, B1: 4, B2: 6, A2: 11}); d != -0.5 {
-		t.Errorf("abDelta = %v, want -0.5", d)
-	}
-
-	r, err := analyzeAB(blocks(20, 10, 5), noise(20, 10, 0.01))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.Wins != 20 || r.Losses != 0 || r.P >= 1e-5 {
-		t.Errorf("wins=%d losses=%d p=%g, want 20, 0, < 1e-5", r.Wins, r.Losses, r.P)
-	}
-	if math.Abs(r.Delta+0.5) > 0.01 || math.Abs(r.Floor-0.01) > 1e-9 || r.MedianA < 10 || r.MedianB < 5 || r.MedianB > 5.01 {
-		t.Errorf("unexpected report %v", r)
-	}
-
-	for _, bad := range [][]pairedtiming.Block{nil, {{A1: 0, B1: 1, B2: 1, A2: 1}}, {{A1: 1, B1: math.NaN(), B2: 1, A2: 1}}, {{A1: 1, B1: math.Inf(1), B2: 1, A2: 1}}} {
-		if _, err := analyzeAB(bad, noise(4, 1, 0.01)); err == nil {
-			t.Errorf("analyzeAB(%v) succeeded, want error", bad)
-		}
-	}
-	if _, err := analyzeAB(blocks(4, 1, 1), nil); err == nil {
-		t.Error("analyzeAB without A/A blocks succeeded, want error")
-	}
+	return fmt.Sprintf("A median=%.3fus [%.3f,%.3f] B median=%.3fus [%.3f,%.3f] speedup=%.3fx delta=%+.2f%% wins=%d losses=%d sign_p=%.3g aa_delta=%+.2f%% aa_floor=%.2f%% verdict=%v %s",
+		v.MedianA, slices.Min(a), slices.Max(a), v.MedianB, slices.Min(b), slices.Max(b), 1/(1+v.Delta),
+		100*v.Delta, v.Wins, v.Losses, v.P, 100*v.AADelta, 100*v.Floor, v.Outcome, v.Reason)
 }
 
 func envInt(t *testing.T, name string, def int) int {
@@ -227,7 +63,7 @@ type abArm struct {
 // round runs one A1 B1 B2 A2 block for A/B, A/B32 and A/A, in an order
 // that rotates by round. A sample is the CUDA event span around
 // CUDAQUANT_AB_LAUNCHES back-to-back launches (default 10), divided by
-// that count. analyzeAB judges each candidate against the A/A blocks of
+// that count. pairedtiming.Judge judges each candidate against the A/A blocks of
 // the same case. The test fails if an arm mismatches or B is slower;
 // CUDAQUANT_AB_OUT names a file for the raw blocks in cmd/pairedtiming's
 // input format.
@@ -373,12 +209,12 @@ func TestNativeActivationQuantAB(t *testing.T) {
 				}
 			}
 			for _, c := range []*abArm{armB, armB32} {
-				rep, err := analyzeAB(blocks[c.name], blocks["A"])
+				v, err := pairedtiming.Judge(blocks[c.name], blocks["A"], 0.05)
 				if err != nil {
 					t.Fatalf("%s %s: %v", name, c.name, err)
 				}
-				t.Logf("%s A=main(block 32) %s(block %d): %v", name, c.name, c.block, rep)
-				if c == armB && rep.Verdict == abSlower {
+				t.Logf("%s A=main(block 32) %s(block %d): %s", name, c.name, c.block, abLine(v, blocks[c.name]))
+				if c == armB && v.Outcome == pairedtiming.Slower {
 					t.Errorf("%s: B is slower than main", name)
 				}
 				s := series{Name: name + "/" + c.name, Load: string(format), Weight: 1}
