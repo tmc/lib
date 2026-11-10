@@ -39,10 +39,6 @@ func TestAttentionMaskDeclaredSemantics(t *testing.T) {
 					t.Fatalf("tile %d output %v, want independent mean %v", tile, got, tt.want)
 				}
 			}
-			reference, err := MaterializedAttentionReference(scores, values, mask, 4, 1)
-			if err != nil || len(reference) != 1 || math.Float32bits(reference[0]) != math.Float32bits(tt.want) {
-				t.Fatal("materialized mask semantics differ from independent mean", reference, err)
-			}
 			mutant := slices.Clone(mask)
 			if len(mutant) == 0 {
 				mutant = make([]bool, 4)

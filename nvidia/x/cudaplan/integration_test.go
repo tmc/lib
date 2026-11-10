@@ -224,10 +224,17 @@ func TestAttentionReferenceToleranceAndMasking(t *testing.T) {
 		}
 	}
 
-	// 1. Materialized reference oracle
-	refOut, err := egraph.MaterializedAttentionReference(scores, values, mask, seqLen, headDim)
+	// 1. Float64 reference oracle, independent of the egraph recurrence
+	s64, v64 := make([]float64, seqLen), make([]float64, seqLen*headDim)
+	for i, x := range scores {
+		s64[i] = float64(x)
+	}
+	for i, x := range values {
+		v64[i] = float64(x)
+	}
+	refOut, err := cudaref.Attention{HeadDim: headDim}.Row(s64, mask, v64)
 	if err != nil {
-		t.Fatalf("MaterializedAttentionReference: %v", err)
+		t.Fatalf("cudaref.Attention.Row: %v", err)
 	}
 
 	// 2. Online attention recurrence
@@ -237,11 +244,16 @@ func TestAttentionReferenceToleranceAndMasking(t *testing.T) {
 	}
 
 	// Verify numerical tolerance
-	for d := 0; d < headDim; d++ {
-		diff := math.Abs(float64(refOut[d] - onlineOut[d]))
-		if diff > 1e-4 {
-			t.Fatalf("at dim %d: ref=%f, online=%f, diff=%f exceeds tolerance", d, refOut[d], onlineOut[d], diff)
+	const tol = 1e-4
+	maxDiff := func(out []float32) float64 {
+		var m float64
+		for d := range headDim {
+			m = math.Max(m, math.Abs(refOut[d]-float64(out[d])))
 		}
+		return m
+	}
+	if diff := maxDiff(onlineOut); diff > tol {
+		t.Fatalf("max |online - oracle| = %g exceeds tolerance %g", diff, tol)
 	}
 
 	// Verify SHA-256 digest identity
@@ -254,16 +266,14 @@ func TestAttentionReferenceToleranceAndMasking(t *testing.T) {
 		return hex.EncodeToString(h.Sum(nil))
 	}
 
-	refDigest := hashBytes(refOut)
-	onlineDigest := hashBytes(onlineOut)
-	t.Logf("Prefill attention digest: %s", onlineDigest)
+	t.Logf("Prefill attention digest: %s", hashBytes(onlineOut))
 
 	// Corrupted-output control: perturb one output component.
 	mutantInverse := make([]float32, headDim)
 	copy(mutantInverse, onlineOut)
 	mutantInverse[0] *= 0.5 // Perturbation
-	if hashBytes(mutantInverse) == refDigest {
-		t.Fatal("mutant inverse rescaling must not match reference digest")
+	if diff := maxDiff(mutantInverse); diff <= tol {
+		t.Fatalf("perturbed output is within tolerance of the oracle: max |delta| = %g", diff)
 	}
 
 	// Mutant control 2: all masked row policy returns exact zeros

@@ -100,7 +100,7 @@ func TestCheckedMaskedOnlineAttentionCandidateReferenceAndReplay(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := refs[snapshot.Outputs()[0].Name]
-			dense, err := MaterializedAttentionReference(scores, inputs["values"], mask.Dense(), 6, 2)
+			dense, err := cudaref.Attention{HeadDim: 2}.Row(widen64(scores), mask.Dense(), widen64(inputs["values"]))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -113,7 +113,7 @@ func TestCheckedMaskedOnlineAttentionCandidateReferenceAndReplay(t *testing.T) {
 					t.Fatal("reference or unchanged input mismatch")
 				}
 				for i, got := range candidate.Output() {
-					if math.Abs(float64(got-dense[i])) > 2e-6 {
+					if math.Abs(float64(got)-dense[i]) > 2e-6 {
 						t.Fatalf("dense mask oracle: %v != %v", candidate.Output(), dense)
 					}
 				}
@@ -398,4 +398,12 @@ func TestCheckedMaskedOnlineAttentionCandidateOwnershipAndIdentity(t *testing.T)
 		})
 	}
 	wg.Wait()
+}
+
+func widen64(xs []float32) []float64 {
+	out := make([]float64, len(xs))
+	for i, x := range xs {
+		out[i] = float64(x)
+	}
+	return out
 }

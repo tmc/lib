@@ -3,10 +3,12 @@ package egraph_test
 import (
 	"errors"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudair"
+	"github.com/tmc/lib/nvidia/x/cudaref"
 	"github.com/tmc/lib/nvidia/x/cudashape"
 	"github.com/tmc/lib/nvidia/x/egraph"
 )
@@ -131,7 +133,8 @@ func TestEffectBoundaryRejected(t *testing.T) {
 	}
 }
 
-// 3. TestOnlineAttentionReference verifies online attention recurrence against materialized dense reference.
+// 3. TestOnlineAttentionReference verifies online attention recurrence against
+// the float64 cudaref oracle on a row with every key attended.
 func TestOnlineAttentionReference(t *testing.T) {
 	seqLen := 16
 	headDim := 8
@@ -141,16 +144,12 @@ func TestOnlineAttentionReference(t *testing.T) {
 
 	for i := 0; i < seqLen; i++ {
 		scores[i] = float32(i)*0.25 - 2.0
-		mask[i] = true
 		for d := 0; d < headDim; d++ {
 			values[i*headDim+d] = float32(i+1) * 0.1 * float32(d+1)
 		}
 	}
 
-	refOut, err := egraph.MaterializedAttentionReference(scores, values, mask, seqLen, headDim)
-	if err != nil {
-		t.Fatalf("reference failed: %v", err)
-	}
+	refOut := attentionOracle(t, scores, values, mask, headDim)
 
 	onlineOut, err := egraph.OnlineAttentionRow(scores, values, mask, seqLen, headDim, 4)
 	if err != nil {
@@ -158,14 +157,16 @@ func TestOnlineAttentionReference(t *testing.T) {
 	}
 
 	for i := 0; i < headDim; i++ {
-		diff := math.Abs(float64(refOut[i] - onlineOut[i]))
+		diff := math.Abs(refOut[i] - float64(onlineOut[i]))
 		if diff > 1e-5 {
 			t.Errorf("dim %d mismatch: ref=%f, online=%f, diff=%e", i, refOut[i], onlineOut[i], diff)
 		}
 	}
 }
 
-// 4. TestOnlineAttentionTilePartitions verifies identical outputs across varied tile sizes (1, 2, 4, 8, 16).
+// 4. TestOnlineAttentionTilePartitions verifies that every tile size,
+// including ones that do not divide the row, matches the float64 oracle on a
+// row with one key in four masked.
 func TestOnlineAttentionTilePartitions(t *testing.T) {
 	seqLen := 16
 	headDim := 8
@@ -175,16 +176,13 @@ func TestOnlineAttentionTilePartitions(t *testing.T) {
 
 	for i := 0; i < seqLen; i++ {
 		scores[i] = float32(i%5) - 2.0
-		mask[i] = true
+		mask[i] = i%4 == 1
 		for d := 0; d < headDim; d++ {
 			values[i*headDim+d] = float32(i*headDim+d) * 0.05
 		}
 	}
 
-	refOut, err := egraph.MaterializedAttentionReference(scores, values, mask, seqLen, headDim)
-	if err != nil {
-		t.Fatalf("ref failed: %v", err)
-	}
+	refOut := attentionOracle(t, scores, values, mask, headDim)
 
 	for _, tileSize := range []int{1, 2, 3, 4, 7, 8, 16, 32} {
 		out, err := egraph.OnlineAttentionRow(scores, values, mask, seqLen, headDim, tileSize)
@@ -192,7 +190,7 @@ func TestOnlineAttentionTilePartitions(t *testing.T) {
 			t.Fatalf("tileSize %d failed: %v", tileSize, err)
 		}
 		for d := 0; d < headDim; d++ {
-			diff := math.Abs(float64(refOut[d] - out[d]))
+			diff := math.Abs(refOut[d] - float64(out[d]))
 			if diff > 1e-5 {
 				t.Fatalf("tileSize %d dim %d mismatch: ref=%f, got=%f", tileSize, d, refOut[d], out[d])
 			}
@@ -206,7 +204,13 @@ func TestFullyMaskedAttention(t *testing.T) {
 	headDim := 4
 	scores := make([]float32, seqLen)
 	values := make([]float32, seqLen*headDim)
-	mask := make([]bool, seqLen) // all false
+	mask := make([]bool, seqLen)
+	for i := range mask {
+		mask[i] = true
+		for d := 0; d < headDim; d++ {
+			values[i*headDim+d] = float32(i + d + 1)
+		}
+	}
 
 	out, err := egraph.OnlineAttentionRow(scores, values, mask, seqLen, headDim, 4)
 	if err != nil {
@@ -239,10 +243,7 @@ func TestSparseMaskReference(t *testing.T) {
 
 	// Causal mask at query index 3
 	causalMask := egraph.CausalAttentionMask(3, seqLen)
-	refCausal, err := egraph.MaterializedAttentionReference(scores, values, causalMask, seqLen, headDim)
-	if err != nil {
-		t.Fatalf("ref causal failed: %v", err)
-	}
+	refCausal := attentionOracle(t, scores, values, causalMask, headDim)
 
 	onlineCausal, err := egraph.OnlineAttentionRow(scores, values, causalMask, seqLen, headDim, 2)
 	if err != nil {
@@ -250,17 +251,14 @@ func TestSparseMaskReference(t *testing.T) {
 	}
 
 	for d := 0; d < headDim; d++ {
-		if math.Abs(float64(refCausal[d]-onlineCausal[d])) > 1e-5 {
+		if math.Abs(refCausal[d]-float64(onlineCausal[d])) > 1e-5 {
 			t.Errorf("causal dim %d mismatch: ref=%f, online=%f", d, refCausal[d], onlineCausal[d])
 		}
 	}
 
 	// Sparse tree mask with allowed ancestor indices {0, 2, 5}
 	treeMask := egraph.SparseTreeMask([]int{0, 2, 5}, seqLen)
-	refTree, err := egraph.MaterializedAttentionReference(scores, values, treeMask, seqLen, headDim)
-	if err != nil {
-		t.Fatalf("ref tree failed: %v", err)
-	}
+	refTree := attentionOracle(t, scores, values, treeMask, headDim)
 
 	onlineTree, err := egraph.OnlineAttentionRow(scores, values, treeMask, seqLen, headDim, 3)
 	if err != nil {
@@ -268,7 +266,7 @@ func TestSparseMaskReference(t *testing.T) {
 	}
 
 	for d := 0; d < headDim; d++ {
-		if math.Abs(float64(refTree[d]-onlineTree[d])) > 1e-5 {
+		if math.Abs(refTree[d]-float64(onlineTree[d])) > 1e-5 {
 			t.Errorf("tree dim %d mismatch: ref=%f, online=%f", d, refTree[d], onlineTree[d])
 		}
 	}
@@ -290,10 +288,7 @@ func TestAttentionMutantControls(t *testing.T) {
 		}
 	}
 
-	refOut, err := egraph.MaterializedAttentionReference(scores, values, mask, seqLen, headDim)
-	if err != nil {
-		t.Fatalf("ref failed: %v", err)
-	}
+	refOut := attentionOracle(t, scores, values, mask, headDim)
 
 	// Mutant 1: Inverse Rescaling
 	mutantRescale, err := egraph.OnlineAttentionRowMutantInverseRescale(scores, values, mask, seqLen, headDim, 2)
@@ -302,7 +297,7 @@ func TestAttentionMutantControls(t *testing.T) {
 	}
 	rescaleMatches := true
 	for d := 0; d < headDim; d++ {
-		if math.Abs(float64(refOut[d]-mutantRescale[d])) > 1e-3 {
+		if math.Abs(refOut[d]-float64(mutantRescale[d])) > 1e-3 {
 			rescaleMatches = false
 			break
 		}
@@ -318,7 +313,7 @@ func TestAttentionMutantControls(t *testing.T) {
 	}
 	normMatches := true
 	for d := 0; d < headDim; d++ {
-		if math.Abs(float64(refOut[d]-mutantNoNorm[d])) > 1e-3 {
+		if math.Abs(refOut[d]-float64(mutantNoNorm[d])) > 1e-3 {
 			normMatches = false
 			break
 		}
@@ -761,4 +756,32 @@ func TestNonfiniteCostRejected(t *testing.T) {
 	if errInf == nil {
 		t.Errorf("expected extraction of infNode alone to fail due to nonfinite cost, but succeeded")
 	}
+}
+
+// attentionOracle returns the float64 cudaref oracle's output for one row of
+// scores and values, masked where mask is set. It fails the test on a row
+// with an attended key whose output is exactly zero, which these inputs
+// never produce, so a mask that hides every key cannot pass by comparing
+// zeros with zeros.
+func attentionOracle(t *testing.T, scores, values []float32, mask []bool, headDim int) []float64 {
+	t.Helper()
+	s, v := make([]float64, len(scores)), make([]float64, len(values))
+	for i, x := range scores {
+		s[i] = float64(x)
+	}
+	for i, x := range values {
+		v[i] = float64(x)
+	}
+	out, err := cudaref.Attention{HeadDim: headDim}.Row(s, mask, v)
+	if err != nil {
+		t.Fatalf("oracle: %v", err)
+	}
+	attended := len(mask) == 0
+	for _, m := range mask {
+		attended = attended || !m
+	}
+	if attended && !slices.ContainsFunc(out, func(x float64) bool { return x != 0 }) {
+		t.Fatalf("oracle output is zero for a row with an attended key")
+	}
+	return out
 }
