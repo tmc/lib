@@ -29,7 +29,11 @@ func TestFP8ConstructionOwnership(t *testing.T) {
 			}
 			return nil
 		}
-		c, err := newFP8Cache(nil, 2, 2, 4, 8, 64,
+		l, err := fp8Layout(2, 2, 4, 8)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := newFP8Cache(nil, 2, l,
 			func(n int) (cudamem.Slice[uint8], error) { return cudamem.Slice[uint8]{}, allocate(n, false) },
 			func(n int) (cudamem.Slice[float32], error) { return cudamem.Slice[float32]{}, allocate(n, true) })
 		if !errors.Is(err, failure) || c == nil || calls != failAt+1 || len(c.layers) != failAt/4+1 {
@@ -84,11 +88,20 @@ func TestFP8CloseRetries(t *testing.T) {
 func TestFP8ExtentChecks(t *testing.T) {
 	maxInt := int(^uint(0) >> 1)
 	for _, dims := range [][4]int{{0, 1, 1, 1}, {1, maxInt, 2, 2}, {1, maxInt/8 + 1, 1, 1}, {maxInt / 2, 1, 1, 1}} {
-		if _, err := fp8Elements(dims[0], dims[1], dims[2], dims[3]); err == nil {
+		if _, err := fp8Layout(dims[0], dims[1], dims[2], dims[3]); err == nil {
 			t.Fatalf("accepted dimensions %v", dims)
 		}
 	}
-	if elements, err := fp8Elements(2, 2, 4, 8); err != nil || elements != 64 {
-		t.Fatalf("elements=%d err=%v", elements, err)
+	// One layer's K buffer: 8 tokens of 2 heads of 4 codes, and a scale per
+	// head shared by the tokens.
+	l, err := fp8Layout(2, 2, 4, 8)
+	if err != nil || l.Elements() != 64 || l.Scales() != 2 || l.Bytes() != 64+8 {
+		t.Fatalf("fp8Layout = %+v, %v: elements %d, scales %d, bytes %d, want 64, 2, 72", l, err, l.Elements(), l.Scales(), l.Bytes())
+	}
+	c, err := newFP8Cache(nil, 2, l,
+		func(n int) (cudamem.Slice[uint8], error) { return cudamem.Slice[uint8]{}, nil },
+		func(n int) (cudamem.Slice[float32], error) { return cudamem.Slice[float32]{}, nil })
+	if err != nil || c.Layout() != l {
+		t.Fatalf("Layout() = %+v, %v, want %+v", c.Layout(), err, l)
 	}
 }

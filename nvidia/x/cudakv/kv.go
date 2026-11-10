@@ -2,6 +2,7 @@ package cudakv
 
 import (
 	"fmt"
+	"math"
 	"sync"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
@@ -142,14 +143,12 @@ type FP8LayerCache struct {
 
 // FP8Cache manages 8-bit quantized KV memory buffers for low-bandwidth inference.
 type FP8Cache struct {
-	dev        *cuda.Device
-	numLayers  int
-	numKVHeads int
-	headDim    int
-	maxSeqLen  int
-	layers     []FP8LayerCache
-	closed     bool
-	freed      int
+	dev       *cuda.Device
+	numLayers int
+	layout    Layout
+	layers    []FP8LayerCache
+	closed    bool
+	freed     int
 }
 
 // NewFP8 creates a new static FP8 KV-cache allocating per-layer 8-bit K and V buffers on dev.
@@ -174,45 +173,33 @@ func NewFP8Tracked(dev *cuda.Device, tracker *cudamem.Tracker, numLayers, numKVH
 			numLayers, numKVHeads, headDim, maxSeqLen)
 	}
 
-	elementsPerLayer, err := fp8Elements(numLayers, numKVHeads, headDim, maxSeqLen)
+	layout, err := fp8Layout(numLayers, numKVHeads, headDim, maxSeqLen)
 	if err != nil {
 		return nil, err
 	}
-	return newFP8Cache(dev, numLayers, numKVHeads, headDim, maxSeqLen, elementsPerLayer,
+	return newFP8Cache(dev, numLayers, layout,
 		func(n int) (cudamem.Slice[uint8], error) { return cudamem.AllocTracked[uint8](dev, tracker, n) },
 		func(n int) (cudamem.Slice[float32], error) { return cudamem.AllocTracked[float32](dev, tracker, n) })
 }
 
-func fp8Elements(layers, heads, dim, length int) (int, error) {
-	maxInt := int(^uint(0) >> 1)
-	if layers <= 0 || heads <= 0 || dim <= 0 || length <= 0 {
-		return 0, fmt.Errorf("cudakv: invalid FP8 dimensions")
+// fp8Layout returns the layout of one layer's K or V buffer of an FP8 cache,
+// checking that the K and V buffers and scales of all layers fit in an int.
+func fp8Layout(layers, heads, dim, length int) (Layout, error) {
+	all := Layout{Codec: FP8E4M3, Scale: ScalePerLayerHead, Slots: 1, Layers: layers, Tokens: length, Heads: heads, HeadDim: dim}
+	if err := all.Check(); err != nil {
+		return Layout{}, fmt.Errorf("cudakv: FP8 cache: %w", err)
 	}
-	elements := length
-	for _, factor := range []int{heads, dim} {
-		if elements > maxInt/factor {
-			return 0, fmt.Errorf("cudakv: FP8 element count overflows int")
-		}
-		elements *= factor
+	if all.Bytes() > math.MaxInt/2 {
+		return Layout{}, fmt.Errorf("cudakv: FP8 cache bytes overflow int")
 	}
-	if heads > maxInt/8 || elements > (maxInt-heads*8)/2 {
-		return 0, fmt.Errorf("cudakv: FP8 layer bytes overflow int")
-	}
-	if layers > maxInt/(elements*2+heads*8) {
-		return 0, fmt.Errorf("cudakv: FP8 cache bytes overflow int")
-	}
-	return elements, nil
+	l := all
+	l.Layers = 1
+	return l, nil
 }
 
-func newFP8Cache(dev *cuda.Device, numLayers, numKVHeads, headDim, maxSeqLen, elementsPerLayer int,
+func newFP8Cache(dev *cuda.Device, numLayers int, l Layout,
 	allocate func(int) (cudamem.Slice[uint8], error), scaleAllocate func(int) (cudamem.Slice[float32], error)) (*FP8Cache, error) {
-	c := &FP8Cache{
-		dev:        dev,
-		numLayers:  numLayers,
-		numKVHeads: numKVHeads,
-		headDim:    headDim,
-		maxSeqLen:  maxSeqLen,
-	}
+	c := &FP8Cache{dev: dev, numLayers: numLayers, layout: l}
 	for i := 0; i < numLayers; i++ {
 		layer := FP8LayerCache{LayerIndex: i}
 		var err error
@@ -220,7 +207,7 @@ func newFP8Cache(dev *cuda.Device, numLayers, numKVHeads, headDim, maxSeqLen, el
 			name string
 			dst  *cudamem.Slice[uint8]
 		}{{"K", &layer.K}, {"V", &layer.V}} {
-			if *buf.dst, err = allocate(elementsPerLayer); err != nil {
+			if *buf.dst, err = allocate(int(l.Elements())); err != nil {
 				err = fmt.Errorf("cudakv: alloc layer %d FP8 %s buffer: %w", i, buf.name, err)
 				break
 			}
@@ -230,7 +217,7 @@ func newFP8Cache(dev *cuda.Device, numLayers, numKVHeads, headDim, maxSeqLen, el
 				name string
 				dst  *cudamem.Slice[float32]
 			}{{"K", &layer.KScale}, {"V", &layer.VScale}} {
-				if *scale.dst, err = scaleAllocate(numKVHeads); err != nil {
+				if *scale.dst, err = scaleAllocate(int(l.Scales())); err != nil {
 					err = fmt.Errorf("cudakv: alloc layer %d FP8 %s scale: %w", i, scale.name, err)
 					break
 				}
@@ -243,6 +230,13 @@ func newFP8Cache(dev *cuda.Device, numLayers, numKVHeads, headDim, maxSeqLen, el
 		}
 	}
 	return c, nil
+}
+
+// Layout returns the layout of each layer's K buffer, and of each layer's
+// V buffer: FP8 E4M3 codes with one float32 scale per head, in KScale and
+// VScale, shared by every token.
+func (c *FP8Cache) Layout() Layout {
+	return c.layout
 }
 
 // Layer returns the FP8 KV buffers for the specified layer index.
@@ -354,7 +348,7 @@ func NewPagedCacheTracked(dev *cuda.Device, tracker *cudamem.Tracker, numLayers,
 func newPagedCache(dev *cuda.Device, tracker *cudamem.Tracker, numLayers, numKVHeads, headDim, blockSize, totalBlocks int, allocate func(int) (cudamem.Slice[float32], error)) (*PagedCache, error) {
 	elements := totalBlocks * blockSize * numKVHeads * headDim
 	pc := &PagedCache{dev: dev, tracker: tracker, numLayers: numLayers, numKVHeads: numKVHeads, headDim: headDim, blockSize: blockSize, totalBlocks: totalBlocks,
-		layerBufferBytes: uint64(elements) * 4,
+		layerBufferBytes: uint64(pagedLayout(numKVHeads, headDim, blockSize, totalBlocks).DataBytes()),
 		blocks:           NewBlockAllocator(blockSize, totalBlocks), kBlocks: make([]cudamem.Slice[float32], numLayers), vBlocks: make([]cudamem.Slice[float32], numLayers)}
 	for i := 0; i < numLayers; i++ {
 		for _, buffer := range []struct {
@@ -596,7 +590,7 @@ func NewTestPagedCache(numLayers, numKVHeads, headDim, blockSize, totalBlocks in
 		headDim:          headDim,
 		blockSize:        blockSize,
 		totalBlocks:      totalBlocks,
-		layerBufferBytes: uint64(elementsPerLayer) * 4,
+		layerBufferBytes: uint64(pagedLayout(numKVHeads, headDim, blockSize, totalBlocks).DataBytes()),
 		blocks:           NewBlockAllocator(blockSize, totalBlocks),
 		hostK:            hostK,
 		hostV:            hostV,
@@ -681,14 +675,12 @@ func (pc *PagedCache) WriteToken(seqID int64, tokenIdx int, layer int, k, v []fl
 		return fmt.Errorf("%s: token index %d exceeds allocated blocks (count %d)", pkgName, tokenIdx, len(table))
 	}
 	physBlock := table[blockIdx]
-	offsetInBlock := tokenIdx % pc.blockSize
 	elemPerToken := pc.numKVHeads * pc.headDim
 	if len(k) != elemPerToken || len(v) != elemPerToken {
 		return fmt.Errorf("%s: token dimension mismatch: got k=%d v=%d, want %d", pkgName, len(k), len(v), elemPerToken)
 	}
 	if len(pc.hostK) > layer {
-		blockElem := pc.blockSize * elemPerToken
-		start := physBlock*blockElem + offsetInBlock*elemPerToken
+		start := pc.tokenIndex(physBlock, tokenIdx)
 		copy(pc.hostK[layer][start:start+elemPerToken], k)
 		copy(pc.hostV[layer][start:start+elemPerToken], v)
 	}
@@ -714,16 +706,31 @@ func (pc *PagedCache) ReadToken(seqID int64, tokenIdx int, layer int) (k, v []fl
 		return nil, nil, fmt.Errorf("%s: token index %d exceeds allocated blocks (count %d)", pkgName, tokenIdx, len(table))
 	}
 	physBlock := table[blockIdx]
-	offsetInBlock := tokenIdx % pc.blockSize
 	elemPerToken := pc.numKVHeads * pc.headDim
 	if len(pc.hostK) > layer {
-		blockElem := pc.blockSize * elemPerToken
-		start := physBlock*blockElem + offsetInBlock*elemPerToken
+		start := pc.tokenIndex(physBlock, tokenIdx)
 		k = append([]float32(nil), pc.hostK[layer][start:start+elemPerToken]...)
 		v = append([]float32(nil), pc.hostV[layer][start:start+elemPerToken]...)
 		return k, v, nil
 	}
 	return nil, nil, fmt.Errorf("%s: host token storage not available", pkgName)
+}
+
+// Layout returns the layout of each layer's K buffer, and of each layer's
+// V buffer: block b holds tokens b*BlockSize through (b+1)*BlockSize-1.
+func (pc *PagedCache) Layout() Layout {
+	return pagedLayout(pc.numKVHeads, pc.headDim, pc.blockSize, pc.totalBlocks)
+}
+
+func pagedLayout(heads, headDim, blockSize, totalBlocks int) Layout {
+	return Layout{Codec: FP32, Slots: 1, Layers: 1, Tokens: totalBlocks * blockSize, Heads: heads, HeadDim: headDim}
+}
+
+// tokenIndex returns the index in a layer buffer of the first element of
+// token tokenIdx of a sequence, stored in block.
+func (pc *PagedCache) tokenIndex(block, tokenIdx int) int {
+	_, _, token, _ := pc.Layout().Strides()
+	return (block*pc.blockSize + tokenIdx%pc.blockSize) * int(token)
 }
 
 func (pc *PagedCache) copyBlockAsync(srcSlot, dstSlot int, stream *cuda.Stream) error {

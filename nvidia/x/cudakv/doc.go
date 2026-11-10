@@ -8,6 +8,16 @@
 // sequences; release sequence allocations with [PagedCache.FreeSequence] and
 // release the pool with [PagedCache.Close].
 //
+// # KV Layout
+//
+// A [Layout] describes one KV buffer: its [Codec], its scale [Granularity],
+// and its extents in slots, layers, tokens and heads. [Layout.Check] refuses
+// a layout whose codec and scales disagree or whose size overflows an int;
+// [Layout.Index] and [Layout.ScaleIndex] give the element and scale index of
+// a head, and [Layout.Bytes] the size with scales counted. [PagedCache.Layout]
+// and [FP8Cache.Layout] describe the buffers those caches allocate, and
+// [LatentLayout] gives the c_kv and k_pe buffers of an MLA cache.
+//
 // [RollingKVCache] tracks sink-token and rolling-window residency without
 // allocating GPU storage. Use [RollingKVCache.Slot] to check residency as well
 // as obtain the physical slot: an old position may have been overwritten.
