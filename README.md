@@ -6,8 +6,9 @@ build time.
 
 ## Repository layout
 
-There is no root module. Each directory below is an independent Go module with
-its own release tags (`<dir>/vX.Y.Z`).
+There is no root module. Each directory below is an independent Go module.
+Only `lldb`, `rocm`, and `treesitter` have release tags (`<dir>/vX.Y.Z`);
+the others are unreleased.
 
 | Module | Import path | Description |
 |---|---|---|
@@ -23,6 +24,9 @@ its own release tags (`<dir>/vX.Y.Z`).
 | `lldb` | `github.com/tmc/lib/lldb` | Purego LLDB C API bindings |
 | `treesitter` | `github.com/tmc/lib/treesitter` | Purego tree-sitter parsing bindings |
 | `gguf` | `github.com/tmc/lib/gguf` | GGUF model container reading |
+| `egraphcore` | `github.com/tmc/lib/egraphcore` | Backend-neutral e-graph storage, matching, scheduling, and extraction |
+| `kernelsearch` | `github.com/tmc/lib/kernelsearch` | Beam and MCTS search over CUDA kernel schedule edits |
+| `nvidia/x/cmd/cudahotswapmcp` | `github.com/tmc/lib/nvidia/x/cmd/cudahotswapmcp` | MCP proxy for the CUDA hot-swap HTTP service |
 | `examples` | `github.com/tmc/lib/examples` | Programs that span modules; not released |
 
 Packages under a module's `x/` directory, such as `nvidia/x`, have an API that
