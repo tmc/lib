@@ -623,3 +623,15 @@ func TestTraceOptionsStagePhysicalBuffer(t *testing.T) {
 		t.Fatal("coarse options did not disable physical buffer flag")
 	}
 }
+
+func TestServeIKETEdgesNameServeStages(t *testing.T) {
+	stages := make(map[string]bool)
+	for _, name := range serveIKETStageNames() {
+		stages[name] = true
+	}
+	for _, e := range serveIKETEdges {
+		if !stages[e.FromStage] || !stages[e.ToStage] || e.Scope != "block" {
+			t.Errorf("edge %+v: want two serve stage names at block scope", e)
+		}
+	}
+}

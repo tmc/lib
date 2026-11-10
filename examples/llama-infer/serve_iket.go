@@ -1114,6 +1114,15 @@ func (s *serveStep) pollIKETSlot(slot int) ([]iket.Range, []iket.Marker, []iket.
 	return s.iket.liveConsumers[slot].Poll(hostDrain)
 }
 
+// serveIKETEdges are the intra-CTA producer-consumer handoffs between serving
+// kernel stages. Stage spans of a kernel without these stages get no links.
+var serveIKETEdges = []cudaotlp.IKETEdge{
+	{FromStage: "rmsnorm.load_sum_sq", ToStage: "rmsnorm.block_reduce", Scope: "block"},
+	{FromStage: "rmsnorm.block_reduce", ToStage: "rmsnorm.scale_pack_store", Scope: "block"},
+	{FromStage: "quant_fp8.amax_reduce", ToStage: "quant_fp8.pack_store", Scope: "block"},
+	{FromStage: "argmax.vocab_scan", ToStage: "argmax.warp_block_reduce", Scope: "block"},
+}
+
 func serveIKETToOTLP(
 	traceID string,
 	parentKernelSpanID string,
@@ -2646,6 +2655,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 					TickResolutionNs: tr.TimerResolutionNs,
 					Engine:           "llama-infer",
 					Concurrency:      1,
+					Edges:            serveIKETEdges,
 				},
 			)
 			if err != nil {
@@ -2730,6 +2740,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 					"start_tick":            int64(op.minStartTick),
 					"end_tick":              int64(op.maxEndTick),
 				}
+				maps.Copy(kernelAttrs, cudaotlp.IKETDAGAttrs(iketSpans))
 				for _, sum := range summaries {
 					kernelAttrs["iket."+sum.StageName+".min_ns"] = int64(sum.MinDurNs)
 					kernelAttrs["iket."+sum.StageName+".p50_ns"] = int64(sum.P50DurNs)
