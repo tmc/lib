@@ -57,3 +57,35 @@ func ExampleMapReadOnly() {
 	// Output:
 	// format=safetensors dtype=F32 shape=[2 2] bytes=16 first=1.50 hw_pending=true
 }
+
+func ExampleMappedFile_Register() {
+	dir, err := os.MkdirTemp("", "cudammap-register-*")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(dir)
+
+	header := `{"w":{"dtype":"BF16","shape":[2],"data_offsets":[0,4]}}`
+	raw := make([]byte, 8+len(header)+4)
+	binary.LittleEndian.PutUint64(raw[:8], uint64(len(header)))
+	copy(raw[8:], header)
+	path := filepath.Join(dir, "w.safetensors")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		panic(err)
+	}
+
+	mf, err := cudammap.MapReadOnly(path)
+	if err != nil {
+		panic(err)
+	}
+	defer mf.Close()
+
+	// A serving process passes its *cuda.Device; Register refuses a device
+	// without coherent unified memory instead of falling back to a copy.
+	_, err = mf.DeviceSlice("w")
+	fmt.Println(errors.Is(err, cudaerrors.ErrHardwarePending))
+	fmt.Println(mf.Register(nil))
+	// Output:
+	// true
+	// cudammap: register with nil device
+}

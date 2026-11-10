@@ -3,11 +3,13 @@
 // for zero-copy GPU device access on coherent unified-memory targets such as
 // Grace-Blackwell (sm_121a GB10 and sm_100a GB200).
 //
-// MapReadOnly opens a file, aligns its mapping to the host page size, and, when
-// bound to a live CUDA context, registers the host range with
-// CU_MEMHOSTREGISTER_DEVICEMAP and CU_MEMHOSTREGISTER_READ_ONLY so kernels can
-// read tensor slices directly via the returned device pointer without host-RAM
-// duplication or cuMemcpyHtoD copies.
+// MapReadOnly opens a file and maps it read-only. [MappedFile.Register] then
+// registers the mapping with a live device using CU_MEMHOSTREGISTER_DEVICEMAP
+// (and CU_MEMHOSTREGISTER_READ_ONLY where the device requires it), so kernels
+// read tensor bytes through [MappedFile.DeviceSlice] without host-RAM
+// duplication, device allocation, or cuMemcpyHtoD copies. Register refuses a
+// device that is neither integrated with host memory nor reads it through the
+// host page tables, rather than serving weights across a non-coherent bus.
 //
 // Capabilities are reported with the x/cudaerrors vocabulary:
 //   - Measured zero-copy device reads require a live device context and an

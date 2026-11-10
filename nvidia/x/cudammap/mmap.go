@@ -13,7 +13,10 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
+	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 // Format identifies a supported model weight container format.
@@ -116,7 +119,10 @@ type MappedFile struct {
 	deviceBound   bool
 	baseDevicePtr uint64
 	regFlags      uint32
-	closed        bool
+	// reg is the live cuMemHostRegister registration made by Register;
+	// it is zero after BindDevice alone.
+	reg    cudamem.Slice[byte]
+	closed bool
 }
 
 // MapReadOnly validates the container layout of path and maps the file
@@ -277,15 +283,133 @@ func (m *MappedFile) Close() error {
 	m.closed = true
 	m.deviceBound = false
 	m.baseDevicePtr = 0
-	if m.data == nil {
-		return nil
+	var errs []error
+	if m.reg.Ptr() != 0 {
+		// The device mapping must go before the host mapping it aliases.
+		if err := m.reg.Free(); err != nil {
+			errs = append(errs, fmt.Errorf("cudammap: unregister: %w", err))
+		}
 	}
-	data := m.data
-	m.data = nil
-	if err := syscall.Munmap(data); err != nil {
-		return fmt.Errorf("cudammap: munmap: %w", err)
+	m.reg = cudamem.Slice[byte]{}
+	if m.data != nil {
+		data := m.data
+		m.data = nil
+		if err := syscall.Munmap(data); err != nil {
+			errs = append(errs, fmt.Errorf("cudammap: munmap: %w", err))
+		}
 	}
+	return errors.Join(errs...)
+}
+
+// Register maps the whole file into dev's address space with
+// cuMemHostRegister and binds the result as BindDevice does, so [DevicePtr]
+// and [MappedFile.DeviceSlice] resolve tensors with no device allocation and
+// no copy. [MappedFile.Close] unregisters the range before unmapping it.
+//
+// Register refuses, wrapping [cudaerrors.ErrUnsupported], a device that would
+// read the mapping across a non-coherent bus: one that is neither integrated
+// with host memory nor reads pageable memory through the host page tables.
+// It also refuses a device that cannot map or register host memory. It never
+// falls back to copying.
+func (m *MappedFile) Register(dev *cuda.Device) error {
+	if m == nil {
+		return errors.New("cudammap: nil MappedFile")
+	}
+	if dev == nil {
+		return errors.New("cudammap: register with nil device")
+	}
+	flags, err := registrationFlags(dev.Attribute)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed || m.data == nil {
+		return errors.New("cudammap: mapped file is closed")
+	}
+	if m.deviceBound {
+		return errors.New("cudammap: mapped file is already bound to a device")
+	}
+	reg, err := cudamem.RegisterHost(dev, m.data, flags)
+	if err != nil {
+		return fmt.Errorf("cudammap: %w", err)
+	}
+	m.reg = reg
+	m.deviceBound = true
+	m.baseDevicePtr = uint64(reg.Ptr())
+	m.regFlags = flags
 	return nil
+}
+
+// DeviceSlice returns the registered device view of the named tensor's bytes.
+// It wraps [cudaerrors.ErrHardwarePending] until Register succeeds. The slice
+// is valid until Close; freeing it unregisters the whole file.
+func (m *MappedFile) DeviceSlice(name string) (cudamem.Slice[byte], error) {
+	if m == nil {
+		return cudamem.Slice[byte]{}, errors.New("cudammap: nil MappedFile")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return cudamem.Slice[byte]{}, errors.New("cudammap: mapped file is closed")
+	}
+	if m.reg.Ptr() == 0 {
+		return cudamem.Slice[byte]{}, fmt.Errorf("cudammap: device slice for %s: %w", name, cudaerrors.ErrHardwarePending)
+	}
+	span, ok := m.byName[name]
+	if !ok {
+		return cudamem.Slice[byte]{}, fmt.Errorf("cudammap: tensor %q not found", name)
+	}
+	return m.reg.Slice(int(span.FileOffset), int(span.FileOffset+span.ByteLen)), nil
+}
+
+// registrationFlags reports the cuMemHostRegister flags that give a device
+// zero-copy read access to a read-only file mapping, or why it has none.
+func registrationFlags(attr func(driver.DeviceAttribute) (int, error)) (uint32, error) {
+	get := func(a driver.DeviceAttribute) (bool, error) {
+		v, err := attr(a)
+		if err != nil {
+			return false, fmt.Errorf("cudammap: query %v: %w", a, err)
+		}
+		return v != 0, nil
+	}
+	for _, a := range []driver.DeviceAttribute{
+		driver.DevAttrUnifiedAddressing,
+		driver.DevAttrCanMapHostMemory,
+		driver.DevAttrHostRegisterSupported,
+	} {
+		ok, err := get(a)
+		if err != nil {
+			return 0, err
+		}
+		if !ok {
+			return 0, fmt.Errorf("cudammap: device lacks %v: %w", a, cudaerrors.ErrUnsupported)
+		}
+	}
+	integrated, err := get(driver.DevAttrIntegrated)
+	if err != nil {
+		return 0, err
+	}
+	hostTables, err := get(driver.DevAttrPageableMemoryAccessUsesHostPageTables)
+	if err != nil {
+		return 0, err
+	}
+	if !integrated && !hostTables {
+		return 0, fmt.Errorf("cudammap: device reads host memory over a non-coherent bus (not integrated, no host page tables): %w", cudaerrors.ErrUnsupported)
+	}
+	readOnly, err := get(driver.DevAttrReadOnlyHostRegisterSupported)
+	if err != nil {
+		return 0, err
+	}
+	switch {
+	case readOnly:
+		return MemHostRegisterDeviceMap | MemHostRegisterReadOnly, nil
+	case hostTables:
+		// The driver requires READ_ONLY for a read-only mapping only on
+		// devices that do not use the host page tables.
+		return MemHostRegisterDeviceMap, nil
+	}
+	return 0, fmt.Errorf("cudammap: device cannot register read-only host memory: %w", cudaerrors.ErrUnsupported)
 }
 
 func hostPageSize() int {

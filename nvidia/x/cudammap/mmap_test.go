@@ -11,6 +11,7 @@ import (
 	"testing"
 	"unsafe"
 
+	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 )
 
@@ -376,5 +377,86 @@ func TestInspectLayoutRejectionCases(t *testing.T) {
 				t.Fatalf("MapReadOnly(%s) succeeded, want error", tc.path)
 			}
 		})
+	}
+}
+
+func TestRegistrationFlags(t *testing.T) {
+	coherent := map[driver.DeviceAttribute]int{
+		driver.DevAttrUnifiedAddressing:                      1,
+		driver.DevAttrCanMapHostMemory:                       1,
+		driver.DevAttrHostRegisterSupported:                  1,
+		driver.DevAttrIntegrated:                             0,
+		driver.DevAttrPageableMemoryAccessUsesHostPageTables: 1,
+		driver.DevAttrReadOnlyHostRegisterSupported:          1,
+	}
+	with := func(changes map[driver.DeviceAttribute]int) map[driver.DeviceAttribute]int {
+		m := make(map[driver.DeviceAttribute]int, len(coherent))
+		for k, v := range coherent {
+			m[k] = v
+		}
+		for k, v := range changes {
+			m[k] = v
+		}
+		return m
+	}
+	for _, tt := range []struct {
+		name      string
+		attrs     map[driver.DeviceAttribute]int
+		want      uint32
+		wantUnsup bool
+	}{
+		{name: "host page tables", attrs: coherent, want: MemHostRegisterDeviceMap | MemHostRegisterReadOnly},
+		{name: "host page tables without read-only flag", attrs: with(map[driver.DeviceAttribute]int{driver.DevAttrReadOnlyHostRegisterSupported: 0}), want: MemHostRegisterDeviceMap},
+		{name: "integrated", attrs: with(map[driver.DeviceAttribute]int{driver.DevAttrIntegrated: 1, driver.DevAttrPageableMemoryAccessUsesHostPageTables: 0}), want: MemHostRegisterDeviceMap | MemHostRegisterReadOnly},
+		{name: "integrated without read-only flag", attrs: with(map[driver.DeviceAttribute]int{driver.DevAttrIntegrated: 1, driver.DevAttrPageableMemoryAccessUsesHostPageTables: 0, driver.DevAttrReadOnlyHostRegisterSupported: 0}), wantUnsup: true},
+		{name: "discrete pcie", attrs: with(map[driver.DeviceAttribute]int{driver.DevAttrPageableMemoryAccessUsesHostPageTables: 0}), wantUnsup: true},
+		{name: "no unified addressing", attrs: with(map[driver.DeviceAttribute]int{driver.DevAttrUnifiedAddressing: 0}), wantUnsup: true},
+		{name: "cannot map host memory", attrs: with(map[driver.DeviceAttribute]int{driver.DevAttrCanMapHostMemory: 0}), wantUnsup: true},
+		{name: "no host register", attrs: with(map[driver.DeviceAttribute]int{driver.DevAttrHostRegisterSupported: 0}), wantUnsup: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := registrationFlags(func(a driver.DeviceAttribute) (int, error) {
+				v, ok := tt.attrs[a]
+				if !ok {
+					t.Fatalf("unexpected attribute query %v", a)
+				}
+				return v, nil
+			})
+			if tt.wantUnsup {
+				if !errors.Is(err, cudaerrors.ErrUnsupported) {
+					t.Fatalf("flags = %#x, err = %v, want ErrUnsupported", got, err)
+				}
+				return
+			}
+			if err != nil || got != tt.want {
+				t.Fatalf("flags = %#x, err = %v, want %#x", got, err, tt.want)
+			}
+		})
+	}
+	queryErr := errors.New("query failed")
+	if _, err := registrationFlags(func(driver.DeviceAttribute) (int, error) { return 0, queryErr }); !errors.Is(err, queryErr) {
+		t.Fatalf("query error = %v, want %v", err, queryErr)
+	}
+}
+
+func TestDeviceSliceRequiresRegistration(t *testing.T) {
+	dir := t.TempDir()
+	path := writeSyntheticSafetensors(t, dir, "w.safetensors",
+		`{"w":{"dtype":"BF16","shape":[2],"data_offsets":[0,4]}}`, encodeBF16Slice([]uint16{1, 2}))
+	mf, err := MapReadOnly(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mf.DeviceSlice("w"); !errors.Is(err, cudaerrors.ErrHardwarePending) {
+		t.Fatalf("unregistered DeviceSlice err = %v, want ErrHardwarePending", err)
+	}
+	if err := mf.Register(nil); err == nil {
+		t.Fatal("Register(nil) succeeded")
+	}
+	if err := mf.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mf.DeviceSlice("w"); err == nil {
+		t.Fatal("DeviceSlice after Close succeeded")
 	}
 }
