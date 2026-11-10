@@ -193,7 +193,7 @@ func loadDisassembliesWithPressureForKernel(cap *cudacapture.Capture, kernel str
 		if !ok || len(cubinData) == 0 {
 			return nil, errors.New("capture contains neither CUBIN nor SASS disassembly with register pressure")
 		}
-		disasm, err := cudasass.DisassembleWithPressure(cubinData)
+		disasm, err := disassembleWithPressure(cubinData)
 		if err != nil {
 			return nil, fmt.Errorf("disassemble with pressure: %w", err)
 		}
@@ -213,7 +213,7 @@ func loadDisassembliesWithPressureForKernel(cap *cudacapture.Capture, kernel str
 			if len(cubin) == 0 {
 				continue
 			}
-			disasm, err = cudasass.DisassembleWithPressure(cubin)
+			disasm, err = disassembleWithPressure(cubin)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("module %s: disassemble with pressure: %w", module.ID, err)
@@ -229,6 +229,19 @@ func loadDisassembliesWithPressureForKernel(cap *cudacapture.Capture, kernel str
 		return nil, errors.New("capture contains no module CUBIN or SASS disassembly with register pressure")
 	}
 	return images, nil
+}
+
+// disassembleWithPressure disassembles cubin and refuses a disassembly
+// without live-register counts, which this command exists to report.
+func disassembleWithPressure(cubin []byte) (*cudasass.Disassembly, error) {
+	disasm, err := cudasass.DisassembleWithPressure(cubin)
+	if err != nil {
+		return nil, err
+	}
+	if disasm.PressureErr != nil {
+		return nil, disasm.PressureErr
+	}
+	return disasm, nil
 }
 
 // moduleMayContainKernel avoids running nvdisasm on unrelated module images

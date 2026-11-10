@@ -19,8 +19,15 @@ type Disassembly struct {
 	// It is not inferred from instruction spellings or binary encodings.
 	Target    string
 	Functions []*Function
-	funcMap   map[string]*Function
-	sections  []Section
+
+	// PressureErr, when not nil, is why [Disassembler.DisassembleWithPressure]
+	// could not read register life ranges. Every instruction's LiveGPR,
+	// LivePred, LiveUGPR and LiveUPred is then zero because it was not
+	// measured, not because nothing is live. It is not encoded as JSON.
+	PressureErr error `json:"-"`
+
+	funcMap  map[string]*Function
+	sections []Section
 }
 
 // Function represents a disassembled GPU kernel with its instruction sequence.

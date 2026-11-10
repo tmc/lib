@@ -274,6 +274,9 @@ printf '.section .text.k,"ax",@progbits\nk:\n//## File "k.cu", line 5\n/*0000*/ 
 	if err != nil {
 		t.Fatalf("DisassembleWithPressure failed: %v", err)
 	}
+	if disasm.PressureErr != nil {
+		t.Errorf("PressureErr = %v, want nil", disasm.PressureErr)
+	}
 
 	if len(disasm.Functions) != 1 {
 		t.Fatalf("expected 1 function, got %d", len(disasm.Functions))
@@ -293,6 +296,47 @@ printf '.section .text.k,"ax",@progbits\nk:\n//## File "k.cu", line 5\n/*0000*/ 
 	}
 	if k.Instructions[1].LiveGPR != 1 {
 		t.Errorf("inst 1 LiveGPR: got %d, want 1", k.Instructions[1].LiveGPR)
+	}
+}
+
+// TestDisassembleWithPressurePass2Fails checks that a pass 2 failure, as
+// nvdisasm -plr reports on driver-JIT "Std Elf" cubins, returns the pass 1
+// instructions without live-register counts and says why.
+func TestDisassembleWithPressurePass2Fails(t *testing.T) {
+	const pass1 = `printf '.section .text.k,"ax",@progbits\nk:\n//## File "k.cu", line 5\n/*0000*/ STL [R1], R2 ;\n/*0010*/ EXIT ;\n'`
+	tests := []struct {
+		name  string
+		pass2 string
+		want  string
+	}{
+		{"exit status", `printf 'nvdisasm fatal : Std Elf' >&2; exit 1`, "pass 2 register life disassembly"},
+		{"unparsable output", `printf '.text.%s\n/*0000*/ EXIT ; // | x |\n' '/]'`, "parse pass 2 life ranges"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := fakeTool(t, `for arg do
+    if [ "$arg" = "--print-life-ranges" ]; then
+        `+tt.pass2+`
+        exit 0
+    fi
+done
+`+pass1)
+			d := Disassembler{Path: p, TempDir: t.TempDir()}
+			disasm, err := d.DisassembleWithPressure(context.Background(), testCUBIN())
+			if err != nil {
+				t.Fatalf("DisassembleWithPressure: %v", err)
+			}
+			if disasm.PressureErr == nil || !strings.Contains(disasm.PressureErr.Error(), tt.want) {
+				t.Errorf("PressureErr = %v, want containing %q", disasm.PressureErr, tt.want)
+			}
+			k := disasm.Function("k")
+			if k == nil || len(k.Instructions) != 2 {
+				t.Fatalf("function k = %+v, want 2 pass 1 instructions", k)
+			}
+			if inst := k.Instructions[0]; inst.Opcode != "STL" || inst.SourceLine != 5 || inst.LiveGPR != 0 {
+				t.Errorf("inst 0 = %s line %d LiveGPR %d, want STL line 5 LiveGPR 0", inst.Opcode, inst.SourceLine, inst.LiveGPR)
+			}
+		})
 	}
 }
 

@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -388,4 +390,41 @@ func TestPrintCapturePressure_Errors(t *testing.T) {
 			t.Fatal("expected error when SASS has no life ranges and CUBIN is absent")
 		}
 	})
+}
+
+// TestDisassembleWithPressureRefusesMissingCounts checks that the pressure
+// command refuses a disassembly whose register life ranges nvdisasm could not
+// produce, rather than reporting every instruction at zero live registers.
+func TestDisassembleWithPressureRefusesMissingCounts(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX subprocess fixture")
+	}
+	dir := t.TempDir()
+	script := `#!/bin/sh
+for arg do
+    if [ "$arg" = "--print-life-ranges" ]; then
+        printf 'nvdisasm fatal : Std Elf' >&2
+        exit 1
+    fi
+done
+printf '.section .text.k,"ax",@progbits\nk:\n/*0000*/ EXIT ;\n'
+`
+	if err := os.WriteFile(filepath.Join(dir, "nvdisasm"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	cubin := make([]byte, 64)
+	copy(cubin, "\x7fELF\x02\x01\x01")
+	binary.LittleEndian.PutUint16(cubin[16:], 2)   // ET_EXEC
+	binary.LittleEndian.PutUint16(cubin[18:], 190) // EM_CUDA
+	binary.LittleEndian.PutUint32(cubin[20:], 1)   // EV_CURRENT
+	binary.LittleEndian.PutUint16(cubin[52:], 64)  // ehsize
+
+	disasm, err := disassembleWithPressure(cubin)
+	if err == nil {
+		t.Fatalf("disassembleWithPressure accepted a disassembly without live counts: %+v", disasm)
+	}
+	if !strings.Contains(err.Error(), "pass 2") {
+		t.Errorf("error = %v, want the pass 2 failure", err)
+	}
 }

@@ -206,6 +206,10 @@ func JoinPressure(disasm *Disassembly, pressureMap map[string]map[uint64]Registe
 // Pass 2 collects live register pressure (--life-range-mode count).
 // The passes are joined on instruction offset, populating LiveGPR, LivePred,
 // LiveUGPR, and LiveUPred on each instruction.
+//
+// When pass 2 fails or its output cannot be parsed, as nvdisasm does on some
+// driver-JIT cubins, DisassembleWithPressure returns the pass 1 disassembly
+// with no live-register counts and records why in [Disassembly.PressureErr].
 func (d Disassembler) DisassembleWithPressure(ctx context.Context, cubin []byte) (*Disassembly, error) {
 	// Pass 1: Line and instruction structure (-c -gi -gp)
 	p1Out, err := d.Disassemble(ctx, cubin, Options{
@@ -231,12 +235,17 @@ func (d Disassembler) DisassembleWithPressure(ctx context.Context, cubin []byte)
 		PrintCode:     true,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("cudasass: pass 2 register life disassembly: %w", err)
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("cudasass: pass 2 register life disassembly: %w", err)
+		}
+		disasm.PressureErr = fmt.Errorf("cudasass: pass 2 register life disassembly: %w", err)
+		return disasm, nil
 	}
 
 	pressureMap, err := ParseLifeRangeCount(bytes.NewReader(p2Out.Stdout))
 	if err != nil {
-		return nil, fmt.Errorf("cudasass: parse pass 2 life ranges: %w", err)
+		disasm.PressureErr = fmt.Errorf("cudasass: parse pass 2 life ranges: %w", err)
+		return disasm, nil
 	}
 
 	if err := JoinPressure(disasm, pressureMap); err != nil {
