@@ -75,6 +75,13 @@ func TestDeriveContract(t *testing.T) {
 		{"redefinition ends trace", `mov.u64 %rd6, %rd5;
 	ld.global.v4.f32 {%f1, %f2, %f3, %f4}, [%rd6];`, nil},
 		{"no access", ``, nil},
+		{"paths merge their offsets", `@%p1 bra $L_a;
+	add.s64 %rd8, %rd6, 4;
+	bra.uni $L_b;
+$L_a:
+	mov.u64 %rd8, %rd6;
+$L_b:
+	ld.global.v4.f32 {%f1, %f2, %f3, %f4}, [%rd8];`, []AlignmentClause{{0, 4, true}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
