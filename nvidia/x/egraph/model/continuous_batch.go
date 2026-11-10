@@ -327,6 +327,21 @@ func (t *RadixKVTree) EvictLRU(neededPages int) (int, error) {
 	return t.evictLRULocked(neededPages)
 }
 
+// allocPages allocates needed pages outside the tree, evicting zero-reference
+// leaves if necessary. The caller returns them with [RadixKVTree.freePagesBack].
+func (t *RadixKVTree) allocPages(needed int) ([]int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.allocPagesLocked(needed)
+}
+
+// freePagesBack returns pages from [RadixKVTree.allocPages] to the pool.
+func (t *RadixKVTree) freePagesBack(pages []int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.freePages = append(t.freePages, pages...)
+}
+
 func (t *RadixKVTree) allocPagesLocked(needed int) ([]int, error) {
 	if needed <= 0 {
 		return nil, nil
@@ -412,6 +427,10 @@ type InFlightSequence struct {
 	PageIDs        []int
 	CachedPages    int
 	RadixNode      *RadixNode
+
+	// grown holds the pages appended to PageIDs for positions past the
+	// prompt. The sequence owns them; they are not in the radix tree.
+	grown []int
 }
 
 // PackedRow represents one token slot inside a scheduled megakernel batch step.
@@ -556,6 +575,8 @@ func (s *ContinuousBatchScheduler) Complete(seqID string) error {
 				s.tree.Release(seq.RadixNode)
 				seq.RadixNode = nil
 			}
+			s.tree.freePagesBack(seq.grown)
+			seq.grown = nil
 			s.sequences = append(s.sequences[:i], s.sequences[i+1:]...)
 			return nil
 		}
@@ -616,18 +637,22 @@ func (s *ContinuousBatchScheduler) ScheduleStep(ctx context.Context) (*Scheduled
 		stepBudget = s.maxStepTokens
 	)
 
-	pageForPos := func(seq *InFlightSequence, pos int) int {
-		if len(seq.PageIDs) == 0 {
-			return 0
+	// pageForPos returns the page holding pos, allocating pages owned by seq
+	// for positions past the end of its page table.
+	pageForPos := func(seq *InFlightSequence, pos int) (int, error) {
+		if pos < 0 {
+			return 0, fmt.Errorf("continuous batch scheduler: sequence %s: negative position %d", seq.ID, pos)
 		}
 		idx := pos / pageSize
-		if idx < 0 {
-			idx = 0
-		}
 		if idx >= len(seq.PageIDs) {
-			idx = len(seq.PageIDs) - 1
+			pages, err := s.tree.allocPages(idx + 1 - len(seq.PageIDs))
+			if err != nil {
+				return 0, fmt.Errorf("continuous batch scheduler: sequence %s position %d: %w", seq.ID, pos, err)
+			}
+			seq.PageIDs = append(seq.PageIDs, pages...)
+			seq.grown = append(seq.grown, pages...)
 		}
-		return seq.PageIDs[idx]
+		return seq.PageIDs[idx], nil
 	}
 
 	for _, seq := range s.sequences {
@@ -640,6 +665,10 @@ func (s *ContinuousBatchScheduler) ScheduleStep(ctx context.Context) (*Scheduled
 		switch seq.Phase {
 		case PhaseDecode:
 			pos := len(seq.PromptTokens)
+			page, err := pageForPos(seq, pos)
+			if err != nil {
+				return nil, err
+			}
 			validRows = append(validRows, PackedRow{
 				RowIndex: len(validRows),
 				Valid:    true,
@@ -647,7 +676,7 @@ func (s *ContinuousBatchScheduler) ScheduleStep(ctx context.Context) (*Scheduled
 				Phase:    PhaseDecode,
 				Token:    seq.DecodeToken,
 				TokenPos: pos,
-				KVPageID: pageForPos(seq, pos),
+				KVPageID: page,
 				WriteKV:  true,
 			})
 
@@ -660,6 +689,10 @@ func (s *ContinuousBatchScheduler) ScheduleStep(ctx context.Context) (*Scheduled
 			basePos := len(seq.PromptTokens)
 			for i, tok := range toks {
 				pos := basePos + i
+				page, err := pageForPos(seq, pos)
+				if err != nil {
+					return nil, err
+				}
 				validRows = append(validRows, PackedRow{
 					RowIndex: len(validRows),
 					Valid:    true,
@@ -667,7 +700,7 @@ func (s *ContinuousBatchScheduler) ScheduleStep(ctx context.Context) (*Scheduled
 					Phase:    PhaseSpeculativeVerify,
 					Token:    tok,
 					TokenPos: pos,
-					KVPageID: pageForPos(seq, pos),
+					KVPageID: page,
 					WriteKV:  true,
 				})
 			}
@@ -681,6 +714,10 @@ func (s *ContinuousBatchScheduler) ScheduleStep(ctx context.Context) (*Scheduled
 			if remPrompt <= 0 {
 				seq.Phase = PhaseDecode
 				pos := len(seq.PromptTokens)
+				page, err := pageForPos(seq, pos)
+				if err != nil {
+					return nil, err
+				}
 				validRows = append(validRows, PackedRow{
 					RowIndex: len(validRows),
 					Valid:    true,
@@ -688,7 +725,7 @@ func (s *ContinuousBatchScheduler) ScheduleStep(ctx context.Context) (*Scheduled
 					Phase:    PhaseDecode,
 					Token:    seq.DecodeToken,
 					TokenPos: pos,
-					KVPageID: pageForPos(seq, pos),
+					KVPageID: page,
 					WriteKV:  true,
 				})
 				continue
@@ -703,6 +740,10 @@ func (s *ContinuousBatchScheduler) ScheduleStep(ctx context.Context) (*Scheduled
 			for i := range chunk {
 				pos := seq.PrefillOffset + i
 				tok := seq.PromptTokens[pos]
+				page, err := pageForPos(seq, pos)
+				if err != nil {
+					return nil, err
+				}
 				validRows = append(validRows, PackedRow{
 					RowIndex: len(validRows),
 					Valid:    true,
@@ -710,7 +751,7 @@ func (s *ContinuousBatchScheduler) ScheduleStep(ctx context.Context) (*Scheduled
 					Phase:    PhaseChunkedPrefill,
 					Token:    tok,
 					TokenPos: pos,
-					KVPageID: pageForPos(seq, pos),
+					KVPageID: page,
 					WriteKV:  true,
 				})
 			}

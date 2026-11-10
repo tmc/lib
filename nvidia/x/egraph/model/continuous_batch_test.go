@@ -335,3 +335,76 @@ func TestContinuousBatchVerifyKeepsTokenZeroRoot(t *testing.T) {
 		t.Errorf("verify rows (token, pos) = %v, want %v", got, want)
 	}
 }
+
+func TestContinuousBatchGrowthPositionsGetOwnPages(t *testing.T) {
+	tree, err := NewRadixKVTree(8, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := specdecode.NewMultiBucketMegakernelTable(specdecode.MultiBucketTableConfig{Arch: "sm_121a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sched, err := NewContinuousBatchScheduler(tree, table, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Both sequences share the prompt's only page; their next positions
+	// start the second page.
+	seqs := []*InFlightSequence{
+		{ID: "decode", Phase: PhaseDecode, PromptTokens: []int{1, 2, 3, 4}, DecodeToken: 5},
+		{ID: "verify", Phase: PhaseSpeculativeVerify, PromptTokens: []int{1, 2, 3, 4}, DecodeToken: 6, DraftTokens: []int{7, 8}},
+	}
+	for _, seq := range seqs {
+		if err := sched.Admit(seq); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prompt := slices.Clone(seqs[0].PageIDs)
+	step, err := sched.ScheduleStep(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := map[int]string{}
+	for _, r := range step.Rows[:step.ActiveTokens] {
+		if slices.Contains(prompt, r.KVPageID) {
+			t.Errorf("%s row at position %d writes shared prompt page %d", r.SeqID, r.TokenPos, r.KVPageID)
+		}
+		if id, ok := owner[r.KVPageID]; ok && id != r.SeqID {
+			t.Errorf("%s and %s both write page %d", id, r.SeqID, r.KVPageID)
+		}
+		owner[r.KVPageID] = r.SeqID
+	}
+	for _, seq := range seqs {
+		if err := sched.Complete(seq.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := tree.EvictLRU(tree.UsedPages()); err != nil {
+		t.Fatalf("EvictLRU: %v", err)
+	}
+	if got := tree.UsedPages(); got != 0 {
+		t.Errorf("%d pages still used after completing every sequence", got)
+	}
+}
+
+func TestContinuousBatchGrowthOutOfPages(t *testing.T) {
+	tree, err := NewRadixKVTree(1, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := specdecode.NewMultiBucketMegakernelTable(specdecode.MultiBucketTableConfig{Arch: "sm_121a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sched, err := NewContinuousBatchScheduler(tree, table, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sched.Admit(&InFlightSequence{ID: "decode", Phase: PhaseDecode, PromptTokens: []int{1, 2, 3, 4}, DecodeToken: 5}); err != nil {
+		t.Fatal(err)
+	}
+	if step, err := sched.ScheduleStep(context.Background()); err == nil {
+		t.Errorf("ScheduleStep with no page for position 4 = %+v, want error", step.Rows[0])
+	}
+}
