@@ -59,7 +59,7 @@ It writes fixture/output/record files in its working directory and stops on
 any error or mismatch. Do not run it in this source directory. The lock wrapper
 executes its arguments; `gpu-lock --help` is not a help command.
 
-On 2026-09-20, one locked run on `spark-31db` (GB10, driver 580.173.02,
+On 2026-09-20, one locked run on the GB10 host (driver 580.173.02,
 CUDA 13.4.59, sm_121a) passed six kernel launches: original baseline, two
 identical site-2 positives, adjacent out-of-window negative, zero-capacity
 overflow and sticky-overflow preservation. All 665600 output floats matched

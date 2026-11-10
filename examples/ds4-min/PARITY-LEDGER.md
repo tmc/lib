@@ -3786,7 +3786,7 @@ no standing to ask.
 
 ### E12 runtime result: STORE16 is materially faster, but the probe is not a full-model arm
 
-The corrected standalone probe ran on `spark-31db` under `gpu-lock` in an
+The corrected standalone probe ran on the GB10 host under `gpu-lock` in an
 isolated scratch worktree, with fixed synthetic QB inputs (`M=32768, N=2048,
 K=1024`), ten ABBA blocks and 40 timed draws. The STORE32 control retained one
 digest on all 20 draws, both arms fired exactly 20 launches after warmups were
@@ -5324,7 +5324,7 @@ open.
 The bounded adapter now has a DGX runtime receipt. Source `cbf598097224af90ef6af9e5804782be78ce20eb`, test binary SHA
 `83e30c80738742b38419d931c23e0273f06e27f22f3a9f78f1fbbb8fa732b20b`, and raw
 log SHA `94409211c6194a9b1ea064f12b9860ce9d114a919f3104cb08a51a1fed043076`
-were exercised on spark-31db / GB10 under gpu-lock. Batch widths 1, 2, and 8
+were exercised on the GB10 host under gpu-lock. Batch widths 1, 2, and 8
 passed sequential-kernel and host-reference comparisons, along with existing
 Q8_0 device tests and invalid-shape gates. Receipt:
 `~/tmp/agent-collab/ds4-min/20260928-C8332C52-speculative-qualification.md`.
