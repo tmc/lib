@@ -1,0 +1,37 @@
+[
+ {
+  "name": "parent_repair_dropped",
+  "file": "egraph.go",
+  "old": "for _, parent := range eclass.parents {",
+  "new": "for _, parent := range eclass.parents[:0] {",
+  "want": "(?s)FAIL: Test(RebuildClosesRandomUnions|SaturationChecksClosure).*(are congruent|hash-cons does not find|rebuild pending|not closed)"
+ },
+ {
+  "name": "parent_not_canonicalized",
+  "file": "egraph.go",
+  "old": "g.canonicalizeWithBudget(parent.node, budget)",
+  "new": "parent.node, error(nil)",
+  "want": "(?s)FAIL: Test(RebuildClosesRandomUnions|SaturationChecksClosure).*(are congruent|hash-cons does not find|rebuild pending|not closed)"
+ },
+ {
+  "name": "pass_tail_dropped",
+  "file": "egraph.go",
+  "old": "tail = todo[last/2:]",
+  "new": "tail = todo[len(todo)+0*last:]",
+  "want": "(?s)FAIL: Test(RebuildClosesRandomUnions|SaturationChecksClosure).*(are congruent|hash-cons does not find|rebuild pending|not closed)"
+ },
+ {
+  "name": "memo_wrong_key",
+  "file": "egraph.go",
+  "old": "key, err := lookupNodeKey(node, budget)",
+  "new": "key, err := lookupNodeKey(ENode{Op: node.Op}, budget)",
+  "want": "(?s)FAIL: Test(RebuildClosesRandomUnions|SaturationChecksClosure).*(are congruent|hash-cons does not find|rebuild pending|not closed)"
+ },
+ {
+  "name": "union_not_enqueued",
+  "file": "egraph.go",
+  "old": "\tg.worklist = worklist\n",
+  "new": "\t_ = worklist\n",
+  "want": "(?s)FAIL: Test(RebuildClosesRandomUnions|SaturationChecksClosure).*(are congruent|hash-cons does not find|rebuild pending|not closed)"
+ }
+]

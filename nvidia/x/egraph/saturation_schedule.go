@@ -185,6 +185,9 @@ func SaturateScheduleWithReport(g *EGraph, schedule *egraphcore.Schedule[*Rewrit
 		}
 		if merges != 0 || factChanges != 0 || subsumptions != 0 {
 			*g = *pass
+			if afterRun != nil {
+				afterRun(g)
+			}
 			mergesTotal += merges
 			factsTotal += factChanges
 			subsumptionsTotal += subsumptions
@@ -220,6 +223,10 @@ func SaturateScheduleWithReport(g *EGraph, schedule *egraphcore.Schedule[*Rewrit
 	}
 	return result, nil
 }
+
+// afterRun, if set, is called with the graph after each run whose changes
+// saturation commits. Tests set it to check the graph with [CheckClosed].
+var afterRun func(*EGraph)
 
 func cloneRewriteSearchStates(states map[*Rewrite]*RewriteSearchState) map[*Rewrite]*RewriteSearchState {
 	cloned := make(map[*Rewrite]*RewriteSearchState, len(states))
