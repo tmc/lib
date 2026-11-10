@@ -129,3 +129,54 @@ func ExampleModel_VerifySources() {
 	fmt.Println(exampleModel().VerifySources())
 	// Output: <nil>
 }
+
+// chunkCapture measures four steps at one chunk size. Gemm costs
+// 0.5 + 0.1 ms per decode row + 0.001 ms per prompt row.
+func chunkCapture(chunk int) pdcost.ConfigCapture {
+	c := exampleCapture()
+	name := fmt.Sprintf("chunk%d", chunk)
+	c.Provenance.Sources = []pdcost.Source{{Path: name, SHA256: fmt.Sprintf("%064x", chunk)}}
+	c.Samples = nil
+	for _, d := range []int{1, 2} {
+		for _, p := range []int{chunk / 4, chunk} {
+			gemm := .5 + .1*float64(d) + .001*float64(p)
+			c.Samples = append(c.Samples, pdcost.Sample{ID: fmt.Sprint(d, p), Composition: pdcost.Composition{DecodeRows: d, PromptRows: p, ContextTokens: 128}, HostMS: .1, StepMS: .1 + gemm, OpMS: map[string]float64{"gemm": gemm}})
+		}
+	}
+	return pdcost.ConfigCapture{Config: pdcost.Config{Name: name, Axes: map[string]float64{"chunk_tokens": float64(chunk)}}, Capture: c}
+}
+
+func ExampleFitSplit() {
+	captures := []pdcost.ConfigCapture{chunkCapture(512), chunkCapture(2048), chunkCapture(1024)}
+	split := pdcost.Split{Name: "chunk", Fit: []string{"chunk512", "chunk2048"}, HeldOut: []string{"chunk1024"}}
+	m, err := pdcost.FitSplit(split, captures, []int{2})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	r, err := m.EvaluateSplit(captures)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Printf("inside=%d outside=%d median=%.1f%%\n", r.InsideSteps.Configs, r.OutsideSteps.Configs, r.InsideSteps.MedianPercent)
+	// Output: inside=1 outside=0 median=0.0%
+}
+
+func ExampleModel_At() {
+	captures := []pdcost.ConfigCapture{chunkCapture(512), chunkCapture(2048)}
+	split := pdcost.Split{Name: "chunk", Fit: []string{"chunk512"}, HeldOut: []string{"chunk2048"}}
+	m, err := pdcost.FitSplit(split, captures, []int{2})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	bound, err := m.At(captures[1].Config)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	pred, err := bound.Predict(pdcost.Composition{DecodeRows: 1, ContextTokens: 128})
+	fmt.Println(bound.OutOfRange, pred.Extrapolated, err)
+	// Output: [axis chunk_tokens=2048 outside [512, 512]] true <nil>
+}

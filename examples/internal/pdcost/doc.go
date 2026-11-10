@@ -18,4 +18,13 @@
 //
 // Predictions outside a band's observed composition range are marked as
 // extrapolated. No model is a native qualification or a scheduling policy.
+//
+// FitSplit holds out whole configurations (layout, topology, chunk size,
+// load) under a Split fixed before the fit, and EvaluateSplit scores each
+// held-out configuration inside or outside the fitted configuration range,
+// never dropping one. A model bound to a configuration outside that range
+// marks every prediction extrapolated. Coefficients may interpolate
+// multilinearly over named configuration axes; supply each axis in the form
+// in which cost is linear, such as the inverse of a partition's SM share.
+// Shuffled builds the control that permutes measurements across steps.
 package pdcost

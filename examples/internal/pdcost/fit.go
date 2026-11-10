@@ -19,6 +19,20 @@ func Fit(c Capture, cuts []int) (*Model, error) {
 	if err := validateCapture(c); err != nil {
 		return nil, err
 	}
+	m, err := fit(c.Provenance, c.Samples, nil, nil, cuts)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.validate(); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// fit fits samples in decode-row bands. With corner names, weights[i] holds
+// sample i's multilinear weight at each corner of the interpolated axes, and
+// each piece holds one coefficient set per corner instead of Ops.
+func fit(provenance Provenance, samples []Sample, corners []string, weights [][]float64, cuts []int) (*Model, error) {
 	if len(cuts) == 0 {
 		return nil, fmt.Errorf("pdcost: decode-row cuts required")
 	}
@@ -27,34 +41,53 @@ func Fit(c Capture, cuts []int) (*Model, error) {
 			return nil, fmt.Errorf("pdcost: invalid decode-row cuts")
 		}
 	}
-	bands := make([][]Sample, len(cuts))
-	m := &Model{Version: 1, Provenance: c.Provenance}
-	m.Provenance.Sources = append([]Source(nil), c.Provenance.Sources...)
-	sampleBytes, err := json.Marshal(c.Samples)
+	if weights == nil {
+		weights = make([][]float64, len(samples))
+		for i := range weights {
+			weights[i] = []float64{1}
+		}
+	}
+	bands := make([][]int, len(cuts))
+	m := &Model{Version: 1, Provenance: provenance}
+	m.Provenance.Sources = append([]Source(nil), provenance.Sources...)
+	sampleBytes, err := json.Marshal(samples)
 	if err != nil {
 		return nil, fmt.Errorf("pdcost: bind training samples: %w", err)
 	}
 	digest := sha256.Sum256(sampleBytes)
 	m.Provenance.Sources = append(m.Provenance.Sources, Source{Path: "pdcost:training-samples", SHA256: fmt.Sprintf("%x", digest)})
 
-	for _, s := range c.Samples {
+	for i, s := range samples {
 		band := sort.SearchInts(cuts, s.DecodeRows)
 		if band == len(cuts) {
 			return nil, fmt.Errorf("pdcost: step %q exceeds final decode cut", s.ID)
 		}
-		bands[band] = append(bands[band], s)
+		bands[band] = append(bands[band], i)
 		m.TrainingIDs = append(m.TrainingIDs, s.ID)
 		m.TrainingHashes = append(m.TrainingHashes, sampleHash(s))
 	}
 	sort.Strings(m.TrainingIDs)
 	sort.Strings(m.TrainingHashes)
-	for i, samples := range bands {
-		if len(samples) < 2 {
+	for i, band := range bands {
+		if len(band) < 2 {
 			return nil, fmt.Errorf("pdcost: insufficient steps in decode band %d", cuts[i])
 		}
-		p := Piece{MaxDecodeRows: cuts[i], Min: samples[0].Composition, Max: samples[0].Composition, Ops: map[string]Coefficients{}, Residuals: map[string]Residual{}}
-		for _, s := range samples {
-			p.HostMS += s.HostMS / float64(len(samples))
+		in := make([]Sample, len(band))
+		w := make([][]float64, len(band))
+		for j, k := range band {
+			in[j], w[j] = samples[k], weights[k]
+		}
+		p := Piece{MaxDecodeRows: cuts[i], Min: in[0].Composition, Max: in[0].Composition, Residuals: map[string]Residual{}}
+		if corners == nil {
+			p.Ops = map[string]Coefficients{}
+		} else {
+			p.Corners = make([]map[string]Coefficients, len(corners))
+			for c := range p.Corners {
+				p.Corners[c] = map[string]Coefficients{}
+			}
+		}
+		for _, s := range in {
+			p.HostMS += s.HostMS / float64(len(in))
 			p.Min.DecodeRows = min(p.Min.DecodeRows, s.DecodeRows)
 			p.Max.DecodeRows = max(p.Max.DecodeRows, s.DecodeRows)
 			p.Min.PromptRows = min(p.Min.PromptRows, s.PromptRows)
@@ -62,41 +95,57 @@ func Fit(c Capture, cuts []int) (*Model, error) {
 			p.Min.ContextTokens = min(p.Min.ContextTokens, s.ContextTokens)
 			p.Max.ContextTokens = max(p.Max.ContextTokens, s.ContextTokens)
 		}
-		for _, op := range opNames(samples[0].OpMS) {
-			coeff, dropped, err := fitOp(samples, op)
+		fitted := map[string][]Coefficients{}
+		for _, op := range opNames(in[0].OpMS) {
+			coeff, dropped, err := fitOp(in, w, corners, op)
 			if err != nil {
 				return nil, fmt.Errorf("pdcost: fit %q band %d: %w", op, cuts[i], err)
 			}
-			p.Ops[op] = coeff
+			fitted[op] = coeff
+			if corners == nil {
+				p.Ops[op] = coeff[0]
+			} else {
+				for c := range coeff {
+					p.Corners[c][op] = coeff[c]
+				}
+			}
 			if len(dropped) > 0 {
 				if p.DroppedDimensions == nil {
 					p.DroppedDimensions = map[string][]string{}
 				}
 				p.DroppedDimensions[op] = dropped
 			}
-			for _, s := range samples {
+			for j, s := range in {
 				r := p.Residuals[op]
-				r.add(eval(coeff, vector(s.Composition)), s.OpMS[op])
+				r.add(eval(mix(coeff, w[j]), vector(s.Composition)), s.OpMS[op])
 				p.Residuals[op] = r
 			}
 			r := p.Residuals[op]
 			r.finish()
 			p.Residuals[op] = r
 		}
-		for _, s := range samples {
+		for j, s := range in {
 			pred := p.HostMS
-			for _, op := range opNames(p.Ops) {
-				pred += eval(p.Ops[op], vector(s.Composition))
+			for _, op := range opNames(fitted) {
+				pred += eval(mix(fitted[op], w[j]), vector(s.Composition))
 			}
 			p.StepResidual.add(pred, s.StepMS)
 		}
 		p.StepResidual.finish()
 		m.Pieces = append(m.Pieces, p)
 	}
-	if err := m.validate(); err != nil {
-		return nil, err
-	}
 	return m, nil
+}
+
+// mix returns the weighted sum of per-corner coefficients.
+func mix(corners []Coefficients, w []float64) Coefficients {
+	var out Coefficients
+	for c, coeff := range corners {
+		for i, v := range coeff {
+			out[i] += w[c] * v
+		}
+	}
+	return out
 }
 
 func opNames[V any](m map[string]V) []string {
@@ -108,46 +157,91 @@ func opNames[V any](m map[string]V) []string {
 	return names
 }
 
-func fitOp(samples []Sample, op string) (Coefficients, []string, error) {
-	var scale [4]float64
-	scale[0] = 1
+// fitOp fits op's coefficients at each corner. Column c*4+j of the design is
+// corner c's weight times composition dimension j.
+func fitOp(samples []Sample, weights [][]float64, corners []string, op string) ([]Coefficients, []string, error) {
 	first := vector(samples[0].Composition)
-	active := []int{0}
+	dims := []int{0}
 	for j := 1; j < 4; j++ {
-		varying := false
 		for _, s := range samples {
-			x := vector(s.Composition)
-			scale[j] = math.Max(scale[j], math.Abs(x[j]))
-			if x[j] != first[j] {
-				varying = true
+			if vector(s.Composition)[j] != first[j] {
+				dims = append(dims, j)
+				break
 			}
 		}
-		if varying {
-			active = append(active, j)
+	}
+	names := [4]string{"intercept", "decode_rows", "prompt_rows", "context_tokens"}
+	n := len(weights[0])
+	labels := make([]string, 4*n)
+	var active []int
+	for c := 0; c < n; c++ {
+		for _, j := range dims {
+			active = append(active, 4*c+j)
+		}
+		for j, name := range names {
+			labels[4*c+j] = name
+			if corners != nil {
+				labels[4*c+j] = name + "@" + corners[c]
+			}
 		}
 	}
-	labels := [4]string{"intercept", "decode_rows", "prompt_rows", "context_tokens"}
+	rows := make([][]float64, len(samples))
+	y := make([]float64, len(samples))
+	for i, s := range samples {
+		x := vector(s.Composition)
+		rows[i] = make([]float64, 4*n)
+		for c, w := range weights[i] {
+			for j := range x {
+				rows[i][4*c+j] = w * x[j]
+			}
+		}
+		y[i] = s.OpMS[op]
+	}
+	beta, dropped, err := fitNonnegative(rows, y, active, labels)
+	if err != nil {
+		return nil, nil, err
+	}
+	out := make([]Coefficients, n)
+	for c := range out {
+		copy(out[c][:], beta[4*c:])
+	}
+	return out, dropped, nil
+}
+
+// fitNonnegative fits y against the active columns of rows. A weak negative
+// estimate is treated as an unsupported dimension and removed; a significantly
+// negative one is an error.
+func fitNonnegative(rows [][]float64, y []float64, active []int, labels []string) ([]float64, []string, error) {
+	scale := make([]float64, len(labels))
+	for _, f := range active {
+		for _, row := range rows {
+			scale[f] = math.Max(scale[f], math.Abs(row[f]))
+		}
+		if scale[f] == 0 {
+			return nil, nil, fmt.Errorf("no measurements for %s", labels[f])
+		}
+	}
+	active = append([]int(nil), active...)
 	var dropped []string
 	for len(active) > 0 {
-		coeff, se, err := leastSquares(samples, op, active, scale)
+		coeff, se, err := leastSquares(rows, y, active, scale)
 		if err != nil {
-			return Coefficients{}, nil, err
+			return nil, nil, err
 		}
 		remove := -1
 		for i, feature := range active {
 			v := coeff[feature]
 			if !finite(v) || !finite(se[feature]) {
-				return Coefficients{}, nil, fmt.Errorf("non-finite fitted coefficient")
+				return nil, nil, fmt.Errorf("non-finite fitted coefficient")
 			}
 			if v >= 0 {
 				continue
 			}
-			// Treat a weak negative estimate as an unsupported dimension and refit.
-			// Three standard errors plus a floating-point allowance is an admission
-			// rule, not a claim about a native confidence interval.
+			// Three standard errors plus a floating-point allowance is an
+			// admission rule, not a claim about a native confidence interval.
 			allowance := 3*se[feature] + 1e-12*math.Max(1, math.Abs(v))
 			if -v > allowance {
-				return Coefficients{}, nil, fmt.Errorf("significantly negative %s coefficient %g (standard error %g)", labels[feature], v, se[feature])
+				return nil, nil, fmt.Errorf("significantly negative %s coefficient %g (standard error %g)", labels[feature], v, se[feature])
 			}
 			remove = i
 			dropped = append(dropped, labels[feature])
@@ -158,13 +252,13 @@ func fitOp(samples []Sample, op string) (Coefficients, []string, error) {
 		}
 		active = append(active[:remove], active[remove+1:]...)
 	}
-	return Coefficients{}, nil, fmt.Errorf("no identifiable nonnegative model")
+	return nil, nil, fmt.Errorf("no identifiable nonnegative model")
 }
 
-func leastSquares(samples []Sample, op string, active []int, scale [4]float64) (Coefficients, Coefficients, error) {
-	var coeff, se Coefficients
+func leastSquares(rows [][]float64, y []float64, active []int, scale []float64) ([]float64, []float64, error) {
+	coeff, se := make([]float64, len(scale)), make([]float64, len(scale))
 	n := len(active)
-	if len(samples) < n {
+	if len(rows) < n {
 		return coeff, se, fmt.Errorf("insufficient independent measurements")
 	}
 	// [X'X | I | X'y] gives the coefficient estimate and covariance factor.
@@ -173,11 +267,10 @@ func leastSquares(samples []Sample, op string, active []int, scale [4]float64) (
 		a[i] = make([]float64, 2*n+1)
 		a[i][n+i] = 1
 	}
-	for _, s := range samples {
-		x := vector(s.Composition)
+	for k, x := range rows {
 		for i, f := range active {
 			xi := x[f] / scale[f]
-			a[i][2*n] += xi * s.OpMS[op]
+			a[i][2*n] += xi * y[k]
 			for j, g := range active {
 				a[i][j] += xi * x[g] / scale[g]
 			}
@@ -212,12 +305,16 @@ func leastSquares(samples []Sample, op string, active []int, scale [4]float64) (
 		coeff[f] = a[i][2*n] / scale[f]
 	}
 	rss := 0.0
-	for _, s := range samples {
-		delta := eval(coeff, vector(s.Composition)) - s.OpMS[op]
+	for k, x := range rows {
+		pred := 0.0
+		for f, v := range coeff {
+			pred += v * x[f]
+		}
+		delta := pred - y[k]
 		rss += delta * delta
 	}
 	variance := 0.0
-	if dof := len(samples) - n; dof > 0 {
+	if dof := len(rows) - n; dof > 0 {
 		variance = rss / float64(dof)
 	}
 	for i, f := range active {
@@ -243,18 +340,25 @@ func (r *Residual) finish() {
 // Evaluate reports per-op and whole-step hold-out errors. Training step IDs
 // are refused, as are different GPUs, model shapes, or operation coverage.
 func (m *Model) Evaluate(c Capture) (Report, error) {
+	r, _, err := m.evaluate(c, "")
+	return r, err
+}
+
+// evaluate is Evaluate for steps whose training IDs carry prefix. It also
+// returns each step's absolute relative error in percent.
+func (m *Model) evaluate(c Capture, prefix string) (Report, []float64, error) {
 	out := Report{Ops: map[string]Residual{}}
 	if err := validateCapture(c); err != nil {
-		return out, err
+		return out, nil, err
 	}
 	if err := m.CheckTarget(c.Provenance.GPU, c.Provenance.Shape); err != nil {
-		return out, err
+		return out, nil, err
 	}
 	if err := m.VerifySources(); err != nil {
-		return out, err
+		return out, nil, err
 	}
 	if err := verifySources(c.Provenance.Sources); err != nil {
-		return out, err
+		return out, nil, err
 	}
 	sourceHashes := map[string]bool{}
 	for _, source := range m.Provenance.Sources {
@@ -262,51 +366,65 @@ func (m *Model) Evaluate(c Capture) (Report, error) {
 	}
 	for _, source := range c.Provenance.Sources {
 		if sourceHashes[strings.ToLower(source.SHA256)] {
-			return Report{}, fmt.Errorf("pdcost: hold-out source digest overlaps training")
+			return Report{}, nil, fmt.Errorf("pdcost: hold-out source digest overlaps training")
 		}
 	}
 	contentHashes := map[string]bool{}
 	for _, hash := range m.TrainingHashes {
 		contentHashes[hash] = true
 	}
+	var errs []float64
 	train := map[string]bool{}
 	for _, id := range m.TrainingIDs {
 		train[id] = true
 	}
 	for _, s := range c.Samples {
 		if contentHashes[sampleHash(s)] {
-			return Report{}, fmt.Errorf("pdcost: hold-out content was used for training")
+			return Report{}, nil, fmt.Errorf("pdcost: hold-out content was used for training")
 		}
-		if train[s.ID] {
-			return Report{}, fmt.Errorf("pdcost: hold-out step %q was used for training", s.ID)
+		if train[prefix+s.ID] {
+			return Report{}, nil, fmt.Errorf("pdcost: hold-out step %q was used for training", s.ID)
 		}
 		pred, err := m.Predict(s.Composition)
 		if err != nil {
-			return Report{}, err
+			return Report{}, nil, err
 		}
 		if pred.Extrapolated {
 			out.Extrapolated++
 		}
 		if len(pred.OpMS) != len(s.OpMS) {
-			return Report{}, fmt.Errorf("pdcost: hold-out operation coverage mismatch")
+			return Report{}, nil, fmt.Errorf("pdcost: hold-out operation coverage mismatch")
 		}
 		for _, op := range opNames(pred.OpMS) {
 			observed, ok := s.OpMS[op]
 			if !ok {
-				return Report{}, fmt.Errorf("pdcost: hold-out missing operation %q", op)
+				return Report{}, nil, fmt.Errorf("pdcost: hold-out missing operation %q", op)
 			}
 			r := out.Ops[op]
 			r.add(pred.OpMS[op], observed)
 			out.Ops[op] = r
 		}
 		out.Steps.add(pred.StepMS, s.StepMS)
+		errs = append(errs, math.Abs(pred.StepMS-s.StepMS)/s.StepMS*100)
 	}
+	out.StepMedianPercent, out.StepP90Percent = percentile(errs, 50), percentile(errs, 90)
 	for op, r := range out.Ops {
 		r.finish()
 		out.Ops[op] = r
 	}
 	out.Steps.finish()
-	return out, nil
+	return out, errs, nil
+}
+
+// percentile returns the nearest-rank pth percentile of v, or 0 for no values.
+func percentile(v []float64, p float64) float64 {
+	if len(v) == 0 {
+		return 0
+	}
+	v = append([]float64(nil), v...)
+	sort.Float64s(v)
+	i := int(math.Ceil(p/100*float64(len(v)))) - 1
+	return v[max(0, min(i, len(v)-1))]
 }
 
 // Change records one changed operation and decode band between model files.
@@ -326,6 +444,9 @@ func Diff(a, b *Model) ([]Change, error) {
 	}
 	if err := b.CheckTarget(a.Provenance.GPU, a.Provenance.Shape); err != nil {
 		return nil, err
+	}
+	if len(a.Axes) > 0 || len(b.Axes) > 0 {
+		return nil, errUnbound
 	}
 	type key struct {
 		band int

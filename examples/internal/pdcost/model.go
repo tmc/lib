@@ -90,29 +90,45 @@ type Residual struct {
 }
 
 // Piece contains one affine model per operation for a decode-row band.
+// A model with interpolated configuration axes has Corners in place of Ops:
+// one coefficient set per corner of the axes' fitted range, where bit i of
+// the corner index selects the maximum of axis i.
 type Piece struct {
-	DroppedDimensions map[string][]string     `json:"dropped_dimensions,omitempty"`
-	MaxDecodeRows     int                     `json:"max_decode_rows"`
-	Min               Composition             `json:"observed_min"`
-	Max               Composition             `json:"observed_max"`
-	HostMS            float64                 `json:"host_ms"`
-	Ops               map[string]Coefficients `json:"ops"`
-	Residuals         map[string]Residual     `json:"fit_residuals"`
-	StepResidual      Residual                `json:"step_fit_residual"`
+	DroppedDimensions map[string][]string       `json:"dropped_dimensions,omitempty"`
+	MaxDecodeRows     int                       `json:"max_decode_rows"`
+	Min               Composition               `json:"observed_min"`
+	Max               Composition               `json:"observed_max"`
+	HostMS            float64                   `json:"host_ms"`
+	Ops               map[string]Coefficients   `json:"ops,omitempty"`
+	Corners           []map[string]Coefficients `json:"corner_ops,omitempty"`
+	Residuals         map[string]Residual       `json:"fit_residuals"`
+	StepResidual      Residual                  `json:"step_fit_residual"`
 }
 
 // Model is a versioned cost model. Treat it as immutable during evaluation.
 // TrainingIDs and ID-independent content hashes prevent hold-out leakage.
+//
+// A model fitted by FitSplit records its split and the range of the fitted
+// configurations; Axes lists the configuration axes its coefficients
+// interpolate over. Such a model predicts only after At binds a
+// configuration. A bound model records the configuration and, in
+// OutOfRange, why it lies outside the fitted range.
 type Model struct {
-	Version        int        `json:"version"`
-	Provenance     Provenance `json:"provenance"`
-	TrainingIDs    []string   `json:"training_ids"`
-	TrainingHashes []string   `json:"training_content_hashes"`
-	Pieces         []Piece    `json:"pieces"`
+	Version        int          `json:"version"`
+	Provenance     Provenance   `json:"provenance"`
+	TrainingIDs    []string     `json:"training_ids"`
+	TrainingHashes []string     `json:"training_content_hashes"`
+	Split          *Split       `json:"split,omitempty"`
+	Range          *ConfigRange `json:"config_range,omitempty"`
+	Axes           []string     `json:"interpolated_axes,omitempty"`
+	Config         *Config      `json:"config,omitempty"`
+	OutOfRange     []string     `json:"out_of_range,omitempty"`
+	Pieces         []Piece      `json:"pieces"`
 }
 
 // Prediction contains per-operation costs, host cost, their total, and whether
-// the composition lies outside the selected piece's observed bounds.
+// the composition lies outside the selected piece's observed bounds or the
+// bound configuration lies outside the fitted configuration range.
 type Prediction struct {
 	HostMS       float64            `json:"host_ms"`
 	OpMS         map[string]float64 `json:"op_ms"`
@@ -121,10 +137,14 @@ type Prediction struct {
 }
 
 // Report compares a fitted model with independent measured steps.
+// StepMedianPercent and StepP90Percent are nearest-rank percentiles of the
+// absolute relative step error.
 type Report struct {
-	Ops          map[string]Residual `json:"ops"`
-	Steps        Residual            `json:"steps"`
-	Extrapolated int                 `json:"extrapolated"`
+	Ops               map[string]Residual `json:"ops"`
+	Steps             Residual            `json:"steps"`
+	StepMedianPercent float64             `json:"step_median_percent"`
+	StepP90Percent    float64             `json:"step_p90_percent"`
+	Extrapolated      int                 `json:"extrapolated"`
 }
 
 func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
@@ -237,31 +257,48 @@ func (m *Model) validate() error {
 		}
 		ids[id] = true
 	}
+	if err := m.validateConfigs(); err != nil {
+		return err
+	}
 	var ops []string
 	for i, p := range m.Pieces {
-		if p.MaxDecodeRows < 0 || (i > 0 && p.MaxDecodeRows <= m.Pieces[i-1].MaxDecodeRows) || !finite(p.HostMS) || p.HostMS < 0 || len(p.Ops) == 0 {
+		sets := p.Corners
+		if len(m.Axes) == 0 {
+			if len(p.Corners) != 0 {
+				return fmt.Errorf("pdcost: invalid piece %d", i)
+			}
+			sets = []map[string]Coefficients{p.Ops}
+		} else if p.Ops != nil || len(p.Corners) != 1<<len(m.Axes) {
+			return fmt.Errorf("pdcost: invalid piece %d", i)
+		}
+		if p.MaxDecodeRows < 0 || (i > 0 && p.MaxDecodeRows <= m.Pieces[i-1].MaxDecodeRows) || !finite(p.HostMS) || p.HostMS < 0 {
 			return fmt.Errorf("pdcost: invalid piece %d", i)
 		}
 		if p.Min.DecodeRows < 0 || p.Min.PromptRows < 0 || p.Min.ContextTokens < 0 || p.Max.DecodeRows < p.Min.DecodeRows || p.Max.PromptRows < p.Min.PromptRows || p.Max.ContextTokens < p.Min.ContextTokens || p.Max.DecodeRows > p.MaxDecodeRows {
 			return fmt.Errorf("pdcost: invalid observed bounds")
 		}
-		var keys []string
-		for op, c := range p.Ops {
-			if op == "" {
-				return fmt.Errorf("pdcost: empty operation")
+		for _, set := range sets {
+			if len(set) == 0 {
+				return fmt.Errorf("pdcost: invalid piece %d", i)
 			}
-			keys = append(keys, op)
-			for _, v := range c {
-				if !finite(v) || v < 0 {
-					return fmt.Errorf("pdcost: invalid coefficients for %q", op)
+			var keys []string
+			for op, c := range set {
+				if op == "" {
+					return fmt.Errorf("pdcost: empty operation")
+				}
+				keys = append(keys, op)
+				for _, v := range c {
+					if !finite(v) || v < 0 {
+						return fmt.Errorf("pdcost: invalid coefficients for %q", op)
+					}
 				}
 			}
-		}
-		sort.Strings(keys)
-		if i == 0 {
-			ops = keys
-		} else if !reflect.DeepEqual(ops, keys) {
-			return fmt.Errorf("pdcost: inconsistent operation coverage")
+			sort.Strings(keys)
+			if ops == nil {
+				ops = keys
+			} else if !reflect.DeepEqual(ops, keys) {
+				return fmt.Errorf("pdcost: inconsistent operation coverage")
+			}
 		}
 	}
 	return nil
@@ -274,10 +311,15 @@ func (m *Model) Predict(c Composition) (Prediction, error) {
 	if err := m.validate(); err != nil {
 		return Prediction{}, err
 	}
-	return predict(m.Pieces, c)
+	if len(m.Axes) > 0 {
+		return Prediction{}, errUnbound
+	}
+	return predict(m.Pieces, c, len(m.OutOfRange) > 0)
 }
 
-func predict(pieces []Piece, c Composition) (Prediction, error) {
+var errUnbound = fmt.Errorf("pdcost: model interpolates configuration axes; bind one with At")
+
+func predict(pieces []Piece, c Composition, outside bool) (Prediction, error) {
 	if !validComposition(c) {
 		return Prediction{}, fmt.Errorf("pdcost: invalid composition")
 	}
@@ -288,7 +330,7 @@ func predict(pieces []Piece, c Composition) (Prediction, error) {
 			break
 		}
 	}
-	out := Prediction{HostMS: p.HostMS, StepMS: p.HostMS, OpMS: make(map[string]float64, len(p.Ops))}
+	out := Prediction{HostMS: p.HostMS, StepMS: p.HostMS, OpMS: make(map[string]float64, len(p.Ops)), Extrapolated: outside}
 	a, b, x := vector(p.Min), vector(p.Max), vector(c)
 	for i := 1; i < 4; i++ {
 		if x[i] < a[i] || x[i] > b[i] {
@@ -314,24 +356,29 @@ func predict(pieces []Piece, c Composition) (Prediction, error) {
 // per-step paths. It holds its own copy of the model's pieces, so later
 // changes to the model do not affect it. It is safe for concurrent use.
 type Evaluator struct {
-	pieces []Piece
+	pieces  []Piece
+	outside bool
 }
 
-// Evaluator validates m and returns an Evaluator for it.
+// Evaluator validates m and returns an Evaluator for it. A model that
+// interpolates configuration axes must first be bound with At.
 func (m *Model) Evaluator() (*Evaluator, error) {
 	if err := m.validate(); err != nil {
 		return nil, err
+	}
+	if len(m.Axes) > 0 {
+		return nil, errUnbound
 	}
 	pieces := make([]Piece, len(m.Pieces))
 	for i, p := range m.Pieces {
 		pieces[i] = Piece{MaxDecodeRows: p.MaxDecodeRows, Min: p.Min, Max: p.Max, HostMS: p.HostMS, Ops: maps.Clone(p.Ops)}
 	}
-	return &Evaluator{pieces: pieces}, nil
+	return &Evaluator{pieces: pieces, outside: len(m.OutOfRange) > 0}, nil
 }
 
 // Predict is like Model.Predict without revalidating the model.
 func (e *Evaluator) Predict(c Composition) (Prediction, error) {
-	return predict(e.pieces, c)
+	return predict(e.pieces, c, e.outside)
 }
 
 // ReadCapture decodes measured input with required sample fields and rejects
