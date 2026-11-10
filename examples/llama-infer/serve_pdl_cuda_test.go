@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,10 +79,25 @@ func TestServePDLSetMembers(t *testing.T) {
 // captured decode graph, where the other step has none.
 //
 // It needs LLAMA_MODEL_PATH and an sm_90 or later device.
+// LLAMA_SERVE_PDL_ONLY, a comma-separated subset of servePDLKernels,
+// launches only those kernels with programmatic stream serialization, to
+// bisect a difference to one kernel.
 func TestServePDLParity(t *testing.T) {
 	path := os.Getenv("LLAMA_MODEL_PATH")
 	if path == "" {
 		t.Skip("LLAMA_MODEL_PATH is empty")
+	}
+	if only := os.Getenv("LLAMA_SERVE_PDL_ONLY"); only != "" {
+		subset := strings.Split(only, ",")
+		for _, name := range subset {
+			if !slices.Contains(servePDLKernels, name) {
+				t.Fatalf("LLAMA_SERVE_PDL_ONLY: %s is not in servePDLKernels", name)
+			}
+		}
+		all := servePDLKernels
+		servePDLKernels = subset
+		t.Cleanup(func() { servePDLKernels = all })
+		t.Logf("programmatic launch only for %v", subset)
 	}
 	data, err := os.ReadFile("testdata/serve_parity_llama32_1b.json")
 	if err != nil {
