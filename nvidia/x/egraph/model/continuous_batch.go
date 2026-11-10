@@ -652,11 +652,8 @@ func (s *ContinuousBatchScheduler) ScheduleStep(ctx context.Context) (*Scheduled
 			})
 
 		case PhaseSpeculativeVerify:
-			toks := make([]int, 0, 1+len(seq.DraftTokens))
-			if seq.DecodeToken != 0 || len(seq.DraftTokens) == 0 {
-				toks = append(toks, seq.DecodeToken)
-			}
-			toks = append(toks, seq.DraftTokens...)
+			// The root is always verified; token ID 0 is a valid root.
+			toks := append([]int{seq.DecodeToken}, seq.DraftTokens...)
 			if len(toks) > remBudget {
 				toks = toks[:remBudget]
 			}

@@ -299,3 +299,39 @@ func TestRadixKVTreeUnsharedTailsAreEvictable(t *testing.T) {
 		})
 	}
 }
+
+func TestContinuousBatchVerifyKeepsTokenZeroRoot(t *testing.T) {
+	tree, err := NewRadixKVTree(4, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := specdecode.NewMultiBucketMegakernelTable(specdecode.MultiBucketTableConfig{Arch: "sm_121a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sched, err := NewContinuousBatchScheduler(tree, table, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sched.Admit(&InFlightSequence{
+		ID:           "spec",
+		Phase:        PhaseSpeculativeVerify,
+		PromptTokens: []int{7},
+		DecodeToken:  0,
+		DraftTokens:  []int{5, 6},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	step, err := sched.ScheduleStep(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got [][2]int
+	for _, r := range step.Rows[:step.ActiveTokens] {
+		got = append(got, [2]int{r.Token, r.TokenPos})
+	}
+	want := [][2]int{{0, 1}, {5, 2}, {6, 3}}
+	if !slices.Equal(got, want) {
+		t.Errorf("verify rows (token, pos) = %v, want %v", got, want)
+	}
+}
