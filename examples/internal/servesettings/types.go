@@ -263,7 +263,10 @@ type Compiler struct {
 	ModelIRCheck        bool   `json:"modelir_check"`
 	IKETRingSlots       int    `json:"iket_ring_slots"`
 	CUBLASLtAutotune    bool   `json:"cublaslt_autotune"`
-	TuneCacheDir        string `json:"tune_cache_dir"`
+	// PDL launches the serve kernels with programmatic dependent launch
+	// (sm_90 and later), in graphs and eager steps.
+	PDL          bool   `json:"pdl"`
+	TuneCacheDir string `json:"tune_cache_dir"`
 }
 
 func (c Compiler) Validate() error {

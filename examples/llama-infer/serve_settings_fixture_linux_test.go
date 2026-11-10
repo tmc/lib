@@ -38,6 +38,7 @@ func testServeSettings(t *testing.T, slots int) *servesettings.Manager {
 	boolSetting("serve.pageable_io", false, "LLAMA_SERVE_PAGEABLE_IO", "LLAMA_SERVE_PAGEABLE")
 	boolSetting("serve.sync_detokenize", false, "LLAMA_SERVE_SYNC_DETOKENIZE", "LLAMA_SERVE_SYNC_DETOK")
 	boolSetting("serve.host_timing", false, "LLAMA_SERVE_HOST_TIMING")
+	boolSetting("serve.pdl", false, "LLAMA_SERVE_PDL")
 	boolSetting("trace.iket_enabled", false, "LLAMA_SERVE_IKET")
 	boolSetting("trace.iket_substages", false, "LLAMA_SERVE_IKET_SUBSTAGES")
 	boolSetting("trace.iket_all_warps", false, "LLAMA_SERVE_IKET_ALL_WARPS")
@@ -96,6 +97,9 @@ func assertTestServeStepSettings(t *testing.T, s *serveStep, w *GPUModelWeights,
 	wantTiled := s.cfg.HeadDim() == 64 && group*servePrefillTile == 64 && !snapshot.Prefill.UntiledAttention
 	if s.fp8 != wantFP8 || s.tiled != wantTiled || s.pageable != snapshot.Prefill.PageableIO || s.hostTiming != snapshot.Tracing.HostTiming {
 		t.Fatalf("native fixture mode mismatch: fp8=%v/%v tiled=%v/%v pageable=%v/%v hostTiming=%v/%v", s.fp8, wantFP8, s.tiled, wantTiled, s.pageable, snapshot.Prefill.PageableIO, s.hostTiming, snapshot.Tracing.HostTiming)
+	}
+	if s.pdl != snapshot.Compiler.PDL {
+		t.Fatalf("native fixture pdl=%v want %v", s.pdl, snapshot.Compiler.PDL)
 	}
 	if snapshot.Tracing.IKETEnabled && s.iket == nil {
 		t.Fatal("native fixture requested IKET without an instrumented step")

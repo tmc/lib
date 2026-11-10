@@ -593,6 +593,7 @@ func TestRegistryDefaultsMatchBaseline(t *testing.T) {
 		{"serve.tensor_parallel", 1},
 		{"trace.iket_ring_slots", 1},
 		{"serve.cublaslt_autotune", true},
+		{"serve.pdl", false},
 		{"serve.tune_cache_dir", ""},
 		{"serve.max_alloc_rows", 512},
 	}

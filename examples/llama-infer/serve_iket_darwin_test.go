@@ -130,7 +130,7 @@ func uninstrumentedServeCU(src string) (string, error) {
 	for _, r := range replacements {
 		out = strings.ReplaceAll(out, r[0], r[1])
 	}
-	return out, nil
+	return stripServePDL(out), nil
 }
 
 func TestServeCUDisabledByteIdentical(t *testing.T) {

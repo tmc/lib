@@ -339,6 +339,33 @@ __device__ __forceinline__ void serve_iket_sub_end() {
 #define SERVE_IKET_SUB_END() serve_iket_sub_end();
 #endif
 #endif
+
+// Programmatic dependent launch. With SERVE_ENABLE_PDL on sm_90 and later,
+// the host may launch a kernel with programmatic stream serialization, and
+// the kernel may then start while the kernel before it is still running.
+// Such a kernel executes SERVE_PDL_WAIT() on every path, before its first
+// global store and before it reads anything an earlier kernel of the step
+// writes; before the wait it reads only the step's host-written io metadata
+// and prefetches weights with SERVE_PDL_PREFETCH(), so their loads after the
+// wait hit L1. Executing the wait on every path, early returns included,
+// keeps completion transitive: a kernel that completed has waited for its
+// predecessor's completion. SERVE_PDL_LAUNCH_DEPENDENTS() follows a
+// block's last global store and lets the next kernel launch early; it
+// affects timing only, as the next kernel's wait still waits for this
+// kernel to complete. servePDLKernels in serve_pdl.go lists the kernels
+// written this way; serve_pdl_test.go checks them.
+//
+// Without SERVE_ENABLE_PDL the macros expand to nothing, leaving the default
+// kernels unchanged.
+#if defined(SERVE_ENABLE_PDL) && defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
+#define SERVE_PDL_WAIT() asm volatile("griddepcontrol.wait;" ::: "memory");
+#define SERVE_PDL_LAUNCH_DEPENDENTS() asm volatile("griddepcontrol.launch_dependents;" ::: "memory");
+#define SERVE_PDL_PREFETCH(p) asm volatile("prefetch.global.L1 [%0];" :: "l"(p));
+#else
+#define SERVE_PDL_WAIT()
+#define SERVE_PDL_LAUNCH_DEPENDENTS()
+#define SERVE_PDL_PREFETCH(p)
+#endif
 #line 19
 #define WARP 32
 #define FULL 0xffffffffu
@@ -418,7 +445,7 @@ extern "C" __global__ void ServeRMSNorm(const float* __restrict__ x, const int* 
     uint2* o4 = reinterpret_cast<uint2*>(out + (long long)r * hidden);
     float4 v[2];
     uint2 wv[2];
-    float ss = 0.0f; SERVE_IKET_SUB_BEGIN(SERVE_IKET_RMSNORM_LOAD_SUM_SQ)
+    float ss = 0.0f; SERVE_IKET_SUB_BEGIN(SERVE_IKET_RMSNORM_LOAD_SUM_SQ) SERVE_PDL_PREFETCH(w4 + threadIdx.x) SERVE_PDL_PREFETCH(w4 + threadIdx.x + blockDim.x) SERVE_PDL_WAIT()
     #pragma unroll
     for (int k = 0; k < 2; k++) {
         int i = threadIdx.x + k * blockDim.x;
@@ -433,7 +460,7 @@ extern "C" __global__ void ServeRMSNorm(const float* __restrict__ x, const int* 
         o.x = pack_bf2(v[k].x * scale * __uint_as_float(wv[k].x << 16), v[k].y * scale * __uint_as_float(wv[k].x & 0xffff0000u));
         o.y = pack_bf2(v[k].z * scale * __uint_as_float(wv[k].y << 16), v[k].w * scale * __uint_as_float(wv[k].y & 0xffff0000u));
         o4[threadIdx.x + k * blockDim.x] = o;
-    } SERVE_IKET_SUB_END() SERVE_IKET_END()
+    } SERVE_PDL_LAUNCH_DEPENDENTS() SERVE_IKET_SUB_END() SERVE_IKET_END()
 }
 
 // ServeRoPEStore rotates the query and key of every row in place, in the
@@ -447,7 +474,7 @@ extern "C" __global__ void ServeRoPEStore(float* __restrict__ qkv, const float* 
     bf16* __restrict__ k_cache, bf16* __restrict__ v_cache,
     int q_heads, int kv_heads, int head_dim, int max_seq, int layer, int layers) {
     int r = blockIdx.x;
-    int slot = slots[r];
+    int slot = slots[r]; SERVE_PDL_WAIT()
     if (slot < 0) return; SERVE_IKET_BEGIN(SERVE_IKET_ROPE_KV_STORE)
     int p = pos[r], half = head_dim / 2, kv_dim = kv_heads * head_dim;
     float* row = qkv + (long long)r * (q_heads + 2 * kv_heads) * head_dim;
@@ -480,7 +507,7 @@ extern "C" __global__ void ServeRoPEStore(float* __restrict__ qkv, const float* 
         float vt = vrow[t];
         if (vw) vt *= sx * vw[t];
         v_cache[base + t] = tobf(vt);
-    } SERVE_IKET_SUB_END() SERVE_IKET_END()
+    } SERVE_PDL_LAUNCH_DEPENDENTS() SERVE_IKET_SUB_END() SERVE_IKET_END()
 }
 
 // serve_attention computes causal attention for the rows listed in rows:
@@ -513,7 +540,7 @@ __device__ __forceinline__ void serve_attention(const float* __restrict__ qkv,
     __shared__ float s_m[128][G], s_l[128][G];
     __shared__ float s_acc[G * 8 * 128];
     __shared__ float red[WARP];
-    int kh = blockIdx.x, r = rows[blockIdx.y];
+    int kh = blockIdx.x, r = rows[blockIdx.y]; SERVE_PDL_WAIT()
     if (r < 0) return; SERVE_IKET_BEGIN(SERVE_IKET_DECODE_ATTENTION) SERVE_IKET_SUB_BEGIN(SERVE_IKET_DECODE_ATTN_Q_SETUP)
     int slot = slots[r];
     int group = q_heads / kv_heads, kv_dim = kv_heads * head_dim;
@@ -602,7 +629,7 @@ __device__ __forceinline__ void serve_attention(const float* __restrict__ qkv,
                 }
             }
             o[t] = tobf(a / sum);
-        } SERVE_IKET_SUB_END() SERVE_IKET_END()
+        } SERVE_PDL_LAUNCH_DEPENDENTS() SERVE_IKET_SUB_END() SERVE_IKET_END()
         return;
     }
 
@@ -640,7 +667,7 @@ __device__ __forceinline__ void serve_attention(const float* __restrict__ qkv,
             o[t] = tobf(a / sum);
         }
     }
-    if (splits > 1 && threadIdx.x == 0) pp[group * head_dim + group] = shift; SERVE_IKET_SUB_END() SERVE_IKET_END()
+    if (splits > 1 && threadIdx.x == 0) pp[group * head_dim + group] = shift; SERVE_PDL_LAUNCH_DEPENDENTS() SERVE_IKET_SUB_END() SERVE_IKET_END()
 }
 
 // ServeAttention4 and ServeAttention8 serve groups of up to 4 and up to 8
@@ -669,7 +696,7 @@ extern "C" __global__ void __launch_bounds__(128) ServeAttention8(const float* _
 extern "C" __global__ void ServeAttentionCombine(const float* __restrict__ partial,
     const int* __restrict__ rows, bf16* __restrict__ out,
     int q_heads, int kv_heads, int head_dim, int splits) {
-    int kh = blockIdx.x, r = rows[blockIdx.y];
+    int kh = blockIdx.x, r = rows[blockIdx.y]; SERVE_PDL_WAIT()
     if (r < 0) return; SERVE_IKET_BEGIN(SERVE_IKET_DECODE_ATTN_COMBINE)
     int group = q_heads / kv_heads, stride = group * head_dim + group + 1;
     const float* pp = partial + (long long)(blockIdx.y * kv_heads + kh) * splits * stride;
@@ -686,7 +713,7 @@ extern "C" __global__ void ServeAttentionCombine(const float* __restrict__ parti
             l += w * p[group * head_dim + g];
         }
         o[t] = tobf(a / l);
-    } SERVE_IKET_END()
+    } SERVE_PDL_LAUNCH_DEPENDENTS() SERVE_IKET_END()
 }
 
 // ServeSwiGLU writes silu(gate)*up in bfloat16. gu row r holds the gate
@@ -695,14 +722,14 @@ extern "C" __global__ void ServeAttentionCombine(const float* __restrict__ parti
 // Grid: (ceil(inter/4/blockDim), rows). Block: any.
 extern "C" __global__ void ServeSwiGLU(const float* __restrict__ gu, bf16* __restrict__ out, int inter) {
     int r = blockIdx.y;
-    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    int i = blockIdx.x * blockDim.x + threadIdx.x; SERVE_PDL_WAIT()
     if (i >= inter / 4) return; SERVE_IKET_BEGIN(SERVE_IKET_SWIGLU) SERVE_IKET_SUB_BEGIN(SERVE_IKET_SWIGLU_SILU_COMPUTE)
     const float4* row = reinterpret_cast<const float4*>(gu + (long long)r * 2 * inter);
     float4 g = row[i], u = row[inter / 4 + i];
     uint2 o;
     o.x = pack_bf2(g.x / (1.0f + __expf(-g.x)) * u.x, g.y / (1.0f + __expf(-g.y)) * u.y);
     o.y = pack_bf2(g.z / (1.0f + __expf(-g.z)) * u.z, g.w / (1.0f + __expf(-g.w)) * u.w); SERVE_IKET_SUB_END() SERVE_IKET_SUB_BEGIN(SERVE_IKET_SWIGLU_PACK_STORE)
-    reinterpret_cast<uint2*>(out + (long long)r * inter)[i] = o; SERVE_IKET_SUB_END() SERVE_IKET_END()
+    reinterpret_cast<uint2*>(out + (long long)r * inter)[i] = o; SERVE_PDL_LAUNCH_DEPENDENTS() SERVE_IKET_SUB_END() SERVE_IKET_END()
 }
 
 // ServeArgmax writes the index of the largest logit of each row, the lowest
@@ -717,7 +744,7 @@ extern "C" __global__ void ServeArgmax(const float* __restrict__ logits, const f
     int r = blockIdx.x;
     const float* row = logits + (long long)r * vocab;
     float best = -3.402823466e+38f;
-    int index = 0x7fffffff; SERVE_IKET_SUB_BEGIN(SERVE_IKET_ARGMAX_VOCAB_SCAN)
+    int index = 0x7fffffff; SERVE_IKET_SUB_BEGIN(SERVE_IKET_ARGMAX_VOCAB_SCAN) SERVE_PDL_WAIT()
     // Check actual addresses: an aligned allocation may have an unaligned
     // sub-slice, even when vocab is a multiple of four.
     if (vocab % 4 == 0 && ((unsigned long long)row & 15u) == 0 &&
@@ -778,7 +805,7 @@ extern "C" __global__ void ServeArgmax(const float* __restrict__ logits, const f
             }
         }
         if (lane == 0) tokens[r] = index == 0x7fffffff ? 0 : index;
-    } SERVE_IKET_SUB_END() SERVE_IKET_END()
+    } SERVE_PDL_LAUNCH_DEPENDENTS() SERVE_IKET_SUB_END() SERVE_IKET_END()
 }
 
 // smem_addr converts a generic pointer to shared memory to a shared address.
@@ -874,7 +901,7 @@ extern "C" __global__ void __launch_bounds__(128) ServePrefillAttention(const fl
     __shared__ __align__(16) bf16 ks[2][PC][PS];
     __shared__ __align__(16) bf16 vs[2][PC][PS];
     // Later tiles attend more positions, so they start first.
-    int kh = blockIdx.x, t = ntiles[0] - 1 - blockIdx.y;
+    int kh = blockIdx.x, t = ntiles[0] - 1 - blockIdx.y; SERVE_PDL_WAIT()
     if (t < 0) return; SERVE_IKET_BEGIN(SERVE_IKET_PREFILL_ATTENTION) SERVE_IKET_SUB_BEGIN(SERVE_IKET_PREFILL_ATTN_Q_FRAG_SETUP)
     int first = tiles[t] & 0xffff, len = tiles[t] >> 16;
     int group = q_heads / kv_heads, kv_dim = kv_heads * PD;
@@ -1009,7 +1036,7 @@ extern "C" __global__ void __launch_bounds__(128) ServePrefillAttention(const fl
     for (int n = 0; n < PD / 8; n++) {
         if (qa / group < len) *reinterpret_cast<unsigned*>(oa + 8 * n) = cvt_bf2(o[n][0] * ia, o[n][1] * ia);
         if (qb / group < len) *reinterpret_cast<unsigned*>(ob + 8 * n) = cvt_bf2(o[n][2] * ib, o[n][3] * ib);
-    } SERVE_IKET_SUB_END() SERVE_IKET_END()
+    } SERVE_PDL_LAUNCH_DEPENDENTS() SERVE_IKET_SUB_END() SERVE_IKET_END()
 }
 
 typedef unsigned char fp8;
@@ -1076,7 +1103,7 @@ extern "C" __global__ void ServeQuantRowsBF16ToFP8(const bf16* __restrict__ in,
     fp8* __restrict__ out, float* __restrict__ scale_out, int cols, float scale_mult) {
     __shared__ float red[WARP];
     int r = blockIdx.x, n4 = cols / 4;
-    unsigned* out4 = reinterpret_cast<unsigned*>(out + (long long)r * cols);
+    unsigned* out4 = reinterpret_cast<unsigned*>(out + (long long)r * cols); SERVE_PDL_WAIT()
     if (slots && slots[r] < 0) {
         for (int i = threadIdx.x; i < n4; i += blockDim.x) out4[i] = 0u;
         if (threadIdx.x == 0) scale_out[r] = 0.0f;
@@ -1120,7 +1147,7 @@ extern "C" __global__ void ServeQuantRowsBF16ToFP8(const bf16* __restrict__ in,
             d *= smooth_w((bf16)(cn.y >> 16), min_w);
         }
         out4[i] = pack_fp8x4(a * inv, b * inv, c * inv, d * inv);
-    } SERVE_IKET_SUB_END() SERVE_IKET_END()
+    } SERVE_PDL_LAUNCH_DEPENDENTS() SERVE_IKET_SUB_END() SERVE_IKET_END()
 }
 
 // ServeRMSNormFP8 optionally adds res[src]*res_x_scale[src]*res_w_scale to
@@ -1135,7 +1162,7 @@ extern "C" __global__ void ServeRMSNormFP8(float* __restrict__ x, const int* __r
     fp8* __restrict__ out_fp8, float* __restrict__ scale_out, int hidden, float eps) {
     __shared__ float red[WARP];
     int r = blockIdx.x, src = rows ? rows[r] : r, n4 = hidden / 4;
-    unsigned* o4 = reinterpret_cast<unsigned*>(out_fp8 + (long long)r * hidden);
+    unsigned* o4 = reinterpret_cast<unsigned*>(out_fp8 + (long long)r * hidden); SERVE_PDL_PREFETCH(reinterpret_cast<const uint2*>(w) + threadIdx.x) SERVE_PDL_PREFETCH(reinterpret_cast<const uint2*>(w) + threadIdx.x + blockDim.x) SERVE_PDL_WAIT()
     if (!rows && slots && slots[r] < 0) {
         for (int i = threadIdx.x; i < n4; i += blockDim.x) o4[i] = 0u;
         if (threadIdx.x == 0) scale_out[r] = 0.0f;
@@ -1184,7 +1211,7 @@ extern "C" __global__ void ServeRMSNormFP8(float* __restrict__ x, const int* __r
     #pragma unroll
     for (int k = 0; k < 2; k++) {
         o4[threadIdx.x + k * blockDim.x] = pack_fp8x4(v[k].x * inv, v[k].y * inv, v[k].z * inv, v[k].w * inv);
-    } SERVE_IKET_SUB_END() SERVE_IKET_END()
+    } SERVE_PDL_LAUNCH_DEPENDENTS() SERVE_IKET_SUB_END() SERVE_IKET_END()
 }
 
 // swiglu_fp8_4 returns silu(g)*u for four gate and up values after scaling
@@ -1237,7 +1264,7 @@ extern "C" __global__ void ServeSwiGLUFP8(const float* __restrict__ gu,
     float* __restrict__ scale_out, int inter) {
     __shared__ float red[WARP];
     int r = blockIdx.x, n4 = inter / 4;
-    unsigned* o4 = reinterpret_cast<unsigned*>(out_fp8 + (long long)r * inter);
+    unsigned* o4 = reinterpret_cast<unsigned*>(out_fp8 + (long long)r * inter); SERVE_PDL_PREFETCH(reinterpret_cast<const float4*>(w_scale) + min((int)threadIdx.x, n4 - 1)) SERVE_PDL_PREFETCH(reinterpret_cast<const float4*>(w_scale) + n4 + min((int)threadIdx.x, n4 - 1)) SERVE_PDL_WAIT()
     if (slots && slots[r] < 0) {
         for (int i = threadIdx.x; i < n4; i += blockDim.x) o4[i] = 0u;
         if (threadIdx.x == 0) scale_out[r] = 0.0f;
@@ -1246,7 +1273,7 @@ extern "C" __global__ void ServeSwiGLUFP8(const float* __restrict__ gu,
     if (n4 > 4 * (int)blockDim.x) {
         swiglu_fp8_wide(reinterpret_cast<const float4*>(gu + (long long)r * 2 * inter),
             reinterpret_cast<const float4*>(w_scale), x_scale[r], o4, scale_out, r, n4, red);
-        SERVE_IKET_SUB_END() SERVE_IKET_END()
+        SERVE_PDL_LAUNCH_DEPENDENTS() SERVE_IKET_SUB_END() SERVE_IKET_END()
         return;
     }
     const float4* row = reinterpret_cast<const float4*>(gu + (long long)r * 2 * inter);
@@ -1282,7 +1309,7 @@ extern "C" __global__ void ServeSwiGLUFP8(const float* __restrict__ gu,
         if (i < n4) {
             o4[i] = pack_fp8x4(v[k].x * inv, v[k].y * inv, v[k].z * inv, v[k].w * inv);
         }
-    } SERVE_IKET_SUB_END() SERVE_IKET_END()
+    } SERVE_PDL_LAUNCH_DEPENDENTS() SERVE_IKET_SUB_END() SERVE_IKET_END()
 }
 
 // ServeScaleLogitsFP8 scales each element logits[r, c] by x_scale[r]*w_scale[c].
@@ -1290,7 +1317,7 @@ extern "C" __global__ void ServeSwiGLUFP8(const float* __restrict__ gu,
 // Grid: (ceil(vocab/4/blockDim), rows). Block: any.
 extern "C" __global__ void ServeScaleLogitsFP8(float* __restrict__ logits,
     const float* __restrict__ x_scale, const float* __restrict__ w_scale, int vocab) {
-    int r = blockIdx.y, i = blockIdx.x * blockDim.x + threadIdx.x, n4 = vocab / 4;
+    int r = blockIdx.y, i = blockIdx.x * blockDim.x + threadIdx.x, n4 = vocab / 4; SERVE_PDL_PREFETCH(reinterpret_cast<const float4*>(w_scale) + min(i, n4 - 1)) SERVE_PDL_WAIT()
     if (i >= n4) return; SERVE_IKET_BEGIN(SERVE_IKET_SCALE_LOGITS_FP8)
     float sx = x_scale[r];
     float4* row = reinterpret_cast<float4*>(logits + (long long)r * vocab);
@@ -1300,5 +1327,5 @@ extern "C" __global__ void ServeScaleLogitsFP8(float* __restrict__ logits,
     v.y *= sx * w.y;
     v.z *= sx * w.z;
     v.w *= sx * w.w;
-    row[i] = v; SERVE_IKET_END()
+    row[i] = v; SERVE_PDL_LAUNCH_DEPENDENTS() SERVE_IKET_END()
 }

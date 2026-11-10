@@ -54,6 +54,9 @@ const serveSwiGLUHostPrelude = `#include <math.h>
 #define SERVE_IKET_END()
 #define SERVE_IKET_SUB_BEGIN(id)
 #define SERVE_IKET_SUB_END()
+#define SERVE_PDL_WAIT()
+#define SERVE_PDL_LAUNCH_DEPENDENTS()
+#define SERVE_PDL_PREFETCH(p)
 
 struct float4 { float x, y, z, w; };
 struct dim3 { unsigned x, y, z; };

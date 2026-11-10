@@ -159,6 +159,15 @@ type serveStep struct {
 	// Eager steps are launched directly.
 	graphs map[serveShape]*cudagraph.Exec
 	eager  bool
+
+	// pdl launches pdlKernels with programmatic stream serialization, in
+	// eager steps and in captured graphs (serve.pdl). pdlLaunches counts
+	// those submissions, eager or captured, not graph replays. pdlEdges
+	// holds the programmatic edges of each captured graph.
+	pdl         bool
+	pdlKernels  map[*cuda.Kernel]bool
+	pdlLaunches cudalaunch.Counter
+	pdlEdges    map[serveShape]int
 	// tiled reports whether the attention shape suits ServePrefillAttention:
 	// head_dim 64 and servePrefillTile rows of query heads per key head
 	// filling its 64 queries.
@@ -453,11 +462,28 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 		return nil, fmt.Errorf("serve step: stream: %w", err)
 	}
 	s.iketNoSubStages = !serveIKETCompileSubStages(snapshot)
-	if s.mod, err = loadServeKernels(dev, !(len(withIKET) > 0 && withIKET[0]) && !t.RequestsEnabled && !t.IKETEnabled && t.IKETOTLPOut == "" && t.IKETPerfettoOut == "", s.iketNoSubStages); err != nil {
+	disableIKET := !(len(withIKET) > 0 && withIKET[0]) && !t.RequestsEnabled && !t.IKETEnabled && t.IKETOTLPOut == "" && t.IKETPerfettoOut == ""
+	if s.pdl = snapshot.Compiler.PDL; s.pdl {
+		major, minor, err := dev.ComputeCapability()
+		if err != nil {
+			return nil, fmt.Errorf("serve step: %w", err)
+		}
+		if err := checkServePDL(major, minor, !disableIKET); err != nil {
+			return nil, fmt.Errorf("serve step: %w", err)
+		}
+		s.mod, err = loadServePDLKernels(dev)
+	} else {
+		s.mod, err = loadServeKernels(dev, disableIKET, s.iketNoSubStages)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
 	if err := cudalaunch.BindOwned(s.mod, &s.k); err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
+	}
+	if s.pdl {
+		s.pdlKernels = servePDLSet(&s.k)
+		s.pdlEdges = map[serveShape]int{}
 	}
 	if err := s.inspectKernelResources(); err != nil {
 		s.recordRooflineError(err)
@@ -1440,6 +1466,13 @@ func (s *serveStep) graphFor(sh serveShape, eager bool) (*cudagraph.Exec, error)
 	if err = errors.Join(err, cerr); err != nil {
 		return nil, fmt.Errorf("capture %d rows: %w", m, err)
 	}
+	if s.pdl {
+		n, err := g.ProgrammaticEdges()
+		if err != nil {
+			return nil, fmt.Errorf("capture %d rows: %w", m, err)
+		}
+		s.pdlEdges[sh] = n
+	}
 	e, err := g.Instantiate()
 	if err != nil {
 		if e != nil {
@@ -1489,7 +1522,13 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 	io := func(i int) cudamem.Slice[int32] { return s.io.Slice(i*R, (i+1)*R) }
 	tokens, slots, pos, outIdx, outTokens := io(ioTokens), io(ioSlots), io(ioPos), io(ioOutputs), io(ioOut)
 	tiles, single, ntiles := io(ioTiles), io(ioSingle), s.io.Slice(ioTiles*R+R-1, ioTiles*R+R)
-	k := func(fn *cuda.Kernel) *cudalaunch.Launcher { return cudalaunch.OwnedKernel(fn).On(s.stream) }
+	k := func(fn *cuda.Kernel) *cudalaunch.Launcher {
+		l := cudalaunch.OwnedKernel(fn).On(s.stream)
+		if s.pdlKernels[fn] {
+			l.WithProgrammaticStreamSerialization(true).Count(&s.pdlLaunches)
+		}
+		return l
+	}
 	h, inter, hd := cfg.HiddenSize, cfg.IntermediateSize, cfg.HeadDim()
 	normThreads := uint32(h / 8)
 	qH, kvH := cfg.NumAttentionHeads, cfg.NumKeyValueHeads
