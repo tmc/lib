@@ -42,7 +42,7 @@ func TestPlantDeterministic(t *testing.T) {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256(data)
-	if got, want := hex.EncodeToString(sum[:8]), "00b3c9073d7a2491"; got != want {
+	if got, want := hex.EncodeToString(sum[:8]), "b07a68af4a004850"; got != want {
 		t.Errorf("key digest %s, want %s: the draws changed for a fixed seed", got, want)
 	}
 }

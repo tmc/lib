@@ -28,8 +28,8 @@ const (
 	// L2Neighbour runs a separate process on the same GPU that streams
 	// over a buffer of Size MiB.
 	L2Neighbour Class = "l2-neighbour"
-	// WrongChunk sets the prefill chunk to Size rows, away from the
-	// tuned value.
+	// WrongChunk caps the prompt rows of every step at Size, below the
+	// tuned 512.
 	WrongChunk Class = "wrong-chunk"
 	// NoFault plants nothing. Its Size is 0.
 	NoFault Class = "no-fault"
@@ -82,8 +82,9 @@ type Spec struct {
 
 // DefaultSpec returns the L4 benchmark: two sizes of each of the five
 // fault classes, two no-fault instances, two blinded runs of each and two
-// held-out runs per arm. The tuned prefill chunk is 512 rows
-// (serve.prefill_rows) and the L4's L2 is 48 MiB.
+// held-out runs per arm. The tuned prompt rows per step are 512
+// (serve.prefill_rows, serve.prompt_rows_per_step); a larger cap would
+// change nothing, since serving allocates 512 rows. The L4's L2 is 48 MiB.
 func DefaultSpec() Spec {
 	return Spec{
 		Classes: []ClassSpec{
@@ -91,7 +92,7 @@ func DefaultSpec() Spec {
 			{LazyCapture, 2, []int64{4, 8, 16}},
 			{ExtraSync, 2, []int64{1, 4, 16}},
 			{L2Neighbour, 2, []int64{24, 48, 96}},
-			{WrongChunk, 2, []int64{64, 128, 2048, 4096}},
+			{WrongChunk, 2, []int64{64, 128, 256}},
 		},
 		NoFault: 2,
 		Runs:    2,
