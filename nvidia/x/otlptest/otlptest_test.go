@@ -99,7 +99,7 @@ func TestSinkRecordsRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	reqs := s.Requests()
-	if len(reqs) != 2 || reqs[0].Seq != 0 || reqs[1].Seq != 1 || reqs[0].Path != "/v1/logs" || reqs[1].Path != "/v1/traces" || reqs[0].Method != http.MethodPost || reqs[0].Header.Get("Content-Type") != "application/json" {
+	if len(reqs) != 2 || reqs[0].Seq != 0 || reqs[1].Seq != 1 || reqs[0].Path != "/v1/logs" || reqs[1].Path != "/v1/traces" || reqs[0].Method != http.MethodPost || reqs[0].Header.Get("Content-Type") != "application/json" || reqs[0].TLS {
 		t.Fatalf("requests = %+v", reqs)
 	}
 	v, err := reqs[0].JSON()
@@ -206,5 +206,29 @@ func TestSinkAwait(t *testing.T) {
 	}
 	if r.Seq != 1 {
 		t.Errorf("AwaitMatch returned request %d, want 1", r.Seq)
+	}
+}
+
+func TestTLSSink(t *testing.T) {
+	s := NewTLSSink(Fail(503))
+	defer s.Close()
+	if !strings.HasPrefix(s.URL, "https://") {
+		t.Fatalf("URL = %q, want https", s.URL)
+	}
+	if _, err := http.Post(s.URL+"/v1/metrics", "application/json", strings.NewReader("{}")); err == nil {
+		t.Error("default client trusted the sink's certificate")
+	}
+	for _, want := range []int{503, 200} {
+		resp, _, err := post(t, s, t.Context(), "/v1/metrics", "{}")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != want {
+			t.Errorf("status %d, want %d", resp.StatusCode, want)
+		}
+	}
+	reqs := s.Requests()
+	if len(reqs) != 2 || !reqs[0].TLS || !reqs[1].TLS {
+		t.Fatalf("requests = %+v, want two over TLS", reqs)
 	}
 }

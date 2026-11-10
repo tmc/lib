@@ -88,7 +88,8 @@ type Request struct {
 	Path   string
 	Header http.Header
 	Body   []byte
-	Status int // the status answered, or 0 if the client went away first
+	TLS    bool // whether the request arrived over TLS
+	Status int  // the status answered, or 0 if the client went away first
 }
 
 // JSON decodes r's body as JSON, with numbers as json.Number.
@@ -121,18 +122,32 @@ type Sink struct {
 // NewSink starts a sink that answers its first requests with script, in
 // order, and every later request with OK.
 func NewSink(script ...Response) *Sink {
-	s := &Sink{
-		closed:  make(chan struct{}),
-		script:  append([]Response(nil), script...),
-		def:     OK(),
-		arrived: make(chan struct{}),
-	}
+	s := newSink(script)
 	s.srv = httptest.NewServer(http.HandlerFunc(s.serve))
 	s.URL = s.srv.URL
 	return s
 }
 
-// Client returns an HTTP client for the sink.
+// NewTLSSink is like NewSink but serves HTTPS with a self-signed
+// certificate that only the sink's Client trusts.
+func NewTLSSink(script ...Response) *Sink {
+	s := newSink(script)
+	s.srv = httptest.NewTLSServer(http.HandlerFunc(s.serve))
+	s.URL = s.srv.URL
+	return s
+}
+
+func newSink(script []Response) *Sink {
+	return &Sink{
+		closed:  make(chan struct{}),
+		script:  append([]Response(nil), script...),
+		def:     OK(),
+		arrived: make(chan struct{}),
+	}
+}
+
+// Client returns an HTTP client for the sink. For a TLS sink, it trusts
+// the sink's certificate.
 func (s *Sink) Client() *http.Client { return s.srv.Client() }
 
 // Script appends responses for the requests after those already scripted.
@@ -207,7 +222,7 @@ func (s *Sink) serve(w http.ResponseWriter, r *http.Request) {
 		resp = s.script[0]
 		s.script = s.script[1:]
 	}
-	s.reqs = append(s.reqs, Request{Seq: seq, Method: r.Method, Path: r.URL.Path, Header: r.Header.Clone(), Body: body})
+	s.reqs = append(s.reqs, Request{Seq: seq, Method: r.Method, Path: r.URL.Path, Header: r.Header.Clone(), Body: body, TLS: r.TLS != nil})
 	close(s.arrived)
 	s.arrived = make(chan struct{})
 	s.mu.Unlock()

@@ -16,6 +16,8 @@
 //	// export to s.URL + "/v1/metrics"
 //	reqs := s.Requests() // three requests; the third got 200
 //
+// [NewTLSSink] serves the same over HTTPS, for exporters that require it.
+//
 // Sink decodes nothing it cannot check: [Request.JSON] decodes an
 // OTLP/JSON body for the test to inspect, and protobuf bodies are kept
 // as bytes.
