@@ -390,16 +390,28 @@ __device__ __forceinline__ void serve_iket_sub_payload(iket_u16 id, int v) {
 // kernel to complete. servePDLKernels in serve_pdl.go lists the kernels
 // written this way; serve_pdl_test.go checks them.
 //
-// Without SERVE_ENABLE_PDL the macros expand to nothing, leaving the default
-// kernels unchanged.
+// A kernel that starts early runs while its predecessor still writes the
+// buffers it reads, so no such buffer is read-only for the kernel's
+// lifetime, which is what const SERVE_RESTRICT pointers and SERVE_LDG
+// loads promise the compiler. With that promise the compiler may load
+// through the non-coherent path (ld.global.nc), whose loads it does not
+// order against the wait's memory clobber. The PDL build drops the promise:
+// SERVE_RESTRICT expands to nothing and SERVE_LDG to a plain load.
+//
+// Without SERVE_ENABLE_PDL the macros expand to nothing, __restrict__ and
+// __ldg, leaving the default kernels unchanged.
 #if defined(SERVE_ENABLE_PDL) && defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
 #define SERVE_PDL_WAIT() asm volatile("griddepcontrol.wait;" ::: "memory");
 #define SERVE_PDL_LAUNCH_DEPENDENTS() asm volatile("griddepcontrol.launch_dependents;" ::: "memory");
 #define SERVE_PDL_PREFETCH(p) asm volatile("prefetch.global.L1 [%0];" :: "l"(p));
+#define SERVE_RESTRICT
+#define SERVE_LDG(p) (*(p))
 #else
 #define SERVE_PDL_WAIT()
 #define SERVE_PDL_LAUNCH_DEPENDENTS()
 #define SERVE_PDL_PREFETCH(p)
+#define SERVE_RESTRICT __restrict__
+#define SERVE_LDG(p) __ldg(p)
 #endif
 #line 19
 #define WARP 32
@@ -485,8 +497,8 @@ __device__ __forceinline__ float block_max(float v, float* red) {
 
 // ServeEmbed writes the embedding of tokens[r] to row r of x.
 // Grid: rows. Block: any.
-extern "C" __global__ void ServeEmbed(const bf16* __restrict__ table, const int* __restrict__ tokens,
-    float* __restrict__ x, int hidden) { SERVE_IKET_BEGIN(SERVE_IKET_EMBED_LOOKUP)
+extern "C" __global__ void ServeEmbed(const bf16* SERVE_RESTRICT table, const int* SERVE_RESTRICT tokens,
+    float* SERVE_RESTRICT x, int hidden) { SERVE_IKET_BEGIN(SERVE_IKET_EMBED_LOOKUP)
     int r = blockIdx.x;
     const bf16* e = table + (long long)tokens[r] * hidden;
     float* out = x + (long long)r * hidden;
@@ -498,8 +510,8 @@ extern "C" __global__ void ServeEmbed(const bf16* __restrict__ table, const int*
 // and their weights in registers, all loaded before the reduction so that
 // the weights' latency overlaps the row's.
 // Grid: output rows. Block: hidden/8, a multiple of 32, at most 1024.
-extern "C" __global__ void ServeRMSNorm(const float* __restrict__ x, const int* __restrict__ rows,
-    const bf16* __restrict__ w, bf16* __restrict__ out, int hidden, float eps) { SERVE_IKET_BEGIN(SERVE_IKET_RMSNORM)
+extern "C" __global__ void ServeRMSNorm(const float* SERVE_RESTRICT x, const int* SERVE_RESTRICT rows,
+    const bf16* SERVE_RESTRICT w, bf16* SERVE_RESTRICT out, int hidden, float eps) { SERVE_IKET_BEGIN(SERVE_IKET_RMSNORM)
     __shared__ float red[WARP];
     int r = blockIdx.x;
     const float4* x4 = reinterpret_cast<const float4*>(x + (long long)(rows ? rows[r] : r) * hidden);
@@ -530,10 +542,10 @@ extern "C" __global__ void ServeRMSNorm(const float* __restrict__ x, const int* 
 // into its slot's cache at its position. qkv row r holds q_heads query heads
 // then kv_heads key heads then kv_heads value heads.
 // Grid: rows. Block: any.
-extern "C" __global__ void ServeRoPEStore(float* __restrict__ qkv, const float* __restrict__ inv_freq,
-    const int* __restrict__ slots, const int* __restrict__ pos,
-    const float* __restrict__ x_scale, const float* __restrict__ w_scale,
-    bf16* __restrict__ k_cache, bf16* __restrict__ v_cache,
+extern "C" __global__ void ServeRoPEStore(float* SERVE_RESTRICT qkv, const float* SERVE_RESTRICT inv_freq,
+    const int* SERVE_RESTRICT slots, const int* SERVE_RESTRICT pos,
+    const float* SERVE_RESTRICT x_scale, const float* SERVE_RESTRICT w_scale,
+    bf16* SERVE_RESTRICT k_cache, bf16* SERVE_RESTRICT v_cache,
     int q_heads, int kv_heads, int head_dim, int max_seq, int layer, int layers) {
     int r = blockIdx.x;
     int slot = slots[r]; SERVE_PDL_WAIT()
@@ -593,10 +605,10 @@ extern "C" __global__ void ServeRoPEStore(float* __restrict__ qkv, const float* 
 // Grid: (kv_heads, entries of rows, splits). Block: serveAttentionThreads (128).
 // group is at most G and head_dim at most 128, a power of two of at least 8.
 template <int G>
-__device__ __forceinline__ void serve_attention(const float* __restrict__ qkv,
-    const bf16* __restrict__ k_cache, const bf16* __restrict__ v_cache,
-    const int* __restrict__ rows, const int* __restrict__ slots, const int* __restrict__ pos, bf16* __restrict__ out,
-    float* __restrict__ partial,
+__device__ __forceinline__ void serve_attention(const float* SERVE_RESTRICT qkv,
+    const bf16* SERVE_RESTRICT k_cache, const bf16* SERVE_RESTRICT v_cache,
+    const int* SERVE_RESTRICT rows, const int* SERVE_RESTRICT slots, const int* SERVE_RESTRICT pos, bf16* SERVE_RESTRICT out,
+    float* SERVE_RESTRICT partial,
     int q_heads, int kv_heads, int head_dim, int max_seq, int layer, int layers, float scale) {
     // A worker is at least one lane, and workers*head_dim is 8*blockDim.x.
     __shared__ float s_m[128][G], s_l[128][G];
@@ -634,8 +646,8 @@ __device__ __forceinline__ void serve_attention(const float* __restrict__ qkv,
         bool ok = p < n;
         uint4 ku = make_uint4(0, 0, 0, 0), vu = ku;
         if (ok) {
-            ku = __ldg(reinterpret_cast<const uint4*>(kb + (long long)p * kv_dim));
-            vu = __ldg(reinterpret_cast<const uint4*>(vb + (long long)p * kv_dim));
+            ku = SERVE_LDG(reinterpret_cast<const uint4*>(kb + (long long)p * kv_dim));
+            vu = SERVE_LDG(reinterpret_cast<const uint4*>(vb + (long long)p * kv_dim));
         }
         float k[8] = {
             __uint_as_float(ku.x << 16), __uint_as_float(ku.x & 0xffff0000u),
@@ -734,18 +746,18 @@ __device__ __forceinline__ void serve_attention(const float* __restrict__ qkv,
 
 // ServeAttention4 and ServeAttention8 serve groups of up to 4 and up to 8
 // query heads.
-extern "C" __global__ void __launch_bounds__(128) ServeAttention4(const float* __restrict__ qkv,
-    const bf16* __restrict__ k_cache, const bf16* __restrict__ v_cache,
-    const int* __restrict__ rows, const int* __restrict__ slots, const int* __restrict__ pos, bf16* __restrict__ out,
-    float* __restrict__ partial,
+extern "C" __global__ void __launch_bounds__(128) ServeAttention4(const float* SERVE_RESTRICT qkv,
+    const bf16* SERVE_RESTRICT k_cache, const bf16* SERVE_RESTRICT v_cache,
+    const int* SERVE_RESTRICT rows, const int* SERVE_RESTRICT slots, const int* SERVE_RESTRICT pos, bf16* SERVE_RESTRICT out,
+    float* SERVE_RESTRICT partial,
     int q_heads, int kv_heads, int head_dim, int max_seq, int layer, int layers, float scale) {
     serve_attention<4>(qkv, k_cache, v_cache, rows, slots, pos, out, partial, q_heads, kv_heads, head_dim, max_seq, layer, layers, scale);
 }
 
-extern "C" __global__ void __launch_bounds__(128) ServeAttention8(const float* __restrict__ qkv,
-    const bf16* __restrict__ k_cache, const bf16* __restrict__ v_cache,
-    const int* __restrict__ rows, const int* __restrict__ slots, const int* __restrict__ pos, bf16* __restrict__ out,
-    float* __restrict__ partial,
+extern "C" __global__ void __launch_bounds__(128) ServeAttention8(const float* SERVE_RESTRICT qkv,
+    const bf16* SERVE_RESTRICT k_cache, const bf16* SERVE_RESTRICT v_cache,
+    const int* SERVE_RESTRICT rows, const int* SERVE_RESTRICT slots, const int* SERVE_RESTRICT pos, bf16* SERVE_RESTRICT out,
+    float* SERVE_RESTRICT partial,
     int q_heads, int kv_heads, int head_dim, int max_seq, int layer, int layers, float scale) {
     serve_attention<8>(qkv, k_cache, v_cache, rows, slots, pos, out, partial, q_heads, kv_heads, head_dim, max_seq, layer, layers, scale);
 }
@@ -755,8 +767,8 @@ extern "C" __global__ void __launch_bounds__(128) ServeAttention8(const float* _
 // A split with no positions has a shift of -FLT_MAX and contributes nothing.
 //
 // Grid: (kv_heads, entries of rows). Block: any.
-extern "C" __global__ void ServeAttentionCombine(const float* __restrict__ partial,
-    const int* __restrict__ rows, bf16* __restrict__ out,
+extern "C" __global__ void ServeAttentionCombine(const float* SERVE_RESTRICT partial,
+    const int* SERVE_RESTRICT rows, bf16* SERVE_RESTRICT out,
     int q_heads, int kv_heads, int head_dim, int splits) {
     int kh = blockIdx.x, r = rows[blockIdx.y]; SERVE_PDL_WAIT()
     if (r < 0) return; SERVE_IKET_BEGIN(SERVE_IKET_DECODE_ATTN_COMBINE)
@@ -782,7 +794,7 @@ extern "C" __global__ void ServeAttentionCombine(const float* __restrict__ parti
 // projection then the up projection, inter values each; inter is a
 // multiple of 4.
 // Grid: (ceil(inter/4/blockDim), rows). Block: any.
-extern "C" __global__ void ServeSwiGLU(const float* __restrict__ gu, bf16* __restrict__ out, int inter) {
+extern "C" __global__ void ServeSwiGLU(const float* SERVE_RESTRICT gu, bf16* SERVE_RESTRICT out, int inter) {
     int r = blockIdx.y;
     int i = blockIdx.x * blockDim.x + threadIdx.x; SERVE_PDL_WAIT()
     if (i >= inter / 4) return; SERVE_IKET_BEGIN(SERVE_IKET_SWIGLU) SERVE_IKET_SUB_BEGIN(SERVE_IKET_SWIGLU_SILU_COMPUTE)
@@ -800,7 +812,7 @@ extern "C" __global__ void ServeSwiGLU(const float* __restrict__ gu, bf16* __res
 // sub-slices such as headScale may require the scalar path. Vocabularies
 // not divisible by four always use the scalar path.
 // Grid: rows. Block: 1024.
-extern "C" __global__ void ServeArgmax(const float* __restrict__ logits, const float* __restrict__ w_scale, int* __restrict__ tokens, int vocab) { SERVE_IKET_BEGIN(SERVE_IKET_ARGMAX_REDUCE)
+extern "C" __global__ void ServeArgmax(const float* SERVE_RESTRICT logits, const float* SERVE_RESTRICT w_scale, int* SERVE_RESTRICT tokens, int vocab) { SERVE_IKET_BEGIN(SERVE_IKET_ARGMAX_REDUCE)
     __shared__ float vals[WARP];
     __shared__ int idxs[WARP];
     int r = blockIdx.x;
@@ -943,7 +955,7 @@ __device__ __forceinline__ unsigned cvt_bf2(float a, float b) {
 // prefill_load starts the copy of the keys and values at positions
 // c0..c0+PC-1 into ks and vs, zeroing those past last.
 __device__ __forceinline__ void prefill_load(bf16 (*ks)[PS], bf16 (*vs)[PS],
-    const bf16* __restrict__ k_cache, const bf16* __restrict__ v_cache,
+    const bf16* SERVE_RESTRICT k_cache, const bf16* SERVE_RESTRICT v_cache,
     long long base, int kv_dim, int c0, int last) {
     for (int i = threadIdx.x; i < PC * PD / 8; i += blockDim.x) {
         int p = i / (PD / 8), d = i % (PD / 8) * 8;
@@ -955,10 +967,10 @@ __device__ __forceinline__ void prefill_load(bf16 (*ks)[PS], bf16 (*vs)[PS],
     cp_async_commit();
 }
 
-extern "C" __global__ void __launch_bounds__(128) ServePrefillAttention(const float* __restrict__ qkv,
-    const bf16* __restrict__ k_cache, const bf16* __restrict__ v_cache,
-    const int* __restrict__ slots, const int* __restrict__ pos,
-    const int* __restrict__ tiles, const int* __restrict__ ntiles, bf16* __restrict__ out,
+extern "C" __global__ void __launch_bounds__(128) ServePrefillAttention(const float* SERVE_RESTRICT qkv,
+    const bf16* SERVE_RESTRICT k_cache, const bf16* SERVE_RESTRICT v_cache,
+    const int* SERVE_RESTRICT slots, const int* SERVE_RESTRICT pos,
+    const int* SERVE_RESTRICT tiles, const int* SERVE_RESTRICT ntiles, bf16* SERVE_RESTRICT out,
     int q_heads, int kv_heads, int max_seq, int layer, int layers, float scale) {
     __shared__ __align__(16) bf16 ks[2][PC][PS];
     __shared__ __align__(16) bf16 vs[2][PC][PS];
@@ -1160,9 +1172,9 @@ __device__ __forceinline__ float smooth_x(bf16 b, float min_w) {
 // scale_out[r]. When col_norm is non-null, column c is scaled by
 // smooth_w(col_norm[c], min_w). cols is a multiple of 4.
 // Grid: rows. Block: a multiple of 32, at most 1024.
-extern "C" __global__ void ServeQuantRowsBF16ToFP8(const bf16* __restrict__ in,
-    const int* __restrict__ slots, const bf16* __restrict__ col_norm, float min_w,
-    fp8* __restrict__ out, float* __restrict__ scale_out, int cols, float scale_mult) {
+extern "C" __global__ void ServeQuantRowsBF16ToFP8(const bf16* SERVE_RESTRICT in,
+    const int* SERVE_RESTRICT slots, const bf16* SERVE_RESTRICT col_norm, float min_w,
+    fp8* SERVE_RESTRICT out, float* SERVE_RESTRICT scale_out, int cols, float scale_mult) {
     __shared__ float red[WARP];
     int r = blockIdx.x, n4 = cols / 4;
     unsigned* out4 = reinterpret_cast<unsigned*>(out + (long long)r * cols); SERVE_PDL_WAIT()
@@ -1217,11 +1229,11 @@ extern "C" __global__ void ServeQuantRowsBF16ToFP8(const bf16* __restrict__ in,
 // then quantizes rmsnorm(x[src])*w to out_fp8[r] and writes the row's
 // dequantization scale to scale_out[r], where src is rows[r] or r.
 // Grid: output rows. Block: hidden/8, a multiple of 32, at most 1024.
-extern "C" __global__ void ServeRMSNormFP8(float* __restrict__ x, const int* __restrict__ rows,
-    const int* __restrict__ slots, const float* __restrict__ res,
-    const float* __restrict__ res_x_scale, const float* __restrict__ res_w_scale,
-    const bf16* __restrict__ w, float min_w,
-    fp8* __restrict__ out_fp8, float* __restrict__ scale_out, int hidden, float eps) {
+extern "C" __global__ void ServeRMSNormFP8(float* SERVE_RESTRICT x, const int* SERVE_RESTRICT rows,
+    const int* SERVE_RESTRICT slots, const float* SERVE_RESTRICT res,
+    const float* SERVE_RESTRICT res_x_scale, const float* SERVE_RESTRICT res_w_scale,
+    const bf16* SERVE_RESTRICT w, float min_w,
+    fp8* SERVE_RESTRICT out_fp8, float* SERVE_RESTRICT scale_out, int hidden, float eps) {
     __shared__ float red[WARP];
     int r = blockIdx.x, src = rows ? rows[r] : r, n4 = hidden / 4;
     unsigned* o4 = reinterpret_cast<unsigned*>(out_fp8 + (long long)r * hidden); SERVE_PDL_PREFETCH(reinterpret_cast<const uint2*>(w) + threadIdx.x) SERVE_PDL_PREFETCH(reinterpret_cast<const uint2*>(w) + threadIdx.x + blockDim.x) SERVE_PDL_WAIT()
@@ -1294,9 +1306,9 @@ __device__ __forceinline__ float4 swiglu_fp8_4(float4 g, float4 u, float sx, flo
 // largest magnitude and once to store it, rather than holding it, so any
 // width fits. The two passes compute each value by the same expression as
 // the register path, so the stored bytes are the same.
-__device__ __forceinline__ void swiglu_fp8_wide(const float4* __restrict__ row,
-    const float4* __restrict__ gw4, float sx, unsigned* __restrict__ o4,
-    float* __restrict__ scale_out, int r, int n4, float* red) {
+__device__ __forceinline__ void swiglu_fp8_wide(const float4* SERVE_RESTRICT row,
+    const float4* SERVE_RESTRICT gw4, float sx, unsigned* SERVE_RESTRICT o4,
+    float* SERVE_RESTRICT scale_out, int r, int n4, float* red) {
     const float4* uw4 = gw4 + n4;
     float amax = 0.0f;
     for (int i = threadIdx.x; i < n4; i += blockDim.x) {
@@ -1320,10 +1332,10 @@ __device__ __forceinline__ void swiglu_fp8_wide(const float4* __restrict__ row,
 // of 4. A row of at most 16*blockDim values is held in registers; a wider
 // one, such as the 28672 of a 70B model, is computed twice instead.
 // Grid: rows. Block: a multiple of 32, at most 1024.
-extern "C" __global__ void ServeSwiGLUFP8(const float* __restrict__ gu,
-    const int* __restrict__ slots, const float* __restrict__ x_scale,
-    const float* __restrict__ w_scale, fp8* __restrict__ out_fp8,
-    float* __restrict__ scale_out, int inter) {
+extern "C" __global__ void ServeSwiGLUFP8(const float* SERVE_RESTRICT gu,
+    const int* SERVE_RESTRICT slots, const float* SERVE_RESTRICT x_scale,
+    const float* SERVE_RESTRICT w_scale, fp8* SERVE_RESTRICT out_fp8,
+    float* SERVE_RESTRICT scale_out, int inter) {
     __shared__ float red[WARP];
     int r = blockIdx.x, n4 = inter / 4;
     unsigned* o4 = reinterpret_cast<unsigned*>(out_fp8 + (long long)r * inter); SERVE_PDL_PREFETCH(reinterpret_cast<const float4*>(w_scale) + min((int)threadIdx.x, n4 - 1)) SERVE_PDL_PREFETCH(reinterpret_cast<const float4*>(w_scale) + n4 + min((int)threadIdx.x, n4 - 1)) SERVE_PDL_WAIT()
@@ -1377,8 +1389,8 @@ extern "C" __global__ void ServeSwiGLUFP8(const float* __restrict__ gu,
 // ServeScaleLogitsFP8 scales each element logits[r, c] by x_scale[r]*w_scale[c].
 // vocab is a multiple of 4.
 // Grid: (ceil(vocab/4/blockDim), rows). Block: any.
-extern "C" __global__ void ServeScaleLogitsFP8(float* __restrict__ logits,
-    const float* __restrict__ x_scale, const float* __restrict__ w_scale, int vocab) {
+extern "C" __global__ void ServeScaleLogitsFP8(float* SERVE_RESTRICT logits,
+    const float* SERVE_RESTRICT x_scale, const float* SERVE_RESTRICT w_scale, int vocab) {
     int r = blockIdx.y, i = blockIdx.x * blockDim.x + threadIdx.x, n4 = vocab / 4; SERVE_PDL_PREFETCH(reinterpret_cast<const float4*>(w_scale) + min(i, n4 - 1)) SERVE_PDL_WAIT()
     if (i >= n4) return; SERVE_IKET_BEGIN(SERVE_IKET_SCALE_LOGITS_FP8)
     float sx = x_scale[r];

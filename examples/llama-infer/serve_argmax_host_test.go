@@ -30,6 +30,8 @@ const serveArgmaxHostPrelude = `
 #define SERVE_IKET_SUB_END()
 #define SERVE_PDL_WAIT()
 #define SERVE_PDL_LAUNCH_DEPENDENTS()
+#define SERVE_RESTRICT __restrict__
+#define SERVE_LDG(p) __ldg(p)
 struct alignas(16) float4 { float x, y, z, w; };
 struct dim { int x; };
 struct candidate { float value; int index; };

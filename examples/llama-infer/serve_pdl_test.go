@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -12,8 +13,10 @@ import (
 )
 
 // stripServePDL removes the SERVE_PDL_* macro calls from serve.cu source,
-// as uninstrumentedServeCU removes the IKET ones.
+// as uninstrumentedServeCU removes the IKET ones, and spells SERVE_RESTRICT
+// and SERVE_LDG as the default build expands them.
 func stripServePDL(src string) string {
+	src = strings.NewReplacer("SERVE_RESTRICT", "__restrict__", "SERVE_LDG(", "__ldg(").Replace(src)
 	for _, name := range []string{" SERVE_PDL_WAIT(", " SERVE_PDL_LAUNCH_DEPENDENTS(", " SERVE_PDL_PREFETCH("} {
 		for {
 			i := strings.Index(src, name)
@@ -100,6 +103,110 @@ func TestServePDLKernelsWait(t *testing.T) {
 	}
 }
 
+// TestServePDLNoReadOnlyPromise checks that the PDL build makes no
+// read-only promise about any pointer: no __restrict__ and no __ldg. A
+// kernel launched early runs while its predecessor still writes the buffers
+// it reads, and a const __restrict__ or __ldg load of such a buffer may be
+// compiled to a non-coherent load that the compiler does not order against
+// griddepcontrol.wait. The default build, the control, keeps both.
+func TestServePDLNoReadOnlyPromise(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		defines []string
+		want    bool
+	}{
+		{"default", []string{"CUDAPROFILE_DISABLE=1", "__CUDA_ARCH__=900"}, true},
+		{"sm_90", []string{"CUDAPROFILE_DISABLE=1", servePDLDefine, "__CUDA_ARCH__=900"}, false},
+		{"sm_121", []string{"CUDAPROFILE_DISABLE=1", servePDLDefine, "__CUDA_ARCH__=1210"}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			src := preprocessServeCU(t, tt.defines...)
+			for _, word := range []string{"__restrict__", "__ldg("} {
+				if got := strings.Count(src, word); (got > 0) != tt.want {
+					t.Errorf("%s appears %d times, want present %v", word, got, tt.want)
+				}
+			}
+		})
+	}
+}
+
+// servePTXEntries maps each .entry of ptx to its text, up to the next one.
+func servePTXEntries(ptx string) map[string]string {
+	entries := map[string]string{}
+	locs := regexp.MustCompile(`\.entry\s+(\w+)\(`).FindAllStringSubmatchIndex(ptx, -1)
+	for i, l := range locs {
+		end := len(ptx)
+		if i+1 < len(locs) {
+			end = locs[i+1][0]
+		}
+		entries[ptx[l[2]:l[3]]] = ptx[l[0]:end]
+	}
+	return entries
+}
+
+// servePDLPTXErrors reports each kernel of names whose PTX entry in entries
+// is missing, does not execute griddepcontrol.wait, or issues ld.global.nc.
+func servePDLPTXErrors(entries map[string]string, names []string) []error {
+	var errs []error
+	for _, name := range names {
+		body, ok := entries[name]
+		if !ok {
+			errs = append(errs, fmt.Errorf("%s: no .entry", name))
+			continue
+		}
+		if !strings.Contains(body, "griddepcontrol.wait") {
+			errs = append(errs, fmt.Errorf("%s: no griddepcontrol.wait", name))
+		}
+		if n := strings.Count(body, "ld.global.nc"); n > 0 {
+			errs = append(errs, fmt.Errorf("%s: %d ld.global.nc", name, n))
+		}
+	}
+	return errs
+}
+
+func TestServePDLPTXErrors(t *testing.T) {
+	const ptx = `
+.visible .entry A(
+	.param .u64 A_param_0
+)
+{
+	ld.global.u32 %r1, [%rd1];
+	griddepcontrol.wait;
+	ld.global.f32 %f1, [%rd2];
+}
+.visible .entry B(
+)
+{
+	griddepcontrol.wait;
+	ld.global.nc.f32 %f1, [%rd2];
+}
+.visible .entry C(
+)
+{
+	ld.global.f32 %f1, [%rd2];
+}
+`
+	entries := servePTXEntries(ptx)
+	for _, tt := range []struct {
+		names []string
+		want  string
+	}{
+		{[]string{"A"}, ""},
+		{[]string{"B"}, "B: 1 ld.global.nc"},
+		{[]string{"C"}, "C: no griddepcontrol.wait"},
+		{[]string{"D"}, "D: no .entry"},
+		{[]string{"A", "B", "C"}, "B: 1 ld.global.nc; C: no griddepcontrol.wait"},
+	} {
+		var got []string
+		for _, err := range servePDLPTXErrors(entries, tt.names) {
+			got = append(got, err.Error())
+		}
+		if g := strings.Join(got, "; "); g != tt.want {
+			t.Errorf("servePDLPTXErrors(%v) = %q, want %q", tt.names, g, tt.want)
+		}
+	}
+}
+
 // TestServePDLKernelsListed checks that servePDLKernels names exactly the
 // serve.cu entry points that wait, so the host launches with programmatic
 // stream serialization only kernels that synchronize, and every kernel
@@ -179,8 +286,8 @@ func TestCheckServePDL(t *testing.T) {
 }
 
 func TestStripServePDL(t *testing.T) {
-	const in = "a; SERVE_PDL_PREFETCH(f((int)x, g(y))) SERVE_PDL_WAIT()\nb; SERVE_PDL_LAUNCH_DEPENDENTS() c\n"
-	if got, want := stripServePDL(in), "a;\nb; c\n"; got != want {
+	const in = "a; SERVE_PDL_PREFETCH(f((int)x, g(y))) SERVE_PDL_WAIT()\nb; SERVE_PDL_LAUNCH_DEPENDENTS() c\nconst int* SERVE_RESTRICT p = SERVE_LDG(q);\n"
+	if got, want := stripServePDL(in), "a;\nb; c\nconst int* __restrict__ p = __ldg(q);\n"; got != want {
 		t.Errorf("stripServePDL = %q, want %q", got, want)
 	}
 }

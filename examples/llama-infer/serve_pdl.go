@@ -11,8 +11,9 @@ import (
 
 // servePDLKernels lists the serve.cu entry points written for programmatic
 // dependent launch: each executes SERVE_PDL_WAIT() on every path, before
-// its first global store and before it reads an earlier kernel's output
-// (see the SERVE_PDL_* macros in serve.cu). A step with serve.pdl launches
+// its first global store and before it reads an earlier kernel's output,
+// and reads that output through no read-only promise (see the SERVE_PDL_*,
+// SERVE_RESTRICT and SERVE_LDG macros in serve.cu). A step with serve.pdl launches
 // exactly these kernels with programmatic stream serialization. It launches
 // the others in the ordinary way, among them ServeEmbed, whose predecessor
 // is the host's copy of the step's inputs, and the cuBLASLt and sampling
