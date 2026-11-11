@@ -25,8 +25,10 @@
 // step reads, and Run refuses, with [ErrL2Resident], a foreground whose
 // weights are not at least [Plan.L2Multiple] times the GPU's L2.
 //
-// [Run] takes all times in one caller-chosen unit; it never converts units
-// and never reads a clock itself.
+// [Run] takes all times in one caller-chosen unit and never converts
+// them. It reads the wall clock only with [Plan.Patience] set, to stop
+// the background beneath a together step at the step's deadline, with
+// [Plan.Unit] the wall time of one unit.
 //
 // For a device run, [DecodeForeground] runs a [Decoder], such as
 // cudalayer's decode megakernel runner, one token per step at a fixed

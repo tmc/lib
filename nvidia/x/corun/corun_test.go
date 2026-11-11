@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"testing"
+	"time"
 
 	"github.com/tmc/lib/nvidia/x/corun"
 	"github.com/tmc/lib/nvidia/x/pairedtiming"
@@ -212,6 +213,9 @@ func TestPlan(t *testing.T) {
 		{Steps: 1, Blocks: 1, Budget: 0.9},
 		{Steps: 1, Blocks: 1, L2Multiple: 0.5},
 		{Steps: 1, Blocks: 1, Budget: math.NaN()},
+		{Steps: 1, Blocks: 1, Patience: -1},
+		{Steps: 1, Blocks: 1, Warmup: 1, Patience: 1},
+		{Steps: 1, Blocks: 1, Patience: 1, Unit: time.Microsecond},
 	} {
 		if _, err := corun.Run(context.Background(), p, newFake(7).gpu("g0")); err == nil {
 			t.Errorf("Run with plan %+v: no error", p)

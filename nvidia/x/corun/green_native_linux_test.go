@@ -46,10 +46,19 @@ func envInt(t *testing.T, name string, def int) int {
 // Each way runs two arms: blocks of CORUN_BG_ITERS iterations (default
 // 1024), sized from cudamega's TestNativeBackgroundBlockTime to stay under
 // 20 µs (12.2 µs on GB10; 64 iters, 1.3 µs, spends the 1<<20 budget within
-// an A/B block there), and blocks of CORUN_BG_LONG_ITERS (default 50 times as many).
-// With a shared foreground the long arm is the paper's control and must
-// collapse attainment below 0.5; with a partitioned one it is logged, since
-// the tile holds none of the foreground's SMs.
+// an A/B block there), and blocks of CORUN_BG_LONG_ITERS (default 50
+// times as many). The partitioned arms are logged.
+//
+// The shared arms are the negative control. The decode kernel's persistent
+// grid barrier needs a CTA on every SM, and the tile holds its partition's
+// SMs until it yields, which only Stop asks, so no step can finish beside
+// it, whatever the block length. Each shared run therefore uses
+// [corun.Plan.Patience]: a step still running at the deadline stops the
+// tile, and three such steps end the segment. The test asserts the
+// starvation directly: no together step ends while the tile is resident,
+// so every one is late and attainment is 0; once the tile leaves, the
+// rest of a step takes no longer than an alone step; and the median alone
+// step of the same blocks stays under the deadline.
 func TestNativeCorun(t *testing.T) {
 	if os.Getenv("CORUN_NATIVE") != "1" {
 		t.Skip("set CORUN_NATIVE=1 to co-run on device 0")
@@ -187,14 +196,36 @@ func TestNativeCorun(t *testing.T) {
 				Foreground: &corun.DecodeForeground{Decoder: runner, Weights: roof.TotalWeightBytes, Token: 1, Pos: 64},
 				Background: tile.Background(1<<20, 200*time.Millisecond),
 			}
-			r, err := corun.Run(ctx, corun.Plan{Steps: 50, Warmup: 10, Blocks: 8}, gpu)
+			plan := corun.Plan{Steps: 50, Warmup: 10, Blocks: 8}
+			if mode == "shared" {
+				plan.Patience, plan.Unit = 3, time.Microsecond
+			}
+			r, err := corun.Run(ctx, plan, gpu)
 			tile.Close()
 			if err != nil {
 				runner.Close()
 				t.Fatalf("%s/%s: %v", mode, arm.name, err)
 			}
 			t.Logf("%s foreground, %s blocks of %d iters\n%v", mode, arm.name, arm.iters, r)
-			attain[arm.name] = r.GPUs[0].Attainment.Value
+			g := r.GPUs[0]
+			attain[arm.name] = g.Attainment.Value
+			if mode != "shared" {
+				continue
+			}
+			segs := 2 * plan.Blocks
+			if g.Late != g.Together.N || g.Cut != segs || g.Attainment.Value != 0 || g.Together.P50 < g.Deadline {
+				t.Errorf("shared/%s: %d of %d together steps late, %d of %d segments cut, attainment %.3f, together p50 %.4g against deadline %.4g: want every step late and none before the deadline",
+					arm.name, g.Late, g.Together.N, g.Cut, segs, g.Attainment.Value, g.Together.P50, g.Deadline)
+			}
+			if g.Resident != 0 {
+				t.Errorf("shared/%s: %d together steps ended with the tile resident, want 0", arm.name, g.Resident)
+			}
+			if g.Tail.N != g.Late || !(g.Tail.P50 <= g.Alone.P99) {
+				t.Errorf("shared/%s: tail %+v after the tile left, want %d steps with p50 at most the alone p99 %.4g", arm.name, g.Tail, g.Late, g.Alone.P99)
+			}
+			if g.Alone.N != segs*plan.Steps || !(g.Alone.P50 < g.Deadline) {
+				t.Errorf("shared/%s: alone %+v, want %d steps with p50 under the deadline %.4g", arm.name, g.Alone, segs*plan.Steps, g.Deadline)
+			}
 		}
 		if err := runner.Close(); err != nil {
 			t.Errorf("%s: close runner: %v", mode, err)
