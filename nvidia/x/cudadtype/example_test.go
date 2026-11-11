@@ -77,3 +77,22 @@ func ExampleDType_Round() {
 	// e4m3 0.3125 5
 	// e2m1 0.5 4
 }
+
+func ExamplePlan() {
+	plan := cudadtype.Plan{
+		// HF's index_add_ in a BF16 model: each weighted expert output
+		// rounded, then summed in BF16.
+		"moe.routed": {Store: cudadtype.BF16, Acc: cudadtype.BF16},
+	}
+	s, err := plan.Site("moe.routed")
+	if err != nil {
+		panic(err)
+	}
+	acc := s.Add(256, float64(s.Round(1.0))) // 257 is not a BF16 value
+	fmt.Println(acc, s.Round(float32(acc)))
+	_, err = plan.Site("moe.shared")
+	fmt.Println(err)
+	// Output:
+	// 256 256
+	// plan: no site "moe.shared"
+}

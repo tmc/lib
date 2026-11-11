@@ -13,6 +13,13 @@
 // [E2M1frombits] decode, in the style of [math.Float32bits] and
 // [math.Float32frombits].
 //
+// A [Plan] names the rounding points of a computation. Each [Site] states
+// the format a result is stored in, the format it accumulates in, and the
+// [Rounding] that narrows to either. A host reference and a kernel
+// generator that resolve their sites from one Plan, with [Plan.Site],
+// round at the same points to the same formats; [Site.Round] and
+// [Site.Add] are the host side.
+//
 // The numeric values are stable: F32 is 1 and the zero DType means no type.
 //
 // This package is outside the compatibility promise of
