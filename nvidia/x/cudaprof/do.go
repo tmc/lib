@@ -217,6 +217,9 @@ func ExternalStackKind(kind cupti.ExternalCorrelationKind, id uint64) ([]string,
 }
 
 // RecordExternalStackKind records a call stack for the given external correlation ID.
+// The caller selects the external kind and ID namespace for one capture by
+// setting CUDAPROF_EXTERNAL_STACKS before starting the target. Changing the
+// variable during a capture splits records across sidecars.
 // Granularity: the stack is the stack of the Do call site (not per-launch).
 func RecordExternalStackKind(kind cupti.ExternalCorrelationKind, id uint64, stack []string) bool {
 	if id == 0 || stack == nil {

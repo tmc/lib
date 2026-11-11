@@ -500,7 +500,7 @@ func TestDoStackTruncationMarked(t *testing.T) {
 	}
 }
 
-func TestDoStackExactly64FramesMarked(t *testing.T) {
+func TestDoStackTruncationBoundary(t *testing.T) {
 	var pcs [maxCallstackFrames + 1]uintptr
 	var caller [1]uintptr
 	if n := runtime.Callers(0, caller[:]); n != 1 {
@@ -521,10 +521,17 @@ func TestDoStackExactly64FramesMarked(t *testing.T) {
 
 type countedSidecarFile struct {
 	externalStackSidecarFile
-	syncs *int
+	syncs  *int
+	closes *int
 }
 
 func (f countedSidecarFile) Sync() error { *f.syncs++; return f.externalStackSidecarFile.Sync() }
+func (f countedSidecarFile) Close() error {
+	if f.closes != nil {
+		*f.closes++
+	}
+	return f.externalStackSidecarFile.Close()
+}
 
 func TestExternalStackSidecarKeepsOpenAndDoesNotSync(t *testing.T) {
 	ResetExternalStacks()
@@ -532,13 +539,13 @@ func TestExternalStackSidecarKeepsOpenAndDoesNotSync(t *testing.T) {
 	t.Setenv(ExternalStacksEnv, base)
 	oldOpen := openExternalStackSidecarFile
 	opens, syncs := 0, 0
-	openExternalStackSidecarFile = func(path string) (externalStackSidecarFile, error) {
+	openExternalStackSidecarFile = func(path string, reopen bool) (externalStackSidecarFile, error) {
 		opens++
-		f, err := oldOpen(path)
+		f, err := oldOpen(path, reopen)
 		if err != nil {
 			return nil, err
 		}
-		return countedSidecarFile{f, &syncs}, nil
+		return countedSidecarFile{externalStackSidecarFile: f, syncs: &syncs}, nil
 	}
 	t.Cleanup(func() { ResetExternalStacks(); openExternalStackSidecarFile = oldOpen })
 	for i := uint64(1); i <= 8; i++ {
@@ -549,13 +556,116 @@ func TestExternalStackSidecarKeepsOpenAndDoesNotSync(t *testing.T) {
 	if opens != 1 || syncs != 0 {
 		t.Fatalf("retained stacks: opens=%d syncs=%d, want 1 and 0", opens, syncs)
 	}
-	ResetExternalStacks()
-	for i := uint64(2); i <= externalStackLossCheckpointInterval; i++ {
+	for i := uint64(2); i < externalStackLossCheckpointInterval+1; i++ {
 		_ = appendExternalStackLoss(i)
 	}
 	if opens != 1 || syncs != 0 {
 		t.Fatalf("losses between checkpoints: opens=%d syncs=%d, want unchanged", opens, syncs)
 	}
+	if err := appendExternalStackLoss(externalStackLossCheckpointInterval + 1); err != nil {
+		t.Fatal(err)
+	}
+	if opens != 1 || syncs != 0 {
+		t.Fatalf("loss checkpoint: opens=%d syncs=%d, want existing descriptor and no sync", opens, syncs)
+	}
+	data, err := os.ReadFile(fmt.Sprintf("%s.%d", base, os.Getpid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(data, []byte(`"kind":"losses"`)) || !bytes.Contains(data, []byte(`"losses":"00000000000000000065"`)) {
+		t.Fatalf("loss checkpoint row missing: %s", data)
+	}
+}
+
+func TestExternalStackSidecarResetReopensSamePathAndUsesNewPath(t *testing.T) {
+	ResetExternalStacks()
+	baseA := filepath.Join(t.TempDir(), "stacks-a")
+	baseB := filepath.Join(t.TempDir(), "stacks-b")
+	t.Setenv(ExternalStacksEnv, baseA)
+	oldOpen := openExternalStackSidecarFile
+	opens, closes := 0, 0
+	openExternalStackSidecarFile = func(path string, reopen bool) (externalStackSidecarFile, error) {
+		opens++
+		f, err := oldOpen(path, reopen)
+		if err != nil {
+			return nil, err
+		}
+		return countedSidecarFile{externalStackSidecarFile: f, closes: &closes}, nil
+	}
+	t.Cleanup(func() { ResetExternalStacks(); openExternalStackSidecarFile = oldOpen })
+	if !RecordExternalStackKind(cupti.ExternalCorrelationKindCustom0, 1, []string{"first"}) {
+		t.Fatal("first stack was rejected")
+	}
+	ResetExternalStacks()
+	if closes != 1 {
+		t.Fatalf("Reset closed %d descriptors, want 1", closes)
+	}
+	if !RecordExternalStackKind(cupti.ExternalCorrelationKindCustom0, 2, []string{"second"}) {
+		t.Fatal("stack after reset was rejected")
+	}
+	t.Setenv(ExternalStacksEnv, baseB)
+	if !RecordExternalStackKind(cupti.ExternalCorrelationKindCustom0, 3, []string{"third"}) {
+		t.Fatal("stack after changing the sidecar path was rejected")
+	}
+	if opens != 3 || closes != 2 {
+		t.Fatalf("opens=%d closes=%d after reset and path change, want 3 and 2", opens, closes)
+	}
+	for _, tc := range []struct {
+		base       string
+		wantHeader int
+		wantStacks int
+	}{{baseA, 1, 2}, {baseB, 1, 1}} {
+		data, err := os.ReadFile(fmt.Sprintf("%s.%d", tc.base, os.Getpid()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rows []struct {
+			Kind string `json:"kind"`
+		}
+		for _, line := range bytes.Split(bytes.TrimSpace(data), []byte{'\n'}) {
+			var row struct {
+				Kind string `json:"kind"`
+			}
+			if err := json.Unmarshal(line, &row); err != nil {
+				t.Fatal(err)
+			}
+			rows = append(rows, row)
+		}
+		header, stacks := 0, 0
+		for _, row := range rows {
+			switch row.Kind {
+			case "header":
+				header++
+			case "stack":
+				stacks++
+			}
+		}
+		if header != tc.wantHeader || stacks != tc.wantStacks {
+			t.Errorf("%s rows = %d headers, %d stacks; want %d and %d", tc.base, header, stacks, tc.wantHeader, tc.wantStacks)
+		}
+	}
+}
+
+func TestExternalStackSidecarRefusesExistingPathOnFirstOpen(t *testing.T) {
+	ResetExternalStacks()
+	base := filepath.Join(t.TempDir(), "stacks")
+	t.Setenv(ExternalStacksEnv, base)
+	path := fmt.Sprintf("%s.%d", base, os.Getpid())
+	const existing = "previous process sidecar\n"
+	if err := os.WriteFile(path, []byte(existing), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if RecordExternalStackKind(cupti.ExternalCorrelationKindCustom0, 11, []string{"new process"}) {
+		t.Fatal("first open appended to an existing process sidecar")
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != existing {
+		t.Fatalf("existing sidecar changed: %q", got)
+	}
+	ResetExternalStacks()
 }
 
 // TestDoPushesNothingUntilCorrelateIsCalled is the reason correlation is

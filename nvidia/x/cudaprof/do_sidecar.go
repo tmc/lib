@@ -31,11 +31,15 @@ type externalStackSidecarFile interface {
 	Sync() error
 }
 
-var openExternalStackSidecarFile = func(path string) (externalStackSidecarFile, error) {
+var openExternalStackSidecarFile = func(path string, reopen bool) (externalStackSidecarFile, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, fmt.Errorf("cudaprof: create external stack sidecar directory: %w", err)
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0600)
+	flags := os.O_WRONLY | os.O_APPEND
+	if !reopen {
+		flags |= os.O_CREATE | os.O_EXCL
+	}
+	f, err := os.OpenFile(path, flags, 0600)
 	if err != nil {
 		return nil, fmt.Errorf("cudaprof: open external stack sidecar: %w", err)
 	}
@@ -48,6 +52,9 @@ var externalStackSidecarState struct {
 	file     externalStackSidecarFile
 	size     int64
 	poisoned bool
+	// seenPath survives Reset so this process can reopen its own file while a
+	// first open still refuses a stale sidecar left by an earlier PID owner.
+	seenPath map[string]bool
 }
 
 func closeExternalStackSidecar() {
@@ -70,7 +77,10 @@ func sidecarFile(path string) (externalStackSidecarFile, int64, error) {
 	if externalStackSidecarState.file != nil {
 		_ = externalStackSidecarState.file.Close()
 	}
-	f, err := openExternalStackSidecarFile(path)
+	if externalStackSidecarState.seenPath == nil {
+		externalStackSidecarState.seenPath = make(map[string]bool)
+	}
+	f, err := openExternalStackSidecarFile(path, externalStackSidecarState.seenPath[path])
 	if err != nil {
 		externalStackSidecarState.file = nil
 		return nil, 0, err
@@ -83,6 +93,7 @@ func sidecarFile(path string) (externalStackSidecarFile, int64, error) {
 	}
 	externalStackSidecarState.path, externalStackSidecarState.file, externalStackSidecarState.size = path, f, info.Size()
 	externalStackSidecarState.poisoned = false
+	externalStackSidecarState.seenPath[path] = true
 	return f, info.Size(), nil
 }
 

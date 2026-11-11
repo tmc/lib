@@ -29,8 +29,8 @@ func TestCaptureResilience_PartialWritePoisonsWriter(t *testing.T) {
 	t.Setenv(ExternalStacksEnv, filepath.Join(t.TempDir(), "stacks"))
 	old := openExternalStackSidecarFile
 	writes := 0
-	openExternalStackSidecarFile = func(path string) (externalStackSidecarFile, error) {
-		f, e := old(path)
+	openExternalStackSidecarFile = func(path string, reopen bool) (externalStackSidecarFile, error) {
+		f, e := old(path, reopen)
 		return resilienceShortFile{f, &writes}, e
 	}
 	t.Cleanup(func() { ResetExternalStacks(); openExternalStackSidecarFile = old })
