@@ -8,6 +8,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/modelopt"
 )
 
@@ -135,6 +136,34 @@ type qwen35Layer struct {
 	sharedGate, sharedUp, sharedDn *qwen35Matrix
 	sharedExpertGate               *qwen35Matrix
 	expert                         func(e int) (*qwen35Expert, error)
+
+	// Rounding sites, resolved from a cudadtype.Plan by setPlan.
+	routed cudadtype.Site // moe.routed: the weighted sum of routed experts
+}
+
+// qwen35FP32Plan is the float32 reference's plan: float32 results, the
+// routed-expert sum accumulated in float64.
+var qwen35FP32Plan = cudadtype.Plan{
+	"moe.routed": {Store: cudadtype.F32, Acc: cudadtype.F64},
+}
+
+// setPlan resolves l's rounding sites from p. It is an error for p to lack
+// a site l reads or to name one l does not read.
+func (l *qwen35Layer) setPlan(p cudadtype.Plan) error {
+	sites := map[string]*cudadtype.Site{"moe.routed": &l.routed}
+	for name := range p {
+		if sites[name] == nil {
+			return fmt.Errorf("qwen35 layer %d: plan site %q is not read by the layer", l.idx, name)
+		}
+	}
+	for name, dst := range sites {
+		s, err := p.Site(name)
+		if err != nil {
+			return fmt.Errorf("qwen35 layer %d: %w", l.idx, err)
+		}
+		*dst = s
+	}
+	return nil
 }
 
 // loadQwen35Layer reads layer idx's BF16 weights. Routed experts are read
@@ -143,6 +172,9 @@ func loadQwen35Layer(ck *qwen35Checkpoint, idx int) (*qwen35Layer, error) {
 	c := ck.cfg
 	p := fmt.Sprintf("%slayers.%d.", qwen35TextPrefix, idx)
 	l := &qwen35Layer{cfg: c, idx: idx, kind: c.LayerTypes[idx]}
+	if err := l.setPlan(qwen35FP32Plan); err != nil {
+		return nil, err
+	}
 	var err error
 	vec := func(name string, n ...int) []float32 {
 		if err != nil {
@@ -565,21 +597,15 @@ func (l *qwen35Layer) moe(h [][]float32, tr qwen35Trace) ([][]float32, error) {
 
 	routed := make([][]float32, T)
 	for t := range T {
-		acc := make([]float64, c.HiddenSize)
+		ys := make([][]float32, len(selected[t]))
 		for i, e := range selected[t] {
 			x, err := l.expert(e)
 			if err != nil {
 				return nil, fmt.Errorf("qwen35 layer %d expert %d: %w", l.idx, e, err)
 			}
-			y := qwen35SwiGLU(x.gate, x.up, x.down, h[t:t+1])[0]
-			for j, v := range y {
-				acc[j] += float64(v * weights[t][i])
-			}
+			ys[i] = qwen35SwiGLU(x.gate, x.up, x.down, h[t:t+1])[0]
 		}
-		routed[t] = make([]float32, c.HiddenSize)
-		for j, v := range acc {
-			routed[t][j] = float32(v)
-		}
+		routed[t] = qwen35RoutedSum(l.routed, ys, weights[t])
 	}
 	tr.put("routed_experts", routed)
 
@@ -592,6 +618,26 @@ func (l *qwen35Layer) moe(h [][]float32, tr qwen35Trace) ([][]float32, error) {
 		}
 	}
 	return out, nil
+}
+
+// qwen35RoutedSum returns the sum over i of ys[i]·w[i], in order, with
+// site's numerics: each float32 product accumulated by site.Add and the
+// sum rounded to site.Store.
+func qwen35RoutedSum(site cudadtype.Site, ys [][]float32, w []float32) []float32 {
+	if len(ys) == 0 {
+		return nil
+	}
+	acc := make([]float64, len(ys[0]))
+	for i, y := range ys {
+		for j, v := range y {
+			acc[j] = site.Add(acc[j], float64(v*w[i]))
+		}
+	}
+	out := make([]float32, len(acc))
+	for j, v := range acc {
+		out[j] = site.Round(float32(v))
+	}
+	return out
 }
 
 // qwen35SwiGLU is down(qwen35SiLU(gate x) * up x).
