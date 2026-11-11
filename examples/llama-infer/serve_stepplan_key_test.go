@@ -37,11 +37,11 @@ func stepPlanDescriptors(t *testing.T, n int) []*stepdesc.Descriptor {
 			}
 			var rows []stepplan.RowDescriptor
 			for i := range d {
-				rows = append(rows, stepplan.RowDescriptor{SeqID: uint32(i), TokenID: 1, Pos: int32(r.IntN(4000)), Slot: int32(i), EmitOutput: true})
+				rows = append(rows, stepplan.RowDescriptor{Row: stepdesc.Row{Token: 1, Pos: int32(r.IntN(4000)), Slot: int32(i), Seq: uint32(i)}, EmitOutput: true})
 			}
 			start := r.IntN(2000)
 			for j := range p {
-				rows = append(rows, stepplan.RowDescriptor{SeqID: uint32(d), TokenID: 2, Pos: int32(start + j), Slot: int32(d), IsPrompt: true, EmitOutput: j == p-1 && r.IntN(2) == 0})
+				rows = append(rows, stepplan.RowDescriptor{Row: stepdesc.Row{Token: 2, Pos: int32(start + j), Slot: int32(d), Seq: uint32(d)}, IsPrompt: true, EmitOutput: j == p-1 && r.IntN(2) == 0})
 			}
 			outputs, singles := 0, d
 			for _, row := range rows {
@@ -65,8 +65,8 @@ func stepPlanDescriptors(t *testing.T, n int) []*stepdesc.Descriptor {
 				t.Fatalf("%s d=%d p=%d: %v", kind, d, p, err)
 			}
 			for _, sd := range descs {
-				if len(sd.Desc.Rows) > 0 {
-					out = append(out, sd.Desc)
+				if len(sd.Rows) > 0 {
+					out = append(out, &sd.Descriptor)
 				}
 			}
 		}

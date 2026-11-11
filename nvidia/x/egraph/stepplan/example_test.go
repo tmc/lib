@@ -36,7 +36,7 @@ func Example() {
 		panic(err)
 	}
 	fmt.Printf("config=%s substeps=%d launches=%d first=%s last=%s wire_valid=%t\n",
-		plan.ConfigID, len(descs), len(ops[0]), ops[0][0].Kernel, ops[0][len(ops[0])-1].Kernel, descs[0].Desc.Validate() == nil)
+		plan.ConfigID, len(descs), len(ops[0]), ops[0][0].Kernel, ops[0][len(ops[0])-1].Kernel, descs[0].Validate() == nil)
 	// Output:
 	// config=C01 substeps=1 launches=164 first=ServeEmbed last=ServeArgmax wire_valid=true
 }
@@ -70,7 +70,7 @@ func ExampleLowerStep_wireDescriptorRoundTrip() {
 	if err != nil {
 		panic(err)
 	}
-	raw, err := descs[0].Desc.MarshalBinary()
+	raw, err := descs[0].MarshalBinary()
 	if err != nil {
 		panic(err)
 	}

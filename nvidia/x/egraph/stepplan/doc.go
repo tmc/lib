@@ -49,16 +49,14 @@
 // mapping onto [stepdesc.Descriptor] (Lane 69 / Lane 82) and Lane 68 per-row
 // records is:
 //
-//	StepDescriptor.Epoch            -> stepdesc.Header.Epoch
-//	StepDescriptor.StepID           -> stepdesc.Header.StepID
-//	StepDescriptor.DeadlineNS       -> stepdesc.Header.DeadlineNs (from ThetaValues.StepBudgetNS)
-//	StepDescriptor.ActiveRanksMask  -> stepdesc.Header.ActiveRanks[0]
-//	StepDescriptor.DPRankTokens     -> stepdesc.Header.RankTokens (sum equals len(Rows))
+//	StepInput.Epoch, StepID         -> stepdesc.Header.Epoch, StepID
+//	StepInput.NowNS + StepBudgetNS  -> stepdesc.Header.DeadlineNs (from ThetaValues.StepBudgetNS)
+//	StepInput.DPRankTokens          -> stepdesc.Header.ActiveRanks, RankTokens (sum equals len(Rows))
 //	stepdesc.Layout of the rows     -> stepdesc.Header.GraphKey (with the partition's SMs under par_split)
-//	StepDescriptor.AbortWordOffset  -> stepdesc.Header.Abort
-//	!StepDescriptor.GraphKey.WarmHit -> stepdesc.Header.Flags (stepdesc.Eager)
-//	StepDescriptor.Rows[i]          -> stepdesc.Descriptor.Rows[i] (Token, Pos, Slot, Seq)
-//	StepDescriptor.Rows[i].EmitOutput -> stepdesc.Descriptor.Outputs
+//	StepInput.AbortCode             -> stepdesc.Header.Abort
+//	!StepInput.GraphHit or cold set -> stepdesc.Header.Flags (stepdesc.Eager)
+//	StepInput.Rows[i].Row           -> stepdesc.Descriptor.Rows[i]
+//	StepInput.Rows[i].EmitOutput    -> stepdesc.Descriptor.Outputs
 //
 // Four structural step-plan fields are carried on [StepDescriptor] and
 // [LoweredSubstep] outside [stepdesc.Descriptor] v1 for subsequent adoption in

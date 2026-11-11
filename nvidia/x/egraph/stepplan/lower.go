@@ -24,16 +24,6 @@ type PlanConfig struct {
 	WarmSet   []BucketKey
 }
 
-// GraphKey identifies a captured CUDA Graph shape in a lowered step descriptor.
-type GraphKey struct {
-	PaddedRows   int
-	OutputRows   int
-	SingleRows   int
-	Tiles        bool
-	SubstepKind  string
-	PartitionSMs int
-}
-
 // PartitionSlice describes the spatial SM slice and stream assigned to one
 // substep.
 type PartitionSlice struct {
@@ -56,62 +46,52 @@ type KVTransferDesc struct {
 	Bytes    int
 }
 
-// RowDescriptor describes a single decode or prompt token row in a serving
-// step.
+// RowDescriptor describes a single decode or prompt token row of a
+// [StepInput]: its wire row, whether it is a prompt row, and whether the
+// step returns its next token.
 type RowDescriptor struct {
-	ReqID      uint64
-	SeqID      uint32
-	TokenID    int32
-	Pos        int32
-	Slot       int32
+	stepdesc.Row
 	IsPrompt   bool
 	EmitOutput bool
 }
 
 // StepDescriptor is the per-substep runtime descriptor produced by [LowerStep].
-// It embeds a validated [*stepdesc.Descriptor] (the Lane 69 / Lane 82 binary
-// wire contract) alongside the step-plan extension fields required for spatial
-// SM partitioning, multi-substep layer slicing, cross-group KV transfers, and
-// TP/EP replicated rank participation.
+// It embeds a validated [stepdesc.Descriptor], the binary wire contract that
+// holds the step's header, rows and outputs, and adds what the wire format
+// lacks: the substep's place in the step, its SM partition and layer range,
+// its cross-group KV transfers, and the TP and EP ranks that replicate its
+// rows. Header.RankTokens counts rows on rank 0 only when TP or EP
+// replicates them.
 type StepDescriptor struct {
-	Desc            *stepdesc.Descriptor
-	Epoch           uint64
-	StepID          uint64
-	SubstepIndex    int
-	SubstepCount    int
-	DeadlineNS      uint64
-	ActiveRanksMask uint64
-	DPRankTokens    []int
-	TPRanks         int
-	EPRanks         int
-	GraphKey        GraphKey
-	AbortWordOffset uint32
-	Partition       PartitionSlice
-	LayerLo         int
-	LayerHi         int
-	KVTransfers     []KVTransferDesc
-	Rows            []RowDescriptor
+	stepdesc.Descriptor
+	SubstepIndex int
+	SubstepCount int
+	TPRanks      int
+	EPRanks      int
+	Partition    PartitionSlice
+	LayerLo      int
+	LayerHi      int
+	KVTransfers  []KVTransferDesc
 }
 
 // StepInput holds the per-step runtime inputs bound by [LowerStep].
 type StepInput struct {
-	Epoch           uint64
-	StepID          uint64
-	NowNS           uint64
-	DecodeRows      int
-	PromptRows      int
-	PaddedRows      int
-	OutputRows      int
-	SingleRows      int
-	Tiles           bool
-	GraphHit        bool
-	Correlate       bool
-	Trace           bool
-	AbortCode       uint32
-	AbortWordOffset uint32
-	DPRankTokens    []int
-	Rows            []RowDescriptor
-	Theta           ThetaValues
+	Epoch        uint64
+	StepID       uint64
+	NowNS        uint64
+	DecodeRows   int
+	PromptRows   int
+	PaddedRows   int
+	OutputRows   int
+	SingleRows   int
+	Tiles        bool
+	GraphHit     bool
+	Correlate    bool
+	Trace        bool
+	AbortCode    uint32
+	DPRankTokens []int
+	Rows         []RowDescriptor
+	Theta        ThetaValues
 }
 
 // LaunchOp describes one lowered kernel launch, barrier, memset, or collective
@@ -1434,17 +1414,8 @@ func LowerStep(plan *Plan, step StepInput) ([]StepDescriptor, [][]LaunchOp, erro
 		if theta.DecodeSMs > 0 && sub.Kind == "decode" && plan.Schedule.Kind == ScheduleParSplit {
 			sms = theta.DecodeSMs
 		}
-		gk := GraphKey{
-			PaddedRows:   subKey.PaddedRows,
-			OutputRows:   subKey.OutputRows,
-			SingleRows:   subKey.SingleRows,
-			Tiles:        subKey.Tiles,
-			SubstepKind:  sub.Kind,
-			PartitionSMs: sms,
-		}
-
 		subRows := buildSubstepRows(step, sub, subKey)
-		wireDesc, activeMask, dpTokens, err := buildStepdescDescriptor(plan, step, sub, subKey, subRows, gk, deadlineNS, graphHit)
+		wireDesc, err := buildStepdescDescriptor(plan, step, sub, subKey, subRows, sms, deadlineNS, graphHit)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1469,18 +1440,11 @@ func LowerStep(plan *Plan, step StepInput) ([]StepDescriptor, [][]LaunchOp, erro
 		}
 
 		sd := StepDescriptor{
-			Desc:            wireDesc,
-			Epoch:           step.Epoch,
-			StepID:          step.StepID,
-			SubstepIndex:    idx,
-			SubstepCount:    len(substeps),
-			DeadlineNS:      deadlineNS,
-			ActiveRanksMask: activeMask,
-			DPRankTokens:    dpTokens,
-			TPRanks:         plan.Placement.TP,
-			EPRanks:         plan.Placement.EP,
-			GraphKey:        gk,
-			AbortWordOffset: step.AbortWordOffset,
+			Descriptor:   *wireDesc,
+			SubstepIndex: idx,
+			SubstepCount: len(substeps),
+			TPRanks:      plan.Placement.TP,
+			EPRanks:      plan.Placement.EP,
 			Partition: PartitionSlice{
 				Stream:       sub.Stream,
 				SMs:          sms,
@@ -1490,7 +1454,6 @@ func LowerStep(plan *Plan, step StepInput) ([]StepDescriptor, [][]LaunchOp, erro
 			LayerLo:     sub.LayerLo,
 			LayerHi:     sub.LayerHi,
 			KVTransfers: xfers,
-			Rows:        subRows,
 		}
 		outDescs = append(outDescs, sd)
 		outOps = append(outOps, ops)
@@ -1545,11 +1508,7 @@ func buildSubstepRows(step StepInput, sub LoweredSubstep, subKey BucketKey) []Ro
 			emitted++
 		}
 		rows[i] = RowDescriptor{
-			ReqID:      uint64(i + 1),
-			SeqID:      uint32(i + 1),
-			TokenID:    int32(100 + i),
-			Pos:        int32(i),
-			Slot:       int32(i),
+			Row:        stepdesc.Row{Token: int32(100 + i), Pos: int32(i), Slot: int32(i), Seq: uint32(i + 1)},
 			IsPrompt:   isPrompt,
 			EmitOutput: emit,
 		}
@@ -1563,10 +1522,10 @@ func buildStepdescDescriptor(
 	sub LoweredSubstep,
 	subKey BucketKey,
 	subRows []RowDescriptor,
-	gk GraphKey,
+	sms int,
 	deadlineNS uint64,
 	graphHit bool,
-) (*stepdesc.Descriptor, uint64, []int, error) {
+) (*stepdesc.Descriptor, error) {
 	d := &stepdesc.Descriptor{
 		Header: stepdesc.Header{
 			Epoch:      step.Epoch,
@@ -1587,12 +1546,7 @@ func buildStepdescDescriptor(
 
 	d.Rows = make([]stepdesc.Row, len(subRows))
 	for i, r := range subRows {
-		d.Rows[i] = stepdesc.Row{
-			Token: r.TokenID,
-			Pos:   r.Pos,
-			Slot:  r.Slot,
-			Seq:   r.SeqID,
-		}
+		d.Rows[i] = r.Row
 		if r.EmitOutput && len(d.Outputs) < stepdesc.MaxOutputs {
 			d.Outputs = append(d.Outputs, uint32(i))
 		}
@@ -1610,13 +1564,9 @@ func buildStepdescDescriptor(
 	}
 	geom := stepdesc.Layout(d.Rows, len(d.Outputs), tile)
 	if plan.Schedule.Kind == ScheduleParSplit {
-		geom.SMs = gk.PartitionSMs
+		geom.SMs = sms
 	}
 	d.GraphKey = geom.Key()
-
-	ranks := max(1, plan.Placement.Ranks)
-	var activeMask uint64
-	var dpTokens []int
 
 	switch {
 	case plan.Placement.Disaggregated || (sub.Group == plan.Placement.PrefillGroup || sub.Group == plan.Placement.DecodeGroup):
@@ -1624,27 +1574,25 @@ func buildStepdescDescriptor(
 		if sub.Group == plan.Placement.DecodeGroup {
 			targetRank = 1
 		}
-		activeMask = 1 << targetRank
 		d.SetActive(targetRank, uint32(len(d.Rows)))
-		dpTokens = []int{len(d.Rows)}
 
 	case plan.Placement.DP > 1:
 		dp := plan.Placement.DP
-		dpTokens = make([]int, dp)
+		dpTokens := make([]int, dp)
 		if len(step.DPRankTokens) > 0 {
 			if len(step.DPRankTokens) != dp {
-				return nil, 0, nil, fmt.Errorf("stepplan: DPRankTokens len %d != dp %d: %w",
+				return nil, fmt.Errorf("stepplan: DPRankTokens len %d != dp %d: %w",
 					len(step.DPRankTokens), dp, ErrUnsupported)
 			}
 			sum := 0
 			for _, c := range step.DPRankTokens {
 				if c < 0 {
-					return nil, 0, nil, fmt.Errorf("stepplan: negative DPRankTokens entry %d: %w", c, ErrUnsupported)
+					return nil, fmt.Errorf("stepplan: negative DPRankTokens entry %d: %w", c, ErrUnsupported)
 				}
 				sum += c
 			}
 			if sum != len(d.Rows) {
-				return nil, 0, nil, fmt.Errorf("stepplan: DPRankTokens sum %d != rows %d: %w",
+				return nil, fmt.Errorf("stepplan: DPRankTokens sum %d != rows %d: %w",
 					sum, len(d.Rows), ErrUnsupported)
 			}
 			copy(dpTokens, step.DPRankTokens)
@@ -1659,31 +1607,25 @@ func buildStepdescDescriptor(
 			}
 		}
 		for r := 0; r < dp; r++ {
-			activeMask |= 1 << r
 			d.SetActive(r, uint32(dpTokens[r]))
 		}
 
 	default:
 		if len(step.DPRankTokens) > 0 {
 			if len(step.DPRankTokens) != 1 || step.DPRankTokens[0] != len(d.Rows) {
-				return nil, 0, nil, fmt.Errorf("stepplan: DPRankTokens %v invalid for dp=1 with %d rows: %w",
+				return nil, fmt.Errorf("stepplan: DPRankTokens %v invalid for dp=1 with %d rows: %w",
 					step.DPRankTokens, len(d.Rows), ErrUnsupported)
 			}
-		}
-		for r := 0; r < ranks && r < 64; r++ {
-			activeMask |= 1 << r
 		}
 		// stepdesc.Descriptor.Validate requires sum(RankTokens) == len(Rows) across
 		// active ranks in the header. When TP>1 or EP>1 replicates the M rows across
 		// ranks, rank 0 carries the canonical row count in Header.RankTokens while
-		// StepDescriptor.ActiveRanksMask, TPRanks, and EPRanks carry the full
-		// multi-rank participation topology.
+		// StepDescriptor.TPRanks and EPRanks carry the multi-rank participation.
 		d.SetActive(0, uint32(len(d.Rows)))
-		dpTokens = []int{len(d.Rows)}
 	}
 
 	if err := d.Validate(); err != nil {
-		return nil, 0, nil, fmt.Errorf("stepplan: invalid stepdesc.Descriptor: %w", err)
+		return nil, fmt.Errorf("stepplan: invalid stepdesc.Descriptor: %w", err)
 	}
-	return d, activeMask, dpTokens, nil
+	return d, nil
 }

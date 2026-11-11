@@ -11,6 +11,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -119,13 +120,10 @@ func TestInventoryExpressiveness(t *testing.T) {
 				t.Fatalf("LowerStep(%s) returned %d descs and %d op slices", e.ID, len(descs), len(ops))
 			}
 			for subIdx, sd := range descs {
-				if sd.Desc == nil {
-					t.Fatalf("LowerStep(%s) substep %d has nil stepdesc.Descriptor", e.ID, subIdx)
-				}
-				if err := sd.Desc.Validate(); err != nil {
+				if err := sd.Validate(); err != nil {
 					t.Fatalf("LowerStep(%s) substep %d invalid stepdesc.Descriptor: %v", e.ID, subIdx, err)
 				}
-				raw, err := sd.Desc.MarshalBinary()
+				raw, err := sd.MarshalBinary()
 				if err != nil {
 					t.Fatalf("LowerStep(%s) substep %d MarshalBinary: %v", e.ID, subIdx, err)
 				}
@@ -1233,10 +1231,10 @@ func TestLowerStepAndWireDescriptor(t *testing.T) {
 	if len(descs) != 1 {
 		t.Fatalf("len(descs) = %d, want 1", len(descs))
 	}
-	if descs[0].DeadlineNS != 12_500_000 || descs[0].Desc.DeadlineNs != 12_500_000 {
-		t.Fatalf("C09 DeadlineNS = (%d, %d), want 12500000", descs[0].DeadlineNS, descs[0].Desc.DeadlineNs)
+	if descs[0].DeadlineNs != 12_500_000 {
+		t.Fatalf("C09 DeadlineNs = %d, want 12500000", descs[0].DeadlineNs)
 	}
-	d := descs[0].Desc
+	d := &descs[0].Descriptor
 	if !d.Active(0) || !d.Active(1) || d.Active(2) {
 		t.Fatalf("C09 active ranks = (%t,%t,%t), want (true,true,false)", d.Active(0), d.Active(1), d.Active(2))
 	}
@@ -1269,12 +1267,9 @@ func TestLowerStepAndWireDescriptor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LowerStep(C09 odd rows) failed: %v", err)
 	}
-	if descsOdd[0].DPRankTokens[0] != 2 || descsOdd[0].DPRankTokens[1] != 1 {
-		t.Fatalf("C09 odd rows DPRankTokens = %v, want [2 1]", descsOdd[0].DPRankTokens)
-	}
-	if descsOdd[0].Desc.RankTokens[0] != 2 || descsOdd[0].Desc.RankTokens[1] != 1 {
-		t.Fatalf("C09 odd rows Desc.RankTokens = [%d %d], want [2 1]",
-			descsOdd[0].Desc.RankTokens[0], descsOdd[0].Desc.RankTokens[1])
+	if descsOdd[0].RankTokens[0] != 2 || descsOdd[0].RankTokens[1] != 1 {
+		t.Fatalf("C09 odd rows RankTokens = [%d %d], want [2 1]",
+			descsOdd[0].RankTokens[0], descsOdd[0].RankTokens[1])
 	}
 	if _, _, err := stepplan.LowerStep(c09, stepplan.StepInput{
 		Epoch:        5,
@@ -1315,11 +1310,11 @@ func TestLowerStepAndWireDescriptor(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		g := stepdesc.GeometryOf(descs[0].Desc.GraphKey)
+		g := stepdesc.GeometryOf(descs[0].GraphKey)
 		if g.SMs != decodeSMs || g.SMs != descs[0].Partition.SMs {
 			t.Fatalf("par split decode key SMs = %d, want %d (partition %d)", g.SMs, decodeSMs, descs[0].Partition.SMs)
 		}
-		return descs[0].Desc.GraphKey
+		return descs[0].GraphKey
 	}
 	if k14, k28 := parKey(14), parKey(28); k14 == k28 {
 		t.Fatalf("par split decode graph key %#x did not change when its SMs changed from 14 to 28", k14)
@@ -1488,5 +1483,81 @@ func TestGoodputScorerAndSelection(t *testing.T) {
 	if best.ConfigID != maxSLO2Config || score.EstGoodputTokPerSec != maxSLO2Goodput {
 		t.Fatalf("SelectBestPlan picked (%s, %g tok/s), want maximum SLO-meeting (%s, %g tok/s)",
 			best.ConfigID, score.EstGoodputTokPerSec, maxSLO2Config, maxSLO2Goodput)
+	}
+}
+
+// TestLowerStepSubsteps checks the fields StepDescriptor adds to the wire
+// descriptor, and that each substep carries its own rows unchanged.
+func TestLowerStepSubsteps(t *testing.T) {
+	bucket := stepplan.BucketKey{DecodeRows: 2, PromptRows: 4, PaddedRows: 8, OutputRows: 3, SingleRows: 2, Tiles: true}
+	plan, err := stepplan.LowerPlan(stepplan.PlanConfig{
+		Name:      "substeps",
+		ConfigID:  "substeps",
+		Model:     stepplan.DefaultLlama1BModelDims(),
+		Schedule:  stepplan.ScheduleSpec{Kind: stepplan.ScheduleSeqDecodePrefill, LayerSlice: 8},
+		Placement: stepplan.PlacementSpec{Group: "gpu0", Ranks: 1, TP: 1, EP: 1, DP: 1},
+		Buckets:   []stepplan.BucketKey{bucket},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decode := []stepplan.RowDescriptor{
+		{Row: stepdesc.Row{Token: 11, Pos: 30, Slot: 0, Seq: 7}, EmitOutput: true},
+		{Row: stepdesc.Row{Token: 12, Pos: 5, Slot: 1, Seq: 8}, EmitOutput: true},
+	}
+	var prompt []stepplan.RowDescriptor
+	for i := range 4 {
+		prompt = append(prompt, stepplan.RowDescriptor{Row: stepdesc.Row{Token: int32(20 + i), Pos: int32(i), Slot: 2, Seq: 9}, IsPrompt: true, EmitOutput: i == 3})
+	}
+	descs, _, err := stepplan.LowerStep(plan, stepplan.StepInput{
+		DecodeRows: 2, PromptRows: 4, PaddedRows: 8, OutputRows: 3, SingleRows: 2, Tiles: true,
+		Rows: append(append([]stepplan.RowDescriptor(nil), decode...), prompt...),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(descs) != 4 {
+		t.Fatalf("LowerStep returned %d substeps, want 4", len(descs))
+	}
+	wire := func(rows []stepplan.RowDescriptor) []stepdesc.Row {
+		var out []stepdesc.Row
+		for _, r := range rows {
+			out = append(out, r.Row)
+		}
+		return out
+	}
+	wantRows := [][]stepdesc.Row{wire(decode), wire(prompt), wire(decode), wire(prompt)}
+	for i, sd := range descs {
+		if sd.SubstepIndex != i || sd.SubstepCount != 4 || sd.LayerLo != i/2*8 || sd.LayerHi != i/2*8+8 {
+			t.Errorf("substep %d: index %d of %d, layers [%d,%d); want %d of 4, layers [%d,%d)",
+				i, sd.SubstepIndex, sd.SubstepCount, sd.LayerLo, sd.LayerHi, i, i/2*8, i/2*8+8)
+		}
+		if !slices.Equal(sd.Rows, wantRows[i]) {
+			t.Errorf("substep %d rows = %+v, want %+v", i, sd.Rows, wantRows[i])
+		}
+	}
+
+	for _, tt := range []struct{ tp, ep int }{{2, 1}, {1, 2}} {
+		plan, err := stepplan.LowerPlan(stepplan.PlanConfig{
+			Name:      "ranks",
+			ConfigID:  "ranks",
+			Model:     stepplan.DefaultLlama1BModelDims(),
+			Schedule:  stepplan.ScheduleSpec{Kind: stepplan.ScheduleMixed},
+			Placement: stepplan.PlacementSpec{Group: "gpu0", Ranks: 2, TP: tt.tp, EP: tt.ep, DP: 1},
+			Buckets:   []stepplan.BucketKey{bucket},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		descs, _, err := stepplan.LowerStep(plan, stepplan.StepInput{DecodeRows: 2, PromptRows: 4, PaddedRows: 8, OutputRows: 3, SingleRows: 2, Tiles: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, sd := range descs {
+			if sd.TPRanks != tt.tp || sd.EPRanks != tt.ep || sd.RankTokens[0] != uint32(len(sd.Rows)) {
+				t.Errorf("TP %d EP %d substep %d: TP %d, EP %d, rank 0 tokens %d of %d rows",
+					tt.tp, tt.ep, i, sd.TPRanks, sd.EPRanks, sd.RankTokens[0], len(sd.Rows))
+			}
+		}
 	}
 }
