@@ -33,7 +33,8 @@ import (
 //     leave word, or
 //   - the median host-clock pause latency is over 50 µs.
 //
-// CUDAMEGA_YIELD_TRAIN_STEPS sets the train steps (default 2000).
+// CUDAMEGA_YIELD_TRAIN_STEPS sets the train steps (default 10000, which
+// gives about 50 pauses on GB10).
 // CUDAMEGA_EPOCH_MUTANT names one of epochMutants or "ignore the leave
 // word" to apply to the role; the test then fails if it finds nothing
 // wrong.
@@ -63,7 +64,7 @@ func TestNativePartitionedYield(t *testing.T) {
 		}
 		role = mutateBackground(t, name, ms[i].old, ms[i].new)
 	}
-	steps := uint32(2000)
+	steps := uint32(10000)
 	if s := os.Getenv("CUDAMEGA_YIELD_TRAIN_STEPS"); s != "" {
 		n, err := strconv.ParseUint(s, 10, 32)
 		if err != nil || n == 0 {
