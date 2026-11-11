@@ -48,6 +48,13 @@ type SimConfig struct {
 	// ObserveStep, if set, is called for each step of a single-GPU run
 	// before the step's time advances.
 	ObserveStep func(StepRecord)
+	// Planner, if set, chooses each unified step of a single-GPU run: its
+	// prompt rows and whether they run as a separate prefill step. It is
+	// the planner the server uses, so its chunks replace MaxStepRows and
+	// the policy's MaxPrefillRowsPerStep. The simulator supplies the
+	// state and charges the cost model for the chosen step. Multi-GPU
+	// runs refuse a planner.
+	Planner *continuousbatch.StepPlanner
 }
 
 // A StepRecord describes one simulated step of a single-GPU run.
@@ -64,6 +71,14 @@ type StepRecord struct {
 	// arrived requests without one.
 	Running int `json:"running"`
 	Waiting int `json:"waiting"`
+	// Separate marks prompt rows run as a prefill step before the
+	// decode step.
+	Separate bool `json:"separate,omitempty"`
+	// PendingPrompt is the prompt tokens the planner was told are waiting
+	// for a slotted request, and Plan its choice; Plan is nil without a
+	// planner.
+	PendingPrompt int                       `json:"pending_prompt,omitempty"`
+	Plan          *continuousbatch.StepPlan `json:"plan,omitempty"`
 }
 
 // DefaultSimConfig returns a standard SimConfig for the given model, actuator
@@ -138,6 +153,16 @@ type SimMetrics struct {
 	// model records no envelope, so no step was checked.
 	ExtrapolatedSteps int  `json:"extrapolated_steps"`
 	EnvelopeOwed      bool `json:"envelope_owed,omitempty"`
+
+	// PlannedSteps counts steps SimConfig.Planner chose, and
+	// PlannerFallbacks those it chose by its fallback because the step
+	// lay outside its cost model.
+	PlannedSteps     int `json:"planned_steps,omitempty"`
+	PlannerFallbacks int `json:"planner_fallbacks,omitempty"`
+
+	// Error, if set, is why the run stopped early or did not start; the
+	// other metrics cover only the steps before it.
+	Error string `json:"error,omitempty"`
 }
 
 // envelopeCheck counts the steps of a run that fall outside env.
@@ -157,6 +182,23 @@ func (c *envelopeCheck) step(d, p, ctx int) {
 func (c *envelopeCheck) record(m *SimMetrics) {
 	m.ExtrapolatedSteps = c.outside
 	m.EnvelopeOwed = c.env == nil
+}
+
+// admissiblePrompt returns the prompt tokens of the pending requests a
+// step may work on: those with prefill started, and the first slots of
+// those without, in queue order.
+func admissiblePrompt(pending []*simReq, slots int) int {
+	n := 0
+	for _, r := range pending {
+		if !r.startedP {
+			if slots <= 0 {
+				continue
+			}
+			slots--
+		}
+		n += r.remPrompt
+	}
+	return n
 }
 
 // waitingRunning counts the pending requests that have not started
@@ -280,6 +322,10 @@ func runSingleGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency
 		return SimMetrics{PolicyName: policy.Name(), Level: cfg.Level, NumGPUs: 1}
 	}
 	check := envelopeCheck{env: m.Envelope}
+	var (
+		planned, fallbacks int
+		planErr            error
+	)
 	observe := func(rec StepRecord, pending []*simReq, holding int) {
 		if cfg.ObserveStep == nil {
 			return
@@ -689,13 +735,40 @@ func runSingleGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency
 			}
 		}
 
-		// Branch 2: Unified single-stream step (decode + packed prefill rows up to MaxStepRows).
+		// Branch 2: Unified single-stream step (decode + packed prefill rows up to MaxStepRows,
+		// or the planner's choice).
 		maxStepRows := m.MaxStepRows
 		if curAlloc.MaxPrefillRowsPerStep > 0 && D > 0 && curAlloc.MaxPrefillRowsPerStep+D < maxStepRows {
 			maxStepRows = curAlloc.MaxPrefillRowsPerStep + D
 		}
 		room := max(0, maxStepRows-D)
 		slots := freeSlots()
+		var (
+			plan          *continuousbatch.StepPlan
+			pendingPrompt int
+		)
+		if cfg.Planner != nil {
+			pendingPrompt = admissiblePrompt(pending, slots)
+			if D > 0 || pendingPrompt > 0 {
+				p, err := cfg.Planner.Plan(D, ctxD, pendingPrompt)
+				if err != nil {
+					planErr = err
+					break
+				}
+				if D == 0 && p.PromptRows == 0 {
+					// A planner whose fallback holds prompts would idle
+					// the GPU forever.
+					planErr = fmt.Errorf("pdsim: planner held %d prompt tokens with no decode rows (%s)", pendingPrompt, p.Reason)
+					break
+				}
+				plan = &p
+				room = p.PromptRows
+				planned++
+				if p.Reason == continuousbatch.PlanOutOfHull {
+					fallbacks++
+				}
+			}
+		}
 		var P int
 		var finishedP []*simReq
 		for _, r := range pending {
@@ -728,10 +801,24 @@ func runSingleGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency
 			decodeSteps++
 		}
 
-		check.step(D, P, ctxD)
-		observe(StepRecord{StartMS: tMS, DecodeRows: D, PromptRows: P, ContextTokens: ctxD}, pending, len(live))
-		durMS := m.StepDurationWithHistoryMS(D, P, consecPrefill)
-		stepEnd := tMS + durMS
+		// A separate prompt step runs before the decode step, so its
+		// prompts finish first and each decode row waits for both.
+		separate := plan != nil && plan.Separate && P > 0
+		observe(StepRecord{StartMS: tMS, DecodeRows: D, PromptRows: P, ContextTokens: ctxD, Separate: separate, PendingPrompt: pendingPrompt, Plan: plan}, pending, len(live))
+		var promptEnd, stepEnd float64
+		if separate {
+			check.step(0, P, 0)
+			promptEnd = tMS + m.StepDurationWithHistoryMS(0, P, consecPrefill)
+			stepEnd = promptEnd
+			if D > 0 {
+				check.step(D, 0, ctxD)
+				stepEnd += m.StepDurationMS(D, 0)
+			}
+		} else {
+			check.step(D, P, ctxD)
+			stepEnd = tMS + m.StepDurationWithHistoryMS(D, P, consecPrefill)
+			promptEnd = stepEnd
+		}
 		admitUpTo(stepEnd)
 
 		if len(finishedP) > 0 {
@@ -760,13 +847,17 @@ func runSingleGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency
 		}
 		live = stillLive
 		for _, r := range finishedP {
-			finishPrefillPrompt(r, stepEnd)
+			finishPrefillPrompt(r, promptEnd)
 		}
 		tMS = stepEnd
 	}
 
 	out := summarizeSimMetrics(cfg, policy.Name(), concurrency, completed, tMS, reconfigCount, reconfigStallMS, prefillSteps, decodeSteps)
 	check.record(&out)
+	out.PlannedSteps, out.PlannerFallbacks = planned, fallbacks
+	if planErr != nil {
+		out.Error = planErr.Error()
+	}
 	return out
 }
 
@@ -780,6 +871,9 @@ func runMultiGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency 
 	n := len(specs)
 	if n == 0 {
 		return SimMetrics{PolicyName: policy.Name(), Level: cfg.Level, NumGPUs: numGPUs}
+	}
+	if cfg.Planner != nil {
+		return SimMetrics{PolicyName: policy.Name(), Level: cfg.Level, NumGPUs: numGPUs, Error: "pdsim: step planner supports single-GPU runs only"}
 	}
 	check := envelopeCheck{env: m.Envelope}
 

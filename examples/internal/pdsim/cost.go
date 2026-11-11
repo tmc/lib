@@ -515,6 +515,22 @@ func (m *CostModel) StepDurationWithHistoryMS(decodeRows, promptRows, consecutiv
 	return base + slope*float64(promptRows)
 }
 
+// Predict prices one step composition with m, so a
+// continuousbatch.StepPlanner can plan with the simulator's own costs. A
+// separate prompt step is priced as a prefill-only composition. The
+// prediction is marked extrapolated outside m's Envelope, and everywhere
+// when the envelope is owed, so a planner falls back rather than trust
+// it. Context length does not change the price.
+func (m *CostModel) Predict(c pdcost.Composition) (pdcost.Prediction, error) {
+	if c.DecodeRows < 0 || c.PromptRows < 0 || c.ContextTokens < 0 || c.DecodeRows+c.PromptRows == 0 {
+		return pdcost.Prediction{}, fmt.Errorf("pdsim: invalid composition %+v", c)
+	}
+	return pdcost.Prediction{
+		StepMS:       m.StepDurationMS(c.DecodeRows, c.PromptRows),
+		Extrapolated: m.Envelope == nil || !m.Envelope.Contains(c.DecodeRows, c.PromptRows, c.ContextTokens),
+	}, nil
+}
+
 // StepDuration returns StepDurationMS as a time.Duration.
 func (m *CostModel) StepDuration(decodeRows, promptRows int) time.Duration {
 	return DurationFromMS(m.StepDurationMS(decodeRows, promptRows))

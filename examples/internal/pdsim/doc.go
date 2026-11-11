@@ -14,6 +14,13 @@
 //   - LevelFleet: across-fleet prefill and decode pool sizing (~15 s
 //     reconfiguration scale, network KV cache transfer).
 //
+// Admission uses the serving scheduler's rule, continuousbatch.Admit.
+// SimConfig.Planner runs each single-GPU step as the serving
+// continuousbatch.StepPlanner chooses it, priced by the cost model, which
+// is itself a planner StepPredictor. CostModel.Envelope records where the
+// step costs were measured; SimMetrics.ExtrapolatedSteps counts the steps
+// outside it.
+//
 // Basic usage:
 //
 //	model := pdsim.DefaultL4Llama1BCostModel()
