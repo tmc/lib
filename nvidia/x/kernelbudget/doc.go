@@ -18,7 +18,10 @@
 // when a kernel is declared that no unit covers, no reason skips and no gap
 // lists. A skip names its kind: not a kernel, test-only, not built by any
 // non-test code path, user-supplied or host-only. A gap is a shipped kernel
-// with no unit yet; the count of them is fixed in the test.
+// with no unit yet; the count of them in each area is fixed in the test,
+// which logs shipped, covered and gap kernels by area. The scan reads Go,
+// CUDA and C++ files only: the .patch and .py files under
+// examples/ds4-min/oracle are reference code for comparison, not shipped.
 //
 // Run the tests with -count=1. The go command's test cache does not see
 // files outside the nvidia module, so a cached pass can miss a kernel added

@@ -190,9 +190,22 @@ func kernelFile(name string) bool {
 	return false
 }
 
-// gapKernels is the count of __global__ in gap sites. It changes only on
-// purpose: covering a gap lowers it, and a new gap is a visible edit here.
-const gapKernels = 161
+// gapKernels is the count of __global__ in gap sites, by area (see
+// areaOf). It is a ratchet: covering a gap lowers an area's count, and a
+// new gap is a visible edit here. An area with no gaps has no entry.
+var gapKernels = map[string]int{
+	"examples/ds4-min":                  91,
+	"examples/llama-infer":              1,
+	"examples/mk":                       7,
+	"examples/nvidia/qwen-egraph-infer": 10,
+	"nvidia/x/cmd":                      3,
+	"nvidia/x/cudafuse":                 4,
+	"nvidia/x/cudareduce":               1,
+	"nvidia/x/egraph":                   33,
+	"nvidia/x/nvl72":                    2,
+	"nvidia/x/puffernet":                7,
+	"nvidia/x/tcgen05":                  2,
+}
 
 var globalRE = regexp.MustCompile(`\b__global__\b`)
 
@@ -221,7 +234,8 @@ func TestKernelSites(t *testing.T) {
 			t.Errorf("%s has %d __global__, inventory %d; add the new kernels to a unit and update the site", path, got[path], s.n)
 		}
 	}
-	var covered, gaps, skipped int
+	type tally struct{ covered, gap, skipped int }
+	areas := make(map[string]*tally)
 	for _, path := range sortedKeys(want) {
 		s := want[path]
 		if _, ok := got[path]; !ok {
@@ -236,13 +250,18 @@ func TestKernelSites(t *testing.T) {
 		if set != 1 {
 			t.Errorf("site %s: want exactly one of units, skip and gap, have %d", path, set)
 		}
+		a := areas[areaOf(path)]
+		if a == nil {
+			a = new(tally)
+			areas[areaOf(path)] = a
+		}
 		switch {
 		case len(s.units) > 0:
-			covered += s.n
+			a.covered += s.n
 		case s.gap != "":
-			gaps += s.n
+			a.gap += s.n
 		case s.skip != "":
-			skipped += s.n
+			a.skipped += s.n
 			kind, _, _ := strings.Cut(s.skip, ":")
 			if !slices.Contains(skipKinds, kind) {
 				t.Errorf("site %s: skip kind %q is not one of skipKinds; a shipped kernel with no unit is a gap", path, kind)
@@ -254,10 +273,42 @@ func TestKernelSites(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("__global__ occurrences: %d compiled by a unit, %d in gaps, %d skipped", covered, gaps, skipped)
-	if gaps != gapKernels {
-		t.Errorf("gap sites hold %d __global__, gapKernels is %d; cover the kernels, or update gapKernels", gaps, gapKernels)
+	var sum tally
+	var b strings.Builder
+	fmt.Fprintf(&b, "__global__ occurrences by area: shipped = covered + gap\n%-40s %7s %7s %7s %7s\n", "area", "shipped", "covered", "gap", "skipped")
+	for _, name := range sortedKeys(areas) {
+		a := areas[name]
+		sum.covered += a.covered
+		sum.gap += a.gap
+		sum.skipped += a.skipped
+		if a.covered+a.gap > 0 {
+			fmt.Fprintf(&b, "%-40s %7d %7d %7d %7d\n", name, a.covered+a.gap, a.covered, a.gap, a.skipped)
+		}
+		if want := gapKernels[name]; a.gap != want {
+			t.Errorf("area %s: gap sites hold %d __global__, gapKernels has %d; cover the kernels, or update gapKernels", name, a.gap, want)
+		}
 	}
+	for _, name := range sortedKeys(gapKernels) {
+		if areas[name] == nil {
+			t.Errorf("gapKernels: area %s has no sites; remove it", name)
+		}
+	}
+	fmt.Fprintf(&b, "%-40s %7d %7d %7d %7d (areas with nothing shipped not listed)", "total", sum.covered+sum.gap, sum.covered, sum.gap, sum.skipped)
+	t.Log(b.String())
+}
+
+// areaOf returns the area a site's path belongs to, for the coverage
+// table: the package directory under nvidia/x, the program directory under
+// examples/nvidia, and otherwise the first two path elements.
+func areaOf(path string) string {
+	parts := strings.Split(path, "/")
+	n := 2
+	switch {
+	case len(parts) > 3 && parts[0] == "nvidia" && parts[1] == "x",
+		len(parts) > 3 && parts[0] == "examples" && parts[1] == "nvidia":
+		n = 3
+	}
+	return strings.Join(parts[:min(n, len(parts)-1)], "/")
 }
 
 // scanKernels returns the count of __global__ in each kernel file under
