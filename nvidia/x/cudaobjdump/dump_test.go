@@ -10,7 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 
 	"github.com/tmc/lib/nvidia/x/internal/cudatool"
 )
@@ -155,19 +156,18 @@ func TestInstalledTool(t *testing.T) {
 		}
 		references[kind] = data
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	tool := Tool{Path: os.Getenv("CUOBJDUMP"), TempDir: t.TempDir()}
 	v, err := tool.Version(ctx)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(testdeadline.Err(ctx, err))
 	}
 	t.Logf("version %s: %s%s", v.Path, v.Stdout, v.Stderr)
 	for _, kind := range []Kind{ELF, PTX} {
 		images, r, err := tool.List(ctx, p, kind)
 		t.Logf("list: %s stderr: %s", r.Stdout, r.Stderr)
 		if err != nil || len(images) != 1 {
-			t.Fatalf("list: %v, %v", images, err)
+			t.Fatalf("list: %v, %v", images, testdeadline.Err(ctx, err))
 		}
 		artifacts, r, err := tool.Extract(ctx, p, kind)
 		t.Logf("extract: %s stderr: %s", r.Stdout, r.Stderr)
@@ -205,7 +205,7 @@ func TestInstalledTool(t *testing.T) {
 		r, err := tool.Dump(ctx, p, section)
 		t.Logf("dump %d: %s stderr: %s", section, r.Stdout, r.Stderr)
 		if err != nil || strings.TrimSpace(string(r.Stdout)) == "" {
-			t.Fatalf("dump: %v", err)
+			t.Fatalf("dump: %v", testdeadline.Err(ctx, err))
 		}
 	}
 	bad := filepath.Join(t.TempDir(), "truncated.elf")
@@ -217,7 +217,7 @@ func TestInstalledTool(t *testing.T) {
 		t.Fatal("truncated ELF extraction succeeded")
 	}
 	if len(diagnostic.Stderr) == 0 {
-		t.Fatalf("failed extraction lost tool diagnostics: %v", err)
+		t.Fatalf("failed extraction lost tool diagnostics: %v", testdeadline.Err(ctx, err))
 	}
 	t.Logf("invalid-input diagnostic: %s", diagnostic.Stderr)
 }
