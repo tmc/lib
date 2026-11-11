@@ -24,7 +24,7 @@ func TestCfg6Stage3OnlyOptIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if old != "0c98f897c33dfb16b5cec839f045733d285c7b72b96f74124df68928b81fa46c" {
+	if old != "69b112198dd50e3204d6857f290c7e7d2ce1f3966a5cddc066c00a76f2dcd1a1" {
 		t.Fatal("default source changed", old)
 	}
 	k.Schedule = got

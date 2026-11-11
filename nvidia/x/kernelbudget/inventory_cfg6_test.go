@@ -35,14 +35,6 @@ func cfg6Units() []unit {
 	} {
 		us = append(us, cfg6Unit("cudalower/mma-"+c.name, cudalower.MMACfg6{Name: "kb_" + strings.ReplaceAll(c.name, "-", "_"), Schedule: c.s, FastScales: true}, c.m))
 	}
-	// The M1 schedule (2 units, 2 K partitions, 6 stages, 3 producer
-	// warps) spills at 56 registers, far below the 255 its 224-thread
-	// launch bound allows, so not for register pressure; the cause is
-	// not investigated here.
-	m1 := &us[3]
-	m1.exceptions = map[string]exception{
-		sm90a + " " + m1.kernels[0].entry: {frame: 16, stores: 16, loads: 24, why: "M1 schedule spills at 56 registers, below its cap; cause not investigated, not fixed in this lane"},
-	}
 	return us
 }
 

@@ -334,8 +334,13 @@ __device__ void norm_token(const Norm& nm, const __nv_bfloat16* Y, const int* id
 // hs % KS == w % KS; the KS partial sums of a unit are added through
 // shared memory before the epilogue. Block b takes items b, b + grid, ...
 // STAGES is a multiple of KS (see slot below).
+//
+// The launch bounds name a minimum of one block per SM. Without it ptxas
+// picks its own register target: the M1 schedule (2 units, KS 2, 6 stages,
+// 3 producers) then spills 4 item-loop scalars at 56 registers. Shared
+// memory, not registers, limits every schedule's blocks per SM.
 template <int NTN, bool G1, bool FAST, int U, int KS, int STAGES, int COMPUTE, int P>
-__global__ void __launch_bounds__((U * KS + P) * 32)
+__global__ void __launch_bounds__((U * KS + P) * 32, 1)
     moe_gemm(const uint8_t* __restrict__ W, const float* __restrict__ gsx,
              const __nv_bfloat16* __restrict__ X, const int* __restrict__ ids, int M,
              int local_start, __nv_bfloat16* __restrict__ Y, Norm nm) {

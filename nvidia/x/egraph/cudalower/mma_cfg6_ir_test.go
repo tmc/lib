@@ -48,7 +48,7 @@ func TestRawRouteMMACfg6ExtractLowerSource(t *testing.T) {
 	if info.Class != b.G.Find(root) || info.Origin != "input" || info.Tokens != 128 || info.LocalStart != 0 || info.Measurement != "UNMEASURED" || !reflect.DeepEqual(info.Output, rawIRInputs().Inter) || len(info.Inputs) != 4 {
 		t.Fatalf("lost original producer: %+v", info)
 	}
-	if info.PrimitiveSourceSHA256 != "0c98f897c33dfb16b5cec839f045733d285c7b72b96f74124df68928b81fa46c" {
+	if info.PrimitiveSourceSHA256 != "69b112198dd50e3204d6857f290c7e7d2ce1f3966a5cddc066c00a76f2dcd1a1" {
 		t.Fatalf("accepted primitive changed: %s", info.PrimitiveSourceSHA256)
 	}
 	source, err := lower.Source()
