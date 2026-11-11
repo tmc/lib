@@ -82,7 +82,7 @@ func distillReadPacket(dir, name, source string) (distillPacket, error) {
 	if err := distillAdmitArtifact(&p.Artifact, source); err != nil {
 		return p, err
 	}
-	fragment, err := distillBlockHeader()
+	fragment, err := SparseTeacherHeader()
 	if err != nil {
 		return p, err
 	}
@@ -157,7 +157,7 @@ func TestSparseTeacher_PacketBounds(t *testing.T) {
 }
 
 func TestSparseTeacher_HeaderAndArtifactBinding(t *testing.T) {
-	fragment, err := distillBlockHeader()
+	fragment, err := SparseTeacherHeader()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +293,7 @@ func distillHostBinary(t *testing.T, source string) string {
 	binary := filepath.Join(root, "control")
 	// The unchanged FP32 collective definitions are executed with all 32 host
 	// threads and barriers. This test-only shim is not device execution.
-	header, headerErr := distillBlockHeader()
+	header, headerErr := SparseTeacherHeader()
 	if headerErr != nil {
 		t.Fatal(headerErr)
 	}

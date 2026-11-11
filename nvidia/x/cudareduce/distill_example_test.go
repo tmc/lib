@@ -3,6 +3,8 @@ package cudareduce_test
 import (
 	"context"
 	"fmt"
+	"strings"
+
 	"github.com/tmc/lib/nvidia/x/cudareduce"
 )
 
@@ -36,6 +38,11 @@ func ExampleCompileSparseTeacherArtifact() {
 	_, err := cudareduce.CompileSparseTeacherArtifact("compute_121")
 	fmt.Println(err != nil)
 	// Output: true
+}
+func ExampleSparseTeacherHeader() {
+	h, err := cudareduce.SparseTeacherHeader()
+	fmt.Println(strings.Contains(h, "block_reduce_sum("), strings.Contains(h, "cuda_fp16.h"), err)
+	// Output: true false <nil>
 }
 func ExampleCompileSparseTeacher() {
 	_, err := cudareduce.CompileSparseTeacher(nil, cudareduce.SparseTeacherConfig{Rows: 1, Vocabulary: 3, Retained: 1, Temperature: 1})

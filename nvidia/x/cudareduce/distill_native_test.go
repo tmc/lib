@@ -60,7 +60,7 @@ func TestBuildSparseTeacherPacket(t *testing.T) {
 			t.Fatalf("%v; retained dependencies=%+v", err, a.Dependencies())
 		}
 		p := distillPacket{Version: 1, SourceDigest: distillDigest([]byte(source)), HeaderDigest: distillDigest([]byte(cudablock.Header)), CompilerPath: nvrtc.Path(), CompilerVersion: "13.4.59", CompilerDigest: distillDigest(compiler), BuiltinsPath: builtins, BuiltinsDigest: distillDigest(builtin), Artifact: *a}
-		fragment, err := distillBlockHeader()
+		fragment, err := SparseTeacherHeader()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -79,7 +79,7 @@ func TestBuildSparseTeacherPacket(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "cudablock.cuh"), []byte(cudablock.Header), 0600); err != nil {
 		t.Fatal(err)
 	}
-	fragment, err := distillBlockHeader()
+	fragment, err := SparseTeacherHeader()
 	if err != nil {
 		t.Fatal(err)
 	}

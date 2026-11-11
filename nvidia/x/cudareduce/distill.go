@@ -150,7 +150,7 @@ func distillCompileSource(target, source string) (*cudakernel.Artifact, error) {
 	if !regexp.MustCompile(`^sm_[1-9][0-9]{1,2}$`).MatchString(target) {
 		return nil, fmt.Errorf("cudareduce: invalid sparse teacher physical target")
 	}
-	header, err := distillBlockHeader()
+	header, err := SparseTeacherHeader()
 	if err != nil {
 		return nil, err
 	}
@@ -178,10 +178,13 @@ func distillCompileSource(target, source string) (*cudakernel.Artifact, error) {
 	return cudakernel.NewArtifactFromSpec(spec)
 }
 
-// Include the owner's unchanged FP32 collectives without its unrelated half,
-// tile and vector helpers. Both the used bytes and the full owner header are
-// bound in the artifact; an upstream layout change refuses rather than guesses.
-func distillBlockHeader() (string, error) {
+// SparseTeacherHeader returns the text of "cudablock.cuh" as
+// CompileSparseTeacherArtifact compiles SparseTeacherSource against it:
+// cudablock.Header's FP32 block collectives, without its half, tile and
+// vector helpers. The artifact binds both this text and the full
+// cudablock.Header; a change to that header's layout is an error rather
+// than a guess.
+func SparseTeacherHeader() (string, error) {
 	return distillTrimBlockHeader(cudablock.Header)
 }
 func distillTrimBlockHeader(full string) (string, error) {
@@ -244,7 +247,7 @@ func distillAdmitArtifact(a *cudakernel.Artifact, source string) error {
 	if a.Kind() != cudakernel.KindCUBIN || a.EntryPoint() != "sparse_teacher" || !reflect.DeepEqual(a.Schema(), schema) || a.Toolchain() == "" || a.JITOptions() != (cudakernel.JITOptions{}) || !regexp.MustCompile(`^sm_[1-9][0-9]{1,2}$`).MatchString(a.Target()) {
 		return fmt.Errorf("cudareduce: sparse teacher artifact contract disagrees")
 	}
-	header, err := distillBlockHeader()
+	header, err := SparseTeacherHeader()
 	if err != nil {
 		return err
 	}
