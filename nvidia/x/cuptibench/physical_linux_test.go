@@ -691,10 +691,13 @@ func TestPhysicalFilteredL2Traffic(t *testing.T) {
 	}
 	physicalCheck(t, p.synchronize())
 	t.Logf("traffic source sha256=%x L2_attribute_bytes=%d target_bytes=%d eviction_bytes=%d; ld.global.cg.u32; sector assumption=32; cache-control=preserve; no clock/access-policy changes", sha256.Sum256([]byte(physicalTrafficSource)), l2, targetBytes, evictionBytes)
-	// Device-specific admission: twice reading a <=L2/16 target must produce
-	// <=10% filtered L2 misses; sweeping a disjoint 4xL2 buffer must produce >=90%
-	// misses on the following target read. These are preregistered fixture gates,
-	// not promises that eviction or residency holds on every architecture.
+	// Device-specific admission: after a sweep of a disjoint 4xL2 buffer, a
+	// sequence misses on one target read's worth of sectors (90-110%), whether each
+	// operation reads the target once (evicted) or twice back to back (warm). Warm
+	// reads hit only within a range: GB10 loses the target from L2 while the GPU
+	// idles between Prepare and Run, so residency across that host gap is not a
+	// premise. These are preregistered fixture gates, not promises that eviction
+	// or residency holds on every architecture.
 	type observation struct {
 		read, miss float64
 		ops        int
@@ -711,7 +714,11 @@ func TestPhysicalFilteredL2Traffic(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			words := uint32(target.Len() / tc.divisor)
-			expectedPerOp := float64(words) / 8 // Eight contiguous uint32 elements per sector.
+			sectors := float64(words) / 8 // Eight contiguous uint32 elements per sector.
+			expectedPerOp := sectors
+			if tc.warm {
+				expectedPerOp *= 2
+			}
 			// Cache state is this fixture's independent variable: it evicts with
 			// its own 4xL2 sweep and reads traffic under both states, so CUPTI
 			// must not reset anything between passes. That is the case
@@ -723,22 +730,21 @@ func TestPhysicalFilteredL2Traffic(t *testing.T) {
 			}
 			physicalCheck(t, err)
 			prepares, runs := 0, 0
-			preparation := fmt.Sprintf("candidate evicted: disjoint %d-byte cg read sweep before each replay sequence; driver L2=%d; target=%d; cache-control=preserve", evictionBytes, l2, words*4)
-			if tc.warm {
-				preparation = fmt.Sprintf("candidate warm: two cg reads of %d-byte target before each replay sequence; driver L2=%d; cache-control=preserve", words*4, l2)
-			}
+			preparation := fmt.Sprintf("disjoint %d-byte cg read sweep before each replay sequence; driver L2=%d; target=%d; reads per operation=%g; cache-control=preserve", evictionBytes, l2, words*4, expectedPerOp/sectors)
 			w := cuptibench.Workload{View: "isolated", Streams: p.streams[:], Preparation: preparation, Synchronize: p.synchronize,
 				Prepare: func() error {
 					prepares++
-					if !tc.warm {
-						return launch(eviction, uint32(eviction.Len()))
-					}
-					if err := launch(target, words); err != nil {
-						return err
+					return launch(eviction, uint32(eviction.Len()))
+				},
+				Run: func(*cuptibench.Scope) error {
+					runs++
+					if tc.warm {
+						if err := launch(target, words); err != nil {
+							return err
+						}
 					}
 					return launch(target, words)
 				},
-				Run: func(*cuptibench.Scope) error { runs++; return launch(target, words) },
 			}
 			result, err := plan.Collect(w)
 			if result != nil {
@@ -778,18 +784,11 @@ func TestPhysicalFilteredL2Traffic(t *testing.T) {
 			if reads != expectedPerOp*float64(tc.ops) || misses < 0 || misses > reads {
 				t.Fatalf("read-count/filter oracle: reads=%g misses=%g want reads=%g", reads, misses, expectedPerOp*float64(tc.ops))
 			}
-			if tc.warm {
-				if misses > reads/10 {
-					t.Fatalf("warm-state inverse control failed: reads=%g misses=%g", reads, misses)
-				}
-			} else {
-				// Preparation is once per SEQUENCE. Later operations should reuse the first
-				// operation's cache contents; multiplying cold misses by ops is a mutant.
-				if misses < expectedPerOp*0.9 || misses > expectedPerOp*1.1 {
-					t.Fatalf("evicted sequence oracle: misses=%g expected one cold read=%g operations=%d", misses, expectedPerOp, tc.ops)
-				}
+			// Preparation is once per SEQUENCE. Every read after the first should reuse
+			// its cache contents; counting misses on every read is a mutant.
+			if misses < sectors*0.9 || misses > sectors*1.1 {
+				t.Fatalf("one-cold-read oracle: reads=%g misses=%g expected one cold read=%g operations=%d", reads, misses, sectors, tc.ops)
 			}
-
 			observed[tc.name] = observation{reads, misses, tc.ops, expectedPerOp}
 		})
 	}
@@ -797,7 +796,7 @@ func TestPhysicalFilteredL2Traffic(t *testing.T) {
 		return
 	}
 	cold, warm, sequence, half := observed["evicted"], observed["warm"], observed["warm-sequence"], observed["warm-half"]
-	if cold.read != warm.read || cold.miss <= warm.miss || sequence.read != 3*warm.read || 2*half.read != warm.read {
+	if 2*cold.read != warm.read || cold.miss/cold.read <= warm.miss/warm.read || sequence.read != 3*warm.read || 2*half.read != warm.read {
 		t.Fatalf("cache/workload differential failed: %v", observed)
 	}
 	if sequence.read/float64(sequence.ops) != sequence.sectors || sequence.read/float64(sequence.ops+1) == sequence.sectors {
