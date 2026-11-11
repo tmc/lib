@@ -3,7 +3,6 @@ package model
 import (
 	"bytes"
 	"crypto/sha256"
-	"debug/elf"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
 	"github.com/tmc/lib/nvidia/x/cudatma"
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 	"github.com/tmc/lib/nvidia/x/nvfatbinx"
 )
 
@@ -406,14 +406,12 @@ func checkPTX(ptx []byte, s ArchLaunchSpec, sm int) error {
 }
 
 func checkCubin(cubin []byte, s ArchLaunchSpec, sm int) error {
-	f, err := elf.NewFile(bytes.NewReader(cubin))
+	got, err := elfinspect.Arch(bytes.NewReader(cubin))
 	if err != nil {
 		return fmt.Errorf("cubin image: %w", err)
 	}
-	if f.ABIVersion >= 8 {
-		if got := cubinSM(cubin); got != sm {
-			return fmt.Errorf("cubin image is for sm_%d", got)
-		}
+	if got != sm {
+		return fmt.Errorf("cubin image is for sm_%d", got)
 	}
 	kernels, err := cudaoccupancy.InspectCubin(cubin)
 	if err != nil {
@@ -429,15 +427,6 @@ func checkCubin(cubin []byte, s ArchLaunchSpec, sm int) error {
 		return nil
 	}
 	return fmt.Errorf("cubin image has no kernel %s", s.KernelSymbol)
-}
-
-// cubinSM reads the SM from bits 8..15 of e_flags, where CUDA ELF ABI
-// version 8 cubins record it.
-func cubinSM(cubin []byte) int {
-	if len(cubin) < 52 {
-		return 0
-	}
-	return int(binary.LittleEndian.Uint32(cubin[48:]) >> 8 & 0xff)
 }
 
 // ManifestJSON returns the artifact's manifest: every field except the

@@ -1,6 +1,13 @@
 package advise
 
-import "testing"
+import (
+	"encoding/hex"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cudacapture"
+)
 
 func TestTargetSupports(t *testing.T) {
 	tests := []struct {
@@ -28,29 +35,37 @@ func TestTargetSupports(t *testing.T) {
 	}
 }
 
-func TestCubinArch(t *testing.T) {
-	header := func(abi byte, flags uint32) []byte {
-		b := make([]byte, 64)
-		copy(b, "\x7fELF")
-		b[4], b[8] = 2, abi
-		b[48], b[49], b[50], b[51] = byte(flags), byte(flags>>8), byte(flags>>16), byte(flags>>24)
+// TestParseArchFromCaptureCubin reads the architecture from a captured
+// cubin's ELF header, both the capture's own and a module's.
+func TestParseArchFromCaptureCubin(t *testing.T) {
+	cubin := func(name string) []byte {
+		raw, err := os.ReadFile("../../elfinspect/testdata/cuobjdump/" + name + ".cubin.hex")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := hex.DecodeString(strings.TrimSpace(string(raw)))
+		if err != nil {
+			t.Fatal(err)
+		}
 		return b
 	}
 	tests := []struct {
-		data []byte
+		name string
+		cap  *cudacapture.Capture
 		want string
 	}{
-		// e_flags of cubins nvcc 13.4 wrote, ELF ABI version 8.
-		{header(8, 0x6006702), "sm_103"},
-		{header(8, 0x6007902), "sm_121"},
-		{header(8, 0x6005a04), "sm_90"},
-		{header(8, 0x6005004), "sm_80"},
-		{header(7, 0x5a005a), "sm_90"},
-		{[]byte("not elf"), ""},
+		{"capture cubin", &cudacapture.Capture{Files: map[string][]byte{"kernels.cubin": cubin("reqntid_sm121a")}}, "sm_121"},
+		{"module cubin", &cudacapture.Capture{
+			Files:   map[string][]byte{"m1.cubin": cubin("kernels_sm90a")},
+			Modules: []cudacapture.Module{{ID: "m1", Code: cudacapture.CodeFiles{CUBIN: "m1.cubin"}}},
+		}, "sm_90"},
+		{"not a cubin", &cudacapture.Capture{Files: map[string][]byte{"kernels.cubin": []byte("not an elf image, but long enough to hold a header....")}}, ""},
 	}
 	for _, tt := range tests {
-		if got := cubinArch(tt.data); got != tt.want {
-			t.Errorf("cubinArch(%x) = %q, want %q", tt.data[:min(len(tt.data), 8)], got, tt.want)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			if got := parseArchFromCapture(tt.cap); got != tt.want {
+				t.Errorf("parseArchFromCapture = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

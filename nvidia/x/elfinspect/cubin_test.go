@@ -108,6 +108,9 @@ func TestArch(t *testing.T) {
 		{"abi 7 sm_90", func(t *testing.T) []byte { return cudaHeaderFlags(t, 0x33, 7, 129, 0x5a005a) }, 90, false},
 		{"abi 8 sm_121a", func(t *testing.T) []byte { return cudaHeaderFlags(t, 0x41, 8, 1, 0x6007902) }, 121, false},
 		{"abi 8 sm_90a", func(t *testing.T) []byte { return cudaHeaderFlags(t, 0x41, 8, 1, 0x6005a04) }, 90, false},
+		// nvcc 13.4 wrote these for sm_103 and sm_80.
+		{"abi 8 sm_103", func(t *testing.T) []byte { return cudaHeaderFlags(t, 0x41, 8, 1, 0x6006702) }, 103, false},
+		{"abi 8 sm_80", func(t *testing.T) []byte { return cudaHeaderFlags(t, 0x41, 8, 1, 0x6005004) }, 80, false},
 		{"abi 8 low byte ignored", func(t *testing.T) []byte { return cudaHeaderFlags(t, 0x41, 8, 1, 0x5a5a) }, 90, false},
 		{"no sm", func(t *testing.T) []byte { return cudaHeaderFlags(t, 0x41, 8, 1, 0x00ff) }, 0, true},
 		{"not cuda", func(t *testing.T) []byte {

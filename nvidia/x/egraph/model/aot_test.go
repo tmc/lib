@@ -25,6 +25,7 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 	"github.com/tmc/lib/nvidia/x/cudatma"
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
 )
 
@@ -196,8 +197,8 @@ func TestInspectFatbinNVCC(t *testing.T) {
 				switch {
 				case e.Compressed:
 				case e.Kind == FatbinKindCubin:
-					if sm := cubinSM(e.Payload); sm != 121 {
-						t.Errorf("cubin e_flags SM = %d, want 121", sm)
+					if sm, err := elfinspect.Arch(bytes.NewReader(e.Payload)); sm != 121 {
+						t.Errorf("cubin e_flags SM = %d, %v; want 121", sm, err)
 					}
 				case e.ArchSpecific != strings.Contains(string(e.Payload), ".target sm_121a\n"):
 					t.Errorf("PTX entry arch-specific=%v disagrees with its .target", e.ArchSpecific)
@@ -394,8 +395,8 @@ func TestPackAOTArtifactCubin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sm := cubinSM(cubin); sm != 121 {
-		t.Fatalf("fixture e_flags SM = %d, want 121", sm)
+	if sm, err := elfinspect.Arch(bytes.NewReader(cubin)); sm != 121 {
+		t.Fatalf("fixture e_flags SM = %d, %v; want 121", sm, err)
 	}
 	spec := ArchLaunchSpec{Arch: "sm_121a", KernelSymbol: "vector_add", GridDim: [3]uint32{4, 1, 1}, BlockDim: [3]uint32{256, 1, 1}}
 	for _, tt := range []struct {
