@@ -28,7 +28,7 @@ var (
 	censusPath  = flag.String("census", census, "read the census from `file`")
 	recordOut   = flag.String("record-out", census, "with -record, write the census to `file`")
 	recordJobs  = flag.Int("record-jobs", 2, "with -record, run `n` compilations at once")
-	sassDir     = flag.String("sass-dir", "", "with -record, write each unit's SASS to `dir`")
+	sassDir     = flag.String("sass-dir", "", "with -record, write each unit's SASS, and an NVRTC unit's cubin, to `dir`")
 )
 
 // census is the recorded compiler output for the inventory, one JSON
@@ -78,6 +78,12 @@ type unit struct {
 	// census must record a refusal containing it. The unit is a shipped
 	// configuration that does not compile, held by name until it does.
 	refusal string
+
+	// nvrtc, if set, is how the tree compiles the unit with NVRTC at
+	// run time. The census compiles it the same way, through
+	// nvrtcx.Compile, then runs ptxas -v on the PTX; flags must be nil,
+	// since the options come from nvrtc.
+	nvrtc *nvrtcProgram
 
 	// findings are the functions the test refuses for any other reason,
 	// keyed and checked as exceptions are: a static shared memory limit
@@ -353,7 +359,11 @@ type record struct {
 	Unit   string   `json:"unit"`
 	Arch   string   `json:"arch"`
 	Flags  []string `json:"flags"`
-	Source string   `json:"source_sha256"` // of the compiled text
+	Source string   `json:"source_sha256"` // of the compiled text; see unit.digest
+
+	// NVRTC is the release of the NVRTC that compiled an NVRTC unit, as
+	// nvrtcVersion reports it: "13.5".
+	NVRTC string `json:"nvrtc,omitempty"`
 
 	// PTXAS is ptxas -v's report, from its first line on, without the
 	// compile-time lines: each function's registers, stack frame, spills
@@ -464,21 +474,36 @@ func checkUnit(t testing.TB, h *header, r *record, u unit, arch string) []string
 	if err != nil {
 		t.Fatalf("source: %v", err)
 	}
-	switch {
-	case r == nil:
+	sum, err := u.digest(src)
+	if err != nil {
+		t.Fatalf("source: %v", err)
+	}
+	flags, err := u.flagsOn(arch, src)
+	if err != nil {
+		t.Fatalf("flags: %v", err)
+	}
+	if r == nil {
 		t.Fatalf("not in %s; %s", census, rerecord)
-	case r.Source != sha256Hex([]byte(src)):
-		t.Fatalf("source sha256 %s, census %s; %s", sha256Hex([]byte(src)), r.Source, rerecord)
-	case !slices.Equal(r.Flags, u.flags):
-		t.Fatalf("flags %q, census %q; %s", u.flags, r.Flags, rerecord)
+	}
+	wantNVRTC := ""
+	if u.nvrtc != nil {
+		wantNVRTC = toolkitRelease(h.Toolkit)
+	}
+	switch {
+	case r.Source != sum:
+		t.Fatalf("source sha256 %s, census %s; %s", sum, r.Source, rerecord)
+	case !slices.Equal(r.Flags, flags):
+		t.Fatalf("flags %q, census %q; %s", flags, r.Flags, rerecord)
+	case r.NVRTC != wantNVRTC:
+		t.Fatalf("census records NVRTC %q, want %q, the release of the census toolkit (%s); %s", r.NVRTC, wantNVRTC, h.Toolkit, rerecord)
 	case u.refusal != "" && !strings.Contains(r.Error, u.refusal):
 		t.Fatalf("census records no refusal containing %q; got %q", u.refusal, r.Error)
 	case u.refusal != "":
-		return []string{fmt.Sprintf("%s/%s: nvcc refuses it: %s", u.name, arch, u.refusal)}
+		return []string{fmt.Sprintf("%s/%s: the compiler refuses it: %s", u.name, arch, u.refusal)}
 	case r.Error != "":
-		t.Fatalf("nvcc refused the unit:\n%s", r.Error)
+		t.Fatalf("the compiler refused the unit:\n%s", r.Error)
 	}
-	tu := &cudacompilecheck.TU{Source: []byte(src), Arch: arch, Flags: u.flags}
+	tu := &cudacompilecheck.TU{Source: []byte(src), Arch: arch, Flags: flags}
 	res := &cudacompilecheck.Result{
 		Toolkit: h.Toolkit,
 		Arch:    arch,
@@ -523,7 +548,11 @@ func checkUnit(t testing.TB, h *header, r *record, u unit, arch string) []string
 	refuse := func(fn, format string, args ...any) {
 		problems[fn] = append(problems[fn], fn+": "+fmt.Sprintf(format, args...))
 	}
-	externShared := externSharedRE.MatchString(src)
+	all, err := u.text(src)
+	if err != nil {
+		t.Fatalf("source: %v", err)
+	}
+	externShared := externSharedRE.MatchString(all)
 	tu.Budgets = make(map[string]cudacompilecheck.Budget)
 	compiled := make(map[string]bool)
 	frames := make(map[string]*ptxasinfo.Function)
@@ -707,11 +736,17 @@ func TestRecordKernelCensus(t *testing.T) {
 			}
 			recs[r.key()] = &r.record
 			if r.Error != "" {
-				t.Logf("%s: nvcc refused it:\n%s", r.key(), r.Error)
+				t.Logf("%s: the compiler refused it:\n%s", r.key(), r.Error)
 			}
 			if *sassDir != "" && r.sass != nil {
 				path := filepath.Join(*sassDir, strings.ReplaceAll(j.u.name, "/", "_")+"."+j.arch+".sass")
 				if err := os.WriteFile(path, r.sass, 0o644); err != nil {
+					t.Error(err)
+				}
+			}
+			if *sassDir != "" && r.cubin != nil {
+				path := filepath.Join(*sassDir, strings.ReplaceAll(j.u.name, "/", "_")+"."+j.arch+".cubin")
+				if err := os.WriteFile(path, r.cubin, 0o644); err != nil {
 					t.Error(err)
 				}
 			}
@@ -759,26 +794,21 @@ type compiled struct {
 	record
 	toolkit string
 	sass    []byte
+	cubin   []byte // an NVRTC unit's, for nvdisasm -g
 }
 
-// compileUnit compiles u for arch with tc.
+// compileUnit compiles u for arch with tc, or with NVRTC if u says so.
 func compileUnit(tc *cudacompilecheck.Toolchain, u unit, arch string) compiled {
-	c := compiled{record: record{Unit: u.name, Arch: arch, Flags: u.flags}}
+	if u.nvrtc != nil {
+		return compileNVRTC(u, arch)
+	}
+	c := compiled{record: record{Unit: u.name, Arch: arch, Flags: u.flags, Smem: smemOf(u)}}
 	src, err := u.source()
 	if err != nil {
 		c.Error = "source: " + err.Error()
 		return c
 	}
 	c.Source = sha256Hex([]byte(src))
-	c.Smem = make(map[string]int)
-	for _, k := range u.kernels {
-		if k.smem != 0 {
-			c.Smem[k.entry] = k.smem
-		}
-	}
-	if len(c.Smem) == 0 {
-		c.Smem = nil
-	}
 	tu := &cudacompilecheck.TU{Source: []byte(src), Arch: arch, Flags: u.flags}
 	res, err := tc.Compile(context.Background(), tu)
 	if err != nil {
@@ -797,6 +827,21 @@ func compileUnit(tc *cudacompilecheck.Toolchain, u unit, arch string) compiled {
 	c.SASS = sha256Hex(res.SASS)
 	c.sass = res.SASS
 	return c
+}
+
+// smemOf returns the dynamic shared memory each of u's launchers
+// requests, as a record keeps it.
+func smemOf(u unit) map[string]int {
+	m := make(map[string]int)
+	for _, k := range u.kernels {
+		if k.smem != 0 {
+			m[k.entry] = k.smem
+		}
+	}
+	if len(m) == 0 {
+		return nil
+	}
+	return m
 }
 
 // refusal returns the error lines of a failed compilation, without the

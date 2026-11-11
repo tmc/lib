@@ -6,6 +6,10 @@
 // and each kernel's launch: threads per block and the dynamic shared memory
 // the launcher requests. testdata/census.jsonl records what nvcc, ptxas and
 // nvdisasm from the pinned CUDA 13.5 image report for each unit and target.
+// A unit the tree compiles with NVRTC is compiled as the tree compiles it,
+// through nvrtcx.Compile with the image's libnvrtc and the options the shipped
+// code passes, read from that code; ptxas -v then assembles its PTX, and
+// the census records the NVRTC release, which must be the toolkit's.
 // testdata/census_gen.sh rerecords it; nothing is launched, so no GPU is
 // needed.
 //
