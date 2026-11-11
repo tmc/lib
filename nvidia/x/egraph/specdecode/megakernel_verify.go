@@ -279,13 +279,20 @@ func (m *FusedVerifySampleMegakernel) EpochSlot() int {
 	return max(len(m.Stages)-1, 1)
 }
 
+// AbortSlot returns the index in the ready counter array of the abort
+// word; see [cudalower.Megakernel.AbortSlot].
+func (m *FusedVerifySampleMegakernel) AbortSlot() int {
+	return m.EpochSlot() + 1
+}
+
 // ReadyWords returns the number of uint64 words required in the ready counter
-// buffer (inter-stage ready slots plus the device-resident epoch slot).
+// buffer (inter-stage ready slots, the device-resident epoch slot and the
+// abort word).
 func (m *FusedVerifySampleMegakernel) ReadyWords() int {
 	if m == nil {
 		return 0
 	}
-	return m.EpochSlot() + 1
+	return m.AbortSlot() + 1
 }
 
 // ReadyBytes returns the byte size of the ready counter buffer.
@@ -397,16 +404,18 @@ func (m *FusedVerifySampleMegakernel) verifyStageDeviceFunc() string {
 	fmt.Fprintf(&b, "    uint64_t philox_seed,\n")
 	fmt.Fprintf(&b, "    uint64_t philox_offset,\n")
 	fmt.Fprintf(&b, "    unsigned long long* __restrict__ ready,\n")
-	fmt.Fprintf(&b, "    unsigned int epoch) {\n")
+	fmt.Fprintf(&b, "    unsigned int epoch,\n")
+	fmt.Fprintf(&b, "    unsigned* eg_abort) {\n")
 	fmt.Fprintf(&b, "    (void)eg_bidx;\n")
 	fmt.Fprintf(&b, "    (void)eg_gdim;\n")
 	fmt.Fprintf(&b, "    constexpr int M = %d, V = %d, W = %d;\n", m.DraftNodes, m.VocabSize, m.BitmaskWords)
 	fmt.Fprintf(&b, "    constexpr bool PER_POS_MASK = %v;\n", m.PerPositionBitmask)
 	fmt.Fprintf(&b, "    const int tid = threadIdx.x;\n")
+	fmt.Fprintf(&b, "    unsigned eg_cause = 0u;\n")
 	fmt.Fprintf(&b, "    if (tid == 0) {\n")
-	fmt.Fprintf(&b, "        eg_ready_wait(&ready[%d], epoch, %d);\n", m.HeadReadySlot, m.HeadBlocks)
+	fmt.Fprintf(&b, "        eg_cause = eg_ready_wait(&ready[%d], epoch, %d, eg_abort);\n", m.HeadReadySlot, m.HeadBlocks)
 	fmt.Fprintf(&b, "    }\n")
-	fmt.Fprintf(&b, "    __syncthreads();\n\n")
+	fmt.Fprintf(&b, "    if (eg_ready_gate(eg_cause) != 0u) return;\n\n")
 	b.WriteString(`    __shared__ float s_max[256];
     __shared__ float s_sum[256];
     __shared__ int32_t s_argmax[256];
@@ -620,8 +629,8 @@ func (m *FusedVerifySampleMegakernel) verifyStageDeviceFunc() string {
 		fmt.Fprintf(&b, "    int32_t* __restrict__ num_accepted,\n")
 		fmt.Fprintf(&b, "    int32_t* __restrict__ next_bonus_token,\n")
 		fmt.Fprintf(&b, "    float temperature,\n    uint64_t philox_seed,\n    uint64_t philox_offset,\n")
-		fmt.Fprintf(&b, "    unsigned long long* __restrict__ ready,\n    unsigned int epoch) {\n")
-		fmt.Fprintf(&b, "    eg_spec_grammar_verify_sample_dev(eg_bidx, eg_gdim, logits, vocab_bitmask, tree_parent_idx, draft_token_ids, draft_probs, accepted_tokens, num_accepted, next_bonus_token, temperature, philox_seed, philox_offset, ready, epoch);\n}\n")
+		fmt.Fprintf(&b, "    unsigned long long* __restrict__ ready,\n    unsigned int epoch,\n    unsigned* eg_abort) {\n")
+		fmt.Fprintf(&b, "    eg_spec_grammar_verify_sample_dev(eg_bidx, eg_gdim, logits, vocab_bitmask, tree_parent_idx, draft_token_ids, draft_probs, accepted_tokens, num_accepted, next_bonus_token, temperature, philox_seed, philox_offset, ready, epoch, eg_abort);\n}\n")
 	}
 	return b.String()
 }
@@ -704,6 +713,12 @@ func (m *FusedVerifySampleMegakernel) cudaSource(lineInfo bool) (string, []cudal
 		return "", nil, fmt.Errorf("fused verify sample megakernel: missing epoch resolution line in base entry")
 	}
 	entryBody = strings.Replace(entryBody, oldResolve, newResolve, 1)
+	oldAbort := fmt.Sprintf("    unsigned* const eg_abort = eg_ready_abort(ready, %d);\n", m.BaseMegakernel.AbortSlot())
+	newAbort := fmt.Sprintf("    unsigned* const eg_abort = eg_ready_abort(ready, %d);\n", m.AbortSlot())
+	if !strings.Contains(entryBody, oldAbort) {
+		return "", nil, fmt.Errorf("fused verify sample megakernel: missing abort word line in base entry")
+	}
+	entryBody = strings.Replace(entryBody, oldAbort, newAbort, 1)
 
 	// In the lm_head stage (the last stage of BaseMegakernel), signal ready[headSlot] before returning.
 	headTailOld := "        return;\n    }\n}\n"
@@ -733,7 +748,7 @@ func (m *FusedVerifySampleMegakernel) cudaSource(lineInfo bool) (string, []cudal
 	fmt.Fprintf(&tail, "        const int eg_local = eg_bid - %d;\n", verifySt.BlockBase)
 	tail.WriteString("        const dim3 eg_bidx(eg_local % 1, (eg_local / 1) % 1, eg_local / 1);\n")
 	tail.WriteString("        const dim3 eg_gdim(1, 1, 1);\n")
-	fmt.Fprintf(&tail, "        eg_spec_grammar_verify_sample_dev(eg_bidx, eg_gdim, %s, vocab_bitmask, tree_parent_idx, draft_token_ids, draft_probs, accepted_tokens, num_accepted, next_bonus_token, temperature, philox_seed, philox_offset, ready, epoch);\n",
+	fmt.Fprintf(&tail, "        eg_spec_grammar_verify_sample_dev(eg_bidx, eg_gdim, %s, vocab_bitmask, tree_parent_idx, draft_token_ids, draft_probs, accepted_tokens, num_accepted, next_bonus_token, temperature, philox_seed, philox_offset, ready, epoch, eg_abort);\n",
 		m.LogitsTensor.Name)
 	tail.WriteString("        return;\n")
 	tail.WriteString("    }\n")

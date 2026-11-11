@@ -95,7 +95,7 @@ func TestTPMegakernelCrossLayer(t *testing.T) {
 					"eg_ready_wait_sys",
 					`asm volatile("fence.acq_rel.sys;" ::: "memory");`,
 					`atomicAdd_system(slot, (unsigned long long)units);`,
-					`asm volatile("ld.acquire.sys.global.u64 %0, [%1];" : "=l"(v) : "l"(slot) : "memory");`,
+					`eg_wait_ge<true>(slot, want, eg_now_ns() + EG_READY_BUDGET_NS, abort, 0ull);`,
 					`atomicAdd(&out[`,
 				},
 			},
@@ -111,7 +111,7 @@ func TestTPMegakernelCrossLayer(t *testing.T) {
 					`asm volatile("fence.acq_rel.sys;" ::: "memory");`,
 					`multimem.red.release.sys.global.add.u64`,
 					`multimem.red.relaxed.sys.global.add.f32`,
-					`asm volatile("ld.acquire.sys.global.u64 %0, [%1];" : "=l"(v) : "l"(slot) : "memory");`,
+					`eg_wait_ge<true>(slot, want, eg_now_ns() + EG_READY_BUDGET_NS, abort, 0ull);`,
 				},
 			},
 		} {
@@ -173,7 +173,7 @@ func TestTPMegakernelCrossLayer(t *testing.T) {
 					// Verify that both .sys barrier slots signal &ready[slot] and wait for tp * Blocks.
 					for _, bnd := range rp.SysBarriers {
 						wantSig := fmt.Sprintf("eg_ready_signal_sys(&ready[%d], epoch, 1);", bnd.Slot)
-						wantWait := fmt.Sprintf("eg_ready_wait_sys(&ready[%d], epoch, %d);", bnd.Slot, bnd.TotalNeed())
+						wantWait := fmt.Sprintf("eg_ready_wait_sys(&ready[%d], epoch, %d, eg_abort);", bnd.Slot, bnd.TotalNeed())
 						if !strings.Contains(src, wantSig) {
 							t.Errorf("rank %d Source() missing %q", r, wantSig)
 						}

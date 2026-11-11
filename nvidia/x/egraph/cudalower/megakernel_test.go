@@ -16,6 +16,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 func u64Bytes(v []uint64) []byte {
@@ -53,7 +54,7 @@ func TestReadyPrimitivesEmulated(t *testing.T) {
 		}
 	}
 
-	const src = ReadyPrelude + `
+	src := ReadyPrelude + `
 __global__ void ready_pipe(const float* in, float* mid, float* out, unsigned long long* ready, unsigned int epoch) {
     const int bid = blockIdx.x, tid = threadIdx.x;
     if (bid < 4) {
@@ -65,10 +66,11 @@ __global__ void ready_pipe(const float* in, float* mid, float* out, unsigned lon
         }
         return;
     }
+    unsigned cause = 0u;
     if (tid == 0) {
-        eg_ready_wait(&ready[0], epoch, 4);
+        cause = eg_ready_wait(&ready[0], epoch, 4, eg_ready_abort(ready, 1));
     }
-    __syncthreads();
+    if (eg_ready_gate(cause) != 0u) return;
     const int cid = bid - 4;
     out[cid * 64 + tid] = mid[cid * 64 + tid] + 10.0f;
     out[cid * 64 + 32 + tid] = mid[cid * 64 + 32 + tid] + 10.0f;
@@ -98,7 +100,7 @@ __global__ void ready_pipe(const float* in, float* mid, float* out, unsigned lon
 		emuBuf{"out1", "float", poison(4 * 128)},
 		emuBuf{"out2", "float", poison(4 * 128)},
 		emuBuf{"out3", "float", poison(4 * 128)},
-		emuBuf{"ready", "unsigned long long", make([]byte, 8)},
+		emuBuf{"ready", "unsigned long long", make([]byte, 16)},
 	)
 	for ep, tc := range []struct {
 		name string
@@ -235,8 +237,8 @@ func TestMegakernelSkinnyGEMMThenRow(t *testing.T) {
 	if mega.EpochSlot() != 1 {
 		t.Fatalf("EpochSlot = %d, want 1", mega.EpochSlot())
 	}
-	if mega.ReadyWords() != 2 {
-		t.Fatalf("ReadyWords = %d, want 2", mega.ReadyWords())
+	if mega.ReadyWords() != 3 {
+		t.Fatalf("ReadyWords = %d, want 3", mega.ReadyWords())
 	}
 
 	r := rand.New(rand.NewPCG(21, 22))
@@ -506,26 +508,39 @@ func TestMegakernelMutations(t *testing.T) {
 		}
 	})
 
-	// Mutation 2: corrupted need count (need + 1) exceeds producer signals.
+	// Mutation 2: corrupted need count (need + 1) exceeds producer
+	// signals. The wait ends at its deadline, raises the cause in the abort
+	// word, and the consumer stage returns without writing its output.
 	t.Run("corrupted_need_too_high", func(t *testing.T) {
 		parallelTest(t)
-		orig := fmt.Sprintf("eg_ready_wait(&ready[0], epoch, %d);", need)
-		mut := fmt.Sprintf("eg_ready_wait(&ready[0], epoch, %d);", need+1)
+		orig := fmt.Sprintf("eg_ready_wait(&ready[0], epoch, %d, eg_abort);", need)
+		mut := fmt.Sprintf("eg_ready_wait(&ready[0], epoch, %d, eg_abort);", need+1)
 		if !strings.Contains(baseSrc, orig) {
 			t.Fatalf("missing %q in source", orig)
 		}
 		msrc := strings.Replace(baseSrc, orig, mut, 1)
-		_, _, err := runMegakernelSourceEpochs(t, mega, msrc, envs[:1])
-		if err == nil {
-			t.Fatal("corrupted need+1 succeeded; expected timeout/wait error")
+		outs, ready, err := runMegakernelSourceEpochs(t, mega, msrc, envs[:1])
+		if err != nil {
+			t.Fatalf("corrupted need+1: %v; want the wait to end at its deadline", err)
+		}
+		if got := uint32(ready[mega.AbortSlot()]); got != stepdesc.AbortDeadline {
+			t.Fatalf("abort word = %d, want stepdesc.AbortDeadline (%d)", got, stepdesc.AbortDeadline)
+		}
+		for i, v := range outs[0] {
+			if !math.IsNaN(v) {
+				t.Fatalf("out[%d] = %g after the consumer's wait timed out; want the poison left in place", i, v)
+			}
 		}
 	})
 
 	// Mutation 3: corrupted need count (need - 1) waits for fewer producers than stage 0 launches.
 	t.Run("corrupted_need_too_low", func(t *testing.T) {
 		parallelTest(t)
-		orig := fmt.Sprintf("eg_ready_wait(&ready[0], epoch, %d);", need)
-		mut := fmt.Sprintf("eg_ready_wait(&ready[0], epoch, %d);", need-1)
+		orig := fmt.Sprintf("eg_ready_wait(&ready[0], epoch, %d, eg_abort);", need)
+		mut := fmt.Sprintf("eg_ready_wait(&ready[0], epoch, %d, eg_abort);", need-1)
+		if !strings.Contains(baseSrc, orig) {
+			t.Fatalf("missing %q in source", orig)
+		}
 		msrc := strings.Replace(baseSrc, orig, mut, 1)
 		_, _, err := runMegakernelSourceEpochs(t, mega, msrc, envs[:1])
 		if err == nil {
@@ -537,8 +552,11 @@ func TestMegakernelMutations(t *testing.T) {
 	// intermediate buffer poisoned with NaN.
 	t.Run("stale_epoch_wait", func(t *testing.T) {
 		parallelTest(t)
-		orig := fmt.Sprintf("eg_ready_wait(&ready[0], epoch, %d);", need)
-		mut := fmt.Sprintf("eg_ready_wait(&ready[0], 1u, %d);", need)
+		orig := fmt.Sprintf("eg_ready_wait(&ready[0], epoch, %d, eg_abort);", need)
+		mut := fmt.Sprintf("eg_ready_wait(&ready[0], 1u, %d, eg_abort);", need)
+		if !strings.Contains(baseSrc, orig) {
+			t.Fatalf("missing %q in source", orig)
+		}
 		msrc := strings.Replace(baseSrc, orig, mut, 1)
 		outs, _, err := runMegakernelSourceEpochs(t, mega, msrc, envs)
 		if err != nil {
@@ -728,8 +746,8 @@ func TestMegakernelDeviceEpoch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if mega.EpochSlot() != 1 || mega.ReadyWords() != 2 {
-		t.Fatalf("EpochSlot=%d ReadyWords=%d, want 1 and 2", mega.EpochSlot(), mega.ReadyWords())
+	if mega.EpochSlot() != 1 || mega.ReadyWords() != 3 {
+		t.Fatalf("EpochSlot=%d ReadyWords=%d, want 1 and 3", mega.EpochSlot(), mega.ReadyWords())
 	}
 	src, err := mega.Source()
 	if err != nil {
@@ -1059,8 +1077,8 @@ func TestMegakernelFullLayer(t *testing.T) {
 	if len(mega.Stages) != 5 {
 		t.Fatalf("len(mega.Stages) = %d, want 5", len(mega.Stages))
 	}
-	if mega.EpochSlot() != 4 || mega.ReadyWords() != 5 {
-		t.Fatalf("EpochSlot=%d ReadyWords=%d, want 4 and 5", mega.EpochSlot(), mega.ReadyWords())
+	if mega.EpochSlot() != 4 || mega.ReadyWords() != 6 {
+		t.Fatalf("EpochSlot=%d ReadyWords=%d, want 4 and 6", mega.EpochSlot(), mega.ReadyWords())
 	}
 	if mega.Stages[1].Threads != 128 || mega.Stages[2].Threads != 128 {
 		t.Fatalf("RoPE/Attention Threads = (%d, %d), want (128, 128)", mega.Stages[1].Threads, mega.Stages[2].Threads)
@@ -1137,7 +1155,7 @@ func ExamplePlan_Megakernel() {
 	grid, block := mega.Grid()
 	fmt.Println(len(mega.Stages), grid, block, mega.ReadyWords())
 	// Output:
-	// 2 [65 1 1] [256 1 1] 2
+	// 2 [65 1 1] [256 1 1] 3
 }
 
 func runTracedMegakernelEpochs(t *testing.T, m Megakernel, src string, envs []map[string]Value, flags ...string) ([][]float64, []uint64, []byte, error) {

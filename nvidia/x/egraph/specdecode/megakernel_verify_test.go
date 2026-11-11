@@ -175,7 +175,7 @@ func TestFinalHeadVerifySampleMegakernelBuildAndSource(t *testing.T) {
 	// Verify required device symbols and primitives in emitted CUDA source.
 	wantSubstrings := []string{
 		"EG_DEV void eg_spec_grammar_verify_sample_dev(",
-		fmt.Sprintf("eg_ready_wait(&ready[%d], epoch, %d);", mega.HeadReadySlot, mega.HeadBlocks),
+		fmt.Sprintf("eg_ready_wait(&ready[%d], epoch, %d, eg_abort);", mega.HeadReadySlot, mega.HeadBlocks),
 		fmt.Sprintf("eg_ready_signal(&ready[%d], epoch, 1);", mega.HeadReadySlot),
 		"(vocab_bitmask[v >> 5] >> (v & 31)) & 1u",
 		"-INFINITY",

@@ -20,12 +20,11 @@ func TestReadySysPreludeEmission(t *testing.T) {
 			wantStr: "peer_atomic",
 			wantSub: []string{
 				"EG_DEV void eg_ready_signal_sys(unsigned long long* slot, unsigned int epoch, unsigned int units = 1)",
-				"EG_DEV void eg_ready_wait_sys(unsigned long long* slot, unsigned int epoch, unsigned int need)",
+				"EG_DEV unsigned eg_ready_wait_sys(unsigned long long* slot, unsigned int epoch, unsigned int need, unsigned* abort)",
 				`asm volatile("fence.acq_rel.sys;" ::: "memory");`,
 				`atomicMax(slot, (unsigned long long)epoch << 32);`,
 				`atomicAdd_system(slot, (unsigned long long)units);`,
-				`asm volatile("ld.acquire.sys.global.u64 %0, [%1];" : "=l"(v) : "l"(slot) : "memory");`,
-				`__nanosleep(ns);`,
+				`eg_wait_ge<true>(slot, want, eg_now_ns() + EG_READY_BUDGET_NS, abort, 0ull);`,
 				`eg_emu_ready_signal(slot, epoch, units);`,
 				`eg_emu_ready_wait(slot, epoch, need);`,
 			},
@@ -39,14 +38,13 @@ func TestReadySysPreludeEmission(t *testing.T) {
 			wantStr: "multimem",
 			wantSub: []string{
 				"EG_DEV void eg_ready_signal_sys(unsigned long long* slot, unsigned int epoch, unsigned int units = 1)",
-				"EG_DEV void eg_ready_wait_sys(unsigned long long* slot, unsigned int epoch, unsigned int need)",
+				"EG_DEV unsigned eg_ready_wait_sys(unsigned long long* slot, unsigned int epoch, unsigned int need, unsigned* abort)",
 				`asm volatile("fence.acq_rel.sys;" ::: "memory");`,
 				`atomicMax(slot, (unsigned long long)epoch << 32);`,
 				`#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900 && !defined(EG_HOST_EMU)`,
 				`asm volatile("multimem.red.release.sys.global.add.u64 [%0], %1;" :: "l"(slot), "l"((unsigned long long)units) : "memory");`,
 				`atomicAdd_system(slot, (unsigned long long)units);`,
-				`asm volatile("ld.acquire.sys.global.u64 %0, [%1];" : "=l"(v) : "l"(slot) : "memory");`,
-				`__nanosleep(ns);`,
+				`eg_wait_ge<true>(slot, want, eg_now_ns() + EG_READY_BUDGET_NS, abort, 0ull);`,
 				`eg_emu_ready_signal(slot, epoch, units);`,
 				`eg_emu_ready_wait(slot, epoch, need);`,
 			},
@@ -97,9 +95,9 @@ func TestReadySysEpochBarrierSource(t *testing.T) {
 			},
 			wantNeed: 8,
 			wantSub: []string{
-				"EG_DEV void sys_epoch_barrier_sync(unsigned long long* ready, unsigned int epoch)",
+				"EG_DEV unsigned sys_epoch_barrier_sync(unsigned long long* ready, unsigned int epoch, unsigned* eg_abort)",
 				"eg_ready_signal_sys(&ready[1], epoch, 1);",
-				"eg_ready_wait_sys(&ready[1], epoch, 8);",
+				"eg_cause = eg_ready_wait_sys(&ready[1], epoch, 8, eg_abort);",
 				"__global__ void __launch_bounds__(256) sys_epoch_barrier(",
 				"const dim3 grid(8), block(256);",
 				"atomicAdd_system",
@@ -116,9 +114,9 @@ func TestReadySysEpochBarrierSource(t *testing.T) {
 			},
 			wantNeed: 8,
 			wantSub: []string{
-				"EG_DEV void tp4_nvls_barrier_sync(unsigned long long* ready, unsigned int epoch)",
+				"EG_DEV unsigned tp4_nvls_barrier_sync(unsigned long long* ready, unsigned int epoch, unsigned* eg_abort)",
 				"eg_ready_signal_sys(&ready[3], epoch, 1);",
-				"eg_ready_wait_sys(&ready[3], epoch, 8);",
+				"eg_cause = eg_ready_wait_sys(&ready[3], epoch, 8, eg_abort);",
 				"multimem.red.release.sys.global.add.u64",
 				"ld.acquire.sys.global.u64",
 				"fence.acq_rel.sys;",
@@ -135,7 +133,7 @@ func TestReadySysEpochBarrierSource(t *testing.T) {
 			wantNeed: 8,
 			wantSub: []string{
 				"eg_ready_signal_sys(&ready[0], epoch, 1);",
-				"eg_ready_wait_sys(&ready[0], epoch, 8);",
+				"eg_cause = eg_ready_wait_sys(&ready[0], epoch, 8, eg_abort);",
 				"const dim3 grid(8), block(256);",
 			},
 		},
@@ -211,10 +209,11 @@ __global__ void sys_allreduce_pipe(const float* in, float* shared_sum, float* ou
         return;
     }
     // Consumer CTAs wait at system scope until all %[1]d producer CTAs across all ranks signal.
+    unsigned cause = 0u;
     if (tid == 0) {
-        eg_ready_wait_sys(&ready[0], epoch, %[1]d);
+        cause = eg_ready_wait_sys(&ready[0], epoch, %[1]d, eg_ready_abort(ready, 1));
     }
-    __syncthreads();
+    if (eg_ready_gate(cause) != 0u) return;
     const int cid = bid - %[1]d;
     out[cid * 32 + tid] = shared_sum[tid] + (float)(cid + 1);
 }
@@ -235,7 +234,7 @@ __global__ void sys_allreduce_pipe(const float* in, float* shared_sum, float* ou
 				emuBuf{"sum2", "float", make([]byte, 4*32)},
 				emuBuf{"out1", "float", poison(4 * totalBlocks * 32)},
 				emuBuf{"out2", "float", poison(4 * totalBlocks * 32)},
-				emuBuf{"ready", "unsigned long long", make([]byte, 8)},
+				emuBuf{"ready", "unsigned long long", make([]byte, 16)},
 			)
 
 			for ep, outName := range []string{"out1", "out2"} {

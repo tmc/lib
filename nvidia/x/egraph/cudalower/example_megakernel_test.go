@@ -122,7 +122,7 @@ func ExampleBuildFullLayerMegakernel() {
 	}
 	fmt.Printf("name=%s stages=%d s2=%s s3=%s ready_words=%d\n",
 		mega.Name, len(mega.Stages), mega.Stages[2].Name, mega.Stages[3].Name, mega.ReadyWords())
-	// Output: name=llama_2l_mega stages=18 s2=l0_rope_kv s3=l0_paged_attn ready_words=18
+	// Output: name=llama_2l_mega stages=18 s2=l0_rope_kv s3=l0_paged_attn ready_words=19
 }
 
 func ExampleBuildWarpSpecializedMegakernel() {

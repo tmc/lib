@@ -89,8 +89,6 @@ func TestWaits(t *testing.T) {
 // eg_grid_barrier and delete its line.
 var unboundedWaits = map[string]int{
 	"nvidia/x/egraph/contextparallel/pipeline_3d.go:eg_pp3d_p2p_wait_sys":   1,
-	"nvidia/x/egraph/cudalower/ready.go:eg_ready_wait":                      1,
-	"nvidia/x/egraph/cudalower/ready_sys.go:eg_ready_wait_sys":              2,
 	"nvidia/x/egraph/expertparallel/tbo_megakernel.go:%[1]s_tbo_megakernel": 2,
 	"nvidia/x/nvl72/ep_megakernel.go:%[1]s":                                 2,
 	"nvidia/x/nvl72/ep_megakernel.go:eg_rack_ep_c2c_doorbell_handoff":       1,

@@ -453,6 +453,17 @@ func emitArchHardwareDispatchHelper(plan ArchDispatchPlan) string {
 	return b.String()
 }
 
+// AbortSlot returns the index in the ready counter array of the abort
+// word, one past the highest slot an instruction waits on or signals.
+// The ready array must hold AbortSlot()+1 words.
+func (m MultiArchMegakernel) AbortSlot() int {
+	n := 0
+	for _, inst := range m.Instructions {
+		n = max(n, inst.WaitSlot+1, inst.SigSlot+1)
+	}
+	return n
+}
+
 // CUDA returns the architecture-specialized persistent op-queue megakernel
 // device source (with [ReadyPrelude], without [Prelude]).
 func (m MultiArchMegakernel) CUDA() (string, error) {
@@ -493,6 +504,7 @@ func (m MultiArchMegakernel) CUDA() (string, error) {
 	fmt.Fprintf(&b, "    constexpr unsigned int OP_QUEUE[NUM_OPS] = {%s};\n", strings.Join(opLiterals, ", "))
 	fmt.Fprintf(&b, "    constexpr int WAIT_SLOTS[NUM_OPS] = {%s};\n", strings.Join(waitLiterals, ", "))
 	fmt.Fprintf(&b, "    constexpr int SIG_SLOTS[NUM_OPS] = {%s};\n", strings.Join(sigLiterals, ", "))
+	fmt.Fprintf(&b, "    unsigned* const eg_abort = eg_ready_abort(ready, %d);\n", m.AbortSlot())
 	b.WriteString(`    (void)PIPELINE_STAGES; (void)TMEM_COLS; (void)PROD_MAX_REGS; (void)CONS_MAX_REGS;
     const int tid = (int)threadIdx.x;
     if (blockIdx.x != 0 || num_tokens <= 0) return;
@@ -521,10 +533,11 @@ func (m MultiArchMegakernel) CUDA() (string, error) {
         const int sig_slot = SIG_SLOTS[pc];
 
         if (wait_slot >= 0) {
+            unsigned eg_cause = 0u;
             if (tid == 0) {
-                eg_ready_wait(&ready[wait_slot], epoch, 1u);
+                eg_cause = eg_ready_wait(&ready[wait_slot], epoch, 1u, eg_abort);
             }
-            __syncthreads();
+            if (eg_ready_gate(eg_cause) != 0u) return;
         }
 
         if (op == 1u) {

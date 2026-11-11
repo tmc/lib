@@ -1,5 +1,12 @@
 package cudalower
 
+import (
+	"fmt"
+	"strings"
+
+	"github.com/tmc/lib/nvidia/x/stepwait"
+)
+
 // ReadyPrelude holds the device and host-emulated primitives for epoch-tagged
 // ready counters inside persistent multi-stage megakernels, following
 // nvidia/x/cudaready/ready.cuh.
@@ -11,12 +18,23 @@ package cudalower
 // eg_ready_signal(&ready[slot], epoch, 1) from thread 0 (which issues
 // __threadfence(), advances the slot to epoch << 32 via atomicMax, and adds
 // units via atomicAdd). A consumer stage calls
-// eg_ready_wait(&ready[slot], epoch, need) from thread 0 (which polls with
-// relaxed GPU-scope loads and exponential nanosleep backoff, then issues
-// fence.acq_rel.gpu) before __syncthreads() and reading the intermediate
-// buffer.
-const ReadyPrelude = `#ifndef EG_READY_PRELUDE
+// eg_ready_wait(&ready[slot], epoch, need, abort) from thread 0 (which polls with
+// acquire loads, then issues fence.acq_rel.gpu), and the CTA passes the
+// cause through eg_ready_gate before reading the intermediate buffer.
+//
+// Every wait is bounded: it ends after EG_READY_BUDGET_NS nanoseconds
+// (10 s unless defined first) with stepdesc.AbortDeadline, or as soon as
+// the abort word holds a cause, and a CTA that gets a cause from
+// eg_ready_gate returns without running or signaling its stage. The waits
+// are [stepwait]'s, which ReadyPrelude begins with.
+var ReadyPrelude = stepwait.Header() + readyPrelude
+
+const readyPrelude = `#ifndef EG_READY_PRELUDE
 #define EG_READY_PRELUDE
+
+#ifndef EG_READY_BUDGET_NS
+#define EG_READY_BUDGET_NS 10000000000ull
+#endif
 
 #if defined(EG_HOST_EMU)
 #define EG_READY_STAGE(slot, epoch, expected, ptr, bytes) \
@@ -65,26 +83,47 @@ EG_DEV void eg_ready_signal(unsigned long long* slot, unsigned int epoch, unsign
 #endif
 }
 
-// eg_ready_wait spins until *slot holds at least need units in epoch, then
-// orders subsequent reads after the producers' global stores.
-EG_DEV void eg_ready_wait(unsigned long long* slot, unsigned int epoch, unsigned int need) {
+// eg_ready_wait waits, for at most EG_READY_BUDGET_NS, until *slot holds
+// at least need units in epoch, then orders subsequent reads after the
+// producers' global stores. It returns zero, or the cause it ended with,
+// which *abort then holds: one already there, or STEPDESC_ABORT_DEADLINE.
+EG_DEV unsigned eg_ready_wait(unsigned long long* slot, unsigned int epoch, unsigned int need, unsigned* abort) {
 #if defined(EG_NO_READY_WAIT)
     (void)slot;
     (void)epoch;
     (void)need;
-#elif defined(EG_HOST_EMU)
+    (void)abort;
+    return 0u;
+#else
+    if (need == 0) return 0u;
+    const unsigned long long want = ((unsigned long long)epoch << 32) | need;
+    const unsigned c = eg_wait_ge(slot, want, eg_now_ns() + EG_READY_BUDGET_NS, abort, 0ull);
+    if (c != 0u) return c;
+#if defined(EG_HOST_EMU)
     eg_emu_ready_wait(slot, epoch, need);
 #else
-    if (need == 0) return;
-    const unsigned long long want = ((unsigned long long)epoch << 32) | need;
-    for (unsigned int ns = 64; ; ns = ns < 1024 ? 2 * ns : ns) {
-        unsigned long long v;
-        asm volatile("ld.relaxed.gpu.global.u64 %0, [%1];" : "=l"(v) : "l"(slot) : "memory");
-        if (v >= want) break;
-        __nanosleep(ns);
-    }
     asm volatile("fence.acq_rel.gpu;" ::: "memory");
 #endif
+    return 0u;
+#endif
+}
+
+// eg_ready_gate returns, alike in every thread of the CTA, the cause
+// thread 0 passes it; the other threads' arguments are ignored. Every
+// thread of the CTA must call it.
+EG_DEV unsigned eg_ready_gate(unsigned cause) {
+    STEPWAIT_SHARED(unsigned, eg_ready_gate_cause);
+    if (threadIdx.x == 0) eg_ready_gate_cause[0] = cause;
+    __syncthreads();
+    const unsigned c = eg_ready_gate_cause[0];
+    __syncthreads();
+    return c;
+}
+
+// eg_ready_abort returns the abort word of a ready counter array: the low
+// half of ready[slot].
+EG_DEV unsigned* eg_ready_abort(unsigned long long* ready, unsigned int slot) {
+    return reinterpret_cast<unsigned*>(ready + slot);
 }
 
 #endif // EG_READY_PRELUDE
@@ -100,4 +139,28 @@ func PackReadyWord(epoch, count uint32) uint64 {
 // components.
 func UnpackReadyWord(word uint64) (epoch, count uint32) {
 	return uint32(word >> 32), uint32(word)
+}
+
+// A readyWait is a wait for need units on ready slot Slot.
+type readyWait struct {
+	Slot, Need int
+	Sys        bool // a system-scope wait, eg_ready_wait_sys
+}
+
+// readyWaitCUDA returns the statements, indented by ind, by which a CTA
+// waits on each of waits in turn: thread 0 waits until one ends with a
+// cause, and then every thread returns if one did. The code reads the
+// abort word from eg_abort.
+func readyWaitCUDA(ind string, waits []readyWait) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s{\n%s    unsigned eg_cause = 0u;\n%s    if (threadIdx.x == 0) {\n", ind, ind, ind)
+	for _, w := range waits {
+		fn := "eg_ready_wait"
+		if w.Sys {
+			fn = "eg_ready_wait_sys"
+		}
+		fmt.Fprintf(&b, "%s        if (eg_cause == 0u) eg_cause = %s(&ready[%d], epoch, %d, eg_abort);\n", ind, fn, w.Slot, w.Need)
+	}
+	fmt.Fprintf(&b, "%s    }\n%s    if (eg_ready_gate(eg_cause) != 0u) return;\n%s}\n", ind, ind, ind)
+	return b.String()
 }

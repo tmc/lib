@@ -36,7 +36,7 @@ func (m SysBarrierMode) String() string {
 // system-scope (.sys) epoch-tagged ready counters over peer-mapped global
 // memory using fence.acq_rel.sys, atomicAdd_system, and
 // ld.acquire.sys.global.u64.
-const ReadySysPreludePeer = ReadyPrelude + `
+var ReadySysPreludePeer = ReadyPrelude + `
 #ifndef EG_READY_SYS_PRELUDE
 #define EG_READY_SYS_PRELUDE
 
@@ -53,26 +53,29 @@ EG_DEV void eg_ready_signal_sys(unsigned long long* slot, unsigned int epoch, un
 #endif
 }
 
-// eg_ready_wait_sys spins with system-scope acquire loads
-// (ld.acquire.sys.global.u64) and exponential nanosleep backoff until *slot
-// holds at least need units in epoch, then issues fence.acq_rel.sys.
-EG_DEV void eg_ready_wait_sys(unsigned long long* slot, unsigned int epoch, unsigned int need) {
+// eg_ready_wait_sys is eg_ready_wait with system-scope acquire loads
+// (ld.acquire.sys.global.u64), ending with fence.acq_rel.sys: it waits,
+// for at most EG_READY_BUDGET_NS, until *slot holds at least need units
+// in epoch, and returns zero or the cause it ended with, which *abort
+// then holds.
+EG_DEV unsigned eg_ready_wait_sys(unsigned long long* slot, unsigned int epoch, unsigned int need, unsigned* abort) {
 #if defined(EG_NO_READY_WAIT)
     (void)slot;
     (void)epoch;
     (void)need;
-#elif defined(EG_HOST_EMU)
+    (void)abort;
+    return 0u;
+#else
+    if (need == 0) return 0u;
+    const unsigned long long want = ((unsigned long long)epoch << 32) | need;
+    const unsigned c = eg_wait_ge<true>(slot, want, eg_now_ns() + EG_READY_BUDGET_NS, abort, 0ull);
+    if (c != 0u) return c;
+#if defined(EG_HOST_EMU)
     eg_emu_ready_wait(slot, epoch, need);
 #else
-    if (need == 0) return;
-    const unsigned long long want = ((unsigned long long)epoch << 32) | need;
-    for (unsigned int ns = 64; ; ns = ns < 1024 ? 2 * ns : ns) {
-        unsigned long long v;
-        asm volatile("ld.acquire.sys.global.u64 %0, [%1];" : "=l"(v) : "l"(slot) : "memory");
-        if (v >= want) break;
-        __nanosleep(ns);
-    }
     asm volatile("fence.acq_rel.sys;" ::: "memory");
+#endif
+    return 0u;
 #endif
 }
 
@@ -83,7 +86,7 @@ EG_DEV void eg_ready_wait_sys(unsigned long long* slot, unsigned int epoch, unsi
 // system-scope (.sys) epoch-tagged ready counters over NVSwitch NVLS multicast
 // addresses using multimem.red.release.sys.global.add.u64 and
 // ld.acquire.sys.global.u64.
-const ReadySysPreludeMultimem = ReadyPrelude + `
+var ReadySysPreludeMultimem = ReadyPrelude + `
 #ifndef EG_READY_SYS_PRELUDE
 #define EG_READY_SYS_PRELUDE
 
@@ -104,26 +107,29 @@ EG_DEV void eg_ready_signal_sys(unsigned long long* slot, unsigned int epoch, un
 #endif
 }
 
-// eg_ready_wait_sys spins with system-scope acquire loads
-// (ld.acquire.sys.global.u64) and exponential nanosleep backoff until *slot
-// holds at least need units in epoch, then issues fence.acq_rel.sys.
-EG_DEV void eg_ready_wait_sys(unsigned long long* slot, unsigned int epoch, unsigned int need) {
+// eg_ready_wait_sys is eg_ready_wait with system-scope acquire loads
+// (ld.acquire.sys.global.u64), ending with fence.acq_rel.sys: it waits,
+// for at most EG_READY_BUDGET_NS, until *slot holds at least need units
+// in epoch, and returns zero or the cause it ended with, which *abort
+// then holds.
+EG_DEV unsigned eg_ready_wait_sys(unsigned long long* slot, unsigned int epoch, unsigned int need, unsigned* abort) {
 #if defined(EG_NO_READY_WAIT)
     (void)slot;
     (void)epoch;
     (void)need;
-#elif defined(EG_HOST_EMU)
+    (void)abort;
+    return 0u;
+#else
+    if (need == 0) return 0u;
+    const unsigned long long want = ((unsigned long long)epoch << 32) | need;
+    const unsigned c = eg_wait_ge<true>(slot, want, eg_now_ns() + EG_READY_BUDGET_NS, abort, 0ull);
+    if (c != 0u) return c;
+#if defined(EG_HOST_EMU)
     eg_emu_ready_wait(slot, epoch, need);
 #else
-    if (need == 0) return;
-    const unsigned long long want = ((unsigned long long)epoch << 32) | need;
-    for (unsigned int ns = 64; ; ns = ns < 1024 ? 2 * ns : ns) {
-        unsigned long long v;
-        asm volatile("ld.acquire.sys.global.u64 %0, [%1];" : "=l"(v) : "l"(slot) : "memory");
-        if (v >= want) break;
-        __nanosleep(ns);
-    }
     asm volatile("fence.acq_rel.sys;" ::: "memory");
+#endif
+    return 0u;
 #endif
 }
 
@@ -202,6 +208,8 @@ func (c SysEpochBarrierConfig) TotalNeed() int {
 // EmitSysEpochBarrierSource emits a CUDA C++ translation unit containing the
 // system-scope ready prelude for cfg.Mode, a device helper Name_sync, a
 // standalone barrier kernel Name, and host launchers Name_launch / Name_run.
+// Name_sync(ready, epoch, abort) returns zero, or alike in every thread of
+// the CTA the cause the barrier ended with, which *abort then holds.
 func EmitSysEpochBarrierSource(cfg SysEpochBarrierConfig) (string, error) {
 	cfg, err := cfg.norm()
 	if err != nil {
@@ -214,25 +222,26 @@ func EmitSysEpochBarrierSource(cfg SysEpochBarrierConfig) (string, error) {
 	b.WriteString(ReadySysPrelude(cfg.Mode))
 	fmt.Fprintf(&b, "\n// %s: system-scope (%s) epoch barrier across %d ranks (%d blocks/rank, slot %d, need %d).\n",
 		cfg.Name, cfg.Mode, cfg.WorldSize, cfg.BlocksPerRank, cfg.Slot, need)
-	fmt.Fprintf(&b, "EG_DEV void %s_sync(unsigned long long* ready, unsigned int epoch) {\n", cfg.Name)
+	fmt.Fprintf(&b, "EG_DEV unsigned %s_sync(unsigned long long* ready, unsigned int epoch, unsigned* eg_abort) {\n", cfg.Name)
 	b.WriteString("    __syncthreads();\n")
+	b.WriteString("    unsigned eg_cause = 0u;\n")
 	b.WriteString("    if (threadIdx.x == 0) {\n")
 	fmt.Fprintf(&b, "        eg_ready_signal_sys(&ready[%d], epoch, 1);\n", cfg.Slot)
-	fmt.Fprintf(&b, "        eg_ready_wait_sys(&ready[%d], epoch, %d);\n", cfg.Slot, need)
+	fmt.Fprintf(&b, "        eg_cause = eg_ready_wait_sys(&ready[%d], epoch, %d, eg_abort);\n", cfg.Slot, need)
 	b.WriteString("    }\n")
-	b.WriteString("    __syncthreads();\n")
+	b.WriteString("    return eg_ready_gate(eg_cause);\n")
 	b.WriteString("}\n\n")
 
-	fmt.Fprintf(&b, "__global__ void __launch_bounds__(256) %s(\n    unsigned long long* __restrict__ ready,\n    unsigned int epoch) {\n", cfg.Name)
-	fmt.Fprintf(&b, "    %s_sync(ready, epoch);\n", cfg.Name)
+	fmt.Fprintf(&b, "__global__ void __launch_bounds__(256) %s(\n    unsigned long long* __restrict__ ready,\n    unsigned int epoch,\n    unsigned* __restrict__ abort) {\n", cfg.Name)
+	fmt.Fprintf(&b, "    (void)%s_sync(ready, epoch, abort);\n", cfg.Name)
 	b.WriteString("}\n\n")
 
-	fmt.Fprintf(&b, "inline void %s_launch(unsigned long long* __restrict__ ready, unsigned int epoch, cudaStream_t stream) {\n", cfg.Name)
+	fmt.Fprintf(&b, "inline void %s_launch(unsigned long long* __restrict__ ready, unsigned int epoch, unsigned* __restrict__ abort, cudaStream_t stream) {\n", cfg.Name)
 	fmt.Fprintf(&b, "    const dim3 grid(%d), block(256);\n", totalBlocks)
-	fmt.Fprintf(&b, "    EG_LAUNCH(%s, grid, block, 0, stream, ready, epoch);\n", cfg.Name)
+	fmt.Fprintf(&b, "    EG_LAUNCH(%s, grid, block, 0, stream, ready, epoch, abort);\n", cfg.Name)
 	b.WriteString("}\n\n")
-	fmt.Fprintf(&b, "inline void %s_run(unsigned long long* __restrict__ ready, unsigned int epoch, cudaStream_t stream) {\n", cfg.Name)
-	fmt.Fprintf(&b, "    %s_launch(ready, epoch, stream);\n", cfg.Name)
+	fmt.Fprintf(&b, "inline void %s_run(unsigned long long* __restrict__ ready, unsigned int epoch, unsigned* __restrict__ abort, cudaStream_t stream) {\n", cfg.Name)
+	fmt.Fprintf(&b, "    %s_launch(ready, epoch, abort, stream);\n", cfg.Name)
 	b.WriteString("}\n")
 	return b.String(), nil
 }

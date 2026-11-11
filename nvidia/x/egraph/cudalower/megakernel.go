@@ -492,10 +492,28 @@ func (m Megakernel) EpochSlot() int {
 	return max(len(m.Stages)-1, 1)
 }
 
-// ReadyWords returns the number of uint64 words needed in the ready counter
-// buffer (inter-stage ready slots plus the device-resident epoch slot).
-func (m Megakernel) ReadyWords() int {
+// AbortSlot returns the index in the ready counter array of the abort
+// word, which the megakernel's waits read and raise causes into. Its low
+// 32 bits hold zero or a [stepdesc] cause; the host may store one to stop
+// the next launch, and must clear it after a stop.
+func (m Megakernel) AbortSlot() int {
 	return m.EpochSlot() + 1
+}
+
+// ReadyWords returns the number of uint64 words needed in the ready counter
+// buffer (inter-stage ready slots, the device-resident epoch slot and the
+// abort word).
+func (m Megakernel) ReadyWords() int {
+	return m.AbortSlot() + 1
+}
+
+// stageWaits returns the waits stage st makes before it runs.
+func (m Megakernel) stageWaits(st MegaStage) []readyWait {
+	var w []readyWait
+	for _, ws := range st.WaitSlots {
+		w = append(w, readyWait{Slot: ws, Need: m.Stages[ws].Blocks})
+	}
+	return w
 }
 
 // ReadyBytes returns the byte size of the ready counter buffer.
@@ -670,6 +688,7 @@ func (m Megakernel) cudaSource(lineInfo bool) (string, []StageLineSpan, error) {
 		m.Name, strings.Join(m.params(), ",\n    "))
 	b.WriteString("    const int eg_bid = blockIdx.x;\n")
 	fmt.Fprintf(&b, "    epoch = eg_ready_resolve_epoch(&ready[%d], epoch, %d);\n", m.EpochSlot(), grid[0])
+	fmt.Fprintf(&b, "    unsigned* const eg_abort = eg_ready_abort(ready, %d);\n", m.AbortSlot())
 
 	for _, st := range m.Stages {
 		gx, gy, gz := st.Grid[0], st.Grid[1], st.Grid[2]
@@ -680,12 +699,7 @@ func (m Megakernel) cudaSource(lineInfo bool) (string, []StageLineSpan, error) {
 		fmt.Fprintf(&b, "        const dim3 eg_gdim(%d, %d, %d);\n", gx, gy, gz)
 
 		if len(st.WaitSlots) > 0 {
-			b.WriteString("        if (threadIdx.x == 0) {\n")
-			for _, ws := range st.WaitSlots {
-				need := m.Stages[ws].Blocks
-				fmt.Fprintf(&b, "            eg_ready_wait(&ready[%d], epoch, %d);\n", ws, need)
-			}
-			b.WriteString("        }\n        __syncthreads();\n")
+			b.WriteString(readyWaitCUDA("        ", m.stageWaits(st)))
 		}
 
 		k := st.Kernel
@@ -1030,6 +1044,7 @@ func (m Megakernel) tracedCudaSource(lineInfo bool) (string, []StageLineSpan, er
 	b.WriteString("#endif\n")
 	b.WriteString("    const int eg_bid = blockIdx.x;\n")
 	fmt.Fprintf(&b, "    epoch = eg_ready_resolve_epoch(&ready[%d], epoch, %d);\n", m.EpochSlot(), grid[0])
+	fmt.Fprintf(&b, "    unsigned* const eg_abort = eg_ready_abort(ready, %d);\n", m.AbortSlot())
 
 	for _, st := range m.Stages {
 		gx, gy, gz := st.Grid[0], st.Grid[1], st.Grid[2]
@@ -1040,12 +1055,7 @@ func (m Megakernel) tracedCudaSource(lineInfo bool) (string, []StageLineSpan, er
 		fmt.Fprintf(&b, "        const dim3 eg_gdim(%d, %d, %d);\n", gx, gy, gz)
 
 		if len(st.WaitSlots) > 0 {
-			b.WriteString("        if (threadIdx.x == 0) {\n")
-			for _, ws := range st.WaitSlots {
-				need := m.Stages[ws].Blocks
-				fmt.Fprintf(&b, "            eg_ready_wait(&ready[%d], epoch, %d);\n", ws, need)
-			}
-			b.WriteString("        }\n        __syncthreads();\n")
+			b.WriteString(readyWaitCUDA("        ", m.stageWaits(st)))
 		}
 
 		var callPrefix, callArgs string

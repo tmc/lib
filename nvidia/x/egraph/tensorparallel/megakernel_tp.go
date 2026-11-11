@@ -462,13 +462,15 @@ func (p *TPMegakernelPlan) rewriteSysBarriers(src string) string {
 		newSig := fmt.Sprintf("eg_ready_signal_sys(&ready[%d], epoch, 1);", slot)
 		src = strings.ReplaceAll(src, oldSig, newSig)
 
-		oldWait := fmt.Sprintf("eg_ready_wait(&ready[%d], epoch, %d);", slot, st.Blocks)
-		newWait := fmt.Sprintf("eg_ready_wait_sys(&ready[%d], epoch, %d);", slot, totalNeed)
+		oldWait := fmt.Sprintf("eg_ready_wait(&ready[%d], epoch, %d, eg_abort);", slot, st.Blocks)
+		newWait := fmt.Sprintf("eg_ready_wait_sys(&ready[%d], epoch, %d, eg_abort);", slot, totalNeed)
 		src = strings.ReplaceAll(src, oldWait, newWait)
 	}
 
 	// Offset rank-local intra-rank slots when Rank > 0 so all TP ranks can
 	// share a single ready counter array without intra-rank slot collisions.
+	// The abort word is not offset: every rank reads and raises causes in
+	// rank 0's, so a wait that times out on one rank stops them all.
 	if p.Rank > 0 && p.BaseReadyWords > 0 {
 		epochSlot := p.Megakernel.EpochSlot()
 		oldEpoch := fmt.Sprintf("eg_ready_resolve_epoch(&ready[%d],", epochSlot)
@@ -490,8 +492,8 @@ func (p *TPMegakernelPlan) rewriteSysBarriers(src string) string {
 			newSig := fmt.Sprintf("eg_ready_signal(&ready[%d], epoch, 1);", mapped)
 			src = strings.ReplaceAll(src, oldSig, newSig)
 
-			oldWait := fmt.Sprintf("eg_ready_wait(&ready[%d], epoch, %d);", s, st.Blocks)
-			newWait := fmt.Sprintf("eg_ready_wait(&ready[%d], epoch, %d);", mapped, st.Blocks)
+			oldWait := fmt.Sprintf("eg_ready_wait(&ready[%d], epoch, %d, eg_abort);", s, st.Blocks)
+			newWait := fmt.Sprintf("eg_ready_wait(&ready[%d], epoch, %d, eg_abort);", mapped, st.Blocks)
 			src = strings.ReplaceAll(src, oldWait, newWait)
 		}
 	}

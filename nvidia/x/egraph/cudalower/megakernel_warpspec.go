@@ -374,6 +374,7 @@ func (wm *WarpSpecializedMegakernel) buildCUDA() (string, error) {
 	b.WriteString("    }\n")
 
 	fmt.Fprintf(&b, "    epoch = eg_ready_resolve_epoch(&ready[%d], epoch, %d);\n", wm.EpochSlot(), grid[0])
+	fmt.Fprintf(&b, "    unsigned* const eg_abort = eg_ready_abort(ready, %d);\n", wm.AbortSlot())
 
 	for i, st := range wm.Stages {
 		gx, gy, gz := st.Grid[0], st.Grid[1], st.Grid[2]
@@ -394,12 +395,7 @@ func (wm *WarpSpecializedMegakernel) buildCUDA() (string, error) {
 		fmt.Fprintf(&b, "        const dim3 eg_gdim(%d, %d, %d);\n", gx, gy, gz)
 
 		if len(st.WaitSlots) > 0 {
-			b.WriteString("        if (threadIdx.x == 0) {\n")
-			for _, ws := range st.WaitSlots {
-				need := wm.Stages[ws].Blocks
-				fmt.Fprintf(&b, "            eg_ready_wait(&ready[%d], epoch, %d);\n", ws, need)
-			}
-			b.WriteString("        }\n        __syncthreads();\n")
+			b.WriteString(readyWaitCUDA("        ", wm.stageWaits(st)))
 		}
 
 		k := st.Kernel
