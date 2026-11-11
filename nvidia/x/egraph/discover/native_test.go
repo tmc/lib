@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
+
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
@@ -211,10 +213,9 @@ func TestDiscoverNativeQualification(t *testing.T) {
 	if err := os.WriteFile(cu, []byte(buildDiscoverNativeHarness(t)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	if out, err := exec.CommandContext(ctx, nvcc, "-std=c++17", "-O2", "-arch="+arch, "-Xptxas", "-v", cu, "-o", bin).CombinedOutput(); err != nil {
-		t.Fatalf("nvcc (%s, CUDA %s): %v\n%s", arch, cudaVer, err, out)
+		t.Fatalf("nvcc (%s, CUDA %s): %v\n%s", arch, cudaVer, testdeadline.Err(ctx, err), out)
 	} else if regexp.MustCompile(`[1-9][0-9]* bytes spill (stores|loads)`).Match(out) {
 		t.Errorf("ptxas reports spills:\n%s", out)
 	}
