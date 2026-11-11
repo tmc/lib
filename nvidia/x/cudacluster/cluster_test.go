@@ -622,3 +622,44 @@ func TestMapSharedRankTakesAnAddressNotAnOffset(t *testing.T) {
 		t.Error("MapSharedRank with no base operand = nil error, want failure")
 	}
 }
+
+// TestFixtureLimitsFromTable checks that the reduction fixture plans its
+// shared memory against its target's per-CTA limits from cudadevicetable,
+// never above the opt-in limit and never another target's.
+func TestFixtureLimitsFromTable(t *testing.T) {
+	tests := []struct {
+		target          string
+		static, dynamic int64
+		wantErr         bool
+	}{
+		{target: "sm_121a", static: 48 << 10, dynamic: 99 << 10},
+		{target: "sm_90a", static: 48 << 10, dynamic: 227 << 10},
+		{target: "sm_100a", static: 48 << 10, dynamic: 227 << 10},
+		{target: "sm_107a", wantErr: true},
+		{target: "sm_90", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.target, func(t *testing.T) {
+			l, err := fixtureLimits(tt.target)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("fixtureLimits(%q) = %+v, want error", tt.target, l)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if l.StaticMax != tt.static || l.DynamicMax != tt.dynamic || l.TotalMax != tt.dynamic {
+				t.Errorf("fixtureLimits(%q) = %+v, want static %d, dynamic and total %d", tt.target, l, tt.static, tt.dynamic)
+			}
+			p, err := cudadevicetable.LookupProfile(tt.target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if l.TotalMax > p.SharedPerBlockOptin.Value {
+				t.Errorf("TotalMax %d is above the opt-in limit %d", l.TotalMax, p.SharedPerBlockOptin.Value)
+			}
+		})
+	}
+}

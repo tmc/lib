@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cudadevicetable"
 	"github.com/tmc/lib/nvidia/x/cudashared"
 )
 
@@ -34,6 +35,21 @@ const (
 	MutantNoSync Mutant = "no-sync"
 )
 
+// fixtureLimits returns the shared memory one CTA may use on target: the
+// static and opt-in limits of target's cudadevicetable profile.
+func fixtureLimits(target string) (cudashared.Limits, error) {
+	p, err := cudadevicetable.LookupProfile(target)
+	if err != nil {
+		return cudashared.Limits{}, fmt.Errorf("cudacluster: shared memory limits: %w", err)
+	}
+	return cudashared.Limits{
+		StaticMax:  p.SharedPerBlock.Value,
+		DynamicMax: p.SharedPerBlockOptin.Value,
+		TotalMax:   p.SharedPerBlockOptin.Value,
+		Source:     "cudadevicetable " + p.Target + " " + p.Product,
+	}, nil
+}
+
 // ReductionFixture returns CUDA C++ for the all-to-one reduction: every CTA in
 // a cluster publishes a distinguishable seed into its own shared window, the
 // cluster synchronizes, and rank 0 reads every peer's window and sums them.
@@ -59,15 +75,19 @@ func ReductionFixture(target string, clusterSize int, mut Mutant) (string, error
 		return "", fmt.Errorf("cudacluster: unknown mutant %q", mut)
 	}
 
-	plan, err := cudashared.NewPlan(cudashared.Limits{StaticMax: 49152, DynamicMax: 102400, TotalMax: 102400, Source: "fixture"})
+	c, err := Open(target)
+	if err != nil {
+		return "", err
+	}
+	limits, err := fixtureLimits(target)
+	if err != nil {
+		return "", err
+	}
+	plan, err := cudashared.NewPlan(limits)
 	if err != nil {
 		return "", err
 	}
 	region, err := plan.Add(cudashared.Request{Name: "window", Size: 4, Alignment: 4})
-	if err != nil {
-		return "", err
-	}
-	c, err := Open(target)
 	if err != nil {
 		return "", err
 	}
