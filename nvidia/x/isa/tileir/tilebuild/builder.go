@@ -265,41 +265,21 @@ func (b *Builder) Broadcast(x string, dstTy tileir.Type) string {
 
 // ExtendU64 emits cuda_tile.exti zero-extending the integer tile x to i64.
 func (b *Builder) ExtendU64(x string, shape []int64) string {
-	res := b.Name("exti")
-	ty := tileir.NewTile(shape, tileir.Int64)
-	b.Emit([]string{res}, "exti", []string{x}, "{signedness = unsigned}", ty)
-	return res
+	return b.ExtI(x, false, tileir.NewTile(shape, tileir.Int64))
 }
 
 // OffsetPtr emits the pointers basePtr+idxI64 as a tile of the given
 // shape. basePtr is a scalar pointer to f32, reshaped and broadcast to
 // shape first; idxI64 is an i64 tile of that shape counting elements.
 func (b *Builder) OffsetPtr(basePtr, idxI64 string, shape []int64) string {
-	ptrTileTy := tileir.NewTile(shape, tileir.NewPointer(tileir.Float32))
-	baseTile := basePtr
-	if len(shape) > 0 {
-		if len(shape) == 1 && shape[0] == 1 {
-			baseTile = b.Reshape(basePtr, ptrTileTy)
-		} else {
-			r1 := b.Reshape(basePtr, tileir.NewTile([]int64{1}, tileir.NewPointer(tileir.Float32)))
-			baseTile = b.Broadcast(r1, ptrTileTy)
-		}
-	}
-	res := b.Name("ptr")
-	b.Emit([]string{res}, "offset", []string{baseTile, idxI64}, "", ptrTileTy)
-	return res
+	return b.OffsetPtrOf(tileir.Float32, basePtr, idxI64, shape)
 }
 
 // Load emits cuda_tile.load_ptr_tko of an f32 tile of the given shape
 // through ptrTile, ordered after tokIn. It returns the tile and the new
 // token.
 func (b *Builder) Load(ptrTile, tokIn string, shape []int64) (string, string) {
-	val := b.Name("ld")
-	tokOut := b.Name("tok")
-	ty := tileir.NewTile(shape, tileir.Float32)
-	tupleTy := tileir.NewFunction(nil, []tileir.Type{ty, tileir.Token})
-	b.Emit([]string{val, tokOut}, "load_ptr_tko", []string{ptrTile, tokIn}, "{memory_ordering_semantics = weak}", tupleTy)
-	return val, tokOut
+	return b.LoadOf(tileir.Float32, ptrTile, tokIn, shape)
 }
 
 // Store emits cuda_tile.store_ptr_tko of val through ptrTile, ordered
@@ -329,16 +309,12 @@ func (b *Builder) StoreMasked(ptrTile, val, mask, tokIn string) string {
 
 // Exp emits cuda_tile.exp with full rounding.
 func (b *Builder) Exp(x string, shape []int64) string {
-	res := b.Name("exp")
-	b.Emit([]string{res}, "exp", []string{x}, "{rounding_mode = full}", tileir.NewTile(shape, tileir.Float32))
-	return res
+	return b.ExpOf(x, tileir.NewTile(shape, tileir.Float32))
 }
 
 // Rsqrt emits cuda_tile.rsqrt.
 func (b *Builder) Rsqrt(x string, shape []int64) string {
-	res := b.Name("rsqrt")
-	b.Emit([]string{res}, "rsqrt", []string{x}, "", tileir.NewTile(shape, tileir.Float32))
-	return res
+	return b.RsqrtOf(x, tileir.NewTile(shape, tileir.Float32))
 }
 
 // Sigmoid emits 1/(1+exp(-x)).

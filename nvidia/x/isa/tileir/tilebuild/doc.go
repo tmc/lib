@@ -8,8 +8,11 @@
 // token, which the caller threads from [Builder.MakeToken] through every
 // load and store.
 //
-// The builder covers FP32 tiles, their i64 index arithmetic, and pointers
-// to FP32. It does not check its operands: use [tileir.Module.CheckOpTable]
+// The builder covers tiles of the integer types and of f16, bf16, f32 and
+// f64, pointers to them, integer and floating-point arithmetic, and the
+// conversions between them. The methods without a type in their
+// parameters, such as [Builder.Load], are for FP32. It does not check its
+// operands: use [tileir.Module.CheckOpTable]
 // and [tileir.Module.Verify] on the finished module.
 //
 // Basic usage:
