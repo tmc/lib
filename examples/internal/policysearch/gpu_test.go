@@ -209,7 +209,7 @@ func TestGreenSplitRejectedWithoutFit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	loose := SLO{TTFTP99: time.Hour, ITLP99: time.Hour}
+	loose := goodput.SLO{TTFTP99: time.Hour, ITLP99: time.Hour}
 	sc, err := (&Simulator{Config: pdsim.DefaultSimConfig(m, pdsim.LevelGPU, 1), SLO: loose}).Evaluate(c, gpuCells()[0])
 	if err != nil {
 		t.Fatal(err)
