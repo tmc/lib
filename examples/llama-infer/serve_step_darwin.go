@@ -50,6 +50,7 @@ type serveStep struct {
 	kernelResources                              map[string]serveKernelResource
 	rooflineCeiling                              *cudaotlp.RooflineCeiling
 	rooflineErrors                               uint64
+	rooflineUnavailable                          string // why rooflineCeiling is nil
 	dev                                          *cuda.Device
 	stream                                       *cuda.Stream
 	mod                                          *cuda.Module

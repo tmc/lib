@@ -49,11 +49,7 @@ func (s *serveStep) inspectKernelResources() error {
 	if err != nil {
 		return fmt.Errorf("serve resource device: %w", err)
 	}
-	arch := fmt.Sprintf("sm_%d%d", major, minor)
-	c, err := cudaroofline.LookupCeiling(arch, cudaroofline.DeviceResident)
-	if err == nil {
-		s.rooflineCeiling = &cudaotlp.RooflineCeiling{Architecture: arch, Residency: string(c.Residency), PeakMemoryGBps: c.PeakMemoryGBps, PeakTFLOPS: c.PeakTFLOPS, MemoryProvenance: string(c.MemoryProvenance), ComputeProvenance: string(c.ComputeProvenance)}
-	}
+	s.rooflineCeiling, s.rooflineUnavailable = servingCeiling(major, minor)
 	s.kernelResources = map[string]serveKernelResource{}
 	for _, name := range []string{"ServeEmbed", "ServeRMSNorm", "ServeRMSNormFP8", "ServeRoPEStore", "ServeAttention4", "ServeAttention8", "ServeAttentionCombine", "ServePrefillAttention", "ServeSwiGLU", "ServeSwiGLUFP8", "ServeArgmax", "ServeQuantRowsBF16ToFP8", "ServeScaleLogitsFP8"} {
 		k, err := s.mod.Function(name)
@@ -77,6 +73,17 @@ func (s *serveStep) inspectKernelResources() error {
 	return nil
 }
 
+// servingCeiling returns the roofline ceiling of a device of compute
+// capability major.minor, or, when cudaroofline has none, nil and why.
+func servingCeiling(major, minor int) (*cudaotlp.RooflineCeiling, string) {
+	arch := fmt.Sprintf("sm_%d%d", major, minor)
+	c, err := cudaroofline.LookupCeiling(arch, cudaroofline.DeviceResident)
+	if err != nil {
+		return nil, err.Error()
+	}
+	return &cudaotlp.RooflineCeiling{Architecture: arch, Residency: string(c.Residency), PeakMemoryGBps: c.PeakMemoryGBps, PeakTFLOPS: c.PeakTFLOPS, MemoryProvenance: string(c.MemoryProvenance), ComputeProvenance: string(c.ComputeProvenance)}, ""
+}
+
 func (s *serveStep) recordRooflineError(err error) {
 	atomic.AddUint64(&s.rooflineErrors, 1)
 	log.Printf("serve roofline enrichment: %v", err)
@@ -98,6 +105,16 @@ func (s *serveStep) enrichServingSpansBestEffort(spans []cudaotlp.Span, sh serve
 
 func (s *serveStep) enrichServingSpans(spans []cudaotlp.Span, sh serveShape) error {
 	if s.rooflineCeiling == nil {
+		// No ceiling for this device: say so on each kernel span rather
+		// than leaving the absence of roofline attributes unexplained.
+		if s.rooflineUnavailable != "" {
+			for i := range spans {
+				if spans[i].Attrs["span_kind"] == cudaotlp.SpanKindKernel {
+					spans[i].Attrs["roofline.memory_ceiling_provenance"] = "unknown"
+					spans[i].Attrs["roofline.compute_ceiling_provenance"] = "unknown"
+				}
+			}
+		}
 		return nil
 	}
 	cfg := s.cfg

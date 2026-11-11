@@ -106,13 +106,14 @@ const (
 // The output and down projections accumulate into the float32 residual
 // stream (beta = 1), so the residual adds cost nothing.
 type serveStep struct {
-	iketNoSubStages bool
-	telemetry       *gpuMonitor
-	verifying       bool // consecutive speculative rows use the single-row causal attention path
-	kernelResources map[string]serveKernelResource
-	rooflineCeiling *cudaotlp.RooflineCeiling
-	rooflineErrors  uint64
-	dev             *cuda.Device
+	iketNoSubStages     bool
+	telemetry           *gpuMonitor
+	verifying           bool // consecutive speculative rows use the single-row causal attention path
+	kernelResources     map[string]serveKernelResource
+	rooflineCeiling     *cudaotlp.RooflineCeiling
+	rooflineErrors      uint64
+	rooflineUnavailable string // why rooflineCeiling is nil
+	dev                 *cuda.Device
 	// runHook, if set, replaces device execution in runWith.
 	// Only tests set it.
 	runHook func(rows []serveRow, outputs []int) ([]int32, error)
