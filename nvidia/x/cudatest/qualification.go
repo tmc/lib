@@ -10,6 +10,8 @@ import (
 	"io/fs"
 	"math"
 	"math/big"
+	"os"
+	"os/exec"
 	"regexp"
 	"strings"
 	"time"
@@ -545,8 +547,25 @@ func qualificationBindingsEqual(a, b []QualificationFile) bool {
 	return true
 }
 
+// gpuLockPath returns the gpu-lock executable a native run must be wrapped in:
+// $GPU_LOCK if set, otherwise gpu-lock found on $PATH.
+func gpuLockPath() (string, error) {
+	if path := os.Getenv("GPU_LOCK"); path != "" {
+		return path, nil
+	}
+	path, err := exec.LookPath("gpu-lock")
+	if err != nil {
+		return "", fmt.Errorf("gpu-lock not found: set GPU_LOCK or add gpu-lock to PATH: %w", err)
+	}
+	return path, nil
+}
+
 func qualificationCommand(run QualificationRun, p QualificationPolicy) error {
-	if len(run.Command) < 10 || run.Command[0] != "/home/tmc/ml-explore/bin/gpu-lock" || run.Command[1] != "env" || !regexp.MustCompile(`^Test[A-Za-z0-9_]+$`).MatchString(run.Test) || !strings.HasPrefix(run.Package, "github.com/tmc/lib/nvidia/x/") {
+	lock, err := gpuLockPath()
+	if err != nil {
+		return err
+	}
+	if len(run.Command) < 10 || run.Command[0] != lock || run.Command[1] != "env" || !regexp.MustCompile(`^Test[A-Za-z0-9_]+$`).MatchString(run.Test) || !strings.HasPrefix(run.Package, "github.com/tmc/lib/nvidia/x/") {
 		return errors.New("missing exact native lock command/test")
 	}
 	i := 2

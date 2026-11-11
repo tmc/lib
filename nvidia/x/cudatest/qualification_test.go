@@ -43,8 +43,13 @@ func qualificationTestLog(t *testing.T, pkg, test, outcome string) []byte {
 	}
 	return b.Bytes()
 }
+
+// qualificationTestLock is the gpu-lock path the synthetic fixture records.
+const qualificationTestLock = "/opt/gpu-lock/bin/gpu-lock"
+
 func qualificationSyntheticFixture(t *testing.T) qualificationFixture {
 	t.Helper()
+	t.Setenv("GPU_LOCK", qualificationTestLock)
 	f := qualificationFixture{matrix: QualificationMatrix{Version: 1, SourceRevision: strings.Repeat("a", 40), Complete: true}, files: fstest.MapFS{}, records: map[string]QualificationRun{}}
 	kinds := []string{"copy", "address-space", "dsmem", "cupti-range", "cupti-pc"}
 	for _, kind := range kinds {
@@ -57,7 +62,7 @@ func qualificationSyntheticFixture(t *testing.T) qualificationFixture {
 		pkg := "github.com/tmc/lib/nvidia/x/cudatest"
 		name := "TestSyntheticQualification"
 		facts := QualificationFacts{PositiveRuns: 1, NegativeRuns: 1, Launches: 2, CompletedLaunches: 2, Synchronizations: 1, Expected: 1003, Checked: 1003, GuardsExpected: 2, GuardsChecked: 2, ScalarRuns: 1, VectorRuns: 1, CollapsedAliasRuns: 1, AliasRefusals: 1, ExplicitSharedCast: true, ABOutputsChecked: true, MatchedKernelInspection: true, RegistersA: 16, RegistersB: 18, RankGeometryMatched: true, PostReadOrdered: true, CooperativeOracleChecked: true, LocalWindowControlDetected: true, Offered: 150, User: 100, NonUser: 20, Dropped: 20, Unnamed: 10, ReferenceUser: 100, ExpectedActivity: 3, IsolationChecked: true, DropControlOffered: 1000, DropControlDropped: 900, WorkloadGeometryMatched: true, PrintedToleranceChecked: true}
-		run := QualificationRun{Version: 1, Kind: kind, Test: name, Package: pkg, Identity: id, Workload: workload, Inputs: inputs, Sources: sources, Artifacts: artifacts, Policy: policy, Log: qualificationTestFile(f.files, kind+"/go-test.json", qualificationTestLog(t, pkg, name, "pass")), Command: []string{"/home/tmc/ml-explore/bin/gpu-lock", "env", "GOWORK=off", "go", "test", "-tags=native", "-count=1", "-run", "^" + name + "$", "-json", "-timeout=1s", "./x/cudatest"}, Result: "pass", Native: true, WallMillis: 20, Facts: facts}
+		run := QualificationRun{Version: 1, Kind: kind, Test: name, Package: pkg, Identity: id, Workload: workload, Inputs: inputs, Sources: sources, Artifacts: artifacts, Policy: policy, Log: qualificationTestFile(f.files, kind+"/go-test.json", qualificationTestLog(t, pkg, name, "pass")), Command: []string{qualificationTestLock, "env", "GOWORK=off", "go", "test", "-tags=native", "-count=1", "-run", "^" + name + "$", "-json", "-timeout=1s", "./x/cudatest"}, Result: "pass", Native: true, WallMillis: 20, Facts: facts}
 		run.Facts.ConversionCountA = 1
 		if kind == "copy" {
 			run.Facts.CopyExecutions = 1
@@ -117,7 +122,7 @@ func TestNativeQualification_RejectsSkipAsPass(t *testing.T) {
 }
 
 func TestNativeQualification_ArtifactAndSourceBinding(t *testing.T) {
-	for _, mode := range []string{"source-tamper", "artifact-tamper", "receipt-tamper", "log-tamper", "policy-tamper", "revision", "run-binding", "observed-identity", "missing-driver", "missing-workload", "missing-hardware", "forged-lock", "wrong-selector", "wrong-package", "missing-timeout"} {
+	for _, mode := range []string{"source-tamper", "artifact-tamper", "receipt-tamper", "log-tamper", "policy-tamper", "revision", "run-binding", "observed-identity", "missing-driver", "missing-workload", "missing-hardware", "forged-lock", "other-lock", "no-lock", "wrong-selector", "wrong-package", "missing-timeout"} {
 		t.Run(mode, func(t *testing.T) {
 			f := qualificationSyntheticFixture(t)
 			switch mode {
@@ -147,6 +152,11 @@ func TestNativeQualification_ArtifactAndSourceBinding(t *testing.T) {
 				f.changeRun(t, 0, func(r *QualificationRun) {
 					r.Command = append(r.Command[:3], append([]string{"GPU_LOCK_HELD=1"}, r.Command[3:]...)...)
 				})
+			case "other-lock":
+				f.changeRun(t, 0, func(r *QualificationRun) { r.Command[0] = "/usr/local/bin/gpu-lock" })
+			case "no-lock":
+				t.Setenv("GPU_LOCK", "")
+				t.Setenv("PATH", t.TempDir())
 			case "wrong-selector":
 				f.changeRun(t, 0, func(r *QualificationRun) { r.Command[8] = ".*" })
 			case "wrong-package":
