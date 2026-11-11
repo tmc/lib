@@ -47,6 +47,12 @@
 // [KernelResource.ClusterSize] and [KernelResource.CTAPair] from the PTX,
 // which is where those facts are recorded.
 //
+// [BuildHierarchy] joins a kernel's CUBIN, SASS, shared and Tensor Memory
+// plans and hardware counters into a [Hierarchy]: for registers, shared
+// memory, Tensor Memory, L2 and device memory, how much there is, how much
+// one CTA declares and how many bytes the kernel moved, each value with
+// the [Basis] it came from.
+//
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia. Its API may change or be removed in patch releases.
 package cudaoccupancy
