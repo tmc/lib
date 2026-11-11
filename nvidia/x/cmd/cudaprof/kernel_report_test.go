@@ -862,3 +862,92 @@ func TestKernelReportCeilingSource(t *testing.T) {
 		t.Error("BuildKernelReport accepted a ceiling with no peaks")
 	}
 }
+
+func TestKernelReportMissingCounters(t *testing.T) {
+	// The full sample measures everything the report shows.
+	full, err := BuildKernelReport(sampleMegakernelInput("Full", 50000, 22000, 1.0e7, 28.5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(full.Unavailable) != 0 {
+		t.Errorf("full sample: Unavailable = %v, want none", full.Unavailable)
+	}
+
+	tests := []struct {
+		name     string
+		counters map[string]float64
+		noPC     bool
+		noSASS   bool
+		want     []string // unavailable
+		notWant  []string // available
+	}{
+		{
+			name:     "total only",
+			counters: map[string]float64{"dram__bytes.sum": 1e6},
+			want: []string{"memory_workload.hbm_read_bytes", "memory_workload.hbm_write_bytes",
+				"memory_workload.l2_traffic_bytes", "speed_of_light.l2_bandwidth_gbps", "memory_workload.l2_hit_rate_pct",
+				"memory_workload.global_load_efficiency_pct", "memory_workload.global_store_efficiency_pct"},
+			notWant: []string{"memory_workload.hbm_total_bytes", "speed_of_light.dram_bandwidth_gbps", "memory_workload.l1_shared_traffic_bytes", "warp_stalls.executed_instructions"},
+		},
+		{
+			name:     "read and write make total",
+			counters: map[string]float64{"dram__bytes_read.sum": 6e5, "dram__bytes_write.sum": 0},
+			notWant:  []string{"memory_workload.hbm_read_bytes", "memory_workload.hbm_write_bytes", "memory_workload.hbm_total_bytes"},
+		},
+		{
+			name:     "no dram",
+			counters: map[string]float64{"lts__t_sectors.sum": 1000},
+			want:     []string{"memory_workload.hbm_total_bytes", "speed_of_light.dram_bandwidth_gbps", "speed_of_light.dram_throughput_pct", "speed_of_light.classification"},
+			notWant:  []string{"memory_workload.l2_traffic_bytes"},
+		},
+		{
+			name:     "no sass records",
+			counters: map[string]float64{"dram__bytes.sum": 1e6},
+			noSASS:   true,
+			want:     []string{"source_attribution.total_sass_instructions", "source_attribution.total_executed_instructions"},
+			notWant:  []string{"warp_stalls.total_samples"},
+		},
+		{
+			name:     "no pc samples or sass records",
+			counters: map[string]float64{"dram__bytes.sum": 1e6},
+			noPC:     true,
+			noSASS:   true,
+			want: []string{"warp_stalls.total_samples", "source_attribution.total_pc_samples",
+				"source_attribution.total_sass_instructions", "memory_workload.l1_shared_traffic_bytes", "warp_stalls.executed_instructions"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := sampleMegakernelInput("K", 50000, 22000, 1.0e7, 28.5)
+			in.RangeResults = nil
+			in.Counters = maps.Clone(tt.counters)
+			in.Counters["sm__throughput.avg.pct_of_peak_sustained_elapsed"] = 28.5
+			if tt.noPC {
+				in.PCSamples, in.RequirePCSamples = nil, false
+			}
+			if tt.noSASS {
+				in.SASSRecords = nil
+			}
+			rep, err := BuildKernelReport(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, m := range tt.want {
+				if rep.Has(m) {
+					t.Errorf("Has(%q) = true, want unavailable", m)
+				}
+			}
+			for _, m := range tt.notWant {
+				if !rep.Has(m) {
+					t.Errorf("Has(%q) = false, want available", m)
+				}
+			}
+			if !rep.Has("memory_workload.hbm_read_bytes") && rep.MemoryWorkload.HBMReadBytes != 0 {
+				t.Errorf("HBMReadBytes = %v with no read counter", rep.MemoryWorkload.HBMReadBytes)
+			}
+			if tt.noSASS && rep.SourceAttribution.TotalSASSInstructions != 0 {
+				t.Errorf("TotalSASSInstructions = %d with no SASS records", rep.SourceAttribution.TotalSASSInstructions)
+			}
+		})
+	}
+}

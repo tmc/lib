@@ -381,24 +381,42 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 	}
 
 	// Section 2: Memory Workload Analysis (computed first so HBMTotalBytes
-	// feeds Section 1 roofline classification).
-	readBytes := counters["dram__bytes_read.sum"]
-	writeBytes := counters["dram__bytes_write.sum"]
-	totalHBMBytes := counters["dram__bytes.sum"]
-	if totalHBMBytes <= 0 && readBytes <= 0 && writeBytes <= 0 {
+	// feeds Section 1 roofline classification). A counter that is absent
+	// leaves its metric unavailable; one present and zero is a measured zero.
+	has := func(names ...string) bool {
+		for _, n := range names {
+			if v, ok := counters[n]; ok && !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 {
+				return true
+			}
+		}
+		return false
+	}
+	const (
+		dramRead     = "dram__bytes_read.sum"
+		dramWrite    = "dram__bytes_write.sum"
+		dramTotal    = "dram__bytes.sum"
+		missRead     = "lts__t_sectors_srcunit_tex_op_read_lookup_miss.sum"
+		missWrite    = "lts__t_sectors_srcunit_tex_op_write_lookup_miss.sum"
+		missTotal    = "lts__t_sectors_srcunit_tex_lookup_miss.sum"
+		effLoad      = "smsp__sass_average_data_bytes_per_sector_mem_global_op_ld"
+		effStore     = "smsp__sass_average_data_bytes_per_sector_mem_global_op_st"
+		l2HitCounter = "lts__t_sector_hit_rate.pct"
+	)
+	readBytes, haveRead := counters[dramRead], has(dramRead)
+	writeBytes, haveWrite := counters[dramWrite], has(dramWrite)
+	totalHBMBytes, haveTotal := counters[dramTotal], has(dramTotal)
+	if totalHBMBytes <= 0 && readBytes <= 0 && writeBytes <= 0 && has(missRead, missWrite, missTotal) {
 		// Coherent unified-memory SoC fallback (for example GB10 / GB20B where
 		// backing LPDDR5x system memory traffic is measured by 32-byte L2 sector misses).
-		readBytes = counters["lts__t_sectors_srcunit_tex_op_read_lookup_miss.sum"] * 32.0
-		writeBytes = counters["lts__t_sectors_srcunit_tex_op_write_lookup_miss.sum"] * 32.0
-		totalHBMBytes = counters["lts__t_sectors_srcunit_tex_lookup_miss.sum"] * 32.0
+		readBytes, haveRead = counters[missRead]*32.0, has(missRead)
+		writeBytes, haveWrite = counters[missWrite]*32.0, has(missWrite)
+		totalHBMBytes, haveTotal = counters[missTotal]*32.0, has(missTotal)
 	}
-	if totalHBMBytes <= 0 {
-		totalHBMBytes = readBytes + writeBytes
-	} else if readBytes == 0 && writeBytes == 0 {
-		readBytes = totalHBMBytes
+	if !haveTotal && haveRead && haveWrite {
+		totalHBMBytes, haveTotal = readBytes+writeBytes, true
 	}
-	if totalHBMBytes > 0 && counters["dram__bytes.sum"] <= 0 {
-		counters["dram__bytes.sum"] = totalHBMBytes
+	if totalHBMBytes > 0 && counters[dramTotal] <= 0 {
+		counters[dramTotal] = totalHBMBytes
 	}
 	l2Bytes := counters["lts__t_bytes.sum"]
 	if l2Bytes <= 0 {
@@ -406,7 +424,8 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 			l2Bytes = sectors * 32.0
 		}
 	}
-	l2HitRate := counters["lts__t_sector_hit_rate.pct"]
+	haveL2 := has("lts__t_bytes.sum", "lts__t_sectors.sum")
+	l2HitRate := counters[l2HitCounter]
 	l1Bytes := counters["l1tex__t_bytes.sum"]
 	if l1Bytes <= 0 && len(in.SASSRecords) > 0 {
 		for _, rec := range in.SASSRecords {
@@ -414,8 +433,44 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 			l1Bytes += float64(sectors) * 32.0
 		}
 	}
-	loadEff := sectorEfficiencyPct(counters, "smsp__sass_average_data_bytes_per_sector_mem_global_op_ld")
-	storeEff := sectorEfficiencyPct(counters, "smsp__sass_average_data_bytes_per_sector_mem_global_op_st")
+	loadEff := sectorEfficiencyPct(counters, effLoad)
+	storeEff := sectorEfficiencyPct(counters, effStore)
+	for _, m := range []struct {
+		metric string
+		ok     bool
+	}{
+		{"memory_workload.hbm_read_bytes", haveRead},
+		{"memory_workload.hbm_write_bytes", haveWrite},
+		{"memory_workload.hbm_total_bytes", haveTotal},
+		{"speed_of_light.dram_bandwidth_gbps", haveTotal},
+		{"speed_of_light.dram_throughput_pct", haveTotal},
+		{"speed_of_light.arithmetic_intensity", haveTotal},
+		{"memory_workload.l2_traffic_bytes", haveL2},
+		{"speed_of_light.l2_bandwidth_gbps", haveL2},
+		{"memory_workload.l2_hit_rate_pct", has(l2HitCounter)},
+		{"memory_workload.l1_shared_traffic_bytes", has("l1tex__t_bytes.sum") || len(in.SASSRecords) > 0},
+		{"memory_workload.global_load_efficiency_pct", has(effLoad+".pct", effLoad+".ratio")},
+		{"memory_workload.global_store_efficiency_pct", has(effStore+".pct", effStore+".ratio")},
+		{"warp_stalls.executed_instructions", has("sm__inst_executed.sum") || len(in.SASSRecords) > 0},
+		{"source_attribution.total_sass_instructions", len(in.SASSRecords) > 0},
+		{"source_attribution.total_executed_instructions", len(in.SASSRecords) > 0},
+	} {
+		if !m.ok {
+			unavailable = append(unavailable, m.metric)
+		}
+	}
+	if len(in.PCSamples) == 0 {
+		unavailable = append(unavailable,
+			"warp_stalls.total_samples",
+			"warp_stalls.stall_samples",
+			"warp_stalls.selected_samples",
+			"warp_stalls.dominant_stall",
+			"source_attribution.total_pc_samples",
+			"source_attribution.attributed_pc_samples",
+			"source_attribution.unattributed_pc_samples",
+			"source_attribution.unattributed_sample_pct",
+		)
+	}
 	memSection := MemoryWorkloadSection{
 		HBMReadBytes:             readBytes,
 		HBMWriteBytes:            writeBytes,
@@ -500,7 +555,7 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 			computePct = roofComputePct
 		}
 		switch {
-		case computePct <= 0 || model == nil:
+		case computePct <= 0 || model == nil || !haveTotal:
 			unavailable = append(unavailable, "speed_of_light.classification")
 		case computePct > 100.0 || dramPct > 100.0:
 			boundClass = cudaroofline.ClassAboveCeiling
@@ -1230,12 +1285,6 @@ func buildSourceAttributionSection(
 		return hotspots[i].Line < hotspots[j].Line
 	})
 
-	if totalSASSInst == 0 {
-		for _, h := range hotspots {
-			totalSASSInst += h.SASSInstCount
-		}
-	}
-
 	unattributedPct := 0.0
 	if totalPCSamples > 0 {
 		unattributedPct = float64(unattributedPCSamples) / float64(totalPCSamples) * 100.0
@@ -1528,11 +1577,11 @@ func (r *KernelProfileReport) WriteText(w io.Writer) error {
 		metric("speed_of_light.roofline_compute_pct", "%.2f%%", r.SoL.RooflineComputePct),
 		metric("speed_of_light.ceiling_peak_tflops", "%.2f TFLOP/s", r.SoL.CeilingPeakTFLOPS),
 		metric("speed_of_light.achieved_tflops", "%.2f TFLOP/s", r.SoL.AchievedTFLOPS))
-	fmt.Fprintf(tw, "DRAM Bandwidth:\t%.2f GB/s (%s of %s ceiling)\n",
-		r.SoL.DRAMBandwidthGBps,
+	fmt.Fprintf(tw, "DRAM Bandwidth:\t%s (%s of %s ceiling)\n",
+		metric("speed_of_light.dram_bandwidth_gbps", "%.2f GB/s", r.SoL.DRAMBandwidthGBps),
 		metric("speed_of_light.dram_throughput_pct", "%.2f%%", r.SoL.DRAMThroughputPct),
 		metric("speed_of_light.ceiling_peak_memory_gbps", "%.1f GB/s", r.SoL.CeilingPeakMemoryGBps))
-	fmt.Fprintf(tw, "L2 Bandwidth:\t%.2f GB/s\n", r.SoL.L2BandwidthGBps)
+	fmt.Fprintf(tw, "L2 Bandwidth:\t%s\n", metric("speed_of_light.l2_bandwidth_gbps", "%.2f GB/s", r.SoL.L2BandwidthGBps))
 	class, bottleneck := r.SoL.Classification, r.SoL.Bottleneck
 	if !r.Has("speed_of_light.classification") {
 		class, bottleneck = "unavailable", "unavailable"
@@ -1542,13 +1591,18 @@ func (r *KernelProfileReport) WriteText(w io.Writer) error {
 		metric("speed_of_light.ridge_flop_per_byte", "%.2f FLOP/B", r.SoL.RidgeFLOPPerByte), bottleneck)
 
 	fmt.Fprintf(tw, "== 2. Memory Workload Analysis ==\n")
-	fmt.Fprintf(tw, "HBM Traffic:\t%.0f B total (read=%.0f B, write=%.0f B)\n",
-		r.MemoryWorkload.HBMTotalBytes, r.MemoryWorkload.HBMReadBytes, r.MemoryWorkload.HBMWriteBytes)
-	fmt.Fprintf(tw, "L2 Cache:\t%.0f B traffic, %.2f%% hit rate\n",
-		r.MemoryWorkload.L2TrafficBytes, r.MemoryWorkload.L2HitRatePct)
-	fmt.Fprintf(tw, "L1/Shared Traffic:\t%.0f B\n", r.MemoryWorkload.L1SharedTrafficBytes)
-	fmt.Fprintf(tw, "Global Efficiency:\tload=%.2f%%, store=%.2f%%\n\n",
-		r.MemoryWorkload.GlobalLoadEfficiencyPct, r.MemoryWorkload.GlobalStoreEfficiencyPct)
+	mw := r.MemoryWorkload
+	fmt.Fprintf(tw, "HBM Traffic:\t%s total (read=%s, write=%s)\n",
+		metric("memory_workload.hbm_total_bytes", "%.0f B", mw.HBMTotalBytes),
+		metric("memory_workload.hbm_read_bytes", "%.0f B", mw.HBMReadBytes),
+		metric("memory_workload.hbm_write_bytes", "%.0f B", mw.HBMWriteBytes))
+	fmt.Fprintf(tw, "L2 Cache:\t%s traffic, %s hit rate\n",
+		metric("memory_workload.l2_traffic_bytes", "%.0f B", mw.L2TrafficBytes),
+		metric("memory_workload.l2_hit_rate_pct", "%.2f%%", mw.L2HitRatePct))
+	fmt.Fprintf(tw, "L1/Shared Traffic:\t%s\n", metric("memory_workload.l1_shared_traffic_bytes", "%.0f B", mw.L1SharedTrafficBytes))
+	fmt.Fprintf(tw, "Global Efficiency:\tload=%s, store=%s\n\n",
+		metric("memory_workload.global_load_efficiency_pct", "%.2f%%", mw.GlobalLoadEfficiencyPct),
+		metric("memory_workload.global_store_efficiency_pct", "%.2f%%", mw.GlobalStoreEfficiencyPct))
 
 	occ := r.Occupancy
 	maxWarps := metric("occupancy.max_warps_per_sm", "%.0f", float64(occ.MaxWarpsPerSM))
@@ -1576,9 +1630,13 @@ func (r *KernelProfileReport) WriteText(w io.Writer) error {
 	fmt.Fprintf(tw, "SM Limits:\t%s\n\n", limitsSource)
 
 	fmt.Fprintf(tw, "== 4. Warp State & Stall Reasons ==\n")
-	fmt.Fprintf(tw, "Executed Instructions:\t%.0f\n", r.WarpStalls.ExecutedInstructions)
-	fmt.Fprintf(tw, "PC Samples:\t%d total (%d stall, %d selected, dominant=%s)\n",
-		r.WarpStalls.TotalSamples, r.WarpStalls.StallSamples, r.WarpStalls.SelectedSamples, r.WarpStalls.DominantStall)
+	fmt.Fprintf(tw, "Executed Instructions:\t%s\n", metric("warp_stalls.executed_instructions", "%.0f", r.WarpStalls.ExecutedInstructions))
+	if r.Has("warp_stalls.total_samples") {
+		fmt.Fprintf(tw, "PC Samples:\t%d total (%d stall, %d selected, dominant=%s)\n",
+			r.WarpStalls.TotalSamples, r.WarpStalls.StallSamples, r.WarpStalls.SelectedSamples, r.WarpStalls.DominantStall)
+	} else {
+		fmt.Fprintf(tw, "PC Samples:\tunavailable (no PC sampling)\n")
+	}
 	if len(r.WarpStalls.Reasons) > 0 {
 		fmt.Fprintf(tw, "REASON\tSAMPLES\t%%SAMPLES\t%%STALLS\n")
 		for _, sr := range r.WarpStalls.Reasons {
@@ -1589,10 +1647,15 @@ func (r *KernelProfileReport) WriteText(w io.Writer) error {
 	fmt.Fprintln(tw)
 
 	fmt.Fprintf(tw, "== 5. Source / PTX / SASS Line Attribution ==\n")
-	fmt.Fprintf(tw, "Attributed Samples:\t%d / %d (unattributed=%d, %.2f%%; SASS instructions=%d, executed=%d)\n",
-		r.SourceAttribution.AttributedPCSamples, r.SourceAttribution.TotalPCSamples,
-		r.SourceAttribution.UnattributedPCSamples, r.SourceAttribution.UnattributedSamplePct,
-		r.SourceAttribution.TotalSASSInstructions, r.SourceAttribution.TotalExecutedInstructions)
+	sa := r.SourceAttribution
+	attributed := "unavailable (no PC sampling)"
+	if r.Has("source_attribution.total_pc_samples") {
+		attributed = fmt.Sprintf("%d / %d (unattributed=%d, %.2f%%)", sa.AttributedPCSamples, sa.TotalPCSamples, sa.UnattributedPCSamples, sa.UnattributedSamplePct)
+	}
+	fmt.Fprintf(tw, "Attributed Samples:\t%s\n", attributed)
+	fmt.Fprintf(tw, "SASS Instructions:\t%s (executed=%s)\n",
+		metric("source_attribution.total_sass_instructions", "%.0f", float64(sa.TotalSASSInstructions)),
+		metric("source_attribution.total_executed_instructions", "%.0f", float64(sa.TotalExecutedInstructions)))
 	if len(r.SourceAttribution.Hotspots) > 0 {
 		fmt.Fprintf(tw, "SOURCE\tPTX\tPC\tSAMPLES\t%%SAMPLES\tSASS_INST\tEXEC_INST\tDOMINANT_STALL\n")
 		for _, h := range r.SourceAttribution.Hotspots {
