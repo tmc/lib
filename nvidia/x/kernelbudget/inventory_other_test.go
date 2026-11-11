@@ -858,10 +858,7 @@ func miscUnits() []unit {
 	}
 }
 
-const (
-	breakoutGap = "cudabind's refModule/optModule compile vec.cu with NVRTC -default-device, -std=c++20 and in-memory shim headers (breakout.cu.gen.go compileRefModule); nvcc has no -default-device, so the host-annotated breakout code needs an NVRTC path in the census"
-	genDocSkip  = "not a kernel: in doc comments of the cudabind-generated bindings, not compiled"
-)
+const genDocSkip = "not a kernel: in doc comments of the cudabind-generated bindings, not compiled"
 
 var miscSites = map[string]site{
 	"nvidia/x/cudahostemu/cudahostemu.h":     {n: 1, skip: "not a kernel: the header #defines __global__ away for host emulation"},
@@ -891,11 +888,8 @@ var miscSites = map[string]site{
 	"nvidia/x/mxfp4/nvfp4_mma.go":                  {n: 2, units: []string{"mxfp4/nvfp4_gemv"}}, // one is in the doc comment
 	"nvidia/x/nccldev/internal/ginprobe/kernel.go": {n: 1, skip: "test-only: internal/ginprobe is imported only by nccldev/gin_native_test.go, which compiles and links it against NCCL's nccldev.h"},
 
-	"nvidia/x/puffernet/breakout/breakout.cu":            {n: 2, gap: breakoutGap},
 	"nvidia/x/puffernet/breakout/breakout.cu.gen.go":     {n: 5, skip: genDocSkip},
-	"nvidia/x/puffernet/breakout/breakout_opt.cu":        {n: 2, gap: breakoutGap},
 	"nvidia/x/puffernet/breakout/breakout_opt.cu.gen.go": {n: 5, skip: genDocSkip},
-	"nvidia/x/puffernet/breakout/vec.cu":                 {n: 3, gap: breakoutGap},
 	"nvidia/x/puffernet/net.go":                          {n: 1, units: []string{"puffernet/step"}},
 	"nvidia/x/rackemu/fanout.cu":                         {n: 1, skip: "host-only: emulator: run by cudahostemu.RunMultiRank (rackemu/fanout.go); rackemu never compiles it for a device"},
 	"nvidia/x/rankgroup/allreduce.go":                    {n: 4, units: []string{"rankgroup/allreduce"}},

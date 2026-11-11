@@ -169,14 +169,14 @@ var skipKinds = []string{
 
 // units returns the inventory.
 func units() []unit {
-	return slices.Concat(llamaInferUnits(), cudalowerUnits(), cfg6Units(), egraphUnits(), cudaUnits(), otherUnits(), ds4Units(), mkUnits(), exampleSmallUnits())
+	return slices.Concat(llamaInferUnits(), cudalowerUnits(), cfg6Units(), egraphUnits(), cudaUnits(), otherUnits(), ds4Units(), mkUnits(), exampleSmallUnits(), breakoutUnits())
 }
 
 // sites returns the kernel sites, by path under root.
 func sites(t *testing.T) map[string]site {
 	t.Helper()
 	all := make(map[string]site)
-	for _, m := range []map[string]site{llamaInferSites, cudalowerSites, egraphSites, cudaSites, otherSites, ds4Sites, mkSites, exampleSmallSites} {
+	for _, m := range []map[string]site{llamaInferSites, cudalowerSites, egraphSites, cudaSites, otherSites, ds4Sites, mkSites, exampleSmallSites, breakoutSites} {
 		for path, s := range m {
 			if _, ok := all[path]; ok {
 				t.Errorf("site %s listed twice", path)
@@ -211,7 +211,6 @@ var gapKernels = map[string]int{
 	"nvidia/x/cudareduce":               1,
 	"nvidia/x/egraph":                   33,
 	"nvidia/x/nvl72":                    2,
-	"nvidia/x/puffernet":                7,
 	"nvidia/x/tcgen05":                  2,
 }
 
