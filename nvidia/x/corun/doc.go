@@ -32,11 +32,12 @@
 //
 // For a device run, [DecodeForeground] runs a [Decoder], such as
 // cudalayer's decode megakernel runner, one token per step at a fixed
-// position, and [TileBackground] runs cudamega's background tile through a
-// [TileDevice]; both time with the host clock in microseconds. On linux,
-// [OpenTile] loads the tile in one partition of a cudagreen.Partitions and
-// returns a [GreenTile], a TileDevice whose yield is a stream memory write.
-// The tile does not yet check from the device that its partition held.
+// position, timed with the host clock in microseconds. The background is
+// cudamega's TileBackground, whose blocks cannot be preempted: a block's
+// time, as [LookupBlockTime] records it from a device run, bounds how long
+// a foreground waits for the tile to leave an SM, and cudamega refuses a
+// tile whose block time was not measured. On linux, [PartitionSMs] reads
+// the SM count of a cudagreen partition.
 //
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia.

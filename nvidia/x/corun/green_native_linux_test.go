@@ -59,6 +59,9 @@ func envInt(t *testing.T, name string, def int) int {
 // so every one is late and attainment is 0; once the tile leaves, the
 // rest of a step takes no longer than an alone step; and the median alone
 // step of the same blocks stays under the deadline.
+//
+// Each arm's block length must have a block time measured on the device
+// (see corun.LookupBlockTime); cudamega.OpenGreenTile refuses others.
 func TestNativeCorun(t *testing.T) {
 	if os.Getenv("CORUN_NATIVE") != "1" {
 		t.Skip("set CORUN_NATIVE=1 to co-run on device 0")
@@ -167,7 +170,11 @@ func TestNativeCorun(t *testing.T) {
 	for _, mode := range modes {
 		var opts []cudalayer.DecodeOption
 		if mode == "partitioned" {
-			s, sms, err := corun.GreenStream(cdev, parts, fgPart)
+			sms, err := corun.PartitionSMs(parts, fgPart)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s, err := cdev.NewGreenStream(parts.GreenCtx(fgPart))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -186,15 +193,17 @@ func TestNativeCorun(t *testing.T) {
 			{"short", iters},
 			{"long", envInt(t, "CORUN_BG_LONG_ITERS", 50*iters)},
 		} {
-			tile, err := corun.OpenTile(dev, parts, bgPart, cudamega.BackgroundTile{Iters: uint32(arm.iters)})
+			tile, err := cudamega.OpenGreenTile(ctx, dev, parts, bgPart, cudamega.BackgroundTile{Iters: uint32(arm.iters)})
 			if err != nil {
-				t.Fatal(err)
+				runner.Close()
+				t.Fatalf("%s/%s: %v", mode, arm.name, err)
 			}
 			gpu := corun.GPU{
 				Name:       arch + "/" + mode + "/" + arm.name,
 				L2Bytes:    int64(l2),
 				Foreground: &corun.DecodeForeground{Decoder: runner, Weights: roof.TotalWeightBytes, Token: 1, Pos: 64},
 				Background: tile.Background(1<<20, 200*time.Millisecond),
+				YieldBound: tile.BlockTime().Time,
 			}
 			plan := corun.Plan{Steps: 50, Warmup: 10, Blocks: 8}
 			if mode == "shared" {
