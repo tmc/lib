@@ -211,27 +211,16 @@ func loadUnifiedNCCLInspector(cap *cudacapture.Capture, ncclPath string) ([]nccl
 	return out, nil
 }
 
-// unifiedTrackBound returns a conservative upper bound on the number of
-// Perfetto tracks emitted by writeUnifiedAuxTracks.
-func unifiedTrackBound(records []traceRecord, iketTrace *iket.Trace, ncclRecords []ncclinspector.Record) int64 {
-	var bound int64
-	for _, r := range records {
-		if r.rec.GraphID != 0 || r.rec.GraphNodeID != 0 || r.rec.Kind == cupti.ActivityKindGraphTrace {
-			bound++
-		}
+// unifiedTrackCount returns the number of Perfetto tracks
+// writeUnifiedAuxTracks emits for these inputs, by writing them to
+// io.Discard. Which tracks it emits does not depend on the timestamp
+// origin and shift, so the count is exact.
+func unifiedTrackCount(records []traceRecord, iketTrace *iket.Trace, ncclRecords []ncclinspector.Record) (int64, error) {
+	n, err := writeUnifiedAuxTracks(io.Discard, records, iketTrace, ncclRecords, 0, 0, 0, "", traceExportIdentity{})
+	if err != nil {
+		return 0, fmt.Errorf("count unified tracks: %w", err)
 	}
-	if iketTrace != nil {
-		launches := len(iketTrace.Launches)
-		for _, gl := range iketTrace.GraphLaunches {
-			launches += len(gl)
-		}
-		// Each launch can emit a launch track plus SM/CTA/warp/stage tracks.
-		bound += int64(launches) * int64(1+len(iketTrace.LocationTable)*4+len(iketTrace.StringTable))
-	}
-	if len(ncclRecords) > 0 {
-		bound += int64(len(ncclRecords))*2 + 2
-	}
-	return bound
+	return int64(n), nil
 }
 
 // writeUnifiedAuxTracks emits time-aligned CUDA Graph node tracks, in-kernel

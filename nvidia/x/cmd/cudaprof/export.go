@@ -176,7 +176,11 @@ func runExport(ctx context.Context, args []string) error {
 		summary = &report
 	}
 	trackBound := projectionTrackBound(records, summary, &decoded, len(telemetry), opts.submissionLinks, opts.graphLifecycle, opts.memory, false)
-	trackBound += unifiedTrackBound(records, iketTrace, ncclRecords)
+	auxTracks, err := unifiedTrackCount(records, iketTrace, ncclRecords)
+	if err != nil {
+		return err
+	}
+	trackBound += auxTracks
 	if opts.findings {
 		trackBound++
 	}

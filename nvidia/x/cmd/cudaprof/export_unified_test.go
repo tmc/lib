@@ -15,6 +15,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudacapture"
 	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/ncclinspector"
 	"github.com/tmc/lib/nvidia/x/perfetto"
 )
 
@@ -382,4 +383,57 @@ func TestExportCompareLargeCaptureAndStepWindow(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestUnifiedTrackCountIsExact(t *testing.T) {
+	// One warp with a lifetime, a push/pop range, three named ranges and a
+	// marker: launch, sm, CTA, warp, WarpLifeTime, StackedRanges, a, b, c,
+	// Marker = 10 tracks.
+	it := &iket.Trace{
+		StringTable:   []string{"a", "b", "c", "m"},
+		LocationTable: []iket.Location{{SMID: 0, CTAID: [3]int{0, 0, 0}, WarpID: 0}},
+		Launches: []iket.Launch{{
+			KernelName: "k", GridID: 1,
+			GridDimX: 1, GridDimY: 1, GridDimZ: 1, BlockDimX: 32, BlockDimY: 1, BlockDimZ: 1,
+			WarpLifetimes: []iket.WarpLifetime{{LocIdx: 0, StartTs: 0, EndTs: 100}},
+			Ranges: []iket.Range{
+				{RangeID: 0, RangeNameIdx: 0, RangeType: iket.RangePushPop, StartTs: 0, EndTs: 10, WarpLocIdxs: []int{0}},
+				{RangeID: 1, RangeNameIdx: 0, RangeType: iket.RangeStartEnd, StartTs: 10, EndTs: 20, WarpLocIdxs: []int{0}},
+				{RangeID: 2, RangeNameIdx: 1, RangeType: iket.RangeStartEnd, StartTs: 20, EndTs: 30, WarpLocIdxs: []int{0}},
+				{RangeID: 3, RangeNameIdx: 2, RangeType: iket.RangeStartEnd, StartTs: 30, EndTs: 40, WarpLocIdxs: []int{0}},
+			},
+			Markers: []iket.Marker{{MarkerNameIdx: 3, Timestamp: 50, LocIdx: 0}},
+		}},
+	}
+	// One collective on four channels: the comm track and one per
+	// channel = 5 tracks.
+	nccl, err := ncclinspector.Read(strings.NewReader(`{"header":{"id":"c","comm_name":"tp","rank":0,"n_ranks":2,"nnodes":1},"metadata":{"inspector_output_format_version":"v4.1","git_rev":"x","rec_mechanism":"plugin","dump_timestamp_us":8,"hostname":"h","pid":1},"coll_perf":{"coll":"AllReduce","coll_sn":1,"coll_msg_size_bytes":1024,"coll_exec_time_us":2,"coll_timing_source":"gpu","coll_algobw_gbs":1,"coll_busbw_gbs":1,"event_trace_ts":{"coll_start_ts":6,"coll_stop_ts":8,"kernel_events":[`+
+		`{"channel_id":0,"kernel_start_ts":6,"kernel_stop_ts":8,"kernel_record_ts":8},`+
+		`{"channel_id":1,"kernel_start_ts":6,"kernel_stop_ts":8,"kernel_record_ts":8},`+
+		`{"channel_id":2,"kernel_start_ts":6,"kernel_stop_ts":8,"kernel_record_ts":8},`+
+		`{"channel_id":3,"kernel_start_ts":6,"kernel_stop_ts":8,"kernel_record_ts":8}]}}}`+"\n"), ncclinspector.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = 10 + 5
+
+	var buf bytes.Buffer
+	if _, err := writeUnifiedAuxTracks(&buf, nil, it, nccl, 0, 0, 0, "", traceExportIdentity{}); err != nil {
+		t.Fatal(err)
+	}
+	var descriptors int
+	root := comparisonProtoFields(t, buf.Bytes())
+	for _, pkt := range root[perfetto.FieldTracePacket].bytes {
+		descriptors += len(comparisonProtoFields(t, pkt)[perfetto.FieldPacketTrackDesc].bytes)
+	}
+	if descriptors != want {
+		t.Fatalf("writeUnifiedAuxTracks wrote %d track descriptors, want %d", descriptors, want)
+	}
+	got, err := unifiedTrackCount(nil, it, nccl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Errorf("unifiedTrackCount = %d, want the %d tracks written", got, want)
+	}
 }
