@@ -1,11 +1,12 @@
 package stepwait
 
 import (
-	"context"
 	"encoding/binary"
 	"fmt"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/stepdesc"
@@ -128,8 +129,7 @@ func TestHeaderHostEmu(t *testing.T) {
 		}
 		flags = append(flags, f)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	out, err := cudahostemu.Run(ctx, t.TempDir(), cudahostemu.Program{
 		Source: Header() + Header() + emuKernels,
 		Launch: fmt.Sprintf(emuLaunch, n),
@@ -153,7 +153,7 @@ func TestHeaderHostEmu(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("host emulation: %v", err)
+		t.Fatalf("host emulation: %v", testdeadline.Err(ctx, err))
 	}
 	for i, c := range waitCases {
 		if got := le32(out["causes"], i); got != c.wantCause {
