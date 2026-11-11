@@ -80,3 +80,18 @@ func Example() {
 	// Output:
 	// Compacted 1 blocks, frag index: 0.00
 }
+
+// A RadixTree reports how much of a request's prefix is already cached, in
+// whole blocks, so the caller recomputes only the divergent suffix.
+func ExampleRadixTree_MatchPrefix() {
+	tree := cudakv.NewRadixTree(64, 4)
+	stored := []int32{1, 2, 3, 4, 5, 6, 7, 8}
+	if _, _, err := tree.Insert(stored, []int{10, 11}); err != nil {
+		fmt.Println(err)
+		return
+	}
+	query := []int32{1, 2, 3, 4, 9, 9, 9, 9}
+	n, blocks, _ := tree.MatchPrefix(query)
+	fmt.Println(n, blocks)
+	// Output: 4 [10]
+}
