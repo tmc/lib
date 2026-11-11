@@ -55,6 +55,12 @@
 // non-zero exit as "unsupported" reported wgmma unsupported on sm_90a, the one
 // target that supports it.
 //
+// [Guard] turns the probed answers into the preprocessor condition a kernel
+// tests before using a feature, in place of a hand-written list of
+// __CUDA_ARCH_FEAT_ macros. testdata/guards.txt records nvcc evaluating
+// every guard for every target, and a test checks each evaluation against
+// the probe; rerun testdata/gen-guards.sh after changing either.
+//
 // A code generator planning for hardware nobody here has attached still
 // needs SM counts and shared-memory limits, so the package also holds a
 // datasheet: one [Profile] per product (H200, B200, GB300, GB10, ...), in
