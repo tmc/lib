@@ -44,6 +44,53 @@ func TestConcurrentWithContextAndClose(t *testing.T) {
 	}
 }
 
+// TestNestedWithContextDuringClose nests a WithContext inside another while
+// a Close is waiting. A reader-writer lock deadlocks here: the nested read
+// queues behind the waiting Close, which waits for the outer read.
+func TestNestedWithContextDuringClose(t *testing.T) {
+	dev := cudatest.RequireDevice(t)
+	entered := make(chan struct{})
+	resume := make(chan struct{})
+	outer := make(chan error, 1)
+	go func() {
+		outer <- dev.WithContext(func() error {
+			close(entered)
+			<-resume
+			return dev.WithContext(func() error { return nil })
+		})
+	}()
+	<-entered
+	closed := make(chan error, 1)
+	go func() { closed <- dev.Close() }()
+	// Give Close time to start waiting for the outer use.
+	time.Sleep(100 * time.Millisecond)
+	select {
+	case err := <-closed:
+		t.Fatalf("Close returned during a use of the context: %v", err)
+	default:
+	}
+	close(resume)
+	select {
+	case err := <-outer:
+		if err != nil {
+			t.Fatalf("nested WithContext: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("nested WithContext blocked behind a pending Close")
+	}
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not return after the use ended")
+	}
+	if err := dev.WithContext(func() error { return nil }); err == nil {
+		t.Fatal("WithContext succeeded after Close")
+	}
+}
+
 func TestStreamOperationSerializedWithClose(t *testing.T) {
 	dev := cudatest.RequireDevice(t)
 	owners := cuda.NewTestOwners(t)

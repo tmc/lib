@@ -11,8 +11,13 @@ import (
 type Device struct {
 	ordinal int
 	raw     driver.Device
-	mu      sync.RWMutex
+
+	// mu guards ctx, users and drained. A use of ctx (see acquire) does
+	// not hold mu, so one use can nest another while Close waits.
+	mu      sync.Mutex
 	ctx     *Context
+	users   int
+	drained chan struct{} // closed when users drops to zero, if Close waits
 
 	defaultOnce   sync.Once
 	defaultStream *Stream
@@ -113,22 +118,61 @@ func (d *Device) WithContext(fn func() error) error {
 	if d == nil {
 		return fmt.Errorf("cuda: nil or closed device")
 	}
-	d.mu.RLock()
-	defer d.mu.RUnlock()
-	if d.ctx == nil {
+	ctx, ok := d.acquire()
+	if !ok {
 		return fmt.Errorf("cuda: nil or closed device")
 	}
-	return d.ctx.Run(fn)
+	defer d.release()
+	return ctx.Run(fn)
 }
 
-// Close releases the primary-context reference retained by NewDevice.
-// A Device must not be used after Close returns.
+// acquire begins a use of d's primary context and returns it, or reports
+// false if d is closed. Each successful acquire must be paired with release.
+//
+// Uses do not exclude one another, and a pending Close does not hold off a
+// new one; Close waits for every use to end. With a reader-writer lock in
+// its place, a use that nests another (fn calling WithContext) deadlocks
+// once a Close is waiting: the nested read queues behind the writer, which
+// waits for the outer read.
+func (d *Device) acquire() (*Context, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.ctx == nil {
+		return nil, false
+	}
+	d.users++
+	return d.ctx, true
+}
+
+// release ends a use begun by acquire.
+func (d *Device) release() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.users--
+	if d.users == 0 && d.drained != nil {
+		close(d.drained)
+		d.drained = nil
+	}
+}
+
+// Close releases the primary-context reference retained by NewDevice, after
+// waiting for uses of it in progress to end. A Device must not be used after
+// Close returns.
 func (d *Device) Close() error {
 	if d == nil {
 		return nil
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	for d.users > 0 {
+		if d.drained == nil {
+			d.drained = make(chan struct{})
+		}
+		drained := d.drained
+		d.mu.Unlock()
+		<-drained
+		d.mu.Lock()
+	}
 	if d.ctx == nil {
 		return nil
 	}

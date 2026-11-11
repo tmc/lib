@@ -27,11 +27,10 @@ func OwnModule(dev *Device, raw driver.Module) (*Module, error) {
 	if dev == nil || raw == 0 {
 		return nil, fmt.Errorf("cuda: nil device or module")
 	}
-	dev.mu.RLock()
-	defer dev.mu.RUnlock()
-	if dev.ctx == nil {
+	if _, ok := dev.acquire(); !ok {
 		return nil, fmt.Errorf("cuda: closed device")
 	}
+	defer dev.release()
 	ctx, err := dev.raw.PrimaryCtxRetain()
 	if err != nil {
 		return nil, fmt.Errorf("cuda: retain module context: %w", err)
