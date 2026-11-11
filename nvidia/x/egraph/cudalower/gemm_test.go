@@ -1,6 +1,7 @@
 package cudalower
 
 import (
+	"bytes"
 	"fmt"
 	"math/rand/v2"
 	"strings"
@@ -350,5 +351,51 @@ func TestSkinnyGEMMPrefetchMutations(t *testing.T) {
 		if _, ok := closeTo(got, want, 1e-5, 1e-6); ok {
 			t.Errorf("mutant %s survived", mut.name)
 		}
+	}
+}
+
+// TestSkinnyGEMMLauncherBounds calls the launcher with m from 0 to past
+// MaxM. m in 1..MaxM must launch and return cudaSuccess; m == 0 launches
+// nothing and succeeds; any other m must return cudaErrorInvalidValue and
+// leave out untouched, not launch nothing and report success.
+func TestSkinnyGEMMLauncherBounds(t *testing.T) {
+	const n, k, maxM = 8, 256, 4
+	g := SkinnyGEMM{Name: "bounded", N: n, K: k, MaxM: maxM, Weight: WeightBF16, Out: F32}
+	src, err := g.Source()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src = strings.TrimPrefix(src, Prelude)
+	r := rand.New(rand.NewPCG(71, 72))
+	w := randBF16(r, n*k, 0.05)
+	tests := []struct {
+		m       int
+		want    int32 // cudaError_t
+		touched bool
+	}{
+		{0, 0, false},
+		{1, 0, true},
+		{maxM, 0, true},
+		{maxM + 1, 1, false},
+		{16, 1, false},
+		{-1, 1, false},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("m=%d", tt.m), func(t *testing.T) {
+			rows := max(tt.m, 1)
+			x := randBF16(r, rows*k, 1)
+			res := runEmu(t, src, fmt.Sprintf("status[0] = bounded_launch(%d, x, w, out, nullptr)", tt.m),
+				emuBuf{"x", "uint16_t", u16Bytes(x)},
+				emuBuf{"w", "uint16_t", u16Bytes(w)},
+				emuBuf{"out", "float", poison(4 * rows * n)},
+				emuBuf{"status", "int32_t", poison(4)})
+			if got := bytesI32(res["status"])[0]; got != tt.want {
+				t.Fatalf("bounded_launch(%d) = %d, want %d", tt.m, got, tt.want)
+			}
+			touched := !bytes.Equal(res["out"], poison(4*rows*n))
+			if touched != tt.touched {
+				t.Fatalf("bounded_launch(%d) wrote out = %v, want %v", tt.m, touched, tt.touched)
+			}
+		})
 	}
 }

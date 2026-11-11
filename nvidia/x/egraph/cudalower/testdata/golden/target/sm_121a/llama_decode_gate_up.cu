@@ -921,14 +921,17 @@ __global__ void __launch_bounds__(256) llama_decode_gate_up_llama_decode_gate_up
     }
 }
 
-inline void llama_decode_gate_up_llama_decode_gate_up_out_launch(int m, const uint16_t* __restrict__ x, const uint16_t* __restrict__ w, uint16_t* __restrict__ out, cudaStream_t stream) {
+inline cudaError_t llama_decode_gate_up_llama_decode_gate_up_out_launch(int m, const uint16_t* __restrict__ x, const uint16_t* __restrict__ w, uint16_t* __restrict__ out, cudaStream_t stream) {
     const dim3 grid(7168, 1), block(256);
     switch (m) {
+    case 0: return cudaSuccess;
     case 1: EG_LAUNCH(llama_decode_gate_up_llama_decode_gate_up_out<1>, grid, block, 0, stream, x, w, out); break;
     case 2: EG_LAUNCH(llama_decode_gate_up_llama_decode_gate_up_out<2>, grid, block, 0, stream, x, w, out); break;
     case 3: EG_LAUNCH(llama_decode_gate_up_llama_decode_gate_up_out<3>, grid, block, 0, stream, x, w, out); break;
     case 4: EG_LAUNCH(llama_decode_gate_up_llama_decode_gate_up_out<4>, grid, block, 0, stream, x, w, out); break;
+    default: return cudaErrorInvalidValue;
     }
+    return cudaPeekAtLastError();
 }
 
 inline void llama_decode_gate_up_run(const float* x, const float* ffn_norm, const uint16_t* w_gu, uint16_t* llama_decode_gate_up_t1, uint16_t* llama_decode_gate_up_out, cudaStream_t stream) {

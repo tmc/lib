@@ -704,9 +704,12 @@ EG_DEV eg_u32x4 eg_ldg_f32_bf16x8(const float* p) {
 
 // Launcher returns a host function
 //
-//	void Name_launch(int m, <params...>, cudaStream_t stream)
+//	cudaError_t Name_launch(int m, <params...>, cudaStream_t stream)
 //
 // that launches the M = m instantiation, for a torch load_inline wrapper.
+// It returns cudaSuccess without a launch for m == 0 and
+// cudaErrorInvalidValue without a launch for m < 0 or m > MaxM; otherwise
+// it returns the launch status from cudaPeekAtLastError.
 func (g SkinnyGEMM) Launcher() (string, error) {
 	g, err := g.norm()
 	if err != nil {
@@ -720,12 +723,12 @@ func (g SkinnyGEMM) Launcher() (string, error) {
 		names[i] = f[len(f)-1]
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "inline void %s_launch(int m, %s, cudaStream_t stream) {\n", g.Name, strings.Join(params, ", "))
-	fmt.Fprintf(&b, "    const dim3 grid(%d, %d), block(%d);\n    switch (m) {\n", grid[0], grid[1], block[0])
+	fmt.Fprintf(&b, "inline cudaError_t %s_launch(int m, %s, cudaStream_t stream) {\n", g.Name, strings.Join(params, ", "))
+	fmt.Fprintf(&b, "    const dim3 grid(%d, %d), block(%d);\n    switch (m) {\n    case 0: return cudaSuccess;\n", grid[0], grid[1], block[0])
 	for m := 1; m <= g.MaxM; m++ {
 		fmt.Fprintf(&b, "    case %d: EG_LAUNCH(%s<%d>, grid, block, 0, stream, %s); break;\n", m, g.Name, m, strings.Join(names, ", "))
 	}
-	b.WriteString("    }\n}\n")
+	b.WriteString("    default: return cudaErrorInvalidValue;\n    }\n    return cudaPeekAtLastError();\n}\n")
 	return b.String(), nil
 }
 

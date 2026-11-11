@@ -562,12 +562,15 @@ __global__ void __launch_bounds__(256) moe8_expert_down_nvfp4(
     }
 }
 
-inline void moe8_expert_down_nvfp4_launch(int m, const uint16_t* __restrict__ x, const uint8_t* __restrict__ w, const uint8_t* __restrict__ w_sf, const float* __restrict__ w_gs, float* __restrict__ out, cudaStream_t stream) {
+inline cudaError_t moe8_expert_down_nvfp4_launch(int m, const uint16_t* __restrict__ x, const uint8_t* __restrict__ w, const uint8_t* __restrict__ w_sf, const float* __restrict__ w_gs, float* __restrict__ out, cudaStream_t stream) {
     const dim3 grid(2048, 1), block(256);
     switch (m) {
+    case 0: return cudaSuccess;
     case 1: EG_LAUNCH(moe8_expert_down_nvfp4<1>, grid, block, 0, stream, x, w, w_sf, w_gs, out); break;
     case 2: EG_LAUNCH(moe8_expert_down_nvfp4<2>, grid, block, 0, stream, x, w, w_sf, w_gs, out); break;
     case 3: EG_LAUNCH(moe8_expert_down_nvfp4<3>, grid, block, 0, stream, x, w, w_sf, w_gs, out); break;
     case 4: EG_LAUNCH(moe8_expert_down_nvfp4<4>, grid, block, 0, stream, x, w, w_sf, w_gs, out); break;
+    default: return cudaErrorInvalidValue;
     }
+    return cudaPeekAtLastError();
 }

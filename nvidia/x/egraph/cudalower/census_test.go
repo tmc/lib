@@ -214,7 +214,7 @@ func writeCensus(t *testing.T, golden, sum string) {
 	}
 	var wrap strings.Builder
 	wrap.Write(src)
-	for i, m := range regexp.MustCompile(`(?m)^inline void (\w+)`).FindAllStringSubmatch(string(src), -1) {
+	for i, m := range regexp.MustCompile(`(?m)^inline (?:void|cudaError_t) (\w+)`).FindAllStringSubmatch(string(src), -1) {
 		fmt.Fprintf(&wrap, "void* eg_keep_%d = (void*)&%s;\n", i, m[1])
 	}
 	// nvcc reads no standard input: stage the source in a temporary

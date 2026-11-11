@@ -561,9 +561,10 @@ __global__ void __launch_bounds__(256) moe8_router_hilo(
     }
 }
 
-inline void moe8_router_hilo_launch(int m, const uint16_t* __restrict__ x, const uint16_t* __restrict__ w_hi, const uint16_t* __restrict__ w_lo, float* __restrict__ out, float* __restrict__ ws, cudaStream_t stream) {
+inline cudaError_t moe8_router_hilo_launch(int m, const uint16_t* __restrict__ x, const uint16_t* __restrict__ w_hi, const uint16_t* __restrict__ w_lo, float* __restrict__ out, float* __restrict__ ws, cudaStream_t stream) {
     const dim3 grid(256, 4), block(256);
     switch (m) {
+    case 0: return cudaSuccess;
     case 1: EG_LAUNCH(moe8_router_hilo<1>, grid, block, 0, stream, x, w_hi, w_lo, out, ws); break;
     case 2: EG_LAUNCH(moe8_router_hilo<2>, grid, block, 0, stream, x, w_hi, w_lo, out, ws); break;
     case 3: EG_LAUNCH(moe8_router_hilo<3>, grid, block, 0, stream, x, w_hi, w_lo, out, ws); break;
@@ -572,5 +573,7 @@ inline void moe8_router_hilo_launch(int m, const uint16_t* __restrict__ x, const
     case 6: EG_LAUNCH(moe8_router_hilo<6>, grid, block, 0, stream, x, w_hi, w_lo, out, ws); break;
     case 7: EG_LAUNCH(moe8_router_hilo<7>, grid, block, 0, stream, x, w_hi, w_lo, out, ws); break;
     case 8: EG_LAUNCH(moe8_router_hilo<8>, grid, block, 0, stream, x, w_hi, w_lo, out, ws); break;
+    default: return cudaErrorInvalidValue;
     }
+    return cudaPeekAtLastError();
 }

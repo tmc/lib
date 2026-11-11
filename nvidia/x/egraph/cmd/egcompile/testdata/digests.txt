@@ -6,16 +6,16 @@
 # output, or to add a case with an empty sha256:, run
 #	go test -run TestOutputDigests -update
 # and review the digests that changed.
-llama-3.2-1b-instruct.facts.json | -format cuda | sha256:4eb99dfa65e795fd99fe14a3a0f2dc0337f3cb743ed45e7f57b0b78225c02807
+llama-3.2-1b-instruct.facts.json | -format cuda | sha256:b1648bf746290991af0e3d859a97cd1888a5aea695e516303caf88820b9a8c80
 llama-3.2-1b-instruct.facts.json | -format tvmffi | sha256:9bb7514566dd42149e4db84a3a0dd286353caab50005956f1c440c097f49008f
-llama-3.2-1b-instruct.facts.json | -format json | sha256:d69520bcaadddacb0507a6f4b1efc8c1014d9324f380b0a0c086b02598c649fb
-llama-3.2-1b-instruct.facts.json | -format cuda -m 1,64 -seq 4096 | sha256:5e4c5bddc290a11d82354936e524bdf9ba056e80215baac137e0970a67af6222
-llama-3.2-1b-instruct.facts.json | -format cuda -beam 2 | sha256:33d0a78c8d1cf2f93509ad860a0cb799aad2053ecee6f7987d647cd86d5a377b
-llama-3.2-1b-instruct.facts.json | -format cuda -cross-layer | sha256:6ed6272cee97144ac6f5e8b2f48d5d2812f1a0e27a8baf8f56af555dbeb5da3c
-llama-3.2-1b-instruct.facts.json | -format cuda -beam 1 -cross-layer -m 1,2,3,4,5,6,7,8,9 -seq 256 | sha256:1286e85d25f8d8f6ea235cfebf62665ff2ecb7991c7f52a4af0beb9f108204be
-llama-3.2-1b-instruct.facts.json | -format json -m 1,64 -beam 2 -cross-layer | sha256:d775020187feb82fc9f384975fb0cd13a4cc8c9966d08cff458071ce0dcef516
-llama-3.2-1b-instruct.facts.json | -format cuda -device "NVIDIA GB10" | sha256:c91d1c26cddbe916e9d1694b3738d9dcb1d81d987ae7b390efc3beb7508e0681
-moe-sigmoid.facts.json | -format cuda -device "NVIDIA GB10" -m 2,64 -seq 512 | sha256:967bf9c74a702a47d1a7ee7e92c1fbf8c8fd81396a45fd002da202e35b95d675
+llama-3.2-1b-instruct.facts.json | -format json | sha256:cd287464d394d6f4905056e83b8aa76d1cfd6f2f058fc0ce351e998c12057528
+llama-3.2-1b-instruct.facts.json | -format cuda -m 1,64 -seq 4096 | sha256:489c24314ae3bf43e2173ced4e8aa9fa727d47b3edb5c5d6bc087c2d78796577
+llama-3.2-1b-instruct.facts.json | -format cuda -beam 2 | sha256:15cfb7ced611092765bd6f23e450a248a532c1ecd4f3648bdbd5b17d9f581c25
+llama-3.2-1b-instruct.facts.json | -format cuda -cross-layer | sha256:fe0b532fc6c402d5ce0ce7e73dd29d1a18fda47f8af1e380dd683cd897e02e02
+llama-3.2-1b-instruct.facts.json | -format cuda -beam 1 -cross-layer -m 1,2,3,4,5,6,7,8,9 -seq 256 | sha256:f52042e71dbe54ec1ffb6bdc8de27e2d667c3d5b11bbaf6c4ba71f600942baa4
+llama-3.2-1b-instruct.facts.json | -format json -m 1,64 -beam 2 -cross-layer | sha256:1cf42c12f4421555fb0dc52067bd403d4afdd3311f4043a26d9e1a02e52ca6dc
+llama-3.2-1b-instruct.facts.json | -format cuda -device "NVIDIA GB10" | sha256:0f78c2c14335d4681864c115ce116c4deaa52bfab92c283efb949f8e6ea26e31
+moe-sigmoid.facts.json | -format cuda -device "NVIDIA GB10" -m 2,64 -seq 512 | sha256:a0872afcfc93b75ff23a01a1dcfe94a1592993b72b05315d32897a998b3ff95c
 moe-sigmoid.facts.json | -format tvmffi -device "NVIDIA GB10" -m 2,64 -seq 512 | sha256:49a507219886c4f5f0f06da6b22a4eba0de303ecbba5033c25818b8081d602f9
-moe-sigmoid.facts.json | -format json -device "NVIDIA GB10" -m 2,64 -seq 512 | sha256:a28b91eac7876dd5d7cc1fa93473d946453c79dcf557384364ec0628b22298dc
+moe-sigmoid.facts.json | -format json -device "NVIDIA GB10" -m 2,64 -seq 512 | sha256:522e8b547451bbc8ef331124e21d4de04e7355367c959208de53c025281b3e56
 mixtral-8x7b-instruct.facts.json | -format cuda | refused: testdata/mixtral-8x7b-instruct.facts.json: arch config: layer 0: layers.head_dim 128 is not lowered; arch config: layer 0: layers.attention.scale 0.08838834764831843 is not lowered; arch config: layer 0: layers.mlp.experts.score softmax is not lowered

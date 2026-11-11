@@ -535,9 +535,10 @@ __global__ void __launch_bounds__(256) moe8_qkv_gate(
     }
 }
 
-inline void moe8_qkv_gate_launch(int m, const uint16_t* __restrict__ x, const uint16_t* __restrict__ w, uint16_t* __restrict__ out, cudaStream_t stream) {
+inline cudaError_t moe8_qkv_gate_launch(int m, const uint16_t* __restrict__ x, const uint16_t* __restrict__ w, uint16_t* __restrict__ out, cudaStream_t stream) {
     const dim3 grid(576, 1), block(256);
     switch (m) {
+    case 0: return cudaSuccess;
     case 1: EG_LAUNCH(moe8_qkv_gate<1>, grid, block, 0, stream, x, w, out); break;
     case 2: EG_LAUNCH(moe8_qkv_gate<2>, grid, block, 0, stream, x, w, out); break;
     case 3: EG_LAUNCH(moe8_qkv_gate<3>, grid, block, 0, stream, x, w, out); break;
@@ -546,5 +547,7 @@ inline void moe8_qkv_gate_launch(int m, const uint16_t* __restrict__ x, const ui
     case 6: EG_LAUNCH(moe8_qkv_gate<6>, grid, block, 0, stream, x, w, out); break;
     case 7: EG_LAUNCH(moe8_qkv_gate<7>, grid, block, 0, stream, x, w, out); break;
     case 8: EG_LAUNCH(moe8_qkv_gate<8>, grid, block, 0, stream, x, w, out); break;
+    default: return cudaErrorInvalidValue;
     }
+    return cudaPeekAtLastError();
 }
