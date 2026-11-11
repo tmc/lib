@@ -1,6 +1,7 @@
 package cudacompilecheck
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -364,6 +365,31 @@ func wantErrs(t *testing.T, err error, want ...string) {
 	for _, w := range want {
 		if !strings.Contains(err.Error(), w) {
 			t.Errorf("Check = %v, want an error containing %q", err, w)
+		}
+	}
+}
+
+// TestSourceDigest checks that the text compiled for a TU without probes
+// is its Source byte for byte, so Result.Source is the caller's digest of
+// it, and that probes are separated from a Source with no final newline.
+func TestSourceDigest(t *testing.T) {
+	tests := []struct {
+		name string
+		tu   TU
+		want string
+	}{
+		{"no newline", TU{Source: []byte("__global__ void k() {}")}, "__global__ void k() {}"},
+		{"newline", TU{Source: []byte("__global__ void k() {}\n")}, "__global__ void k() {}\n"},
+		{"probe", TU{Source: []byte("__device__ int f() { return 1; }"), Probes: []Probe{{Name: "p", Params: "int *o", Body: "*o = f();"}}},
+			"__device__ int f() { return 1; }\n"},
+	}
+	for _, tt := range tests {
+		got, err := tt.tu.source()
+		if err != nil {
+			t.Fatalf("%s: %v", tt.name, err)
+		}
+		if !bytes.HasPrefix(got, []byte(tt.want)) || len(tt.tu.Probes) == 0 && string(got) != tt.want {
+			t.Errorf("%s: source() = %q, want %q", tt.name, got, tt.want)
 		}
 	}
 }

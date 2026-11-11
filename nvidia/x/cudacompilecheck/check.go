@@ -82,10 +82,12 @@ func BudgetOf(f *ptxasinfo.Function) Budget {
 }
 
 // source returns the text compiled for tu: Source followed by its probes.
+// Without probes it is Source exactly, so that a caller can reproduce
+// Result.Source from the text it compiled.
 func (tu *TU) source() ([]byte, error) {
 	var b bytes.Buffer
 	b.Write(tu.Source)
-	if len(tu.Source) > 0 && !bytes.HasSuffix(tu.Source, []byte("\n")) {
+	if len(tu.Probes) > 0 && len(tu.Source) > 0 && !bytes.HasSuffix(tu.Source, []byte("\n")) {
 		b.WriteByte('\n')
 	}
 	seen := map[string]bool{}
