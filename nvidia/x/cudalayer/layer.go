@@ -28,12 +28,28 @@ func (c ProjectionNormConfig) Validate() error {
 	return nil
 }
 
-// SharedMemoryBytes returns the reduction storage required by ProjectionResidualRMSNorm.
+// SharedMemoryBytes returns the reduction storage required by RMSNormQKV and
+// ProjectionResidualRMSNorm.
 func (c ProjectionNormConfig) SharedMemoryBytes() (int, error) {
 	if err := c.Validate(); err != nil {
 		return 0, err
 	}
 	return 4 * c.Threads, nil
+}
+
+// KernelSharedMemoryBytes returns the dynamic shared memory, in bytes per
+// block of c.Threads threads, that the kernel entry of
+// [ProjectionResidualRMSNormTemplate] must be launched with. RMSNormQKV and
+// ProjectionResidualRMSNorm reduce through one float per thread;
+// GateUpSiLU and DownResidual need none.
+func (c ProjectionNormConfig) KernelSharedMemoryBytes(entry string) (int, error) {
+	switch entry {
+	case "RMSNormQKV", "ProjectionResidualRMSNorm":
+		return c.SharedMemoryBytes()
+	case "GateUpSiLU", "DownResidual":
+		return 0, c.Validate()
+	}
+	return 0, fmt.Errorf("cudalayer: no decoder kernel %q", entry)
 }
 
 // ProjectionResidualRMSNormTemplate is the CUDA source for the shared-weight

@@ -19,8 +19,9 @@ import (
 func cudalayerEnabled() bool { return os.Getenv("LLAMA_INFER_CUDALAYER") == "1" }
 
 // cudalayerThreads is the block width every cudalayer kernel is launched
-// with. ProjectionResidualRMSNorm reduces through blockDim floats of shared
-// memory, so the width fixes that request.
+// with. RMSNormQKV and ProjectionResidualRMSNorm reduce through blockDim
+// floats of shared memory, so the width fixes that request; launch takes it
+// from cudalayer for every kernel.
 const cudalayerThreads = 256
 
 // cudalayerRuntime runs one decoder layer of a batched decode step through
@@ -154,11 +155,22 @@ func (r *cudalayerRuntime) qkv(launcher func(*cuda.Kernel) *cudalaunch.Launcher,
 	dim := cfg.HiddenSize
 	qDim := cfg.NumAttentionHeads * cfg.HeadDim()
 	kvDim := cfg.NumKeyValueHeads * cfg.HeadDim()
-	return launcher(r.normQKV).Grid(uint32(batch), 1, 1).Block(cudalayerThreads, 1, 1).
-		Launch(sp.X, w.InputNorm, w.WQ, w.WK, w.WV,
-			r.tokenRows, r.rowGen, r.tokenGen, r.rowStatus,
-			sp.NormX, sp.Q, sp.K, sp.V,
-			int32(dim), int32(qDim), int32(kvDim), int32(batch), int32(r.capacity), cfg.RmsNormEps)
+	return r.launch(launcher, r.normQKV, "RMSNormQKV", cfg, batch,
+		sp.X, w.InputNorm, w.WQ, w.WK, w.WV,
+		r.tokenRows, r.rowGen, r.tokenGen, r.rowStatus,
+		sp.NormX, sp.Q, sp.K, sp.V,
+		int32(dim), int32(qDim), int32(kvDim), int32(batch), int32(r.capacity), cfg.RmsNormEps)
+}
+
+// launch launches kernel k, the cudalayer entry named entry, with one block
+// of cudalayerThreads per batch row and the dynamic shared memory cudalayer
+// says the entry needs.
+func (r *cudalayerRuntime) launch(launcher func(*cuda.Kernel) *cudalaunch.Launcher, k *cuda.Kernel, entry string, cfg *ModelConfig, batch int, args ...any) error {
+	shared, err := cudalayer.ProjectionNormConfig{Dim: cfg.HiddenSize, Threads: cudalayerThreads, Epsilon: cfg.RmsNormEps}.KernelSharedMemoryBytes(entry)
+	if err != nil {
+		return fmt.Errorf("cudalayer: %w", err)
+	}
+	return launcher(k).Grid(uint32(batch), 1, 1).Block(cudalayerThreads, 1, 1).SharedMem(uint32(shared)).Launch(args...)
 }
 
 // ffn runs everything after attention for batch rows: the output projection
@@ -172,23 +184,19 @@ func (r *cudalayerRuntime) ffn(launcher func(*cuda.Kernel) *cudalaunch.Launcher,
 	if q := cfg.QDim(); q != dim {
 		return fmt.Errorf("cudalayer: query width %d is not the hidden size %d; head_dim must be hidden/heads", q, dim)
 	}
-	shared, err := cudalayer.ProjectionNormConfig{Dim: dim, Threads: cudalayerThreads, Epsilon: cfg.RmsNormEps}.SharedMemoryBytes()
-	if err != nil {
-		return fmt.Errorf("cudalayer: %w", err)
-	}
-	if err := launcher(r.projNorm).Grid(uint32(batch), 1, 1).Block(cudalayerThreads, 1, 1).SharedMem(uint32(shared)).
-		Launch(sp.AttnOut, sp.X, w.WO, w.PostNorm, r.tokenRows, r.rowStatus, sp.X, sp.NormX,
-			int32(dim), int32(batch), int32(r.capacity), cfg.RmsNormEps); err != nil {
+	if err := r.launch(launcher, r.projNorm, "ProjectionResidualRMSNorm", cfg, batch,
+		sp.AttnOut, sp.X, w.WO, w.PostNorm, r.tokenRows, r.rowStatus, sp.X, sp.NormX,
+		int32(dim), int32(batch), int32(r.capacity), cfg.RmsNormEps); err != nil {
 		return err
 	}
-	if err := launcher(r.gateUp).Grid(uint32(batch), 1, 1).Block(cudalayerThreads, 1, 1).
-		Launch(sp.NormX, w.WGate, w.WUp, r.tokenRows, r.rowStatus, sp.Gate, sp.Up, sp.FFNAct,
-			int32(dim), int32(inter), int32(batch), int32(r.capacity)); err != nil {
+	if err := r.launch(launcher, r.gateUp, "GateUpSiLU", cfg, batch,
+		sp.NormX, w.WGate, w.WUp, r.tokenRows, r.rowStatus, sp.Gate, sp.Up, sp.FFNAct,
+		int32(dim), int32(inter), int32(batch), int32(r.capacity)); err != nil {
 		return err
 	}
-	return launcher(r.down).Grid(uint32(batch), 1, 1).Block(cudalayerThreads, 1, 1).
-		Launch(sp.FFNAct, sp.X, w.WDown, r.tokenRows, r.rowStatus, sp.X,
-			int32(dim), int32(inter), int32(batch), int32(r.capacity))
+	return r.launch(launcher, r.down, "DownResidual", cfg, batch,
+		sp.FFNAct, sp.X, w.WDown, r.tokenRows, r.rowStatus, sp.X,
+		int32(dim), int32(inter), int32(batch), int32(r.capacity))
 }
 
 // readStatus queues the row-status copy on stream; check reads it after the

@@ -34,3 +34,28 @@ func TestProjectionNormConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestKernelSharedMemoryBytes(t *testing.T) {
+	cfg := ProjectionNormConfig{Dim: 128, Threads: 64, Epsilon: 1e-5}
+	tests := []struct {
+		entry string
+		want  int
+	}{
+		{"RMSNormQKV", 256},
+		{"ProjectionResidualRMSNorm", 256},
+		{"GateUpSiLU", 0},
+		{"DownResidual", 0},
+	}
+	for _, test := range tests {
+		got, err := cfg.KernelSharedMemoryBytes(test.entry)
+		if err != nil || got != test.want {
+			t.Errorf("KernelSharedMemoryBytes(%q) = %d, %v, want %d, nil", test.entry, got, err, test.want)
+		}
+	}
+	if _, err := cfg.KernelSharedMemoryBytes("Missing"); err == nil {
+		t.Error("KernelSharedMemoryBytes(Missing) succeeded")
+	}
+	if _, err := (ProjectionNormConfig{Dim: 128, Threads: 48, Epsilon: 1e-5}).KernelSharedMemoryBytes("GateUpSiLU"); !errors.Is(err, ErrInvalidConfig) {
+		t.Errorf("KernelSharedMemoryBytes with 48 threads: %v, want %v", err, ErrInvalidConfig)
+	}
+}

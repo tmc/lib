@@ -4,8 +4,8 @@
 // [Compile] uses NVRTC to produce a compiled module for a compute capability.
 // Callers load the module and launch its kernels; compilation alone does not
 // execute a decoder layer. [ProjectionNormConfig.Validate] checks projection
-// shape constraints, and [ProjectionNormConfig.SharedMemoryBytes] reports the
-// dynamic shared memory required by ProjectionResidualRMSNorm.
+// shape constraints, and [ProjectionNormConfig.KernelSharedMemoryBytes]
+// reports the dynamic shared memory each kernel must be launched with.
 //
 // [DecoderIKETDAG], [InstrumentDecoderKernelSource], [TraceDecoderLayer], and
 // [LaunchDecoderLayerIKET] construct and trace the six-region causal dependency

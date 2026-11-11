@@ -788,15 +788,21 @@ func inlineProfileHeadersD(src string) string {
 // cudaUnitsD are the kernels of cudalayer and cudamoe.
 func cudaUnitsD() []unit {
 	// examples/llama-infer/cudalayer_cuda.go launches every cudalayer
-	// decoder kernel with cudalayerThreads = 256 (cudalayer_cuda.go:24).
+	// decoder kernel with cudalayerThreads = 256 and the dynamic shared
+	// memory KernelSharedMemoryBytes gives for the entry (cudalayerRuntime.launch).
 	const decoderThreads = 256
-	decoderReduce := func() int {
-		n, err := cudalayer.ProjectionNormConfig{Dim: 2048, Threads: decoderThreads, Epsilon: 1e-5}.SharedMemoryBytes()
+	decoderSmem := func(entry string) int {
+		n, err := cudalayer.ProjectionNormConfig{Dim: 2048, Threads: decoderThreads, Epsilon: 1e-5}.KernelSharedMemoryBytes(entry)
 		if err != nil {
 			panic(err)
 		}
 		return n
-	}()
+	}
+	// RMSNormQKV and ProjectionResidualRMSNorm each index
+	// extern __shared__ float reduce[] by threadIdx.x (layer.go): one
+	// float per thread.
+	const decoderReduce = 4 * decoderThreads
+	const decoderLauncher = "examples/llama-infer/cudalayer_cuda.go cudalayerRuntime.launch"
 
 	// The only callers of LaunchDecoderLayerIKET are examples/mk
 	// VerifyDecoderLayerIKET, whose only native caller is
@@ -859,15 +865,11 @@ func cudaUnitsD() []unit {
 			archs:  allArchs,
 			source: text(cudalayer.ProjectionResidualRMSNormTemplate),
 			kernels: []kernel{
-				// RMSNormQKV reduces through extern __shared__ reduce[blockDim.x]
-				// (layer.go:80) like ProjectionResidualRMSNorm, but qkv
-				// (cudalayer_cuda.go:157) requests no dynamic shared memory.
-				{entry: "RMSNormQKV", block: decoderThreads, smem: 0, declared: decoderReduce, launcher: "examples/llama-infer/cudalayer_cuda.go cudalayerRuntime.qkv"},
-				{entry: "ProjectionResidualRMSNorm", block: decoderThreads, smem: decoderReduce, declared: decoderReduce, launcher: "examples/llama-infer/cudalayer_cuda.go cudalayerRuntime.ffn"},
-				{entry: "GateUpSiLU", block: decoderThreads, launcher: "examples/llama-infer/cudalayer_cuda.go cudalayerRuntime.ffn"},
-				{entry: "DownResidual", block: decoderThreads, launcher: "examples/llama-infer/cudalayer_cuda.go cudalayerRuntime.ffn"},
+				{entry: "RMSNormQKV", block: decoderThreads, smem: decoderSmem("RMSNormQKV"), declared: decoderReduce, launcher: decoderLauncher},
+				{entry: "ProjectionResidualRMSNorm", block: decoderThreads, smem: decoderSmem("ProjectionResidualRMSNorm"), declared: decoderReduce, launcher: decoderLauncher},
+				{entry: "GateUpSiLU", block: decoderThreads, smem: decoderSmem("GateUpSiLU"), launcher: decoderLauncher},
+				{entry: "DownResidual", block: decoderThreads, smem: decoderSmem("DownResidual"), launcher: decoderLauncher},
 			},
-			findings: archFindings(allArchs, "RMSNormQKV", "launch requests no dynamic smem; the kernel's block reduction writes 1024 B past it on every launch"),
 		},
 		{
 			// launchDecoderLayerWithPayloadExpr prepends the payload define,
