@@ -5,6 +5,8 @@
 //
 // Read reports absent symbol tables explicitly. Neither a present table nor
 // any section or PT_LOAD mapping proves runtime storage or loaded addresses.
+// [ReadFunction] copies the file bytes of one uniquely named STT_FUNC symbol
+// without applying relocations.
 //
 // For CUDA images, [OpenCubin] opens a cubin whose legacy header carries
 // the toolkit version in e_version (CUDA 12.9 writes 129), which
