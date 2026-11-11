@@ -9,7 +9,7 @@ below.
 
 | | |
 |---|---|
-| host | `gpu-host`, reached as `ssh gpu-host` (192.0.2.1) |
+| host | `gpu-host`, reached as `ssh gpu-host` |
 | device | NVIDIA GB10, compute capability 12.1 |
 | driver | 580.173.02 |
 | target | `sm_121a` -- the architecture-specific target, not the `sm_121` family |
