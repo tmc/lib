@@ -1,15 +1,14 @@
 package nvtelemetry
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/nvml"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
 )
@@ -61,27 +60,26 @@ func TestNativeTelemetryDCGMOracle(t *testing.T) {
 	}
 	meta := metas[0]
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 
 	// Sample nvtelemetry immediately before and after the oracle polling window.
 	beforeReadings, err := sampler.Sample(ctx)
 	if err != nil {
-		t.Fatalf("sampler.Sample(before): %v", err)
+		t.Fatalf("sampler.Sample(before): %v", testdeadline.Err(ctx, err))
 	}
 
 	smiSample, err := QueryNvidiaSMIOracle(ctx, gpuIndex)
 	if err != nil {
-		t.Fatalf("QueryNvidiaSMIOracle(%d): %v", gpuIndex, err)
+		t.Fatalf("QueryNvidiaSMIOracle(%d): %v", gpuIndex, testdeadline.Err(ctx, err))
 	}
 	dcgmSample, err := QueryDCGMDmonOracle(ctx, gpuIndex)
 	if err != nil {
-		t.Fatalf("QueryDCGMDmonOracle(%d): %v", gpuIndex, err)
+		t.Fatalf("QueryDCGMDmonOracle(%d): %v", gpuIndex, testdeadline.Err(ctx, err))
 	}
 
 	afterReadings, err := sampler.Sample(ctx)
 	if err != nil {
-		t.Fatalf("sampler.Sample(after): %v", err)
+		t.Fatalf("sampler.Sample(after): %v", testdeadline.Err(ctx, err))
 	}
 
 	hostLabel := fmt.Sprintf("gpu[%d] %s (%s) drv=%s", gpuIndex, meta.Model, meta.UUID, meta.DriverVersion)
