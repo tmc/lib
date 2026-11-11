@@ -9,6 +9,27 @@ import (
 
 const engineStepBoundary = "host_input_to_host_token_v1"
 
+// clearEngineKV drains prior work, clears the dense and the generated
+// attention KV caches, drains again, and only then rewinds the position.
+// A failed step stops the sequence, so a request never starts on a cache
+// that was not cleared.
+func clearEngineKV(clear, clearEgraph, drain func() error, rewind func()) error {
+	if err := drain(); err != nil {
+		return fmt.Errorf("drain before kv reset: %w", err)
+	}
+	if err := clear(); err != nil {
+		return fmt.Errorf("clear kv cache: %w", err)
+	}
+	if err := clearEgraph(); err != nil {
+		return fmt.Errorf("clear egraph kv cache: %w", err)
+	}
+	if err := drain(); err != nil {
+		return fmt.Errorf("drain after kv reset: %w", err)
+	}
+	rewind()
+	return nil
+}
+
 // engineStep measures one prediction, including input staging and delivery of
 // its sampled token to the host. The prior-stream drain is outside WallNS.
 type engineStep struct {

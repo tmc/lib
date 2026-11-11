@@ -183,6 +183,84 @@ type egraphLayerBuffers struct {
 	k, v                                          driver.DevicePtr // with generated attention: the BF16 cache
 }
 
+// clearKV zeros the generated-attention KV cache of every layer, padding
+// rows included, and reads it back to check it. A nil decoder, or one
+// without generated attention, has no such cache.
+func (eg *egraphDecoder) clearKV(cfg *ModelConfig) error {
+	if eg == nil {
+		return nil
+	}
+	if eg.plans == nil || cfg == nil || cfg.NumHiddenLayers <= 0 {
+		return errors.New("egraph kv cache: no plans or layers")
+	}
+	if !eg.plans.attn {
+		if len(eg.kc) != 0 || len(eg.vc) != 0 {
+			return errors.New("egraph kv cache without generated attention")
+		}
+		return nil
+	}
+	if len(eg.kc) != cfg.NumHiddenLayers || len(eg.vc) != cfg.NumHiddenLayers {
+		return fmt.Errorf("egraph kv cache has %d/%d layers, want %d", len(eg.kc), len(eg.vc), cfg.NumHiddenLayers)
+	}
+	n, err := egraphKVElements(cfg, eg.plans)
+	if err != nil {
+		return err
+	}
+	for i := range eg.kc {
+		for _, c := range []cudamem.Slice[uint16]{eg.kc[i], eg.vc[i]} {
+			if c.Len() != n {
+				return fmt.Errorf("egraph layer %d kv cache has %d elements, want %d", i, c.Len(), n)
+			}
+			if err := clearBF16Verified(n, c.CopyFromHost, c.CopyToHost); err != nil {
+				return fmt.Errorf("egraph layer %d kv cache: %w", i, err)
+			}
+		}
+	}
+	return nil
+}
+
+// egraphKVElements returns the elements of one layer's K or V cache as
+// newEgraphDecoder allocates it: the prefill plans' padded cache slots,
+// or MaxSeqLen without them, times the KV heads and head dim.
+func egraphKVElements(cfg *ModelConfig, plans *egraphPlans) (int, error) {
+	if cfg == nil || plans == nil || cfg.MaxSeqLen <= 0 || cfg.NumKeyValueHeads <= 0 || cfg.HeadDim() <= 0 {
+		return 0, errors.New("invalid egraph kv dimensions")
+	}
+	slots := cfg.MaxSeqLen
+	if plans.pf != nil {
+		slots = plans.pf.cacheSlots
+	}
+	if slots < cfg.MaxSeqLen {
+		return 0, fmt.Errorf("egraph kv cache has %d slots, fewer than the %d-token context", slots, cfg.MaxSeqLen)
+	}
+	maxInt := int(^uint(0) >> 1)
+	if slots > maxInt/cfg.NumKeyValueHeads || slots*cfg.NumKeyValueHeads > maxInt/cfg.HeadDim() {
+		return 0, errors.New("egraph kv dimensions overflow int")
+	}
+	return slots * cfg.NumKeyValueHeads * cfg.HeadDim(), nil
+}
+
+// clearBF16Verified writes n zeros, reads n elements back into a buffer
+// poisoned with a BF16 NaN, and checks every element read is +0.
+func clearBF16Verified(n int, write, read func([]uint16) error) error {
+	buf := make([]uint16, n)
+	if err := write(buf); err != nil {
+		return fmt.Errorf("clear: %w", err)
+	}
+	for i := range buf {
+		buf[i] = 0xffff
+	}
+	if err := read(buf); err != nil {
+		return fmt.Errorf("read back: %w", err)
+	}
+	for i, v := range buf {
+		if v != 0 {
+			return fmt.Errorf("element %d is %#04x, not zero", i, v)
+		}
+	}
+	return nil
+}
+
 func newEgraphDecoder(dev *cuda.Device, cfg *ModelConfig, gpuW *GPUModelWeights, sp *GPUScratchpad, opt egraphOptions) (eg *egraphDecoder, err error) {
 	if gpuW.DType != weightBF16 {
 		return nil, errors.New("-egraph needs -weight-dtype bf16")

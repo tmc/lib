@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 func TestEngineStepBoundaries(t *testing.T) {
@@ -221,5 +223,125 @@ func TestEngineStepWarmup(t *testing.T) {
 	}
 	if resets != 2 || drains != 130 || prefills != 2 || decodes != 127 || len(ids) != 128 || ids[0] != 3 || ids[127] != 130 {
 		t.Fatalf("warmup reset=%d drain=%d prefill=%d decode=%d ids=%v", resets, drains, prefills, decodes, ids)
+	}
+}
+
+func TestClearEngineKV(t *testing.T) {
+	for _, fail := range []string{"", "before", "cache", "egraph", "after"} {
+		t.Run(fail, func(t *testing.T) {
+			var calls []string
+			call := func(name string) error {
+				calls = append(calls, name)
+				if name == fail {
+					return errors.New("injected")
+				}
+				return nil
+			}
+			drains := 0
+			drain := func() error {
+				drains++
+				if drains == 1 {
+					return call("before")
+				}
+				return call("after")
+			}
+			err := clearEngineKV(func() error { return call("cache") }, func() error { return call("egraph") }, drain, func() { calls = append(calls, "rewind") })
+			if (err != nil) != (fail != "") {
+				t.Fatalf("clearEngineKV with %q failing: %v", fail, err)
+			}
+			if fail == "" {
+				if got := strings.Join(calls, ","); got != "before,cache,egraph,after,rewind" {
+					t.Fatalf("calls %s, want before,cache,egraph,after,rewind", got)
+				}
+				return
+			}
+			if calls[len(calls)-1] != fail {
+				t.Fatalf("calls %v continued after %q failed", calls, fail)
+			}
+		})
+	}
+}
+
+func TestClearEgraphKVRejectsIncomplete(t *testing.T) {
+	cfg := DefaultModelConfig()
+	if err := (*egraphDecoder)(nil).clearKV(&cfg); err != nil {
+		t.Fatalf("nil decoder: %v", err)
+	}
+	if err := (&egraphDecoder{plans: &egraphPlans{}}).clearKV(&cfg); err != nil {
+		t.Fatalf("decoder without generated attention: %v", err)
+	}
+	for _, eg := range []*egraphDecoder{
+		{},
+		{plans: &egraphPlans{attn: true}},
+		{plans: &egraphPlans{}, kc: make([]cudamem.Slice[uint16], 1)},
+		{plans: &egraphPlans{attn: true}, kc: make([]cudamem.Slice[uint16], cfg.NumHiddenLayers), vc: make([]cudamem.Slice[uint16], cfg.NumHiddenLayers)},
+	} {
+		if err := eg.clearKV(&cfg); err == nil {
+			t.Errorf("clearKV(%+v) succeeded on an incomplete cache", eg)
+		}
+	}
+}
+
+func TestEgraphKVElements(t *testing.T) {
+	cfg := DefaultModelConfig()
+	for _, tt := range []struct {
+		name  string
+		plans *egraphPlans
+		want  int
+		bad   bool
+	}{
+		{"decode", &egraphPlans{}, 64 * 2 * 16, false},
+		{"padded prefill", &egraphPlans{pf: &egraphPrefillPlans{cacheSlots: 80}}, 80 * 2 * 16, false},
+		{"short prefill", &egraphPlans{pf: &egraphPrefillPlans{cacheSlots: 63}}, 0, true},
+		{"no plans", nil, 0, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := egraphKVElements(&cfg, tt.plans)
+			if (err != nil) != tt.bad || got != tt.want {
+				t.Fatalf("egraphKVElements = %d, %v; want %d, error %v", got, err, tt.want, tt.bad)
+			}
+		})
+	}
+	big := cfg
+	big.MaxSeqLen = int(^uint(0) >> 1)
+	if _, err := egraphKVElements(&big, &egraphPlans{}); err == nil {
+		t.Fatal("egraphKVElements accepted an overflowing size")
+	}
+}
+
+func TestClearBF16Verified(t *testing.T) {
+	errIO := errors.New("injected")
+	for _, tt := range []struct {
+		name    string
+		device  []uint16
+		write   int // elements the write stores; -1 fails
+		read    int // elements the read fills; -1 fails
+		wantErr bool
+	}{
+		{"cleared", []uint16{1, 0x8000, 3}, 3, 3, false},
+		{"partial write", []uint16{1, 0x8000, 3}, 2, 3, true},
+		{"partial read", []uint16{1, 2, 3}, 3, 2, true},
+		{"write fails", []uint16{0, 0, 0}, -1, 3, true},
+		{"read fails", []uint16{1, 2, 3}, 3, -1, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			write := func(src []uint16) error {
+				if tt.write < 0 {
+					return errIO
+				}
+				copy(tt.device[:tt.write], src)
+				return nil
+			}
+			read := func(dst []uint16) error {
+				if tt.read < 0 {
+					return errIO
+				}
+				copy(dst[:tt.read], tt.device)
+				return nil
+			}
+			if err := clearBF16Verified(len(tt.device), write, read); (err != nil) != tt.wantErr {
+				t.Fatalf("clearBF16Verified = %v, want error %v", err, tt.wantErr)
+			}
+		})
 	}
 }

@@ -814,9 +814,11 @@ func runGPUInference(
 	var prefillDuration, genDuration time.Duration
 	if *engineStepTimesFlag {
 		emit := func(tok int32) error { st.emit(tok); return show(tok) }
-		reset := func() error { kvCache.Reset(); return nil }
+		reset := func() error {
+			return clearEngineKV(kvCache.ClearBuffers, func() error { return gm.eg.clearKV(cfg) }, driver.CtxSynchronize, kvCache.Reset)
+		}
 		warmed := func(ids []int32) {
-			fmt.Printf("ENGINE_WARMUP requests=1 prompt_tokens=%d generated_tokens=%d kv_reset=position_rewind stale_rows=masked_or_overwritten\nWARMUP_GEN_IDS: %v\n", len(promptTokens), len(ids), ids)
+			fmt.Printf("ENGINE_WARMUP requests=1 prompt_tokens=%d generated_tokens=%d kv_reset=physical_zero_verified\nWARMUP_GEN_IDS: %v\n", len(promptTokens), len(ids), ids)
 			ready()
 		}
 		var packets []engineStep
