@@ -14,7 +14,11 @@
 // terminal CUDA fault (illegal memory access, device-side assert, Xid, or lost
 // device), or if its post-failure health check fails (see
 // [github.com/tmc/lib/nvidia/x/gpuhealth]), the runner latches the GPU as lost
-// and marks every later GPU phase NOT_RUN with that reason.
+// and marks every later GPU phase NOT_RUN with that reason. The in-memory
+// diagnostic scan is bounded. Output beyond that bound is HOLD with unknown
+// CUDA status, not a terminal diagnosis. If that phase uses the GPU, later GPU
+// phases are skipped even if a fresh health probe passes. A configured full log
+// is still retained.
 //
 // [WriteJSON] writes receipts atomically, so a reader never sees half a
 // receipt from a killed campaign. [Runner.WriteCheckpoint] additionally

@@ -22,8 +22,8 @@ import (
 type Status string
 
 const (
-	Pass   Status = "PASS"    // exited 0 within the deadline with no terminal CUDA error
-	Hold   Status = "HOLD"    // ran and failed, timed out, logged a terminal CUDA error, or could not start
+	Pass   Status = "PASS"    // exited 0 within the deadline with complete diagnostics and no terminal CUDA error
+	Hold   Status = "HOLD"    // ran and failed, timed out, had unknown or terminal diagnostics, or could not start
 	NotRun Status = "NOT_RUN" // skipped; Reason says why
 )
 
@@ -35,20 +35,23 @@ type Phase struct {
 	GPU  bool          // uses the GPU, so a lost GPU skips it
 	Dir  string        // working directory; "" for the current one
 	Env  []string      // added to the runner's environment
-	Log  string        // file for combined stdout and stderr; "" discards after terminal-error scan
+	Log  string        // file for combined stdout and stderr; "" discards after bounded terminal-error scan
 }
 
 // A Result is a phase's receipt.
 type Result struct {
-	Name          string    `json:"name"`
-	Status        Status    `json:"status"`
-	Reason        string    `json:"reason,omitempty"`
-	TerminalError string    `json:"terminal_error,omitempty"`
-	ExitCode      int       `json:"exit_code"` // -1 if it did not exit normally
-	TimedOut      bool      `json:"timed_out,omitempty"`
-	Start         time.Time `json:"start,omitzero"`
-	End           time.Time `json:"end,omitzero"`
-	Log           string    `json:"log,omitempty"`
+	Name          string `json:"name"`
+	Status        Status `json:"status"`
+	Reason        string `json:"reason,omitempty"`
+	TerminalError string `json:"terminal_error,omitempty"`
+	// OutputTruncated means the in-memory diagnostic prefix exceeded its bound.
+	// Log, if set, may still retain the complete output.
+	OutputTruncated bool      `json:"output_truncated,omitempty"`
+	ExitCode        int       `json:"exit_code"` // -1 if it did not exit normally
+	TimedOut        bool      `json:"timed_out,omitempty"`
+	Start           time.Time `json:"start,omitzero"`
+	End             time.Time `json:"end,omitzero"`
+	Log             string    `json:"log,omitempty"`
 }
 
 // A Runner runs phases against one deadline.
@@ -74,8 +77,9 @@ func NewRunner(budget time.Duration) *Runner {
 // Remaining returns the time left before the deadline.
 func (r *Runner) Remaining() time.Duration { return r.deadline.Sub(r.now()) }
 
-// Lost returns the health, terminal CUDA, or unresolved-child failure that
-// stopped GPU phases, or "".
+// Lost returns the health, terminal CUDA, unresolved-child or incomplete-
+// diagnostic reason that stopped GPU phases, or "". It does not establish
+// physical device loss.
 func (r *Runner) Lost() string { return r.lost }
 
 // Run runs p and returns its receipt. It never returns an error: every
@@ -101,10 +105,22 @@ func (r *Runner) Run(ctx context.Context, p Phase) Result {
 	}
 	res.Start = r.now()
 	var output []byte
-	res.ExitCode, res.TimedOut, res.Reason, output = r.exec(ctx, p)
+	res.ExitCode, res.TimedOut, res.Reason, output, res.OutputTruncated = r.exec(ctx, p)
 	res.End = r.now()
 
-	if term := DetectTerminalCUDAError(output); term != "" {
+	if res.OutputTruncated {
+		// A partial JSON object may contain ignored source/configuration text.
+		// Do not reinterpret that incomplete object as a raw CUDA diagnostic.
+		msg := "diagnostic output truncated; CUDA status unknown"
+		if res.Reason == "" {
+			res.Reason = msg
+		} else {
+			res.Reason += "; " + msg
+		}
+		if p.GPU && r.lost == "" {
+			r.lost = msg
+		}
+	} else if term := DetectTerminalCUDAError(output); term != "" {
 		res.TerminalError = term
 		msg := "terminal CUDA error: " + term
 		if res.Reason == "" {
@@ -144,29 +160,31 @@ func (r *Runner) Run(ctx context.Context, p Phase) Result {
 const maxCapturedOutput = 1 << 20
 
 type boundedBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-	max int
+	mu        sync.Mutex
+	buf       bytes.Buffer
+	max       int
+	truncated bool
 }
 
 func (b *boundedBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	orig := len(p)
-	if rem := b.max - b.buf.Len(); rem > 0 {
-		if len(p) > rem {
-			p = p[:rem]
-		}
-		b.buf.Write(p)
+	rem := max(0, b.max-b.buf.Len())
+	if len(p) > rem {
+		b.truncated = true
+		p = p[:rem]
 	}
+	b.buf.Write(p)
 	return orig, nil
 }
 
-// snapshot permits bounded raw-prefix custody when cleanup cannot be confirmed.
-func (b *boundedBuffer) snapshot() []byte {
+// snapshot retains the bounded raw prefix and whether any bytes were omitted,
+// including when process-group cleanup cannot be confirmed.
+func (b *boundedBuffer) snapshot() ([]byte, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return append([]byte(nil), b.buf.Bytes()...)
+	return append([]byte(nil), b.buf.Bytes()...), b.truncated
 }
 
 var errGroupUnconfirmed = errors.New("process group cleanup unconfirmed")
@@ -183,7 +201,7 @@ func (r *Runner) latchProcessError(err error) bool {
 	return true
 }
 
-func (r *Runner) exec(ctx context.Context, p Phase) (code int, timedOut bool, reason string, output []byte) {
+func (r *Runner) exec(ctx context.Context, p Phase) (code int, timedOut bool, reason string, output []byte, truncated bool) {
 	ctx, cancel := context.WithTimeout(ctx, p.Cap)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, p.Argv[0], p.Argv[1:]...)
@@ -196,7 +214,7 @@ func (r *Runner) exec(ctx context.Context, p Phase) (code int, timedOut bool, re
 	if p.Log != "" {
 		f, err := os.Create(p.Log)
 		if err != nil {
-			return -1, false, err.Error(), nil
+			return -1, false, err.Error(), nil, false
 		}
 		defer f.Close()
 		outWriter = io.MultiWriter(f, capBuf)
@@ -208,32 +226,32 @@ func (r *Runner) exec(ctx context.Context, p Phase) (code int, timedOut bool, re
 		cmd.WaitDelay = time.Second
 	}
 	err := runProcessGroup(ctx, cmd)
-	output = capBuf.snapshot()
+	output, truncated = capBuf.snapshot()
 	if r.latchProcessError(err) {
 		if ctx.Err() == context.DeadlineExceeded {
-			return -1, true, fmt.Sprintf("cap %v expired; %v", p.Cap, err), output
+			return -1, true, fmt.Sprintf("cap %v expired; %v", p.Cap, err), output, truncated
 		}
 		code := -1
 		var exited *exec.ExitError
 		if errors.As(err, &exited) && exited.Exited() {
 			code = exited.ExitCode()
 		}
-		return code, false, err.Error(), output
+		return code, false, err.Error(), output, truncated
 	}
 	if ctx.Err() == context.DeadlineExceeded {
-		return -1, true, processGroupDeadlineReason(err, p.Cap), output
+		return -1, true, processGroupDeadlineReason(err, p.Cap), output, truncated
 	}
 	if err == nil {
-		return 0, false, "", output
+		return 0, false, "", output, truncated
 	}
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
 		if ee.Exited() {
-			return ee.ExitCode(), false, fmt.Sprintf("exit status %d", ee.ExitCode()), output
+			return ee.ExitCode(), false, fmt.Sprintf("exit status %d", ee.ExitCode()), output, truncated
 		}
-		return -1, false, ee.String(), output
+		return -1, false, ee.String(), output, truncated
 	}
-	return -1, false, err.Error(), output
+	return -1, false, err.Error(), output, truncated
 }
 
 // terminalCUDAClasses lists the terminal diagnostics that

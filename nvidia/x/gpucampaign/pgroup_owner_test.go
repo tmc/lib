@@ -214,14 +214,19 @@ func TestGroupBoundedOutputSnapshot(t *testing.T) {
 		}
 	}()
 	for i := 0; i < 1024; i++ {
-		if len(buf.snapshot()) > 1024 {
+		snapshot, _ := buf.snapshot()
+		if len(snapshot) > 1024 {
 			t.Fatal("unbounded snapshot")
 		}
 	}
 	wg.Wait()
-	first := buf.snapshot()
+	first, truncated := buf.snapshot()
+	if !truncated {
+		t.Fatal("overflowing output not marked truncated")
+	}
 	first[0] = '!'
-	if buf.snapshot()[0] == '!' {
+	second, _ := buf.snapshot()
+	if second[0] == '!' {
 		t.Fatal("snapshot aliases a buffer that may still be written")
 	}
 }
