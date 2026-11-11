@@ -180,6 +180,12 @@ func (rt *QwenInferenceRuntime) ForwardToken(tokenID int32, pos int) (int32, err
 		}
 
 		// 3. Argmax Next-Token Sampling
+		//
+		// The argument should be the logits, VocabSize entries, but
+		// nothing computes them: there is no final norm (weights.Norm),
+		// no lm_head projection (weights.LMHead), and no logits buffer.
+		// Argmax over the hidden state returns an index below HiddenSize,
+		// not a token.
 		if err := cudalaunch.Kernel(rt.engine.argmaxFn).Grid(1, 1, 1).Block(1, 1, 1).
 			Launch(rt.sp.X, rt.sp.TokenOut, int32(cfg.HiddenSize)); err != nil {
 			return err
