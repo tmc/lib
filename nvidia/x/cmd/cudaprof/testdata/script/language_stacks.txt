@@ -1,7 +1,7 @@
 # The capture supplies its embedded adapter and preserves an existing import path.
 # No native agent is injected: the explicit region must remain unavailable.
 env PYTHONPATH=$WORK/inherited
-exec cudaprof capture --stacks --no-inject -o capture.pprof -- python3 workload.py
+exec cudaprof capture --stacks --no-inject --process-group=inherited -o capture.pprof -- python3 workload.py
 stdout 'inherited import preserved'
 stdout 'unavailable attribution retained'
 exec cudaprof -extract extracted capture.pprof
@@ -9,7 +9,7 @@ exec python3 verify.py extracted
 stdout 'stack sidecar retained'
 
 # Disabled collection does not auto-import the helper or alter PYTHONPATH.
-exec cudaprof capture --no-inject -o disabled.pprof -- python3 disabled.py
+exec cudaprof capture --no-inject --process-group=inherited -o disabled.pprof -- python3 disabled.py
 stdout 'disabled collection left imports alone'
 
 # Both native query views are exposed through the command group.
@@ -18,7 +18,7 @@ stdout 'language-stacks'
 stdout 'host-stacks'
 
 # Reject unsupported values before running a target.
-! exec cudaprof capture --stacks=bad --no-inject -- python3 workload.py
+! exec cudaprof capture --stacks=bad --no-inject --process-group=inherited -- python3 workload.py
 stderr 'unknown capture option|invalid|unknown flag'
 
 -- inherited/existing.py --
@@ -30,6 +30,7 @@ import os
 import existing
 import cudaprofstacks
 
+assert os.getpgrp() == int(os.environ['CUDAPROF_TEST_PGID']), 'capture target escaped owner group'
 print(existing.value)
 with cudaprofstacks.submission('no agent'):
     pass
@@ -43,6 +44,8 @@ print('unavailable attribution retained')
 import glob
 import json
 import sys
+import os
+assert os.getpgrp() == int(os.environ['CUDAPROF_TEST_PGID']), 'verifier escaped owner group'
 paths = glob.glob(sys.argv[1] + '/**/*python-*.jsonl', recursive=True)
 assert paths, 'missing Python stack attachment'
 rows = [json.loads(line) for path in paths for line in open(path)]
@@ -53,6 +56,7 @@ print('stack sidecar retained')
 import os
 import sys
 import existing
+assert os.getpgrp() == int(os.environ['CUDAPROF_TEST_PGID']), 'disabled target escaped owner group'
 assert 'cudaprofstacks' not in sys.modules
 assert 'CUDAPROF_PYTHON_STACKS' not in os.environ
 assert os.environ['PYTHONPATH'].endswith('/inherited')

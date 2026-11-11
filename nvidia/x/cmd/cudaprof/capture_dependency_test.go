@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/hex"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -10,15 +9,7 @@ import (
 )
 
 func TestObserveJournalDependencyMetadata(t *testing.T) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir, err := os.MkdirTemp(filepath.Join(home, "tmp"), "dependency-observer-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
+	dir := t.TempDir()
 	for _, tc := range []struct {
 		name, payload string
 		invalid       bool

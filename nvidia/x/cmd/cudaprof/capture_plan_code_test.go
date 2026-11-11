@@ -96,6 +96,17 @@ func TestCapturePlanCodeRoundTrip(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+func TestCapturePlanCodeExactEntry(t *testing.T) {
+	c, p := planCodeFixture(t)
+	p.Artifact = planCodeRespec(t, p.Artifact, func(s *cudakernel.ArtifactSpec) { s.EntryPoint = "_Z5scalePfPKff" })
+	p.Result.Identity.Entry = "_Z5scalePfPKff"
+	raw := planCodePacket(t, c)
+	got, err := admitCapturePlanCode(planCodeWrite(t, raw), 1<<20, p)
+	if err != nil || !bytes.Equal(got, raw) {
+		t.Fatalf("valid exact entry association: %v", err)
+	}
+}
+
 func TestCapturePlanCodeRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -130,8 +141,8 @@ func TestCapturePlanCodeRefusals(t *testing.T) {
 			p.Result.Identity.Entry = "other"
 		}, false},
 		{"exact entry", func(t *testing.T, c *cudacapture.Capture, p *cudaprof.CapturePublication) {
-			c.Files["kernels.ptx"] = bytes.ReplaceAll(c.Files["kernels.ptx"], []byte("fill"), []byte("fil"))
-			c.Files["kernels.sass"] = bytes.ReplaceAll(c.Files["kernels.sass"], []byte("fill"), []byte("fil"))
+			p.Artifact = planCodeRespec(t, p.Artifact, func(s *cudakernel.ArtifactSpec) { s.EntryPoint = "_Z5scalePfPKff" })
+			// Keep the fill receipt: the valid scale artifact is a different entry.
 		}, false},
 		{"native target", func(t *testing.T, c *cudacapture.Capture, p *cudaprof.CapturePublication) {
 			p.Artifact = planCodeRespec(t, p.Artifact, func(s *cudakernel.ArtifactSpec) { s.Target = "sm_80" })

@@ -306,6 +306,7 @@ func (l captureLoss) retainedFraction() (float64, bool) {
 // the target argv after the -- separator and is never interpreted by a shell.
 type captureOptions struct {
 	ConfigFile             string
+	ProcessGroup           string // new (default) or inherited: caller owns group cleanup
 	CapturePlanFile        string
 	CapturePlanCooperative bool
 
@@ -526,11 +527,13 @@ const (
 // captureOutcomeTargetFailed, with capture_success false, because its records
 // stop where the target did.
 type captureResult struct {
-	StacksRequested  bool              `json:"stacks_requested,omitempty"`
-	Isolation        *isolation.Result `json:"gpu_isolation,omitempty"`
-	IsolationBinding isolation.Binding `json:"isolation_binding"`
-	isolationRaw     []byte
-	planBudget       *cudaprof.CaptureBudget
+	ProcessGroup        string            `json:"process_group,omitempty"`
+	ProcessCleanupScope string            `json:"process_cleanup_scope,omitempty"`
+	StacksRequested     bool              `json:"stacks_requested,omitempty"`
+	Isolation           *isolation.Result `json:"gpu_isolation,omitempty"`
+	IsolationBinding    isolation.Binding `json:"isolation_binding"`
+	isolationRaw        []byte
+	planBudget          *cudaprof.CaptureBudget
 
 	CapturePlanManifest json.RawMessage `json:"capture_plan_manifest,omitempty"`
 	CapturePlanError    string          `json:"capture_plan_error,omitempty"`
@@ -748,7 +751,7 @@ type captureWorker struct {
 // parseCaptureArgs parses only the launcher options before --. This preserves
 // every target argument, including strings beginning with a dash.
 func parseCaptureArgs(args []string) (captureOptions, error) {
-	o := captureOptions{Trace: true, APIActivity: true, FollowChildren: true, Replay: "off", Timeout: 0, DrainTimeout: 2 * time.Second}
+	o := captureOptions{ProcessGroup: "new", Trace: true, APIActivity: true, FollowChildren: true, Replay: "off", Timeout: 0, DrainTimeout: 2 * time.Second}
 	for j := 0; j < len(args); j++ {
 		if args[j] == "--" {
 			break
@@ -1063,6 +1066,16 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 				return o, fmt.Errorf("invalid replay mode %q", v)
 			}
 			o.Replay = v
+		case "--process-group":
+			v, next, err := captureValue(args, i, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			i = next
+			if v != "new" && v != "inherited" {
+				return o, fmt.Errorf("invalid process group policy %q", v)
+			}
+			o.ProcessGroup = v
 		case "--timeout", "--drain-timeout":
 			v, next, err := captureValue(args, i, value, hasValue)
 			if err != nil {
@@ -1610,6 +1623,15 @@ func lookupEnv(env []string, key string) string {
 // runCapture launches exactly one owned target. It reports target failures in
 // captureResult; errors are reserved for launcher/preflight failures.
 func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
+	if o.ProcessGroup == "" {
+		o.ProcessGroup = "new"
+	}
+	if o.ProcessGroup != "new" && o.ProcessGroup != "inherited" {
+		return captureResult{}, fmt.Errorf("invalid process group policy %q", o.ProcessGroup)
+	}
+	if err := ctx.Err(); err != nil {
+		return captureResult{}, err
+	}
 	if len(o.command) == 0 {
 		return captureResult{}, errors.New("capture target is empty")
 	}
@@ -1631,6 +1653,11 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 		outcome = captureOutcomeInjection
 	}
 	result := captureResult{Protocol: captureProtocolVersion, Session: session, State: captureStatePlanned, Outcome: outcome, ChildrenFollowed: o.FollowChildren, ScratchDir: dir, StacksRequested: o.Stacks}
+	result.ProcessGroup = o.ProcessGroup
+	result.ProcessCleanupScope = "owned_process_group"
+	if o.ProcessGroup == "inherited" {
+		result.ProcessCleanupScope = "target_only_group_cleanup_delegated"
+	}
 	if o.Stacks {
 		if err := prepareStackTransport(dir); err != nil {
 			return result, err
@@ -1708,7 +1735,7 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 	if cmd.Stderr == nil {
 		cmd.Stderr = os.Stderr
 	}
-	if err := configureCaptureProcess(cmd); err != nil {
+	if err := configureCaptureProcess(cmd, o.ProcessGroup); err != nil {
 		return result, err
 	}
 	// A gated target writes capture-range edges, and each is given the GPU's
@@ -1724,6 +1751,19 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 	}
 	result.WallClock = readWallClock()
 	captureAdmission, captureClockKnown := monotonicNanos()
+	if err := ctx.Err(); err != nil {
+		if clocks != nil {
+			clocks.finish()
+		}
+		if isolationObserver != nil {
+			isolationObserver.finish(&result)
+		}
+		return result, err
+	}
+	// Bound ordinary pipe draining after the target is reaped. Caller-supplied
+	// stdin readers and output writers must return: WaitDelay cannot interrupt
+	// an arbitrary blocked Read or Write.
+	cmd.WaitDelay = o.DrainTimeout
 	if err := cmd.Start(); err != nil {
 		if clocks != nil {
 			clocks.finish()
@@ -1741,30 +1781,29 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 	if clocks != nil {
 		clocks.watch(dir, cmd.Process.Pid)
 	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
 	runctx := ctx
 	cancel := func() {}
 	if o.Timeout > 0 {
 		runctx, cancel = context.WithTimeout(ctx, o.Timeout)
 	}
 	defer cancel()
-	var waitErr error
-	select {
-	case waitErr = <-done:
-	case <-runctx.Done():
-		result.Cancelled = true
-		signalCaptureProcess(cmd.Process, syscall.SIGTERM)
-		timer := time.NewTimer(o.DrainTimeout)
-		select {
-		case waitErr = <-done:
-			if !timer.Stop() {
-				<-timer.C
+	cancelled, waitErr, ownershipErr := waitCaptureCommand(runctx, cmd, o.DrainTimeout)
+	result.Cancelled = cancelled
+	if ownershipErr != nil {
+		result.CaptureError = ownershipErr.Error()
+		if cmd.ProcessState != nil {
+			result.TargetExitCode = cmd.ProcessState.ExitCode()
+			if status, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+				result.TargetSignal = status.Signal().String()
 			}
-		case <-timer.C:
-			killCaptureProcess(cmd.Process)
-			waitErr = <-done
 		}
+		if clocks != nil {
+			clocks.finish()
+		}
+		if isolationObserver != nil {
+			isolationObserver.finish(&result)
+		}
+		return result, errors.Join(context.Cause(runctx), ownershipErr)
 	}
 	if end, ok := monotonicNanos(); ok && captureClockKnown {
 		result.IsolationBinding.Window.End = int64(end)

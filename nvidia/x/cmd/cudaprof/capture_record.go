@@ -10,12 +10,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/google/pprof/profile"
@@ -68,7 +70,9 @@ func runCaptureCommand(args []string) error {
 	}
 	digestPath := outputDigestPath(opts)
 	digestBefore := statOutputDigest(digestPath)
-	result, runErr := runCaptureWithPlan(context.Background(), opts, runCapture)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	result, runErr := runCaptureWithPlan(ctx, opts, runCapture)
 	stampOutputDigest(&result, digestPath, digestBefore)
 	stampCaptureIKETRequest(&result, iketSpec, iketFromFlag)
 	attachCaptureIsolation(&result, opts.IsolationReceipt)
@@ -1376,6 +1380,7 @@ Options:
                                 excluded_records), the attached journals still hold every
                                 record, and cudaprof gaps, which reads them, still sees the
                                 excluded kernels. API records are not matched
+  --process-group <policy>      new (default) or inherited; inherited delegates group cleanup
   --timeout <duration>          execution timeout
   --drain-timeout <duration>    drain timeout after target completion
   --require-complete            require complete capture without dropped records

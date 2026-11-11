@@ -15,13 +15,13 @@ SOURCE = pathlib.Path(__file__).with_name('cudaprofstacks.py')
 
 class StackTests(unittest.TestCase):
     def setUp(self):
-        scratch = pathlib.Path.home() / 'tmp' / 'lib-cudaprof' / (time.strftime('%Y%m%d') + '-python-stacks')
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.tmp = tempfile.TemporaryDirectory(prefix='cudaprof-python-stacks-', dir=scratch)
+        self.tmp = tempfile.TemporaryDirectory(prefix='cudaprof-python-stacks-')
         self.addCleanup(self.tmp.cleanup)
-        self.addCleanup(os.environ.clear)
         old = dict(os.environ)
-        self.addCleanup(os.environ.update, old)
+        def restore_environment():
+            os.environ.clear()
+            os.environ.update(old)
+        self.addCleanup(restore_environment)
         spec = importlib.util.spec_from_file_location('cudaprofstacks_tested', SOURCE)
         self.mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.mod)
@@ -208,6 +208,20 @@ class StackTests(unittest.TestCase):
     def tearDown(self):
         if self.mod._writer is not None:
             os.close(self.mod._writer)
+
+
+class EnvironmentTests(unittest.TestCase):
+    def test_consecutive_cases_restore_environment(self):
+        before = dict(os.environ)
+        class Probe(StackTests):
+            def runTest(self):
+                os.environ.clear()
+                os.environ['CUDAPROF_FIXTURE_TEMP_KEY'] = 'changed'
+        for _ in range(2):
+            result = unittest.TestResult()
+            Probe().run(result)
+            self.assertTrue(result.wasSuccessful(), (result.errors, result.failures))
+            self.assertEqual(dict(os.environ), before)
 
 
 if __name__ == '__main__':

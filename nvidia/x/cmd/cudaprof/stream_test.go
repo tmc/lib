@@ -161,6 +161,56 @@ func TestStreamSinkRefusesIncomplete(t *testing.T) {
 	}
 }
 
+// startStreamSinkTest owns both pipe ends and joins the sink. A startup error
+// must reach the greeting reader rather than remain hidden in a buffered done.
+func startStreamSinkTest(t *testing.T, socket string) (*io.PipeReader, <-chan error, context.CancelFunc) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	out, writer := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		err := serveStreamSink(ctx, socket, 1, time.Second, sinkOptions{maxRecords: 100}, writer)
+		writer.CloseWithError(err)
+		done <- err
+		close(done)
+	}()
+	watchdog := time.AfterFunc(5*time.Second, func() {
+		cancel()
+		out.CloseWithError(context.DeadlineExceeded)
+		writer.CloseWithError(context.DeadlineExceeded)
+	})
+	t.Cleanup(func() {
+		watchdog.Stop()
+		cancel()
+		out.Close()
+		writer.Close()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Error("sink goroutine did not finish after fixture cleanup")
+		}
+	})
+	return out, done, cancel
+}
+
+func TestStreamSinkStartupError(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "missing", "sink")
+	out, done, _ := startStreamSinkTest(t, socket)
+	var event streamReceipt
+	err := json.NewDecoder(out).Decode(&event)
+	if err == nil || !strings.Contains(err.Error(), "listen for stream") {
+		t.Fatalf("greeting did not retain startup error: %v", err)
+	}
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "listen for stream") {
+			t.Fatalf("sink startup result: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("failed startup did not finish")
+	}
+}
+
 func TestStreamSinkConnectionLimitAndCancel(t *testing.T) {
 	dir, err := os.MkdirTemp("", "sink-")
 	if err != nil {
@@ -168,15 +218,7 @@ func TestStreamSinkConnectionLimitAndCancel(t *testing.T) {
 	}
 	defer os.RemoveAll(dir)
 	socket := filepath.Join(dir, "s")
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	out, writer := io.Pipe()
-	defer out.Close()
-	defer writer.Close()
-	done := make(chan error, 1)
-	go func() {
-		done <- serveStreamSink(ctx, socket, 1, time.Second, sinkOptions{maxRecords: 100}, writer)
-	}()
+	out, done, cancel := startStreamSinkTest(t, socket)
 	d := json.NewDecoder(out)
 	var event streamReceipt
 	if err := d.Decode(&event); err != nil || event.Kind != "listening" {
