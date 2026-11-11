@@ -1093,35 +1093,40 @@ func buildKernelSpan(
 		}
 	}
 
+	// The ceilings are the device's, from SystemInfo. Without one the
+	// percentage against it and the bound are left out and the span says
+	// the ceiling is unknown; no other device's ceiling stands in.
 	ceilGBps := opts.SystemInfo.CeilingDRAMGBps
-	if ceilGBps <= 0 {
-		ceilGBps = 261.6
-	}
 	ceilTFLOPS := opts.SystemInfo.CeilingBF16TFLOPS
-	if ceilTFLOPS <= 0 {
-		ceilTFLOPS = 80.08
-	}
-	ridge := ceilTFLOPS * 1e3 / ceilGBps
-
 	if byts > 0 && durNs > 0 {
 		gbps := float64(byts) / float64(durNs)
 		ka["bytes"] = byts
 		ka["achieved_gbps"] = gbps
-		ka["pct_mem_ceiling"] = 100 * gbps / ceilGBps
+		if ceilGBps > 0 {
+			ka["pct_mem_ceiling"] = 100 * gbps / ceilGBps
+		} else {
+			ka["roofline.memory_ceiling_provenance"] = "unknown"
+		}
 	}
 	if flops > 0 && durNs > 0 {
 		tflops := float64(flops) / float64(durNs) / 1e3
 		ka["flops"] = flops
 		ka["achieved_tflops"] = tflops
-		ka["pct_compute_ceiling"] = 100 * tflops / ceilTFLOPS
+		if ceilTFLOPS > 0 {
+			ka["pct_compute_ceiling"] = 100 * tflops / ceilTFLOPS
+		} else {
+			ka["roofline.compute_ceiling_provenance"] = "unknown"
+		}
 	}
 	if flops > 0 && byts > 0 {
 		ai := float64(flops) / float64(byts)
 		ka["arith_intensity"] = ai
-		if ai >= ridge {
-			ka["bound"] = "compute"
-		} else {
-			ka["bound"] = "memory"
+		if ceilGBps > 0 && ceilTFLOPS > 0 {
+			if ai >= ceilTFLOPS*1e3/ceilGBps {
+				ka["bound"] = "compute"
+			} else {
+				ka["bound"] = "memory"
+			}
 		}
 	}
 
