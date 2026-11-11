@@ -294,7 +294,14 @@ func NewEGServer(cfg ServerConfig) (*EGServer, error) {
 	if cudalower.UMMATarget(builderTarget) {
 		builderTarget = "sm_90a"
 	}
-	builder := specdecode.DefaultCrossLayerBucketBuilder(cfg.HiddenDim, cfg.IntermDim, cfg.HiddenDim, builderTarget)
+	headDim := 64
+	heads := max(cfg.HiddenDim/headDim, 4)
+	kvHeads := max(heads/2, 1)
+	if heads%kvHeads != 0 {
+		kvHeads = 1
+	}
+
+	builder := specdecode.DefaultCrossLayerBucketBuilder(cfg.HiddenDim, heads*headDim, cfg.IntermDim, (heads+2*kvHeads)*headDim, builderTarget)
 
 	table, err := specdecode.NewMultiBucketMegakernelTable(specdecode.MultiBucketTableConfig{
 		Arch:          cfg.Arch,
@@ -355,13 +362,6 @@ func NewEGServer(cfg ServerConfig) (*EGServer, error) {
 		return nil, fmt.Errorf("egserve init continuous batch scheduler: %w", err)
 	}
 	srv.scheduler = sched
-
-	headDim := 64
-	heads := max(cfg.HiddenDim/headDim, 4)
-	kvHeads := max(heads/2, 1)
-	if heads%kvHeads != 0 {
-		kvHeads = 1
-	}
 
 	pdEngine, err := model.NewDisaggregatedPDEngine(model.PDEngineConfig{
 		Arch: model.ArchConfig{

@@ -136,7 +136,7 @@ func NewMultiBucketMegakernelTable(cfg MultiBucketTableConfig) (*MultiBucketMega
 		if arch == "" {
 			arch = "sm_121a"
 		}
-		builder = DefaultCrossLayerBucketBuilder(256, 512, 256, arch)
+		builder = DefaultCrossLayerBucketBuilder(256, 256, 512, 256, arch)
 	}
 
 	prefix := strings.TrimSpace(cfg.PlanKeyPrefix)
@@ -556,21 +556,25 @@ func (t BucketTransition) To() BucketSpec {
 // [cudalower.Megakernel] for any bucketM in {1, 2, 4, 8} (or larger) using
 // [cudalower.NewBuilder], [cudalower.Optimize], [cudalower.CompileFor], and
 // [cudalower.BuildCrossLayerMegakernel].
-func DefaultCrossLayerBucketBuilder(hiddenDim, interDim, qkvDim int, target string) BucketPlanBuilder {
+//
+// qDim is the attention output width, num_attention_heads*head_dim, which
+// need not equal hiddenDim: o_proj maps [M, qDim] to [M, hiddenDim]. qkvDim
+// is the fused q, k and v projection width.
+func DefaultCrossLayerBucketBuilder(hiddenDim, qDim, interDim, qkvDim int, target string) BucketPlanBuilder {
 	return func(bucketM int, regime BucketRegime) (*cudalower.Plan, cudalower.Megakernel, error) {
 		if bucketM < 1 {
 			return nil, cudalower.Megakernel{}, fmt.Errorf("default cross-layer bucket builder: bucketM %d < 1", bucketM)
 		}
-		if hiddenDim <= 0 || interDim <= 0 || qkvDim <= 0 {
-			return nil, cudalower.Megakernel{}, fmt.Errorf("default cross-layer bucket builder: invalid dimensions hidden=%d inter=%d qkv=%d", hiddenDim, interDim, qkvDim)
+		if hiddenDim <= 0 || qDim <= 0 || interDim <= 0 || qkvDim <= 0 {
+			return nil, cudalower.Megakernel{}, fmt.Errorf("default cross-layer bucket builder: invalid dimensions hidden=%d q=%d inter=%d qkv=%d", hiddenDim, qDim, interDim, qkvDim)
 		}
 		const eps = 1e-5
 
 		// Layer L post: o_proj -> residual_rmsnorm -> gate_up -> down -> post_residual_rmsnorm -> xn
 		bPost := cudalower.NewBuilder()
-		attn := bPost.Input("attn", cudalower.BF16, bucketM, hiddenDim)
+		attn := bPost.Input("attn", cudalower.BF16, bucketM, qDim)
 		x := bPost.Input("x", cudalower.F32, bucketM, hiddenDim)
-		wo := bPost.Input("w_o", cudalower.BF16, hiddenDim, hiddenDim)
+		wo := bPost.Input("w_o", cudalower.BF16, hiddenDim, qDim)
 		hid := bPost.Map(cudalower.MustLambda("(add $0 $1)"), bPost.MatMul(attn, wo), x)
 		ffnNorm := bPost.Cast(cudalower.BF16, bPost.RMSNorm(hid, bPost.Input("ffn_norm", cudalower.F32, hiddenDim), hiddenDim, eps))
 		act := bPost.SwiGLU(bPost.MatMul(ffnNorm, bPost.Input("w_gu", cudalower.BF16, 2*interDim, hiddenDim)))

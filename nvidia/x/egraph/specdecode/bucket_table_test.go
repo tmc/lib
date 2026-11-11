@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +14,7 @@ import (
 )
 
 func TestMultiBucketMegakernelTablePreWarm(t *testing.T) {
-	builder := DefaultCrossLayerBucketBuilder(256, 512, 256, "sm_121a")
+	builder := DefaultCrossLayerBucketBuilder(256, 256, 512, 256, "sm_121a")
 
 	tbl, err := NewMultiBucketMegakernelTable(MultiBucketTableConfig{
 		Arch:          "sm_121a",
@@ -81,7 +82,7 @@ func TestMultiBucketMegakernelTablePreWarm(t *testing.T) {
 
 func TestMultiBucketMegakernelTableTransitionsAndHotSwap(t *testing.T) {
 	ctx := context.Background()
-	builder := DefaultCrossLayerBucketBuilder(256, 512, 256, "sm_121a")
+	builder := DefaultCrossLayerBucketBuilder(256, 256, 512, 256, "sm_121a")
 
 	var callbackTransitions []BucketTransition
 	var callbackEntries []*BucketMegakernelEntry
@@ -211,7 +212,7 @@ func TestMultiBucketMegakernelTableTransitionsAndHotSwap(t *testing.T) {
 func TestMultiBucketMegakernelTablePersistAndWarmStart(t *testing.T) {
 	cacheDir := t.TempDir()
 	cache := autotune.NewVerifiedPGOCache(cacheDir)
-	builder := DefaultCrossLayerBucketBuilder(256, 512, 256, "sm_121a")
+	builder := DefaultCrossLayerBucketBuilder(256, 256, 512, 256, "sm_121a")
 
 	buildCallsCold := make(map[int]int)
 	coldBuilder := func(bucketM int, regime BucketRegime) (*cudalower.Plan, cudalower.Megakernel, error) {
@@ -363,5 +364,51 @@ func TestAdaptiveBucketObserveStepTooManyTokens(t *testing.T) {
 	}
 	if tr, err := ctrl.ObserveStep(context.Background(), 9, 0.9); err == nil {
 		t.Errorf("ObserveStep(9) with largest bucket M=8 selected M=%d, want error", tr.To().BucketM)
+	}
+}
+
+// TestDefaultCrossLayerBucketBuilderQDim checks that o_proj reads a
+// [M, qDim] attention output through a [hidden, qDim] weight when
+// num_attention_heads*head_dim is not the hidden size.
+func TestDefaultCrossLayerBucketBuilderQDim(t *testing.T) {
+	const hidden, inter, qkv = 512, 1280, 768
+	tests := []struct {
+		name string
+		qDim int
+	}{
+		{"qdim equals hidden", 512},
+		{"qdim below hidden", 256},
+		{"qdim above hidden", 768},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, m := range []int{1, 4} {
+				plan, _, err := DefaultCrossLayerBucketBuilder(hidden, tt.qDim, inter, qkv, "sm_121a")(m, RegimeSkinnyGEMV)
+				if err != nil {
+					t.Fatalf("M=%d: %v", m, err)
+				}
+				want := map[string][]int{"attn": {m, tt.qDim}, "w_o": {hidden, tt.qDim}, "w_qkv": {qkv, hidden}}
+				for _, in := range plan.Inputs {
+					if w, ok := want[in.Name]; ok {
+						if !slices.Equal(in.Shape, w) {
+							t.Errorf("M=%d: %s shape %v, want %v", m, in.Name, in.Shape, w)
+						}
+						delete(want, in.Name)
+					}
+				}
+				if len(want) > 0 {
+					t.Errorf("M=%d: plan has no inputs %v", m, want)
+				}
+				oProj := false
+				for _, k := range plan.Kernels {
+					if g := k.GEMM; g != nil && g.N == hidden && g.K == tt.qDim && g.Epilogue.String() == "(add $0 $1)" {
+						oProj = true
+					}
+				}
+				if !oProj {
+					t.Errorf("M=%d: no o_proj GEMM with N=%d K=%d", m, hidden, tt.qDim)
+				}
+			}
+		})
 	}
 }
