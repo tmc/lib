@@ -512,3 +512,69 @@ func TestSinCos2PiSource(t *testing.T) {
 		t.Error("pre-13.5 branch does not fall back to sincospif")
 	}
 }
+
+func TestTCGen05GEMMAdversarialMutations(t *testing.T) {
+	ctx := context.Background()
+	g := TCGen05GEMM{
+		Name:     "tcgen05_mut",
+		N:        64,
+		K:        64,
+		BM:       64,
+		BN:       64,
+		BK:       64,
+		Weight:   WeightBF16,
+		Out:      cudadtype.F32,
+		Epilogue: TileLinear,
+	}
+	src, err := g.Source()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const m = 64
+	r := rand.New(rand.NewPCG(77, 88))
+	x := randBF16(r, m*g.K, 0.5)
+	w := randBF16(r, g.N*g.K, 0.25)
+	grid, block := g.Grid(m)
+	launch := cudahostemu.Launch{
+		Kernel:      g.Name,
+		Grid:        cudahostemu.Dim3{X: grid[0], Y: grid[1], Z: grid[2]},
+		Block:       cudahostemu.Dim3{X: block[0], Y: block[1], Z: block[2]},
+		SharedBytes: g.SharedBytes(),
+	}
+
+	tests := []struct {
+		name    string
+		remove  string // line deleted from the source; "" runs it unchanged
+		wantErr string // "" wants a clean run
+	}{
+		{"unmutated", "", ""},
+		{"strip_wait", "    eg_tcgen05_wait();\n", "before eg_emu_tcgen05_wait()"},
+		{"strip_dealloc", "    eg_tmem_dealloc(tmem_d, BN);\n", "leaked"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mutSrc := src
+			if tt.remove != "" {
+				mutSrc = strings.Replace(src, tt.remove, "", 1)
+				if mutSrc == src {
+					t.Fatalf("source has no %q to remove", tt.remove)
+				}
+			}
+			err := cudahostemu.RunWithTMEM(ctx, mutSrc, launch,
+				cudahostemu.IntArg(m),
+				cudahostemu.BufferArg("x", "uint16_t", u16Bytes(x)),
+				cudahostemu.BufferArg("w", "uint16_t", u16Bytes(w)),
+				cudahostemu.BufferArg("out", "float", poison(4*m*g.N)),
+			)
+			if errors.Is(err, cudahostemu.ErrNoCompiler) {
+				t.Skip(err)
+			}
+			switch {
+			case tt.wantErr == "" && err != nil:
+				t.Fatalf("RunWithTMEM: %v", err)
+			case tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)):
+				t.Fatalf("RunWithTMEM error = %v, want one containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}
