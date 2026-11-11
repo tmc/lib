@@ -52,7 +52,10 @@ func TestRooflineResolveHardwareSpec(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.arch, func(t *testing.T) {
-			got := ResolveHardwareRooflineSpec(tc.arch)
+			got, err := ResolveHardwareRooflineSpec(tc.arch)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if got.Arch != tc.wantArch {
 				t.Fatalf("Arch = %q, want %q", got.Arch, tc.wantArch)
 			}
@@ -70,6 +73,22 @@ func TestRooflineResolveHardwareSpec(t *testing.T) {
 			}
 			if got.RidgePointFLOPPerByte <= 0 {
 				t.Fatalf("RidgePointFLOPPerByte = %.2f, want > 0", got.RidgePointFLOPPerByte)
+			}
+		})
+	}
+}
+
+// TestRooflineResolveHardwareSpecRefusesUnknown checks that an architecture
+// with no ceiling is refused instead of being given GB10's.
+func TestRooflineResolveHardwareSpecRefusesUnknown(t *testing.T) {
+	for _, arch := range []string{"", "sm_89", "sm_103a", "sm_120a", "gb10"} {
+		t.Run(arch, func(t *testing.T) {
+			got, err := ResolveHardwareRooflineSpec(arch)
+			if err == nil {
+				t.Fatalf("ResolveHardwareRooflineSpec(%q) = %+v, want error", arch, got)
+			}
+			if _, err := BuildRooflineTrajectory(arch, []KernelStreamIteration{{LatencyUs: 1}}); err == nil {
+				t.Fatalf("BuildRooflineTrajectory(%q) succeeded, want error", arch)
 			}
 		})
 	}

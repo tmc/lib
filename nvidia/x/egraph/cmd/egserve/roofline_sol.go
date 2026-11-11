@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 )
@@ -50,9 +51,10 @@ type RooflineTrajectoryReport struct {
 }
 
 // ResolveHardwareRooflineSpec returns the roofline specification for the
-// requested GPU architecture ("sm_121a", "sm_100a", "sm_90a", "sm_130a"),
-// defaulting to "sm_121a" (NVIDIA GB10 Grace-Blackwell).
-func ResolveHardwareRooflineSpec(arch string) HardwareRooflineSpec {
+// requested GPU architecture ("sm_121a", "sm_100a", "sm_90a", "sm_130a").
+// Any other architecture, or none, is an error: another part's ceiling
+// would make every SOL percentage wrong by the ratio of the two.
+func ResolveHardwareRooflineSpec(arch string) (HardwareRooflineSpec, error) {
 	norm := strings.ToLower(strings.TrimSpace(arch))
 	var spec HardwareRooflineSpec
 	switch norm {
@@ -80,7 +82,7 @@ func ResolveHardwareRooflineSpec(arch string) HardwareRooflineSpec {
 			PeakL2BandwidthGBps:  45000.0,
 			PeakFP32GFLOPS:       120000.0,
 		}
-	default:
+	case "sm_121a", "sm_121":
 		spec = HardwareRooflineSpec{
 			Arch:                 "sm_121a",
 			DeviceName:           "NVIDIA GB10 Grace-Blackwell",
@@ -88,11 +90,13 @@ func ResolveHardwareRooflineSpec(arch string) HardwareRooflineSpec {
 			PeakL2BandwidthGBps:  2400.0,
 			PeakFP32GFLOPS:       31000.0,
 		}
+	default:
+		return HardwareRooflineSpec{}, fmt.Errorf("resolve hardware roofline spec: no ceiling for architecture %q (have sm_90a, sm_100a, sm_121a, sm_130a)", arch)
 	}
 	if spec.PeakHBMBandwidthGBps > 0 {
 		spec.RidgePointFLOPPerByte = round2(spec.PeakFP32GFLOPS / spec.PeakHBMBandwidthGBps)
 	}
-	return spec
+	return spec, nil
 }
 
 // BuildRooflineTrajectory computes the physical roofline coordinates, effective
@@ -102,7 +106,10 @@ func BuildRooflineTrajectory(arch string, iters []KernelStreamIteration) (*Roofl
 	if len(iters) == 0 {
 		return nil, errors.New("build roofline trajectory: empty iteration sequence")
 	}
-	hw := ResolveHardwareRooflineSpec(arch)
+	hw, err := ResolveHardwareRooflineSpec(arch)
+	if err != nil {
+		return nil, fmt.Errorf("build roofline trajectory: %w", err)
+	}
 
 	// Base workload for the 64-CTA, 256-thread fused RMSNorm + SwiGLU GEMV launch:
 	//   Stage s0 (RMSNorm on N=1024): 64 * 6,144 FLOPs = 393,216 FLOPs
