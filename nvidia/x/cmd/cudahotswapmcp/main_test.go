@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 	"time"
 
@@ -47,7 +48,7 @@ func TestToolsThroughHTTP(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(tools.Tools) != 10 {
+			if len(tools.Tools) != 13 {
 				t.Fatalf("tools %d", len(tools.Tools))
 			}
 			geometry := map[string]any{"Grid": map[string]any{"X": 1, "Y": 1, "Z": 1}, "Block": map[string]any{"X": 32, "Y": 1, "Z": 1}, "SharedMem": 0}
@@ -57,6 +58,9 @@ func TestToolsThroughHTTP(t *testing.T) {
 			}{
 				{"push_kernel", "push", map[string]any{"name": "kernel", "label": "agent", "source": map[string]any{"code": "cuda", "entry": "entry"}}},
 				{"revert_kernel", "revert", map[string]any{"name": "kernel", "label": "agent"}},
+				{"push_stage", "push_stage", map[string]any{"name": "glue", "label": "agent", "stage_code": "int stage(void) { return 0; }"}},
+				{"revert_stage", "revert_stage", map[string]any{"name": "glue", "label": "agent"}},
+				{"record_stage_fixture", "record_stage_fixture", map[string]any{"name": "glue", "label": "agent", "stream": "main", "args": []any{}, "buffers": []any{}, "outputs": []any{}}},
 				{"list_kernels", "list", map[string]any{}},
 				{"kernel_status", "status", map[string]any{"name": "kernel", "label": "agent"}},
 				{"set_check", "set_check", map[string]any{"name": "kernel", "label": "agent", "checker": "cpu_reference"}},
@@ -81,6 +85,65 @@ func TestToolsThroughHTTP(t *testing.T) {
 				case <-ctx.Done():
 					t.Fatalf("%s HTTP was not called: %+v", tc.name, res)
 				}
+			}
+		})
+	}
+}
+
+func TestStageToolRequests(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	got := make(chan httpapi.Request, 1)
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var q httpapi.Request
+		if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
+			t.Error(err)
+		}
+		got <- q
+		json.NewEncoder(w).Encode(httpapi.Response{State: &cudahotswap.State{Generation: 1}})
+	}))
+	defer httpServer.Close()
+	s := newServer(&httpapi.Client{URL: httpServer.URL, HTTP: httpServer.Client()})
+	left, right := mcp.NewInMemoryTransports()
+	ss, err := s.Connect(ctx, left, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ss.Close()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "host-control", Version: "1"}, nil).Connect(ctx, right, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+
+	tests := []struct {
+		tool string
+		args map[string]any
+		want httpapi.Request
+	}{
+		{"push_stage", map[string]any{"name": "glue", "label": "agent", "stage_code": "int stage(void) { return 0; }"},
+			httpapi.Request{Name: "glue", Label: "agent", StageCode: "int stage(void) { return 0; }"}},
+		{"revert_stage", map[string]any{"name": "glue", "label": "agent"},
+			httpapi.Request{Name: "glue", Label: "agent"}},
+		{"record_stage_fixture", map[string]any{"name": "glue", "label": "agent", "stream": "main",
+			"args":    []any{map[string]any{"name": "x", "type": "buffer"}},
+			"buffers": []any{map[string]any{"arg": 0, "name": "x", "bytes": 16, "stable": true}}, "outputs": []any{}},
+			httpapi.Request{Name: "glue", Label: "agent", Stream: "main",
+				Args:    []httpapi.Argument{{Name: "x", Type: "buffer"}},
+				Buffers: []httpapi.Buffer{{Arg: 0, Name: "x", Bytes: 16, Stable: true}}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.tool, func(t *testing.T) {
+			res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tt.tool, Arguments: tt.args})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.IsError {
+				t.Fatalf("IsError: %s", res.Content[0].(*mcp.TextContent).Text)
+			}
+			q := <-got
+			if !reflect.DeepEqual(q, tt.want) {
+				t.Fatalf("request = %+v, want %+v", q, tt.want)
 			}
 		})
 	}

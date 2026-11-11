@@ -37,6 +37,20 @@ type pushInput struct {
 	Label  string      `json:"label"`
 	Source sourceInput `json:"source"`
 }
+type stagePushInput struct {
+	Name      string `json:"name"`
+	Label     string `json:"label"`
+	StageCode string `json:"stage_code"`
+}
+type stageFixtureInput struct {
+	Name    string                      `json:"name"`
+	Label   string                      `json:"label"`
+	Stream  string                      `json:"stream"`
+	Args    []httpapi.Argument          `json:"args"`
+	Buffers []httpapi.Buffer            `json:"buffers"`
+	Outputs []cudahotswap.FixtureOutput `json:"outputs"`
+	Policy  *cudahotswap.ReplayPolicy   `json:"policy,omitempty"`
+}
 type selectInput struct {
 	Name    string `json:"name"`
 	Label   string `json:"label"`
@@ -101,6 +115,15 @@ func newServer(p proxy) *mcp.Server {
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "revert_kernel", Description: "Restore the original retained kernel."}, func(ctx context.Context, _ *mcp.CallToolRequest, q nameInput) (*mcp.CallToolResult, any, error) {
 		return call(ctx, p, "revert", httpapi.Request{Name: q.Name, Label: q.Label})
+	})
+	mcp.AddTool(s, &mcp.Tool{Name: "push_stage", Description: "Push stage C/CUDA source and return the classified check report."}, func(ctx context.Context, _ *mcp.CallToolRequest, q stagePushInput) (*mcp.CallToolResult, any, error) {
+		return call(ctx, p, "push_stage", httpapi.Request{Name: q.Name, Label: q.Label, StageCode: q.StageCode})
+	})
+	mcp.AddTool(s, &mcp.Tool{Name: "revert_stage", Description: "Restore the original retained stage library."}, func(ctx context.Context, _ *mcp.CallToolRequest, q nameInput) (*mcp.CallToolResult, any, error) {
+		return call(ctx, p, "revert_stage", httpapi.Request{Name: q.Name, Label: q.Label})
+	})
+	mcp.AddTool(s, &mcp.Tool{Name: "record_stage_fixture", Description: "Record a stage fixture using the application's stream and named buffers, in binding order; returns a retained fixture handle."}, func(ctx context.Context, _ *mcp.CallToolRequest, q stageFixtureInput) (*mcp.CallToolResult, any, error) {
+		return call(ctx, p, "record_stage_fixture", httpapi.Request{Name: q.Name, Label: q.Label, Stream: q.Stream, Args: q.Args, Buffers: q.Buffers, Outputs: q.Outputs, Policy: q.Policy})
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "list_kernels", Description: "List registered service kernels and their revisions."}, func(ctx context.Context, _ *mcp.CallToolRequest, q emptyInput) (*mcp.CallToolResult, any, error) {
 		return call(ctx, p, "list", httpapi.Request{})
