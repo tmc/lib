@@ -6,4 +6,7 @@
 // correlation outcomes, clock domains, and experimental intervention receipts.
 // Official Perfetto TrackEvent annotations carry the metadata; display names
 // and imported slice IDs do not identify evidence.
+//
+// This package is outside the compatibility promise of
+// github.com/tmc/lib/nvidia. Its API may change or be removed in patch releases.
 package tracecontract
