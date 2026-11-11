@@ -469,6 +469,7 @@ func (w *ModelWeights) checkpoint(cfg *ModelConfig, dtype safetensors.Dtype) (*s
 // GenerateDeterministicWeights generates initialized weights for self-contained testing.
 func GenerateDeterministicWeights(cfg *ModelConfig) *ModelWeights {
 	headDim := cfg.HeadDim()
+	qDim := cfg.NumAttentionHeads * headDim
 	kvDim := cfg.NumKeyValueHeads * headDim
 
 	initSlice := func(size int, scale float32) []float32 {
@@ -484,10 +485,10 @@ func GenerateDeterministicWeights(cfg *ModelConfig) *ModelWeights {
 		layers[i] = LayerWeights{
 			InputNorm: initSlice(cfg.HiddenSize, 1.0),
 			PostNorm:  initSlice(cfg.HiddenSize, 1.0),
-			WQ:        initSlice(cfg.HiddenSize*cfg.HiddenSize, 0.02),
+			WQ:        initSlice(cfg.HiddenSize*qDim, 0.02),
 			WK:        initSlice(cfg.HiddenSize*kvDim, 0.02),
 			WV:        initSlice(cfg.HiddenSize*kvDim, 0.02),
-			WO:        initSlice(cfg.HiddenSize*cfg.HiddenSize, 0.02),
+			WO:        initSlice(qDim*cfg.HiddenSize, 0.02),
 			WGate:     initSlice(cfg.HiddenSize*cfg.IntermediateSize, 0.02),
 			WUp:       initSlice(cfg.HiddenSize*cfg.IntermediateSize, 0.02),
 			WDown:     initSlice(cfg.IntermediateSize*cfg.HiddenSize, 0.02),
@@ -556,7 +557,7 @@ func Forward(weights *ModelWeights, cfg *ModelConfig, kv *KVCacheState, tokenID 
 		}
 
 		// Multi-Head / Grouped-Query Attention
-		attnOut := make([]float32, cfg.HiddenSize)
+		attnOut := make([]float32, qHeads*headDim)
 		seqLen := pos + 1
 
 		for h := 0; h < qHeads; h++ {
@@ -602,7 +603,7 @@ func Forward(weights *ModelWeights, cfg *ModelConfig, kv *KVCacheState, tokenID 
 		}
 
 		// Output Projection & Residual 1
-		attnProj := matmulVec(attnOut, layer.WO, cfg.HiddenSize, cfg.HiddenSize)
+		attnProj := matmulVec(attnOut, layer.WO, qHeads*headDim, cfg.HiddenSize)
 		for i := range x {
 			x[i] += attnProj[i]
 		}
