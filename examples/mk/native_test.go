@@ -12,7 +12,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cudatest"
@@ -25,11 +24,10 @@ func logNVCCVersion(t *testing.T) {
 		t.Logf("nvcc binary not in PATH (%v); using libnvrtc via cudatest.CompileSource", err)
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
+	ctx := testDeadlineContext(t)
 	out, err := exec.CommandContext(ctx, nvccPath, "--version").CombinedOutput()
 	if err != nil {
-		t.Fatalf("nvcc --version failed: %v\n%s", err, string(out))
+		t.Fatalf("nvcc --version failed: %v\n%s", testDeadlineErr(ctx, err), string(out))
 	}
 	t.Logf("nvcc provenance (%s):\n%s", nvccPath, strings.TrimSpace(string(out)))
 }

@@ -157,11 +157,10 @@ func logSearchNVCCProvenance(t *testing.T) string {
 		t.Logf("nvcc binary not in PATH (%v); using libnvrtc via cudatest.CompileSource", err)
 		return "nvrtc"
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
+	ctx := testDeadlineContext(t)
 	out, err := exec.CommandContext(ctx, nvccPath, "--version").CombinedOutput()
 	if err != nil {
-		t.Fatalf("nvcc --version failed: %v\n%s", err, string(out))
+		t.Fatalf("nvcc --version failed: %v\n%s", testDeadlineErr(ctx, err), string(out))
 	}
 	trimmed := strings.TrimSpace(string(out))
 	t.Logf("nvcc provenance (%s):\n%s", nvccPath, trimmed)
