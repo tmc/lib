@@ -81,32 +81,33 @@ func mkInt(name string) int {
 
 // mkServeAttentionSmem is the dynamic shared memory that
 // serveAttentionShared (serve_step.go) gives ServeAttention:
-// 4*group*(maxSeq + headDim*threads/32) bytes.
-func mkServeAttentionSmem(group, headDim, maxSeq, threads int) int {
-	return 4 * group * (maxSeq + headDim*threads/32)
+// 4*group*(tile + headDim*threads/32) bytes.
+func mkServeAttentionSmem(group, headDim, tile, threads int) int {
+	return 4 * group * (tile + headDim*threads/32)
 }
 
 // mkServeAttentionStatic is ServeAttention's static shared memory:
-// red[32], qs[8*128] and sums[8] floats (serve_step.cu:145, 146, 198).
+// red[32], qs[8*128] and sums[8] floats (serve_step.cu:148, 149, 254).
 // If ptxas reports more, the row below stops fitting and the test fails.
 const mkServeAttentionStatic = 4 * (32 + 8*128 + 8)
 
-// mkServeAttentionFit is the block fitAttention (serve_step.go) chooses
-// for ServeAttention on arch, as serveAttentionFit computes it: the most
-// threads, a multiple of 32 from serveAttentionMinThreads to
-// serveAttentionMaxThreads, at which static plus dynamic shared memory
-// fits arch's opt-in limit per block.
-func mkServeAttentionFit(arch string, group, headDim, maxSeq int) int {
+// mkServeAttentionTile is the tile serveAttentionTile (serve_step.go)
+// gives ServeAttention on arch with threads per block, where fitAttention
+// opts in to arch's opt-in limit less the static shared memory: all
+// maxSeq positions if they fit, else the most that fit, a multiple of 32.
+func mkServeAttentionTile(arch string, group, headDim, maxSeq, threads int) int {
 	_, optin, err := cudacompilecheck.SharedLimits(arch)
 	if err != nil {
 		panic(err)
 	}
-	for t := mkInt("serveAttentionMaxThreads"); t >= mkInt("serveAttentionMinThreads"); t -= 32 {
-		if mkServeAttentionStatic+mkServeAttentionSmem(group, headDim, maxSeq, t) <= optin {
-			return t
-		}
+	n := (optin-mkServeAttentionStatic)/(4*group) - headDim*threads/32
+	if n >= maxSeq {
+		return maxSeq
 	}
-	panic(fmt.Sprintf("ServeAttention with group %d, head dimension %d and %d positions fits no block on %s", group, headDim, maxSeq, arch))
+	if n < 32 {
+		panic(fmt.Sprintf("ServeAttention with group %d, head dimension %d and %d threads fits no tile on %s", group, headDim, threads, arch))
+	}
+	return n &^ 31
 }
 
 // mkKernelsLaunch is where kernels.cu's kernels without a Go launcher are
@@ -125,29 +126,27 @@ func mkUnits() []unit {
 	const cta = 128
 
 	// ServeAttention's largest launch: NewCheckpointServeStep refuses a
-	// group above 8 or a head dimension above 128 (serve_step.go:323),
+	// group above 8 or a head dimension above 128 (serve_step.go:325),
 	// and mk serve's -max-seq-len defaults to defaultServeMaxSeqLen
-	// (serve.go:2591). fitAttention opts in for the most threads that fit
-	// the device, and attentionThreads launches at most that many, so the
-	// launch differs by target: 256 threads on sm_90a and sm_100a, 224 on
-	// sm_121a. A longer -max-seq-len takes fewer threads; past 2779
-	// positions on sm_121a and 6875 on sm_90a and sm_100a no block fits
-	// and the step refuses to load.
+	// (serve.go:2591). A plan launches at most serveAttentionMaxThreads,
+	// which fit every target, with the longest tile of positions that
+	// fits beside them: all 2048 on sm_90a and sm_100a, 1984 on sm_121a.
+	// Any -max-seq-len fits; a longer one takes more tiles.
 	serveStep := func(arch string) unit {
-		attnThreads := mkServeAttentionFit(arch, 8, 128, mkInt("defaultServeMaxSeqLen"))
-		attnSmem := mkServeAttentionSmem(8, 128, mkInt("defaultServeMaxSeqLen"), attnThreads)
+		attnThreads := mkInt("serveAttentionMaxThreads")
+		attnTile := mkServeAttentionTile(arch, 8, 128, mkInt("defaultServeMaxSeqLen"), attnThreads)
+		attnSmem := mkServeAttentionSmem(8, 128, attnTile, attnThreads)
 		return unit{
-			// NewCheckpointServeStep (serve_step.go:441), reached from mk
+			// NewCheckpointServeStep (serve_step.go:443), reached from mk
 			// serve (serve.go:870) and mk infer (infer.go:1405), compiles
 			// serve_step.cu with nvrtcx.WithDeviceArch and no options.
-			// BatchEngine.LoadCandidate (serve_step.go:1860) loads a
+			// BatchEngine.LoadCandidate (serve_step.go:1882) loads a
 			// caller's image of the same kernels; that one is the
 			// caller's.
-			name:       "mk/serve-step",
-			archs:      []string{arch},
-			flags:      std17,
-			source:     mkFile("serve_step.cu"),
-			exceptions: exceptionsOn([]string{sm100a, sm121a}, exception{frame: 64, why: mkServeAttentionLocal}, "ServeAttention"),
+			name:   "mk/serve-step",
+			archs:  []string{arch},
+			flags:  std17,
+			source: mkFile("serve_step.cu"),
 			kernels: []kernel{
 				{entry: "ServeEmbed", block: 256, launcher: serve("launchGraphBody")},
 				{entry: "ServeRMSNorm", block: 256, launcher: serve("launchGraphBody")},
@@ -253,13 +252,6 @@ func mkKernelsExceptions() map[string]exception {
 		on(sm121a, exception{frame: 64, why: mkLocal(smMX, "")}, "mk_batched_gemm_small_m_mxfp8"),
 	)
 }
-
-// mkServeAttentionLocal is why ServeAttention has a stack frame on
-// sm_100a and sm_121a: its per-group float[8] arrays are indexed by the
-// run-time g < group.
-const mkServeAttentionLocal = "acc[8], local_sum[8], a0[8] and a1[8] (serve_step.cu:161, 188, 210) are indexed by the run-time g < group " +
-	"(serve_step.cu:181-183, 192-200, 225-227), runtime-indexed local arrays, two of them (64 bytes) in local memory; " +
-	"sm_90a keeps them in registers; known, not fixed in this lane"
 
 // mkTestOnly is the skip reason for an mk source that only tests compile.
 func mkTestOnly(file, v, accessor, tests string) string {
