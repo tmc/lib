@@ -250,7 +250,7 @@ func TestLookupBlockTime(t *testing.T) {
 		sms          int
 		iters        uint32
 	}{
-		{kernel, "sm_121", 48, 51200}, // between measured points: never extrapolated
+		{kernel, "sm_121", 48, 40000}, // between measured points: never extrapolated
 		{kernel, "sm_121", 24, 1024},
 		{kernel, "sm_100", 48, 1024},
 		{"0000000000000000", "sm_121", 48, 1024},

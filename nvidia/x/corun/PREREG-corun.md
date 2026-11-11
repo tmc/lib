@@ -63,3 +63,6 @@ them in the band:
   51200. Predicted from 32768→372.6 µs: 51200 at 580 ± 30 µs, with the
   doubling ratio between 1.9 and 2.1. Only the measured value is
   recorded.
+
+Observed, the first run after amendment 2: 25600 iters 288.354 µs and
+51200 iters 581.867 µs per block, a ratio of 2.02. The prediction holds.

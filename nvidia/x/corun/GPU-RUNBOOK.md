@@ -44,7 +44,8 @@ measures n too).
 
 GB10 sm_121, 48 SMs, 2026-11-11: 64 1.305 µs, 128 2.015,
 256 3.466, 512 6.398, 1024 12.216, 2048 23.837, 4096 47.068, 8192 93.59,
-16384 186.612, 32768 372.619. The largest at most 20 µs is 1024.
+16384 186.612, 32768 372.619; and 25600 288.354, 51200 581.867. The
+largest at most 20 µs is 1024.
 
 ## 2. Background role inside the partitioned program (block 5)
 

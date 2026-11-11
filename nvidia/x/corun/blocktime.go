@@ -35,6 +35,9 @@ var blockTimes = []BlockTime{
 	{gb10Tile, "sm_121", 48, 8192, 93590 * time.Nanosecond},
 	{gb10Tile, "sm_121", 48, 16384, 186612 * time.Nanosecond},
 	{gb10Tile, "sm_121", 48, 32768, 372619 * time.Nanosecond},
+	// GB10, 2026-11-11, CUDAMEGA_BG_ITERS 25600, for the co-run's long arm.
+	{gb10Tile, "sm_121", 48, 25600, 288354 * time.Nanosecond},
+	{gb10Tile, "sm_121", 48, 51200, 581867 * time.Nanosecond},
 }
 
 // gb10Tile is the digest of the tile source the GB10 sweep of 2026-11-11
