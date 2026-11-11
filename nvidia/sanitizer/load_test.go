@@ -3,6 +3,7 @@ package sanitizer
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -94,6 +95,20 @@ func TestNotFoundErrorListsEveryPath(t *testing.T) {
 // On a machine that does have a toolkit install this test observes the success
 // path instead; it never asserts that loading must fail.
 func TestLoadFromToolkitFailsClosed(t *testing.T) {
+	// Loading is process-wide. Probe in a child process so a toolkit
+	// library found here is not left loaded for the tests that follow:
+	// TestLoadFromToolkitPrefersEnvironment would skip, and
+	// TestNativeAllocationCallback could not load the library it names.
+	if os.Getenv("SANITIZER_LOADER_TEST_CHILD") != "1" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestLoadFromToolkitFailsClosed$", "-test.v")
+		cmd.Env = append(os.Environ(), "SANITIZER_LOADER_TEST_CHILD=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("toolkit loader subprocess: %v\n%s", err, out)
+		}
+		t.Logf("toolkit loader subprocess:\n%s", out)
+		return
+	}
 	err := LoadFromToolkit()
 	if err == nil {
 		if !Loaded() {
