@@ -1,6 +1,7 @@
 package qualify
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
@@ -112,9 +113,10 @@ func (r RejectedVariant) Reason() string {
 }
 
 // FilterVariantsByPTXAS filters variants against a parsed ptxas -v report for
-// arch, rejecting any variant that spills registers (unless permitted by gate),
-// triggers wgmma serialization (such as C7519), exceeds gate.MaxRegisters, or
-// falls below gate.MinCTAsPerSM resident CTAs per SM on Hopper.
+// arch, rejecting any variant that has no function in report, spills
+// registers (unless permitted by gate), triggers wgmma serialization (such
+// as C7519), exceeds gate.MaxRegisters, or falls below gate.MinCTAsPerSM
+// resident CTAs per SM on Hopper.
 //
 // Surviving variants have their ptxas register and static shared-memory usage
 // attached to their Launch metadata for downstream wave-quantized ranking.
@@ -163,6 +165,9 @@ func FilterVariantsByPTXAS(variants []Variant, report ptxasinfo.Report, arch str
 
 		ctasPerSM := ResidentCTAsPerSM(v, regs, staticShared)
 		var reasons []string
+		if len(fns) == 0 {
+			reasons = append(reasons, fmt.Sprintf("no ptxas entry for %s", cmp.Or(arch, "any arch")))
+		}
 		if noSpills && spills {
 			reasons = append(reasons, fmt.Sprintf("spills registers (%dB store, %dB load)", spillStores, spillLoads))
 		}
@@ -1250,20 +1255,17 @@ func (t Tuner) BuildDispatcher(funcName string, shapes []int, winners map[int]Va
 	return BuildShapeDispatcher(funcName, shapes, winners)
 }
 
-// TuneShapes filters variants against report (when report has functions),
-// ranks surviving variants at each bucket in shapes, and emits a shape-routed
-// C++ dispatcher for funcName.
+// TuneShapes filters variants against report, ranks surviving variants at
+// each bucket in shapes, and emits a shape-routed C++ dispatcher for
+// funcName. A variant report does not mention is rejected, so an empty
+// report leaves no surviving variants.
 //
 // A bucket's candidates are the variants that launch every m up to its
 // bound; the route for m above the largest bucket (shape 0, or the largest
 // bucket when shapes has no 0) takes only variants that launch any m.
 // Shape 0 is ranked at one more than the largest bucket.
 func (t Tuner) TuneShapes(funcName string, variants []Variant, report ptxasinfo.Report, shapes []int) (string, map[int]Variant, []RejectedVariant, error) {
-	surviving := variants
-	var rejected []RejectedVariant
-	if len(report.Functions()) > 0 {
-		surviving, rejected = t.Filter(variants, report)
-	}
+	surviving, rejected := t.Filter(variants, report)
 	if len(surviving) == 0 {
 		return "", nil, rejected, fmt.Errorf("tune shapes %s: no surviving variants", funcName)
 	}

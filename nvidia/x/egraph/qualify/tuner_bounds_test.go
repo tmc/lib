@@ -135,6 +135,39 @@ func TestBuildShapeDispatcherBoundedFallback(t *testing.T) {
 	}
 }
 
+// TestTuneShapesPTXASGate requires the static gate to fail closed: an
+// empty report and a variant the report does not mention are errors or
+// rejections, not passes with zero registers and zero spills.
+func TestTuneShapesPTXASGate(t *testing.T) {
+	a, err := cudalower.TileGEMM{Name: "proj_a", N: 64, K: 64, Weight: cudalower.WeightBF16, Out: cudalower.F32, BN: 64}.Variant()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := cudalower.TileGEMM{Name: "proj_b", N: 64, K: 64, Weight: cudalower.WeightBF16, Out: cudalower.F32, BN: 64, Stages: 3}.Variant()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tuner := boundsTuner()
+	if _, _, _, err := tuner.TuneShapes("d", []cudalower.Variant{a, b}, ptxasinfo.Report{}, []int{0}); err == nil {
+		t.Error("TuneShapes with an empty ptxas report: no error")
+	}
+	rep := cleanReport(t, []cudalower.Variant{a})
+	kept, rejected := tuner.Filter([]cudalower.Variant{a, b}, rep)
+	if len(kept) != 1 || kept[0].Name != a.Name {
+		t.Errorf("kept %d variants, want only %s", len(kept), a.Name)
+	}
+	if len(rejected) != 1 || rejected[0].Variant.Name != b.Name || !strings.Contains(rejected[0].Reason(), "no ptxas") {
+		t.Errorf("rejected = %+v, want %s with no ptxas entry", rejected, b.Name)
+	}
+	_, winners, _, err := tuner.TuneShapes("d", []cudalower.Variant{a, b}, rep, []int{0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if winners[0].Name != a.Name {
+		t.Errorf("winner = %s, want %s (the only variant ptxas reported)", winners[0].Name, a.Name)
+	}
+}
+
 // TestDispatcherLastRoute requires a dispatcher to end in an unbounded
 // route: with only bounded routes, an m above them launches nothing.
 func TestDispatcherLastRoute(t *testing.T) {

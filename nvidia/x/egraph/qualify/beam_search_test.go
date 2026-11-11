@@ -228,6 +228,9 @@ func TestStructuralBeamProfileExpansionAndPTXASPruning(t *testing.T) {
 				"    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads\n" +
 				"ptxas info    : Used 128 registers, 16384 bytes smem, 384 bytes cmem[0]\n"
 		}
+		// The candidate's other kernels compile clean; a kernel with no
+		// entry would reject the candidate.
+		logText += cleanLog(vs[:len(vs)-1])
 		rep, err := ptxasinfo.Parse(strings.NewReader(logText))
 		if err != nil {
 			t.Fatalf("ptxasinfo.Parse: %v", err)

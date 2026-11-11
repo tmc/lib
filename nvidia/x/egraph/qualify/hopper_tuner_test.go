@@ -521,6 +521,8 @@ ptxas info    : Used 128 registers, 1024 bytes smem, 384 bytes cmem[0]
 		len(tile[0].Name), tile[0].Name,
 		len(tile[0].Name), tile[0].Name,
 	)
+	// Every other variant compiles clean; a variant with no entry is rejected.
+	log += cleanLog(skinny[1:]) + cleanLog(tile[1:])
 	rep, err := ptxasinfo.Parse(strings.NewReader(log))
 	if err != nil {
 		t.Fatal(err)
