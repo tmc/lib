@@ -936,8 +936,11 @@ extern "C" __global__ void cudamega_llama_decode(
 }
 `
 
-// LlamaDecodeSource emits the persistent cooperative decode megakernel CUDA C++
-// source for cfg and opts.
+// LlamaDecodeSource emits the persistent decode megakernel CUDA C++ source
+// for cfg and opts. Its grid barriers wait for every CTA, so it is written
+// for a cooperative launch with a grid from [PrepareCooperativeGrid]; this
+// package launches it only under [TraceLlamaDecodeHostEmu], and has no GPU
+// launcher for it.
 func LlamaDecodeSource(cfg LlamaDecodeConfig, opts LlamaDecodeOptions) (string, error) {
 	if err := cfg.Validate(); err != nil {
 		return "", err

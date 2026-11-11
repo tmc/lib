@@ -80,7 +80,11 @@
 // barriers requiring zero per-step memset, and optional IKET stage tracing.
 // The barriers are [stepwait]'s: each wait is bounded by
 // [LlamaDecodeOptions.SyncBudget] and checks the abort word, and an early
-// stop is an [AbortError].
+// stop is an [AbortError]. Only [TraceLlamaDecodeHostEmu] runs this kernel:
+// the package has no GPU launcher for it. A GPU caller must launch the
+// source cooperatively (cuLaunchCooperativeKernel, or cuLaunchKernelEx with
+// the cooperative attribute) with a grid from [PrepareCooperativeGrid], so
+// the driver refuses a grid whose CTAs cannot all be resident.
 //
 // [InstructionRing] is the host's side of a device-driven step loop: it
 // publishes one fixed-size [Instruction] per step into a ring of
