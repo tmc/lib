@@ -82,6 +82,43 @@ extern "C" __global__ void probe_tree(const float* w, const float* x, const floa
 // other than row 0 column 0 must equal c, which checks that the probe's
 // operands reach only that element.
 func TestAccProbeNative(t *testing.T) {
+	probes := accProbes()
+	arch, mma, tree := runAccProbes(t, probes)
+	preds := accPredictions()
+	measured := map[string]float32{}
+	type row struct {
+		Probe string  `json:"probe"`
+		MMA   float32 `json:"mma"`
+		Tree  float32 `json:"tree"`
+	}
+	var rows []row
+	for i, p := range probes {
+		measured[p.Name] = mma[i]
+		rows = append(rows, row{p.Name, mma[i], tree[i]})
+		t.Logf("%-22s mma %-16.10g exact %-22s tree %.10g", p.Name, mma[i], preds[i].Exact, tree[i])
+	}
+	if *accProbeOut != "" {
+		bs, err := json.MarshalIndent(map[string]any{"arch": arch, "results": rows, "matches": accMatch(measured, preds)}, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(*accProbeOut, append(bs, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	matches := accMatch(measured, preds)
+	t.Logf("hypotheses consistent with every probe: %v", matches)
+	if len(matches) != 1 || matches[0] != nvfp4MMAAccumulation {
+		t.Errorf("measured accumulation matches %v, want exactly the declared %q", matches, nvfp4MMAAccumulation)
+	}
+}
+
+// runAccProbes runs probes on an sm_120-family GPU, skipping elsewhere, and
+// returns the architecture and each probe's MMA and FP32 warp tree
+// results. It fails the test if the tree differs from treeModel or an MMA
+// output other than row 0 column 0 differs from c.
+func runAccProbes(t *testing.T, probes []accProbe) (arch string, mma, tree []float32) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	dev, owner := cudatest.RequireOwned(ctx, t, cudatest.MinCompute(12, 0))
@@ -92,7 +129,7 @@ func TestAccProbeNative(t *testing.T) {
 	if major != 12 {
 		t.Skipf("SKIPPED, NOT VERIFIED: sm_%d%d is not in the sm_120 family", major, minor)
 	}
-	arch := fmt.Sprintf("sm_%d%da", major, minor)
+	arch = fmt.Sprintf("sm_%d%da", major, minor)
 	compiled, err := nvrtcx.Compile(accProbeSource, nvrtcx.WithName("acc_probe.cu"), nvrtcx.WithPhysicalArchTarget(arch), nvrtcx.WithNoCache())
 	if err != nil {
 		t.Fatalf("compile for %s: %v", arch, err)
@@ -113,12 +150,11 @@ func TestAccProbeNative(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	probes := accProbes()
 	n := len(probes)
 	in := newAccProbeInputs(t, probes)
 	a, b, sa, sb, c, w, x := in.a, in.b, in.sa, in.sb, in.c, in.w, in.x
 	d := make([]float32, n*128)
-	tree := make([]float32, n)
+	tree = make([]float32, n)
 	err = dev.WithContext(func() error {
 		bytesUp := func(v []byte) (cudamem.Slice[uint8], error) {
 			s, err := cudamem.Alloc[uint8](dev, len(v))
@@ -194,41 +230,18 @@ func TestAccProbeNative(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	preds := accPredictions()
-	measured := map[string]float32{}
-	type row struct {
-		Probe string  `json:"probe"`
-		MMA   float32 `json:"mma"`
-		Tree  float32 `json:"tree"`
-	}
-	var rows []row
 	for i, p := range probes {
 		for e := 1; e < 128; e++ {
 			if v := d[i*128+e]; math.Float32bits(v) != math.Float32bits(p.C) {
 				t.Errorf("%s: output %d (row %d col %d) = %v, want c = %v: operands leaked", p.Name, e, e/8, e%8, v, p.C)
 			}
 		}
-		measured[p.Name] = d[i*128]
-		rows = append(rows, row{p.Name, d[i*128], tree[i]})
-		if math.Float32bits(tree[i]) != math.Float32bits(preds[i].Tree) {
-			t.Errorf("control: %s: FP32 warp tree = %v, want %v (treeModel)", p.Name, tree[i], preds[i].Tree)
-		}
-		t.Logf("%-22s mma %-16.10g exact %-22s tree %.10g", p.Name, d[i*128], preds[i].Exact, tree[i])
-	}
-	if *accProbeOut != "" {
-		bs, err := json.MarshalIndent(map[string]any{"arch": arch, "results": rows, "matches": accMatch(measured, preds)}, "", "  ")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(*accProbeOut, append(bs, '\n'), 0o644); err != nil {
-			t.Fatal(err)
+		mma = append(mma, d[i*128])
+		if want := treeModel(p.C, p); math.Float32bits(tree[i]) != math.Float32bits(want) {
+			t.Errorf("control: %s: FP32 warp tree = %v, want %v (treeModel)", p.Name, tree[i], want)
 		}
 	}
-	matches := accMatch(measured, preds)
-	t.Logf("hypotheses consistent with every probe: %v", matches)
-	if len(matches) != 1 || matches[0] != nvfp4MMAAccumulation {
-		t.Errorf("measured accumulation matches %v, want exactly the declared %q", matches, nvfp4MMAAccumulation)
-	}
+	return arch, mma, tree
 }
 
 // accProbeInputs are the probe kernels' buffers for a list of probes.
@@ -276,4 +289,23 @@ func newAccProbeInputs(t *testing.T, probes []accProbe) accProbeInputs {
 	}
 
 	return accProbeInputs{a, b, sa, sb, c, w, x}
+}
+
+// TestAccConfirmNative runs the confirmation probes and requires exactly
+// one of accConfirmModels to match.
+func TestAccConfirmNative(t *testing.T) {
+	probes := accConfirmProbes()
+	_, mma, tree := runAccProbes(t, probes)
+	preds := accConfirmPredictions()
+	measured := map[string]float32{}
+	for i, p := range probes {
+		measured[p.Name] = mma[i]
+		t.Logf("%-22s mma %-16.10g exact %-22s tree %.10g align39-rz %.10g flush18-rz %.10g",
+			p.Name, mma[i], preds[i].Exact, tree[i], preds[i].MMA["align39-rz"], preds[i].MMA["flush18-rz"])
+	}
+	matches := accConfirmMatch(measured, preds)
+	t.Logf("confirmation models consistent with every probe: %v", matches)
+	if len(matches) != 1 {
+		t.Errorf("confirmation matches %v, want exactly one", matches)
+	}
 }
