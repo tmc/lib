@@ -121,6 +121,15 @@
 //     path remains compiled/linked; loopback-emulated; never executed over
 //     a network, and multicast remains unverified.
 //
+// On the same L4 host on 2026-11-11, TestNativeLSAWorkload ran its kernels
+// on one rank and on two LSA peers. Two ranks summed each other's 64
+// float32 elements exactly in device code between LSA barriers and
+// exchanged 8 words in each direction through LSA peer pointers, each in
+// the sender's slice of the receiver's window. A kernel that read only its
+// own window, or wrote at the receiver's slice, passed on one rank and
+// failed on two; one that wrote no sum, or dropped the third word of a
+// by-value ncclTeam parameter, failed on both.
+//
 // # GIN qualification
 //
 // TestNativeGinPutSignal runs the GIN probe of internal/ginprobe, either
